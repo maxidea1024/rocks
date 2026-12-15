@@ -279,8 +279,9 @@ Result<void> OrderProgram(Allocator& allocator, const Compilation& compilation,
 
 Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compilation,
                                Span<const ProgramModule> modules, Span<const uint32> order,
-                               Span<const uint32> cycles) noexcept {
+                               Span<const uint32> cycles, StringView moduleFolder) noexcept {
     char hex[ContentHash::HexBytes + 1];
+    String file(out.GetAllocator());
     JsonWriter writer(out);
     bool ok = writer.BeginObject() && writer.Key("format") && writer.Int64(ProgramListFormat) &&
               writer.Key("modules") && writer.BeginArray();
@@ -289,8 +290,12 @@ Result<void> AppendProgramList(StringBuilderBase& out, const Compilation& compil
         const uint32 module = entry.module;
         ok = writer.BeginObject() && writer.Key("package") &&
              writer.String(compilation.Manifest(compilation.ModulePackage(module)).Name()) &&
-             writer.Key("path") && writer.String(compilation.ModuleImportPath(module)) &&
-             writer.Key("file") && writer.String(entry.file.View());
+             writer.Key("path") && writer.String(compilation.ModuleImportPath(module));
+        file.Clear();
+        ok = ok && (moduleFolder.IsEmpty() ||
+                    (file.TryAppend(moduleFolder).IsOk() && file.TryAppend("/").IsOk()));
+        ok = ok && file.TryAppend(entry.file.View()).IsOk() && writer.Key("file") &&
+             writer.String(file.View());
         ok = ok && writer.Key("fileHash") && writer.String(ProgramHashText(entry.fileHash, hex)) &&
              writer.Key("contentHash") &&
              writer.String(ProgramHashText(entry.bytecode->contentHash, hex)) &&

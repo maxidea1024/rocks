@@ -40,6 +40,25 @@ void ReleaseContext(TextContextData* data) noexcept {
     }
 }
 
+// 원문 언어(SourceTextCulture)의 규칙이다. 원문 문맥·pseudo 문맥이 쓴다(넣은 CLDR 데이터에 늘
+// 있어야 한다 — 없으면 데이터 계약 위반이라 Fatal).
+CultureRules SourceCultureRules() noexcept {
+    static const CultureRules rules = [] noexcept {
+        auto culture = CultureTag::Parse(SourceTextCulture);
+        if (!culture) {
+            platform::Fatal("The source text culture is not a valid culture tag");
+        }
+
+        auto found = CultureRules::Find(culture.Value());
+        if (!found) {
+            platform::Fatal("The source text culture has no CLDR number and plural rules");
+        }
+
+        return found.Value();
+    }();
+    return rules;
+}
+
 // 원문 문맥의 데이터다. 정적 저장소에 처음 쓸 때 한 번 만들고 소멸자를 부르지 않는다(할당하지
 // 않고, 정적 소멸 순서와 무관하게 다른 정적 객체가 끝까지 쓸 수 있게 — 누수 계수에도 넣지 않는다).
 TextContextData* SourceContextData() noexcept {
@@ -54,6 +73,7 @@ TextContextData* SourceContextData() noexcept {
         }
 
         created->culture = culture.Value();
+        created->rules = SourceCultureRules();
         return created;
     }();
     return data;
@@ -126,6 +146,29 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
         }
     }
 
+    // 숫자·복수형 규칙을 한 번 정한다(5.6절 "LZ4b 구현 규칙"). pseudo는 원문 언어 규칙이다. CLDR
+    // 숫자 데이터가 없는 언어(NotFound)는 root 숫자에 그 언어 복수 규칙, likely subtags 표에 없는
+    // 언어(Unsupported)는 root다.
+    CultureRules rules = CultureRules::Root();
+    bool rootNumbers = false;
+    if (pseudo) {
+        rules = detail::SourceCultureRules();
+    } else if (auto found = CultureRules::Find(culture)) {
+        rules = found.Value();
+    } else if (found.Error() == ErrorCode::NotFound) {
+        auto plurals = CultureRules::FindWithRootNumbers(culture);
+        if (!plurals) {
+            return Result<TextContextSnapshot>::Failure(plurals.Error());
+        }
+
+        rules = plurals.Value();
+        rootNumbers = true;
+    } else if (found.Error() == ErrorCode::Unsupported) {
+        rootNumbers = true;
+    } else {
+        return Result<TextContextSnapshot>::Failure(found.Error());
+    }
+
     Allocator& allocator = detail::CurrentTextAllocator();
     auto memory =
         allocator.Allocate(sizeof(detail::TextContextData), alignof(detail::TextContextData));
@@ -151,6 +194,8 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
 
     owned.data_->culture = culture;
     owned.data_->pseudo = pseudo;
+    owned.data_->rules = rules;
+    owned.data_->rootNumbers = rootNumbers;
     owned.data_->observer = Move(observer);
 
     // 다 만든 뒤에 받는다(실패한 Create가 번호를 쓰지 않게 — 번호가 비어도 문제는 없다).
@@ -182,6 +227,14 @@ StringView TextContextSnapshot::Culture() const noexcept {
 
 bool TextContextSnapshot::IsPseudo() const noexcept {
     return data_ != nullptr && data_->pseudo;
+}
+
+CultureRules TextContextSnapshot::Rules() const noexcept {
+    return data_ != nullptr ? data_->rules : CultureRules::Root();
+}
+
+bool TextContextSnapshot::UsesRootNumbers() const noexcept {
+    return data_ != nullptr && data_->rootNumbers;
 }
 
 TextContextProvider::~TextContextProvider() noexcept = default;

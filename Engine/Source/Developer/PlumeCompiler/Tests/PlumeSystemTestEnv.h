@@ -3,11 +3,14 @@
 #include "PlumeScriptStageTestEnv.h"
 
 #include <Base/InitializerList.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <PlumeCompiler/PlumeSystemCompiler.h>
 
 // PU4e2 시스템 합성 시험 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile/
-// 06.12.12-Pu4eTests.ko.md): 이미터 그래프(출력 노드 넷), 시스템 그래프(이미터 A의 EmitterRef
-// 사슬), layout 이름 비교, 메시지 수.
+// 06.12.12-Pu4eTests.ko.md): 이미터 그래프(출력 노드 넷 — 이미터 생성이 Emitter.ExecutionState를
+// 씀), 시스템 그래프(System.ExecutionState를 쓰고 이미터 A의 EmitterRef 사슬), layout 이름 비교,
+// 메시지 수. 실행 상태 쓰기는 결합 Warning(SystemStateNotWritten·EmitterStateNotWritten)이 나지
+// 않게 한다(PU4e2c).
 namespace rocks::plume_compiler_test {
 
 inline constexpr usize SystemRows = 3;
@@ -28,16 +31,38 @@ struct SystemEmitterDoc {
         particleUpdate = doc.Output(PlumeScriptRole::ParticleUpdate);
     }
 
-    // map → output이다(쓰기 없음).
+    // output 사슬의 첫 맵이다: 이미터 생성이고 writeState면 map → set{Emitter.ExecutionState}의
+    // 출력, 아니면 map 출력이다.
+    void Front(Guid output, Guid& node, StringView& pin) noexcept {
+        node = map;
+        pin = "Output";
+        if (output != emitterSpawn || !writeState) {
+            return;
+        }
+
+        const Guid state = doc.MapSet({{"Emitter.ExecutionState", PlumeExecutionStateTypeName}});
+        doc.SetValue(state, "Emitter.ExecutionState", IntBytes({0}));
+        doc.Connect(map, "Output", state, "Source");
+        node = state;
+        pin = "Dest";
+    }
+
+    // map → output이다(쓰기 없음 — 이미터 생성은 실행 상태 쓰기).
     void Pass(Guid output) noexcept {
-        doc.Connect(map, "Output", output, "Source");
+        Guid node;
+        StringView pin;
+        Front(output, node, pin);
+        doc.Connect(node, pin, output, "Source");
     }
 
     // map → set{name} → output이다(값은 set 핀 저장 값). set 노드 id다.
     Guid WriteFloat(Guid output, StringView name, float value) noexcept {
+        Guid node;
+        StringView pin;
+        Front(output, node, pin);
         const Guid set = doc.MapSet({{name, "float"}});
         doc.SetValue(set, name, FloatBytes({value}));
-        doc.Connect(map, "Output", set, "Source");
+        doc.Connect(node, pin, set, "Source");
         doc.Connect(set, "Dest", output, "Source");
         return set;
     }
@@ -62,14 +87,41 @@ struct SystemEmitterDoc {
     Guid emitterUpdate;
     Guid particleSpawn;
     Guid particleUpdate;
+    // 이미터 생성이 Emitter.ExecutionState를 쓰는가(Pass·WriteFloat 앞에 정한다).
+    bool writeState = true;
 };
 
 // 시스템 그래프다: 생성·갱신 사슬이 이미터 A의 EmitterRef를 지난다.
 struct SystemDoc {
-    explicit SystemDoc(ScriptEnv& environment) noexcept : doc(environment) {
-        spawn =
-            StageSystem(doc, PlumeScriptRole::SystemSpawn,
-                        {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)});
+    // writeState면 시스템 생성이 EmitterRef 앞에서 System.ExecutionState를 쓴다. probeRead가 있으면
+    // 시스템 생성이 그 이름(float)을 읽어 System.Probe에 쓴다(시스템 틀 읽기).
+    explicit SystemDoc(ScriptEnv& environment, bool writeState = true,
+                       StringView probeRead = StringView()) noexcept
+        : doc(environment) {
+        const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
+        spawn = doc.Output(PlumeScriptRole::SystemSpawn);
+        Guid front = map;
+        StringView frontPin = "Output";
+        if (writeState) {
+            const Guid state = doc.MapSet({{"System.ExecutionState", PlumeExecutionStateTypeName}});
+            doc.SetValue(state, "System.ExecutionState", IntBytes({0}));
+            doc.Connect(map, "Output", state, "Source");
+            front = state;
+            frontPin = "Dest";
+        }
+
+        if (!probeRead.IsEmpty()) {
+            const Guid get = doc.MapGet({{probeRead, "float"}});
+            const Guid set = doc.MapSet({{"System.Probe", "float"}});
+            doc.Connect(map, "Output", get, "Source");
+            doc.Connect(front, frontPin, set, "Source");
+            doc.Connect(get, probeRead, set, "System.Probe");
+            front = set;
+            frontPin = "Dest";
+        }
+
+        StageChain(doc, front, frontPin,
+                   {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterSpawn)}, spawn);
         update =
             StageSystem(doc, PlumeScriptRole::SystemUpdate,
                         {StageEmitterRef(doc, StageEmitterId(0), PlumeScriptRole::EmitterUpdate)});
@@ -83,6 +135,11 @@ struct SystemDoc {
         request.updateOutput = update;
         request.emitters = emitters;
         request.trimAttributes = trim;
+        request.compressAttributes = compress;
+        request.scripts = scripts;
+        request.rapidIteration = rapidIteration;
+        request.rapidIterationValues = rapidIterationValues;
+        request.userParameters = userParameters;
         auto compiled = CompilePlumeSystem(request);
         Need(static_cast<bool>(compiled), "CompilePlumeSystem failed");
         return Move(compiled.Value());
@@ -93,6 +150,13 @@ struct SystemDoc {
     Guid update;
     // 요청 trimAttributes다(PU4e2b).
     bool trim = false;
+    // 요청 compressAttributes다(PU4e2b2).
+    bool compress = false;
+    // 요청 scripts·rapidIteration·rapidIterationValues·userParameters다(PU4e2c).
+    const PlumeScriptResolver* scripts = nullptr;
+    bool rapidIteration = true;
+    Span<const PlumeCompileConstant> rapidIterationValues;
+    Span<const PlumeUserParameterDecl> userParameters;
 };
 
 // layout 변수 이름이 names와 같은 순서로 같은가.

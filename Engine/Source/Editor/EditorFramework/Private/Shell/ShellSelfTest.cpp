@@ -2522,7 +2522,7 @@ int32 RunShellSelfTest(
         // 따라 실패할 수 있어 보지 않는다).
         CheckAssetSource(assetSource, modules, expect);
         // Tryout 검사는 레벨을 만들므로 self-test 프로젝트에서만 한다(35.13절 6).
-        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout),
+        expect(RunTryoutSelfTest(allocator, windows, primary, assets, levels, tryout, settings),
                "the Tryout checks pass");
         CheckNewLevelCreate(allocator, windows, levels, expect);
     } else {

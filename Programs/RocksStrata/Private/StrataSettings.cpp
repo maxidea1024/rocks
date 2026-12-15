@@ -66,6 +66,7 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
     options.userDataDir = userData.View();
     options.savedDir = saved.Value().View();
     options.modules = input.modules;
+    options.processDefault = input.processDefault;
     // 단계마다 실패는 HostSettings가 진단과 함께 기록한다(여기서 다시 남기지 않는다).
     if (!settings.Initialize(options) || !settings.LoadFiles() ||
         !settings.ApplyCommandLine(input.arguments) || !settings.CompleteStartup()) {
@@ -75,17 +76,30 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
     // 사람 실행은 설정 파일 hot reload를 켠다(31장 세부 11 — 셸 프레임 Sync가 적용한다). 사람 없는
     // 실행은 파일 감시가 결정적 검사를 흔들지 않게 켜지 않는다. 켜지 못해도 실행은 계속한다(그
     // 오류는 HostSettings가 기록했다).
-    if (!input.unattended) {
+    if (!input.unattended && input.hotReload) {
         if (auto watched = settings.StartHotReload();
             !watched && watched.Error() == ErrorCode::Unsupported) {
             Log::Info(LogRocksStrata, "Settings hot reload is off (release rules)");
         }
     }
 
-    Log::Info(LogRocksStrata, "Settings started ({Mode}; engine {Engine}; project {Project})",
+    Log::Info(LogRocksStrata, "{Kind} started ({Mode}; engine {Engine}; project {Project})",
+              input.processDefault ? StringView("Settings") : StringView("Tryout settings"),
               input.unattended ? StringView("sealed") : StringView("standard"), engineDirectory,
               input.projectDirectory.IsEmpty() ? StringView("none") : input.projectDirectory);
     return true;
+}
+
+bool BootStrataTryoutSettings(HostSettings& settings, void* state) noexcept {
+    if (state == nullptr) {
+        Log::Error(LogRocksStrata, "The Tryout settings boot has no shell settings input");
+        return false;
+    }
+
+    StrataSettingsInput input = *static_cast<const StrataSettingsInput*>(state);
+    input.processDefault = false;
+    input.hotReload = false;
+    return BootStrataSettings(settings, input);
 }
 
 } // namespace rocks::editor

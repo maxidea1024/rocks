@@ -9,6 +9,8 @@
 - **CX2a.** 계산 함수: weight map 밀어 넣기, bone 정규화, 본 번호, 기준 본, tether, 자기 충돌 정점, 고정 정점 수, 메시 대 메시 매핑(렌더 매핑과 LOD 전환이 같은 함수). `MeshTools/Clothing/`(Public `MeshTools/Clothing/*.h`)에 둔다. 순수 함수이고 할당기는 인자로 받는다(MeshTools 내부 함수 — 쓰는 쪽 API가 아니다). 8.2–8.8절.
 - **CX2b.** 처리기 통합: 쿠킹된 천 값 만들기, 섹션 바인딩 → `clothSections`·매핑 stream 패킹, 패키지에 쓰고 되돌리기, 너겟 키·part·적중 판정·verify, 경고. 8.9–8.11절.
 - 계산은 모두 UE 원본과 같은 식·같은 순서·같은 정밀도다(float 자리는 float, double 자리는 double). 2.6절의 "결정적 double 계산 후 float로 굽는다"는 이 규칙으로 바꾼다. UE도 단일 스레드 결과와 병렬 결과가 같은 함수들이라(입력 순서로만 정해짐) 결정성(CXD10)과 맞는다.
+- 초월 함수(`Acos`·`Cos`·`Pow`·정렬 깊이의 `Loge`)는 DeterministicMath를 쓴다(플랫폼 사이 같은 byte — UE CRT 값과는 마지막 비트가 다를 수 있다). `Sqrt`는 IEEE 정확 반올림이라 그대로다.
+- UE 정렬·heap은 `Algo::IntroSort`(8개 이하 선택 정렬 — 처음 나온 최댓값을 끝으로 보내 같은 키의 순서가 뒤집힌다, 9개 이상 가운데 pivot quicksort, 깊이 한도 (uint32)(ln n × 2)를 넘으면 heap sort — 모두 안정 아님 — `Core/Public/Algo/IntroSort.h:55–140`)와 `Algo/Impl/BinaryHeap.h`를 줄 단위로 옮긴 내부 헤더(`MeshTools/Private/Clothing/ClothUeAlgo.h`)로 한다. 같은 키 원소의 순서까지 UE와 같아야 하기 때문이다(리뷰 반영 — 개정 9).
 - UE 경로 약어는 1.5절이다(`CRC` = `Engine/Source/Runtime/ClothingSystemRuntimeCommon`, `CC` = ChaosCloth 플러그인). Core 수학은 `Core/`(`Engine/Source/Runtime/Core`)로 줄인다.
 
 ### 8.2 2장 정정
@@ -25,7 +27,7 @@
 2. **bone 정규화**(`NormalizeClothBoneData`). 정점마다 `influenceCount` 안에서 처음 가중치 0인 칸 앞까지로 수를 줄이고, 그 뒤 칸을 (0xFFFF, 0)으로 쓴다.
 3. **본 번호**(`ResolveClothUsedBones`, UE `RefreshBoneMapping` — `ClothingAsset.cpp:1009–1029`). `usedBoneNames`마다 메시 본에서 이름을 찾는다. 없으면 UE처럼 본 0(루트)을 쓰고 Warning `ClothBoneMissing`(detail = 천 번호)을 낸다.
 4. **기준 본**(`ClothReferenceBone`, UE `CalculateReferenceBoneIndex` — `ClothingAsset.cpp:1031–1135`).
-   - 가중 본: 모든 LOD의 정점마다 12칸을 앞에서부터 보고 가중치 > 1e-8(`SMALL_NUMBER`)인 동안 `usedBoneIndices[칸 번호]`를 처음 나온 순서로 모은다(유일).
+   - 가중 본: 모든 LOD의 정점마다 12칸을 앞에서부터 보고 가중치 > 1e-8(`SMALL_NUMBER`)인 동안 `usedBoneIndices[boneIndices[칸]]`(칸에 든 번호로 찾는다 — `ClothingAsset.cpp:1055–1057`)를 처음 나온 순서로 모은다(유일).
    - 가중 본이 없으면 0이다.
    - 가중 본마다 루트까지 경로를 만든다(자기 → 부모 … 본 0 또는 부모 없음에서 멈춤 — 본 0이 아닌 루트면 경로 끝에 −1이 들어간다, UE 그대로). 경로를 뒤집는다.
    - 첫 경로를 앞에서부터 보며, 그 본이 다른 모든 경로에 있으면 기준 본으로 두고 아니면 멈춘다.
@@ -39,6 +41,7 @@
 - `useGeodesicDistance`면 geodesic, 아니면 Euclidean 한쪽만 만든다.
 - map 고르기(UE `CalculateTethers` — `ClothPhysicalMeshData.cpp:238–274`): TetherEndsMask가 있으면 그것을, 없고 MaxDistance가 있으면 그것을 쓴다. UE는 TetherEndsMask를 MaxDistance 자리에 넣는 4인자 함수를 부른다 — 고정 판정도 그 map으로 한다.
 - 둘 다 없거나 고른 map의 값 수 ≠ 정점 수면 tether가 없다(`:64–68`).
+- 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 거리가 모두 FLT_MAX 이상이면 `check`로 멈춘다(`:449`) — Rocks는 입구에서 거부한다(리뷰 반영).
 
 **입력 정리**(`:207–252`). 문턱 τ = 0.1(`KinematicDistanceThreshold` — `ClothTetherData.h`).
 
@@ -51,6 +54,7 @@
 
 - 이웃 순서대로 이미 섬이 있는 이웃을 찾는다. 첫 이웃의 섬에 들고, 다른 섬의 이웃을 더 만나면 그 섬을 지금 섬 끝에 붙이고 비운다. 빈 섬 번호는 재사용 목록 끝에 넣는다(이미 있으면 넣지 않는다).
 - 이웃 섬이 없으면 재사용 목록 끝 번호를 꺼내고, 목록이 비었으면 새 번호를 만든다.
+- 지금 고정 노드는 합치기가 끝난 뒤 그 섬 끝에 붙는다.
 - 끝에 빈 섬을 "끝 원소로 바꿔 지우기"(`RemoveAtSwap`)로 앞에서부터 지운다.
 
 **Euclidean**(`:421–475`). 동적 노드마다 다음을 한다.
@@ -63,17 +67,16 @@
 
 - 씨앗: 섬마다 섬 안 순서대로, 이웃 가운데 고정이 아닌 것이 있는 고정 노드다. 모든 씨앗은 섬 순서로 이어 붙인다.
 - 씨앗마다 거리 표(동적 노드 → float 최댓값)를 만든다. UE의 우선순위 큐를 그대로 돈다.
-  - 큐는 이진 heap이다. 비교는 "거리 표 값이 작다"이다.
+  - 큐는 노드 번호의 이진 heap이다. 비교는 그때그때의 거리 표를 읽는다("표 값이 작다" — push 때 값이 아니다, `:546–549`). (거리, 노드) 쌍을 넣는 구현은 결과가 다르다.
     - push: 끝에 붙이고 위로 올린다. 부모 (i−1)/2보다 작으면 바꾼다.
-    - pop: 맨 앞을 꺼내고, 끝 원소를 맨 앞에 옮겨 아래로 내린다. 두 자식 가운데 왼쪽이 오른쪽보다 작으면 왼쪽, 아니면 오른쪽을 고르고, 그 자식이 지금 원소보다 작지 않으면 멈춘다(`Core/Public/Algo/Impl/BinaryHeap.h` `HeapSiftDown`, `Containers/Array.h:3984` `HeapPop`).
+    - pop: 맨 앞을 꺼내고, 끝 원소를 맨 앞에 옮겨 아래로 내린다. 두 자식 가운데 왼쪽이 오른쪽보다 작으면 왼쪽, 아니면 오른쪽을 고르고(오른쪽 자식이 없으면 왼쪽), 그 자식이 지금 원소보다 작지 않으면 멈춘다(`Core/Public/Algo/Impl/BinaryHeap.h` `HeapSiftDown`, `Containers/Array.h:3984` `HeapPop`).
   - 씨앗을 방문 표시하고 push한다. pop한 노드의 거리 d(씨앗이면 0)에서 이웃마다 다음을 한다.
     - 고정 이웃은 건너뛴다.
-    - 새 거리 = d + |Pᵢ − Pₚ|(float)다. 표 값보다 작으면 표를 고친다.
-    - 그 이웃이 아직 방문 전이면 방문 표시하고 push한다.
+    - 새 거리 = d + |Pᵢ − Pₚ|(float)다. 표 값보다 작을 때만 표를 고치고, 그 안에서 이웃이 아직 방문 전이면 방문 표시하고 push한다(`:586–599`).
   - 큐에 든 노드의 값이 나중에 줄어도 heap을 다시 맞추지 않는다. 한 번 방문한 노드는 다시 넣지 않는다. 이 동작도 UE 그대로 옮긴다(CXD18).
 - 동적 노드마다 다음을 한다.
   - 섬마다 씨앗 가운데 거리 최소인 것을 고른다(엄격히 작을 때 — 닿지 못한 노드는 거리가 float 최댓값이라 고르지 않는다).
-  - 거리 오름차순으로 안정 정렬한다(UE `Sort`는 이 크기에서 삽입 정렬 — 같은 거리는 섬 순서).
+  - 거리만 비교하는 UE `Sort`(`IntroSort` — 안정 아님, 8.1절)로 정렬한다(`:645–648`). 같은 거리의 순서도 UE 그대로다.
   - 앞 4개를 남긴다.
 
 **묶음**(`UpdateCounts`·`GetBatchedTetherData` — `:314–334`·`:666–682`). tether는 (고정, 동적, 거리)다. 동적 노드마다 위 순서의 칸 0–3에 tether를 둔다. 묶음 s는 칸 s가 있는 동적 노드의 tether를 노드 순서로 모은 것이다. 묶음은 비지 않는다(칸 s가 있는 노드가 최소 하나). 결과는 `ClothTethers`의 평평한 목록과 `batchStarts`다.
@@ -99,7 +102,9 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 - 원천 메시: 위치·삼각형. 원천 법선은 쓰지 않고 평균 법선을 계산한다.
 - MaxDistance 값(없을 수 있음), `smoothTransition`, `useMultipleInfluences`, kernel 반경.
 
-**대상이나 원천 삼각형이 비면** 빈 결과다.
+**원천 index가 비었거나 대상 위치가 비면** 빈 결과다(`:692–695`). 대상 삼각형이 없어도 계산은 진행된다(최대 변 길이가 모두 0).
+
+**입력 검증.** 대상 위치·법선·tangent와 원천 위치에 유한하지 않은 성분이 있으면 `InvalidArgument`다. UE는 최근접 삼각형을 못 찾으면 `check`로 멈춘다(`:296·784`) — Rocks는 입구에서 거부한다(리뷰 반영).
 
 **준비**
 
@@ -109,18 +114,20 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
 - **대상 tangent가 없으면** 법선의 `FindBestAxisVectors` 첫 축이다(`Core/Public/Math/Vector.h:2278–`).
   - |z|가 |x|와 |y| 둘보다 크면 (1, 0, 0), 아니면 (0, 0, 1)이다.
   - 거기서 법선 방향을 빼고 `GetSafeNormal`한다.
-- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`).
+- **대상 정점별 최대 변 길이**(`GetMaxEdgeLengths` — `:147–176`). UE BVH 후보 상자에만 쓰이므로 영향 하나를 전수로 찾는 Rocks는 계산하지 않는다(대상 삼각형은 범위 검증만 한다).
 
 **가장 가까운 삼각형**(`GetBestTriangleBaseIndex` — `:293–327`)
 
 - 모든 원천 삼각형을 번호 오름차순으로 본다.
 - `ClosestPointOnTriangleToPoint`(double — `Core/Private/Math/UnrealMath.cpp:2183`)까지 거리²가 엄격히 작을 때 바꾼다.
-- UE는 삼각형이 100개를 넘으면 BVH 후보(`FindCandidateTriangles` — `:93–145`)만 본다. 후보 상자가 가장 가까운 삼각형을 늘 포함하므로 결과는 전수와 같다. 같은 거리일 때의 순서만 다를 수 있다(CXD16).
+- UE는 삼각형이 100개를 넘으면 BVH 후보(`FindCandidateTriangles` — `:93–145`, 처음 상자 반 크기는 그 정점의 최대 변 길이 — `:783`·FixZero `:637`)만 본다. 후보 상자를 가장 가까운 후보 거리만큼 늘리므로 전역 최근접은 늘 후보 안에 들어 결과는 전수와 같다. 같은 거리일 때의 순서만 다를 수 있다(CXD16).
+- 이 동률은 드물지 않다. UE sim 메시는 렌더 정점을 용접해 만들므로, 렌더 정점이 sim 정점 자리에 있으면 이웃 삼각형 4–6개가 거리 0으로 같다. 위치는 같게 복원되지만 고른 삼각형(번호·법선·tangent 칸)은 UE와 다를 수 있다. 그래서 UE 대조(8.8절)는 원천 삼각형이 100개를 넘으면 이 칸의 번호를 비교하지 않고 복원 결과를 비교한다(리뷰 반영).
+- 탐색은 지금 전수다(대상 정점 × 원천 삼각형). 큰 천에서 쿠킹이 느리므로 CX2c가 결과를 바꾸지 않는 가속(후보를 번호 오름차순으로 주는 공간 격자 — 전역 최근접과 같은 거리의 모든 삼각형을 담음)을 넣는다.
 
 **영향 하나**(`SingleSkinningDataForVertex` — `:440–486`)
 
 - 삼각형 (A, B, C), 평균 법선 (NA, NB, NC)를 쓴다.
-- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15).
+- |(B − A) × (C − A)|² < 1e-8(float)이면 퇴화다. 그 정점의 매핑은 모든 칸 0으로 남고 Warning `ClothMappingDegenerate`(detail = 천 번호, 한 번)를 낸다. UE도 0 칸을 남기고 알림만 띄운다(CXD15). 0 칸은 번호 (0, 0, 0)·무게중심 (0, 0, 0)이라 셰이더가 (0, 0, 1)로 읽어 정점이 sim 정점 0에 붙는다 — 로그 문구에 이 결과를 적는다(UE와 같은 한계). 단 sim 정점 0이 고정(MaxDistance ≤ 0.1)이면 세 번호가 모두 고정이라 비율 칸이 0xFFFF(skin만 — `:765·821`)이고, 정점은 sim이 아니라 skin 위치를 쓴다.
 - 위치·위치 + 법선·위치 + tangent를 `GetPointBaryAndDistWithNormals`(아래)로 바꾼다.
 - 번호 셋은 삼각형 정점, 넷째는 0, `weight` 1이다.
 
@@ -136,9 +143,11 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
   - 그런 삼각형이 있으면, 그중 가장 가까운 거리만큼 상자를 더 늘려 겹치는 삼각형 전부가 후보다.
   - 없으면 후보가 없다.
   - 후보가 5개 미만이면 모든 삼각형을 쓴다.
-  - Rocks는 같은 원소를 번호 오름차순으로 둔다. UE BVH의 반환 순서와 달라 heap 배치(칸 순서)가 다를 수 있다. 가중 합은 같다(CXD16).
+  - 겹침 판정은 Chaos 그대로다: AABB는 double(float 꼭짓점에서), 경계를 포함한다(한 축이라도 "넘을 때"만 배제 — `C/Public/Chaos/AABBTree.h:351`). 상자를 늘리는 거리 d는 float `DistanceToTriangle`이고, 늘린 상자 반 크기는 1e-4 + d다(`Thicken`이 앞 상자를 다시 키운다).
+  - 이 후보는 전역 다섯 근처를 다 담지 못할 수 있다(둘째–다섯째가 상자 밖) — Rocks는 전수가 아니라 이 후보 규칙을 그대로 재현한다.
+  - Rocks는 후보 원소를 번호 오름차순으로 둔다. UE BVH의 반환 순서와 달라 heap 배치(칸 순서)가 다를 수 있고, 다섯째 자리에 같은 거리가 있으면 남는 삼각형도 다를 수 있다(CXD16).
 - 칸마다 다음을 한다.
-  - 번호 없음이면 `weight` 0, 넷째 0xFFFF, 나머지 0이다.
+  - 번호 없음이면 `weight` 0, 넷째 0xFFFF다. 나머지는 UE 기본 생성 값을 따른다: 세 `Vec4`는 (0, 0, 0, 1)(`Core/Public/Math/Vector4.h:144`), 앞 세 번호는 UE가 초기화하지 않으므로 Rocks는 0으로 정한다(UE 대조에서 이 세 번호는 비교하지 않는다).
   - 퇴화 삼각형이면 쿠킹 오류다(CXD15). UE는 매핑 전체를 비운다.
   - 아니면 영향 하나와 같은 칸을 채우고, `weight` = Kernel(거리, 반경)이다. Kernel은 `:427–437`이다: 반경 0이면 0, R = clamp(거리/반경, 0, 1), (1 − R²)³ — float.
 - 합 > 0이면 정규화한다.
@@ -184,7 +193,8 @@ UE `ClothingMeshUtils::GenerateMeshToMeshVertData`(`CRC/Private/Utils/ClothingMe
   - i > 0이면 위 전환 자료다. 대상은 LOD i(위치·저장된 sim 법선, tangent 없음·삼각형), 원천은 LOD i − 1이다.
   - i < 마지막이면 아래 전환 자료다. 원천은 LOD i + 1이다.
   - 둘 다 MaxDistance 없음·`smoothTransition` 거짓·영향 하나·반경 0이다. 그래서 비율 칸은 모두 0이다.
-- UE는 바인딩 때 천 사용 본을 섹션 bone map·`RequiredBones`에 더한다(`:656–709`). Rocks 스킨 LOD의 필요 본은 메시 본 전체이고(MeshAnimationAssets 6.5절 11), 천 skin은 `usedBoneIndices`로 본 행렬을 직접 읽으므로 더할 것이 없다.
+- UE는 바인딩 때 천 사용 본을 섹션 bone map·`RequiredBones`에 더한다(`:656–709`). Rocks 스킨 LOD의 필요 본은 메시 본 전체이고(MeshAnimationAssets 6.5절 11), 천 skin은 `usedBoneIndices`로 본 행렬을 직접 읽으므로 더할 것이 없다. LOD 본 지우기(`bonesToRemove` — MA5b 축소)가 들어오면 천 사용 본은 지우지 않는다(그 단계에서 MeshAnimationAssets 6.5절 11에 더한다).
+- UE는 메시가 ray tracing을 지원하면 LOD bias 매핑(`ClothMappingDataLODs[1..]` — `ClothingAsset.cpp:712–723` → `UpdateLODBiasMappings` `:340–460`)을 더 만든다. Rocks는 bias 0만 굽고 나머지는 ray tracing 단계로 미룬다(CXD9).
 
 ### 8.8 CX2a 함수와 시험
 
@@ -224,7 +234,9 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
 - **tether.**
   - 3 × 3 격자, 고정 행 하나 → Euclidean·geodesic 거리 손 계산.
   - 고정 섬 둘(양 끝 행)과 섬 합치기 순서.
-  - 섬 다섯 → 정렬·4개 자름. 같은 거리는 노드 번호로 정한다.
+  - 섬 다섯 → 정렬·4개 자름. Euclidean의 같은 거리는 노드 번호로 정한다(`TPair` 사전순).
+  - geodesic의 같은 거리 씨앗 둘·셋(대칭 격자) — 선택 정렬이 뒤집는 순서를 golden으로 고정한다.
+  - UE 정렬 옮김(`ClothUeAlgo.h`): 8개 이하 같은 키 뒤집힘, 9개 이상 quicksort, 깊이 한도 heap sort 경로를 각각 손 계산 값과 비교한다.
   - TetherEndsMask 우선.
   - 강성 0 → 없음.
   - map 길이 불일치 → 없음.
@@ -247,9 +259,9 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
   - MaxDistance 없음.
   - 퇴화 삼각형: 하나는 Warning·0 칸, 다섯은 오류.
   - tangent 없는 대상의 축.
-  - 삼각형 101개 메시의 후보 규칙이 전수와 같은 삼각형을 고름.
+  - 삼각형 101개 메시: 영향 하나는 후보 규칙이 전수와 같은 삼각형을 고름, 영향 다섯은 전역 다섯 근처 하나가 후보 상자 밖이라 전수와 다른 결과(UE 규칙 그대로).
 - **LOD 전환.** LOD 셋의 위·아래 자료 길이·끝 LOD 빔·비율 0.
-- **UE 대조.** 같은 입력을 UE 함수로 계산한 golden 값이다(UE 쪽 계산은 손으로 옮긴 식 — 렌더 RS9a1 방식). CX9 뒤에는 UE에서 가져온 천의 쿠킹 결과와 비교한다.
+- **UE 대조.** 같은 입력을 UE 함수로 계산한 golden 값이다(UE 쪽 계산은 손으로 옮긴 식 — 렌더 RS9a1 방식). CX9 뒤에는 UE에서 가져온 천의 쿠킹 결과와 비교한다. 단 UE 자산에 낡은 값이 남을 수 있는 칸(자기 충돌 정점·`NumFixedVerts` — 마스크를 바꾸면 UE는 `InverseMasses | Tethers`만 다시 계산한다(`ApplyParameterMasks` `:870`), tether 강성 0이면 옛 tether를 남긴다)은 자산 값이 아니라 UE 함수로 다시 계산한 값과 비교한다.
 
 ### 8.9 CX2b 처리기 흐름
 
@@ -259,7 +271,7 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
    - 천마다 원본 `ClothingData`를 깊은 복사한다(`CopyClothingData` — `ObjectRef`는 복사).
    - `lodMap`을 쿠킹 LOD로 옮긴다: 쿠킹 LOD k의 값 = 원본 `lodMap[원본 LOD 번호]`. 원본이 없어 뺀 LOD는 쿠킹 LOD가 아니므로 빠진다.
    - 8.3절 1–5를 계산한다.
-   - 공유 설정이 0번 천과 다르면 0번 값으로 맞추고 Warning `ClothSharedConfigAligned`를 낸다(2.2절 — UE `PropagateSharedConfigs`).
+   - 공유 설정은 맞추지 않는다. 로드 검증(7.4절 `ClothSharedConfig`)이 어긋난 값을 이미 막으므로 쿠킹은 늘 같은 값을 받는다. UE `PropagateSharedConfigs`(`ClothingAsset.cpp:1334·1564` — PostLoad·편집 때 조용히 퍼뜨림)에 대응하는 일은 편집 경로(CX9 — 한 천의 공유 설정을 바꾸면 모든 천에 퍼뜨림)가 한다(리뷰 반영 — 2.2절 정정).
    - 미사용 칸이면 Warning `ClothFeatureUnsupported`를 낸다(7.5절, 천마다 한 번).
 2. **비싼 계산**(미적중·verify만): tether·자기 충돌 정점·LOD 전환 자료(8.4–8.7절). 적중이면 너겟 part 2에서 읽는다.
 3. **섹션 바인딩.** 쿠킹 LOD k(원본 LOD s)의 `sourceLods[s].clothBindings`마다 다음을 한다.
@@ -274,7 +286,7 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
 6. **쓰기와 되돌리기.** 객체의 천 칸 가운데 쿠킹 값이 바뀌는 것을 쿠킹 값과 바꿔(`Move` 교환) 패키지를 쓰고, 성공·실패 모두 되돌린다(renderData와 같은 규칙).
    - 바뀌는 칸: `lodMap`·`usedBoneIndices`·`referenceBoneIndex`·`sharedConfig`, LOD마다 `simMesh`의 `weightMaps`·`boneData`·`selfCollisionVertices`·tether 둘·`fixedVertexCount`, 전환 자료 둘.
    - EditorOnly `ClothingLod::weightMaps`는 쿠킹 패키지에 저장되지 않는다.
-7. **경고 순서.** 메시 경고(쿠킹 LOD 순서) 다음에 천 경고를 천 번호 순서로 낸다. 천 하나 안에서는 1의 경고, 그다음 2–3의 경고 순서다. detail = 천 번호다. 새 `AssetDiagnosticCode`는 다음 넷이다: `ClothFeatureUnsupported`·`ClothBoneMissing`·`ClothSharedConfigAligned`·`ClothMappingDegenerate`.
+7. **경고 순서.** 메시 경고(쿠킹 LOD 순서) 다음에 천 경고를 천 번호 순서로 낸다. 천 하나 안에서는 1의 경고, 그다음 2–3의 경고 순서다. detail = 천 번호다. 새 `AssetDiagnosticCode`는 다음 셋이다: `ClothFeatureUnsupported`·`ClothBoneMissing`·`ClothMappingDegenerate`.
 
 ### 8.10 너겟
 
@@ -289,6 +301,7 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
   - 천마다: sim 위치·법선·index 비트, 켜진 원본 weight map(순서·대상·값 비트), LOD 세 값, `useGeodesicDistance`, `tetherStiffness` low·high 비트, 자기 충돌 켜짐·반경·cull 배수 비트.
   - 원본 LOD마다 `clothBindings`(섹션·천·천 LOD).
   - 1에서 매번 계산하는 값의 입력(본 이름·bone 가중치·공유 설정)은 비싼 계산에 닿지 않아 키 밖이다.
+  - 모든 배열은 길이를 앞에 넣는다(천 LOD 수·map 수·값 수·바인딩 수 — 비트를 이어 붙일 때 경계가 모호하지 않게).
 - **적중 판정.** part 수(3 + 장치면 LOD 수), 천 계산 값 읽기(천 수·LOD 수가 원본과 같음, 번호 범위는 5의 검증이 본다), 머리 읽기, 5의 검증이다.
 - **verify.** 천 계산 값 byte도 비교한다.
 
@@ -303,7 +316,7 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
 - **바인딩 오류.** 섹션 범위 밖·삼각형 0 섹션 → `InvalidSetting`.
 - **장치 없는 프로파일.** 천 섹션 값은 남고 매핑 stream은 비며, 천 계산 값은 있다.
 - **LOD.** 원본 LOD를 뺀 경우 `lodMap` 옮김과 바인딩 LOD 번호.
-- **경고.** 넷의 순서·detail이 적중에서도 같다.
+- **경고.** 셋의 순서·detail이 적중에서도 같다.
 - **되돌리기.** 쿠킹 뒤 에디터 객체의 천 칸이 원본 그대로다(성공·쓰기 실패 둘).
 - **패킹.**
   - 매핑 stream 위치(morph 다음·index 앞)·정렬.

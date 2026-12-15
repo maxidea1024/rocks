@@ -255,6 +255,17 @@ public:
                             Array<const sparks::VmLinkedModule*>& linked,
                             StringBuilderBase& reason) noexcept;
 
+    // 마지막 AddModule·AddModules가 더한 묶음(linked — 그 호출이 준 순서)을 runtime에서 뺀다: VM
+    // session에서 빼고 그 호출이 더한 host 묶음·클래스 ID를 자른다(34장 32.92절 e-D8 — 등록에
+    // 실패한 묶음을 고쳐 같은 runtime에 다시 더할 수 있게). 등록하지 않았거나 RegisterClasses가
+    // 되돌린 묶음에만 쓴다.
+    //   if (!runtime.RegisterClasses(linked.View(), reason)) {
+    //       runtime.RemoveAddedModules(linked.View());
+    //   }
+    // linked가 마지막으로 더한 묶음이 아니거나, 그 뒤 다른 모듈·host 묶음·클래스 ID가 더해졌거나,
+    // 그 모듈이 등록되어 있으면 계약 위반이다(Fatal — 자르기가 남의 것까지 자른다).
+    void RemoveAddedModules(Span<const sparks::VmLinkedModule* const> linked) noexcept;
+
     // 새 프로그램 modules(모듈 전체 — 경로 집합이 지금 모듈과 같다, 이 runtime보다 오래 산다)로
     // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
     // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
@@ -361,6 +372,28 @@ public:
 
     const sparks::BytecodeModule& ModuleAt(usize index) const noexcept {
         return modules_[index]->Module();
+    }
+
+    // ---- 기본값 탐침 주입(시험 전용 — 34장 32.92절 e-D8 리뷰 S3) ----
+
+    // 탐침 주입 종류다. Fail은 탐침 대조가 어긋난 것으로 보고(InvalidArgument), Hold는 탐침 객체를
+    // 회수하지 못한 것으로 둔다(파괴만 요청하고 수집하지 않는다 — 수집 실패와 같은 상태).
+    enum class ProbeInjection : uint8 {
+        None,
+        Fail,
+        Hold
+    };
+
+    // 이 호출 뒤 nth번째로 대조하는 탐침(1부터)에 kind를 주입한다. 0이면 주입하지 않는다.
+    void InjectProbe(uint32 nth, ProbeInjection kind) noexcept {
+        probeInjectAt_ = nth;
+        probeInjection_ = kind;
+        probeCount_ = 0;
+    }
+
+    // 마지막 InjectProbe 뒤 대조한 탐침 수다(건너뛴 대조는 세지 않는다).
+    uint32 InjectedProbeCount() const noexcept {
+        return probeCount_;
     }
 
     // 등록한 클래스 수다.
@@ -837,6 +870,24 @@ private:
     bool reloadRegistering_ = false;
     // 묶음 등록 중인지다(34장 32.92절 e-D8 — 탐침 대조는 묶음을 모두 등록한 뒤에 한다).
     bool groupRegistering_ = false;
+    // 이번 등록의 탐침 객체 하나를 회수하지 못했는지다(34장 32.92절 e-D8 리뷰 S3 — 그 타입은 객체가
+    // 남아 등록을 되돌릴 수 없으므로 남은 탐침 대조를 건너뛰고 되돌리지 않는다).
+    bool probeHeld_ = false;
+    // 탐침 주입(시험 전용)과 InjectProbe 뒤 대조한 탐침 수다.
+    uint32 probeInjectAt_ = 0;
+    ProbeInjection probeInjection_ = ProbeInjection::None;
+    uint32 probeCount_ = 0;
+    // 마지막 AddModule·AddModules가 더한 묶음이다(RemoveAddedModules의 계약 확인 — 시작 모듈
+    // 번호·수, 그 호출 앞뒤의 host 묶음·클래스 ID 수).
+    struct AddedGroup {
+        usize begin = 0;
+        usize count = 0;
+        usize bindingsBefore = 0;
+        usize scriptClassesBefore = 0;
+        usize bindingsAfter = 0;
+        usize scriptClassesAfter = 0;
+    };
+    AddedGroup lastAdded_;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     // reload로 바뀐 옛 revision이다(32.4절 a-D5 — VM과 클래스 기록의 캡처가 참조하지 않으면
