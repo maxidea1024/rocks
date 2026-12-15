@@ -83,12 +83,14 @@ struct VerifiedCompile {
 };
 
 // `--out`(out)의 목록 파일(program) 폴더 기준 상대 경로를 folder에 쓴다(`/` 구분, 같은 폴더면 빈
-// 값 — 7.5절 개정 24). 두 경로는 작업 폴더 기준 절대 경로로 만든 뒤 문자 단위로 비교한다. 값
-// false는 out이 목록 폴더 밖이거나 비교할 수 없는 경로(다른 루트·드라이브 상대 등)다. 실패: 할당
-// 실패, 작업 폴더를 읽지 못함(그 원인).
+// 값 — 7.5절 개정 24). 두 경로는 작업 폴더 기준 절대 경로로 만든 뒤 구간 단위로 비교한다(Windows는
+// ASCII 대소문자를 가리지 않는다 — folder는 out의 표기다). 값 false는 out이 목록 폴더 밖(다른 루트
+// 포함)이다. 실패: 경로로 쓸 수 없는 값은 그 원인(InvalidArgument·Unsupported), 작업 폴더를 읽지
+// 못함 NotFound, 할당 실패 OutOfMemory.
+//
 //   String folder(allocator);
-//   auto inside = ProgramModuleFolder(allocator, "Out/Sparks/Modules", "Out/Sparks/P.json",
-//   folder);
+//   auto inside = ProgramModuleFolder(allocator, "Out/Sparks/Modules",
+//                                     "Out/Sparks/P.json", folder);
 //   // inside.Value() == true, folder == "Modules"
 Result<bool> ProgramModuleFolder(Allocator& allocator, StringView out, StringView program,
                                  String& folder) noexcept;

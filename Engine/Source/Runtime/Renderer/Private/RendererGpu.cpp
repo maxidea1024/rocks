@@ -7699,6 +7699,32 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogBindings = fogCopy.Value();
         }
 
+        // 지역 안개 볼륨(40.5e절 LFV1·40.5f절 LFV2): 머리·볼륨 값과 tile 목록을 올린다(없으면
+        // 머리만). 볼륨 안개 MaterialSetup과 안개 pass가 같은 buffer를 읽는다.
+        GraphBufferView localFogVolumeData;
+        GraphBufferView localFogVolumeTiles;
+        if (drawMaterials && view.fog) {
+            Array<shader::ShaderFloat4> fogVolumeData(*allocator_);
+            if (auto packed =
+                    PackLocalFogVolumeData(view.localFogVolumes, view.localFogVolumeLighting,
+                                           view.localFogVolumeSkyColor, fogVolumeData);
+                !packed) {
+                return packed;
+            }
+
+            auto fogVolumeView =
+                UploadFloat4Buffer(graph, fogVolumeData.View(), "LocalFogVolumeData");
+            auto fogVolumeTiles = UploadUintBuffer(graph, view.localFogVolumes.tileData.View(),
+                                                   "LocalFogVolumeTiles");
+            if (!fogVolumeView || !fogVolumeTiles) {
+                return Result<void>::Failure(!fogVolumeView ? fogVolumeView.Error()
+                                                            : fogVolumeTiles.Error());
+            }
+
+            localFogVolumeData = fogVolumeView.Value();
+            localFogVolumeTiles = fogVolumeTiles.Value();
+        }
+
         // 볼륨 안개(40.5b절 VF2 — UE ComputeVolumetricFog: 조명·그림자 뒤, 안개 pass 앞)다. 안개
         // pass· 투명 pass가 적분 볼륨을 읽는다(끄면 1×1×1 — 적용 표지 0이라 읽지 않는다).
         GraphTexture volumetricFogIntegrated;
@@ -7725,6 +7751,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
             volumeInputs.distantSkyLightLut = skyDistantLight;
+            volumeInputs.localFogVolumeData = localFogVolumeData;
+            volumeInputs.localFogVolumeTiles = localFogVolumeTiles;
             if (volumetricFogHistoryUsable) {
                 auto history = graph.ImportTexture(volumetricFogHistoryEntry->scattering,
                                                    "VolumetricFogScatteringHistory");
@@ -7812,26 +7840,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.bindings = fogBindings;
             fogInputs.distantSkyLightLut = skyDistantLight;
             fogInputs.volumetricFogIntegrated = volumetricFogIntegrated;
-            // 지역 안개 볼륨(40.5e절 LFV1): 머리·볼륨 값과 tile 목록을 올린다(없으면 머리만).
-            Array<shader::ShaderFloat4> fogVolumeData(*allocator_);
-            if (auto packed =
-                    PackLocalFogVolumeData(view.localFogVolumes, view.localFogVolumeLighting,
-                                           view.localFogVolumeSkyColor, fogVolumeData);
-                !packed) {
-                return packed;
-            }
-
-            auto fogVolumeView =
-                UploadFloat4Buffer(graph, fogVolumeData.View(), "LocalFogVolumeData");
-            auto fogVolumeTiles = UploadUintBuffer(graph, view.localFogVolumes.tileData.View(),
-                                                   "LocalFogVolumeTiles");
-            if (!fogVolumeView || !fogVolumeTiles) {
-                return Result<void>::Failure(!fogVolumeView ? fogVolumeView.Error()
-                                                            : fogVolumeTiles.Error());
-            }
-
-            fogInputs.localFogVolumeData = fogVolumeView.Value();
-            fogInputs.localFogVolumeTiles = fogVolumeTiles.Value();
+            // 지역 안개 볼륨(40.5e절 LFV1 — 볼륨 안개 앞에서 올린 buffer)이다.
+            fogInputs.localFogVolumeData = localFogVolumeData;
+            fogInputs.localFogVolumeTiles = localFogVolumeTiles;
             fogInputs.localFogVolumeSkyIrradiance = sky.irradiance;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {

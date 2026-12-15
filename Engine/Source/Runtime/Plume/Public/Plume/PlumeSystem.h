@@ -21,6 +21,10 @@
 #include <Plume/PlumeStoredParameter.h>
 #include <Plume/PlumeWarmup.h>
 
+#if ROCKS_WITH_EDITOR_DATA
+#include <NodeGraph/GraphDocument.h>
+#endif
+
 namespace rocks {
 
 // Plume 효과 시스템 자산이다(Docs/Design/Plume/04-AssetModel.ko.md 4.2·4.11.3절, UE
@@ -41,7 +45,7 @@ public:
         : emitters(allocator), userParameters(allocator), userParameterObjects(allocator)
 #if ROCKS_WITH_EDITOR_DATA
           ,
-          inlineScripts(allocator)
+          graph(allocator), graphLayout(allocator), inlineScripts(allocator)
 #endif
     {
     }
@@ -75,6 +79,10 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
     // 쿠킹 때 컴파일 결과를 다듬는 선택이다(UE bBakeOutRapidIteration 등 — 편집 전용).
     ROCKS_PROPERTY(EditorOnly) PlumeCookOptions cookOptions;
+    // 시스템 그래프다(시스템 생성·갱신 출력 노드와 Plume.EmitterRef — UE 시스템 스크립트 source
+    // 하나를 두 단계가 함께 쓴다, PUD81).
+    ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
+    ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;
     // 시스템 안 인라인 모듈이다(UE ScratchPadScripts).
     ROCKS_PROPERTY(EditorOnly) ObjectRefArray<PlumeScript> inlineScripts;
     ROCKS_PROPERTY(EditorOnly)

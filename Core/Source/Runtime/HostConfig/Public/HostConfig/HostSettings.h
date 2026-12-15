@@ -46,7 +46,10 @@
 // 수명: LogHost·TraceController·엔진보다 오래 산다(LogHost::Stop이 변경 알림을 뺀다). 프로세스
 // 기본 문맥은 하나다(processDefault가 참인 둘을 함께 살리면 두 번째 Initialize가 AlreadyExists다).
 // 둘째 호스트 문맥(Strata Tryout 설정 문맥 — Docs/Design/RocksStrata 39장 STD218)은
-// processDefault = false로 만들고 명시 묶음(cvar::SnapshotBinding)으로만 읽는다.
+// processDefault = false로 만들고 명시 묶음으로만 읽는다. 둘째 문맥의 Initialize·CompleteStartup·
+// Sync는 게시하므로 묶음 없이 부르면 호출 스레드가 그 문맥에 묶인다 — boot는 첫 문맥 snapshot 묶음
+// (cvar::SnapshotBinding) 안에서, 그 문맥으로 엔진을 돌리는 범위는 cvar::ContextLaneBinding 안에서
+// 한다(ConfigSystem 5.4절 개정 19).
 // 스레드: 만든 스레드(게임 스레드)에서만 쓴다.
 namespace rocks {
 

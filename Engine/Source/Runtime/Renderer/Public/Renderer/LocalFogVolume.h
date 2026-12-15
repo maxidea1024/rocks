@@ -37,7 +37,12 @@ inline constexpr double LocalFogVolumeSafeFalloff = 1.0;
 inline constexpr double LocalFogVolumeFalloffScale = 0.01;
 // 셰이더 인스턴스 값의 float4 수와 머리 float4 수다(PackLocalFogVolumeData).
 inline constexpr uint32 LocalFogVolumeInstanceFloat4Count = 7;
-inline constexpr uint32 LocalFogVolumeHeaderFloat4Count = 4;
+inline constexpr uint32 LocalFogVolumeHeaderFloat4Count = 5;
+// 볼륨 안개 주입 최대 밀도 기본값(1/cm — UE r.LocalFogVolume.MaxDensityIntoVolumetricFog)과
+// froxel 매질 상수(UE MaterialSetupCS — 반경 밀도 보정 지수, froxel 두께 하한 cm)다(40.5f절 LFV2).
+inline constexpr float LocalFogVolumeDefaultMaxDensityIntoVolumetricFog = 0.01f;
+inline constexpr double LocalFogVolumeFroxelRadialExponent = 0.82;
+inline constexpr double LocalFogVolumeFroxelMinThickness = 1.0e-4;
 // 하늘 픽셀의 광선 깊이(cm — UE splat의 DeviceZ 하한처럼 모든 볼륨 너머, 셰이더
 // HeightFogLocalFogVolumeSkyDistance와 같다)다.
 inline constexpr double LocalFogVolumeSkyDistance = 1.0e13;
@@ -48,6 +53,10 @@ struct LocalFogVolumeSettings {
     float globalStartDistance = LocalFogVolumeDefaultGlobalStartDistance;
     uint32 tilePixelSize = LocalFogVolumeDefaultTilePixelSize;
     uint32 tileMaxInstanceCount = LocalFogVolumeDefaultTileMaxInstanceCount;
+    // 볼륨 안개가 그려지는 view에서 볼륨을 볼륨 안개에 넣는가와 그 최대 밀도(1/cm, ≥ 0)다(40.5f절
+    // LFV2 — UE r.LocalFogVolume.RenderIntoVolumetricFog·MaxDensityIntoVolumetricFog).
+    bool renderIntoVolumetricFog = true;
+    float maxDensityIntoVolumetricFog = LocalFogVolumeDefaultMaxDensityIntoVolumetricFog;
 };
 
 // view 하나의 볼륨 값이다(translated world — 카메라가 원점).
@@ -86,6 +95,12 @@ struct LocalFogVolumeView {
     Array<uint32> tileData;
     uint32 tileStride = 0;
     float globalStartDistance = LocalFogVolumeDefaultGlobalStartDistance;
+    // 볼륨 주입(40.5f절 LFV2): 볼륨이 있고 이 view가 볼륨 안개를 그리며 설정이 켜졌을 때 참이다
+    // (렌더러가 view 판정 뒤 채운다 — BuildLocalFogVolumeView는 거짓으로 둔다). 최대 밀도와 볼륨
+    // 안개 발광 켬(render.volumetric_fog.emissive — 볼륨 발광도 따른다)은 머리 4칸이다.
+    bool intoVolumetricFog = false;
+    float maxDensityIntoVolumetricFog = LocalFogVolumeDefaultMaxDensityIntoVolumetricFog;
+    bool volumetricFogEmissive = true;
 };
 
 // 장면 표에서 view 목록을 만든다: 보이는 항목 중 두 소멸이 모두 0인 것을 빼고, 키 (127 − 우선순위,
@@ -130,15 +145,19 @@ struct LocalFogVolumeSample {
     double transmittance = 1.0;
 };
 
-// 볼륨 하나의 기여다(UE GetLFVInstanceContribution — 볼륨 안개 구간 제외 없음). rayDirection은
-// 카메라(원점)에서 나가는 단위 방향, depthDistance는 깊이 버퍼까지 거리(cm)다.
+// 볼륨 하나의 기여다(UE GetLFVInstanceContribution). rayDirection은 카메라(원점)에서 나가는 단위
+// 방향, depthDistance는 깊이 버퍼까지 거리(cm)다. excludeDistance(cm)는 볼륨 안개가 덮는 앞
+// 구간이다(40.5f절 LFV2 — 볼륨 주입일 때 볼륨 원평면 거리 ÷ cos, 아니면 0). 구간을 시작·깊이로
+// 자른 뒤 그 거리로 민다(깊이가 더 가까우면 기여 없음).
 ROCKS_RENDERER_API LocalFogVolumeSample EvaluateLocalFogVolume(
     const LocalFogVolumeInstance& instance, const Vec3d& rayDirection, double depthDistance,
-    double globalStartDistance, const LocalFogVolumeLighting& lighting) noexcept;
+    double globalStartDistance, const LocalFogVolumeLighting& lighting,
+    double excludeDistance = 0.0) noexcept;
 
-// 안개 pass의 볼륨 buffer 값이다(Fog/LocalFogVolumeCommon.rsh 머리 + 볼륨마다 일곱): 0 (tile px,
-// tile 가로 수, tile 칸 수, 볼륨 수), 1 (directional 색, 전역 시작 거리), 2 (directional 방향 —
-// 광원 쪽, 0), 3 (sky 색 × volumetric 배율, 0)이다. lighting.sky는 쓰지 않는다(셰이더가 SH로 계산).
+// 안개 pass·볼륨 안개 MaterialSetup의 볼륨 buffer 값이다(Fog/LocalFogVolumeCommon.rsh 머리 +
+// 볼륨마다 일곱): 0 (tile px, tile 가로 수, tile 칸 수, 볼륨 수), 1 (directional 색, 전역 시작
+// 거리), 2 (directional 방향 — 광원 쪽, 0), 3 (sky 색 × volumetric 배율, 0), 4 (볼륨 주입 1·0,
+// 최대 밀도, tile 세로 수, 볼륨 안개 발광 1·0)이다. lighting.sky는 쓰지 않는다(셰이더가 SH로 계산).
 // 오류: 할당 실패.
 ROCKS_RENDERER_API Result<void> PackLocalFogVolumeData(const LocalFogVolumeView& view,
                                                        const LocalFogVolumeLighting& lighting,
@@ -148,6 +167,24 @@ ROCKS_RENDERER_API Result<void> PackLocalFogVolumeData(const LocalFogVolumeView&
 // 볼륨들을 뒤 → 앞 순서로 합성한다(L = L·Tᵢ + Lᵢ, T = T·Tᵢ — UE GetLFVContribution).
 ROCKS_RENDERER_API LocalFogVolumeSample EvaluateLocalFogVolumes(
     Span<const LocalFogVolumeInstance> backToFront, const Vec3d& rayDirection, double depthDistance,
-    double globalStartDistance, const LocalFogVolumeLighting& lighting) noexcept;
+    double globalStartDistance, const LocalFogVolumeLighting& lighting,
+    double excludeDistance = 0.0) noexcept;
+
+// 볼륨 안개 froxel 하나의 지역 안개 매질 합이다(40.5f절 LFV2 — UE MaterialSetupCS
+// USE_LOCAL_FOG_VOLUMES, 셰이더 LocalFogVolumeFroxelMedium과 같은 식). 소멸은 1/cm다.
+struct LocalFogVolumeMedium {
+    Vec3d scattering;
+    double extinction = 0.0;
+    Vec3d emissive;
+};
+
+// position은 froxel 표본의 translated world 위치(카메라 원점), frontDistance·backDistance는 froxel
+// 앞·뒤 면까지 카메라 거리(cm)다. 목록 전체를 본다(셰이더는 tile 목록 — 컬링이 구 밖을 뺄 뿐이라
+// 값이 같다). maxDensity는 볼륨마다 소멸 상한(1/cm), emissive가 거짓이면 발광 0이다.
+// 예: 구 중심 froxel(fade 1) — 소멸 = min(최대, 0.01·(−ln(A − AB + B))), A = e^(−높이), B =
+// e^(−σr).
+ROCKS_RENDERER_API LocalFogVolumeMedium EvaluateLocalFogVolumeFroxelMedium(
+    Span<const LocalFogVolumeInstance> volumes, const Vec3d& position, double frontDistance,
+    double backDistance, double globalStartDistance, double maxDensity, bool emissive) noexcept;
 
 } // namespace rocks::render

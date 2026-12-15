@@ -97,7 +97,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 | VF2r | sky 항·덮어쓰기 색 UE 정정(skyLightColor 곱, sky 배율 조건, 덮어쓰기 sky SH 계수·대기 ambient, 덮어쓰기 directional 휘도·대상), CPU 참조 sky 입력, 장면 Y sky run 둘 | VF4·LFV1 |
 | LFV1 | `LocalFogVolumeComponent`(CM11)·렌더 데이터·해석 평가(height fog pass 안 합성)·tile 컬링 | VF2 |
 | LFV2 | 볼륨 안개 안 voxel화 | LFV1·VF3 |
-| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) | VF2 |
+| LS1 | 광선 축 가림(안개 내산란 곱)·bloom(가산) — LS1a 데이터·CPU 참조, LS1b GPU·장면 LS, LS1c TAA(40.5g절) | VF2 |
 | VF5 | 볼륨 머티리얼 voxel화(머티리얼 볼륨 domain 뒤) | 머티리얼 볼륨 domain |
 | VC·HV | 볼륨 구름·이종 볼륨(각자 설계 장) | — |
 
@@ -332,7 +332,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: 볼륨 A 0.2139, A·B 겹침 파랑 0.2200(CPU 0.2200), 우선순위 바꿈 0.2927(CPU 0.2929), 볼륨 밖 tile 37개(LFV 없는 run과 byte 같음), height fog 켬 0.2139.
   - **D3D11 첫 컴파일 시간(주의).** 쿠킹 캐시를 비운 뒤 D3D11 self-test는 런타임 셰이더 컴파일(FXC)이 25분 제한을 두 번 넘겼다. 원인은 교착이 아니다. `DeferredLightingPixel` 같은 큰 job이 worker 하나에 몰려 차례로 돌았다(단독 FXC /O3 44초, 나머지 worker 9개는 대기). 캐시가 찬 뒤 실행은 255초에 PASS했다. 작업 분배는 셰이더 컴파일 시간 단축 과제로 넘긴다.
 
-#### 40.5f LFV2 세부(개정 406)
+#### 40.5f LFV2 세부(개정 406, 구현 기록 개정 407)
 
 근거(UE 5.8): S/VolumetricFog.usf:184–283(`MaterialSetupCS`의 `USE_LOCAL_FOG_VOLUMES` 구간), S/LocalFogVolumes/LocalFogVolumeCommon.ush:355–383(`GetLFVInstanceContribution` 볼륨 구간 제외), R/LocalFogVolumeRendering.cpp:30–40·94–97·134–141(CVar·조건), R/DeferredShadingRenderer.cpp:2276–2282·3823–3833(fog pass 합성 조건), R/VolumetricFog.cpp:1462(`VolumetricFogMaxDistance`), R/SceneCore.cpp:430(시작 + 거리).
 
@@ -373,5 +373,52 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (9) `max_density_into_volumetric_fog` 0: 볼륨 A가 볼륨 구간 안이라 해석 평가도 빠진다. 화면이 (7)과 같다(±1).
     - (10) `render_into_volumetric_fog` 0: LFV1 경로다. 볼륨 A 중심 픽셀이 CPU(해석 LFV를 볼륨 안개 아래에 합성)와 같고 (8)과 다르다.
 - **UE와 다른 점(주의).** 제외 거리 cos 문턱(위)만 다르다. 인스턴스 값 fp32는 LFV1과 같다.
+- **구현 기록(개정 407, push cc0028802).**
+  - 셰이더: `Fog/LocalFogVolumeCommon.rsh`에 `LocalFogVolumeInVolumetricFog`·`LocalFogVolumeFroxelMedium`을 더했다. `LocalFogVolumeContribution`이 볼륨 안개 제외 거리를 인자로 받는다(머리 4.x가 0이면 쓰지 않는다). `VolumetricFog.rsf` MaterialSetup이 주입이면 매질을 더한다. 볼륨 안개 파라미터 구조체에 `localFogVolumeData`·`localFogVolumeTiles`를 더했고 MaterialSetup만 묶는다.
+  - CPU: `EvaluateLocalFogVolumeFroxelMedium`, `EvaluateLocalFogVolume(s)`의 제외 거리 인자(기본 0), `VolumetricFogColumnInputs::localFogVolumes`다. 주입 여부·최대 밀도·볼륨 안개 발광 켬은 렌더러가 view 판정 뒤 `LocalFogVolumeView`에 채운다.
+  - 단위 시험: `Renderer_LocalFogVolumeExcludesVolumetricFogRange`, `Renderer_LocalFogVolumeFroxelMedium`, `VolumetricFog_LocalFogVolumeColumnMatchesAnalytic`, 머리 다섯째 칸(`Renderer_LocalFogVolumePacksData`). 높이 소멸이 0이면 froxel 매질도 0이다(coverage 곱 — 해석 평가와 같다).
+  - **스펙 정정 — 장면 LF (10).** 주입 경로와 해석 경로는 같은 매질을 다르게 적분해 값이 가깝다(A 픽셀 차이 약 1.3%). 그래서 "(8)과 다르다"를 허용 오차로 판정할 수 없다. 두 경로 차이가 CPU가 예측한 차이와 부호가 같고 크기가 그 반 안인지 본다(우선순위 run과 같은 방식). 주입 run이 지역 안개 없는 run (7)보다 밝은지도 본다.
+  - 장면 LF 볼륨 안개 run은 시간 재투영을 끈 한 프레임이다. A 표본 픽셀은 froxel 중심 바로 옆(55, 135)이고, CPU는 적용 셰이더 xy 삼선형처럼 이웃 froxel 넷의 중심 광선 열을 섞는다(허용 오차 5% — 장면 Y와 같다). 볼륨에서 먼 픽셀은 tile과 이웃 tile 여덟이 모두 비어 있는 것만 본다.
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 볼륨 주입 A 픽셀 0.2068(CPU 0.2071), 주입 끔 0.2094(CPU 0.2098), 지역 안개 없는 run 0.0954, 볼륨에서 먼 픽셀 15360개가 지역 안개 없는 run과 같음. 기존 장면 LF 값은 그대로다.
+
+#### 40.5g LS1 세부(개정 408)
+
+근거(UE 5.8): R/LightShaftRendering.cpp:18–75(CVar), :77–123(화면 위치·켜는 조건), :143–188(`GetLightShaftParameters`), :300–412(다운샘플·TAA·방사 흐림·설정 pass), :414–506(가림), :508–660(bloom), S/LightShaftShader.usf(전체), S/HeightFogPixelShader.usf:186–189(가림 적용), R/DeferredShadingRenderer.cpp:3722–3731·4092–4096(프레임 위치), E/Classes/Components/DirectionalLightComponent.h:28–49·E/Private/Components/DirectionalLightComponent.cpp:431–442·1033–1034(가림 속성·광원 위치), E/Classes/Components/LightComponent.h:245–265·E/Private/Components/LightComponent.cpp:492–495(bloom 속성).
+
+- **광원 속성(World — CM).**
+  - `DirectionalLightComponent`: `enableLightShaftOcclusion`(거짓), `occlusionMaskDarkness`(0.05, [0, 1]), `occlusionDepthRange`(100000 cm, ≥ 0 — UE UI 0–500000), `lightShaftOverrideDirection`(0 벡터 — 0이면 광원 방향을 쓴다)다.
+  - `LightComponent`(UE와 같은 자리 — 지금은 directional만 읽는다): `enableLightShaftBloom`(거짓), `bloomScale`(0.2, ≥ 0 — UI 0–10), `bloomThreshold`(0, ≥ 0 — UI 0–4), `bloomMaxBrightness`(100, ≥ 0 — UI 0–100), `bloomTint`(흰색, sRGB 8 bit — 렌더 데이터는 선형으로 바꾼다, UE `FLinearColor(FColor)`)다.
+  - setter는 UE `Set*`와 같다. 새 반사 필드는 stable ID를 등록한다.
+- **렌더 데이터.** `RenderLightDesc`에 같은 값을 둔다(directional만 의미가 있다): 가림 켬·어둡기·깊이 범위, 광원 축 방향(world 단위 벡터 — 덮어쓰기가 없으면 광원 쪽 방향), bloom 켬·배율·문턱·최대 밝기·tint(선형)다. 게임 lane의 광원 읽기가 채운다.
+- **CVar(UE 기본값).** `render.light_shaft.quality`(1, 0/1 — UE `r.LightShaftQuality`), `.allow_taa`(1 — `r.LightShaftAllowTAA`, LS1c), `.downsample_factor`(2, [1, 8]), `.blur_passes`(3, [0, 16] — UE는 상한 없음, 주의), `.first_pass_distance`(0.1, [0, 1])다. 흐림 표본 수 12는 셰이더 상수다(UE `r.LightShaftNumSamples`는 읽기 전용 — 셰이더 define). `r.LightShaftRenderToSeparateTranslucency`(0)는 두지 않는다(주의 — 장면 색에 더한다).
+- **켜는 조건.** 설정이 켜져 있고 view에 조명이 있으며(Unlit·Wireframe 등은 끈다 — UE Lighting show flag), directional 광원이고, 광원 화면 위치의 w > 0이다(광원이 카메라 앞).
+  - 광원 위치는 카메라 + 광원 축 방향 × 2097152 cm(UE `WORLD_MAX`)이다. 화면 위치는 view의 world → clip 행렬(jitter 포함 — UE `View.WorldToScreen`)로 구한다.
+- **자원.** 다운샘플 크기 = ceil(view 크기 / downsample_factor)다. 형식은 RG11B10Ufloat다(UE `PF_FloatRGB`). 가림 결과 없음은 1×1 흰색이다(UE `GetWhiteDummy`).
+- **셰이더(UE 식 그대로 — `Lighting/LightShaft.rsf`).**
+  - 매개변수: 흐림 원점(텍스처 공간 — UE `TextureSpaceBlurOrigin`), 종횡비와 역수, UV 최소·최대(bilinear 안전 — UE `UVViewportBilinearMin·Max`), (1/깊이 범위, bloom 배율, 1, 가림 어둡기), (tint, 문턱), 최대 밝기, 흐림 (표본 수, 첫 pass 거리, pass 번호)다.
+  - 다운샘플(가림): 장면 view 깊이 d로 mask = saturate(d / 깊이 범위)다. edge = (1 − 8·u(1 − u)·v(1 − v))⁴(정규화 view UV)이고, 출력 x = max(mask, edge)다.
+  - 다운샘플(bloom): 휘도 L = max(dot(C, (0.3, 0.59, 0.11)), 6.10352e-5), 조정 = clamp(L − 문턱, 0, 최대 밝기), bloom = 배율 × C / L × 조정 × 2다. 거리 mask = saturate((d − 0.5·범위) / 범위), 원점 mask = 1 − saturate(2·|원점 − uv·역종횡비|)다. 출력 rgb = bloom × tint × 거리 mask × (1 − edge) × 원점 mask²다. C는 pre-exposure가 곱해진 장면 색이다(UE와 같다).
+  - 방사 흐림(pass i): 배율 = (0.4 × 12)^i, 벡터 = (원점 − uv·역종횡비) × min(첫 pass 거리 × 배율, 1)이다. 12 표본(k/12 간격, UV 최소·최대로 자름)의 평균이다.
+  - 가림 마무리: o = lerp(어둡기, 1, x²)를 lerp(o, 1, saturate(0.2·|원점 − uv·역종횡비|))로 원점에서 멀수록 1로 보낸다.
+  - bloom 적용: 흐린 결과를 view 사각형에 그려 장면 색 rgb에 더한다(혼합 One·One, 알파 쓰지 않음 — UE `CW_RGB`).
+- **프레임 위치(두 경로 같음).**
+  - 가림은 조명 뒤, 안개 pass 앞이다(UE `RenderLightShaftOcclusion`). 장면의 directional 중 가림 켬인 광원마다 view에 그린다. 여럿이면 광원 순서상 마지막이 남는다(UE와 같다 — 출력 하나를 덮어쓴다).
+  - 안개 pass가 가림 텍스처를 view UV(UV 최소·최대로 자름)로 bilinear 표본해 안개 내산란 rgb에 곱한다. 지역 안개·볼륨 안개 결합 뒤, 노출 전이다(UE HeightFogPixelShader 순서).
+  - bloom은 투명 합성 뒤, 후처리 앞에 광원마다 더한다(UE `RenderLightShaftBloom`).
+  - 가림은 MSAA면 resolve된 깊이를, bloom은 resolve된 장면 색을 읽는다.
+- **CPU 참조(`Renderer/LightShaft.h`).** 매개변수 계산(`ComputeLightShaftParameters` — 흐림 원점·종횡비·UV 범위·광원 화면 위치 w)과 pass 넷(다운샘플 둘·방사 흐림·가림 마무리)을 작은 영상에 셰이더와 같은 식(fp64, bilinear 표본 포함)으로 돌린다.
+- **나눔.**
+  - LS1a: 광원 속성·렌더 데이터·광원 읽기·CVar·CPU 참조·단위 시험이다.
+  - LS1b: 셰이더·pass·안개 적용·bloom 가산·장면 LS(형식 넷)다.
+  - LS1c: 광선 축 TAA(UE `ETAAPassConfig::LightShaft` — 가림은 view 하나, bloom은 광원마다 history)다. 그 전에는 TAA view에서도 흐림만 한다(주의 — 깜빡임이 UE보다 많을 수 있다).
+- **시험.**
+  - 단위(World·WorldIntegration): 속성 기본값·setter 범위, 광원 읽기(tint 선형 변환, 덮어쓰기 방향 0이면 광원 방향).
+  - 단위(Renderer): 화면 위치(광원이 화면 가운데·뒤쪽이면 w ≤ 0), 다운샘플 식(edge·거리·원점 mask 한 점씩), 방사 흐림(원점 쪽 상수 영상은 그대로, 한 점 영상의 흐림 꼬리 방향), 가림 마무리(원점 근처 x 0 → 어둡기, 원점에서 멀면 1).
+  - Sandbox 장면 LS(형식 넷): 카메라 앞쪽 위에 낮은 해(directional, 광원 축이 화면 안), 상자 하나가 해를 가린다, 균일 height fog, 회색 하늘 대신 장면 색 0.
+    - (1) 가림·bloom 끔 run은 LS1 이전과 byte 같다.
+    - (2) 가림 켬: 가림 텍스처 readback이 CPU 참조(같은 깊이 readback으로 pass 넷)와 같다(허용 오차 — RG11B10). 상자 뒤 안개 픽셀 = 가림 끔 run 안개 × 가림 값이다.
+    - (3) bloom 켬: 더해진 색(bloom run − 끔 run)이 CPU 참조(끔 run 장면 색 readback으로 pass 셋)와 같다.
+    - (4) 광원이 카메라 뒤인 run과 `render.light_shaft.quality` 0 run은 (1)과 같다.
+    - (5) Unlit 보기 모드 run은 가림·bloom이 없다.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)

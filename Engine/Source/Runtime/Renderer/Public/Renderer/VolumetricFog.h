@@ -18,6 +18,8 @@
 //   view.fogConstants);
 namespace rocks::render {
 
+struct LocalFogVolumeView;
+
 struct RenderView;
 
 // view의 볼륨 안개다. enabled가 거짓이면 다른 값은 읽지 않는다.
@@ -119,6 +121,9 @@ struct VolumetricFogColumnInputs {
     Vec3d toLight;
     Vec3d skyLighting;
     bool emissive = true;
+    // 지역 안개 볼륨 주입(40.5f절 LFV2 — 없으면 null)이다. intoVolumetricFog가 참이면 slice마다
+    // froxel 매질(EvaluateLocalFogVolumeFroxelMedium — 볼륨 발광은 emissive를 따른다)을 더한다.
+    const LocalFogVolumeView* localFogVolumes = nullptr;
 };
 
 // 한 열의 (내산란 rgb, 투과율)을 원평면까지 적분한다(UE FinalIntegrationCS — froxel 중심 표본, 노출

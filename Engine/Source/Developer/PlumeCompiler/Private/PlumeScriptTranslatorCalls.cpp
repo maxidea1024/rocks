@@ -4,6 +4,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Plume/PlumeEmitterNameRules.h>
 #include <Plume/PlumeScriptRole.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
@@ -194,7 +195,7 @@ bool PlumeScriptTranslator::CheckCallName(uint32 node, StringView callName) noex
     bool valid = !callName.IsEmpty() &&
                  callName.Find(TranslatorNameSeparator, StringComparison::CaseSensitive) ==
                      StringView::NotFound;
-    for (const StringView reserved : TranslatorReservedNamespaces) {
+    for (const StringView reserved : PlumeReservedNamespaces) {
         valid = valid && !EqualsIgnoringAsciiCase(callName, reserved);
     }
 

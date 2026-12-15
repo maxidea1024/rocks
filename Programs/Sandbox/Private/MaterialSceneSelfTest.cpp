@@ -5813,8 +5813,22 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
-    desc.localFogVolume.enabled = mode != LocalFogVolumeSceneMode::Off;
+    desc.localFogVolume.enabled =
+        mode != LocalFogVolumeSceneMode::Off && mode != LocalFogVolumeSceneMode::VolumetricFog;
     desc.localFogVolume.tilePixelSize = LocalFogVolumeSceneTilePixelSize;
+    // 볼륨 안개 run(40.5f절 LFV2)은 한 프레임이라 시간 재투영을 끈다(froxel 중심 표본 — CPU 열과
+    // 같다).
+    const bool volumetric = LocalFogVolumeSceneVolumetric(mode);
+    desc.localFogVolume.renderIntoVolumetricFog =
+        mode != LocalFogVolumeSceneMode::NotIntoVolumetricFog;
+    if (mode == LocalFogVolumeSceneMode::ZeroDensity) {
+        desc.localFogVolume.maxDensityIntoVolumetricFog = 0.0f;
+    }
+
+    if (volumetric) {
+        desc.volumetricFog.temporalReprojection = false;
+    }
+
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.screenSpaceReflectionQuality = 0;
@@ -5869,9 +5883,9 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     packet.changes.localFogVolumeAdds =
         Span<const render::RenderLocalFogVolumeAdd>(volumes, LocalFogVolumeSceneVolumeCount);
-    if (mode == LocalFogVolumeSceneMode::HeightFog) {
+    if (mode == LocalFogVolumeSceneMode::HeightFog || volumetric) {
         packet.changes.fogChanged = true;
-        packet.changes.fog = LocalFogVolumeSceneFog();
+        packet.changes.fog = LocalFogVolumeSceneFog(volumetric);
     }
 
     render::RenderGraphDesc graphDesc;
@@ -5897,7 +5911,12 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
             const render::RenderViewResult& result = renderer.Views()[0];
             out.view = result.view;
             out.fogConstants = result.fogConstants;
+            out.volumetricFog = result.volumetricFog;
             out.lighting = result.localFogVolumeLighting;
+            out.volumes.intoVolumetricFog = result.localFogVolumes.intoVolumetricFog;
+            out.volumes.maxDensityIntoVolumetricFog =
+                result.localFogVolumes.maxDensityIntoVolumetricFog;
+            out.volumes.volumetricFogEmissive = result.localFogVolumes.volumetricFogEmissive;
             out.volumes.tiles = result.localFogVolumes.tiles;
             out.volumes.tilePixelSize = result.localFogVolumes.tilePixelSize;
             out.volumes.tileStride = result.localFogVolumes.tileStride;
@@ -15795,16 +15814,26 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogSky(fogRuns[0], fogRuns[7], fogRuns[8], &Check);
             }
 
-            // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1): 볼륨 하나·겹침·우선순위·빈 tile·height fog
-            // 위.
+            // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2): 볼륨 하나·겹침·우선순위·빈
+            // tile·height fog 위·볼륨 안개 주입.
             if (testContent) {
                 LocalFogVolumeSceneReadback fogVolumeRuns[] = {
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
+                    LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator),
                     LocalFogVolumeSceneReadback(allocator), LocalFogVolumeSceneReadback(allocator)};
                 const LocalFogVolumeSceneMode fogVolumeModes[] = {
-                    LocalFogVolumeSceneMode::Base, LocalFogVolumeSceneMode::Off,
-                    LocalFogVolumeSceneMode::PrioritySwap, LocalFogVolumeSceneMode::HeightFog};
-                for (uint32 index = 0; index < 4; ++index) {
+                    LocalFogVolumeSceneMode::Base,
+                    LocalFogVolumeSceneMode::Off,
+                    LocalFogVolumeSceneMode::PrioritySwap,
+                    LocalFogVolumeSceneMode::HeightFog,
+                    LocalFogVolumeSceneMode::VolumetricFog,
+                    LocalFogVolumeSceneMode::IntoVolumetricFog,
+                    LocalFogVolumeSceneMode::ZeroDensity,
+                    LocalFogVolumeSceneMode::NotIntoVolumetricFog};
+                static_assert(sizeof(fogVolumeModes) / sizeof(fogVolumeModes[0]) ==
+                              LocalFogVolumeSceneRunCount);
+                for (uint32 index = 0; index < LocalFogVolumeSceneRunCount; ++index) {
                     RunLocalFogVolumeScene(device, allocator, handles, *resources.Shaders(),
                                            *resources.ProjectShaders(),
                                            cooked.Host().SharedConstantSlots(), content,

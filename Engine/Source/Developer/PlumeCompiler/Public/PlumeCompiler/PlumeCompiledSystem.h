@@ -5,7 +5,7 @@
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompiledEmitter.h>
 #include <PlumeCompiler/PlumeCompiledScript.h>
-#include <PlumeCompiler/PlumeLiveConstant.h>
+#include <Plume/PlumeLiveConstant.h>
 
 // 시스템 합성 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
 // 결과).
