@@ -127,14 +127,33 @@ rocks::Transform At(const rocks::Vec3d& location, const rocks::Rotator<double>& 
     return At(location, rotation.ToQuaternion(), scale);
 }
 
-// 메시와 머티리얼이 다 있을 때만 둔다(하나라도 없으면 FindAsset이 이미 알렸다).
-rocks::Result<void> SpawnIfFound(rocks::World& world, rocks::AssetId mesh,
-                                 const rocks::Transform& at, rocks::AssetId material) noexcept {
+// 메시와 머티리얼이 다 있을 때만 둔다(하나라도 없으면 FindAsset이 이미 알렸다). materials가 있으면
+// 둔 머티리얼을 처음 한 번만 더한다(MaterialSystem 11.6절 MDS-4 공급 판정 입력). 오류: 스폰의 오류,
+// 목록 할당 실패 OutOfMemory.
+rocks::Result<void> SpawnIfFound(rocks::World& world, rocks::Array<rocks::AssetId>* materials,
+                                 rocks::AssetId mesh, const rocks::Transform& at,
+                                 rocks::AssetId material) noexcept {
     if (mesh.IsNull() || material.IsNull()) {
         return rocks::Result<void>::Success();
     }
 
-    return SpawnMesh(world, mesh, at, material);
+    if (auto spawned = SpawnMesh(world, mesh, at, material); !spawned) {
+        return spawned;
+    }
+
+    if (materials == nullptr) {
+        return rocks::Result<void>::Success();
+    }
+
+    for (const rocks::AssetId& known : *materials) {
+        if (known == material) {
+            return rocks::Result<void>::Success();
+        }
+    }
+
+    return materials->TryEmplaceBack(material)
+               ? rocks::Result<void>::Success()
+               : rocks::Result<void>::Failure(rocks::ErrorCode::OutOfMemory);
 }
 
 // 수평 방향 direction(z는 무시)을 보는 yaw(도)다.
@@ -362,6 +381,7 @@ rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive,
 
 // 레일 둘·침목·받침 기둥(20.24절)을 SM_Cube로 놓는다.
 rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoader& loader,
+                                    rocks::Array<rocks::AssetId>* materials,
                                     rocks::ObjectHandle track,
                                     const MaterialShowcaseRide& ride) noexcept {
     const rocks::AssetId cube = FindAsset(loader, CubeMeshPath);
@@ -381,7 +401,8 @@ rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoade
         for (const double side : RailSides) {
             const rocks::Vec3d center =
                 at.location + at.right * (side * RailGauge) - at.up * (RailSize * 0.5);
-            if (auto spawned = SpawnIfFound(world, cube, At(center, at.rotation, scale), railMaterial);
+            if (auto spawned = SpawnIfFound(world, materials, cube, At(center, at.rotation, scale),
+                                            railMaterial);
                 !spawned) {
                 return spawned;
             }
@@ -397,7 +418,8 @@ rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoade
 
         const TrackFrame& at = frame.Value();
         const rocks::Vec3d center = at.location - at.up * (RailSize + TieHeight * 0.5);
-        if (auto spawned = SpawnIfFound(world, cube, At(center, at.rotation, tieScale), tieMaterial);
+        if (auto spawned = SpawnIfFound(world, materials, cube, At(center, at.rotation, tieScale),
+                                        tieMaterial);
             !spawned) {
             return spawned;
         }
@@ -412,7 +434,8 @@ rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoade
             const rocks::Vec3d postScale(SupportSize / CubeSize, SupportSize / CubeSize,
                                          height / CubeSize);
             const rocks::Rotator<double> yaw(0.0, YawOf(at.right), 0.0);
-            if (auto spawned = SpawnIfFound(world, cube, At(post, yaw, postScale), supportMaterial);
+            if (auto spawned =
+                    SpawnIfFound(world, materials, cube, At(post, yaw, postScale), supportMaterial);
                 !spawned) {
                 return spawned;
             }
@@ -424,7 +447,8 @@ rocks::Result<void> SpawnTrackParts(rocks::World& world, const rocks::AssetLoade
 
 // 역(20.24절): 터널 상자 넷(바닥 판·양 벽·천장 — 양쪽 끝은 튼다)과 오른쪽(+Y) 벽을 따라 승강장이다.
 // 축은 궤도 아래 직선(+X)이다.
-rocks::Result<void> SpawnStation(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
+rocks::Result<void> SpawnStation(rocks::World& world, const rocks::AssetLoader& loader,
+                                 rocks::Array<rocks::AssetId>* materials) noexcept {
     const rocks::AssetId cube = FindAsset(loader, CubeMeshPath);
     const rocks::AssetId material = FindAsset(loader, TunnelMaterialPath);
     const rocks::AssetId platformMaterial = FindAsset(loader, PedestalMaterialPath);
@@ -453,7 +477,7 @@ rocks::Result<void> SpawnStation(rocks::World& world, const rocks::AssetLoader& 
     for (const Box& box : boxes) {
         const rocks::Transform at =
             At(box.center, rocks::Rotator<double>(), box.size * (1.0 / CubeSize));
-        if (auto spawned = SpawnIfFound(world, cube, at, material); !spawned) {
+        if (auto spawned = SpawnIfFound(world, materials, cube, at, material); !spawned) {
             return spawned;
         }
     }
@@ -463,9 +487,10 @@ rocks::Result<void> SpawnStation(rocks::World& world, const rocks::AssetLoader& 
     const rocks::Vec3d platformCenter(centerX, axisY + (width - platformWidth) * 0.5,
                                       platformHeight * 0.5);
     const rocks::Vec3d platformSize(length, platformWidth, platformHeight);
-    return SpawnIfFound(world, cube,
-                        At(platformCenter, rocks::Rotator<double>(), platformSize * (1.0 / CubeSize)),
-                        platformMaterial);
+    return SpawnIfFound(
+        world, materials, cube,
+        At(platformCenter, rocks::Rotator<double>(), platformSize * (1.0 / CubeSize)),
+        platformMaterial);
 }
 
 // 터널 안쪽을 덮는 노출 볼륨(20.14절 — UE PostProcessVolume 배치)이다. 상자 형상을 root로 두고
@@ -521,6 +546,7 @@ rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
 // 전시물(받침 기둥·받침대·구체·이름표 판), 주제마다 반사 capture, 바닥이다(20.24절). 구체 중심은
 // spheres에 남긴다(탑승 경로 검사).
 rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader& loader,
+                                  rocks::Array<rocks::AssetId>* materials,
                                   rocks::ObjectHandle track, const MaterialShowcaseRide& ride,
                                   rocks::Vec3d (&spheres)[MaterialShowcaseExhibitCount]) noexcept {
     const rocks::AssetId sphere = FindAsset(loader, SpherePath);
@@ -543,8 +569,9 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
             const rocks::Vec3d post(place.sphere.x, place.sphere.y, base * 0.5);
             const rocks::Vec3d postScale(ExhibitPostSize / CubeSize, ExhibitPostSize / CubeSize,
                                          base / CubeSize);
-            if (auto spawned = SpawnIfFound(world, cube, At(post, rocks::Rotator<double>(), postScale),
-                                            pedestalMaterial);
+            if (auto spawned =
+                    SpawnIfFound(world, materials, cube,
+                                 At(post, rocks::Rotator<double>(), postScale), pedestalMaterial);
                 !spawned) {
                 return spawned;
             }
@@ -552,7 +579,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
         const rocks::Transform stand =
             At(rocks::Vec3d(place.sphere.x, place.sphere.y, base), rocks::Rotator<double>(), one);
-        if (auto spawned = SpawnIfFound(world, pedestal, stand, pedestalMaterial); !spawned) {
+        if (auto spawned = SpawnIfFound(world, materials, pedestal, stand, pedestalMaterial);
+            !spawned) {
             return spawned;
         }
 
@@ -563,7 +591,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
             rocks::math::RadiansToDegrees(rocks::math::Atan2(toViewer.x, -toViewer.y));
         const rocks::Transform ball =
             At(place.sphere, rocks::Rotator<double>(0.0, sphereYaw, 0.0), one);
-        if (auto spawned = SpawnIfFound(world, sphere, ball, FindAsset(loader, exhibit.material));
+        if (auto spawned =
+                SpawnIfFound(world, materials, sphere, ball, FindAsset(loader, exhibit.material));
             !spawned) {
             return spawned;
         }
@@ -574,7 +603,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
         const rocks::Transform label = At(
             labelAt, rocks::Rotator<double>(PlaqueTiltDegrees, YawOf(labelAt - place.viewer), 0.0),
             one);
-        if (auto spawned = SpawnIfFound(world, plaque, label, FindAsset(loader, exhibit.label));
+        if (auto spawned =
+                SpawnIfFound(world, materials, plaque, label, FindAsset(loader, exhibit.label));
             !spawned) {
             return spawned;
         }
@@ -594,7 +624,7 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
     const rocks::Transform floor = At(rocks::Vec3d(0.0, 0.0, 0.0), rocks::Rotator<double>(),
                                       rocks::Vec3d(FloorScale, FloorScale, 1.0));
-    return SpawnIfFound(world, FindAsset(loader, FloorMeshPath), floor,
+    return SpawnIfFound(world, materials, FindAsset(loader, FloorMeshPath), floor,
                         FindAsset(loader, FloorMaterialPath));
 }
 
@@ -666,7 +696,8 @@ void LogRideCheck(rocks::World& world, rocks::ObjectHandle track, const Material
 } // namespace
 
 rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
-                                             const char* focus) noexcept {
+                                             const char* focus,
+                                             rocks::Array<rocks::AssetId>* materials) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -715,11 +746,12 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, San
                      "Material showcase: {Count} exhibits along a {Length} m coaster track",
                      ExhibitCount, ride.Value().length / 100.0);
     const rocks::AssetLoader& loader = manager->Loader();
-    if (auto parts = SpawnTrackParts(world, loader, track.Value(), ride.Value()); !parts) {
+    if (auto parts = SpawnTrackParts(world, loader, materials, track.Value(), ride.Value());
+        !parts) {
         return parts;
     }
 
-    if (auto station = SpawnStation(world, loader); !station) {
+    if (auto station = SpawnStation(world, loader, materials); !station) {
         return station;
     }
 
@@ -728,7 +760,8 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, San
     }
 
     rocks::Vec3d spheres[MaterialShowcaseExhibitCount];
-    if (auto exhibits = SpawnExhibits(world, loader, track.Value(), ride.Value(), spheres);
+    if (auto exhibits =
+            SpawnExhibits(world, loader, materials, track.Value(), ride.Value(), spheres);
         !exhibits) {
         return exhibits;
     }

@@ -2,16 +2,13 @@
 
 #include <AnimationTools/AnimationClipCook.h>
 #include <AssetCooker/CookProcessor.h>
-#include <AssetRuntime/AssetTypeHooks.h>
 #include <AudioTools/SoundClipCook.h>
 #include <AudioTools/WaveTableBankCook.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Memory/UniquePtr.h>
 #include <CurveAssetTools/CurveTableCook.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <MaterialCook/MaterialCookProcessor.h>
-#include <MaterialCook/MaterialCookRunBinding.h>
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
@@ -22,27 +19,34 @@
 #include <SoundGraphTools/SoundGraphCook.h>
 #include <TextureTools/TextureCook.h>
 
-// 제품 명령 실행 파일의 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1).
-// AssetCommandContext의 등록 칸은 함수 하나 + state라 제품이 가진 처리기를 이 묶음 하나로 건다.
-// 타입 hook 묶음은 에디터 셸과 함께 쓰는 ProductAssetHooks 모듈에 있다(Docs/Design/RocksStrata 22장
-// STD42).
+// 제품 에셋 쿠킹 처리기 묶음이다(Docs/Design/MeshAnimationAssets 13.1절 1, RocksStrata 39장
+// STD212). 명령 실행 파일(asset-cook)과 에디터 에셋 원천 호스트(EditorAssetSourceHost)가 같은
+// 처리기 목록으로 쿠킹한다. 쿠킹 등록 칸(AssetCookProcessorSetup)은 함수 하나 + state라 처리기를
+// 이 묶음 하나로 건다. 타입 hook 묶음은 ProductAssetHooks 모듈에 있다(RocksStrata 22장 STD42).
 //
-// 사용 예(CommandletHost):
+// 머티리얼 셰이더 묶음의 프로세스 전역 원천(MaterialCookShaderBundles — 쿠킹 산출물 단계가 쓴다)
+// 연결은 이 묶음에 없다. 산출물 단계를 돌리는 명령 실행 파일이 등록 뒤 MaterialCookRunBinding으로
+// 건다(원천 쿠킹에는 산출물 단계가 없고, 걸면 같은 프로세스의 다른 쿠킹이 Busy가 된다).
+//
+// 사용 예:
 //   ProductCookProcessors cook(allocator);
-//   assetContext.cookProcessors = {&RegisterProductCookProcessors, &cook};
-//   assetContext.typeHooks = {&RegisterProductTypeHooks, nullptr};
+//   cook.settings = &settings.Context();      // 물리·navigation 설정을 읽을 문맥
+//   DefaultCookProcessor fallback;
+//   CookProcessorTable table(allocator, types, fallback);
+//   if (auto registered = RegisterProductCookProcessors(&cook, table); !registered) { ... }
+//
+// 수명: 묶음은 그것을 등록한 표보다 오래 산다. 등록한 표를 쓰는 동안 옮기거나 파괴하지 않는다.
 namespace rocks {
 
-// 제품 쿠킹 처리기다(명령 동안 산다). 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고, 실행 안
-// 셰이더 묶음 표를 MaterialCook 원천에 건다(MaterialSystem 12.8절 MS3d4 — 원천은 MaterialCook 모듈
-// 수명 객체가 등록한다).
+// 제품 쿠킹 처리기다. 머티리얼 처리기는 등록 때 형식 정의 사실을 읽고 실행 안 셰이더 묶음 표를
+// 건다(MaterialSystem 12.8절 MS3d4).
 struct ProductCookProcessors {
     explicit ProductCookProcessors(Allocator& allocator) noexcept
         : soundGraph(allocator), level(allocator), prefab(allocator),
           material(allocator, {}, nullptr), formats(allocator), bundles(allocator) {
     }
 
-    // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook이 쿠킹 프로젝트 층을 넣은
+    // 프로세스 설정 문맥이다(PhysicsModule 7.1.30절 PH6e3c — asset-cook은 쿠킹 프로젝트 층을 넣은
     // 뒤 등록하므로 등록 때 읽는다). null(설정 부팅 실패)이면 등록이 실패한다.
     config::ConfigContext* settings = nullptr;
     TextureCookProcessor texture;
@@ -68,18 +72,18 @@ struct ProductCookProcessors {
     MaterialEditorShaderSetRebuilder rebuilder{material};
     // 변형 인스턴스 쿠킹은 머티리얼 처리기를 빌린다(MaterialSystem 12.9절 MS6b2).
     MaterialInstanceCookProcessor materialInstance{material};
-    // 머티리얼 처리기가 빌리는 형식 사실·실행 안 셰이더 묶음 표와 원천 연결이다.
+    // 머티리얼 처리기가 빌리는 형식 사실과 실행 안 셰이더 묶음 표다.
     Array<shader::ShaderFormatFacts> formats;
     MaterialShaderBundleTable bundles;
-    UniquePtr<MaterialCookRunBinding> binding;
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
-// 셰이더 묶음 표를 원천에 건다, 정적 메시·physics asset은 settings의 PhysicsSettings를 받는다 —
+// 실행 안 셰이더 묶음 표를 건다, 정적 메시·physics asset은 settings의 PhysicsSettings를 받는다 —
 // PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
 // ConfigureStaticMeshCookPhysics·ConfigurePhysicsAssetCookPhysics의 오류(settings null
 // InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument — Error 로그), 형식
-// 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
-Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
+// 정의 읽기 오류, 처음 실패한 등록의 오류.
+ROCKS_PRODUCTCOOKPROCESSORS_API Result<void>
+RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 } // namespace rocks

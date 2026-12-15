@@ -578,6 +578,22 @@ public:
     //   }
     virtual bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept;
 
+    // body별 질의(QueryBodies 참)가 body 월드 자세를 컴포넌트 상대로 바꿀 기준 컴포넌트 월드
+    // 위치·회전이다(Docs/Design/PhysicsModule 11.3.3절). 기본은 지금 월드 자세다. QueryBodies를
+    // 재정의하는 파생은 body와 마지막으로 맞춘 때(body 생성·body에 자세를 넘김·body를 따라 옮김)의
+    // 자세를 돌려주도록 함께 재정의한다 — 묶은 이동 범위 안·skipPhysicsMove처럼 body가 따라가지
+    // 않은 이동에서도 질의가 body 실제 자리로 된다.
+    //
+    // 사용 예(파생):
+    //   void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept override {
+    //       location = syncedLocation_;
+    //       rotation = syncedRotation_;
+    //   }
+    virtual void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept {
+        location = WorldLocation();
+        rotation = WorldQuaternion();
+    }
+
     // 뼈마다 body를 갖는 컴포넌트 종류(skeletal)인지다 — per-poly 충돌이라 지금 뼈 body가 없어도
     // 참이다. 기본은 거짓이다. ComponentOverlapComponent가 놓는 쪽을 UE처럼 종류로 거른다
     // (PhysicsModule 11.4.2절 — UE ComponentOverlapComponentImpl의 USkeletalMeshComponent 검사).

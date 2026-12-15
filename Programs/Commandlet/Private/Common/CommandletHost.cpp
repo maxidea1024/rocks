@@ -7,7 +7,7 @@
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
-#include "ProductAssetSetup.h"
+#include "CommandletCookProcessors.h"
 #include <ProductAssetHooks/ProductAssetHooks.h>
 #include <ProductAssetImporters/ProductImporterSet.h>
 #include <Config/ConfigDump.h>
@@ -323,8 +323,8 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     assetContext.typeHooks = {&RegisterProductTypeHooks, nullptr};
     assetContext.importTranslator = {&TranslateTextureImportArguments, nullptr};
     // 쿠킹 처리기다(텍스처 12.14절, 정적·스킨 메시·애니메이션 클립 — MeshAnimationAssets 13.1절 1).
-    ProductCookProcessors cookProcessors(allocator);
-    assetContext.cookProcessors = {&RegisterProductCookProcessors, &cookProcessors};
+    CommandletCookProcessors cookProcessors(allocator);
+    assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cookProcessors};
     // 종류별 임포터다(Docs/Design/UnrealExchange 10.5절 7번 — 텍스처 10.6절·4.6절).
     ExchangeServiceKind exchangeServices;
     UnrealExchangeCommandContext unrealContext{&assetContext, {}};
@@ -335,7 +335,7 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     // asset-cook이 쿠킹 프로젝트 층을 넣고 처리기가 그 값을 읽는다(PhysicsModule 7.1.30절 PH6e3c).
     if (settingsReady) {
         assetContext.settings = &settings.Context();
-        cookProcessors.settings = &settings.Context();
+        cookProcessors.processors.settings = &settings.Context();
     }
     // 노드 그래프 명령 문맥은 registry보다 먼저 만들어 오래 산다(헤더 계약).
     nodegraph::GraphCommandletContext graphContext;
