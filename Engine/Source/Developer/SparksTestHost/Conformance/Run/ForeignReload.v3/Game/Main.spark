@@ -1,0 +1,15 @@
+import Base;
+
+class Door : Fixture {
+    var Seen = 0;
+
+    async fn Later() {
+        await Delay(1.0, Clock.Game);
+        Seen = Power;
+        Power += 10;
+    }
+
+    fn Peek(target: Fixture): int {
+        return target.Power;
+    }
+}

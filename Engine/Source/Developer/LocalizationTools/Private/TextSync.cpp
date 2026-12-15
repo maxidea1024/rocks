@@ -1671,6 +1671,20 @@ private:
                 continue;
             }
 
+            // 의사 culture(en-XA·ar-XB)의 글은 원문에서 만든다. 번역 파일이 아니다.
+            if (IsPseudoCulture(parsed.Value())) {
+                if (auto reported =
+                        Diagnose(TextSyncSeverity::Warning, directory.View(), SyncWholeFile,
+                                 "the folder is a pseudo culture; pseudo text is generated from "
+                                 "the source text, so it is not synchronized (and not read at "
+                                 "run time)");
+                    !reported) {
+                    return reported;
+                }
+
+                continue;
+            }
+
             bool ok = true;
             usize retiredFile = SyncNotFound;
             if (auto read = ReadLanguage(directory.View(), culture.View(), entries, retired,

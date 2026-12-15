@@ -1,0 +1,92 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
+
+#include <Cloth/ClothSolverFrame.h>
+
+// 천 PBD solver다(Docs/Design/ClothSimulation 3장·9장 — UE 5.8 Chaos cloth legacy
+// FPBDEvolution과 같은 식·순서). 컴포넌트마다 하나이고, 메시의 천 데이터마다 AddCloth로 천을
+// 더한다. 천마다 모든 천 LOD의 입자를 만들어 두고, 활성 LOD 하나만 진행한다.
+//
+// 사용 예:
+//   ClothSolver solver(allocator);
+//   auto cloth = solver.AddCloth(mesh.clothing[0], frame);    // 모든 LOD를 지금 skin pose로
+//   if (!cloth) { ... }
+//   (void)solver.SetActiveLod(cloth.Value(), 0);
+//   frame.deltaTime = 1.0f / 60.0f;
+//   if (auto stepped = solver.Step(frame); !stepped) { ... }
+//   Span<const Vec3> positions = solver.Positions(cloth.Value());  // solver 공간
+//
+// 수명: 더한 ClothingData는 solver보다 오래 살아야 한다(sim 메시·map을 가리킨다).
+// 스레드: 한 solver는 한 스레드에서 쓴다.
+namespace rocks {
+
+struct ClothSolverState;
+
+class ROCKS_CLOTH_API ClothSolver {
+public:
+    explicit ClothSolver(Allocator& allocator) noexcept;
+    ~ClothSolver() noexcept;
+
+    ClothSolver(const ClothSolver&) = delete;
+    ClothSolver& operator=(const ClothSolver&) = delete;
+    ClothSolver(ClothSolver&&) = delete;
+    ClothSolver& operator=(ClothSolver&&) = delete;
+
+    // 천 하나의 모든 천 LOD를 만든다(9.2.4절): sim 삼각형 목록, frame skin pose의 시작 상태,
+    // 질량·고정 입자, 법선. 활성 LOD는 없음(ClothNoLod)으로 시작한다. 천 번호(더한 순서)를
+    // 돌려준다. data는 쿠킹·로드 검증을 지난 값이어야 한다.
+    //
+    // 오류: 천 LOD가 없거나 frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호면
+    // InvalidArgument, 할당 실패 OutOfMemory(실패하면 solver는 더하기 전 그대로다).
+    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+
+    // 다음 Step에서 진행할 천 LOD다. ClothNoLod면 그 천을 진행하지 않는다. 바뀐 LOD는 다음 Step이
+    // 그 프레임 skin pose로 reset한다(9.2.5절 2).
+    //
+    // 오류: 천 번호가 범위 밖이거나 lod가 ClothNoLod도 천 LOD 범위도 아니면 InvalidArgument.
+    Result<void> SetActiveLod(uint32 cloth, int32 lod) noexcept;
+
+    // 한 번 진행한다(9.2.5절). deltaTime 0이면 입자는 그대로이고 법선만 다시 계산한다.
+    //
+    // 오류: deltaTime이 음수·비유한이거나 boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
+    // 길지 않으면 InvalidArgument(아무것도 바꾸지 않는다).
+    Result<void> Step(const ClothSolverFrame& frame) noexcept;
+
+    // 천 수다.
+    uint32 ClothCount() const noexcept;
+
+    // 천의 활성 LOD다(없으면 ClothNoLod). 범위 밖 천도 ClothNoLod다.
+    int32 ActiveLod(uint32 cloth) const noexcept;
+
+    // 활성 LOD의 solver 공간 입자 위치·법선이다. 활성 LOD가 없거나 범위 밖 천이면 빈 span이다.
+    // 다음 Step·AddCloth까지 유효하다.
+    Span<const Vec3> Positions(uint32 cloth) const noexcept;
+    Span<const Vec3> Normals(uint32 cloth) const noexcept;
+
+    // 활성 LOD의 입자 질량(kg)·역질량(고정이면 0)이다(UE 디버그 그리기 DebugDrawInverseMasses가
+    // 읽는 값). 활성 LOD가 없거나 범위 밖 천이면 빈 span이다. 다음 AddCloth까지 유효하다.
+    Span<const float> Masses(uint32 cloth) const noexcept;
+    Span<const float> InverseMasses(uint32 cloth) const noexcept;
+
+    // 활성 LOD의 고정(역질량 0)·동적 입자 수다(UE NumKinematicParticles·NumDynamicParticles —
+    // interactor 통계). 쿠킹 fixedVertexCount와는 문턱이 달라 다를 수 있다.
+    uint32 KinematicParticleCount(uint32 cloth) const noexcept;
+    uint32 DynamicParticleCount(uint32 cloth) const noexcept;
+
+    // 마지막으로 진행한 Step의 반복 수·substep 수다(진행하지 않았으면 0 — interactor 통계).
+    uint32 LastIterationCount() const noexcept;
+    uint32 LastSubstepCount() const noexcept;
+
+private:
+    Allocator* allocator_;
+    UniquePtr<ClothSolverState> state_;
+};
+
+} // namespace rocks

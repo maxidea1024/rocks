@@ -1,0 +1,665 @@
+#include <PlumeCompiler/PlumeSystemCompileKey.h>
+
+#include "PlumeCompilerAllocator.h"
+#include "PlumeSystemCompileKeyBytes.h"
+
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Algorithms.h>
+#include <Core/Move.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/NamePool.h>
+#include <NodeGraph/GraphSemantic.h>
+#include <NodeGraph/NodePropertyReader.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeTypeLayout.h>
+#include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeCompilerVersion.h>
+#include <PlumeSchema/PlumeCallNodeProperties.h>
+#include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeNodeKind.h>
+#include <PlumeSchema/PlumePinType.h>
+#include <PlumeVm/PlumeVmProgram.h>
+
+namespace rocks {
+
+namespace {
+
+constexpr StringView CompileKeyMagic = "PlumeSystemCompileKey";
+// 표지 bit다(06.12.11 PU4e4 구현 결정 차례 2).
+constexpr uint32 CompileKeyOptimizeBit = 1u << 0;
+constexpr uint32 CompileKeyRapidIterationBit = 1u << 1;
+constexpr uint32 CompileKeyTrimBit = 1u << 2;
+constexpr uint32 CompileKeyCompressBit = 1u << 3;
+// 활성 이미터 문서 있음·없음 표지다.
+constexpr uint32 CompileKeyDocumentMissing = 0;
+constexpr uint32 CompileKeyDocumentPresent = 1;
+// 외부 함수 표 수다(PU7 데이터 인터페이스 노드 전까지 비어 있다).
+constexpr uint32 CompileKeyExternalFunctionCount = 0;
+// 이름 기록의 이름 길이 칸 크기다(기록은 이름 문자열로 시작한다).
+constexpr usize CompileKeyLengthBytes = sizeof(uint32);
+
+// 키 byte를 쌓는다. 쓰기는 할당 실패면 거짓이다.
+struct CompileKeyWriter {
+    explicit CompileKeyWriter(Array<uint8>& outIn) noexcept : out(outIn) {
+    }
+
+    bool Raw(Span<const uint8> bytes) noexcept {
+        return static_cast<bool>(out.TryAppend(bytes));
+    }
+
+    bool U32(uint32 value) noexcept {
+        const uint8 bytes[] = {static_cast<uint8>(value), static_cast<uint8>(value >> 8),
+                               static_cast<uint8>(value >> 16), static_cast<uint8>(value >> 24)};
+        return Raw(Span<const uint8>(bytes, sizeof(bytes)));
+    }
+
+    bool I32(int32 value) noexcept {
+        return U32(static_cast<uint32>(value));
+    }
+
+    bool U64(uint64 value) noexcept {
+        return U32(static_cast<uint32>(value)) && U32(static_cast<uint32>(value >> 32));
+    }
+
+    bool Bool(bool value) noexcept {
+        return U32(value ? 1 : 0);
+    }
+
+    bool Bytes(Span<const uint8> bytes) noexcept {
+        return U32(static_cast<uint32>(bytes.Size())) && Raw(bytes);
+    }
+
+    bool Text(StringView text) noexcept {
+        return Bytes(
+            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+    }
+
+    bool Id(const Guid& value) noexcept {
+        return U64(value.high) && U64(value.low);
+    }
+
+    bool Hash(const ContentHash& hash) noexcept {
+        return Raw(Span<const uint8>(hash.bytes, ContentHash::Bytes));
+    }
+
+    Array<uint8>& out;
+};
+
+// 기록 하나의 이름(기록 처음의 문자열)이다.
+StringView CompileKeyRecordName(const Array<uint8>& record) noexcept {
+    uint32 length = 0;
+    for (usize index = 0; index < CompileKeyLengthBytes; ++index) {
+        length |= static_cast<uint32>(record[index]) << (8 * index);
+    }
+
+    return StringView(reinterpret_cast<const char*>(record.Data()) + CompileKeyLengthBytes, length);
+}
+
+// byte 사전 순서다(짧은 쪽이 앞 — 같은 앞부분이면).
+int32 CompileKeyCompareBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+    const usize shared = left.Size() < right.Size() ? left.Size() : right.Size();
+    for (usize index = 0; index < shared; ++index) {
+        if (left[index] != right[index]) {
+            return left[index] < right[index] ? -1 : 1;
+        }
+    }
+
+    if (left.Size() == right.Size()) {
+        return 0;
+    }
+
+    return left.Size() < right.Size() ? -1 : 1;
+}
+
+Span<const uint8> CompileKeyTextBytes(StringView text) noexcept {
+    return Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount());
+}
+
+// 기록 목록이다. 이름 순(byName — 이름이 같으면 기록 byte 순) 또는 기록 byte 순으로 정렬해 수와
+// 함께 쓴다. unique면 같은 기록은 하나만 쓴다.
+struct CompileKeyRecords {
+    CompileKeyRecords() noexcept
+        : records(detail::PlumeCompilerAllocator()), order(detail::PlumeCompilerAllocator()) {
+    }
+
+    // 새 기록을 열어 writer를 돌려준다. 실패면 null이다.
+    Array<uint8>* Open() noexcept {
+        if (!records.TryPushBack(Array<uint8>(detail::PlumeCompilerAllocator()))) {
+            return nullptr;
+        }
+
+        return &records[records.Size() - 1];
+    }
+
+    int32 Compare(uint32 left, uint32 right, bool byName) const noexcept {
+        if (byName) {
+            const int32 names =
+                CompileKeyCompareBytes(CompileKeyTextBytes(CompileKeyRecordName(records[left])),
+                                       CompileKeyTextBytes(CompileKeyRecordName(records[right])));
+            if (names != 0) {
+                return names;
+            }
+        }
+
+        return CompileKeyCompareBytes(records[left].View(), records[right].View());
+    }
+
+    bool Write(CompileKeyWriter& writer, bool byName, bool unique) noexcept {
+        order.Clear();
+        for (uint32 index = 0; index < records.Size(); ++index) {
+            if (!order.TryPushBack(index)) {
+                return false;
+            }
+        }
+
+        algo::Sort(Span<uint32>(order.Data(), order.Size()),
+                   [this, byName](uint32 left, uint32 right) noexcept {
+                       return Compare(left, right, byName) < 0;
+                   });
+        uint32 count = 0;
+        for (usize index = 0; index < order.Size(); ++index) {
+            const bool repeated =
+                unique && index > 0 && Compare(order[index - 1], order[index], byName) == 0;
+            count += repeated ? 0 : 1;
+        }
+
+        if (!writer.U32(count)) {
+            return false;
+        }
+
+        for (usize index = 0; index < order.Size(); ++index) {
+            const bool repeated =
+                unique && index > 0 && Compare(order[index - 1], order[index], byName) == 0;
+            if (!repeated && !writer.Raw(records[order[index]].View())) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    Array<Array<uint8>> records;
+    Array<uint32> order;
+};
+
+// 키에 넣는 문서 하나다(의미 해시는 한 번만 계산한다).
+struct CompileKeyDocument {
+    const nodegraph::GraphDocument* document = nullptr;
+    ContentHash hash;
+};
+
+// 키를 만드는 동안의 상태다.
+class CompileKeyBuilder {
+public:
+    explicit CompileKeyBuilder(const PlumeSystemCompileRequest& request) noexcept
+        : request_(request), documents_(detail::PlumeCompilerAllocator()),
+          types_(detail::PlumeCompilerAllocator()) {
+    }
+
+    Result<void> Write(Array<uint8>& out) noexcept {
+        CompileKeyWriter writer(out);
+        if (!writer.Text(CompileKeyMagic) || !writer.U32(PlumeCompilerVersion) ||
+            !writer.U32(PlumeCompiledFormatVersion) || !writer.U32(PlumeVmFormatVersion) ||
+            !writer.U32(Flags()) || !WriteEngineConstants(writer) ||
+            !writer.U32(CompileKeyExternalFunctionCount)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 문서 의미 해시·부른 스크립트·핀 타입을 먼저 모은다(타입 정의가 문서 앞에 온다).
+        auto system = DocumentHash(request_.document);
+        if (!system) {
+            return Result<void>::Failure(system.Error());
+        }
+
+        for (const PlumeSystemCompileEmitter& emitter : request_.emitters) {
+            if (emitter.enabled && emitter.document != nullptr) {
+                if (auto hashed = DocumentHash(*emitter.document); !hashed) {
+                    return Result<void>::Failure(hashed.Error());
+                }
+            }
+        }
+
+        if (auto walked = WalkDocuments(); !walked) {
+            return walked;
+        }
+
+        if (auto collected = CollectRequestTypes(); !collected) {
+            return collected;
+        }
+
+        if (auto typed = WriteTypes(writer); !typed) {
+            return typed;
+        }
+
+        if (!writer.Hash(system.Value()) || !writer.Id(request_.spawnOutput) ||
+            !writer.Id(request_.updateOutput) || !WriteEmitters(writer) ||
+            !WriteUserParameters(writer) || !WriteStaticValues(writer) ||
+            !WriteLiveConstants(writer) || !scripts_.Write(writer, false, true)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+private:
+    uint32 Flags() const noexcept {
+        return (request_.optimize ? CompileKeyOptimizeBit : 0) |
+               (request_.rapidIteration ? CompileKeyRapidIterationBit : 0) |
+               (request_.trimAttributes ? CompileKeyTrimBit : 0) |
+               (request_.compressAttributes ? CompileKeyCompressBit : 0);
+    }
+
+    static bool WriteEngineConstants(CompileKeyWriter& writer) noexcept {
+        const Span<const PlumeEngineConstant> constants = PlumeEngineConstants();
+        if (!writer.U32(static_cast<uint32>(constants.Size()))) {
+            return false;
+        }
+
+        for (const PlumeEngineConstant& constant : constants) {
+            if (!writer.Text(constant.name) || !writer.Text(constant.typeName)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // document의 의미 해시다(처음 보면 계산해 문서 목록에 더한다).
+    Result<ContentHash> DocumentHash(const nodegraph::GraphDocument& document) noexcept {
+        for (const CompileKeyDocument& known : documents_) {
+            if (known.document == &document) {
+                return Result<ContentHash>::Success(known.hash);
+            }
+        }
+
+        auto hash = nodegraph::ComputeSemanticHash(document, request_.registry,
+                                                   detail::PlumeCompilerAllocator());
+        if (!hash) {
+            return hash;
+        }
+
+        if (!documents_.TryPushBack(CompileKeyDocument{&document, hash.Value()})) {
+            return Result<ContentHash>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return hash;
+    }
+
+    // 문서 목록을 차례로 돌며 핀 타입과 부른 스크립트를 모은다(부른 문서는 목록 끝에 더해진다).
+    Result<void> WalkDocuments() noexcept {
+        auto callType = request_.registry.Names().TryFind(PlumeNodeTypeName(PlumeNodeKind::Call));
+        const Name call = callType ? callType.Value() : Name();
+        for (usize index = 0; index < documents_.Size(); ++index) {
+            const nodegraph::GraphDocument& document = *documents_[index].document;
+            for (const nodegraph::Graph& graph : document.graphs) {
+                for (const nodegraph::GraphNode& node : graph.nodes) {
+                    if (auto pins = CollectPinTypes(document, graph, node); !pins) {
+                        return pins;
+                    }
+
+                    if (!call.IsNone() && node.type == call) {
+                        if (auto called = AddCall(node); !called) {
+                            return called;
+                        }
+                    }
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> CollectPinTypes(const nodegraph::GraphDocument& document,
+                                 const nodegraph::Graph& graph,
+                                 const nodegraph::GraphNode& node) noexcept {
+        nodegraph::PinList pins(detail::PlumeCompilerAllocator());
+        auto collected = request_.registry.CollectPins(document, graph, node, pins);
+        if (!collected) {
+            // 핀을 만들 수 없는 노드는 건너뛴다(의미 해시가 노드 byte를 담고 컴파일이 같은 오류를
+            // 낸다).
+            if (collected.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<void>::Success();
+        }
+
+        for (const nodegraph::PinDescriptor& pin : pins.View()) {
+            if (!AddType(PlumePinTypeOf(pin.type).type)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    Result<void> AddCall(const nodegraph::GraphNode& node) noexcept {
+        auto reader = nodegraph::NodePropertyReader::Open(
+            detail::PlumeCompilerAllocator(), node.properties.bytes.View(),
+            GeneratedType<PlumeCallNodeProperties>::Schema());
+        auto script = reader ? reader.Value().ReadGuid("script", Guid{})
+                             : Result<Guid>::Failure(reader.Error());
+        auto version = reader ? reader.Value().ReadGuid("scriptVersion", Guid{})
+                              : Result<Guid>::Failure(reader.Error());
+        if (!script || !version) {
+            // 속성을 읽을 수 없는 호출은 의미 해시가 담는다(할당 실패만 함수 실패).
+            const bool outOfMemory = (!script && script.Error() == ErrorCode::OutOfMemory) ||
+                                     (!version && version.Error() == ErrorCode::OutOfMemory);
+            return outOfMemory ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                               : Result<void>::Success();
+        }
+
+        ContentHash hash;
+        if (request_.scripts != nullptr) {
+            auto resolved =
+                request_.scripts->ResolveScript(AssetId{script.Value()}, version.Value());
+            if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            if (resolved && resolved.Value() != nullptr) {
+                auto called = DocumentHash(*resolved.Value());
+                if (!called) {
+                    return Result<void>::Failure(called.Error());
+                }
+
+                hash = called.Value();
+            }
+        }
+
+        Array<uint8>* record = scripts_.Open();
+        if (record == nullptr) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        CompileKeyWriter writer(*record);
+        if (!writer.Id(script.Value()) || !writer.Id(version.Value()) || !writer.Hash(hash)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+    bool AddType(PlumeTypeId type) noexcept {
+        if (!type.IsValid()) {
+            return true;
+        }
+
+        for (const PlumeTypeId known : types_) {
+            if (known == type) {
+                return true;
+            }
+        }
+
+        return static_cast<bool>(types_.TryPushBack(type));
+    }
+
+    // User 매개변수·즉시 상수 값의 타입과 struct 성분 타입(재귀 — 목록 끝까지 돈다)이다.
+    Result<void> CollectRequestTypes() noexcept {
+        for (const PlumeUserParameterDecl& user : request_.userParameters) {
+            if (!AddType(user.type)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
+            if (!AddType(constant.type)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        for (usize index = 0; index < types_.Size(); ++index) {
+            for (const PlumeStructMember& member :
+                 PlumeTypeRegistry::StructMembers(types_[index])) {
+                if (!AddType(member.type)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool WriteOffsets(CompileKeyWriter& writer, Span<const uint16> offsets) noexcept {
+        if (!writer.U32(static_cast<uint32>(offsets.Size()))) {
+            return false;
+        }
+
+        for (const uint16 offset : offsets) {
+            if (!writer.U32(offset)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    static bool WriteType(CompileKeyWriter& writer, PlumeTypeId type) noexcept {
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+        if (layout == nullptr) {
+            return writer.Text(PlumeTypeRegistry::Name(type));
+        }
+
+        if (!writer.Text(PlumeTypeRegistry::Name(type)) ||
+            !writer.U32(static_cast<uint32>(layout->typeClass)) ||
+            !writer.U32(layout->valueBytes) || !writer.U32(layout->valueAlignment) ||
+            !WriteOffsets(writer, layout->floatOffsets) ||
+            !WriteOffsets(writer, layout->int32Offsets) ||
+            !WriteOffsets(writer, layout->halfOffsets)) {
+            return false;
+        }
+
+        const Span<const PlumeEnumValue> values = PlumeTypeRegistry::EnumValues(type);
+        if (!writer.U32(static_cast<uint32>(values.Size()))) {
+            return false;
+        }
+
+        for (const PlumeEnumValue& value : values) {
+            if (!writer.Text(value.name) || !writer.I32(value.value) ||
+                !writer.Bool(value.hidden)) {
+                return false;
+            }
+        }
+
+        const Span<const PlumeStructMember> members = PlumeTypeRegistry::StructMembers(type);
+        if (!writer.U32(static_cast<uint32>(members.Size()))) {
+            return false;
+        }
+
+        for (const PlumeStructMember& member : members) {
+            if (!writer.Text(member.name) || !writer.Text(PlumeTypeRegistry::Name(member.type))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    Result<void> WriteTypes(CompileKeyWriter& writer) noexcept {
+        CompileKeyRecords records;
+        for (const PlumeTypeId type : types_) {
+            Array<uint8>* record = records.Open();
+            if (record == nullptr) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            CompileKeyWriter typeWriter(*record);
+            if (!WriteType(typeWriter, type)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
+        if (!records.Write(writer, true, true)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+    // 이름 목록(Name)을 이름 순으로 쓴다.
+    bool WriteNames(CompileKeyWriter& writer, Span<const Name> names) noexcept {
+        CompileKeyRecords records;
+        for (const Name name : names) {
+            Array<uint8>* record = records.Open();
+            NameLease lease;
+            if (record == nullptr || !CompileKeyWriter(*record).Text(NameText(name, lease))) {
+                return false;
+            }
+        }
+
+        return records.Write(writer, true, false);
+    }
+
+    StringView NameText(Name name, NameLease& lease) const noexcept {
+        auto acquired = request_.registry.Names().Acquire(name);
+        if (!acquired) {
+            return StringView();
+        }
+
+        lease = Move(acquired.Value());
+        return lease.View();
+    }
+
+    bool WriteEmitters(CompileKeyWriter& writer) noexcept {
+        if (!writer.U32(static_cast<uint32>(request_.emitters.Size()))) {
+            return false;
+        }
+
+        for (const PlumeSystemCompileEmitter& emitter : request_.emitters) {
+            if (!writer.Id(emitter.id) || !writer.Text(emitter.name) ||
+                !writer.Bool(emitter.enabled)) {
+                return false;
+            }
+
+            if (!emitter.enabled) {
+                continue;
+            }
+
+            bool written = false;
+            if (emitter.document == nullptr) {
+                written = writer.U32(CompileKeyDocumentMissing) && writer.Hash(ContentHash{});
+            } else {
+                for (const CompileKeyDocument& known : documents_) {
+                    if (known.document == emitter.document) {
+                        written = writer.U32(CompileKeyDocumentPresent) && writer.Hash(known.hash);
+                        break;
+                    }
+                }
+            }
+
+            if (!written || !writer.Id(emitter.emitterSpawnOutput) ||
+                !writer.Id(emitter.emitterUpdateOutput) ||
+                !writer.Id(emitter.particleSpawnOutput) ||
+                !writer.Id(emitter.particleUpdateOutput) ||
+                !writer.U32(static_cast<uint32>(emitter.simTarget)) ||
+                !writer.Bool(emitter.persistentIds) ||
+                !writer.U32(static_cast<uint32>(emitter.interpolatedSpawn)) ||
+                !writer.Bool(emitter.localSpace) || !writer.Bool(emitter.determinism)) {
+                return false;
+            }
+
+            if (request_.trimAttributes && (!WriteNames(writer, emitter.attributesToPreserve) ||
+                                            !WriteNames(writer, emitter.rendererAttributes))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool WriteUserParameters(CompileKeyWriter& writer) noexcept {
+        CompileKeyRecords records;
+        for (const PlumeUserParameterDecl& user : request_.userParameters) {
+            Array<uint8>* record = records.Open();
+            NameLease lease;
+            if (record == nullptr) {
+                return false;
+            }
+
+            CompileKeyWriter recordWriter(*record);
+            if (!recordWriter.Text(NameText(user.name, lease)) ||
+                !recordWriter.Text(PlumeTypeRegistry::Name(user.type))) {
+                return false;
+            }
+        }
+
+        return records.Write(writer, true, false);
+    }
+
+    bool WriteStaticValues(CompileKeyWriter& writer) noexcept {
+        CompileKeyRecords records;
+        for (const PlumeStaticValue& value : request_.staticValues) {
+            Array<uint8>* record = records.Open();
+            NameLease lease;
+            if (record == nullptr) {
+                return false;
+            }
+
+            CompileKeyWriter recordWriter(*record);
+            if (!recordWriter.Text(NameText(value.name, lease)) || !recordWriter.I32(value.value)) {
+                return false;
+            }
+        }
+
+        return records.Write(writer, true, false);
+    }
+
+    // 굽기 때만 값을 넣는다(uniform 때는 값이 키에 없다 — 값만 바꾸면 재컴파일하지 않는다).
+    bool WriteLiveConstants(CompileKeyWriter& writer) noexcept {
+        CompileKeyRecords records;
+        if (!request_.rapidIteration) {
+            for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
+                Array<uint8>* record = records.Open();
+                if (record == nullptr) {
+                    return false;
+                }
+
+                CompileKeyWriter recordWriter(*record);
+                if (!recordWriter.Text(constant.name) ||
+                    !recordWriter.Text(PlumeTypeRegistry::Name(constant.type)) ||
+                    !recordWriter.Bytes(constant.value)) {
+                    return false;
+                }
+            }
+        }
+
+        return records.Write(writer, true, false);
+    }
+
+    const PlumeSystemCompileRequest& request_;
+    Array<CompileKeyDocument> documents_;
+    Array<PlumeTypeId> types_;
+    CompileKeyRecords scripts_;
+};
+
+} // namespace
+
+namespace plume_compiler_detail {
+
+Result<void> WritePlumeSystemCompileKeyBytes(const PlumeSystemCompileRequest& request,
+                                             Array<uint8>& out) noexcept {
+    out.Clear();
+    CompileKeyBuilder builder(request);
+    if (auto written = builder.Write(out); !written) {
+        out.Clear();
+        return written;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace plume_compiler_detail
+
+Result<ContentHash>
+ComputePlumeSystemCompileKey(const PlumeSystemCompileRequest& request) noexcept {
+    Array<uint8> bytes(detail::PlumeCompilerAllocator());
+    if (auto written = plume_compiler_detail::WritePlumeSystemCompileKeyBytes(request, bytes);
+        !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    return Result<ContentHash>::Success(ContentHasher::Hash(bytes.View()));
+}
+
+} // namespace rocks

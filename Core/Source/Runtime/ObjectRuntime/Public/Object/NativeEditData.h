@@ -1,0 +1,115 @@
+#pragma once
+
+#include <Base/Compiler.h>
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Error.h>
+#include <Object/ObjectHandle.h>
+
+// 리플렉션 밖 편집 데이터(native 편집 데이터)를 구조 스냅샷·복제에 싣는 타입 hook 짝의 형식과
+// 노드 목록 블록이다(Docs/Design/ChangeNotification.ko.md CN-D30, Docs/Design/RocksStrata/
+// 40-PeerRequests.ko.md 40.6절 — UE는 FTransaction이 Serialize로 객체를 통째로 기록해 리플렉션 밖
+// 데이터도 실린다). writer·reader 형식은 모든 빌드에 있고(함수표 칸 배치가 조합마다 같게), 블록
+// 함수는 에디터 데이터 빌드만이다.
+//
+// 형의 hook 짝(둘 다 선언한다 — 하나만이면 RMC2906):
+//   Result<void> WriteNativeEditData(NativeEditDataWriter& out) const noexcept {
+//       const uint8 header[] = {FormatVersion};
+//       if (auto written = out.Write(header); !written) { return written; }
+//       return out.Write(Span<const uint8>(heights_.Data(), heights_.Size()));
+//   }
+//   Result<void> ReadNativeEditData(NativeEditDataReader& in) noexcept {
+//       const Span<const uint8> bytes = in.Bytes();
+//       if (bytes.Size() == 0 || bytes[0] != FormatVersion) {
+//           ResetEditData();   // 형이 정한 빈 상태
+//           return Result<void>::Failure(ErrorCode::CorruptData);
+//       }
+//       ...
+//   }
+namespace rocks {
+
+class ObjectRegistry;
+struct ObjectAccessContext;
+
+// write hook이 byte를 붙이는 곳이다(끝에 붙이기만 한다). 형식과 판 번호는 형이 정해 자기 byte 안에
+// 둔다. hook 동안만 유효하다.
+class ROCKS_OBJECTRUNTIME_API NativeEditDataWriter {
+public:
+    explicit NativeEditDataWriter(Array<uint8>& out) noexcept : out_(out), start_(out.Size()) {
+    }
+
+    NativeEditDataWriter(const NativeEditDataWriter&) = delete;
+    NativeEditDataWriter& operator=(const NativeEditDataWriter&) = delete;
+
+    // bytes를 끝에 붙인다. 오류: 할당 실패(OutOfMemory — 붙인 것은 없다).
+    Result<void> Write(Span<const uint8> bytes) noexcept;
+
+    // 앞으로 붙일 additional byte 자리를 미리 잡는다. 오류: 할당 실패.
+    Result<void> Reserve(usize additional) noexcept;
+
+    // 이 hook이 지금까지 붙인 byte 수다.
+    usize Size() const noexcept {
+        return out_.Size() - start_;
+    }
+
+private:
+    Array<uint8>& out_;
+    usize start_ = 0;
+};
+
+// read hook이 받는 byte다(그 형이 write hook으로 쓴 byte 전체). hook 동안만 유효하다.
+class NativeEditDataReader {
+public:
+    explicit NativeEditDataReader(Span<const uint8> bytes) noexcept : bytes_(bytes) {
+    }
+
+    NativeEditDataReader(const NativeEditDataReader&) = delete;
+    NativeEditDataReader& operator=(const NativeEditDataReader&) = delete;
+
+    Span<const uint8> Bytes() const noexcept {
+        return bytes_;
+    }
+
+private:
+    Span<const uint8> bytes_;
+};
+
+#if ROCKS_WITH_EDITOR_DATA
+
+// nodes 순서대로 write hook이 있는 객체마다 레코드를 out 끝에 붙인다(형식 판 1 — 40.6절 2). hook
+// 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록). 객체 소유 스레드·접근 문맥에서 부른다.
+//
+// 오류: 타입 조회·Resolve의 오류(StaleHandle 등), hook 오류(형 이름·handle과 Error 로그), 레코드
+// 크기가 uint32를 넘음 CapacityExceeded, 할당 실패. 실패하면 out은 호출 전 크기로 되돌린다.
+//
+// 사용 예(구조 스냅샷 — 리플렉션 graph 뒤):
+//   Array<uint8> nativeData(allocator);
+//   if (auto appended = AppendNativeEditData(registry, access, nodes, nativeData); !appended) {
+//       return appended;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> AppendNativeEditData(ObjectRegistry& registry,
+                                                          const ObjectAccessContext& access,
+                                                          Span<const ObjectHandle> nodes,
+                                                          Array<uint8>& out) noexcept;
+
+// AppendNativeEditData가 같은 노드 목록(같은 순서 — 되살린 같은 handle 또는 대응하는 새 객체)으로
+// 만든 block을 읽어 레코드마다 nodes[색인]의 read hook을 부른다. 빈 block은 성공이다. 한 레코드가
+// 실패해도 나머지 레코드를 읽고 첫 오류를 돌려준다(블록 머리가 깨졌으면 아무것도 읽지 않는다).
+//
+// 오류(모두 Error 로그): 형식 오류(판·길이 잘림·남는 byte)·색인 범위 밖·지금 형 이름이 기록과
+// 다름·read hook 없음 CorruptData, 타입 조회·Resolve의 오류, hook의 오류(형이 그 객체를 빈 상태로
+// 둔다).
+//
+// 사용 예(되살린 뒤):
+//   if (auto applied = ApplyNativeEditData(registry, access, nodes, nativeData.View()); !applied) {
+//       ...   // 객체는 있고 native 상태만 빈 상태다
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> ApplyNativeEditData(ObjectRegistry& registry,
+                                                         const ObjectAccessContext& access,
+                                                         Span<const ObjectHandle> nodes,
+                                                         Span<const uint8> block) noexcept;
+
+#endif
+
+} // namespace rocks

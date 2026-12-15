@@ -1805,8 +1805,8 @@ internal static partial class CppEmitter
         Line("}");
     }
 
-    // 편집 hook 감지다(Docs/Design/ChangeNotification.ko.md CN-D17·CN-D27 — 에디터 데이터 빌드만). 이름 찾기가 기반 체인의 가장 가까운 선언을 고르고
-    // GeneratedType<C>(C의 friend) 안이라 C의 private hook도 부른다. 편집 형식(EditChange·EditQuery·UndoEvent)을 const 참조·참조·rvalue 참조로 받는
+    // 편집 hook 감지다(Docs/Design/ChangeNotification.ko.md CN-D17·CN-D27·CN-D30 — 에디터 데이터 빌드만). 이름 찾기가 기반 체인의 가장 가까운 선언을 고르고
+    // GeneratedType<C>(C의 friend) 안이라 C의 private hook도 부른다. 편집 형식(EditChange·EditQuery·UndoEvent·NativeEditDataWriter·NativeEditDataReader)을 const 참조·참조·rvalue 참조로 받는
     // 호출이 (const 없는 객체로) 되면 hook이고, 멤버 함수 포인터를 계약 형식(반환·매개변수·const·noexcept 그대로)으로 바꿀 수 있어야 한다 — 아니면 RMC2906
     // 문구의 static_assert다(개정 12 — 매개변수 const 누락·값 매개변수·const 없는 CanEdit도 잡는다). 칸은 그 포인터로 부른다. 보이지 않는 칸(기반의
     // private hook·이름 가림)은 등록이 기반 레코드에서 물려받는다.
@@ -1825,7 +1825,16 @@ internal static partial class CppEmitter
             ("AfterUndo", "UndoEvent", "void", "afterUndo", "Object& object, const UndoEvent& value",
                 "void (Self::*)(const ::rocks::UndoEvent&) noexcept", "Self&", "void AfterUndo(const UndoEvent&) noexcept"),
             ("CanEdit", "EditQuery", "bool", "canEdit", "const Object& object, const EditQuery& value",
-                "bool (Self::*)(const ::rocks::EditQuery&) const noexcept", "const Self&", "bool CanEdit(const EditQuery&) const noexcept")
+                "bool (Self::*)(const ::rocks::EditQuery&) const noexcept", "const Self&", "bool CanEdit(const EditQuery&) const noexcept"),
+            // native 편집 데이터 짝(CN-D30)이다 — 아래에서 짝인지 본다.
+            ("WriteNativeEditData", "NativeEditDataWriter", "::rocks::Result<void>", "writeNativeEditData",
+                "const Object& object, NativeEditDataWriter& value",
+                "::rocks::Result<void> (Self::*)(::rocks::NativeEditDataWriter&) const noexcept", "const Self&",
+                "Result<void> WriteNativeEditData(NativeEditDataWriter&) const noexcept"),
+            ("ReadNativeEditData", "NativeEditDataReader", "::rocks::Result<void>", "readNativeEditData",
+                "Object& object, NativeEditDataReader& value",
+                "::rocks::Result<void> (Self::*)(::rocks::NativeEditDataReader&) noexcept", "Self&",
+                "Result<void> ReadNativeEditData(NativeEditDataReader&) noexcept")
         ];
         foreach (var hook in hooks)
         {
@@ -1843,6 +1852,10 @@ internal static partial class CppEmitter
             Line("}");
         }
 
+        // native 편집 데이터 hook은 짝이다(CN-D30 — 하나만 보이면 쓰는 형식과 읽는 형식이 갈린다).
+        Line("static_assert((requires(Self& self, ::rocks::NativeEditDataWriter& value) { self.WriteNativeEditData(value); }) ==");
+        Line("              (requires(Self& self, ::rocks::NativeEditDataReader& value) { self.ReadNativeEditData(value); }),");
+        Line("              \"native edit data hooks WriteNativeEditData and ReadNativeEditData are declared together (RMC2906)\");");
         Line("return hooks;");
         Line("}");
         Line("#endif");

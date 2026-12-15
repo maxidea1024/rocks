@@ -1,0 +1,255 @@
+#include "ClothSolverInternal.h"
+
+#include <Cloth/ClothMath.h>
+#include <Core/Math/MathUtility.h>
+#include <DeterministicMath/DeterministicMath.h>
+
+namespace rocks::cloth_solver {
+
+namespace {
+
+// UE ClothingSimulationSolverDefault::SolverFrequency와 FPBDEvolution DampingFrequency(60 Hz)다.
+constexpr float ClothSolverFrequency = 60.0f;
+// UE UE_KINDA_SMALL_NUMBER·UE_SMALL_NUMBER(감쇠 갈래 문턱·관성 행렬식 문턱)다.
+constexpr float ClothDampingFullThreshold = 1.0e-4f;
+constexpr float ClothDampingZeroThreshold = 1.0e-8f;
+constexpr float ClothInertiaDeterminantThreshold = 1.0e-8f;
+// ln x = log2 x × ln 2, eˣ = 2^(x × log2 e)다(DeterministicMath는 밑 2만 가진다).
+constexpr double ClothLn2 = 0.69314718055994530942;
+constexpr double ClothLog2E = 1.44269504088896340736;
+constexpr usize ClothMatrixSize = 3;
+
+// UE TVector operator/=(Scale): 역수를 곱한다(지역 감쇠 중심·속도 — Chaos TVector<float, 3>는
+// operator/=를 다시 정의하지 않는다). 벡터 / 스칼라(operator/)는 성분마다 나눈다.
+Vec3 ClothDivide(const Vec3& value, float divisor) noexcept {
+    const float reciprocal = 1.0f / divisor;
+    return Vec3(value.x * reciprocal, value.y * reciprocal, value.z * reciprocal);
+}
+
+float ClothClamp(float value, float low, float high) noexcept {
+    return value < low ? low : (value < high ? value : high);
+}
+
+int32 ClothClampInt(int32 value, int32 low, int32 high) noexcept {
+    return value < low ? low : (value < high ? value : high);
+}
+
+// 지역 감쇠 상태(UE FPerParticleDampVelocity::UpdatePositionBasedState C++ 갈래 — 9.2.6절 1)다.
+// 동적 입자만 센다. 결과는 질량 중심·질량 중심 속도·각속도다.
+void ComputeClothLocalDamping(const ClothSolverState& state, const ClothSolverLod& lod,
+                              Vec3& outCenter, Vec3& outVelocity, Vec3& outOmega) noexcept {
+    const uint32 begin = lod.offset;
+    const uint32 end = lod.offset + lod.count;
+    Vec3 center(0.0f, 0.0f, 0.0f);
+    Vec3 velocity(0.0f, 0.0f, 0.0f);
+    float mass = 0.0f;
+    for (uint32 i = begin; i < end; ++i) {
+        if (state.invM[i] == 0.0f) {
+            continue;
+        }
+
+        center += state.x[i] * state.m[i];
+        velocity += state.v[i] * state.m[i];
+        mass += state.m[i];
+    }
+
+    if (mass != 0.0f) {
+        center = ClothDivide(center, mass);
+        velocity = ClothDivide(velocity, mass);
+    }
+
+    Vec3 angularMomentum(0.0f, 0.0f, 0.0f);
+    float inertia[ClothMatrixSize][ClothMatrixSize] = {};
+    for (uint32 i = begin; i < end; ++i) {
+        if (state.invM[i] == 0.0f) {
+            continue;
+        }
+
+        const Vec3 r = state.x[i] - center;
+        angularMomentum += Cross(r, state.v[i] * state.m[i]);
+        // 외적 행렬 M(UE PMatrix(0, r.z, −r.y, −r.z, 0, r.x, r.y, −r.x, 0))의 MᵀM × m이다. M이
+        // 반대칭이라 행·열 순서 규약과 무관하게 칸마다 같은 곱·합 순서다.
+        const float cross[ClothMatrixSize][ClothMatrixSize] = {
+            {0.0f, r.z, -r.y}, {-r.z, 0.0f, r.x}, {r.y, -r.x, 0.0f}};
+        for (usize row = 0; row < ClothMatrixSize; ++row) {
+            for (usize column = 0; column < ClothMatrixSize; ++column) {
+                const float product = cross[0][row] * cross[0][column] +
+                                      cross[1][row] * cross[1][column] +
+                                      cross[2][row] * cross[2][column];
+                inertia[row][column] += product * state.m[i];
+            }
+        }
+    }
+
+    const float (&a)[ClothMatrixSize][ClothMatrixSize] = inertia;
+    const float determinant = a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+                              a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+                              a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+    Vec3 omega(0.0f, 0.0f, 0.0f);
+    if (!(determinant < ClothInertiaDeterminantThreshold) && math::IsFinite(determinant)) {
+        // Ω = I⁻¹ L(UE InverseTransformVector — 행 벡터 L × I⁻¹). UE는 4×4 InverseFast라 float
+        // 비트는 다를 수 있다.
+        const float reciprocal = 1.0f / determinant;
+        const float inverse[ClothMatrixSize][ClothMatrixSize] = {
+            {(a[1][1] * a[2][2] - a[1][2] * a[2][1]) * reciprocal,
+             (a[0][2] * a[2][1] - a[0][1] * a[2][2]) * reciprocal,
+             (a[0][1] * a[1][2] - a[0][2] * a[1][1]) * reciprocal},
+            {(a[1][2] * a[2][0] - a[1][0] * a[2][2]) * reciprocal,
+             (a[0][0] * a[2][2] - a[0][2] * a[2][0]) * reciprocal,
+             (a[0][2] * a[1][0] - a[0][0] * a[1][2]) * reciprocal},
+            {(a[1][0] * a[2][1] - a[1][1] * a[2][0]) * reciprocal,
+             (a[0][1] * a[2][0] - a[0][0] * a[2][1]) * reciprocal,
+             (a[0][0] * a[1][1] - a[0][1] * a[1][0]) * reciprocal}};
+        const Vec3& l = angularMomentum;
+        omega = Vec3(l.x * inverse[0][0] + l.y * inverse[1][0] + l.z * inverse[2][0],
+                     l.x * inverse[0][1] + l.y * inverse[1][1] + l.z * inverse[2][1],
+                     l.x * inverse[0][2] + l.y * inverse[1][2] + l.z * inverse[2][2]);
+    }
+
+    outCenter = center;
+    outVelocity = velocity;
+    outOmega = omega;
+}
+
+} // namespace
+
+// UE CRT 값과는 마지막 비트가 다를 수 있다(8.1절과 같은 규칙).
+float Loge(float value) noexcept {
+    return static_cast<float>(deterministic::Log2(static_cast<double>(value)) * ClothLn2);
+}
+
+float Exp(float value) noexcept {
+    return static_cast<float>(deterministic::Exp2(static_cast<double>(value) * ClothLog2E));
+}
+
+Vec3 ClothGravity(const ClothConfig& config, const ClothSolverFrame& frame) noexcept {
+    const Vec3 gravity = frame.clothGravityOverrideAllowed && config.useGravityOverride
+                             ? config.gravity
+                             : frame.gravity * config.gravityScale;
+    return gravity * frame.gravityMultiplier;
+}
+
+uint32 SubstepCount(const ClothSharedConfig& config) noexcept {
+    return static_cast<uint32>(config.subdivisionCount > 1 ? config.subdivisionCount : 1);
+}
+
+uint32 IterationCount(const ClothSharedConfig& config, float delta,
+                      bool timeDependentIterations) noexcept {
+    const int32 maxCount = config.maxIterationCount > 1 ? config.maxIterationCount : 1;
+    const int32 setCount = ClothClampInt(config.iterationCount, 1, maxCount);
+    if (!timeDependentIterations) {
+        return static_cast<uint32>(setCount);
+    }
+
+    // UE RoundToInt32(x) = floor(x + 0.5)다. delta > 0이라 x + 0.5 > 0이고 정수 변환이 floor다.
+    const float rounded = ClothSolverFrequency * delta * static_cast<float>(setCount) + 0.5f;
+    if (!(rounded < static_cast<float>(maxCount))) {
+        return static_cast<uint32>(maxCount);
+    }
+
+    const int32 count = static_cast<int32>(rounded);
+    return static_cast<uint32>(count > 1 ? count : 1);
+}
+
+void PreSimulation(ClothSolverState& state, const ClothSolverLod& lod, float delta) noexcept {
+    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
+        state.p[i] = state.x[i];
+        state.animVelocities[i] = (state.animPositions[i] - state.oldAnimPositions[i]) / delta;
+    }
+}
+
+void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
+                          float alpha) noexcept {
+    const float oneMinusAlpha = 1.0f - alpha;
+    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
+        state.interpolatedAnimPositions[i] =
+            alpha * state.animPositions[i] + oneMinusAlpha * state.oldAnimPositions[i];
+        state.interpolatedAnimNormals[i] = cloth_math::GetSafeNormal(
+            alpha * state.animNormals[i] + oneMinusAlpha * state.oldAnimNormals[i]);
+    }
+}
+
+void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
+                        float dt, uint32 iterationCount) noexcept {
+    const ClothConfig& config = cloth.data->config;
+    const uint32 begin = lod.offset;
+    const uint32 end = lod.offset + lod.count;
+
+    const float localDamping = config.localDampingCoefficient;
+    const bool localDampingEnabled = localDamping > 0.0f;
+    Vec3 center(0.0f, 0.0f, 0.0f);
+    Vec3 centerVelocity(0.0f, 0.0f, 0.0f);
+    Vec3 omega(0.0f, 0.0f, 0.0f);
+    if (localDampingEnabled) {
+        ComputeClothLocalDamping(state, lod, center, centerVelocity, omega);
+    }
+
+    const float damping = ClothClamp(config.dampingCoefficient, 0.0f, 1.0f);
+    float dampingPowDt = 1.0f;
+    float dampingIntegrated = dt;
+    if (damping > 1.0f - ClothDampingFullThreshold) {
+        dampingPowDt = 0.0f;
+        dampingIntegrated = 0.0f;
+    } else if (damping > ClothDampingZeroThreshold) {
+        const float logValueByFrequency = Loge(1.0f - damping) * ClothSolverFrequency;
+        dampingPowDt = Exp(logValueByFrequency * dt);
+        dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
+    }
+
+    for (uint32 i = begin; i < end; ++i) {
+        if (state.invM[i] != 0.0f) {
+            state.v[i] += cloth.gravity * dt;
+            if (localDampingEnabled) {
+                const Vec3 r = state.x[i] - center;
+                const Vec3 dv =
+                    localDamping * (centerVelocity - state.v[i]) + localDamping * Cross(r, omega);
+                state.v[i] += dv;
+            }
+
+            state.p[i] = state.x[i] + state.v[i] * dampingIntegrated;
+            state.v[i] *= dampingPowDt;
+        } else {
+            state.p[i] = state.interpolatedAnimPositions[i];
+            state.v[i] = state.animVelocities[i];
+        }
+    }
+
+    // 구속 init: 켜진 구속의 강성 표를 이번 dt·반복 수로 준비한다(9.4.4절).
+    ClothSpringConstraints& edgeSprings = lod.edgeSprings;
+    ClothSpringConstraints& bendingSprings = lod.bendingSprings;
+    ClothAreaConstraints& areas = lod.areas;
+    if (edgeSprings.enabled) {
+        PrepareStiffness(edgeSprings.stiffness, config.edgeStiffnessWeighted, dt, iterationCount);
+    }
+
+    if (bendingSprings.enabled) {
+        PrepareStiffness(bendingSprings.stiffness, config.bendingStiffnessWeighted, dt,
+                         iterationCount);
+    }
+
+    if (areas.enabled) {
+        PrepareStiffness(areas.stiffness, config.areaStiffnessWeighted, dt, iterationCount);
+    }
+
+    // 반복마다 구속 규칙이다(9.3절 순서). 충돌·충돌 뒤 규칙·후처리는 CX5·CX6b가 끼운다.
+    for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
+        if (edgeSprings.enabled) {
+            ApplySprings(state, edgeSprings);
+        }
+
+        if (bendingSprings.enabled) {
+            ApplySprings(state, bendingSprings);
+        }
+
+        if (areas.enabled) {
+            ApplyAreas(state, areas);
+        }
+    }
+
+    for (uint32 i = begin; i < end; ++i) {
+        state.v[i] = (state.p[i] - state.x[i]) / dt;
+        state.x[i] = state.p[i];
+    }
+}
+
+} // namespace rocks::cloth_solver

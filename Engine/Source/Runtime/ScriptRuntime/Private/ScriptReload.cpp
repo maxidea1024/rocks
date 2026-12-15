@@ -187,10 +187,12 @@ void ReloadAddReport(ScriptReloadReport& total, const ScriptReloadReport& part) 
     values.unmatched += part.regenerationValues.unmatched;
 }
 
-// module이 path 모듈의 함수를 import하는지다(`<import 경로>:Owner.Name` 참조).
+// module이 path 모듈의 함수나 Sparks 클래스 필드를 import하는지다(`<import 경로>:Owner.Name`
+// ImportedFunction·Field 참조 — VM LinkImports가 푸는 참조, 34장 32.92절 EI6e4 e4-D6).
 bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) noexcept {
     for (const sparks::BytecodeRef& ref : module.refs) {
-        if (ref.kind != sparks::BytecodeRefKind::ImportedFunction) {
+        if (ref.kind != sparks::BytecodeRefKind::ImportedFunction &&
+            ref.kind != sparks::BytecodeRefKind::Field) {
             continue;
         }
 
@@ -433,7 +435,8 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
         adding += requested[asked] == 0 ? 1 : 0;
     }
 
-    // 묶음 모듈을 (전이적으로) import하는 남는 모듈도 묶음이다(VM LC7c2b).
+    // 묶음 모듈을 (전이적으로) import하는 남는 모듈도 묶음이다(VM LC7c2b — 함수·Sparks 필드 import,
+    // EI6e4 e4-D6).
     for (bool grew = true; grew;) {
         grew = false;
         for (usize at = 0; at < count; ++at) {

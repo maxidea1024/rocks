@@ -77,7 +77,8 @@ Result<void> VmSession::AddModule(const VmLinkedModule& linked) noexcept {
 }
 
 bool VmSession::BaseOf(const VmLinkedModule& module, uint32 classIndex,
-                       const VmLinkedModule*& baseModule, uint32& baseClass) const noexcept {
+                       const VmLinkedModule*& baseModule, uint32& baseClass,
+                       Span<const VmReloadModule> pending) const noexcept {
     const BytecodeModule& bytecode = module.Module();
     const BytecodeClass& entry = bytecode.classes[classIndex];
     if (entry.baseClass != NoBytecodeIndex) {
@@ -103,18 +104,37 @@ bool VmSession::BaseOf(const VmLinkedModule& module, uint32 classIndex,
 
     const StringView path(name.Data(), colon);
     const StringView className(name.Data() + colon + 1, name.ByteCount() - colon - 1);
-    for (const VmLinkedModule* candidate : modules_) {
-        const BytecodeModule& other = candidate->Module();
+    const auto find = [&](const VmLinkedModule& candidate) noexcept {
+        const BytecodeModule& other = candidate.Module();
         if (other.path == NoBytecodeIndex || other.String(other.path) != path) {
-            continue;
+            return false;
         }
 
         for (uint32 index = 0; index < other.classes.Size(); ++index) {
             if (other.String(other.classes[index].name) == className) {
-                baseModule = candidate;
+                baseModule = &candidate;
                 baseClass = index;
                 return true;
             }
+        }
+
+        return false;
+    };
+    // 적용 전 reload 쌍의 새 revision이 먼저다(그 옛 revision은 아래에서 건너뛴다).
+    for (const VmReloadModule& pair : pending) {
+        if (pair.fresh != nullptr && find(*pair.fresh)) {
+            return true;
+        }
+    }
+
+    for (const VmLinkedModule* candidate : modules_) {
+        bool replaced = false;
+        for (const VmReloadModule& pair : pending) {
+            replaced = replaced || pair.old == candidate;
+        }
+
+        if (!replaced && find(*candidate)) {
+            return true;
         }
     }
 
@@ -122,7 +142,8 @@ bool VmSession::BaseOf(const VmLinkedModule& module, uint32 classIndex,
 }
 
 bool VmSession::RegionStart(const VmLinkedModule& module, uint32 classIndex,
-                            uint32 (&start)[BytecodeBankCount]) const noexcept {
+                            uint32 (&start)[BytecodeBankCount],
+                            Span<const VmReloadModule> pending) const noexcept {
     for (uint32& value : start) {
         value = 0;
     }
@@ -132,7 +153,7 @@ bool VmSession::RegionStart(const VmLinkedModule& module, uint32 classIndex,
     for (uint32 depth = 0; depth < VmSessionMaxBaseDepth; ++depth) {
         const VmLinkedModule* baseModule = nullptr;
         uint32 baseClass = NoBytecodeIndex;
-        if (!BaseOf(*current, currentClass, baseModule, baseClass)) {
+        if (!BaseOf(*current, currentClass, baseModule, baseClass, pending)) {
             // 엔진 기반 또는 기반 없음이면 끝이다. `<경로>:Class`를 못 찾으면 실패다.
             const BytecodeClass& entry = current->Module().classes[currentClass];
             if (entry.baseName == NoBytecodeIndex) {

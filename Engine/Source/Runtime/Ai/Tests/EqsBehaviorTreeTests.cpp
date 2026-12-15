@@ -40,6 +40,7 @@
 #include <AiTestFixtures/TestTask.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
@@ -77,10 +78,15 @@ constexpr int32 LimitFromKey = 25;
 const Vec3d FourPoints[] = {Vec3d(100.0, 0.0, 0.0), Vec3d(200.0, 0.0, 0.0), Vec3d(300.0, 0.0, 0.0),
                             Vec3d(400.0, 0.0, 0.0)};
 const float RankValues[] = {10.0f, 30.0f, 20.0f, 0.0f};
-// 질의를 두 단계(생성·시험)로 만드는 시험 값이다.
+// 질의를 두 단계(생성·시험)로 만드는 시험 값이다. Filter 기본 범위(Range 0–0) 밖이라 Filter로 쓰면
+// 질의가 결과 없이 끝난다.
 const float SlowValue[] = {1.0f};
 // 정한 시계의 읽기마다 걸음(초)이다 — manager 시간 한도(0.01초)보다 커서 한 Tick에 한 단계만 돈다.
 constexpr double SliceClockStep = 1.0;
+// 시계가 멈춘 걸음이다 — 시간 한도가 줄지 않아 한 Tick에 남은 단계를 모두(breadth로 번갈아) 돈다.
+constexpr double FrozenClockStep = 0.0;
+// 컨트롤러 파괴 뒤 남은 일을 흘려 보내는 frame 수다.
+constexpr int SettleFrames = 4;
 
 struct Setup {
     Setup() noexcept {
@@ -714,28 +720,41 @@ TEST(EqsBt_CollectCompositeIntBool) {
     CHECK(flagged->blackboardKey.allowedTypes.Size() == 1);
 }
 
-// 13.13절: SimpleParallel의 main·배경 가지가 각자 질의 task를 돌려 각자 결과를 받는다(첫 질의 id 0
-// — 요청 id는 0 + 1이라 와일드카드와 겹치지 않는다).
+// 13.13절: SimpleParallel의 main·배경 가지가 각자 질의 task를 돌려 각자 끝을 받는다(첫 질의 id 0
+// — 요청 id는 0 + 1이라 와일드카드와 겹치지 않는다). 배경 질의(성공)가 main 질의(결과 없음)보다
+// 먼저 끝나게 해서, main task가 배경 질의의 끝 메시지를 받으면 성공해 After가 돌고, 제 끝을 받으면
+// 실패해 Fallback이 돈다.
 TEST(EqsBt_ParallelQueryTasks) {
     Setup setup;
     REQUIRE(setup.ready);
     const Vec3d mainPoint[] = {Vec3d(60.0, 0.0, 0.0)};
     const Vec3d backPoint[] = {Vec3d(0.0, 70.0, 0.0)};
-    // main 질의는 두 단계(생성·통과하는 Filter)라 시간 조각에서 배경 가지가 시작한 뒤에 끝난다
-    // — main이 배경 가지 시작 전에 끝나면 배경 가지는 돌지 않는다(UE와 같다).
-    ObjectHandle mainTest;
-    const ObjectHandle mainQuery = setup.MakeQuery(13, Span<const Vec3d>(mainPoint, 1),
-                                                   Span<const float>(SlowValue, 1), &mainTest);
-    auto* mainTestData = setup.scene.TestData(mainTest);
-    REQUIRE(mainTestData != nullptr);
-    mainTestData->filterType = EnvTestFilterType::Minimum;
+    // main 질의는 네 단계(생성·점수 시험 둘·통과 못 하는 Filter)라 결과 없이 끝나고, 배경 질의는 한
+    // 단계(생성)다.
+    const ObjectHandle mainQuery = setup.scene.Query(13);
+    const ObjectHandle mainOption = setup.scene.AddOption(
+        mainQuery, setup.scene.Points(mainQuery, Span<const Vec3d>(mainPoint, 1)));
+    REQUIRE(!mainOption.IsNull());
+    REQUIRE(
+        !setup.scene
+             .AddTest(mainQuery, mainOption, EnvTestPurpose::Score, Span<const float>(SlowValue, 1))
+             .IsNull());
+    REQUIRE(
+        !setup.scene
+             .AddTest(mainQuery, mainOption, EnvTestPurpose::Score, Span<const float>(SlowValue, 1))
+             .IsNull());
+    REQUIRE(!setup.scene
+                 .AddTest(mainQuery, mainOption, EnvTestPurpose::Filter,
+                          Span<const float>(SlowValue, 1))
+                 .IsNull());
     const ObjectHandle backQuery = setup.MakeQuery(14, Span<const Vec3d>(backPoint, 1), {});
     const ObjectHandle board = setup.MakeBoard(13);
     REQUIRE(setup.scene.AddKey(board, "Other", BlackboardKeyKind::Vector));
-    // Root(sequence) [P(parallel, 배경 기다림)[Main(Target), Back(sequence)[BackQuery(Other)]],
-    // After] — main이 끝나도 배경 가지의 지금 실행(질의)이 끝나야 P가 끝난다.
+    // Root(selector) [Run(sequence) [P(parallel, 배경 기다림)[Main(Target),
+    // Back(sequence)[BackQuery(Other)]], After], Fallback].
     const ObjectHandle tree = setup.scene.Tree(13);
-    const ObjectHandle root = setup.scene.Node<BtSequence>(tree, "Root");
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle run = setup.scene.Node<BtSequence>(tree, "Run");
     const ObjectHandle parallel = setup.scene.Node<BtSimpleParallel>(tree, "P");
     const ObjectHandle main = setup.RunEqsNode(tree, "Main", "Target", mainQuery);
     const ObjectHandle back = setup.scene.Node<BtSequence>(tree, "Back");
@@ -743,34 +762,56 @@ TEST(EqsBt_ParallelQueryTasks) {
     REQUIRE((!main.IsNull() && !backTask.IsNull()));
     setup.scene.Get<BtSimpleParallel>(parallel)->finishMode = BtParallelMode::WaitForBackground;
     REQUIRE(setup.scene.SetRoot(tree, root));
-    REQUIRE(setup.scene.AddChild(root, parallel));
+    REQUIRE(setup.scene.AddChild(root, run));
+    REQUIRE(setup.scene.AddChild(run, parallel));
     REQUIRE(setup.scene.AddChild(parallel, main));
     REQUIRE(setup.scene.AddChild(parallel, back));
     REQUIRE(setup.scene.AddChild(back, backTask));
-    REQUIRE(setup.scene.AddChild(root, setup.scene.Node<ai_fixture::TestTask>(tree, "After")));
+    REQUIRE(setup.scene.AddChild(run, setup.scene.Node<ai_fixture::TestTask>(tree, "After")));
+    REQUIRE(setup.scene.AddChild(root, setup.scene.Node<ai_fixture::TestTask>(tree, "Fallback")));
     REQUIRE(setup.scene.SetBoard(tree, board));
     auto built = setup.scene.Build(tree);
     REQUIRE(built);
 
+    // 시간 조각으로 배경 가지가 질의 1번을 낼 때까지 main 질의(0번)를 붙잡는다 — main이 배경 가지
+    // 시작 전에 끝나면 배경 가지는 돌지 않는다(UE와 같다).
     ResetClock(SliceClockStep);
     REQUIRE(RunBehaviorTree(setup.world.Current(), setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(1) != nullptr; }));
+    const EnvQueryInstance* const mainInstance = setup.world.Manager().FindQuery(0);
+    REQUIRE((mainInstance != nullptr && !mainInstance->IsFinished()));
+    // 멈춘 Tick은 main 단계부터 돈다 — main에 단계가 둘 이상 남아야(지금 시험 번호 ≤ 1, 시험 셋)
+    // 배경 질의가 먼저 끝난다. 아니면 main이 제 끝을 먼저 받아 시험이 가려내지 못한다.
+    constexpr int32 LatestFreezeTest = 1;
+    REQUIRE(mainInstance->CurrentTest() <= LatestFreezeTest);
+
+    // 시계를 멈추면 다음 Tick이 두 질의를 번갈아 돌려 배경 질의가 먼저 끝난다.
+    ResetClock(FrozenClockStep);
     CHECK(setup.RunUntil([&]() noexcept {
-        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+        return setup.scene.events.CountOf("Fallback", ai_fixture::TestEventKind::Execute) >= 1 ||
+               setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
     }));
-    CHECK(setup.VectorKey("Target") == mainPoint[0]);
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+    CHECK(setup.scene.events.CountOf("Fallback", ai_fixture::TestEventKind::Execute) == 1);
     CHECK(setup.VectorKey("Other") == backPoint[0]);
-    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
-    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+    CHECK(setup.VectorKey("Target") == AiInvalidLocation);
 }
 
 // 13.9절: Actor item 결과는 Object key에 그 Actor를 쓴다.
 TEST(EqsBt_ActorItemStoresObjectKey) {
     Setup setup;
     REQUIRE(setup.ready);
-    const ObjectHandle near = setup.world.ActorAt(Vec3d(100.0, 0.0, 0.0));
-    REQUIRE(!near.IsNull());
+    // 찾는 클래스(AiController)의 Actor는 AI 컨트롤러 하나뿐이다 — 질의 주인(Pawn)이나 더 가까운
+    // 다른 Actor를 쓰면 틀린다.
+    World& current = setup.world.Current();
+    REQUIRE(!setup.world.ActorAt(Vec3d(50.0, 0.0, 0.0)).IsNull());
     const ObjectHandle query = setup.scene.Query(15);
     const ObjectHandle actors = setup.scene.Node<EnvQueryGeneratorActorsOfClass>(query);
+    auto* generator = setup.scene.Get<EnvQueryGeneratorActorsOfClass>(actors);
+    REQUIRE(generator != nullptr);
+    generator->searchedActorClass = TypeIdOf<AiController>();
+    generator->generateOnlyActorsInRadius.defaultValue = false;
     REQUIRE(!setup.scene.AddOption(query, actors).IsNull());
     const ObjectHandle board = setup.MakeBoard(15);
     REQUIRE(setup.scene.AddKey(board, "Goal", BlackboardKeyKind::Object));
@@ -785,7 +826,6 @@ TEST(EqsBt_ActorItemStoresObjectKey) {
     auto built = setup.scene.Build(tree);
     REQUIRE(built);
 
-    World& current = setup.world.Current();
     REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
     CHECK(setup.RunUntil([&]() noexcept {
         return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
@@ -795,12 +835,11 @@ TEST(EqsBt_ActorItemStoresObjectKey) {
     REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
         stored = blackboard.GetValueAsObject(goal);
     }));
-    REQUIRE(!stored.IsNull());
-    CHECK(current.With<Actor>(stored, [](Actor&) noexcept {}).IsOk());
+    CHECK(stored == setup.ai);
 }
 
-// 13.13절(manager 정리): 질의 중 AI 컨트롤러(BT component의 주인)가 파괴되면 질의는 중단되고 완료는
-// 죽은 component에 닿지 않는다(정리 Error·대기 아님 Error 없음).
+// 13.13절(manager 정리): 질의 중 AI 컨트롤러(BT component의 주인)가 파괴되면 파괴 정리가 질의를
+// 중단하고 manager가 다음 Tick에 뺀다(죽은 component에 완료가 닿지 않는다).
 TEST(EqsBt_ControllerDestroyedWhileQuerying) {
     Setup setup;
     REQUIRE(setup.ready);
@@ -818,16 +857,200 @@ TEST(EqsBt_ControllerDestroyedWhileQuerying) {
     REQUIRE(
         setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
     REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    // 파괴 정리(Settle)가 task를 중단해 질의를 중단한다 — manager Tick 전이라 질의는 아직 목록에
+    // 있고 스스로 끝날 수 없다.
     REQUIRE(current.DestroyActor(setup.ai));
-    for (int frame = 0; frame < 4; ++frame) {
+    REQUIRE(current.Settle());
+    const EnvQueryInstance* const instance = setup.world.Manager().FindQuery(0);
+    REQUIRE(instance != nullptr);
+    CHECK(instance->IsAborted());
+    for (int frame = 0; frame < SettleFrames; ++frame) {
         CHECK(setup.world.engine->RunFrame());
     }
 
-    const EnvQueryInstance* const instance = setup.world.Manager().FindQuery(0);
-    CHECK((instance == nullptr || instance->IsAborted()));
+    CHECK(setup.world.Manager().FindQuery(0) == nullptr);
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+}
+
+// 13.13절(차이 5): 질의 중 다른 Controller가 Pawn을 가져도 결과는 질의를 시작한 트리(component)에
+// 간다 — UE는 결과 주인 Pawn의 Controller에서 component를 찾아 엉뚱한 트리에 보낸다.
+TEST(EqsBt_OtherControllerTakesPawn) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    REQUIRE(current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { value.SetStopAiLogicOnUnpossess(false); }));
+    const Vec3d point[] = {Vec3d(90.0, 0.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(17, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    const ObjectHandle tree = setup.MakeTaskTree(17, setup.MakeBoard(17), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    auto other = current.SpawnActor<AiController>();
+    REQUIRE(other);
+    REQUIRE(current.With<Controller>(
+        other.Value(), [&](Controller& value) noexcept { return value.Possess(setup.pawn); }));
+    auto aiPawn = current.With<Controller>(
+        setup.ai, [](Controller& value) noexcept { return value.PawnHandle(); });
+    REQUIRE(aiPawn);
+    REQUIRE(aiPawn.Value().IsNull());
+
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.Target() == point[0]);
+}
+
+// 13.13절: 중단된 task의 질의 끝 메시지(옛 요청 id)가 다시 시작한 task가 기다리는 동안 brain에
+// 닿아도 그 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다. BT Tick은
+// 메시지를 실행 요청보다 먼저 처리하므로(UE와 같다) 대기열의 진짜 끝 메시지는 옛 task가 받는다 —
+// 낡은 메시지는 직접 넣는다.
+TEST(EqsBt_StaleFinishMessageIgnored) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(110.0, 0.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(18, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    const ObjectHandle tree = setup.MakeTaskTree(18, setup.MakeBoard(18), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    // 질의 0번이 도는 중에 트리를 다시 시작하면 task가 중단되고(질의 0번 중단) 다시 실행돼 질의
+    // 1번을 낸다.
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    auto brain = current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { return value.Brain(); });
+    REQUIRE(brain);
+    REQUIRE(current.With<BehaviorTreeComponent>(
+        brain.Value(), [](BehaviorTreeComponent& value) noexcept {
+            value.RestartTree(BtRestartMode::ForceReevaluateRootNode);
+        }));
+    REQUIRE(setup.RunUntil([&]() noexcept {
+        const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
+        return restarted != nullptr && !restarted->IsFinished();
+    }));
+    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+
+    // 옛 요청 id의 성공 메시지를 넣는다. 중단된 task의 관찰자가 남았거나 요청 id를 거르지 못하면
+    // 다시 시작한 task가 다음 Tick에 끝나 질의 1번이 도는 중에 After가 돈다.
+    NamePool* const names = current.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto finishedName = names->TryIntern(AiMessageNames::QueryFinished);
+    REQUIRE(finishedName);
+    SendAiMessage(current, brain.Value(),
+                  AiMessage(finishedName.Value(), brain.Value(), EqsQueryRequestId(0),
+                            AiMessageStatus::Success));
+    CHECK(setup.world.engine->RunFrame());
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.Target() == point[0]);
+}
+
+// 13.7절: service의 relevant가 질의 중에 끝나면 질의를 중단하고 key는 그대로 두며, 다시 relevant가
+// 되면 새 질의를 내 key에 쓴다(중단으로 id가 풀려 있어야 다시 질의한다).
+TEST(EqsBt_ServiceRelevantAgain) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(-70.0, 20.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(19, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    // Root(selector) [Branch(sequence, decorator Flag Set — Both, service)[Wait], Idle]
+    const ObjectHandle tree = setup.scene.Tree(19);
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle branch = setup.scene.Node<BtSequence>(tree, "Branch");
+    const ObjectHandle gate = setup.scene.Node<BtDecoratorBlackboard>(tree, "Gate");
+    auto* gateData = setup.scene.Get<BtDecoratorBlackboard>(gate);
+    REQUIRE(gateData != nullptr);
+    gateData->blackboardKey.selectedKeyName = setup.scene.N("Flag");
+    gateData->basicOperation = BasicKeyOperation::Set;
+    gateData->flowAbortMode = BtFlowAbortMode::Both;
+    const ObjectHandle service = setup.scene.Node<BtServiceRunEqs>(tree, "Service");
+    auto* serviceData = setup.scene.Get<BtServiceRunEqs>(service);
+    REQUIRE(serviceData != nullptr);
+    serviceData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    REQUIRE(asset_test::WithBorrow<BtServiceRunEqs>(
+        setup.scene.registry, service, [&](BtServiceRunEqs& value) noexcept {
+            return setup.scene.registry
+                .SetReference(setup.scene.access, service, value.eqsRequest.queryTemplate, query)
+                .IsOk();
+        }));
+    const ObjectHandle wait = setup.scene.Node<ai_fixture::TestTask>(tree, "Wait");
+    setup.scene.control.For("Wait").result = BtNodeResult::InProgress;
+    const ObjectHandle idle = setup.scene.Node<ai_fixture::TestTask>(tree, "Idle");
+    setup.scene.control.For("Idle").result = BtNodeResult::InProgress;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, branch));
+    REQUIRE(setup.scene.AddDecorator<BtCompositeNode>(branch, gate));
+    REQUIRE(setup.scene.AddService<BtCompositeNode>(branch, service));
+    REQUIRE(setup.scene.AddChild(branch, wait));
+    REQUIRE(setup.scene.AddChild(root, idle));
+    REQUIRE(setup.scene.SetBoard(tree, setup.MakeBoard(19)));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    const Name flag = setup.scene.N("Flag");
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+
+    // relevant가 끝나면(가지 중단) 질의 0번이 중단되고 key는 그대로다. Idle은 처음(Flag 거짓)에
+    // 이미 한 번 돌았다.
+    const usize idleBefore = setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute);
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, false);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute) > idleBefore;
+    }));
+    // 세 확인이 서로 보완한다: 중단된 질의는 그 Tick에 빠지므로 null이 정상 경로다. 중단이 빠져
+    // 질의가 끝까지 돌면 저장(아래 Target 확인)이나, id만 비운 변형이면 늦은 완료의 대기 아님
+    // Error(끝의 NotWaiting 확인 — 이 트리엔 service가 있다)가 잡는다.
+    const EnvQueryInstance* const ceased = setup.world.Manager().FindQuery(0);
+    CHECK((ceased == nullptr || ceased->IsAborted()));
+    CHECK(setup.Target() == AiInvalidLocation);
+
+    // 다시 relevant가 되면 새 질의(1번)가 key에 쓴다.
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
+    CHECK(setup.scene.events.CountOf("Wait", ai_fixture::TestEventKind::Execute) == 2);
     CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
     CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
-    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file

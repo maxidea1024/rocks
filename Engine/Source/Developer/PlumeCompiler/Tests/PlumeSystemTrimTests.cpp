@@ -338,4 +338,36 @@ TEST(PlumeCompiler_SystemTrimNothingMatchesUntrimmed) {
     CHECK(SystemSameBytes(left.particleUpdate.vm.bytecode, right.particleUpdate.vm.bytecode));
 }
 
+TEST(PlumeCompiler_SystemTrimKeepsAliveSources) {
+    // 갱신이 Particles.Dead를 읽어 DataInstance.Alive를 쓰면 Dead는 렌더러가 묶지 않아도
+    // 남는다(남김 mask는 입자를 죽이는 효과다). 아무도 읽지 않는 Junk는 버린다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    ScriptDoc& doc = emitterA.doc;
+    const Guid spawnSet = doc.MapSet(
+        {{"Particles.Dead", "bool"}, {"Particles.Junk", "float"}, {"Particles.Size", "float"}});
+    doc.Connect(emitterA.map, "Output", spawnSet, "Source");
+    doc.Connect(spawnSet, "Dest", emitterA.particleSpawn, "Source");
+    const Guid get = doc.MapGet({{"Particles.Dead", "bool"}});
+    const Guid set = doc.MapSet({{"DataInstance.Alive", "bool"}});
+    doc.Connect(emitterA.map, "Output", get, "Source");
+    doc.Connect(emitterA.map, "Output", set, "Source");
+    doc.Connect(get, "Particles.Dead", set, "DataInstance.Alive");
+    doc.Connect(set, "Dest", emitterA.particleUpdate, "Source");
+
+    SystemDoc system(env);
+    system.trim = true;
+    const Name renderer[] = {env.Intern("Particles.Size")};
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    emitters[0].rendererAttributes = renderer;
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    REQUIRE(compiled.succeeded);
+    const PlumeCompiledEmitter& a = compiled.emitters[0];
+    CHECK(SystemLayoutIs(a.particleLayout,
+                         {"Particles.Dead", "Particles.Size", "Particles.UniqueID"}));
+    CHECK(TrimNamesAre(env, a.trimmedAttributes, {"Particles.Junk"}));
+}
+
 } // namespace rocks::plume_compiler_test

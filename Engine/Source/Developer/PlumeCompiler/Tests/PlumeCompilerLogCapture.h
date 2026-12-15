@@ -11,22 +11,39 @@
 //   LogInstallScope installed(logs.logs);
 //   ...
 //   CHECK(logs.Count(LogLevel::Error, "Template {Value}") == 1);
+//   CHECK(logs.CountWith(LogLevel::Error, "Template {Value}", "Value=3;") == 1);
 namespace rocks::plume_compiler_test {
+
+// buffer의 used 자리부터 text를 이어 쓰고(끝 0 유지 — 넘으면 자름) 새 길이를 돌려준다.
+inline usize CaptureCopy(char* buffer, usize capacity, usize used, StringView text) noexcept {
+    const usize bytes = math::Min(text.ByteCount(), capacity - 1 - used);
+    for (usize index = 0; index < bytes; ++index) {
+        buffer[used + index] = text.Data()[index];
+    }
+
+    buffer[used + bytes] = 0;
+    return used + bytes;
+}
 
 class PlumeCompilerLogCapture final : public RuntimeLogSink {
 public:
     static constexpr uint32 MaxRecords = 64;
     static constexpr usize TextBytes = 128;
+    // 속성 기록("이름=값;"을 이은 글)의 크기다. 넘으면 잘린다.
+    static constexpr usize PropertyBytes = 256;
 
     Result<void> Write(const LogEvent& event) noexcept override {
         if (count < MaxRecords) {
             levels[count] = event.level;
-            const usize bytes = math::Min(event.messageTemplate.ByteCount(), TextBytes - 1);
-            for (usize index = 0; index < bytes; ++index) {
-                templates[count][index] = event.messageTemplate.Data()[index];
+            CaptureCopy(templates[count], TextBytes, 0, event.messageTemplate);
+            usize used = 0;
+            for (const LogProperty& property : event.properties) {
+                used = CaptureCopy(properties[count], PropertyBytes, used, property.name);
+                used = CaptureCopy(properties[count], PropertyBytes, used, "=");
+                used = CaptureCopy(properties[count], PropertyBytes, used, property.text);
+                used = CaptureCopy(properties[count], PropertyBytes, used, ";");
             }
 
-            templates[count][bytes] = 0;
             ++count;
         }
 
@@ -44,8 +61,22 @@ public:
         return matches;
     }
 
+    // 템플릿과 속성 글("Section=Stats;Cause=...;" — 템플릿 속성 순서)이 모두 같은 기록 수다.
+    uint32 CountWith(LogLevel level, StringView text, StringView propertyText) const noexcept {
+        uint32 matches = 0;
+        for (uint32 index = 0; index < count; ++index) {
+            if (levels[index] == level && StringView(templates[index]) == text &&
+                StringView(properties[index]) == propertyText) {
+                ++matches;
+            }
+        }
+
+        return matches;
+    }
+
     LogLevel levels[MaxRecords]{};
     char templates[MaxRecords][TextBytes]{};
+    char properties[MaxRecords][PropertyBytes]{};
     uint32 count = 0;
 };
 

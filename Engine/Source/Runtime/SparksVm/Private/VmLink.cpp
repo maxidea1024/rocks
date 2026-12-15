@@ -778,9 +778,9 @@ const VmLinkedModule* VmLinkedModule::FieldOwner(uint32 ref) const noexcept {
     }
 
     // host 조건은 host가 준 가상 대상과 같다(유지 자원 해제가 쓰는 쪽 host로 간다).
-    const bool current = import.module->Linked() && import.module->ImportsLinked() &&
-                         import.generation == import.module->generation_ &&
-                         import.module->host_ == host_;
+    const bool current =
+        importsLinked_ && import.module->Linked() && import.module->ImportsLinked() &&
+        import.generation == import.module->generation_ && import.module->host_ == host_;
     return current ? import.module : nullptr;
 }
 

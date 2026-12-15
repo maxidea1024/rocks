@@ -11,8 +11,8 @@
 //   상수 표(PlumeEngineConstants) 번호(읽을 때 이름으로 다시 찾는다), User면 컴파일 결과에서는
 //   요청 userParameters 번호이고 읽은 데이터에서는 userNames 번호, LiveConstant면 liveConstants
 //   번호, Unbound면 -1이다.
-// - emitter: 값의 이미터 slot 번호다(엔진 이미터 값 — 예 Engine.A.NumParticles는 A). 시스템 값이면
-//   -1이다.
+// - emitter: 값의 이미터 slot 번호다. 엔진 이미터 값(예 Engine.A.NumParticles는 A)과 입자 단계
+//   uniform은 그 이미터(문맥 이미터) 번호이고, 시스템 틀의 시스템 값·Unbound는 -1이다.
 //
 // 사용 예:
 //   const PlumeUniformSource& source = script.uniformSources[uniformIndex];

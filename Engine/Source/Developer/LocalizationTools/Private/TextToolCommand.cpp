@@ -656,10 +656,11 @@ Result<void> TextToolCommand::LocalizationFolders(Array<StringView>& out) const 
     return Result<void>::Success();
 }
 
-Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
-                                           Array<String>& skipped) noexcept {
+Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out, Array<String>& skipped,
+                                           Array<String>& pseudoFolders) noexcept {
     out.Clear();
     skipped.Clear();
+    pseudoFolders.Clear();
     for (const TextSyncRoot& root : roots_) {
         Array<String> folders(allocator_);
         bool exists = false;
@@ -672,7 +673,8 @@ Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
         for (const String& folder : folders) {
             const StringView name = ToolLastName(folder.View());
             auto tag = CultureTag::Parse(name);
-            if (!tag || tag.Value().View() != name) {
+            const bool normalized = tag && tag.Value().View() == name;
+            if (!normalized || IsPseudoCulture(tag.Value())) {
                 String path(allocator_);
                 if (auto assigned = path.TryAssign(root.localizationFolder.View()); !assigned) {
                     return assigned;
@@ -686,7 +688,8 @@ Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
                     return appended;
                 }
 
-                if (auto pushed = skipped.TryPushBack(Move(path)); !pushed) {
+                Array<String>& list = normalized ? pseudoFolders : skipped;
+                if (auto pushed = list.TryPushBack(Move(path)); !pushed) {
                     return pushed;
                 }
 
@@ -715,6 +718,28 @@ Result<void> TextToolCommand::ListCultures(Array<CultureTag>& out,
     });
 
     return Result<void>::Success();
+}
+
+Result<int32> TextToolCommand::CheckTranslationCulture(StringView option,
+                                                       const CultureTag& culture) noexcept {
+    StringBuilder<128> reason(allocator_);
+    Result<void> built = Result<void>::Success();
+    if (culture.View() == SourceCultureFolder) {
+        built = reason.TryAppendFormat("{} must not name the source language en", option);
+    } else if (IsPseudoCulture(culture)) {
+        built = reason.TryAppendFormat(
+            "{} must not name the pseudo culture {} (pseudo text is generated from the source "
+            "text and has no translation files)",
+            option, culture.View());
+    } else {
+        return Result<int32>::Success(TextToolExitSuccess);
+    }
+
+    if (!built) {
+        return Result<int32>::Failure(built.Error());
+    }
+
+    return Usage(reason.View());
 }
 
 Result<int32> TextToolCommand::ResolveDate(String& date) noexcept {

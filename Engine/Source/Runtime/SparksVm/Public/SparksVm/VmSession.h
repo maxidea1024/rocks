@@ -348,11 +348,12 @@ public:
     //   if (session.DraftWriteCall(values, write, call)) { host.SetField(call, subobject); }
     bool DraftWriteCall(VmInitialValues& values, uint32 write, VmHostCall& call) noexcept;
 
-    // values의 초안 쓰기 write가 local 쓰기(같은 모듈 Sparks 클래스 필드 — ScriptRuntime 12절
-    // EI2f9 f9-D9)면 그 필드를 선언한 클래스의 CLAS 번호(초안 모듈 안)를 classIndex에 두고 참이다.
-    // local 쓰기가 아니거나 범위 밖이면 거짓.
+    // values의 초안 쓰기 write가 local 쓰기(Sparks 클래스 필드 — ScriptRuntime 12절 EI2f9 f9-D9,
+    // 다른 모듈 클래스 필드도 — 34장 32.92절 EI6e4)면 그 필드를 선언한 클래스의 링크(같은 모듈이면
+    // 초안 모듈, 다른 모듈이면 푼 주인)를 owner에, CLAS 번호(owner 안)를 classIndex에 두고 참이다.
+    // local 쓰기가 아니거나 범위 밖이거나 주인을 그 뒤 다시 링크했으면 거짓.
     bool LocalDraftWriteClass(const VmInitialValues& values, uint32 write,
-                              uint32& classIndex) const noexcept;
+                              const VmLinkedModule*& owner, uint32& classIndex) const noexcept;
 
     // local 초안 쓰기 write를 기본값으로 둘 수 있는 모양인지다(유지 자원 필드가 아니고 bank·slot
     // 수가 필드 배치와 같다 — 등록 때 거른다, f9-D9). local 쓰기가 아니면 거짓.
@@ -389,9 +390,17 @@ public:
     Result<VmCallResult> RunInit(uint32 instance) noexcept;
 
     // classIndex 클래스의 CLAS 필드 field(classFields 절대 번호 — 그 클래스 범위 안)의 instance
-    // 저장소 위치다(기반 구역 포함). 범위 밖·모르는 클래스면 거짓이다.
-    bool FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
-                       VmFieldLocation& out) const noexcept;
+    // 저장소 위치다(기반 구역 포함). 범위 밖·모르는 클래스면 거짓이다. pending은 아직 적용하지 않은
+    // reload 쌍이다: 다른 모듈 기반은 그 새 revision에서 찾는다(적용 전에 새 revision 배치를 미리
+    // 계산하는 reload 준비 — ScriptRuntime 34장 32.92절 EI6e4b 발견. 쌍의 옛 revision은 보지
+    // 않는다).
+    //
+    // 사용 예(reload 준비):
+    //   session.FieldLocation(fresh, classIndex, field, location, pairs);
+    bool
+    FieldLocation(const VmLinkedModule& module, uint32 classIndex, uint32 field,
+                  VmFieldLocation& out,
+                  Span<const VmReloadModule> pending = Span<const VmReloadModule>()) const noexcept;
 
     // 붙은 instance의 저장소다(없으면 빈 span). host의 쓰기는 쓰기 bit·Changed를 내지 않고(쓰기
     // bit는 MarkHostWrite로 표시한다), Buf를 바꾸면 Execution().Retain·Release로 참조를 맞춘다.
@@ -1017,9 +1026,11 @@ public:
     // instance의 클래스다.
     const VmLinkedModule* ModuleOf(uint32 instance) const noexcept;
     uint32 ClassOf(uint32 instance) const noexcept;
-    // 클래스 구역의 bank별 시작(기반 사슬의 slot 합)이다. 기반을 찾지 못하면 false.
-    bool RegionStart(const VmLinkedModule& module, uint32 classIndex,
-                     uint32 (&start)[BytecodeBankCount]) const noexcept;
+    // 클래스 구역의 bank별 시작(기반 사슬의 slot 합)이다. 기반을 찾지 못하면 false. pending은
+    // FieldLocation과 같다.
+    bool
+    RegionStart(const VmLinkedModule& module, uint32 classIndex, uint32 (&start)[BytecodeBankCount],
+                Span<const VmReloadModule> pending = Span<const VmReloadModule>()) const noexcept;
 
 private:
     friend class VmExecution;
@@ -1354,9 +1365,11 @@ private:
     static constexpr uint32 MaxBaseDepth = 64;
     uint32 Chain(uint32 instance, const VmLinkedModule* (&modules)[MaxBaseDepth],
                  uint32 (&classes)[MaxBaseDepth]) const noexcept;
-    // 기반 클래스(같은 모듈, 또는 `<경로>:Class` — session 모듈)를 찾는다. 엔진 기반·없음은 false.
+    // 기반 클래스(같은 모듈, 또는 `<경로>:Class` — session 모듈, pending 쌍이 있으면 그 새
+    // revision이 옛 revision을 대신한다)를 찾는다. 엔진 기반·없음은 false.
     bool BaseOf(const VmLinkedModule& module, uint32 classIndex, const VmLinkedModule*& baseModule,
-                uint32& baseClass) const noexcept;
+                uint32& baseClass,
+                Span<const VmReloadModule> pending = Span<const VmReloadModule>()) const noexcept;
     // GETF·SETF의 로컬 필드 자리다(instance가 아니면 false).
     // instance·at은 instance 번호와 저장소 위치(Changed 기록)다.
     bool FieldSlots(uint64 handle, const VmLinkedModule& module, uint32 classIndex, uint32 bank,
