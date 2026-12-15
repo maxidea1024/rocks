@@ -85,7 +85,7 @@ constexpr StringView ProgramRebase = R"(open class Base : Actor {
 }
 
 open class Walker : Base {
-    // 새 revision의 Awake는 Fragile이면 fault다(재생성 생성 끝 실패 격리 — 28장 32.68절).
+    // 새 revision의 Awake는 Fragile이면 fault다(재생성 생성 끝 실패 격리 — 31장 32.68절).
     on Awake() {
         if (Fragile > 0) {
             Assert(false, "fragile awake");
@@ -413,10 +413,10 @@ TEST(ScriptWorld_RegenerationRefusesSpawnWhileEnding) {
 
 // 새 revision의 Awake fault(생성 끝 실패)는 그 Actor만 잃는다: 같은 묶음의 다른 Actor는 새
 // Actor로 이어지고 보고는 잃은 수 1, Error 로그다. 잃은 Actor를 가리키던 참조는 끝난 객체다
-// (28장 32.46절 c4d-D5·32.68절).
+// (30장 32.46절 c4d-D5·32.68절).
 namespace {
 
-// 묶음을 모두 잃을 때 World 장부 밖 handle listener가 본 것이다(28장 32.80절 c6c-D5).
+// 묶음을 모두 잃을 때 World 장부 밖 handle listener가 본 것이다(32장 32.80절 c6c-D5).
 struct LostRemapSeen {
     World* world = nullptr;
     ObjectHandle old;
@@ -524,7 +524,7 @@ TEST(ScriptWorld_RegenerationIsolatesAwakeFault) {
 }
 
 // 부모 component의 Actor도 함께 재생성되면 새 Walker root가 새 부모 root의 같은 소켓·상대 위치에
-// 붙고 새 부모 root는 옛 자리에 놓인다. 만든 순서(부모 먼저·자식 먼저)와 상관없다(28장 32.70절
+// 붙고 새 부모 root는 옛 자리에 놓인다. 만든 순서(부모 먼저·자식 먼저)와 상관없다(31장 32.70절
 // c5e3·32.71절).
 TEST(ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates) {
     for (const bool childFirst : {false, true}) {
@@ -600,7 +600,7 @@ TEST(ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates) {
 }
 
 // 다른 Actor의 component에 붙은 Walker(실행 중 root)를 재생성하면 새 Walker의 새 root가 같은 부모·
-// 상대 위치에 붙는다(28장 32.46절 남은 시험 — 부모 부착 유지, 32.62절 실행 중 부분).
+// 상대 위치에 붙는다(30장 32.46절 남은 시험 — 부모 부착 유지, 32.62절 실행 중 부분).
 TEST(ScriptWorld_RegenerationKeepsParentAttachment) {
     Logs logs;
     Fixture fixture;

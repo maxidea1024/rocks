@@ -66,7 +66,7 @@ struct ScriptReloadReport {
     // 모듈 목록 변경(32.26절 EI6b6): 더한 모듈 수와 뺀 모듈 수다.
     uint32 addedModules = 0;
     uint32 removedModules = 0;
-    // R3 재생성(28장 32.42절 c4b-D8): 새로 만들어 생성을 끝낸 객체 수, 잃은 객체 수(만들기·값·
+    // R3 재생성(30장 32.42절 c4b-D8): 새로 만들어 생성을 끝낸 객체 수, 잃은 객체 수(만들기·값·
     // 되쓰기·끝내기 실패 — 원인은 Error 로그), 새 객체에 되쓴 VM 필드 값 보고의 합이다.
     uint32 regenerated = 0;
     uint32 regenerationLost = 0;
@@ -288,13 +288,13 @@ public:
         return pendingReplacements_.Size();
     }
 
-    // reload 사이에 남은 재생성 표지 수다(28장 32.74절 c5e6-D1): R3 재생성 집합 표지가 선
+    // reload 사이에 남은 재생성 표지 수다(32장 32.74절 c5e6-D1): R3 재생성 집합 표지가 선
     // instance와 캡처·초안 대조가 미뤄진 클래스 기록. reload가 끝나면(성공·거부·할당 실패 모두)
     // 0이어야 한다 — 남으면 다음 reload가 그 instance를 재생성 중으로 보거나 선언 component 기본값
     // 요청을 Busy로 돌려준다.
     usize RegenerationMarkers() const noexcept;
 
-    // 이 runtime의 마지막 R3 재생성 묶음 결과다(28장 32.80절 c6c-D1). 성공한 reload와 종료 뒤
+    // 이 runtime의 마지막 R3 재생성 묶음 결과다(32장 32.80절 c6c-D1). 성공한 reload와 종료 뒤
     // 거부(옛 revision으로 다시 만든 객체 — 새 handle이다) 모두 채운다. 이 runtime에 닿는
     // reload(단독·공유)가 처음에 비우므로 재생성이 없던 reload 뒤에는 비었다. span은 다음 reload·
     // ReleaseWorld·runtime 소멸까지 유효하고, handle은 그때 묶인 Registry의 것이다.
@@ -496,7 +496,7 @@ public:
         tickStateObserverUser_ = user;
     }
 
-    // R2 reload가 엔진 객체의 TypeSchema revision을 바꾼 직후 그 객체를 알릴 콜백이다(28장 32.9절
+    // R2 reload가 엔진 객체의 TypeSchema revision을 바꾼 직후 그 객체를 알릴 콜백이다(29장 32.9절
     // b2-D2 — World가 수명 hook 비트·`@tick` 기본값을 새 revision에 맞추고 Tick을 다시 등록한다).
     // reload의 즉시 교체와 프레임 끝(NotifyFrameEnd)의 교체 대기 처리에서 객체마다 한 번, VM 실행
     // 밖에서 부른다. previous는 교체 직전 객체 revision의 클래스 Tick 기본값이다. hook·`@tick`이
@@ -516,7 +516,7 @@ public:
         revisionObserverUser_ = user;
     }
 
-    // R3 reload의 재생성 처리기다(28장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
+    // R3 reload의 재생성 처리기다(30장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
     // 기반 클래스나 엔진 객체 배치가 바뀐 클래스에 객체가 있을 때, 처리기가 있고 편집 데이터
     // 빌드이고 공유 요청(ScriptTypeShare::ReloadModules)이 아니면 reload가 그 객체들을 새로 만든다.
     // 아니면 그 reload는 Unsupported이고 이유에 빠진 조건이 붙는다. null이면 뗀다. handler는 떼기
@@ -611,7 +611,7 @@ private:
         // 노출 이벤트 상태 블록(13장 17.4절 — 첫 구독·바인딩에 만들고 ForgetInstance가 Clear·
         // 해제한다, 없으면 null). 이동해도 블록 주소는 그대로다.
         detail::ScriptEventBlock* events = nullptr;
-        // R3 재생성 집합에 들었는지다(28장 32.46절 c4d-D4 — 집합 검사를 instance 표 한 번으로).
+        // R3 재생성 집합에 들었는지다(30장 32.46절 c4d-D4 — 집합 검사를 instance 표 한 번으로).
         bool regenerating = false;
         // 재생성이 `$init`과 값 복원을 이미 했는지다(c4d-D3 — Awake의 Initialize가 다시 돌리지
         // 않는다).
@@ -876,7 +876,7 @@ private:
     Array<ScriptRegenerationPair> regenerationPairs_;
     Array<ObjectHandle> regenerationEnded_;
     bool regenerationIncomplete_ = false;
-    // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(28장 32.44절 c4c-D1 — End 동안만
+    // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(30장 32.44절 c4c-D1 — End 동안만
     // 걸린다).
     Span<const detail::ScriptClassRecord* const> ending_;
     // 바깥 진입 경계 콜백과, 지금 바깥 진입이 begin을 불렀는지(그 진입의 end 짝 — 경계 콜백과

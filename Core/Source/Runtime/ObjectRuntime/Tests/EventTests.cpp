@@ -339,7 +339,7 @@ TEST(FrameEvent_LazyStateAndMixedOrder) {
     RunLazyStateAndMixedOrder<FrameEventAdapter>();
 }
 
-// 상태 옮기기(ScriptRuntime 28장 32.11절 b3-D3): native 구독·리플렉션 바인딩·미해결 레코드가
+// 상태 옮기기(ScriptRuntime 29장 32.11절 b3-D3): native 구독·리플렉션 바인딩·미해결 레코드가
 // 배치가 같은 이벤트로 옮겨 가 발행이 닿고 원본은 빈다. 빈 원본은 할 일이 없고, 배치가 다르거나
 // 받는 쪽에 상태가 있으면 InvalidArgument, 원본이 발행 중이면 Busy다.
 TEST(FrameEvent_TakeState) {

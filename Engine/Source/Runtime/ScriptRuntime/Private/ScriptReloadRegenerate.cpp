@@ -326,7 +326,7 @@ void ScriptRuntime::CarryRegenerationParts(detail::ScriptRegenerationItem& item,
                                            uint32& lostParts) noexcept {
     ObjectRegistry& registry = host_.Registry();
     DeclaredSubobjectValue declared[MaxClassSubobjects];
-    // 부분의 보관 값을 잃는다: 보관 필드 수를 잃은 값으로 센다(28장 32.74절 c5e6-D2 — 복원이 중간에
+    // 부분의 보관 값을 잃는다: 보관 필드 수를 잃은 값으로 센다(32장 32.74절 c5e6-D2 — 복원이 중간에
     // 실패해 앞서 쓴 칸이 남아도 무엇을 썼는지 보장하지 않으므로 모두 잃은 수다).
     const auto partLost = [&](const detail::ScriptRegenerationPart& part, uint32 savedFields,
                               const char* step, ErrorCode error) noexcept {

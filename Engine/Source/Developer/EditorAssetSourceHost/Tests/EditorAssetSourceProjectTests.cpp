@@ -1,4 +1,5 @@
 #include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
+#include "../../EditorAssetSource/Tests/EditorAssetSourceTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/AssetIndex.h>
@@ -62,19 +63,24 @@ TEST(EditorAssetSourceProject_OpenClose) {
     project.Close();
 }
 
-// 실패: 빈 디렉터리(엔진 전용) InvalidArgument, 기술자가 없는 디렉터리 NotFound, 없는 디렉터리는
-// 실패다. 실패마다 Error 로그를 남기고 닫힌 상태다.
+// 실패: 빈 디렉터리(엔진 전용) InvalidArgument, 기술자가 없는 디렉터리 NotFound(위로 올라가
+// 찾지 않는다 — 기술자 없음 Error), 없는 디렉터리는 실패다. 실패마다 Error 로그를 남기고 닫힌
+// 상태다.
 TEST(EditorAssetSourceProject_OpenFailures) {
+    editor_source_test::SourceLogs logs;
     EditorAssetSourceProject project;
     auto failed = project.Open(test::ProcessModules(), StringView(), ProjectFixtureOptions());
     CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument);
     CHECK(!project.IsOpen());
+    CHECK(logs.Count(LogLevel::Error, "could not open (InvalidArgument)") == 1);
 
     asset_database_test::TempProject bare("source-project-bare");
     REQUIRE(bare.made);
     failed = project.Open(test::ProcessModules(), bare.Root(), ProjectFixtureOptions());
     CHECK(!failed && failed.Error() == ErrorCode::NotFound);
     CHECK(!project.IsOpen());
+    CHECK(logs.Count(LogLevel::Error, "There is no '*.rocksproject' in", bare.Root()) == 1);
+    CHECK(logs.Count(LogLevel::Error, "could not open (NotFound)") == 1);
 
     failed = project.Open(test::ProcessModules(), "rocks-editor-source-project-missing",
                           ProjectFixtureOptions());

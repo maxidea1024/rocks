@@ -54,6 +54,16 @@ bool Application::IsAltDown(uint32 userId) const noexcept {
     return false;
 }
 
+bool Application::IsSuperDown(uint32 userId) const noexcept {
+    for (const auto& user : modifiers_) {
+        if (user.userId == userId) {
+            return ChordFromModifiers(input::Key::None, user.mask).super;
+        }
+    }
+
+    return false;
+}
+
 bool Application::IsShiftDown(uint32 userId) const noexcept {
     for (const auto& user : modifiers_) {
         if (user.userId == userId) {

@@ -90,7 +90,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 
 | ID | 요구 | 상태 | 확인 근거 | 단계 | 정본 |
 |---|---|---|---|---|---|
-| SE-B1 | Rocks.Build의 Sparks compile action(저장 시 reload 경로, 증분) | 없음 | `Programs/Rocks.Build`에 Sparks 항목이 없다 | EI6 | SL SD6·12.3절 |
+| SE-B1 | Rocks.Build의 Sparks compile action(저장 시 reload 경로, 증분) | 설계 | `Programs/Rocks.Build`에 Sparks 항목이 없다 — 설계 [ScriptRuntime](ScriptRuntime/33-EI6d.ko.md) 32.83절(EI6d1–d3) | EI6 | SL SD6·12.3절 |
 | SE-B2 | AOT 생성 C++의 빌드 편입(빌드한 생성기를 돌려 그 출력을 컴파일하는 action) | 일부 | FP 강제는 이미 있다(`Rocks.Build/ActionGraph.cs`: 전 모듈 `-ffp-contract=off`, 모듈별 FP 인자 거부). 생성 C++ 편입은 없다 — action 종류가 Compile·Pch·Archive·Link·Copy뿐이다 | EI8 | SL 12.5절 |
 | SE-B3 | 플랫폼 간 비트가 같은 초월 함수(라디안 Sin·Cos·Tan·Asin·Acos·Atan·Atan2·Exp·Ln) | 일부 | `DeterministicMath`의 초월 함수는 `SinPi`·`CosPi`·`Exp2`·`Log2`·`Pow`다. 라디안 삼각함수·역삼각함수·`Exp`·`Ln`은 없다 | EI7 | SL 6.3절 |
 | SE-B4 | 명령줄 파서(AppInfoCommandLine) | 설계만 | CLI는 `Core/Commandlet` registry로 시작한다 | — | AppInfoCommandLine |

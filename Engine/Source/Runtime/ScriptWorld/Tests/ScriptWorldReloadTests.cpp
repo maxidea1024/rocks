@@ -123,7 +123,7 @@ constexpr StringView ProgramSlow = R"(class Walker : Actor {
 }
 )";
 
-// 모듈 목록 변경(28장 32.26절 b6-D6)에서 더하고 지우는 모듈이다.
+// 모듈 목록 변경(29장 32.26절 b6-D6)에서 더하고 지우는 모듈이다.
 constexpr StringView ExtraProgram = R"(class Sparkle : Actor {
     var Glow: int = 0;
 
@@ -558,7 +558,7 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     CHECK(fixture.StepsAre(walker.Value(), 4));
 }
 
-// 모듈 목록 변경(28장 32.26절 b6-D6): 묶인 session의 요청에 새 경로가 있으면 프레임 끝에 runtime이
+// 모듈 목록 변경(29장 32.26절 b6-D6): 묶인 session의 요청에 새 경로가 있으면 프레임 끝에 runtime이
 // 등록하고(다음 프레임부터 그 클래스 Actor를 만든다), 빠진 경로는 지운다 — 그 클래스 Actor가
 // 있으면 거부(이전 목록), 파괴한 뒤에는 지운다.
 TEST(ScriptWorld_ReloadAddsAndRemovesModule) {

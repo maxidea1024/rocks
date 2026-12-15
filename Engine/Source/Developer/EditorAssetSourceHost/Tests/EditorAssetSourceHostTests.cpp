@@ -176,7 +176,7 @@ TEST(EditorAssetSourceHost_StartFailures) {
     OccupyingPrepareService occupying;
     REQUIRE(test::ProcessModules().Services().Register<AssetPrepareService>(occupying));
     failed = host.Start(scene.Desc());
-    CHECK(!failed);
+    CHECK(!failed && failed.Error() == ErrorCode::AlreadyRegistered);
     CHECK(logs.Count(LogLevel::Error, "could not start at service") == 1);
     CHECK(!host.IsRunning() && scene.source.SourceLockFree());
     CHECK(HostScene::Service() == &occupying);
@@ -250,10 +250,17 @@ TEST(EditorAssetSourceHost_TickLogsOnce) {
         failing.DisableFailure();
         broken = logs.Count(LogLevel::Error, "could not prepare packages") != 0;
         if (broken) {
+            // 원천이 고장 상태라 이후 Tick도 같은 오류다(일시 실패가 아니다 — 원천 Tick 오류는
+            // 고장 상태에서만 난다).
+            CHECK(logs.Count(LogLevel::Error, "could not close opened packages",
+                             "the source is broken") == 1);
             CHECK(logs.Count(LogLevel::Error, "could not prepare packages (OutOfMemory)") == 1);
             host.Tick();
             host.Tick();
             CHECK(logs.Count(LogLevel::Error, "could not prepare packages") == 1);
+            CHECK(host.Source()->Tick().Error() == ErrorCode::OutOfMemory);
+        } else {
+            CHECK(logs.Count(LogLevel::Error, "the source is broken") == 0);
         }
 
         preparer.Value()->Release(villain.Value());

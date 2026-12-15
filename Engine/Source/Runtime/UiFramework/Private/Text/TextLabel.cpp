@@ -1181,6 +1181,10 @@ bool TextLabel::IsTextBound() const noexcept {
     return boundText_.IsValid();
 }
 
+const Text& TextLabel::BoundText() const noexcept {
+    return boundText_;
+}
+
 void TextLabel::ApplyTextContext(const UiHostServices& host) noexcept {
     // 말줄임 표지는 트리 밖 레이블이라 이 레이블이 다시 푼다(묶인 표지만 — 글꼴 언어가 바뀌면 같은
     // "…"도 새 글리프로, 9.3절 LZ3f4). 표지의 셰이퍼 세대가 그대로면 풀지 않는다 — 여러 레이블이

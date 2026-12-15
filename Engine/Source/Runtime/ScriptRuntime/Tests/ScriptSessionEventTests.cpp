@@ -12,7 +12,7 @@
 // 전달하지 않고 다음 OpenPhase가 전달, 실행 중 발행은 같은 진입에서 전달, inbox 상한의 버림 수,
 // 문자열 인자 항목이 CloseSession을 지나도 새지 않음, 엔진 Event 대기의 통지 짝(d1b1)이다. 통지는
 // 구독 instance handle을 함께 주고(20장 24.8절 c3-D1), PostNativeTo는 그 구독자에게만
-// 전달한다(c3-D2). 객체 교체(RemapObjects — 28장 32.34절 EI6c2b)의 엔진 Event 연결·대기 통지와
+// 전달한다(c3-D2). 객체 교체(RemapObjects — 30장 32.34절 EI6c2b)의 엔진 Event 연결·대기 통지와
 // 수신함 항목, 실행 중 거부, 초기값 교체도 여기다.
 using namespace rocks;
 using namespace rocks::sparks;

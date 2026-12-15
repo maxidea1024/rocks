@@ -743,7 +743,16 @@ public static class InstalledSdk
         // 최종 검사 전 성공 보고서를 게시하면 SDK/입력 변경에 따른 실패가 PASS로 보일 수 있다.
         PublishVerifiedGameResult(sdk, configuration, toolchain, project, output, initialProject,
             initialDeclared, declaredInputs, result, verified);
-        return result.Succeeded ? 0 : 1;
+        if (!result.Succeeded)
+        {
+            return 1;
+        }
+
+        // Sparks compile action은 게시 뒤다: 입력 대조 창 밖이라 ID 발급이 manifest를 써도 빌드가 실패하지 않는다(Docs/Design/ScriptRuntime/
+        // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 빌드한 변형(게임 Editor 타깃이면 Editor)이다.
+        return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
+            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Editor is not null), EditorSave: false,
+            SparksCompileRunner.IssuesIds(configuration)), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,

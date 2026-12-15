@@ -72,6 +72,12 @@
 //                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
 //                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
 //                                  h2-D4 — 종료 코드 0, 실패 1, Release는 실패)
+//                                  --editor-source=<project>는 그 프로젝트의 에디터 에셋 원천에서
+//                                  에셋을 읽는다(Docs/Design/RocksStrata/
+//                                  39-EditorAssetSourceHost.ko.md 39.3절 3 — 쿠킹 루트·TestContent
+//                                  쿠킹을 찾지 않는다, --graphics=auto면 플랫폼 기본 장치, 시작
+//                                  실패는 종료 1, SandboxSource 타깃 비출시 빌드만 — 그 밖은 종료
+//                                  2)
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -119,7 +125,7 @@ int Usage() noexcept {
                     "[--capture <png> [--capture-frame N]] [--export-sparks-dictionary <path>] "
                     "[--camera-path rotate|fast|cut|cut-reference] "
                     "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
-                    "[--sky hdri|atmosphere] "
+                    "[--sky hdri|atmosphere] [--editor-source=<project>] "
                     "[--config <file>] [--culture=<tag>] "
                     "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
@@ -127,6 +133,8 @@ int Usage() noexcept {
 
 // 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
+// 에디터 에셋 원천 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
+constexpr StringView EditorSourcePrefix = "--editor-source=";
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
@@ -280,6 +288,21 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             if (!sandbox::screen::ParseScreenBackend(name, options.graphics)) {
                 return Usage();
             }
+        } else if (argument.StartsWith(EditorSourcePrefix,
+                                       rocks::StringComparison::CaseSensitive)) {
+#if SANDBOX_EDITOR_SOURCE
+            // 명령줄 인자는 NUL로 끝나므로 앞부분 뒤를 그대로 C 문자열로 빌린다.
+            if (argument.ByteCount() == EditorSourcePrefix.ByteCount()) {
+                return Usage();
+            }
+
+            options.editorSourceProject = argument.Data() + EditorSourcePrefix.ByteCount();
+#else
+            fprintf(
+                stderr,
+                "error: --editor-source needs the SandboxSource target outside Release builds\n");
+            return 2;
+#endif
         } else if (Is(argument, "--frames") && hasValue &&
                    ParseFrames(arguments[index + 1], options.frames)) {
             framesGiven = true;
@@ -369,6 +392,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
+    // 원천 모드는 엔진 실행에서만 쓴다.
+    if (options.editorSourceProject != nullptr && !engine) {
+        return Usage();
+    }
+
     // 사전 내보내기는 창 없는 엔진 실행에서만 쓴다(첫 프레임 전에 끝낸다).
     if (options.exportSparksDictionaryPath != nullptr && (!engine || options.window)) {
         return Usage();
@@ -410,7 +438,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                                                             rocks::StringComparison::CaseSensitive);
         }
 
-        if (!rootGiven) {
+        // 원천 모드는 TestContent 쿠킹을 찾지 않는다(원천이 프로젝트에서 쿠킹한다 — 39.3절 3).
+        if (!rootGiven && options.editorSourceProject == nullptr) {
             rocks::String root(showcaseAllocator);
             if (!sandbox::FindTestContentCook(root)) {
                 fprintf(stderr,

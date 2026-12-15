@@ -224,6 +224,14 @@ public:
     Result<void> ShapeValue(TextShaper& shaper, StringView value, float fontSize) noexcept;
     // BindText로 묶인 문구가 있으면 참이다.
     bool IsTextBound() const noexcept;
+    // BindText로 묶인 문구다(Docs/Design/Localization 7.8절 키 보기 — 레이블이 보이는 글자의 키와
+    // 상태를 찾는다). 묶이지 않았으면 빈 Text다. 다음 BindText·SetShapedText·ShapeValue까지
+    // 유효하다(오래 쥐려면 Clone한다).
+    //
+    // 사용 예:
+    //   Array<Text> parts(allocator);
+    //   (void)CollectTextKeyParts(label.BoundText(), parts, TextKeyViewMaxParts);
+    const Text& BoundText() const noexcept;
     // 묶인 글자를 보일 때의 대소문자 변환이다(UE STextBlock::SetTransformPolicy — Docs/Design/
     // Localization 9.2b절 LZ2b3). 묶인 Text를 풀 때마다 푼 결과에 적용하므로 언어가 바뀌어도
     // 유지된다. 묶이지 않은 글자(SetShapedText로 직접 준 글자)에는 적용하지 않는다 — 다음

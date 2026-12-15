@@ -4,7 +4,7 @@
 
 ## 41. 재생성 native handle(Gameplay·Ai·Navigation)
 
-스크립트 클래스 재생성(hot reload R3) 뒤 반사 밖(`ROCKS_NATIVE()`) handle을 새 객체로 옮기는 재정의다(ScriptRuntime 28장 32.63절 c5d-D4·32.65절 c5d2-D1·D3 — Sparks 세션 요청 EI6c5d·EI6c5d2). World 모듈 몫(Actor·Component·SceneComponent·Movement·Physics)은 ScriptRuntime 32.65절 표에 있고 이 장은 Gameplay·Ai·Navigation 몫이다.
+스크립트 클래스 재생성(hot reload R3) 뒤 반사 밖(`ROCKS_NATIVE()`) handle을 새 객체로 옮기는 재정의다(ScriptRuntime 31장 32.63절 c5d-D4·32.65절 c5d2-D1·D3 — Sparks 세션 요청 EI6c5d·EI6c5d2). World 모듈 몫(Actor·Component·SceneComponent·Movement·Physics)은 ScriptRuntime 32.65절 표에 있고 이 장은 Gameplay·Ai·Navigation 몫이다.
 
 ### 41.1 계약(ScriptRuntime 32.65절 c5d2-D1)
 
@@ -31,6 +31,7 @@
 | PathFollowingComponent `destinationActor_`·`currentCustomLink_`·`moveSegmentCustomLink_` | 값. 링크 component만 재생성되면 새 링크의 `movingAgents_`는 비어 한쪽 연결이다(그 링크를 지나는 이동은 링크 끝 알림을 받지 못한다 — 주의) |
 | PathFollowingComponent `navMovement_` | 다시 걸기 — 양방향 연결이라 표지를 비우고 `SetNavMovement(새 component)`로 새 이동 component의 `pathFollowingAgent_`까지 잇는다 |
 | PathFollowingComponent `hitPawn_`·`hitSubscription_` | 다시 걸기 — 옛 Pawn의 `actorHit` 구독은 옛 객체와 함께 사라졌으므로 구독 표지를 비우고 새 Pawn의 `actorHit`에 같은 처리기를 건다(`SubscribeActorHit`) |
+| CrowdFollowingComponent crowd 등록(`crowdAgentId_` — crowd가 컴포넌트 주소를 쥔다) | 없음 — 옛 컴포넌트의 `OnUnregister`가 등록을 풀고, 새 컴포넌트는 소유 코드의 `Initialize`가 다시 등록한다(재생성된 crowd 컴포넌트를 소유 코드가 다시 Initialize하지 않으면 crowd 밖 — 주의). 이동 회피 접점은 쓸 때마다 이동 handle에서 찾는다(칸 없음) |
 | PawnMovementComponent `pawnOwner_` | 값 + NavMovementComponent 기반 |
 | CharacterMovementComponent `movementBase_`·`baseTickPrerequisites_` | 다시 걸기 — base나 간선 선행(base·그 소유 Actor·Tick 컴포넌트) 중 하나라도 재생성되면 기록한 간선을 떼고(옛 객체 쪽은 이미 없다) `movementBase_`를 옮긴 뒤 새 base가 움직이는 base면 `AddBaseTickPrerequisites`로 다시 건다. base 자세(`oldBaseLocation_`·`oldBaseQuat_`)는 그대로다(새 base는 같은 자리다). `NotifyBaseChanged`(게임 hook)는 부르지 않는다 |
 | CharacterMovementComponent `touchSubscribedComponent_`·`touchSubscription_` | 다시 걸기 — 갱신 대상이 재생성되면(MovementComponent 기반이 `updatedComponent_`를 옮긴 뒤) 구독 표지를 비우고 `SubscribeCapsuleTouch`로 새 갱신 대상에 건다 |

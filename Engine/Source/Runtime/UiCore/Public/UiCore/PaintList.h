@@ -57,8 +57,8 @@ enum class PaintDistanceFieldMode : uint8 {
 //   field.bias = 0.15f / 0.25f;             // (바깥 − 외곽선 em) ÷ emSpread
 //   field.emSize = 16;                      // 로컬 단위 em 크기(외곽선 bias 계산용)
 //
-// 잘못된 값(유한하지 않음, spread·emSize가 0 이하, 모드 범위 밖, Msdf인데 multichannel 아님)은
-// PaintList 글리프 기록이 InvalidArgument로 거절한다.
+// 잘못된 값(유한하지 않음, spread·emSize가 0 이하, bias가 (0, 1) 밖, 모드 범위 밖, Msdf인데
+// multichannel 아님)은 PaintList 기록(글리프 run·TryAddBox)이 InvalidArgument로 거절한다.
 struct PaintDistanceField {
     PaintDistanceFieldMode mode = PaintDistanceFieldMode::None;
     // 텍스처 내용이 MTSDF(linear RGBA8)인지다. 거짓이면 Alpha 페이지(R8) 한 채널 거리장이다.

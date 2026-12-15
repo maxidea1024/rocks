@@ -63,7 +63,7 @@ struct PathRunner {
     }
 
     // box를 다른 타입의 같은 모양 필드 field에 다시 묶는다(AssignDetachedValues — 재생성이 옛
-    // revision 타입 객체에서 잡은 값을 새 타입 객체에 쓴다, ScriptRuntime 28장 32.52절 c5b-D4).
+    // revision 타입 객체에서 잡은 값을 새 타입 객체에 쓴다, ScriptRuntime 31장 32.52절 c5b-D4).
     // 호출자가 모양을 대조한다(C++ 형식은 붙이기 thunk가 대조한다).
     static void RebindBox(DetachedValue& box, const FieldSchema& field) noexcept {
         box.field_ = &field;
