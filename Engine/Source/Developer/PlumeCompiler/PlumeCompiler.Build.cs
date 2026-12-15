@@ -17,4 +17,7 @@ public sealed class PlumeCompiler : EngineModuleRules
     // PlumeVm for the op semantics table the IR reuses (PUD53), the data set layout and the bytecode builder. PlumeSchema, Plume and
     // NodeGraph are the graph front end inputs (script graphs, the op table and the type registry).
     protected override string[] PublicDependencies => ["Core", "NodeGraph", "PlumeSchema", "Plume", "PlumeVm"];
+
+    // ContentHashing for the compile key hash (PU4e4 — the shared content hash, no local hashing).
+    protected override string[] PrivateDependencies => ["ContentHashing"];
 }
