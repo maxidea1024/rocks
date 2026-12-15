@@ -1,6 +1,6 @@
 ## 49. UT2 판정과 마무리: 거리장 글자·텍스트 장면·GPU 픽셀 비교(UO)
 
-- 상태: 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
+- 상태: 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
 - 근거: 9장 UT2 행, 8장 UV5·UV6·UV8, 7.2절 PW1–PW7, [글꼴 설계](../Font/06-TextLayoutCore.ko.md) 6.5절 래스터·[10장](../Font/10-Stages.ko.md) FT6·FV15. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 49.1 판정(2026-12-15)
@@ -48,10 +48,10 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 - **줄바꿈 culture.** `FontText`는 줄 경계를 이미 든 문맥 culture(`culture_` — 앱 TextContext 언어 사슬)로 구하고, culture가 바뀌면 있는 문맥 갱신 무효화(`UiFramework_BoundLabelIsResolvedAgainWhenTheHostContextChanges`와 같은 길)로 다시 줄을 나눈다. UE는 OS 기본 culture(`GetDefaultCulture` — `Internationalization.h` 117–123행)의 ICU 반복자를 복제하고(`ICUBreakIterator.cpp` 60행), `FTextLayout`이 처음 줄을 나눌 때 한 번 만들어 계속 쓴다(`TextLayout.cpp` 1173–1177행). 그래서 UE는 앱 언어를 바꿔도 줄 규칙이 OS 언어 그대로다. Rocks는 표시 언어의 줄 규칙을 쓴다 — 20.12절 의도한 차이(개선)다.
 - **줄바꿈 위치 장면.** 고정 시험 글꼴(글꼴 FT1e 시험 글꼴 — 한글·라틴·아랍 글리프)로 폭을 바꿔 가며 실제 shaping 경로(TextLabel 자동 줄바꿈)의 줄 시작 위치를 기록한다. 문장은 한국어만, 영문만, 한국어·영문 혼합, 영문·아랍어 혼합(시각 순서와 줄 경계), 공백 없는 긴 단어(강제 나눔)다. 기대값은 ICU 줄 규칙(UAX #14 — Rocks와 UE가 같은 ICU)에 근거해 적고, culture에 따라 달라지는 경우(한국어 `ko`와 빈 culture) 한 장면을 둔다.
 - **IME 조합 중 줄바꿈.** 여러 줄 `EditableText`에서 조합 문자열이 줄 끝을 넘는 장면.
-  - 후보 창 경계(`GetTextBounds`)는 UE `FSlateEditableTextLayout::FTextInputMethodContext::GetTextBounds`(`SlateEditableTextLayout.cpp` 4176·4201–4211행)를 따른다: 범위가 한 줄이면 두 caret 사이, 여러 줄이면 x는 0·너비는 글 영역 전체(`GetDrawSize().X`)이고 높이는 시작 줄 위부터 끝 줄 아래까지다. 지금 Rocks `EditableText::GetTextBounds`는 여러 줄도 두 caret의 x 범위만 감싸므로 고친다.
+  - 후보 창 경계(`GetTextBounds`)는 UE `FSlateEditableTextLayout::FTextInputMethodContext::GetTextBounds`(`SlateEditableTextLayout.cpp` 4176·4201–4211행)를 따른다: 범위가 한 줄이면 두 caret 사이, 여러 줄이면 x는 0·너비는 글 영역 전체(`GetDrawSize().X`)다. 세로는 Rocks가 시작 줄 위부터 끝 줄 아래까지로 둔다. UE 식(`Position.Y = BeginPosition.Y - BeginLineHeight`, `Size.Y = EndPosition.Y - Position.Y` — 4198–4211행)은 `GetLocationAt`이 줄 위쪽을 돌려주므로(`TextLayout.cpp` 1632–1664행, `SlateTextRun.cpp` 246–256행) 시작 줄 한 줄 위부터 끝 줄 위까지가 되어 후보 창이 조합 글자를 덮을 수 있다 — 20.12절 의도한 차이. 지금 Rocks `EditableText::GetTextBounds`는 여러 줄도 두 caret의 x 범위만 감싸므로 고친다.
   - 조합 밑줄은 UE 조건(`SlateEditableTextLayout.cpp` 2788–2797행)을 따른다: 조합이 한 hard line 안에 있고 커서가 조합 범위 안일 때만 그리며, soft wrap으로 나뉜 줄마다 밑줄이 나온다. 장면: soft wrap을 넘는 조합(줄마다 밑줄), hard line을 넘는 조합(밑줄 없음), 커서가 조합 범위 밖(밑줄 없음).
   - 커서는 조합 끝이고, 확정 뒤 줄바꿈이 다시 계산된다.
-- **UV8 글꼴 구성 대조.** 핵심·게임 스타일이 쓰는 조합 글꼴(`ToolFontSet`)의 typeface 이름·파일·보조 typeface·fallback을 UE `LegacySlateFontInfoCache.cpp` 111–122행과 `StarshipCoreStyle.cpp`·`UMGCoreStyle.cpp`의 글꼴 정의에 대조하는 시험을 둔다(4.2절 글꼴 항목).
+- **UV8 글꼴 구성 대조.** 핵심 스타일(도구 프로그램)이 쓰는 조합 글꼴(`ToolFontSet` — Developer 모듈)의 typeface 이름·파일·보조 typeface·fallback을 UE `LegacySlateFontInfoCache.cpp` 111–122행과 `StarshipCoreStyle.cpp`의 글꼴 정의에 대조하는 시험을 둔다(4.2절 글꼴 항목). 게임 스타일은 typeface 이름(UE `UMGCoreStyle.cpp` `DEFAULT_FONT`)만 대조한다. 게임 실행의 조합 글꼴 파일은 Font 자산과 기본 글꼴 콘텐츠(글꼴 FT3·FT7)에서 오므로 파일 구성 대조는 FT7로 미룬다(49.6절).
 
 ### 49.4 GPU 픽셀 비교(UO3 — UV6)
 
@@ -81,4 +81,5 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 ### 49.6 UT2 밖으로 남기는 것
 
 - **Mac·iOS·Android PW 확인.** 기기 빌드·실행 확인은 플랫폼 단계(Mac 빌드 환경)에서 한다. UT2 판정은 Win64 기준이다.
+- **게임 글꼴 파일 구성 대조.** 게임 실행의 조합 글꼴 파일·보조 글꼴은 Font 자산·기본 글꼴 콘텐츠(글꼴 FT3·FT7)가 생긴 뒤 UE `UMGCoreStyle.cpp` 글꼴 정의와 대조한다.
 - **글리프 영역 업로드.** Graphics에 텍스처 영역 업로드가 생기면(렌더 세션 GX8) `GlyphCacheTextures::Upload`가 바뀐 사각형만 올린다(FV15 갱신 사각형). 그때까지는 텍스처 전체 업로드로 결과가 같다.
