@@ -90,6 +90,11 @@ constexpr double InputMaxSpeed = 200.0;
 constexpr double InputVelocity = 100.0;
 constexpr double Tolerance = 1.0e-6;
 constexpr int SettleFrames = 2;
+// 통로 hook 시험: 옮겨 갈 통로 번호, 넘기지 않는·넘기는 남은 통로 수(UE ShouldSwitchPathPart 경계
+// 2).
+constexpr usize ShortCorridorProbe = 3;
+constexpr int32 ShortCorridorKeep = 3;
+constexpr int32 ShortCorridorSwitch = 2;
 // crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
 constexpr float OversizedRadius = 150.0f;
 // 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
@@ -597,20 +602,23 @@ TEST(CrowdFollowing_NoCrowdWarnsOnce) {
     CrowdLogs logs(counter);
     REQUIRE(logs.started);
     LogInstallScope installed(logs.logs);
-    Fixture fixture(false);
-    REQUIRE(fixture.Start());
-    World& world = fixture.Current();
-    const Walker walker = SpawnWalker(world, Vec3d());
-    REQUIRE(!walker.crowd.IsNull());
-    Initialize(world, walker);
-    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
-        CHECK(!value.IsCrowdRegistered());
-        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
-        value.Cleanup();
-        value.Initialize();
-    }));
-    logs.Pump();
-    CHECK(counter.warnings == 1);
+    // Game World는 Preview World를 시작하기 전에 끝낸다(engine 하나씩).
+    {
+        Fixture fixture(false);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        const Walker walker = SpawnWalker(world, Vec3d());
+        REQUIRE(!walker.crowd.IsNull());
+        Initialize(world, walker);
+        CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            CHECK(!value.IsCrowdRegistered());
+            CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
+            value.Cleanup();
+            value.Initialize();
+        }));
+        logs.Pump();
+        CHECK(counter.warnings == 1);
+    }
 
     // Preview World는 crowd가 없어도 조용하다(navigation이 없는 것이 정상이다).
     Fixture preview(false);
@@ -1063,6 +1071,53 @@ TEST(CrowdFollowing_SplitsLongPathIntoParts) {
     CHECK(furthestStart > 0);
     CHECK(sawFinal);
     CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+}
+
+// 42.5.4절: crowd가 알리는 poly 바뀜(OnCrowdPolyChanged)은 통로에서 마지막 poly 번호를 옮기고, 남은
+// 통로가 둘 이하이고 마지막 조각이 아니면 다음 조각으로 넘긴다(UE ShouldSwitchPathPart). 마지막
+// 조각이면 넘기지 않는다. frame을 돌리지 않고 hook을 직접 불러 crowd 진행과 섞이지 않는다.
+TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    SpawnFloor(world, Vec3d(), Vec3d(LongHalf, LongHalfWidth, SlabHalfZ));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, LongVolumeScale);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-LongHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(LongHalf - 300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    const usize corridor = path.corridor.Size();
+    REQUIRE(corridor > static_cast<usize>(CrowdFollowingComponent::CrowdPathPartSize) + 1u);
+    Array<NavPolyRef> polys(fixture.allocator);
+    REQUIRE(polys.TryAppend(path.corridor.View()));
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        REQUIRE(!value.IsFinalPathPart());
+        REQUIRE(value.PathPartStartIndex() == 0);
+        // 남은 통로 셋 — 번호만 옮기고 조각은 그대로다.
+        value.OnCrowdPolyChanged(polys[ShortCorridorProbe], polys[0], ShortCorridorKeep);
+        CHECK(value.LastPathPolyIndex() == static_cast<int64>(ShortCorridorProbe));
+        CHECK(value.PathPartStartIndex() == 0);
+        // 남은 통로 둘 — 다음 조각으로 넘긴다.
+        value.OnCrowdPolyChanged(polys[ShortCorridorProbe], polys[0], ShortCorridorSwitch);
+        CHECK(value.PathPartStartIndex() > 0);
+        // 마지막 조각까지 넘긴 뒤에는 더 넘기지 않는다.
+        for (usize guard = 0; guard < corridor && !value.IsFinalPathPart(); ++guard) {
+            value.OnCrowdPolyChanged(polys[static_cast<usize>(value.LastPathPolyIndex())], polys[0],
+                                     ShortCorridorSwitch);
+        }
+
+        REQUIRE(value.IsFinalPathPart());
+        const int64 finalStart = value.PathPartStartIndex();
+        value.OnCrowdPolyChanged(polys[static_cast<usize>(value.LastPathPolyIndex())], polys[0],
+                                 ShortCorridorSwitch);
+        CHECK(value.PathPartStartIndex() == finalStart);
+    }));
 }
 
 // 42.5.5절·차이 18: crowd가 받지 않는 경로(다른 nav agent, 옛 navmesh 빌드)는 Warning 뒤

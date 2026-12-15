@@ -172,6 +172,8 @@ bool PressureTestTetraCloth(ClothingData& data, Allocator& allocator, float pres
 
 ClothSolverFrame PressureTestFrame(Span<const Mat4> bones) noexcept {
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = PressureTestDelta;
     frame.boneMatrices = bones;
     frame.gravity = Vec3(0.0f, 0.0f, 0.0f);

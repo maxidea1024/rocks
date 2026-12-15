@@ -569,6 +569,10 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
 }
 
+Result<bool> QueryDesktopSessionLocked() noexcept {
+    return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
 } // namespace rocks::platform
 
 @implementation RocksMetalView

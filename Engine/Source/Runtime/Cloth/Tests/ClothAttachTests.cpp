@@ -140,6 +140,8 @@ bool AttachTestCloth(ClothingData& data, Allocator& allocator, float free,
 
 ClothSolverFrame AttachTestFrame(Span<const Mat4> bones) noexcept {
     ClothSolverFrame frame;
+    // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
+    frame.timeStepSmoothing = false;
     frame.deltaTime = AttachTestDelta;
     frame.boneMatrices = bones;
     return frame;

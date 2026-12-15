@@ -56,6 +56,8 @@ public:
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     bool IsDeviceLost() const noexcept override;
+    // RenderLane::BeginFrame(프레임 slot 확보) 대기 시간이다.
+    double LastDrawWaitMilliseconds() const noexcept override;
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;
@@ -196,6 +198,8 @@ private:
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
     uint64 framesSubmitted_ = 0;
+    // 마지막 DrawWindows의 slot 대기(ms)다(대상이 없어 그리지 않았으면 0).
+    double lastDrawWaitMilliseconds_ = 0;
     // lane 쪽 추적 업로드 대기 목록이다(lane 작업만 만진다 — 할당 실패면 null이고 생성 작업이
     // 텍스처마다 제출한다).
     SharedPtr<detail::UiUploadQueue> uploadQueue_;

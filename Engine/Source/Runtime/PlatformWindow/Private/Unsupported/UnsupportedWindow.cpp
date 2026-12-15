@@ -58,6 +58,10 @@ DesktopSessionState QueryDesktopSessionState() noexcept {
     return DesktopSessionState::Unknown;
 }
 
+Result<bool> QueryDesktopSessionLocked() noexcept {
+    return Result<bool>::Failure(ErrorCode::Unsupported);
+}
+
 // 메인 스레드를 나누지 않는 플랫폼이다(Docs/Design/MacPlatform.ko.md 3절).
 int RunMainThreadHost(int (*body)(void*) noexcept, void* context, void (*)(int) noexcept) noexcept {
     return body(context);

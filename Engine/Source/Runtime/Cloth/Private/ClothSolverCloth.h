@@ -37,6 +37,17 @@ struct ClothSolverCloth {
     // 시뮬레이션 기준 공간(기준 본 → 월드, scale 1 — UE ReferenceSpaceTransform)이다. Update
     // 자리마다 다시 잡고, 처음 잡기 전에는 항등이다(9.8.3절).
     Transform3d referenceSpace = Transform3d::Identity();
+    // 다음 Update 자리에서 시작 pose로 놓을지·기준 공간 변화를 모두 옮길지다(UE bNeedsReset·
+    // bNeedsTeleport — 10.2.2절 5). 활성 LOD가 없는 천은 지우지 않는다(10.2.3절 2의 3).
+    bool needsReset = false;
+    bool needsTeleport = false;
+    // 지난 적용 기준 공간 선속도(월드)·각속도(지난 기준 공간)다(UE AppliedReferenceSpaceVelocity·
+    // AppliedReferenceSpaceAngularVelocity — 10.2.4절 7, 10.3절).
+    Vec3d appliedLinearVelocity{0.0, 0.0, 0.0};
+    Vec3d appliedAngularVelocity{0.0, 0.0, 0.0};
+    // 이번 Update 자리의 그룹 변환이다(float로 좁힌 값 — UE PreSimulationTransforms, 10.2.4절 10).
+    Quat groupRotation = Quat::Identity();
+    Vec3 groupTranslation{0.0f, 0.0f, 0.0f};
 };
 
 } // namespace rocks
