@@ -173,6 +173,25 @@ public:
     virtual void OnDestroy(EndPlayReason) noexcept {
     }
 
+    // 재생성(script hot reload R3) 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/
+    // ScriptRuntime/28-EI6-Plan.ko.md 32.63절 c5d-D1 — 반사 필드는 ReplaceReferences가 옮긴다).
+    // native handle을 가진 클래스는 재정의해 handle마다 remap(user, handle)을 부르고 다르면 바꾼 뒤
+    // 기반 클래스 것을 부르고, 바꾼 수를 더해 돌려준다. 값만 바꾼다(hook·통지·검사 없음 — 짝은
+    // 일대일). World::RemapRegeneratedHandles가 소유 스레드에서 부른다. 기본은 없음이다(owner_는
+    // 늘 살아 있는 소유 Actor다 — 재생성 Actor의 component는 함께 끝난다).
+    //
+    // 사용 예:
+    //   uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override
+    //   {
+    //       uint32 changed = RemapRegenerationHandle(target_, remap, user);
+    //       return changed + Component::RemapRegenerationHandles(remap, user);
+    //   }
+    virtual uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
+        static_cast<void>(remap);
+        static_cast<void>(user);
+        return 0;
+    }
+
     // --- 시스템 상태(Docs/Design/EngineRuntime 23.2절 CR1) ---
 
     // 그 종류의 시스템 상태가 지금 있는지다(등록 직후 만들고 해제 직전 지운다).

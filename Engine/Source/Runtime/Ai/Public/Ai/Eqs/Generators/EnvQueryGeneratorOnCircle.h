@@ -10,8 +10,8 @@
 namespace rocks {
 
 // context 둘레 원(또는 호) 위의 점 생성기다(UE UEnvQueryGenerator_OnCircle — Docs/Design/AiRuntime
-// 11.10절). 원 trace(UE TraceData — 기본 Navigation)는 AI8b가 더하고 그 전까지는 trace None과
-// 같다.
+// 11.10·12.5절). 원 위 후보 점을 원 중심에서 traceData로 trace한다(기본 Navigation — 막힌 점은 막힌
+// 자리로 옮긴다).
 //
 // 사용 예:
 //   circle.circleRadius.defaultValue = 600.0f;
@@ -53,8 +53,8 @@ public:
     // 원 중심 context다(UE CircleCenter, 기본 Querier).
     ROCKS_PROPERTY(Edit, Category = "Generator", Help = "Context at the circle center.")
     Guid circleCenter;
-    // 원 trace가 context Actor를 무시한다(UE bIgnoreAnyContextActorsWhenGeneratingCircle — AI8b
-    // trace가 쓴다).
+    // 원 물리 trace가 중심 context Actor를 무시한다(UE
+    // bIgnoreAnyContextActorsWhenGeneratingCircle).
     ROCKS_PROPERTY(Edit, Category = "Generator",
                    Help = "The circle trace ignores the context actors.")
     bool ignoreAnyContextActorsWhenGeneratingCircle = false;
@@ -64,6 +64,9 @@ public:
     // 호를 쓴다(UE bDefineArc — 편집기가 arcAngle이 360 미만일 때 켠다).
     ROCKS_PROPERTY(Edit, Category = "Generator", Help = "Generate points on an arc only.")
     bool defineArc = false;
+    // 원 중심에서 후보 점까지의 trace다(UE TraceData — 기본 Navigation).
+    ROCKS_PROPERTY(Edit, Category = "Generator", Help = "Trace from the center to each point.")
+    EnvTraceData traceData;
 };
 
 } // namespace rocks

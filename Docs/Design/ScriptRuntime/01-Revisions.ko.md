@@ -3,7 +3,10 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
-- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(28장 32.62절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
+- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(28장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
+- 개정 297(2026-12-15): EI6c5d 상세(28장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
+- 개정 296(2026-12-15): EI6c5c3 상세·구현(28장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
+- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(28장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
 - 개정 294(2026-12-15): EI6c5b4 리뷰 반영(28장 32.60절 — 미룬 캡처는 기억하지 않는 Busy, Raw 상자 붙이기 참조 검사, 기록 모드 subobject lease 전달).
 - 개정 293(2026-12-15): EI6c5c2 구현(28장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
 - 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(28장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).

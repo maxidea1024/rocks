@@ -11,8 +11,8 @@
 // 묶음 복제의 층 값 바꾸기 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G7·G8 —
 // PA1f3b2): 묶음 안 prefab을 중첩·기준·추가 층으로 둔 사본은 그 층 주소 노드를 묶음 사본 노드로,
 // 중첩 펼친 값을 묶음 사본의 값으로 바꾸고 revision을 묶음 사본 구성으로 센다. 묶음 밖 층은
-// 그대로다. 묶음 집합이 아직 prefab 사본 → 묶음 prefab Hard 의존을 거부하므로(PA1f3b3) hook을 직접
-// 부르고 사본 칸을 원본 메모리에 썼다가 되돌려 본다.
+// 그대로다. hook을 직접 부르고 사본 칸을 원본 메모리에 썼다가 되돌려 본다(집합으로 끝까지 쓰는 길은
+// PrefabGroupDuplicateTests.cpp — PA1f3b3).
 namespace rocks::prefab_placement_test::group_remap_file {
 
 namespace {
@@ -458,7 +458,7 @@ TEST(PrefabGroupRemap_NestedLayer) {
 
 // 본문 없는 holder의 revision과 고아 주소(16.39.2절 G7·G8): Leaf를 원형에 없는 노드의 값 항목과
 // 함께 중첩한 holder를 Leaf와 한 묶음으로 복제하면 고아 주소는 그대로이고, 사본 revision은 중첩
-// prefab을 Leaf 사본으로 바꾼 구성으로 센 값이다(칸 자체는 원본 id를 둔다 — PA1f3b3이 바꾼다).
+// prefab을 Leaf 사본으로 바꾼 구성으로 센 값이다(칸 자체는 원본 id를 둔다 — writer가 바꾼다).
 TEST(PrefabGroupRemap_HolderRevisionAndOrphan) {
     SaveScene save("prefab-group-remap-holder");
     REQUIRE(save.ready);

@@ -266,6 +266,7 @@ EnvQueryTemplateBuilder::CreateTest(ObjectHandle handle) noexcept {
     runtime.scoreOperator_ = test.multipleContextScoreOp;
     runtime.filterType_ = test.filterType;
     runtime.scoringEquation_ = test.scoringEquation;
+    test.ResolveValueKind(runtime.filterType_, runtime.scoringEquation_);
     runtime.clampMinType_ = test.clampMinType;
     runtime.clampMaxType_ = test.clampMaxType;
     runtime.normalizationType_ = test.normalizationType;

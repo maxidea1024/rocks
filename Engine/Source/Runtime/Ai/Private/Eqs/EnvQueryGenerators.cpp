@@ -1,5 +1,6 @@
 #include "../AiLog.h"
 #include "../BehaviorTree/BtSpatialRules.h"
+#include "EnvQueryTraceHelpers.h"
 
 #include <Ai/AiTypes.h>
 #include <Ai/Eqs/Contexts/EnvQueryContextQuerier.generated.h>
@@ -19,12 +20,17 @@
 #include <Ai/Eqs/Generators/EnvQueryGeneratorDonut.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorPathingGrid.generated.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorPathingGrid.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorProjectedPoints.generated.h>
+#include <Ai/Eqs/Generators/EnvQueryGeneratorProjectedPoints.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorSimpleGrid.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorSimpleGrid.h>
 #include <Ai/Eqs/Items/EnvQueryItemType.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypeActor.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypePoint.h>
 #include <Ai/Eqs/Items/EnvQueryItemTypeVectorBase.h>
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
@@ -35,11 +41,13 @@
 #include <World/ComponentValueChecks.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
+#include <World/Navigation/NavPathingDistanceResult.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
-// AI8a 생성기다(UE
+// 생성기다(AI8a·AI8b — UE
 // UEnvQueryGenerator_CurrentLocation·_Composite·_SimpleGrid·_OnCircle·_Donut·_Cone· _ActorsOfClass
-// — Docs/Design/AiRuntime 11.10절). 식·기본값은 UE와 같다.
+// — Docs/Design/AiRuntime 11.10·12.5절, PathingGrid). 식·기본값은 UE와 같다.
 namespace rocks {
 
 namespace {
@@ -51,6 +59,13 @@ constexpr double EqsDonutAngleSlack = 0.01;
 // Cone 각 범위(도)다(UE 0–359·1–359).
 constexpr float EqsConeMaxDegrees = 359.0f;
 constexpr float EqsConeMinAngleStep = 1.0f;
+// PathingGrid 기본값이다(UE 생성자).
+constexpr float EqsPathingGridSize = 1000.0f;
+constexpr float EqsPathingGridSpace = 100.0f;
+constexpr float EqsPathingScanRangeMultiplier = 1.5f;
+// 경로 거리 검색의 가장 작은 거리(cm)다. 모든 점이 context 자리면 거리 0이라 UE는 0으로 부른다
+// (ensure) — Rocks 검색은 0을 받지 않아 이 값으로 시작 다각형만 본다.
+constexpr double EqsMinimumPathingDistance = 1.0e-3;
 
 // UE FVector::RotateAngleAxis(degrees, UpVector)다(Z축 Rodrigues — 양의 각은 X에서 Y 쪽).
 Vec3d RotateEqsAroundUp(const Vec3d& vector, double degrees) noexcept {
@@ -105,19 +120,30 @@ Result<UniquePtr<EnvQueryRuntimeGenerator>> MakeEqsGenerator(EnvQueryBuildContex
     return Created::Success(UniquePtr<EnvQueryRuntimeGenerator>(Move(made.Value())));
 }
 
-// 점을 만드는 생성기의 실행 기반이다(UE UEnvQueryGenerator_ProjectedPoints). 투영은 AI8b다.
+// 점을 만드는 생성기의 실행 기반이다(UE UEnvQueryGenerator_ProjectedPoints — 12.5절).
 class ProjectedPointsRuntime : public EnvQueryRuntimeGenerator {
 public:
     explicit ProjectedPointsRuntime(Allocator& allocator) noexcept
-        : EnvQueryRuntimeGenerator(allocator, &EnvQueryItemTypePoint::Get()) {
+        : EnvQueryRuntimeGenerator(allocator, &EnvQueryItemTypePoint::Get()),
+          projection(allocator) {
     }
 
+    eqs_trace::EnvTraceRuntime projection;
+    Guid navDataOverrideContext;
+
 protected:
-    // navmesh 투영과 거르기다(AI8b — 지금은 UE 투영 None과 같이 그대로 둔다).
-    void ProjectAndFilterNavPoints(Array<NavLocation>& points,
-                                   EnvQueryInstance& query) const noexcept {
-        (void)points;
-        (void)query;
+    // 투영과 거르기다(UE ProjectAndFilterNavPoints — Navigation은 nav 투영, Geometry는 물리 투영,
+    // 둘 다 못 한 점을 뺀다).
+    virtual void ProjectAndFilterNavPoints(Array<NavLocation>& points,
+                                           EnvQueryInstance& query) const noexcept {
+        if (projection.mode == EnvQueryTrace::Navigation) {
+            const Optional<NavAgentProperties> agent =
+                eqs_trace::FindEqsNavAgent(query, navDataOverrideContext);
+            if (agent.HasValue()) {
+                eqs_trace::RunNavProjection(query, agent.Value(), projection, points,
+                                            eqs_trace::EqsTraceMode::Discard);
+            }
+        }
     }
 
     // 점을 item으로 더한다(UE StoreNavPoints).
@@ -125,6 +151,27 @@ protected:
         query.AddItemData<EnvQueryItemTypePoint>(points.View());
     }
 };
+
+// 투영 설정을 옮기고 init으로 나머지를 채운다(실패면 그 오류).
+template <class T, class Init>
+Result<UniquePtr<EnvQueryRuntimeGenerator>>
+MakeEqsProjectedGenerator(EnvQueryBuildContext& context,
+                          const EnvQueryGeneratorProjectedPoints& asset, Init&& init) noexcept {
+    if (auto checked =
+            context.CheckContextType(asset.navDataOverrideContext, "navDataOverrideContext");
+        !checked) {
+        return Result<UniquePtr<EnvQueryRuntimeGenerator>>::Failure(checked.Error());
+    }
+
+    return MakeEqsGenerator<T>(context, [&](T& runtime) noexcept {
+        runtime.navDataOverrideContext = asset.navDataOverrideContext;
+        if (auto copied = runtime.projection.CopyFrom(asset.projectionData, context); !copied) {
+            return copied;
+        }
+
+        return init(runtime);
+    });
+}
 
 // --- CurrentLocation ---
 
@@ -183,7 +230,7 @@ public:
 
 // --- SimpleGrid ---
 
-class SimpleGridRuntime final : public ProjectedPointsRuntime {
+class SimpleGridRuntime : public ProjectedPointsRuntime {
 public:
     explicit SimpleGridRuntime(Allocator& allocator) noexcept : ProjectedPointsRuntime(allocator) {
     }
@@ -249,6 +296,94 @@ public:
     Guid around;
 };
 
+// --- PathingGrid ---
+
+class PathingGridRuntime final : public SimpleGridRuntime {
+public:
+    explicit PathingGridRuntime(Allocator& allocator) noexcept
+        : SimpleGridRuntime(allocator), filter(allocator) {
+    }
+
+    AiDataProviderBoolValue pathToItem;
+    AiDataProviderFloatValue scanRangeMultiplier;
+    NavQueryFilter filter;
+    bool useFilter = false;
+
+protected:
+    // UE UEnvQueryGenerator_PathingGrid::ProjectAndFilterNavPoints(12.5절).
+    void ProjectAndFilterNavPoints(Array<NavLocation>& points,
+                                   EnvQueryInstance& query) const noexcept override {
+        SimpleGridRuntime::ProjectAndFilterNavPoints(points, query);
+        const AiDataProviderBindContext bind = query.BindContext();
+        // UE도 묶기만 하고 쓰지 않는다.
+        (void)pathToItem.Value(bind);
+        const double multiplier = static_cast<double>(scanRangeMultiplier.Value(bind));
+        NavigationSystem* navigation = query.GetWorld().GetNavigationSystem();
+        const Optional<NavAgentProperties> agent = eqs_trace::FindEqsNavAgent(query, Guid{});
+        if (navigation == nullptr || !agent.HasValue()) {
+            return;
+        }
+
+        Array<Vec3d> contexts(query.ScratchAllocator());
+        (void)query.PrepareContext(around, contexts);
+        const NavQueryFilter* searchFilter = useFilter ? &filter : nullptr;
+        const Vec3d extent(projection.extentX, projection.extentX,
+                           (projection.projectDown + projection.projectUp) / 2.0f);
+        NavPathingDistanceResult reach(query.ScratchAllocator());
+        Array<NavLocation> hits(query.ScratchAllocator());
+        for (const Vec3d& context : contexts) {
+            if (points.IsEmpty()) {
+                break;
+            }
+
+            double farthest = 0.0;
+            for (const NavLocation& point : points) {
+                farthest = math::Max(farthest, DistanceSquared(point.location, context));
+            }
+
+            const double distance =
+                math::Max(math::Sqrt(farthest) * multiplier, EqsMinimumPathingDistance);
+            if (auto searched = navigation->SearchPathingDistance(context, distance, reach,
+                                                                  agent.Value(), searchFilter);
+                !searched) {
+                if (searched.Error() == ErrorCode::OutOfMemory) {
+                    query.FailStorage(searched.Error());
+                }
+
+                return;
+            }
+
+            for (usize index = points.Size(); index > 0; --index) {
+                NavLocation& point = points[index - 1];
+                bool reached = reach.Find(point.polyRef) != nullptr;
+                if (!reached && point.polyRef != InvalidNavPolyRef) {
+                    // 다른 높이의 다각형에 다시 투영해 본다(UE ProjectPointMulti).
+                    const Vec3d probe(point.location.x, point.location.y, context.z);
+                    if (navigation
+                            ->ProjectPointMulti(probe, extent, probe.z - projection.projectDown,
+                                                probe.z + projection.projectUp, hits, agent.Value(),
+                                                searchFilter)
+                            .IsOk()) {
+                        for (const NavLocation& hit : hits) {
+                            if (reach.Find(hit.polyRef) != nullptr) {
+                                point = hit;
+                                point.location.z +=
+                                    static_cast<double>(projection.postProjectionVerticalOffset);
+                                reached = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (!reached) {
+                    (void)points.TryRemoveAt(index - 1);
+                }
+            }
+        }
+    }
+};
+
 // 호 방향 첫 context 값이다(UE PrepareContext → [0]).
 bool EqsFirstLocation(EnvQueryInstance& query, const Guid& context, Vec3d& out) noexcept {
     Array<Vec3d> values(query.ScratchAllocator());
@@ -274,7 +409,8 @@ bool EqsFirstRotation(EnvQueryInstance& query, const Guid& context, Rotator<doub
 
 class OnCircleRuntime final : public ProjectedPointsRuntime {
 public:
-    explicit OnCircleRuntime(Allocator& allocator) noexcept : ProjectedPointsRuntime(allocator) {
+    explicit OnCircleRuntime(Allocator& allocator) noexcept
+        : ProjectedPointsRuntime(allocator), circleTrace(allocator) {
     }
 
     void GenerateItems(EnvQueryInstance& query) const noexcept override {
@@ -318,6 +454,7 @@ public:
                 (void)PushEqs(query, points, NavLocation{point, InvalidNavPolyRef});
             }
 
+            TraceCircle(query, center, points);
             ProjectAndFilterNavPoints(points, query);
             StoreNavPoints(points, query);
             raw += vectors.ValueSize();
@@ -333,9 +470,21 @@ public:
     EnvDirection arcDirection;
     EnvQueryPointSpacingMethod spacing = EnvQueryPointSpacingMethod::BySpaceBetween;
     Guid circleCenter;
+    eqs_trace::EnvTraceRuntime circleTrace;
     bool defineArc = false;
 
 private:
+    // 원 중심에서 후보 점을 trace한다(UE GenerateItemsForCircle — 12.5절).
+    void TraceCircle(EnvQueryInstance& query, const Vec3d& center,
+                     Array<NavLocation>& points) const noexcept {
+        if (circleTrace.mode == EnvQueryTrace::Navigation) {
+            const Optional<NavAgentProperties> agent = eqs_trace::FindEqsNavAgent(query, Guid{});
+            if (agent.HasValue()) {
+                eqs_trace::RunNavRaycasts(query, agent.Value(), circleTrace, center, points);
+            }
+        }
+    }
+
     // UE CalcDirection: 호가 없으면 고정 +X, 있으면 querier 앞 방향을 기본으로 context 방향.
     Vec3d CalcDirection(EnvQueryInstance& query) const noexcept {
         Vec3d direction = Vec3d::UnitX();
@@ -670,6 +819,17 @@ public:
 
 // --- 에셋 노드 ---
 
+EnvQueryGeneratorProjectedPoints::EnvQueryGeneratorProjectedPoints(Allocator& allocator) noexcept
+    : EnvQueryGenerator(allocator), projectionData(allocator) {
+    // UE 생성자: Navigation 투영, 수평 범위 0.
+    projectionData.traceMode = EnvQueryTrace::Navigation;
+    projectionData.extentX = 0.0f;
+#if ROCKS_WITH_EDITOR_DATA
+    projectionData.canProjectDown = true;
+    projectionData.canDisableTrace = true;
+#endif
+}
+
 EnvQueryGeneratorCurrentLocation::EnvQueryGeneratorCurrentLocation(Allocator& allocator) noexcept
     : EnvQueryGeneratorProjectedPoints(allocator),
       queryContext(GeneratedType<EnvQueryContextQuerier>::Id()) {
@@ -682,11 +842,11 @@ EnvQueryGeneratorCurrentLocation::CreateRuntimeGenerator(
         return Result<UniquePtr<EnvQueryRuntimeGenerator>>::Failure(checked.Error());
     }
 
-    return MakeEqsGenerator<CurrentLocationRuntime>(context,
-                                                    [&](CurrentLocationRuntime& runtime) noexcept {
-                                                        runtime.context = queryContext;
-                                                        return Result<void>::Success();
-                                                    });
+    return MakeEqsProjectedGenerator<CurrentLocationRuntime>(
+        context, *this, [&](CurrentLocationRuntime& runtime) noexcept {
+            runtime.context = queryContext;
+            return Result<void>::Success();
+        });
 }
 
 Result<UniquePtr<EnvQueryRuntimeGenerator>>
@@ -755,15 +915,57 @@ EnvQueryGeneratorSimpleGrid::CreateRuntimeGenerator(EnvQueryBuildContext& contex
     }
 
     Allocator& allocator = context.NodeAllocator();
-    return MakeEqsGenerator<SimpleGridRuntime>(context, [&](SimpleGridRuntime& runtime) noexcept {
-        runtime.around = generateAround;
-        return CopyEqs(allocator, runtime.gridSize, gridSize, runtime.spaceBetween, spaceBetween);
-    });
+    return MakeEqsProjectedGenerator<SimpleGridRuntime>(
+        context, *this, [&](SimpleGridRuntime& runtime) noexcept {
+            runtime.around = generateAround;
+            return CopyEqs(allocator, runtime.gridSize, gridSize, runtime.spaceBetween,
+                           spaceBetween);
+        });
+}
+
+EnvQueryGeneratorPathingGrid::EnvQueryGeneratorPathingGrid(Allocator& allocator) noexcept
+    : EnvQueryGeneratorSimpleGrid(allocator), navigationFilter(allocator) {
+    projectionData.SetNavmeshOnly();
+    gridSize.defaultValue = EqsPathingGridSize;
+    spaceBetween.defaultValue = EqsPathingGridSpace;
+    pathToItem.defaultValue = true;
+    scanRangeMultiplier.defaultValue = EqsPathingScanRangeMultiplier;
+}
+
+Result<UniquePtr<EnvQueryRuntimeGenerator>>
+EnvQueryGeneratorPathingGrid::CreateRuntimeGenerator(EnvQueryBuildContext& context) const noexcept {
+    if (auto checked = context.CheckContextType(generateAround, "generateAround"); !checked) {
+        return Result<UniquePtr<EnvQueryRuntimeGenerator>>::Failure(checked.Error());
+    }
+
+    Allocator& allocator = context.NodeAllocator();
+    return MakeEqsProjectedGenerator<PathingGridRuntime>(
+        context, *this, [&](PathingGridRuntime& runtime) noexcept {
+            runtime.around = generateAround;
+            runtime.useFilter = useNavigationFilter;
+            if (auto copied = runtime.filter.TryCopyFrom(navigationFilter); !copied) {
+                return copied;
+            }
+
+            auto copied = CopyEqs(allocator, runtime.gridSize, gridSize, runtime.spaceBetween,
+                                  spaceBetween, runtime.scanRangeMultiplier, scanRangeMultiplier);
+            if (!copied) {
+                return copied;
+            }
+
+            return runtime.pathToItem.TryCopyFrom(pathToItem, allocator);
+        });
 }
 
 EnvQueryGeneratorOnCircle::EnvQueryGeneratorOnCircle(Allocator& allocator) noexcept
     : EnvQueryGeneratorProjectedPoints(allocator),
-      circleCenter(GeneratedType<EnvQueryContextQuerier>::Id()) {
+      circleCenter(GeneratedType<EnvQueryContextQuerier>::Id()), traceData(allocator) {
+    // UE 생성자: 원 trace는 Navigation, 위·아래 투영 거리는 보이지 않는다.
+    traceData.traceMode = EnvQueryTrace::Navigation;
+#if ROCKS_WITH_EDITOR_DATA
+    traceData.canProjectDown = false;
+    traceData.canDisableTrace = true;
+#endif
     circleRadius.defaultValue = 1000.0f;
     spaceBetween.defaultValue = 50.0f;
     numberOfPoints.defaultValue = 8;
@@ -787,21 +989,26 @@ EnvQueryGeneratorOnCircle::CreateRuntimeGenerator(EnvQueryBuildContext& context)
     }
 
     Allocator& allocator = context.NodeAllocator();
-    return MakeEqsGenerator<OnCircleRuntime>(context, [&](OnCircleRuntime& runtime) noexcept {
-        runtime.arcDirection = arcDirection;
-        runtime.spacing = pointOnCircleSpacingMethod;
-        runtime.circleCenter = circleCenter;
-        runtime.defineArc = defineArc;
-        auto copied =
-            CopyEqs(allocator, runtime.circleRadius, circleRadius, runtime.spaceBetween,
-                    spaceBetween, runtime.arcDirectionOffsetDegrees, arcDirectionOffsetDegrees,
-                    runtime.arcAngle, arcAngle, runtime.circleCenterZOffset, circleCenterZOffset);
-        if (!copied) {
-            return copied;
-        }
+    return MakeEqsProjectedGenerator<OnCircleRuntime>(
+        context, *this, [&](OnCircleRuntime& runtime) noexcept {
+            runtime.arcDirection = arcDirection;
+            if (auto traced = runtime.circleTrace.CopyFrom(traceData, context); !traced) {
+                return traced;
+            }
 
-        return runtime.numberOfPoints.TryCopyFrom(numberOfPoints, allocator);
-    });
+            runtime.spacing = pointOnCircleSpacingMethod;
+            runtime.circleCenter = circleCenter;
+            runtime.defineArc = defineArc;
+            auto copied = CopyEqs(
+                allocator, runtime.circleRadius, circleRadius, runtime.spaceBetween, spaceBetween,
+                runtime.arcDirectionOffsetDegrees, arcDirectionOffsetDegrees, runtime.arcAngle,
+                arcAngle, runtime.circleCenterZOffset, circleCenterZOffset);
+            if (!copied) {
+                return copied;
+            }
+
+            return runtime.numberOfPoints.TryCopyFrom(numberOfPoints, allocator);
+        });
 }
 
 EnvQueryGeneratorDonut::EnvQueryGeneratorDonut(Allocator& allocator) noexcept
@@ -832,25 +1039,26 @@ EnvQueryGeneratorDonut::CreateRuntimeGenerator(EnvQueryBuildContext& context) co
     }
 
     Allocator& allocator = context.NodeAllocator();
-    return MakeEqsGenerator<DonutRuntime>(context, [&](DonutRuntime& runtime) noexcept {
-        runtime.arcDirection = arcDirection;
-        runtime.spacing = pointOnRingSpacingMethod;
-        runtime.center = center;
-        runtime.useSpiralPattern = useSpiralPattern;
-        runtime.defineArc = defineArc;
-        auto copied =
-            CopyEqs(allocator, runtime.innerRadius, innerRadius, runtime.outerRadius, outerRadius,
-                    runtime.spaceBetweenPoints, spaceBetweenPoints, runtime.arcAngle, arcAngle);
-        if (copied) {
-            copied = runtime.numberOfRings.TryCopyFrom(numberOfRings, allocator);
-        }
+    return MakeEqsProjectedGenerator<DonutRuntime>(
+        context, *this, [&](DonutRuntime& runtime) noexcept {
+            runtime.arcDirection = arcDirection;
+            runtime.spacing = pointOnRingSpacingMethod;
+            runtime.center = center;
+            runtime.useSpiralPattern = useSpiralPattern;
+            runtime.defineArc = defineArc;
+            auto copied = CopyEqs(allocator, runtime.innerRadius, innerRadius, runtime.outerRadius,
+                                  outerRadius, runtime.spaceBetweenPoints, spaceBetweenPoints,
+                                  runtime.arcAngle, arcAngle);
+            if (copied) {
+                copied = runtime.numberOfRings.TryCopyFrom(numberOfRings, allocator);
+            }
 
-        if (!copied) {
-            return copied;
-        }
+            if (!copied) {
+                return copied;
+            }
 
-        return runtime.pointsPerRing.TryCopyFrom(pointsPerRing, allocator);
-    });
+            return runtime.pointsPerRing.TryCopyFrom(pointsPerRing, allocator);
+        });
 }
 
 EnvQueryGeneratorCone::EnvQueryGeneratorCone(Allocator& allocator) noexcept
@@ -869,13 +1077,14 @@ EnvQueryGeneratorCone::CreateRuntimeGenerator(EnvQueryBuildContext& context) con
     }
 
     Allocator& allocator = context.NodeAllocator();
-    return MakeEqsGenerator<ConeRuntime>(context, [&](ConeRuntime& runtime) noexcept {
-        runtime.centerActor = centerActor;
-        runtime.includeContextLocation = includeContextLocation;
-        return CopyEqs(allocator, runtime.alignedPointsDistance, alignedPointsDistance,
-                       runtime.coneDegrees, coneDegrees, runtime.angleStep, angleStep,
-                       runtime.range, range);
-    });
+    return MakeEqsProjectedGenerator<ConeRuntime>(
+        context, *this, [&](ConeRuntime& runtime) noexcept {
+            runtime.centerActor = centerActor;
+            runtime.includeContextLocation = includeContextLocation;
+            return CopyEqs(allocator, runtime.alignedPointsDistance, alignedPointsDistance,
+                           runtime.coneDegrees, coneDegrees, runtime.angleStep, angleStep,
+                           runtime.range, range);
+        });
 }
 
 EnvQueryGeneratorActorsOfClass::EnvQueryGeneratorActorsOfClass(Allocator& allocator) noexcept

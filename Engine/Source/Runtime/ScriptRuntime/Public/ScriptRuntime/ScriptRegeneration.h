@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Object/ObjectHandle.h>
@@ -41,7 +42,7 @@ public:
     virtual ~ScriptRegenerationHandler() = default;
 
     // 옛 객체들의 엔진 상태(정체·부착 등)를 기록한다(읽기 — 아무것도 바꾸지 않는다). 받을 수 없는
-    // 객체(예: World Actor가 아닌 component)면 Unsupported이고, 실패면 기록을 남기지 않는다.
+    // 객체(예: World의 Actor도 component도 아닌 것)면 Unsupported이고, 실패면 기록을 남기지 않는다.
     virtual Result<void> Capture(Span<const ObjectHandle> objects) noexcept = 0;
 
     // 옛 객체들을 곧바로 끝낸다(옛 revision의 Disable·Destroy hook이 돈다 — 되돌릴 수 없는 첫
@@ -68,6 +69,29 @@ public:
 
     // 이번 묶음의 기록을 버린다(끝이나 거부 뒤).
     virtual void Reset() noexcept = 0;
+
+    // 뿌리 root를 다시 만들 때 함께 다시 만들 실행 중 부분(예: World Actor에 실행 중 더한
+    // component — 선언 subobject 아님)을 parts에 목록 순서로 더한다(28장 32.62절 c5c3-D1 — 읽기,
+    // Capture 전 재생성 집합을 만들 때 부른다). 기본은 없음이다. 오류는 reload 거부다.
+    virtual Result<void> ListRuntimeParts(ObjectHandle root, Array<ObjectHandle>& parts) noexcept {
+        static_cast<void>(root);
+        static_cast<void>(parts);
+        return Result<void>::Success();
+    }
+
+    // 소유 뿌리의 Spawn 뒤 실행 중 부분 oldPart를 대신하는 새 객체다(다시 만들지 못했거나 모르면
+    // null — 그 부분은 버린 부분이다).
+    virtual ObjectHandle FreshRuntimePart(ObjectHandle oldPart) noexcept {
+        static_cast<void>(oldPart);
+        return ObjectHandle{};
+    }
+
+    // 엔진 반사 밖 참조(native handle)를 묶음의 (옛, 새) 쌍으로 옮긴다(28장 32.63절 c5d-D3 —
+    // 모든 Restore 뒤 참조 교체 단계, 모든 빌드에서 부른다). 실패는 처리기가 원인을 로그로
+    // 남긴다(옮기지 못한 handle은 끝난 객체를 가리킨다). 기본은 없음이다.
+    virtual void ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {
+        static_cast<void>(pairs);
+    }
 };
 
 } // namespace rocks

@@ -635,4 +635,86 @@ TEST(PrefabResolve_StaleMemoWalksAgainOnce) {
     }
 }
 
+// 저장 전 판정 걷기의 키 출력(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6 — PA1f3b3):
+// 잎 둘을 세 번(같은 잎 두 번) 중첩한 Holder를 저장된 칸 그대로 걸으면 뿌리 키가 조회 걷기 키와
+// 같고 자식 행이 nested 차례·각 잎 키다. 기준(Variant)과 추가 중첩을 더한 뿌리 값이면 자식 행이
+// 기준 → nested → overrides.added 차례이고 뿌리 키가 그 키들로 센 값이다. 실패하면 비운다.
+TEST(PrefabResolve_ChainKeys) {
+    ResolveScene scene("prefab-resolve-chain-keys");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.Leaf(LeafFirst, FirstScore));
+    REQUIRE(scene.Leaf(LeafSecond, SecondScore));
+    REQUIRE(scene.Empty(Variant));
+    REQUIRE(scene.MakeVariant(Variant, LeafFirst));
+    REQUIRE(scene.Empty(Holder));
+    REQUIRE(scene.AddNested(Holder, LeafFirst, FirstInstance));
+    REQUIRE(scene.AddNested(Holder, LeafSecond, SecondInstance));
+    REQUIRE(scene.AddNested(Holder, LeafFirst, ThirdInstance));
+    const ContentHash first = scene.LeafKey(LeafFirst);
+    const ContentHash second = scene.LeafKey(LeafSecond);
+    ContentHash variantKey{};
+    ContentHash holderKey{};
+    {
+        PrefabArchetypeCache fresh(scene.env.allocator);
+        variantKey = scene.RootKey(fresh, Variant);
+        holderKey = scene.RootKey(fresh, Holder);
+    }
+
+    Allocator& allocator = scene.env.allocator;
+    PrefabArchetypeCache cache(allocator);
+    const PrefabResolveSources sources = scene.EditorSources(cache);
+    const PrefabAsset* holder = scene.Mutable(Holder);
+    REQUIRE(holder != nullptr);
+    const PrefabChainRoot stored{
+        FixedId(Holder),          holder->contentRevision,       holder->objectCount,
+        holder->bodyTypes.View(), holder->bodySubobjects.View(), AssetId{},
+        &holder->overrides,       holder->nested.View()};
+    PrefabChainKeys keys(allocator);
+    REQUIRE(CheckPrefabResolveChain(sources, allocator, scene.env.types,
+                                    ClassDefaultsConfiguration::Editor, stored, nullptr, &keys));
+    CHECK(keys.root == holderKey);
+    REQUIRE(keys.children.Size() == 3);
+    const uint64 storedOrder[] = {LeafFirst, LeafSecond, LeafFirst};
+    for (usize index = 0; index < keys.children.Size(); ++index) {
+        const PrefabChainChild& child = keys.children[index];
+        CHECK(child.asset == FixedId(storedOrder[index]) && !child.base);
+        CHECK(child.key == (storedOrder[index] == LeafFirst ? first : second));
+    }
+
+    PrefabOverrideSet added(allocator);
+    REQUIRE(ResolveScene::FillAddedNested(added, LeafSecond));
+    PrefabChainRoot composed = stored;
+    composed.base = FixedId(Variant);
+    composed.overrides = &added;
+    REQUIRE(CheckPrefabResolveChain(sources, allocator, scene.env.types,
+                                    ClassDefaultsConfiguration::Editor, composed, nullptr, &keys));
+    REQUIRE(keys.children.Size() == 5);
+    CHECK(keys.children[0].asset == FixedId(Variant) && keys.children[0].base);
+    CHECK(keys.children[0].key == variantKey);
+    const uint64 composedOrder[] = {LeafFirst, LeafSecond, LeafFirst, LeafSecond};
+    for (usize index = 0; index < 4; ++index) {
+        const PrefabChainChild& child = keys.children[index + 1];
+        CHECK(child.asset == FixedId(composedOrder[index]) && !child.base);
+    }
+
+    const ContentHash referenced[] = {first, second, first, second};
+    PrefabResolveKeyInput input{holder->contentRevision, holder->objectCount,
+                                holder->bodyTypes.View(), holder->bodySubobjects.View()};
+    input.baseKey = &variantKey;
+    input.referencedKeys = referenced;
+    auto expected = ComputePrefabResolvedRevision(allocator, scene.env.types,
+                                                  ClassDefaultsConfiguration::Editor, input);
+    REQUIRE(expected);
+    CHECK(keys.root == expected.Value());
+
+    // 공급 없음 InvalidArgument — 키를 비운다.
+    const PrefabResolveSources none;
+    auto refused =
+        CheckPrefabResolveChain(none, allocator, scene.env.types,
+                                ClassDefaultsConfiguration::Editor, stored, nullptr, &keys);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(keys.children.IsEmpty() && keys.root == ContentHash{});
+}
+
 } // namespace prefab_resolve_tests_file

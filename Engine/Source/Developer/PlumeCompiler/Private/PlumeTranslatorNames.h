@@ -15,6 +15,9 @@ inline constexpr StringView TranslatorStackContextNamespace = "StackContext";
 inline constexpr StringView TranslatorParticlesNamespace = "Particles";
 // 즉시 상수 이름 첫 마디다(UE CreateRapidIterationConstantName).
 inline constexpr StringView TranslatorConstantsNamespace = "Constants";
+// 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 배정은 합성 PU4e).
+inline constexpr StringView TranslatorParticleIdName = "Particles.ID";
+inline constexpr StringView TranslatorParticleUniqueIdName = "Particles.UniqueID";
 
 // text의 첫 마디가 segment와 같은가(대소문자 무시 — PUD67). 같으면 rest는 첫 점 뒤다. 점이 없으면
 // false다.
