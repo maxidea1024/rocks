@@ -709,7 +709,8 @@ TEST(ClothConstraint_AddClothRollback) {
     REQUIRE(ConstraintTestAddLod(elements, allocator, Span<const Vec3>(lifted, 4),
                                  Span<const uint32>(ConstraintTestSquareIndices, 6),
                                  Span<const uint8>(kinematic, 4)));
-    // CX3d 입자 표 번호 배열(tether 강성·배율, anim drive 강성·감쇠)까지 할당하는 천이다.
+    // CX3d 입자 표 번호 배열(tether 강성·배율, anim drive 강성·감쇠)과 CX3e 압력 요소 평균까지
+    // 할당하는 천이다.
     ClothingData attached(allocator);
     REQUIRE(ConstraintTestPrepare(attached));
     REQUIRE(ConstraintTestAddLod(attached, allocator, Span<const Vec3>(lifted, 4),
@@ -718,7 +719,8 @@ TEST(ClothConstraint_AddClothRollback) {
     const float attachWeights[] = {0.0f, 0.25f, 0.5f, 1.0f};
     const ClothWeightTarget attachTargets[] = {
         ClothWeightTarget::TetherStiffness, ClothWeightTarget::TetherScale,
-        ClothWeightTarget::AnimDriveStiffness, ClothWeightTarget::AnimDriveDamping};
+        ClothWeightTarget::AnimDriveStiffness, ClothWeightTarget::AnimDriveDamping,
+        ClothWeightTarget::Pressure};
     for (ClothWeightTarget target : attachTargets) {
         REQUIRE(ConstraintTestAddMap(attached.lods[0].simMesh, allocator, target,
                                      Span<const float>(attachWeights, 4)));

@@ -45,7 +45,7 @@ TN1은 여섯 묶음으로 나눠 묶음마다 커밋·리뷰한다. 모두 Worl
 
 #### TN2 세부 단계
 
-TN2는 아홉 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 TNR17(편집 동반 필드), TN2e는 TNR13(레벨 패키지 component별 bulk), TN2f는 TNR15(구조 스냅샷·복제 부가 byte) 뒤다. 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
+TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 TNR17(편집 동반 필드), TN2e는 TNR13(레벨 패키지 component별 bulk), TN2f는 TNR15(구조 스냅샷·복제 부가 byte) 뒤다. 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
 
 | 묶음 | 모듈 | 내용 | 시험 |
 | --- | --- | --- | --- |
@@ -54,7 +54,8 @@ TN2는 아홉 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b는 T
 | TN2b2a | `Terrain` | 공유 속성 표(TNR6 전 — meta 이름 `TerrainInherited`·`TerrainOverridable`은 TNR6 뒤)·복사(`TerrainSharedProperties`, 에디터 데이터 빌드만 — `EditObjects` 한 번(origin `Propagation`)이라 Transaction 하나, 덮어쓴 이름은 건너뜀, `AfterUndo`에서는 다시 복사하지 않음), region transform 맞춤(2.2절 TN2b 세부) | 표와 스키마 대조, 상속 복사와 덮어쓰기 유지(모든 필드 대조, 같은 값 region 빠짐), 복사 뒤 region component 렌더 값, 복사 undo 되돌림, transform 맞춤(에디터 데이터 빌드만)과 Info 로그 |
 | TN2b2b | `Terrain` | 덮어쓰기 표지(TNR17 뒤 — region `AfterEdit`가 동반 필드 `overriddenSharedProperties`에 이름을 넣음, 2.2절) | 사용자 편집·drag는 표지, 복사·undo는 표지 없음, undo가 표지도 되돌림 |
 | TN2c1 | `World`·`Terrain` | World Component 등록 hook 짝(EngineRuntime 17.8절 — 편집 World도), `TerrainWorldSubsystem`(모듈 객체가 World subsystem catalog에 제공 — Navigation 선례, 의존 추가 ModuleLoader)과 `TerrainInfo` 등록 색인(2.7절 TN2c 세부): proxy·component 등록·해제(region이 주인보다 먼저 와도 같은 결과), GUID 표, 크기 다른 proxy 거부, 주인 둘 Warning, region 정렬, `(componentX, componentY)` → component(같은 칸 두 번·배수 아님은 Error), 칸 범위, LOD 그룹(TND16), 에디터의 등록 때 공유 속성 복사·transform 맞춤 | World hook 순서·편집 World·파괴 경로, 12.1절 "등록·질의"의 등록 항목 |
-| TN2c2 | `Terrain` | 칠 layer 사용 표, 병합 예약 표(5.4절 — `#if ROCKS_WITH_EDITOR_DATA`), World 질의(4.4절 — World 좌표 → 주인 로컬 → `TerrainHeightQuery`, 묶음이 바뀌면 다시 만들고 높이가 바뀌면 `RefreshBounds`). TN2의 높이 원천은 편집 원천의 병합 높이(에디터)이고, 쿠킹 원천은 TN3(충돌 높이)이 더한다. 세부는 TN2c1 뒤 2.7절에 | 12.1절 "등록·질의"의 질의 항목 |
+| TN2c2a | `Terrain` | 칠 layer 사용 표(주인 `targetLayers` 순서, 구멍 자리 채우기, 주인 등록·편집·undo·해제 때 다시 만들기)와 병합 예약 표(`TerrainMergeKind`, component·지형 전체 예약, 행 우선으로 꺼내며 비우기, component가 빠지면 예약도) — 둘 다 에디터 데이터 빌드만(2.7절 TN2c2 세부) | 12.1절 "등록·질의"의 layer 표·예약 표 항목 |
+| TN2c2b | `Terrain` | World 질의(4.4절 — World 좌표 → 주인 로컬 → `TerrainHeightQuery`, 묶음이 바뀌면 다시 만들고 높이가 바뀌면 `RefreshBounds`). TN2의 높이 원천은 편집 원천의 병합 높이(에디터)이고, 쿠킹 원천은 TN3(충돌 높이)이 더한다. 세부는 TN2c1 뒤 2.7절에 | 12.1절 "등록·질의"의 질의 항목 |
 | TN2d | `TerrainTools`·`TerrainEditor`(새 Editor 모듈) | 편집 조작과 undo. 등록 때 맞춘 region의 재저장 목록(2.7절 `ModifiedProxyCount`)을 읽어 레벨을 수정됨으로 두고 저장 뒤 비운다(UE "Save Modified Landscapes"). 새 지형 만들기(UE `CreateLandscape` 대응 — 크기 검사, component 배치, 표준 layer "Layer" 하나, 가져온 높이). `TerrainInfo`에서 `TerrainEditData` 묶음 채우기(TN1e 접점). edit layer 조작 `TerrainEditLayerOps`(5.5절 표 전부 — UE 거부 규칙·상한 `maxNumberOfLayers`), sink의 layer 항목 기록(5.5절). 병합 처리 시점(5.4절 — 도구·조작 직후, Transaction 끝 전, undo·redo 뒤, 저장 전. 조각은 heightmap, 칠은 weightmap)과 배치 필드 갱신, 타입 hook의 병합 예약(`AfterEdit`·`AfterUndo`). 에디터 sink(기록 시점 — 5.5절)와 `TerrainRectChangeStep`(5.7절). TNR15 전에는 Terrain component·Actor 삭제·복제를 막고 이유를 보인다 | 12.2절 "undo"(TNR15 뒤 항목 빼고) |
 | TN2e | `Terrain`·`TerrainTools`·`TerrainEditor` | 저장·불러오기(TNR13 뒤). 편집 원천을 component bulk로 staging(2.3절 byte 형식 판 1). `TerrainEditor`가 거는 레벨 열기 hook(`Validate`·`ReconcileSharedVertices` — 2.3절)과 저장 전 hook(남은 병합 끝내기 — 5.4절, `RemoveUnusedPaintLayers`·배치 갱신). 레벨을 다시 저장하는 commandlet은 에디터 데이터 빌드라 같은 hook을 건다 | 저장·다시 열기 byte 일치, 손상 bulk `CorruptData`, 겹침 맞춤 로그 |
 | TN2f | `Terrain`·`TerrainEditor` | 구조 스냅샷·복제의 편집 원천(TNR15 뒤): component 부가 byte 쓰기·읽기(2.3절 형식), TN2d의 삭제·복제 막기를 푼다, Tryout World 복제에서 높이 질의 | 삭제 → undo·복제·복사·붙이기 뒤 편집 원천 byte 일치, Tryout 질의 |

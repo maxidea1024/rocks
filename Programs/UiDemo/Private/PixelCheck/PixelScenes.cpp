@@ -1,6 +1,7 @@
 #include "PixelScenes.h"
 
 #include "PixelCanvas.h"
+#include "PixelClipScenes.h"
 
 #include <Core/Math/MathUtility.h>
 #include <UiCore/Brush.h>
@@ -271,6 +272,15 @@ constexpr PixelScene PixelSceneTable[] = {
     {"VectorIcons", PixelSceneWidth, PixelSceneHeight, &BuildVectorIcons},
     {"Rotation15", PixelSceneWidth, PixelSceneHeight, &BuildRotation},
     {"OverlayLayers", PixelSceneWidth, PixelSceneHeight, &BuildOverlayLayers},
+    {"ClipModes", PixelClipModesWidth, PixelSceneHeight, &BuildPixelClipModes, &MaskPixelClipModes},
+    {"RotatedBarrier", PixelSceneWidth, PixelSceneHeight, &BuildPixelRotatedBarrier,
+     &MaskPixelRotatedBarrier},
+    {"DeferredLayers", PixelSceneWidth, PixelSceneHeight, &BuildPixelDeferredLayers,
+     &MaskPixelDeferredLayers},
+    {"OffscreenLayerSurface", PixelSceneWidth, PixelSceneHeight, &BuildPixelOffscreenLayer,
+     &MaskPixelOffscreenLayer, true},
+    {"OffscreenLayerDirect", PixelSceneWidth, PixelSceneHeight, &BuildPixelOffscreenLayer,
+     &MaskPixelOffscreenLayer, false},
 };
 
 } // namespace

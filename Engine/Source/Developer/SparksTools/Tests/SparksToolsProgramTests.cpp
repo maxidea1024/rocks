@@ -51,6 +51,8 @@ constexpr StringView ProgramUtil = "fn Base(): int {\n    return 1;\n}\n";
 constexpr StringView ProgramZedFirst = "fn Alone(): int {\n    return 3;\n}\n";
 constexpr StringView ProgramZedSecond = "fn Alone(): int {\n    return 4;\n}\n";
 constexpr StringView ProgramZedThird = "fn Alone(): int {\n    return 5;\n}\n";
+// 목록 시각을 옛날로 둔다(같은 내용 build가 시각을 지금으로 바꾸는지 본다 — 7.5절 개정 25).
+constexpr int64 ProgramOldTicks = 630822816000000000ll; // 2000-01-01 UTC
 
 // Use는 Lib.Const의 상수를 쓴다. 상수 값만 바꾸면 Use 원문은 그대로인데 byte가 바뀐다.
 constexpr StringView ProgramUse = R"(import Lib.Const;
@@ -339,12 +341,21 @@ TEST(SparksTools_BuildWritesProgramList) {
         Array<uint8> first(allocator);
         REQUIRE(ProgramReadBytes(program.View(), first));
 
-        // 같은 입력: 목록·모듈을 다시 쓰지 않는다.
+        // 같은 입력: 목록·모듈을 다시 쓰지 않는다. 목록 시각만 지금으로 바뀐다(개정 25 — 마지막
+        // 성공한 compile).
+        REQUIRE(platform::PhysicalFileSystem().SetModifiedTime(program.Data(), program.ByteCount(),
+                                                               ProgramOldTicks));
         {
             BufferOutput output(allocator);
             CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n");
+            platform::FileInfo info;
+            REQUIRE(platform::PhysicalFileSystem().Stat(program.Data(), program.ByteCount(), info));
+            CHECK(info.modifiedTicks > ProgramOldTicks);
+            Array<uint8> same(allocator);
+            REQUIRE(ProgramReadBytes(program.View(), same));
+            CHECK(ProgramSameBytes(same, first));
         }
 
         // 두 세대 목록 밖 `.sparkc`만 지운다(다른 파일은 둔다).

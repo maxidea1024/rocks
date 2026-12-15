@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstring>
 
+#include <Core/Diagnostics/LogCategory.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <Platform/File.h>
@@ -22,6 +23,8 @@ constexpr usize MaxChunks = 32;
 constexpr usize MaxRecordedLines = 32;
 constexpr usize ArgumentTextBytes = 8192;
 constexpr uint32 FakeNativeError = 5;
+// 저장 compile 요청이 쓰는 시험 로그 카테고리다(요청이 고른다 — 32.93절 f-D2).
+constexpr LogCategory SparksTestLog{"SparksTest"};
 
 // 출력 조각을 차례로 돌려주는 가짜 빌드 프로세스다. 한 번 읽기는 조각 하나를 넘지 않는다.
 class FakeBuildProcess final : public ProjectBuildProcess {
@@ -193,14 +196,47 @@ TEST(ProjectRebuild_PassesSdkProjectTargetAndConfiguration) {
     const StringView expected[] = {"game",         "--sdk",           "C:/Sdk",
                                    "--project",    "D:/Games/EdGame", "--target",
                                    "EdGameEditor", "--configuration", "Development"};
-    REQUIRE(process.argumentCount == ProjectRebuild::ArgumentCount);
-    REQUIRE(rebuild.ArgumentCountUsed() == ProjectRebuild::ArgumentCount);
-    for (usize index = 0; index < ProjectRebuild::ArgumentCount; ++index) {
+    REQUIRE(process.argumentCount == ProjectRebuild::CommandArgumentCount);
+    REQUIRE(rebuild.ArgumentCountUsed() == ProjectRebuild::CommandArgumentCount);
+    for (usize index = 0; index < ProjectRebuild::CommandArgumentCount; ++index) {
         CHECK(process.argumentViews[index] == expected[index]);
         CHECK(rebuild.Argument(index) == expected[index]);
     }
 
-    CHECK(rebuild.Argument(ProjectRebuild::ArgumentCount).IsEmpty());
+    CHECK(rebuild.Argument(ProjectRebuild::CommandArgumentCount).IsEmpty());
+    CHECK(rebuild.Command() == ProjectToolCommand::Game);
+}
+
+// 저장 compile 명령은 `sparks`로 같은 인자 모양이고, 요청의 로그 카테고리로 줄과 결과를 남긴다
+// (Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D2). 다음 Start(기본 요청)는 다시 `game`이다.
+TEST(ProjectRebuild_SparksArguments) {
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    RecordingListener listener;
+    ProjectRebuildRequest request = TestRequest;
+    request.command = ProjectToolCommand::Sparks;
+    request.log = &SparksTestLog;
+    REQUIRE(rebuild.Start(request));
+    CHECK(rebuild.Command() == ProjectToolCommand::Sparks);
+    const StringView expected[] = {"sparks",       "--sdk",           "C:/Sdk",
+                                   "--project",    "D:/Games/EdGame", "--target",
+                                   "EdGameEditor", "--configuration", "Development"};
+    REQUIRE(process.argumentCount == ProjectRebuild::CommandArgumentCount);
+    for (usize index = 0; index < ProjectRebuild::CommandArgumentCount; ++index) {
+        CHECK(process.argumentViews[index] == expected[index]);
+    }
+
+    process.Push("Main.spark:3:1: error: unknown name\n");
+    process.Exit(1);
+    rebuild.Pump(listener);
+    CHECK(rebuild.State() == ProjectRebuildState::Failed);
+    CHECK(listener.lineCount == 1);
+    CHECK(listener.finishedCount == 1);
+
+    REQUIRE(rebuild.Start(TestRequest));
+    CHECK(rebuild.Command() == ProjectToolCommand::Game);
+    CHECK(rebuild.Argument(0) == "game");
+    CHECK(process.argumentViews[0] == "game");
 }
 
 TEST(ProjectRebuild_SplitsLinesAcrossReadsAndStripsCarriageReturn) {

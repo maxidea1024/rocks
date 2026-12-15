@@ -29,10 +29,16 @@ struct TextArgumentDeclaration {
 // 번역문을 대조할 원문 항목이다. text는 서식 문구(5.2절), args는 선언(없으면 빈 Span — 그 인자의
 // 기대 형식은 원문 서식의 사용으로 정한다), maxChars는 서식 밖 글자 수 한도(0은 한도 없음)다.
 // view는 빌린 것이다(Check 호출 동안 살아 있으면 된다).
+//
+// pattern이 거짓이면 원문·번역이 서식이 아닌 글자 그대로의 문구다(메타데이터 문구 — Docs/Design/
+// Localization 7.2절 "LZ5a2b 구현 규칙"). 그때 검사기는 서식 규칙(3–8, 12 maxChars, 13 복수
+// 범주)을 건너뛰고 글자 규칙(1 UTF-8·빈 번역, 2 보이지 않는 문자, 9 리치 텍스트 태그, 10 앞뒤 공백,
+// 11 원문 복사, 14 문자 체계)만 본다. args는 비어 있고 maxChars는 0이어야 한다.
 struct TranslatedTextSource {
     StringView text;
     Span<const TextArgumentDeclaration> args;
     uint64 maxChars = 0;
+    bool pattern = true;
 };
 
 // 항목 검사가 찾은 것의 종류다(7.9절 "실행 중 항목 검사" 규칙 번호 순).
@@ -114,7 +120,8 @@ public:
     // 끈다). 찾은 것은 Findings()에 남는다 — 오류가 아니다. 오류: culture가 비었거나 pseudo
     // 언어(번역 파일이 없다 — 읽는 함수가 먼저 거부한다), 원문이 잘못된 UTF-8이거나 서식 문법에
     // 어긋나거나 args 선언이 원문 서식의 사용과 어긋남(text 선언을 number·plural에, number 선언을
-    // select에) InvalidArgument, culture 사슬·확장형이 길이 한도를 넘음 CapacityExceeded, 할당 실패
+    // select에) InvalidArgument, source.pattern이 거짓인데 args가 있거나 maxChars가 0이 아님
+    // InvalidArgument, culture 사슬·확장형이 길이 한도를 넘음 CapacityExceeded, 할당 실패
     // OutOfMemory(기본 문구 allocator는 실패를 Fatal로 바꾼다). 실패하면 Findings()는 비어 있다.
     Result<void> Check(const TranslatedTextSource& source, StringView text,
                        const CultureTag& culture, bool reviewed) noexcept;
@@ -156,7 +163,8 @@ private:
     Result<void> CheckWhitespace(StringView source, StringView text) noexcept;
     Result<void> CheckPluralCategories(const CultureTag& culture) noexcept;
     Result<void> FindScriptExpectation(const CultureTag& culture) noexcept;
-    Result<void> CheckScripts(const CultureTag& culture) noexcept;
+    // pattern이 거짓이면 번역문의 중괄호를 서식으로 보지 않는다(글자 그대로의 문구).
+    Result<void> CheckScripts(const CultureTag& culture, bool pattern) noexcept;
     static Result<void> SortTagKinds(const RichTextMarkup& markup, Array<usize>& order) noexcept;
 
     Array<TranslatedTextFinding> findings_;

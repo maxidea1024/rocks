@@ -1,6 +1,6 @@
 # 설정 계층과 콘솔 설정 설계
 
-기준일: 2026-12-15, 개정 19(둘째 문맥 묶음 — 5.4절). 개정 18(둘째 호스트 문맥 — `HostSettingsOptions::processDefault`, 5.4절). 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
+기준일: 2026-12-16, 개정 20(호스트 Session 대입 — 5.4절). 개정 19(둘째 문맥 묶음 — 5.4절). 개정 18(둘째 호스트 문맥 — `HostSettingsOptions::processDefault`, 5.4절). 개정 17(사람이 고치는 설정 파일을 JSON5·`.json5`로 — 4.1절, D1). 엔진·프로젝트·플랫폼·기기·사용자·세션·콘솔에서 오는 설정 값을 하나의 우선순위로 합치는 **설정 계층**과, 실행 중 이름으로 읽고 바꾸는 **콘솔 설정**(변수·명령)을 정한다.
 
 [렌더 기반](RenderBase/README.ko.md)의 선행 작업 CP8(Config 계층)·CP4(콘솔 설정)이며, [엔진 구현 계획](EngineImplementationPlan.ko.md)의 다음 요구를 구현 스펙으로 옮긴다.
 - 24.1절 표의 "Device Profile / Scalability / CVar" 행
@@ -186,7 +186,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
   1. 등록: 모듈 타입(TraceControl + 호스트 콜백) → 설정(`log.*` 핸들 — LogHost, `trace.*` 핸들·`TracePresets` 설정 struct — TraceControl, 호스트 콜백). 파일을 읽기 전이다(모르는 섹션·설정은 오류이기 때문이다). 문맥을 만든 뒤 프로세스 기본 문맥으로 정한다(`MakeProcessDefault` — 묶음 없는 스레드의 `Set`이 쓴다, CVar 6.2절, 개정 15). `HostSettingsOptions::processDefault`(기본 참)가 거짓이면 이 단계를 건너뛴다 — 한 프로세스의 둘째 호스트 문맥(Strata Tryout 설정 문맥 — [Rocks Strata](RocksStrata/39-EditorAssetSourceHost.ko.md) STD218)이 쓴다. 그 문맥은 명시 묶음으로만 읽고, 묶음 없는 스레드의 쓰기는 계속 첫 문맥으로 간다(개정 18). 둘째 문맥의 `Initialize`·`CompleteStartup`·`Sync`는 게시하므로 묶음 없이 부르면 호출 스레드가 그 문맥의 게임 lane으로 다시 묶인다 — boot는 첫 문맥 snapshot 명시 묶음(`cvar::SnapshotBinding`) 안에서, 그 문맥으로 엔진을 돌리는 범위는 문맥 lane 묶음(`cvar::ContextLaneBinding` — CVar 10.1절 개정 22) 안에서 한다(개정 19).
   2. `LoadConfigFiles`: 엔진·프로젝트(·플랫폼·사용자) 층 파일. 엔진 폴더는 호스트가 정한다. Sandbox·RocksCommandlet은 실행 파일 위쪽에서 `Engine/Config`를 가진 첫 폴더를 찾는다(`FindEngineDirectory`).
   3. 호스트의 추가 파일(Sandbox `--config` — Project 층).
-  4. 명령줄 `--set=<target>=<value>`(`AddCommandLineAssignments` — Session 층, 태그 `--set`, 값은 첫 `=` 뒤 전부)와 `--device-profile=<이름>`(기억만 한다).
+  4. 호스트가 코드로 주는 Session 층 대입(`HostSettings::AddSessionAssignment(source, target, value)` — 거부는 원인과 함께 기록, 개정 20 — 예: Strata Tryout 설정 문맥의 `script.program_file`, ScriptRuntime 35장 32.93절 f-D1) 뒤에 명령줄 `--set=<target>=<value>`(`AddCommandLineAssignments` — Session 층, 태그 `--set`, 값은 첫 `=` 뒤 전부 — 같은 층이라 사람이 준 `--set`이 뒤에 들어가 이긴다)와 `--device-profile=<이름>`(기억만 한다). 봉인(5단계) 뒤의 대입은 부팅 값에 들어가지 않는다(Warning BootValueIgnored).
   5. Sync → 기기 프로필 적용(`ApplyDeviceProfile` — 6.2절) → Sync → `CompleteStartup`(부팅 값 고정 — `BootCVar`인 `log.mode`·`log.file.*`·`trace.pool.*` 등). 프로필 정의 오류는 기록하고 시작은 계속한다. 기기 프로필이 정한 StartupOnly 값도 시작에 들어간다. 품질 묶음 펼침(CVR5)은 이 단계의 기기 프로필 뒤에 들어간다.
   6. 그다음 LogHost 설치 → trace 세션·콘솔 명령·`--trace` → 엔진 루프.
 - **설정 오류의 출력.** 1–5단계의 거부는 `HostSettings`가 진단(파일·줄·열·코드·경로·메시지)과 함께 한 번 기록한다. LogHost 설치 전이므로 비상 경로(stderr, Warning 이상)로 나간다. 호출자는 다시 기록하지 않는다.
@@ -321,6 +321,7 @@ UE 근거는 UE 5.8.4(`release`, commit `f45729c0b6f097038e72b52d366a62baeca3275
 
 ## 12. 개정 이력
 
+- 개정 20(2026-12-16): 5.4절 4단계에 호스트 코드 Session 대입(`HostSettings::AddSessionAssignment` — 명령줄 `--set` 앞, 봉인 전 — ScriptRuntime 35장 EI6f1 리뷰 S2).
 - 개정 19(2026-12-15): 5.4절 "문맥 하나"를 "호스트 문맥"으로(둘째 문맥과 모순 없앰), 둘째 문맥의 boot·엔진 실행 묶음(`SnapshotBinding`·`ContextLaneBinding` — Strata ES4b 리뷰).
 - 개정 18(2026-12-15): 5.4절 `HostSettingsOptions::processDefault`(둘째 호스트 문맥은 프로세스 기본이 되지 않는다 — Strata STD218).
 - 개정 17(2026-12-07): D1을 JSON5로 바꿨다(2026-11-18 사용자 결정 — 쉼표·주석 실수로 설정 읽기가 깨지지 않게). 4.1절: 사람이 고치는 설정 파일 목록과 `.json5` 이름, 도구가 다시 쓰는 엄격 JSON 파일 목록(`.rocksproject`·`.rocksplugin` 포함 — `associate`가 다시 쓴다). 줄 주석 옵션(`allowLineComments`) 대신 `JsonSyntax::Json5`로 읽는다.

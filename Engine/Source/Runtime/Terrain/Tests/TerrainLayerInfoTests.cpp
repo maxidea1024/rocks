@@ -490,7 +490,7 @@ TEST(Terrain_HoleLayerEngineAsset) {
     const TerrainLayerInfo* hole = asset_test::Pointer<TerrainLayerInfo>(target, found.Value());
     REQUIRE(hole != nullptr);
     CHECK(hole->Id() == EngineTerrainHoleLayerId);
-    CHECK(hole->layerName == env.names.TryIntern("Hole").Value());
+    CHECK(hole->layerName == env.names.TryIntern(EngineTerrainHoleLayerName).Value());
     CHECK(hole->physicalMaterial.Handle().IsNull());
     CHECK(hole->hardness == 0.0f);
     CHECK(hole->layerUsageDebugColor == LinearColor(0.0f, 0.0f, 0.0f, 0.0f));

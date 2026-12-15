@@ -9,10 +9,12 @@
 
 namespace rocks::editor {
 
-// 프로젝트 Editor 타깃을 SDK 빌드 도구로 다시 빌드한다(Docs/Design/RocksStrata 30.4절 7 ST7d2 —
-// STD124). 인자는 `game --sdk <SDK> --project <폴더> --target <이름>Editor --configuration
-// <구성>`이다. 셸 Tick이 Pump를 불러 출력을 줄로 나눠 listener와 로그(LogProjectBuild)로 보내고,
-// 끝나면 OnFinished다. 어느 호출도 기다리지 않는다. 할당하지 않는다(고정 칸).
+// 프로젝트 Editor 타깃에 SDK 빌드 도구 명령 하나를 돌린다(Docs/Design/RocksStrata 30.4절 7 ST7d2
+// — STD124, Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D2). 인자는 `<game|sparks> --sdk
+// <SDK> --project <폴더> --target <이름>Editor --configuration <구성>`이다(request.command). 셸
+// Tick이 Pump를 불러 출력을 줄로 나눠 listener와 로그(request.log — 기본 LogProjectBuild)로
+// 보내고, 끝나면 OnFinished다. 어느 호출도 기다리지 않는다. 할당하지 않는다(고정 칸). 다시 빌드와
+// 저장 compile은 각자 객체(자기 process·listener)를 쓴다.
 //
 // 스레드: 한 스레드(셸 UI 스레드)에서만 쓴다. process는 이 객체보다 오래 산다.
 //
@@ -28,8 +30,9 @@ public:
     // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다)과 결과에 남기는 마지막 줄 수다.
     static constexpr usize MaxLineBytes = 4096;
     static constexpr usize LastLineCapacity = 8;
-    // 인자 수와 실패 문구 칸이다.
-    static constexpr usize ArgumentCount = 9;
+    // 인자 칸 수(두 명령의 인자 수에 EI6f4 `--json` 자리 하나)와 지금 명령이 넘기는 인자 수다.
+    static constexpr usize ArgumentCapacity = 10;
+    static constexpr usize CommandArgumentCount = 9;
     // 한 Pump가 읽는 byte 상한이다(빠르게 쏟는 도구가 UI 스레드를 붙잡지 않게 — 남은 것은 다음
     // Pump).
     static constexpr usize MaxReadBytesPerPump = 64 * 1024;
@@ -58,6 +61,11 @@ public:
 
     ProjectRebuildState State() const noexcept {
         return state_;
+    }
+
+    // 마지막 Start의 명령이다(Start 전에는 Game).
+    ProjectToolCommand Command() const noexcept {
+        return command_;
     }
 
     // 마지막 Start가 넘긴 인자다(Start 전에는 비었다). 시험·로그용이다.
@@ -94,14 +102,16 @@ private:
 
     ProjectBuildProcess& process_;
     ProjectRebuildState state_ = ProjectRebuildState::Idle;
+    ProjectToolCommand command_ = ProjectToolCommand::Game;
+    const LogCategory* log_ = nullptr;
     bool cancelRequested_ = false;
     bool readFailed_ = false;
     ProjectBuildExit exit_{};
     uint32 exitCode_ = 0;
     // 인자 저장소(Start가 채움)와 그 view다.
     char argumentText_[4 * 4096]{};
-    usize argumentStarts_[ArgumentCount]{};
-    usize argumentBytes_[ArgumentCount]{};
+    usize argumentStarts_[ArgumentCapacity]{};
+    usize argumentBytes_[ArgumentCapacity]{};
     usize argumentCount_ = 0;
     // 줄 조각(끝 LF를 아직 못 본 것)과 잘림 표시다.
     char line_[MaxLineBytes]{};

@@ -31,20 +31,31 @@ enum class SparksTryoutState : uint8 {
     Ready,
 };
 
+// PlanSparksTryout이 실패한 단계다(기록 문장을 고른다 — 32.95절 nit).
+enum class SparksTryoutStep : uint8 {
+    // 원천 훑기(ScanSparksSources).
+    Scan,
+    // 목록 경로 짓기(SparksProgramFile — 이름·구성이 ASCII가 아니면 InvalidArgument).
+    ProgramPath,
+};
+
 // 프로젝트의 Sparks 원천을 훑고(ScanSparksSources) 게임 출력 목록 경로(SparksProgramFile)를
 // 확인해 판정한다. programFile은 NoProgram·Stale·Ready면 목록 경로, NoPackages면 빈 값이다.
 // 목록 Stat이 NotFound 밖의 이유로 실패하면 Ready다(ScriptGameSubsystem의 목록 읽기가 원인과 함께
 // 시작을 거부한다 — e-D6).
 // 오류: 훑기 실패(ScanSparksSources의 오류 — 프로젝트 폴더가 없으면 NotFound), 경로 짓기 실패
-// (SparksProgramFile의 오류). 실패하면 programFile은 빈 값이다.
+// (SparksProgramFile의 오류). 실패하면 programFile은 빈 값이고 failedStep이 그 단계다(성공이면
+// 건드리지 않는다).
 //
 // 사용 예(Tryout 시작):
-//   StringBuilder<1024> programFile;
+//   StringBuilder<1024> programFile(allocator);
+//   SparksTryoutStep failed = SparksTryoutStep::Scan;
 //   auto plan = PlanSparksTryout(platform::PhysicalFileSystem(), project, name, "Debug",
-//                                programFile);
+//                                programFile, failed);
 //   if (plan && plan.Value() != SparksTryoutState::NoPackages) { ... }
 ROCKS_EDITORBACKEND_API Result<SparksTryoutState>
 PlanSparksTryout(platform::FileSystem& files, StringView projectDirectory, StringView projectName,
-                 StringView configuration, StringBuilderBase& programFile) noexcept;
+                 StringView configuration, StringBuilderBase& programFile,
+                 SparksTryoutStep& failedStep) noexcept;
 
 } // namespace rocks::editor
