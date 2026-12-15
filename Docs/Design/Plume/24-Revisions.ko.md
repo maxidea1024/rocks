@@ -17,6 +17,7 @@
 | 12 | 2026-12-15 | PU4e 합성·결과 형식·캐시·메시지 설계 6.12.11·6.12.12절(PU4e1 시스템·이미터 단계 번역, PU4e2 시스템 합성, PU4e3 형식 구역 내용, PU4e4 키·캐시, PU4e5 메시지 위치·`Text`). PUD81–PUD85, 4.11.3절 필드 `PlumeSystem.graph`·`graphLayout`·`PlumeScript.liveConstants`, 6.9절 고침은 스택 검사로 |
 | 13 | 2026-12-15 | PU4e 설계 리뷰 반영(24.22절): 즉시 상수 값 덮어쓰기(캐시 뒤), 컴파일 상수 값표, 이미터 경계 가리기, 쓰기 이름공간 Warning, UE 별칭 차례, 영속 ID 꺼짐 읽기 오류, 형식 읽기 검사 보강·엔진 근원 이름, 키에 타입 정의·환경 표, 이미터 제어 결합·User 타입 검사. PUD86–PUD93 |
 | 14 | 2026-12-16 | PU4e2d 자산 → 요청 결정(06.12.11절), PU4e3 구현 결정(런타임 타입을 Plume으로, `PlumeCompiledSystemData`, 이름 표·읽기 검사 더함, `ParticleLayouts` 이미터 수), PU4e2 구현 리뷰 반영(24.24절 — 쿠킹 선택 실효 값을 UE와 같게, 스펙 문장 맞춤, 출력 노드 property 손상 `CorruptData`). 24장 리뷰 기록을 절 파일로 나눔 |
+| 15 | 2026-12-16 | PU4e3 구현 리뷰 반영(24.25절 — 근원 타입·slot 끝·실행 상태 열 타입·이미터 값 엔진 이름 읽기 검사, 정규 꼴, 쓰기 뒤 읽기 확인, 엔진 타입 등록), PU4e2 리뷰 반영 2(버린 속성 타입을 코드 맵 근원에), PU4e4 구현 결정(키 byte 차례·타입 모으기·나눔 PU4e4a·b) |
 
 ## 리뷰 기록
 
@@ -44,3 +45,4 @@
 - [24.22 PU4e 설계 리뷰](24-Revisions/24.22-Pu4eDesignReview.ko.md)
 - [24.23 PU4e1 구현 리뷰](24-Revisions/24.23-Pu4e1Review.ko.md)
 - [24.24 PU4e2 구현 리뷰](24-Revisions/24.24-Pu4e2Review.ko.md)
+- [24.25 PU4e3 구현 리뷰](24-Revisions/24.25-Pu4e3Review.ko.md)

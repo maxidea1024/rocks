@@ -108,10 +108,11 @@ Result<void> TerrainProxy::PushSharedRenderSettings() noexcept {
 
 #if ROCKS_WITH_EDITOR_DATA
 void TerrainProxy::AfterEdit(const EditChange& change) noexcept {
-    // 취소·값 그대로인 편집도 다시 넣는다 — 진행 중 미리보기(InteractiveEdit Update)가 넣은 값을
-    // 되돌려야 하고, 다시 넣기는 같은 값이면 아무것도 바꾸지 않는다.
-    (void)change;
-    if (!HasWorld()) {
+    // 객체마다 한 번만 넣는다: 쓰기(모든 항목)가 AfterEdit보다 먼저라 첫 항목에서 값이 모두 들어와
+    // 있다(항목이 여럿인 공유 속성 복사가 component를 항목 수만큼 다시 돌지 않게). 취소·값 그대로인
+    // 편집도 넣는다 — 진행 중 미리보기(InteractiveEdit Update)가 넣은 값을 되돌려야 하고, 다시
+    // 넣기는 같은 값이면 아무것도 바꾸지 않는다.
+    if (change.pathIndex != 0 || !HasWorld()) {
         return;
     }
 

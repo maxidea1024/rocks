@@ -29,7 +29,7 @@ ROCKS_PLUME_API Result<void> WritePlumeCompiledSystem(Span<const PlumeCompiledSe
                                                       Array<uint8>& out) noexcept;
 
 // bytes를 검사하고 구역 표를 out에 채운다(out의 Span은 bytes 안을 가리킨다).
-// 오류(원인을 담은 Warning 로그와 함께): 머리 부족·magic 다름·구역 표가 파일 밖·모르는 종류·같은
+// 오류(원인을 담은 Error 로그와 함께): 머리 부족·magic 다름·구역 표가 파일 밖·모르는 종류·같은
 // 종류 둘·구역이 표와 겹치거나 서로 겹치거나 파일 밖·정렬 위반 CorruptData, 형식 버전 다름
 // Unsupported.
 ROCKS_PLUME_API Result<void> ReadPlumeCompiledSystem(Span<const uint8> bytes,

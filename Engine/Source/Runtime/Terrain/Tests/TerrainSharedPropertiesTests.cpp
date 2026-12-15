@@ -1,6 +1,7 @@
 // 지형 공유 속성 시험이다(Docs/Design/Terrain 2.2절 TN2b2a·10장): 표와 TerrainProxy 스키마 대조,
-// 주인 → region 복사(덮어쓴 값 유지·같은 값 region 빠짐·편집 한 번 origin Propagation·component
-// 렌더 값), 잘못된 형, region transform 맞춤(회전·scale·주인 sectionBase, 두 번째는 그대로, Info
+// 주인 → region 복사(모든 필드 하나씩 대조·덮어쓴 값 유지·상속 이름 표지는 무시·대소문자만 다른
+// 표지·같은 값 region 빠짐·편집 한 번 origin Propagation·component 렌더 값 한 번·undo), 잘못된 형,
+// region transform 맞춤(회전·scale·위치 각각, 주인을 옮긴 뒤 다시 맞춤, 두 번째는 그대로, Info
 // 로그, 붙은 root 거부).
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
@@ -9,12 +10,16 @@
 #include <Core/Move.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <Object/ValueSame.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
+#include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <TestSupport/Test.h>
+#include <World/Lights/LightingChannels.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
@@ -43,13 +48,6 @@ constexpr const char* TerrainSharedExpectedInherited[] = {
     "lodBlendRange",
     "targetLayers",
 };
-
-// region transform 맞춤 시험의 주인 transform 값이다.
-constexpr double TerrainSharedYawDegrees = 90.0;
-constexpr double TerrainSharedScaleXY = 2.0;
-constexpr double TerrainSharedScaleZ = 0.5;
-constexpr double TerrainSharedOriginX = 10.0;
-constexpr double TerrainSharedTolerance = 1e-9;
 
 bool TerrainSharedNameIs(Span<const char> name, const char* expected) noexcept {
     return StringView(name.Data(), name.Size()) == StringView(expected);
@@ -86,6 +84,17 @@ bool TerrainSharedExpectInherited(StringView name) noexcept {
     return false;
 }
 
+#if ROCKS_WITH_EDITOR_DATA
+// region transform 맞춤 시험 값이다.
+constexpr IntVec2 TerrainSharedOwnerBase{63, 0};
+constexpr IntVec2 TerrainSharedRegionBase{126, 126};
+constexpr double TerrainSharedYawDegrees = 90.0;
+constexpr double TerrainSharedScaleXY = 2.0;
+constexpr double TerrainSharedScaleZ = 0.5;
+constexpr double TerrainSharedOriginX = 10.0;
+constexpr double TerrainSharedMovedOriginY = 40.0;
+constexpr double TerrainSharedTolerance = 1e-9;
+
 ObjectHandle TerrainSharedRoot(World& world, ObjectHandle proxy) noexcept {
     auto root = world.With<TerrainProxy>(
         proxy, [](TerrainProxy& value) noexcept { return value.SceneRootHandle(); });
@@ -115,8 +124,34 @@ bool TerrainSharedNear(double left, double right) noexcept {
     return difference <= TerrainSharedTolerance && -difference <= TerrainSharedTolerance;
 }
 
-#if ROCKS_WITH_EDITOR_DATA
-// 편집 발행을 기록한다(Before 수·origin·객체 수).
+// 공유 속성 수다(에디터 데이터 빌드 — maxPaintedLayersPerComponent 포함).
+constexpr usize TerrainSharedFieldCount = 29;
+
+// 주인에 둘 값이다(모두 TerrainProxy 기본과 다르다).
+constexpr uint64 TerrainSharedGuidHigh = 0x11;
+constexpr uint64 TerrainSharedGuidLow = 0x22;
+constexpr uint64 TerrainSharedLayerInfoHigh = 0x33;
+constexpr uint64 TerrainSharedLayerInfoLow = 0x44;
+constexpr int32 TerrainSharedSplitQuads = 63;
+constexpr int32 TerrainSharedSplitCount = 2;
+constexpr int32 TerrainSharedMaxLod = 3;
+constexpr int32 TerrainSharedChangedMaxLod = 5;
+constexpr float TerrainSharedScreenSize = 0.75f;
+constexpr float TerrainSharedLod0Distribution = 2.0f;
+constexpr float TerrainSharedLodDistribution = 4.0f;
+constexpr uint32 TerrainSharedLodGroup = 2;
+constexpr float TerrainSharedBlendRange = 0.3f;
+constexpr int32 TerrainSharedStencil = 5;
+constexpr int32 TerrainSharedRegionStencil = 7;
+constexpr int32 TerrainSharedInvalidStencil = 300;
+constexpr float TerrainSharedDrawDistance = 3000.0f;
+constexpr float TerrainSharedNegativeZ = 25.0f;
+constexpr float TerrainSharedPositiveZ = 50.0f;
+constexpr int32 TerrainSharedPaintedLayers = 4;
+// 덮어쓴 region에서 주인과 다른 채 남는 필드 수다(castShadow·holdout·stencil·castFarShadow).
+constexpr usize TerrainSharedKeptOverrides = 4;
+
+// 편집 발행을 기록한다(Before 수·origin·객체 수·항목 수).
 class TerrainSharedEditRecorder final : public EditObserver {
 public:
     void OnBeforeEdit(const EditBatch& batch) noexcept override {
@@ -144,34 +179,121 @@ public:
     EditOrigin origin = EditOrigin::User;
 };
 
-// 주인 값을 모두 기본과 다르게 둔다(상속·덮어쓰기 가능 각각).
-Result<void> TerrainSharedSetOwnerValues(TerrainProxy& proxy, Name layer,
-                                         Allocator& allocator) noexcept {
-    proxy.terrainGuid.high = 0x11;
-    proxy.terrainGuid.low = 0x22;
-    proxy.maxLodLevel = 3;
-    proxy.lod0ScreenSize = 0.75f;
-    proxy.lodGroupKey = 2;
-    proxy.lodBlendRange = 0.3f;
+// 주인의 공유 속성을 모두 기본과 다르게 둔다(표가 필드를 잘못 이으면 대조가 잡는다).
+Result<void> TerrainSharedSetEveryOwnerValue(TerrainProxy& proxy, Name layer,
+                                             Allocator& allocator) noexcept {
+    proxy.terrainGuid.high = TerrainSharedGuidHigh;
+    proxy.terrainGuid.low = TerrainSharedGuidLow;
+    proxy.componentSizeQuads = TerrainSharedSplitQuads * TerrainSharedSplitCount;
+    proxy.subsectionSizeQuads = TerrainSharedSplitQuads;
+    proxy.numSubsections = TerrainSharedSplitCount;
+    proxy.maxLodLevel = TerrainSharedMaxLod;
+    proxy.lod0ScreenSize = TerrainSharedScreenSize;
+    proxy.lod0DistributionSetting = TerrainSharedLod0Distribution;
+    proxy.lodDistributionSetting = TerrainSharedLodDistribution;
+    proxy.lodGroupKey = TerrainSharedLodGroup;
+    proxy.lodBlendRange = TerrainSharedBlendRange;
     proxy.castShadow = false;
+    proxy.castDynamicShadow = false;
     proxy.castStaticShadow = false;
+    proxy.castContactShadow = false;
+    proxy.castFarShadow = false;
+    proxy.castHiddenShadow = true;
+    proxy.castShadowAsTwoSided = true;
     proxy.affectDistanceFieldLighting = false;
+    proxy.affectDynamicIndirectLighting = false;
+    proxy.lightingChannels.channel0 = false;
     proxy.lightingChannels.channel2 = true;
-    proxy.customDepthStencilValue = 5;
+    proxy.renderCustomDepth = true;
+    proxy.customDepthStencilWriteMask = RendererStencilMask::Mask8;
+    proxy.customDepthStencilValue = TerrainSharedStencil;
     proxy.holdout = true;
-    proxy.maxDrawDistance = 3000.0f;
-    proxy.positiveZBoundsExtension = 50.0f;
-    proxy.maxPaintedLayersPerComponent = 4;
+    proxy.maxDrawDistance = TerrainSharedDrawDistance;
+    proxy.negativeZBoundsExtension = TerrainSharedNegativeZ;
+    proxy.positiveZBoundsExtension = TerrainSharedPositiveZ;
+    proxy.maxPaintedLayersPerComponent = TerrainSharedPaintedLayers;
     TerrainTargetLayerSettings settings(allocator);
     AssetId info;
-    info.value.high = 0x33;
-    info.value.low = 0x44;
+    info.value.high = TerrainSharedLayerInfoHigh;
+    info.value.low = TerrainSharedLayerInfoLow;
     if (auto assigned = settings.layerInfo.TryAssign(info, StringView()); !assigned) {
         return assigned;
     }
 
     auto inserted = proxy.targetLayers.Insert(Name(layer), Move(settings));
     return inserted ? Result<void>::Success() : Result<void>::Failure(inserted.Error());
+}
+
+// 필드 이름과 두 proxy의 그 값이 같은지다.
+struct TerrainSharedFieldMatch {
+    const char* name;
+    bool same;
+};
+
+using TerrainSharedMatches = TerrainSharedFieldMatch[TerrainSharedFieldCount];
+
+// region과 주인의 공유 속성을 필드마다 대조한다(구현 표와 따로 손으로 이은 목록 — 표가 이름과 다른
+// 필드를 이으면 여기서 어긋난다).
+void TerrainSharedCompare(const TerrainProxy& region, const TerrainProxy& owner,
+                          TerrainSharedMatches& out) noexcept {
+    usize index = 0;
+    auto put = [&](const char* name, bool same) noexcept { out[index++] = {name, same}; };
+    put("terrainGuid", detail::SameValue(region.terrainGuid, owner.terrainGuid));
+    put("componentSizeQuads", region.componentSizeQuads == owner.componentSizeQuads);
+    put("subsectionSizeQuads", region.subsectionSizeQuads == owner.subsectionSizeQuads);
+    put("numSubsections", region.numSubsections == owner.numSubsections);
+    put("maxLodLevel", region.maxLodLevel == owner.maxLodLevel);
+    put("lod0ScreenSize", region.lod0ScreenSize == owner.lod0ScreenSize);
+    put("lod0DistributionSetting", region.lod0DistributionSetting == owner.lod0DistributionSetting);
+    put("lodDistributionSetting", region.lodDistributionSetting == owner.lodDistributionSetting);
+    put("lodGroupKey", region.lodGroupKey == owner.lodGroupKey);
+    put("lodBlendRange", region.lodBlendRange == owner.lodBlendRange);
+    put("targetLayers", detail::SameValue(region.targetLayers, owner.targetLayers));
+    put("castShadow", region.castShadow == owner.castShadow);
+    put("castDynamicShadow", region.castDynamicShadow == owner.castDynamicShadow);
+    put("castStaticShadow", region.castStaticShadow == owner.castStaticShadow);
+    put("castContactShadow", region.castContactShadow == owner.castContactShadow);
+    put("castFarShadow", region.castFarShadow == owner.castFarShadow);
+    put("castHiddenShadow", region.castHiddenShadow == owner.castHiddenShadow);
+    put("castShadowAsTwoSided", region.castShadowAsTwoSided == owner.castShadowAsTwoSided);
+    put("affectDistanceFieldLighting",
+        region.affectDistanceFieldLighting == owner.affectDistanceFieldLighting);
+    put("affectDynamicIndirectLighting",
+        region.affectDynamicIndirectLighting == owner.affectDynamicIndirectLighting);
+    put("lightingChannels", region.lightingChannels == owner.lightingChannels);
+    put("renderCustomDepth", region.renderCustomDepth == owner.renderCustomDepth);
+    put("customDepthStencilWriteMask",
+        region.customDepthStencilWriteMask == owner.customDepthStencilWriteMask);
+    put("customDepthStencilValue", region.customDepthStencilValue == owner.customDepthStencilValue);
+    put("holdout", region.holdout == owner.holdout);
+    put("maxDrawDistance", region.maxDrawDistance == owner.maxDrawDistance);
+    put("negativeZBoundsExtension",
+        region.negativeZBoundsExtension == owner.negativeZBoundsExtension);
+    put("positiveZBoundsExtension",
+        region.positiveZBoundsExtension == owner.positiveZBoundsExtension);
+    put("maxPaintedLayersPerComponent",
+        region.maxPaintedLayersPerComponent == owner.maxPaintedLayersPerComponent);
+}
+
+// 대조 목록에서 name 필드가 같은지다(없는 이름이면 거짓).
+bool TerrainSharedFieldSame(const TerrainSharedMatches& matches, const char* name) noexcept {
+    for (const TerrainSharedFieldMatch& match : matches) {
+        if (StringView(match.name) == StringView(name)) {
+            return match.same;
+        }
+    }
+
+    return false;
+}
+
+Result<void> TerrainSharedMark(TerrainRegion& region, Span<const Name> names) noexcept {
+    for (const Name name : names) {
+        if (auto added = region.overriddenSharedProperties.TryPushBack(name); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 #endif
 
@@ -230,9 +352,11 @@ TEST(Terrain_SharedPropertyTableMatchesProxySchema) {
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-// 주인 값 복사: 상속 필드는 모두, 덮어쓰기 가능 필드는 덮어쓴 이름이 없을 때만 쓴다. 편집 한
-// 번(origin Propagation, 항목은 표 전체)이고, 쓰인 region의 component에 렌더 값이 다시 들어간다.
-// 같은 값인 region은 빠져 두 번째 복사는 아무것도 쓰지 않는다(UE CopySharedProperties).
+// 주인 값 복사(UE SynchronizeSharedProperties): 모든 필드를 기본과 다르게 둔 주인에서 상속 필드는
+// 모두, 덮어쓰기 가능 필드는 덮어쓴 이름이 없을 때만 쓴다. 상속 필드 이름 표지는 무시하고,
+// 대소문자만 다른 표지는 같은 이름이다(Name 비교). 편집 한 번(origin Propagation, 항목은 표
+// 전체)이고, 쓰인 region의 component에 렌더 값이 다시 들어간다(region마다 한 번 — 넣기 실패 Error도
+// 한 번).
 TEST(Terrain_CopySharedPropertiesKeepsOverrides) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -241,23 +365,26 @@ TEST(Terrain_CopySharedPropertiesKeepsOverrides) {
     const Name grass = fixture.Intern("Grass");
     const Name castShadowName = fixture.Intern("castShadow");
     const Name holdoutName = fixture.Intern("holdout");
+    const Name stencilName = fixture.Intern("customDepthStencilValue");
+    const Name maxLodName = fixture.Intern("maxLodLevel");
+    const Name farShadowUpper = fixture.Intern("CASTFARSHADOW");
     REQUIRE(grass != Name{} && castShadowName != Name{} && holdoutName != Name{});
+    REQUIRE(stencilName != Name{} && maxLodName != Name{} && farShadowUpper != Name{});
 
     auto terrain = world.SpawnActor<Terrain>();
     REQUIRE(terrain);
     REQUIRE(world.With<TerrainProxy>(terrain.Value(), [&](TerrainProxy& proxy) noexcept {
-        return TerrainSharedSetOwnerValues(proxy, grass, fixture.allocator);
+        return TerrainSharedSetEveryOwnerValue(proxy, grass, fixture.allocator);
     }));
     auto plain = world.SpawnActor<TerrainRegion>();
     auto marked = world.SpawnActor<TerrainRegion>();
     REQUIRE(plain && marked);
-    // castShadow·holdout을 덮어쓴 region이다(값은 region 자기 값 — 켬·끔).
+    // 덮어쓴 region: castShadow·holdout·customDepthStencilValue는 region 값을 지키고, 상속 이름
+    // maxLodLevel 표지는 무시하며, 대소문자만 다른 CASTFARSHADOW는 castFarShadow 표지다.
+    const Name marks[] = {castShadowName, holdoutName, stencilName, maxLodName, farShadowUpper};
     REQUIRE(world.With<TerrainRegion>(marked.Value(), [&](TerrainRegion& region) noexcept {
-        if (auto added = region.overriddenSharedProperties.TryPushBack(castShadowName); !added) {
-            return added;
-        }
-
-        return region.overriddenSharedProperties.TryPushBack(holdoutName);
+        region.customDepthStencilValue = TerrainSharedRegionStencil;
+        return TerrainSharedMark(region, marks);
     }));
     auto plainComponent = world.AddComponent<TerrainComponent>(plain.Value());
     auto markedComponent = world.AddComponent<TerrainComponent>(marked.Value());
@@ -277,77 +404,152 @@ TEST(Terrain_CopySharedPropertiesKeepsOverrides) {
     CHECK(recorder.origin == EditOrigin::Propagation);
     CHECK(recorder.objects == 2);
     CHECK(recorder.items == static_cast<uint32>(TerrainSharedProperties().Size()));
+    CHECK(TerrainSharedProperties().Size() == TerrainSharedFieldCount);
 
-    CHECK(world.With<TerrainRegion>(plain.Value(), [&](TerrainRegion& region) noexcept {
-        CHECK(region.terrainGuid.high == 0x11 && region.terrainGuid.low == 0x22);
-        CHECK(region.maxLodLevel == 3 && region.lodGroupKey == 2u);
-        CHECK(region.lod0ScreenSize == 0.75f && region.lodBlendRange == 0.3f);
-        CHECK(!region.castShadow && !region.castStaticShadow);
-        CHECK(!region.affectDistanceFieldLighting && region.lightingChannels.channel2);
-        CHECK(region.customDepthStencilValue == 5 && region.holdout);
-        CHECK(region.maxDrawDistance == 3000.0f && region.positiveZBoundsExtension == 50.0f);
-        CHECK(region.maxPaintedLayersPerComponent == 4);
-        const TerrainTargetLayerSettings* layer = region.targetLayers.Find(grass);
-        REQUIRE(layer != nullptr);
-        CHECK(layer->layerInfo.asset.value.high == 0x33);
-        CHECK(region.overriddenSharedProperties.IsEmpty());
-    }));
-    // 덮어쓴 둘은 region 값 그대로, 나머지(상속 포함)는 주인 값이다.
-    CHECK(world.With<TerrainRegion>(marked.Value(), [&](TerrainRegion& region) noexcept {
-        CHECK(region.castShadow && !region.holdout);
-        CHECK(!region.castStaticShadow && region.customDepthStencilValue == 5);
-        CHECK(region.maxLodLevel == 3);
-        CHECK(region.targetLayers.Find(grass) != nullptr);
-        CHECK(region.overriddenSharedProperties.Size() == 2);
+    CHECK(world.With<Terrain>(terrain.Value(), [&](Terrain& owner) noexcept {
+        // 덮어쓰지 않은 region은 모든 필드가 주인과 같다.
+        CHECK(world.With<TerrainRegion>(plain.Value(), [&](TerrainRegion& region) noexcept {
+            TerrainSharedMatches matches;
+            TerrainSharedCompare(region, owner, matches);
+            for (const TerrainSharedFieldMatch& match : matches) {
+                if (!match.same) {
+                    // 어긋난 필드 이름이 실패 메시지에 보이게 한다.
+                    CHECK(StringView(match.name) == StringView("(no field differs)"));
+                }
+            }
+
+            CHECK(region.overriddenSharedProperties.IsEmpty());
+        }));
+        // 덮어쓴 region은 표지 넷(castShadow·holdout·stencil·castFarShadow)만 region 값이다.
+        CHECK(world.With<TerrainRegion>(marked.Value(), [&](TerrainRegion& region) noexcept {
+            TerrainSharedMatches matches;
+            TerrainSharedCompare(region, owner, matches);
+            usize differing = 0;
+            for (const TerrainSharedFieldMatch& match : matches) {
+                differing += match.same ? 0 : 1;
+            }
+
+            CHECK(differing == TerrainSharedKeptOverrides);
+            CHECK(!TerrainSharedFieldSame(matches, "castShadow") && region.castShadow);
+            CHECK(!TerrainSharedFieldSame(matches, "holdout") && !region.holdout);
+            CHECK(!TerrainSharedFieldSame(matches, "customDepthStencilValue") &&
+                  region.customDepthStencilValue == TerrainSharedRegionStencil);
+            CHECK(!TerrainSharedFieldSame(matches, "castFarShadow") && region.castFarShadow);
+            CHECK(TerrainSharedFieldSame(matches, "maxLodLevel"));
+            CHECK(region.overriddenSharedProperties.Size() == 5u);
+        }));
     }));
     // 쓰인 region의 AfterEdit가 component에 렌더 값을 다시 넣었다.
     CHECK(
         world.With<TerrainComponent>(plainComponent.Value(), [](TerrainComponent& value) noexcept {
             CHECK(!value.CastsShadow() && value.IsHoldout());
-            CHECK(value.CustomDepthStencilValue() == 5);
-            CHECK(value.DesiredMaxDrawDistance() == 3000.0f);
+            CHECK(value.CustomDepthStencilValue() == TerrainSharedStencil);
+            CHECK(value.DesiredMaxDrawDistance() == TerrainSharedDrawDistance);
         }));
     CHECK(
         world.With<TerrainComponent>(markedComponent.Value(), [](TerrainComponent& value) noexcept {
             CHECK(value.CastsShadow() && !value.IsHoldout());
-            CHECK(value.CustomDepthStencilValue() == 5);
+            CHECK(value.CustomDepthStencilValue() == TerrainSharedRegionStencil);
         }));
 
-    // 다시 복사하면 모든 region이 같은 값이라 빠진다(편집 발행도 없다).
+    // 다시 복사하면 모든 region이 같은 값이라 빠진다(편집 발행도 없다). marked는 덮어쓴 필드만
+    // 주인과 다른 상태다.
     auto again = CopyTerrainSharedProperties(world, terrain.Value(), regions);
     REQUIRE(again);
     CHECK(again.Value().written == 0 && again.Value().unchanged == 2);
     CHECK(recorder.befores == 1);
 
-    // 덮어쓴 필드만 다른 region도 빠진다.
-    REQUIRE(world.With<TerrainRegion>(
-        marked.Value(), [](TerrainRegion& region) noexcept { region.holdout = true; }));
-    auto overriddenOnly = CopyTerrainSharedProperties(world, terrain.Value(), regions);
-    REQUIRE(overriddenOnly);
-    CHECK(overriddenOnly.Value().written == 0 && overriddenOnly.Value().unchanged == 2);
-    CHECK(recorder.befores == 1);
-
-    // 주인 값 하나를 바꾸면 그 값을 받는 region만 쓰인다.
+    // 덮어쓴 필드(holdout)를 주인에서 바꾸면 그 값을 받는 plain만 쓰이고 marked는 빠진다.
     REQUIRE(world.With<TerrainProxy>(terrain.Value(),
-                                     [](TerrainProxy& proxy) noexcept { proxy.maxLodLevel = 5; }));
-    const ObjectHandle onlyMarked[] = {marked.Value()};
-    auto single = CopyTerrainSharedProperties(world, terrain.Value(), onlyMarked);
-    REQUIRE(single);
-    CHECK(single.Value().written == 1);
+                                     [](TerrainProxy& proxy) noexcept { proxy.holdout = false; }));
+    auto holdoutChanged = CopyTerrainSharedProperties(world, terrain.Value(), regions);
+    REQUIRE(holdoutChanged);
+    CHECK(holdoutChanged.Value().written == 1 && holdoutChanged.Value().unchanged == 1);
     CHECK(recorder.befores == 2 && recorder.objects == 1);
     CHECK(world.With<TerrainRegion>(
-        plain.Value(), [](TerrainRegion& region) noexcept { CHECK(region.maxLodLevel == 3); }));
-    CHECK(world.With<TerrainRegion>(marked.Value(), [](TerrainRegion& region) noexcept {
-        CHECK(region.maxLodLevel == 5 && region.holdout && region.castShadow);
+        plain.Value(), [](TerrainRegion& region) noexcept { CHECK(!region.holdout); }));
+
+    // 상속 필드는 표지가 있어도 쓰인다.
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.maxLodLevel = TerrainSharedChangedMaxLod;
     }));
+    auto inherited = CopyTerrainSharedProperties(world, terrain.Value(), regions);
+    REQUIRE(inherited);
+    CHECK(inherited.Value().written == 2);
+    CHECK(world.With<TerrainRegion>(marked.Value(), [](TerrainRegion& region) noexcept {
+        CHECK(region.maxLodLevel == TerrainSharedChangedMaxLod);
+    }));
+
+    // 넣을 수 없는 렌더 값: region마다 Error 로그 하나다(항목마다가 아니다).
+    CHECK(logs.Errors() == 0);
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.customDepthStencilValue = TerrainSharedInvalidStencil;
+    }));
+    const ObjectHandle onlyPlain[] = {plain.Value()};
+    auto rejected = CopyTerrainSharedProperties(world, terrain.Value(), onlyPlain);
+    REQUIRE(rejected);
+    CHECK(rejected.Value().written == 1);
+    CHECK(logs.Errors() == 1);
 
     world.Objects().SetEditObservers(nullptr);
     observers.Remove(recorder);
+    REQUIRE(world.Shutdown());
+}
+
+// 복사는 undo로 되돌릴 수 있다: 복사 전 값을 기록해 되쓰면 region 값과 component 렌더
+// 값(AfterUndo)이 돌아온다.
+TEST(Terrain_CopySharedPropertiesUndoRestoresRegion) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    auto terrain = world.SpawnActor<Terrain>();
+    auto region = world.SpawnActor<TerrainRegion>();
+    REQUIRE(terrain && region);
+    auto component = world.AddComponent<TerrainComponent>(region.Value());
+    REQUIRE(component);
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.castShadow = false;
+        proxy.maxLodLevel = TerrainSharedMaxLod;
+    }));
+
+    auto regionType = fixture.types.Acquire(ObjectTypeIdOf<TerrainRegion>());
+    REQUIRE(regionType);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(regionType.Value(), StringView("castShadow"), path));
+    const Guid castShadowField = path.View().steps[0].fieldId;
+    REQUIRE(ParsePropertyPath(regionType.Value(), StringView("maxLodLevel"), path));
+    const Guid maxLodField = path.View().steps[0].fieldId;
+    DetachedValue castShadowBefore(world.Objects().ObjectAllocator());
+    DetachedValue maxLodBefore(world.Objects().ObjectAllocator());
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), region.Value(), castShadowField,
+                             castShadowBefore));
+    REQUIRE(CaptureUndoValue(world.Objects(), world.Access(), region.Value(), maxLodField,
+                             maxLodBefore));
+
+    const ObjectHandle regions[] = {region.Value()};
+    auto copied = CopyTerrainSharedProperties(world, terrain.Value(), regions);
+    REQUIRE(copied);
+    CHECK(copied.Value().written == 1);
+    CHECK(world.With<TerrainComponent>(
+        component.Value(), [](TerrainComponent& value) noexcept { CHECK(!value.CastsShadow()); }));
+
+    const Guid fields[] = {castShadowField, maxLodField};
+    DetachedValue* const boxes[] = {&castShadowBefore, &maxLodBefore};
+    const UndoTarget undo[] = {
+        {region.Value(), Span<const Guid>(fields, 2), Span<DetachedValue* const>(boxes, 2)}};
+    REQUIRE(ApplyUndo(world.Objects(), world.Access(), Span<const UndoTarget>(undo, 1)));
+    CHECK(world.With<TerrainRegion>(region.Value(), [](TerrainRegion& value) noexcept {
+        CHECK(value.castShadow);
+        CHECK(value.maxLodLevel == -1);
+    }));
+    CHECK(world.With<TerrainComponent>(
+        component.Value(), [](TerrainComponent& value) noexcept { CHECK(value.CastsShadow()); }));
     CHECK(logs.Errors() == 0);
     REQUIRE(world.Shutdown());
 }
 
-// 잘못된 형은 조회 오류다(아무것도 쓰지 않는다). 빈 region 목록은 빈 결과다.
+// 잘못된 형은 조회 오류다(아무것도 쓰지 않는다). 빈 region 목록도 주인 형은 본다.
 TEST(Terrain_CopySharedPropertiesRejectsWrongTypes) {
     TerrainTestWorld fixture;
     REQUIRE(fixture.Ready());
@@ -355,8 +557,9 @@ TEST(Terrain_CopySharedPropertiesRejectsWrongTypes) {
     auto terrain = world.SpawnActor<Terrain>();
     auto region = world.SpawnActor<TerrainRegion>();
     REQUIRE(terrain && region);
-    REQUIRE(world.With<TerrainProxy>(terrain.Value(),
-                                     [](TerrainProxy& proxy) noexcept { proxy.maxLodLevel = 2; }));
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.maxLodLevel = TerrainSharedMaxLod;
+    }));
 
     const ObjectHandle regions[] = {region.Value()};
     CHECK(CopyTerrainSharedProperties(world, region.Value(), regions).Error() ==
@@ -367,17 +570,18 @@ TEST(Terrain_CopySharedPropertiesRejectsWrongTypes) {
     CHECK(world.With<TerrainRegion>(
         region.Value(), [](TerrainRegion& value) noexcept { CHECK(value.maxLodLevel == -1); }));
 
+    CHECK(CopyTerrainSharedProperties(world, region.Value(), Span<const ObjectHandle>()).Error() ==
+          ErrorCode::TypeMismatch);
     auto none = CopyTerrainSharedProperties(world, terrain.Value(), Span<const ObjectHandle>());
     REQUIRE(none);
     CHECK(none.Value().written == 0 && none.Value().unchanged == 0 && none.Value().failed == 0);
     REQUIRE(world.Shutdown());
 }
-#endif
 
 // region transform 맞춤: 주인 root가 회전·확대·이동돼 있어도 region은 주인 로컬 (s − s₀) quad
 // 자리에 같은 회전·scale로 놓인다(UE FixupProxiesTransform). 고치면 참과 Info 로그 하나, 다시
-// 부르면 거짓. root가 다른 component에 붙어 있으면 InvalidArgument와 Error, 형이 다르면 조회
-// 오류다.
+// 부르면 거짓. 위치만·회전만·scale만 다른 경우도 고친다. 주인을 옮기면 다시 맞춘다. 어느 root든
+// 다른 component에 붙어 있으면 InvalidArgument와 Error, 형이 다르면 조회 오류다.
 TEST(Terrain_AlignRegionTransformFollowsTerrain) {
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
@@ -386,16 +590,20 @@ TEST(Terrain_AlignRegionTransformFollowsTerrain) {
     auto terrain = world.SpawnActor<Terrain>();
     auto region = world.SpawnActor<TerrainRegion>();
     REQUIRE(terrain && region);
-    REQUIRE(world.With<TerrainProxy>(
-        terrain.Value(), [](TerrainProxy& proxy) noexcept { proxy.sectionBase = IntVec2{63, 0}; }));
+    REQUIRE(world.With<TerrainProxy>(terrain.Value(), [](TerrainProxy& proxy) noexcept {
+        proxy.sectionBase = TerrainSharedOwnerBase;
+    }));
     REQUIRE(world.With<TerrainProxy>(region.Value(), [](TerrainProxy& proxy) noexcept {
-        proxy.sectionBase = IntVec2{126, 126};
+        proxy.sectionBase = TerrainSharedRegionBase;
     }));
     const Transform ownerTransform(
         Rotator<double>(0.0, TerrainSharedYawDegrees, 0.0).ToQuaternion(),
         Vec3d(TerrainSharedOriginX, 0.0, 0.0),
         Vec3d(TerrainSharedScaleXY, TerrainSharedScaleXY, TerrainSharedScaleZ));
     REQUIRE(TerrainSharedSetRootRelative(world, terrain.Value(), ownerTransform));
+    const Vec3d offset(static_cast<double>(TerrainSharedRegionBase.x - TerrainSharedOwnerBase.x),
+                       static_cast<double>(TerrainSharedRegionBase.y - TerrainSharedOwnerBase.y),
+                       0.0);
 
     auto moved = AlignTerrainRegionTransform(world, terrain.Value(), region.Value());
     REQUIRE(moved);
@@ -404,10 +612,11 @@ TEST(Terrain_AlignRegionTransformFollowsTerrain) {
     REQUIRE(aligned);
     CHECK(aligned.Value().rotation == ownerTransform.rotation);
     CHECK(aligned.Value().scale == ownerTransform.scale);
-    CHECK(aligned.Value().translation == ownerTransform.TransformPoint(Vec3d(63.0, 126.0, 0.0)));
-    // 독립 계산: (63, 126)을 ×2 확대 → (126, 252), yaw 90은 X를 Y로 → (−252, 126), +(10, 0).
-    CHECK(TerrainSharedNear(aligned.Value().translation.x, TerrainSharedOriginX - 252.0));
-    CHECK(TerrainSharedNear(aligned.Value().translation.y, 126.0));
+    CHECK(aligned.Value().translation == ownerTransform.TransformPoint(offset));
+    // 독립 계산: 차이 (63, 126)을 ×2 확대 → (126, 252), yaw 90은 X를 Y로 → (−252, 126), +(10, 0).
+    CHECK(TerrainSharedNear(aligned.Value().translation.x,
+                            TerrainSharedOriginX - offset.y * TerrainSharedScaleXY));
+    CHECK(TerrainSharedNear(aligned.Value().translation.y, offset.x * TerrainSharedScaleXY));
     CHECK(TerrainSharedNear(aligned.Value().translation.z, 0.0));
     CHECK(logs.Infos() == 1);
 
@@ -419,6 +628,39 @@ TEST(Terrain_AlignRegionTransformFollowsTerrain) {
     CHECK(TerrainSharedSameTransform(kept.Value(), aligned.Value()));
     CHECK(logs.Infos() == 1);
 
+    // 위치만·회전만·scale만 어긋난 경우다.
+    const Transform correct = aligned.Value();
+    const Transform wrongs[] = {
+        Transform(correct.rotation, correct.translation + Vec3d(0.0, 0.0, 1.0), correct.scale),
+        Transform(Quatd::Identity(), correct.translation, correct.scale),
+        Transform(correct.rotation, correct.translation, Vec3d::One()),
+    };
+    uint32 expectedInfos = 1;
+    for (const Transform& wrong : wrongs) {
+        REQUIRE(TerrainSharedSetRootRelative(world, region.Value(), wrong));
+        auto fixed = AlignTerrainRegionTransform(world, terrain.Value(), region.Value());
+        REQUIRE(fixed);
+        CHECK(fixed.Value());
+        auto now = TerrainSharedRootRelative(world, region.Value());
+        REQUIRE(now);
+        CHECK(TerrainSharedSameTransform(now.Value(), correct));
+        ++expectedInfos;
+        CHECK(logs.Infos() == expectedInfos);
+    }
+
+    // 주인을 옮기면 region도 따라 맞춘다.
+    const Transform ownerMoved(ownerTransform.rotation,
+                               Vec3d(TerrainSharedOriginX, TerrainSharedMovedOriginY, 0.0),
+                               ownerTransform.scale);
+    REQUIRE(TerrainSharedSetRootRelative(world, terrain.Value(), ownerMoved));
+    auto followed = AlignTerrainRegionTransform(world, terrain.Value(), region.Value());
+    REQUIRE(followed);
+    CHECK(followed.Value());
+    ++expectedInfos;
+    auto after = TerrainSharedRootRelative(world, region.Value());
+    REQUIRE(after);
+    CHECK(after.Value().translation == ownerMoved.TransformPoint(offset));
+
     // 형이 다르다.
     CHECK(AlignTerrainRegionTransform(world, region.Value(), region.Value()).Error() ==
           ErrorCode::TypeMismatch);
@@ -427,14 +669,24 @@ TEST(Terrain_AlignRegionTransformFollowsTerrain) {
 
     // region root가 주인 root에 붙어 있다.
     const ObjectHandle ownerRoot = TerrainSharedRoot(world, terrain.Value());
+    const ObjectHandle regionRoot = TerrainSharedRoot(world, region.Value());
     REQUIRE(world.With<SceneComponent>(
-        TerrainSharedRoot(world, region.Value()),
-        [&](SceneComponent& root) noexcept { return root.AttachTo(ownerRoot); }));
+        regionRoot, [&](SceneComponent& root) noexcept { return root.AttachTo(ownerRoot); }));
     CHECK(AlignTerrainRegionTransform(world, terrain.Value(), region.Value()).Error() ==
           ErrorCode::InvalidArgument);
     CHECK(logs.Errors() == 1);
-    CHECK(logs.Infos() == 1);
+
+    // 주인 root가 region root에 붙어 있다.
+    REQUIRE(world.With<SceneComponent>(
+        regionRoot, [](SceneComponent& root) noexcept { return root.Detach(); }));
+    REQUIRE(world.With<SceneComponent>(
+        ownerRoot, [&](SceneComponent& root) noexcept { return root.AttachTo(regionRoot); }));
+    CHECK(AlignTerrainRegionTransform(world, terrain.Value(), region.Value()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Errors() == 2);
+    CHECK(logs.Infos() == expectedInfos);
     REQUIRE(world.Shutdown());
 }
+#endif
 
 } // namespace rocks::test::terrain_shared_properties_tests_file

@@ -40,6 +40,7 @@
 #include <AiTestFixtures/TestTask.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
@@ -911,9 +912,11 @@ TEST(EqsBt_OtherControllerTakesPawn) {
     CHECK(setup.Target() == point[0]);
 }
 
-// 13.13절: 질의 끝 메시지가 brain 대기열에 있는 동안 task가 중단되면(트리 다시 시작) 그 메시지는
-// 다시 시작한 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다.
-TEST(EqsBt_AbortWhileFinishQueued) {
+// 13.13절: 중단된 task의 질의 끝 메시지(옛 요청 id)가 다시 시작한 task가 기다리는 동안 brain에
+// 닿아도 그 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다. BT Tick은
+// 메시지를 실행 요청보다 먼저 처리하므로(UE와 같다) 대기열의 진짜 끝 메시지는 옛 task가 받는다 —
+// 낡은 메시지는 직접 넣는다.
+TEST(EqsBt_StaleFinishMessageIgnored) {
     Setup setup;
     REQUIRE(setup.ready);
     World& current = setup.world.Current();
@@ -929,11 +932,13 @@ TEST(EqsBt_AbortWhileFinishQueued) {
     auto built = setup.scene.Build(tree);
     REQUIRE(built);
 
-    // 질의 0번이 끝나 key에 저장됐지만 끝 메시지는 다음 트리 Tick까지 대기열에 있다.
+    // 질의 0번이 도는 중에 트리를 다시 시작하면 task가 중단되고(질의 0번 중단) 다시 실행돼 질의
+    // 1번을 낸다.
     ResetClock(SliceClockStep);
     REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
-    REQUIRE(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
-    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
     auto brain = current.With<AiController>(
         setup.ai, [](AiController& value) noexcept { return value.Brain(); });
     REQUIRE(brain);
@@ -941,14 +946,28 @@ TEST(EqsBt_AbortWhileFinishQueued) {
         brain.Value(), [](BehaviorTreeComponent& value) noexcept {
             value.RestartTree(BtRestartMode::ForceReevaluateRootNode);
         }));
+    REQUIRE(setup.RunUntil([&]() noexcept {
+        const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
+        return restarted != nullptr && !restarted->IsFinished();
+    }));
+    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 
-    // 낡은 메시지가 다시 시작한 task를 끝내면 질의 1번이 도는 중에 After가 돈다.
+    // 옛 요청 id의 성공 메시지를 넣는다. 중단된 task의 관찰자가 남았거나 요청 id를 거르지 못하면
+    // 다시 시작한 task가 다음 Tick에 끝나 질의 1번이 도는 중에 After가 돈다.
+    NamePool* const names = current.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto finishedName = names->TryIntern(AiMessageNames::QueryFinished);
+    REQUIRE(finishedName);
+    SendAiMessage(current, brain.Value(),
+                  AiMessage(finishedName.Value(), brain.Value(), EqsQueryRequestId(0),
+                            AiMessageStatus::Success));
+    CHECK(setup.world.engine->RunFrame());
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+
     CHECK(setup.RunUntil([&]() noexcept {
         return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
     }));
-    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 1);
-    const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
-    CHECK((restarted == nullptr || restarted->IsFinished()));
+    CHECK(setup.Target() == point[0]);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file

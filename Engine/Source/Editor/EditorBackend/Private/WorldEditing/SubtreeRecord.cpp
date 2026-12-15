@@ -6,6 +6,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/FieldCodecHooks.h>
+#include <Object/NativeEditData.h>
 #include <Object/ObjectRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
@@ -178,6 +179,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
 
 void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
     entry.snapshot.Empty();
+    entry.nativeData.Empty();
     entry.imports.Empty();
     entry.strongImports.Empty();
     entry.pins.Empty();
@@ -263,6 +265,14 @@ Result<void> SubtreeRecord::Snapshot(SubtreeEntry& entry) noexcept {
 
     if (auto captured = CaptureOrders(entry); !captured) {
         return captured;
+    }
+
+    // 리플렉션 밖 데이터는 형 hook 짝이 직접 쓴다(40장 40.6절 3 — 실패는 스냅샷 실패).
+    entry.nativeData.Clear();
+    if (auto appended = AppendNativeEditData(world_.Objects(), world_.Access(), entry.nodes.View(),
+                                             entry.nativeData);
+        !appended) {
+        return appended;
     }
 
     PinImports(entry, saved.Value().Externals());
@@ -512,6 +522,17 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         // 노드 순서로 다시 링크한 자식 목록을 원래 순서로 맞춘다(부착 기록보다 먼저 — 17.11절 c3
         // 리뷰).
         RestoreOrders(*entry);
+        // 리플렉션 밖 데이터를 형 hook으로 되읽는다(40장 40.6절 3). 실패해도 객체는 되살아난
+        // 채다(native 상태만 형이 정한 빈 상태) — 첫 오류로 알린다.
+        if (auto applied = ApplyNativeEditData(world_.Objects(), world_.Access(),
+                                               entry->nodes.View(), entry->nativeData.View());
+            !applied) {
+            Log::Error(LogEditorBackend,
+                       "Native edit data of {Kind} #{Slot} could not be restored ({Error})",
+                       RootNoun(), entry->root.slot, ErrorCodeName(applied.Error()));
+            firstError = firstError == ErrorCode::None ? applied.Error() : firstError;
+        }
+
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
         DropSnapshot(*entry);
         entry->hold.Release();
@@ -663,7 +684,7 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
 usize SubtreeRecord::SnapshotBytes() const noexcept {
     usize bytes = 0;
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
-        bytes += entry->snapshot.Size();
+        bytes += entry->snapshot.Size() + entry->nativeData.Size();
     }
 
     return bytes;

@@ -6,6 +6,7 @@
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeCompiledSystemData.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSourceKind.h>
 
@@ -28,6 +29,7 @@ constexpr uint32 ReaderUnknownRole = 13;
 constexpr uint32 ReaderUnknownKind = 5;
 constexpr uint32 ReaderEmitterFlags = 3;
 constexpr uint32 ReaderUnknownFlagBit = 1u << 2;
+constexpr uint32 ReaderPersistentIdsFlag = 1u << 1;
 constexpr int32 ReaderNone = -1;
 constexpr int32 ReaderUntouched = 77;
 constexpr uint32 ReaderScriptCount = 4;
@@ -88,6 +90,22 @@ enum class ReaderFault : uint32 {
     MissingSystemLayout,
     MissingParameterLayouts,
     MissingStats,
+    LiveConstantTypeMismatch,
+    EngineTypeMismatch,
+    EmitterEngineNoEmitter,
+    SlotsPastStats,
+    SystemStateType,
+    EmitterStateType,
+    EmptyLiveConstants,
+    UnusedNameEntry,
+    DisabledExecutionState,
+    DisabledSpawnInfo,
+    DisabledPersistentIds,
+    EmitterUnknownRole,
+    NameIndexNegative,
+    UserToEngine,
+    LiveUnknownType,
+    LowercaseUser,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
@@ -183,9 +201,10 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         scripts.Code(ReaderCodeBytes);
     }
 
-    // SystemLayout: System.ExecutionState(int), A.Rate(float), 시스템 실행 상태 열 0.
+    // SystemLayout: System.ExecutionState·A.ExecutionState(실행 상태), A.Rate(float), 시스템 실행
+    // 상태 열 0.
     ReaderSection system;
-    system.U32(2);
+    system.U32(3);
     if (is(F::LengthPastSection)) {
         system.U32(ReaderHugeLength);
     } else if (is(F::NotUtf8)) {
@@ -194,13 +213,15 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         system.Text("System.ExecutionState");
     }
 
-    system.Text(is(F::UnknownType) ? "nope" : "int");
+    system.Text(is(F::UnknownType) ? "nope" : PlumeExecutionStateTypeName);
     system.Text(is(F::DuplicateLayoutName) ? "System.ExecutionState" : "A.Rate",
                 is(F::NonZeroPadding) ? 1 : 0);
     system.Text("float");
-    system.I32(is(F::SystemStateRange) ? 2 : 0);
+    system.Text("A.ExecutionState");
+    system.Text(PlumeExecutionStateTypeName);
+    system.I32(is(F::SystemStateRange) ? 3 : is(F::SystemStateType) ? 1 : 0);
 
-    // EmitterScripts: A(활성·영속 ID, 실행 상태 열 1, 생성 정보 하나), B(비활성).
+    // EmitterScripts: A(활성·영속 ID, 실행 상태 열 2, 생성 정보 하나), B(비활성).
     ReaderSection emitters;
     emitters.U32(2);
     emitters.U64(1);
@@ -209,22 +230,30 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     emitters.U32(is(F::UnknownFlags) ? ReaderEmitterFlags | ReaderUnknownFlagBit
                                      : ReaderEmitterFlags);
     emitters.U32(is(F::ScriptCountMismatch) ? 1 : 2);
-    emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleUpdate
-                                          : PlumeScriptRole::ParticleSpawn);
+    if (is(F::EmitterUnknownRole)) {
+        emitters.U32(ReaderUnknownRole);
+    } else {
+        emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleUpdate
+                                              : PlumeScriptRole::ParticleSpawn);
+    }
+
     emitters.Code(ReaderCodeBytes);
     emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleSpawn
                                           : PlumeScriptRole::ParticleUpdate);
     emitters.Code(ReaderCodeBytes);
-    emitters.I32(is(F::EmitterStateRange) ? 5 : 1);
+    emitters.I32(is(F::EmitterStateRange) ? 5 : is(F::EmitterStateType) ? 1 : 2);
     emitters.U32(1);
     emitters.I32(is(F::SpawnInfoRange) ? 9 : 1);
     emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
     emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
     emitters.Text(is(F::EmitterNameTwice) ? "a" : "B");
+    emitters.U32(is(F::DisabledPersistentIds) ? ReaderPersistentIdsFlag : 0);
     emitters.U32(0);
-    emitters.U32(0);
-    emitters.I32(ReaderNone);
-    emitters.U32(0);
+    emitters.I32(is(F::DisabledExecutionState) ? 0 : ReaderNone);
+    emitters.U32(is(F::DisabledSpawnInfo) ? 1 : 0);
+    if (is(F::DisabledSpawnInfo)) {
+        emitters.I32(1);
+    }
 
     // ParticleLayouts: A는 Particles.Age, B는 빔.
     ReaderSection particles;
@@ -242,13 +271,13 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
 
     // LiveConstants: Constants.A.G(float 3).
     ReaderSection constants;
-    const uint32 constantCount = is(F::LiveConstantTwice) ? 2 : 1;
+    const uint32 constantCount = is(F::LiveConstantTwice) ? 2 : is(F::EmptyLiveConstants) ? 0 : 1;
     const Span<const uint8> value(ReaderFloatBytes, sizeof(ReaderFloatBytes));
     const Span<const uint8> shortValue(ReaderFloatBytes, 2);
     constants.U32(constantCount);
     for (uint32 index = 0; index < constantCount; ++index) {
         constants.Text("Constants.A.G");
-        constants.Text("float");
+        constants.Text(is(F::LiveUnknownType) ? "nope" : "float");
         constants.Raw(is(F::LiveConstantDefaultSize) ? shortValue : value, ReaderTextAlignment);
         constants.Raw(is(F::LiveConstantValueSize) ? shortValue : value, ReaderTextAlignment);
     }
@@ -258,36 +287,47 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     ReaderSection parameters;
     parameters.U32(is(F::UniformScriptCount) ? ReaderScriptCount - 1 : ReaderScriptCount);
     parameters.U32(2);
-    parameters.Uniform("Engine.DeltaTime", "float", 0, 1,
-                       ReaderKind(PlumeUniformSourceKind::Engine),
-                       is(F::KindNameMismatch) ? 1
-                       : is(F::NameIndexRange) ? 5
-                                               : 0,
+    const bool emitterEngine = is(F::EmitterEngineNoEmitter);
+    const StringView engineName =
+        emitterEngine ? "Engine.Emitter.NumParticles" : "Engine.DeltaTime";
+    parameters.Uniform(engineName, emitterEngine || is(F::EngineTypeMismatch) ? "int" : "float", 0,
+                       1, ReaderKind(PlumeUniformSourceKind::Engine),
+                       is(F::KindNameMismatch)    ? 1
+                       : is(F::NameIndexRange)    ? 5
+                       : is(F::NameIndexNegative) ? -2
+                                                  : 0,
                        ReaderNone);
-    parameters.Uniform("User.Scale", "float", 1, 1, ReaderKind(PlumeUniformSourceKind::User), 1,
-                       ReaderNone);
+    parameters.Uniform("User.Scale", "float", 1, 1, ReaderKind(PlumeUniformSourceKind::User),
+                       is(F::UserToEngine) ? 0 : 1, ReaderNone);
     parameters.U32(0);
     parameters.U32(3);
     parameters.Uniform("A.Rate", is(F::InstanceTypeMismatch) ? "int" : "float", 0,
                        is(F::SlotCountWrong) ? 2 : 1,
                        is(F::UnknownKind) ? ReaderUnknownKind
                                           : ReaderKind(PlumeUniformSourceKind::InstanceAttribute),
-                       is(F::InstanceIndexRange) ? 2 : 1,
+                       is(F::InstanceIndexRange) ? 3 : 1,
                        is(F::EmitterFieldDisabled) ? 1
                        : is(F::EmitterFieldRange)  ? 5
                                                    : 0);
     parameters.Uniform(
-        is(F::UniformTwice) ? "A.Rate" : "Constants.A.G", "float", is(F::SlotOverlap) ? 0 : 1, 1,
+        is(F::UniformTwice) ? "A.Rate" : "Constants.A.G",
+        is(F::LiveConstantTypeMismatch) ? "int" : "float", is(F::SlotOverlap) ? 0 : 1, 1,
         ReaderKind(PlumeUniformSourceKind::LiveConstant), is(F::LiveIndexRange) ? 1 : 0, 0);
     parameters.Uniform("User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
                        is(F::UnboundIndex) ? 0 : ReaderNone,
                        is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
     parameters.U32(0);
-    parameters.U32(is(F::NameTableTwice) ? 3 : 2);
-    parameters.Text(is(F::EngineNameMissing) ? "Engine.Nope" : "Engine.DeltaTime");
-    parameters.Text(is(F::NameTablePrefix) ? "Users.Scale" : "User.Scale");
+    parameters.U32(is(F::NameTableTwice) || is(F::UnusedNameEntry) ? 3 : 2);
+    parameters.Text(is(F::EngineNameMissing) ? "Engine.Nope" : engineName);
+    parameters.Text(is(F::NameTablePrefix) ? "Users.Scale"
+                    : is(F::LowercaseUser) ? "user.Scale"
+                                           : "User.Scale");
     if (is(F::NameTableTwice)) {
         parameters.Text("User.Scale");
+    }
+
+    if (is(F::UnusedNameEntry)) {
+        parameters.Text("User.Other");
     }
 
     // Stats: 활성 스크립트마다 다섯 칸.
@@ -297,7 +337,7 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
         stats.U32(1);
         stats.U32(1);
         stats.U32(0);
-        stats.U32(index == 2 ? 3 : index == 0 ? 2 : 0);
+        stats.U32(index == 2 ? 3 : index == 0 ? (is(F::SlotsPastStats) ? 1 : 2) : 0);
         stats.U32(is(F::StatsBytecodeSize) && index == 0 ? ReaderCodeBytes + 1 : ReaderCodeBytes);
     }
 
@@ -363,13 +403,13 @@ TEST(PlumeCompiler_CompiledReaderBaseline) {
     CHECK(data.systemSpawn.role == PlumeScriptRole::SystemSpawn);
     CHECK(data.systemSpawn.bytecode.Size() == ReaderCodeBytes);
     CHECK(data.systemUpdate.role == PlumeScriptRole::SystemUpdate);
-    CHECK(data.instanceLayout.VariableCount() == 2);
+    CHECK(data.instanceLayout.VariableCount() == 3);
     CHECK(data.systemExecutionState == 0);
     REQUIRE(data.emitters.Size() == 2);
     const PlumeCompiledEmitterData& a = data.emitters[0];
     CHECK(a.name.View() == "A");
     CHECK(a.enabled && a.persistentIds);
-    CHECK(a.executionState == 1);
+    CHECK(a.executionState == 2);
     REQUIRE(a.spawnInfos.Size() == 1);
     CHECK(a.spawnInfos[0] == 1);
     CHECK(a.particleLayout.VariableCount() == 1);
@@ -516,6 +556,53 @@ TEST(PlumeCompiler_CompiledReaderSectionChecks) {
                         "the stats script count differs from ParameterLayouts"));
     CHECK(ReaderRejects(F::StatsBytecodeSize, "Stats",
                         "the stats bytecode size differs from the bytecode"));
+}
+
+TEST(PlumeCompiler_CompiledReaderRuntimeSafetyChecks) {
+    // PU4e3 리뷰 반영: 근원 타입(즉시 상수·엔진 표)이 uniform과 다름, 이미터 값 엔진 이름에 이미터
+    // 없음, uniform slot이 Stats uniform 수 밖, 실행 상태 열 타입이 실행 상태 아님.
+    using F = ReaderFault;
+    constexpr StringView section = "ParameterLayouts";
+    CHECK(ReaderRejects(F::LiveConstantTypeMismatch, section,
+                        "a live constant type differs from its uniform"));
+    CHECK(ReaderRejects(F::EngineTypeMismatch, section,
+                        "an engine constant type differs from its uniform"));
+    CHECK(ReaderRejects(F::EmitterEngineNoEmitter, section,
+                        "an emitter engine value has no emitter"));
+    CHECK(ReaderRejects(F::SlotsPastStats, "Stats",
+                        "uniform slots run past the stats uniform count"));
+    CHECK(ReaderRejects(F::SystemStateType, "SystemLayout",
+                        "an execution state column is not an execution state"));
+    CHECK(ReaderRejects(F::EmitterStateType, "EmitterScripts",
+                        "an execution state column is not an execution state"));
+}
+
+TEST(PlumeCompiler_CompiledReaderCanonicalChecks) {
+    // 정규 꼴만 받는다: 빈 LiveConstants 구역, 가리키지 않는 이름 표 줄, 비활성 이미터의 실행 상태·
+    // 생성 정보·영속 ID 표지.
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::EmptyLiveConstants, "LiveConstants", "an empty section is present"));
+    CHECK(ReaderRejects(F::UnusedNameEntry, "ParameterLayouts", "a name table entry is not used"));
+    CHECK(ReaderRejects(F::DisabledExecutionState, "EmitterScripts",
+                        "a disabled emitter has execution data"));
+    CHECK(ReaderRejects(F::DisabledSpawnInfo, "EmitterScripts",
+                        "a disabled emitter has execution data"));
+    CHECK(ReaderRejects(F::DisabledPersistentIds, "EmitterScripts",
+                        "a disabled emitter has the persistent id flag"));
+}
+
+TEST(PlumeCompiler_CompiledReaderMoreChecks) {
+    // 목록 밖 빈틈: 이미터 스크립트의 모르는 role, 이름 표 번호 음수, User 근원이 Engine 줄을
+    // 가리킴, 즉시 상수의 모르는 타입, 첫 마디 대소문자 다름(user.).
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::EmitterUnknownRole, "EmitterScripts", "a script role is unknown"));
+    CHECK(ReaderRejects(F::NameIndexNegative, "ParameterLayouts",
+                        "a uniform source index is out of range (name table)"));
+    CHECK(ReaderRejects(F::UserToEngine, "ParameterLayouts",
+                        "a uniform source kind does not match its name table entry"));
+    CHECK(ReaderRejects(F::LiveUnknownType, "LiveConstants", "a type name is not registered"));
+    CHECK(ReaderRejects(F::LowercaseUser, "ParameterLayouts",
+                        "a name table entry is neither an Engine nor a User name"));
 }
 
 } // namespace rocks::plume_compiler_test
