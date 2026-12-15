@@ -226,10 +226,12 @@ void TryoutSession::KeepPaused() noexcept {
         return;
     }
 
+    // 게임 pause가 걸린 World도 디버그 pause를 따로 건다. 안 걸면 게임이 pause를 풀 때 에디터
+    // Pause 중인데도 World가 돈다.
     for (usize index = 0; index < engine_->WorldCount(); ++index) {
         World* world = engine_->WorldAt(index);
-        if (!world->IsPaused()) {
-            world->SetPaused(true);
+        if (!world->IsDebugPaused()) {
+            world->SetDebugPaused(true);
         }
     }
 }
@@ -276,8 +278,10 @@ Result<void> TryoutSession::SetPaused(bool paused) noexcept {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    // 에디터 pause는 디버그 pause다(엔진 런타임 5.1절). 게임이 스스로 건 pause는 Resume 뒤에도
+    // 남는다.
     for (usize index = 0; index < engine_->WorldCount(); ++index) {
-        engine_->WorldAt(index)->SetPaused(paused);
+        engine_->WorldAt(index)->SetDebugPaused(paused);
     }
 
     paused_ = paused;

@@ -411,7 +411,7 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     frame.unscaledDeltaSeconds = lastStep_.unscaledDeltaSeconds;
     frame.frameIndex = lastStep_.frameIndex;
     // 디버그 단일 스텝 프레임은 pause가 아닌 것처럼 실행한다(일반 게임플레이 Tick도 돈다).
-    frame.paused = clock_.IsPaused() && !lastStep_.singleStep;
+    frame.paused = IsFramePaused();
     // 스크립트 입력 batch(15.4절 ERD102): 시작 처리 앞이라 여기서 Spawn한 Actor는 이번 시작
     // 처리에서 시작한다.
     if (auto input = RunEngineStage(EngineStage::ScriptInput, TickPhase::PrePhysics, frame);

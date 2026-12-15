@@ -46,12 +46,14 @@ Result<StepPlan> GameClock::Advance(double realDeltaSeconds) noexcept {
                                     ? realDeltaSeconds
                                     : policy_.maxFrameDeltaSeconds;
     plan.clampedSeconds = realDeltaSeconds - plan.unscaledDeltaSeconds;
-    plan.deltaSeconds = paused_ ? 0.0 : plan.unscaledDeltaSeconds * timeScale_;
+    const bool paused = IsPaused();
+    plan.deltaSeconds = paused ? 0.0 : plan.unscaledDeltaSeconds * timeScale_;
     plan.fixedStepSeconds = policy_.fixedStepSeconds;
     plan.frameIndex = frameIndex_ + 1;
     plan.firstFixedStepIndex = fixedSteps_;
-    if (paused_ && singleStepPending_) {
-        // 디버그 단일 스텝: 고정 스텝 한 번, 가변 delta는 요청값, 고정 누적·보간 비율은 그대로다.
+    if (paused && singleStepPending_) {
+        // 디버그 단일 스텝: 두 pause를 모두 무시하고 고정 스텝 한 번, 가변 delta는 요청값, 고정
+        // 누적·보간 비율은 그대로다. pause 상태는 바꾸지 않는다.
         singleStepPending_ = false;
         plan.singleStep = true;
         plan.deltaSeconds = singleStepDelta_;
@@ -109,7 +111,7 @@ Result<void> GameClock::RequestSingleStep() noexcept {
 }
 
 Result<void> GameClock::RequestSingleStep(double debugDeltaSeconds) noexcept {
-    if (!paused_ || !math::IsFinite(debugDeltaSeconds) || debugDeltaSeconds < 0.0) {
+    if (!IsPaused() || !math::IsFinite(debugDeltaSeconds) || debugDeltaSeconds < 0.0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
