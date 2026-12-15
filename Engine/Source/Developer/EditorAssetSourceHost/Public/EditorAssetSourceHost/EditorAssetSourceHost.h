@@ -17,8 +17,9 @@
 //   host.Stop();
 //
 // 순서 계약:
-// - Start는 셰이더 타입 등록부 Freeze 뒤, 원천을 쓰는 Engine(EngineAssets)보다 먼저다. 구독자는
-//   Start 때만 붙는다(원천은 첫 client 뒤 listener를 받지 않는다).
+// - Start는 원천을 쓰는 Engine(EngineAssets)보다 먼저다. 구독자는 Start 때만 붙는다(원천은 첫
+//   client 뒤 listener를 받지 않는다). 셰이더 타입 등록부는 Start 때 Freeze 전이어도 되고(엔진
+//   모듈이 Engine Initialize 동안 등록한다) 첫 Tick 전에는 Freeze돼 있어야 한다.
 // - Stop은 서비스로 준비자를 받은 Engine을 끝낸 뒤다(준비자가 남았으면 서비스 파괴가
 //   platform::Fatal이다).
 // 스레드: 모든 함수는 호스트를 만든 스레드(Sandbox Game·셸 UI)에서 부른다.
@@ -49,7 +50,8 @@ public:
     Result<void> Start(const EditorAssetSourceHostDesc& desc) noexcept;
 
     // 실행 중이면 원천 Tick을 한 번 부른다(아니면 무동작). 원천 오류는 Error 로그이고 같은 오류
-    // 코드가 이어지면 처음 한 번만 남긴다(다른 코드나 성공 뒤에는 다시 남긴다).
+    // 코드가 이어지면 처음 한 번만 남긴다(다른 코드나 성공 뒤에는 다시 남긴다). 구독자가 있는데
+    // shaderTypes가 Freeze되지 않았으면 Fatal이다(계약 위반 — STD214).
     void Tick() noexcept;
 
     // 원천에 쿠킹할 준비 기록이 있는지다(Describe의 pendingRecords — 실행 중이 아니면 거짓). 셸은

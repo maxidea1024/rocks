@@ -56,11 +56,14 @@ Result<void> ProjectInitializeLayout(EditorAssetSourceProject::Impl& impl,
     // 오타로 빈 색인을 만들지 않게 기술자(`*.rocksproject`)가 그 디렉터리에 있어야 한다.
     String directory(impl.allocator);
     String name(impl.allocator);
-    if (auto located = FindProjectFrom(impl.layout.Root(), directory, name); !located) {
-        return located;
+    // 위로 올라가 찾은 다른 프로젝트도, 아무 데서도 못 찾은 것도 같은 기술자 없음이다(명령의
+    // OpenProject와 같다). 그 밖의 오류는 그대로 돌려준다.
+    auto located = FindProjectFrom(impl.layout.Root(), directory, name);
+    if (!located && located.Error() != ErrorCode::NotFound) {
+        return Result<void>::Failure(located.Error());
     }
 
-    if (directory.View() != impl.layout.Root()) {
+    if (!located || directory.View() != impl.layout.Root()) {
         Log::Error(detail::LogEditorAssetSourceHost, "There is no '*.rocksproject' in '{Root}'",
                    impl.layout.Root());
         return Result<void>::Failure(ErrorCode::NotFound);
