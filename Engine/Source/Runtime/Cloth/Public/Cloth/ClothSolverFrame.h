@@ -38,6 +38,15 @@ struct ClothSolverFrame {
     // skin 대비 상대 속도 상한(cm/s)이다(CVar physics.cloth.maxVelocity, 0 = 끔). 유한하고 ≥
     // 0이어야 한다.
     float maxRelativeVelocity = 0.0f;
+    // 천 설정 기준 공간 자르기 값에 거는 전역 상한이다(10.3.1절 — CVar
+    // physics.cloth.globalMaxLinearVelocity·globalMaxLinearAcceleration·globalMaxAngularVelocity·
+    // globalMaxAngularAcceleration, UE p.ChaosCloth.MaxLinearVelocity 등). 0이면 끔이고 > 0이면 천
+    // 설정이 꺼져 있어도 이 값으로 자른다. 선 값은 cm/s·cm/s², 각 값은 rad/s·rad/s²다. 유한하고
+    // ≥ 0이어야 한다.
+    float globalMaxLinearVelocity = 0.0f;
+    float globalMaxLinearAcceleration = 0.0f;
+    float globalMaxAngularVelocity = 0.0f;
+    float globalMaxAngularAcceleration = 0.0f;
     // 메시 본마다 기준 pose → 컴포넌트 행렬이다(UE RefToLocals). 천의 usedBoneIndices가 이
     // 번호를 가리킨다.
     Span<const Mat4> boneMatrices;

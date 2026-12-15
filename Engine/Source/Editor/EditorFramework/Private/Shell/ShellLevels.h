@@ -43,15 +43,19 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // 부서진다). UI 스레드 전용이다.
 //
 // 편집 World는 subsystemCatalog(호스트 서비스 — 없으면 subsystem 없이)의 모듈 subsystem과 셸
-// 설정 문맥 settings(없으면 설정 기본값)로 연다(Docs/Design/RocksStrata 40장 STD219·STD221).
+// 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 표
+// ShellOuterSubsystems — 40.10절, 비면 바깥 조회 없음)로 열고, 편집 World를 놓을 때마다
+// worldEnded(40.10절 5 — 비면 부르지 않음)를 부른다(Docs/Design/RocksStrata 40장
+// STD219·STD221).
 //
-// 수명: assets·opener 등록부·subsystemCatalog·settings는 이 객체보다 오래 산다. 소멸은 열린
-// 대화상자 닫기 → 여는 쪽 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
+// 수명: assets·opener 등록부·subsystemCatalog·settings·outerSubsystems 창의 표·worldEnded의
+// context는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽 등록 해제 → 창 명령 떼기 →
+// 레벨 닫기(버리기) → closer 떼기 순서다.
 class ShellLevels {
 public:
     ShellLevels(Allocator& allocator, ShellAssets& assets, SharedPtr<ui::TextShaper> shaper,
-                const WorldSubsystemCatalog* subsystemCatalog,
-                config::ConfigContext* settings) noexcept;
+                const WorldSubsystemCatalog* subsystemCatalog, config::ConfigContext* settings,
+                OuterSubsystemLookup outerSubsystems, EditorWorldEndHook worldEnded) noexcept;
     ~ShellLevels() noexcept;
 
     ShellLevels(const ShellLevels&) = delete;

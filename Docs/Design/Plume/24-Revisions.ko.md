@@ -26,7 +26,8 @@
 | 21 | 2026-12-16 | PU4f 설계(6.12.13·6.12.14절): 세부 PU4f1–PU4f5, 원본 형식 `.rplumescript`·가져오기 `plume_script_source`(PlumeCook), 자리 `Engine/SourceArt/Plume`·`/Engine/Plume`(UE NICT 경로)·고정 id, golden 틀 `PlumeModuleBench`, 첫 모듈 Gravity Force(`Transient.PhysicsForce`), 근거 모으기(로컬 L 자산 평문 — PUO1), PUD94·PUD95 |
 | 22 | 2026-12-16 | PU4f 설계 리뷰 반영(24.28절): PU4f1을 a(형식·가져오기)·b(갱신만 읽는 속성 — PUD96, UE `BuildMissingDefaults`, `AttributeDefaultNotConstant`·PUO13)·c(fixture·id 표·golden 틀·Gravity)로 나눔, 입자 생성 묶음을 힘·적분 앞으로(PU4f2·PU4f3 바꿈), PU4f5에 `spawnInfo` 열 검사·판 올림·`NiagaraClearEachFrame`, Text 칸 Localized(결정적 id), 쓸 수 없는 칸 `version.id`, 정규 순서 저장, 역할 검사(라이브러리 역할·출력 노드 하나), 버전 교체 규칙, 무작위 v4 Guid·고유 검사, 고정 id 표 배열, 엔진 자산 검사(기록 해시·임포터 판·패키지 그래프), 호출 대상 검사·PUO14, golden float 차례·형식 경유 실행, 공용 fixture `PlumeTestFixtures` |
 | 23 | 2026-12-16 | PU4f1a 구현에 맞춘 정정(6.12.13·6.12.14절): 종류 검사(모르는 노드 종류는 가져오기가 막음 — 공통 불변식은 미해석 노드를 허용), Plume.Output은 끄기가 없어 꺼진 출력 노드는 GI13, 등록 시험은 `RegisterPlumeScriptSourceImporter`(제품 묶음은 PU4f1c 실제 가져오기가 확인) |
-| 24 | 2026-12-16 | PU4f1a 구현 리뷰 반영(24.29절): 에셋 타입 세션 목록에 `Plume`(ProductAssetHooks가 링크 — 빠지면 모든 asset-import 실패), `version` 칸 전체 대입 막음, 버전 교체 차례(그래프 먼저 검사·새 버전 `Version_<id>`·옛 버전은 성공 뒤에 지움·Outer 확인), 안쪽 Text(`moduleDependencies[i].description`) Localized, 빈 문자열은 빈 Text, 원본 밖 실패 로그, 시험 보강 |
+| 24 | 2026-12-16 | PU4f1a 구현 리뷰 반영(24.29절): 에셋 타입 세션 목록에 `PlumeSchema`(의존 폐포에 `Plume`, ProductAssetHooks가 링크 — 빠지면 모든 asset-import 실패, `Plume`만이면 원본 그래프 record 미등록), `version` 칸 전체 대입 막음, 버전 교체 차례(그래프 먼저 검사·새 버전 `Version_<id>`·옛 버전은 성공 뒤에 지움·Outer 확인), 안쪽 Text(`moduleDependencies[i].description`) Localized, 빈 문자열은 빈 Text, 원본 밖 실패 로그, 시험 보강 |
+| 25 | 2026-12-16 | PU4f1b 구현 결정(6.12.13절): `PlumeMissingAttribute`(이름·타입·저장 값 byte — 비면 읽기 규칙 5), 갱신 읽기의 일반 속성 읽기 길만(수식 읽기는 밖), 저장 값 표지로 연결 값과 가름, 최종 컴파일은 미루지 않음, Warning은 합성이 모으기 결과에서 옮김, 커밋 원소 타입·크기 오류 |
 
 ## 리뷰 기록
 

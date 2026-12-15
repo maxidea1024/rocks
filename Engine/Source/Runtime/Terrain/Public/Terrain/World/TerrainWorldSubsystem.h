@@ -69,6 +69,16 @@ public:
     // 언제나 빈 목록이다. 할당 실패는 OutOfMemory(out은 빈다).
     Result<void> LodGroupMembers(uint32 key, Array<Guid>& out) const noexcept;
 
+    // World API 밖 파괴(해제 hook을 받지 못함)로 사라진 Actor·component를 지형 색인(주인
+    // 자리·region 목록·칸 표·병합 예약)에서 Warning과 함께 뺀다. 칸 표의 component를 빌리기 전에
+    // 부른다(사라진 handle을 빌리면 실패한다). 하나라도 뺐으면 참이고, 없는 지형이나 뺄 것이 없으면
+    // 거짓이다. 할당하지 않는다.
+    //
+    // 사용 예:
+    //   (void)subsystem->PruneGone(guid);
+    //   const TerrainInfo* info = subsystem->FindInfo(guid);
+    bool PruneGone(const Guid& terrainGuid) noexcept;
+
 #if ROCKS_WITH_EDITOR_DATA
     // 병합 예약 표다(2.7절 TN2c2a·5.4절 — 예약하는 쪽과 처리는 에디터 TN2d). 예약은 종류를 OR로
     // 더하고, 꺼내기가 비운다. component가 칸 표에서 빠지면 그 예약도 지운다.
