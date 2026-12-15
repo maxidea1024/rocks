@@ -1050,8 +1050,9 @@ bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& windo
     }
 
     // UE FTextInputMethodContext::GetTextBounds(SlateEditableTextLayout.cpp 4201–4211행): 한 줄이면
-    // 두 caret 사이, 여러 줄이면 x는 0부터 글 영역 전체 폭이다. 세로는 시작 줄 위부터 끝 줄
-    // 아래까지다(UE 식은 한 줄 위로 어긋나 후보 창이 조합 글자를 덮는다 — 20.12절 의도한 차이).
+    // 두 caret 사이, 여러 줄이면 x는 0부터 글의 그린 폭(UE GetDrawSize().X = DrawWidth)이다. 세로는
+    // 시작 줄 위부터 끝 줄 아래까지다(UE 식은 한 줄 위로 어긋나 후보 창이 조합 글자를 덮는다 —
+    // 20.12절 의도한 차이).
     const Vec2 head = first.Value();
     const Vec2 tail = last.Value();
     const float top = math::Min(head.y, tail.y);
@@ -1060,7 +1061,7 @@ bool EditableText::GetTextBounds(uint32 begin, uint32 length, Box2<float>& windo
         bottomTop + EditableLineHeightAt(label_->Layout(), bottomTop, label_->LineHeight());
     const bool singleLine = head.y == tail.y;
     const Vec2 low{singleLine ? math::Min(head.x, tail.x) : 0.0f, top};
-    const Vec2 high{singleLine ? math::Max(head.x, tail.x) : label_->GetGeometry().size.x, bottom};
+    const Vec2 high{singleLine ? math::Max(head.x, tail.x) : label_->Layout().DrawWidth(), bottom};
     const auto& render = label_->GetGeometry().render;
     const Vec2 a = render.Apply(low);
     const Vec2 b = render.Apply(high);

@@ -145,6 +145,15 @@ TEST(TextLayout_RightToLeftSoftLinePushesHangingWhitespaceOut) {
         CHECK(visuals[3].logicalIndex == 0 && visuals[3].x == Advance);
         CHECK(visuals[0].x < 0 && visuals[1].x < 0);
     }
+
+    // 가운데 정렬은 보이는 글자를 정확히 가운데에 둔다: 폭 35에 정렬 폭 20이면 b가 7.5, a가
+    // 17.5다(UE는 시각 앞의 걸친 공백만큼 오른쪽으로 치우친다 — 20.12절 의도한 차이).
+    REQUIRE(layout.Layout(clusters.View(), AlignWrap, LineHeight, TextAlignment::Center, true));
+    REQUIRE(layout.Lines().Size() == 2 && layout.Lines()[0].visualCount == 4);
+    CHECK(layout.Lines()[0].justifyWidth == 2 * Advance);
+    const Span<const VisualCluster> centered = layout.VisualClusters();
+    CHECK(centered[2].logicalIndex == 1 && centered[2].x == (AlignWrap - 2 * Advance) * 0.5f);
+    CHECK(centered[3].logicalIndex == 0 && centered[3].x == centered[2].x + Advance);
 }
 
 // 줄바꿈 폭이 없으면 걸침이 없다: 줄 폭·정렬 폭·원하는 크기 모두 공백까지다.

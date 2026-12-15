@@ -54,6 +54,8 @@ struct HeightFogInputs {
     GraphBufferView localFogVolumeData;
     GraphBufferView localFogVolumeTiles;
     GraphTexture localFogVolumeSkyIrradiance;
+    // 광선 축 가림(40.5g절 LS1b — 다운샘플 RGBA16Float, 없으면 1×1 흰색)이다. 필수다.
+    GraphTexture lightShaftOcclusion;
 };
 
 // 엔진 집합에서 안개 pass 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —

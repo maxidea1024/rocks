@@ -438,6 +438,11 @@ uint32 GlyphCache::PendingDistanceFieldCount() const noexcept {
     return static_cast<uint32>(pendingJobs_.Size() + generatedFields_.Size()) + generatingJobs_;
 }
 
+uint32 GlyphCache::GeneratedDistanceFieldCount() const noexcept {
+    platform::LockGuard guard(mutex_);
+    return static_cast<uint32>(generatedFields_.Size());
+}
+
 bool GlyphCache::TextureLimitReached() noexcept {
     if (textures_.Size() < MaxFontTextures) {
         return false;

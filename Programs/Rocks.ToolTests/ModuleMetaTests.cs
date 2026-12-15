@@ -104,6 +104,7 @@ internal static partial class ModuleMetaTests
         RegisterEvents(suite, options, environment);
         RegisterNotify(suite, options, environment);
         RegisterEditorOverrides(suite, options, environment);
+        RegisterSubobjects(suite, options, environment);
     }
 
     // 공백을 모두 지운 텍스트다(clang-format 줄바꿈과 무관하게 생성 코드 조각을 찾는다).
@@ -334,7 +335,7 @@ internal static partial class ModuleMetaTests
 
         public string Source(string relative) => temporary.FilePath(relative);
 
-        public void Manifest(string module, string[] types, string[] fields, string[]? functions = null)
+        public void Manifest(string module, string[] types, string[] fields, string[]? functions = null, string[]? subobjects = null)
         {
             StableIdManifest.Update(Source(module + "/" + module + ".rocksids.json"), true, manifest =>
             {
@@ -351,6 +352,11 @@ internal static partial class ModuleMetaTests
                 foreach (string function in functions ?? [])
                 {
                     manifest.Register("function", function);
+                }
+
+                foreach (string subobject in subobjects ?? [])
+                {
+                    manifest.Register("subobject", subobject);
                 }
 
                 return 0;

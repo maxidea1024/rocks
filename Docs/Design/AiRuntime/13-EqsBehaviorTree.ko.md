@@ -213,4 +213,5 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
   - 질의 중 다른 AI 컨트롤러가 Pawn을 가져가도(처음 컨트롤러는 `stopAiLogicOnUnpossess` 거짓) 결과는 질의를 시작한 트리의 blackboard에 저장되고 그 트리의 After가 돈다(차이 5).
   - 질의 0번이 도는 중에 트리를 다시 시작(`ForceReevaluateRootNode`)해 task가 중단·다시 실행되고 질의 1번이 도는 동안, 옛 요청 id(질의 0번)의 성공 메시지를 brain에 넣어도 다시 시작한 task는 끝나지 않는다(다음 Tick에 After 0번) — 중단된 task의 관찰자가 남거나 요청 id를 거르지 못하면 실패한다. 질의 1번이 끝나야 After가 돈다. 대기열의 진짜 끝 메시지로는 이 장면을 만들 수 없다: BT Tick은 메시지를 실행 요청보다 먼저 처리해(UE와 같다) 다시 시작 요청 전에 옛 task가 그 메시지를 정상으로 받는다.
 - **시험 더함(개정 61)**: service가 붙은 가지(Flag decorator, `Both`)의 relevant가 질의 0번 중에 끝나면 질의가 중단되고 key는 그대로다. Flag를 다시 켜 relevant가 되면 새 질의가 key에 쓴다(정리·대기 아님 Error 0번).
-- **남은 시험**: 재귀 하위 트리 service, manager 정리 때 component가 살아 있는 대기 질의(World 끝).
+- **시험 더함(개정 62)**: 같은 트리를 제 하위 트리로 돌려(test decorator로 instance 둘에서 멈춤) 두 instance의 service가 여러 번 질의한다 — 둘째 instance의 질의 끝도 id가 같은 memory를 찾아 대기 아님 Error가 없다(차이 10). 끝 처리가 첫 instance만 보게 바꾸면 이 시험이 실패함을 확인했다.
+- **남은 시험**: manager 정리 때 component가 살아 있는 대기 질의(World 끝).
