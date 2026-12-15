@@ -16,9 +16,9 @@ namespace rocks::test::editor_asset_source_deliver_tests_file {
 
 using namespace rocks::editor_source_test;
 
-constexpr uint64 OldId = 2940;
-constexpr uint64 NewId = 2941;
-constexpr uint64 PairId = 2942;
+constexpr uint64 DeliverOldId = 2940;
+constexpr uint64 DeliverNewId = 2941;
+constexpr uint64 DeliverPairId = 2942;
 constexpr uint64 ComboId = 2943;
 constexpr uint64 HeldQId = 2944;
 constexpr uint64 RefId = 2945;
@@ -28,18 +28,18 @@ constexpr uint64 MapId = 2948;
 constexpr uint64 Map2Id = 2949;
 constexpr StringView MapPath = "Content/Maps/Map.rasset";
 constexpr StringView Map2Path = "Content/Maps/Map2.rasset";
-constexpr StringView SpotPath = "Content/Spot.rasset";
+constexpr StringView DeliverSpotPath = "Content/Spot.rasset";
 constexpr StringView MovedPath = "Content/Moved.rasset";
-constexpr StringView PairPath = "Content/Pair.rasset";
+constexpr StringView DeliverPairPath = "Content/Pair.rasset";
 constexpr StringView ComboPath = "Content/Combo.rasset";
 constexpr StringView RefPath = "Content/Ref.rasset";
-constexpr StringView BasePathText = "Content/Base.rasset";
+constexpr StringView DeliverBasePathText = "Content/Base.rasset";
 // 쿠킹 항목의 경로 힌트(논리 경로 — Warning 문구)다.
-constexpr StringView BaseHint = "/Game/Base";
+constexpr StringView DeliverBaseHint = "/Game/Base";
 constexpr StringView SpotHint = "/Game/Spot";
 constexpr StringView MovedHint = "/Game/Moved";
 constexpr StringView ForeignHint = "/Game/Foreign";
-constexpr StringView HeldWarningText = "changed on disk but stays loaded";
+constexpr StringView DeliverHeldWarningText = "changed on disk but stays loaded";
 constexpr StringView PathWarningText = "is held by loaded asset";
 constexpr StringView ExcludedWarningText = "which this delivery leaves out";
 constexpr StringView NewerWarningText = "from a newer cook";
@@ -49,8 +49,8 @@ constexpr uint8 UnknownWork = 7;
 // Base 디스크 판을 태그 하나로 바꾼다(cookKey가 바뀐다).
 bool ChangeBase(SourceScene& scene, StringView version) noexcept {
     const PackageTagInput tags[] = {{"Rocks.TestVersion", version}};
-    scene.project.files.Remove(BasePathText);
-    return scene.AddAsset<BaseGameAsset>(BasePathText, BaseId, tags) && scene.Reindex();
+    scene.project.files.Remove(DeliverBasePathText);
+    return scene.AddAsset<BaseGameAsset>(DeliverBasePathText, BaseId, tags) && scene.Reindex();
 }
 
 // 경로 충돌 장면: Old(Spot 경로)와 Pair(→ Old)를 넘긴 뒤 Old를 지우고 New가 Spot 경로를 쓴다.
@@ -59,14 +59,15 @@ struct SpotScene {
     }
 
     bool Seed() noexcept {
-        return MakeLinked(scene, OldId, old) && MakeLinked(scene, PairId, pair) &&
-               MakeLinked(scene, NewId, fresh) && LinkHard(scene, pair, old) &&
-               Publish(scene, SpotPath, old) && Publish(scene, PairPath, pair) && scene.Reindex();
+        return MakeLinked(scene, DeliverOldId, old) && MakeLinked(scene, DeliverPairId, pair) &&
+               MakeLinked(scene, DeliverNewId, fresh) && LinkHard(scene, pair, old) &&
+               Publish(scene, DeliverSpotPath, old) && Publish(scene, DeliverPairPath, pair) &&
+               scene.Reindex();
     }
 
     // Old를 지우고 New를 Spot 경로에 쓴다.
     bool Replace() noexcept {
-        return Publish(scene, SpotPath, fresh) && scene.Reindex();
+        return Publish(scene, DeliverSpotPath, fresh) && scene.Reindex();
     }
 
     SourceScene& scene;
@@ -163,9 +164,9 @@ TEST(EditorAssetSource_DeliverHeldWarns) {
     logs.Clear();
     REQUIRE(rig.Deliver(sink, VillainId));
     CHECK(sink.addCalls == 1);
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText, BaseHint) == 1);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText, DeliverBaseHint) == 1);
     REQUIRE(rig.Deliver(sink, VillainId));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 1);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 1);
 
     // handle 에셋이 Held: 지금 항목으로 진행한다.
     const AssetPrepareHandle base = rig.Cook(BaseId);
@@ -188,7 +189,7 @@ TEST(EditorAssetSource_DeliverHeldWarns) {
     REQUIRE(second && rig.source->Tick());
     REQUIRE(other.Value()->Pump(otherSink, AssetPrepareWork::Deliver));
     CHECK(IsReady(*other.Value(), second.Value()));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 2);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 2);
     other.Value()->Release(second.Value());
     rig.source->DestroyClient(*other.Value());
 
@@ -196,15 +197,15 @@ TEST(EditorAssetSource_DeliverHeldWarns) {
     sink.Mutable(BaseId)->cookKey.bytes[0] ^= 1;
     sink.Mutable(BaseId)->flags ^= 1;
     REQUIRE(rig.Deliver(sink, VillainId));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 2);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 2);
 
     // 다른 에셋(Hero)은 따로 기억한다(한 번).
     sink.Mutable(HeroId)->cookKey.bytes[0] ^= 1;
     sink.SetState(HeroId, AssetEntryReplaceState::Held);
     REQUIRE(rig.Deliver(sink, VillainId));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 3);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 3);
     REQUIRE(rig.Deliver(sink, VillainId));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 3);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 3);
 }
 
 // Draining: 결과 항목 쪽이면 넘기기 전체를 미룬다(sink 호출·Warning 없음, handle Pending,
@@ -232,28 +233,28 @@ TEST(EditorAssetSource_DeliverDrainingDefers) {
     CHECK(IsWaiting(*rig.client, villain));
     CHECK(sink.addCalls == 1);
     CHECK(StatsOf(*rig.source).deferredDeliveries == 2);
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 0);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 0);
     sink.SetState(HeroId, AssetEntryReplaceState::Free);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(IsReady(*rig.client, villain));
     CHECK(sink.addCalls == 2 && SortedIds(sink.lastAdd.View(), {HeroId}));
-    CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 1);
+    CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 1);
     rig.client->Release(villain);
 
     // R 쪽: 경로 holder Old가 Draining이면 미룬다.
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     REQUIRE(spot.Replace());
-    sink.SetState(OldId, AssetEntryReplaceState::Draining);
-    const AssetPrepareHandle fresh = rig.Cook(NewId);
+    sink.SetState(DeliverOldId, AssetEntryReplaceState::Draining);
+    const AssetPrepareHandle fresh = rig.Cook(DeliverNewId);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(IsWaiting(*rig.client, fresh));
     CHECK(StatsOf(*rig.source).deferredDeliveries == 3);
     const uint32 calls = sink.addCalls;
-    sink.SetState(OldId, AssetEntryReplaceState::Free);
+    sink.SetState(DeliverOldId, AssetEntryReplaceState::Free);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(IsReady(*rig.client, fresh));
     CHECK(sink.addCalls == calls + 1);
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId, PairId}));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId, DeliverPairId}));
     rig.client->Release(fresh);
 }
 
@@ -320,7 +321,7 @@ TEST(EditorAssetSource_DeliverCookOrderPath) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     REQUIRE(rig.Deliver(sink, RefId));
     sink.Mutable(RefId)->cookKey.bytes[0] ^= 1;
     sink.SetState(RefId, AssetEntryReplaceState::Draining);
@@ -329,19 +330,19 @@ TEST(EditorAssetSource_DeliverCookOrderPath) {
     CHECK(IsWaiting(*rig.client, older));
 
     REQUIRE(spot.Replace());
-    const AssetPrepareHandle newer = rig.Cook(NewId);
+    const AssetPrepareHandle newer = rig.Cook(DeliverNewId);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(IsWaiting(*rig.client, older) && IsReady(*rig.client, newer));
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId, PairId}));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId, DeliverPairId}));
 
     sink.SetState(RefId, AssetEntryReplaceState::Free);
     logs.Clear();
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, older, ErrorCode::Busy, AssetDiagnosticCode::DuplicatePath, ComboId,
-                   NewId));
+                   DeliverNewId));
     CHECK(SortedIds(sink.lastAdd.View(), {RefId}));
     CHECK(sink.lastRemove.IsEmpty());
-    CHECK(sink.FindEntry(FixedId(NewId)) != nullptr);
+    CHECK(sink.FindEntry(FixedId(DeliverNewId)) != nullptr);
     CHECK(logs.Count(LogLevel::Warning, NewerWarningText, SpotHint) == 1);
     rig.client->Release(older);
     rig.client->Release(newer);
@@ -398,19 +399,19 @@ TEST(EditorAssetSource_DeliverPathRemoves) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     CHECK(rig.client->DeliveredEntries() == 2);
     REQUIRE(spot.Replace());
-    REQUIRE(rig.Deliver(sink, NewId));
-    CHECK(SortedIds(sink.lastAdd.View(), {NewId}));
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId, PairId}));
+    REQUIRE(rig.Deliver(sink, DeliverNewId));
+    CHECK(SortedIds(sink.lastAdd.View(), {DeliverNewId}));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId, DeliverPairId}));
     CHECK(rig.client->DeliveredEntries() == 1);
 
     LinkedAsset second;
     REQUIRE(MakeLinked(scene, New2Id, second));
-    REQUIRE(Publish(scene, SpotPath, second) && scene.Reindex());
+    REQUIRE(Publish(scene, DeliverSpotPath, second) && scene.Reindex());
     REQUIRE(rig.Deliver(sink, New2Id));
-    CHECK(SortedIds(sink.lastRemove.View(), {NewId}));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverNewId}));
     CHECK(rig.client->DeliveredEntries() == 1);
 
     // holder 이동: New2를 Moved 경로로 옮기고 New가 Spot 경로를 다시 쓴다 — 한 기록(Combo)이면
@@ -418,10 +419,10 @@ TEST(EditorAssetSource_DeliverPathRemoves) {
     LinkedAsset combo;
     REQUIRE(MakeLinked(scene, ComboId, combo) && LinkHard(scene, combo, second) &&
             LinkHard(scene, combo, spot.fresh));
-    REQUIRE(Publish(scene, MovedPath, second) && Publish(scene, SpotPath, spot.fresh) &&
+    REQUIRE(Publish(scene, MovedPath, second) && Publish(scene, DeliverSpotPath, spot.fresh) &&
             Publish(scene, ComboPath, combo) && scene.Reindex());
     REQUIRE(rig.Deliver(sink, ComboId));
-    CHECK(SortedIds(sink.lastAdd.View(), {NewId, New2Id, ComboId}));
+    CHECK(SortedIds(sink.lastAdd.View(), {DeliverNewId, New2Id, ComboId}));
     CHECK(sink.lastRemove.IsEmpty());
 }
 
@@ -440,31 +441,31 @@ TEST(EditorAssetSource_DeliverPathBlocked) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     REQUIRE(spot.Replace());
     REQUIRE(Publish(scene, RefPath, ref) && scene.Reindex());
-    sink.SetState(OldId, AssetEntryReplaceState::Held);
+    sink.SetState(DeliverOldId, AssetEntryReplaceState::Held);
     logs.Clear();
     auto refHandle = rig.client->Begin(FixedId(RefId), LoadPriority::Normal);
-    auto newHandle = rig.client->Begin(FixedId(NewId), LoadPriority::Normal);
+    auto newHandle = rig.client->Begin(FixedId(DeliverNewId), LoadPriority::Normal);
     REQUIRE(refHandle && newHandle && rig.source->Tick());
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, newHandle.Value(), ErrorCode::Busy,
-                   AssetDiagnosticCode::DuplicatePath, NewId, OldId));
+                   AssetDiagnosticCode::DuplicatePath, DeliverNewId, DeliverOldId));
     CHECK(FailedAs(*rig.client, refHandle.Value(), ErrorCode::Busy,
-                   AssetDiagnosticCode::DuplicatePath, RefId, OldId));
+                   AssetDiagnosticCode::DuplicatePath, RefId, DeliverOldId));
     CHECK(sink.addCalls == 1);
     CHECK(logs.Count(LogLevel::Warning, PathWarningText, SpotHint) == 1);
     rig.client->Release(refHandle.Value());
     rig.client->Release(newHandle.Value());
 
     // 참조자가 Held: blocker는 Pair다.
-    sink.SetState(OldId, AssetEntryReplaceState::Free);
-    sink.SetState(PairId, AssetEntryReplaceState::Held);
-    const AssetPrepareHandle fresh = rig.Cook(NewId);
+    sink.SetState(DeliverOldId, AssetEntryReplaceState::Free);
+    sink.SetState(DeliverPairId, AssetEntryReplaceState::Held);
+    const AssetPrepareHandle fresh = rig.Cook(DeliverNewId);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
-    CHECK(FailedAs(*rig.client, fresh, ErrorCode::Busy, AssetDiagnosticCode::DuplicatePath, NewId,
-                   PairId));
+    CHECK(FailedAs(*rig.client, fresh, ErrorCode::Busy, AssetDiagnosticCode::DuplicatePath,
+                   DeliverNewId, DeliverPairId));
     CHECK(sink.addCalls == 1);
     rig.client->Release(fresh);
 }
@@ -483,26 +484,26 @@ TEST(EditorAssetSource_DeliverPathHolderExcluded) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
 
     LinkedAsset combo;
     REQUIRE(MakeLinked(scene, ComboId, combo) && LinkHard(scene, combo, spot.pair) &&
             LinkHard(scene, combo, spot.fresh));
-    REQUIRE(Publish(scene, MovedPath, spot.old) && Publish(scene, SpotPath, spot.fresh) &&
+    REQUIRE(Publish(scene, MovedPath, spot.old) && Publish(scene, DeliverSpotPath, spot.fresh) &&
             Publish(scene, ComboPath, combo) && scene.Reindex());
     auto comboHandle = rig.client->Begin(FixedId(ComboId), LoadPriority::Normal);
-    auto pairHandle = rig.client->Begin(FixedId(PairId), LoadPriority::Normal);
+    auto pairHandle = rig.client->Begin(FixedId(DeliverPairId), LoadPriority::Normal);
     REQUIRE(comboHandle && pairHandle && rig.source->Tick());
     // Moved 경로를 쥔 다른 id(HeldQ)다.
-    const CookedManifestEntry* moved = rig.source->Record().Find(FixedId(OldId));
+    const CookedManifestEntry* moved = rig.source->Record().Find(FixedId(DeliverOldId));
     REQUIRE(moved != nullptr && sink.PutAs(*moved, HeldQId, moved->pathHint.View()));
     sink.SetState(HeldQId, AssetEntryReplaceState::Held);
     logs.Clear();
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, comboHandle.Value(), ErrorCode::Busy,
-                   AssetDiagnosticCode::DuplicatePath, ComboId, OldId));
+                   AssetDiagnosticCode::DuplicatePath, ComboId, DeliverOldId));
     CHECK(IsReady(*rig.client, pairHandle.Value()));
-    CHECK(SortedIds(sink.lastAdd.View(), {PairId}));
+    CHECK(SortedIds(sink.lastAdd.View(), {DeliverPairId}));
     CHECK(sink.lastRemove.IsEmpty());
     CHECK(logs.Count(LogLevel::Warning, PathWarningText, MovedHint) == 1);
     CHECK(logs.Count(LogLevel::Warning, ExcludedWarningText, SpotHint) == 1);
@@ -524,24 +525,24 @@ TEST(EditorAssetSource_DeliverUnknownReferrers) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     REQUIRE(spot.Replace());
-    sink.Mutable(PairId)->flags ^= 1;
-    const AssetPrepareHandle fresh = rig.Cook(NewId);
+    sink.Mutable(DeliverPairId)->flags ^= 1;
+    const AssetPrepareHandle fresh = rig.Cook(DeliverNewId);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, fresh, ErrorCode::InvalidArgument,
-                   AssetDiagnosticCode::MissingDependency, PairId, OldId));
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId}));
+                   AssetDiagnosticCode::MissingDependency, DeliverPairId, DeliverOldId));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId}));
     CHECK(rig.client->DeliveredEntries() == 2);
     rig.client->Release(fresh);
 
-    sink.Mutable(PairId)->flags ^= 1;
-    REQUIRE(sink.PutAs(*sink.Mutable(PairId), ForeignId, ForeignHint));
-    const AssetPrepareHandle again = rig.Cook(NewId);
+    sink.Mutable(DeliverPairId)->flags ^= 1;
+    REQUIRE(sink.PutAs(*sink.Mutable(DeliverPairId), ForeignId, ForeignHint));
+    const AssetPrepareHandle again = rig.Cook(DeliverNewId);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, again, ErrorCode::InvalidArgument,
-                   AssetDiagnosticCode::MissingDependency, ForeignId, OldId));
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId, PairId}));
+                   AssetDiagnosticCode::MissingDependency, ForeignId, DeliverOldId));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId, DeliverPairId}));
     rig.client->Release(again);
 }
 
@@ -558,7 +559,7 @@ TEST(EditorAssetSource_DeliverBundleReferrers) {
     StringBuilder<64> oldText(env.allocator);
     StringBuilder<64> new2Text(env.allocator);
     StringBuilder<64> heroText(env.allocator);
-    REQUIRE(oldText.TryAppendFormat("{}", FixedId(OldId)) &&
+    REQUIRE(oldText.TryAppendFormat("{}", FixedId(DeliverOldId)) &&
             new2Text.TryAppendFormat("{}", FixedId(New2Id)) &&
             heroText.TryAppendFormat("{}", FixedId(HeroId)));
     const PackageTagInput mapTags[] = {{"Bundle.Ui", oldText.View()}};
@@ -570,25 +571,25 @@ TEST(EditorAssetSource_DeliverBundleReferrers) {
     DeliverRig rig(scene);
     REQUIRE(rig.Open(scene.Config()));
     TestSink sink(env.allocator);
-    REQUIRE(rig.Deliver(sink, PairId));
+    REQUIRE(rig.Deliver(sink, DeliverPairId));
     REQUIRE(rig.Deliver(sink, MapId));
     REQUIRE(sink.FindEntry(FixedId(MapId)) != nullptr &&
             !sink.FindEntry(FixedId(MapId))->bundles.IsEmpty());
     REQUIRE(spot.Replace());
-    REQUIRE(rig.Deliver(sink, NewId));
-    CHECK(SortedIds(sink.lastRemove.View(), {OldId, PairId, MapId}));
+    REQUIRE(rig.Deliver(sink, DeliverNewId));
+    CHECK(SortedIds(sink.lastRemove.View(), {DeliverOldId, DeliverPairId, MapId}));
 
     // B 안 bundle 참조자의 전이 제외.
     LinkedAsset second;
     REQUIRE(MakeLinked(scene, New2Id, second));
-    REQUIRE(Publish(scene, SpotPath, second) &&
+    REQUIRE(Publish(scene, DeliverSpotPath, second) &&
             scene.AddAsset<TestAsset>(Map2Path, Map2Id, map2Tags) && scene.Reindex());
-    sink.SetState(NewId, AssetEntryReplaceState::Held);
+    sink.SetState(DeliverNewId, AssetEntryReplaceState::Held);
     const uint32 calls = sink.addCalls;
     const AssetPrepareHandle map2 = rig.Cook(Map2Id);
     REQUIRE(rig.client->Pump(sink, AssetPrepareWork::Deliver));
     CHECK(FailedAs(*rig.client, map2, ErrorCode::Busy, AssetDiagnosticCode::DuplicatePath, Map2Id,
-                   NewId));
+                   DeliverNewId));
     // 같은 기록의 나머지(Hero — Soft 의존은 전이 제외 판정에 쓰지 않는다, Base)는 올라간다.
     CHECK(sink.addCalls == calls + 1 && SortedIds(sink.lastAdd.View(), {BaseId, HeroId}));
     rig.client->Release(map2);
@@ -689,7 +690,7 @@ TEST(EditorAssetSource_DeliverAllocationFailures) {
         for (uint64 attempt = 1; !done; ++attempt) {
             REQUIRE(attempt < 1000);
             if (conflict) {
-                REQUIRE(Publish(scene, SpotPath, spot.old) && scene.Reindex());
+                REQUIRE(Publish(scene, DeliverSpotPath, spot.old) && scene.Reindex());
             }
 
             DeliverRig rig(scene);
@@ -697,9 +698,9 @@ TEST(EditorAssetSource_DeliverAllocationFailures) {
             TestSink sink(env.allocator);
             uint64 root = VillainId;
             if (conflict) {
-                REQUIRE(rig.Deliver(sink, PairId));
+                REQUIRE(rig.Deliver(sink, DeliverPairId));
                 REQUIRE(spot.Replace());
-                root = NewId;
+                root = DeliverNewId;
             }
 
             const AssetPrepareHandle handle = rig.Cook(root);
@@ -751,17 +752,17 @@ TEST(EditorAssetSource_DeliverAllocationFailures) {
             CHECK(injected);
             CHECK(FailedAs(*rig.client, handle, ErrorCode::OutOfMemory, AssetDiagnosticCode::None,
                            VillainId, 0));
-            CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 0);
+            CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 0);
             rig.client->Release(handle);
             ++planFailures;
             continue;
         }
 
         CHECK(IsReady(*rig.client, handle));
-        CHECK(logs.Count(LogLevel::Warning, HeldWarningText) == 1);
+        CHECK(logs.Count(LogLevel::Warning, DeliverHeldWarningText) == 1);
         rig.client->Release(handle);
         REQUIRE(rig.Deliver(sink, VillainId));
-        const uint32 warnings = logs.Count(LogLevel::Warning, HeldWarningText);
+        const uint32 warnings = logs.Count(LogLevel::Warning, DeliverHeldWarningText);
         CHECK(warnings == (injected ? 2u : 1u));
         repeats += injected ? 1 : 0;
         done = !injected;

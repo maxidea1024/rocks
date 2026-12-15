@@ -461,6 +461,7 @@ TEST(EditorAssetSource_InitializeRejectsConfig) {
     using Edit = void (*)(EditorAssetSourceConfig&);
     const Edit edits[] = {
         [](EditorAssetSourceConfig& config) { config.types = nullptr; },
+        [](EditorAssetSourceConfig& config) { config.names = nullptr; },
         [](EditorAssetSourceConfig& config) { config.files = nullptr; },
         [](EditorAssetSourceConfig& config) { config.layout = nullptr; },
         [](EditorAssetSourceConfig& config) { config.index = nullptr; },
