@@ -10,6 +10,7 @@
 #include <RenderData/RenderMaterialDesc.h>
 #include <RenderData/RenderMeshDesc.h>
 #include <RenderData/RenderDecalDesc.h>
+#include <RenderData/RenderLocalFogVolumeDesc.h>
 #include <RenderData/RenderReflectionCaptureDesc.h>
 #include <RenderData/RenderSubsurfaceProfileDesc.h>
 
@@ -143,6 +144,11 @@ struct SceneChangeList {
     Span<const RenderDecalId> decalRemoves;
     Span<const RenderDecalAdd> decalAdds;
     Span<const RenderDecalUpdate> decalUpdates;
+    // 지역 안개 볼륨(Docs/Design/Renderer 40.5e절 LFV1 — decal 다음에 제거 → 추가 → 값 교체 순으로
+    // 적용)이다.
+    Span<const RenderLocalFogVolumeId> localFogVolumeRemoves;
+    Span<const RenderLocalFogVolumeAdd> localFogVolumeAdds;
+    Span<const RenderLocalFogVolumeUpdate> localFogVolumeUpdates;
     // 참이면 skyLight로 장면 sky light 값을 바꾼다(present 거짓이면 없앰).
     bool skyLightChanged = false;
     RenderSkyLightDesc skyLight;
