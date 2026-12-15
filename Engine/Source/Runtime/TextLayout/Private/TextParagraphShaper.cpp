@@ -3,6 +3,7 @@
 
 #include <TextLayout/TextParagraphShaper.h>
 #include <TextLayout/Utf8.h>
+#include <TextLayout/Whitespace.h>
 
 namespace rocks::text {
 
@@ -267,6 +268,8 @@ Result<void> ShapeParagraphRuns(TextBackend& backend, ResolvedCompositeFont& fon
                                                  : 0;
         cluster.hardBreak = utf8.Data()[end - 1] == ParagraphLineFeed;
         cluster.hasMetrics = true;
+        // 공백뿐인 클러스터는 줄 끝에 걸친다(Docs/Design/UiToolkit 49.3절 UO2a — UE TrimmedWidth).
+        cluster.whitespace = !run.object && IsWhitespaceCluster(utf8, start, end);
         if (run.object) {
             cluster.advance = run.objectAdvance;
             cluster.ascent = run.objectAscent;

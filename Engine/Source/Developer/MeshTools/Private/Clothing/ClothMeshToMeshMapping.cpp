@@ -642,13 +642,9 @@ bool ClothMappingIndicesValid(Span<const uint32> indices, usize vertexCount) noe
 
 } // namespace
 
-Result<ClothMappingOutcome>
-GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scratch,
-                                Array<ClothRenderMapping>& out) noexcept {
-    out.Clear();
-    ClothMappingOutcome outcome;
+Result<void> ValidateClothMappingInput(const ClothMappingInput& input) noexcept {
     if (input.sourceIndices.IsEmpty() || input.targetPositions.IsEmpty()) {
-        return Result<ClothMappingOutcome>::Success(outcome);
+        return Result<void>::Success();
     }
 
     const usize targetCount = input.targetPositions.Size();
@@ -662,8 +658,26 @@ GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scrat
         !ClothMappingIndicesValid(input.sourceIndices, input.sourcePositions.Size()) ||
         !ClothMappingFinite(input.targetPositions) || !ClothMappingFinite(input.targetNormals) ||
         !ClothMappingFinite(input.targetTangents) || !ClothMappingFinite(input.sourcePositions)) {
-        return Result<ClothMappingOutcome>::Failure(ErrorCode::InvalidArgument);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
+
+    return Result<void>::Success();
+}
+
+Result<ClothMappingOutcome>
+GenerateClothMeshToMeshMappings(const ClothMappingInput& input, Allocator& scratch,
+                                Array<ClothRenderMapping>& out) noexcept {
+    out.Clear();
+    ClothMappingOutcome outcome;
+    if (input.sourceIndices.IsEmpty() || input.targetPositions.IsEmpty()) {
+        return Result<ClothMappingOutcome>::Success(outcome);
+    }
+
+    if (auto valid = ValidateClothMappingInput(input); !valid) {
+        return Result<ClothMappingOutcome>::Failure(valid.Error());
+    }
+
+    const usize targetCount = input.targetPositions.Size();
 
     Array<Vec3> averagedNormals(scratch);
     if (auto averaged = ClothMappingAveragedNormals(input.sourcePositions, input.sourceIndices,

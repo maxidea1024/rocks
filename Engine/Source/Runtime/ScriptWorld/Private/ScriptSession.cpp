@@ -185,11 +185,13 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         if (world_->ShutdownRequested()) {
             Log::Error(LogScriptWorld,
                        "Script session could not bind World {World}: it is still bound to World "
-                       "{Bound}, whose destruction is deferred by an outside hold",
+                       "{Bound}, whose destruction is deferred (an outside hold, or a tick or "
+                       "hook still running)",
                        world.Name(), world_->Name());
             reason.AppendFormat("the script session is still bound to World {}, whose "
-                                "destruction is deferred by an outside hold; release the hold "
-                                "before opening another World",
+                                "destruction is deferred (an outside hold, or a tick or hook "
+                                "still running); let that destruction finish before opening "
+                                "another World",
                                 world_->Name());
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }

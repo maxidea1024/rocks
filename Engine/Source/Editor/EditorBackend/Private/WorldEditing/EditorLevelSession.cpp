@@ -1,5 +1,6 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/EditorBackendLog.h>
@@ -7,10 +8,43 @@
 
 namespace rocks::editor {
 
+namespace {
+
+// 편집 World가 생략한 subsystem 형을 Info 한 줄로 남긴다(진단 — Docs/Design/RocksStrata 40.5절
+// 3). 생략이 없으면 아무것도 남기지 않는다.
+void LogSkippedEditorSubsystems(Allocator& allocator, const World& world) noexcept {
+    const Span<const SkippedSubsystem> skipped = world.SkippedSubsystems();
+    if (skipped.Size() == 0) {
+        return;
+    }
+
+    StringBuilder<512> text(allocator);
+    for (usize index = 0; index < skipped.Size(); ++index) {
+        const SkippedSubsystem& item = skipped[index];
+        const Result<void> appended =
+            item.reason == SubsystemSkipReason::MissingDependency
+                ? text.TryAppendFormat("{}{} (missing {})", index == 0 ? "" : ", ", item.name,
+                                       item.missing)
+                : text.TryAppendFormat("{}{} (not wanted)", index == 0 ? "" : ", ", item.name);
+        if (!appended) {
+            Log::Warning(LogEditorBackend,
+                         "The skipped editor World subsystem list could not be written ({Error})",
+                         ErrorCodeName(appended.Error()));
+            return;
+        }
+    }
+
+    Log::Info(LogEditorBackend, "The editor World skipped {Count} subsystems: {Subsystems}",
+              skipped.Size(), text.View());
+}
+
+} // namespace
+
 EditorLevelSession::EditorLevelSession(Allocator& allocator,
                                        const EditorLevelSessionConfig& config) noexcept
     : allocator_(allocator), config_(config), documents_(allocator),
-      commands_(allocator, documents_), structure_(allocator, documents_), listeners_(allocator) {
+      commands_(allocator, documents_), structure_(allocator, documents_),
+      subsystemTypes_(allocator), listeners_(allocator) {
 }
 
 EditorLevelSession::~EditorLevelSession() {
@@ -63,6 +97,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
         document_.Reset();
         world_.Reset();
+        subsystemTypes_.Clear();
         if (auto closed = set.CloseOpened(before.View()); !closed) {
             Log::Warning(LogEditorBackend,
                          "Packages opened for a failed level open could not be closed ({Error})",
@@ -72,11 +107,27 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return error;
     };
 
+    // 모듈 subsystem 형을 모은다(STD219 — 각 형의 shouldCreate가 편집 World를 고른다).
+    subsystemTypes_.Clear();
+    if (config_.subsystemCatalog != nullptr) {
+        if (auto collected = config_.subsystemCatalog->Collect(subsystemTypes_); !collected) {
+            return fail(Move(collected));
+        }
+    } else if (!catalogMissingReported_) {
+        catalogMissingReported_ = true;
+        Log::Info(LogEditorBackend,
+                  "The editor World opens without module subsystems: there is no subsystem "
+                  "catalog");
+    }
+
     WorldDesc desc;
     desc.name = EditorLevelWorldName;
     desc.kind = WorldKind::Editor;
     desc.context = config_.worldContext;
     desc.timeStep = config_.timeStep;
+    desc.objects.names = config_.names;
+    desc.subsystems = subsystemTypes_.View();
+    desc.settings = config_.settings;
     auto madeWorld = UniquePtr<World>::TryMake(allocator_, allocator_, *config_.types, desc);
     if (!madeWorld) {
         return fail(Result<void>::Failure(madeWorld.Error()));
@@ -87,6 +138,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
         return fail(Move(initialized));
     }
 
+    LogSkippedEditorSubsystems(allocator_, *world_);
     auto opened = OpenLevel(allocator_, set, *world_, id, failure);
     if (!opened) {
         return fail(Result<void>::Failure(opened.Error()));
@@ -296,6 +348,7 @@ Result<void> EditorLevelSession::Teardown() noexcept {
     documents_.Unregister(*document_);
     document_.Reset();
     world_.Reset();
+    subsystemTypes_.Clear();
     const AssetId id = levelId_;
     levelId_ = AssetId{};
     openResult_ = LevelOpenResult{};

@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -17,28 +17,51 @@
 4. UE 5.8 `UWorldSubsystem::DoesSupportWorldType` 기본은 Game·Editor·PIE 모두 참이다(`WorldSubsystem.cpp`). 하위 형이 덮어 게임 전용·편집 전용을 고른다.
 5. 지형 답(2026-12-15): Terrain 런타임 모듈은 Navigation처럼 엔진 모듈이고 `TerrainWorldSubsystem`(지형 TN2c)을 `SubsystemCatalogOffer`로 올린다. 편집 World에는 레벨을 열 때부터 Terrain Actor가 있고 등록·이웃 찾기·높이 질의가 이 subsystem을 쓰므로, 형이 레벨 열기 전에 catalog에 있어야 한다(Tryout 첫 Play는 늦다). Editor 모듈 `TerrainEditor`(지형 TN2d — merge flush·저장·열기 hook)도 편집 World를 열기 전에 시작해야 한다. 판정은 기본(게임·편집 모두)이다.
 6. 구조 삭제 undo(17장 STD17·17.11절 `DestroyComponentsRecorded`)는 리플렉션 직렬화 스냅샷이다. Actor 복제·복사·붙여넣기 명령은 아직 없다(36.1절). Tryout World 복제는 `EncodeLevelForTryout`(레벨 패키지 byte)이다.
+7. (개정 3 — 2를 고친다) 엔진 묶음은 셸보다 먼저 선다: RocksStrata `Main.cpp`가 셸 모듈을 적재하기 전에 `StandaloneShaderHost`(UI 셰이더 호스트)를 만들고, 그 생성자가 `StartEngineGroup`(= `StartPhase(PostDefault)` — Default 단계까지의 Editor 모듈도 함께)을 부른다. 셸 시작 뒤 `StartEngineGroup` 측정은 0.003ms(이미 선 묶음의 사용자 수만 오름)였다. 그래서 첫 레벨 열기 전에 엔진 모듈(Terrain 포함)과 Default 단계 Editor 모듈(TerrainEditor)이 이미 서 있고, catalog에 그 형이 있다 — UE 에디터도 시작 때 엔진 모듈을 모두 적재한다. 시작 묶음을 옮길 일이 없다.
+8. (개정 3) 지금 catalog 형 12개 중 다섯은 자기 판정이 있다: `NavigationWorldSubsystem`(Game·Tryout·Editor — 편집은 Dynamic 생성), `PhysicsWorldSubsystem`(Inactive 밖 — 편집은 step 없음), `PrefabSubsystem`(Game), `AiSystem`·`AiPerceptionSystem`(Game·Tryout·Preview — UE `UWorld::CreateAISystem`). 판정 없는 것: `LineBatchSubsystem`·`AvoidanceManager`(World), `LevelLoader`(LevelAssets — 쿠킹 레벨 런타임 로더), `ComponentAssetLoader`(EngineAssets — 컴포넌트 에셋 lease), `AudioWorldSubsystem`(EngineAudio — 재생), `RenderSceneSubsystem`·`BodyMaterialResolverSubsystem`(WorldIntegration — 후자는 `ComponentAssetLoader` 필수 의존). 모두 엔진 Subsystem이 없어도 Initialize가 성공한다(없으면 연결하지 않음).
+10. (개정 4 — 7을 좁힌다) catalog에 형을 올리는 것은 **RocksStrata 호스트 폐포 안에서 시작한 모듈**뿐이다. 지금 폐포(의존으로 닿는 모듈)에는 Navigation·Physics·LevelAssets·EngineAssets·Prefab·World가 있고 WorldIntegration·Ai·EngineAudio는 없다(self-test 측정 — 편집 World 생략 목록이 `ComponentAssetLoader`·`LevelLoader`·`Prefab`뿐). WorldIntegration은 ST9b가 onRequest로 적재한다(37장 37.2절 — 그때 `RenderSceneSubsystem`이 catalog로 편집 World에 들어온다. STD194의 "셸이 subsystem 목록을 준다"는 이 catalog 경로가 맡는다). Ai·EngineAudio를 셸에 들이는 것은 이 장 범위 밖이다(Tryout 게임 기능이 필요할 때 그 단계가 정한다).
+11. (개정 4) 편집 World 객체 Registry에 이름 pool이 없었다(`WorldDesc::objects.names` null — `Engine::CreateWorld`는 엔진 pool을 넣는다). catalog로 Navigation이 편집 World에 들어오자 "The world object registry has no name pool" Warning이 레벨을 열 때마다 났다(area를 이름으로 찾지 못함). 셸 설정 문맥은 다른 pool이라 그 대신 "different name pool" Warning(area 이름을 World pool에 다시 넣음)이 나는데, 이것은 Tryout·게임 World와 같은 기존 동작이다.
+9. (개정 3) 편집 World는 설정 문맥 없이 만든다(`WorldDesc::settings` null) — Navigation·Physics·Avoidance가 프로젝트 설정 대신 기본값을 읽는다. 셸 설정 문맥(`EditorShellArgs::settings`)은 셸이 끝날 때까지 산다.
 
 ### 40.3 결정(권장안)
 
 | 번호 | 결정 |
 |---|---|
 | STD219 | **편집 World도 catalog로 subsystem을 만든다(UE `DoesSupportWorldType`).** World 종류 판정은 기존 `shouldCreate(owner)`로 한다. 기본(판정 없음)은 UE처럼 게임·편집 모두 만든다. 게임에서만 도는 형(Gameplay·Ai 등)은 World 쪽 공용 판정 함수(`WorldSubsystemGameOnly`·`WorldSubsystemEditorOnly`)를 준다. 기본이 바뀌므로 WS1이 지금 catalog의 모든 형을 하나씩 보고 게임 전용을 표시한다. 편집 World는 Tick하지 않으므로(LP-W9) subsystem도 Tick 없이 등록·상태만 쓴다. |
+| STD221 | **편집 World는 셸 설정 문맥을 쓴다(개정 3).** `EditorLevelSessionConfig::settings`로 받아 `WorldDesc::settings`에 넣는다 — Navigation·Physics·Avoidance 등이 게임과 같은 프로젝트 설정으로 편집 World에서 돈다(UE 편집 World도 프로젝트 설정·CVar를 같이 쓴다). World가 Global의 자식 CVar 범위를 만들고 닫을 때 파괴한다(셸 문맥이 편집 세션보다 오래 산다). 없으면(시험 셸) 기본값이다. |
 | STD220 | **native 부가 byte는 형별 hook 표다.** 형이 `write(const Object&, 바이트 쓰기)`·`read(Object&, 바이트 보기)`를 등록하고, 스냅샷·복제가 리플렉션 byte 뒤에 형 이름·길이와 함께 붙인다. 형식과 판 번호는 제공하는 쪽 것이다. 읽기 실패는 `CorruptData`와 Error이고 그 복원은 실패한다(조용히 빈 데이터로 두지 않는다). |
 
 ### 40.4 단계
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| WS1 | 편집 World subsystem(STD219): 세부 설계(엔진 묶음 시작 시점 — 40.2절 2·5: 편집 World에 형을 올리는 엔진 모듈과 그 Editor 모듈은 첫 레벨 열기 전에 시작한다. UE처럼 셸 시작 때 엔진 묶음을 시작하는 쪽과 그런 모듈만 앞 묶음으로 옮기는 쪽을 셸 시작 시간 측정으로 고른다, catalog 찾기 자리, 편집 World `WorldDesc::subsystems`), 공용 판정 함수, 기존 형 표시 | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유), Tryout 회귀 |
+| WS1 | 편집 World subsystem(STD219·STD221): 세부는 40.5절(개정 3 — 시작 묶음은 이미 셸 앞, 40.2절 7) | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유·설정 문맥), World 시험(공용 판정), self-test, Tryout 회귀 |
 | NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷 | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
 | NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte — 레벨 패키지가 같은 데이터를 bulk로 싣는다면(지형 TNR13) 그 길을 따르고 이 단계는 확인만 | Tryout 복제 왕복 |
 | NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
 
 순서: ES4b 뒤 WS1 → NP1 → NP2. NP3은 복제 명령 단계와 같이 간다. 지형 쪽이 먼저 필요하면(TN2f·TN6 착수) 그 단계를 앞으로 당긴다.
 
-### 40.5 개정 이력
+### 40.5 WS1 세부(개정 3)
+
+1. **공용 판정(World).** `World/World.h`의 `WorldSubsystemType` 옆에 `ROCKS_WORLD_API bool WorldSubsystemGameOnly(const void* owner) noexcept`(Game·Tryout — UE `IsGameWorld`)와 `WorldSubsystemEditorOnly`(Editor)를 둔다. `SubsystemShouldCreate`와 같은 꼴이라 `type.shouldCreate`에 그대로 넣는다. 판정이 없으면 지금처럼 World 기본(Game·Editor·Tryout — UE `DoesSupportWorldType` 기본)이다.
+2. **기존 형 표시(40.2절 8).** 자기 판정이 있는 다섯은 그대로 둔다. 판정 없는 형:
+   - 게임 전용(`WorldSubsystemGameOnly`): `LevelLoader`(편집 World의 레벨은 `EditorLevelSession`이 원천 패키지로 연다 — 쿠킹 레벨 런타임 로더는 게임 몫), `ComponentAssetLoader`(편집 World 에셋은 에디터 에셋 세션 — 런타임 lease 로더는 게임 몫), `BodyMaterialResolverSubsystem`(개정 4 — 필수 의존 `ComponentAssetLoader`가 게임 전용이라 편집 World에서는 어차피 `MissingDependency`로 생략되고, World가 그 생략을 Warning으로 알리므로 편집 World를 열 때마다 Warning이 난다. 편집 World 물리는 질의만이라 재질 해석이 없어도 된다).
+   - 둘 다(기본): `AudioWorldSubsystem`(오디오 설계가 편집 World 재생을 시험한다 — `AudioWorldTests` 편집 World scene 해제, UE 편집 World도 audio device를 쓴다. 셸에는 `AudioEngineSubsystem`이 없어 scene 없이 무동작), `LineBatchSubsystem`(편집 World 디버그 선 — UE 편집 World에도 line batcher가 있다), `AvoidanceManager`(UE는 World마다 만든다 — Tick이 없으면 상태만), `RenderSceneSubsystem`(편집 viewport 장면 — ST9b가 쓴다, 엔진 연결이 없으면 광원·시각화 handle이 null).
+3. **catalog 찾기 자리.** `EditorLevelSessionConfig`에 `const WorldSubsystemCatalog* subsystemCatalog`(선택)와 `config::ConfigContext* settings`(선택 — STD221), `NamePool* names`(선택 — 개정 4, 40.2절 11: 편집 World 객체 Registry 이름 pool, 셸은 에셋 타입 세션 pool — 에셋 세션과 같다)를 더한다. `Open`이 World를 만들 때마다 catalog를 세션 소유 배열(`Array<WorldSubsystemType>`)에 `Collect`해 `WorldDesc::subsystems`로 넘긴다(배열은 World가 사는 동안 둔다 — 다음 `Open`·`Close` 때 비운다). `Collect` 실패는 그 오류로 열기 실패다. catalog가 없으면 세션마다 처음 한 번 Info("The editor World opens without module subsystems: there is no subsystem catalog") 뒤 subsystem 없이 연다(시험 셸·도구). 열기 뒤 생략한 형은 Info 한 줄로 이름과 이유를 남긴다(`World::SkippedSubsystems` — 진단).
+4. **셸.** `ShellLevels` 생성자가 `WorldSubsystemCatalog*`(호스트 서비스 `ModuleLoader::Services().Find<WorldSubsystemCatalog>()`)와 셸 설정 문맥을 받아 세션 설정에 넣는다. 엔진 묶음은 Main에서 이미 섰으므로(40.2절 7) 첫 레벨 열기 때 catalog에 엔진 모듈 형이 다 있다. 프로젝트 게임 모듈의 형도 엔진 묶음과 함께 선다(30.4절 6).
+5. **Tick·수명.** 편집 World는 Tick하지 않는다(LP-W9) — subsystem은 Initialize·등록 알림·질의만 쓴다. 모듈이 catalog에서 형을 뗄 때(엔진 묶음 종료) 편집 World가 이미 닫혀 있어야 한다 — 셸이 끝난 뒤 Main이 셰이더 호스트를 내린다.
+6. **시험.**
+   - World: `WorldSubsystemGameOnly`·`EditorOnly`가 종류별로 참·거짓.
+   - EditorBackend: fixture catalog(판정 없음·게임 전용·편집 전용 셋, 게임 전용에 필수 의존하는 넷째)로 연 편집 World에 판정 없음·편집 전용이 있고 게임 전용은 `NotWanted`, 넷째는 `MissingDependency`. 설정 문맥을 주면 `World::Settings()`가 그것, `names`를 주면 `World::Objects().Names()`가 그것. catalog 없음은 Info 한 번과 subsystem 없음. 다시 `Open`해도 같은 목록(배열 재사용).
+   - self-test: 셸 편집 World(New Level 만들기 검사가 연 레벨)에 `NavigationWorldSubsystem`·`PhysicsWorldSubsystem`이 있고(World 연결점 — 내비게이션·물리 장면이 섰다) `LevelLoader`·`ComponentAssetLoader`·`Prefab`이 `NotWanted` 생략 목록에 있으며 `Settings()`가 셸 문맥, 이름 pool이 셸 에셋 pool. `RenderSceneSubsystem`은 ST9b가 WorldIntegration을 적재할 때 이 검사에 더한다(40.2절 10).
+   - 회귀: Tryout 시험·self-test(Tryout World는 게임 전용 형을 그대로 만든다), 게임 World(GameInstance) 시험.
+
+### 40.6 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-15 | 지형 TNR14·TNR15 접수: 사실, STD219·STD220, WS1·NP1–NP3 |
 | 2 | 2026-12-15 | 지형 답: Terrain·TerrainEditor는 첫 레벨 열기 전 시작(40.2절 5), WS1 시작 묶음 선택 |
+| 3 | 2026-12-15 | WS1 세부(40.5절): 엔진 묶음은 Main의 셰이더 호스트가 셸 앞에서 세움(40.2절 7 — 측정, 묶음 옮김 없음), 기존 형 판정 조사(40.2절 8)와 표시, STD221 편집 World 설정 문맥, catalog 찾기 자리·셸 연결·시험 |
+| 4 | 2026-12-16 | WS1 구현 중 정정(40.5절 2·3·6): `AudioWorldSubsystem`은 둘 다(오디오 시험이 편집 World 재생을 본다), `BodyMaterialResolverSubsystem`은 게임 전용(편집 World마다 의존 누락 Warning을 막는다), 호스트 폐포 사실(40.2절 10 — RenderScene은 ST9b), 편집 World 이름 pool(40.2절 11 — `EditorLevelSessionConfig::names`), self-test 항목 |

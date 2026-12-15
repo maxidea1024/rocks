@@ -11,6 +11,7 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/World.h>
+#include <World/WorldSubsystemCatalog.h>
 
 // 편집 레벨 세션이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD60·STD61, UE UEditorEngine
 // 편집 World·FEditorFileUtils::LoadMap·SaveCurrentLevel). 열린 레벨 하나를 편집 World(WorldKind::
@@ -55,6 +56,18 @@ struct EditorLevelSessionConfig {
     ContextId worldContext = EditorLevelWorldContext;
     // 편집 World의 시간 단계다(기본값 — 편집 World는 viewport가 Tick한다, ST9b).
     TimeStepPolicy timeStep{};
+    // 선택 — 편집 World 객체 Registry의 이름 pool이다(에셋 세션과 같은 pool — 셸은 타입 세션
+    // pool, Docs/Design/RocksStrata 40.5절 3). 없으면 pool 없는 Registry라 이름으로 찾는
+    // subsystem(Navigation area 등)이 Warning 뒤 번호로만 쓴다. 이 세션보다 오래 산다.
+    NamePool* names = nullptr;
+    // 선택 — 모듈 World subsystem catalog다(호스트 서비스, Docs/Design/RocksStrata 40장
+    // STD219). 있으면 Open마다 형을 모아 편집 World에 넘긴다(각 형의 shouldCreate가 편집 World를
+    // 고른다). 없으면 subsystem 없이 연다(시험 셸·도구 — 세션마다 처음 한 번 Info). 이 세션보다
+    // 오래 산다.
+    const WorldSubsystemCatalog* subsystemCatalog = nullptr;
+    // 선택 — 편집 World의 설정 문맥이다(STD221 — 셸 설정, WorldDesc::settings). 없으면 설정
+    // 기본값이다. 이 세션보다 오래 살고 같은 게임 스레드가 소유한다.
+    config::ConfigContext* settings = nullptr;
 };
 
 class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
@@ -66,8 +79,9 @@ public:
     EditorLevelSession& operator=(const EditorLevelSession&) = delete;
 
     // id 레벨 패키지를 연다: 열린 레벨이 같은 id면 아무것도 하지 않고 성공이다. 다른 레벨이 열려
-    // 있으면 먼저 닫는다(dirty면 Busy — 물음은 셸 몫, Close(true) 뒤 다시 부른다). 편집 World
-    // 만들기 → OpenLevel(편입 — 읽기 전용이면 IsReadOnly) → WorldDocument + TrackLevels + Start →
+    // 있으면 먼저 닫는다(dirty면 Busy — 물음은 셸 몫, Close(true) 뒤 다시 부른다). catalog 형
+    // 모으기 → 편집 World 만들기(설정의 settings — 생략한 형은 Info 한 줄) → OpenLevel(편입 —
+    // 읽기 전용이면 IsReadOnly) → WorldDocument + TrackLevels + Start →
     // 문서 표 등록 → 세대 오름 → 관찰자 순이다. 실패하면 만든 것을 거꾸로 정리하고 이 호출이 연
     // 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자 그대로). 오류(진단은 failure): 설정에 에셋
     // 세션·Registry가 없거나 에셋 세션이 열리지 않음 NotReady, 앞 레벨 닫기의 오류(Busy 등), World
@@ -190,6 +204,9 @@ private:
     // 문서 표보다 먼저 부순다(멤버 역순).
     EditCommands commands_;
     WorldCommands structure_;
+    // 열린 편집 World에 넘긴 subsystem 형이다(catalog에서 Open마다 다시 모은다 — World보다 먼저
+    // 선언해 World보다 늦게 부순다).
+    Array<WorldSubsystemType> subsystemTypes_;
     UniquePtr<World> world_;
     UniquePtr<WorldDocument> document_;
     AssetId levelId_{};
@@ -197,6 +214,8 @@ private:
     Array<EditorLevelSessionListener*> listeners_;
     AutosaveService* autosave_ = nullptr;
     uint64 generation_ = 0;
+    // catalog 없음 Info를 이미 남겼는지다(세션마다 한 번).
+    bool catalogMissingReported_ = false;
 };
 
 } // namespace rocks::editor

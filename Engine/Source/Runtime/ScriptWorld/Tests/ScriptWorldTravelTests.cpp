@@ -321,8 +321,8 @@ TEST(ScriptWorld_TravelRefusedWhileDestroyIsDeferred) {
     }
 
     CHECK(logs.Contains("the script session is still bound to World Travel, whose destruction is "
-                        "deferred by an outside hold; release the hold before opening another "
-                        "World"));
+                        "deferred (an outside hold, or a tick or hook still running); let that "
+                        "destruction finish before opening another World"));
     REQUIRE(fixture.TravelOut());
     fixture.world = fixture.Make(3);
     REQUIRE(fixture.world);
@@ -356,7 +356,7 @@ TEST(ScriptWorld_TravelRefusedWhileExternalCreationHoldsTheWorld) {
         CHECK(next->Shutdown().IsOk());
     }
 
-    CHECK(logs.Contains("whose destruction is deferred by an outside hold"));
+    CHECK(logs.Contains("whose destruction is deferred (an outside hold"));
     REQUIRE(fixture.TravelOut());
     fixture.world = fixture.Make(3);
     REQUIRE(fixture.world);
@@ -379,7 +379,7 @@ TEST(ScriptWorld_SecondLiveWorldIsRefused) {
     CHECK(next->Shutdown().IsOk());
     CHECK(logs.Contains("a session serves one World at a time; end the bound World with EndWorld "
                         "first"));
-    CHECK(!logs.Contains("deferred by an outside hold"));
+    CHECK(!logs.Contains("whose destruction is deferred"));
 }
 
 } // namespace script_world_travel_tests_file

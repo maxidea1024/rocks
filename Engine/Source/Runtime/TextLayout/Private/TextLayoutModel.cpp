@@ -90,7 +90,9 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
         double breakWidth = 0;
         while (end < clusters.Size() && !clusters[end].hardBreak) {
             const double next = width + clusters[end].advance;
-            if (wrapWidth > 0 && next > innerWrap && end > begin &&
+            // 공백은 폭을 넘어도 줄 끝에 걸친다(UE는 줄 끝 공백을 뺀 TrimmedWidth로 맞춤을 본다 —
+            // TextLayout.cpp 623행). 공백 뒤 글자가 넘치면 그 공백 뒤에서 나눈다.
+            if (wrapWidth > 0 && !clusters[end].whitespace && next > innerWrap && end > begin &&
                 (lastBreak > begin || policy == TextWrapPolicy::WordOrCluster)) {
                 if (lastBreak > begin) {
                     end = lastBreak;
@@ -110,13 +112,21 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 
-        const float measured = static_cast<float>(width);
+        usize trailing = end;
+        double trailingWidth = 0;
+        while (trailing > begin && clusters[trailing - 1].whitespace) {
+            --trailing;
+            trailingWidth += clusters[trailing].advance;
+        }
+
+        // 줄바꿈 폭이 있으면 줄 폭은 내용 + 첫 줄 끝 공백이다(UE WrappedLineWidth — TextLayout.cpp
+        // 753–757행). 나머지 걸친 공백은 정렬·원하는 크기에 넣지 않는다.
+        const double content = width - trailingWidth;
+        const double lineWidth =
+            wrapWidth > 0 && trailing < end ? content + clusters[trailing].advance : width;
+        const float measured = static_cast<float>(lineWidth);
         widest = math::Max(widest, measured);
         const usize first = visual.Size();
-        usize trailing = end;
-        while (trailing > begin && clusters[trailing - 1].resetAtLineEnd) {
-            --trailing;
-        }
 
         const auto levelAt = [&](usize i) noexcept -> uint8 {
             return i < trailing ? clusters[i].bidiLevel : static_cast<uint8>(rightToLeft);
@@ -192,6 +202,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
         if (!pushed) {
             return pushed;
         }
+
+        lines[lines.Size() - 1].contentWidth = static_cast<float>(content);
 
         if (end == clusters.Size()) {
             break;

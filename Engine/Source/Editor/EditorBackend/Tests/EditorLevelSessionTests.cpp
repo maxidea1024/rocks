@@ -1,5 +1,10 @@
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
+#include <Config/ConfigContext.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetOperationRecord.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
@@ -14,13 +19,15 @@
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSubsystemCatalog.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 편집 레벨 세션 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a1): 열기·닫기
 // (세대·관찰자·문서 표), 다른 레벨 열기, dirty 닫기 Busy·버리기, 저장, AssetPackageCloser, 실패
 // 정리, Actor 부착 판정(CheckAttachActor·CheckDetachActor)과 저장 왕복, 에셋 세션
-// CreateLevel(Create 단계 undo·redo).
+// CreateLevel(Create 단계 undo·redo), 편집 World subsystem catalog·설정 문맥(Docs/Design/
+// RocksStrata 40.5절 6 — WS1).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -57,6 +64,138 @@ constexpr int32 ChildScore = 1;
 // 자동 저장 시험 주기(분)와 시작 시각(Unix 초 — 2026-12-11T00:00:00Z)이다.
 constexpr uint32 LevelAutosaveMinutes = 1;
 constexpr int64 LevelAutosaveStartUnixSeconds = 1796947200;
+// 편집 World subsystem 시험의 catalog 제공자 이름과 형 이름이다(40.5절 6).
+constexpr StringView EditorSubsystemOwner = "EditorLevelSessionTests";
+constexpr const char* PlainSubsystemName = "EditorTestPlain";
+constexpr const char* GameOnlySubsystemName = "EditorTestGameOnly";
+constexpr const char* EditorOnlySubsystemName = "EditorTestEditorOnly";
+constexpr const char* GameDependentSubsystemName = "EditorTestGameDependent";
+// 세션 로그 머리말이다(EditorLevelSession.cpp의 Info).
+constexpr StringView NoCatalogPrefix = "The editor World opens without module subsystems";
+constexpr StringView SkippedPrefix = "The editor World skipped";
+// 설정 문맥 Registry 문맥 ID다(시험 전용 고정 값).
+constexpr ContextId EditorSettingContext{0x45444C5653455400ull, 1};
+
+// catalog로 올리는 시험 형이다: 판정 없음(기본 — 편집 World에 생긴다), 게임 전용, 편집 전용,
+// 게임 전용에 필수 의존하는 것(MissingDependency로 생략).
+class PlainEditorTestSubsystem final : public WorldSubsystem {};
+class GameOnlyEditorTestSubsystem final : public WorldSubsystem {};
+class EditorOnlyEditorTestSubsystem final : public WorldSubsystem {};
+class GameDependentEditorTestSubsystem final : public WorldSubsystem {};
+
+// 넷을 올린 catalog다(Add 순서 그대로 Collect된다).
+struct EditorSubsystemCatalog {
+    explicit EditorSubsystemCatalog(Allocator& allocator) noexcept : catalog(allocator) {
+        static const SubsystemKey needsGameOnly[] = {SubsystemKeyOf<GameOnlyEditorTestSubsystem>()};
+        types[0] = MakeSubsystemType<WorldSubsystem, PlainEditorTestSubsystem>(PlainSubsystemName);
+        types[1] = MakeSubsystemType<WorldSubsystem, GameOnlyEditorTestSubsystem>(
+            GameOnlySubsystemName, {}, {}, &WorldSubsystemGameOnly);
+        types[2] = MakeSubsystemType<WorldSubsystem, EditorOnlyEditorTestSubsystem>(
+            EditorOnlySubsystemName, {}, {}, &WorldSubsystemEditorOnly);
+        types[3] = MakeSubsystemType<WorldSubsystem, GameDependentEditorTestSubsystem>(
+            GameDependentSubsystemName, Span<const SubsystemKey>(needsGameOnly));
+        auto added = catalog.Add(EditorSubsystemOwner, Span<const WorldSubsystemType>(types));
+        ready = added.IsOk();
+    }
+
+    WorldSubsystemCatalog catalog;
+    WorldSubsystemType types[4];
+    bool ready = false;
+};
+
+// 초기화한 설정 문맥 하나다. 소멸 순서: 문맥 → Registry → pool → 형식.
+struct EditorSettingScene {
+    EditorSettingScene() noexcept
+        : types(allocator), names(allocator),
+          objects(allocator, types, EditorSettingContext, MakeOptions(names)) {
+        REQUIRE(names.Initialize());
+        auto made = UniquePtr<config::ConfigContext>::TryMake(allocator, allocator, objects,
+                                                              config::ConfigContextOptions{});
+        REQUIRE(made);
+        config = Move(made.Value());
+        REQUIRE(config->Initialize());
+    }
+
+    ~EditorSettingScene() noexcept {
+        config = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+        CHECK(names.Shutdown());
+        CHECK(types.Shutdown());
+    }
+
+    static RegistryOptions MakeOptions(NamePool& pool) noexcept {
+        RegistryOptions options;
+        options.names = &pool;
+        return options;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    NamePool names;
+    ObjectRegistry objects;
+    UniquePtr<config::ConfigContext> config;
+};
+
+// 세션의 catalog 없음·생략 Info를 센다.
+class SessionLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != "EditorBackend" || event.level != LogLevel::Info) {
+            return Result<void>::Success();
+        }
+
+        if (event.message.StartsWith(NoCatalogPrefix, StringComparison::CaseSensitive)) {
+            ++noCatalog;
+        } else if (event.message.StartsWith(SkippedPrefix, StringComparison::CaseSensitive)) {
+            ++skipped;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 noCatalog = 0;
+    uint32 skipped = 0;
+};
+
+// 세션 로그를 받는 수동 로그 시스템이다.
+struct SessionLogs {
+    SessionLogs() noexcept : logs(allocator, MakeConfig()) {
+        started = logs.AddSink(sink) && logs.Start();
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    void Pump() noexcept {
+        (void)logs.Pump();
+    }
+
+    SystemAllocator allocator;
+    SessionLogSink sink;
+    LogSystem logs;
+    bool started = false;
+};
+
+// 편집 World의 생략 목록이 시험 catalog 형 기대와 같은지다: 게임 전용 NotWanted, 넷째는 게임
+// 전용 누락 MissingDependency(이 둘뿐 — 다른 생략 없음).
+bool SkippedAsExpected(const World& world) noexcept {
+    const Span<const SkippedSubsystem> skipped = world.SkippedSubsystems();
+    if (skipped.Size() != 2) {
+        return false;
+    }
+
+    const SkippedSubsystem& first = skipped[0];
+    const SkippedSubsystem& second = skipped[1];
+    return StringView(first.name) == GameOnlySubsystemName &&
+           first.reason == SubsystemSkipReason::NotWanted &&
+           StringView(second.name) == GameDependentSubsystemName &&
+           second.reason == SubsystemSkipReason::MissingDependency &&
+           StringView(second.missing) == GameOnlySubsystemName;
+}
 
 class CountingListener final : public EditorLevelSessionListener {
 public:
@@ -84,7 +223,8 @@ struct LevelScene {
         levels.Reset();
     }
 
-    bool Start(AssetEnv& env) noexcept {
+    bool Start(AssetEnv& env, const WorldSubsystemCatalog* catalog = nullptr,
+               config::ConfigContext* settings = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
             !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
@@ -96,6 +236,10 @@ struct LevelScene {
         EditorLevelSessionConfig config;
         config.assets = &base.session;
         config.types = &env.types;
+        // 셸처럼 에셋 세션과 같은 이름 pool이다(40.5절 3).
+        config.names = &env.names;
+        config.subsystemCatalog = catalog;
+        config.settings = settings;
         auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
         if (!made) {
             return false;
@@ -502,6 +646,70 @@ TEST(EditorAssetSession_CreateLevel) {
 
     CHECK(session.CreateLevel("/Engine/NewLevel", report).Error() == ErrorCode::InvalidArgument);
     CHECK(!session.CreateLevel("/Game/Bad Name?", report));
+}
+
+// 40.5절 6(WS1 — STD219·STD221): catalog를 주면 편집 World가 판정 없음·편집 전용 형을 만들고
+// 게임 전용은 NotWanted, 그것에 필수 의존하는 형은 MissingDependency로 생략한다(Info 한 줄).
+// 설정 문맥을 주면 World::Settings()가 그것이고, 객체 Registry 이름 pool은 설정의 names다. 다른
+// 레벨로 다시 열어도(배열 재사용) 같은 목록이고, 닫으면 World가 없다.
+TEST(EditorLevelSession_SubsystemCatalogAndSettings) {
+    EditorSettingScene settings;
+    SessionLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditorSubsystemCatalog catalog(env.allocator);
+    REQUIRE(catalog.ready);
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env, &catalog.catalog, settings.config.Get()));
+    EditorLevelSession& levels = *scene.levels;
+
+    const uint64 levelIds[] = {MainLevelId, OtherLevelId};
+    for (const uint64 id : levelIds) {
+        REQUIRE(levels.Open(FixedId(id)));
+        World& world = *levels.GetWorld();
+        CHECK(world.Kind() == WorldKind::Editor);
+        CHECK(world.GetSubsystem<PlainEditorTestSubsystem>() != nullptr);
+        CHECK(world.GetSubsystem<EditorOnlyEditorTestSubsystem>() != nullptr);
+        CHECK(world.GetSubsystem<GameOnlyEditorTestSubsystem>() == nullptr);
+        CHECK(world.GetSubsystem<GameDependentEditorTestSubsystem>() == nullptr);
+        CHECK(SkippedAsExpected(world));
+        CHECK(world.Settings() == settings.config.Get());
+        CHECK(world.Objects().Names() == &env.names);
+    }
+
+    logs.Pump();
+    CHECK(logs.sink.skipped == 2);
+    CHECK(logs.sink.noCatalog == 0);
+    REQUIRE(levels.Close());
+    CHECK(levels.GetWorld() == nullptr);
+}
+
+// 40.5절 3: catalog가 없으면 subsystem 없이 열고(설정도 없으면 Settings() null) 세션마다 처음 한
+// 번만 Info를 남긴다.
+TEST(EditorLevelSession_NoCatalogOpensWithoutSubsystems) {
+    SessionLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env));
+    EditorLevelSession& levels = *scene.levels;
+
+    const uint64 levelIds[] = {MainLevelId, OtherLevelId};
+    for (const uint64 id : levelIds) {
+        REQUIRE(levels.Open(FixedId(id)));
+        World& world = *levels.GetWorld();
+        CHECK(world.GetSubsystem<PlainEditorTestSubsystem>() == nullptr);
+        CHECK(world.SkippedSubsystems().Size() == 0);
+        CHECK(world.Settings() == nullptr);
+    }
+
+    logs.Pump();
+    CHECK(logs.sink.noCatalog == 1);
+    CHECK(logs.sink.skipped == 0);
 }
 
 } // namespace editor_level_session_tests_file
