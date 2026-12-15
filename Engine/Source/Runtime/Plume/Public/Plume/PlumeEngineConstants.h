@@ -26,9 +26,9 @@ ROCKS_PLUME_API Span<const PlumeEngineConstant> PlumeEngineConstants() noexcept;
 // 이름으로 찾는다(byte 비교 — 매개변수 이름은 대소문자를 구별한다). 없으면 nullptr다.
 ROCKS_PLUME_API const PlumeEngineConstant* FindPlumeEngineConstant(StringView name) noexcept;
 
-// 상수의 타입이다. 엔진 타입(PlumeExecutionState·PlumeEmitterId)이면 먼저 등록한다
-// (RegisterPlumeEngineTypes — 같은 정의 재등록은 같은 번호). 오류: 엔진 타입 등록 실패(OutOfMemory·
-// CapacityExceeded), 표의 타입 이름을 찾지 못하면 NotFound(표 결함).
+// 상수의 타입이다. 엔진 타입(PlumeEngineTypes.h — 실행 상태·이미터 번호·enum 타입)이면 먼저
+// 등록한다 (RegisterPlumeEngineTypes — 같은 정의 재등록은 같은 번호). 오류: 엔진 타입 등록
+// 실패(OutOfMemory· CapacityExceeded), 표의 타입 이름을 찾지 못하면 NotFound(표 결함).
 ROCKS_PLUME_API Result<PlumeTypeId>
 PlumeEngineConstantType(const PlumeEngineConstant& constant) noexcept;
 

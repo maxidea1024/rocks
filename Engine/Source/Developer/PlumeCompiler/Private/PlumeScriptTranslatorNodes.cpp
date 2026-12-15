@@ -23,8 +23,7 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-// 사용 선택(입자 단계)·대상 선택(CPU VM)이 고르는 경우 번호다(경우 이름 표의 첫 칸).
-constexpr uint32 NodeParticleUsageCase = 0;
+// 대상 선택(CPU VM)이 고르는 경우 번호다(경우 이름 표의 첫 칸).
 constexpr uint32 NodeCpuTargetCase = 0;
 
 // If·Select bool의 경우 수(참·거짓)다. StaticSwitch caseCount 기본값도 같다(UE 기본 bool).
@@ -126,7 +125,7 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
     case PlumeNodeKind::StaticSwitch:
         return LowerStaticSwitch(node);
     case PlumeNodeKind::UsageSelect:
-        return PassCase(node, NodeParticleUsageCase, false);
+        return PassCase(node, UsageCase(node), false);
     case PlumeNodeKind::TargetSelect:
         return PassCase(node, NodeCpuTargetCase, false);
     case PlumeNodeKind::Convert:
@@ -141,6 +140,8 @@ bool PlumeScriptTranslator::LowerNode(uint32 node) noexcept {
         return LowerCustomCode(node);
     case PlumeNodeKind::Assignment:
         return LowerAssignment(node);
+    case PlumeNodeKind::EmitterRef:
+        return LowerEmitterRef(node);
     default:
         break;
     }
@@ -223,6 +224,13 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
     const bool parameter =
         caller != FrontNone && exposed.Value() && inputUsage == PlumeInputUsage::Parameter;
     if (type.type == PlumeTypes::ParameterMap) {
+        // 이미터 틀의 맵 뿌리는 EmitterRef InputMap 값(입구 가리기 뒤)이다(06.12.11 PU4e1).
+        const FrontFrame& frame = frames_[nodes_[node].frame];
+        if (caller == FrontNone && frame.emitterRef != FrontNone) {
+            AddOutput(node, output->key, frame.mapRoot);
+            return true;
+        }
+
         // 맵을 받는 피호출인데 호출에 맵 핀이 없으면 낡은 호출이다(빈 맵으로 대신하지 않는다).
         const nodegraph::PinDescriptor* callerMap =
             parameter ? FindPin(caller, sourcePin_) : nullptr;
@@ -245,6 +253,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
     if (parameter) {
         return LowerFunctionInput(node, caller, name.Value(), type, required.Value(),
                                   defaultBytes.Value());
+    }
+
+    // 단계 틀 Parameter Input도 컴파일 상수다(UE GetParameter — 06.12.11 PU4e1).
+    uint32 constant = FrontNone;
+    if (caller == FrontNone && inputUsage == PlumeInputUsage::Parameter &&
+        ReadCompileConstant(node, name.Value(), type, graphNode.id, output->key, false, constant)) {
+        AddOutput(node, output->key, constant);
+        return true;
     }
 
     uint32 defaultValue = FrontNone;
@@ -274,8 +290,10 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
             value = ReadExternal(nameText.Value(), type.type, graphNode.id, output->key);
             break;
         case PlumeInputUsage::Attribute:
-            value = ReadAttribute(name.Value(), nameText.Value(), type.type, defaultValue,
-                                  graphNode.id, output->key);
+            value = InstanceReadsParticles(nameText.Value(), graphNode.id, output->key)
+                        ? ErrorValue()
+                        : ReadAttribute(name.Value(), nameText.Value(), type.type, defaultValue,
+                                        graphNode.id, output->key);
             break;
         default:
             Report(PlumeCompileMessageCode::UnsupportedFeature, graphNode.id, output->key,
@@ -336,6 +354,13 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         ++outputIndex;
+        // 컴파일 상수는 사슬 쓰기보다 먼저다(별칭 전 이름 — 06.12.11 PU4e1).
+        uint32 constant = FrontNone;
+        if (!mapFailed && ReadCompileConstant(node, pin.key, type, id, pin.key, true, constant)) {
+            AddOutput(node, pin.key, constant);
+            continue;
+        }
+
         // 맵 이름은 별칭을 푼 이름이다(6.12.7절). 즉시 상수 후보: 별칭 전 Module. 이름, 깊이 ≤ 1,
         // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만). 맵 입력이 오류여도 이름은 모은다
         // (앞 코드 노드가 모르는 이름으로 실패해도 이 타입으로 모으기를 다시 한다).
@@ -363,7 +388,7 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         } else if (type.isStatic) {
             NameLease lease;
             StringBuilder<> rapid(allocator_);
-            if (candidate && !RapidName(NameText(name, lease), rapid)) {
+            if (candidate && !RapidName(node, NameText(name, lease), rapid)) {
                 outOfMemory_ = true;
                 return true;
             }
@@ -375,7 +400,7 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
             value =
                 defaultValue != FrontNone
                     ? defaultValue
-                    : ReadRapidParameter(name, type.type, values_[map].map,
+                    : ReadRapidParameter(node, name, type.type, values_[map].map,
                                          storedValid ? stored : Span<const uint8>(), id, pin.key);
         } else {
             value = ReadParameter(name, type.type, values_[map].map, defaultValue, id, pin.key);
@@ -433,7 +458,7 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
             return true;
         }
 
-        head = WriteParameter(head, name, value, id, pin.key);
+        head = WriteParameter(node, head, name, pin.key, value, id, pin.key);
     }
 
     AddOutput(node, destPin_, MakeMap(head));
@@ -442,8 +467,9 @@ bool PlumeScriptTranslator::LowerMapSet(uint32 node) noexcept {
 
 bool PlumeScriptTranslator::LowerOutput(uint32 node) noexcept {
     // 피호출 출력은 커밋하지 않고 틀 결과다: 입력 핀 값을 그 핀 이름의 출력으로 둔다(모듈은
-    // Source 맵, 함수·동적 입력은 outputs 핀 — 6.12.7절).
-    if (CallerOf(node) != FrontNone) {
+    // Source 맵, 함수·동적 입력은 outputs 핀 — 6.12.7절). 이미터 틀 출력도 틀 결과다(EmitterRef의
+    // OutputMap — 06.12.11 PU4e1).
+    if (CallerOf(node) != FrontNone || frames_[nodes_[node].frame].emitterRef != FrontNone) {
         if (!RequireInputs(node)) {
             return false;
         }
@@ -765,15 +791,22 @@ bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
                               : Result<bool>::Failure(reader.Error());
     auto parameter = reader ? reader.Value().ReadText("inputParameter")
                             : Result<StringView>::Failure(reader.Error());
+    auto switchConstant = reader ? reader.Value().ReadText("switchConstant")
+                                 : Result<StringView>::Failure(reader.Error());
     auto enumName =
         reader ? reader.Value().ReadText("enumType") : Result<StringView>::Failure(reader.Error());
-    if (!switchType || !exposeAsPin || !parameter || !enumName) {
+    if (!switchType || !exposeAsPin || !parameter || !enumName || !switchConstant) {
         Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, Name(), StringView());
         return FailOutputs(node);
     }
 
     int32 selector = 0;
-    if (exposeAsPin.Value()) {
+    if (!switchConstant.Value().IsEmpty()) {
+        // 컴파일러가 정하는 switch는 핀·매개변수보다 먼저다(UE IsSetByCompiler — 06.12.11절).
+        if (!SwitchConstantSelector(node, switchConstant.Value(), selector)) {
+            return FailOutputs(node);
+        }
+    } else if (exposeAsPin.Value()) {
         const nodegraph::PinDescriptor* pin = FindPin(node, selectorPin_);
         if (pin == nullptr) {
             Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, selectorPin_,

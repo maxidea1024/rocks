@@ -1,5 +1,6 @@
 #include "PlumeCompilerAllocator.h"
 #include "PlumeScriptTranslator.h"
+#include "PlumeTranslatorNames.h"
 
 #include <Core/Move.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -18,6 +19,87 @@ bool CompilerAddMessage(PlumeCompiledScript& result, PlumeCompileMessageCode cod
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
+}
+
+// 이미터 이름이 식별자 꼴(첫 글자 ASCII 영문자·_, 나머지 영문자·숫자·_)이고 예약 이름공간 첫
+// 마디가 아닌가(06.12.11 PU4e1 — PUD89).
+bool CompilerValidEmitterName(StringView name) noexcept {
+    if (name.IsEmpty()) {
+        return false;
+    }
+
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        const char c = name.Data()[index];
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        const bool digit = c >= '0' && c <= '9';
+        if (!letter && (index == 0 || !digit)) {
+            return false;
+        }
+    }
+
+    for (const StringView reserved : plume_compiler_detail::TranslatorReservedNamespaces) {
+        if (EqualsIgnoringAsciiCase(name, reserved)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool CompilerIsInstanceRole(PlumeScriptRole role) noexcept {
+    return role == PlumeScriptRole::SystemSpawn || role == PlumeScriptRole::SystemUpdate ||
+           role == PlumeScriptRole::EmitterSpawn || role == PlumeScriptRole::EmitterUpdate;
+}
+
+// 이미터 이름 검사다(InvalidEmitterName·DuplicateEmitter). 오류가 있으면 valid가 거짓이다. false는
+// 할당 실패뿐이다.
+bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompiledScript& result,
+                           bool& valid) noexcept {
+    valid = true;
+    const bool standalone = request.role == PlumeScriptRole::EmitterSpawn ||
+                            request.role == PlumeScriptRole::EmitterUpdate;
+    const bool systemStage = request.role == PlumeScriptRole::SystemSpawn ||
+                             request.role == PlumeScriptRole::SystemUpdate;
+    // 시스템 단계에는 이미터 이름이 없다(있으면 시스템 틀에 이미터 별칭이 걸린다 — 조용한 의미
+    // 바꿈을 막는다).
+    const bool unexpected = systemStage && !request.emitterName.IsEmpty();
+    if (unexpected || ((standalone || !request.emitterName.IsEmpty()) &&
+                       !CompilerValidEmitterName(request.emitterName))) {
+        valid = false;
+        if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
+                                request.emitterName)) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < request.emitters.Size(); ++index) {
+        const PlumeStageEmitter& emitter = request.emitters[index];
+        if (!CompilerValidEmitterName(emitter.name)) {
+            valid = false;
+            if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
+                                    emitter.name)) {
+                return false;
+            }
+
+            continue;
+        }
+
+        bool duplicate = false;
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            duplicate = duplicate || request.emitters[earlier].id == emitter.id ||
+                        EqualsIgnoringAsciiCase(request.emitters[earlier].name, emitter.name);
+        }
+
+        if (duplicate) {
+            valid = false;
+            if (!CompilerAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
+                                    emitter.name)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 // IR 조립기·VM 백엔드 거부의 메시지다: 한도 초과는 스크립트 크기, 나머지는 컴파일러 결함이다.
@@ -162,8 +244,10 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
     using Out = Result<PlumeCompiledScript>;
     Allocator& allocator = detail::PlumeCompilerAllocator();
     PlumeCompiledScript result;
+    // 입자 생성·갱신과 시스템·이미터 생성·갱신 여섯이다(06.12.11 PU4e1 — 나머지는 PUD84).
+    const bool instance = CompilerIsInstanceRole(request.role);
     if (request.role != PlumeScriptRole::ParticleSpawn &&
-        request.role != PlumeScriptRole::ParticleUpdate) {
+        request.role != PlumeScriptRole::ParticleUpdate && !instance) {
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedRole, StringView())) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
@@ -171,7 +255,17 @@ Result<PlumeCompiledScript> CompilePlumeScript(const PlumeScriptCompileRequest& 
         return Out::Success(Move(result));
     }
 
-    if (request.target != PlumeSimTarget::Cpu) {
+    bool emittersValid = true;
+    if (!CompilerCheckEmitters(request, result, emittersValid)) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (!emittersValid) {
+        return Out::Success(Move(result));
+    }
+
+    // 시스템·이미터 단계는 늘 CPU로 컴파일한다(UE 시스템 스크립트 — 요청 target을 보지 않는다).
+    if (!instance && request.target != PlumeSimTarget::Cpu) {
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget, StringView())) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
