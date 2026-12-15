@@ -24,7 +24,7 @@
 //   desc.settings = &settings.Context();          // 처리기가 읽는 물리·navigation 설정
 //   desc.deviceBackend = "D3D12";
 //   desc.deviceShaderFormat = "D3D12_SM6";       // EngineShaderFormat(장치 backend)
-//   desc.shaderTypes = &shaders.Registry();       // Freeze된 등록부(없으면 구독자 없음)
+//   desc.shaderTypes = &shaders.Registry();       // 첫 Tick 전 Freeze될 등록부(없으면 구독자 없음)
 //   EditorAssetSourceHost host;
 //   if (auto started = host.Start(desc); !started) { ... }
 //
@@ -107,15 +107,16 @@ struct EditorAssetSourceHostDesc {
     ObjectRegistry* configRegistry = nullptr;
     ObjectAccessContext configAccess{};
     // 엔진 설정 디렉터리다. 비면 `<layout 엔진 디렉터리>/Config`이고 둘 다 없으면 InvalidArgument다
-    // (시험은 메모리 파일 시스템 경로 "Engine/Config"). 프로젝트 설정 디렉터리는 늘
-    // layout.ConfigDirectory()다.
+    // (시험은 메모리 파일 시스템 배치 루트 아래 절대 경로 "<root>/Engine/Config"). 프로젝트 설정
+    // 디렉터리는 늘 layout.ConfigDirectory()다.
     StringView engineConfigDirectory{};
     // 처리기가 읽는 설정 문맥이다(필수 — 물리·navigation 설정).
     config::ConfigContext* settings = nullptr;
     // 장치 backend 이름과 그 엔진 셰이더 형식(RenderBase EngineShaderFormat 값)이다(필수).
     StringView deviceBackend{};
     StringView deviceShaderFormat{};
-    // Freeze된 셰이더 타입 등록부다(null이면 머티리얼 구독자를 붙이지 않는다 — STD214).
+    // 셰이더 타입 등록부다(null이면 머티리얼 구독자를 붙이지 않는다 — STD214). 구독자는 Tick
+    // 안에서만 읽으므로 Start 때는 Freeze 전이어도 되고 첫 Tick 전에는 Freeze돼 있어야 한다.
     const shader::ShaderTypeRegistry* shaderTypes = nullptr;
     // 호스트 프로필 플랫폼 이름이다(빈 값이면 호스트 플랫폼 — ReadHostTargetProfile 인자).
     StringView platform{};

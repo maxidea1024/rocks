@@ -409,7 +409,7 @@ struct ScriptClassOps {
         return SharedRecordIn(context.share->RuntimeForDomain(handle.registry), context.shared);
     }
 
-    // record에서 context 필드의 기록이다(28장 32.7절 b-D3): 번호 칸이 같은 FieldId면 그 칸이고,
+    // record에서 context 필드의 기록이다(29장 32.7절 b-D3): 번호 칸이 같은 FieldId면 그 칸이고,
     // 아니면(R2 reload가 필드를 더하거나 빼 번호가 밀렸다 — 옛 revision 함수표) FieldId로 찾는다.
     // 없으면(지운 필드) null이다.
     static const ScriptFieldRecord* FieldIn(const ScriptClassRecord& record,
@@ -448,7 +448,7 @@ struct ScriptClassOps {
         }
 
         // 같은 FieldId라도 형식이나 담은 struct revision이 바뀌었으면 옛 함수표의 칸 해석이 맞지
-        // 않는다(28장 32.15절 b4b-D7).
+        // 않는다(29장 32.15절 b4b-D7).
         if (found != &context && !SameFieldShape(*found, context)) {
             Log::Error(LogScriptClass,
                        "Sparks field {Field} of class {Class} changed its type (the object still "
@@ -857,7 +857,7 @@ struct ScriptClassOps {
             slot.values[0] = previous;
         }
 
-        // 엔진 경로 쓰기도 reload가 지킬 값이다(SparksReload K5 — 28장 32.8절).
+        // 엔진 경로 쓰기도 reload가 지킬 값이다(SparksReload K5 — 29장 32.8절).
         session.MarkHostWrite(slot.instance, slot.bank, slot.at,
                               slot.bank == ScalarBank ? static_cast<uint32>(slot.count) : 1);
         WritePrepared(prepared, slot);
@@ -3917,7 +3917,7 @@ struct ScriptClassOps {
                                Object&) noexcept {
         const ScriptClassRecord& context = *static_cast<const ScriptClassRecord*>(self.context);
         ScriptClassRecord* resolved = ClassForHandle(context, handle);
-        // 재생성 종료 동안 바뀌는 클래스의 새 객체는 만들지 않는다(28장 32.44절 c4c-D1). 이번
+        // 재생성 종료 동안 바뀌는 클래스의 새 객체는 만들지 않는다(30장 32.44절 c4c-D1). 이번
         // reload가 더한 클래스는 확정 전이라 공유 번호로 찾지 못한다 — 등록 문맥 기록으로 본다
         // (32.51절 c5a2-D4).
         const ScriptRuntime* const owner =
@@ -4761,7 +4761,7 @@ struct ScriptClassOps {
                                       StringBuilderBase& reason) noexcept {
         const sparks::BytecodeModule& bytecode = linked.Module();
         TypeRegistry& types = *runtime.types_;
-        // revision 모드(28장 32.15절 b4b-D3)는 바뀐·새 enum만 새 기록으로 준비한다.
+        // revision 모드(29장 32.15절 b4b-D3)는 바뀐·새 enum만 새 기록으로 준비한다.
         ScriptValueRevision* const revision = runtime.valueRevision_;
         for (const sparks::BytecodeType& type : bytecode.types) {
             if (type.kind != sparks::BytecodeTypeKind::Enum ||
@@ -5037,7 +5037,7 @@ struct ScriptClassOps {
             return type.kind == sparks::BytecodeTypeKind::Struct &&
                    (type.flags & sparks::BytecodeTypeDeclared) != 0;
         };
-        // revision 모드(28장 32.15절 b4b-D3)는 바뀐·새 struct만 등록한다. 나머지는 지금 기록이
+        // revision 모드(29장 32.15절 b4b-D3)는 바뀐·새 struct만 등록한다. 나머지는 지금 기록이
         // 있으면 등록됨, 없으면(전에 건너뜀) 건너뜀이다.
         const ScriptValueRevision* const revision = runtime.valueRevision_;
         for (uint32 index = 0; revision != nullptr && index < bytecode.types.Size(); ++index) {
@@ -5831,7 +5831,7 @@ struct ScriptClassOps {
         return result;
     }
 
-    // 값 타입 준비(28장 32.15절 b4b-D3 — runtime.valueRevision_이 가리키는 동안): 모듈의 바뀐·새
+    // 값 타입 준비(29장 32.15절 b4b-D3 — runtime.valueRevision_이 가리키는 동안): 모듈의 바뀐·새
     // enum·struct를 revision 모드로 등록하고, 지금 기록이 있는 바뀐 struct를 건너뛰었으면(새
     // revision을 등록하지 못한다) 그 사유로 거부한다.
     static Result<void> StageValueTypes(ScriptRuntime& runtime,
@@ -5865,7 +5865,7 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
-    // stage가 있으면 준비 모드다(28장 32.7절 b-D4 — StageScriptClass).
+    // stage가 있으면 준비 모드다(29장 32.7절 b-D4 — StageScriptClass).
     static Result<void> Register(ScriptRuntime& runtime, const sparks::VmLinkedModule& linked,
                                  uint32 classIndex, const Array<SkippedStruct>& skipped,
                                  StringBuilderBase& reason,
@@ -6911,7 +6911,7 @@ Result<void> ScriptRuntime::RegisterClasses(const sparks::VmLinkedModule& linked
     }
 
     // 레코드 대조(SR-D13): 등록한 클래스마다 탐침 객체로 본다 — 어긋나면 등록을 되돌린다. 합류는
-    // 등록 runtime이 이미 보았다(같은 bytecode). reload의 추가 모듈은 탐침하지 않는다(28장 32.26절
+    // 등록 runtime이 이미 보았다(같은 bytecode). reload의 추가 모듈은 탐침하지 않는다(29장 32.26절
     // b6-D2 — 탐침은 수집 전까지 instance로 남는다, 32.8절).
     for (usize at = first; at < classes_.Size() && !joining_ && !reloadRegistering_; ++at) {
         if (auto probed = ProbeDefaults(*classes_[at], reason); !probed) {

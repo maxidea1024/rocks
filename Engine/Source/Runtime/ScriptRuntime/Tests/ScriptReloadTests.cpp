@@ -1033,7 +1033,7 @@ bool Applied(const Result<ScriptReloadReport>& report, Bench& bench) noexcept {
     return report || FailWith("reload", bench.reason.View());
 }
 
-// share의 모든 runtime을 program으로 한 요청에 reload한다(28장 32.22절 b5-D1 — 거부 사유는 bench의
+// share의 모든 runtime을 program으로 한 요청에 reload한다(29장 32.22절 b5-D1 — 거부 사유는 bench의
 // reason에 쓴다).
 Result<ScriptReloadReport> ShareReload(ScriptTypeShare& share, Bench& bench,
                                        const Program& program) noexcept {
@@ -2342,7 +2342,7 @@ TEST(ScriptReload_SharedAllocationFailures) {
     CHECK(failures > 0);
 }
 
-// R3 모양 변경 — instance 없음(28장 32.30절 EI6c1): 기반 클래스를 바꾼 revision은 instance가
+// R3 모양 변경 — instance 없음(30장 32.30절 EI6c1): 기반 클래스를 바꾼 revision은 instance가
 // 없으면 새 revision으로 등록되고(새 기반 클래스 추가), 새 객체는 새 기반 필드를 갖는다. instance가
 // 생긴 뒤 기반을 되돌리면 Unsupported다(재생성 — EI6c4).
 TEST(ScriptReload_R3WithoutInstances) {

@@ -159,7 +159,7 @@ TEST(ScriptEventBind_RefusesAndShares) {
 }
 
 // 주인이 Sparks 클래스인 안정 ID 이벤트는 거부한다(컴파일러는 엔진 이벤트에만 ID를 싣는다 —
-// ScriptRuntime 28장 32.69절 c5d4-D3).
+// ScriptRuntime 31장 32.69절 c5d4-D3).
 TEST(ScriptEventBind_RefusesSparksOwner) {
     SystemAllocator allocator;
     TypeRegistry types(allocator);

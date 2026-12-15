@@ -16,7 +16,7 @@ constexpr uint8 VmFieldRemoved = 0; // 어느 새 필드의 원천도 아니다
 constexpr uint8 VmFieldMoved = 1;   // 타입·형태·배치가 같은 새 필드로 옮긴다
 constexpr uint8 VmFieldLost = 2;    // 새 필드의 원천이지만 형식이 바뀌었다(새 기본값)
 // 새 필드의 원천이고 표기·배치는 같지만 Sparks enum·struct 배치가 바뀌었다(값 변환 — ScriptRuntime
-// 28장 32.18절 EI6b4c). 옛 코드의 필드 번역은 닿지 않는다(fieldMap 없음 — 손실처럼 필드 깨짐).
+// 29장 32.18절 EI6b4c). 옛 코드의 필드 번역은 닿지 않는다(fieldMap 없음 — 손실처럼 필드 깨짐).
 constexpr uint8 VmFieldConverted = 3;
 
 // 변환되는 필드 하나의 slot 상한이다(`E?` Scalar 2 — 그 밖은 1).
@@ -153,7 +153,7 @@ Result<void> VmSession::PlanReload(Span<const VmReloadModule> modules,
         return VmReject(reason, "the reload set is empty");
     }
 
-    // 떠날 instance(R3 재생성 — ScriptRuntime 28장 32.40절 c4-D3)는 붙어 있어야 한다. 판정은 bit
+    // 떠날 instance(R3 재생성 — ScriptRuntime 30장 32.40절 c4-D3)는 붙어 있어야 한다. 판정은 bit
     // 표로 본다(instance·클래스 수에 비례 — 32.46절 c4d-D4).
     Array<uint64> leavingBits(*allocator_);
     if (!leaving.IsEmpty() && !leavingBits.TryResize(instances_.Size() / VmWrittenWordBits + 1)) {
@@ -1241,7 +1241,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan, VmReloadGate g
     // 새 클래스의 기본값 레코드를 만든다(새 `$init`을 그 클래스 임시 저장소로 — 5절). 실패는
     // 할당자 오류, fault는 기본값 레코드 재합성 실패라 InvalidArgument다. 소유 component 생성
     // (`let X = Component(...)`)은 초기값 캡처처럼 초안으로 받고 그 자리는 null로 두되 초안 자리로
-    // 표시한다(ScriptRuntime 28장 32.49절 c5a-D1·32.51절 c5a2-D1 — 그 필드는 쓰기 bit가 없어도 옛
+    // 표시한다(ScriptRuntime 31장 32.49절 c5a-D1·32.51절 c5a2-D1 — 그 필드는 쓰기 bit가 없어도 옛
     // 값(선언 subobject handle)을 옮긴다, 구성이 바뀐 클래스의 instance는 재생성된다). host 호출은
     // 막지 않는다(캡처 표지 없이 초안 기록만 연다).
     auto defaultsOf = [&](const VmLinkedModule* fresh, uint32 classIndex,

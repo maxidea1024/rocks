@@ -50,7 +50,7 @@ Result<void> ReloadAppendString(Array<uint8>& out, const sparks::BytecodeModule&
 }
 
 // 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
-// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(28장 32.13절 b4).
+// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(29장 32.13절 b4).
 Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
                                        const sparks::BytecodeType& type) noexcept {
     const uint8 kind = static_cast<uint8>(type.kind);
@@ -112,7 +112,7 @@ StringView ReloadModulePath(const sparks::BytecodeModule& module) noexcept {
 
 // part를 total에 더한다(공유 요청의 runtime 합계 — 32.22절 b5-D3). Start 다시 부르기 오류는 첫
 // 것이다.
-// 재생성 값 보고 한 줄이다(28장 32.46절 c4d-D8 — 재생성이 있을 때만).
+// 재생성 값 보고 한 줄이다(30장 32.46절 c4d-D8 — 재생성이 있을 때만).
 void ReloadLogRegeneration(const ScriptReloadReport& report) noexcept {
     if (report.regenerated == 0 && report.regenerationLost == 0) {
         return;
@@ -529,7 +529,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     Array<const sparks::VmLinkedModule*> targets(*allocator_);
     Array<sparks::VmReloadModule> pairs(*allocator_);
     usize appended = 0;
-    // R3 재생성 작업(28장 32.42절 c4b-D3)이다. 공유 요청은 사슬이 쥔 runtime 몫을 쓰고
+    // R3 재생성 작업(30장 32.42절 c4b-D3)이다. 공유 요청은 사슬이 쥔 runtime 몫을 쓰고
     // 끝·되살리기를 ScriptTypeShare에 맡긴다(32.44절 c4c-D2·D3).
     detail::ScriptRegeneration regeneration(*allocator_);
     detail::ScriptRegeneration* const work =

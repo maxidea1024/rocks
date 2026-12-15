@@ -196,7 +196,7 @@ TEST(ObjectOrigin_SetRejectsFixedOrigins) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
-// 재생성 출처(ScriptRuntime 28장 32.76절 c6a2-D6): SetRegenerationOrigin은 ClassSubobject도 받고
+// 재생성 출처(ScriptRuntime 32장 32.76절 c6a2-D6): SetRegenerationOrigin은 ClassSubobject도 받고
 // 그 뒤 일반 Create가 그 출처다. 다른 출처는 SetCreationOrigin과 같고, 모르는 값과 닫힌
 // 트랜잭션은 거부한다. SetCreationOrigin은 여전히 ClassSubobject를 거부한다.
 TEST(ObjectOrigin_RegenerationOriginAcceptsClassSubobject) {

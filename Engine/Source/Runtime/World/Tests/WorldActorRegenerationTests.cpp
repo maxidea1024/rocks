@@ -84,7 +84,7 @@ public:
     explicit RegenActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
 
-    // 반사 밖 시험 handle이다(재생성 handle 옮기기 재정의 — 28장 32.63절 c5d-D1).
+    // 반사 밖 시험 handle이다(재생성 handle 옮기기 재정의 — 31장 32.63절 c5d-D1).
     ObjectHandle buddy;
 
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override {
@@ -118,7 +118,7 @@ public:
     explicit RegenScene(Allocator& allocator) noexcept : SceneComponent(allocator) {
     }
 
-    // 반사 밖 시험 handle이다(component 재정의 경로 — 28장 32.65절).
+    // 반사 밖 시험 handle이다(component 재정의 경로 — 31장 32.65절).
     ObjectHandle mate;
 
     uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override {
@@ -909,7 +909,7 @@ TEST(ActorRegeneration_ComponentChecksLeaveWorldUnchanged) {
 }
 
 // 편집 World의 component는 등록까지만 해 Constructed로 남는다 — 등록만 한 Actor의 등록된
-// component는 기록·끝내기·다시 만들기·생성 끝(등록만)이 된다(ScriptRuntime 28장 32.64절 c5c4-D1).
+// component는 기록·끝내기·다시 만들기·생성 끝(등록만)이 된다(ScriptRuntime 31장 32.64절 c5c4-D1).
 TEST(ActorRegeneration_EditWorldComponentRoundTrip) {
     RegenFixture fixture(WorldKind::Editor);
     REQUIRE(fixture.registered && fixture.world);
@@ -960,7 +960,7 @@ TEST(ActorRegeneration_EditWorldComponentRoundTrip) {
 
 // 옛 root가 실행 중 component(SetRootComponent)이고 클래스 root가 그 아래 붙어 있던 Actor: 새
 // 클래스 root를 옛 root 자리에 두지 않고, 새 실행 중 root가 root·옛 자리, 새 클래스 root는 그
-// 아래 옛 상대 값이다(ScriptRuntime 28장 32.64절 c5c4-D2·D3).
+// 아래 옛 상대 값이다(ScriptRuntime 31장 32.64절 c5c4-D2·D3).
 TEST(ActorRegeneration_RuntimeRootKeepsClassRootBelow) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -1015,7 +1015,7 @@ TEST(ActorRegeneration_RuntimeRootKeepsClassRootBelow) {
     REQUIRE(world.Shutdown());
 }
 
-// 재생성 묶음의 native handle 옮기기(ScriptRuntime 28장 32.63절 c5d-D2): 모든 Actor의 owner·
+// 재생성 묶음의 native handle 옮기기(ScriptRuntime 31장 32.63절 c5d-D2): 모든 Actor의 owner·
 // instigator와 재정의 handle이 짝의 새 객체로 가고, 짝 밖 handle은 그대로다.
 struct HandleMove {
     ObjectHandle from;
@@ -1124,7 +1124,7 @@ TEST(ActorRegeneration_RemapsNativeHandles) {
 
 // 다른 Actor의 ProjectileMovementComponent가 갱신·유도 대상으로 쓰던 component를 재생성하면 두
 // handle이 새 component로 가고, 갱신 대상은 setter로 다시 걸린다(새 component의
-// physicsVolumeChanged 구독) — 다음 Tick에도 풀리지 않는다(ScriptRuntime 28장 32.65절 c5d2-D2).
+// physicsVolumeChanged 구독) — 다음 Tick에도 풀리지 않는다(ScriptRuntime 31장 32.65절 c5d2-D2).
 TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -1204,7 +1204,7 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
 }
 
 // 함께 재생성하다 잃은 자식(쌍에 없는 끝난 옛 객체)은 부모 되쓰기를 실패시키지 않는다 — Actor
-// 기록의 자식과 component 기록의 자식 모두(ScriptRuntime 28장 32.67절 c5d3-D1).
+// 기록의 자식과 component 기록의 자식 모두(ScriptRuntime 31장 32.67절 c5d3-D1).
 TEST(ActorRegeneration_LostChildKeepsParent) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -1262,7 +1262,7 @@ TEST(ActorRegeneration_LostChildKeepsParent) {
 }
 
 // 살아 있는 자식(쌍 밖 — 끝나지 않았다)을 다시 붙이지 못하면 부모 되쓰기가 실패한다(c5d3-D1의
-// 건너뛰기는 끝난 자식만 — ScriptRuntime 28장 32.69절 c5d4 시험).
+// 건너뛰기는 끝난 자식만 — ScriptRuntime 31장 32.69절 c5d4 시험).
 TEST(ActorRegeneration_LiveChildAttachFailureFails) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -1301,7 +1301,7 @@ TEST(ActorRegeneration_LiveChildAttachFailureFails) {
 }
 
 // 옛 실행 중 root가 옮겨 간 새 객체가 SceneComponent가 아니면(새 revision에서 바뀌었다) 클래스
-// root가 옛 root 자리에 놓인다(ScriptRuntime 28장 32.67절 c5d3-D4).
+// root가 옛 root 자리에 놓인다(ScriptRuntime 31장 32.67절 c5d3-D4).
 TEST(ActorRegeneration_NonSceneRuntimeRootPlacesClassRoot) {
     RegenFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -1378,7 +1378,7 @@ TEST(ActorRegeneration_RemapsMoveIgnoreLists) {
     REQUIRE(world.Shutdown());
 }
 
-// component와 Actor를 함께 끝낸다(ScriptRuntime 28장 32.61절 c5b5-D1): 두 목록을 먼저 모두 검사해
+// component와 Actor를 함께 끝낸다(ScriptRuntime 31장 32.61절 c5b5-D1): 두 목록을 먼저 모두 검사해
 // 하나라도 틀리면 아무것도 끝내지 않고, 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도
 // 그 Actor까지 끝낸다.
 TEST(ActorRegeneration_EndsComponentsAndActorsTogether) {

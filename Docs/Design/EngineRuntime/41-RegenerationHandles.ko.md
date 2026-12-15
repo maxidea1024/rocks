@@ -4,7 +4,7 @@
 
 ## 41. 재생성 native handle(Gameplay·Ai·Navigation)
 
-스크립트 클래스 재생성(hot reload R3) 뒤 반사 밖(`ROCKS_NATIVE()`) handle을 새 객체로 옮기는 재정의다(ScriptRuntime 28장 32.63절 c5d-D4·32.65절 c5d2-D1·D3 — Sparks 세션 요청 EI6c5d·EI6c5d2). World 모듈 몫(Actor·Component·SceneComponent·Movement·Physics)은 ScriptRuntime 32.65절 표에 있고 이 장은 Gameplay·Ai·Navigation 몫이다.
+스크립트 클래스 재생성(hot reload R3) 뒤 반사 밖(`ROCKS_NATIVE()`) handle을 새 객체로 옮기는 재정의다(ScriptRuntime 31장 32.63절 c5d-D4·32.65절 c5d2-D1·D3 — Sparks 세션 요청 EI6c5d·EI6c5d2). World 모듈 몫(Actor·Component·SceneComponent·Movement·Physics)은 ScriptRuntime 32.65절 표에 있고 이 장은 Gameplay·Ai·Navigation 몫이다.
 
 ### 41.1 계약(ScriptRuntime 32.65절 c5d2-D1)
 
