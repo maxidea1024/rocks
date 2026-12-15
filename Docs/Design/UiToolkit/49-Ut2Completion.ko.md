@@ -1,6 +1,6 @@
 ## 49. UT2 판정과 마무리: 거리장 글자·텍스트 장면·GPU 픽셀 비교(UO)
 
-- 상태: 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
+- 상태: 개정 4(2026-12-15 — UO1 구현 규칙: UO1a 그리기 경로(`PaintDistanceField`를 글리프·상자·명령에, 명령 단위 상수, `UiDistanceFieldText.rsf`)와 UO1b 글자 쪽(CVar·face 설정·모드 선택·생성 일정)으로 나눔). 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
 - 근거: 9장 UT2 행, 8장 UV5·UV6·UV8, 7.2절 PW1–PW7, [글꼴 설계](../Font/06-TextLayoutCore.ko.md) 6.5절 래스터·[10장](../Font/10-Stages.ko.md) FT6·FV15. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 49.1 판정(2026-12-15)
@@ -41,6 +41,9 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
   - 셰이더는 `UiElements.rsf`에 UE `SampleFontSignedDistance`·`GetFontSignedDistanceData`·`GetFontSignedDistanceOpacity`(같은 `SlateElementPixelShader.usf`) 대응 함수와 `Sdf`·`Msdf` 픽셀 모드를 둔다.
 - **거리장을 만들 수 없는 글리프.** UE는 `bSupportsSdf`가 거짓이면 그 글리프를 그리지 않는다(`FontCache.cpp` 1480–1484행, `ElementBatcher.cpp` 3438–3439행). Rocks는 비트맵으로 대신 그린다(`GlyphCache.cpp` — 글자가 사라지지 않게). 20.12절 의도한 차이다.
 - **생성 일정.** 자리표시 글리프는 바로 그리고, 생성 작업은 Task에서 `RunPendingDistanceFields(예산)`로 돈다. 바뀐 텍스처는 다음 `GlyphCacheTextures::Upload`가 올리고 텍스트 요소는 다시 그린다(무효화 — 자리표시와 metric이 같아 배치는 바뀌지 않는다).
+- **구현 규칙(UO1).** 둘로 나눈다.
+  - **UO1a 그리기 경로.** UiCore `PaintDistanceField { mode(None·Sdf·Msdf), pixelSpread, emSpread, bias, multichannel }`를 `PaintGlyph`·`PaintBox`·`DrawCommand`에 둔다. 값은 글자 쪽이 `CachedGlyph`(em 안·바깥 spread, 거리장 ppem)와 외곽선 크기에서 채운다: emSpread = 안 + 바깥, pixelSpread = emSpread × ppem, bias = (바깥 − 외곽선 em) ÷ emSpread(UE 3447–3461행). `multichannel`은 텍스처 내용이 MTSDF인지다(단일 채널 거리장은 Alpha 페이지 R8, MTSDF는 linear RGBA8 — `GlyphCacheTextures`가 이미 그렇게 만든다). `TryAddGlyphRun`은 거리장 글리프를 화소에 맞추지 않고 다시 래스터하지도 않는다(크기와 무관). `DrawBatch`는 거리장 값이 같은 명령끼리만 묶는다(UE 3504행 batch 나눔과 같다 — 둥근 상자처럼 명령 단위 상수). UiRender는 `UiDistanceFieldText.rsf`의 `UiSdfTextPixel`·`UiMsdfTextPixel`을 고르고 상수를 (0.5 × pixelSpread ÷ 텍스처 너비, 0.5 × pixelSpread ÷ 텍스처 높이, bias, emSpread)와 채널 선택(multichannel이면 1 — UE `ShaderParams2.x`)으로 채운다(UE 3586–3599행). 시험은 batch 나눔·상수 계산·pipeline 선택·거리장 글리프 화소 맞춤 없음이다.
+  - **UO1b 글자 쪽.** `ui.font.distance_field_enable`·`ui.font.distance_field_mode`·`ui.font.distance_field_level` CVar(UiWindowHost — 글자 경로가 있는 모듈), 조합 글꼴 항목의 거리장 설정(글꼴 설계 4장 `FontDistanceFieldSettings` 모양 — FT3 Font 자산이 오면 그쪽이 채운다), `FontText`의 모드 선택과 `GlyphKey` 채우기·`PaintDistanceField` 계산·기울임 shear, 생성 작업 일정과 교체 뒤 다시 그리기, 갤러리 견본.
 - **시험(CPU).** 모드 선택(켜기 CVar 꺼짐 → Bitmap, 기본 Bitmap, 설정·CVar 우선순위), 내용 종류·거리장 표시·외곽선 모서리 → 픽셀 모드, batch 나눔 조건, 기울임 shear, 자리표시 → 교체 뒤 다시 그리기, 거리장을 만들 수 없는 글리프는 비트맵. **시험(GPU).** UO3 장면에 거리장 글자(Msdf·Sdf, 외곽선, 확대·회전·기울임)를 넣는다(FV15 거리장 셰이더 픽셀 비교).
 
 ### 49.3 텍스트 장면(UO2 — UV5 나머지·UV8 글꼴 구성)
@@ -72,7 +75,7 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
-| UO1 | 거리장 글자: 켜기·모드 선택, 그리기 종류 고르기(내용 종류·거리장 표시·외곽선 모서리), `UiElements.rsf` `Sdf`·`Msdf` 모드, 정점 값·batch 나눔·shear, 생성 Task·교체 다시 그리기 | 49.2절 CPU 시험 통과, UiDemo 거리장 글자 견본 스냅샷 확인 |
+| UO1a·UO1b | 거리장 글자(UO1a 그리기 경로, UO1b 글자 쪽): 켜기·모드 선택, 그리기 종류 고르기(내용 종류·거리장 표시·외곽선 모서리), `UiElements.rsf` `Sdf`·`Msdf` 모드, 정점 값·batch 나눔·shear, 생성 Task·교체 다시 그리기 | 49.2절 CPU 시험 통과, UiDemo 거리장 글자 견본 스냅샷 확인 |
 | UO2 | 줄바꿈 culture, 줄바꿈 위치 장면, IME 조합 중 줄바꿈(후보 경계·밑줄 조건), UV8 글꼴 구성 대조 | 49.3절 시험 통과 |
 | UO3 | `--pixel-check`·캡처 전 gate·기준 이미지·허용치·clip 누수 셈, backend·lane 비교 | 빌드의 모든 backend와 lane 두 방식 통과, 기준 이미지 확인 |
 
