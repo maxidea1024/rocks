@@ -3,18 +3,22 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 
+#include "ClothAnimDriveConstraint.h"
 #include "ClothAreaConstraints.h"
+#include "ClothBackstopConstraint.h"
 #include "ClothBendingElements.h"
+#include "ClothMaxDistanceConstraint.h"
 #include "ClothSpringConstraints.h"
+#include "ClothTetherConstraints.h"
 
 // solver 안 천 LOD 하나다(Docs/Design/ClothSimulation 9.2.1절 — UE FLODData). 입자 구간과 sim
-// 삼각형 목록(9.2.2절), 구속(9.4절·9.5절)을 가진다.
+// 삼각형 목록(9.2.2절), 구속(9.4절–9.6절)을 가진다.
 namespace rocks {
 
 struct ClothSolverLod {
     explicit ClothSolverLod(Allocator& allocator) noexcept
         : triangles(allocator), edgeSprings(allocator), bendingSprings(allocator),
-          bendingElements(allocator), areas(allocator) {
+          bendingElements(allocator), areas(allocator), animDrive(allocator), tethers(allocator) {
     }
 
     // solver 입자 배열 안 첫 입자 번호와 입자 수(sim 정점 수)다.
@@ -24,11 +28,16 @@ struct ClothSolverLod {
     uint32 kinematicCount = 0;
     // 같은 정점을 둘 이상 가진 삼각형을 지운 sim 삼각형 목록이다(LOD 안 정점 번호, 삼각형마다 셋).
     Array<uint32> triangles;
-    // 9.4절·9.5절 구속이다(적용 순서: 가장자리 → 굽힘 spring → 굽힘 요소 → 면적 — 9.3절).
+    // 9.4절–9.6절 구속이다(반복 순서: 가장자리 → 굽힘 spring → 굽힘 요소 → 면적 → 최대 거리 →
+    // backstop → anim drive, tether는 init 마지막 — 9.3절).
     ClothSpringConstraints edgeSprings;
     ClothSpringConstraints bendingSprings;
     ClothBendingElements bendingElements;
     ClothAreaConstraints areas;
+    ClothMaxDistanceConstraint maxDistance;
+    ClothBackstopConstraint backstop;
+    ClothAnimDriveConstraint animDrive;
+    ClothTetherConstraints tethers;
 };
 
 } // namespace rocks
