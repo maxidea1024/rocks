@@ -689,6 +689,25 @@ TEST(ScriptProgramHost_ReloadKeepsGenerations) {
     CHECK(host.CurrentProgram() != first);
     CHECK(host.ProgramGenerationCount() == 1);
 
+    // 적용 뒤 Collect 없이 다시 요청해도 적용된 세대를 기준으로 삼고 놓지 않는다(32.104절 리뷰
+    // S1): 요청 → 적용 → 요청 → Collect → 적용된 세대가 현재다.
+    {
+        REQUIRE(folder.Write(SecondProgram));
+        REQUIRE(host.ReloadProgram());
+        REQUIRE(host.Session().ApplyPendingReload());
+        const ScriptProgram* before = host.CurrentProgram();
+        REQUIRE(folder.Write(ThirdProgram));
+        REQUIRE(host.ReloadProgram());
+        const ScriptProgram* applied = host.CurrentProgram();
+        CHECK(applied != before);
+        host.Collect();
+        CHECK(host.CurrentProgram() == applied);
+        CHECK(host.ProgramGenerationCount() == 2);
+        REQUIRE(host.Session().ApplyPendingReload());
+        host.Collect();
+        CHECK(host.ProgramGenerationCount() == 1);
+    }
+
     // 같은 목록 다시 요청은 적용되어도 바뀐 것이 없다.
     const ScriptProgram* third = host.CurrentProgram();
     REQUIRE(host.ReloadProgram());
@@ -703,6 +722,17 @@ TEST(ScriptProgramHost_ReloadKeepsGenerations) {
     CHECK(!host.IsOpen());
     // 열기 전 ReloadProgram·두 번째 Open의 Error 둘뿐이다.
     CHECK(logs.Warnings() == 2);
+
+    // 사전 두 방식을 함께 주면 거부한다(32.104절 리뷰 nit 2).
+    ScriptProgramHost both(allocator);
+    ScriptProgramBridges conflicting;
+    conflicting.windowActions = true;
+    // Open이 쓰기 전에 거부하므로 가리키는 곳은 읽지 않는다(null 아닌 표지).
+    conflicting.actions = reinterpret_cast<const input::ActionNameDictionary*>(&both);
+    CHECK(both.Open(folder.listPath.View(), conflicting, ScriptProgramMissing::Fail).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Contains("got both an action dictionary and the window dictionary mode"));
+    REQUIRE(both.Close());
 }
 
 // 목록 없음(f3-D2 — 편집기는 빈 프로그램으로 session을 언제나 내놓는다): Empty는 빈 프로그램과

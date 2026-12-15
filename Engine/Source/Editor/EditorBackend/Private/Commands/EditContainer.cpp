@@ -195,7 +195,8 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     PathStep containerSteps[MaxPropertyPathSteps];
     const PathStep last = path.steps[path.steps.Size() - 1];
     const PropertyPath container = FieldPath(path, containerSteps);
-    if (!CheckField(*document, registry, access, allocator_, targets, container, result)) {
+    if (!CheckField(*document, registry, access, allocator_, targets, container,
+                    ToEditOrigin(header.origin), result)) {
         return result;
     }
 
