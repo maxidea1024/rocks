@@ -638,7 +638,8 @@ TEST(PrefabResolve_StaleMemoWalksAgainOnce) {
 // 저장 전 판정 걷기의 키 출력(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6 — PA1f3b3):
 // 잎 둘을 세 번(같은 잎 두 번) 중첩한 Holder를 저장된 칸 그대로 걸으면 뿌리 키가 조회 걷기 키와
 // 같고 자식 행이 nested 차례·각 잎 키다. 기준(Variant)과 추가 중첩을 더한 뿌리 값이면 자식 행이
-// 기준 → nested → overrides.added 차례이고 뿌리 키가 그 키들로 센 값이다. 실패하면 비운다.
+// 기준 → nested → overrides.added 차례이고 뿌리 키가 그 키들로 센 값이다. 중첩 배치의 추가 중첩은
+// 끝 행이다. 걷기 도중 실패와 공급 없음은 비운다.
 TEST(PrefabResolve_ChainKeys) {
     ResolveScene scene("prefab-resolve-chain-keys");
     REQUIRE(scene.ready);
@@ -695,6 +696,7 @@ TEST(PrefabResolve_ChainKeys) {
     for (usize index = 0; index < 4; ++index) {
         const PrefabChainChild& child = keys.children[index + 1];
         CHECK(child.asset == FixedId(composedOrder[index]) && !child.base);
+        CHECK(child.key == (composedOrder[index] == LeafFirst ? first : second));
     }
 
     const ContentHash referenced[] = {first, second, first, second};
@@ -706,6 +708,34 @@ TEST(PrefabResolve_ChainKeys) {
                                                   ClassDefaultsConfiguration::Editor, input);
     REQUIRE(expected);
     CHECK(keys.root == expected.Value());
+
+    // 걷기 도중 실패(없는 prefab을 추가 중첩) — 키를 비운다.
+    PrefabOverrideSet missing(allocator);
+    REQUIRE(ResolveScene::FillAddedNested(missing, Missing));
+    PrefabChainRoot broken = stored;
+    broken.overrides = &missing;
+    auto failed =
+        CheckPrefabResolveChain(sources, allocator, scene.env.types,
+                                ClassDefaultsConfiguration::Editor, broken, nullptr, &keys);
+    REQUIRE(!failed);
+    CHECK(keys.children.IsEmpty() && keys.root == ContentHash{});
+
+    // 중첩 배치 overrides.added 중첩은 끝 행이다(nested[1] = LeafSecond 안에 LeafFirst).
+    PrefabAsset* mutableHolder = scene.Mutable(Holder);
+    REQUIRE(mutableHolder != nullptr);
+    REQUIRE(ResolveScene::FillAddedNested(mutableHolder->nested[1].overrides, LeafFirst));
+    REQUIRE(CheckPrefabResolveChain(sources, allocator, scene.env.types,
+                                    ClassDefaultsConfiguration::Editor, composed, nullptr, &keys));
+    REQUIRE(keys.children.Size() == 6);
+    CHECK(keys.children[5].asset == FixedId(LeafFirst) && !keys.children[5].base);
+    CHECK(keys.children[5].key == first);
+    CHECK(keys.children[4].asset == FixedId(LeafSecond));
+    const ContentHash nestedAdded[] = {first, second, first, second, first};
+    input.referencedKeys = nestedAdded;
+    auto withNestedAdded = ComputePrefabResolvedRevision(allocator, scene.env.types,
+                                                         ClassDefaultsConfiguration::Editor, input);
+    REQUIRE(withNestedAdded);
+    CHECK(keys.root == withNestedAdded.Value());
 
     // 공급 없음 InvalidArgument — 키를 비운다.
     const PrefabResolveSources none;

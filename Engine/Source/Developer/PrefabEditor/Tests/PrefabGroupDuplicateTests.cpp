@@ -2,6 +2,7 @@
 #include <Prefab/PrefabInstance.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
+#include "PrefabLayeredTestScene.h"
 #include "PrefabSessionOneLevelTestScene.h"
 
 // 묶음 복제를 집합으로 끝까지 쓰는 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절
@@ -524,7 +525,9 @@ TEST(PrefabAsset_GroupDuplicateStaleBase) {
 }
 
 // 레벨 사본 → 묶음 prefab(G4 — PA1f3c 전): 레벨이 prefab을 놓고 둘을 한 묶음으로 복사하면 prefab
-// 사본은 쓰고, 레벨은 레벨 복제 hook이 Unsupported(Error 로그)로 거부해 사본이 없다.
+// 사본은 쓰고, 레벨은 레벨 복제 hook이 Unsupported(Error 로그 한 번)로 거부해 사본이 없다. 레벨의
+// Hard 의존 칸을 null로 바꾸면(미해결 import를 버린 저장과 같은 꼴) 대상을 가를 수 없어 null 칸
+// Error 로그 한 번과 Unsupported다.
 TEST(PrefabAsset_GroupDuplicateLevelRefused) {
     SaveScene save("prefab-group-duplicate-level");
     REQUIRE(save.ready);
@@ -542,9 +545,41 @@ TEST(PrefabAsset_GroupDuplicateLevelRefused) {
     AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
                               &FindGroupDuplicateSource, &set, &ReadGroupDuplicateBulk);
     REQUIRE(CopyInGroup(save, group, table, PrefabId, GroupPrefabCopyId, GroupPrefabCopyPath));
-    auto refused = CopyInGroup(save, group, table, LevelId, GroupLevelCopyId, GroupLevelCopyPath);
-    REQUIRE(!refused);
-    CHECK(refused.Error() == ErrorCode::Unsupported);
+    {
+        layered_test::LogCount logged("which is copied in the same group");
+        REQUIRE(logged.started);
+        auto refused =
+            CopyInGroup(save, group, table, LevelId, GroupLevelCopyId, GroupLevelCopyPath);
+        REQUIRE(!refused);
+        CHECK(refused.Error() == ErrorCode::Unsupported);
+        CHECK(logged.Count() == 1);
+    }
+
+    CHECK(set.Find(FixedId(GroupLevelCopyId)) == nullptr);
+    CHECK(!save.scene.project.index.FindById(FixedId(GroupLevelCopyId)));
+
+    // 레벨의 Hard 의존 칸(P)을 null로 바꾼다.
+    auto level = FindGroupDuplicateSource(&set, FixedId(LevelId));
+    REQUIRE(level);
+    {
+        auto borrowed = set.Registry().ResolveForWrite<LevelAsset>(access, level.Value());
+        REQUIRE(borrowed);
+        LevelAsset& asset = *borrowed.Value().Get().Value();
+        REQUIRE(!asset.assetReferences.IsEmpty());
+        REQUIRE(set.Registry().SetReferenceAt(access, level.Value(), asset.assetReferences, 0,
+                                              ObjectHandle{}));
+        REQUIRE(asset.assetReferences[0].IsNull());
+    }
+    {
+        layered_test::LogCount logged("empty hard dependency slot");
+        REQUIRE(logged.started);
+        auto refused =
+            CopyInGroup(save, group, table, LevelId, GroupLevelCopyId, GroupLevelCopyPath);
+        REQUIRE(!refused);
+        CHECK(refused.Error() == ErrorCode::Unsupported);
+        CHECK(logged.Count() == 1);
+    }
+
     CHECK(set.Find(FixedId(GroupLevelCopyId)) == nullptr);
     CHECK(!save.scene.project.index.FindById(FixedId(GroupLevelCopyId)));
 }

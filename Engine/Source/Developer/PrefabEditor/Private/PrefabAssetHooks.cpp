@@ -1222,6 +1222,16 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         // 옛 값 그대로 — 원형 바뀜 Warning을 지킨다). writer가 바꾸지 않는 값이라 칸에 바로 쓴다.
         const usize firstNested = base.IsNull() ? 0 : 1;
         for (usize index = 0; index < copy.nested.Size(); ++index) {
+            // 걷기 결과와 구성이 어긋나면 불변식 위반이다(행이 모자람·다른 prefab).
+            if (index >= nested.Size() || firstNested + index >= chain.children.Size() ||
+                !(chain.children[firstNested + index].asset == nested[index].prefab.asset)) {
+                Log::Error(LogPrefabDuplicate,
+                           "Prefab {Prefab} composition keys do not match nested instance "
+                           "{Index}; the duplicate is refused",
+                           original.value, static_cast<uint64>(index));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
             const PrefabChainChild& row = chain.children[firstNested + index];
             if (group->CopyOf(row.asset).IsNull() || !(nested[index].baseRevision == row.key)) {
                 continue;
