@@ -77,6 +77,14 @@ float4 HeightFogShade(float2 pixelCenter, float depth) {
     fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
     fog = CombineVolumetricFog(fog, pixelCenter - viewRectMin, dot(cameraToReceiver, viewForward),
                                length(cameraToReceiver));
+    // 광선 축 가림(40.5g절 LS1b — UE HeightFogPixelShader.usf:186–189)을 내산란에만 곱한다. view UV를 반 texel
+    // 안쪽으로 자른다(1×1 흰색이면 1).
+    uint occlusionWidth;
+    uint occlusionHeight;
+    lightShaftOcclusion.GetDimensions(occlusionWidth, occlusionHeight);
+    const float2 occlusionHalfTexel = 0.5 / float2(occlusionWidth, occlusionHeight);
+    const float2 occlusionUv = clamp(viewUv, occlusionHalfTexel, 1.0 - occlusionHalfTexel);
+    fog.rgb *= lightShaftOcclusion.SampleLevel(lightShaftOcclusionSampler, occlusionUv, 0.0).x;
     return float4(fog.rgb * preExposure, fog.a);
 }
 

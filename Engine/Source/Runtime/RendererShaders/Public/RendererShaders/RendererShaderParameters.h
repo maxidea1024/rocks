@@ -814,6 +814,9 @@ struct alignas(16) HeightFogParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
     GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
+    // 광선 축 가림(Renderer 40.5g절 LS1b — 다운샘플 RGBA16Float, x가 가림, 없으면 1×1 흰색)이다. 짝
+    // 샘플러(bilinear clamp)로 view UV를 반 texel 안쪽으로 잘라 읽고 안개 내산란에 곱한다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> lightShaftOcclusion;
 };
 
 // height fog pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -831,6 +834,37 @@ struct alignas(16) HeightFogMsaaParameters {
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
     GraphTextureParameter<shader::ShaderTexture2D<>> localFogVolumeSkyIrradiance;
+    // 광선 축 가림(1표본 판과 같다)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> lightShaftOcclusion;
+};
+
+// 광선 축 PS 다섯의 draw 상수다(112 byte, Renderer 40.5g절 LS1b — 셰이더는 LightShaft.<멤버>).
+// Renderer LightShaftGpu가 CPU 셰이더 값(Renderer/LightShaft.h LightShaftParameters)으로 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "LightShaft", RootConstants)
+struct alignas(16) LightShaftConstants {
+    // (흐림 원점 xy, 1 ÷ 가림 깊이 범위, bloom 배율)다.
+    shader::ShaderFloat4 originAndScales;
+    // (종횡비 xy, 역수 zw)다.
+    shader::ShaderFloat4 aspectRatio;
+    // bilinear 안전 UV 최소(xy)·최대(zw)다.
+    shader::ShaderFloat4 uvMinMax;
+    // (bloom tint rgb — 선형, bloom 문턱)이다.
+    shader::ShaderFloat4 bloomTintAndThreshold;
+    // (bloom 최대 밝기, 가림 어둡기, 첫 pass 거리, 흐림 pass 번호)다.
+    shader::ShaderFloat4 controls;
+    // 장면 view 사각형(min xy, 크기 zw — 픽셀)이다.
+    shader::ShaderFloat4 sceneRect;
+    // 출력 원점(xy — 픽셀)과 1 ÷ 출력 크기(zw)다.
+    shader::ShaderFloat4 outputRect;
+};
+
+// 광선 축 PS 다섯의 자원이다(Renderer 40.5g절 LS1b). 장면 깊이(reversed-Z)·장면 색은 Load로, 앞
+// pass 결과(lightShaftSource)는 짝 샘플러(bilinear clamp)로 읽는다. pass마다 읽는 것만 묶는다.
+ROCKS_SHADER_PARAMETERS(Name = "LightShaftPass")
+struct alignas(16) LightShaftPassParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> lightShaftSource;
 };
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·
