@@ -282,8 +282,8 @@ public:
     // reload를 한다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D1–a-D5·32.7절).
     // 바뀌지 않은 모듈(ScriptModuleRevisionChanged가 거짓)은 지금 revision 객체를 계속 쓰므로 그
     // 객체도 runtime보다 오래 살아야 한다(modules의 같은 경로 객체는 쓰지 않는다).
-    // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그것을 함수 import로
-    // (전이적으로) 부르는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
+    // bytecode가 바뀐 모듈(원문 hash 또는 함수 본문 hash가 다르다)과 그 함수·Sparks 클래스 필드를
+    // (전이적으로) import하는 모듈이 묶음이고, 묶음 모듈마다 새 revision을 링크해 VM에 한 번에
     // 적용한다(all-or-nothing — 실패하면 이전 revision 그대로). 등록 서명이 바뀐 모듈은 R2다(EI6b1
     // — 바뀐 클래스는 TypeSchema revision을 등록하고 붙은 객체의 revision을 바꾼다, 더한 클래스는
     // 등록하고 instance 없는 지운 클래스는 해제한다). 수명 hook·`@tick` 변경도 R2다(EI6b2 — 바뀐

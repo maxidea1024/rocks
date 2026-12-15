@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -37,7 +37,7 @@
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | WS1 | 편집 World subsystem(STD219·STD221): 세부는 40.5절(개정 3 — 시작 묶음은 이미 셸 앞, 40.2절 7) | EditorBackend 시험(catalog 형이 편집 World에 생김·게임 전용은 생략·생략 이유·설정 문맥), World 시험(공용 판정), self-test, Tryout 회귀 |
-| NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷 | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
+| NP1 | native 부가 byte hook 표(STD220)와 구조 삭제 undo 스냅샷: 세부는 40.6절(개정 6) | 시험 fixture 형으로 삭제 → undo 왕복이 부가 byte 그대로, 읽기 실패 `CorruptData` |
 | NP2 | Tryout World 복제(`EncodeLevelForTryout`)의 부가 byte — 레벨 패키지가 같은 데이터를 bulk로 싣는다면(지형 TNR13) 그 길을 따르고 이 단계는 확인만 | Tryout 복제 왕복 |
 | NP3 | Actor 복제·복사·붙여넣기 명령이 생길 때 같은 hook을 부른다 | 그 명령의 시험에 같이 |
 | EF1 | 편집 동반 필드(TNR17): 세부는 착수 때 이 장에 먼저 적는다(ChangeNotification 편집 형식·hook 쪽은 그 스펙 개정과 함께 — CU5 담당 세션은 몫을 끝냈고 기록·undo가 EditorBackend 소관이라 Strata가 맡는다) | 동반 필드를 hook이 쓰는 편집 → undo가 둘 다 되돌림(`AfterUndo` fields 포함), Interactive(drag) 경로도 같음 |
@@ -60,7 +60,26 @@
    - self-test: 셸 편집 World(New Level 만들기 검사가 연 레벨)에 `NavigationWorldSubsystem`·`PhysicsWorldSubsystem`이 있고(World 연결점 — 내비게이션·물리 장면이 섰다) `ComponentAssetLoader`가 있고 `LevelLoader`·`Prefab`이 `NotWanted` 생략 목록에 있으며 `Settings()`가 셸 문맥, 이름 pool이 셸 에셋 pool. `RenderSceneSubsystem`은 ST9b가 WorldIntegration을 적재할 때 이 검사에 더한다(40.2절 10).
    - 회귀: Tryout 시험·self-test(Tryout World는 게임 전용 형을 그대로 만든다), 게임 World(GameInstance) 시험.
 
-### 40.6 개정 이력
+### 40.6 NP1 세부(개정 6)
+
+UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 기록하므로 `ULandscapeComponent`의 편집 원천(리플렉션 밖 데이터 포함 — `Serialize`가 직접 쓴다)이 삭제 undo·복제에 함께 실린다. Rocks 스냅샷은 리플렉션 graph(`SaveObjectGraphSet`)라 리플렉션 밖 데이터를 형이 직접 써야 한다(STD220).
+
+1. **타입 hook(ChangeNotification CN-D30 — 편집 hook 묶음).** 클래스가 `Result<void> WriteNativeEditData(NativeEditDataWriter&) const noexcept`와 `Result<void> ReadNativeEditData(NativeEditDataReader&) noexcept`를 둘 다 선언하면 생성 코드가 감지해 `RuntimeTypeOps::editHooks`의 새 칸 `writeNativeEditData`·`readNativeEditData`에 싣는다(에디터 데이터 빌드만 — CN-D26, 감지·모양 검사는 CN-D17·CN-D27과 같은 방식, 어긋난 모양은 RMC2906). 매개변수 형식 `NativeEditDataWriter`·`NativeEditDataReader`(ObjectRuntime `Object/NativeEditData.h` — 늘 컴파일)가 편집 전용이라 이름이 같은 다른 함수는 hook이 아니다.
+   - **짝:** 둘 중 하나만 선언하면 생성 코드가 RMC2906 문구로 거부한다. 등록은 클래스 자신의 짝을 보고 하나만 있으면 InvalidArgument(손 함수표 — Error 로그)다. 둘 다 없으면 기반의 짝을 함께 물려받는다(한쪽만 물려받지 않는다 — 기반 형식과 파생 형식이 섞이지 않게).
+   - **writer:** `Write(Span<const uint8>)`·`Reserve(usize)`·`Size()`. 끝에 붙이기만 한다. 형식과 판 번호는 형이 정해 자기 byte 안에 둔다(지형 2.3절 판 1).
+   - **reader:** `Bytes()`(그 형이 쓴 byte 전체). 읽기 실패는 형이 고른 오류(손상이면 `CorruptData`)이고, 실패한 객체의 native 상태는 형이 정한 빈 상태로 둔다 — 부르는 쪽이 Error 로그를 남기고 실패를 돌려주므로 조용한 빈 데이터가 아니다.
+   - hook은 객체 소유 스레드·접근 문맥에서 부른다(`ObjectAccessScope`). hook 안에서 Registry 구조(만들기·파괴)를 바꾸지 않는다.
+2. **블록(ObjectRuntime, 에디터 데이터 빌드).** 노드 목록 하나에 대한 부가 byte 블록이다.
+   - `AppendNativeEditData(registry, access, nodes, out)`: 노드 순서대로 write hook이 있는 객체마다 레코드를 `out` 끝에 붙인다. hook 있는 노드가 없으면 아무것도 붙이지 않는다(빈 블록 = byte 0). 오류: hook 오류(형 이름·객체 handle과 Error 로그 — `out`은 호출 전 크기로 되돌린다), 레코드 크기가 `uint32`를 넘음 CapacityExceeded, 할당 실패.
+   - `ApplyNativeEditData(registry, access, nodes, block)`: 빈 블록은 성공이다. 레코드마다 `nodes[index]`의 read hook을 부른다. 형식 오류(판·길이 잘림·남는 byte)·색인이 범위 밖·지금 형 이름이 기록과 다름·read hook 없음은 `CorruptData`와 Error 로그다. hook 실패는 Error 로그와 그 오류다. 한 레코드가 실패해도 나머지 레코드를 계속 읽고 첫 오류를 돌려준다(다른 객체의 데이터는 살린다). 블록 머리가 깨졌으면 아무것도 읽지 않는다.
+   - **형식 판 1(little-endian, 메모리·같은 프로세스 전용 — 파일로 쓰지 않는다):** `uint32 판(1)`, `uint32 레코드 수`, 레코드마다 `uint32 노드 색인`, `uint32 형 이름 길이` + 형 이름(UTF-8 — `TypeSchema::name`), `uint32 데이터 길이` + 데이터. 형 이름은 되살린 객체가 같은 형인지 대조한다.
+3. **구조 스냅샷(EditorBackend `SubtreeRecord`, 17장 17.5절).** `Snapshot`이 리플렉션 graph 뒤에 `AppendNativeEditData(entry.nodes)`로 항목의 `nativeData`를 채운다(실패는 스냅샷 실패 — 삭제는 아무것도 지우지 않고 끊기를 되돌린다, 17.3절). `RestoreAll`은 항목을 되살리고 자식 순서를 맞춘 뒤 `ApplyNativeEditData(entry.nodes, nativeData)`다. 실패하면 Error("Native edit data of {Kind} #{Slot} could not be restored") 뒤 그 오류를 첫 오류로 두지만 항목은 되살아난 채다(객체는 있고 native 상태만 형이 정한 빈 상태 — 적용 실패는 TransactionHistory가 알린다). `SnapshotBytes`에 `nativeData` 크기를 더한다. 생성 기록(Spawn)의 undo 쪽 스냅샷도 같은 길이다.
+4. **시험.**
+   - ObjectRuntime(FoundationTests — fixture `ReflectionTestFixtures/EditFixture.h`에 hook 있는 형): 왕복(hook 있는 형·없는 형 섞인 노드 — 레코드는 hook 있는 것만), 빈 블록, 손상(판·잘림·남는 byte·색인 범위·형 이름 다름·read hook 없음 → `CorruptData`), hook 쓰기 실패(`out` 크기 그대로)·읽기 실패(나머지 레코드는 읽음·첫 오류), 상속(파생이 기반 짝을 물려받음), 손 함수표 짝 하나 InvalidArgument.
+   - meta(ToolTests `Meta.EditHooks`): 두 hook 감지·두 빌드 조합 컴파일, 모양 어긋남·짝 하나 RMC2906 거부.
+   - EditorBackend(EditorTests — fixture `WorldTestFixtures`의 native 데이터 component): Actor 삭제 → undo → redo → undo, Component 삭제 → undo에서 native byte 그대로, 읽기 실패 형은 undo가 실패를 돌려주고 Error 로그.
+
+### 40.7 개정 이력
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
@@ -69,3 +88,4 @@
 | 3 | 2026-12-15 | WS1 세부(40.5절): 엔진 묶음은 Main의 셰이더 호스트가 셸 앞에서 세움(40.2절 7 — 측정, 묶음 옮김 없음), 기존 형 판정 조사(40.2절 8)와 표시, STD221 편집 World 설정 문맥, catalog 찾기 자리·셸 연결·시험 |
 | 4 | 2026-12-16 | WS1 구현 중 정정(40.5절 2·3·6): `AudioWorldSubsystem`은 둘 다(오디오 시험이 편집 World 재생을 본다), `BodyMaterialResolverSubsystem`은 게임 전용(편집 World마다 의존 누락 Warning을 막는다), 호스트 폐포 사실(40.2절 10 — RenderScene은 ST9b), 편집 World 이름 pool(40.2절 11 — `EditorLevelSessionConfig::names`), self-test 항목 |
 | 5 | 2026-12-16 | WS1 리뷰 반영: `ComponentAssetLoader`·`BodyMaterialResolverSubsystem`은 기본 판정(EngineRuntime 33장 계약 — 편집 World 컴포넌트 에셋 읽기, ST9b4), 40.2절 9를 WS1 전 사실로 표시·순서, ST9b3 `outerSubsystems` 메모, 배열 수명 문구, 후속 SN1(공용 이름 pool). 지형 TNR17(편집 동반 필드) 접수, 단계 EF1(NP2 뒤) |
+| 6 | 2026-12-16 | NP1 세부(40.6절): 타입 hook 짝 `WriteNativeEditData`·`ReadNativeEditData`(ChangeNotification CN-D30), ObjectRuntime 블록 `AppendNativeEditData`·`ApplyNativeEditData`(형식 판 1), `SubtreeRecord` 스냅샷·되살리기, 시험. 개정 이력은 40.7절로 |

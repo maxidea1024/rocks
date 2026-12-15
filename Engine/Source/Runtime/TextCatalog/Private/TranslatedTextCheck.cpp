@@ -3,6 +3,7 @@
 #include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/Unicode.h>
+#include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
 
 namespace rocks {
@@ -53,10 +54,14 @@ constexpr CheckIssueInfo CheckIssues[] = {
     {TranslatedTextIssue::Whitespace, "whitespace", TextCatalogSeverity::Warning},
     {TranslatedTextIssue::UntranslatedCopy, "untranslated-copy", TextCatalogSeverity::Warning},
     {TranslatedTextIssue::TooLong, "too-long", TextCatalogSeverity::Error},
+    {TranslatedTextIssue::MissingPluralCategory, "missing-plural-category",
+     TextCatalogSeverity::Error},
+    {TranslatedTextIssue::UnusedPluralCategory, "unused-plural-category",
+     TextCatalogSeverity::Warning},
 };
 
 constexpr usize CheckIssueCount = sizeof(CheckIssues) / sizeof(CheckIssues[0]);
-static_assert(CheckIssueCount == usize(TranslatedTextIssue::TooLong) + 1,
+static_assert(CheckIssueCount == TranslatedTextIssueCount,
               "every TranslatedTextIssue needs a name and a severity");
 
 // 표가 TranslatedTextIssue 값 순인지다(색인으로 찾는다).
@@ -84,6 +89,31 @@ const CheckIssueInfo& CheckFindIssue(TranslatedTextIssue issue) noexcept {
 
 // 번역문 josa를 받는 언어다.
 constexpr StringView CheckJosaLanguage = "ko";
+
+// 빠진 범주 메시지에 덧붙이는 말이다(그 plural에 =N case가 있을 때).
+constexpr StringView CheckExactNote = " (an =N case does not replace a category)";
+
+// selectors에 keyword가 name인 것(=N이 아닌)이 있는지다.
+bool CheckHasKeyword(Span<const TextPatternOutline::Selector> selectors, StringView name) noexcept {
+    for (const TextPatternOutline::Selector& selector : selectors) {
+        if (!selector.exact && selector.keyword == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// keyword가 needed 범주 중 하나의 이름인지다.
+bool CheckIsNeededCategory(Span<const PluralCategory> needed, StringView keyword) noexcept {
+    for (const PluralCategory category : needed) {
+        if (PluralCategoryName(category) == keyword) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 // 인자를 잘못 감싼 것으로 보는 전각·비슷한 괄호 짝이다(UTF-8): ｛｝ U+FF5B·U+FF5D, ﹛﹜ U+FE5B·
 // U+FE5C, 〔〕 U+3014·U+3015, 〘〙 U+3018·U+3019, ⦃⦄ U+2983·U+2984.
@@ -440,9 +470,16 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
 
         if (!failure.Failed() && source.maxChars != 0 &&
             textOutline_.LiteralChars() > source.maxChars) {
-            return Add(TranslatedTextIssue::TooLong,
-                       "has {} characters, over the limit of {} (maxChars)",
-                       textOutline_.LiteralChars(), source.maxChars);
+            if (auto added = Add(TranslatedTextIssue::TooLong,
+                                 "has {} characters, over the limit of {} (maxChars)",
+                                 textOutline_.LiteralChars(), source.maxChars);
+                !added) {
+                return added;
+            }
+        }
+
+        if (!failure.Failed()) {
+            return CheckPluralCategories(culture);
         }
 
         return Result<void>::Success();
@@ -755,6 +792,81 @@ Result<void> TranslatedTextChecker::CheckWhitespace(StringView source, StringVie
                "has {} leading and {} trailing whitespace characters, but the source text has {} "
                "and {}",
                translated.leading, translated.trailing, original.leading, original.trailing);
+}
+
+Result<void> TranslatedTextChecker::CheckPluralCategories(const CultureTag& culture) noexcept {
+    bool needsRules = false;
+    for (const TextPatternOutline::Choice& choice : textOutline_.Choices()) {
+        needsRules = needsRules || choice.kind != TextPatternChoice::Select;
+    }
+
+    if (!needsRules) {
+        return Result<void>::Success();
+    }
+
+    // 해석과 같은 길로 고른 규칙이다(CultureRules::FindForText — 숫자 표기는 보지 않는다). 같은
+    // culture의 항목을 이어 검사하므로 마지막 culture의 규칙을 기억한다.
+    if (!rulesKnown_ || !(rulesCulture_ == culture)) {
+        bool rootNumbers = false;
+        auto found = CultureRules::FindForText(culture, rootNumbers);
+        if (!found) {
+            return Result<void>::Failure(found.Error());
+        }
+
+        rules_ = found.Value();
+        rulesCulture_ = culture;
+        rulesKnown_ = true;
+    }
+
+    for (const TextPatternOutline::Choice& choice : textOutline_.Choices()) {
+        if (choice.kind == TextPatternChoice::Select) {
+            continue;
+        }
+
+        const bool ordinal = choice.kind == TextPatternChoice::Ordinal;
+        const Span<const PluralCategory> needed =
+            ordinal ? rules_.OrdinalCategories() : rules_.CardinalCategories();
+        const StringView kind = ordinal ? StringView("selectordinal") : StringView("plural");
+        const Span<const TextPatternOutline::Selector> selectors = textOutline_.Selectors(choice);
+        bool exact = false;
+        for (const TextPatternOutline::Selector& selector : selectors) {
+            exact = exact || selector.exact;
+        }
+
+        // =N case가 있으면 범주를 대신하지 않는다는 것을 덧붙인다(=1이 one을 다 덮지 못한다).
+        const StringView exactNote = exact ? CheckExactNote : StringView();
+        for (const PluralCategory category : needed) {
+            const StringView name = PluralCategoryName(category);
+            if (CheckHasKeyword(selectors, name)) {
+                continue;
+            }
+
+            if (auto added = Add(TranslatedTextIssue::MissingPluralCategory,
+                                 "has no '{}' case in the {} of '{}' (at byte {}), which {} "
+                                 "needs{}",
+                                 name, kind, choice.name, choice.offset, culture.View(), exactNote);
+                !added) {
+                return added;
+            }
+        }
+
+        for (const TextPatternOutline::Selector& selector : selectors) {
+            if (selector.exact || CheckIsNeededCategory(needed, selector.keyword)) {
+                continue;
+            }
+
+            if (auto added =
+                    Add(TranslatedTextIssue::UnusedPluralCategory,
+                        "has a '{}' case in the {} of '{}' (at byte {}), which {} never "
+                        "chooses (the case is never shown)",
+                        selector.keyword, kind, choice.name, choice.offset, culture.View());
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

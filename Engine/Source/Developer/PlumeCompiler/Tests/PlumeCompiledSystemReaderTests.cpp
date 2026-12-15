@@ -1,0 +1,521 @@
+#include "PlumeCompilerTestEnv.h"
+#include "PlumeCompilerTestLogs.h"
+
+#include <Base/InitializerList.h>
+#include <Core/Text/String.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeCompiledSystemData.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeScriptRole.h>
+#include <Plume/PlumeUniformSourceKind.h>
+
+// PU4e3b 결과 형식 읽기 검사 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.11-Composition.ko.md PU4e3, 시험 목록 06.12.12절): 손으로 만든 구역 byte(기준 시스템 —
+// 이미터 A 활성·B 비활성, uniform 근원 종류 다섯, 즉시 상수 하나, 이름 표)에서 결함 하나씩을 넣어
+// 읽기 검사마다 CorruptData·Error 로그 하나(구역·원인)·out 그대로를 본다. 기준 byte는 읽기가
+// 성공하고 근원 번호를 바꾼다.
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr StringView ReaderCorrupt = "Compiled Plume system data is corrupt in {Section}: {Cause}";
+constexpr usize ReaderTextAlignment = 4;
+constexpr usize ReaderCodeAlignment = 8;
+constexpr uint32 ReaderCodeBytes = 8;
+constexpr uint8 ReaderCodeFill = 0x11;
+constexpr uint32 ReaderHugeLength = 1000;
+constexpr uint32 ReaderUnknownRole = 13;
+constexpr uint32 ReaderUnknownKind = 5;
+constexpr uint32 ReaderEmitterFlags = 3;
+constexpr uint32 ReaderUnknownFlagBit = 1u << 2;
+constexpr int32 ReaderNone = -1;
+constexpr int32 ReaderUntouched = 77;
+constexpr uint32 ReaderScriptCount = 4;
+constexpr uint8 ReaderFloatBytes[] = {0, 0, 0x40, 0x40};
+constexpr uint8 ReaderBadUtf8[] = {0xFF, 0xFE};
+
+// 넣는 결함이다(None은 기준 byte).
+enum class ReaderFault : uint32 {
+    None,
+    ValuePastSection,
+    LengthPastSection,
+    PaddingPastSection,
+    LeftoverBytes,
+    NonZeroPadding,
+    NotUtf8,
+    UnknownRole,
+    SystemRoleOrder,
+    EmitterRoleOrder,
+    EmptyBytecode,
+    UnknownType,
+    DuplicateLayoutName,
+    SystemStateRange,
+    EmitterNameShape,
+    EmitterNameReserved,
+    EmitterIdTwice,
+    EmitterNameTwice,
+    UnknownFlags,
+    ScriptCountMismatch,
+    EmitterStateRange,
+    SpawnInfoRange,
+    ParticleLayoutCount,
+    DisabledWithAttributes,
+    LiveConstantDefaultSize,
+    LiveConstantValueSize,
+    LiveConstantTwice,
+    UniformScriptCount,
+    UniformTwice,
+    SlotCountWrong,
+    SlotOverlap,
+    UnknownKind,
+    EmitterFieldDisabled,
+    EmitterFieldRange,
+    EmitterFieldUnbound,
+    InstanceIndexRange,
+    InstanceTypeMismatch,
+    LiveIndexRange,
+    UnboundIndex,
+    NameTableTwice,
+    NameTablePrefix,
+    EngineNameMissing,
+    NameIndexRange,
+    KindNameMismatch,
+    StatsCount,
+    StatsBytecodeSize,
+    MissingSystemScripts,
+    MissingEmitterScripts,
+    MissingParticleLayouts,
+    MissingSystemLayout,
+    MissingParameterLayouts,
+    MissingStats,
+};
+
+// 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
+struct ReaderSection {
+    void U32(uint32 value) noexcept {
+        for (uint32 shift = 0; shift < 32; shift += 8) {
+            Need(static_cast<bool>(bytes.TryPushBack(static_cast<uint8>(value >> shift))),
+                 "reader test byte push failed");
+        }
+    }
+
+    void I32(int32 value) noexcept {
+        U32(static_cast<uint32>(value));
+    }
+
+    void U64(uint64 value) noexcept {
+        U32(static_cast<uint32>(value));
+        U32(static_cast<uint32>(value >> 32));
+    }
+
+    void Fill(usize count, uint8 value) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            Need(static_cast<bool>(bytes.TryPushBack(value)), "reader test byte push failed");
+        }
+    }
+
+    void Pad(usize alignment, uint8 value) noexcept {
+        const usize rest = bytes.Size() % alignment;
+        Fill(rest == 0 ? 0 : alignment - rest, value);
+    }
+
+    void Raw(Span<const uint8> data, usize alignment, uint8 padding = 0) noexcept {
+        U32(static_cast<uint32>(data.Size()));
+        Need(static_cast<bool>(bytes.TryAppend(data)), "reader test byte append failed");
+        Pad(alignment, padding);
+    }
+
+    void Text(StringView text, uint8 padding = 0) noexcept {
+        Raw(Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()),
+            ReaderTextAlignment, padding);
+    }
+
+    void Role(PlumeScriptRole role) noexcept {
+        U32(static_cast<uint32>(role));
+    }
+
+    void Code(uint32 size) noexcept {
+        U32(size);
+        Fill(size, ReaderCodeFill);
+        Pad(ReaderCodeAlignment, 0);
+    }
+
+    void Uniform(StringView name, StringView type, uint32 firstSlot, uint32 slotCount, uint32 kind,
+                 int32 index, int32 emitter) noexcept {
+        Text(name);
+        Text(type);
+        U32(firstSlot);
+        U32(slotCount);
+        U32(kind);
+        I32(index);
+        I32(emitter);
+    }
+
+    Array<uint8> bytes{TestAllocator()};
+};
+
+uint32 ReaderKind(PlumeUniformSourceKind kind) noexcept {
+    return static_cast<uint32>(kind);
+}
+
+// 기준 시스템 byte에 fault를 넣어 만든다.
+Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
+    using F = ReaderFault;
+    const auto is = [fault](F expected) noexcept { return fault == expected; };
+
+    // SystemScripts: 시스템 생성·갱신.
+    ReaderSection scripts;
+    if (is(F::UnknownRole)) {
+        scripts.U32(ReaderUnknownRole);
+    } else {
+        scripts.Role(is(F::SystemRoleOrder) ? PlumeScriptRole::SystemUpdate
+                                            : PlumeScriptRole::SystemSpawn);
+    }
+
+    scripts.Code(is(F::EmptyBytecode) ? 0 : ReaderCodeBytes);
+    scripts.Role(is(F::SystemRoleOrder) ? PlumeScriptRole::SystemSpawn
+                                        : PlumeScriptRole::SystemUpdate);
+    if (is(F::PaddingPastSection)) {
+        // 정렬 채움 없이 구역이 끝난다(길이 5 — 8 정렬까지 3 byte 모자람).
+        scripts.U32(ReaderCodeBytes - 3);
+        scripts.Fill(ReaderCodeBytes - 3, ReaderCodeFill);
+    } else {
+        scripts.Code(ReaderCodeBytes);
+    }
+
+    // SystemLayout: System.ExecutionState(int), A.Rate(float), 시스템 실행 상태 열 0.
+    ReaderSection system;
+    system.U32(2);
+    if (is(F::LengthPastSection)) {
+        system.U32(ReaderHugeLength);
+    } else if (is(F::NotUtf8)) {
+        system.Raw(Span<const uint8>(ReaderBadUtf8, sizeof(ReaderBadUtf8)), ReaderTextAlignment);
+    } else {
+        system.Text("System.ExecutionState");
+    }
+
+    system.Text(is(F::UnknownType) ? "nope" : "int");
+    system.Text(is(F::DuplicateLayoutName) ? "System.ExecutionState" : "A.Rate",
+                is(F::NonZeroPadding) ? 1 : 0);
+    system.Text("float");
+    system.I32(is(F::SystemStateRange) ? 2 : 0);
+
+    // EmitterScripts: A(활성·영속 ID, 실행 상태 열 1, 생성 정보 하나), B(비활성).
+    ReaderSection emitters;
+    emitters.U32(2);
+    emitters.U64(1);
+    emitters.U64(1);
+    emitters.Text(is(F::EmitterNameShape) ? "A.B" : is(F::EmitterNameReserved) ? "Particles" : "A");
+    emitters.U32(is(F::UnknownFlags) ? ReaderEmitterFlags | ReaderUnknownFlagBit
+                                     : ReaderEmitterFlags);
+    emitters.U32(is(F::ScriptCountMismatch) ? 1 : 2);
+    emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleUpdate
+                                          : PlumeScriptRole::ParticleSpawn);
+    emitters.Code(ReaderCodeBytes);
+    emitters.Role(is(F::EmitterRoleOrder) ? PlumeScriptRole::ParticleSpawn
+                                          : PlumeScriptRole::ParticleUpdate);
+    emitters.Code(ReaderCodeBytes);
+    emitters.I32(is(F::EmitterStateRange) ? 5 : 1);
+    emitters.U32(1);
+    emitters.I32(is(F::SpawnInfoRange) ? 9 : 1);
+    emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
+    emitters.U64(is(F::EmitterIdTwice) ? 1 : 2);
+    emitters.Text(is(F::EmitterNameTwice) ? "a" : "B");
+    emitters.U32(0);
+    emitters.U32(0);
+    emitters.I32(ReaderNone);
+    emitters.U32(0);
+
+    // ParticleLayouts: A는 Particles.Age, B는 빔.
+    ReaderSection particles;
+    particles.U32(is(F::ParticleLayoutCount) ? 1 : 2);
+    particles.U32(1);
+    particles.Text("Particles.Age");
+    particles.Text("float");
+    if (is(F::DisabledWithAttributes)) {
+        particles.U32(1);
+        particles.Text("Particles.Age");
+        particles.Text("float");
+    } else {
+        particles.U32(0);
+    }
+
+    // LiveConstants: Constants.A.G(float 3).
+    ReaderSection constants;
+    const uint32 constantCount = is(F::LiveConstantTwice) ? 2 : 1;
+    const Span<const uint8> value(ReaderFloatBytes, sizeof(ReaderFloatBytes));
+    const Span<const uint8> shortValue(ReaderFloatBytes, 2);
+    constants.U32(constantCount);
+    for (uint32 index = 0; index < constantCount; ++index) {
+        constants.Text("Constants.A.G");
+        constants.Text("float");
+        constants.Raw(is(F::LiveConstantDefaultSize) ? shortValue : value, ReaderTextAlignment);
+        constants.Raw(is(F::LiveConstantValueSize) ? shortValue : value, ReaderTextAlignment);
+    }
+
+    // ParameterLayouts: 시스템 생성(Engine·User), 시스템 갱신(없음), A 생성(인스턴스·즉시 상수·
+    // 근원 없음), A 갱신(없음), 이름 표(Engine.DeltaTime, User.Scale).
+    ReaderSection parameters;
+    parameters.U32(is(F::UniformScriptCount) ? ReaderScriptCount - 1 : ReaderScriptCount);
+    parameters.U32(2);
+    parameters.Uniform("Engine.DeltaTime", "float", 0, 1,
+                       ReaderKind(PlumeUniformSourceKind::Engine),
+                       is(F::KindNameMismatch) ? 1
+                       : is(F::NameIndexRange) ? 5
+                                               : 0,
+                       ReaderNone);
+    parameters.Uniform("User.Scale", "float", 1, 1, ReaderKind(PlumeUniformSourceKind::User), 1,
+                       ReaderNone);
+    parameters.U32(0);
+    parameters.U32(3);
+    parameters.Uniform("A.Rate", is(F::InstanceTypeMismatch) ? "int" : "float", 0,
+                       is(F::SlotCountWrong) ? 2 : 1,
+                       is(F::UnknownKind) ? ReaderUnknownKind
+                                          : ReaderKind(PlumeUniformSourceKind::InstanceAttribute),
+                       is(F::InstanceIndexRange) ? 2 : 1,
+                       is(F::EmitterFieldDisabled) ? 1
+                       : is(F::EmitterFieldRange)  ? 5
+                                                   : 0);
+    parameters.Uniform(
+        is(F::UniformTwice) ? "A.Rate" : "Constants.A.G", "float", is(F::SlotOverlap) ? 0 : 1, 1,
+        ReaderKind(PlumeUniformSourceKind::LiveConstant), is(F::LiveIndexRange) ? 1 : 0, 0);
+    parameters.Uniform("User.Missing", "float", 2, 1, ReaderKind(PlumeUniformSourceKind::Unbound),
+                       is(F::UnboundIndex) ? 0 : ReaderNone,
+                       is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
+    parameters.U32(0);
+    parameters.U32(is(F::NameTableTwice) ? 3 : 2);
+    parameters.Text(is(F::EngineNameMissing) ? "Engine.Nope" : "Engine.DeltaTime");
+    parameters.Text(is(F::NameTablePrefix) ? "Users.Scale" : "User.Scale");
+    if (is(F::NameTableTwice)) {
+        parameters.Text("User.Scale");
+    }
+
+    // Stats: 활성 스크립트마다 다섯 칸.
+    ReaderSection stats;
+    stats.U32(is(F::StatsCount) ? ReaderScriptCount - 1 : ReaderScriptCount);
+    for (uint32 index = 0; index < ReaderScriptCount; ++index) {
+        stats.U32(1);
+        stats.U32(1);
+        stats.U32(0);
+        stats.U32(index == 2 ? 3 : index == 0 ? 2 : 0);
+        stats.U32(is(F::StatsBytecodeSize) && index == 0 ? ReaderCodeBytes + 1 : ReaderCodeBytes);
+    }
+
+    if (is(F::LeftoverBytes)) {
+        stats.U32(0);
+    }
+
+    if (is(F::ValuePastSection)) {
+        Need(static_cast<bool>(stats.bytes.TryResize(stats.bytes.Size() - 2)),
+             "reader test resize failed");
+    }
+
+    const auto view = [](bool missing, const ReaderSection& section) noexcept {
+        return missing ? Span<const uint8>() : section.bytes.View();
+    };
+    const PlumeCompiledSectionView sections[] = {
+        {PlumeCompiledSection::SystemScripts, view(is(F::MissingSystemScripts), scripts)},
+        {PlumeCompiledSection::EmitterScripts, view(is(F::MissingEmitterScripts), emitters)},
+        {PlumeCompiledSection::ParticleLayouts, view(is(F::MissingParticleLayouts), particles)},
+        {PlumeCompiledSection::SystemLayout, view(is(F::MissingSystemLayout), system)},
+        {PlumeCompiledSection::ParameterLayouts, view(is(F::MissingParameterLayouts), parameters)},
+        {PlumeCompiledSection::LiveConstants, constants.bytes.View()},
+        {PlumeCompiledSection::Stats, view(is(F::MissingStats), stats)},
+    };
+    Array<uint8> bytes(TestAllocator());
+    Need(static_cast<bool>(WritePlumeCompiledSystem(sections, bytes)), "reader test write failed");
+    return bytes;
+}
+
+// fault를 넣은 byte 읽기가 CorruptData이고 Error 로그가 하나(구역·원인)이며 out이 그대로인가.
+bool ReaderRejects(ReaderFault fault, StringView section, StringView cause) noexcept {
+    const Array<uint8> bytes = ReaderBuild(fault);
+    PlumeCompiledSystemData data;
+    data.systemExecutionState = ReaderUntouched;
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    auto read = ReadPlumeCompiledSystemData(bytes.View(), data);
+    String expected(TestAllocator());
+    Need(expected.TryAppend("Section=") && expected.TryAppend(section) &&
+             expected.TryAppend(";Cause=") && expected.TryAppend(cause) && expected.TryAppend(";"),
+         "reader test text failed");
+    return !read && read.Error() == ErrorCode::CorruptData &&
+           data.systemExecutionState == ReaderUntouched && data.emitters.IsEmpty() &&
+           data.userNames.IsEmpty() && data.systemSpawn.bytecode.IsEmpty() &&
+           logs.Count(LogLevel::Error, ReaderCorrupt) == 1 &&
+           logs.CountWith(LogLevel::Error, ReaderCorrupt, expected.View()) == 1;
+}
+
+int32 ReaderEngineIndex(StringView name) noexcept {
+    const PlumeEngineConstant* constant = FindPlumeEngineConstant(name);
+    Need(constant != nullptr, "reader test engine name missing");
+    return static_cast<int32>(constant - PlumeEngineConstants().Data());
+}
+
+} // namespace
+
+TEST(PlumeCompiler_CompiledReaderBaseline) {
+    // 기준 byte는 읽힌다. Engine 근원은 엔진 상수 표 번호, User 근원은 userNames 번호로 바뀌고
+    // 나머지 근원 번호는 그대로다. 비활성 이미터는 빈 스크립트·layout이다.
+    const Array<uint8> bytes = ReaderBuild(ReaderFault::None);
+    PlumeCompiledSystemData data;
+    REQUIRE(static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)));
+    CHECK(data.systemSpawn.role == PlumeScriptRole::SystemSpawn);
+    CHECK(data.systemSpawn.bytecode.Size() == ReaderCodeBytes);
+    CHECK(data.systemUpdate.role == PlumeScriptRole::SystemUpdate);
+    CHECK(data.instanceLayout.VariableCount() == 2);
+    CHECK(data.systemExecutionState == 0);
+    REQUIRE(data.emitters.Size() == 2);
+    const PlumeCompiledEmitterData& a = data.emitters[0];
+    CHECK(a.name.View() == "A");
+    CHECK(a.enabled && a.persistentIds);
+    CHECK(a.executionState == 1);
+    REQUIRE(a.spawnInfos.Size() == 1);
+    CHECK(a.spawnInfos[0] == 1);
+    CHECK(a.particleLayout.VariableCount() == 1);
+    CHECK(a.particleLayout.RequiresPersistentIds());
+    CHECK(a.particleSpawn.stats.uniformCount == 3);
+    const PlumeCompiledEmitterData& b = data.emitters[1];
+    CHECK(b.name.View() == "B");
+    CHECK(!b.enabled && !b.persistentIds);
+    CHECK(b.executionState == ReaderNone);
+    CHECK(b.particleSpawn.bytecode.IsEmpty() && b.particleLayout.VariableCount() == 0);
+    REQUIRE(data.liveConstants.Size() == 1);
+    CHECK(data.liveConstants[0].name.View() == "Constants.A.G");
+    REQUIRE(data.userNames.Size() == 1);
+    CHECK(data.userNames[0].View() == "User.Scale");
+
+    REQUIRE(data.systemSpawn.uniforms.Size() == 2);
+    const PlumeUniformSource& engine = data.systemSpawn.uniforms[0].source;
+    CHECK(engine.kind == PlumeUniformSourceKind::Engine);
+    CHECK(engine.index == ReaderEngineIndex("Engine.DeltaTime"));
+    const PlumeUniformSource& user = data.systemSpawn.uniforms[1].source;
+    CHECK(user.kind == PlumeUniformSourceKind::User);
+    CHECK(user.index == 0);
+    REQUIRE(a.particleSpawn.uniforms.Size() == 3);
+    CHECK(a.particleSpawn.uniforms[0].source.kind == PlumeUniformSourceKind::InstanceAttribute);
+    CHECK(a.particleSpawn.uniforms[0].source.index == 1);
+    CHECK(a.particleSpawn.uniforms[0].source.emitter == 0);
+    CHECK(a.particleSpawn.uniforms[1].source.kind == PlumeUniformSourceKind::LiveConstant);
+    CHECK(a.particleSpawn.uniforms[1].source.index == 0);
+    CHECK(a.particleSpawn.uniforms[2].source.kind == PlumeUniformSourceKind::Unbound);
+    CHECK(a.particleSpawn.uniforms[2].source.index == ReaderNone);
+    CHECK(a.particleUpdate.uniforms.IsEmpty());
+}
+
+TEST(PlumeCompiler_CompiledReaderCommonChecks) {
+    // 공통 꼴: 값·길이·채움이 구역 밖, 남는 byte, 채움 byte 0 아님, UTF-8 아님, 모르는 타입 이름.
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::ValuePastSection, "Stats", "a value runs past the section"));
+    CHECK(ReaderRejects(F::LengthPastSection, "SystemLayout", "a length runs past the section"));
+    CHECK(ReaderRejects(F::PaddingPastSection, "SystemScripts", "padding runs past the section"));
+    CHECK(ReaderRejects(F::LeftoverBytes, "Stats", "the section has bytes left over"));
+    CHECK(ReaderRejects(F::NonZeroPadding, "SystemLayout", "a padding byte is not zero"));
+    CHECK(ReaderRejects(F::NotUtf8, "SystemLayout", "text is not UTF-8"));
+    CHECK(ReaderRejects(F::UnknownType, "SystemLayout", "a type name is not registered"));
+}
+
+TEST(PlumeCompiler_CompiledReaderScriptChecks) {
+    // 스크립트: 모르는 role, 시스템·이미터 role 순서, 바이트 코드 길이 0.
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::UnknownRole, "SystemScripts", "a script role is unknown"));
+    CHECK(ReaderRejects(F::SystemRoleOrder, "SystemScripts", "script roles are out of order"));
+    CHECK(ReaderRejects(F::EmitterRoleOrder, "EmitterScripts", "script roles are out of order"));
+    CHECK(ReaderRejects(F::EmptyBytecode, "SystemScripts", "a bytecode is empty"));
+}
+
+TEST(PlumeCompiler_CompiledReaderLayoutAndEmitterChecks) {
+    // layout 같은 이름, 실행 상태·생성 정보 번호 범위 밖, 이미터 이름 꼴·예약 이름·id 겹침·
+    // 대소문자만 다른 이름, 모르는 표지 bit, 스크립트 수·활성 표지 불일치, 입자 layout 수, 비활성
+    // 이미터의 속성.
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::DuplicateLayoutName, "SystemLayout",
+                        "the layout cannot be rebuilt (duplicate or invalid variable)"));
+    CHECK(ReaderRejects(F::SystemStateRange, "SystemLayout",
+                        "the system execution state index is outside the system layout"));
+    CHECK(ReaderRejects(F::EmitterNameShape, "EmitterScripts", "an emitter name is not valid"));
+    CHECK(ReaderRejects(F::EmitterNameReserved, "EmitterScripts", "an emitter name is not valid"));
+    CHECK(
+        ReaderRejects(F::EmitterIdTwice, "EmitterScripts", "an emitter id or name appears twice"));
+    CHECK(ReaderRejects(F::EmitterNameTwice, "EmitterScripts",
+                        "an emitter id or name appears twice"));
+    CHECK(ReaderRejects(F::UnknownFlags, "EmitterScripts", "emitter flags have unknown bits"));
+    CHECK(ReaderRejects(F::ScriptCountMismatch, "EmitterScripts",
+                        "the emitter script count does not match its enabled flag"));
+    CHECK(ReaderRejects(F::EmitterStateRange, "EmitterScripts",
+                        "an emitter execution state index is outside the system layout"));
+    CHECK(ReaderRejects(F::SpawnInfoRange, "EmitterScripts",
+                        "a spawn info index is outside the system layout"));
+    CHECK(ReaderRejects(F::ParticleLayoutCount, "ParticleLayouts",
+                        "the emitter count differs from EmitterScripts"));
+    CHECK(ReaderRejects(F::DisabledWithAttributes, "ParticleLayouts",
+                        "a disabled emitter has particle attributes"));
+}
+
+TEST(PlumeCompiler_CompiledReaderLiveConstantChecks) {
+    // 즉시 상수: 기본값·값 길이가 타입과 다름, 이름 겹침.
+    using F = ReaderFault;
+    CHECK(ReaderRejects(F::LiveConstantDefaultSize, "LiveConstants",
+                        "a live constant value size does not match its type"));
+    CHECK(ReaderRejects(F::LiveConstantValueSize, "LiveConstants",
+                        "a live constant value size does not match its type"));
+    CHECK(
+        ReaderRejects(F::LiveConstantTwice, "LiveConstants", "a live constant name appears twice"));
+}
+
+TEST(PlumeCompiler_CompiledReaderUniformChecks) {
+    // uniform 표: 스크립트 수, 이름 겹침, slot 수가 타입과 다름, slot 겹침·순서, 모르는 근원 종류,
+    // emitter 칸(비활성 이미터·범위 밖·근원 없음인데 이미터), 근원 번호 범위 밖(인스턴스·즉시
+    // 상수·근원 없음·이름 표), 인스턴스 타입 다름, 이름 표 겹침·첫 마디·엔진 표에 없음, 종류와 이름
+    // 표 줄 어긋남.
+    using F = ReaderFault;
+    constexpr StringView section = "ParameterLayouts";
+    CHECK(ReaderRejects(F::UniformScriptCount, section,
+                        "the script count does not match the active scripts"));
+    CHECK(ReaderRejects(F::UniformTwice, section, "a uniform name appears twice in a script"));
+    CHECK(
+        ReaderRejects(F::SlotCountWrong, section, "a uniform slot count does not match its type"));
+    CHECK(ReaderRejects(F::SlotOverlap, section, "uniform slots overlap or are out of order"));
+    CHECK(ReaderRejects(F::UnknownKind, section, "a uniform source kind is unknown"));
+    CHECK(ReaderRejects(F::EmitterFieldDisabled, section,
+                        "a uniform source emitter does not match its kind"));
+    CHECK(ReaderRejects(F::EmitterFieldRange, section,
+                        "a uniform source emitter does not match its kind"));
+    CHECK(ReaderRejects(F::EmitterFieldUnbound, section,
+                        "a uniform source emitter does not match its kind"));
+    CHECK(ReaderRejects(F::InstanceIndexRange, section,
+                        "a uniform source index is out of range (instance attribute)"));
+    CHECK(ReaderRejects(F::InstanceTypeMismatch, section,
+                        "an instance attribute type differs from the system layout"));
+    CHECK(ReaderRejects(F::LiveIndexRange, section,
+                        "a uniform source index is out of range (live constant)"));
+    CHECK(ReaderRejects(F::UnboundIndex, section,
+                        "a uniform source index is out of range (unbound)"));
+    CHECK(ReaderRejects(F::NameTableTwice, section, "a name table entry appears twice"));
+    CHECK(ReaderRejects(F::NameTablePrefix, section,
+                        "a name table entry is neither an Engine nor a User name"));
+    CHECK(ReaderRejects(F::EngineNameMissing, section,
+                        "an engine name is not in the engine constant table"));
+    CHECK(ReaderRejects(F::NameIndexRange, section,
+                        "a uniform source index is out of range (name table)"));
+    CHECK(ReaderRejects(F::KindNameMismatch, section,
+                        "a uniform source kind does not match its name table entry"));
+}
+
+TEST(PlumeCompiler_CompiledReaderSectionChecks) {
+    // 필수 구역 없음(종류마다 — LiveConstants는 선택), Stats 스크립트 수·바이트 코드 크기 다름.
+    using F = ReaderFault;
+    constexpr StringView missing = "a required section is missing";
+    CHECK(ReaderRejects(F::MissingSystemScripts, "SystemScripts", missing));
+    CHECK(ReaderRejects(F::MissingEmitterScripts, "EmitterScripts", missing));
+    CHECK(ReaderRejects(F::MissingParticleLayouts, "ParticleLayouts", missing));
+    CHECK(ReaderRejects(F::MissingSystemLayout, "SystemLayout", missing));
+    CHECK(ReaderRejects(F::MissingParameterLayouts, "ParameterLayouts", missing));
+    CHECK(ReaderRejects(F::MissingStats, "Stats", missing));
+    CHECK(ReaderRejects(F::StatsCount, "Stats",
+                        "the stats script count differs from ParameterLayouts"));
+    CHECK(ReaderRejects(F::StatsBytecodeSize, "Stats",
+                        "the stats bytecode size differs from the bytecode"));
+}
+
+} // namespace rocks::plume_compiler_test

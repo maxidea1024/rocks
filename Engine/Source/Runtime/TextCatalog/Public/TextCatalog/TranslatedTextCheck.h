@@ -5,6 +5,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/CultureRules.h>
 #include <Localization/CultureTag.h>
 #include <Localization/RichTextMarkup.h>
 #include <Localization/TextMemory.h>
@@ -36,21 +37,27 @@ struct TranslatedTextSource {
 
 // 항목 검사가 찾은 것의 종류다(7.9절 "실행 중 항목 검사" 규칙 번호 순).
 enum class TranslatedTextIssue : uint8 {
-    InvalidUtf8,        // 1. 잘못된 UTF-8(거부)
-    EmptyText,          // 1. 빈 번역문(원문이 비어 있지 않을 때 — 거부)
-    InvisibleCharacter, // 2. 보이지 않는 문자(거부)
-    PatternSyntax,      // 3. 서식 문법 오류(거부)
-    UnknownArgument,    // 4. 원문에 없는 인자(거부)
-    MissingArgument,    // 4. 원문 인자가 빠짐(경고)
-    ArgumentKind,       // 5. 인자 형식이 원문과 다름(거부)
-    UnknownSelector,    // 6. 원문에 없는 select selector(거부)
-    FullwidthBraces,    // 7. 전각 괄호로 쓴 인자(거부)
-    JosaOutsideKorean,  // 8. ko가 아닌 언어의 josa(경고)
-    RichTextTags,       // 9. 리치 텍스트 태그 집합이 원문과 다름(거부)
-    Whitespace,         // 10. 앞뒤 공백 수가 원문과 다름(경고)
-    UntranslatedCopy,   // 11. 원문을 그대로 둠(경고)
-    TooLong             // 12. 글자 수 한도 초과(거부)
+    InvalidUtf8,           // 1. 잘못된 UTF-8(거부)
+    EmptyText,             // 1. 빈 번역문(원문이 비어 있지 않을 때 — 거부)
+    InvisibleCharacter,    // 2. 보이지 않는 문자(거부)
+    PatternSyntax,         // 3. 서식 문법 오류(거부)
+    UnknownArgument,       // 4. 원문에 없는 인자(거부)
+    MissingArgument,       // 4. 원문 인자가 빠짐(경고)
+    ArgumentKind,          // 5. 인자 형식이 원문과 다름(거부)
+    UnknownSelector,       // 6. 원문에 없는 select selector(거부)
+    FullwidthBraces,       // 7. 전각 괄호로 쓴 인자(거부)
+    JosaOutsideKorean,     // 8. ko가 아닌 언어의 josa(경고)
+    RichTextTags,          // 9. 리치 텍스트 태그 집합이 원문과 다름(거부)
+    Whitespace,            // 10. 앞뒤 공백 수가 원문과 다름(경고)
+    UntranslatedCopy,      // 11. 원문을 그대로 둠(경고)
+    TooLong,               // 12. 글자 수 한도 초과(거부)
+    MissingPluralCategory, // 13. 그 언어에 필요한 복수 범주가 빠짐(거부)
+    UnusedPluralCategory   // 13. 그 언어가 고르지 않는 복수 범주(경고)
 };
+
+// 발견 종류의 수다(열거 값은 0부터 이 수 미만).
+inline constexpr usize TranslatedTextIssueCount =
+    usize(TranslatedTextIssue::UnusedPluralCategory) + 1;
 
 // 발견 종류의 이름이다(kebab-case — Waivers.json5와 도구 출력이 쓴다, Docs/Design/Localization
 // 7.7절 "LZ3i 구현 규칙"). 열거 밖 값은 계약 위반이라 Fatal이다.
@@ -82,7 +89,8 @@ struct TranslatedTextFinding {
 
 // 번역문 하나를 원문 항목과 대조하는 항목 검사다(Docs/Design/Localization 7.9절 "실행 중 항목
 // 검사", LZ3c2c). ReadCultureCatalog가 쓰고, 뒤에 text-check·가져오기·text-accept·쿠킹이 같은
-// 검사를 쓴다. 문자 체계 비율과 복수 범주 검사는 아직 없다(LZ4).
+// 검사를 쓴다. 복수 범주는 culture의 CLDR 규칙으로 본다(규칙 13 — LZ4d1). 문자 체계 비율 검사는
+// 아직 없다(LZ4d2).
 //
 // 검사기 하나를 여러 항목에 다시 쓴다(안쪽 목록을 재사용한다). 목록은 만든 때의 문구
 // allocator(TextAllocator)에 둔다. 한 객체를 여러 스레드가 동시에 쓰지 않는다.
@@ -100,12 +108,14 @@ public:
     TranslatedTextChecker(const TranslatedTextChecker&) = delete;
     TranslatedTextChecker& operator=(const TranslatedTextChecker&) = delete;
 
-    // text를 source와 대조한다(앞 결과는 버린다). culture는 번역 언어 폴더 태그(josa 규칙),
-    // reviewed는 그 항목이 검수 끝(state: reviewed)인지다(원문 복사 경고를 끈다). 찾은 것은
-    // Findings()에 남는다 — 오류가 아니다. 오류: 원문이 잘못된 UTF-8이거나 서식 문법에 어긋나거나
-    // args 선언이 원문 서식의 사용과 어긋남(text 선언을 number·plural에, number 선언을 select에)
-    // InvalidArgument, 할당 실패 OutOfMemory(기본 문구 allocator는 실패를 Fatal로 바꾼다). 실패하면
-    // Findings()는 비어 있다.
+    // text를 source와 대조한다(앞 결과는 버린다). culture는 번역 언어 폴더 태그다(josa 규칙과 복수
+    // 범주 — 해석과 같은 CLDR 규칙 CultureRules::FindForText). reviewed는 그 항목이 검수
+    // 끝(state: reviewed)인지다(원문 복사 경고를 끈다). 찾은 것은 Findings()에 남는다 — 오류가
+    // 아니다. 오류: 원문이 잘못된 UTF-8이거나 서식 문법에 어긋나거나 args 선언이 원문 서식의 사용과
+    // 어긋남(text 선언을 number·plural에, number 선언을 select에), 번역문에 plural·selectordinal이
+    // 있는데 culture가 비었거나 pseudo 언어(번역 파일이 없다 — 읽는 함수가 먼저 거부한다)
+    // InvalidArgument, culture 사슬 CapacityExceeded, 할당 실패 OutOfMemory(기본 문구 allocator는
+    // 실패를 Fatal로 바꾼다). 실패하면 Findings()는 비어 있다.
     Result<void> Check(const TranslatedTextSource& source, StringView text,
                        const CultureTag& culture, bool reviewed) noexcept;
 
@@ -132,6 +142,7 @@ private:
     Result<void> CheckFullwidthBraces(StringView source, StringView text) noexcept;
     Result<void> CheckRichText(StringView source, StringView text) noexcept;
     Result<void> CheckWhitespace(StringView source, StringView text) noexcept;
+    Result<void> CheckPluralCategories(const CultureTag& culture) noexcept;
     static Result<void> SortTagKinds(const RichTextMarkup& markup, Array<usize>& order) noexcept;
 
     Array<TranslatedTextFinding> findings_;
@@ -142,6 +153,10 @@ private:
     RichTextMarkup textMarkup_;
     Array<usize> sourceTags_;
     Array<usize> textTags_;
+    // 복수 범주 규칙과 그 culture다(같은 culture를 이어 검사할 때 다시 찾지 않는다).
+    CultureTag rulesCulture_;
+    CultureRules rules_ = CultureRules::Root();
+    bool rulesKnown_ = false;
 };
 
 } // namespace rocks

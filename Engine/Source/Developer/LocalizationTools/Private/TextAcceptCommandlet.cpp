@@ -163,8 +163,9 @@ private:
                 return tool_.Usage("--culture has an invalid culture tag");
             }
 
-            if (tag.Value().View() == SourceCultureFolder) {
-                return tool_.Usage("--culture must not name the source language en");
+            if (auto checked = tool_.CheckTranslationCulture("--culture", tag.Value());
+                !checked || checked.Value() != TextToolExitSuccess) {
+                return checked;
             }
 
             culture_ = Move(tag.Value());

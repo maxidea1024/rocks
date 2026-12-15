@@ -204,6 +204,7 @@ Result<void> ScriptRuntime::ReloadClasses(Span<const uint8> r2,
     detail::ScriptRevisionStage stage(*allocator_);
     stage.linkedFor = linkedFor;
     stage.joins = joins;
+    stage.pending = pairs;
     Array<detail::ScriptClassRecord*> removed(*allocator_);
     // 지운 클래스마다 합류인지와(lead가 해제한다) lead의 등록 보유 기록이다(32.22절 b5-D4).
     Array<uint8> removedJoins(*allocator_);

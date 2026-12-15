@@ -211,6 +211,35 @@ TEST(TextResolveRules_FindWithRootNumbersKeepsPluralsAndReportsErrors) {
     CHECK(!unknown && unknown.Error() == ErrorCode::Unsupported);
 }
 
+TEST(TextResolveRules_FindForTextChoosesLikeTheContext) {
+    // 숫자 데이터가 있으면 Find, 없으면 root 숫자에 그 언어 복수 규칙, 모르는 언어는 Root다.
+    bool rootNumbers = true;
+    auto korean = CultureRules::FindForText(CultureTag::Parse("ko").Value(), rootNumbers);
+    REQUIRE(korean);
+    CHECK(korean.Value() == TextResolveRulesTestFind("ko"));
+    CHECK(!rootNumbers);
+
+    auto maltese = CultureRules::FindForText(CultureTag::Parse("mt").Value(), rootNumbers);
+    REQUIRE(maltese);
+    CHECK(rootNumbers);
+    CHECK(maltese.Value().Cardinal(TextNumber::Signed(2)) == PluralCategory::Two);
+    CHECK(maltese.Value() == TextResolveRulesTestContext("mt").Rules());
+
+    rootNumbers = false;
+    auto unknown = CultureRules::FindForText(CultureTag::Parse("xx").Value(), rootNumbers);
+    REQUIRE(unknown);
+    CHECK(rootNumbers);
+    CHECK(unknown.Value() == CultureRules::Root());
+
+    // 빈 태그·pseudo는 InvalidArgument이고 rootNumbers는 그대로다.
+    rootNumbers = false;
+    auto empty = CultureRules::FindForText(CultureTag(), rootNumbers);
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+    auto pseudo = CultureRules::FindForText(CultureTag::Parse("en-XA").Value(), rootNumbers);
+    CHECK(!pseudo && pseudo.Error() == ErrorCode::InvalidArgument);
+    CHECK(!rootNumbers);
+}
+
 TEST(TextResolveRules_PseudoContextUsesTheSourceCultureRules) {
     auto tag = CultureTag::Parse("en-XA");
     REQUIRE(tag);

@@ -536,7 +536,10 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
             allocator_, [cache](WorkerTaskContext& context) noexcept {
                 if (auto made = cache->GenerateDistanceFields(DistanceFieldJobBudget); !made) {
+                    // 깨우지 않는다: 메모리 부족이 이어질 때 Step이 쉬지 않고 Task를 다시 띄우지
+                    // 않게, 다음 시도는 다른 일로 깨거나 Run의 대기 상한 뒤다(리뷰 L4).
                     context.Fail(made.Error());
+                    return;
                 }
 
                 // 게임 lane의 대기를 깨워 다음 Step의 Pump가 결과를 반영하게 한다.

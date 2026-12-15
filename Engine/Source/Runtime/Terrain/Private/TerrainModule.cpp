@@ -23,14 +23,22 @@ public:
     }
 };
 
-} // namespace
-
-Allocator& TerrainAllocator() noexcept {
+SystemAllocator& TerrainSystemAllocator() noexcept {
     // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 편집 원천이 있어도 할당기가 먼저 사라지지
     // 않게).
     alignas(SystemAllocator) static unsigned char storage[sizeof(SystemAllocator)];
     static SystemAllocator* allocator = ::new (static_cast<void*>(storage)) SystemAllocator();
     return *allocator;
+}
+
+} // namespace
+
+Allocator& TerrainAllocator() noexcept {
+    return TerrainSystemAllocator();
+}
+
+AllocationStats TerrainAllocatorStats() noexcept {
+    return TerrainSystemAllocator().Stats();
 }
 
 Result<void> RegisterTerrainTypes(ModuleRegistration& registration) noexcept {
