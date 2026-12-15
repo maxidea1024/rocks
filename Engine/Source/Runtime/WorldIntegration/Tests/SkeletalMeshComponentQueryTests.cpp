@@ -15,6 +15,7 @@
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/ShapeComponent.generated.h>
+#include <World/ScopedMovementUpdate.h>
 
 namespace rocks::test::skeletal_mesh_component_query_tests_file {
 
@@ -475,6 +476,56 @@ TEST(SkeletalQuery_ComponentTargetTiesAndCollisionOff) {
         CHECK(component.GetDistanceToCollision(Vec3d(BetweenX, 0.0, 0.0), untouched) == -1.0);
         CHECK(untouched == Vec3d(BetweenX, 0.0, 0.0));
     });
+}
+
+// PhysicsModule 11.3.8절 6·9: 묶은 이동 갱신 범위 안에서 body별 컴포넌트 sweep은 body 실제
+// 자리(범위 시작 월드 transform 기준 상대 자세)로 쓸려, 범위 밖 sweep과 같은 자리에서 막힌다.
+// 순간이동 통지(physicsTeleported)는 범위 안에서도 이동마다 바로 나고, 뼈 body는 범위 끝에서
+// 따라간다.
+TEST(SkeletalQuery_ScopedMovementSweepsFromBodyPose) {
+    constexpr double Lead = 10.0;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    const ObjectHandle obstacle = SpawnObstacle(rig, Vec3d(HandX, FarObstacle, 0.0));
+    REQUIRE(!mesh.IsNull() && !obstacle.IsNull());
+    PhysicsBodyHandle hand;
+    int teleported = 0;
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.PhysicsBodies().Size() > static_cast<usize>(HandBody));
+        hand = component.PhysicsBodies()[HandBody];
+        REQUIRE(component.physicsTeleported.TryAddLambda(
+            [&teleported](WeakObjectRef<SkeletalMeshComponent>) noexcept { ++teleported; }));
+    });
+    REQUIRE(!hand.IsNull());
+
+    MoveOptions teleport;
+    teleport.teleport = TeleportMode::TeleportPhysics;
+    {
+        const ScopedMovementUpdate scope(*rig.fixture.world, mesh);
+        REQUIRE(scope.IsDeferringUpdates());
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            auto led = component.MoveComponent(Vec3d(0.0, Lead, 0.0), component.WorldQuaternion(),
+                                               false, nullptr, teleport);
+            CHECK(led && led.Value());
+            CHECK(teleported == 1);
+            HitResult hit;
+            auto moved = component.MoveComponent(Vec3d(0.0, SweepDistance, 0.0), Quatd(), true,
+                                                 &hit, MoveOptions{});
+            CHECK(moved && moved.Value());
+            CHECK(hit.blockingHit);
+            CHECK(hit.component == obstacle);
+            CHECK(component.WorldLocation().y < ContactDistance(FarObstacle));
+            CHECK(component.WorldLocation().y > ContactDistance(FarObstacle) - BodyRadius);
+        });
+        CHECK(Near(rig.Read(hand).location.y, 0.0));
+        CHECK(scope.GetTeleport() == TeleportMode::TeleportPhysics);
+    }
+
+    CHECK(teleported == 1);
+    CHECK(rig.Read(hand).location.y < ContactDistance(FarObstacle));
+    CHECK(rig.Read(hand).location.y > ContactDistance(FarObstacle) - BodyRadius);
+    CHECK(Near(rig.Read(hand).location.x, HandX));
 }
 
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file

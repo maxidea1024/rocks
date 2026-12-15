@@ -93,6 +93,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 110(2026-12-15): PH12b 구현(11.3절 — `ScopedMovementUpdate`·`MovementOverlap`·`ScopedMovementRecord`, SceneComponent 범위 기록·Primitive 미룬 겹침·hit, 캐릭터 `PerformMovement`·`StepUp` 범위, 발사체 `simulationUseScopedMovement`, 범위 기록은 파괴 때만 비움(따로 등록을 푸는 공개 경로가 없다), 빌리기는 겹쳐도 되어 hook 안에서도 범위를 연다, body 기준 자세는 자기 범위만 봄, 시험 위치).
 - 개정 109(2026-12-15): PH12b 설계 리뷰 반영(11.3절 — `OnMoveCompleted`는 미루지 않음(UE skeletal `MoveComponentImpl`), 범위 기록을 컴포넌트가 깊이별로 갖고 스택 객체는 handle·깊이만(끝난 범위 참조 없음), 등록 해제·파괴 때 비움, 끝 처리는 기록을 먼저 꺼내고 `MoveTeleportScope`로 teleport 전달, 응답 재확인에 null·NoCollision·Actor 없음, `RevertMove` 순서·가장 안쪽만·다른 부모 Warning, skeletal body별 질의 기준은 범위 시작 월드 transform, 비 SceneComponent handle은 Error, 시험 보강).
 - 개정 108(2026-12-15): PH12a 리뷰 반영과 PH12b 설계(11.2·11.3절 — 장면 `ComputePenetration`·`DistanceToBody`가 `Result<bool>`(옛 handle·없는 부분은 StaleHandle, 잘못된 값은 InvalidArgument), 컴포넌트 질의는 계약 위반을 Error로 남김, per-poly skeletal은 모든 대상 질의가 찾지 않음, 11.2.5절 1 사실 정정, 시험 보강 — 동률 원소·메시 뒷면·길이 있는 시작 겹침·weld 자식 MTD·최근접점·skeletal 동률·NoCollision·per-poly, 묶은 이동 갱신 `ScopedMovementUpdate` 설계).
 - 개정 107(2026-12-15): PH12a 구현(11.2절 — 대상 body 질의 `TraceAgainstBody`·`DistanceToBody`·부분별 `ComputePenetration`, `PrimitiveComponent` 컴포넌트 대상 질의 여섯, 캐릭터 밀어내기가 `LineTraceComponent`를 씀, 시험 위치를 실제 파일로, PH9e2c per-poly 시험의 렌더 상태 전제를 렌더 장면 없음으로 — RS12d2b 뒤).
