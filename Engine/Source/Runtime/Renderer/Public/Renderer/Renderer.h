@@ -19,6 +19,7 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
@@ -170,6 +171,8 @@ struct RendererDesc {
     VolumetricFogSettings volumetricFog{};
     // 지역 안개 볼륨 설정(40.5e절 LFV1 — LocalFogVolumeSettingsFromCVars)이다.
     LocalFogVolumeSettings localFogVolume{};
+    // 광선 축 설정(40.5g절 LS1 — render.light_shaft.*)이다.
+    LightShaftSettings lightShaft{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -214,11 +217,11 @@ struct ShadowFrame {
 // view 하나의 프레임 결과다(packet view 순서).
 struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
-        : localFogVolumes(allocator), visibleRows(allocator), batches(allocator),
-          velocityBatches(allocator), materialDepthBatches(allocator), baseBatches(allocator),
-          translucentBatches(allocator), distortionBatches(allocator), waterBatches(allocator),
-          wireframeBatches(allocator), lights(allocator), lightGrid(allocator),
-          simpleElements(allocator) {
+        : localFogVolumes(allocator), lightShaftBlooms(allocator), visibleRows(allocator),
+          batches(allocator), velocityBatches(allocator), materialDepthBatches(allocator),
+          baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
+          waterBatches(allocator), wireframeBatches(allocator), lights(allocator),
+          lightGrid(allocator), simpleElements(allocator) {
     }
 
     RenderView view;
@@ -241,6 +244,13 @@ struct RenderViewResult {
     LocalFogVolumeView localFogVolumes;
     LocalFogVolumeLighting localFogVolumeLighting;
     Vec3d localFogVolumeSkyColor;
+    // 광선 축(40.5g절 LS1b — 설정 켬·조명 view): 가림 광원(장면 행 순서 마지막의 가림 켬
+    // directional — 없거나 카메라 뒤면 visible 거짓, UE처럼 마지막이 남는다), bloom 켬
+    // directional마다 셰이더 값(카메라 앞만, 행 순서), 흐림 pass 수·첫 pass 거리다.
+    LightShaftParameters lightShaftOcclusion;
+    Array<LightShaftParameters> lightShaftBlooms;
+    uint32 lightShaftBlurPasses = LightShaftDefaultBlurPasses;
+    float lightShaftFirstPassDistance = LightShaftDefaultFirstPassDistance;
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
@@ -634,6 +644,7 @@ private:
     uint32 maxLightGridEntries_;
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
+    LightShaftSettings lightShaft_;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

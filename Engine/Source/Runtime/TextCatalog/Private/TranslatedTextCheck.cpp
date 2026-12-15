@@ -5,6 +5,7 @@
 #include <Core/Text/Unicode.h>
 #include <Localization/CultureRules.h>
 #include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 
 namespace rocks {
 
@@ -58,6 +59,7 @@ constexpr CheckIssueInfo CheckIssues[] = {
      TextCatalogSeverity::Error},
     {TranslatedTextIssue::UnusedPluralCategory, "unused-plural-category",
      TextCatalogSeverity::Warning},
+    {TranslatedTextIssue::ScriptMismatch, "script-mismatch", TextCatalogSeverity::Warning},
 };
 
 constexpr usize CheckIssueCount = sizeof(CheckIssues) / sizeof(CheckIssues[0]);
@@ -92,6 +94,52 @@ constexpr StringView CheckJosaLanguage = "ko";
 
 // 빠진 범주 메시지에 덧붙이는 말이다(그 plural에 =N case가 있을 때).
 constexpr StringView CheckExactNote = " (an =N case does not replace a category)";
+
+// 문자 체계 검사(규칙 14)의 상수다. 다름이 이 수 이상이고 맞음 이상이면 경고한다.
+constexpr usize CheckScriptMismatchMinLetters = 2;
+// 메시지에 이름을 대려고 따로 세는 다른 문자 체계 수다(처음 나온 이만큼 안에서 가장 많은 것을
+// 대고, 넘는 문자 체계는 다름 수에만 든다 — 7.9절 규칙 14).
+constexpr usize CheckMaxForeignScripts = 8;
+constexpr StringView CheckLatinScript = "Latn";
+constexpr StringView CheckCommonScript = "Zyyy";
+constexpr StringView CheckInheritedScript = "Zinh";
+constexpr StringView CheckUnknownScript = "Zzzz";
+
+// ISO 15924 묶음 code를 UCD Script 값으로 푼 것이다(7.9절 규칙 14). 표에 없는 code는 그 code
+// 하나다(IsScriptCode가 참일 때).
+constexpr usize CheckMaxGroupMembers = 3;
+
+struct CheckScriptGroup {
+    StringView group;
+    StringView members[CheckMaxGroupMembers];
+    usize count;
+};
+
+constexpr CheckScriptGroup CheckScriptGroups[] = {
+    {"Hanb", {"Hani", "Bopo"}, 2},         {"Hans", {"Hani"}, 1},
+    {"Hant", {"Hani", "Bopo"}, 2},         {"Hrkt", {"Hira", "Kana"}, 2},
+    {"Jpan", {"Hira", "Kana", "Hani"}, 3}, {"Kore", {"Hang", "Hani"}, 2},
+};
+
+// 문자(General_Category L*)인지다.
+bool CheckIsLetter(char32_t point) noexcept {
+    switch (GetGeneralCategory(point)) {
+    case GeneralCategory::Lu:
+    case GeneralCategory::Ll:
+    case GeneralCategory::Lt:
+    case GeneralCategory::Lm:
+    case GeneralCategory::Lo:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// 다른 문자 체계 하나와 그 글자 수다.
+struct CheckForeignScript {
+    StringView code;
+    usize count = 0;
+};
 
 // selectors에 keyword가 name인 것(=N이 아닌)이 있는지다.
 bool CheckHasKeyword(Span<const TextPatternOutline::Selector> selectors, StringView name) noexcept {
@@ -276,17 +324,8 @@ bool CheckHasLiteralLetter(StringView text) noexcept {
             ++depth;
         } else if (point == U'}') {
             depth = depth == 0 ? 0 : depth - 1;
-        } else if (depth % 2 == 0) {
-            switch (GetGeneralCategory(point)) {
-            case GeneralCategory::Lu:
-            case GeneralCategory::Ll:
-            case GeneralCategory::Lt:
-            case GeneralCategory::Lm:
-            case GeneralCategory::Lo:
-                return true;
-            default:
-                break;
-            }
+        } else if (depth % 2 == 0 && CheckIsLetter(point)) {
+            return true;
         }
     }
 
@@ -388,6 +427,11 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
     findings_.Clear();
     errorCount_ = 0;
     auto result = [&]() noexcept -> Result<void> {
+        // 번역 언어가 아닌 culture다(pseudo 글은 원문에서 만든다 — 번역 파일이 없다).
+        if (culture.IsEmpty() || IsPseudoCulture(culture)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (!source.text.IsValidUtf8()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -478,11 +522,20 @@ Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, St
             }
         }
 
-        if (!failure.Failed()) {
-            return CheckPluralCategories(culture);
+        if (failure.Failed()) {
+            return Result<void>::Success();
         }
 
-        return Result<void>::Success();
+        if (auto plural = CheckPluralCategories(culture); !plural) {
+            return plural;
+        }
+
+        // 검수 끝 항목은 사람이 본 것이다(다른 문자 체계의 이름·상표를 일부러 둔 글).
+        if (reviewed) {
+            return Result<void>::Success();
+        }
+
+        return CheckScripts(culture);
     }();
 
     if (!result) {
@@ -867,6 +920,153 @@ Result<void> TranslatedTextChecker::CheckPluralCategories(const CultureTag& cult
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::FindScriptExpectation(const CultureTag& culture) noexcept {
+    scripts_ = ScriptExpectation{};
+    scriptsKnown_ = false;
+    // 기대 문자 체계는 likely subtags 확장형의 Script다. 표에 없는 언어(Unsupported)는 기대를
+    // 모른다(규칙 13의 Root와 같은 경우 — 검사하지 않는다).
+    auto expanded = ExpandCultureTag(culture);
+    if (!expanded) {
+        if (expanded.Error() != ErrorCode::Unsupported) {
+            return Result<void>::Failure(expanded.Error());
+        }
+
+        scriptsCulture_ = culture;
+        scriptsKnown_ = true;
+        return Result<void>::Success();
+    }
+
+    const StringView script = expanded.Value().Script();
+    if (script.ByteCount() != ScriptCodeBytes) {
+        platform::Fatal("ExpandCultureTag returned a tag without a four-letter script");
+    }
+
+    static_assert(CheckMaxGroupMembers <= MaxExpectedScriptCount,
+                  "a script group must fit in the checker's expectation");
+    platform::MemoryCopy(scripts_.script, script.Data(), ScriptCodeBytes);
+    const CheckScriptGroup* group = nullptr;
+    for (const CheckScriptGroup& candidate : CheckScriptGroups) {
+        if (candidate.group == script) {
+            group = &candidate;
+        }
+    }
+
+    if (group != nullptr) {
+        for (usize index = 0; index < group->count; ++index) {
+            platform::MemoryCopy(scripts_.members[index], group->members[index].Data(),
+                                 ScriptCodeBytes);
+        }
+
+        scripts_.memberCount = group->count;
+    } else if (IsScriptCode(script) && script != CheckCommonScript &&
+               script != CheckInheritedScript) {
+        // 변형 code(Latf·Aran)처럼 Script 값이 아니거나, 세지 않는 Zyyy·Zinh면 기대를 모른다
+        // (memberCount 0).
+        platform::MemoryCopy(scripts_.members[0], script.Data(), ScriptCodeBytes);
+        scripts_.memberCount = 1;
+    }
+
+    scriptsCulture_ = culture;
+    scriptsKnown_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::CheckScripts(const CultureTag& culture) noexcept {
+    if (!scriptsKnown_ || !(scriptsCulture_ == culture)) {
+        if (auto found = FindScriptExpectation(culture); !found) {
+            return found;
+        }
+    }
+
+    if (scripts_.memberCount == 0) {
+        return Result<void>::Success();
+    }
+
+    bool latinExpected = false;
+    for (usize index = 0; index < scripts_.memberCount; ++index) {
+        latinExpected = latinExpected ||
+                        StringView(scripts_.members[index], ScriptCodeBytes) == CheckLatinScript;
+    }
+
+    // 서식 밖 글자(태그를 벗기고 중괄호 깊이가 짝수인 자리 — 규칙 11과 같다)의 문자를 센다.
+    usize matching = 0;
+    usize foreign = 0;
+    CheckForeignScript named[CheckMaxForeignScripts];
+    usize namedCount = 0;
+    usize depth = 0;
+    for (const char32_t point : textMarkup_.Plain().TryCodePoints().Value()) {
+        if (point == U'{') {
+            ++depth;
+            continue;
+        }
+
+        if (point == U'}') {
+            depth = depth == 0 ? 0 : depth - 1;
+            continue;
+        }
+
+        if (depth % 2 != 0 || !CheckIsLetter(point)) {
+            continue;
+        }
+
+        const StringView code = GetScript(point);
+        if (code == CheckCommonScript || code == CheckInheritedScript ||
+            code == CheckUnknownScript) {
+            continue;
+        }
+
+        bool expected = false;
+        for (usize index = 0; index < scripts_.memberCount; ++index) {
+            expected = expected || StringView(scripts_.members[index], ScriptCodeBytes) == code;
+        }
+
+        if (expected) {
+            ++matching;
+            continue;
+        }
+
+        // 상표·기술 용어(DirectX·FPS)는 어느 언어에나 흔하다. 기대에 Latn이 없으면 세지 않는다.
+        if (!latinExpected && code == CheckLatinScript) {
+            continue;
+        }
+
+        ++foreign;
+        usize slot = 0;
+        while (slot < namedCount && named[slot].code != code) {
+            ++slot;
+        }
+
+        if (slot < namedCount) {
+            ++named[slot].count;
+        } else if (namedCount < CheckMaxForeignScripts) {
+            named[namedCount].code = code;
+            named[namedCount].count = 1;
+            ++namedCount;
+        }
+    }
+
+    if (foreign < CheckScriptMismatchMinLetters || foreign < matching) {
+        return Result<void>::Success();
+    }
+
+    // 가장 많은 다른 문자 체계다(수가 같으면 code byte 순 앞).
+    usize top = 0;
+    for (usize slot = 1; slot < namedCount; ++slot) {
+        const bool more = named[slot].count > named[top].count;
+        const bool tieEarlier = named[slot].count == named[top].count &&
+                                StringView::CompareBytes(named[slot].code, named[top].code) < 0;
+        if (more || tieEarlier) {
+            top = slot;
+        }
+    }
+
+    return Add(TranslatedTextIssue::ScriptMismatch,
+               "has {} letters in other scripts (most in {}) and {} in {}, the script of {} (text "
+               "for another language? set 'state: reviewed' if that is intended)",
+               foreign, named[top].code, matching, StringView(scripts_.script, ScriptCodeBytes),
+               culture.View());
 }
 
 } // namespace rocks

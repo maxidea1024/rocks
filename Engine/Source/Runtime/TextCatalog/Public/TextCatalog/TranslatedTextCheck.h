@@ -52,12 +52,12 @@ enum class TranslatedTextIssue : uint8 {
     UntranslatedCopy,      // 11. 원문을 그대로 둠(경고)
     TooLong,               // 12. 글자 수 한도 초과(거부)
     MissingPluralCategory, // 13. 그 언어에 필요한 복수 범주가 빠짐(거부)
-    UnusedPluralCategory   // 13. 그 언어가 고르지 않는 복수 범주(경고)
+    UnusedPluralCategory,  // 13. 그 언어가 고르지 않는 복수 범주(경고)
+    ScriptMismatch         // 14. 번역문 문자 체계가 그 언어와 다름(경고)
 };
 
 // 발견 종류의 수다(열거 값은 0부터 이 수 미만).
-inline constexpr usize TranslatedTextIssueCount =
-    usize(TranslatedTextIssue::UnusedPluralCategory) + 1;
+inline constexpr usize TranslatedTextIssueCount = usize(TranslatedTextIssue::ScriptMismatch) + 1;
 
 // 발견 종류의 이름이다(kebab-case — Waivers.json5와 도구 출력이 쓴다, Docs/Design/Localization
 // 7.7절 "LZ3i 구현 규칙"). 열거 밖 값은 계약 위반이라 Fatal이다.
@@ -89,8 +89,8 @@ struct TranslatedTextFinding {
 
 // 번역문 하나를 원문 항목과 대조하는 항목 검사다(Docs/Design/Localization 7.9절 "실행 중 항목
 // 검사", LZ3c2c). ReadCultureCatalog가 쓰고, 뒤에 text-check·가져오기·text-accept·쿠킹이 같은
-// 검사를 쓴다. 복수 범주는 culture의 CLDR 규칙으로 본다(규칙 13 — LZ4d1). 문자 체계 비율 검사는
-// 아직 없다(LZ4d2).
+// 검사를 쓴다. 복수 범주는 culture의 CLDR 규칙으로 보고(규칙 13 — LZ4d1), 문자 체계는 culture의
+// likely subtags 문자 체계와 대조한다(규칙 14 — LZ4d2b).
 //
 // 검사기 하나를 여러 항목에 다시 쓴다(안쪽 목록을 재사용한다). 목록은 만든 때의 문구
 // allocator(TextAllocator)에 둔다. 한 객체를 여러 스레드가 동시에 쓰지 않는다.
@@ -108,14 +108,14 @@ public:
     TranslatedTextChecker(const TranslatedTextChecker&) = delete;
     TranslatedTextChecker& operator=(const TranslatedTextChecker&) = delete;
 
-    // text를 source와 대조한다(앞 결과는 버린다). culture는 번역 언어 폴더 태그다(josa 규칙과 복수
-    // 범주 — 해석과 같은 CLDR 규칙 CultureRules::FindForText). reviewed는 그 항목이 검수
-    // 끝(state: reviewed)인지다(원문 복사 경고를 끈다). 찾은 것은 Findings()에 남는다 — 오류가
-    // 아니다. 오류: 원문이 잘못된 UTF-8이거나 서식 문법에 어긋나거나 args 선언이 원문 서식의 사용과
-    // 어긋남(text 선언을 number·plural에, number 선언을 select에), 번역문에 plural·selectordinal이
-    // 있는데 culture가 비었거나 pseudo 언어(번역 파일이 없다 — 읽는 함수가 먼저 거부한다)
-    // InvalidArgument, culture 사슬 CapacityExceeded, 할당 실패 OutOfMemory(기본 문구 allocator는
-    // 실패를 Fatal로 바꾼다). 실패하면 Findings()는 비어 있다.
+    // text를 source와 대조한다(앞 결과는 버린다). culture는 번역 언어 폴더 태그다(josa 규칙, 복수
+    // 범주 — 해석과 같은 CLDR 규칙 CultureRules::FindForText, 문자 체계 — ExpandCultureTag의
+    // Script). reviewed는 그 항목이 검수 끝(state: reviewed)인지다(원문 복사·문자 체계 경고를
+    // 끈다). 찾은 것은 Findings()에 남는다 — 오류가 아니다. 오류: culture가 비었거나 pseudo
+    // 언어(번역 파일이 없다 — 읽는 함수가 먼저 거부한다), 원문이 잘못된 UTF-8이거나 서식 문법에
+    // 어긋나거나 args 선언이 원문 서식의 사용과 어긋남(text 선언을 number·plural에, number 선언을
+    // select에) InvalidArgument, culture 사슬·확장형이 길이 한도를 넘음 CapacityExceeded, 할당 실패
+    // OutOfMemory(기본 문구 allocator는 실패를 Fatal로 바꾼다). 실패하면 Findings()는 비어 있다.
     Result<void> Check(const TranslatedTextSource& source, StringView text,
                        const CultureTag& culture, bool reviewed) noexcept;
 
@@ -130,6 +130,18 @@ public:
     }
 
 private:
+    // 한 언어가 기대하는 UCD Script 값의 최대 수다(규칙 14 — Jpan = Hira·Kana·Hani).
+    static constexpr usize MaxExpectedScriptCount = 3;
+    static constexpr usize ScriptCodeBytes = 4;
+
+    // 문자 체계 기대(규칙 14): culture의 Script subtag와 그것을 푼 UCD Script 값이다.
+    // memberCount가 0이면 기대를 모른다(검사하지 않는다).
+    struct ScriptExpectation {
+        char script[ScriptCodeBytes] = {};
+        char members[MaxExpectedScriptCount][ScriptCodeBytes] = {};
+        usize memberCount = 0;
+    };
+
     template <typename... Args>
     Result<void> Add(TranslatedTextIssue issue, StringView format, const Args&... args) noexcept;
 
@@ -143,6 +155,8 @@ private:
     Result<void> CheckRichText(StringView source, StringView text) noexcept;
     Result<void> CheckWhitespace(StringView source, StringView text) noexcept;
     Result<void> CheckPluralCategories(const CultureTag& culture) noexcept;
+    Result<void> FindScriptExpectation(const CultureTag& culture) noexcept;
+    Result<void> CheckScripts(const CultureTag& culture) noexcept;
     static Result<void> SortTagKinds(const RichTextMarkup& markup, Array<usize>& order) noexcept;
 
     Array<TranslatedTextFinding> findings_;
@@ -157,6 +171,10 @@ private:
     CultureTag rulesCulture_;
     CultureRules rules_ = CultureRules::Root();
     bool rulesKnown_ = false;
+    // 문자 체계 기대와 그 culture다(같은 culture를 이어 검사할 때 다시 찾지 않는다).
+    CultureTag scriptsCulture_;
+    ScriptExpectation scripts_;
+    bool scriptsKnown_ = false;
 };
 
 } // namespace rocks

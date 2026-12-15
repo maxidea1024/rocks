@@ -841,6 +841,15 @@ internal sealed class ClassModel
 
     public string SubobjectAttachSpelling { get; init; } = "";
 
+    // 상속 subobject 형 교체 지정자(SubobjectClass — Docs/Design/Prefab 16.40절)의 원문이다(이 모듈 클래스가 직접 쓴 것, 필드 도구 이름 순서).
+    public IReadOnlyList<SubobjectClassSpec> SubobjectClassSpellings { get; init; } = [];
+
+    // 앞단이 푼 교체 형 철자의 정규 이름이다(SubobjectClassSpellings와 같은 순서 — clang 앞단은 CompilerDriver, header 앞단은 정규화).
+    public List<string> SubobjectClassResolved { get; set; } = [];
+
+    // SchemaValidator가 리플렉션 클래스로 확정한 교체 형 이름이다(같은 순서). 모듈 안 등록 순서와 펼친 표가 쓴다.
+    public List<string> SubobjectClassTypes { get; set; } = [];
+
     // 실효 소유 구조 지정자(상속 포함)의 필드 ID다(없으면 null). 생성 스키마의 subobjectListField·RootField·AttachField와 descriptor다.
     public string? SubobjectListId { get; set; }
 

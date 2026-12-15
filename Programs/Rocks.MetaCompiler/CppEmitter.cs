@@ -507,6 +507,18 @@ internal static partial class CppEmitter
             Body($"ops.subobjects = Span<const RuntimeSubobjectOps>(subobjects, {type.Subobjects.Count});");
         }
 
+        // 상속 subobject 형 교체(Docs/Design/Prefab 16.40절)는 본 C++ 컴파일로 철자 해석을 다시 확인한다: 교체 형은 소유 필드 ObjectRef<T>의 T의
+        // 파생이다(생성 객체를 그 필드에 넣는다).
+        for (int index = 0; index < type.SubobjectClassSpellings.Count; ++index)
+        {
+            SubobjectModel entry = type.Subobjects.First(candidate => candidate.ToolName == type.SubobjectClassSpellings[index].Field);
+            // 필드를 선언한 클래스(다른 모듈일 수 있다 — import 필드는 대상 이름 없이 id만 싣는다)의 자기 표 항목 형이 필드 T다.
+            string declared = "::" + schema.Find(schema.Find(entry.Owner).Subobjects.First(candidate => candidate.Id == entry.Id).Type).NativeName;
+            string replacement = "::" + schema.Find(type.SubobjectClassTypes[index]).NativeName;
+            Body($"static_assert(IsBaseOfV<{declared}, {replacement}> && !IsSameV<{declared}, {replacement}>, " +
+                $"\"{type.Name} SubobjectClass {entry.ToolName}: {replacement} must derive from {declared} (RMC3002)\");");
+        }
+
         // 소유 구조 지정자 필드 접근자는 그 지정자를 선언한 클래스만 싣는다(필드가 private일 수 있다 — 런타임이 base 사슬을 걷는다).
         foreach ((string spelling, string? id, string slot) in new[]
                  {

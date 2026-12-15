@@ -3,8 +3,8 @@
 #include <Base/PlacementNew.h>
 
 // 선언 subobject 표의 등록 검사·복사다(Docs/Design/Prefab 10.2절). TypeRegistry::Register가 잠금
-// 밖에서 ValidateSubobjectList로 모양을, 잠금 안에서 InheritsSubobjects로 base 사슬을 보고,
-// 레코드를 채울 때 CopySubobjects를 부른다.
+// 밖에서 ValidateSubobjectList로 모양을, 잠금 안에서 InheritsSubobjectShape와 형 교체
+// 사슬(Register)로 base 표를 보고, 레코드를 채울 때 CopySubobjects를 부른다.
 namespace rocks::detail {
 
 namespace {
@@ -48,9 +48,10 @@ bool IsWeakObjectReference(const FieldSchema& field) noexcept {
     return field.value.kind == ValueKind::WeakObjectReference;
 }
 
-bool SameSubobject(const SubobjectSchema& left, const SubobjectSchema& right) noexcept {
-    return left.id == right.id && left.type == right.type &&
-           left.attachParent == right.attachParent && left.flags == right.flags;
+// 형을 뺀 항목 모양(ID·부착 부모·플래그)이 같은지다.
+bool SameSubobjectShape(const SubobjectSchema& left, const SubobjectSchema& right) noexcept {
+    return left.id == right.id && left.attachParent == right.attachParent &&
+           left.flags == right.flags;
 }
 
 } // namespace
@@ -130,11 +131,10 @@ Result<SubobjectBlockLayout> ValidateSubobjectList(const TypeSchema& schema,
 
         roots += rootEntry ? 1 : 0;
         const FieldSchema* field = FindField(schema.fields, entry.id);
-        // 표 타입은 소유 필드의 T 그 자체다(SubobjectDefaultsContext::With의 static_cast와 생성
-        // 쓰기의 타입 생략이 이 전제에 기댄다).
+        // 표 타입과 소유 필드 T의 관계는 base 표를 아는 잠금 안에서 본다(자기 항목은 T 그 자체,
+        // 상속 항목은 base 항목 형 또는 그 파생 — OwnSubobjectTypesMatchFields·Prefab 16.40절).
         if (field == nullptr || !IsSingleObjectReference(*field) || field == list ||
-            field->value.type != entry.type || field == root ||
-            !HasFlag(field->flags, FieldFlags::ReadOnly) ||
+            field == root || !HasFlag(field->flags, FieldFlags::ReadOnly) ||
             (field->flags & ForbiddenSubobjectFieldFlags) != 0) {
             return Result<SubobjectBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
@@ -168,7 +168,7 @@ Result<SubobjectBlockLayout> ValidateSubobjectList(const TypeSchema& schema,
     return Result<SubobjectBlockLayout>::Success(layout);
 }
 
-bool InheritsSubobjects(const TypeSchema& base, const TypeSchema& derived) noexcept {
+bool InheritsSubobjectShape(const TypeSchema& base, const TypeSchema& derived) noexcept {
     const auto inherits = [](Guid baseValue, Guid derivedValue) noexcept {
         return baseValue == Guid{} || baseValue == derivedValue;
     };
@@ -180,7 +180,32 @@ bool InheritsSubobjects(const TypeSchema& base, const TypeSchema& derived) noexc
     }
 
     for (usize index = 0; index < base.subobjects.Size(); ++index) {
-        if (!SameSubobject(base.subobjects[index], derived.subobjects[index])) {
+        if (!SameSubobjectShape(base.subobjects[index], derived.subobjects[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool OwnSubobjectTypesMatchFields(const TypeSchema& schema, usize inheritedCount) noexcept {
+    for (usize index = inheritedCount; index < schema.subobjects.Size(); ++index) {
+        const FieldSchema* field = FindField(schema.fields, schema.subobjects[index].id);
+        if (field == nullptr || field->value.type != schema.subobjects[index].type) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool InheritsSubobjects(const TypeSchema& base, const TypeSchema& derived) noexcept {
+    if (!InheritsSubobjectShape(base, derived)) {
+        return false;
+    }
+
+    for (usize index = 0; index < base.subobjects.Size(); ++index) {
+        if (base.subobjects[index].type != derived.subobjects[index].type) {
             return false;
         }
     }

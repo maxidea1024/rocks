@@ -74,9 +74,13 @@ bool SolverTestAddLod(ClothingData& data, Allocator& allocator, Span<const Vec3>
     return true;
 }
 
-// 천 본 0 = 메시 본 0인 천 데이터 값을 놓는다(감쇠 0 — 시험마다 바꾼다).
+// 천 본 0 = 메시 본 0인 천 데이터 값을 놓는다(감쇠 0 — 시험마다 바꾼다). 적분만 보도록 9.4절 구속을
+// 끈다.
 bool SolverTestPrepare(ClothingData& data) noexcept {
     data.config.dampingCoefficient = 0.0f;
+    data.config.edgeStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
+    data.config.bendingStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
+    data.config.areaStiffnessWeighted = ClothWeightedValue{0.0f, 0.0f};
     return static_cast<bool>(data.usedBoneIndices.TryPushBack(0));
 }
 
@@ -535,20 +539,22 @@ TEST(ClothSolver_KinematicFollowsInterpolatedSkin) {
     ClothSolverState& state = direct.state;
     state.invM[0] = 0.0f;
     state.animPositions[0] = Vec3(0.0f, 0.0f, 10.0f);
-    const ClothSolverLod& lod = direct.cloth.lods[0];
-    const float delta = 1.0f / 30.0f;
+    ClothSolverLod& lod = direct.cloth.lods[0];
+    // 1/7은 10 / delta(70)와 10 × (1 / delta)(69.99999)가 갈린다 — skin 속도는 성분마다 나눈다.
+    const float delta = 1.0f / 7.0f;
     const float substepDelta = delta / 2.0f;
 
     cloth_solver::PreSimulation(state, lod, delta);
-    const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) * (1.0f / delta);
+    const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) / delta;
     CHECK(state.animVelocities[0] == skinVelocity);
+    CHECK(!(state.animVelocities[0] == Vec3(0.0f, 0.0f, 10.0f) * (1.0f / delta)));
     cloth_solver::InterpolateAnimation(state, lod, 0.5f);
-    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta);
+    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1);
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 5.0f));
     CHECK(SolverTestNear(state.v[0].z, skinVelocity.z, SolverTestTolerance * skinVelocity.z));
 
     cloth_solver::InterpolateAnimation(state, lod, 1.0f);
-    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta);
+    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1);
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 10.0f));
 }
 
@@ -572,7 +578,7 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
     }
 
     cloth_solver::AdvanceOneTimeStep(translating.state, translating.cloth,
-                                     translating.cloth.lods[0], dt);
+                                     translating.cloth.lods[0], dt, 1);
     for (usize i = 0; i < 4; ++i) {
         CHECK(translating.state.x[i] == points[i] + Vec3(3.0f, 0.0f, 0.0f) * dt);
     }
@@ -584,7 +590,7 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
         rotating.state.v[i] = Cross(spin, points[i]);
     }
 
-    cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0], dt);
+    cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0], dt, 1);
     // v = (0, 1, 0) + Dv(0, −0.5, 0) = (0, 0.5, 0) — 회전 성분이 (1 − 2c)배다.
     CHECK(rotating.state.x[0] == Vec3(1.0f, 0.5f * dt, 0.0f));
     CHECK(rotating.state.x[1] == Vec3(-0.5f * dt, 1.0f, 0.0f));
@@ -656,6 +662,10 @@ TEST(ClothSolver_Deterministic) {
                              Span<const float>(maxDistances, 4)));
     data.config.dampingCoefficient = 0.05f;
     data.config.localDampingCoefficient = 0.1f;
+    // 9.4절 구속도 켠다.
+    data.config.edgeStiffnessWeighted = ClothWeightedValue{0.5f, 1.0f};
+    data.config.bendingStiffnessWeighted = ClothWeightedValue{0.5f, 1.0f};
+    data.config.areaStiffnessWeighted = ClothWeightedValue{0.5f, 1.0f};
     data.sharedConfig.subdivisionCount = 2;
     Mat4 bones[] = {Mat4::Identity()};
     const ClothSolverFrame frame = SolverTestFrame(bones, 1, SolverTestDelta);
@@ -678,8 +688,8 @@ TEST(ClothSolver_Deterministic) {
     CHECK(!(first.Positions(0)[1] == SolverTestSquare[1]));
 }
 
-// 오류: LOD 없음, 짧은 boneMatrices(길이 = 최대 번호), 음수·NaN·무한 delta, 범위 밖 천·LOD 번호.
-// 실패한 호출은 아무것도 바꾸지 않는다.
+// 오류: LOD 없음, 짧은 boneMatrices(길이 = 최대 번호), 음수 본 번호, 음수·NaN·무한 delta, 범위 밖
+// 천·LOD 번호. 실패한 호출은 아무것도 바꾸지 않는다. 비활성 천의 본은 Step이 보지 않는다.
 TEST(ClothSolver_Errors) {
     SystemAllocator allocator;
     const Mat4 bones[] = {Mat4::Identity(), Mat4::Identity()};
@@ -697,6 +707,11 @@ TEST(ClothSolver_Errors) {
                              Span<const float>(SolverTestTriangleFree, 3)));
     auto shortBones = solver.AddCloth(data, SolverTestFrame(bones, 2, 0.0f));
     CHECK(!shortBones && shortBones.Error() == ErrorCode::InvalidArgument);
+    CHECK(solver.ClothCount() == 0);
+
+    data.usedBoneIndices[1] = -1;
+    auto negativeBone = solver.AddCloth(data, SolverTestFrame(bones, 2, 0.0f));
+    CHECK(!negativeBone && negativeBone.Error() == ErrorCode::InvalidArgument);
     CHECK(solver.ClothCount() == 0);
 
     data.usedBoneIndices[1] = 1;
@@ -720,6 +735,9 @@ TEST(ClothSolver_Errors) {
     CHECK(!shortStep && shortStep.Error() == ErrorCode::InvalidArgument);
     CHECK(SolverTestSame(solver.Positions(0), Span<const Vec3>(SolverTestTriangle, 3)));
     CHECK(solver.LastSubstepCount() == 0);
+
+    REQUIRE(solver.SetActiveLod(0, ClothNoLod));
+    CHECK(solver.Step(SolverTestFrame(bones, 1, SolverTestDelta)));
 }
 
 } // namespace cloth_solver_tests_file
