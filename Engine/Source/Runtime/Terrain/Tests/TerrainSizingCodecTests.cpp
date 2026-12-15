@@ -73,6 +73,23 @@ TEST(Terrain_SizingValidate) {
     CHECK(largest.Validate());
     CHECK(largest.ComponentSizeQuads() == 510);
     CHECK(largest.VertexCountX() == 256 * 510 + 1);
+
+    TerrainSizing tallest;
+    tallest.componentCountX = 1;
+    tallest.componentCountY = TerrainSizing::MaxComponentsPerSide;
+    CHECK(tallest.Validate());
+    CHECK(tallest.VertexCountY() == 256 * 63 + 1);
+
+    // 허용 subsection 크기 여섯 × subsection 수 {1, 2} 모두 받는다.
+    for (const int32 quads : AllowedSubsectionQuads) {
+        for (const int32 subsections : {1, 2}) {
+            TerrainSizing allowed;
+            allowed.subsectionSizeQuads = quads;
+            allowed.numSubsections = subsections;
+            CHECK(allowed.Validate());
+            CHECK(allowed.ComponentSizeQuads() == quads * subsections);
+        }
+    }
 }
 
 // 2.8절 크기 계산 예: 63 quad × 1 subsection, 8×8 component → 정점 505×505, 한 변 504 quad.
@@ -156,13 +173,45 @@ TEST(Terrain_HeightCodecNormals) {
     const TerrainPackedNormal slope = TerrainHeightCodec::PackNormal(Vec3d(1.0, 0.0, 1.0));
     CHECK(slope.x == 217 && slope.y == 127);
 
-    const Vec3 unpackedUp = TerrainHeightCodec::UnpackNormal(up);
-    CHECK(math::IsNearlyEqual(unpackedUp.x, -1.0f / 255.0f, 1.0e-6f));
-    CHECK(math::IsNearlyEqual(unpackedUp.z, 1.0f, 1.0e-4f));
+    // 음수 기울기: x = −1/√2 → −0.7071 × 127.5 + 127.5 = 37.35 → 37.
+    const TerrainPackedNormal negativeSlope = TerrainHeightCodec::PackNormal(Vec3d(-1.0, 0.0, 1.0));
+    CHECK(negativeSlope.x == 37 && negativeSlope.y == 127);
 
-    const Vec3 unpackedX = TerrainHeightCodec::UnpackNormal(TerrainPackedNormal{255, 127});
-    CHECK(unpackedX.x == 1.0f);
-    CHECK(unpackedX.z == 0.0f);
+    // 길이 제곱이 정확히 1이면 정규화 없이 그대로 쓴다(UE GetSafeNormal 첫 경로).
+    const TerrainPackedNormal unit = TerrainHeightCodec::PackNormal(Vec3d(0.0, 1.0, 0.0));
+    CHECK(unit.x == 127 && unit.y == 255);
+
+    // 허용 오차 경계: UE는 float 1e-8을 double로 넓힌 값(9.99999993922529e-9)을 쓴다. 길이 제곱이
+    // 그 값 바로 위이면 정규화되어 +X(255), 바로 아래면 0 벡터(127)다.
+    const double tolerance = static_cast<double>(1.0e-8f);
+    const TerrainPackedNormal aboveTolerance =
+        TerrainHeightCodec::PackNormal(Vec3d(math::Sqrt(tolerance * 1.0000001), 0.0, 0.0));
+    CHECK(aboveTolerance.x == 255);
+    const TerrainPackedNormal belowTolerance =
+        TerrainHeightCodec::PackNormal(Vec3d(math::Sqrt(tolerance * 0.9999999), 0.0, 0.0));
+    CHECK(belowTolerance.x == 127);
+
+    const Vec3d unpackedX = TerrainHeightCodec::UnpackNormal(TerrainPackedNormal{255, 127});
+    CHECK(unpackedX.x == 1.0);
+    CHECK(unpackedX.z == 0.0);
+}
+
+// UnpackNormal은 모든 byte 쌍에서 UE 식과 bit 단위로 같다: X·Y는 float 식, 담는 곳은 double
+// FVector, Z는 double(LandscapeDataAccess.h:64–71).
+TEST(Terrain_HeightCodecUnpackMatchesUe) {
+    for (uint32 bx = 0; bx < 256; ++bx) {
+        for (uint32 by = 0; by < 256; ++by) {
+            const double x = 2.f * static_cast<float>(bx) / 255.f - 1.f;
+            const double y = 2.f * static_cast<float>(by) / 255.f - 1.f;
+            const double z = math::Sqrt(math::Max(1.0 - (x * x + y * y), 0.0));
+            const Vec3d unpacked = TerrainHeightCodec::UnpackNormal(
+                TerrainPackedNormal{static_cast<uint8>(bx), static_cast<uint8>(by)});
+            if (unpacked.x != x || unpacked.y != y || unpacked.z != z) {
+                CHECK(false);
+                return;
+            }
+        }
+    }
 }
 
 } // namespace rocks::test::terrain_sizing_codec_tests_file

@@ -53,9 +53,9 @@ struct ROCKS_TERRAIN_API TerrainHeightCodec {
     // 255)를 정수로 자름). 길이 제곱이 1e-8보다 작으면 0 벡터로 보고 127·127이 된다.
     static TerrainPackedNormal PackNormal(const Vec3d& normal) noexcept;
 
-    // 두 byte에서 단위 법선을 복원한다(UE UnpackNormal: 성분 = 2 × byte / 255 − 1, Z =
-    // sqrt(max(1 − X² − Y², 0))).
-    static Vec3 UnpackNormal(TerrainPackedNormal packed) noexcept;
+    // 두 byte에서 단위 법선을 복원한다(UE UnpackNormal: 성분 = 2 × byte / 255 − 1을 float로 구하고,
+    // Z = sqrt(max(1 − X² − Y², 0))는 UE FVector처럼 double로 계산한다).
+    static Vec3d UnpackNormal(TerrainPackedNormal packed) noexcept;
 };
 
 } // namespace rocks

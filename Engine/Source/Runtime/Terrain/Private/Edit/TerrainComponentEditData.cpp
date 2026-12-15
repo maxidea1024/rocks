@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include <Core/Algorithms.h>
 #include <Core/Move.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/TerrainHeightCodec.h>
@@ -29,47 +30,79 @@ bool IsComponentPlaneSize(usize size, usize vertexCount, bool optional) noexcept
     return size == vertexCount || (optional && size == 0);
 }
 
-bool HasValidLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
-    for (usize index = 0; index < layer.weights.Size(); ++index) {
-        const TerrainEditLayerWeights& entry = layer.weights[index];
+// entries의 식별자(getId)에 겹침이 있는지 본다. 정렬 사본으로 O(n log n)이다(손상된 bulk가 큰 n을
+// 줘도 시간이 n²로 늘지 않게 — 2.3절). 할당 실패는 OutOfMemory다.
+template <typename Entry, typename GetId>
+Result<bool> HasDuplicateComponentIds(const Array<Entry>& entries, GetId getId) noexcept {
+    if (entries.Size() < 2) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<Guid> ids(TerrainAllocator());
+    if (auto resized = ids.TryResize(entries.Size()); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    for (usize index = 0; index < entries.Size(); ++index) {
+        ids[index] = getId(entries[index]);
+    }
+
+    algo::Sort(ids.View(),
+               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+    for (usize index = 1; index < ids.Size(); ++index) {
+        if (ids[index - 1] == ids[index]) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
+    for (const TerrainEditLayerWeights& entry : layer.weights) {
         if (entry.layerInfo.IsNull() ||
             !IsComponentPlaneSize(entry.weights.Size(), vertexCount, false) ||
             !IsComponentPlaneSize(entry.alpha.Size(), vertexCount, true)) {
-            return false;
-        }
-
-        for (usize other = 0; other < index; ++other) {
-            if (layer.weights[other].layerInfo == entry.layerInfo) {
-                return false;
-            }
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return true;
+    auto duplicate =
+        HasDuplicateComponentIds(layer.weights, [](const TerrainEditLayerWeights& entry) noexcept {
+            return entry.layerInfo.value;
+        });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    return duplicate.Value() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                             : Result<void>::Success();
 }
 
-bool HasValidMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
+Result<void> ValidateMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
     if (!IsComponentPlaneSize(merged.heights.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalX.Size(), vertexCount, false) ||
         !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false)) {
-        return false;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (usize index = 0; index < merged.weights.Size(); ++index) {
-        const TerrainMergedWeights& entry = merged.weights[index];
+    for (const TerrainMergedWeights& entry : merged.weights) {
         if (entry.layerInfo.IsNull() ||
             !IsComponentPlaneSize(entry.weights.Size(), vertexCount, false)) {
-            return false;
-        }
-
-        for (usize other = 0; other < index; ++other) {
-            if (merged.weights[other].layerInfo == entry.layerInfo) {
-                return false;
-            }
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return true;
+    auto duplicate =
+        HasDuplicateComponentIds(merged.weights, [](const TerrainMergedWeights& entry) noexcept {
+            return entry.layerInfo.value;
+        });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    return duplicate.Value() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                             : Result<void>::Success();
 }
 
 } // namespace
@@ -113,7 +146,7 @@ TerrainComponentEditData::TryCreate(int32 componentSizeQuads) noexcept {
 
 Result<TerrainEditLayerData*>
 TerrainComponentEditData::TryAddLayer(const Guid& layerGuid) noexcept {
-    if (layerGuid == Guid{}) {
+    if (layerGuid == Guid{} || !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
         return Result<TerrainEditLayerData*>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -163,24 +196,30 @@ Result<void> TerrainComponentEditData::Validate() const noexcept {
     }
 
     const usize vertexCount = VertexCount();
-    for (usize index = 0; index < layers.Size(); ++index) {
-        const TerrainEditLayerData& layer = layers[index];
+    for (const TerrainEditLayerData& layer : layers) {
         if (layer.layerGuid == Guid{} ||
             !IsComponentPlaneSize(layer.heights.Size(), vertexCount, false) ||
-            !IsComponentPlaneSize(layer.heightAlpha.Size(), vertexCount, true) ||
-            !HasValidLayerWeights(layer, vertexCount)) {
+            !IsComponentPlaneSize(layer.heightAlpha.Size(), vertexCount, true)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        for (usize other = 0; other < index; ++other) {
-            if (layers[other].layerGuid == layer.layerGuid) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
+        if (auto weights = ValidateLayerWeights(layer, vertexCount); !weights) {
+            return weights;
         }
     }
 
-    if (!HasValidMergedData(merged, vertexCount)) {
+    auto duplicate = HasDuplicateComponentIds(
+        layers, [](const TerrainEditLayerData& layer) noexcept { return layer.layerGuid; });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    if (duplicate.Value()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateMergedData(merged, vertexCount); !valid) {
+        return valid;
     }
 
     for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
