@@ -56,6 +56,7 @@ TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName MorphGatherPassName("Renderer.MorphGather");
 TraceScopeName BasePassName("Renderer.BasePass");
+TraceScopeName WireframePassName("Renderer.Wireframe");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
@@ -907,6 +908,21 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
                  SkinnedMeshMorphVertexInputName.hash, shadowMorphShaders_,
                  SkinnedMeshMorphVertexInputName.hash)
             .IsOk();
+    // 편집 Wireframe pass(42.5c절 RN6c)다. 엔진 집합에 없으면(옛 쿠킹) Wireframe view 때 Error
+    // 한 번이다.
+    wireframeOpen_ =
+        OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                 StaticMeshVertexInputName.hash, wireframeShaders_, StaticMeshVertexInputName.hash)
+            .IsOk();
+    wireframeSkinnedOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                                     SkinnedMeshVertexInputName.hash, wireframeSkinnedShaders_,
+                                     SkinnedMeshVertexInputName.hash)
+                                .IsOk();
+    wireframeMorphOpen_ = OpenPass(shaders, slots, WireframeVertexType, WireframePixelType,
+                                   SkinnedMeshMorphVertexInputName.hash, wireframeMorphShaders_,
+                                   SkinnedMeshMorphVertexInputName.hash)
+                              .IsOk();
+    wireframeMissingReported_ = false;
     morphGatherFailureReported_ = false;
     shadowAtlasLimitReported_ = false;
     pipelines_.Clear();
@@ -2121,9 +2137,10 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     stream.stride = stride;
     const bool velocity = pass == MeshPass::Velocity;
     const bool shadowDepth = pass == MeshPass::ShadowDepth;
-    const PassShaders& shaders = velocity      ? velocityShaders_
-                                 : shadowDepth ? shadowShaders_
-                                               : depthShaders_;
+    const PassShaders& shaders = velocity                      ? velocityShaders_
+                                 : shadowDepth                 ? shadowShaders_
+                                 : pass == MeshPass::Wireframe ? wireframeShaders_
+                                                               : depthShaders_;
     GraphicsPipelineRequest request;
     request.set = shaders_;
     request.vertexEntry = shaders.vertexEntry;
@@ -2140,6 +2157,12 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
         // 그림자 depth는 보통 Z다(26.6절 — LessEqual·쓰기, atlas 형식).
         request.state.colorTargetCount = 0;
         request.state.depthStencil = ShadowDepthState();
+    } else if (pass == MeshPass::Wireframe) {
+        // 편집 Wireframe(42.5c절 RN6c): 장면 색 하나, 깊이 시험·쓰기다(UE Wireframe base pass —
+        // 따로 지운 깊이에 쓴다).
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = RendererSceneColorFormat;
+        request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthReadWrite();
@@ -2148,14 +2171,18 @@ Result<graphics::PipelineHandle> RendererGpu::PipelineFor(PipelineCache& cache, 
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
     request.state.sampleCount = sampleCount;
     request.state.raster = RasterFor(cull);
+    if (pass == MeshPass::Wireframe) {
+        request.state.raster.fillMode = graphics::FillMode::Wireframe;
+    }
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer {Pass} pipeline could not be created: {Error}",
-                   velocity      ? "velocity pass"
-                   : shadowDepth ? "shadow depth pass"
-                                 : "depth prepass",
+                   velocity                      ? "velocity pass"
+                   : shadowDepth                 ? "shadow depth pass"
+                   : pass == MeshPass::Wireframe ? "wireframe pass"
+                                                 : "depth prepass",
                    ErrorCodeName(pipeline.Error()));
         return pipeline;
     }
@@ -2191,6 +2218,12 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     } else if (shadowDepth) {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = ShadowDepthState();
+    } else if (pass == MeshPass::Wireframe) {
+        // 편집 Wireframe(42.5c절 RN6c): 장면 색 하나, 깊이 시험·쓰기다(UE Wireframe base pass —
+        // 따로 지운 깊이에 쓴다).
+        request.state.colorTargetCount = 1;
+        request.state.colorFormats[0] = RendererSceneColorFormat;
+        request.state.depthStencil = DepthReadWrite();
     } else {
         request.state.colorTargetCount = 0;
         request.state.depthStencil = DepthReadWrite();
@@ -2199,14 +2232,18 @@ RendererGpu::SkinnedPositionPipelineFor(PipelineCache& cache, MeshPass pass,
     request.state.depthFormat = shadowDepth ? RendererShadowAtlasFormat : sceneDepthFormat_;
     request.state.sampleCount = sampleCount;
     request.state.raster = RasterFor(cull);
+    if (pass == MeshPass::Wireframe) {
+        request.state.raster.fillMode = graphics::FillMode::Wireframe;
+    }
     request.state.drawConstantBytes = sizeof(MeshDrawConstants);
     request.state.bindings = MeshPassBindingNames();
     auto pipeline = cache.FindOrCreate(request);
     if (!pipeline) {
         Log::Error(LogRenderer, "Renderer skinned {Pass} pipeline could not be created: {Error}",
-                   velocity      ? "velocity pass"
-                   : shadowDepth ? "shadow depth pass"
-                                 : "depth prepass",
+                   velocity                      ? "velocity pass"
+                   : shadowDepth                 ? "shadow depth pass"
+                   : pass == MeshPass::Wireframe ? "wireframe pass"
+                                                 : "depth prepass",
                    ErrorCodeName(pipeline.Error()));
     }
 
@@ -2774,6 +2811,25 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
             }
 
             target->hasShadow = true;
+        }
+
+        // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c — VS·PS 모두 Project 집합, 묶음 필수
+        // pass)이다.
+        if (!meshless && WireframeMaterialNeeded(found->traits)) {
+            auto wireVertex = project_->FindMaterialEntry(
+                found->bundleId, WireframeMaterialVertexType.hash, meshInput);
+            auto wirePixel = project_->FindMaterialEntry(
+                found->bundleId, WireframeMaterialPixelType.hash, meshInput);
+            if (!wireVertex || !wirePixel) {
+                return "material wireframe shaders are missing";
+            }
+
+            if (!OpenMaterialPass(*project_, wireVertex.Value(), *project_, wirePixel.Value(),
+                                  textureCount, target->wireframe)) {
+                return "material wireframe binding maps could not be built";
+            }
+
+            target->hasWireframe = true;
         }
 
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크와 엔진 기본 머티리얼, VS·PS
@@ -3909,7 +3965,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (batch.skinRow != NoSkinRow) {
                 // morph 메시는 SkinnedMeshMorph 위치 전용 셰이더다(38.5c절 RS12c).
                 const bool morphMesh = mesh != nullptr && mesh->morphTargetCount != 0;
-                if (!(morphMesh ? morphPositionOpen_ : skinnedPositionOpen_)) {
+                // Wireframe(42.5c절 RN6c)는 자기 엔진 셰이더가 열렸는가다.
+                const bool positionOpen =
+                    pass == MeshPass::Wireframe
+                        ? (morphMesh ? wireframeMorphOpen_ : wireframeSkinnedOpen_)
+                        : (morphMesh ? morphPositionOpen_ : skinnedPositionOpen_);
+                if (!positionOpen) {
                     bool& reported =
                         morphMesh ? morphPositionMissingReported_ : skinnedPositionMissingReported_;
                     if (!reported) {
@@ -3929,6 +3990,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         ? (morphMesh ? velocityMorphShaders_ : velocitySkinnedShaders_)
                     : pass == MeshPass::ShadowDepth
                         ? (morphMesh ? shadowMorphShaders_ : shadowSkinnedShaders_)
+                    : pass == MeshPass::Wireframe
+                        ? (morphMesh ? wireframeMorphShaders_ : wireframeSkinnedShaders_)
                         : (morphMesh ? depthMorphShaders_ : depthSkinnedShaders_);
                 MaterialVertexLayout layout;
                 const MaterialLayoutResult laid =
@@ -4177,6 +4240,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 (pass == MeshPass::VoxelMaterial && !passes->hasVoxel) ||
                 (pass == MeshPass::Translucent && !passes->hasTranslucent) ||
                 (pass == MeshPass::Distortion && !passes->hasDistortion) ||
+                (pass == MeshPass::Wireframe && !passes->hasWireframe) ||
                 (pass == MeshPass::SingleLayerWater &&
                  (!passes->hasWater ||
                   !(gbuffer ? passes->waterGBuffer.ready : passes->water.ready)))) {
@@ -4207,6 +4271,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     ? (gbuffer ? passes->waterGBuffer : passes->water)
                 : pass == MeshPass::Translucent ? passes->translucent
                 : pass == MeshPass::Distortion  ? passes->distortion
+                : pass == MeshPass::Wireframe   ? passes->wireframe
                 : pass != MeshPass::BasePass    ? passes->depth
                 : gbuffer                       ? passes->gbuffer
                                                 : passes->base;
@@ -4330,6 +4395,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 additive.destinationAlpha = graphics::BlendFactor::One;
                 request.state.blend[0] = additive;
                 request.state.depthStencil = graphics::DepthStencilState{};
+            } else if (pass == MeshPass::Wireframe) {
+                // 편집 Wireframe(42.5c절 RN6c — WPO 머티리얼): 장면 색 하나, 깊이 시험·쓰기다.
+                request.state.colorTargetCount = 1;
+                request.state.colorFormats[0] = RendererSceneColorFormat;
+                request.state.depthStencil = DepthReadWrite();
             } else if (pass == MeshPass::ShadowMaterial) {
                 request.state.colorTargetCount = 0;
                 request.state.depthStencil = ShadowDepthState();
@@ -4366,6 +4436,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 재질 voxel화는 양면이다(slice 안 조각은 어느 쪽 면이든 표면이다).
             request.state.raster =
                 RasterFor(pass == MeshPass::VoxelMaterial ? graphics::CullMode::None : batch.cull);
+            if (pass == MeshPass::Wireframe) {
+                request.state.raster.fillMode = graphics::FillMode::Wireframe;
+            }
             request.state.drawConstantBytes = sizeof(MeshDrawConstants);
             request.state.bindings = MeshPassBindingNames();
             auto pipeline = cache.FindOrCreate(request);
@@ -5243,7 +5316,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 집합의 조명 pass도) 있어야 머티리얼 pass를 그린다. 아니면 그 view는 머티리얼 pass
         // 없이(sceneColor 없음) 렌더러마다 경로별 Error 한 번이다(조용히 다른 경로로 바꾸지
         // 않는다).
-        const bool deferred = view.view.renderPath == RenderPath::Deferred;
+        // Wireframe view(42.5c절 RN6c)는 렌더 경로와 무관하게 Wireframe pass 하나로 장면 색을
+        // 만든다(GBuffer·조명·prepass·decal 없음 — UE도 따로 지운 대상에 Wireframe base pass를
+        // 그린다).
+        const bool wireframeView = view.view.wireframe;
+        const bool deferred = !wireframeView && view.view.renderPath == RenderPath::Deferred;
         const ViewMaterialSupport support = viewMaterialSupport(view);
         const bool pathCooked = support.pathCooked;
         if (materials && !pathCooked && !renderPathMissingReported_[deferred ? 1 : 0]) {
@@ -5270,7 +5347,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
         // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
         Array<ViewDecal> viewDecals(*allocator_);
-        const bool decalView = drawMaterials;
+        const bool decalView = drawMaterials && !wireframeView;
         if (decalView) {
             Array<DecalSkip> skipped(*allocator_);
             if (auto built =
@@ -5310,7 +5387,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             msaaDeferredReported_ = true;
         }
 
-        prepass = desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass || viewSamples > 1;
+        prepass = !wireframeView &&
+                  (desc_.depthPrepass || !drawMaterials || dbufferForcesPrepass || viewSamples > 1);
 
         // view 사각형만 그린다(텍스처는 bufferSize, 투영은 renderSize — 22.4절).
         MeshPassRecord record{{},
@@ -6415,8 +6493,121 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Success();
         };
 
-        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다).
-        if (drawMaterials && !prepass) {
+        // 편집 Wireframe pass(42.5c절 RN6c — UE Wireframe base pass): 장면 색을 배경색으로, 깊이를
+        // 먼 값으로 지우고 Wireframe 묶음을 fill mode Wireframe으로 깊이 시험·쓰기와 함께 그린다.
+        // WPO section은 머티리얼 셰이더, 나머지는 엔진 셰이더다(간추리지 않은 인스턴스 목록 —
+        // 투명과 같다).
+        const auto addWireframePass = [&]() noexcept -> Result<void> {
+            if (!wireframeOpen_ && !wireframeMissingReported_) {
+                wireframeMissingReported_ = true;
+                Log::Error(LogRenderer, "The engine shader set has no Wireframe shaders (an old "
+                                        "cook); Wireframe views are drawn without meshes");
+            }
+
+            GraphPassAccesses wireAccesses(graph);
+            Array<InstanceBatch> engineBatches(*allocator_);
+            Array<InstanceBatch> materialBatches(*allocator_);
+            for (const InstanceBatch& batch : view.wireframeBatches.View()) {
+                Array<InstanceBatch>& target =
+                    batch.material.IsNull() ? engineBatches : materialBatches;
+                if (auto pushed = target.TryPushBack(batch); !pushed) {
+                    return Result<void>::Failure(pushed.Error());
+                }
+            }
+
+            Span<const DrawBatch> engineDraws;
+            if (wireframeOpen_) {
+                auto recorded =
+                    recordDraws(MeshPass::Wireframe, engineBatches.View(), wireAccesses);
+                if (!recorded) {
+                    return Result<void>::Failure(recorded.Error());
+                }
+
+                engineDraws = recorded.Value();
+            }
+
+            Span<const DrawBatch> materialDraws;
+            if (materials && !materialBatches.IsEmpty()) {
+                auto recorded =
+                    recordMaterialDraws(MeshPass::Wireframe, materialBatches.View(), wireAccesses);
+                if (!recorded) {
+                    return Result<void>::Failure(recorded.Error());
+                }
+
+                materialDraws = recorded.Value();
+            }
+
+            const usize drawCount = engineDraws.Size() + materialDraws.Size();
+            auto draws = graph.Arena().TryNewArray<DrawBatch>(drawCount + 1);
+            MeshPassParameters* wireParameters = graph.AllocateParameters<MeshPassParameters>();
+            auto wireFailures = graph.Arena().TryNew<PassFailures>();
+            if (!draws || wireParameters == nullptr || !wireFailures) {
+                return Result<void>::Failure(!draws ? draws.Error() : ErrorCode::OutOfMemory);
+            }
+
+            for (usize index = 0; index < engineDraws.Size(); ++index) {
+                draws.Value()[index] = engineDraws[index];
+            }
+
+            for (usize index = 0; index < materialDraws.Size(); ++index) {
+                draws.Value()[engineDraws.Size() + index] = materialDraws[index];
+            }
+
+            graphics::TextureDesc colorDesc;
+            colorDesc.width = depthDesc.width;
+            colorDesc.height = depthDesc.height;
+            colorDesc.format = RendererSceneColorFormat;
+            colorDesc.usage = graphics::TextureUsage::RenderTarget;
+            colorDesc.sampleCount = viewSamples;
+            auto sceneColor =
+                graph.CreateTexture(colorDesc, viewSamples > 1 ? "SceneColorMsaa" : "SceneColor");
+            if (!sceneColor) {
+                return Result<void>::Failure(sceneColor.Error());
+            }
+
+            const LinearColor& background = view.view.wireframeBackground;
+            GraphColorTarget colorTarget;
+            colorTarget.texture = sceneColor.Value();
+            colorTarget.clear = graphics::ClearColor{background.r, background.g, background.b,
+                                                     RendererSceneColorClear.a};
+            GraphDepthTarget depthTarget;
+            depthTarget.texture = depthAttachment;
+            depthTarget.clearDepth = 0.0f;
+            *wireParameters = *parameters;
+            wireAccesses.ColorTarget(colorTarget)
+                .DepthTarget(depthTarget)
+                .BufferView(instanceDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(skinDataView.Value(), graphics::ResourceAccess::SrvGraphics)
+                .BufferView(morphDeltasView, graphics::ResourceAccess::SrvGraphics)
+                .BufferView(parameters->sceneResources.instanceIndices.view,
+                            graphics::ResourceAccess::SrvGraphics);
+            MeshPassRecord wireRecord = record;
+            wireRecord.slotMap = wireframeShaders_.slotMap;
+            wireRecord.resourceMap = wireframeShaders_.resourceMap.Get();
+            wireRecord.parameters = wireParameters;
+            wireRecord.draws = Span<const DrawBatch>(draws.Value().Data(), drawCount);
+            wireRecord.failures = wireFailures.Value();
+            wireRecord.passLabel = "wireframe pass";
+            if (auto added = graph.AddPass(WireframePassName, GraphPassKind::Raster,
+                                           GraphPassFlags::None, wireAccesses,
+                                           [wireRecord](GraphPassContext& pass) noexcept {
+                                               ExecuteMeshPass(pass, wireRecord);
+                                           });
+                !added) {
+                return Result<void>::Failure(added.Error());
+            }
+
+            output.sceneColor = sceneColor.Value();
+            return Result<void>::Success();
+        };
+
+        // prepass 끔: base pass가 깊이를 만든다(velocity·HZB가 그 깊이를 읽는다). Wireframe view는
+        // base pass 대신 Wireframe pass다(42.5c절 RN6c).
+        if (wireframeView) {
+            if (auto added = addWireframePass(); !added) {
+                return added;
+            }
+        } else if (drawMaterials && !prepass) {
             if (auto added = addBasePass(); !added) {
                 return added;
             }

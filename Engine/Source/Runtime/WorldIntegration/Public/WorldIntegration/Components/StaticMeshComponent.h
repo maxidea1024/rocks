@@ -163,6 +163,13 @@ public:
         Change(overrideWireframeColor_, enabled);
     }
 
+    // 재정의를 켰으면 재정의 색, 아니면 mobility 색이다(UE UStaticMeshComponent::GetWireframeColor
+    // — Renderer 42.5c절 RN6c).
+    Color WireframeColorForSceneProxy() const noexcept override {
+        return overrideWireframeColor_ ? wireframeColorOverride_
+                                       : MeshComponent::WireframeColorForSceneProxy();
+    }
+
     // --- World Position Offset ---
 
     int32 WorldPositionOffsetDisableDistance() const noexcept {

@@ -314,8 +314,9 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     const RenderMaterialId sections[] = {Material(0), Material(1)};
     const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
     REQUIRE(bench.Add(adds));
-    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass·그림자 depth — 26.5절).
-    REQUIRE(bench.scene.DrawItems(0).Size() == 4);
+    // section 0만 항목이 있다(위치 전용 depth·velocity·base pass·그림자 depth·Wireframe — 26.5절,
+    // 42.5c절 RN6c).
+    REQUIRE(bench.scene.DrawItems(0).Size() == 5);
     for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
         CHECK(item.section == 0);
     }
@@ -377,15 +378,19 @@ TEST(RenderMaterial_MaskedSectionLeavesVelocity) {
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
     // 마스크 section의 그림자는 머티리얼 그림자 depth다(26.5절 — 마스크·WPO).
-    REQUIRE(items.Size() == 7);
+    REQUIRE(items.Size() == 9);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::MaterialDepth, Mesh, graphics::CullMode::Back, Material(0), 0}));
     CHECK(items[1].pass == MeshPass::BasePass && items[1].section == 0);
     CHECK(items[2] ==
           (DrawItemKey{MeshPass::ShadowMaterial, Mesh, graphics::CullMode::Back, Material(0), 0}));
-    CHECK(items[3].pass == MeshPass::PositionDepth && items[4].pass == MeshPass::Velocity &&
-          items[4].section == 1);
-    CHECK(items[6].pass == MeshPass::ShadowDepth && items[6].material.IsNull());
+    // 마스크만인(WPO 아님) section의 Wireframe은 머티리얼 없음이다(42.5c절 RN6c — UE도 위치를
+    // 바꾸지 않는 머티리얼은 WireframeMaterial로 바꾼다).
+    CHECK(items[3] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
+    CHECK(items[4].pass == MeshPass::PositionDepth && items[5].pass == MeshPass::Velocity &&
+          items[5].section == 1);
+    CHECK(items[7].pass == MeshPass::ShadowDepth && items[7].material.IsNull());
+    CHECK(items[8].pass == MeshPass::Wireframe && items[8].section == 1);
     CHECK(bench.scene.VelocityExcludedSections() == 1);
     CHECK(bench.Batches(MeshPass::Velocity).Size() == 1);
 }
@@ -410,10 +415,12 @@ TEST(RenderMaterial_TranslucentSectionsSortBackToFront) {
         {Instance(2), InstanceWith(both, Mat4d::Translation(Vec3d(-500.0, 0.0, 0.0)))}};
     REQUIRE(bench.Add(adds));
     const Span<const DrawItemKey> items = bench.scene.DrawItems(0);
-    REQUIRE(items.Size() == 5);
+    REQUIRE(items.Size() == 7);
     CHECK(items[0] ==
           (DrawItemKey{MeshPass::Translucent, Mesh, graphics::CullMode::Back, Material(0), 0}));
-    CHECK(items[1].pass == MeshPass::PositionDepth && items[1].section == 1);
+    // 투명 section도 Wireframe 항목을 갖는다(42.5c절 RN6c).
+    CHECK(items[1] == (DrawItemKey{MeshPass::Wireframe, Mesh, graphics::CullMode::None, {}, 0}));
+    CHECK(items[2].pass == MeshPass::PositionDepth && items[2].section == 1);
     CHECK(bench.Batches(MeshPass::BasePass).Size() == 1);
 
     Array<uint32> rows(bench.allocator);
@@ -550,7 +557,8 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     render::RendererFramePacket next;
     next.scene = Scene;
     REQUIRE(renderer.ApplyFrame(next, 2));
-    CHECK(scene->DrawItems(0).Size() == 8);
+    // section 둘 × (depth·velocity·base·그림자·Wireframe — 42.5c절 RN6c)이다.
+    CHECK(scene->DrawItems(0).Size() == 10);
 
     // 묶음이 불완전해지면 section 머티리얼은 Skip이고 엔진 기본 머티리얼(다른 묶음 — 늘 Complete)로
     // 그린다(23.6절). 기본 머티리얼은 packet으로 정한다.
@@ -570,7 +578,7 @@ TEST(RenderMaterial_ContextAndTextureChangesRebuild) {
     REQUIRE(renderer.ApplyFrame(next, 4));
     CHECK(scene->SectionStates(0)[1].reason == RenderMaterialReason::Incomplete);
     CHECK(scene->SectionStates(0)[1].choice == render::SectionMaterialChoice::EngineDefault);
-    REQUIRE(scene->DrawItems(0).Size() == 8);
+    REQUIRE(scene->DrawItems(0).Size() == 10);
     for (const DrawItemKey& item : scene->DrawItems(0)) {
         CHECK(item.material.IsNull() || item.material == Material(1));
     }

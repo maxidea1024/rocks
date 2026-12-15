@@ -462,7 +462,8 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
     return Result<void>::Success();
 }
 
-Result<void> World::EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept {
+Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,
+                                         Span<const ObjectHandle> components) noexcept {
     // 스크립트 프레임 끝 단계(그 단계의 hook 깊이 — 안의 hook은 더 깊다)는 Tick 안이어도 된다
     // (프레임의 파괴 정리 뒤 hook 밖 — hot reload 적용 자리, ScriptRuntime 28장 32.40절).
     const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
@@ -482,6 +483,57 @@ Result<void> World::EndActorsForRegeneration(Span<const ObjectHandle> actors) no
         }
     }
 
+    for (const ObjectHandle component : components) {
+        const ComponentRecord* entry = componentRecords_.Find(component.slot);
+        if (entry == nullptr || entry->component != component) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        const ActorRecord* owner = FindActorRecord(entry->actor);
+        if (owner == nullptr) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        if (entry->pendingDestroy || owner->state == ActorState::PendingDestroy) {
+            return Result<void>::Failure(ErrorCode::Destroyed);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> World::EndActorsForRegeneration(Span<const ObjectHandle> actors) noexcept {
+    if (auto checked = CheckRegenerationEnd(actors, {}); !checked) {
+        return checked;
+    }
+
+    return EndActorsNow(actors);
+}
+
+Result<void> World::EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept {
+    if (auto checked = CheckRegenerationEnd({}, components); !checked) {
+        return checked;
+    }
+
+    return EndComponentsNow(components);
+}
+
+Result<void> World::EndForRegeneration(Span<const ObjectHandle> actors,
+                                       Span<const ObjectHandle> components) noexcept {
+    if (auto checked = CheckRegenerationEnd(actors, components); !checked) {
+        return checked;
+    }
+
+    // 끝나는 component의 hook이 낸 파괴 요청은 대기일 뿐이다 — 묶음의 Actor는 파괴 대기여도
+    // 끝낸다(다시 검사하지 않는다).
+    if (auto ended = EndComponentsNow(components); !ended) {
+        return ended;
+    }
+
+    return EndActorsNow(actors);
+}
+
+Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
     // 정리 hook의 활성 전환은 끝에 적용한다(프레임 끝 정리 round와 같다 — 7.4절 ERD104).
     HookScope hooks(*this);
     ChangeWindow window(*this);
@@ -807,30 +859,7 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
     return Result<void>::Success();
 }
 
-Result<void> World::EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept {
-    // 허용 자리는 EndActorsForRegeneration과 같다(스크립트 프레임 끝 단계는 Tick 안이어도 된다).
-    const bool frameEnd = frameEndHookDepth_ != NoFrameEndStage && hookDepth_ == frameEndHookDepth_;
-    if (!frameEnd && (inTick_ || hookDepth_ != 0)) {
-        return Result<void>::Failure(ErrorCode::Busy);
-    }
-
-    // 먼저 모두 검사한다(하나라도 틀리면 아무것도 바꾸지 않는다).
-    for (const ObjectHandle component : components) {
-        const ComponentRecord* entry = componentRecords_.Find(component.slot);
-        if (entry == nullptr || entry->component != component) {
-            return Result<void>::Failure(ErrorCode::StaleHandle);
-        }
-
-        const ActorRecord* owner = FindActorRecord(entry->actor);
-        if (owner == nullptr) {
-            return Result<void>::Failure(ErrorCode::StaleHandle);
-        }
-
-        if (entry->pendingDestroy || owner->state == ActorState::PendingDestroy) {
-            return Result<void>::Failure(ErrorCode::Destroyed);
-        }
-    }
-
+Result<void> World::EndComponentsNow(Span<const ObjectHandle> components) noexcept {
     HookScope hooks(*this);
     ChangeWindow window(*this);
     ObjectAccessScope scope(Access());

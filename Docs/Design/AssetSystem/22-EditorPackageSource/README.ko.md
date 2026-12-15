@@ -1,0 +1,20 @@
+## 22. 에디터 패키지 원천 — SP-AS5
+
+개정 13(2026-12-15, 설계 — 리뷰 3차 반영 확정 뒤 SP-AS6 요청 MAS14 반영, AS5a 구현 리뷰 반영, AS5b 세부, AS5c 세부, AS5d 세부, AS5d2 세부, AS5d2b 구현 맞춤, AS5d3 세부, AS5e 세부). Rocks Strata 선행 SP-AS5([08장](../../RocksStrata/08-Prerequisites.ko.md), [35장](../../RocksStrata/35-Tryout.ko.md) STD177, [37장](../../RocksStrata/37-LevelViewport.ko.md) 37.8절)를 정한다.
+
+요청:
+- 에디터 프로세스의 `AssetManager`가 쿠킹 결과 없이 프로젝트·`/Engine` 에디터 패키지의 에셋을 읽는다. EditorOnly는 빠진다.
+- 셸의 레벨 viewport와 Tryout Engine이 같은 원천을 쓴다(37.8절).
+- 렌더가 바로 쓸 파생 데이터(텍스처 mip·메시 버퍼·머티리얼 셰이더)를 주는지 확인하고, 주지 못하는 것은 새 선행으로 나눈다.
+
+장별 파일(2026-12-15 — 500줄을 넘어 폴더로 옮겼다, 내용 변경 없음):
+
+- [22.1 UE 5.8 확인 사실](22.1-UeFacts.ko.md)
+- [22.2 Rocks 사정](22.2-RocksContext.ko.md)
+- [22.3 결정](22.3-Decisions.ko.md)
+- [22.4 구조](22.4-Structure.ko.md)
+  - [22.4.1 AS5e 세부](22.4.1-AS5eDetails.ko.md)
+- [22.5 파생 데이터 확인(37.8절 요청)](22.5-DerivedDataCheck.ko.md)
+- [22.6 한계·UE와 다른 점](22.6-Limits.ko.md)
+- [22.7 단계와 시험](22.7-StagesTests.ko.md)
+- [22.8 개정 이력](22.8-Revisions.ko.md)

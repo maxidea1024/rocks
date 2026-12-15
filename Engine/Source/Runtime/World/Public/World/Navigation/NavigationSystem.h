@@ -19,6 +19,8 @@
 #include <World/Navigation/NavPath.h>
 #include <World/Navigation/NavPathRequestId.h>
 #include <World/Navigation/NavPolyRef.h>
+#include <World/Navigation/NavPathingDistanceResult.h>
+#include <World/Navigation/NavProjectionWork.h>
 
 namespace rocks {
 
@@ -87,6 +89,61 @@ public:
     RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
+
+    // 점들을 한 번에 투영한다(Docs/Design/Navigation 3.7절 ND52 — UE BatchProjectPoints). 범위는
+    // 질의 범위 규칙(없으면 agent 기본 범위, 높이에 수직 보정)이고, 항목마다 3차원 가장 가까운
+    // 다각형의 점이 범위 상자 대각의 구 안이면 projected다(단일 ProjectPoint는 상자 확인 — 다르다).
+    // 비유한 점 항목은 건너뛴다(projected 거짓). 오류: 비유한·음수 범위·잘못된 filter
+    // (InvalidArgument), navmesh 없음(NotReady — 기본 구현). 예:
+    //   navigation->BatchProjectPoints(Span<NavProjectionWork>(work.Data(), work.Size()), extent);
+    virtual Result<void> BatchProjectPoints(Span<NavProjectionWork> work,
+                                            const Optional<Vec3d>& extent = {},
+                                            const NavAgentProperties& agent = {},
+                                            const NavQueryFilter* filter = nullptr) noexcept {
+        (void)work;
+        (void)extent;
+        (void)agent;
+        (void)filter;
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 점 아래·위의 모든 지면 다각형에 투영한다(3.7절 ND53 — UE ProjectPointMulti). 질의 상자는
+    // (x, y, (minZ + maxZ) / 2) 중심, 반 크기 (수정 범위 X·Y, (maxZ − minZ) / 2)이고, 점을 수평으로
+    // 품는 다각형마다 (x, y, 다각형 높이)를 out에 더한다(먼저 비운다 — 최대 256개, Detour 차례).
+    // 오류: 비유한 인자·음수 범위·minZ > maxZ·잘못된 filter(InvalidArgument), navmesh
+    // 없음(NotReady), out 할당 실패(OutOfMemory). 예:
+    //   navigation->ProjectPointMulti(at, extent, at.z - 1024.0, at.z + 1024.0, hits, agent);
+    virtual Result<void> ProjectPointMulti(const Vec3d& point, const Vec3d& extent, double minZ,
+                                           double maxZ, Array<NavLocation>& out,
+                                           const NavAgentProperties& agent = {},
+                                           const NavQueryFilter* filter = nullptr) noexcept {
+        (void)point;
+        (void)extent;
+        (void)minZ;
+        (void)maxZ;
+        (void)agent;
+        (void)filter;
+        out.Clear();
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // origin에서 portal 가운데를 잇는 거리 distance 안의 다각형을 찾는다(3.7절 ND54 — UE
+    // GetPolysWithinPathingDistance). 결과는 닿았으나 펼치지 않은 다각형도 담는다(3.7.2절). origin
+    // 다각형이 없으면 빈 결과로 성공이다. 오류: 비유한 origin·0 이하·비유한 distance·잘못된
+    // filter(InvalidArgument), navmesh 없음(NotReady), 할당 실패(OutOfMemory — out은 빈다). 예:
+    //   NavPathingDistanceResult reach(allocator);
+    //   navigation->SearchPathingDistance(origin, 1500.0, reach, agent);
+    virtual Result<void> SearchPathingDistance(const Vec3d& origin, double distance,
+                                               NavPathingDistanceResult& out,
+                                               const NavAgentProperties& agent = {},
+                                               const NavQueryFilter* filter = nullptr) noexcept {
+        (void)origin;
+        (void)distance;
+        (void)agent;
+        (void)filter;
+        out.Reset();
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
 
     // 경로를 관찰한다(Docs/Design/Navigation 6.4절 NV6b — UE FNavigationPath 관찰자·자동 다시
     // 찾기). 통로·agent·빌드 번호를 복사하고, repath가 있으면 질의와 filter를 복사해 죽었을 때 다시

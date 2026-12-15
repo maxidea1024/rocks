@@ -798,7 +798,24 @@ Result<void> Renderer::BuildViews(const RendererFramePacket& packet, const Rende
             continue;
         }
 
-        auto made = MakeRenderView(desc);
+        // Wireframe은 장치 능력이다(42.5c절 RN6c — 없으면 Lit으로 그리고 Error 한 번, Strata
+        // 메뉴는 능력으로 항목을 끈다).
+        ViewDesc lowered;
+        const ViewDesc* effective = &desc;
+        if (desc.viewMode == RenderViewMode::Wireframe && !wireframeFill_) {
+            lowered = desc;
+            lowered.viewMode = RenderViewMode::Lit;
+            effective = &lowered;
+            if (!wireframeUnsupportedReported_) {
+                wireframeUnsupportedReported_ = true;
+                Log::Error(LogRenderer,
+                           "Wireframe view mode needs DeviceFeatures::wireframeFill; the view "
+                           "{Index}:{Generation} is drawn as Lit",
+                           desc.id.slot.index, desc.id.slot.generation);
+            }
+        }
+
+        auto made = MakeRenderView(*effective);
         if (made) {
             captureSubsurfaceTransmittanceDistance_ = made.Value().subsurfaceTransmittanceDistance;
             // 낮춘 방식은 (축, 요청)마다 한 번 알린다(35.2절 RS11a — 조용한 대체 금지).
@@ -1127,6 +1144,22 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
+    result.wireframeBatches.Clear();
+    // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
+    // pass 목록이 비어 그 pass들은 그리지 않는다.
+    if (result.view.wireframe) {
+        auto wire = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                          MeshPass::Wireframe, maxInstanceIndices_, *allocator_,
+                                          instanceIndices_, result.wireframeBatches, false,
+                                          &instanceCandidates_, InstanceCandidateUnculledGroup);
+        if (!wire) {
+            return Result<void>::Failure(wire.Error());
+        }
+
+        skipped += wire.Value();
+        return Result<void>::Success();
+    }
+
     // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
     // 정한다).
     struct PassBatches {

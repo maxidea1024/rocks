@@ -55,7 +55,8 @@ Result<void> ValidatePipelineDesc(const PipelineDesc& desc) noexcept {
     };
     if (!IsValidDrawConstantBytes(desc.drawConstantBytes) ||
         !IsValidSampleCount(desc.sampleCount) || desc.colorTargetCount > MaxColorTargets ||
-        desc.topology > PrimitiveTopology::PointList || desc.raster.cullMode > CullMode::Front) {
+        desc.topology > PrimitiveTopology::PointList || desc.raster.cullMode > CullMode::Front ||
+        desc.raster.fillMode > FillMode::Wireframe) {
         return invalid();
     }
 
@@ -100,6 +101,7 @@ Result<void> CheckPipelineFeatures(const DeviceCaps& caps, const PipelineDesc& d
     const DeviceFeatures& features = caps.features;
     if (desc.colorTargetCount > caps.limits.colorAttachments ||
         (desc.raster.depthClamp && !features.depthClamp) ||
+        (desc.raster.fillMode == FillMode::Wireframe && !features.wireframeFill) ||
         (desc.raster.depthBiasClamp != 0.0f && !features.depthBiasClamp) ||
         (desc.alphaToCoverage && !features.alphaToCoverage) ||
         (desc.colorTargetCount != 0 && UsesDualSourceBlend(desc.blend[0]) &&

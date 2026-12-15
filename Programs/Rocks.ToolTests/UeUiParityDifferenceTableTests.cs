@@ -4,7 +4,8 @@ namespace Rocks.ToolTests;
 
 /// <summary>
 /// UI UE 기준값 차이 표 대조(<see cref="UeUiParityDifferenceTable"/> — Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.8절 UP4a)의
-/// 시험이다. 맞는 표는 통과하고, 빠진 행·남는 행·중복 짝·이름 없는 행은 그 파일과 줄로 실패한다. 저장소의 실제 두 표도 맞아야 한다.
+/// 시험이다. 맞는 표(줄을 넘은 항목 포함)는 통과하고, 빠진 행·남는 행·중복 짝·이름 없는 행·읽지 못한 항목 줄·47.6절 밖이나 둘인 표는
+/// 그 파일과 줄로 실패한다. 저장소의 실제 두 표도 맞아야 한다.
 /// </summary>
 internal static class UeUiParityDifferenceTableTests
 {
@@ -74,6 +75,30 @@ internal static class UeUiParityDifferenceTableTests
             Verify.Equal(7, failures[0].Line, "points at the row line");
             IReadOnlyList<CheckFailure> missing = UeUiParityDifferenceTable.Compare(["no table"], ["no table"]);
             Verify.Equal(2, missing.Count, "missing tables fail on both sides");
+        });
+        suite.Add("UeParity.DifferenceTableReadsWrappedEntriesAndRejectsUnreadLines", () =>
+        {
+            // clang-format이 장면과 항목 사이를 나눈 항목도 읽고, 장면 칸의 backtick은 벗긴다.
+            string[] header = [.. Header.Take(4), "    {\"Delta\",", "     \"layout.d\", \"1\", \"2\", Reason},", .. Header.Skip(4)];
+            string[] document = [.. Document.Take(6), "| `Delta` | `layout.d` | `1` | `2` | 이유 |", .. Document.Skip(6)];
+            Verify.Equal(0, UeUiParityDifferenceTable.Compare(header, document).Count, "a wrapped entry matches its row");
+            // 이어 붙인 문자열처럼 항목 모양을 벗어난 줄은 행이 없어도 조용히 빠지지 않는다.
+            string[] joined = [.. Header.Take(4), "    {\"Epsilon\", \"layout.\" \"e\", \"1\", \"2\", Reason},", .. Header.Skip(4)];
+            IReadOnlyList<CheckFailure> failures = UeUiParityDifferenceTable.Compare(joined, Document);
+            Verify.Equal(1, failures.Count, "the unread entry fails");
+            Verify.Equal(UeUiParityDifferenceTable.HeaderPath, failures[0].Path, "points at the header");
+            Verify.Equal(5, failures[0].Line, "points at the unread line");
+        });
+        suite.Add("UeParity.DifferenceTableNeedsOneTableInsideTheSection", () =>
+        {
+            string[] before = ["### 47.3 장면", "| 장면 | 항목 | 설명 |", "|---|---|---|", "| Alpha | `layout.a` | 다른 표 |", "", .. Document];
+            IReadOnlyList<CheckFailure> failures = UeUiParityDifferenceTable.Compare(Header, before);
+            Verify.That(failures.Any(failure => failure.Path == UeUiParityDifferenceTable.DocumentPath &&
+                failure.Message.Contains("exactly one", StringComparison.Ordinal)), "a second table header fails");
+            string[] outside = [.. Document.Take(1), "### 47.7 다른 절", .. Document.Skip(1)];
+            failures = UeUiParityDifferenceTable.Compare(Header, outside);
+            Verify.That(failures.Any(failure => failure.Message.Contains("inside section 47.6", StringComparison.Ordinal)),
+                "a table outside section 47.6 fails");
         });
         suite.Add("UeParity.DifferenceTableMatchesRepository", () =>
         {

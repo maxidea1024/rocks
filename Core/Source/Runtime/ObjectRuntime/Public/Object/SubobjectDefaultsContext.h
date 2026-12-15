@@ -50,11 +50,14 @@ public:
     // owner는 소유 객체, ownerType은 그 타입 lease(펼친 subobject 표·연산), subobjects는 표 순서의
     // subobject 객체다(크기 = 표 크기). 셋 다 이 문맥보다 오래 산다.
     // transaction·handles는 instancing 모드의 트랜잭션과 표 순서의 subobject handle이다(기록 모드는
-    // null·빈 span).
+    // null·빈 span). subobjectTypes는 기록 모드에서 임시 subobject를 만든 표 순서 lease다(문맥보다
+    // 오래 산다 — 기록 모드는 반드시 넘긴다: 없으면 SubobjectType을 쓰는 hook이 실패한다,
+    // instancing 모드는 빈 span).
     SubobjectDefaultsContext(Object& owner, const TypeLease& ownerType,
                              Span<Object* const> subobjects,
                              ConstructionContext* transaction = nullptr,
-                             Span<const ObjectHandle> handles = {}) noexcept;
+                             Span<const ObjectHandle> handles = {},
+                             Span<const TypeLease> subobjectTypes = {}) noexcept;
 
     SubobjectDefaultsContext(const SubobjectDefaultsContext&) = delete;
     SubobjectDefaultsContext& operator=(const SubobjectDefaultsContext&) = delete;
@@ -116,6 +119,10 @@ public:
     // instancing 모드에서 펼친 표 index의 staged subobject handle이다(기록 모드·범위 밖이면 null).
     ObjectHandle SubobjectHandle(usize index) const noexcept;
 
+    // 기록 모드에서 펼친 표 index의 임시 subobject를 만든 타입 lease다(PathTarget::Raw에 넘긴다 —
+    // 다시 얻으면 그 사이 등록된 다른 revision일 수 있다). instancing 모드·범위 밖이면 nullptr.
+    const TypeLease* SubobjectType(usize index) const noexcept;
+
     // ApplySubobjectDefaults가 hook마다 사슬 클래스를 정한다(hook은 부르지 않는다).
     void SetDeclaringType(const TypeLease& declaring) noexcept {
         declaring_ = &declaring;
@@ -131,6 +138,7 @@ private:
     Span<Object* const> subobjects_;
     ConstructionContext* transaction_;
     Span<const ObjectHandle> handles_;
+    Span<const TypeLease> subobjectTypes_;
 };
 
 class TypeRegistry;
@@ -138,12 +146,14 @@ class TypeRegistry;
 // ownerType 소유 클래스의 base 사슬 InitSubobjectDefaults를 가장 먼 base부터 부른다(Docs/Design/
 // Prefab 10.2절 — instancing·기록 두 모드가 쓴다). subobjects는 펼친 표 순서의 subobject 객체다.
 // transaction·handles는 instancing 모드의 트랜잭션과 표 순서 handle이다(기록 모드는 null·빈 span —
-// SubobjectDefaultsContext::Transaction·SubobjectHandle).
+// SubobjectDefaultsContext::Transaction·SubobjectHandle). subobjectTypes는 기록 모드의 표 순서
+// lease다(기록 모드는 반드시 — SubobjectDefaultsContext::SubobjectType).
 // 오류: 사슬이 MaxSubobjectOwnerDepth보다 깊음 CapacityExceeded, base 타입 조회 오류, hook이 돌려준
 // 오류.
 ROCKS_OBJECTRUNTIME_API Result<void>
 ApplySubobjectDefaults(TypeRegistry& types, const TypeLease& ownerType, Object& owner,
                        Span<Object* const> subobjects, ConstructionContext* transaction = nullptr,
-                       Span<const ObjectHandle> handles = {}) noexcept;
+                       Span<const ObjectHandle> handles = {},
+                       Span<const TypeLease> subobjectTypes = {}) noexcept;
 
 } // namespace rocks

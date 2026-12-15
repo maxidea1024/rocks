@@ -2096,6 +2096,7 @@ Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
     }
 
     // 기록 모드 기본값은 참조를 담지 못한다(PathTarget::Raw — 32.57절 c5b3-D3).
+    lastFault_ = ErrorCode::None;
     const auto reference = [](const ValueType& type) noexcept {
         return type.kind == ValueKind::ObjectReference ||
                type.kind == ValueKind::WeakObjectReference;
@@ -2120,7 +2121,6 @@ Result<void> ScriptHost::ReplayFieldWrite(sparks::VmHostCall& call,
                                         : Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    lastFault_ = ErrorCode::None;
     const sparks::VmFaultKind fault = WriteField(call, binding, target);
     if (call.Error() != ErrorCode::None) {
         return Result<void>::Failure(call.Error());

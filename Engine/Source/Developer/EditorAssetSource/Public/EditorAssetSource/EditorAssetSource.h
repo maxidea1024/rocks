@@ -110,6 +110,9 @@ struct EditorAssetSourceStats {
     uint64 lastCooked = 0;
     uint64 lastReused = 0;
     uint64 lastNanoseconds = 0;
+    // 누계: client 넘기기의 sink AddEntries 성공 수와 Draining 미룸 수(기록·Pump마다)다(AS5d3).
+    uint64 deliveries = 0;
+    uint64 deferredDeliveries = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).

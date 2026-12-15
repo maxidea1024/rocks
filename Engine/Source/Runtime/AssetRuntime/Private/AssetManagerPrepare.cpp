@@ -112,8 +112,14 @@ void AssetManager::Impl::WaitForPrepared(uint32 index) noexcept {
     ++prepareWaits;
     const uint64 start = Now();
     for (;;) {
+        // 준비자 오류여도 그 Pump에서 대상이 Ready·Failed가 됐으면 그 결과를 따른다(AS 22.4절 5
+        // "AS5d3 세부" — 고장 상태 원천도 이미 쿠킹한 기록은 넘긴다).
         if (auto pumped = PumpPreparer(AssetPrepareWork::CookAndDeliver); !pumped) {
-            EndTicket(index, pumped.Error());
+            AdvancePreparing(index);
+            if (tickets[index].preparing) {
+                EndTicket(index, pumped.Error());
+            }
+
             break;
         }
 

@@ -258,6 +258,18 @@ Result<void> GlesDevice::Initialize(const DeviceDesc& desc, const OpenGLDeviceOp
         caps_.features.depthBiasClamp = polygonOffsetClamp_ != nullptr;
     }
 
+    // polygon mode 함수다(Renderer 42.5c절 RN6c — 데스크톱 core는 glPolygonMode, ES는
+    // GL_NV_polygon_mode의 glPolygonModeNV). 없으면 wireframeFill을 공개하지 않는다.
+    const char* polygonModeName = context.desktopContext    ? "glPolygonMode"
+                                  : features_.polygonModeNV ? "glPolygonModeNV"
+                                                            : nullptr;
+    if (polygonModeName != nullptr) {
+        polygonMode_ =
+            reinterpret_cast<void (*)(GLenum, GLenum)>(platform_->ProcAddress(polygonModeName));
+    }
+
+    caps_.features.wireframeFill = polygonMode_ != nullptr;
+
     // 모든 패스가 같은 클립 공간 규약이므로 앞면 감김은 한 번만 정한다.
     gl_.FrontFace(FrontFaceFor(context.clip));
     gl_.Disable(GL_DEPTH_TEST);

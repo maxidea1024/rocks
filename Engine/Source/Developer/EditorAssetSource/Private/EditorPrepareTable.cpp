@@ -303,6 +303,8 @@ AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
         status.state = AssetPrepareState::Failed;
         status.error = record.error;
         status.diagnostic = record.diagnostic;
+    } else if (slot.ready) {
+        status.state = AssetPrepareState::Ready;
     }
 
     return status;

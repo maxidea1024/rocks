@@ -207,6 +207,7 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     const Mat4d placed = Mat4d::Scale(Vec3d(-2.0, 1.0, 1.0)) * Mat4d::Translation(at);
     RenderInstanceAdd adds[] = {{Instance(0), InstanceAt(placed)}};
     adds[0].desc.actorWorldPosition = at + Vec3d(0.5, 0.0, 0.0);
+    adds[0].desc.wireframeColor = Color(1, 2, 3, 4);
     REQUIRE(bench.Add(adds));
     REQUIRE(bench.gpu.UploadRanges().Size() == 1);
     const shader::ShaderFloat4* entry = bench.gpu.UploadData().Data();
@@ -220,6 +221,9 @@ TEST(GpuScene_EntryLayoutAndDirtyOnlyUpload) {
     CHECK(entry[render::GpuSceneBoundsCenterFloat4].z == 3.0f);
     CHECK(entry[render::GpuSceneBoundsExtentFloat4].y == 20.0f);
     CHECK(entry[render::GpuSceneActorFloat4].x == 0.75f);
+    // 편집 Wireframe 색은 actor w의 정수값 float r + g·256 + b·65536이다(42.5c절 RN6c — alpha는
+    // 싣지 않는다).
+    CHECK(entry[render::GpuSceneActorFloat4].w == 1.0f + 2.0f * 256.0f + 3.0f * 65536.0f);
 
     REQUIRE(bench.Apply(SceneChangeList{}));
     CHECK(bench.gpu.UploadRanges().IsEmpty());

@@ -813,9 +813,18 @@ public:
     // Destroyed — 먼저 모두 검사해 아무것도 바꾸지 않는다, Tick·hook 안 Busy).
     Result<void> EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept;
 
+    // components와 actors를 함께 끝낸다(component 먼저 — 남는 Actor의 component 단독 재생성과 Actor
+    // 재생성을 한 묶음으로, ScriptRuntime 28장 32.62절 c5b5-D1). 두 목록을 먼저 모두 검사하므로
+    // 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도 그 Actor까지 끝낸다(실패하지
+    // 않는다). 허용 자리·검사·오류는 위 두 함수와 같다(하나라도 틀리면 아무것도 바꾸지 않는다).
+    Result<void> EndForRegeneration(Span<const ObjectHandle> actors,
+                                    Span<const ObjectHandle> components) noexcept;
+
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
     // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
-    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다.
+    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록 안 번호다 — 같은
+    // Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로 만들어야 원래 순서다
+    // (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
     Result<ObjectHandle>
     AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                 const ComponentRegenerationRecord& record) noexcept;
@@ -2113,6 +2122,13 @@ private:
     // 단계를 미룬다(AddComponentForRegeneration — Constructed로 남는다).
     Result<ObjectHandle> AddComponentAt(ObjectHandle actor, TypeId type, usize position,
                                         bool advance) noexcept;
+    // 재생성 끝내기의 허용 자리와 두 목록 검사다(아무것도 바꾸지 않는다 — Busy·StaleHandle·
+    // Destroyed).
+    Result<void> CheckRegenerationEnd(Span<const ObjectHandle> actors,
+                                      Span<const ObjectHandle> components) noexcept;
+    // 검사를 마친 목록을 끝내는 본체다(목록의 중복·앞 hook이 이미 끝낸 것은 건너뛴다).
+    Result<void> EndActorsNow(Span<const ObjectHandle> actors) noexcept;
+    Result<void> EndComponentsNow(Span<const ObjectHandle> components) noexcept;
     // Actor 단계에 아직 못 미친 Component를 모두 진행한다(hook이 추가한 Component 포함).
     // 외부 통로 fault로 Component를 제거했으면 거기서 멈추고 참이다.
     bool AdvanceComponents(ObjectHandle actor) noexcept;
