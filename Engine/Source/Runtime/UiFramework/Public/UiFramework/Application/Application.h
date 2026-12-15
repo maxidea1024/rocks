@@ -80,6 +80,14 @@ public:
     void SetRoot(const SharedPtr<Element>& root) noexcept;
     // 지금 루트다(툴팁 임시 호스트로 감쌌으면 그 호스트). 없으면 빈 포인터다.
     const SharedPtr<Element>& GetRoot() const noexcept;
+    // SetRoot로 준 내용 루트다(툴팁·끌기 장식 때문에 임시 호스트로 감쌌어도 감싸기 전 루트 — 팝업
+    // 층은 들어 있지 않다). 루트가 없으면 nullptr이다. 반환값은 루트가 바뀔 때까지만 유효하다
+    // (소유하지 않는다). 창 내용만 걸어야 하는 도구(키 보기 — Docs/Design/Localization 7.8절)가
+    // "빈 자리" 판정과 레이블 찾기의 시작점으로 쓴다.
+    //
+    // 사용 예:
+    //   if (Element* content = app.GetContentRoot()) { Walk(*content); }
+    Element* GetContentRoot() const noexcept;
     // 팝업 허용 영역 공급자를 등록한다(Docs/Design/UiToolkit 9.1절 UW7d — 메뉴·하위 메뉴·콤보·툴팁
     // 등 모든 팝업이 모니터 작업 영역을 넘지 않는 시스템 규칙). 창 호스트가 한 번 부른다(보통
     // platform::Window::WorkAreaAt을 잇는다). Application은 지금과 이후의 루트(툴팁 임시 호스트
@@ -198,6 +206,9 @@ public:
     bool IsControlDown(uint32 userId) const noexcept;
     bool IsShiftDown(uint32 userId) const noexcept;
     bool IsAltDown(uint32 userId) const noexcept;
+    // Super 키(Windows 키·Mac Cmd)가 눌렸는지다. 수정키를 정확히 가리는 단축키(키 보기 Ctrl+Alt+K —
+    // Docs/Design/Localization 7.8절)가 쓴다.
+    bool IsSuperDown(uint32 userId) const noexcept;
 
     // 스타일 등록부다(Docs/Design/UiToolkit 20.11절 — 호스트가 하나 만들어 모든 Application에
     // 준다). 바꾸면 활성 집합 이름으로 다시 찾는다.
@@ -261,6 +272,22 @@ public:
     Result<Array<AccessibleNode>> AccessibleTree(uint32 user = 0) const noexcept;
     bool IsToolTipOpen(uint32 user) const noexcept;
     void CloseToolTip(uint32 user) noexcept;
+    // content를 그 사용자의 툴팁으로 지연 없이 연다(Docs/Design/Localization 7.8절 키 보기 — 소유
+    // 요소 없이 진단 내용을 포인터 자리에 보일 때). position은 창 좌표이고 hover 툴팁처럼 커서
+    // 오른쪽 아래(아래가 모자라면 위)에 놓는다. 지연은 없지만 테마의 나타남 페이드는 hover 툴팁처럼
+    // 따른다(첫 프레임은 투명). 그 사용자의 열린 툴팁은 먼저 닫는다. 소유 요소가
+    // 없으므로 포인터가 position과 다른 자리로 움직이거나, 누르거나, 보조 키가 아닌 키를 누르면
+    // 닫힌다(같은 자리의 합성 이동으로는 닫지 않는다). content는 닫힐 때 층에서 떨어진다.
+    //
+    // 오류: 빈 content·부모가 있는 content·유한하지 않은 position InvalidArgument, 루트가 없음
+    // NotFound, 할당 실패(실패하면 열린 툴팁은 닫힌 채다).
+    //
+    // 사용 예:
+    //   auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
+    //   (void)tip.Value()->Construct({.text = label});
+    //   (void)app.ShowToolTipAt(user, tip.Value(), pointer);
+    Result<void> ShowToolTipAt(uint32 user, const SharedPtr<Element>& content,
+                               Vec2 position) noexcept;
 
     bool IsHovered(const Element& target, uint32 user = 0) const noexcept;
     // 어느 사용자든 target(또는 그 자손) 위에 포인터를 두고 있는지다(hover 경로 조회 — 진입·이탈
@@ -806,6 +833,9 @@ private:
         bool attempted;
         // 키보드·게임패드 초점으로 연 툴팁이다(소유자 아래에 놓고, 포인터 이동으로 닫지 않는다).
         bool keyboard;
+        // ShowToolTipAt으로 연 툴팁이다(owner는 붙인 자리의 루트 — 소유자 확인을 하지 않고, point와
+        // 다른 자리로 움직이면 닫는다).
+        bool placed = false;
     };
     // 키보드·게임패드로 초점을 옮긴 요소에 툴팁이 있으면 예약하고, 초점이 떠난 키보드 툴팁은
     // 닫는다.
