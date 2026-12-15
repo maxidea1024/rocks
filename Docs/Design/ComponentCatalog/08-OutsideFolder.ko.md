@@ -39,7 +39,7 @@
 | `UGridPathFollowingComponent` | `UCLASS(… Experimental …)`(`RT/AIModule/Classes/Navigation/GridPathFollowingComponent.h:20`) | `PathFollowingComponent` |
 | `UDEPRECATED_UWorldPartitionDestructibleHLODMeshComponent` | 클래스 이름이 deprecated(`RT/Engine/Public/WorldPartition/HLOD/DestructibleHLODComponent.h`) | — |
 | `UAtmosphericFogComponent`(`RT/Engine/Classes/Atmosphere/AtmosphericFogComponent.h:21`) | `UE_DEPRECATED(4.26, "Please use the SkyAtmosphere component instead.")` | `SkyAtmosphereComponent`(1부 3.4절) |
-| `ULandscapeMeshCollisionComponent_DEPRECATED`(`RT/Landscape/Classes/LandscapeMeshCollisionComponent.h:24`) | `UE_DEPRECATED(5.7, …)` — edit layer 없는 지형 제거와 함께 폐기 | `LandscapeCollisionComponent` |
+| `ULandscapeMeshCollisionComponent_DEPRECATED`(`RT/Landscape/Classes/LandscapeMeshCollisionComponent.h:24`) | `UE_DEPRECATED(5.7, …)` — edit layer 없는 지형 제거와 함께 폐기 | `TerrainCollisionComponent` |
 | `UGeometryCollectionISMPoolComponent`·`UGeometryCollectionISMPoolDebugDrawComponent`(`RT/Experimental/GeometryCollectionEngine/Public/GeometryCollection/GeometryCollectionISMPoolComponent.h:349`, `GeometryCollectionISMPoolDebugDrawComponent.h:13`) | `UE_DEPRECATED(5.6, "… please use UISMPoolComponent instead.")` | `UISMPoolComponent`(후속 — 파괴, CD14) |
 
 **대체**
@@ -142,11 +142,11 @@
 
 | UE | Rocks | 선행 | 묶음 |
 |---|---|---|---|
-| `ULandscapeComponent` | `LandscapeComponent` | CR35 | CM18 |
-| `ULandscapeHeightfieldCollisionComponent` | `LandscapeCollisionComponent` | CR35·CR16(heightfield 형상) | CM18 |
-| `ULandscapeSplinesComponent` | `LandscapeSplinesComponent` | CR35 | CM18 |
+| `ULandscapeComponent` | `TerrainComponent` | CR35 | CM18 |
+| `ULandscapeHeightfieldCollisionComponent` | `TerrainCollisionComponent` | CR35·CR16(heightfield 형상) | CM18 |
+| `ULandscapeSplinesComponent` | `TerrainSplinesComponent` | CR35 | CM18 |
 | `UControlPointMeshComponent` | `ControlPointMeshComponent` | CR35, CM1a | CM18 |
-| `ULandscapeMeshProxyComponent` | `LandscapeMeshProxyComponent` | CR35·CR36(HLOD) | CM19 |
+| `ULandscapeMeshProxyComponent` | `TerrainMeshProxyComponent` | CR35·CR36(HLOD) | CM19 |
 | `UFoliageInstancedStaticMeshComponent` | `FoliageInstancedStaticMeshComponent`(ISM 상속 — CD2) | CR35(식생), CM6 | CM18 |
 | `UGrassInstancedStaticMeshComponent` | `GrassInstancedStaticMeshComponent`(ISM 상속) | CR35(grass 자동 배치), CM6 | CM18 |
 | `UInteractiveFoliageComponent` | `InteractiveFoliageComponent` | CR35, CM1a·CR16(접촉) | CM18 |
@@ -179,7 +179,7 @@
 | CR32 | world-space UI: Widget 층을 render target에 그리기, world hit test·포인터 입력 라우팅 | 설계 있음(코드 없음) | UiToolkit 5.9절 "월드 공간 Widget", 3절 `WorldIntegration` 행의 `UWidgetComponent` 대응 | [UI 툴킷](../UiToolkit/README.ko.md) 5.9절·UT6, EIP 21.4절 |
 | CR33 | 미디어 재생: 영상 디코드·텍스처 출력·오디오 동기 | 없음 | — | 미디어 문서(없음) |
 | CR34 | 절차 오디오 source: 게임 코드가 PCM을 생성해 voice로 넣는 경로(`SoundGenerator`) — `USynthComponent` 대체 | 설계(AU10 단계) | AU 9.1절 "`USynthComponent`(procedural은 `SoundGenerator` source 입력으로 — AU10)" | AU |
-| CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 환경 문서(없음) |
+| CR35 | 지형·식생: heightfield·tile LOD·지형 머티리얼 layer·지형 충돌(Jolt heightfield)·spline, 식생 인스턴스·grass 자동 배치·절차 배치·바람 | 없음 | EIP 21절 "terrain heightfield/tile LOD, foliage instancing·wind … P2" | 지형: [지형](../Terrain/README.ko.md)(TN0 스펙), 식생: 문서 없음 |
 | CR36 | HLOD 생성·쿠킹(World Partition, CR22), 텍스처 스트리밍 빌드 데이터 | 없음 | — | EIP 10.2절, TextureStreaming |
 | CR37 | 동적 메시 자료 구조(UE `FDynamicMesh3`)와 실행 중 메시 갱신 렌더 경로(동적 인스턴스 종류) | 없음 | — | 메시 문서(MA)·RN 4.2절 인스턴스 종류 |
 | CR38 | VFX 시스템(System·Emitter·Module, CPU → GPU 시뮬레이션) | [Plume](../Plume/README.ko.md) 스펙(UE Niagara 대응) | EIP 21절 | [Plume](../Plume/README.ko.md) |
@@ -198,7 +198,7 @@
 | CM16 AI·내비 | CM12, CR30, CR31, CR39(AI 컨트롤러), CR23(디버그 표시), CM5(`SplineNavModifierComponent`) |
 | CM17 UI·미디어 | CM1a, CR32, CR33, 미디어 소리는 CM4(`AudioComponent`)·CR34(`SoundGenerator`) |
 | CM18 지형·식생 | CM1a, CM6, CR16, CR35 |
-| CM19 HLOD·스트리밍 데이터(+ `LandscapeMeshProxyComponent`) | CM6, CM11, CM18, CR22, CR36 |
+| CM19 HLOD·스트리밍 데이터(+ `TerrainMeshProxyComponent`) | CM6, CM11, CM18, CR22, CR36 |
 | CM20 동적 메시 | CM1a, CR37 |
 | CM21 VFX 효과 | CM1a, CR38 |
 
@@ -213,7 +213,7 @@
 | CD15 | 캐릭터 이동 | UE 안정판 `UCharacterMovementComponent` 구조(이동 모드 walking·falling·swimming·flying·custom, 바닥 찾기, step up, root motion)를 들인다. 실험 플러그인 Mover는 참고만 한다. 단독 실행을 먼저 만들고 네트워크 예측(CR28)은 이동 기록 자리를 남겨 뒤에 붙인다 | UE 5.8 기본 캐릭터 이동은 CMC다. Mover는 `Engine/Plugins/Experimental/Mover` |
 | CD16 | VFX 컴포넌트 | UE `UFXSystemComponent`(추상)와 Niagara `UNiagaraComponent`에 대응하는 `EffectComponent` 하나. Cascade(`UParticleSystemComponent`)는 제외 | 정본은 [Plume](../Plume/README.ko.md) 12.1절(모듈 `EnginePlume`) |
 | CD17 | 편집기 쪽 컴포넌트 | gizmo·지형 gizmo·레벨 인스턴스 편집 도우미는 런타임 카탈로그 밖. 에디터 문서와 Prefab이 정한다. 편집 표시는 CD12 경로 | 런타임 Shipping에 들어가지 않는다 |
-| CD18 | 이름(2부) | 업계 공용 이름은 그대로. UE 줄임말·브랜드만 바꾼다: `CineCamera` → `CinematicCamera`, `FXSystem` → `Effect`, `LandscapeHeightfieldCollision` → `LandscapeCollision`, `ActorTextureStreamingBuildData` → `TextureStreamingBuildData`, `GameplayDebuggerRendering` → `GameplayDebugDraw`, `EQSRendering` → `EqsDraw` | CD6과 같은 규칙 |
+| CD18 | 이름(2부) | 업계 공용 이름은 그대로. UE 줄임말·브랜드만 바꾼다: `CineCamera` → `CinematicCamera`, `FXSystem` → `Effect`, `LandscapeHeightfieldCollision` → `TerrainCollision`(지형은 UE `Landscape*` 전체를 `Terrain*`으로 — [지형](../Terrain/README.ko.md) 1.4절), `ActorTextureStreamingBuildData` → `TextureStreamingBuildData`, `GameplayDebuggerRendering` → `GameplayDebugDraw`, `EQSRendering` → `EqsDraw` | CD6과 같은 규칙 |
 
 ### 8.8 다른 문서 개정
 
