@@ -30,6 +30,11 @@ inline constexpr StringView TextCatalogFileExtension = ".json5";
 inline constexpr StringView TextCatalogRetiredStem = "Retired";
 inline constexpr StringView TextCatalogWaiversStem = "Waivers";
 
+// 리플렉션 메타데이터 문구의 하위 폴더 이름이다(7.1절 — `en/Meta/<모듈>.json5`,
+// `<언어>/Meta/<모듈>.json5`). 키는 TextId 표준형(TryParseMetadataTextKey)이고 코드 문구와 키
+// 공간이 따로다. 그 안의 Retired·Waivers도 메타데이터 몫이다.
+inline constexpr StringView TextCatalogMetadataFolder = "Meta";
+
 // 원문이 바뀌거나 이름이 바뀐 항목에 text-sync가 붙이는 확인 요청 state다(7.2절). 출시 문
 // (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
 inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";
