@@ -1,10 +1,11 @@
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <TestSupport/Test.h>
 
 // PU4e2 시스템 실행 golden
 // 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2, 시험 목록

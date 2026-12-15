@@ -1,7 +1,8 @@
-#include "PlumeCompilerTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Core/Math/Float16.h>
+#include <TestSupport/Test.h>
 
 // VM 백엔드 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.3절 백엔드 줄). 손으로
 // 만든 IR을 바이트코드로 옮기고 검증기(Load)와 실행 값까지 본다.

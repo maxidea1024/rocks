@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -70,9 +70,10 @@ struct ScriptEnv {
     }
 
     ~ScriptEnv() {
-        CHECK(catalog.Unregister(registry).IsOk());
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(modules.Unregister().IsOk());
+        Need(catalog.Unregister(registry).IsOk(), "Plume script test catalog did not unregister");
+        Need(static_cast<bool>(objects.Shutdown(objects.OwnerAccess())),
+             "Plume script test objects did not shut down");
+        Need(modules.Unregister().IsOk(), "Plume script test types did not unregister");
     }
 
     RegistryOptions Options() noexcept {
@@ -546,8 +547,9 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     request.optimize = false;
     auto plain = CompilePlumeScript(request);
     Need(static_cast<bool>(plain), "CompilePlumeScript without optimize failed");
-    CHECK(plain.Value().succeeded == optimized.succeeded);
-    CHECK(plain.Value().messages.Size() == optimized.messages.Size());
+    Need(plain.Value().succeeded == optimized.succeeded &&
+             plain.Value().messages.Size() == optimized.messages.Size(),
+         "Plume optimize changed the compile outcome");
     if (!optimized.succeeded || !plain.Value().succeeded || OptimizeCheckSkips(plain.Value().ir)) {
         return;
     }
@@ -556,8 +558,9 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     ScriptRun second(plain.Value(), OptimizeCheckRows);
     const PlumeVmExecutionReport firstReport = OptimizeCheckExecute(first);
     const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
-    CHECK(firstReport.outputCount[0] == secondReport.outputCount[0]);
-    CHECK(OptimizeCheckSameOutputs(first, second));
+    Need(firstReport.outputCount[0] == secondReport.outputCount[0] &&
+             OptimizeCheckSameOutputs(first, second),
+         "Plume optimize changed the run results");
 }
 
 // 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그

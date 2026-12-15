@@ -1,7 +1,7 @@
 #pragma once
 
-#include "../../PlumeCompiler/Tests/PlumeCompilerTestLogs.h"
-#include "../../PlumeCompiler/Tests/PlumeScriptCallTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 
 #include <AssetDatabase/AssetImporter.h>
 #include <AssetRuntime/Package.generated.h>

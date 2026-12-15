@@ -1,8 +1,9 @@
-#include "PlumeScriptStageTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
+#include <TestSupport/Test.h>
 
 // PU4e1 컴파일 상수 static 분기·코드 노드 읽기 시험이다(Docs/Design/Plume/
 // 06-ScriptGraphAndCompile/06.12.11-Composition.ko.md 컴파일 상수, 시험 목록 06.12.12절 — UE

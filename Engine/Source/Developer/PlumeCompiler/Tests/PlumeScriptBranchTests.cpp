@@ -1,9 +1,10 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
 
 #include <Base/InitializerList.h>
 
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeExecutionState.h>
+#include <TestSupport/Test.h>
 
 // 분기 노드 실행 규칙 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절 노드
 // 규칙): Select는 첫 경우가 기본이고 뒤 경우가 selector == 값일 때 덮는다(정수·enum·bool), If는

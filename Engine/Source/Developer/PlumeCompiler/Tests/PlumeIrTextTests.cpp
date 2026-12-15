@@ -1,7 +1,8 @@
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Core/Text/StringBuilder.h>
 #include <PlumeCompiler/PlumeIrText.h>
+#include <TestSupport/Test.h>
 
 // IR 글 golden이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.1·6.12.3절). 선언과 명령
 // 종류 전부를 한 스크립트에 넣는다.
