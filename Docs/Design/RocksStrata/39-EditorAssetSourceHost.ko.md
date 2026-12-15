@@ -121,7 +121,7 @@
 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
-| ES1 | `ProductCookProcessors` 모듈로 옮김, 명령 쪽 전역 binding 감싸개(STD212·세부 1) | 빌드, 쿠킹 명령 시험 |
+| ES1 | `ProductCookProcessors` 모듈로 옮김, 명령 쪽 전역 binding 감싸개(STD212·세부 1) | 빌드, 쿠킹 명령 시험 — 끝(5fdc75781, 리뷰 반영: 한 state 한 번 등록·문서 위치) |
 | ES2 | `EditorAssetSourceHost`·`EditorAssetSourceProject`(STD211·STD213·STD214·세부 2) | EngineTests |
 | ES3 | Sandbox 원천 모드(세부 3). push 뒤 머티리얼 세션(MDS-4)에 알림 | Sandbox 확인 실행 |
 | ES4 | Strata 셸 `ShellAssetSource`·Tryout EngineAssets(세부 4 — Tryout 설정 문맥 세부를 먼저 적는다) | EditorTests, self-test |
