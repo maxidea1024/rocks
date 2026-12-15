@@ -562,7 +562,7 @@ TEST(ScriptWorldServices_LateTickRefused) {
     CHECK(runtime.Session().Faults().Size() == 0);
 }
 
-// R2 reload(ScriptRuntime 28장 32.9절 b2-D5): service 클래스의 hook이 바뀌면 subsystem이 캐시한
+// R2 reload(ScriptRuntime 29장 32.9절 b2-D5): service 클래스의 hook이 바뀌면 subsystem이 캐시한
 // 함수표·hook 비트를 새 revision에서 다시 읽는다 — 새로 선언한 FixedTick이 돌고 옛 revision은
 // 회수된다. service가 받지 않는 LateTick을 선언한 revision은 Error 로그 뒤 그것만 무시한다(Tick은
 // 없어졌다).

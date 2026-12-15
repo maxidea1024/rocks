@@ -1949,7 +1949,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                         : textured           ? KindForSampling(batch.textures[index].sampling)
                                              : DrawKind::Solid;
                     const graphics::PipelineHandle next = pipelines.Draw(kind, stencilMode);
-                    // 모르는 읽기 방식(계약 위반)은 pipeline이 없어 그리지 않고 끝에 Error로 센다.
+                    // 모르는 읽기 방식·거리장 모드(계약 위반)는 pipeline이 없어 그리지 않고 끝에
+                    // Error로 센다.
                     if (next.IsNull()) {
                         ++unknownSamplings;
                         continue;
@@ -2043,7 +2044,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
                 if (unknownSamplings != 0) {
                     Log::Error(LogUiLane,
-                               "{Count} UI draws were skipped: their texture sampling has no "
+                               "{Count} UI draws were skipped: their texture sampling or distance "
+                               "field mode has no "
                                "pipeline",
                                unknownSamplings);
                 }

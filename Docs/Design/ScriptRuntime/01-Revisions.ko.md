@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 319(2026-12-15): 32.84절 EI6d1 구현 — SparksTools 관리 출력 모드(`ProgramList`·내용 주소 이름·두 세대 정리·출력 잠금), 발급 대기 거부, `--issue-ids`(확인 컴파일 결과로 쓰기).
+- 개정 318(2026-12-15): 32.83절 EI6d 설계 리뷰 반영 — 내용 주소 모듈 이름과 `fileHash`(섞인 읽기), Sparks 단계는 `game` 게시 뒤, 도구는 SDK `Tools/SparksCli`·엔진 트리 `SeparateTargetOutput`, 출력 잠금, 지문 건너뛰기 없음, 패키지 뿌리는 러너가 넘김, 두 세대 정리(파일 이름 비교), `AddModules` 묶음 등록·되돌림, 저장 때 발급 유지·확인 컴파일 재사용, 사전은 편집기 저장 경로만, 변형별 schema. SparksTools 개정 22(7.5절).
+- 개정 317(2026-12-15): 32.83절 EI6d 상세(33장) — Sparks compile action: Rocks.Build.Cli `SparksCompileRunner`와 `sparks` 명령, 프로그램 목록(`Program.sparkprogram.json` — SCC 적재 순서·순환 묶음·커밋 지점·정리), 개발 구성의 `--issue-ids`와 Release 대기 거부, 입력 지문 건너뛰기, 도구 위치(선행 타깃·SDK), 순환 import 적재는 EI6e `AddModules`.
+- 개정 316(2026-12-15): 32.82절 EI6c6c3 — c6c2 리뷰 반영(넘겨받은 추가 노드의 잃은 선언 subobject는 무해 — 근거 주석, 32.80절 c6c-D6 정정, 선형 remap 비용 주석, 넘겨받기 경로 시험).
+- 개정 315(2026-12-15): 32.81절 EI6c6c2 상세 — 한 층 풀기가 새 항목 J에 잃은 원형 노드(`lostNodes`)·잃은 추가 노드와 그 값·키 override(`unapplied`)·`unappliedIncomplete`를 옮긴다(c6b 리뷰 should 2). 다른 다시 만들기 경로 점검 결과. c6c1 리뷰 반영: session이 재생성 결과를 복사해 쥔다(should 1), 옮김 표가 없으면 쌍 목록 선형 remap(should 2).
 - 개정 314(2026-12-15): 32.80절 EI6c6c 상세 — R3 재생성 결과에 (옛, 새) 쌍과 짝 없이 끝난 객체 목록(`ScriptRegenerationOutcome` — `ScriptRuntime::LastRegeneration`, `ScriptSessionReload.regeneration`), 할당 실패는 `incomplete`·Error 로그, 재생성 없는 reload는 빈 결과(EI6f 선택·거래 handle 교체 입력). c6b 리뷰 반영: 짝 없는 묶음·옮김 표 할당 실패에도 handle listener를 부른다(must 1), 펼치기 계열의 잃은 노드는 c6c2.
 - 개정 313(2026-12-15): 32.79절 EI6c6b 상세 — World가 재생성으로 끝낸 객체를 기억(`IsEndedForRegeneration`), PrefabWorld 재생성 handle listener, 잃은 노드(`lostNodes`)와 그 override의 고아 보존, 수집이 잃은 노드를 삭제로 적지 않음, 할당 실패 표시.
 - 개정 312(2026-12-15): 32.78절 EI6c6a4 — c6a3 리뷰 반영: 버리기 묶음은 자리 용량을 확보하지 않고 실패하면 아무것도 바꾸지 않음, 자리가 채운 새 Actor handle을 앎, ScriptWorld 전수의 잃은 부분·열린 자리 확인, 버리기·잃기 섞인 순서 시험.
@@ -10,73 +15,73 @@
 - 개정 310(2026-12-15): 32.76절 EI6c6a2 — 재생성 앵커·frame 되쓰기(Constructed라 이동 검사 밖), component 이름·출처 잇기, 겹친 재생성 묶음의 자리 번호 정규화(리뷰 반영), Shutdown이 열린 자리를 Error 뒤 놓음, 문구 정정, 선언 subobject 단독 재생성의 ClassSubobject 출처(`ConstructionContext::SetRegenerationOrigin`).
 - 개정 309(2026-12-15): 32.75절 EI6c6a 구현 상세 — 재생성 새 Actor가 옛 출처·목록을 이음, World가 Entity별 재생성 자리(목록·자리·출처·장부 칸)를 쥐고 `ReleaseRegenerationSlot`으로 묶음 끝 정리, 앵커 frame 헤더 분리, World allocator 전수, component 이름·출처, 실행 중 부분 실패 손실 셈(리뷰 반영), c6a1–c6a3 나눔.
 - 개정 308(2026-12-15): 32.74절 EI6c5e6 — ScriptWorld 재생성 할당 실패 전수(session Restart·`RegenerationMarkers`), 부분 값 되쓰기 실패를 잃은 값으로 셈(조용한 손실 버그), c5e5-D4 미룸 사유 정정, Tally·`Event::BoundCount` 시험 강화.
-- 개정 307(2026-12-15): EI6c6 상세(28장 32.73절 — 편집 World 배치 instance의 Level 목록·자리, 외부 장부 칸 넘기기, 앵커 보존, Prefab 장부 handle listener·고아 보존, 재생성 쌍 보고는 EI6f 입력, c6a–c6c).
-- 개정 306(2026-12-15): EI6c5e5 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(28장 32.72절 — 끝난 instance 연결 없음, 디버그 단언 범위, 빌드별 볼륨 추적 구성, 막힌 시험의 넘김 단계 — EI6c5 시험 묶음 끝).
-- 개정 305(2026-12-15): EI6c5e4 시험 묶음 3과 c5e3 리뷰 반영(28장 32.71절 — `$init` 잃음 경로 정정, 디버그 계약 단언 표당 한 번, 공유 사슬 소유 component·부분 있는 되돌리기, Engine Components 재정의 접수, 두 만든 순서·native handle·대조 시험).
-- 개정 304(2026-12-15): EI6c5e3 시험 묶음 2와 c5d4 리뷰 반영(28장 32.70절 — 부분 $init fault 소스 미도달, 볼륨 추적 다시 두기는 편집 데이터 없는 빌드만, 디버그 옮김 표 계약 단언, Sparks 주인 거부 범위, 엔진 부분 VM 이동·부모 함께 재생성·native owner·host 거부 시험).
-- 개정 303(2026-12-15): EI6c5d4 리뷰 반영(28장 32.69절 — Restore 옮김 표 O(1) 확인·ReplaceHandles 늘 다시 만들기, 이동의 볼륨 추적 다시 두기, Sparks 주인 안정 ID 이벤트 거부, Warning 문구·옮기기 표지 범위).
-- 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(28장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
-- 개정 301(2026-12-15): EI6c5d3 리뷰 반영(28장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).
-- 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(28장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
-- 개정 299(2026-12-15): EI6c5d2 리뷰 반영(28장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
-- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(28장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
-- 개정 297(2026-12-15): EI6c5d 상세(28장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
-- 개정 296(2026-12-15): EI6c5c3 상세·구현(28장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
-- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(28장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
-- 개정 294(2026-12-15): EI6c5b4 리뷰 반영(28장 32.60절 — 미룬 캡처는 기억하지 않는 Busy, Raw 상자 붙이기 참조 검사, 기록 모드 subobject lease 전달).
-- 개정 293(2026-12-15): EI6c5c2 구현(28장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
-- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(28장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
-- 개정 291(2026-12-15): EI6c5b3 상세(28장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
-- 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(28장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
-- 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
-- 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
-- 개정 287(2026-12-15): EI6c5b 구현(28장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
-- 개정 286(2026-12-15): EI6c5b 정정(28장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).
-- 개정 285(2026-12-15): EI6c5a2 리뷰 반영(28장 32.51절 — 제자리 R2의 소유 Ref 옮김, 보관 놓기 수거, 표지 정리, 새 클래스 동결, 짝 보고).
-- 개정 284(2026-12-15): EI6c5b 상세(28장 32.50절 — 엔진 필드 옮기기: 기준과 다른 최상위 필드, 시작에 분리·끝에 Core `AssignDetachedValues`, 보고).
-- 개정 283(2026-12-15): EI6c5a 구현(28장 32.49절 — Core `ReadDeclaredSubobjects`, 소유 component 판정·Actor graph 부분 짝·값·참조·보고, c5a-D1 VM 기본값 합성의 component 초안).
-- 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(28장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
-- 개정 281(2026-12-15): EI6c5 상세(28장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
-- 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(28장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).
-- 개정 279(2026-12-15): EI6c4c 구현(28장 32.45절 — 종료 중 생성 막기, 사슬 재생성, c4c-D5 떠난 runtime의 옛 기록 넘기기, c4c-D6 고아 해제 순서 정정).
-- 개정 278(2026-12-15): EI6c4c 상세(28장 32.44절 — 종료 중 생성 막기로 c4b-D9 대체, 사슬 재생성 작업·끝·되살리기, 보고 합).
-- 개정 277(2026-12-15): EI6c4b 구현(28장 32.43절 — c4b-D9 두 번 등록, 시작 뒤 실패의 되살리기, owner native handle 후속, 컴파일러 S0321 정정).
-- 개정 276(2026-12-15): EI6c4b 상세(28장 32.42절 — 프레임 끝 안전 지점, 재생성 집합·VM 계획 다시 세우기, 재생성 끝의 자리, 처리기 모양, ScriptWorld 처리기, 조건 문구, 보고).
-- 개정 275(2026-12-15): EI6c4a 구현(28장 32.41절 — VM `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`, `PlanReload` leaving, golden `save`·`restore`·`reload … leaving|stay`).
-- 개정 274(2026-12-15): EI6c4 상세(28장 32.40절 — R3 재생성 조율: VM 값 보관·복원, 계획의 떠날 instance, 재생성 처리기, 순서·되살리기, c4a–c4c 나눔).
-- 개정 273(2026-12-15): EI6c3 구현(28장 32.39절 — `ActorRegeneration.h`, World 기록·즉시 종료·지연 생성·되쓰기, c3-D4·D5 transform 정정).
-- 개정 272(2026-12-15): EI6c3 상세(28장 32.38절 — World Actor 재생성 도우미: 기록·즉시 종료·지연 생성·되쓰기).
-- 개정 271(2026-12-15): EI6c2c 구현(28장 32.37절 — `CollectObjects`, weak 값 상자 경로 교체, `ReplaceReferences` owner 합치기, `WeakMixedHolder` fixture).
-- 개정 270(2026-12-15): EI6c2c 상세(28장 32.36절 — weak 참조 교체: `CollectObjects` 순회, 값 상자 경로 교체, `ApplyUndo` 합류).
-- 개정 269(2026-12-15): EI6c2b 구현(28장 32.35절 — VM `RemapObjects`·`RemapInitialRefValues`, native 대기 수 이동, Map·Set key 충돌 검사, golden `remap` 지시·struct 객체 필드 출력 정정).
-- 개정 268(2026-12-15): EI6c2b 상세(28장 32.34절 — VM `RemapObjects`: 값·발행자 key·경로 다시 풀기, Changed 없음).
-- 개정 267(2026-12-15): EI6c2a 구현(28장 32.33절 — EditObjects `ReplaceReferences`, `ReplaceTargets`·`replaceMatching`, `ApplyUndo` 대상별 결과).
-- 개정 266(2026-12-15): EI6c2 상세(28장 32.32절 — 참조 교체: EditObjects `ReplaceReferences`, `ReplaceTargets`·`ApplyUndo` 대상별 결과, 통지 정정, c2a–c2c).
-- 개정 265(2026-12-15): EI6c1 구현(28장 32.31절 — instance 없는 클래스의 R3 모양 변경을 새 revision 등록으로, 준비 모드 subobject 표·적용 뒤 초안 대조, 새 기반 클래스 순서).
-- 개정 264(2026-12-15): EI6c 상세(28장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).
-- 개정 263(2026-12-15): EI6b6c 구현(28장 32.29절 — ScriptSession 모듈 목록 변경, 새 bytecode 모듈의 `@cvar` 거울 갈아 끼우기, BindWorld가 설정 World를 둔 뒤 대기 reload 적용) — EI6b6 끝.
-- 개정 262(2026-12-15): EI6b6b 구현(28장 32.28절 — ScriptRuntime 모듈 추가·제거, 공유 요청의 모듈 목록 변경, 지운 값 타입 해제를 끝 정리로, VM `PlanReload` removing).
-- 개정 261(2026-12-15): EI6b6a 구현(28장 32.27절 — VM 모듈 제거 검사·확정 뒤 제거·되돌리기, SparksReload LC7d).
-- 개정 260(2026-12-15): EI6b6 상세(28장 32.26절 — 모듈 목록 변경: 추가는 묶음과 함께 링크·등록·되돌리기, 제거는 R2 삭제 경로·VM 제거 검사·확정 뒤 제거, 공유 요청은 모든 runtime에 추가·lead가 해제, ScriptSession `@cvar`).
-- 개정 259(2026-12-15): EI6b5c 구현(28장 32.25절 — `ScriptTypeShare::ReloadModules` 공유 요청, 모듈별 lead·합류, VM 진행 문 사슬, 등록 보유 기록 넘겨받기) — EI6b5 끝.
-- 개정 258(2026-12-15): EI6b5b 구현(28장 32.24절 — 기록 단위 떠나기, `registrant` 표지 삭제, 고아 기록 거부 조건).
-- 개정 257(2026-12-15): EI6b5a 구현(28장 32.23절 — VM `ApplyReload` 진행 문, G5 행렬의 진행 문 거부).
-- 개정 256(2026-12-15): EI6b5 상세(28장 32.22절 — 공유 등록 R2: 공유 요청, VM 진행 문, 중첩 적용·lead, 등록 보유 기록, 기록 단위 떠나기).
-- 개정 255(2026-12-15): EI6b4c2 구현(28장 32.21절 — 변환기 표기 재귀 `Value`, 컨테이너 원소·key 충돌, `$default` 기억).
-- 개정 254(2026-12-15): EI6b4c2 상세(28장 32.20절 — 컨테이너 값 변환: 형식 표기 재귀 판정, 원소 재귀, key 충돌은 먼저 온 원소).
-- 개정 253(2026-12-15): EI6b4c1 구현(28장 32.19절 — VM 단일 값 변환: enum case 이름 대응, struct FieldId 재귀, converted 보고).
-- 개정 252(2026-12-15): EI6b4c 상세(28장 32.18절 — VM 값 migration: c1 단일 값 enum·struct 재귀, c2 컨테이너, 변환 운명·보고).
-- 개정 251(2026-12-15): EI6b4b2 구현(28장 32.17절 — 값 타입 준비·확정·옛 기록 수명·되돌리기, 클래스 R2 강제, 필드 dispatch 형식 검사, 확정 때 바뀐 기록도 범위 끝으로).
-- 개정 250(2026-12-15): EI6b4b1 구현(28장 32.16절 — Core `RevertRevision`·`IndexLocked`, 클래스 되돌리기를 `RevertRevision`으로, `registeredSchema`·`registeredOps` 삭제).
-- 개정 249(2026-12-14): EI6b4b 상세(28장 32.15절 — Core `RevertRevision`과 정확한 되돌리기, 값 타입 준비·host 배치 대체, 확정·옛 기록 수명, 필드 dispatch 형식 검사, b4b1·b4b2 나눔).
-- 개정 248(2026-12-14): EI6b4a 구현(28장 32.14절 — TypeRegistry struct·enum `RegisterRevision`, 색인 교체 공용화, `boundToRetired`의 필드 대상).
-- 개정 247(2026-12-14): EI6b4 상세(28장 32.13절 — b4a Core enum·struct revision, b4b 선언 타입 교체와 쓰는 struct·클래스 R2, b4c VM 값 migration).
-- 개정 246(2026-12-14): EI6b3 구현(28장 32.12절 — 이벤트 거부 제거·`R2SameEvents`, FieldId dispatch와 배치 검사, Core `FrameEvent::TakeState`, instance 이벤트 블록 이전, Core `HasSameObjectLayout`이 host 이벤트를 객체 밖으로 셈).
-- 개정 245(2026-12-14): EI6b3 상세(28장 32.11절 — 판정, FieldId dispatch, `TakeState`, 블록 이전, VM 쪽).
-- 개정 244(2026-12-14): EI6b2 구현(28장 32.10절 — hook·`@tick` 변경 R2, revision 관찰자·`ReplaceObjectRevision`, World `ApplyExternalRevision`, reload 끝 SettleStarts, ScriptWorld 세션·서비스 갱신).
-- 개정 243(2026-12-14): EI6b2 상세(28장 32.9절 — 판정, revision 관찰자, World 적용 규칙, Start 정리, 서비스 함수표 갱신).
-- 개정 242(2026-12-14): EI6b1 구현(28장 32.8절 — R2 핵심: 클래스 준비·판정, TypeSchema revision과 되돌리기, 기록 교체·캡처 재생성, 클래스 추가·삭제, 객체 revision 교체와 교체 대기, 옛 기록 회수, 엔진 경로 쓰기의 VM 쓰기 bit).
-- 개정 241(2026-12-14): EI6b 상세(28장 32.7절 — R2를 EI6b1–b6로 나눔, 판정·FieldId dispatch·준비·적용 순서와 되돌리기·옛 기록 수명·보고).
+- 개정 307(2026-12-15): EI6c6 상세(32장 32.73절 — 편집 World 배치 instance의 Level 목록·자리, 외부 장부 칸 넘기기, 앵커 보존, Prefab 장부 handle listener·고아 보존, 재생성 쌍 보고는 EI6f 입력, c6a–c6c).
+- 개정 306(2026-12-15): EI6c5e5 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(31장 32.72절 — 끝난 instance 연결 없음, 디버그 단언 범위, 빌드별 볼륨 추적 구성, 막힌 시험의 넘김 단계 — EI6c5 시험 묶음 끝).
+- 개정 305(2026-12-15): EI6c5e4 시험 묶음 3과 c5e3 리뷰 반영(31장 32.71절 — `$init` 잃음 경로 정정, 디버그 계약 단언 표당 한 번, 공유 사슬 소유 component·부분 있는 되돌리기, Engine Components 재정의 접수, 두 만든 순서·native handle·대조 시험).
+- 개정 304(2026-12-15): EI6c5e3 시험 묶음 2와 c5d4 리뷰 반영(31장 32.70절 — 부분 $init fault 소스 미도달, 볼륨 추적 다시 두기는 편집 데이터 없는 빌드만, 디버그 옮김 표 계약 단언, Sparks 주인 거부 범위, 엔진 부분 VM 이동·부모 함께 재생성·native owner·host 거부 시험).
+- 개정 303(2026-12-15): EI6c5d4 리뷰 반영(31장 32.69절 — Restore 옮김 표 O(1) 확인·ReplaceHandles 늘 다시 만들기, 이동의 볼륨 추적 다시 두기, Sparks 주인 안정 ID 이벤트 거부, Warning 문구·옮기기 표지 범위).
+- 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(31장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
+- 개정 301(2026-12-15): EI6c5d3 리뷰 반영(31장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).
+- 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(31장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
+- 개정 299(2026-12-15): EI6c5d2 리뷰 반영(31장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
+- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(31장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
+- 개정 297(2026-12-15): EI6c5d 상세(31장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
+- 개정 296(2026-12-15): EI6c5c3 상세·구현(31장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
+- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(31장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
+- 개정 294(2026-12-15): EI6c5b4 리뷰 반영(31장 32.60절 — 미룬 캡처는 기억하지 않는 Busy, Raw 상자 붙이기 참조 검사, 기록 모드 subobject lease 전달).
+- 개정 293(2026-12-15): EI6c5c2 구현(31장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
+- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(31장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
+- 개정 291(2026-12-15): EI6c5b3 상세(31장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
+- 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(31장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
+- 개정 289(2026-12-15): EI6c5c1 구현(31장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
+- 개정 288(2026-12-15): EI6c5c 상세(31장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).
+- 개정 287(2026-12-15): EI6c5b 구현(31장 32.53절 — Core `AssignDetachedValues`(상자 다시 묶기), World 재생성 기록의 엔진 필드 분리·쓰기, 보고).
+- 개정 286(2026-12-15): EI6c5b 정정(31장 32.52절 — 엔진 필드 분리·쓰기는 World 재생성 기록, 엔진 상태·이벤트 필드 제외, Core `AssignDetachedValues` 대상 하나, 보고 경로).
+- 개정 285(2026-12-15): EI6c5a2 리뷰 반영(31장 32.51절 — 제자리 R2의 소유 Ref 옮김, 보관 놓기 수거, 표지 정리, 새 클래스 동결, 짝 보고).
+- 개정 284(2026-12-15): EI6c5b 상세(31장 32.50절 — 엔진 필드 옮기기: 기준과 다른 최상위 필드, 시작에 분리·끝에 Core `AssignDetachedValues`, 보고).
+- 개정 283(2026-12-15): EI6c5a 구현(31장 32.49절 — Core `ReadDeclaredSubobjects`, 소유 component 판정·Actor graph 부분 짝·값·참조·보고, c5a-D1 VM 기본값 합성의 component 초안).
+- 개정 282(2026-12-15): EI6c4e — EI6c4c·c4d 리뷰 반영(31장 32.48절 — `$init` fault, 넘긴 기록의 runtime·key, `ReleaseKept` 되풀이, 새 클래스 frozen).
+- 개정 281(2026-12-15): EI6c5 상세(31장 32.47절 — 소유 component 판정, Actor graph 재생성 단위, 부분 짝·값·참조, Core `ReadDeclaredSubobjects`, c5a–c5e 나눔).
+- 개정 280(2026-12-15): EI6c4d — EI6c4a·c4b 리뷰 반영(30장 32.46절 — null 블록·종료 hook 블록·`$init` 순서·집합 검사 비용·값 보고 로그, 문서 정정, 남은 시험 목록).
+- 개정 279(2026-12-15): EI6c4c 구현(30장 32.45절 — 종료 중 생성 막기, 사슬 재생성, c4c-D5 떠난 runtime의 옛 기록 넘기기, c4c-D6 고아 해제 순서 정정).
+- 개정 278(2026-12-15): EI6c4c 상세(30장 32.44절 — 종료 중 생성 막기로 c4b-D9 대체, 사슬 재생성 작업·끝·되살리기, 보고 합).
+- 개정 277(2026-12-15): EI6c4b 구현(30장 32.43절 — c4b-D9 두 번 등록, 시작 뒤 실패의 되살리기, owner native handle 후속, 컴파일러 S0321 정정).
+- 개정 276(2026-12-15): EI6c4b 상세(30장 32.42절 — 프레임 끝 안전 지점, 재생성 집합·VM 계획 다시 세우기, 재생성 끝의 자리, 처리기 모양, ScriptWorld 처리기, 조건 문구, 보고).
+- 개정 275(2026-12-15): EI6c4a 구현(30장 32.41절 — VM `SaveInstanceValues`·`RestoreInstanceValues`·`ReleaseSavedValues`, `PlanReload` leaving, golden `save`·`restore`·`reload … leaving|stay`).
+- 개정 274(2026-12-15): EI6c4 상세(30장 32.40절 — R3 재생성 조율: VM 값 보관·복원, 계획의 떠날 instance, 재생성 처리기, 순서·되살리기, c4a–c4c 나눔).
+- 개정 273(2026-12-15): EI6c3 구현(30장 32.39절 — `ActorRegeneration.h`, World 기록·즉시 종료·지연 생성·되쓰기, c3-D4·D5 transform 정정).
+- 개정 272(2026-12-15): EI6c3 상세(30장 32.38절 — World Actor 재생성 도우미: 기록·즉시 종료·지연 생성·되쓰기).
+- 개정 271(2026-12-15): EI6c2c 구현(30장 32.37절 — `CollectObjects`, weak 값 상자 경로 교체, `ReplaceReferences` owner 합치기, `WeakMixedHolder` fixture).
+- 개정 270(2026-12-15): EI6c2c 상세(30장 32.36절 — weak 참조 교체: `CollectObjects` 순회, 값 상자 경로 교체, `ApplyUndo` 합류).
+- 개정 269(2026-12-15): EI6c2b 구현(30장 32.35절 — VM `RemapObjects`·`RemapInitialRefValues`, native 대기 수 이동, Map·Set key 충돌 검사, golden `remap` 지시·struct 객체 필드 출력 정정).
+- 개정 268(2026-12-15): EI6c2b 상세(30장 32.34절 — VM `RemapObjects`: 값·발행자 key·경로 다시 풀기, Changed 없음).
+- 개정 267(2026-12-15): EI6c2a 구현(30장 32.33절 — EditObjects `ReplaceReferences`, `ReplaceTargets`·`replaceMatching`, `ApplyUndo` 대상별 결과).
+- 개정 266(2026-12-15): EI6c2 상세(30장 32.32절 — 참조 교체: EditObjects `ReplaceReferences`, `ReplaceTargets`·`ApplyUndo` 대상별 결과, 통지 정정, c2a–c2c).
+- 개정 265(2026-12-15): EI6c1 구현(30장 32.31절 — instance 없는 클래스의 R3 모양 변경을 새 revision 등록으로, 준비 모드 subobject 표·적용 뒤 초안 대조, 새 기반 클래스 순서).
+- 개정 264(2026-12-15): EI6c 상세(30장 32.30절 — R3 instance 재생성: UE reinstancing 대응, 하위 단계 c1–c6).
+- 개정 263(2026-12-15): EI6b6c 구현(29장 32.29절 — ScriptSession 모듈 목록 변경, 새 bytecode 모듈의 `@cvar` 거울 갈아 끼우기, BindWorld가 설정 World를 둔 뒤 대기 reload 적용) — EI6b6 끝.
+- 개정 262(2026-12-15): EI6b6b 구현(29장 32.28절 — ScriptRuntime 모듈 추가·제거, 공유 요청의 모듈 목록 변경, 지운 값 타입 해제를 끝 정리로, VM `PlanReload` removing).
+- 개정 261(2026-12-15): EI6b6a 구현(29장 32.27절 — VM 모듈 제거 검사·확정 뒤 제거·되돌리기, SparksReload LC7d).
+- 개정 260(2026-12-15): EI6b6 상세(29장 32.26절 — 모듈 목록 변경: 추가는 묶음과 함께 링크·등록·되돌리기, 제거는 R2 삭제 경로·VM 제거 검사·확정 뒤 제거, 공유 요청은 모든 runtime에 추가·lead가 해제, ScriptSession `@cvar`).
+- 개정 259(2026-12-15): EI6b5c 구현(29장 32.25절 — `ScriptTypeShare::ReloadModules` 공유 요청, 모듈별 lead·합류, VM 진행 문 사슬, 등록 보유 기록 넘겨받기) — EI6b5 끝.
+- 개정 258(2026-12-15): EI6b5b 구현(29장 32.24절 — 기록 단위 떠나기, `registrant` 표지 삭제, 고아 기록 거부 조건).
+- 개정 257(2026-12-15): EI6b5a 구현(29장 32.23절 — VM `ApplyReload` 진행 문, G5 행렬의 진행 문 거부).
+- 개정 256(2026-12-15): EI6b5 상세(29장 32.22절 — 공유 등록 R2: 공유 요청, VM 진행 문, 중첩 적용·lead, 등록 보유 기록, 기록 단위 떠나기).
+- 개정 255(2026-12-15): EI6b4c2 구현(29장 32.21절 — 변환기 표기 재귀 `Value`, 컨테이너 원소·key 충돌, `$default` 기억).
+- 개정 254(2026-12-15): EI6b4c2 상세(29장 32.20절 — 컨테이너 값 변환: 형식 표기 재귀 판정, 원소 재귀, key 충돌은 먼저 온 원소).
+- 개정 253(2026-12-15): EI6b4c1 구현(29장 32.19절 — VM 단일 값 변환: enum case 이름 대응, struct FieldId 재귀, converted 보고).
+- 개정 252(2026-12-15): EI6b4c 상세(29장 32.18절 — VM 값 migration: c1 단일 값 enum·struct 재귀, c2 컨테이너, 변환 운명·보고).
+- 개정 251(2026-12-15): EI6b4b2 구현(29장 32.17절 — 값 타입 준비·확정·옛 기록 수명·되돌리기, 클래스 R2 강제, 필드 dispatch 형식 검사, 확정 때 바뀐 기록도 범위 끝으로).
+- 개정 250(2026-12-15): EI6b4b1 구현(29장 32.16절 — Core `RevertRevision`·`IndexLocked`, 클래스 되돌리기를 `RevertRevision`으로, `registeredSchema`·`registeredOps` 삭제).
+- 개정 249(2026-12-14): EI6b4b 상세(29장 32.15절 — Core `RevertRevision`과 정확한 되돌리기, 값 타입 준비·host 배치 대체, 확정·옛 기록 수명, 필드 dispatch 형식 검사, b4b1·b4b2 나눔).
+- 개정 248(2026-12-14): EI6b4a 구현(29장 32.14절 — TypeRegistry struct·enum `RegisterRevision`, 색인 교체 공용화, `boundToRetired`의 필드 대상).
+- 개정 247(2026-12-14): EI6b4 상세(29장 32.13절 — b4a Core enum·struct revision, b4b 선언 타입 교체와 쓰는 struct·클래스 R2, b4c VM 값 migration).
+- 개정 246(2026-12-14): EI6b3 구현(29장 32.12절 — 이벤트 거부 제거·`R2SameEvents`, FieldId dispatch와 배치 검사, Core `FrameEvent::TakeState`, instance 이벤트 블록 이전, Core `HasSameObjectLayout`이 host 이벤트를 객체 밖으로 셈).
+- 개정 245(2026-12-14): EI6b3 상세(29장 32.11절 — 판정, FieldId dispatch, `TakeState`, 블록 이전, VM 쪽).
+- 개정 244(2026-12-14): EI6b2 구현(29장 32.10절 — hook·`@tick` 변경 R2, revision 관찰자·`ReplaceObjectRevision`, World `ApplyExternalRevision`, reload 끝 SettleStarts, ScriptWorld 세션·서비스 갱신).
+- 개정 243(2026-12-14): EI6b2 상세(29장 32.9절 — 판정, revision 관찰자, World 적용 규칙, Start 정리, 서비스 함수표 갱신).
+- 개정 242(2026-12-14): EI6b1 구현(29장 32.8절 — R2 핵심: 클래스 준비·판정, TypeSchema revision과 되돌리기, 기록 교체·캡처 재생성, 클래스 추가·삭제, 객체 revision 교체와 교체 대기, 옛 기록 회수, 엔진 경로 쓰기의 VM 쓰기 bit).
+- 개정 241(2026-12-14): EI6b 상세(29장 32.7절 — R2를 EI6b1–b6로 나눔, 판정·FieldId dispatch·준비·적용 순서와 되돌리기·옛 기록 수명·보고).
 - 개정 240(2026-12-14): EI6a2 구현(28장 32.6절 — ScriptSession RequestReload·프레임 끝 적용·BindWorld 적용, Tick 상태 관찰자·World RestoreExternalTicks, VM reload의 Tick 중지 해제 기록).
 - 개정 239(2026-12-14): EI6a1 구현(28장 32.5절 — ScriptRuntime::ReloadModules, 묶음 판정 정정(바뀐 bytecode), 등록 서명·공유 합류 키, 캡처 대상 옮기기, 옛 revision 놓기).
 - 개정 238(2026-12-14): EI6a 상세(28장 32.4절 — R1 판정 RegistrationMatches·공유 합류 키·적용 순서·옛 revision 수명·session 요청 경계·Tick 되돌리기).

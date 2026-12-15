@@ -156,7 +156,7 @@ private:
     // runtime 관찰자(f2b-D4 — user는 이 subsystem): service handle은 자기 상태로, 그 밖은 World로.
     static void OnStartDone(void* user, ObjectHandle handle) noexcept;
     static void OnTickState(void* user, ObjectHandle handle, bool stopped) noexcept;
-    // R2 reload 관찰자(28장 32.9절 b2-D5): service면 캐시한 함수표·hook 비트·이름을 새 revision에서
+    // R2 reload 관찰자(29장 32.9절 b2-D5): service면 캐시한 함수표·hook 비트·이름을 새 revision에서
     // 다시 읽고, 그 밖은 World로 넘긴다.
     static void OnRevision(void* user, ObjectHandle handle,
                            const ExternalTickDefaults& previous) noexcept;

@@ -1,7 +1,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
+#include <UiCore/CacheRoot.h>
 #include <UiCore/DrawBatch.h>
+#include <UiCore/Element.h>
 #include <UiCore/PaintList.h>
 
 // 거리장 글리프 기록 시험이다(Docs/Design/UiToolkit 49.2절 UO1a). 거리장 글리프는 화소에 맞추지
@@ -57,6 +59,25 @@ PaintGlyph MakeFieldGlyph(CountingGlyphs& resolver, Vec2 position,
 bool Near(float value, float expected) noexcept {
     return math::Abs(value - expected) <= ValueTolerance;
 }
+
+// 거리장 상자 하나를 그리는 Element다(색·거리장 값을 바꿔 가며 CacheRoot 갱신을 본다).
+class FieldBoxProbe final : public Element {
+    ROCKS_UI_ELEMENT(FieldBoxProbe, Element)
+
+public:
+    explicit FieldBoxProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
+        PaintBox box{GetGeometry(), color, layer};
+        box.resource = SlotHandle{3, 1};
+        box.distanceField = field;
+        return list.TryAddBox(box);
+    }
+
+    LinearColor color{1, 1, 1, 1};
+    PaintDistanceField field = MakeField(PaintDistanceFieldMode::Msdf, true);
+};
 
 } // namespace distance_field_glyph_file
 
@@ -156,12 +177,20 @@ TEST(UiCore_DistanceFieldGlyphRejectsBadValues) {
     const Geometry label = Geometry::Root({100, 20}, {});
     const PaintDistanceField good =
         distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Msdf, true);
-    PaintDistanceField bad[5] = {good, good, good, good, good};
+    const float infinity = platform::PlatformMath::Infinity<float>();
+    PaintDistanceField bad[11] = {good, good, good, good, good, good, good, good, good, good, good};
     bad[0].multichannel = false;
     bad[1].emSpread = 0;
     bad[2].bias = platform::PlatformMath::QuietNaN<float>();
     bad[3].mode = static_cast<PaintDistanceFieldMode>(7);
     bad[4].emSize = 0;
+    bad[5].pixelSpread = 0;
+    bad[6].pixelSpread = -1;
+    bad[7].emSpread = infinity;
+    bad[8].emSize = infinity;
+    // bias가 0이면 거리장 끝까지 반투명, 1이면 글자 안쪽 끝이 가장자리다.
+    bad[9].bias = 0;
+    bad[10].bias = 1;
     for (const PaintDistanceField& field : bad) {
         const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, field);
         PaintList list(allocator);
@@ -178,7 +207,38 @@ TEST(UiCore_DistanceFieldGlyphRejectsBadValues) {
     PaintList list(allocator);
     CHECK(list.TryAddGlyphOutlineRun(label, {&missing, 1}, {1, false, false}, {0, 0, 0, 1}, 0)
               .Error() == ErrorCode::InvalidArgument);
+
+    // 바깥 spread(0.15 em = 2.4 단위)보다 두꺼운 외곽선은 bias가 0 이하라 그릴 수 없다.
+    const PaintGlyph glyph = distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, good);
+    CHECK(list.TryAddGlyphOutlineRun(label, {&glyph, 1}, {3, false, false}, {0, 0, 0, 1}, 0)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(list.Boxes().IsEmpty());
     CHECK(resolver.calls == 0);
+}
+
+// 공개 TryAddBox로 들어온 거리장 상자도 값·텍스처·사각형 종류를 검사한다(둥근 상자·머티리얼이
+// 그리기 종류에서 거리장을 조용히 이기지 않게).
+TEST(UiCore_DistanceFieldBoxesAreCheckedOnTryAddBox) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    PaintBox box{Geometry::Root({8, 8}, {}), {1, 1, 1, 1}, 0};
+    box.resource = SlotHandle{3, 1};
+    box.distanceField = distance_field_glyph_file::MakeField(PaintDistanceFieldMode::Sdf, false);
+    REQUIRE(list.TryAddBox(box));
+
+    PaintBox bad = box;
+    bad.distanceField.bias = 0;
+    CHECK(list.TryAddBox(bad).Error() == ErrorCode::InvalidArgument);
+    PaintBox untextured = box;
+    untextured.resource = {};
+    CHECK(list.TryAddBox(untextured).Error() == ErrorCode::InvalidArgument);
+    PaintBox rounded = box;
+    rounded.roundedBox = true;
+    CHECK(list.TryAddBox(rounded).Error() == ErrorCode::InvalidArgument);
+    PaintBox material = box;
+    material.material = SlotHandle{4, 1};
+    CHECK(list.TryAddBox(material).Error() == ErrorCode::InvalidArgument);
+    CHECK(list.Boxes().Size() == 1);
 }
 
 // 같은 페이지라도 거리장 값이 다르거나 비트맵 글리프면 명령을 나누고, 같은 값은 한 명령이다.
@@ -207,6 +267,44 @@ TEST(UiCore_DistanceFieldCommandsSplitOnFieldValues) {
     constexpr uint32 QuadIndexCount = 6;
     CHECK(batch.Commands()[0].indexCount == 2 * QuadIndexCount);
     CHECK(batch.Commands()[1].indexCount == QuadIndexCount);
+
+    // 셰이더가 쓰지 않는 emSize만 다르면 한 명령이다(UE 3504행은 spread·bias만 비교한다).
+    PaintDistanceField larger = field;
+    larger.emSize = field.emSize * 2;
+    const PaintGlyph sizes[] = {
+        distance_field_glyph_file::MakeFieldGlyph(resolver, {1, 1}, field),
+        distance_field_glyph_file::MakeFieldGlyph(resolver, {8, 1}, larger)};
+    PaintList mixed(allocator);
+    REQUIRE(mixed.TryAddGlyphRun(Geometry::Root({100, 20}, {}), sizes, {1, 1, 1, 1}, 0));
+    DrawBatch merged(allocator);
+    REQUIRE(merged.Build(mixed));
+    REQUIRE(merged.Commands().Size() == 1);
+    CHECK(merged.Commands()[0].indexCount == 2 * QuadIndexCount);
+}
+
+// CacheRoot는 색만 바뀐 거리장 상자를 정점만 갱신하고, 거리장 값이 바뀌면 그렇게 하지 않는다(명령
+// 상수가 바뀌므로 다시 묶어야 한다).
+TEST(UiCore_CacheRootRebatchesDistanceFieldChanges) {
+    SystemAllocator allocator;
+    auto made = SharedPtr<distance_field_glyph_file::FieldBoxProbe>::TryMake(allocator, allocator);
+    REQUIRE(made);
+    auto probe = made.Value();
+    probe->SetGeometry(Geometry::Root({8, 8}, {}));
+    CacheRoot cache(allocator);
+    REQUIRE(cache.Update(*probe, 0));
+    const uint64 recorded = cache.Revision();
+
+    probe->color = {0.5f, 0.5f, 0.5f, 1};
+    probe->InvalidatePaint();
+    REQUIRE(cache.Update(*probe, 0));
+    CHECK(cache.CanUpdateVertices(recorded));
+    const uint64 recolored = cache.Revision();
+
+    probe->field.bias = 0.3f;
+    probe->InvalidatePaint();
+    REQUIRE(cache.Update(*probe, 0));
+    CHECK(!cache.CanUpdateVertices(recolored));
+    CHECK(cache.List().Boxes()[0].distanceField.bias == 0.3f);
 }
 
 } // namespace rocks::ui

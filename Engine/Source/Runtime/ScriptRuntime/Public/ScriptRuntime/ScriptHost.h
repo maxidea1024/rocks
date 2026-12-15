@@ -784,7 +784,7 @@ public:
     // 캡처한 component 초안 쓰기 하나(call — VmSession::DraftWriteCall)를 subobject target에
     // 재생한다(Docs/Design/ScriptRuntime/08-EI2f9.ko.md f9-D5 — subobject 기본값 hook). target은
     // instancing 모드의 공개 전 subobject(PathTarget::Staged) 또는 기록 모드의 Registry 밖
-    // subobject(PathTarget::Raw — 28장 32.57절 c5b3-D4)다. SETF와 같은 종류별 변환(단일 값·
+    // subobject(PathTarget::Raw — 31장 32.57절 c5b3-D4)다. SETF와 같은 종류별 변환(단일 값·
     // Optional·수학 미러·struct·컨테이너)을 그 객체 경로에 쓴다 — 상자 분리·setter·통지 없이
     // 제자리, 값 거부도 실패다(기본값은 계약). 실패: 계산 속성 Unsupported, 묶음이 Field가 아니면
     // InvalidArgument, Raw의 non-null 단일 참조·참조 원소·키 값은 로그 없이 Unsupported(기본값은
@@ -895,7 +895,7 @@ public:
     // 런타임 struct 해제 전에 부른다, 12절 EI2f8e3e2). 그림은 다시 만들게 표지를 지운다.
     void ReleaseStructImages(TypeId type) noexcept;
     // type의 지금 배치를 "대체됨"으로 두고 그 번호를 돌려준다(없으면 NoStructLayout — Sparks struct
-    // 선언 변경, 28장 32.15절 b4b-D3). 대체된 배치는 타입 조회(StructLayoutIndex)와
+    // 선언 변경, 29장 32.15절 b4b-D3). 대체된 배치는 타입 조회(StructLayoutIndex)와
     // AddStructLayout의 중복 검사에서 빠지지만 번호로는 계속 쓴다(옛 revision 함수표·그림).
     // 되돌리기는 RestoreStructLayout, 옛 기록을 놓을 때는
     // RetireStructLayoutAt·ReleaseStructImagesAt이다.
@@ -1148,7 +1148,7 @@ private:
     Result<void> WriteAggregate(const PathTarget& target, const Binding& binding,
                                 const AggregateSource& source) noexcept;
     // 생성 쓰기 대상인지다: staged 객체(EI2f9 재생)와 Registry 밖 객체(Raw — 기록 모드 기본값,
-    // 28장 32.57절 c5b3-D4)는 생존 검사·통지·setter 없이 제자리에 쓰고 값 거부도 실패다.
+    // 31장 32.57절 c5b3-D4)는 생존 검사·통지·setter 없이 제자리에 쓰고 값 거부도 실패다.
     static bool IsConstructionTarget(const PathTarget& target) noexcept;
     // 단일 값·종류별 변환 쓰기다(SetField·ReplayFieldWrite 공용 — target은 게시된 객체 또는 생성
     // 쓰기 대상).

@@ -1,11 +1,11 @@
 # 타입 revision(SE-O2)
 
-기준일: 2026-12-14 · 개정 6 · 상태: TR1·TR2 구현, 값 타입 revision(TR-D2 개정 5) 구현(ScriptRuntime 28장 32.14절), `RevertRevision`(개정 6) 구현(32.16절)
+기준일: 2026-12-14 · 개정 6 · 상태: TR1·TR2 구현, 값 타입 revision(TR-D2 개정 5) 구현(ScriptRuntime 29장 32.14절), `RevertRevision`(개정 6) 구현(32.16절)
 
 이 문서는 Sparks 핫 리로드(SL 12.4절)가 요구하는 엔진 쪽 계약 SE-O2를 코드 단위의 결정과 단계로 옮긴다: 같은 TypeId 아래 여러 revision 레코드의 공존, instance별 revision, reload 경계에서의 교체, 마지막 사용이 끝난 revision의 retire. 쓰는 곳은 Sparks 실행 host(EI2 등록 — 스크립트 클래스의 런타임 타입, SE-O3)와 편집기 핫 리로드(EI6)다. 엔진 C++ 타입은 reload하지 않는다(Tryout 재시작 — SL 12.4 등급 표).
 
-- 개정 6(2026-12-14): TR-D2에 `RevertRevision`(가장 최근 revision 등록을 정확히 되돌림 — ScriptRuntime 28장 32.15절 b4b-D1).
-- 개정 5(2026-12-14): Sparks enum·struct 선언 변경(ScriptRuntime 28장 32.13절 EI6b4) — TR-D2에 struct·enum overload, native 키 색인 교체, TR-D7의 `boundToRetired`가 필드 대상(값·원소·key)도 센다.
+- 개정 6(2026-12-14): TR-D2에 `RevertRevision`(가장 최근 revision 등록을 정확히 되돌림 — ScriptRuntime 29장 32.15절 b4b-D1).
+- 개정 5(2026-12-14): Sparks enum·struct 선언 변경(ScriptRuntime 29장 32.13절 EI6b4) — TR-D2에 struct·enum overload, native 키 색인 교체, TR-D7의 `boundToRetired`가 필드 대상(값·원소·key)도 센다.
 - 개정 4(2026-12-02): 객체 밖 필드(SE-O3 — [ExternalFieldStorage](ExternalFieldStorage.ko.md) XF-D9) — TR-D5의 같은 필드 표 조건은 객체 안 필드만 FieldId로 짝지어 본다, 객체 밖 필드 집합은 revision 사이에 달라도 된다, 교체는 attach를 다시 부르지 않는다(구현은 XF1).
 - 개정 3(2026-12-02): TR1·TR2 구현과 리뷰 반영(5·6절) — GC 타입 공유 항목의 참조 위치 표는 레코드의 첫 객체가 다시 정한다, 구독 해제 handle은 목록 일련번호로 찾는다(번호 재매김 뒤에도 통한다), 교체 뒤 옛 revision lease를 쥐는 undo·Interactive 상자는 host가 reload 경계에서 지우거나 옮긴다, 교체 알림과 회수 순서는 TR3 host 몫.
 - 개정 2(2026-12-02): 설계 교차 검증 반영 — 레코드 목록 순회(`ListTypeVersions`·`ForEachClassDefaults`·`Stats`)는 retired를 거른다, GC 타입 표 키를 ops 주소에서 내용(trace·참조 위치 함수·잎·병렬 trace)으로 바꿔 같은 저장 배치의 revision이 항목을 공유한다(TR-D13), instance 교체는 필드·subobject·구현 표·WorldOnly·Abstract·Within까지 같아야 하고 새 레코드에 객체의 ObjectOffset을 기록한다, 대기 통지·통지 묶음·편집 진행 중 Busy, retired lease로 새 객체를 만들지 못한다, 옛 revision에 묶인 현재 레코드 수를 Stats에 싣는다, 도구 이름 교체는 잠금 한 번, UE와의 차이(제자리 lease 교체)를 표에 적는다.

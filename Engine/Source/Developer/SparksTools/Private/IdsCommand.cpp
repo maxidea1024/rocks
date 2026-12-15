@@ -194,7 +194,8 @@ int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits) noexcept 
 }
 
 // 새 manifest로 작업 공간을 다시 컴파일해 진단·대기가 없는지 본다.
-int32 Verify(CommandContext& context, const Array<PackageEdit>& edits) noexcept {
+int32 Verify(CommandContext& context, const Array<PackageEdit>& edits,
+             VerifiedCompile& verified) noexcept {
     Array<Workspace::IdsOverride> overrides(context.allocator);
     for (const PackageEdit& edit : edits) {
         Workspace::IdsOverride entry;
@@ -208,13 +209,11 @@ int32 Verify(CommandContext& context, const Array<PackageEdit>& edits) noexcept 
         }
     }
 
-    SourceSet sources(context.allocator);
-    DiagnosticList diagnostics(context.allocator);
-    Compilation compilation(context.allocator, sources);
-    Array<uint32> modules(context.allocator);
-    Array<uint32> packages(context.allocator);
-    if (!context.workspace.AddTo(sources, compilation, diagnostics, modules, packages,
-                                 overrides.View()) ||
+    SourceSet& sources = verified.sources;
+    DiagnosticList& diagnostics = verified.diagnostics;
+    Compilation& compilation = verified.compilation;
+    if (!context.workspace.AddTo(sources, compilation, diagnostics, verified.modules,
+                                 verified.packages, overrides.View()) ||
         !compilation.Check(diagnostics)) {
         return ExitError;
     }
@@ -321,6 +320,13 @@ int32 RunIds(CommandContext& context, StringBuilderBase& text) noexcept {
         return ExitSuccess;
     }
 
+    return IssueIds(context, text, nullptr);
+}
+
+int32 IssueIds(CommandContext& context, StringBuilderBase& text,
+               VerifiedCompile* verified) noexcept {
+    VerifiedCompile local(context.allocator);
+    VerifiedCompile& checked = verified != nullptr ? *verified : local;
     Array<PackageEdit> edits(context.allocator);
     for (uint32 package = 0; package < context.workspace.PackageCount(); ++package) {
         if (!edits.TryPushBack(PackageEdit(context.allocator))) {
@@ -336,7 +342,7 @@ int32 RunIds(CommandContext& context, StringBuilderBase& text) noexcept {
         return code;
     }
 
-    if (const int32 code = Verify(context, edits); code != ExitSuccess) {
+    if (const int32 code = Verify(context, edits, checked); code != ExitSuccess) {
         return code;
     }
 

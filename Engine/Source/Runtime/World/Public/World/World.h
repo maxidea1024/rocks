@@ -737,7 +737,7 @@ public:
     // actor의 재생성 기록을 record에 채운다(읽기 — 아무것도 바꾸지 않는다). 기록은 타입·level·
     // Entity Guid·owner·instigator·켜짐, root의 상대 transform과 부모(다른 Actor의 component)·
     // socket·자리, 이 Actor의 component에 붙은 다른 Actor의 component, 그리고 에디터 데이터
-    // 빌드에서 Actor와 그 선언 subobject의 옮길 엔진 필드다(ScriptRuntime 28장 32.52절 — 기준과
+    // 빌드에서 Actor와 그 선언 subobject의 옮길 엔진 필드다(ScriptRuntime 31장 32.52절 — 기준과
     // 다른 최상위 필드, 스크립트·Transient·이벤트·소유 구조·엔진이 유지하는 상태 필드 제외). 분리할
     // 수 없는 모양의 필드는 Warning 뒤 record.unrecordedFields로 센다. 오류: 이 World의 Actor가
     // 아니면 StaleHandle, 파괴 대기면 Destroyed, FinishSpawning 전이면 InvalidArgument, 할당 실패
@@ -752,7 +752,7 @@ public:
     // 스크립트 프레임 끝 엔진 단계(EngineStage::ScriptFrameEnd — 그 프레임의 파괴 정리 뒤, hook
     // 밖 — hot reload 적용 자리)에서 부른다.
     // 끝내기 전에 Actor마다 재생성 자리(Entity Guid·Level·목록·끝내기 전 자리·출처·외부 장부 칸 —
-    // ScriptRuntime 28장 32.75절 c6a-D2)를 쥔다. 장부 칸은 레코드에서 자리로 옮겨 레코드 삭제가
+    // ScriptRuntime 32장 32.75절 c6a-D2)를 쥔다. 장부 칸은 레코드에서 자리로 옮겨 레코드 삭제가
     // 장부 release를 부르지 않는다(SpawnActorForRegeneration이 새 Actor에 넘기고,
     // ReleaseRegenerationSlot이 넘기지 못한 칸을 놓는다). 같은 Entity의 놓지 않은 자리가 남아
     // 있으면(앞 묶음이 ReleaseRegenerationSlot을 부르지 않았다) Error 로그 뒤 그 자리를 놓는다.
@@ -802,7 +802,7 @@ public:
                                           ActorRegenerationRemap remap, void* user,
                                           ActorRegenerationFieldOutcome* fields = nullptr) noexcept;
 
-    // --- 실행 중 더한 Component 재생성(ScriptRuntime 28장 32.54절 c5c-D2 — UE ReplaceObjectHelper)
+    // --- 실행 중 더한 Component 재생성(ScriptRuntime 31장 32.54절 c5c-D2 — UE ReplaceObjectHelper)
     // ---
     //
     // 소유 Actor는 그대로 두고 component 하나를 새 revision 타입으로 바꾸는 World 도우미다. 순서:
@@ -825,14 +825,14 @@ public:
     Result<void> EndComponentsForRegeneration(Span<const ObjectHandle> components) noexcept;
 
     // components와 actors를 함께 끝낸다(component 먼저 — 남는 Actor의 component 단독 재생성과 Actor
-    // 재생성을 한 묶음으로, ScriptRuntime 28장 32.61절 c5b5-D1). 두 목록을 먼저 모두 검사하므로
+    // 재생성을 한 묶음으로, ScriptRuntime 31장 32.61절 c5b5-D1). 두 목록을 먼저 모두 검사하므로
     // 끝나는 component의 hook이 묶음의 Actor에 파괴를 요청해도 그 Actor까지 끝낸다(실패하지
     // 않는다). 허용 자리·검사·오류는 위 두 함수와 같다(하나라도 틀리면 아무것도 바꾸지 않는다).
     Result<void> EndForRegeneration(Span<const ObjectHandle> actors,
                                     Span<const ObjectHandle> components) noexcept;
 
     // 이 World 장부의 모든 Actor(생성 중 포함)와 그 component 목록의 반사 밖 native handle을
-    // remap으로 옮기고 바꾼 수를 돌려준다(Actor·Component::RemapRegenerationHandles — 28장 32.63절
+    // remap으로 옮기고 바꾼 수를 돌려준다(Actor·Component::RemapRegenerationHandles — 31장 32.63절
     // c5d-D2, 재생성 묶음의 참조 교체 단계). 허용 자리는 재생성 끝내기와 같다.
     // 오류: Tick·hook 안 Busy, remap이 null이면 InvalidArgument.
     Result<uint32> RemapRegeneratedHandles(ActorRegenerationRemap remap, void* user) noexcept;
@@ -855,7 +855,7 @@ public:
     Result<void> RemoveRegenerationHandleListener(RegenerationHandleListener listener,
                                                   void* owner) noexcept;
 
-    // object가 지금 재생성 묶음에서 끝났는지다(28장 32.79절 c6b-D1): object나 그 Outer 사슬의
+    // object가 지금 재생성 묶음에서 끝났는지다(32장 32.79절 c6b-D1): object나 그 Outer 사슬의
     // 객체를 재생성 끝내기(EndActorsForRegeneration·EndComponentsForRegeneration·
     // EndForRegeneration)가 끝냈으면 참이다. 장부 밖 handle listener가 "옮겨지지 않았는데 끝난
     // 객체"(새 revision이 지운 선언 부분·잃은 Actor)를 가린다 — remap(old)이 old 그대로면 묶음
@@ -1148,7 +1148,7 @@ public:
     Result<void> RestoreExternalTicks(ObjectHandle object) noexcept;
 
     // object(Actor·Component)의 타입 revision이 바뀐 뒤 외부 통로 상태를 새 revision에 맞춘다
-    // (ScriptRuntime 28장 32.9절 b2-D3 — Sparks R2 reload가 수명 hook·`@tick`을 바꿨다). 스크립트
+    // (ScriptRuntime 29장 32.9절 b2-D3 — Sparks R2 reload가 수명 hook·`@tick`을 바꿨다). 스크립트
     // bridge가 객체 교체마다 부른다. previous는 교체 직전 revision의 클래스 Tick 기본값이다.
     // - 깨어난 객체의 통로 hook 비트를 지금 타입에서 다시 읽는다(Tick 추가·삭제가 등록에 반영된다).
     // - Tick phase·interval·priority는 값마다 저장 값이 옛 실효값(옛 지정, 없으면 TickSettings
@@ -2621,7 +2621,7 @@ private:
     // 외부 장부(BindActorLedger)다.
     ActorLedgerRelease ledgerRelease_ = nullptr;
     void* ledgerUser_ = nullptr;
-    // 재생성 끝내기가 쥔 옛 Actor의 자리다(ScriptRuntime 28장 32.75절 c6a-D2): Entity Guid·Level·옛
+    // 재생성 끝내기가 쥔 옛 Actor의 자리다(ScriptRuntime 32장 32.75절 c6a-D2): Entity Guid·Level·옛
     // handle, 목록과 끝내기 전 자리, 출처, 옮겨 둔 장부 칸, 새 Actor를 만들었는지·놓았는지.
     struct RegenerationSlot {
         Guid entity;
@@ -2701,7 +2701,7 @@ private:
     Array<RegenerationSlot> regenerationSlots_;
     // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).
     HashSet<ObjectHandle> regenerationEnded_;
-    // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 28장 32.65절 c5d2-D3).
+    // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 31장 32.65절 c5d2-D3).
     struct RegenerationListenerEntry {
         RegenerationHandleListener listener = nullptr;
         void* owner = nullptr;
@@ -2734,7 +2734,7 @@ private:
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
     // 스크립트 프레임 끝 엔진 단계를 도는 동안 그 단계의 hook 깊이다(아니면 NoFrameEndStage —
-    // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 28장 32.40절).
+    // EndActorsForRegeneration이 이 깊이에서만 Tick 안을 허용한다, ScriptRuntime 30장 32.40절).
     static constexpr uint32 NoFrameEndStage = ~uint32(0);
     uint32 frameEndHookDepth_ = NoFrameEndStage;
     // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).

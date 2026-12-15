@@ -95,7 +95,7 @@ public:
     }
 
     // source의 상태(native 구독·리플렉션 바인딩·미해결 레코드 — 등록 순서·handle 그대로)를 이
-    // 이벤트로 옮긴다(ScriptRuntime 28장 32.11절 b3-D3 — 클래스 revision이 바뀐 instance의 이벤트
+    // 이벤트로 옮긴다(ScriptRuntime 29장 32.11절 b3-D3 — 클래스 revision이 바뀐 instance의 이벤트
     // 상태를 새 배치의 이벤트로 넘긴다). 옮긴 뒤 source는 빈 이벤트이고 상태는 이 이벤트의 배치를
     // 쓴다. source에 상태가 없으면 할 일이 없다(성공).
     //   auto moved = next.TakeState(previous);

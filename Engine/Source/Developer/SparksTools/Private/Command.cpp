@@ -47,6 +47,47 @@ int32 ReportProblem(CommandContext& context, StringView path, StringView message
     return code;
 }
 
+int32 LoadContext(CommandContext& context) noexcept {
+    StringBuilder<OutputInlineBytes> problem(context.allocator);
+    bool ioFailure = false;
+    auto loaded = context.workspace.Load(context.files, context.arguments.paths.View(),
+                                         context.arguments.schemas.View(), problem, ioFailure);
+    if (!loaded) {
+        return ExitError;
+    }
+
+    if (!loaded.Value()) {
+        problem.Append("\n");
+        if (problem.HasFailed() || !context.output.WriteError(problem.View())) {
+            return ExitError;
+        }
+
+        return ioFailure ? ExitError : ExitFailure;
+    }
+
+    return ExitSuccess;
+}
+
+Result<void> CompileContext(CommandContext& context, CompilationStage stage) noexcept {
+    if (auto added =
+            context.workspace.AddTo(context.sources, context.compilation, context.diagnostics,
+                                    context.modules, context.packages);
+        !added) {
+        return added;
+    }
+
+    if (auto staged = context.compilation.SetLastStage(stage); !staged) {
+        return staged;
+    }
+
+    if (auto checked = context.compilation.Check(context.diagnostics); !checked) {
+        return checked;
+    }
+
+    context.diagnostics.Sort(context.sources);
+    return Result<void>::Success();
+}
+
 } // namespace detail
 
 namespace {
@@ -62,6 +103,7 @@ commands:
   check    check the packages and print the diagnostics
   dump     print a dump of each module: --ast, --names, --types, --ir or --bytecode
   build    write each module's bytecode to --out <folder>/<package>/<module>.sparkc
+           (fails when stable IDs are pending, unless --issue-ids)
   ids      issue the pending stable IDs into each package's .rocksids.json
   fmt      rewrite each module in the official format (--check: only list the files that differ)
   test     run the @test functions of the modules on the headless test host
@@ -69,6 +111,9 @@ options:
   --schema <folder>   engine binding schemas (*.sparkbind.json) and literal dictionaries
                       (*.sparkdict.json); may repeat
   --out <folder>      the output folder of 'build'
+  --program <file>    'build' also writes the program list (load order and hashes) and removes
+                      the .sparkc files of --out that are not in it
+  --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
 a path is a folder (every package below it, or the package it is in) or a .spark file (its package;
@@ -166,6 +211,30 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
                 return false;
             }
 
+            continue;
+        }
+
+        if (argument == "--program") {
+            if (out.command != "build" || out.hasProgram || at + 1 == input.Size()) {
+                message = out.command != "build" ? "'--program' is only for 'build'"
+                          : out.hasProgram       ? "'build' takes one --program"
+                                                 : "'--program' needs a file";
+                return false;
+            }
+
+            out.program = input[++at];
+            out.hasProgram = true;
+            continue;
+        }
+
+        if (argument == "--issue-ids") {
+            if (out.command != "build" || out.issueIds) {
+                message = out.command != "build" ? "'--issue-ids' is only for 'build'"
+                                                 : "'--issue-ids' is given twice";
+                return false;
+            }
+
+            out.issueIds = true;
             continue;
         }
 
@@ -297,21 +366,8 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
 
     // 작업 공간(T3).
     CommandContext context(allocator, files, parsed, output);
-    StringBuilder<OutputInlineBytes> problem(allocator);
-    bool ioFailure = false;
-    auto loaded = context.workspace.Load(files, parsed.paths.View(), parsed.schemas.View(), problem,
-                                         ioFailure);
-    if (!loaded) {
-        return ExitError;
-    }
-
-    if (!loaded.Value()) {
-        problem.Append("\n");
-        if (problem.HasFailed() || !output.WriteError(problem.View())) {
-            return ExitError;
-        }
-
-        return ioFailure ? ExitError : ExitFailure;
+    if (const int32 code = detail::LoadContext(context); code != ExitSuccess) {
+        return code;
     }
 
     // fmt는 컴파일하지 않는다(파일마다 구문만 — 8.3절).
@@ -325,14 +381,10 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         return code;
     }
 
-    if (!context.workspace.AddTo(context.sources, context.compilation, context.diagnostics,
-                                 context.modules, context.packages) ||
-        !context.compilation.SetLastStage(StageOf(parsed.dump)) ||
-        !context.compilation.Check(context.diagnostics)) {
+    if (!detail::CompileContext(context, StageOf(parsed.dump))) {
         return ExitError;
     }
 
-    context.diagnostics.Sort(context.sources);
     StringBuilder<OutputInlineBytes> text(allocator);
     if (!AppendDiagnostics(text, context.sources, context.diagnostics)) {
         return ExitError;

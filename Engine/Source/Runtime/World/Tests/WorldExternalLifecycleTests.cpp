@@ -1488,7 +1488,7 @@ TEST(ExternalLifecycle_StopExternalTicksInsideTick) {
     REQUIRE(world.Shutdown());
 }
 
-// 타입 revision 교체(ScriptRuntime 28장 32.9절 EI6b2 — ApplyExternalRevision): Tick hook을 지우면
+// 타입 revision 교체(ScriptRuntime 29장 32.9절 EI6b2 — ApplyExternalRevision): Tick hook을 지우면
 // 통로 Tick 등록이 빠지고 되살리면 다시 등록된다. 클래스 Tick 기본값은 값마다 저장 값이 옛
 // 실효값이면 새 실효값을 따르고 실행 중 바꾼 값은 둔다(유효하지 않은 지정은 TypeRegistry가 등록에서
 // 거부한다 — Warning 갈래는 방어다). Component도 같다. 회수된 객체·World 밖 handle은 거부한다.

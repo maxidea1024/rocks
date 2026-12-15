@@ -48,6 +48,7 @@
     {symbol: "ComboBoxWidgetBase::WriteLabel", name: "out", reason: "output buffer for resolved or copied text"},
     {symbol: "ComboButton::SetThemeComboStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
     {symbol: "CommandBindingTable::SetSearchText", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
+    {symbol: "DescribeTextKeyLines", name: "out", reason: "output buffer of untranslated diagnostic lines (Localization 7.8); the key viewer wraps them with Text::FromValue"},
     {symbol: "DockManager::AcceptDrop", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::ActivateTab", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "DockManager::CanRestoreTab", name: "id", reason: "identifier (id or lookup key), not shown as text"},

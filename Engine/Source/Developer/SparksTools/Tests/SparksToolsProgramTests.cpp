@@ -1,0 +1,573 @@
+#include <ContentHashing/ContentHasher.h>
+#include <Core/Text/Json.h>
+#include <SparksVm/Bytecode.h>
+#include <SparksVm/BytecodeFile.h>
+#include "SparksToolsTestSupport.h"
+
+// `sparks build --program`·`--issue-ids` 시험이다(Docs/Design/SparksTools.ko.md 7.5절,
+// Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.83절 EI6d1): 프로그램 목록의 적재 순서(import SCC 위상
+// 순·순환 묶음)와 hash, 내용 주소 모듈 이름, 같은 내용은 다시 쓰지 않음, 두 세대 정리, 출력 잠금,
+// 진단이면 목록 그대로, 발급 대기 거부와 발급 뒤 쓰기.
+using namespace rocks;
+using namespace rocks::sparks;
+namespace sparks_tools_program_tests_file {
+
+using namespace rocks::test::sparks_tools;
+
+namespace {
+
+constexpr StringView ProgramGameManifest =
+    "{ name: \"Game\", sparks: 1, profile: \"core\", dependencies: [\"Lib\"] }\n";
+constexpr StringView ProgramLibManifest = "{ name: \"Lib\", sparks: 1, profile: \"core\" }\n";
+
+// Ping·Pong은 서로 import한다(순환 묶음). Main은 Lib.Util과 Ping을, Zed는 아무것도 import하지
+// 않는다.
+constexpr StringView ProgramMain = R"(import Lib.Util;
+import Ping;
+
+fn Start(): int {
+    return Base() + PingValue();
+}
+)";
+constexpr StringView ProgramPing = R"(import Pong;
+
+fn PingValue(): int {
+    return 1;
+}
+
+fn PingNext(): int {
+    return PongValue();
+}
+)";
+constexpr StringView ProgramPong = R"(import Ping;
+
+fn PongValue(): int {
+    return PingValue();
+}
+)";
+constexpr StringView ProgramUtil = "fn Base(): int {\n    return 1;\n}\n";
+
+// Zed의 원문 세 판이다(세대마다 다른 byte).
+constexpr StringView ProgramZedFirst = "fn Alone(): int {\n    return 3;\n}\n";
+constexpr StringView ProgramZedSecond = "fn Alone(): int {\n    return 4;\n}\n";
+constexpr StringView ProgramZedThird = "fn Alone(): int {\n    return 5;\n}\n";
+
+// Use는 Lib.Const의 상수를 쓴다. 상수 값만 바꾸면 Use 원문은 그대로인데 byte가 바뀐다.
+constexpr StringView ProgramUse = R"(import Lib.Const;
+
+fn Read(): int {
+    return Seed;
+}
+)";
+constexpr StringView ProgramConstFirst = "const Seed: int = 1;\n";
+constexpr StringView ProgramConstSecond = "const Seed: int = 2;\n";
+constexpr StringView ProgramConstThird = "const Seed: int = 3;\n";
+
+// 관리 출력 모듈 이름의 hash hex 글자 수다.
+constexpr usize ProgramNameHashDigits = 32;
+
+bool ProgramWriteSources(TempFolder& temp) noexcept {
+    return temp.Write("Src/Game/SparksPackage.json5", ProgramGameManifest) &&
+           temp.Write("Src/Game/Main.spark", ProgramMain) &&
+           temp.Write("Src/Game/Ping.spark", ProgramPing) &&
+           temp.Write("Src/Game/Pong.spark", ProgramPong) &&
+           temp.Write("Src/Game/Zed.spark", ProgramZedFirst) &&
+           temp.Write("Src/Lib/SparksPackage.json5", ProgramLibManifest) &&
+           temp.Write("Src/Lib/Util.spark", ProgramUtil);
+}
+
+bool ProgramReadBytes(StringView path, Array<uint8>& out) noexcept {
+    platform::File file;
+    if (!file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
+                   platform::FileOpenMode::ReadExisting)) {
+        return false;
+    }
+
+    uint64 size = 0;
+    const bool ok = file.Size(size) && out.TryResize(static_cast<usize>(size)) &&
+                    (size == 0 || file.ReadExact(out.Data(), out.Size()).status);
+    const bool closed = static_cast<bool>(file.Close());
+    return ok && closed;
+}
+
+bool ProgramExists(StringView path) noexcept {
+    bool exists = false;
+    return platform::PhysicalFileSystem().FileExists(path.Data(), path.ByteCount(), exists) &&
+           exists;
+}
+
+bool ProgramFolderExists(StringView path) noexcept {
+    bool exists = false;
+    return platform::PhysicalFileSystem().DirectoryExists(path.Data(), path.ByteCount(), exists) &&
+           exists;
+}
+
+bool ProgramSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexcept {
+    bool same = left.Size() == right.Size();
+    for (usize at = 0; same && at < left.Size(); ++at) {
+        same = left[at] == right[at];
+    }
+
+    return same;
+}
+
+// hash의 소문자 hex 64자다.
+void ProgramHex(const ContentHash& hash, String& out) noexcept {
+    char text[ContentHash::HexBytes + 1];
+    hash.ToHex(text);
+    CHECK(out.TryAssign(StringView(text, ContentHash::HexBytes)));
+}
+
+void ProgramHex(const uint8 (&bytes)[BytecodeHashBytes], String& out) noexcept {
+    ContentHash hash;
+    for (usize at = 0; at < BytecodeHashBytes; ++at) {
+        hash.bytes[at] = bytes[at];
+    }
+
+    ProgramHex(hash, out);
+}
+
+// 목록 항목 하나의 기대값이다. stem은 `<패키지>/<모듈 경로>`다.
+struct ProgramExpected {
+    StringView package;
+    StringView path;
+    StringView stem;
+    int64 cycle; // 순환 묶음이 아니면 -1
+};
+
+constexpr int64 ProgramNoCycle = -1;
+
+// 출력 폴더 기준 상대 경로(`Out/` 아래)의 파일 시스템 경로다.
+String ProgramOutPath(Allocator& allocator, TempFolder& temp, StringView file) noexcept {
+    String relative(allocator);
+    CHECK(relative.TryAppend("Out/"));
+    CHECK(relative.TryAppend(file));
+    return temp.PathOf(relative.View());
+}
+
+// 목록 파일이 expected 순서·값인지, 모듈 이름이 내용 주소인지, hash가 파일 byte·`.sparkc` 머리와
+// 같은지 본다. 항목마다 file 값을 files에 돌려준다.
+void ProgramCheckList(Allocator& allocator, TempFolder& temp, StringView program,
+                      Span<const ProgramExpected> expected, Array<String>& files) noexcept {
+    files.Clear();
+    Array<uint8> bytes(allocator);
+    REQUIRE(ProgramReadBytes(program, bytes));
+    const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+    CHECK(text.EndsWith("}\n", StringComparison::CaseSensitive));
+    JsonDocument document(allocator);
+    REQUIRE(document.Parse(text).Succeeded());
+    const JsonValue root = document.Root();
+    auto format = root.Find("format").TryGetInt64();
+    REQUIRE(format);
+    CHECK(format.Value() == 1);
+    const JsonValue modules = root.Find("modules");
+    REQUIRE(modules.Size() == expected.Size());
+    for (usize at = 0; at < expected.Size(); ++at) {
+        const JsonValue item = modules.At(at);
+        const ProgramExpected& want = expected[at];
+        CHECK(item.Find("package").GetString() == want.package);
+        CHECK(item.Find("path").GetString() == want.path);
+        const JsonValue cycle = item.Find("cycle");
+        if (want.cycle == ProgramNoCycle) {
+            CHECK(!cycle.IsValid());
+        } else {
+            auto value = cycle.TryGetInt64();
+            REQUIRE(value);
+            CHECK(value.Value() == want.cycle);
+        }
+
+        // 파일 byte의 hash가 fileHash이고, 이름은 `<stem>.<fileHash 앞 32 hex>.sparkc`다.
+        const StringView file = item.Find("file").GetString();
+        String copy(allocator);
+        REQUIRE(copy.TryAssign(file));
+        REQUIRE(files.TryPushBack(Move(copy)));
+        const String path = ProgramOutPath(allocator, temp, file);
+        Array<uint8> encoded(allocator);
+        REQUIRE(ProgramReadBytes(path.View(), encoded));
+        String hex(allocator);
+        ProgramHex(ContentHasher::Hash(encoded.View()), hex);
+        CHECK(item.Find("fileHash").GetString() == hex.View());
+        String name(allocator);
+        REQUIRE(name.TryAppend(want.stem));
+        REQUIRE(name.TryAppend("."));
+        REQUIRE(name.TryAppend(StringView(hex.Data(), ProgramNameHashDigits)));
+        REQUIRE(name.TryAppend(".sparkc"));
+        CHECK(file == name.View());
+
+        // 머리 hash는 `.sparkc` 머리 값과 같다.
+        BytecodeModule module(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(encoded.View(), module, rejection));
+        ProgramHex(module.contentHash, hex);
+        CHECK(item.Find("contentHash").GetString() == hex.View());
+        ProgramHex(module.interfaceHash, hex);
+        CHECK(item.Find("interfaceHash").GetString() == hex.View());
+    }
+}
+
+int32 ProgramRun(Allocator& allocator, Span<const StringView> arguments,
+                 BufferOutput& output) noexcept {
+    return RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output);
+}
+
+// Game.Use가 Lib.Const를 import하는 두 패키지를 쓴다.
+bool ProgramWriteConstSources(TempFolder& temp) noexcept {
+    return temp.Write("Src/Game/SparksPackage.json5", ProgramGameManifest) &&
+           temp.Write("Src/Game/Use.spark", ProgramUse) &&
+           temp.Write("Src/Lib/SparksPackage.json5", ProgramLibManifest) &&
+           temp.Write("Src/Lib/Const.spark", ProgramConstFirst);
+}
+
+// 목록의 Game.Use 항목(둘째 — Lib.Const 뒤)의 모듈 파일 경로다.
+String ProgramUseFile(Allocator& allocator, TempFolder& temp, StringView program) noexcept {
+    const ProgramExpected order[] = {
+        {"Lib", "Const", "Lib/Const", ProgramNoCycle},
+        {"Game", "Use", "Game/Use", ProgramNoCycle},
+    };
+    Array<String> files(allocator);
+    ProgramCheckList(allocator, temp, program, order, files);
+    CHECK(files.Size() == 2);
+    return files.Size() == 2 ? ProgramOutPath(allocator, temp, files[1].View()) : String(allocator);
+}
+
+} // namespace
+
+TEST(SparksTools_BuildWritesProgramList) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Lists/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+
+        // 놓을 수 있는 묶음 중 (패키지, 경로)가 앞선 것 먼저: {Ping, Pong}(순환 0) → Zed →
+        // Lib.Util → Main(Lib.Util·Ping 뒤).
+        const ProgramExpected all[] = {
+            {"Game", "Ping", "Game/Ping", 0},
+            {"Game", "Pong", "Game/Pong", 0},
+            {"Game", "Zed", "Game/Zed", ProgramNoCycle},
+            {"Lib", "Util", "Lib/Util", ProgramNoCycle},
+            {"Game", "Main", "Game/Main", ProgramNoCycle},
+        };
+        constexpr usize ZedEntry = 2;
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 5 of 5 modules\nprogram changed\n");
+            CHECK(output.error.IsEmpty());
+            CHECK(!ProgramExists(temp.PathOf("Out/.lock").View()));
+        }
+
+        Array<String> files(allocator);
+        ProgramCheckList(allocator, temp, program.View(), all, files);
+        const String zedFirst = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        Array<uint8> first(allocator);
+        REQUIRE(ProgramReadBytes(program.View(), first));
+
+        // 같은 입력: 목록·모듈을 다시 쓰지 않는다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n");
+        }
+
+        // 두 세대 목록 밖 `.sparkc`만 지운다(다른 파일은 둔다).
+        REQUIRE(temp.Write("Out/Game/Old.sparkc", "stale"));
+        REQUIRE(temp.Write("Out/Gone/Deep/Older.sparkc", "stale"));
+        REQUIRE(temp.Write("Out/Game/Notes.txt", "keep"));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n"
+                  "removed 2 modules that are not in the program\n");
+            CHECK(!ProgramExists(temp.PathOf("Out/Game/Old.sparkc").View()));
+            CHECK(!ProgramExists(temp.PathOf("Out/Gone/Deep/Older.sparkc").View()));
+            CHECK(ProgramExists(temp.PathOf("Out/Game/Notes.txt").View()));
+            CHECK(!ProgramFolderExists(temp.PathOf("Out/Gone").View()));
+            CHECK(ProgramFolderExists(temp.PathOf("Out/Game").View()));
+        }
+
+        // 바뀐 모듈은 새 이름으로 쓰고, 바로 앞 세대 파일은 남긴다(옛 목록을 막 읽은 쪽).
+        REQUIRE(temp.Write("Src/Game/Zed.spark", ProgramZedSecond));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 1 of 5 modules\nprogram changed\n");
+            CHECK(ProgramExists(zedFirst.View()));
+        }
+
+        ProgramCheckList(allocator, temp, program.View(), all, files);
+        const String zedSecond = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        CHECK(zedSecond.View() != zedFirst.View());
+
+        // 그다음 세대에서 첫 세대 파일이 지워진다.
+        REQUIRE(temp.Write("Src/Game/Zed.spark", ProgramZedThird));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 5 modules\nwrote 1 of 5 modules\nprogram changed\n"
+                  "removed 1 modules that are not in the program\n");
+            CHECK(!ProgramExists(zedFirst.View()));
+            CHECK(ProgramExists(zedSecond.View()));
+        }
+
+        Array<uint8> third(allocator);
+        REQUIRE(ProgramReadBytes(program.View(), third));
+        CHECK(!ProgramSameBytes(third, first));
+
+        // 다른 compile이 출력을 쓰는 중(잠금): 1, 아무것도 쓰지 않는다.
+        REQUIRE(temp.Write("Out/.lock", "held"));
+        REQUIRE(temp.Write("Src/Game/Zed.spark", ProgramZedFirst));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitFailure);
+            CHECK(output.error.View().Contains(
+                ".lock: another Sparks compile is using the folder (delete the lock file if no "
+                "compile is running)",
+                StringComparison::CaseSensitive));
+            Array<uint8> after(allocator);
+            REQUIRE(ProgramReadBytes(program.View(), after));
+            CHECK(ProgramSameBytes(after, third));
+            CHECK(ProgramExists(zedSecond.View()));
+        }
+
+        const String lock = temp.PathOf("Out/.lock");
+        REQUIRE(platform::PhysicalFileSystem().Delete(lock.Data(), lock.ByteCount()));
+
+        // 진단이 있으면 목록·모듈을 그대로 둔다.
+        REQUIRE(temp.Write("Src/Game/Zed.spark", "fn Alone(): int {\n    return true;\n}\n"));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitFailure);
+            Array<uint8> after(allocator);
+            REQUIRE(ProgramReadBytes(program.View(), after));
+            CHECK(ProgramSameBytes(after, third));
+        }
+
+        // 모듈을 지우면 목록에서 빠진다. 그 파일은 바로 앞 세대라 남고, 그 앞 세대는 지워진다.
+        ProgramCheckList(allocator, temp, program.View(), all, files);
+        const String zedThird = ProgramOutPath(allocator, temp, files[ZedEntry].View());
+        const String zed = temp.PathOf("Src/Game/Zed.spark");
+        REQUIRE(platform::PhysicalFileSystem().Delete(zed.Data(), zed.ByteCount()));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 4 modules\nwrote 0 of 4 modules\nprogram changed\n"
+                  "removed 1 modules that are not in the program\n");
+            CHECK(!ProgramExists(zedSecond.View()));
+            CHECK(ProgramExists(zedThird.View()));
+        }
+
+        const ProgramExpected kept[] = {
+            {"Game", "Ping", "Game/Ping", 0},
+            {"Game", "Pong", "Game/Pong", 0},
+            {"Lib", "Util", "Lib/Util", ProgramNoCycle},
+            {"Game", "Main", "Game/Main", ProgramNoCycle},
+        };
+        ProgramCheckList(allocator, temp, program.View(), kept, files);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// import한 모듈의 상수만 바뀌면 원문이 그대로인 모듈도 새 이름으로 쓰고(내용 주소 — 섞여 읽히지
+// 않는다), 그 앞 세대 파일은 한 세대 남았다가 지워진다(32.83절 d-D3, 리뷰 M1).
+TEST(SparksTools_BuildRenamesModuleOnImportedConst) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+        }
+
+        const String useFirst = ProgramUseFile(allocator, temp, program.View());
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstSecond));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+            CHECK(ProgramExists(useFirst.View()));
+        }
+
+        const String useSecond = ProgramUseFile(allocator, temp, program.View());
+        CHECK(useSecond.View() != useFirst.View());
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstThird));
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n"
+                  "removed 2 modules that are not in the program\n");
+            CHECK(!ProgramExists(useFirst.View()));
+            CHECK(ProgramExists(useSecond.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 바로 앞 목록을 읽지 못하면(깨진 JSON·다른 형식) 표준 오류에 한 줄을 쓰고 새 목록 밖 모듈을 모두
+// 지운다. 성공이다(목록이 커밋 지점이다).
+TEST(SparksTools_BuildPreviousProgramUnreadable) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        const StringView previous[] = {
+            "{ \"format\": 1, \"modules\": [",
+            "{ \"format\": 2, \"modules\": [] }\n",
+            "[]\n",
+        };
+        const StringView seeds[] = {ProgramConstSecond, ProgramConstThird, ProgramConstFirst};
+        for (usize at = 0; at < 3; ++at) {
+            {
+                BufferOutput output(allocator);
+                CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            }
+
+            const String useBefore = ProgramUseFile(allocator, temp, program.View());
+            REQUIRE(temp.Write("Out/Program.sparkprogram.json", previous[at]));
+            REQUIRE(temp.Write("Src/Lib/Const.spark", seeds[at]));
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
+            CHECK(output.error.View().EndsWith(": cannot read the previous program\n"));
+            CHECK(output.output.View().EndsWith(
+                "program changed\nremoved 2 modules that are not in the program\n"));
+            CHECK(!ProgramExists(useBefore.View()));
+            const String useAfter = ProgramUseFile(allocator, temp, program.View());
+            CHECK(ProgramExists(useAfter.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 잠금 파일을 지우지 못하면 body의 성공·실패와 무관하게 한 줄을 쓴다(남은 잠금이 다음 실행을 막는
+// 까닭). body가 성공이었으면 3이다.
+TEST(SparksTools_BuildLockDeleteFailure) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(ProgramWriteConstSources(temp));
+        const String source = temp.PathOf("Src");
+        const String out = temp.PathOf("Out");
+        const String program = temp.PathOf("Out/Program.sparkprogram.json");
+        const String lock = temp.PathOf("Out/.lock");
+        const StringView arguments[] = {"build",     "--out",        out.View(),
+                                        "--program", program.View(), source.View()};
+        {
+            HookedFileSystem files;
+            files.failLockDelete = true;
+            BufferOutput output(allocator);
+            CHECK(RunCommand(allocator, files, arguments, output) == ExitError);
+            CHECK(output.output.View() ==
+                  "0 errors in 2 modules\nwrote 2 of 2 modules\nprogram changed\n");
+            CHECK(output.error.View().EndsWith(".lock: cannot delete the lock file\n"));
+            CHECK(ProgramExists(lock.View()));
+        }
+
+        REQUIRE(platform::PhysicalFileSystem().Delete(lock.Data(), lock.ByteCount()));
+        REQUIRE(temp.Write("Src/Lib/Const.spark", ProgramConstSecond));
+        {
+            HookedFileSystem files;
+            files.failLockDelete = true;
+            files.failReplace = true;
+            BufferOutput output(allocator);
+            CHECK(RunCommand(allocator, files, arguments, output) == ExitError);
+            CHECK(output.error.View().Contains(": cannot write the file\n",
+                                               StringComparison::CaseSensitive));
+            CHECK(output.error.View().EndsWith(".lock: cannot delete the lock file\n"));
+            CHECK(ProgramExists(lock.View()));
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+TEST(SparksTools_BuildPendingIds) {
+    SystemAllocator allocator;
+    {
+        TempFolder temp(allocator);
+        REQUIRE(temp.Write("Schema/Engine.sparkbind.json",
+                           R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+{ "name": "Actor", "id": "5a7e0000000000000000000000000001", "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": "5a7e0000000000000000000000000002", "kind": "object", "fields": [ { "name": "Owner", "id": "5a7e0000000000000000000000000201", "type": "Actor" } ] },
+{ "name": "ScriptableComponent", "id": "5a7e0000000000000000000000000003", "kind": "object", "base": "Component", "scriptExtensible": true }
+] })"));
+        REQUIRE(temp.Write("Pkg/SparksPackage.json5",
+                           "{ name: \"Game\", sparks: 1, profile: \"full\" }\n"));
+        REQUIRE(temp.Write("Pkg/Door.spark",
+                           "class Door : ScriptableComponent {\n    @save var Open = false;\n}\n"));
+        const String schema = temp.PathOf("Schema");
+        const String folder = temp.PathOf("Pkg");
+        const String out = temp.PathOf("Out");
+        const StringView plain[] = {"build", "--schema", schema.View(),
+                                    "--out", out.View(), folder.View()};
+        const StringView issuing[] = {"build",    "--schema",    schema.View(), "--out",
+                                      out.View(), "--issue-ids", folder.View()};
+
+        // 대기가 있으면 거부하고 아무것도 쓰지 않는다(ID 0 선언을 쓰지 않는다).
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, plain, output) == ExitFailure);
+            CHECK(output.error.View() ==
+                  "sparks: 2 stable IDs are pending; run 'sparks build --issue-ids' or 'sparks "
+                  "ids' to issue them\n");
+            CHECK(!ProgramFolderExists(out.View()));
+            CHECK(!ProgramExists(temp.PathOf("Pkg/Game.rocksids.json").View()));
+        }
+
+        // `--issue-ids`: 발급해 manifest를 쓰고, 확인 컴파일의 결과로 모듈을 쓴다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, issuing, output) == ExitSuccess);
+            CHECK(output.output.View().StartsWith("0 errors in 1 modules\n"));
+            CHECK(output.output.View().Contains("Game.rocksids.json: 2 new, 0 renamed\n",
+                                                StringComparison::CaseSensitive));
+            CHECK(output.output.View().EndsWith("wrote 1 of 1 modules\n"));
+            CHECK(ProgramExists(temp.PathOf("Out/Game/Door.sparkc").View()));
+        }
+
+        // 쓴 모듈은 대기 없는 컴파일과 같은 byte다(대기 없이 build — 다시 쓰지 않는다).
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, plain, output) == ExitSuccess);
+            CHECK(output.output.View() == "0 errors in 1 modules\nwrote 0 of 1 modules\n");
+        }
+
+        // 대기가 없으면 `--issue-ids`는 발급하지 않는다.
+        {
+            BufferOutput output(allocator);
+            CHECK(ProgramRun(allocator, issuing, output) == ExitSuccess);
+            CHECK(output.output.View() == "0 errors in 1 modules\nwrote 0 of 1 modules\n");
+        }
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+} // namespace sparks_tools_program_tests_file

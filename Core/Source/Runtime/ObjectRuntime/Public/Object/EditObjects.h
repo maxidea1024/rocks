@@ -353,7 +353,7 @@ public:
 
     // 담은 non-null handle마다 replace(user, handle)가 돌려준 handle로 바꾸고 바뀐 수를 낸다(Map은
     // 키를 두고 값만 — 순서·길이는 그대로, null을 돌려주면 끊기). 강제 참조 끊기(17.11절 ST4c3c)와
-    // 참조 교체(ScriptRuntime 28장 32.32절 — ReplaceReferences)가 쓴다: 기록을 찍은 뒤 바꿀
+    // 참조 교체(ScriptRuntime 30장 32.32절 — ReplaceReferences)가 쓴다: 기록을 찍은 뒤 바꿀
     // handle만 바꾼 기록을 ApplyUndo로 적용하면 객체는 바뀐 내용이 되고 기록은 바뀌기 전 내용을
     // 담는다. 빈 기록은 0이다.
     //
@@ -556,7 +556,7 @@ ROCKS_OBJECTRUNTIME_API Result<void> ReplaceReferences(ObjectRegistry& registry,
 //   if (applied && applied.Value().failed != 0) { /* 일부 객체가 되돌려지지 않았다 */ }
 //
 // results(선택 — 비었거나 targets와 같은 길이, 다르면 InvalidArgument)는 대상마다 결과다(쓴 대상
-// None, 준비 실패는 그 오류 — 관찰자 없이 어느 대상이 쓰였는지 알아야 하는 호출자용, 28장 32.32절
+// None, 준비 실패는 그 오류 — 관찰자 없이 어느 대상이 쓰였는지 알아야 하는 호출자용, 30장 32.32절
 // c2-D3). Failure면 건드리지 않는다.
 ROCKS_OBJECTRUNTIME_API Result<EditOutcome> ApplyUndo(ObjectRegistry& registry,
                                                       const ObjectAccessContext& access,

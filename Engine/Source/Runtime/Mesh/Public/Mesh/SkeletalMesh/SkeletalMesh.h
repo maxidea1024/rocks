@@ -9,6 +9,7 @@
 #include <Mesh/Common/MeshMaterialSlot.h>
 #include <Mesh/Common/MeshSectionInfoEntry.h>
 #include <Mesh/Common/VirtualGeometrySettings.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshRenderData.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshSourceLod.h>
 #include <Mesh/SkeletalMesh/SkinWeightProfileInfo.h>
@@ -44,7 +45,7 @@ class ROCKS_MESH_API SkeletalMesh final : public SkinnedAsset {
 
 public:
     explicit SkeletalMesh(Allocator& allocator) noexcept
-        : bones(allocator),
+        : bones(allocator), clothing(allocator),
 #if ROCKS_WITH_EDITOR_DATA
           sourceLods(allocator), sectionInfo(allocator),
 #endif
@@ -64,6 +65,10 @@ public:
     // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
     // (PhysicsModule 9.9.1절).
     ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
+    // 천 데이터다(UE MeshClothingAssets — Docs/Design/ClothSimulation 2.2절·7.3절). 참조 struct라
+    // StructRefArray다(천마다 physicsAsset). 이름은 메시 안에서 유일하고 공유 설정은 모두 같다
+    // (ValidateSkeletalMeshClothing).
+    ROCKS_PROPERTY() StructRefArray<ClothingData> clothing;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA
