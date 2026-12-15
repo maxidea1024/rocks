@@ -184,7 +184,7 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 | PU4d3 | Plume 코드 구문(6.6·6.12.9): 어휘·구문 분석·구문 나무·위치 있는 메시지 | 구문 양성·음성 |
 | PU4d4 | Plume 코드 의미·낮추기(6.12.9): 이름·타입, 핀·맵 접근, 내장 함수, `if`·`for`, 식 꼴, GPU 전용 | 그래프 노드와 실행 값 같음, 의미 오류 |
 | PU4e | 합성·결과 형식·캐시·메시지(6.12.11): PU4e1 시스템·이미터 단계 번역(인스턴스 데이터셋·`Plume.EmitterRef`·`Emitter` 별칭), PU4e2 시스템 합성(속성 모으기·영속 ID·다듬기 PUD70·압축·uniform 근원), PU4e3 `PlumeCompiledFormat` 구역 내용(4.6절), PU4e4 컴파일 키·캐시, PU4e5 메시지 위치·`Text`(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
-| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1 원본 형식·가져오기·고정 id·golden 틀과 Gravity Force, PU4f2 힘·적분, PU4f3 입자 생성, PU4f4 외형, PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
+| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1a 원본 형식·가져오기, PU4f1b 갱신만 읽는 속성, PU4f1c 고정 id·golden 틀·Gravity Force, PU4f2 입자 생성, PU4f3 힘·적분, PU4f4 외형, PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
 
 6.12의 세부 절은 장 폴더의 절 파일이다(문서가 500줄을 넘어 나눔 — 절 번호는 그대로):
 

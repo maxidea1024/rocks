@@ -1,6 +1,7 @@
 #include <LocalizationTools/TextStatusCommandlet.h>
 
 #include "SourceLiteralText.h"
+#include "TextFileWriting.h"
 #include "TextSourceStates.h"
 #include "TextToolCommand.h"
 
@@ -32,6 +33,9 @@ constexpr StringView StatusFormatCsv = "csv";
 
 // 합계 줄의 영역 이름이다(괄호는 키 문법 밖이라 영역 이름과 겹치지 않는다).
 constexpr StringView StatusTotalArea = "(total)";
+// 메타데이터 원문 영역 이름의 앞이다(`Meta.<모듈>` — `.`가 들어 있어 코드 문구 영역(키의 첫
+// segment)과 겹치지 않는다, 7.7절 "LZ5a2c1 구현 규칙").
+constexpr StringView StatusMetadataAreaPrefix = "Meta.";
 constexpr StringView StatusAreaHeader = "area";
 constexpr StringView StatusColumnGap = "  ";
 constexpr StringView StatusPadding = " ";
@@ -122,7 +126,9 @@ public:
     explicit TextStatusCommandRun(CommandletOutput& output) noexcept
         : tool_(StatusName, StatusUsageText, output), cultures_(tool_.TextMemory()),
           states_(tool_.TextMemory()), textEntries_(tool_.TextMemory()), words_(tool_.TextMemory()),
-          rows_(tool_.TextMemory()), literals_(tool_.TextMemory()), markup_(tool_.TextMemory()) {
+          rows_(tool_.TextMemory()), metadataAreas_(tool_.TextMemory()),
+          fileAreas_(tool_.TextMemory()), literals_(tool_.TextMemory()),
+          markup_(tool_.TextMemory()) {
     }
 
     Result<int32> Run(Span<const StringView> args) noexcept {
@@ -365,6 +371,17 @@ private:
         }
 
         for (const TextSourceInspection& source : inspection.sources) {
+            // 메타데이터 원문은 서식이 아니다(글자 그대로 센다 — 원문 읽기가 UTF-8을 보장한다).
+            if (source.metadata) {
+                if (auto collected = CollectPlainLiterals(source.source, markup_, literals_);
+                    !collected) {
+                    return collected;
+                }
+
+                (void)words_.TryPushBack(CountSourceWords(literals_.View()));
+                continue;
+            }
+
             auto collected = CollectSourceLiterals(source.source, markup_, literals_);
             if (collected) {
                 (void)words_.TryPushBack(CountSourceWords(literals_.View()));
@@ -396,13 +413,67 @@ private:
         return Result<void>::Success();
     }
 
+    // 원문의 영역이다: 코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`(그 원문을 처음
+    // 정의한 Meta 파일 이름 — 이름은 파일마다 한 번 만들어 metadataAreas_에 둔다).
+    Result<StringView> AreaOf(const TextCatalogInspection& inspection,
+                              const TextSourceInspection& source) noexcept {
+        if (!source.metadata) {
+            return Result<StringView>::Success(TextKeyArea(source.key));
+        }
+
+        if (fileAreas_[source.file] != IndexNone) {
+            return Result<StringView>::Success(metadataAreas_[fileAreas_[source.file]].View());
+        }
+
+        String name(tool_.TextMemory());
+        if (auto assigned = name.TryAssign(StatusMetadataAreaPrefix); !assigned) {
+            return Result<StringView>::Failure(assigned.Error());
+        }
+
+        if (auto appended = name.TryAppend(TextFileStem(inspection.files[source.file].View()));
+            !appended) {
+            return Result<StringView>::Failure(appended.Error());
+        }
+
+        // 파일 수만큼 자리를 먼저 잡았으므로 원소는 옮겨지지 않는다(뷰가 rows_ 동안 유효하다).
+        if (metadataAreas_.Size() == metadataAreas_.Capacity()) {
+            platform::Fatal("text-status made more metadata areas than files");
+        }
+
+        if (auto pushed = metadataAreas_.TryPushBack(Move(name)); !pushed) {
+            return Result<StringView>::Failure(pushed.Error());
+        }
+
+        fileAreas_[source.file] = metadataAreas_.Size() - 1;
+        return Result<StringView>::Success(metadataAreas_[metadataAreas_.Size() - 1].View());
+    }
+
     // 영역 줄(영역 byte 순)과 끝의 합계 줄을 만든다.
     Result<void> BuildRows(const TextCatalogInspection& inspection) noexcept {
         rows_.Clear();
+        metadataAreas_.Clear();
+        if (auto reserved = metadataAreas_.TryReserve(inspection.files.Size()); !reserved) {
+            return reserved;
+        }
+
+        fileAreas_.Clear();
+        if (auto sized = fileAreas_.TryResize(inspection.files.Size()); !sized) {
+            return sized;
+        }
+
+        for (usize& area : fileAreas_) {
+            area = IndexNone;
+        }
+
         StatusRow total;
         total.area = StatusTotalArea;
         for (usize index = 0; index < inspection.sources.Size(); ++index) {
-            const StringView area = TextKeyArea(inspection.sources[index].key);
+            auto areaOf = AreaOf(inspection, inspection.sources[index]);
+            if (!areaOf) {
+                return Result<void>::Failure(areaOf.Error());
+            }
+
+            const StringView area = areaOf.Value();
             const usize position = algo::LowerBound(
                 rows_.View(), area, [](const StatusRow& row, StringView wanted) noexcept {
                     return StringView::CompareBytes(row.area, wanted) < 0;
@@ -517,9 +588,13 @@ private:
     Array<usize> words_;
     // 지금 언어의 검사 결과다(다음 언어가 바꾼다).
     TextCatalogInspection inspection_;
-    // 지금 언어의 영역 줄과 끝의 합계 줄이다(영역은 inspection_의 키를 가리킨다 — inspection_과
-    // 함께 다음 언어가 바꾼다).
+    // 지금 언어의 영역 줄과 끝의 합계 줄이다(코드 문구 영역은 inspection_의 키를, 메타데이터
+    // 영역은 metadataAreas_를 가리킨다 — 둘과 함께 다음 언어가 바꾼다).
     Array<StatusRow> rows_;
+    // 메타데이터 영역 이름(Meta 파일마다 하나)과 파일(inspection_.files 색인)마다 그 이름의 색인
+    // (없으면 IndexNone)이다. BuildRows가 다시 채운다.
+    Array<String> metadataAreas_;
+    Array<usize> fileAreas_;
     Array<char32_t> literals_;
     RichTextMarkup markup_;
 };

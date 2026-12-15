@@ -19,6 +19,8 @@
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavLinkComponent.generated.h>
+#include <Navigation/NavLinkComponent.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavMeshTileBytes.h>
 #include <Navigation/NavModifierCollectContext.h>
@@ -98,6 +100,8 @@ constexpr const char* TwoHeightsLayer = R"({
   }
 })";
 
+// link 주인 값 바뀜 시험이 link 끝점을 옮기는 거리(cm)다.
+constexpr double LinkShift = 50.0;
 // convex 원소 위치 시험의 좌표 허용 오차(cm)다(90° 회전의 반올림).
 constexpr double ConvexPositionTolerance = 1e-6;
 
@@ -1589,6 +1593,50 @@ TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
         CHECK(destroyedTarget);
         CHECK(endingLogs == 0u);
     }
+}
+
+// Navigation 2.7.1절(ND58): 주인 Primitive가 link여도(통지가 link 갈래로 나가도) 그 값 바뀜을
+// modifier가 따라 다시 모은다 — 주인 따라가기는 link·사라진 link·고정 형상 갈래 앞이다. 이동이 아닌
+// 값 바뀜(SetLink — DataChanged)이라 root 변환 구독은 끼지 않는다.
+TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto link = scene.world->AddComponent<NavLinkComponent>(actor.Value());
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    REQUIRE(link);
+    REQUIRE(modifier);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(link.Value()).IsOk();
+    }));
+    REQUIRE(scene.world->With<NavLinkComponent>(link.Value(), [](NavLinkComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(Left, 0.0, 0.0)).IsOk();
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const uint64 collected = navigation.NavRelevantCollectCount();
+
+    auto changed =
+        scene.world->With<NavLinkComponent>(link.Value(), [](NavLinkComponent& value) noexcept {
+            // 기본 link 하나가 있어야 한다(없으면 바꾸지 않아 아래 REQUIRE가 실패한다).
+            if (value.Links().IsEmpty()) {
+                return false;
+            }
+
+            NavLink moved = value.Links()[0];
+            moved.right += Vec3d(0.0, LinkShift, 0.0);
+            return value.SetLink(0, moved);
+        });
+    REQUIRE(changed);
+    REQUIRE(changed.Value());
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected + 1);
+    // 다시 모아도 칠한 모양은 그대로다(충돌 없는 link라 failsafe 상자 — sanity 확인).
+    CHECK(scene.AreaAt(Left) == HoleArea);
 }
 
 // 42.4.3절: 따르던 spline(주인 root)이 사라지면 다시 모아 관이 지워지고, 못 찾음 Warning은

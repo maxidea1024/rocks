@@ -62,7 +62,8 @@ Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noe
 }
 
 void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolverFrame& frame,
-             Span<Vec3> positions, Span<Vec3> normals) noexcept {
+             const Transform3f& componentToSolver, Span<Vec3> positions,
+             Span<Vec3> normals) noexcept {
     for (usize vertex = 0; vertex < positions.Size(); ++vertex) {
         const ClothVertexBones& bones = mesh.boneData[vertex];
         const Vec3& referencePosition = mesh.positions[vertex];
@@ -82,9 +83,13 @@ void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolv
             normal += boneMatrix.TransformVector(referenceNormal) * weight;
         }
 
-        positions[vertex] = frame.componentToSolver.TransformPoint(position);
+        // UE FTransform3f::TransformPosition·TransformVector처럼 회전을 다시 정규화하지
+        // 않는다(float로 좁힌 회전은 길이가 정확히 1이 아니다 — 9.2.3절).
+        const Quat& rotation = componentToSolver.rotation;
+        positions[vertex] = rotation.RotateVector(position * componentToSolver.scale) +
+                            componentToSolver.translation;
         normals[vertex] =
-            cloth_math::GetSafeNormal(frame.componentToSolver.TransformVector(normal));
+            cloth_math::GetSafeNormal(rotation.RotateVector(normal * componentToSolver.scale));
     }
 }
 

@@ -125,11 +125,11 @@ internal sealed partial class HeaderFrontEnd
 
         if (model.WithinSpelling.Length != 0)
         {
-            model.WithinResolved = Normalize(model.WithinSpelling);
+            model.WithinResolved = NormalizeSpelling(model.WithinSpelling);
         }
 
         // 상속 subobject 교체 형(Docs/Design/Prefab 16.40절)도 Within과 같은 완전 한정 철자 규칙이다.
-        model.SubobjectClassResolved = [.. model.SubobjectClassSpellings.Select(entry => Normalize(entry.Spelling))];
+        model.SubobjectClassResolved = [.. model.SubobjectClassSpellings.Select(entry => NormalizeSpelling(entry.Spelling))];
 
         bool generatedBody = type.GeneratedBodyLines.Count != 0;
         model.HasGeneratedBody = generatedBody;
@@ -283,7 +283,7 @@ internal sealed partial class HeaderFrontEnd
 
     // Binds 실제 타입의 정규 철자다(별칭 인자까지 푼다 — InterpCurvePoint<Vec3d> → InterpCurvePoint<rocks::Vector3<double>>). 해석할 수 없으면 철자 정규형이다.
     private string CanonicalBinds(string spelling) =>
-        resolver.TryResolve(CppTokenizer.Tokenize("Binds", spelling), [""], out string resolved, out _) ? resolved : Normalize(spelling);
+        resolver.TryResolve(CppTokenizer.Tokenize("Binds", spelling), [""], out string resolved, out _) ? resolved : NormalizeSpelling(spelling);
 
     private string? ResolveForConstant(IReadOnlyList<CppToken> tokens) =>
         resolver.TryResolve(tokens, ["rocks", ""], out string spelling, out _) ? spelling : null;

@@ -1,0 +1,554 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "PlumeScriptSourceTestSupport.h"
+
+#include <ContentHashing/DeriveGuid.h>
+#include <Core/Guid.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Text.h>
+#include <NodeGraph/GraphValidation.h>
+
+// PU4f1a 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.14-Pu4fTests.ko.md): Plume
+// 스크립트 텍스트 원본 가져오기의 양성(대표 에셋·버전 하위 객체·속성·그래프·정규 순서), Text 칸,
+// 재가져오기, 원본 형식·속성·그래프·역할 음성(InvalidSource·detail·영어 로그), 할당 실패, 등록.
+namespace rocks::plume_cook_test {
+
+namespace {
+
+constexpr StringView SourceHead =
+    "{\"format\": \"rocks.plume-script-source\", \"formatVersion\": 1, ";
+constexpr StringView SourceVersionA = "5c1e7a20-3b9d-4f62-8a41-0d7e93c5b2f1";
+constexpr StringView SourceVersionB = "9e04b6d3-71c8-4a2e-b5f0-6c3d18a9e047";
+constexpr StringView SourcePath = "Test.rplumescript";
+constexpr StringView SourceInvalidTemplate = "Plume script source {Path} is invalid: {Reason}";
+constexpr StringView SourceSyntaxTemplate =
+    "Plume script source {Path} line {Line} column {Column}: {Message}";
+constexpr StringView SourcePropertyTemplate =
+    "Plume script source {Path} property {Property}: {Message}";
+constexpr StringView SourceGraphNodeTemplate =
+    "Plume script source {Path} graph node {Node}: {Message}";
+constexpr StringView SourceUnknownTypeTemplate =
+    "Plume script source {Path} graph node {Node} has unknown type {Type}";
+constexpr StringView SourceGraphLineTemplate =
+    "Plume script source {Path} graph line {Line} column {Column}: {Message}";
+constexpr uint32 SourceUsageMask = 3;
+constexpr uint32 SourceOtherUsageMask = 5;
+constexpr int32 SourceMajor = 2;
+// 할당 실패 시험의 시도 상한이다(넘으면 시험이 실패한다).
+constexpr uint64 SourceAllocationAttempts = 20000;
+
+Guid SourceGuid(StringView text) noexcept {
+    auto parsed = TryParseGuid(text);
+    return parsed ? parsed.Value() : Guid{};
+}
+
+// 원본 하나를 가져온다(importer·문맥·결과).
+struct SourceRun {
+    SourceRun(SourceEnv& env, StringView text, AssetId asset, ObjectHandle existing = {}) noexcept
+        : context(env, text, asset, existing), result(importer.Import(context)) {
+    }
+
+    PlumeScriptSourceImporter importer;
+    SourceImportContext context;
+    Result<void> result;
+};
+
+// head 뒤 version 칸(id와 version.properties 글 — 비면 생략)과 graph 칸을 이은 원본이다.
+String SourceText(Allocator& allocator, StringView properties, StringView versionId,
+                  StringView versionProperties, StringView graph) noexcept {
+    return SourceJoin(allocator, {SourceHead, properties, "\"version\": {\"id\": \"", versionId,
+                                  "\"", versionProperties.IsEmpty() ? "" : ", \"properties\": ",
+                                  versionProperties, "}, \"graph\": ", graph, "}"});
+}
+
+// 원본이 InvalidSource(InvalidArgument)와 detail로 거부되는가.
+bool SourceRejects(SourceEnv& env, StringView text, uint64 detail) noexcept {
+    SourceRun run(env, text, SourceAssetId(0x99));
+    return !run.result && run.result.Error() == ErrorCode::InvalidArgument &&
+           run.context.failCode == AssetDiagnosticCode::InvalidSource &&
+           run.context.failDetail == detail;
+}
+
+// 거부 사유 로그 속성 글이다.
+String SourceReason(Allocator& allocator, StringView reason) noexcept {
+    return SourceJoin(allocator, {"Path=", SourcePath, ";Reason=", reason, ";"});
+}
+
+// handle의 그래프·배치를 정규 dump(Record byte)로 쓴다.
+String SourceStoredGraph(SourceEnv& env, ObjectHandle version) noexcept {
+    String out(env.system);
+    CHECK(env.With<PlumeScriptVersion>(version, [&](PlumeScriptVersion& value) noexcept {
+        StringBuilder<> text(env.system);
+        nodegraph::GraphTextContext context(env.allocator, env.names, env.objects,
+                                            env.objects.OwnerAccess());
+        nodegraph::GraphTextWriteOptions options;
+        options.records = true;
+        CHECK(nodegraph::WriteGraphDocumentJson(context, value.graph, &value.graphLayout, options,
+                                                text)
+                  .IsOk());
+        CHECK(out.TryAssign(text.View()).IsOk());
+    }));
+    return out;
+}
+
+// version의 Text 칸 하나가 결정적 id의 Localized이고 원문이 source인가.
+bool SourceTextIs(const Text& text, AssetId asset, StringView field, StringView source) noexcept {
+    TextPersistentView view;
+    if (!text.TryGetPersistentForm(view)) {
+        return false;
+    }
+
+    const GuidByteArray assetBytes = GuidBytes(asset.value);
+    const Span<const uint8> parts[] = {
+        assetBytes.View(), Span<const uint8>(),
+        Span<const uint8>(reinterpret_cast<const uint8*>(field.Data()), field.ByteCount())};
+    const Guid id = DeriveGuid("Rocks.Text.Imported.v1", Span<const Span<const uint8>>(parts));
+    return view.form == TextPersistentForm::Localized && view.source == source && view.id == id &&
+           view.sourceRevision == CodeTextSourceRevision(source);
+}
+
+TextId SourceTextId(const Text& text) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) ? view.id : TextId{};
+}
+
+} // namespace
+
+// 양성: 대표 에셋 하나와 버전 하위 객체 하나, exposedVersion·version.id = 원본 id,
+// versioningEnabled 거짓, version.properties 대입(라이브러리 노출·moduleUsageMask·version.major —
+// minor는 기본), 그래프 노드·간선 수와 배치, 정규 순서(원본 노드·간선 차례를 거꾸로 해도 같은 결과,
+// 다시 정규화해도 같음).
+TEST(PlumeCook_ScriptSourceImports) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    SourceGraphShape shape;
+    shape.layout = true;
+    const String graph = SourceGraphText(env.system, shape);
+    shape.reversed = true;
+    const String reversed = SourceGraphText(env.system, shape);
+    constexpr StringView Properties =
+        "{\"libraryVisibility\": \"Library\", \"moduleUsageMask\": 3, \"version.major\": 2}";
+    const String text = SourceText(env.system, "\"properties\": {\"role\": \"Module\"}, ",
+                                   SourceVersionA, Properties, graph.View());
+    SourceRun run(env, text.View(), SourceAssetId(1));
+    REQUIRE(run.result);
+    REQUIRE(!run.context.output.IsNull());
+    const Guid id = SourceGuid(SourceVersionA);
+    REQUIRE(!(id == Guid{}));
+    CHECK(env.With<PlumeScript>(run.context.output, [&](PlumeScript& script) noexcept {
+        CHECK(script.role == PlumeScriptRole::Module);
+        CHECK(script.versions.Size() == 1);
+        CHECK(script.exposedVersion == id);
+        CHECK(!script.versioningEnabled);
+    }));
+    const ObjectHandle version = env.FirstVersion(run.context.output);
+    REQUIRE(!version.IsNull());
+    CHECK(env.With<PlumeScriptVersion>(version, [&](PlumeScriptVersion& value) noexcept {
+        CHECK(value.version.id == id);
+        CHECK(value.version.major == SourceMajor);
+        CHECK(value.version.minor == 0);
+        CHECK(value.libraryVisibility == PlumeLibraryVisibility::Library);
+        CHECK(value.moduleUsageMask == SourceUsageMask);
+        REQUIRE(value.graph.graphs.Size() == 1);
+        CHECK(value.graph.graphs[0].nodes.Size() == SourceModuleNodes);
+        CHECK(value.graph.graphs[0].edges.Size() == SourceModuleEdges);
+        REQUIRE(value.graphLayout.graphs.Size() == 1);
+        REQUIRE(value.graphLayout.graphs[0].nodes.Size() == SourceModuleNodes);
+        float sum = 0.0f;
+        for (const nodegraph::NodeLayout& node : value.graphLayout.graphs[0].nodes) {
+            CHECK(node.position.y == SourceLayoutY);
+            sum += node.position.x;
+        }
+
+        // 0 + 1 + … + 5 간격이다.
+        CHECK(sum == SourceLayoutStep * 15.0f);
+    }));
+
+    // 거꾸로 둔 원본도 같은 저장 그래프다.
+    const String reversedText = SourceText(env.system, "\"properties\": {\"role\": \"Module\"}, ",
+                                           SourceVersionA, Properties, reversed.View());
+    SourceRun other(env, reversedText.View(), SourceAssetId(2));
+    REQUIRE(other.result);
+    const String stored = SourceStoredGraph(env, version);
+    REQUIRE(!stored.IsEmpty());
+    CHECK(stored.View() == SourceStoredGraph(env, env.FirstVersion(other.context.output)).View());
+
+    // 다시 정규화해도 같다.
+    CHECK(env.With<PlumeScriptVersion>(version, [&](PlumeScriptVersion& value) noexcept {
+        CHECK(nodegraph::CanonicalizeGraphDocument(value.graph, &value.graphLayout, env.names,
+                                                   env.allocator)
+                  .IsOk());
+    }));
+    CHECK(stored.View() == SourceStoredGraph(env, version).View());
+}
+
+// properties·version.properties 생략을 받고, role Function·DynamicInput 원본(출력 노드 역할이
+// 같음)도 받는다.
+TEST(PlumeCook_ScriptSourceOptionalSections) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    {
+        const String graph = SourceGraphText(env.system, {});
+        const String text = SourceText(env.system, "", SourceVersionA, "", graph.View());
+        SourceRun run(env, text.View(), SourceAssetId(1));
+        REQUIRE(run.result);
+        CHECK(env.With<PlumeScript>(run.context.output, [&](PlumeScript& script) noexcept {
+            CHECK(script.role == PlumeScriptRole::Module);
+            CHECK(script.versions.Size() == 1);
+        }));
+        CHECK(env.With<PlumeScriptVersion>(
+            env.FirstVersion(run.context.output), [&](PlumeScriptVersion& value) noexcept {
+                CHECK(value.libraryVisibility == PlumeLibraryVisibility::Unexposed);
+                CHECK(value.moduleUsageMask == PlumeDefaultModuleUsageMask);
+                CHECK(value.graphLayout.graphs.Size() <= 1);
+            }));
+    }
+
+    const auto imports = [&](PlumeScriptRole role, StringView properties, uint64 asset) noexcept {
+        SourceGraphShape shape;
+        shape.outputRole = role;
+        const String graph = SourceGraphText(env.system, shape);
+        const String text = SourceText(env.system, properties, SourceVersionA, "", graph.View());
+        SourceRun run(env, text.View(), SourceAssetId(asset));
+        if (!run.result) {
+            return false;
+        }
+
+        bool same = false;
+        CHECK(env.With<PlumeScript>(
+            run.context.output, [&](PlumeScript& script) noexcept { same = script.role == role; }));
+        return same;
+    };
+
+    CHECK(imports(PlumeScriptRole::Function, "\"properties\": {\"role\": \"Function\"}, ", 2));
+    CHECK(imports(PlumeScriptRole::DynamicInput, "\"properties\": {\"role\": \"DynamicInput\"}, ",
+                  3));
+}
+
+// Text 칸: category·description·keywords·changeNote는 결정적 id의 Localized(원문 같음)이고 키
+// 대소문자를 무시하며(id는 정해진 철자), 재가져오기에서 같은 id, 필드마다 다른 id다.
+TEST(PlumeCook_ScriptSourceTexts) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    const String graph = SourceGraphText(env.system, {});
+    const String text = SourceText(env.system, "", SourceVersionA,
+                                   "{\"CATEGORY\": \"Forces\", \"description\": \"Adds gravity\", "
+                                   "\"keywords\": \"gravity force\", \"changeNote\": \"First\"}",
+                                   graph.View());
+    const AssetId asset = SourceAssetId(7);
+    SourceRun run(env, text.View(), asset);
+    REQUIRE(run.result);
+    TextId ids[4] = {};
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(run.context.output), [&](PlumeScriptVersion& value) noexcept {
+            CHECK(SourceTextIs(value.category, asset, "category", "Forces"));
+            CHECK(SourceTextIs(value.description, asset, "description", "Adds gravity"));
+            CHECK(SourceTextIs(value.keywords, asset, "keywords", "gravity force"));
+            CHECK(SourceTextIs(value.changeNote, asset, "changeNote", "First"));
+            ids[0] = SourceTextId(value.category);
+            ids[1] = SourceTextId(value.description);
+            ids[2] = SourceTextId(value.keywords);
+            ids[3] = SourceTextId(value.changeNote);
+        }));
+    for (usize left = 0; left < 4; ++left) {
+        for (usize right = left + 1; right < 4; ++right) {
+            CHECK(!(ids[left] == ids[right]));
+        }
+    }
+
+    // 재가져오기(원문 바꿈)도 같은 id다.
+    const String changed =
+        SourceText(env.system, "", SourceVersionA, "{\"category\": \"Physics\"}", graph.View());
+    SourceRun again(env, changed.View(), asset, run.context.output);
+    REQUIRE(again.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(run.context.output), [&](PlumeScriptVersion& value) noexcept {
+            CHECK(SourceTextIs(value.category, asset, "category", "Physics"));
+            CHECK(SourceTextId(value.category) == ids[0]);
+            CHECK(SourceTextIs(value.description, asset, "description", "Adds gravity"));
+        }));
+}
+
+// 재가져오기: 같은 에셋을 제자리 갱신하고(원본에 없는 칸은 지금 값), 같은 version.id면 같은 버전
+// 객체를 갱신하며 versioningEnabled는 다시 거짓이 된다. 다른 version.id면 기본값의 새 버전 객체,
+// 옛 객체는 지워지고 exposedVersion은 새 id다.
+TEST(PlumeCook_ScriptSourceReimport) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    const String graph = SourceGraphText(env.system, {});
+    const String first = SourceText(env.system, "", SourceVersionA,
+                                    "{\"deprecated\": true, \"moduleUsageMask\": 3}", graph.View());
+    SourceRun run(env, first.View(), SourceAssetId(1));
+    REQUIRE(run.result);
+    const ObjectHandle asset = run.context.output;
+    const ObjectHandle versionA = env.FirstVersion(asset);
+    REQUIRE(!versionA.IsNull());
+    CHECK(env.With<PlumeScript>(
+        asset, [&](PlumeScript& script) noexcept { script.versioningEnabled = true; }));
+
+    const String same =
+        SourceText(env.system, "", SourceVersionA, "{\"moduleUsageMask\": 5}", graph.View());
+    SourceRun again(env, same.View(), SourceAssetId(1), asset);
+    REQUIRE(again.result);
+    CHECK(again.context.output == asset);
+    CHECK(env.FirstVersion(asset) == versionA);
+    CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+        CHECK(script.versions.Size() == 1);
+        CHECK(!script.versioningEnabled);
+    }));
+    CHECK(env.With<PlumeScriptVersion>(versionA, [&](PlumeScriptVersion& value) noexcept {
+        CHECK(value.deprecated);
+        CHECK(value.moduleUsageMask == SourceOtherUsageMask);
+    }));
+
+    const String other = SourceText(env.system, "", SourceVersionB, "", graph.View());
+    SourceRun replaced(env, other.View(), SourceAssetId(1), asset);
+    REQUIRE(replaced.result);
+    const ObjectHandle versionB = env.FirstVersion(asset);
+    REQUIRE(!versionB.IsNull());
+    CHECK(!(versionB == versionA));
+    CHECK(!env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), versionA));
+    CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+        CHECK(script.versions.Size() == 1);
+        CHECK(script.exposedVersion == SourceGuid(SourceVersionB));
+    }));
+    CHECK(env.With<PlumeScriptVersion>(versionB, [&](PlumeScriptVersion& value) noexcept {
+        CHECK(value.version.id == SourceGuid(SourceVersionB));
+        CHECK(!value.deprecated);
+        CHECK(value.moduleUsageMask == PlumeDefaultModuleUsageMask);
+        CHECK(value.graph.graphs.Size() == 1);
+    }));
+}
+
+// 원본 형식 음성(detail 0): JSON 문법, 최상위 모양·키, format·formatVersion, properties·version·
+// version.properties 모양, version 없음·모르는 키, version.id 없음·Guid 아님·0, graph 없음·객체
+// 아님.
+TEST(PlumeCook_ScriptSourceRejectsShape) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    const String graph = SourceGraphText(env.system, {});
+    const StringView g = graph.View();
+    Allocator& a = env.system;
+    const StringView version = "\"version\": {\"id\": \"5c1e7a20-3b9d-4f62-8a41-0d7e93c5b2f1\"}, ";
+
+    CHECK(SourceRejects(env, "not json", 0));
+    CHECK(logs.Count(LogLevel::Error, SourceSyntaxTemplate) == 1);
+    CHECK(SourceRejects(env, "[1]", 0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "the top level is not an object").View()) == 1);
+    CHECK(SourceRejects(
+        env, SourceJoin(a, {SourceHead, "\"other\": 1, ", version, "\"graph\": ", g, "}"}).View(),
+        0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "the top level has an unknown key").View()) == 1);
+    CHECK(
+        SourceRejects(env,
+                      SourceJoin(a, {"{\"format\": \"rocks.plume-script\", \"formatVersion\": 1, ",
+                                     version, "\"graph\": ", g, "}"})
+                          .View(),
+                      0));
+    CHECK(SourceRejects(
+        env, SourceJoin(a, {"{\"formatVersion\": 1, ", version, "\"graph\": ", g, "}"}).View(), 0));
+    CHECK(SourceRejects(
+        env,
+        SourceJoin(a, {"{\"format\": \"rocks.plume-script-source\", \"formatVersion\": 2, ",
+                       version, "\"graph\": ", g, "}"})
+            .View(),
+        0));
+    CHECK(SourceRejects(env,
+                        SourceJoin(a, {"{\"format\": \"rocks.plume-script-source\", ", version,
+                                       "\"graph\": ", g, "}"})
+                            .View(),
+                        0));
+    CHECK(logs.CountWith(
+              LogLevel::Error, SourceInvalidTemplate,
+              SourceReason(a, "format must be rocks.plume-script-source version 1").View()) == 4);
+    CHECK(SourceRejects(
+        env,
+        SourceJoin(a, {SourceHead, "\"properties\": [1], ", version, "\"graph\": ", g, "}"}).View(),
+        0));
+    CHECK(SourceRejects(
+        env, SourceJoin(a, {SourceHead, "\"version\": 1, \"graph\": ", g, "}"}).View(), 0));
+    CHECK(SourceRejects(env, SourceJoin(a, {SourceHead, "\"graph\": ", g, "}"}).View(), 0));
+    CHECK(SourceRejects(env, SourceJoin(a, {SourceHead, version, "\"graph\": 1}"}).View(), 0));
+    CHECK(
+        SourceRejects(env, SourceJoin(a, {SourceHead, version, "\"properties\": {}}"}).View(), 0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "properties and version must be objects and graph a "
+                                         "graph document")
+                             .View()) == 5);
+    CHECK(SourceRejects(env, SourceText(a, "", SourceVersionA, "[1]", g).View(), 0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "version.properties must be an object").View()) == 1);
+    CHECK(SourceRejects(
+        env,
+        SourceJoin(a, {SourceHead,
+                       "\"version\": {\"id\": \"5c1e7a20-3b9d-4f62-8a41-0d7e93c5b2f1\", \"other\": "
+                       "1}, \"graph\": ",
+                       g, "}"})
+            .View(),
+        0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "version has an unknown key").View()) == 1);
+    CHECK(SourceRejects(
+        env, SourceJoin(a, {SourceHead, "\"version\": {}, \"graph\": ", g, "}"}).View(), 0));
+    CHECK(SourceRejects(
+        env, SourceJoin(a, {SourceHead, "\"version\": {\"id\": 1}, \"graph\": ", g, "}"}).View(),
+        0));
+    CHECK(SourceRejects(env, SourceText(a, "", "nope", "", g).View(), 0));
+    CHECK(SourceRejects(
+        env, SourceText(a, "", "00000000-0000-0000-0000-000000000000", "", g).View(), 0));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "version.id must be a non-zero guid").View()) == 4);
+}
+
+// 속성 음성(detail = 키 번호, version.properties는 properties 다음 번호): 쓸 수 없는 칸(대소문자
+// 무시), 모르는 칸·값 대입 실패, 값 종류, Text 칸 값이 문자열 아님. 쓰기 전에 모두 검사한다.
+TEST(PlumeCook_ScriptSourceRejectsProperties) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    const String graph = SourceGraphText(env.system, {});
+    const StringView g = graph.View();
+    Allocator& a = env.system;
+    const auto script = [&](StringView properties, StringView versionProperties,
+                            uint64 detail) noexcept {
+        return SourceRejects(
+            env, SourceText(a, properties, SourceVersionA, versionProperties, g).View(), detail);
+    };
+
+    CHECK(script("\"properties\": {\"versions\": 1}, ", "", 1));
+    CHECK(script("\"properties\": {\"role\": \"Module\", \"ExposedVersion\": \"x\"}, ", "", 2));
+    CHECK(script("\"properties\": {\"versioningEnabled\": true}, ", "", 1));
+    CHECK(script("\"properties\": {\"liveConstants[0].name\": \"x\"}, ", "", 1));
+    CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"graph\": 1}", 2));
+    CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"graphLayout.graphs\": 1}", 2));
+    CHECK(script("", "{\"deprecated\": true, \"Version.ID\": \"x\"}", 2));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "a property is reserved").View()) == 7);
+
+    CHECK(script("\"properties\": {\"role\": \"Module\", \"noSuchField\": 1}, ", "", 2));
+    CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"noSuchField\": 1}", 2));
+    CHECK(script("", "{\"deprecated\": true, \"moduleUsageMask\": \"many\"}", 2));
+    CHECK(script("\"properties\": {\"role\": \"Nope\"}, ", "", 1));
+    CHECK(logs.Count(LogLevel::Error, SourcePropertyTemplate) == 4);
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "a property assignment does not apply").View()) == 4);
+
+    CHECK(script("\"properties\": {\"role\": [1]}, ", "", 1));
+    CHECK(script("", "{\"deprecated\": null}", 1));
+    CHECK(logs.CountWith(
+              LogLevel::Error, SourceInvalidTemplate,
+              SourceReason(a, "a property value is not a string, number or bool").View()) == 2);
+    CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"description\": 1}", 2));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "a text property value is not a string").View()) == 1);
+}
+
+// 그래프 음성(detail 0): 그래프 텍스트 오류, 검증 오류(모르는 핀, 꺼진 출력 노드 GI13), 종류
+// 검사(모르는 노드 종류 — 공통 불변식은 미해석으로 두지만 원본은 막는다), 역할 검사(role이 단계
+// 역할, 출력 노드 0개·2개, 출력 노드 역할이 role과 다름).
+TEST(PlumeCook_ScriptSourceRejectsGraph) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    plume_compiler_test::PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    Allocator& a = env.system;
+    const String graph = SourceGraphText(a, {});
+    const auto rejects = [&](StringView properties, StringView graphText) noexcept {
+        return SourceRejects(env, SourceText(a, properties, SourceVersionA, "", graphText).View(),
+                             0);
+    };
+
+    CHECK(rejects("", "{\"format\": \"rocks.graph-document\"}"));
+    CHECK(logs.Count(LogLevel::Error, SourceGraphLineTemplate) >= 1);
+    CHECK(
+        rejects("", SourceReplace(a, graph.View(), "\"Plume.MapSet\"", "\"Plume.NoSuch\"").View()));
+    CHECK(logs.CountWith(LogLevel::Error, SourceUnknownTypeTemplate,
+                         "Path=Test.rplumescript;Node=504c554d-4543-504e-0000-000000000005;"
+                         "Type=Plume.NoSuch;") == 1);
+    CHECK(rejects("", SourceReplace(a, graph.View(), "\"Result\"", "\"NoSuchPin\"").View()));
+    const uint32 nodeErrors = logs.Count(LogLevel::Error, SourceGraphNodeTemplate);
+    CHECK(nodeErrors >= 1);
+    SourceGraphShape disabled;
+    disabled.disabledOutput = true;
+    CHECK(rejects("", SourceGraphText(a, disabled).View()));
+    CHECK(logs.Count(LogLevel::Error, SourceGraphNodeTemplate) > nodeErrors);
+
+    CHECK(rejects("\"properties\": {\"role\": \"ParticleUpdate\"}, ", graph.View()));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "role must be Module, Function or DynamicInput").View()) ==
+          1);
+    SourceGraphShape none;
+    none.outputs = 0;
+    CHECK(rejects("", SourceGraphText(a, none).View()));
+    SourceGraphShape two;
+    two.outputs = 2;
+    CHECK(rejects("", SourceGraphText(a, two).View()));
+    CHECK(logs.CountWith(
+              LogLevel::Error, SourceInvalidTemplate,
+              SourceReason(a, "the main graph must have exactly one enabled output node").View()) ==
+          2);
+    SourceGraphShape function;
+    function.outputRole = PlumeScriptRole::Function;
+    CHECK(rejects("", SourceGraphText(a, function).View()));
+    CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
+                         SourceReason(a, "the output node role is not the script role").View()) ==
+          1);
+}
+
+// 할당 실패는 OutOfMemory이고 진단을 남기지 않는다(어느 시도에서 실패해도 — 끝내 성공한다).
+TEST(PlumeCook_ScriptSourceAllocationFailure) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    const String graph = SourceGraphText(env.system, {});
+    const String text =
+        SourceText(env.system, "\"properties\": {\"role\": \"Module\"}, ", SourceVersionA,
+                   "{\"category\": \"Forces\", \"deprecated\": true}", graph.View());
+    usize failures = 0;
+    bool succeeded = false;
+    for (uint64 attempt = 1; attempt <= SourceAllocationAttempts && !succeeded; ++attempt) {
+        env.failing.FailOnAttempt(attempt);
+        SourceRun run(env, text.View(), SourceAssetId(attempt));
+        env.failing.DisableFailure();
+        if (run.result) {
+            succeeded = true;
+            CHECK(env.With<PlumeScriptVersion>(
+                env.FirstVersion(run.context.output),
+                [&](PlumeScriptVersion& value) noexcept { CHECK(value.deprecated); }));
+        } else {
+            ++failures;
+            CHECK(run.result.Error() == ErrorCode::OutOfMemory);
+            CHECK(run.context.failCode == AssetDiagnosticCode::None);
+        }
+    }
+
+    CHECK(succeeded && failures > 0);
+}
+
+// 등록: 이름 plume_script_source·확장자 rplumescript·출력 PlumeScript로 표에 오르고, state null은
+// InvalidArgument다.
+TEST(PlumeCook_ScriptSourceRegisters) {
+    SourceEnv env;
+    REQUIRE(env.ready);
+    PlumeScriptSourceImporter importer;
+    AssetImporterTable table(env.allocator, env.types);
+    Array<AssetImporterRegistration> tokens(env.allocator);
+    REQUIRE(RegisterPlumeScriptSourceImporter(&importer, table, tokens));
+    CHECK(tokens.Size() == 1);
+    CHECK(table.FindByName("plume_script_source") == &importer);
+    CHECK(table.FindByExtension("rplumescript") == &importer);
+    CHECK(importer.Info().outputType == GeneratedType<PlumeScript>::Id());
+    CHECK(importer.Info().version == PlumeScriptSourceImporterVersion);
+    auto none = RegisterPlumeScriptSourceImporter(nullptr, table, tokens);
+    CHECK(!none && none.Error() == ErrorCode::InvalidArgument);
+}
+
+} // namespace rocks::plume_cook_test
+
+#endif

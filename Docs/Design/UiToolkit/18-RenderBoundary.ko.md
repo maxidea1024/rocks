@@ -84,7 +84,7 @@ ui::Application ── Paint ──► PaintList ──► DrawBatch
   - (4) pass 안 `CopyPassTarget`이 실패하면(크기·형식 불일치 등) 그 흐림 그리기를 건너뛰되 조용히 넘기지 않는다(2026-12-09). 렌더러의 첫 실패만 그 pass의 실패 수와 첫 오류를 Error 한 줄로 남기고, 모든 실패를 `UiLaneRenderer::BackdropCopyFailures()`(원자 누계 — 병렬 기록 함수가 센다)로 센다(2026-12-11 리뷰 반영 — 크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼 Error가 쌓였다). BlurToBuffer의 되돌림 복사 실패도 센다.
     - 조사(2026-12-09): 11-25에 "실제 창에서 배경 흐림이 안 된다"로 남긴 항목은 지금 재현되지 않는다. UiDemo 창을 Effects 탭으로 띄워 PrintWindow로 찍으면 흐림이 스냅샷과 같다. 원인은 위 창 대상 규칙의 스왑 체인 크기 맞춤(11-27) 전 "UI 프레임 크기 ≠ 스왑 체인 크기"로 복사가 InvalidArgument였고, 그 실패가 조용히 건너뛰어져 보이지 않았던 것으로 본다(형식은 둘 다 RGBA8UnormSrgb).
     - 시험: UiDemo self-test `VerifyWindowPresents`가 숨은 창의 실제 스왑 체인(D3D11 WARP)에 색 상자와 BlurBackdrop 상자를 그린 UI 그래프를 실행하고, present 1회와 `BackdropCopyFailures()`가 늘지 않음을 본다.
-- 정점·index: 1차는 대상마다 `graph` 버퍼 생성 + 업로드로 매 프레임 전체를 올린다. 지금의 바뀐 범위 갱신(대상별 지속 버퍼 + 바뀐 범위만 arena 복사)은 후속이다(UR3 예산 측정 때 판단).
+- 정점·index: 1차는 대상마다 `graph` 버퍼 생성 + 업로드로 매 프레임 전체를 올린다. 지금의 바뀐 범위 갱신(대상별 지속 버퍼 + 바뀐 범위만 arena 복사)은 후속이다(50장 UB3 후보 — 예산 측정에서 렌더 lane이나 GPU가 넘고 원인이 업로드일 때 판단).
 - 다른 처리기(Sandbox `ScreenRenderer`)도 같은 함수로 UI pass를 더한다.
 
 **`UiFramePacket`.** `ROCKS_LANE_TRANSFERABLE` 등록 타입이다(`Meta/LaneTransfer.h`). 장면 packet은 packet 소멸자가 부순다: RenderLane `SubmitFrame`이 프레임 함수 값을 slot 반환(`FinishFrame`) 전에 부수므로(RenderBase 5.3절 "프레임 packet 수명", 829719a3e) 그때까지 프레임 arena가 유효하다. 동기화 전에는 값을 slot 반환 뒤에 부숴 프레임 함수가 그리기 직후 `ReleaseScenes`를 부르는 우회를 두었고, 렌더 수정이 들어와 지웠다(`ReleaseScenes`는 소멸·이동 대입이 쓰는 private이다).

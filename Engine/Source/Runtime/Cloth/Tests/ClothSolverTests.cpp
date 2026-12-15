@@ -167,7 +167,8 @@ struct SolverTestDirect {
 } // namespace
 
 // 영향 셋 정점은 마지막 영향부터 더한다: (−1e8 + 1e8) + 1 = 1(앞에서부터면 0). 영향 둘 정점은
-// 회전·이동 본의 가중 합이고 componentToSolver scale 2다. 법선도 같은 합 뒤 정규화다.
+// 회전·이동 본의 가중 합이고 componentToWorld scale 2다(solver 원점 0·배율 1). 법선도 같은 합 뒤
+// 정규화다.
 TEST(ClothSolver_SkinSumsInfluencesInReverse) {
     SystemAllocator allocator;
     ClothingData data(allocator);
@@ -201,7 +202,7 @@ TEST(ClothSolver_SkinSumsInfluencesInReverse) {
         Mat4::FromRows(Vec4(0.0f, 1.0f, 0.0f, 0.0f), Vec4(-1.0f, 0.0f, 0.0f, 0.0f),
                        Vec4(0.0f, 0.0f, 1.0f, 0.0f), Vec4(0.0f, 0.0f, 0.0f, 1.0f))};
     ClothSolverFrame frame = SolverTestFrame(bones, 4, 0.0f);
-    frame.componentToSolver.scale = Vec3(2.0f, 2.0f, 2.0f);
+    frame.componentToWorld.scale = Vec3d(2.0, 2.0, 2.0);
 
     ClothSolver solver(allocator);
     auto cloth = solver.AddCloth(data, frame);
@@ -212,7 +213,10 @@ TEST(ClothSolver_SkinSumsInfluencesInReverse) {
 
     Vec3 skinned[2];
     Vec3 normals[2];
-    cloth_solver::SkinLod(data, mesh, frame, Span<Vec3>(skinned, 2), Span<Vec3>(normals, 2));
+    const Transform3f componentToSolver = cloth_solver::ComponentToSolver(
+        frame.componentToWorld, frame.solverOrigin, frame.solverScale);
+    cloth_solver::SkinLod(data, mesh, frame, componentToSolver, Span<Vec3>(skinned, 2),
+                          Span<Vec3>(normals, 2));
     CHECK(skinned[0] == expected[0] && skinned[1] == expected[1]);
     CHECK(normals[0] == cloth_math::GetSafeNormal(Vec3(0.0f, 0.0f, 6.0f)));
     CHECK(normals[1] == cloth_math::GetSafeNormal(Vec3(0.5f, 1.5f, 0.0f)));
@@ -278,7 +282,7 @@ TEST(ClothSolver_MassModesAndKinematicParticles) {
     SystemAllocator allocator;
     const Mat4 bones[] = {Mat4::Identity()};
     ClothSolverFrame frame = SolverTestFrame(bones, 1, 0.0f);
-    frame.componentToSolver.scale = Vec3(2.0f, 2.0f, 2.0f);
+    frame.componentToWorld.scale = Vec3d(2.0, 2.0, 2.0);
     const float maxDistances[] = {0.05f, 0.1f, 0.2f, SolverTestFree, SolverTestFree};
 
     // scale 2 정사각형: 삼각형마다 면적 200, 전체 400이다.
@@ -630,6 +634,47 @@ TEST(ClothSolver_ZeroDeltaKeepsParticles) {
     for (const Vec3& position : solver.Positions(0)) {
         CHECK(position.IsFinite());
     }
+}
+
+// Update 자리가 아닌 Step(delta 0 ∧ LOD 그대로 — 9.8.3절)은 상태를 바꾸지 않는다: 본을 옮긴 delta 0
+// Step을 끼운 진행이 끼우지 않은 진행과 같은 bit다(고정 입자 보간·skin 속도가 지난 진행의 skin에서
+// 출발한다).
+TEST(ClothSolver_IdleStepChangesNothing) {
+    SystemAllocator allocator;
+    ClothingData data(allocator);
+    REQUIRE(SolverTestPrepare(data));
+    data.sharedConfig.subdivisionCount = 2;
+    const float maxDistances[] = {0.0f, SolverTestFree, SolverTestFree, SolverTestFree};
+    REQUIRE(SolverTestAddLod(data, allocator, Span<const Vec3>(SolverTestSquare, 4),
+                             Span<const uint32>(SolverTestSquareIndices, 6),
+                             Span<const float>(maxDistances, 4)));
+    const Mat4 rest[] = {Mat4::Identity()};
+    const Mat4 raised[] = {Mat4::Translation(Vec3(0.0f, 0.0f, 5.0f))};
+    const Mat4 elsewhere[] = {Mat4::Translation(Vec3(3.0f, 0.0f, 40.0f))};
+    const ClothSolverFrame first = SolverTestFrame(rest, 1, SolverTestDelta);
+    const ClothSolverFrame next = SolverTestFrame(raised, 1, SolverTestDelta);
+    const ClothSolverFrame idle = SolverTestFrame(elsewhere, 1, 0.0f);
+
+    ClothSolver plain(allocator);
+    ClothSolver paused(allocator);
+    ClothSolver* const solvers[] = {&plain, &paused};
+    for (ClothSolver* solver : solvers) {
+        REQUIRE(solver->AddCloth(data, first));
+        REQUIRE(solver->SetActiveLod(0, 0));
+        REQUIRE(solver->Step(first));
+    }
+
+    REQUIRE(paused.Step(idle));
+    CHECK(paused.LastIterationCount() == 0 && paused.LastSubstepCount() == 0);
+    for (uint32 step = 0; step < 2; ++step) {
+        REQUIRE(plain.Step(next));
+        REQUIRE(paused.Step(next));
+        CHECK(SolverTestSame(paused.Positions(0), plain.Positions(0)));
+        CHECK(SolverTestSame(paused.Normals(0), plain.Normals(0)));
+    }
+
+    // 고정 입자는 지난 진행 skin(0)에서 새 skin(5)으로 보간해 따라간다.
+    CHECK(plain.Positions(0)[0] == SolverTestSquare[0] + Vec3(0.0f, 0.0f, 5.0f));
 }
 
 // 평면 격자의 법선은 감김 반대(−z) 단위 벡터이고 쓰이지 않은 정점은 0이다.
