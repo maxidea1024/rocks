@@ -60,23 +60,23 @@ UE 기본값 그대로다. `ClothWeightedValue{low, high}`(UE `FChaosClothWeight
 | 무리 | 칸(기본값) |
 |---|---|
 | 질량 | `massMode` `ClothMassMode`(`Density` — 열거 `UniformMass`·`TotalMass`·`Density`), `uniformMass`(0.00015 kg), `totalMass`(0.5), `density`(0.35 kg/m²), `minPerParticleMass`(0.0001) |
-| 탄성 | `edgeStiffnessWeighted`(1, 1), `bendingStiffnessWeighted`(1, 1), `useBendingElements`(거짓), `bucklingRatio`(0), `bucklingStiffnessWeighted`(1, 1), `flatnessRatio`(0, 1), `areaStiffnessWeighted`(1, 1), `volumeStiffness`(0) |
+| 탄성 | `edgeStiffnessWeighted`(1, 1), `bendingStiffnessWeighted`(1, 1), `useBendingElements`(거짓), `bucklingRatio`(0), `bucklingStiffnessWeighted`(1, 1), `flatnessRatio`(0, 1), `areaStiffnessWeighted`(1, 1), `volumeStiffness`(0 — UE 미사용, 1.3절) |
 | tether | `tetherStiffness`(1, 1), `tetherScale`(1, 1), `useGeodesicDistance`(참) |
-| 모양 | `shapeTargetStiffness`(0) |
+| 모양 | `shapeTargetStiffness`(0 — UE 미사용, 1.3절) |
 | 충돌 | `collisionThickness`(1 cm), `frictionCoefficient`(0.8), `useCcd`(거짓 — UE `bUseCCD`. 숨은 칸 `bUseContinuousCollisionDetection`은 들이지 않는다), `useSelfCollisions`(거짓), `selfCollisionThickness`(2), `selfCollisionFriction`(0), `useSelfIntersections`(거짓), `useSelfCollisionSpheres`(거짓), `selfCollisionSphereRadius`(0.5), `selfCollisionSphereStiffness`(1), `selfCollisionSphereRadiusCullMultiplier`(1), `useLegacyBackstop`(거짓) |
 | 감쇠 | `dampingCoefficient`(0.01), `localDampingCoefficient`(0) |
 | 공기 | `usePointBasedWindModel`(거짓), `drag`(0.035, 1), `enableOuterDrag`(거짓), `outerDrag`(0.035, 1), `lift`(0.035, 1), `enableOuterLift`(거짓), `outerLift`(0.035, 1) |
 | 중력 | `useGravityOverride`(거짓), `gravityScale`(1), `gravity`(0, 0, −980.665 cm/s²) |
 | 압력 | `pressure`(0, 1) |
 | anim drive | `animDriveStiffness`(0, 1), `animDriveDamping`(0, 1) |
-| 관성 | `velocityScaleSpace`(UE `EChaosSoftsSimulationSpace` — 기본 `ReferenceBoneSpace`. 값 목록은 CX1에서 원본을 확인해 옮긴다), `linearVelocityScale`(0.75, 0.75, 0.75), `enableLinearVelocityClamping`(거짓), `maxLinearVelocity`(1000, 1000, 1000 cm/s), `enableLinearAccelerationClamping`(거짓), `maxLinearAcceleration`(60000 ×3), `angularVelocityScale`(0.75), `enableAngularVelocityClamping`(거짓), `maxAngularVelocity`(200), `enableAngularAccelerationClamping`(거짓), `maxAngularAcceleration`(12000), `fictitiousForcesModel` `ClothFictitiousForces`(`FullScale` — 열거 `None`·`Legacy`·`AppliedScale`·`FullScale`, `CC/Public/ChaosCloth/ChaosClothingSimulationSolver.h:24–34`), `fictitiousAngularScale`(1) |
-| 들이지 않는 기능 칸 | `useTetrahedralConstraints`·`useThinShellVolumeConstraints`(거짓 — 켜면 Warning `ClothFeatureUnsupported` 한 번, 그 구속 없이 진행. 1.3절) |
+| 관성 | `velocityScaleSpace` `ClothSimulationSpace`(UE `EChaosSoftsSimulationSpace` — `WorldSpace` 0·`ComponentSpace` 1·`ReferenceBoneSpace` 2, `C/Public/Chaos/SoftsSimulationSpace.h:8–17`. 기본 `ReferenceBoneSpace`), `linearVelocityScale`(0.75, 0.75, 0.75), `enableLinearVelocityClamping`(거짓), `maxLinearVelocity`(1000, 1000, 1000 cm/s), `enableLinearAccelerationClamping`(거짓), `maxLinearAcceleration`(60000 ×3), `angularVelocityScale`(0.75), `enableAngularVelocityClamping`(거짓), `maxAngularVelocity`(200), `enableAngularAccelerationClamping`(거짓), `maxAngularAcceleration`(12000), `fictitiousForcesModel` `ClothFictitiousForces`(`FullScale` — 열거 `None`·`Legacy`·`AppliedScale`·`FullScale`, `CC/Public/ChaosCloth/ChaosClothingSimulationSolver.h:24–34`), `fictitiousAngularScale`(1) |
+| UE skeletal 경로가 읽지 않는 칸 | `useTetrahedralConstraints`·`useThinShellVolumeConstraints`(거짓), 위의 `volumeStiffness`·`shapeTargetStiffness` — 기본값과 다르면 Warning `ClothFeatureUnsupported` 한 번, 그 구속 없이 진행(UE와 같은 결과 — 1.3절) |
 
 단위는 UE와 같은 cm·kg·s다(좌표·단위 절대 규칙). Jolt를 거치지 않으므로(3.1절) m 변환이 없다.
 
 ### 2.5 `ClothSharedConfig`(UE `UChaosClothSharedSimConfig` — `ChaosClothConfig.h:545–628`)
 
-`iterationCount`(1 — 60 fps 기준 반복 수), `maxIterationCount`(10), `subdivisionCount`(1 — substep 수), `useLocalSpaceSimulation`(참), `useXpbdConstraints`(거짓 — 1.3절 Warning). UE EditorOnly 옛 칸(공유 감쇠·중력·자기 충돌 반경)은 들이지 않는다(UE가 천별 설정으로 옮겼다).
+`iterationCount`(1 — 60 fps 기준 반복 수), `maxIterationCount`(10), `subdivisionCount`(1 — substep 수), `useLocalSpaceSimulation`(참 — UE 5.8은 이 칸을 읽지 않고 늘 solver 공간에서 진행한다(1.5절). 거짓이면 Warning `ClothFeatureUnsupported` 한 번, 지역 공간으로 진행), `useXpbdConstraints`(거짓 — UE 미사용, 켜면 Warning. 1.3절). UE EditorOnly 옛 칸(공유 감쇠·중력·자기 충돌 반경)은 들이지 않는다(UE가 천별 설정으로 옮겼다).
 
 ### 2.6 섹션 바인딩과 렌더 매핑
 
