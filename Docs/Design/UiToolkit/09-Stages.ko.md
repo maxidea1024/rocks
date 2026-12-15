@@ -12,6 +12,8 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 | UT5 | UiWidget·UiScreens: Widget·slot 객체·UserWidget·WidgetTree·WidgetAsset·결합 표·검증·Widget 풀·화면 layer(UiWorld 연동)·화면 스택·입력 라우터·입력 장치 전환, Designer 기초(palette·hierarchy·canvas·Inspector 재사용) | UT4, CB1·CB3 | UV7, UV9 화면 부분, 전체 계획 21.5절 HUD·menu·설정 sample | M3 착수 · M4 완료 |
 | UT6 | 완성: ViewModel 바인딩·UI 애니메이션·서식 텍스트·Widget 층 엔트리 목록·월드 공간 Widget·cache/retained panel 활용·곡선·타임라인 Element·코드 편집 Element·접근성(PW8)·전문 Designer | UT5 | 전체 계획 21.5절 필수 sample 5종·14.9절 MAT 시험·B12 | M5–M6 |
 
+**UT2 판정(49장, 2026-12-15).** UT1은 완료다(9.1절). UT2는 PW1–PW7(Win64)·TextLayout·UiRender·SVG·핵심·게임 스타일(UV8)·UV5 대부분이 통과이고, 빈자리 셋(거리장 글자 그리기 FT6, UV5 줄바꿈 위치·IME 조합 중 줄바꿈, UV6 GPU 픽셀 비교)을 49장 UO1–UO3로 채운 뒤 완료로 적는다.
+
 그래프 편집 화면은 [노드 그래프](../NodeGraph/14-Stages.ko.md) 단계 NG5–NG7이다. NG5는 UT3과 EditorBackend Transaction(UT4의 headless 부분, 노드 그래프 NG4) 뒤에, NG6은 공용 2D 격자([공간 색인](../SpatialIndex.ko.md) 5.3절) 뒤에 착수한다.
 
 ### 9.1 선행 구현 재작업(UW 단계, 2026-11-25)
