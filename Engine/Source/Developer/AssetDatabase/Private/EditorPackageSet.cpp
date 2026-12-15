@@ -3025,8 +3025,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     // 31-GroupDuplicate.ko.md 16.39.2절 G3·G4). 묶음이 없으면 함께 복사한 다른 에셋을 가리키는
     // 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있으면 거부하지 않는다: 값 그래프
     // 사본(prefab·레벨)을 Hard로 가리키는 값(배치·중첩 — 원형 기준 Entity 값과 해석 키)을 바꿀 수
-    // 있는지는 복사하는 대표의 복제 hook이 판정한다(prefab hook은 묶음 기록으로 바꾸고, 레벨 hook은
-    // PA1f3c까지 거부한다 — 16.39.2절 G4).
+    // 있는지는 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치는 묶음 기록으로 바꾸고,
+    // 레벨 hook은 묶음 레벨 행을 PA1f3c2까지 거부한다 — 16.39.2절 G4·G9).
     if (valueGraph && duplicate->group == nullptr) {
         for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
             bool copied = false;

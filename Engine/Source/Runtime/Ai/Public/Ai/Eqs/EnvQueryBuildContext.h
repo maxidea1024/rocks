@@ -75,6 +75,12 @@ public:
     // 어긋나면 위와 같은 Error 뒤 InvalidArgument.
     Result<void> CheckActorClass(const Guid& actorClass, StringView field) const noexcept;
 
+    // 클래스 id를 검사한다: TypeRegistry에 있고 base 파생이어야 한다(0도 오류 — 12.6절 개정 49).
+    // 어긋나면 위와 같은 Error 뒤 InvalidArgument.
+    // 예: context.CheckDerivedClass(volumeClass, TypeIdOf<Volume>(), "volumeClass");
+    Result<void> CheckDerivedClass(const Guid& type, const Guid& base,
+                                   StringView field) const noexcept;
+
     ObjectRegistry& Assets() const noexcept {
         return assets_;
     }

@@ -144,6 +144,12 @@ protected:
                                             eqs_trace::EqsTraceMode::Discard);
             }
         }
+
+        if (projection.mode == EnvQueryTrace::GeometryByChannel ||
+            projection.mode == EnvQueryTrace::GeometryByProfile) {
+            eqs_trace::RunPhysProjection(query, projection, points,
+                                         eqs_trace::EqsTraceMode::Discard);
+        }
     }
 
     // 점을 item으로 더한다(UE StoreNavPoints).
@@ -346,9 +352,7 @@ protected:
             if (auto searched = navigation->SearchPathingDistance(context, distance, reach,
                                                                   agent.Value(), searchFilter);
                 !searched) {
-                if (searched.Error() == ErrorCode::OutOfMemory) {
-                    query.FailStorage(searched.Error());
-                }
+                (void)eqs_trace::ReportEqsNavQuery(query, "path distance search", searched);
 
                 return;
             }
@@ -359,11 +363,12 @@ protected:
                 if (!reached && point.polyRef != InvalidNavPolyRef) {
                     // 다른 높이의 다각형에 다시 투영해 본다(UE ProjectPointMulti).
                     const Vec3d probe(point.location.x, point.location.y, context.z);
-                    if (navigation
-                            ->ProjectPointMulti(probe, extent, probe.z - projection.projectDown,
-                                                probe.z + projection.projectUp, hits, agent.Value(),
-                                                searchFilter)
-                            .IsOk()) {
+                    if (eqs_trace::ReportEqsNavQuery(
+                            query, "multi-height projection",
+                            navigation->ProjectPointMulti(probe, extent,
+                                                          probe.z - projection.projectDown,
+                                                          probe.z + projection.projectUp, hits,
+                                                          agent.Value(), searchFilter))) {
                         for (const NavLocation& hit : hits) {
                             if (reach.Find(hit.polyRef) != nullptr) {
                                 point = hit;
@@ -471,17 +476,44 @@ public:
     EnvQueryPointSpacingMethod spacing = EnvQueryPointSpacingMethod::BySpaceBetween;
     Guid circleCenter;
     eqs_trace::EnvTraceRuntime circleTrace;
+    bool ignoreContextActors = false;
     bool defineArc = false;
 
 private:
     // 원 중심에서 후보 점을 trace한다(UE GenerateItemsForCircle — 12.5절).
     void TraceCircle(EnvQueryInstance& query, const Vec3d& center,
                      Array<NavLocation>& points) const noexcept {
-        if (circleTrace.mode == EnvQueryTrace::Navigation) {
+        // 물리 trace는 중심 context Actor를 무시할 수 있다(UE ContextActorsToIgnore…).
+        Array<ObjectHandle> ignored(query.ScratchAllocator());
+        if (ignoreContextActors && circleTrace.mode != EnvQueryTrace::Navigation &&
+            circleTrace.mode != EnvQueryTrace::None) {
+            (void)query.PrepareContext(circleCenter, ignored);
+        }
+
+        const Span<const ObjectHandle> ignoredView(ignored.Data(), ignored.Size());
+        switch (circleTrace.mode) {
+        case EnvQueryTrace::Navigation:
+        case EnvQueryTrace::NavigationOverLedges: {
             const Optional<NavAgentProperties> agent = eqs_trace::FindEqsNavAgent(query, Guid{});
-            if (agent.HasValue()) {
-                eqs_trace::RunNavRaycasts(query, agent.Value(), circleTrace, center, points);
+            if (!agent.HasValue()) {
+                break;
             }
+
+            if (circleTrace.mode == EnvQueryTrace::Navigation) {
+                eqs_trace::RunNavRaycasts(query, agent.Value(), circleTrace, center, points);
+            } else {
+                eqs_trace::RunRaycastsOnNavHitOnlyWalls(query, agent.Value(), circleTrace, center,
+                                                        points, ignoredView);
+            }
+
+            break;
+        }
+        case EnvQueryTrace::GeometryByChannel:
+        case EnvQueryTrace::GeometryByProfile:
+            eqs_trace::RunPhysRaycasts(query, circleTrace, center, points, ignoredView);
+            break;
+        case EnvQueryTrace::None:
+            break;
         }
     }
 
@@ -998,6 +1030,7 @@ EnvQueryGeneratorOnCircle::CreateRuntimeGenerator(EnvQueryBuildContext& context)
 
             runtime.spacing = pointOnCircleSpacingMethod;
             runtime.circleCenter = circleCenter;
+            runtime.ignoreContextActors = ignoreAnyContextActorsWhenGeneratingCircle;
             runtime.defineArc = defineArc;
             auto copied = CopyEqs(
                 allocator, runtime.circleRadius, circleRadius, runtime.spaceBetween, spaceBetween,

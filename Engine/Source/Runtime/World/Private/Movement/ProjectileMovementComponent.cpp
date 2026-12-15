@@ -536,4 +536,10 @@ void ProjectileMovementComponent::OnTick(const TickContext& context) noexcept {
     UpdateComponentVelocity();
 }
 
+uint32 ProjectileMovementComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                             void* user) noexcept {
+    const uint32 changed = RemapRegenerationHandle(homingTarget_, remap, user);
+    return changed + MovementComponent::RemapRegenerationHandles(remap, user);
+}
+
 } // namespace rocks

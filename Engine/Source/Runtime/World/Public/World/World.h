@@ -826,6 +826,24 @@ public:
     // 오류: Tick·hook 안 Busy, remap이 null이면 InvalidArgument.
     Result<uint32> RemapRegeneratedHandles(ActorRegenerationRemap remap, void* user) noexcept;
 
+    // World 장부 밖 객체(LocalPlayer 등)의 native handle을 옮길 listener를 더한다·지운다(28장
+    // 32.65절 c5d2-D3). RemapRegeneratedHandles가 장부를 돈 뒤 더한 순서로 listener(owner, remap,
+    // user)를 부르고 바꾼 수를 더한다. 그 객체를 가진 쪽(GameInstance 등)이 World에 붙을 때 더하고
+    // 떨어질 때 지운다 — owner는 그동안 살아 있어야 한다.
+    // 오류: listener가 null이면 InvalidArgument, 같은 (listener, owner)가 이미 있으면
+    // AlreadyExists, 지울 것이 없으면 NotFound, 옮기는 중(listener 안)이면 Busy, 할당 실패
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   static uint32 MovePlayers(void* owner, ActorRegenerationRemap remap, void* user) noexcept {
+    //       return static_cast<Players*>(owner)->Remap(remap, user);
+    //   }
+    //   (void)world.AddRegenerationHandleListener(&MovePlayers, &players);
+    Result<void> AddRegenerationHandleListener(RegenerationHandleListener listener,
+                                               void* owner) noexcept;
+    Result<void> RemoveRegenerationHandleListener(RegenerationHandleListener listener,
+                                                  void* owner) noexcept;
+
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
     // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
     // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록 안 번호다 — 같은
@@ -2595,6 +2613,14 @@ private:
     Array<ObjectHandle> pendingComponentStart_;
     Array<ObjectHandle> destroyActors_;
     Array<ObjectHandle> destroyComponents_;
+    // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 28장 32.65절 c5d2-D3).
+    struct RegenerationListenerEntry {
+        RegenerationHandleListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<RegenerationListenerEntry> regenerationListeners_;
+    // RemapRegeneratedHandles가 listener를 부르는 중이다(더하기·지우기 Busy).
+    bool remappingHandles_ = false;
     GcBudget gcBudget_;
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).

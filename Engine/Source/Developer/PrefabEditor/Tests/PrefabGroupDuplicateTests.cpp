@@ -7,7 +7,8 @@
 // 묶음 복제를 집합으로 끝까지 쓰는 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절
 // G6·G7·16.39.4절 — PA1f3b3): prefab 사본이 묶음 prefab을 중첩·기준·추가 층으로 두면 집합이 받고,
 // 사본 칸은 묶음 사본 id·사본 원형 키(baseRevision)이며 사본을 놓으면 그 안 값·주소가 묶음 사본
-// 객체에 닿는다. 기록 resolvedRevision은 사본을 연 원형 키다. 레벨 사본은 PA1f3c까지 거부한다.
+// 객체에 닿는다. 기록 resolvedRevision은 사본을 연 원형 키다. 레벨 배치는
+// PrefabPlacementDuplicateTests가 맡는다.
 namespace rocks::prefab_placement_test::group_duplicate_file {
 
 namespace {
@@ -44,10 +45,6 @@ constexpr uint64 GroupHolderId = 5894;
 constexpr const char* GroupHolderPath = "/Game/Prefabs/GroupHolder";
 constexpr uint64 GroupHolderCopyId = 5895;
 constexpr const char* GroupHolderCopyPath = "/Game/Prefabs/GroupHolderCopy";
-constexpr uint64 GroupLevelCopyId = 5896;
-constexpr const char* GroupLevelCopyPath = "/Game/Maps/GroupLevelCopy";
-constexpr uint64 GroupPrefabCopyId = 5897;
-constexpr const char* GroupPrefabCopyPath = "/Game/Prefabs/GroupPrefabCopy";
 // 원본 안 중첩 배치와 그 안쪽 배치, 사본을 놓을 배치다.
 constexpr Guid GroupSlot{0x47445550ull, 1};
 constexpr Guid GroupInnerSlot{0x47445550ull, 2};
@@ -521,32 +518,6 @@ TEST(PrefabAsset_GroupDuplicateStaleBase) {
     REQUIRE(copy != nullptr && copy->nested.Size() == 1);
     CHECK(copy->nested[0].prefab.asset == FixedId(GroupLeafCopyId));
     CHECK(copy->nested[0].baseRevision == stale);
-}
-
-// 레벨 사본 → 묶음 prefab(G4 — PA1f3c 전): 레벨이 prefab을 놓고 둘을 한 묶음으로 복사하면 prefab
-// 사본은 쓰고, 레벨은 레벨 복제 hook이 Unsupported(Error 로그)로 거부해 사본이 없다.
-TEST(PrefabAsset_GroupDuplicateLevelRefused) {
-    SaveScene save("prefab-group-duplicate-level");
-    REQUIRE(save.ready);
-    auto placed = save.side.Place(GroupSlot, At(FirstX, 0.0, 0.0));
-    REQUIRE(placed);
-    REQUIRE(save.side.Save());
-    Allocator& allocator = save.scene.env.allocator;
-    EditorPackageSet& set = *save.scene.set;
-    REQUIRE(set.Open(FixedId(LevelId)));
-    REQUIRE(set.Open(FixedId(PrefabId)));
-    PackageAssetRemap table[] = {{FixedId(LevelId), FixedId(GroupLevelCopyId)},
-                                 {FixedId(PrefabId), FixedId(GroupPrefabCopyId)}};
-    SortGroupTable(table);
-    const ObjectAccessContext access = set.Access();
-    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
-                              &FindGroupDuplicateSource, &set, &ReadGroupDuplicateBulk);
-    REQUIRE(CopyInGroup(save, group, table, PrefabId, GroupPrefabCopyId, GroupPrefabCopyPath));
-    auto refused = CopyInGroup(save, group, table, LevelId, GroupLevelCopyId, GroupLevelCopyPath);
-    REQUIRE(!refused);
-    CHECK(refused.Error() == ErrorCode::Unsupported);
-    CHECK(set.Find(FixedId(GroupLevelCopyId)) == nullptr);
-    CHECK(!save.scene.project.index.FindById(FixedId(GroupLevelCopyId)));
 }
 
 } // namespace rocks::prefab_placement_test::group_duplicate_file
