@@ -146,27 +146,20 @@ TextContextSnapshot::Create(const CultureTag& culture, Span<const CatalogSnapsho
         }
     }
 
-    // 숫자·복수형 규칙을 한 번 정한다(5.6절 "LZ4b 구현 규칙"). pseudo는 원문 언어 규칙이다. CLDR
-    // 숫자 데이터가 없는 언어(NotFound)는 root 숫자에 그 언어 복수 규칙, likely subtags 표에 없는
-    // 언어(Unsupported)는 root다.
+    // 숫자·복수형 규칙을 한 번 정한다(5.6절 "LZ4b 구현 규칙"). pseudo는 원문 언어 규칙이고,
+    // 나머지는 CultureRules::FindForText다(CLDR 숫자 데이터가 없으면 root 숫자에 그 언어 복수 규칙,
+    // likely subtags 표에 없는 언어는 root).
     CultureRules rules = CultureRules::Root();
     bool rootNumbers = false;
     if (pseudo) {
         rules = detail::SourceCultureRules();
-    } else if (auto found = CultureRules::Find(culture)) {
-        rules = found.Value();
-    } else if (found.Error() == ErrorCode::NotFound) {
-        auto plurals = CultureRules::FindWithRootNumbers(culture);
-        if (!plurals) {
-            return Result<TextContextSnapshot>::Failure(plurals.Error());
+    } else {
+        auto found = CultureRules::FindForText(culture, rootNumbers);
+        if (!found) {
+            return Result<TextContextSnapshot>::Failure(found.Error());
         }
 
-        rules = plurals.Value();
-        rootNumbers = true;
-    } else if (found.Error() == ErrorCode::Unsupported) {
-        rootNumbers = true;
-    } else {
-        return Result<TextContextSnapshot>::Failure(found.Error());
+        rules = found.Value();
     }
 
     Allocator& allocator = detail::CurrentTextAllocator();
