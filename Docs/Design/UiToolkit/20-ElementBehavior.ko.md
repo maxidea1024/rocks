@@ -241,7 +241,7 @@
   - 보이기 5종과 겹친 layer를 본다.
   - 비활성 경로 자름(20.5절)과 툴팁의 비활성 무시를 본다.
   - 팝업 바깥 클릭과 IME 조합 중 게임 전처리기를 본다.
-  - modal 창은 기능이 생길 때(지금은 없음) 더한다.
+  - modal 창은 41.3절 모달 창 시험이 본다.
   - UE와 다르게 정한 것(47장 UP2a 덤프에서 확인, 47.6절 차이 표):
     - **capture는 잡은 버튼의 뗌에서 풀린다.** UE는 위젯이 `FReply::ReleaseMouseCapture`를 돌려줄 때까지 capture를 쥔다(뗌을 처리해도 풀지 않는다). 풀기를 잊은 위젯이 다음 입력을 모두 가두는 일을 막으려고 Rocks는 잡은 버튼의 뗌에서 푼다(`PointerReply::capture` 계약). 뗌 reply가 capture를 다시 요청하면 쥔 채 둔다(25.8절 스포이드). 그래서 뗌 뒤에도 쥐는 UE 동작이 필요한 요소는 뗌 reply에서 capture를 요청한다.
     - **이미 초점을 가진 요소에 다시 `SetFocus`하면 원인·외곽선을 새 원인으로 바꾼다.** UE `SetUserFocus`는 같은 위젯이면 아무것도 바꾸지 않는다(SlateApplication.cpp 3026–3032행). Rocks 외곽선은 마지막 입력을 따르기로 정했다(9장 UW4f1 — 빈 곳·초점 요소를 누르면 외곽선을 끄고, 키보드로 연 메뉴는 복원에 외곽선을 잇는다).
@@ -256,9 +256,9 @@
   - `OnNavigation` 경계와 기하 navigation(20.9절)을 본다.
   - 규칙 6종, 사용자 2명, 비활성·접힘 Element 포함 장면을 본다.
 - **구현(UW8i) — 남은 항목.** 시험은 `BehaviorParityTests`(UV2 같은 값·보이기·크기 불변·cache root·volatile·기본 경로, UV3 tunnel·bubble·보이기 5종, UV4 Explicit·Custom·사용자 둘·tab 순서)와 단계별 시험(`FrameClockTests`·`HitOrderTests`·`DisabledHitTests`·`VisibilityBindingTests`·`KeyNavigationTests`·`NavigationSearchTests`·`StyleRegistryTests`)이다. 다음은 이 단계에서 시험하지 못했다.
-  - 전처리기 구간과 IME 조합 중 게임 전처리기: 이 단계 때는 전처리기가 없었다. 전처리기는 44장에서 `Application::AddInputPreprocessor`로 들어왔다. 처리·미처리 구간은 47장 UP2 UE 실행 기준값으로 시험한다. IME 조합 중 게임 전처리기는 UE 화면 없는 실행에서 조합을 만들 수 없어 소스 근거 기준값으로 남긴다(47.7절).
-  - modal 창: 기능이 생길 때 더한다.
-- **UE 실행 기준값(UD6).** UE 5.8로 빌드한 덤프 프로그램 결과는 UE 빌드 환경이 필요해 이 단계에서 만들지 않는다. 소스 근거 기준값만 둔다. 덤프는 UT1 판정 때 한다(10장 위험 목록에 남긴다). 설계는 47장이다.
+  - 전처리기: 44장 `Application::AddInputPreprocessor`의 처리·미처리는 47장 UP2 UE 실행 기준값으로 시험했다. UE 등록 구간과 "전처리기는 문자 입력을 보지 않음"은 48장 UC3이다(IME 조합 중 게임 전처리기 — UE 화면 없는 실행에서 조합을 만들 수 없어 Rocks 시험만 둔다, 47.7절).
+  - modal 창: 41.3절 모달 창이 들어왔다. 소유 창 입력 막기·쌓기는 `UiWindowHost_ModalWindowBlocksOwnerInputAndStacks` 등이 본다.
+- **UE 실행 기준값(UD6).** 47장 UP0–UP4에서 UE 5.8.4 덤프 기준값을 받았다(10장 UR9 해소). 다른 항목은 47.6절 표가 의도한 차이로 받는다. UT1 판정은 9.1절이다.
 
 ### 20.13 단계
 

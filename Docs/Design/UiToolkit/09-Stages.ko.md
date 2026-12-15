@@ -18,6 +18,14 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 
 UI 코드 일부가 9절 순서(UT0·CB2 선행)보다 먼저, 글꼴 시스템이 없던 때 만들어졌다. UT1·UT3 상당 부분, UT2 일부(UiRender), UT5·UT6 일부가 섞여 있다. 2026-11-25 리뷰(영역별 리뷰어 4명 + policy·format 검사)의 결론은 "동작은 하지만 병합 불가, 기반 품질은 좋아 다시 쓰지 않고 경계를 옮긴다"이다. 이 절은 그 편차와 해소 단계다. UW가 끝나면 UT1 완료 판정(UV1–UV4, UV6 CPU)으로 넘어간다. UV1·UV3·UV4의 UE 실행 기준값은 47장 UP0–UP4로 받는다.
 
+**UT1 판정(47장 UP4c, 2026-12-15).** UV1·UV2·UV4는 통과다. UV3·UV6 CPU는 빈자리가 있어 48장 UC1–UC3 뒤에 완료로 고친다.
+- **UV1 레이아웃 — 통과.** 47장 Layout 덤프 장면(stack의 Auto·Fill·최소·최대·축소, 흐름 방향 반전, AnchorCanvas, Grid span·layer, Wrap, Fit 방식 전부, ScaleLayer, DPI·앱 배율·장면 중 DPI 바꿈)이 EngineTests `UeParity`에서 통과한다. 남은 차이는 47.6절 표(의도한 차이와 근거 절)뿐이다.
+- **UV2 무효화 — 통과.** `BehaviorParityTests`(같은 값, 보이기의 부모 Layout, 크기 불변 Layout, RenderTransform — 47장 UP4b 의도한 차이, cache root 재사용, volatile, 기본 경로)와 `VisibilityBindingTests`다. 근거는 20.12절이다.
+- **UV3 입력 라우팅 — 빈자리 하나.** 47장 Routing 덤프(전처리기 처리·미처리, capture, tunnel·bubble, 보이기 5종, 겹친 layer, 비활성 경로 자름, 팝업 바깥 클릭)와 modal 창 시험(`UiWindowHost_ModalWindowBlocksOwnerInputAndStacks` 등 — 41.3절)이 통과한다. 빈자리: IME 조합 중 게임 전처리기. Rocks 전처리기는 등록 구간이 없고 Text 이벤트도 본다(48장 UC3).
+- **UV4 focus·navigation — 통과.** 47장 Focus 덤프(tab 순서, bubble 중 변환, 기하 탐색, 규칙 6종, 사용자 2명, 비활성·접힘 건너뜀, 창 초점과 창 단계)가 통과한다.
+- **UV6 CPU — 빈자리 둘.** 회전 render 변환(UiCore `RotatedClip*`), Overlay layer(`HitGridFollowsOverlayPaintOrder`), batch 수(`DrawBatch*`)는 통과한다. 빈자리: clip 방식 5종 중 셋(교차 없는 경계·항상·필요 시)과 지연 그리기(48장 UC1·UC2).
+- 덤프 기준값과 다른 항목은 모두 47.6절 표에 근거와 함께 있고, policy 규칙 `ue-ui-parity-differences`가 시험 헤더의 차이 항목과 짝을 맞춘다.
+
 **편차(리뷰 결과 요약).**
 - 렌더 경계(2·3.4·3.7절 위반): `graphics::Device&`가 UiCore 공개 헤더(`WidgetSurfaceScene::Draw`)와 UiWidget(`ViewportWorld`)에 나와 있다. UiRender(`WidgetSurfaceHost`)가 Element 트리를 순회하고 World를 tick한다. `DrawBatchBuffers`가 Game lane `DrawBatch` 참조를 보관한다. 표면마다 따로 제출하고 `RenderLane`·RenderGraph·`UiRenderer` 계약이 없다. UiRender 객체가 장치를 멤버로 보관한다.
 - 셰이더: UI 셰이더를 HLSL·GLSL 원문으로 코드에 넣었다. engine-runtime은 런타임 셰이더 컴파일러를 제거했으므로(셰이더 시스템 SH2e2) 이 경로는 더는 동작하지 않는다.
