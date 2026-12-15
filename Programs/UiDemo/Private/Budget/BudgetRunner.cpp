@@ -174,8 +174,10 @@ Result<void> ConsumeBudgetNotices(BudgetRun& run) noexcept {
 
 // 측정 프레임의 GPU 완료를 기다려 timestamp 통지를 모두 장부에 넘긴다(50.2절 "완료 통지" —
 // 시간으로 기다리지 않는다). slot은 fence 통지 때 비지만 timestamp 통지는 lane이 inbox의 완료를
-// 처리할 때 나오므로 marker를 한 번 더 기다린다(marker 작업이 inbox를 먼저 처리한다).
-Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result) noexcept {
+// 처리할 때 나오므로 marker를 한 번 더 기다린다(marker 작업이 inbox를 먼저 처리한다). phase는
+// 실패 로그에 어느 프레임 묶음(데움·측정) 뒤였는지 남기는 영어 낱말이다.
+Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result,
+                             StringView phase) noexcept {
     if (auto idle = run.desc.lane.WaitFramesIdle(); !idle) {
         return idle;
     }
@@ -192,8 +194,8 @@ Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result) noe
     if (pending != 0) {
         Log::Error(LogUiDemo,
                    "The budget case {Case} still waits for {Pending} GPU timestamp scopes after "
-                   "the frames went idle",
-                   result.name, pending);
+                   "the {Phase} frames went idle",
+                   result.name, pending, phase);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -302,7 +304,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
 
     // 데움 프레임의 GPU 완료까지 기다려 통지를 모두 넘긴다. 측정은 GPU가 빈 상태에서 시작하고,
     // 데움의 무효 구간이 이 경우의 기준값 뒤로 넘어오지 않는다(50.2절 "완료 통지").
-    if (auto settled = FinishBudgetGpu(run, result); !settled) {
+    if (auto settled = FinishBudgetGpu(run, result, "warm-up"); !settled) {
         return settled;
     }
 
@@ -348,7 +350,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         }
     }
 
-    if (auto finished = FinishBudgetGpu(run, result); !finished) {
+    if (auto finished = FinishBudgetGpu(run, result, "measured"); !finished) {
         return finished;
     }
 
