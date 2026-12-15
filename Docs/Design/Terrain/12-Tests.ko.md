@@ -15,7 +15,8 @@
 | 높이 부호 | 16 bit ↔ cm((h − 32768)/128 × scale Z) 왕복, 끝 값 0·65535, 기본 법선 texel 127·127 |
 | 병합 높이 | 4방식(Additive·LegacyAlphaBlend 올림/내림·AlphaBlend 14 bit alpha(상위)·2 bit 표지(하위)) × layer 수 1–4, 숨김·alpha 0·잠금, **layer마다 양자화**(더하기·빼기가 섞인 layer 묶음에서 마지막 한 번 반올림과 결과가 다름을 확인) |
 | 병합 weight | Additive·Subtractive·Passthrough·AlphaBlend, layer마다 16 bit 양자화, layer 사이 FinalWeightBlending(합 0 처리)·PremultipliedAlphaBlending, non-weight-blended layer, 최종 8 bit |
-| 법선·mip | 6 삼각형 평균(평지·기울기·가장자리·`neighborEdges` 사용), mip 2×2 평균과 가장자리 규칙, `mipToMipMaxDeltas` |
+| 법선·mip | 6 삼각형 평균(평지·기울기·가장자리·`neighborEdges` 사용), mip 2×2 평균과 가장자리 규칙(높이·법선·weight, subsection 1·2), `mipToMipMaxDeltas`·`cachedLocalBox`(평지 ±1) UE 식 대조 |
+| 렌더 배치 | heightmap 공유 표 값(component 크기별 K, 마지막 열·행 크기, `heightmapScaleBias`, 빈 자리 0), texel 배치(경계 texel 중복·byte 순서), weightmap channel 배치(UE 가져오기 규칙 — 4개 이상·남은 수 공유·거리 같음·전부 0 layer 빠짐) |
 | 합성 읽기 | `ReadCombinedHeights`가 고른 layer와 아래 layer의 병합과 같다, 차이 쓰기 뒤 병합 결과가 도구 계산 결과와 같다 |
 | 겹침 정점 | component·subsection 경계 정점 값 일치 검사가 어긋남을 잡는다(Error 로그·작은 sectionBase 값으로 맞춤·다음 저장에 반영) |
 | 질의 | `GetHeightAtLocation`(칸 안·대각선 위·구멍 칸·지형 밖·회전한 지형), 법선, 에디터 weight, `RayCast`(스치는 ray·평행 ray·구멍 통과·여러 component) |
