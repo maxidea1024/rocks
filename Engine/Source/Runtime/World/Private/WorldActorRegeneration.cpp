@@ -397,7 +397,8 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
             record.parentIndex = placed.Value();
         }
 
-        // 앵커(추적 인스턴스 최상위 root — 앵커 없음은 NotFound)와 frame이다(c6a-D3).
+        // 앵커(추적 인스턴스 최상위 root — 앵커 없음은 NotFound)와 frame이다(c6a-D3). 그 밖의 조회
+        // 오류는 실패다(32.77절 c6a3-D5 — 조용히 앵커를 잃지 않는다).
         if (auto anchor = GetComponentAnchor(record.root)) {
             auto frame = GetComponentAnchorFrame(record.root);
             if (!frame) {
@@ -407,6 +408,8 @@ Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
             record.rootAnchored = true;
             record.rootAnchor = anchor.Value();
             record.rootAnchorFrame = frame.Value();
+        } else if (anchor.Error() != ErrorCode::NotFound) {
+            return fail(anchor.Error());
         }
     }
 
@@ -624,12 +627,21 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
     }
 
     // 같은 Entity의 놓지 않은 자리는 앞 묶음이 놓지 않은 것이다(계약 위반 — 크게 알리고 놓는다).
+    // 끝내는 Actor가 Constructed면 그 자리를 채운 새 Actor를 처리기가 버리는 것이다(기록할 수 없는
+    // Actor라 다시 만들 대상이 아니다 — 28장 32.77절 c6a3-D1): 자리를 채우지 않음으로 되돌리고(그
+    // Actor가 목록에서 다시 빠진다) 새 자리를 만들지 않는다. 장부 칸은 새 레코드에 있어 레코드
+    // 삭제가 보통처럼 release를 한 번 부른다.
     for (const ObjectHandle actor : actors) {
         const ActorRecord* entry = FindActorRecord(actor);
         for (usize index = 0; index < regenerationSlots_.Size(); ++index) {
-            const RegenerationSlot& stale = regenerationSlots_[index];
+            RegenerationSlot& stale = regenerationSlots_[index];
             if (stale.released || stale.entity != entry->entityId) {
                 continue;
+            }
+
+            if (entry->state == ActorState::Constructed) {
+                stale.filled = false;
+                break;
             }
 
             LogContextScope context("World", Name());
@@ -650,6 +662,10 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
     const usize first = regenerationSlots_.Size();
     for (const ObjectHandle actor : actors) {
         const ActorRecord* entry = FindActorRecord(actor);
+        if (entry->state == ActorState::Constructed) {
+            continue;
+        }
+
         bool listed = false;
         for (usize index = first; index < regenerationSlots_.Size(); ++index) {
             listed = listed || regenerationSlots_[index].actor == actor;
@@ -712,6 +728,14 @@ uint32 World::OriginalRegenerationPosition(ObjectHandle level, uint32 position,
         }
 
         original = position + missing;
+    }
+}
+
+void World::UnfillRegenerationSlot(Guid entity) noexcept {
+    for (RegenerationSlot& slot : regenerationSlots_) {
+        if (slot.filled && !slot.released && slot.entity == entity) {
+            slot.filled = false;
+        }
     }
 }
 
@@ -1161,6 +1185,8 @@ Result<void> World::CaptureComponentRegeneration(ObjectHandle component,
         record.anchored = true;
         record.anchor = anchor.Value();
         record.anchorFrame = frame.Value();
+    } else if (anchor.Error() != ErrorCode::NotFound) {
+        return fail(anchor.Error());
     }
 
     const usize position = owner->components.Find(component);
@@ -1445,8 +1471,12 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
                      ErrorCodeName(attached.Error()));
     }
 
-    // 앵커는 부착 뒤에 둔다(부착이 앵커를 지운다 — c6a-D3).
-    if (record.anchored) {
+    // 앵커는 부착 뒤에 둔다(부착이 앵커를 지운다 — c6a-D3). 새 component가 SceneComponent가
+    // 아니면(reload가 기반을 바꿨다) 앵커를 둘 곳이 없다 — 옛 root였으면 Actor 되쓰기가 클래스
+    // root에 둔다(32.77절 c6a3-D5).
+    const bool anchorable =
+        static_cast<bool>(With<SceneComponent>(component, [](SceneComponent&) noexcept {}));
+    if (record.anchored && anchorable) {
         RestoreRegenerationAnchor(record.actor, component, record.anchor, record.anchorFrame);
     }
 

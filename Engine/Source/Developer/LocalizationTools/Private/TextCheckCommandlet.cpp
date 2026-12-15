@@ -43,9 +43,6 @@ constexpr StringView TextCheckSyncDate = "2000-01-01";
 constexpr StringView TextCheckCommonPrefix = "Common.";
 constexpr usize TextCheckEngineRoot = 0;
 
-// 키 segment 구분자다.
-constexpr char TextCheckKeySeparator = '.';
-
 // ASCII 대문자를 소문자로 바꾸는 거리다.
 constexpr char TextCheckUpperToLower = 'a' - 'A';
 
@@ -101,17 +98,6 @@ bool TextCheckEndsWithSpace(StringView source) noexcept {
     }
 
     return any && IsSourceSpace(last);
-}
-
-// 키의 첫 segment다(구분자가 없으면 키 전체).
-StringView TextCheckFirstSegment(StringView key) noexcept {
-    for (usize index = 0; index < key.ByteCount(); ++index) {
-        if (key.Data()[index] == TextCheckKeySeparator) {
-            return key.SliceBytes(0, index);
-        }
-    }
-
-    return key;
 }
 
 // 명령 한 번의 실행이다.
@@ -497,11 +483,11 @@ private:
         for (const TextCheckUse& use : uses_) {
             const StringView plugin = plugins[use.root].View();
             const TextSyncText& text = TextOf(use);
-            if (plugin.IsEmpty() || TextCheckFirstSegment(text.key.View()) == plugin) {
+            if (plugin.IsEmpty() || TextKeyArea(text.key.View()) == plugin) {
                 continue;
             }
 
-            if (TextCheckFirstSegment(plugin) != plugin || !IsValidTextKey(plugin)) {
+            if (TextKeyArea(plugin) != plugin || !IsValidTextKey(plugin)) {
                 if (named[use.root]) {
                     continue;
                 }

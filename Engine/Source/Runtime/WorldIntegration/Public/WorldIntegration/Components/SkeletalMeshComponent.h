@@ -440,6 +440,13 @@ public:
         return true;
     }
 
+    // 뼈 body와 마지막으로 맞춘 컴포넌트 월드 위치·회전이다(PhysicsModule 11.3.3절 — 뼈 body 생성,
+    // 뼈 자세를 body에 넘김, 루트 body를 따라 옮김 때 적는다).
+    void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept override {
+        location = bodyReferenceLocation_;
+        rotation = bodyReferenceRotation_;
+    }
+
     // skeletal은 per-poly여도 뼈 body 종류다(PhysicsModule 11.4.2절 — UE 종류 검사).
     bool UsesBoneBodies() const noexcept override {
         return true;
@@ -1038,6 +1045,8 @@ private:
     Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
     // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
     void SyncComponentToRootBody() noexcept;
+    // 지금 월드 위치·회전을 뼈 body 기준 자세로 적는다(11.3.3절 — body와 맞춘 곳이 부른다).
+    void RecordBodyReferencePose() noexcept;
     // 물리 자세를 애니메이션 pose에 섞는다(UE PerformBlendPhysicsBones). 섞었으면 참이다.
     bool BlendPhysicsBones() noexcept;
     // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(skinning·bounds·소켓 갱신).
@@ -1259,6 +1268,9 @@ private:
     ROCKS_NATIVE() Array<ConstraintProfileValues> constraintValues_;
     ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
     ROCKS_NATIVE() Transform transformToRoot_;
+    // 뼈 body와 마지막으로 맞춘 월드 위치·회전이다(BodyReferencePose — PhysicsModule 11.3.3절).
+    ROCKS_NATIVE() Vec3d bodyReferenceLocation_ = Vec3d::Zero();
+    ROCKS_NATIVE() Quatd bodyReferenceRotation_ = Quatd::Identity();
     ROCKS_NATIVE() bool blendPhysics_ = false;
     // 뼈 → body 번호(없으면 NoPhysicsBody — 생성 때 만든다)다.
     ROCKS_NATIVE() Array<int32> boneBodies_;
