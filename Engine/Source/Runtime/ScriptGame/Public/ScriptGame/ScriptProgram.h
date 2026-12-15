@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
@@ -79,13 +80,24 @@ public:
 
     Span<const sparks::BytecodeModule* const> Group(usize index) const noexcept;
 
+    // previous(앞 세대)에 같은 경로의 모듈이 있고 runtime이 같은 revision으로 보면
+    // (ScriptModuleRevisionChanged가 거짓) 그 객체를 함께 쥐고 이 프로그램의 자리에 쓴다. runtime
+    // reload는 바뀌지 않은 모듈의 지금 객체를 계속 쓰므로, 새 세대가 그 객체를 살려 두어야 앞
+    // 세대를 놓을 수 있다(34장 32.92절 EI6e3b 리뷰 M1). 이 프로그램이 읽은 같은 내용의 객체는
+    // 놓인다. 실패: 할당 실패 OutOfMemory(이 프로그램은 그대로).
+    //
+    // 사용 예:
+    //   (void)next->ShareUnchangedModules(*current);   // RequestReload(next->Modules()) 전에
+    Result<void> ShareUnchangedModules(const ScriptProgram& previous) noexcept;
+
     // 모든 모듈이다(목록 순 — reload 요청 `ScriptSession::RequestReload`에 그대로 넘긴다).
     Span<const sparks::BytecodeModule* const> Modules() const noexcept {
         return pointers_.View();
     }
 
 private:
-    Array<UniquePtr<sparks::BytecodeModule>> modules_;
+    // 세대 사이에 함께 쥘 수 있다(ShareUnchangedModules).
+    Array<SharedPtr<sparks::BytecodeModule>> modules_;
     Array<const sparks::BytecodeModule*> pointers_; // modules_와 같은 순서(묶음 span)
     Array<String> files_;
     Array<usize> groupEnds_; // 묶음마다 끝 모듈 번호(다음 묶음의 시작)

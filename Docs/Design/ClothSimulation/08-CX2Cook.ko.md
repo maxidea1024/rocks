@@ -271,14 +271,16 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
    - **원본 검사**를 먼저 한다(개정 13). 로드 검증(`ValidateSkeletalMesh`)은 운영 로드에서 불리지 않으므로 쿠킹이 원본에서 직접 본다.
      - 메시 단위 천 규칙: 이름이 None이 아니고 앞 천과 다름, 공유 설정이 천 0과 같음(`ValidateClothingSet` — 7.4절 `ClothName`·`ClothSharedConfig`). detail = 천 번호.
      - 원본 LOD마다 `clothBindings`(`ValidateSkeletalMeshClothBindings` — 7.7.6절: section 엄격 증가, `dataIndex` < 천 수·LOD 안 유일, `clothLod` = `lodMap[원본 LOD]`). detail = 원본 LOD.
-     - 위반은 `InvalidSource`(`InvalidArgument`)다. 에디터 객체에 `ValidateSkeletalMeshClothing`을 그대로 부르지 않는다(원본 `usedBoneIndices`가 비어 `ClothBoneData`에 걸린다 — 천 단위 규칙은 5의 검증이 쿠킹 값으로 본다).
+     - 천마다 원본 `lodMap` 전체(`ValidateClothLodMap` — 7.4절 `ClothLodMap`, 메시 LOD 수 = 원본 LOD 수: 길이·범위·중복). LOD를 빼기 전에 본다. 뺀 LOD에만 있는 위반이나 원본 LOD 수보다 긴 `lodMap`이 쿠킹 값에서 조용히 사라지지 않게 한다(개정 15). detail = 천 번호.
+     - 위반은 `InvalidSource`(`InvalidArgument`)다. 에디터 객체에 `ValidateSkeletalMeshClothing`을 그대로 부르지 않는다(원본 `usedBoneIndices`가 비어 `ClothBoneData`에 걸린다 — 천 단위 규칙은 아래 천 단위 검사가 쿠킹 값으로 본다).
    - 천마다 원본 `ClothingData`를 깊은 복사한다(내부 `MeshTools/Private/SkeletalMeshClothCook.h` — `ClothingData`는 `ObjectRef`를 담아 nothrow 이동이 아니므로 `UniquePtr`로 쥔다). `physicsAsset`은 쓰기에서 바꾸지 않으므로 복사하지 않는다. 비싼 칸(자기 충돌·tether·전환)은 비워 둔다(개정 11).
    - `lodMap`을 쿠킹 LOD로 옮긴다: 쿠킹 LOD k의 값 = 원본 `lodMap[원본 LOD 번호]`. 원본이 없어 뺀 LOD는 쿠킹 LOD가 아니므로 빠진다.
    - 8.3절 1–5를 계산한다.
    - 공유 설정은 맞추지 않는다. 어긋난 값은 원본 검사가 거부한다(개정 13 — 전에는 로드 검증이 막는다고 적었으나 그 검증은 쿠킹 경로에서 불리지 않는다). UE `PropagateSharedConfigs`(`ClothingAsset.cpp:1334·1564` — PostLoad·편집 때 조용히 퍼뜨림)에 대응하는 일은 편집 경로(CX9 — 한 천의 공유 설정을 바꾸면 모든 천에 퍼뜨림)가 한다(리뷰 반영 — 2.2절 정정).
    - 미사용 칸이면 Warning `ClothFeatureUnsupported`를 낸다(7.5절, 천마다 한 번).
    - 경고 순서는 `ClothBoneMissing`(8.3절 3) 다음 `ClothFeatureUnsupported`다.
-   - 오류(detail = 천 번호): 켠 map 값 수 오류 `InvalidSetting`, 원본 `lodMap`이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호 위반 `InvalidSource`(모두 `InvalidArgument`).
+   - **천 단위 검사**를 끝에 한다(개정 14). 쿠킹 천 값(`lodMap` 옮김·본 번호·기준 본·map 밀어 넣기·정규화 뒤, 비싼 칸은 빈 상태)에 5와 같은 `ValidateClothValues`를 부른다. 빈 tether·자기 충돌 정점·전환은 유효하므로 여기서 걸리는 위반은 모두 원본 탓이다: 바인딩 없는 LOD의 `lodMap` 값 범위 밖·중복, 빈 `lods`, sim 배치(정점 3개 미만, `boneData` 수, `maxBoneWeights`), 유한하지 않은 config·LOD 값. `InvalidSource`(detail = 진단 `index` — 천 번호)다. 전에는 5의 검증이 처음 보아 진단 `None`(쿠킹 버그)으로 나갔다. 5는 쿠킹 계산 버그 확인으로 남는다.
+   - 오류(detail = 천 번호): 켠 map 값 수 오류 `InvalidSetting`, 원본 `lodMap`이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호·천 단위 검사 위반 `InvalidSource`(모두 `InvalidArgument`).
 2. **비싼 계산**(미적중·verify만): tether·자기 충돌 정점·LOD 전환 자료(8.4–8.7절). 적중이면 너겟 part 2에서 읽는다.
    - 적중 판정이 part 2를 읽다 실패하면 앞 천의 비싼 칸이 바뀐 채 남는다. 다시 빌드는 다섯 칸을 모두 비우고 다시 채우며, 퇴화 여부도 거짓에서 다시 모은다(읽은 값은 버린다 — 개정 11).
    - sim 메시 위반(계산 함수의 `InvalidArgument`)은 `InvalidSource`(detail = 천 번호)다.
@@ -398,8 +400,8 @@ UE 수학 옮김은 내부 헤더 `MeshTools/Private/Clothing/ClothMath.h`에 �
   - 삼각형 1·7·150·3000개.
   - 평면(두께 0)·입체.
   - 격자 밖의 먼 점, 원천 크기의 1–2배 밖 점, 큰 좌표(1e5 cm 평행 이동).
-  - 다른 고리에 걸친 0 아닌 동률(+x·+y로 같은 거리, 낮은 번호를 늦게 닿는 쪽에 — 격자 밖 점도).
-  - 칸 항목 예산을 넘는 메시(모든 삼각형이 평면 대부분을 덮음).
+  - 다른 고리에 걸친 0 아닌 동률(+x·+y로 같은 거리, 낮은 번호를 늦게 닿는 쪽에 — 격자 밖 점도). 칸 나눔(61×5×1)을 시험이 확인해, 높은 번호를 먼저 찾고 다음 고리에서 낮은 번호로 바꾸는 경로를 실제로 탄다(개정 14 — 전에는 낮은 번호가 먼저 닿았다).
+  - 칸 항목 예산을 넘는 메시(모든 삼각형이 평면 대부분을 덮음). 칸 수 < 삼각형 수(처음 칸 나눔은 늘 삼각형 수보다 많다)와 항목 수 ≤ 64 × 삼각형 수로 다시 나눈 것을 확인한다(개정 14).
   - 같은 거리가 많은 점(격자 정점 위 — 이웃 삼각형 4–6개가 거리 0).
   - 퇴화·아주 작은 삼각형 섞음(어디서든 거리 0 — 가장 낮은 번호의 퇴화 삼각형이 이긴다).
 - 기존 매핑 golden(8.8절) 시험이 그대로 통과한다.

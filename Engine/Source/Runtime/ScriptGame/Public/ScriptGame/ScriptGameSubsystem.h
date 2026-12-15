@@ -46,7 +46,8 @@ RegisterScriptGameSettings(config::ConfigContext& context) noexcept;
 //   engineConfig.subsystems = engineSubsystems;
 //   gameConfig.worldSubsystems = worldSubsystems;    // GameInstanceConfig
 //
-// 프로그램 위치(e-D5): 엔진 설정 `script.program_file`(부팅 값 — 시작 때 한 번 읽는다). 비면
+// 프로그램 위치(e-D5): 엔진 설정 `script.program_file`(부팅 값 — 시작 때 한 번 읽는다 — 상대
+// 경로는 작업 폴더 기준이다, `asset.cooked_root`와 같다). 비면
 // `<실행 파일 폴더>/../Sparks/Program.sparkprogram.json`(게임 출력 배치)이다. 기본 경로에 목록이
 // 없으면 빈 프로그램(Info 한 줄 — Sparks 패키지 없는 게임)이고, 설정한 경로에 없으면 초기화
 // 실패(NotFound)다. 읽기 실패(형식·섞인 읽기 Busy 포함)도 초기화 실패다(깨진 스크립트로 게임을
@@ -67,10 +68,11 @@ public:
     ScriptGameSubsystem(const ScriptGameSubsystem&) = delete;
     ScriptGameSubsystem& operator=(const ScriptGameSubsystem&) = delete;
 
-    // 프로그램을 읽고 bridge·모듈을 session에 넣는다(e-D6 — 클래스 설명). 실패: 설정한 목록 없음
-    // NotFound, 엔진 설정 문맥 없음·목록 경로를 정할 수 없음(실행 파일 경로 없음) InvalidArgument,
-    // 읽기 실패는
-    // ScriptProgram::Load의 오류, 모듈 추가 거부는 그 오류, 할당 실패 OutOfMemory(모두 Error 로그).
+    // 프로그램을 읽고 bridge·모듈을 session에 넣는다(e-D6 — 클래스 설명). 실패(모두 Error 로그):
+    //   - 설정한 목록 없음 NotFound.
+    //   - 엔진 설정 문맥 없음·목록 경로를 정할 수 없음(실행 파일 경로 없음) InvalidArgument.
+    //   - 읽기 실패는 ScriptProgram::Load의 오류, 모듈 추가 거부는 그 오류.
+    //   - 할당 실패 OutOfMemory.
     Result<void> Initialize(Engine& engine) noexcept override;
 
     // 놓아도 되는 옛 프로그램 세대를 놓는다(e-D9 S4).
@@ -79,16 +81,20 @@ public:
     // session이 world에 묶였으면 travel로 푼다(e-D7). 실패는 계약 위반 Fatal이다.
     void OnWorldDestroyed(Engine& engine, World& world) noexcept override;
 
-    // session을 닫는다. 실패(Busy — Sparks 타입 객체가 남음)는 Error 로그다.
+    // session을 닫는다. 실패(Busy — 엔진 수명 소유자가 Sparks 타입 객체를 놓지 않았다)는 계약
+    // 위반 Fatal이다(등록이 runtime 함수표를 가리켜 session을 소멸할 수 없다 — 34장 EI6e3b 리뷰
+    // S1).
     void Deinitialize(Engine& engine) noexcept override;
 
     // 계약 키 `SubsystemKeyOf<ScriptSession>()`이다(e-D2).
     Span<const SubsystemKey> OuterObjectKeys() const noexcept override;
     void* FindOuterObject(SubsystemKey key) noexcept override;
 
-    // 목록을 다시 읽어 reload를 요청한다(e-D9 — 적용은 프레임 끝, 정지 실행은 Cancel). 읽기가
-    // 실패하면 요청하지 않고 앞 프로그램을 유지한다(그 오류 — Warning 로그). 할당 실패
-    // OutOfMemory. 저장 경로(Strata)가 부른다(EI6f).
+    // 목록을 다시 읽어 reload를 요청한다(e-D9 — 적용은 프레임 끝, 정지 실행은 Cancel). 바뀌지 않은
+    // 모듈은 지금 세대의 객체를 함께 쥔다(ScriptProgram::ShareUnchangedModules — runtime이 그
+    // 객체를 계속 쓴다). 실패: Initialize 전 WrongContext, 읽기 실패는 요청하지 않고 앞 프로그램을
+    // 유지한다(그 오류 — Warning 로그), 모듈 없는 목록 Unsupported, 할당 실패 OutOfMemory. 저장
+    // 경로(Strata)가 부른다(EI6f).
     Result<void> ReloadProgram() noexcept;
 
     // 엔진 수명 session이다.

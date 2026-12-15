@@ -176,6 +176,13 @@ struct EditorAssetSourceStats {
     // 누계: 색인 스냅숏 복사 수(Initialize 포함 — Thread만)와 마지막 복사에 걸린 ns(설정 시계)다.
     uint64 snapshotCopies = 0;
     uint64 lastSnapshotNanoseconds = 0;
+    // 누계: Game 스레드가 끝나지 않은 준비 일을 기다린 횟수와 그 시간(ns, 설정 시계)이다(Thread만 —
+    // CookAndDeliver·RemoveListener. 기다리기 시작할 때 이미 끝난 일과 파괴의 join은 세지 않는다).
+    // 셸은 이 값으로 Game이 준비 스레드 때문에 멈춘 시간을 본다. 관찰용이다: gate 없는
+    // CookAndDeliver가 기다리는지는 준비 스레드가 먼저 끝났는지에 달려 정확한 횟수를 약속하지
+    // 않는다.
+    uint64 preparationWaits = 0;
+    uint64 preparationWaitNanoseconds = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).
