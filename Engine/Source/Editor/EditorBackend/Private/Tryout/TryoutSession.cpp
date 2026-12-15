@@ -183,7 +183,7 @@ void TryoutSession::RequestStop() noexcept {
     }
 }
 
-Result<EngineSubsystem*> TryoutSession::FindEngineSubsystem(SubsystemKey key) const noexcept {
+Result<EngineSubsystem*> TryoutSession::FindEngineSubsystem(SubsystemKey key) noexcept {
     if (state_ != TryoutState::Running || engine_.Get() == nullptr) {
         return Result<EngineSubsystem*>::Failure(ErrorCode::WrongContext);
     }

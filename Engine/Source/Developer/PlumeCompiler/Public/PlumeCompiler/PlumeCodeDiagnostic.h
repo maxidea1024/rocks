@@ -11,7 +11,9 @@
 // 사용 예:
 //   if (!tree.diagnostics.IsEmpty()) {
 //       const PlumeCodeDiagnostic& first = tree.diagnostics[0];
-//       ShowError(first.line, first.column, PlumeCompileMessageText(first.code), first.subject);
+//       // 화면 문구는 컴파일 메시지로 옮겨 FormatPlumeCompileMessage로 만든다
+//       // (PlumeCompileMessageText는 ICU 서식 원문이라 표시용이 아니다).
+//       LogCodeError(first.code, first.subject, first.line, first.column);
 //   }
 namespace rocks {
 

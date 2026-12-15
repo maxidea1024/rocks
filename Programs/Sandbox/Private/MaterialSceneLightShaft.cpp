@@ -34,6 +34,9 @@ constexpr double SceneLsMismatchRatio = 0.01;
 // 가림이 보였다고 볼 가장 어두운 가림 값 상한과 bloom이 보였다고 볼 최대 가산 하한이다.
 constexpr double SceneLsVisibleOcclusion = 0.5;
 constexpr double SceneLsVisibleBloom = 0.01;
+// TAA run 대조 허용 오차(상대 — jitter·Gaussian 필터 차이)와 허용 불일치 비율이다(40.5h절 LS1c).
+constexpr double SceneLsTemporalRelativeTolerance = 0.05;
+constexpr double SceneLsTemporalMismatchRatio = 0.02;
 
 double SceneLsHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -137,6 +140,12 @@ rocks::Vec3d SceneLsSample(const rocks::render::LightShaftParameters& parameters
 
 } // namespace
 
+bool LightShaftSceneTemporal(LightShaftSceneMode mode) noexcept {
+    return mode == LightShaftSceneMode::TemporalOn ||
+           mode == LightShaftSceneMode::TemporalOcclusion ||
+           mode == LightShaftSceneMode::TemporalOff || mode == LightShaftSceneMode::TemporalCut;
+}
+
 rocks::render::RenderLightDesc LightShaftSceneSun(LightShaftSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;
@@ -146,9 +155,13 @@ rocks::render::RenderLightDesc LightShaftSceneSun(LightShaftSceneMode mode) noex
     light.tangent = light.tangent.TryNormalize().Value();
     light.color = rocks::Vec3d(SceneLsLightLevel, SceneLsLightLevel, SceneLsLightLevel);
     light.castShadows = false;
-    const bool both = mode == LightShaftSceneMode::Behind ||
-                      mode == LightShaftSceneMode::QualityOff || mode == LightShaftSceneMode::Unlit;
-    light.lightShaftOcclusion = both || mode == LightShaftSceneMode::Occlusion;
+    const bool both =
+        mode == LightShaftSceneMode::Behind || mode == LightShaftSceneMode::QualityOff ||
+        mode == LightShaftSceneMode::Unlit || mode == LightShaftSceneMode::TemporalOn ||
+        mode == LightShaftSceneMode::TemporalCut;
+    light.lightShaftOcclusion = both || mode == LightShaftSceneMode::Occlusion ||
+                                mode == LightShaftSceneMode::TemporalOcclusion ||
+                                mode == LightShaftSceneMode::TemporalOff;
     light.lightShaftBloom = both || mode == LightShaftSceneMode::Bloom;
     if (mode == LightShaftSceneMode::Behind) {
         light.lightShaftOverrideToLight = SceneLsBehindToLight.TryNormalize().Value();
@@ -277,6 +290,50 @@ void CheckLightShaftScene(const LightShaftSceneReadback (&runs)[LightShaftSceneR
     check(bloomReady && brightest > SceneLsVisibleBloom &&
               bloomMismatches <= static_cast<rocks::uint32>(count * SceneLsMismatchRatio),
           "scene LS bloom adds the blurred scene color like the CPU reference");
+    // TAA run(40.5h절 LS1c): 프레임마다 쓴 history 수와 가림 run 셋째 프레임 하늘 픽셀(정지 장면 —
+    // jitter 필터 값이 TAA 없는 CPU 참조와 넓은 허용 오차 안)이다.
+    const LightShaftSceneReadback& temporalOn = runs[6];
+    const LightShaftSceneReadback& temporalOcclusion = runs[7];
+    const LightShaftSceneReadback& temporalOff = runs[8];
+    const LightShaftSceneReadback& temporalCut = runs[9];
+    const auto histories = [](const LightShaftSceneReadback& run, rocks::uint32 a, rocks::uint32 b,
+                              rocks::uint32 c) noexcept {
+        return run.histories[0] == a && run.histories[1] == b && run.histories[2] == c;
+    };
+    check(histories(temporalOn, 0, 2, 2) && histories(temporalOcclusion, 0, 1, 1) &&
+              histories(temporalOff, 0, 0, 0) && histories(temporalCut, 0, 0, 2),
+          "scene LS temporal AA keeps one history per occluding and blooming light");
+    const auto temporalMismatches = [&](const LightShaftSceneReadback& run) noexcept {
+        rocks::uint32 mismatches = 0;
+        for (rocks::int32 y = 0; occlusionReady && y < size.y; ++y) {
+            for (rocks::int32 x = 0; x < size.x; ++x) {
+                const rocks::usize index = static_cast<rocks::usize>(y) * size.x + x;
+                if (depths[index] != SceneLsSkyDepth) {
+                    continue;
+                }
+
+                const double factor = SceneLsSample(occluded.occlusion, finished, x, y, size).x;
+                const double expected = offColors[index].x * factor;
+                const double actual = SceneLsPixel(run, x, y).x;
+                mismatches += rocks::math::Abs(actual - expected) <=
+                                      SceneLsAbsoluteTolerance + SceneLsTemporalRelativeTolerance *
+                                                                     rocks::math::Abs(expected)
+                                  ? 0u
+                                  : 1u;
+            }
+        }
+
+        return mismatches;
+    };
+    const rocks::uint32 temporalOcclusionMismatches = temporalMismatches(temporalOcclusion);
+    const rocks::uint32 temporalOffMismatches = temporalMismatches(temporalOff);
+    const auto allowed = static_cast<rocks::uint32>(skyPixels * SceneLsTemporalMismatchRatio);
+    check(temporalOcclusionMismatches <= allowed && temporalOffMismatches <= allowed,
+          "scene LS temporal occlusion converges to the CPU reference in a still scene");
+    printf("    scene LS temporal: histories %u/%u/%u, cut %u/%u/%u, mismatches %u (taa off %u)\n",
+           temporalOn.histories[0], temporalOn.histories[1], temporalOn.histories[2],
+           temporalCut.histories[0], temporalCut.histories[1], temporalCut.histories[2],
+           temporalOcclusionMismatches, temporalOffMismatches);
     printf(
         "    scene LS: sky pixels %u, darkest occlusion %.4f, occlusion mismatches %u, brightest "
         "bloom %.4f, bloom mismatches %u\n",

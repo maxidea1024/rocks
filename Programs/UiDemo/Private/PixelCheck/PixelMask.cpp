@@ -8,6 +8,9 @@ namespace {
 
 // 화소 중심 오프셋이다.
 constexpr float PixelMaskCenter = 0.5f;
+// 마스크 화소 값이다(빈 화소는 0). 회전 경계 화소 둘레만 띠로 봐준다.
+constexpr uint8 PixelMaskExact = 1;
+constexpr uint8 PixelMaskBanded = 2;
 
 // 2차원 외적(b − a) × (p − a)다.
 float PixelMaskCross(Vec2 a, Vec2 b, Vec2 p) noexcept {
@@ -55,8 +58,9 @@ void PixelMask::AddRect(float x, float y, float width, float height) noexcept {
 
         for (uint32 column = 0; column < width_; ++column) {
             const float centerX = static_cast<float>(column) + PixelMaskCenter;
-            if (centerX >= x && centerX < x + width) {
-                filled_[static_cast<usize>(row) * width_ + column] = 1;
+            uint8& filled = filled_[static_cast<usize>(row) * width_ + column];
+            if (centerX >= x && centerX < x + width && filled == 0) {
+                filled = PixelMaskExact;
             }
         }
     }
@@ -78,20 +82,20 @@ void PixelMask::AddConvexQuad(const Vec2 (&corners)[4]) noexcept {
             }
 
             if (!(positive && negative)) {
-                filled_[static_cast<usize>(row) * width_ + column] = 1;
+                filled_[static_cast<usize>(row) * width_ + column] = PixelMaskBanded;
             }
         }
     }
 }
 
-bool PixelMask::IsNearMask(uint32 x, uint32 y, uint32 band) const noexcept {
+bool PixelMask::IsNearBanded(uint32 x, uint32 y, uint32 band) const noexcept {
     const uint32 left = x > band ? x - band : 0;
     const uint32 top = y > band ? y - band : 0;
     const uint32 right = x + band < width_ ? x + band : width_ - 1;
     const uint32 bottom = y + band < height_ ? y + band : height_ - 1;
     for (uint32 row = top; row <= bottom; ++row) {
         for (uint32 column = left; column <= right; ++column) {
-            if (filled_[static_cast<usize>(row) * width_ + column] != 0) {
+            if (filled_[static_cast<usize>(row) * width_ + column] == PixelMaskBanded) {
                 return true;
             }
         }
@@ -101,16 +105,28 @@ bool PixelMask::IsNearMask(uint32 x, uint32 y, uint32 band) const noexcept {
 }
 
 Result<PixelLeaks> PixelMask::CountLeaks(Span<const uint8> rgba, Span<const uint8> background,
-                                         uint32 band, uint8 tolerance) const noexcept {
-    if (rgba.Size() != static_cast<usize>(width_) * height_ * PixelRgbaBytes ||
-        background.Size() != PixelRgbaBytes) {
+                                         uint32 band, uint8 tolerance,
+                                         Array<uint8>* marks) const noexcept {
+    const usize pixels = static_cast<usize>(width_) * height_;
+    if (rgba.Size() != pixels * PixelRgbaBytes || background.Size() != PixelRgbaBytes) {
         return Result<PixelLeaks>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (marks != nullptr) {
+        marks->Clear();
+        if (auto sized = marks->TryResize(pixels); !sized) {
+            return Result<PixelLeaks>::Failure(sized.Error());
+        }
+
+        for (usize index = 0; index < pixels; ++index) {
+            (*marks)[index] = 0;
+        }
     }
 
     PixelLeaks leaks;
     for (uint32 y = 0; y < height_; ++y) {
         for (uint32 x = 0; x < width_; ++x) {
-            if (IsNearMask(x, y, band)) {
+            if (filled_[static_cast<usize>(y) * width_ + x] != 0 || IsNearBanded(x, y, band)) {
                 continue;
             }
 
@@ -132,6 +148,9 @@ Result<PixelLeaks> PixelMask::CountLeaks(Span<const uint8> rgba, Span<const uint
             }
 
             ++leaks.count;
+            if (marks != nullptr) {
+                (*marks)[static_cast<usize>(y) * width_ + x] = 1;
+            }
         }
     }
 

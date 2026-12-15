@@ -22,12 +22,13 @@ constexpr LinearColor PixelClipBlue{0.1f, 0.3f, 0.95f, 1};
 constexpr LinearColor PixelClipPurple{0.6f, 0.2f, 0.85f, 1};
 
 // clip 다섯 방식 장면의 배치다. 보통 clip 칸(container)은 장면 너비 전체, 세로 30..66이다. 칸
-// i는 x = 8 + 44i에서 너비 36, 세로 24..72(container 밖으로 6씩)이고, 자식은 칸에서 사방으로
-// (6, 12)씩 넘친다.
+// i는 x = 8 + 50i에서 너비 36, 세로 24..72(container 밖으로 6씩)이고, 자식은 칸에서 사방으로
+// (6, 12)씩 넘친다. 칸 사이(14)는 넘침(6)보다 넓어 칸마다 왼쪽 넘침이 옆 칸 허용 영역에 가리지
+// 않는다(UO3b 리뷰 L1).
 constexpr float PixelClipContainerY = 30;
 constexpr float PixelClipContainerHeight = 36;
 constexpr float PixelClipCellFirstX = 8;
-constexpr float PixelClipCellStride = 44;
+constexpr float PixelClipCellStride = 50;
 constexpr float PixelClipCellTop = -6;
 constexpr float PixelClipCellWidth = 36;
 constexpr float PixelClipCellHeight = 48;
@@ -142,7 +143,7 @@ using PixelBuilt = Result<SharedPtr<Element>>;
 
 } // namespace
 
-Result<SharedPtr<Element>> BuildPixelClipModes(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildPixelClipModes(Allocator& allocator, FontText&) noexcept {
     constexpr ElementClipping Modes[] = {ElementClipping::Inherit, ElementClipping::ClipToBounds,
                                          ElementClipping::ClipToBoundsWithoutIntersecting,
                                          ElementClipping::ClipToBoundsAlways,
@@ -166,6 +167,14 @@ Result<SharedPtr<Element>> BuildPixelClipModes(Allocator& allocator) noexcept {
         return PixelBuilt::Failure(added.Error());
     }
 
+    // 항상 clip 칸은 넘치는 자식을 교차 없는 clip으로 둔다. 항상 clip이 장벽이라 자식이 제 경계로
+    // 벗어나지 못한다(UE Clipping.cpp AlwaysClip 탐색 — ClipToBounds 칸이었다면 벗어난다).
+    constexpr usize AlwaysCell = 3;
+    static_assert(Modes[AlwaysCell] == ElementClipping::ClipToBoundsAlways,
+                  "The always cell index must name ClipToBoundsAlways");
+    const CanvasSlot overflowing = PixelClipSlot(-PixelClipOverflowX, -PixelClipOverflowY,
+                                                 PixelClipCellWidth + 2 * PixelClipOverflowX,
+                                                 PixelClipCellHeight + 2 * PixelClipOverflowY);
     for (usize index = 0; index < sizeof(Modes) / sizeof(Modes[0]); ++index) {
         auto cell = MakePixelClipPanel(allocator, Modes[index]);
         if (!cell) {
@@ -180,12 +189,29 @@ Result<SharedPtr<Element>> BuildPixelClipModes(Allocator& allocator) noexcept {
             return PixelBuilt::Failure(added.Error());
         }
 
-        if (auto added =
-                AddPixelClipFill(allocator, *cell.Value(), Fills[index],
-                                 PixelClipSlot(-PixelClipOverflowX, -PixelClipOverflowY,
-                                               PixelClipCellWidth + 2 * PixelClipOverflowX,
-                                               PixelClipCellHeight + 2 * PixelClipOverflowY));
-            !added) {
+        if (index != AlwaysCell) {
+            if (auto added = AddPixelClipFill(allocator, *cell.Value(), Fills[index], overflowing);
+                !added) {
+                return PixelBuilt::Failure(added.Error());
+            }
+
+            continue;
+        }
+
+        auto escaping =
+            MakePixelClipPanel(allocator, ElementClipping::ClipToBoundsWithoutIntersecting);
+        if (!escaping) {
+            return PixelBuilt::Failure(escaping.Error());
+        }
+
+        Result<void> added = cell.Value()->TryAddSlot(escaping.Value(), overflowing);
+        if (added) {
+            added =
+                AddPixelClipFill(allocator, *escaping.Value(), Fills[index],
+                                 PixelClipSlot(0, 0, overflowing.offset.z, overflowing.offset.w));
+        }
+
+        if (!added) {
             return PixelBuilt::Failure(added.Error());
         }
     }
@@ -208,7 +234,8 @@ Result<void> MaskPixelClipModes(PixelMask& mask) noexcept {
             // container clip 대신 자기 경계만(장벽이 없다).
             mask.AddRect(x, cellTop, PixelClipCellWidth, PixelClipCellHeight);
         } else {
-            // 자기 경계 ∩ container(OnDemand는 원하는 크기가 넘쳐 ClipToBounds).
+            // 자기 경계 ∩ container(OnDemand는 원하는 크기가 넘쳐 ClipToBounds, 항상 clip 칸의
+            // 교차 없는 자식은 장벽인 칸 clip ∩ container에 머문다).
             mask.AddRect(x, PixelClipContainerY, PixelClipCellWidth, PixelClipContainerHeight);
         }
     }
@@ -216,7 +243,7 @@ Result<void> MaskPixelClipModes(PixelMask& mask) noexcept {
     return Result<void>::Success();
 }
 
-Result<SharedPtr<Element>> BuildPixelRotatedBarrier(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildPixelRotatedBarrier(Allocator& allocator, FontText&) noexcept {
     constexpr float ClipPanelOffset = 16;
     constexpr float ClipPanelSize = 32;
     // 교차 없는 clip의 장벽 기준 자리(−16, 8, 96, 48)를 보통 clip 칸 기준으로 옮긴 값이다.
@@ -289,11 +316,13 @@ Result<void> MaskPixelRotatedBarrier(PixelMask& mask) noexcept {
     return Result<void>::Success();
 }
 
-Result<SharedPtr<Element>> BuildPixelDeferredLayers(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildPixelDeferredLayers(Allocator& allocator, FontText&) noexcept {
     auto root = MakePixelClipPanel(allocator, ElementClipping::Inherit);
     auto container = MakePixelClipPanel(allocator, ElementClipping::ClipToBounds);
-    auto popup = MakePixelClipPanel(allocator, ElementClipping::Inherit);
-    auto decoration = MakePixelClipPanel(allocator, ElementClipping::Inherit);
+    // 지연 두 요소는 제 경계로 자르고 자식이 넘친다(지연 그리기 안에서도 제 clip이 걸리는지 — UE
+    // ExecutePaint가 위젯 Paint를 다시 불러 제 clip을 건다, UO3b 리뷰 nit3).
+    auto popup = MakePixelClipPanel(allocator, ElementClipping::ClipToBounds);
+    auto decoration = MakePixelClipPanel(allocator, ElementClipping::ClipToBounds);
     auto deferred = SharedPtr<DeferredBox>::TryMake(allocator, allocator);
     if (!root || !container || !popup || !decoration || !deferred) {
         return PixelBuilt::Failure(ErrorCode::OutOfMemory);
@@ -322,13 +351,16 @@ Result<SharedPtr<Element>> BuildPixelDeferredLayers(Allocator& allocator) noexce
 
     if (added) {
         added = AddPixelClipFill(allocator, *popup.Value(), &PaintPixelClipBlue,
-                                 PixelClipSlot(0, 0, PixelPopupWidth, PixelPopupHeight));
+                                 PixelClipSlot(-PixelDeferredOverflow, -PixelDeferredOverflow,
+                                               PixelPopupWidth + 2 * PixelDeferredOverflow,
+                                               PixelPopupHeight + 2 * PixelDeferredOverflow));
     }
 
     if (added) {
-        added =
-            AddPixelClipFill(allocator, *decoration.Value(), &PaintPixelClipOrange,
-                             PixelClipSlot(0, 0, PixelDeferredBoxWidth, PixelDeferredBoxHeight));
+        added = AddPixelClipFill(allocator, *decoration.Value(), &PaintPixelClipOrange,
+                                 PixelClipSlot(-PixelDeferredOverflow, -PixelDeferredOverflow,
+                                               PixelDeferredBoxWidth + 2 * PixelDeferredOverflow,
+                                               PixelDeferredBoxHeight + 2 * PixelDeferredOverflow));
     }
 
     if (added) {
@@ -358,7 +390,7 @@ Result<void> MaskPixelDeferredLayers(PixelMask& mask) noexcept {
     return Result<void>::Success();
 }
 
-Result<SharedPtr<Element>> BuildPixelOffscreenLayer(Allocator& allocator) noexcept {
+Result<SharedPtr<Element>> BuildPixelOffscreenLayer(Allocator& allocator, FontText&) noexcept {
     auto root = MakePixelClipPanel(allocator, ElementClipping::Inherit);
     auto layer = SharedPtr<OffscreenLayer>::TryMake(allocator, allocator);
     auto content = MakePixelClipPanel(allocator, ElementClipping::Inherit);

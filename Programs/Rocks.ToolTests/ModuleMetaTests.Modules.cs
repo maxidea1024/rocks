@@ -229,22 +229,23 @@ internal static partial class ModuleMetaTests
                 "dependency call");
         });
 
-        // --verify-sources는 모듈 생성 소스(등록 함수 정의)도 게시 전에 컴파일한다(Docs/Design/ReflectionGeneratedSources.ko.md 7절). 의존
-        // 모듈의 생성 public 루트(모듈 생성 헤더가 있는 곳)를 include 검색 순서에서 빼면 타입별 생성 헤더는 그대로 컴파일되지만 모듈 생성
-        // 소스는 의존 모듈의 모듈 생성 헤더를 열지 못한다. 옵션이 있으면 RMC3000으로 거부하고 아무것도 게시하지 않는다. 옵션이 없으면
-        // (빌드가 그 모듈의 compile action으로 컴파일하므로) 생성 헤더 검증만으로 게시한다.
+        // --verify-sources는 모듈 생성 소스(등록 함수 정의)도 게시 전에 컴파일한다(Docs/Design/ReflectionGeneratedSources.ko.md 7절). 모듈
+        // 생성 소스는 의존 모듈의 RegisterModuleTypes를 그 모듈 API 매크로가 정의되어 있으면 매크로를 붙여 직접 선언한다(5.5절 개정 8).
+        // 의존 모듈 매크로를 선언 앞에 올 수 없는 토큰으로 정의하면 타입별 생성 소스는 그대로 컴파일되지만 모듈 생성 소스만 실패한다.
+        // 옵션이 있으면 RMC3000으로 거부하고 아무것도 게시하지 않는다. 옵션이 없으면(빌드가 그 모듈의 compile action으로 컴파일하므로)
+        // 생성 헤더 검증만으로 게시한다.
         suite.Add("Meta.VerifySourcesCompilesTheModuleGeneratedSource", async () =>
         {
             using Layout layout = new(options, environment);
             Verify.Equal(0, (await layout.RunLowerAsync()).ExitCode, "lower module");
-            Directory.CreateDirectory(layout.Generated("Absent", "Public"));
-            // 타입 생성 소스는 컴파일되고 모듈 생성 소스(없는 의존 모듈의 집계 헤더를 include한다)만 실패하도록 의존 모듈 타입을 쓰지 않는
-            // 입력을 쓴다(다른 모듈 클래스를 base·참조 대상으로 두면 타입 생성 소스가 그 생성 헤더를 include해 먼저 실패한다 — BS8b).
+            // 타입 생성 소스는 컴파일되고 모듈 생성 소스(의존 모듈 등록 함수 선언에 매크로를 붙인다)만 실패하도록 의존 모듈 타입을 쓰지 않는
+            // 입력을 쓴다(다른 모듈 클래스를 base·참조 대상으로 두면 타입 생성 소스가 그 생성 헤더를 include해 매크로를 펼친다 — BS8b).
             layout.Write("Upper/Public/Upper/Solo.h", "#pragma once\n#include <Meta/Annotations.h>\n#include <Object/Object.h>\nnamespace probe {\n" +
                 "ROCKS_CLASS()\nstruct Solo : public rocks::Object {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 count = 0;\n};\n}\n");
             layout.Manifest("Upper", ["probe::Solo"], ["probe::Solo::count"]);
             (string Path, string Include, bool Private)[] inputs = [(layout.Source("Upper/Public/Upper/Solo.h"), "Upper/Solo.h", false)];
-            ProcessResult rejected = await layout.RunUpperInputsAsync(inputs, dependencyModule: "Absent");
+            layout.ApiValues["ROCKS_LOWER_API"] = "rocks_probe_undeclared_api_token";
+            ProcessResult rejected = await layout.RunUpperInputsAsync(inputs);
             Verify.That(rejected.ExitCode != 0, "--verify-sources accepted a module generated source that does not compile");
             Verify.Contains("RMC3000", rejected.StdErr, "module source verification code");
             Verify.Contains("Source/Upper.module.generated.cpp", rejected.StdErr, "module source verification names the generated source");
@@ -252,7 +253,7 @@ internal static partial class ModuleMetaTests
                 !File.Exists(layout.Generated("Upper", "Public/Upper/Upper.module.generated.h")) && !File.Exists(layout.Descriptor("Upper")),
                 "a rejected module generated source published output");
 
-            ProcessResult accepted = await layout.RunUpperInputsAsync(inputs, dependencyModule: "Absent", verifySources: false);
+            ProcessResult accepted = await layout.RunUpperInputsAsync(inputs, verifySources: false);
             Verify.Equal(0, accepted.ExitCode, "without --verify-sources the generated source is left to the build: " + accepted.StdErr);
             Verify.That(File.Exists(layout.ModuleSource("Upper")) && File.Exists(layout.Generated("Upper", "Public/Upper/Upper.module.generated.h")),
                 "the module generated header and source were not published");
@@ -536,9 +537,16 @@ internal static partial class ModuleMetaTests
                 "private-only module header declares only the private registration function:\n" + privateHeader);
             string aggregate = File.ReadAllText(layout.ModuleSource("Upper"));
             Verify.Contains("#include <Upper/Upper.private.module.generated.h>", aggregate, "private-only module source includes its module header");
-            Verify.Contains("#include <Lower/Lower.module.generated.h>", aggregate, "private-only module source includes the dependency module header");
+            // 의존 모듈의 등록 함수는 그 모듈 생성 헤더 없이 직접 선언한다(ReflectionGeneratedSources 5.5절 개정 8). 그 선언은
+            // "noexcept;"로 끝나므로 정의("noexcept{")와 구별된다.
+            Verify.That(!aggregate.Contains("Lower/Lower.module.generated.h", StringComparison.Ordinal),
+                "private-only module source must not include a dependency module header:\n" + aggregate);
+            string declaration = "::rocks::Result<void> RegisterModuleTypes(::rocks::ModuleRegistration& registration, const ::rocks::ModuleLease& module) noexcept";
+            Verify.That(Compact(aggregate).Contains(Compact($"namespace rocks::generated::Lower {{ #ifdef ROCKS_LOWER_API ROCKS_LOWER_API {declaration}; #else " +
+                $"{declaration}; #endif }}"), StringComparison.Ordinal),
+                "private-only module source declares the dependency registration function:\n" + aggregate);
             Verify.That(!aggregate.Contains("#include <Upper/Upper.module.generated.h>", StringComparison.Ordinal) &&
-                !Compact(aggregate).Contains("::rocks::Result<void>RegisterModuleTypes(", StringComparison.Ordinal),
+                !Compact(aggregate).Contains(Compact(declaration + "{"), StringComparison.Ordinal),
                 "private-only module source must not include or define the public registration function:\n" + aggregate);
             int dependency = aggregate.IndexOf("::rocks::generated::Lower::RegisterModuleTypes", StringComparison.Ordinal);
             int own = aggregate.IndexOf("GeneratedType<::probe::Hidden>::Schema()", StringComparison.Ordinal);

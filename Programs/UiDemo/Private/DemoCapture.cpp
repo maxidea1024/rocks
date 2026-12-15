@@ -59,7 +59,7 @@ Result<void> RecordAndCapture(Allocator& allocator, UiRenderer& renderer, UiText
                               Application& app, const SharedPtr<Element>& root,
                               VectorImageAtlas& icons, FontText& font, uint32 width, uint32 height,
                               uint64 frame, LinearColor clear, Array<uint8>& rgba,
-                              bool recordSurfaces) noexcept {
+                              bool recordSurfaces, usize* surfacePasses) noexcept {
     // 캡처마다 새 표면 기록기로 그린다(보관 표면을 매번 처음부터 채운다).
     SurfaceRecorder surfaces(allocator, renderer);
     surfaces.SetVectorImages(&icons);
@@ -69,6 +69,10 @@ Result<void> RecordAndCapture(Allocator& allocator, UiRenderer& renderer, UiText
         if (!prepared) {
             return Result<void>::Failure(prepared.Error());
         }
+    }
+
+    if (surfacePasses != nullptr) {
+        *surfacePasses = buffer.Passes().Size();
     }
 
     auto cache = app.UpdateArrangedPaintCache();

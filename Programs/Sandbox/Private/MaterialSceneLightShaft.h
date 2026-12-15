@@ -13,7 +13,9 @@
 // 300)가 해를 가린다. 균일 height fog가 있고 하늘은 장면 색 0이다.
 namespace sandbox {
 
-inline constexpr rocks::uint32 LightShaftSceneRunCount = 6;
+inline constexpr rocks::uint32 LightShaftSceneRunCount = 10;
+// TAA run의 프레임 수다(40.5h절 LS1c).
+inline constexpr rocks::uint32 LightShaftSceneTemporalFrames = 3;
 
 // run 종류다: 끔(기준), 가림 켬, bloom 켬, 광선 축 방향 덮어쓰기가 카메라 뒤(둘 다 켬), 설정 끔(둘
 // 다 켬), Unlit 보기 모드(둘 다 켬).
@@ -23,8 +25,17 @@ enum class LightShaftSceneMode : rocks::uint8 {
     Bloom,
     Behind,
     QualityOff,
-    Unlit
+    Unlit,
+    // TAA run(40.5h절 LS1c — 프레임 셋): 가림·bloom, 가림만, allow_taa 끔(가림만), 둘째 프레임
+    // cut(가림·bloom).
+    TemporalOn,
+    TemporalOcclusion,
+    TemporalOff,
+    TemporalCut
 };
+
+// TAA run인가다.
+bool LightShaftSceneTemporal(LightShaftSceneMode mode) noexcept;
 
 // 상자 중심·반 크기(cm)와 해 기술이다(mode에 따라 가림·bloom·덮어쓰기가 다르다).
 inline const rocks::Vec3d LightShaftSceneBoxCenter(2100.0, 0.0, 600.0);
@@ -47,6 +58,8 @@ struct LightShaftSceneReadback {
     rocks::Array<rocks::render::LightShaftParameters> blooms;
     rocks::uint32 blurPasses = 0;
     float firstPassDistance = 0.0f;
+    // 프레임마다 이어 쓴 광선 축 TAA history 수다(TAA run — 아니면 첫 칸만).
+    rocks::uint32 histories[LightShaftSceneTemporalFrames] = {};
 };
 
 using LightShaftSceneCheck = void (*)(bool, const char*) noexcept;

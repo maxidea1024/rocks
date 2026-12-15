@@ -31,6 +31,7 @@
 #include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
+#include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStartupLevel.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
@@ -47,6 +48,8 @@
 #include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
 #include <EditorBackend/Documents/EditorStartupSettings.generated.h>
+#include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
+#include <EditorBackend/ProjectBuild/SdkBuildTool.h>
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
@@ -566,6 +569,34 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Sparks 저장 compile이다(ScriptRuntime 35장 32.97절 b-D9 — 프로젝트 폴더 감시 → SDK 빌드
+    // 도구의 sparks 명령). 사람 없는 실행은 하지 않는다(결정적 검사 — f-D3). 프레임
+    // 갱신·Tryout·다시 빌드 창이 가리키므로 창 집합보다 먼저 만들고, process를 먼저 만들어 나중에
+    // 부순다(돌던 자식을 끝낸다).
+    SdkBuildTool sparksTool;
+    ErrorCode sparksToolProblem = ErrorCode::None;
+    if (!headless && !tryoutScripts.projectDirectory.IsEmpty()) {
+        if (auto found = FindSdkBuildTool(args.executablePath, sparksTool); !found) {
+            sparksToolProblem = found.Error();
+        }
+    }
+
+    PlatformProjectBuildProcess sparksProcess;
+    ShellSparksSave sparksSave(allocator, sparksProcess, tryoutScripts, sparksTool.Tool(),
+                               sparksTool.SdkRoot(), sparksToolProblem);
+    if (auto started = sparksSave.Start(headless ? SparksSaveMode::Off : SparksSaveMode::Watched);
+        !started) {
+        Log::Error(LogEditorFramework, "The Sparks save compile could not start ({Error})",
+                   ErrorCodeName(started.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // Play가 감시가 아는 원천 상태를 쓴다(b-D8). 저장 compile보다 Tryout이 오래 살므로 먼저 뗀다.
+    tryout.SetSparksSave(&sparksSave);
+    ROCKS_ON_SCOPE_EXIT {
+        tryout.SetSparksSave(nullptr);
+    };
+
     // 시작 때 자동 저장 복구 창이다(32장 STD144 — 지난 세션 항목이 있으면 첫 프레임 뒤 연다).
     // 프레임 갱신이 가리키므로 창 집합보다 먼저 만들고, 창 집합이 부서지기 전에 뗀다.
     AutosaveRestoreWindow restoreWindow(allocator, shaper.Value(), autosave.Get(), &levels);
@@ -594,6 +625,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         rebuildWindow = Move(made.Value());
+        // 한 번에 도구 하나다(b-D7 — 다시 빌드가 저장 compile을 붙잡는다).
+        rebuildWindow->SetSparksSave(&sparksSave);
     }
 
     // Open Project 창이다(30장 STD126 개정 17 — 메뉴가 열므로 메뉴보다 먼저, 창 집합은 주 창을 만든
@@ -695,6 +728,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellAssetWindows* assetWindows;
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
+        ShellSparksSave* sparksSave;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -707,7 +741,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .startup = &startupLevel,
                               .assetWindows = &assetWindows,
                               .windows = &windows,
-                              .sparks = &sparksDictionary};
+                              .sparks = &sparksDictionary,
+                              .sparksSave = &sparksSave};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -719,9 +754,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         frame->tryout->Tick();
         frame->progress->SyncWindow();
         frame->assetWindows->Tick();
-        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초).
-        frame->sparks->Tick(static_cast<double>(platform::MonotonicTicks()) /
-                            static_cast<double>(platform::MonotonicTickFrequency()));
+        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 다시 빌드 창보다
+        // 먼저 돈다(창이 취소한 compile의 끝을 같은 프레임에 본다 — ScriptRuntime 35장 b-D7).
+        const double seconds = static_cast<double>(platform::MonotonicTicks()) /
+                               static_cast<double>(platform::MonotonicTickFrequency());
+        frame->sparks->Tick(seconds);
+        frame->sparksSave->Tick(seconds);
         if (frame->rebuild != nullptr) {
             frame->rebuild->Tick();
         }

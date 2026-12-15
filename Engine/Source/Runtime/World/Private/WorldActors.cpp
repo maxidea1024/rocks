@@ -1044,6 +1044,8 @@ Result<EntityRef> World::MakeEntityRef(Allocator& allocator, ObjectHandle target
 
     String name(allocator);
     for (usize index = depth; index > 0; --index) {
+        // GetName은 out 뒤에 붙인다 — 조각마다 비운다.
+        name.Clear();
         if (auto got = objects_.GetName(Access(), names[index - 1], name); !got) {
             return Result<EntityRef>::Failure(got.Error());
         }
