@@ -189,3 +189,13 @@ AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
 - **PerceivedActors**: known·current, 반경(경계 제외), 클래스, 감각 이름, Pawn listener의 Controller, 둘이 같은 대상 중복 제거, listener 아님 Error.
 - **World Volume**: `VolumeBounds`·`EncompassesPoint`(형상 없음 Warning 한 번).
 - **개정 49 보강**: OverLedges 결과 차례(nav 통과 점 → 후보), Box 물리 투영의 회전(아래 방향), 도우미 profile 실패 Error와 Discard, Volume 경계 점(제외), 다른 Name pool의 같은 감각 이름, 모르는 감각 Error.
+
+### 12.11 AI8b1 구현 반영(개정 50)
+
+- **형식·노드 파일**: `Ai/Eqs/EnvQueryTraceTypes.h`(enum 넷), `EnvTraceData.h`·`EnvOverlapData.h`, `Contexts/EnvQueryContextNavigationData.h`·`EnvQueryNavigationDataRuntimeContext.h`, `Generators/EnvQueryGeneratorPathingGrid.h`(SimpleGrid 파생 — SimpleGrid는 final을 뗐다), `EnvQueryTestProject.h`·`EnvQueryTestPathfinding.h`(PathfindingBatch가 파생)·`EnvQueryTestPathfindingBatch.h`. 실행 몫은 Private `Eqs/EnvQueryTraceHelpers.h/.cpp`(`eqs_trace` — `EnvTraceRuntime`, `EqsNavAgentOf`, `FindEqsNavAgent`, `RunNavRaycasts`, `RunNavProjection`, `EnvTraceData::SetGeometryOnly`·`SetNavmeshOnly`), `EnvQueryGenerators.cpp`(투영 기반·PathingGrid·OnCircle trace), `EnvQueryNavTestNodes.cpp`(시험 셋).
+- **투영 복사**: 투영 생성기 다섯(CurrentLocation·SimpleGrid·OnCircle·Donut·Cone)과 PathingGrid는 `MakeEqsProjectedGenerator`로 `navDataOverrideContext` 형식 검사와 `projectionData` 실행 사본을 만든다. 실행 기반 `ProjectAndFilterNavPoints`는 virtual이다(PathingGrid가 부모 투영 뒤 거른다).
+- **값 종류 hook**: `EnvQueryTest::ResolveValueKind(filterType, scoringEquation)`(public virtual, 기본 그대로)를 template 만들기가 거르기 설정 복사 뒤 부른다. Pathfinding은 PathExist면 Match·Constant, 아니면 Match일 때 Range다(UE `SetWorkOnFloatValues`).
+- **item 대응**: Project·PathfindingBatch는 유효 item(discarded 아님)의 번호 배열을 투영 항목과 같이 두고, iterator 번호로 앞으로만 가는 cursor를 써서 찾는다(12.6절 개정 49).
+- **거리 0**: 모든 점·item이 context 자리면 경로 거리 검색 거리가 0이다. UE는 0으로 부르고(ensure) 시작 다각형만 본다. Rocks 검색은 0을 받지 않아 `1.0e-3` cm로 부른다(같은 결과). 검색이 실패하면(NotReady·InvalidArgument) 거르지 않고 돌아가고, OutOfMemory는 `FailStorage`다.
+- **물리 몫**: Geometry·NavigationOverLedges trace와 물리 투영은 AI8b2가 더한다 — 그 전까지 그 모드는 None과 같다(설정만 옮긴다).
+- **시험**: `EqsTestSupport.h`의 `EqsWorld(bool navigation)`이 `NavigationWorldSubsystem`을 더한다. `Ai/Tests/EqsNavigationTests.cpp` 6개(Eqs_ProjectedPointsNavProjection·OnCircleNavTrace·PathingGrid·PathfindingTest·PathfindingBatchTest·ProjectTestNavigation) — 장면은 바닥·섬·장애물 상자와 NavMeshBoundsVolume이다. PathfindingBatch PathLength는 portal 가운데를 잇는 거리라 직선(1000) 이상·1600 이하 범위로 본다. `FindEqsNavAgent` 단위 시험 대신 NavigationData context를 쓴 Pathfinding 결과와 "missing values" Info 0건을 본다(Private 함수는 시험이 부르지 않는다). PathingGrid context 둘·Project 시간 조각·batch 투영 filter 시험은 AI8b2에서 물리 장면과 같이 더한다.

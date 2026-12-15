@@ -507,6 +507,7 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
     entry.type = context;
     entry.data.valueType = provided.valueType;
     entry.data.numValues = provided.numValues;
+    entry.data.navigationData = provided.navigationData;
     entry.data.rawData = Move(provided.rawData);
     return &entry.data;
 }
@@ -532,6 +533,7 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& 
 
         out.valueType = cached->valueType;
         out.numValues = cached->numValues;
+        out.navigationData = cached->navigationData;
         out.rawData.Clear();
         if (auto copied = out.rawData.TryAppend(cached->rawData.View()); !copied) {
             FailStorage(copied.Error());
@@ -540,7 +542,8 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& 
         }
     }
 
-    if (out.numValues == 0) {
+    // NavigationData context는 값 없이 고르기 값만 낸다(12.3절).
+    if (out.numValues == 0 && !out.navigationData.HasValue()) {
         String name(rawData.GetAllocator());
         AppendEqsContextName(*world_, context, name);
         const StringView testName =

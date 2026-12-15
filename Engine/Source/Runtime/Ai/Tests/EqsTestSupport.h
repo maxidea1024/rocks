@@ -18,6 +18,7 @@
 #include <AiTestFixtures/TestEqsTest.h>
 #include <Core/Math/MathUtility.h>
 #include <Engine/Engine.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <World/Actor.generated.h>
@@ -139,12 +140,14 @@ struct EqsScene : ai_bt_test::TreeEnv {
 // --- World ---
 
 struct EqsWorld {
-    EqsWorld() noexcept {
+    // navigation이 참이면 NavigationWorldSubsystem도 둔다(AI8b 시험 — navmesh는 시험이 짓는다).
+    explicit EqsWorld(bool navigation = false) noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "EqsField";
         subsystems[0] = AiSystem::Type();
         subsystems[1] = EnvQueryManager::Type();
-        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 2);
+        subsystems[2] = NavigationWorldSubsystem::Type();
+        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, navigation ? 3 : 2);
         config.modules = &test::ProcessModules();
         config.fixedFrameDeltaSeconds = FrameSeconds;
     }
@@ -222,7 +225,7 @@ struct EqsWorld {
 
     SystemAllocator allocator;
     GameInstanceConfig game;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
