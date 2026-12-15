@@ -96,24 +96,94 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 | 필드 | 기본 | UE |
 |---|---|---|
 | `updateNavDataOnSplineChange`(bool) | 참 | `bUpdateNavDataOnSplineChange` |
-| `attachedSpline`(Name — 주인 component 이름, 비면 주인 root) | 빈 이름 | `AttachedSpline`(`FComponentReference` — 이름 없으면 root) |
+| `attachedSpline`(`WeakObjectRef<SplineComponent>` — 같은 주인의 spline, 비면 주인 root) | null | `AttachedSpline`(`FComponentReference` — 다른 Actor·property 이름·경로, 없으면 root — 차이 12) |
 | `strokeWidth`(double, cm, Min 10) | 500 | `StrokeWidth` |
 | `strokeHeight`(double, cm, Min 10) | 500 | `StrokeHeight` |
 | `subdivisionLod`(`NavSplineSubdivisionLod` — Low·Medium·High·Ultra) | Medium | `SubdivisionLOD`(`ESubdivisionLOD`) |
 
 - 분할 문턱(cm, UE `GetSubdivisionThreshold`): Low 500, Medium 250, High 100, Ultra 10.
+- setter(값이 바뀌면 `RefreshNavigationModifiers`): `SetAttachedSpline(WeakObjectRef<SplineComponent>)`, `SetStrokeSize(width, height)`(비유한·10 미만이면 `InvalidArgument` — 값 그대로), `SetSubdivisionLod`, `SetUpdateNavDataOnSplineChange`. 필드를 직접 고치면 `RefreshNavigationModifiers`를 부른다. 저장된 stroke가 비유한·10 미만이면 수집이 `InvalidArgument`(component 수집 거부 Warning — Navigation 2.7.1절)다.
 - `UpdateNavigationWithComponentData()`(UE): `RefreshNavigationModifiers`와 같다(UE는 편집기 빌드에서만 한다 — 차이 9).
 - `TransformSource`는 찾은 spline이다(spline이 root이거나 그 자손이면 root 이동도 전해진다).
-- **모양**(UE `GetNavigationData`·`SubdivideSpline`): spline을 찾지 못하면(이름의 component가 없거나 `SplineComponent`가 아님, 이름 없고 root가 spline이 아님) 낼 것 없음 + component마다 한 번 Warning `SplineNavModifierComponent #{Slot} found no spline component '{Spline}' on its owner; it marks nothing`(UE는 조용하다 — 차이 10). 점이 2개 미만이면 낼 것 없음(UE는 `Max(점 수, 2)`로 없는 점을 읽는다 — 차이 11).
+- **모양**(UE `GetNavigationData`·`SubdivideSpline`): spline을 찾지 못하면(참조가 null이고 root가 `SplineComponent`가 아님, 참조한 component가 죽었거나 주인이 다름) 낼 것 없음 + Warning `SplineNavModifierComponent #{Slot} found no spline component on its owner; it marks nothing`(수집 Warning 표 `Source` 칸 — component마다 다음 전체 빌드까지 한 번, 표가 없으면 매번. UE는 조용하다 — 차이 10). spline 월드 transform·점·접선이 비유한이거나 월드 scale X·Y가 0이면(모든 조각의 수평 hull이 퇴화한다) `InvalidArgument`(수집 거부 Warning — 42.15절)다. 점이 2개 미만이면 낼 것 없음(UE는 `Max(점 수, 2)`로 없는 점을 읽는다 — 차이 11).
   1. 분할(spline local 공간): 닫힌 loop면 (마지막 → 0) 구간부터, 열리면 (0 → 1)부터 차례로 구간 (a → b)마다 점 a 위치를 넣고 `CubicBezierTessellate(out, Pa, Pa + leave_a / 3, Pb − arrive_b / 3, Pb, 문턱)`(Hermite → Bezier, UE `HermiteToBezierFactor` 3). 점 유형(Linear 등)과 상관없이 저장한 접선을 쓴다(UE와 같다).
-  2. 이웃 점 (i − 1, i)마다 관 조각 하나: 방향 d = Pi − Pi−1의 heading θ = atan2(d.y, d.x), 단면 사각형 (0, ±strokeWidth / 2, ±strokeHeight / 2)을 Z축으로 θ 돌린 4점을 두 끝에 놓은 8점 → `AddConvexModifier(8점, spline 월드 transform(scale 포함), area, replace)`. 길이 0 조각(UE는 구간 경계 점을 두 번 넣는다)은 건너뛴다(UE는 hull 3점 미만 modifier를 만들어 칠하지 않는다 — 결과가 같다).
+  2. 이웃 점 (i − 1, i)마다 관 조각 하나: 방향 d = Pi − Pi−1의 heading θ = atan2(d.y, d.x), 단면 사각형 (0, ±strokeWidth / 2, ±strokeHeight / 2)을 Z축으로 θ 돌린 4점을 두 끝에 놓은 8점 → `AddConvexModifier(8점, spline 월드 transform(scale 포함), area, replace)`. 길이 0 조각(UE는 구간 경계 점을 두 번 넣는다)은 건너뛴다. 수평 길이가 거의 0인 조각(수직 조각 — 합친 hull 점이 3개 미만)도 `AddConvexModifier`의 `InvalidArgument`를 받아 그 조각만 건너뛴다(입력 유한은 위에서 확인했으므로 이 오류는 퇴화 hull뿐이다). UE는 hull 3점 미만 modifier를 만들어 칠하지 않는다 — 결과가 같다. 할당 실패(`OutOfMemory`·`Overflow`)는 수집 실패다.
   3. `includeAgentHeight`는 쓰지 않고(UE와 같다 — 상속 필드지만 spline 조각에 넣지 않는다), failsafe 상자도 없다.
-- **따라가기**: spline 변환(`transformUpdated`)과 spline 값 바뀜(World `SplineComponent`가 `UpdateSpline`·편집 뒤 처리 끝에 `NotifyNavigationDataChanged()`를 부른다 → 주인 따라가기)이 다시 모은다. `updateNavDataOnSplineChange`가 거짓이면 spline에서 온 둘(spline 변환 사건, spline handle의 주인 통지 — `FollowsChangeOf(spline)` 거짓)은 무시하고 `UpdateNavigationWithComponentData`·다른 주인 Primitive 바뀜만 따른다. UE는 편집기 World Tick에서만 spline 판(version)·transform을 비교한다(차이 9).
-- **Core**: `Core/Math/CubicBezier.h` `CubicBezierTessellate(Array<Vec3d>& out, p0, p1, p2, p3, double tolerance, int32 maxLevel = CubicBezierMaxTessellateLevel(6)) → Result<void>`(UE `UE::CubicBezier::Tessellate` — 첫 점은 넣지 않는다): 단계 ≥ maxLevel이면 p3, |p3 − p0|가 거의 0(성분 ≤ 1e-4 — UE `IsNearlyZero`)이면 p3, p1·p2의 p0–p3 직선까지 거리 제곱이 둘 다 tolerance² 미만이면 p3, 아니면 반으로 나눠(de Casteljau) 앞·뒤 차례로. 오류: 비유한 tolerance·음수 tolerance·maxLevel < 0(`InvalidArgument`), 할당 실패(`OutOfMemory` — out은 부르기 전 크기). UE는 float 계산이고 Rocks는 double이다.
+- **따라가기**: spline 변환(`transformUpdated`)과 spline 값 바뀜(World `SplineComponent`가 `UpdateSpline`·편집 뒤 처리 끝에 `NotifyNavigationDataChanged()`를 부른다 → 주인 따라가기)이 다시 모은다. `FollowsChangeOf(source)`는 찾은 spline에서 온 바뀜이면 `updateNavDataOnSplineChange`이고, spline을 찾지 못한 상태면 참(주인 바뀜으로 spline이 생겼을 수 있다), 그 밖의 주인 Primitive 바뀜은 거짓이다(관 모양은 spline에만 달렸다 — UE도 따르지 않는다, 42.15절). spline이 해제·파괴되면 찾은 spline이 달라져 따른다. 플래그가 거짓이면 `UpdateNavigationWithComponentData`와 설정 setter만 다시 모은다(플래그 거짓 중 나중에 생긴 spline은 따르지 않는다 — 차이 13). UE는 편집기 World Tick에서만 spline 판(version)·transform을 비교한다(차이 9).
+- **Core**: `Core/Math/CubicBezier.h` `CubicBezierTessellate(Array<Vec3d>& out, p0, p1, p2, p3, double tolerance, int32 maxLevel = CubicBezierMaxTessellateLevel(6)) → Result<void>`(UE `UE::CubicBezier::Tessellate` — 첫 점은 넣지 않는다): 단계 ≥ maxLevel이면 p3, |p3 − p0|가 거의 0(성분 ≤ 1e-4 — UE `IsNearlyZero`)이면 p3, p1·p2의 p0–p3 직선까지 거리 제곱이 둘 다 tolerance² 미만이면 p3, 아니면 반으로 나눠(de Casteljau) 앞·뒤 차례로. 오류: 비유한 점·비유한 tolerance·음수 tolerance·maxLevel < 0·maxLevel > `CubicBezierTessellateLevelLimit`(20 — 재귀 깊이와 구간당 점 수 2^20 상한, UE는 상한이 없다)(`InvalidArgument`), 할당 실패(`OutOfMemory` — out은 부르기 전 크기). UE는 float 계산이고 Rocks는 double이다.
 
-### 42.5 crowd 따라가기(CM16b 개요)
+### 42.5 crowd 따라가기(CM16b)
 
-`CrowdFollowingComponent : PathFollowingComponent`(UE `UCrowdFollowingComponent`) — 경로 추종 대신 Navigation crowd가 속도를 정한다. World `NavCrowdAgent` 구현(crowd 등록·매개변수·상태·custom link 시작 hook `OnCrowdCustomLinkStarted` — AiRuntime 10장), 회피 무게·분리·경로 최적화 설정, crowd 시뮬레이션 상태(`ECrowdSimulationState`). 상세는 착수 전에.
+`Gameplay/Ai/CrowdFollowingComponent.h`(UE `UCrowdFollowingComponent` — `AIModule/Private/Navigation/CrowdFollowingComponent.cpp`, 약어 `CFC:`)는 `PathFollowingComponent`(39.4절)와 World `NavCrowdAgent`(Navigation 7장)를 잇는다. crowd가 구간 따라가기·회피를 계산해 속도를 주고, 이 컴포넌트는 경로 통로를 조각(15 poly)으로 crowd에 넘기며 끝을 판정한다. crowd 시뮬레이션이 `Disabled`면 부모 경로 추종 그대로다.
+
+#### 42.5.1 나눔
+
+- CM16b1: `PathFollowingComponent` 이음새(42.5.2), World `IRvoAvoidance` 그룹 setter, Navigation `NavPathQuery::skipStringPulling`([Navigation](../Navigation/03-Queries.ko.md) 3.2절 개정 91).
+- CM16b2: `CrowdFollowingComponent`(42.5.3–42.5.6).
+- CM16b3: crowd AI 컨트롤러(UE `ADetourCrowdAIController` — 경로 추종 subobject 형을 crowd로 바꾼 AiController). Object subobject 형 바꾸기(UE `SetDefaultSubobjectClass` — [Prefab](../Prefab/07-Pf1ClassSubobjects.ko.md) 7장 후속)를 기다린다(ERD145). b2가 끝나도 AI 이동(`AiController::MoveTo`·BT `MoveTo`·`AiTaskMoveTo` — 모두 컨트롤러의 `pathFollowing`)은 crowd로 가지 않는다. b2의 쓰임은 직접 `RequestMove`(AI가 아닌 Pawn 이동·시험·도구)다: Pawn이 소유한 `CrowdFollowingComponent`는 UE처럼 소유 코드가 `Initialize`·`Cleanup`을 부른다(경로 추종은 소유가 Pawn이면 그 Pawn을 움직인다 — 39.4절, 컴포넌트 해제는 `Cleanup`을 부른다). AiController가 빙의한 Pawn에 붙이면 두 경로 추종이 이동 하나를 나눠 갖는다 — b1의 `SetNavMovement` 충돌 Warning이 알린다(42.5.2절).
+
+#### 42.5.2 PathFollowingComponent 이음새(CM16b1)
+
+UE virtual과 같은 자리를 virtual로 연다. 부모 동작은 바꾸지 않는다.
+
+- public virtual: `Initialize`·`Cleanup`·`UpdateMovementComponent(force)`·`AbortMove`·`PauseMove`·`ResumeMove`·`MoveFocus(allowStrafe)`·`IsOnPath`.
+- protected virtual: `Reset`, `DetermineStartingPathPoint(const NavPath* path)`(null이면 지금 경로에서 다음 조각 시작 — UE `SwitchToNextPathPart`가 쓴다), `SetMoveSegment(start)`, `ShouldCheckPathOnResume()`(UE — 지금 `ResumeMove` 안의 "멈춘 뒤 움직였는지"를 뽑는다: 2D 이동 ≥ agent 반경이거나 Z 차 ≥ 반 높이 × 0.5).
+- 이미 virtual: `OnLanded`·`OnStartedFalling`·`FinishUsingCustomLink`·`IsFollowingNavLink`(`PathFollowingAgentComponent`), `OnPathFinished`·`OnPathUpdated`·`OnPathfindingQuery`·`UpdatePathSegment`·`FollowPathSegment`·`OnSegmentFinished`·`StartUsingCustomLink`.
+- 파생용 protected 접근: 지금 목적지 쓰기(`SetCurrentTargetLocation`)·구간 방향 읽기·쓰기(`SetCurrentDirection`), 목표 Actor 위치(`GoalObservedLocation` — Pawn이면 nav agent 위치, 없으면 비었다), 원래 목표 위치, 목표 충돌 표지, `UpdateBlockDetection()`(새 표본이면 참), `HasReachedInternal`·`FinalAcceptanceRadius(goal)`·`ReachTestIncludesAgentRadius`, `UpdateMoveFocus`, 이동 연결 읽기(`AgentFeetLocation`·`AgentCylinder`, 그 밖의 이동 값과 `RequestDirectMove`·`RequestPathMove`는 공개 `NavMovement()` handle을 `World::With<NavMovementComponent>`로 빌린다 — 헤더에 World 정의를 끌어오지 않는다).
+- `OnNavigationInitDone`·`GetCurrentPathElement`는 두지 않는다(차이 14).
+- 지금 경로 filter 읽기 `PathFilter() → const NavQueryFilter*`(protected — 다시 찾기 질의의 filter, 기본 filter면 null). crowd에 경로를 넘길 때 함께 넘긴다(42.5.5절).
+- `SetNavMovement(movement)`: 그 이동의 경로 추종이 이미 다른 살아 있는 경로 추종 컴포넌트면 Warning `PathFollowingComponent #{Slot} takes over nav movement #{Movement} from path following #{Previous}`을 남기고 바꾼다(UE는 조용히 나중 것이 이긴다 — 차이 21). 옛 쪽은 자기 연결을 끊는다(연결 표지 거짓 — 정지·착지·link 통지를 더 받지 않는다). 옛 쪽이 진행 중이었으면 다음 Tick에 `Aborted`·`InvalidPath`로 끝나고, 옛 쪽이 다시 요청하면(`RequestMove`의 `UpdateMovementComponent(false)`) 이동을 다시 찾아 되가져간다 — 그때마다 Warning이다. 옛 agent가 경로 추종 컴포넌트가 아니면(`PathFollowingAgentComponent` 파생) 끊을 연결이 없어 Warning만 남긴다.
+- World `IRvoAvoidance`에 `SetAvoidanceGroupMask`·`SetGroupsToAvoidMask`·`SetGroupsToIgnoreMask`(UE `IRVOAvoidanceInterface`)를 더한다 — `CharacterMovementComponent`는 이미 있는 setter로 구현한다.
+
+#### 42.5.3 데이터(CM16b2)
+
+형식 `CrowdSimulationState`(`Gameplay/Ai/CrowdSimulationState.h`, 반사 enum — UE `ECrowdSimulationState`): `Enabled`(따라가기·회피 계산), `ObstacleOnly`(다른 agent가 피하는 장애물 — 따라가기는 부모), `Disabled`(crowd 밖 — 부모).
+
+| 필드(편집, Category `Crowd`) | 기본 | UE |
+|---|---|---|
+| `simulationState` | Enabled | `SimulationState` |
+| `affectFallingVelocity`·`rotateToVelocity` | 거짓·참 | `bAffectFallingVelocity`·`bRotateToVelocity` |
+| `replanOnResume` | 참 | `bEnableSimulationReplanOnResume` |
+| `anticipateTurns`·`obstacleAvoidance`·`separation` | 거짓·참·거짓 | `bEnable…` |
+| `optimizeVisibility`·`optimizeTopology`·`slowdownAtGoal` | 참·참·참 | `bEnable…` |
+| `separationWeight`·`collisionQueryRange`·`pathOptimizationRange` | 2·400 cm·1000 cm | 같은 이름 |
+| `avoidanceQuality`(`NavCrowdAvoidanceQuality`)·`avoidanceRangeMultiplier` | Low·1 | `AvoidanceQuality`·`AvoidanceRangeMultiplier` |
+
+기본값은 World `NavCrowdFollowerDefaults`(Navigation 7장)를 쓴다. 회피 그룹은 연결된 이동이 `IRvoAvoidance`면 그 bit이고 아니면 1·전부·0이다(UE — 옛 자기 mask는 deprecated라 없다).
+
+상수: 조각 크기 15 poly(`CrowdPathPartSize`), 다음 조각 전환 반경 배수 4(`CrowdNextPartRadiusMultiplier`), 방향 갱신 최소 거리 10 cm, 이동 중이 아닐 때 속도 배수 0.25.
+
+실행 상태(native): crowd agent id·등록 표지, 조향 멈춤(`SuspendCrowdSteering`), 마지막 조각·넘어감 검사 가능(참)·이동 방향 검사·직접 속도 갱신·link 지나는 중 표지, 조각 시작·마지막 지난 poly 번호, crowd 이동 방향(`CrowdAgentMoveDirection()` 읽기 — UE 공개 필드).
+
+setter(값을 넣고 `updateAgent`면 crowd 매개변수 갱신 — UE): `SetCrowdAnticipateTurns`·`SetCrowdObstacleAvoidance`·`SetCrowdSeparation`·`SetCrowdOptimizeVisibility`·`SetCrowdOptimizeTopology`·`SetCrowdSlowdownAtGoal`·`SetCrowdAvoidanceQuality`(bool·enum), `SetCrowdSeparationWeight`·`SetCrowdCollisionQueryRange`·`SetCrowdPathOptimizationRange`·`SetCrowdAvoidanceRangeMultiplier`(비유한·음수 `InvalidArgument` — 차이 16), `SetCrowdAffectFallingVelocity`·`SetCrowdRotateToVelocity`, `SetAvoidanceGroup`·`SetGroupsToAvoid`·`SetGroupsToIgnore`(이동의 `IRvoAvoidance`에 넘김 — 없으면 아무것도), `SuspendCrowdSteering(bool)`.
+
+#### 42.5.4 crowd 등록·매개변수
+
+- `NavCrowdAgent` 구현: 위치 = 이동 발 위치, 속도 = 이동 속도 × (Moving이면 1, 아니면 0.25), 충돌 = 이동이 움직이는 SceneComponent의 `CalcBoundingCylinder`, 최대 속도 = 이동 최대 속도(이동 연결이 없으면 0 — UE), 그룹 = 위. `CrowdParams()`: 필드 → `NavCrowdAgentParams`(`simulation` = Enabled·ObstacleOnly, 갱신 표지는 Enabled일 때만 — AnticipateTurns·ObstacleAvoidance·Separation·OptimizeTopology는 조향 멈춤이면 뺀다, OptimizeVisibility·SlowdownAtGoal은 멈춤과 무관, `CFC` 헤더·`CrowdManager.cpp:758–767`).
+- `Initialize()`: 부모 → `Disabled`가 아니면 등록: World navigation의 `Crowd()`에 `RegisterAgent`. crowd가 없거나(navigation 없음·crowd 꺼짐) 거부되면(`OnCrowdRejected`·무효 id) `Disabled`이고 Game·Tryout World면 컴포넌트마다 한 번 Warning `CrowdFollowingComponent #{Slot} found no navigation crowd; crowd simulation is disabled`(UE는 Log — 차이 15). `Cleanup()`: 부모 → 등록돼 있으면 `UnregisterAgent`. 필드 `simulationState`(원하는 상태)는 그대로 두고 실행 상태(등록·id)만 내린다 — 다시 빙의(`Initialize`)하면 필드대로 다시 등록한다(UE는 `Disabled`로 바꿔 다시 빙의해도 crowd가 꺼진 채다 — 차이 22). crowd가 없거나 거부되어 꺼진 것도 실행 상태이고 필드는 그대로다(실효 상태 `EffectiveSimulationState()` — 등록 실패면 Disabled). 컴포넌트 해제(`OnUnregister`)도 등록을 푼다(UE `BeginDestroy`).
+- `SetCrowdSimulationState(state)` → `Result<void>`: 같으면 성공. Idle이 아니면 `Busy`(UE는 Warning만 — 차이 17). 필드를 바꾸고, 초기화된 뒤면 등록 필요(Disabled 아님)가 바뀔 때 등록·해제한다(등록 실패는 `Initialize`와 같다 — 실효 Disabled·Warning). 같은 등록 안 Enabled ↔ ObstacleOnly는 매개변수 갱신(`UpdateAgentParams`). 아래 "Enabled"는 모두 실효 상태다.
+- crowd hook: `ApplyCrowdVelocity(velocity, corner, traversingLink, nearEnd)`(넘어감 검사 가능 = link 아님 && 끝 근처 → Enabled·Moving·이동 연결이면, 떨어지지 않거나 `affectFallingVelocity`일 때 방향 갱신 뒤 가속 추종이면 입력 = 방향 × clamp(속력 / 최대 속도, 0, 1)(최대 속도 ≤ 0이거나 속력이 거의 0이면 입력 0 — UE는 0으로 나눈다) `RequestPathMove`, 아니면 `RequestDirectMove(velocity, false)`), `ApplyCrowdPosition`(아무것도 — 파생용 virtual), `OnCrowdPolyChanged`(42.5.5), `OnCrowdCustomLinkStarted(link, end)`(= `StartUsingCustomLink` 뒤 지금 link가 그것이면 참 — AiRuntime 10장), `CrowdTrackMovingGoal(goal)`(마지막 조각이고 직접 속도가 아니며 부분 경로가 아니고 목표 Actor가 있으면 그 목표 위치 — 39.4절 견주는 위치 규칙과 같은 `GoalObservedLocation`, Pawn이면 nav agent 위치. UE `Path->GetGoalLocation`), `OnCrowdMovingGoalUpdated(goal)`(지금 목적지 = goal), `OnCrowdReset`(이동 중이면 지금 조각을 다시 건다 — `SetMoveSegment(조각 시작)`, ND39), `OnCrowdRejected`(`Disabled`·등록 표지 거짓 — crowd가 Warning을 남긴다).
+- 방향 갱신(UE `UpdateCachedDirections`): 모서리까지 10 cm 넘으면 구간 방향 = 정규화(모서리 − 발), link 표지 기억, 떨어지지 않으면 crowd 이동 방향 = 직접 속도면 정규화(목표 − 발), 아니면 (`rotateToVelocity` 또는 link)이고 속도가 있으면 정규화(속도), 아니면 구간 방향.
+
+#### 42.5.5 이동
+
+Enabled가 아니면 아래 재정의는 모두 부모 그대로다(`IsOnPath`·`ShouldCheckPathOnResume`·`IsFollowingNavLink`·`DetermineStartingPathPoint` 포함).
+
+- `OnPathfindingQuery(query)`: Enabled면 `skipStringPulling` 참(crowd가 통로로 따라가고 점 최적화가 조각 나누기를 방해한다 — UE).
+- `SetMoveSegment(start)`(`CFC:783`): 조각 시작·마지막 poly = start. 경로가 없으면 끝. 통로가 있는 경로: crowd가 없거나 경로 `agentIndex`가 crowd `AgentIndex()`와 다르면 `OnPathFinished(Aborted, InvalidPath)`(UE 다른 nav data). start를 통로 범위로 자른다. 끝 = min(start + 15, 마지막). 마지막 조각 = 끝이 마지막. 시작 poly가 link면 시작 − 1. 마지막 조각이 아니면 원래 끝 번호로 두 판정을 먼저 하고(끝 poly가 link, 그 앞 poly가 link) 차례로 뺀다 — 끝이면 − 1, 앞이면 − 2, 둘 다면 − 3(0 아래로는 가지 않는다, UE), 목적지 = `PolyCenter(끝)`. 마지막이고 부분 경로면 목적지 = `ClosestPointOnPoly(끝, 경로 끝점)`, 아니면 경로 끝점. 방향 둘을 0으로, 지금 목적지 설정 → `SetAgentMovePath(id, path, 시작, 끝, 목적지, PathFilter())`(경로를 찾은 filter — 없으면 crowd 최적화가 기본 filter로 다시 계획해 뺀 area를 지난다, UE는 경로가 filter를 쥔다). 직접 경로(통로 빈 — 39.5절): 마지막 조각·이동 방향 검사·직접 속도 참, 목적지 = 끝점, 방향 = 정규화(목적지 − 발) → `SetAgentMoveDirection`. 질의 실패(PolyCenter·ClosestPointOnPoly)와 crowd 넘기기 실패(`SetAgentMovePath`·`SetAgentMoveDirection` 거짓 — 다른 navmesh 빌드의 경로, 거부된 agent)는 Warning 뒤, 경로가 다시 찾기 대기면 그대로 두고(새 경로가 `OnPathUpdated`·조각을 다시 건다) 아니면 `OnPathFinished(Aborted, InvalidPath)`(UE는 실패를 보지 않는다 — 차이 18).
+- `UpdatePathSegment()`(`CFC:923`): 경로·이동 연결이 없으면 `OnPathFinished(Aborted, InvalidPath)`, 경로가 무효이고 다시 찾기 대기가 아니면 같다(대기면 계속). 권한이 있고 Moving이면: 목표 충돌 → `OnSegmentFinished` → `Success`. 마지막 조각이면 넘어감 = (이동 방향 검사 || 넘어감 검사 가능) && 이동 방향 있음 && (목적지 − 발)·이동 방향 < 0, 넘어감이거나 `HasReachedInternal(목적지, 0, 0, 발, FinalAcceptanceRadius, agent 반경 포함이면 minAgentRadiusPct 아니면 0)`이면 `Success`. 아니면 `HasReachedInternal(목적지, 0, 0, 발, 0, 4)`면 다음 조각. 그 뒤 권한·Moving이면 막힘 표본 → 막혔으면 `Blocked`.
+- `FollowPathSegment(dt)`: 직접 속도면 목표(목표 Actor 위치, 없으면 지금 목적지)로 방향을 다시 재서 바뀌었으면 목적지·방향 갱신 → `SetAgentMoveDirection`. 끝에 `UpdateMoveFocus`.
+- `MoveFocus(allowStrafe)`: strafe가 아니고 이동 연결·Enabled면 위치 + 전방(Moving이 아니거나 떨어지거나 이동 방향이 없으면 이동의 전방, 아니면 이동 방향 2D 정규화) × 500, 아니면 부모.
+- `OnCrowdPolyChanged(new, prev, corridorCount)`(UE `OnNavNodeChanged`): Enabled이고 Idle이 아니면 마지막 poly 번호부터 통로에서 new를 찾아 갱신, 통로 길이 ≤ 2이고 마지막 조각이 아니면 다음 조각.
+- 다음 조각 = `SetMoveSegment(DetermineStartingPathPoint(null))` — Enabled면 시작 = 조각 시작, null이면 마지막 지난 poly.
+- `AbortMove`·`OnPathFinished`: Enabled면(Abort는 Idle이 아니고 id가 맞을 때) `ClearAgentMoveTarget` 뒤 부모. `PauseMove`: Enabled이고 Paused가 아니고 id가 맞으면 `PauseAgent` 뒤 부모. `ResumeMove`: Enabled이고 Paused이고 id가 맞으면 `ResumeAgent(id, replanOnResume && 멈춘 뒤 움직임)`·이동 방향 0 뒤 부모.
+- `ShouldCheckPathOnResume`: Enabled면 거짓(조각을 다시 걸지 않는다). `IsOnPath`: Enabled면 참(회피로 통로를 벗어날 수 있다). `IsFollowingNavLink`: Enabled면 link 지나는 중 표지.
+- `Reset`: 부모 → 조각 시작·마지막 poly 0, 마지막 조각·이동 방향 검사·직접 속도·link 거짓, 넘어감 검사 가능 참. `OnPathUpdated`: 조각 시작·마지막 poly 0.
+- `UpdateMovementComponent(force)`: 부모 → 이동의 `IRvoAvoidance`를 기억. `OnLanded`: 넘어감 검사 가능 거짓(착지 프레임은 돌아설 수 있다) → Enabled면 `UpdateAgentState`. `FinishUsingCustomLink(link)`: 앞에 link가 있었고 부모 뒤 없어졌으며 Enabled면 `OnAgentFinishedCustomLink`.
+
+#### 42.5.6 crowd와 Tick
+
+crowd 계산은 엔진 단계 `CrowdUpdate`(ERD121 — PrePhysics 시작)에서 hook을 부른다. 경로 추종 Tick(`UpdatePathSegment`·`FollowPathSegment`)은 그대로 컴포넌트 Tick이다(ERD127 — 이동 컴포넌트 Tick 앞). 같은 프레임 안 차례는 UE와 같다(crowd 속도 → 이동 Tick).
 
 ### 42.6 결정
 
@@ -124,6 +194,9 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 | ERD142 | nav 관여 component 수명은 등록(`OnRegister`·`OnUnregister`)이다 — `enabled`와 무관 | UE도 등록 수명이고 Activation을 숨긴다. Editor World에서도 modifier가 navmesh에 보인다 |
 | ERD143 | modifier 모양은 주인 body 원소에서 오고 주인 Primitive 바뀜·root 변환 사건으로 다시 모은다 | UE 모양 규칙 그대로, 따라가기는 Navigation ND58·ND60 |
 | ERD144 | spline modifier는 World 종류와 상관없이 spline 바뀜을 따른다(`updateNavDataOnSplineChange`) | UE는 편집기 Tick만 — 게임 중 spline 바꾸기가 navmesh에 닿지 않는다 |
+| ERD145 | crowd AI 컨트롤러(CM16b3)는 Object subobject 형 바꾸기를 기다린다. 그 전 crowd 따라가기는 Pawn 소유 컴포넌트로 쓴다 | 컨트롤러 subobject 형을 바꾸는 길은 UE `SetDefaultSubobjectClass`이고 Rocks Prefab 7장 후속이다. 우회(두 번째 경로 추종 필드·교체 API)는 기반이 생기면 버릴 코드다 |
+| ERD146 | 회피 그룹은 이동의 `IRvoAvoidance`만 쓴다(자기 mask 없음) | UE도 자기 mask는 deprecated다 |
+| ERD147 | crowd가 없는 Game·Tryout World는 `Disabled`·Warning 한 번 | 게임 World에서 crowd 설정을 빠뜨린 것은 설정 문제다(42.7절 차이 2와 같은 규칙) |
 
 ### 42.7 UE와 다른 점
 
@@ -140,6 +213,17 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 | 9 | spline 바뀜은 편집기 World Tick에서만 따르고 `UpdateNavigationWithComponentData`는 편집기 빌드에서만 동작, 게임 빌드 bounds는 identity spline transform | 늘 따르고 늘 동작, 상자는 낸 modifier AABB | ERD144 |
 | 10 | spline을 찾지 못하면 조용히 없음 | component마다 한 번 Warning | 설정 오류다 |
 | 11 | 점 1개 spline은 없는 점(색인 1)을 읽음 | 2개 미만이면 없음 | 범위 밖 읽기 |
+| 12 | `AttachedSpline`은 `FComponentReference`(다른 Actor·property 이름·경로) | 같은 주인 component 직접 참조(`WeakObjectRef` — 다른 주인이면 찾지 못함) | 주인 따라가기(ND58)가 주인 Actor 통지만 본다. 형제 참조는 SceneComponent 부모 참조와 같은 저장이다 |
+| 14 | `OnNavigationInitDone`(navigation 초기화 전 등록을 미룸)·`GetCurrentPathElement`·meta 경로 | 없음 | World subsystem은 BeginPlay 전에 초기화된다. meta 경로가 없다 |
+| 15 | crowd가 없으면 Log 뒤 Disabled | Game·Tryout World면 Warning 한 번 | ERD147 |
+| 16 | crowd 수치 setter가 값을 검사하지 않음 | 비유한·음수 `InvalidArgument` | 잘못된 값이 crowd 등록 거부(ND40)로 늦게 드러난다 |
+| 17 | Idle이 아닐 때 `SetCrowdSimulationState`는 Warning만 | `Busy` 결과 | 호출자가 실패를 안다 |
+| 18 | 조각 목적지 질의(`GetPolyCenter`·`GetClosestPointOnPoly`) 실패를 보지 않음 | `Aborted`·`InvalidPath` | 원점으로 걷지 않는다 |
+| 19 | `bEnablePathOffset`(`DT_CROWD_OFFSET_PATH`) | 없음 | Navigation crowd 갱신 표지에 없다(7장) |
+| 20 | crowd 설정은 UPROPERTY가 아니라 setter로만 바꿈 | 편집 필드(Category `Crowd`). 직접 고친 값은 다음 등록·`UpdateCrowdAgentParams()`(공개 — UE와 같은 이름)에 반영 | 레벨·Blueprint 대응 편집에서 설정한다 |
+| 21 | 같은 이동에 경로 추종을 다시 걸면 조용히 나중 것이 이김 | Warning, 옛 쪽 연결을 끊음(옛 쪽이 다시 요청하면 되가져가고 다시 Warning) | 두 경로 추종이 정지·착지·link 통지를 나눠 갖는 것을 알린다 |
+| 22 | `Cleanup`이 `SimulationState`를 Disabled로 바꿈(다시 빙의해도 꺼짐) | 원하는 상태(필드)와 실행 상태를 나눔 | UE 결함 |
+| 13 | `bUpdateNavDataOnSplineChange` 거짓이어도 spline이 새로 유효해지면 다시 모음(편집기 Tick) | 플래그 거짓 중 나중에 등록된 spline은 `UpdateNavigationWithComponentData`까지 따르지 않음(플래그 참이면 따름) | 통지 판정 `FollowsChangeOf`는 원천만 보고 등록·값 바뀜을 가르지 않는다 |
 
 ### 42.8 시험
 
@@ -147,7 +231,11 @@ Navigation 몫은 [Navigation](../Navigation/02-Generation.ko.md) 2.7절(개정 
 
 `Navigation/Tests/NavModifierComponentTests.cpp`(CM16a2a — navmesh 장면, Dynamic): 주인 상자 Primitive 둘레 Null modifier → 그 자리 투영 실패·경로 우회, 45° 돌린 주인 → Convex(축 정렬이면 AABB), 충돌 없는 주인 → failsafe 상자(Actor 회전), area Obstacle·바꾸기, 모르는 area 이름·바꾸기 Null → Warning 한 번·없음, Default·바꾸기 없음 → 없음, 일반 SceneComponent root 주인 이동 → 칠한 자리가 따라감, 주인 상자 크기 바뀜·충돌 끔 → 따라감, `SetNavigationRelevancy(false)`·component 파괴 → 지워짐, `SetArea` → 비용 바뀜, 한 프레임 여러 이동 → 수집 한 번(dirty 영역 수), `includeAgentHeight` 참·거짓(바닥 위 agent 높이 안 주인), `DynamicModifiersOnly`는 따르고 `Static`은 빌드 뒤 Info 한 번, Editor World 등록, 처음 빌드 훑기에 든 modifier, 원소 종류별 반크기(구·상자·캡슐 원통 길이·퇴화 캡슐 0·원기둥·convex 원소 위치), 음수 scale, root 아닌 주인 Primitive 상대 이동(Dynamic 형상 Primitive는 표지가 켜져 따름, `DynamicModifiersOnly`는 따르지 않음 — 한계 단언, `RefreshNavigationModifiers`로 반영), `EndingPlay` 중 해제 → dirty·Warning 없음, 같은 프레임 등록 → 해제 → 수집·dirty 없음, 색인 채우기 전 등록 → 첫 빌드 훑기에 듦·대기 버림, 한 프레임 `RefreshNavigationModifiers` 여러 번 → 수집 한 번, link 주인 Primitive 통지에서도 따라감, 수집 오류 격리(한 component `NotFound`여도 다른 component는 칠함), root 바꾸기 → 다음 대기 처리에서 새 root 구독.
 
-CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문턱별 점 수, maxLevel 상한 2^maxLevel, 퇴화, 오류), `SplineNavModifierComponent`(직선 spline 띠 칠함·띠 밖 그대로, 닫힌 loop, 점 2개 미만 없음, spline 못 찾음 Warning 한 번, 이름으로 찾기·root 기본, spline 점 바꿈·spline 이동 → 따라감, `updateNavDataOnSplineChange` 거짓 → 무시·`UpdateNavigationWithComponentData`로 반영, LOD별 조각 수, 길이 0 조각 건너뜀).
+CM16b1: 이음새 재정의 시험 도우미로 부모 동작이 그대로임(기존 PathFollowing 시험 전부), `ShouldCheckPathOnResume` 판정 경계, `skipStringPulling`(점 둘·통로 그대로·부분 경로 끝점·link id 없음), `IRvoAvoidance` setter.
+
+CM16b2(`Gameplay/Tests/CrowdFollowingComponentTests.cpp` — crowd 장면): 등록·해제(Initialize·Cleanup·컴포넌트 파괴), crowd 없는 Game World Warning 한 번·Preview 조용, 상태 전환(Idle에서 Enabled ↔ ObstacleOnly ↔ Disabled 등록·해제, 이동 중 `Busy`), 매개변수 표지(조향 멈춤이면 넷 빠짐·둘 남음, ObstacleOnly면 표지 0), setter 검사, 긴 경로 조각 나누기(15 poly·link 앞뒤 조정·마지막 조각 표지)와 끝 도착 `Success`, 부분 경로 마지막 조각 목적지, 넘어감 끝(이동 방향 반대), 직접 경로(이동 방향 갱신·움직이는 목표), 두 agent 마주 보기 회피(서로 지나 도착), Pause·Resume(멈춘 뒤 움직이면 다시 계획), Abort → crowd 목표 지움, 가속 추종 입력 크기, 떨어지는 중 속도 무시·`affectFallingVelocity`, `MoveFocus`(이동 방향 2D), custom link 시작·끝(`OnAgentFinishedCustomLink`), crowd 다시 만듦(`OnCrowdReset`) 뒤 조각 다시 걸기, 다른 agent 번호 경로 `InvalidPath`, Disabled면 부모와 같은 결과, Pawn 소유 컴포넌트 Initialize·Cleanup 등록, 빙의한 Pawn에 붙임 → `SetNavMovement` Warning·옛 연결 끊김, 다시 빙의 → 다시 등록(차이 22), 제외 area filter 이동이 crowd 최적화 뒤에도 그 area를 지나지 않음, navmesh 다시 짓기 뒤 옛 경로 조각 → Warning·다시 찾기 대기 유지 또는 `InvalidPath`, `OnCrowdRejected` → 실효 Disabled, 통로 ≤ 2 → 다음 조각, 막힘 `Blocked`, `IsOnPath` 참(회피로 통로 밖), 최대 속도 0 → 입력 0, 연달은 두 link → 끝 − 3, navmesh 경로 마지막 조각의 움직이는 목표 Actor 따라가기.
+
+CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문턱별 점 수, maxLevel 상한 2^maxLevel, 퇴화, 오류), `SplineNavModifierComponent`(직선 spline 띠 칠함·띠 밖 그대로, 닫힌 loop, 점 2개 미만 없음, spline 못 찾음 Warning 한 번, 이름으로 찾기·root 기본, spline 점 바꿈·spline 이동 → 따라감, `updateNavDataOnSplineChange` 거짓 → 무시·`UpdateNavigationWithComponentData`로 반영, LOD별 조각 수, 길이 0 조각 건너뜀, 수직 조각 건너뜀, 다른 주인 spline 참조 → Warning·없음, stroke 오류 → setter `InvalidArgument`·저장 값 수집 거부, `FinishEdit(false)` 통지).
 
 ### 42.9 CM16a1 구현 반영
 
@@ -185,3 +273,42 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - M-2 실패 격리: `NavModifierComponent`는 주인 Primitive 하나·원소 하나의 실패를 그것만 건너뛰고 Warning을 component마다 한 번 낸다(문맥 `NavModifierCollectContext::warnings`). `OutOfMemory`·`Overflow`만 수집을 실패시킨다.
 - L-1 주인 component 훑기는 공용 helper 하나(stack 16개, 넘으면 heap)로 주인 따라가기·구독 맞추기가 함께 쓴다. L-2 수집 거부 Warning 이유는 일반 문장(`the nav relevant component's modifiers were rejected`)이고 OutOfMemory 아닌 모든 오류에 쓴다. L-3 handle 재정의 remap은 구독만 풀고 갱신 대기에 넣는다(다음 Tick이 새 handle로 다시 구독). L-4 agent 높이 넓힘 순서는 Navigation 차이 28로 적었다.
 - L-5 시험 셋 더함(13개): 등록 뒤 root 정하기 → 구독, 형상이 실패하는 주인 Primitive는 건너뛰고 나머지 구멍 유지·Warning 한 번, failsafe 상자는 root 회전(45° — x 범위 100√2).
+
+### 42.14 CM16a2b 구현 반영
+
+- 파일: Core `Core/Math/CubicBezier.h`·`Private/Math/CubicBezier.cpp`(`CubicBezierTessellate`, 상수 `CubicBezierMaxTessellateLevel` 6·`CubicBezierTessellateLevelLimit` 20), Navigation `NavSplineSubdivisionLod.h`(반사 enum)·`SplineNavModifierComponent.h`·Private `SplineNavModifierComponent.cpp`, World `SplineComponent`(`UpdateSpline`·`FinishEdit(false)` 끝의 `NotifyNavigationDataChanged`).
+- 수집 Warning 표 `NavCollectWarningKind`에 `OwnerElement`(주인 원소 건너뜀 — 42.13절 리뷰 L-a, `NavModifierComponent`가 Geometry 칸 대신 쓴다)와 `Source`(spline 못 찾음)를 더했다. 문맥 주석에 표가 null이면 매번 Warning임을 적었다(L-c).
+- `FindSpline`: 참조(또는 주인 root)가 이 World의 등록된 `SplineComponent`이고 주인이 같고 파괴 요청 전이면 그 handle이다. `FollowsChangeOf`는 `updateNavDataOnSplineChange`가 거짓이면 찾은 spline에서 온 바뀜만 거른다 — spline이 파괴되거나 바뀌면 찾은 spline이 달라져 따른다(UE도 spline이 무효가 되면 플래그와 상관없이 다시 모은다).
+- 조각 수집: stroke 검사 → area 해석(Default·바꾸기 없음이면 끝) → spline 찾기(없으면 Warning) → 점 2개 미만이면 끝 → spline 월드 transform 검사 → 펴기 → 조각마다 비유한 점 거부, 길이 0 건너뜀, `AddConvexModifier`의 `InvalidArgument`(퇴화 hull)는 그 조각만 건너뜀.
+- 시험: Core `Core/Tests/MathCubicBezierTests.cpp` 6개(직선 → 끝점 하나, 앞 내용 뒤에 붙임·첫 점 없음·2^maxLevel·가운데 점, 문턱별 점 수·상한 20, 퇴화, 오류 여덟, 할당 실패 되돌림). Navigation `NavModifierComponentTests.cpp`에 `SplineNavModifier_*` 10개(직선 관 칠함·관 밖 그대로·증분 = 전체, 닫힌 loop 닫는 구간·닫기 따라감, 점 1개 없음·Warning 없음, 못 찾음·다른 주인 Warning 컴포넌트마다 한 번, 일반 root 자식 spline 참조·root 이동 따라감, 점 바꿈·`FinishEdit(false)`·spline 이동 따라감, 플래그 거짓 무시·`UpdateNavigationWithComponentData` 반영, LOD별 조각 수·직선 1·닫힌 직선 2, 길이 0·수직 조각 건너뜀, stroke 검사). World `Spline_ReflectionAndSaveRoundTrip` 필드 수 82(CM16a2a `transformUpdated` 반영 누락을 고침).
+- 미룬 시험: spline modifier Editor World, spline 파괴 → 다시 모음, 음수 scale spline.
+
+### 42.15 CM16a2b 구현 리뷰 반영
+
+- L-1: spline 월드 scale X·Y가 0이면 모든 조각의 수평 hull이 퇴화해 조용히 아무것도 칠하지 않았다 — 수집이 `InvalidArgument`로 거부한다(수집 거부 Warning, 42.4.3절).
+- L-2: `FollowsChangeOf`가 플래그 참이면 주인의 모든 Primitive 바뀜을 따랐다(관 모양은 spline에만 달렸다) — 찾은 spline에서 온 바뀜은 플래그대로, spline을 못 찾은 상태면 참, 그 밖은 거짓이다(42.4.3절, 차이 13).
+- L-3: Core 펴기의 퇴화 기준은 공용 `math::KindaSmallNumber<double>`을 쓴다.
+- L-4: 시험 둘을 더했다(scale X·Y 0 거부·Z 0은 칠함, 주인의 다른 상자 이동은 수집 횟수 그대로·spline 이동은 따름 — `SplineNavModifier_*` 12개).
+- 같은 원인 시험 수정: World `Movement_ReflectionAndSaveRoundTrip`의 SpringArm 32(CM16a2a `transformUpdated`)·Projectile 37(물리 PH12b `simulationUseScopedMovement`), `WorldTests` 주석의 SceneComponent 15.
+
+### 42.16 CM16b 설계 리뷰 반영
+
+- H-1: Pawn 소유 crowd 컴포넌트는 `Initialize`가 오지 않고(컨트롤러가 자기 `pathFollowing`에만 부른다) 컨트롤러 경로 추종과 이동을 나눠 가진다 — b2의 쓰임을 직접 `RequestMove`로 좁히고(소유 코드가 `Initialize`·`Cleanup`, UE와 같다), AI 이동은 b3부터라고 적었다. b1 `SetNavMovement`가 다른 경로 추종을 밀어내면 Warning·옛 연결 끊음(차이 21).
+- M-1: crowd에 경로 filter를 넘긴다(`PathFilter()` — 42.5.2·42.5.5절). M-2: 원하는 상태(필드)와 실행 상태를 나눠 다시 빙의하면 다시 등록한다(차이 22). M-3: crowd 넘기기 실패는 Warning 뒤 다시 찾기 대기면 유지, 아니면 `InvalidPath`.
+- L-1 최대 속도 0이면 입력 0, L-2 움직이는 목표 위치는 `GoalActorLocation`, L-3 link 조정은 원래 끝 번호로 판정(둘 다면 − 3), L-4 `skipStringPulling` 경로의 link 무효화는 통로 기준(Navigation 3.2절), L-5 편집 필드 노출(차이 20), L-6 시험 보강(42.8절).
+
+### 42.17 CM16b1 구현 반영
+
+- Gameplay `PathFollowingComponent`: `Initialize`·`Cleanup`·`UpdateMovementComponent`·`AbortMove`·`PauseMove`·`ResumeMove`·`MoveFocus`·`IsOnPath`(public)과 `Reset`·`DetermineStartingPathPoint(const NavPath*)`·`SetMoveSegment`·`ShouldCheckPathOnResume`(protected)를 virtual로 열었다. `ResumeMove`의 "멈춘 뒤 움직였는지"를 `ShouldCheckPathOnResume`으로 뽑았다(이동 연결·발 위치가 없으면 참 — 이전 동작 그대로). 파생용 protected: `SetCurrentTargetLocation`·`SetCurrentDirection`·`OriginalGoalLocation`·`HasCollidedWithGoal`·`ReachTestIncludesAgentRadius`·`PathFilter`·`AgentFeetLocation`·`AgentCylinder`·`GoalObservedLocation`.
+- `SetNavMovement`: 이동이 다른 살아 있는 `PathFollowingComponent`를 쓰고 있었으면 그 쪽 연결을 끊고 Warning `PathFollowingComponent #{Slot} takes over nav movement #{Movement} from path following #{Previous}`(차이 21).
+- World `IRvoAvoidance`: `SetAvoidanceGroupMask`·`SetGroupsToAvoidMask`·`SetGroupsToIgnoreMask(uint32)` — `CharacterMovementComponent`·시험 `AvoidanceAgentFixture`가 구현한다.
+- World `NavPathQuery::skipStringPulling`, Navigation `NavMeshQueries.cpp` FindPath 4단계 갈래(점 둘·통로 그대로 — Navigation 3.2절).
+- 시험: Navigation `Navigation_SkipStringPullingKeepsCorridor`·`Navigation_SkipStringPullingPartialEnd`, Gameplay `CharacterMovement_RvoInterfaceGroupSetters`·`PathFollowing_SecondFollowerTakesOverMovement`, 기존 PathFollowing 시험 전부(부모 동작 그대로).
+
+### 42.18 CM16b1 구현 리뷰 반영
+
+- M-1: `FinalAcceptanceRadius(const Vec3d* pathEnd = nullptr)` — 부분 경로의 경로 끝을 대신할 점(UE `PathEndOverride`). crowd 마지막 조각은 조각 목적지(`ClosestPointOnPoly`로 당긴 점)를 넘긴다(42.5.5절 — string pulling 생략 경로의 마지막 점은 요청 끝점이라 반경이 줄지 않았다).
+- L-1: 넘겨받기 뒤 옛 쪽의 진행 중 이동은 `InvalidPath`로 끝나고 옛 쪽이 다시 요청하면 되가져간다(그때마다 Warning — 42.5.2절, 차이 21). 시험이 둘을 본다.
+- L-2: Warning은 옛 쪽 연결을 실제로 끊었을 때와 옛 agent가 경로 추종 컴포넌트가 아닐 때만이다(이미 다른 이동으로 옮긴 쪽은 조용).
+- L-3: 이동 값 읽기는 공개 `NavMovement()` handle을 빌린다(42.5.2절 — 따로 도우미를 두지 않는다).
+- L-4: `NavMeshQueries.cpp` 4단계 주석을 다시 접었다. 시험 `NavOffMeshLink_SkipStringPullingKeepsLinkPoly`(link 다각형이 통로에 남고 점은 둘·link 표지 없음).

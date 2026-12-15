@@ -30,8 +30,11 @@ public sealed class CommandletHost : ModuleRules
         // ShaderCompiler (Developer): the shader-compile command (Docs/Design/ShaderSystem section 11.1 SC13).
         // TextureTools (Developer): the texture importers, the settings normalization hook and the asset-import argument translator
         // (Docs/Design/AssetSystem section 12.12).
-        // MeshTools and AnimationTools (Developer): the static mesh, skeletal mesh and animation clip cook processors and the animation
-        // Build dependency hook (Docs/Design/MeshAnimationAssets section 13.1 item 1).
+        // MeshTools and AnimationTools (Developer): the static mesh, skeletal mesh and animation clip cook processors (registered through
+        // ProductCookProcessors) and the animation Build dependency hook (registered through ProductAssetHooks, Docs/Design/MeshAnimationAssets
+        // section 13.1 item 1).
+        // ProductCookProcessors (Developer): the product cook processor set shared with the editor asset source host; the command-line tool adds the
+        // process-wide material shader bundle binding that the shader library cook stage reads (Docs/Design/RocksStrata section 39 STD212).
         // Collision: owns the Engine.json5 Collision section (Docs/Design/CollisionData.ko.md section 3); a program that reads the engine config
         // must register every section's settings struct (an unknown section is a config error), as Sandbox does.
         // Cooker module set (Docs/Design/BuildTargets section 3.10, BS10 item 1 and 4): the engine Runtime and ClientOnly modules that the engine
@@ -59,7 +62,7 @@ public sealed class CommandletHost : ModuleRules
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "ProductAssetHooks", "ProductAssetImporters", "WorldIntegration", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools"]
     };
 }

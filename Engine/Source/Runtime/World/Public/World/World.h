@@ -6,6 +6,7 @@
 #include <Base/Guid.h>
 #include <World/LevelPlacementSyncPurpose.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
 #include <Core/Time/GameClock.h>
@@ -853,6 +854,19 @@ public:
                                                void* owner) noexcept;
     Result<void> RemoveRegenerationHandleListener(RegenerationHandleListener listener,
                                                   void* owner) noexcept;
+
+    // object가 지금 재생성 묶음에서 끝났는지다(28장 32.79절 c6b-D1): object나 그 Outer 사슬의
+    // 객체를 재생성 끝내기(EndActorsForRegeneration·EndComponentsForRegeneration·
+    // EndForRegeneration)가 끝냈으면 참이다. 장부 밖 handle listener가 "옮겨지지 않았는데 끝난
+    // 객체"(새 revision이 지운 선언 부분·잃은 Actor)를 가린다 — remap(old)이 old 그대로면 묶음
+    // 밖이거나 끝났다. 표는 RemapRegeneratedHandles가 listener를 다 부른 뒤와 Shutdown이 비운다.
+    // 회수된 handle도 표로 판정한다(Outer 사슬은 회수 전까지만 따라간다 — GC Sweeping 중 cutoff된
+    // 객체에서 멈춘다). 할당하지 않는다.
+    //
+    // 사용 예(listener 안):
+    //   const ObjectHandle fresh = remap(user, old);
+    //   if (fresh == old && world.IsEndedForRegeneration(old)) { forget(old); }
+    bool IsEndedForRegeneration(ObjectHandle object) const noexcept;
 
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
     // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름과
@@ -2172,9 +2186,20 @@ private:
     // 재생성 끝내기 전에 actors의 재생성 자리를 만들고 장부 칸을 자리로 옮긴다(c6a-D2 — 검사 뒤,
     // 끝내기 전). 실패(할당·출처 읽기)면 아무것도 바꾸지 않은 그 오류다.
     Result<void> PrepareRegenerationSlots(Span<const ObjectHandle> actors) noexcept;
+    // 재생성 끝내기가 끝낼 actors·components를 끝낸 객체 표에 넣을 용량을 확보한다(32.79절
+    // c6b-D1 — 검사 뒤, 무엇이든 바꾸기 전). 실패면 OutOfMemory이고 표는 그대로다.
+    Result<void> ReserveRegenerationEnded(Span<const ObjectHandle> actors,
+                                          Span<const ObjectHandle> components) noexcept;
+    // 확보한 표에 actors·components를 넣는다(할당하지 않는다).
+    void RecordRegenerationEnded(Span<const ObjectHandle> actors,
+                                 Span<const ObjectHandle> components) noexcept;
+    // 재생성 끝내기가 object(actor면 Actor, 아니면 Component — 검사를 지난 장부 객체)를 끝낸 객체
+    // 표에 넣는지다(버리는 새 객체 Constructed는 넣지 않는다).
+    bool RecordsRegenerationEnd(ObjectHandle object, bool actor) noexcept;
     // entity의 아직 채우지 않고 놓지 않은 재생성 자리 번호다(없으면 NotFound 값).
-    // entity의 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1).
-    void UnfillRegenerationSlot(Guid entity) noexcept;
+    // fresh가 채운 열린 자리를 채우지 않음으로 되돌린다(새 Actor 레코드 삭제 — 32.77절 c6a3-D1,
+    // 32.78절 c6a4-D2).
+    void UnfillRegenerationSlot(ObjectHandle fresh) noexcept;
     usize FindOpenRegenerationSlot(Guid entity) const noexcept;
     // level의 지금 자리 position을 표의 기준 목록 자리로 바꾼다(표의 앞 count 자리 중 채우지 않은
     // 자리가 빠진 Actor다 — 32.76절 c6a2-D3).
@@ -2609,6 +2634,8 @@ private:
         uint32 ledgerInstance = 0;
         bool filled = false;
         bool released = false;
+        // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
+        ObjectHandle fresh;
     };
     // 배치 원소 타입별 hook이다(BindLevelPlacementHooks — 묶은 순서, 한도
     // MaxLevelPlacementHookTypes).
@@ -2672,6 +2699,8 @@ private:
     Array<ObjectHandle> destroyComponents_;
     // 재생성 끝내기가 쥔 자리 표다(RegenerationSlot).
     Array<RegenerationSlot> regenerationSlots_;
+    // 지금 재생성 묶음이 끝낸 Actor·component다(IsEndedForRegeneration — 32.79절 c6b-D1).
+    HashSet<ObjectHandle> regenerationEnded_;
     // 재생성 handle 옮기기의 장부 밖 listener다(등록 순서 — 28장 32.65절 c5d2-D3).
     struct RegenerationListenerEntry {
         RegenerationHandleListener listener = nullptr;

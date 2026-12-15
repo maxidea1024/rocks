@@ -2728,4 +2728,25 @@ TEST(CharacterMovement_CapsuleSkipsNavigation) {
     CHECK(!affects());
 }
 
+// EngineRuntime 42.5.2절(CM16b1): IRvoAvoidance 그룹 bit setter가 캐릭터 이동 설정에 들어간다(UE
+// SetAvoidanceGroupMask(int32) — crowd 따라가기가 넘긴다).
+TEST(CharacterMovement_RvoInterfaceGroupSetters) {
+    Fixture fixture(false);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    ObjectHandle character;
+    ObjectHandle movement;
+    REQUIRE(fixture.SpawnCharacter(Vec3d(0.0, 0.0, 500.0), character, movement));
+    CHECK(WithMovement(world, movement, [](CharacterMovementComponent& value) noexcept {
+        IRvoAvoidance& rvo = value;
+        rvo.SetAvoidanceGroupMask(0b0010u);
+        rvo.SetGroupsToAvoidMask(0b0110u);
+        rvo.SetGroupsToIgnoreMask(0b1000u);
+        CHECK(rvo.AvoidanceGroupMask() == 0b0010u);
+        CHECK(rvo.GroupsToAvoidMask() == 0b0110u);
+        CHECK(rvo.GroupsToIgnoreMask() == 0b1000u);
+        CHECK(value.Settings().avoidanceGroup == NavAvoidanceMask::Group1);
+    }));
+}
+
 } // namespace gameplay_character_movement_tests_file

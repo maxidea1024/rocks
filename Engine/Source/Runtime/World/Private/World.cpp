@@ -144,9 +144,10 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentAnchors_(allocator), componentAnchorFrames_(allocator),
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
-      regenerationSlots_(allocator), regenerationListeners_(allocator), gcBudget_(desc.gcBudget),
-      gcScheduler_(desc.gcScheduler), settings_(desc.settings), tags_(desc.tags),
-      collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
+      regenerationSlots_(allocator), regenerationEnded_(allocator),
+      regenerationListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
+      gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
     outer_ = desc.outerSubsystems;
     registryPolicyConflict_ = desc.objects.policy.worldOnlyCreationKey != nullptr;
@@ -785,6 +786,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         // 재생성 묶음이 놓지 않은 자리는 계약 위반이다(크게 알리고 장부 칸을 한 번 놓는다 — 32.76절
         // c6a2-D4).
         ReleaseOpenRegenerationSlots();
+        regenerationEnded_.Clear();
         // 남은 Actor(EndPlay 뒤 Spawn·Play하지 않은 World)도 종료 이유로 정리한다.
         DestroyAllActors(reason);
         pendingStart_.Clear();

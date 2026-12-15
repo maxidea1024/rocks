@@ -72,6 +72,8 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     // spawn이 적용하지 못한 고아·검토 항목을 다음 집합으로 옮긴다(16.6절 PF7a1).
     collect.carried.set = &record->overrides;
     collect.carried.entries = record->unapplied.View();
+    collect.carried.incomplete = record->unappliedIncomplete;
+    collect.lostNodes = record->lostNodes.View();
     return CollectPrefabOverrides(prefabs, *record->archetype, collect, out.overrides, issues,
                                   failure);
 }

@@ -425,8 +425,10 @@ public:
     //   - 알림 중 떼기는 그 사건부터 부르지 않는다. 알림 중 다시 들어온 라우팅은 전처리기를
     //     부르지 않는다.
     //   - 같은 delegate 함수를 두 번 붙이면 서로 다른 두 처리기다(번호로 뗀다 — 20.12절).
-    // 오류: 빈 delegate·Game 밖 구간·배열 크기를 넘치게 하는 위치 InvalidArgument, 할당 실패.
-    // 번호는 Application이 사는 동안 유효하고, 없는 번호를 떼면 아무 일도 없다.
+    // 오류: 빈 delegate·Game 밖 구간·InputPreprocessorPriorityLimit 이상인 위치
+    // InvalidArgument(알림 중 붙이기도 바로 거절), 할당 실패. 넣지 못한 미룬 등록이 남아 있으면 새
+    // 등록은 그 뒤에 넣는다 (등록 순서 유지). 번호는 Application이 사는 동안 유효하고, 없는 번호를
+    // 떼면 아무 일도 없다.
     //
     // 사용 예(요소 고르기 — 에디터 구간에서 누름을 삼키고 맞은 요소를 고른다):
     //   auto id = app.AddInputPreprocessor(

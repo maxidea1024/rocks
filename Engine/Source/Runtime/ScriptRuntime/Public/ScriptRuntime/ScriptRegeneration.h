@@ -23,6 +23,29 @@ struct ScriptRegenerationRestoreReport {
     uint32 lostFields = 0;
 };
 
+// R3 재생성 묶음 하나의 handle 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.80절 c6c-D1
+// — ScriptRuntime::LastRegeneration·ScriptSessionReload). 편집기가 선택 집합·거래 기록의 handle을
+// 새 객체로 옮기고(pairs) 짝 없이 끝난 객체를 뺀다(ended). 쥔 쪽(runtime·session)이 정한 동안만
+// span이 유효하다.
+//   pairs: 생성을 끝낸 새 객체의 (옛, 새) 쌍이다. 뿌리(Actor·단독 component)와 짝 지은 부분(선언
+//          subobject·실행 중 component)을 묶음 순서로 담고, 뿌리 뒤에 그 부분이 목록 순으로 온다.
+//   ended: 재생성으로 끝났는데 짝이 없는 옛 객체다. 잃은 뿌리와 그 부분 전부, 만든 뿌리에서
+//   버리거나
+//          잃은 부분이다(순서는 pairs와 같은 규칙).
+//   incomplete: 목록을 담지 못했다(할당 실패 — 두 목록이 비었고 Error 로그가 남았다). 보고의 수는
+//          그대로 맞다.
+//
+// 사용 예(reload 관찰자 안):
+//   for (const ScriptRegenerationPair& pair : result.regeneration.pairs) {
+//       selection.Replace(pair.old, pair.fresh);
+//   }
+//   for (const ObjectHandle old : result.regeneration.ended) { selection.Remove(old); }
+struct ScriptRegenerationOutcome {
+    Span<const ScriptRegenerationPair> pairs{};
+    Span<const ObjectHandle> ended{};
+    bool incomplete = false;
+};
+
 // R3 reload가 instance를 새로 만들 때 엔진 쪽을 맡는 처리기다(Docs/Design/ScriptRuntime/
 // 28-EI6-Plan.ko.md 32.40절 c4-D4·32.42절 c4b-D4 — UE FActorReplacementHelper·ReplaceActorHelper
 // 대응). 기반 클래스나 엔진 객체 배치가 바뀐 Sparks 클래스의 객체는 제자리에서 바꿀 수 없어 옛

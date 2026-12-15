@@ -39,6 +39,11 @@ public:
     virtual uint32 AvoidanceGroupMask() const noexcept = 0;
     virtual uint32 GroupsToAvoidMask() const noexcept = 0;
     virtual uint32 GroupsToIgnoreMask() const noexcept = 0;
+    // 그룹 bit를 바꾼다(UE SetAvoidanceGroupMask·SetGroupsToAvoidMask·SetGroupsToIgnoreMask(int32)
+    // — crowd 따라가기가 넘긴다, EngineRuntime 42.5.3절). 예: rvo->SetGroupsToAvoidMask(0b0110u);
+    virtual void SetAvoidanceGroupMask(uint32 bits) noexcept = 0;
+    virtual void SetGroupsToAvoidMask(uint32 bits) noexcept = 0;
+    virtual void SetGroupsToIgnoreMask(uint32 bits) noexcept = 0;
 
 protected:
     ~IRvoAvoidance() = default;

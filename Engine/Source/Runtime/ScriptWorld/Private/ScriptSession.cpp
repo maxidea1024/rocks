@@ -453,6 +453,8 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
 
         SetWorldCallbacks(nullptr);
         cvars_->Unwatch();
+        // 재생성 결과는 끝난 World의 handle이다(32.80절 c6c-D3).
+        lastReload_.regeneration = ScriptRegenerationOutcome{};
         world_ = nullptr;
         return Result<void>::Success();
     }
@@ -486,6 +488,7 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
     // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
     SetWorldCallbacks(nullptr);
     cvars_->Unwatch();
+    lastReload_.regeneration = ScriptRegenerationOutcome{};
     runtime_.Reset();
     registered_ = 0;
     world_ = nullptr;
@@ -520,6 +523,7 @@ Result<void> ScriptSession::Close() noexcept {
         return unregistered;
     }
 
+    lastReload_.regeneration = ScriptRegenerationOutcome{};
     runtime_.Reset();
     registered_ = 0;
     return Result<void>::Success();

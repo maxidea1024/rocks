@@ -70,6 +70,17 @@ public:
     CreateLinePipeline(graphics::Device& device, render::ShaderSet& shaders,
                        graphics::PixelFormat format,
                        const UiPipelineStencil& stencil = {}) noexcept;
+    // 거리장 글자를 그린다(Docs/Design/UiToolkit 49.2절 UO1a — UiDistanceFieldText.rsf, straight
+    // 알파). Sdf는 한 채널 거리(R8의 r 또는 MTSDF의 a — 상수 params2.x로 고른다), Msdf는 rgb
+    // 중앙값이다. 그리기 상수는 UiDistanceFieldConstants(48 byte)다.
+    static Result<graphics::PipelineHandle>
+    CreateSdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                          graphics::PixelFormat format,
+                          const UiPipelineStencil& stencil = {}) noexcept;
+    static Result<graphics::PipelineHandle>
+    CreateMsdfTextPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                           graphics::PixelFormat format,
+                           const UiPipelineStencil& stencil = {}) noexcept;
     // 흐림 사슬 결과를 흐림 명령 사각형에 둥근 모서리 덮임으로 합성한다(Docs/Design/UiToolkit
     // 18.9절 4 — UiBackdropBlur.rsf).
     static Result<graphics::PipelineHandle>

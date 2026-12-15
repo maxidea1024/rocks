@@ -294,6 +294,17 @@ public:
     // 요청을 Busy로 돌려준다.
     usize RegenerationMarkers() const noexcept;
 
+    // 이 runtime의 마지막 R3 재생성 묶음 결과다(28장 32.80절 c6c-D1). 성공한 reload와 종료 뒤
+    // 거부(옛 revision으로 다시 만든 객체 — 새 handle이다) 모두 채운다. 이 runtime에 닿는
+    // reload(단독·공유)가 처음에 비우므로 재생성이 없던 reload 뒤에는 비었다. span은 다음 reload·
+    // ReleaseWorld·runtime 소멸까지 유효하고, handle은 그때 묶인 Registry의 것이다.
+    //   const ScriptRegenerationOutcome outcome = runtime.LastRegeneration();
+    //   for (const ScriptRegenerationPair& pair : outcome.pairs) { /* pair.old → pair.fresh */ }
+    ScriptRegenerationOutcome LastRegeneration() const noexcept {
+        return ScriptRegenerationOutcome{regenerationPairs_.View(), regenerationEnded_.View(),
+                                         regenerationIncomplete_};
+    }
+
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
     // 타입으로 등록한다(10절 — TypeSchema·함수표 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처,
@@ -716,6 +727,11 @@ private:
     void FinishRegeneration(detail::ScriptRegeneration& work, ScriptReloadReport* report) noexcept;
     // 시작 전에 접은 재생성의 보관을 놓고 처리기를 Reset한다(아무것도 끝내지 않았다).
     void DropRegeneration(detail::ScriptRegeneration& work) noexcept;
+    // 마지막 재생성 결과를 비운다(reload 시작·ReleaseWorld — 32.80절 c6c-D1).
+    void ClearRegenerationOutcome() noexcept;
+    // work의 최종 쌍과 짝 없이 끝난 옛 객체를 마지막 재생성 결과로 둔다(FinishRegeneration의 생성
+    // 끝 뒤 — c6c-D2). 할당 실패면 비운 채 incomplete와 Error 로그다.
+    void RecordRegenerationOutcome(const detail::ScriptRegeneration& work) noexcept;
     // 재생성 집합에 넣을 뿌리다(32.47절 c5-D2): 선언 subobject(출처 ClassSubobject)면 Outer 사슬을
     // 출처가 ClassSubobject가 아닌 첫 객체까지 올라간다. 아니면 object 자신이다.
     Result<ObjectHandle> RegenerationRoot(ObjectHandle object) noexcept;
@@ -856,6 +872,10 @@ private:
     RevisionObserver revisionObserver_ = nullptr;
     void* revisionObserverUser_ = nullptr;
     ScriptRegenerationHandler* regenerationHandler_ = nullptr;
+    // 마지막 재생성 묶음 결과다(c6c-D1 — LastRegeneration).
+    Array<ScriptRegenerationPair> regenerationPairs_;
+    Array<ObjectHandle> regenerationEnded_;
+    bool regenerationIncomplete_ = false;
     // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(28장 32.44절 c4c-D1 — End 동안만
     // 걸린다).
     Span<const detail::ScriptClassRecord* const> ending_;

@@ -730,7 +730,8 @@ protected:
     // 그려졌으므로 활성 자식을 돌려준다.
     virtual Span<const SharedPtr<Element>> DeferredPaintChildren() const noexcept;
     // 기존 자식 위치에 빈 배치 노드를 삽입한다. 슬롯 순서와 포커스, 입력 캡처는 그대로 이어진다.
-    // child의 팝업 층 표시(SetHostedPopupLayer)는 wrapper로 옮긴다.
+    // 호스트가 팝업 층으로 표시한 child(SetHostedPopupLayer)는 InvalidArgument다(호스트 층 기록이
+    // child를 가리킨다).
     static Result<void> WrapAttachedChild(Element& child,
                                           const SharedPtr<Element>& wrapper) noexcept;
     // 자식 목록 정리가 끝난 뒤 조상에게 분리된 서브트리를 알린다.

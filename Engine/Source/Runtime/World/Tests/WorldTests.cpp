@@ -1563,7 +1563,7 @@ TEST(World_NativeDerivedTypesInheritReflectedBase) {
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        // 상속 필드 수다(Actor 9·Component 3·SceneComponent 14 — 태그 31.4절·Actor 이벤트 셋
+        // 상속 필드 수다(Actor 9·Component 3·SceneComponent 15 — 태그 31.4절·Actor 이벤트 셋
         // PhysicsModule 7.1.14절·영속 Entity ID WorldEditing 2.1절 포함).
         {NativeTypeIdOf<LoggingComponent>(), ObjectTypeIdOf<Component>(), 3},
         {NativeTypeIdOf<LoggingActor>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields},

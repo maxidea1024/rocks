@@ -14,11 +14,13 @@
 #include "PlumeFrontGatheredTable.h"
 #include "PlumeFrontCodeFunction.h"
 #include "PlumeFrontCodeMapName.h"
+#include "PlumeFrontCodeSnapshot.h"
 #include "PlumeFrontCodeTarget.h"
 #include "PlumeFrontCodeType.h"
 #include "PlumeFrontCodeValue.h"
 #include "PlumeFrontCodeVariable.h"
 #include "PlumeFrontCodeWork.h"
+#include "PlumeFrontSeedCounter.h"
 #include "PlumeOpDomainForms.h"
 #include "PlumeOpLowering.h"
 
@@ -331,8 +333,9 @@ private:
     uint32 OpCompare(const PlumeOpLowering& lowering, Span<const uint32> inputs,
                      PlumeTypeId outputType, Guid node, Name pin) noexcept;
     // UE rand3(width ≤ 3)·rand4(width 4)의 [0, 1) 성분들이다.
-    void OpRand(PlumeIrValue seed1, PlumeIrValue seed2, PlumeIrValue seed3, int32 counter,
-                usize width, PlumeIrValue (&out)[PlumeOpRandLanes]) noexcept;
+    void OpRand(PlumeIrValue seed1, PlumeIrValue seed2, PlumeIrValue seed3,
+                const FrontSeedCounter& counter, usize width,
+                PlumeIrValue (&out)[PlumeOpRandLanes]) noexcept;
     uint32 OpSeededRandom(const PlumeOpLowering& lowering, Span<const uint32> inputs,
                           PlumeTypeId outputType, Guid node, Name pin) noexcept;
     // UE hash(a, b)다.
@@ -357,6 +360,28 @@ private:
     void CodeDeclaration(FrontCodeContext& context, uint32 declaration) noexcept;
     void CodeAssign(FrontCodeContext& context, uint32 assign) noexcept;
     void CodeStep(FrontCodeContext& context, uint32 step) noexcept;
+    // 분기·루프(PlumeScriptTranslatorCodeFlow.cpp — 6.12.9절 PU4d4d).
+    void CodeIf(FrontCodeContext& context, uint32 statement) noexcept;
+    void CodeFor(FrontCodeContext& context, uint32 statement) noexcept;
+    // 한 쪽 몸을 새 블록 깊이에서 낮춘다(블록 아닌 한 문장의 선언도 그 안에서 끝난다).
+    void CodeBranch(FrontCodeContext& context, uint32 statement) noexcept;
+    // 지금 상태를 out에 담는다(할당 실패면 false).
+    bool CodeSave(const FrontCodeContext& context, FrontCodeSnapshot& out) noexcept;
+    // 담은 상태로 되돌린다(이름 수·값·맵 사슬·seed 번호). dropWrites면 코드 맵 쓰기 기록도
+    // 되돌린다(버리는 몸).
+    void CodeRestore(FrontCodeContext& context, const FrontCodeSnapshot& state,
+                     bool dropWrites) noexcept;
+    // 지금 상태(else 끝)와 whenTrue(then 끝)를 mask로 합친다(before는 if 앞).
+    void CodeMergeBranches(FrontCodeContext& context, const PlumeCodeNode& at, PlumeIrValue mask,
+                           const FrontCodeSnapshot& before,
+                           const FrontCodeSnapshot& whenTrue) noexcept;
+    // for 머리를 푼다(루프 변수 이름·시작·비교·상한·걸음). 꼴이 아니면 메시지를 남기고 false.
+    bool CodeLoopHead(FrontCodeContext& context, uint32 statement, StringView& name, int32& start,
+                      PlumeCodeOperator& compare, int32& bound, int32& step) noexcept;
+    // seed 난수 호출 번호를 하나 늘리고 돌려준다(PUD60).
+    FrontSeedCounter NextSeedCounter() noexcept;
+    // seed 호출 번호의 IR 값이다(컴파일 때 수면 상수).
+    PlumeIrValue SeedCounterValue(const FrontSeedCounter& counter) noexcept;
     // 대입 대상(Name·Member·Index 사슬)을 푼다. 실패면 메시지를 남기고 false. assigned는 단순
     // 대입(=)의 값이다(새 맵 이름의 타입 — 복합 대입·증감은 nullptr).
     bool CodeTarget(FrontCodeContext& context, uint32 target, const FrontCodeValue* assigned,
@@ -400,8 +425,9 @@ private:
                         FrontCodeMapName& out) noexcept;
     // 모으기 번역에서 코드가 타입을 모른 이름을 남긴다.
     void CodeMapNoteUnknown(Name name) noexcept;
-    // 푼 이름을 읽기 규칙으로 읽은 값이다(모은 표 기본값).
+    // 푼 이름을 읽기 규칙으로 읽은 값이다(모은 표 기본값, 떨어진 값은 기록하지 않음 — PUD80).
     uint32 CodeMapReadValue(FrontCodeContext& context, const FrontCodeMapName& name) noexcept;
+    uint32 CodeMapReadRule(FrontCodeContext& context, const FrontCodeMapName& name) noexcept;
     // 맵 이름 쓰기 대상이다(PlumeScriptTranslatorCodeMap.cpp — 6.12.9절 PU4d4c2). chain은 뿌리
     // root 위 고리(바깥부터)이고 안쪽 고리는 Member다.
     bool CodeMapTarget(FrontCodeContext& context, Span<const uint32> chain,
@@ -532,6 +558,8 @@ private:
     Array<uint32> stack_;
     // Plume 코드 노드 낮추기 상태(노드마다 비운다 — 6.12.9절 PU4d4).
     Array<FrontCodeVariable> codeVariables_;
+    // 노드 코드가 쓴 맵 이름 기록이다(쓴 차례 — if 합치기가 쓴다, PU4d4d).
+    Array<FrontCodeMapName> codeMapWrites_;
     Array<FrontCodeWork> codeWork_;
     Array<FrontCodeValue> codeValues_;
     // 노드 낮추기 동안의 핀 이름 글(FrontCodeVariable::name이 빌린다 — 미리 크기를 잡아 옮기지
@@ -541,8 +569,16 @@ private:
     bool outOfMemory_ = false;
     // 인라인 노드 상태 상한을 넘었다(ScriptTooLarge는 한 번 — 6.12.7절).
     bool tooLarge_ = false;
-    // 낮춘 seed 난수 연산 수다(UE RandomCounterDeterministic — 번역마다 0부터, PUD60).
-    uint32 seededCalls_ = 0;
+    // seed 난수 호출 번호다(UE RandomCounterDeterministic — 번역마다 0부터, PUD60. 코드 if 뒤에는
+    // 실행 값일 수 있다 — PU4d4d).
+    FrontSeedCounter seedCounter_;
+    // 바깥 for 반복 수의 곱이다(중첩 펼침 상한 — 노드 밖에서는 1, PU4d4d).
+    uint32 codeLoopScale_ = 1;
+    // if 합치기의 쓰지 않은 쪽 읽기 중이다(갱신 단계의 쓰지 않은 속성은 0 — PU4d4d).
+    bool codeMergeRead_ = false;
+    // 코드 노드 맵 읽기 중이다(떨어진 값을 기록하지 않는다 — UE 코드는 Context 값을 읽을 뿐 사슬
+    // 기본값을 정하지 않는다, PUD80).
+    bool codeRead_ = false;
     // 낮춘 Translator.CallID 읽기 수다(UE GetUniqueCallerID — 번역마다 0부터, PUD63).
     uint32 callIds_ = 0;
     // 고정 핀 이름(등록표 pool에서 찾는다 — 없으면 None).

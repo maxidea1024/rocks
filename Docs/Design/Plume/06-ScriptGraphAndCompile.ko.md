@@ -86,7 +86,7 @@ UE Custom HLSL 노드는 CPU에서도 돈다(HLSL을 VM 백엔드로 컴파일�
 
 ## 6.9 메시지
 
-컴파일러 메시지는 `{severity, text(Text), 원인 노드·핀, 원인 스택 항목 경로, 고침 목록}`이다. 고침(fix)은 그래프 명령으로 표현해 스택·그래프에서 한 번에 적용한다(UE `FNiagaraStackGraphUtilities` fix delegate). 예: "모듈 X는 Solve Forces and Velocity 앞에 있어야 한다 — 고침: 옮기기", "GPU 이미터에 Dynamic 경계 — 고침: Fixed로 바꾸기".
+컴파일러 메시지는 `{severity, code, subject, 원인 노드·핀, 이미터·단계, 호출 경로}`이고 편집기는 `Text`로 보인다(6.12.11절 PU4e5 — UE `FNiagaraCompileEvent`). 고침(fix)은 컴파일 메시지가 아니라 스택 검사가 낸다(UE 스택 issue fix — `FNiagaraStackGraphUtilities` fix delegate, PUD85). 고침은 그래프 명령으로 표현해 스택·그래프에서 한 번에 적용한다(16장). 예: "모듈 X는 Solve Forces and Velocity 앞에 있어야 한다 — 고침: 옮기기", "GPU 이미터에 Dynamic 경계 — 고침: Fixed로 바꾸기".
 
 ## 6.10 시험 연결
 
@@ -183,7 +183,7 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 | PU4d2 | `Particles.Initial.`·`Particles.Previous.` 속성(6.12.9) | 생성·갱신 실행 golden |
 | PU4d3 | Plume 코드 구문(6.6·6.12.9): 어휘·구문 분석·구문 나무·위치 있는 메시지 | 구문 양성·음성 |
 | PU4d4 | Plume 코드 의미·낮추기(6.12.9): 이름·타입, 핀·맵 접근, 내장 함수, `if`·`for`, 식 꼴, GPU 전용 | 그래프 노드와 실행 값 같음, 의미 오류 |
-| PU4e | 합성·결과 형식·캐시·메시지: 시스템·이미터 스크립트 합성(인스턴스 데이터셋), 속성 다듬기(PUD70), `PlumeCompiledFormat` 구역 내용(4.6절), 컴파일 키·캐시, 메시지·고침(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
+| PU4e | 합성·결과 형식·캐시·메시지(6.12.11): PU4e1 시스템·이미터 단계 번역(인스턴스 데이터셋·`Plume.EmitterRef`·`Emitter` 별칭), PU4e2 시스템 합성(속성 모으기·영속 ID·다듬기 PUD70·압축·uniform 근원), PU4e3 `PlumeCompiledFormat` 구역 내용(4.6절), PU4e4 컴파일 키·캐시, PU4e5 메시지 위치·`Text`(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
 | PU4f | 기본 모듈 첫 묶음(20.2절 표의 14개) 자산과 golden | 모듈마다 golden(19.1절) |
 
 6.12의 세부 절은 장 폴더의 절 파일이다(문서가 500줄을 넘어 나눔 — 절 번호는 그대로):
@@ -198,3 +198,5 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.8 PU4c 시험](06-ScriptGraphAndCompile/06.12.8-Pu4cTests.ko.md)
 - [6.12.9 최적화·이전 값·Plume 코드(PU4d)](06-ScriptGraphAndCompile/06.12.9-OptimizeAndCode.ko.md)
 - [6.12.10 PU4d 시험](06-ScriptGraphAndCompile/06.12.10-Pu4dTests.ko.md)
+- [6.12.11 합성·결과 형식·캐시·메시지(PU4e)](06-ScriptGraphAndCompile/06.12.11-Composition.ko.md)
+- [6.12.12 PU4e 시험](06-ScriptGraphAndCompile/06.12.12-Pu4eTests.ko.md)

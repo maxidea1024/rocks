@@ -284,9 +284,9 @@ public:
     }
 };
 
-// 팝업 층 표시가 켜진 층을 감싸면 표시가 wrapper로 옮는다. wrapper를 떼면 꺼지고 층에는 남지
-// 않는다(UC2b 재리뷰 L2).
-TEST(UiCore_WrappingAHostedPopupLayerMovesTheMark) {
+// 팝업 층 표시가 켜진 층은 감쌀 수 없다(호스트 층 기록이 층을 가리킨다 — 48.3절, UC3 리뷰 L4).
+// 거절하면 트리와 표시가 그대로이고, 표시가 꺼진 뒤에는 감쌀 수 있다.
+TEST(UiCore_WrappingAHostedPopupLayerIsRejected) {
     SystemAllocator allocator;
     auto root = MakeWindow(allocator);
     REQUIRE(root);
@@ -298,14 +298,15 @@ TEST(UiCore_WrappingAHostedPopupLayerMovesTheMark) {
     REQUIRE(made);
     SharedPtr<Element> wrapper = made.Value();
     wrapper->SetGeometry(At({80, 80}, {60, 60}));
-    REQUIRE(DeferredWrapProbe::Wrap(*layer, wrapper));
-    CHECK(!layer->IsPaintDeferred());
-    CHECK(wrapper->GetPaintDeferral() == PaintDeferral::Popup);
+    CHECK(DeferredWrapProbe::Wrap(*layer, wrapper).Error() == ErrorCode::InvalidArgument);
+    CHECK(layer->Parent() == root.Get() && wrapper->Parent() == nullptr);
+    CHECK(layer->GetPaintDeferral() == PaintDeferral::Popup);
+    CHECK(!wrapper->IsPaintDeferred());
     CHECK(HitBoth(allocator, root, {120, 120}) == layer.Get());
 
-    REQUIRE(root->RemoveChild(*wrapper));
-    CHECK(!wrapper->IsPaintDeferred());
-    CHECK(!layer->IsPaintDeferred());
+    layer->SetHostedPopupLayer(false);
+    REQUIRE(DeferredWrapProbe::Wrap(*layer, wrapper));
+    CHECK(layer->Parent() == wrapper.Get() && !wrapper->IsPaintDeferred());
 }
 
 } // namespace deferred_hit_tests_file

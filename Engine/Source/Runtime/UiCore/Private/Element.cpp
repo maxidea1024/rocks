@@ -190,8 +190,10 @@ bool Element::RemoveChild(Element& child) noexcept {
 Result<void> Element::WrapAttachedChild(Element& child,
                                         const SharedPtr<Element>& wrapper) noexcept {
     auto* parent = child.parent_;
+    // 호스트가 팝업 층으로 표시한 child는 감싸지 않는다 — 호스트의 층 기록(Overlay 팝업 목록)이
+    // child를 직접 가리키므로 wrapper를 끼우면 기록과 트리가 어긋난다(48.3절).
     if (!parent || !wrapper || wrapper->parent_ || wrapper->ChildCount() ||
-        parent->IsWithin(*wrapper) || wrapper.Get() == &child) {
+        parent->IsWithin(*wrapper) || wrapper.Get() == &child || child.hostedPopup_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -216,13 +218,6 @@ Result<void> Element::WrapAttachedChild(Element& child,
         wrapper->subtreeDeferred_ += child.subtreeDeferred_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
-        // 팝업 층 표시는 호스트의 직접 자식 자리를 따른다(48.3절). 사슬을 이은 뒤 옮기므로 조상
-        // 지연 수는 빼고 더해 그대로다.
-        if (child.hostedPopup_) {
-            child.SetHostedPopupLayer(false);
-            wrapper->SetHostedPopupLayer(true);
-        }
-
         AdvanceFlowDirectionRevision();
         entry = wrapper;
         parent->InvalidateLayout();

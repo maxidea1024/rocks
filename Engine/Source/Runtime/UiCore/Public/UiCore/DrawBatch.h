@@ -66,6 +66,9 @@ struct DrawCommand {
     // 유리 명령(operation Glass)이 가리키는 DrawBatch::Glass() 칸이다(Docs/Design/UiToolkit 43.5절
     // 2·43.7절 3). 유리 명령은 그리기 명령과 묶이지 않고, 같은 그룹 유리만 첫 멤버 명령으로 합친다.
     uint32 glassIndex = 0;
+    // 거리장 글자 명령이다(Docs/Design/UiToolkit 49.2절 UO1a — UE ElementBatcher 3504행처럼 값이
+    // 같은 명령끼리만 묶는다). mode가 None이 아니면 렌더러가 거리장 픽셀 셰이더와 상수를 쓴다.
+    PaintDistanceField distanceField{};
 };
 
 // CPU 그리기 목록을 정점과 인덱스로 변환한다. Graphics 자원이나 GPU 수명은 소유하지 않는다.
