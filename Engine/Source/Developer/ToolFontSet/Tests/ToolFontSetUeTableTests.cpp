@@ -15,7 +15,8 @@
 // 같다.
 // - Devanagari·Gurmukhi·Math·Emoji(Noto, 에디터 전용): FT3에서 정한다. 이모지는 마지막 수단 face다.
 // 한글 보조는 UE `ko` culture 대신 culture 없이 늘 쓴다(33.14절 — 도구는 문화권과 관계없이 한글을
-// 나눔고딕으로 그린다).
+// 나눔고딕으로 그린다). UE는 우선 culture가 아닌 culture 보조를 빼므로(FontCacheCompositeFont.cpp
+// 256행) 영어 UE 에디터는 한글을 대체 typeface(DroidSansFallback)로 그린다 — 의도한 차이다.
 
 namespace rocks::ui {
 

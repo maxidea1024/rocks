@@ -9,7 +9,10 @@
 // 쓰고, Tryout World 쪽에서 그 타입 Registry로 임시 Registry에 읽어 EditorOnly 객체를 뺀 뒤(쿠커와
 // 같은 변환) Cooked 본문으로 편입한다. 편집 World와 Tryout World는 타입 Registry가 달라도 된다 —
 // 본문은 타입·필드 안정 ID로만 잇는다. 두 Registry의 모듈 타입 집합은 같아야 한다(한쪽에만 있는
-// 타입은 NotFound). Entity Guid는 그대로다(World 편집 기반 WE-D4).
+// 타입은 NotFound). Entity Guid는 그대로다(World 편집 기반 WE-D4). 리플렉션 밖 native 편집
+// 데이터(Docs/Design/ChangeNotification.ko.md CN-D30)는 본문 옆 블록으로 따로 싣고 Tryout World
+// 쪽에서 등록 전에 읽는다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.8절 — UE PIE 복제의
+// Serialize 대응).
 //
 // 사용 예(Tryout 시작 — 편집 World 소유 스레드):
 //   if (auto synced = SyncLevelsForTryout(edit); !synced) { return synced; }
@@ -26,7 +29,8 @@ namespace rocks {
 // 편집 World에서 쓴 Tryout 복제 본문이다(값만 가진다 — 어느 Registry에도 묶이지 않는다).
 struct TryoutLevelBody {
     explicit TryoutLevelBody(Allocator& allocator) noexcept
-        : bytes(allocator), types(allocator), subobjects(allocator) {
+        : bytes(allocator), types(allocator), subobjects(allocator), nativeData(allocator),
+          nativeNodes(allocator) {
     }
 
     // 레벨 패키지 id다(패키지 없는 Level이면 null — 로그와 Tryout Level의 GetLevelAsset).
@@ -38,6 +42,11 @@ struct TryoutLevelBody {
     Array<WorldBodySubobject> subobjects;
     // 본문 Level의 Actor 수다(EditorOnly 포함).
     uint32 actorCount = 0;
+    // native 편집 데이터 블록(용도 Tryout — 40.8절 3)과 그 노드 목록이다(레코드 색인이
+    // nativeNodes를 가리킨다 — 같은 레벨 값 entityGuid와 Actor 아래 이름 경로). hook 있는 노드가
+    // 없으면 둘 다 빈다.
+    Array<uint8> nativeData;
+    Array<EntityRef> nativeNodes;
 };
 
 // Tryout World 편입 결과다.
@@ -47,15 +56,23 @@ struct TryoutLevelAdoption {
     // 뺀 EditorOnly Actor·Component 수다.
     uint32 removedActors = 0;
     uint32 removedComponents = 0;
+    // native 편집 데이터를 읽은 노드 수와 첫 오류다(40.8절 6 — None이면 모두 읽었다). native 실패는
+    // 편입 실패가 아니다: 객체는 있고 native 상태만 형이 정한 빈 상태이며 원인은 Error 로그다.
+    uint32 nativeDataNodes = 0;
+    ErrorCode nativeDataError = ErrorCode::None;
 };
 
 // edit(WorldKind::Editor)의 level을 body에 쓴다(저장 길의 배치 sync·검증·인코딩과 같다 — 디스크에
 // 쓰지 않는다). 먼저 SyncLevelsForTryout을 부른다(안전 지점 정리). 저장하지 않은 편집도 들어간다.
-// body는 비운 뒤 채운다.
+// body는 비운 뒤 채운다. 본문 Actor(배치로 펼친 Actor는 빼고 — Tryout이 배치 기록으로 다시
+// 펼친다)와 그 Inner 중 native 편집 데이터 write hook이 있고 쿠킹이 빼지 않는 객체의 데이터를
+// nativeData에 싣는다(40.8절 4).
 //
 // 오류: 편집 World가 아님 InvalidArgument(Error 로그), 미룬 일이 남음 Busy(Warning 로그 —
 // SyncLevelsForTryout이 정리한다), 레벨 저장 검증 위반 InvalidArgument(위반마다 Error 로그),
-// 인코딩 오류(level이 Level이 아님 TypeMismatch 등), 할당 실패.
+// 인코딩 오류(level이 Level이 아님 TypeMismatch 등), native 노드 판정·EntityRef 만들기의 오류(이름
+// 없는 Inner InvalidArgument 등 — Error 로그), native 편집 데이터 쓰기 오류(hook 실패 등), 할당
+// 실패. 실패하면 body는 빈다.
 ROCKS_LEVELASSETSEDITOR_API Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit,
                                                               ObjectHandle level,
                                                               TryoutLevelBody& out) noexcept;
@@ -64,7 +81,8 @@ ROCKS_LEVELASSETSEDITOR_API Result<void> EncodeLevelForTryout(Allocator& allocat
 // EditorOnly 객체를 뺀 뒤 Cooked 본문으로 다시 써서 검증하고 편입한다(쿠킹 본문 검사 포함 —
 // LevelAssets AdoptLevelBody cookedLoad). 실패하면 tryout에 Level이 남지 않는다(편입 실패로 만든
 // 객체는 GC가 회수한다). diagnostic이 있으면 본문 진단(CorruptPackage·UnsupportedVersion 등, 그
-// 밖은 None)을 받는다.
+// 밖은 None)을 받는다. nativeData가 있으면 Commit 뒤·편입(등록) 전에 노드를 찾아 읽는다(40.8절 6 —
+// 결과는 nativeDataNodes·nativeDataError, 편입 실패가 아니다).
 //
 // DuplicateTransient 필드는 생성자 값으로 둔다(Tryout 복제 규칙 — NonTryoutDuplicateTransient는
 // 원본 값). 오류: Tryout World가 아님 InvalidArgument(Error 로그), 본문 해석 오류(모르는 타입

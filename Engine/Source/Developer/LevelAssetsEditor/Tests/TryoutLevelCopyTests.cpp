@@ -7,6 +7,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -15,8 +16,10 @@
 // 계획 22.6절 PI01). 편집 World(편집기 타입 Registry)의 Level을 본문으로 쓰고, 다른 타입 Registry의
 // Tryout World에 편입한다: Entity Guid·값이 옮겨지고, EditorOnly Actor·Component가 빠지고, 편집
 // World는 그대로다. 손상 본문·모르는 타입·World 종류 오류는 Tryout World에 Level을 남기지 않는다.
+// 리플렉션 밖 native 편집 데이터는 본문 옆 블록으로 가서 등록 전에 읽힌다(RocksStrata 40.8절 NP2).
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using world_fixture::NativePayloadComponent;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 
@@ -143,6 +146,104 @@ int32 ScoreOf(World& world, Guid entity) noexcept {
     }
 
     return score;
+}
+
+// native 편집 데이터 레벨(40.8절): 저장 Actor 하나(native payload Component·EditorOnly Component)와
+// EditorOnly Actor 하나(native payload Component — 쿠킹이 Actor째 빼므로 노드가 아니다). payload에
+// 저장 Actor의 payload Component를 둔다.
+struct NativeLevel {
+    ObjectHandle level{};
+    ObjectHandle payload{};
+    ObjectHandle strippedPayload{};
+};
+
+bool SetPayload(World& world, ObjectHandle component, Span<const uint8> bytes,
+                ErrorCode failWrite = ErrorCode::None) noexcept {
+    auto set =
+        world.With<NativePayloadComponent>(component, [&](NativePayloadComponent& value) noexcept {
+            value.failWrite = failWrite;
+            value.payload.Clear();
+            return value.payload.TryAppend(bytes);
+        });
+    return set.IsOk();
+}
+
+bool BuildNativeLevel(World& edit, Span<const uint8> bytes, NativeLevel& out) noexcept {
+    auto made = edit.CreateLevel("TryoutNative");
+    if (!made) {
+        return false;
+    }
+
+    out.level = made.Value();
+    SpawnParams params;
+    params.level = out.level;
+    auto actor = edit.SpawnActorDeferred<SaveActor>(params);
+    if (!actor) {
+        return false;
+    }
+
+    auto payload = edit.AddComponent<NativePayloadComponent>(actor.Value());
+    if (!payload || !edit.AddComponent<world_fixture::EditorMarkerComponent>(actor.Value()) ||
+        !SetPayload(edit, payload.Value(), bytes) || !edit.FinishSpawning(actor.Value())) {
+        return false;
+    }
+
+    out.payload = payload.Value();
+    auto marker = edit.SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
+    if (!marker) {
+        return false;
+    }
+
+    auto stripped = edit.AddComponent<NativePayloadComponent>(marker.Value());
+    if (!stripped || !SetPayload(edit, stripped.Value(), bytes) ||
+        !edit.FinishSpawning(marker.Value())) {
+        return false;
+    }
+
+    out.strippedPayload = stripped.Value();
+    return true;
+}
+
+// Tryout 쪽 payload Component의 상태다.
+struct TryoutPayload {
+    bool found = false;
+    Array<uint8> payload;
+    uint32 reads = 0;
+    bool readWhileRegistered = true;
+    bool registered = false;
+    NativeEditDataPurpose purpose = NativeEditDataPurpose::Undo;
+
+    explicit TryoutPayload(Allocator& allocator) noexcept : payload(allocator) {
+    }
+};
+
+void ReadTryoutPayload(World& tryout, const EntityRef& ref, ObjectHandle level,
+                       TryoutPayload& out) noexcept {
+    const ObjectHandle component = tryout.Resolve(ref, level);
+    auto read =
+        tryout.With<NativePayloadComponent>(component, [&](NativePayloadComponent& value) noexcept {
+            out.found = true;
+            (void)out.payload.TryAppend(value.payload.View());
+            out.reads = value.reads;
+            out.readWhileRegistered = value.readWhileRegistered;
+            out.registered = value.IsRegistered();
+            out.purpose = value.readPurpose;
+        });
+    out.found = out.found && read.IsOk();
+}
+
+bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -306,6 +407,95 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
         REQUIRE(tryout->Shutdown());
     }
 
+    REQUIRE(edit->Shutdown());
+}
+
+// native 편집 데이터(40.8절): 본문 Actor 아래 hook 객체만 노드이고(EditorOnly Actor 아래는 빠짐),
+// Tryout World에서 등록 전에 용도 Tryout으로 읽혀 payload가 그대로다. 노드가 없는 레벨은
+// 블록·노드가 빈다. 읽기 실패 형은 편입은 되고 nativeDataError CorruptData·payload 빈 상태, 쓰기
+// 실패 형은 Encode 실패(본문이 빈다).
+TEST(TryoutLevelCopy_CarriesNativeEditData) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 7);
+    REQUIRE(edit.Get() != nullptr);
+
+    // native 노드가 없는 레벨.
+    {
+        ObjectHandle level{};
+        Array<Guid> guids(env.allocator);
+        Guid cache{};
+        REQUIRE(BuildEditLevel(*edit, level, guids, cache));
+        REQUIRE(SyncLevelsForTryout(*edit));
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
+        CHECK(body.nativeData.IsEmpty() && body.nativeNodes.IsEmpty());
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 8);
+        REQUIRE(tryout.Get() != nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().nativeDataNodes == 0);
+        CHECK(adopted.Value().nativeDataError == ErrorCode::None);
+        REQUIRE(tryout->Shutdown());
+    }
+
+    const uint8 bytes[] = {3, 1, 4, 1, 5};
+    NativeLevel native;
+    REQUIRE(BuildNativeLevel(*edit, bytes, native));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
+    REQUIRE(body.nativeNodes.Size() == 1);
+    CHECK(!body.nativeData.IsEmpty());
+    {
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 9);
+        REQUIRE(tryout.Get() != nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().removedActors == 1);
+        CHECK(adopted.Value().nativeDataNodes == 1);
+        CHECK(adopted.Value().nativeDataError == ErrorCode::None);
+        TryoutPayload copied(tryoutTypes.allocator);
+        ReadTryoutPayload(*tryout, body.nativeNodes[0], adopted.Value().adopted.level, copied);
+        CHECK(copied.found);
+        CHECK(SameBytes(copied.payload.View(), bytes));
+        CHECK(copied.reads == 1 && !copied.readWhileRegistered && copied.registered);
+        CHECK(copied.purpose == NativeEditDataPurpose::Tryout);
+        REQUIRE(tryout->Shutdown());
+    }
+
+    // 읽기 실패 형(poison): 편입은 되고 첫 오류가 결과에 남는다.
+    const uint8 poisoned[] = {world_fixture::NativePayloadPoison, 2};
+    REQUIRE(SetPayload(*edit, native.payload, poisoned));
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, native.level, body));
+    {
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 10);
+        REQUIRE(tryout.Get() != nullptr);
+        auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().nativeDataError == ErrorCode::CorruptData);
+        TryoutPayload copied(tryoutTypes.allocator);
+        ReadTryoutPayload(*tryout, body.nativeNodes[0], adopted.Value().adopted.level, copied);
+        CHECK(copied.found && copied.payload.IsEmpty() && copied.reads == 1);
+        REQUIRE(tryout->Shutdown());
+    }
+
+    // 쓰기 실패 형: Encode가 실패하고 본문이 빈다.
+    REQUIRE(SetPayload(*edit, native.payload, bytes, ErrorCode::OutOfMemory));
+    CHECK(EncodeLevelForTryout(env.allocator, *edit, native.level, body).Error() ==
+          ErrorCode::OutOfMemory);
+    CHECK(body.bytes.IsEmpty() && body.nativeData.IsEmpty() && body.nativeNodes.IsEmpty());
+
+    // EditorOnly Actor 아래 payload는 노드가 아니었다(쿠킹이 뺀다).
+    CHECK(!native.strippedPayload.IsNull());
     REQUIRE(edit->Shutdown());
 }
 

@@ -33,6 +33,9 @@ struct FontFaceDesc {
     // 거리장 래스터 설정이다(4.2절 — 조합 글꼴이 face마다 들고 글자 경로가 기기 정책과 합친다).
     // backend는 보지 않는다.
     FontDistanceFieldSettings distanceField = {};
+
+    // 모든 값이 같으면(data는 같은 FontFaceData) 같은 face다 — 조합 글꼴이 face를 함께 쓴다.
+    friend bool operator==(const FontFaceDesc&, const FontFaceDesc&) noexcept = default;
 };
 
 // 열린 face 하나다. 스레드 안전하지 않다 — 한 번에 한 호출자가 쓴다(6.2절 face 잠금은 호출자 몫).

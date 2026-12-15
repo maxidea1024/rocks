@@ -8,6 +8,7 @@
 #include <World/World.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/Level.h>
 #include <World/WorldTypes.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -51,6 +52,29 @@ struct EncodeWorld {
     bool registered = false;
     UniquePtr<World> world;
 };
+
+// LevelBodyLoaded 호출을 기록한다(편입 전 콜백 — RocksStrata 40.8절 5).
+struct LoadedProbe {
+    World* world = nullptr;
+    uint32 calls = 0;
+    ObjectHandle level{};
+    bool adoptedAtCall = true;
+    bool inWorldAtCall = true;
+};
+
+void RecordLoaded(void* user, ObjectHandle level) noexcept {
+    LoadedProbe& probe = *static_cast<LoadedProbe*>(user);
+    ++probe.calls;
+    probe.level = level;
+    probe.inWorldAtCall = probe.world->HasLevel(level);
+    auto borrowed = probe.world->Objects().Resolve<Level>(probe.world->Access(), level);
+    if (!borrowed) {
+        return;
+    }
+
+    auto value = borrowed.Value().Get();
+    probe.adoptedAtCall = !value || value.Value()->IsAdopted();
+}
 
 } // namespace
 
@@ -272,21 +296,28 @@ TEST(LevelBody_AdoptIntoWorld) {
         CHECK(stage && ValidateWorldBody(*stage.Value()));
         return stage;
     };
+    // 편입 전 콜백(40.8절 5): 허가·Commit이 실패하면 부르지 않고, 성공하면 편입 전에 한 번 부른다.
+    LoadedProbe probe;
+    probe.world = &target;
+    const LevelBodyLoaded loaded{&RecordLoaded, &probe};
     {
         auto stage = begin();
         REQUIRE(stage);
-        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value()).Error() ==
+        CHECK(AdoptLevelBody(source.allocator, target, *stage.Value(), {}, {}, loaded).Error() ==
               ErrorCode::InvalidArgument);
+        CHECK(probe.calls == 0);
     }
 
     REQUIRE(target.Initialize());
     {
         auto stage = begin();
         REQUIRE(stage);
-        auto adopted = AdoptLevelBody(source.allocator, target, *stage.Value());
+        auto adopted = AdoptLevelBody(source.allocator, target, *stage.Value(), {}, {}, loaded);
         REQUIRE(adopted);
         CHECK(adopted.Value().actors == 2 && adopted.Value().failedActors == 0 &&
               target.HasLevel(adopted.Value().level));
+        CHECK(probe.calls == 1 && probe.level == adopted.Value().level);
+        CHECK(!probe.adoptedAtCall && !probe.inWorldAtCall);
     }
 
     {
