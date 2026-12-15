@@ -1,7 +1,6 @@
 #include "ProjectRebuildWindow.h"
 
 #include "ShellRelaunch.h"
-#include "ShellSparksSave.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
@@ -87,8 +86,7 @@ void ProjectRebuildWindow::Tick() noexcept {
 
     // 저장 compile 도구가 끝났으면 빌드 도구를 시작한다(b-D7 — 셸 프레임이 저장 compile Tick을 먼저
     // 부른다).
-    if (waitingForCompile_ && sparksSave_ != nullptr && sparksSave_->IsToolIdle()) {
-        waitingForCompile_ = false;
+    if (toolGate_.TakeReady()) {
         LaunchTool();
     }
 
@@ -249,14 +247,10 @@ void ProjectRebuildWindow::StartRebuild() noexcept {
     }
 
     // 한 번에 도구 하나다: 돌던 저장 compile은 취소하고 끝난 것을 본 뒤 시작한다(b-D7).
-    if (sparksSave_ != nullptr) {
-        sparksSave_->HoldForRebuild();
-        if (!sparksSave_->IsToolIdle()) {
-            waitingForCompile_ = true;
-            SetPhase(ProjectRebuildPhase::Building);
-            SetStatusLine(ProjectRebuildWaitingText);
-            return;
-        }
+    if (!toolGate_.Acquire()) {
+        SetPhase(ProjectRebuildPhase::Building);
+        SetStatusLine(ProjectRebuildWaitingText);
+        return;
     }
 
     LaunchTool();
@@ -269,8 +263,7 @@ void ProjectRebuildWindow::LaunchTool() noexcept {
                                         .projectName = input_.projectName,
                                         .configuration = input_.configuration};
     if (auto started = rebuild_.Start(request); !started) {
-        // 까닭은 ProjectRebuild가 Error로 남겼다.
-        ReleaseSparksSave();
+        // 까닭은 ProjectRebuild가 Error로 남겼다(Prompt가 저장 compile을 놓는다).
         SetPhase(ProjectRebuildPhase::Prompt);
         SetStatusLine(
             ProjectRebuildFailedText.Format({{"Reason", Text::FromValue(rebuild_.FailureText())}}));
@@ -283,21 +276,13 @@ void ProjectRebuildWindow::LaunchTool() noexcept {
          {"Configuration", Text::FromValue(input_.configuration)}}));
 }
 
-void ProjectRebuildWindow::ReleaseSparksSave() noexcept {
-    waitingForCompile_ = false;
-    if (sparksSave_ != nullptr) {
-        sparksSave_->ReleaseRebuild();
-    }
-}
-
 void ProjectRebuildWindow::CancelRebuild() noexcept {
     if (phase_ != ProjectRebuildPhase::Building) {
         return;
     }
 
     // 아직 빌드 도구를 시작하지 않았다(저장 compile을 기다리는 중).
-    if (waitingForCompile_) {
-        ReleaseSparksSave();
+    if (toolGate_.IsWaiting()) {
         SetPhase(ProjectRebuildPhase::Prompt);
         SetStatusLine(ProjectRebuildCancelledText);
         return;
@@ -349,13 +334,12 @@ void ProjectRebuildWindow::HandleClosed(int32) noexcept {
     case ProjectRebuildPhase::Building:
         Log::Info(LogEditorFramework,
                   "The project rebuild window was closed; cancelling the build");
-        if (waitingForCompile_) {
-            ReleaseSparksSave();
-        } else {
+        if (!toolGate_.IsWaiting()) {
             rebuild_.Cancel();
         }
 
-        phase_ = ProjectRebuildPhase::Prompt;
+        // 취소한 빌드 도구가 끝날 때까지 저장 compile을 붙잡는다(OnFinished가 놓는다).
+        ChangePhase(ProjectRebuildPhase::Prompt);
         ContinueWithoutModules();
         break;
     case ProjectRebuildPhase::RelaunchFailed:
@@ -374,10 +358,9 @@ void ProjectRebuildWindow::OnOutputLine(StringView, bool) noexcept {
 }
 
 void ProjectRebuildWindow::OnFinished(const ProjectRebuild& rebuild) noexcept {
-    // 빌드 도구가 끝났다 — 저장 compile을 놓는다(남은 표시는 다음 Tick이 compile한다, b-D7).
-    ReleaseSparksSave();
-    // 창을 닫아 취소한 빌드다(창이 없다).
+    // 창을 닫아 취소한 빌드다(창이 없다) — 이제 저장 compile을 놓는다.
     if (phase_ != ProjectRebuildPhase::Building) {
+        toolGate_.Update(phase_, false);
         return;
     }
 
@@ -431,8 +414,13 @@ void ProjectRebuildWindow::RequestShellClose() noexcept {
     primary_->NativeWindow().RequestClose();
 }
 
-void ProjectRebuildWindow::SetPhase(ProjectRebuildPhase phase) noexcept {
+void ProjectRebuildWindow::ChangePhase(ProjectRebuildPhase phase) noexcept {
     phase_ = phase;
+    toolGate_.Update(phase, rebuild_.State() == ProjectRebuildState::Running);
+}
+
+void ProjectRebuildWindow::SetPhase(ProjectRebuildPhase phase) noexcept {
+    ChangePhase(phase);
     if (!dialog_) {
         return;
     }

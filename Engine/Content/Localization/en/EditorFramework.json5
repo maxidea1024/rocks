@@ -705,8 +705,26 @@
     "Shell.ToolBar.SettingsToolTip": {
       "source": "Project and Editor settings"
     },
+    "Shell.Tryout.RestartButton": {
+      "source": "Restart Tryout"
+    },
+    "Shell.Tryout.SparksCompileFailed": {
+      "source": "Sparks compile failed — the previous scripts keep running"
+    },
     "Shell.Tryout.SparksMissing": {
       "source": "Tryout runs without Sparks scripts"
+    },
+    "Shell.Tryout.SparksReloadFailed": {
+      "source": "Sparks reload failed — the previous scripts keep running"
+    },
+    "Shell.Tryout.SparksReloadRejected": {
+      "source": "Sparks reload failed — previous revision kept"
+    },
+    "Shell.Tryout.SparksReloaded": {
+      "source": "Sparks scripts reloaded"
+    },
+    "Shell.Tryout.SparksRestart": {
+      "source": "Restart Tryout to apply the Sparks changes"
     },
     "Shell.Tryout.SparksStale": {
       "source": "The Sparks program is older than its sources"
