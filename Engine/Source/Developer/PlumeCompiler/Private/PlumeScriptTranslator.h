@@ -20,6 +20,7 @@
 #include "PlumeFrontCodeValue.h"
 #include "PlumeFrontCodeVariable.h"
 #include "PlumeFrontCodeWork.h"
+#include "PlumeFrontEmitterFlag.h"
 #include "PlumeFrontSeedCounter.h"
 #include "PlumeOpDomainForms.h"
 #include "PlumeOpLowering.h"
@@ -37,6 +38,7 @@
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeDescriptor.h>
 #include <Plume/PlumeDataSetLayout.h>
+#include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeTypeId.h>
 #include <PlumeCompiler/PlumeCompileMessage.h>
 #include <PlumeCompiler/PlumeCompiledUniform.h>
@@ -101,6 +103,8 @@ public:
     }
 
     bool HasErrors() const noexcept;
+    // first번째 메시지부터 Error가 있는가(Warning으로 버린 쓰기와 실패를 가른다).
+    bool HasErrorsSince(usize first) const noexcept;
 
     // 메시지를 남긴다(같은 code·node·pin·subject·위치는 한 번). Report는 위치 없음(0)이다.
     void Report(PlumeCompileMessageCode code, Guid node, Name pin, StringView subject) noexcept;
@@ -188,8 +192,19 @@ private:
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
+    // 입자 생성 단계의 엔진 배정 값이다(06.12.11 PU4e2 — UE DefineMain): UniqueID =
+    // TotalSpawnedParticles + ExecIndex, ID = AcquireId(데이터셋 0)의 index·tag. 처음 쓸 때 한 번
+    // 만든다. 타입이 다르면 TypeMismatch다.
+    uint32 SpawnIdentity(Name name, StringView text, PlumeTypeId type, Guid node,
+                         Name pin) noexcept;
+    // 입자 단계가 Particles.ID를 읽는데 영속 ID가 꺼졌으면(layout에 없음) PersistentIdsRequired를
+    // 남기고 true다(UE ValidateParticleIDUsage).
+    bool PersistentIdsMissing(StringView text, Guid node, Name pin) noexcept;
     uint32 AttributeDefault(StringView text, PlumeTypeId type, Guid node, Name pin) noexcept;
-    uint32 WriteParameter(uint32 head, Name name, uint32 value, Guid node, Name pin) noexcept;
+    // at은 쓰는 노드(틀 문맥 — 쓰기 이름공간 규칙)다.
+    // original은 별칭 전 이름이다(입자 단계 외부 상수 쓰기 검사 — UE는 별칭 전 이름으로 본다).
+    uint32 WriteParameter(uint32 at, uint32 head, Name name, Name original, uint32 value, Guid node,
+                          Name pin) noexcept;
     bool LatestWrite(uint32 head, Name name, uint32& value) const noexcept;
     int32 FindStatic(Name name, int32 fallback) const noexcept;
     const FrontAttribute* FindAttribute(Name name) const noexcept;
@@ -235,10 +250,9 @@ private:
     // 피호출 기본값).
     bool LowerFunctionInput(uint32 node, uint32 caller, Name name, PlumePinTypeRef type,
                             bool required, Span<const uint8> defaultBytes) noexcept;
-    // 맵 이름의 별칭을 푼다(UE ResolveAliases — StackContext·Module). 오류면 None.
+    // 맵 이름의 별칭을 푼다(UE ResolveAliases — 엔진 이름은 둘째 마디 Emitter만, 그 밖은
+    // StackContext → Emitter(아니면 Module) → 둘째 마디 Module — 06.12.11 PU4e1). 오류면 None.
     Name AliasName(uint32 node, Name name, Guid id, Name pin) noexcept;
-    // 별칭 text로 name의 별칭을 푼다(text가 비면 단계 틀처럼 StackContext만). 오류면 None.
-    Name AliasNameWith(StringView alias, Name name, Guid id, Name pin) noexcept;
     // 노드 틀 별칭 글이다(단계 틀은 빈 값).
     StringView FrameAlias(uint32 node, NameLease& lease) const noexcept;
     // 들어온 맵 사슬에 "<alias>.<P>" 쓰기가 있고 P가 노드의 static 입력 핀이면
@@ -252,15 +266,16 @@ private:
     bool IsModuleInputName(Name name) const noexcept;
     // 노드 틀의 호출 깊이다(단계 틀 0).
     uint32 DepthOf(uint32 node) const noexcept;
-    // 즉시 상수 이름: emitterName이 있으면 "Constants.<emitterName>.<aliased>", 비면 aliased.
-    bool RapidName(StringView aliased, StringBuilderBase& out) const noexcept;
+    // 즉시 상수 이름: at 틀에 이미터 이름이 있으면 "Constants.<이미터>.<aliased>", 시스템 틀은
+    // "Constants.<aliased>", 그 밖은 aliased(06.12.11 PU4e1).
+    bool RapidName(uint32 at, StringView aliased, StringBuilderBase& out) const noexcept;
     // 즉시 상수 값이다: rapidIteration이면 uniform(defaultBytes가 기본값), 아니면
     // rapidIterationValues의 이름·타입 같은 값, 없으면 defaultBytes 값, 없으면 0. defaultBytes
     // 길이가 타입 크기와 다르면 InvalidPinValue다(기본값 상수는 굽기 때만 만든다).
     uint32 RapidConstant(StringView text, PlumeTypeId type, Span<const uint8> defaultBytes,
                          Guid node, Name pin) noexcept;
     // 즉시 상수 후보 맵 읽기다: 읽기 규칙 1·2, 아니면 즉시 상수(떨어진 값 기록에 남김).
-    uint32 ReadRapidParameter(Name name, PlumeTypeId type, uint32 head,
+    uint32 ReadRapidParameter(uint32 at, Name name, PlumeTypeId type, uint32 head,
                               Span<const uint8> defaultBytes, Guid node, Name pin) noexcept;
     // RapidIterationParameter usage Plume.Input 값이다.
     uint32 RapidInputValue(uint32 node, StringView text, PlumePinTypeRef type,
@@ -273,6 +288,65 @@ private:
     // 들어온 맵(head)에서 그 엔진 상수 읽기, 아니면 value 값(비면 FrontNone — 읽기 규칙이 0).
     uint32 AssignmentDefault(Span<const uint8> value, StringView binding, PlumePinTypeRef type,
                              uint32 head, Guid id, Name pin) noexcept;
+
+    // Assignment 대상 읽기 이름의 꼬리(별칭 다음 마디 — StackContext는 틀 문맥, Emitter는 이미터
+    // 이름 — UE AliasAssignmentInputNamespace)를 out에 붙인다. 할당 실패면 false.
+    bool AppendAssignmentTarget(uint32 node, StringView target, StringBuilderBase& out) noexcept;
+
+    // 시스템·이미터 단계(PlumeScriptTranslatorStage.cpp — 06.12.11 PU4e1).
+    // 인스턴스 데이터셋 이름(System.·활성 이미터 이름·emitterName 이름공간)인가.
+    bool IsInstanceName(StringView text) const noexcept;
+    // 데이터셋 0 속성 이름인가(입자 단계 Particles., 시스템·이미터 단계 인스턴스 이름).
+    bool IsDataSetName(StringView text) const noexcept;
+    // 입자 단계의 바깥 값 이름(System.·Emitter.·emitterName 이름공간)인가.
+    bool IsParentName(StringView text) const noexcept;
+    // 별칭 뒤 엔진 이름 Engine.<이미터 이름>.X의 엔진 상수 표 이름 Engine.Emitter.X를 out에
+    // 둔다(표 타입 검사는 별칭 전 이름 — 06.12.11 PU4e1). 그 꼴이 아니거나 할당
+    // 실패(outOfMemory_)면 false.
+    bool EngineTableName(StringView text, StringBuilderBase& out) noexcept;
+    // at 틀에서 text 쓰기가 막혔는가(InvalidWriteNamespace Warning — PUD86).
+    bool WriteForbidden(uint32 at, StringView text) const noexcept;
+    // Plume.UsageSelect 경우 번호(틀 문맥 — Particle·Emitter·System)다.
+    uint32 UsageCase(uint32 node) const noexcept;
+    bool FrameFlag(uint32 at, FrontEmitterFlag flag) const noexcept;
+    // 엔진 타입(RegisterPlumeEngineTypes) 번호다. 등록 실패면 무효다.
+    PlumeTypeId EngineTypeNamed(StringView typeName) noexcept;
+    // 성분 하나 타입의 상수 값(static이면 static 값)이다.
+    uint32 ConstantValue(PlumePinTypeRef type, int32 constant) noexcept;
+    // 별칭 전 이름 original이 컴파일 상수면 value에 두고 true다(UE GetLiteralConstantVariable).
+    // mapRead는 맵 읽기(MapGet·코드 노드)이고 거짓은 단계 틀 Input 노드다(로컬 공간이 아닌
+    // SimulationPosition은 상수가 아니다).
+    bool ReadCompileConstant(uint32 at, Name original, PlumePinTypeRef type, Guid id, Name pin,
+                             bool mapRead, uint32& value) noexcept;
+    // 별칭 전 이름 original이 at 틀의 컴파일 상수면 그 상수 타입, 아니면 무효다. switchOnly면 UE
+    // static switch 상수 목록(FNiagaraConstants::GetStaticSwitchConstants)만 본다.
+    PlumeTypeId CompileConstantType(uint32 at, StringView original, bool switchOnly) noexcept;
+    // switchConstant StaticSwitch의 선택자 값이다(UE IsSetByCompiler). 못 정하면 메시지를 남기고
+    // false.
+    bool SwitchConstantSelector(uint32 node, StringView name, int32& selector) noexcept;
+    // 시스템·이미터 단계의 Particles. 읽기면 InvalidReadNamespace를 남기고 true다.
+    bool InstanceReadsParticles(StringView text, Guid node, Name pin) noexcept;
+    // 이미터 틀 입구의 맵 기록 Engine.<이미터 이름>.ID다(UE History.AddVariable). 새 사슬 머리다.
+    uint32 PushEmitterId(uint32 head, StringView emitterName, int32 slot, Guid id) noexcept;
+    // 호출·Assignment 별칭의 첫 마디를 만난 모듈 이름에 남긴다(이미터 경계 가리기). 할당 실패면
+    // false.
+    bool NoteCalled(StringView alias) noexcept;
+    // 이미터 경계에서 가릴 이름인가: 첫 마디 Module이거나 Module.로 별칭된 적이 있는 이름(UE
+    // IsAliasedModuleParameter — 원래 별칭이 Module.이면 그 뒤로도 모듈 매개변수다), closing이면
+    // Transient와 틀 안에서 만난 모듈 이름공간도 가린다.
+    bool MaskedAtBoundary(Name name, bool closing, usize calledStart) const noexcept;
+    // 이미터 경계의 맵 쓰기 가리기다(closing이 거짓이면 틀 입구 — Module.만). 가린 사슬 머리다.
+    uint32 MaskBoundary(uint32 head, bool closing, usize calledStart) noexcept;
+    bool ReadOutputRole(const nodegraph::GraphNode& node, int64& role) noexcept;
+    // 단계 그래프의 같은 역할 다른 출력 노드마다 DuplicateOutputNode Warning이다(PUD91).
+    void CheckDuplicateOutputs(Guid output) noexcept;
+    bool IsSystemStage() const noexcept;
+    bool ReadEmitterRef(const nodegraph::GraphNode& node, Guid& emitterId, int64& role) noexcept;
+    bool LowerEmitterRef(uint32 node) noexcept;
+    // 이미터 slot의 이미터 틀을 연다(열지 못하면 메시지를 남기고 FrontNone).
+    uint32 OpenEmitterFrame(uint32 node, uint32 slot, PlumeScriptRole emitterRole) noexcept;
+    // 낮추지 않은 활성 이미터마다 EmitterRefMissing이다(PUD82).
+    void ReportMissingEmitterRefs() noexcept;
 
     // 노드(PlumeScriptTranslatorNodes.cpp).
     bool LowerReroute(uint32 node) noexcept;
@@ -537,7 +611,16 @@ private:
     // 모은 표·모으기 번역에서 코드가 모른 맵 이름(PU4d4c1).
     FrontGatheredTable gathered_;
     Array<Name> codeUnknownNames_;
+    // 생성 단계(입자·시스템·이미터 생성)다.
     bool spawn_ = false;
+    // 시스템·이미터 단계(데이터셋 0이 인스턴스 데이터셋 — 06.12.11 PU4e1)다.
+    bool instance_ = false;
+    // 만난 모듈 이름(호출·Assignment 별칭 첫 마디 — 이미터 경계 가리기)이다.
+    Array<Name> calledNames_;
+    // 이 단계에서 낮춘 이미터 slot이다(DuplicateEmitterRef·EmitterRefMissing).
+    Array<int32> loweredEmitters_;
+    // EmitterRef 노드가 속성 오류를 냈다(EmitterRefMissing을 겹쳐 내지 않는다).
+    bool emitterRefFailed_ = false;
     PlumeIrBuilder builder_;
     Array<PlumeCompileMessage> messages_;
     Array<PlumeCompiledUniform> uniforms_;
@@ -555,6 +638,8 @@ private:
     Array<FrontMapEntry> entries_;
     // 쓰지 않은 읽기가 기본값으로 정한 값이다(떨어진 값 기록 — PUD62, parent는 쓰지 않음).
     Array<FrontMapEntry> implicit_;
+    // Module.로 별칭된 이름들이다(이미터 경계 가리기 — UE VariablesWithOriginalAliasesIntact).
+    Array<Name> moduleAliased_;
     Array<uint32> stack_;
     // Plume 코드 노드 낮추기 상태(노드마다 비운다 — 6.12.9절 PU4d4).
     Array<FrontCodeVariable> codeVariables_;
@@ -591,6 +676,12 @@ private:
     Name inPin_;
     Name outPin_;
     Name dataInstanceAlive_;
+    Name particleIdName_;
+    // 생성 단계 엔진 배정 값(SpawnIdentity — 없으면 FrontNone)이다.
+    uint32 spawnUniqueId_ = FrontNone;
+    uint32 spawnId_ = FrontNone;
+    Name inputMapPin_;
+    Name outputMapPin_;
     Name kindTypes_[PlumeNodeKindCount];
 };
 

@@ -9,7 +9,8 @@ using Rocks.Build.Rules;
 // Stage TN1d2 adds the weightmap channel allocation of a component batch (TerrainWeightmapLayout — the UE import rules) and
 // the weightmap texture assembly (TerrainRenderData::BuildWeightmapMips). Stage TN1e adds TerrainEditData, the rectangle
 // read and write access to a component batch (shared border vertices, change sink, combined reads, shared vertex
-// reconciliation). Later stages add the import formats.
+// reconciliation). Stage TN1f measured the merge budgets with Programs/TerrainBench and merges the weights in 256 vertex chunks,
+// one paint layer plane at a time. Later stages add the import formats.
 // Games carry only cooked data, so none of this is in the runtime Terrain module.
 public sealed class TerrainTools : EngineModuleRules
 {

@@ -91,10 +91,19 @@ enum class PlumeCompileMessageCode : uint16 {
     CodeGpuOnly,
     CustomHlslDynamicInputMissingOutputs,
     CustomHlslDynamicInputMissingInputs,
-    CodeImplicitTruncation
+    CodeImplicitTruncation,
+    // 시스템·이미터 단계(06.12.11 PU4e1).
+    InvalidEmitterName,
+    DuplicateEmitter,
+    EmitterNotFound,
+    DuplicateEmitterRef,
+    EmitterRefMissing,
+    DuplicateOutputNode,
+    StaticSwitchConstantUnresolved,
+    PersistentIdsRequired
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 61;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 69;
 
 // code의 영어 문구 틀이다. 모르는 값이면 빈 문자열이다.
 ROCKS_PLUMECOMPILER_API StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept;

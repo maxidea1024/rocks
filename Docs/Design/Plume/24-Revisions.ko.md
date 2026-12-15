@@ -462,3 +462,18 @@
 | 22 | 중간 | `Engine.<이름>.ID`를 int 상수라 함 — 엔진 상수 표 타입은 `PlumeEmitterId` | 표 타입 상수(`ID` = slot 번호), 시험 |
 | 23 | 낮음 | `System.ExecutionState` 결합 규칙 없음(UE `SystemExecutionStateAccessor`) | `systemExecutionState`·`SystemStateNotWritten` Warning |
 | 24 | 낮음 | 즉시 상수 값 타입 다름을 조용히 기본값으로 | `LiveConstantTypeMismatch` Warning, 덮어쓰기는 Warning 로그 |
+
+## 24.23 PU4e1 구현 리뷰
+
+같은 리뷰어가 시스템·이미터 단계 번역(`PlumeScriptTranslatorStage.cpp`, 별칭·즉시 상수 이름·경계 가리기·컴파일 상수·쓰기 규칙)과 시험을 6.12.11절·UE(`NiagaraHlslTranslator.cpp` `ParameterMapSet`·`ParameterMapGet`·이미터 노드 낮추기, `NiagaraNodeStaticSwitch.cpp`, `NiagaraParameterMapHistory.cpp`)와 대조했다. 별칭 차례·즉시 상수 이름·경계 가리기 규칙·이미터 틀 깊이·컴파일 상수 타입 비교는 UE와 같다고 확인했다. 구현 중에 하나를 먼저 찾았다: 시스템 틀 모듈이 남긴 떨어진 값 기록(`G.Accel`)이 이미터 틀 같은 모듈의 즉시 상수 읽기를 막음 — UE처럼 `Module.`로 별칭된 적 있는 이름을 틀 입구에서 가림(`ConditionalUpdateAliasedVariable`).
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 높음 | static switch가 컴파일 상수로 고르지 못함(스펙은 static 분기도 같은 값이라 함) — UE는 노드 속성 `SwitchConstant`(`IsSetByCompiler`)로 고름 | 노드 속성 `switchConstant`(UE static switch 상수 목록, 상수 자기 타입 값, 목록 밖 `StaticSwitchConstantUnresolved`, `Selector` 핀 없음), 시험 |
+| 2 | 높음 | 코드 노드 맵 읽기가 컴파일 상수 이름의 타입 근원을 몰라 모르는 이름 오류 | 별칭 전 이름이 컴파일 상수면 그 상수 타입(사슬·모은 표보다 먼저), 시험(MapGet 같이 읽기 포함) |
+| 3 | 중간 | 입자 단계 `System.`·`Emitter.` 쓰기를 Warning으로 함 — UE는 별칭 전 이름으로 `IsExternalConstantNamespace` Error가 먼저 | `ExternalConstantWrite` 오류(별칭 전 이름, PUD86 고침), 입자 단계 `A.X` 직접 쓰기는 받음, 시험 |
+| 4 | 중간 | `EmitterRef` 속성 오류 뒤 `EmitterRefMissing`이 겹침 | 속성 오류가 있으면 빠짐 검사 생략, 시험을 메시지 하나로 |
+| 5 | 낮음 | 시스템 단계 요청의 `emitterName`을 조용히 받아 시스템 틀에 이미터 별칭이 걸림 | `InvalidEmitterName`, 시험 |
+| 6 | 낮음 | `EngineTableName` 할당 실패·엔진 타입 등록 실패를 삼킴 | 할당 실패는 `outOfMemory_`, 등록 실패는 `InternalError` |
+| 7 | 낮음 | 시스템 단계 `Particles.` 읽기 검사가 `Attribute` 용도 Input 노드·코드 노드에서 빠짐 | 같은 `InvalidReadNamespace`, 시험 |
+| 8 | 낮음 | `Engine.<이름>.ID`가 맵 기록에 없어 이미터 노드 뒤 시스템 틀에서 uniform | 틀 입구가 맵 기록에 남김(UE `History.AddVariable`), 시험 |

@@ -4,6 +4,7 @@
 #include "../GalleryParts.h"
 
 #include <Core/Memory/SharedPtr.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Controls/CheckBoxList.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
@@ -34,6 +35,9 @@ inline constexpr StringView DialogsSnapshotNames[] = {"Message", "Custom", "Chec
 static_assert(sizeof(DialogsSnapshots) / sizeof(DialogsSnapshots[0]) ==
                   sizeof(DialogsSnapshotNames) / sizeof(DialogsSnapshotNames[0]),
               "Every dialog snapshot needs a name");
+
+// 메시지 대화상자 창 제목이다(창 테두리 스냅샷도 같은 제목을 그린다).
+inline constexpr TextLiteral DialogsMessageTitle = Loc("Gallery.Dialogs.MessageTitle", "Message");
 
 class DialogsSample {
 public:

@@ -162,6 +162,7 @@ public static class InstalledSdk
                 Directory.CreateDirectory(Path.Combine(stage, "Metadata", module.Name));
                 File.Copy(reflected.Descriptor, Path.Combine(stage, descriptor));
                 File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
+                StageBindingSchema(stage, SparksDirectory, module.Name, reflected);
             }
 
             // BuildInfo 표지 모듈은 생성 TU가 include하는 선언 헤더를 public include로 담아야 한다.
@@ -210,6 +211,26 @@ public static class InstalledSdk
     /// <summary>Editor 변형의 구성 디렉터리 이름이다(<c>Configurations/&lt;구성&gt;/Editor/</c>·한 벌 헤더 <c>Editor/Headers/</c>).</summary>
     internal const string EditorDirectory = "Editor";
 
+    /// <summary>
+    /// 변형마다 Sparks 자료를 싣는 디렉터리 이름이다. 엔진 binding schema는 그 아래 <c>Schema/</c>에 평면으로 있다(SparksCli <c>--schema</c>는
+    /// 하위 폴더를 보지 않는다 — Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D4).
+    /// </summary>
+    internal const string SparksDirectory = "Sparks";
+
+    // 리플렉션 모듈 하나의 Sparks binding schema를 <variantSparks>/Schema/<모듈>.sparkbind.json에 싣는다. 메타 단계가 모듈마다 쓰므로(빈 types
+    // 포함) 없으면 계약 위반이다.
+    private static void StageBindingSchema(string stage, string variantSparks, string module, MetadataModule reflected)
+    {
+        if (!File.Exists(reflected.BindingSchema))
+        {
+            throw new InvalidOperationException($"Module {module} has no generated Sparks binding schema: {reflected.BindingSchema}");
+        }
+
+        string schema = Path.Combine(stage, variantSparks, "Schema");
+        Directory.CreateDirectory(schema);
+        File.Copy(reflected.BindingSchema, Path.Combine(schema, module + MetadataModule.BindingSchemaSuffix));
+    }
+
     // Editor 변형이 빌드 출력에서 그대로 옮기는 디렉터리다(실행 파일 manifest의 ../Plugins/… 경로가 SDK 안에서도 통하게 출력 모양을 지킨다).
     // lib은 Windows import 라이브러리·서드파티 정적 라이브러리다(macOS 출력에는 없을 수 있다).
     internal static readonly string[] EditorOutputDirectories = ["bin", "lib", "Plugins"];
@@ -222,6 +243,34 @@ public static class InstalledSdk
 
     // 엔진 플러그인에서 싣는 데이터 디렉터리다(기술자 .rocksplugin은 따로 싣는다).
     private static readonly string[] PluginDataDirectories = ["Config", "Content", "Shaders"];
+
+    /// <summary>
+    /// 선행 타깃 파일(<paramref name="companions"/>)을 Editor 변형의 <paramref name="binaries"/>에 싣는다(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.91절
+    /// f3r-D1). 같은 이름이 이미 있으면 내용이 같을 때 하나로 받고, 다르면 두 출처(앞 동반 파일 또는 <paramref name="target"/> 빌드 출력)를 넣은 예외다.
+    /// </summary>
+    internal static void CopyCompanions(string binaries, IReadOnlyList<string> companions, string target)
+    {
+        var sources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string companion in companions)
+        {
+            string name = Path.GetFileName(companion);
+            string destination = Path.Combine(binaries, name);
+            if (File.Exists(destination))
+            {
+                if (Hashing.Sha256File(companion) == Hashing.Sha256File(destination))
+                {
+                    continue;
+                }
+
+                string earlier = sources.TryGetValue(name, out string? source) ? source : $"the {target} build output";
+                throw new InvalidOperationException($"Editor variant: the companion file {companion} differs from the file of the same name from " +
+                    $"{earlier}.");
+            }
+
+            File.Copy(companion, destination);
+            sources[name] = companion;
+        }
+    }
 
     /// <summary>
     /// Editor 타깃(Modular, Editor 매크로 조합)의 빌드 출력 하나를 Editor 변형 배치로 stage에 만든다(Docs/Design/RocksStrata 30.4절 1). 출력의
@@ -242,19 +291,7 @@ public static class InstalledSdk
             }
         }
 
-        string binaries = Path.Combine(stage, EditorDirectory, "bin");
-        foreach (string companion in companionBinaries)
-        {
-            string destination = Path.Combine(binaries, Path.GetFileName(companion));
-            if (File.Exists(destination))
-            {
-                throw new InvalidOperationException($"Editor variant: the companion file {Path.GetFileName(companion)} has the same name as a file " +
-                    $"of the {target} build output.");
-            }
-
-            File.Copy(companion, destination);
-        }
-
+        CopyCompanions(Path.Combine(stage, EditorDirectory, "bin"), companionBinaries, target);
         string manifestName = ModuleManifests.FileName(target, platform, configuration);
         string manifestPath = Path.Combine(output, "bin", manifestName);
         if (!File.Exists(manifestPath))
@@ -308,6 +345,7 @@ public static class InstalledSdk
                 Directory.CreateDirectory(Path.Combine(stage, EditorDirectory, "Metadata", module.Name));
                 File.Copy(reflected.Descriptor, Path.Combine(stage, descriptor));
                 File.Copy(reflected.Manifest, Path.Combine(stage, identityManifest));
+                StageBindingSchema(stage, $"{EditorDirectory}/{SparksDirectory}", module.Name, reflected);
             }
 
             packaged.Add(new(module.Name, includes.ToArray(), [.. module.PublicDefines, .. module.ConsumerDefines],
@@ -743,7 +781,16 @@ public static class InstalledSdk
         // 최종 검사 전 성공 보고서를 게시하면 SDK/입력 변경에 따른 실패가 PASS로 보일 수 있다.
         PublishVerifiedGameResult(sdk, configuration, toolchain, project, output, initialProject,
             initialDeclared, declaredInputs, result, verified);
-        return result.Succeeded ? 0 : 1;
+        if (!result.Succeeded)
+        {
+            return 1;
+        }
+
+        // Sparks compile action은 게시 뒤다: 입력 대조 창 밖이라 ID 발급이 manifest를 써도 빌드가 실패하지 않는다(Docs/Design/ScriptRuntime/
+        // 33-EI6d.ko.md 32.83절 d-D1, 32.86절 e2-D8). 엔진 schema는 빌드한 변형(게임 Editor 타깃이면 Editor)이다.
+        return await SparksCompileRunner.RunAsync(new(project, output, sdk, SparksCompileRunner.SdkTool(sdk),
+            SparksCompileRunner.SdkSchemaFolder(sdk, configuration, layout.Editor is not null), EditorSave: false,
+            SparksCompileRunner.IssuesIds(configuration)), cancellationToken);
     }
 
     public static void PublishVerifiedGameResult(string sdk, NativeConfiguration configuration, NativeToolchain toolchain,

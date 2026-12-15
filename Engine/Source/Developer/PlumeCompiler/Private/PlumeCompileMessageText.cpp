@@ -35,7 +35,8 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     case PlumeCompileMessageCode::ExternalConstantWrite:
         return "Variable {Name} is an external constant and can't be written";
     case PlumeCompileMessageCode::InvalidWriteNamespace:
-        return "Variable {Name} is in a namespace that isn't valid for writing in this stage";
+        return "Variable {Name} is in a namespace that isn't valid for writing in this stage; the "
+               "write is ignored";
     case PlumeCompileMessageCode::EngineManagedWrite:
         return "Variable {Name} is managed by the engine and can't be written";
     case PlumeCompileMessageCode::TypeMismatch:
@@ -141,6 +142,24 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
                "map).";
     case PlumeCompileMessageCode::CodeImplicitTruncation:
         return "Implicit truncation of vector type at '{Name}'";
+    case PlumeCompileMessageCode::InvalidEmitterName:
+        return "Emitter name {Name} isn't valid";
+    case PlumeCompileMessageCode::DuplicateEmitter:
+        return "Emitter {Name} appears more than once in the system";
+    case PlumeCompileMessageCode::EmitterNotFound:
+        return "Emitter node refers to an emitter that isn't in the system ({Name})";
+    case PlumeCompileMessageCode::DuplicateEmitterRef:
+        return "Emitter {Name} is placed more than once in the same system stage";
+    case PlumeCompileMessageCode::EmitterRefMissing:
+        return "Emitter {Name} has no emitter node in the system stage; the system graph needs "
+               "to be rebuilt";
+    case PlumeCompileMessageCode::DuplicateOutputNode:
+        return "More than one output node has the role {Name}; only the first is compiled";
+    case PlumeCompileMessageCode::StaticSwitchConstantUnresolved:
+        return "Unable to determine constant value {Name} for static switch";
+    case PlumeCompileMessageCode::PersistentIdsRequired:
+        return "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
+               "option must be enabled on the emitter";
     }
 
     return StringView();
@@ -159,6 +178,8 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::MaxPositions:
     case PlumeCompileMessageCode::ComparePositions:
     case PlumeCompileMessageCode::CodeImplicitTruncation:
+    case PlumeCompileMessageCode::InvalidWriteNamespace:
+    case PlumeCompileMessageCode::DuplicateOutputNode:
         return PlumeCompileSeverity::Warning;
     default:
         break;

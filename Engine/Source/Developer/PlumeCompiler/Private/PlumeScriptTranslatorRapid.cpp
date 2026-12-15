@@ -46,14 +46,23 @@ uint32 PlumeScriptTranslator::DepthOf(uint32 node) const noexcept {
     return frames_[nodes_[node].frame].depth;
 }
 
-bool PlumeScriptTranslator::RapidName(StringView aliased, StringBuilderBase& out) const noexcept {
-    if (request_.emitterName.IsEmpty()) {
-        return static_cast<bool>(out.TryAppend(aliased));
+bool PlumeScriptTranslator::RapidName(uint32 at, StringView aliased,
+                                      StringBuilderBase& out) const noexcept {
+    // 이미터 틀·입자 단계는 Constants.<이미터>.<이름>, 시스템 틀은 Constants.<이름>(UE SystemScript
+    // 모드), 이미터 이름 없는 입자 단계는 이름 그대로다(06.12.11 PU4e1).
+    const FrontFrame& frame = frames_[nodes_[at].frame];
+    if (!frame.emitter.IsEmpty()) {
+        return out.TryAppend(TranslatorConstantsNamespace) &&
+               out.TryAppend(TranslatorNameSeparator) && out.TryAppend(frame.emitter) &&
+               out.TryAppend(TranslatorNameSeparator) && out.TryAppend(aliased);
     }
 
-    return out.TryAppend(TranslatorConstantsNamespace) && out.TryAppend(TranslatorNameSeparator) &&
-           out.TryAppend(request_.emitterName) && out.TryAppend(TranslatorNameSeparator) &&
-           out.TryAppend(aliased);
+    if (frame.context == PlumeScriptContext::System) {
+        return out.TryAppend(TranslatorConstantsNamespace) &&
+               out.TryAppend(TranslatorNameSeparator) && out.TryAppend(aliased);
+    }
+
+    return static_cast<bool>(out.TryAppend(aliased));
 }
 
 uint32 PlumeScriptTranslator::RapidConstant(StringView text, PlumeTypeId type,
@@ -85,9 +94,9 @@ uint32 PlumeScriptTranslator::RapidConstant(StringView text, PlumeTypeId type,
     return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
 }
 
-uint32 PlumeScriptTranslator::ReadRapidParameter(Name name, PlumeTypeId type, uint32 head,
-                                                 Span<const uint8> defaultBytes, Guid node,
-                                                 Name pin) noexcept {
+uint32 PlumeScriptTranslator::ReadRapidParameter(uint32 at, Name name, PlumeTypeId type,
+                                                 uint32 head, Span<const uint8> defaultBytes,
+                                                 Guid node, Name pin) noexcept {
     uint32 written = FrontNone;
     if (ReadWritten(name, type, head, node, pin, written)) {
         return written;
@@ -95,7 +104,7 @@ uint32 PlumeScriptTranslator::ReadRapidParameter(Name name, PlumeTypeId type, ui
 
     NameLease lease;
     StringBuilder<> rapid(allocator_);
-    if (!RapidName(NameText(name, lease), rapid)) {
+    if (!RapidName(at, NameText(name, lease), rapid)) {
         outOfMemory_ = true;
         return ErrorValue();
     }
@@ -265,7 +274,7 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
     StringBuilder<> alias(allocator_);
     if ((!frameAlias.IsEmpty() &&
          (!alias.TryAppend(frameAlias) || !alias.TryAppend(TranslatorNameSeparator))) ||
-        !alias.TryAppend(callName.Value())) {
+        !alias.TryAppend(callName.Value()) || !NoteCalled(alias.View())) {
         outOfMemory_ = true;
         return FailOutputs(node);
     }
@@ -283,20 +292,13 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
             value = InputValue(node, target, type);
         } else {
             // 모듈 입력 Module.<대상>의 별칭 이름 "<별칭>.<대상>"이다. 대상 첫 마디의
-            // StackContext도 단계 이름공간으로 바꾼다(UE AliasAssignmentInputNamespace).
+            // StackContext·Emitter도 바꾼다(UE AliasAssignmentInputNamespace).
             NameLease targetLease;
             const StringView targetText = NameText(target, targetLease);
-            StringView rest;
             StringBuilder<> read(allocator_);
-            const bool context =
-                TranslatorFirstSegmentIs(targetText, TranslatorStackContextNamespace, rest);
-            bool appended = read.TryAppend(alias.View()) && read.TryAppend(TranslatorNameSeparator);
-            if (context) {
-                appended = appended && read.TryAppend(TranslatorParticlesNamespace) &&
-                           read.TryAppend(TranslatorNameSeparator) && read.TryAppend(rest);
-            } else {
-                appended = appended && static_cast<bool>(read.TryAppend(targetText));
-            }
+            const bool appended = read.TryAppend(alias.View()) &&
+                                  read.TryAppend(TranslatorNameSeparator) &&
+                                  AppendAssignmentTarget(node, targetText, read);
 
             if (!appended) {
                 outOfMemory_ = true;
@@ -318,14 +320,14 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
                 value = written;
             } else if (!type.isStatic && candidate && IsRapidIterationType(type.type)) {
                 // 즉시 상수 길은 기본값 byte를 그대로 넘긴다(기본값 상수를 미리 만들지 않음).
-                value = ReadRapidParameter(readName.Value(), type.type, head, values[index], id,
-                                           target);
+                value = ReadRapidParameter(node, readName.Value(), type.type, head, values[index],
+                                           id, target);
             } else {
                 const uint32 defaultValue =
                     AssignmentDefault(values[index], bindings[index], type, head, id, target);
                 if (type.isStatic) {
                     StringBuilder<> rapid(allocator_);
-                    if (candidate && !RapidName(read.View(), rapid)) {
+                    if (candidate && !RapidName(node, read.View(), rapid)) {
                         outOfMemory_ = true;
                         return FailOutputs(node);
                     }
@@ -342,7 +344,7 @@ bool PlumeScriptTranslator::LowerAssignment(uint32 node) noexcept {
         // 대상 이름에 쓰기 규칙으로 쓴다(별칭 규칙 적용 — StackContext·Module).
         const Name written = AliasName(node, target, id, target);
         if (!written.IsNone()) {
-            head = WriteParameter(head, written, value, id, target);
+            head = WriteParameter(node, head, written, target, value, id, target);
         }
     }
 

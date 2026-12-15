@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/NumericLimits.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Mesh/SkeletalMesh/SkeletalMeshCollisionSource.h>
@@ -24,10 +25,12 @@ struct Lod {
                 data.lods.TryPushBack(Move(lod)).IsOk();
         data.box = Box<double>(Vec3d(-1.0, -1.0, -1.0), Vec3d(1.0, 1.0, 1.0));
         data.sphereRadius = 2.0;
-        built =
-            built &&
-            ValidateSkeletalMeshRenderData(data, shape.boneMapBase + shape.boneMapSize).IsOk() &&
-            ValidateSkinnedRenderLodBulk(data.lods[0], 0, bytes.View()).IsOk();
+        built = built &&
+                ValidateSkeletalMeshRenderData(data, shape.boneMapBase + shape.boneMapSize,
+                                               mesh_test::NoClothing())
+                    .IsOk() &&
+                ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes.View())
+                    .IsOk();
     }
 
     SkinnedRenderLod& Get() noexcept {

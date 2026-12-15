@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
@@ -128,7 +129,7 @@ constexpr usize BoneCount = 300;
 bool Fails(const SkeletalMeshRenderData& data, MeshIssue issue, uint32 index, uint64 count = 0,
            usize bones = BoneCount) noexcept {
     MeshDiagnostic failure;
-    auto checked = ValidateSkeletalMeshRenderData(data, bones, &failure);
+    auto checked = ValidateSkeletalMeshRenderData(data, bones, mesh_test::NoClothing(), &failure);
     return !checked && failure.code == AssetDiagnosticCode::CorruptPackage &&
            failure.issue == issue && failure.index == index && failure.count == count;
 }
@@ -137,7 +138,7 @@ bool Fails(const SkeletalMeshRenderData& data, MeshIssue issue, uint32 index, ui
 // 포함), 서버 쿠킹(data 없음 — 스킨 stream도 비고 칸 수 0), LOD 0개.
 TEST(SkeletalMeshValidation_AcceptsValidLayouts) {
     Fixture fixture;
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     Shape shape;
     shape.influences = 8;
     shape.boneMapSize = MeshBoneIndex8Limit;
@@ -146,11 +147,11 @@ TEST(SkeletalMeshValidation_AcceptsValidLayouts) {
     shape.morphTargets = 2;
     shape.morphDeltas[0] = 3;
     Layout(fixture.Lod(), shape);
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     shape.boneMapSize = MeshBoneIndex8Limit + 1;
     Layout(fixture.Lod(), shape);
     CHECK(fixture.Lod().boneIndices.vertexFormat == Number(VertexFormat::UShort4));
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
 
     SkinnedRenderLod server(fixture.allocator);
     server.vertexCount = 4;
@@ -162,9 +163,9 @@ TEST(SkeletalMeshValidation_AcceptsValidLayouts) {
     section.maxVertex = 3;
     (void)server.sections.TryPushBack(section);
     REQUIRE(fixture.data.lods.TryPushBack(Move(server)));
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     fixture.data.lods.Clear();
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, 0));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, 0, mesh_test::NoClothing()));
 }
 
 // 스킨 규칙 어기기: 칸 수, 번호 형식(bone map 크기와 어긋남), 가중치 형식, 스킨 stream 크기, 구간
@@ -246,7 +247,7 @@ TEST(SkeletalMeshValidation_BulkValues) {
     shape.morphDeltas[0] = 2;
     SkinnedRenderLod& lod = fixture.Lod();
     Layout(lod, shape);
-    REQUIRE(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    REQUIRE(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     Array<uint8> bytes(fixture.allocator);
     REQUIRE(bytes.TryResize(lod.data.rawBytes));
     platform::MemorySet(bytes.Data(), 0, bytes.Size());
@@ -270,11 +271,12 @@ TEST(SkeletalMeshValidation_BulkValues) {
 
     auto fails = [&](MeshIssue issue, uint64 count) noexcept {
         MeshDiagnostic failure;
-        auto checked = ValidateSkinnedRenderLodBulk(lod, 0, bytes.View(), &failure);
+        auto checked =
+            ValidateSkinnedRenderLodBulk(lod, 0, mesh_test::NoClothing(), bytes.View(), &failure);
         return !checked && failure.code == AssetDiagnosticCode::CorruptPackage &&
                failure.issue == issue && failure.count == count;
     };
-    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, bytes.View()));
+    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, mesh_test::NoClothing(), bytes.View()));
     bytes[lod.boneIndices.offset + 4] = 2;
     CHECK(fails(MeshIssue::RenderBoneIndexValue, 4));
     bytes[lod.boneIndices.offset + 4] = 1;
@@ -293,7 +295,7 @@ TEST(SkeletalMeshValidation_BulkValues) {
     StoreLittleEndian<uint16>(bytes.Data() + lod.indices.offset + 2, 4);
     CHECK(fails(MeshIssue::RenderIndexValue, 1));
     StoreLittleEndian<uint16>(bytes.Data() + lod.indices.offset + 2, 1);
-    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, bytes.View()));
+    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, mesh_test::NoClothing(), bytes.View()));
     // 16비트 가중치는 합이 65535다.
     shape.wideWeights = true;
     shape.profiles = 0;
@@ -305,7 +307,7 @@ TEST(SkeletalMeshValidation_BulkValues) {
         StoreLittleEndian<uint16>(bytes.Data() + lod.boneWeights.offset + vertex * 8, 65535);
     }
 
-    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, bytes.View()));
+    CHECK(ValidateSkinnedRenderLodBulk(lod, 0, mesh_test::NoClothing(), bytes.View()));
     StoreLittleEndian<uint16>(bytes.Data() + lod.boneWeights.offset, 255);
     CHECK(fails(MeshIssue::RenderSkinWeightSum, 0));
 }
@@ -387,11 +389,12 @@ TEST(SkeletalMeshValidation_ReviewCases) {
     serverLod.data.rawBytes = 16;
     CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 1));
     serverLod.data.rawBytes = 0;
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     // 서버 LOD bulk: 빈 byte만 받는다.
-    CHECK(ValidateSkinnedRenderLodBulk(serverLod, 1, {}));
+    CHECK(ValidateSkinnedRenderLodBulk(serverLod, 1, mesh_test::NoClothing(), {}));
     const uint8 stray[1] = {0};
-    CHECK(!ValidateSkinnedRenderLodBulk(serverLod, 1, Span<const uint8>(stray)));
+    CHECK(!ValidateSkinnedRenderLodBulk(serverLod, 1, mesh_test::NoClothing(),
+                                        Span<const uint8>(stray)));
     fixture.data.lods.Clear();
 
     // 배치 순서: 프로필이 기본 영향 앞, morph가 프로필 앞, index가 morph 앞.
@@ -403,7 +406,7 @@ TEST(SkeletalMeshValidation_ReviewCases) {
     Layout(lod, shape);
     REQUIRE(fixture.data.lods.TryPushBack(Move(lod)));
     SkinnedRenderLod& placed = fixture.data.lods[0];
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     const MeshRenderStream profileIndices = placed.skinWeightProfiles[0].boneIndices;
     placed.skinWeightProfiles[0].boneIndices = placed.boneIndices;
     CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 0));
@@ -416,7 +419,7 @@ TEST(SkeletalMeshValidation_ReviewCases) {
     placed.indices.offset = deltas.offset;
     CHECK(Fails(fixture.data, MeshIssue::RenderStreamRange, 0));
     placed.indices = indices;
-    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    CHECK(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
 
     // 8칸·16비트 번호(bone map 257개) bulk: 두 원소를 잇고 번호 ≥ 257은 실패, 가중치 0인 map 안
     // 번호는 된다.
@@ -428,7 +431,7 @@ TEST(SkeletalMeshValidation_ReviewCases) {
     wide.indexCount = 3;
     Layout(placed, wide);
     placed.sections[0].maxVertex = 1;
-    REQUIRE(ValidateSkeletalMeshRenderData(fixture.data, BoneCount));
+    REQUIRE(ValidateSkeletalMeshRenderData(fixture.data, BoneCount, mesh_test::NoClothing()));
     Array<uint8> bytes(fixture.allocator);
     REQUIRE(bytes.TryResize(placed.data.rawBytes));
     platform::MemorySet(bytes.Data(), 0, bytes.Size());
@@ -449,17 +452,19 @@ TEST(SkeletalMeshValidation_ReviewCases) {
         StoreLittleEndian<uint16>(bytes.Data() + placed.indices.offset + at * 2, triangle[at]);
     }
 
-    CHECK(ValidateSkinnedRenderLodBulk(placed, 0, bytes.View()));
+    CHECK(ValidateSkinnedRenderLodBulk(placed, 0, mesh_test::NoClothing(), bytes.View()));
     MeshDiagnostic failure;
     StoreLittleEndian<uint16>(bytes.Data() + placed.boneIndices.offset + (8 + 6) * 2, 257);
     bytes[placed.boneWeights.offset + 8 + 6] = 0;
-    CHECK(!ValidateSkinnedRenderLodBulk(placed, 0, bytes.View(), &failure));
+    CHECK(
+        !ValidateSkinnedRenderLodBulk(placed, 0, mesh_test::NoClothing(), bytes.View(), &failure));
     CHECK(failure.issue == MeshIssue::RenderBoneIndexValue && failure.count == 14 &&
           failure.attribute == MeshNoAttribute);
     StoreLittleEndian<uint16>(bytes.Data() + placed.boneIndices.offset + (8 + 6) * 2, 0);
     // 프로필 가중치 합 실패는 attribute = 프로필 번호다.
     bytes[placed.skinWeightProfiles[0].boneWeights.offset + 8] = 254;
-    CHECK(!ValidateSkinnedRenderLodBulk(placed, 0, bytes.View(), &failure));
+    CHECK(
+        !ValidateSkinnedRenderLodBulk(placed, 0, mesh_test::NoClothing(), bytes.View(), &failure));
     CHECK(failure.issue == MeshIssue::RenderSkinWeightSum && failure.count == 1 &&
           failure.attribute == 0);
 }

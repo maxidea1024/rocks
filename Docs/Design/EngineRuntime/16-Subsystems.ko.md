@@ -55,3 +55,14 @@
 - hook 순서: Initialize → PostInitialize → OnWorldBeginPlay → (Actor OnStart) → … → Actor 정리 → OnWorldEndPlay → PreDeinitialize(역순) → Deinitialize(역순).
 - Tickable: 실행 자리(LateUpdate 시작, Timers 뒤·CameraUpdate 전), pause 정책.
 - GameInstance·LocalPlayer Subsystem의 초기화·정리 시점(18절 시나리오와 함께).
+
+### 16.7 요청 — 계약 키 객체와 World 끝 통지(ScriptRuntime 34장, 2026-12-15)
+
+[ScriptRuntime](../ScriptRuntime/34-EI6e.ko.md) 32.92절 EI6e가 스크립트 session 소유자를 Engine Subsystem으로 둔다. World `Shutdown`의 정리 hook이 runtime을 쓰고 session 풀기는 `Shutdown` 뒤여야 하는데, GameInstance Subsystem은 그보다 먼저 정리되기 때문이다(UE `PreExit` 순서와 같다). 그래서 다음을 더한다(구현은 ScriptRuntime EI6e3).
+
+- **계약 키 객체(ERD10 보충):** `EngineSubsystem::OuterObjectKeys()`(기본 빈 span)에 적은 키에 대해 `EngineSubsystem::FindOuterObject(SubsystemKey)`(기본 nullptr)가 Subsystem이 아닌 객체를 World 창에 내놓는다(예: `SubsystemKeyOf<ScriptSession>()` → `ScriptSession*`). `Engine::Initialize`는 Subsystem 초기화 뒤 계약 키를 모으고, 두 Subsystem이 같은 키를 적거나 계약 키가 Subsystem 키와 같으면 `AlreadyExists`와 Error 로그로 실패한다. `Engine::FindOuterObject(key)`는 `FindSubsystem(key)`가 없으면 그 키를 적은 Subsystem에 묻는다. Subsystem 키의 뜻(Base 포인터)과 `GetEngineSubsystem<T>`는 그대로다.
+- **GameInstance 창의 계약 키:** 창 순서는 GameInstance Subsystem → GameInstance 계약 키 → `Engine::FindOuterObject`다. GameInstance 계약 키는 지금 `SubsystemKeyOf<input::ActionNameDictionary>()`(`GameInstance::ActionNames()`) 하나다(`visible` 동안).
+- **World 끝 통지:** `EngineSubsystem::OnWorldDestroyed(Engine&, World&)`(UE `FWorldDelegates::OnPreWorldFinishDestroy` 자리). `DestroyWorldNow`가 `Shutdown` 성공 뒤 client 통지 다음, 저장소 해제 전에 초기화된 Engine Subsystem마다 부른다. 이 안의 `DestroyWorld`는 client 통지와 같이 5단계로 미뤄진다.
+- **World 생성 실패 경로:** `CreateWorld`의 `Initialize`·`BeginPlay` 실패 분기도 `Shutdown`이 성공하면 버리기 전에 같은 통지(client → Engine Subsystem)를 한다. World Subsystem 하나가 바깥 계층 객체에 이미 묶인 뒤 다른 Subsystem이 실패하는 경우다.
+- **미룬 파괴 중 새 World:** 외부 보유로 파괴가 미뤄진 World는 통지가 없으므로 그 World에 묶인 바깥 객체도 묶인 채다. 새 World 생성은 기다리지 않는다. 묶인 쪽이 새 World 초기화를 원인 문장과 함께 실패시킨다(ScriptRuntime 34장 e-D7).
+- **시험:** 13절 목록에 더한다 — 계약 키 조회(Subsystem 키 우선, 적은 Subsystem, 정리 뒤 null, 중복 `AlreadyExists`), 액션 사전 키, `OnWorldDestroyed` 시점(World 포인터 유효, `Shutdown` 뒤, 생성 실패 경로).

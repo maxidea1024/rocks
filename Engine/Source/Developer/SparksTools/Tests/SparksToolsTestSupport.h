@@ -94,6 +94,105 @@ private:
 
 inline constexpr StringView Manifest = "{ name: \"Game\", sparks: 1, profile: \"core\" }\n";
 
+// 실제 파일 시스템 앞에 끼우는 시험 wrapper다: 잠금 파일(`*.lock`)을 CreateNew로 만든 직후 hook을
+// 부르고(잠금 아래 동시 변경 — 시각에 기대지 않는 gate), Replace나 잠금 파일 지우기를 실패시킬 수
+// 있다.
+class HookedFileSystem final : public platform::FileSystem {
+public:
+    using Hook = void (*)(void* context) noexcept;
+
+    platform::FileStatus Open(const char* path, usize pathBytes, platform::FileOpenMode mode,
+                              platform::FileHandle*& out) noexcept override {
+        const platform::FileStatus status = inner_.Open(path, pathBytes, mode, out);
+        if (status && mode == platform::FileOpenMode::CreateNew && onLock != nullptr &&
+            StringView(path, pathBytes).EndsWith(".lock", StringComparison::CaseSensitive)) {
+            onLock(hookContext);
+        }
+
+        return status;
+    }
+
+    platform::FileStatus FileExists(const char* path, usize pathBytes,
+                                    bool& exists) noexcept override {
+        return inner_.FileExists(path, pathBytes, exists);
+    }
+
+    platform::FileStatus Delete(const char* path, usize pathBytes) noexcept override {
+        if (failLockDelete &&
+            StringView(path, pathBytes).EndsWith(".lock", StringComparison::CaseSensitive)) {
+            return platform::FileStatus{platform::FileCode::AccessDenied, 0};
+        }
+
+        return inner_.Delete(path, pathBytes);
+    }
+
+    platform::FileStatus Stat(const char* path, usize pathBytes,
+                              platform::FileInfo& info) noexcept override {
+        return inner_.Stat(path, pathBytes, info);
+    }
+
+    platform::FileStatus DirectoryExists(const char* path, usize pathBytes,
+                                         bool& exists) noexcept override {
+        return inner_.DirectoryExists(path, pathBytes, exists);
+    }
+
+    platform::FileStatus MakeDirectory(const char* path, usize pathBytes) noexcept override {
+        return inner_.MakeDirectory(path, pathBytes);
+    }
+
+    platform::FileStatus DeleteDirectory(const char* path, usize pathBytes) noexcept override {
+        return inner_.DeleteDirectory(path, pathBytes);
+    }
+
+    platform::FileStatus EnumerateDirectory(const char* path, usize pathBytes,
+                                            platform::DirectoryVisitor visitor,
+                                            void* context) noexcept override {
+        return inner_.EnumerateDirectory(path, pathBytes, visitor, context);
+    }
+
+    platform::FileStatus Move(const char* from, usize fromBytes, const char* to, usize toBytes,
+                              bool replaceExisting) noexcept override {
+        return inner_.Move(from, fromBytes, to, toBytes, replaceExisting);
+    }
+
+    platform::FileStatus Copy(const char* from, usize fromBytes, const char* to, usize toBytes,
+                              bool replaceExisting) noexcept override {
+        return inner_.Copy(from, fromBytes, to, toBytes, replaceExisting);
+    }
+
+    platform::FileStatus Replace(const char* from, usize fromBytes, const char* to,
+                                 usize toBytes) noexcept override {
+        if (failReplace) {
+            return platform::FileStatus{platform::FileCode::AccessDenied, 0};
+        }
+
+        const platform::FileStatus status = inner_.Replace(from, fromBytes, to, toBytes);
+        if (status && notDurableReplace) {
+            return platform::FileStatus{platform::FileCode::NotDurable, 0};
+        }
+
+        return status;
+    }
+
+    platform::FileStatus SetModifiedTime(const char* path, usize pathBytes,
+                                         int64 modifiedTicks) noexcept override {
+        return inner_.SetModifiedTime(path, pathBytes, modifiedTicks);
+    }
+
+    platform::FileStatus SyncDirectory(const char* path, usize pathBytes) noexcept override {
+        return inner_.SyncDirectory(path, pathBytes);
+    }
+
+    bool failReplace = false;
+    bool failLockDelete = false;
+    bool notDurableReplace = false; // 실제로 교체한 뒤 NotDurable을 돌려준다
+    Hook onLock = nullptr;
+    void* hookContext = nullptr;
+
+private:
+    platform::FileSystem& inner_ = platform::PhysicalFileSystem();
+};
+
 // 폴더 경로 표기(`\` → `/`)다 — 진단 경로 기대값을 만든다.
 inline String Slashed(Allocator& allocator, StringView path) noexcept {
     // `\` 사이 구간을 통째로 붙인다(String은 UTF-8 sequence를 쪼개 붙일 수 없다).

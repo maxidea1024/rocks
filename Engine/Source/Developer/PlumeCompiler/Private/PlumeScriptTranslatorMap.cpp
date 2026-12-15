@@ -1,6 +1,7 @@
 #include "PlumeScriptTranslator.h"
 #include "PlumeTranslatorNames.h"
 
+#include <Core/Text/StringBuilder.h>
 #include <Plume/PlumeAttributeDefaults.h>
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeLayout.h>
@@ -16,9 +17,11 @@ namespace {
 constexpr StringView MapParticlesPrefix = "Particles.";
 constexpr StringView MapExecIndexName = "Engine.ExecIndex";
 
-// 외부 상수 이름공간이다(UE IsExternalConstantNamespace — 입자 단계는 System.·Emitter.도).
+// 외부 상수 이름공간이다(UE IsExternalConstantNamespace — 입자 단계는 IsParentName 이름도).
 constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
-constexpr StringView MapParentNamespaces[] = {"System.", "Emitter."};
+// 시스템 틀의 별칭 없는 Emitter.X도 인스턴스 이름공간 이름이다(layout에 없으면 uniform).
+constexpr StringView MapEmitterPrefix = "Emitter.";
+constexpr StringView MapSystemPrefix = "System.";
 
 bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept {
     for (const StringView prefix : prefixes) {
@@ -75,6 +78,12 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
                                             uint32 defaultValue, Guid node, Name pin) noexcept {
     NameLease lease;
     const StringView text = NameText(name, lease);
+    // 시스템·이미터 단계는 입자 이름공간을 읽지 못한다(UE IsValidNamespaceForReading — PU4e1).
+    if (instance_ && MapIsAttribute(text)) {
+        Report(PlumeCompileMessageCode::InvalidReadNamespace, node, pin, text);
+        return ErrorValue();
+    }
+
     // 수식 속성(Particles.Initial.·Particles.Previous. — 6.12.9절 PU4d2)은 쓸 수 없으므로 사슬보다
     // 먼저 본다.
     if (MapIsAttribute(text)) {
@@ -111,10 +120,22 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
         return MakeValue(type, Span<const PlumeIrValue>(&alive, 1));
     }
 
-    // 4. 외부 상수.
+    // 4. 외부 상수(입자 단계는 System.·Emitter.·이미터 이름 이름공간도).
     if (MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces)) ||
-        MapStartsWithAny(text, Span<const StringView>(MapParentNamespaces))) {
+        (!instance_ && IsParentName(text))) {
         return ReadExternal(text, type, node, pin);
+    }
+
+    // 인스턴스 이름공간: layout에 있으면(모으기 번역은 아직 모른다) 속성, 없으면 uniform이다
+    // (06.12.11 PU4e1 읽기 규칙 6).
+    if (instance_ && (IsInstanceName(text) ||
+                      text.StartsWith(MapEmitterPrefix, StringComparison::CaseSensitive))) {
+        if (!collect_ && FindAttribute(name) == nullptr) {
+            return ReadExternal(text, type, node, pin);
+        }
+
+        const uint32 value = ReadAttribute(name, text, type, defaultValue, node, pin);
+        return spawn_ ? RecordImplicit(name, value) : value;
     }
 
     // 5. 입자 속성(생성 단계 기본값은 기록한다).
@@ -197,7 +218,14 @@ uint32 PlumeScriptTranslator::ReadStaticParameter(uint32 node, Name name, PlumeT
 
 uint32 PlumeScriptTranslator::ReadExternal(StringView text, PlumeTypeId type, Guid node,
                                            Name pin) noexcept {
-    if (const PlumeEngineConstant* constant = FindPlumeEngineConstant(text)) {
+    // 표 타입 검사는 별칭 전 이름으로 한다(Engine.<이름>.X → Engine.Emitter.X — PU4e1).
+    const PlumeEngineConstant* constant = FindPlumeEngineConstant(text);
+    StringBuilder<> tableName(allocator_);
+    if (constant == nullptr && EngineTableName(text, tableName)) {
+        constant = FindPlumeEngineConstant(tableName.View());
+    }
+
+    if (constant != nullptr) {
         auto constantType = PlumeEngineConstantType(*constant);
         if (!constantType) {
             if (constantType.Error() == ErrorCode::OutOfMemory) {
@@ -283,9 +311,14 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
         return ReadModified(name, text, modifier, source, type, FrontNone, defaultValue, node, pin);
     }
 
-    if (spawn_ && (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
-        Report(PlumeCompileMessageCode::UnsupportedFeature, node, pin, text);
+    // 영속 ID 검사는 갱신 단계 AttributeNotWritten보다 먼저다(06.12.11 PU4e2).
+    if (PersistentIdsMissing(text, node, pin)) {
         return ErrorValue();
+    }
+
+    if (spawn_ && !instance_ &&
+        (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
+        return SpawnIdentity(name, text, type, node, pin);
     }
 
     if (!NoteRead(name)) {
@@ -321,6 +354,60 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
     }
 
     return AttributeInput(*attribute);
+}
+
+bool PlumeScriptTranslator::PersistentIdsMissing(StringView text, Guid node, Name pin) noexcept {
+    if (instance_ || text != TranslatorParticleIdName ||
+        FindAttribute(particleIdName_) != nullptr) {
+        return false;
+    }
+
+    Report(PlumeCompileMessageCode::PersistentIdsRequired, node, pin, text);
+    return true;
+}
+
+uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTypeId type, Guid node,
+                                            Name pin) noexcept {
+    const bool unique = text == TranslatorParticleUniqueIdName;
+    const PlumeTypeId expected = unique ? PlumeTypes::Int : PlumeTypes::Id;
+    if (type != expected) {
+        ReportName(PlumeCompileMessageCode::TypeMismatch, node, pin, name);
+        return ErrorValue();
+    }
+
+    uint32& cached = unique ? spawnUniqueId_ : spawnId_;
+    if (cached != FrontNone) {
+        return cached;
+    }
+
+    if (!unique) {
+        const PlumeIrValue acquired = builder_.AcquireId(0);
+        const PlumeIrValue parts[] = {builder_.Project(acquired, 0), builder_.Project(acquired, 1)};
+        cached = MakeValue(PlumeTypes::Id, Span<const PlumeIrValue>(parts));
+        return cached;
+    }
+
+    // UE Context.Map.Particles.UniqueID = Engine_Emitter_TotalSpawnedParticles + ExecIndex()(별칭
+    // 뒤 이름 — 이미터 이름이 없으면 Engine.Emitter.TotalSpawnedParticles).
+    const StringView emitter = frames_[0].emitter;
+    StringBuilder<> total(allocator_);
+    if (!total.TryAppend(TranslatorEngineNamespace) || !total.TryAppend(TranslatorNameSeparator) ||
+        !total.TryAppend(emitter.IsEmpty() ? TranslatorEmitterNamespace : emitter) ||
+        !total.TryAppend(TranslatorNameSeparator) ||
+        !total.TryAppend(TranslatorTotalSpawnedMember)) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    const uint32 spawned = ReadExternal(total.View(), PlumeTypes::Int, node, pin);
+    if (values_[spawned].IsError()) {
+        return spawned;
+    }
+
+    const PlumeIrValue operands[] = {Components(spawned)[0], builder_.ExecIndex()};
+    const PlumeIrValue sum = builder_.Compute(PlumeVmOp::AddI, operands);
+    cached = MakeValue(PlumeTypes::Int, Span<const PlumeIrValue>(&sum, 1));
+    return cached;
 }
 
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
@@ -369,6 +456,11 @@ uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type
     }
 
     if (!entry->source.IsEmpty()) {
+        // 위치 기본값 근원 SimulationPosition은 로컬 공간이면 0이다(UE GetConstant — PU4e1).
+        if (request_.localSpace && entry->source == TranslatorSimulationPositionName) {
+            return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
+        }
+
         return ReadExternal(entry->source, type, node, pin);
     }
 
@@ -401,16 +493,29 @@ uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type
     return MakeValue(type, components.View());
 }
 
-uint32 PlumeScriptTranslator::WriteParameter(uint32 head, Name name, uint32 value, Guid node,
-                                             Name pin) noexcept {
+uint32 PlumeScriptTranslator::WriteParameter(uint32 at, uint32 head, Name name, Name original,
+                                             uint32 value, Guid node, Name pin) noexcept {
     NameLease lease;
     const StringView text = NameText(name, lease);
+    // 입자 단계의 별칭 전 System.·Emitter.는 외부 상수다(UE IsExternalConstantNamespace — 이름공간
+    // 검사보다 먼저, 별칭 전 이름).
+    if (!instance_) {
+        NameLease originalLease;
+        const StringView originalText = NameText(original, originalLease);
+        if (originalText.StartsWith(MapSystemPrefix, StringComparison::CaseSensitive) ||
+            originalText.StartsWith(MapEmitterPrefix, StringComparison::CaseSensitive)) {
+            Report(PlumeCompileMessageCode::ExternalConstantWrite, node, pin, originalText);
+            return head;
+        }
+    }
+
     if (MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces))) {
         Report(PlumeCompileMessageCode::ExternalConstantWrite, node, pin, text);
         return head;
     }
 
-    if (MapStartsWithAny(text, Span<const StringView>(MapParentNamespaces))) {
+    // 막힌 이름공간 쓰기는 Warning이고 그 쓰기를 버린다(UE InvalidNamespaceWriteSeverity — PUD86).
+    if (WriteForbidden(at, text)) {
         Report(PlumeCompileMessageCode::InvalidWriteNamespace, node, pin, text);
         return head;
     }
@@ -440,7 +545,7 @@ uint32 PlumeScriptTranslator::WriteParameter(uint32 head, Name name, uint32 valu
             }
         }
 
-        const FrontAttribute* attribute = MapIsAttribute(text) ? FindAttribute(name) : nullptr;
+        const FrontAttribute* attribute = IsDataSetName(text) ? FindAttribute(name) : nullptr;
         if (attribute != nullptr && attribute->type != written.type) {
             Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
             return head;
@@ -471,11 +576,11 @@ bool PlumeScriptTranslator::LatestWrite(uint32 head, Name name, uint32& value) c
 }
 
 bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
-    // 쓴 입자 속성(가장 늦은 쓰기만).
+    // 쓴 데이터셋 속성(가장 늦은 쓰기만 — 시스템·이미터 단계는 인스턴스 이름).
     for (uint32 entry = head; entry != FrontNone; entry = entries_[entry].parent) {
         NameLease lease;
         const FrontMapEntry& write = entries_[entry];
-        if (!MapIsAttribute(NameText(write.name, lease)) || values_[write.value].IsError()) {
+        if (!IsDataSetName(NameText(write.name, lease)) || values_[write.value].IsError()) {
             continue;
         }
 
@@ -503,6 +608,8 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
         return true;
     }
 
+    uint32 idValue = FrontNone;
+
     for (const FrontAttribute& attribute : attributes_) {
         uint32 value = FrontNone;
         NameLease lease;
@@ -517,15 +624,12 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                 continue;
             }
         } else if (!LatestWrite(head, attribute.name, value)) {
-            if (spawn_ &&
+            // 생성 단계 엔진 배정 값(UE AcquireID·UniqueID 계수기 — PU4e2), 그 밖의 생성 단계는
+            // 앞선 읽기가 정한 값(떨어진 값 기록 — PUD62), 없으면 기본값 표다.
+            if (spawn_ && !instance_ &&
                 (text == TranslatorParticleIdName || text == TranslatorParticleUniqueIdName)) {
-                // 입자 id 배정(UE AcquireID·UniqueID 계수기)은 합성(PU4e)이다(6.12.4절).
-                Report(PlumeCompileMessageCode::UnsupportedFeature, node, Name(), text);
-                continue;
-            }
-
-            // 생성 단계는 앞선 읽기가 정한 값(떨어진 값 기록 — PUD62), 없으면 기본값 표다.
-            if (!spawn_) {
+                value = SpawnIdentity(attribute.name, text, attribute.type, node, Name());
+            } else if (!spawn_) {
                 value = AttributeInput(attribute);
             } else if (!FindImplicit(attribute.name, value)) {
                 value = AttributeDefault(text, attribute.type, node, Name());
@@ -537,6 +641,11 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
 
         if (values_[value].IsError()) {
             continue;
+        }
+
+        // 영속 ID는 커밋 뒤 ID 표를 갱신한다(UE UpdateID — index 성분).
+        if (!instance_ && attribute.name == particleIdName_) {
+            idValue = value;
         }
 
         const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
@@ -563,6 +672,10 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                             static_cast<uint16>(attribute.halfStart + index),
                             components[component++]);
         }
+    }
+
+    if (idValue != FrontNone) {
+        builder_.UpdateId(0, Components(idValue)[0]);
     }
 
     return true;

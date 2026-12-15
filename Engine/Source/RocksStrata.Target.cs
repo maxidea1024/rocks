@@ -13,10 +13,16 @@ public sealed class RocksStrataTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["RocksStrata"];
 
     // The development shader provider starts ShaderCompileWorker (Docs/Design/ShaderSystem section 16.1 SSD19). The worker is built before the
-    // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output.
+    // editor with its own rules and output (Docs/Design/BuildTargets section 3.11); the editor finds it in the sibling output. SparksCli is the
+    // Sparks compiler that the script save path runs (Docs/Design/ScriptRuntime/33-EI6d.ko.md section 32.89 f3-D2).
     public override IReadOnlyList<PrerequisiteTarget> PrerequisiteTargets =>
     [
         new("ShaderCompileWorker")
+        {
+            Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
+            Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]
+        },
+        new("SparksCli")
         {
             Platforms = [NativePlatform.Windows, NativePlatform.MacOS],
             Configurations = [NativeConfiguration.Debug, NativeConfiguration.Development]

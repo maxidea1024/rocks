@@ -650,9 +650,10 @@ TEST(TerrainTools_WeightAlphaBlendFlags) {
 }
 
 // 무작위 칠 layer(섞기 방식·묶음·구멍)와 edit layer(방식·alpha 평면·alpha·보임)를 UE 식 참조
-// 계산과 정점마다 비교한다. 둘째 단계(묶음 안 특이 섞기)도 지난다.
+// 계산과 정점마다 비교한다. 둘째 단계(묶음 안 특이 섞기)도 지난다. 정점 수는 병합의 정점
+// 덩이(256개) 셋에 걸치고 마지막 덩이가 덜 차게 잡는다(덩이 경계·평면 위치).
 TEST(TerrainTools_WeightsMatchReference) {
-    constexpr usize VertexCount = 64;
+    constexpr usize VertexCount = 600;
     constexpr usize PaintCount = 6;
     constexpr usize LayerCount = 4;
     constexpr int32 Trials = 300;

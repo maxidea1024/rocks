@@ -21,6 +21,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeIrText.h>
 #include <PlumeCompiler/PlumeScriptCompiler.h>
+#include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeGraphPin.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
@@ -268,14 +269,19 @@ struct ScriptDoc {
         Find(node).enableState = nodegraph::NodeEnableState::Disabled;
     }
 
+    // 정규 순서로 정렬한다(다른 요청이 이 문서를 가리키기 전 — 이미터 그래프).
+    void Canonicalize() noexcept {
+        Need(static_cast<bool>(
+                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
+             "document was not canonicalized");
+    }
+
     // 정규 순서로 정렬하고 컴파일한다.
     PlumeCompiledScript Compile(Guid output, PlumeScriptRole role,
                                 Span<const PlumeScriptAttribute> attributes = {},
                                 Span<const PlumeStaticValue> statics = {},
                                 PlumeSimTarget target = PlumeSimTarget::Cpu) noexcept {
-        Need(static_cast<bool>(
-                 nodegraph::CanonicalizeGraphDocument(document, nullptr, env.names, env.allocator)),
-             "document was not canonicalized");
+        Canonicalize();
         PlumeScriptCompileRequest request{document, env.registry};
         request.outputNode = output;
         request.role = role;
@@ -284,6 +290,10 @@ struct ScriptDoc {
         request.staticValues = statics;
         request.scripts = scripts;
         request.emitterName = emitterName;
+        request.emitters = emitters;
+        request.localSpace = localSpace;
+        request.determinism = determinism;
+        request.interpolatedSpawn = interpolatedSpawn;
         request.rapidIteration = rapidIteration;
         request.rapidIterationValues = rapidIterationValues;
         request.optimize = optimize;
@@ -307,6 +317,11 @@ struct ScriptDoc {
     Span<const PlumeCompileConstant> rapidIterationValues;
     // IR 최적화 요청이다(PU4d1). 참이면 Compile이 거짓으로도 컴파일해 실행 값을 맞춰 본다.
     bool optimize = true;
+    // 시스템 단계 이미터 목록과 이미터 표지다(PU4e1 — 06.12.11절 요청 더함).
+    Span<const PlumeStageEmitter> emitters;
+    bool localSpace = false;
+    bool determinism = false;
+    bool interpolatedSpawn = false;
 };
 
 // 메시지 수다(code가 같은 것).
@@ -340,10 +355,31 @@ inline void IrText(const PlumeCompiledScript& compiled, StringBuilderBase& out) 
     Need(static_cast<bool>(WritePlumeIrText(compiled.ir, out)), "IR text failed");
 }
 
-// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
+// ScriptRun 기본 ID 표 크기다(영속 ID — free 목록 0..크기−1, 행 수보다 커야 한다).
+inline constexpr usize ScriptRunIdCapacity = 64;
+
+// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다. 영속 ID 표는 free
+// 목록이 0..ScriptRunIdCapacity−1(행 r은 Capacity−1−r을 받음)인 기본 표를 묶는다.
 struct ScriptRun {
     ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
-        : compiled(compiledIn), data(rows), uniforms(TestAllocator()) {
+        : compiled(compiledIn), data(rows), uniforms(TestAllocator()), idToIndex(TestAllocator()),
+          freeIds(TestAllocator()), spawnedIds(TestAllocator()) {
+        Need(rows <= ScriptRunIdCapacity &&
+                 static_cast<bool>(idToIndex.TryResize(ScriptRunIdCapacity)) &&
+                 static_cast<bool>(freeIds.TryResize(ScriptRunIdCapacity)) &&
+                 static_cast<bool>(spawnedIds.TryResize(ScriptRunIdCapacity)),
+             "id table failed");
+        for (usize index = 0; index < ScriptRunIdCapacity; ++index) {
+            idToIndex[index] = -1;
+            freeIds[index] = static_cast<int32>(index);
+            spawnedIds[index] = -1;
+        }
+
+        ids.idToIndex = idToIndex.View();
+        ids.freeIds = freeIds.View();
+        ids.freeCount = static_cast<int32>(ScriptRunIdCapacity);
+        ids.spawnedIds = spawnedIds.View();
+        data.ids = &ids;
         Need(compiled.succeeded, "Plume script test compile failed");
         PlumeVmLoadRejection rejection;
         Need(static_cast<bool>(
@@ -412,6 +448,10 @@ struct ScriptRun {
     PlumeVmProgram program;
     RunData data;
     Array<uint32> uniforms;
+    Array<int32> idToIndex;
+    Array<int32> freeIds;
+    Array<int32> spawnedIds;
+    PlumeVmIdTable ids;
 };
 
 inline constexpr usize OptimizeCheckRows = 8;

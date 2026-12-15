@@ -1,6 +1,9 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
+#include <Plume/PlumeCompileUsage.h>
 #include <Plume/PlumeExecutionState.h>
+#include <Plume/PlumeScriptContext.h>
+#include <Plume/PlumeSimTarget.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 // 엔진 상수 표와 엔진 타입이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
@@ -78,6 +81,54 @@ constexpr PlumeEnumValue ExecutionStateValues[] = {
 // UE FNiagaraEmitterID 속성 이름 그대로(PUD55 성분 이름).
 constexpr PlumeStructMember EmitterIdMembers[] = {{"ID", PlumeTypes::Int}};
 
+// 컴파일 상수 enum이다(UE 열거 이름·값 그대로 — 06.12.11절 컴파일 상수).
+constexpr PlumeEnumValue SimTargetValues[] = {
+    {"CPUSim", static_cast<int32>(PlumeSimTarget::Cpu)},
+    {"GPUComputeSim", static_cast<int32>(PlumeSimTarget::Gpu)},
+};
+
+constexpr PlumeEnumValue CompileUsageValues[] = {
+    {"Spawn", static_cast<int32>(PlumeCompileUsage::Spawn)},
+    {"Update", static_cast<int32>(PlumeCompileUsage::Update)},
+    {"Event", static_cast<int32>(PlumeCompileUsage::Event)},
+    {"SimulationStage", static_cast<int32>(PlumeCompileUsage::SimulationStage)},
+    {"Default", static_cast<int32>(PlumeCompileUsage::Default)},
+};
+
+constexpr PlumeEnumValue ScriptContextValues[] = {
+    {"System", static_cast<int32>(PlumeScriptContext::System)},
+    {"Emitter", static_cast<int32>(PlumeScriptContext::Emitter)},
+    {"Particle", static_cast<int32>(PlumeScriptContext::Particle)},
+};
+
+constexpr PlumeEnumValue FunctionDebugStateValues[] = {
+    {"NoDebug", PlumeFunctionDebugStateNoDebug},
+    {"Basic", PlumeFunctionDebugStateBasic},
+};
+
+struct EngineEnumEntry {
+    StringView name;
+    Span<const PlumeEnumValue> values;
+};
+
+const EngineEnumEntry EngineEnums[] = {
+    {PlumeExecutionStateTypeName, Span<const PlumeEnumValue>(ExecutionStateValues)},
+    {PlumeSimTargetTypeName, Span<const PlumeEnumValue>(SimTargetValues)},
+    {PlumeCompileUsageTypeName, Span<const PlumeEnumValue>(CompileUsageValues)},
+    {PlumeScriptContextTypeName, Span<const PlumeEnumValue>(ScriptContextValues)},
+    {PlumeFunctionDebugStateTypeName, Span<const PlumeEnumValue>(FunctionDebugStateValues)},
+};
+
+bool EngineIsEngineType(StringView typeName) noexcept {
+    for (const EngineEnumEntry& entry : EngineEnums) {
+        if (entry.name == typeName) {
+            return true;
+        }
+    }
+
+    return typeName == PlumeEmitterIdTypeName;
+}
+
 } // namespace
 
 Span<const PlumeEngineConstant> PlumeEngineConstants() noexcept {
@@ -95,10 +146,11 @@ const PlumeEngineConstant* FindPlumeEngineConstant(StringView name) noexcept {
 }
 
 Result<void> RegisterPlumeEngineTypes() noexcept {
-    if (auto state = PlumeTypeRegistry::RegisterEnum(
-            PlumeExecutionStateTypeName, Span<const PlumeEnumValue>(ExecutionStateValues));
-        !state) {
-        return Result<void>::Failure(state.Error());
+    for (const EngineEnumEntry& entry : EngineEnums) {
+        if (auto registered = PlumeTypeRegistry::RegisterEnum(entry.name, entry.values);
+            !registered) {
+            return Result<void>::Failure(registered.Error());
+        }
     }
 
     if (auto id = PlumeTypeRegistry::RegisterStruct(
@@ -111,8 +163,7 @@ Result<void> RegisterPlumeEngineTypes() noexcept {
 }
 
 Result<PlumeTypeId> PlumeEngineConstantType(const PlumeEngineConstant& constant) noexcept {
-    if (constant.typeName == PlumeExecutionStateTypeName ||
-        constant.typeName == PlumeEmitterIdTypeName) {
+    if (EngineIsEngineType(constant.typeName)) {
         if (auto registered = RegisterPlumeEngineTypes(); !registered) {
             return Result<PlumeTypeId>::Failure(registered.Error());
         }

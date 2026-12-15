@@ -208,6 +208,12 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (7) sky run: 켬 run에 sky light(CapturedScene, real-time 아님, 색 (0.8, 1.0, 1.2), volumetric 배율 1.5)를 더한다. 첫 프레임 capture 뒤 `LatestSkyLight` 조도 SH를 읽는다. 그림자 밖 하늘 픽셀 = CPU 열(skyLighting = 색 × `colorScale` × `SkyShDiffuse(SH, −g·광선)` × 1.5) + 해석 안개다(상대 5%). 시간 재투영은 끈다(capture 전 프레임의 history가 섞이지 않게).
     - (8) 덮어쓰기 run: (7)에 `overrideLightColorsWithFogInscatteringColors`와 안개 방향성 inscattering 색 (0.5, 0.4, 0.3)을 더한다. CPU는 광원 색 = 방향성 색 × 해 휘도 × Luminance(광원 색), skyLighting = (1/(2√π)) × 안개 색 × 1.5(장면 Y는 대기가 없어 ambient 0)이다.
   - 셰이더에 남은 빈 주석 한 줄(`SkyLighting.rsh`의 옛 `SkyLightingShDiffuse` 머리)도 이 단계에서 지운다.
+  - **구현 기록(개정 404, push 328dec384).**
+    - 안개 inscattering 색은 `Fog/HeightFogInscattering.rsh`의 `HeightFogInscatteringColor()` 하나다. 해석 안개(`HeightFog.rsh`)와 덮어쓰기 sky가 같이 쓴다. 볼륨 안개 자원 `skyDistantLightLut`는 height fog pass와 같은 LUT다(대기가 없으면 검은 LUT). 볼륨 안개 입력에 LUT가 없으면 Error와 InvalidArgument다.
+    - 덮어쓰기 directional 조건의 "주 directional"은 셰이더 루프의 첫 항목(`item == 0` — 광원 데이터의 첫 directional)이다.
+    - 장면 Y sky light는 아래 반구 회색 0.5를 둔다(capture SH가 0 근처가 되지 않게). capture 위치는 카메라다.
+    - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: sky run 그림자 밖 하늘 0.2070(CPU 0.2069, sky 없는 켬 run 0.1184), 덮어쓰기 run 0.2756(CPU 0.2755). 기존 장면 Y·LF 값은 그대로다.
+    - 단위 시험 `VolumetricFog_SkyLightingColumnMatchesAnalytic`(sky만 있는 균일 열 = 해석 해)을 더했다.
 
 #### 40.5c VF3 세부(개정 358)
 
