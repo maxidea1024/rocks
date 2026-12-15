@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <MeshSource/MeshSourceTypes.h>
+#include <Object/StructRefArray.h>
 
 // 스킨 메시 천 데이터 로드 검증이다(Docs/Design/ClothSimulation 2.7절·7.4절). 정적·스킨 메시 렌더
 // 검증과 같이 위반은 손상(CorruptPackage·CorruptData)이고, ValidateSkeletalMesh가 본 계층 검사 뒤
@@ -32,12 +35,38 @@ ROCKS_MESH_API Result<void> ValidateClothingData(const ClothingData& data, uint3
                                                  usize boneCount, usize meshLodCount,
                                                  MeshDiagnostic* failure = nullptr) noexcept;
 
-// mesh의 천 데이터 전부를 본다: 천마다 이름(None 아님·앞 천과 다름), 공유 설정이 0번 천과 같음,
+// 메시 단위 천 규칙이다(7.4절 표 ClothName·ClothSharedConfig): 천마다 이름이 None이 아니고 앞
+// 천과 다름, 공유 설정이 0번 천과 같음. clothing은 객체의 천 목록 또는 쿠킹 천 값 포인터다(쿠킹
+// 처리기가 원본 검사와 저장 전 검증에 부른다 — ClothSimulation 8.9절 1·5).
+//
+// 사용 예:
+//   MeshDiagnostic failure;
+//   if (!ValidateClothingSet(mesh.clothing, &failure)) { /* failure.index = 천 번호 */ }
+//
+// 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothName(count = 같은 이름의
+// 앞 천 번호, None이면 0)·ClothSharedConfig(count 0), index = 천 번호, attribute =
+// MeshNoAttribute. 처음 걸린 하나만 채운다. 스레드: 읽기만 한다.
+ROCKS_MESH_API Result<void> ValidateClothingSet(const StructRefArray<ClothingData>& clothing,
+                                                MeshDiagnostic* failure = nullptr) noexcept;
+ROCKS_MESH_API Result<void> ValidateClothingSet(Span<const ClothingData* const> clothing,
+                                                MeshDiagnostic* failure = nullptr) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// 원본 LOD마다 clothBindings를 본다(7.7.6절): section 엄격 증가, dataIndex < 천 수·LOD 안 유일,
+// clothLod = lodMap[원본 LOD]. 천이 없으면 바인딩도 없어야 성공이다(쿠킹 처리기의 원본 검사도
+// 부른다 — ClothSimulation 8.9절 1).
+//
+// 오류: 위반은 failure->code CorruptPackage, error CorruptData, issue ClothSourceBinding, index =
+// 원본 LOD, attribute = MeshNoAttribute, count = 바인딩 위치. 스레드: 읽기만 한다.
+ROCKS_MESH_API Result<void>
+ValidateSkeletalMeshClothBindings(const SkeletalMesh& mesh,
+                                  MeshDiagnostic* failure = nullptr) noexcept;
+#endif
+
+// mesh의 천 데이터 전부를 본다: ValidateClothingSet(모든 천의 이름·공유 설정 먼저), 천마다
 // ValidateClothingData 차례다. lodMap 길이 기준은 쿠킹 LOD가 있으면 그 수(SkeletalMeshMaxLods를
 // 넘으면 렌더 검증에 맡기고 ClothUncheckedLodCount), 없으면 에디터 데이터 빌드에서 원본 LOD 수,
-// 그 밖은 ClothUncheckedLodCount다. 에디터 데이터 빌드는 그 뒤 원본 LOD마다 clothBindings를 본다
-// (section 엄격 증가, dataIndex < 천 수·LOD 안 유일, clothLod = lodMap[LOD] — 7.7.6절). 천이 없으면
-// 바인딩도 없어야 성공이다.
+// 그 밖은 ClothUncheckedLodCount다. 에디터 데이터 빌드는 그 뒤 ValidateSkeletalMeshClothBindings다.
 //
 // 오류: ValidateClothingData와 같다(ClothName·ClothSharedConfig 포함). 바인딩 위반은
 // ClothSourceBinding, index = 원본 LOD, attribute = MeshNoAttribute, count = 바인딩 위치다. 스레드:

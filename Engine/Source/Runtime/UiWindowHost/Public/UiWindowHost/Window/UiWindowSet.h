@@ -475,8 +475,11 @@ private:
     bool osFileDragEnabled_ = false;
     // 앞 Step의 백그라운드 갱신에 남은 작업이 있었다(Run의 대기 상한).
     bool backgroundPending_ = false;
-    // 이번 Step에서 거리장 글리프가 바뀌어 모든 창을 다시 그린다(PumpFontDistanceFields).
-    bool fontRepaint_ = false;
+    // 거리장 글리프를 칸에 반영한 횟수다(PumpFontDistanceFields). 창마다 마지막으로 그린 값과
+    // 다르면 그 창을 다시 그린다(모달 프레임이 맨 위 창만 그려도 나머지 창이 다음 Step에 그린다).
+    uint64 fontCommitSerial_ = 0;
+    // Step의 창 차례가 본 반영 횟수다(Step 끝에 반영했으면 Run이 기다리지 않고 다음 Step을 돈다).
+    uint64 fontStepSerial_ = 0;
     // 마지막 거리장 생성 진행 오류다(같은 오류를 Step마다 남기지 않는다).
     ErrorCode fontPumpError_ = ErrorCode::None;
     StringView appStyle_ = EditorStyleName;

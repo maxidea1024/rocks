@@ -218,7 +218,9 @@ void UiWindowSet::PumpFontDistanceFields() noexcept {
 
     fontPumpError_ = ErrorCode::None;
     // 자리와 metric이 같아 다시 셰이핑하지 않는다. 바뀐 페이지는 그리기의 Upload가 올린다.
-    fontRepaint_ = fontRepaint_ || pumped.Value();
+    if (pumped.Value()) {
+        ++fontCommitSerial_;
+    }
 }
 
 void UiWindowSet::InvalidateAllTextShaping() noexcept {
@@ -819,9 +821,9 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
     bool repaint = host.window_->ConsumeRepaint();
     repaint = renderer_.HasPendingMaterialUpdates() || repaint;
-    // 거리장 글리프가 자리표시에서 바뀌었다(어느 창이 그 글리프를 쓰는지 몰라 모두 다시 그린다 —
-    // 49.2절 UO1b4).
-    repaint = fontRepaint_ || repaint;
+    // 이 창이 그린 뒤 거리장 글리프가 자리표시에서 바뀌었다(어느 창이 그 글리프를 쓰는지 몰라 모두
+    // 다시 그린다 — 49.2절 UO1b4).
+    repaint = host.fontSerialPainted_ != fontCommitSerial_ || repaint;
     if (host.window_->ConsumeResize(width, height) && width && height) {
         auto resized = renderer_.ResizeWindowSurface(host.surface_, width, height);
         if (!resized) {
@@ -946,6 +948,7 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
     host.presentedWidth_ = host.window_->Width();
     host.presentedHeight_ = host.window_->Height();
     host.presentedIconsRevision_ = icons_.Revision();
+    host.fontSerialPainted_ = fontCommitSerial_;
     return Result<bool>::Success(true);
 }
 
@@ -1167,6 +1170,11 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         return 0;
     }
 
+    // Step 끝에 반영한 거리장 글리프는 기다리지 않고 다음 Step에서 그린다.
+    if (fontStepSerial_ != fontCommitSerial_) {
+        return 0;
+    }
+
     const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
@@ -1255,8 +1263,7 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
-    // 모든 창이 이번 Step의 거리장 반영을 그렸다.
-    fontRepaint_ = false;
+    fontStepSerial_ = fontCommitSerial_;
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);
@@ -1264,6 +1271,10 @@ Result<bool> UiWindowSet::Step() noexcept {
     if (!drawn) {
         return Result<bool>::Failure(drawn.Error());
     }
+
+    // 이번 Step의 배치·기록이 만든 거리장 작업의 Task를 바로 띄운다(다음 Step까지 기다리면 Run이
+    // 상한만큼 잔다 — 49.2절 UO1b4). 반영했으면 IdleWaitMilliseconds가 0을 돌려준다.
+    PumpFontDistanceFields();
 
     for (const SlotHandle handle : closed_) {
         RemoveAt(handle);

@@ -149,4 +149,34 @@ DirectionalLightComponent::SetAtmosphereSunDiskColorScale(const LinearColor& sca
     return ChangeLightData(atmosphereSunDiskColorScale_, scale, "atmosphereSunDiskColorScale");
 }
 
+Result<void> DirectionalLightComponent::SetEnableLightShaftOcclusion(bool enable) noexcept {
+    return ChangeLightData(enableLightShaftOcclusion_, enable, "enableLightShaftOcclusion");
+}
+
+Result<void> DirectionalLightComponent::SetOcclusionMaskDarkness(float darkness) noexcept {
+    if (!component_checks::NonNegative(darkness) || darkness > 1.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(occlusionMaskDarkness_, darkness, "occlusionMaskDarkness");
+}
+
+Result<void> DirectionalLightComponent::SetOcclusionDepthRange(float range) noexcept {
+    if (!math::IsFinite(range) || !(range > 0.0f)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(occlusionDepthRange_, range, "occlusionDepthRange");
+}
+
+Result<void>
+DirectionalLightComponent::SetLightShaftOverrideDirection(const Vec3d& direction) noexcept {
+    if (!math::IsFinite(direction.x) || !math::IsFinite(direction.y) ||
+        !math::IsFinite(direction.z)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(lightShaftOverrideDirection_, direction, "lightShaftOverrideDirection");
+}
+
 } // namespace rocks

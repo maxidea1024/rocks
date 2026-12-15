@@ -76,6 +76,7 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 #include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
+#include <World/WorldSubsystemCatalog.h>
 
 namespace rocks::editor {
 
@@ -344,7 +345,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
-    ShellLevels levels(allocator, assets, shaper.Value());
+    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥으로 연다(40장 STD219·STD221 — 엔진
+    // 묶음은 Main이 셸 앞에서 세웠다).
+    ShellLevels levels(allocator, assets, shaper.Value(),
+                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings);
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {

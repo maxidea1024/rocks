@@ -98,6 +98,12 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc,
     desc.contactShadowLengthInWorldSpace = light.ContactShadowLengthInWorldSpace();
     desc.contactShadowCastingIntensity = light.ContactShadowCastingIntensity();
     desc.contactShadowNonCastingIntensity = light.ContactShadowNonCastingIntensity();
+    // 광선 축 bloom(Renderer 40.5g절 LS1 — tint는 sRGB → 선형, UE FLinearColor(FColor))이다.
+    desc.lightShaftBloom = light.IsLightShaftBloomEnabled();
+    desc.bloomScale = light.BloomScale();
+    desc.bloomThreshold = light.BloomThreshold();
+    desc.bloomMaxBrightness = light.BloomMaxBrightness();
+    desc.bloomTint = ToVector(LinearColor::FromSRGB(light.BloomTint()));
     // 광원 함수 값(32.14.7절 RS9e4 — 머티리얼 handle은 장면 연결이 채운다)이다.
     desc.lightFunctionScale = light.LightFunctionScale();
     desc.lightFunctionFadeDistance = light.LightFunctionFadeDistance();
@@ -443,6 +449,14 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      ? sun.AtmosphereSunLightIndex()
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
+            // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
+            // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
+            read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();
+            read.light.occlusionMaskDarkness = sun.OcclusionMaskDarkness();
+            read.light.occlusionDepthRange = sun.OcclusionDepthRange();
+            if (auto overridden = sun.LightShaftOverrideDirection().TryNormalize()) {
+                read.light.lightShaftOverrideToLight = -overridden.Value();
+            }
         });
     return read;
 }
