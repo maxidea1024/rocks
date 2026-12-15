@@ -5,6 +5,7 @@
 #include "DemoProjectSettingsWindow.h"
 #include "DemoRasterImages.h"
 #include "DemoSettingsFile.h"
+#include "Gallery/DistanceFieldTextSample.h"
 #include "Gallery/GalleryCapture.h"
 #include "Gallery/GalleryMaterials.h"
 #include "Gallery/GallerySelfTest.h"
@@ -863,6 +864,16 @@ int Run(launch::ApplicationContext& context) noexcept {
                            ErrorCodeName(captured.Error()));
                 return 7;
             }
+        }
+
+        // 거리장 글자 견본(견본 글꼴 — Docs/Design/UiToolkit 49.2절 UO1b4)을
+        // 찍는다(Gallery-DistanceFieldText.ppm).
+        if (auto captured =
+                gallery::CaptureDistanceFieldText(allocator, renderer, icons, fonts.Spec());
+            !captured) {
+            Log::Error(LogUiDemo, "The distance field text snapshot failed: {Error}",
+                       ErrorCodeName(captured.Error()));
+            return 7;
         }
 
         // 프로젝트 설정 창(독립 창 — 16.11절)도 찍는다(Gallery-Project Settings.ppm).

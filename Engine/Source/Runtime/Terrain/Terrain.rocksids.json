@@ -2,9 +2,310 @@
   "schema": 1,
   "entries": [
     {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::guid",
+      "id": "82b8b8a88d604b708eb8817c6a665fee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::heightAlpha",
+      "id": "53cf0012b43a490691ecdd40f605136b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::locked",
+      "id": "d763190f25e144008146921df6160d15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::name",
+      "id": "263ded4d8d8b424b9e7ebe8d99e29609",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::subtractiveLayers",
+      "id": "f71a1b1cf2004017a798d5aaebaac866",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::visible",
+      "id": "588a5667ba1b4df59ba67b030b64bf6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainEditLayer::weightAlpha",
+      "id": "153500e9aa5f4da1a694f648e44c07b2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::blendGroup",
+      "id": "1256501fc4ae4de9af3968e83a36f5b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::blendMethod",
+      "id": "335847090bb04b97b702ee1eecea44a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::hardness",
+      "id": "ef4171cd787b4812a968aaf4ead686f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::layerName",
+      "id": "5ef6fd4e652d42a6b53de24486883179",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::layerUsageDebugColor",
+      "id": "7faed51637eb4a68852c7672bda55aee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::minimumCollisionRelevanceWeight",
+      "id": "8474dc7dadaf428bb0efcd7e0ce24db8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::physicalMaterial",
+      "id": "64094de52669418db10b2d78af3c8b01",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::splineFalloffModulationBias",
+      "id": "0f2273e02dc044378d1fa93033932cd4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::splineFalloffModulationColorMask",
+      "id": "b3aee171d9d64c068f889fc5229d3f1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::splineFalloffModulationScale",
+      "id": "04db7258a565445ba74c4c321dce0e31",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::splineFalloffModulationTexture",
+      "id": "67e18010088a466aa7bdd616e7033b3e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainLayerInfo::splineFalloffModulationTiling",
+      "id": "4c591a648a174c43b71f929ac010fa77",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::brushSizeClampMax",
+      "id": "6c3feaea04c34271a283734ff76acc09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::brushSizeUiMax",
+      "id": "ccbfc8df9244476caaee09827e2f7db3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::defaultLayerInfoObject",
+      "id": "ff772ff6b7dc4b639eeeed5e90568cf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::defaultTerrainMaterial",
+      "id": "58e9e7e2a9264956bfcb08bd33c5f9fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::disablePaintingStartupSlowdown",
+      "id": "7c2014d9dad1410190d50395292a4586",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::disableTemporalAntiAliasingInTerrainMode",
+      "id": "b5e1e3a3e4cf4b1dbc4f6ed45694e4af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::displayTargetLayerThumbnails",
+      "id": "055bea16d0e847e289c0fc8ad24c1d05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::maxComponents",
+      "id": "8d052d8450514e72a5df02df910c6fdb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::maxImageImportCacheSizeMegaBytes",
+      "id": "d9062fcb1928486badbacd4471a7db5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::maxNumberOfLayers",
+      "id": "2c28856a2fe8484eb47cdaa7746dc426",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::paintStrengthGamma",
+      "id": "995b97759857499d89ec7e21ddf24d89",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::showDialogForAutomaticLayerCreation",
+      "id": "994b2c321ccc44ee958080adce120a50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::sideResolutionLimit",
+      "id": "d17c8de2f600411ca205f64024307c9a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::splineIconScale",
+      "id": "87f7770b3db84418b8f97decab6b70a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::splineIconWorldZOffset",
+      "id": "d1f4352d5cca499eaf91a81606c09ba4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::targetLayerDefaultBlendMethod",
+      "id": "7905a32e5c2b4c97a86ce52895f0e5ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TerrainSettings::updateEditLayersDuringInteractiveChanges",
+      "id": "0deb679ec4a14908b5a7d6dbd1a2ebe7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainEditLayer",
+      "id": "5c72b3db39384a6d8f375f04a903fa6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::TerrainLayerBlendMethod",
       "id": "793e5da0c76049f885b3254aa7218b0c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainLayerInfo",
+      "id": "518e6ee43c1147728a832790684da790",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainProceduralLayer",
+      "id": "9c05e06485e7447194c989de59782285",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSettings",
+      "id": "992e1e1c22314d1bb697b7c65f6730d8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplineLayer",
+      "id": "48df6f1a14864904865270ac41e19ecb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainSplineModulationColorMask",
+      "id": "30c798d6c2ab45d49f197d8913ac5700",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TerrainStandardLayer",
+      "id": "d45d42a591b1467ca692a1c73e6d52e4",
       "aliases": [],
       "retired": false
     }

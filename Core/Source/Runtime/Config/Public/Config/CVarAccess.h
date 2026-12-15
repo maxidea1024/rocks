@@ -4,8 +4,14 @@
 #include <Config/ConfigSnapshot.h>
 
 // CVar 읽기·쓰기 보조다(Docs/Design/CVarSystem.ko.md 6.3·7.1·7.3절 — CVR2): 스레드 묶음
-// `SnapshotBinding`, 변경 감지 `Watcher`, 범위 임시 변경 `ScopedOverride`. 사용자는 Config/CVar.h를
-// include한다.
+// `SnapshotBinding`·`ContextLaneBinding`, 변경 감지 `Watcher`, 범위 임시 변경 `ScopedOverride`.
+// 사용자는 Config/CVar.h를 include한다.
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::cvar {
 
 namespace detail {
@@ -64,9 +70,45 @@ public:
 private:
     SharedPtr<const config::ConfigSnapshot> snapshot_;
     config::detail::ThreadBinding previous_;
-    // 앞 묶음이 게임 lane 자동 묶음이면 그 문맥의 통로다(되돌릴 때 그 문맥의 최신 snapshot에 묶는다
-    // — 그 사이 Sync가 앞 snapshot을 바꿨을 수 있다).
+    // 앞 묶음이 lane(게임 lane 자동 묶음이나 ContextLaneBinding)이면 그 문맥의 통로다(되돌릴 때 그
+    // 문맥의 최신 snapshot에 앞 깊이로 묶는다 — 그 사이 Sync가 앞 snapshot을 바꿨을 수 있다).
     SharedPtr<config::detail::WriteChannel> previousGameLane_;
+    uint64 thread_ = 0;
+    // 이 묶음의 중첩 깊이(1부터 — 풀 때 LIFO를 확인한다).
+    uint32 depth_ = 0;
+};
+
+// 이 스레드를 한 범위 동안 context의 게임 lane으로 묶는다(10.1절 개정 22). 한 스레드가 두 문맥의
+// 소유 스레드이고 둘째 문맥으로 엔진을 돌리는 범위에 쓴다(에디터 셸 스레드의 Tryout Engine 호출 —
+// Docs/Design/RocksStrata 39장 STD218). 만들 때 context의 최신 snapshot에 묶고, 범위 안에서
+// context가 게시하면(Initialize·Register·RegisterDynamic·Sync) 이 묶음이 가장 안쪽일 때 새
+// snapshot으로 다시 묶는다 — 같은 호출 안에서 등록한 변수가 게임 lane처럼 바로 보인다. 다른 문맥의
+// 게시는 묶음을 바꾸지 않는다. 범위가 끝나면 LIFO로 앞 묶음으로 되돌리고, 앞 묶음이 lane이면 그
+// 문맥의 최신 snapshot에 묶는다. 문맥은 이 묶음도 살아 있는 묶음으로 세므로 묶음이 남은 채 문맥을
+// 없애면 Fatal이다.
+//
+// 사용 예:
+//   const cvar::ContextLaneBinding lane{tryoutSettings};
+//   engine.RunFrame(); // 프레임 Sync·동적 등록을 따라간다
+//
+// 전제: context가 Initialize됐다(아니면 Fatal). 스레드: context의 소유 스레드에서 만들고
+// 없앤다(아니면 Fatal — 게시는 소유 스레드에서만 일어나므로 다른 스레드의 묶음은 따라갈 수 없다).
+class ROCKS_CONFIG_API ContextLaneBinding {
+public:
+    explicit ContextLaneBinding(config::ConfigContext& context) noexcept;
+    ~ContextLaneBinding();
+
+    ContextLaneBinding(const ContextLaneBinding&) = delete;
+    ContextLaneBinding& operator=(const ContextLaneBinding&) = delete;
+    ContextLaneBinding(ContextLaneBinding&&) = delete;
+    ContextLaneBinding& operator=(ContextLaneBinding&&) = delete;
+
+private:
+    // 묶은 문맥의 쓰기 통로다(묶음 계수·최신 snapshot).
+    SharedPtr<config::detail::WriteChannel> channel_;
+    config::detail::ThreadBinding previous_;
+    // 앞 묶음이 lane(게임 lane 자동 묶음이나 바깥 ContextLaneBinding)이면 그 문맥의 통로다.
+    SharedPtr<config::detail::WriteChannel> previousLane_;
     uint64 thread_ = 0;
     // 이 묶음의 중첩 깊이(1부터 — 풀 때 LIFO를 확인한다).
     uint32 depth_ = 0;

@@ -33,6 +33,8 @@ constexpr const char* CaseOnlyTemplate =
     "letter case; rename the folder to the tag";
 constexpr const char* TooManyFoldersTemplate =
     "Localization root '{Root}' has {Count} folders, more than the limit {Limit}";
+constexpr const char* NoCldrNumbersTemplate =
+    "Culture {Culture} has no CLDR number data; numbers use the CLDR root format";
 
 // 알림을 받은 revision을 모은다.
 struct RevisionJournal {
@@ -377,6 +379,63 @@ TEST(TextService_SkipsBadFoldersAndMergesRoots) {
     CHECK(logs.Count(LogLevel::Warning, NotCanonicalTemplate) == 1);
     CHECK(logs.Count(LogLevel::Warning, NotTagTemplate) == 1);
     CHECK(logs.Count(LogLevel::Warning, OutsideTablesTemplate) == 1);
+}
+
+// CLDR 숫자 데이터가 없는 언어(mt — 넣은 modern 범위 밖)는 번역은 게시하고 숫자만 root 표기이며,
+// 그 culture 태그를 처음 게시할 때 Warning 한 번이다(5.6절 "LZ4b 구현 규칙"). 원문 언어의 다른
+// 문자 체계(en-Dsrt)도 알린다.
+TEST(TextService_WarnsOnceForCultureWithoutCldrNumbers) {
+    ServiceLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WriteKorean(folder));
+    StringBuilder<512> maltese(allocator);
+    AppendAcceptedEntry(maltese, "Edit.Copy", "Ikkopja", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine", "mt", "mt", "Edit", maltese.View()));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    UniquePtr<TextService> service = MakeService(Span<const StringView>(roots));
+
+    REQUIRE(service->SetCulture("ko"));
+    CHECK(!service->Acquire().UsesRootNumbers());
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 0);
+
+    REQUIRE(service->SetCulture("mt"));
+    const TextContextSnapshot context = service->Acquire();
+    CHECK(context.UsesRootNumbers());
+    CHECK(context.Rules().Cardinal(TextNumber::Signed(2)) == PluralCategory::Two);
+    CHECK(ShowWith(context, "Edit.Copy", "Copy").View() == "Ikkopja");
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 1);
+
+    // 같은 언어를 다시 게시하거나 다른 언어 뒤에 돌아와도 다시 남기지 않는다.
+    REQUIRE(service->SetCulture("mt"));
+    REQUIRE(service->SetCulture("ko"));
+    REQUIRE(service->SetCulture("mt"));
+    CHECK(service->Acquire().UsesRootNumbers());
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 1);
+
+    // 다시 읽기(번역 파일 변경)도 다시 남기지 않는다.
+    StringBuilder<512> changed(allocator);
+    AppendAcceptedEntry(changed, "Edit.Copy", "Kopja", "Copy");
+    REQUIRE(WriteCatalog(folder, "Engine", "mt", "mt", "Edit", changed.View()));
+    service->NoteFileChange(MakeChange(platform::DirectoryChangeKind::Modified, "mt/Edit.json5"));
+    auto reloaded = service->ReloadChangedFiles();
+    REQUIRE(reloaded);
+    CHECK(reloaded.Value());
+    CHECK(ShowWith(service->Acquire(), "Edit.Copy", "Copy").View() == "Kopja");
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 1);
+
+    // 태그마다 한 번이다(숫자 profile은 지역까지 본 사슬로 정한다): mt-MT는 따로 한 번.
+    REQUIRE(service->SetCulture("mt-MT"));
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 2);
+
+    // 원문 언어의 다른 문자 체계도 숫자가 root 표기라 알린다(복수형은 en 규칙).
+    REQUIRE(service->SetCulture("en-Dsrt"));
+    CHECK(service->Acquire().UsesRootNumbers());
+    CHECK(service->Acquire().Rules().Cardinal(TextNumber::Signed(1)) == PluralCategory::One);
+    CHECK(logs.Count(LogLevel::Warning, NoCldrNumbersTemplate) == 3);
 }
 
 // 읽기 진단은 그 무게로 로그에 남는다(파일:행:열: 메시지).

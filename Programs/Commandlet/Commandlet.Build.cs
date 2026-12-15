@@ -57,12 +57,14 @@ public sealed class CommandletHost : ModuleRules
         // Navigation (with Recast) comes from the Sandbox world navigation system (Docs/Design/Navigation section 4.6 NV2e); it registers no
         // shader types and builds navmeshes only in a game world.
         // LocalizationTools (Developer): the text-sync command (Docs/Design/Localization section 7.3 "LZ3h implementation rules").
+        // Terrain is the terrain asset type module (TerrainLayerInfo — asset-new makes the hole layer engine content, Docs/Design/Terrain
+        // section 2.6); it registers no shader types.
         // TextCatalog comes from the Sandbox engine boot text service (Docs/Design/Localization section 8.3 "host wiring"); it registers no
         // shader types, and its module entry only registers the internationalization.culture user setting.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
             "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
             "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
-            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
+            "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "Terrain", "ProductAssetHooks", "ProductAssetImporters", "ProductCookProcessors", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "TextCatalog", "LocalizationTools"]
     };
 }

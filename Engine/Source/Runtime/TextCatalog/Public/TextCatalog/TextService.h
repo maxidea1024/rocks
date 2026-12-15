@@ -209,6 +209,8 @@ private:
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
     FindMissLog(const CultureTag& culture) const noexcept;
+    // culture의 숫자 root 표기를 이미 알렸으면 참이다(rootNumberCultures_).
+    bool NotedRootNumbers(const CultureTag& culture) const noexcept;
     // pseudo 언어 문맥을 만들어 게시한다(SetCulture가 부른다).
     Result<void> SetPseudoCulture(const CultureTag& culture) noexcept;
     // 새 문맥을 게시한다: 문맥을 바꾸고, 번역 누락 진단을 맞추고(missLog가 없으면 카운터 0), 언어·
@@ -229,6 +231,9 @@ private:
     Array<SharedPtr<textcatalog::TranslationMissLog>> missLogs_;
     // 지금 게시한 언어의 진단이다(원문 언어면 비어 있다).
     SharedPtr<textcatalog::TranslationMissLog> activeMissLog_;
+    // 숫자가 root 표기라고 이미 알린 culture 태그다(Docs/Design/Localization 5.6절 "LZ4b 구현
+    // 규칙" — 태그마다 처음 게시할 때 한 번).
+    Array<CultureTag> rootNumberCultures_;
     // 지금 언어 사슬의 언어 부분 태그(겹치지 않게)다(처음은 비어 있다 — 원문 언어 폴더는 늘
     // 본다). 감시 이벤트의 관련 판정에 쓴다.
     Array<String> languages_;

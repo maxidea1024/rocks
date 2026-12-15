@@ -107,6 +107,7 @@ public:
     Result<void> GenerateDistanceField(const text::GlyphGeometry&,
                                        const text::DistanceFieldRequest& request,
                                        text::GlyphBitmap& out) const noexcept override {
+        ++calls;
         if (failWiderThan > 0 && request.emOuterSpread > failWiderThan) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
@@ -129,6 +130,8 @@ public:
 
     uint32 side = 8;
     float failWiderThan = 0;
+    // GenerateDistanceField를 부른 수다(자리표시·생성 모두).
+    mutable uint32 calls = 0;
 };
 
 constexpr text::AtlasRect Rect(uint32 x, uint32 y, uint32 width, uint32 height) noexcept {
@@ -413,7 +416,8 @@ TEST(TextLayout_GlyphCacheTextureLimit) {
 }
 
 // 같은 범주의 거리장을 넓히다 텍스처 상한에 걸리면 있던 거리장을 두고 이번 요청만 invalid다(UE
-// FontCache 1570–1574행 — 다음 요청이 다시 시도한다, Docs/Design/UiToolkit 49.2절 UO1b2 리뷰 반영).
+// FontCache 1570–1574행, Docs/Design/UiToolkit 49.2절 UO1b2 리뷰 반영). 실패는 항목에 적어 flush
+// 전에는 다시 만들지 않고(UO1b3 리뷰 L1), flush 뒤에는 다시 만든다.
 TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
     SystemAllocator allocator;
     FakeFace face;
@@ -440,12 +444,26 @@ TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
     auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
     REQUIRE(wide);
     CHECK(!wide.Value().valid);
+    const uint32 callsAfterFailure = backend.calls;
     auto again = cache.FindOrAdd(FieldKey(face, 0));
     REQUIRE(again);
     CHECK(again.Value().valid && again.Value().distanceField);
     CHECK(again.Value().texture == narrow.Value().texture);
     CHECK((again.Value().rect == narrow.Value().rect));
     CHECK(again.Value().emOuterSpread == narrow.Value().emOuterSpread);
+
+    auto retried = cache.FindOrAdd(FieldKey(face, WideOutline));
+    REQUIRE(retried);
+    CHECK(!retried.Value().valid);
+    CHECK(backend.calls == callsAfterFailure);
+    CHECK(cache.TextureCount() == text::MaxFontTextures);
+
+    cache.RequestFlush();
+    CHECK(cache.AdvanceFrame());
+    auto fresh = cache.FindOrAdd(FieldKey(face, WideOutline));
+    REQUIRE(fresh);
+    CHECK(fresh.Value().valid && fresh.Value().distanceField);
+    CHECK(backend.calls > callsAfterFailure);
 }
 
 // 넓은 거리장만 만들 수 없으면 그 요청은 비트맵이고 좁은 거리장은 그대로 쓴다.
@@ -466,10 +484,68 @@ TEST(TextLayout_GlyphCacheWideningFailureKeepsTheField) {
     auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
     REQUIRE(wide);
     CHECK(wide.Value().valid && !wide.Value().distanceField);
+    const uint32 callsAfterFailure = backend.calls;
     auto again = cache.FindOrAdd(FieldKey(face, 0));
     REQUIRE(again);
     CHECK(again.Value().valid && again.Value().distanceField);
     CHECK((again.Value().rect == narrow.Value().rect));
+
+    // 실패를 적었으므로 다시 넓히지 않고 비트맵을 준다.
+    auto retried = cache.FindOrAdd(FieldKey(face, WideOutline));
+    REQUIRE(retried);
+    CHECK(retried.Value().valid && !retried.Value().distanceField);
+    CHECK((retried.Value().rect == wide.Value().rect));
+    CHECK(backend.calls == callsAfterFailure);
+}
+
+// 생성(GenerateDistanceFields)은 페이지를 건드리지 않고 반영 대기로 두며, 반영
+// (CommitDistanceFields)이 칸을 쓰고 pending을 푼다. flush는 반영 대기를 버린다(Docs/Design/
+// UiToolkit 49.2절 UO1b4).
+TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
+    constexpr uint32 Budget = 8;
+    SystemAllocator allocator;
+    FakeFace face;
+    face.geometry = true;
+    FakeFieldBackend backend;
+    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    REQUIRE(created);
+    text::GlyphCache& cache = *created.Value();
+
+    auto placeholder = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(placeholder);
+    REQUIRE(placeholder.Value().valid && placeholder.Value().pending);
+    CHECK(cache.PendingDistanceFieldCount() == 1);
+    text::AtlasRect dirty;
+    CHECK(cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
+
+    auto made = cache.GenerateDistanceFields(Budget);
+    REQUIRE(made);
+    CHECK(made.Value() == 1);
+    CHECK(cache.PendingDistanceFieldCount() == 1);
+    CHECK(!cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
+    auto stillPending = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(stillPending);
+    CHECK(stillPending.Value().pending);
+
+    CHECK(cache.CommitDistanceFields() == 1);
+    CHECK(cache.PendingDistanceFieldCount() == 0);
+    CHECK(cache.TakeDirtyRegion(placeholder.Value().texture, dirty));
+    auto replaced = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(replaced);
+    CHECK(!replaced.Value().pending);
+    CHECK((replaced.Value().rect == placeholder.Value().rect));
+    CHECK(cache.CommitDistanceFields() == 0);
+
+    // flush 전에 만든 결과는 버린다.
+    auto other = cache.FindOrAdd(FieldKey(face, WideOutline * WideOutline * WideOutline));
+    REQUIRE(other && other.Value().pending);
+    auto otherMade = cache.GenerateDistanceFields(Budget);
+    REQUIRE(otherMade);
+    CHECK(otherMade.Value() == 1);
+    cache.RequestFlush();
+    CHECK(cache.AdvanceFrame());
+    CHECK(cache.PendingDistanceFieldCount() == 0);
+    CHECK(cache.CommitDistanceFields() == 0);
 }
 
 } // namespace glyph_cache_tests_file

@@ -263,6 +263,8 @@ public abstract class TestsModule : ModuleRules
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
+        // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing.
+        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
