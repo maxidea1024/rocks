@@ -2,12 +2,12 @@
 #include "EditorAssetSourceManagerSupport.h"
 
 #include <AssetTestFixtures/ValueAssets.h>
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <EditorAssetSource/EditorAssetSourceService.h>
 #include <EngineAssets/EngineAssetManager.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 실제 원천 하나와 AssetManager 둘 시험이다(Docs/Design/AssetSystem 22.4.1 AS5e3): 원천 시험
 // 장면(메모리 파일 시스템) 위에 원천·서비스를 두고, 서비스가 준 준비자 둘로

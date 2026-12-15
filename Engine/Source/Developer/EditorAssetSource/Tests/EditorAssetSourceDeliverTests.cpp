@@ -1,10 +1,10 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 에디터 원천 넘기기 시험이다(Docs/Design/AssetSystem 22.4절 5 "넘기기"·"AS5d3 세부"): 손 sink로
 // 판정 하나하나를 본다 — 새 항목 올림·같은 항목·Held(Warning 한 번·handle Ready)·Draining

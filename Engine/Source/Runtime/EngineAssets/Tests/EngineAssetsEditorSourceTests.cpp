@@ -2,6 +2,7 @@
 #include "EngineAssetsTestSupport.h"
 
 #include <AssetRuntime/AssetPrepareService.h>
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>

@@ -1,9 +1,9 @@
 #include "EditorAssetSourceTestSupport.h"
 
+#include <Base/InitializerList.h>
 #include <Core/Build/BuildInfo.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 에디터 원천 Initialize 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d 세부" — AS5d1): 빈
 // 루트에서 시작(원천 프로필·머리·루트·잠금), 성공 뒤 재호출 InvalidArgument, 파괴 뒤 잠금 해제,

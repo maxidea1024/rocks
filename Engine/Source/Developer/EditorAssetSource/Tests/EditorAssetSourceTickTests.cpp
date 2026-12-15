@@ -2,12 +2,12 @@
 
 #include <AssetTestFixtures/BundleAssets.generated.h>
 #include <AssetTestFixtures/BundleAssets.h>
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <Platform/Thread.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 
 // 에디터 원천 Tick 쿠킹 시험이다(Docs/Design/AssetSystem 22.4절 5 "쿠킹 한 번"·"AS5d2b 쿠킹
 // 세부"): 기록 고르기(우선순위 → Begin 순번, 붙은 High·놓은 뒤 복귀), 쿠킹 결과·기록 파일·Describe
