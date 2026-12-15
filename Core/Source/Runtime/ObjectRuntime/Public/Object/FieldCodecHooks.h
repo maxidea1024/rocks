@@ -81,7 +81,12 @@ enum class FieldDiagnosticKind : uint8 {
     // 사이 소유 클래스의 SubobjectClass 교체가 바뀌었다(Docs/Design/Prefab 16.40.5절). objectType은
     // 지금 표 형, valueType은 저장 형, objectIndex는 노드 위치다. 버전·migrate는 저장 형 기준이고
     // 필드는 ID로 표 형에 읽는다(표 형에 없는 필드는 UnknownField). 로드는 실패하지 않는다.
-    SubobjectTypeChanged
+    SubobjectTypeChanged,
+    // 모르는 노드 타입 건너뛰기 로드(ObjectGraphLoadOptions::skipUnknownNodeTypes)에서 선언
+    // subobject 노드의 저장 형(Record header 형)이 등록되지 않아 그 Record를 적용하지 않았다 —
+    // 객체는 지금 표 형의 subobject 기본값이다(Docs/Design/Prefab 16.40.5절). objectType은 지금 표
+    // 형, valueType은 저장 형, objectIndex는 노드 위치다. 옵션이 없으면 로드가 NotFound다.
+    SubobjectRecordSkipped
 };
 
 // EventBindingDropped 진단의 이유(FieldDiagnostic::value)다.

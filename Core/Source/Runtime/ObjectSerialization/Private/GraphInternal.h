@@ -292,8 +292,10 @@ struct LoadNode {
     uint8 kind = NodeKindObject;
     Guid subobjectId{};
     uint32 subobjectIndex = 0;
-    // 선언 subobject 노드의 소유 필드 선언 형(ObjectRef<T>의 T)이다. 객체 노드는 0이다.
-    TypeId fieldType{};
+    // 선언 subobject 노드의 Record header 형이 표 형(type)과 다를 때 그 저장 형 ID다(Docs/Design/
+    // Prefab 16.40.5절 — 등록되지 않았으면 recordLease는 비고 Record를 적용하지 않는다). 같으면
+    // 0이다.
+    TypeId storedType{};
     uint32 version = 0;
     // 1단계가 건너뛴 노드인지다(skipUnknownNodeTypes — 해석·생성·적용하지 않고 handle은 null).
     bool skipped = false;

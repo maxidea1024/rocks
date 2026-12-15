@@ -859,9 +859,10 @@ internal static class CompilerDriver
             }
 
             // 철자는 리플렉션 클래스의 완전한 이름이어야 한다. header 앞단은 글자만 다듬으므로 C++ 별칭·namespace 별칭을 풀면 두 앞단이
-            // 갈린다(Docs/Design/Prefab 16.40.3절 — 개정 173). 그래서 정규 이름이 다듬은 철자와 다르면 여기서도 거부한다.
+            // 갈린다(Docs/Design/Prefab 16.40.3절 — 개정 173). 그래서 정규 이름이 다듬은 철자와 다르면 여기서도 거부한다. 다듬기는 header
+            // 앞단과 같은 함수다(개정 174).
             string cleaned = ClangAstParser.CleanType(canonical);
-            string written = entries[index].Entry.Spelling.Trim().TrimStart(':').Replace(" ", "", StringComparison.Ordinal);
+            string written = HeaderFrontEnd.NormalizeSpelling(entries[index].Entry.Spelling);
             if (!string.Equals(cleaned, written, StringComparison.Ordinal))
             {
                 throw new MetadataException($"{entries[index].Model.Name}: SubobjectClass {entries[index].Entry.Field} = \"{entries[index].Entry.Spelling}\" " +
