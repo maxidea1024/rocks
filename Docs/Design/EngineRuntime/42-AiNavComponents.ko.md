@@ -178,3 +178,10 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - `NavAreaMarking`의 원기둥은 agent 높이 포함이면 UE 식대로 밑면을 그 반만큼 내리고 위를 그 반만큼 올린다(지금 원천 없음).
 - 시험 `Navigation/Tests/NavModifierComponentTests.cpp` 10개(42.8절 CM16a2a 가운데): 상자 주인 구멍 따라가기·증분 = 전체, 일반 root failsafe 따라가기·한 프레임 묶기, area·관여·여러 Refresh 한 번·파괴, 같은 프레임 등록 → 파괴, 거부 area Warning 두 번(대상마다 한 번), agent 높이 포함 참·거짓과 옮김, 주인 상자 크기 따라가기, `DynamicModifiersOnly`·`Static`(Info), 원소 상자(캡슐 원통 길이·반구 캡슐 0·45° Convex), `transformUpdated` 루트·자손.
 - 미룬 시험(42.8절 나머지): Editor World 등록, `EndingPlay` 중 해제, 색인 채우기 전 등록, link 주인 통지, 수집 OutOfMemory 재시도, 높이 다른 agent 둘, root 바꾸기, 음수 scale·convex 원소 위치, 미루는 이동 범위 안 사건.
+
+### 42.13 CM16a2a 구현 리뷰 반영
+
+- M-1 늦은 root: component 등록 뒤 root를 정하면 대기가 없을 때(`Static`·색인 전) 구독이 없었다. navmesh 전체 빌드(`FillIndex`) 뒤 주인 표의 모든 component 구독을 맞춘다([Navigation](../Navigation/02-Generation.ko.md) 2.7.1절, 개정 89).
+- M-2 실패 격리: `NavModifierComponent`는 주인 Primitive 하나·원소 하나의 실패를 그것만 건너뛰고 Warning을 component마다 한 번 낸다(문맥 `NavModifierCollectContext::warnings`). `OutOfMemory`·`Overflow`만 수집을 실패시킨다.
+- L-1 주인 component 훑기는 공용 helper 하나(stack 16개, 넘으면 heap)로 주인 따라가기·구독 맞추기가 함께 쓴다. L-2 수집 거부 Warning 이유는 일반 문장(`the nav relevant component's modifiers were rejected`)이고 OutOfMemory 아닌 모든 오류에 쓴다. L-3 handle 재정의 remap은 구독만 풀고 갱신 대기에 넣는다(다음 Tick이 새 handle로 다시 구독). L-4 agent 높이 넓힘 순서는 Navigation 차이 28로 적었다.
+- L-5 시험 셋 더함(13개): 등록 뒤 root 정하기 → 구독, 형상이 실패하는 주인 Primitive는 건너뛰고 나머지 구멍 유지·Warning 한 번, failsafe 상자는 root 회전(45° — x 범위 100√2).

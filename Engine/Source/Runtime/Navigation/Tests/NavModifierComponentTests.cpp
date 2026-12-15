@@ -9,6 +9,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -34,6 +35,7 @@
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
+#include <World/Physics/BodyGeometry.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -71,6 +73,20 @@ class NavModifierTestActor final : public Actor {
 
 public:
     explicit NavModifierTestActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+// body 형상을 늘 거부하는 상자다(주인 Primitive 하나의 실패 격리 시험 — 42.13절 M-2).
+class NavFailingBodyComponent final : public BoxComponent {
+    ROCKS_NATIVE_TYPE(NavFailingBodyComponent, BoxComponent, 0x6e61766661696c62ull,
+                      0x0c7e2a91d35b48f6ull)
+
+public:
+    explicit NavFailingBodyComponent(Allocator& allocator) noexcept : BoxComponent(allocator) {
+    }
+
+    Result<void> BuildBodyGeometry(BodyGeometry&) const noexcept override {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 };
 
@@ -127,9 +143,14 @@ struct ModifierScene {
         ready = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
         if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
             auto token = RegisterNativeClass<NavModifierTestActor>(types);
-            registered = token.IsOk();
+            auto failing = RegisterNativeClass<NavFailingBodyComponent>(types);
+            registered = token.IsOk() && failing.IsOk();
             if (token) {
                 actorToken = token.Value();
+            }
+
+            if (failing) {
+                failingToken = failing.Value();
             }
         }
 
@@ -166,6 +187,7 @@ struct ModifierScene {
     ~ModifierScene() {
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(failingToken).IsOk());
             CHECK(types.Unregister(actorToken).IsOk());
         }
 
@@ -320,6 +342,7 @@ struct ModifierScene {
     TypeRegistry types;
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
+    TypeRegistrationToken failingToken{};
     bool registered = false;
     bool ready = false;
     rocks::test::config::ConfigFixture settings;
@@ -662,6 +685,93 @@ TEST(NavModifierComponent_TransformUpdatedEvent) {
     CHECK(rootEvents == 1u);
     CHECK(childEvents == 2u);
     CHECK(seen == child.Value());
+}
+
+// 42.13절 M-1: modifier가 먼저 붙고 root가 나중에 정해져도(색인 채우기 전) 첫 빌드 뒤 root 이동을
+// 따른다.
+TEST(NavModifierComponent_RootSetAfterModifier) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    auto root = scene.world->AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(modifier);
+    REQUIRE(root);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value()).IsOk();
+    }));
+    REQUIRE(scene.MoveRoot(root.Value(), Vec3d(Left, 0.0, 0.0)));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    REQUIRE(scene.MoveRoot(root.Value(), Vec3d(Right, 0.0, 0.0)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+}
+
+// 42.13절 M-2: 주인 Primitive 하나의 형상 실패는 그것만 건너뛰고(Warning 한 번) 다른 Primitive의
+// 상자는 남는다.
+TEST(NavModifierComponent_FailingPrimitiveIsolated) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "skipped a collision element");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    auto owner = scene.world->With<Component>(
+        modifier, [](Component& value) noexcept { return value.GetOwner(); });
+    REQUIRE(owner);
+    auto failing = scene.world->AddComponent<NavFailingBodyComponent>(owner.Value());
+    REQUIRE(failing);
+    // 걷는 쪽 채널을 무시해 navmesh 형상은 아니게 한다(충돌 켬·관여 가능이라 modifier만 읽는다).
+    REQUIRE(scene.world->With<NavFailingBodyComponent>(
+        failing.Value(), [](NavFailingBodyComponent& value) noexcept {
+            return value
+                       .SetCollisionResponseToChannel(CollisionChannel::Pawn,
+                                                      CollisionResponse::Ignore)
+                       .IsOk() &&
+                   value
+                       .SetCollisionResponseToChannel(CollisionChannel::Vehicle,
+                                                      CollisionResponse::Ignore)
+                       .IsOk();
+        }));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.Logged() == 1u);
+    REQUIRE(scene.On(modifier, [](NavModifierComponent& value) noexcept {
+        value.RefreshNavigationModifiers();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.Logged() == 1u);
+}
+
+// 42.4.2절: failsafe 상자는 주인 root 회전을 따른다(45°면 Convex 4점).
+TEST(NavModifierComponent_FailsafeUsesRootRotation) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 0.0), false, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        return value.SetRelativeRotation(Rotator<double>(0.0, 45.0, 0.0).ToQuaternion()).IsOk();
+    }));
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const PhysicsSettings physics;
+    NavGeometry geometry;
+    auto appended = scene.On(modifier, [&](NavModifierComponent& value) noexcept {
+        const NavModifierCollectContext context{*scene.world, navigation.Areas(), physics};
+        return value.AppendNavigationModifiers(context, geometry);
+    });
+    REQUIRE(appended.IsOk());
+    REQUIRE(geometry.modifiers.Size() == 1u);
+    CHECK(geometry.modifiers[0].shape == NavAreaShape::Convex);
+    CHECK(geometry.modifiers[0].pointCount == 4u);
+    // 반 크기 100 상자를 45° 돌리면 x 범위가 중심 ± 100√2다.
+    const double reach = NavModifierComponent::DefaultFailsafeExtent * 1.4142135623730951;
+    CHECK(math::Abs(geometry.modifiers[0].bounds.max.x - (Left + reach)) < 1e-6);
 }
 
 } // namespace rocks::test::nav_modifier_component_tests_file

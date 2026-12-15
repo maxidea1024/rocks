@@ -78,14 +78,17 @@ void NavRelevantComponent::OnUnregister() noexcept {
 
 uint32 NavRelevantComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
                                                       void* user) noexcept {
-    // 구독은 옛 원천과 함께 사라졌다 — 새 원천에 다시 건다(41.6절, AiController와 같다).
+    // 구독은 옛 원천과 함께 사라졌다. 바꾸는 중에는 주인 root가 아직 옛 값일 수 있으므로 표지만
+    // 비우고 다시 모으기를 대기에 넣는다 — Tick 처음 대기 처리가 새 원천에 다시 건다(41.6절).
     uint32 changed = 0;
     ObjectHandle source = transformSubscribed_;
     if (RemapRegenerationHandle(source, remap, user) != 0) {
         transformSubscribed_ = ObjectHandle{};
         transformSubscription_ = DelegateHandle();
         if (navigationRegistered_) {
-            SyncTransformSubscription();
+            if (NavigationWorldSubsystem* navigation = Navigation()) {
+                navigation->UpdateNavRelevant(*this);
+            }
         }
 
         ++changed;
