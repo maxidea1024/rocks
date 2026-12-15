@@ -14,6 +14,7 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 #include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextKeyViewer.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiRender/VectorImageAtlas.h>
 #include <UiWindowHost/Text/FontText.h>
@@ -39,6 +40,8 @@ constexpr char GreetingGerman[] = "Hallo";
 // 창 닫기 단추 툴팁의 독일어 번역이다(키는 WindowTitleBar.cpp의 CloseToolTip과 같다).
 constexpr char CloseToolTipGerman[] = "Schliessen";
 constexpr float ClusterAdvance = 8.0f;
+// 영역 가운데를 구하는 비율이다.
+constexpr float HalfSpan = 0.5f;
 // 직접 그린 제목 막대가 그리는 창 버튼·앱 아이콘 경로다(UiCore/Styles/CoreIcons.h와 같다). 시험
 // atlas에는 이 경로에 작은 사각형을 등록한다(엔진 아이콘 폴더에 기대지 않는다).
 constexpr StringView TitleBarIconPaths[] = {
@@ -297,6 +300,27 @@ TextLabel* FindLabel(Element& element) noexcept {
     }
 
     return nullptr;
+}
+
+// 창 Application에서 label 가운데에 마우스를 두고 Ctrl+Alt+K를 누른다. K가 소비됐으면 참이다.
+bool PressKeyViewerOver(Application& app, const TextLabel& label) noexcept {
+    auto bounds = label.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return false;
+    }
+
+    const Vec2 center = (bounds.Value().min + bounds.Value().max) * HalfSpan;
+    if (!app.RoutePointer({PointerEventType::Move, center})) {
+        return false;
+    }
+
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftControl));
+    (void)app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftAlt));
+    auto pressed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::K));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::K));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftAlt));
+    (void)app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftControl));
+    return pressed && pressed.Value();
 }
 
 // 직접 그린 제목 막대의 아이콘을 atlas에 등록한다.
@@ -696,6 +720,55 @@ TEST(UiWindowHost_CloseGuardCanKeepThePrimaryWindowOpen) {
     const int32 before = asked;
     REQUIRE(windows.Run());
     CHECK(asked == before);
+}
+
+// 키 보기(Docs/Design/Localization 7.8절 — UiWindowSet::SetTextKeyViewer): 이미 있는 창과 나중에
+// 더한 창의 Application에 걸리고(레이블 위 Ctrl+Alt+K가 툴팁을 연다), 빈 shaper로 모든 창에서
+// 떼며, 다시 걸면 한 번만 걸린다(앞 viewer는 버려진다).
+TEST(UiWindowHost_TextKeyViewerReachesEveryWindow) {
+    SystemAllocator allocator;
+    SwitchingProvider provider(allocator);
+    NullUiRenderer renderer(allocator);
+    VectorImageAtlas icons(allocator, renderer);
+    UiWindowSet windows(allocator, renderer, {}, icons, {});
+    windows.SetTextContextProvider(&provider);
+    auto shaper = SharedPtr<FixedShaper>::TryMake(allocator, allocator);
+    auto first = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto second = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    auto firstNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    auto secondNative = UniquePtr<FakeTextWindow>::TryMake(allocator, allocator);
+    REQUIRE(shaper && first && second && firstNative && secondNative);
+    REQUIRE(first.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    REQUIRE(second.Value()->BindText(Greeting(), shaper.Value(), FontStyle{}));
+    auto firstWindow = windows.Add(UniquePtr<platform::Window>(Move(firstNative.Value())),
+                                   first.Value(), Invariant("First"));
+    REQUIRE(firstWindow);
+    REQUIRE(windows.Step());
+    Application& firstApp = firstWindow.Value()->App();
+    // 걸기 전에는 단축키가 지나간다.
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(!firstApp.IsToolTipOpen(0));
+
+    // 이미 있는 창에 건다.
+    REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
+    CHECK(PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(firstApp.IsToolTipOpen(0));
+
+    // 나중에 더한 창도 받는다.
+    auto secondWindow = windows.Add(UniquePtr<platform::Window>(Move(secondNative.Value())),
+                                    second.Value(), Invariant("Second"));
+    REQUIRE(secondWindow);
+    REQUIRE(windows.Step());
+    Application& secondApp = secondWindow.Value()->App();
+    CHECK(PressKeyViewerOver(secondApp, *second.Value()));
+    CHECK(secondApp.IsToolTipOpen(0));
+
+    // 다시 걸어도 창마다 viewer는 하나다(앞 것을 버린다 — 떼면 단축키가 바로 지나간다).
+    REQUIRE(windows.SetTextKeyViewer(shaper.Value()));
+    CHECK(PressKeyViewerOver(firstApp, *first.Value()));
+    REQUIRE(windows.SetTextKeyViewer({}));
+    CHECK(!PressKeyViewerOver(firstApp, *first.Value()));
+    CHECK(!PressKeyViewerOver(secondApp, *second.Value()));
 }
 
 } // namespace window_text_context_tests_file
