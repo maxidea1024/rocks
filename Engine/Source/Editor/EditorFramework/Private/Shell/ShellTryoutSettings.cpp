@@ -16,7 +16,7 @@ ShellTryoutSettings::ShellTryoutSettings(Allocator& allocator,
 
 ShellTryoutSettings::~ShellTryoutSettings() = default;
 
-bool ShellTryoutSettings::Boot() noexcept {
+bool ShellTryoutSettings::Boot(Span<const ShellSettingAssignment> assignments) noexcept {
     Release();
     if (boot_.boot == nullptr) {
         Log::Info(LogEditorFramework, "Tryout runs without its own settings context");
@@ -42,7 +42,7 @@ bool ShellTryoutSettings::Boot() noexcept {
         // 시작 완료의 게시가 묶음 없는 셸 스레드를 Tryout 문맥에 묶지 않게 셸 snapshot에 묶어 둔다
         // (39.3절 4 세부 2).
         const cvar::SnapshotBinding keepShell{shellSettings_->Acquire()};
-        booted = boot_.boot(*made.Value(), boot_.state);
+        booted = boot_.boot(*made.Value(), assignments, boot_.state);
     }
 
     if (!booted) {

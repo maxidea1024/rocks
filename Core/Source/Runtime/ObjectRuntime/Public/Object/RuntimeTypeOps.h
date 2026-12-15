@@ -45,6 +45,14 @@ namespace detail {
 // 경로 접근 cursor다(선언·인터페이스는 공개 detail 헤더 Object/PathCursor.h, 구현은
 // Private/PropertyPathCursor.cpp — Docs/Design/ReflectionFoundations.ko.md 7.1절).
 class PathCursor;
+
+// native 편집 데이터 hook이 선언된 클래스를 멤버 포인터 형식에서 꺼낸다(생성 EditHooks의 짝 검사 —
+// Docs/Design/ChangeNotification.ko.md CN-D30: 짝은 같은 클래스가 선언한다). 정의가 없고
+// decltype 안에서만 쓴다.
+template <class C>
+C* NativeEditWriteOwner(Result<void> (C::*)(NativeEditDataWriter&) const noexcept) noexcept;
+template <class C>
+C* NativeEditReadOwner(Result<void> (C::*)(NativeEditDataReader&) noexcept) noexcept;
 } // namespace detail
 
 // 경로 접근(B6) thunk다(Docs/Design/ReflectionFoundations.ko.md 7.1절, 생성 템플릿은

@@ -375,6 +375,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     const rocks::launch::ProjectInfo& project = context.Project();
     args.projectDirectory = project.directory;
     args.projectName = project.name;
+    // Tryout이 프로젝트 Editor 타깃 출력의 Sparks 목록을 찾는다(ScriptRuntime 35장 32.93절 f-D1).
+    args.buildConfiguration = StrataBuildConfiguration;
     // 다시 띄우기(다시 빌드 뒤·다른 프로젝트로)가 쓰는 이 실행 파일과 원래 인자다(30.4절 7·8).
     args.executablePath = rocks::ProcessCommandLine::Get().ExecutablePath();
     args.launchArguments = arguments;

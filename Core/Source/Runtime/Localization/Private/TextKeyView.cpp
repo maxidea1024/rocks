@@ -34,6 +34,17 @@ public:
         return part.node_ != nullptr && part.node_->kind == TextKind::Localized;
     }
 
+    // 번역 대상 부분의 정체다(IsKeyPart가 참인 part만). 게시된 노드는 불변이라 잠그지 않는다.
+    static TextKeyPartIdentity Identity(const Text& part) noexcept {
+        const TextNode& node = *part.node_;
+        TextKeyPartIdentity identity;
+        identity.id = node.id;
+        identity.key = node.codeLiteral ? node.key.View() : StringView();
+        // 패턴 표지가 없는 Localized가 메타데이터 문구다(Text::Metadata — 6.2절).
+        identity.metadata = !node.patternSyntax;
+        return identity;
+    }
+
 private:
     Result<void> Visit(TextNode* node, uint32 depth) noexcept {
         if (truncated_) {
@@ -192,6 +203,15 @@ Result<bool> CollectTextKeyParts(const Text& text, Array<Text>& out, usize maxPa
 
     detail::TextKeyCollector collector(out, maxParts);
     return collector.Run(text);
+}
+
+Result<void> ReadTextKeyPart(const Text& part, TextKeyPartIdentity& out) noexcept {
+    if (!detail::TextKeyCollector::IsKeyPart(part)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    out = detail::TextKeyCollector::Identity(part);
+    return Result<void>::Success();
 }
 
 Result<TextKeyState> DescribeTextKeyPart(const Text& part,

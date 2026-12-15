@@ -44,7 +44,7 @@ ROCKS_LOCALIZATION_API StringView TextKeyStateName(TextKeyState state) noexcept;
 //   않는다.
 // - maxParts개를 넣은 뒤 새 부분이 또 나오면 멈추고 참(잘림)을 돌려준다. 이미 넣은 노드가 다시
 //   나오는 것은 잘림이 아니다.
-// - 부분은 TryGetPersistentForm으로 키(코드 문구)·id를 읽고 DescribeTextKeyPart로 상태를 본다.
+// - 부분은 ReadTextKeyPart로 키(코드 문구)·id를 읽고 DescribeTextKeyPart로 상태를 본다.
 //   부분 Text는 노드를 공유해 쥐므로 text보다 오래 살아도 된다.
 // - 걷기의 방문 기록은 out의 allocator를 잠깐 쓴다.
 //
@@ -58,6 +58,26 @@ ROCKS_LOCALIZATION_API StringView TextKeyStateName(TextKeyState state) noexcept;
 //   if (collected && collected.Value()) { /* 끝에 "…and more" */ }
 ROCKS_LOCALIZATION_API Result<bool> CollectTextKeyParts(const Text& text, Array<Text>& out,
                                                         usize maxParts) noexcept;
+
+// 부분 하나의 정체다(키 보기 줄 — Docs/Design/Localization 7.8절). 저장 형태와 따로 읽는다:
+// 메타데이터 문구(6.2절)는 저장하지 않지만 키 보기에는 보인다.
+struct TextKeyPartIdentity {
+    TextId id;
+    // 코드 문구(Loc·CodeLiteral)의 키다. 에셋 문구·메타데이터는 비어 있다. part가 사는 동안
+    // 유효하다(part의 노드를 빌린다).
+    StringView key;
+    // 리플렉션 메타데이터 문구(Text::Metadata)인지다.
+    bool metadata = false;
+};
+
+// CollectTextKeyParts가 준 부분 part의 id·키·메타데이터 여부를 out에 둔다. 할당하지 않는다.
+// 오류: part가 번역 대상 노드가 아님(빈 Text·Invariant 등) InvalidArgument(out은 그대로).
+//
+// 사용 예:
+//   TextKeyPartIdentity identity;
+//   if (ReadTextKeyPart(parts[0], identity)) { /* identity.key가 비면 id로 보인다 */ }
+ROCKS_LOCALIZATION_API Result<void> ReadTextKeyPart(const Text& part,
+                                                    TextKeyPartIdentity& out) noexcept;
 
 // CollectTextKeyParts가 준 부분 part의 context에서의 상태다(보통 provider.Acquire()).
 //

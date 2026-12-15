@@ -110,7 +110,7 @@ struct EnumEditorMeta {
 | 필드·타입·enum·열거자·함수의 `DisplayName`·`Help` | `DeriveGuid("Rocks.Text.Meta.v1", [TypeId, 항목 ID, 종류])` — TypeId는 **선언한** 타입(상속 필드도 기반 타입 — 파생마다 키가 달라지지 않게), 항목 ID는 필드 ID·열거자 값·함수 ID(타입 자신이면 0), 종류는 DisplayName·Help |
 | `Category` | 경로마다 하나: `DeriveGuid("Rocks.Text.Category.v1", [경로 UTF-8])` — 같은 경로는 어느 타입에서 쓰든 같은 키다 |
 
-- 조회는 `EditorMetaText(...)` 함수 하나로 모은다. 지금은 원문 `StringView`를 돌려주고, Localization LZ5에서 `Text`로 바꾼다(호출처는 그 함수만 바뀐다).
+- 조회는 ObjectRuntime `Object/EditorDisplayText.h`에 모은다. 원문은 `…Source` 함수(`FieldDisplayNameSource`·`FieldHelpSource`·`FieldCategorySource`·`TypeDisplayNameSource`·`TypeHelpSource`·enum·열거자 — 수집기와 원문 검색이 쓴다), 화면에 보일 번역 Text는 `FieldDisplayName(declaring, field)`·`FieldHelp`·`TypeDisplayName`·`TypeHelp`·`EnumDisplayName`·`EnumHelp`·`EnumeratorDisplayName`·`EnumeratorHelp`·`CategoryText(path)`다(Localization 6.2절 "LZ5a1 구현 규칙" — LZ5a1). 표시하는 곳을 Text로 바꾸는 것은 LZ5a3이다.
 - UE는 전체 경로 키를 쓴다(`Runtime/CoreUObject/Private/UObject/Field.cpp:913-931` `UObjectDisplayNames`, 938-978 `UObjectToolTips`). Rocks는 이름이 바뀌어도 번역이 남도록 안정 ID를 쓴다.
 
 ### 1.4 기본 표시 이름

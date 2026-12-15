@@ -461,6 +461,23 @@ private:
         return Result<void>::Success();
     }
 
+    // 서식이 아닌 번역 문구(메타데이터 — 6.2절) 하나를 output에 붙인다: 사슬의 번역(찾기·놓침
+    // 셈은 서식 문구와 같다) 또는 원문을 글자 그대로다.
+    Result<void> AppendLiteral(const TextNode& source, String& output) noexcept {
+        bool translated = false;
+        auto translation = Translate(source, translated);
+        if (!translation) {
+            return Result<void>::Failure(translation.Error());
+        }
+
+        const StringView text = translation.Value();
+        if (!Spend(text.ByteCount())) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        return Append(output, text);
+    }
+
     // pseudo 문구 하나(Localized 노드 — 8.5절)를 output에 붙인다: 서식이면 글자 조각만 바꿔 풀고
     // (문법이 틀린 데이터 문구와 서식이 아닌 문구는 원문 전체를 바꾼다), 그 결과를 [ 와 ! 채움·] 로
     // 감싼다. 빈 원문은 빈 결과다. pseudo 문맥은 사슬이 비어 있어 번역을 찾지 않는다.
@@ -570,7 +587,8 @@ private:
                 return AppendPseudo(*node, nullptr, output, depth, false);
             }
 
-            break;
+            // 메타데이터 문구(6.2절)다: 번역 또는 원문을 글자 그대로 낸다.
+            return AppendLiteral(*node, output);
         case TextKind::Invariant:
         case TextKind::Integer:
             break;

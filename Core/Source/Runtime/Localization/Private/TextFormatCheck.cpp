@@ -52,6 +52,11 @@ bool FormatArgumentsMatchPattern(const TextNode& pattern, Span<const TextArgumen
         platform::Fatal("Text::Format received a pattern that is not source text");
     }
 
+    // 메타데이터 문구(패턴 표지 없는 Localized — 6.2절)는 서식 문법을 따르지 않는다.
+    if (pattern.kind == TextKind::Localized && !pattern.patternSyntax) {
+        platform::Fatal("Text::Format received a metadata text as its pattern");
+    }
+
     // 원문의 인자 목록이다. intern한 Loc은 미리 모아 둔 것을, 그 밖은 지금 읽는다.
     TextPatternArgumentSet parsed;
     const TextPatternArgument* cached = nullptr;

@@ -155,6 +155,67 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
     return true;
 }
 
+// 같은 이름 매개변수 검사다(PU4e4 리뷰 반영 — 키는 이름 순이라 같은 이름 원소의 입력 순서를
+// 모른다): User 매개변수·static 값은 같은 이름, 굽기 즉시 상수 값은 같은 이름·타입이면
+// DuplicateParameter다(uniform 때 값은 키에 없고 입히기가 요청마다 고른다). 오류가 있으면 valid가
+// 거짓이다. false는 할당 실패뿐이다.
+bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
+                                  PlumeCompiledSystem& result, bool& valid) noexcept {
+    NamePool& names = request.registry.Names();
+    const auto report = [&](Name name) noexcept {
+        valid = false;
+        auto lease = names.Acquire(name);
+        return SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
+                                       lease ? lease.Value().View() : StringView());
+    };
+
+    for (usize index = 0; index < request.userParameters.Size(); ++index) {
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (request.userParameters[earlier].name == request.userParameters[index].name) {
+                if (!report(request.userParameters[index].name)) {
+                    return false;
+                }
+
+                break;
+            }
+        }
+    }
+
+    for (usize index = 0; index < request.staticValues.Size(); ++index) {
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (request.staticValues[earlier].name == request.staticValues[index].name) {
+                if (!report(request.staticValues[index].name)) {
+                    return false;
+                }
+
+                break;
+            }
+        }
+    }
+
+    if (request.rapidIteration) {
+        return true;
+    }
+
+    for (usize index = 0; index < request.rapidIterationValues.Size(); ++index) {
+        const PlumeCompileConstant& value = request.rapidIterationValues[index];
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            const PlumeCompileConstant& other = request.rapidIterationValues[earlier];
+            if (other.type == value.type && NameTextEquals(other.name, value.name)) {
+                valid = false;
+                if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
+                                             value.name)) {
+                    return false;
+                }
+
+                break;
+            }
+        }
+    }
+
+    return true;
+}
+
 // 시스템 단계 요청이다(시스템 그래프, slot 순서 이미터).
 PlumeScriptCompileRequest SystemCompileStageRequest(const PlumeSystemCompileRequest& request,
                                                     Guid output, PlumeScriptRole role,
@@ -604,7 +665,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     }
 
     bool valid = true;
-    if (!SystemCompileCheckEmitters(request, result, valid)) {
+    if (!SystemCompileCheckEmitters(request, result, valid) ||
+        !SystemCompileCheckParameters(request, result, valid)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 

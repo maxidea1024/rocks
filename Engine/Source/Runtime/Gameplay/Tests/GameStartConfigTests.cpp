@@ -659,8 +659,9 @@ TEST(GameStart_HostSettingsReadsGameSections) {
     CHECK(classes.localPlayerClass.View() == StringView("ArenaPlayer"));
 }
 
-// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem 열한 개가 있고
-// Script는 없다(호스트 연결이 필요해 올리지 않는다 — 40.3절 표).
+// 시험 모듈 로더의 엔진 묶음이 시작하면 World catalog에 엔진 모듈의 World Subsystem 열한 개와
+// Script가 있다(Script는 바깥 ScriptSession이 있는 World에만 생긴다 — 40.3절 표 개정 2,
+// ScriptRuntime 32.93절 f-D1).
 TEST(GameStart_EngineModulesOfferWorldSubsystems) {
     StartFixture fixture;
     REQUIRE(fixture.Start());
@@ -674,7 +675,7 @@ TEST(GameStart_EngineModulesOfferWorldSubsystems) {
         CHECK(HasName(types, name));
     }
 
-    CHECK(!HasName(types, "Script"));
+    CHECK(HasName(types, "Script"));
     CHECK(catalog->OwnerOf(SubsystemKeyOf<PhysicsWorldSubsystem>()) == StringView("Physics"));
 }
 
