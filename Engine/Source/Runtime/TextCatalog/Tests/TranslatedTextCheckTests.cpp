@@ -576,7 +576,8 @@ TEST(TranslatedText_PluralCategoryCheckPlacement) {
     CHECK(MessageHas(checker, TranslatedTextIssue::MissingPluralCategory,
                      "has no 'many' case in the plural of 'Count' (at byte 52)"));
 
-    // 의사 culture는 번역문 culture가 아니다: plural이 있으면 InvalidArgument, 찾은 것은 비운다.
+    // 의사 culture는 번역문 culture가 아니다: InvalidArgument, 찾은 것은 비운다(plural이 없어도 —
+    // TranslatedText_ScriptMismatchCountsOnlyLiteralText).
     const TranslatedTextSource original{Files, {}, 0};
     auto pseudo =
         checker.Check(original, "{Count, plural, other {x}}", MakeCulture("en-XA"), false);
@@ -618,6 +619,116 @@ TEST(TranslatedText_OrdinalNestedAndFallbackCategories) {
     // select는 범주를 보지 않는다.
     CheckIn(checker, "ru", "{Kind, select, file {f} other {o}}",
             "{Kind, select, file {ф} other {о}}");
+    CHECK(checker.Findings().IsEmpty());
+}
+
+// 규칙 14(LZ4d2b): 번역문 문자가 그 언어의 문자 체계와 다르면 경고한다.
+usize ScriptWarnings(TranslatedTextChecker& checker, StringView culture, StringView source,
+                     StringView text) noexcept {
+    CheckIn(checker, culture, source, text);
+    return CountIssues(checker, TranslatedTextIssue::ScriptMismatch);
+}
+
+TEST(TranslatedText_ScriptMismatch) {
+    TranslatedTextChecker checker;
+    constexpr StringView Open = "Open file";
+
+    // ja 파일에 한국어: 다름 Hang 4, 맞음 0.
+    CHECK(ScriptWarnings(checker, "ja", Open, "파일 열기") == 1);
+    CHECK(
+        MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                   "has 4 letters in other scripts (most in Hang) and 0 in Jpan, the script of ja "
+                   "(text for another language? set 'state: reviewed' if that is intended)"));
+    CHECK(checker.ErrorCount() == 0);
+    CHECK(TranslatedTextIssueSeverity(TranslatedTextIssue::ScriptMismatch) ==
+          TextCatalogSeverity::Warning);
+    TranslatedTextIssue parsed = TranslatedTextIssue::InvalidUtf8;
+    CHECK(TryParseTranslatedTextIssue("script-mismatch", parsed) &&
+          parsed == TranslatedTextIssue::ScriptMismatch);
+
+    // 기대에 Latn이 없으면 라틴 글자는 세지 않는다(상표·기술 용어).
+    CHECK(ScriptWarnings(checker, "ko", "Use DirectX 12", "DirectX 12 사용") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "Unreal Engine", "Unreal Engine") == 0);
+    // 다름이 둘보다 적으면 내지 않는다.
+    CHECK(ScriptWarnings(checker, "ko", "Alpha channel", "α 채널") == 0);
+    CHECK(ScriptWarnings(checker, "ko", "ab", "αβ") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch, "(most in Grek) and 0 in Kore"));
+    // 다름이 맞음 이상이면 낸다(다른 문자 체계의 이름은 검수 끝으로 둔다).
+    CHECK(ScriptWarnings(checker, "ja", "Mr. Kim", "김철수さん") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "Kim", "あい김철") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "Kim", "あいう김철") == 0);
+
+    // 묶음: Jpan·Kore는 한자를, Hant·Hanb는 주음 부호를 받는다. Hrkt는 가나만이다.
+    CHECK(ScriptWarnings(checker, "zh-Hanb", "Bopomofo", "ㄅㄆㄇ注音") == 0);
+    CHECK(ScriptWarnings(checker, "ja-Hrkt", "Save", "保存") == 1);
+    CHECK(ScriptWarnings(checker, "ja-Hrkt", "Save", "ほぞん") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "Save", "保存") == 0);
+    CHECK(ScriptWarnings(checker, "ko", "Save", "保存하기") == 0);
+    CHECK(ScriptWarnings(checker, "zh-TW", "Bopomofo", "ㄅㄆㄇ注音") == 0);
+    CHECK(ScriptWarnings(checker, "zh", "Bopomofo", "ㄅㄆㄇ") == 1);
+
+    // Latn 언어에 키릴 문자: 라틴은 맞음이다.
+    CHECK(ScriptWarnings(checker, "fr", Open, "Открыть файл") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                     "has 11 letters in other scripts (most in Cyrl) and 0 in Latn, the script of "
+                     "fr"));
+    CHECK(ScriptWarnings(checker, "fr", Open, "Ouvrir le файл") == 0);
+
+    // sr은 Cyrl이다(라틴 글은 가리지 못한다). sr-Latn은 적힌 Latn이다.
+    CHECK(ScriptWarnings(checker, "sr", Open, "Otvori datoteku") == 0);
+    CHECK(ScriptWarnings(checker, "sr-Latn", Open, "Отвори датотеку") == 1);
+
+    // 수가 같은 다른 문자 체계는 code byte 순 앞을 댄다.
+    CHECK(ScriptWarnings(checker, "ja", "ab", "αβаб") == 1);
+    CHECK(MessageHas(checker, TranslatedTextIssue::ScriptMismatch,
+                     "4 letters in other scripts (most in Cyrl)"));
+}
+
+TEST(TranslatedText_ScriptMismatchCountsOnlyLiteralText) {
+    TranslatedTextChecker checker;
+
+    // 인자 이름·selector는 세지 않고(맞음 0), case 본문은 센다.
+    CHECK(ScriptWarnings(checker, "fr", "{Count, plural, one {# file} other {# files}}",
+                         "{Count, plural, one {# Файл} many {# Файлов} other {# Файлы}}") == 1);
+    CHECK(ScriptWarnings(checker, "ja", "{Count, plural, other {# files}}",
+                         "{Count, plural, other {#개}}") == 0);
+    CHECK(ScriptWarnings(checker, "ja", "{Count, plural, other {# files}}",
+                         "{Count, plural, other {#개 파일}}") == 1);
+    // 태그 이름도 세지 않는다(strong 6글자가 맞음이었다면 내지 않았다).
+    CHECK(ScriptWarnings(checker, "fr", "<strong>File</>", "<strong>Фай</>") == 1);
+
+    // 검수 끝 항목은 내지 않는다.
+    const TranslatedTextSource open{"Open file", {}, 0};
+    REQUIRE(checker.Check(open, "파일 열기", MakeCulture("ja"), true));
+    CHECK(checker.Findings().IsEmpty());
+
+    // 문법 오류 번역문은 하지 않는다.
+    CheckIn(checker, "ja", "{Count, plural, other {# files}}", "{Count, plural, other {파일 열기}");
+    REQUIRE(checker.Findings().Size() == 1);
+    CHECK(checker.Findings()[0].issue == TranslatedTextIssue::PatternSyntax);
+
+    // likely subtags 표에 없는 언어, Script 값이 아닌 변형 code, 세지 않는 Zyyy는 기대를 모른다.
+    CHECK(ScriptWarnings(checker, "xx", "Open file", "파일 열기") == 0);
+    CHECK(ScriptWarnings(checker, "de-Latf", "Open file", "Открыть файл") == 0);
+    CHECK(ScriptWarnings(checker, "en-Zyyy", "Open file", "Открыть файл") == 0);
+
+    // 확장형이 길이 한도를 넘으면 그 오류다(64 byte 태그).
+    auto longTag = checker.Check(open, "Datei",
+                                 MakeCulture("de-0123456-aaaaaaaa-bbbbbbbb-"
+                                             "cccccccc-dddddddd-eeeeeeee-ffffffff"),
+                                 false);
+    REQUIRE(!longTag);
+    CHECK(longTag.Error() == ErrorCode::CapacityExceeded);
+
+    // 빈 culture와 pseudo culture는 번역 언어가 아니다(plural이 없어도).
+    auto empty = checker.Check(open, "파일 열기", CultureTag(), false);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+    // 앞 Check의 발견이 남아 있어도 실패하면 비운다.
+    CHECK(ScriptWarnings(checker, "ja", "Open file", "파일 열기") == 1);
+    auto pseudo = checker.Check(open, "Open file", MakeCulture("en-XA"), false);
+    REQUIRE(!pseudo);
+    CHECK(pseudo.Error() == ErrorCode::InvalidArgument);
     CHECK(checker.Findings().IsEmpty());
 }
 

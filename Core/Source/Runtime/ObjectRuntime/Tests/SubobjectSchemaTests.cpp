@@ -1,12 +1,13 @@
 #include <ReflectionTestFixtures/StructFixture.generated.h>
 #include <ReflectionTestFixtures/SubobjectFixture.generated.h>
+#include <ReflectionTestFixtures/ValidateFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 
 // 선언 subobject 표의 생성·등록 시험이다(Docs/Design/Prefab 10.2·10.8절 PF1a): MetaCompiler가 낸
 // 펼친 표(base 표 + 자기 항목, 자기 Root가 맨 앞)·소유 구조 지정자·연산표, 그리고 등록 검사(표
-// 모양·base 앞부분·지정자 상속·연산표 일치·상한·struct 거부)다.
+// 모양·base 앞부분·지정자 상속·연산표 일치·상한·struct 거부·상속 항목 형 교체 — 16.40절)다.
 using namespace rocks;
 using reflection_fixture::SubobjectOwner;
 using reflection_fixture::SubobjectOwnerChild;
@@ -282,6 +283,72 @@ TEST(DefaultSubobject_RegistrationLimitAndSpecifierInheritance) {
     };
     CHECK(attempt(true) == ErrorCode::None);
     CHECK(attempt(false) == ErrorCode::TypeMismatch);
+}
+
+// 상속 항목의 형 교체(Docs/Design/Prefab 16.40절 SC2·16.40.4): 파생 표는 base 항목 형의 엄격한
+// 파생으로만 형을 바꾼다. 교체 형이 등록되지 않았으면 NotFound, 파생이 아니면(형제·base 방향·다른
+// 사슬) TypeMismatch다. 항목 형만 다른 두 revision은 배치가 다르다.
+TEST(DefaultSubobject_RegistrationAllowsDerivedReplacement) {
+    SystemAllocator allocator;
+    const TypeSchema& child = GeneratedType<SubobjectOwnerChild>::Schema();
+    // plain은 SubobjectPart, body(Root)는 SubobjectScenePart 항목이다.
+    constexpr usize BodyIndex = 0;
+    constexpr usize PlainIndex = 2;
+    const auto attempt = [&](usize index, TypeId replacement, bool registerLabeled) noexcept {
+        TypeRegistry types(allocator);
+        if (!RegisterParts(types) || !GeneratedType<SubobjectOwner>::Register(types) ||
+            (registerLabeled &&
+             (!GeneratedType<reflection_fixture::ValidRange>::Register(types) ||
+              !GeneratedType<reflection_fixture::SubobjectLabeledPart>::Register(types)))) {
+            return SetupFailed;
+        }
+
+        SubobjectSchema entries[4] = {child.subobjects[0], child.subobjects[1], child.subobjects[2],
+                                      child.subobjects[3]};
+        entries[index].type = replacement;
+        TypeSchema schema = Alias(child, AliasChildType);
+        schema.subobjects = Span<const SubobjectSchema>(entries, 4);
+        return ErrorOf(types.Register(schema, GeneratedType<SubobjectOwnerChild>::Ops()));
+    };
+    const TypeId labeled = TypeIdOf<reflection_fixture::SubobjectLabeledPart>();
+
+    // SubobjectPart → 파생 SubobjectLabeledPart는 받는다.
+    CHECK(attempt(PlainIndex, labeled, true) == ErrorCode::None);
+    // 교체 형이 아직 등록되지 않았다(파생 아님보다 먼저 판정).
+    CHECK(attempt(PlainIndex, labeled, false) == ErrorCode::NotFound);
+    // Part 사슬이 아닌 클래스.
+    CHECK(attempt(PlainIndex, TypeIdOf<SubobjectOwner>(), true) == ErrorCode::TypeMismatch);
+    // base 방향(SubobjectScenePart → SubobjectPart)과 형제(SubobjectLabeledPart).
+    CHECK(attempt(BodyIndex, TypeIdOf<SubobjectPart>(), true) == ErrorCode::TypeMismatch);
+    CHECK(attempt(BodyIndex, labeled, true) == ErrorCode::TypeMismatch);
+    // 자기 항목(hand — SubobjectScenePart 필드)은 파생이어도 형을 바꿀 수 없다(필드 T 그 자체).
+    constexpr usize HandIndex = 3;
+    CHECK(attempt(HandIndex, labeled, true) == ErrorCode::InvalidArgument);
+
+    // 항목 형만 바꾼 revision은 배치가 다르다(HasSameObjectLayout은 형까지 정확히 비교).
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterParts(types));
+    REQUIRE(GeneratedType<SubobjectOwner>::Register(types));
+    REQUIRE(GeneratedType<reflection_fixture::ValidRange>::Register(types));
+    REQUIRE(GeneratedType<reflection_fixture::SubobjectLabeledPart>::Register(types));
+    auto token =
+        types.Register(Alias(child, AliasChildType), GeneratedType<SubobjectOwnerChild>::Ops());
+    REQUIRE(token);
+    auto before = types.Acquire(AliasChildType);
+    REQUIRE(before);
+    SubobjectSchema entries[4] = {child.subobjects[0], child.subobjects[1], child.subobjects[2],
+                                  child.subobjects[3]};
+    entries[PlainIndex].type = labeled;
+    TypeSchema replaced = Alias(child, AliasChildType);
+    replaced.subobjects = Span<const SubobjectSchema>(entries, 4);
+    auto revision =
+        types.RegisterRevision(token.Value(), replaced, GeneratedType<SubobjectOwnerChild>::Ops());
+    REQUIRE(revision);
+    auto after = types.Acquire(AliasChildType);
+    REQUIRE(after);
+    CHECK(after.Value().Schema().subobjects[PlainIndex].type == labeled);
+    CHECK(!before.Value().HasSameObjectLayout(after.Value()));
+    CHECK(!after.Value().HasSameObjectLayout(before.Value()));
 }
 
 TEST(DefaultSubobject_StructRejectsSubobjectData) {

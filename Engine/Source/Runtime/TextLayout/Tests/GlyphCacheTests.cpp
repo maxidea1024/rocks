@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <TextLayout/FontAtlas.h>
 #include <TextLayout/GlyphCache.h>
@@ -108,6 +109,15 @@ public:
                                        const text::DistanceFieldRequest& request,
                                        text::GlyphBitmap& out) const noexcept override {
         ++calls;
+        // 근사가 아닌 생성(GenerateDistanceFields — 잠금 밖)에서 한 번 hook을 부르고 메모리 부족을
+        // 낸다(생성 중에 소유 스레드가 작업을 넣는 장면).
+        if (!request.approximate && generating != nullptr) {
+            const auto hook = generating;
+            generating = nullptr;
+            hook(context);
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (failWiderThan > 0 && request.emOuterSpread > failWiderThan) {
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
@@ -132,6 +142,9 @@ public:
     float failWiderThan = 0;
     // GenerateDistanceField를 부른 수다(자리표시·생성 모두).
     mutable uint32 calls = 0;
+    // 다음 생성에서 한 번 부를 hook과 그 문맥이다.
+    mutable void (*generating)(void*) noexcept = nullptr;
+    void* context = nullptr;
 };
 
 constexpr text::AtlasRect Rect(uint32 x, uint32 y, uint32 width, uint32 height) noexcept {
@@ -546,6 +559,82 @@ TEST(TextLayout_GlyphCacheGeneratesThenCommitsDistanceFields) {
     CHECK(cache.AdvanceFrame());
     CHECK(cache.PendingDistanceFieldCount() == 0);
     CHECK(cache.CommitDistanceFields() == 0);
+}
+
+namespace {
+
+// 생성 hook 장면의 cache·allocator·face다.
+struct AbandonScene {
+    text::GlyphCache* cache = nullptr;
+    test::NFailAllocator* allocator = nullptr;
+    FakeFace* face = nullptr;
+};
+
+// 대기 목록 첫 용량(Array 첫 할당 — ContainerDetail.h GrowthCapacityWithin)이다.
+constexpr uint32 FirstJobCapacity = 4;
+// 장면 글리프 번호의 시작이다(거리장 키마다 다른 글리프).
+constexpr uint32 AbandonGlyphBase = 20;
+
+text::GlyphKey FieldKeyFor(FakeFace& face, uint32 glyph) noexcept {
+    text::GlyphKey key = FieldKey(face, 0);
+    key.glyphIndex = glyph;
+    return key;
+}
+
+} // namespace
+
+// 생성이 잠금 밖에 있는 동안 소유 스레드가 넣은 작업이 대기 목록 용량을 채우고 그 생성이 메모리
+// 부족이면, 작업을 되돌리지 못해 그 항목의 pending을 풀고 자리표시를 둔다(Docs/Design/UiToolkit
+// 49.2절 — 리뷰 L3, 415b89bdb 리뷰 L1).
+TEST(TextLayout_GlyphCacheAbandonsAJobItCannotRequeue) {
+    SystemAllocator system;
+    test::NFailAllocator allocator(system);
+    FakeFace face;
+    face.geometry = true;
+    FakeFieldBackend backend;
+    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    REQUIRE(created);
+    text::GlyphCache& cache = *created.Value();
+
+    // 작업 넷으로 대기 목록을 첫 용량까지 채운다.
+    for (uint32 index = 0; index < FirstJobCapacity; ++index) {
+        auto queued = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase + index));
+        REQUIRE(queued && queued.Value().pending);
+    }
+
+    REQUIRE(cache.PendingDistanceFieldCount() == FirstJobCapacity);
+    AbandonScene scene{&cache, &allocator, &face};
+    backend.context = &scene;
+    // 첫 작업을 꺼낸 뒤(남은 용량 1) 새 작업이 그 자리를 채우고, 이후 할당은 모두 실패한다.
+    backend.generating = [](void* context) noexcept {
+        auto& active = *static_cast<AbandonScene*>(context);
+        auto added =
+            active.cache->FindOrAdd(FieldKeyFor(*active.face, AbandonGlyphBase + FirstJobCapacity));
+        CHECK(added && added.Value().pending);
+        // 셈을 0으로 되돌리고 다음 할당부터 실패시킨다.
+        active.allocator->FailFromAttempt(1);
+    };
+
+    auto made = cache.GenerateDistanceFields(1);
+    allocator.DisableFailure();
+    CHECK(!made && made.Error() == ErrorCode::OutOfMemory);
+    CHECK(cache.GeneratedDistanceFieldCount() == 0);
+    // 버린 작업은 세지 않고, 넣은 작업과 남은 작업은 그대로다.
+    CHECK(cache.PendingDistanceFieldCount() == FirstJobCapacity);
+    auto abandoned = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase));
+    REQUIRE(abandoned);
+    CHECK(abandoned.Value().valid && !abandoned.Value().pending);
+    auto waiting = cache.FindOrAdd(FieldKeyFor(face, AbandonGlyphBase + 1));
+    REQUIRE(waiting);
+    CHECK(waiting.Value().pending);
+
+    // 남은 작업은 다음 생성이 만든다.
+    auto rest = cache.GenerateDistanceFields(FirstJobCapacity * 2);
+    REQUIRE(rest);
+    CHECK(rest.Value() == FirstJobCapacity);
+    CHECK(cache.GeneratedDistanceFieldCount() == FirstJobCapacity);
+    CHECK(cache.CommitDistanceFields() == FirstJobCapacity);
+    CHECK(cache.PendingDistanceFieldCount() == 0);
 }
 
 } // namespace glyph_cache_tests_file

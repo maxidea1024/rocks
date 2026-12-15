@@ -26,8 +26,18 @@ struct SubobjectBlockLayout {
 Result<SubobjectBlockLayout> ValidateSubobjectList(const TypeSchema& schema,
                                                    const RuntimeTypeOps& ops) noexcept;
 
-// derived의 subobject 표가 base 표를 앞부분으로 그대로 싣고, base가 정한 소유 구조 클래스 지정자를
-// 같은 값으로 이어받는지다(파생은 base 지정을 바꿀 수 없다).
+// derived의 subobject 표가 base 표를 앞부분으로 형만 빼고 같게(ID·부착 부모·플래그) 싣고, base가
+// 정한 소유 구조 클래스 지정자를 같은 값으로 이어받는지다(파생은 base 지정을 바꿀 수 없다). 상속
+// 항목의 형 교체(Docs/Design/Prefab 16.40절)는 등록이 Registry 형 사슬로 따로 본다.
+bool InheritsSubobjectShape(const TypeSchema& base, const TypeSchema& derived) noexcept;
+
+// 표의 자기 항목(앞 inheritedCount개 = base 표 뒤)의 형이 소유 필드 ObjectRef<T>의 T 그
+// 자체인지다(생성 코드의 subobject 쓰기·SubobjectDefaultsContext::With가 기댄다). 상속 항목은 base
+// 항목 형의 파생으로 바뀔 수 있고(16.40절) 등록이 Registry 형 사슬로 따로 본다.
+bool OwnSubobjectTypesMatchFields(const TypeSchema& schema, usize inheritedCount) noexcept;
+
+// InheritsSubobjectShape에 더해 상속 항목의 형까지 그대로인지다. 잠금 밖에서 두 lease의 배치를
+// 비교하는 HasSameObjectLayout이 쓴다(형이 바뀐 두 revision은 다른 배치다).
 bool InheritsSubobjects(const TypeSchema& base, const TypeSchema& derived) noexcept;
 
 // 검사를 마친 subobject 표·연산을 block(layout으로 배치한 레코드 블록)에 복사하고 복사본의 span을

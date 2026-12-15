@@ -3,6 +3,7 @@
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Actors/TerrainSharedProperties.h>
+#include <Terrain/Actors/TerrainTargetLayerSettings.generated.h>
 #include <Terrain/TerrainAllocator.h>
 
 #include "../TerrainLog.h"
@@ -10,11 +11,15 @@
 #include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 #include <Core/Math/Transform.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
 #include <Object/PropertyPath.h>
+#include <Object/ValueCopy.h>
+#include <Object/ValueSame.h>
+#include <World/Lights/LightingChannels.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
@@ -22,171 +27,90 @@ namespace rocks {
 
 namespace {
 
-// 표 항목 하나의 비교·쓰기다(같은 순서의 공개 표와 짝 — 아래 static_assert).
+// 공유 속성 목록이다(TerrainProxy 선언 순서 — 2.5절 표의 TN2b 몫). 공개 표와 비교·쓰기 표를 이 한
+// 목록에서 만들어 이름과 멤버가 어긋날 수 없게 한다. X(필드, 종류).
+#define ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(X)                                                     \
+    X(terrainGuid, Inherited)                                                                      \
+    X(componentSizeQuads, Inherited)                                                               \
+    X(subsectionSizeQuads, Inherited)                                                              \
+    X(numSubsections, Inherited)                                                                   \
+    X(maxLodLevel, Inherited)                                                                      \
+    X(lod0ScreenSize, Inherited)                                                                   \
+    X(lod0DistributionSetting, Inherited)                                                          \
+    X(lodDistributionSetting, Inherited)                                                           \
+    X(lodGroupKey, Inherited)                                                                      \
+    X(lodBlendRange, Inherited)                                                                    \
+    X(targetLayers, Inherited)                                                                     \
+    X(castShadow, Overridable)                                                                     \
+    X(castDynamicShadow, Overridable)                                                              \
+    X(castStaticShadow, Overridable)                                                               \
+    X(castContactShadow, Overridable)                                                              \
+    X(castFarShadow, Overridable)                                                                  \
+    X(castHiddenShadow, Overridable)                                                               \
+    X(castShadowAsTwoSided, Overridable)                                                           \
+    X(affectDistanceFieldLighting, Overridable)                                                    \
+    X(affectDynamicIndirectLighting, Overridable)                                                  \
+    X(lightingChannels, Overridable)                                                               \
+    X(renderCustomDepth, Overridable)                                                              \
+    X(customDepthStencilWriteMask, Overridable)                                                    \
+    X(customDepthStencilValue, Overridable)                                                        \
+    X(holdout, Overridable)                                                                        \
+    X(maxDrawDistance, Overridable)                                                                \
+    X(negativeZBoundsExtension, Overridable)                                                       \
+    X(positiveZBoundsExtension, Overridable)
+
+// 에디터 데이터 빌드에만 있는 공유 속성이다(UE WITH_EDITORONLY_DATA).
+#define ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(X) X(maxPaintedLayersPerComponent, Overridable)
+
+// 표 항목 하나의 비교·쓰기다. 비교는 편집 시스템의 같은 값 규칙(ValueSame — 실수는 비트 같음)이고
+// 쓰기는 깊은 복사(TryCopyValue — 실패하면 대상이 그대로)다.
 struct TerrainSharedPropertyOps {
-    StringView name;
     bool (*same)(const TerrainProxy& left, const TerrainProxy& right) noexcept;
-    Result<void> (*assign)(TerrainProxy& target, const TerrainProxy& source) noexcept;
+    Result<void> (*assign)(TerrainProxy& target, const TerrainProxy& source,
+                           Allocator& allocator) noexcept;
 };
 
 template <auto Member>
 bool TerrainSharedSame(const TerrainProxy& left, const TerrainProxy& right) noexcept {
-    return left.*Member == right.*Member;
+    return detail::SameValue(left.*Member, right.*Member);
 }
 
 template <auto Member>
-Result<void> TerrainSharedAssign(TerrainProxy& target, const TerrainProxy& source) noexcept {
-    target.*Member = source.*Member;
-    return Result<void>::Success();
+Result<void> TerrainSharedAssign(TerrainProxy& target, const TerrainProxy& source,
+                                 Allocator& allocator) noexcept {
+    return detail::TryCopyValue(target.*Member, source.*Member, allocator);
 }
 
-bool TerrainSharedSameTargetLayers(const TerrainProxy& left, const TerrainProxy& right) noexcept {
-    return left.targetLayers.SequenceEquals(right.targetLayers,
-                                            [](const TerrainTargetLayerSettings& first,
-                                               const TerrainTargetLayerSettings& second) noexcept {
-                                                return first.layerInfo == second.layerInfo;
-                                            });
-}
+#define ROCKS_TERRAIN_SHARED_ENTRY(field, kind) {#field, TerrainSharedPropertyKind::kind},
+#define ROCKS_TERRAIN_SHARED_OPS(field, kind)                                                      \
+    {&TerrainSharedSame<&TerrainProxy::field>, &TerrainSharedAssign<&TerrainProxy::field>},
 
-// 지도 사본을 새로 만들어 통째로 바꾼다(실패하면 대상이 그대로다).
-Result<void> TerrainSharedAssignTargetLayers(TerrainProxy& target,
-                                             const TerrainProxy& source) noexcept {
-    OrderedMap<Name, TerrainTargetLayerSettings> copy(target.targetLayers.GetAllocator());
-    for (const auto& [key, value] : source.targetLayers) {
-        TerrainTargetLayerSettings layer(copy.GetAllocator());
-        if (auto assigned = layer.layerInfo.TryAssign(value.layerInfo); !assigned) {
-            return assigned;
-        }
-
-        auto inserted = copy.Insert(Name(key), Move(layer));
-        if (!inserted) {
-            return Result<void>::Failure(inserted.Error());
-        }
-    }
-
-    target.targetLayers = Move(copy);
-    return Result<void>::Success();
-}
-
-// 공개 표다(TerrainProxy 선언 순서 — 2.5절 표의 TN2b 몫).
+// 공개 표다.
 constexpr TerrainSharedProperty TerrainSharedPropertyTable[] = {
-    {"terrainGuid", TerrainSharedPropertyKind::Inherited},
-    {"componentSizeQuads", TerrainSharedPropertyKind::Inherited},
-    {"subsectionSizeQuads", TerrainSharedPropertyKind::Inherited},
-    {"numSubsections", TerrainSharedPropertyKind::Inherited},
-    {"maxLodLevel", TerrainSharedPropertyKind::Inherited},
-    {"lod0ScreenSize", TerrainSharedPropertyKind::Inherited},
-    {"lod0DistributionSetting", TerrainSharedPropertyKind::Inherited},
-    {"lodDistributionSetting", TerrainSharedPropertyKind::Inherited},
-    {"lodGroupKey", TerrainSharedPropertyKind::Inherited},
-    {"lodBlendRange", TerrainSharedPropertyKind::Inherited},
-    {"targetLayers", TerrainSharedPropertyKind::Inherited},
-    {"castShadow", TerrainSharedPropertyKind::Overridable},
-    {"castDynamicShadow", TerrainSharedPropertyKind::Overridable},
-    {"castStaticShadow", TerrainSharedPropertyKind::Overridable},
-    {"castContactShadow", TerrainSharedPropertyKind::Overridable},
-    {"castFarShadow", TerrainSharedPropertyKind::Overridable},
-    {"castHiddenShadow", TerrainSharedPropertyKind::Overridable},
-    {"castShadowAsTwoSided", TerrainSharedPropertyKind::Overridable},
-    {"affectDistanceFieldLighting", TerrainSharedPropertyKind::Overridable},
-    {"affectDynamicIndirectLighting", TerrainSharedPropertyKind::Overridable},
-    {"lightingChannels", TerrainSharedPropertyKind::Overridable},
-    {"renderCustomDepth", TerrainSharedPropertyKind::Overridable},
-    {"customDepthStencilWriteMask", TerrainSharedPropertyKind::Overridable},
-    {"customDepthStencilValue", TerrainSharedPropertyKind::Overridable},
-    {"holdout", TerrainSharedPropertyKind::Overridable},
-    {"maxDrawDistance", TerrainSharedPropertyKind::Overridable},
-    {"negativeZBoundsExtension", TerrainSharedPropertyKind::Overridable},
-    {"positiveZBoundsExtension", TerrainSharedPropertyKind::Overridable},
+    ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(ROCKS_TERRAIN_SHARED_ENTRY)
 #if ROCKS_WITH_EDITOR_DATA
-    {"maxPaintedLayersPerComponent", TerrainSharedPropertyKind::Overridable},
+        ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(ROCKS_TERRAIN_SHARED_ENTRY)
 #endif
 };
 
+// 공개 표와 같은 순서의 비교·쓰기 표다.
 constexpr TerrainSharedPropertyOps TerrainSharedPropertyOpsTable[] = {
-    {"terrainGuid", &TerrainSharedSame<&TerrainProxy::terrainGuid>,
-     &TerrainSharedAssign<&TerrainProxy::terrainGuid>},
-    {"componentSizeQuads", &TerrainSharedSame<&TerrainProxy::componentSizeQuads>,
-     &TerrainSharedAssign<&TerrainProxy::componentSizeQuads>},
-    {"subsectionSizeQuads", &TerrainSharedSame<&TerrainProxy::subsectionSizeQuads>,
-     &TerrainSharedAssign<&TerrainProxy::subsectionSizeQuads>},
-    {"numSubsections", &TerrainSharedSame<&TerrainProxy::numSubsections>,
-     &TerrainSharedAssign<&TerrainProxy::numSubsections>},
-    {"maxLodLevel", &TerrainSharedSame<&TerrainProxy::maxLodLevel>,
-     &TerrainSharedAssign<&TerrainProxy::maxLodLevel>},
-    {"lod0ScreenSize", &TerrainSharedSame<&TerrainProxy::lod0ScreenSize>,
-     &TerrainSharedAssign<&TerrainProxy::lod0ScreenSize>},
-    {"lod0DistributionSetting", &TerrainSharedSame<&TerrainProxy::lod0DistributionSetting>,
-     &TerrainSharedAssign<&TerrainProxy::lod0DistributionSetting>},
-    {"lodDistributionSetting", &TerrainSharedSame<&TerrainProxy::lodDistributionSetting>,
-     &TerrainSharedAssign<&TerrainProxy::lodDistributionSetting>},
-    {"lodGroupKey", &TerrainSharedSame<&TerrainProxy::lodGroupKey>,
-     &TerrainSharedAssign<&TerrainProxy::lodGroupKey>},
-    {"lodBlendRange", &TerrainSharedSame<&TerrainProxy::lodBlendRange>,
-     &TerrainSharedAssign<&TerrainProxy::lodBlendRange>},
-    {"targetLayers", &TerrainSharedSameTargetLayers, &TerrainSharedAssignTargetLayers},
-    {"castShadow", &TerrainSharedSame<&TerrainProxy::castShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castShadow>},
-    {"castDynamicShadow", &TerrainSharedSame<&TerrainProxy::castDynamicShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castDynamicShadow>},
-    {"castStaticShadow", &TerrainSharedSame<&TerrainProxy::castStaticShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castStaticShadow>},
-    {"castContactShadow", &TerrainSharedSame<&TerrainProxy::castContactShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castContactShadow>},
-    {"castFarShadow", &TerrainSharedSame<&TerrainProxy::castFarShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castFarShadow>},
-    {"castHiddenShadow", &TerrainSharedSame<&TerrainProxy::castHiddenShadow>,
-     &TerrainSharedAssign<&TerrainProxy::castHiddenShadow>},
-    {"castShadowAsTwoSided", &TerrainSharedSame<&TerrainProxy::castShadowAsTwoSided>,
-     &TerrainSharedAssign<&TerrainProxy::castShadowAsTwoSided>},
-    {"affectDistanceFieldLighting", &TerrainSharedSame<&TerrainProxy::affectDistanceFieldLighting>,
-     &TerrainSharedAssign<&TerrainProxy::affectDistanceFieldLighting>},
-    {"affectDynamicIndirectLighting",
-     &TerrainSharedSame<&TerrainProxy::affectDynamicIndirectLighting>,
-     &TerrainSharedAssign<&TerrainProxy::affectDynamicIndirectLighting>},
-    {"lightingChannels", &TerrainSharedSame<&TerrainProxy::lightingChannels>,
-     &TerrainSharedAssign<&TerrainProxy::lightingChannels>},
-    {"renderCustomDepth", &TerrainSharedSame<&TerrainProxy::renderCustomDepth>,
-     &TerrainSharedAssign<&TerrainProxy::renderCustomDepth>},
-    {"customDepthStencilWriteMask", &TerrainSharedSame<&TerrainProxy::customDepthStencilWriteMask>,
-     &TerrainSharedAssign<&TerrainProxy::customDepthStencilWriteMask>},
-    {"customDepthStencilValue", &TerrainSharedSame<&TerrainProxy::customDepthStencilValue>,
-     &TerrainSharedAssign<&TerrainProxy::customDepthStencilValue>},
-    {"holdout", &TerrainSharedSame<&TerrainProxy::holdout>,
-     &TerrainSharedAssign<&TerrainProxy::holdout>},
-    {"maxDrawDistance", &TerrainSharedSame<&TerrainProxy::maxDrawDistance>,
-     &TerrainSharedAssign<&TerrainProxy::maxDrawDistance>},
-    {"negativeZBoundsExtension", &TerrainSharedSame<&TerrainProxy::negativeZBoundsExtension>,
-     &TerrainSharedAssign<&TerrainProxy::negativeZBoundsExtension>},
-    {"positiveZBoundsExtension", &TerrainSharedSame<&TerrainProxy::positiveZBoundsExtension>,
-     &TerrainSharedAssign<&TerrainProxy::positiveZBoundsExtension>},
+    ROCKS_TERRAIN_SHARED_PROPERTIES_ALL(ROCKS_TERRAIN_SHARED_OPS)
 #if ROCKS_WITH_EDITOR_DATA
-    {"maxPaintedLayersPerComponent",
-     &TerrainSharedSame<&TerrainProxy::maxPaintedLayersPerComponent>,
-     &TerrainSharedAssign<&TerrainProxy::maxPaintedLayersPerComponent>},
+        ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR(ROCKS_TERRAIN_SHARED_OPS)
 #endif
 };
+
+#undef ROCKS_TERRAIN_SHARED_OPS
+#undef ROCKS_TERRAIN_SHARED_ENTRY
+#undef ROCKS_TERRAIN_SHARED_PROPERTIES_EDITOR
+#undef ROCKS_TERRAIN_SHARED_PROPERTIES_ALL
 
 constexpr usize TerrainSharedPropertyCount =
     sizeof(TerrainSharedPropertyTable) / sizeof(TerrainSharedPropertyTable[0]);
 
-constexpr bool TerrainSharedTablesMatch() noexcept {
-    if (sizeof(TerrainSharedPropertyOpsTable) / sizeof(TerrainSharedPropertyOpsTable[0]) !=
-        TerrainSharedPropertyCount) {
-        return false;
-    }
-
-    for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
-        if (!(TerrainSharedPropertyTable[index].name ==
-              TerrainSharedPropertyOpsTable[index].name)) {
-            return false;
-        }
-    }
-
-    return true;
-}
-
-static_assert(TerrainSharedTablesMatch(),
+static_assert(sizeof(TerrainSharedPropertyOpsTable) / sizeof(TerrainSharedPropertyOpsTable[0]) ==
+                  TerrainSharedPropertyCount,
               "Terrain shared property tables must list the same fields");
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -194,6 +118,8 @@ static_assert(TerrainSharedTablesMatch(),
 struct TerrainSharedCopy {
     World* world = nullptr;
     ObjectHandle terrain{};
+    // 쓰기 사본의 allocator다(region 객체 allocator — 객체 값과 같은 수명).
+    Allocator* allocator = nullptr;
     // 표 순서의 이름 토큰이다(registry pool에 없으면 None — 어느 region도 그 이름을 표시하지
     // 않았다).
     Name names[TerrainSharedPropertyCount]{};
@@ -253,7 +179,7 @@ EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex
                     continue;
                 }
 
-                if (auto assigned = ops.assign(region, owner); !assigned) {
+                if (auto assigned = ops.assign(region, owner, *copy.allocator); !assigned) {
                     result.error = assigned.Error();
                     break;
                 }
@@ -285,7 +211,6 @@ EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex
 
     return written.Value();
 }
-#endif
 
 // 지형 Actor root의 상대 transform이다(부모가 있으면 InvalidArgument).
 Result<Transform> TerrainSharedRootTransform(World& world, ObjectHandle root) noexcept {
@@ -304,7 +229,7 @@ bool TerrainSharedSameTransform(const Transform& left, const Transform& right) n
            left.scale == right.scale;
 }
 
-// 로그용 객체 이름이다(읽지 못하면 빈 문자열 — 로그는 handle 번호도 남긴다).
+// 로그용 객체 이름이다(읽지 못하면 빈 문자열 — 로그는 handle slot도 남긴다).
 String TerrainSharedObjectName(World& world, ObjectHandle object) noexcept {
     String name(TerrainAllocator());
     if (!world.Objects().GetName(world.Access(), object, name)) {
@@ -319,6 +244,7 @@ struct TerrainSharedPlacement {
     IntVec2 sectionBase{};
     ObjectHandle root{};
 };
+#endif
 
 } // namespace
 
@@ -340,12 +266,12 @@ const TerrainSharedProperty* FindTerrainSharedProperty(StringView name) noexcept
 #if ROCKS_WITH_EDITOR_DATA
 Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
                                                 Span<const ObjectHandle> regions) noexcept {
-    if (regions.IsEmpty()) {
-        return Result<EditOutcome>::Success(EditOutcome{});
-    }
-
     if (auto owner = world.With<Terrain>(terrain, [](Terrain&) noexcept {}); !owner) {
         return Result<EditOutcome>::Failure(owner.Error());
+    }
+
+    if (regions.IsEmpty()) {
+        return Result<EditOutcome>::Success(EditOutcome{});
     }
 
     for (const ObjectHandle region : regions) {
@@ -364,6 +290,7 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
     TerrainSharedCopy copy;
     copy.world = &world;
     copy.terrain = terrain;
+    copy.allocator = &registry.ObjectAllocator();
     Array<PropertyPathBuffer> paths(TerrainAllocator());
     Array<EditItem> items(TerrainAllocator());
     if (auto reserved = paths.TryResize(TerrainSharedPropertyCount); !reserved) {
@@ -384,9 +311,18 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
             return Result<EditOutcome>::Failure(parsed.Error());
         }
 
+        // pool에 없는 이름(NotFound)은 어느 region도 표시하지 않은 것이다. 그 밖의 실패는 덮어쓰기
+        // 표지를 읽을 수 없다는 뜻이라 복사하지 않는다(표지를 무시하면 덮어쓴 값을 덮는다).
         if (pool != nullptr) {
-            if (auto found = pool->TryFind(name)) {
+            auto found = pool->TryFind(name);
+            if (found) {
                 copy.names[index] = found.Value();
+            } else if (found.Error() != ErrorCode::NotFound) {
+                Log::Error(terrain::LogTerrain,
+                           "Terrain shared properties were not copied: the override name '{Name}' "
+                           "could not be looked up: {Error}",
+                           name, ErrorCodeName(found.Error()));
+                return Result<EditOutcome>::Failure(found.Error());
             }
         }
 
@@ -404,6 +340,7 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
 }
 #endif
 
+#if ROCKS_WITH_EDITOR_DATA
 Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
                                          ObjectHandle region) noexcept {
     auto owner = world.With<Terrain>(terrain, [](Terrain& value) noexcept {
@@ -426,10 +363,11 @@ Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
         const ErrorCode error = !ownerTransform ? ownerTransform.Error() : regionTransform.Error();
         if (error == ErrorCode::InvalidArgument) {
             Log::Error(terrain::LogTerrain,
-                       "Terrain region '{Region}' cannot be aligned with terrain '{Terrain}': a "
-                       "terrain actor root must not be attached to another component",
-                       TerrainSharedObjectName(world, region).View(),
-                       TerrainSharedObjectName(world, terrain).View());
+                       "Terrain region '{Region}' (slot {RegionSlot}) cannot be aligned with "
+                       "terrain '{Terrain}' (slot {TerrainSlot}): a terrain actor root must not be "
+                       "attached to another component",
+                       TerrainSharedObjectName(world, region).View(), region.slot,
+                       TerrainSharedObjectName(world, terrain).View(), terrain.slot);
         }
 
         return Result<bool>::Failure(error);
@@ -455,13 +393,15 @@ Result<bool> AlignTerrainRegionTransform(World& world, ObjectHandle terrain,
     }
 
     Log::Info(terrain::LogTerrain,
-              "Terrain region '{Region}' of terrain '{Terrain}' moved from ({OldX}, {OldY}, "
-              "{OldZ}) to ({NewX}, {NewY}, {NewZ}) to match its section base",
-              TerrainSharedObjectName(world, region).View(),
-              TerrainSharedObjectName(world, terrain).View(), current.translation.x,
+              "Terrain region '{Region}' (slot {RegionSlot}) of terrain '{Terrain}' (slot "
+              "{TerrainSlot}) realigned to its section base: location ({OldX}, {OldY}, {OldZ}) -> "
+              "({NewX}, {NewY}, {NewZ})",
+              TerrainSharedObjectName(world, region).View(), region.slot,
+              TerrainSharedObjectName(world, terrain).View(), terrain.slot, current.translation.x,
               current.translation.y, current.translation.z, expected.translation.x,
               expected.translation.y, expected.translation.z);
     return Result<bool>::Success(true);
 }
+#endif
 
 } // namespace rocks

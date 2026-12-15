@@ -460,6 +460,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // native 편집 데이터 hook은 짝이다(Docs/Design/ChangeNotification.ko.md CN-D30 — 쓰는 형식과
+    // 읽는 형식이 한 클래스의 것이어야 한다).
+    if ((ops.editHooks.writeNativeEditData == nullptr) !=
+        (ops.editHooks.readNativeEditData == nullptr)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
     usize typedFields = 0;
     if (auto validated = ValidateFieldList(schema.fields, false, typedFields); !validated) {
         return Result<TypeRegistrationToken>::Failure(validated.Error());
@@ -943,10 +950,35 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 }
             }
 
-            // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 그대로 싣고 소유 구조 지정자를
-            // 이어받는다(Prefab 10.2절 — 펼친 표).
-            if (!detail::InheritsSubobjects(base->schema, schema)) {
+            // 파생 스키마는 base의 선언 subobject 표를 앞부분으로 싣고 소유 구조 지정자를
+            // 이어받는다 (Prefab 10.2절 — 펼친 표). 상속 항목의 형은 base 항목 형의 엄격한
+            // 파생으로만 바뀐다 (16.40절 — 교체 형이 아직 등록되지 않았으면 NotFound, 파생이 아니면
+            // TypeMismatch).
+            if (!detail::InheritsSubobjectShape(base->schema, schema)) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            for (usize index = 0; index < base->schema.subobjects.Size(); ++index) {
+                const TypeId inherited = base->schema.subobjects[index].type;
+                const TypeId replacement = schema.subobjects[index].type;
+                if (replacement == inherited) {
+                    continue;
+                }
+
+                const Record* replaced = FindLocked(replacement);
+                if (replaced == nullptr) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
+                }
+
+                bool derives = false;
+                for (const Record* chain = replaced->base; chain != nullptr && !derives;
+                     chain = chain->base) {
+                    derives = chain->schema.id == inherited;
+                }
+
+                if (!derives) {
+                    return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
+                }
             }
 
             // interface 구현 표도 base 표를 앞부분으로 그대로 싣는다(IR-D4 — Object와 interface
@@ -955,6 +987,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
             }
         } else if (ops.nativeBaseType != nullptr) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 자기 항목(base 표 뒤)의 형은 소유 필드의 T 그 자체다 — 형 교체는 상속 항목만
+        // 한다(16.40절).
+        if (!detail::OwnSubobjectTypesMatchFields(schema,
+                                                  base ? base->schema.subobjects.Size() : 0)) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -1272,6 +1311,12 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         hooks.afterEdit = hooks.afterEdit ? hooks.afterEdit : inherited.afterEdit;
         hooks.afterUndo = hooks.afterUndo ? hooks.afterUndo : inherited.afterUndo;
         hooks.canEdit = hooks.canEdit ? hooks.canEdit : inherited.canEdit;
+        // native 편집 데이터 짝은 함께 물려받는다(한쪽만 물려받으면 기반 형식과 파생 형식이 섞인다
+        // — 위에서 자기 짝이 둘 다 있거나 둘 다 없음을 확인했다).
+        if (hooks.writeNativeEditData == nullptr) {
+            hooks.writeNativeEditData = inherited.writeNativeEditData;
+            hooks.readNativeEditData = inherited.readNativeEditData;
+        }
         // 조상 배치 타입은 스키마 버전이 조상 것이라 기반 마이그레이션을 물려받는다(Prefab
         // 27장 G3 — 기반이 native 파생이면 그 기반이 이미 물려받았다).
         if (record->ops.ancestorFieldLayout && record->ops.migrate == nullptr) {

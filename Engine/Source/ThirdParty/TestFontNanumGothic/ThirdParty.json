@@ -7,7 +7,7 @@
   "source": {
     "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/nanumgothic/NanumGothic-Regular.ttf",
     "sha256": "76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31",
-    "verification": "Byte copy of ofl/nanumgothic/NanumGothic-Regular.ttf and OFL.txt at google/fonts commit 06bfe0d62a98375cb09c942fa18e68bd32cff057 (fetched 2026-11-24). NanumGothic is the Korean typeface UE 5.8 adds to the editor composite font (Docs/Design/UiToolkit section 4.2)."
+    "verification": "Byte copy of ofl/nanumgothic/NanumGothic-Regular.ttf and OFL.txt at google/fonts commit 06bfe0d62a98375cb09c942fa18e68bd32cff057 (fetched 2026-11-24). ofl/nanumgothic/NanumGothic-Bold.ttf and NanumGothic-ExtraBold.ttf were byte copied from the same commit on 2026-12-16 (raw.githubusercontent.com, the same path pattern as the source url). NanumGothic is the Korean typeface UE 5.8 adds to the editor composite font with Regular, Bold and ExtraBold files (LegacySlateFontInfoCache.cpp, Docs/Design/UiToolkit section 4.2)."
   },
   "licenses": [
     {
@@ -24,6 +24,8 @@
   "consumerDefines": [],
   "adapterHeaders": [],
   "files": {
+    "ofl/nanumgothic/NanumGothic-Bold.ttf": "f96298f9fb18e364d2370f4c3ce948ac67a2b61af992d7234bc15c42b033c674",
+    "ofl/nanumgothic/NanumGothic-ExtraBold.ttf": "5c4568e5295a8c52bc30e7efa1ea6d2de43556268ef42daba93540a1ece691ae",
     "ofl/nanumgothic/NanumGothic-Regular.ttf": "76f45ef4a6bcff344c837c95a7dcc26e017e38b5846d5ae0cdcb5b86be2e2d31",
     "ofl/nanumgothic/OFL.txt": "eeacf16032901d0ed0456876ec77b8f0fda6b3fecec7d972f8543eb602e6c30f"
   },

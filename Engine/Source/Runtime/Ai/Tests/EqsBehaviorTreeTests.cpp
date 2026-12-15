@@ -14,6 +14,8 @@
 #include <Ai/BehaviorTree/Decorators/BtDecoratorBlackboard.h>
 #include <Ai/BehaviorTree/Services/BtServiceRunEqs.generated.h>
 #include <Ai/BehaviorTree/Services/BtServiceRunEqs.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskRunBehavior.generated.h>
+#include <Ai/BehaviorTree/Tasks/BtTaskRunBehavior.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunEqsQuery.generated.h>
 #include <Ai/BehaviorTree/Tasks/BtTaskRunEqsQuery.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
@@ -36,10 +38,13 @@
 #include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.generated.h>
 #include <Ai/Eqs/Generators/EnvQueryGeneratorOnCircle.h>
 #include <Ai/Tasks/AiTaskRunEqs.h>
+#include <AiTestFixtures/TestDecorator.generated.h>
+#include <AiTestFixtures/TestDecorator.h>
 #include <AiTestFixtures/TestTask.generated.h>
 #include <AiTestFixtures/TestTask.h>
 #include <Gameplay/Ai/AiController.generated.h>
 #include <Gameplay/Ai/AiController.h>
+#include <Gameplay/Ai/AiMessage.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
@@ -86,6 +91,10 @@ constexpr double SliceClockStep = 1.0;
 constexpr double FrozenClockStep = 0.0;
 // 컨트롤러 파괴 뒤 남은 일을 흘려 보내는 frame 수다.
 constexpr int SettleFrames = 4;
+// 재귀 하위 트리 시험의 instance 수다(바깥·안).
+constexpr usize RecursiveInstances = 2;
+// 재귀 하위 트리 시험이 기다리는 질의 번호다 — 두 service가 각자 여러 번 질의한 뒤다.
+constexpr int32 RecursiveQueryCount = 6;
 
 struct Setup {
     Setup() noexcept {
@@ -911,9 +920,11 @@ TEST(EqsBt_OtherControllerTakesPawn) {
     CHECK(setup.Target() == point[0]);
 }
 
-// 13.13절: 질의 끝 메시지가 brain 대기열에 있는 동안 task가 중단되면(트리 다시 시작) 그 메시지는
-// 다시 시작한 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다.
-TEST(EqsBt_AbortWhileFinishQueued) {
+// 13.13절: 중단된 task의 질의 끝 메시지(옛 요청 id)가 다시 시작한 task가 기다리는 동안 brain에
+// 닿아도 그 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다. BT Tick은
+// 메시지를 실행 요청보다 먼저 처리하므로(UE와 같다) 대기열의 진짜 끝 메시지는 옛 task가 받는다 —
+// 낡은 메시지는 직접 넣는다.
+TEST(EqsBt_StaleFinishMessageIgnored) {
     Setup setup;
     REQUIRE(setup.ready);
     World& current = setup.world.Current();
@@ -929,11 +940,13 @@ TEST(EqsBt_AbortWhileFinishQueued) {
     auto built = setup.scene.Build(tree);
     REQUIRE(built);
 
-    // 질의 0번이 끝나 key에 저장됐지만 끝 메시지는 다음 트리 Tick까지 대기열에 있다.
+    // 질의 0번이 도는 중에 트리를 다시 시작하면 task가 중단되고(질의 0번 중단) 다시 실행돼 질의
+    // 1번을 낸다.
     ResetClock(SliceClockStep);
     REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
-    REQUIRE(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
-    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
     auto brain = current.With<AiController>(
         setup.ai, [](AiController& value) noexcept { return value.Brain(); });
     REQUIRE(brain);
@@ -941,14 +954,180 @@ TEST(EqsBt_AbortWhileFinishQueued) {
         brain.Value(), [](BehaviorTreeComponent& value) noexcept {
             value.RestartTree(BtRestartMode::ForceReevaluateRootNode);
         }));
+    REQUIRE(setup.RunUntil([&]() noexcept {
+        const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
+        return restarted != nullptr && !restarted->IsFinished();
+    }));
+    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 
-    // 낡은 메시지가 다시 시작한 task를 끝내면 질의 1번이 도는 중에 After가 돈다.
+    // 옛 요청 id의 성공 메시지를 넣는다. 중단된 task의 관찰자가 남았거나 요청 id를 거르지 못하면
+    // 다시 시작한 task가 다음 Tick에 끝나 질의 1번이 도는 중에 After가 돈다.
+    NamePool* const names = current.Objects().Names();
+    REQUIRE(names != nullptr);
+    auto finishedName = names->TryIntern(AiMessageNames::QueryFinished);
+    REQUIRE(finishedName);
+    SendAiMessage(current, brain.Value(),
+                  AiMessage(finishedName.Value(), brain.Value(), EqsQueryRequestId(0),
+                            AiMessageStatus::Success));
+    CHECK(setup.world.engine->RunFrame());
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+
     CHECK(setup.RunUntil([&]() noexcept {
         return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
     }));
-    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 1);
-    const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
-    CHECK((restarted == nullptr || restarted->IsFinished()));
+    CHECK(setup.Target() == point[0]);
+}
+
+// 13.7절: service의 relevant가 질의 중에 끝나면 질의를 중단하고 key는 그대로 두며, 다시 relevant가
+// 되면 새 질의를 내 key에 쓴다(중단으로 id가 풀려 있어야 다시 질의한다).
+TEST(EqsBt_ServiceRelevantAgain) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(-70.0, 20.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(19, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    // Root(selector) [Branch(sequence, decorator Flag Set — Both, service)[Wait], Idle]
+    const ObjectHandle tree = setup.scene.Tree(19);
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle branch = setup.scene.Node<BtSequence>(tree, "Branch");
+    const ObjectHandle gate = setup.scene.Node<BtDecoratorBlackboard>(tree, "Gate");
+    auto* gateData = setup.scene.Get<BtDecoratorBlackboard>(gate);
+    REQUIRE(gateData != nullptr);
+    gateData->blackboardKey.selectedKeyName = setup.scene.N("Flag");
+    gateData->basicOperation = BasicKeyOperation::Set;
+    gateData->flowAbortMode = BtFlowAbortMode::Both;
+    const ObjectHandle service = setup.scene.Node<BtServiceRunEqs>(tree, "Service");
+    auto* serviceData = setup.scene.Get<BtServiceRunEqs>(service);
+    REQUIRE(serviceData != nullptr);
+    serviceData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    REQUIRE(asset_test::WithBorrow<BtServiceRunEqs>(
+        setup.scene.registry, service, [&](BtServiceRunEqs& value) noexcept {
+            return setup.scene.registry
+                .SetReference(setup.scene.access, service, value.eqsRequest.queryTemplate, query)
+                .IsOk();
+        }));
+    const ObjectHandle wait = setup.scene.Node<ai_fixture::TestTask>(tree, "Wait");
+    setup.scene.control.For("Wait").result = BtNodeResult::InProgress;
+    const ObjectHandle idle = setup.scene.Node<ai_fixture::TestTask>(tree, "Idle");
+    setup.scene.control.For("Idle").result = BtNodeResult::InProgress;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddChild(root, branch));
+    REQUIRE(setup.scene.AddDecorator<BtCompositeNode>(branch, gate));
+    REQUIRE(setup.scene.AddService<BtCompositeNode>(branch, service));
+    REQUIRE(setup.scene.AddChild(branch, wait));
+    REQUIRE(setup.scene.AddChild(root, idle));
+    REQUIRE(setup.scene.SetBoard(tree, setup.MakeBoard(19)));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+    const Name flag = setup.scene.N("Flag");
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+
+    // relevant가 끝나면(가지 중단) 질의 0번이 중단되고 key는 그대로다. Idle은 처음(Flag 거짓)에
+    // 이미 한 번 돌았다.
+    const usize idleBefore = setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute);
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, false);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute) > idleBefore;
+    }));
+    // 세 확인이 서로 보완한다: 중단된 질의는 그 Tick에 빠지므로 null이 정상 경로다. 중단이 빠져
+    // 질의가 끝까지 돌면 저장(아래 Target 확인)이나, id만 비운 변형이면 늦은 완료의 대기 아님
+    // Error(끝의 NotWaiting 확인 — 이 트리엔 service가 있다)가 잡는다.
+    const EnvQueryInstance* const ceased = setup.world.Manager().FindQuery(0);
+    CHECK((ceased == nullptr || ceased->IsAborted()));
+    CHECK(setup.Target() == AiInvalidLocation);
+
+    // 다시 relevant가 되면 새 질의(1번)가 key에 쓴다.
+    REQUIRE(setup.OnBoard([&](BlackboardComponent& blackboard) noexcept {
+        (void)blackboard.SetValueAsBool(flag, true);
+    }));
+    CHECK(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
+    CHECK(setup.scene.events.CountOf("Wait", ai_fixture::TestEventKind::Execute) == 2);
+    CHECK(setup.logs.Count(LogLevel::Error, RunningCleanup) == 0);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
+}
+
+// 13.12절(차이 10): 같은 트리를 재귀 하위 트리로 돌리면 service 노드를 담은 instance가 둘이다 —
+// 질의 끝은 id가 같은 instance의 memory를 찾는다. UE처럼 첫 instance만 보면 둘째 instance의 끝은
+// 대기 아님 Error가 나고 그 service는 다시 질의하지 못한다.
+TEST(EqsBt_RecursiveSubtreeService) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(-40.0, -30.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(20, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    // T: Root(selector, service → Target) [Deeper(→ T, decorator Gate), Wait]
+    const ObjectHandle tree = setup.scene.Tree(20);
+    const ObjectHandle root = setup.scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle service = setup.scene.Node<BtServiceRunEqs>(tree, "Service");
+    auto* serviceData = setup.scene.Get<BtServiceRunEqs>(service);
+    REQUIRE(serviceData != nullptr);
+    serviceData->blackboardKey.selectedKeyName = setup.scene.N("Target");
+    REQUIRE(asset_test::WithBorrow<BtServiceRunEqs>(
+        setup.scene.registry, service, [&](BtServiceRunEqs& value) noexcept {
+            return setup.scene.registry
+                .SetReference(setup.scene.access, service, value.eqsRequest.queryTemplate, query)
+                .IsOk();
+        }));
+    const ObjectHandle deeper = setup.scene.Node<BtTaskRunBehavior>(tree, "Deeper");
+    const ObjectHandle gate = setup.scene.Node<ai_fixture::TestDecorator>(tree, "Gate");
+    const ObjectHandle wait = setup.scene.Node<ai_fixture::TestTask>(tree, "Wait");
+    setup.scene.control.For("Wait").result = BtNodeResult::InProgress;
+    REQUIRE(setup.scene.SetRoot(tree, root));
+    REQUIRE(setup.scene.AddService<BtCompositeNode>(root, service));
+    REQUIRE(setup.scene.AddChild(root, deeper));
+    REQUIRE(setup.scene.AddDecorator<BtTaskNode>(deeper, gate));
+    REQUIRE(setup.scene.SetSubtree(deeper, tree));
+    REQUIRE(setup.scene.AddChild(root, wait));
+    REQUIRE(setup.scene.SetBoard(tree, setup.MakeBoard(20)));
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    // 둘째 instance가 올라오면 Gate를 닫아 재귀를 둘에서 멈춘다(둘째 instance는 Wait로 간다).
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    auto brain = current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { return value.Brain(); });
+    REQUIRE(brain);
+    auto stackSize = [&]() noexcept {
+        auto size = current.With<BehaviorTreeComponent>(
+            brain.Value(),
+            [](BehaviorTreeComponent& value) noexcept { return value.InstanceStackSize(); });
+        return size ? size.Value() : usize{0};
+    };
+    REQUIRE(setup.RunUntil([&]() noexcept { return stackSize() >= RecursiveInstances; }));
+    setup.scene.control.For("Gate").condition = false;
+    REQUIRE(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("Wait", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    REQUIRE(stackSize() == RecursiveInstances);
+
+    // 두 instance의 service가 여러 번 질의해 끝을 받는다 — 둘째 instance의 끝도 제 memory를 찾는다.
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.world.Manager().FindQuery(RecursiveQueryCount) != nullptr;
+    }));
+    CHECK(setup.Target() == point[0]);
+    CHECK(stackSize() == RecursiveInstances);
+    CHECK(setup.logs.Count(LogLevel::Error, NotWaiting) == 0);
 }
 
 } // namespace rocks::eqs_test::behavior_tree_file

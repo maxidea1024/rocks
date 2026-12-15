@@ -151,6 +151,16 @@ inline constexpr uint32 GtaoFilterGroupHeight = 8;
 // 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
 // (One·SrcAlpha 블렌드)다.
 ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
+// 광선 축 PS 다섯이다(Renderer 40.5g절 LS1b, 원문 /Engine/Private/Lighting/LightShaft.rsf — 엔진
+// 타입, 두 렌더 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·LightShaft(draw
+// 상수)·LightShaftPass다. 다운샘플 둘·흐림·가림 마무리는 RGBA16Float 다운샘플 텍스처에 쓰고, 적용은
+// 장면 색에 더한다(One·One).
+ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleOcclusionPixelType,
+                       "LightShaftDownsampleOcclusionPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftBlurPixelType, "LightShaftBlurPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftFinishOcclusionPixelType, "LightShaftFinishOcclusionPixel");
+ROCKS_SHADER_TYPE_NAME(LightShaftApplyPixelType, "LightShaftApplyPixel");
 // 표본별 판(31.9절 RS8b1 — MSAA Forward+ view): 하늘·안개·굴절 적용 PS가 같은 원문의 진입점
 // …MsaaPixel(SV_SampleIndex)이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase
 // MsaaSampleCountPermutation 번호), 요구 기능 sampleRateShading이다. 파라미터는 …MsaaParameters다.

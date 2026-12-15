@@ -536,8 +536,14 @@ Result<bool> FontText::PumpDistanceFields() noexcept {
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
             allocator_, [cache](WorkerTaskContext& context) noexcept {
                 if (auto made = cache->GenerateDistanceFields(DistanceFieldJobBudget); !made) {
-                    // 깨우지 않는다: 메모리 부족이 이어질 때 Step이 쉬지 않고 Task를 다시 띄우지
-                    // 않게, 다음 시도는 다른 일로 깨거나 Run의 대기 상한 뒤다(리뷰 L4).
+                    // 실패 전에 만든 결과가 있을 때만 깨운다: 메모리 부족이 이어질 때 Step이 쉬지
+                    // 않고 Task를 다시 띄우지 않게, 반영할 것이 없으면 다음 시도는 다른 일로
+                    // 깨거나 Run의 대기 상한 뒤다(리뷰 L4). 반영하면 그 수가 0이 되므로 깨움이
+                    // 이어지지 않는다.
+                    if (cache->GeneratedDistanceFieldCount() > 0) {
+                        platform::WakeMessageWait();
+                    }
+
                     context.Fail(made.Error());
                     return;
                 }

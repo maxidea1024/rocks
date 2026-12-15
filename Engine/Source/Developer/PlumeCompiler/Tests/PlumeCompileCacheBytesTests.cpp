@@ -1,0 +1,250 @@
+#include "PlumeCompileCacheTestEnv.h"
+#include "PlumeCompilerTestLogs.h"
+
+#include <Base/InitializerList.h>
+#include <PlumeCompiler/PlumeCompileMessageBytes.h>
+#include <PlumeCompiler/PlumeLiveConstantValues.h>
+#include <PlumeCompiler/PlumeMemoryCompileCache.h>
+
+// PU4e4b byte 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
+// PU4e4b, 시험 목록 06.12.12절): 메시지 byte 왕복·손상, ApplyPlumeLiveConstantValues(값 찾기·
+// 메시지·구역 없음·손상), 메모리 캐시(가장 오래 안 쓴 것부터 버림·예산보다 큰 원소·같은 키).
+namespace rocks::plume_compiler_test {
+
+namespace {
+
+constexpr float BytesValueOne = 5.0f;
+constexpr float BytesValueTwo = 6.0f;
+constexpr float BytesValueOther = 7.0f;
+constexpr int32 BytesIntValue = 4;
+constexpr uint32 BytesLine = 3;
+constexpr uint32 BytesColumn = 9;
+constexpr uint64 BytesNodeHigh = 0x1122334455667788ull;
+constexpr uint64 BytesNodeLow = 0x99aabbccddeeff00ull;
+// 메시지 byte 자리(아래 BytesOneMessage — subject "Ab", pin "In"): 판·수·severity·code·subject
+// 길이·subject 첫 byte·subject 채움 byte.
+constexpr usize BytesVersionAt = 0;
+constexpr usize BytesSeverityAt = 8;
+constexpr usize BytesCodeAt = 12;
+constexpr usize BytesSubjectLengthAt = 16;
+constexpr usize BytesSubjectAt = 20;
+constexpr usize BytesSubjectPaddingAt = 22;
+constexpr uint8 BytesUnknownCode = 0xEE;
+constexpr uint8 BytesLongLength = 0xF0;
+constexpr uint8 BytesNotUtf8 = 0xFF;
+// 메모리 캐시 시험 원소 크기와 예산(원소 둘이 들어간다).
+constexpr usize BytesEntryBytes = 40;
+constexpr usize BytesSmallBudget = 100;
+constexpr StringView BytesMessagesCorrupt = "Plume compile messages are corrupt: {Cause}";
+constexpr StringView BytesValuesCorrupt = "Plume live constant values were not applied: {Cause}";
+
+ContentHash BytesKey(uint8 seed) noexcept {
+    ContentHash key;
+    key.bytes[0] = seed;
+    return key;
+}
+
+PlumeCompileCacheEntry BytesEntry(usize formatBytes) noexcept {
+    PlumeCompileCacheEntry entry;
+    Need(entry.format.TryResize(formatBytes).IsOk(), "entry resize failed");
+    return entry;
+}
+
+// Error 메시지 하나(subject "Ab", pin "In", node·line·column)다.
+Array<PlumeCompileMessage> BytesOneMessage(ScriptEnv& env) noexcept {
+    Array<PlumeCompileMessage> messages(TestAllocator());
+    PlumeCompileMessage message(TestAllocator());
+    message.code = PlumeCompileMessageCode::TypeMismatch;
+    message.severity = PlumeCompileMessageSeverity(message.code);
+    Need(message.subject.TryAppend("Ab").IsOk(), "subject failed");
+    message.node = Guid{BytesNodeHigh, BytesNodeLow};
+    message.pin = env.Intern("In");
+    message.line = BytesLine;
+    message.column = BytesColumn;
+    Need(messages.TryPushBack(Move(message)).IsOk(), "message failed");
+    return messages;
+}
+
+// 미리 메시지 하나가 든 out이 읽기 실패 뒤 그대로인가.
+bool BytesReadRejects(ScriptEnv& env, const Array<uint8>& bytes) noexcept {
+    Array<PlumeCompileMessage> out = BytesOneMessage(env);
+    auto read = ReadPlumeCompileMessages(bytes.View(), env.registry.Names(), out);
+    return !read && read.Error() == ErrorCode::CorruptData && out.Size() == 1 &&
+           out[0].subject.View() == "Ab";
+}
+
+} // namespace
+
+TEST(PlumeCompiler_CompileMessageBytesRoundTrip) {
+    // 모든 칸(severity·code·subject·node·pin 이름 pool 글·line·column)이 왕복하고 빈 목록도 된다.
+    ScriptEnv env;
+    const Array<PlumeCompileMessage> messages = BytesOneMessage(env);
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(
+        static_cast<bool>(WritePlumeCompileMessages(messages.View(), env.registry.Names(), bytes)));
+    Array<PlumeCompileMessage> read(TestAllocator());
+    REQUIRE(static_cast<bool>(ReadPlumeCompileMessages(bytes.View(), env.registry.Names(), read)));
+    CHECK(CacheSameMessages(read, messages));
+    CHECK(read[0].pin == env.Intern("In"));
+
+    Array<uint8> empty(TestAllocator());
+    REQUIRE(static_cast<bool>(WritePlumeCompileMessages({}, env.registry.Names(), empty)));
+    REQUIRE(static_cast<bool>(ReadPlumeCompileMessages(empty.View(), env.registry.Names(), read)));
+    CHECK(read.IsEmpty());
+}
+
+TEST(PlumeCompiler_CompileMessageBytesCorrupt) {
+    // 판 다름·모르는 code·severity가 code 수준과 다름·길이가 byte 밖·채움 byte·UTF-8·남는 byte는
+    // CorruptData와 Error 로그이고 out은 그대로다.
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    ScriptEnv env;
+    Array<uint8> good(TestAllocator());
+    REQUIRE(static_cast<bool>(
+        WritePlumeCompileMessages(BytesOneMessage(env).View(), env.registry.Names(), good)));
+    struct Fault {
+        usize at;
+        uint8 value;
+        StringView cause;
+    };
+    const Fault faults[] = {
+        {BytesVersionAt, 2, "Cause=the version is not the current one;"},
+        {BytesCodeAt, BytesUnknownCode, "Cause=a message code is not known;"},
+        {BytesSeverityAt, static_cast<uint8>(PlumeCompileSeverity::Warning),
+         "Cause=a severity does not match its message code;"},
+        {BytesSubjectLengthAt, BytesLongLength, "Cause=a length runs past the bytes;"},
+        {BytesSubjectPaddingAt, 1, "Cause=a padding byte is not zero;"},
+        {BytesSubjectAt, BytesNotUtf8, "Cause=text is not UTF-8;"}};
+    for (const Fault& fault : faults) {
+        Array<uint8> bytes(TestAllocator());
+        REQUIRE(static_cast<bool>(bytes.TryAppend(good.View())));
+        bytes[fault.at] = fault.value;
+        CHECK(BytesReadRejects(env, bytes));
+        CHECK(logs.CountWith(LogLevel::Error, BytesMessagesCorrupt, fault.cause) == 1);
+    }
+
+    Array<uint8> trailing(TestAllocator());
+    REQUIRE(static_cast<bool>(trailing.TryAppend(good.View())));
+    REQUIRE(static_cast<bool>(trailing.TryPushBack(0)));
+    CHECK(BytesReadRejects(env, trailing));
+    CHECK(logs.CountWith(LogLevel::Error, BytesMessagesCorrupt,
+                         "Cause=bytes remain after the messages;") == 1);
+}
+
+TEST(PlumeCompiler_ApplyLiveConstantValues) {
+    // 같은 이름 다른 타입 값은 기본값과 LiveConstantTypeMismatch, 길이 다른 값은 기본값과
+    // InvalidPinValue, 같은 이름 둘이면 같은 타입 첫 값, 형식에 없는 이름은 무시한다. 메시지는
+    // messages 끝에 더하고, 덮어쓴 형식을 다시 읽으면 새 값이다.
+    CacheScene scene;
+    const Array<uint8> format = CacheFresh(scene.Request({}));
+    REQUIRE(!format.IsEmpty());
+    const Array<uint8> defaultBytes = FloatBytes({SystemAccelDefault});
+    const Array<uint8> one = FloatBytes({BytesValueOne});
+    const Array<uint8> two = FloatBytes({BytesValueTwo});
+    const Array<uint8> other = FloatBytes({BytesValueOther});
+    const Array<uint8> wide = FloatBytes({BytesValueOne, BytesValueTwo});
+    const Array<uint8> intValue = IntBytes({BytesIntValue});
+
+    Array<uint8> bytes(TestAllocator());
+    REQUIRE(static_cast<bool>(bytes.TryAppend(format.View())));
+    Array<PlumeCompileMessage> messages = BytesOneMessage(scene.env);
+    const PlumeCompileConstant mismatched[] = {{CacheGravity, PlumeTypes::Int, intValue.View()},
+                                               {CacheDrag, PlumeTypes::Float, wide.View()}};
+    REQUIRE(static_cast<bool>(ApplyPlumeLiveConstantValues(bytes.View(), mismatched, messages)));
+    CHECK(messages.Size() == 3);
+    CHECK(messages[0].subject.View() == "Ab");
+    CHECK(CacheHas(messages, PlumeCompileMessageCode::LiveConstantTypeMismatch, CacheGravity));
+    CHECK(CacheHas(messages, PlumeCompileMessageCode::InvalidPinValue, CacheDrag));
+    CHECK(CacheSameBytes(bytes.View(), format.View()));
+
+    messages.Clear();
+    const PlumeCompileConstant chosen[] = {
+        {CacheGravity, PlumeTypes::Int, intValue.View()},
+        {CacheGravity, PlumeTypes::Float, one.View()},
+        {CacheGravity, PlumeTypes::Float, two.View()},
+        {"Constants.A.Missing.Accel", PlumeTypes::Float, other.View()}};
+    REQUIRE(static_cast<bool>(ApplyPlumeLiveConstantValues(bytes.View(), chosen, messages)));
+    CHECK(messages.IsEmpty());
+    CHECK(SystemSameBytes(CacheLiveValue(bytes.View(), CacheGravity), one));
+    CHECK(SystemSameBytes(CacheLiveValue(bytes.View(), CacheDrag), defaultBytes));
+
+    // 굽기 형식은 즉시 상수 구역이 없어 할 일이 없다.
+    const Array<uint8> baked = CacheFresh(scene.Request({}, false));
+    Array<uint8> bakedCopy(TestAllocator());
+    REQUIRE(static_cast<bool>(bakedCopy.TryAppend(baked.View())));
+    REQUIRE(static_cast<bool>(ApplyPlumeLiveConstantValues(bakedCopy.View(), chosen, messages)));
+    CHECK(CacheSameBytes(bakedCopy.View(), baked.View()));
+    CHECK(messages.IsEmpty());
+}
+
+TEST(PlumeCompiler_ApplyLiveConstantValuesCorrupt) {
+    // 즉시 상수 구역이 손상이면(모르는 타입 이름·채움 byte) CorruptData와 Error 로그이고 format과
+    // messages는 그대로다. 형식 틀이 아니면 틀 읽기 오류다.
+    PlumeCompilerTestLogs logs;
+    LogInstallScope installed(logs.logs);
+    CacheScene scene;
+    const Array<uint8> format = CacheFresh(scene.Request({}));
+    const Array<uint8> one = FloatBytes({BytesValueOne});
+    const PlumeCompileConstant values[] = {{CacheGravity, PlumeTypes::Float, one.View()}};
+    const usize typeAt = CacheFirstTypeNameAt(format.View());
+    // 첫 이름(Constants.A.Gravity.Accel — 25 byte)의 첫 채움 byte는 타입 이름 길이 칸 앞 3 byte다.
+    constexpr usize nameTailPadding = 3;
+    const usize paddingAt = typeAt - sizeof(uint32) - nameTailPadding;
+    struct Fault {
+        usize at;
+        uint8 value;
+        StringView cause;
+    };
+    const Fault faults[] = {{typeAt, 'Z', "Cause=a type name is not registered;"},
+                            {paddingAt, 1, "Cause=a padding byte is not zero;"}};
+    for (const Fault& fault : faults) {
+        Array<uint8> bytes(TestAllocator());
+        REQUIRE(static_cast<bool>(bytes.TryAppend(format.View())));
+        bytes[fault.at] = fault.value;
+        Array<uint8> before(TestAllocator());
+        REQUIRE(static_cast<bool>(before.TryAppend(bytes.View())));
+        Array<PlumeCompileMessage> messages(TestAllocator());
+        auto applied = ApplyPlumeLiveConstantValues(bytes.View(), values, messages);
+        REQUIRE(!applied);
+        CHECK(applied.Error() == ErrorCode::CorruptData);
+        CHECK(CacheSameBytes(bytes.View(), before.View()));
+        CHECK(messages.IsEmpty());
+        CHECK(logs.CountWith(LogLevel::Error, BytesValuesCorrupt, fault.cause) == 1);
+    }
+
+    uint8 junk[] = {1, 2, 3, 4};
+    Array<PlumeCompileMessage> messages(TestAllocator());
+    auto framed = ApplyPlumeLiveConstantValues(Span<uint8>(junk, sizeof(junk)), values, messages);
+    CHECK(!framed);
+    CHECK(framed.Error() == ErrorCode::CorruptData);
+}
+
+TEST(PlumeCompiler_MemoryCompileCache) {
+    // 예산을 넘으면 가장 오래 안 쓴 원소부터 버리고(Find 적중이 차례를 올린다), 예산보다 큰 원소는
+    // CapacityExceeded, 같은 키 Store는 바꾼다. Find는 사본이다.
+    PlumeMemoryCompileCache cache(BytesSmallBudget);
+    REQUIRE(static_cast<bool>(cache.Store(BytesKey(1), BytesEntry(BytesEntryBytes))));
+    REQUIRE(static_cast<bool>(cache.Store(BytesKey(2), BytesEntry(BytesEntryBytes))));
+    auto touched = cache.Find(BytesKey(1));
+    REQUIRE(static_cast<bool>(touched));
+    REQUIRE(touched.Value().HasValue());
+    CHECK(touched.Value()->format.Size() == BytesEntryBytes);
+    REQUIRE(static_cast<bool>(cache.Store(BytesKey(3), BytesEntry(BytesEntryBytes))));
+    CHECK(cache.EntryCount() == 2);
+    CHECK(cache.ByteCount() == 2 * BytesEntryBytes);
+    CHECK(!cache.Find(BytesKey(2)).Value().HasValue());
+    CHECK(cache.Find(BytesKey(1)).Value().HasValue());
+    CHECK(cache.Find(BytesKey(3)).Value().HasValue());
+
+    auto tooLarge = cache.Store(BytesKey(4), BytesEntry(BytesSmallBudget + 1));
+    REQUIRE(!tooLarge);
+    CHECK(tooLarge.Error() == ErrorCode::CapacityExceeded);
+    CHECK(cache.EntryCount() == 2);
+
+    REQUIRE(static_cast<bool>(cache.Store(BytesKey(1), BytesEntry(1))));
+    CHECK(cache.EntryCount() == 2);
+    CHECK(cache.ByteCount() == BytesEntryBytes + 1);
+    CHECK(cache.Find(BytesKey(1)).Value()->format.Size() == 1);
+}
+
+} // namespace rocks::plume_compiler_test

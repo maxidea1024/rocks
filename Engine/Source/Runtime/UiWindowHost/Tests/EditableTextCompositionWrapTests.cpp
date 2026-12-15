@@ -16,7 +16,7 @@
 
 // 한국어 IME 조합 중 줄바꿈 장면이다(Docs/Design/UiToolkit 49.3절 UO2b — UV5). 실제 FontText(Roboto
 // · NanumGothic)로 여러 줄 편집기에 한글을 조합해 soft wrap을 넘기고, 후보 창 경계(UE
-// FTextInputMethodContext::GetTextBounds — 한 줄은 caret 사이, 여러 줄은 글 영역 전체 폭, 세로는
+// FTextInputMethodContext::GetTextBounds — 한 줄은 caret 사이, 여러 줄은 0부터 그린 폭, 세로는
 // 시작 줄 위~끝 줄 아래 — 20.12절), 조합 밑줄 조건(UE SlateEditableTextLayout.cpp 2788–2797행 — 한
 // hard line 안 + caret이 범위 안, soft line마다 밑줄), 확정 뒤 다시 줄바꿈을 본다.
 
@@ -181,10 +181,12 @@ TEST(UiWindowHost_CompositionAcrossSoftWrapUnderlinesEachLine) {
     CHECK(lines[1].byteBegin == SecondLineByte);
     CHECK(bench.UnderlinedRows() == 2);
 
-    // 여러 줄: x는 글 영역 왼쪽부터 전체 폭, 세로는 첫 줄 위부터 둘째 줄 아래까지다.
+    // 여러 줄: x는 레이블 왼쪽부터 글의 그린 폭(UE GetDrawSize().X), 세로는 첫 줄 위부터 둘째 줄
+    // 아래까지다.
     const Geometry& label = editor.Label().GetGeometry();
     const Vec2 left = label.render.Apply({0, 0});
-    const Vec2 right = label.render.Apply({label.size.x, 0});
+    const Vec2 right = label.render.Apply({editor.Label().Layout().DrawWidth(), 0});
+    CHECK(editor.Label().Layout().DrawWidth() < label.size.x);
     Box2<float> bounds;
     REQUIRE(editor.GetTextBounds(CompositionBegin, CompositionLength, bounds));
     CHECK(bounds.min.x == left.x && bounds.max.x == right.x);
