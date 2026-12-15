@@ -1,11 +1,14 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/SubobjectFixture.generated.h>
 #include <Base/Compiler.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/DetachedPath.h>
 #include <Object/GeneratedFieldAccess.h>
 #include <Object/GeneratedFieldCodec.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/SubobjectDefaultsContext.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -20,7 +23,9 @@
 // A5a 레코드', fixture ReflectionTestFixtures/ClassDefaultsFixture.h): 레코드 byte가 같은 객체의
 // 그래프 저장 Record와 같음(editor·cooked), 지문 공식, 게시 한 번, 레코드 없는 타입(추상·불완전
 // 레이아웃·손 함수표)과 실패 기억, 비결정 생성자, non-null Soft 기본값, 할당 실패(기억하지 않음),
-// 다른 스레드가 만든 레코드, 경로 조회, 전부 만들기.
+// 다른 스레드가 만든 레코드, 경로 조회, 전부 만들기. 런타임 참조 칸이 있는 손 함수표 파생의
+// 클래스·subobject 레코드와 Registry 밖 객체 경로 쓰기(PathTarget::Raw — Docs/Design/ScriptRuntime/
+// 28-EI6-Plan.ko.md 32.57절 c5b3-D1·D2·D3).
 using namespace rocks;
 namespace class_defaults_tests_file {
 
@@ -29,12 +34,15 @@ using reflection_fixture::DefaultsCounter;
 using reflection_fixture::DefaultsHolder;
 using reflection_fixture::DefaultsKindPick;
 using reflection_fixture::DefaultsPoint;
+using reflection_fixture::DefaultsRevert;
 using reflection_fixture::DefaultsSoftLink;
 using reflection_fixture::DefaultsSoftList;
 using reflection_fixture::DefaultsSoftNested;
 using reflection_fixture::DefaultsStrangerKind;
 using reflection_fixture::DefaultsStrangerType;
 using reflection_fixture::DefaultsVirtual;
+using reflection_fixture::SubobjectOwner;
+using reflection_fixture::SubobjectPart;
 
 namespace {
 
@@ -839,6 +847,434 @@ TEST(ClassDefaults_FindChangedAllocationFailures) {
         CHECK(failures > 0);
         scene.Shutdown();
     }
+}
+
+namespace {
+
+// 런타임 참조 칸 필드 하나를 더한 손 함수표 파생이다(Sparks host와 같은 배치 — Docs/Design/
+// ExternalFieldStorage.ko.md XF-D35). base의 펼친 필드·함수표와 선언 subobject 표를 그대로 싣는다.
+constexpr TypeId SlotHolderType{0x534C4F54, 1};
+constexpr TypeId SlotVirtualType{0x534C4F54, 2};
+constexpr TypeId SlotOwnerType{0x534C4F54, 3};
+constexpr TypeId RefusingOwnerType{0x534C4F54, 4};
+constexpr Guid SlotFieldId{0x534C4F54, 0x10};
+
+struct SlotTables {
+    explicit SlotTables(Allocator& allocator) noexcept : fields(allocator), fieldOps(allocator) {
+    }
+
+    Array<FieldSchema> fields;
+    Array<RuntimeFieldOps> fieldOps;
+};
+
+using SubobjectHook = Result<void> (*)(SubobjectDefaultsContext&) noexcept;
+
+Result<TypeRegistrationToken> RegisterWithSlot(TypeRegistry& types, TypeId base, TypeId type,
+                                               SlotTables& tables,
+                                               SubobjectHook hook = nullptr) noexcept {
+    using Out = Result<TypeRegistrationToken>;
+    auto lease = types.Acquire(base);
+    if (!lease) {
+        return Out::Failure(lease.Error());
+    }
+
+    const TypeSchema& baseSchema = lease.Value().Schema();
+    const RuntimeTypeOps& baseOps = lease.Value().Ops();
+    for (const FieldSchema& field : baseSchema.fields) {
+        if (!tables.fields.TryPushBack(field)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    for (const RuntimeFieldOps& field : baseOps.fields) {
+        if (!tables.fieldOps.TryPushBack(field)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    static constexpr char SlotName[] = {'s', 'l', 'o', 't'};
+    FieldSchema slot;
+    slot.id = SlotFieldId;
+    slot.kind = FieldKind::ObjectReference;
+    slot.flags = static_cast<uint32>(FieldFlags::ReadOnly);
+    slot.name = Span<const char>(SlotName, sizeof(SlotName));
+    slot.value = ValueType{ValueKind::ObjectReference, base};
+    if (!tables.fields.TryPushBack(slot) ||
+        !tables.fieldOps.TryPushBack(MakeReferenceSlotFieldOps(SlotFieldId, 0))) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    static constexpr char TypeName[] = {'S', 'l', 'o', 't', 't', 'e', 'd'};
+    TypeSchema schema = baseSchema;
+    schema.id = type;
+    schema.version = 1;
+    schema.name = Span<const char>(TypeName, sizeof(TypeName));
+    schema.baseType = base;
+    schema.fields = tables.fields.View();
+    schema.toolName = {};
+    schema.functions = {};
+    RuntimeTypeOps ops;
+    ops.size = baseOps.size;
+    ops.alignment = baseOps.alignment;
+    ops.nativeType = baseOps.nativeType;
+    ops.nativeBaseType = baseOps.nativeType;
+    ops.construct = baseOps.construct;
+    ops.destroy = baseOps.destroy;
+    ops.trace = baseOps.trace;
+    ops.referenceLayout = baseOps.referenceLayout;
+    ops.parallelTraceSafe = baseOps.parallelTraceSafe;
+    ops.fields = tables.fieldOps.View();
+    ops.referenceSlotCount = 1;
+    ops.hasStrongReferences = true;
+    ops.completeFieldLayout = baseOps.completeFieldLayout;
+    ops.ancestorFieldLayout = baseOps.ancestorFieldLayout;
+    ops.generatedFieldCodecs = true;
+    ops.events = baseOps.events;
+    ops.subobjects = baseOps.subobjects;
+    ops.subobjectListAccess = baseOps.subobjectListAccess;
+    ops.subobjectRootAccess = baseOps.subobjectRootAccess;
+    ops.subobjectAttachAccess = baseOps.subobjectAttachAccess;
+    ops.editHooks = baseOps.editHooks;
+    ops.initSubobjectDefaults = hook;
+    return types.Register(schema, Move(ops));
+}
+
+// 기록 모드 hook이 쓰는 문맥이다(hook 인자로 받을 수 없어 시험이 잠시 맡긴다).
+struct RawHookInput {
+    Allocator* allocator = nullptr;
+    ObjectRegistry* registry = nullptr;
+    const TypeLease* part = nullptr;
+    const PropertyPathBuffer* path = nullptr;
+    uint32 recordCalls = 0;
+    bool written = false;
+};
+
+RawHookInput* rawHookInput = nullptr;
+
+// 선언 subobject plain(SubobjectPart — 표 세 번째)의 count를 덮는다. 기록 모드(Transaction()
+// null)는 Registry 밖 임시 인스턴스라 PathTarget::Raw로 쓰고, instancing 모드는 staged 쓰기다.
+Result<void> RawCountHook(SubobjectDefaultsContext& context) noexcept {
+    constexpr usize PlainIndex = 2;
+    constexpr int32 HookCount = 5;
+    RawHookInput& input = *rawHookInput;
+    FieldValue value(*input.allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = HookCount;
+    const ObjectAccessContext access = input.registry->OwnerAccess();
+    if (context.Transaction() != nullptr) {
+        return PathWrite(
+            *input.registry, access,
+            PathTarget::Staged(*context.Transaction(), context.SubobjectHandle(PlainIndex)),
+            input.path->View(), value);
+    }
+
+    ++input.recordCalls;
+    auto written = PathWrite(*input.registry, access,
+                             PathTarget::Raw(*context.Subobject(PlainIndex), *input.part),
+                             input.path->View(), value);
+    input.written = static_cast<bool>(written);
+    return written;
+}
+
+// 기록 모드를 쓰지 못하는 hook이다(instancing 모드는 아무것도 하지 않는다).
+Result<void> RefusingRecordHook(SubobjectDefaultsContext& context) noexcept {
+    return context.Transaction() == nullptr ? Result<void>::Failure(ErrorCode::Unsupported)
+                                            : Result<void>::Success();
+}
+
+// Registry 밖 객체 하나다(그 타입 함수표로 만들고 지운다).
+class RawObject {
+public:
+    RawObject(Allocator& allocator, const TypeLease& lease) noexcept
+        : allocator_(allocator), lease_(lease) {
+        const RuntimeTypeOps& ops = lease.Ops();
+        auto memory = allocator.Allocate(ops.size, ops.alignment);
+        if (!memory) {
+            platform::Fatal("test raw object allocation failed");
+        }
+
+        memory_ = memory.Value();
+        object_ = ops.construct(memory_, allocator);
+    }
+
+    RawObject(const RawObject&) = delete;
+    RawObject& operator=(const RawObject&) = delete;
+
+    ~RawObject() {
+        lease_.Ops().destroy(object_);
+        if (!allocator_.Deallocate(memory_)) {
+            platform::Fatal("test raw object storage ownership mismatch");
+        }
+    }
+
+    template <class T>
+    T& As() noexcept {
+        return *static_cast<T*>(object_);
+    }
+
+    Object& Get() noexcept {
+        return *object_;
+    }
+
+private:
+    Allocator& allocator_;
+    const TypeLease& lease_;
+    void* memory_ = nullptr;
+    Object* object_ = nullptr;
+};
+
+FieldValue RawInt(Allocator& allocator, int32 number) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = number;
+    return value;
+}
+
+FieldValue RawNullReference(Allocator& allocator, ValueKind kind) noexcept {
+    FieldValue value(allocator);
+    value.kind = kind;
+    value.present = true;
+    value.reference = ObjectHandle{};
+    return value;
+}
+
+} // namespace
+
+// 런타임 참조 칸이 있는 손 함수표 파생도 레코드가 있다(32.57절 c5b3-D1·D2): 임시 인스턴스는
+// Registry와 같은 저장소 배치(native 크기 뒤 칸)에 칸을 null로 채우고, 칸 필드는 null 참조로 쓴다.
+// 레코드는 같은 타입 Registry 객체의 그래프 저장 Record와 같다(editor·cooked). 레코드 만들기는 기반
+// 위치를 기록하지 않는다(타입 레코드의 첫 기록은 Registry 첫 생성 몫 — GC 참조 위치 표). vfptr가
+// 있는 base(저장소 시작 ≠ Object 기반일 수 있다)도 같다.
+TEST(ClassDefaults_ReferenceSlotTypeHasRecord) {
+    SystemAllocator allocator;
+    DefaultsFixture fixture(allocator);
+    const TypeId bases[] = {TypeIdOf<DefaultsHolder>(), TypeIdOf<DefaultsVirtual>()};
+    const TypeId derived[] = {SlotHolderType, SlotVirtualType};
+    for (usize index = 0; index < 2; ++index) {
+        SlotTables tables(allocator);
+        auto token = RegisterWithSlot(fixture.types, bases[index], derived[index], tables);
+        REQUIRE(token);
+        {
+            TypeLease lease = fixture.Lease(derived[index]);
+            ClassDefaultsDiagnostic why;
+            auto defaults = AcquireClassDefaults(lease, allocator, &why);
+            REQUIRE(defaults);
+            CHECK(why.reason == ClassDefaultsReason::None);
+            CHECK(lease.ObjectOffset() == TypeLease::NoObjectOffset);
+            const ClassDefaults& record = *defaults.Value();
+            const TypeSchema& schema = lease.Schema();
+            auto reader =
+                RecordReader::Open(allocator, record.Record(ClassDefaultsConfiguration::Editor),
+                                   schema.id, schema.version, schema.version);
+            REQUIRE(reader);
+            CHECK(reader.Value().Find(SlotFieldId).IsOk());
+            ObjectRegistry objects(allocator, fixture.types, {0x534C, 1 + uint32(index)});
+            {
+                auto created =
+                    objects.NewObject<DefaultsHolder>(objects.OwnerAccess(), derived[index]);
+                REQUIRE(created);
+                CHECK(lease.ObjectOffset() != TypeLease::NoObjectOffset);
+                const Array<uint8> editorGraph =
+                    SaveOne(allocator, objects, created.Value().Handle(), 0);
+                const Array<uint8> cookedGraph =
+                    SaveOne(allocator, objects, created.Value().Handle(), EditorOnlyBit);
+                CHECK(test::graph::SameBytes(record.Record(ClassDefaultsConfiguration::Editor),
+                                             NodeRecord(editorGraph.View())));
+                CHECK(test::graph::SameBytes(record.Record(ClassDefaultsConfiguration::Cooked),
+                                             NodeRecord(cookedGraph.View())));
+                created.Value().Reset();
+            }
+
+            CHECK(objects.Shutdown(objects.OwnerAccess()));
+        }
+
+        CHECK(fixture.types.Unregister(Move(token.Value())));
+    }
+}
+
+// 칸 있는 소유 클래스도 선언 subobject 레코드가 있다(32.57절 c5b3-D1). 파생 hook은 기록 모드에서
+// Registry 밖 subobject에 PathTarget::Raw로 쓰고(c5b3-D3), 그 값이 레코드에 남는다 — 덮지 않은
+// 항목은 base 소유 클래스의 레코드와 같다.
+TEST(ClassDefaults_ReferenceSlotOwnerSubobjectRecords) {
+    SystemAllocator allocator;
+    DefaultsFixture fixture(allocator);
+    SlotTables tables(allocator);
+    auto token = RegisterWithSlot(fixture.types, TypeIdOf<SubobjectOwner>(), SlotOwnerType, tables,
+                                  &RawCountHook);
+    REQUIRE(token);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x534C, 9});
+        TypeLease part = fixture.Lease(TypeIdOf<SubobjectPart>());
+        PropertyPathBuffer path;
+        REQUIRE(ParsePropertyPath(part, "count", path));
+        RawHookInput input;
+        input.allocator = &allocator;
+        input.registry = &objects;
+        input.part = &part;
+        input.path = &path;
+        rawHookInput = &input;
+        TypeLease owner = fixture.Lease(SlotOwnerType);
+        TypeLease baseOwner = fixture.Lease(TypeIdOf<SubobjectOwner>());
+        ClassDefaultsDiagnostic why;
+        auto entries = AcquireSubobjectDefaults(owner, allocator, &why);
+        REQUIRE(entries);
+        CHECK(why.reason == ClassDefaultsReason::None);
+        // 두 벌 대조라 기록 모드 hook이 두 번 불리고 두 번 다 썼다.
+        CHECK(input.recordCalls == 2);
+        CHECK(input.written);
+        auto baseEntries = AcquireSubobjectDefaults(baseOwner, allocator);
+        REQUIRE(entries.Value().Size() == 3);
+        REQUIRE(baseEntries && baseEntries.Value().Size() == 3);
+        const auto editor = ClassDefaultsConfiguration::Editor;
+        CHECK(test::graph::SameBytes(entries.Value()[0].Record(editor),
+                                     baseEntries.Value()[0].Record(editor)));
+        CHECK(test::graph::SameBytes(entries.Value()[1].Record(editor),
+                                     baseEntries.Value()[1].Record(editor)));
+        CHECK(!test::graph::SameBytes(entries.Value()[2].Record(editor),
+                                      baseEntries.Value()[2].Record(editor)));
+        // 덮은 레코드는 count 5를 담은 SubobjectPart 객체의 그래프 저장 Record와 같다.
+        {
+            auto made =
+                objects.NewObject<SubobjectPart>(objects.OwnerAccess(), TypeIdOf<SubobjectPart>());
+            REQUIRE(made);
+            REQUIRE(PathWrite(objects, objects.OwnerAccess(), made.Value().Handle(), path.View(),
+                              RawInt(allocator, 5)));
+            const Array<uint8> graph = SaveOne(allocator, objects, made.Value().Handle(), 0);
+            CHECK(test::graph::SameBytes(entries.Value()[2].Record(editor),
+                                         NodeRecord(graph.View())));
+            made.Value().Reset();
+        }
+
+        rawHookInput = nullptr;
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    CHECK(fixture.types.Unregister(Move(token.Value())));
+}
+
+// 기록 모드를 못 쓰는 hook(Unsupported)의 소유 클래스는 선언 subobject 레코드가 없는 정상 타입이다
+// (SubobjectHookUnsupported — 진단 타입은 소유 클래스, 32.57절 c5b3-D4). 실패는 기억한다.
+TEST(ClassDefaults_RefusingSubobjectHookHasNoRecord) {
+    SystemAllocator allocator;
+    DefaultsFixture fixture(allocator);
+    SlotTables tables(allocator);
+    auto token = RegisterWithSlot(fixture.types, TypeIdOf<SubobjectOwner>(), RefusingOwnerType,
+                                  tables, &RefusingRecordHook);
+    REQUIRE(token);
+    {
+        TypeLease owner = fixture.Lease(RefusingOwnerType);
+        for (uint32 round = 0; round < 2; ++round) {
+            ClassDefaultsDiagnostic why;
+            auto entries = AcquireSubobjectDefaults(owner, allocator, &why);
+            CHECK(!entries && entries.Error() == ErrorCode::Unsupported);
+            CHECK(why.reason == ClassDefaultsReason::SubobjectHookUnsupported);
+            CHECK(why.type == RefusingOwnerType);
+        }
+
+        CHECK(IsClassWithoutDefaults(ClassDefaultsReason::SubobjectHookUnsupported));
+        CHECK(StringView(ClassDefaultsReasonName(ClassDefaultsReason::SubobjectHookUnsupported)) ==
+              StringView("SubobjectHookUnsupported"));
+        // 클래스 레코드는 hook과 무관하게 있다(칸 필드는 null).
+        auto defaults = AcquireClassDefaults(owner, allocator);
+        CHECK(defaults);
+    }
+
+    CHECK(fixture.types.Unregister(Move(token.Value())));
+}
+
+// Registry 밖 객체 경로(PathTarget::Raw — 32.57절 c5b3-D3)는 staged와 같은 생성 쓰기다: 단일 값·
+// struct 멤버 쓰기와 읽기가 되고 ReadOnly 필드·멤버도 쓴다. 강한·weak 참조와 강한 참조를 담은
+// struct 쓰기, 런타임 참조 칸 필드(경로 thunk 없음)는 Unsupported이고 값은 그대로다.
+TEST(PropertyPath_RawTargetRules) {
+    SystemAllocator allocator;
+    DefaultsFixture fixture(allocator);
+    SlotTables tables(allocator);
+    auto token =
+        RegisterWithSlot(fixture.types, TypeIdOf<DefaultsHolder>(), SlotHolderType, tables);
+    REQUIRE(token);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x534C, 10});
+        const ObjectAccessContext access = objects.OwnerAccess();
+        TypeLease holderLease = fixture.Lease(TypeIdOf<DefaultsHolder>());
+        TypeLease revertLease = fixture.Lease(TypeIdOf<DefaultsRevert>());
+        TypeLease slotLease = fixture.Lease(SlotHolderType);
+        RawObject holder(allocator, holderLease);
+        RawObject revert(allocator, revertLease);
+        const auto write = [&](RawObject& target, const TypeLease& lease, const char* text,
+                               const FieldValue& value) noexcept -> Result<void> {
+            PropertyPathBuffer path;
+            if (auto parsed = ParsePropertyPath(lease, text, path); !parsed) {
+                return Result<void>::Failure(parsed.Error());
+            }
+
+            return PathWrite(objects, access, PathTarget::Raw(target.Get(), lease), path.View(),
+                             value);
+        };
+        REQUIRE(write(holder, holderLease, "count", RawInt(allocator, 7)));
+        REQUIRE(write(holder, holderLease, "point.x", RawInt(allocator, 9)));
+        CHECK(holder.As<DefaultsHolder>().count == 7);
+        CHECK(holder.As<DefaultsHolder>().point.x == 9);
+        {
+            PropertyPathBuffer path;
+            REQUIRE(ParsePropertyPath(holderLease, "count", path));
+            FieldValue read(allocator);
+            REQUIRE(PathRead(objects, access, PathTarget::Raw(holder.Get(), holderLease),
+                             path.View(), read));
+            CHECK(read.signedInteger == 7);
+        }
+
+        REQUIRE(write(revert, revertLease, "sealed", RawInt(allocator, 4)));
+        REQUIRE(write(revert, revertLease, "guarded.locked", RawInt(allocator, 6)));
+        CHECK(revert.As<DefaultsRevert>().sealed == 4);
+        CHECK(revert.As<DefaultsRevert>().guarded.locked == 6);
+        const auto unsupported = [](const Result<void>& result) noexcept {
+            return !result && result.Error() == ErrorCode::Unsupported;
+        };
+        CHECK(unsupported(write(holder, holderLease, "link",
+                                RawNullReference(allocator, ValueKind::ObjectReference))));
+        CHECK(unsupported(write(holder, holderLease, "weak",
+                                RawNullReference(allocator, ValueKind::WeakObjectReference))));
+        CHECK(unsupported(write(revert, revertLease, "bag.anchor",
+                                RawNullReference(allocator, ValueKind::ObjectReference))));
+        {
+            RawObject slotted(allocator, slotLease);
+            CHECK(unsupported(write(slotted, slotLease, "slot",
+                                    RawNullReference(allocator, ValueKind::ObjectReference))));
+        }
+
+        // 상자 붙이기도 쓰기다: 값 struct 상자는 붙고, weak 참조 상자는 Unsupported다.
+        const auto attach = [&](const char* text) noexcept -> Result<void> {
+            PropertyPathBuffer path;
+            if (auto parsed = ParsePropertyPath(holderLease, text, path); !parsed) {
+                return Result<void>::Failure(parsed.Error());
+            }
+
+            const PathTarget target = PathTarget::Raw(holder.Get(), holderLease);
+            DetachedValue box(allocator);
+            if (auto detached = PathDetach(objects, access, target, path.View(), box); !detached) {
+                return detached;
+            }
+
+            PreparedAttach prepared;
+            if (auto located =
+                    PathPrepareAttach(objects, access, target, path.View(), box, prepared);
+                !located) {
+                return located;
+            }
+
+            return prepared.Publish();
+        };
+        CHECK(attach("point"));
+        CHECK(holder.As<DefaultsHolder>().point.x == 9);
+        CHECK(unsupported(attach("weak")));
+        // InstancedStruct 통째 상자는 담긴 타입을 경로가 모른다.
+        CHECK(unsupported(attach("payload")));
+
+        CHECK(holder.As<DefaultsHolder>().count == 7);
+        CHECK(objects.Shutdown(access));
+    }
+
+    CHECK(fixture.types.Unregister(Move(token.Value())));
 }
 
 } // namespace class_defaults_tests_file

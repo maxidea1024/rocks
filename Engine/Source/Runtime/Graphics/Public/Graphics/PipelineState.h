@@ -128,6 +128,14 @@ enum class CullMode : uint8 {
     Front
 };
 
+// 삼각형 채우기다(UE ERasterizerFillMode FM_Solid·FM_Wireframe). Wireframe은 삼각형 모서리만
+// 그린다(편집 보기 모드 Wireframe — Docs/Design/Renderer 42.5c절). 장치 능력
+// DeviceFeatures::wireframeFill이 없으면 CheckPipelineFeatures가 Unsupported로 거부한다.
+enum class FillMode : uint8 {
+    Solid,
+    Wireframe
+};
+
 // 래스터 상태다.
 // - depthBias·depthBiasSlope·depthBiasClamp: 깊이 bias(그림자 깊이). depthBias는 깊이 형식의 최소
 //   해상도 단위 상수, depthBiasSlope는 기울기 배수, depthBiasClamp는 bias 상한(0이면 없음)이다.
@@ -141,6 +149,8 @@ struct RasterState {
     // 정하지 않은 화면 채우기·시험 그리기가 그대로 보인다). 메시 그리기는 Back을 쓰고, 물체·view
     // 행렬식이 음수면 Front 파이프라인으로 바꾼다(ShaderSystem 7.2절 8항).
     CullMode cullMode = CullMode::None;
+    // 채우기다. 기본은 Solid다.
+    FillMode fillMode = FillMode::Solid;
     int32 depthBias = 0;
     float depthBiasSlope = 0.0f;
     float depthBiasClamp = 0.0f;

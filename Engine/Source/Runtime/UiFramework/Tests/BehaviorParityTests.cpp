@@ -1,12 +1,14 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/ElementAttribute.h>
+#include <UiCore/HitGrid.h>
 #include <UiFramework/Application/Application.h>
 
 // Element 동작 정렬 시험 묶음이다(Docs/Design/UiToolkit 20.12절 — 8장 UV2 무효화·UV3 입력
 // 라우팅·UV4 focus·navigation 중 이 단계까지 구현된 항목). 기대값은 UE 5.8 근거를 따른다: 같은 값은
 // 무효화 없음 (SlateAttribute 비교), 보이기 변경은 부모 Layout(SWidget::SetVisibility), 크기 불변
-// Layout은 부모로 번지지 않음(Prepass desired 비교), cache root 재사용과 volatile만 다시
+// Layout은 부모로 번지지 않음(Prepass desired 비교), render 변환은 다시 재지 않고 배치만(47장
+// UP4b — UE는 부모 Layout), cache root 재사용과 volatile만 다시
 // 그림(SInvalidationPanel), tunnel 뒤 bubble(FEventRouter), 보이기 5종의 hit(EVisibility), 규칙
 // Explicit·Custom, 사용자 둘, tab 순서의 비활성·접힘 건너뜀.
 
@@ -31,6 +33,7 @@ public:
     }
 
     Result<void> Arrange(const Geometry& geometry) noexcept override {
+        ++arranges;
         SetGeometry(geometry);
         for (usize i = 0; i < ChildCount(); ++i) {
             if (auto arranged = ChildAt(i)->ArrangeIfNeeded(geometry); !arranged) {
@@ -72,6 +75,7 @@ public:
 
     mutable int measures = 0;
     mutable int paints = 0;
+    int arranges = 0;
     bool focusable = false;
 
 private:
@@ -135,6 +139,51 @@ TEST(UiFramework_ParityVisibilityReMeasuresParentButSizeInvariantLayoutDoesNot) 
     child.Value()->SetVisibility(Visibility::Collapsed);
     REQUIRE(app.PrepareLayout(viewport, 1));
     CHECK(root.Value()->measures == parent + 1);
+}
+
+// render 변환을 바꾸면 원하는 크기를 다시 재지 않고 배치만 다시 한다. UE는 부모에 Layout을 건다
+// (WidgetProxy.cpp 164행) — render 변환은 원하는 크기를 바꾸지 않아 결과 기하는 같다(20.12절 UV2,
+// 47장 UP4b 의도한 차이).
+TEST(UiFramework_ParityRenderTransformRearrangesWithoutMeasure) {
+    SystemAllocator allocator;
+    auto root = SharedPtr<Probe>::TryMake(allocator, allocator, nullptr);
+    REQUIRE(root);
+    auto child = AddParityProbe(allocator, *root.Value());
+    auto sibling = AddParityProbe(allocator, *root.Value());
+    REQUIRE(child && sibling);
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto viewport = Geometry::Root(ParityViewport, {});
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    const int rootMeasures = root.Value()->measures;
+    const int childMeasures = child.Value()->measures;
+    const int siblingMeasures = sibling.Value()->measures;
+    const int childArranges = child.Value()->arranges;
+    const int siblingArranges = sibling.Value()->arranges;
+    constexpr Vec2 Offset{30, 20};
+    REQUIRE(child.Value()->SetRenderTransform({.tx = Offset.x, .ty = Offset.y}, {}));
+    REQUIRE(app.PrepareLayout(viewport, 1));
+    CHECK(root.Value()->measures == rootMeasures);
+    CHECK(child.Value()->measures == childMeasures);
+    CHECK(sibling.Value()->measures == siblingMeasures);
+    CHECK(child.Value()->arranges == childArranges + 1);
+    CHECK(sibling.Value()->arranges == siblingArranges);
+    // 기하와 판정은 새 변환을 따른다. 형제는 그대로다.
+    CHECK(child.Value()->GetGeometry().render.Apply({}) == Offset);
+    constexpr Vec2 MovedInside{ParityViewport.x + 10, 50};
+    CHECK(child.Value()->GetGeometry().Contains(MovedInside));
+    CHECK(!sibling.Value()->GetGeometry().Contains(MovedInside));
+    CHECK(sibling.Value()->GetGeometry().render.Apply({}) == Vec2{});
+    // hit 두 경로(재귀·hit grid)와 그리기 기록도 새 변환을 따른다(48장 UC1a — 47장 UP4b 리뷰).
+    CHECK(root.Value()->HitTest(MovedInside) == child.Value().Get());
+    HitGrid grid(allocator);
+    REQUIRE(grid.Update(root.Value()));
+    CHECK(grid.Find(MovedInside, *root.Value()).Get() == child.Value().Get());
+    PaintList list(allocator);
+    REQUIRE(root.Value()->Paint(list, 0));
+    REQUIRE(list.Boxes().Size() == 3);
+    CHECK(list.Boxes()[1].geometry.render.Apply({}) == Offset);
+    CHECK(list.Boxes()[2].geometry.render.Apply({}) == Vec2{});
 }
 
 TEST(UiFramework_ParityCacheRootReusesAndRepaintsOnlyVolatile) {

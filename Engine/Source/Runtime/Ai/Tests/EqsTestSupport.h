@@ -139,12 +139,24 @@ struct EqsScene : ai_bt_test::TreeEnv {
 // --- World ---
 
 struct EqsWorld {
-    EqsWorld() noexcept {
+    EqsWorld() noexcept : EqsWorld(Span<const WorldSubsystemType>()) {
+    }
+
+    // extras subsystem도 둔다(AI8b 시험 — Navigation·Physics·perception·시험 navigation, 최대
+    // MaxExtraSubsystems개).
+    explicit EqsWorld(Span<const WorldSubsystemType> extras) noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "EqsField";
         subsystems[0] = AiSystem::Type();
         subsystems[1] = EnvQueryManager::Type();
-        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 2);
+        usize count = 2;
+        for (const WorldSubsystemType& extra : extras) {
+            if (count < MaxSubsystems) {
+                subsystems[count++] = extra;
+            }
+        }
+
+        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, count);
         config.modules = &test::ProcessModules();
         config.fixedFrameDeltaSeconds = FrameSeconds;
     }
@@ -191,8 +203,8 @@ struct EqsWorld {
         return *Current().GetSubsystem<EnvQueryManager>();
     }
 
-    // root SceneComponent를 가진 Actor를 at에 둔다.
-    ObjectHandle ActorAt(const Vec3d& at) noexcept {
+    // root SceneComponent를 가진 Actor를 at에 yaw(도)로 둔다.
+    ObjectHandle ActorAt(const Vec3d& at, double yaw = 0.0) noexcept {
         World& world = Current();
         auto actor = world.SpawnActor<Actor>();
         if (!actor) {
@@ -206,6 +218,7 @@ struct EqsWorld {
 
         (void)world.With<SceneComponent>(root.Value(), [&](SceneComponent& scene) noexcept {
             (void)scene.SetRelativeLocation(at);
+            (void)scene.SetRelativeRotation(Rotator<double>(0.0, yaw, 0.0).ToQuaternion());
         });
         auto rooted = world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
             return value.SetRootComponent(root.Value());
@@ -221,7 +234,9 @@ struct EqsWorld {
 
     SystemAllocator allocator;
     GameInstanceConfig game;
-    WorldSubsystemType subsystems[2];
+    static constexpr usize MaxExtraSubsystems = 3;
+    static constexpr usize MaxSubsystems = 2 + MaxExtraSubsystems;
+    WorldSubsystemType subsystems[MaxSubsystems];
     EngineConfig config;
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;

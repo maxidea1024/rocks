@@ -1,6 +1,7 @@
-#include "EditorAssetSourceTestSupport.h"
+#include "EditorAssetSourceDeliverSupport.h"
 
 #include <EditorAssetSource/EditorAssetSourceClient.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Platform/Process.h>
 #include <Platform/Thread.h>
 #include <TestSupport/HostFailure.h>
@@ -12,16 +13,15 @@
 // 에디터 원천 계약 위반 죽음 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a):
 // 모르는 handle(범위 밖·놓음·세대 다름·다른 client — Status·Release), handle이 남은 client 파괴,
 // 다른 원천의 client 파괴, client가 남은 원천 파괴, 다른 스레드의
-// Status·Release·DestroyClient·접근자. 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가
-// 있는지 본다.
-using namespace rocks;
-
+// Status·Release·DestroyClient·접근자, listener 계약(22.4.1 AS5e1 — 모르는 토큰·Initialize 전·다른
+// 스레드의 RemoveListener, listener가 남은 원천 파괴, listener 안 Release·DestroyClient·
+// RemoveListener). 자식 프로세스 probe가 Fatal로 끝나고 stderr에 그 문구가 있는지 본다.
 namespace rocks::test {
 bool RegisterProcessProbe(const char* mode,
                           int (*function)(int, const char* const*) noexcept) noexcept;
 } // namespace rocks::test
 
-namespace editor_asset_source_death_tests_file {
+namespace rocks::test::editor_asset_source_death_tests_file {
 
 using namespace rocks::editor_source_test;
 
@@ -30,12 +30,20 @@ constexpr const char* HandlesRemain = "prepare handles remain";
 constexpr const char* ForeignClient = "does not belong to this EditorAssetSource";
 constexpr const char* ClientsRemain = "EditorAssetSource destroyed while 1 clients remain";
 constexpr const char* OtherThread = "EditorAssetSource used from another thread";
+constexpr const char* UnknownToken = "EditorAssetSource got an unknown listener token";
+constexpr const char* BeforeInitialize = "EditorAssetSource used before Initialize";
+constexpr const char* ListenersRemain = "EditorAssetSource destroyed while 1 listeners remain";
+constexpr const char* FromListener = "EditorAssetSource called from a listener";
+constexpr StringView ListenerPrefix = "listener-";
+// 모르는 토큰을 만들 때 칸 번호에 더하는 값이다.
+constexpr uint32 TokenSlotOffset = 7;
 
 // 다른 스레드에서 부를 일이다.
 struct OffThreadCall {
     EditorAssetSource* source = nullptr;
     EditorAssetSourceClient* client = nullptr;
     AssetPrepareHandle handle{};
+    EditorAssetSourceListenerToken token{};
     StringView scenario{};
 };
 
@@ -47,6 +55,8 @@ void RunOffThread(void* context) noexcept {
         call.client->Release(call.handle);
     } else if (call.scenario == StringView("thread-destroy")) {
         call.source->DestroyClient(*call.client);
+    } else if (call.scenario == StringView("listener-remove-thread")) {
+        call.source->RemoveListener(call.token);
     } else {
         (void)call.source->Profile();
     }
@@ -72,10 +82,110 @@ int DestroySourceOffThread(SourceScene& scene) noexcept {
     return 0;
 }
 
+// listener 안에서 계약을 어긴다(OnPrepared — Tick 안).
+// listener-in-*은 OnPrepared(Tick 안), listener-changed-*는 OnEntriesChanged(Pump 안)다.
+class FatalListener final : public EditorAssetSourceListener {
+public:
+    void OnPrepared(const CookArtifactRequest&) noexcept override {
+        Violate("listener-in-release", "listener-in-destroy", "listener-in-remove");
+    }
+
+    void OnEntriesChanged(const EditorAssetSourceClient&, Span<const CookedManifestEntry* const>,
+                          Span<const CookedManifestEntry* const>) noexcept override {
+        Violate("listener-changed-release", "listener-changed-destroy", "listener-changed-remove");
+    }
+
+    void Violate(StringView release, StringView destroy, StringView remove) noexcept {
+        if (scenario == release) {
+            client->Release(handle);
+        } else if (scenario == destroy) {
+            source->DestroyClient(*client);
+        } else if (scenario == remove) {
+            source->RemoveListener(token);
+        }
+    }
+
+    EditorAssetSource* source = nullptr;
+    EditorAssetSourceClient* client = nullptr;
+    AssetPrepareHandle handle{};
+    EditorAssetSourceListenerToken token{};
+    StringView scenario{};
+};
+
+// listener 시나리오다. 돌아오면 검출이 빠졌다는 뜻이다(listener-source는 6 — 원천 파괴 때 Fatal).
+int RunListenerScenario(SourceScene& scene, StringView scenario) noexcept {
+    if (scenario == StringView("listener-remove-uninitialized")) {
+        EditorAssetSource idle;
+        idle.RemoveListener(EditorAssetSourceListenerToken{0, 1});
+        return 0;
+    }
+
+    EditorAssetSource source;
+    if (!source.Initialize(scene.Config())) {
+        return 4;
+    }
+
+    FatalListener listener;
+    listener.source = &source;
+    listener.scenario = scenario;
+    auto added = source.AddListener(listener);
+    if (!added) {
+        return 4;
+    }
+
+    const EditorAssetSourceListenerToken token = added.Value();
+    listener.token = token;
+    if (scenario == StringView("listener-remove-empty")) {
+        source.RemoveListener(EditorAssetSourceListenerToken{});
+    } else if (scenario == StringView("listener-remove-range")) {
+        source.RemoveListener(
+            EditorAssetSourceListenerToken{token.slot + TokenSlotOffset, token.generation});
+    } else if (scenario == StringView("listener-remove-stale")) {
+        source.RemoveListener(token);
+        source.RemoveListener(token);
+    } else if (scenario == StringView("listener-remove-thread")) {
+        OffThreadCall call;
+        call.source = &source;
+        call.token = token;
+        call.scenario = scenario;
+        platform::Thread thread;
+        if (thread.Start(&RunOffThread, &call) != platform::ThreadStatus::Success) {
+            return 4;
+        }
+
+        (void)thread.Join();
+    } else if (scenario == StringView("listener-source")) {
+        return 6;
+    } else {
+        auto client = source.CreateClient();
+        if (!client) {
+            return 4;
+        }
+
+        auto begun = client.Value()->Begin(FixedId(LeafId), LoadPriority::Normal);
+        if (!begun) {
+            return 4;
+        }
+
+        listener.client = client.Value();
+        listener.handle = begun.Value();
+        (void)source.Tick();
+        TestSink sink(scene.env.allocator);
+        (void)client.Value()->Pump(sink, AssetPrepareWork::Deliver);
+    }
+
+    return 0;
+}
+
 // 시나리오를 원천 하나·client 둘로 돈다. 돌아오면 검출이 빠졌다는 뜻이다.
 int RunScenario(SourceScene& scene, StringView scenario) noexcept {
     if (scenario == StringView("thread-source")) {
         return DestroySourceOffThread(scene);
+    }
+
+    if (scenario.ByteCount() > ListenerPrefix.ByteCount() &&
+        memcmp(scenario.Data(), ListenerPrefix.Data(), ListenerPrefix.ByteCount()) == 0) {
+        return RunListenerScenario(scene, scenario);
     }
 
     EditorAssetSource source;
@@ -202,10 +312,6 @@ bool SourceProbeFails(const char* scenario, const char* message) noexcept {
     return abnormal && strstr(error, message) != nullptr;
 }
 
-} // namespace editor_asset_source_death_tests_file
-
-using namespace editor_asset_source_death_tests_file;
-
 // 모르는 handle은 Status·Release 모두 Fatal이다(범위 밖·놓은 칸·세대 다름·다른 client·두 번 놓기).
 TEST(EditorAssetSource_UnknownHandleIsFatal) {
     if (!rocks::test::ProcessSpawnExpected()) {
@@ -246,3 +352,29 @@ TEST(EditorAssetSource_OtherThreadIsFatal) {
         CHECK(SourceProbeFails(scenario, OtherThread));
     }
 }
+
+// listener 계약 위반은 Fatal이다: 모르는 토큰(빈 값·범위 밖·지난 세대), Initialize 전·다른 스레드의
+// RemoveListener, listener가 남은 원천 파괴, listener 안(OnPrepared·OnEntriesChanged)
+// Release·DestroyClient·RemoveListener.
+TEST(EditorAssetSource_ListenerViolationIsFatal) {
+    if (!rocks::test::ProcessSpawnExpected()) {
+        return;
+    }
+
+    REQUIRE(SourceProbeRegistered);
+    for (const char* scenario :
+         {"listener-remove-empty", "listener-remove-range", "listener-remove-stale"}) {
+        CHECK(SourceProbeFails(scenario, UnknownToken));
+    }
+
+    CHECK(SourceProbeFails("listener-remove-uninitialized", BeforeInitialize));
+    CHECK(SourceProbeFails("listener-remove-thread", OtherThread));
+    CHECK(SourceProbeFails("listener-source", ListenersRemain));
+    for (const char* scenario :
+         {"listener-in-release", "listener-in-destroy", "listener-in-remove",
+          "listener-changed-release", "listener-changed-destroy", "listener-changed-remove"}) {
+        CHECK(SourceProbeFails(scenario, FromListener));
+    }
+}
+
+} // namespace rocks::test::editor_asset_source_death_tests_file

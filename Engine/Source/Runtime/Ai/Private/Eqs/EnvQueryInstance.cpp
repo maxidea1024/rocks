@@ -61,7 +61,7 @@ EnvQueryInstance::EnvQueryInstance(Allocator& allocator, SharedPtr<const EnvQuer
     : EnvQueryResult(allocator), template_(Move(query)), world_(&world), manager_(manager),
       timeSource_(timeSource != nullptr ? timeSource : &EnvQueryMonotonicSeconds), mode_(mode),
       namedParams_(allocator), warnedMissingParams_(allocator), contextCache_(allocator),
-      testResults_(allocator) {
+      preparingContexts_(allocator), testResults_(allocator) {
     startTime_ = timeSource_();
 }
 
@@ -180,7 +180,7 @@ float EnvQueryInstance::ItemTestResult(usize index, usize test) const noexcept {
 // --- 실행 ---
 
 void EnvQueryInstance::ExecuteOneStep(double timeLimit) noexcept {
-    if (owner.IsNull() || !world_->Resolve<Object>(owner)) {
+    if (owner.IsNull() || !world_->Resolve<Object>(owner) || world_->IsPendingDestroy(owner)) {
         MarkAsOwnerLost();
         return;
     }
@@ -457,7 +457,7 @@ bool EnvQueryInstance::IsContextPerItem(const Guid& context) noexcept {
 const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& context) noexcept {
     for (const CachedContext& cached : contextCache_) {
         if (cached.type == context) {
-            return &cached.data;
+            return cached.failed ? nullptr : &cached.data;
         }
     }
 
@@ -466,6 +466,7 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         AppendEqsContextName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: no EQS manager",
                    QueryName(), name.View());
+        RememberFailedContext(context);
         return nullptr;
     }
 
@@ -474,9 +475,28 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
         AppendEqsContextName(*world_, context, name);
         Log::Error(LogEqs, "Query [{Query}] can't use context {Context}: {Reason}", QueryName(),
                    name.View(), ErrorCodeName(local.Error()));
+        RememberFailedContext(context);
         return nullptr;
     }
 
+    // 값을 내는 동안 같은 형식을 다시 준비하면 끝없이 돈다(사용자 context 실수 — UE도 같다).
+    if (preparingContexts_.Contains(context)) {
+        AppendEqsContextName(*world_, context, name);
+        Log::Error(LogEqs, "Query [{Query}] context {Context} prepares itself", QueryName(),
+                   name.View());
+        return nullptr;
+    }
+
+    if (auto marked = preparingContexts_.TryPushBack(context); !marked) {
+        FailStorage(marked.Error());
+        return nullptr;
+    }
+
+    // 지역 자료에 먼저 계산한 뒤 넣는다(UE 순서 — context가 안에서 다른 context를 준비해 캐시가
+    // 다시 할당돼도 쓰는 자리가 옮겨지지 않는다).
+    EnvQueryContextData provided(rawData.GetAllocator());
+    local.Value()->ProvideContext(*this, provided);
+    (void)preparingContexts_.TryPopBack();
     auto added = contextCache_.TryEmplaceBack(rawData.GetAllocator());
     if (!added) {
         FailStorage(added.Error());
@@ -485,8 +505,19 @@ const EnvQueryContextData* EnvQueryInstance::CachedContextData(const Guid& conte
 
     CachedContext& entry = *added.Value();
     entry.type = context;
-    local.Value()->ProvideContext(*this, entry.data);
+    entry.data.valueType = provided.valueType;
+    entry.data.numValues = provided.numValues;
+    entry.data.navigationData = provided.navigationData;
+    entry.data.rawData = Move(provided.rawData);
     return &entry.data;
+}
+
+void EnvQueryInstance::RememberFailedContext(const Guid& context) noexcept {
+    auto added = contextCache_.TryEmplaceBack(rawData.GetAllocator());
+    if (added) {
+        added.Value()->type = context;
+        added.Value()->failed = true;
+    }
 }
 
 bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& out) noexcept {
@@ -502,6 +533,7 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& 
 
         out.valueType = cached->valueType;
         out.numValues = cached->numValues;
+        out.navigationData = cached->navigationData;
         out.rawData.Clear();
         if (auto copied = out.rawData.TryAppend(cached->rawData.View()); !copied) {
             FailStorage(copied.Error());
@@ -510,7 +542,8 @@ bool EnvQueryInstance::PrepareContext(const Guid& context, EnvQueryContextData& 
         }
     }
 
-    if (out.numValues == 0) {
+    // NavigationData context는 값 없이 고르기 값만 낸다(12.3절).
+    if (out.numValues == 0 && !out.navigationData.HasValue()) {
         String name(rawData.GetAllocator());
         AppendEqsContextName(*world_, context, name);
         const StringView testName =

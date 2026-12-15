@@ -1,4 +1,5 @@
 #include "EditorAssetSourceImpl.h"
+#include "EditorSlotGeneration.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <Base/NumericLimits.h>
@@ -208,6 +209,10 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
         return Result<AssetPrepareHandle>::Failure(ErrorCode::WrongThread);
     }
 
+    if (impl.inListener) {
+        return Result<AssetPrepareHandle>::Failure(ErrorCode::WrongContext);
+    }
+
     // 범위 밖 값은 우선순위 비교를 흐리므로 받지 않는다.
     if (static_cast<uint32>(priority) >= LoadPriorityCount) {
         return Result<AssetPrepareHandle>::Failure(ErrorCode::InvalidArgument);
@@ -274,7 +279,7 @@ Result<AssetPrepareHandle> BeginEditorPrepare(EditorAssetSource::Impl& impl,
     }
 
     EditorPrepareHandleSlot& slot = impl.handles[handleIndex];
-    const uint32 generation = slot.generation + 1 == 0 ? 1 : slot.generation + 1;
+    const uint32 generation = NextEditorSlotGeneration(slot.generation);
     slot = EditorPrepareHandleSlot{};
     slot.generation = generation;
     slot.live = true;
@@ -303,6 +308,8 @@ AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
         status.state = AssetPrepareState::Failed;
         status.error = record.error;
         status.diagnostic = record.diagnostic;
+    } else if (slot.ready) {
+        status.state = AssetPrepareState::Ready;
     }
 
     return status;
@@ -310,6 +317,8 @@ AssetPrepareStatus EditorPrepareStatus(const EditorAssetSource::Impl& impl,
 
 void ReleaseEditorPrepare(EditorAssetSource::Impl& impl, const EditorAssetSourceClient& client,
                           AssetPrepareHandle handle) noexcept {
+    RequireEditorSourceThread(impl);
+    RequireOutsideEditorListener(impl);
     const uint32 recordIndex = RequirePrepareHandle(impl, client, handle).record;
     EditorPrepareHandleSlot& slot = impl.handles[handle.index];
     slot.live = false;
@@ -344,6 +353,7 @@ void DescribeEditorPrepareTables(const EditorAssetSource::Impl& impl,
                                  EditorAssetSourceStats& out) noexcept {
     out = impl.totals;
     out.clients = impl.clients.Size();
+    out.listeners = impl.listenerOrder.Size();
     out.handles = 0;
     out.pendingRecords = 0;
     out.cookedRecords = 0;

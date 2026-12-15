@@ -539,9 +539,10 @@ public:
     // group은 묶음 복제 문맥이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G4 — null이면
     // 묶음 없음). 복제 hook 문맥에 넘기고(값 그래프 본문·override payload의 Soft 값이 묶음 표를
     // 따른다), remap은 group 표와 같고 newId는 그 표의 source 사본 id여야 한다(다르면
-    // InvalidArgument와 Error 로그, 진단 None). 값 그래프 사본이 함께 복사한 에셋을 가리키면
-    // Unsupported(진단 related = 그 사본 id)다: 묶음이 없으면 모든 의존, 묶음이 있으면 값 그래프
-    // 에셋(prefab·레벨) 사본을 가리키는 Hard 의존만(16.39.3절 PA1f3a — 프리팹 기록 전).
+    // InvalidArgument와 Error 로그, 진단 None). 묶음이 없으면 값 그래프 사본이 함께 복사한 에셋을
+    // 가리킬 때 Unsupported(진단 related = 그 사본 id)다. 묶음이 있으면 집합은 거부하지 않고
+    // 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치는 묶음 기록으로 바꾸고, 레벨은
+    // 묶음 레벨 행을 16.39.3절 PA1f3c2까지 hook 오류 Unsupported로 거부한다 — 진단 None).
     //
     // 사용 예:
     //   const PackageAssetRemap remap[] = {{texture, textureCopy}};
@@ -818,10 +819,6 @@ private:
         // 묶음 복제 문맥이다(null이면 묶음 없음 — remap과 같은 표).
         AssetDuplicateGroup* group = nullptr;
     };
-    // remap이 묶음 사본(값 그래프 에셋 — prefab·레벨)으로 바꾼 id인지다(16.39.3절 PA1f3a 거부).
-    // 원본은 열려 있어야 한다(세션이 묶음 원본을 연다 — G2). 오류: 원본이 열리지 않음 NotFound,
-    // 대표 에셋·타입 조회 오류.
-    Result<bool> IsValueGraphCopy(Span<const PackageAssetRemap> remap, AssetId copy) noexcept;
     Result<void> PlanSave(EditorPackageInfo& info, const EditorSaveOptions& options, SavePlan& plan,
                           AssetDiagnostic& diagnostic) noexcept;
     // 파일이 있는 열린 패키지(unsaved 아님)의 대상 경로를 target에 두고 디스크와

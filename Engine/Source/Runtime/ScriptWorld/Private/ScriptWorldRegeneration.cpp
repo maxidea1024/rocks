@@ -1,7 +1,11 @@
 #include "ScriptWorldRegeneration.h"
 #include "ScriptWorldLog.h"
 
+#include <Base/NumericLimits.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Error.h>
+#include <Object/ObjectOrigin.h>
+#include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 
@@ -9,40 +13,52 @@ namespace rocks::detail {
 
 namespace {
 
-// 재생성 묶음의 옛 → 새 객체 한 쌍이다(Actor와 그 root).
-struct WorldRegenerationMove {
-    ObjectHandle from;
-    ObjectHandle to;
-};
+// 실행 중 부분을 새 Actor 목록 끝에 만드는 자리다(AddComponentForRegeneration — 끝을 넘으면 끝).
+constexpr usize AppendRegenerationPosition = NumericLimits<usize>::Max();
 
-struct WorldRegenerationTable {
-    Span<const WorldRegenerationMove> moves;
-};
-
+// 재생성 묶음의 옛 → 새 표다(묶음 밖 객체는 그대로 — 되쓰기와 native handle 옮기기가 handle마다
+// 찾는다).
 ObjectHandle WorldRegenerationRemap(void* user, ObjectHandle old) noexcept {
-    const WorldRegenerationTable& table = *static_cast<const WorldRegenerationTable*>(user);
-    for (const WorldRegenerationMove& move : table.moves) {
-        if (move.from == old) {
-            return move.to;
-        }
+    const auto& moves = *static_cast<const HashMap<ObjectHandle, ObjectHandle>*>(user);
+    const ObjectHandle* fresh = moves.Find(old);
+    return fresh != nullptr ? *fresh : old;
+}
+
+void AddRegenerationFields(ScriptRegenerationRestoreReport& report,
+                           const ActorRegenerationFieldOutcome& fields) noexcept {
+    report.fields += fields.written;
+    report.droppedFields += fields.dropped;
+    report.lostFields += fields.lost;
+}
+
+// 다시 만들지 못한 component 기록의 엔진 필드 수다(버린 수 — 에디터 데이터 빌드만 기록한다).
+uint32 UncarriedRegenerationFields(const ComponentRegenerationRecord& record) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    usize count = record.unrecordedFields;
+    for (const ActorRegenerationFields& fields : record.fields) {
+        count += fields.valueShapes.Size() + fields.referenceShapes.Size();
     }
 
-    return old;
+    return static_cast<uint32>(count);
+#else
+    static_cast<void>(record);
+    return 0;
+#endif
 }
 
 } // namespace
 
 ScriptWorldRegeneration::ScriptWorldRegeneration(Allocator& allocator) noexcept
-    : allocator_(&allocator), records_(allocator) {
+    : allocator_(&allocator), actors_(allocator), components_(allocator), moves_(allocator) {
 }
 
 void ScriptWorldRegeneration::SetWorld(World* world) noexcept {
     world_ = world;
-    records_.Clear();
+    Reset();
 }
 
-ActorRegenerationRecord* ScriptWorldRegeneration::Find(ObjectHandle old) noexcept {
-    for (ActorRegenerationRecord& record : records_) {
+ActorRegenerationRecord* ScriptWorldRegeneration::FindActor(ObjectHandle old) noexcept {
+    for (ActorRegenerationRecord& record : actors_) {
         if (record.actor == old) {
             return &record;
         }
@@ -51,35 +67,109 @@ ActorRegenerationRecord* ScriptWorldRegeneration::Find(ObjectHandle old) noexcep
     return nullptr;
 }
 
+ScriptWorldRegeneration::ComponentEntry*
+ScriptWorldRegeneration::FindComponent(ObjectHandle old) noexcept {
+    for (ComponentEntry& entry : components_) {
+        if (entry.owner.IsNull() && entry.record.component == old) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+ScriptWorldRegeneration::ComponentEntry*
+ScriptWorldRegeneration::FindFreshComponent(ObjectHandle fresh) noexcept {
+    for (ComponentEntry& entry : components_) {
+        if (entry.owner.IsNull() && !entry.fresh.IsNull() && entry.fresh == fresh) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> ScriptWorldRegeneration::CaptureOne(ObjectHandle object) noexcept {
+    ActorRegenerationRecord actor(*allocator_);
+    auto captured = world_->CaptureActorRegeneration(object, actor);
+    if (captured) {
+        static_cast<void>(actors_.TryPushBack(Move(actor))); // 예약했다
+        // 실행 중 component는 새 Actor에 목록 끝으로 다시 만든다(32.62절 c5c3-D4 — runtime이 같은
+        // 목록을 ListRuntimeParts로 부분에 더했다).
+        Array<ObjectHandle> parts(*allocator_);
+        if (auto listed = ListRuntimeComponents(object, parts); !listed) {
+            return listed;
+        }
+
+        for (const ObjectHandle part : parts) {
+            ComponentEntry entry(*allocator_);
+            entry.owner = object;
+            if (auto recorded = world_->CaptureComponentRegeneration(part, entry.record);
+                !recorded) {
+                return recorded;
+            }
+
+            entry.record.position = AppendRegenerationPosition;
+            if (auto pushed = components_.TryPushBack(Move(entry)); !pushed) {
+                return pushed;
+            }
+        }
+
+        return captured;
+    }
+
+    if (captured.Error() != ErrorCode::StaleHandle) {
+        return captured;
+    }
+
+    // Actor가 아니면 실행 중 더한 component다(선언 component는 runtime이 소유 Actor로 바꿔
+    // 넘긴다 — 32.54절 c5c-D1).
+    ComponentEntry entry(*allocator_);
+    captured = world_->CaptureComponentRegeneration(object, entry.record);
+    if (captured) {
+        return components_.TryPushBack(Move(entry));
+    }
+
+    if (captured.Error() == ErrorCode::StaleHandle) {
+        Log::Warning(LogScriptWorld,
+                     "Sparks object #{Object} is neither an Actor nor a component of World "
+                     "{World}; only Actors and components are regenerated by a reload",
+                     object.slot, world_->Name());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return captured;
+}
+
 Result<void> ScriptWorldRegeneration::Capture(Span<const ObjectHandle> objects) noexcept {
-    records_.Clear();
+    Reset();
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!records_.TryReserve(objects.Size())) {
+    // 뿌리 수만큼 예약한다 — Actor의 실행 중 부분 기록은 그 뒤에 늘어난다(TryPushBack).
+    if (!actors_.TryReserve(objects.Size()) || !components_.TryReserve(objects.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     for (const ObjectHandle object : objects) {
-        ActorRegenerationRecord record(*allocator_);
-        if (auto captured = world_->CaptureActorRegeneration(object, record); !captured) {
-            records_.Clear();
-            // 이 World의 Actor가 아니다(선언 component는 runtime이 소유 Actor로 바꿔 넘긴다 —
-            // 실행 중 더한 component는 EI6c5c).
-            if (captured.Error() == ErrorCode::StaleHandle) {
-                Log::Warning(LogScriptWorld,
-                             "Sparks object #{Object} is not an Actor of World {World}; only "
-                             "Actors and their declared components are regenerated by a reload "
-                             "(components added at run time are not yet — EI6c5c)",
-                             object.slot, world_->Name());
-                return Result<void>::Failure(ErrorCode::Unsupported);
-            }
-
+        if (auto captured = CaptureOne(object); !captured) {
+            Reset();
             return captured;
         }
+    }
 
-        static_cast<void>(records_.TryPushBack(Move(record))); // 예약했다
+    // 소유 Actor도 재생성되면 runtime이 그 component를 Actor의 실행 중 부분으로 옮겼어야 한다
+    // (32.62절 c5c3-D7). 단독 항목으로 남았으면 계약 위반이다.
+    for (const ComponentEntry& entry : components_) {
+        if (entry.owner.IsNull() && FindActor(entry.record.actor) != nullptr) {
+            Log::Error(LogScriptWorld,
+                       "Sparks component #{Component} was listed for regeneration on its own "
+                       "although its owning Actor #{Actor} in World {World} is regenerated too",
+                       entry.record.component.slot, entry.record.actor.slot, world_->Name());
+            Reset();
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     return Result<void>::Success();
@@ -90,52 +180,225 @@ Result<void> ScriptWorldRegeneration::End(Span<const ObjectHandle> objects) noex
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    return world_->EndActorsForRegeneration(objects);
+    Array<ObjectHandle> actors(*allocator_);
+    Array<ObjectHandle> components(*allocator_);
+    if (!actors.TryReserve(objects.Size()) || !components.TryReserve(objects.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle object : objects) {
+        if (FindComponent(object) != nullptr) {
+            static_cast<void>(components.TryPushBack(object)); // 예약했다
+        } else {
+            static_cast<void>(actors.TryPushBack(object)); // 예약했다
+        }
+    }
+
+    // component 먼저다(c5c-D3). 두 목록을 함께 먼저 검사하므로 끝나는 component의 hook이 묶음의
+    // Actor에 파괴를 요청해도 Actor 끝내기가 실패하지 않는다(32.61절 c5b5-D1 — 실패면 아무것도
+    // 끝내지 않는다).
+    return world_->EndForRegeneration(actors.View(), components.View());
 }
 
 Result<ObjectHandle> ScriptWorldRegeneration::Spawn(ObjectHandle old) noexcept {
-    const ActorRegenerationRecord* record = Find(old);
-    if (world_ == nullptr || record == nullptr) {
-        return Result<ObjectHandle>::Failure(world_ == nullptr ? ErrorCode::WrongContext
-                                                               : ErrorCode::NotFound);
+    if (world_ == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::WrongContext);
     }
 
-    return world_->SpawnActorForRegeneration(record->type, *record);
+    if (ComponentEntry* entry = FindComponent(old); entry != nullptr) {
+        // 기록한 자리는 끝내기 전 목록 번호다. 지금 목록에는 같은 Actor에서 같이 끝냈고 아직
+        // 만들지 않은(또는 잃은) 앞 component가 없으므로 그 수만큼 줄인다 — runtime이 어떤 순서로
+        // 만들어도 원래 순서가 된다(World.h AddComponentForRegeneration).
+        const usize recorded = entry->record.position;
+        usize position = recorded;
+        for (const ComponentEntry& other : components_) {
+            if (&other != entry && other.owner.IsNull() &&
+                other.record.actor == entry->record.actor && other.fresh.IsNull() &&
+                other.record.position < recorded) {
+                --position;
+            }
+        }
+
+        entry->record.position = position;
+        auto added = world_->AddComponentForRegeneration(entry->record.actor, entry->record.type,
+                                                         entry->record);
+        entry->record.position = recorded;
+        if (added) {
+            entry->fresh = added.Value();
+        }
+
+        return added;
+    }
+
+    const ActorRegenerationRecord* record = FindActor(old);
+    if (record == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    auto spawned = world_->SpawnActorForRegeneration(record->type, *record);
+    if (!spawned) {
+        return spawned;
+    }
+
+    // 실행 중 부분을 옛 목록 순서로 새 Actor 목록 끝에 만든다(hook은 FinishSpawning). 실패는 그
+    // 부분만 잃는다 — runtime이 버린 부분으로 센다(32.62절 c5c3-D4).
+    for (ComponentEntry& entry : components_) {
+        if (entry.owner != old) {
+            continue;
+        }
+
+        entry.fresh = ObjectHandle{};
+        auto added =
+            world_->AddComponentForRegeneration(spawned.Value(), entry.record.type, entry.record);
+        if (!added) {
+            Log::Error(LogScriptWorld,
+                       "Component #{Component} added at run time to regenerated Actor #{Actor} "
+                       "could not be made again on the new Actor in World {World} ({Error}); it "
+                       "is dropped",
+                       entry.record.component.slot, old.slot, world_->Name(),
+                       ErrorCodeName(added.Error()));
+            continue;
+        }
+
+        entry.fresh = added.Value();
+    }
+
+    return spawned;
+}
+
+void ScriptWorldRegeneration::ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept {
+    if (world_ == nullptr || pairs.IsEmpty()) {
+        return;
+    }
+
+    auto built = BuildMoves(pairs);
+    auto remapped = built ? world_->RemapRegeneratedHandles(&WorldRegenerationRemap, &moves_)
+                          : Result<uint32>::Failure(built.Error());
+    if (!remapped) {
+        Log::Error(LogScriptWorld,
+                   "Native handles to regenerated objects in World {World} were not moved to the "
+                   "new objects ({Error}); they still point at the ended objects",
+                   world_->Name(), ErrorCodeName(remapped.Error()));
+    }
+}
+
+ObjectHandle ScriptWorldRegeneration::FreshRuntimePart(ObjectHandle oldPart) noexcept {
+    for (const ComponentEntry& entry : components_) {
+        if (!entry.owner.IsNull() && entry.record.component == oldPart) {
+            return entry.fresh;
+        }
+    }
+
+    return ObjectHandle{};
+}
+
+Result<void> ScriptWorldRegeneration::ListRuntimeParts(ObjectHandle root,
+                                                       Array<ObjectHandle>& parts) noexcept {
+    return world_ == nullptr ? Result<void>::Success() : ListRuntimeComponents(root, parts);
+}
+
+Result<void> ScriptWorldRegeneration::ListRuntimeComponents(ObjectHandle actor,
+                                                            Array<ObjectHandle>& parts) noexcept {
+    Array<ObjectHandle> listed(*allocator_);
+    auto read = world_->With<Actor>(actor, [&listed](Actor& owner) noexcept {
+        for (const ObjectHandle component : owner.Components()) {
+            if (auto pushed = listed.TryPushBack(component); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    });
+    if (!read) {
+        // Actor가 아니면(component 뿌리·다른 World) 실행 중 부분이 없다.
+        const ErrorCode error = read.Error();
+        return error == ErrorCode::TypeMismatch || error == ErrorCode::StaleHandle
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(error);
+    }
+
+    for (const ObjectHandle component : listed) {
+        if (component.IsNull()) {
+            continue;
+        }
+
+        auto origin = world_->Objects().GetOrigin(world_->Access(), component);
+        if (!origin) {
+            return Result<void>::Failure(origin.Error());
+        }
+
+        // 선언 subobject는 Actor graph 재생성이 새 Actor 생성으로 다시 만든다(c5-D4).
+        if (origin.Value() == ObjectOrigin::ClassSubobject) {
+            continue;
+        }
+
+        auto state = world_->GetComponentState(component);
+        if (!state) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        if (state.Value() == ComponentState::PendingDestroy) {
+            continue;
+        }
+
+        if (auto pushed = parts.TryPushBack(component); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ScriptWorldRegeneration::Restore(ObjectHandle old, ObjectHandle fresh,
                                               Span<const ScriptRegenerationPair> pairs,
                                               ScriptRegenerationRestoreReport& report) noexcept {
-    ActorRegenerationRecord* record = Find(old);
-    if (world_ == nullptr || record == nullptr) {
-        return Result<void>::Failure(world_ == nullptr ? ErrorCode::WrongContext
-                                                       : ErrorCode::NotFound);
+    if (world_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    // 옮김 표: 묶음의 옛 Actor → 새 Actor, 옛 root → 새 root(둘 다 있으면).
-    Array<WorldRegenerationMove> moves(*allocator_);
-    if (!moves.TryReserve(pairs.Size() * 2)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    ActorRegenerationRecord* actor = FindActor(old);
+    ComponentEntry* component = FindComponent(old);
+    if (actor == nullptr && component == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    for (const ScriptRegenerationPair& pair : pairs) {
-        static_cast<void>(moves.TryPushBack(WorldRegenerationMove{pair.old, pair.fresh}));
-        const ActorRegenerationRecord* other = Find(pair.old);
-        auto root = world_->With<Actor>(
-            pair.fresh, [](Actor& actor) noexcept { return actor.RootComponent(); });
-        if (other != nullptr && !other->root.IsNull() && root && !root.Value().IsNull()) {
-            static_cast<void>(moves.TryPushBack(WorldRegenerationMove{other->root, root.Value()}));
+    if (auto built = BuildMoves(pairs); !built) {
+        return Result<void>::Failure(built.Error());
+    }
+
+    ActorRegenerationFieldOutcome fields;
+    auto restored = component != nullptr
+                        ? world_->RestoreComponentRegeneration(
+                              fresh, component->record, &WorldRegenerationRemap, &moves_, &fields)
+                        : world_->RestoreActorRegeneration(fresh, *actor, &WorldRegenerationRemap,
+                                                           &moves_, &fields);
+    AddRegenerationFields(report, fields);
+    if (!restored || component != nullptr) {
+        return restored;
+    }
+
+    // Actor의 실행 중 부분을 되쓴다(32.62절 c5c3-D5 — 실패는 그 Actor 실패다). 다시 만들지 못한
+    // 부분의 엔진 필드는 버린 수다.
+    for (ComponentEntry& entry : components_) {
+        if (entry.owner != old) {
+            continue;
+        }
+
+        if (entry.fresh.IsNull()) {
+            report.droppedFields += UncarriedRegenerationFields(entry.record);
+            continue;
+        }
+
+        ActorRegenerationFieldOutcome partFields;
+        auto part = world_->RestoreComponentRegeneration(
+            entry.fresh, entry.record, &WorldRegenerationRemap, &moves_, &partFields);
+        AddRegenerationFields(report, partFields);
+        if (!part) {
+            return part;
         }
     }
 
-    WorldRegenerationTable table{moves.View()};
-    ActorRegenerationFieldOutcome fields;
-    auto restored =
-        world_->RestoreActorRegeneration(fresh, *record, &WorldRegenerationRemap, &table, &fields);
-    report.fields += fields.written;
-    report.droppedFields += fields.dropped;
-    report.lostFields += fields.lost;
-    return restored;
+    return Result<void>::Success();
 }
 
 Result<void> ScriptWorldRegeneration::Finish(ObjectHandle fresh) noexcept {
@@ -143,7 +406,11 @@ Result<void> ScriptWorldRegeneration::Finish(ObjectHandle fresh) noexcept {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    // 실패하면 World가 새 Actor를 Spawn 실패처럼 정리한다(FinishSpawning).
+    // 실패하면 World가 새 객체를 생성 실패처럼 정리한다(FinishSpawning·AddComponent).
+    if (FindFreshComponent(fresh) != nullptr) {
+        return world_->FinishComponentRegeneration(fresh);
+    }
+
     return world_->FinishSpawning(fresh);
 }
 
@@ -152,8 +419,21 @@ void ScriptWorldRegeneration::Discard(ObjectHandle fresh) noexcept {
         return;
     }
 
-    if (auto ended = world_->EndActorsForRegeneration(Span<const ObjectHandle>(&fresh, 1));
-        !ended) {
+    const Span<const ObjectHandle> single(&fresh, 1);
+    if (ComponentEntry* entry = FindFreshComponent(fresh); entry != nullptr) {
+        // 버린 component는 목록에 없다(뒤에 만드는 같은 Actor component의 자리 계산 — Spawn).
+        entry->fresh = ObjectHandle{};
+        if (auto ended = world_->EndComponentsForRegeneration(single); !ended) {
+            Log::Error(LogScriptWorld,
+                       "A regenerated component #{Component} that could not be finished was not "
+                       "ended ({Error}); it stays constructed in World {World}",
+                       fresh.slot, ErrorCodeName(ended.Error()), world_->Name());
+        }
+
+        return;
+    }
+
+    if (auto ended = world_->EndActorsForRegeneration(single); !ended) {
         Log::Error(LogScriptWorld,
                    "A regenerated Actor #{Actor} that could not be finished was not ended "
                    "({Error}); it stays constructed in World {World}",
@@ -161,8 +441,64 @@ void ScriptWorldRegeneration::Discard(ObjectHandle fresh) noexcept {
     }
 }
 
+Result<void>
+ScriptWorldRegeneration::BuildMoves(Span<const ScriptRegenerationPair> pairs) noexcept {
+    // 같은 버퍼·수라도 내용이 다르면(runtime이 다시 채웠다) 다시 만든다 — 쌍마다 표를 확인한다
+    // (28장 32.67절 c5d3-D3, runtime의 목록 불변식에 기대지 않는다).
+    if (movesReady_ && movesFrom_ == pairs.Data() && movesCount_ == pairs.Size()) {
+        bool same = true;
+        for (usize at = 0; same && at < pairs.Size(); ++at) {
+            const ObjectHandle* fresh = moves_.Find(pairs[at].old);
+            same = fresh != nullptr && *fresh == pairs[at].fresh;
+        }
+
+        if (same) {
+            return Result<void>::Success();
+        }
+    }
+
+    // 옮김 표: 묶음의 옛 객체 → 새 객체(Actor·component·선언·실행 중 부분), 그다음 짝 없는 옛
+    // Actor root → 새 root(옛 root가 묶음의 쌍이면 그 쌍이 맞다).
+    movesReady_ = false;
+    moves_.Clear();
+    if (auto reserved = moves_.Reserve(pairs.Size() * 2); !reserved) {
+        return Result<void>::Failure(reserved.Error());
+    }
+
+    for (const ScriptRegenerationPair& pair : pairs) {
+        if (auto inserted = moves_.Insert(pair.old, pair.fresh); !inserted) {
+            return Result<void>::Failure(inserted.Error());
+        }
+    }
+
+    for (const ScriptRegenerationPair& pair : pairs) {
+        const ActorRegenerationRecord* other = FindActor(pair.old);
+        if (other == nullptr || other->root.IsNull() || moves_.Find(other->root) != nullptr) {
+            continue;
+        }
+
+        auto root = world_->With<Actor>(
+            pair.fresh, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        if (root && !root.Value().IsNull()) {
+            if (auto inserted = moves_.Insert(other->root, root.Value()); !inserted) {
+                return Result<void>::Failure(inserted.Error());
+            }
+        }
+    }
+
+    movesFrom_ = pairs.Data();
+    movesCount_ = pairs.Size();
+    movesReady_ = true;
+    return Result<void>::Success();
+}
+
 void ScriptWorldRegeneration::Reset() noexcept {
-    records_.Clear();
+    actors_.Clear();
+    components_.Clear();
+    moves_.Clear();
+    movesFrom_ = nullptr;
+    movesCount_ = 0;
+    movesReady_ = false;
 }
 
 } // namespace rocks::detail

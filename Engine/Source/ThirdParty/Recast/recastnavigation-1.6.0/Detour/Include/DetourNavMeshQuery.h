@@ -426,6 +426,23 @@ public:
 									  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
 									  const int maxResult) const;
 
+	/// ROCKS: Floods the polygons whose path distance from the center is within @p pathDistance into the main node
+	/// pool (Unreal Engine findPolysInPathDistance, Docs/Design/Navigation 3.7.2 ND54); read the result with
+	/// #getNodePool. A node's position is the center for the start node and the middle of the portal it was entered
+	/// through when it was opened; its total is the distance along those positions. A neighbour that passes the
+	/// filter is reached when its portal is within @p pathDistance (2D) of the center. It is opened (DT_NODE_OPEN,
+	/// later DT_NODE_CLOSED) when its total is below @p pathDistance; otherwise it keeps flags 0 and total 0 like
+	/// Unreal Engine, and its cost and position hold the smallest rejected distance and the portal middle of that
+	/// attempt (Rocks).
+	///  @param[in]     startRef        The polygon the search starts from.
+	///  @param[in]     centerPos       The center of the search. [(x, y, z)]
+	///  @param[in]     pathDistance    The path distance limit. [Limit: > 0]
+	///  @param[in]     filter          The polygon filter to apply to the query.
+	/// @returns The status flags for the query; #DT_OUT_OF_NODES when the node pool did not hold every reached
+	/// polygon.
+	dtStatus findPolysWithinPathDistance(dtPolyRef startRef, const float* centerPos, const float pathDistance,
+										 const dtQueryFilter* filter) const;
+
 	/// Moves from the start to the end position constrained to the navigation mesh.
 	///  @param[in]		startRef		The reference id of the start polygon.
 	///  @param[in]		startPos		A position of the mover within the start polygon. [(x, y, x)]

@@ -165,6 +165,14 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "unknown view mode";
     }
 
+    // Wireframe 배경(42.5c절 RN6c)이다.
+    const LinearColor& background = desc.wireframeBackground;
+    if (!(background.r >= 0.0f) || !(background.g >= 0.0f) || !(background.b >= 0.0f) ||
+        !math::IsFinite(background.r) || !math::IsFinite(background.g) ||
+        !math::IsFinite(background.b)) {
+        return "wireframe background is negative or not finite";
+    }
+
     if (desc.post.pathTracingSamplesPerPixel == 0) {
         return "path tracing samples per pixel is zero";
     }
@@ -209,6 +217,8 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
         desc.viewMode != RenderViewMode::Unlit && desc.viewMode != RenderViewMode::Wireframe;
     view.postProcessing = view.lighting;
     view.directLighting = view.lighting && desc.viewMode != RenderViewMode::Reflections;
+    view.wireframe = desc.viewMode == RenderViewMode::Wireframe;
+    view.wireframeBackground = desc.wireframeBackground;
     if (!view.lighting) {
         view.post.ambientOcclusionIntensity = 0.0f;
         view.post.screenSpaceReflectionIntensity = 0.0f;

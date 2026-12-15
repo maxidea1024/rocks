@@ -28,6 +28,7 @@ void PathCursor::MarkAddedElementWritten() noexcept {
 
 bool PathCursor::AcceptsReadOnlyWrites() const noexcept {
     return restoreWrites_ || loadRestore_ || root_ == PathTarget::Kind::Staged ||
+           root_ == PathTarget::Kind::Raw ||
            (root_ == PathTarget::Kind::Detached && rootBox_->acceptsReadOnly_) ||
            (root_ == PathTarget::Kind::Struct && target_.AcceptsReadOnlyWrites());
 }

@@ -7,6 +7,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/StringView.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
 #include <TargetProfiles/TargetProfile.h>
@@ -26,13 +27,17 @@
 //   config.engineConfigDirectory = engineConfig; config.projectConfigDirectory = projectConfig;
 //   EditorAssetSource source;
 //   if (auto ready = source.Initialize(config); !ready) { ... }   // Busy: 다른 에디터가 루트를 씀
+//   auto token = source.AddListener(listener);                    // 구독자는 client보다 먼저
 //   auto client = source.CreateClient();                          // AssetManager마다 하나
 //   ...
 //   source.DestroyClient(*client.Value());                        // AssetManager가 끝난 뒤
+//   source.RemoveListener(token.Value());
 //
 // 스레드: 공개 함수는 Initialize한 스레드에서만 부른다. Result를 돌려주는 함수는 다른 스레드면
-// WrongThread, 그 밖(DestroyClient·접근자)은 platform::Fatal이다(Game 스레드).
-// 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다. client가 남았는데 원천을 파괴하면
+// WrongThread, 그 밖(DestroyClient·접근자)은 platform::Fatal이다(Game 스레드). listener 호출
+// 중에는 상태 변경 Result 함수(Tick·CreateClient·AddListener)가 WrongContext, DestroyClient·
+// RemoveListener가 platform::Fatal이다(22.4.1 재진입 — 읽기 함수는 된다).
+// 수명: 설정이 가리키는 것은 모두 원천보다 오래 산다. client나 listener가 남았는데 원천을 파괴하면
 // platform::Fatal이다.
 namespace rocks {
 
@@ -110,6 +115,15 @@ struct EditorAssetSourceStats {
     uint64 lastCooked = 0;
     uint64 lastReused = 0;
     uint64 lastNanoseconds = 0;
+    // 누계: client 넘기기의 sink AddEntries 성공 수와 Draining 미룸 수(기록·Pump마다)다(AS5d3).
+    uint64 deliveries = 0;
+    uint64 deferredDeliveries = 0;
+    // 지금 붙은 listener 수다(AS5e1).
+    usize listeners = 0;
+    // OnPrepared 호출에 걸린 ns다(설정 시계 — 마지막 준비와 누계). lastNanoseconds는 이 시간을
+    // 뺀 쿠킹 시간이다.
+    uint64 lastListenerNanoseconds = 0;
+    uint64 listenerNanoseconds = 0;
 };
 
 // 기록 파일 이름이다(원천 루트 바로 아래).
@@ -119,8 +133,9 @@ class ROCKS_EDITORASSETSOURCE_API EditorAssetSource final {
 public:
     EditorAssetSource() noexcept;
     // 쿠킹 루트 잠금을 풀고 원천 패키지 집합을 파괴한다. Initialize한 원천을 다른 스레드에서
-    // 파괴하거나 client가 남았으면 platform::Fatal이다("EditorAssetSource destroyed while {Count}
-    // clients remain").
+    // 파괴하거나 client가 남았거나("EditorAssetSource destroyed while {Count} clients remain")
+    // listener가 남았으면("EditorAssetSource destroyed while {Count} listeners remain")
+    // platform::Fatal이다.
     ~EditorAssetSource();
     EditorAssetSource(const EditorAssetSource&) = delete;
     EditorAssetSource& operator=(const EditorAssetSource&) = delete;
@@ -141,13 +156,29 @@ public:
 
     bool IsInitialized() const noexcept;
 
+    // 준비·항목 변화 listener를 더한다(22.4.1 AS5e1). listener는 원천보다 오래 살거나
+    // RemoveListener로 먼저 뗀다. 부르는 순서는 더한 순서다. 오류(순서대로): Initialize 전
+    // InvalidArgument, 다른 스레드 WrongThread, listener 안 WrongContext, 성공한 CreateClient가
+    // 한 번이라도 있었으면 InvalidArgument와 Error 로그("EditorAssetSource listeners must be added
+    // before the first client" — 모든 client를 파괴한 뒤도), 같은 listener가 이미 있으면
+    // AlreadyExists, 할당 실패.
+    Result<EditorAssetSourceListenerToken>
+    AddListener(EditorAssetSourceListener& listener) noexcept;
+
+    // listener를 뗀다. 남은 client가 있으면 그 client들의 파괴 removed는 받지 않는다. 계약 위반은
+    // platform::Fatal이다: Initialize 전, 다른 스레드, listener 안, 모르는 토큰(빈 값·범위 밖·지난
+    // 세대).
+    void RemoveListener(EditorAssetSourceListenerToken token) noexcept;
+
     // AssetManager 하나의 준비자 client를 만든다(원천이 소유 — DestroyClient로 놓는다). 오류:
-    // Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 할당 실패.
+    // Initialize 전 InvalidArgument, 다른 스레드 WrongThread, listener 안 WrongContext, 할당 실패.
     Result<EditorAssetSourceClient*> CreateClient() noexcept;
 
-    // client를 파괴한다(그 client를 쓰는 AssetManager가 먼저 끝나야 한다). 계약 위반은
-    // platform::Fatal이다: 그 client의 handle이 남음("EditorAssetSourceClient destroyed while
-    // {Count} prepare handles remain"), 이 원천의 client가 아님, 다른 스레드.
+    // client를 파괴한다(그 client를 쓰는 AssetManager가 먼저 끝나야 한다). listener가 있고 그
+    // client가 넘긴 항목이 있으면 그 전부를 removed로 OnEntriesChanged를 부른 뒤 놓는다(할당
+    // 없음). 계약 위반은 platform::Fatal이다: 그 client의 handle이 남음("EditorAssetSourceClient
+    // destroyed while {Count} prepare handles remain"), 이 원천의 client가 아님, 다른 스레드,
+    // listener 안.
     void DestroyClient(EditorAssetSourceClient& client) noexcept;
 
     // Pending 준비 기록 하나를 쿠킹한다(없으면 무동작 — 셸이 프레임마다 부른다). 고르는 순서는 기록
@@ -157,9 +188,11 @@ public:
     //   실패·색인 낡음은 기록 전체)는 그 handle·기록의 Failed이고 Tick 오류가 아니다(Status로
     //   본다).
     // - 기록 파일 쓰기 실패는 Warning 로그이고 준비는 계속된다.
-    // 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, 쿠킹 뒤 열린 패키지 닫기
-    // 실패(그 오류 — 원천은 고장 상태가 되어 이후 Tick·Begin이 같은 오류로 실패하고 남은 Pending
-    // 기록은 Failed다. 복구는 원천 재생성이다).
+    // - 기록이 Cooked가 되면 listener OnPrepared를 부른다(닫기 전 — 걸린 시간은 쿠킹 시간과 따로
+    //   lastListenerNanoseconds에 센다).
+    // 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread, listener 안 WrongContext, 쿠킹
+    // 뒤 열린 패키지 닫기 실패(그 오류 — 원천은 고장 상태가 되어 이후 Tick·Begin이 같은 오류로
+    // 실패하고 남은 Pending 기록은 Failed다. 복구는 원천 재생성이다).
     Result<void> Tick() noexcept;
 
     // 원천 상태를 out에 채운다. 오류: Initialize 전 InvalidArgument, 다른 스레드 WrongThread.

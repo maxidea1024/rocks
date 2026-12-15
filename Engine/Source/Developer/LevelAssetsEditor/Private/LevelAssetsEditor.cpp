@@ -301,7 +301,7 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         for (const LevelEntityLevel& row : value.Value()->entityLevels) {
             (void)rowEntities.TryPushBack(row.entity);
             // 다른 레벨 값의 대상 레벨이 묶음에 있으면 그 레벨 사본의 Entity로 바꿔야 한다 — 레벨
-            // 기록(16.39.2절 G9, PA1f3c) 전에는 받지 않는다.
+            // 기록(16.39.2절 G9, PA1f3c2) 전에는 받지 않는다.
             if (context.group != nullptr && !context.group->CopyOf(row.level.asset).IsNull()) {
                 Log::Error(LogLevelDuplicate,
                            "Level {Level} references actors of level {Target}, which is copied "
@@ -318,7 +318,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     }
 
     // 배치 hook의 원형 조회 표(Prefab 14.9절): 원본 레벨이 연 Hard 의존 대표 객체(못 연 의존은 null
-    // 칸 — 표에 없다).
+    // 칸 — 표에 없다. 묶음 복제에서 그 대상이 묶음 prefab이면 배치 hook이 원형을 못 찾아 실패한다 —
+    // Prefab 16.39.2절 G9 PA1f3c1).
     // 원본 자신을 가리키는 Soft 값은 사본 id로 쓴다(평범한 복제 — 원소 하나인 표). 묶음 복제는
     // 묶음 표 전체다.
     const PackageAssetRemap selfRewrite[] = {{original, context.asset}};
@@ -347,7 +348,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
             return Result<void>::Failure(pointer.Error());
         }
 
-        if (!remap.assets.TryPushBack(DuplicateAsset{pointer.Value()->Id(), reference})) {
+        const AssetId target = pointer.Value()->Id();
+        if (!remap.assets.TryPushBack(DuplicateAsset{target, reference})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -359,6 +361,8 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
     assets.find = &FindDuplicateAsset;
     assets.softAsset = &RemapDuplicateSoftAsset;
     assets.user = &remap;
+    // 묶음 복제면 배치 hook이 묶음 prefab 사본의 기록을 따른다(Prefab 16.39.2절 G9 PA1f3c1).
+    assets.group = context.group;
 
     auto bytes = sink.ReadBulk(body);
     if (!bytes) {

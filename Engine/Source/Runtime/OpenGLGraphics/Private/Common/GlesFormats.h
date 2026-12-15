@@ -66,6 +66,9 @@ struct GlesFeatures {
     bool srgbWriteControl = false;
     // 깊이 clamp(GL_EXT_depth_clamp, UE OpenGLES.cpp:185와 같은 판정)다.
     bool depthClamp = false;
+    // ES context의 polygon mode(GL_NV_polygon_mode, glPolygonModeNV — Renderer 42.5c절 RN6c)다.
+    // 데스크톱 core context는 glPolygonMode가 core라 보지 않는다.
+    bool polygonModeNV = false;
     // 깊이 bias 상한(GL_EXT_polygon_offset_clamp, glPolygonOffsetClampEXT)이다.
     bool polygonOffsetClamp = false;
     // dual-source 블렌드다: 데스크톱 core context는 GL 3.3 core(GL_ARB_blend_func_extended), ES

@@ -224,8 +224,9 @@ public:
     // 같은 id로 — 사본끼리의 참조가 다시 맞는다). 실패하면 이번에 만든 사본을 모두 되돌리고(이번
     // 사본들이 서로의 peers다) 기록 없이 그 오류다(report.path = 실패한 원본, report.diagnostic,
     // report.copied 빔). 사본의 단계를 기록하지 못하면 그 사본을 바로 지우고 실패(OutOfMemory)로
-    // 되돌린다. 레벨·prefab(값 그래프 본문) 사본이 함께 복사한 다른 에셋을 참조하면 Unsupported다
-    // (본문 안 참조는 아직 고치지 못한다 — PA1f3, diagnostic.related = 그 사본 id). 되돌리기가
+    // 되돌린다. 레벨 사본이 함께 복사한 레벨의 Actor를 가리키면 Unsupported다(레벨 복제 hook —
+    // Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.3절 PA1f3c2 전). prefab 사본의 본문·구성
+    // 참조와 레벨 사본의 prefab 배치는 묶음 사본을 따른다. 되돌리기가
     // 실패하면 Error 로그(원인 진단·경로)를 남기고 되돌리지 못한 사본을 report.copied에,
     // report.recorded를 참으로 둔다(그 단계는 기록 하나로 남아 undo로 지운다). 성공하면
     // report.copied가 사본(항목 차례)이다.

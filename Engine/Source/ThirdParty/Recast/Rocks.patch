@@ -1,5 +1,5 @@
 diff --git a/Detour/Include/DetourNavMeshQuery.h b/Detour/Include/DetourNavMeshQuery.h
-index 101b3c8..754e446 100644
+index 101b3c8..9913448 100644
 --- a/Detour/Include/DetourNavMeshQuery.h
 +++ b/Detour/Include/DetourNavMeshQuery.h
 @@ -192,6 +192,22 @@ public:
@@ -42,7 +42,7 @@ index 101b3c8..754e446 100644
  	/// Updates an in-progress sliced path query.
  	///  @param[in]		maxIter		The maximum number of iterations to perform.
  	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
-@@ -375,6 +401,31 @@ public:
+@@ -375,6 +401,48 @@ public:
  									dtPolyRef* resultRef, dtPolyRef* resultParent,
  									int* resultCount, const int maxResult) const;
  
@@ -71,10 +71,27 @@ index 101b3c8..754e446 100644
 +									  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
 +									  const int maxResult) const;
 +
++	/// ROCKS: Floods the polygons whose path distance from the center is within @p pathDistance into the main node
++	/// pool (Unreal Engine findPolysInPathDistance, Docs/Design/Navigation 3.7.2 ND54); read the result with
++	/// #getNodePool. A node's position is the center for the start node and the middle of the portal it was entered
++	/// through when it was opened; its total is the distance along those positions. A neighbour that passes the
++	/// filter is reached when its portal is within @p pathDistance (2D) of the center. It is opened (DT_NODE_OPEN,
++	/// later DT_NODE_CLOSED) when its total is below @p pathDistance; otherwise it keeps flags 0 and total 0 like
++	/// Unreal Engine, and its cost and position hold the smallest rejected distance and the portal middle of that
++	/// attempt (Rocks).
++	///  @param[in]     startRef        The polygon the search starts from.
++	///  @param[in]     centerPos       The center of the search. [(x, y, z)]
++	///  @param[in]     pathDistance    The path distance limit. [Limit: > 0]
++	///  @param[in]     filter          The polygon filter to apply to the query.
++	/// @returns The status flags for the query; #DT_OUT_OF_NODES when the node pool did not hold every reached
++	/// polygon.
++	dtStatus findPolysWithinPathDistance(dtPolyRef startRef, const float* centerPos, const float pathDistance,
++										 const dtQueryFilter* filter) const;
++
  	/// Moves from the start to the end position constrained to the navigation mesh.
  	///  @param[in]		startRef		The reference id of the start polygon.
  	///  @param[in]		startPos		A position of the mover within the start polygon. [(x, y, x)]
-@@ -520,6 +571,11 @@ public:
+@@ -520,6 +588,11 @@ public:
  	/// @return The navigation mesh the query object is using.
  	const dtNavMesh* getAttachedNavMesh() const { return m_nav; }
  
@@ -86,7 +103,7 @@ index 101b3c8..754e446 100644
  	/// @}
  	
  private:
-@@ -532,8 +588,6 @@ private:
+@@ -532,8 +605,6 @@ private:
  							 const dtQueryFilter* filter, dtPolyQuery* query) const;
  
  	/// Returns portal points between two polygons.
@@ -95,7 +112,7 @@ index 101b3c8..754e446 100644
  	dtStatus getPortalPoints(dtPolyRef from, const dtPoly* fromPoly, const dtMeshTile* fromTile,
  							 dtPolyRef to, const dtPoly* toPoly, const dtMeshTile* toTile,
  							 float* left, float* right) const;
-@@ -569,6 +623,8 @@ private:
+@@ -569,6 +640,8 @@ private:
  		const dtQueryFilter* filter;
  		unsigned int options;
  		float raycastLimitSqr;
@@ -119,7 +136,7 @@ index 2240526..6fceb20 100644
  	m_nextFree = 0;
  	for (int i = m_maxTiles-1; i >= 0; --i)
 diff --git a/Detour/Source/DetourNavMeshQuery.cpp b/Detour/Source/DetourNavMeshQuery.cpp
-index cebe26b..e2f1623 100644
+index cebe26b..20c1946 100644
 --- a/Detour/Source/DetourNavMeshQuery.cpp
 +++ b/Detour/Source/DetourNavMeshQuery.cpp
 @@ -974,6 +974,17 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
@@ -255,7 +272,7 @@ index cebe26b..e2f1623 100644
  			
  			// Add or update the node.
  			neighbourNode->pidx = foundShortCut ? bestNode->pidx : m_nodePool->getNodeIdx(bestNode);
-@@ -3271,6 +3307,226 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
+@@ -3271,6 +3307,352 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
  	return status;
  }
  
@@ -476,6 +493,132 @@ index cebe26b..e2f1623 100644
 +	}
 +
 +	*neiCount = n;
++	return status;
++}
++
++dtStatus dtNavMeshQuery::findPolysWithinPathDistance(dtPolyRef startRef, const float* centerPos,
++													 const float pathDistance, const dtQueryFilter* filter) const
++{
++	dtAssert(m_nav);
++	dtAssert(m_nodePool);
++	dtAssert(m_openList);
++
++	if (!m_nav->isValidPolyRef(startRef) ||
++		!centerPos || !dtVisfinite(centerPos) ||
++		!(pathDistance > 0) || !dtMathIsfinite(pathDistance) ||
++		!filter)
++	{
++		return DT_FAILURE | DT_INVALID_PARAM;
++	}
++
++	m_nodePool->clear();
++	m_openList->clear();
++
++	dtNode* startNode = m_nodePool->getNode(startRef);
++	dtVcopy(startNode->pos, centerPos);
++	startNode->pidx = 0;
++	startNode->cost = 0;
++	startNode->total = 0;
++	startNode->id = startRef;
++	startNode->flags = DT_NODE_OPEN;
++	m_openList->push(startNode);
++
++	dtStatus status = DT_SUCCESS;
++	const float pathDistanceSqr = dtSqr(pathDistance);
++
++	while (!m_openList->empty())
++	{
++		dtNode* bestNode = m_openList->pop();
++		bestNode->flags &= ~DT_NODE_OPEN;
++		bestNode->flags |= DT_NODE_CLOSED;
++
++		const dtPolyRef bestRef = bestNode->id;
++		const dtMeshTile* bestTile = 0;
++		const dtPoly* bestPoly = 0;
++		m_nav->getTileAndPolyByRefUnsafe(bestRef, &bestTile, &bestPoly);
++
++		dtPolyRef parentRef = 0;
++		if (bestNode->pidx)
++			parentRef = m_nodePool->getNodeAtIdx(bestNode->pidx)->id;
++
++		for (unsigned int i = bestPoly->firstLink; i != DT_NULL_LINK; i = bestTile->links[i].next)
++		{
++			const dtLink* link = &bestTile->links[i];
++			const dtPolyRef neighbourRef = link->ref;
++			// Skip invalid neighbours and do not follow back to parent.
++			if (!neighbourRef || neighbourRef == parentRef)
++				continue;
++
++			const dtMeshTile* neighbourTile = 0;
++			const dtPoly* neighbourPoly = 0;
++			m_nav->getTileAndPolyByRefUnsafe(neighbourRef, &neighbourTile, &neighbourPoly);
++
++			if (!filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
++				continue;
++
++			float va[3], vb[3];
++			if (dtStatusFailed(getPortalPoints(bestRef, bestPoly, bestTile, neighbourRef, neighbourPoly,
++											   neighbourTile, va, vb)))
++				continue;
++
++			// The portal must touch the search circle.
++			float tseg = 0;
++			if (dtDistancePtSegSqr2D(centerPos, va, vb, tseg) > pathDistanceSqr)
++				continue;
++
++			dtNode* neighbourNode = m_nodePool->getNode(neighbourRef);
++			if (!neighbourNode)
++			{
++				status |= DT_OUT_OF_NODES;
++				continue;
++			}
++
++			if (neighbourNode->flags & DT_NODE_CLOSED)
++				continue;
++
++			// Until the node is opened its position is the middle of the portal of this attempt (Unreal Engine
++			// rewrites it on every attempt).
++			float position[3];
++			if (neighbourNode->flags == 0)
++				dtVlerp(position, va, vb, 0.5f);
++			else
++				dtVcopy(position, neighbourNode->pos);
++
++			const float total = bestNode->total + dtVdist(bestNode->pos, position);
++
++			// The node is already in open list and the new result is worse, skip.
++			if ((neighbourNode->flags & DT_NODE_OPEN) && total >= neighbourNode->total)
++				continue;
++
++			if (dtSqr(total) >= pathDistanceSqr)
++			{
++				// A node that was never opened keeps the smallest rejected distance in cost and the position of
++				// that attempt (a fresh node has cost 0; Unreal Engine keeps no distance).
++				if (neighbourNode->flags == 0 && (neighbourNode->cost == 0 || total < neighbourNode->cost))
++				{
++					neighbourNode->cost = total;
++					dtVcopy(neighbourNode->pos, position);
++				}
++				continue;
++			}
++
++			neighbourNode->id = neighbourRef;
++			dtVcopy(neighbourNode->pos, position);
++			neighbourNode->pidx = m_nodePool->getNodeIdx(bestNode);
++			neighbourNode->total = total;
++
++			if (neighbourNode->flags & DT_NODE_OPEN)
++			{
++				m_openList->modify(neighbourNode);
++			}
++			else
++			{
++				neighbourNode->flags = DT_NODE_OPEN;
++				m_openList->push(neighbourNode);
++			}
++		}
++	}
++
 +	return status;
 +}
 +

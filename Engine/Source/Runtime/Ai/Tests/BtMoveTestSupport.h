@@ -3,6 +3,7 @@
 #include <Ai/Tests/BehaviorTreeRunSupport.h>
 
 #include <Ai/AiControllerFunctions.h>
+#include <Ai/AiSystem.h>
 #include <Ai/AiSettings.generated.h>
 #include <Ai/AiSettings.h>
 #include <Ai/AiTypes.h>
@@ -225,7 +226,8 @@ struct MoveFixture {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "Field";
         subsystems[0] = NavigationWorldSubsystem::Type();
-        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        subsystems[1] = AiSystem::Type();
+        game.worldSubsystems = Span<const WorldSubsystemType>(subsystems, 2);
         config.modules = &test::ProcessModules();
         config.fixedFrameDeltaSeconds = FrameSeconds;
         config.registerTypes = &RegisterMoveNodeTestTypes;
@@ -286,7 +288,7 @@ struct MoveFixture {
     SystemAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
-    WorldSubsystemType subsystems[1];
+    WorldSubsystemType subsystems[2];
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
 };

@@ -3,6 +3,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <Core/Memory/Allocator.h>
 #include <World/EntityRemap.h>
 
@@ -35,6 +36,13 @@ public:
     // 원형 지역 Entity 대응이다(옛 → 새 — 본문 Actor와 중첩 펼친 값, from 정렬·중복 없음).
     // variant는 비었다.
     Array<EntityRemap> entities;
+    // 사본의 Editor 구성 해석 키다(ComputePrefabResolvedRevision — 기준·참조 prefab이 묶음에 있으면
+    // 그 기록의 키로 센다). 사본을 놓은 배치의 baseRevision이 이 값이다(G7). 바꿀 것이 없는 사본은
+    // 원본 키와 같다.
+    ContentHash resolvedRevision{};
+    // 원본의 지금 Editor 구성 해석 키다(G6 걷기의 뿌리 키). 원본을 놓은 레벨 배치의 baseRevision이
+    // 이 값과 같으면(낡지 않음) 사본 배치의 baseRevision을 resolvedRevision으로 쓴다(G9 PA1f3c1).
+    ContentHash sourceRevision{};
 };
 
 } // namespace rocks

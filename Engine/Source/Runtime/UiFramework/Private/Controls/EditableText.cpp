@@ -669,6 +669,30 @@ void EditableText::OnFocusLost(uint32 user) noexcept {
     HandleFocusLost(user);
 }
 
+void EditableText::OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept {
+    if (!focused_ || user != focusUser_) {
+        return;
+    }
+
+    // 비활성 입력란은 값을 바꾸지 않는다 — 조합을 버리고 IME를 끈다(20.5절). 초점은 쥔 채라 확정
+    // (Commit)은 하지 않는다. 다시 활성이 되면 IME를 켠다.
+    if (!enabled) {
+        CancelComposition();
+        if (auto service = Move(textInput_)) {
+            service->Deactivate(*this);
+        }
+
+        return;
+    }
+
+    if (!textInput_) {
+        textInput_ = FindTextInputService();
+        if (textInput_) {
+            textInput_->Activate(*this);
+        }
+    }
+}
+
 void EditableText::CommitCompositionForPointer() noexcept {
     // 서비스를 쥐고 Deactivate·Activate한다 — Deactivate가 OS 조합을 완료하고(CPS_COMPLETE) 확정을
     // 적용한다(19.2절). 한국어에서 취소하면 쓰던 음절이 사라지므로 확정이다.

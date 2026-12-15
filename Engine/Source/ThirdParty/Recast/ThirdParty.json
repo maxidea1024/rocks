@@ -86,7 +86,7 @@
     "Detour/Include/DetourMath.h": "f8c4e9d51a526ec5c38c01e48a035e50c6acaa1d0dd69ffa66209cb092d4cac7",
     "Detour/Include/DetourNavMesh.h": "09e9bf590eea65048eb4646f5561023e2894d53cb774a869f175d17e96a735cb",
     "Detour/Include/DetourNavMeshBuilder.h": "39fde320de4931e85949215ca9395e1027980572afe4962dfbc7d02804131798",
-    "Detour/Include/DetourNavMeshQuery.h": "33274d115a3a4f46f943cee407c650f5539e4a6adc99a33f12043e77804b3244",
+    "Detour/Include/DetourNavMeshQuery.h": "70bea2b506e5ebcf0effadab64422dad1f58931e10cf5da4305690daa204ff60",
     "Detour/Include/DetourNode.h": "7c295c61f09dff0de42bdcc873a5d698d687bb2052aca8b293425c0ef0444a9e",
     "Detour/Include/DetourStatus.h": "7255e33173c4bdb26f4224514d098fdc5c31e19cd80263a4e56475627602ade9",
     "Detour/Source/DetourAlloc.cpp": "ddf4d9857e9e1714daa9dd9b687ac8139085cc602359db0dba4f1dedbedc69c1",
@@ -94,7 +94,7 @@
     "Detour/Source/DetourCommon.cpp": "c28eb2d5fd251e1b2e24a7c03a679ff82684e51a0ce95db3cf457fda60362008",
     "Detour/Source/DetourNavMesh.cpp": "39e19ac8f42e94804fa9c7b3feb146aa282f231cec7197f636818c277afd1cf5",
     "Detour/Source/DetourNavMeshBuilder.cpp": "bbe5adf461cae282291e498db50550eb3a12706e352dd83021165d38950119f3",
-    "Detour/Source/DetourNavMeshQuery.cpp": "28563ee9d3f9cb098cfd13a5a0f0329f87d0ad8e54813a9c89e1bd37f469ef04",
+    "Detour/Source/DetourNavMeshQuery.cpp": "15caa1cd7178b75043fd4769877ab93b59a5b568ca5f37f2338fb47ffcc5b843",
     "Detour/Source/DetourNode.cpp": "067ffb9a81f7315f2253ff217263acb1c01590d130e01d4de4500308d756132b",
     "DetourCrowd/Include/DetourCrowd.h": "a6ecff85ee84ee6c3f0fa2e2370902a89fabfae2a2d4636a41146e7b7226490f",
     "DetourCrowd/Include/DetourLocalBoundary.h": "3dc2c80cd4ea914181e31e75d8917fe4a1b926a78c01f5a0a4584dd281c6c5cb",
@@ -139,7 +139,7 @@
     {
       "file": "Detour/Include/DetourNavMeshQuery.h",
       "upstreamSha256": "7fec77b2d0f0ed8d588fb271a01da41943d4cd9b33d0809e761083950e2d625d",
-      "reason": "Add a dtNavMeshQuery::findPath overload with a heuristic scale, a cost limit and an accumulated path cost output (upstream fixes the heuristic scale at H_SCALE 0.999 and has no cost limit or path cost; Unreal Engine HeuristicScale, CostLimit and FNavMeshPath cost, Docs/Design/Navigation decisions ND4 and ND10). Add a dtNavMeshQuery::initSlicedFindPath overload with a heuristic scale and a cost limit kept in the sliced query state (Unreal Engine changed the same function; decision ND43). The getPortalPoints overload taking the polygon types is public so dtPathCorridor can offset corners along a portal (Unreal Engine path offset, NV7a3b). Add dtNavMeshQuery::findWallsInNeighbourhood (Unreal Engine; NV7a4)."
+      "reason": "Add a dtNavMeshQuery::findPath overload with a heuristic scale, a cost limit and an accumulated path cost output (upstream fixes the heuristic scale at H_SCALE 0.999 and has no cost limit or path cost; Unreal Engine HeuristicScale, CostLimit and FNavMeshPath cost, Docs/Design/Navigation decisions ND4 and ND10). Add a dtNavMeshQuery::initSlicedFindPath overload with a heuristic scale and a cost limit kept in the sliced query state (Unreal Engine changed the same function; decision ND43). The getPortalPoints overload taking the polygon types is public so dtPathCorridor can offset corners along a portal (Unreal Engine path offset, NV7a3b). Add dtNavMeshQuery::findWallsInNeighbourhood (Unreal Engine; NV7a4). Add dtNavMeshQuery::findPolysWithinPathDistance (Unreal Engine findPolysInPathDistance; Docs/Design/Navigation decision ND54)."
     },
     {
       "file": "Detour/Source/DetourNavMesh.cpp",
@@ -149,7 +149,7 @@
     {
       "file": "Detour/Source/DetourNavMeshQuery.cpp",
       "upstreamSha256": "fb3f040b35633ad01dfec2a18e1dd1433b10ede69780dddf65bd0a016af0183b",
-      "reason": "Implement the findPath overload with a heuristic scale and a cost limit (a node whose total exceeds the limit is not expanded); the upstream entry point forwards with H_SCALE and FLT_MAX. findPath accepts endRef 0 and then searches toward the unprojected end position, returning the path to the polygon nearest to it as a partial result (Unreal Engine requireNavigableEndLocation false, Docs/Design/Navigation decision ND4 and section 3.2). The overload writes the accumulated cost of the end node (the nearest node of a partial path, 0 when startRef equals endRef) to pathCost (decision ND10). Implement the initSlicedFindPath overload the same way: updateSlicedFindPath scales the heuristic and does not expand a node past the limit; the upstream entry point forwards with H_SCALE and FLT_MAX (decision ND43). Implement findWallsInNeighbourhood after the Unreal Engine rules (a ground neighbour that passes the filter is entered when its portal is within the radius; walls are edges without a neighbour, external edges without a link and the shared part of an edge with an excluded neighbour), adding DT_BUFFER_TOO_SMALL when the walls do not fit (Unreal Engine drops them silently)."
+      "reason": "Implement the findPath overload with a heuristic scale and a cost limit (a node whose total exceeds the limit is not expanded); the upstream entry point forwards with H_SCALE and FLT_MAX. findPath accepts endRef 0 and then searches toward the unprojected end position, returning the path to the polygon nearest to it as a partial result (Unreal Engine requireNavigableEndLocation false, Docs/Design/Navigation decision ND4 and section 3.2). The overload writes the accumulated cost of the end node (the nearest node of a partial path, 0 when startRef equals endRef) to pathCost (decision ND10). Implement the initSlicedFindPath overload the same way: updateSlicedFindPath scales the heuristic and does not expand a node past the limit; the upstream entry point forwards with H_SCALE and FLT_MAX (decision ND43). Implement findWallsInNeighbourhood after the Unreal Engine rules (a ground neighbour that passes the filter is entered when its portal is within the radius; walls are edges without a neighbour, external edges without a link and the shared part of an edge with an excluded neighbour), adding DT_BUFFER_TOO_SMALL when the walls do not fit (Unreal Engine drops them silently). Implement findPolysWithinPathDistance after the Unreal Engine rules (a neighbour that passes the filter is reached when its portal is within the distance in 2D and opened when the distance along portal midpoints stays below the limit, into the main node pool); a reached node that is never opened keeps the smallest rejected distance, position and parent instead of Unreal Engine's zero (decision ND54)."
     },
     {
       "file": "DetourCrowd/Include/DetourCrowd.h",

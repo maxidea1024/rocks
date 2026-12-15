@@ -49,6 +49,18 @@ bool IsPendingState(uint8 state) noexcept {
 
 } // namespace
 
+Color MeshComponent::WireframeColorForSceneProxy() const noexcept {
+    if (Mobility() == ComponentMobility::Static) {
+        return StaticWireframeColor;
+    }
+
+    if (Mobility() == ComponentMobility::Stationary) {
+        return StationaryWireframeColor;
+    }
+
+    return IsSimulatingPhysics() ? SimulatingWireframeColor : MovableWireframeColor;
+}
+
 const SoftObjectRef<MaterialBase>* MeshComponent::OverrideMaterial(int32 index) const noexcept {
     if (index < 0 || static_cast<usize>(index) >= overrideMaterials_.Size()) {
         return nullptr;

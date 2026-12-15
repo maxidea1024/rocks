@@ -54,6 +54,8 @@ Result<void> RendererLaneScenes::Record(graphics::Device& device, RenderHandleTa
         renderer_.SetShadowAtlasDeviceLimit(device.Caps().limits.textureSize2D);
         // 방식 능력은 이 장치의 것이다(36.4a절 — 낮춤 판단이 적용 안에서 쓴다).
         renderer_.SetIndirectLightingCaps(gpu_.IndirectLightingCapsFor(device));
+        // Wireframe 보기 모드 능력도 이 장치의 것이다(42.5c절 RN6c).
+        renderer_.SetWireframeFill(device.Caps().features.wireframeFill);
         if (auto applied = renderer_.ApplyFrame(packet, frameNumber); !applied) {
             error = applied.Error();
         } else if (auto uploaded = gpu_.UploadScene(device, handles, packet.scene); !uploaded) {

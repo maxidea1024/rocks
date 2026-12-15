@@ -38,6 +38,14 @@ class PreparedStructElements;
 // - Value(상자): PathDetach가 만든 필드·멤버 값 하나다. 경로 첫 단계는 상자에 담은 필드 자신이고
 //   (그 FieldId — 분리한 경로의 마지막 단계부터 쓴다), 바깥에서 누적한 유효 플래그를 이어 받는다.
 //   그 밖은 struct 값과 같다(새 값은 상자의 allocator).
+// - Raw: Registry 밖 객체 하나다(클래스 기본값 레코드의 기록 모드 임시 인스턴스 — Docs/Design/
+//   ScriptRuntime/28-EI6-Plan.ko.md 32.57절 c5b3-D3, Prefab 10.6절). 타입은 lease(그 객체의 타입),
+//   객체는 주소로 받고 Registry로 찾지 않는다. 규칙은 staged와 같은 생성 쓰기다(ReadOnly를 막지
+//   않고 setter·편집 hook·통지가 없다 — hook struct 안 쓰기는 상자에서 검증한 뒤 제자리에 붙인다).
+//   강한·weak 참조(참조 키 포함) 쓰기와 참조를 담은 struct 쓰기(상자 붙이기 PathPrepareAttach
+//   포함), 객체 밖 필드·런타임 참조 칸 필드(경로
+//   thunk가 없다), 참조 자리·준비 사본·원소 준비물은 Unsupported(NoPathAccess)다(기본값은 참조를
+//   담지 못하고 객체 밖 값은 instance가 없다). registry 인자는 타입·이름 pool 조회에 쓴다.
 //
 // 사용 예(상자 안의 Array<Slot>에서 원소 멤버 하나를 고친다):
 //   DetachedValue box(allocator);
@@ -49,7 +57,8 @@ public:
         Object,
         Staged,
         Struct,
-        Detached
+        Detached,
+        Raw
     };
 
     // 게시된 생존 객체다(암묵 변환 — 기존 handle 호출을 그대로 받는다).
@@ -61,6 +70,20 @@ public:
         PathTarget target(object);
         target.kind_ = Kind::Staged;
         target.transaction_ = &transaction;
+        return target;
+    }
+
+    // Registry 밖 객체 object 하나다(lease는 그 객체의 타입 — 둘 다 연산보다 오래 산다).
+    //
+    // 사용 예(기록 모드 subobject 기본값 hook이 임시 인스턴스에 값을 쓴다):
+    //   auto written = PathWrite(registry, access, PathTarget::Raw(*context.Subobject(index),
+    //   lease),
+    //                            enabledPath, value);
+    static PathTarget Raw(rocks::Object& object, const TypeLease& lease) noexcept {
+        PathTarget target(ObjectHandle{});
+        target.kind_ = Kind::Raw;
+        target.lease_ = &lease;
+        target.storage_ = &object;
         return target;
     }
 

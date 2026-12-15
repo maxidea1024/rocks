@@ -110,6 +110,23 @@ enum class Visibility : uint8 {
     SelfHitTestInvisible
 };
 
+// 요소가 자기와 자손의 그리기·입력을 자르는 방식이다(Docs/Design/UiToolkit 48.2절 — UE
+// EWidgetClipping과 같은 값). "장벽"은 가장 가까운 ClipToBoundsAlways 조상의 clip이다.
+//   - Inherit: 자르지 않는다(마지막으로 자른 조상의 clip을 따른다).
+//   - ClipToBounds: ClipGeometry()로 자르고 앞 clip과 교차한다.
+//   - ClipToBoundsWithoutIntersecting: 앞 clip 대신 장벽과만 교차한다(장벽이 없으면 자기 clip만).
+//     조상 clip 밖으로 나가는 펼침 표시 등에 쓴다.
+//   - ClipToBoundsAlways: ClipToBounds처럼 자르고, 그 결과가 자손의 장벽이 된다(교차 없는 자손도
+//     이 밖으로 나가지 못한다).
+//   - OnDemand: 원하는 크기가 할당 크기보다 어느 축이든 1 넘게 크면 ClipToBounds, 아니면 Inherit다.
+enum class ElementClipping : uint8 {
+    Inherit,
+    ClipToBounds,
+    ClipToBoundsWithoutIntersecting,
+    ClipToBoundsAlways,
+    OnDemand
+};
+
 enum class PointerEventType : uint8 {
     Down,
     Up,
@@ -429,6 +446,19 @@ public:
 
     virtual void OnFocusLost(uint32) noexcept;
 
+    // 초점을 쥔 채 이 요소(또는 조상)가 비활성이 되었거나(enabled 거짓) 다시 활성이 되었다
+    // (Docs/Design/UiToolkit 20.5절). 초점은 그대로라 OnFocusLost는 오지 않는다. 비활성인 동안
+    // 키는 이 요소를 건너뛴다 — 키 밖에서 오는 입력(IME 확정 등)을 받는 요소는 여기서 멈춘다.
+    // Application이 배치 전 정리에서 사용자마다 한 번씩 부른다. 기본은 아무것도 하지 않는다.
+    //
+    // 사용 예(EditableText — 비활성이 되면 조합을 버리고 IME를 끄며, 다시 활성이 되면 켠다):
+    //   void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept override {
+    //       if (!enabled) { CancelComposition(); service->Deactivate(*this); }
+    //       else { service->Activate(*this); }
+    //   }
+    // user는 초점을 쥔 사용자다. 알림 안의 SetFocus는 Busy로 거절된다.
+    virtual void OnFocusHolderEnabledChanged(uint32 user, bool enabled) noexcept;
+
     // 키보드 초점 외곽선을 켜고 끈다(Docs/Design/UiToolkit 9.1절 UW4f1). Application이 키보드·
     // 게임패드 이동으로 옮긴 초점에만 켠다. 여러 사용자가 같은 요소에 켤 수 있어 켠 수를 센다.
     // 켜져 있으면 자식과 OnPaintOverlay 뒤에 FocusOutlineBrush()를 요소 크기로 그린다.
@@ -602,15 +632,38 @@ public:
 
     bool IsEnabled() const noexcept;
 
-    // 자기 자신과 자식의 그리기·입력을 경계 안으로 제한한다.
+    // 자기와 자손의 그리기·입력을 자르는 방식을 정한다(Docs/Design/UiToolkit 48.2절 — UE
+    // SWidget::SetClipping). 바꾸면 다시 그리고 입력 경로가 바뀌었다고 알린다. OnDemand로 바꾸거나
+    // OnDemand에서 바꾸면 다시 배치한다(넘침 판정은 배치 때 정해진다). 기본은 Inherit다.
+    //
+    // 사용 예:
+    //   // 스크롤 목록 안에서도 펼침 표시가 목록 clip 밖으로 나가게 한다.
+    //   badge->SetClipping(ElementClipping::ClipToBoundsWithoutIntersecting);
+    void SetClipping(ElementClipping clipping) noexcept;
+    // SetClipping으로 정한 값이다(OnDemand는 OnDemand 그대로).
+    ElementClipping GetClipping() const noexcept;
+    // 이 프레임에 실제로 쓰는 방식이다. OnDemand를 지난 배치의 넘침 판정으로 ClipToBounds나
+    // Inherit 중 하나로 푼다. 그리기·hit 판정·hit grid가 이 값을 쓴다.
+    ElementClipping GetEffectiveClipping() const noexcept;
+    // SetClipping의 줄임이다. 참이면 ClipToBounds, 거짓이면 Inherit다.
     void SetClipToBounds(bool enabled) noexcept;
-    // 경계 자르기의 그리기 영역이다(기본은 자기 영역 — 안쪽 여백 안만 그려야 하는 요소가 좁힌다,
-    // 편집 텍스트 22장). 입력 판정은 자기 영역 그대로다.
+    // 자르기의 영역이다(기본은 자기 영역 — 안쪽 여백 안만 그려야 하는 요소가 좁힌다, 편집 텍스트
+    // 22장). 그리기와 자손의 입력 판정이 같은 영역을 쓴다(48.2.4절). 요소 자신의 입력 판정은 자기
+    // 영역 그대로다.
     virtual Geometry ClipGeometry() const noexcept;
 
+    // GetEffectiveClipping()이 Inherit가 아니면 참이다.
     bool ClipsToBounds() const noexcept;
 
-    // 앞에 그려진 자식부터 검사하며, 경계 클리핑이 켜진 조상 밖의 점은 제외한다. 맞은 요소까지의
+    // 이 요소와 자손 중 clipping이 ClipToBoundsWithoutIntersecting인 요소가 있으면 참이다. hit
+    // 판정이 이 값이 거짓인 하위 트리만 조상 clip 밖에서 건너뛴다(48.2.4절 culling). 자식 붙이기·
+    // 떼기·SetClipping 때 조상 사슬로 갱신된다.
+    //   if (!panel->HasClipWithoutIntersectingInSubtree()) { /* 패널 clip 밖은 맞지 않는다 */ }
+    bool HasClipWithoutIntersectingInSubtree() const noexcept;
+
+    // 앞에 그려진 자식부터 검사하며, 경계 클리핑이 켜진 조상 밖의 점은 제외한다. 단 교차 없이
+    // 자르는 요소(ClipToBoundsWithoutIntersecting)의 자손은 조상 clip 밖이어도 가장 가까운
+    // ClipToBoundsAlways 조상 안이면 그려진 자리에서 맞는다(48.2.4절). 맞은 요소까지의
     // 경로를 이 요소에서 내려가며 첫 비활성 요소 앞에서 자른다(UE GetBubblePath — 20.5절).
     // ignoreEnabled면 자르지 않는다(툴팁·영역 지도).
     Element* HitTest(Vec2 position, bool ignoreEnabled = false) noexcept;
@@ -632,8 +685,16 @@ protected:
     // PaintChildren이다. 자식을 오프스크린 결과로 대신 그리는 동안에도 같은 자리에 보이는 요소
     // (OffscreenLayer)는 활성 자식을 돌려준다. 돌려주는 목록이 바뀌면 plan revision을 올려야 한다.
     virtual Span<const SharedPtr<Element>> HitTestChildren() const noexcept;
-    // 보이기·clip만 보는 hit 판정이다(HitTest가 자르기 전에 쓴다).
+    // 보이기·clip만 보는 hit 판정이다(HitTest가 자르기 전에 쓴다). 이 요소 위 조상의 clip은 보지
+    // 않는다.
     Element* HitTestVisible(Vec2 position) noexcept;
+    // hit 판정이 내려보내는 clip 상태다(48.2.4절 — HitGrid::Record와 같은 규칙). 점이 들어온
+    // clip 안인지, 장벽(가장 가까운 ClipToBoundsAlways 조상의 clip) 안인지다.
+    struct HitClip {
+        bool insideClip = true;
+        bool insideBarrier = true;
+    };
+    Element* HitTestWithin(Vec2 position, const HitClip& clip) noexcept;
     void InvalidatePaintPlan() noexcept;
     // volatile 여부 변경을 자신과 조상의 cache root에 알린다(Docs/Design/UiToolkit 20.12절 UV2).
     void InvalidateVolatility() noexcept;
@@ -681,6 +742,9 @@ private:
     friend class HitGrid;
     AttributeBinding* bindings_ = nullptr;
     usize subtreeBindings_ = 0;
+    // 이 요소와 자손 중 ClipToBoundsWithoutIntersecting인 요소 수다(subtreeBindings_와 같은
+    // 방식으로 조상 사슬에 더하고 뺀다 — 48.2.4절 culling).
+    usize subtreeWithoutIntersecting_ = 0;
     uint64 bindingPass_ = 0;
     // 마지막으로 ApplyStyles를 부른 스타일 revision이다.
     uint64 styleRevision_ = 0;
@@ -735,7 +799,9 @@ private:
     // 지난 Arrange 때의 흐름 방향이다. 다르면 기하가 같아도 다시 배치한다.
     FlowDirection arrangedFlow_ = FlowDirection::LeftToRight;
     bool enabled_ = true;
-    bool clipToBounds_ = false;
+    ElementClipping clipping_ = ElementClipping::Inherit;
+    // OnDemand의 지난 배치 넘침 판정이다(원하는 크기가 할당보다 1 넘게 큰 축이 있음).
+    bool clipOverflow_ = false;
     // 초점 외곽선을 켠 사용자 수다.
     uint8 focusOutlines_ = 0;
 };

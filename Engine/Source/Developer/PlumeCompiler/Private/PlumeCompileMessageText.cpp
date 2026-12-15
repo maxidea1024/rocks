@@ -66,6 +66,12 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
     case PlumeCompileMessageCode::StaticSwitchSetDirectly:
         return "A switch node pin exists but is being set directly using Set node! Please use the "
                "stack UI to resolve the conflict. Output Pin: {Name}";
+    case PlumeCompileMessageCode::RapidIterationType:
+        return "Variable: {Name} cannot be a RapidIterationParameter input node because it isn't "
+               "a supported type";
+    case PlumeCompileMessageCode::RapidIterationFunctionParameter:
+        return "Variable: {Name} cannot be a function parameter because it is a "
+               "RapidIterationParameter type.";
     case PlumeCompileMessageCode::StaticSwitchOutOfRange:
         return "The static switch value {Name} has no matching case; the nearest case is used";
     case PlumeCompileMessageCode::PositionOperand:
@@ -97,6 +103,15 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "The script is too large for the VM ({Name})";
     case PlumeCompileMessageCode::InternalError:
         return "Internal compiler error in {Name}";
+    case PlumeCompileMessageCode::CodeSyntax:
+        return "Plume code syntax error near '{Name}'";
+    case PlumeCompileMessageCode::CodeUnsupported:
+        return "'{Name}' is not supported in Plume code";
+    case PlumeCompileMessageCode::CodeExpressionStatement:
+        return "The statement starting at '{Name}' is an expression, not an assignment or "
+               "declaration";
+    case PlumeCompileMessageCode::CodeTooDeep:
+        return "Plume code is nested too deeply at '{Name}'";
     }
 
     return StringView();

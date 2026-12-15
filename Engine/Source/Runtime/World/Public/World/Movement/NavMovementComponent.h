@@ -166,6 +166,9 @@ public:
     }
 
 protected:
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 경로 추종 컴포넌트에 떨어짐 시작·착지를 알린다(UE GetPathFollowingAgent()->OnStartedFalling·
     // OnLanded — 파생 이동이 모드 바뀜·착지 처리에서 부른다). 없으면 아무것도 하지 않는다.
     void NotifyPathFollowingStartedFalling() noexcept;

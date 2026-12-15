@@ -90,7 +90,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // PS(34.2절 RS10b·RS10c)가 더해졌다. morph gather CS(38.5c절 RS12c)가 더해졌다.
     // 단순 요소 VS·PS(39.5a절 RS13a)가 더해졌다. 볼륨 안개 CS 셋(40.5b절 VF2)이 더해졌다.
     // DefaultLit 전용 Deferred 조명 PS(43.5b절 BW2)·그림자 캐시 복사 PS(43.5c절 BW3a)가 더해졌다.
-    REQUIRE(types.Size() == 113);
+    // 편집 Wireframe 엔진 VS·PS와 WPO 머티리얼 VS·PS(42.5c절 RN6c)가 더해졌다.
+    REQUIRE(types.Size() == 117);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -368,8 +369,10 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // VoxelConeTracing voxel화 CS 둘(36.5절 VC2b)과 voxel AO CS(36.4a절 VC3b — 모든 경로)다.
         // 6방향 축소 CS(36.6d절 BW5d)를 더한다.
         constexpr usize VoxelizeTypeCount = 7;
-        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 × 메시 정점 입력 셋(StaticMesh·SkinnedMesh —
-        // 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절 RS12c).
+        // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘 + Wireframe 엔진 타입 둘(42.5c절 RN6c) ×
+        // 메시 정점 입력 셋(StaticMesh·SkinnedMesh — 38.5a절 RS12a, SkinnedMeshMorph — 38.5c절
+        // RS12c).
+        constexpr usize EngineMeshTypeCount = 7;
         constexpr usize MeshVertexInputCount = 3;
         // morph gather CS(38.5c절 RS12c — 모든 경로)다.
         constexpr usize MorphGatherTypeCount = 1;
@@ -381,13 +384,14 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 그림자 캐시 복사 PS 하나(43.5c절 BW3a — 모든 경로)다.
         constexpr usize ShadowCacheCopyTypeCount = 1;
         REQUIRE(combinations.Size() ==
-                5 * MeshVertexInputCount + MorphGatherTypeCount + VolumetricFogTypeCount +
-                    SimpleElementTypeCount + ShadowCacheCopyTypeCount + expected.hzbPermutations +
-                    LightGridTypeCount + InstanceCullTypeCount + HeightFogTypeCount +
-                    DistortionApplyTypeCount + SkyAtmosphereTypeCount + PostChainTypeCount +
-                    SkyLightCaptureTypeCount + DecalVertexTypeCount + SceneColorCopyTypeCount +
-                    TranslucencyComposeTypeCount + MsaaPassCombinationCount +
-                    RectLightAtlasTypeCount + LightProfileAtlasTypeCount + VoxelizeTypeCount);
+                EngineMeshTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
+                    VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
+                    expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+                    SceneColorCopyTypeCount + TranslucencyComposeTypeCount +
+                    MsaaPassCombinationCount + RectLightAtlasTypeCount +
+                    LightProfileAtlasTypeCount + VoxelizeTypeCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -754,7 +758,7 @@ TEST(RendererShaders_MaterialFilterTable) {
 // 쿠킹 렌더 경로 집합(형식 사실 renderPaths — 25.2절)이 base pass 타입을 고른다: ForwardPlus면
 // ForwardOpaque 둘, Deferred면 GBuffer 둘, 둘 다면 넷이고 depth pass는 경로와 무관하게 traits가
 // 정한다. 경로와 무관한 voxel 재질 둘(36.4b절 VC4a — 불투명·마스크)이 더해진다. 엔진 기본
-// 머티리얼은 집합 안 경로의 타입 전부(투명 둘 포함 — 28.3절)다.
+// 머티리얼은 집합 안 경로의 타입 전부(투명 둘·Wireframe 머티리얼 둘 포함 — 28.3절, 42.5c절)다.
 // ShaderTypeAvailableInFormat이 같은 판정이다.
 TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
     MaterialShaderTraits unlit(manager_test::TestAllocator());
@@ -774,16 +778,16 @@ TEST(RendererShaders_RenderPathsSelectBasePassTypes) {
         {shader::ShaderRenderPathForwardPlus,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         12},
+         14},
         {shader::ShaderRenderPathDeferred,
          {"GBufferVertex", "GBufferPixel", "VoxelMaterialVertex", "VoxelMaterialPixel"},
          4,
-         12},
+         14},
         {shader::AllShaderRenderPaths,
          {"ForwardOpaqueVertex", "ForwardOpaquePixel", "GBufferVertex", "GBufferPixel",
           "VoxelMaterialVertex", "VoxelMaterialPixel"},
          6,
-         14}};
+         16}};
     // 메시 정점 입력 둘(StaticMesh·SkinnedMesh — 38.5a절 RS12a)마다 같은 조합이다.
     const usize meshInputs = render::RendererVertexInputTypes().Size();
     constexpr uint64 Bundle = 7;

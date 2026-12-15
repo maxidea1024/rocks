@@ -187,4 +187,11 @@ void NavMovementComponent::StopMovementKeepPathing() noexcept {
     navMovementProperties_.stopMovementAbortPaths = abortPaths;
 }
 
+uint32 NavMovementComponent::RemapRegenerationHandles(ActorRegenerationRemap remap,
+                                                      void* user) noexcept {
+    // 경로 추종 쪽의 되돌림 handle(navMovement_)은 그 모듈이 옮긴다.
+    const uint32 changed = RemapRegenerationHandle(pathFollowingAgent_, remap, user);
+    return changed + MovementComponent::RemapRegenerationHandles(remap, user);
+}
+
 } // namespace rocks

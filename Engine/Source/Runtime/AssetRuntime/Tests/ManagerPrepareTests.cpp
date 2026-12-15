@@ -944,11 +944,19 @@ TEST(AssetManagerPrepare_LoadBlockingPrepares) {
           ErrorCode::CorruptData);
     CHECK(diagnostic.code == AssetDiagnosticCode::MissingDependency);
     prepare.preparer.failCook = ErrorCode::None;
+    // 준비자 Pump 오류: 대상이 그 Pump에서 끝나지 않았으면(쿠킹 안 함) 그 오류로 끝난다.
     prepare.preparer.pumpError = ErrorCode::OutOfMemory;
+    prepare.preparer.stuck = true;
     CHECK(prepare.rig.manager->LoadBlocking(RequestOf(1), "Prepare.PumpError").Error() ==
           ErrorCode::OutOfMemory);
     CHECK(prepare.preparer.live == 0);
     CHECK(prepare.Snapshot().prepareWaits == 3);
+    // 그 Pump에서 대상이 Ready가 됐으면 준비자 오류여도 로드한다(AS 22.4절 5 "AS5d3 세부").
+    prepare.preparer.stuck = false;
+    CHECK(prepare.rig.manager->LoadBlocking(RequestOf(1), "Prepare.PumpErrorReady"));
+    CHECK(prepare.preparer.live == 0);
+    CHECK(prepare.Snapshot().prepareWaits == 4);
+    prepare.preparer.pumpError = ErrorCode::None;
 }
 
 namespace {

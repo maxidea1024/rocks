@@ -1089,10 +1089,10 @@ private:
     struct MaterialGpu {
         explicit MaterialGpu(Allocator& allocator) noexcept
             : base(allocator), gbuffer(allocator), depth(allocator), shadow(allocator),
-              voxel(allocator), translucent(allocator), distortion(allocator), water(allocator),
-              waterGBuffer(allocator), decalGBuffer(allocator), decalDBuffer(allocator),
-              decalEmissive(allocator), decalAmbientOcclusion(allocator), lightFunction(allocator),
-              textures(allocator) {
+              wireframe(allocator), voxel(allocator), translucent(allocator), distortion(allocator),
+              water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
+              decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
+              lightFunction(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1112,6 +1112,9 @@ private:
         // 머티리얼 그림자 depth(26.5절 — WPO·마스크, 엔진 기본 머티리얼)다.
         MaterialPassShaders shadow;
         bool hasShadow = false;
+        // WPO 머티리얼의 편집 Wireframe(42.5c절 RN6c)이다.
+        MaterialPassShaders wireframe;
+        bool hasWireframe = false;
         // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 불투명·마스크, 묶음 필수 pass 아님)다.
         MaterialPassShaders voxel;
         bool hasVoxel = false;
@@ -1356,6 +1359,15 @@ private:
     PassShaders shadowMorphShaders_;
     bool morphPositionOpen_ = false;
     bool morphPositionMissingReported_ = false;
+    // 편집 Wireframe pass(42.5c절 RN6c — 엔진 WireframeVertex·WireframePixel, 정점 입력마다)와
+    // 없다고 알렸는가(한 번)다.
+    PassShaders wireframeShaders_;
+    PassShaders wireframeSkinnedShaders_;
+    PassShaders wireframeMorphShaders_;
+    bool wireframeOpen_ = false;
+    bool wireframeSkinnedOpen_ = false;
+    bool wireframeMorphOpen_ = false;
+    bool wireframeMissingReported_ = false;
     // morph gather를 못 했다고 알렸는가(파이프라인 없음·자료 상한 — 한 번)다.
     bool morphGatherFailureReported_ = false;
     // 단순 요소 셰이더가 없다고 알렸는가(한 번 — 39.5a절 RS13a)다.

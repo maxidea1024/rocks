@@ -13,6 +13,9 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogElementText{"UiCore.ElementText"};
+// OnDemand가 자르는 넘침의 최소 폭이다(UE SWidget::CalculateCullingAndClippingRules의
+// OverflowEpsilon).
+constexpr float ClipOverflowEpsilon = 1.0f;
 
 } // namespace
 
@@ -89,6 +92,12 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
         }
     }
 
+    if (child->subtreeWithoutIntersecting_) {
+        for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
+            ancestor->subtreeWithoutIntersecting_ += child->subtreeWithoutIntersecting_;
+        }
+    }
+
     // 묶음 있는 트리에 들어가면 하위 트리에 알린다(측정되지 않는 페이지도 — 21.4절).
     if (const UiHostServices* host = FindUiHostServices()) {
         child->NotifyUiHostAttached();
@@ -147,6 +156,12 @@ bool Element::RemoveChild(Element& child) noexcept {
                 }
             }
 
+            if (child.subtreeWithoutIntersecting_) {
+                for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
+                    ancestor->subtreeWithoutIntersecting_ -= child.subtreeWithoutIntersecting_;
+                }
+            }
+
             auto detached = Move(children_[i]);
             child.parent_ = nullptr;
             AdvanceFlowDirectionRevision();
@@ -184,9 +199,11 @@ Result<void> Element::WrapAttachedChild(Element& child,
 
         for (auto* ancestor = parent; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeBindings_ += wrapper->subtreeBindings_;
+            ancestor->subtreeWithoutIntersecting_ += wrapper->subtreeWithoutIntersecting_;
         }
 
         wrapper->subtreeBindings_ += child.subtreeBindings_;
+        wrapper->subtreeWithoutIntersecting_ += child.subtreeWithoutIntersecting_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
         AdvanceFlowDirectionRevision();
@@ -465,6 +482,9 @@ void Element::OnFocusReceived(uint32) noexcept {
 void Element::OnFocusLost(uint32) noexcept {
 }
 
+void Element::OnFocusHolderEnabledChanged(uint32, bool) noexcept {
+}
+
 Result<void> Element::OnPaint(PaintList&, int32) const noexcept {
     return Result<void>::Success();
 }
@@ -569,8 +589,13 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
         }
     }
 
-    if (clipToBounds_) {
-        auto clipped = list.PushClip(ClipGeometry());
+    const ElementClipping clipping = GetEffectiveClipping();
+    const bool clips = clipping != ElementClipping::Inherit;
+    if (clips) {
+        PaintList::ClipOptions options;
+        options.intersect = clipping != ElementClipping::ClipToBoundsWithoutIntersecting;
+        options.always = clipping == ElementClipping::ClipToBoundsAlways;
+        auto clipped = list.PushClip(ClipGeometry(), options);
         if (!clipped) {
             return clipped;
         }
@@ -591,7 +616,7 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
         cache->next_[entry].subtreeEnd = cache->next_.Size();
     }
 
-    if (clipToBounds_) {
+    if (clips) {
         list.PopClip();
     }
 
@@ -699,6 +724,18 @@ void Element::SetGeometry(const Geometry& geometry) noexcept {
     if (geometry_ != resolved) {
         geometry_ = resolved;
         InvalidatePaintPlan();
+    }
+
+    // OnDemand 넘침 판정(48.2.1절): 원하는 크기와 할당 크기 모두 로컬 배치 단위다.
+    const Vec2 desired = GetDesiredSize();
+    const bool overflow = desired.x - ClipOverflowEpsilon > geometry.size.x ||
+                          desired.y - ClipOverflowEpsilon > geometry.size.y;
+    if (overflow != clipOverflow_) {
+        clipOverflow_ = overflow;
+        if (clipping_ == ElementClipping::OnDemand) {
+            InvalidatePaintPlan();
+            NoteInputPathChanged();
+        }
     }
 
     arrangeDirty_ = true;
@@ -997,13 +1034,52 @@ bool Element::IsEnabled() const noexcept {
     return enabled_;
 }
 
-void Element::SetClipToBounds(bool enabled) noexcept {
-    if (clipToBounds_ == enabled) {
+void Element::SetClipping(ElementClipping clipping) noexcept {
+    if (clipping_ == clipping) {
         return;
     }
 
-    clipToBounds_ = enabled;
+    const bool onDemand =
+        clipping_ == ElementClipping::OnDemand || clipping == ElementClipping::OnDemand;
+    constexpr auto withoutIntersecting = ElementClipping::ClipToBoundsWithoutIntersecting;
+    if (clipping_ == withoutIntersecting || clipping == withoutIntersecting) {
+        const bool added = clipping == withoutIntersecting;
+        for (auto* current = this; current; current = current->parent_) {
+            if (added) {
+                ++current->subtreeWithoutIntersecting_;
+            } else {
+                --current->subtreeWithoutIntersecting_;
+            }
+        }
+    }
+
+    clipping_ = clipping;
+    if (onDemand) {
+        InvalidateArrangement();
+    }
+
     InvalidatePaintPlan();
+    NoteInputPathChanged();
+}
+
+ElementClipping Element::GetClipping() const noexcept {
+    return clipping_;
+}
+
+bool Element::HasClipWithoutIntersectingInSubtree() const noexcept {
+    return subtreeWithoutIntersecting_ != 0;
+}
+
+ElementClipping Element::GetEffectiveClipping() const noexcept {
+    if (clipping_ != ElementClipping::OnDemand) {
+        return clipping_;
+    }
+
+    return clipOverflow_ ? ElementClipping::ClipToBounds : ElementClipping::Inherit;
+}
+
+void Element::SetClipToBounds(bool enabled) noexcept {
+    SetClipping(enabled ? ElementClipping::ClipToBounds : ElementClipping::Inherit);
 }
 
 void Element::SetFlowDirectionPreference(FlowDirectionPreference preference) noexcept {
@@ -1058,7 +1134,7 @@ Geometry Element::ClipGeometry() const noexcept {
 }
 
 bool Element::ClipsToBounds() const noexcept {
-    return clipToBounds_;
+    return GetEffectiveClipping() != ElementClipping::Inherit;
 }
 
 Element* Element::HitTest(Vec2 position, bool ignoreEnabled) noexcept {
@@ -1088,24 +1164,54 @@ Element* Element::HitTest(Vec2 position, bool ignoreEnabled) noexcept {
 }
 
 Element* Element::HitTestVisible(Vec2 position) noexcept {
+    return HitTestWithin(position, HitClip{});
+}
+
+Element* Element::HitTestWithin(Vec2 position, const HitClip& clip) noexcept {
     if (visibility_ == Visibility::Hidden || visibility_ == Visibility::Collapsed ||
         visibility_ == Visibility::HitTestInvisible) {
         return nullptr;
     }
 
-    if (clipToBounds_ && !geometry_.Contains(position)) {
+    // 장벽 밖의 점은 이 하위 트리 어디에도 맞지 않는다(들어온 clip은 장벽 안이다).
+    if (!clip.insideBarrier) {
         return nullptr;
     }
 
-    // hit grid와 같은 자식·순서다(20.4절 — 뒤에 그린 것이 위).
-    const auto children = HitTestChildren();
-    for (usize i = children.Size(); i > 0; --i) {
-        if (Element* hit = children[i - 1]->HitTestVisible(position)) {
-            return hit;
+    // HitGrid::Record와 같은 규칙이다(48.2.4절). 요소 자신은 들어온 clip으로 판정하고, 자기 clip은
+    // 자식에게만 건다.
+    const ElementClipping clipping = GetEffectiveClipping();
+    HitClip inner = clip;
+    if (clipping != ElementClipping::Inherit) {
+        const bool inside = ClipGeometry().Contains(position);
+        if (clipping == ElementClipping::ClipToBoundsWithoutIntersecting) {
+            inner.insideClip = clip.insideBarrier && inside;
+        } else {
+            inner.insideClip = clip.insideClip && inside;
+        }
+
+        if (clipping == ElementClipping::ClipToBoundsAlways) {
+            inner.insideBarrier = inner.insideClip;
         }
     }
 
-    return visibility_ == Visibility::Visible && geometry_.Contains(position) ? this : nullptr;
+    // hit grid와 같은 자식·순서다(20.4절 — 뒤에 그린 것이 위). 점이 자식 clip 밖이어도 장벽 안이면
+    // 교차 없는 자손이 그려진 자리에서 맞을 수 있어 내려간다(하위 트리에 그런 요소가 없으면 버린다
+    // — HitGrid의 culling과 같다).
+    const bool descend =
+        inner.insideClip || (inner.insideBarrier && subtreeWithoutIntersecting_ != 0);
+    if (descend) {
+        const auto children = HitTestChildren();
+        for (usize i = children.Size(); i > 0; --i) {
+            if (Element* hit = children[i - 1]->HitTestWithin(position, inner)) {
+                return hit;
+            }
+        }
+    }
+
+    return clip.insideClip && visibility_ == Visibility::Visible && geometry_.Contains(position)
+               ? this
+               : nullptr;
 }
 
 } // namespace rocks::ui

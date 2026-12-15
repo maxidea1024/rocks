@@ -28,7 +28,7 @@ public:
     // 오류: 찾지 못하면 NotFound(컴파일은 ScriptNotFound 메시지), 할당 실패는 OutOfMemory(컴파일
     // 함수 실패). 그 밖의 오류도 ScriptNotFound 메시지가 된다(원인 로그는 구현이 남긴다).
     virtual Result<const nodegraph::GraphDocument*> ResolveScript(AssetId script,
-                                                                 Guid version) const noexcept = 0;
+                                                                  Guid version) const noexcept = 0;
 };
 
 } // namespace rocks

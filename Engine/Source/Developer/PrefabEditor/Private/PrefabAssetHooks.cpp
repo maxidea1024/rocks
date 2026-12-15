@@ -2,6 +2,7 @@
 #include "PrefabPlacementEntities.h"
 
 #include <AssetRuntime/AssetDuplicateGroup.h>
+#include <AssetRuntime/Package.generated.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
@@ -14,6 +15,7 @@
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
@@ -277,20 +279,152 @@ Result<void> CollectPrefabCopyAssets(Allocator& allocator, ObjectRegistry& regis
     return Result<void>::Success();
 }
 
+// 복제 hook prefab 찾기 위의 해석 공급이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G6
+// — 사본 키를 셀 자식 키 걷기). Package는 대표 객체의 바깥 끝이다.
+struct PrefabCopySources {
+    ObjectRegistry* registry = nullptr;
+    const ObjectAccessContext* access = nullptr;
+    const PrefabCopyLookup* prefabs = nullptr;
+};
+
+Result<void> WithPrefabCopy(AssetId asset, PrefabResolveSources::Visit visit, void* context,
+                            AssetDiagnostic* failure, void* user) noexcept {
+    auto fail = [&](ErrorCode error) noexcept {
+        if (failure != nullptr && failure->error == ErrorCode::None) {
+            failure->error = error;
+            failure->asset = asset;
+        }
+
+        return Result<void>::Failure(error);
+    };
+    const auto& supply = *static_cast<const PrefabCopySources*>(user);
+    const ObjectHandle* found = supply.prefabs->objects.Find(asset.value);
+    if (found == nullptr) {
+        return fail(ErrorCode::NotFound);
+    }
+
+    ObjectRegistry& registry = *supply.registry;
+    const ObjectAccessContext& access = *supply.access;
+    auto outermost = registry.GetOutermost(access, *found);
+    if (!outermost) {
+        return fail(outermost.Error());
+    }
+
+    auto package = registry.Resolve<Package>(access, outermost.Value());
+    auto prefab = registry.Resolve<PrefabAsset>(access, *found);
+    if (!package || !prefab) {
+        return fail(!package ? package.Error() : prefab.Error());
+    }
+
+    auto packageValue = package.Value().Get();
+    auto prefabValue = prefab.Value().Get();
+    if (!packageValue || !prefabValue) {
+        return fail(!packageValue ? packageValue.Error() : prefabValue.Error());
+    }
+
+    return visit(*packageValue.Value(), *prefabValue.Value(), context);
+}
+
+// 사본 해석 키의 자식 몫이다(16.39.2절 G6 — 묶음 자식은 그 기록의 키, 아니면 지금 키).
+struct PrefabCopyKeys {
+    explicit PrefabCopyKeys(Allocator& allocator) noexcept
+        : referenced(allocator), addedTypes(allocator) {
+    }
+
+    ContentHash baseKey{};
+    bool hasBase = false;
+    Array<ContentHash> referenced;
+    Array<TypeId> addedTypes;
+};
+
+// 묶음 자식 prefab의 기록 키다. 오류: 기록 오류(Error 로그 — 원본·자식 id).
+Result<ContentHash> GroupRecordKey(AssetDuplicateGroup& group, AssetId original,
+                                   AssetId child) noexcept {
+    auto record = group.Record(child, PrefabDuplicateRecordKind);
+    if (!record) {
+        Log::Error(LogPrefabDuplicate,
+                   "Prefab {Prefab} could not get the duplicate record of grouped prefab {Child}: "
+                   "{Error}",
+                   original.value, child.value, ErrorCodeName(record.Error()));
+        return Result<ContentHash>::Failure(record.Error());
+    }
+
+    return Result<ContentHash>::Success(
+        static_cast<const PrefabDuplicateRecord&>(*record.Value()).resolvedRevision);
+}
+
+// chain(원본 구성의 자식 키)에서 사본 키의 자식 몫을 센다. 오류: 기록 오류, 할당 실패.
+Result<void> CollectPrefabCopyKeys(AssetDuplicateGroup& group, AssetId original,
+                                   const PrefabChainKeys& chain, const PrefabOverrideSet& overrides,
+                                   Span<const PrefabPlacement> nested,
+                                   PrefabCopyKeys& out) noexcept {
+    if (!out.referenced.TryReserve(chain.children.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabChainChild& child : chain.children) {
+        ContentHash key = child.key;
+        if (!group.CopyOf(child.asset).IsNull()) {
+            auto recorded = GroupRecordKey(group, original, child.asset);
+            if (!recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            key = recorded.Value();
+        }
+
+        if (child.base) {
+            out.hasBase = true;
+            out.baseKey = key;
+        } else {
+            (void)out.referenced.TryPushBack(key);
+        }
+    }
+
+    return AppendPrefabAddedTypes(overrides, nested, out.addedTypes);
+}
+
+// 사본 해석 키다(16.39.2절 G6). 오류: ComputePrefabResolvedRevision의 오류.
+Result<ContentHash> CountPrefabCopyKey(Allocator& allocator, TypeRegistry& types,
+                                       const PrefabCopyKeys& keys, ContentHash contentRevision,
+                                       uint32 objectCount, Span<const WorldBodyType> bodyTypes,
+                                       Span<const WorldBodySubobject> bodySubobjects) noexcept {
+    PrefabResolveKeyInput input{contentRevision, objectCount, bodyTypes, bodySubobjects};
+    input.baseKey = keys.hasBase ? &keys.baseKey : nullptr;
+    input.referencedKeys = keys.referenced.View();
+    input.addedTypes = keys.addedTypes.View();
+    return ComputePrefabResolvedRevision(allocator, types, ClassDefaultsConfiguration::Editor,
+                                         input);
+}
+
+// 중첩 배치 하나의 층 지역 대응 쌍이다(placement는 그 배치 번호 — 16.39.2절 G7: 배치 집합 안에서
+// 그 배치 자신을 가리키는 값은 틀 없는 지역 꼴이다).
+struct PrefabLocalRemap {
+    usize placement = 0;
+    EntityRemap pair{};
+};
+
 // 사본 중첩 배치마다 Entity 틀 머리를 사본에서 파생하고(16.34.2절 D2), 펼친 노드 대응(옛 틀 → 새
-// 틀)을 out 끝에 더한다(D3 — from 정렬은 호출자가 한다). 오류: 구성 걷기의 오류, 할당 실패.
+// 틀)을 out 끝에 더한다(D3 — from 정렬은 호출자가 한다). 묶음 복제면 지역 값 쌍이 묶음 층 대응을
+// 따른다(16.39.2절 G7 — Derive(옛 틀, v) → Derive(새 틀, v')). 바뀐 지역 쌍(v → v', v ≠ v')은
+// 배치 차례로 locals 끝에 더한다(배치 안은 from 정렬). 오류: 구성 걷기·쌍 합치기의 오류, 할당 실패.
 Result<void> RenumberPrefabCopyFrames(Allocator& allocator, const EntityRemapAssets& assets,
-                                      AssetId copy, Array<PrefabPlacement>& nested,
-                                      Array<EntityRemap>& out) noexcept {
-    for (PrefabPlacement& placement : nested) {
-        Array<Guid> nodes(allocator);
+                                      AssetDuplicateGroup* group, AssetId copy,
+                                      Array<PrefabPlacement>& nested, Array<EntityRemap>& out,
+                                      Array<PrefabLocalRemap>& locals) noexcept {
+    for (usize index = 0; index < nested.Size(); ++index) {
+        PrefabPlacement& placement = nested[index];
+        Array<EntityRemap> nodes(allocator);
         if (auto added =
-                prefab_editor_detail::AddPrefabPlacementEntities(&assets, placement, nodes);
+                prefab_editor_detail::AddPrefabPlacementEntities(&assets, group, placement, nodes);
             !added) {
             return added;
         }
 
-        algo::Sort(nodes.View(), &GuidLess);
+        if (auto merged = prefab_editor_detail::MergePrefabEntityPairs(nodes); !merged) {
+            return merged;
+        }
+
         Array<Guid> before(allocator);
         if (placement.entityFrame.IsEmpty()) {
             if (!before.TryPushBack(placement.instanceGuid)) {
@@ -306,14 +440,12 @@ Result<void> RenumberPrefabCopyFrames(Allocator& allocator, const EntityRemapAss
         }
 
         after[0] = PrefabDuplicatedNodeGuid(copy, before[0]);
-        for (usize index = 0; index < nodes.Size(); ++index) {
-            if (index != 0 && nodes[index - 1] == nodes[index]) {
-                continue;
+        for (const EntityRemap& node : nodes) {
+            (void)out.TryPushBack(EntityRemap{DerivePrefabAddressEntity(before.View(), node.from),
+                                              DerivePrefabAddressEntity(after.View(), node.to)});
+            if (!(node.from == node.to) && !locals.TryPushBack(PrefabLocalRemap{index, node})) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
-
-            (void)out.TryPushBack(
-                EntityRemap{DerivePrefabAddressEntity(before.View(), nodes[index]),
-                            DerivePrefabAddressEntity(after.View(), nodes[index])});
         }
 
         placement.entityFrame = Move(after);
@@ -326,18 +458,256 @@ bool PrefabCopyRemapLess(const EntityRemap& left, const EntityRemap& right) noex
     return GuidLess(left.from, right.from);
 }
 
-// 사본 중첩 배치 집합의 SoftEntityId 값을 table(from 정렬)로 고친다(16.34.2절 D4).
+// 사본 중첩 배치 집합의 SoftEntityId 값을 table(바깥 대응 — from 정렬)로 고친다(16.34.2절 D4).
+// locals(RenumberPrefabCopyFrames의 배치별 층 지역 대응)가 있는 배치는 table과 합친 표로 고친다
+// (16.39.2절 G7). 오류: 합친 표의 from 겹침 InvalidArgument(Error 로그 — 원본에 이미 frame 겹침이
+// 있다), 값 바꾸기의 오류, 할당 실패.
 Result<void> RemapPrefabCopySets(Allocator& allocator, Array<PrefabPlacement>& nested,
-                                 Span<const EntityRemap> table) noexcept {
-    for (PrefabPlacement& placement : nested) {
+                                 Span<const EntityRemap> table,
+                                 Span<const PrefabLocalRemap> locals = {}) noexcept {
+    usize cursor = 0;
+    for (usize index = 0; index < nested.Size(); ++index) {
+        PrefabPlacement& placement = nested[index];
+        usize end = cursor;
+        while (end < locals.Size() && locals[end].placement == index) {
+            ++end;
+        }
+
+        if (end == cursor) {
+            if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
+                    allocator, placement.overrides, table);
+                !remapped) {
+                return remapped;
+            }
+
+            continue;
+        }
+
+        Array<EntityRemap> merged(allocator);
+        if (!merged.TryReserve(table.Size() + (end - cursor)) || !merged.TryAppend(table)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize at = cursor; at < end; ++at) {
+            (void)merged.TryPushBack(locals[at].pair);
+        }
+
+        cursor = end;
+        algo::Sort(merged.View(), &PrefabCopyRemapLess);
+        for (usize at = 1; at < merged.Size(); ++at) {
+            if (merged[at - 1].from == merged[at].from) {
+                Log::Error(
+                    LogPrefabDuplicate,
+                    "Nested placement {InstanceHigh}:{InstanceLow} has a local entity id "
+                    "{High}:{Low} equal to an outer expanded entity id; the original already "
+                    "has overlapping entity frames",
+                    placement.instanceGuid.high, placement.instanceGuid.low, merged[at].from.high,
+                    merged[at].from.low);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
         if (auto remapped = prefab_editor_detail::RemapPrefabOverrideSetEntities(
-                allocator, placement.overrides, table);
+                allocator, placement.overrides, merged.View());
             !remapped) {
             return remapped;
         }
     }
 
     return Result<void>::Success();
+}
+
+// 사본 칸의 묶음 층 주소를 바꾼다(16.39.2절 G7): 중첩 집합 주소(층 = 그 중첩 prefab), variant 자기
+// 집합 주소(층 = base), crossReferences 대상·노드 별칭 to(경로가 있을 때 — 층 = 복제하는 prefab
+// 자신, 빈 경로는 D5가 바꾼다). 바꾼 수를 준다. 오류: 층 찾기·기록 오류.
+Result<usize> RemapGroupCopyAddresses(const EntityRemapAssets& assets, AssetDuplicateGroup& group,
+                                      AssetId original, AssetId base,
+                                      PrefabCopyFields& copy) noexcept {
+    usize changed = 0;
+    if (!base.IsNull()) {
+        auto own =
+            prefab_editor_detail::RemapGroupSetAddresses(assets, group, base, copy.overrides);
+        if (!own) {
+            return own;
+        }
+
+        changed += own.Value();
+    }
+
+    for (PrefabPlacement& placement : copy.nested) {
+        auto inner = prefab_editor_detail::RemapGroupSetAddresses(
+            assets, group, placement.prefab.asset, placement.overrides);
+        if (!inner) {
+            return inner;
+        }
+
+        changed += inner.Value();
+    }
+
+    for (PrefabCrossReference& row : copy.crossReferences) {
+        if (row.target.instancePath.IsEmpty()) {
+            continue;
+        }
+
+        auto moved = prefab_editor_detail::RemapGroupAddressNode(
+            assets, group, original, nullptr, row.target.instancePath.View(), row.target.node);
+        if (!moved) {
+            return Result<usize>::Failure(moved.Error());
+        }
+
+        changed += moved.Value() ? 1 : 0;
+    }
+
+    for (PrefabNodeAlias& alias : copy.aliases) {
+        if (alias.toPath.IsEmpty()) {
+            continue;
+        }
+
+        auto moved = prefab_editor_detail::RemapGroupAddressNode(assets, group, original, nullptr,
+                                                                 alias.toPath.View(), alias.to);
+        if (!moved) {
+            return Result<usize>::Failure(moved.Error());
+        }
+
+        changed += moved.Value() ? 1 : 0;
+    }
+
+    if (changed != 0) {
+        algo::Sort(copy.crossReferences.View(), &PrefabCrossReferenceLess);
+    }
+
+    return Result<usize>::Success(changed);
+}
+
+// variant 자기 집합(copy)의 SoftEntityId 값을 기준 층 대응으로 바꾼다(16.39.2절 G7 — 기준을 뿌리
+// 일로, 원본 자기 집합 original을 배치 집합으로 한 걷기 쌍 중 바뀐 것. variant 층 접두는 비어 값이
+// 층 지역 값이다). 바뀐 대응 수를 준다. 걷기 임시 배치의 instanceGuid는 variant id 값이다(걷기
+// 로그의 배치 표시가 그 variant를 가리킨다). 오류: 걷기·쌍 합치기·값 바꾸기의 오류, 할당 실패.
+Result<usize> RemapGroupVariantValues(Allocator& allocator, const EntityRemapAssets& assets,
+                                      AssetDuplicateGroup& group, AssetId variant, AssetId base,
+                                      const PrefabOverrideSet& original,
+                                      PrefabOverrideSet& copy) noexcept {
+    PrefabPlacement root(allocator);
+    root.instanceGuid = variant.value;
+    root.prefab.asset = base;
+    if (!CopyPrefabOverrideSet(original, root.overrides)) {
+        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<EntityRemap> pairs(allocator);
+    if (auto added = prefab_editor_detail::AddPrefabPlacementEntities(&assets, &group, root, pairs);
+        !added) {
+        return Result<usize>::Failure(added.Error());
+    }
+
+    if (auto merged = prefab_editor_detail::MergePrefabEntityPairs(pairs); !merged) {
+        return Result<usize>::Failure(merged.Error());
+    }
+
+    usize kept = 0;
+    for (usize index = 0; index < pairs.Size(); ++index) {
+        if (!(pairs[index].from == pairs[index].to)) {
+            pairs[kept] = pairs[index];
+            ++kept;
+        }
+    }
+
+    (void)pairs.TryResize(kept);
+    if (kept == 0) {
+        return Result<usize>::Success(0);
+    }
+
+    if (auto remapped =
+            prefab_editor_detail::RemapPrefabOverrideSetEntities(allocator, copy, pairs.View());
+        !remapped) {
+        return Result<usize>::Failure(remapped.Error());
+    }
+
+    return Result<usize>::Success(kept);
+}
+
+// asset이 묶음 원본이면 그 사본 id, 아니면 그대로다.
+AssetId GroupCopyOrSelf(const AssetDuplicateGroup& group, AssetId asset) noexcept {
+    const AssetId copied = group.CopyOf(asset);
+    return copied.IsNull() ? asset : copied;
+}
+
+// 집합의 추가 중첩 prefab 칸을 묶음 사본 id로 바꾼다. 바꿨으면 true다.
+bool MapGroupAddedPrefabs(const AssetDuplicateGroup& group, PrefabOverrideSet& set) noexcept {
+    bool changed = false;
+    for (PrefabAddedNode& added : set.added) {
+        const AssetId mapped = GroupCopyOrSelf(group, added.prefab.asset);
+        changed = changed || !(mapped == added.prefab.asset);
+        added.prefab.asset = mapped;
+    }
+
+    return changed;
+}
+
+// 사본 revision을 셀 임시 구성이다(16.39.2절 G8 — 칸은 원본 id로 두고 셀 때만 묶음 사본 id를 쓴다).
+struct PrefabCountComposition {
+    explicit PrefabCountComposition(Allocator& allocator) noexcept
+        : overrides(allocator), nested(allocator) {
+    }
+
+    AssetId base{};
+    PrefabOverrideSet overrides;
+    Array<PrefabPlacement> nested;
+};
+
+// copy 칸(기준 base)의 Soft id 칸(base, nested prefab, 자기·중첩 집합의 추가 중첩 prefab)을 묶음
+// 사본 id로 바꾼 사본을 out에 만든다. 하나라도 바뀌었으면 true다. 오류: 할당 실패.
+Result<bool> MakePrefabCountComposition(Allocator& allocator, const AssetDuplicateGroup& group,
+                                        AssetId base, const PrefabOverrideSet& overrides,
+                                        Span<const PrefabPlacement> nested,
+                                        PrefabCountComposition& out) noexcept {
+    if (!CopyPrefabOverrideSet(overrides, out.overrides) || !out.nested.TryReserve(nested.Size())) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabPlacement& placement : nested) {
+        PrefabPlacement made(allocator);
+        if (!GeneratedType<PrefabPlacement>::CopyValue(made, placement, allocator) ||
+            !out.nested.TryPushBack(Move(made))) {
+            return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    out.base = GroupCopyOrSelf(group, base);
+    bool changed = !(out.base == base);
+    changed = MapGroupAddedPrefabs(group, out.overrides) || changed;
+    for (PrefabPlacement& placement : out.nested) {
+        const AssetId mapped = GroupCopyOrSelf(group, placement.prefab.asset);
+        changed = changed || !(mapped == placement.prefab.asset);
+        placement.prefab.asset = mapped;
+        changed = MapGroupAddedPrefabs(group, placement.overrides) || changed;
+    }
+
+    return Result<bool>::Success(changed);
+}
+
+// 사본 revision을 셀 구성 view다(16.39.2절 G8). 묶음이 없으면 copy 칸 그대로, 있으면 storage에 만든
+// 임시 구성이다. 오류: 할당 실패.
+Result<PrefabCompositionView> MakePrefabCountView(Allocator& allocator,
+                                                  const AssetDuplicateGroup* group, AssetId base,
+                                                  const PrefabCopyFields& copy,
+                                                  Span<const PrefabPathAlias> pathAliases,
+                                                  PrefabCountComposition& storage) noexcept {
+    if (group == nullptr) {
+        return Result<PrefabCompositionView>::Success(
+            PrefabCompositionView{base, &copy.overrides, copy.nested.View(),
+                                  copy.crossReferences.View(), copy.aliases.View(), pathAliases});
+    }
+
+    if (auto made = MakePrefabCountComposition(allocator, *group, base, copy.overrides,
+                                               copy.nested.View(), storage);
+        !made) {
+        return Result<PrefabCompositionView>::Failure(made.Error());
+    }
+
+    return Result<PrefabCompositionView>::Success(
+        PrefabCompositionView{storage.base, &storage.overrides, storage.nested.View(),
+                              copy.crossReferences.View(), copy.aliases.View(), pathAliases});
 }
 
 // 본문 다시 매기기의 user다(issue = D1, deriveExpanded = 중첩 배치 대응 — 16.34.2절 D3).
@@ -547,6 +917,10 @@ struct PrefabCopyPlan {
     Array<uint8> bytes;
     Array<EntityRemap> nodes;
     Array<EntityRemap> entities;
+    // 사본 해석 키다(묶음이 있을 때만 센다 — G6 기록 resolvedRevision).
+    ContentHash resolvedRevision{};
+    // 원본 해석 키다(묶음이 있을 때만 — 기록 sourceRevision).
+    ContentHash sourceRevision{};
 };
 
 // PrefabAsset 복제 계산이다(16.34.2절 D8 — 쓰기는 부르는 쪽이 한다). 원본 본문을 정책 없는 임시
@@ -570,6 +944,7 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
     BulkDataRef body{};
     AssetId original{};
     ContentHash revision{};
+    uint32 objectCount = 0;
     Array<PrefabNodeInfo> info(allocator);
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
@@ -599,6 +974,7 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         body = prefab.body;
         original = prefab.Id();
         revision = prefab.contentRevision;
+        objectCount = prefab.objectCount;
         base = prefab.base.asset;
         bool copied = info.TryAppend(prefab.nodeInfo.View()) &&
                       types.TryAppend(prefab.bodyTypes.View()) &&
@@ -682,49 +1058,38 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
         }
     }
 
-    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 다시 매길 것이 없다. payload
-    // Soft 값을 바꿨으면 칸과 revision만 바꾼다(아래 본문 없는 길).
-    if (!base.IsNull() || (info.IsEmpty() && nested.IsEmpty())) {
-        if (rewritten == 0) {
-            return Result<void>::Success();
-        }
-
-        if (!info.IsEmpty()) {
-            Log::Error(LogPrefabDuplicate,
-                       "Prefab variant {Prefab} has a body; a variant copy does not renumber "
-                       "body nodes",
-                       original.value);
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-    }
-
     const PrefabCompositionView composition{base,           &overrides,
                                             nested.View(),  crossReferences.View(),
                                             aliases.View(), pathAliases.View()};
-    const PrefabCompositionView copyComposition{base,
-                                                &copy.overrides,
-                                                copy.nested.View(),
-                                                copy.crossReferences.View(),
-                                                copy.aliases.View(),
-                                                pathAliases.View()};
+    AssetDuplicateGroup* group = context.group;
 
-    // 중첩 배치 새 틀과 펼친 노드 대응이다(D2·D3 — from 정렬).
-    Array<EntityRemap> frames(allocator);
-    if (!copy.nested.IsEmpty()) {
-        PrefabCopyLookup lookup(allocator);
+    // 구성 걷기·주소 층 찾기의 prefab 찾기다(원본 assetReferences에서 닿는 열린 prefab과 복제하는
+    // prefab 자신 — crossReferences·별칭 경로가 자신에서 시작한다, 16.39.2절 G7).
+    PrefabCopyLookup prefabs(allocator);
+    EntityRemapAssets assets;
+    assets.registry = &registry;
+    assets.access = &context.access;
+    assets.find = &FindPrefabCopyAsset;
+    assets.user = &prefabs;
+    if (!copy.nested.IsEmpty() || group != nullptr) {
         if (auto collected = CollectPrefabCopyAssets(allocator, registry, context.access,
-                                                     references.View(), lookup);
+                                                     references.View(), prefabs);
             !collected) {
             return DuplicateFailed(original, "collecting the nested prefabs", collected.Error());
         }
 
-        EntityRemapAssets assets;
-        assets.registry = &registry;
-        assets.access = &context.access;
-        assets.find = &FindPrefabCopyAsset;
-        assets.user = &lookup;
-        if (auto renumbered =
-                RenumberPrefabCopyFrames(allocator, assets, context.asset, copy.nested, frames);
+        if (auto self = prefabs.objects.Insert(original.value, context.object); !self) {
+            return DuplicateFailed(original, "collecting the nested prefabs", self.Error());
+        }
+    }
+
+    // 중첩 배치 새 틀과 펼친 노드 대응이다(D2·D3 — from 정렬).
+    Array<EntityRemap> frames(allocator);
+    // 배치별 층 지역 대응이다(G7 — 배치 집합 안 지역 값).
+    Array<PrefabLocalRemap> locals(allocator);
+    if (!copy.nested.IsEmpty()) {
+        if (auto renumbered = RenumberPrefabCopyFrames(allocator, assets, group, context.asset,
+                                                       copy.nested, frames, locals);
             !renumbered) {
             return DuplicateFailed(original, "renumbering the nested entity frames",
                                    renumbered.Error());
@@ -741,6 +1106,132 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                            original.value, frames[index].from.high, frames[index].from.low);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
+        }
+    }
+
+    // 묶음 층 대응(16.39.2절 G7): variant 자기 집합 값, 사본 칸 주소 node. 걷기가 원본 주소로 옛
+    // 값을 센 뒤에 바꾼다.
+    usize grouped = 0;
+    // 사본 해석 키의 자식 몫이다(G6 — 묶음이 있을 때만 채운다).
+    PrefabCopyKeys keys(allocator);
+    if (group != nullptr) {
+        if (!base.IsNull()) {
+            auto values = RemapGroupVariantValues(allocator, assets, *group, original, base,
+                                                  overrides, copy.overrides);
+            if (!values) {
+                return DuplicateFailed(original, "remapping the variant override entities",
+                                       values.Error());
+            }
+
+            grouped += values.Value();
+        }
+
+        auto moved = RemapGroupCopyAddresses(assets, *group, original, base, copy);
+        if (!moved) {
+            return DuplicateFailed(original, "remapping the group override addresses",
+                                   moved.Error());
+        }
+
+        grouped += moved.Value();
+
+        // 원본 구성의 자식 키를 걷기로 얻는다(G6 — 묶음 밖 자식의 지금 키, G7 baseRevision 대조).
+        PrefabCopySources supply{&registry, &context.access, &prefabs};
+        PrefabResolveSources sources;
+        sources.with = &WithPrefabCopy;
+        sources.user = &supply;
+        sources.names = registry.Names();
+        const PrefabChainRoot chainRoot{original,          revision, objectCount, types.View(),
+                                        subobjects.View(), base,     &overrides,  nested.View()};
+        PrefabChainKeys chain(allocator);
+        if (auto walked = CheckPrefabResolveChain(sources, allocator, context.types,
+                                                  ClassDefaultsConfiguration::Editor, chainRoot,
+                                                  nullptr, &chain);
+            !walked) {
+            return DuplicateFailed(original, "walking the composition keys", walked.Error());
+        }
+
+        out.sourceRevision = chain.root;
+
+        // 중첩 배치 baseRevision(G7): 원본 값이 원형의 지금 키와 같으면 기록 키로 쓴다(낡았으면
+        // 옛 값 그대로 — 원형 바뀜 Warning을 지킨다). writer가 바꾸지 않는 값이라 칸에 바로 쓴다.
+        const usize firstNested = base.IsNull() ? 0 : 1;
+        for (usize index = 0; index < copy.nested.Size(); ++index) {
+            // 걷기 결과와 구성이 어긋나면 불변식 위반이다(행이 모자람·다른 prefab).
+            if (index >= nested.Size() || firstNested + index >= chain.children.Size() ||
+                !(chain.children[firstNested + index].asset == nested[index].prefab.asset)) {
+                Log::Error(LogPrefabDuplicate,
+                           "Prefab {Prefab} composition keys do not match nested instance "
+                           "{Index}; the duplicate is refused",
+                           original.value, static_cast<uint64>(index));
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            const PrefabChainChild& row = chain.children[firstNested + index];
+            if (group->CopyOf(row.asset).IsNull() || !(nested[index].baseRevision == row.key)) {
+                continue;
+            }
+
+            auto recorded = GroupRecordKey(*group, original, row.asset);
+            if (!recorded) {
+                return Result<void>::Failure(recorded.Error());
+            }
+
+            if (!(copy.nested[index].baseRevision == recorded.Value())) {
+                copy.nested[index].baseRevision = recorded.Value();
+                ++grouped;
+            }
+        }
+
+        if (auto collected =
+                CollectPrefabCopyKeys(*group, original, chain, overrides, nested.View(), keys);
+            !collected) {
+            return DuplicateFailed(original, "collecting the copy key inputs", collected.Error());
+        }
+    }
+
+    // 사본 해석 키를 센다(묶음이 있을 때만 — G6). contentRevision은 사본 값이다.
+    auto countKey = [&](ContentHash contentRevision) noexcept -> Result<void> {
+        if (group == nullptr) {
+            return Result<void>::Success();
+        }
+
+        auto key = CountPrefabCopyKey(allocator, context.types, keys, contentRevision, objectCount,
+                                      types.View(), subobjects.View());
+        if (!key) {
+            return DuplicateFailed(original, "counting the copy resolved revision", key.Error());
+        }
+
+        out.resolvedRevision = key.Value();
+        return Result<void>::Success();
+    };
+
+    // variant(본문·중첩 없음 — D2)와 빈 프리팹(본문·중첩 모두 없음)은 다시 매길 것이 없다. payload
+    // Soft 값·묶음 층 대응·셀 구성의 Soft id(G8)가 바뀌었으면 칸과 revision만 바꾼다(아래 본문 없는
+    // 길).
+    if (!base.IsNull() || (info.IsEmpty() && nested.IsEmpty())) {
+        bool composed = false;
+        if (group != nullptr) {
+            PrefabCountComposition probe(allocator);
+            auto made = MakePrefabCountComposition(allocator, *group, base, copy.overrides,
+                                                   copy.nested.View(), probe);
+            if (!made) {
+                return DuplicateFailed(original, "composing the copy revision input", made.Error());
+            }
+
+            composed = made.Value();
+        }
+
+        // 바꿀 것이 없으면 사본 contentRevision은 원본과 같다(키도 같다).
+        if (rewritten == 0 && grouped == 0 && !composed) {
+            return countKey(revision);
+        }
+
+        if (!info.IsEmpty()) {
+            Log::Error(LogPrefabDuplicate,
+                       "Prefab variant {Prefab} has a body; a variant copy does not renumber "
+                       "body nodes",
+                       original.value);
+            return Result<void>::Failure(ErrorCode::Unsupported);
         }
     }
 
@@ -762,16 +1253,29 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
             return DuplicateStale(original);
         }
 
-        if (auto remapped = RemapPrefabCopySets(allocator, copy.nested, frames.View()); !remapped) {
+        if (auto remapped =
+                RemapPrefabCopySets(allocator, copy.nested, frames.View(), locals.View());
+            !remapped) {
             return DuplicateFailed(original, "remapping the nested overrides", remapped.Error());
         }
 
-        auto counted = ComputePrefabContentRevision(*names, {}, {}, copyComposition);
+        PrefabCountComposition counting(allocator);
+        auto countView =
+            MakePrefabCountView(allocator, group, base, copy, pathAliases.View(), counting);
+        if (!countView) {
+            return DuplicateFailed(original, "counting the copy revision", countView.Error());
+        }
+
+        auto counted = ComputePrefabContentRevision(*names, {}, {}, countView.Value());
         if (!counted) {
             return DuplicateFailed(original, "counting the copy revision", counted.Error());
         }
 
         copy.contentRevision = counted.Value();
+        if (auto keyed = countKey(copy.contentRevision); !keyed) {
+            return keyed;
+        }
+
         if (!out.entities.TryAppend(frames.View())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -919,8 +1423,8 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                                     copy.aliases, copy.crossReferences);
                                 !rows) {
                                 error = rows.Error();
-                            } else if (auto sets = RemapPrefabCopySets(allocator, copy.nested,
-                                                                       issued.View());
+                            } else if (auto sets = RemapPrefabCopySets(
+                                           allocator, copy.nested, issued.View(), locals.View());
                                        !sets) {
                                 error = sets.Error();
                             } else if (!out.entities.TryAppend(issued.View())) {
@@ -932,11 +1436,17 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                             // self는 원본 id다 — 임시 객체의 자기 참조가 아직 원본을 가리키고
                             // 표지로 바뀌므로 사본 본문을 사본 id로 센 값과 같다(D6).
                             step = "counting the copy revision";
-                            auto counted = ComputePrefabNormalizedRevision(
-                                allocator, temporary, context.types, access, roots.View(),
-                                copyLookup, original, encoded.nodeInfo.View(), copyComposition,
-                                nullptr, nestedTargets, softTable);
-                            if (!counted) {
+                            PrefabCountComposition counting(allocator);
+                            auto countView = MakePrefabCountView(allocator, group, base, copy,
+                                                                 pathAliases.View(), counting);
+                            if (!countView) {
+                                error = countView.Error();
+                            } else if (auto counted = ComputePrefabNormalizedRevision(
+                                           allocator, temporary, context.types, access,
+                                           roots.View(), copyLookup, original,
+                                           encoded.nodeInfo.View(), countView.Value(), nullptr,
+                                           nestedTargets, softTable);
+                                       !counted) {
                                 error = counted.Error();
                             } else {
                                 copy.contentRevision = counted.Value().contentRevision;
@@ -971,6 +1481,10 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                    "after renaming its node ids",
                    original.value);
         return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (auto keyed = countKey(copy.contentRevision); !keyed) {
+        return keyed;
     }
 
     // 원본 NodeGuid → 사본 NodeGuid다(G6 기록 nodes — 노드마다 하나).
@@ -1062,6 +1576,8 @@ MakePrefabDuplicateRecord(const AssetTypeHookContext& context, Guid kind) noexce
 
     record.Value()->nodes = Move(plan.nodes);
     record.Value()->entities = Move(plan.entities);
+    record.Value()->resolvedRevision = plan.resolvedRevision;
+    record.Value()->sourceRevision = plan.sourceRevision;
     return Result<Out>::Success(Out(Move(record.Value())));
 }
 

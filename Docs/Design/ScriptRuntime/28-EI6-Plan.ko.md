@@ -992,3 +992,207 @@
 - **32.51 보충:** `defaultsOf`가 살아 있는 instance를 self로 `$init`을 돌리므로 `$init` 안 host 부작용(태그 추가·spawn 등)이 살아 있는 객체에 적용된다(c5a 이전부터의 동작 — EI6c5b3 기본값 레코드가 생기면 그 레코드에서 기본값을 읽어 이 실행을 없앤다).
 - **남김 — EI6c5b3 Sparks 클래스 기본값 레코드:** 소유 component가 있는 Sparks 클래스는 런타임 참조 칸(XF-D35, `referenceSlotCount != 0`)이 있어 Core 기본값 builder가 레코드를 만들지 않는다(ManualFields). 그래서 c5b의 기준 비교가 없어 편집 노출 엔진 필드를 늘 옛 값으로 덮는다 — 선언 component 인자·`$init` 초안이 정한 엔진 필드 기본값을 고친 reload가 기존 instance에 반영되지 않는다(32.50 "바꾸지 않은 필드는 새 기본값"·UE 옛 CDO 비교와 어긋남). EI6c5b3에서 임시 인스턴스가 참조 칸·외부 저장소를 갖게 하고 subobject 기본값 기록 모드(f9-D5 — 지금 Unsupported)를 host hook에 더해 레코드를 만든다. 상세는 c5b3 착수 때 적는다(c5c2보다 먼저).
 - **시험:** World `ActorRegeneration_ReferenceFieldsRemapOrDropAlone`(같은 묶음 대상은 새 component로, 끝난 대상 필드만 버림 — 값 필드는 옮김), `ActorRegeneration_FieldsRebindToAnotherType`(RegenScene → SceneComponent 다시 묶기 경로), ScriptWorld 두 시험에 잃은 수 0.
+
+### 32.57 EI6c5b3 상세 — 소유 component가 있는 Sparks 클래스의 기본값 레코드(개정 291)
+
+2026-12-15 코드 확인(32.56절 남김 항목):
+
+- Core 기본값 builder(`ObjectSerialization/Private/ClassDefaults.cpp`)는 런타임 참조 칸이 있는 타입(`referenceSlotCount != 0` — Sparks 클래스의 소유 component 칸, XF-D33)을 ManualFields로 거부한다. 임시 인스턴스가 native 크기(`ops.size`)라 칸이 없기 때문이다. 선언 subobject 레코드 builder도 칸 있는 소유 클래스를 같은 이유로 거부한다.
+- 칸 필드 함수표(`MakeReferenceSlotFieldOps`)의 encode는 범용 `EncodeThroughFieldValue`라 원본 모드(Registry 밖 임시 인스턴스)에서 Unsupported다.
+- host의 subobject 기본값 hook(`ScriptClasses` `SubobjectDefaults`, f9-D5)은 기록 모드(Transaction null)에서 Unsupported다. 경로 쓰기 대상(`PathTarget`)에 Registry 밖 객체 뿌리가 없다(게시 객체·staged·struct 값·상자뿐).
+- 결과: 소유 component가 있는 Sparks 클래스와 그 선언 subobject는 기준이 없다 — c5b 재생성은 편집 노출 엔진 필드를 늘 옛 값으로 덮고(선언 component 인자의 기본값을 고친 reload가 기존 instance에 반영되지 않음), 저장은 차이 대신 전부 저장이고, 클래스 기본값 대조(`ProbeDefaults`)는 건너뛴다.
+- UE: 블루프린트 클래스는 늘 CDO와 component template(SCS·inherited)을 가진다. 재인스턴스(`CopyPropertiesForUnrelatedObjects`)의 delta는 옛 CDO와 비교한다.
+
+결정:
+
+- **c5b3-D1 임시 인스턴스 저장소:** 기본값 builder의 임시 인스턴스는 Registry와 같은 저장소다 — `detail::ObjectStorageSize`·`ObjectStorageAlignment`로 할당하고, 생성 직후 기반 위치를 기록하고(`TypeLease::RecordObjectOffset` — 다르면 함수표 오류 InvalidArgument), 칸을 null로 채운다(Registry 생성과 같은 순서). 칸 있는 타입의 ManualFields 거부를 없앤다(생성 코덱 표지 검사는 그대로). 선언 subobject 레코드도 같다.
+- **c5b3-D2 칸 필드의 원본 모드 encode:** 칸 필드 함수표는 전용 encode를 싣는다 — 원본 모드는 임시 인스턴스의 칸(생성 직후 null — 기록 모드는 칸을 쓰지 않는다)을 null 참조로 쓴다(레코드의 참조 기본값은 null만 — 그래프 저장과 같은 U32 0). 원본 모드 밖은 지금처럼 범용 경로다.
+- **c5b3-D3 경로 뿌리 `PathTarget::Raw(object, lease)`:** Registry 밖 객체(기록 모드 임시 인스턴스) 하나다 — subobject 기본값 hook이 손 함수표에서 경로로 값을 쓰려고 쓴다(Prefab 10.6절 기록 모드). 규칙은 staged와 같은 생성 쓰기다(ReadOnly 쓰기 허용, setter·편집 hook·통지 없음). 객체 참조 쓰기는 null만 받는다(non-null은 InvalidArgument — 기본값은 참조를 담지 못한다), 객체 밖 필드(instance가 없다)·준비 사본 stage는 Unsupported다. Registry 인자는 타입 조회·이름 pool용으로 그대로 받고 객체는 Registry로 찾지 않는다.
+- **c5b3-D4 host hook 기록 모드:** 소유 객체 handle이 없으므로 hook을 가진 클래스 기록(`DeclaringType().Ops().externalInstance.context`)의 캡처 초안을 쓴다(공유 타입의 revision마다 초안이 같다 — 32.23절). 엔진 필드 인자는 `ReplayFieldWrite`를 `PathTarget::Raw(subobject, 그 lease)`로 재생한다. Sparks 필드 인자(f9-D9 local 쓰기 — VM instance가 없다)가 있는 소유 component는 기록할 수 없다: hook이 Unsupported를 돌려 레코드가 없다(지금과 같은 "기준 없음" — 원인은 Info 한 줄). VM Ref 자리 쓰기는 instancing 모드만이다.
+- **c5b3-D5 효과:** 소유 component가 있는 Sparks 클래스가 클래스·선언 subobject 레코드를 가진다. c5b 재생성은 기준과 같은 필드를 옮기지 않아 새 revision의 기본값(바뀐 component 인자 포함)이 적용된다(32.50절). 저장은 차이 저장이 되고, `ProbeDefaults`의 소유 component 건너뛰기를 없앤다(WorldOnly 클래스는 지금처럼 탐침이 없다).
+- **c5b3-D6 나눔:**
+  - EI6c5b3a — Core: D1·D2·D3, 시험(칸 있는 손 함수표 타입의 클래스·subobject 레코드, 칸 필드 null encode, Raw 경로 쓰기 — 값·ReadOnly·null 참조·non-null 거부·객체 밖 Unsupported).
+  - EI6c5b3b — ScriptRuntime: D4·D5, 시험(ScriptWorld — 소유 component 인자 기본값을 바꾼 reload가 기존 instance에 새 기본값, 바꾼 값은 옮김, 옮긴 수 갱신, Sparks 필드 인자 클래스는 기준 없음, 저장 왕복).
+
+### 32.58 EI6c5b3a·c5b3b 구현 — 소유 component가 있는 Sparks 클래스의 기본값 레코드(개정 292)
+
+구현하며 정한 것(32.57절 결정의 정정 포함):
+
+- **D1 정정 — 기반 위치는 기록하지 않는다.** 임시 인스턴스(`ConstructDefaultsInstance`)는 `ObjectStorageSize`·`ObjectStorageAlignment`로 할당하고 칸을 null로 채운다. 타입 레코드의 기반 위치(`RecordObjectOffset`)는 쓰지 않는다. 첫 기록은 Registry 첫 생성이 GC 참조 위치 표를 다시 정하는 신호라서, 레코드 만들기가 먼저 기록하면 그 신호가 사라진다. 이미 기록된 위치와 다르면 Registry 생성과 같은 Fatal이다. 칸 주소는 저장소 시작 + `ReferenceSlotStart`로 직접 계산한다.
+- **D2:** 칸 필드 함수표에 전용 encode(`EncodeSlot`)를 둔다. 원본 모드에서는 null 참조 FieldValue를 쓰고, 그 밖에서는 범용 경로를 탄다.
+- **D3 정정 — Raw의 참조 쓰기는 모두 Unsupported다.** 강한·weak 참조 필드와 강한·weak 참조를 담은 struct 쓰기가 해당한다. null도 받지 않는다. 경로 thunk로 참조를 쓰려면 Registry 간선이 필요하기 때문이다. 다음도 Unsupported(NoPathAccess)다:
+  - 객체 밖 필드(읽기 포함)
+  - 런타임 참조 칸 필드(경로 thunk 없음)
+  - 참조 자리·준비 사본·원소 준비물
+
+  ReadOnly 쓰기는 받는다. setter·통지·생존 검사는 없다.
+- **새 진단 `ClassDefaultsReason::SubobjectHookUnsupported`:** 기록 모드 hook이 Unsupported를 돌려주면 선언 subobject 레코드가 없는 정상 소유 클래스로 본다(`IsClassWithoutDefaults` 참, 기억함). 진단 타입은 소유 클래스다. 이 경우 기준이 없으므로 차이 대신 전부 저장한다.
+- **D4 보완:**
+  - 기록 모드 기록은 `ClassForRegistry(declared, nullptr, true)`로 고른다. 클래스 기본값 원본 load와 같은 "클래스를 가진 첫 runtime" 기록이다. 등록 문맥 기록에는 캡처 초안이 없을 수 있다.
+  - 기록 모드 검사는 `ClassForHandle`보다 먼저 한다. 임시 소유 객체에는 handle이 없다.
+  - `ReplayFieldWrite`는 `PathTarget`을 받아 Staged와 Raw 둘 다 다룬다.
+  - host의 종류별 쓰기(컨테이너·Optional·수학·struct·aggregate)는 Raw를 Staged와 같은 생성 쓰기로 처리한다(`ScriptHost::IsConstructionTarget`).
+  - Raw에서 단일 참조 인자가 null이면 쓸 것이 없어 성공이다. 임시 인스턴스의 참조는 처음부터 null이다.
+  - non-null 참조, 참조 원소·키 값은 로그 없이 Unsupported를 돌려준다. hook이 원인 Info 한 줄을 남기고 그 클래스는 레코드가 없다. Sparks 필드 인자도 같다.
+- **D5:** `ProbeDefaults`에서 소유 component 클래스를 건너뛰던 분기를 없앴다.
+- **효과(시험으로 확인):**
+  - 재생성이 옮기는 엔진 필드는 기준과 다른 것뿐이다. c5b 시험의 기대값이 Actor 4·Component 3에서 각 1로 바뀌었다(label·enabled만 바꿈).
+  - 기준과 같던 인자 값은 새 revision의 인자 기본값을 받는다.
+  - 새 Actor의 차이에는 정체성·구조 필드(entityGuid·components·소유 칸)만 남는다.
+- 시험:
+  - Core: `ClassDefaults_ReferenceSlotTypeHasRecord`(vfptr base 포함, Registry 그래프 저장 byte와 같음, 기반 위치 미기록), `ClassDefaults_ReferenceSlotOwnerSubobjectRecords`(Raw hook), `ClassDefaults_RefusingSubobjectHookHasNoRecord`, `PropertyPath_RawTargetRules`, `ExternalFieldPath_RawTargetUnsupported`.
+  - ScriptWorld: `ScriptWorld_OwnedComponentDefaultsRecords`, `ScriptWorld_RegenerationAppliesNewComponentArgumentDefault`.
+- 함께 고친 것: `ClassDefaults_FingerprintGolden` 표에 EI6c2c(WeakObjectRefFixture)와 CU1g(EditorMetaFixture)가 더한 fixture 클래스 줄을 반영했다.
+
+### 32.59 EI6c5c2 구현 — 실행 중 component 단독 재생성(개정 293)
+
+2026-12-15 구현(c5c-D1·D3·D5):
+
+- **처리기(`ScriptWorldRegeneration`):** 기록은 Actor 기록 목록과 component 항목 목록(기록·새 component)이다. `Capture`는 `CaptureActorRegeneration`이 StaleHandle이면 `CaptureComponentRegeneration`을 부르고, 둘 다 StaleHandle이면 Warning 뒤 Unsupported다(원인 문구에서 "EI6c5c" 꼬리를 뺐다). 모두 기록한 뒤 component의 소유 Actor가 Actor 기록에 있으면 Warning("regenerated together with its owning Actor") 뒤 Unsupported다(c5c3 전까지 — 아무것도 끝내지 않는다). `End`는 component 목록을 먼저 `EndComponentsForRegeneration`, 그 뒤 Actor 목록을 `EndActorsForRegeneration`으로 끝낸다(두 허용 자리 검사가 같아 component만 끝나고 Actor 끝내기가 자리로 실패하지는 않는다). `Spawn`은 `AddComponentForRegeneration(소유 Actor, 타입, 기록)`, `Restore`는 같은 옮김 표(묶음 쌍·Actor root 쌍)로 `RestoreComponentRegeneration`, `Finish`는 `FinishComponentRegeneration`, `Discard`는 `EndComponentsForRegeneration`(실패 Error 로그)이다. runtime은 handle 일반이라 바꾸지 않았다 — 단독 재생성 component는 뿌리 item으로 `regenerated`·`regenerationLost`에 센다(c5c-D5).
+- **c5c2-D1 자리 계산(리뷰 반영 — 8f05266af should 3):** `AddComponentForRegeneration`의 `record.position`은 지금 목록 번호다. 같은 Actor의 component 여럿을 끝낸 뒤 다시 만들 때 runtime의 item 순서가 기록 자리 오름차순이라는 보장이 없으므로, 처리기가 같은 Actor에서 같이 끝냈고 아직 만들지 않은(만들기에 실패했거나 버린 것 포함) 앞 component 수만큼 줄여 넘긴다. `Discard`는 항목의 새 handle을 비워 뒤 계산에서 빠진 것으로 센다. `World.h` 주석에 이 계약을 적었다.
+- **시험(ScriptWorld, `ScriptWorldRuntimeComponentRegenerationTests.cpp`):** `ScriptWorld_RegenerationReplacesRuntimeComponentAlone`(native Actor의 [Head, Counter, Tail] — Counter 기반 변경: 같은 Actor·같은 자리, 옛 handle 끝남, Sparks 값·꺼짐(엔진 필드 1)·새 기반 필드 기본값, Watcher 참조가 새 component로, 보고 1·0), `ScriptWorld_RegenerationKeepsRuntimeComponentOrder`(같은 Actor의 Counter 둘 — 원래 순서·값), `ScriptWorld_RegenerationRefusesRuntimeComponentWithOwner`(Sparks Rig과 그 실행 중 Counter가 함께 바뀜 — Unsupported·원인 Warning·불변). 부착(SceneComponent)은 Sparks component가 ScriptableComponent 파생뿐이라 World 시험(32.55절)이 맡는다.
+
+### 32.60 EI6c5b4 — c5c1·c5b2·c5b3 리뷰 반영(개정 294)
+
+2026-12-15 리뷰(8f05266af·4c6117267·b01aa4527·2576d66af — must 없음)를 반영한다. should 3(같은 Actor component 여럿의 다시 만들기 자리)은 EI6c5c2(32.59절 c5c2-D1)에서 반영했다.
+
+결정·구현:
+
+- **c5b4-D1 미룬 캡처는 기억하지 않는다:** 준비 모드로 등록한 Sparks 클래스 기록은 초안 캡처·대조를 적용 뒤로 미룬다. 그 사이(등록 뒤 적용 전, 아직 적용하지 않은 공유 사슬 runtime의 기록을 `AnySharedRecord`가 고른 경우)의 선언 component 기본값 레코드 요청은 "캡처 없음" Unsupported(`SubobjectHookUnsupported` — 그 revision 동안 기억)가 되어 레코드 없음이 굳었다. 기록에 `captureDeferred`(준비 모드 등록에서 참, 적용 뒤 캡처에서 거짓)를 두고 참이면 hook 기록 모드가 Busy를 돌려준다(기억하지 않는 일시 실패 — 다음 요청이 다시 만든다). 캡처를 시도한 뒤의 초안 없음(NeedsInit·대조 실패)은 결정적이라 그대로 Unsupported다.
+- **c5b4-D2 Raw 상자 붙이기도 참조 검사:** Raw 대상의 참조 거부가 `IsMutation`만 보아 `PathPrepareAttach`(Attach)로 weak 참조·참조를 담은 struct 상자를 붙일 수 있었다(32.58절 D3와 다름 — non-null이면 encode가 계약 위반으로 실패해 기억된다). Raw에서는 Attach도 쓰기로 보고, 참조 키(Map·Set 키가 참조)도 참조로 센다. `PathTarget.h` 문서를 맞췄다.
+- **c5b4-D3 기록 모드 subobject lease는 만든 lease:** `RecordSubobjectDefaults`가 `types_->Acquire`로 subobject lease를 다시 얻으면 임시 인스턴스를 만든 뒤 등록된 다른 revision일 수 있다. `SubobjectDefaultsContext`·`ApplySubobjectDefaults`가 기록 모드의 표 순서 lease(`subobjectTypes`)를 받고 `SubobjectType(index)`로 내준다(instancing 모드는 nullptr). 클래스 기본값 임시 집합이 자기 lease를 넘긴다.
+- **c5b4-D4 작은 것:** `ReplayFieldWrite`의 Raw 조기 반환 경로도 `lastFault_`를 먼저 비운다.
+- **남긴 것(nit — 동작 변화 없음):** 기반 클래스 hook의 거부도 진단 타입은 소유 클래스다(어느 사슬 hook이 거부했는지는 Info 로그가 말한다). Raw의 `ValueAllocator`는 Registry ObjectAllocator다(게시 객체와 같은 값 allocator — 임시 인스턴스 수명 안에서만 쓴다). root component를 끝내면 같은 Actor 자식도 KeepWorld로 떼고 되쓰기가 다시 붙인다 — 되쓰기·생성 끝이 실패하면 새 component를 버리고 자식은 뗀 채(월드 위치 유지)로 남는다(소유 Actor root는 빈 채, 원인 Error 로그).
+- **시험:** Core `PropertyPath_RawTargetRules`에 상자 붙이기(값 struct 상자 성공, weak 참조 상자 Unsupported)를 더했다. c5b4-D1의 적용 전 구간은 reload 내부 순서라 시험으로 열 수 없다 — 기존 ScriptWorld·Script 시험 전부가 동작 불변을 확인한다.
+
+### 32.61 EI6c5b5 — c5c2·c5b4 리뷰 반영(개정 295)
+
+2026-12-15 리뷰(a8ba7aa86·19810bf95 — must 없음)를 반영한다.
+
+결정·구현:
+
+- **c5b5-D1 component·Actor 함께 끝내기:** 처리기 `End`가 component 목록과 Actor 목록을 따로 끝내면 Actor 쪽 대상 검사(StaleHandle·Destroyed)가 component를 끝낸 뒤에야 돌아, 끝나는 component의 Destroy hook이 묶음의 Actor에 파괴를 요청하면 Actor 끝내기가 실패했다 — 처리기 계약("실패하면 아무것도 끝내지 않는다")이 깨지고 runtime은 끝난 component의 instance를 떼지 못한다. World에 `EndForRegeneration(actors, components)`를 두어 허용 자리와 두 목록 검사를 먼저 모두 하고(`CheckRegenerationEnd`), component → Actor 순서로 끝낸다(`EndComponentsNow`·`EndActorsNow` — 검사 없는 본체, 앞 hook이 낸 파괴 요청은 대기일 뿐이라 묶음의 Actor도 끝낸다). `EndActorsForRegeneration`·`EndComponentsForRegeneration`은 같은 검사·본체를 쓴다. 처리기 `End`는 이 함수 하나를 부른다.
+- **c5b5-D2 미룬 캡처가 남으면 크게:** 확정한 기록이 모두 적용 뒤 캡처를 지나는지는 코드 구조(`stage.classes` 전부가 `fresh`)에 기댄다. 캡처 반복 뒤 `classes_`에 `captureDeferred`가 남으면 계약 위반 Error 로그 뒤 끈다(그 기록은 캡처 없음 — 선언 component 기본값 레코드 없음으로 기억된다, 끝없는 Busy가 되지 않는다).
+- **c5b5-D3 Raw InstancedStruct 통째 붙이기 거부:** 필드 통째 InstancedStruct 상자는 담긴 타입을 경로가 모른다(끝 struct가 비었다 — 참조를 담았는지 볼 수 없다). Raw Attach면 Unsupported다(멤버 단계로 들어간 끝은 담긴 struct로 검사한다).
+- **c5b5-D4 문서:** 기록 모드의 `subobjectTypes`는 필수다(`SubobjectDefaultsContext`·`ApplySubobjectDefaults` 주석). 처리기 `Spawn` 자리 계산의 전제(끝난 component의 hook은 파괴를 요청할 뿐 목록에서 바로 빼지 않는다)는 World 끝내기 규칙과 같다.
+- **시험:** World `ActorRegeneration_EndsComponentsAndActorsTogether`(파괴 대기 Actor·component 아닌 handle이면 아무것도 끝내지 않음, component Destroy hook이 묶음 Actor 파괴를 요청해도 함께 끝남 — component hook 먼저), Core `PropertyPath_RawTargetRules`에 InstancedStruct 통째 상자 Unsupported. 처리기 단위의 생성 순서 강제(자리 내림차순)는 처리기가 비공개라 ScriptWorld 시험(같은 Actor component 둘)으로 대신한다.
+
+### 32.62 EI6c5c3 상세 — Actor graph의 실행 중 component(개정 296)
+
+2026-12-15 코드 확인:
+
+- 재생성 집합은 reload 등록 중(`ScriptReloadClasses` — 기반 변경 instance·배치 변경 클래스 instance)에 instance마다 `RegenerationRoot`로 뿌리를 찾아 item을 만든다. 실행 중 component(출처 Default·Runtime)는 자기 뿌리다. 집합을 다 만든 뒤 `BeginRegeneration`이 처리기 Capture를 부른다.
+- runtime은 World를 모른다 — Actor의 component 목록은 처리기만 안다. Sparks 부분의 VM 값 보관·복원·참조 교체는 runtime(부분 목록)이 하고, 엔진 쪽 생성·되쓰기는 처리기가 한다.
+- 지금 Actor 재생성은 `EndForRegeneration`이 실행 중 component를 Actor와 함께 끝내고 새 Actor에는 없다(c5c2는 소유 Actor와 함께면 거부).
+
+결정(c5c-D4 구체화):
+
+- **c5c3-D1 처리기 인터페이스:** `ScriptRegenerationHandler`에 두 가상 함수를 더한다(기본 구현은 실행 중 부분 없음).
+  - `ListRuntimeParts(root, Array<ObjectHandle>& parts)` — 뿌리가 이 처리기가 다시 만드는 Actor면 그 실행 중 component(소유 목록에서 선언 subobject — 출처 ClassSubobject — 와 파괴 대기를 뺀 것, 목록 순서)를 parts에 더한다. 그 밖의 뿌리는 아무것도 더하지 않는다. 읽기다.
+  - `FreshRuntimePart(oldPart)` — 소유 Actor의 `Spawn` 뒤 그 실행 중 부분을 대신하는 새 component다(다시 만들지 못했으면 null).
+- **c5c3-D2 runtime 흡수:** 재생성 집합을 다 만든 뒤(`BeginRegeneration` 직전 — 등록·배치 변경 집합까지 모두) item마다 `ListRuntimeParts`로 실행 중 component를 받아 그 item의 부분으로 더한다: 부분 표지 `runtime`, 부모 없음, SubobjectGuid 없음, 타입·VM 열쇠·Sparks 여부, Sparks면 재생성 표지. 그 component가 자기 item(자기 클래스가 바뀌어 단독 뿌리였다)이면 그 item을 집합에서 빼고 부분으로 옮긴다. 더한 부분마다 선언 subobject를 너비 우선으로 잇는다(부분의 부분 — 짝은 기존 c5-D4 규칙). 흡수 실패(목록·할당·읽기)는 reload 거부다(되돌리기는 기존 거부 정리).
+- **c5c3-D3 처리기 기록:** `Capture`는 Actor 기록마다 같은 실행 중 component 목록의 component 기록을 부분 항목(소유 Actor 표지)으로 둔다(단독 항목과 구별 — `End`·`Spawn`·`Restore`가 받는 객체는 item뿐이다). 실행 중 component는 Actor 끝내기가 함께 끝낸다.
+- **c5c3-D4 다시 만들기:** `Spawn`(Actor)은 새 Actor를 만든 뒤 부분 항목마다 옛 목록 순서로 `AddComponentForRegeneration(새 Actor, 그 타입 — 지금 revision, 기록)`을 목록 끝 자리로 부른다(UE `ReplaceActorHelper`가 instance component를 클래스 component 뒤에 다시 만드는 것과 같이 — 선언 component 사이에 있던 자리는 지키지 않는다). 실패는 그 부분만 잃는다(Error 로그 — 타입·원인, runtime이 버린 부분으로 센다, 엔진 필드는 버린 수).
+- **c5c3-D5 되쓰기:** `Restore`(Actor)는 Actor 기록 뒤 부분 항목마다 `RestoreComponentRegeneration`(같은 옮김 표 — 묶음 쌍이 먼저, Actor root 쌍은 옛 root가 묶음 쌍에 없을 때만)이다. 부분 되쓰기 실패는 그 Actor item 실패다(선언 component 되쓰기 실패와 같다 — 새 Actor를 버린다). 생성 끝은 새 Actor의 `FinishSpawning`이 Constructed component까지 진행한다.
+- **c5c3-D6 runtime 짝:** `CarryRegenerationParts`는 `runtime` 부분의 새 객체를 `FreshRuntimePart`로 얻고(선언 subobject 대조 대신), 그 아래 선언 부분은 기존처럼 새 부모의 선언 subobject와 짝 짓는다. 보고는 부분 수(`regeneratedParts`·`regenerationDroppedParts`)다.
+- **c5c3-D7 c5c2 거부:** 단독 component 항목의 소유 Actor가 집합에 있는 일은 흡수 뒤 생기지 않는다 — 처리기 검사는 계약 위반 Error 뒤 Unsupported로 둔다.
+- **시험(ScriptWorld):** Sparks Actor Rig에 실행 중 Head(SceneComponent)·Counter(Sparks)·Tail(SceneComponent, Head에 부착)을 더하고 Rig 기반 변경 — 새 Rig에 Head'·Counter'·Tail'이 순서대로, Counter' 값·꺼짐, Tail' 부모 Head', Watcher 참조 Counter', 부분 3. Rig과 Counter가 함께 바뀌면(c5c2 거부 시험을 바꾼다) Counter' 새 기반 필드 기본값·Rig 새 기반 필드.
+- **구현(2026-12-15):** `ScriptRegeneration.h`(`ListRuntimeParts`·`FreshRuntimePart` 기본 구현), `ScriptRegenerationPart::runtime`, runtime `ListRegenerationParts`를 `AppendDeclaredParts`(한 단계)·`ExpandRegenerationParts`(너비 우선)로 나누고 `AbsorbRuntimeParts`(재생성 시작 직전 — 실패는 등록 되돌리기 뒤 거부), `CarryRegenerationParts`의 실행 중 부분 짝. 처리기는 component 항목에 소유 Actor 표지(`owner`)를 두고 단독 항목 찾기(`FindComponent`·`FindFreshComponent`·자리 계산)는 표지 없는 것만 본다. 실행 중 목록은 `Actor::Components()`에서 출처 ClassSubobject·파괴 대기를 뺀다(Actor가 아닌 뿌리 — TypeMismatch·StaleHandle — 는 없음). 옮김 표의 Actor root 쌍은 옛 root가 묶음 쌍에 없을 때만 더한다. 다시 만들지 못한 부분의 엔진 필드는 `Restore`에서 버린 수로 센다.
+- **시험:** `ScriptWorld_RegenerationCarriesRuntimeComponents`(Rig 기반 변경 — 새 Rig에 Head'·Counter'·Tail' 순서, Tail' 부모 Head', Counter' 값·꺼짐, Watcher 참조, Rig 값·새 기반 필드, 옛 Counter 끝남, 부분 3·버린 0), `ScriptWorld_RegenerationCarriesChangedRuntimeComponent`(Rig·Counter 함께 — 단독 뿌리 Counter를 부분으로 옮김, Counter' 새 기반 필드 기본값). c5c2 거부 시험은 이 시험으로 바꿨다.
+
+### 32.63 EI6c5d 상세 — 다른 객체의 native handle 옮기기(개정 297)
+
+2026-12-15 코드·UE 확인:
+
+- 엔진 객체 참조 교체(`ReplaceReferences`)는 반사 필드만 본다. `ROCKS_NATIVE()` handle은 반사 밖이라 재생성된 객체를 가리키던 다른 객체의 handle이 옛 객체(끝남 — stale)에 남는다. World: Actor `owner_`·`instigator_`(·`level_` — Level은 재생성되지 않는다), Component `owner_`. Gameplay·Ai·Navigation: Controller `pawn_`·`playerState_`, Pawn `controller_`·`playerInputComponent_`·`playerState_`, PlayerState `pawn_`, GameState `playerStates_`, GameDirector `gameState_`, LocalPlayer `owner_`·`playerController_`, PlayerController `localPlayer_`·`cameraDirector_`·`inputStack_`·`actorComponents_`, AiController `brain_`·`blackboard_`·`perceptionComponent_`·`gameplayTasks_`, PathFollowingComponent `navMovement_`·`destinationActor_`·`hitPawn_` 등, CharacterMovementComponent `movementBase_` 등, MovementComponent `updatedComponent_`·`volumeSubscribedComponent_`, BehaviorTree·Blackboard·CameraDirector·NavLinkCustomComponent의 handle.
+- UE 5.8은 재생성 뒤 `FArchiveReplaceObjectRef`로 모든 객체의 UPROPERTY 참조를 바꾼다(`Owner`·`Instigator`·`Controller`·`Pawn`이 모두 UPROPERTY다). Rocks native handle에는 대응 경로가 없다.
+- Component `owner_`는 늘 소유 Actor다: 재생성 Actor의 component는 Actor와 함께 끝나고(실행 중 component는 c5c3로 새 Actor에 다시 만든다) 단독 재생성 component의 소유 Actor는 남는다 — 남는 component의 `owner_`가 재생성된 객체를 가리키는 일은 없다.
+
+결정:
+
+- **c5d-D1 가상 함수:** `Actor`와 `Component`에 `virtual uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept`(바꾼 handle 수)를 둔다. native handle을 가진 클래스는 재정의해 handle마다 `remap`을 부르고 다르면 바꾼 뒤 기반 클래스 것을 부른다. 계약: 값만 바꾼다(hook·통지·검사 없음 — 재생성 짝은 일대일이라 소유 고리 같은 불변식이 깨지지 않는다), 소유 스레드, World가 부를 때만. `Actor` 기본은 `owner_`·`instigator_`, `Component` 기본은 아무것도 하지 않는다(위 근거).
+- **c5d-D2 World:** `World::RemapRegeneratedHandles(remap, user) → Result<uint32>` — 이 World 장부의 모든 Actor(생성 중 Constructed 포함)와 그 component 목록에 c5d-D1을 부르고 바꾼 수를 더한다. 허용 자리는 재생성 끝내기와 같다(Tick·hook 안 Busy — 스크립트 프레임 끝 단계는 된다). remap이 null이면 InvalidArgument.
+- **c5d-D3 처리기·runtime:** `ScriptRegenerationHandler::ReplaceHandles(Span<const ScriptRegenerationPair> pairs) noexcept`(기본 없음)를 둔다. runtime은 재생성 끝의 참조 교체 단계(엔진 `ReplaceReferences` 뒤, VM remap 앞)에서 모든 빌드에서 부른다(native handle은 에디터 데이터와 무관하다). World 처리기는 쌍으로 해시 표(옛 → 새)를 만들어 `RemapRegeneratedHandles`를 부르고, 실패는 Error 로그("native handles … still point at the ended objects")다.
+- **c5d-D4 다른 모듈:** Gameplay·Ai·Navigation 클래스의 재정의는 그 모듈 몫이다(Engine Components에 알린다 — 위 목록). 재정의가 없는 handle은 지금처럼 stale로 남는다.
+- **시험:** World — 재생성 Actor를 owner·instigator로 가리키는 다른 Actor가 새 Actor를 가리킴, 시험 Actor 재정의 handle이 옮음, 바꾼 수, 짝 없는 handle 그대로, 허용 자리 Busy·remap null. ScriptWorld — native Actor의 owner인 Sparks Actor를 재생성하면 owner가 새 Actor다.
+- **구현(2026-12-15):** `ActorRegenerationRemap`은 `WorldTypes.h`로 옮기고 handle 하나를 바꾸는 `RemapRegenerationHandle`(바꾸면 1)을 둔다. `Component`(기본 0)·`Actor`(`owner_`·`instigator_`) 재정의, World `RemapRegeneratedHandles`(장부의 Actor handle과 component 목록 — 허용 자리 검사는 재생성 끝내기와 같은 `RegenerationPlaceAllowed`), `ScriptRegenerationHandler::ReplaceHandles`(runtime은 쌍이 있으면 엔진 `ReplaceReferences` 다음에 모든 빌드에서 부른다), World 처리기의 해시 표 옮김.
+- **시험:** `ActorRegeneration_RemapsNativeHandles`(owner·instigator·재정의 handle 3개 옮김, 짝 밖 handle 그대로, remap null InvalidArgument, 다시 부르면 0), `ScriptWorld_RegenerationCarriesRuntimeComponents`에 native Actor의 owner가 새 Rig으로 옮는 확인을 더했다. Tick 안 Busy는 재생성 끝내기 시험(같은 검사 함수)이 덮는다.
+
+### 32.64 EI6c5c4 — c5c3 리뷰 반영(개정 298)
+
+2026-12-15 리뷰(ac1ff7fb4 — must 없음, should 2·nit 5):
+
+- **c5c4-D1 편집 World의 등록만 한 component:** 편집 World(`WorldKind::Editor` — LevelPackage 6.6절 LP-W9)의 component는 등록까지만 진행해 상태가 Constructed로 남는다. `CaptureComponentRegeneration`은 Constructed를 생성 중으로 보고 InvalidArgument를 내 편집 World의 실행 중(Strata에서 더한) component가 있는 Actor의 R3 reload 전체가 거부됐다. 소유 Actor가 등록만 한 상태(`registeredOnly`)이고 component가 등록됐으면 기록한다(생성 중이 아니다). 새 component의 되쓰기·생성 끝은 그대로다(새 component는 Constructed·미등록 — 생성 끝은 등록까지만 한다).
+- **c5c4-D2 실행 중 root:** 옛 Actor의 root가 실행 중 component면(`SetRootComponent`로 바꾼 것) 새 Actor의 클래스 root를 그 자리(부모·상대 transform)에 두면 잘못이다 — 그 자리는 새 실행 중 root가 받는다. `RestoreActorRegeneration`은 옮김 표가 옛 root를 새 root가 아닌 객체로 옮기면(옛 root가 짝 지은 다른 부분이다) root 자리 되쓰기를 건너뛴다(부분의 `RestoreComponentRegeneration`이 root·자리를 둔다).
+- **c5c4-D3 함께 재생성된 자식:** `RestoreComponentRegeneration`은 함께 재생성된 자식(옮김 표가 다른 객체로 옮기는 자식)도 새 자식을 기록한 자리(socket·상대 transform·자리)로 이 새 component에 붙인다. 선언 component(클래스 root 등)가 실행 중 component 아래에 붙어 있던 것은 자기 기록이 없어 이 자리 말고는 되쓸 곳이 없다. 자기 기록이 있는 자식(다른 부분·다른 Actor root)은 같은 값을 두 번 쓴다(`RestoreAttachment`는 같은 값이면 결과가 같다). 실패(새 자식이 생성 실패로 정리됐거나 SceneComponent가 아님)는 그 자식만 떨어진 채 두고 Warning이다. 선언 component가 실행 중 component 아래가 아니었으면(떨어져 있었으면) 클래스 기본 자리에 남는다.
+- **c5c4-D4 nit:** `ListRuntimeComponents`는 파괴 대기만 빼고 다른 상태 읽기 실패는 올린다(조용히 빼지 않는다). `AdvanceComponents`(FinishSpawning의 component 진행)의 실패는 외부 통로 fault(그 경로가 이미 로그를 낸다)가 아니면 Warning을 낸다(정리된 component — 재생성 부분이면 다시 만든 component가 생성 끝에서 사라졌다는 뜻이다). runtime 흡수의 item 찾기는 옛 객체 → item 해시 표로 한다(부분마다 item 전체를 훑지 않는다). 처리기 기록 배열의 예약 설명을 고친다(실행 중 부분은 예약 뒤에 늘어난다).
+- **c5c4-D5 비대칭(스펙 명시):** 부분 다시 만들기 실패는 그 부분만 잃고(Actor는 온전하다), 부분 되쓰기 실패는 Actor item 실패다(반쯤 되쓴 component가 새 Actor에 붙어 있으면 부착·root 불변식이 깨질 수 있다 — 선언 component 되쓰기 실패와 같이 새 Actor를 버린다).
+- **시험(World):** 편집 World Actor의 등록만 한 component 기록·끝내기·다시 만들기·생성 끝(등록됨, Constructed), 실행 중 root 아래 클래스 root가 붙은 Actor의 재생성(새 실행 중 root가 root·옛 자리, 클래스 root는 그 아래 옛 상대 값).
+- **구현(2026-12-15):** `CaptureComponentRegeneration`의 Constructed 검사(소유 Actor `registeredOnly`·component `IsRegistered`면 기록), `RestoreActorRegeneration`의 root 자리 건너뛰기(옮김 표가 옛 root를 새 root도 자기 자신도 아닌 객체로 옮길 때), `RestoreComponentRegeneration`의 함께 재생성된 자식 붙이기(실패는 Warning), `AdvanceComponents` 실패 Warning, `ListRuntimeComponents` 상태 읽기 오류 올리기, `AbsorbRuntimeParts`의 `HashMap<ObjectHandle, usize>`.
+- **시험:** `ActorRegeneration_EditWorldComponentRoundTrip`(편집 World — 등록만 한 component 기록·끝내기·다시 만들기·생성 끝 뒤 등록·Constructed·부착, 미등록은 여전히 InvalidArgument), `ActorRegeneration_RuntimeRootKeepsClassRootBelow`(실행 중 root R 아래 클래스 root — 새 R'이 root·(0,0,40), 새 클래스 root는 R' 아래 (5,0,40)). 관계없는 기존 실패: `CreationOrigin_RuntimeComponentsNotSaved`(PF5b 이후).
+
+### 32.65 EI6c5d2 — c5d 리뷰 반영(개정 299)
+
+2026-12-15 리뷰(0e0d4614b — must 없음, should 2·nit 4)와 World 모듈 native handle 전수 확인:
+
+- **c5d2-D1 계약 보강:** 기본은 값만 바꾼다. 부수 상태(구독·Tick 간선·물리 joint)가 handle에 묶인 칸은 값 교체 대신 그 클래스의 setter 경로로 새 객체에 다시 건다(UE `FArchiveReplaceObjectRef` 뒤 재등록과 같은 결과). setter는 객체를 만들거나 끝내지 않고 게임 hook을 부르지 않는 것만 쓴다(장부를 도는 중이다). 부르는 자리의 새 객체는 아직 생성 끝 전(Constructed)이다 — setter가 받는 상태여야 한다.
+- **c5d2-D2 World 모듈 표**(c5d-D4가 다른 모듈로 잘못 적은 MovementComponent 포함):
+
+| 클래스 · 칸 | 처리 |
+| --- | --- |
+| Actor `owner_`·`instigator_` | 값(c5d) |
+| Actor `level_` | 없음 — Level은 재생성되지 않는다 |
+| Component `owner_` | 없음 — 늘 살아 있는 소유 Actor(c5d) |
+| SceneComponent `parent_`·`children_` | 없음 — 부착 기록 되쓰기가 맡는다(c5b·c5c4-D3) |
+| SceneComponent `physicsVolume_` | 값 — 새 볼륨은 같은 자리다(통지 없음) |
+| MovementComponent `updatedComponent_`·`volumeSubscribedComponent_`·`volumeSubscription_` | setter `SetUpdatedComponent` — 구독·Tick 간선을 새 대상에 다시 건다(옛 대상의 구독은 옛 객체와 함께 사라졌다) |
+| MovementComponent `overlapIgnoreActors_` | 없음 — OverlapTest마다 다시 채우는 scratch |
+| NavMovementComponent `pathFollowingAgent_` | 값(상대 PathFollowingComponent의 `navMovement_`는 Ai 몫) |
+| ProjectileMovementComponent `homingTarget_` | 값 |
+| PhysicsConstraintComponent `overrideComponents_`·`targets_`·`subscribed_` | `overrideComponents_` 값, 대상이 바뀌면 `InitComponentConstraint`(다시 찾고 새 body를 기다린다) |
+| PhysicsHandleComponent `grabbedComponent_` | 잡은 대상이 재생성되면 `ReleaseComponent`(옛 body의 joint는 이어 쓸 수 없다 — Warning) |
+| PrimitiveComponent `moveIgnoreActors_`·`moveIgnoreComponents_` | 값(목록 원소마다) |
+| PrimitiveComponent `overlappingComponents_`, PhysicsVolume `touchingComponents_` | 없음 — 끝나는 component의 등록 해제가 overlap을 끝내고 새 component의 등록이 다시 잰다 |
+| PrimitiveComponent `weldRoot_` | 없음 — 끝나는 root가 용접을 풀고, 다시 붙일 때 용접은 부착 되쓰기 규칙을 따른다 |
+| PhysicsSpringComponent `childrenScratch_` | 없음 — scratch |
+| HitResult `component`·`actor` | 없음 — 지난 충돌의 기록(값 사본)이다 |
+
+- **c5d2-D3 Actor·Component가 아닌 객체:** LocalPlayer 같은 World 장부 밖 객체는 World가 돌 수 없다. `World::AddRegenerationHandleListener(listener, owner)`·`RemoveRegenerationHandleListener(listener, owner)`를 둔다 — `RegenerationHandleListener = uint32 (*)(void* owner, ActorRegenerationRemap remap, void* user) noexcept`(바꾼 수). `RemapRegeneratedHandles`는 장부를 돈 뒤 등록 순서로 부르고 수를 더한다. 오류: null listener InvalidArgument, 같은 (listener, owner) 두 번 AlreadyExists, 없는 것 지우기 NotFound, 옮기기 중(listener 안) 더하기·지우기 Busy. 소유자(GameInstance 등 — LocalPlayer를 가진 쪽)가 World에 붙을 때 더하고 떨어질 때 지운다(Gameplay 몫 — Engine Components에 알린다). c5d-D4 목록의 LocalPlayer는 이 경로다.
+- **c5d2-D4 nit:** 장부의 handle을 빌리지 못하면(장부 불변식 위반) 센 뒤 Warning 하나를 낸다(조용히 0으로 더하지 않는다). `RemapRegenerationHandles`는 protected다(World friend — 아무 코드나 Tick 중 owner 고리 검사를 우회하지 못하게). 처리기는 옮김 표(쌍 + 짝 없는 옛 Actor root → 새 root)를 해시 표로 한 번 만들어 `Restore`와 `ReplaceHandles`가 함께 쓴다(쌍 목록이 같으면 다시 만들지 않는다 — Restore의 O(n·m) 제거, native handle도 짝 없는 root를 옮긴다).
+- **c5d2-D5 실패 설명(c5d-D3 보강):** 참조 교체(`ReplaceReferences`·`ReplaceHandles`)는 생성 끝(`Finish`) 앞이라 생성 끝이 실패해 정리된 새 객체도 다른 객체의 handle에 들어간다. 옛 객체도 이미 끝났으므로 어느 쪽이든 stale이다(정리된 새 객체를 가리킨다는 것만 다르다 — 그 item은 잃은 수로 보고된다).
+- **시험:** World — Component 재정의 경로(RegenScene handle이 바뀐 수에 든다), 생성 중(Constructed) Actor의 handle도 옮음, hook 안 `RemapRegeneratedHandles` Busy, MovementComponent·ProjectileMovementComponent가 가리키던 component 재생성(updated·homing이 새 component, 새 component의 physicsVolumeChanged 구독, Tick 뒤에도 유지), listener(더하기·중복·지우기·옮기기 수). ScriptWorld — instigator도 옮음. 해시 표 OOM의 Error 로그 경로는 실패 주입 allocator가 처리기 안쪽에 닿지 않아 시험하지 않는다.
+- **구현(2026-12-15):** `RegenerationHandleListener`(WorldTypes.h), World `AddRegenerationHandleListener`·`RemoveRegenerationHandleListener`·옮기는 중 Busy 표지, `RemapRegeneratedHandles`의 빌리기 실패 수 Warning과 listener 호출, `Actor`·`Component` 가상 함수 protected, 재정의: SceneComponent(`physicsVolume_`), MovementComponent(`SetUpdatedComponent` — 실패면 Warning 뒤 해제), NavMovementComponent(`pathFollowingAgent_`), ProjectileMovementComponent(`homingTarget_`), PhysicsConstraintComponent(`overrideComponents_`, 대상이 바뀌면 `InitComponentConstraint`), PhysicsHandleComponent(`ReleaseComponent` Warning), PrimitiveComponent(이동 무시 목록). 처리기 `BuildMoves`(쌍 목록 포인터·수로 다시 쓰기, Reset이 비운다)가 Restore·ReplaceHandles 공용 해시 표다.
+- **시험:** `ActorRegeneration_RemapsNativeHandles` 확장(RegenScene 재정의, 생성 중 Actor, listener 더하기·중복·NotFound·null·안쪽 Busy·지운 뒤 안 불림 — 바뀐 수 6), `ActorRegeneration_ChecksLeaveWorldUnchanged`에 hook 안 `RemapRegeneratedHandles` Busy, `ActorRegeneration_MovementFollowsRegeneratedComponent`(updated·homing이 새 component, 새 component 구독, Tick 뒤 유지 — 바뀐 수 2), ScriptWorld `CarriesRuntimeComponents`에 instigator.
+
+### 32.66 EI6c5e1 — 값 타입 revision과 종료(c4d-D6 확인, 개정 300)
+
+2026-12-15 코드 확인:
+
+- 종료 hook(재생성 끝내기의 Disable·Destroy)이 값 타입(Sparks enum·struct) 새 revision lease를 오래 쥐는 엔진 경로를 찾았다. ScriptRuntime는 엔진 `InstancedStruct`를 다루지 않는다(Sparks struct 값을 엔진 쪽 일반 칸에 넣는 host 경로가 없다). host의 struct lease(`ScriptHostContainer`의 배열 변환·이벤트 struct 인자)는 호출 동안만 쥐거나 엔진 struct만 받는다. Sparks 클래스 필드의 struct 값은 객체 자기 메모리(클래스 revision이 쥔 struct revision 배치)에 쓴다. 바뀐 struct를 쓰는 클래스는 같은 reload의 새 revision이라 종료 동결(c4c-D1)이 새 객체를 막는다. 그래서 종료 뒤 거부(공유 사슬 거부·VM 적용 실패)의 `UndoValueTypes`가 `RevertRevision` Busy로 Fatal이 되는 경로는 없다.
+
+결정:
+
+- **c5e1-D1:** 순서는 바꾸지 않는다. 엔진 쪽에 Sparks 값 타입 lease를 오래 쥐는 새 경로(예: Sparks struct를 `InstancedStruct` 칸에 쓰기)를 더할 때는 종료 동결과 같이 재생성 끝내기 동안 staged revision lease를 거부해야 한다. 그 경로의 스펙에 이 조건을 적는다. 지금 `RevertRevision` 실패 Fatal(원인 로그)은 계약 위반 표시로 둔다.
+- **시험:** `ScriptWorld_ShareRegeneration*`의 프로그램에 struct `Pace`(다음 revision이 필드를 더한다)와 Walker `Last: Pace`를 더하고, Disable이 `Last = Pace(...)`를 쓴다. 성공(두 World 재생성 — 값 타입 확정)과 거부(main이 Walker를 끝낸 뒤 side 거부 — 값 타입 되돌리기, 다시 만든 Walker의 `Last.Step`은 캡처 값 1)가 Fatal 없이 지나간다.
+
+### 32.67 EI6c5d3 — c5c4·c5d2 리뷰 반영(개정 301)
+
+2026-12-15 리뷰(81678fa1e·e246a5d9f — must 없음, should 2·nit 5):
+
+- **c5d3-D1 잃은 자식:** 함께 재생성하다 앞 단계(Spawn·값 되쓰기)에서 잃은 item은 쌍에 없어 옮김 표가 끝난 옛 객체를 돌려준다. Actor·component 되쓰기의 자식 붙이기가 그 끝난 자식(StaleHandle·Destroyed)을 만나면 Warning 뒤 건너뛴다(부모 item까지 잃지 않는다). 살아 있는 자식을 붙이지 못한 것만 실패다.
+- **c5d3-D2 setter 경로의 게임 상태:** c5d2-D1의 setter 경로는 부수 상태(구독·Tick 간선·joint)만 다시 걸고 게임 상태(Tick 켜짐·transform·설정)를 바꾸지 않는다. MovementComponent는 `SetUpdatedComponent` 대신 `RetargetForRegeneration`(구독·Tick 간선만 — Tick 켜짐 자동 갱신·평면 붙이기·볼륨 추적 설정 없음, UE `FArchiveReplaceObjectRef`가 포인터만 바꾸는 것과 같은 결과)을 쓴다. 바꾼 수는 handle이 바뀌면 1이다(실패 경로가 없다).
+- **c5d3-D3 옮김 표 캐시:** 같은 버퍼·수여도 쌍마다 표 값을 확인해 다르면 다시 만든다(runtime이 버퍼를 다시 채우는 순서 불변식에 기대지 않는다).
+- **c5d3-D4 SceneComponent가 아닌 실행 중 root:** 옛 root가 옮겨 간 새 객체가 SceneComponent가 아니면(새 revision에서 바뀌었다) 그 되쓰기가 root를 두지 않으므로 클래스 root를 옛 root 자리에 둔다(c5c4-D2의 건너뛰기는 SceneComponent일 때만).
+- **c5d3-D5 다시 부르기:** listener 안에서 `RemapRegeneratedHandles`를 다시 부르면 Busy다(바깥 listener 순회가 깨지지 않게).
+- **c5d3-D6 문구:** `AdvanceComponents` Warning은 "did not finish spawning"이다(등록 상태 읽기 실패처럼 이 경로가 지우지 않은 경우도 있다).
+- **시험:** `ActorRegeneration_LostChildKeepsParent`(Actor 기록 자식·component 기록 자식이 끝난 채 쌍에 없어도 두 되쓰기 성공), `ActorRegeneration_MovementFollowsRegeneratedComponent`에 게임이 끈 Tick 유지, `ActorRegeneration_RemapsNativeHandles`에 listener 안 재호출 Busy, `ActorRegeneration_RemapsMoveIgnoreLists`(BoxComponent 이동 무시 Actor·component). 물리 장면이 필요한 PhysicsConstraint·PhysicsHandle 재정의, PhysicsVolume Actor가 필요한 `physicsVolume_`, World에 구체 클래스가 없는 NavMovementComponent는 이 단계 시험이 없다(물리·Navigation 시험 묶음에서 — EI6c5e2 목록에 더한다).
+
+### 32.68 EI6c5e2 — 남은 시험 묶음 1(개정 302)
+
+2026-12-15 32.46절 남은 시험 중 엔진 쪽 변경 없이 닿는 것:
+
+- **c5e2-D1 생성 끝 fault 격리:** 새 revision의 Awake가 fault를 내면 그 Actor의 `Finish`가 실패하고 World가 생성 실패처럼 새 Actor를 정리한다(파괴는 프레임 끝). 같은 묶음의 다른 Actor는 새 Actor로 이어진다. 보고는 재생성 1·잃은 수 1, Error 로그는 "was lost while it was regenerated"다. 잃은 Actor를 가리키던 참조는 참조 교체가 생성 끝 앞이라 정리된 새 Actor를 가리킨다(c5d2-D5). 다음 Tick 뒤 그 참조는 산 Actor가 아니다.
+- **c5e2-D2 부모 부착 유지:** 다른 Actor의 component에 소켓·상대 위치로 붙은 Sparks Actor(실행 중 root)를 재생성하면 새 root가 같은 부모·소켓·상대 위치에 붙는다(c5c4-D2 실행 중 root 경로).
+- **c5e2-D3 끝난 owner의 선언 subobject 읽기:** `ReadDeclaredSubobjects`는 끝난 owner에 StaleHandle이고 결과 칸을 건드리지 않는다.
+- **남은 시험(다음 묶음):** 엔진 부분 VM 이동(두 단계 reload), 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject·부분 있는 되돌리기), owned component가 있는 공유 사슬, 부분 `$init` fault·값 되쓰기 실패, 할당 실패 표지 정리, 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
+- **시험:** `ScriptWorld_RegenerationIsolatesAwakeFault`(Walker `Fragile` 필드 — 새 revision Awake가 Fragile이면 `Assert(false)`; Watcher Target이 Fragile Walker), `ScriptWorld_RegenerationKeepsParentAttachment`(holder root의 소켓 "Seat"·(0,0,5)에 붙은 Walker root — 재생성 1·부분 1, 새 root의 부모·소켓·상대 위치), `ReferenceSlot_ReadDeclaredSubobjects`에 끝난 owner.

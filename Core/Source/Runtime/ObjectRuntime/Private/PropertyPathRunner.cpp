@@ -494,6 +494,12 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         return cursor.Fail(ErrorCode::InvalidArgument);
     }
 
+    // Registry 밖 객체(Raw — 32.57절 c5b3-D3)는 Registry 참조·컨테이너 준비물이 없다.
+    if (cursor.root_ == PathTarget::Kind::Raw &&
+        (cursor.reference_ || cursor.stage_ || cursor.elements_)) {
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
+    }
+
     // 2. 문맥·수명. 게시된 객체는 소유 스레드·문맥·생존(staged·DestroyRequested 객체는 거부된다),
     // staged 객체는 그 트랜잭션의 AcquireType(registry가 트랜잭션의 것이 아니면 WrongContext)이다.
     // 소유 타입 lease는 완료까지 쥔다(해석한 스키마·함수표·StructView의 수명). 분리된 값은 lease가
@@ -511,6 +517,17 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             type = cursor.construction_->AcquireType(cursor.owner_);
         }
 
+        if (!type) {
+            return cursor.Fail(type.Error());
+        }
+
+        cursor.ownerType_ = Move(type.Value());
+    } else if (cursor.root_ == PathTarget::Kind::Raw) {
+        if (!cursor.rootLease_ || !cursor.rootValue_) {
+            return cursor.Fail(ErrorCode::InvalidArgument);
+        }
+
+        auto type = cursor.rootLease_->Clone();
         if (!type) {
             return cursor.Fail(type.Error());
         }
@@ -664,8 +681,9 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         }
     }
 
-    const bool objectRoot =
-        cursor.root_ == PathTarget::Kind::Object || cursor.root_ == PathTarget::Kind::Staged;
+    const bool objectRoot = cursor.root_ == PathTarget::Kind::Object ||
+                            cursor.root_ == PathTarget::Kind::Staged ||
+                            cursor.root_ == PathTarget::Kind::Raw;
 
     cursor.current_ = last;
     PathFrame& end = cursor.frames_[last];
@@ -869,6 +887,26 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         cursor.current_ = 0;
         cursor.getter_ = cursor.topOps_->getter;
         return Result<void>::Success();
+    }
+
+    // Registry 밖 객체(Raw)에는 객체 밖 필드의 instance가 없고, 기본값은 참조를 담지 못한다 —
+    // 상자 붙이기(Attach)도 값을 바꾸는 쓰기다(참조를 담은 struct·컨테이너 상자).
+    if (cursor.root_ == PathTarget::Kind::Raw) {
+        const bool external = cursor.topOps_ && cursor.topOps_->external != nullptr;
+        const ValueKind target = FieldTargetType(*end.field).kind;
+        const ValueKind key = FieldKeyType(*end.field).kind;
+        const bool reference =
+            target == ValueKind::ObjectReference || target == ValueKind::WeakObjectReference ||
+            key == ValueKind::ObjectReference || key == ValueKind::WeakObjectReference ||
+            (!end.target.IsEmpty() &&
+             (end.target.ContainsStrongReference() || end.target.ContainsWeakReference()));
+        const bool writes = IsMutation(operation) || operation == PathOperation::Attach;
+        // InstancedStruct 통째 상자는 담긴 타입을 경로가 모른다(참조를 담았는지 볼 수 없다).
+        const bool opaque = operation == PathOperation::Attach &&
+                            target == ValueKind::InstancedStruct && end.target.IsEmpty();
+        if (external || (writes && reference) || opaque) {
+            return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
+        }
     }
 
     // 객체 밖 최상위 필드(Docs/Design/ExternalFieldStorage.ko.md XF-D7): staged 객체의 최상위 단일
@@ -1183,6 +1221,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         }
 
         cursor.object_ = object.Value();
+    } else if (cursor.root_ == PathTarget::Kind::Raw) {
+        cursor.object_ = static_cast<Object*>(cursor.rootValue_);
     }
 
     if (operation == PathOperation::Read || operation == PathOperation::Detach ||

@@ -709,6 +709,9 @@ private:
     GLuint resolveFramebuffer_ = 0;
     // glPolygonOffsetClampEXT다(GL_EXT_polygon_offset_clamp가 없으면 null).
     void (*polygonOffsetClamp_)(GLfloat, GLfloat, GLfloat) = nullptr;
+    // glPolygonMode(데스크톱 core)·glPolygonModeNV(GL_NV_polygon_mode)다(둘 다 없으면 null —
+    // wireframeFill을 공개하지 않는다).
+    void (*polygonMode_)(GLenum, GLenum) = nullptr;
     // glTextureViewOES·glTextureViewEXT다(GL_OES_texture_view·GL_EXT_texture_view가 없으면 null,
     // RenderBase 4.4절 텍스처 GX2 나머지 B부). 있으면 읽기 view를 진짜 view 텍스처로 만든다.
     void (*textureView_)(GLuint, GLenum, GLuint, GLenum, GLuint, GLuint, GLuint, GLuint) = nullptr;

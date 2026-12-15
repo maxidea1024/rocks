@@ -13,9 +13,7 @@
 // 구성원), Release(남은 handle·전부 놓으면 기록 버림), handle 칸 재사용과 세대, Status, Begin 오류
 // (없음·같은 id 둘·EditorOnly, 표 그대로), 조회 셋(FindByPath·AssetType·PrimaryInfo), Initialize
 // 전· 다른 스레드, 할당 실패. 계약 위반 Fatal은 EditorAssetSourceDeathTests.cpp다.
-using namespace rocks;
-
-namespace editor_asset_source_client_tests_file {
+namespace rocks::test::editor_asset_source_client_tests_file {
 
 using namespace rocks::editor_source_test;
 
@@ -80,10 +78,6 @@ bool AddPrimaryScene(SourceScene& scene) noexcept {
            scene.AddAsset<TestAsset>("Content/twin.rasset", TwinOtherId, {}) &&
            scene.AddPrimaryRule("TestAsset", "/Game/Maps/") && scene.Reindex();
 }
-
-} // namespace editor_asset_source_client_tests_file
-
-using namespace editor_asset_source_client_tests_file;
 
 // 표: 새 기록, 폐포 안 에셋은 Pending 기록에 붙는다(다른 client도, 여럿이면 Begin 순번이 이른
 // 것). Release는 남은 handle이 있으면 기록을 두고 모두 놓으면 버린다. 놓은 handle 칸은 다음 세대로
@@ -458,3 +452,5 @@ TEST(EditorAssetSource_ClientAllocationFailures) {
     failing.DisableFailure();
     source.DestroyClient(*client);
 }
+
+} // namespace rocks::test::editor_asset_source_client_tests_file

@@ -3,6 +3,18 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(28장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
+- 개정 301(2026-12-15): EI6c5d3 리뷰 반영(28장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).
+- 개정 300(2026-12-15): EI6c5e1 값 타입 revision과 종료 확인(28장 32.66절 — 엔진 쪽 장기 lease 경로 없음, 공유 거부 시험에 struct revision·종료 hook 쓰기).
+- 개정 299(2026-12-15): EI6c5d2 리뷰 반영(28장 32.65절 — setter 경로 예외, World 모듈 native handle 표, 장부 밖 객체 listener, protected 가상 함수, 처리기 공용 해시 표).
+- 개정 298(2026-12-15): EI6c5c4 리뷰 반영(28장 32.64절 — 편집 World 등록만 한 component 기록, 실행 중 root 자리, 함께 재생성된 자식 붙이기, 흡수 해시 표, 진행 실패 Warning).
+- 개정 297(2026-12-15): EI6c5d 상세(28장 32.63절 — Actor·Component RemapRegenerationHandles 가상 함수, World RemapRegeneratedHandles, 처리기 ReplaceHandles, 다른 모듈 재정의는 그 모듈 몫).
+- 개정 296(2026-12-15): EI6c5c3 상세·구현(28장 32.62절 — 처리기 ListRuntimeParts·FreshRuntimePart, runtime 흡수, 부분 다시 만들기·되쓰기·짝).
+- 개정 295(2026-12-15): EI6c5b5 리뷰 반영(28장 32.61절 — World EndForRegeneration 함께 검사·끝내기, 미룬 캡처 잔존 Error, Raw InstancedStruct 붙이기 거부).
+- 개정 294(2026-12-15): EI6c5b4 리뷰 반영(28장 32.60절 — 미룬 캡처는 기억하지 않는 Busy, Raw 상자 붙이기 참조 검사, 기록 모드 subobject lease 전달).
+- 개정 293(2026-12-15): EI6c5c2 구현(28장 32.59절 — 처리기 component 단독 재생성, 소유 Actor와 함께면 Unsupported, 같은 Actor 여러 component의 자리 계산).
+- 개정 292(2026-12-15): EI6c5b3a·c5b3b 구현(28장 32.58절 — 임시 인스턴스 칸(기반 위치 미기록)·칸 필드 null encode·PathTarget::Raw(참조 쓰기 Unsupported)·SubobjectHookUnsupported·host 기록 모드·ProbeDefaults 건너뛰기 제거).
+- 개정 291(2026-12-15): EI6c5b3 상세(28장 32.57절 — 소유 component가 있는 Sparks 클래스의 기본값 레코드: 임시 인스턴스 칸·칸 필드 원본 encode·PathTarget::Raw·host 기록 모드, c5b3a·c5b3b).
 - 개정 290(2026-12-15): EI6c5b2 c5a2·c5b 리뷰 반영(28장 32.56절 — 참조 필드 단위 쓰기·잃은 필드 수·생성 끝 집계·다시 묶기 되돌리기, EI6c5b3 기본값 레코드 남김).
 - 개정 289(2026-12-15): EI6c5c1 구현(28장 32.55절 — World component 재생성 API·AddComponentAt 자리 삽입).
 - 개정 288(2026-12-15): EI6c5c 상세(28장 32.54절 — 실행 중 더한 component: 단독 재생성(UE ReplaceObjectHelper)·World component 재생성 API·Actor graph의 실행 중 부분, c5c1–c5c3).

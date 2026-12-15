@@ -9,6 +9,7 @@
 #include "BtRuntimeKeepInCone.h"
 #include "BtRuntimeReachedMoveGoal.h"
 
+#include <Ai/Eqs/EnvQueryTypes.h>
 #include <Ai/AiTypes.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.generated.h>
 #include <Ai/BehaviorTree/BehaviorTreeComponent.h>
@@ -559,9 +560,20 @@ BtDecoratorIsAtLocation::CreateRuntimeNode(BtBuildContext& context) const noexce
         return Created::Failure(described.Error());
     }
 
-    return context.MakeNode<BtRuntimeIsAtLocation>(resolved.SelectedKeyId(), kind, acceptableRadius,
-                                                   geometricDistanceType, navAgent, pathBased,
-                                                   Move(description));
+    auto made = UniquePtr<BtRuntimeIsAtLocation>::TryMake(
+        context.NodeAllocator(), resolved.SelectedKeyId(), kind, acceptableRadius,
+        geometricDistanceType, navAgent, pathBased, Move(description));
+    if (!made) {
+        return Created::Failure(made.Error());
+    }
+
+    if (auto set = made.Value()->SetParametrizedRadius(
+            useParametrizedRadius, parametrizedAcceptableRadius, context.NodeAllocator());
+        !set) {
+        return Created::Failure(set.Error());
+    }
+
+    return Created::Success(UniquePtr<BtRuntimeNode>(Move(made.Value())));
 }
 
 BtRuntimeIsAtLocation::BtRuntimeIsAtLocation(
@@ -595,7 +607,18 @@ bool BtRuntimeIsAtLocation::CalculateRawConditionValue(BehaviorTreeComponent& ow
     }
 
     World& world = owner.GetWorld();
-    const double radius = static_cast<double>(radius_);
+    double radius = static_cast<double>(radius_);
+    // provider 반경은 Pawn이 있을 때 Pawn을 주인으로 묶는다(UE — 질의 id 없음, 11.12절).
+    if (useParametrizedRadius_ && parametrizedRadius_.IsDynamic()) {
+        auto pawn = WithAiController(owner, [](rocks::AiController& controller) noexcept {
+            return controller.PawnHandle();
+        });
+        if (pawn && !pawn.Value().IsNull()) {
+            radius = static_cast<double>(parametrizedRadius_.Value(
+                AiDataProviderBindContext{&world, pawn.Value(), EnvQueryInvalidId}));
+        }
+    }
+
     const bool pathBased = pathFindingBasedTest_.GetValue(owner);
     const bool navAgent = useNavAgentGoalLocation_.GetValue(owner);
     auto reached = WithAiController(owner, [&](rocks::AiController& controller) noexcept {

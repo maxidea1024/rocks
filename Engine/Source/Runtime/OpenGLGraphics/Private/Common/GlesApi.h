@@ -380,6 +380,9 @@ inline constexpr GLenum GL_POLYGON_OFFSET_FILL = 0x8037;
 inline constexpr GLenum GL_SAMPLE_ALPHA_TO_COVERAGE = 0x809E;
 // GL_EXT_depth_clamp(ES)·데스크톱 GL core의 깊이 clamp 스위치다(같은 값).
 inline constexpr GLenum GL_DEPTH_CLAMP = 0x864F;
+// glPolygonMode·glPolygonModeNV 값(GL_LINE_NV·GL_FILL_NV와 같다)이다.
+inline constexpr GLenum GL_LINE = 0x1B01;
+inline constexpr GLenum GL_FILL = 0x1B02;
 inline constexpr GLenum GL_FRONT_AND_BACK = 0x0408;
 inline constexpr GLenum GL_POINTS = 0x0000;
 inline constexpr GLenum GL_LINES = 0x0001;

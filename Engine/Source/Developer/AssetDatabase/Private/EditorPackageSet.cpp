@@ -2891,46 +2891,6 @@ Result<void> EditorPackageSet::WriteVerified(const EditorPackageInfo& info,
     return Result<void>::Success();
 }
 
-Result<bool> EditorPackageSet::IsValueGraphCopy(Span<const PackageAssetRemap> remap,
-                                                AssetId copy) noexcept {
-    AssetId original{};
-    for (const PackageAssetRemap& entry : remap) {
-        if (entry.to == copy) {
-            original = entry.from;
-        }
-    }
-
-    if (original.IsNull()) {
-        return Result<bool>::Success(false);
-    }
-
-    const EditorPackageInfo* source = Find(original);
-    if (source == nullptr) {
-        Log::Error(LogEditorPackageSet,
-                   "Group duplicate source {Asset} is not open; the group opens every source "
-                   "before writing",
-                   original.value);
-        return Result<bool>::Failure(ErrorCode::NotFound);
-    }
-
-    auto representative = registry_->FindChild(Access(), source->package, StringView());
-    if (!representative) {
-        return Result<bool>::Failure(representative.Error());
-    }
-
-    TypeId type{};
-    {
-        auto lease = registry_->AcquireType(Access(), representative.Value());
-        if (!lease) {
-            return Result<bool>::Failure(lease.Error());
-        }
-
-        type = lease.Value().Id();
-    }
-
-    return config_.hooks->IsValueGraphRepresentative(type);
-}
-
 Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan& plan,
                                                Array<EditorWarning>* warnings,
                                                AssetDiagnostic& diagnostic,
@@ -3063,27 +3023,15 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
 
     // 값 그래프 본문(bulk) 안의 값은 묶음 문맥이 있을 때만 바꾸기 표를 따른다(Docs/Design/Prefab/
     // 31-GroupDuplicate.ko.md 16.39.2절 G3·G4). 묶음이 없으면 함께 복사한 다른 에셋을 가리키는
-    // 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있어도 prefab·레벨 사본을 가리키는
-    // Hard 의존(배치·중첩 — 원형 기준 Entity 값과 해석 키를 다시 매겨야 한다)은 프리팹 기록 전에는
-    // 받지 않는다(16.39.3절 PA1f3a).
-    if (valueGraph) {
+    // 사본을 쓰지 않는다(본문이 원본을 가리킨 채 남는다). 묶음이 있으면 거부하지 않는다: 값 그래프
+    // 사본(prefab·레벨)을 Hard로 가리키는 값(배치·중첩 — 원형 기준 Entity 값과 해석 키)을 바꿀 수
+    // 있는지는 복사하는 대표의 복제 hook이 판정한다(prefab 중첩·레벨 배치는 묶음 기록으로 바꾸고,
+    // 레벨 hook은 묶음 레벨 행을 PA1f3c2까지 거부한다 — 16.39.2절 G4·G9).
+    if (valueGraph && duplicate->group == nullptr) {
         for (const PackageDependencyEntry& dependency : reread.contents.dependencies) {
             bool copied = false;
             for (const PackageAssetRemap& entry : duplicate->remap) {
                 copied = copied || (entry.to == dependency.asset && !(entry.to == duplicate->id));
-            }
-
-            if (copied && duplicate->group != nullptr) {
-                copied = false;
-                if (dependency.kind == PackageDependencyKind::Hard) {
-                    auto graph = IsValueGraphCopy(duplicate->remap, dependency.asset);
-                    if (!graph) {
-                        discard();
-                        return fail(AssetDiagnosticCode::None, graph.Error());
-                    }
-
-                    copied = graph.Value();
-                }
             }
 
             if (copied) {

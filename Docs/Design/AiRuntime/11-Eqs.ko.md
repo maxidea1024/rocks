@@ -20,7 +20,7 @@ AI8(1.5절)이다. UE 5.8 원본은 아래와 같다(`AI/` = `Engine/Source/Runt
 | 단계 | 내용 | 기반 |
 |---|---|---|
 | AI8a | 핵심 — 형식(11.2절), data provider(11.3절), item 형식(11.4절), context(11.5절), 에셋·노드(11.6절), template(11.7절), 질의 실행(11.8절), `EnvQueryManager`(11.9절), 내비·물리 없는 생성기 7(11.10절)과 시험 2(11.11절), IsAtLocation 매개변수 반경(11.12절) | AI1·AI4 |
-| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(11.13절 — 상세는 착수 전에 이 장에 더한다) | AI8a, NV, CR16 |
+| AI8b | 내비·물리 — trace 자료·투영·raycast 도우미, `ProjectedPoints` 투영, `PathingGrid`·`PerceivedActors` 생성기, Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume 시험, NavigationData context(상세 12장 — AI8b1 내비·AI8b2 물리) | AI8a, NV, CR16 |
 | AI8c | 실행 연결 — 매개변수 요청(`EnvQueryParametrizedRequest`), `BtServiceRunEqs`·`BtTaskRunEqsQuery`·`AiTaskRunEqs`(11.14절 — 상세는 착수 전에) | AI8a, AI3b |
 
 - **들이지 않는 것**:
@@ -178,7 +178,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 모두 `EnvQueryGenerator` 파생 리플렉션 클래스와 실행 생성기다. 값·기본값·식은 UE와 같다(설명 문구는 Strata 편집기 단계).
 
-- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다.
+- **`EnvQueryGeneratorProjectedPoints`**(abstract): item 형식 Point. 실행 기반의 `ProjectAndFilterNavPoints`(AI8a는 무동작)·`StoreNavPoints`. 투영 필드(`projectionData`·`navDataOverrideContext`)와 투영은 trace 자료(물리 채널 대응)와 함께 AI8b가 더한다. 그 전까지 이 파생은 UE trace None과 같이 동작한다. AI8b부터는 navigation이 있는 World에서 기본(Navigation)으로 투영하고 못 한 점을 뺀다(12.5절).
 - **`CurrentLocation`**: `queryContext = Querier`. 위치를 Point로(UE 기본도 투영 None).
 - **`Composite`**: `Array<ObjectRef<EnvQueryGenerator>> generators`. 자식이 없거나 무효면 무효(UE). 자식 item 형식이 모두 같아야 하고 다르면 만들기 Error `Composite generator children produce different item types ({A}, {B})` 뒤 `InvalidArgument`(AID65 — UE는 조용히 0개). 자식을 차례로 돌린다.
 - **`SimpleGrid`**: `gridSize {500}`(UE 표시 이름 GridHalfSize), `spaceBetween {100}`, `generateAround = Querier`. 개수 = `trunc(2r/d) + 1`, 점 = context − (d·(ix − half), d·(iy − half), 0). 총수 > int32 최대면 Error `{Query}: attempting to generate {N} items. That's way more than expected or supported. Please review the query's config.`, 0 이하 값은 Error(UE 문구).
@@ -199,7 +199,7 @@ UE `UEnvQueryManager : UAISubsystem`. Rocks는 따로 WorldSubsystem이다(AID52
 
 ### 11.13 AI8b 개요
 
-`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 AI8b 착수 전에 이 장에 더한다.
+`ProjectedPoints`의 `projectionData`(UE 기본 Navigation·`ExtentX = 0`)·`navDataOverrideContext`와 OnCircle `traceData`(기본 Navigation) 필드, `EnvTraceData`(trace 형식 None·Navigation·GeometryByChannel·GeometryByProfile·NavigationOverLedges, 모양 Line·Box·Sphere·Capsule, 위·아래 투영, extent, 투영 뒤 높이), `EnvOverlapData`, trace 도우미(`EnvQueryTraceHelpers` — nav 투영·nav raycast·물리 raycast·물리 투영·벽만 맞는 nav raycast), `ProjectedPoints`의 nav·물리 투영, `PathingGrid`(경로 거리 grid), `PerceivedActors`(perception 기억 Actor), 시험 Project·Trace·Overlap·Pathfinding·PathfindingBatch·Volume, `EnvQueryContextNavigationData`, `FindNavigationDataForQuery`. 상세는 [12장](12-EqsNavigationPhysics.ko.md)이다(개정 48).
 
 ### 11.14 AI8c 개요
 
@@ -267,3 +267,33 @@ AI8a를 둘로 나눠 커밋한다: AI8a1(형식·data provider·item 형식·co
 - **AI8c로 옮긴 것**: `CollectEnvQueryParams`(리플렉션 필드 순회 — 쓰는 곳이 매개변수 요청), item 형식 `StoreInBlackboard`·`AddBlackboardFilters`의 시험(behavior tree 노드와 함께).
 - **시험 fixture**(AiTestFixtures): `TestEqsGenerator`(정한 점·around context·무효 item 형식·만들기 실패·생성 시간 — 시험 시계를 민다), `TestEqsTest`(만든 차례 번호로 값·둘째 값·강제 상태, bool 시험, 비용, Actor item만, 형식 검사 context), 표지 `TestEqsContext`·`TestEqsUnregisteredContext`. 시험 공용 환경 `Ai/Tests/EqsTestSupport.h`(에셋 장면·정한 시계·AiSystem·EnvQueryManager World).
 - **시험**(30개 — `EqsCoreTests.cpp`·`EqsExecutionTests.cpp`): 매개변수 변환, provider·context 전역 표, provider 값(Random seed golden·World 없음 Error·깊은 복사), item 형식, template(거르기·형식 검사·시험 순서), run mode 넷, 동점 순서, 거름 탐색, context 연산·점수 연산, bool 시험, 강제 상태, 정규화 식·reference·clamp·Relative, 0 점수, option 넘어가기·OwnerLost, 이름 있는 매개변수, Querier context(Actor·Component·Controller), 사용자 context 캐시, manager 실행·중단·querier 제거·breadth/depth·재진입·시간 조각·시간 부족 golden·경고 넷·template 캐시·정리.
+
+### 11.19 AI8a1 리뷰 반영(개정 45)
+
+- **context 캐시 중첩**: 실행 context가 `ProvideContext` 안에서 다른 context를 준비하면 캐시가 다시 할당된다. 지역 자료에 먼저 계산한 뒤 칸을 넣는다(UE 순서 — 전에는 칸을 먼저 넣어 해제된 칸에 썼다).
+- **실패한 context는 한 번만 알린다**: manager 없음·형식을 만들지 못함은 질의 캐시에 실패 표지로 남기고 다음 준비는 로그 없이 거짓이다.
+- **template 캐시 열쇠**: (에셋 Registry, handle)이다(다른 Registry의 같은 handle과 섞이지 않는다). 에셋이 바뀌면 편집기가 `ClearTemplateCache`를 부른다. template·결과는 World 수명 안에서만 쥔다.
+- **정리 중 질의 거절**: `Deinitialize`가 표지를 켜고, 그 뒤 `RunQuery`·`PrepareQueryInstance`는 Error `EQS manager is not running; the query is not started` 뒤 무효 id, `LocalContext`는 `ShuttingDown`이다(delegate 안 새 질의가 조용히 버려지지 않는다).
+- **파괴 대기 주인은 잃은 것이다**: `ExecuteOneStep`·`RemoveAllQueriesByQuerier`가 `IsPendingDestroy`도 본다(UE pending kill은 무효).
+- **전역 context 표 해제 계약**: `UnregisterEnvQueryContext`는 manager가 이미 만든 실행 객체를 지우지 않는다. 공장을 낸 모듈은 그 형식을 쓴 World가 모두 끝난 뒤에 해제한다.
+- **`AsInt` 변환**: NaN은 0, int32 밖은 끝 값이다.
+- **주의(UE와 같다)**: SingleResult 마지막 거름 탐색이 시간 부족으로 item을 하나도 보지 못하고 끝나면 고르기를 건너뛰어 여러 item이 남은 채 Success다.
+- **시험 보강**: 중첩 context 준비, delegate 안 앞 질의 `AbortQuery`, 정리 중 `RunQuery` 거절, 파괴한 주인 `OwnerLost`, SingleResult 시간 부족, Registry별 template 캐시, RandomBest seed 여럿(두 item이 모두 나온다), 시험 context 등록 RAII. 저장 실패(`FailStorage`) 경로는 할당 실패 주입 접점이 없어 미룬다.
+
+### 11.20 AI8a2 구현 반영(개정 46)
+
+- **파일**: 생성기 에셋 `Ai/Eqs/Generators/`(여덟), 시험 노드 `Ai/Eqs/EnvQueryTestDistance.h`·`EnvQueryTestDot.h`(폴더 이름 `Tests`는 시험 소스로 보아 메타 스캔에서 빠지므로 쓰지 않는다), 실행 몸통 `Private/Eqs/EnvQueryGenerators.cpp`·`EnvQueryTestNodes.cpp`(실행 클래스는 cpp 안 — BT 표준 노드와 같다). enum `EnvTestDistanceMode`·`EnvTestDotMode`는 `EnvQueryTypes.h`.
+- **값 struct 필드**: data provider 값 필드에는 `Units`를 붙이지 않는다(RMC3408 — 수 필드만). 단위는 설명 주석에 적는다.
+- **ActorsOfClass `ProcessItems`**(UE 파생 hook)는 실행 클래스가 cpp 안이라 두지 않는다 — 파생 생성기는 자기 실행 생성기를 쓴다.
+- **회전**: UE `RotateAngleAxis(deg, Up)`은 Z축 회전식(x' = c·x − s·y, y' = s·x + c·y)이고, 방향 안전 정규화는 World `component_checks::SafeNormal`(UE GetSafeNormal), Actor 앞 방향·위치는 BT 공간 도우미다.
+- **Composite**: 자식 null·무효 item 형식은 무효 생성기(option이 빠진다), 형식이 다르면 만들기 오류(Error 이름은 두 형식).
+- **IsAtLocation**: `useParametrizedRadius`·`parametrizedAcceptableRadius`를 더하고 실행 노드가 binding째 복사한다. 이동 시험 World(`MoveFixture`)에 AiSystem을 더했다(provider가 AiSystem을 쓴다).
+- **시험**(`EqsGeneratorTests.cpp` 9개 + BT IsAtLocation 매개변수 반경 두 경우): CurrentLocation, SimpleGrid(점 차례·간격 0·넘침), OnCircle(기본 127점·점 수·호·offset·Z·방향 Warning·범위 밖), Donut(바퀴살·나선·간격·UE 호 비교·무효), Cone(기본·context 위치·clamp·거리 0 Error), ActorsOfClass(반경 경계·전체·클래스·파괴·Actor 아닌 클래스), Composite(같은 형식·다른 형식 오류·빈 것), Distance 넷, Dot(3D·2D·절대값).
+
+### 11.21 AI8a2 리뷰 반영(개정 47)
+
+- **임시 배열 할당 실패**: 생성기·시험 노드가 점·방향 목록에 더하지 못하면 `EnvQueryInstance::FailStorage`(공개 — Error 한 번 뒤 질의 `Failed`)로 알린다. 일부 점만으로 성공하지 않는다.
+- **context 자기 준비**: 실행 context가 값을 내는 동안 같은 형식을 다시 준비하면 Error `Query [{Query}] context {Context} prepares itself` 뒤 거짓이다(UE는 끝없이 돈다).
+- **Cone 오류 문구**에 질의 이름을 붙인다(`Query [{Query}]: Cone generator needs a positive aligned points distance`).
+- **template 캐시 계약**: 에셋 Registry를 지우는 쪽은 먼저 `ClearTemplateCache`를 부른다(같은 주소의 새 Registry가 옛 template을 받지 않게).
+- **시험 보강**: querier 회전(yaw 90)을 따르는 Cone·OnCircle 호(Rotation)·Donut 호(Rotation 중심 각)·Dot, TwoPoints 성공 방향(OnCircle·Donut), context 값 여럿(SimpleGrid 차례·Distance Average·Min), Dot item 회전(방향 item — fixture 생성기 `directions`), IsAtLocation 정적 binding·QueryParams(질의 밖 0). Pawn 없는 AiController의 IsAtLocation 갈래는 이동 fixture가 늘 Pawn을 두어 미룬다.

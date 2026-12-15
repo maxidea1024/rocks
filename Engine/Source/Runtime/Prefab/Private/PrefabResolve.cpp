@@ -289,6 +289,7 @@ public:
         }
 
         const usize index = heads_.Size() - 1;
+        rootHead_ = index;
         if (auto counted = CountNodes(heads_[index].ownNodes, root, root); !counted) {
             return counted;
         }
@@ -298,6 +299,22 @@ public:
         }
 
         return RunStack();
+    }
+
+    // WalkFromHead가 성공한 뒤 뿌리 키와 직접 자식 키다(완료 표 — 키 참조 차례). 오류: 할당 실패.
+    Result<void> RootKeys(AssetId root, PrefabChainKeys& out) const noexcept {
+        const Head& head = heads_[rootHead_];
+        out.root = Known(root)->key;
+        if (!out.children.TryReserve(head.children.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (const Child& child : head.children) {
+            (void)out.children.TryPushBack(PrefabChainChild{child.asset, Known(child.asset)->key,
+                                                            child.kind == EdgeKind::Base});
+        }
+
+        return Result<void>::Success();
     }
 
     // 명시 스택을 비울 때까지 걷는다(1단계 본체).
@@ -753,6 +770,8 @@ private:
     HashMap<Guid, usize> doneIndex_;
     Array<Array<PrefabKeyMemoDependency>> lists_;
     Array<Frame> stack_;
+    // WalkFromHead 뿌리 머리 번호다.
+    usize rootHead_ = 0;
     uint64 nodes_ = 0;
     bool stale_ = false;
     bool remembered_ = false;
@@ -963,12 +982,22 @@ Result<void> CollectPrefabResolveInput(const PrefabResolveSources& sources,
 
 Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources, Allocator& allocator,
                                      TypeRegistry& types, ClassDefaultsConfiguration configuration,
-                                     const PrefabChainRoot& root,
-                                     AssetDiagnostic* failure) noexcept {
+                                     const PrefabChainRoot& root, AssetDiagnostic* failure,
+                                     PrefabChainKeys* keys) noexcept {
     AssetDiagnostic local;
+    if (keys != nullptr) {
+        keys->root = ContentHash{};
+        keys->children.Clear();
+    }
+
     auto finish = [&](Result<void> result) noexcept {
         if (failure != nullptr) {
             *failure = result ? AssetDiagnostic{} : local;
+        }
+
+        if (!result && keys != nullptr) {
+            keys->root = ContentHash{};
+            keys->children.Clear();
         }
 
         return result;
@@ -1009,6 +1038,13 @@ Result<void> CheckPrefabResolveChain(const PrefabResolveSources& sources, Alloca
     head.ownNodes = own.Value();
     prefab_resolve::Walk walk(sources, scratch, allocator, types, configuration, local);
     Result<void> result = walk.WalkFromHead(root.asset, Move(head));
+    if (result && keys != nullptr) {
+        result = walk.RootKeys(root.asset, *keys);
+        if (!result) {
+            local.error = result.Error();
+        }
+    }
+
     if (!result) {
         if (local.error == ErrorCode::None) {
             local.error = result.Error();

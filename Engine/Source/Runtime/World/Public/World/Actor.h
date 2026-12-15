@@ -457,6 +457,15 @@ public:
     }
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Component::RemapRegenerationHandles와 같은
+    // 계약 — 28장 32.63절 c5d-D1·32.65절 c5d2-D1). 기본은 owner_·instigator_다(level_은 재생성되지
+    // 않는다). 재정의는 자기 handle을 옮긴 뒤 Actor::RemapRegenerationHandles를 부른다. World만
+    // 부른다(protected — World::RemapRegeneratedHandles).
+    virtual uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
+        return RemapRegenerationHandle(owner_, remap, user) +
+               RemapRegenerationHandle(instigator_, remap, user);
+    }
+
     // 시작 전 Tick 설정을 바꾼다. 생성자나 OnAwake에서 쓴다.
     TickSettings& PrimaryTick() noexcept {
         return tickSettings_;
