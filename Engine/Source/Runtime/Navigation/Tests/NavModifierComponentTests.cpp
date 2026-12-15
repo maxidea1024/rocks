@@ -39,6 +39,8 @@
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Physics/BodyGeometry.h>
+#include <World/Physics/BodyShapeElement.h>
+#include <World/Physics/ConvexHullPoints.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -92,6 +94,9 @@ constexpr const char* TwoHeightsLayer = R"({
   }
 })";
 
+// convex 원소 위치 시험의 좌표 허용 오차(cm)다(90° 회전의 반올림).
+constexpr double ConvexPositionTolerance = 1e-6;
+
 class NavModifierTestActor final : public Actor {
     ROCKS_NATIVE_TYPE(NavModifierTestActor, Actor, 0x6e61766d6f646163ull, 0x51d7a3c20e9b4f18ull)
 
@@ -111,6 +116,45 @@ public:
 
     Result<void> BuildBodyGeometry(BodyGeometry&) const noexcept override {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+};
+
+// 원소 하나가 원점에서 떨어진 convex인 상자다(원소 center·rotation과 점 AABB 중심을 모두 옮기는지
+// — 42.4.2절, 차이 7). 점은 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw
+// 90°다.
+class NavConvexBodyComponent final : public BoxComponent {
+    ROCKS_NATIVE_TYPE(NavConvexBodyComponent, BoxComponent, 0x6e6176636f6e7662ull,
+                      0x3f81c2d7a64e5b09ull)
+
+public:
+    explicit NavConvexBodyComponent(Allocator& allocator) noexcept : BoxComponent(allocator) {
+    }
+
+    Result<void> BuildBodyGeometry(BodyGeometry& out) const noexcept override {
+        static SystemAllocator pointAllocator;
+        auto points = SharedPtr<ConvexHullPoints>::TryMake(pointAllocator, pointAllocator);
+        if (!points) {
+            return Result<void>::Failure(points.Error());
+        }
+
+        const double xs[] = {0.0, 20.0};
+        const double ys[] = {-5.0, 5.0};
+        const double zs[] = {-3.0, 3.0};
+        for (const double x : xs) {
+            for (const double y : ys) {
+                for (const double z : zs) {
+                    if (auto appended = points.Value()->points.TryPushBack(Vec3d(x, y, z));
+                        !appended) {
+                        return appended;
+                    }
+                }
+            }
+        }
+
+        BodyShapeElement element = BodyShapeElement::Convex(Move(points.Value()));
+        element.center = Vec3d(40.0, 0.0, 0.0);
+        element.rotation = Rotator<double>(0.0, 90.0, 0.0).ToQuaternion();
+        return out.Add(element);
     }
 };
 
@@ -168,7 +212,12 @@ struct ModifierScene {
         if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
             auto token = RegisterNativeClass<NavModifierTestActor>(types);
             auto failing = RegisterNativeClass<NavFailingBodyComponent>(types);
-            registered = token.IsOk() && failing.IsOk();
+            auto convex = RegisterNativeClass<NavConvexBodyComponent>(types);
+            registered = token.IsOk() && failing.IsOk() && convex.IsOk();
+            if (convex) {
+                convexToken = convex.Value();
+            }
+
             if (token) {
                 actorToken = token.Value();
             }
@@ -211,6 +260,7 @@ struct ModifierScene {
     ~ModifierScene() {
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(convexToken).IsOk());
             CHECK(types.Unregister(failingToken).IsOk());
             CHECK(types.Unregister(actorToken).IsOk());
         }
@@ -439,6 +489,7 @@ struct ModifierScene {
     ModuleRegistration modules;
     TypeRegistrationToken actorToken{};
     TypeRegistrationToken failingToken{};
+    TypeRegistrationToken convexToken{};
     bool registered = false;
     bool ready = false;
     rocks::test::config::ConfigFixture settings;
@@ -740,6 +791,43 @@ TEST(NavModifierComponent_ElementBoxes) {
     REQUIRE(collect(turned));
     REQUIRE(turned.modifiers.Size() == 1u);
     CHECK(turned.modifiers[0].shape == NavAreaShape::Convex);
+}
+
+// 42.4.2절(차이 7): convex 원소의 상자는 원소 center·rotation과 점 AABB 중심을 모두 옮긴다 — 중심
+// center + rotation · (10, 0, 0) = (40, 10, 0), yaw 90°라 축 정렬 AABB 반크기 (5, 10, 3)이다. UE는
+// 원소 위치를 빼먹는다.
+TEST(NavModifierComponent_ConvexElementPosition) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto convex = scene.world->AddComponent<NavConvexBodyComponent>(actor.Value());
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    REQUIRE(convex);
+    REQUIRE(modifier);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(convex.Value()).IsOk();
+    }));
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const PhysicsSettings physics;
+    NavGeometry geometry;
+    auto appended = scene.On(modifier.Value(), [&](NavModifierComponent& value) noexcept {
+        const NavModifierCollectContext context{*scene.world, navigation.Areas(), physics};
+        return value.AppendNavigationModifiers(context, geometry);
+    });
+    REQUIRE(appended.IsOk());
+    REQUIRE(geometry.modifiers.Size() == 1u);
+    CHECK(geometry.modifiers[0].shape == NavAreaShape::Box);
+    const Box<double>& bounds = geometry.modifiers[0].bounds;
+    auto near = [](double value, double expected) noexcept {
+        return math::Abs(value - expected) <= ConvexPositionTolerance;
+    };
+    CHECK(near(bounds.min.x, 35.0));
+    CHECK(near(bounds.max.x, 45.0));
+    CHECK(near(bounds.min.y, 0.0));
+    CHECK(near(bounds.max.y, 20.0));
+    CHECK(near(bounds.min.z, -3.0));
+    CHECK(near(bounds.max.z, 3.0));
 }
 
 // Navigation 2.7.3절: transformUpdated는 루트와 자손이 각자 낸다.
