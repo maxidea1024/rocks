@@ -44,6 +44,7 @@ constexpr char GroundTruthOcclusionSource[] =
 constexpr char GroundTruthOcclusionTemporalSource[] =
     "/Engine/Private/AmbientOcclusion/GroundTruthOcclusionTemporal.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
+constexpr char LightShaftSource[] = "/Engine/Private/Lighting/LightShaft.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char SingleLayerWaterSource[] = "/Engine/Private/BasePass/SingleLayerWaterPass.rsf";
@@ -875,6 +876,31 @@ constexpr shader::ShaderTypeDesc MakeHeightFogPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc HeightFogPixelDesc = MakeHeightFogPixel();
 
+// 광선 축 PS 다섯이다(40.5g절 LS1b — 정점 입력 축 없음, 두 렌더 경로, 퍼뮤테이션 없음).
+constexpr shader::ShaderParameterLayout LightShaftLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<LightShaftConstants>(),
+    shader::ShaderParameterLayoutOf<LightShaftPassParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeLightShaftPixel(shader::ShaderTypeName type,
+                                                     StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, LightShaftSource, entry, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = LightShaftLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightShaftDownsampleOcclusionPixelDesc = MakeLightShaftPixel(
+    LightShaftDownsampleOcclusionPixelType, "LightShaftDownsampleOcclusionPixel");
+constexpr shader::ShaderTypeDesc LightShaftDownsampleBloomPixelDesc =
+    MakeLightShaftPixel(LightShaftDownsampleBloomPixelType, "LightShaftDownsampleBloomPixel");
+constexpr shader::ShaderTypeDesc LightShaftBlurPixelDesc =
+    MakeLightShaftPixel(LightShaftBlurPixelType, "LightShaftBlurPixel");
+constexpr shader::ShaderTypeDesc LightShaftFinishOcclusionPixelDesc =
+    MakeLightShaftPixel(LightShaftFinishOcclusionPixelType, "LightShaftFinishOcclusionPixel");
+constexpr shader::ShaderTypeDesc LightShaftApplyPixelDesc =
+    MakeLightShaftPixel(LightShaftApplyPixelType, "LightShaftApplyPixel");
+
 // 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog, 28.5절 RS5d3
 // SkyAtmosphere)다.
 constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
@@ -1344,6 +1370,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &GtaoTemporalFilterComputeDesc,
                                                    &GtaoUpsampleComputeDesc,
                                                    &HeightFogPixelDesc,
+                                                   &LightShaftDownsampleOcclusionPixelDesc,
+                                                   &LightShaftDownsampleBloomPixelDesc,
+                                                   &LightShaftBlurPixelDesc,
+                                                   &LightShaftFinishOcclusionPixelDesc,
+                                                   &LightShaftApplyPixelDesc,
                                                    &TranslucentVertexDesc,
                                                    &TranslucentPixelDesc,
                                                    &DistortionVertexDesc,

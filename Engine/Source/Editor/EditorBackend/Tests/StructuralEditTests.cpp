@@ -1,8 +1,9 @@
 #include <Base/Compiler.h>
 #include <Base/InitializerList.h>
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
-#include <Core/Diagnostics/LogSystem.h>
 #include <EditorBackend/RegistryEditing.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
@@ -1790,18 +1791,57 @@ TEST(StructuralEdit_NativeEditDataSurvivesComponentDelete) {
     CHECK(NativePayloadIs(world, native.Value(), bytes));
 }
 
-// read hook이 실패하면 undo 결과가 구조 실패 하나(CorruptData)이고 Error(항목·블록)를 남기지만
-// 객체는 되살아나고 native 상태만 형이 정한 빈 상태다.
-TEST(StructuralEdit_NativeEditDataReadFailureFailsUndo) {
-    SystemAllocator logAllocator;
-    LogSystemConfig config;
-    config.mode = LogMode::Manual;
-    config.globalMinimum = LogLevel::Trace;
+// native 편집 데이터 실패 로그를 잡는 Manual LogSystem이다(시험 하나 동안 설치).
+struct NativeRestoreLogs {
+    NativeRestoreLogs() noexcept : logs(allocator, MakeConfig()) {
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    bool Start() noexcept {
+        return logs.AddSink(sink).IsOk() && logs.Start().IsOk();
+    }
+
+    SystemAllocator allocator;
     NativeRestoreLogSink sink;
-    LogSystem logs(logAllocator, config);
-    REQUIRE(logs.AddSink(sink));
-    REQUIRE(logs.Start());
-    LogInstallScope installed(logs);
+    LogSystem logs;
+};
+
+bool SetNativeFailWrite(World& world, ObjectHandle component, ErrorCode error) noexcept {
+    auto set = world.With<NativePayloadComponent>(
+        component, [&](NativePayloadComponent& value) noexcept { value.failWrite = error; });
+    return set.IsOk();
+}
+
+// read hook이 불린 수와 마지막 호출 때 이미 등록되어 있었는지, 지금 등록되어 있는지다.
+struct NativeReadState {
+    uint32 reads = 0;
+    bool readWhileRegistered = false;
+    bool registered = false;
+};
+
+NativeReadState ReadStateOf(World& world, ObjectHandle component) noexcept {
+    NativeReadState state;
+    auto read =
+        world.With<NativePayloadComponent>(component, [&](NativePayloadComponent& value) noexcept {
+            state.reads = value.reads;
+            state.readWhileRegistered = value.readWhileRegistered;
+            state.registered = value.IsRegistered();
+        });
+    return read.IsOk() ? state : NativeReadState{};
+}
+
+// read hook이 실패하면 구조 실패가 아니라 native 실패 하나(CorruptData)다. Error(항목·블록)를
+// 남기고 객체는 되살아나며 native 상태만 형이 정한 빈 상태다(40장 40.6절 3 개정 7).
+TEST(StructuralEdit_NativeEditDataReadFailureReportsNativeData) {
+    NativeRestoreLogs capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
 
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -1821,13 +1861,207 @@ TEST(StructuralEdit_NativeEditDataReadFailureFailsUndo) {
 
     auto undone = history.Undo();
     REQUIRE(undone);
-    CHECK(undone.Value().structuralFailed == 1);
-    CHECK(undone.Value().structuralError == ErrorCode::CorruptData);
+    CHECK(undone.Value().structuralFailed == 0);
+    CHECK(undone.Value().structuralError == ErrorCode::None);
+    CHECK(undone.Value().nativeDataFailed == 1);
+    CHECK(undone.Value().nativeDataError == ErrorCode::CorruptData);
     CHECK(fixture.IsAlive(actor.Value()) && fixture.IsAlive(native.Value()));
     CHECK(NativePayloadIs(world, native.Value(), {}));
-    logs.Pump();
-    CHECK(sink.entryErrors == 1);
-    CHECK(sink.blockErrors == 1);
+    capture.logs.Pump();
+    CHECK(capture.sink.entryErrors == 1);
+    CHECK(capture.sink.blockErrors == 1);
+
+    // 되살린 항목은 다음 적용에서 다시 세지 않는다(redo는 지우기만 한다).
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().nativeDataFailed == 0);
+}
+
+// Cancel이 되살린 객체의 native 읽기가 실패해도 구조 실패가 아니라 닫힌 Transaction을 남기지
+// 않는다(15.5절 — 구조 실패만 기록을 남긴다).
+TEST(StructuralEdit_NativeEditDataReadFailureOnCancelLeavesNoTransaction) {
+    NativeRestoreLogs capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
+
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    auto native = world.AddComponent<NativePayloadComponent>(actor.Value());
+    REQUIRE(native);
+    const uint8 poisoned[] = {world_fixture::NativePayloadPoison};
+    REQUIRE(SetNativePayload(world, native.Value(), poisoned));
+    const usize before = history.UndoCount();
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {actor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, doomed));
+        auto canceled = scope.Cancel();
+        REQUIRE(canceled);
+        CHECK(canceled.Value().structuralFailed == 0);
+        CHECK(canceled.Value().nativeDataFailed == 1);
+        CHECK(canceled.Value().nativeDataError == ErrorCode::CorruptData);
+    }
+
+    CHECK(history.UndoCount() == before);
+    CHECK(!history.IsOpen());
+    CHECK(fixture.IsAlive(actor.Value()) && fixture.IsAlive(native.Value()));
+    capture.logs.Pump();
+    CHECK(capture.sink.entryErrors == 1);
+}
+
+// write hook이 실패하면 삭제가 실패하고 아무것도 지우지 않는다(스냅샷은 지우기 전 — 40.6절 3).
+TEST(StructuralEdit_NativeEditDataWriteFailureFailsDelete) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    auto native = world.AddComponent<NativePayloadComponent>(actor.Value());
+    auto plain = world.AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(native && plain);
+    REQUIRE(SetNativeFailWrite(world, native.Value(), ErrorCode::OutOfMemory));
+    const usize before = history.UndoCount();
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {actor.Value()};
+        auto destroyed = DestroyActorsRecorded(history, world, doomed);
+        CHECK(!destroyed);
+    }
+
+    CHECK(fixture.IsAlive(actor.Value()) && fixture.IsAlive(native.Value()) &&
+          fixture.IsAlive(plain.Value()));
+    CHECK(history.UndoCount() == before);
+    {
+        TransactionScope scope(history, "Delete Component");
+        const ObjectHandle components[] = {native.Value()};
+        auto destroyed = DestroyComponentsRecorded(history, world, components);
+        CHECK(!destroyed);
+    }
+
+    CHECK(fixture.IsAlive(native.Value()));
+    CHECK(history.UndoCount() == before);
+}
+
+// read hook은 로드 뒤·World 등록 전에 불린다(40.6절 3 — UE PreEditUndo → Serialize →
+// PostEditUndo). 되살린 뒤에는 등록되어 있다.
+TEST(StructuralEdit_NativeEditDataReadsBeforeRegistration) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    REQUIRE(actor);
+    auto native = world.AddComponent<NativePayloadComponent>(actor.Value());
+    REQUIRE(native);
+    const uint8 bytes[] = {4};
+    REQUIRE(SetNativePayload(world, native.Value(), bytes));
+    REQUIRE(ReadStateOf(world, native.Value()).registered);
+    {
+        TransactionScope scope(history, "Delete Component");
+        const ObjectHandle components[] = {native.Value()};
+        REQUIRE(DestroyComponentsRecorded(history, world, components));
+    }
+
+    // 되살린 객체는 새로 만든 것이라 read 수는 1부터다.
+    REQUIRE(history.Undo());
+    NativeReadState state = ReadStateOf(world, native.Value());
+    CHECK(state.reads == 1 && !state.readWhileRegistered && state.registered);
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {actor.Value()};
+        REQUIRE(DestroyActorsRecorded(history, world, doomed));
+    }
+
+    REQUIRE(history.Undo());
+    state = ReadStateOf(world, native.Value());
+    CHECK(state.reads == 1 && !state.readWhileRegistered && state.registered);
+    CHECK(NativePayloadIs(world, native.Value(), bytes));
+}
+
+// Spawn 기록: undo가 지운 Actor를 redo가 되살릴 때도 native 편집 데이터가 돌아온다.
+TEST(StructuralEdit_NativeEditDataSurvivesSpawnUndoRedo) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle actor{};
+    ObjectHandle native{};
+    const uint8 bytes[] = {3, 1, 4, 1, 5};
+    {
+        TransactionScope scope(history, "Add Actor");
+        auto spawned = SpawnActorRecorded<EditActor>(history, world);
+        REQUIRE(spawned);
+        actor = spawned.Value();
+        auto added = world.AddComponent<NativePayloadComponent>(actor);
+        REQUIRE(added);
+        native = added.Value();
+    }
+
+    REQUIRE(SetNativePayload(world, native, bytes));
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(!fixture.IsAlive(actor) && !fixture.IsAlive(native));
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().nativeDataFailed == 0);
+        CHECK(fixture.IsAlive(actor) && fixture.IsAlive(native));
+        CHECK(NativePayloadIs(world, native, bytes));
+    }
+}
+
+// 스냅샷 크기는 native 블록을 그대로 센다: payload만 다른 두 삭제의 차이가 payload 차이다.
+usize SnapshotBytesWithPayload(usize payloadBytes) noexcept {
+    Fixture fixture;
+    if (!fixture.Start()) {
+        return 0;
+    }
+
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    auto actor = world.SpawnActor<EditActor>();
+    if (!actor) {
+        return 0;
+    }
+
+    auto native = world.AddComponent<NativePayloadComponent>(actor.Value());
+    if (!native) {
+        return 0;
+    }
+
+    SystemAllocator allocator;
+    Array<uint8> payload(allocator);
+    for (usize index = 0; index < payloadBytes; ++index) {
+        if (!payload.TryPushBack(static_cast<uint8>(index))) {
+            return 0;
+        }
+    }
+
+    if (!SetNativePayload(world, native.Value(), payload.View())) {
+        return 0;
+    }
+
+    {
+        TransactionScope scope(history, "Delete");
+        const ObjectHandle doomed[] = {actor.Value()};
+        if (!DestroyActorsRecorded(history, world, doomed)) {
+            return 0;
+        }
+    }
+
+    return history.SnapshotBytes();
+}
+
+TEST(StructuralEdit_NativeEditDataCountsInSnapshotBytes) {
+    constexpr usize LargePayloadBytes = 4096;
+    const usize empty = SnapshotBytesWithPayload(0);
+    const usize large = SnapshotBytesWithPayload(LargePayloadBytes);
+    REQUIRE(empty != 0 && large != 0);
+    CHECK(large - empty == LargePayloadBytes);
 }
 
 } // namespace structural_edit_tests_file

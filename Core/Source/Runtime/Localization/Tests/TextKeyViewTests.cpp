@@ -334,4 +334,42 @@ TEST(TextKeyView_StateNamesAndKeyArea) {
     CHECK(TextKeyArea(StringView()).IsEmpty());
 }
 
+TEST(TextKeyView_ReadsThePartIdentity) {
+    // 코드 문구는 키와 키에서 파생한 id다.
+    const Text code = Loc("KeyView.Identity", "Identity");
+    TextKeyPartIdentity identity;
+    REQUIRE(ReadTextKeyPart(code, identity));
+    CHECK(identity.key == "KeyView.Identity");
+    CHECK(identity.id == CodeKeyTextId("KeyView.Identity"));
+    CHECK(!identity.metadata);
+
+    // 에셋 문구는 키 없이 id다.
+    auto asset = Text::Localized(AssetId, AssetRevision, "Asset");
+    REQUIRE(asset);
+    REQUIRE(ReadTextKeyPart(asset.Value(), identity));
+    CHECK(identity.key.IsEmpty());
+    CHECK(identity.id == AssetId);
+    CHECK(!identity.metadata);
+
+    // 메타데이터 문구는 저장 형태가 없어도 id와 표지를 읽는다. Format 인자로 들어가면 부분이다.
+    auto metadata = Text::Metadata(AssetId, "Max Health");
+    REQUIRE(metadata);
+    REQUIRE(ReadTextKeyPart(metadata.Value(), identity));
+    CHECK(identity.key.IsEmpty());
+    CHECK(identity.id == AssetId);
+    CHECK(identity.metadata);
+    SystemAllocator allocator;
+    Array<Text> parts(allocator);
+    const Text line = Text::Format(Text::FromValue("{Name}:"), {{"Name", metadata.Value()}});
+    REQUIRE(CollectTextKeyParts(line, parts, TextKeyViewMaxParts));
+    REQUIRE(parts.Size() == 1);
+    REQUIRE(ReadTextKeyPart(parts[0], identity));
+    CHECK(identity.metadata);
+
+    // 번역 대상이 아니면 거부하고 out을 건드리지 않는다.
+    CHECK(ReadTextKeyPart(Text::FromValue("42"), identity).Error() == ErrorCode::InvalidArgument);
+    CHECK(ReadTextKeyPart(Text(), identity).Error() == ErrorCode::InvalidArgument);
+    CHECK(identity.metadata);
+}
+
 } // namespace text_key_view_tests_file

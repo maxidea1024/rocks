@@ -1,5 +1,6 @@
 #pragma once
 
+#include <EditorShellApi/EditorShell.h>
 #include <Config/CVarAccess.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -21,7 +22,8 @@ namespace rocks::editor {
 // Tryout 설정 문맥을 세우는 호스트 함수다(EditorShellArgs::bootTryoutSettings·bootTryoutState —
 // 39장 STD218). boot가 null이면 Tryout 설정 문맥이 없다.
 struct ShellTryoutSettingsBoot {
-    bool (*boot)(HostSettings& settings, void* state) noexcept = nullptr;
+    bool (*boot)(HostSettings& settings, Span<const ShellSettingAssignment> assignments,
+                 void* state) noexcept = nullptr;
     void* state = nullptr;
 };
 
@@ -51,7 +53,9 @@ public:
     // 새 Tryout 문맥을 띄운다(앞 문맥은 놓는다). boot 함수가 없으면 Info, 셸 설정 문맥이 없으면
     // Error(호스트 구성 오류 — 셸 snapshot 묶음 없이 boot하면 셸 스레드가 Tryout 문맥에 묶인다) 뒤
     // 문맥 없이 참이다. 만들기·boot 실패는 거짓이다(원인 Error는 여기나 HostSettings가 남긴다).
-    bool Boot() noexcept;
+    // assignments는 봉인 전에 넣을 Session 층 대입이다(ScriptRuntime 35장 32.93절 f-D1 — 부팅 값
+    // `script.program_file`). 문맥이 없으면 쓰이지 않는다(호출자가 Context()로 본다).
+    bool Boot(Span<const ShellSettingAssignment> assignments = {}) noexcept;
     // Tryout 문맥을 놓는다(Engine이 먼저 없어져야 한다).
     void Release() noexcept;
 

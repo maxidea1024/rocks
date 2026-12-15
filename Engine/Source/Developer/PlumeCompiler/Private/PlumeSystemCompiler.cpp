@@ -1,4 +1,5 @@
 #include "PlumeCompilerAllocator.h"
+#include "PlumeCompileMessageRules.h"
 #include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeSystemBindings.h"
 
@@ -64,28 +65,28 @@ bool SystemCompileNoErrors(const PlumeCompiledSystem& result) noexcept {
     return true;
 }
 
+// 합성 메시지다(06.12.11 PU4e5 — role SystemSpawn, emitter는 이미터 검사만 그 이미터).
 bool SystemCompileAddMessage(PlumeCompiledSystem& result, PlumeCompileMessageCode code,
-                             StringView subject) noexcept {
+                             StringView subject, Guid emitter = Guid()) noexcept {
     PlumeCompileMessage message(detail::PlumeCompilerAllocator());
     message.severity = PlumeCompileMessageSeverity(code);
     message.code = code;
+    message.role = PlumeScriptRole::SystemSpawn;
+    message.emitter = emitter;
     return message.subject.TryAppend(subject) && result.messages.TryPushBack(Move(message));
 }
 
-// 단계 결과 메시지를 시스템 결과 끝에 복사한다. false는 할당 실패뿐이다.
-bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled,
-                               PlumeCompiledSystem& result) noexcept {
+// 단계 결과 메시지를 시스템 결과 끝에 복사한다. 입자 단계는 emitter에 그 이미터 id를 넣는다
+// (단계 컴파일은 이미터를 모른다 — 06.12.11 PU4e5). false는 할당 실패뿐이다.
+bool SystemCompileCopyMessages(const PlumeCompiledScript& compiled, PlumeCompiledSystem& result,
+                               Guid emitter = Guid()) noexcept {
     for (const PlumeCompileMessage& source : compiled.messages) {
-        PlumeCompileMessage message(detail::PlumeCompilerAllocator());
-        message.severity = source.severity;
-        message.code = source.code;
-        message.node = source.node;
-        message.pin = source.pin;
-        message.line = source.line;
-        message.column = source.column;
-        if (!message.subject.TryAppend(source.subject.View()) ||
-            !result.messages.TryPushBack(Move(message))) {
+        if (!detail::PlumeAppendCompileMessage(source, result.messages)) {
             return false;
+        }
+
+        if (!(emitter == Guid())) {
+            result.messages.Last().emitter = emitter;
         }
     }
 
@@ -102,7 +103,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
 
@@ -118,7 +119,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (duplicate) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateEmitter,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -130,7 +131,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.document == nullptr) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::OutputNodeMissing,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -138,7 +139,7 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.simTarget != PlumeSimTarget::Cpu) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedTarget,
-                                         emitter.name)) {
+                                         emitter.name, emitter.id)) {
                 return false;
             }
         }
@@ -146,8 +147,69 @@ bool SystemCompileCheckEmitters(const PlumeSystemCompileRequest& request,
         if (emitter.interpolatedSpawn == PlumeInterpolatedSpawnMode::Interpolation) {
             valid = false;
             if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::UnsupportedFeature,
-                                         SystemCompileInterpolatedSubject)) {
+                                         SystemCompileInterpolatedSubject, emitter.id)) {
                 return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 같은 이름 매개변수 검사다(PU4e4 리뷰 반영 — 키는 이름 순이라 같은 이름 원소의 입력 순서를
+// 모른다): User 매개변수·static 값은 같은 이름, 굽기 즉시 상수 값은 같은 이름·타입이면
+// DuplicateParameter다(uniform 때 값은 키에 없고 입히기가 요청마다 고른다). 오류가 있으면 valid가
+// 거짓이다. false는 할당 실패뿐이다.
+bool SystemCompileCheckParameters(const PlumeSystemCompileRequest& request,
+                                  PlumeCompiledSystem& result, bool& valid) noexcept {
+    NamePool& names = request.registry.Names();
+    const auto report = [&](Name name) noexcept {
+        valid = false;
+        auto lease = names.Acquire(name);
+        return SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
+                                       lease ? lease.Value().View() : StringView());
+    };
+
+    for (usize index = 0; index < request.userParameters.Size(); ++index) {
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (request.userParameters[earlier].name == request.userParameters[index].name) {
+                if (!report(request.userParameters[index].name)) {
+                    return false;
+                }
+
+                break;
+            }
+        }
+    }
+
+    for (usize index = 0; index < request.staticValues.Size(); ++index) {
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            if (request.staticValues[earlier].name == request.staticValues[index].name) {
+                if (!report(request.staticValues[index].name)) {
+                    return false;
+                }
+
+                break;
+            }
+        }
+    }
+
+    if (request.rapidIteration) {
+        return true;
+    }
+
+    for (usize index = 0; index < request.rapidIterationValues.Size(); ++index) {
+        const PlumeCompileConstant& value = request.rapidIterationValues[index];
+        for (usize earlier = 0; earlier < index; ++earlier) {
+            const PlumeCompileConstant& other = request.rapidIterationValues[earlier];
+            if (other.type == value.type && NameTextEquals(other.name, value.name)) {
+                valid = false;
+                if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::DuplicateParameter,
+                                             value.name)) {
+                    return false;
+                }
+
+                break;
             }
         }
     }
@@ -604,7 +666,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
     }
 
     bool valid = true;
-    if (!SystemCompileCheckEmitters(request, result, valid)) {
+    if (!SystemCompileCheckEmitters(request, result, valid) ||
+        !SystemCompileCheckParameters(request, result, valid)) {
         return Out::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -779,8 +842,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             }
         }
 
-        if (!SystemCompileCopyMessages(slot.particleSpawn, result) ||
-            !SystemCompileCopyMessages(slot.particleUpdate, result)) {
+        if (!SystemCompileCopyMessages(slot.particleSpawn, result, emitter.id) ||
+            !SystemCompileCopyMessages(slot.particleUpdate, result, emitter.id)) {
             return Out::Failure(ErrorCode::OutOfMemory);
         }
 

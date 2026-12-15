@@ -19,8 +19,8 @@ namespace cloth_solver_tests_file {
 namespace {
 
 constexpr float SolverTestDelta = 1.0f / 60.0f;
-// 동적 입자의 MaxDistance 값이다(고정 문턱 0.1 이상).
-constexpr float SolverTestFree = 1.0f;
+// 동적 입자의 MaxDistance 값이다(고정 문턱 0.1 이상 — 최대 거리 구속이 닿지 않게 크다).
+constexpr float SolverTestFree = 1000.0f;
 constexpr float SolverTestTolerance = 1.0e-4f;
 constexpr double SolverTestLn2 = 0.69314718055994530942;
 

@@ -1514,6 +1514,35 @@ internal static partial class SchemaValidator
                     "Mark the class ROCKS_CLASS(WorldOnly) or move the member to a World-side type.").At(worldOnlyNative.Site);
             }
 
+            // 상속 subobject 교체 형(Docs/Design/Prefab 16.40절)을 리플렉션 클래스로 확정하고, 이 모듈 클래스면 소유 클래스보다 먼저
+            // 등록한다(등록이 표의 모든 형 레코드를 의존으로 잡는다 — 교체 형은 파생 클래스의 필드가 아니라 아래 필드 방문에 걸리지 않는다).
+            if (model.SubobjectClassResolved.Count != model.SubobjectClassSpellings.Count)
+            {
+                throw new MetadataException($"{model.Name}: the front end did not resolve every SubobjectClass type spelling", "RMC2001",
+                    "Use the supported Clang/toolchain or header front end; every SubobjectClass entry must be resolved before validation.").At(model.Site);
+            }
+
+            // 리플렉션되지 않은 교체 형은 두 앞단이 같은 코드(RMC3002 — Clang 별칭 probe 실패와 같다)를 내도록 Resolve(RMC2003) 전에 거부한다.
+            foreach (string name in model.SubobjectClassResolved)
+            {
+                string bare = name.StartsWith("::", StringComparison.Ordinal) ? name[2..] : name;
+                if (!classes.ContainsKey(bare) && !imported.ContainsKey(bare))
+                {
+                    throw new MetadataException($"{model.Name}: SubobjectClass type '{name}' is not a reflected class in this module or its imported dependencies",
+                        "RMC3002", "Name a reflected component class with its fully qualified spelling, e.g. SubobjectClass(body = \"::ns::DerivedComponent\").")
+                        .At(model.Site);
+                }
+            }
+
+            model.SubobjectClassTypes = [.. model.SubobjectClassResolved.Select(name => Resolve(name, model.Name, model.Site))];
+            foreach (string target in model.SubobjectClassTypes)
+            {
+                if (classes.TryGetValue(target, out ClassModel? replacement) && !replacement.IsStruct && !replacement.IsEnum && !visiting.Contains(target))
+                {
+                    Order(replacement);
+                }
+            }
+
             // 선언 subobject 타입(이 모듈 클래스)은 소유 클래스보다 먼저 등록한다(Docs/Design/Prefab 10.6절 —
             // 등록이 subobject 타입 레코드를 의존으로 잡는다, struct 필드 타입과 같다).
             foreach (FieldModel field in model.OwnFields.Where(field => field.Spec.Subobject))
@@ -1786,6 +1815,8 @@ internal static partial class SchemaValidator
                 throw new MetadataException($"{model.Name}: a class that inherits subobjects must contain ROCKS_GENERATED_BODY()", "RMC3002", hint).At(model.Site);
             }
 
+            ApplySubobjectClasses(model, table, find, derivesFrom);
+
             // 자기 Root가 자기 항목의 맨 앞이다(생략한 AttachParent가 앞쪽 index만 가리키도록).
             IEnumerable<FieldModel> own = model.OwnFields.Where(field => field.Spec.Subobject).OrderBy(field => field.Spec.SubobjectRoot ? 0 : 1);
             foreach (FieldModel field in own)
@@ -1885,6 +1916,44 @@ internal static partial class SchemaValidator
             }
 
             model.Subobjects = table;
+        }
+    }
+
+    // 상속 subobject 형 교체(SubobjectClass — Docs/Design/Prefab 16.40절 SC3·SC4)를 base에서 복사한 표(table — 아직 상속 항목뿐)에 적용한다.
+    // 키는 상속 항목의 도구 이름이고, 교체 형은 그 항목 실효 형(base 사슬 교체 포함)의 엄격한 파생인 구체·비EditorOnly 클래스다. 표 모양
+    // (순서·id·attachParent·Root)은 그대로이고 형 칸만 바뀐다. 자기 항목 검사(부착 부모 형)는 이 뒤에 하므로 실효 형을 본다.
+    private static void ApplySubobjectClasses(ClassModel model, List<SubobjectModel> table, Func<string, ClassModel> find, Func<string, string, bool> derivesFrom)
+    {
+        const string hint = "Write ROCKS_CLASS(SubobjectClass(<inherited subobject field tool name> = \"::ns::DerivedComponent\")) in a class that inherits that " +
+            "subobject; the type must be a concrete, non-EditorOnly reflected class strictly derived from the subobject's current type (Docs/Design/Prefab 16.40).";
+        for (int index = 0; index < model.SubobjectClassSpellings.Count; ++index)
+        {
+            string key = model.SubobjectClassSpellings[index].Field;
+            string replacement = model.SubobjectClassTypes[index];
+            int entry = table.FindIndex(candidate => candidate.ToolName == key);
+            if (entry < 0)
+            {
+                bool own = model.OwnFields.Any(field => field.Spec.Subobject && field.EffectiveToolName == key);
+                throw new MetadataException(own
+                        ? $"{model.Name}: SubobjectClass {key} names a subobject declared in this class (declare the field with the derived type instead)"
+                        : $"{model.Name}: SubobjectClass {key} does not name a subobject inherited from {model.Base}", "RMC3002", hint).At(model.Site);
+            }
+
+            ClassModel replacementModel = find(replacement);
+            string current = table[entry].Type;
+            if (replacement == current || !derivesFrom(replacement, current))
+            {
+                throw new MetadataException($"{model.Name}: SubobjectClass {key} type {replacement} must strictly derive from {current} (the subobject's current type)",
+                    "RMC3002", hint).At(model.Site);
+            }
+
+            if (replacementModel.Abstract || replacementModel.EditorOnly)
+            {
+                throw new MetadataException($"{model.Name}: SubobjectClass {key} type {replacement} must be a concrete, non-EditorOnly class", "RMC3002", hint)
+                    .At(model.Site);
+            }
+
+            table[entry] = table[entry] with { Type = replacement, TypeId = replacementModel.Id };
         }
     }
 

@@ -14,6 +14,7 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeCompileMessageBytes.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeSchema/PlumeCallNodeProperties.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
@@ -201,8 +202,8 @@ public:
         CompileKeyWriter writer(out);
         if (!writer.Text(CompileKeyMagic) || !writer.U32(PlumeCompilerVersion) ||
             !writer.U32(PlumeCompiledFormatVersion) || !writer.U32(PlumeVmFormatVersion) ||
-            !writer.U32(Flags()) || !WriteEngineConstants(writer) ||
-            !writer.U32(CompileKeyExternalFunctionCount)) {
+            !writer.U32(PlumeCompileMessagesVersion) || !writer.U32(Flags()) ||
+            !WriteEngineConstants(writer) || !writer.U32(CompileKeyExternalFunctionCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
@@ -236,7 +237,7 @@ public:
             !writer.Id(request_.updateOutput) || !WriteEmitters(writer) ||
             !WriteUserParameters(writer) || !WriteStaticValues(writer) ||
             !WriteLiveConstants(writer) || !scripts_.Write(writer, false, true)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+            return Result<void>::Failure(failure_);
         }
 
         return Result<void>::Success();
@@ -403,9 +404,13 @@ private:
             }
         }
 
-        for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
-            if (!AddType(constant.type)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+        // rapidIteration이면 값이 키에 없으므로 값의 타입도 넣지 않는다(값 목록만 바뀐 요청이 같은
+        // 키여야 캐시 원소를 다시 쓴다 — 06.12.11 PU4e4b).
+        if (!request_.rapidIteration) {
+            for (const PlumeCompileConstant& constant : request_.rapidIterationValues) {
+                if (!AddType(constant.type)) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
             }
         }
 
@@ -435,14 +440,18 @@ private:
         return true;
     }
 
-    static bool WriteType(CompileKeyWriter& writer, PlumeTypeId type) noexcept {
-        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
-        if (layout == nullptr) {
-            return writer.Text(PlumeTypeRegistry::Name(type));
+    bool WriteType(CompileKeyWriter& writer, PlumeTypeId type) noexcept {
+        StringView name;
+        if (!TypeText(type, name)) {
+            return false;
         }
 
-        if (!writer.Text(PlumeTypeRegistry::Name(type)) ||
-            !writer.U32(static_cast<uint32>(layout->typeClass)) ||
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(type);
+        if (layout == nullptr) {
+            return writer.Text(name);
+        }
+
+        if (!writer.Text(name) || !writer.U32(static_cast<uint32>(layout->typeClass)) ||
             !writer.U32(layout->valueBytes) || !writer.U32(layout->valueAlignment) ||
             !WriteOffsets(writer, layout->floatOffsets) ||
             !WriteOffsets(writer, layout->int32Offsets) ||
@@ -468,7 +477,9 @@ private:
         }
 
         for (const PlumeStructMember& member : members) {
-            if (!writer.Text(member.name) || !writer.Text(PlumeTypeRegistry::Name(member.type))) {
+            StringView memberType;
+            if (!TypeText(member.type, memberType) || !writer.Text(member.name) ||
+                !writer.Text(memberType)) {
                 return false;
             }
         }
@@ -486,7 +497,7 @@ private:
 
             CompileKeyWriter typeWriter(*record);
             if (!WriteType(typeWriter, type)) {
-                return Result<void>::Failure(ErrorCode::OutOfMemory);
+                return Result<void>::Failure(failure_);
             }
         }
 
@@ -503,7 +514,9 @@ private:
         for (const Name name : names) {
             Array<uint8>* record = records.Open();
             NameLease lease;
-            if (record == nullptr || !CompileKeyWriter(*record).Text(NameText(name, lease))) {
+            StringView text;
+            if (record == nullptr || !NameText(name, lease, text) ||
+                !CompileKeyWriter(*record).Text(text)) {
                 return false;
             }
         }
@@ -511,14 +524,30 @@ private:
         return records.Write(writer, true, false);
     }
 
-    StringView NameText(Name name, NameLease& lease) const noexcept {
+    // 이름 글이다. 얻지 못하면(요청 pool의 이름이 아님) 키를 InvalidArgument로 실패시킨다 — 빈 글을
+    // 쓰면 다른 입력이 같은 키가 된다.
+    bool NameText(Name name, NameLease& lease, StringView& out) noexcept {
         auto acquired = request_.registry.Names().Acquire(name);
         if (!acquired) {
-            return StringView();
+            failure_ = acquired.Error() == ErrorCode::OutOfMemory ? ErrorCode::OutOfMemory
+                                                                  : ErrorCode::InvalidArgument;
+            return false;
         }
 
         lease = Move(acquired.Value());
-        return lease.View();
+        out = lease.View();
+        return true;
+    }
+
+    // 타입 등록표 이름이다. 모르는 타입이면 키를 InvalidArgument로 실패시킨다.
+    bool TypeText(PlumeTypeId type, StringView& out) noexcept {
+        out = PlumeTypeRegistry::Name(type);
+        if (out.IsEmpty()) {
+            failure_ = ErrorCode::InvalidArgument;
+            return false;
+        }
+
+        return true;
     }
 
     bool WriteEmitters(CompileKeyWriter& writer) noexcept {
@@ -578,8 +607,10 @@ private:
             }
 
             CompileKeyWriter recordWriter(*record);
-            if (!recordWriter.Text(NameText(user.name, lease)) ||
-                !recordWriter.Text(PlumeTypeRegistry::Name(user.type))) {
+            StringView name;
+            StringView type;
+            if (!NameText(user.name, lease, name) || !TypeText(user.type, type) ||
+                !recordWriter.Text(name) || !recordWriter.Text(type)) {
                 return false;
             }
         }
@@ -597,7 +628,9 @@ private:
             }
 
             CompileKeyWriter recordWriter(*record);
-            if (!recordWriter.Text(NameText(value.name, lease)) || !recordWriter.I32(value.value)) {
+            StringView name;
+            if (!NameText(value.name, lease, name) || !recordWriter.Text(name) ||
+                !recordWriter.I32(value.value)) {
                 return false;
             }
         }
@@ -616,9 +649,9 @@ private:
                 }
 
                 CompileKeyWriter recordWriter(*record);
-                if (!recordWriter.Text(constant.name) ||
-                    !recordWriter.Text(PlumeTypeRegistry::Name(constant.type)) ||
-                    !recordWriter.Bytes(constant.value)) {
+                StringView type;
+                if (!TypeText(constant.type, type) || !recordWriter.Text(constant.name) ||
+                    !recordWriter.Text(type) || !recordWriter.Bytes(constant.value)) {
                     return false;
                 }
             }
@@ -628,6 +661,8 @@ private:
     }
 
     const PlumeSystemCompileRequest& request_;
+    // 쓰기가 거짓을 돌려줄 때의 오류다(할당 실패, 이름·타입 글 실패는 InvalidArgument).
+    ErrorCode failure_ = ErrorCode::OutOfMemory;
     Array<CompileKeyDocument> documents_;
     Array<PlumeTypeId> types_;
     CompileKeyRecords scripts_;

@@ -64,6 +64,25 @@ void CollectNow(World& world, const char* what) noexcept {
     }
 }
 
+// 되살리는 항목 하나의 native 편집 데이터 읽기 문맥이다(WorldRestoreLoaded user).
+struct SubtreeNativeRestore {
+    World& world;
+    Span<const ObjectHandle> nodes;
+    Span<const uint8> data;
+    // 읽기 실패의 오류다(None이면 성공이거나 콜백이 불리지 않았다 — 되살리기 실패).
+    ErrorCode error = ErrorCode::None;
+};
+
+// 로드 뒤·등록 전 콜백이다(40.6절 3 — 노드는 이미 스냅샷 handle로 로드됐다).
+void ReadSubtreeNativeData(void* user) noexcept {
+    SubtreeNativeRestore& native = *static_cast<SubtreeNativeRestore*>(user);
+    if (auto read = ApplyNativeEditData(native.world.Objects(), native.world.Access(), native.nodes,
+                                        native.data);
+        !read) {
+        native.error = read.Error();
+    }
+}
+
 } // namespace
 
 SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept
@@ -469,6 +488,7 @@ void SubtreeRecord::Finish() noexcept {
 }
 
 Result<void> SubtreeRecord::RestoreAll() noexcept {
+    lastNative_ = {};
     bool pending = false;
     for (const UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
@@ -504,12 +524,22 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             continue;
         }
 
+        // 리플렉션 밖 데이터를 로드 뒤·등록 전에 형 hook으로 되읽는다(40장 40.6절 3 — UE
+        // PreEditUndo → Serialize → PostEditUndo 순서).
+        SubtreeNativeRestore native{world_, entry->nodes.View(), entry->nativeData.View()};
+        WorldRestoreLoaded loaded;
+        if (!entry->nativeData.IsEmpty()) {
+            loaded.function = &ReadSubtreeNativeData;
+            loaded.user = &native;
+        }
+
         auto restored =
             roots_ == Roots::Actor
                 ? world_.RestoreActor(entry->owner, entry->snapshot.View(), entry->imports.View(),
-                                      entry->hold, entry->position)
+                                      entry->hold, entry->position, loaded)
                 : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
-                                          entry->imports.View(), entry->hold, entry->position);
+                                          entry->imports.View(), entry->hold, entry->position,
+                                          loaded);
         if (!restored) {
             Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be restored ({Error})",
                          RootNoun(), entry->root.slot, ErrorCodeName(restored.Error()));
@@ -522,15 +552,16 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         // 노드 순서로 다시 링크한 자식 목록을 원래 순서로 맞춘다(부착 기록보다 먼저 — 17.11절 c3
         // 리뷰).
         RestoreOrders(*entry);
-        // 리플렉션 밖 데이터를 형 hook으로 되읽는다(40장 40.6절 3). 실패해도 객체는 되살아난
-        // 채다(native 상태만 형이 정한 빈 상태) — 첫 오류로 알린다.
-        if (auto applied = ApplyNativeEditData(world_.Objects(), world_.Access(),
-                                               entry->nodes.View(), entry->nativeData.View());
-            !applied) {
+        // native 편집 데이터는 등록 전 콜백에서 읽었다. 실패해도 객체는 되살아난 채다(native
+        // 상태만 형이 정한 빈 상태) — 구조 실패가 아니라 LastNativeData로 센다(40.6절 3).
+        if (native.error != ErrorCode::None) {
             Log::Error(LogEditorBackend,
                        "Native edit data of {Kind} #{Slot} could not be restored ({Error})",
-                       RootNoun(), entry->root.slot, ErrorCodeName(applied.Error()));
-            firstError = firstError == ErrorCode::None ? applied.Error() : firstError;
+                       RootNoun(), entry->root.slot, ErrorCodeName(native.error));
+            ++lastNative_.failed;
+            if (lastNative_.error == ErrorCode::None) {
+                lastNative_.error = native.error;
+            }
         }
 
         // 되살린 뒤 남은 등록은 같은 객체의 다음 삭제를 막는다 — 곧바로 놓는다(17.8절).
@@ -583,6 +614,7 @@ Result<void> SubtreeRecord::Prepare() noexcept {
 }
 
 Result<void> SubtreeRecord::Apply(bool toRedoSide) noexcept {
+    lastNative_ = {};
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         entry->changed = false;
     }
@@ -679,6 +711,10 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
                          failed, entry->root.slot, ErrorCodeName(firstError));
         }
     }
+}
+
+StructuralNativeData SubtreeRecord::LastNativeData() const noexcept {
+    return lastNative_;
 }
 
 usize SubtreeRecord::SnapshotBytes() const noexcept {

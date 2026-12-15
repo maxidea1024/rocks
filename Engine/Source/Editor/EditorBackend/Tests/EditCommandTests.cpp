@@ -23,6 +23,7 @@
 #include <World/World.h>
 #include <WorldTestFixtures/CommandExtraFixture.generated.h>
 #include <WorldTestFixtures/CommandFixture.generated.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 편집 명령 시험이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.5·18.6·18.9절 ST4d3):
@@ -56,6 +57,7 @@ using editor::WorldDocument;
 using world_fixture::CommandProbeComponent;
 using world_fixture::CommandProbeExtraComponent;
 using world_fixture::CommandProbeSettings;
+using world_fixture::NativePayloadComponent;
 
 namespace {
 
@@ -1827,6 +1829,36 @@ TEST(WorldCommand_BatchDestroyThenComponentFailure) {
     CHECK(IsAlive(fixture, a.created) && IsAlive(fixture, part.created));
     CHECK(SelectionIs(fixture, {a.created, part.created}));
     CHECK(history.UndoCount() == before);
+}
+
+// 되살린 객체의 native 편집 데이터를 읽지 못하면 Undo 명령이 그 오류로 Failed를 알린다(구조 실패가
+// 없을 때 — 40장 40.6절 3 개정 7). 객체는 되살아나고 기록은 redo 쪽으로 옮겨진다.
+TEST(WorldCommand_UndoReportsNativeDataFailure) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    World& world = *fixture.world;
+    auto actor = fixture.worldCommands.SpawnActor(fixture.Header(), ObjectTypeIdOf<CommandActor>());
+    REQUIRE(actor.IsSuccess());
+    auto native = fixture.worldCommands.AddComponent(fixture.Header(), actor.created,
+                                                     ObjectTypeIdOf<NativePayloadComponent>());
+    REQUIRE(native.IsSuccess());
+    REQUIRE(world.With<NativePayloadComponent>(
+        native.created, [](NativePayloadComponent& value) noexcept {
+            return value.payload.TryPushBack(world_fixture::NativePayloadPoison);
+        }));
+    const usize before = history.UndoCount();
+    const ObjectHandle doomed[] = {actor.created};
+    REQUIRE(fixture.worldCommands.DestroyObjects(fixture.Header(), doomed).IsSuccess());
+    CHECK(!IsAlive(fixture, actor.created));
+
+    const CommandResult undone = fixture.commands.Undo(fixture.Header());
+    CHECK(undone.status == CommandStatus::Failed);
+    CHECK(undone.error == ErrorCode::CorruptData);
+    CHECK(IsAlive(fixture, actor.created) && IsAlive(fixture, native.created));
+    CHECK(history.UndoCount() == before);
+    REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
+    CHECK(!IsAlive(fixture, actor.created));
 }
 
 } // namespace edit_command_tests_file

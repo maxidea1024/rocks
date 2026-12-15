@@ -141,7 +141,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
         filled = section.displayName.TryAssign(custom->displayName.View());
     } else if (schema != nullptr && schema->editor != nullptr &&
                schema->editor->displayName.Size() != 0) {
-        filled = TypeDisplayName(*schema, section.displayName);
+        filled = TypeDisplayNameSource(*schema, section.displayName);
     } else {
         filled = DefaultDisplayName(info.section, section.displayName);
     }
@@ -150,7 +150,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
         if (custom != nullptr && !custom->description.IsEmpty()) {
             filled = section.description.TryAssign(custom->description.View());
         } else if (schema != nullptr) {
-            filled = section.description.TryAssign(TypeHelpText(*schema));
+            filled = section.description.TryAssign(TypeHelpSource(*schema));
         }
     }
 

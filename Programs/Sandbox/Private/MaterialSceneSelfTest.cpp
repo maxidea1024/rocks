@@ -20,6 +20,7 @@
 #include "SceneLaneSelfTest.h"
 #include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneLocalFogVolume.h"
+#include "MaterialSceneLightShaft.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
@@ -5958,6 +5959,150 @@ void RunLocalFogVolumeScene(graphics::Device& device, Allocator& allocator,
         RetireHandle(device, handles, handle, removals);
     }
 
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 LS(광선 축 — 40.5g절 LS1b)다: 해를 가리는 상자 하나와 균일 안개를 Forward+ view 하나로
+// 그리고 장면 색과 렌더러의 광선 축 값을 읽는다. mode가 가림·bloom·덮어쓰기·설정·보기 모드를
+// 정한다.
+constexpr render::RenderSceneId LightShaftSceneId{25, 1, 0};
+
+void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
+                        render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                        render::ShaderSet& projectShaders,
+                        const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                        const MaterialMesh& cube, LightShaftSceneMode mode,
+                        Array<render::RenderHandle>& removals,
+                        LightShaftSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.lightShaft.enabled = mode != LightShaftSceneMode::QualityOff;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene LS renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    const double boxScale = LightShaftSceneBoxHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                 Mat4d::Translation(LightShaftSceneBoxCenter);
+    instance.desc.actorWorldPosition = LightShaftSceneBoxCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       LightShaftSceneSun(mode)};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    if (mode == LightShaftSceneMode::Unlit) {
+        view.viewMode = render::RenderViewMode::Unlit;
+    }
+
+    render::RendererFramePacket packet;
+    packet.scene = LightShaftSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    packet.changes.fogChanged = true;
+    packet.changes.fog = LightShaftSceneFog();
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, LightShaftSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, LightShaftSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+        Check(ok, "scene LS applies, uploads and adds the scene passes");
+        if (ok) {
+            const render::RenderViewResult& result = renderer.Views()[0];
+            out.view = result.view;
+            out.occlusion = result.lightShaftOcclusion;
+            out.blurPasses = result.lightShaftBlurPasses;
+            out.firstPassDistance = result.lightShaftFirstPassDistance;
+            ok = out.blooms.TryAppend(result.lightShaftBlooms.View()).IsOk();
+            auto handle = graph.ExportTexture(outputs[0].sceneColor);
+            ok = ok && handle.IsOk();
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            Check(ok, "scene LS output exports");
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene LS graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene LS frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported, bytes, out.color);
+        Check(out.present, "scene LS output reads back");
+    }
+
+    RetireHandle(device, handles, exported, removals);
     for (const render::RenderHandle handle : frameRetired) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -15841,6 +15986,28 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckLocalFogVolumeScene(fogVolumeRuns, &Check);
+            }
+
+            // 장면 LS(광선 축 — 40.5g절 LS1b): 가림·bloom·카메라 뒤·설정 끔·Unlit.
+            if (meshes && testContent) {
+                LightShaftSceneReadback shaftRuns[] = {
+                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator),
+                    LightShaftSceneReadback(allocator), LightShaftSceneReadback(allocator)};
+                const LightShaftSceneMode shaftModes[] = {
+                    LightShaftSceneMode::Off,        LightShaftSceneMode::Occlusion,
+                    LightShaftSceneMode::Bloom,      LightShaftSceneMode::Behind,
+                    LightShaftSceneMode::QualityOff, LightShaftSceneMode::Unlit};
+                static_assert(sizeof(shaftModes) / sizeof(shaftModes[0]) ==
+                              LightShaftSceneRunCount);
+                for (uint32 index = 0; index < LightShaftSceneRunCount; ++index) {
+                    RunLightShaftScene(device, allocator, handles, *resources.Shaders(),
+                                       *resources.ProjectShaders(),
+                                       cooked.Host().SharedConstantSlots(), content, cube,
+                                       shaftModes[index], removals, shaftRuns[index]);
+                }
+
+                CheckLightShaftScene(shaftRuns, allocator, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

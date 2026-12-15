@@ -107,7 +107,8 @@ public:
     // 없는 항목을 (owner, 위치) 오름차순으로 모두 되살리고(RestoreActor·RestoreComponent) 부착을 전
     // 상태로 옮긴다. 회수 대기 노드가 있으면 진행 중 증분 cycle을 닫고 먼저 Collect한다. 실패한
     // 항목은 없음으로 두고 같은 owner의 뒤 항목도 건너뛴 뒤(위치 색인이 어긋난다) 다른 owner를
-    // 계속하고 첫 오류다.
+    // 계속하고 첫 오류다. native 편집 데이터는 로드 뒤·등록 전에 읽고(WorldRestoreLoaded — 40.6절
+    // 3), 그 실패는 항목 실패가 아니라 LastNativeData로 센다.
     Result<void> RestoreAll() noexcept;
 
     // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
@@ -132,6 +133,7 @@ public:
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     usize SnapshotBytes() const noexcept override;
+    StructuralNativeData LastNativeData() const noexcept override;
     // 항목마다 owner(Actor 루트는 Level, Component 루트는 소유 Actor — 지운 뒤에도 산다)와 안의
     // 부착 기록의 기준이다(19장 19.3절).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
@@ -166,6 +168,8 @@ private:
     // 모든 항목의 노드(항목 순)와 그 정렬 사본(Covers)이다.
     Array<ObjectHandle> objects_;
     Array<ObjectHandle> covered_;
+    // 마지막 RestoreAll의 native 편집 데이터 결과다(40.6절 3 — Apply·RestoreAll이 처음에 비운다).
+    StructuralNativeData lastNative_;
     // Detach가 없앤 뒤 아직 회수(Finish)하지 않았다.
     bool reclaimDue_ = false;
 };

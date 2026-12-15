@@ -1,0 +1,104 @@
+// 지형 GUID 색인(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeInfo).
+#include <Core/Algorithms.h>
+#include <Terrain/World/TerrainInfo.h>
+
+namespace rocks {
+
+namespace {
+
+// 행 우선 정렬용 칸 키와 handle이다.
+struct TerrainInfoOrderedComponent {
+    IntVec2 key{};
+    ObjectHandle component{};
+};
+
+bool TerrainInfoRowMajorLess(const TerrainInfoOrderedComponent& left,
+                             const TerrainInfoOrderedComponent& right) noexcept {
+    if (left.key.y != right.key.y) {
+        return left.key.y < right.key.y;
+    }
+
+    return left.key.x < right.key.x;
+}
+
+} // namespace
+
+TerrainInfo::TerrainInfo(const Guid& guid) noexcept : guid_(guid) {
+}
+
+bool TerrainInfo::IsRegistered(ObjectHandle proxy) const noexcept {
+    for (const ObjectHandle registered : proxies_) {
+        if (registered == proxy) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+ObjectHandle TerrainInfo::FindComponent(IntVec2 key) const noexcept {
+    const ComponentEntry* found = components_.Find(PackKey(key));
+    return found != nullptr ? found->component : ObjectHandle{};
+}
+
+bool TerrainInfo::ComponentBounds(IntVec2& minimum, IntVec2& maximum) const noexcept {
+    if (!hasBounds_) {
+        return false;
+    }
+
+    minimum = boundsMin_;
+    maximum = boundsMax_;
+    return true;
+}
+
+Result<void> TerrainInfo::ComponentsInRowMajorOrder(Array<ObjectHandle>& out) const noexcept {
+    out.Clear();
+    Array<TerrainInfoOrderedComponent> ordered(TerrainAllocator());
+    if (auto reserved = ordered.TryReserve(components_.Count()); !reserved) {
+        return reserved;
+    }
+
+    components_.ForEach([&](const uint64 packed, const ComponentEntry& entry) noexcept {
+        (void)ordered.TryPushBack(TerrainInfoOrderedComponent{UnpackKey(packed), entry.component});
+    });
+    algo::Sort(ordered.View(), &TerrainInfoRowMajorLess);
+    if (auto reserved = out.TryReserve(ordered.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const TerrainInfoOrderedComponent& entry : ordered) {
+        (void)out.TryPushBack(entry.component);
+    }
+
+    return Result<void>::Success();
+}
+
+uint64 TerrainInfo::PackKey(IntVec2 key) noexcept {
+    return (static_cast<uint64>(static_cast<uint32>(key.x)) << 32) |
+           static_cast<uint64>(static_cast<uint32>(key.y));
+}
+
+IntVec2 TerrainInfo::UnpackKey(uint64 packed) noexcept {
+    return IntVec2{static_cast<int32>(static_cast<uint32>(packed >> 32)),
+                   static_cast<int32>(static_cast<uint32>(packed))};
+}
+
+void TerrainInfo::RecomputeBounds() noexcept {
+    hasBounds_ = false;
+    components_.ForEach([&](const uint64 packed, const ComponentEntry&) noexcept {
+        const IntVec2 key = UnpackKey(packed);
+        if (!hasBounds_) {
+            boundsMin_ = key;
+            boundsMax_ = key;
+            hasBounds_ = true;
+            return;
+        }
+
+        boundsMin_.x = key.x < boundsMin_.x ? key.x : boundsMin_.x;
+        boundsMin_.y = key.y < boundsMin_.y ? key.y : boundsMin_.y;
+        boundsMax_.x = key.x > boundsMax_.x ? key.x : boundsMax_.x;
+        boundsMax_.y = key.y > boundsMax_.y ? key.y : boundsMax_.y;
+    });
+}
+
+} // namespace rocks

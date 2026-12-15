@@ -30,10 +30,17 @@ internal sealed record ClassSpec(bool Abstract, uint Version, bool WorldOnly, st
 
     public string SubobjectAttach { get; init; } = "";
 
+    // 상속 subobject 형 교체다(Docs/Design/Prefab 16.40절 PF1f — UE SetDefaultSubobjectClass): SubobjectClass(<상속 subobject 필드 도구 이름> =
+    // "<형 C++ 철자>", …). 필드 도구 이름 순서로 둔다(쓰지 않았으면 빈 목록). 형 철자는 Within처럼 앞단이 정규 이름으로 푼다.
+    public IReadOnlyList<SubobjectClassSpec> SubobjectClasses { get; init; } = [];
+
     // Sparks 노출 지정자다(Docs/Design/SparksBinding.ko.md B1 — UE BlueprintType·NotBlueprintType·Blueprintable·NotBlueprintable).
     // 선언이 직접 쓴 값이고, 상속을 합친 실효 값은 SparksBinding.Resolve가 정한다.
     public ScriptTypeSpec Script { get; init; } = ScriptTypeSpec.None;
 }
+
+// 상속 subobject 형 교체 하나다(Docs/Design/Prefab 16.40절): Field는 상속 subobject 필드의 도구 이름, Spelling은 교체 형의 원문 C++ 철자다.
+internal sealed record SubobjectClassSpec(string Field, string Spelling);
 
 // 타입의 Sparks 노출 지정자다(Docs/Design/SparksBinding.ko.md B1). Extensible·NotExtensible은 클래스만 쓴다.
 internal sealed record ScriptTypeSpec(bool Type, bool NotType, bool Extensible, bool NotExtensible)
@@ -241,7 +248,9 @@ internal static class Specifiers
             bool number = key is "Version";
             bool label = key is "Name" or "Within" or "SubobjectList" or "SubobjectRoot" or "SubobjectAttach" or "DisplayName" or "Category" or "Help" ||
                 EditorSpecifiers.TypeListKeys.Contains(key) || EditorSpecifiers.FieldListKeys.Contains(key);
-            if ((!flag && !number && !label) || (flag && value is not null) || (number && value?.Number is null) || (label && value?.Text is null))
+            bool group = key is "SubobjectClass";
+            if ((!flag && !number && !label && !group) || (flag && value is not null) || (number && value?.Number is null) || (label && value?.Text is null) ||
+                (group && value?.Group is null))
             {
                 throw new MetadataException($"{symbol}: unsupported CLASS specifier/value {key}");
             }
@@ -273,6 +282,7 @@ internal static class Specifiers
             SubobjectList = values.GetValueOrDefault("SubobjectList")?.Text ?? "",
             SubobjectRoot = values.GetValueOrDefault("SubobjectRoot")?.Text ?? "",
             SubobjectAttach = values.GetValueOrDefault("SubobjectAttach")?.Text ?? "",
+            SubobjectClasses = values.GetValueOrDefault("SubobjectClass")?.Group is { } replacements ? SubobjectClassGroup(replacements, symbol) : [],
             Script = ScriptType(values, symbol, classes: true),
             Editor = TypeEditor(values, symbol)
         };
@@ -341,6 +351,31 @@ internal static class Specifiers
             Script = ScriptType(values, symbol, classes: false),
             Editor = TypeEditor(values, symbol)
         };
+    }
+
+    // SubobjectClass(<필드 도구 이름> = "<형 철자>", …)의 항목이다(Docs/Design/Prefab 16.40절). 묶음이 비었거나 값이 문자열이 아니거나 철자가
+    // 비었으면 RMC3001이다. 키 중복은 Parse가 먼저 막는다. 키(필드 도구 이름)가 상속 subobject인지는 SchemaValidator가 본다.
+    private static IReadOnlyList<SubobjectClassSpec> SubobjectClassGroup(Dictionary<string, Value?> group, string symbol)
+    {
+        const string hint = "Write ROCKS_CLASS(SubobjectClass(<inherited subobject field tool name> = \"::ns::DerivedComponent\", …)) with the type spelled fully " +
+            "qualified from the global scope and its header included before this class (Docs/Design/Prefab 16.40).";
+        if (group.Count == 0)
+        {
+            throw new MetadataException($"{symbol}: SubobjectClass needs at least one <field> = \"<type>\" entry", "RMC3001", hint);
+        }
+
+        List<SubobjectClassSpec> result = [];
+        foreach ((string field, Value? value) in group.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        {
+            if (value?.Text is not string spelling || spelling.Trim().Length == 0)
+            {
+                throw new MetadataException($"{symbol}: SubobjectClass entry {field} must be a type spelling string", "RMC3001", hint);
+            }
+
+            result.Add(new(field, spelling.Trim()));
+        }
+
+        return result;
     }
 
     // Settings(Branch="…", Section="…")의 두 값이다(Docs/Design/ConfigSystem.ko.md 3.2·7절). 둘 다 필수인 ASCII 식별자이고 Section

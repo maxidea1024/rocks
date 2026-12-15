@@ -138,13 +138,16 @@ TEST(PlumeCompiler_CompileKeyStable) {
     swapped[1].localSpace = true;
     CHECK(KeySame(base, KeyOf(env, system, swapped)));
 
-    // 즉시 상수 값: uniform 때는 값이 키에 없다.
+    // 즉시 상수 값: uniform 때는 값도 값의 타입(문서가 쓰지 않는 int 포함)도 키에 없다.
     const Array<uint8> one = FloatBytes({KeyValueOne});
     const Array<uint8> two = FloatBytes({KeyValueTwo});
+    const Array<uint8> integer = IntBytes({KeyStaticOne});
     const PlumeCompileConstant valuesOne[] = {{"Constants.A.X", PlumeTypes::Float, one.View()}};
-    const PlumeCompileConstant valuesTwo[] = {{"Constants.A.X", PlumeTypes::Float, two.View()}};
+    const PlumeCompileConstant valuesTwo[] = {{"Constants.A.X", PlumeTypes::Float, two.View()},
+                                              {"Constants.A.Y", PlumeTypes::Int, integer.View()}};
     system.rapidIterationValues = valuesOne;
     const ContentHash rapidOne = KeyOf(env, system, emitters);
+    CHECK(KeySame(base, rapidOne));
     system.rapidIterationValues = valuesTwo;
     CHECK(KeySame(rapidOne, KeyOf(env, system, emitters)));
     system.rapidIterationValues = Span<const PlumeCompileConstant>();
@@ -386,6 +389,30 @@ TEST(PlumeCompiler_CompileKeyBytesHoldTypesAndTables) {
     CHECK(!KeyBytesHold(bytes, "KeyTestGamma"));
     CHECK(KeyBytesHold(bytes, "Engine.DeltaTime"));
     CHECK(KeyBytesHold(bytes, PlumeExecutionStateTypeName));
+}
+
+TEST(PlumeCompiler_CompileKeyNameFailures) {
+    // 요청 이름이 등록표 pool의 이름이 아니거나(다른 pool의 Name) 모르는 타입이면 빈 글로 쓰지 않고
+    // InvalidArgument다(빈 글이면 다른 입력이 같은 키가 된다).
+    ScriptEnv env;
+    ScriptEnv other;
+    SystemEmitterDoc emitterA(env);
+    KeyChains(emitterA);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    system.trim = true;
+    const Name foreign[] = {other.Intern("Particles.Foreign")};
+    emitters[0].attributesToPreserve = foreign;
+    auto key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!key);
+    CHECK(key.Error() == ErrorCode::InvalidArgument);
+    emitters[0].attributesToPreserve = Span<const Name>();
+
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Unknown"), PlumeTypeId()}};
+    system.userParameters = users;
+    key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
+    REQUIRE(!key);
+    CHECK(key.Error() == ErrorCode::InvalidArgument);
 }
 
 } // namespace rocks::plume_compiler_test
