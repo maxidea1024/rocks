@@ -14,6 +14,8 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
+#include <initializer_list>
+
 // R3 재생성(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.42절 EI6c4b)의 끝까지 시험이다: World
 // 프레임 끝에 적용한 기반 변경 reload가 그 클래스(와 파생)의 Actor를 같은 Entity의 새 Actor로
 // 바꾸고 쓴 필드·owner를 옮기며 다른 스크립트 참조를 새 Actor로 돌린다. Start는 새 생명이라 다시
@@ -424,6 +426,13 @@ TEST(ScriptWorld_RegenerationIsolatesAwakeFault) {
     REQUIRE(fragile && sturdy && watcher);
     REQUIRE(fixture.WriteInt(fragile.Value(), FragileId, 1));
     REQUIRE(fixture.WriteRef(watcher.Value(), TargetId, fragile.Value()));
+    // native handle(owner)로도 가리킨다(c5d-D3 경로 — 32.70절).
+    auto rider = world.SpawnActor<Actor>();
+    REQUIRE(rider);
+    const ObjectHandle fragileActor = fragile.Value();
+    REQUIRE(world.With<Actor>(rider.Value(), [fragileActor](Actor& actor) noexcept {
+        return actor.SetOwner(fragileActor);
+    }));
     const Guid fragileEntity = world.GetEntityId(fragile.Value());
     const Guid sturdyEntity = world.GetEntityId(sturdy.Value());
     REQUIRE(fixture.Tick());
@@ -445,7 +454,87 @@ TEST(ScriptWorld_RegenerationIsolatesAwakeFault) {
     REQUIRE(fixture.Tick());
     const ObjectHandle target = fixture.Ref(watcher.Value(), TargetId);
     CHECK(!world.With<Actor>(target, [](Actor&) noexcept {}));
+    auto owner =
+        world.With<Actor>(rider.Value(), [](Actor& actor) noexcept { return actor.Owner(); });
+    REQUIRE(owner);
+    CHECK(!world.With<Actor>(owner.Value(), [](Actor&) noexcept {}));
     CHECK(fixture.Int(fresh, StepsId) == 3);
+}
+
+// 부모 component의 Actor도 함께 재생성되면 새 Walker root가 새 부모 root의 같은 소켓·상대 위치에
+// 붙고 새 부모 root는 옛 자리에 놓인다. 만든 순서(부모 먼저·자식 먼저)와 상관없다(28장 32.70절
+// c5e3·32.71절).
+TEST(ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates) {
+    for (const bool childFirst : {false, true}) {
+        Logs logs;
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Open());
+        World& world = *fixture.world;
+        auto first = world.SpawnActor(WalkerType);
+        auto second = world.SpawnActor(WalkerType);
+        REQUIRE(first && second);
+        const ObjectHandle holder = childFirst ? second.Value() : first.Value();
+        const ObjectHandle walker = childFirst ? first.Value() : second.Value();
+        auto holderRoot = world.AddComponent<SceneComponent>(holder);
+        auto walkerRoot = world.AddComponent<SceneComponent>(walker);
+        REQUIRE(holderRoot && walkerRoot);
+        const ObjectHandle holderScene = holderRoot.Value();
+        const ObjectHandle walkerScene = walkerRoot.Value();
+        REQUIRE(world.With<Actor>(holder, [holderScene](Actor& actor) noexcept {
+            return actor.SetRootComponent(holderScene);
+        }));
+        REQUIRE(world.With<Actor>(walker, [walkerScene](Actor& actor) noexcept {
+            return actor.SetRootComponent(walkerScene);
+        }));
+        REQUIRE(world.With<SceneComponent>(holderScene, [](SceneComponent& scene) noexcept {
+            return scene.SetRelativeLocation(Vec3d(10.0, 0.0, 0.0));
+        }));
+        REQUIRE(
+            world.With<SceneComponent>(walkerScene, [holderScene](SceneComponent& scene) noexcept {
+                if (auto attached = scene.AttachTo(
+                        holderScene, AttachmentRules::KeepRelativeTransform(), "Seat");
+                    !attached) {
+                    return attached;
+                }
+
+                return scene.SetRelativeLocation(Vec3d(0.0, 0.0, 5.0));
+            }));
+        const Guid holderEntity = world.GetEntityId(holder);
+        const Guid walkerEntity = world.GetEntityId(walker);
+        REQUIRE(fixture.Tick());
+
+        REQUIRE(fixture.RequestRebase());
+        REQUIRE(fixture.Tick());
+        const ScriptSessionReload& result = fixture.session.LastReload();
+        REQUIRE(result.error == ErrorCode::None);
+        CHECK(result.report.regenerated == 2);
+        CHECK(result.report.regeneratedParts == 2);
+        const ObjectHandle freshHolder = world.FindActorByEntityId(holderEntity);
+        const ObjectHandle freshWalker = world.FindActorByEntityId(walkerEntity);
+        REQUIRE(!freshHolder.IsNull() && !freshWalker.IsNull());
+        auto holderNew = world.With<Actor>(
+            freshHolder, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        auto walkerNew = world.With<Actor>(
+            freshWalker, [](Actor& actor) noexcept { return actor.RootComponent(); });
+        REQUIRE(holderNew && walkerNew && !holderNew.Value().IsNull());
+        CHECK(holderNew.Value() != holderScene);
+        auto holderPlaced =
+            world.With<SceneComponent>(holderNew.Value(), [](SceneComponent& scene) noexcept {
+                return scene.Parent().IsNull() &&
+                       scene.RelativeTransform().translation.Equals(Vec3d(10.0, 0.0, 0.0), 1.0e-9);
+            });
+        CHECK(holderPlaced && holderPlaced.Value());
+        const ObjectHandle newParent = holderNew.Value();
+        auto placed = world.With<SceneComponent>(
+            walkerNew.Value(), [newParent](SceneComponent& scene) noexcept {
+                return scene.Parent() == newParent &&
+                       scene.AttachSocketName() == StringView("Seat") &&
+                       scene.RelativeTransform().translation.Equals(Vec3d(0.0, 0.0, 5.0), 1.0e-9);
+            });
+        CHECK(placed && placed.Value());
+        CHECK(!logs.Contains("was lost while it was regenerated"));
+    }
 }
 
 // 다른 Actor의 component에 붙은 Walker(실행 중 root)를 재생성하면 새 Walker의 새 root가 같은 부모·

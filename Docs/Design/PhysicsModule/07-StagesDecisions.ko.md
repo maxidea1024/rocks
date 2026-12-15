@@ -20,7 +20,8 @@
 | PH9 | (하위 단계 PH9a–PH9e — 9.7절) physics asset 에셋(UE `UPhysicsAsset`), 뼈 body 장면 확장, SkeletalMeshComponent 래그돌 상태(UE `InitArticulated`·`PhysicsBlendWeight`) | PH8, CM7 | 9.7절 |
 | PH10 | 접촉 쌍 시작·끝 이벤트(5.4.1절 — Rocks 확장, Sparks Collision hook 요청) — 완료 | PH4 | 5.4.1절 |
 | PH11 | (하위 단계 PH11a·PH11b — 10장) 큰 월드: float·double 위치 build 비용·정밀도 측정(PH11a — 완료, double 채택), double 전환(PH11b — 완료) | PH2 | 10.3–10.6절 |
-| (후속) | 캐릭터 이동(CM13), 지형 heightfield(CM18), 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
+| PH12 | (하위 단계 PH12a–PH12c — 11장) 캐릭터 이동(CM13) 접점: 컴포넌트 대상 질의, 묶은 이동 갱신(UE `FScopedMovementUpdate`), base 무시 이동 | PH4, CM13 | 11장 |
+| (후속) | 지형 heightfield(CM18), 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
 
@@ -92,6 +93,10 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 109(2026-12-15): PH12b 설계 리뷰 반영(11.3절 — `OnMoveCompleted`는 미루지 않음(UE skeletal `MoveComponentImpl`), 범위 기록을 컴포넌트가 깊이별로 갖고 스택 객체는 handle·깊이만(끝난 범위 참조 없음), 등록 해제·파괴 때 비움, 끝 처리는 기록을 먼저 꺼내고 `MoveTeleportScope`로 teleport 전달, 응답 재확인에 null·NoCollision·Actor 없음, `RevertMove` 순서·가장 안쪽만·다른 부모 Warning, skeletal body별 질의 기준은 범위 시작 월드 transform, 비 SceneComponent handle은 Error, 시험 보강).
+- 개정 108(2026-12-15): PH12a 리뷰 반영과 PH12b 설계(11.2·11.3절 — 장면 `ComputePenetration`·`DistanceToBody`가 `Result<bool>`(옛 handle·없는 부분은 StaleHandle, 잘못된 값은 InvalidArgument), 컴포넌트 질의는 계약 위반을 Error로 남김, per-poly skeletal은 모든 대상 질의가 찾지 않음, 11.2.5절 1 사실 정정, 시험 보강 — 동률 원소·메시 뒷면·길이 있는 시작 겹침·weld 자식 MTD·최근접점·skeletal 동률·NoCollision·per-poly, 묶은 이동 갱신 `ScopedMovementUpdate` 설계).
+- 개정 107(2026-12-15): PH12a 구현(11.2절 — 대상 body 질의 `TraceAgainstBody`·`DistanceToBody`·부분별 `ComputePenetration`, `PrimitiveComponent` 컴포넌트 대상 질의 여섯, 캐릭터 밀어내기가 `LineTraceComponent`를 씀, 시험 위치를 실제 파일로, PH9e2c per-poly 시험의 렌더 상태 전제를 렌더 장면 없음으로 — RS12d2b 뒤).
+- 개정 106(2026-12-15): PH12 설계(11장 — 캐릭터 이동(CM13) 접점: 컴포넌트 대상 질의 PH12a(`LineTraceComponent`·`SweepComponent`·`OverlapComponent`·충돌까지 거리, `ComputePenetration` 부분 원소, 캐릭터 밀어내기 해석 trace 바꿈), 묶은 이동 갱신 PH12b, base 무시·`ComponentOverlapComponent`·sweep hit 재사용 PH12c). 5.1절 묶은 이동 문구를 11장으로 잇는다.
 - 개정 105(2026-12-11): PH9e9–PH11 묶음 리뷰 반영(리뷰어 1명 — 치명 0, 중요 1, 경미 9). 중요: 접촉 쌍 시작이 body 쌍 충격량이라 루트가 미는 weld body의 떠 있는 자식이 시작·hit를 받았다 → 통지마다 하위 형상 쌍 충격량(Jolt 수정 `GetAppliedManifoldImpulse` — 어댑터 경계 개정 11)으로 시작·hit를 고르고(UE `EventDefaults.cpp:173`), 부분이 둘 이상인 body는 manifold reduction을 끈다(7.1.24절 — Jolt가 법선만 보고 합쳐 하위 형상 ID 하나를 남긴다). 경미: 5.4.1절 다시 만들기는 이어짐으로 문구 정정, 알림 표지를 끄면 잠듦과 상관없이 다음 스텝에 그 쪽 끝·켜면 실제로 민 스텝에 그 쪽 시작, 시험 보강(weld·probe·물리 끔·알림 끄고 켜기·다시 만들기·skeletal 여러 뼈 쌍 하나 — 변이 확인), RadialLimit 견디는 힘 상한 단언과 8.7절 사용 주의, 9.9.8절 UE `GetBodyTransformInternal` 정정(skeletal만 차이), 9.9.9절 CVar 거짓 래그돌과 PH9e9의 기다림, 9.9.10절 시험 파일 이름, `LinearLimitScale` 계약 위반 Error. 반영하지 않음 1: `SetAlwaysCreatePhysicsState`를 `Change()`로 — `Change()`는 렌더 상태 dirty 표시뿐이라 물리 칸에 맞지 않는다(변경 통지·undo와 무관).
 - 개정 104(2026-12-11): PH11b 완료(10.6절 — Jolt `JPH_DOUBLE_PRECISION`, 위치 변환 원점 없음·`origin_` 삭제, PA09 상자 탑 10 km·100 km 시험, double에서 드러난 시험 가정 둘 수정, 어댑터 경계 개정 10, 계획 16.5절 개정 요청). PH11 끝.
 - 개정 103(2026-12-11): PH11 설계·PH11a 완료(10장 — 큰 월드, 측정 도구 `Tools/JoltPrecision`, float 대비 double step 1.039·ray 1.095·sweep 1.002배, float는 10 km에서 약 1 cm 어긋남, 판정 기준 1.20 이하로 double 위치 build 채택, UE도 Chaos double 위치·물리 원점 이동 없음). 다음 PH11b double 전환.

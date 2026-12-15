@@ -60,6 +60,12 @@ public:
                         Array<RendererSceneOutput>& outputs, Array<RenderHandle>& retired,
                         RendererDisplayTarget* display = nullptr) noexcept;
 
+    // Project 집합을 바꾼다(MaterialSystem 11.6절 MDS-3 세부 — 자원 주인이 ApplyShaderUpdates로
+    // 바꾼 EngineRenderResources::ProjectShaders()를 프레임 첫머리에 넘긴다). 같은 집합이면
+    // 아무 일도 하지 않는다. 판정 문맥이 없었고 새 집합이 있으면 Open의 hooks로 설치한다. 오류:
+    // Open 전 NotReady, RendererGpu::ReplaceProjectShaders·InstallMaterialContext의 오류.
+    Result<void> SetProjectShaders(PipelineCache& cache, ShaderSet* projectShaders) noexcept;
+
     // 모든 장면 GPU 자원을 놓는다(handle은 retired). 그 뒤 Open 전 상태다.
     void Close(graphics::Device& device, Array<RenderHandle>& retired) noexcept;
 
@@ -88,6 +94,9 @@ public:
 private:
     Renderer renderer_;
     RendererGpu gpu_;
+    // Open의 handle 표와 hook이다(나중에 생긴 Project 집합의 판정 문맥 설치 — MDS-3 세부).
+    RenderHandleTable* handles_ = nullptr;
+    RendererGpuMaterialHooks hooks_;
     bool open_ = false;
 };
 

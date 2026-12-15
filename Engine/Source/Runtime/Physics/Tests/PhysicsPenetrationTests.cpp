@@ -436,13 +436,17 @@ TEST(PhysicsPenetration_ComputePenetrationFollowsRotation) {
     CHECK(Near(capsule.distance, CapsuleDepth, DepthTolerance));
 }
 
-// 장면 접점의 오류 경로는 거짓이고 out을 건드리지 않는다: 옛 handle, 0 회전, 비유한 위치.
+// 장면 접점의 오류 경로는 out을 건드리지 않는다: 옛 handle·없는 부분(StaleHandle), 0 회전·비유한
+// 위치·Line(InvalidArgument — 11.2.1절).
 // Cylinder 질의(CY2)는 침투를 계산한다.
 TEST(PhysicsPenetration_SceneRejectsInvalidQueries) {
     PenetrationWorld scene;
     REQUIRE(scene.started);
     const ObjectHandle box = scene.Wall(Vec3d::Zero(), Vec3d(BoxHalf, BoxHalf, BoxHalf));
-    REQUIRE(!box.IsNull());
+    // 다른 몸체의 컴포넌트는 이 몸체의 부분이 아니다.
+    const ObjectHandle stranger =
+        scene.Wall(Vec3d(ApartX, 0.0, 0.0), Vec3d(BoxHalf, BoxHalf, BoxHalf));
+    REQUIRE(!box.IsNull() && !stranger.IsNull());
     const PhysicsBodyHandle body = scene.fixture.Body(box);
     REQUIRE(!body.IsNull());
     PhysicsScene& physics = *scene.fixture.world->GetPhysicsScene();
@@ -450,16 +454,31 @@ TEST(PhysicsPenetration_SceneRejectsInvalidQueries) {
     const Vec3d inside(OverlapX, 0.0, 0.0);
     MtdResult out;
     out.distance = -1.0;
-    REQUIRE(physics.ComputePenetration(body, probe, inside, Quatd(), out));
+    auto found = physics.ComputePenetration(body, ObjectHandle{}, probe, inside, Quatd(), out);
+    REQUIRE(found && found.Value());
     out.distance = -1.0;
-    CHECK(!physics.ComputePenetration(PhysicsBodyHandle{body.index, body.generation + 1}, probe,
-                                      inside, Quatd(), out));
-    CHECK(!physics.ComputePenetration(body, probe, inside, Quatd(0.0, 0.0, 0.0, 0.0), out));
+    CHECK(physics
+              .ComputePenetration(PhysicsBodyHandle{body.index, body.generation + 1},
+                                  ObjectHandle{}, probe, inside, Quatd(), out)
+              .Error() == ErrorCode::StaleHandle);
+    CHECK(physics.ComputePenetration(body, stranger, probe, inside, Quatd(), out).Error() ==
+          ErrorCode::StaleHandle);
+    CHECK(
+        physics
+            .ComputePenetration(body, ObjectHandle{}, probe, inside, Quatd(0.0, 0.0, 0.0, 0.0), out)
+            .Error() == ErrorCode::InvalidArgument);
     const double infinity = platform::PlatformMath::Infinity<double>();
-    CHECK(!physics.ComputePenetration(body, probe, Vec3d(infinity, 0.0, 0.0), Quatd(), out));
+    CHECK(physics
+              .ComputePenetration(body, ObjectHandle{}, probe, Vec3d(infinity, 0.0, 0.0), Quatd(),
+                                  out)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(physics.ComputePenetration(body, ObjectHandle{}, CollisionShape{}, inside, Quatd(), out)
+              .Error() == ErrorCode::InvalidArgument);
     CHECK(out.distance == -1.0);
-    CHECK(physics.ComputePenetration(body, CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
-                                     inside, Quatd(), out));
+    auto cylinder = physics.ComputePenetration(body, ObjectHandle{},
+                                               CollisionShape::Cylinder(ProbeRadius, ProbeRadius),
+                                               inside, Quatd(), out);
+    CHECK(cylinder && cylinder.Value());
     CHECK(out.distance > 0.0);
 }
 

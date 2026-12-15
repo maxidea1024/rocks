@@ -1,9 +1,11 @@
 #include <LocalizationTools/TextImportCommandlet.h>
 
+#include "TextCsvReader.h"
 #include "TextExportRecord.h"
 #include "TextFileWriting.h"
 #include "TextPoFormat.h"
 #include "TextPoReader.h"
+#include "TextSourceStates.h"
 #include "TextToolCommand.h"
 #include "TextWaivers.h"
 
@@ -49,6 +51,8 @@ constexpr char ImportCultureSeparator = '-';
 constexpr StringView ImportCharsetKey = "charset=";
 constexpr StringView ImportUtf8 = "UTF-8";
 constexpr char ImportParameterEnd = ';';
+constexpr char ImportNewline = '\n';
+constexpr char ImportCarriageReturn = '\r';
 constexpr StringView ImportPreviewNote = " (preview; add --apply to write)";
 constexpr StringView ImportNoNote = "";
 // 항목 줄의 동사다(--apply·미리보기).
@@ -94,7 +98,7 @@ constexpr usize ImportVerdictCount = static_cast<usize>(ImportVerdict::Refused) 
 
 // 쓸 항목 하나다(Import·Clear).
 struct ImportItem {
-    usize entry = 0;          // po_.entries
+    usize entry = 0;          // import_.entries
     usize source = IndexNone; // inspection_.sources
     usize repo = IndexNone;   // inspection_.entries(그 키의 하나뿐인 언어 항목 — 없으면 IndexNone)
     usize target = 0;         // targets_
@@ -130,9 +134,26 @@ StringView ImportNameOf(StringView path) noexcept {
     return path.SliceBytes(slash, path.ByteCount() - slash);
 }
 
-bool ImportEqualsIgnoreCase(StringView left, StringView right) noexcept {
-    return left.ByteCount() == right.ByteCount() &&
-           left.StartsWith(right, StringComparison::IgnoreAsciiCase);
+// normalized(줄 끝이 LF)가 source의 CRLF·CR을 LF로 바꾼 값과 같은지다.
+bool ImportSameAfterLineEnds(StringView normalized, StringView source) noexcept {
+    usize at = 0;
+    for (usize index = 0; index < source.ByteCount(); ++index) {
+        char c = source.Data()[index];
+        if (c == ImportCarriageReturn) {
+            c = ImportNewline;
+            if (index + 1 < source.ByteCount() && source.Data()[index + 1] == ImportNewline) {
+                ++index;
+            }
+        }
+
+        if (at >= normalized.ByteCount() || normalized.Data()[at] != c) {
+            return false;
+        }
+
+        ++at;
+    }
+
+    return at == normalized.ByteCount();
 }
 
 // 명령 한 번의 실행이다.
@@ -140,7 +161,7 @@ class TextImportCommandRun {
 public:
     TextImportCommandRun(CommandletOutput& output, platform::FileSystem& files) noexcept
         : tool_(ImportName, ImportUsageText, output, files), file_(tool_.TextMemory()),
-          bytes_(tool_.TextMemory()), po_(tool_.TextMemory()), recordBytes_(tool_.TextMemory()),
+          bytes_(tool_.TextMemory()), import_(tool_.TextMemory()), recordBytes_(tool_.TextMemory()),
           record_(tool_.TextMemory()), folders_(tool_.TextMemory()),
           cultureFolders_(tool_.TextMemory()), entryOf_(tool_.TextMemory()),
           duplicate_(tool_.TextMemory()), declarations_(tool_.TextMemory()),
@@ -255,13 +276,13 @@ private:
         }
 
         const StringView file = file_.View();
-        if (file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase) ||
-            file.EndsWith(ImportXlfExtension, StringComparison::IgnoreAsciiCase) ||
+        if (file.EndsWith(ImportXlfExtension, StringComparison::IgnoreAsciiCase) ||
             file.EndsWith(ImportXliffExtension, StringComparison::IgnoreAsciiCase)) {
-            return tool_.Usage("csv and xliff files are not supported yet");
+            return tool_.Usage("xliff files are not supported yet");
         }
 
-        if (!file.EndsWith(ImportPoExtension, StringComparison::IgnoreAsciiCase)) {
+        csv_ = file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase);
+        if (!csv_ && !file.EndsWith(ImportPoExtension, StringComparison::IgnoreAsciiCase)) {
             return tool_.Usage("the file must end in .po, .csv, .xlf or .xliff");
         }
 
@@ -304,7 +325,7 @@ private:
 
     // 항목 진단 한 줄을 낸다(`<파일>:<행>:<열>: …`).
     template <typename... Args>
-    Result<void> EntryDiagnostic(bool error, const TextPoEntry& entry, StringView format,
+    Result<void> EntryDiagnostic(bool error, const TextImportEntry& entry, StringView format,
                                  const Args&... args) noexcept {
         StringBuilder<ImportLineBytes> message(tool_.TextMemory());
         if (auto formatted = message.TryAppendFormat(format, args...); !formatted) {
@@ -316,7 +337,8 @@ private:
 
     // 항목을 거부로 센다.
     template <typename... Args>
-    Result<void> Refuse(const TextPoEntry& entry, StringView format, const Args&... args) noexcept {
+    Result<void> Refuse(const TextImportEntry& entry, StringView format,
+                        const Args&... args) noexcept {
         ++counts_[static_cast<usize>(ImportVerdict::Refused)];
         return EntryDiagnostic(true, entry, format, args...);
     }
@@ -328,7 +350,7 @@ private:
     // 읽고, 판정하고, (--apply면) 쓰고, 끝 줄을 낸다.
     Result<int32> Import() noexcept {
         const auto stop = [](const Result<bool>& step) noexcept { return !step || !step.Value(); };
-        auto read = ReadPo();
+        auto read = ReadImportFile();
         if (stop(read)) {
             return Ended(read);
         }
@@ -378,7 +400,7 @@ private:
             return Result<int32>::Failure(mapped.Error());
         }
 
-        for (usize index = 0; index < po_.entries.Size(); ++index) {
+        for (usize index = 0; index < import_.entries.Size(); ++index) {
             if (auto decided = Decide(index); !decided) {
                 return Result<int32>::Failure(decided.Error());
             }
@@ -418,7 +440,8 @@ private:
         return Result<int32>::Success(TextImportCommandFailed);
     }
 
-    Result<bool> ReadPo() noexcept {
+    // 파일을 형식(확장자)대로 항목 목록에 읽는다.
+    Result<bool> ReadImportFile() noexcept {
         bool existed = false;
         if (auto loaded = ReadWholeFile(tool_.Files(), file_.View(), MaxTextCatalogFileBytes,
                                         bytes_, existed);
@@ -442,9 +465,25 @@ private:
             return Result<bool>::Success(false);
         }
 
+        const StringView bytes(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size());
+        if (csv_) {
+            TextCsvReadError error(tool_.TextMemory());
+            auto parsed = ReadTextCsv(bytes, import_, error);
+            if (!parsed || parsed.Value()) {
+                return parsed;
+            }
+
+            if (auto printed = tool_.PrintDiagnostic(true, file_.View(), error.line, error.column,
+                                                     error.message.View());
+                !printed) {
+                return Result<bool>::Failure(printed.Error());
+            }
+
+            return Result<bool>::Success(false);
+        }
+
         TextPoSyntaxError error;
-        auto parsed = ReadTextPo(
-            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), po_, error);
+        auto parsed = ReadTextPo(bytes, import_, error);
         if (!parsed) {
             return parsed;
         }
@@ -462,16 +501,29 @@ private:
         return Result<bool>::Success(true);
     }
 
-    // 머리 항목: 있어야 하고, Language가 --culture, charset이 UTF-8, 내보내기 id가 id 꼴이다.
+    // 머리: Language가 --culture, 내보내기 id가 id 꼴이다. PO는 머리 항목이 있어야 하고 charset이
+    // UTF-8이다. CSV는 주석 행의 값이다(읽기가 행 둘을 이미 막았다).
     Result<bool> CheckHeader() noexcept {
-        if (!po_.hasHeader) {
-            return FileError(file_.View(), "the file has no header entry (msgid \"\")");
-        }
-
-        const StringView header = po_.View(po_.header);
         StringView language;
-        if (!FindTextPoHeaderField(header, TextPoLanguageField, language) || language.IsEmpty()) {
-            return FileError(file_.View(), "the header has no Language field");
+        if (csv_) {
+            if (!import_.hasLanguage) {
+                return FileError(file_.View(), "the file has no Language row");
+            }
+
+            language = import_.View(import_.language);
+            if (language.IsEmpty()) {
+                return FileError(file_.View(), "the Language row has no value");
+            }
+        } else {
+            if (!import_.hasHeader) {
+                return FileError(file_.View(), "the file has no header entry (msgid \"\")");
+            }
+
+            if (!FindTextPoHeaderField(import_.View(import_.header), TextPoLanguageField,
+                                       language) ||
+                language.IsEmpty()) {
+                return FileError(file_.View(), "the header has no Language field");
+            }
         }
 
         StringBuilder<ImportLineBytes> tag(tool_.TextMemory());
@@ -491,6 +543,20 @@ private:
                              culture_.View());
         }
 
+        if (csv_) {
+            if (import_.hasExportId) {
+                exportId_ = import_.View(import_.exportId);
+                if (!IsTextExportId(exportId_)) {
+                    return FileError(file_.View(),
+                                     "the export id row has '{}', which is not an export id",
+                                     exportId_);
+                }
+            }
+
+            return Result<bool>::Success(true);
+        }
+
+        const StringView header = import_.View(import_.header);
         StringView contentType;
         if (FindTextPoHeaderField(header, TextPoContentTypeField, contentType)) {
             const usize at = contentType.Find(ImportCharsetKey, StringComparison::IgnoreAsciiCase);
@@ -503,7 +569,7 @@ private:
                 }
 
                 const StringView charset = contentType.SliceBytes(start, end - start).TrimAscii();
-                if (!ImportEqualsIgnoreCase(charset, ImportUtf8)) {
+                if (!EqualsIgnoringAsciiCase(charset, ImportUtf8)) {
                     return FileError(file_.View(), "the file is not UTF-8 (charset {})", charset);
                 }
             }
@@ -708,7 +774,7 @@ private:
     }
 
     // 원문마다 언어 항목(하나뿐이면 그 색인, 없으면 IndexNone, 둘 이상이면 ImportSeveralEntries)과
-    // 파일 안 같은 msgctxt를 표시한다.
+    // 파일 안 같은 키를 표시한다.
     Result<void> MapEntries() noexcept {
         if (auto sized = entryOf_.TryResize(inspection_.sources.Size()); !sized) {
             return sized;
@@ -726,8 +792,8 @@ private:
         }
 
         Array<usize> order(tool_.TextMemory());
-        for (usize index = 0; index < po_.entries.Size(); ++index) {
-            if (po_.entries[index].hasContext) {
+        for (usize index = 0; index < import_.entries.Size(); ++index) {
+            if (import_.entries[index].hasKey) {
                 if (auto pushed = order.TryPushBack(index); !pushed) {
                     return pushed;
                 }
@@ -735,11 +801,11 @@ private:
         }
 
         algo::Sort(order.View(), [this](usize left, usize right) noexcept {
-            const int compared = StringView::CompareBytes(po_.View(po_.entries[left].context),
-                                                          po_.View(po_.entries[right].context));
+            const int compared = StringView::CompareBytes(import_.View(import_.entries[left].key),
+                                                          import_.View(import_.entries[right].key));
             return compared != 0 ? compared < 0 : left < right;
         });
-        if (auto sized = duplicate_.TryResize(po_.entries.Size()); !sized) {
+        if (auto sized = duplicate_.TryResize(import_.entries.Size()); !sized) {
             return sized;
         }
 
@@ -748,8 +814,8 @@ private:
         }
 
         for (usize index = 1; index < order.Size(); ++index) {
-            if (po_.View(po_.entries[order[index - 1]].context) ==
-                po_.View(po_.entries[order[index]].context)) {
+            if (import_.View(import_.entries[order[index - 1]].key) ==
+                import_.View(import_.entries[order[index]].key)) {
                 duplicate_[order[index - 1]] = true;
                 duplicate_[order[index]] = true;
             }
@@ -778,14 +844,18 @@ private:
 
     // 항목 하나를 판정한다(7.7절 "항목 판정"의 차례). 쓸 항목은 items_에 넣는다.
     Result<void> Decide(usize index) noexcept {
-        const TextPoEntry& entry = po_.entries[index];
-        const StringView key = po_.View(entry.context);
-        if (!entry.hasContext) {
-            return Refuse(entry, "the entry has no msgctxt (text key)");
+        const TextImportEntry& entry = import_.entries[index];
+        const StringView key = import_.View(entry.key);
+        if (!entry.hasKey) {
+            return Refuse(entry, csv_ ? StringView("the row has no key")
+                                      : StringView("the entry has no msgctxt (text key)"));
         }
 
         if (!IsValidTextKey(key)) {
-            return Refuse(entry, "msgctxt '{}' is not a text key", key);
+            return Refuse(entry,
+                          csv_ ? StringView("key '{}' is not a text key")
+                               : StringView("msgctxt '{}' is not a text key"),
+                          key);
         }
 
         if (duplicate_[index]) {
@@ -795,6 +865,10 @@ private:
         if (entry.plural) {
             return Refuse(
                 entry, "text '{}' uses gettext plural forms; keep the ICU plural in msgstr", key);
+        }
+
+        if (entry.overflow) {
+            return Refuse(entry, "the row of text '{}' has more cells than the header row", key);
         }
 
         const usize source = FindSource(key);
@@ -814,7 +888,14 @@ private:
             return Result<void>::Success();
         }
 
-        const StringView text = po_.View(entry.text);
+        // CSV에는 fuzzy가 없다. state 칸은 상태 이름이거나 비어야 한다(판정 12가 본다).
+        const StringView state = import_.View(entry.state);
+        if (!state.IsEmpty() && !entry.hasState) {
+            return Refuse(entry, "text '{}' has the state '{}', which is not a text state", key,
+                          state);
+        }
+
+        const StringView text = import_.View(entry.text);
         if (text.IsEmpty() && !allowClear_) {
             Count(ImportVerdict::Empty);
             return Result<void>::Success();
@@ -848,9 +929,9 @@ private:
 
     // 기준 지문부터의 판정이다(판정 7–14).
     Result<void> DecideBased(usize index, usize source, usize repo) noexcept {
-        const TextPoEntry& entry = po_.entries[index];
-        const StringView key = po_.View(entry.context);
-        const StringView text = po_.View(entry.text);
+        const TextImportEntry& entry = import_.entries[index];
+        const StringView key = import_.View(entry.key);
+        const StringView text = import_.View(entry.text);
         const TextSourceInspection& current = inspection_.sources[source];
         const bool hasRepoText = repo != IndexNone && inspection_.entries[repo].hasText;
         const StringView repoText = hasRepoText ? inspection_.entries[repo].text : StringView();
@@ -872,7 +953,7 @@ private:
 
         // 읽을 때 꼴을 확인한 보조 지문이다.
         if (!based && entry.hasBase) {
-            based = ParseTextPoBase(po_.View(entry.base), baseRevision, baseHash, baseHasText);
+            based = ParseTextPoBase(import_.View(entry.base), baseRevision, baseHash, baseHasText);
         }
 
         const bool trusted = !based;
@@ -889,7 +970,7 @@ private:
             baseHash = repoHash;
         }
 
-        if (CodeTextSourceRevision(po_.View(entry.id)) != baseRevision) {
+        if (!csv_ && CodeTextSourceRevision(import_.View(entry.source)) != baseRevision) {
             if (trusted) {
                 return Refuse(entry, "text '{}' has a msgid that is not the current source text",
                               key);
@@ -900,6 +981,20 @@ private:
 
         if (baseRevision != currentRevision) {
             return Refuse(entry, "the source text of '{}' changed after the export; export again",
+                          key);
+        }
+
+        // CSV 판정 8은 9 뒤다(기준 원문이 지금 원문이다). 칸은 읽을 때 줄 끝을 LF로 바꿨다.
+        if (csv_ && entry.hasSource &&
+            !ImportSameAfterLineEnds(import_.View(entry.source), current.source)) {
+            if (trusted) {
+                return Refuse(
+                    entry, "text '{}' has a source cell that is not the current source text", key);
+            }
+
+            return Refuse(entry,
+                          "text '{}' has a source cell that was changed after the export (a "
+                          "spreadsheet may change numbers and dates); export again",
                           key);
         }
 
@@ -933,6 +1028,18 @@ private:
                 return Result<void>::Success();
             }
 
+            // CSV: 확정 전·낡은 번역을 그대로 돌려준 것은 state 칸이 translated·reviewed일 때만
+            // 확정이다(아니면 손대지 않은 것 — LD4).
+            if (csv_) {
+                if (!entry.hasState || (entry.stateValue != TextSourceState::Translated &&
+                                        entry.stateValue != TextSourceState::Reviewed)) {
+                    Count(ImportVerdict::NotReviewed);
+                    return Result<void>::Success();
+                }
+
+                return CheckAndAdd(index, source, repo);
+            }
+
             // 내보내기가 fuzzy를 단 번역이 표지 없이 그대로 왔다(번역자의 확정 — 7.5절).
             if (auto warned = EntryDiagnostic(false, entry,
                                               "text '{}' came back unchanged without the fuzzy "
@@ -947,7 +1054,7 @@ private:
         return CheckAndAdd(index, source, repo);
     }
 
-    Result<void> ReportConflict(const TextPoEntry& entry, StringView key, bool hasRepoText,
+    Result<void> ReportConflict(const TextImportEntry& entry, StringView key, bool hasRepoText,
                                 StringView repoText, StringView text) noexcept {
         Count(ImportVerdict::Conflict);
         StringBuilder<ImportLineBytes> message(tool_.TextMemory());
@@ -981,8 +1088,8 @@ private:
 
     // 항목 검사(7.9절)를 하고 통과하면 쓸 항목에 넣는다.
     Result<void> CheckAndAdd(usize index, usize source, usize repo) noexcept {
-        const TextPoEntry& entry = po_.entries[index];
-        const StringView key = po_.View(entry.context);
+        const TextImportEntry& entry = import_.entries[index];
+        const StringView key = import_.View(entry.key);
         const TextSourceInspection& current = inspection_.sources[source];
         declarations_.Clear();
         for (usize at = 0; at < current.argumentCount; ++at) {
@@ -999,7 +1106,7 @@ private:
             current.source,
             Span<const TextArgumentDeclaration>(declarations_.Data(), declarations_.Size()),
             current.maxChars};
-        if (auto ran = checker_.Check(checked, po_.View(entry.text), culture_, false); !ran) {
+        if (auto ran = checker_.Check(checked, import_.View(entry.text), culture_, false); !ran) {
             return ran;
         }
 
@@ -1022,7 +1129,7 @@ private:
     // 쓸 항목을 넣는다. 대상 파일은 언어 항목의 파일이고, 없으면 원문 파일과 같은 루트·domain의
     // 언어 파일이다(그 루트에 언어 폴더가 없으면 거부).
     Result<void> AddItem(usize index, usize source, usize repo, ImportVerdict verdict) noexcept {
-        const TextPoEntry& entry = po_.entries[index];
+        const TextImportEntry& entry = import_.entries[index];
         StringBuilder<ImportLineBytes> path(tool_.TextMemory());
         if (repo != IndexNone) {
             path.Append(inspection_.files[inspection_.entries[repo].file].View());
@@ -1042,7 +1149,7 @@ private:
 
             if (!cultureFolders_[root]) {
                 return Refuse(entry, "text '{}' has no {} entry and {} has no {} folder",
-                              po_.View(entry.context), culture_.View(), tool_.Shown(folder),
+                              import_.View(entry.key), culture_.View(), tool_.Shown(folder),
                               culture_.View());
             }
 
@@ -1094,8 +1201,8 @@ private:
                 return left.target < right.target;
             }
 
-            return StringView::CompareBytes(po_.View(po_.entries[left.entry].context),
-                                            po_.View(po_.entries[right.entry].context)) < 0;
+            return StringView::CompareBytes(import_.View(import_.entries[left.entry].key),
+                                            import_.View(import_.entries[right.entry].key)) < 0;
         });
         usize begin = 0;
         while (begin < items_.Size()) {
@@ -1154,7 +1261,7 @@ private:
                                            : (clear ? ImportWouldClearWord : ImportWouldImportWord);
             if (auto printed =
                     tool_.Print(CommandletStream::Output, "{} {} ({})\n", verb,
-                                po_.View(po_.entries[item.entry].context), tool_.Shown(path));
+                                import_.View(import_.entries[item.entry].key), tool_.Shown(path));
                 !printed) {
                 return printed;
             }
@@ -1184,7 +1291,7 @@ private:
         usize kept = begin;
         for (usize index = begin; index < end; ++index) {
             const ImportItem& item = items_[index];
-            const StringView key = po_.View(po_.entries[item.entry].context);
+            const StringView key = import_.View(import_.entries[item.entry].key);
             const JsonValue value = texts.IsValid() ? texts.Find(key) : JsonValue();
             bool same = usable;
             if (item.repo == IndexNone) {
@@ -1200,7 +1307,7 @@ private:
                 continue;
             }
 
-            if (auto refused = Refuse(po_.entries[item.entry],
+            if (auto refused = Refuse(import_.entries[item.entry],
                                       "text '{}' changed in {} after it was checked; run "
                                       "text-import again",
                                       key, tool_.Shown(path));
@@ -1240,11 +1347,11 @@ private:
         }
 
         for (usize index = begin; index < end; ++index) {
-            const TextPoEntry& entry = po_.entries[items_[index].entry];
+            const TextImportEntry& entry = import_.entries[items_[index].entry];
             if (auto refused = Refuse(entry,
                                       "text '{}' is not imported because its file cannot be "
                                       "written back",
-                                      po_.View(entry.context));
+                                      import_.View(entry.key));
                 !refused) {
                 return refused;
             }
@@ -1274,23 +1381,23 @@ private:
 
         for (usize index = 0; index < count; ++index) {
             const ImportItem& item = items_[begin + index];
-            const TextPoEntry& entry = po_.entries[item.entry];
+            const TextImportEntry& entry = import_.entries[item.entry];
             TextFieldOverride* changed = &fields[index * ImportOverrideCount];
             if (item.verdict == ImportVerdict::Clear) {
                 changed[0] = {TextFileStateField, TextCatalogStateNew};
-                edits[index] = {po_.View(entry.context),
+                edits[index] = {import_.View(entry.key),
                                 Span<const TextFieldOverride>(changed, ImportClearOverrideCount),
                                 Span<const StringView>(ImportClearedFields)};
                 continue;
             }
 
-            const StringView text = po_.View(entry.text);
+            const StringView text = import_.View(entry.text);
             hashes[index] = TextAcceptanceHash(text);
             changed[0] = {TextFileTextField, text};
             changed[1] = {TextFileTranslatedFromField, inspection_.sources[item.source].source};
             changed[2] = {TextFileStateField, TextCatalogStateTranslated};
             changed[3] = {TextFileAcceptedField, hashes[index].View()};
-            edits[index] = {po_.View(entry.context),
+            edits[index] = {import_.View(entry.key),
                             Span<const TextFieldOverride>(changed, ImportOverrideCount),
                             Span<const StringView>()};
         }
@@ -1304,13 +1411,15 @@ private:
     CultureTag culture_;
     String file_;
     bool apply_ = false;
+    // 파일이 CSV다(아니면 PO — 확장자).
+    bool csv_ = false;
     bool trustUnbased_ = false;
     // 그 언어의 파일 하나라도 통째로 거부됐다(판정 6).
     bool cultureFileRejected_ = false;
     bool allowClear_ = false;
     Array<uint8> bytes_;
-    TextPoFile po_;
-    // 머리의 내보내기 id(po_를 가리킨다 — 없으면 빈 값)와 찾은 기록이다.
+    TextImportFile import_;
+    // 머리의 내보내기 id(import_를 가리킨다 — 없으면 빈 값)와 찾은 기록이다.
     StringView exportId_;
     Array<uint8> recordBytes_;
     JsonDocument record_;
@@ -1320,7 +1429,7 @@ private:
     Array<bool> cultureFolders_;
     TextCatalogInspection inspection_;
     Array<usize> entryOf_;
-    // po_.entries마다 같은 msgctxt가 또 있는지다.
+    // import_.entries마다 같은 키가 또 있는지다.
     Array<bool> duplicate_;
     Array<TextArgumentDeclaration> declarations_;
     TranslatedTextChecker checker_;

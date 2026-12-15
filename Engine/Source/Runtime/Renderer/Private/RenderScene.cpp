@@ -640,7 +640,10 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
                     "but it is not in the material table or cannot be drawn",
                     row, generation_[row], section, RenderMaterialReasonName(state.reason),
                     own.slot.index, own.slot.generation);
-            } else if (substituted) {
+            } else if (substituted && state.reason != RenderMaterialReason::Compiling &&
+                       state.reason != RenderMaterialReason::CompileFailed) {
+                // 컴파일 중은 로그가 없고 빠진 묶음은 머티리얼 판정이 Error를 한 번
+                // 남겼다(MaterialSystem 11.6절 MDS7).
                 Log::Warning(LogRenderer,
                              "Render instance {Index}:{Generation} section {Section} is drawn with "
                              "the engine default material: {Reason} (material "

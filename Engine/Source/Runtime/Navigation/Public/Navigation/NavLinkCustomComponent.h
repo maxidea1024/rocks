@@ -137,6 +137,9 @@ public:
     }
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     Result<void> OnRegister() noexcept override;
     void OnUnregister() noexcept override;
     void OnTick(const TickContext& context) noexcept override;

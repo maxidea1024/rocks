@@ -467,6 +467,19 @@ Result<void> GameState::OnFrameworkPostAwake() noexcept {
     World& world = GetWorld();
     if (auto* gameplay = world.GetSubsystem<GameplayWorldSubsystem>()) {
         gameplay->gameState_ = Handle();
+        // 재생성된 GameState는 옛 GameState의 EndPlay가 비운 Director 칸을 다시 채운다(UE는 반사
+        // 참조 교체로 GameMode::GameState가 새 객체를 가리킨다 — EngineRuntime 41.2절). 보통
+        // Spawn은 Director가 SpawnGameState 뒤에 같은 값을 쓴다.
+        const ObjectHandle self = Handle();
+        if (!gameplay->director_.IsNull()) {
+            auto linked = world.With<GameDirector>(gameplay->director_,
+                                                   [self](GameDirector& director) noexcept {
+                                                       if (director.gameState_.IsNull()) {
+                                                           director.gameState_ = self;
+                                                       }
+                                                   });
+            (void)linked;
+        }
     }
 
     // 이미 있는 PlayerState를 Spawn 순번으로 모은다(UE GameStateBase.cpp:54–75 — UE는 순회 순서).

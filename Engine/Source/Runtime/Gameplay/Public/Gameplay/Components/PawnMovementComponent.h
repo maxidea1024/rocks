@@ -51,6 +51,10 @@ public:
     // 경로 추종 입력을 Pawn 이동 입력으로 더한다(UE RequestPathMove — force 거짓).
     void RequestPathMove(const Vec3d& moveInput) noexcept override;
 
+protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
 private:
     ROCKS_NATIVE() ObjectHandle pawnOwner_;
     // Pawn이 아닌 소유 경고를 이미 냈는지다(자동 등록 재시도마다 반복하지 않는다).

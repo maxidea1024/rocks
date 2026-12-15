@@ -73,6 +73,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::AiDynamicParam::allowBlackboardKey",
+      "id": "8494b3b2e9964f1481cd72134d906148",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiDynamicParam::blackboardKey",
+      "id": "a035bd0e10c349638da9ba9b2441af57",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiDynamicParam::paramName",
+      "id": "7288e52d033943589c2617d87a8f6f55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiDynamicParam::paramType",
+      "id": "346fa1d37f9a4be487a39801bb1f7d61",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiDynamicParam::value",
+      "id": "bdd6365e6f224ff5a2ebb171af0c04af",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::AiPerceptionComponent::dominantSense",
       "id": "3a359bd345cd4dfc81593dc9862265a1",
       "aliases": [],
@@ -990,6 +1025,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::BtServiceRunEqs::eqsRequest",
+      "id": "f771b6d25d374cd5bb26187e4071ddf6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtServiceRunEqs::updateBlackboardOnFail",
+      "id": "8cbe229e01054bc5b0418883d6e8c72c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::BtSimpleParallel::finishMode",
       "id": "ce932376a74e40f490ddee018652de8b",
       "aliases": [],
@@ -1195,6 +1244,20 @@
       "kind": "field",
       "name": "rocks::BtTaskRunBehaviorDynamic::injectionTag",
       "id": "bff7e179d4234e6daf11ef2d79889614",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunEqsQuery::eqsRequest",
+      "id": "fcb34b19849b4cf7904349c1f98bbac0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::BtTaskRunEqsQuery::updateBlackboardOnFail",
+      "id": "e478f4dc637e4bc4abc5c519ba6e26d2",
       "aliases": [],
       "retired": false
     },
@@ -1844,6 +1907,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::EnvQueryParametrizedRequest::queryConfig",
+      "id": "92490726784c4cb6899e00cb7bee0926",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryParametrizedRequest::queryTemplate",
+      "id": "f55244a347a947e9af1e3b87cc10489e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::EnvQueryParametrizedRequest::runMode",
+      "id": "4c82b35f3cf74e3ea5ed03a35abd63d4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::EnvQueryTest::boolValue",
       "id": "df7bc61fa33b42379040e8c20e1bd5e4",
       "aliases": [],
@@ -2481,6 +2565,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AiDynamicParam",
+      "id": "4a8a365e3048431e9d3c9f0825c1af76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::AiOptionFlag",
       "id": "3578252a0f2145319a0d95092db18447",
       "aliases": [],
@@ -2894,6 +2985,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::BtServiceRunEqs",
+      "id": "6aaff811ed1c4d6b85e596b1ec33b460",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BtSimpleParallel",
       "id": "3500e82ebc654416b329b6cae2095912",
       "aliases": [],
@@ -2980,6 +3078,13 @@
       "kind": "type",
       "name": "rocks::BtTaskRunBehaviorDynamic",
       "id": "ee5e9bfd8b4e45dabaa8f481dbf2045d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BtTaskRunEqsQuery",
+      "id": "c04e43ea69f94850b20debfaab8031e1",
       "aliases": [],
       "retired": false
     },
@@ -3246,6 +3351,13 @@
       "kind": "type",
       "name": "rocks::EnvQueryOption",
       "id": "d21670554c1349e9b0f597b271ccad41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::EnvQueryParametrizedRequest",
+      "id": "c820974c8ad04336aecae55bd81c03c7",
       "aliases": [],
       "retired": false
     },

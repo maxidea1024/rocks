@@ -1,0 +1,238 @@
+// component 편집 원천(Docs/Design/Terrain 2.3절).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Core/Algorithms.h>
+#include <Core/Move.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/TerrainHeightCodec.h>
+#include <Terrain/TerrainSizing.h>
+
+namespace rocks {
+
+namespace {
+
+template <typename T>
+Result<void> FillComponentEditPlane(Array<T>& plane, usize count, T value) noexcept {
+    if (auto resized = plane.TryResize(count); !resized) {
+        return resized;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        plane[index] = value;
+    }
+
+    return Result<void>::Success();
+}
+
+bool IsComponentPlaneSize(usize size, usize vertexCount, bool optional) noexcept {
+    return size == vertexCount || (optional && size == 0);
+}
+
+// entries의 식별자(getId)에 겹침이 있는지 본다. 정렬 사본으로 O(n log n)이다(손상된 bulk가 큰 n을
+// 줘도 시간이 n²로 늘지 않게 — 2.3절). 할당 실패는 OutOfMemory다.
+template <typename Entry, typename GetId>
+Result<bool> HasDuplicateComponentIds(const Array<Entry>& entries, GetId getId) noexcept {
+    if (entries.Size() < 2) {
+        return Result<bool>::Success(false);
+    }
+
+    Array<Guid> ids(TerrainAllocator());
+    if (auto resized = ids.TryResize(entries.Size()); !resized) {
+        return Result<bool>::Failure(resized.Error());
+    }
+
+    for (usize index = 0; index < entries.Size(); ++index) {
+        ids[index] = getId(entries[index]);
+    }
+
+    algo::Sort(ids.View(),
+               [](const Guid& left, const Guid& right) noexcept { return GuidLess(left, right); });
+    for (usize index = 1; index < ids.Size(); ++index) {
+        if (ids[index - 1] == ids[index]) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<void> ValidateLayerWeights(const TerrainEditLayerData& layer, usize vertexCount) noexcept {
+    for (const TerrainEditLayerWeights& entry : layer.weights) {
+        if (entry.layerInfo.IsNull() ||
+            !IsComponentPlaneSize(entry.weights.Size(), vertexCount, false) ||
+            !IsComponentPlaneSize(entry.alpha.Size(), vertexCount, true)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto duplicate =
+        HasDuplicateComponentIds(layer.weights, [](const TerrainEditLayerWeights& entry) noexcept {
+            return entry.layerInfo.value;
+        });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    return duplicate.Value() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                             : Result<void>::Success();
+}
+
+Result<void> ValidateMergedData(const TerrainMergedData& merged, usize vertexCount) noexcept {
+    if (!IsComponentPlaneSize(merged.heights.Size(), vertexCount, false) ||
+        !IsComponentPlaneSize(merged.normalX.Size(), vertexCount, false) ||
+        !IsComponentPlaneSize(merged.normalY.Size(), vertexCount, false)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const TerrainMergedWeights& entry : merged.weights) {
+        if (entry.layerInfo.IsNull() ||
+            !IsComponentPlaneSize(entry.weights.Size(), vertexCount, false)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    auto duplicate =
+        HasDuplicateComponentIds(merged.weights, [](const TerrainMergedWeights& entry) noexcept {
+            return entry.layerInfo.value;
+        });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    return duplicate.Value() ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                             : Result<void>::Success();
+}
+
+} // namespace
+
+usize TerrainComponentEditData::VertexCount() const noexcept {
+    if (componentSizeQuads <= 0) {
+        return 0;
+    }
+
+    const usize side = static_cast<usize>(componentSizeQuads) + 1;
+    return side * side;
+}
+
+Result<TerrainComponentEditData>
+TerrainComponentEditData::TryCreate(int32 componentSizeQuads) noexcept {
+    if (!TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
+        return Result<TerrainComponentEditData>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TerrainComponentEditData data;
+    data.componentSizeQuads = componentSizeQuads;
+    const usize count = data.VertexCount();
+    Result<void> filled = FillComponentEditPlane<uint16>(data.merged.heights, count,
+                                                         TerrainHeightCodec::DefaultHeight);
+    if (filled) {
+        filled = FillComponentEditPlane<uint8>(data.merged.normalX, count,
+                                               TerrainHeightCodec::DefaultNormal);
+    }
+
+    if (filled) {
+        filled = FillComponentEditPlane<uint8>(data.merged.normalY, count,
+                                               TerrainHeightCodec::DefaultNormal);
+    }
+
+    if (!filled) {
+        return Result<TerrainComponentEditData>::Failure(filled.Error());
+    }
+
+    return Result<TerrainComponentEditData>::Success(Move(data));
+}
+
+Result<TerrainEditLayerData*>
+TerrainComponentEditData::TryAddLayer(const Guid& layerGuid) noexcept {
+    if (layerGuid == Guid{} || !TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
+        return Result<TerrainEditLayerData*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (FindLayer(layerGuid) != nullptr) {
+        return Result<TerrainEditLayerData*>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    TerrainEditLayerData layer;
+    layer.layerGuid = layerGuid;
+    if (auto filled = FillComponentEditPlane<uint16>(layer.heights, VertexCount(),
+                                                     TerrainHeightCodec::DefaultHeight);
+        !filled) {
+        return Result<TerrainEditLayerData*>::Failure(filled.Error());
+    }
+
+    if (auto pushed = layers.TryPushBack(Move(layer)); !pushed) {
+        return Result<TerrainEditLayerData*>::Failure(pushed.Error());
+    }
+
+    return Result<TerrainEditLayerData*>::Success(&layers.Last());
+}
+
+TerrainEditLayerData* TerrainComponentEditData::FindLayer(const Guid& layerGuid) noexcept {
+    for (TerrainEditLayerData& layer : layers) {
+        if (layer.layerGuid == layerGuid) {
+            return &layer;
+        }
+    }
+
+    return nullptr;
+}
+
+const TerrainEditLayerData*
+TerrainComponentEditData::FindLayer(const Guid& layerGuid) const noexcept {
+    for (const TerrainEditLayerData& layer : layers) {
+        if (layer.layerGuid == layerGuid) {
+            return &layer;
+        }
+    }
+
+    return nullptr;
+}
+
+Result<void> TerrainComponentEditData::Validate() const noexcept {
+    if (!TerrainSizing::IsValidComponentSizeQuads(componentSizeQuads)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize vertexCount = VertexCount();
+    for (const TerrainEditLayerData& layer : layers) {
+        if (layer.layerGuid == Guid{} ||
+            !IsComponentPlaneSize(layer.heights.Size(), vertexCount, false) ||
+            !IsComponentPlaneSize(layer.heightAlpha.Size(), vertexCount, true)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto weights = ValidateLayerWeights(layer, vertexCount); !weights) {
+            return weights;
+        }
+    }
+
+    auto duplicate = HasDuplicateComponentIds(
+        layers, [](const TerrainEditLayerData& layer) noexcept { return layer.layerGuid; });
+    if (!duplicate) {
+        return Result<void>::Failure(duplicate.Error());
+    }
+
+    if (duplicate.Value()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto valid = ValidateMergedData(merged, vertexCount); !valid) {
+        return valid;
+    }
+
+    for (usize direction = 0; direction < TerrainNeighborEdges::DirectionCount; ++direction) {
+        const usize size = neighborEdges.directions[direction].heights.Size();
+        if (!IsComponentPlaneSize(
+                size, TerrainNeighborEdges::EdgeLength(direction, componentSizeQuads), true)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

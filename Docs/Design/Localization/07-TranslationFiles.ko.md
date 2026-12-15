@@ -275,7 +275,7 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 - **text-export**(LZ3j1 — `RunTextExportCommand`, `LocalizationTools/TextExportCommandlet.h`).
   - 사용법: `text-export --culture=<태그> --out=<파일> [--format=po|xliff|csv] [--only=<상태>,…] [--date=YYYY-MM-DD] [--root=] [--project=]`.
     - `--culture`·`--out`은 필수다. `--culture`는 정규화하고, 틀리거나 `en`이면 사용법 오류다.
-    - `--format` 기본은 `po`다. `xliff`는 LZ3j4, `csv`는 LZ3j3이 될 때까지 "not supported yet" 사용법 오류다.
+    - `--format` 기본은 `po`다. `csv`는 LZ3j3a부터다. `xliff`는 LZ3j4가 될 때까지 "--format xliff is not supported yet" 사용법 오류다.
     - `--date`는 text-sync와 같은 검사다(없으면 오늘).
   - 읽기:
     - 코드 문구를 모은다(`Collect` — text-check와 같다). 쓰인 자리는 코드에서 얻는다(메모는 `args`·`maxChars`처럼 원문 언어 파일에서).
@@ -307,9 +307,26 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
   - 주석 줄(`#.`)은 줄바꿈에서 나누고, 탭을 뺀 제어 문자와 DEL을 `\ooo`로 쓴다(단독 `\r`이 범용 줄바꿈 도구에서 줄을 나누지 않게). 주석 안의 `\`는 그대로다.
   - 항목 사이는 빈 줄 하나다. 결정적이다(같은 입력 → 같은 byte).
   - 도구 호환은 LZ3j5에서 확인한다: `msgfmt -c` 머리 경고(`PO-Revision-Date`·`Last-Translator`·`Language-Team`), 문자 체계 태그의 `Language`(`zh-Hant` → 지금 `zh_Hant`, gettext 관례는 `@` 변이), polib의 `\ooo` 처리, msgid·msgstr 끝 `\n` 불일치(`msgfmt -c` 오류 — 항목 검사가 막는지).
+- **CSV 쓰기**(LZ3j3a — `text-export --format=csv`).
+  - 파일: UTF-8 BOM, 행 끝 CRLF(Excel이 바로 연다). 칸 안의 줄바꿈은 LF 그대로다(따옴표 안).
+  - 칸은 Core `AppendCsvField`(`Core/Text/Csv.h` — 읽기 옆)로 쓴다. RFC 4180: 값에 `,`·`"`·CR·LF가 있거나 첫·끝 글자가 공백·탭이면 `"`로 감싸고 `"`는 `""`로 쓴다. 아니면 그대로다(빈 값은 빈 칸).
+  - **수식 막기**: 값이 `'`를 0개 이상 앞세운 뒤 `=`·`+`·`-`·`@`·탭·CR로 시작하면 맨 앞에 `'` 하나를 붙인다. 가져오기는 `'`가 하나 이상 앞서고 그 뒤가 그 글자인 칸에서만 맨 앞 `'` 하나를 뗀다. 그래서 `=x` → `'=x` → `=x`, Excel이 표시용 `'`를 떼어 저장한 `=x`도 `=x`, 원래 `'=x`는 `''=x` → `'=x`이고, `'quoted'`처럼 뒤가 그 글자가 아닌 값은 붙이지도 떼지도 않는다. 한계: 원래 `'`로 시작하는 값(`'=x`, `'quoted'`)은 맨 앞 `'`를 숨기거나 떼는 도구를 거치면 `'` 하나를 잃는다(구조적 모호함 — 원문 칸이면 판정 8이 거부하고, 번역문은 그대로 들어온다). 공용 함수는 LocalizationTools `TextCsvFormat.h`다(쓰기 `AppendTextCsvCell`, 읽기 `TextCsvCellValue`).
+  - 행 차례:
+    1. `# Language: <태그>`(칸 하나 — 정규화한 태그 그대로, `pt-BR`).
+    2. `# X-Rocks-Export-Id: <id>`.
+    3. 머리 `key,area,source,translation,state,note,args,maxChars,used,previousSource,base`.
+    4. 항목마다 한 행(키 byte 순, `--only`에 든 것).
+  - 열 값:
+    - `key`, `area`(키의 첫 segment — text-status와 같은 `TextKeyArea`), `source`(원문), `translation`(번역문 — 없으면 빈 칸), `state`(내보내기 상태 이름).
+    - `note`: 메모. 검사 발견이 있으면 메모 뒤(메모가 있으면 LF 하나 뒤)에 발견마다 `error: <메시지>`·`warning: <메시지>` 줄을 LF로 잇는다(PO `#. error:`와 같은 내용).
+    - `args`: 인자마다 `<이름>: number|text`를 LF로 잇는다(선언 순). `maxChars`: 한도(없으면 빈 칸).
+    - `used`: 쓰인 자리 `<경로>:<행>`을 LF로 잇는다(PO `#:`와 같은 차례·최대 5개).
+    - `previousSource`: PO `#|`과 같은 조건의 `translatedFrom`(아니면 빈 칸).
+    - `base`: 보조 지문 `<16 hex> <8 hex 또는 ->`(PO `rocks-base`와 같은 값).
+  - 결정적이다(같은 입력 → 같은 byte). 끝 행도 CRLF로 끝난다.
 - **text-import**(LZ3j2 — PO, `RunTextImportCommand`, `LocalizationTools/TextImportCommandlet.h`). 7.5·7.9절 규칙의 구현이다.
   - 사용법: `text-import <파일> --culture=<태그> [--apply] [--trust-unbased] [--allow-clear] [--root=] [--project=]`.
-    - 파일은 위치 인자 하나다(명령을 부른 폴더 기준, `\`는 `/`로 읽는다). 형식은 확장자(대소문자 무시)로 정한다: `.po`. `.csv`는 LZ3j3, `.xlf`·`.xliff`는 LZ3j4가 될 때까지 "not supported yet" 사용법 오류이고, 다른 확장자도 사용법 오류다.
+    - 파일은 위치 인자 하나다(명령을 부른 폴더 기준, `\`는 `/`로 읽는다). 형식은 확장자(대소문자 무시)로 정한다: `.po`, `.csv`(LZ3j3b부터 — 그 전에는 "csv files are not supported yet"). `.xlf`·`.xliff`는 LZ3j4가 될 때까지 "xliff files are not supported yet" 사용법 오류이고, 다른 확장자도 사용법 오류다.
     - `--culture`는 필수이고 text-export와 같은 검사다. 파일 둘·같은 옵션 두 번·빈 값·모르는 인자는 사용법 오류다.
   - **파일 오류**: 아래는 아무것도 쓰지 않고 끝 줄 없이 종료 1이다. 오류 줄은 문법 오류가 `<파일>:<행>:<열>: error: …`, 머리·기록 오류가 `<파일>: error: …`, 파일 없음·언어 폴더 없음·원문 합치기 실패가 `text-import: error: …`다.
     - 파일이 없음, `MaxTextCatalogFileBytes`(64 MiB) 초과.
@@ -358,6 +375,27 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
     - 종료 0(충돌·거부 없음 — 검토 안 됨·비었음·같음은 정상), 1(충돌·거부가 하나라도, 파일 오류, IO·할당), 2(사용법).
   - 공용 부분: PO 이스케이프(`TextPoFormat` — text-export와 같은 함수), 기록 형식 상수와 id 꼴(`TextExportRecord`), 16 hex·8 hex 읽기(`TextWaivers`의 것).
   - 검토 표지가 쓸지 말지를 정한다(PO `#, fuzzy`, XLIFF `state`, CSV `state` 열). 도구가 표지를 버려 표지가 없는 항목(XLIFF `state` 없음·CSV `state` 빈 칸)이고 번역문이 저장소의 낡은 번역과 같으면 "검토 안 됨"이다(LD4 — LZ3j3·LZ3j4가 판정 4에 더한다). 쓰는 `state`는 형식과 상관없이 `translated`다(7.5절 — XLIFF `final`·`signed-off`도 `reviewed`로 올리지 않는다).
+  - **CSV 읽기**(LZ3j3b). PO 읽기 자리에 들어가고, 판정·쓰기·출력은 위와 같다(다른 점만 적는다). 읽은 결과는 PO와 같은 항목 목록(`TextImportFile` — 키·원문·번역문·보조 지문·검토 표지·자리)이다.
+    - 파일 오류(위 "파일 오류"와 같은 처리):
+      - BOM을 뗀 나머지가 UTF-8이 아니면 `the file is not UTF-8; save it as CSV UTF-8`(Excel의 ANSI 저장), NUL이 있으면 `the file contains NUL`.
+      - 따옴표 구조가 RFC 4180을 어기면 문법 오류다(`<파일>:<행>:<열>: error: …`): 따옴표로 시작하지 않은 칸 안의 `"`(`a quote is inside a cell that does not start with a quote`), 닫는 따옴표 뒤가 `,`·줄 끝·파일 끝이 아님(`unexpected text after the closing quote`), 닫히지 않은 따옴표(`the quote is not closed` — 자리는 연 따옴표). 검사를 통과한 파일만 Core `TryParseCsv`로 나눈다(관대한 읽기가 열을 조용히 삼키지 않게).
+      - 머리 오류(`<파일>: error: …`): `the file has no Language row`, `the Language row has no value`, `the file has two Language rows`, 태그(`_`도 `-`로 받는다)가 `--culture`와 다름(PO와 같은 `the file is for the language '<값>', not <언어>`), `the file has two export id rows`, `the export id row has '<값>', which is not an export id`.
+      - 머리 행 오류(`<파일>: error: …`): `the file has no header row`, `the header row needs the key and translation columns`(머리 행의 이름 있는 칸이 하나이고 `;`를 담으면 — 로캘이 `;` 구분자인 표 계산기 저장 — 끝에 `; save it with comma separators`를 붙인다), `the header row has the column <이름> twice`(이름은 정해진 표기 — `maxChars`).
+    - 읽기는 `TextCsvReader.h`(`ReadTextCsv`), 항목 목록은 `TextImportFile.h`(PO 읽기 `ReadTextPo`도 같은 목록을 채운다 — 형식 몫은 PO 머리·CSV 주석 값과 항목 표지 `fuzzy`·`plural`·`overflow`·`state`뿐).
+    - 행 사이 줄 끝은 CRLF·LF·CR을 받는다.
+    - 칸마다 차례대로: 수식 막기의 읽기 규칙(맨 앞 `'` 하나 떼기 — "CSV 쓰기", CR도 수식 글자이므로 먼저), 그다음 칸 안의 CRLF·CR을 LF로 바꾼다(표 계산기가 칸 안 줄바꿈을 바꿔 저장해도 같은 값). 번역문은 항목 검사가 CR을 막으므로 잃는 것이 없다.
+    - 주석 행: 첫 칸이 `#`로 시작하는 행이다. 머리 행 뒤에는 key 열이 첫 열이거나(키는 `#`로 시작할 수 없다) key 칸이 빌 때만 주석이다(열 순서를 바꾼 파일에서 첫 열 번역문이 `#`로 시작하는 행을 조용히 버리지 않게 — 그런 파일의 주석 행 안 쉼표는 칸을 나누므로 행이 거부된다). `# <이름>: <값>` 꼴에서 이름(ASCII 대소문자 무시, 앞뒤 공백 무시)이 `Language`·`X-Rocks-Export-Id`인 것만 본다. 다른 주석과 나머지 칸은 무시한다. 주석 행은 어디에 있어도 된다(표 계산기에서 정렬해도).
+    - 빈 행(칸이 모두 빈 값)은 건너뛴다. 공백만 있는 칸은 빈 값이 아니다(키 없는 행으로 거부).
+    - 머리 행: 주석·빈 행이 아닌 첫 행. 열 이름은 앞뒤 공백을 떼고 ASCII 대소문자를 무시한다. 모르는 열은 무시한다(번역자가 더한 열). 열 순서는 상관없다. 머리 폭은 이름이 빈 값이 아닌 마지막 칸까지다(표 계산기가 다시 저장하며 모든 행을 같은 폭으로 채워도 넘친 칸을 잡게).
+    - 항목 행: 머리 뒤의 주석·빈 행이 아닌 행. 자리는 `<파일>:<행 시작 물리 줄>:1`이다.
+      - `key` 칸이 키, `translation` 칸이 번역문, `source` 칸이 PO `msgid`(열이 없으면 판정 8을 건너뛴다 — 기준 원문 revision 검사 9는 한다), `base` 칸이 보조 지문(꼴이 아니거나 비면 없음 — PO와 같다), `state` 칸이 검토 표지다. 나머지 열은 읽지 않는다.
+      - 칸이 머리 폭보다 적으면 없는 칸은 빈 값이다. 많고 넘친 칸에 빈 값이 아닌 것이 있으면 그 행을 거부한다(`the row of text '<키>' has more cells than the header row` — 따옴표 밖 쉼표로 열이 밀린 경우).
+    - 판정 차이:
+      - 1: 키 칸이 비면 `the row has no key`, 키 문법이 아니면 `key '<값>' is not a text key`.
+      - 2: gettext 복수형이 없다(넘친 칸 거부가 여기다 — 중복 다음).
+      - 4 대신: `state` 칸이 상태 이름(`translated`·`reviewed`·`needs-review`·`stale`·`unaccepted`·`new`·`rejected`)도 빈 칸도 아니면 거부한다(`text '<키>' has the state '<값>', which is not a text state`). CSV에는 fuzzy가 없다 — 번역문을 고친 것이 확정이다.
+      - 8: 판정 9 뒤에 한다(기준 원문이 지금 원문일 때만 뜻이 있다). 원문 칸과 지금 원문을 같은 줄 끝 정규화(CRLF·CR → LF) 뒤 byte로 비교한다(코드 원문에 CR이 있어도 CSV로 가져올 수 있게). 다르면 `text '<키>' has a source cell that was changed after the export (a spreadsheet may change numbers and dates); export again`이다(Excel이 `1/2`·`00123`을 바꾼 경우도 여기서 막는다). `--trust-unbased`로 지금 저장소를 기준으로 한 항목은 `text '<키>' has a source cell that is not the current source text`다.
+      - 12: 번역문이 저장소 번역문과 같고 저장소 항목이 확정·지금 원문 기준·`translated`·`reviewed`가 아니면(내보낼 때 낡음·확인 요청·확정 전), `state` 칸이 `translated`·`reviewed`일 때만 쓴다(번역자가 확정을 적은 것 — 경고 없음). 아니면 "검토 안 됨"이다(손대지 않고 돌려준 것 — LD4).
 
 ### 7.8 번역 미리보기
 
@@ -426,9 +464,9 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 
 **표 계산기(CSV) 부작용.**
 
-- 내보낼 때 `=`·`+`·`-`·`@`로 시작하는 칸은 앞에 `'`를 붙여 수식으로 해석되지 않게 한다. 가져올 때 맨 앞 `'` 하나를 뗀다(Excel이 표시용으로 떼어 저장한 경우도 같은 결과가 되도록, 맨 앞이 `'`가 아니면 그대로 둔다).
-- Excel이 `1/2`를 날짜로, `00123`을 숫자로 바꾸는 일은 CSV로 막을 수 없다. 같이 내보내는 `.xlsx`(모든 칸 텍스트 서식)를 권한다(LZ3에서 결정). CSV에서 원문의 숫자가 다른 형태로 바뀐 흔적은 경고다.
+- 내보낼 때 `=`·`+`·`-`·`@`·탭·CR로 시작하는 칸(앞의 `'`는 건너뛰고 본다)은 앞에 `'`를 붙여 수식으로 해석되지 않게 한다. 가져올 때 `'` 뒤가 그 글자인 칸만 맨 앞 `'` 하나를 뗀다(Excel이 표시용으로 떼어 저장한 경우도 같은 결과 — 규칙은 7.7절 "CSV 쓰기").
+- Excel이 `1/2`를 날짜로, `00123`을 숫자로 바꾸는 일은 CSV로 막을 수 없다(`.xlsx`는 만들지 않는다 — 12장). 원문 칸이 바뀐 행은 가져오기가 거부한다(판정 8 — "export again"). 번역문 칸이 바뀐 것은 항목 검사(숫자·인자)가 잡는 만큼만 막는다.
 - 열 이름으로 읽는다(열 순서가 바뀌어도 된다). 필수 열(`key`·`translation`)이 없으면 파일 전체 거부.
-- 줄바꿈은 CRLF·LF를 받아 LF로 바꾼다. UTF-8 BOM은 있어도 없어도 된다. UTF-8이 아니면(Excel의 ANSI 저장) 파일 전체 거부하고 "save as CSV UTF-8"을 알린다.
+- 줄바꿈은 CRLF·LF·CR을 받아 LF로 바꾼다. UTF-8 BOM은 있어도 없어도 된다. UTF-8이 아니면(Excel의 ANSI 저장) 파일 전체 거부하고 "save it as CSV UTF-8"을 알린다.
 
 **출시 문.** 출시 언어는 쿠킹 전에 `text-check --strict`를 통과해야 한다: 거부 0, `new` 0, `needs-review` 0, 확정 전 0. 경고는 `Waivers.json5`에 키·이유·**그때의 원문 revision과 번역문 해시**와 함께 승인한다. 원문이나 번역문이 바뀌면 승인이 풀린다.

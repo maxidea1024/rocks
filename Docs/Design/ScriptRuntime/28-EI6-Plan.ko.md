@@ -1206,3 +1206,86 @@
 - **c5d4-D3 이벤트 인자 struct:** 안정 ID 있는 이벤트는 C++ 반사 이벤트뿐이다(컴파일러는 엔진 이벤트 심볼에만 ID를 싣고 Sparks 이벤트는 언어 이벤트다). 그래서 `IsEngineStruct` 경로의 struct lease는 C++ struct뿐이다. 주인이 Sparks 클래스인 안정 ID 이벤트는 계약 위반으로 거부한다(InvalidArgument — c5e1-D1의 장기 lease 조건을 지키는 문). 이 거부는 위조 bytecode로만 닿아 시험하지 않는다.
 - **c5d4-D4 nit:** 끝난 자식 Warning은 "has ended or is being destroyed"다(살아 있지만 파괴 대기인 자식 — Destroyed — 도 같은 경로). `RemapRegeneratedHandles`는 시작부터 끝까지 옮기는 중 표지를 둔다(재정의 안의 다시 부르기·listener 더하기도 Busy).
 - **시험:** `ActorRegeneration_LiveChildAttachFailureFails`(살아 있는 자식의 붙이기 거부 — 길이 0 회전 — 는 부모 되쓰기 InvalidArgument), `ActorRegeneration_NonSceneRuntimeRootPlacesClassRoot`(옛 실행 중 root가 ProjectileMovementComponent로 옮겨 가면 클래스 root가 root·옛 자리), `ActorRegeneration_MovementFollowsRegeneratedComponent`에 볼륨 추적 다시 두기(새 대상의 플래그를 끈 뒤 옮기기), `ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses`에 Pace가 옛 revision(Gait 없음). 잃은 item 뒤 `ReplaceHandles` 다시 만들기는 `Restore` 실패 주입이 처리기 안쪽에 닿지 않아 시험하지 않는다(늘 다시 만들어 구조로 막는다).
+
+### 32.70 EI6c5e3 — 시험 묶음 2와 c5d4 리뷰 반영(개정 304)
+
+2026-12-15 리뷰(d26ed27de·9efdd8bdf — must·should 없음, nit 3·누락 시험)와 32.68절 남은 시험:
+
+- **c5e3-D1 부분 `$init` fault는 소스로 닿지 않는다:** 필드 초기값은 상수식이어야 한다(컴파일 오류 "A field's initial value must be a constant expression"). 따라서 부분 `$init`이 fault를 내는 경로는 위조 bytecode나 VM 실패뿐이다. "running the field initializers" 잃음 로그 경로는 남겨 두고 시험은 하지 않는다.
+- **c5e3-D2 볼륨 추적 정정(c5d4-D2):** 편집 데이터 빌드는 엔진 필드 옮기기가 대상 값(게임이 바꿨으면 그 값)을 이어 쓴다. 이동 설정으로 덮으면 c5d3-D2("게임 상태를 바꾸지 않는다")와 어긋난다. 그래서 `RetargetForRegeneration`의 다시 두기는 편집 데이터 없는 빌드에서만 한다(엔진 필드가 오지 않아 이동 설정이 가장 가까운 값이다). 두 빌드의 결과가 다르다는 것은 c5b-D1(엔진 필드 옮기기는 편집 데이터 빌드만)의 결과다.
+- **c5e3-D3 옮김 표 계약 단언:** 디버그 빌드(`ROCKS_BUILD_DEBUG`)는 `Restore` 캐시가 맞을 때도 쌍마다 확인해 같은 pairs 계약이 깨지면 단언으로 멈춘다(릴리스는 c5d4-D1의 O(1) 확인).
+- **c5e3-D4 Sparks 주인 거부의 범위(c5d4-D3):** `IsScriptClass`는 이 host가 더한 모듈의 클래스만 본다. 다른 runtime이 등록한 Sparks 클래스(공유 사슬)는 그 클래스 스키마에 엔진 이벤트 연산(`EventOps`)이 없어 "the engine event has no runtime operations"로 거부된다. 타입 스키마에는 Sparks 소유 표지가 없어 그 이상은 판정하지 않는다.
+- **시험:** `ScriptWorld_RegenerationMovesEnginePartReferences`(Grow 뒤 GrowMore 두 번째 재생성 — Watcher Target이 가리키던 엔진 부분 Lamp가 새 Rig의 새 Lamp로, 짝 부분 셋·더한 Bolt 기본값), `ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates`(부모 Actor도 Walker — 재생성 2·부분 2, 새 root가 새 부모 root의 "Seat"·(0,0,5)), `ScriptWorld_RegenerationIsolatesAwakeFault`에 잃은 Actor를 owner로 가리키던 native Actor(다음 Tick 뒤 owner가 산 Actor가 아님), `ScriptEventBind_RefusesSparksOwner`(host에 Sparks 클래스로 더한 주인의 안정 ID 이벤트 InvalidArgument), `ActorRegeneration_MovementFollowsRegeneratedComponent`의 볼륨 추적을 게임이 끈 값으로(편집 데이터 빌드는 꺼짐 유지, 없는 빌드는 이동 설정).
+- **남은 시험(다음 묶음):** 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject·부분 있는 되돌리기), owned component가 있는 공유 사슬, 부분 값 되쓰기 실패·할당 실패 표지 정리, 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
+
+### 32.71 EI6c5e4 — 시험 묶음 3과 c5e3 리뷰 반영(개정 305)
+
+2026-12-15 리뷰(ebf7d7852 — must·should 없음, nit 3·누락 시험)와 32.70절 남은 시험:
+
+- **c5e4-D1 `$init` 잃음 경로 정정(c5e3-D1):** 필드 초기값은 상수식이지만 struct 값 생성(`var Last = Pace()`)과 선언 subobject 생성(`let Gear = Counter()`)은 `$init`에 든다. 따라서 그 fault 경로는 VM 실패(할당 포함)뿐이다. 이 잃음 로그는 "할당 실패 표지 정리" 묶음에서 함께 다룬다.
+- **c5e4-D2 디버그 계약 단언 비용(c5e3-D3):** 쌍마다 확인을 `Restore`마다 하면 디버그 빌드에서 O(n²)이다. 표를 만든 뒤 첫 재사용에서 한 번만 확인한다(표 하나에 O(n) — 다시 만들거나 Reset하면 다시 확인한다).
+- **c5e4-D3 공유 사슬의 소유 component:** 공유 요청 재생성은 각 runtime이 자기 World의 Actor와 그 선언 subobject 부분을 함께 다시 만든다(부분 짝·값 이동은 runtime마다). 안쪽 runtime 거부의 되돌리기도 부분까지 옛 revision으로 다시 만들어 값을 잇는다(c4c 되돌리기 + c5 부분 경로). 코드 변경은 없고 시험으로 확인한다.
+- **c5e4-D4 Engine Components 재정의 접수:** Gameplay·Ai·Navigation의 `RemapRegenerationHandles` 재정의와 GameInstance의 LocalPlayer listener가 들어왔다(EngineRuntime 41장, 6bceadb9b — ERD137–ERD139). c5d2-D1 setter 경로 예외는 PathFollowing actorHit 구독, CMC 접촉 구독·movementBase Tick 간선이고, BehaviorTree 실행 중 blackboard 재생성은 관찰자를 잃는다는 Warning이다. c5d2-D3 목록의 LocalPlayer 항목이 이로써 끝났다.
+- **시험:** `ScriptWorld_ShareRegeneration*`에 Sparks component `Counter`와 Walker `let Gear`(성공 — 두 World 부분 짝 2·main Gear 값 42 이동·side 기본값; 거부 되돌리기 — 다시 만든 Walker의 새 Gear 값 42), `ScriptWorld_RegenerationMovesEnginePartReferences`에 Lamp를 갱신 대상으로 둔 ProjectileMovementComponent(새 Lamp로), `ScriptWorld_RegenerationKeepsAttachmentWhenParentRegenerates`를 두 만든 순서(부모 먼저·자식 먼저)로, 새 부모 root의 옛 자리 (10,0,0), `ScriptEventBind_RefusesSparksOwner`에 대조(Sparks 클래스로 더하기 전에는 묶이고, 더한 뒤 같은 요청은 묶음 재사용보다 먼저 거부), `ActorRegeneration_MovementFollowsRegeneratedComponent`를 반대 구성으로(이동 설정 꺼짐·게임이 대상 추적을 켬 — 편집 데이터 빌드는 켜짐 이동, 없는 빌드는 꺼짐).
+- **남은 시험(다음 묶음):** 중첩 엔진 선언 subobject, 거부 경로(Sparks 아닌 root·목록 밖 subobject — 지금 API로 만들 수 있는지 확인), 부분 값 되쓰기 실패·할당 실패 표지 정리(`$init` 잃음 포함), 엔진 배치 변경 재생성, 종료 hook 이벤트 구독, 편집 데이터 없는 빌드 문구, c4a golden 오류, 물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의.
+
+### 32.72 EI6c5e5 — 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(개정 306)
+
+2026-12-15 리뷰(c9d0e03b2 — must·should 없음, nit 2·누락 시험)와 32.71절 남은 시험:
+
+- **c5e5-D1 종료 hook의 이벤트 연결:** 재생성의 종료 hook(Disable)이 `on Source.X` 원천 필드를 다른 발행자로 바꿔도 끝난 instance의 연결은 Detach와 함께 지워진다(남는 엔진 구독 없음). 새 객체는 종료 앞에 보관한 원천 값으로 생성 끝에 다시 연결한다. 코드 변경은 없고 시험으로 확인한다.
+- **c5e5-D2 디버그 계약 단언 범위(c5e4-D2 보강):** 표를 만든 뒤 첫 재사용에서 한 번만 쌍마다 확인하므로 1번째와 2번째 `Restore` 사이의 변경만 잡는다. 그 뒤로는 probe 한 쌍만 본다. 이 단언을 근거로 계약(같은 pairs)을 넓히지 않는다.
+- **c5e5-D3 시험 구성:** 볼륨 추적 시험은 빌드마다 새 대상 기본값(꺼짐)과 다른 값을 쓴다. 편집 데이터 빌드는 게임이 켠 대상 값을 옮기고, 없는 빌드는 이동 설정 켜짐을 다시 둔다. 엔진 부분 Lamp를 갱신 대상으로 둔 이동은 새 Lamp의 `physicsVolumeChanged` 구독과 다음 Tick 뒤 유지까지 본다.
+- **c5e5-D4 남은 시험 정리(EI6c5 시험 묶음 끝):** 지금 닿지 않거나 다른 단계의 기반이 필요한 항목은 그 단계로 넘긴다.
+  - 중첩 엔진 선언 subobject: 선언 subobject를 가진 엔진 component 클래스가 아직 없다. 그런 클래스가 생기면(엔진 component 카탈로그) 시험한다.
+  - 거부 경로(Sparks 아닌 소유자·목록 밖 subobject): 공개 API로는 만들 수 없다(ClassSubobject origin은 클래스 생성만 주고 선언 필드는 ReadOnly다). 방어 경로로 두고 문구만 유지한다.
+  - 부분 값 되쓰기 실패·할당 실패 표지 정리(`$init` 잃음 포함): runtime 안쪽까지 닿는 실패 주입이 필요하다. VM 실패 주입 기반이 생기면 한 묶음으로 한다.
+  - 엔진 배치 변경 재생성: 실행 중에는 엔진 C++ 타입이 바뀌지 않는다(바뀌면 "Tryout 재시작" — EI6f). 시험용 엔진 schema revision 등록 경로가 생기면 한다.
+  - 편집 데이터 없는 빌드 문구: 그 구성의 시험 빌드가 없다(빌드 구성이 생길 때).
+  - c4a golden 오류·물리(Constraint·Handle)·`physicsVolume_`·Navigation 재정의: 물리 장면·PhysicsVolume·Navigation 시험 기반이 있는 각 모듈 시험 묶음에서 한다(Engine Components가 Gameplay·Ai·Navigation 재정의 시험을 이미 더했다 — c5e4-D4).
+- **시험:** `ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent`(새 파일 ScriptWorldEventRegenerationTests — Disable이 Source를 far로 바꿔도 재생성 뒤 구독 1·Source는 near, far 발행은 받지 않고 near 발행은 새 Listener가 받음, Total 3→7), `ActorRegeneration_MovementFollowsRegeneratedComponent` 빌드별 구성, `ScriptWorld_RegenerationMovesEnginePartReferences`에 새 Lamp 구독·다음 Tick 뒤 유지.
+
+### 32.73 EI6c6 상세 — 편집 World 배치 instance(개정 307)
+
+2026-12-15 코드 확인(c-D6 EI6c6 — 편집 World 배치 instance·Prefab override 고아 보존·편집기 undo·선택). 지금 재생성 경로는 편집 World Actor를 게임 World처럼 다루는데, 배치 instance에 대해 다음 넷을 잃는다:
+
+1. **Level 목록과 자리:** 새 Actor는 늘 Level `actors_` 끝에 붙는다. 편집 World의 `actors_` 순서는 저장 값이라(LevelPackage 6.2절 — 삭제는 순서를 지켜 뗀다) 재생성 뒤 저장 byte가 바뀐다. prefab 펼친 Actor(`spawnedActors_` — AdoptActors Spawned)는 `actors_`로 옮겨져 배치 Actor로 저장된다.
+2. **외부 장부 칸(`ledgerEntry`·`ledgerInstance`):** 옛 Actor 레코드를 지울 때 장부 release(`PrefabWorld::OnRelease`)가 돌아 원형 사용 수·추적 인스턴스 `liveActors`가 줄고 0이면 인스턴스 항목이 사라진다. 새 Actor는 칸이 없다.
+3. **앵커:** 추적 인스턴스 최상위 root의 앵커(과 앵커 frame — Prefab 14.6절·15.27절)는 World component 표에 있어 root가 새 객체가 되면 사라진다(인스턴스 원점이 풀린다).
+4. **Prefab 장부의 handle:** `PrefabInstanceRecord`의 `nodes`·`added`·`actors`·`attachParent`는 World 장부 밖 handle이라 옛 객체를 가리킨다(`FindPrefabNode`가 StaleHandle).
+
+결정:
+
+- **c6-D1 목록·자리 보존(World):** `ActorRegenerationRecord`에 `spawnedList`·`levelPosition`을 담는다. `SpawnActorForRegeneration`은 같은 목록에 넣고, 편집 World의 `actors_`면 옛 자리에 끼운다(종료가 순서를 지켜 뗐으므로 옛 index — 뒤 원소 위치를 고친다, 길이를 넘으면 끝). 게임 World와 `spawnedActors_`는 끝에 붙인다(순서가 저장 값이 아니다 — Prefab 12.2절). 같은 Level에서 여럿을 재생성하면 옛 자리 오름차순으로 끼워야 원래 순서가 되므로 처리기(ScriptWorldRegeneration)는 Spawn을 그 순서로 부르지 않아도 되게 World가 끼울 때 "아직 비어 있는 옛 자리"를 기준으로 한다 — 단순히: 묶음의 Actor Spawn은 runtime item 순서이고, World는 각 Actor를 `min(levelPosition, 길이)`에 끼운다. 오름차순이 아닌 순서로 끼우면 순서가 어긋날 수 있으므로 처리기 `Spawn`이 아니라 World `EndActorsForRegeneration`이 지운 자리를 기록하고 `SpawnActorForRegeneration`이 그 기록으로 끼울 자리를 다시 셈한다(c6a 구현에서 정한다 — 시험: 한 Level의 둘을 역순으로 재생성해도 순서 유지).
+- **c6-D2 장부 칸 넘기기(World):** 재생성 종료(`EndActorsForRegeneration`·`EndForRegeneration`)는 장부 release를 부르지 않고 칸 둘을 기록(`ledgerEntry`·`ledgerInstance`)으로 옮긴다(계수는 그대로 — 같은 Actor가 이어진다). `SpawnActorForRegeneration`은 기록의 칸을 새 레코드에 두고 기록의 칸을 0으로 한다(칸은 늘 한 곳에만 있다). 새 Actor를 만들지 못하면(Spawn 실패·잃음 전 Reset) 처리기가 `World::ReleaseRegenerationLedger(record)`로 release를 한 번 부른다(칸이 0이면 아무것도 하지 않는다). 새 Actor를 만든 뒤 잃으면(Discard·생성 끝 실패 정리) 새 레코드의 칸으로 보통 release가 돈다. 되돌리기(옛 revision으로 다시 만들기)도 같은 경로다.
+- **c6-D3 앵커 보존(World):** Actor 기록은 옛 root의 앵커·frame을, component 기록은 자기 앵커·frame을 담는다(없으면 없음). Actor 되쓰기는 root를 옛 자리에 둘 때(`rootElsewhere`가 아닐 때) 새 root에 앵커를 다시 두고, component 되쓰기는 자기 앵커를 다시 둔다(부착 복원 뒤 — `AttachTo`가 앵커를 지우므로). 앵커 두기 실패는 Warning이다(그 객체를 잃지 않는다 — 인스턴스 원점만 풀린다).
+- **c6-D4 Prefab 장부 handle(Prefab):** `PrefabWorld`는 World에 장부를 묶을 때(`BindActorLedger`) 재생성 handle listener(c5d2-D3)를 더하고 풀 때 지운다. listener는 모든 인스턴스 항목의 `nodes`·`added[].handle`·`actors`·`attachParent`를 옮긴다. 옮겨지지 않았는데 끝난 객체(짝 없는 선언 subobject — 새 revision이 지운 `let`)는 null로 둔다(만들지 않은 노드와 같다 — `FindPrefabNode` NotFound). 그 노드를 가리키던 override 항목은 `unapplied`에 더하고 `PrefabOverrideOrphaned` Warning을 낸다(수집이 옛 주소 그대로 다음 집합에 옮긴다 — PF7a1b, 고아 보존). 새 revision이 더한 선언 subobject는 원형 노드가 아니라 클래스 기본 subobject다(원형을 다시 해석할 때 PF7 전파가 다룬다).
+- **c6-D5 편집기 undo·선택(EI6f):** 편집기 거래 기록·선택 집합은 Strata 쪽 handle이라 EI6f가 옮긴다. 이 단계는 그 입력을 준다: `ScriptSessionReload`에 이번 reload의 재생성 쌍(옛→새, Actor·component·선언 부분)을 담는다(관찰자가 읽는다 — c6c). UE도 BP 재컴파일의 재인스턴스 뒤 편집기 선택을 새 객체로 바꾸고 거래 버퍼의 참조를 옮긴다.
+- **c6-D6 나눔:** c6a — World(목록·자리, 장부 칸, 앵커, `ReleaseRegenerationLedger`)와 ScriptWorld 처리기의 잃음 경로. c6b — Prefab listener·고아 보존. c6c — 재생성 쌍 보고(EI6f 입력).
+- **시험:** c6a — 편집 World 한 Level 배치 Actor 셋 중 가운데 재생성 뒤 순서 유지·둘 역순 재생성, spawned 목록 Actor가 그 목록에 남음, 장부 칸 같음·release 없음(계수 fixture), Spawn 실패 시 release 한 번, 앵커·frame 유지. c6b — 추적 인스턴스의 Sparks Actor 재생성 뒤 `liveActors` 그대로·`FindPrefabNode`가 새 객체, 지운 `let` 노드 NotFound와 그 override의 `unapplied`·Warning, listener 풀기. c6c — 관찰자가 쌍을 읽음.
+
+### 32.74 EI6c5e6 — 할당 실패 전수, 부분 값 잃음 수, c5e5 리뷰 반영(개정 308)
+
+2026-12-15 리뷰(ee444feb0 — must 없음, should 1·nit 2·누락 시험)를 반영한다. should는 32.72절 c5e5-D4의 미룸 사유 하나가 틀렸다는 것이다: 할당 실패 주입은 이미 있다(`test::NFailAllocator` — ScriptRuntime `ScriptReload_AllocationFailures`가 쓴다). 그래서 할당 실패 표지 정리를 지금 한다. 할당 아닌 VM fault 주입만 미룬다.
+
+- **c5e6-D1 할당 실패 전수:** ScriptWorld 재생성 fixture가 session을 다른 allocator로 다시 열 수 있게 한다(`Restart` — 컴파일은 한 번). runtime·VM·재생성 처리기 할당이 모두 그 allocator를 쓴다. 시험은 소유 component를 더하는(Grow) R3 reload와 지우는(Shrink) R3 reload의 n번째 할당을 실패시킨다. 시도마다 다음을 본다.
+  - 결과는 성공이거나 OutOfMemory 거부다.
+  - 거부면 Rig이 옛 Rig 그대로이거나, 옛 revision으로 다시 만든 Rig이다(종료 뒤 거부 — c4b-D6). 어느 쪽이든 Hits 4·Gear 42가 그대로이고, 같은 reload를 다시 하면 재생성한다.
+  - 성공이면 재생성했거나, 잃은 객체를 수와 로그로 알린다.
+  - 어느 쪽이든 재생성 표지가 남지 않고 다음 Tick이 정상이다.
+  - 상한 안에서 실패가 닿지 않는 시도에 이른다.
+
+  표지 확인은 새 진단 `ScriptRuntime::RegenerationMarkers()`가 한다. 이 값은 `regenerating` 표지가 선 instance 수와 `captureDeferred` 클래스 기록 수의 합이다. 처음 돌린 결과는 Grow 340여 번, Shrink 320여 번 시도이고 거부 630여 번이다. World allocator의 할당 실패(Spawn·기록·handle 표)는 World 재생성 기록을 바꾸는 c6a에서 `ActorRegeneration` 전수로 한다.
+- **c5e6-D2 부분 값 잃음 수(버그):** 전수 시험이 조용한 손실을 찾았다. 선언 subobject(부분)의 값 되쓰기가 실패하면(새 instance 찾기·`$init`·`RestoreInstanceValues`) 원인 로그만 남고, 보고의 `regenerationValues.lost`가 늘지 않았다. 그래서 reload가 성공으로 보이면서 Gear 값이 기본값이 됐다. 이제 그 부분이 보관한 필드 수를 잃은 값으로 센다. 복원이 중간에 실패해 앞서 쓴 칸이 남아도, 무엇을 썼는지 보장하지 않으므로 모두 잃은 수로 센다. 뿌리 객체의 되쓰기 실패는 지금처럼 그 객체를 잃는다(`regenerationLost`).
+- **c5e6-D3 c5e5-D4 미룸 사유 정정:**
+  - 부분 값 되쓰기 실패·할당 실패 표지 정리(`$init` 잃음의 할당 경로 포함)는 c5e6-D1로 끝났다. 할당 아닌 VM fault 주입(`$init` 스크립트 fault)만 VM 실패 주입 기반이 생길 때로 남는다(c5e4-D1 — 필드 초기값은 상수식이다).
+  - 중첩 엔진 선언 subobject는 엔진 component 클래스가 없어서만 막힌 것이 아니라 World가 막는다. `CreateDeclaredSubobjects`(WorldActors.cpp)는 `SpawnActor`에서 Actor 클래스의 선언만 만들고 component의 선언 subobject로 재귀하지 않는다. 풀리는 조건은 "World가 component의 선언 subobject를 만들 때"다.
+  - 편집 데이터 없는 빌드: 시험 대상 가운데 `ROCKS_WITH_EDITOR_DATA=0` 구성이 없어 `ActorRegeneration_MovementFollowsRegeneratedComponent`의 `#if !ROCKS_WITH_EDITOR_DATA` 갈래는 컴파일되지 않는다. 그 구성의 시험 target이 생기면 돈다(선례: Foundation.Target.cs FoundationModular처럼 구성별 target).
+- **c5e6-D4 시험 강화:**
+  - 종료 hook이 돈 것을 보인다. 두 revision에서 같은 Sparks 클래스 Tally를 두고, Listener의 Disable이 `Counter.Bump()`로 Count를 올린다. Sparks는 다른 객체 필드를 직접 쓰지 못하므로 메서드를 부른다. reload 뒤 Count는 1이고 다음 Tick 뒤에도 1이다.
+  - 구독 수는 reload 직후(재생성 Tick 안)부터 1이다.
+  - 엔진 부분 Lamp의 볼륨 구독은 "하나 이상"(`IsBound`)이 아니라 정확히 하나다. 이를 위해 Core `Event::BoundCount()`(호출될 native 구독과 리플렉션 바인딩 수 — delegate Stats의 bound)를 더한다. 재생성 직후와 다음 Tick 뒤 모두 1이다.
+- **시험:**
+  - `ScriptWorld_RegenerationAllocationFailures`: Grow·Shrink 전수. Grow에는 부분 값만 잃는 시도가 있어 그 경로를 밟는다.
+  - `ScriptWorld_RegenerationEndingHookRewiresNoStaleEvent`: Tally Count 1, reload 직후 구독 1.
+  - `ScriptWorld_RegenerationMovesEnginePartReferences`: `BoundCount` 1, 다음 Tick 뒤 1.

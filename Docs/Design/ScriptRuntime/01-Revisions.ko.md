@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 308(2026-12-15): 32.74절 EI6c5e6 — ScriptWorld 재생성 할당 실패 전수(session Restart·`RegenerationMarkers`), 부분 값 되쓰기 실패를 잃은 값으로 셈(조용한 손실 버그), c5e5-D4 미룸 사유 정정, Tally·`Event::BoundCount` 시험 강화.
+- 개정 307(2026-12-15): EI6c6 상세(28장 32.73절 — 편집 World 배치 instance의 Level 목록·자리, 외부 장부 칸 넘기기, 앵커 보존, Prefab 장부 handle listener·고아 보존, 재생성 쌍 보고는 EI6f 입력, c6a–c6c).
+- 개정 306(2026-12-15): EI6c5e5 종료 hook 이벤트 연결 시험, c5e4 리뷰 반영, 남은 시험 정리(28장 32.72절 — 끝난 instance 연결 없음, 디버그 단언 범위, 빌드별 볼륨 추적 구성, 막힌 시험의 넘김 단계 — EI6c5 시험 묶음 끝).
+- 개정 305(2026-12-15): EI6c5e4 시험 묶음 3과 c5e3 리뷰 반영(28장 32.71절 — `$init` 잃음 경로 정정, 디버그 계약 단언 표당 한 번, 공유 사슬 소유 component·부분 있는 되돌리기, Engine Components 재정의 접수, 두 만든 순서·native handle·대조 시험).
+- 개정 304(2026-12-15): EI6c5e3 시험 묶음 2와 c5d4 리뷰 반영(28장 32.70절 — 부분 $init fault 소스 미도달, 볼륨 추적 다시 두기는 편집 데이터 없는 빌드만, 디버그 옮김 표 계약 단언, Sparks 주인 거부 범위, 엔진 부분 VM 이동·부모 함께 재생성·native owner·host 거부 시험).
 - 개정 303(2026-12-15): EI6c5d4 리뷰 반영(28장 32.69절 — Restore 옮김 표 O(1) 확인·ReplaceHandles 늘 다시 만들기, 이동의 볼륨 추적 다시 두기, Sparks 주인 안정 ID 이벤트 거부, Warning 문구·옮기기 표지 범위).
 - 개정 302(2026-12-15): EI6c5e2 시험 묶음 1(28장 32.68절 — 생성 끝 fault 격리·잃은 수, 실행 중 root 부모 부착 유지, 끝난 owner의 선언 subobject 읽기).
 - 개정 301(2026-12-15): EI6c5d3 리뷰 반영(28장 32.67절 — 잃은 자식 건너뛰기, Movement 좁은 경로, 옮김 표 캐시 내용 확인, 비 Scene 실행 중 root, listener 안 재호출 Busy).

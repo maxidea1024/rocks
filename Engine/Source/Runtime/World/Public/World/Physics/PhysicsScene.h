@@ -9,6 +9,7 @@
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyKinematics.h>
+#include <World/Physics/BodyPointDistance.h>
 #include <World/Physics/BodySettingsChange.h>
 #include <World/Physics/BodyWeldDesc.h>
 #include <Collision/ConstraintBreakSettings.h>
@@ -155,12 +156,37 @@ public:
     // 다음 step부터 적용된다. 없는 handle·옛 세대는 무시한다.
     virtual void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept = 0;
 
-    // rotation으로 position에 놓은 shape가 body와 겹치면 참이고 out에 shape를 밀어낼 방향·거리를
-    // 쓴다(UE FBodyInstance::OverlapTest의 MTD — 7.1.13절). 닿기만 해도 겹침이다(거리 0). 없는
-    // handle·옛 세대, Line·Cylinder(CY2 전)·비유한 값·0 회전이면 거짓이다(out은 그대로).
-    virtual bool ComputePenetration(PhysicsBodyHandle body, const CollisionShape& shape,
-                                    const Vec3d& position, const Quatd& rotation,
-                                    MtdResult& out) const noexcept = 0;
+    // rotation으로 position에 놓은 shape가 body의 한 부분(part — null이면 루트 자신, 아니면 weld한
+    // 자식 컴포넌트) 단순 역할 원소와 겹치면 참이고 out에 shape를 밀어낼 방향·거리를 쓴다(UE
+    // FBodyInstance::OverlapTest의 MTD — 7.1.13절·11.2.4절). 닿기만 해도 겹침이다(거리 0). 반환
+    // 값은 겹침이 있는지다(거짓이면 out은 그대로). 오류(out 그대로): 없는 handle·옛 세대·없는
+    // 부분(StaleHandle — 부르는 쪽 장부가 어긋났다), Line·비유한 값·0 회전(InvalidArgument).
+    virtual Result<bool> ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
+                                            const CollisionShape& shape, const Vec3d& position,
+                                            const Quatd& rotation,
+                                            MtdResult& out) const noexcept = 0;
+
+    // body 한 부분(part — ComputePenetration과 같다)의 원소만 대상으로 하는 line·shape trace다(UE
+    // FBodyInstance::LineTrace·Sweep — 11.2.2·11.2.3절). shape가 Line이면 line trace다. 응답·채널·
+    // 무시 목록·mobility는 보지 않고 params는 traceComplex(complex 역할 원소 — 아니면 단순 역할)·
+    // returnPhysicalMaterial(line만)만 쓴다. out은 trace 시작·끝만 채운 빈 hit로 시작하고, 가장
+    // 가까운 hit(막음 아님 — UE BuildOverlapAll)를 쓴다. line은 길이가 KindaSmallNumber 이하면
+    // 거짓, shape 길이 0은 시작 겹침만 찾는다. 반환 값은 hit가 있는지다. 오류: 없는 handle·옛
+    // 세대·없는 부분(StaleHandle), 비유한 값·0 rotation(InvalidArgument).
+    virtual Result<bool> TraceAgainstBody(PhysicsBodyHandle body, ObjectHandle part,
+                                          const Vec3d& start, const Vec3d& end,
+                                          const Quatd& rotation, const CollisionShape& shape,
+                                          const QueryParams& params,
+                                          HitResult& out) const noexcept = 0;
+
+    // 점에서 body 한 부분(part — ComputePenetration과 같다)의 볼록 원소까지 가장 가까운 거리다(UE
+    // FBodyInstance::GetSquaredDistanceToBody — 11.2.4절). 원소 질의 역할은 보지 않는다. 점이 원소
+    // 안이면 거리 0·점 그대로다. 반환 값은 잴 볼록 원소가 있었는지다(삼각형 메시만이면 거짓 —
+    // out은 그대로). 오류(out 그대로): 없는 handle·옛 세대·없는 부분(StaleHandle), 비유한
+    // 점(InvalidArgument).
+    virtual Result<bool> DistanceToBody(PhysicsBodyHandle body, ObjectHandle part,
+                                        const Vec3d& point,
+                                        BodyPointDistance& out) const noexcept = 0;
 
     // body의 현재 운동 상태다. 오류: 없는 handle·옛 세대(StaleHandle).
     virtual Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept = 0;

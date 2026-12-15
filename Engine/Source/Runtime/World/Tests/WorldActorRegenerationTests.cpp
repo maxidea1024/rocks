@@ -1144,7 +1144,11 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     REQUIRE(world.With<ProjectileMovementComponent>(
         projectile.Value(), [body](ProjectileMovementComponent& movement) noexcept {
             movement.SetHomingTargetComponent(body);
+#if !ROCKS_WITH_EDITOR_DATA
+            // 편집 데이터 없는 빌드: 이동 설정이 켜짐이다 — 새 대상 기본값(꺼짐)과 달라 다시 두기가
+            // 보인다(c5e5).
             movement.SetComponentShouldUpdatePhysicsVolume(true);
+#endif
             if (auto set = movement.SetUpdatedComponent(body); !set) {
                 return set;
             }
@@ -1152,6 +1156,12 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
             // 게임이 멈춰 둔 이동이다 — 재생성이 다시 켜지 않는다(c5d3-D2).
             return movement.SetTickEnabled(false);
         }));
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 데이터 빌드: 게임이 대상의 볼륨 추적을 켰다(이동 설정은 꺼짐 — 기본값과 달라 옮긴다,
+    // c5e3-D2·c5e4).
+    REQUIRE(world.With<SceneComponent>(
+        body, [](SceneComponent& scene) noexcept { scene.SetShouldUpdatePhysicsVolume(true); }));
+#endif
 
     ComponentRegenerationRecord record(fixture.allocator);
     REQUIRE(world.CaptureComponentRegeneration(body, record));
@@ -1162,11 +1172,6 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
     RegenRemap remap;
     remap.Add(body, fresh.Value());
     REQUIRE(world.RestoreComponentRegeneration(fresh.Value(), record, &RegenRemap::Map, &remap));
-    // 편집 데이터 없는 빌드처럼 엔진 필드(볼륨 추적)가 오지 않았어도 이동의 설정이 다시
-    // 둔다(c5d4-D2).
-    REQUIRE(world.With<SceneComponent>(fresh.Value(), [](SceneComponent& scene) noexcept {
-        scene.SetShouldUpdatePhysicsVolume(false);
-    }));
 
     auto changed = world.RemapRegeneratedHandles(&RegenRemap::Map, &remap);
     REQUIRE(changed);
@@ -1179,9 +1184,15 @@ TEST(ActorRegeneration_MovementFollowsRegeneratedComponent) {
         });
     CHECK(follows && follows.Value());
     auto subscribed = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& scene) noexcept {
-        return scene.physicsVolumeChanged.IsBound() && scene.ShouldUpdatePhysicsVolume();
+        return scene.physicsVolumeChanged.IsBound();
     });
     CHECK(subscribed && subscribed.Value());
+    // 편집 데이터 빌드는 게임이 켠 값을 옮기고, 없는 빌드는 이동 설정(켜짐)을 다시 둔다 — 둘 다
+    // 새 대상 기본값(꺼짐)과 다르다(c5e3-D2·c5e5).
+    auto tracking = world.With<SceneComponent>(fresh.Value(), [](SceneComponent& scene) noexcept {
+        return scene.ShouldUpdatePhysicsVolume();
+    });
+    CHECK(tracking && tracking.Value());
 
     REQUIRE(world.Tick(FrameSeconds));
     auto kept = world.With<ProjectileMovementComponent>(

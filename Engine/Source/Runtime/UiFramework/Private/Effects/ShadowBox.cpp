@@ -377,7 +377,19 @@ Result<void> ShadowBox::RecordContent(PaintList& output) const noexcept {
         return prepared;
     }
 
-    if (auto appended = output.TryAppendRecorded(pending_.Boxes(), pending_.Pools()); !appended) {
+    // 마스크 표면 전체가 장벽이다(48.2.3절 — 마스크 캡처만. 창 그리기에서 ShadowBox는 보통
+    // 요소다).
+    PaintList::ClipOptions barrier;
+    barrier.always = true;
+    auto pushed =
+        output.PushClip(SurfaceClipGeometry(pendingKey_.bounds, pendingKey_.scale), barrier);
+    if (!pushed) {
+        return pushed;
+    }
+
+    auto appended = output.TryAppendRecorded(pending_.Boxes(), pending_.Pools());
+    output.PopClip();
+    if (!appended) {
         return appended;
     }
 

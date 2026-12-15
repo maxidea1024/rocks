@@ -20,6 +20,7 @@
 #include <World/Physics/MtdResult.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsContactHit.h>
+#include <World/Physics/QueryParams.h>
 #include <World/SceneComponent.h>
 #include <World/Primitives/PrimitiveTypes.h>
 
@@ -916,6 +917,56 @@ public:
     //   }
     bool ComputePenetration(MtdResult& out, const CollisionShape& shape, const Vec3d& position,
                             const Quatd& rotation) const noexcept;
+
+    // --- 컴포넌트 대상 질의(Docs/Design/PhysicsModule 11.2절 PH12a — UE 이름) ---
+    // 이 컴포넌트 충돌 하나에만 하는 질의다. 장면의 다른 body와 응답·채널·무시 목록은 보지 않는다.
+    // 대상은 이 컴포넌트 자기 원소다(weld 자식이면 weld body의 자기 부분, skeletal은 뼈 body마다
+    // 합친다). body가 없으면(물리 장면 없음·등록 전·충돌 없음·per-poly skeletal — UE Bodies가
+    // 비어 있다) hit 없음이다. 컴포넌트가 쥔 body가 장면에 없으면(엔진 장부 어긋남) Error를 남기고
+    // hit 없음이다.
+
+    // start → end 선이 이 컴포넌트 충돌에 처음 닿는 hit를 out에 쓴다(UE LineTraceComponent).
+    // params는 traceComplex(참이면 complex 역할 원소, 아니면 단순 역할)·returnPhysicalMaterial만
+    // 쓴다. out은 늘 trace 시작·끝만 채운 빈 hit로 시작하고, hit의 blockingHit는 거짓이다(UE).
+    // 길이가 KindaSmallNumber 이하이거나 값이 비유한이면 거짓이다. 시작점이 볼록 원소 안이면
+    // startPenetrating hit다.
+    //
+    // 사용 예:
+    //   HitResult hit;
+    //   if (capsule.LineTraceComponent(hit, boxCenter, capsuleAxisPoint)) {
+    //       push = hit.impactPoint;   // capsule 표면의 점
+    //   }
+    bool LineTraceComponent(HitResult& out, const Vec3d& start, const Vec3d& end,
+                            const QueryParams& params = {}) const noexcept;
+
+    // shapeRotation으로 놓은 shape를 start → end로 쓸어 이 컴포넌트 충돌에 처음 닿는 hit를 out에
+    // 쓴다(UE SweepComponent). shape 크기가 거의 0이면 LineTraceComponent와 같다. 길이 0이면 시작
+    // 겹침만 찾는다. 재질 칸은 채우지 않는다(UE). out·반환 값은 LineTraceComponent와 같고, 0·비유한
+    // rotation도 거짓이다.
+    bool SweepComponent(HitResult& out, const Vec3d& start, const Vec3d& end,
+                        const Quatd& shapeRotation, const CollisionShape& shape,
+                        bool traceComplex = false) const noexcept;
+
+    // rotation으로 position에 놓은 shape가 이 컴포넌트 충돌(단순 역할 원소)과 겹치는지다(UE
+    // OverlapComponent). 닿기만 해도 겹침이다. Line·비유한 값·0 rotation이면 거짓이다.
+    bool OverlapComponent(const Vec3d& position, const Quatd& rotation,
+                          const CollisionShape& shape) const noexcept;
+
+    // point에서 이 컴포넌트 충돌(볼록 원소 — 삼각형 메시는 보지 않는다)의 가장 가까운 점과 그
+    // 거리의 제곱(cm²)이다(UE GetSquaredDistanceToCollision). point가 충돌 안이면 거리 0·점
+    // 그대로다. outClosestPoint는 잴 수 없을 때 point다. 반환 값은 쟀는지다(볼록 원소·body가 없으면
+    // 거짓).
+    bool GetSquaredDistanceToCollision(const Vec3d& point, double& outSquaredDistance,
+                                       Vec3d& outClosestPoint) const noexcept;
+
+    // point에서 이 컴포넌트 충돌까지의 거리(cm)다(UE GetDistanceToCollision). 잴 수 없으면 −1이다.
+    double GetDistanceToCollision(const Vec3d& point, Vec3d& outClosestPoint) const noexcept;
+
+    // point에서 bone body(None이면 루트 body — skeletal이 아니면 이 컴포넌트 body) 충돌까지의
+    // 거리(cm)와 가장 가까운 점이다(UE GetClosestPointOnCollision). 잴 수 없으면 −1이고
+    // outPointOnBody는 point다.
+    double GetClosestPointOnCollision(const Vec3d& point, Vec3d& outPointOnBody,
+                                      Name bone = Name()) const noexcept;
 
     // 이 컴포넌트의 충돌 형상을 inflation(cm)만큼 부풀린 질의 형상이다(UE GetCollisionShape —
     // 7.1.13절). 기본은 월드 bounds 상자이고 구·상자·캡슐은 자기 크기(scale 반영)다.

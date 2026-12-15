@@ -182,26 +182,7 @@ bool PathFollowingComponent::UpdateMovementComponent(bool force) noexcept {
         if (!pawn.IsNull()) {
             if (pawn != hitPawn_) {
                 UnsubscribeActorHit();
-                World* const worldPointer = &world;
-                const ObjectHandle self = Handle();
-                auto subscribed = world.With<Actor>(pawn, [&](Actor& actor) noexcept {
-                    return actor.actorHit.TryAddLambda(
-                        [worldPointer, self](WeakObjectRef<Actor>, WeakObjectRef<Actor> other,
-                                             Vec3d, const HitResult&) noexcept {
-                            (void)worldPointer->With<PathFollowingComponent>(
-                                self, [&](PathFollowingComponent& component) noexcept {
-                                    component.OnActorBump(other.Handle());
-                                });
-                        });
-                });
-                if (subscribed) {
-                    hitPawn_ = pawn;
-                    hitSubscription_ = subscribed.Value();
-                } else {
-                    Log::Warning(LogGameplay,
-                                 "Path following could not subscribe to pawn hits; goal actor "
-                                 "collisions will not finish moves");
-                }
+                SubscribeActorHit(pawn);
             }
 
             SetNavMovement(FirstNavMovementOf(world, pawn));
@@ -209,6 +190,31 @@ bool PathFollowingComponent::UpdateMovementComponent(bool force) noexcept {
     }
 
     return !navMovement_.IsNull();
+}
+
+void PathFollowingComponent::SubscribeActorHit(ObjectHandle pawn) noexcept {
+    // Pawn의 actorHit에 부딪힘 처리기를 건다(UE OnActorBump 등록).
+    World& world = GetWorld();
+    World* const worldPointer = &world;
+    const ObjectHandle self = Handle();
+    auto subscribed = world.With<Actor>(pawn, [&](Actor& actor) noexcept {
+        return actor.actorHit.TryAddLambda([worldPointer, self](WeakObjectRef<Actor>,
+                                                                WeakObjectRef<Actor> other, Vec3d,
+                                                                const HitResult&) noexcept {
+            (void)worldPointer->With<PathFollowingComponent>(
+                self, [&](PathFollowingComponent& component) noexcept {
+                    component.OnActorBump(other.Handle());
+                });
+        });
+    });
+    if (subscribed) {
+        hitPawn_ = pawn;
+        hitSubscription_ = subscribed.Value();
+    } else {
+        Log::Warning(LogGameplay,
+                     "Path following could not subscribe to pawn hits; goal actor collisions "
+                     "will not finish moves");
+    }
 }
 
 void PathFollowingComponent::UnsubscribeActorHit() noexcept {

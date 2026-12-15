@@ -28,6 +28,11 @@ float LimitSurfaceScale(float scale, const Box2<float>& bounds, float maxPixels)
     return (maxPixels - SurfaceLimitMargin) / longest;
 }
 
+Geometry SurfaceClipGeometry(const Box2<float>& bounds, float scale) noexcept {
+    const Vec2 size = (bounds.max - bounds.min) * scale;
+    return Geometry::Root({math::Ceil(size.x), math::Ceil(size.y)}, {});
+}
+
 SharedPtr<ViewportSource> WidgetSurface::GetViewportSource() const noexcept {
     return {};
 }

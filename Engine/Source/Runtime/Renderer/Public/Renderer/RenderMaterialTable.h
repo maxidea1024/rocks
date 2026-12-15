@@ -11,6 +11,7 @@
 #include <MaterialSchema/MaterialQualityLevel.h>
 #include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <RenderBase/RenderHandle.h>
+#include <RenderBase/ShaderSet.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
 #include <Renderer/RenderSubsurfaceProfileTable.h>
@@ -64,7 +65,12 @@ enum class RenderMaterialReason : uint8 {
     NoMaterial,
     // section 머티리얼이 Surface 영역이 아니다(decal 머티리얼 등 — section 판정만, 30.5절 개정
     // 133).
-    NotSurfaceDomain
+    NotSurfaceDomain,
+    // 묶음이 Project 집합에 없고 공급자가 컴파일 중이다(Pending·Ready — MaterialSystem 11.6절
+    // MDS7: 영역 기본 머티리얼로 그리고 로그를 남기지 않는다).
+    Compiling,
+    // 묶음이 공급자 다시 만들기에서 빠졌다(Failed — 머티리얼마다 Error 한 번, job 진단은 공급자).
+    CompileFailed
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -106,6 +112,9 @@ struct RendererMaterialContext {
     // Incomplete다.
     MaterialBundleState (*bundleState)(void* user, uint64 bundleId,
                                        const material::MaterialShaderTraitsFixed& traits) = nullptr;
+    // 묶음 완결이 아닐 때 공급자 상태다(MaterialSystem 11.6절 MDS-3 세부 — RendererGpu는 Project
+    // 집합에 있는 묶음이면 Unknown, 없으면 공급자의 BundleProvision). null이면 Unknown이다.
+    MaterialBundleProvision (*bundleProvision)(void* user, uint64 bundleId) = nullptr;
     // 텍스처 자원 상태다. null이면 Ready다.
     RenderResourceState (*textureState)(void* user, RenderTextureRef texture) = nullptr;
     // 텍스처 크기다(상수 평가 입력 — MaterialTextureExtent). null이면 {0, 0, 0}이다.

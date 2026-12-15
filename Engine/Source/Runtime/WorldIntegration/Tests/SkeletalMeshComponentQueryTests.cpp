@@ -7,6 +7,7 @@
 // body별 경로가 아니다. 시험 뼈는 root(0)·arm(x 10)·hand(x 20), body는 반경 2 구다.
 #include "RagdollTestSupport.h"
 
+#include <Collision/CollisionShape.h>
 #include <World/Physics/HitResult.h>
 #include <World/Physics/OverlapResult.h>
 #include <World/Physics/QueryParams.h>
@@ -381,6 +382,99 @@ TEST(SkeletalQuery_OverlapByChannelUsesOwnResponses) {
                                          CollisionChannel::PhysicsBody, {}, overlaps);
     REQUIRE(found);
     CHECK(overlaps.IsEmpty());
+}
+
+// PhysicsModule 11.2.2절 PH12a: 컴포넌트 대상 질의는 뼈 body마다 하고 합친다(UE
+// SkeletalMeshComponent LineTraceComponent·GetSquaredDistanceToCollision). line은 처음 닿는
+// body(+X에서는 hand, −X에서는 root), 거리는 가장 가까운 body, 뼈를 지정한 최근접점은 그 뼈 body,
+// overlap은 아무 body다.
+TEST(SkeletalQuery_ComponentTargetQueriesPerBody) {
+    constexpr double TraceReach = 100.0;
+    constexpr double ProbeX = 30.0;
+    constexpr double ProbeRadius = 1.0;
+    // GJK 거리 허용 오차(cm — 11.2.4절 DistanceToBodyTolerance 0.01 + float)다.
+    constexpr double GjkTolerance = 0.05;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    REQUIRE(!mesh.IsNull());
+    const Name hand = rig.assets.Intern("hand");
+    const Name arm = rig.assets.Intern("arm");
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        HitResult fromFront;
+        REQUIRE(component.LineTraceComponent(fromFront, Vec3d(TraceReach, 0.0, 0.0),
+                                             Vec3d(-TraceReach, 0.0, 0.0)));
+        CHECK(fromFront.component == mesh);
+        CHECK(fromFront.boneName == hand);
+        CHECK(Near(fromFront.impactPoint.x, HandX + BodyRadius));
+        CHECK(Near(fromFront.time * 2.0 * TraceReach, TraceReach - HandX - BodyRadius));
+        CHECK(!fromFront.blockingHit);
+        HitResult fromBack;
+        REQUIRE(component.LineTraceComponent(fromBack, Vec3d(-TraceReach, 0.0, 0.0),
+                                             Vec3d(TraceReach, 0.0, 0.0)));
+        CHECK(Near(fromBack.impactPoint.x, -BodyRadius));
+        HitResult sweep;
+        REQUIRE(component.SweepComponent(sweep, Vec3d(TraceReach, 0.0, 0.0),
+                                         Vec3d(-TraceReach, 0.0, 0.0), Quatd(),
+                                         CollisionShape::Sphere(ProbeRadius)));
+        CHECK(sweep.boneName == hand);
+        CHECK(Near(sweep.impactPoint.x, HandX + BodyRadius));
+
+        const Vec3d probe(ProbeX, 0.0, 0.0);
+        double squared = -1.0;
+        Vec3d closest;
+        REQUIRE(component.GetSquaredDistanceToCollision(probe, squared, closest));
+        const double handGap = ProbeX - HandX - BodyRadius;
+        CHECK(math::Abs(math::Sqrt(squared) - handGap) <= GjkTolerance);
+        CHECK(math::Abs(closest.x - (HandX + BodyRadius)) <= GjkTolerance);
+        Vec3d onArm;
+        const double armDistance = component.GetClosestPointOnCollision(probe, onArm, arm);
+        CHECK(math::Abs(armDistance - (ProbeX - BoneSpacing - BodyRadius)) <= GjkTolerance);
+        CHECK(math::Abs(onArm.x - (BoneSpacing + BodyRadius)) <= GjkTolerance);
+
+        CHECK(component.OverlapComponent(Vec3d(BoneSpacing, 0.0, 0.0), Quatd(),
+                                         CollisionShape::Sphere(ProbeRadius)));
+        CHECK(!component.OverlapComponent(Vec3d(BoneSpacing * 0.5, 0.0, 0.0), Quatd(),
+                                          CollisionShape::Sphere(ProbeRadius)));
+    });
+}
+
+// 11.2.2절 2: time이 같으면 먼저 본 body다(UE SMP:2998-3011 — body 순서). root(x 0)와 arm(x 10)
+// 사이에서 둘 다 겹쳐 시작한 sweep은 둘 다 time 0이고 body 순서 0번인 arm이다. 뼈 body 안의 점은
+// 거리 0·점 그대로이고(UE Phi ≤ 0에서 멈춘다), 컴포넌트가 NoCollision이면 거리를 잴 수 없다
+// (UE SMP:2873-2908).
+TEST(SkeletalQuery_ComponentTargetTiesAndCollisionOff) {
+    // 사이 점에서 두 body 면까지 3 cm라 반경 4 구는 둘 다 1 cm 겹친다.
+    constexpr double BetweenX = BoneSpacing * 0.5;
+    constexpr double StraddleRadius = 4.0;
+    constexpr double SweepReach = 100.0;
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnQueryRagdoll(rig);
+    REQUIRE(!mesh.IsNull());
+    const Name arm = rig.assets.Intern("arm");
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        REQUIRE(component.PhysicsBodies().Size() > static_cast<usize>(ArmBody));
+        HitResult straddle;
+        REQUIRE(component.SweepComponent(straddle, Vec3d(BetweenX, 0.0, 0.0),
+                                         Vec3d(BetweenX, 0.0, SweepReach), Quatd(),
+                                         CollisionShape::Sphere(StraddleRadius)));
+        CHECK(straddle.startPenetrating);
+        CHECK(straddle.time == 0.0);
+        CHECK(straddle.boneName == arm);
+
+        const Vec3d insideArm(BoneSpacing, 0.0, 0.0);
+        Vec3d closest;
+        CHECK(component.GetDistanceToCollision(insideArm, closest) == 0.0);
+        CHECK(closest == insideArm);
+
+        REQUIRE(component.SetCollisionEnabled(CollisionEnabled::NoCollision).IsOk());
+        Vec3d untouched;
+        CHECK(component.GetDistanceToCollision(Vec3d(BetweenX, 0.0, 0.0), untouched) == -1.0);
+        CHECK(untouched == Vec3d(BetweenX, 0.0, 0.0));
+    });
 }
 
 } // namespace rocks::test::skeletal_mesh_component_query_tests_file

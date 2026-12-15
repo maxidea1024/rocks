@@ -426,6 +426,9 @@ public:
     Event<AiRequestId, const PathFollowingResult&> requestFinished;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 요청을 끝낸다(UE OnPathFinished — PFC:578): 결과 기억 → Reset → move focus → 멈춤 →
     // requestFinished. 재정의는 PathFollowingComponent::OnPathFinished를 불러야 한다.
     virtual void OnPathFinished(const PathFollowingResult& result) noexcept;
@@ -514,6 +517,8 @@ private:
     Optional<Vec3d> GoalActorLocation(const Vec3d& offset, double* goalRadius,
                                       double* goalHalfHeight) const noexcept;
     // Pawn actorHit 구독을 푼다.
+    // pawn의 actorHit에 부딪힘 처리기를 건다(실패는 Warning).
+    void SubscribeActorHit(ObjectHandle pawn) noexcept;
     void UnsubscribeActorHit() noexcept;
     // 구독한 actorHit에서 상대가 목표 Actor면 목표 충돌 표지를 켠다(UE OnActorBump).
     void OnActorBump(ObjectHandle other) noexcept;
