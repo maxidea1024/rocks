@@ -75,6 +75,11 @@ struct EngineHostOptions {
     // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
     // Release에는 내보내기 모듈(Developer)이 없어 실패다.
     const char* exportSparksDictionaryPath = nullptr;
+    // 에디터 에셋 원천 모드의 프로젝트 디렉터리다(`--editor-source=<dir>` —
+    // Docs/Design/RocksStrata/ 39-EditorAssetSourceHost.ko.md 39.3절 3, SandboxSource 타깃 비출시
+    // 빌드만). null이 아니면 Engine 전에 프로젝트 세션과 원천 호스트를 열고 EngineAssets가 원천에서
+    // 읽는다(쿠킹 루트를 쓰지 않는다). 시작 실패는 종료 1이다. 문자열은 명령줄 인자 수명이다.
+    const char* editorSourceProject = nullptr;
 };
 
 // 헤드리스 엔진 실행이다(Docs/Design/LoggingSystem.ko.md 5.1절 — tick이 있는 엔진 호스트는 Async,

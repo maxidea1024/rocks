@@ -1,6 +1,5 @@
 #include "SandboxSpawn.h"
 
-#include <AssetRuntime/AssetLoader.h>
 #include <AssetRuntime/AssetManager.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -93,14 +92,16 @@ constexpr double HdriSunHeight = 500.0;
 // 돔 충돌 프로필이다(UE sky sphere — 충돌 없음).
 constexpr rocks::StringView HdriNoCollisionProfile = "NoCollision";
 
-// 쿠킹 매니페스트에서 로직 경로 path의 에셋 id를 찾는다. 없으면 Error 로그와 NotFound다.
-rocks::Result<rocks::AssetId> FindHdriAsset(const rocks::AssetLoader& loader,
+// 에셋 관리자(쿠킹 매니페스트 또는 에디터 원천 색인 — Docs/Design/RocksStrata/
+// 39-EditorAssetSourceHost.ko.md 39.3절 3)에서 로직 경로 path의 에셋 id를 찾는다. 없으면 Error
+// 로그와 NotFound다.
+rocks::Result<rocks::AssetId> FindHdriAsset(const rocks::AssetManager& manager,
                                             const char* path) noexcept {
-    auto found = loader.FindByPath(rocks::StringView(path));
+    auto found = manager.FindByPath(rocks::StringView(path));
     if (!found) {
         rocks::Log::Error(LogSandboxSky,
-                          "HDRI sky asset {Path} was not found in the cooked manifest ({Error}); "
-                          "cook Programs/Sandbox/TestContent",
+                          "HDRI sky asset {Path} was not found ({Error}); cook "
+                          "Programs/Sandbox/TestContent or run SandboxSource --editor-source",
                           path, rocks::ErrorCodeName(found.Error()));
         return rocks::Result<rocks::AssetId>::Failure(rocks::ErrorCode::NotFound);
     }
@@ -230,10 +231,9 @@ rocks::Result<void> SpawnHdriSky(rocks::World& world) noexcept {
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    const rocks::AssetLoader& loader = manager->Loader();
-    auto mesh = FindHdriAsset(loader, HdriDomeMeshPath);
-    auto material = FindHdriAsset(loader, HdriDomeMaterialPath);
-    auto cubemap = FindHdriAsset(loader, HdriLightCubemapPath);
+    auto mesh = FindHdriAsset(*manager, HdriDomeMeshPath);
+    auto material = FindHdriAsset(*manager, HdriDomeMaterialPath);
+    auto cubemap = FindHdriAsset(*manager, HdriLightCubemapPath);
     if (!mesh || !material || !cubemap) {
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
