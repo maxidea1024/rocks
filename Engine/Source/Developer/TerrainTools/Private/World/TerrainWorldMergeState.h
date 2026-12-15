@@ -30,7 +30,8 @@ class World;
 
 // World 병합 처리 한 번에서 component 하나의 진행이다(Docs/Design/Terrain 2.7절 TN2d1 세부).
 // heightsFailed·weightsFailed는 병합 뒤 단계(법선·bounds·배치·알림)가 실패해 그 종류의 예약을
-// 되돌려야 한다는 표지다.
+// 되돌려야 한다는 표지다. allocationsWritten은 배치 필드를 바꿨다는 표지다(weight를 섞지 않은 같은
+// 묶음 component도 바뀔 수 있다 — Weightmap 알림).
 struct TerrainWorldMergeEntry {
     TerrainMergeKind requested = TerrainMergeKind::None;
     bool heightsMerged = false;
@@ -39,6 +40,7 @@ struct TerrainWorldMergeEntry {
     bool weightsMerged = false;
     bool weightsFailed = false;
     bool layerSetChanged = false;
+    bool allocationsWritten = false;
 };
 
 // World 병합 처리 한 번의 상태다(TerrainWorldMerge::Process가 만들고 단계 함수가 고친다).

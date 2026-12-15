@@ -50,7 +50,8 @@ Result<void> TerrainWorldEditReadLayer(const TerrainEditLayer& layer,
 // 주인 editLayers를 순서대로 읽는다. 실패는 Error 로그(지형 GUID·layer 번호)와 그 오류다.
 Result<void> TerrainWorldEditReadLayers(World& world, const TerrainInfo& info,
                                         Array<TerrainWorldEditLayer>& out) noexcept {
-    return world.With<Terrain>(info.Owner(), [&](Terrain& owner) noexcept -> Result<void> {
+    bool layerFailed = false;
+    auto read = world.With<Terrain>(info.Owner(), [&](Terrain& owner) noexcept -> Result<void> {
         if (auto reserved = out.TryReserve(owner.editLayers.Size()); !reserved) {
             return reserved;
         }
@@ -75,12 +76,20 @@ Result<void> TerrainWorldEditReadLayers(World& world, const TerrainInfo& info,
                            "Terrain {Terrain} edit layer {Index} could not be read for editing: "
                            "{Error}",
                            info.TerrainGuid(), index, ErrorCodeName(read.Error()));
+                layerFailed = true;
                 return read;
             }
         }
 
         return Result<void>::Success();
     });
+    if (!read && !layerFailed) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} owner actor could not be read for editing: {Error}",
+                   info.TerrainGuid(), ErrorCodeName(read.Error()));
+    }
+
+    return read;
 }
 
 } // namespace

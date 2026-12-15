@@ -103,6 +103,9 @@ public:
 
     // 칸 키의 component를 넣은 proxy(주인 Terrain 또는 TerrainRegion — weightmap 배치 묶음, 2.4절
     // 규칙 6)다. 칸이 비었으면 null이다. O(1).
+    //
+    // 사용 예(같은 배치 묶음인지):
+    //   const bool sameBatch = info->ComponentProxy(left) == info->ComponentProxy(right);
     ObjectHandle ComponentProxy(IntVec2 key) const noexcept;
 
     usize ComponentCount() const noexcept {

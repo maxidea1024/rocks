@@ -115,6 +115,12 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 다른 칠 layer 값으로 답한다(원천 오류 — 처리가 InvalidArgument로 거부한다).
+        if (layerInfo == wrong) {
+            out = blends[1];
+            return Result<void>::Success();
+        }
+
         for (const TerrainPaintLayerBlend& blend : blends) {
             if (blend.layerInfo == layerInfo) {
                 out = blend;
@@ -137,6 +143,7 @@ public:
 
     TerrainPaintLayerBlend blends[5];
     AssetId missing{};
+    AssetId wrong{};
     uint32 calls = 0;
 };
 
@@ -318,6 +325,94 @@ void MergeExpectedWeights(const TerrainComponentEditData& data, const MergePaint
                                      MergeVertices, output.View()));
 }
 
+// component의 병합 weight 기대값이다: 칠 layer 목록(표 순서 rock·grass, 그 뒤 AssetId 순
+// sand·hole·dirt — hole이면 구멍 포함)으로 직접 병합해 모두 0인 칠 layer를 뺀 id와 평면.
+void MergeExpectedKept(const TerrainComponentEditData& data, const MergePaintTable& table,
+                       bool hole, Array<AssetId>& ids, Array<uint8>& kept) noexcept {
+    const AssetId withHole[] = {MergeRock, MergeGrass, MergeSand, EngineTerrainHoleLayerId,
+                                MergeDirt};
+    const AssetId withoutHole[] = {MergeRock, MergeGrass, MergeSand, MergeDirt};
+    const Span<const AssetId> order =
+        hole ? Span<const AssetId>(withHole) : Span<const AssetId>(withoutHole);
+    Array<uint8> output(TerrainAllocator());
+    MergeExpectedWeights(data, table, order, output);
+    for (usize paint = 0; paint < order.Size(); ++paint) {
+        const Span<const uint8> plane(output.Data() + paint * MergeVertices, MergeVertices);
+        bool used = false;
+        for (const uint8 weight : plane) {
+            used = used || weight != 0;
+        }
+
+        if (used && (!ids.TryPushBack(order[paint]) || !kept.TryAppend(plane))) {
+            platform::Fatal("Terrain merge test expected weights could not be kept");
+        }
+    }
+}
+
+// actor(지연 spawn 중인 proxy, sectionBase proxyBase)에 keys 칸 component(편집 원천)를 더한다.
+Result<void> MergeAddComponents(World& world, ObjectHandle actor, Span<const IntVec2> keys,
+                                IntVec2 proxyBase, Array<ObjectHandle>& components) noexcept {
+    for (const IntVec2 key : keys) {
+        auto added = world.AddComponent<TerrainComponent>(actor);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        const IntVec2 base{key.x * MergeQuads, key.y * MergeQuads};
+        auto set = world.With<TerrainComponent>(
+            added.Value(), [&](TerrainComponent& value) noexcept -> Result<void> {
+                value.sectionBase = base;
+                if (auto data = value.SetEditData(MergeEditData(key)); !data) {
+                    return data;
+                }
+
+                return value.SetRelativeTransform(Transform(
+                    Quatd::Identity(), TerrainComponent::ExpectedRelativeLocation(base, proxyBase),
+                    Vec3d::One()));
+            });
+        if (!set) {
+            return set;
+        }
+
+        if (auto pushed = components.TryPushBack(added.Value()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 같은 지형의 region(sectionBase base)을 keys 칸 component와 함께 spawn한다(주인 뒤에 둔다).
+Result<ObjectHandle> MergeSpawnRegion(World& world, IntVec2 base, Span<const IntVec2> keys,
+                                      Array<ObjectHandle>& components) noexcept {
+    auto spawned = world.SpawnActorDeferred<TerrainRegion>();
+    if (!spawned) {
+        return spawned;
+    }
+
+    if (auto set = world.With<TerrainProxy>(spawned.Value(),
+                                            [&](TerrainProxy& proxy) noexcept {
+                                                proxy.terrainGuid = MergeTerrainGuid();
+                                                proxy.sectionBase = base;
+                                                proxy.componentSizeQuads = MergeQuads;
+                                                proxy.subsectionSizeQuads = MergeQuads;
+                                                proxy.numSubsections = 1;
+                                            });
+        !set) {
+        return Result<ObjectHandle>::Failure(set.Error());
+    }
+
+    if (auto added = MergeAddComponents(world, spawned.Value(), keys, base, components); !added) {
+        return Result<ObjectHandle>::Failure(added.Error());
+    }
+
+    if (auto finished = world.FinishSpawning(spawned.Value()); !finished) {
+        return Result<ObjectHandle>::Failure(finished.Error());
+    }
+
+    return spawned;
+}
+
 // 지형 주인(targetLayers Rock·Grass 순)을 keys 칸 component와 함께 spawn하고 edit layer 둘(base,
 // upper — upper는 rock을 뺀다)을 더한다. components에 칸 순서로 담는다.
 Result<ObjectHandle> MergeSpawn(TerrainTestWorld& fixture, Span<const IntVec2> keys,
@@ -362,31 +457,8 @@ Result<ObjectHandle> MergeSpawn(TerrainTestWorld& fixture, Span<const IntVec2> k
         return SpawnResult::Failure(placed.Error());
     }
 
-    for (const IntVec2 key : keys) {
-        auto added = world.AddComponent<TerrainComponent>(owner);
-        if (!added) {
-            return SpawnResult::Failure(added.Error());
-        }
-
-        const IntVec2 base{key.x * MergeQuads, key.y * MergeQuads};
-        auto set = world.With<TerrainComponent>(
-            added.Value(), [&](TerrainComponent& value) noexcept -> Result<void> {
-                value.sectionBase = base;
-                if (auto data = value.SetEditData(MergeEditData(key)); !data) {
-                    return data;
-                }
-
-                return value.SetRelativeTransform(Transform(
-                    Quatd::Identity(),
-                    TerrainComponent::ExpectedRelativeLocation(base, IntVec2{0, 0}), Vec3d::One()));
-            });
-        if (!set) {
-            return SpawnResult::Failure(set.Error());
-        }
-
-        if (auto pushed = components.TryPushBack(added.Value()); !pushed) {
-            return SpawnResult::Failure(pushed.Error());
-        }
+    if (auto added = MergeAddComponents(world, owner, keys, IntVec2{0, 0}, components); !added) {
+        return SpawnResult::Failure(added.Error());
     }
 
     if (auto finished = world.FinishSpawning(owner); !finished) {
@@ -835,6 +907,16 @@ TEST(TerrainTools_WorldMergeRequests) {
     CHECK(combined.Value().weightComponents == 3u);
     CHECK(combined.Value().allocationComponents == 3u);
     CHECK(!subsystem->HasMergeRequests(guid));
+
+    // World API 밖에서 파괴된 component의 예약은 버린다(정리 Warning 하나, 되돌리지 않는다).
+    REQUIRE(subsystem->RequestMerge(guid, components[2], TerrainMergeKind::Heightmap));
+    REQUIRE(world.Objects().RequestDestroy(world.Access(), components[2]));
+    REQUIRE(world.Tick(MergeStep));
+    auto pruned = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(pruned);
+    CHECK(pruned.Value().heightComponents == 0u && pruned.Value().normalComponents == 0u);
+    CHECK(!subsystem->HasMergeRequests(guid));
+    CHECK(logs.Warnings() == 1u);
     CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
 }
 
@@ -1014,6 +1096,212 @@ TEST(TerrainTools_WorldMergePaintSourceFailure) {
         CHECK(!value.EditData()->merged.weights.IsEmpty());
     });
     CHECK(logs.ToolErrors() == 2u && logs.ToolWarnings() == 0);
+}
+
+// 법선은 아래·위 줄, 대각 이웃, 빈 칸(표본 없음), 음수 칸 키에서도 지형 전체 격자로 직접 구한 값과
+// 같다(칸 (−1, −1)·(0, −1)·(−1, 0), (0, 0)은 비어 있다).
+TEST(TerrainTools_WorldMergeNormalsAcrossRowsAndGaps) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const IntVec2 keys[] = {IntVec2{-1, -1}, IntVec2{0, -1}, IntVec2{-1, 0}};
+    Array<ObjectHandle> components(TerrainAllocator());
+    REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(keys), components));
+    MergePaintTable table;
+    const Guid guid = MergeTerrainGuid();
+    REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Heightmap));
+    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(processed);
+    CHECK(processed.Value().heightComponents == 3u && processed.Value().normalComponents == 3u);
+
+    constexpr int32 side = 2 * MergeQuads + 1;
+    constexpr int32 origin = -MergeQuads;
+    const usize count = static_cast<usize>(side) * side;
+    Array<uint16> heights(TerrainAllocator());
+    Array<uint8> valid(TerrainAllocator());
+    Array<uint8> normalX(TerrainAllocator());
+    Array<uint8> normalY(TerrainAllocator());
+    REQUIRE(heights.TryResize(count) && valid.TryResize(count));
+    REQUIRE(normalX.TryResize(count) && normalY.TryResize(count));
+    auto gridIndex = [](const IntVec2& key, int32 x, int32 y) noexcept {
+        return static_cast<usize>((MergeGlobal(key.y, y) - origin) * side +
+                                  (MergeGlobal(key.x, x) - origin));
+    };
+    for (usize index = 0; index < components.Size(); ++index) {
+        MergeReadComponent(world, components[index], [&](TerrainComponent& value) noexcept {
+            const TerrainMergedData& merged = value.EditData()->merged;
+            for (int32 y = 0; y < MergeSide; ++y) {
+                for (int32 x = 0; x < MergeSide; ++x) {
+                    heights[gridIndex(keys[index], x, y)] =
+                        merged.heights[static_cast<usize>(y * MergeSide + x)];
+                    valid[gridIndex(keys[index], x, y)] = 1;
+                }
+            }
+        });
+    }
+
+    TerrainNormalGrid grid;
+    grid.width = side;
+    grid.height = side;
+    grid.originX = origin;
+    grid.originY = origin;
+    grid.heights = heights.View();
+    grid.valid = valid.View();
+    grid.scale = MergeRootScale;
+    REQUIRE(TerrainMerge::ComputeNormals(grid, 0, 0, side, side, normalX.View(), normalY.View()));
+    for (usize index = 0; index < components.Size(); ++index) {
+        MergeReadComponent(world, components[index], [&](TerrainComponent& value) noexcept {
+            const TerrainMergedData& merged = value.EditData()->merged;
+            bool same = true;
+            for (int32 y = 0; y < MergeSide; ++y) {
+                for (int32 x = 0; x < MergeSide; ++x) {
+                    const usize local = static_cast<usize>(y * MergeSide + x);
+                    same = same && merged.normalX[local] == normalX[gridIndex(keys[index], x, y)] &&
+                           merged.normalY[local] == normalY[gridIndex(keys[index], x, y)];
+                }
+            }
+
+            CHECK(same);
+        });
+    }
+
+    CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
+}
+
+// 배치 필드는 proxy 묶음마다 따로 만들고 묶음 격자 좌표는 칸 키 − 묶음 최소 칸 키다(주인 (0, 0),
+// region (2, 1)·(3, 1) → 묶음 좌표 (0, 0)·(1, 0)).
+TEST(TerrainTools_WorldMergeLayoutPerProxyBatch) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const IntVec2 ownerKeys[] = {IntVec2{0, 0}};
+    const IntVec2 regionKeys[] = {IntVec2{2, 1}, IntVec2{3, 1}};
+    Array<ObjectHandle> components(TerrainAllocator());
+    REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(ownerKeys), components));
+    auto region = MergeSpawnRegion(world, IntVec2{2 * MergeQuads, MergeQuads},
+                                   Span<const IntVec2>(regionKeys), components);
+    REQUIRE(region);
+    const TerrainInfo* info = subsystem->FindInfo(MergeTerrainGuid());
+    REQUIRE(info != nullptr);
+    CHECK(info->ComponentProxy(regionKeys[0]) == region.Value());
+    CHECK(info->ComponentProxy(regionKeys[1]) == region.Value());
+    CHECK(info->ComponentProxy(ownerKeys[0]) != region.Value());
+
+    MergePaintTable table;
+    const Guid guid = MergeTerrainGuid();
+    REQUIRE(subsystem->RequestFullMerge(guid, TerrainMergeKind::Weightmap));
+    auto processed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(processed);
+    CHECK(processed.Value().weightComponents == 3u);
+    CHECK(processed.Value().allocationComponents == 3u);
+
+    Array<Array<AssetId>> ids(TerrainAllocator());
+    Array<Array<uint8>> kept(TerrainAllocator());
+    for (usize index = 0; index < components.Size(); ++index) {
+        Array<AssetId> componentIds(TerrainAllocator());
+        Array<uint8> componentKept(TerrainAllocator());
+        MergeReadComponent(world, components[index], [&](TerrainComponent& value) noexcept {
+            MergeExpectedKept(*value.EditData(), table, index == 0, componentIds, componentKept);
+        });
+        REQUIRE(ids.TryPushBack(Move(componentIds)) && kept.TryPushBack(Move(componentKept)));
+    }
+
+    auto texels = TerrainComponentTexels::Create(MergeQuads, 1);
+    REQUIRE(texels);
+    // 묶음마다(주인 [0], region [1, 2]) 묶음 좌표로 직접 배치한다.
+    const usize batches[2][2] = {{0, 0}, {1, 2}};
+    const usize batchSizes[2] = {1, 2};
+    const IntVec2 batchMinimum[2] = {ownerKeys[0], regionKeys[0]};
+    for (usize batch = 0; batch < 2; ++batch) {
+        Array<Span<const uint8>> planes(TerrainAllocator());
+        Array<TerrainWeightmapComponentLayers> inputs(TerrainAllocator());
+        REQUIRE(planes.TryReserve(16));
+        for (usize member = 0; member < batchSizes[batch]; ++member) {
+            const usize index = batches[batch][member];
+            const usize first = planes.Size();
+            for (usize paint = 0; paint < ids[index].Size(); ++paint) {
+                REQUIRE(planes.TryPushBack(
+                    Span<const uint8>(kept[index].Data() + paint * MergeVertices, MergeVertices)));
+            }
+
+            const IntVec2 key = index == 0 ? ownerKeys[0] : regionKeys[index - 1];
+            TerrainWeightmapComponentLayers input;
+            input.coordinate =
+                IntVec2{key.x - batchMinimum[batch].x, key.y - batchMinimum[batch].y};
+            input.layers = Span<const Span<const uint8>>(planes.Data() + first, ids[index].Size());
+            REQUIRE(inputs.TryPushBack(input));
+        }
+
+        auto layout = TerrainWeightmapLayout::Create(texels.Value(), inputs.View());
+        REQUIRE(layout);
+        for (usize member = 0; member < batchSizes[batch]; ++member) {
+            const usize index = batches[batch][member];
+            const TerrainWeightmapComponentLayout& placed = layout.Value().Components()[member];
+            MergeReadComponent(world, components[index], [&](TerrainComponent& value) noexcept {
+                REQUIRE(value.weightmapLayerAllocations.Size() == placed.layers.Size());
+                for (usize slot = 0; slot < placed.layers.Size(); ++slot) {
+                    const TerrainWeightmapAllocation& allocation =
+                        value.weightmapLayerAllocations[slot];
+                    const TerrainWeightmapLayerChannel& channel = placed.layers[slot];
+                    CHECK(allocation.layerInfo.asset ==
+                          ids[index][static_cast<usize>(channel.layerIndex)]);
+                    CHECK(allocation.textureIndex == channel.textureIndex);
+                    CHECK(allocation.channel == channel.channel);
+                }
+            });
+        }
+    }
+
+    CHECK(logs.ToolErrors() == 0 && logs.ToolWarnings() == 0);
+}
+
+// 섞기 값 원천이 다른 칠 layer 값으로 답하거나 구멍 표지가 구멍 layer id와 어긋나면
+// InvalidArgument와 Error 로그(원천·component 둘)이고 weight는 그대로, 예약은 남는다.
+TEST(TerrainTools_WorldMergeRejectsInconsistentBlends) {
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture;
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    TerrainWorldSubsystem* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem != nullptr);
+    const IntVec2 keys[] = {IntVec2{0, 0}};
+    Array<ObjectHandle> components(TerrainAllocator());
+    REQUIRE(MergeSpawn(fixture, Span<const IntVec2>(keys), components));
+    MergePaintTable table;
+    const Guid guid = MergeTerrainGuid();
+
+    table.wrong = MergeDirt;
+    REQUIRE(subsystem->RequestMerge(guid, components[0], TerrainMergeKind::Weightmap));
+    auto wrongId = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(!wrongId);
+    CHECK(wrongId.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.ToolErrors() == 2u);
+    CHECK(subsystem->HasMergeRequests(guid));
+
+    table.wrong = AssetId{};
+    table.blends[4].hole = false;
+    auto wrongHole = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(!wrongHole);
+    CHECK(wrongHole.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.ToolErrors() == 4u);
+    CHECK(subsystem->HasMergeRequests(guid));
+    MergeReadComponent(world, components[0], [](TerrainComponent& value) noexcept {
+        CHECK(value.EditData()->merged.weights.IsEmpty());
+        CHECK(value.weightmapLayerAllocations.IsEmpty());
+    });
+
+    table.blends[4].hole = true;
+    auto fixed = TerrainWorldMerge::Process(world, guid, table, world.Access());
+    REQUIRE(fixed);
+    CHECK(fixed.Value().weightComponents == 1u && fixed.Value().allocationComponents == 1u);
+    CHECK(!subsystem->HasMergeRequests(guid));
+    CHECK(logs.ToolErrors() == 4u && logs.ToolWarnings() == 0);
 }
 
 } // namespace rocks::test::terrain_world_merge_tests_file

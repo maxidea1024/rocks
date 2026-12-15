@@ -4,6 +4,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Edit/TerrainEditDataInternal.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeState.h"
 #include "TerrainWorldNames.h"
@@ -40,17 +41,11 @@ constexpr int32 TerrainWorldNormalGridMargin = TerrainWorldNormalMargin + 1;
 // bounds·LOD 오차 필드 이름이다(2.4절 규칙 7·8).
 constexpr StringView TerrainWorldBoundsFields[] = {"cachedLocalBox", "mipToMipMaxDeltas"};
 
-// 음수 쪽으로 내림한 나눗셈이다(칸 키 — 정점 좌표가 음수일 수 있다).
-int32 TerrainWorldFloorDiv(int32 value, int32 divisor) noexcept {
-    const int32 quotient = value / divisor;
-    return (value % divisor != 0 && value < 0) ? quotient - 1 : quotient;
-}
-
 // 지형 정점 (x, y)를 가진 component가 있는지다(경계 정점은 두 칸이 가진다 — 5.3절 4 표본 유무).
 bool TerrainWorldHasVertex(const TerrainInfo& info, int32 x, int32 y) noexcept {
     const int32 quads = info.ComponentSizeQuads();
-    const int32 keyX = TerrainWorldFloorDiv(x, quads);
-    const int32 keyY = TerrainWorldFloorDiv(y, quads);
+    const int32 keyX = static_cast<int32>(TerrainEditFloorDiv(x, quads));
+    const int32 keyY = static_cast<int32>(TerrainEditFloorDiv(y, quads));
     const int32 lastX = x == keyX * quads ? keyX - 1 : keyX;
     const int32 lastY = y == keyY * quads ? keyY - 1 : keyY;
     for (int32 cy = lastY; cy <= keyY; ++cy) {
@@ -64,9 +59,17 @@ bool TerrainWorldHasVertex(const TerrainInfo& info, int32 x, int32 y) noexcept {
     return false;
 }
 
-// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다).
+// 처리하지 못한 예약을 되돌린다(실패는 Error 로그 — 예약을 잃는다). 칸 표에서 이미 빠진
+// component(World API 밖 파괴 — 정리가 Warning을 남겼다)의 예약은 처리할 곳이 없어 버린다.
 void TerrainWorldRequestAgain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid,
                               ObjectHandle component, TerrainMergeKind kind) noexcept {
+    if (!component.IsNull()) {
+        const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+        if (info != nullptr && !info->ComponentKey(component).HasValue()) {
+            return;
+        }
+    }
+
     auto requested = component.IsNull() ? subsystem.RequestFullMerge(terrainGuid, kind)
                                         : subsystem.RequestMerge(terrainGuid, component, kind);
     if (!requested) {
@@ -229,6 +232,13 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
     TerrainWorldEdit& edit = state.edit;
     Array<TerrainHeightMergeLayer> layers(TerrainAllocator());
     if (auto reserved = layers.TryReserve(edit.LayerCount()); !reserved) {
+        // 높이 예약 component 모두가 처리되지 않는다(예약을 되돌린다).
+        for (usize index = 0; index < state.entries.Size(); ++index) {
+            if (HasTerrainMergeKind(state.entries[index].requested, TerrainMergeKind::Heightmap)) {
+                TerrainWorldMergeLogFailure(state, index, "heights", reserved.Error());
+            }
+        }
+
         state.Fail(reserved.Error());
         return;
     }
@@ -548,6 +558,10 @@ Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid&
     }
 
     if (prepared != ErrorCode::None) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} merge requests could not be prepared and were put back: "
+                   "{Error}",
+                   terrainGuid, ErrorCodeName(prepared));
         TerrainWorldRestoreBatch(*subsystem, terrainGuid, batch);
         return ProcessResult::Failure(prepared);
     }
@@ -573,7 +587,7 @@ Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid&
             changed = changed | TerrainMergeKind::Heightmap;
         }
 
-        if (entry.weightsMerged) {
+        if (entry.weightsMerged || entry.allocationsWritten) {
             changed = changed | TerrainMergeKind::Weightmap;
         }
 
@@ -585,6 +599,14 @@ Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid&
                 state.Fail(notified.Error());
                 entry.heightsFailed = entry.heightsFailed || entry.heightsMerged;
                 entry.weightsFailed = entry.weightsFailed || entry.weightsMerged;
+                // 법선·배치만 바뀐 component도 다음 처리가 다시 알리게 그 종류를 예약한다.
+                if (entry.normalsWritten && !entry.heightsMerged) {
+                    entry.requested = entry.requested | TerrainMergeKind::Heightmap;
+                }
+
+                if (entry.allocationsWritten && !entry.weightsMerged) {
+                    entry.requested = entry.requested | TerrainMergeKind::Weightmap;
+                }
             }
         }
 

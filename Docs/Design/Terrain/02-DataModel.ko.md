@@ -257,13 +257,13 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 - **구현에서 정함(개정 34).**
   - World에 지형 색인(`TerrainWorldSubsystem`)이 없으면 `Open`·`Process` 모두 `NotFound`다.
   - `TerrainWorldEditLayer::IsSubtractive(layerInfo)`는 빼기 목록 선형 탐색이다.
-  - `TerrainPaintLayerSource::Find`가 돌려준 `out.layerInfo`가 물은 id와 다르면 `InvalidArgument`다(섞기 값 실패와 같이 처리).
+  - `TerrainPaintLayerSource::Find`가 돌려준 `out.layerInfo`가 물은 id와 다르거나 `hole`이 (id = `EngineTerrainHoleLayerId`)와 어긋나면 `InvalidArgument`다(섞기 값 실패와 같이 처리 — 어긋난 구멍 표지는 구멍을 빼기·edit layer alpha로 섞는다, 개정 35).
   - component마다 독립이다: 한 component가 실패하면(섞기 값·병합 입력·법선·bounds 필드 쓰기·배치 필드 쓰기·알림·할당) Error 로그(지형 GUID·component 이름·칸 키·단계)를 남기고 나머지를 이어 처리한다. 첫 오류를 돌려준다.
   - 되돌리는 예약은 그 종류를 끝내지 못한 component마다 `RequestMerge`다. 높이를 섞었어도 법선·bounds·알림이 실패하면 Heightmap을 되돌린다. weight도 같다.
-  - 배치 필드 쓰기가 weight를 섞지 않은 같은 묶음 component에서 실패하면 그 component에 Weightmap 예약을 남긴다(다음 처리가 다시 배치한다).
-  - 묶음 열기가 실패하면 꺼낸 예약(full·component)을 그대로 되돌린다.
+  - 배치 필드 쓰기는 proxy 묶음 단위로 성패를 본다(개정 35 — 묶음 배치는 함께여야 텍스처·channel이 겹치지 않는다). 묶음의 한 component라도 쓰기가 실패하면 그 묶음에서 이미 쓴 component를 쓰기 전 배치로 되돌리고(같은 `EditObjects` Tool 편집), 그 묶음에서 weight를 섞은 component의 Weightmap 예약을 되돌린다. 집합이 바뀐 component의 배치가 옛 값이 되므로 다음 처리가 묶음 배치를 다시 만든다(UE는 weight를 갱신할 때마다 다시 배치하지만 Rocks는 집합이 바뀔 때만 한다). 되돌리기도 실패하면 Error 로그다.
+  - 묶음 열기가 실패하면 꺼낸 예약(full·component)을 그대로 되돌린다. 칸 표에서 이미 빠진 component(World API 밖 파괴 — 정리가 Warning)의 예약은 처리할 곳이 없어 버린다(되돌리기 실패 로그 없음).
   - `TerrainMergeOutcome::normalComponents`는 법선을 쓴 component 수다(넓힌 사각형이 닿은 이웃 포함). `allocationComponents`는 `EditObjects`가 실제로 쓴 수다(같은 값은 빠진다).
-  - 알림 종류: 높이를 섞었거나 법선을 쓴 component는 Heightmap, weight를 섞은 component는 Weightmap이다.
+  - 알림 종류: 높이를 섞었거나 법선을 쓴 component는 Heightmap, weight를 섞었거나 배치 필드를 바꾼 component(weight를 섞지 않은 같은 묶음 component 포함 — 개정 35)는 Weightmap이다. 알림이 실패하면 그 종류를 예약으로 남긴다(법선·배치만 바뀐 component도 — 다음 처리가 다시 알린다).
   - `TerrainTools` 공개 의존에 `ObjectRuntime`(`EditObjects`·Borrow)과 `World`를 더한다.
 
 ### 2.8 크기 계산 예
