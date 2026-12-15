@@ -1,5 +1,6 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
+#include <Base/InitializerList.h>
 #include <EditorAssetSource/EditorAssetSourceClient.h>
 #include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <EditorAssetSource/EditorAssetSourceService.h>
@@ -8,7 +9,6 @@
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/ProcessProbe.h>
 #include <TestSupport/Test.h>
-#include <initializer_list>
 #include <string.h>
 
 // 에디터 원천 계약 위반 죽음 시험이다(Docs/Design/AssetSystem 22.4절 5 "AS5d2 세부" — AS5d2a):

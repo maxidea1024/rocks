@@ -1,5 +1,7 @@
 #include "MaterialCookProcessorTestSupport.h"
 
+#include <Base/Compiler.h>
+
 // Material 쿠킹 처리기 시험이다(Docs/Design/MaterialSystem 12.8절 MS3d3): 파라미터 하나·텍스처
 // 샘플 하나인 머티리얼을 사실이 같은 형식 둘로 쿠킹해 쿠킹 로드로 파라미터 표·artifact(두 형식이 한
 // artifact를 공유)·(형식, 품질) 표·구조 검증을 보고, 에디터 객체가 그대로인지, 너겟 적중·미적중이

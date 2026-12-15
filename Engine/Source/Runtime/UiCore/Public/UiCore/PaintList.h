@@ -131,6 +131,8 @@ inline constexpr float DisabledEffectOpacity = 0.45f;
 // (PaintList::SetRecordSpace — float 회전과 그 역을 곱한 오차는 1e-6 안팎이다).
 inline constexpr float SpaceAxisTolerance = 1e-5f;
 
+class Element;
+
 // Game lane에서 작성하는 CPU 그리기 목록이다. 현재 사각형만 기록하며 GPU 자원을 소유하지 않는다.
 class ROCKS_UICORE_API PaintList {
 public:
@@ -361,6 +363,17 @@ public:
         bool previous_;
     };
 
+    // 요소를 창 그리기 끝에 그리도록 넣는다(UE FSlateWindowElementList::QueueDeferredPainting —
+    // Docs/Design/UiToolkit 48.3절). 지금 clip은 옮기지 않는다. 풀 때 요소는 자기 geometry로
+    // 그리고, 상속 그리기 상태(불투명도·전경색·비활성)는 조상 사슬로 다시 구한다. 지연 표시가 켜진
+    // 요소(Element::SetPaintDeferred)는 그리기가 대신 부르므로 직접 부를 일은 드물다. 푸는 쪽은 창
+    // 그리기 진입(Element::Paint)과 창 CacheRoot다. 요소는 풀 때까지 살아 있어야 한다(같은 그리기
+    // 안에서 푼다). 메모리가 없으면 실패한다.
+    //   if (auto queued = list.QueueDeferredPaint(*marker); !queued) { return queued; }
+    Result<void> QueueDeferredPaint(const Element& element) noexcept;
+    // 아직 풀지 않은 지연 요소다(넣은 순서).
+    Span<const Element* const> DeferredPaints() const noexcept;
+
     void Clear() noexcept;
 
 private:
@@ -470,6 +483,10 @@ private:
     Array<ClipZone> zones_;
     Array<PaintPoint> points_;
     Array<GlassPaint> glass_;
+    // 지연 그리기 대기열과 지금 푸는 요소다(48.3절 — 그 요소의 PaintSubtree는 다시 넣지 않고
+    // 그린다).
+    Array<const Element*> deferred_;
+    const Element* resolvingDeferred_ = nullptr;
 };
 
 } // namespace rocks::ui

@@ -3,11 +3,11 @@
 #include "../../AssetDatabase/Tests/MemoryFileSystem.h"
 
 #include <AssetCooker/CookPublish.h>
+#include <Base/InitializerList.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>
 #include <TestSupport/NFailAllocator.h>
-#include <initializer_list>
 #include <string.h>
-#include <ContentHashing/ContentHasher.h>
 
 // 쿠킹 게시·재사용 판정 시험이다(Docs/Design/AssetSystem 10절 1–3, 10.2절 결정 8·10, "A4d
 // 구현 세부" — A4d1): 전체 게시(staging → no-replace 이동·매니페스트 원자 교체·디렉터리 동기화

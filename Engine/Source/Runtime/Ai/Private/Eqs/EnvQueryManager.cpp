@@ -122,7 +122,8 @@ SharedPtr<EnvQueryInstance> EnvQueryManager::PrepareQueryInstance(const EnvQuery
         }
     }
 
-    instance.queryId = nextQueryId_++;
+    instance.queryId = nextQueryId_;
+    nextQueryId_ = NextEnvQueryId(nextQueryId_);
     return made.Value();
 }
 

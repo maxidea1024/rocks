@@ -4,6 +4,7 @@
 #include <Ai/BehaviorTree/Runtime/BtRuntimeNode.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Core/Result.h>
@@ -13,6 +14,7 @@
 namespace rocks {
 
 class BlackboardLayout;
+class EnvQueryTemplate;
 struct BlackboardKeySelector;
 struct ObjectAccessContext;
 class ObjectRegistry;
@@ -88,13 +90,27 @@ public:
         return nodeName_;
     }
 
+    // 질의 에셋의 template이다(Docs/Design/AiRuntime 13.4절). 한 묶음 만들기 안에서 질의마다 한
+    // 번 BuildEnvQueryTemplate(Assets, Access, query, NodeAllocator)로 만들어 캐시한다 — 같은
+    // 질의를 쓰는 노드는 template 하나를 함께 쥔다. 실행 노드가 SharedPtr로 쥐고 묶음과 같이 산다.
+    // 오류(앞에 원인 로그 `{Node}: EQS query {Query} can't be built: {Error}`): template 만들기
+    // 오류, 할당 실패. query가 null이면 InvalidArgument다(부르는 쪽이 먼저 거른다).
+    Result<SharedPtr<const EnvQueryTemplate>> AcquireEnvQueryTemplate(ObjectHandle query) noexcept;
+
 private:
     // template 만들기가 만든다(Private/BehaviorTree/BehaviorTreeTemplateBuild.cpp).
     friend class BehaviorTreeTemplateBuilder;
 
+    // 묶음 만들기 안 질의 template 캐시 원소다(13.4절).
+    struct BuiltQuery {
+        ObjectHandle query;
+        SharedPtr<const EnvQueryTemplate> made;
+    };
+
     BtBuildContext(ObjectRegistry& assets, const ObjectAccessContext& access, Allocator& allocator,
-                   const Array<ObjectHandle>& trees) noexcept
-        : assets_(assets), access_(access), allocator_(allocator), trees_(trees) {
+                   const Array<ObjectHandle>& trees, Array<BuiltQuery>& queries) noexcept
+        : assets_(assets), access_(access), allocator_(allocator), trees_(trees),
+          queries_(queries) {
     }
 
     ObjectRegistry& assets_;
@@ -102,6 +118,8 @@ private:
     Allocator& allocator_;
     // 묶음 template 번호 순 트리 에셋이다(만드는 동안 자란다).
     const Array<ObjectHandle>& trees_;
+    // 묶음 만들기의 질의 template 캐시다(만들기가 소유한다).
+    Array<BuiltQuery>& queries_;
     const BlackboardLayout* blackboard_ = nullptr;
     StringView treeName_;
     StringView nodeName_;

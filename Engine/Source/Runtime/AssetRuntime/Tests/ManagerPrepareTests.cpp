@@ -2,6 +2,7 @@
 #include "PrepareTestSupport.h"
 
 #include <AssetTestFixtures/TestAssets.generated.h>
+#include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -11,7 +12,6 @@
 #include <TestSupport/HostFailure.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/ProcessProbe.h>
-#include <initializer_list>
 #include <string.h>
 
 // AssetManager 패키지 준비 시험이다(Docs/Design/AssetSystem 22.4절 2 — AS5b): 손으로 돌리는

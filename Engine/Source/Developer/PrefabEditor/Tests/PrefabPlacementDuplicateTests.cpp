@@ -660,6 +660,8 @@ TEST(PrefabPlacement_GroupDuplicateFollowsPrefabCopy) {
 // 레벨 L이 P 인스턴스 A를 놓고, 둘째 레벨 R의 Actor가 A의 펼친 SaveActor를 가리킨다(R의 행 = L).
 // L·R을 한 묶음으로 복사하면(R 먼저) R' 값과 행 entity가 L' 배치의 펼친 SaveActor(P 노드로 센
 // 값)이고 행 레벨이 L'다. L·R·P 묶음이면 P' 노드로 센 값이다. 사본을 열면 값이 그 Actor에 닿는다.
+// A의 SaveActor override(payload)가 R Actor를 가리키면 L에는 행이 없어도(저장 빈틈 — PA1f3c4) L'
+// 펼친 SaveActor 값이 R' Actor다(리뷰 반영 — 다른 레벨 대응은 묶음 레벨 기록을 합친 표).
 TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
     PlacementScene scene("prefab-placement-group-cross-level");
     REQUIRE(scene.ready);
@@ -679,7 +681,6 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         const ExpandedPair pairA = PairOf(side, a.Value());
         REQUIRE(!pairA.save.IsNull());
         expandedEntity = EntityOf(*side.world, pairA.save);
-        REQUIRE(side.Save());
         auto referrer =
             OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(ReferrerId));
         REQUIRE(referrer);
@@ -689,12 +690,16 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         REQUIRE(actor);
         referrerEntity = side.world->GetEntityId(actor.Value());
         REQUIRE(SetTarget(*side.world, actor.Value(), expandedEntity));
+        // A의 SaveActor override(payload — 저장이 행을 만들지 않는다)가 R Actor를 가리킨다.
+        REQUIRE(SetTarget(*side.world, pairA.save, referrerEntity));
+        REQUIRE(side.Save());
         REQUIRE(SaveLevel(scene.env.allocator, *scene.set, scene.lock, *side.world,
                           referrer.Value().level, FixedId(ReferrerId)));
     }
 
     const FirstRow saved = FirstRowOf(*scene.set, ReferrerId);
     CHECK(saved.entity == expandedEntity && saved.level == FixedId(LevelId));
+    CHECK(FirstRowOf(*scene.set, LevelId).entity == Guid{});
     REQUIRE(scene.set->Open(FixedId(LevelId)));
     REQUIRE(scene.set->Open(FixedId(PrefabId)));
     const ObjectAccessContext access = scene.set->Access();
@@ -748,10 +753,13 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         REQUIRE(!pair.save.IsNull());
         const Guid target = EntityOf(*side.world, pair.save);
         CHECK(target != expandedEntity);
-        const ObjectHandle actor = side.world->FindActorByEntityId(
-            DeriveGuid(World::DuplicatedEntityDomain, FixedId(referrer).value, referrerEntity));
+        const Guid referrerCopy =
+            DeriveGuid(World::DuplicatedEntityDomain, FixedId(referrer).value, referrerEntity);
+        const ObjectHandle actor = side.world->FindActorByEntityId(referrerCopy);
         REQUIRE(!actor.IsNull());
         CHECK(TargetOf(*side.world, actor) == target);
+        // 행 없는 payload 값도 R 사본 Actor를 가리킨다.
+        CHECK(TargetOf(*side.world, pair.save) == referrerCopy);
         const FirstRow row = FirstRowOf(*scene.set, referrer);
         CHECK(row.entity == target && row.level == FixedId(referred));
     };
