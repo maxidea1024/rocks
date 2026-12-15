@@ -1622,6 +1622,11 @@ TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
 
     auto changed =
         scene.world->With<NavLinkComponent>(link.Value(), [](NavLinkComponent& value) noexcept {
+            // 기본 link 하나가 있어야 한다(없으면 바꾸지 않아 아래 REQUIRE가 실패한다).
+            if (value.Links().IsEmpty()) {
+                return false;
+            }
+
             NavLink moved = value.Links()[0];
             moved.right += Vec3d(0.0, LinkShift, 0.0);
             return value.SetLink(0, moved);
@@ -1630,6 +1635,7 @@ TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
     REQUIRE(changed.Value());
     REQUIRE(scene.Settle());
     CHECK(navigation.NavRelevantCollectCount() == collected + 1);
+    // 다시 모아도 칠한 모양은 그대로다(충돌 없는 link라 failsafe 상자 — sanity 확인).
     CHECK(scene.AreaAt(Left) == HoleArea);
 }
 
