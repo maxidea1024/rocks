@@ -347,6 +347,10 @@ TEST(TerrainTools_ComponentTexelsSizes) {
     // R = 6: 원천 0은 5개, 원천 1은 자리 5부터.
     CHECK(split.MipToMipMaxDeltaCount() == 15 && split.MipToMipMaxDeltaIndex(1, 2) == 5 &&
           split.MipToMipMaxDeltaIndex(4, 5) == 14);
+    // 규칙 1: texel k · 64 + i → 정점 k · 63 + i(subsection 경계 정점 63은 texel 63·64 둘).
+    CHECK(small.TexelVertex(0) == 0 && small.TexelVertex(7) == 7);
+    CHECK(split.TexelVertex(0) == 0 && split.TexelVertex(63) == 63 && split.TexelVertex(64) == 63 &&
+          split.TexelVertex(65) == 64 && split.TexelVertex(127) == 126);
 
     const TerrainComponentTexels large = MakeTexels(255, 1);
     CHECK(large.ComponentTexels() == 256 && large.MipCount() == 9);

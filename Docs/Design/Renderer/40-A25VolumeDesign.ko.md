@@ -238,7 +238,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
 
 - **froxel 누수 주의(43.5f절 BW6 C4).** froxel 해상도(기본 16 px·128 slice)로 벽 너머의 빛이 새는 것은 UE와 같은 한계다. 깊이 제약(`render.volumetric_fog.grid_center_offset_from_depth`·`offset_threshold_to_accept_depth_offset`)은 첫 층만 당긴다.
 
-#### 40.5e LFV1 세부(개정 400)
+#### 40.5e LFV1 세부(개정 400, 구현 기록 개정 401)
 
 근거(UE 5.8): E/Classes/Components/LocalFogVolumeComponent.h:20–77(속성·기본값·범위), E/Private/LocalFogVolumeSceneProxy.cpp:13–40(우선순위 127 − p, 균일 scale = 최대 축 scale × 500), R/LocalFogVolumeRendering.cpp:13–168(CVar), :408–503(인스턴스 값·falloff max(·, 1) × 0.01·소멸 둘 다 0이면 뺌), :505–550(정렬 — 키 (우선순위, 중심 거리, 번호) 내림차순, 앞에서 넘친 것을 버림), :619–638(주 directional 광원 색·방향), S/LocalFogVolumes/LocalFogVolumeCommon.ush:168–435(해석 적분·내산란·합성), S/LocalFogVolumes/LocalFogVolumeTiledCulling.usf(tile 평면 컬링), S/HeightFogPixelShader.usf:179–181(fog pass 안 합성).
 
@@ -298,5 +298,19 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (4) 시작 거리가 볼륨 뒤 끝보다 먼 볼륨과 숨긴 볼륨은 효과가 없다.
     - (5) height fog를 켠 run에서 LFV 위 합성 = CPU(해석 안개 식 + LFV)다.
     - (6) `render.local_fog_volume` 0 run은 (2)처럼 LFV 없는 run과 같다.
+- **LFV1 구현 기록(개정 401).** LFV1a(cacef6cfe — 컴포넌트·actor·렌더 데이터·장면 표·view 목록·CPU tile 컬링·CPU 참조·CVar·게임 lane 전달)와 LFV1b(b8883b9a7 — 셰이더·fog pass 합성·장면 LF)로 나눠 넣었다.
+  - **스펙 정정 — 장면 LF (1).** 볼륨 A는 "반경 소멸만"이 아니라 높이 소멸 기본값 1을 그대로 둔다. 반경·높이 coverage를 곱하므로(투과율 식의 (1 − e^(−τr))(1 − e^(−τh))) 한쪽 소멸이 0이면 볼륨이 보이지 않는다. UE도 같은 식이다.
+  - **HG 위상 부호.** CPU 참조의 HG 분모를 UE 식 1 + g² + 2g·cosθ(HG(−g, ·)를 펼친 꼴)로 고쳤다. 셰이더와 볼륨 안개(VF2)는 공용 `Common/HenyeyGreenstein.rsh`의 `HenyeyGreensteinPhase`를 쓴다.
+  - **sky SH 분리.** `SkyLightingShDiffuse`를 `Lighting/SkyLightingSh.rsh`로 옮겼다. fog pass는 sky cube·GF 없이 조도 SH 텍스처만 묶는다(`localFogVolumeSkyIrradiance`). `SkyLighting.rsh`는 이 파일을 include한다.
+  - **프레임 데이터.** 인스턴스 값과 머리는 float4 buffer 하나다. 머리 네 칸은 (tile 픽셀 크기, 가로 tile 수, tile 칸 수, 인스턴스 수), (directional 색, 전역 시작 거리), (광원 쪽 방향, 0), (sky 색, 0)이다. tile 목록은 R32Uint buffer다. 둘 다 프레임마다 `UploadFloat4Buffer`·`UploadUintBuffer`로 그래프 buffer에 올린다. 볼륨이 없으면 머리만 올리고 셰이더는 인스턴스 수 0으로 건너뛴다.
+  - **sky 색은 CPU에서 곱한다.** sky 색 = sky light 색 × sky 색 배율 × sky volumetric 배율이다(sky light가 없거나 배율이 0이면 0). UE는 셰이더에서 `View.SkyLightColor`와 배율을 곱한다. 값은 같다.
+  - **buffer view 이름표.** fog pass PS가 buffer view를 처음 읽게 되어 전체 화면 PS 도우미(`FullscreenPixelType`·`OpenFullscreenPixelShader`)에 buffer view 이름표 인자를 더했다. height fog는 자원 지도와 파이프라인 `state.bindings`에 같은 표(`localFogVolumeData`·`localFogVolumeTiles`)를 쓴다. 이름표가 비어 있으면 자원 지도 만들기가 실패한다(조용히 넘어가지 않는다).
+  - **조명 없는 보기 모드.** view에 조명이 없으면(`view.lighting` 거짓 — Unlit·Wireframe 등) LFV 목록을 비운다(UE Fog show flag와 같은 조건).
+  - **UE와 다른 점(주의).** tile 컬링은 CPU이고 HZB 가림 컬링이 없다(결과 같음, 비용만 다름). 인스턴스 값은 fp32다(UE 반정밀도·묶음 — 값이 아주 조금 다를 수 있다). `heightFogOffset`은 UE처럼 범위가 없어 음수도 받는다.
+  - **시험 장면 LF(Sandbox `MaterialSceneLocalFogVolume`).**
+    - tile 크기는 32 px로 둔다(작은 self-test 창에서 볼륨 밖 tile을 여럿 만들려고). 볼륨 넷: A (4100, −1800, 0) 반경 1000, B (6100, −400, 0) 반경 1500·높이 소멸 2·falloff 500·발광·albedo, C 숨김, D 시작 거리 10000 cm(볼륨 뒤 끝보다 멀다).
+    - run 넷: 기본, `render.local_fog_volume` 0, 우선순위 바꿈, height fog 켬.
+    - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software), 같은 값: 볼륨 A 0.2139, A·B 겹침 파랑 0.2200(CPU 0.2200), 우선순위 바꿈 0.2927(CPU 0.2929), 볼륨 밖 tile 37개(LFV 없는 run과 byte 같음), height fog 켬 0.2139.
+  - **D3D11 첫 컴파일 시간(주의).** 쿠킹 캐시를 비운 뒤 D3D11 self-test는 런타임 셰이더 컴파일(FXC)이 25분 제한을 두 번 넘겼다. 원인은 교착이 아니다. `DeferredLightingPixel` 같은 큰 job이 worker 하나에 몰려 차례로 돌았다(단독 FXC /O3 44초, 나머지 worker 9개는 대기). 캐시가 찬 뒤 실행은 255초에 PASS했다. 작업 분배는 셰이더 컴파일 시간 단축 과제로 넘긴다.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)

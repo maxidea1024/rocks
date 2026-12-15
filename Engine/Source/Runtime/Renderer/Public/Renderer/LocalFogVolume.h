@@ -8,6 +8,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
+#include <ShaderCore/ShaderParameterTypes.h>
 
 // 지역 안개 볼륨의 view 목록·tile 컬링·CPU 참조다(Docs/Design/Renderer 40.5e절 LFV1 — UE
 // LocalFogVolumeRendering.cpp·LocalFogVolumeCommon.ush). 셰이더(/Engine/Private/Fog/
@@ -34,8 +35,12 @@ inline constexpr uint32 LocalFogVolumeMaxTileMaxInstanceCount = 256;
 // height falloff의 안전 하한과 UI 배율(UE SafeFalloffThreshold 1·FalloffScaleUI 0.01)이다.
 inline constexpr double LocalFogVolumeSafeFalloff = 1.0;
 inline constexpr double LocalFogVolumeFalloffScale = 0.01;
-// 셰이더 인스턴스 값의 float4 수다(PackLocalFogVolumeInstance).
+// 셰이더 인스턴스 값의 float4 수와 머리 float4 수다(PackLocalFogVolumeData).
 inline constexpr uint32 LocalFogVolumeInstanceFloat4Count = 7;
+inline constexpr uint32 LocalFogVolumeHeaderFloat4Count = 4;
+// 하늘 픽셀의 광선 깊이(cm — UE splat의 DeviceZ 하한처럼 모든 볼륨 너머, 셰이더
+// HeightFogLocalFogVolumeSkyDistance와 같다)다.
+inline constexpr double LocalFogVolumeSkyDistance = 1.0e13;
 
 // 설정(render.local_fog_volume.*)이다.
 struct LocalFogVolumeSettings {
@@ -130,6 +135,15 @@ struct LocalFogVolumeSample {
 ROCKS_RENDERER_API LocalFogVolumeSample EvaluateLocalFogVolume(
     const LocalFogVolumeInstance& instance, const Vec3d& rayDirection, double depthDistance,
     double globalStartDistance, const LocalFogVolumeLighting& lighting) noexcept;
+
+// 안개 pass의 볼륨 buffer 값이다(Fog/LocalFogVolumeCommon.rsh 머리 + 볼륨마다 일곱): 0 (tile px,
+// tile 가로 수, tile 칸 수, 볼륨 수), 1 (directional 색, 전역 시작 거리), 2 (directional 방향 —
+// 광원 쪽, 0), 3 (sky 색 × volumetric 배율, 0)이다. lighting.sky는 쓰지 않는다(셰이더가 SH로 계산).
+// 오류: 할당 실패.
+ROCKS_RENDERER_API Result<void> PackLocalFogVolumeData(const LocalFogVolumeView& view,
+                                                       const LocalFogVolumeLighting& lighting,
+                                                       const Vec3d& skyColor,
+                                                       Array<shader::ShaderFloat4>& out) noexcept;
 
 // 볼륨들을 뒤 → 앞 순서로 합성한다(L = L·Tᵢ + Lᵢ, T = T·Tᵢ — UE GetLFVContribution).
 ROCKS_RENDERER_API LocalFogVolumeSample EvaluateLocalFogVolumes(

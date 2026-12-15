@@ -114,9 +114,11 @@ Result<graphics::PipelineHandle> CreateCullingPipeline(ShaderSet& shaders, Pipel
     return pipeline;
 }
 
-Result<GraphBufferView> UploadFloat4View(RenderGraph& graph,
-                                         Span<const shader::ShaderFloat4> values,
-                                         const char* name) noexcept {
+} // namespace
+
+Result<GraphBufferView> UploadFloat4Buffer(RenderGraph& graph,
+                                           Span<const shader::ShaderFloat4> values,
+                                           const char* name) noexcept {
     graphics::BufferDesc desc;
     desc.size = values.Size() * sizeof(shader::ShaderFloat4);
     desc.usage = graphics::BufferUsage::ShaderRead;
@@ -136,8 +138,6 @@ Result<GraphBufferView> UploadFloat4View(RenderGraph& graph,
     viewDesc.format = graphics::PixelFormat::RGBA32Float;
     return graph.CreateBufferView(buffer.Value(), viewDesc);
 }
-
-} // namespace
 
 Result<GraphBufferView> UploadUintBuffer(RenderGraph& graph, Span<const uint32> values,
                                          const char* name) noexcept {
@@ -225,7 +225,7 @@ Result<void> AddInstanceCullPass(RenderGraph& graph, const InstanceCullingPipeli
         return Result<void>::Success();
     }
 
-    auto view = UploadFloat4View(graph, viewRows, "InstanceCullView");
+    auto view = UploadFloat4Buffer(graph, viewRows, "InstanceCullView");
     if (!view) {
         return Result<void>::Failure(view.Error());
     }
