@@ -4,6 +4,7 @@
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSizing.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
 
 #include "../TerrainLog.h"
 
@@ -168,7 +169,26 @@ Result<void> TerrainComponent::OnRegister() noexcept {
     }
 #endif
 
-    return PrimitiveComponent::OnRegister();
+    auto registered = PrimitiveComponent::OnRegister();
+    if (!registered) {
+        return registered;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->RegisterComponent(*this);
+    }
+
+    return registered;
+}
+
+void TerrainComponent::OnUnregister() noexcept {
+    if (HasWorld()) {
+        if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+            subsystem->UnregisterComponent(*this);
+        }
+    }
+
+    PrimitiveComponent::OnUnregister();
 }
 
 #if ROCKS_WITH_EDITOR_DATA

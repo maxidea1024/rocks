@@ -119,7 +119,12 @@ public:
 #endif
 
 protected:
+    // 등록 규칙(위)을 지난 뒤 기반 등록을 하고, 주인 proxy가 World 지형 색인에 들어 있으면 칸 표에
+    // 넣는다(Docs/Design/Terrain 2.7절 TN2c1 — UE RegisterActorComponent).
     Result<void> OnRegister() noexcept override;
+
+    // 지형 색인 칸 표에서 빼고 기반 해제를 한다(UE UnregisterActorComponent).
+    void OnUnregister() noexcept override;
 
 private:
     // 리플렉션 선언은 조건 블록에 둘 수 없으므로(RMC2501) 자리는 모든 빌드에 있다. 넣고 읽는 API가
