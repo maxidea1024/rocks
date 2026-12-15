@@ -155,7 +155,9 @@ struct SolverTestDirect {
 
         lod.Value()->offset = 0;
         lod.Value()->count = count;
-        return true;
+        // 압력 배열은 AddCloth처럼 잡는다(삼각형이 없어 요소 힘은 0개, 입자 가속도는 count개).
+        const ClothSimMesh mesh(allocator);
+        return static_cast<bool>(cloth_solver::BuildLodPressure(*lod.Value(), mesh));
     }
 
     ClothSolverState state;

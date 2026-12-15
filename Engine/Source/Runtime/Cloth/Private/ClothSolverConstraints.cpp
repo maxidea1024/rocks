@@ -717,7 +717,11 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
     }
 
     // 9.6절: tether·최대 거리·backstop·anim drive다.
-    return BuildLodAttachments(lod, config, mesh);
+    if (auto attached = BuildLodAttachments(lod, config, mesh); !attached) {
+        return attached;
+    }
+
+    return BuildLodPressure(lod, mesh);
 }
 
 void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value, float dt,

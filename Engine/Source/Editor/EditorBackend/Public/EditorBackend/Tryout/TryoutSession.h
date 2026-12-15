@@ -133,6 +133,27 @@ public:
         return engine_.Get();
     }
 
+    // 세션 Engine의 Engine Subsystem을 키로 찾는다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절
+    // f-D4 — 셸이 저장 compile 뒤 ScriptGameSubsystem::ReloadProgram을 부를 때). 셸 프레임
+    // 경계(RunFrame 밖)에서, Tryout 설정 문맥 묶음 안에서 부른다. 오류: Running이 아님
+    // WrongContext(시작 전·끝남·끝내는 중), RunFrame 안 Busy(호출 순서 오류 — STD180 4), 그 키의
+    // Subsystem 없음 NotFound.
+    //
+    // 사용 예:
+    //   auto script = session.FindEngineSubsystem<ScriptGameSubsystem>();
+    //   if (script) { (void)script.Value()->ReloadProgram(); }
+    Result<EngineSubsystem*> FindEngineSubsystem(SubsystemKey key) const noexcept;
+
+    template <class T>
+    Result<T*> FindEngineSubsystem() const noexcept {
+        auto found = FindEngineSubsystem(SubsystemKeyOf<T>());
+        if (!found) {
+            return Result<T*>::Failure(found.Error());
+        }
+
+        return Result<T*>::Success(static_cast<T*>(found.Value()));
+    }
+
     // 편입 결과다(Start가 성공한 뒤 의미가 있다).
     const TryoutLevelAdoption& Adoption() const noexcept {
         return adoption_;
