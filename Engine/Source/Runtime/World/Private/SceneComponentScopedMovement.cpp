@@ -67,16 +67,6 @@ bool SceneComponent::WorldTransformDiffers(const Transform& initial) const noexc
            !NearScopedVector(now.scale, initial.scale);
 }
 
-void SceneComponent::BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept {
-    location = bodyReferenceLocation_;
-    rotation = bodyReferenceRotation_;
-}
-
-void SceneComponent::RecordBodyReferencePose() noexcept {
-    bodyReferenceLocation_ = WorldLocation();
-    bodyReferenceRotation_ = WorldQuaternion();
-}
-
 bool SceneComponent::ScopedMovementMatches(usize depth, uint64 serial) const noexcept {
     return depth != 0 && depth <= scopedMovements_.Size() &&
            scopedMovements_[depth - 1].serial == serial;

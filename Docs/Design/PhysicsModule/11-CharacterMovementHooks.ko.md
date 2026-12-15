@@ -11,7 +11,7 @@ UE 경로 약어: `PC` = `E/Private/Components/PrimitiveComponent.cpp`, `PCP` = 
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | PH12a | 컴포넌트 대상 질의(11.2절): `LineTraceComponent`·`SweepComponent`·`OverlapComponent`·충돌까지 거리, `ComputePenetration`의 부분 원소, 캐릭터 이동 밀어내기의 해석 trace를 바꿈 | 11.2.7절 시험 — 2026-12-15 구현(개정 107), 리뷰 반영(개정 108) |
-| PH12b | 묶은 이동 갱신(11.3절 — UE `FScopedMovementUpdate`), 캐릭터 이동 범위·`StepUp` 되돌리기, 발사체 범위 설정 | 11.3.8절 시험 — 2026-12-15 구현(개정 110), 리뷰 반영(개정 113) |
+| PH12b | 묶은 이동 갱신(11.3절 — UE `FScopedMovementUpdate`), 캐릭터 이동 범위·`StepUp` 되돌리기, 발사체 범위 설정 | 11.3.8절 시험 — 2026-12-15 구현(개정 110), 리뷰 반영(개정 113·114) |
 | PH12c | base 무시 이동(UE `MOVECOMP_IgnoreBases`·`IsBasedOnActor`), `ComponentOverlapComponent`, sweep hit 배열 재사용(11.4절) | 11.4.4절 시험 — 2026-12-15 구현(개정 112), 리뷰 반영(개정 113) |
 
 ## 11.2 PH12a 컴포넌트 대상 질의
@@ -131,7 +131,7 @@ Rocks 월드 행렬은 lazy 계산이라(부착 자손까지 dirty 표시) 범�
 
 미루지 않는 것: `OnMoveCompleted`(skeletal 순간이동 통지 — 9.5절 10)는 지금처럼 `MoveComponent` 끝에서 이동마다 바로 부른다(UE `USkeletalMeshComponent::MoveComponentImpl`이 `Super` 성공 뒤 바로 `OnSkelMeshPhysicsTeleported.Broadcast` — `SkeletalMeshComponent.cpp:5350–5357`, 범위와 무관하다).
 
-skeletal body별 컴포넌트 질의(`PoseBodyForQuery` — 9.9.2절)는 body 자세를 컴포넌트 자세 기준 상대로 바꾼다. 범위 안에서는 body가 옛 자세이므로 기준도 body에 마지막으로 전한 컴포넌트 월드 위치·회전을 쓴다 — 지금 컴포넌트 자세를 쓰면 범위 안 이동량만큼 어긋난다(UE는 형상을 Start에 그대로 둬 이 문제가 없다 — `WorldCollision.cpp:505–560`). 기준(`SceneComponent::BodyReferencePose`)은 컴포넌트가 기록한 값이다: `PropagateTransformUpdated`가 `OnTransformUpdated`를 부르기 직전(파생 재정의가 base를 부르지 않아도 기록된다)과 body를 만들 때(Primitive body·skeletal 뼈 body) 그때의 월드 위치·회전을 적는다. 그래서 범위 안에서 body를 다시 만들었거나(새 body는 지금 자세다) 범위가 부착 조상에만 열려 있어도(자기 통지가 미뤄져 기록도 옛 값이다) 기준이 body와 맞는다(개정 110의 "가장 바깥 범위 시작 값·자기 범위만" 규칙은 두 경우에 어긋났다 — PH12b 리뷰).
+skeletal body별 컴포넌트 질의(`PoseBodyForQuery` — 9.9.2절)는 body 자세를 컴포넌트 자세 기준 상대로 바꾼다. 범위 안에서는 body가 옛 자세이므로 기준도 body에 마지막으로 전한 컴포넌트 월드 위치·회전을 쓴다 — 지금 컴포넌트 자세를 쓰면 범위 안 이동량만큼 어긋난다(UE는 형상을 Start에 그대로 둬 이 문제가 없다 — `WorldCollision.cpp:505–560`). 기준(`PrimitiveComponent::BodyReferencePose` — body별 질의를 하는 컴포넌트가 재정의, 기본은 지금 월드 자세)은 컴포넌트와 body를 마지막으로 맞춘 때의 컴포넌트 월드 위치·회전이다. skeletal은 셋에서 적는다: 뼈 body를 만들 때(`CreateArticulated`), 뼈 자세를 body에 넘길 때(`PushBonesToBodies` — 바로 갱신·미룬 반영 모두, body를 하나라도 옮겼을 때만), 컴포넌트가 루트 body를 따라 옮겨졌을 때(`SyncComponentToRootBody`). 그래서 범위 안에서 body를 다시 만들었거나(새 body는 지금 자세다) 범위가 부착 조상에만 열려 있어도(통지가 미뤄져 넘기지 않았다) 기준이 body와 맞고, 통지가 body에 넘기지 않는 경우 — `MoveOptions::skipPhysicsMove`, 물리 단계까지 미룬 kinematic 갱신(`deferKinematicBoneUpdate`·PhysicsOnly — 9.9.6절), `KinematicBonesUpdateToPhysics::SkipAllBones` — 에도 기준은 body가 받은 마지막 자세 그대로다(개정 110의 "가장 바깥 범위 시작 값·자기 범위만" 규칙과 개정 113의 "통지 때 적기"는 이 경우들에 어긋났다 — PH12b 리뷰·개정 113 리뷰). 시뮬레이션 body는 넘기지 않으므로 그 상대 자세는 마지막 맞춤 기준의 물리 결과다(UE는 지금 컴포넌트 자세 기준이다). 기준은 skeletal만 갖는다(모든 SceneComponent가 값을 갖지 않는다).
 
 미룬 목록은 범위가 아니라 `PrimitiveComponent`가 갖고, 범위 기록은 시작 때의 목록 길이를 기억한다 — 안쪽 범위의 `RevertMove`는 자기 몫만 자른다(LIFO라 정확하다). 목록 할당이 실패하면 겹침은 끝의 전체 갱신이 다시 찾지만 지나치기만 한 겹침의 시작·끝은 잃으므로 Warning `ScopedOverlapDropped`를(7.1.11절과 같은 한계), hit는 잃으므로 Warning `ScopedBlockingHitDropped`를 남긴다.
 
@@ -176,7 +176,7 @@ UE `RevertMove`: 범위 몫 겹침·hit를 버리고, transform이 바뀌었으�
 6. teleport: 범위 안 `TeleportPhysics` 이동이 있으면 끝의 body 이동이 teleport다(속도를 만들지 않는다 — kinematic body 속도로 본다). ResetPhysics와 TeleportPhysics가 섞이면 큰 쪽이다. skeletal 순간이동 통지(`physicsTeleported`)는 범위 안에서도 이동마다 바로 나온다.
 7. null·옛 handle 범위는 아무것도 하지 않고, SceneComponent가 아닌 객체 handle은 Error다. 범위 중 컴포넌트가 파괴되면 끝에서 아무것도 하지 않고 진단도 없으며, 그 뒤 다른 컴포넌트에 새 범위를 열면 정상이다. 파괴가 기록을 비운 뒤 같은 컴포넌트에 같은 깊이로 새 범위가 열리면(정리 중 `OnDetachingFromParent` hook — 범위 안에서 프레임 정리가 돌 때) 옛 범위의 `HasMoved`·`GetTeleport`·`RevertMove`·끝은 새 범위 기록을 건드리지 않는다(범위 번호 — 11.3.2절).
 8. 회전만 바꾼 이동은 전파·겹침 갱신, 갔다가 제자리로 온 이동은 전파 없이 겹침 갱신만이다. Primitive가 아닌 SceneComponent 범위는 끝에서 자식 겹침을 갱신한다. 내비 Moved 통지는 끝에서 한 번이다.
-9. skeletal body별 컴포넌트 sweep은 범위 안에서도 body 실제 자리로 쓸린다(기록한 기준 자세 — 11.3.3절). 범위가 부착 부모에만 열려 움직여도, 범위 안에서 body를 다시 만들어도 같다.
+9. skeletal body별 컴포넌트 sweep은 범위 안에서도 body 실제 자리로 쓸린다(기록한 기준 자세 — 11.3.3절). 범위가 부착 부모에만 열려 움직여도, 범위 안에서 body를 다시 만들어도 같다. 범위 밖에서 `skipPhysicsMove`로 옮겨 body가 따라가지 않았을 때도 body는 컴포넌트와 마지막으로 맞춘 상대 자세로 쓸린다(따라가지 않은 이동량만큼 어긋나지 않는다).
 10. 미룬 hit 목록 할당 실패는 Warning `ScopedBlockingHitDropped`다(시험 allocator로 실패를 주입할 수 있을 때 — 지금 World 시험 고정 장치는 컴포넌트 allocator에 실패를 넣을 수 없어 시험하지 않는다).
 11. `ProjectileMovementComponent::simulationUseScopedMovement`: 참이면 시뮬레이션 반복의 알림이 끝에서 한 번이다.
 12. 끝 전파 중 재진입: 자식 컴포넌트의 `OnTransformUpdated` hook이 끝 전파 중에 부모(범위 컴포넌트)에 움직이지 않는 범위를 열었다 닫아도, 지나가며 겹친 표적의 시작·끝 알림과 막는 hit 알림은 각각 한 번이다(11.3.5절).
