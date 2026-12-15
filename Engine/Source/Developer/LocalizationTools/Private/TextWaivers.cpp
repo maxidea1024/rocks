@@ -62,44 +62,6 @@ bool WaiverHexValue(char c, uint64& digit) noexcept {
     return false;
 }
 
-// 소문자 16진수 16자를 revision으로 읽는다.
-bool WaiverParseRevision(StringView text, uint64& out) noexcept {
-    if (text.ByteCount() != TextWaiverRevisionChars) {
-        return false;
-    }
-
-    uint64 value = 0;
-    for (const char c : text) {
-        uint64 digit = 0;
-        if (!WaiverHexValue(c, digit)) {
-            return false;
-        }
-
-        value = (value << WaiverHexDigitBits) | digit;
-    }
-
-    out = value;
-    return true;
-}
-
-// 소문자 16진수 8자를 확정 해시로 읽는다.
-bool WaiverParseTranslation(StringView text, TextAcceptance& out) noexcept {
-    if (text.ByteCount() != TextAcceptanceHashChars) {
-        return false;
-    }
-
-    for (usize index = 0; index < TextAcceptanceHashChars; ++index) {
-        uint64 digit = 0;
-        if (!WaiverHexValue(text.Data()[index], digit)) {
-            return false;
-        }
-
-        out.hex[index] = text.Data()[index];
-    }
-
-    return true;
-}
-
 // 키와 종류를 읽은 승인 항목이다. usable이 거짓이면 진단을 이미 냈고 두 자리 판정에만 든다.
 struct WaiverItem {
     TextWaiver waiver;
@@ -442,13 +404,13 @@ private:
             if (field == WaiverRevisionField) {
                 revisionSeen = true;
                 if (!fieldValue.IsString() ||
-                    !WaiverParseRevision(fieldValue.GetString(), item.waiver.sourceRevision)) {
+                    !ParseTextWaiverRevision(fieldValue.GetString(), item.waiver.sourceRevision)) {
                     problem = "needs 'sourceRevision' as 16 lowercase hexadecimal digits";
                 }
             } else if (field == WaiverTranslationField) {
                 translationSeen = true;
                 if (!fieldValue.IsString() ||
-                    !WaiverParseTranslation(fieldValue.GetString(), item.waiver.translation)) {
+                    !ParseTextAcceptance(fieldValue.GetString(), item.waiver.translation)) {
                     problem = "needs 'translation' as 8 lowercase hexadecimal digits";
                 }
             } else if (field == WaiverReasonField) {
@@ -552,6 +514,42 @@ private:
 };
 
 } // namespace
+
+bool ParseTextWaiverRevision(StringView text, uint64& out) noexcept {
+    if (text.ByteCount() != TextWaiverRevisionChars) {
+        return false;
+    }
+
+    uint64 value = 0;
+    for (const char c : text) {
+        uint64 digit = 0;
+        if (!WaiverHexValue(c, digit)) {
+            return false;
+        }
+
+        value = (value << WaiverHexDigitBits) | digit;
+    }
+
+    out = value;
+    return true;
+}
+
+bool ParseTextAcceptance(StringView text, TextAcceptance& out) noexcept {
+    if (text.ByteCount() != TextAcceptanceHashChars) {
+        return false;
+    }
+
+    for (usize index = 0; index < TextAcceptanceHashChars; ++index) {
+        uint64 digit = 0;
+        if (!WaiverHexValue(text.Data()[index], digit)) {
+            return false;
+        }
+
+        out.hex[index] = text.Data()[index];
+    }
+
+    return true;
+}
 
 TextWaiverRevision FormatTextWaiverRevision(uint64 revision) noexcept {
     TextWaiverRevision text;
