@@ -36,33 +36,12 @@ constexpr float CodeMapNewIn = 4.0f;
 constexpr float CodeMapModuleAccel = 3.0f;
 constexpr float CodeMapLinkedValue = 6.0f;
 
-// 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그
-// 맵 출력이 먼저).
-Guid CodeMapNode(ScriptEnv& env, ScriptDoc& doc, StringView code, StringView type,
-                 StringView mapPin, bool expression = false, StringView outMapPin = {}) noexcept {
-    PlumeCustomCodeNodeProperties properties(env.allocator);
-    Need(properties.code.TryAssign(code).IsOk(), "code text failed");
-    properties.expression = expression;
-    if (mapPin.IsEmpty()) {
-        env.Pins(properties.inputs, {});
-    } else {
-        env.Pins(properties.inputs, {{mapPin, "parameterMap"}});
-    }
-
-    if (outMapPin.IsEmpty()) {
-        env.Pins(properties.outputs, {{"Out", type}});
-    } else {
-        env.Pins(properties.outputs, {{outMapPin, "parameterMap"}, {"Out", type}});
-    }
-    return doc.Add(PlumeNodeKind::CustomCode, properties);
-}
-
 // map → 코드 노드 → set(Particles.Out ← Out, Source ← map) → 갱신 출력이다.
 PlumeCompiledScript CodeMapCompile(ScriptEnv& env, StringView code, StringView type,
                                    StringView mapPin = "Map", bool expression = false) noexcept {
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    const Guid node = CodeMapNode(env, doc, code, type, mapPin, expression);
+    const Guid node = ScriptCodeNode(env, doc, code, type, mapPin, expression);
     if (!mapPin.IsEmpty()) {
         doc.Connect(map, "Output", node, mapPin);
     }
@@ -204,7 +183,7 @@ bool CodeMapSameBytes(const Array<uint8>& left, const Array<uint8>& right) noexc
 Guid CodeMapOrderOutput(ScriptEnv& env, ScriptDoc& doc, Guid map, StringView code, Guid other,
                         StringView otherPin, StringView otherType, bool codeFirst, Guid& codeNode,
                         PlumeScriptRole role = PlumeScriptRole::ParticleUpdate) noexcept {
-    codeNode = CodeMapNode(env, doc, code, "float", "Map");
+    codeNode = ScriptCodeNode(env, doc, code, "float", "Map");
     doc.Connect(map, "Output", codeNode, "Map");
     const Guid set = codeFirst
                          ? doc.MapSet({{"Particles.Out", "float"}, {"Particles.Other", otherType}})
@@ -232,7 +211,7 @@ CodeMapCompileDoc(ScriptDoc& doc, Guid output, Span<const PlumeStaticValue> stat
 // → 갱신 출력. 코드 노드 id는 codeNode다.
 Guid CodeMapWriteOutput(ScriptEnv& env, ScriptDoc& doc, Guid map, StringView code,
                         Guid& codeNode) noexcept {
-    codeNode = CodeMapNode(env, doc, code, "float", "Map", false, "MapOut");
+    codeNode = ScriptCodeNode(env, doc, code, "float", "Map", false, "MapOut");
     doc.Connect(map, "Output", codeNode, "Map");
     const Guid set = doc.MapSet({{"Particles.Out", "float"}});
     const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
@@ -300,7 +279,7 @@ PlumeCompiledScript CodeMapWriteKnownCompile(ScriptEnv& env, StringView code, St
                                              StringView type) noexcept {
     ScriptDoc doc(env);
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
-    const Guid node = CodeMapNode(env, doc, code, "float", "Map", false, "MapOut");
+    const Guid node = ScriptCodeNode(env, doc, code, "float", "Map", false, "MapOut");
     doc.Connect(map, "Output", node, "Map");
     const Guid get = doc.MapGet({{name, type}});
     doc.Connect(node, "MapOut", get, "Source");
@@ -377,7 +356,7 @@ TEST(PlumeCompiler_CodeMapReadsChainAndGathered) {
         const Guid first = doc.MapSet({{"Local.Foo", "float"}});
         doc.Connect(map, "Output", first, "Source");
         doc.Connect(seed, "Output", first, "Local.Foo");
-        const Guid node = CodeMapNode(env, doc, "Out = Local.Foo + 1;", "float", "Map");
+        const Guid node = ScriptCodeNode(env, doc, "Out = Local.Foo + 1;", "float", "Map");
         doc.Connect(first, "Dest", node, "Map");
         const Guid set = doc.MapSet({{"Particles.Out", "float"}});
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
@@ -401,7 +380,7 @@ TEST(PlumeCompiler_CodeMapReadsChainAndGathered) {
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid get = doc.MapGet({{"User.Speed", "float"}});
         doc.Connect(map, "Output", get, "Source");
-        const Guid node = CodeMapNode(env, doc, "Out = User.Speed * 2;", "float", "Map");
+        const Guid node = ScriptCodeNode(env, doc, "Out = User.Speed * 2;", "float", "Map");
         doc.Connect(map, "Output", node, "Map");
         const Guid set =
             codeFirst ? doc.MapSet({{"Particles.Out", "float"}, {"Particles.Other", "float"}})
@@ -592,7 +571,7 @@ TEST(PlumeCompiler_CodeMapReadCollectsAgain) {
         ScriptDoc doc(env);
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid seed = doc.Input("User.Seed", "float", PlumeInputUsage::Parameter);
-        const Guid node = CodeMapNode(env, doc, "Out = Particles.New + 1;", "float", "Map");
+        const Guid node = ScriptCodeNode(env, doc, "Out = Particles.New + 1;", "float", "Map");
         doc.Connect(map, "Output", node, "Map");
         const Guid writeNew = doc.MapSet({{"Particles.New", "float"}});
         const Guid writeOut = doc.MapSet({{"Particles.Out", "float"}});
@@ -625,7 +604,7 @@ TEST(PlumeCompiler_CodeMapReadCollectsAgain) {
         const Guid writeLocal = doc.MapSet({{"Local.W", "float"}});
         doc.Connect(map, "Output", writeLocal, "Source");
         doc.Connect(seed, "Output", writeLocal, "Local.W");
-        const Guid node = CodeMapNode(env, doc, "Out = Local.W + 1;", "float", "Map");
+        const Guid node = ScriptCodeNode(env, doc, "Out = Local.W + 1;", "float", "Map");
         doc.Connect(map, "Output", node, "Map");
         const Guid set = doc.MapSet({{"Particles.Out", "float"}});
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
@@ -750,8 +729,8 @@ TEST(PlumeCompiler_CodeMapWrites) {
     {
         ScriptEnv env;
         ScriptDoc doc(env);
-        const Guid node = CodeMapNode(env, doc, "Particles.Age = 2; Out = Particles.Age;", "float",
-                                      "", false, "MapOut");
+        const Guid node = ScriptCodeNode(env, doc, "Particles.Age = 2; Out = Particles.Age;",
+                                         "float", "", false, "MapOut");
         const Guid set = doc.MapSet({{"Particles.Out", "float"}});
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
         doc.Connect(node, "MapOut", set, "Source");
@@ -774,7 +753,7 @@ TEST(PlumeCompiler_CodeMapWrites) {
         const Guid before = doc.MapSet({{"Local.W", "float"}});
         doc.SetValue(before, "Local.W", FloatBytes({CodeMapLocalDefault}));
         doc.Connect(map, "Output", before, "Source");
-        const Guid node = CodeMapNode(env, doc, "Out = 1;", "float", "Map", false, "MapOut");
+        const Guid node = ScriptCodeNode(env, doc, "Out = 1;", "float", "Map", false, "MapOut");
         doc.Connect(before, "Dest", node, "Map");
         const Guid get = doc.MapGet({{"Local.W", "float"}});
         doc.Connect(node, "MapOut", get, "Source");
@@ -796,7 +775,7 @@ TEST(PlumeCompiler_CodeMapWrites) {
         ScriptDoc doc(env);
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid node =
-            CodeMapNode(env, doc, "Local.W = 6.0; Out = 0;", "float", "Map", false, "MapOut");
+            ScriptCodeNode(env, doc, "Local.W = 6.0; Out = 0;", "float", "Map", false, "MapOut");
         doc.Connect(map, "Output", node, "Map");
         const Guid get = doc.MapGet({{"Local.W", "float"}});
         doc.Connect(node, "MapOut", get, "Source");
@@ -819,7 +798,7 @@ TEST(PlumeCompiler_CodeMapModuleAlias) {
     ScriptEnv env;
     ScriptDoc callee(env);
     const ModuleShell shell = MakeModuleShell(callee);
-    const Guid code = CodeMapNode(
+    const Guid code = ScriptCodeNode(
         env, callee, "Module.T = Module.Accel * 2; Local.Module.U = Module.T + 1; Out = 0;",
         "float", "Map", false, "MapOut");
     callee.Connect(shell.map, "Output", code, "Map");
@@ -858,8 +837,8 @@ TEST(PlumeCompiler_CodeMapModuleAliasBranch) {
     ScriptDoc callee(env);
     const ModuleShell shell = MakeModuleShell(callee);
     const Guid code =
-        CodeMapNode(env, callee, "if (Module.Accel > 0) Module.T = Module.Accel * 2; Out = 0;",
-                    "float", "Map", false, "MapOut");
+        ScriptCodeNode(env, callee, "if (Module.Accel > 0) Module.T = Module.Accel * 2; Out = 0;",
+                       "float", "Map", false, "MapOut");
     callee.Connect(shell.map, "Output", code, "Map");
     callee.Connect(code, "MapOut", shell.output, "Source");
     ScriptLibrary scripts;
@@ -934,7 +913,7 @@ TEST(PlumeCompiler_CodeMapWriteErrors) {
         doc.Connect(map, "Output", before, "Source");
         doc.Connect(get, "Module.Mode", before, "Local.Mode");
         const Guid writer =
-            CodeMapNode(env, doc, "Module.Mode = 1; Out = 0;", "float", "Map", false, "MapOut");
+            ScriptCodeNode(env, doc, "Module.Mode = 1; Out = 0;", "float", "Map", false, "MapOut");
         doc.Connect(before, "Dest", writer, "Map");
         const Guid set = doc.MapSet({{"Particles.Out", "float"}});
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);

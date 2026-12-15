@@ -240,6 +240,13 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         // 유지 자원 필드 쓰기가 저장 전에 실패하면 새 자원(우변 — 고정되지 않은 임시 레지스터)을
         // 멈춘다(누수 방지 — LC6d1 리뷰 B4). keep은 필드에 이미 같은 값이 있는 경우다.
         const VmLinkedModule::LocalField& local = link_->localFields_[DecodeAx(extra)];
+        // Sparks 클래스 필드의 클래스를 가진 링크다(다른 모듈 필드는 LinkImports가 푼 대상 —
+        // EI6e4 e4-D4). 대상을 다시 링크했으면 계약 위반이다(함수 import의 CALL과 같다).
+        const VmLinkedModule* owner = link_->FieldOwner(DecodeAx(extra));
+        if (local.classIndex != NoBytecodeIndex && owner == nullptr) {
+            return VmFaultKind::ContractViolation;
+        }
+
         // 캡처의 component 초안(ScriptRuntime 12절 EI2f9 f9-D3): 쓰기는 host를 부르지 않고 초안에
         // 기록한다. 초안 읽기는 계약 위반이다.
         if (session_ != nullptr && session_->capture_ != nullptr) {
@@ -263,7 +270,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         };
         // reload 기본값 계산(SparksReload 5절)은 임시 저장소를 쓰므로 host 객체를 보지 않는다.
         const bool staging = session_ != nullptr && local.classIndex != NoBytecodeIndex &&
-                             session_->IsStaging(*link_, local.classIndex);
+                             session_->IsStaging(*owner, local.classIndex);
         if (!staging && HostCallsBlocked()) {
             dropNew(0);
             return VmFaultKind::ContractViolation; // 캡처는 임시 저장소 필드만(9절)
@@ -274,14 +281,14 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             return VmFaultKind::ContractViolation; // 꺼낸 참조에만 낸다(6.2절)
         }
 
-        // 같은 모듈 Sparks 클래스 필드: session instance 저장소(SparksRuntime 2.2절).
+        // Sparks 클래스 필드: session instance 저장소(SparksRuntime 2.2절).
         if (local.classIndex != NoBytecodeIndex) {
             uint64* values = nullptr;
             VmBuffer** buffers = nullptr;
             uint32 instance = NoBytecodeIndex;
             uint32 where = 0;
             if (session_ == nullptr ||
-                !session_->FieldSlots(object, *link_, local.classIndex, bank, local.offset, c,
+                !session_->FieldSlots(object, *owner, local.classIndex, bank, local.offset, c,
                                       values, buffers, instance, where)) {
                 dropNew(0);
                 return VmFaultKind::ContractViolation;
@@ -361,7 +368,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             }
 
             if (changed) {
-                host->OnFieldWritten(object, *link_, local.classIndex, local.field);
+                host->OnFieldWritten(object, *owner, local.classIndex, local.field);
             }
 
             return VmFaultKind::None;

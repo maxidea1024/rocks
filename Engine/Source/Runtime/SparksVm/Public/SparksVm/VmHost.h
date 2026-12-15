@@ -311,7 +311,8 @@ public:
         return host_;
     }
 
-    // 다른 모듈 함수 참조를 모두 풀었는지다(LinkImports — 6.5절). 풀기 전에는 Call이 거부한다.
+    // 다른 모듈 함수·Sparks 필드 참조를 모두 풀었는지다(LinkImports — 6.5절, ScriptRuntime 34장
+    // 32.92절 EI6e4). 풀기 전에는 Call이 거부한다.
     bool ImportsLinked() const noexcept {
         return importsLinked_;
     }
@@ -338,15 +339,18 @@ private:
                                                        Span<const VmLinkedModule* const> targets,
                                                        StringBuilderBase& reason) noexcept;
 
-    // 다른 모듈 함수 참조의 대상이다(참조 번호별 — ImportedFunction이 아니면 비었다). generation은
-    // 푼 때의 대상 링크 세대다: 대상을 다시 링크하면 세대가 바뀌어 CALL이 ContractViolation이다.
+    // 다른 모듈 함수·Sparks 필드 참조의 대상이다(참조 번호별 — ImportedFunction이나 `<경로>:`
+    // Field가 아니면 비었다, Field면 function이 NoBytecodeIndex — EI6e4). generation은 푼 때의 대상
+    // 링크 세대다: 대상을 다시 링크하면 세대가 바뀌어 CALL·필드 명령이 ContractViolation이다.
     struct Import {
         const VmLinkedModule* module = nullptr;
         uint32 function = NoBytecodeIndex;
         uint64 generation = 0;
     };
 
-    // 같은 모듈 Sparks 클래스 필드 참조의 로컬 묶음이다(SparksRuntime 2.2절 — host에 묻지 않는다).
+    // Sparks 클래스 필드 참조의 로컬 묶음이다(SparksRuntime 2.2절 — host에 묻지 않는다). 같은
+    // 모듈 필드는 이 모듈의 클래스, 다른 모듈 필드(`<경로>:Class.Field` — EI6e4)는 imports_[ref]
+    // 모듈의 클래스다(FieldOwner).
     struct LocalField {
         uint32 classIndex = NoBytecodeIndex; // NoIndex면 로컬 필드가 아니다
         uint8 bank = 0;
@@ -364,6 +368,16 @@ private:
         uint8 returnSlots = 0;
         bool valid = false;
     };
+
+    // ref(classIndex가 있는 LocalField)의 클래스를 가진 링크다: 같은 모듈 필드면 이 객체, 다른
+    // 모듈 필드면 LinkImports가 푼 대상이다. 대상이 그 뒤 다시 링크됐거나(세대가 다르다) import를
+    // 풀지 않았으면 null이다(그 명령은 ContractViolation — 함수 import의 CALL과 같다).
+    const VmLinkedModule* FieldOwner(uint32 ref) const noexcept;
+
+    // 다른 모듈 Sparks 필드 참조 ref(member는 `Class.Field`)를 target의 선언 클래스 필드로 묶는다
+    // (LinkImports — EI6e4 e4-D3). 실패는 InvalidArgument와 reason 한 줄이다.
+    Result<void> LinkForeignField(uint32 ref, const VmLinkedModule& target, StringView member,
+                                  StringBuilderBase& reason) noexcept;
 
     const BytecodeModule* module_ = nullptr;
     VmHost* host_ = nullptr;
@@ -386,19 +400,23 @@ private:
 };
 
 // verifier를 통과한 module의 참조를 모두 묶는다(6.1절). host가 nullptr이면 host가 묶어야 하는
-// 참조(native·필드·문맥·리터럴)가 있을 때 거부한다. out은 이전 내용을 버린다. 실패: 못 묶은 참조가
+// 참조(native·엔진 필드·문맥·리터럴)가 있을 때 거부한다. 다른 모듈 함수(`ImportedFunction`)와
+// 다른 모듈 Sparks 필드(`<경로>:Class.Field` — ScriptRuntime 34장 32.92절 EI6e4)는 묶지 않고
+// LinkImports에 남긴다(ImportsLinked가 거짓). out은 이전 내용을 버린다. 실패: 못 묶은 참조가
 // 있거나 필드 명령의 bank·slot 수가 묶음과 다르면 InvalidArgument(reason에 `ref <번호> (<종류>
 // <이름>): <사유>` 또는 `function <이름> word <주소>: <사유>`), 할당 실패는 OutOfMemory.
 ROCKS_SPARKSVM_API Result<void> LinkModule(const BytecodeModule& module, VmHost* host,
                                            VmLinkedModule& out, StringBuilderBase& reason) noexcept;
 
-// 링크된 modules의 다른 모듈 함수 참조(`<import 경로>:Owner.Name`)를 modules 안의 함수로 푼다(6.5절
-// —// 모든 module은 링크에 성공했고 같은 host여야 한다. 대상 모듈을 다시 링크하면 그 import는
-// 무효가 되어 부르면 ContractViolation이다 — 다시 LinkImports한다. 모듈들은 실행 동안 살아 있어야
-// 한다. — 순환 import도 된다). 대상의 함수 표 모양(bank별 매개변수 수·반환 bank·slot 수)이 참조
-// 서술자와 같아야 한다. 실패: 대상 모듈·함수가 없거나 모양이 다르면 InvalidArgument(reason에 `ref
-// <번호> (import <이름>): <사유>`), 할당 실패는 OutOfMemory. 모든 module의 ImportsLinked가 참이
-// 된다.
+// 링크된 modules의 다른 모듈 함수 참조(`<import 경로>:Owner.Name`)를 modules 안의 함수로, 다른 모듈
+// Sparks 필드 참조(`<경로>:Class.Field`)를 그 모듈의 선언 클래스 필드로 푼다(6.5절, ScriptRuntime
+// 34장 32.92절 EI6e4 — 순환 import도 된다). 모든 module은 링크에 성공했고 같은 host여야 한다. 대상
+// 모듈을 다시 링크하면 그 import는 무효가 되어 부르거나 그 필드를 쓰면 ContractViolation이다 —
+// 다시 LinkImports한다. 모듈들은 실행 동안 살아 있어야 한다. 함수는 대상의 함수 표 모양(bank별
+// 매개변수 수·반환 bank·slot 수)이, 필드는 서술자 `>T`의 bank·slot 수와 그 참조를 쓰는 필드
+// 명령의 bank·slot 수가 대상 필드와 같아야 한다. 실패: 대상 모듈·함수·클래스·필드가 없거나 모양이
+// 다르면 InvalidArgument(reason에 `ref <번호> (<종류> <이름>): <사유>` 또는 `function <이름> word
+// <주소>: <사유>`), 할당 실패는 OutOfMemory. 모든 module의 ImportsLinked가 참이 된다.
 ROCKS_SPARKSVM_API Result<void> LinkImports(Span<VmLinkedModule* const> modules,
                                             StringBuilderBase& reason) noexcept;
 

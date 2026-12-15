@@ -90,6 +90,28 @@ bool HostBound(const BytecodeRef& ref) noexcept {
             ref.detail == NoBytecodeIndex);
 }
 
+// 이름의 첫 ':' 위치다(없으면 글자 수 — `<경로>:` 접두의 끝).
+usize PathEnd(StringView name) noexcept {
+    for (usize at = 0; at < name.ByteCount(); ++at) {
+        if (name.Data()[at] == ':') {
+            return at;
+        }
+    }
+
+    return name.ByteCount();
+}
+
+// 다른 모듈 Sparks 클래스 필드 참조(`<경로>:Class.Field`)다 — LinkImports가 푼다(ScriptRuntime
+// 34장 32.92절 EI6e4 e4-D2). 엔진 필드 이름은 schema 식별자라 ':'가 없다.
+bool ForeignField(const BytecodeModule& module, const BytecodeRef& ref) noexcept {
+    if (ref.kind != BytecodeRefKind::Field) {
+        return false;
+    }
+
+    const StringView name = module.String(ref.name);
+    return PathEnd(name) < name.ByteCount();
+}
+
 // 표 번호의 글자다(없으면 빈 글자).
 StringView TextOf(const BytecodeModule& module, uint32 index) noexcept {
     return index == NoBytecodeIndex ? StringView() : module.String(index);
@@ -467,8 +489,8 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             shape.valid = true;
         }
 
-        if (entry.kind == BytecodeRefKind::ImportedFunction) {
-            imports = true; // LinkImports가 푼다(6.5절)
+        if (entry.kind == BytecodeRefKind::ImportedFunction || ForeignField(module, entry)) {
+            imports = true; // LinkImports가 푼다(6.5절, 다른 모듈 필드 — EI6e4 e4-D2)
             continue;
         }
 
@@ -619,7 +641,9 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             if (hostStructField || FieldBank(op, bank)) {
                 const uint32 ref = DecodeAx(module.words[function.firstWord + address + 1]);
                 const VmHostBinding& field = out.hosts_[ref];
-                const bool unbound = hostStructField && host == nullptr; // 실행 중 계약 위반
+                // 실행 중 계약 위반이거나, 다른 모듈 필드라 LinkImports가 대조한다(e4-D3).
+                const bool unbound =
+                    (hostStructField && host == nullptr) || ForeignField(module, module.refs[ref]);
                 if (!unbound && (field.bank != bank || field.slots != DecodeC(word))) {
                     StringBuilder<VmLinkReasonBytes> why(out.hosts_.GetAllocator());
                     why.AppendFormat("the field instruction does not match the bound field '{}'",
@@ -743,6 +767,92 @@ uint64 VmHost::ComponentDraftHandle(uint32) noexcept {
     return 0;
 }
 
+const VmLinkedModule* VmLinkedModule::FieldOwner(uint32 ref) const noexcept {
+    if (ref >= localFields_.Size() || localFields_[ref].classIndex == NoBytecodeIndex) {
+        return nullptr;
+    }
+
+    const Import& import = imports_[ref];
+    if (import.module == nullptr) {
+        return this; // 같은 모듈 필드
+    }
+
+    // host 조건은 host가 준 가상 대상과 같다(유지 자원 해제가 쓰는 쪽 host로 간다).
+    const bool current = import.module->Linked() && import.module->ImportsLinked() &&
+                         import.generation == import.module->generation_ &&
+                         import.module->host_ == host_;
+    return current ? import.module : nullptr;
+}
+
+// 같은 모듈 필드처럼 session instance 저장소 위치이고 주인 링크는 imports_다(ScriptRuntime 34장
+// 32.92절 EI6e4 e4-D3).
+Result<void> VmLinkedModule::LinkForeignField(uint32 ref, const VmLinkedModule& target,
+                                              StringView member,
+                                              StringBuilderBase& reason) noexcept {
+    const BytecodeModule& module = *module_;
+    const BytecodeRef& entry = module.refs[ref];
+    usize dot = member.ByteCount();
+    for (usize at = 0; at < member.ByteCount(); ++at) {
+        dot = member.Data()[at] == '.' ? at : dot;
+    }
+
+    if (dot == member.ByteCount()) {
+        return Reject(reason, module, ref, "a field name needs 'Class.Field'");
+    }
+
+    const StringView owner(member.Data(), dot);
+    const StringView name(member.Data() + dot + 1, member.ByteCount() - dot - 1);
+    const BytecodeModule& other = *target.module_;
+    uint32 classIndex = NoBytecodeIndex;
+    for (uint32 index = 0; index < other.classes.Size(); ++index) {
+        classIndex = other.String(other.classes[index].name) == owner ? index : classIndex;
+    }
+
+    if (classIndex == NoBytecodeIndex) {
+        return Reject(reason, module, ref, "the module has no such class");
+    }
+
+    const BytecodeClass& declaring = other.classes[classIndex];
+    uint32 field = NoBytecodeIndex;
+    for (uint32 at = declaring.firstField; at < declaring.firstField + declaring.fieldCount; ++at) {
+        field = other.String(other.classFields[at].name) == name ? at : field;
+    }
+
+    if (field == NoBytecodeIndex) {
+        return Reject(reason, module, ref, "the class declares no such field");
+    }
+
+    // 서술자 `>T`의 결과 모양이 필드 배치와 같아야 한다(bank·slot 수 — 함수 import와 같은 한계).
+    detail::VmSignature signature;
+    if (entry.arguments == NoBytecodeIndex ||
+        !detail::VmParseSignature(module.String(entry.arguments), signature) ||
+        signature.operandCount != 0) {
+        return Reject(reason, module, ref, "invalid field descriptor");
+    }
+
+    const BytecodeTypeField& bound = other.classFields[field];
+    const detail::VmTypeNode& result = signature.nodes[signature.result];
+    if (result.bank != bound.bank || result.slots != bound.slots) {
+        return Reject(reason, module, ref, "the descriptor does not match the field",
+                      module.String(entry.arguments));
+    }
+
+    LocalField& local = localFields_[ref];
+    local.classIndex = classIndex;
+    local.bank = bound.bank;
+    local.slots = bound.slots;
+    local.offset = bound.offset;
+    local.held = (bound.flags & BytecodeFieldHeld) != 0;
+    local.field = field;
+    hosts_[ref] = VmHostBinding();
+    hosts_[ref].bank = bound.bank;
+    hosts_[ref].slots = bound.slots;
+    imports_[ref].module = &target;
+    imports_[ref].function = NoBytecodeIndex;
+    imports_[ref].generation = target.generation_;
+    return Result<void>::Success();
+}
+
 Result<void> LinkImports(Span<VmLinkedModule* const> modules, StringBuilderBase& reason) noexcept {
     return LinkImports(modules, Span<const VmLinkedModule* const>(), reason);
 }
@@ -785,17 +895,14 @@ Result<void> LinkImports(Span<VmLinkedModule* const> modules,
         const BytecodeModule& module = *linked->module_;
         for (uint32 ref = 0; ref < module.refs.Size(); ++ref) {
             const BytecodeRef& entry = module.refs[ref];
-            if (entry.kind != BytecodeRefKind::ImportedFunction) {
+            const bool field = ForeignField(module, entry);
+            if (entry.kind != BytecodeRefKind::ImportedFunction && !field) {
                 continue;
             }
 
             // 이름은 `<import 경로>:Owner.Name`이다(첫 `:`가 경로의 끝).
             const StringView name = module.String(entry.name);
-            usize colon = name.ByteCount();
-            for (usize index = 0; index < name.ByteCount() && colon == name.ByteCount(); ++index) {
-                colon = name.Data()[index] == ':' ? index : colon;
-            }
-
+            const usize colon = PathEnd(name);
             if (colon == name.ByteCount()) {
                 return Reject(reason, module, ref, "an import name needs '<path>:'");
             }
@@ -820,6 +927,14 @@ Result<void> LinkImports(Span<VmLinkedModule* const> modules,
 
             if (target == nullptr) {
                 return Reject(reason, module, ref, "no linked module has this path");
+            }
+
+            if (field) {
+                if (auto bound = linked->LinkForeignField(ref, *target, member, reason); !bound) {
+                    return bound;
+                }
+
+                continue;
             }
 
             const BytecodeModule& other = *target->module_;
@@ -868,6 +983,25 @@ Result<void> LinkImports(Span<VmLinkedModule* const> modules,
             for (uint32 address = 0; address < function.wordCount; ++address) {
                 const uint32 word = module.words[function.firstWord + address];
                 const Opcode op = DecodeOpcode(word);
+                // 다른 모듈 필드 명령의 bank·slot 수(C)가 푼 필드 배치와 같아야 한다(e4-D3).
+                uint8 bank = 0;
+                if (FieldBank(op, bank)) {
+                    const uint32 ref = DecodeAx(module.words[function.firstWord + address + 1]);
+                    const VmHostBinding& bound = linked->hosts_[ref];
+                    if (ForeignField(module, module.refs[ref]) &&
+                        (bound.bank != bank || bound.slots != DecodeC(word))) {
+                        StringBuilder<VmLinkReasonBytes> why(linked->hosts_.GetAllocator());
+                        why.AppendFormat(
+                            "the field instruction does not match the bound field '{}'",
+                            module.String(module.refs[ref].name));
+                        if (why.HasFailed()) {
+                            return Result<void>::Failure(why.Status().Error());
+                        }
+
+                        return RejectWord(reason, module, function, address, why.View());
+                    }
+                }
+
                 if ((op == Opcode::Call || op == Opcode::CallW) &&
                     module.refs[DecodeBx(word)].kind == BytecodeRefKind::ImportedFunction) {
                     const VmLinkedModule::Import& import = linked->imports_[DecodeBx(word)];

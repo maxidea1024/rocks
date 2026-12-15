@@ -23,6 +23,7 @@
 #include <PlumeCompiler/PlumeScriptCompiler.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeGraphPin.generated.h>
 #include <PlumeSchema/PlumeInputNodeProperties.generated.h>
 #include <PlumeSchema/PlumeNodeKind.h>
@@ -552,6 +553,28 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
     CHECK(firstReport.outputCount[0] == secondReport.outputCount[0]);
     CHECK(OptimizeCheckSameOutputs(first, second));
+}
+
+// 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그
+// 맵 출력이 먼저).
+inline Guid ScriptCodeNode(ScriptEnv& env, ScriptDoc& doc, StringView code, StringView type,
+                           StringView mapPin, bool expression = false,
+                           StringView outMapPin = {}) noexcept {
+    PlumeCustomCodeNodeProperties properties(env.allocator);
+    Need(properties.code.TryAssign(code).IsOk(), "code text failed");
+    properties.expression = expression;
+    if (mapPin.IsEmpty()) {
+        env.Pins(properties.inputs, {});
+    } else {
+        env.Pins(properties.inputs, {{mapPin, "parameterMap"}});
+    }
+
+    if (outMapPin.IsEmpty()) {
+        env.Pins(properties.outputs, {{"Out", type}});
+    } else {
+        env.Pins(properties.outputs, {{outMapPin, "parameterMap"}, {"Out", type}});
+    }
+    return doc.Add(PlumeNodeKind::CustomCode, properties);
 }
 
 } // namespace rocks::plume_compiler_test
