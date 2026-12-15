@@ -35,7 +35,7 @@
 | 편집 데이터가 텍스처 객체(`UTexture2D` 하위 객체), heightmap 텍스처 공유(최대 512) | 정점 배열 원천 + 쿠킹 때 텍스처 배치(TND6) | 원천과 렌더 배치를 나눈다 |
 | 렌더 proxy(`FLandscapeComponentSceneProxy`) | 인스턴스 종류 `Terrain`과 World interface(TND7) | Rocks 렌더러 규칙 |
 | GPU edit layer 병합만(5.7+) | CPU 먼저(TND9) — 식·layer마다 양자화는 같다 | 시험·결정성 |
-| 병합 셰이더가 16 bit 값을 unorm 두 byte에서 float로 다시 만든다(`(r·256 + g)·255` — 오차 약 1e-3) | 정수 값을 그대로 쓴다(5.3절 2) | 같은 입력에 늘 같은 결과. 반올림 경계 ±1e-3 안의 값만 UE GPU와 1 다를 수 있다 |
+| 병합 셰이더가 16 bit 높이·weight를 unorm 두 byte에서 float로 다시 만든다(`(r·256 + g)·255` — 오차 약 1e-3) | 정수 값을 그대로 쓴다(5.3절 2·3) | 같은 입력에 늘 같은 결과. 반올림 경계 ±1e-3 안의 값만 UE GPU와 1 다를 수 있다 |
 | `FChange` 사용자 undo | `StructuralStep` 구현(TND10) | Transaction 구조가 다르다 |
 | 편집 전용 충돌 형상으로 붓 trace | 편집 높이 직접 교차(TND14) | 같은 프레임 값 |
 | 충돌 구멍 = Chaos 재질 255 | Jolt patch로 같은 뜻(TND11) | 물리 엔진 차이 |
