@@ -80,13 +80,16 @@ Text StepText(const TextLiteral& plain, const TextLiteral& titled, StringView ti
 ShellLevels::ShellLevels(Allocator& allocator, ShellAssets& assets,
                          SharedPtr<ui::TextShaper> shaper,
                          const WorldSubsystemCatalog* subsystemCatalog,
-                         config::ConfigContext* settings) noexcept
+                         config::ConfigContext* settings, OuterSubsystemLookup outerSubsystems,
+                         EditorWorldEndHook worldEnded) noexcept
     : allocator_(allocator), assets_(assets), shaper_(Move(shaper)),
       session_(allocator, {.assets = &assets.Session(),
                            .types = &assets.Types(),
                            .names = &assets.Names(),
                            .subsystemCatalog = subsystemCatalog,
-                           .settings = settings}),
+                           .settings = settings,
+                           .outerSubsystems = outerSubsystems,
+                           .worldEnded = worldEnded}),
       title_(allocator), newLevelPath_(allocator) {
     // 에셋 흐름(삭제·이름 바꾸기·임포트 교체)이 열린 레벨 패키지를 세션 쪽으로 닫는다(24.4절).
     assets_.Session().SetPackageCloser(&session_);

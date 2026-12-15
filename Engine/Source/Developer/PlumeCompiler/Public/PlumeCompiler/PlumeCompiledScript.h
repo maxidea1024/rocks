@@ -8,6 +8,7 @@
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
 #include <PlumeCompiler/PlumeIrScript.h>
+#include <PlumeCompiler/PlumeMissingAttribute.h>
 #include <Plume/PlumeUniformSource.h>
 
 // 단계 스크립트 컴파일 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
@@ -19,6 +20,8 @@
 //   CompilePlumeScript 혼자면 비어 있다(06.12.11 PU4e2 uniform 근원 결합).
 // - optimizeStats: 요청 optimize가 참이고 성공했을 때의 IR 최적화 통계(6.12.9절 PU4d1).
 // - attributesRead·attributesWritten: 읽은(맵 쓰기에서 찾지 못한)·쓴 입자 속성 이름(이름 순).
+// - attributesMissing: 요청 deferMissingAttributes 참인 갱신 단계가 읽었지만 속성에도 쓰기에도
+//   없는 입자 속성(이름 순 — 같은 이름은 처음 낮춘 읽기의 타입·기본값, 6.12.13절 PU4f1b)이다.
 //
 // 사용 예:
 //   auto compiled = CompilePlumeScript(request);
@@ -45,6 +48,7 @@ struct ROCKS_PLUMECOMPILER_API PlumeCompiledScript {
     Array<PlumeUniformSource> uniformSources;
     Array<Name> attributesRead;
     Array<Name> attributesWritten;
+    Array<PlumeMissingAttribute> attributesMissing;
     Array<PlumeCompileMessage> messages;
 };
 

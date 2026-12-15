@@ -348,6 +348,12 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.DuplicateParameter", "Parameter {Name} is given more than once",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::AttributeDefaultNotConstant:
+        return Loc("Plume.Compile.AttributeDefaultNotConstant",
+                   "Particle attribute {Name} is read only by the update script and its default "
+                   "input is not a constant; the attribute default is used",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();
@@ -392,6 +398,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::EmitterStateNotWritten:
     case PlumeCompileMessageCode::SystemStateNotWritten:
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
+    case PlumeCompileMessageCode::AttributeDefaultNotConstant:
         return PlumeCompileSeverity::Warning;
     default:
         break;
