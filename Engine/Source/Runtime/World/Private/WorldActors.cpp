@@ -582,17 +582,23 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
         return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
-    // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다. 표지를 먼저
-    // 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다.
-    record->componentsRegistered = true;
-    auto registeredHook =
-        With<Actor>(actor, [](Actor& value) noexcept { value.OnFrameworkComponentsRegistered(); });
-    (void)registeredHook;
-    record = FindActorRecord(actor);
-    if (record == nullptr || record->state == ActorState::PendingDestroy) {
-        // hook 안에서 Actor 파괴가 요청됐다. OnRegister 안 파괴와 같다(OnDestroy 없이 정리).
-        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
-    }
+    // Component 등록 hook(17.8절 — UE PostRegisterAllComponents). 편집 World도 부른다(Spawn
+    // Transform 뒤 — UE PostSpawnInitialize는 root를 옮긴 뒤 등록한다). 게임 World는 PreAwake
+    // 전이다. 표지를 먼저 두어 hook 안에서 파괴가 요청돼도 정리 때 해제 hook을 받는다. 거짓이면
+    // hook 안에서 Actor 파괴가 요청됐다(OnRegister 안 파괴와 같다 — OnDestroy 없이 정리).
+    auto notifyComponentsRegistered = [this, actor]() noexcept {
+        ActorRecord* current = FindActorRecord(actor);
+        if (current == nullptr) {
+            return false;
+        }
+
+        current->componentsRegistered = true;
+        auto registeredHook = With<Actor>(
+            actor, [](Actor& value) noexcept { value.OnFrameworkComponentsRegistered(); });
+        (void)registeredHook;
+        current = FindActorRecord(actor);
+        return current != nullptr && current->state != ActorState::PendingDestroy;
+    };
 
     // 편집 World 모드(LevelPackage 6.6절 LP-W9): 등록과 시스템 상태(렌더·물리·오디오 — OnRegister
     // 단계)까지만 하고 게임 hook(PreAwake·OnAwake·PostAwake·OnEnable)은 부르지 않는다. Spawn
@@ -617,6 +623,10 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
             return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
 
+        if (!notifyComponentsRegistered()) {
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+        }
+
         // Tick 설정 검증은 데이터 검증이라 편집 World도 한다(게임 경로와 같은 거부).
         auto editorSettings =
             With<Actor>(actor, [](Actor& value) noexcept { return value.tickSettings_; });
@@ -633,6 +643,10 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
 
         record->state = ActorState::Initialized;
         return finish(Result<bool>::Success(false));
+    }
+
+    if (!notifyComponentsRegistered()) {
+        return finish(Result<bool>::Failure(ErrorCode::Destroyed));
     }
 
     // 외부 수명 통로 hook 비트를 담는다(C++ OnAwake 앞 — 그 안의 Tick 의존 선언도 실효 설정으로

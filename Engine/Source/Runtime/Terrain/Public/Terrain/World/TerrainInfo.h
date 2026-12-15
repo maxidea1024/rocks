@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -15,7 +16,9 @@ class TerrainWorldSubsystem;
 // 같은 지형 GUID의 proxy·component 색인이다(Docs/Design/Terrain 2.7절 TN2c1 — UE ULandscapeInfo,
 // L/Private/Landscape.cpp:6570–7130). World 안에만 있고 저장하지 않는다. 주인(Terrain — 없을 수
 // 있다: region만 로드된 경우), sectionBase 순 region 목록, 칸 키(sectionBase / componentSizeQuads)
-// → TerrainComponent 표, 칸 범위를 갖는다. 크기 셋과 LOD 그룹 키는 처음 등록된 proxy가 정한다.
+// → TerrainComponent 표, 칸 범위를 갖는다. 크기 셋은 처음 등록된 proxy가 정한다(그래서 크기가 다른
+// 지형은 등록 순서에 따라 거부되는 쪽이 다르다 — 오류 상태다). LOD 그룹 키도 처음 proxy가 정하고
+// 주인이 등록되면 주인 값이 된다.
 //
 // 등록·해제는 TerrainWorldSubsystem만 한다(TerrainProxy의 Component 등록 hook 짝과
 // TerrainComponent의 OnRegister·OnUnregister가 부른다). 쓰는 쪽은 찾기만 한다.
@@ -27,8 +30,9 @@ class TerrainWorldSubsystem;
 //       }
 //   }
 //
-// 수명: subsystem이 소유하고 마지막 proxy 해제나 World 종료 때 사라진다. 포인터를 등록·해제를
-// 넘어 들고 있지 않는다(GUID로 다시 찾는다). 스레드: World의 게임 스레드 전용이다.
+// 수명: subsystem이 소유하고 그 GUID의 마지막 proxy가 해제되거나 World가 끝날 때 사라진다. 포인터는
+// 그때까지 유효하다(다른 GUID의 등록·해제에는 옮겨지지 않는다). 그 뒤 다시 등록되면 새 색인이므로
+// 오래 들고 있을 때는 GUID로 다시 찾는다. 스레드: World의 게임 스레드 전용이다.
 class ROCKS_TERRAIN_API TerrainInfo final {
 public:
     explicit TerrainInfo(const Guid& guid) noexcept;
@@ -46,8 +50,8 @@ public:
     }
 
     // 등록된 region 수와 sectionBase (x, y) 사전 순 index의 region handle이다(UE
-    // LandscapeProxySortPredicate — 같은 자리는 먼저 온 것이 앞). index는 RegionCount()보다 작아야
-    // 한다(계약).
+    // LandscapeProxySortPredicate·Algo::LowerBound — 같은 자리는 나중에 온 것이 앞). index는
+    // RegionCount()보다 작아야 한다(계약).
     usize RegionCount() const noexcept {
         return regions_.Size();
     }
@@ -71,7 +75,8 @@ public:
         return numSubsections_;
     }
 
-    // LOD 그룹 키다(0은 그룹 없음 — TND16). 주인의 값이 바뀌면 subsystem이 고친다.
+    // LOD 그룹 키다(0은 그룹 없음 — TND16). 주인이 등록되거나 주인의 값이 바뀌면 subsystem이
+    // 고친다.
     uint32 LodGroupKey() const noexcept {
         return lodGroupKey_;
     }
@@ -90,6 +95,20 @@ public:
     // 표의 component를 칸 키 행 우선 순서(y 먼저, 그다음 x — TerrainComponentGrid와 같은 규칙)로
     // out에 담는다(먼저 비운다). 할당 실패는 OutOfMemory(out은 빈다).
     Result<void> ComponentsInRowMajorOrder(Array<ObjectHandle>& out) const noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 등록 때 주인에 맞추느라 값이 바뀌어 다시 저장해야 하는 proxy 수와 그 handle이다(맞춘 순 —
+    // UE ULandscapeInfo::ModifiedPackages, "Save Modified Landscapes"). 에디터(TN2d)가 이 목록으로
+    // 레벨을 수정됨으로 두고 저장 뒤 비운다. proxy가 해제되면 빠진다. index는
+    // ModifiedProxyCount()보다 작아야 한다(계약).
+    usize ModifiedProxyCount() const noexcept {
+        return modifiedProxies_.Size();
+    }
+
+    ObjectHandle ModifiedProxyAt(usize index) const noexcept {
+        return modifiedProxies_[index];
+    }
+#endif
 
 private:
     friend class TerrainWorldSubsystem;
@@ -121,6 +140,9 @@ private:
     bool hasBounds_ = false;
     IntVec2 boundsMin_{};
     IntVec2 boundsMax_{};
+#if ROCKS_WITH_EDITOR_DATA
+    Array<ObjectHandle> modifiedProxies_{TerrainAllocator()};
+#endif
 };
 
 } // namespace rocks

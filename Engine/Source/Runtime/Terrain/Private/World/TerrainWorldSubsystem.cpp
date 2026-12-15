@@ -15,6 +15,7 @@
 #include <Core/Error.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <Object/Object.h>
 #include <World/World.h>
 
 namespace rocks {
@@ -55,6 +56,17 @@ bool TerrainWorldRegionBefore(IntVec2 left, IntVec2 right) noexcept {
     }
 
     return left.y < right.y;
+}
+
+// object가 해제 hook 없이 사라졌는지다(World API 밖 파괴 — 회수됐거나 파괴 요청 상태). 조회가
+// 다른 이유(Busy 등)로 실패하면 사라졌다고 보지 않는다(색인을 바꾸지 않는다).
+bool TerrainWorldIsGone(World& world, ObjectHandle object) noexcept {
+    auto lifecycle = world.Objects().InspectLifecycle(world.Access(), object);
+    if (!lifecycle) {
+        return lifecycle.Error() == ErrorCode::StaleHandle;
+    }
+
+    return lifecycle.Value() != ObjectLifecycle::Alive;
 }
 
 } // namespace
@@ -232,8 +244,15 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
 
     bool becameOwner = false;
     if (owner != nullptr) {
+        // 앞 주인이 해제 hook 없이 사라졌으면 그 자리를 비운다.
+        if (!info.owner_.IsNull() && TerrainWorldIsGone(world, info.owner_)) {
+            (void)PurgeGone(info);
+        }
+
         if (info.owner_.IsNull()) {
             info.owner_ = handle;
+            // 키는 주인 값이다(region이 먼저 와 다른 값을 정했을 수 있다 — 복사가 region도 맞춘다).
+            info.lodGroupKey_ = proxy.lodGroupKey;
             becameOwner = true;
         } else {
             // UE와 같다: 먼저 온 주인을 지키고, 이 Actor의 component는 칸 표에 넣는다.
@@ -244,10 +263,10 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
                          TerrainWorldObjectName(world, handle).View(), handle.slot);
         }
     } else {
-        // 같은 자리는 먼저 온 것이 앞이다(뒤에 넣는다).
+        // UE Algo::LowerBound와 같다: 같은 자리 앞에 넣으므로 나중에 온 것이 앞이다.
         usize at = info.regions_.Size();
         for (usize index = 0; index < info.regions_.Size(); ++index) {
-            if (TerrainWorldRegionBefore(proxy.sectionBase, info.regions_[index].sectionBase)) {
+            if (!TerrainWorldRegionBefore(info.regions_[index].sectionBase, proxy.sectionBase)) {
                 at = index;
                 break;
             }
@@ -283,7 +302,17 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
             world.With<TerrainComponent>(component, [](TerrainComponent& value) noexcept {
                 return Placement{value.IsRegistered(), value.sectionBase};
             });
-        if (placement && placement.Value().registered) {
+        if (!placement) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain component (slot {Slot}) of terrain actor '{Name}' (slot "
+                       "{ActorSlot}) was not added to the terrain index: {Error}",
+                       component.slot, TerrainWorldObjectName(world, handle).View(), handle.slot,
+                       ErrorCodeName(placement.Error()));
+            continue;
+        }
+
+        // 등록되지 않은 component(등록 거부로 파괴 대기)는 넣지 않는다.
+        if (placement.Value().registered) {
             AddComponent(info, handle, component, placement.Value().sectionBase);
         }
     }
@@ -294,10 +323,10 @@ void TerrainWorldSubsystem::RegisterProxy(TerrainProxy& proxy) noexcept {
     if (world.Kind() == WorldKind::Editor) {
         if (becameOwner) {
             for (usize index = 0; index < info.regions_.Size(); ++index) {
-                SyncRegion(owner, handle, nullptr, info.regions_[index].proxy);
+                SyncRegion(info, owner, handle, nullptr, info.regions_[index].proxy);
             }
         } else if (region != nullptr && !info.owner_.IsNull()) {
-            SyncRegion(nullptr, info.owner_, region, handle);
+            SyncRegion(info, nullptr, info.owner_, region, handle);
         }
     }
 #else
@@ -310,7 +339,6 @@ void TerrainWorldSubsystem::UnregisterProxy(TerrainProxy& proxy) noexcept {
         return;
     }
 
-    World& world = *world_;
     const ObjectHandle handle = proxy.Handle();
     const ProxyEntry* entry = proxies_.Find(handle);
     if (entry == nullptr) {
@@ -323,49 +351,95 @@ void TerrainWorldSubsystem::UnregisterProxy(TerrainProxy& proxy) noexcept {
         return;
     }
 
-    // 이 proxy의 component를 칸 표에서 뺀다(그 칸을 가졌을 때만).
-    Array<ObjectHandle> components(TerrainAllocator());
-    (void)proxy.TerrainComponents(components);
-    for (const ObjectHandle component : components) {
-        auto sectionBase = world.With<TerrainComponent>(
-            component, [](TerrainComponent& value) noexcept { return value.sectionBase; });
-        if (sectionBase) {
-            RemoveComponent(*info, component, sectionBase.Value());
-        }
-    }
-
-    // 목록에서 찾지 못한 칸(이미 빌릴 수 없는 component 등)이 남았으면 표 전체에서 지운다.
-    if (const ProxyEntry* remaining = proxies_.Find(handle);
-        remaining != nullptr && remaining->components != 0) {
-        (void)info->components_.EraseIf(
-            [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
-                return value.proxy == handle;
-            });
-        info->RecomputeBounds();
-    }
-
-    (void)proxies_.Erase(handle);
-    for (usize index = 0; index < info->proxies_.Size(); ++index) {
-        if (info->proxies_[index] == handle) {
-            (void)info->proxies_.TryRemoveAt(index);
-            break;
-        }
-    }
-
-    if (info->owner_ == handle) {
-        info->owner_ = ObjectHandle{};
-    }
-
-    for (usize index = 0; index < info->regions_.Size(); ++index) {
-        if (info->regions_[index].proxy == handle) {
-            (void)info->regions_.TryRemoveAt(index);
-            break;
-        }
-    }
-
+    DropProxy(*info, handle);
     if (info->proxies_.IsEmpty()) {
         RemoveInfo(*info);
     }
+}
+
+void TerrainWorldSubsystem::DropProxy(TerrainInfo& info, ObjectHandle proxy) noexcept {
+    // 그 proxy가 가진 칸을 모두 뺀다. 해제 hook 때 World는 component를 이미 파괴 대기로 두어
+    // TerrainComponents가 비므로 칸 표의 proxy로 찾는다.
+    auto erased = info.components_.EraseIf(
+        [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+            return value.proxy == proxy;
+        });
+    if (erased && erased.Value() != 0) {
+        info.RecomputeBounds();
+    }
+
+    (void)proxies_.Erase(proxy);
+    for (usize index = 0; index < info.proxies_.Size(); ++index) {
+        if (info.proxies_[index] == proxy) {
+            (void)info.proxies_.TryRemoveAt(index);
+            break;
+        }
+    }
+
+    if (info.owner_ == proxy) {
+        info.owner_ = ObjectHandle{};
+    }
+
+    for (usize index = 0; index < info.regions_.Size(); ++index) {
+        if (info.regions_[index].proxy == proxy) {
+            (void)info.regions_.TryRemoveAt(index);
+            break;
+        }
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    for (usize index = 0; index < info.modifiedProxies_.Size(); ++index) {
+        if (info.modifiedProxies_[index] == proxy) {
+            (void)info.modifiedProxies_.TryRemoveAt(index);
+            break;
+        }
+    }
+#endif
+}
+
+bool TerrainWorldSubsystem::PurgeGone(TerrainInfo& info) noexcept {
+    World& world = *world_;
+    bool purged = false;
+    for (usize index = 0; index < info.proxies_.Size();) {
+        const ObjectHandle proxy = info.proxies_[index];
+        if (!TerrainWorldIsGone(world, proxy)) {
+            ++index;
+            continue;
+        }
+
+        // 이 Actor는 정리 hook을 받지 못했다(World API 밖 파괴는 빌릴 수 없다 —
+        // EngineRuntime 7.4절).
+        Log::Warning(terrain::LogTerrain,
+                     "Terrain actor (slot {Slot}) was destroyed outside the World API and was "
+                     "removed from the terrain index",
+                     proxy.slot);
+        DropProxy(info, proxy);
+        purged = true;
+    }
+
+    auto erased = info.components_.EraseIf(
+        [&](const uint64, const TerrainInfo::ComponentEntry& value) noexcept {
+            if (!TerrainWorldIsGone(world, value.component)) {
+                return false;
+            }
+
+            Log::Warning(terrain::LogTerrain,
+                         "Terrain component (slot {Slot}) was destroyed outside the World API and "
+                         "was removed from the terrain index",
+                         value.component.slot);
+            if (ProxyEntry* entry = proxies_.Find(value.proxy);
+                entry != nullptr && entry->components != 0) {
+                --entry->components;
+            }
+
+            return true;
+        });
+    if (erased && erased.Value() != 0) {
+        info.RecomputeBounds();
+        purged = true;
+    }
+
+    return purged;
 }
 
 void TerrainWorldSubsystem::RegisterComponent(TerrainComponent& component) noexcept {
@@ -419,7 +493,15 @@ void TerrainWorldSubsystem::AddComponent(TerrainInfo& info, ObjectHandle proxy,
 
     const IntVec2 key{sectionBase.x / size, sectionBase.y / size};
     const uint64 packed = TerrainInfo::PackKey(key);
-    if (const TerrainInfo::ComponentEntry* existing = info.components_.Find(packed)) {
+    const TerrainInfo::ComponentEntry* existing = info.components_.Find(packed);
+    // 칸을 가진 component가 해제 hook 없이 사라졌으면 비운다(찾은 항목은 지워졌을 수 있다).
+    if (existing != nullptr && existing->component != component &&
+        TerrainWorldIsGone(world, existing->component)) {
+        (void)PurgeGone(info);
+        existing = info.components_.Find(packed);
+    }
+
+    if (existing != nullptr) {
         if (existing->component == component) {
             return;
         }
@@ -505,8 +587,8 @@ void TerrainWorldSubsystem::RemoveComponent(TerrainInfo& info, ObjectHandle comp
 }
 
 #if ROCKS_WITH_EDITOR_DATA
-void TerrainWorldSubsystem::SyncRegion(Terrain* borrowedOwner, ObjectHandle owner,
-                                       TerrainRegion* borrowedRegion,
+void TerrainWorldSubsystem::SyncRegion(TerrainInfo& info, Terrain* borrowedOwner,
+                                       ObjectHandle owner, TerrainRegion* borrowedRegion,
                                        ObjectHandle region) noexcept {
     World& world = *world_;
     auto report = [&](const Result<TerrainRegionSync>& synced) noexcept {
@@ -529,6 +611,26 @@ void TerrainWorldSubsystem::SyncRegion(Terrain* borrowedOwner, ObjectHandle owne
                          TerrainWorldObjectName(world, region).View(), region.slot,
                          synced.Value().copiedFields, TerrainWorldObjectName(world, owner).View(),
                          owner.slot);
+        }
+
+        // 값이 바뀌었으면 다시 저장할 목록에 넣는다(UE MarkObjectDirty(bInForceResave) — 레벨을
+        // 수정됨으로 두는 것은 에디터 TN2d).
+        if (synced.Value().copiedFields == 0 && !synced.Value().moved) {
+            return;
+        }
+
+        for (const ObjectHandle listed : info.modifiedProxies_) {
+            if (listed == region) {
+                return;
+            }
+        }
+
+        if (auto added = info.modifiedProxies_.TryPushBack(region); !added) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain region '{Region}' (slot {RegionSlot}) was synchronized with its "
+                       "terrain but could not be listed for saving: {Error}",
+                       TerrainWorldObjectName(world, region).View(), region.slot,
+                       ErrorCodeName(added.Error()));
         }
     };
 

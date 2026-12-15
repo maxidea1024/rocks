@@ -1,12 +1,14 @@
 // Component 등록 hook 짝 시험이다(Docs/Design/EngineRuntime 17.8절 — UE PostRegisterAllComponents·
 // UnregisterAllComponents, 지형 TN2c1 요청): 게임 World와 편집 World의 순서, 등록 안 파괴는 둘 다
-// 없음, hook 안 파괴, 나중에 더한·따로 파괴한 Component에는 없음.
+// 없음, hook 안 파괴, 나중에 더한·따로 파괴한 Component에는 없음, hook이 보는 Spawn Transform.
+#include <Core/Math/Transform.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +20,7 @@ namespace {
 constexpr uint32 RegistrationHookMaxEvents = 32;
 constexpr double RegistrationHookStep = 1.0 / 60.0;
 constexpr uint64 RegistrationHookContext = 0x52454748ull;
+constexpr double RegistrationHookSpawnX = 250.0;
 const char* registrationHookEvents[RegistrationHookMaxEvents] = {};
 uint32 registrationHookEventCount = 0;
 
@@ -90,10 +93,13 @@ public:
     }
 
     static inline bool destroyInRegistered = false;
+    // 등록 hook이 본 Actor 위치다(Spawn Transform 시험).
+    static inline Vec3d locationInRegistered{};
 
 protected:
     void OnFrameworkComponentsRegistered() noexcept override {
         RegistrationHookRecord("r.registered");
+        locationInRegistered = ActorLocation();
         if (destroyInRegistered) {
             CHECK(GetWorld().DestroyActor(Handle()).IsOk());
         }
@@ -169,6 +175,33 @@ struct RegistrationHookWorld {
         return world->FinishSpawning(actor);
     }
 
+    // SceneComponent root를 가진 Actor를 spawn Transform at으로 만들고 등록 hook이 본 위치를 준다.
+    Result<Vec3d> SpawnPlacedAt(const Transform& at) noexcept {
+        auto spawned = world->SpawnActorDeferred<RegistrationHookActor>(SpawnParams::At(at));
+        if (!spawned) {
+            return Result<Vec3d>::Failure(spawned.Error());
+        }
+
+        auto root = world->AddComponent<SceneComponent>(spawned.Value());
+        if (!root) {
+            return Result<Vec3d>::Failure(root.Error());
+        }
+
+        if (auto rooted = world->With<Actor>(
+                spawned.Value(),
+                [&](Actor& actor) noexcept { return actor.SetRootComponent(root.Value()); });
+            !rooted) {
+            return Result<Vec3d>::Failure(rooted.Error());
+        }
+
+        RegistrationHookActor::locationInRegistered = Vec3d::Zero();
+        if (auto finished = world->FinishSpawning(spawned.Value()); !finished) {
+            return Result<Vec3d>::Failure(finished.Error());
+        }
+
+        return Result<Vec3d>::Success(RegistrationHookActor::locationInRegistered);
+    }
+
     static constexpr uint32 TokenCapacity = 2;
     SystemAllocator allocator;
     TypeRegistry types;
@@ -226,6 +259,41 @@ TEST(WorldRegistrationHooks_EditorWorldCallsThePair) {
     CHECK(RegistrationHookEventsAre(destroyed));
 }
 
+// 게임 World 종료 정리도 해제 hook을 부른다(EndPlay·OnDestroy 뒤).
+TEST(WorldRegistrationHooks_GameWorldShutdownCallsUnregistering) {
+    RegistrationHookWorld fixture(WorldKind::Game);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    ObjectHandle actor;
+    REQUIRE(fixture.SpawnPair(actor));
+    RegistrationHookReset();
+    REQUIRE(world.Shutdown());
+    const char* const destroyed[] = {"r.end", "a.destroy", "r.unregistering", "c.unregister"};
+    CHECK(RegistrationHookEventsAre(destroyed));
+}
+
+// 편집 World의 등록 hook은 Spawn Transform 뒤라 옮긴 위치를 본다(UE PostSpawnInitialize). 게임
+// World는 Spawn Transform을 Actor OnAwake 뒤에 쓰므로(17.3절) PreAwake 전의 hook은 옮기기 전
+// 위치를 본다.
+TEST(WorldRegistrationHooks_SpawnTransformOrder) {
+    const Transform at(Quatd::Identity(), Vec3d(RegistrationHookSpawnX, 0.0, 0.0), Vec3d::One());
+    {
+        RegistrationHookWorld fixture(WorldKind::Editor);
+        REQUIRE(fixture.Ready());
+        auto seen = fixture.SpawnPlacedAt(at);
+        REQUIRE(seen);
+        CHECK(seen.Value() == Vec3d(RegistrationHookSpawnX, 0.0, 0.0));
+        REQUIRE(fixture.world->Shutdown());
+    }
+
+    RegistrationHookWorld fixture(WorldKind::Game);
+    REQUIRE(fixture.Ready());
+    auto seen = fixture.SpawnPlacedAt(at);
+    REQUIRE(seen);
+    CHECK(seen.Value() == Vec3d::Zero());
+    REQUIRE(fixture.world->Shutdown());
+}
+
 // Component OnRegister 안에서 Actor 파괴가 요청되면 등록 hook도 해제 hook도 없다(Component
 // OnUnregister만).
 TEST(WorldRegistrationHooks_DestroyDuringRegisterSkipsBoth) {
@@ -237,7 +305,7 @@ TEST(WorldRegistrationHooks_DestroyDuringRegisterSkipsBoth) {
     ObjectHandle actor;
     const Result<void> spawned = fixture.SpawnPair(actor);
     RegistrationHookComponent::destroyOwnerOnRegister = false;
-    CHECK(spawned.Error() == ErrorCode::Destroyed);
+    CHECK(!spawned && spawned.Error() == ErrorCode::Destroyed);
     REQUIRE(world.Tick(RegistrationHookStep));
     const char* const events[] = {"c.register", "c.unregister"};
     CHECK(RegistrationHookEventsAre(events));
@@ -255,7 +323,7 @@ TEST(WorldRegistrationHooks_DestroyInsideRegisteredHook) {
     ObjectHandle actor;
     const Result<void> spawned = fixture.SpawnPair(actor);
     RegistrationHookActor::destroyInRegistered = false;
-    CHECK(spawned.Error() == ErrorCode::Destroyed);
+    CHECK(!spawned && spawned.Error() == ErrorCode::Destroyed);
     REQUIRE(world.Tick(RegistrationHookStep));
     const char* const events[] = {"c.register", "r.registered", "r.unregistering", "c.unregister"};
     CHECK(RegistrationHookEventsAre(events));

@@ -30,8 +30,8 @@ class TerrainRegion;
 //       const TerrainInfo* info = subsystem->FindInfo(terrainGuid); // 없으면 nullptr
 //   }
 //
-// 수명: World가 소유한다. 돌려준 TerrainInfo 포인터는 다음 등록·해제 전까지만 유효하다. 스레드:
-// World의 게임 스레드 전용이다.
+// 수명: World가 소유한다. 돌려준 TerrainInfo 포인터는 그 GUID의 마지막 proxy가 해제되거나 World가
+// 끝날 때까지 유효하다(TerrainInfo 수명). 스레드: World의 게임 스레드 전용이다.
 class ROCKS_TERRAIN_API TerrainWorldSubsystem final : public WorldSubsystem {
 public:
     TerrainWorldSubsystem() noexcept;
@@ -88,14 +88,19 @@ private:
     TerrainInfo* FindMutableInfo(const Guid& guid) noexcept;
     Result<TerrainInfo*> FindOrCreateInfo(const Guid& guid) noexcept;
     void RemoveInfo(const TerrainInfo& info) noexcept;
+    // proxy와 그 칸을 info에서 뺀다(해제와 PurgeGone이 같이 쓴다 — info가 비어도 지우지 않는다).
+    void DropProxy(TerrainInfo& info, ObjectHandle proxy) noexcept;
+    // World API 밖에서 파괴돼 해제 hook 없이 사라진 proxy·component를 info에서 뺀다(Warning — 주인
+    // 자리·칸이 막혔을 때 부른다). 하나라도 뺐으면 참이다.
+    bool PurgeGone(TerrainInfo& info) noexcept;
     void AddComponent(TerrainInfo& info, ObjectHandle proxy, ObjectHandle component,
                       IntVec2 sectionBase) noexcept;
     void RemoveComponent(TerrainInfo& info, ObjectHandle component, IntVec2 sectionBase) noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 주인과 region 하나를 맞춘다(에디터 World만 — 2.7절). 둘 중 등록 hook 안에서 빌린 쪽은
-    // 참조로, 나머지는 handle로 빌린다.
-    void SyncRegion(Terrain* borrowedOwner, ObjectHandle owner, TerrainRegion* borrowedRegion,
-                    ObjectHandle region) noexcept;
+    // 참조로, 나머지는 handle로 빌린다. 값이 바뀌면 region을 info의 재저장 목록에 넣는다.
+    void SyncRegion(TerrainInfo& info, Terrain* borrowedOwner, ObjectHandle owner,
+                    TerrainRegion* borrowedRegion, ObjectHandle region) noexcept;
 #endif
 
     World* world_ = nullptr;
