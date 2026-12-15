@@ -42,6 +42,12 @@ struct VolumetricFogShaders {
     }
 };
 
+// 볼륨 머티리얼 voxel화 atlas 둘이다(40.5i절 VF5 — (산란, 소멸)·발광, 없으면 null).
+struct VolumetricFogVoxelTargets {
+    GraphTexture scattering;
+    GraphTexture emissive;
+};
+
 struct VolumetricFogInputs {
     // froxel 격자다(x·y·z > 0).
     IntVec3 grid;
@@ -64,6 +70,9 @@ struct VolumetricFogInputs {
     // R32Uint view, 안개 pass와 같은 buffer)이다. 필수다(볼륨이 없으면 머리만 — 수 0).
     GraphBufferView localFogVolumeData;
     GraphBufferView localFogVolumeTiles;
+    // 볼륨 머티리얼 voxel화 atlas(40.5i절 VF5 — 없으면 null, MaterialSetup이 1×1 검정을 읽고
+    // 건너뛴다)다.
+    VolumetricFogVoxelTargets voxels;
 };
 
 // pass 결과다: 적분 볼륨, 이번 산란 볼륨(history로 export), 보수 깊이(켬일 때만 — 아니면 null).

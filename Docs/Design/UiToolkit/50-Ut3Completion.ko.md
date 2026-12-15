@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 5(2026-12-16).
+- 상태: 개정 6(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -26,6 +26,11 @@
     - timestamp 칸: K는 장치 기록 수다. 해결안(lane slot 1)을 지운다.
     - GPU 완료 순서: `WaitFramesIdle` 뒤 marker를 한 번 더 기다린다(통지는 lane이 inbox를 처리할 때 나온다).
     - 잠금 확인을 경우마다 한다. `drawnWindows`는 다시 그린 창만 센다.
+  - 개정 6(69530cf28 리뷰 반영):
+    - 게임 lane UI CPU는 프레임마다 단계 합과 갱신 시간을 먼저 더한 뒤 백분위를 낸다(백분위 계산이 배열을 정렬하므로 짝이 깨지지 않게).
+    - 측정 장부는 clock calibration을 세션 첫 프레임에서 한 번만 한다(측정 중 GPU idle 대기가 렌더 lane UI에 들지 않게).
+    - 측정 시작 전에도 GPU 완료를 기다려 통지를 넘긴 뒤 장부 기준값을 읽는다(데움 프레임의 무효가 측정 경우에 붙지 않게). 측정은 GPU가 빈 상태에서 시작한다.
+    - 병렬 기록 때의 UI 값, 통지 소비의 게임 스레드 일을 적었다. 시험: 한 lane 프레임 대상 둘, Thread lane의 완료 대기 순서.
   - UB1 코드·시험이 들어갔다. 측정은 50.5절(화면 잠김으로 대기).
 - 근거:
   - 9장 UT3 행, 8장 UV9.
@@ -151,7 +156,7 @@ Rocks는 같은 경계를 이렇게 잰다.
   - 렌더 lane UI CPU = `UiLaneRender` 길이 − 실행 잔여
   - 짓기 = `UiLaneRender` 바로 아래 `UiLaneBuild` 길이의 합
   - 프레임마다 세 값을 표본으로 삼는다. 판정은 렌더 lane UI CPU로 한다. 실행 잔여와 짓기는 p50·p95·최대를 따로 보고만 한다(잔여는 GPU 병목이면 커진다 — 판정에 넣으면 GPU 병목이 렌더 lane CPU로 보인다).
-  - 잔여가 pass 구간에 기대지 않으므로 나중에 UI 그래프가 병렬 기록(pass CPU 구간이 worker 스레드)을 켜도 정의가 그대로다. 제출은 lane 스레드에서 한다.
+  - 잔여가 pass 구간에 기대지 않으므로 나중에 UI 그래프가 병렬 기록(pass CPU 구간이 worker 스레드)을 켜도 정의가 그대로다. 제출은 lane 스레드에서 한다. 다만 그때 렌더 lane UI 값에는 worker 기록 시간이 아니라 lane의 join 대기 시간이 든다.
 - 측정 구간 맞춤:
   - 게임 lane이 측정 프레임을 trace CPU 구간 `UiBudgetMeasure`로 감싼다(경우마다 하나, 경우 순서대로).
   - 구간을 열기 전과 닫기 전에 `PostMarker`·`WaitMarker`로 lane을 비운다. 그래서 구간 안에서 시작하고 끝난 `UiLaneRender`가 측정 프레임과 하나씩 맞는다.
@@ -185,7 +190,9 @@ Rocks는 같은 경계를 이렇게 잰다.
 - 완료 통지:
   - `GpuTrace::Consume`은 lane 통지(`RenderNoticeKind::GpuTimestamp`)를 받아 끝난 구간을 trace에 쓴다.
   - UiDemo에서 UI lane 통지를 가져가는 쪽은 하나뿐이어야 한다(`GalleryMaterials::Tick` 주석). `--budget`은 갤러리를 띄우지 않으므로 budget 실행기가 유일한 소비자다.
-  - 실행기는 프레임마다 `Notices().TakeAll` 뒤 `Consume`을 부른다.
+  - 실행기는 프레임마다 `Notices().TakeAll` 뒤 `Consume`을 부른다. 이 일은 `FrameStats` 단계 밖이라 게임 lane 판정에 들지 않지만, 제품에는 없는 게임 스레드 일이 프레임 사이에 낀다.
+  - 측정 장부의 calibration 간격은 `uint32` 최대값이다. 장부는 세션 첫 프레임(첫 경우의 데움)에서 한 번만 calibration한다. D3D11 `CalibrateClocks`는 GPU idle을 기다리므로(`D3D11Timing.cpp`) 측정 중에 돌면 그 프레임의 렌더 lane UI가 커지고 GPU 파이프라인이 비어 뒤 프레임도 달라진다. 몇 분 동안의 두 시계 drift는 구간 길이에 영향이 없다.
+  - 측정 시작 전(데움·lane 비우기 뒤)에도 아래 완료 대기를 한 번 해서 데움 프레임의 통지를 모두 넘긴 뒤 장부 기준값(`invalid`)과 프레임 번호를 읽는다. 그래서 측정은 GPU가 빈 상태에서 시작하고, 데움의 무효가 측정 경우에 붙지 않는다.
   - 측정이 끝나면 아래 순서로 기다린다. 시간으로 기다리지 않는다.
     - `PostMarker`·`WaitMarker`로 lane을 비운다(CPU).
     - `WaitFramesIdle`로 모든 프레임 slot의 GPU 완료를 기다린다. slot은 fence 통지 때 비지만, timestamp 통지는 lane이 inbox의 프레임 완료를 처리할 때 나온다(`RenderLane::PublishTimestamps`).

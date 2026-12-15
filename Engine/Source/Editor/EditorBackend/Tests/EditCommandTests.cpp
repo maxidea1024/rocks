@@ -1861,6 +1861,44 @@ TEST(WorldCommand_UndoReportsNativeDataFailure) {
     CHECK(!IsAlive(fixture, actor.created));
 }
 
+// EQ1(Docs/Design/RocksStrata 40.11절): 명령 검증의 canEdit 질문은 명령 머리 출처다 — 도구 출처를
+// 잠그는 형은 같은 명령을 Script(→ Tool)로 보내면 쓰기 전 검증에서 NotEditable(아무것도 쓰지 않고
+// 기록도 없다), User로 보내면 쓴다. SetProperty·BeginInteractive(끌기도 생기지 않는다)·
+// ResetToDefault가 같다.
+TEST(EditCommand_CanEditAsksWithHeaderOrigin) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    fixture.WithProbe(probe,
+                      [](CommandProbeComponent& value) noexcept { value.lockToolEdits = true; });
+    const ObjectHandle targets[] = {probe};
+    PropertyPathBuffer path;
+    REQUIRE(fixture.Path(probe, "count", path));
+    const FieldValue one = Int32Value(fixture.allocator, 1);
+    CommandHeader scripted = fixture.Header();
+    scripted.origin = CommandOrigin::Script;
+    CHECK(RejectedWith(fixture.commands.SetProperty(scripted, targets, path.View(), one),
+                       CommandIssue::NotEditable, 0));
+    CHECK(fixture.Count(probe) == 0 && fixture.History().UndoCount() == 0);
+    CommandHeader dragged = fixture.Header();
+    dragged.origin = CommandOrigin::Script;
+    CHECK(RejectedWith(fixture.commands.BeginInteractive(dragged, targets, path.View()),
+                       CommandIssue::NotEditable, 0));
+    CHECK(fixture.History().UndoCount() == 0);
+    // 끌기가 남았으면 아래 명령이 Busy다.
+    CHECK(fixture.commands.SetProperty(fixture.Header(), targets, path.View(), one).IsSuccess());
+    CHECK(fixture.Count(probe) == 1);
+
+    CommandHeader reset = fixture.Header();
+    reset.origin = CommandOrigin::Script;
+    CHECK(RejectedWith(fixture.commands.ResetToDefault(reset, targets, path.View()),
+                       CommandIssue::NotEditable, 0));
+    CHECK(fixture.Count(probe) == 1);
+    CHECK(fixture.commands.ResetToDefault(fixture.Header(), targets, path.View()).IsSuccess());
+    CHECK(fixture.Count(probe) == 0);
+}
+
 } // namespace edit_command_tests_file
 
 #endif

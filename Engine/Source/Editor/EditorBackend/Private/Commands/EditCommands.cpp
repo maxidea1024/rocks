@@ -333,7 +333,8 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
 
     FieldValue clamped(allocator_);
     const FieldValue* writeValue = &value;
-    if (!CheckField(*document, registry, access, allocator_, targets, path, result) ||
+    if (!CheckField(*document, registry, access, allocator_, targets, path,
+                    ToEditOrigin(header.origin), result) ||
         !CheckValue(registry, access, targets, path, value, header.origin, clamped, writeValue,
                     result)) {
         return result;
@@ -606,7 +607,8 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
         return result;
     }
 
-    if (!CheckField(*document, registry, access, allocator_, targets, path, result) ||
+    if (!CheckField(*document, registry, access, allocator_, targets, path,
+                    ToEditOrigin(header.origin), result) ||
         CheckRevision(header, *document, result)) {
         return result;
     }

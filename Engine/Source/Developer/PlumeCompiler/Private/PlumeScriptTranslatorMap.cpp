@@ -6,6 +6,7 @@
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeSchema/PlumePinType.h>
 
 // 단계 스크립트 번역기의 매개변수 맵 이력·읽기·쓰기·출력 커밋이다(Docs/Design/Plume/
 // 06-ScriptGraphAndCompile.ko.md 6.12.4절, UE FNiagaraParameterMapHistory·HandleParameterRead·
@@ -21,6 +22,9 @@ constexpr StringView MapExecIndexName = "Engine.ExecIndex";
 constexpr StringView MapConstantNamespaces[] = {"Engine.", "User.", "NPC.", "Array."};
 // 시스템 틀의 별칭 없는 Emitter.X도 인스턴스 이름공간 이름이다(layout에 없으면 uniform).
 constexpr StringView MapEmitterPrefix = "Emitter.";
+// 갱신만 읽는 속성 기본값 핀의 연결된 맵 읽기를 따라가는 깊이 상한이다(그래프 순환은 검증이
+// 막는다 — 6.12.13절 PU4f1b).
+constexpr uint32 MapMissingDepthLimit = 16;
 constexpr StringView MapSystemPrefix = "System.";
 
 bool MapStartsWithAny(StringView text, Span<const StringView> prefixes) noexcept {
@@ -135,8 +139,7 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
     }
 
     // 4. 외부 상수(입자 단계는 System.·Emitter.·이미터 이름 이름공간도).
-    if (MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces)) ||
-        (!instance_ && IsParentName(text))) {
+    if (IsExternalName(text)) {
         return ReadExternal(text, type, node, pin);
     }
 
@@ -373,6 +376,13 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
         return ErrorValue();
     }
 
+    // 갱신이 먼저 읽고 나중에 쓰는 속성도 생성 기본값을 남긴다(값은 데이터셋 입력 그대로 — UE
+    // GetDefaultValuePin, 6.12.13절 PU4f1b).
+    if (!collect_ && !codeMergeRead_ && DefersMissing(text) &&
+        !RecordMissing(name, text, type, defaultValue, node, pin)) {
+        return ErrorValue();
+    }
+
     return AttributeInput(*attribute);
 }
 
@@ -473,9 +483,102 @@ bool PlumeScriptTranslator::DefersMissing(StringView text) const noexcept {
            MapIsAttribute(text);
 }
 
-uint32 PlumeScriptTranslator::ReadMissing(Name name, StringView text, PlumeTypeId type,
+bool PlumeScriptTranslator::IsExternalName(StringView text) const noexcept {
+    return MapStartsWithAny(text, Span<const StringView>(MapConstantNamespaces)) ||
+           (!instance_ && IsParentName(text));
+}
+
+Name PlumeScriptTranslator::MapGetDefaultPin(uint32 node, Name output) noexcept {
+    const Span<const nodegraph::PinDescriptor> pins = Pins(node);
+    usize outputIndex = 0;
+    bool found = false;
+    for (const nodegraph::PinDescriptor& pin : pins) {
+        if (pin.direction != nodegraph::PinDirection::Output) {
+            continue;
+        }
+
+        if (pin.key == output) {
+            found = true;
+            break;
+        }
+
+        ++outputIndex;
+    }
+
+    if (!found) {
+        return Name();
+    }
+
+    usize inputIndex = 0;
+    for (const nodegraph::PinDescriptor& pin : pins) {
+        if (pin.direction != nodegraph::PinDirection::Input || pin.key == sourcePin_) {
+            continue;
+        }
+
+        if (inputIndex == outputIndex) {
+            return pin.key;
+        }
+
+        ++inputIndex;
+    }
+
+    return Name();
+}
+
+bool PlumeScriptTranslator::MissingDefaultFrom(uint32 node, Name pin, PlumeTypeId pinType,
+                                               PlumeTypeId type, uint32 depth,
+                                               PlumeMissingAttribute& missing) noexcept {
+    // 연결 근원이 맵 읽기면 그 이름이 binding이다: 외부 상수면 멈추고, 지역이면 그 기본값 핀으로
+    // 되풀이한다(UE HandleReadUnknownMissingDefault — 생성 사슬 값·외부 상수 읽기는 커밋이 푼다).
+    const FrontSource source = ResolveSource(node, pin);
+    PlumeNodeKind kind = PlumeNodeKind::Input;
+    if (source.kind == FrontSource::Kind::Node && KindOf(source.node, kind) &&
+        kind == PlumeNodeKind::MapGet) {
+        const nodegraph::PinDescriptor* output = FindPin(source.node, source.pin);
+        const Name bound =
+            AliasName(source.node, source.pin, GraphNodeOf(source.node).id, source.pin);
+        if (output != nullptr && !bound.IsNone()) {
+            const PlumeTypeId boundType = PlumePinTypeOf(output->type).type;
+            if (!missing.bindings.TryPushBack(PlumeMissingBinding{bound, boundType})) {
+                outOfMemory_ = true;
+                return false;
+            }
+
+            NameLease lease;
+            if (IsExternalName(NameText(bound, lease))) {
+                return true;
+            }
+
+            const Name inner = MapGetDefaultPin(source.node, source.pin);
+            if (!inner.IsNone() && depth + 1 < MapMissingDepthLimit &&
+                !MissingDefaultFrom(source.node, inner, boundType, type, depth + 1, missing)) {
+                return false;
+            }
+        }
+    }
+
+    // 안쪽 핀의 저장 값이 먼저다(연결된 핀도 자신의 저장 값이 있다 — UE 핀 기본값). 연결 없는 핀은
+    // 근원 자리(비활성 노드 통과 입력 포함)의 저장 값이다.
+    if (!missing.defaultValue.IsEmpty() || pinType != type ||
+        source.kind == FrontSource::Kind::Error) {
+        return true;
+    }
+
+    const uint32 storedNode = source.kind == FrontSource::Kind::Default ? source.node : node;
+    const Name storedPin = source.kind == FrontSource::Kind::Default ? source.pin : pin;
+    Span<const uint8> bytes;
+    bool valid = true;
+    if (FindStoredValue(storedNode, storedPin, bytes, valid) && valid &&
+        !missing.defaultValue.TryAppend(bytes)) {
+        outOfMemory_ = true;
+        return false;
+    }
+
+    return true;
+}
+
+bool PlumeScriptTranslator::RecordMissing(Name name, StringView text, PlumeTypeId type,
                                           uint32 defaultValue, Guid node, Name pin) noexcept {
-    bool first = true;
     for (const PlumeMissingAttribute& missing : missing_) {
         if (missing.name != name) {
             continue;
@@ -483,50 +586,57 @@ uint32 PlumeScriptTranslator::ReadMissing(Name name, StringView text, PlumeTypeI
 
         if (missing.type != type) {
             Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
-            return ErrorValue();
+            return false;
         }
 
-        first = false;
-        break;
-    }
-
-    // 저장 기본값이면 그 값과 byte, 연결 기본값(식)은 입자 생성 맥락에서 계산할 수 없어 Warning과
-    // 읽기 규칙 5 기본값이다(PUO13). 오류 값 기본값은 이미 알렸다.
-    Span<const uint8> bytes;
-    uint32 value = FrontNone;
-    if (defaultValue != FrontNone && !values_[defaultValue].IsError()) {
-        const FrontValue& entry = values_[defaultValue];
-        if (entry.stored && entry.type == type) {
-            bytes = storedBytes_.View().Slice(entry.storedOffset, entry.storedSize);
-            value = defaultValue;
-        } else if (first) {
-            Report(PlumeCompileMessageCode::AttributeDefaultNotConstant, node, pin, text);
-        }
-    }
-
-    if (value == FrontNone) {
-        value = AttributeDefault(text, type, node, pin);
-    }
-
-    if (!first) {
-        return value;
+        return true;
     }
 
     PlumeMissingAttribute missing(allocator_);
     missing.name = name;
     missing.type = type;
-    if (!missing.defaultValue.TryAppend(bytes) || !missing_.TryPushBack(Move(missing))) {
+    if (readDefaultNode_ != FrontNone) {
+        // 맵 읽기: 기본값 핀부터 UE 순회다.
+        if (!MissingDefaultFrom(readDefaultNode_, readDefaultPin_, type, type, 0, missing)) {
+            return false;
+        }
+    } else if (defaultValue != FrontNone && !values_[defaultValue].IsError()) {
+        // Input 노드 Attribute 용도·코드 노드 맵 읽기: 저장 기본값이다(연결 기본값이 없다).
+        const FrontValue& entry = values_[defaultValue];
+        if (entry.stored && entry.type == type &&
+            !missing.defaultValue.TryAppend(
+                storedBytes_.View().Slice(entry.storedOffset, entry.storedSize))) {
+            outOfMemory_ = true;
+            return false;
+        }
+    }
+
+    if (!missing_.TryPushBack(Move(missing))) {
         outOfMemory_ = true;
+        return false;
+    }
+
+    return true;
+}
+
+uint32 PlumeScriptTranslator::ReadMissing(Name name, StringView text, PlumeTypeId type,
+                                          uint32 defaultValue, Guid node, Name pin) noexcept {
+    if (!RecordMissing(name, text, type, defaultValue, node, pin)) {
         return ErrorValue();
     }
 
-    return value;
+    // 모으기 번역의 값이다(최종 갱신은 데이터셋에서 읽는다): 기본값 입력, 없으면 읽기 규칙 5.
+    if (defaultValue != FrontNone) {
+        return Retype(defaultValue, PlumePinTypeRef{type, false}, node, pin);
+    }
+
+    return AttributeDefault(text, type, node, pin);
 }
 
 bool PlumeScriptTranslator::MissingDefault(const FrontAttribute& attribute, StringView text,
-                                           Guid node, uint32& value) noexcept {
+                                           uint32 head, Guid node, uint32& value) noexcept {
     for (const PlumeMissingAttribute& missing : request_.missingDefaults) {
-        if (missing.name != attribute.name || missing.defaultValue.IsEmpty()) {
+        if (missing.name != attribute.name) {
             continue;
         }
 
@@ -537,8 +647,28 @@ bool PlumeScriptTranslator::MissingDefault(const FrontAttribute& attribute, Stri
             return true;
         }
 
-        value = BytesValue(PlumePinTypeRef{attribute.type, false}, missing.defaultValue.View(),
-                           node, Name());
+        const PlumePinTypeRef type{attribute.type, false};
+        for (const PlumeMissingBinding& binding : missing.bindings) {
+            uint32 found = FrontNone;
+            NameLease lease;
+            const StringView bound = NameText(binding.name, lease);
+            if (!LatestWrite(head, binding.name, found) && !FindImplicit(binding.name, found)) {
+                if (!IsExternalName(bound)) {
+                    continue;
+                }
+
+                found = ReadParameter(binding.name, binding.type, head, FrontNone, node, Name());
+            }
+
+            value = Retype(found, type, node, Name());
+            return true;
+        }
+
+        if (missing.defaultValue.IsEmpty()) {
+            return false;
+        }
+
+        value = BytesValue(type, missing.defaultValue.View(), node, Name());
         return true;
     }
 
@@ -731,7 +861,7 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
                 value = AttributeInput(attribute);
             } else if (!FindImplicit(attribute.name, value)) {
                 // 갱신만 읽는 속성은 합성이 넘긴 기본값이다(6.12.13절 PU4f1b).
-                if (!MissingDefault(attribute, text, node, value)) {
+                if (!MissingDefault(attribute, text, head, node, value)) {
                     value = AttributeDefault(text, attribute.type, node, Name());
                 }
             } else if (!values_[value].IsError() && values_[value].type != attribute.type) {

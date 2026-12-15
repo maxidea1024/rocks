@@ -39,10 +39,13 @@ enum class MeshPass : uint8 {
     // 편집 보기 모드 Wireframe(42.5c절 RN6c — 모든 Draw section)이다. WPO section은 section
     // 머티리얼(WireframeMaterialVertex·WireframeMaterialPixel), 나머지는 머티리얼 없이 엔진
     // 셰이더(WireframeVertex·WireframePixel)로 그린다.
-    Wireframe = 10
+    Wireframe = 10,
+    // 볼륨 머티리얼 voxel화(40.5i절 VF5 — Volume 영역 section만, 메시 정점 없이 slice 사각형으로
+    // VolumetricFogVoxelizeVertex·VolumetricFogVoxelizePixel)다. 볼륨 안개를 그리는 view만 묶는다.
+    VolumetricFogVoxelize = 11
 };
 
-inline constexpr uint32 MeshPassCount = 11;
+inline constexpr uint32 MeshPassCount = 12;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

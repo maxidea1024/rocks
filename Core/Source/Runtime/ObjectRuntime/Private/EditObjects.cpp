@@ -115,10 +115,10 @@ NotifyGroup OpenNotifyGroup(ObjectRegistry& registry, const ObjectAccessContext&
 }
 
 // objects 중 items 하나라도 타입 hook canEdit이 거부한 첫 대상의 색인이다(모두 받으면
-// NoTargetIndex). 타입 조회·Resolve 오류는 그 오류다.
+// NoTargetIndex). 질문 출처는 origin이다. 타입 조회·Resolve 오류는 그 오류다.
 Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 Span<const ObjectHandle> objects,
-                                 Span<const EditItem> items) noexcept {
+                                 Span<const ObjectHandle> objects, Span<const EditItem> items,
+                                 EditOrigin origin) noexcept {
     for (uint32 index = 0; index < objects.Size(); ++index) {
         auto lease = registry.AcquireType(access, objects[index]);
         if (!lease) {
@@ -141,7 +141,7 @@ Result<uint32> FindRefusedTarget(ObjectRegistry& registry, const ObjectAccessCon
         }
 
         for (const EditItem& item : items) {
-            const EditQuery query{item.path.steps[0].fieldId, item.path};
+            const EditQuery query{item.path.steps[0].fieldId, item.path, origin};
             ObjectAccessScope scope(access);
             if (!hooks.canEdit(*target.Value(), query)) {
                 return Result<uint32>::Success(index);
@@ -207,7 +207,7 @@ struct EditRun {
 
     // (1) 객체·항목마다 CanEdit이다(하나라도 거짓이면 Unsupported).
     Result<void> CheckCanEdit() const noexcept {
-        auto refused = FindRefusedTarget(registry, access, objects, items);
+        auto refused = FindRefusedTarget(registry, access, objects, items, origin);
         if (!refused) {
             return Result<void>::Failure(refused.Error());
         }
@@ -777,13 +777,14 @@ Result<EditOutcome> EditObjects(ObjectRegistry& registry, const ObjectAccessCont
 }
 
 Result<uint32> CanEditTargets(ObjectRegistry& registry, const ObjectAccessContext& access,
-                              Span<const ObjectHandle> objects, PropertyPath path) noexcept {
+                              Span<const ObjectHandle> objects, PropertyPath path,
+                              EditOrigin origin) noexcept {
     if (objects.IsEmpty() || path.steps.IsEmpty()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
     const EditItem items[] = {{path, EditChangeKind::Committed}};
-    return FindRefusedTarget(registry, access, objects, Span<const EditItem>(items));
+    return FindRefusedTarget(registry, access, objects, Span<const EditItem>(items), origin);
 }
 
 Result<EditOutcome> EditField(ObjectRegistry& registry, const ObjectAccessContext& access,
