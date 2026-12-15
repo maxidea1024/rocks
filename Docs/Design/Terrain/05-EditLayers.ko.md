@@ -62,7 +62,13 @@
 
 - 에디터에서 도구가 적용될 때마다 바뀐 영역을 병합한다(UE와 같다 — 획 중에도 화면이 최종 결과다).
 - 붓 적용은 바뀐 쪽만 병합한다. 높이를 바꾸는 도구(조각·평탄·침식 등)는 heightmap 병합과 법선만, weight를 바꾸는 도구(칠)는 weightmap 병합만 예약한다(UE `ULandscapeComponent::RequestHeightmapUpdate`·`RequestWeightmapUpdate` — `LandscapeEditLayers.cpp:6868`·`:6895`가 `Update_Heightmap_Editing`·`Update_Weightmap_Editing`을 따로 건다). layer 속성 변경·layer 더하기·빼기는 둘 다 예약한다.
-- layer 속성 변경(보임·alpha·순서·빼기 표지)은 지형 전체 병합을 예약한다. `TerrainWorldSubsystem` Tick이 처리한다(UE `TickLayers`). 속성을 끌어 바꾸는 동안(alpha 슬라이더 등)은 `TerrainSettings::updateEditLayersDuringInteractiveChanges`(기본 끔, UE와 같음)가 켜져 있을 때만 병합하고, 꺼져 있으면 놓을 때 한 번 병합한다.
+- layer 속성 변경(보임·alpha·순서·빼기 표지)은 지형 전체 병합을 예약한다. `Terrain`·`TerrainEditLayer`의 타입 hook이 예약한다: 보통 편집은 `AfterEdit`, undo·redo는 `AfterUndo`(`EditChange.h:101` — UE `PostEditUndo`의 전체 갱신). 그래서 Inspector 직접 편집과 undo도 덮는다.
+- **예약과 처리.** 예약은 `TerrainWorldSubsystem`의 병합 예약 표(component·heightmap/weightmap 표지 — `#if ROCKS_WITH_EDITOR_DATA`)에 둔다. 처리(비우기)는 `TerrainEditor`가 정해진 시점에 동기로 한다(UE `TickLayers` 대응이지만 Tick이 아니다 — 편집 World 시계는 흐르지 않고, 시간 의존 없이 결정적이다):
+  - 도구 적용 한 번과 `TerrainEditLayerOps` 조작 직후.
+  - 열린 Transaction이 끝나기 전(획 끝). **열린 Transaction의 병합은 그 Transaction이 끝나기 전에 끝낸다.** 병합이 바꾸는 배치 필드(`weightmapLayerAllocations` — 2.4절 규칙 6)를 `EditObjects`로 쓰는 때 그 Transaction이 열려 있어야 undo가 되돌린다.
+  - undo·redo 적용 뒤(`TransactionListener`). 다시 병합해 나온 배치는 되돌린 필드 값과 같으므로 `EditObjects`의 값 비교에서 빠져 쓰지 않는다(시험한다).
+  - 저장 전(아래).
+  - 진행 중인 `InteractiveEdit`(alpha 끌기) 동안에는 다른 `EditObjects`가 `Busy`다. `updateEditLayersDuringInteractiveChanges`가 켜져 있으면 끄는 동안의 병합은 높이·weight 결과만 바꾸고 배치 필드는 놓을 때 한 번 쓴다. 속성을 끌어 바꾸는 동안(alpha 슬라이더 등)은 `TerrainSettings::updateEditLayersDuringInteractiveChanges`(기본 끔, UE와 같음)가 켜져 있을 때만 병합하고, 꺼져 있으면 놓을 때 한 번 병합한다.
 - 저장 전에 남은 병합을 끝낸다(UE `OnPreSave`).
 
 ### 5.5 편집 데이터 접점 `TerrainEditData`
@@ -79,7 +85,8 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
 | `ComponentsInRect(rect)` | 걸친 component |
 | `ChangeGridSize(gridSizeInComponents)` | region을 다시 만들고 component를 옮긴다(9.2절) |
 
-- **변경 기록 sink.** `TerrainEditData`는 쓰기마다 변경 기록 sink interface(`TerrainChangeSink` — 쓰기 전 사각형 값을 받는다)를 부른다. 에디터는 Transaction에 사각형 차이 단계를 쌓는 sink(5.7절)를, commandlet·쿠커는 기록하지 않는 sink를 넘긴다. 그래서 Developer 모듈이 Editor 모듈(EditorBackend Transaction)에 의존하지 않는다. 에디터 sink는 열린 Transaction이 없으면 `InvalidState`를 돌려 쓰기를 막는다(조용히 기록 없이 쓰지 않는다).
+- **변경 기록 sink.** `TerrainEditData`는 쓰기마다 변경 기록 sink interface(`TerrainChangeSink` — 쓰기 전 사각형 값을 받는다)를 부른다. 에디터는 Transaction에 사각형 차이 단계를 쌓는 sink(5.7절)를, commandlet·쿠커는 기록하지 않는 sink를 넘긴다. 그래서 Developer 모듈이 Editor 모듈(EditorBackend Transaction)에 의존하지 않는다. 에디터 sink는 열린 Transaction이 없으면 `NotFound`(`TransactionHistory::RecordStructural`과 같은 오류)를 돌려 쓰기를 막는다(조용히 기록 없이 쓰지 않는다). 기록 시점: 획(열린 Transaction 하나)의 첫 기록에서 `ReserveStructural` 뒤 `RecordStructural`로 단계를 넣고 그 Transaction id를 쥔다. 다음 기록마다 열린 Transaction이 있고 id가 같은지 보고, 아니면(그 사이 닫힘·취소) `NotFound`다. 같으면 이미 넣은 단계에 덧붙인다. 예약을 첫 기록에서 하므로 획을 배타 상호작용으로 감싸도 `CheckStructuralEntry`의 `Busy`와 부딪히지 않는다.
+- **기록 종류.** 사각형 기록(평면 값 — 아래 쓰기) 말고 layer 항목 기록이 있다: component의 `layers` 항목(`layerGuid`) 더하기와 빼기(빼기는 그 항목 전체 — 높이·height alpha·weight 평면 — 를 담는다). edit layer Create·Delete·Duplicate·Collapse가 쓰고, `TerrainRectChangeStep`이 같은 단계 안에서 되돌린다.
 - 사각형이 없는 component(지형 밖·빈 칸)에 걸치면 그 부분은 건너뛰고 결과에 건너뛴 칸 수를 돌려준다.
 - 잠긴 layer, `SupportsEditingTools`가 거짓인 layer에는 쓰지 못한다(`InvalidArgument`).
 
@@ -131,7 +138,7 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
   - alpha 평면이 있는 edit layer weight 평면은 남긴다(쓰기의 빼기 규칙과 같은 까닭).
   - sink는 부르지 않는다. 읽는 값과 병합 결과가 바뀌지 않기 때문이다. 배치 필드(`weightmapLayerAllocations`)의 변경은 TN2의 Transaction 필드 단계가 기록한다.
 
-**edit layer 조작**(`Terrain` 쪽 함수, 모두 Transaction 하나 — UE 5.1절 8 대응):
+**edit layer 조작**(UE 5.1절 8 대응). `TerrainTools`의 `TerrainEditLayerOps`가 한다(에디터 데이터 빌드만). Collapse·Duplicate·Clear가 병합과 편집 원천을 쓰므로 런타임 모듈이 아니라 Developer 모듈이다. 리플렉션 필드(`editLayers`·layer 속성·배치 필드)는 `EditObjects`(`Object/EditObjects.h` — 호출자가 `ObjectAccessContext`를 준다)로 바꿔 Transaction 기록기가 상자로 남기고, 편집 원천은 sink로 기록한다(layer 항목 더하기·빼기 포함). 에디터는 조작마다 Transaction 하나로 감싼다:
 
 | 조작 | 규칙 |
 | --- | --- |
@@ -157,5 +164,11 @@ UE `FLandscapeEditDataInterface::SetAlphaData`의 칠 동작을 따른다(TN8에
 ### 5.7 실행 취소(TND10)
 
 - 기록 단위는 (component, edit layer, 평면, 바뀐 사각형)의 이전·이후 값이다. 필드 상자는 쓰지 않는다: 편집 원천은 리플렉션 밖 메모리 객체라(2.3절) 필드 상자로 되돌릴 수 없고, 큰 배열이다(255 quad × 2 subsection component 하나의 높이 평면이 511² × 2 = 522,242 B ≈ 510 KiB).
-- Strata Transaction에는 이미 사용자 단계 interface가 있다: `StructuralStep`(`EditorBackend/Transactions/StructuralStep.h:22–44` — `CheckApply`·`Apply(toRedoSide)`·`BoxCount`·`SnapshotBytes`)과 `TransactionHistory::ReserveStructural`·`RecordStructural`(`TransactionHistory.h:265–283`)이 UE `FChange`(`Engine/Source/Runtime/Core/Public/Misc/Change.h`)와 같은 몫이다. `TerrainEditor`가 `TerrainRectChangeStep`(StructuralStep 구현)을 두고, 에디터 sink(5.5절)가 획 하나의 사각형 차이를 모아 Transaction에 한 단계로 넣는다. `Apply`는 사각형 값을 맞바꾸고 그 영역 병합을 예약한다. `BoxCount` = ceil(기록 byte / 64 KiB)로 Transaction 예산에 든다.
+- Strata Transaction에는 이미 사용자 단계 interface가 있다: `StructuralStep`(`EditorBackend/Transactions/StructuralStep.h:44–144`)과 `TransactionHistory::ReserveStructural`·`RecordStructural`(`TransactionHistory.h:266–283`)이 UE `FChange`(`Engine/Source/Runtime/Core/Public/Misc/Change.h`)와 같은 몫이다. `TerrainEditor`가 `TerrainRectChangeStep`(StructuralStep 구현)을 두고, 에디터 sink(5.5절)가 획 하나의 사각형 차이를 모아 Transaction에 한 단계로 넣는다.
+  - `CheckApply`: World Tick·hook 안이면 `Busy`만 본다(`World::CheckSettle()`처럼). 하나라도 실패하면 그 Transaction 아래 undo가 모두 막히므로(Strata 17.11절), 기록 밖에서 사라진 component(region 내림 — TN12b)로 거부하지 않는다.
+  - `Apply(toRedoSide)`: 사각형 값과 layer 항목을 맞바꾸고(평면 있음·없음 포함) 그 영역 병합을 예약한다. 이미 그 쪽인 기록은 건드리지 않는다. 없는 component의 기록은 Warning을 남기고 건너뛰며 첫 오류(`NotFound`)를 돌려준다(`SubtreeRecord`가 잃은 루트를 건너뛰는 것과 같다).
+  - 객체를 만들거나 없애지 않고 hold·고정도 없으므로 `TouchesObjects` 거짓·`Covers` 거짓·`Objects` 비움이다. `ChangesContent` 참.
+  - `VisitPackageAnchors`: 기록한 component의 소유 Actor(`Terrain`·`TerrainRegion`)를 준다(패키지 dirty — Strata 19.3절).
+  - 예산: `BoxCount` 1, `SnapshotBytes` = 쥔 값 byte(맞바꾸기라 한 벌 — 스냅샷 예산 `TransactionLimits::maxSnapshotBytes`, 기본 64 MiB, Strata 17.8절). 255 quad × 2 subsection component 하나의 높이 평면 전체는 약 510 KiB다. 예산을 넘는 Transaction(큰 Clear·가져오기)은 다음 `Begin` 때 그 자신까지 기록부에서 버려진다(`TransactionHistory.cpp:1500–1510` — undo할 수 없게 된다). 그런 조작은 시작 전에 크기를 셈해 넘으면 Warning을 남긴다(UE도 버퍼 한도를 넘는 Transaction을 버린다).
+  - **리플렉션 밖 편집 원천과 구조 스냅샷.** 구조 삭제는 리플렉션 스냅샷을 찍고 객체를 돌려준 뒤 undo 때 다시 만든다(Strata 17.2절 STD17·17.11절). 복제·복사·붙이기와 Tryout World 복제도 리플렉션만 옮긴다. 그대로면 `TerrainComponentEditData`가 사라진다. 스냅샷·복제에 component가 직접 쓰고 읽는 부가 byte hook(2.3절 byte 형식 그대로)을 요청한다(TNR15). 그 전에는 Terrain component·Actor 삭제와 복제를 `TerrainEditor`가 막고 이유를 보인다(조용히 잃지 않는다).
 - edit layer 목록·속성 변경, component 추가·삭제, 칠 layer 배치 변경은 보통 Transaction(필드·구조 단계)이다.

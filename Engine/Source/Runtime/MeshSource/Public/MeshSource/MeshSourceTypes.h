@@ -189,7 +189,12 @@ enum class MeshIssue : uint8 {
     ClothTether, // 묶음 시작 규칙·입자 번호가 정점 밖·두 입자 같음·음수 거리(count = 묶음·tether)
     ClothSelfCollision, // 자기 충돌 정점이 엄격 증가가 아니거나 정점 밖(count = 위치)
     ClothTransition,    // LOD 전환 자료 위치·길이·이웃 LOD 정점 번호(count = 매핑)
-    ClothNonFinite      // 설정·메시·map·가중치·tether·전환 매핑에 비유한 float
+    ClothNonFinite,     // 설정·메시·map·가중치·tether·전환 매핑에 비유한 float
+    // 쿠킹 LOD 천 섹션(Docs/Design/ClothSimulation 7.7.4–7.7.5절 — index = LOD, attribute = 천
+    // 섹션 위치)과 원본 LOD 천 바인딩(7.7.6절 — index = 원본 LOD, count = 바인딩 위치)이다.
+    RenderClothSection, // 섹션 번호·빈 섹션·천 번호·lodMap·영향 수·정점 구간·stream·섹션 index
+    RenderClothMapping, // 매핑의 천 정점 번호·비유한 float·채움 byte(count = 매핑)
+    ClothSourceBinding  // 원본 바인딩 섹션 순서·천 번호·lodMap
 };
 
 // name이 prefix(엔진 접두 이름 — MeshAttributeName::SkinWeightsPrefix·MorphPrefix·

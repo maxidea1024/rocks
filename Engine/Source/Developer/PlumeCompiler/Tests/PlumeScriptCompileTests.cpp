@@ -340,20 +340,6 @@ TEST(PlumeCompiler_ScriptAliveRequiresBool) {
     CHECK(compiled.messages[0].node == set);
 }
 
-TEST(PlumeCompiler_ScriptSpawnIdNotYet) {
-    // 생성 단계의 입자 id 배정은 합성(PU4e)이다 — 그 전에는 UnsupportedFeature다.
-    ScriptEnv env;
-    ScriptDoc doc(env);
-    const Guid map = CompileMapInput(doc);
-    const Guid output = doc.Output(PlumeScriptRole::ParticleSpawn);
-    doc.Connect(map, "Output", output, "Source");
-    const PlumeScriptAttribute attributes[] = {{env.Intern("Particles.ID"), PlumeTypes::Id}};
-    const PlumeCompiledScript compiled =
-        doc.Compile(output, PlumeScriptRole::ParticleSpawn, attributes);
-    REQUIRE(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature, "Particles.ID"));
-    CHECK(compiled.messages[0].node == output);
-}
-
 TEST(PlumeCompiler_ScriptIrGolden) {
     // 작은 갱신 단계의 IR 글 전체다(입력 → 덧셈 → 출력, 남김 mask 상수 참).
     ScriptEnv env;

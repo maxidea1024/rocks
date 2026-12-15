@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "SkinnedMeshTestSupport.h"
 
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <AssetNugget/NuggetCache.h>
 #include <AssetNugget/NuggetCacheSettings.h>
 #include <AssetNugget/NuggetScc.h>
@@ -318,7 +319,8 @@ const SkeletalMesh* CookAndLoad(CookScene& scene, const SkeletalMeshCookProcesso
             bytes = read.Value();
         }
 
-        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), bytes)) {
+        if (!ValidateSkinnedRenderLodBulk(lod, static_cast<uint32>(index), mesh_test::NoClothing(),
+                                          bytes)) {
             return nullptr;
         }
     }

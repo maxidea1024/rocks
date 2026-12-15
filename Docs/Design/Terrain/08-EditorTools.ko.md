@@ -4,7 +4,7 @@
 
 ## 8. 편집 도구
 
-모든 도구는 `TerrainTools`(Developer — 에디터 없이도 도구·시험·명령줄이 쓴다)에 계산을 두고, `TerrainEditor`는 입력·화면·Transaction만 갖는다. 계산은 정점 격자(지형 local 좌표, 칸 = 1 quad) 위 고른 edit layer 데이터(5.2절)를 읽고 쓴다. 높이 대상의 Smooth·Flatten·Erosion·Hydro Erosion·Ramp는 `bCombinedLayersOperation`(기본 참)이면 아래 layer까지 합성한 높이(`TerrainEditData::ReadCombinedHeights`)를 읽어 계산하고 합성 높이와의 차이만 고른 layer에 쓴다(5.1절 10). 식은 UE 식을 그대로 옮기고, 시험은 같은 입력에서 UE 식으로 옮긴 참조 계산과 비교한다(12장).
+모든 도구는 `TerrainTools`(Developer — 에디터 없이도 도구·시험·명령줄이 쓴다)에 계산과 edit layer 조작(`TerrainEditLayerOps`)을 두고, `TerrainEditor`는 입력·화면·Transaction과 병합 처리 시점(5.4절)을 갖는다. 계산은 정점 격자(지형 local 좌표, 칸 = 1 quad) 위 고른 edit layer 데이터(5.2절)를 읽고 쓴다. 높이 대상의 Smooth·Flatten·Erosion·Hydro Erosion·Ramp는 `bCombinedLayersOperation`(기본 참)이면 아래 layer까지 합성한 높이(`TerrainEditData::ReadCombinedHeights`)를 읽어 계산하고 합성 높이와의 차이만 고른 layer에 쓴다(5.1절 10). 식은 UE 식을 그대로 옮기고, 시험은 같은 입력에서 UE 식으로 옮긴 참조 계산과 비교한다(12장).
 
 ### 8.1 붓(TerrainBrush)
 

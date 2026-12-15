@@ -1,3 +1,4 @@
+#include <Mesh/Tests/NoClothingTestData.h>
 #include <Base/Endian.h>
 #include <Core/Math/Float16.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -116,8 +117,8 @@ bool Validates(Allocator& allocator, const SkinnedRenderLod& lod, Span<const uin
         return false;
     }
 
-    return ValidateSkeletalMeshRenderData(data, boneCount).IsOk() &&
-           ValidateSkinnedRenderLodBulk(data.lods[0], 0, bytes).IsOk();
+    return ValidateSkeletalMeshRenderData(data, boneCount, mesh_test::NoClothing()).IsOk() &&
+           ValidateSkinnedRenderLodBulk(data.lods[0], 0, mesh_test::NoClothing(), bytes).IsOk();
 }
 
 } // namespace
@@ -149,6 +150,21 @@ TEST(SkinnedMeshPacking_DefaultLayout) {
     CHECK(lod.boneMap.Size() == 2 && lod.boneMap[1] == 1 && lod.requiredBones.Size() == 2);
     CHECK(lod.morphTargets.IsEmpty() && lod.skinWeightProfiles.IsEmpty());
     CHECK(lod.sections.Size() == 1 && lod.sections[0].materialIndex == 0);
+    CHECK(Validates(allocator, lod, bytes.View(), 2));
+}
+
+// 정점 0개 LOD: 모든 삼각형이 붕괴하면 스킨 빌드는 정점·index 0, 삼각형 0 섹션 하나를 낸다(6.5절
+// 18). 패킹·로드 검증은 이것을 빈 LOD로 받는다.
+TEST(SkinnedMeshPacking_EmptyLod) {
+    SystemAllocator allocator;
+    SkinnedMeshBuildResult built(allocator);
+    Fill(built, 0, MeshCookedInfluencesLow, 0, false);
+    Array<uint8> bytes(allocator);
+    SkinnedRenderLod lod(allocator);
+    REQUIRE(Pack(built, bytes, lod));
+    CHECK(lod.vertexCount == 0 && lod.boneMap.IsEmpty());
+    REQUIRE(lod.sections.Size() == 1);
+    CHECK(lod.sections[0].triangleCount == 0);
     CHECK(Validates(allocator, lod, bytes.View(), 2));
 }
 

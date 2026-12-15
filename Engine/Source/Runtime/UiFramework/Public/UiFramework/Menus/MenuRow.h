@@ -48,8 +48,12 @@ public:
     bool IsChecked() const noexcept;
     MenuCheckKind CheckKind() const noexcept;
     StringView LabelText() const noexcept;
-    // 단축키 칸 글자다(FormatKeyChord 결과 — 단축키가 없으면 빈 글).
-    StringView KeybindingText() const noexcept;
+    // 단축키 칸에 묶인 Text의 사본이다(KeyChordText 결과 — 할당 없음). 단축키가 없으면 비어 있는
+    // Text(IsValid 거짓)다. 확인 코드는 같은 chord의 KeyChordText와 IsIdentical로 비교한다.
+    //
+    // 사용 예:
+    //   CHECK(row.KeybindingText().IsIdentical(KeyChordText(chord).Value()));
+    Text KeybindingText() const noexcept;
     VectorImageKey Icon() const noexcept;
     bool IsHighlighted() const noexcept override;
     // 메뉴 패널이 hover·키보드 처리를 위해 연결한다.

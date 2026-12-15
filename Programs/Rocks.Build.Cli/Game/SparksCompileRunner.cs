@@ -18,7 +18,9 @@ internal static class SparksCompileRunner
     // 게임 출력 아래 Sparks 폴더와 그 안의 이름이다.
     private const string SparksDirectory = "Sparks";
     private const string ModulesDirectory = "Modules";
-    private const string DictionaryDirectory = "Dictionary";
+
+    // 프로젝트의 Intermediate 폴더 이름이다(ProjectLayout::IntermediateDirectory — Strata가 사전을 그 아래 Sparks/에 쓴다).
+    private const string IntermediateDirectory = "Intermediate";
     private const string ProgramFileName = "Program.sparkprogram.json";
 
     // 게임 출력 아래 게임 모듈 binding schema 폴더다(메타 단계 출력).
@@ -44,8 +46,11 @@ internal static class SparksCompileRunner
     /// <summary>프로그램 목록 파일(<c>--program</c>)이다.</summary>
     public static string ProgramFile(string output) => Path.Combine(output, SparksDirectory, ProgramFileName);
 
-    /// <summary>편집기가 리터럴 사전을 내보내는 폴더다(Strata — EI6f).</summary>
-    public static string DictionaryFolder(string output) => Path.Combine(output, SparksDirectory, DictionaryDirectory);
+    /// <summary>
+    /// Strata가 프로젝트 리터럴 사전(<c>Project.sparkdict.json</c>)을 쓰는 폴더다(<c>&lt;프로젝트&gt;/Intermediate/Sparks/</c> — RocksStrata 34장 STD171,
+    /// 32.89절 f3-D1).
+    /// </summary>
+    public static string DictionaryFolder(string project) => Path.Combine(project, IntermediateDirectory, SparksDirectory);
 
     /// <summary>게임 모듈 binding schema 폴더다.</summary>
     public static string GameSchemaFolder(string output) => Path.Combine(output, MetadataDirectory);
@@ -181,7 +186,7 @@ internal static class SparksCompileRunner
             schemas.Add(gameSchema);
         }
 
-        string dictionary = DictionaryFolder(request.Output);
+        string dictionary = DictionaryFolder(request.Project);
         if (request.EditorSave && Directory.Exists(dictionary))
         {
             schemas.Add(dictionary);
@@ -213,7 +218,7 @@ internal static class SparksCompileRunner
     {
         if (!File.Exists(tool))
         {
-            throw new InvalidOperationException($"The Sparks compiler was not found at {tool}; build the SparksCli target (Development).");
+            throw new InvalidOperationException($"The installed SDK carries no Sparks compiler at {tool}; export the SDK again.");
         }
     }
 

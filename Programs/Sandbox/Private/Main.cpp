@@ -79,6 +79,13 @@
 //                                  쿠킹을 찾지 않는다, --graphics=auto면 플랫폼 기본 장치, 시작
 //                                  실패는 종료 1, SandboxSource 타깃 비출시 빌드만 — 그 밖은 종료
 //                                  2)
+//                                  --capture-after-supply K는 원천 모드 쇼케이스 캡처를 머티리얼
+//                                  셰이더 공급이 가라앉은 프레임 S의 K 프레임 뒤(S + K)에 찍고
+//                                  S + K + 1에서 끝낸다(Docs/Design/MaterialSystem 11.6절 MDS-4 —
+//                                  --editor-source·--showcase materials·--capture·--window·
+//                                  --frames가 있어야 하고 --capture-frame과 같이 줄 수 없다.
+//                                  --frames는 상한이고 그 전에 끝나거나 실패한 머티리얼이
+//                                  있으면 종료 1)
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -123,7 +130,8 @@ int Usage() noexcept {
                     "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] "
                     "[--preview-mesh <asset-id>] "
                     "[--preview-placement x y z pitch yaw roll scale] "
-                    "[--capture <png> [--capture-frame N]] [--export-sparks-dictionary <path>] "
+                    "[--capture <png> [--capture-frame N | --capture-after-supply K]] "
+                    "[--export-sparks-dictionary <path>] "
                     "[--camera-path rotate|fast|cut|cut-reference] "
                     "[--showcase materials [--showcase-tour | --showcase-focus <name>]] "
                     "[--sky hdri|atmosphere] [--editor-source=<project>] "
@@ -359,6 +367,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         } else if (Is(argument, "--capture-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureFrame)) {
             ++index;
+        } else if (Is(argument, "--capture-after-supply") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.captureAfterSupply)) {
+            ++index;
         } else if (Is(argument, "--config") && hasValue) {
             options.configPath = arguments[++index].Data();
         } else if (Is(argument, "--trace-file") && hasValue) {
@@ -399,6 +410,17 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         (!engine || splashSelfTest || showcaseSelfTest || audioTone || microphone ||
          engineShaders || cookedShaders || textures || shaderReload || rendererPasses ||
          options.exportSparksDictionaryPath != nullptr)) {
+        return Usage();
+    }
+
+    // 공급 판정 캡처는 원천 모드 쇼케이스의 창 캡처에서만 쓰고 프레임 상한이 있어야 하며(창
+    // 모드는 --frames가 없으면 끝이 없다) 캡처 프레임을 따로 줄 수 없다(MaterialSystem 11.6절
+    // MDS-4).
+    if (options.captureAfterSupply != 0 &&
+        (options.editorSourceProject == nullptr ||
+         options.showcase != sandbox::SandboxShowcase::Materials ||
+         options.capturePath == nullptr || options.captureFrame != 0 || !options.window ||
+         !framesGiven)) {
         return Usage();
     }
 

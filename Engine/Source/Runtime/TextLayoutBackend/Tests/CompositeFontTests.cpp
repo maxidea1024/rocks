@@ -293,4 +293,65 @@ TEST(TextLayout_CompositeTypefaceNameAndInvalidSpecs) {
     CHECK(!zeroFont && zeroFont.Error() == ErrorCode::InvalidArgument);
 }
 
+// face마다 FontFaceDesc의 거리장 설정을 들고, 셰이핑 결과의 face로 찾는다(Docs/Design/UiToolkit
+// 49.2절 UO1b1). 잘못된 설정은 조합 글꼴을 만들 때 거절한다.
+TEST(TextLayout_CompositeDistanceFieldSettingsPerFace) {
+    constexpr uint32 LatinMediumPpem = 40;
+    constexpr uint32 TooSmallPpem = text::MinFontDistanceFieldPpem - 1;
+    constexpr uint8 UnknownRasterMode = 0xFF;
+
+    Fixture fixture;
+    CHECK(fixture.Create());
+    if (fixture.backend.Get() == nullptr) {
+        return;
+    }
+
+    text::FontDistanceFieldSettings latinField;
+    latinField.enabled = true;
+    latinField.sdfPpem.medium = LatinMediumPpem;
+    text::FontDistanceFieldSettings emojiField;
+    emojiField.enabled = true;
+    emojiField.overrideModes = true;
+    emojiField.modeOverride.msdf = text::FontRasterMode::Bitmap;
+    const text::CompositeTypefaceEntry latin[] = {
+        {.name = "Regular", .face = {.data = fixture.roboto, .distanceField = latinField}}};
+    const text::CompositeTypefaceEntry korean[] = {
+        {.name = "Regular", .face = {.data = fixture.nanum}}};
+    auto font =
+        fixture.Resolve({.defaultTypeface = latin,
+                         .fallbackTypeface = korean,
+                         .lastResort = {.data = fixture.emoji, .distanceField = emojiField}});
+    CHECK(font.Get() != nullptr);
+    if (font.Get() != nullptr) {
+        const text::FontSelection a = font->Select(LetterA, {}, {}, text::FontFallback::None);
+        const text::FontDistanceFieldSettings* aField = font->DistanceFieldSettings(a.face);
+        CHECK(aField != nullptr && *aField == latinField);
+        const text::FontSelection han = font->Select(HangulHan, {}, {}, text::FontFallback::None);
+        const text::FontDistanceFieldSettings* hanField = font->DistanceFieldSettings(han.face);
+        CHECK(hanField != nullptr && !hanField->enabled);
+        const text::FontSelection emoji =
+            font->Select(GrinningFace, {}, {}, text::FontFallback::LastResort);
+        const text::FontDistanceFieldSettings* emojiFound = font->DistanceFieldSettings(emoji.face);
+        CHECK(emojiFound != nullptr && *emojiFound == emojiField);
+        // 이 글꼴이 연 face가 아니면 null이다.
+        CHECK(font->DistanceFieldSettings(nullptr) == nullptr);
+    }
+
+    // ppem이 8–256 밖이거나 재정의 표에 모르는 모드가 있으면 꺼진 설정도 거절한다.
+    text::FontDistanceFieldSettings smallPpem;
+    smallPpem.sdfPpem.low = TooSmallPpem;
+    const text::CompositeTypefaceEntry badPpem[] = {
+        {.name = "Regular", .face = {.data = fixture.roboto, .distanceField = smallPpem}}};
+    auto badPpemFont = text::ResolvedCompositeFont::TryCreate(fixture.allocator, *fixture.backend,
+                                                              {.defaultTypeface = badPpem});
+    CHECK(!badPpemFont && badPpemFont.Error() == ErrorCode::InvalidArgument);
+    text::FontDistanceFieldSettings unknownMode;
+    unknownMode.modeOverride.sdf = static_cast<text::FontRasterMode>(UnknownRasterMode);
+    auto badLastResort = text::ResolvedCompositeFont::TryCreate(
+        fixture.allocator, *fixture.backend,
+        {.defaultTypeface = latin,
+         .lastResort = {.data = fixture.emoji, .distanceField = unknownMode}});
+    CHECK(!badLastResort && badLastResort.Error() == ErrorCode::InvalidArgument);
+}
+
 } // namespace composite_font_tests_file

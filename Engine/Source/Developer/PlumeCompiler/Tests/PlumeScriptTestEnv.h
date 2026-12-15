@@ -355,10 +355,31 @@ inline void IrText(const PlumeCompiledScript& compiled, StringBuilderBase& out) 
     Need(static_cast<bool>(WritePlumeIrText(compiled.ir, out)), "IR text failed");
 }
 
-// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
+// ScriptRun 기본 ID 표 크기다(영속 ID — free 목록 0..크기−1, 행 수보다 커야 한다).
+inline constexpr usize ScriptRunIdCapacity = 64;
+
+// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다. 영속 ID 표는 free
+// 목록이 0..ScriptRunIdCapacity−1(행 r은 Capacity−1−r을 받음)인 기본 표를 묶는다.
 struct ScriptRun {
     ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
-        : compiled(compiledIn), data(rows), uniforms(TestAllocator()) {
+        : compiled(compiledIn), data(rows), uniforms(TestAllocator()), idToIndex(TestAllocator()),
+          freeIds(TestAllocator()), spawnedIds(TestAllocator()) {
+        Need(rows <= ScriptRunIdCapacity &&
+                 static_cast<bool>(idToIndex.TryResize(ScriptRunIdCapacity)) &&
+                 static_cast<bool>(freeIds.TryResize(ScriptRunIdCapacity)) &&
+                 static_cast<bool>(spawnedIds.TryResize(ScriptRunIdCapacity)),
+             "id table failed");
+        for (usize index = 0; index < ScriptRunIdCapacity; ++index) {
+            idToIndex[index] = -1;
+            freeIds[index] = static_cast<int32>(index);
+            spawnedIds[index] = -1;
+        }
+
+        ids.idToIndex = idToIndex.View();
+        ids.freeIds = freeIds.View();
+        ids.freeCount = static_cast<int32>(ScriptRunIdCapacity);
+        ids.spawnedIds = spawnedIds.View();
+        data.ids = &ids;
         Need(compiled.succeeded, "Plume script test compile failed");
         PlumeVmLoadRejection rejection;
         Need(static_cast<bool>(
@@ -427,6 +448,10 @@ struct ScriptRun {
     PlumeVmProgram program;
     RunData data;
     Array<uint32> uniforms;
+    Array<int32> idToIndex;
+    Array<int32> freeIds;
+    Array<int32> spawnedIds;
+    PlumeVmIdTable ids;
 };
 
 inline constexpr usize OptimizeCheckRows = 8;

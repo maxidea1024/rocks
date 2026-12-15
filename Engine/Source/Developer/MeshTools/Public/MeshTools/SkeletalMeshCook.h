@@ -17,8 +17,8 @@
 namespace rocks {
 
 // 스킨 패킹·LOD 입력 규칙의 버전이다(StaticMeshBuildVersion과 같은 역할 — 바뀌면 올린다. 너겟 키에
-// 들어간다).
-inline constexpr uint32 SkinnedMeshBuildVersion = 1;
+// 들어간다). 2: 섹션별 연속 정점(Docs/Design/MeshAnimationAssets 6.5절 18).
+inline constexpr uint32 SkinnedMeshBuildVersion = 2;
 
 // 쿠킹 패키지 bulk 정렬의 하한이다(LOD 덩어리 시작 4 KiB — 정적 메시와 같다. inverse-bind bulk의
 // 16 byte 요구도 이것으로 맞는다). 프로파일 정렬이 더 크면 그것을 쓴다.
