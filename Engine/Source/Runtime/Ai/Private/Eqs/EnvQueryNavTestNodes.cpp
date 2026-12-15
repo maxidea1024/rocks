@@ -83,10 +83,64 @@ public:
     }
 
     void RunTest(EnvQueryInstance& query) const noexcept override {
-        if (query.owner.IsNull() || projection.mode != EnvQueryTrace::Navigation) {
+        if (query.owner.IsNull()) {
             return;
         }
 
+        if (projection.mode == EnvQueryTrace::Navigation) {
+            RunNavigation(query);
+        } else if (projection.mode == EnvQueryTrace::GeometryByChannel ||
+                   projection.mode == EnvQueryTrace::GeometryByProfile) {
+            RunGeometry(query);
+        }
+    }
+
+    eqs_trace::EnvTraceRuntime projection;
+
+private:
+    // Point item이면(파생 포함) 값을 바꾼다(Actor·VectorBase는 검사만 — UE).
+    static bool PointItems(const EnvQueryInstance& query) noexcept {
+        return query.itemType != nullptr && query.itemType->IsChildOf(EnvQueryItemTypePoint::Get());
+    }
+
+    // 물리 투영이다(UE RunPhysProjection hit 표 판 — Keep).
+    void RunGeometry(EnvQueryInstance& query) const noexcept {
+        const bool wanted = BoolValue().Value(query.BindContext());
+        const bool pointItems = PointItems(query);
+        Array<NavProjectionWork> work(query.ScratchAllocator());
+        Array<usize> itemIndices(query.ScratchAllocator());
+        if (!CollectEqsProjection(query, *this, Vec3d::Zero(), work, itemIndices)) {
+            return;
+        }
+
+        Array<NavLocation> points(query.ScratchAllocator());
+        if (auto reserved = points.TryReserve(work.Size()); !reserved) {
+            query.FailStorage(reserved.Error());
+            return;
+        }
+
+        for (const NavProjectionWork& item : work) {
+            (void)points.TryPushBack(NavLocation{item.point, InvalidNavPolyRef});
+        }
+
+        Array<uint8> hits(query.ScratchAllocator());
+        eqs_trace::RunPhysProjection(query, projection, points, eqs_trace::EqsTraceMode::Keep,
+                                     &hits);
+        usize cursor = 0;
+        for (EnvQueryItemIterator it(*this, query); it; ++it) {
+            const usize slot = EqsProjectionSlot(itemIndices, it.Index(), cursor);
+            const bool projected = slot < hits.Size() && hits[slot] != 0;
+            if (projected && pointItems) {
+                uint8* raw = query.rawData.Data() + query.items[it.Index()].dataOffset;
+                EnvQueryItemTypePoint::SetValue(raw, points[slot]);
+            }
+
+            it.SetScore(Purpose(), FilterType(), projected, wanted);
+        }
+    }
+
+    // navmesh 투영이다(UE BatchProjectPoints).
+    void RunNavigation(EnvQueryInstance& query) const noexcept {
         NavigationSystem* navigation = query.GetWorld().GetNavigationSystem();
         const Optional<NavAgentProperties> agent = eqs_trace::FindEqsNavAgent(query, Guid{});
         if (navigation == nullptr || !agent.HasValue()) {
@@ -94,9 +148,7 @@ public:
         }
 
         const bool wanted = BoolValue().Value(query.BindContext());
-        // Point item만 값을 바꾼다(Actor·VectorBase는 검사만 — UE).
-        const bool pointItems =
-            query.itemType != nullptr && query.itemType->IsChildOf(EnvQueryItemTypePoint::Get());
+        const bool pointItems = PointItems(query);
         const Vec3d offset =
             projection.projectDown == projection.projectUp
                 ? Vec3d::Zero()
@@ -109,9 +161,11 @@ public:
 
         const Vec3d extent(projection.extentX, projection.extentX,
                            (projection.projectDown + projection.projectUp) / 2.0f);
-        // 질의 실패는 모든 item 투영 실패다(Navigation이 원인을 남긴다).
-        (void)navigation->BatchProjectPoints(Span<NavProjectionWork>(work.Data(), work.Size()),
-                                             extent, agent.Value(), projection.Filter());
+        // 질의 실패는 모든 item 투영 실패다(원인 Warning).
+        (void)eqs_trace::ReportEqsNavQuery(
+            query, "projection",
+            navigation->BatchProjectPoints(Span<NavProjectionWork>(work.Data(), work.Size()),
+                                           extent, agent.Value(), projection.Filter()));
         const Vec3d lift(0.0, 0.0, static_cast<double>(projection.postProjectionVerticalOffset));
         usize cursor = 0;
         for (EnvQueryItemIterator it(*this, query); it; ++it) {
@@ -127,8 +181,6 @@ public:
             it.SetScore(Purpose(), FilterType(), projected, wanted);
         }
     }
-
-    eqs_trace::EnvTraceRuntime projection;
 };
 
 // --- Pathfinding ---
@@ -265,8 +317,10 @@ public:
             return;
         }
 
-        (void)navigation->BatchProjectPoints(Span<NavProjectionWork>(work.Data(), work.Size()), {},
-                                             agent.Value(), Filter());
+        (void)eqs_trace::ReportEqsNavQuery(
+            query, "projection",
+            navigation->BatchProjectPoints(Span<NavProjectionWork>(work.Data(), work.Size()), {},
+                                           agent.Value(), Filter()));
         Array<NavPathingDistanceResult> reaches(query.ScratchAllocator());
         for (const Vec3d& at : contexts) {
             double farthest = 0.0;
@@ -285,9 +339,7 @@ public:
             if (auto searched = navigation->SearchPathingDistance(at, distance, *added.Value(),
                                                                   agent.Value(), Filter());
                 !searched) {
-                if (searched.Error() == ErrorCode::OutOfMemory) {
-                    query.FailStorage(searched.Error());
-                }
+                (void)eqs_trace::ReportEqsNavQuery(query, "path distance search", searched);
 
                 return;
             }

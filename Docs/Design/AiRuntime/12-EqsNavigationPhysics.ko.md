@@ -51,7 +51,8 @@ Rocks에는 UE `ANavigationData` Actor가 없다. navmesh는 agent 값(`NavAgent
 1. World에 navigation system이 없으면 빈 값이다(UE null — 쓰는 쪽은 nav 일을 건너뛴다).
 2. override context가 있으면 `PrepareContext(context, EnvQueryContextData&)`로 준비하고(값 수와 관계없이 자료를 본다) 자료의 `navigationData`가 있으면 그 값이다(UE `Cast<ANavigationData>` 후보). 없으면 Actor 값 차례로 nav agent(아래)인 첫 Actor의 값이다.
 3. querier가 nav agent면 그 값이다.
-4. 아니면 기본 `NavAgentProperties{}`다(UE `GetDefaultNavDataInstance` — Rocks는 크기 모름 규칙으로 고른다, 지원 agent가 여럿이면 World마다 한 번 Warning).
+4. 아니면 기본 `NavAgentProperties{}`다(UE `GetDefaultNavDataInstance` — Rocks는 크기 모름 규칙으로 고른다. 지원 agent가 여럿이면 Navigation이 World마다 한 번 Warning을 낸다).
+5. 고른 값의 navmesh가 없으면(`NavigationSystem::HasNavMesh` 거짓 — Navigation ND55) 빈 값이다(UE `GetNavDataForProps` null — 개정 51). 쓰는 쪽은 nav 일을 건너뛴다(생성기 점은 그대로, Project·Pathfinding은 무동작).
 
 nav agent(UE `INavAgentInterface`)는 Ai Private `EqsNavAgentOf(World&, ObjectHandle) → Optional<NavAgentProperties>`가 푼다: Controller는 자기 Pawn으로 바꾸고(UE `AController::GetNavAgentPropertiesRef`), Pawn은 첫 이동 컴포넌트가 `NavMovementComponent`면 `NavAgentPropertiesForPaths()`다(UE `APawn` → `MovementComponent::GetNavAgentPropertiesRef`). 이동 컴포넌트가 없는 Pawn과 다른 Actor는 nav agent가 아니다(UE 기본 속성 — 크기 모름이라 3단계를 건너뛴다).
 
@@ -164,6 +165,7 @@ UE는 brush 충돌(physics)로 재고 Rocks는 형상 거리다(EngineRuntime 28
 | 8 | 여러 높이 투영이 off-mesh link 다각형에도 점을 낸다 | 지면 다각형만 | UE도 2차원 확인(ensure)에 걸리는 점이다(Navigation ND53) |
 | 9 | Project 시험이 투영 항목을 iterator와 같이 0부터 센다(시간 조각 둘째 단계부터 어긋남) | item 번호로 찾는다 | UE 결함 |
 | 10 | 물리 도우미가 profile 찾기 실패를 보지 않는다(초기화 안 된 채널) | Error 뒤 hit 없음 | 정의되지 않은 동작, 조용한 실패 금지 |
+| 11 | Volume 시험 비용은 생성자 Medium, 편집 hook에서만 context 유무로 바뀐다(편집 안 한 에셋은 Medium) | 만들 때 context가 없으면 High | 편집 hook에 기대지 않는 같은 뜻 |
 
 차이 2·5·9·10은 UE 결함을 따르지 않는 선택이다(AID78 — 결함이 분명하고 UE 주석·뜻이 수정 쪽이다).
 
@@ -199,3 +201,28 @@ AI8b2(Ai `Tests/EqsPhysicsTests.cpp`, 물리 바닥·벽 장면):
 - **거리 0**: 모든 점·item이 context 자리면 경로 거리 검색 거리가 0이다. UE는 0으로 부르고(ensure) 시작 다각형만 본다. Rocks 검색은 0을 받지 않아 `1.0e-3` cm로 부른다(같은 결과). 검색이 실패하면(NotReady·InvalidArgument) 거르지 않고 돌아가고, OutOfMemory는 `FailStorage`다.
 - **물리 몫**: Geometry·NavigationOverLedges trace와 물리 투영은 AI8b2가 더한다 — 그 전까지 그 모드는 None과 같다(설정만 옮긴다).
 - **시험**: `EqsTestSupport.h`의 `EqsWorld(bool navigation)`이 `NavigationWorldSubsystem`을 더한다. `Ai/Tests/EqsNavigationTests.cpp` 6개(Eqs_ProjectedPointsNavProjection·OnCircleNavTrace·PathingGrid·PathfindingTest·PathfindingBatchTest·ProjectTestNavigation) — 장면은 바닥·섬·장애물 상자와 NavMeshBoundsVolume이다. PathfindingBatch PathLength는 portal 가운데를 잇는 거리라 직선(1000) 이상·1600 이하 범위로 본다. `FindEqsNavAgent` 단위 시험 대신 NavigationData context를 쓴 Pathfinding 결과와 "missing values" Info 0건을 본다(Private 함수는 시험이 부르지 않는다). PathingGrid context 둘·Project 시간 조각·batch 투영 filter 시험은 AI8b2에서 물리 장면과 같이 더한다.
+
+### 12.12 AI8b1 리뷰 반영(개정 51)
+
+- **navmesh 없는 World**: `FindEqsNavAgent`가 고른 agent의 navmesh가 없으면 빈 값이다(12.3절 5단계 — Navigation ND55 `HasNavMesh`). 전에는 bounds volume이 없는 World에서 투영이 NotReady로 모든 점을 버렸다.
+- **실패 원인**: navmesh 질의 실패는 `ReportEqsNavQuery`가 할당 실패면 `FailStorage`, 그 밖이면 Warning `Query [{Query}]: navmesh {Step} failed ({Error})`로 알린다(batch 투영·여러 높이 투영·경로 거리 검색). PathingGrid 여러 높이 투영의 할당 실패도 저장 실패다.
+- **펼치지 않은 node 위치**: 거절 거리를 낸 시도의 portal 가운데다(Navigation 3.7.2절 개정 86 — 거리와 위치가 같은 시도에서 온다).
+- **시험 보강**: `Eqs_NavigationWithoutNavMesh`(생성기 점 유지·Project·Pathfinding 무동작·Navigation Warning 0), `Eqs_NavigationDataContextChoosesAgent`(경로 질의 agent를 적는 시험 navigation `RecordingEqsNavigation` — querier 기본값과 context 값이 다르게 넘어감), `Eqs_PathfindingValuesMatchNavigation`(Pathfinding·PathfindingBatch의 PathCost·PathLength 값을 Navigation 공개 질의로 다시 계산해 대조 — Score 목적은 닿지 않는 item도 남긴다, UE), Navigation 시험의 펼치지 않은 node 규칙 대조(Detour 이웃 portal로 가장 작은 거절 거리·그 위치). `EqsWorld`는 추가 subsystem 목록을 받는다.
+- PathingGrid 여러 높이 다시 투영 갈래는 층 사이 경사로가 있는 장면이 필요해 AI 시험으로 지나지 않는다 — Navigation `ProjectPointMulti` 시험과 코드 리뷰로 본다.
+
+### 12.13 AI8b2 구현 반영(개정 52)
+
+- **물리 도우미**(`EnvQueryTraceHelpers`): `CheckEqsTraceProfile`(profile 없으면 Error 뒤 hit 없음), `RunEqsShapeTrace`(filter를 받는 낮은 단계 — Trace 시험도 쓴다), `RunEqsPhysTrace`, `RunPhysRaycasts`, `RunPhysProjection`(hit 표 판 포함), `RunRaycastsOnNavHitOnlyWalls`.
+- **연결**: ProjectedPoints Geometry 투영(Discard), OnCircle Geometry·NavigationOverLedges trace(중심 context Actor 무시 — `ignoreAnyContextActorsWhenGeneratingCircle`), Project 시험 Geometry 갈래(hit 표 — item 번호 대응).
+- **새 노드**: `EnvQueryTestTrace`·`EnvQueryTestOverlap`·`EnvQueryTestVolume`(`EnvQueryPhysicsTestNodes.cpp`), `EnvQueryGeneratorPerceivedActors`(`EnvQueryPerceptionGenerators.cpp` — 감각 이름은 문자열로 두고 `SenseIdOf(StringView)` → `SenseNameOf`로 World pool Name을 얻는다).
+- **만들기 검사**: `EnvQueryBuildContext::CheckDerivedClass(type, base, field)`를 더했다(Volume 형식). PerceivedActors `allowedActorClass`는 `CheckActorClass`다.
+- **World `Volume`**: `VolumeBounds()`·`EncompassesPoint(point, sphereRadius, outDistance)`(`World/Private/Volume.cpp` — 뿌리 `ShapeComponent`, 형상 없음 Warning은 Actor마다 한 번).
+- **시험**(`Ai/Tests/EqsPhysicsTests.cpp` 6개): 물리 장면은 `PhysicsWorldSubsystem`과 Static·Visibility/WorldStatic Block 상자, 질의 전 3 frame. Eqs_GeometryProjection(투영·offset·Discard·모르는 profile Error·Project Keep), Eqs_OnCircleGeometryTrace(Line·Sphere), Eqs_TraceTest(모양 넷 × 방향 둘, 높이 offset, 모르는 profile), Eqs_OverlapTest(모양 셋, shapeOffset), Eqs_VolumeTest(45도 PhysicsVolume — bounds만·형상, Volume 없음 세 조합), Eqs_PerceivedActors(hearing 소음 Pawn 둘 — 전체·반경·감각 이름·모르는 감각·Pawn querier·클래스·listener 아님).
+- 미룬 시험: PathingGrid context 둘·Project 시간 조각은 정한 시계 시간 조각 장면과 함께 AI8c 전에 더한다(12.14절에서 더했다).
+
+### 12.14 AI8b2 리뷰 반영(개정 53)
+
+- **World `Volume`**: `VolumeBounds()`도 형상이 없으면 Actor마다 한 번 Warning이다(같은 표지 — bounds만 보는 Volume 시험이 조용히 Volume을 빼지 않게). `EncompassesPoint`는 거리 오류면 `outDistance`에 −1을 쓴다(UE).
+- **시험 보강**: `Eqs_OnCircleOverLedges`(navmesh 장면 + 물리 벽 — nav 통과 점 먼저, 물리로 열린 후보는 끝점·막힌 자리 높이, 벽 앞 후보), `Eqs_OnCircleIgnoresContextActors`(충돌 상자 querier — 무시 끄면 Sphere trace가 시작에서 막힘), `Eqs_TraceShapesUseExtents`(벽 옆을 지나는 trace로 Sphere x·Capsule x·Box y가 결과를 바꿈), `Eqs_OverlapAnyAndQuerier`(겹침 응답 상자 Any/Blocking, querier 상자 skipOverlapQuerier), `Eqs_VolumeFromContext`(context Actor 원천), PerceivedActors 클래스 양성(Pawn)·더한 차례 handle 순, Geometry 투영 개수·높이(Box는 extentX를 10으로 — ProjectedPoints 기본 0이면 Rocks WorldCollision은 거의 0 형상을 선 trace로 다룬다), 닿지 않는 item의 시험 값(강제 Failed의 `EnvQuerySkippedItemValue`), `Eqs_PathingGridTwoContexts`(context 둘 교집합), `Eqs_ProjectTestTimeSliced`(단계 시간 1.5초·시계 1초 — 둘째 단계 item이 자기 결과).
+- **시험 환경**: navmesh 시험 장면은 `PhysicsWorldSubsystem`도 둔다. 시험 World의 collision profile 표가 비어 NavMeshBoundsVolume의 NoCollision profile이 풀리지 않으므로 시험이 bounds 상자 충돌을 직접 끈다(실제 프로젝트는 profile 표로 끈다).
+- 아는 profile의 GeometryByProfile 성공 경로는 시험 World profile 표가 비어 시험하지 않는다(모르는 profile Error만).

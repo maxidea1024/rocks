@@ -326,6 +326,11 @@ void RegenerationAssignFields(ObjectRegistry& registry, const ObjectAccessContex
 }
 #endif
 
+// 붙이려던 자식이 이미 끝났다는 오류다(묶음에서 잃은 item의 옛 객체 — 28장 32.67절 c5d3-D1).
+bool RegenerationChildEnded(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
+}
+
 } // namespace
 
 Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
@@ -474,27 +479,94 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (!RegenerationPlaceAllowed()) {
+    // listener 안에서 다시 부르면 바깥 목록 순회가 깨진다(c5d3-D5).
+    if (!RegenerationPlaceAllowed() || remappingHandles_) {
         return Result<uint32>::Failure(ErrorCode::Busy);
     }
 
-    // 값만 바꾸고 hook을 부르지 않는다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
+    // 값이나 객체를 만들고 끝내지 않는 setter만 쓴다 — 목록을 돌며 바꿔도 장부가 바뀌지 않는다.
+    // 재정의 안의 다시 부르기·listener 더하기도 Busy다(함수 전체 — c5d4-D4).
+    remappingHandles_ = true;
     ObjectAccessScope scope(Access());
     uint32 changed = 0;
+    uint32 unvisited = 0;
+    ErrorCode firstError = ErrorCode::None;
+    const auto count = [&](const Result<uint32>& visited) noexcept {
+        if (visited) {
+            changed += visited.Value();
+            return;
+        }
+
+        if (unvisited++ == 0) {
+            firstError = visited.Error();
+        }
+    };
     for (const ActorRecord& record : actors_) {
-        auto actor = With<Actor>(record.handle, [&](Actor& value) noexcept {
+        count(With<Actor>(record.handle, [&](Actor& value) noexcept {
             return value.RemapRegenerationHandles(remap, user);
-        });
-        changed += actor ? actor.Value() : 0;
+        }));
         for (const ObjectHandle component : record.components) {
-            auto part = With<Component>(component, [&](Component& value) noexcept {
+            count(With<Component>(component, [&](Component& value) noexcept {
                 return value.RemapRegenerationHandles(remap, user);
-            });
-            changed += part ? part.Value() : 0;
+            }));
         }
     }
 
+    // 장부의 handle을 빌리지 못하면 장부 불변식 위반이다(조용히 넘기지 않는다 — c5d2-D4).
+    if (unvisited != 0) {
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Regeneration could not visit {Count} objects of World {World} to move their "
+                     "native handles; those handles may still point at ended objects ({Error})",
+                     unvisited, Name(), ErrorCodeName(firstError));
+    }
+
+    // 장부 밖 객체(c5d2-D3). listener 안의 더하기·지우기는 Busy다.
+    for (const RegenerationListenerEntry& entry : regenerationListeners_) {
+        changed += entry.listener(entry.owner, remap, user);
+    }
+
+    remappingHandles_ = false;
     return Result<uint32>::Success(changed);
+}
+
+Result<void> World::AddRegenerationHandleListener(RegenerationHandleListener listener,
+                                                  void* owner) noexcept {
+    if (listener == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (remappingHandles_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (const RegenerationListenerEntry& entry : regenerationListeners_) {
+        if (entry.listener == listener && entry.owner == owner) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return regenerationListeners_.TryPushBack(RegenerationListenerEntry{listener, owner});
+}
+
+Result<void> World::RemoveRegenerationHandleListener(RegenerationHandleListener listener,
+                                                     void* owner) noexcept {
+    if (listener == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (remappingHandles_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize at = 0; at < regenerationListeners_.Size(); ++at) {
+        const RegenerationListenerEntry& entry = regenerationListeners_[at];
+        if (entry.listener == listener && entry.owner == owner) {
+            return regenerationListeners_.TryRemoveAt(at);
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> World::CheckRegenerationEnd(Span<const ObjectHandle> actors,
@@ -721,7 +793,11 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
     // 되쓰기가 root·자리를 둔다(ScriptRuntime 28장 32.64절 c5c4-D2).
     const ObjectHandle root = actorRestored.Value();
     const ObjectHandle movedRoot = map(record.root);
-    const bool rootElsewhere = movedRoot != record.root && movedRoot != root;
+    // 새 실행 중 root가 SceneComponent가 아니면 그 되쓰기가 root를 두지 않으므로 클래스 root를 옛
+    // 자리에 둔다(c5d3-D4).
+    const bool rootElsewhere =
+        movedRoot != record.root && movedRoot != root &&
+        static_cast<bool>(With<SceneComponent>(movedRoot, [](SceneComponent&) noexcept {}));
     if (!root.IsNull() && !record.root.IsNull() && !rootElsewhere) {
         const ObjectHandle parent = map(record.parent);
         auto placed = With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
@@ -758,9 +834,21 @@ Result<void> World::RestoreActorRegeneration(ObjectHandle actor, ActorRegenerati
             return scene.RestoreAttachment(parent, attachment.socket.View(), attachment.relative,
                                            attachment.index);
         });
-        if (!attached) {
+        if (attached) {
+            continue;
+        }
+
+        // 함께 재생성하다 잃은 자식(쌍에 없다 — 옛 객체는 끝났다)은 이 Actor를 잃게 하지 않는다.
+        if (!RegenerationChildEnded(attached.Error())) {
             return attached;
         }
+
+        LogContextScope context("World", Name());
+        Log::Warning(LogWorld,
+                     "Component #{Child} that was attached to #{Parent} has ended or is being "
+                     "destroyed; regenerated Actor #{Actor} keeps no child there ({Error})",
+                     attachment.child.slot, attachment.parent.slot, actor.slot,
+                     ErrorCodeName(attached.Error()));
     }
 
     return Result<void>::Success();
@@ -1075,7 +1163,7 @@ Result<void> World::RestoreComponentRegeneration(ObjectHandle component,
             continue;
         }
 
-        if (child == attachment.child) {
+        if (child == attachment.child && !RegenerationChildEnded(attached.Error())) {
             return attached;
         }
 

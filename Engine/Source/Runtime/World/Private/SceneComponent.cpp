@@ -1195,4 +1195,10 @@ void SceneComponent::DetachForDestroy() noexcept {
     }
 }
 
+uint32 SceneComponent::RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept {
+    // 부모·자식은 부착 기록 되쓰기가 맡는다. 볼륨은 같은 자리의 새 볼륨이다(통지 없음).
+    const uint32 changed = RemapRegenerationHandle(physicsVolume_, remap, user);
+    return changed + Component::RemapRegenerationHandles(remap, user);
+}
+
 } // namespace rocks

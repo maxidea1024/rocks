@@ -1,6 +1,6 @@
 ## 48. UT1 마무리: clip 방식·지연 그리기·전처리기 구간(UC)
 
-- 상태: 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC1a).
+- 상태: 개정 4(2026-12-15 — UC1a 리뷰 반영: culling 끄기는 앱 전체 수가 아니라 요소마다 하위 트리 단위 교차 없는 요소 수로 판정). 개정 3(2026-12-15 — 재리뷰 반영: ShadowBox는 마스크 캡처에서만 장벽·지연 묶음이고 창 그리기·hit에서는 보통 요소, OffscreenLayer 안 지연은 창 목록으로 옮김(UE retainer), OffscreenLayer 표면 없는 경로도 always clip, hit culling은 교차 없는 요소가 없을 때만(Rocks 그리기에 culling이 없음), 상자 표시는 상태마다 물려주는 바깥 범위 값이고 `PushRecordedClip`은 기록 값을 그대로 옮김, 지연 요소 hit는 그리기와 같은 단계별 대기열, 전처리기 위치는 UE처럼 빈 칸을 허용하고 처리 중 등록을 미룸). 개정 2(2026-12-15 — 설계 리뷰 반영: hit 두 경로(`HitTestVisible` 재귀, `HitGrid` 기록·검사)의 clip 규칙과 자기·자식 비대칭, 기록 그리기 네 경로의 상자 표시, LocalPaintCache 옮김, 지연 그리기의 hit 등록, 전처리기 구간 안 위치 번호와 기존 사용처 구간, OnDemand 비교 단위). 개정 1(2026-12-15 — 47장 UP4c 판정에서 찾은 UT1 빈자리 셋의 설계). 구현 중이다(UC1a).
 - 근거: 9장 UT1 완료 조건(UV1–UV4, UV6 CPU), 8장 UV3·UV6 장면, 3장 3.4절 지연 그리기·3.7절 clip·3.8절 입력 전처리기. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 48.1 빈자리
@@ -69,7 +69,7 @@ Rocks hit 판정은 그리기와 따로 도는 두 경로다. 둘 다 같은 규
 - **OffscreenLayer.** 자기 기하를 always clip으로 넘긴다(48.2.3절). ShadowBox는 보통 요소다.
 - (a)의 구현: 재귀가 "점이 들어온 clip 안인가"와 "점이 장벽 안인가" 둘을 들고 내려간다. 점이 장벽 밖이면 하위 트리를 버린다. 점이 자식에게 넘길 clip 밖이고 장벽 안이면, 교차 없는 요소가 하나라도 있을 때만 내려간다(없으면 지금처럼 버린다 — 그 아래에 맞을 요소가 없다). 그 사이 요소 자신은 맞지 않는다.
 - (b)의 구현: `Record`가 들어온 clip과 장벽을 각각 사슬(머리 항목 번호와 culling용 창 좌표 경계 상자)로 들고 내려간다. 자르는 요소마다 후보 항목과 별개로 `ClipGeometry()` 기하의 clip 항목을 둔다. clip 항목의 사슬 부모는 교차 없는 요소면 장벽 사슬 머리, 그 밖은 들어온 clip 사슬 머리다. 자르는 요소의 clip 항목은 후보 여부와 관계없이 만든다(교차 없는 요소가 들어온 clip 밖·장벽 안이면 후보는 아니어도 자식 사슬이 이어져야 한다). 자식에게 넘기는 경계 상자는 교차 없는 요소면 장벽 상자 ∩ clip 기하 상자다. `Accepts`는 지금처럼 후보 항목의 사슬을 따라 각 clip 항목의 기하를 검사한다. 후보 등록은 지금처럼 들어온 clip과 겹칠 때만 한다.
-- **culling.** Rocks 그리기에는 culling이 없다(`Element::PaintContents`는 보이는 자식을 다 그린다). 그래서 hit grid의 115행 culling(자르는 요소가 들어온 clip 밖이면 하위 트리를 등록하지 않음)은 교차 없는 요소가 하나도 없을 때만 한다. 하나라도 있으면 자르는 요소가 들어온 clip 밖이어도 내려가서, 그 아래 교차 없는 자손이 그려진 자리(장벽 ∩ 자기)에서 맞게 한다. UE는 그릴 때 culling하지만(`SWidget.cpp` 2368–2391행, 교차 없는 자식 자신은 예외) 전역 무효화 빠른 경로에서는 culling하지 않으며(2350–2353행) 그때 그 손자는 그려지고 맞는다. Rocks는 그리기와 hit를 맞추는 쪽을 따른다(의도한 차이 — 20.12절에 적는다). 교차 없는 요소 수는 UiCore가 센다(`SetClipping`·소멸 때 갱신).
+- **culling.** Rocks 그리기에는 culling이 없다(`Element::PaintContents`는 보이는 자식을 다 그린다). 그래서 hit grid의 115행 culling(자르는 요소가 들어온 clip 밖이면 하위 트리를 등록하지 않음)은 그 요소의 하위 트리(자신 포함)에 교차 없는 요소가 없을 때만 한다. 있으면 자르는 요소가 들어온 clip 밖이어도 내려가서, 그 아래 교차 없는 자손이 그려진 자리(장벽 ∩ 자기)에서 맞게 한다. UE는 그릴 때 culling하지만(`SWidget.cpp` 2368–2391행, 교차 없는 자식 자신은 예외) 전역 무효화 빠른 경로에서는 culling하지 않으며(2350–2353행) 그때 그 손자는 그려지고 맞는다. Rocks는 그리기와 hit를 맞추는 쪽을 따른다(의도한 차이 — 20.12절에 적는다). 교차 없는 요소 수는 요소마다 하위 트리(자신 포함) 단위로 센다(`SetClipping`·자식 붙이기·떼기·감싸기 때 조상 사슬 갱신 — 보이기 묶음 수와 같은 방식). 앱 전체 수 하나로 하면 다른 창·떨어진 트리의 교차 없는 요소 하나가 모든 창의 culling을 끈다(UE culling 예외도 자식 하나 단위다 — `SWidget.cpp` 2386–2391행).
 
 ### 48.3 지연 그리기(UC2)
 
@@ -106,7 +106,7 @@ UE `EInputPreProcessorType`(`SlateApplication.h` 189–208행), `FInputPreproces
 
 - clip 5종(그리기): 같은 트리에서 방식마다 기록된 clip 상태(scissor·zone 목록·always·장벽), 교차 없는 clip이 조상 clip 밖으로 넓어지는지, always 조상 안에서는 막히는지, 회전한 always 장벽 아래 교차 없는 clip(zone), OnDemand의 넘침 판정(1 이하 넘침은 자르지 않음, 배율·render 변환은 판정에 들어가지 않음).
 - clip 5종(기록 경로): CacheRoot 재사용 프레임과 부분 재기록(회전한 always 장벽 아래 교차 없는 clip 포함), `LocalPaintCache`, 겹친 cache, 기록 안 W → K → T가 받는 쪽 보통 clip을 입지 않는지, OffscreenLayer(표면 있음·없음) 안 교차 없는 clip이 막히는지, ShadowBox 아래 교차 없는 clip이 창 그리기에서 나가는지.
-- clip 5종(hit): 같은 점들을 `Element::HitTest`와 `HitGrid::Find` 둘로 판정해 결과가 같고 그리기 clip과 같은 영역인지 — 교차 없는 요소 자신은 조상 clip 밖에서 맞지 않고 자식은 맞음, always 장벽 밖은 맞지 않음, `ClipGeometry()`를 좁힌 요소의 자식, 들어온 clip 밖에서 잘린 자르는 요소 아래 교차 없는 손자는 그려진 자리에서 맞음, 기하 navigation(`FindNextFocusable`)이 교차 없는 자식으로 감.
+- clip 5종(hit): 같은 점들을 `Element::HitTest`와 `HitGrid::Find` 둘로 판정해 결과가 같고 그리기 clip과 같은 영역인지 — 교차 없는 요소 자신은 조상 clip 밖에서 맞지 않고 자식은 맞음, always 장벽 밖은 맞지 않음, `ClipGeometry()`를 좁힌 요소의 자식, 들어온 clip 밖에서 잘린 자르는 요소 아래 교차 없는 손자는 그려진 자리에서 맞음, 기하 navigation(`FindNextFocusable`)이 교차 없는 자식으로 감, OnDemand 요소의 원하는 크기만 바꿔 다시 배치하면 그리기 clip과 두 hit 경로가 함께 바뀜, culling 판정이 하위 트리 단위인지(다른 트리의 교차 없는 요소가 이 트리의 culling을 끄지 않고, 붙이기·떼기·방식 바꾸기에 따라 켜지고 꺼짐).
 - 지연 그리기: 부모 clip 밖까지 그려지는지, 창 내용 뒤 layer인지, 넣은 순서, 지연 안의 지연, 사라진 요소, CacheRoot·LocalPaintCache 재사용 프레임에도 그려지는지, OffscreenLayer 안 지연이 창 끝에서 창 좌표로 풀리는지(캡처 재사용 프레임 포함), hit가 두 경로 모두 창 내용 위이고 지연 안의 지연이 뒤 형제와 겹칠 때 그려진 쪽이 맞는지, `HitTestInvisible` 조상 아래 지연 요소는 맞지 않는지.
 - 회전 render 변환·Overlay layer·batch 수는 지금 시험(UiCore `RotatedClip*`·`DrawBatch*`, UiFramework `HitGridFollowsOverlayPaintOrder`)이 덮는다.
 

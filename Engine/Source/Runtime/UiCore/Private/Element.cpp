@@ -1,4 +1,3 @@
-#include "ClipWithoutIntersecting.h"
 #include "FlowDirectionRevision.h"
 
 #include <UiCore/Element.h>
@@ -7,7 +6,6 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
-#include <Platform/Atomics.h>
 #include <Platform/Fatal.h>
 
 namespace rocks::ui {
@@ -18,27 +16,8 @@ constexpr LogCategory LogElementText{"UiCore.ElementText"};
 // OnDemand가 자르는 넘침의 최소 폭이다(UE SWidget::CalculateCullingAndClippingRules의
 // OverflowEpsilon).
 constexpr float ClipOverflowEpsilon = 1.0f;
-// clipping이 ClipToBoundsWithoutIntersecting인 살아 있는 요소
-// 수다(AnyElementClipsWithoutIntersecting).
-platform::Atomic<uint32> withoutIntersectingElements{0};
-
-void CountWithoutIntersecting(ElementClipping clipping, int32 delta) noexcept {
-    if (clipping != ElementClipping::ClipToBoundsWithoutIntersecting) {
-        return;
-    }
-
-    if (delta > 0) {
-        (void)withoutIntersectingElements.FetchAdd<platform::MemoryOrder::Relaxed>(1);
-    } else {
-        (void)withoutIntersectingElements.FetchSub<platform::MemoryOrder::Relaxed>(1);
-    }
-}
 
 } // namespace
-
-bool AnyElementClipsWithoutIntersecting() noexcept {
-    return withoutIntersectingElements.Load<platform::MemoryOrder::Relaxed>() != 0;
-}
 
 Element::Element(Allocator& allocator) noexcept : children_(allocator) {
 }
@@ -53,7 +32,6 @@ const ElementType& Element::GetType() const noexcept {
 }
 
 Element::~Element() noexcept {
-    CountWithoutIntersecting(clipping_, -1);
     // 보이기 묶음은 이 요소의 묶음 목록에 걸려 있다 — 목록이 살아 있을 때 푼다.
     UnbindVisibility();
     for (usize i = 0; i < children_.Size(); ++i) {
@@ -111,6 +89,12 @@ Result<void> Element::TryInsertChild(usize index, const SharedPtr<Element>& chil
     if (child->subtreeBindings_) {
         for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeBindings_ += child->subtreeBindings_;
+        }
+    }
+
+    if (child->subtreeWithoutIntersecting_) {
+        for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
+            ancestor->subtreeWithoutIntersecting_ += child->subtreeWithoutIntersecting_;
         }
     }
 
@@ -172,6 +156,12 @@ bool Element::RemoveChild(Element& child) noexcept {
                 }
             }
 
+            if (child.subtreeWithoutIntersecting_) {
+                for (auto* ancestor = this; ancestor; ancestor = ancestor->parent_) {
+                    ancestor->subtreeWithoutIntersecting_ -= child.subtreeWithoutIntersecting_;
+                }
+            }
+
             auto detached = Move(children_[i]);
             child.parent_ = nullptr;
             AdvanceFlowDirectionRevision();
@@ -209,9 +199,11 @@ Result<void> Element::WrapAttachedChild(Element& child,
 
         for (auto* ancestor = parent; ancestor; ancestor = ancestor->parent_) {
             ancestor->subtreeBindings_ += wrapper->subtreeBindings_;
+            ancestor->subtreeWithoutIntersecting_ += wrapper->subtreeWithoutIntersecting_;
         }
 
         wrapper->subtreeBindings_ += child.subtreeBindings_;
+        wrapper->subtreeWithoutIntersecting_ += child.subtreeWithoutIntersecting_;
         child.parent_ = wrapper.Get();
         wrapper->parent_ = parent;
         AdvanceFlowDirectionRevision();
@@ -1049,8 +1041,18 @@ void Element::SetClipping(ElementClipping clipping) noexcept {
 
     const bool onDemand =
         clipping_ == ElementClipping::OnDemand || clipping == ElementClipping::OnDemand;
-    CountWithoutIntersecting(clipping_, -1);
-    CountWithoutIntersecting(clipping, 1);
+    constexpr auto withoutIntersecting = ElementClipping::ClipToBoundsWithoutIntersecting;
+    if (clipping_ == withoutIntersecting || clipping == withoutIntersecting) {
+        const bool added = clipping == withoutIntersecting;
+        for (auto* current = this; current; current = current->parent_) {
+            if (added) {
+                ++current->subtreeWithoutIntersecting_;
+            } else {
+                --current->subtreeWithoutIntersecting_;
+            }
+        }
+    }
+
     clipping_ = clipping;
     if (onDemand) {
         InvalidateArrangement();
@@ -1062,6 +1064,10 @@ void Element::SetClipping(ElementClipping clipping) noexcept {
 
 ElementClipping Element::GetClipping() const noexcept {
     return clipping_;
+}
+
+bool Element::HasClipWithoutIntersectingInSubtree() const noexcept {
+    return subtreeWithoutIntersecting_ != 0;
 }
 
 ElementClipping Element::GetEffectiveClipping() const noexcept {
@@ -1190,10 +1196,10 @@ Element* Element::HitTestWithin(Vec2 position, const HitClip& clip) noexcept {
     }
 
     // hit grid와 같은 자식·순서다(20.4절 — 뒤에 그린 것이 위). 점이 자식 clip 밖이어도 장벽 안이면
-    // 교차 없는 자손이 그려진 자리에서 맞을 수 있어 내려간다(그런 요소가 하나도 없으면 버린다 —
-    // HitGrid의 culling과 같다).
+    // 교차 없는 자손이 그려진 자리에서 맞을 수 있어 내려간다(하위 트리에 그런 요소가 없으면 버린다
+    // — HitGrid의 culling과 같다).
     const bool descend =
-        inner.insideClip || (inner.insideBarrier && AnyElementClipsWithoutIntersecting());
+        inner.insideClip || (inner.insideBarrier && subtreeWithoutIntersecting_ != 0);
     if (descend) {
         const auto children = HitTestChildren();
         for (usize i = children.Size(); i > 0; --i) {

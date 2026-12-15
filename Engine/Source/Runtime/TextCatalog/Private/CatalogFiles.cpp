@@ -42,7 +42,6 @@ constexpr StringView CatalogTextField = "text";
 constexpr StringView CatalogTranslatedFromField = "translatedFrom";
 constexpr StringView CatalogStateField = "state";
 constexpr StringView CatalogAcceptedField = "accepted";
-constexpr StringView CatalogStateNew = "new";
 constexpr StringView CatalogStateTranslated = TextCatalogStateTranslated;
 constexpr StringView CatalogStateReviewed = TextCatalogStateReviewed;
 constexpr StringView CatalogStateNeedsReview = TextCatalogStateNeedsReview;
@@ -125,7 +124,7 @@ bool CatalogIsOneOf(StringView value, StringView first, StringView second) noexc
 }
 
 bool CatalogIsKnownState(StringView state) noexcept {
-    return CatalogIsOneOf(state, CatalogStateNew, CatalogStateTranslated) ||
+    return CatalogIsOneOf(state, TextCatalogStateNew, CatalogStateTranslated) ||
            CatalogIsOneOf(state, CatalogStateReviewed, CatalogStateNeedsReview);
 }
 
@@ -154,7 +153,8 @@ public:
         : allocator_(TextAllocator()), files_(files), result_(result), memory_(memory),
           pool_(allocator_), paths_(allocator_), sources_(allocator_), arguments_(allocator_),
           sourceOrder_(allocator_), languages_(allocator_), rejectedSources_(allocator_),
-          bytes_(allocator_), document_(allocator_), declarations_(allocator_) {
+          rejectedFiles_(allocator_), bytes_(allocator_), document_(allocator_),
+          declarations_(allocator_) {
     }
 
     // 모든 루트의 원문 언어 폴더를 읽어 키로 합치고, culture가 비어 있지 않으면 모든 루트의 그
@@ -529,6 +529,7 @@ public:
         }
 
         out.files = Move(paths_);
+        out.rejectedFiles = Move(rejectedFiles_);
         return Result<void>::Success();
     }
 
@@ -703,6 +704,10 @@ private:
             }
 
             return ReadEntries(file, texts, sourceFolder);
+        }
+
+        if (auto pushed = rejectedFiles_.TryPushBack(file); !pushed) {
+            return pushed;
         }
 
         const Array<uint8>* previous =
@@ -1162,7 +1167,7 @@ private:
         if (state.IsValid() && !CatalogIsKnownState(state.GetString())) {
             problem = "has an unknown 'state' (new, translated, reviewed or needs-review)";
             at = state;
-        } else if (state.IsValid() && state.GetString() == CatalogStateNew && text.IsValid()) {
+        } else if (state.IsValid() && state.GetString() == TextCatalogStateNew && text.IsValid()) {
             problem = "has 'state: new' but also a 'text'";
             at = state;
         } else if (text.IsValid() && !translatedFrom.IsValid()) {
@@ -1393,6 +1398,8 @@ private:
     Array<CatalogLanguageRecord> languages_;
     // 거부한 원문 항목의 키다. MergeSources 뒤 키 byte 순이다.
     Array<CatalogTextRange> rejectedSources_;
+    // 통째로 거부한 파일의 paths_ 색인이다(읽은 순).
+    Array<usize> rejectedFiles_;
     // 읽은 원문 언어 파일 수다(SourceFileCount).
     usize sourceFiles_ = 0;
     // 검사용 읽기다(SetInspecting).

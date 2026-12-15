@@ -470,6 +470,7 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 79(2026-12-15): AI 런타임 AI6a(smart link) Navigation 몫(6.11절) — custom link 표(ND46), 다시 짓지 않는 area 바꾸기(ND47), tile 붙이기 칠하기(ND48), smart link 정규형 Null(ND49), 경로 점 link id·crowd link 시작·복귀(ND50 — ND42를 풂), 차이 53–55.
 - 개정 80(2026-12-15): 개정 79 교차검증 반영(6.11절) — 칠하기로 닫힌 link는 관찰이 off-mesh flags로 죽은 경로로 봄(ND47, 차이 57), tile 붙이기 길 전부(실패 되돌리기·레벨 떼기 다시 붙이기 포함)와 subsystem이 builder 호출 뒤 칠함(ND48), 모르는 area는 Null로 닫음, 정규형 writer 둘, crowd 알림 UE 차례·사이 다시 확인, 죽은 handle 칸 지움·성공한 등록만 해제, 주의 둘, 차이 56·57.
 - 개정 81(2026-12-15): AI6a 구현 반영(6.11.5절) — `NavLinkSourceComponent` 공통 부모, 붙이는 길 호출 자리, `CanonicalTilePoly`, proxy subobject 기본값, 시험·미룸.
+- 개정 86(2026-12-15): 3.7절 리뷰 반영(3.7.6절) — HasNavMesh(ND55), 펼치지 않은 node 위치, 규칙 대조 시험.
 - 개정 85(2026-12-15): 3.7절 구현 반영(3.7.5절) — World 결과 형식, Detour patch 읽기 규칙, 시험 조정.
 - 개정 84(2026-12-15): 3.7절 설계 리뷰 반영 — 열리기 전 node는 시도마다 위치를 다시 씀(UE), 거절 거리는 cost 칸, 시험 보강.
 - 개정 83(2026-12-15): AI 런타임 AI8b EQS 질의 보조(3.7절) — raycast 시작 표지, batch 투영, 여러 높이 투영, 경로 거리 검색(ND51–ND54).

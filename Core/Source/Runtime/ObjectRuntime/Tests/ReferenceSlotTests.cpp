@@ -367,6 +367,15 @@ TEST(ReferenceSlot_ReadDeclaredSubobjects) {
 
     count = fixture.registry.ReadDeclaredSubobjects(fixture.access, ObjectHandle{}, read);
     CHECK(!count);
+
+    // 끝난(회수된) owner는 handle 규칙의 오류다 — out은 그대로다(28장 32.51절 남은 시험).
+    const ObjectHandle ended = owner.Handle();
+    owner.Reset();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    DeclaredSubobjectValue untouched[MaxClassSubobjects];
+    count = fixture.registry.ReadDeclaredSubobjects(fixture.access, ended, untouched);
+    CHECK(!count && count.Error() == ErrorCode::StaleHandle);
+    CHECK(untouched[0].object.IsNull());
 }
 
 // 칸만이 붙잡은 객체가 GC에 살아남고, 칸 주인이 사라지면 회수된다(참조 위치 표 켬·끔 — XF-D34).
