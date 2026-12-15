@@ -23,7 +23,9 @@ constexpr usize HeaderSkinBytes = 4 + HeaderStreamBytes * 2 + 4 + 4 + 4 + 4;
 // 프로필·morph 항목의 고정부(이름 byte 수 + stream — 프로필은 stream 둘, morph는 항목 수 + 하나)다.
 constexpr usize HeaderProfileBytes = 4 + HeaderStreamBytes * 2;
 constexpr usize HeaderMorphBytes = 4 + 4 + HeaderStreamBytes;
-// 머리가 담을 수 있는 프로필·morph target 수 상한이다(넘으면 손상으로 본다).
+// 천 섹션 항목(sectionIndex·dataIndex·clothLod·influenceCount·매핑 stream)이다.
+constexpr usize HeaderClothBytes = 4 + 4 + 4 + 4 + HeaderStreamBytes;
+// 머리가 담을 수 있는 프로필·morph target·천 섹션 수 상한이다(넘으면 손상으로 본다).
 constexpr uint32 HeaderMaxNamedStreams = 65535;
 
 Result<void> PutName(ByteWriter& writer, NamePool& names, Name name) noexcept {
@@ -100,7 +102,8 @@ Result<void> WriteSkeletalMeshNuggetHeader(const SkeletalMeshRenderData& renderD
         if (!mesh_cook::FitsHeaderLod(lod) || lod.boneMap.Size() > MeshMaxBones ||
             lod.requiredBones.Size() > MeshMaxBones ||
             lod.skinWeightProfiles.Size() > HeaderMaxNamedStreams ||
-            lod.morphTargets.Size() > HeaderMaxNamedStreams) {
+            lod.morphTargets.Size() > HeaderMaxNamedStreams ||
+            lod.clothSections.Size() > HeaderMaxNamedStreams) {
             out.Clear();
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -132,6 +135,15 @@ Result<void> WriteSkeletalMeshNuggetHeader(const SkeletalMeshRenderData& renderD
 
             writer.WriteU32LE(target.deltaCount);
             PutHeaderStream(writer, target.deltas);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(lod.clothSections.Size()));
+        for (const SkinnedClothSection& cloth : lod.clothSections) {
+            writer.WriteU32LE(cloth.sectionIndex);
+            writer.WriteU32LE(cloth.dataIndex);
+            writer.WriteU32LE(cloth.clothLod);
+            writer.WriteU32LE(cloth.influenceCount);
+            PutHeaderStream(writer, cloth.mappings);
         }
     }
 
@@ -237,6 +249,26 @@ Result<void> ReadSkeletalMeshNuggetHeader(Span<const uint8> bytes, NamePool& nam
             value.deltaCount = reader.ReadU32LE();
             ReadHeaderStream(reader, value.deltas);
             (void)lod.morphTargets.TryPushBack(value);
+        }
+
+        const uint32 cloths = reader.ReadU32LE();
+        if (cloths > HeaderMaxNamedStreams ||
+            reader.Remaining() < usize{cloths} * HeaderClothBytes) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        if (auto reserved = lod.clothSections.TryReserve(cloths); !reserved) {
+            return reserved;
+        }
+
+        for (uint32 cloth = 0; cloth < cloths; ++cloth) {
+            SkinnedClothSection value;
+            value.sectionIndex = reader.ReadU32LE();
+            value.dataIndex = reader.ReadU32LE();
+            value.clothLod = reader.ReadU32LE();
+            value.influenceCount = reader.ReadU32LE();
+            ReadHeaderStream(reader, value.mappings);
+            (void)lod.clothSections.TryPushBack(value);
         }
 
         if (reader.Failed()) {

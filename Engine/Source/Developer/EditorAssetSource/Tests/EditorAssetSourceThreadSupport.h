@@ -5,6 +5,7 @@
 #include "EditorAssetSourceDeliverSupport.h"
 
 #include <AssetCooker/CookProcessor.h>
+#include <EditorAssetSource/EditorAssetSourceListener.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/Sync.h>
@@ -118,17 +119,29 @@ public:
         Arm(oneBasedAttempt, true);
     }
 
+    // 겨눈 실패 지점에 닿았는가이다(주입한 스레드가 아니면 완료 신호 뒤에 읽는다).
+    bool Fired() const noexcept {
+        return failureAttempt_ != 0 && attempts_ >= failureAttempt_;
+    }
+
+    // 마지막으로 실패시킨 할당의 tag다(Fired와 같이 읽는다).
+    uint32 FailedTag() const noexcept {
+        return failedTag_;
+    }
+
     // 주입한 스레드에서 부른다(다른 스레드면 그 스레드의 할당이 끝난 뒤 — 완료 신호 뒤).
     void DisableFailure() noexcept {
         thread_.Store<platform::MemoryOrder::Release>(0);
         failureAttempt_ = 0;
         attempts_ = 0;
+        failedTag_ = 0;
     }
 
     Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
         if (thread_.Load<platform::MemoryOrder::Acquire>() == platform::CurrentThreadId()) {
             ++attempts_;
             if (attempts_ == failureAttempt_ || (persistent_ && attempts_ > failureAttempt_)) {
+                failedTag_ = tag;
                 return Result<void*>::Failure(ErrorCode::OutOfMemory);
             }
         }
@@ -155,6 +168,7 @@ public:
 private:
     void Arm(uint64 oneBasedAttempt, bool persistent) noexcept {
         attempts_ = 0;
+        failedTag_ = 0;
         failureAttempt_ = oneBasedAttempt;
         persistent_ = persistent;
         thread_.Store<platform::MemoryOrder::Release>(platform::CurrentThreadId());
@@ -164,6 +178,7 @@ private:
     platform::Atomic<uint64> thread_{0};
     uint64 attempts_ = 0;
     uint64 failureAttempt_ = 0;
+    uint32 failedTag_ = 0;
     bool persistent_ = false;
 };
 
@@ -193,6 +208,46 @@ struct ThreadScene {
     asset_database_test::LockedFileSystem files;
     GatedProcessor processor;
     CookProcessorTable processors;
+};
+
+// 일 하나를 거두기까지 돈다: 넘긴 일의 완료를 기다리고 Tick으로 거둔다.
+inline bool HarvestThreadJob(EditorAssetSource& source) noexcept {
+    EditorAssetSourceTestAccess::WaitPrepared(source);
+    return static_cast<bool>(source.Tick());
+}
+
+// Begin → Tick(넘기기) → 완료 대기 → Tick(거두기)이다(실패하면 빈 handle).
+inline AssetPrepareHandle CookOnThread(DeliverRig& rig, uint64 id) noexcept {
+    auto begun = rig.client->Begin(FixedId(id), LoadPriority::Normal);
+    if (!begun || !rig.source->Tick() || !HarvestThreadJob(*rig.source)) {
+        return AssetPrepareHandle{};
+    }
+
+    return begun.Value();
+}
+
+// OnPrepared에서 원천 집합으로 Base를 열어 두고 그 스레드의 할당을 모두 실패시킨다(뒤이은 닫기가
+// 실패한다 — 준비 스레드 쪽 고장).
+class BreakingListener final : public EditorAssetSourceListener {
+public:
+    explicit BreakingListener(ThreadFailAllocator& failing) noexcept : failing_(failing) {
+    }
+
+    void OnPrepared(const CookArtifactRequest& request) noexcept override {
+        opened = static_cast<bool>(request.editorPackages->Open(FixedId(BaseId)));
+        ++prepared;
+        failing_.FailFromAttempt(1);
+    }
+
+    void OnEntriesChanged(const EditorAssetSourceClient&, Span<const CookedManifestEntry* const>,
+                          Span<const CookedManifestEntry* const>) noexcept override {
+    }
+
+    bool opened = false;
+    uint32 prepared = 0;
+
+private:
+    ThreadFailAllocator& failing_;
 };
 
 inline EditorAssetSourceStats ThreadStats(const EditorAssetSource& source) noexcept {

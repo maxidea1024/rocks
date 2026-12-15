@@ -28,12 +28,13 @@ ROCKS_MESHTOOLS_API bool ClothNeedsTethers(const ClothConfig& config) noexcept;
 // 그대로). 순서·묶음은 UE와 같다(8.4절). scratch는 이웃 표·섬·거리 표에 쓴다.
 //
 // 사용 예:
-//   if (auto built = BuildClothTethers(mesh.positions.View(), mesh.indices.View(),
-//                                      mesh.weightMaps.View(), config, scratch,
-//                                      mesh.euclideanTethers, mesh.geodesicTethers); !built) { ...
-//                                      }
+//   auto built = BuildClothTethers(mesh.positions.View(), mesh.indices.View(),
+//                                  mesh.weightMaps.View(), config, scratch,
+//                                  mesh.euclideanTethers, mesh.geodesicTethers);
+//   if (!built) { ... }
 //
-// 오류: index 수가 3의 배수가 아니거나 index 값이 정점 수 이상이면 InvalidArgument, 할당 실패.
+// 오류: index 수가 3의 배수가 아니거나 index 값이 정점 수 이상이거나 위치에 유한하지 않은 성분이
+// 있으면 InvalidArgument, 할당 실패.
 ROCKS_MESHTOOLS_API Result<void>
 BuildClothTethers(Span<const Vec3> positions, Span<const uint32> indices,
                   Span<const ClothTargetWeights> maps, const ClothConfig& config,

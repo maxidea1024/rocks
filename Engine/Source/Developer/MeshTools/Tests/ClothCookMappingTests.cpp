@@ -1,5 +1,6 @@
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <MeshTools/Clothing/ClothMeshToMeshMapping.h>
 #include <TestSupport/Test.h>
@@ -7,7 +8,9 @@
 // 천 메시 대 메시 매핑 시험이다(Docs/Design/ClothSimulation 8.6·8.8절). 평면 원천(법선이 모두 같아
 // w = 점 높이)은 손 계산 값이고, 접힌 원천의 법선 offset 해는 UE 식을 손으로 옮긴 참조 계산의
 // golden 이다. 영향 하나·다섯, Kernel 정규화, 5개 미만 칸, 0 가중 고치기, 비율 칸, 퇴화 삼각형,
-// tangent 없는 대상, 삼각형 101개 넘는 원천의 후보 규칙, 입력 오류를 본다.
+// tangent 없는 대상, 삼각형 101개 넘는 원천의 후보 규칙(상자 늘림·후보 5개 미만이면 전체), 법선
+// offset 해의 분기(먼 해 버림·삼각형 밖 해 고르기), 반경 밖 Kernel, 입력 오류(유한하지 않은 값·원천
+// 정점 0x10000 경계 포함)를 본다.
 using namespace rocks;
 namespace cloth_cook_mapping_tests_file {
 
@@ -379,6 +382,136 @@ TEST(ClothCookMapping_CandidateRuleOverHundredTriangles) {
     }
 }
 
+TEST(ClothCookMapping_NormalOffsetRootBranches) {
+    SystemAllocator allocator;
+    ClothMappingMeshes meshes(allocator);
+    // 접힌 원천(FoldedNormalsAndFallback과 같다). 두 점 모두 삼각형 0·1까지 거리가 같아(공유
+    // 꼭짓점 C·B) 번호가 앞인 삼각형 0을 쓴다.
+    for (const Vec3& point : {Vec3(0.0f, 0.0f, 0.0f), Vec3(2.0f, 0.0f, 0.0f),
+                              Vec3(0.0f, 2.0f, 0.0f), Vec3(2.0f, 2.0f, 2.0f)}) {
+        REQUIRE(meshes.sourcePositions.TryPushBack(point));
+    }
+
+    for (const uint32 index : {0u, 1u, 2u, 1u, 3u, 2u}) {
+        REQUIRE(meshes.sourceIndices.TryPushBack(index));
+    }
+
+    // 점 (−0.5, 2, −0.25): 해 둘 가운데 하나는 |w| > 3 × 거리라 버리고, 남은 해는 삼각형 밖이지만
+    // 다시 투영하면 점이라 그것을 쓴다. 점 (3, −1.75, −2.5): 두 해가 모두 삼각형 밖이라
+    // (0.5, 0.5, 0.5)까지 거리²가 작은 쪽을 쓴다. 값은 UE 식을 옮긴 참조 계산의 golden이다.
+    meshes.AddTarget(Vec3(-0.5f, 2.0f, -0.25f), Vec3(0.0f, 0.0f, 1.0f));
+    meshes.AddTarget(Vec3(3.0f, -1.75f, -2.5f), Vec3(0.0f, 0.0f, 1.0f));
+    Array<ClothRenderMapping> mappings(allocator);
+    REQUIRE(GenerateClothMeshToMeshMappings(meshes.Input(), allocator, mappings));
+    REQUIRE(mappings.Size() == 2);
+    CHECK(SameIndices(mappings[0], 0, 1, 2, 0));
+    CHECK(SameVec4(mappings[0].positionBaryCoordsAndDist, 0.31069862842559814f,
+                   -0.2803492844104767f, 0.9696506857872009f, -0.2709001302719116f));
+    CHECK(SameIndices(mappings[1], 0, 1, 2, 0));
+    CHECK(SameVec4(mappings[1].positionBaryCoordsAndDist, 0.6611870527267456f, 1.356906533241272f,
+                   -1.0180935859680176f, -2.598541498184204f));
+}
+
+TEST(ClothCookMapping_KernelBeyondRadius) {
+    SystemAllocator allocator;
+    ClothMappingMeshes meshes(allocator);
+    meshes.AddSourceTriangle(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f),
+                             Vec3(0.0f, 1.0f, 0.0f));
+    meshes.AddSourceTriangle(Vec3(3.0f, 0.0f, 0.0f), Vec3(4.0f, 0.0f, 0.0f),
+                             Vec3(3.0f, 1.0f, 0.0f));
+    meshes.AddTarget(Vec3(0.25f, 0.25f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+    for (uint32 vertex = 0; vertex < 6; ++vertex) {
+        REQUIRE(meshes.maxDistances.TryPushBack(1.0f));
+    }
+
+    // 반경 2: 삼각형 1(거리 2.75)은 R이 1로 잘려 가중 0이고, map이 있어 넷째 칸이 skin만이다.
+    ClothMappingInput input = meshes.Input();
+    input.multipleInfluences = true;
+    input.kernelRadius = 2.0f;
+    Array<ClothRenderMapping> mappings(allocator);
+    REQUIRE(GenerateClothMeshToMeshMappings(input, allocator, mappings));
+    REQUIRE(mappings.Size() == ClothMappingMultipleInfluences);
+    CHECK(SameIndices(mappings[0], 0, 1, 2, 0));
+    CHECK(mappings[0].weight == 1.0f);
+    CHECK(SameIndices(mappings[1], 3, 4, 5, ClothRenderMappingSkinOnly));
+    CHECK(mappings[1].weight == 0.0f);
+}
+
+TEST(ClothCookMapping_CandidateBoxGrowsAndFallsBackToAll) {
+    SystemAllocator allocator;
+    ClothMappingMeshes meshes(allocator);
+    // 삼각형 0: 평면 x + y = −2에 선 세로 삼각형 — AABB가 원점을 담고 거리는 √2다. 처음 상자(반
+    // 크기 1e-4)의 후보는 이것 하나라 상자를 1e-4 + √2로 늘린다.
+    meshes.AddSourceTriangle(Vec3(-12.0f, 10.0f, 0.0f), Vec3(10.0f, -12.0f, 0.0f),
+                             Vec3(-1.0f, -1.0f, 1.0f));
+    // 삼각형 1–4: +x 쪽 작은 삼각형(가장 가까운 점이 (r, 0, 0) — 거리 r = 0.5, 0.6, 0.7, 0.8)이라
+    // 늘린 상자 안이다.
+    for (const float r : {0.5f, 0.6f, 0.7f, 0.8f}) {
+        meshes.AddSourceTriangle(Vec3(r, 0.0f, 0.0f), Vec3(r + 0.05f, 0.0f, 0.0f),
+                                 Vec3(r, 0.05f, 0.0f));
+    }
+
+    // 삼각형 5: 거리 1.6 — 늘린 상자 밖이다.
+    meshes.AddSourceTriangle(Vec3(1.6f, 0.0f, 0.0f), Vec3(1.65f, 0.0f, 0.0f),
+                             Vec3(1.6f, 0.05f, 0.0f));
+    // 삼각형 6–101: 먼 채움(합 102개 > 100).
+    for (uint32 filler = 0; filler < 96; ++filler) {
+        const float x = 1000.0f + 2.0f * static_cast<float>(filler);
+        meshes.AddSourceTriangle(Vec3(x, 0.0f, 0.0f), Vec3(x + 1.0f, 0.0f, 0.0f),
+                                 Vec3(x, 1.0f, 0.0f));
+    }
+
+    meshes.AddTarget(Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+    constexpr float sqrt2 = 1.41421356237309505f;
+
+    // 늘린 상자의 후보 0–4(다섯)로 heap을 만든다. 최대 heap 배치: 0, 4, 2, 3, 1.
+    ClothMappingInput input = meshes.Input();
+    input.multipleInfluences = true;
+    Array<ClothRenderMapping> mappings(allocator);
+    REQUIRE(GenerateClothMeshToMeshMappings(input, allocator, mappings));
+    REQUIRE(mappings.Size() == ClothMappingMultipleInfluences);
+    {
+        const uint16 triangles[5] = {0, 4, 2, 3, 1};
+        const float distances[5] = {sqrt2, 0.8f, 0.6f, 0.7f, 0.5f};
+        float sum = 0.0f;
+        for (const float distance : distances) {
+            sum += KernelOf(distance);
+        }
+
+        for (usize slot = 0; slot < 5; ++slot) {
+            const uint16 base = static_cast<uint16>(triangles[slot] * 3);
+            CHECK(SameIndices(mappings[slot], base, static_cast<uint16>(base + 1),
+                              static_cast<uint16>(base + 2), 0));
+            CHECK(Near(mappings[slot].weight, KernelOf(distances[slot]) / sum));
+        }
+    }
+
+    // 삼각형 3·4를 상자 밖(거리 1.7·1.8)으로 옮기면 후보가 셋(0–2)이라 모든 삼각형을 쓴다. 처음
+    // 다섯 0–4의 최대 heap 4, 3, 2, 0, 1에서 삼각형 5(1.6)가 맨 앞(1.8)을 바꿔 3, 5, 2, 0, 1이
+    // 된다.
+    for (usize vertex = 9; vertex < 15; ++vertex) {
+        meshes.sourcePositions[vertex].x += 1.0f;
+    }
+
+    input = meshes.Input();
+    input.multipleInfluences = true;
+    REQUIRE(GenerateClothMeshToMeshMappings(input, allocator, mappings));
+    REQUIRE(mappings.Size() == ClothMappingMultipleInfluences);
+    const uint16 triangles[5] = {3, 5, 2, 0, 1};
+    const float distances[5] = {1.7f, 1.6f, 0.6f, sqrt2, 0.5f};
+    float sum = 0.0f;
+    for (const float distance : distances) {
+        sum += KernelOf(distance);
+    }
+
+    for (usize slot = 0; slot < 5; ++slot) {
+        const uint16 base = static_cast<uint16>(triangles[slot] * 3);
+        CHECK(SameIndices(mappings[slot], base, static_cast<uint16>(base + 1),
+                          static_cast<uint16>(base + 2), 0));
+        CHECK(Near(mappings[slot].weight, KernelOf(distances[slot]) / sum));
+    }
+}
+
 TEST(ClothCookMapping_EmptyAndInvalidInputs) {
     SystemAllocator allocator;
     ClothMappingMeshes meshes(allocator);
@@ -405,9 +538,49 @@ TEST(ClothCookMapping_EmptyAndInvalidInputs) {
     outOfRange.sourceIndices = Span<const uint32>(badIndices, 3);
     CHECK(Rejected(GenerateClothMeshToMeshMappings(outOfRange, allocator, mappings)));
 
+    // tangent 수가 위치 수와 다르면(비지 않았는데) InvalidArgument다.
+    const Vec3 twoTangents[2] = {Vec3(1.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f)};
+    ClothMappingInput badTangents = meshes.Input();
+    badTangents.targetTangents = Span<const Vec3>(twoTangents, 2);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(badTangents, allocator, mappings)));
+
+    // 대상 index가 범위 밖이거나 3의 배수가 아니면 InvalidArgument다.
+    const uint32 targetOutside[3] = {0, 0, 1};
+    ClothMappingInput badTarget = meshes.Input();
+    badTarget.targetIndices = Span<const uint32>(targetOutside, 3);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(badTarget, allocator, mappings)));
+    const uint32 targetPair[2] = {0, 0};
+    badTarget.targetIndices = Span<const uint32>(targetPair, 2);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(badTarget, allocator, mappings)));
+
+    // 유한하지 않은 대상 위치·법선·tangent·원천 위치는 InvalidArgument다.
+    const Vec3 nanPoint[1] = {Vec3(platform::PlatformMath::QuietNaN<float>(), 0.0f, 0.0f)};
+    ClothMappingInput nanTarget = meshes.Input();
+    nanTarget.targetPositions = Span<const Vec3>(nanPoint, 1);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(nanTarget, allocator, mappings)));
+    ClothMappingInput nanNormal = meshes.Input();
+    nanNormal.targetNormals = Span<const Vec3>(nanPoint, 1);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(nanNormal, allocator, mappings)));
+    ClothMappingInput nanTangent = meshes.Input();
+    nanTangent.targetTangents = Span<const Vec3>(nanPoint, 1);
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(nanTangent, allocator, mappings)));
+    meshes.sourcePositions[8].z = platform::PlatformMath::Infinity<float>();
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(meshes.Input(), allocator, mappings)));
+    meshes.sourcePositions[8].z = 0.0f;
+
     // MaxDistance 값 수가 원천 정점 수와 다르면 InvalidArgument다.
     REQUIRE(meshes.maxDistances.TryPushBack(1.0f));
     CHECK(Rejected(GenerateClothMeshToMeshMappings(meshes.Input(), allocator, mappings)));
+
+    // 원천 정점은 0x10000개까지다(쓰지 않는 정점도 센다).
+    ClothMappingMeshes wide(allocator);
+    wide.AddSourceTriangle(Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f));
+    REQUIRE(wide.sourcePositions.TryResize(0x10000));
+    wide.AddTarget(Vec3(0.25f, 0.25f, 0.0f), Vec3(0.0f, 0.0f, 1.0f));
+    REQUIRE(GenerateClothMeshToMeshMappings(wide.Input(), allocator, mappings));
+    CHECK(mappings.Size() == 1);
+    REQUIRE(wide.sourcePositions.TryPushBack(Vec3(0.0f, 0.0f, 0.0f)));
+    CHECK(Rejected(GenerateClothMeshToMeshMappings(wide.Input(), allocator, mappings)));
 }
 
 } // namespace cloth_cook_mapping_tests_file
