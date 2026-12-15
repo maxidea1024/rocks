@@ -8,7 +8,7 @@
 #include <PlumeCompiler/PlumeCompiledVmScript.h>
 #include <PlumeCompiler/PlumeIrOptimizeStats.h>
 #include <PlumeCompiler/PlumeIrScript.h>
-#include <PlumeCompiler/PlumeUniformSource.h>
+#include <Plume/PlumeUniformSource.h>
 
 // 단계 스크립트 컴파일 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절).
 // - succeeded: Error 메시지가 없으면 참이다. 거짓이면 ir·vm은 비어 있다.

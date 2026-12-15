@@ -1,0 +1,344 @@
+#include <PlumeCompiler/PlumeCompiledSystemWriter.h>
+
+#include "PlumeCompilerAllocator.h"
+#include "PlumeCompilerLog.h"
+
+#include <Core/Encoding/ByteWriter.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeEngineConstants.h>
+#include <Plume/PlumeTypeRegistry.h>
+
+namespace rocks {
+
+namespace {
+
+// 문자열·값 byte 정렬과 바이트 코드 정렬이다(06.12.11 PU4e3 공통 꼴).
+constexpr usize CompiledWriteTextAlignment = 4;
+constexpr usize CompiledWriteBytecodeAlignment = 8;
+// 이미터 표지 bit다.
+constexpr uint32 CompiledWriteEnabledFlag = 1u << 0;
+constexpr uint32 CompiledWritePersistentIdsFlag = 1u << 1;
+// 활성 이미터의 스크립트 수다(입자 생성·갱신).
+constexpr uint32 CompiledWriteEmitterScripts = 2;
+
+Result<void> CompiledWriteInvalid(const char* cause) noexcept {
+    Log::Error(LogPlumeCompiler, "Plume compiled system was not written: {Cause}", cause);
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+void CompiledWritePad(ByteWriter& writer, usize alignment) noexcept {
+    const usize rest = writer.Size() % alignment;
+    writer.WriteZeros(rest == 0 ? 0 : alignment - rest);
+}
+
+// uint32 길이 + byte, 4 byte 정렬이다(문자열·값 byte).
+void CompiledWriteBytes(ByteWriter& writer, Span<const uint8> bytes) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(bytes.Size()));
+    writer.WriteBytes(bytes);
+    CompiledWritePad(writer, CompiledWriteTextAlignment);
+}
+
+void CompiledWriteText(ByteWriter& writer, StringView text) noexcept {
+    CompiledWriteBytes(
+        writer, Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
+}
+
+void CompiledWriteBytecode(ByteWriter& writer, Span<const uint8> bytecode) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(bytecode.Size()));
+    writer.WriteBytes(bytecode);
+    CompiledWritePad(writer, CompiledWriteBytecodeAlignment);
+}
+
+// 타입 등록표 이름이다. 모르는 타입이면 거짓이다.
+bool CompiledWriteType(ByteWriter& writer, PlumeTypeId type) noexcept {
+    const StringView name = PlumeTypeRegistry::Name(type);
+    if (name.IsEmpty()) {
+        return false;
+    }
+
+    CompiledWriteText(writer, name);
+    return true;
+}
+
+bool CompiledWriteLayout(ByteWriter& writer, const PlumeDataSetLayout& layout) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(layout.VariableCount()));
+    for (int32 index = 0; index < layout.VariableCount(); ++index) {
+        const PlumeDataSetVariable variable = layout.Variable(index);
+        CompiledWriteText(writer, variable.name);
+        if (!CompiledWriteType(writer, variable.type)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+void CompiledWriteScript(ByteWriter& writer, PlumeScriptRole role,
+                         const PlumeCompiledScript& script) noexcept {
+    writer.WriteU32LE(static_cast<uint32>(role));
+    CompiledWriteBytecode(writer, script.vm.bytecode.View());
+}
+
+// 근원 이름 표 번호다(없으면 끝에 더한다 — 처음 나온 순서).
+Result<int32> CompiledWriteNameIndex(Array<StringView>& names, StringView name) noexcept {
+    for (usize index = 0; index < names.Size(); ++index) {
+        if (names[index] == name) {
+            return Result<int32>::Success(static_cast<int32>(index));
+        }
+    }
+
+    if (!names.TryPushBack(name)) {
+        return Result<int32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<int32>::Success(static_cast<int32>(names.Size() - 1));
+}
+
+// 스크립트 하나의 uniform 표다(근원 index는 형식 뜻으로 바꾼다).
+Result<void> CompiledWriteUniforms(ByteWriter& writer, const PlumeCompiledSystem& compiled,
+                                   const PlumeCompiledScript& script,
+                                   Array<StringView>& names) noexcept {
+    if (script.uniformSources.Size() != script.uniforms.Size()) {
+        return CompiledWriteInvalid("uniform sources do not match the uniforms");
+    }
+
+    const Span<const PlumeEngineConstant> engine = PlumeEngineConstants();
+    writer.WriteU32LE(static_cast<uint32>(script.uniforms.Size()));
+    for (usize index = 0; index < script.uniforms.Size(); ++index) {
+        const PlumeCompiledUniform& uniform = script.uniforms[index];
+        const PlumeUniformSource& source = script.uniformSources[index];
+        int32 written = -1;
+        switch (source.kind) {
+        case PlumeUniformSourceKind::InstanceAttribute:
+            if (source.index < 0 || source.index >= compiled.instanceLayout.VariableCount()) {
+                return CompiledWriteInvalid("instance attribute source is out of range");
+            }
+
+            written = source.index;
+            break;
+        case PlumeUniformSourceKind::Engine: {
+            if (source.index < 0 || static_cast<usize>(source.index) >= engine.Size()) {
+                return CompiledWriteInvalid("engine source is out of range");
+            }
+
+            auto named = CompiledWriteNameIndex(names, engine[source.index].name);
+            if (!named) {
+                return Result<void>::Failure(named.Error());
+            }
+
+            written = named.Value();
+            break;
+        }
+        case PlumeUniformSourceKind::User: {
+            auto named = CompiledWriteNameIndex(names, uniform.name.View());
+            if (!named) {
+                return Result<void>::Failure(named.Error());
+            }
+
+            written = named.Value();
+            break;
+        }
+        case PlumeUniformSourceKind::LiveConstant:
+            if (source.index < 0 ||
+                static_cast<usize>(source.index) >= compiled.liveConstants.Size()) {
+                return CompiledWriteInvalid("live constant source is out of range");
+            }
+
+            written = source.index;
+            break;
+        case PlumeUniformSourceKind::Unbound:
+            break;
+        default:
+            return CompiledWriteInvalid("uniform source kind is unknown");
+        }
+
+        CompiledWriteText(writer, uniform.name.View());
+        if (!CompiledWriteType(writer, uniform.type)) {
+            return CompiledWriteInvalid("uniform type is not registered");
+        }
+
+        writer.WriteU32LE(uniform.firstSlot);
+        writer.WriteU32LE(uniform.slotCount);
+        writer.WriteU32LE(static_cast<uint32>(source.kind));
+        writer.WriteU32LE(static_cast<uint32>(written));
+        writer.WriteU32LE(static_cast<uint32>(source.emitter));
+    }
+
+    return Result<void>::Success();
+}
+
+void CompiledWriteStats(ByteWriter& writer, const PlumeCompiledScript& script) noexcept {
+    writer.WriteU32LE(script.vm.instructionCount);
+    writer.WriteU32LE(script.vm.registerCount);
+    writer.WriteU32LE(script.vm.literalCount);
+    writer.WriteU32LE(script.vm.uniformCount);
+    writer.WriteU32LE(static_cast<uint32>(script.vm.bytecode.Size()));
+}
+
+// 구역 byte들이다(종류 순).
+struct CompiledWriteSections {
+    explicit CompiledWriteSections(Allocator& allocator) noexcept
+        : systemScripts(allocator), emitterScripts(allocator), particleLayouts(allocator),
+          systemLayout(allocator), parameterLayouts(allocator), liveConstants(allocator),
+          stats(allocator) {
+    }
+
+    Array<uint8> systemScripts;
+    Array<uint8> emitterScripts;
+    Array<uint8> particleLayouts;
+    Array<uint8> systemLayout;
+    Array<uint8> parameterLayouts;
+    Array<uint8> liveConstants;
+    Array<uint8> stats;
+};
+
+Result<void> CompiledWriteEmitters(const PlumeCompiledSystem& compiled,
+                                   CompiledWriteSections& sections) noexcept {
+    ByteWriter scripts(sections.emitterScripts);
+    ByteWriter layouts(sections.particleLayouts);
+    scripts.WriteU32LE(static_cast<uint32>(compiled.emitters.Size()));
+    layouts.WriteU32LE(static_cast<uint32>(compiled.emitters.Size()));
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        scripts.WriteU64LE(emitter.id.high);
+        scripts.WriteU64LE(emitter.id.low);
+        CompiledWriteText(scripts, emitter.name.View());
+        const uint32 flags = (emitter.enabled ? CompiledWriteEnabledFlag : 0) |
+                             (emitter.persistentIds ? CompiledWritePersistentIdsFlag : 0);
+        scripts.WriteU32LE(flags);
+        scripts.WriteU32LE(emitter.enabled ? CompiledWriteEmitterScripts : 0);
+        if (emitter.enabled) {
+            CompiledWriteScript(scripts, PlumeScriptRole::ParticleSpawn, emitter.particleSpawn);
+            CompiledWriteScript(scripts, PlumeScriptRole::ParticleUpdate, emitter.particleUpdate);
+        }
+
+        scripts.WriteU32LE(static_cast<uint32>(emitter.executionState));
+        scripts.WriteU32LE(static_cast<uint32>(emitter.spawnInfos.Size()));
+        for (const int32 variable : emitter.spawnInfos) {
+            scripts.WriteU32LE(static_cast<uint32>(variable));
+        }
+
+        if (!emitter.enabled) {
+            layouts.WriteU32LE(0);
+        } else if (!CompiledWriteLayout(layouts, emitter.particleLayout)) {
+            return CompiledWriteInvalid("particle attribute type is not registered");
+        }
+    }
+
+    if (auto status = scripts.Status(); !status) {
+        return status;
+    }
+
+    return layouts.Status();
+}
+
+Result<void> CompiledWriteParameters(const PlumeCompiledSystem& compiled,
+                                     CompiledWriteSections& sections) noexcept {
+    Array<const PlumeCompiledScript*> scripts(detail::PlumeCompilerAllocator());
+    if (!scripts.TryPushBack(&compiled.systemSpawn) ||
+        !scripts.TryPushBack(&compiled.systemUpdate)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PlumeCompiledEmitter& emitter : compiled.emitters) {
+        if (emitter.enabled && (!scripts.TryPushBack(&emitter.particleSpawn) ||
+                                !scripts.TryPushBack(&emitter.particleUpdate))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    Array<StringView> names(detail::PlumeCompilerAllocator());
+    ByteWriter parameters(sections.parameterLayouts);
+    ByteWriter stats(sections.stats);
+    parameters.WriteU32LE(static_cast<uint32>(scripts.Size()));
+    stats.WriteU32LE(static_cast<uint32>(scripts.Size()));
+    for (const PlumeCompiledScript* script : scripts) {
+        if (auto written = CompiledWriteUniforms(parameters, compiled, *script, names); !written) {
+            return written;
+        }
+
+        CompiledWriteStats(stats, *script);
+    }
+
+    parameters.WriteU32LE(static_cast<uint32>(names.Size()));
+    for (const StringView name : names) {
+        CompiledWriteText(parameters, name);
+    }
+
+    if (auto status = parameters.Status(); !status) {
+        return status;
+    }
+
+    return stats.Status();
+}
+
+Result<void> CompiledWriteLiveConstants(const PlumeCompiledSystem& compiled,
+                                        CompiledWriteSections& sections) noexcept {
+    if (compiled.liveConstants.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    ByteWriter writer(sections.liveConstants);
+    writer.WriteU32LE(static_cast<uint32>(compiled.liveConstants.Size()));
+    for (const PlumeLiveConstant& constant : compiled.liveConstants) {
+        CompiledWriteText(writer, constant.name.View());
+        if (!CompiledWriteType(writer, constant.type)) {
+            return CompiledWriteInvalid("live constant type is not registered");
+        }
+
+        CompiledWriteBytes(writer, constant.defaultValue.View());
+        CompiledWriteBytes(writer, constant.value.View());
+    }
+
+    return writer.Status();
+}
+
+} // namespace
+
+Result<void> WritePlumeCompiledSystemData(const PlumeCompiledSystem& compiled,
+                                          Array<uint8>& out) noexcept {
+    if (!compiled.succeeded) {
+        return CompiledWriteInvalid("the compile did not succeed");
+    }
+
+    CompiledWriteSections sections(detail::PlumeCompilerAllocator());
+    ByteWriter system(sections.systemScripts);
+    CompiledWriteScript(system, PlumeScriptRole::SystemSpawn, compiled.systemSpawn);
+    CompiledWriteScript(system, PlumeScriptRole::SystemUpdate, compiled.systemUpdate);
+    if (auto status = system.Status(); !status) {
+        return status;
+    }
+
+    ByteWriter instance(sections.systemLayout);
+    if (!CompiledWriteLayout(instance, compiled.instanceLayout)) {
+        return CompiledWriteInvalid("instance attribute type is not registered");
+    }
+
+    instance.WriteU32LE(static_cast<uint32>(compiled.systemExecutionState));
+    if (auto status = instance.Status(); !status) {
+        return status;
+    }
+
+    if (auto written = CompiledWriteEmitters(compiled, sections); !written) {
+        return written;
+    }
+
+    if (auto written = CompiledWriteParameters(compiled, sections); !written) {
+        return written;
+    }
+
+    if (auto written = CompiledWriteLiveConstants(compiled, sections); !written) {
+        return written;
+    }
+
+    const PlumeCompiledSectionView views[] = {
+        {PlumeCompiledSection::SystemScripts, sections.systemScripts.View()},
+        {PlumeCompiledSection::EmitterScripts, sections.emitterScripts.View()},
+        {PlumeCompiledSection::ParticleLayouts, sections.particleLayouts.View()},
+        {PlumeCompiledSection::SystemLayout, sections.systemLayout.View()},
+        {PlumeCompiledSection::ParameterLayouts, sections.parameterLayouts.View()},
+        {PlumeCompiledSection::LiveConstants, sections.liveConstants.View()},
+        {PlumeCompiledSection::Stats, sections.stats.View()}};
+    return WritePlumeCompiledSystem(Span<const PlumeCompiledSectionView>(views), out);
+}
+
+} // namespace rocks

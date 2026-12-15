@@ -329,6 +329,22 @@ constinit CVar<int32> LocalFogVolumeTileMaxInstanceCountVar =
               "left out (UE r.LocalFogVolume.TileMaxInstanceCount).")
         .Range(1, static_cast<int32>(LocalFogVolumeMaxTileMaxInstanceCount));
 
+// 볼륨 안개 주입(Renderer 40.5f절 LFV2 — UE LocalFogVolumeRendering.cpp:30–40)이다.
+constinit CVar<int32> LocalFogVolumeRenderIntoVolumetricFogVar =
+    cvar::Var("render.local_fog_volume.render_into_volumetric_fog", 1)
+        .Help(
+            "Voxelize local fog volumes into the volumetric fog where it is drawn; the analytical "
+            "evaluation then skips the volumetric fog range (UE "
+            "r.LocalFogVolume.RenderIntoVolumetricFog).")
+        .Range(0, 1);
+
+constinit CVar<float> LocalFogVolumeMaxDensityIntoVolumetricFogVar =
+    cvar::Var("render.local_fog_volume.max_density_into_volumetric_fog",
+              LocalFogVolumeDefaultMaxDensityIntoVolumetricFog)
+        .Help("Largest extinction (1/cm) a local fog volume adds to a volumetric fog froxel (UE "
+              "r.LocalFogVolume.MaxDensityIntoVolumetricFog).")
+        .Range(0.0f, 100000000.0f);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -542,6 +558,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LocalFogVolumeGlobalStartDistanceVar,
         renderer_settings_detail::LocalFogVolumeTilePixelSizeVar,
         renderer_settings_detail::LocalFogVolumeTileMaxInstanceCountVar,
+        renderer_settings_detail::LocalFogVolumeRenderIntoVolumetricFogVar,
+        renderer_settings_detail::LocalFogVolumeMaxDensityIntoVolumetricFogVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -597,6 +615,8 @@ LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noexcept {
     settings.tilePixelSize = static_cast<uint32>(LocalFogVolumeTilePixelSizeVar.Get());
     settings.tileMaxInstanceCount =
         static_cast<uint32>(LocalFogVolumeTileMaxInstanceCountVar.Get());
+    settings.renderIntoVolumetricFog = LocalFogVolumeRenderIntoVolumetricFogVar.Get() != 0;
+    settings.maxDensityIntoVolumetricFog = LocalFogVolumeMaxDensityIntoVolumetricFogVar.Get();
     return settings;
 }
 

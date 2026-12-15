@@ -69,8 +69,11 @@ float4 HeightFogShade(float2 pixelCenter, float depth) {
 
     // 볼륨 안개(40.5b절 VF2 — UE HeightFogPixelShader.usf:141–216): 해석 안개는 볼륨 원평면 뒤만, 그 위에
     // 지역 안개 볼륨(40.5e절 LFV1 — UE :179–181)을 얹고, 그 위에 볼륨 적분을 얹는다.
-    float4 fog = EvaluateHeightFogExcluding(cameraToReceiver, VolumetricFogExcludeDistance(cameraToReceiver, viewForward));
-    const float4 localFog = LocalFogVolumeContribution(uint2(pixelCenter - viewRectMin), rayDirection, rayDistance);
+    // 볼륨 주입(40.5f절 LFV2)이면 지역 안개 해석 평가도 볼륨 안개 구간을 뺀다.
+    const float excludeDistance = VolumetricFogExcludeDistance(cameraToReceiver, viewForward);
+    float4 fog = EvaluateHeightFogExcluding(cameraToReceiver, excludeDistance);
+    const float4 localFog =
+        LocalFogVolumeContribution(uint2(pixelCenter - viewRectMin), rayDirection, rayDistance, excludeDistance);
     fog = float4(localFog.rgb + fog.rgb * localFog.a, localFog.a * fog.a);
     fog = CombineVolumetricFog(fog, pixelCenter - viewRectMin, dot(cameraToReceiver, viewForward),
                                length(cameraToReceiver));

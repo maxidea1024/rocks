@@ -46,6 +46,9 @@ WorldSubsystemType ComponentAssetLoader::Type() noexcept {
         return Result<UniquePtr<WorldSubsystem>>::Success(
             UniquePtr<WorldSubsystem>(Move(created.Value())));
     };
+    // 게임 World 전용이다 — 편집 World 에셋은 에디터 에셋 세션 몫이다(Docs/Design/RocksStrata
+    // 40.5절 2).
+    type.shouldCreate = &WorldSubsystemGameOnly;
     return type;
 }
 

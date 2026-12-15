@@ -42,12 +42,16 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // RunWindows가 셸 에셋 재료 뒤, 패널 등록부·창 집합 전에 만든다(패널이 세션을 빌린다 — 나중에
 // 부서진다). UI 스레드 전용이다.
 //
-// 수명: assets·opener 등록부는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽
-// 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
+// 편집 World는 subsystemCatalog(호스트 서비스 — 없으면 subsystem 없이)의 모듈 subsystem과 셸
+// 설정 문맥 settings(없으면 설정 기본값)로 연다(Docs/Design/RocksStrata 40장 STD219·STD221).
+//
+// 수명: assets·opener 등록부·subsystemCatalog·settings는 이 객체보다 오래 산다. 소멸은 열린
+// 대화상자 닫기 → 여는 쪽 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
 class ShellLevels {
 public:
-    ShellLevels(Allocator& allocator, ShellAssets& assets,
-                SharedPtr<ui::TextShaper> shaper) noexcept;
+    ShellLevels(Allocator& allocator, ShellAssets& assets, SharedPtr<ui::TextShaper> shaper,
+                const WorldSubsystemCatalog* subsystemCatalog,
+                config::ConfigContext* settings) noexcept;
     ~ShellLevels() noexcept;
 
     ShellLevels(const ShellLevels&) = delete;

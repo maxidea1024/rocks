@@ -1,5 +1,5 @@
 #include "PlumeCompilerAllocator.h"
-#include "PlumeEmitterNameRules.h"
+#include <Plume/PlumeEmitterNameRules.h>
 #include "PlumeScriptTranslator.h"
 #include "PlumeTranslatorNames.h"
 
@@ -40,7 +40,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
     // 바꿈을 막는다).
     const bool unexpected = systemStage && !request.emitterName.IsEmpty();
     if (unexpected || ((standalone || !request.emitterName.IsEmpty()) &&
-                       !plume_compiler_detail::PlumeValidEmitterName(request.emitterName))) {
+                       !PlumeIsValidEmitterName(request.emitterName))) {
         valid = false;
         if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                 request.emitterName)) {
@@ -50,7 +50,7 @@ bool CompilerCheckEmitters(const PlumeScriptCompileRequest& request, PlumeCompil
 
     for (usize index = 0; index < request.emitters.Size(); ++index) {
         const PlumeStageEmitter& emitter = request.emitters[index];
-        if (!plume_compiler_detail::PlumeValidEmitterName(emitter.name)) {
+        if (!PlumeIsValidEmitterName(emitter.name)) {
             valid = false;
             if (!CompilerAddMessage(result, PlumeCompileMessageCode::InvalidEmitterName,
                                     emitter.name)) {
