@@ -37,8 +37,8 @@ struct ClothSolverFrame {
     bool timeDependentIterations = true;
     // 메시 배율이다(UE MeshScale = (float)컴포넌트 world scale의 GetMax() × (1 / LocalSpaceScale),
     // 9.6.2절). tether 배율·최대 거리·backstop 반지름·거리에 곱한다. 유한하고 > 0이어야 한다(아니면
-    // Step이 InvalidArgument). tether 배율에는 첫 Step과 천 설정 tetherScale이 바뀐 Step의 값만
-    // 쓴다(UE와 같다).
+    // Step이 InvalidArgument). tether 배율에는 delta > 0인 첫 Step과 천 설정 tetherScale이 바뀐
+    // Step의 값만 쓴다(UE와 같다).
     float meshScale = 1.0f;
     // 최대 거리 배율이다(UE 컴포넌트 ClothMaxDistanceScale). 0이면 천이 skin에 붙는다. 유한하고
     // ≥ 0이어야 한다.

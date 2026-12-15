@@ -29,7 +29,7 @@ const Vec3 AttachTestTriangle[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(AttachTestEdge, 
 const uint32 AttachTestTriangleIndices[] = {0, 1, 2};
 
 // 단계 함수 시험용 입자 상태와 LOD 하나다. 앞 offset칸은 원점이다. 보간 위치는 positions, 끝 애니
-// 위치는 positions + decoy, 보간 법선은 +z, 애니 속도는 0이다.
+// 위치는 positions + decoy, 보간 법선은 +z, 끝 애니 법선은 +x, 애니 속도는 0이다.
 struct AttachTestDirect {
     explicit AttachTestDirect(Allocator& allocator) noexcept : state(allocator), lod(allocator) {
     }
@@ -38,6 +38,7 @@ struct AttachTestDirect {
         const usize total = offset + positions.Size();
         if (!state.x.TryResize(total) || !state.v.TryResize(total) || !state.p.TryResize(total) ||
             !state.invM.TryResize(total) || !state.animPositions.TryResize(total) ||
+            !state.animNormals.TryResize(total) ||
             !state.interpolatedAnimPositions.TryResize(total) ||
             !state.interpolatedAnimNormals.TryResize(total) ||
             !state.animVelocities.TryResize(total)) {
@@ -51,6 +52,7 @@ struct AttachTestDirect {
             state.p[i] = position;
             state.invM[i] = 1.0f;
             state.animPositions[i] = position + AttachTestDecoy;
+            state.animNormals[i] = Vec3(1.0f, 0.0f, 0.0f);
             state.interpolatedAnimPositions[i] = position;
             state.interpolatedAnimNormals[i] = Vec3(0.0f, 0.0f, 1.0f);
             state.animVelocities[i] = Vec3(0.0f, 0.0f, 0.0f);
@@ -414,6 +416,8 @@ TEST(ClothAttach_TetherGolden) {
     constraints.stiffness.table[0] = Stiffness;
     constraints.stiffnessIndices.Clear();
     REQUIRE(AttachTestAddTether(tethers, 2, 1, 0.5f));
+    const uint32 batches[] = {0, 1};
+    REQUIRE(tethers.batchStarts.TryAppend(Span<const uint32>(batches, 2)));
     direct.state.p[Offset + 1] = end;
     cloth_solver::ApplyTethers(direct.state, direct.lod);
     Vec3 sequential = expected;
@@ -422,6 +426,48 @@ TEST(ClothAttach_TetherGolden) {
     const float secondRemaining = secondLength - 0.5f * Scale;
     sequential = sequential + Stiffness * (secondRemaining * (second / secondLength));
     CHECK(direct.state.p[Offset + 1] == sequential);
+
+    // 배율 map: 번호는 end 입자(칸 9)이고 start(칸 3)가 아니다. 강성 map과 함께여도 각자 표를 쓴다.
+    // |low′ − high′| ≤ 1e-4면 표[0]이다.
+    tethers.tethers.Clear();
+    REQUIRE(AttachTestAddTether(tethers, 0, 1, Reference));
+    constraints.scale.tableSize = ClothWeightTable::TableCapacity;
+    constraints.scale.low = 0.5f;
+    constraints.scale.high = 2.0f;
+    for (uint32 i = 0; i < ClothWeightTable::TableCapacity; ++i) {
+        constraints.scale.table[i] = 0.1f * static_cast<float>(i + 1);
+    }
+
+    const uint8 scaleIndices[] = {3, 9, 0};
+    REQUIRE(constraints.scaleIndices.TryAppend(Span<const uint8>(scaleIndices, 3)));
+    const auto tetherExpected = [&](float k, float s) noexcept {
+        const float offset = length - Reference * s;
+        return end + k * (offset * direction);
+    };
+
+    direct.state.p[Offset + 1] = end;
+    cloth_solver::ApplyTethers(direct.state, direct.lod);
+    CHECK(direct.state.p[Offset + 1] == tetherExpected(Stiffness, constraints.scale.table[9]));
+    CHECK(!(direct.state.p[Offset + 1] == tetherExpected(Stiffness, constraints.scale.table[3])));
+
+    constraints.stiffness.tableSize = ClothStiffness::TableCapacity;
+    constraints.stiffness.low = 0.0f;
+    constraints.stiffness.high = 0.75f;
+    for (uint32 i = 0; i < ClothStiffness::TableCapacity; ++i) {
+        constraints.stiffness.table[i] = 0.05f * static_cast<float>(i);
+    }
+
+    REQUIRE(constraints.stiffnessIndices.TryAppend(Span<const uint8>(indices, 3)));
+    direct.state.p[Offset + 1] = end;
+    cloth_solver::ApplyTethers(direct.state, direct.lod);
+    CHECK(direct.state.p[Offset + 1] ==
+          tetherExpected(constraints.stiffness.table[4], constraints.scale.table[9]));
+
+    constraints.scale.high = constraints.scale.low;
+    constraints.scale.table[0] = Scale;
+    direct.state.p[Offset + 1] = end;
+    cloth_solver::ApplyTethers(direct.state, direct.lod);
+    CHECK(direct.state.p[Offset + 1] == tetherExpected(constraints.stiffness.table[4], Scale));
 }
 
 // 구 밖 입자는 c + (r / 거리) × v(c = 보간 애니 위치, r = m × 배율)로, 대안 (r × v) / 거리·r × (v /
@@ -707,6 +753,57 @@ TEST(ClothAttach_TetherScaleRuntime) {
     CHECK(AttachTestSame(results[2].View(), results[0].View()));
     CHECK(!AttachTestSame(results[3].View(), results[0].View()));
     CHECK(!AttachTestSame(results[4].View(), results[0].View()));
+
+    // delta 0 Step은 첫 Step으로 세지 않는다: delta 0·meshScale 2 뒤 meshScale 1로 진행하면 A와
+    // 같다.
+    ClothingData data(allocator);
+    REQUIRE(AttachTestCloth(data, allocator, AttachTestFree, true));
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    ClothSolverFrame idle = doubled;
+    idle.deltaTime = 0.0f;
+    REQUIRE(solver.Step(idle));
+    for (uint32 step = 0; step < AttachTestStepCount; ++step) {
+        REQUIRE(solver.Step(frame));
+    }
+
+    AttachTestSnapshot idleFirst;
+    idleFirst.Take(solver);
+    CHECK(AttachTestSame(idleFirst.View(), results[0].View()));
+}
+
+// 최대 거리·backstop·anim drive는 substep마다 보간 애니 위치를 쓴다. substep 2·maxDistanceScale
+// 0으로 본을 10 cm 올리면 첫 substep 끝이 5 cm, 둘째가 10 cm라 속도 5 cm/substep이 남고, 다음
+// Step(자유)에 10 cm 더 간다(끝 위치를 쓰면 속도 0이라 그대로다).
+TEST(ClothAttach_InterpolatedAnimation) {
+    SystemAllocator allocator;
+    const Mat4 rest[] = {Mat4::Identity()};
+    constexpr float Rise = 10.0f;
+    const Mat4 raised[] = {Mat4::Translation(Vec3(0.0f, 0.0f, Rise))};
+    ClothSolverFrame frame = AttachTestFrame(Span<const Mat4>(rest, 1));
+    frame.gravity = Vec3(0.0f, 0.0f, 0.0f);
+    frame.maxDistanceScale = 0.0f;
+    ClothingData data(allocator);
+    REQUIRE(AttachTestCloth(data, allocator, AttachTestFree, false));
+    data.config.tetherStiffness = ClothWeightedValue{0.0f, 0.0f};
+    data.sharedConfig.subdivisionCount = 2;
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    REQUIRE(solver.Step(frame));
+
+    ClothSolverFrame moved = frame;
+    moved.boneMatrices = Span<const Mat4>(raised, 1);
+    REQUIRE(solver.Step(moved));
+    const Vec3 up(0.0f, 0.0f, Rise);
+    CHECK(
+        AttachTestNearVec(solver.Positions(0)[1], AttachTestTriangle[1] + up, AttachTestTolerance));
+
+    moved.maxDistanceScale = 1.0f;
+    REQUIRE(solver.Step(moved));
+    CHECK(AttachTestNearVec(solver.Positions(0)[1], AttachTestTriangle[1] + 2.0f * up,
+                            AttachTestTolerance * Rise));
 }
 
 // 최대 거리 반지름 = map × meshScale × maxDistanceScale이 Step마다 반영된다(map 1 cm: 배율 1이면
@@ -751,8 +848,35 @@ TEST(ClothAttach_MaxDistanceRuntime) {
     CHECK(AttachTestNearVec(solver.Positions(0)[1], skin, AttachTestTolerance));
 }
 
+// anim drive 감쇠 변경이 다음 Step에 반영된다: 감쇠 1이면 상대 변위((p − x) − u·dt, u = 0)를 모두
+// 없애 떨어지던 입자가 제자리에 선다.
+TEST(ClothAttach_AnimDriveDampingRuntime) {
+    SystemAllocator allocator;
+    const Mat4 bones[] = {Mat4::Identity()};
+    const ClothSolverFrame frame = AttachTestFrame(Span<const Mat4>(bones, 1));
+    ClothingData data(allocator);
+    REQUIRE(AttachTestCloth(data, allocator, AttachTestFree, false));
+    data.config.tetherStiffness = ClothWeightedValue{0.0f, 0.0f};
+    ClothSolver solver(allocator);
+    REQUIRE(solver.AddCloth(data, frame));
+    REQUIRE(solver.SetActiveLod(0, 0));
+    for (uint32 step = 0; step < AttachTestStepCount; ++step) {
+        REQUIRE(solver.Step(frame));
+    }
+
+    AttachTestSnapshot before;
+    before.Take(solver);
+    REQUIRE(solver.Step(frame));
+    CHECK(!AttachTestNearVec(solver.Positions(0)[1], before.positions[1], AttachTestTolerance));
+    before.Take(solver);
+    data.config.animDriveDamping = ClothWeightedValue{1.0f, 1.0f};
+    REQUIRE(solver.Step(frame));
+    CHECK(AttachTestNearVec(solver.Positions(0)[1], before.positions[1], AttachTestTolerance));
+}
+
 // 반복 규칙은 최대 거리 → backstop → anim drive 순서다. maxDistanceScale 0이 입자를 skin a로 옮기고
 // backstop(R 1, D −0.5)이 a + 0.5n으로 밀어낸다(반대 순서면 a). anim drive 강성 1이면 마지막에 a다.
+// backstop은 Step마다 meshScale을 따른다(meshScale 2면 a + n).
 TEST(ClothAttach_RuleOrder) {
     SystemAllocator allocator;
     const Mat4 bones[] = {Mat4::Identity()};
@@ -761,8 +885,10 @@ TEST(ClothAttach_RuleOrder) {
     const float radii[] = {1.0f, 1.0f, 1.0f};
     const float distances[] = {-0.5f, -0.5f, -0.5f};
     const Vec3 lift(0.0f, 0.0f, 0.5f);
+    ClothSolverFrame scaled = frame;
+    scaled.meshScale = 2.0f;
 
-    for (uint32 variant = 0; variant < 2; ++variant) {
+    for (uint32 variant = 0; variant < 3; ++variant) {
         ClothingData data(allocator);
         REQUIRE(AttachTestCloth(data, allocator, AttachTestFree, false));
         data.config.tetherStiffness = ClothWeightedValue{0.0f, 0.0f};
@@ -779,9 +905,14 @@ TEST(ClothAttach_RuleOrder) {
         REQUIRE(solver.AddCloth(data, frame));
         REQUIRE(solver.SetActiveLod(0, 0));
         REQUIRE(solver.Step(frame));
+        if (variant == 2) {
+            REQUIRE(solver.Step(scaled));
+        }
+
         for (usize i = 1; i < 3; ++i) {
-            const Vec3 expected =
-                variant == 0 ? AttachTestTriangle[i] + lift : AttachTestTriangle[i];
+            const Vec3 expected = variant == 0   ? AttachTestTriangle[i] + lift
+                                  : variant == 1 ? AttachTestTriangle[i]
+                                                 : AttachTestTriangle[i] + 2.0f * lift;
             CHECK(AttachTestNearVec(solver.Positions(0)[i], expected, AttachTestTolerance));
         }
     }
