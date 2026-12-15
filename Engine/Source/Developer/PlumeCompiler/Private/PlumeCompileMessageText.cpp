@@ -157,6 +157,9 @@ StringView PlumeCompileMessageText(PlumeCompileMessageCode code) noexcept {
         return "More than one output node has the role {Name}; only the first is compiled";
     case PlumeCompileMessageCode::StaticSwitchConstantUnresolved:
         return "Unable to determine constant value {Name} for static switch";
+    case PlumeCompileMessageCode::PersistentIdsRequired:
+        return "Before the Particles.ID parameter can be used, the 'Requires persistent IDs' "
+               "option must be enabled on the emitter";
     }
 
     return StringView();

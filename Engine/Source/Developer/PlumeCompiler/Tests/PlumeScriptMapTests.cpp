@@ -210,15 +210,15 @@ TEST(PlumeCompiler_ScriptMapSpawnReadsDefaults) {
     CHECK(run.OutFloat("Particles.Age", 0, 0) == MapDefaultLifetime);
 }
 
-TEST(PlumeCompiler_ScriptMapUnsupportedReads) {
-    // 생성 단계의 Particles.ID는 아직 없다(PU4c). Initial.·Previous. 수식은
-    // PlumeScriptModifierTests가 맡는다.
+TEST(PlumeCompiler_ScriptMapIdNeedsPersistentIds) {
+    // 속성 목록에 Particles.ID가 없으면(영속 ID 꺼짐) 읽기는 PersistentIdsRequired다(06.12.11
+    // PU4e2). 배정·갱신은 PlumeScriptPersistentIdTests가 맡는다.
     ScriptEnv env;
     ScriptDoc doc(env);
     const MapAgeGraph graph =
         MapReadIntoAge(doc, "Particles.ID", "id", PlumeScriptRole::ParticleSpawn);
     const PlumeCompiledScript compiled = doc.Compile(graph.output, PlumeScriptRole::ParticleSpawn);
-    CHECK(CountMessages(compiled, PlumeCompileMessageCode::UnsupportedFeature) == 1);
+    CHECK(CountMessages(compiled, PlumeCompileMessageCode::PersistentIdsRequired) == 1);
     CHECK(!compiled.succeeded);
 }
 

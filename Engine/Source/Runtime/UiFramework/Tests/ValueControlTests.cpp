@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/InputKeySelector.h>
@@ -116,6 +117,54 @@ TEST(UiFramework_KeySelectorCapturesDeviceButtonsAndPersistsNames) {
     CHECK(chord == loaded.Value());
     chord.mouse = MouseButton::Left;
     CHECK(!selector.Value()->SetSelectedKey(chord));
+}
+
+namespace {
+
+// 캡션 Text를 원문 문맥으로 풀어 기대 글자와 견준다(Localization 8.5 LZ3k3b).
+bool KeySelectorCaptionSourceIs(const Text& caption, StringView expected) noexcept {
+    auto shown = ResolveText(caption, TextContextSnapshot::Source());
+    return shown && shown.Value().value.View() == expected;
+}
+
+} // namespace
+
+// 캡션은 Text다: 없음 "Empty", 선택 중 "...", 고른 단축키는 KeyChordText와 같은 Text다(8.5절).
+TEST(UiFramework_KeySelectorCaptionIsTheShownChordText) {
+    SystemAllocator allocator;
+    auto selector = SharedPtr<InputKeySelector>::TryMake(allocator, allocator);
+    REQUIRE(selector);
+    Application app(allocator);
+    app.SetRoot(selector.Value());
+    Text caption;
+    int calls = 0;
+    REQUIRE(selector.Value()->SetCaption(Delegate<Result<void>(const Text&)>::CreateLambda(
+        [&](const Text& value) noexcept -> Result<void> {
+            caption = value.Clone();
+            ++calls;
+            return Result<void>::Success();
+        })));
+    CHECK(calls == 1);
+    CHECK(KeySelectorCaptionSourceIs(caption, "Empty"));
+
+    const KeyChord chord{.key = input::Key::F9, .control = true};
+    REQUIRE(selector.Value()->SetSelectedKey(chord));
+    auto expected = KeyChordText(chord);
+    REQUIRE(expected);
+    CHECK(caption.IsIdentical(expected.Value()));
+    CHECK(KeySelectorCaptionSourceIs(caption, "Ctrl+F9"));
+
+    REQUIRE(app.SetFocus(0, selector.Value()));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Enter)));
+    REQUIRE(selector.Value()->IsSelecting());
+    CHECK(KeySelectorCaptionSourceIs(caption, "..."));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    CHECK(!selector.Value()->IsSelecting());
+    CHECK(caption.IsIdentical(expected.Value()));
+
+    REQUIRE(selector.Value()->SetSelectedKey(KeyChord{}));
+    CHECK(KeySelectorCaptionSourceIs(caption, "Empty"));
 }
 
 TEST(UiFramework_ProgressBarDrawsSevenFillDirectionsAndRestoresCache) {

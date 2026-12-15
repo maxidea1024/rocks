@@ -63,3 +63,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [37. 레벨 viewport(ST9b 상세 설계)](37-LevelViewport.ko.md)
 - [38. 시작 레벨·새 레벨(SL 상세 설계)](38-StartupLevel.ko.md)
 - [39. 에디터 에셋 원천 셸 연결(ES 상세 설계)](39-EditorAssetSourceHost.ko.md)
+- [40. 다른 세션 요청(편집 World subsystem·native 부가 byte)](40-PeerRequests.ko.md)

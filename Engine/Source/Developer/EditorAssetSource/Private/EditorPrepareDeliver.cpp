@@ -490,11 +490,20 @@ Result<void> EditorAssetSourceClient::Pump(AssetEntrySink& sink, AssetPrepareWor
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 끝난 일을 먼저 거둔다(두 work 모두 — Deliver는 기다리지 않는다, 22.4.2 5). 닫기 오류면 고장
+    // 상태이고 넘긴 뒤 그 오류다.
+    Result<void> outcome = detail::HarvestDoneEditorJob(impl);
     // 고장 상태면 쿠킹하지 않고, 이미 쿠킹한 기록을 넘긴 뒤 그 오류다(도착 경로와 상관없이 같은
     // 결과 — AS5d3 세부).
-    Result<void> outcome = Result<void>::Success();
     if (work == AssetPrepareWork::CookAndDeliver) {
-        while (impl.broken == ErrorCode::None) {
+        for (;;) {
+            // 일이 있으면 끝을 기다려 거둔다(그 client의 기록이든 다른 기록이든 — 22.4.2 5).
+            // 실패는 고장 상태다(아래에서 그 오류).
+            (void)detail::FinishEditorJob(impl);
+            if (impl.broken != ErrorCode::None) {
+                break;
+            }
+
             uint32 best = 0;
             bool found = false;
             for (const EditorPrepareHandleSlot& slot : impl.handles) {
@@ -502,8 +511,7 @@ Result<void> EditorAssetSourceClient::Pump(AssetEntrySink& sink, AssetPrepareWor
                     continue;
                 }
 
-                // Inline에서는 일 도중에 여기 올 수 없다. Thread(AS5f3b)는 고르기 전에 일을
-                // 기다려 거둔다(22.4.2 5) — 그래서 cooking 건너뛰기는 안전망일 뿐이다.
+                // 위에서 일을 거뒀으므로 cooking 기록은 없다(건너뛰기는 안전망이다).
                 const EditorPrepareRecord& record = impl.records[slot.record];
                 if (record.state != EditorPrepareRecordState::Pending || record.cooking) {
                     continue;

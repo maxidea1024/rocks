@@ -56,6 +56,16 @@ void RequireOutsideEditorListener(const EditorAssetSource::Impl& impl) noexcept 
 void NotifyEditorPrepared(EditorAssetSource::Impl& impl,
                           Span<EditorAssetSourceListener* const> listeners,
                           const CookArtifactRequest& request) noexcept {
+    if (EditorPrepareThreaded(impl)) {
+        // 준비 스레드에서 부른다 — Game 상태인 호출 중 표지를 만지지 않는다(안의 원천 호출은 스레드
+        // 검사가 받는다, 22.4.2 6).
+        for (EditorAssetSourceListener* const listener : listeners) {
+            listener->OnPrepared(request);
+        }
+
+        return;
+    }
+
     EditorListenerCallScope scope(impl);
     for (EditorAssetSourceListener* const listener : listeners) {
         listener->OnPrepared(request);
@@ -140,6 +150,20 @@ void EditorAssetSource::RemoveListener(EditorAssetSourceListenerToken token) noe
     detail::RequireEditorSourceThread(impl);
     detail::RequireOutsideEditorListener(impl);
     const usize order = RequireEditorListenerOrder(impl, token);
+    // 지금 일의 목록에 있으면 그 일의 끝을 기다려 거둔 뒤 뗀다(돌아온 뒤에는 부르지 않는다 —
+    // 22.4.2 6). 거두기 실패는 고장 상태로 남아 다음 Tick이 그 오류다.
+    EditorAssetSourceListener* const removed = impl.listeners[token.slot].listener;
+    if (impl.job.active) {
+        bool listed = false;
+        for (const EditorAssetSourceListener* const listener : impl.job.listeners) {
+            listed = listed || listener == removed;
+        }
+
+        if (listed) {
+            (void)detail::FinishEditorJob(impl);
+        }
+    }
+
     impl.listeners[token.slot].listener = nullptr;
     // 줄이기라 할당하지 않는다.
     (void)impl.listenerOrder.TryRemoveAt(order);

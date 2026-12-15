@@ -192,6 +192,14 @@ private:
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
+    // 입자 생성 단계의 엔진 배정 값이다(06.12.11 PU4e2 — UE DefineMain): UniqueID =
+    // TotalSpawnedParticles + ExecIndex, ID = AcquireId(데이터셋 0)의 index·tag. 처음 쓸 때 한 번
+    // 만든다. 타입이 다르면 TypeMismatch다.
+    uint32 SpawnIdentity(Name name, StringView text, PlumeTypeId type, Guid node,
+                         Name pin) noexcept;
+    // 입자 단계가 Particles.ID를 읽는데 영속 ID가 꺼졌으면(layout에 없음) PersistentIdsRequired를
+    // 남기고 true다(UE ValidateParticleIDUsage).
+    bool PersistentIdsMissing(StringView text, Guid node, Name pin) noexcept;
     uint32 AttributeDefault(StringView text, PlumeTypeId type, Guid node, Name pin) noexcept;
     // at은 쓰는 노드(틀 문맥 — 쓰기 이름공간 규칙)다.
     // original은 별칭 전 이름이다(입자 단계 외부 상수 쓰기 검사 — UE는 별칭 전 이름으로 본다).
@@ -200,6 +208,8 @@ private:
     bool LatestWrite(uint32 head, Name name, uint32& value) const noexcept;
     int32 FindStatic(Name name, int32 fallback) const noexcept;
     const FrontAttribute* FindAttribute(Name name) const noexcept;
+    // 요청 discardedAttributes에 있는가(다듬기가 버린 속성 — 06.12.11 PU4e2b).
+    bool Discarded(Name name) const noexcept;
     bool Commit(uint32 head, Guid node) noexcept;
 
     // 수식 속성(PlumeScriptTranslatorModifiers.cpp — 6.12.9절 PU4d2).
@@ -668,6 +678,10 @@ private:
     Name inPin_;
     Name outPin_;
     Name dataInstanceAlive_;
+    Name particleIdName_;
+    // 생성 단계 엔진 배정 값(SpawnIdentity — 없으면 FrontNone)이다.
+    uint32 spawnUniqueId_ = FrontNone;
+    uint32 spawnId_ = FrontNone;
     Name inputMapPin_;
     Name outputMapPin_;
     Name kindTypes_[PlumeNodeKindCount];

@@ -21,8 +21,9 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView"];
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
-    // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it.
-    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks"];
+    // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
+    // source test (Docs/Design/RocksStrata section 39.4 ES4a) compares the editor asset source context constants with the shell context.
+    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
