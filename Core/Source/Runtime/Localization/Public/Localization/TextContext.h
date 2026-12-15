@@ -3,6 +3,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Localization/Catalog.h>
+#include <Localization/CultureRules.h>
 #include <Localization/Text.h>
 
 // 해석 문맥이다(Docs/Design/Localization 5.6·8.3절): 언어 태그·언어 사슬의 catalog·revision을 묶은
@@ -97,7 +98,9 @@ public:
     // pseudo 문맥이다(IsPseudo — 해석이 Localized 글자를 바꾼다, 8.5절). 오류: 빈 culture, chain이
     // MaxTextCultureChain보다 길거나 무효 catalog가 있음, pseudo인데 chain이 있음 InvalidArgument,
     // 출시 빌드(IsReleaseBuild)의 pseudo Unsupported, catalog Clone 실패는 그 오류, 문구 allocator
-    // 실패는 그 오류(기본 allocator면 Fatal — 4.8절).
+    // 실패는 그 오류(기본 allocator면 Fatal — 4.8절), 규칙 찾기의 그 밖의 오류(CapacityExceeded
+    // 등)는 그 오류다. 숫자·복수형 규칙(Rules)은 여기서 한 번 정한다: CLDR 숫자 데이터가 없는
+    // 언어와 likely subtags 표에 없는 언어도 성공하고 UsesRootNumbers가 참이다(Rules 설명).
     static Result<TextContextSnapshot>
     Create(const CultureTag& culture, Span<const CatalogSnapshot> chain,
            SharedPtr<TextTranslationObserver> observer = {}) noexcept;
@@ -116,6 +119,24 @@ public:
     StringView Culture() const noexcept;
     // pseudo 언어 문맥이면 참이다(8.5절). 무효면 거짓이다.
     bool IsPseudo() const noexcept;
+    // 이 문맥의 숫자 표기·복수형 규칙이다(Docs/Design/Localization 5.6절 "LZ4b 구현 규칙" —
+    // Create가 한 번 정한다):
+    // - CLDR에 있는 언어는 CultureRules::Find(culture)의 규칙이다.
+    // - CLDR 숫자 데이터가 없는 언어(modern 밖 — mt)는 CultureRules::FindWithRootNumbers(culture)다
+    //   (숫자는 root 표기, 복수형은 그 언어 규칙).
+    // - likely subtags 표에 없는 언어는 CultureRules::Root()다.
+    // - pseudo 문맥은 원문 언어(SourceTextCulture) 규칙이다(숫자는 바꾸지 않는다).
+    // 원문 언어(Source())는 늘 en 규칙이다(없으면 Fatal). 무효면 Root()다. 값으로 돌려준다(색인
+    // 셋 — 복사가 싸고 문맥 수명과 무관하다).
+    // 예: Create(CultureTag::Parse("ru").Value(),
+    // {}).Value().Rules().Cardinal(TextNumber::Signed(5))
+    //     == PluralCategory::Many.
+    CultureRules Rules() const noexcept;
+    // 언어에 CLDR 숫자 데이터가 없어 Rules()의 숫자가 root 표기인 문맥이면 참이다(위 둘째·셋째
+    // 경우 — 원문 언어의 다른 문자 체계 en-Dsrt도 그렇다). TextService가 그 culture 태그를 처음
+    // 게시할 때 경고한다. 무효·pseudo·원문 문맥은 거짓이다.
+    // 예: Create(CultureTag::Parse("mt").Value(), {}).Value().UsesRootNumbers()는 참.
+    bool UsesRootNumbers() const noexcept;
 
 private:
     explicit TextContextSnapshot(detail::TextContextData* data) noexcept : data_(data) {
@@ -132,11 +153,12 @@ private:
 //   없었으면 missingTranslations를 방문 횟수대로 센다. 문맥에 관찰자가 있으면 그때마다
 //   알린다(방문마다 — 거르기는 관찰자 몫). 빈 사슬(원문 언어)은 찾지 않고 세지도 알리지도 않는다.
 // - 읽기: Localized(코드·에셋 문구)와 그 번역은 서식 문법(Localization/TextPattern.h)으로 읽는다 —
-//   인자가 없어도 그렇다('{' 는 { ). Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자와
-//   복수형은 임시 영어 규칙이다(묶음 , 3자리, 소수점 ., 실수는 소수 3자리까지 — 5.5절, LZ4가 언어별
-//   규칙으로 바꾼다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의
-//   문법이 틀리면 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로
-//   두고 missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다.
+//   인자가 없어도 그렇다('{' 는 { ). Invariant·FromValue·Integer는 글자 그대로다. 숫자 인자는
+//   context.Rules().FormatNumber(실수는 소수 3자리까지), plural은 Cardinal, selectordinal은
+//   Ordinal로 고른다(5.6절 "LZ4b 구현 규칙" — =N은 범주보다 먼저이고 보이는 값이 정수일 때만
+//   맞는다). josa는 두 형태를 함께 쓴다(을(를), (으)로 — 5.4절, LZ4에서 고른다). 번역의 문법이
+//   틀리면 원문으로 대신하고 invalidTranslations를 센다. 값이 없는 인자 자리는 원문 그대로 두고
+//   missingArguments를 센다. 삽입 인자의 결과는 다시 파싱하지 않는다.
 // - pseudo 문맥(IsPseudo — 8.5절): Localized 노드마다 원문의 글자 조각(서식 자리 밖)의 영문자
 //   16자를 악센트 글자로 바꾸고(리치 텍스트 태그·엔티티·링크 주소·URL은 그대로), 앞에 [ 를(첫 줄
 //   Markdown 블록 표지 뒤), 끝에 원문 코드포인트의 PseudoExpansionPercent%(올림)만큼 ! 와 ] 를

@@ -165,8 +165,8 @@ TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
     : files_(desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem()),
       mode_(desc.mode), roots_(TextAllocator()), rootViews_(TextAllocator()),
       changed_(TextAllocator()), current_(TextContextSnapshot::Source()),
-      missLogs_(TextAllocator()), languages_(TextAllocator()), rejections_(TextAllocator()),
-      rejected_(TextAllocator()), watchers_(TextAllocator()) {
+      missLogs_(TextAllocator()), rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
+      rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()) {
 }
 
 // 서비스보다 오래 사는 문맥이 있어도 카운터는 더 바꾸지 않는다. sync hook은 먼저 뺀다.
@@ -375,6 +375,19 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
         }
     }
 
+    // CLDR 숫자 데이터가 없는 culture는 숫자가 root 표기다(5.6절 "LZ4b 구현 규칙"). 이 서비스가
+    // 그 태그를 처음 게시할 때 한 번 알린다(다시 게시·다시 읽기에는 남기지 않는다). 번역 누락
+    // 진단과 따로 두어 원문 언어의 다른 문자 체계(en-Dsrt)도 알린다.
+    if (context.Value().UsesRootNumbers() && !NotedRootNumbers(requested.Value())) {
+        if (auto pushed = rootNumberCultures_.TryPushBack(requested.Value()); !pushed) {
+            return pushed;
+        }
+
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "Culture {Culture} has no CLDR number data; numbers use the CLDR root format",
+                     requested.Value().View());
+    }
+
     Publish(Move(context.Value()), requested.Value(), Move(languages), Move(rejections),
             Move(missLog));
     return Result<void>::Success();
@@ -389,6 +402,16 @@ Result<void> TextService::SetPseudoCulture(const CultureTag& culture) noexcept {
     Publish(Move(context.Value()), culture, Array<String>(TextAllocator()),
             Array<TextCatalogDiagnostic>(TextAllocator()), nullptr);
     return Result<void>::Success();
+}
+
+bool TextService::NotedRootNumbers(const CultureTag& culture) const noexcept {
+    for (const CultureTag& noted : rootNumberCultures_) {
+        if (noted.View() == culture.View()) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 void TextService::Publish(TextContextSnapshot context, const CultureTag& culture,

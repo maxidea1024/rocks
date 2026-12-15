@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Localization/CultureRules.h>
 #include <Localization/CultureTag.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
@@ -124,11 +125,19 @@ struct TextContextData {
     CultureTag culture;
     // pseudo 언어 문맥이다(8.5절 — 사슬이 비어 있고 해석이 Localized 글자를 바꾼다).
     bool pseudo = false;
+    // 숫자 표기·복수형 규칙이다(5.6절 "LZ4b 구현 규칙" — Create가 정한다. pseudo는 원문 언어 규칙).
+    CultureRules rules = CultureRules::Root();
+    // 언어에 CLDR 숫자 데이터가 없어 rules의 숫자가 root 표기다(TextService가 경고한다).
+    bool rootNumbers = false;
     usize count = 0;
     CatalogSnapshot chain[MaxTextCultureChain];
     // 못 찾은 번역을 알릴 쪽이다(8.7절 — 비어 있으면 알리지 않는다).
     SharedPtr<TextTranslationObserver> observer;
 };
+
+// value가 보이는 값(FormatNumber와 같은 반올림)이 음이 아닌 정수(소수부가 모두 0 — -0 포함)이고
+// uint64에 들면 참이고 integer에 그 값을 쓴다(서식 =N 비교 — 5.6절, CultureRules.cpp).
+bool ShownTextNumberInteger(const TextNumber& value, uint64& integer) noexcept;
 
 // 기본 문구 allocator다(프로세스 수명, 실패는 Fatal). intern 노드는 시험 override와 무관하게 늘
 // 여기에 만든다(프로세스 끝까지 살아야 하므로).
