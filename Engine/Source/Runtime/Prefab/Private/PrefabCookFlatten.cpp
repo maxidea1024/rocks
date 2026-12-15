@@ -1,3 +1,4 @@
+#include <Base/Compiler.h>
 #include <Prefab/PrefabCookFlatten.h>
 
 #if ROCKS_WITH_EDITOR_DATA

@@ -2,6 +2,7 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Math/MathUtility.h>
 
 namespace rocks {
 
@@ -13,6 +14,12 @@ inline constexpr double NavInvokerDefaultRemovalRadius = 5000.0;
 inline constexpr double NavInvokerMaxRadius = 6400000.0;
 // 모든 agent를 고르는 마스크다(UE FNavAgentSelector 기본).
 inline constexpr uint32 NavInvokerAllAgents = NumericLimits<uint32>::Max();
+
+// invoker 반경이 받아들일 수 있는 값인지다(0 이상 유한, NavInvokerMaxRadius 이하 — Docs/Design/
+// Navigation 4.10절 NV4c, UE는 clamp — 4.4절 차이 23).
+inline bool NavInvokerRadiusValid(double radius) noexcept {
+    return math::IsFinite(radius) && radius >= 0.0 && radius <= NavInvokerMaxRadius;
+}
 
 // invoker 하나의 입력 값이다(Docs/Design/Navigation 4.10절 NV4c — UE FNavigationInvoker).
 // NavigationWorldSubsystem::RegisterNavigationInvoker에 넘긴다. 활성 tile 모드에서 tile 중심과

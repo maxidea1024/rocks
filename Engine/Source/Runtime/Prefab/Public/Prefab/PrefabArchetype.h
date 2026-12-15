@@ -43,7 +43,7 @@ struct PrefabArchetypeNodeType {
 // 원형 그래프 import가 가리킬 원형 노드가 없다는
 // 표지다(Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 E4 — 회수된 weak 대상·원형 밖 weak
 // 대상의 import. spawn은 null import로 넘겨 그 값이 null이다).
-inline constexpr uint32 PrefabGraphImportNone = 0xFFFFFFFFu;
+inline constexpr uint32 PrefabGraphImportNone = NumericLimits<uint32>::Max();
 
 // 원형 부분 그래프 하나다(16.38.1절 E1): 원형 노드 순서의 이어진 구간 [firstNode, firstNode +
 // nodeCount)를 담은 graph v2 본문과 그 표다. 앞 그래프 끝이 다음 그래프 처음이다. 평범한 원형은
@@ -260,7 +260,7 @@ public:
     // 주소 별칭 사슬의 끝 표지다(같은 from 주소 Entity 열쇠의 별칭을 잇는 다음 번호 표 — 원형
     // 색인·펼치기 교차 행 표·세션 풀기가 같은 값을 쓴다, Docs/Design/Prefab/23-Pf7eUnpack.ko.md
     // 16.32.6절 합성 주소).
-    static constexpr uint32 AliasChainEnd = 0xFFFFFFFFu;
+    static constexpr uint32 AliasChainEnd = NumericLimits<uint32>::Max();
 
     explicit PrefabArchetype(Allocator& allocator) noexcept;
 

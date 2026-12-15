@@ -8,6 +8,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/MovementOverlap.h>
 #include <World/Navigation/NavElementChange.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyGeometry.h>
@@ -63,7 +64,7 @@ public:
           componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
-          overlappingComponents_(allocator) {
+          overlappingComponents_(allocator), scopedOverlaps_(allocator), scopedHits_(allocator) {
     }
 
     // --- 거리 ---
@@ -1022,6 +1023,15 @@ public:
     // 할당 실패면 장부를 그대로 둔다(다음 갱신 때 다시 계산한다).
     void UpdateOverlaps() noexcept override;
 
+protected:
+    // 묶은 이동 갱신 접점(PhysicsModule 11.3.3절·11.3.5절 — SceneComponent)이다.
+    void ScopedMovementListSizes(usize& overlaps, usize& hits) const noexcept override;
+    void TruncateScopedMovementLists(usize overlaps, usize hits) noexcept override;
+    // 미룬 겹침으로 overlap을 갱신하고(updateOverlaps면) 미룬 hit를 지금 응답이 Block일 때만
+    // 낸다(UE EndScopedMovementUpdate SC:1288-1330).
+    void FinishScopedMovement(bool updateOverlaps) noexcept override;
+
+public:
     // 물리 볼륨을 고른다(UE UPrimitiveComponent::UpdatePhysicsVolume — Docs/Design/EngineRuntime
     // 35.14절). World 볼륨 목록이 비면 기본 볼륨, overlap 이벤트·질의 충돌이 켜져 있으면 겹침
     // 장부의 볼륨(상대가 generateOverlapEvents) 가운데 priority 최대 + IsOverlapInVolume, 아니면
@@ -1562,19 +1572,11 @@ private:
     // 막는 hit를 자기 Actor와 상대 Actor에 발행한다(UE DispatchBlockingHit — 7.1.10절).
     void DispatchBlockingHit(const HitResult& hit) noexcept;
 
-    // 시작할 겹침 하나다(UE FOverlapInfo — 7.1.14절): 상대 컴포넌트와 그 hit(sweep이면 sweep
-    // hit, 아니면 상대 컴포넌트·Actor만 채운 hit).
-    struct PendingOverlap {
-        ObjectHandle component;
-        bool fromSweep = false;
-        HitResult hit;
-    };
-
     // overlap 장부(7.1.11절 — UE UpdateOverlapsImpl·BeginComponentOverlap·EndComponentOverlap·
     // ClearComponentOverlaps). pending은 이동 sweep이 지나며 만난 겹침(시작할 후보)이다.
-    void UpdateOverlapsWith(Span<const PendingOverlap> pending) noexcept;
+    void UpdateOverlapsWith(Span<const MovementOverlap> pending) noexcept;
     void RefreshOverlaps(World& world) noexcept;
-    void BeginComponentOverlap(const PendingOverlap& overlap) noexcept;
+    void BeginComponentOverlap(const MovementOverlap& overlap) noexcept;
     void EndComponentOverlap(ObjectHandle other) noexcept;
     void ClearComponentOverlaps() noexcept;
     // 두 컴포넌트가 겹침을 만들 수 있는지다(UE CanComponentsGenerateOverlap).
@@ -1666,6 +1668,10 @@ private:
     // OnDestroy가 겹침을 모두 끝내는 중이다(7.1.14절): 파괴 대기지만 자기 쪽·자기 Actor도 끝 알림을
     // 받는다(UE는 MarkAsGarbage 전에 끝낸다 — ActorComponent.cpp:2201-2204).
     ROCKS_NATIVE() bool clearingForDestroy_ = false;
+    // 묶은 이동 갱신 범위 안에서 미룬 겹침·막는 hit다(UE FScopedMovementUpdate PendingOverlaps·
+    // BlockingHits — PhysicsModule 11.3.3절, 실행 상태). 범위 기록이 시작 길이를 기억한다.
+    ROCKS_NATIVE() Array<MovementOverlap> scopedOverlaps_;
+    ROCKS_NATIVE() Array<HitResult> scopedHits_;
 };
 
 } // namespace rocks

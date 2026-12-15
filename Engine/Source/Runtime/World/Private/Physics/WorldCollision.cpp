@@ -76,7 +76,7 @@ struct ComponentQuery {
     // 질의 동안 컴포넌트가 바뀌지 않아 유효하다.
     bool perBody = false;
     Span<const PhysicsBodyHandle> bodies;
-    // 지금 컴포넌트 자세(위치·회전 — body 상대 자세의 기준)다.
+    // body에 마지막으로 전한 컴포넌트 자세(위치·회전 — body 상대 자세의 기준, BodyReferencePose)다.
     Vec3d componentLocation = Vec3d::Zero();
     Quatd componentRotation;
 };
@@ -100,7 +100,8 @@ bool SkipsSweepBody(const PhysicsScene& scene, PhysicsBodyHandle body) noexcept 
     return disabled && disabled.Value();
 }
 
-// body의 지금 월드 자세를 지금 컴포넌트 자세(scale 없음) 기준 상대로 두고 질의 회전에 붙인다:
+// body의 지금 월드 자세를 body 기준 컴포넌트 자세(scale 없음 — BodyReferencePose) 상대로 두고 질의
+// 회전에 붙인다:
 // 질의 위치 + offset, rotation이다. 오류: 없는 handle·옛 세대(ReadKinematics).
 Result<BodyQueryPose> PoseBodyForQuery(const PhysicsScene& scene, PhysicsBodyHandle body,
                                        const ComponentQuery& query,
@@ -217,8 +218,9 @@ bool ReadComponentQuery(World& world, ObjectHandle component, ComponentQuery& qu
             return Result<void>::Success();
         }
 
-        query.componentLocation = primitive.WorldLocation();
-        query.componentRotation = primitive.WorldQuaternion();
+        // body 자세의 기준은 body에 마지막으로 전한 컴포넌트 자세다(묶은 이동 갱신 범위 안이면 범위
+        // 시작 값 — PhysicsModule 11.3.3절).
+        primitive.BodyReferencePose(query.componentLocation, query.componentRotation);
 
         // UE ComponentSweepMulti: 채널 = object type, 응답 = 컴포넌트 응답 묶음.
         query.filter =

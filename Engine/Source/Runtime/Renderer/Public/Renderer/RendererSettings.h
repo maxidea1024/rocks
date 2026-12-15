@@ -5,6 +5,7 @@
 #include <GraphicsTypes/Sampler.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LocalFogVolume.h>
 #include <Renderer/ShadowSetup.h>
 #include <Renderer/SkyLightTimeSlice.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
@@ -189,6 +190,9 @@ ROCKS_RENDERER_API VoxelConeTracingSettings VoxelConeTracingSettingsFromCVars() 
 
 // 볼륨 안개 설정(render.volumetric_fog.* — Renderer 40.5a절 VF1)이다.
 ROCKS_RENDERER_API VolumetricFogSettings VolumetricFogSettingsFromCVars() noexcept;
+
+// 지역 안개 볼륨 설정(render.local_fog_volume.* — Renderer 40.5e절 LFV1)이다.
+ROCKS_RENDERER_API LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noexcept;
 
 // whole-scene 그림자 캐시 설정(render.shadow.cache_whole_scene·whole_scene_cache_mb·csm_caching —
 // Renderer 43.5c절 BW3a·43.5d절 BW3b)이다. RendererDesc::shadows.cache에 준다.

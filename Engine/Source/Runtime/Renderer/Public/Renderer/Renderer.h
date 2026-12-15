@@ -19,6 +19,7 @@
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightFunctionAtlas.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/LocalFogVolume.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
@@ -167,6 +168,8 @@ struct RendererDesc {
     uint32 maxSimpleElementVertices = DefaultMaxSimpleElementVertices;
     // 볼륨 안개 설정(40.5a절 VF1 — VolumetricFogSettingsFromCVars)이다.
     VolumetricFogSettings volumetricFog{};
+    // 지역 안개 볼륨 설정(40.5e절 LFV1 — LocalFogVolumeSettingsFromCVars)이다.
+    LocalFogVolumeSettings localFogVolume{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
