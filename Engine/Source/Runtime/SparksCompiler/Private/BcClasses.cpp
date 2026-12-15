@@ -263,7 +263,7 @@ bool BytecodeEncoder::EncodeDeclaredTypes() noexcept {
         }
     }
 
-    return checker_.binder_.error_ == ErrorCode::None;
+    return AppendMemberRanges();
 }
 
 bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
@@ -418,6 +418,13 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                 // 형식 19(ScriptRuntime 21장 25.9절 d4-D2): `@cvar` 표 항목.
                 if ((field.attributes & BytecodeFieldCVar) != 0 &&
                     !AddCVar(memberSymbol, member, static_cast<uint32>(out_.classFields.Size()))) {
+                    return NoBytecodeIndex;
+                }
+
+                // 형식 20(ScriptRuntime 35장 32.107절 f3b-D1): `@edit` 범위 항목.
+                if ((field.attributes & BytecodeFieldEdit) != 0 &&
+                    !AddEditRange(memberSymbol, module_, member, BytecodeEditOwner::ClassField,
+                                  static_cast<uint32>(out_.classFields.Size()))) {
                     return NoBytecodeIndex;
                 }
 
@@ -629,6 +636,71 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
     }
 
     return checker_.binder_.error_ == ErrorCode::None;
+}
+
+bool BytecodeEncoder::AddEditRange(uint32 symbol, uint32 module, uint32 declaration,
+                                   BytecodeEditOwner owner, uint32 field) noexcept {
+    const NumericInfo numeric = checker_.Numeric(checker_.FieldType(symbol));
+    if (numeric.kind == NumericKind::None) {
+        return true; // 숫자 아닌 필드의 범위는 검사가 거부했다
+    }
+
+    TypeChecker::EditRangeAttribute attribute;
+    if (!checker_.EditRangeOf(module, declaration, numeric.kind != NumericKind::Float, attribute)) {
+        return true; // 범위 없는 `@edit`
+    }
+
+    if (!attribute.readable) {
+        Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+        return false;
+    }
+
+    BytecodeEditRange range;
+    range.owner = owner;
+    range.field = field;
+    range.kind = numeric.kind == NumericKind::Signed     ? BytecodeEditNumberKind::Int
+                 : numeric.kind == NumericKind::Unsigned ? BytecodeEditNumberKind::UInt
+                                                         : BytecodeEditNumberKind::Float;
+    range.flags = static_cast<uint8>((attribute.hasMin ? BytecodeEditMinSet : 0u) |
+                                     (attribute.hasMax ? BytecodeEditMaxSet : 0u));
+    // 정수는 정확한 값(int64 bit·uint64), 실수는 double bit다(f3b-D3).
+    const auto bits = [&](const ConstantValue& value) noexcept -> uint64 {
+        if (range.kind != BytecodeEditNumberKind::Float) {
+            return value.negative ? 0 - value.magnitude : value.magnitude;
+        }
+
+        const double magnitude = static_cast<double>(value.magnitude);
+        const double number = value.kind == ConstantValue::Kind::Integer
+                                  ? (value.negative ? -magnitude : magnitude)
+                                  : value.real;
+        return platform::BitCast<uint64>(number);
+    };
+    range.min = attribute.hasMin ? bits(attribute.min) : 0;
+    range.max = attribute.hasMax ? bits(attribute.max) : 0;
+    Array<BytecodeEditRange>& table =
+        owner == BytecodeEditOwner::ClassField ? out_.editRanges : memberRanges_;
+    if (auto pushed = table.TryPushBack(range); !pushed) {
+        Fail(pushed.Error());
+        return false;
+    }
+
+    return true;
+}
+
+bool BytecodeEncoder::AppendMemberRanges() noexcept {
+    if (checker_.binder_.error_ != ErrorCode::None) {
+        return false;
+    }
+
+    for (const BytecodeEditRange& range : memberRanges_) {
+        if (auto pushed = out_.editRanges.TryPushBack(range); !pushed) {
+            Fail(pushed.Error());
+            return false;
+        }
+    }
+
+    memberRanges_.Clear();
+    return true;
 }
 
 bool BytecodeEncoder::AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept {
