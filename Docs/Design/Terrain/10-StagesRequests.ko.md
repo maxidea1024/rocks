@@ -45,7 +45,7 @@ TN1은 여섯 묶음으로 나눠 묶음마다 커밋·리뷰한다. 모두 Worl
 
 #### TN2 세부 단계
 
-TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b2는 TNR19(편집 가능 판정의 출처), TN2e는 TNR13(레벨 패키지 component별 bulk) 뒤다. TN2f(구조 스냅샷·복제 부가 byte — TNR15)는 Strata NP1·NP2로 할 수 있어 TN2d 앞에 한다(개정 32). TN2d는 TN2d1–TN2d5로 나누고 단계마다 착수 때 세부를 적는다(TN2d1 끝 — 개정 34). TNR17은 Strata EF1(09d7d4f55)로 끝났지만 UE 5.8 확인으로 TN2b2b가 명시 토글이 되어 지형은 쓰지 않는다(개정 36). 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
+TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b1은 끝났고(개정 37) TN2b2b2는 TNR19(편집 가능 판정의 출처 — Strata EQ1로 접수), TN2e는 TNR13(레벨 패키지 component별 bulk) 뒤다. TN2f(구조 스냅샷·복제 부가 byte — TNR15)는 Strata NP1·NP2로 할 수 있어 TN2d 앞에 한다(개정 32). TN2d는 TN2d1–TN2d5로 나누고 단계마다 착수 때 세부를 적는다(TN2d1 끝 — 개정 34). TNR17은 Strata EF1(09d7d4f55)로 끝났지만 UE 5.8 확인으로 TN2b2b가 명시 토글이 되어 지형은 쓰지 않는다(개정 36). 나머지는 막힘이 없다. 편집 World에 모듈 subsystem이 생기는 것(TNR14)은 Strata WS1(624924c9f)로 끝났다. TN2 시험은 subsystem을 넣어 만든 World로 돈다.
 
 | 묶음 | 모듈 | 내용 | 시험 |
 | --- | --- | --- | --- |
@@ -103,7 +103,7 @@ TN2는 열 묶음으로 나눠 묶음마다 커밋·리뷰한다. TN2b2b2는 TNR
 | TNR15 | ObjectSerialization·Strata(구조 스냅샷·복제·Tryout) | 리플렉션 밖 native 데이터를 가진 component가 구조 스냅샷(삭제 undo — Strata 17.2절 STD17·17.11절)·복제·복사·붙이기·Tryout World 복제 때 부가 byte를 직접 쓰고 읽는 hook. 지형은 `TerrainComponentEditData`(2.3절 형식)를 담는다 | TN2f |
 | TNR17 | ObjectRuntime(ChangeNotification `EditObjects`)·Strata(`TransactionHistory`) | 편집 동반 필드: 타입 hook(에디터 데이터 빌드만)이 편집 항목마다 자기 `AfterEdit`가 함께 쓰는 다른 최상위 필드를 편집 전에 알린다(예: 덮어쓰기 가능 필드 → `overriddenSharedProperties`). `EditObjects`·`EditField`·`InteractiveEdit::Begin`이 관찰자 `OnBeforeEdit` 전에 객체마다 모아 `EditBatch`에 싣고, Transaction 기록이 편집 항목과 같은 첫 기록 규칙으로 함께 기록한다. undo는 그 필드도 되쓰고 `AfterUndo`의 `fields`에 넣는다. UE는 `Modify`가 객체 전체를 기록해 같은 결과다 | TN2b2b |
 | TNR19 | ObjectRuntime(ChangeNotification `CanEdit`)·Strata | 편집 가능 판정의 출처: `EditQuery`에 편집 출처(`EditOrigin`)를 싣는다 — `EditObjects`·`EditField`·`InteractiveEdit::Begin`은 요청의 origin, `CanEditTargets`(Inspector 행 잠금 질문)는 `User`. 지금은 `Propagation` 편집도 `CanEdit`에 막혀, UE `CanEditChange`처럼 사용자 편집만 잠그는 형(region 상속 필드 — UE `CopyProperty`는 `CanEditChange`를 거치지 않는다)이 전파를 막게 된다 | TN2b2b2 |
-| TNR16 | AssetCommandlets | `asset-new --asset-id=<AssetId>`(지금은 `asset-import`에만 있다 — `AssetEditCommandlet.cpp:32–38`·`:93`). 패키지 형식 판을 올린 뒤 엔진 콘텐츠(구멍 layer)를 같은 id로 다시 만든다 | 패키지 형식 판을 올릴 때(TN2a는 막지 않음) |
+| TNR16 | AssetCommandlets | 끝 — `asset-new --asset-id=<AssetId>`(72290686a·리뷰 eebd76f94, AssetSystem 7.1절 27번 A2l 개정 31). 패키지 형식 판을 올린 뒤 옛 파일을 지우고(`asset-delete /Engine/Terrain/HoleLayer --force`) 같은 명령에 `--asset-id=`(소문자 AssetId 글자)를 붙여 구멍 layer를 같은 id로 다시 만든다(경로 점유가 먼저 `DuplicatePath`, 그다음 id 점유 `DuplicateAssetId`) | 패키지 형식 판을 올릴 때(TN2a는 막지 않음) |
 
 요청은 받는 곳 문서에 먼저 적고(스펙 먼저), 렌더 세션 요청은 렌더 세션에 알린다. 렌더 쪽 급하지 않은 요청은 TN4 직전에 한 번에 보낸다.
 

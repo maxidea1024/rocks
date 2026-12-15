@@ -56,6 +56,29 @@ ROCKS_TERRAIN_API Result<EditOutcome>
 CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
                             Span<const ObjectHandle> regions) noexcept;
 
+// region의 공유 속성 덮어쓰기 표지를 붙이거나 뗀다(Docs/Design/Terrain 2.2절 TN2b2b1 — UE
+// ALandscapeStreamingProxy::SetSharedPropertyOverride, Landscape.cpp:5429–5456). 붙인 필드는
+// 복사(CopyTerrainSharedProperties·SyncTerrainRegionWithOwner)가 건너뛰어 region 값이 남는다. 떼면
+// 주인 값을 그 필드에 깊은 복사로 쓴 뒤 이름을 뺀다(같은 Name이 여럿이면 모두 — 대소문자만 다른
+// 이름도 같은 이름이다). 표지와 값 필드를 편집 항목으로 함께 쓰는 EditObjects 한 번이라 열린
+// Transaction 하나에 남고 undo가 둘을 함께 되돌린다. 이미 그 상태인 region은 빠진다(outcome
+// unchanged). 쓰인 region은 자기 AfterEdit로 component 렌더 값을 다시 넣는다. 붙이는 이름은 공유
+// 속성 표 순서 자리에 넣는다(표 순서·중복 없음 — 표에 없는 이름은 맨 뒤로 본다).
+//
+// 인자: name은 표의 덮어쓰기 가능 필드 이름(ASCII 대소문자 무시 — 표지에는 표의 이름을 쓴다),
+// overridden은 붙일지(참)·뗄지(거짓), origin은 User(Inspector 체크 칸)·Tool(명령). 오류: 표의
+// 덮어쓰기 가능 필드가 아니거나 origin이 User·Tool이 아니면 InvalidArgument(Error 로그),
+// terrain·region이 그 형이 아니면 그 조회 오류(아무것도 쓰지 않는다), 이름 pool이 없거나 이름을
+// 넣거나 찾지 못함(떼기의 NotFound는 표시한 region이 없다는 뜻이라 unchanged — 그 밖은 Error 로그와
+// 그 오류), 할당 실패 OutOfMemory, EditObjects 오류(Busy 등). 쓰기 실패(주인 값 복사·표지 넣기)는
+// 아무것도 쓰지 않은 채 Success이고 outcome.failed·firstError가 알린다. 예:
+//   auto marked = SetTerrainSharedPropertyOverride(world, terrain, region, "castShadow", true,
+//                                                  EditOrigin::User);
+//   if (marked && marked.Value().written == 1) { /* region이 castShadow를 덮어쓴다 */ }
+ROCKS_TERRAIN_API Result<EditOutcome>
+SetTerrainSharedPropertyOverride(World& world, ObjectHandle terrain, ObjectHandle region,
+                                 StringView name, bool overridden, EditOrigin origin) noexcept;
+
 // region Actor의 transform을 주인에 맞춘다(UE ULandscapeInfo::FixupProxiesTransform —
 // Landscape.cpp:6168–6185, WITH_EDITOR). 주인 root transform M, region sectionBase s, 주인
 // sectionBase s₀이면 맞는 값은 회전·scale이 M과 같고 위치가 M.TransformPoint(s − s₀, 0)이다.
