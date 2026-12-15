@@ -32,9 +32,10 @@ ROCKS_MESH_API Result<void> ValidateClothingData(const ClothingData& data, uint3
                                                  usize boneCount, usize meshLodCount,
                                                  MeshDiagnostic* failure = nullptr) noexcept;
 
-// mesh의 천 데이터 전부를 본다: 천마다 이름(None 아님·앞 천과 다름), ValidateClothingData, 공유
-// 설정이 0번 천과 같음. lodMap 길이 기준은 쿠킹 LOD가 있으면 그 수, 없으면 에디터 데이터 빌드에서
-// 원본 LOD 수, 그 밖은 ClothUncheckedLodCount다. 천이 없으면 성공이다.
+// mesh의 천 데이터 전부를 본다: 천마다 이름(None 아님·앞 천과 다름), 공유 설정이 0번 천과 같음,
+// ValidateClothingData 차례다. lodMap 길이 기준은 쿠킹 LOD가 있으면 그 수(SkeletalMeshMaxLods를
+// 넘으면 렌더 검증에 맡기고 ClothUncheckedLodCount), 없으면 에디터 데이터 빌드에서 원본 LOD 수,
+// 그 밖은 ClothUncheckedLodCount다. 천이 없으면 성공이다.
 //
 // 오류: ValidateClothingData와 같다(ClothName·ClothSharedConfig 포함). 스레드: 읽기만 한다.
 ROCKS_MESH_API Result<void>

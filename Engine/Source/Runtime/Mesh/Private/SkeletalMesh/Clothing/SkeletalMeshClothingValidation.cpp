@@ -23,7 +23,7 @@ Result<void> ClothCorrupt(MeshDiagnostic* failure, MeshIssue issue, uint32 dataI
 }
 
 bool IsClothFinite(float value) noexcept {
-    return value - value == 0.0f;
+    return mesh_render_checks::RenderFiniteValue(value);
 }
 
 bool IsClothFinite(const Vec3& value) noexcept {
@@ -45,7 +45,8 @@ bool IsClothFinite(const ClothRenderMapping& mapping) noexcept {
            IsClothFinite(mapping.tangentBaryCoordsAndDist) && IsClothFinite(mapping.weight);
 }
 
-// 설정의 float 칸 전부(ClothConfig.h 선언 순서)다.
+// 설정의 float 칸 전부(ClothConfig.h 선언 순서 — 스칼라 21·weighted 14·Vec3 4)다. ClothConfig에
+// 칸을 더하면 여기도 더한다(시험 SkeletalMeshClothing_DefaultsMatchUe가 리플렉션 칸 수로 알린다).
 bool IsClothFinite(const ClothConfig& config) noexcept {
     const float scalars[] = {
         config.uniformMass,
@@ -414,8 +415,13 @@ Result<void> ValidateClothingData(const ClothingData& data, uint32 dataIndex, us
 
 Result<void> ValidateSkeletalMeshClothing(const SkeletalMesh& mesh,
                                           MeshDiagnostic* failure) noexcept {
+    // lodMap 길이 기준이다. 쿠킹 패키지는 늘 쿠킹 LOD가 있다(쿠킹 LOD가 없는 것은 에디터 패키지 —
+    // 원본 LOD 수를 쓴다). 렌더 LOD 수가 상한을 넘는 손상은 렌더 검증(RenderLodCount)에 맡기려고
+    // 여기서는 길이를 보지 않는다.
     usize meshLodCount = mesh.renderData.lods.Size();
-    if (meshLodCount == 0) {
+    if (meshLodCount > SkeletalMeshMaxLods) {
+        meshLodCount = ClothUncheckedLodCount;
+    } else if (meshLodCount == 0) {
 #if ROCKS_WITH_EDITOR_DATA
         meshLodCount = mesh.sourceLods.Size();
 #else
