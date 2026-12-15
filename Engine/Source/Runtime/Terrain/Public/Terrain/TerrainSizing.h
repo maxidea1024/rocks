@@ -25,6 +25,8 @@ struct TerrainSizing {
     // 새 지형 기본값이다(UE ULandscapeEditorObject 생성자 — 63 quad·subsection 1·8×8 component).
     static constexpr int32 DefaultSubsectionSizeQuads = 63;
     static constexpr int32 DefaultNumSubsections = 1;
+    static constexpr int32 DefaultComponentSizeQuads =
+        DefaultSubsectionSizeQuads * DefaultNumSubsections;
     static constexpr int32 DefaultComponentCount = 8;
 
     // 허용 범위다(UE LandscapeConfigHelper.cpp:24–25, LandscapeSettings.h:105 MaxComponents).

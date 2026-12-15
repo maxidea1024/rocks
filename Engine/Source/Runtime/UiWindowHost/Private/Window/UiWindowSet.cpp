@@ -1170,9 +1170,15 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
         return 0;
     }
 
-    // Step 끝에 반영한 거리장 글리프는 기다리지 않고 다음 Step에서 그린다.
-    if (fontStepSerial_ != fontCommitSerial_) {
-        return 0;
+    // 반영한 거리장 글리프를 아직 그리지 않은 창이 있으면 기다리지 않는다(Step 끝·모달 프레임·
+    // Step 안 모달 루프에서 반영한 경우 — 49.2절 UO1b4). 그리기를 건너뛰는 창(Render의 최소화·
+    // 크기 0·닫기 요청)은 보지 않는다(복원하면 그린다).
+    for (const auto& window : windows_) {
+        const platform::Window& native = *window->window_;
+        if (window->fontSerialPainted_ != fontCommitSerial_ && !native.IsMinimized() &&
+            native.Width() != 0 && native.Height() != 0 && !native.IsCloseRequested()) {
+            return 0;
+        }
     }
 
     const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
@@ -1263,7 +1269,6 @@ Result<bool> UiWindowSet::Step() noexcept {
         }
     }
 
-    fontStepSerial_ = fontCommitSerial_;
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);

@@ -199,6 +199,15 @@ TEST(DebugDraw_ChoosesBatchersAndExpires) {
     }
 
     CHECK(persistent.Lines().Size() == 2);
+    CHECK(persistent.Lines()[0].remainingLifeTime == 2.0f);
+    // 디버그 단일 스텝 프레임은 pause가 아니므로 그 한 프레임만큼 수명이 준다.
+    REQUIRE(world.Clock().RequestSingleStep());
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(persistent.Lines()[0].remainingLifeTime < 2.0f);
+    REQUIRE(world.Tick(FrameSeconds));
+    const float afterStep = persistent.Lines()[0].remainingLifeTime;
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(persistent.Lines()[0].remainingLifeTime == afterStep);
     world.SetPaused(false);
     for (uint32 frame = 0; frame < 130; ++frame) {
         REQUIRE(world.Tick(FrameSeconds));

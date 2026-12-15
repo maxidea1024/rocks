@@ -179,7 +179,7 @@ PlumeScriptCompileRequest SystemCompileParticleRequest(const PlumeSystemCompileR
                                                        const PlumeSystemCompileEmitter& emitter,
                                                        Guid output, PlumeScriptRole role,
                                                        Span<const PlumeScriptAttribute> attributes,
-                                                       Span<const Name> discarded,
+                                                       Span<const PlumeScriptAttribute> discarded,
                                                        bool optimize) noexcept {
     PlumeScriptCompileRequest stage{*emitter.document, request.registry};
     stage.outputNode = output;
@@ -493,7 +493,8 @@ Result<bool> SystemCompileCompress(NamePool& names,
 Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter& emitter,
                                const PlumeCompiledEmitter& slot,
                                Span<const PlumeScriptAttribute> particles,
-                               Array<PlumeScriptAttribute>& kept, Array<Name>& discarded) noexcept {
+                               Array<PlumeScriptAttribute>& kept,
+                               Array<PlumeScriptAttribute>& discarded) noexcept {
     const PlumeDataSetLayout& layout = slot.particleSpawn.particleLayout;
     if (static_cast<usize>(layout.VariableCount()) != particles.Size()) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
@@ -546,8 +547,7 @@ Result<bool> SystemCompileTrim(NamePool& names, const PlumeSystemCompileEmitter&
     for (usize index = 0; index < particles.Size(); ++index) {
         const bool keep = flags[index] != 0;
         trimmed = trimmed || !keep;
-        if (keep ? !kept.TryPushBack(particles[index])
-                 : !discarded.TryPushBack(particles[index].name)) {
+        if (keep ? !kept.TryPushBack(particles[index]) : !discarded.TryPushBack(particles[index])) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -675,7 +675,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         const auto particleRequest = [&](bool spawn, Span<const PlumeScriptAttribute> attributes,
-                                         Span<const Name> discarded, bool optimize) noexcept {
+                                         Span<const PlumeScriptAttribute> discarded,
+                                         bool optimize) noexcept {
             return SystemCompileParticleRequest(
                 request, emitter,
                 spawn ? emitter.particleSpawnOutput : emitter.particleUpdateOutput,
@@ -702,7 +703,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         if (auto gathered = SystemCompileGather(
                 names,
                 [&](bool spawn, Span<const PlumeScriptAttribute> attributes) noexcept {
-                    return particleRequest(spawn, attributes, Span<const Name>(), false);
+                    return particleRequest(spawn, attributes, Span<const PlumeScriptAttribute>(),
+                                           false);
                 },
                 particles, result);
             !gathered) {
@@ -710,7 +712,8 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         PlumeCompiledEmitter& slot = result.emitters[index];
-        const auto compileParticles = [&](Span<const Name> discarded) noexcept -> Result<void> {
+        const auto compileParticles =
+            [&](Span<const PlumeScriptAttribute> discarded) noexcept -> Result<void> {
             for (const bool spawn : {true, false}) {
                 auto compiled = CompilePlumeScript(
                     particleRequest(spawn, particles.View(), discarded, request.optimize));
@@ -723,24 +726,25 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
 
             return Result<void>::Success();
         };
-        if (auto compiled = compileParticles(Span<const Name>()); !compiled) {
+        if (auto compiled = compileParticles(Span<const PlumeScriptAttribute>()); !compiled) {
             return Out::Failure(compiled.Error());
         }
 
         // 다듬기(두 스크립트가 모두 성공했을 때만 — 오류가 있으면 그대로).
         bool recompile = false;
+        Array<PlumeScriptAttribute> discarded(allocator);
         if (request.trimAttributes && slot.particleSpawn.succeeded &&
             slot.particleUpdate.succeeded) {
             Array<PlumeScriptAttribute> kept(allocator);
-            auto trimmed = SystemCompileTrim(names, emitter, slot, particles.View(), kept,
-                                             slot.trimmedAttributes);
+            auto trimmed =
+                SystemCompileTrim(names, emitter, slot, particles.View(), kept, discarded);
             if (!trimmed && trimmed.Error() == ErrorCode::OutOfMemory) {
                 return Out::Failure(ErrorCode::OutOfMemory);
             }
 
             if (!trimmed) {
                 // IR·layout 불일치는 컴파일러 결함이다(다듬지 않고 알린다).
-                slot.trimmedAttributes.Clear();
+                discarded.Clear();
                 if (!SystemCompileAddMessage(result, PlumeCompileMessageCode::InternalError,
                                              SystemCompileTrimSubject)) {
                     return Out::Failure(ErrorCode::OutOfMemory);
@@ -748,8 +752,13 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
             } else if (trimmed.Value()) {
                 particles = Move(kept);
                 recompile = true;
+                for (const PlumeScriptAttribute& attribute : discarded) {
+                    if (!slot.trimmedAttributes.TryPushBack(attribute.name)) {
+                        return Out::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
             } else {
-                slot.trimmedAttributes.Clear();
+                discarded.Clear();
             }
         }
 
@@ -765,7 +774,7 @@ Result<PlumeCompiledSystem> CompilePlumeSystem(const PlumeSystemCompileRequest& 
         }
 
         if (recompile) {
-            if (auto compiled = compileParticles(slot.trimmedAttributes.View()); !compiled) {
+            if (auto compiled = compileParticles(discarded.View()); !compiled) {
                 return Out::Failure(compiled.Error());
             }
         }
