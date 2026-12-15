@@ -80,6 +80,8 @@ private:
     const ScriptRegenerationPair* movesFrom_ = nullptr;
     usize movesCount_ = 0;
     bool movesReady_ = false;
+    // 디버그 빌드가 이 표를 쌍마다 확인했는지다(만든 뒤 첫 재사용에서 한 번 — 32.71절 c5e4-D2).
+    bool movesVerified_ = false;
 };
 
 } // namespace detail
