@@ -609,8 +609,9 @@ Result<void> VmSession::ResolvePath(uint32 instance, const VmLinkedModule& modul
                     VmBuffer** buffers = nullptr;
                     uint32 owner = NoBytecodeIndex;
                     uint32 where = 0;
-                    // 다른 모듈 필드는 주인 링크의 클래스다(EI6e4 e4-D4 — 대상을 다시 링크했으면
-                    // 읽지 않는다).
+                    // 다른 모듈 필드는 주인 링크의 클래스다(EI6e4 e4-D4). 대상을 다시 링크했으면
+                    // 읽지 않고 그 publisher는 Changed 원천에서 조용히 빠진다(FieldSlots 실패와
+                    // 같다 — 다시 LinkImports하면 다음 연결에서 돌아온다).
                     const VmLinkedModule* fieldModule = module.FieldOwner(ref);
                     if (fieldModule == nullptr ||
                         !FieldSlots(object, *fieldModule, local.classIndex, local.bank,

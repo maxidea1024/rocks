@@ -421,6 +421,10 @@ struct ScriptRevisionStage {
     Array<ScriptStagedClass> classes;
     Span<sparks::VmLinkedModule* const> linkedFor;
     Span<const uint8> joins;
+    // 아직 적용하지 않은 VM reload 쌍이다: 준비하는 클래스의 필드 위치는 다른 모듈 기반을 새
+    // revision에서 찾는다(34장 32.92절 EI6e4b 발견 — 옛 기반 배치로 계산하면 기반이 커진 파생의
+    // 엔진 필드 위치가 어긋난다).
+    Span<const sparks::VmReloadModule> pending;
 };
 
 // R2 reload가 준비한 Sparks enum·struct 새 기록 하나다(29장 32.15절 b4b-D3). slot은 바꿀 지금 기록
