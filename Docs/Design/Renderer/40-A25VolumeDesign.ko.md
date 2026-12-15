@@ -430,7 +430,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 장면 LS(`MaterialSceneLightShaft`)는 run 여섯이다: 끔, 가림, bloom, 덮어쓰기 카메라 뒤, 설정 끔, Unlit. CPU 참조는 상자 해석 깊이(하늘은 무한)와 끔 run 장면 색으로 pass를 돌리고, 하늘 픽셀 전체(가림)·모든 픽셀(bloom)을 대조한다(허용 불일치 1%).
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 LS 하늘 픽셀 63220개 — 가림 불일치 0(가장 어두운 가림 0.0737), bloom 불일치 0(최대 가산 0.0147), 덮어쓰기 카메라 뒤·설정 끔 run은 끔 run과 byte 같음.
 
-#### 40.5h LS1c 세부(개정 410)
+#### 40.5h LS1c 세부(개정 410, 구현 기록 개정 411)
 
 근거(UE 5.8): S/TemporalAA.usf:129–135(`TAA_PASS_CONFIG` 4 — LightShaft), :286–349(기본값: `AA_DYNAMIC` 0, `AA_SAMPLES` 5), :2249–2290(섞기 — `AA_LERP`면 1/64 고정, cut이면 1), :2360–2364(`AA_LOWER_RESOLUTION`), R/LightShaftRendering.cpp:323–339(`AddTemporalAAPass` 조건), :470–476(가림 history — view마다 하나), :585–600(bloom history — 광원 component id마다), :662–683(`TrimHistoryRenderTargets` — 장면에 없는 광원의 history를 버림).
 
@@ -450,4 +450,11 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (6) TAA·가림·bloom 켬: 첫 프레임은 history가 없어 쓴 history 수 0, 둘째·셋째 프레임은 2(가림 하나, bloom 하나)다. 셋째 프레임 하늘 픽셀이 LS1b CPU 참조(TAA 없음)와 넓은 허용 오차(상대 5%) 안이다(정지 장면이라 필터 값이 수렴한다).
     - (7) `allow_taa` 0: 쓴 history 수 0이고, 셋째 프레임이 TAA 없는 경로와 같다(LS1b 판정 그대로).
     - (8) 둘째 프레임을 cut으로 그린다: 그 프레임은 쓴 history 수 0이다.
+- **구현 기록(개정 411, push 667364368).**
+  - 셰이더는 `PostTemporalAA.rsf`의 `TemporalAALightShaftPixel`(진입점 `PostTemporalAALightShaftCompute`)이다. 기존 Main 경로와 함수를 나눴다(config 4는 HDR 가중·bicubic history·depth cross·antighost·양자화가 없다). 후처리 사슬이 파이프라인을 연다(`PostChainShaders::temporalLightShaft` — velocity·노출 slot은 묶지 않는다).
+  - **사슬을 먼저 연다.** 후처리 사슬은 첫 후처리에서 늦게 열리므로, 광선 축 TAA가 필요한 view는 그 자리에서 사슬을 연다. 첫 구현은 첫 프레임에 TAA를 건너뛰어 둘째 프레임 history가 없었다(장면 LS 0/0/2로 드러남).
+  - **history 열쇠.** (view, 광원 id, bloom 여부)다. 같은 광원이 가림과 bloom을 다 켜면 history가 둘이다. 광원 id는 `LightShaftParameters::light`에 둔다.
+  - jitter는 view jitter × (다운샘플 크기 ÷ render 크기)다(다운샘플 texel 단위). history 노출 비 보정은 하지 않는다(스펙대로).
+  - **시험 정정 — 장면 LS TAA run.** 스펙의 (6)–(8)을 run 넷으로 나눴다: 가림·bloom(history 0/2/2), 가림만(0/1/1 — CPU 참조 대조), `allow_taa` 0(가림만, 0/0/0 — CPU 대조), 둘째 프레임 cut(가림·bloom, 0/0/2). 가림·bloom을 같이 켠 run은 bloom 입력이 가려진 장면 색이라 CPU 대조를 가림만 run에서 한다(허용 상대 5%, 불일치 2%).
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): TAA run history 0/2/2·cut 0/0/2, TAA 가림 run 불일치 0, allow_taa 끔 run 102–103(허용 1264), LS1b 값 그대로.
 (그 뒤 단계는 구현 전에 덧붙인다.)
