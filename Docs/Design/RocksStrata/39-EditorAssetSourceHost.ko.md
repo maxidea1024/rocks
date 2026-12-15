@@ -1,6 +1,6 @@
 ## 39. 에디터 에셋 원천 셸 연결(ES 상세 설계)
 
-상태: 개정 11(2026-12-15 — ES3 리뷰 반영: 원천 모드 채택 확인·같이 줄 수 없는 옵션·실행 이름·F1 텍스처 목록 한계). 개정 10(2026-12-15 — ES3 구현 맞춤: Sandbox 원천 감싸개 `SandboxEditorSource`와 `EditorSource` 폴더). 개정 9(2026-12-15 — ES3 확인 결과: 프로젝트 프로필의 OpenGL 미리보기, 쇼케이스 경로 찾기는 에셋 관리자, 실패 확인은 `--graphics=metal`). 개정 8(2026-12-15 — ES3 타깃: Game 타깃 Sandbox에는 에디터 데이터가 없어 원천 모드는 Program 타깃 `SandboxSource`). 개정 7(2026-12-15 — ES2 리뷰 반영: 미리보기 backend 판정·기술자 없음 판정·로그 정보·잠금 저장 안 함·시험 보강). 개정 6(2026-12-15 — ES3 세부: Engine 전 Start·auto backend·Release). 개정 5(2026-12-15 — ES2 구현 맞춤: desc `sourceAllocator`, `EditorAssetSourceProjectOptions`, 로그 문구, 시험 나눔). 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
+상태: 개정 12(2026-12-15 — ES4 세부: ES4a 셸 원천·ES4b Tryout 설정 문맥과 EngineAssets, STD218). 개정 11(2026-12-15 — ES3 리뷰 반영: 원천 모드 채택 확인·같이 줄 수 없는 옵션·실행 이름·F1 텍스처 목록 한계). 개정 10(2026-12-15 — ES3 구현 맞춤: Sandbox 원천 감싸개 `SandboxEditorSource`와 `EditorSource` 폴더). 개정 9(2026-12-15 — ES3 확인 결과: 프로젝트 프로필의 OpenGL 미리보기, 쇼케이스 경로 찾기는 에셋 관리자, 실패 확인은 `--graphics=metal`). 개정 8(2026-12-15 — ES3 타깃: Game 타깃 Sandbox에는 에디터 데이터가 없어 원천 모드는 Program 타깃 `SandboxSource`). 개정 7(2026-12-15 — ES2 리뷰 반영: 미리보기 backend 판정·기술자 없음 판정·로그 정보·잠금 저장 안 함·시험 보강). 개정 6(2026-12-15 — ES3 세부: Engine 전 Start·auto backend·Release). 개정 5(2026-12-15 — ES2 구현 맞춤: desc `sourceAllocator`, `EditorAssetSourceProjectOptions`, 로그 문구, 시험 나눔). 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
 
 에디터 에셋 원천(`EditorAssetSource` — AssetSystem 22장, SP-AS5)은 런타임 세션이 AS5e까지 만들었다. 원천을 실제로 만드는 호스트는 아직 없다. 그래서 머티리얼 셰이더 묶음 구독자(`EditorSourceMaterialBundles` — MaterialSystem 11.6절 MDS-2)는 붙을 곳이 없다. 이 장은 다음을 정한다.
 
@@ -37,6 +37,7 @@
   14. 창 집합의 background update는 live resize·OS 끌기 modal 루프의 `RenderNow`에서도 불린다(`UiWindowSet.cpp`). 그린 것이 없으면 다음 프레임까지 최대 1초 잔다.
   15. Sandbox `RunEngine` 순서(ES3 때 확인): 창·입력 큐 → `engine.Initialize`(엔진 묶음·PostEngineInit 모듈이 셰이더 타입 등록 — EngineAssets가 이때 서비스를 보고 준비자를 만든다) → `shaders::Host().Freeze()` → 장치·`ScreenHost`(창 렌더 경로) → `engine.Run`이다. 장치는 Engine 뒤에 만들고, `--graphics=auto`의 backend는 장치를 만들 때 정해진다(`CreateScreenDevice` — Metal → D3D12 → Vulkan → OpenGL ES 차례로 시도). `ShaderTypeRegistry`는 Freeze 전에도 `Find`가 된다(선형 탐색). EngineAssets 원천 모드 Initialize는 기다리지 않는다(준비자만 만든다).
   16. Sandbox 타깃은 Game이라 `ROCKS_WITH_EDITOR_DATA=0`이다(BuildTargets BD19). 원천이 싣는 쿠킹 모듈(AnimationTools·AudioTools·TextureTools·MeshTools·MaterialCook·PrefabEditor 등)은 EditorOnly 칸을 읽어 에디터 데이터 없이 컴파일되지 않는다(ES3 첫 빌드 — 오류 137개). 모듈 규칙은 타깃 종류를 보지 못한다(`BuildContext`는 플랫폼·구성만이고, 규칙 모음은 타깃과 무관하게 한 번 평가한다 — `RuleLoader.LoadAll`). 한 모듈 폴더를 모듈 규칙 여럿이 가질 수 있다(include 소유 검사가 폴더마다 모듈 묶음을 받는다).
+  17. 셸 설정 문맥은 실행 파일(`Programs/RocksStrata` `BootStrataSettings` — 엔진·프로젝트·플랫폼·사용자 층, 명령줄 `--set`, 사람 실행은 hot reload)이 세우는 `HostSettings` 하나이고 프로세스 기본 문맥이다(`HostSettings::Initialize`가 `MakeProcessDefault` — 둘째 `HostSettings`는 그 단계에서 `AlreadyExists`). 그 밖 단계(이름 pool·타입·모듈 설정 등록·파일·기기 특성)는 객체마다 따로라 둘째 문맥도 만들 수 있다. 한 스레드는 여러 문맥의 게임 lane일 수 있고, 명시 묶음(`cvar::SnapshotBinding`)이 없으면 가장 최근에 게시하거나 Sync한 문맥에 묶인다. 명시 묶음이 있으면 Sync가 스레드 묶음을 바꾸지 않고 범위가 끝나면 앞 묶음으로 돌아온다(ConfigContext.h). `EngineAssetsSubsystem::Initialize`는 Engine 설정 문맥이 null이면 `InvalidArgument`다. EditorFramework는 `BootStrataSettings`를 보지 못한다(실행 파일 소스).
 
 ### 39.2 결정
 
@@ -49,6 +50,7 @@
 | STD215 | **시작 실패는 크게 알리고 서비스를 올리지 않는다.** 호스트 `Start`는 단계 이름과 오류를 Error로 남기고 잡은 것을 모두 놓는다. Sandbox 원천 모드는 실패면 종료 코드 1이다(원천 모드를 고른 실행이다). Strata 셸은 알림을 띄우고 계속 뜬다. 원천이 없으면 Tryout은 지금처럼 에셋을 읽지 않고 Warning을 남긴다 | 셸 시작 실패 — 쿠킹 설정 하나가 틀려도 편집기가 뜨지 않는다 | 확정(권장안) |
 | STD216 | **원천은 프로젝트가 있는 실행에서만 만든다.** 엔진 전용 실행(프로젝트 없음)과 설정 문맥이 없는 호스트(시험 셸)는 Info 로그 뒤 만들지 않는다. self-test·snapshot·headless 실행도 프로젝트가 있으면 만든다. 쿠킹 루트(`Saved/EditorCooked`)는 파생 데이터라 사용자 파일을 바꾸지 않는 규칙(STD36·STD58)에 걸리지 않는다 | 엔진 전용도 만듦 — 엔진 `Config`의 쿠킹 설정과 엔진 DB 잠금을 따로 다뤄야 한다. Tryout은 프로젝트가 있어야 뜻이 있다 | 확정(권장안) |
 | STD217 | **Sandbox 원천 모드는 Program 타깃 `SandboxSource`(`WithEditorData`)에만 있다.** 같은 `Programs/Sandbox` 소스를 두 번째 모듈 규칙 `SandboxSource`(실행 파일 `SandboxSource`)가 컴파일한다. 그 규칙만 `EditorAssetSourceHost`에 의존하고 `SANDBOX_EDITOR_SOURCE=1`이다(비출시·Windows·macOS — 셰이더 공급자와 같은 조건). 두 규칙은 한 함수(`SandboxProgram.Create`)로 만든다. 원천 호스트 헤더를 include하는 구현은 `Programs/Sandbox/EditorSource`(`SandboxEditorSource.cpp`)에 두고 `SandboxSource` 규칙만 그 폴더를 소스에 넣는다. 공용 소스(`EngineHost.cpp`)는 원천 호스트 헤더를 보지 않고 감싸개 헤더 `Private/SandboxEditorSource.h`만 본다(include 검사는 `#if`를 풀지 않고 모듈마다 include를 찾는다 — Game 모듈 `Sandbox`에서 원천 호스트 헤더는 찾을 수 없다). Game 타깃 `Sandbox`는 그대로다(에디터 데이터·원천 모드 없음). 선행 타깃 ShaderCompileWorker도 같다. UE도 쿠킹하지 않은 콘텐츠는 에디터 실행 파일(`-game`)로 돌리고 게임 실행 파일에 에디터 데이터를 넣지 않는다(39.1절 16) | 모듈 규칙이 타깃 종류를 봄(UE `ModuleRules.Target`) — 규칙 모음을 타깃과 무관하게 한 번 평가하고 동반·선행 타깃·프로젝트 파일·SDK가 그 평가를 나눠 써서 빌드 체계 개편이 된다(BuildTargets 후속 후보). Sandbox를 Program으로 바꿈 — Game 타깃 매크로 조합으로 도는 실행 자리를 잃는다 | 확정(권장안) |
+| STD218 | **Tryout 설정 문맥은 실행 파일이 세우는 둘째 `HostSettings`다(프로세스 기본 아님).** `HostSettingsOptions::processDefault`(기본 참)를 거짓으로 두면 `MakeProcessDefault`를 부르지 않는다. 셸은 실행 파일이 준 boot 칸(`EditorShellArgs::bootTryoutSettings`)으로 Play마다 만들고 세션 뒤에 놓는다. Tryout Engine 호출은 Tryout 문맥 snapshot 명시 묶음 안에서 돈다(셸 스레드의 셸 묶음을 건드리지 않는다). 35장 STD180 2(Tryout 전용 문맥)를 이것으로 채운다 | 셸 문맥 공유(UE PIE는 GConfig·CVar를 같이 쓴다) — Tryout Engine의 프레임 Sync가 셸 프레임 중간에 셸 값을 바꾸고 Tryout이 끝난 뒤 스레드가 셸 문맥으로 돌아오지 않는다(STD180 2를 버림). Config에 문맥 복제 API — 모듈 설정 등록·파일 층을 다시 하는 것과 같은 일을 새 API로 만든다 | 확정(권장안) |
 
 ### 39.3 세부
 
@@ -105,12 +107,18 @@
    - 종료: Engine Shutdown·파괴 → 호스트 `Stop` → 프로젝트 세션 닫기. 장치보다 먼저다(구독자가 올린 snapshot은 공급자가 쥐어도 유효하다 — MDS-2 메모리 규칙).
    - 쇼케이스: `--showcase materials`의 머티리얼은 프로젝트 `Programs/Sandbox/TestContent`에서 원천이 준다. 원천 모드에서는 `asset.cooked_root`를 쓰지 않는다(EngineAssets가 무시하고 Info — 22.4.1절). `Main.cpp`의 TestContent 쿠킹 찾기(`FindTestContentCook`)와 `asset.cooked_root` 주입(`--showcase materials`·`--sky hdri`)도 원천 모드에서는 건너뛴다. 쿠킹이 없는 기계나 빈 쿠킹 루트 복사본에서도 실행이 `RunEngine`까지 가야 한다(머티리얼 MDS-4 실행 A). 쇼케이스·HDRI 하늘의 로직 경로 찾기는 `AssetManager::FindByPath`다(원천 모드면 준비자 색인이 권위 — 로더 `FindByPath`는 매니페스트만 본다). 찾지 못한 Error 문구는 "was not found ({Error}); ... cook Programs/Sandbox/TestContent or run SandboxSource --editor-source"다.
    - 확인: `SandboxSource --editor-source=Programs/Sandbox/TestContent --engine --showcase materials --frames N`(Windows Debug 출력 `out/dotnet-windows-sandboxsource-debug/bin/SandboxSource.exe`)이 시작 로그(원천 ready·EngineAssets 원천 모드)를 남기고 0으로 끝난다. 쿠킹 루트는 `Programs/Sandbox/TestContent/Saved/EditorCooked/Windows`다. 캡처 확인은 MDS-4(머티리얼 세션)가 한다.
-4. **Strata 셸(ES4 — STD215·STD216).**
+4. **Strata 셸(ES4 — STD215·STD216·STD218).** ES4a(셸 원천)와 ES4b(Tryout 설정 문맥·EngineAssets)로 나눈다.
    - `ShellAssets::Names()`를 더한다. DB 잠금은 호스트가 잡으므로 `EditorAssetSession`에 잠금 접근자를 더하지 않는다.
    - 셸 재료 `ShellAssetSource`(EditorFramework private `Shell/ShellAssetSource.h/.cpp`)가 호스트를 쥔다. RunWindows에서 `assets.Open` 바로 뒤, `ShellLevels`보다 먼저 만든다. 그래서 편집 World·viewport 연결(ST9b4)과 Tryout Engine이 모두 먼저 부서지고 원천이 뒤에 부서진다. `ShellAssets`는 그보다 뒤다.
    - 시작: 프로젝트가 없거나 `args.settings`가 null이면 Info("The editor asset source is off: {Reason}") 뒤 끝(STD216). 있으면 desc = 셸 에셋 세션(`Layout`·`Service().Index()`·`Packages()` Registry·access)·`ShellAssets::Types()`·`Names()`·`args.settings`·`args.graphicsBackend` 이름과 형식·`shaderTypes` null(ST9b4가 STD214대로 옮긴다)이다. 실패하면 알림("The editor asset source could not start ({Error}). Tryout runs without assets.", Loc)이고 셸은 계속 뜬다.
    - 프레임: frame update의 `ShellTryout::Tick` 바로 앞에서 호스트 `Tick`을 부른다(Engine 프레임 밖, `ShellAssets::Tick` 뒤 — live resize의 `RenderNow`에서는 쿠킹하지 않는다). background update 반환값에 `HasPendingWork()`를 더한다(쿠킹 사이에 1초씩 자지 않게).
-   - Tryout(39.1절 9 — 이 단계가 고친다): 원천이 실행 중이면 Tryout 시작 인자에 `EngineAssetsSubsystem`과 Tryout 설정 문맥을 준다. `TryoutSession`의 Warning은 EngineAssets가 원천 모드가 아닐 때만 남긴다. 원천이 없으면 지금처럼 EngineAssets를 넣지 않는다(쿠킹 루트가 없는 개발 트리에서 Tryout 시작이 실패하지 않게). Tryout 설정 문맥(35.13절 7, STD180 2)의 세부는 ES3 뒤 이 절에 먼저 적는다.
+   - Tryout 설정 문맥(ES4b — STD218, 35.13절 7을 고친다):
+     1. HostConfig: `HostSettingsOptions::processDefault`(기본 참). 거짓이면 Initialize가 `MakeProcessDefault` 단계를 건너뛴다(묶음 없는 스레드의 CVar 쓰기는 계속 셸 문맥으로 간다). ConfigSystem 5.3절에 같이 적는다.
+     2. 만들기: `EditorShellArgs::bootTryoutSettings`(`bool (*)(HostSettings&, void* state) noexcept`와 `bootTryoutState`)다. RocksStrata는 셸 부트와 같은 입력(엔진·프로젝트·플랫폼·사용자 층, 같은 명령줄 `--set`)에 `processDefault = false`, hot reload 없음으로 `BootStrataSettings`를 부른다(입력 칸 `processDefault`·`hotReload`). 칸이 null이면(시험 셸) Tryout은 지금처럼 설정 문맥 없이 돈다(시작마다 Info "Tryout runs without its own settings context").
+     3. 수명: `ShellTryout`이 시작마다 `HostSettings`를 만들어 세션·`GameStartConfig`와 같이 쥐고, 세션을 놓는 자리마다 세션을 부순 뒤 놓는다(Engine이 빌린다). boot가 실패하면 세션을 시작하지 않고 시작 실패 알림(`NotifyStartFailed`)이다(원인 Error는 `HostSettings`가 남긴다).
+     4. 묶음: Tryout Engine 호출(`Initialize`·`RunFrame`·`Shutdown`, 세션 `Start`·`Tick`·`Stop`을 거침)마다 `ShellTryout`이 Tryout 문맥을 `Sync`하고 그 snapshot(`Acquire`)으로 `cvar::SnapshotBinding`을 만든 범위 안에서 부른다. 범위 안 Engine의 Sync는 스레드 묶음을 바꾸지 않고, 범위가 끝나면 셸 묶음으로 돌아온다(39.1절 17). Sync 실패는 Error 한 번(이어지는 동안 다시 남기지 않음) 뒤 앞 값으로 계속한다(Engine 프레임 Sync와 같은 규칙).
+     5. 쓰임: Tryout 시작 인자 `settings`와 `BuildGameStartConfig`의 `settings`가 Tryout 문맥이다. 셸 설정 화면·콘솔의 변경은 셸 문맥만 바꾼다 — Tryout은 다음 Play부터 본다(39.6절 7).
+   - Tryout EngineAssets(ES4b — 39.1절 9를 고친다): Tryout 설정 문맥이 있고 원천이 실행 중이면 Tryout 시작 인자 `subsystems`에 `EngineAssetsSubsystemType()`을 넣는다. 원천이 없으면 넣지 않는다(쿠킹 루트가 없는 개발 트리에서 Tryout 시작이 실패하지 않게). `TryoutSession`의 Warning("has no editor asset source")은 세션 Engine에 EngineAssets가 없거나 원천 모드가 아닐 때만 남긴다.
    - self-check(self-test 프로젝트): 원천 실행 중, 서비스 표에 `AssetPrepareService`가 있음. Tryout self-test가 Tryout Engine의 `EngineAssetsStats::editorSource`가 참인지 본다.
    - 37장 STD193 문구("no editor asset source")는 원천 시작이 실패한 경우만 남는다(ST9b4 때 맞춘다). 35.5절 7·35.13절 7은 이 단계에서 고친다.
 
@@ -127,7 +135,8 @@
   - `EditorAssetSourceProject_OpenFailures`: 빈 디렉터리 `InvalidArgument`, 기술자 없는 디렉터리 `NotFound`와 기술자 없음 Error, 없는 디렉터리 실패, 실패마다 Error("could not open")와 닫힌 상태.
   - `EditorAssetSourceProject_Contexts`: 문맥 상수 셋(`EditorAssetSourceContext`·`EditorAssetSourceProjectContext`·`CommandletAssetContext`)이 서로 다름. 셸 `EditorAssetContext`와의 비교는 ES4 EditorTests가 한다(EngineTests는 Editor 층 모듈을 보지 않는다).
 - **ES3(Sandbox 실행):** 39.3절 3 확인 실행. 원천 시작 실패(없는 프로젝트) → 종료 1과 Error. `--editor-source`에 `--engine`이 없으면 종료 2. `--graphics=metal`(Windows) → 원천 단계 실패·종료 1. `--graphics=opengl` → TestContent 미리보기 backend로 시작·종료 0. Game 타깃 `Sandbox`의 `--editor-source` → 종료 2. Game 타깃 `Sandbox` 빌드가 회귀하지 않음.
-- **ES4(EditorTests·self-test):** 위 self-check, Tryout이 원천 모드로 시작해 에셋 참조를 읽음, 원천이 없을 때 Warning, 원천 문맥 상수 둘이 셸 `EditorAssetContext`와 다름.
+- **ES4a(EditorTests·self-check):** 위 self-check, 원천 문맥 상수 둘이 셸 `EditorAssetContext`와 다름, 프로젝트·설정 문맥이 없을 때 Info와 원천 없음.
+- **ES4b:** `HostSettings_SecondContext`(HostConfig 시험 — `processDefault = false` 둘째 문맥이 Initialize·CompleteStartup 되고 프로세스 기본은 첫 문맥, 기본 참 둘째는 `AlreadyExists`), Tryout self-test가 Tryout Engine의 `EngineAssetsStats::editorSource` 참·Tryout World 설정 문맥이 셸 문맥과 다른 객체, Tryout 프레임 뒤 셸 스레드 CVar 읽기가 셸 값(셸에만 바꾼 값으로 대조), boot 칸 null이면 Info와 지금 동작.
 
 ### 39.5 단계
 
@@ -136,9 +145,10 @@
 | ES1 | `ProductCookProcessors` 모듈로 옮김, 명령 쪽 전역 binding 감싸개(STD212·세부 1) | 빌드, 쿠킹 명령 시험 — 끝(5fdc75781, 리뷰 반영: 한 state 한 번 등록·문서 위치) |
 | ES2 | `EditorAssetSourceHost`·`EditorAssetSourceProject`(STD211·STD213·STD214·세부 2) | EngineTests — 끝(787cba9bc, 리뷰 반영 e8c3bc9c0) |
 | ES3 | Sandbox 원천 모드(세부 3 — 타깃 `SandboxSource`, STD217). push 뒤 머티리얼 세션(MDS-4)에 알림 | Sandbox 확인 실행 — 끝(d70386812, 리뷰 반영: 원천 모드 채택 확인·옵션 조합·실행 이름) |
-| ES4 | Strata 셸 `ShellAssetSource`·Tryout EngineAssets(세부 4 — Tryout 설정 문맥 세부를 먼저 적는다) | EditorTests, self-test |
+| ES4a | Strata 셸 `ShellAssetSource`(세부 4 — `ShellAssets::Names`, 시작·알림, frame update Tick, background update 대기) | EditorTests, self-check |
+| ES4b | Tryout 설정 문맥(STD218 — `HostSettingsOptions::processDefault`, `bootTryoutSettings`, 명시 묶음)·Tryout EngineAssets | ConfigTests(processDefault), EditorTests, Tryout self-test |
 
-순서: ES1 → ES2 → ES3 → ES4. 머티리얼 세션의 MDS-4가 Sandbox 원천 모드를 기다리므로 Sandbox를 Strata 셸보다 먼저 한다. 단계마다 리뷰어 하나.
+순서: ES1 → ES2 → ES3 → ES4a → ES4b. 머티리얼 세션의 MDS-4가 Sandbox 원천 모드를 기다리므로 Sandbox를 Strata 셸보다 먼저 한다. 단계마다 리뷰어 하나.
 
 ### 39.6 UE와 다른 점·한계
 
@@ -148,6 +158,7 @@
 4. **OpenGL 장치.** 엔진 Windows 프로필에는 OpenGL이 없어 프로젝트 프로필이 미리보기 backend로 두지 않으면 `--graphics=opengl` 실행은 원천을 만들지 못한다(Error·알림). TestContent는 둔다(RS8c2). 미리보기 backend를 바꾸면 원천 쿠킹 기록이 다른 프로필로 보고 처음부터 다시 쿠킹한다("was made with another profile or settings; starting over").
 5. **원천 모드는 따로 빌드한 실행 파일이다.** UE는 에디터 실행 파일 하나가 `-game`으로 같은 일을 한다. Rocks는 Sandbox 소스를 에디터 데이터 Program 타깃(`SandboxSource`)으로 한 번 더 컴파일한다(STD217). 모듈 규칙이 타깃 종류를 보게 되면 다시 본다.
 6. **원천 모드의 F1 텍스처 목록은 비어 있다.** Sandbox 상태 패널의 쿠킹 텍스처 목록(`CookedTextureLibrary`)은 쿠킹 매니페스트 항목에서 만들고, 원천 모드 매니페스트에는 항목이 없다("Requested 0 cooked textures"). 장면 렌더는 렌더 장면 캐시가 원천에서 받은 에셋을 쓰므로 영향이 없다. 목록을 원천 색인에서 만드는 일은 Sandbox 상태 패널 후속이다.
+7. **Tryout 설정은 Play 때 고정된다.** UE PIE는 에디터 설정·CVar를 같이 써서 Play 중 콘솔 변경이 PIE에 바로 닿는다. Rocks Tryout은 Play마다 따로 세운 문맥을 쓰므로 Play 중 셸 설정 화면·콘솔 변경은 다음 Play부터다(STD218). Tryout 문맥을 고치는 콘솔은 ST10d(세션 여럿) 때 본다.
 
 ### 39.7 개정 이력
 
@@ -164,3 +175,4 @@
 | 9 | 2026-12-15 | ES3 확인 결과: OpenGL은 프로젝트 프로필 미리보기 backend면 됨(39.1절 12 — TestContent RS8c2), 실패 확인은 `--graphics=metal`, 쇼케이스·HDRI 하늘 경로 찾기는 `AssetManager::FindByPath`(원천 색인)·Error 문구, ES2 끝 표시, 한계 4 |
 | 10 | 2026-12-15 | ES3 구현 맞춤: 감싸개 `SandboxEditorSource`(세션·호스트 소유, `Tick`·`HasPendingWork`), 원천 호스트 헤더를 include하는 구현은 `EditorSource` 폴더에 두고 `SandboxSource` 규칙만 컴파일(Game 모듈 include 검사), bridge 포인터 형 |
 | 11 | 2026-12-15 | ES3 리뷰 반영: Engine Initialize 뒤 EngineAssets 원천 모드 확인(아니면 종료 1), 같이 줄 수 없는 옵션, 실행 이름은 모듈 이름, 한계 6(F1 텍스처 목록), ES3 끝 표시 |
+| 12 | 2026-12-15 | ES4 세부: ES4a·ES4b로 나눔, 39.1절 17(셸 설정 문맥·스레드 묶음), STD218 Tryout 설정 문맥(둘째 `HostSettings`·`processDefault`·`bootTryoutSettings`·명시 묶음), Tryout EngineAssets 조건과 Warning 조건, 시험, 한계 7 |
