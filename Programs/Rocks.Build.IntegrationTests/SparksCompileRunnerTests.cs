@@ -58,10 +58,14 @@ internal static class SparksCompileRunnerTests
         Write(project, "Scripts/.git/SparksPackage.json5", PackageManifest);
         Write(project, "out/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Saved/Copy/SparksPackage.json5", PackageManifest);
+        // Intermediate/는 편집기가 실행 중에 쓰는 곳이라 게임 입력이 아니다(32.91절 f3r-D2).
+        Write(project, "Intermediate/Copy/SparksPackage.json5", PackageManifest);
+        // 최상위만 빠진다: 하위 폴더 이름이 Intermediate인 패키지는 찾는다.
+        Write(project, "Content/Intermediate/SparksPackage.json5", PackageManifest);
         Write(project, "Build/Output/Copy/SparksPackage.json5", PackageManifest);
         Write(project, "Sdk/Templates/SparksPackage.json5", PackageManifest);
         IReadOnlyList<string> roots = SparksCompileRunner.PackageRoots(project, output, sdk);
-        string[] expected = [Path.Combine(project, "Content", "Ui"), Path.Combine(project, "Plugins", "Weapons", "Sparks"), Path.Combine(project, "Scripts", "Ai")];
+        string[] expected = [Path.Combine(project, "Content", "Intermediate"), Path.Combine(project, "Content", "Ui"), Path.Combine(project, "Plugins", "Weapons", "Sparks"), Path.Combine(project, "Scripts", "Ai")];
         Require(roots.SequenceEqual(expected.Order(StringComparer.Ordinal)),
             "package roots are " + string.Join(", ", roots) + "; expected " + string.Join(", ", expected));
         Require(SparksCompileRunner.PackageRoots(Path.Combine(project, "Plugins"), output, sdk).Count == 1, "a project folder below the packages finds one root");
@@ -142,12 +146,12 @@ internal static class SparksCompileRunnerTests
         // 목록이 있으면 비우려고 도구가 있어야 한다.
         Write(output, "Sparks/Program.sparkprogram.json", "{ \"format\": 1, \"modules\": [] }\n");
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
-            CancellationToken.None), $"The Sparks compiler was not found at {missingTool}; build the SparksCli target (Development).");
+            CancellationToken.None), $"The installed SDK carries no Sparks compiler at {missingTool}; export the SDK again.");
 
         // 패키지가 있으면 도구와 SDK schema가 있어야 한다.
         Write(project, "Scripts/SparksPackage.json5", PackageManifest);
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false, true),
-            CancellationToken.None), "The Sparks compiler was not found at ");
+            CancellationToken.None), "The installed SDK carries no Sparks compiler at ");
         string fakeTool = Write(sdk, "Tools/SparksCli/SparksCli.exe", "");
         await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, fakeTool, schema, false, true),
             CancellationToken.None), $"The installed SDK carries no Sparks schema folder at {schema}; export the SDK again.");

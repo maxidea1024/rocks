@@ -333,6 +333,18 @@ public:
     // 9.3절 LZ3f1 — 걸 때와 창마다 그리기 앞에서 FontText::SetCulture).
     void SetFontText(FontText* font) noexcept;
 
+    // 글꼴 래스터 정책(거리장 켜기·모드·해상도 — 49.2절 UO1b1)을 읽는 공급자다. 창마다 그리기
+    // 앞에서 불러 FontText::SetRasterPolicy에 넘기고, 값이 바뀌었으면 모든 창의 셰이핑을 무효로 해
+    // 다음 배치가 새 방식의 글리프를 쓰게 한다(UE는 PostLoad·PostEditChange 때만 반영한다
+    // — 20.12절). 비면(기본) 정책을 바꾸지 않는다(FontText 기본 정책 — 모두 비트맵). 공급자는
+    // 그리기 스레드에서 불리므로 설정 문맥이 묶인 게임 스레드 호스트는 ReadUiFontRasterPolicy를
+    // 건다. 잡은 대상은 집합보다 오래 살아야 한다.
+    //
+    // 사용 예:
+    //   windows.SetFontRasterPolicySource(
+    //       Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
+    void SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept;
+
     // 그리기 목록 기록이 넣은 SVG 자리와 글리프를 GPU에 올린다(DrawWindows 전 — 17.2절). 창 밖에서
     // 따로 그리는 쪽(떠 있는 탭 미리보기)도 부른다.
     Result<void> UploadPaintResources() noexcept;
@@ -359,6 +371,11 @@ private:
     // 공급자가 없으면 아무것도 하지 않는다. 실패는 Error 로그(문맥 revision마다 한 번)이고 이전
     // 언어를 쓴다.
     void SyncFontCulture() noexcept;
+    // 글꼴 래스터 정책을 정책 공급자 값으로 맞추고, 바뀌었으면 모든 창의 셰이핑을 무효로 한다
+    // (49.2절 UO1b1). 글꼴이나 공급자가 없으면 아무것도 하지 않는다.
+    void SyncFontRasterPolicy() noexcept;
+    // 모든 창의 텍스트 셰이핑을 무효로 한다(다음 측정에서 다시 셰이핑 — UE InvalidateAllWidgets).
+    void InvalidateAllTextShaping() noexcept;
     // buffer에 쌓인 대상을 한 번에 제출하고 비운다(atlas 업로드는 그 앞, 프레임 진행은 그 뒤).
     Result<void> DrawFrame(UiDrawBuffer& buffer) noexcept;
     // 머티리얼 시계의 지금 값(초)이다.
@@ -442,6 +459,8 @@ private:
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
+    // 글꼴 래스터 정책 공급자다(SetFontRasterPolicySource — 비면 FontText 정책을 바꾸지 않는다).
+    Delegate<text::FontRasterPolicy()> fontRasterPolicy_;
     // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
     Delegate<void()> frameUpdate_;
     // 모달 프레임 맨 앞 창 여닫기다(SetModalFrameUpdate).

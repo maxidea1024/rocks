@@ -29,9 +29,12 @@ inline constexpr StringView TranslatorReservedNamespaces[] = {
     "Array",  "DataInstance", "ScriptPersistent", "ScriptTransient"};
 // 즉시 상수 이름 첫 마디다(UE CreateRapidIterationConstantName).
 inline constexpr StringView TranslatorConstantsNamespace = "Constants";
-// 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 배정은 합성 PU4e).
+// 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 생성 단계 배정은 06.12.11
+// PU4e2).
 inline constexpr StringView TranslatorParticleIdName = "Particles.ID";
 inline constexpr StringView TranslatorParticleUniqueIdName = "Particles.UniqueID";
+// UniqueID 기준 엔진 값의 끝 마디다(Engine.<이미터 이름>.TotalSpawnedParticles).
+inline constexpr StringView TranslatorTotalSpawnedMember = "TotalSpawnedParticles";
 // 남김 mask 이름이다(쓰기가 bool만 받고 커밋이 행을 남길지 정한다).
 inline constexpr StringView TranslatorDataInstanceAlive = "DataInstance.Alive";
 // 인라인 노드 상태 수 상한이다(순환 없는 인라인도 지수로 늘 수 있다 — 6.12.7절). 호출 틀과 이미터

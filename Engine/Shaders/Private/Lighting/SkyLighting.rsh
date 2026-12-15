@@ -33,8 +33,6 @@ bool SkyLightingPresent() {
     return skyLightColor.w > 0.0;
 }
 
-// UE GetSkySHDiffuse(max(0, ·))다.
-
 // UE ComputeReflectionCaptureMipFromRoughness다(cubeMaxMip = skyLightParameters.x — log₂N).
 float SkyLightingMipFromRoughness(float roughness, float cubeMaxMip) {
     const float levelFrom1x1 =

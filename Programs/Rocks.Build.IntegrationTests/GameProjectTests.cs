@@ -346,6 +346,7 @@ internal static class GameProjectTests
         Write(project, "Source/Main.cpp", "int main() { return 0; }");
         Write(project, "Source/Tools/Extra.Build.cs", "// nested rules");
         Write(project, "Source/Saved/Kept.txt", "nested Saved is an input");
+        Write(project, "Source/Intermediate/Kept.txt", "nested Intermediate is an input");
         Write(project, "Source/out/Kept.txt", "nested out is an input");
         Write(project, "Source/Game.slnx", "nested solution is an input");
         Write(project, ".editorconfig", "dot files are inputs");
@@ -356,6 +357,10 @@ internal static class GameProjectTests
         Write(project, ".vs/Game/v18/Browse.VC.db", "database");
         Write(project, "Source/.cache/index", "nested dot directory");
         Write(project, "Saved/Crashes/crash.dmp", "dump");
+        // Intermediate/는 편집기가 실행 중에 쓴다(Sparks 사전, 에셋 색인 캐시 — ProjectFiles 개정 23).
+        Write(project, "Intermediate/Sparks/Project.sparkdict.json", "{}");
+        Write(project, "Intermediate/AssetIndex.cache", "cache");
+        Write(project, "Intermediate/Copy.Build.cs", "// a copy is not a rule");
         Write(project, "out/windows-game-release/action-report.json", "{}");
         Write(project, "out/ProjectFiles/Game.vcxproj", "<Project />");
         Write(project, "out/windows-game-release/Copy.Build.cs", "// a copy is not a rule");
@@ -394,7 +399,7 @@ internal static class GameProjectTests
         Directory.Delete(innerSdk, recursive: true);
 
         // 입력은 지금처럼 잡는다: 소스, 중첩된 Saved/·out/, 점 파일.
-        foreach (string input in new[] { "Source/Main.cpp", "Source/Saved/Kept.txt", "Source/out/Kept.txt", "Source/Game.slnx", ".editorconfig" })
+        foreach (string input in new[] { "Source/Main.cpp", "Source/Saved/Kept.txt", "Source/Intermediate/Kept.txt", "Source/out/Kept.txt", "Source/Game.slnx", ".editorconfig" })
         {
             string path = Path.Combine(project, input);
             string text = File.ReadAllText(path);
@@ -407,6 +412,7 @@ internal static class GameProjectTests
         // out·Saved·.slnx는 호스트와 무관하게 대소문자를 가리지 않는다(macOS 기본 볼륨도 가리지 않는다).
         Require(GameProjectLayout.IsExcluded(project, Path.Combine(project, "out")) && GameProjectLayout.IsExcluded(project, Path.Combine(project, "SAVED", "x")) &&
             GameProjectLayout.IsExcluded(project, Path.Combine(project, "OUT", "x")) && GameProjectLayout.IsExcluded(project, Path.Combine(project, "Game.SLNX")) &&
+            GameProjectLayout.IsExcluded(project, Path.Combine(project, "INTERMEDIATE", "x")) &&
             !GameProjectLayout.IsExcluded(project, project) && !GameProjectLayout.IsExcluded(project, Path.Combine(root, ".outside")), "exclusion edge cases");
 
         // 규칙 탐색은 링크를 따라가지 않고 거부한다(입력 snapshot과 같다).
@@ -683,6 +689,55 @@ internal static class GameProjectTests
         Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
             "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
 
+        // SDK 도구 빌드(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절 f3-D3): SDK 전용 옵션을 빼고 Development, --output이면 형제 출력이다.
+        string[] tool = SdkExportCommand.ToolBuildArguments(new(StringComparer.Ordinal)
+        {
+            ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["configurations"] = "Debug+Release", ["variants"] = "Game+Editor",
+            ["compiler"] = "clang-cl", ["output"] = "out/x"
+        }, SdkExportCommand.SparksToolTarget);
+        Require(tool.SequenceEqual(["build", "--root", "R", "--compiler", "clang-cl", "--target", "SparksCli", "--configuration", "Development",
+            "--output", "out/x-sparkscli"]), "SDK tool build arguments: " + string.Join(" ", tool));
+
+        // 도구 배치(32.91절 f3r-D3): 실행 파일·공유 라이브러리·버전 붙은 .so·pdb를 싣고 import 라이브러리는 싣지 않는다.
+        string toolBin = Path.Combine(root, "ToolBin");
+        string toolExecutable = OperatingSystem.IsWindows() ? "Tool.exe" : "Tool";
+        foreach (string file in new[] { toolExecutable, "Tool.pdb", "dep.dll", "libdep.so.1", "Tool.lib", "Tool.exp" })
+        {
+            Write(toolBin, file, file);
+        }
+
+        using (var toolAssembly = new SdkAssembly(Path.Combine(root, "ToolSdk")))
+        {
+            Failure(() => toolAssembly.AddTool("Missing", toolBin));
+            toolAssembly.AddTool("Tool", toolBin);
+            string[] staged = Directory.GetDirectories(root, "ToolSdk.staging-*");
+            Require(staged.Length == 1, "one tool stage");
+            string[] names = [.. Directory.GetFiles(Path.Combine(staged[0], "Tools", "Tool")).Select(Path.GetFileName).Order(StringComparer.Ordinal)!];
+            string[] expectedNames = [.. new[] { toolExecutable, "Tool.pdb", "dep.dll", "libdep.so.1" }.Order(StringComparer.Ordinal)];
+            Require(names.SequenceEqual(expectedNames), "SDK tool files: " + string.Join(", ", names));
+        }
+
+        // 동반 파일(32.91절 f3r-D1): 같은 이름은 내용이 같으면 하나로 받고, 다르면 두 출처를 넣은 오류다.
+        string editorBin = Path.Combine(root, "CompanionStage", "bin");
+        Write(editorBin, "RocksStrata.exe", "editor");
+        Write(editorBin, "shared.dll", "same");
+        string first = Put(Path.Combine(root, "first-bin"), "Worker.exe", "worker");
+        string firstShared = Put(Path.Combine(root, "first-bin"), "common.dll", "common");
+        string secondShared = Put(Path.Combine(root, "second-bin"), "common.dll", "common");
+        string sameAsOutput = Put(Path.Combine(root, "second-bin"), "shared.dll", "same");
+        InstalledSdk.CopyCompanions(editorBin, [first, firstShared, secondShared, sameAsOutput], "RocksStrata");
+        Require(File.ReadAllText(Path.Combine(editorBin, "common.dll")) == "common" && File.Exists(Path.Combine(editorBin, "Worker.exe")),
+            "equal companion files are taken once");
+        string differs = Put(Path.Combine(root, "third-bin"), "common.dll", "other");
+        string message = Failure(() => InstalledSdk.CopyCompanions(editorBin, [differs], "RocksStrata"));
+        Require(message.Contains(differs, StringComparison.Ordinal) && message.Contains("the RocksStrata build output", StringComparison.Ordinal),
+            "a differing companion names both sources: " + message);
+        string otherBin = Path.Combine(root, "CompanionStage2", "bin");
+        Directory.CreateDirectory(otherBin);
+        message = Failure(() => InstalledSdk.CopyCompanions(otherBin, [firstShared, differs], "RocksStrata"));
+        Require(message.Contains(differs, StringComparison.Ordinal) && message.Contains(firstShared, StringComparison.Ordinal),
+            "two differing companions name each other: " + message);
+
         string destination = Path.Combine(root, "EditorSdk");
         using var assembly = new SdkAssembly(destination);
         assembly.Merge(NativeConfiguration.Debug, stage("editor-game-debug", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "debug")]));
@@ -922,6 +977,28 @@ internal static class GameProjectTests
         }
 
         throw new InvalidOperationException("Expected an ArgumentException");
+    }
+
+    // 파일을 쓰고 그 경로를 돌려준다.
+    private static string Put(string directory, string relative, string text)
+    {
+        Write(directory, relative, text);
+        return Path.Combine(directory, relative);
+    }
+
+    // action이 InvalidOperationException으로 끝나야 하고 그 문장을 돌려준다.
+    private static string Failure(Action action)
+    {
+        try
+        {
+            action();
+        }
+        catch (InvalidOperationException error)
+        {
+            return error.Message;
+        }
+
+        throw new InvalidOperationException("Expected an InvalidOperationException from the operation");
     }
 
     private static async Task Expect(Func<Task> action, string fragment)

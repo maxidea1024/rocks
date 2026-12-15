@@ -79,6 +79,8 @@ struct CompositeFontEntry {
     UniquePtr<BackendFace> face;
     bool bold = false;
     bool italic = false;
+    // 이 face를 연 FontFaceDesc의 거리장 설정이다.
+    FontDistanceFieldSettings distanceField = {};
 };
 
 struct CompositeFontTypeface {
@@ -109,9 +111,10 @@ struct CompositeFontRange {
 
 class ROCKS_TEXTLAYOUT_API ResolvedCompositeFont {
 public:
-    // spec의 모든 face를 연다. 기본 typeface가 비었거나 배율이 0 이하이거나 구간이 잘못되었으면
-    // InvalidArgument, face 열기 실패는 그 오류다. spec의 Span은 이 호출 동안만
-    // 읽는다(이름·culture는 복사한다). backend는 이 객체보다 오래 살아야 한다.
+    // spec의 모든 face를 연다. 기본 typeface가 비었거나 배율이 0 이하이거나 구간이 잘못되었거나
+    // face의 거리장 설정이 잘못되었으면(IsValidFontDistanceFieldSettings 거짓) InvalidArgument,
+    // face 열기 실패는 그 오류다. spec의 Span은 이 호출 동안만 읽는다(이름·culture는 복사한다).
+    // backend는 이 객체보다 오래 살아야 한다.
     static Result<UniquePtr<ResolvedCompositeFont>>
     TryCreate(Allocator& allocator, TextBackend& backend, const CompositeFontSpec& spec) noexcept;
 
@@ -130,6 +133,11 @@ public:
     FontSelection Select(uint32 codePoint, StringView typefaceName, FontStyleRequest style,
                          FontFallback fallback) noexcept;
 
+    // face를 연 FontFaceDesc의 거리장 설정이다(Docs/Design/UiToolkit 49.2절 UO1b1 — 글자 경로가
+    // 셰이핑 결과의 face로 래스터 방식을 고른다). 이 글꼴이 연 face가 아니면 null이다. 돌려준
+    // 포인터는 이 객체가 사는 동안 유효하다.
+    const FontDistanceFieldSettings* DistanceFieldSettings(const BackendFace* face) const noexcept;
+
 private:
     // typeface index의 face 하나를 고른다(이름 → 속성 → 첫 entry).
     CompositeFontEntry& PickEntry(CompositeFontTypeface& typeface, StringView typefaceName,
@@ -146,6 +154,7 @@ private:
     Array<CompositeFontRange> priorityRanges_;
     Array<CompositeFontRange> generalRanges_;
     UniquePtr<BackendFace> lastResort_;
+    FontDistanceFieldSettings lastResortDistanceField_;
     String culture_;
 };
 

@@ -39,6 +39,16 @@ constexpr double SceneYShadowRatioMax = 0.75;
 constexpr double SceneYNearDeviceDepth = 1.0;
 // 필터 run이 삼선형 run과 "다르다"고 볼 채널 차(RGBA16Float 반올림보다 크다)다.
 constexpr double SceneYFilteredDifference = 1.0e-4;
+// sky run(40.5b절 VF2r)의 sky light 값과, sky가 켬 run보다 밝다고 볼 빨강 채널 차(절대 허용 오차의
+// 두 배)다.
+const rocks::Vec3d SceneYSkyLightColor(0.8, 1.0, 1.2);
+constexpr float SceneYSkyVolumetricIntensity = 1.5f;
+const rocks::Vec3d SceneYSkyLowerHemisphere(0.5, 0.5, 0.5);
+constexpr double SceneYSkyMinContribution = 4.0e-3;
+// UE SHAmbientFunction 1/(2√π)(덮어쓰기 sky)와 셰이더 Luminance의 Rec.709 가중치(UE
+// LuminanceFactors — sRGB 작업 색 공간)다.
+constexpr double SceneYShAmbient = 0.28209479177387814;
+const rocks::Vec3d SceneYLuminanceWeights(0.2126390059, 0.7151686788, 0.0721923154);
 
 double SceneYHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -79,6 +89,36 @@ rocks::IntVec2 SceneYPixelOf(const rocks::render::RenderView& view,
                           static_cast<rocks::int32>(rocks::math::Floor(y)));
 }
 
+// 덮어쓰기 run의 주 directional 색이다: 안개 방향성 inscattering 색(상수 — 안개 색 × 해 휘도) ×
+// Luminance(광원 색)(셰이더 VolumetricFog.rsf — UE VolumetricFog.usf:982–986).
+rocks::Vec3d SceneYOverrideLightColor(const VolumetricFogSceneReadback& run,
+                                      rocks::uint32 path) noexcept {
+    const auto& color = run.fogConstants[path].directionalInscatteringColor;
+    return rocks::Vec3d(color.x, color.y, color.z) *
+           rocks::Dot(VolumetricFogSceneLight().color, SceneYLuminanceWeights);
+}
+
+// 열 방향 ray의 sky 산란광(CPU 열 skyLighting)이다: sky run이 아니면 0, 덮어쓰기면 안개 색 ÷ 2√π ×
+// 배율(하늘 ambient 0 — CheckVolumetricFogSky가 단언), 아니면 sky 색 × SH 확산(−g·ray) × 배율이다.
+rocks::Vec3d SceneYSkyLighting(const VolumetricFogSceneReadback& run, rocks::uint32 path,
+                               const rocks::Vec3d& ray) noexcept {
+    if (!run.sky) {
+        return rocks::Vec3d();
+    }
+
+    if (run.overrideColors) {
+        const auto& fogColor = run.fogConstants[path].exponentialFogColorParameter;
+        return rocks::Vec3d(fogColor.x, fogColor.y, fogColor.z) *
+               (SceneYShAmbient * run.skyIntensity);
+    }
+
+    const double g = VolumetricFogSceneFog(true).volumetricFogScatteringDistribution;
+    const rocks::Vec3d diffuse = rocks::render::SkyShDiffuse(run.skyIrradiance, ray * -g);
+    return rocks::Vec3d(run.skyColor.x * diffuse.x, run.skyColor.y * diffuse.y,
+                        run.skyColor.z * diffuse.z) *
+           run.skyIntensity;
+}
+
 // 카메라 → 수신점(방향 ray, view 깊이 viewDepth)의 안개 (rgb, a)다: 해석 안개(볼륨이 켜졌으면 볼륨
 // 원평면 / cos 앞을 뺀다 — 셰이더 VolumetricFogExcludeDistance) 위에 볼륨 열(그림자 없음)을 얹는다
 // (CombineVolumetricFog).
@@ -103,9 +143,12 @@ rocks::Vec4d SceneYFogAt(const VolumetricFogSceneReadback& run, rocks::uint32 pa
     inputs.cameraLocation = run.views[path].cameraLocation;
     inputs.rayDirection = ray;
     inputs.cosToForward = cosine;
-    inputs.lightColor =
-        rocks::Vec3d(SceneYLightLevel, SceneYLightLevel, SceneYLightLevel) * run.lightFunctionScale;
+    inputs.lightColor = run.overrideColors
+                            ? SceneYOverrideLightColor(run, path)
+                            : rocks::Vec3d(SceneYLightLevel, SceneYLightLevel, SceneYLightLevel) *
+                                  run.lightFunctionScale;
     inputs.toLight = SceneYToLight;
+    inputs.skyLighting = SceneYSkyLighting(run, path, ray);
     const rocks::Vec4d column = rocks::render::EvaluateVolumetricFogColumnAtDepth(
         VolumetricFogSceneFog(true), volume, inputs, viewDepth);
     return rocks::Vec4d(column.x + analytic.color.x * column.w,
@@ -174,6 +217,19 @@ rocks::render::RenderHeightFogDesc VolumetricFogSceneFog(bool volumetric) noexce
     fog.volumetricFog = volumetric;
     fog.volumetricFogDistance = SceneYFogDistance;
     return fog;
+}
+
+rocks::render::RenderSkyLightDesc VolumetricFogSceneSkyLight() noexcept {
+    rocks::render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.color = SceneYSkyLightColor;
+    sky.lowerHemisphereIsBlack = true;
+    sky.lowerHemisphereColor = SceneYSkyLowerHemisphere;
+    sky.lowerHemisphereCoverage = 1.0;
+    sky.capturePosition = rocks::Vec3d();
+    sky.realTimeCapture = false;
+    sky.volumetricScatteringIntensity = SceneYSkyVolumetricIntensity;
+    return sky;
 }
 
 rocks::render::RenderLightDesc VolumetricFogSceneLight() noexcept {
@@ -411,6 +467,51 @@ void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
         check(SceneYNear(clear, expected),
               "scene Y light function scales the volumetric fog like the CPU column");
         check(clear.x < unmasked.x, "scene Y light function darkens the volumetric fog");
+    }
+}
+
+void CheckVolumetricFogSky(const VolumetricFogSceneReadback& on,
+                           const VolumetricFogSceneReadback& sky,
+                           const VolumetricFogSceneReadback& skyOverride,
+                           VolumetricFogSceneCheck check) noexcept {
+    check(on.present && sky.present && skyOverride.present && sky.sky && skyOverride.sky,
+          "scene Y sky runs read back");
+    if (!on.present || !sky.present || !skyOverride.present || !sky.sky || !skyOverride.sky) {
+        return;
+    }
+
+    const char* const pathNames[VolumetricFogSceneViewCount] = {"forward", "deferred"};
+    for (rocks::uint32 path = 0; path < VolumetricFogSceneViewCount; ++path) {
+        const auto& ambient = skyOverride.fogConstants[path].skyAtmosphereAmbient;
+        check(ambient.x == 0.0f && ambient.y == 0.0f && ambient.z == 0.0f,
+              "scene Y has no sky atmosphere ambient (the override CPU column leaves it out)");
+        const rocks::Vec3d ray = SceneYPixelRay(sky.views[path], SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d clear = SceneYPixelColor(sky, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d expected = SceneYSkyExpected(sky, path, ray);
+        const rocks::Vec3d without = SceneYPixelColor(on, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d overrideRay =
+            SceneYPixelRay(skyOverride.views[path], SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d overridden =
+            SceneYPixelColor(skyOverride, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d overrideExpected = SceneYSkyExpected(skyOverride, path, overrideRay);
+        printf("    scene Y sky %s: clear sky %.4f (CPU %.4f, without sky %.4f), override %.4f "
+               "(CPU %.4f)\n",
+               pathNames[path], clear.x, expected.x, without.x, overridden.x, overrideExpected.x);
+        if (!SceneYNear(clear, expected)) {
+            SceneYReport("sky", pathNames[path], clear, expected);
+        }
+
+        check(SceneYNear(clear, expected),
+              "scene Y sky light scatters into the volumetric fog like the CPU column");
+        check(clear.x - without.x > SceneYSkyMinContribution,
+              "scene Y sky light brightens the volumetric fog");
+        if (!SceneYNear(overridden, overrideExpected)) {
+            SceneYReport("sky override", pathNames[path], overridden, overrideExpected);
+        }
+
+        check(SceneYNear(overridden, overrideExpected),
+              "scene Y fog inscattering colors override the directional and sky light like the "
+              "CPU column");
     }
 }
 

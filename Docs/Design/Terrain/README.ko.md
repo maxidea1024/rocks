@@ -1,6 +1,6 @@
 # Rocks 지형(Terrain) 상세 설계
 
-기준일: 2026-12-15, 개정 15(TN1f `TerrainHeightQuery` 세부 — 개정 이력은 13장).
+기준일: 2026-12-15, 개정 16(TN2 세부 단계 TN2a–TN2e — 개정 이력은 13장).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR35(지형·식생) 가운데 **지형** 쪽의 상세 설계다. UE 5.8.4 Landscape(런타임 `Landscape`·에디터 `LandscapeEditor` 모듈)와 같은 기능을 런타임과 Strata 에디터 모두에 들인다. Rocks 이름은 **Terrain**이고 UE `Landscape`는 대응표(1.4절)와 근거에만 쓴다. 식생(Foliage 모드)은 이 문서 밖이다(6.7절).
 
@@ -22,7 +22,7 @@
 | [7. 편집 모드와 화면](07-EditorMode.ko.md) | UE 모드 구조, Rocks에 없는 것, 편집 모드 틀 요구, `TerrainEditMode`, 패널·설정 기본값 |
 | [8. 편집 도구](08-EditorTools.ko.md) | 붓, 세기 규칙, Sculpt·Paint·Manage 도구, Splines 도구, gizmo, 가져오기·내보내기 |
 | [9. region·스트리밍·쿠킹](09-CookStreaming.ko.md) | World Partition region, 가장자리 일치, 쿠킹 산출, 스트리밍, HLOD |
-| [10. 단계·선행·요청](10-StagesRequests.ko.md) | 단계 TN0–TN15, 선행, 요청 TNR1–TNR13, 다른 문서 개정 |
+| [10. 단계·선행·요청](10-StagesRequests.ko.md) | 단계 TN0–TN15, 선행, 요청 TNR1–TNR16, 다른 문서 개정 |
 | [11. 결정·UE와 다른 점](11-Decisions.ko.md) | 결정 TND1–TND17, UE와 다른 점 |
 | [12. 시험](12-Tests.ko.md) | 런타임·에디터 시험, UE 식 대조, 결정성·쿠킹, 측정 |
 | [13. 개정 기록](13-Revisions.ko.md) | 개정 이력, 리뷰 |

@@ -49,7 +49,7 @@ TEST(UiRender_DistanceFieldConstantsCarrySpreadBiasAndChannel) {
                               distance_field_constants_file::EmSpread};
     CHECK((single.screen == screen));
     CHECK((single.params == expectedParams));
-    // 한 채널 거리장(R8 Alpha 페이지)은 r을 읽는다.
+    // 한 채널 거리장(R8 페이지)은 r을 읽는다.
     CHECK((single.params2 == Vec4{}));
 
     // MTSDF는 Sdf 모드(둥근 외곽선)에서 실제 거리 채널 a를 읽는다.
@@ -79,8 +79,10 @@ TEST(UiRender_DistanceFieldShaderTypesAreRegistered) {
     CHECK(msdf->entryPoint == StringView("UiMsdfTextPixel"));
 }
 
-// 한 채널 거리장은 비트맵 글리프와 같은 R8 Mask 페이지에 있다. 렌더러는 읽기 방식이 아니라 명령의
-// 거리장 모드로 거리장 셰이더를 고른다: 거리장 명령만 거리장 상수(48 byte)를 묶는다.
+// 한 채널 거리장은 비트맵 글리프와 같은 AlphaMask 읽기 페이지(R8)에 있다. 렌더러는 읽기 방식이
+// 아니라 명령의 거리장 모드로 거리장 셰이더를 고른다: 거리장 명령만 거리장 상수(48 byte)를 묶고,
+// Sdf와 Msdf는 다른 pipeline이다(렌더러는 같은 pipeline을 다시 묶지 않으므로 둘 사이에
+// SetPipeline이 있어야 한다).
 TEST(UiRender_DistanceFieldCommandsPickTheDistanceFieldPipeline) {
     testing::LaneBench bench;
     testing::UiShaderRegistry types(bench.allocator);
@@ -132,16 +134,21 @@ TEST(UiRender_DistanceFieldCommandsPickTheDistanceFieldPipeline) {
 
         usize fieldConstants = 0;
         usize draws = 0;
+        bool switchedBetweenFields = false;
         for (const testing::RecordingDevice::Call& call : bench.device.Calls()) {
             if (call.op == testing::RecordingDevice::Op::SetDrawConstants &&
                 (call.value >> 32) == UiDistanceFieldConstantBytes) {
                 ++fieldConstants;
+            } else if (call.op == testing::RecordingDevice::Op::SetPipeline &&
+                       fieldConstants == 1) {
+                switchedBetweenFields = true;
             }
 
             draws += call.op == testing::RecordingDevice::Op::DrawIndexed ? 1 : 0;
         }
 
         CHECK(fieldConstants == 2);
+        CHECK(switchedBetweenFields);
         CHECK(draws >= 3);
         renderer.ReleaseTexture(page.Value());
         REQUIRE(renderer.DestroyWindowSurface(surface.Value()));

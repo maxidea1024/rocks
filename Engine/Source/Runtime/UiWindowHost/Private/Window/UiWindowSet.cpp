@@ -176,6 +176,29 @@ void UiWindowSet::SyncFontCulture() noexcept {
 
     // 글꼴 언어가 바뀌었다: 문맥이 그대로인 창(다른 공급자를 건 창, 문맥이 먼저 바뀐 창, 실패 뒤
     // 재시도)도 다음 측정에서 다시 적용하게 모든 창에 건다(UE InvalidateAllWidgets).
+    InvalidateAllTextShaping();
+}
+
+void UiWindowSet::SetFontRasterPolicySource(Delegate<text::FontRasterPolicy()>&& source) noexcept {
+    fontRasterPolicy_ = Move(source);
+    SyncFontRasterPolicy();
+}
+
+void UiWindowSet::SyncFontRasterPolicy() noexcept {
+    if (font_ == nullptr || !fontRasterPolicy_.IsBound()) {
+        return;
+    }
+
+    // 같은 정책이면 FontText가 아무것도 하지 않는다(세대도 그대로다).
+    const uint64 generation = font_->ShapingGeneration();
+    font_->SetRasterPolicy(fontRasterPolicy_.Execute());
+    if (font_->ShapingGeneration() != generation) {
+        // 셰이핑 때 만든 글리프(거리장 값 포함)를 새 방식으로 다시 만들게 한다.
+        InvalidateAllTextShaping();
+    }
+}
+
+void UiWindowSet::InvalidateAllTextShaping() noexcept {
     for (usize index = 0; index < windows_.SlotCount(); ++index) {
         const SlotHandle handle = windows_.HandleAt(index);
         if (!handle.IsNull()) {
@@ -764,8 +787,10 @@ Result<void> UiWindowSet::SyncTitle(UiWindow& host) noexcept {
 Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
                                  UiDrawBuffer& buffer) noexcept {
     // 배치 전에 글꼴 언어를 공급자 언어로 맞춘다(입력 콜백이 언어를 바꿨어도 이 창의 배치가 새
-    // 글꼴로 다시 셰이핑한다 — Docs/Design/Localization 9.3절 LZ3f1).
+    // 글꼴로 다시 셰이핑한다 — Docs/Design/Localization 9.3절 LZ3f1). 래스터 정책(거리장)도 같은
+    // 자리에서 맞춘다(49.2절 UO1b1).
     SyncFontCulture();
+    SyncFontRasterPolicy();
     uint32 width = 0, height = 0;
     // 값만 바뀐 머티리얼 갱신도 그린다(batch가 같아도 — Docs/Design/UiToolkit 41.12절 5항). 어느
     // 창이 그 머티리얼을 쓰는지는 렌더 lane만 알아 모든 창을 다시 그린다.
