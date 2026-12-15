@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorBuilder.h"
 
+#include <Base/Compiler.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Controls/SearchableComboBox.h>
