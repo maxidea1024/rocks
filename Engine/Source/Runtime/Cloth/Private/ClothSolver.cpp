@@ -44,7 +44,14 @@ bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
     return static_cast<uint8>(frame.teleportMode) <=
                static_cast<uint8>(ClothTeleportMode::HardReset) &&
            math::IsFinite(frame.velocityScale) && frame.velocityScale >= 0.0f &&
-           math::IsFinite(frame.maxRelativeVelocity) && frame.maxRelativeVelocity >= 0.0f;
+           math::IsFinite(frame.maxRelativeVelocity) && frame.maxRelativeVelocity >= 0.0f &&
+           math::IsFinite(frame.globalMaxLinearVelocity) && frame.globalMaxLinearVelocity >= 0.0f &&
+           math::IsFinite(frame.globalMaxLinearAcceleration) &&
+           frame.globalMaxLinearAcceleration >= 0.0f &&
+           math::IsFinite(frame.globalMaxAngularVelocity) &&
+           frame.globalMaxAngularVelocity >= 0.0f &&
+           math::IsFinite(frame.globalMaxAngularAcceleration) &&
+           frame.globalMaxAngularAcceleration >= 0.0f;
 }
 
 void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
@@ -387,6 +394,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
             motion.space = config.velocityScaleSpace;
             motion.linearScale = config.linearVelocityScale;
             motion.angularScale = config.angularVelocityScale;
+            cloth_solver::SetReferenceClamps(config, frame, motion);
         }
 
         cloth_solver::SetReferenceVelocityScale(state, cloth, previousReference, motion);
