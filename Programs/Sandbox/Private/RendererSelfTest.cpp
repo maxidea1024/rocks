@@ -1682,6 +1682,7 @@ void RunVoxelConeTracingChecks(graphics::Device& device, Allocator& allocator,
           "the voxel cone tracing renderer opens with the engine shader set");
     // 결정 GI가 VoxelConeTracing이 되려면 장치 능력을 넣는다(36.4a절 — lane 없는 시험).
     renderer.SetIndirectLightingCaps(gpu.IndirectLightingCapsFor(device));
+    renderer.SetWireframeFill(device.Caps().features.wireframeFill);
 
     // 카메라 (CameraX, 0, 0): 단계 0 창은 x [CameraX − 384.5, CameraX + 255.5), y·z [−320, 320),
     // 단계 1 창은 x [CameraX − 704.5, CameraX + 575.5), y·z [−640, 640)이다.

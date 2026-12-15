@@ -3737,9 +3737,14 @@ struct ScriptClassOps {
             return Result<void>::Failure(ErrorCode::WrongContext);
         }
 
+        // 준비 모드 기록은 적용 뒤에 초안을 캡처한다 — 그 전 요청(적용 전 등록 구간, 아직 적용하지
+        // 않은 공유 사슬 runtime의 기록)은 일시 실패다(레코드 없음으로 기억하지 않는다).
+        if (record.captureDeferred) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
         ScriptRuntime& runtime = *record.runtime;
         auto& initial = const_cast<sparks::VmInitialValues&>(record.initial);
-        const Span<const SubobjectSchema> table = context.OwnerType().Schema().subobjects;
         const auto unrecordable = [&](const ScriptOwnedComponent& owned,
                                       const char* cause) noexcept {
             Log::Info(LogScriptClass,
@@ -3759,9 +3764,10 @@ struct ScriptClassOps {
                 return unrecordable(owned, "has no captured construction");
             }
 
-            auto lease = runtime.types_->Acquire(table[index].type);
-            if (!lease) {
-                return Result<void>::Failure(lease.Error());
+            // 임시 subobject를 만든 lease다(다시 얻으면 그 사이 등록된 revision일 수 있다).
+            const TypeLease* lease = context.SubobjectType(index);
+            if (lease == nullptr) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
             for (usize write = 0; write < initial.componentWrites.Size(); ++write) {
@@ -3778,8 +3784,8 @@ struct ScriptClassOps {
                     return Result<void>::Failure(ErrorCode::InvalidArgument);
                 }
 
-                auto replayed = runtime.host_.ReplayFieldWrite(
-                    call, PathTarget::Raw(*subobject, lease.Value()));
+                auto replayed =
+                    runtime.host_.ReplayFieldWrite(call, PathTarget::Raw(*subobject, *lease));
                 if (!replayed && replayed.Error() == ErrorCode::Unsupported) {
                     return unrecordable(owned, "sets an argument that a defaults record cannot "
                                                "hold (an object reference or a computed property)");
@@ -6513,6 +6519,8 @@ struct ScriptClassOps {
                 runtime.session_.ReleaseInitialValues(record.initial);
                 return matched;
             }
+        } else {
+            record.captureDeferred = true;
         }
 
         // 펼친 subobject 표(f9-D1·D2): 기반 표 + 자기 항목(필드 선언 순서 — 칸 소유 필드). 준비

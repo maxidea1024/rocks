@@ -202,6 +202,9 @@ struct ScriptClassRecord {
     bool registered = false;
     // 캡처가 있으면 참(NeedsInit이면 거짓 — attach는 0 값, raw load는 Unsupported).
     bool captured = false;
+    // 준비 모드로 등록되어 캡처·초안 대조가 적용 뒤로 미뤄졌으면 참이다(28장 32.60절 c5b4-D1 —
+    // 그동안의 선언 component 기본값 레코드 요청은 기억하지 않는 Busy다).
+    bool captureDeferred = false;
     // 기반 사슬의 Sparks 필드 수(바뀐 필드 자리 — InstanceState::dirty).
     uint32 chainFields = 0;
     // 기반이 이 runtime의 Sparks 클래스면 그 기록(엔진 기반이면 null).

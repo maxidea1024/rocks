@@ -120,6 +120,7 @@ bool BuildKey(const GraphicsPipelineRequest& request, Array<uint8>& out) noexcep
     PutStencil(key, depth.front);
     PutStencil(key, depth.back);
     key.Put(state.raster.cullMode);
+    key.Put(state.raster.fillMode);
     key.Put(state.raster.depthBias);
     key.Put(state.raster.depthBiasSlope);
     key.Put(state.raster.depthBiasClamp);

@@ -275,3 +275,21 @@
 | 22 | 낮음 | 메시지 중복 제거 키에 줄·열이 없음 | 키에 `line`·`column` |
 | 23 | 낮음 | 수식어 자리 제한이 PUD로 없고 이벤트 생성 처리 연기 기록이 없음 | PUD78, 이벤트 단계(PU5)로 연기 기록 |
 | 24 | 낮음 | `\r\n`·단독 `\r` 줄 세기, `-2147483648`, 범위 밖 swizzle code가 빔 | 줄 끝 규칙, `-` 뒤 `2147483648` 허용, 범위 밖 `CodeTypeMismatch` |
+
+## 24.13 PU4d1 구현 리뷰
+
+같은 리뷰어가 조립기 공통식(`PlumeIrBuilder`), `OptimizePlumeIr`(`PlumeIrOptimize.cpp`), 컴파일러 연결(`optimize`·`optimizeStats`), 최적화 시험과 그래프 시험 교차 비교(`ScriptDoc::Compile`이 `optimize` 거짓으로도 컴파일해 실행 bit 비교)를 6.12.9·6.12.10절과 대조했다. 분류·경계·다시 짓기, 되풀이 종료, stats, 65535 분할과 slot, mask 아닌 Bool, 합치기 hash는 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | 접은 경계 값이 모두 서로 다른 리터럴이 되어 VM 리터럴 한도를 넘으면 `optimize` 거짓으로는 되는 스크립트가 `ScriptTooLarge` | PUD79: 원 `Constant` bit를 먼저 세고 명령 순서로 받아들이다가 넘으면 그 경계 값과 사슬을 계산으로 남김(`unfoldedValues`), 시험(결과가 한도 안·실행 값 같음) |
+| 2 | 낮음 | 상수 조건 → 섞인 select → 다음 조건 사슬의 깊이만큼 IR 전체를 다시 짓고 VM을 실행 | 같은 명령 배열에서 분류·경계·접기를 고정점까지 되풀이하고 다시 짓기는 한 번 |
+| 3 | 중간(시험) | 다시 짓기가 모든 명령 종류를 보존하는지 보는 시험 없음 | `OptimizeKeepsAllKinds`: 선언·uniform·noAdvance·bool 입력·외부 호출·ID·scope, 상수 계산을 받는 외부 호출 입력·남김 mask, 외부 함수·ID 표를 묶어 실행 비교 |
+| 4 | 낮음(시험) | 접은 bit = SIMD 실행 bit가 확인되지 않음, NaN이 quiet 하나 | 원 스크립트를 Scalar·Four·Eight(지원 폭)로 8행 실행해 비교, signaling NaN·−∞·비정규 묶음 추가(상수는 bit로) |
+| 5 | 낮음 | 접은 float을 float 배열로 읽어 NaN payload가 ABI에 기댐 | uint32 저장소로 받아 bit 그대로 읽음 |
+| 6 | 낮음(시험) | 컴파일러 경로의 최적화 거부(`ScriptTooLarge`·`InternalError`) 시험 없음 | 반영하지 않음: 접기 IR은 원 스크립트의 부분이라 거부는 원 스크립트도 같은 한도를 넘을 때뿐이고(register 4096개 동시 생존 그래프), 리터럴은 PUD79로 넘지 않는다. 코드 대응(`CompilerFailureCode`)은 조립기·백엔드 경로와 같은 함수이고 `ScriptTooLarge` 시험이 있다. `OptimizePlumeIr`의 거부는 `OptimizeFoldRejected`가 본다 |
+| 7 | 낮음(시험) | 나눠 실행이 Float만, Bool 경계 값을 `AcquireIndex`가 쓰는 경우 없음 | Float·Int 사슬을 번갈아 두어 섞인 분할, 남김 mask 경계는 3번 시험 |
+| 8 | 낮음 | 바뀐 것이 없어도 마지막 바퀴에 다시 짓기 | 2번 구조로 다시 짓기는 늘 한 번 |
+| 9 | 낮음 | `droppedValues`가 원래 죽은 상수 계산도 셈 | 스펙·주석을 "안쪽과 원래 쓰이지 않던 상수 계산"으로 |
+| 10 | 낮음 | 접기 프로그램 거부 로그에 사유 없음 | load error 값과 code word 자리를 로그에 |
+| 11 | 낮음 | 조립기 주석 절 번호 7.4절 | 7.13절 |

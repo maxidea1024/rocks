@@ -35,10 +35,14 @@ enum class MeshPass : uint8 {
     SingleLayerWater = 8,
     // VoxelConeTracing 재질 voxel화(36.4b절 VC4a — 항목이 없는 그리기 전용 pass: 갱신 brick과 겹친
     // 행의 BasePass 항목을 VoxelMaterialVertex·VoxelMaterialPixel로 slice마다 그린다)다.
-    VoxelMaterial = 9
+    VoxelMaterial = 9,
+    // 편집 보기 모드 Wireframe(42.5c절 RN6c — 모든 Draw section)이다. WPO section은 section
+    // 머티리얼(WireframeMaterialVertex·WireframeMaterialPixel), 나머지는 머티리얼 없이 엔진
+    // 셰이더(WireframeVertex·WireframePixel)로 그린다.
+    Wireframe = 10
 };
 
-inline constexpr uint32 MeshPassCount = 10;
+inline constexpr uint32 MeshPassCount = 11;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;

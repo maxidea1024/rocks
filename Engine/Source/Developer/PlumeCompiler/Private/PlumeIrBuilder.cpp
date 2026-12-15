@@ -1,6 +1,7 @@
 #include <PlumeCompiler/PlumeIrBuilder.h>
 
 #include <Base/NumericLimits.h>
+#include <Core/Hash/TypeHash.h>
 #include <Core/Move.h>
 #include <Platform/Memory.h>
 #include <PlumeCompiler/PlumeIrSignature.h>
@@ -28,6 +29,20 @@ uint64 IrComponentKey(uint16 dataSet, PlumeVmComponentKind kind, uint16 componen
            (static_cast<uint64>(noAdvance ? 1 : 0) << 16) | component;
 }
 
+// 공통식 hash다(종류·형·연산·immediate·피연산자 — 같은 명령은 같은 hash).
+uint64 IrSharedHash(const PlumeIrInstruction& instruction,
+                    Span<const PlumeIrValue> operands) noexcept {
+    uint64 hash =
+        HashCombine(static_cast<uint64>(instruction.kind), static_cast<uint64>(instruction.type));
+    hash = HashCombine(hash, static_cast<uint64>(instruction.op));
+    hash = HashCombine(hash, instruction.immediate);
+    for (const PlumeIrValue operand : operands) {
+        hash = HashCombine(hash, operand.index);
+    }
+
+    return hash;
+}
+
 // (여러 출력 명령 번호, 출력 번호) 열쇠다.
 uint64 IrProjectionKey(uint32 multi, uint32 output) noexcept {
     return (static_cast<uint64>(multi) << 32) | output;
@@ -37,7 +52,8 @@ uint64 IrProjectionKey(uint32 multi, uint32 output) noexcept {
 
 PlumeIrBuilder::PlumeIrBuilder() noexcept
     : inputs_(detail::PlumeCompilerAllocator()), outputs_(detail::PlumeCompilerAllocator()),
-      projections_(detail::PlumeCompilerAllocator()),
+      projections_(detail::PlumeCompilerAllocator()), shared_(detail::PlumeCompilerAllocator()),
+      sameHash_(detail::PlumeCompilerAllocator()),
       dataSetStates_(detail::PlumeCompilerAllocator()) {
 }
 
@@ -105,6 +121,55 @@ PlumeIrValue PlumeIrBuilder::Append(const PlumeIrInstruction& instruction,
     }
 
     return PlumeIrValue{static_cast<uint32>(script_.instructions_.Size() - 1)};
+}
+
+bool PlumeIrBuilder::SameInstruction(uint32 index, const PlumeIrInstruction& instruction,
+                                     Span<const PlumeIrValue> operands) const noexcept {
+    const PlumeIrInstruction& stored = script_.instructions_[index];
+    if (stored.kind != instruction.kind || stored.type != instruction.type ||
+        stored.op != instruction.op || stored.immediate != instruction.immediate ||
+        stored.operandCount != operands.Size()) {
+        return false;
+    }
+
+    const Span<const PlumeIrValue> storedOperands = script_.Operands(stored);
+    for (usize operand = 0; operand < operands.Size(); ++operand) {
+        if (storedOperands[operand].index != operands[operand].index) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+PlumeIrValue PlumeIrBuilder::AppendShared(const PlumeIrInstruction& instruction,
+                                          Span<const PlumeIrValue> operands) noexcept {
+    if (error_ != ErrorCode::None) {
+        return {};
+    }
+
+    const uint64 hash = IrSharedHash(instruction, operands);
+    const uint32* head = shared_.Find(hash);
+    for (uint32 link = head != nullptr ? *head + 1 : 0; link != 0; link = sameHash_[link - 1]) {
+        if (SameInstruction(link - 1, instruction, operands)) {
+            return PlumeIrValue{link - 1};
+        }
+    }
+
+    const PlumeIrValue value = Append(instruction, operands);
+    if (!value.IsValid()) {
+        return value;
+    }
+
+    // 같은 hash의 앞 명령을 잇고 이 명령을 머리로 둔다.
+    const uint32 previous = head != nullptr ? *head + 1 : 0;
+    if (!sameHash_.TryResize(value.index + 1) || !shared_.InsertOrAssign(hash, value.index)) {
+        Fail(ErrorCode::OutOfMemory, "out of memory");
+        return {};
+    }
+
+    sameHash_[value.index] = previous;
+    return value;
 }
 
 bool PlumeIrBuilder::CheckComponent(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
@@ -240,7 +305,7 @@ PlumeIrValue PlumeIrBuilder::Constant(PlumeIrType type, uint32 bits) noexcept {
     instruction.kind = PlumeIrKind::Constant;
     instruction.type = type;
     instruction.immediate = bits;
-    return Append(instruction, {});
+    return AppendShared(instruction, {});
 }
 
 PlumeIrValue PlumeIrBuilder::ConstantFloat(float value) noexcept {
@@ -265,7 +330,7 @@ PlumeIrValue PlumeIrBuilder::Uniform(uint32 index) noexcept {
     instruction.kind = PlumeIrKind::Uniform;
     instruction.type = script_.uniforms_[index];
     instruction.immediate = index;
-    return Append(instruction, {});
+    return AppendShared(instruction, {});
 }
 
 PlumeIrValue PlumeIrBuilder::Compute(PlumeVmOp op, Span<const PlumeIrValue> operands) noexcept {
@@ -313,7 +378,12 @@ PlumeIrValue PlumeIrBuilder::Compute(PlumeVmOp op, Span<const PlumeIrValue> oper
     instruction.kind = PlumeIrKind::Compute;
     instruction.op = op;
     instruction.type = result;
-    return Append(instruction, operands);
+    // 난수는 명령 자리(site)마다 다른 수열이라 합치지 않는다(7.13절).
+    if (op == PlumeVmOp::Random || op == PlumeVmOp::RandomI) {
+        return Append(instruction, operands);
+    }
+
+    return AppendShared(instruction, operands);
 }
 
 PlumeIrValue PlumeIrBuilder::Input(uint16 dataSet, PlumeVmComponentKind kind, uint16 component,
@@ -359,7 +429,7 @@ PlumeIrValue PlumeIrBuilder::ExecIndex() noexcept {
     PlumeIrInstruction instruction;
     instruction.kind = PlumeIrKind::ExecIndex;
     instruction.type = PlumeIrType::Int;
-    return Append(instruction, {});
+    return AppendShared(instruction, {});
 }
 
 PlumeIrValue PlumeIrBuilder::ExternalCall(uint32 external,

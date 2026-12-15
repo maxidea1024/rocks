@@ -543,10 +543,13 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
         Mat4d matrix;
         Vec3d location;
         uint32 flags = 0;
+        Color wireframeColor;
         (void)world_->With<MeshComponent>(
             primitive.component, [&](MeshComponent& component) noexcept {
                 matrix = component.WorldMatrix();
                 location = component.WorldLocation();
+                // 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE 프록시 WireframeColor)이다.
+                wireframeColor = component.WireframeColorForSceneProxy();
                 // 인스턴스 플래그(Renderer 26.3·26.7절): 동적 그림자 caster는 UE 프록시처럼
                 // castShadow && castDynamicShadow이고 숨었으면 castHiddenShadow일 때만이다(숨은
                 // caster는 Visible 없이 그림자만 그린다). 플래그 setter는 render state를 다시
@@ -591,6 +594,7 @@ Result<void> RenderSceneSubsystem::BuildChanges(FrameArena& arena,
             entry.desc.localToWorld = matrix;
             entry.desc.actorWorldPosition = location;
             entry.desc.flags = flags;
+            entry.desc.wireframeColor = wireframeColor;
             entry.desc.sectionMaterials = materials.Value();
             primitive.addInFlight = true;
         } else {

@@ -133,6 +133,10 @@ void GlesDevice::ResetPassState() noexcept {
     if (caps_.features.depthClamp) {
         gl_.Disable(GL_DEPTH_CLAMP);
     }
+
+    if (polygonMode_ != nullptr) {
+        polygonMode_(GL_FRONT_AND_BACK, GL_FILL);
+    }
 }
 
 void GlesDevice::ApplyStencilFunction(const PipelineRecord& pipeline) noexcept {
@@ -198,6 +202,12 @@ void GlesDevice::ApplyPipelineState(const PipelineRecord& pipeline) noexcept {
         } else {
             gl_.Disable(GL_DEPTH_CLAMP);
         }
+    }
+
+    // polygon mode는 전역 상태라 pipeline마다 세운다(Wireframe은 CheckPipelineFeatures가 함수
+    // 있음을 보장한다).
+    if (polygonMode_ != nullptr) {
+        polygonMode_(GL_FRONT_AND_BACK, raster.fillMode == FillMode::Wireframe ? GL_LINE : GL_FILL);
     }
 
     // 깊이 쓰기만 켠 상태(시험 없음)는 GL에서 깊이 시험을 켜고 ALWAYS로 둔다(시험을 끄면 쓰기도

@@ -166,3 +166,26 @@ Rocks Strata 요청 SP-RN6(ST9b3 뒤 View Modes 메뉴)이다. 에디터 viewpor
       - 각 상자 wireframe 픽셀의 화면 경계가 Lit view 그 상자의 경계와 같다(±1 픽셀). 오른쪽 상자는 WPO 20cm만큼 올라간 경계라 머티리얼 경로를 확인한다.
       - Forward+와 Deferred가 같다(byte).
       - 능력이 없는 장치면 Error 한 번과 Lit과 같은 결과를 본다.
+- **RN6c 구현 기록(개정 399).**
+  - RN6c1(Graphics): `FillMode`·`RasterState::fillMode`·`DeviceFeatures::wireframeFill`을 두었다.
+    - D3D12·D3D11은 `*_FILL_WIREFRAME`이다.
+    - Vulkan은 `fillModeNonSolid`를 켜고 `VK_POLYGON_MODE_LINE`이다.
+    - OpenGL은 pipeline마다 `glPolygonMode`(데스크톱)·`glPolygonModeNV`(ES 확장)를 세우고 상태 초기화 때 FILL로 되돌린다.
+    - Metal은 `setTriangleFillMode`다(Mac 미빌드 — 확인 남음).
+    - pipeline 키와 `ValidatePipelineDesc`·`CheckPipelineFeatures` 검사를 더했다.
+  - RN6c2(렌더러):
+    - 인스턴스 색은 `GpuSceneActorFloat4` w(`GpuSceneWireframeGreenScale`·`BlueScale`)이고, 셰이더는 `GpuSceneWireframeColorSrgb`·`WireframeLinearColor`(BasePass/WireframeColor.rsh)로 푼다.
+    - section마다 항목이 하나 늘어 예약 상수 `DrawItemsPerSection`을 5로 고쳤다. 그림자 항목이 생긴 뒤로 3이라 모자랐다(TryPushBack이 늘려 결과는 같았다).
+    - 셰이더 타입은 넷 늘어 117이다. 엔진 기본 머티리얼은 머티리얼 타입 전부라 Wireframe 머티리얼 둘도 컴파일한다(대체 대상과 같은 규칙).
+  - **Wireframe view 흐름.**
+    - 렌더러는 Wireframe 묶음만 만든다. 후보 그룹은 `InstanceCandidateUnculledGroup`(0 — 간추리지 않음)이다.
+    - RendererGpu는 그 view를 경로와 무관하게 Forward 모양으로 그린다: prepass·GBuffer·decal 없음, base pass 자리에 Wireframe pass.
+    - 장면 깊이를 지워 쓴다. UE는 editor primitive 깊이를 따로 지우지만, Wireframe view에서는 장면 깊이를 읽는 다른 pass가 없어 결과가 같다.
+  - **WPO 경로의 컬.** 머티리얼 cull(단면이면 Back)이라 상자 1은 뒷면 모서리가 그려지지 않는다(UE 원래 머티리얼 경로와 같다). 엔진 경로는 cull None이다.
+  - 장치 능력 없음은 `Renderer::SetWireframeFill`(lane이 매 프레임 장치 값)로 판정한다. 단위 시험 `WireframeView_LoweredToLitWithoutDeviceFeature`가 Lit 파생과 Error 한 번을 본다. 형식 넷은 모두 능력이 있어 장면 VW의 대체 분기는 돌지 않는다(주의).
+  - 주의: 물리 시뮬레이션 색 (0, 255, 128)은 body가 있는 fixture가 없어 단위 시험이 mobility·재정의만 본다. MSAA view Wireframe은 장면 VW가 다루지 않는다(AA 없음).
+  - D3D12 장면 VW:
+    - 상자 0은 647 픽셀 (0, 127, 127)이고 경계 (61, 102)–(117, 153)이 CPU 투영과 같다.
+    - 상자 1은 341 픽셀 (127, 0, 127)이고 경계 (138, 92)–(194, 143)이 WPO 위치와 같다(이동 10 픽셀).
+    - 다른 색 픽셀은 0이고, Forward+와 Deferred가 byte 같다.
+  - 형식 넷 PASS다. D3D11·GLES(데스크톱 context — glPolygonMode)는 D3D12와 같은 수다. Vulkan(lavapipe)은 상자 0이 649 픽셀이고 나머지는 같다.

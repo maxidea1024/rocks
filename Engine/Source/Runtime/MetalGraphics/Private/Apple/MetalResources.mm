@@ -768,6 +768,8 @@ Result<PipelineHandle> MetalDevice::CreatePipeline(const PipelineDesc& desc) noe
     record.sizeIndex[1] = SizeIndexOf(pixel->Layout());
     record.primitive = PrimitiveOf(desc.topology);
     record.cull = CullOf(desc.raster.cullMode);
+    record.fill = desc.raster.fillMode == FillMode::Wireframe ? MTLTriangleFillModeLines
+                                                              : MTLTriangleFillModeFill;
     record.depthBias = static_cast<float>(desc.raster.depthBias);
     record.depthBiasSlope = desc.raster.depthBiasSlope;
     record.depthBiasClamp = desc.raster.depthBiasClamp;

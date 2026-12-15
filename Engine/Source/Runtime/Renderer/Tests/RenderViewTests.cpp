@@ -2,6 +2,7 @@
 
 #include "../../../../Shaders/Shared/SubsurfaceProfileLayout.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Matrix4.h>
@@ -1001,13 +1002,15 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         bool lit;
         // 직접광(42.5b절 RN6b — Reflections만 거짓, 조명 없는 모드도 거짓)이다.
         bool direct;
+        // Wireframe pass(42.5c절 RN6c)다.
+        bool wire;
     };
-    const Row rows[] = {{render::RenderViewMode::Lit, true, true},
-                        {render::RenderViewMode::Unlit, false, false},
-                        {render::RenderViewMode::Wireframe, false, false},
-                        {render::RenderViewMode::DetailLighting, true, true},
-                        {render::RenderViewMode::LightingOnly, true, true},
-                        {render::RenderViewMode::Reflections, true, false}};
+    const Row rows[] = {{render::RenderViewMode::Lit, true, true, false},
+                        {render::RenderViewMode::Unlit, false, false, false},
+                        {render::RenderViewMode::Wireframe, false, false, true},
+                        {render::RenderViewMode::DetailLighting, true, true, false},
+                        {render::RenderViewMode::LightingOnly, true, true, false},
+                        {render::RenderViewMode::Reflections, true, false, false}};
     for (const Row& row : rows) {
         desc.viewMode = row.mode;
         REQUIRE(render::ValidateViewDesc(desc) == nullptr);
@@ -1016,6 +1019,7 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
         CHECK(view.lighting == row.lit);
         CHECK(view.postProcessing == row.lit);
         CHECK(view.directLighting == row.direct);
+        CHECK(view.wireframe == row.wire);
         CHECK(view.post.ambientOcclusionIntensity == (row.lit ? 0.5f : 0.0f));
         CHECK(view.post.screenSpaceReflectionIntensity == (row.lit ? 1.0f : 0.0f));
         CHECK(
@@ -1038,6 +1042,15 @@ TEST(RenderView_ViewModeDerivesLightingAndPost) {
     desc.viewMode = static_cast<render::RenderViewMode>(render::LastRenderViewMode + 1);
     CHECK(render::ValidateViewDesc(desc) != nullptr);
     CHECK(render::MakeRenderView(desc).Error() == ErrorCode::InvalidArgument);
+    // Wireframe 배경(42.5c절 RN6c): view로 옮기고, 음수·유한하지 않은 값은 거부한다.
+    desc.viewMode = render::RenderViewMode::Wireframe;
+    desc.wireframeBackground = LinearColor(0.25f, 0.5f, 1.0f, 1.0f);
+    REQUIRE(render::ValidateViewDesc(desc) == nullptr);
+    CHECK(render::MakeRenderView(desc).Value().wireframeBackground == desc.wireframeBackground);
+    desc.wireframeBackground.g = -0.01f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    desc.wireframeBackground.g = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
 }
 
 // 시험 11(27.4–27.5절 RS4a): 후보 목록은 InstanceIndices와 나란하고 항목마다 (가시 행 번호 |

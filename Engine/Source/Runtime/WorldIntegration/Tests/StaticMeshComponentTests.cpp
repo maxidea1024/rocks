@@ -411,6 +411,32 @@ TEST(MeshComponent_StaticMeshSettersValidate) {
 // 30.3절 Mobility: 게임·Tryout World 초기화 뒤 Static은 SetStaticMesh를 거부(진단과 함께)하고
 // Stationary는 막지 않으며(UE AreDynamicDataChangesAllowed(true)) 다른 setter도 막지 않는다. 편집
 // World와 Movable은 된다.
+// 편집 Wireframe 색(Renderer 42.5c절 RN6c — UE GetWireframeColorForSceneProxy·
+// UStaticMeshComponent::GetWireframeColor): mobility 색, 재정의를 켜야 재정의 색이다.
+TEST(MeshComponent_WireframeColorFollowsUe) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    ObjectHandle actor;
+    const ObjectHandle mesh = fixture.AddMesh(actor);
+    REQUIRE(!mesh.IsNull());
+    CHECK(world.With<StaticMeshComponent>(mesh, [&](StaticMeshComponent& component) noexcept {
+        component.SetMobility(ComponentMobility::Static);
+        CHECK(component.WireframeColorForSceneProxy() == Color(0, 255, 255, 255));
+        component.SetMobility(ComponentMobility::Stationary);
+        CHECK(component.WireframeColorForSceneProxy() == Color(128, 128, 255, 255));
+        component.SetMobility(ComponentMobility::Movable);
+        CHECK(!component.IsSimulatingPhysics());
+        CHECK(component.WireframeColorForSceneProxy() == Color(255, 0, 255, 255));
+        component.SetWireframeColorOverride(Color(1, 2, 3, 255));
+        CHECK(component.WireframeColorForSceneProxy() == Color(255, 0, 255, 255));
+        component.SetOverrideWireframeColor(true);
+        CHECK(component.WireframeColorForSceneProxy() == Color(1, 2, 3, 255));
+    }));
+    REQUIRE(world.Shutdown());
+}
+
 TEST(MeshComponent_SetStaticMeshMobility) {
     for (WorldKind kind : {WorldKind::Game, WorldKind::Tryout, WorldKind::Editor}) {
         // sink는 LogSystem보다 먼저 선언한다(LogSystem이 먼저 소멸해야 한다).

@@ -78,4 +78,45 @@ struct ViewOverrideSceneReadback {
 void CheckViewOverrideScene(const ViewOverrideSceneReadback& run,
                             ViewModeSceneCheck check) noexcept;
 
+// 장면 VW(편집 Wireframe — 42.5c절 RN6c)다. 안개·sky 없이 directional 광원 하나 아래 상자 둘(0
+// M_LitConstant — Wireframe 색 (0, 255, 255), 1 M_Wpo — 위로 20 cm WPO, 색 (255, 0, 255))을 view
+// 셋으로 그린다: Lit(Forward+), Wireframe(Forward+), Wireframe(Deferred). 배경은 기본 검정이다.
+inline constexpr rocks::uint32 WireframeSceneLitForward = 0;
+inline constexpr rocks::uint32 WireframeSceneWireForward = 1;
+inline constexpr rocks::uint32 WireframeSceneWireDeferred = 2;
+inline constexpr rocks::uint32 WireframeSceneViewCount = 3;
+inline constexpr rocks::uint32 WireframeSceneBoxCount = 2;
+
+// run readback이다: view마다 RGBA8 sRGB 행, 상자마다 기대 Wireframe byte와 CPU 투영 화면
+// 경계(꼭짓점 여덟 — 상자 1은 WPO 위치, 경계는 포함 픽셀), 상자 1의 WPO가 위쪽 경계를 옮기는 픽셀
+// 수다. wireframeFill이 거짓이면(장치 능력 없음) Wireframe view는 Lit으로 그려진다.
+struct WireframeSceneReadback {
+    explicit WireframeSceneReadback(rocks::Allocator& allocator) noexcept
+        : images{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+                 rocks::Array<rocks::uint8>(allocator)} {
+    }
+
+    bool present = false;
+    bool wireframeFill = false;
+    rocks::IntVec2 size;
+    rocks::int32 expectedColor[WireframeSceneBoxCount][3] = {};
+    rocks::IntVec2 boundsMin[WireframeSceneBoxCount];
+    rocks::IntVec2 boundsMax[WireframeSceneBoxCount];
+    rocks::int32 wpoShiftPixels = 0;
+    rocks::Array<rocks::uint8> images[WireframeSceneViewCount];
+};
+
+// sRGB 8bit Wireframe 색 성분의 기대 표시 byte다: round(255·(sRGB 해독 × 0.5^2.2)^(1/2.2)) — UE
+// ApplySelectionIntensity 기본 세기와 gamma만 tone map.
+rocks::int32 WireframeSceneExpectedByte(rocks::uint8 srgb) noexcept;
+
+// 장면 VW 대조다:
+// (a) 두 Wireframe view(Forward+·Deferred)가 byte 같다.
+// (b) Wireframe view의 모든 픽셀이 배경(0)이거나 두 상자 색 중 하나다(±1).
+// (c) 상자마다 색 픽셀이 문턱보다 많고 화면 경계 넓이의 60% 미만이다(면을 채우지 않는다).
+// (d) 상자마다 색 픽셀의 화면 경계가 CPU 투영 경계와 ±2 픽셀이다(상자 1은 WPO 위치 — 머티리얼
+//     Wireframe 경로), 그 WPO 이동은 4 픽셀 이상이다(시험이 경로를 가린다).
+// 장치에 wireframe 채우기가 없으면 Wireframe Forward+ view가 Lit view와 byte 같은지만 본다.
+void CheckWireframeScene(const WireframeSceneReadback& run, ViewModeSceneCheck check) noexcept;
+
 } // namespace sandbox
