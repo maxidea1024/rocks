@@ -17,6 +17,14 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// Sparks compile action 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다): --sparks-compile [<SparksCli 경로>]. 경로를 주면 실제 도구로도 본다
+// (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
+if (args.Length is 1 or 2 && args[0] == "--sparks-compile")
+{
+    await SparksCompileRunnerTests.RunAsync(args.Length == 2 ? args[1] : null);
+    return 0;
+}
+
 // SDK 파일 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--sdk-inventory")
 {
@@ -168,6 +176,7 @@ try
     MetadataLayoutTests.Run();
     PackageMicrophoneTests.Run();
     SdkInventoryTests.Run();
+    await SparksCompileRunnerTests.RunAsync(null);
     TargetDefinitionsTests.Run();
     TestProgramsTests.Run();
     TargetKindRulesTests.Run();
