@@ -35,7 +35,10 @@
 | 편집 데이터가 텍스처 객체(`UTexture2D` 하위 객체), heightmap 텍스처 공유(최대 512) | 정점 배열 원천 + 쿠킹 때 텍스처 배치(TND6) | 원천과 렌더 배치를 나눈다 |
 | 렌더 proxy(`FLandscapeComponentSceneProxy`) | 인스턴스 종류 `Terrain`과 World interface(TND7) | Rocks 렌더러 규칙 |
 | GPU edit layer 병합만(5.7+) | CPU 먼저(TND9) — 식·layer마다 양자화는 같다 | 시험·결정성 |
-| 병합 셰이더가 16 bit 높이·weight를 unorm 두 byte에서 float로 다시 만든다(`(r·256 + g)·255` — 오차 약 1e-3) | 정수 값을 그대로 쓴다(5.3절 2·3) | 같은 입력에 늘 같은 결과. 반올림 경계 ±1e-3 안의 값만 UE GPU와 1 다를 수 있다 |
+| 병합 셰이더가 16 bit 높이·weight를 unorm 두 byte에서 float로 다시 만든다(`(r·256 + g)·255` — 오차 약 1e-3) | 정수 값을 그대로 쓴다(5.3절 2·3, 높이 mip 평균도 — 2.4절 렌더 데이터 규칙 3) | 같은 입력에 늘 같은 결과. 반올림 경계 ±1e-3 안의 값만 UE GPU와 1 다를 수 있다 |
+| heightmap 텍스처는 1×1까지 mip 사슬을 갖지만 병합은 subsection마다 1 texel인 mip까지만 쓴다(그 아래 mip은 0) | 텍스처 mip 수 = log2(S) + 1(2.4절 렌더 데이터 규칙 2) | 쓰지 않는 mip을 두지 않는다 |
+| 편집 중 weightmap channel 재배치가 이력과 `WeightmapUsageMap` 순회 순서를 따른다(`ReallocateWeightmaps` — `L/Private/LandscapeEdit.cpp:7073`) | 묶음 전체를 UE 가져오기 규칙으로 다시 계산(2.4절 렌더 데이터 규칙 6) | 같은 병합 결과에 늘 같은 배치(쿠킹 결정성). 칠 layer 집합이 바뀌면 그 묶음의 weightmap을 다시 올린다 |
+| 쓸 삼각형이 없는 정점의 법선이 `normalize(0)`의 NaN → byte 0·0 | (0, 0, 1) → byte 128·128(5.3절 4) | NaN을 데이터에 두지 않는다. 지형 한 변이 정점 하나이거나 둘레 표본이 모두 없는 정점에서만 생긴다 |
 | 법선 위치가 병합 batch render target 안 좌표(batch 원점에 따라 float 값이 달라질 수 있다) | 지형 전체 정점 좌표(5.3절 4) | 이웃 component 경계 정점과 지역 편집·전체 쿠킹 결과가 bit까지 같다 |
 | `FChange` 사용자 undo | `StructuralStep` 구현(TND10) | Transaction 구조가 다르다 |
 | 편집 전용 충돌 형상으로 붓 trace | 편집 높이 직접 교차(TND14) | 같은 프레임 값 |

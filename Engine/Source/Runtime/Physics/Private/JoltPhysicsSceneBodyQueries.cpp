@@ -120,6 +120,30 @@ private:
     uint32 part_;
 };
 
+// 부분의 단순 역할 원소와 겹침이 하나라도 있는지다(OverlapBodyWithBody — 11.4.2절). 찾으면
+// 끝낸다.
+class AnyCollideCollector final : public JPH::CollideShapeCollector {
+public:
+    explicit AnyCollideCollector(uint32 part) noexcept : part_(part) {
+    }
+
+    void AddHit(const JPH::CollideShapeResult& result) override {
+        ElementTag tag;
+        if (!ContextElementTag(GetContext(), result.mSubShapeID2, tag) ||
+            !AcceptsElement(tag, part_, TargetRole::Simple)) {
+            return;
+        }
+
+        found = true;
+        ForceEarlyOut();
+    }
+
+    bool found = false;
+
+private:
+    uint32 part_;
+};
+
 // 대상 trace의 가장 가까운 hit 하나다(QueryHitRecord로 옮긴다).
 struct TargetHit {
     float fraction = 0.0f;
@@ -565,6 +589,70 @@ Result<bool> JoltPhysicsScene::DistanceToBody(PhysicsBodyHandle body, ObjectHand
 
     out = collector.best;
     return Result<bool>::Success(true);
+}
+
+Result<bool> JoltPhysicsScene::OverlapBodyWithBody(PhysicsBodyHandle placed,
+                                                   ObjectHandle placedPart, const Vec3d& location,
+                                                   const Quatd& rotation, PhysicsBodyHandle target,
+                                                   ObjectHandle targetPart) const noexcept {
+    AssertNotStepping();
+    const BodySlot* placedSlot = FindSlot(placed);
+    const BodySlot* targetSlot = FindSlot(target);
+    if (placedSlot == nullptr || targetSlot == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const usize placedIndex = QueryPartIndex(*placedSlot, placedPart);
+    const usize targetIndex = QueryPartIndex(*targetSlot, targetPart);
+    if (placedIndex == IndexNone || targetIndex == IndexNone) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    auto unit = rotation.TryNormalize();
+    if (!IsFiniteTargetVector(location) || !unit) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    JPH::TransformedShape targetShape;
+    {
+        JPH::BodyLockRead lock(system_.GetBodyLockInterface(), targetSlot->body);
+        if (!lock.Succeeded()) {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
+        }
+
+        targetShape = lock.GetBody().GetTransformedShape();
+    }
+
+    // 놓는 쪽 원소는 부분 컴포넌트 공간 transform 그대로 (location, rotation)에 놓는다(UE
+    // FTransform(Rot, Pos) — 11.4.2절). 받는 쪽은 그 부분의 단순 역할 원소만이다(UE Overlap_Geom
+    // bTraceComplex 거짓). 닿기만 해도 겹침이고 삼각형 뒷면도 본다(ComputePenetration과 같다).
+    const JPH::RVec3 base = ToJoltPosition(location);
+    const JPH::RMat44 pose = JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
+    JPH::CollideShapeSettings settings;
+    settings.mMaxSeparationDistance = 0.0f;
+    settings.mBackFaceMode = JPH::EBackFaceMode::CollideWithBackFaces;
+    const auto targetNumber = static_cast<uint32>(targetIndex);
+    const TargetElementFilter filter(targetNumber, TargetRole::Simple);
+    for (const ElementShape& element : placedSlot->elementShapes) {
+        // UE는 볼록이 아닌 형상을 건너뛴다(삼각형 메시 — 원소 질의 역할은 보지 않는다).
+        if (element.part != placedIndex || element.kind == BodyGeometryKind::TriangleMesh) {
+            continue;
+        }
+
+        // 형상 참조를 먼저 복사한다(OverlapBody와 같다).
+        const JPH::RefConst<JPH::Shape> shape = element.shape;
+        const JPH::Mat44 local = JPH::Mat44::sRotationTranslation(
+            ToJoltRotation(element.partRotation), ToJoltDisplacement(element.partPosition));
+        AnyCollideCollector collector(targetNumber);
+        targetShape.CollideShape(shape.GetPtr(), JPH::Vec3::sReplicate(1.0f),
+                                 (pose * local).PreTranslated(shape->GetCenterOfMass()), settings,
+                                 base, collector, filter);
+        if (collector.found) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
 }
 
 } // namespace rocks::physics

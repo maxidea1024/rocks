@@ -181,7 +181,8 @@ public:
         return invokers_.Count();
     }
 
-    // actor의 등록 값이다(없으면 null — 반경은 등록이 올린 값). 다음 등록·해제까지 유효하다.
+    // actor의 등록 값이다(없으면 null — 반경은 등록이 올린 값). 다음 navigation 변경(등록·해제·
+    // 사라진 Actor를 지우는 갱신·OnWorldEndPlay) 또는 Tick까지 유효하다.
     const NavInvokerSettings* FindNavigationInvoker(ObjectHandle actor) const noexcept {
         const InvokerEntry* entry = invokers_.Find(actor);
         return entry != nullptr ? &entry->settings : nullptr;

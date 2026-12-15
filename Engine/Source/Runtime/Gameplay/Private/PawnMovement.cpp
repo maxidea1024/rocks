@@ -150,6 +150,20 @@ ObjectHandle Pawn::PathFollowingAgent() const noexcept {
     return found ? found.Value() : ObjectHandle();
 }
 
+bool Pawn::IsBasedOnActor(ObjectHandle other) const noexcept {
+    // UE APawn::IsBasedOnActor(Pawn.cpp:1258): 이동 base의 소유 Actor가 other면 참.
+    const ObjectHandle base = MovementBaseComponent();
+    if (!base.IsNull() && !other.IsNull() && HasWorld()) {
+        auto owner = GetWorld().With<Component>(
+            base, [](Component& component) noexcept { return component.GetOwner(); });
+        if (owner && owner.Value() == other) {
+            return true;
+        }
+    }
+
+    return Actor::IsBasedOnActor(other);
+}
+
 void Pawn::MoveGoalReachTest(ObjectHandle movingActor, const Vec3d& moveOffset, Vec3d& goalOffset,
                              double& goalRadius, double& goalHalfHeight) const noexcept {
     // UE GetMoveGoalReachTest(Pawn.cpp:1203).

@@ -112,6 +112,11 @@ uint8 ReferenceUnorm(float component) noexcept {
 
 // 도우미.
 
+// float == 는 +0과 −0을 같게 보므로 bit로 비교한다.
+bool SameFloatBits(float a, float b) noexcept {
+    return platform::BitCast<uint32>(a) == platform::BitCast<uint32>(b);
+}
+
 struct NormalTestRandom {
     uint32 state = 0x2545F491u;
 
@@ -276,11 +281,12 @@ TEST(TerrainTools_NormalsMatchReference) {
                     expectedY = ReferenceUnorm(normal.y);
                     // float 값도 bit까지 같다.
                     const Vec3 computed = TerrainMerge::ComputeNormal(grid, x, y);
-                    if (computed.x != normal.x || computed.y != normal.y ||
-                        computed.z != normal.z) {
-                        CHECK(computed.x == normal.x);
-                        CHECK(computed.y == normal.y);
-                        CHECK(computed.z == normal.z);
+                    if (!SameFloatBits(computed.x, normal.x) ||
+                        !SameFloatBits(computed.y, normal.y) ||
+                        !SameFloatBits(computed.z, normal.z)) {
+                        CHECK(SameFloatBits(computed.x, normal.x));
+                        CHECK(SameFloatBits(computed.y, normal.y));
+                        CHECK(SameFloatBits(computed.z, normal.z));
                         return;
                     }
                 }
@@ -368,7 +374,7 @@ TEST(TerrainTools_NormalsIndependentOfWindowOrigin) {
             const Vec3 a = TerrainMerge::ComputeNormal(firstGrid, x, y);
             const Vec3 b =
                 TerrainMerge::ComputeNormal(secondGrid, x - SecondOriginX, y - SecondOriginY);
-            CHECK(a.x == b.x && a.y == b.y && a.z == b.z);
+            CHECK(SameFloatBits(a.x, b.x) && SameFloatBits(a.y, b.y) && SameFloatBits(a.z, b.z));
         }
     }
 }
@@ -420,10 +426,22 @@ TEST(TerrainTools_NormalsRejectInvalidArguments) {
     floatInfiniteScale.scale = Vec3d(1.0e39, 100.0, 100.0);
     expectRejected(floatInfiniteScale, 0, 0, 3, 3, 9);
 
-    // 원점에 격자 크기를 더하면 int32를 넘는다.
+    // 원점에 (격자 크기 − 1)을 더하면 int32를 넘는다(3 × 3 격자).
     TerrainNormalGrid farOrigin = grid;
-    farOrigin.originX = NumericLimits<int32>::Max() - 2;
+    farOrigin.originX = NumericLimits<int32>::Max() - 1;
     expectRejected(farOrigin, 0, 0, 3, 3, 9);
+    farOrigin.originX = 0;
+    farOrigin.originY = NumericLimits<int32>::Max() - 1;
+    expectRejected(farOrigin, 0, 0, 3, 3, 9);
+
+    // 마지막 정점이 정확히 int32 최대값이면 받는다.
+    TerrainNormalGrid edgeOrigin = grid;
+    edgeOrigin.originX = NumericLimits<int32>::Max() - 2;
+    edgeOrigin.originY = NumericLimits<int32>::Min();
+    uint8 edgeX[9] = {};
+    uint8 edgeY[9] = {};
+    CHECK(TerrainMerge::ComputeNormals(edgeOrigin, 0, 0, 3, 3, Span<uint8>(edgeX),
+                                       Span<uint8>(edgeY)));
 
     // 음수 scale Z(뒤집힌 지형)는 받는다.
     TerrainNormalGrid flipped = grid;
