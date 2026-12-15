@@ -1,9 +1,10 @@
-#include "PlumeScriptCallTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Hash/Fnv1a.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
+#include <TestSupport/Test.h>
 
 // PU4c2 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.7·6.12.8절): 즉시 상수
 // uniform과 굽기, 즉시 상수 후보 조건, static 즉시 상수 이름, RapidIterationParameter·

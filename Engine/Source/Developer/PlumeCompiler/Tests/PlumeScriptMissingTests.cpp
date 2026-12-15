@@ -1,8 +1,9 @@
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
+#include <TestSupport/Test.h>
 
 // PU4f1b 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.14-Pu4fTests.ko.md): 갱신이
 // 쓰기보다 먼저 읽는 입자 속성(UE BuildMissingDefaults·HandleReadUnknownMissingDefault) — 단일

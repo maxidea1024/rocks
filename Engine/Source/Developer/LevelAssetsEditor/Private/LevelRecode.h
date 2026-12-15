@@ -5,6 +5,7 @@
 #include <Core/Text/StringView.h>
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssets/LevelEntityLookup.h>
 #include <World/EntityRef.h>
 #include <World/LevelStrip.h>
 
@@ -51,23 +52,6 @@ struct LevelRecodeNodeCheck {
     Span<const EntityRef> nodes{};
     Array<uint8>* carried = nullptr;
 };
-
-// level(Registry의 Level)의 본문 Actor 하나와 그 같은 레벨 entityGuid다(FindLevelEntityNode의 표 —
-// BuildLevelEntityTable이 entity 순으로 정렬한다).
-struct LevelEntityActor {
-    Guid entity;
-    ObjectHandle actor;
-};
-
-// level의 본문 Actor(Level::Actors — null 제외) 표를 entityGuid 순으로 out에 만든다(Registry만 본다
-// — World 장부 전·임시 Registry에서도 된다). 오류: 객체 접근 오류, 할당 실패.
-Result<void> BuildLevelEntityTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle level, Array<LevelEntityActor>& out) noexcept;
-
-// table에서 ref.entity의 Actor를 찾고 ref.subPath를 이름마다 FindChild로 내려간다(World::Resolve와
-// 같은 경로 규칙 — 장부 없이). 없으면 null handle이다.
-ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 Span<const LevelEntityActor> table, const EntityRef& ref) noexcept;
 
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked

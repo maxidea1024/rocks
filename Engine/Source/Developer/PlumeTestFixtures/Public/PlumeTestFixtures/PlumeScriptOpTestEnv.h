@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeSchema/PlumeOpTable.h>

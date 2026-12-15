@@ -3,12 +3,14 @@
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Level.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
+#include "LevelComponentRows.h"
 #include "LevelEntityOrder.h"
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
@@ -60,6 +62,9 @@ struct LevelSaveFields {
     // bulk를 옮긴다 — Docs/Design/Navigation 5.6절).
     BulkDataRef navigation{};
     bool navigationExported = false;
+    // componentData 행이다(키 순 — 07-ComponentData.ko.md 7.3절, bulk는 이미 staging했거나 이전
+    // 저장의 것).
+    Span<const LevelComponentData> componentData;
 };
 
 Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -85,6 +90,12 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
         !subobjects.TryAppend(fields.encoded->description.subobjects.View()) ||
         !soft.TryReserve(fields.soft.Size()) || !entities.TryReserve(fields.entities.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    Array<LevelComponentData> componentData(level.componentData.GetAllocator());
+    if (auto copied = level_detail::CopyLevelComponentRows(fields.componentData, componentData);
+        !copied) {
+        return copied;
     }
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -143,6 +154,7 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     level.bodySubobjects = Move(subobjects);
     level.softReferences = Move(soft);
     level.entityLevels = Move(entities);
+    level.componentData = Move(componentData);
 #if ROCKS_WITH_EDITOR_DATA
     level.placementTypes = Move(placementTypes);
 #endif
@@ -164,7 +176,7 @@ class LevelOpenHooks final : public FieldCodecHooks {};
 struct PreparedLevelSave {
     explicit PreparedLevelSave(Allocator& allocator) noexcept
         : encoded(allocator), dependencies(allocator), entities(allocator),
-          placementTypes(allocator) {
+          placementTypes(allocator), previousComponentData(allocator), componentDrafts(allocator) {
     }
 
     // body로 LevelAsset 저장 필드 입력을 만든다.
@@ -184,6 +196,9 @@ struct PreparedLevelSave {
     WorldBodyDependencies dependencies;
     Array<LevelEntityLevel> entities;
     Array<TypeId> placementTypes;
+    // 이전 저장의 componentData 행과 이번 저장 행(07-ComponentData.ko.md 7.3절)이다.
+    Array<LevelComponentData> previousComponentData;
+    Array<level_detail::LevelComponentDraft> componentDrafts;
     LevelSaveResult result;
 };
 
@@ -193,8 +208,8 @@ class LevelCopyFields final : public EditorCopyFields {
 public:
     LevelCopyFields(Allocator& allocator, const LevelSaveFields& fields) noexcept
         : fields_(fields), types_(allocator), subobjects_(allocator), soft_(allocator),
-          entities_(allocator), placementTypes_(allocator), hard_(allocator),
-          editorOnly_(allocator) {
+          entities_(allocator), placementTypes_(allocator), componentData_(allocator),
+          hard_(allocator), editorOnly_(allocator) {
         fields_.previousHard = &hard_;
         fields_.previousEditorOnly = &editorOnly_;
     }
@@ -252,6 +267,14 @@ public:
 
             placementTypes_ = Move(placementTypes);
 #endif
+            Array<LevelComponentData> componentData(level.componentData.GetAllocator());
+            if (auto copied =
+                    level_detail::CopyLevelComponentRows(level.componentData.View(), componentData);
+                !copied) {
+                return copied;
+            }
+
+            componentData_ = Move(componentData);
             types_ = Move(types);
             subobjects_ = Move(subobjects);
             soft_ = Move(soft);
@@ -297,6 +320,7 @@ public:
         level.bodySubobjects = Move(subobjects_);
         level.softReferences = Move(soft_);
         level.entityLevels = Move(entities_);
+        level.componentData = Move(componentData_);
 #if ROCKS_WITH_EDITOR_DATA
         level.placementTypes = Move(placementTypes_);
 #endif
@@ -320,6 +344,7 @@ private:
     Array<SoftObjectRef<>> soft_;
     Array<LevelEntityLevel> entities_;
     Array<Guid> placementTypes_;
+    Array<LevelComponentData> componentData_;
     Array<ObjectHandle> hard_;
     Array<ObjectHandle> editorOnly_;
     BulkDataRef body_{};
@@ -522,6 +547,13 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                           ErrorCode::OutOfMemory, asset);
             }
         }
+
+        // 이전 componentData 행(같은 byte 행은 그 bulk를 이어 쓴다 — 07-ComponentData.ko.md 7.3절).
+        if (auto copied = level_detail::CopyLevelComponentRows(
+                pointer.Value()->componentData.View(), out.previousComponentData);
+            !copied) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
     }
 
     // 1. 안전 지점(06-World 6.3절): 미룬 일이 남았으면 저장하지 않는다(정리 전이면 파괴 대기
@@ -577,6 +609,17 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
         !made) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }
+
+    // 리플렉션 밖 native 편집 데이터 행(07-ComponentData.ko.md 7.3절 저장 1–3). hook 오류면
+    // 저장하지 않는다(staging 전이라 패키지는 dirty가 아니다).
+    if (auto drafted = level_detail::DraftLevelComponentData(
+            allocator, world, level, asset, encoded.nodes.View(), out.previousComponentData.View(),
+            out.componentDrafts);
+        !drafted) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, drafted.Error(), asset);
+    }
+
+    level_detail::WarnExpandedLevelComponentData(world, level, asset);
 
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
     // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
@@ -714,6 +757,53 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     return Result<void>::Success();
 }
 
+// 저장 필드에 쓰지 못했거나 사본에만 쓴 본문·navigation bulk를 뗀다(저장소에 쌓이지 않게 —
+// 07-ComponentData.ko.md 7.3절, Strata 19.9절 8). 떼지 못하면 Error 로그다(되돌릴 길이 없다).
+void UnstageLevelSaveBulk(EditorPackageSet& set, AssetId asset, const BulkDataRef& body,
+                          const LevelSaveFields& fields) noexcept {
+    if (auto removed = set.UnstageBulk(asset, body); !removed) {
+        Log::Error(LogLevelEditing,
+                   "The staged body of level {Level} could not be removed ({Error})", asset.value,
+                   ErrorCodeName(removed.Error()));
+    }
+
+    if (fields.navigationExported && !fields.navigation.IsEmpty()) {
+        if (auto removed = set.UnstageBulk(asset, fields.navigation); !removed) {
+            Log::Error(LogLevelEditing,
+                       "The staged navigation data of level {Level} could not be removed ({Error})",
+                       asset.value, ErrorCodeName(removed.Error()));
+        }
+    }
+}
+
+// 열기의 편입 전 componentData 적용 문맥이다(LevelBodyLoaded user — 07-ComponentData.ko.md 7.3절
+// 열기 2).
+struct LevelOpenComponentRead {
+    Allocator& allocator;
+    World& world;
+    AssetId asset;
+    Span<const level_detail::LevelComponentPending> rows;
+    uint32 skippedNodes = 0;
+    level_detail::LevelComponentMatch match{};
+};
+
+// 편입 전 콜백이다: 행마다 노드를 찾아 native 편집 데이터를 읽는다(등록 hook이 읽은 편집 원천을
+// 본다). 대조 자체가 실패하면 모든 행을 실패로 센다(읽기 전용 — 저장이 데이터를 지우지 않게).
+void ApplyLevelOpenComponentData(void* user, ObjectHandle level) noexcept {
+    LevelOpenComponentRead& read = *static_cast<LevelOpenComponentRead*>(user);
+    ObjectAccessScope scope(read.world.Access());
+    if (auto matched = level_detail::MatchLevelComponentRows(
+            read.allocator, read.world.Objects(), read.world.Access(), level, read.asset, read.rows,
+            read.skippedNodes, read.match, nullptr);
+        !matched) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} component data could not be matched to its objects ({Error}); "
+                     "the level opens read-only",
+                     read.asset.value, ErrorCodeName(matched.Error()));
+        read.match.failed = static_cast<uint32>(read.rows.Size());
+    }
+}
+
 } // namespace
 
 Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
@@ -732,9 +822,24 @@ Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
     }
 
+    Array<LevelComponentData> componentData(allocator);
+    Array<BulkDataRef> stagedRows(allocator);
+    if (auto staged = level_detail::StageLevelComponentData(set, asset, prepared.componentDrafts,
+                                                            componentData, stagedRows);
+        !staged) {
+        (void)set.UnstageBulk(asset, body.Value());
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, staged.Error(), asset);
+    }
+
     LevelSaveFields fields = prepared.Fields(body.Value());
+    fields.componentData = componentData.View();
     StageLevelNavigation(allocator, set, world, level, asset, false, fields);
+    // 쓰기가 실패하면 필드는 그대로이므로(WriteLevelSaveFields는 모두 쓰거나 아무것도 쓰지 않는다)
+    // 이번에 둔 bulk를 모두 뗀다. 저장(Save) 실패 뒤에는 필드가 이 bulk를 가리키므로 두고, 다음
+    // 저장이 같은 byte의 행을 이어 쓴다.
     if (auto written = set.WriteSaveFields(asset, &WriteLevelSaveFields, &fields); !written) {
+        level_detail::UnstageLevelComponentData(set, asset, stagedRows.View());
+        UnstageLevelSaveBulk(set, asset, body.Value(), fields);
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, written.Error(), asset);
     }
 
@@ -765,26 +870,25 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, body.Error(), asset);
     }
 
+    Array<LevelComponentData> componentData(allocator);
+    Array<BulkDataRef> stagedRows(allocator);
+    if (auto staged = level_detail::StageLevelComponentData(set, asset, prepared.componentDrafts,
+                                                            componentData, stagedRows);
+        !staged) {
+        (void)set.UnstageBulk(asset, body.Value());
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, staged.Error(), asset);
+    }
+
     LevelSaveFields saveFields = prepared.Fields(body.Value());
+    saveFields.componentData = componentData.View();
     StageLevelNavigation(allocator, set, world, level, asset, true, saveFields);
     LevelCopyFields fields(allocator, saveFields);
     const Result<void> written = set.WriteCopy(asset, absolutePath, &fields, nullptr, failure);
+    // 이 사본을 위해 새로 둔 행 bulk도 뗀다(07-ComponentData.ko.md 7.3절 — 이어 쓴 이전 행은
+    // 그대로).
+    level_detail::UnstageLevelComponentData(set, asset, stagedRows.View());
     // 본문·navigation bulk는 사본에만 있다 — 떼어 자동 저장마다 메모리가 쌓이지 않게 한다.
-    if (auto removed = set.UnstageBulk(asset, body.Value()); !removed) {
-        Log::Error(LogLevelEditing,
-                   "The staged body of level {Level} could not be removed after its copy was "
-                   "written ({Error})",
-                   asset.value, ErrorCodeName(removed.Error()));
-    }
-
-    if (saveFields.navigationExported && !saveFields.navigation.IsEmpty()) {
-        if (auto removed = set.UnstageBulk(asset, saveFields.navigation); !removed) {
-            Log::Error(LogLevelEditing,
-                       "The staged navigation data of level {Level} could not be removed after "
-                       "its copy was written ({Error})",
-                       asset.value, ErrorCodeName(removed.Error()));
-        }
-    }
+    UnstageLevelSaveBulk(set, asset, body.Value(), saveFields);
 
     if (!written) {
         return Result<Out>::Failure(written.Error());
@@ -814,6 +918,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     uint64 rawBytes = 0;
     Array<WorldBodyType> types(allocator);
     Array<WorldBodySubobject> subobjects(allocator);
+    Array<LevelComponentData> componentRows(allocator);
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, representative.Value());
         if (!borrowed) {
@@ -837,6 +942,18 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                       asset);
         }
+
+        if (auto copied = level_detail::CopyLevelComponentRows(
+                pointer.Value()->componentData.View(), componentRows);
+            !copied) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
+    }
+
+    // 행 표 형식(07-ComponentData.ko.md 7.2절 — 키 순·중복·상한)이 깨졌으면 패키지 손상이다.
+    if (auto checked = CheckLevelComponentDataTable(componentRows.View(), asset); !checked) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::CorruptPackage, checked.Error(),
+                                  asset);
     }
 
     const EditorPackageInfo* info = set.Find(asset);
@@ -855,6 +972,15 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     if (!bytes) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::CorruptPackage, bytes.Error(),
                                   asset);
+    }
+
+    // componentData 행 byte를 편입 전에 모두 읽는다(편입 뒤에는 info를 쓰지 않는다 — 7.3절 열기 1).
+    // 행 하나의 읽기 실패는 대조가 Warning과 실패 수로 알린다.
+    Array<level_detail::LevelComponentPending> componentPending(allocator);
+    if (auto read = level_detail::ReadLevelComponentRows(*info->store, componentRows.View(),
+                                                         componentPending);
+        !read) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, read.Error(), asset);
     }
 
     // 해석(Editor 구성 — 미해결 이벤트 바인딩 보존, 모르는 타입 건너뛰기 — 2.5절 LP9).
@@ -881,7 +1007,11 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
     adopt.levelAsset = asset;
-    auto adopted = AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt));
+    LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
+                                         stage.Value()->SkippedNodes()};
+    auto adopted =
+        AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt), LevelBodyAdoptChecks{},
+                       LevelBodyLoaded{&ApplyLevelOpenComponentData, &componentRead});
     if (!adopted) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, adopted.Error(), asset);
     }
@@ -894,6 +1024,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
     result.orphanedReferences = adopted.Value().orphanedReferences;
+    result.failedComponentData = componentRead.match.failed;
     // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
     // 펼치지 못한 배치만으로는 아니다: 배치 hook 계약상 저장 sync가 그 원소를 원래 byte 그대로 다시
     // 내거나 저장을 거부하고(hook이 통째로 실패하면 World가 저장 sync를 거부한다), hook·sync가 없는
@@ -912,15 +1043,17 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.unkeptPlacements = unkept.Value();
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
                       result.droppedEntries != 0 || result.failedActors != 0 ||
-                      result.unkeptPlacements != 0 || orphanedByFailedPlacement;
+                      result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
+                      orphanedByFailedPlacement;
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
                      "dropped, {Failed} actors failed, {FailedPlacements} placements failed with "
-                     "{Orphaned} orphaned references, {Unkept} placements not kept); saving would "
-                     "lose data",
+                     "{Orphaned} orphaned references, {Unkept} placements not kept, "
+                     "{FailedData} component data rows not applied); saving would lose data",
                      asset.value, result.skippedObjects, result.droppedEntries, result.failedActors,
-                     result.failedPlacements, result.orphanedReferences, result.unkeptPlacements);
+                     result.failedPlacements, result.orphanedReferences, result.unkeptPlacements,
+                     result.failedComponentData);
         if (auto marked = set.MarkReadOnly(asset); !marked) {
             return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
         }

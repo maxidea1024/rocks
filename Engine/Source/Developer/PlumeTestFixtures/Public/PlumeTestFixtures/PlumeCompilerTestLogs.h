@@ -4,7 +4,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
 
-#include "PlumeCompilerLogCapture.h"
+#include <PlumeTestFixtures/PlumeCompilerLogCapture.h>
 
 // 시험 동안 Manual LogSystem에 PlumeCompilerLogCapture를 붙인다(앞 시험이 남긴 알림은 버리는
 // 설치로 비운다). 사용 예는 PlumeCompilerLogCapture.h.

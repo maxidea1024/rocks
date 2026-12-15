@@ -1,4 +1,5 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
+#include <TestSupport/Test.h>
 
 // 단계 스크립트 컴파일 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4·6.12.6절):
 // 그래프 → IR → VM 실행 값, 데이터셋 layout 순서, 남김 mask, uniform 재사용, 요청 오류, IR golden.
