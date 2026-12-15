@@ -57,7 +57,7 @@ struct ROCKS_TEXTLAYOUT_API ParagraphMetrics {
 //
 // width는 줄 끝 공백까지 모두 든 그리기 폭이다(UE FLineView::Size.X). justifyWidth는 정렬·넘침
 // 판정이 쓰는 폭이다: 줄바꿈 폭에서 나뉜 줄(soft line)은 줄 끝 공백을 뺀 폭, 강제 줄바꿈 앞 줄과
-// 마지막 줄은 width다(UE FLineView::JustificationWidth — TextLayout.cpp 770–773행, 명시한 끝 공백은
+// 마지막 줄은 width다(UE FLineView::JustificationWidth — TextLayout.cpp 766–773행, 명시한 끝 공백은
 // 보이는 글자다). hangingCount는 soft line 끝에 걸친 공백 클러스터 수다(문단 방향의 시각 끝에
 // 놓인다 — UAX #9 L1: LTR 문단이면 오른쪽, RTL 문단이면 왼쪽).
 struct TextLine {
@@ -103,6 +103,9 @@ public:
     // 가장 긴 줄의 그리기 폭(줄 끝 공백 모두) + 좌우 여백이다(UE GetSize().X = DrawWidth — 편집기
     // 스크롤 내용 폭).
     float DrawWidth() const noexcept;
+    // 줄마다 정렬 폭(`TextLine::justifyWidth` — soft line 끝에 걸친 공백은 뺀다)의 최대 + 좌우
+    // 여백이다. 보이는 글자가 가로로 잘렸는지 볼 때 쓴다(걸친 공백만 넘친 줄은 잘린 것이 아니다).
+    float VisibleWidth() const noexcept;
     Span<const TextLine> Lines() const noexcept;
     Span<const VisualCluster> VisualClusters() const noexcept;
 
@@ -119,6 +122,7 @@ private:
     Array<VisualCluster> visual_;
     Vec2 size_{};
     float drawWidth_ = 0;
+    float visibleWidth_ = 0;
     bool rightToLeft_ = false;
 };
 

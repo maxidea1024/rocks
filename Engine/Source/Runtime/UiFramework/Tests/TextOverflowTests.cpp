@@ -24,8 +24,7 @@ struct OverflowBench {
     SharedPtr<TextLabel> marker;
     PaintList paint{allocator};
 
-    // rightToLeft면 모든 클러스터가 RTL(bidi 1)인 단락이다.
-    bool Build(TextOverflow overflow, bool rightToLeft = false) noexcept {
+    bool MakeMarker() noexcept {
         auto made = SharedPtr<TextLabel>::TryMake(allocator, allocator);
         if (!made) {
             return false;
@@ -34,7 +33,46 @@ struct OverflowBench {
         marker = Move(made.Value());
         const text::TextCluster dot[] = {{.byteEnd = 3, .advance = Advance}};
         const LabelGlyph dots[] = {{0, {{}, {Advance, 8}, {MarkerResource, 1}, {{}, {1, 1}}}}};
-        if (!marker->SetShapedText("\xE2\x80\xA6", dot, dots, LineHeight, false)) {
+        return static_cast<bool>(
+            marker->SetShapedText("\xE2\x80\xA6", dot, dots, LineHeight, false));
+    }
+
+    // text(LetterCount byte 이하)를 지정 폭 wrap에서 나눈다(배치 폭과 관계없이). 공백은 줄 끝에 걸치는
+    // 클러스터(whitespace·뒤 줄바꿈 기회)다. rightToLeft면 모든 클러스터가 RTL(bidi 1)인 단락이다.
+    bool BuildSpaced(StringView text, float wrap, TextOverflow overflow,
+                     bool rightToLeft) noexcept {
+        if (text.ByteCount() > LetterCount || !MakeMarker()) {
+            return false;
+        }
+
+        text::TextCluster clusters[LetterCount];
+        LabelGlyph glyphs[LetterCount];
+        const uint8 level = rightToLeft ? 1 : 0;
+        for (usize i = 0; i < text.ByteCount(); ++i) {
+            const bool space = text.Data()[i] == ' ';
+            clusters[i] = {.byteEnd = i + 1,
+                           .advance = Advance,
+                           .bidiLevel = level,
+                           .breakAfter = space,
+                           .whitespace = space};
+            glyphs[i] = {i,
+                         {{},
+                          {Advance, 8},
+                          {static_cast<uint32>(FirstLetterResource + i), 1},
+                          {{}, {1, 1}}}};
+        }
+
+        label.SetEllipsisMarker(marker);
+        label.SetOverflow(overflow);
+        const Span<const text::TextCluster> shaped(clusters, text.ByteCount());
+        const Span<const LabelGlyph> drawn(glyphs, text.ByteCount());
+        return label.SetShapedText(text, shaped, drawn, LineHeight, rightToLeft) &&
+               label.SetLayoutOptions(wrap, text::TextAlignment::Left, false);
+    }
+
+    // rightToLeft면 모든 클러스터가 RTL(bidi 1)인 단락이다.
+    bool Build(TextOverflow overflow, bool rightToLeft = false) noexcept {
+        if (!MakeMarker()) {
             return false;
         }
 
@@ -161,6 +199,66 @@ TEST(UiFramework_TextOverflowRightToLeftUsesVisualOrder) {
     REQUIRE(start.Paint({50, LineHeight}));
     REQUIRE(start.BoxCount() == 5);
     CHECK(start.LetterX(9) == 0 && start.LetterX(6) == 30 && start.MarkerX() == 40);
+}
+
+// soft line 끝에 걸친 공백만 폭을 넘으면 잘린 것이 아니다(UI 툴킷 49.3절 — 숨은 글자가 없어 표지·
+// 전체 글자 툴팁을 두지 않는다).
+TEST(UiFramework_TextOverflowHangingWhitespaceIsNotTruncation) {
+    OverflowBench bench;
+    // "ABCD  " | "EF": 첫 줄 그린 폭 60, 정렬 폭 40.
+    REQUIRE(bench.BuildSpaced("ABCD  EF", 40, TextOverflow::End, false));
+    REQUIRE(bench.Paint({40, LineHeight * 2}));
+    CHECK(bench.label.Layout().DesiredSize().x > 40);
+    CHECK(bench.label.Layout().VisibleWidth() == 40);
+    CHECK(!bench.label.IsTruncated());
+    CHECK(bench.MarkerX() == -1 && bench.BoxCount() == 8);
+}
+
+// 넓은 soft line을 자를 때 걸친 공백은 남기지 않는다(LTR은 시각 오른쪽 끝).
+TEST(UiFramework_TextOverflowStartCutSkipsHangingWhitespace) {
+    OverflowBench bench;
+    // "ABCDEF  " | "GH"를 폭 40에: 첫 줄 정렬 폭 60이 넘친다. Start는 끝 D–F를 남긴다.
+    REQUIRE(bench.BuildSpaced("ABCDEF  GH", 60, TextOverflow::Start, false));
+    REQUIRE(bench.Paint({40, LineHeight * 2}));
+    CHECK(bench.MarkerX() == 0);
+    CHECK(bench.LetterX(3) == 10 && bench.LetterX(5) == 30 && bench.LetterX(2) == -1);
+    CHECK(bench.LetterX(6) == -1 && bench.LetterX(7) == -1);
+}
+
+// RTL 문단의 걸친 공백은 시각 왼쪽 끝이다. 자르기는 그 공백을 건너뛴 클러스터에서 고른다.
+TEST(UiFramework_TextOverflowRightToLeftCutSkipsHangingWhitespace) {
+    // 시각 순서: 공백 둘, F E D C B A. Start는 논리 끝(시각 왼쪽) F–D를 남기고 표지는 오른쪽이다.
+    OverflowBench start;
+    REQUIRE(start.BuildSpaced("ABCDEF  GH", 60, TextOverflow::Start, true));
+    REQUIRE(start.Paint({40, LineHeight * 2}));
+    CHECK(start.LetterX(5) == 0 && start.LetterX(3) == 20 && start.MarkerX() == 30);
+    CHECK(start.LetterX(2) == -1 && start.LetterX(6) == -1 && start.LetterX(7) == -1);
+    // End는 논리 앞(시각 오른쪽) C–A를 남기고 표지는 왼쪽이다.
+    OverflowBench end;
+    REQUIRE(end.BuildSpaced("ABCDEF  GH", 60, TextOverflow::End, true));
+    REQUIRE(end.Paint({40, LineHeight * 2}));
+    CHECK(end.MarkerX() == 0);
+    CHECK(end.LetterX(2) == 10 && end.LetterX(0) == 30 && end.LetterX(3) == -1);
+    CHECK(end.LetterX(6) == -1 && end.LetterX(7) == -1);
+    // 높이가 넘친 마지막 줄(RTL soft line)도 공백을 건너뛰고 논리 앞을 남긴다.
+    OverflowBench hidden;
+    REQUIRE(hidden.BuildSpaced("ABCD  EF", 40, TextOverflow::MultiLineEnd, true));
+    REQUIRE(hidden.Paint({40, LineHeight}));
+    CHECK(hidden.MarkerX() == 0);
+    CHECK(hidden.LetterX(2) == 10 && hidden.LetterX(0) == 30 && hidden.LetterX(3) == -1);
+    CHECK(hidden.LetterX(4) == -1 && hidden.LetterX(5) == -1);
+}
+
+// 걸친 공백뿐인 soft line이 높이로 잘리면 표지만 남는다.
+TEST(UiFramework_TextOverflowHangingOnlyLineKeepsTheMarker) {
+    OverflowBench bench;
+    // "    " | "ABCDE": 첫 줄은 공백 넷이 모두 걸친다(정렬 폭 0).
+    REQUIRE(bench.BuildSpaced("    ABCDE", 40, TextOverflow::MultiLineEnd, false));
+    REQUIRE(bench.Paint({40, LineHeight}));
+    REQUIRE(bench.label.Layout().Lines().Size() >= 2);
+    CHECK(bench.label.Layout().Lines()[0].hangingCount == 4);
+    CHECK(bench.label.IsTruncated());
+    CHECK(bench.BoxCount() == 1 && bench.MarkerX() == 0);
 }
 
 TEST(UiFramework_TextOverflowSkipsLineWhenMarkerDoesNotFit) {

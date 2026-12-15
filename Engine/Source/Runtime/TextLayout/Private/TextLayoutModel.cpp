@@ -84,6 +84,8 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     float widest = 0;
     // 줄마다 "끝 공백을 뺀 폭 + 첫 끝 공백"의 최대다(UE WrappedWidth — TextLayout.cpp 475행).
     double wrappedWidest = 0;
+    // 줄마다 정렬 폭(soft line은 끝 공백을 뺀 폭)의 최대다(가로 잘림 판정 — VisibleWidth).
+    double justifiedWidest = 0;
     usize begin = 0;
     for (;;) {
         usize end = begin;
@@ -129,6 +131,7 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
         // 원하는 크기용 폭은 내용 + 첫 끝 공백이다(UE WrappedLineWidth — 753–757행).
         const double wrapped = trailing < end ? content + clusters[trailing].advance : width;
         wrappedWidest = math::Max(wrappedWidest, wrapped);
+        justifiedWidest = math::Max(justifiedWidest, justify);
         const float measured = static_cast<float>(width);
         widest = math::Max(widest, measured);
         const usize first = visual.Size();
@@ -270,12 +273,17 @@ Result<void> TextLayoutModel::Layout(Span<const TextCluster> clusters, float wra
     visual_ = Move(visual);
     size_ = {static_cast<float>(width), static_cast<float>(height)};
     drawWidth_ = static_cast<float>(drawWidth);
+    visibleWidth_ = static_cast<float>(horizontal + justifiedWidest);
     rightToLeft_ = rightToLeft;
     return Result<void>::Success();
 }
 
 Vec2 TextLayoutModel::DesiredSize() const noexcept {
     return size_;
+}
+
+float TextLayoutModel::VisibleWidth() const noexcept {
+    return visibleWidth_;
 }
 
 float TextLayoutModel::DrawWidth() const noexcept {

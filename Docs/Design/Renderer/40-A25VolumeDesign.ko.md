@@ -381,7 +381,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 장면 LF 볼륨 안개 run은 시간 재투영을 끈 한 프레임이다. A 표본 픽셀은 froxel 중심 바로 옆(55, 135)이고, CPU는 적용 셰이더 xy 삼선형처럼 이웃 froxel 넷의 중심 광선 열을 섞는다(허용 오차 5% — 장면 Y와 같다). 볼륨에서 먼 픽셀은 tile과 이웃 tile 여덟이 모두 비어 있는 것만 본다.
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 볼륨 주입 A 픽셀 0.2068(CPU 0.2071), 주입 끔 0.2094(CPU 0.2098), 지역 안개 없는 run 0.0954, 볼륨에서 먼 픽셀 15360개가 지역 안개 없는 run과 같음. 기존 장면 LF 값은 그대로다.
 
-#### 40.5g LS1 세부(개정 408)
+#### 40.5g LS1 세부(개정 408, 구현 기록 개정 409)
 
 근거(UE 5.8): R/LightShaftRendering.cpp:18–75(CVar), :77–123(화면 위치·켜는 조건), :143–188(`GetLightShaftParameters`), :300–412(다운샘플·TAA·방사 흐림·설정 pass), :414–506(가림), :508–660(bloom), S/LightShaftShader.usf(전체), S/HeightFogPixelShader.usf:186–189(가림 적용), R/DeferredShadingRenderer.cpp:3722–3731·4092–4096(프레임 위치), E/Classes/Components/DirectionalLightComponent.h:28–49·E/Private/Components/DirectionalLightComponent.cpp:431–442·1033–1034(가림 속성·광원 위치), E/Classes/Components/LightComponent.h:245–265·E/Private/Components/LightComponent.cpp:492–495(bloom 속성).
 
@@ -420,5 +420,14 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
     - (3) bloom 켬: 더해진 색(bloom run − 끔 run)이 CPU 참조(끔 run 장면 색 readback으로 pass 셋)와 같다.
     - (4) 광원이 카메라 뒤인 run과 `render.light_shaft.quality` 0 run은 (1)과 같다.
     - (5) Unlit 보기 모드 run은 가림·bloom이 없다.
+- **구현 기록(개정 409 — LS1a push 4f53a9f83, LS1b push e4863f756).**
+  - LS1a: 광원 속성(LightComponent bloom 다섯·DirectionalLightComponent 가림 넷 — stable ID 등록), `RenderLightDesc`, 광원 읽기, CVar 다섯, CPU 참조(`Renderer/LightShaft.h`)와 단위 시험이다.
+  - **렌더 데이터 정정.** `RenderLightDesc`에는 덮어쓰기 방향만 둔다(`lightShaftOverrideToLight` — 0 벡터면 없음). 광원 회전은 `RenderLightTransform`이 direction만 바꾸므로, 광원 방향을 복사해 두면 회전 뒤 값이 낡는다. 렌더러가 `LightShaftToLight`로 매번 고른다.
+  - **setter.** Rocks 규칙대로 범위 밖 값은 거부한다(UE `Set*`는 편집 범위만 둔다). 가림 깊이 범위는 0 이하도 거부한다(셰이더가 역수를 쓴다).
+  - **형식 정정.** 결과 텍스처는 RG11B10Ufloat 대신 RGBA16Float다. GL ES는 RG11B10 렌더 타깃을 보장하지 않는다(형식 넷이 같은 형식을 쓴다).
+  - **표본.** 다운샘플 pass는 장면 깊이·색을 Load(점 표본)로 읽는다(UE 점 샘플러와 같다). 흐림·마무리·적용은 bilinear clamp다. 안개 pass는 가림 텍스처 크기를 `GetDimensions`로 읽어 view UV를 반 texel 안쪽으로 자른다(상수를 더 두지 않는다).
+  - 셰이더는 `Lighting/LightShaft.rsf`의 PS 다섯이다(엔진 타입 LightShaftDownsampleOcclusion·DownsampleBloom·Blur·FinishOcclusion·ApplyPixel, draw 상수 `LightShaftConstants` 112 byte). 그래프 쪽은 `Renderer/LightShaftGpu.h`다. capture view(sky·반사)는 가림·bloom을 그리지 않는다. bloom은 MSAA 색 resolve 뒤 1표본 장면 색에 더한다.
+  - 장면 LS(`MaterialSceneLightShaft`)는 run 여섯이다: 끔, 가림, bloom, 덮어쓰기 카메라 뒤, 설정 끔, Unlit. CPU 참조는 상자 해석 깊이(하늘은 무한)와 끔 run 장면 색으로 pass를 돌리고, 하늘 픽셀 전체(가림)·모든 픽셀(bloom)을 대조한다(허용 불일치 1%).
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 LS 하늘 픽셀 63220개 — 가림 불일치 0(가장 어두운 가림 0.0737), bloom 불일치 0(최대 가산 0.0147), 덮어쓰기 카메라 뒤·설정 끔 run은 끔 run과 byte 같음.
 
 (그 뒤 단계는 구현 전에 덧붙인다.)

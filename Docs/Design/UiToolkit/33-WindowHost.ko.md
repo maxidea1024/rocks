@@ -140,6 +140,7 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 3. **구성**(`ToolFontSet`):
    - 대체 typeface: NanumGothic → DroidSansFallback(UE와 같다).
    - 보조 typeface: 한글 NanumGothic(그대로 — culture 없이 늘 쓴다. UE는 에디터 `ko`에서만 쓰지만 도구는 문화권과 관계없이 나눔고딕으로 그린다. 게임 runtime 한국어 보조는 4.2절대로 엔진 기본 글꼴 에셋 때 정한다), 아랍어 Noto Naskh(그대로), 새로 박스 그리기 U+2500–257F·블록 요소 U+2580–259F·반각/전각 U+FF00–FFEF에 DroidSansFallback(UE 129–136행).
+   - (UI 툴킷 49장 UO2c) 한글 보조는 UE 에디터 `ko` 보조와 같은 typeface 10개 배치로 NanumGothic Regular·Bold·ExtraBold를 쓰고, 보조 순서는 UE처럼 명시 대체 → 아랍 → 한글이다. 아랍 구간에 Arabic Mathematical Alphabetic Symbols를 더한다. 구성은 `ToolFontSet::Layout()`이 표로 낸다.
    - CJK 한자·가나·CJK 기호는 대체 typeface가 받는다. UE `zh-Hans` 보조도 같은 파일이라 결과가 같으므로 따로 보조로 두지 않는다. 일본어 GenEiGothicPro(UE 에디터 `ja`)는 들이지 않는다 — 에디터 전용이고 원본이 크다. 엔진 기본 글꼴 에셋(글꼴 설계 FT3)에서 다시 정한다.
 4. **시험**: UiDemo `--self-test`가 글꼴 준비 직후 `ToolFontSet::Spec()`을 새 backend로 풀어 고른 face의 family와 glyph를 본다(`ToolFontSelfTest.cpp`, 실패 294 — 16.8절). `ToolFontSet` 단위 시험으로 두지 않는 까닭: 텍스트 라이브러리 초기화(ICU 데이터)는 프로세스에 한 번이고 시험 실행기의 다른 글꼴 시험이 자기 버퍼로 먼저 초기화한다 — 이 객체의 버퍼로 초기화하면 수명이 맞지 않는다. '中'·'汉'·'あ'·'ア'은 DroidSansFallback(glyph ≠ 0), '─'·'Ａ'는 보조 DroidSansFallback(Roboto에 있어도 구간이 이긴다), '한'은 NanumGothic, 'A'는 Roboto다.
 5. **갤러리**: Text 탭 Script 묶음에 "Chinese (DroidSansFallback)"·"Japanese kana (DroidSansFallback)"·"Box drawing, fullwidth (DroidSansFallback)" 행을 더한다. push 전에 `--snapshot` 화면을 직접 본다.

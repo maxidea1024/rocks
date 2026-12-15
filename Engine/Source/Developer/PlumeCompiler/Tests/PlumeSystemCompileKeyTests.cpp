@@ -138,13 +138,16 @@ TEST(PlumeCompiler_CompileKeyStable) {
     swapped[1].localSpace = true;
     CHECK(KeySame(base, KeyOf(env, system, swapped)));
 
-    // 즉시 상수 값: uniform 때는 값이 키에 없다.
+    // 즉시 상수 값: uniform 때는 값도 값의 타입(문서가 쓰지 않는 int 포함)도 키에 없다.
     const Array<uint8> one = FloatBytes({KeyValueOne});
     const Array<uint8> two = FloatBytes({KeyValueTwo});
+    const Array<uint8> integer = IntBytes({KeyStaticOne});
     const PlumeCompileConstant valuesOne[] = {{"Constants.A.X", PlumeTypes::Float, one.View()}};
-    const PlumeCompileConstant valuesTwo[] = {{"Constants.A.X", PlumeTypes::Float, two.View()}};
+    const PlumeCompileConstant valuesTwo[] = {{"Constants.A.X", PlumeTypes::Float, two.View()},
+                                              {"Constants.A.Y", PlumeTypes::Int, integer.View()}};
     system.rapidIterationValues = valuesOne;
     const ContentHash rapidOne = KeyOf(env, system, emitters);
+    CHECK(KeySame(base, rapidOne));
     system.rapidIterationValues = valuesTwo;
     CHECK(KeySame(rapidOne, KeyOf(env, system, emitters)));
     system.rapidIterationValues = Span<const PlumeCompileConstant>();
