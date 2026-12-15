@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShellTryoutSettings.h"
+
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
@@ -10,7 +12,6 @@
 
 namespace rocks {
 
-class HostSettings;
 class ModuleLoader;
 class ProjectLayout;
 class TextService;
@@ -35,13 +36,6 @@ class EditorNotifications;
 class ShellAssetSource;
 class ShellLevels;
 
-// Tryout 설정 문맥을 세우는 호스트 함수다(EditorShellArgs::bootTryoutSettings·bootTryoutState —
-// 39장 STD218). boot가 null이면 Tryout 설정 문맥이 없다.
-struct ShellTryoutSettingsBoot {
-    bool (*boot)(HostSettings& settings, void* state) noexcept = nullptr;
-    void* state = nullptr;
-};
-
 // 셸 Tryout 재료다(Docs/Design/RocksStrata 35.13절 — ST10b3, UE PlayLevel.cpp
 // RequestPlaySession·StartQueuedPlaySessionRequest·RequestEndPlayMap). Tryout 세션 하나(ST10d 전)와
 // 엔진 묶음 참조(STD175 — 첫 Play 때 쥐고 소멸 때 놓는다), 주 창 명령 목록(`Strata.PlayWorld`의
@@ -49,10 +43,10 @@ struct ShellTryoutSettingsBoot {
 // 표시만 하고 셸 프레임 갱신의 Tick이 시작·RunFrame·끝을 한다(STD179·STD180 — 셸 프레임 경계).
 // Pause·Resume·Skip은 그 자리에서 한다(35.14절 3).
 //
-// Tryout 설정 문맥(39장 STD218 — ES4b): 호스트 boot 함수가 있으면 Play마다 둘째 HostSettings를
-// 세워 세션과 같이 쥐고 세션 뒤에 놓는다. Tryout Engine 호출은 그 문맥의 명시 묶음 안에서 돌아 셸
-// 스레드의 셸 묶음을 건드리지 않는다. 그 문맥이 있고 에디터 에셋 원천이 돌면 Tryout Engine에
-// EngineAssets를 넣는다(39.3절 4).
+// Tryout 설정 문맥(39장 STD218 — ES4b, ShellTryoutSettings): 호스트 boot 함수가 있으면 Play마다
+// 둘째 HostSettings를 세워 세션과 같이 쥐고 세션 뒤에 놓는다. Tryout Engine 호출은 그 문맥의 lane
+// 묶음 안에서 돌고 끝나면 셸 스레드는 셸 묶음으로 돌아온다. 그 문맥이 있고 에디터 에셋 원천이 돌면
+// Tryout Engine에 EngineAssets를 넣는다(39.3절 4).
 //
 // 사용(셸 RunWindows):
 //   ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings, layout,
@@ -158,9 +152,6 @@ private:
     void StartSession() noexcept;
     // 시작 실패 알림이다(Show Log).
     void NotifyStartFailed(ErrorCode error) noexcept;
-    // Tryout 설정 문맥을 세운다(boot 함수가 없으면 Info 뒤 참 — 문맥 없이 돈다). 실패는 boot 함수가
-    // Error로 남겼고 거짓이다.
-    bool BootTryoutSettings() noexcept;
     // 세션·게임 시작 설명·Tryout 설정 문맥을 이 순서로 놓는다(Engine이 문맥을 빌린다).
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
@@ -178,12 +169,11 @@ private:
     const config::ConfigContext* settings_ = nullptr;
     const ProjectLayout& layout_;
     const ShellAssetSource* assetSource_ = nullptr;
-    ShellTryoutSettingsBoot settingsBoot_{};
     SharedPtr<ui::CommandList> commands_;
     WeakPtr<ui::Application*> app_;
     // 세션의 Tryout 설정 문맥이다(STD218 — Engine이 빌리므로 session_보다 먼저 선언해 나중에
     // 부순다. Play마다 새로 세운다).
-    UniquePtr<HostSettings> tryoutSettings_;
+    ShellTryoutSettings tryoutSettings_;
     // Tryout Engine의 EngineSubsystem 목록 저장소다(EngineAssets — 세션 동안 Engine이 가리킨다).
     EngineSubsystemType engineAssetsSubsystem_{};
     // 세션의 게임 시작 설명이다(35.15절 — GameInstanceClient가 그 문자열을 가리키므로 session_보다
@@ -198,8 +188,6 @@ private:
     bool ticking_ = false;
     bool reentryReported_ = false;
     bool pendingWorkFailing_ = false;
-    // Tryout 설정 문맥 Sync가 실패 중인지다(연속 실패는 처음만 Error).
-    bool settingsSyncFailing_ = false;
 };
 
 } // namespace rocks::editor
