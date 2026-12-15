@@ -92,6 +92,21 @@ ROCKS_CORE_API GeneralCategory GetGeneralCategory(char32_t codePoint) noexcept;
 ROCKS_CORE_API uint8 GetCanonicalCombiningClass(char32_t codePoint) noexcept;
 ROCKS_CORE_API bool IsDefaultIgnorable(char32_t codePoint) noexcept;
 
+// Script 속성(UAX #24, Scripts.txt)의 ISO 15924 code(4 글자)다: 문자가 어느 문자 체계의 것인지 볼
+// 때 쓴다(번역문이 그 언어의 문자 체계인지 — Docs/Design/Localization 7.9절 규칙 14). 공용
+// 글자(숫자·문장 부호·공백)는 "Zyyy"(Common), 결합 부호는 대개 "Zinh"(Inherited), 미할당·
+// surrogate·사용 공간(Co)·noncharacter·0x10FFFF 밖은 "Zzzz"(Unknown)다. Script_Extensions는 보지
+// 않는다. Script 값은 Unicode 안정성 정책 대상이 아니어서 버전을 올리면 바뀔 수 있다. 돌려준 view는
+// 정적 수명이다(4 byte, 끝의 NUL은 보장하지 않는다). 오류는 없다. 예: GetScript(U'가') == "Hang",
+// GetScript(U'A') == "Latn", GetScript(U'あ') == "Hira", GetScript(U'1') == "Zyyy".
+ROCKS_CORE_API StringView GetScript(char32_t codePoint) noexcept;
+
+// code가 GetScript가 돌려줄 수 있는 값(Scripts.txt에 나오는 Script 값의 ISO 15924 code 또는 "Zzzz")
+// 인지다. 대소문자를 구별한다. Kore·Jpan·Latf는 ISO 15924의 묶음·변형 code라서, Hrkt는 Script
+// 값이지만 Scripts.txt의 어느 코드 포인트에도 쓰이지 않아서 거짓이다. 예: IsScriptCode("Latn") 참,
+// IsScriptCode("latn")·IsScriptCode("Kore")·IsScriptCode("") 거짓.
+ROCKS_CORE_API bool IsScriptCode(StringView code) noexcept;
+
 // 단순 case folding 한 글자(없으면 그대로)다.
 ROCKS_CORE_API char32_t SimpleCaseFold(char32_t codePoint) noexcept;
 

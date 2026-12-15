@@ -378,6 +378,115 @@ TEST(Unicode_DefaultIgnorableMatchesDerivedCoreProperties) {
     CHECK(IsDefaultIgnorable(0x3164) && IsDefaultIgnorable(0xFE0F) && !IsDefaultIgnorable('A'));
 }
 
+// Script(LZ4d2a): Scripts.txt의 긴 이름을 PropertyValueAliases.txt `sc` 줄의 짧은 이름으로 바꿔
+// 모든 코드 포인트를 대조한다. 나열되지 않은 코드 포인트는 Zzzz다.
+TEST(Unicode_ScriptMatchesScriptsTxt) {
+    struct Alias {
+        StringView code;
+        StringView name;
+    };
+
+    constexpr uint16 Unlisted = 0xFFFF;
+    SystemAllocator allocator;
+    Array<char> aliasText(allocator);
+    Array<char> scriptText(allocator);
+    REQUIRE(ReadUcd("PropertyValueAliases.txt", aliasText));
+    REQUIRE(ReadUcd("Scripts.txt", scriptText));
+    Array<Alias> aliases(allocator);
+    bool parsed = true;
+    ForEachLine(aliasText, [&](StringView line, StringView) noexcept {
+        if (Field(line, 0) == StringView("sc")) {
+            parsed = parsed && aliases.TryPushBack(Alias{Field(line, 1), Field(line, 2)});
+        }
+    });
+    REQUIRE(parsed);
+    REQUIRE(aliases.Size() > 100);
+
+    Array<uint16> expected(allocator);
+    REQUIRE(expected.TryResize(CodePointLimit));
+    for (uint32 point = 0; point < CodePointLimit; ++point) {
+        expected[point] = Unlisted;
+    }
+
+    usize unknownNames = 0;
+    ForEachLine(scriptText, [&](StringView line, StringView) noexcept {
+        const StringView name = Field(line, 1);
+        uint16 found = Unlisted;
+        for (usize index = 0; index < aliases.Size(); ++index) {
+            if (aliases[index].name == name) {
+                found = static_cast<uint16>(index);
+            }
+        }
+
+        if (found == Unlisted) {
+            ++unknownNames;
+            return;
+        }
+
+        uint32 first = 0;
+        uint32 last = 0;
+        ParseRange(Field(line, 0), first, last);
+        for (uint32 point = first; point <= last; ++point) {
+            expected[point] = found;
+        }
+    });
+    CHECK(unknownNames == 0);
+
+    usize mismatches = 0;
+    for (uint32 point = 0; point < CodePointLimit; ++point) {
+        const StringView want =
+            expected[point] == Unlisted ? StringView("Zzzz") : aliases[expected[point]].code;
+        const StringView got = GetScript(point);
+        if (got != want && mismatches++ < 5) {
+            printf("Script mismatch at U+%04X: %.*s, expected %.*s\n", point,
+                   static_cast<int>(got.ByteCount()), got.Data(),
+                   static_cast<int>(want.ByteCount()), want.Data());
+        }
+
+        // GetScript가 돌려주는 값은 모두 IsScriptCode가 받는다.
+        if (!IsScriptCode(got) && mismatches++ < 5) {
+            printf("IsScriptCode rejects U+%04X's script\n", point);
+        }
+    }
+
+    CHECK(mismatches == 0);
+    CHECK(GetScript(0xAC00) == StringView("Hang"));
+    CHECK(GetScript(0x3042) == StringView("Hira"));
+    CHECK(GetScript(0x30A2) == StringView("Kana"));
+    CHECK(GetScript(0x4E00) == StringView("Hani"));
+    CHECK(GetScript(U'A') == StringView("Latn"));
+    CHECK(GetScript(0x0416) == StringView("Cyrl"));
+    CHECK(GetScript(U'0') == StringView("Zyyy"));
+    CHECK(GetScript(0x30FC) == StringView("Zyyy"));
+    CHECK(GetScript(0x0301) == StringView("Zinh"));
+    CHECK(GetScript(0xD800) == StringView("Zzzz"));
+    CHECK(GetScript(0x110000) == StringView("Zzzz"));
+    CHECK(GetScript(0xFFFFFFFF) == StringView("Zzzz"));
+}
+
+TEST(Unicode_IsScriptCode) {
+    CHECK(IsScriptCode("Latn"));
+    CHECK(IsScriptCode("Zzzz"));
+    CHECK(IsScriptCode("Zyyy"));
+    CHECK(IsScriptCode("Adlm"));
+    CHECK(IsScriptCode("Hang"));
+    // ISO 15924 묶음·변형 code와 Scripts.txt에 쓰이지 않는 값(Hrkt)은 Script 값이 아니다.
+    CHECK(!IsScriptCode("Kore"));
+    CHECK(!IsScriptCode("Jpan"));
+    CHECK(!IsScriptCode("Hrkt"));
+    CHECK(!IsScriptCode("Latf"));
+    CHECK(!IsScriptCode("latn"));
+    CHECK(!IsScriptCode("LATN"));
+    CHECK(!IsScriptCode(""));
+    CHECK(!IsScriptCode("Lat"));
+    CHECK(!IsScriptCode("Latnx"));
+    CHECK(!IsScriptCode("Aaaa"));
+    // 이분 탐색의 두 원소 사이와 오른쪽 끝(마지막 원소 Zyyy 뒤).
+    CHECK(!IsScriptCode("Hanz"));
+    CHECK(!IsScriptCode("Zyyz"));
+    CHECK(!IsScriptCode("Zzzzz"));
+}
+
 TEST(Unicode_CaselessKeyIsIdempotentAndCaseless) {
     SystemAllocator allocator;
     StringBuilder<64> a(allocator);
