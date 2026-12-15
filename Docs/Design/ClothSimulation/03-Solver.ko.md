@@ -50,7 +50,7 @@ Rocks에 들어 있는 Jolt 5.7 SoftBody(`J/Physics/SoftBody/`)와 UE Chaos clot
    - substep 수 = `subdivisionCount`(UE 동적 substep 간격 설정은 0 = 꺼짐이 기본 — Rocks는 고정 substep만, CXD6).
    - 반복 수 = clamp(round(60 × delta × `iterationCount`), 1, `maxIterationCount`)(UE `SolverFrequency` 60, `TimeDependentNumIterations`). delta는 문맥이 자른 값이다(4.3절). 전체 delta로 한 번 계산해 **substep마다 같은 값**을 쓴다(`ChaosClothingSimulationSolver.cpp:2242–2262`). CVar `physics.cloth.disableTimeDependentIterations`(4.5절)를 켜면 `iterationCount` 그대로다.
    - substep마다: skin 위치·collider transform을 (i + 1)/substep 비율로 보간(UE `PreSubstep`), 한 시간 스텝 진행(UE `PBDEvolution::AdvanceOneTimeStep` — 힘 적분 → 예측 위치 → 반복마다 구속 → 충돌 → 속도 갱신·감쇠). 구속 적용 순서는 Chaos 순서 그대로(CX3 세부 절).
-6. 극단 변형 reset(UE CVar 켬일 때만 — 가장자리가 기준 길이의 배수를 넘으면 그 천을 skin pose로 되돌림).
+6. 극단 변형 reset: UE skeletal 경로에서는 동작이 없다. `FPBDExtremeDeformationConstraints::IsEnabled`가 요구하는 속성을 legacy 설정 변환(`ChaosClothingSimulationConfig.cpp`)이 넣지 않아 구속이 생기지 않는다. 그래서 Rocks는 두지 않는다(9.3절 — 개정 16).
 7. 천마다 뒤 갱신: 법선 계산, 결과 쓰기.
 8. 지역 공간 원점 보관.
 
@@ -62,11 +62,11 @@ UE 설정 칸(2.4절)마다 하나씩이다. 모두 map 가중 값(`low`·`high`
 
 | 구속·힘 | 켜짐 조건 | 비고 |
 |---|---|---|
-| 가장자리(edge spring) | `edgeStiffnessWeighted` > 0 | 기준 길이 = 시뮬레이션 메시 기준 pose |
-| 굽힘 | `bendingStiffnessWeighted` > 0 | `useBendingElements`면 굽힘 요소(dihedral — buckling 비율·강성 포함), 아니면 건너 가장자리 spring |
+| 가장자리(edge spring) | `edgeStiffnessWeighted` > 0 | 기준 길이 = 천을 만들 때의 skin pose(solver 공간, 컴포넌트 scale 포함 — 9.1절 CX3b, 개정 16) |
+| 굽힘 | `bendingStiffnessWeighted` > 0(굽힘 요소는 buckling 강성 > 0이어도) | `useBendingElements`면 굽힘 요소(dihedral — buckling 비율·강성, rest angle은 `FlatnessRatio` 방식 — 9.1절 CX3c), 아니면 건너 가장자리 spring |
 | 면적 | `areaStiffnessWeighted` > 0 | |
 | 장거리 부착(tether) | `tetherStiffness` > 0 | 쿠킹 tether(Euclidean 또는 geodesic) × `tetherScale` |
-| 최대 거리 | `MaxDistance` map 있음 | 입자가 skin 위치에서 map 값 × 컴포넌트 `clothMaxDistanceScale` 넘게 못 간다. 값 ≤ 0.1이면 고정 입자(역질량 0) |
+| 최대 거리 | `MaxDistance` map 있음 | 입자가 skin 위치에서 map 값 × 컴포넌트 `clothMaxDistanceScale` 넘게 못 간다. 값 < 0.1이면 고정 입자(역질량 0 — map이 없으면 모두 고정, 9.2.4절) |
 | backstop | `BackstopDistance`·`BackstopRadius` map 있음 | skin 법선 반대편 구 밖으로 밀어 냄. `useLegacyBackstop`이면 옛 거리 기준(UE 설명 그대로) |
 | anim drive | `animDriveStiffness` > 0 | skin 위치로 당김·감쇠. interactor `SetAnimDriveSpringStiffness` |
 | 압력 | `pressure` ≠ 0 | |
