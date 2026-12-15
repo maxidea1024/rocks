@@ -1,4 +1,10 @@
+#include "UiRenderTestBench.h"
+
 #include <TestSupport/Test.h>
+#include <UiCore/DrawBatch.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
+#include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiDistanceFieldConstants.h>
 #include <UiRender/UiShaderTypes.h>
 
@@ -71,6 +77,79 @@ TEST(UiRender_DistanceFieldShaderTypesAreRegistered) {
     CHECK(sdf->stage == shader::ShaderStagePixel && msdf->stage == shader::ShaderStagePixel);
     CHECK(sdf->entryPoint == StringView("UiSdfTextPixel"));
     CHECK(msdf->entryPoint == StringView("UiMsdfTextPixel"));
+}
+
+// 한 채널 거리장은 비트맵 글리프와 같은 R8 Mask 페이지에 있다. 렌더러는 읽기 방식이 아니라 명령의
+// 거리장 모드로 거리장 셰이더를 고른다: 거리장 명령만 거리장 상수(48 byte)를 묶는다.
+TEST(UiRender_DistanceFieldCommandsPickTheDistanceFieldPipeline) {
+    testing::LaneBench bench;
+    testing::UiShaderRegistry types(bench.allocator);
+    REQUIRE(types.ready);
+    render::testing::RegistryShaderSet shaders(bench.allocator, bench.device, types.registry,
+                                               &testing::FillUiLayout);
+    REQUIRE(shaders.ready);
+    REQUIRE(bench.Start());
+    REQUIRE(bench.laneRenderer.Open(bench.device, shaders.set, testing::BgraWindow));
+    {
+        LaneUiRenderer renderer(bench.allocator, bench.lane, bench.laneRenderer);
+        // 기록 장치는 OS 창을 보지 않는다(null이 아니기만 하면 된다).
+        int fakeNativeWindow = 0;
+        UiWindowSurfaceDesc windowDesc;
+        windowDesc.nativeWindow = &fakeNativeWindow;
+        windowDesc.width = 32;
+        windowDesc.height = 16;
+        auto surface = renderer.CreateWindowSurface(windowDesc);
+        auto page = renderer.CreateRenderTarget(16, 16, UiTextureSampling::AlphaMask);
+        REQUIRE(surface && page);
+        REQUIRE(bench.Settle());
+
+        // 같은 페이지의 비트맵 글리프 하나, Sdf 글리프 하나, Msdf 글리프 하나다.
+        PaintList list(bench.allocator);
+        PaintBox bitmap{Geometry::Root({4, 4}, {}), {1, 1, 1, 1}, 0};
+        bitmap.resource = page.Value();
+        REQUIRE(list.TryAddBox(bitmap));
+        PaintBox sdf = bitmap;
+        sdf.geometry = Geometry::Root({4, 4}, {1, 0, 0, 1, 8, 0});
+        sdf.distanceField.mode = PaintDistanceFieldMode::Sdf;
+        sdf.distanceField.pixelSpread = distance_field_constants_file::PixelSpread;
+        sdf.distanceField.emSpread = distance_field_constants_file::EmSpread;
+        sdf.distanceField.bias = distance_field_constants_file::Bias;
+        sdf.distanceField.emSize = distance_field_constants_file::EmSize;
+        REQUIRE(list.TryAddBox(sdf));
+        PaintBox msdf = sdf;
+        msdf.geometry = Geometry::Root({4, 4}, {1, 0, 0, 1, 16, 0});
+        msdf.distanceField.mode = PaintDistanceFieldMode::Msdf;
+        msdf.distanceField.multichannel = true;
+        REQUIRE(list.TryAddBox(msdf));
+        DrawBatch batch(bench.allocator);
+        REQUIRE(batch.Build(list));
+        REQUIRE(batch.Commands().Size() == 3);
+        UiDrawBuffer buffer(bench.allocator);
+        REQUIRE(buffer.AddWindow(surface.Value(), 32, 16, {0, 0, 0, 1}, batch));
+        REQUIRE(renderer.DrawWindows(buffer));
+        REQUIRE(bench.Settle());
+        CHECK(bench.device.ValidationErrorCount() == 0);
+
+        usize fieldConstants = 0;
+        usize draws = 0;
+        for (const testing::RecordingDevice::Call& call : bench.device.Calls()) {
+            if (call.op == testing::RecordingDevice::Op::SetDrawConstants &&
+                (call.value >> 32) == UiDistanceFieldConstantBytes) {
+                ++fieldConstants;
+            }
+
+            draws += call.op == testing::RecordingDevice::Op::DrawIndexed ? 1 : 0;
+        }
+
+        CHECK(fieldConstants == 2);
+        CHECK(draws >= 3);
+        renderer.ReleaseTexture(page.Value());
+        REQUIRE(renderer.DestroyWindowSurface(surface.Value()));
+    }
+
+    REQUIRE(bench.Settle());
+    bench.laneRenderer.Close(bench.device);
+    REQUIRE(bench.lane.Shutdown());
 }
 
 } // namespace rocks::ui

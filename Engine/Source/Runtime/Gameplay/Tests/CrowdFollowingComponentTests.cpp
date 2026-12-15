@@ -82,6 +82,12 @@ constexpr double InputMaxSpeed = 200.0;
 constexpr double InputVelocity = 100.0;
 constexpr double Tolerance = 1.0e-6;
 constexpr int SettleFrames = 2;
+// crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
+constexpr float OversizedRadius = 150.0f;
+// 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
+constexpr double FastBlockInterval = 0.05;
+constexpr uint32 BlockSamples = 10;
+constexpr int BlockedFrames = 120;
 constexpr int PauseFrames = 20;
 
 bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
@@ -426,12 +432,22 @@ NavPath FindCrowdPath(World& world, NavigationWorldSubsystem& navigation, const 
     return Move(found.path);
 }
 
-AiRequestId Request(World& world, const Walker& walker, const Vec3d& goal,
-                    NavPath&& path) noexcept {
+AiRequestId Request(World& world, const Walker& walker, const Vec3d& goal, NavPath&& path,
+                    const NavPathQuery* repath = nullptr) noexcept {
     auto id = WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-        return value.RequestMove(AiMoveRequest::ToLocation(goal), Move(path));
+        return value.RequestMove(AiMoveRequest::ToLocation(goal), Move(path), repath);
     });
     return id ? id.Value() : AiRequestId::Invalid();
+}
+
+// walker의 capsule 반경을 바꾼다(crowd 반경 상한을 넘겨 거부시킨다).
+void ResizeCapsule(World& world, const Walker& walker, float radius) noexcept {
+    auto root =
+        world.With<Actor>(walker.pawn, [](Actor& value) noexcept { return value.RootComponent(); });
+    REQUIRE(root);
+    CHECK(world.With<CapsuleComponent>(root.Value(), [&](CapsuleComponent& capsule) noexcept {
+        return capsule.SetCapsuleSize(radius, AgentHalfHeight).IsOk();
+    }));
 }
 
 PathFollowingStatus StatusOf(World& world, const Walker& walker) noexcept {
@@ -1086,6 +1102,144 @@ TEST(CrowdFollowing_PossessedPawnTakesOverMovement) {
                                                 return value.NavMovement().IsNull();
                                             })
               .Value());
+    logs.Pump();
+    CHECK(counter.warnings == 1);
+}
+
+// 42.20절 H-1: 이동 중 crowd가 다시 만들어지며 거부하면(반경 상한 초과) 이동은 Warning 뒤
+// Aborted·InvalidPath로 끝난다(점 둘 경로를 직선으로 걷지 않는다).
+TEST(CrowdFollowing_RejectedMidMoveAborts) {
+    CrowdWarningCounter counter("was rejected by the navigation crowd");
+    CrowdLogs logs(counter);
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-600.0, LineY, 0.0);
+    const Vec3d goal(600.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    fixture.Frames(SettleFrames);
+    ResizeCapsule(world, walker, OversizedRadius);
+    REQUIRE(navigation->Rebuild());
+    fixture.Frames(SettleFrames);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Aborted);
+    CHECK(record.last.HasFlag(PathFollowingResultFlags::InvalidPath));
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(value.IsCrowdRegistered());
+        CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
+    }));
+    logs.Pump();
+    CHECK(counter.warnings == 1);
+}
+
+// 42.5.5절·42.16절 M-3: 다시 찾기 질의가 있으면 이동 중 navmesh 다시 짓기(crowd 다시 만들기) 뒤
+// 새 경로로 조각을 다시 걸어 끝에 닿는다.
+TEST(CrowdFollowing_RepathAfterRebuildReachesGoal) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-600.0, LineY, 0.0);
+    const Vec3d goal(600.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPathQuery query;
+    query.start = start;
+    query.end = goal;
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.OnPathfindingQuery(query);
+    }));
+    NavPathResult found = navigation->FindPath(query);
+    REQUIRE(found.result == NavQueryResult::Success);
+    REQUIRE(Request(world, walker, goal, Move(found.path), &query).IsValid());
+    fixture.Frames(SettleFrames);
+    REQUIRE(navigation->Rebuild());
+    NavCrowd* const crowd = navigation->Crowd();
+    REQUIRE(crowd != nullptr);
+    CHECK(crowd->IsRebuildPending());
+    RunUntilIdle(fixture, world, walker);
+    CHECK(!crowd->IsRebuildPending());
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+}
+
+// 42.5.5절: crowd 속도가 0이라 멈춰 있으면(최대 속력 0) 막힘 감지가 Blocked로 끝낸다.
+TEST(CrowdFollowing_BlockedWhenNotMoving) {
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = BuildFloorNavmesh(world);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-300.0, LineY, 0.0);
+    const Vec3d goal(300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    CHECK(world.With<CrowdRecordingMovement>(
+        walker.movement,
+        [](CrowdRecordingMovement& value) noexcept { CHECK(value.SetMaxSpeed(0.0)); }));
+    Initialize(world, walker);
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(value.SetBlockDetection(PathFollowingComponent::DefaultBlockDetectionDistance,
+                                      FastBlockInterval, BlockSamples));
+    }));
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    RunUntilIdle(fixture, world, walker, BlockedFrames);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Blocked);
+    CHECK(Distance2D(FeetOf(world, walker), start) < 1.0);
+}
+
+// 42.20절 L-4: Initialize 없이 받은 이동은 crowd 밖(부모 경로 추종)이고 Warning은 한 번이다.
+TEST(CrowdFollowing_MoveBeforeInitializeWarnsOnce) {
+    CrowdWarningCounter counter("moves before Initialize");
+    CrowdLogs logs(counter);
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    FinishRecord record;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    REQUIRE(BuildFloorNavmesh(world) != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-300.0, LineY, 0.0);
+    const Vec3d goal(300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Record(world, walker, record);
+    REQUIRE(
+        Request(world, walker, goal, MakeDirectPath(fixture.allocator, {start, goal})).IsValid());
+    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        CHECK(!value.IsCrowdRegistered());
+    }));
+    RunUntilIdle(fixture, world, walker);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
+    REQUIRE(
+        Request(world, walker, start, MakeDirectPath(fixture.allocator, {goal, start})).IsValid());
     logs.Pump();
     CHECK(counter.warnings == 1);
 }
