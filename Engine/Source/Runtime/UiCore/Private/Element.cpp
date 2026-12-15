@@ -855,6 +855,9 @@ Result<void> Element::PaintContents(PaintList& list, int32 layer, int32& highest
 
     if (!cache) {
         includeLayers(first);
+        if (list.Boxes().Size() > first) {
+            ++list.paintingElements_;
+        }
     }
 
     const auto children = PaintChildren();

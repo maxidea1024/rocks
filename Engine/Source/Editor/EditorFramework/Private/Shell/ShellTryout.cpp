@@ -624,9 +624,8 @@ config::ConfigContext* ShellTryout::TryoutSettings() const noexcept {
 }
 
 void ShellTryout::ReleaseSession() noexcept {
-    // 같은 Step에서 끝난 세션의 적용 결과도 알린다(32.101절 N1). 재시작 알림은 끝난 세션의
-    // 것이다(S2).
-    sparksReload_.Flush();
+    // 같은 Step에서 끝난 세션의 적용 결과도 알린다(32.101절 N1 — 재시작 알림은 띄우지 않는다).
+    // 열린 재시작 알림은 끝난 세션의 것이다(S2).
     sparksReload_.OnSessionEnded();
     CloseRestartNotice();
     session_.Reset();

@@ -69,7 +69,26 @@ UiWindowSet::~UiWindowSet() noexcept {
 
 void UiWindowSet::SetFrameStats(bool enabled) noexcept {
     frameStats_ = enabled;
+    ApplyFrameStats();
+}
+
+void UiWindowSet::SetFrameSamples(FrameSamples* samples) noexcept {
+    frameSamples_ = samples;
+    pendingSample_ = {};
+    ApplyFrameStats();
+}
+
+void UiWindowSet::ApplyFrameStats() noexcept {
+    // 표본을 모으면 시계를 읽되 평균 로그는 --frame-stats일 때만 남긴다(50.2절).
+    const bool enabled = frameStats_ || frameSamples_ != nullptr;
     submitStats_.SetEnabled(enabled);
+    submitStats_.SetLogging(frameStats_);
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        if (const UniquePtr<UiWindow>* window = windows_.FindAt(index); window && *window) {
+            (*window)->stats_.SetEnabled(enabled);
+            (*window)->stats_.SetLogging(frameStats_);
+        }
+    }
 }
 
 void UiWindowSet::SetWindowImages(Span<const platform::WindowIconImage> icons,
@@ -494,7 +513,8 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     UiWindow& host = *created.Value();
     host.primary_ = windows_.IsEmpty();
-    host.stats_.SetEnabled(frameStats_);
+    host.stats_.SetEnabled(frameStats_ || frameSamples_ != nullptr);
+    host.stats_.SetLogging(frameStats_);
     host.statsIndex_ = nextStatsIndex_++;
     if (!styles_) {
         auto styles = CreateStandardStyleRegistry(allocator_);
@@ -929,6 +949,13 @@ Result<bool> UiWindowSet::Render(UiWindow& host, bool refreshCursor,
 
     host.stats_.Mark(FrameStage::Batch);
     host.stats_.EndFrame(host.statsIndex_);
+    if (frameSamples_) {
+        for (usize stage = 0; stage < FrameStageCount; ++stage) {
+            pendingSample_.stages[stage] += host.stats_.LastFrame(static_cast<FrameStage>(stage));
+        }
+
+        ++pendingSample_.drawnWindows;
+    }
     if (!repaint) {
         return Result<bool>::Success(false);
     }
@@ -1272,7 +1299,24 @@ Result<bool> UiWindowSet::Step() noexcept {
     submitStats_.Begin();
     auto drawn = DrawFrame(frame_);
     submitStats_.Mark(FrameStage::Submit);
+    // 렌더 lane slot 대기는 제출 시간에서 갈라 SlotWait으로 둔다(50.2절 — UI CPU에서 뺀다).
+    submitStats_.Reassign(FrameStage::Submit, FrameStage::SlotWait,
+                          renderer_.LastDrawWaitMilliseconds());
     submitStats_.EndFrame(0);
+    if (frameSamples_) {
+        pendingSample_.stages[static_cast<usize>(FrameStage::Submit)] +=
+            submitStats_.LastFrame(FrameStage::Submit);
+        pendingSample_.stages[static_cast<usize>(FrameStage::SlotWait)] +=
+            submitStats_.LastFrame(FrameStage::SlotWait);
+        if (!frameSamples_->IsFull()) {
+            if (auto added = frameSamples_->Add(pendingSample_); !added) {
+                Log::Error(LogUiWindowHost, "A frame sample could not be stored: {Error}",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
+        pendingSample_ = {};
+    }
     if (!drawn) {
         return Result<bool>::Failure(drawn.Error());
     }

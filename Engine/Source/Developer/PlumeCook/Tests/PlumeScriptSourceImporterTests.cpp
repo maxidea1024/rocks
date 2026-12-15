@@ -38,6 +38,16 @@ constexpr uint32 SourceOtherUsageMask = 5;
 constexpr int32 SourceMajor = 2;
 // 할당 실패 시험의 시도 상한이다(넘으면 시험이 실패한다).
 constexpr uint64 SourceAllocationAttempts = 20000;
+// 모르는 종류 로그의 속성 글이다. MapSet은 시험 그래프의 다섯째 노드다(ScriptDoc id =
+// ScriptNodeIdHigh 504c554d4543504e와 만든 차례 5).
+constexpr StringView SourceUnknownTypeProperties =
+    "Path=Test.rplumescript;Node=504c554d-4543-504e-0000-000000000005;Type=Plume.NoSuch;";
+// Text 칸 golden 에셋 id(하위 값)와 기대 id다(DeriveGuid("Rocks.Text.Imported.v1", [에셋 id, "",
+// 필드 경로]) — 식이 바뀌면 번역 catalog의 id가 모두 바뀌므로 값을 고정한다).
+constexpr uint64 SourceTextAsset = 7;
+constexpr Guid SourceCategoryGolden{0x0beed20707eeb18aull, 0xdfeaeee6b07bcb54ull};
+constexpr Guid SourceDescriptionGolden{0x42dc4fd1a9838275ull, 0x48474d7b400a4cf5ull};
+constexpr int32 SourceOtherMajor = 3;
 
 Guid SourceGuid(StringView text) noexcept {
     auto parsed = TryParseGuid(text);
@@ -157,13 +167,17 @@ TEST(PlumeCook_ScriptSourceImports) {
         REQUIRE(value.graphLayout.graphs.Size() == 1);
         REQUIRE(value.graphLayout.graphs[0].nodes.Size() == SourceModuleNodes);
         float sum = 0.0f;
+        float expected = 0.0f;
+        for (usize index = 0; index < SourceModuleNodes; ++index) {
+            expected += SourceLayoutStep * static_cast<float>(index);
+        }
+
         for (const nodegraph::NodeLayout& node : value.graphLayout.graphs[0].nodes) {
             CHECK(node.position.y == SourceLayoutY);
             sum += node.position.x;
         }
 
-        // 0 + 1 + … + 5 간격이다.
-        CHECK(sum == SourceLayoutStep * 15.0f);
+        CHECK(sum == expected);
     }));
 
     // 거꾸로 둔 원본도 같은 저장 그래프다.
@@ -227,8 +241,9 @@ TEST(PlumeCook_ScriptSourceOptionalSections) {
                   3));
 }
 
-// Text 칸: category·description·keywords·changeNote는 결정적 id의 Localized(원문 같음)이고 키
-// 대소문자를 무시하며(id는 정해진 철자), 재가져오기에서 같은 id, 필드마다 다른 id다.
+// Text 칸: category·description·keywords·changeNote는 결정적 id의 Localized(원문 같음, 고정 에셋
+// id의 golden)이고 키 대소문자를 무시하며(id는 정해진 철자), 재가져오기에서 같은 id, 필드마다 다른
+// id다. 빈 문자열은 빈 Text, 모듈 의존 설명은 경로 필드의 Localized다.
 TEST(PlumeCook_ScriptSourceTexts) {
     SourceEnv env;
     REQUIRE(env.ready);
@@ -237,7 +252,7 @@ TEST(PlumeCook_ScriptSourceTexts) {
                                    "{\"CATEGORY\": \"Forces\", \"description\": \"Adds gravity\", "
                                    "\"keywords\": \"gravity force\", \"changeNote\": \"First\"}",
                                    graph.View());
-    const AssetId asset = SourceAssetId(7);
+    const AssetId asset = SourceAssetId(SourceTextAsset);
     SourceRun run(env, text.View(), asset);
     REQUIRE(run.result);
     TextId ids[4] = {};
@@ -252,6 +267,8 @@ TEST(PlumeCook_ScriptSourceTexts) {
             ids[2] = SourceTextId(value.keywords);
             ids[3] = SourceTextId(value.changeNote);
         }));
+    CHECK(ids[0] == SourceCategoryGolden);
+    CHECK(ids[1] == SourceDescriptionGolden);
     for (usize left = 0; left < 4; ++left) {
         for (usize right = left + 1; right < 4; ++right) {
             CHECK(!(ids[left] == ids[right]));
@@ -269,11 +286,32 @@ TEST(PlumeCook_ScriptSourceTexts) {
             CHECK(SourceTextId(value.category) == ids[0]);
             CHECK(SourceTextIs(value.description, asset, "description", "Adds gravity"));
         }));
+
+    // 빈 문자열은 빈 Text, 안쪽 Text(모듈 의존 설명 — asset-set은 Invariant)는 경로 필드의
+    // Localized다.
+    const AssetId other = SourceAssetId(SourceTextAsset + 1);
+    const String inner = SourceText(env.system, "", SourceVersionA,
+                                    "{\"description\": \"\", \"moduleDependencies[0]\": \"{}\", "
+                                    "\"moduleDependencies[0].description\": \"Needs forces\"}",
+                                    graph.View());
+    SourceRun nested(env, inner.View(), other);
+    REQUIRE(nested.result);
+    CHECK(env.With<PlumeScriptVersion>(
+        env.FirstVersion(nested.context.output), [&](PlumeScriptVersion& value) noexcept {
+            TextPersistentView view;
+            CHECK(value.description.TryGetPersistentForm(view).IsOk());
+            CHECK(view.form == TextPersistentForm::Empty);
+            REQUIRE(value.moduleDependencies.Size() == 1);
+            CHECK(SourceTextIs(value.moduleDependencies[0].description, other,
+                               "moduleDependencies[0].description", "Needs forces"));
+        }));
 }
 
 // 재가져오기: 같은 에셋을 제자리 갱신하고(원본에 없는 칸은 지금 값), 같은 version.id면 같은 버전
-// 객체를 갱신하며 versioningEnabled는 다시 거짓이 된다. 다른 version.id면 기본값의 새 버전 객체,
-// 옛 객체는 지워지고 exposedVersion은 새 id다.
+// 객체를 갱신하며(대소문자 다른 Version.Major도 받음) versioningEnabled는 다시 거짓이 되고
+// versions의 나머지(편집기가 더한 버전은 지움, 중복은 뗌, 다른 Outer 객체는 참조만 뗌)를 정리한다.
+// 다른 version.id면 기본값의 새 버전 객체, 옛 객체는 지워지고 exposedVersion은 새 id다. 다른
+// version.id의 실패한 재가져오기는 옛 버전을 그대로 둔다.
 TEST(PlumeCook_ScriptSourceReimport) {
     SourceEnv env;
     REQUIRE(env.ready);
@@ -285,11 +323,26 @@ TEST(PlumeCook_ScriptSourceReimport) {
     const ObjectHandle asset = run.context.output;
     const ObjectHandle versionA = env.FirstVersion(asset);
     REQUIRE(!versionA.IsNull());
-    CHECK(env.With<PlumeScript>(
-        asset, [&](PlumeScript& script) noexcept { script.versioningEnabled = true; }));
+    // 편집기가 더한 버전(Outer = 에셋), 같은 버전의 중복, 다른 Outer의 객체를 versions에 둔다.
+    auto extra = env.objects.NewObject<PlumeScriptVersion>(
+        env.objects.OwnerAccess(), GeneratedType<PlumeScriptVersion>::Id(), asset, "Extra");
+    auto foreign = env.objects.NewObject<PlumeScriptVersion>(
+        env.objects.OwnerAccess(), GeneratedType<PlumeScriptVersion>::Id());
+    REQUIRE(extra && foreign);
+    const ObjectHandle extraHandle = extra.Value().Handle();
+    const ObjectHandle foreignHandle = foreign.Value().Handle();
+    CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+        script.versioningEnabled = true;
+        const ObjectHandle added[] = {extraHandle, versionA, foreignHandle};
+        for (const ObjectHandle handle : added) {
+            CHECK(
+                env.objects.AddReference(env.objects.OwnerAccess(), asset, script.versions, handle)
+                    .IsOk());
+        }
+    }));
 
-    const String same =
-        SourceText(env.system, "", SourceVersionA, "{\"moduleUsageMask\": 5}", graph.View());
+    const String same = SourceText(env.system, "", SourceVersionA,
+                                   "{\"moduleUsageMask\": 5, \"Version.Major\": 3}", graph.View());
     SourceRun again(env, same.View(), SourceAssetId(1), asset);
     REQUIRE(again.result);
     CHECK(again.context.output == asset);
@@ -298,10 +351,33 @@ TEST(PlumeCook_ScriptSourceReimport) {
         CHECK(script.versions.Size() == 1);
         CHECK(!script.versioningEnabled);
     }));
+    CHECK(!env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), extraHandle));
+    CHECK(env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), foreignHandle));
     CHECK(env.With<PlumeScriptVersion>(versionA, [&](PlumeScriptVersion& value) noexcept {
         CHECK(value.deprecated);
         CHECK(value.moduleUsageMask == SourceOtherUsageMask);
+        CHECK(value.version.major == SourceOtherMajor);
     }));
+
+    // 다른 version.id인데 그래프·버전 칸이 틀리면 실패하고 옛 버전·versions·exposedVersion이
+    // 그대로다.
+    const String broken = SourceText(
+        env.system, "", SourceVersionB, "",
+        SourceReplace(env.system, graph.View(), "\"Plume.MapSet\"", "\"Plume.NoSuch\"").View());
+    const String badField =
+        SourceText(env.system, "", SourceVersionB, "{\"noSuchField\": 1}", graph.View());
+    const StringView failing[] = {broken.View(), badField.View()};
+    for (const StringView source : failing) {
+        SourceRun failed(env, source, SourceAssetId(1), asset);
+        CHECK(!failed.result);
+        CHECK(env.FirstVersion(asset) == versionA);
+        CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+            CHECK(script.versions.Size() == 1);
+            CHECK(script.exposedVersion == SourceGuid(SourceVersionA));
+        }));
+        CHECK(env.With<PlumeScriptVersion>(
+            versionA, [&](PlumeScriptVersion& value) noexcept { CHECK(value.deprecated); }));
+    }
 
     const String other = SourceText(env.system, "", SourceVersionB, "", graph.View());
     SourceRun replaced(env, other.View(), SourceAssetId(1), asset);
@@ -429,8 +505,10 @@ TEST(PlumeCook_ScriptSourceRejectsProperties) {
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"graph\": 1}", 2));
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"graphLayout.graphs\": 1}", 2));
     CHECK(script("", "{\"deprecated\": true, \"Version.ID\": \"x\"}", 2));
+    CHECK(script("", "{\"version\": \"{}\"}", 1));
+    CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"VERSION\": \"{}\"}", 2));
     CHECK(logs.CountWith(LogLevel::Error, SourceInvalidTemplate,
-                         SourceReason(a, "a property is reserved").View()) == 7);
+                         SourceReason(a, "a property is reserved").View()) == 9);
 
     CHECK(script("\"properties\": {\"role\": \"Module\", \"noSuchField\": 1}, ", "", 2));
     CHECK(script("\"properties\": {\"role\": \"Module\"}, ", "{\"noSuchField\": 1}", 2));
@@ -469,9 +547,8 @@ TEST(PlumeCook_ScriptSourceRejectsGraph) {
     CHECK(logs.Count(LogLevel::Error, SourceGraphLineTemplate) >= 1);
     CHECK(
         rejects("", SourceReplace(a, graph.View(), "\"Plume.MapSet\"", "\"Plume.NoSuch\"").View()));
-    CHECK(logs.CountWith(LogLevel::Error, SourceUnknownTypeTemplate,
-                         "Path=Test.rplumescript;Node=504c554d-4543-504e-0000-000000000005;"
-                         "Type=Plume.NoSuch;") == 1);
+    CHECK(logs.CountWith(LogLevel::Error, SourceUnknownTypeTemplate, SourceUnknownTypeProperties) ==
+          1);
     CHECK(rejects("", SourceReplace(a, graph.View(), "\"Result\"", "\"NoSuchPin\"").View()));
     const uint32 nodeErrors = logs.Count(LogLevel::Error, SourceGraphNodeTemplate);
     CHECK(nodeErrors >= 1);
@@ -502,7 +579,9 @@ TEST(PlumeCook_ScriptSourceRejectsGraph) {
           1);
 }
 
-// 할당 실패는 OutOfMemory이고 진단을 남기지 않는다(어느 시도에서 실패해도 — 끝내 성공한다).
+// 할당 실패는 OutOfMemory이고 진단을 남기지 않는다(어느 시도에서 실패해도 — 끝내 성공한다). 새
+// 가져오기와 다른 version.id 재가져오기 둘이다. Text::Localized는 Localization 전역 allocator라 이
+// 실패가 닿지 않는다. 이름 pool은 시도마다 같아 이름 등록 실패는 처음 시도들에서만 난다.
 TEST(PlumeCook_ScriptSourceAllocationFailure) {
     SourceEnv env;
     REQUIRE(env.ready);
@@ -525,6 +604,38 @@ TEST(PlumeCook_ScriptSourceAllocationFailure) {
             ++failures;
             CHECK(run.result.Error() == ErrorCode::OutOfMemory);
             CHECK(run.context.failCode == AssetDiagnosticCode::None);
+        }
+    }
+
+    CHECK(succeeded && failures > 0);
+
+    // 다른 version.id 재가져오기(새 버전·옛 버전 지움): 실패하면 옛 버전·versions가 그대로다.
+    const String replaced =
+        SourceText(env.system, "", SourceVersionB, "{\"category\": \"Physics\"}", graph.View());
+    failures = 0;
+    succeeded = false;
+    for (uint64 attempt = 1; attempt <= SourceAllocationAttempts && !succeeded; ++attempt) {
+        const AssetId id = SourceAssetId(SourceAllocationAttempts + attempt);
+        SourceRun first(env, text.View(), id);
+        REQUIRE(first.result);
+        const ObjectHandle asset = first.context.output;
+        const ObjectHandle old = env.FirstVersion(asset);
+        env.failing.FailOnAttempt(attempt);
+        SourceRun run(env, replaced.View(), id, asset);
+        env.failing.DisableFailure();
+        if (run.result) {
+            succeeded = true;
+            CHECK(!(env.FirstVersion(asset) == old));
+            CHECK(!env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), old));
+        } else {
+            ++failures;
+            CHECK(run.result.Error() == ErrorCode::OutOfMemory);
+            CHECK(run.context.failCode == AssetDiagnosticCode::None);
+            CHECK(env.FirstVersion(asset) == old);
+            CHECK(env.With<PlumeScript>(asset, [&](PlumeScript& script) noexcept {
+                CHECK(script.versions.Size() == 1);
+                CHECK(script.exposedVersion == SourceGuid(SourceVersionA));
+            }));
         }
     }
 
