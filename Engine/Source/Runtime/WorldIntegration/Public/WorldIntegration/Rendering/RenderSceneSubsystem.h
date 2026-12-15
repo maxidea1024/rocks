@@ -236,8 +236,8 @@ private:
         bool readReported = false;
         // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
         LightTextureUse textures[LightTextureSlotCount];
-        // 광원 함수 머티리얼이다(32.14.7절 RS9e4).
-        LightMaterialUse lightFunction;
+        // 광원 함수 머티리얼(32.14.7절 RS9e4) 또는 볼륨 구름 머티리얼(44.5a절 VC1)이다.
+        LightMaterialUse material;
         bool texturePrepared = false;
     };
 
@@ -270,8 +270,9 @@ private:
                                           const RenderLightRead& read,
                                           render::RenderTextureRef& out, uint32& outMips,
                                           TextureRenderInfo* outInfo = nullptr) noexcept;
-    // 광원 함수 머티리얼을 푼다. Ready면 out을 채운다(32.14.7절 RS9e4 — 상태는 텍스처와 같은 뜻).
-    LightTextureState ResolveLightFunction(Light& light, const RenderLightRead& read,
+    // 광원 함수·볼륨 구름 머티리얼을 푼다. Ready면 out을 채운다(32.14.7절 RS9e4·44.5a절 VC1 —
+    // 상태는 텍스처와 같은 뜻).
+    LightTextureState ResolveLightMaterial(Light& light, const RenderLightRead& read,
                                            render::RenderMaterialId& out) noexcept;
     void ReleaseLightTextures(Light& light) noexcept;
     void ReplaceSentTexture(AssetId& sent, AssetId next) noexcept;
@@ -349,8 +350,12 @@ private:
     // 장면 대기를 다시 보낼지·보낸 packet이 아직 commit 전인지다(Renderer 28.5절).
     bool atmosphereDirty_ = false;
     bool atmosphereInFlight_ = false;
+    // 장면 볼륨 구름 다시 보내기(Renderer 44.5a절 VC1 — 대기와 같은 규칙)다.
+    bool cloudDirty_ = false;
+    bool cloudInFlight_ = false;
     bool planeCaptureReported_ = false;
     bool multipleSkyReported_ = false;
+    bool multipleCloudReported_ = false;
 };
 
 // 늦게 붙은 연결이 액터마다 다시 보는 컴포넌트 수 상한이다(넘으면 Warning).
