@@ -52,7 +52,8 @@ public:
     }
 
     // 텍스처 하나의 mip 0 크기(U, V)다.
-    // textureIndex는 0 – TextureCount() − 1이어야 한다(Debug assert).
+    // textureIndex는 0 – TextureCount() − 1이어야 한다(어기면 assert로 멈춘다 — 기본값처럼
+    // Create가 만들지 않은 값은 텍스처가 0장이라 늘 멈춘다).
     IntVec2 TextureSize(int32 textureIndex) const noexcept;
 
     // 묶음 격자 좌표 component의 자리다. 실패: 격자 밖 좌표는 InvalidArgument.

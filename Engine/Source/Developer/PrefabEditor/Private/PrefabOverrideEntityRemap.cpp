@@ -104,10 +104,34 @@ Result<Guid> RecordPrefabEntity(Guid value, void* user) noexcept {
     return Result<Guid>::Success(value);
 }
 
+// Record를 담을 수 없는 단일 값 wire인가(복사·걷기를 건너뛴다 — 모르는 tag는 걷기가 정한다).
+bool PrefabWireHoldsNoRecord(uint32 wireType) noexcept {
+    switch (static_cast<WireType>(wireType)) {
+    case WireType::Bool:
+    case WireType::U32:
+    case WireType::U64:
+    case WireType::I64:
+    case WireType::F32:
+    case WireType::F64:
+    case WireType::Guid:
+    case WireType::String:
+    case WireType::Bytes:
+    case WireType::SoftObjectReference:
+    case WireType::Text:
+        return true;
+    default:
+        return false;
+    }
+}
+
 // payload를 buffer에 복사해 그 안 SoftEntityId 값을 out에 모은다(원본 byte는 바꾸지 않는다).
 Result<void> RecordPrefabWireEntities(Array<uint8>& buffer, Allocator& scratch, uint32 wireType,
                                       Span<const uint8> payload, TypeId softEntity,
                                       const Guid& entityField, Array<Guid>& out) noexcept {
+    if (PrefabWireHoldsNoRecord(wireType)) {
+        return Result<void>::Success();
+    }
+
     buffer.Clear();
     if (auto copied = buffer.TryAppend(payload); !copied) {
         return copied;

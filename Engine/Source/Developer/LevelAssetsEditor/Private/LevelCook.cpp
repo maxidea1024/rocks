@@ -403,7 +403,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         level_detail::LevelRecodePlacements placements;
         placements.cook = &CookLevelPlacements;
         placements.user = &run;
-        placements.softHooks = context.hooks;
+        placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
         placements.entityValues = &placementEntities;
         level_detail::LevelRecodeReport report;

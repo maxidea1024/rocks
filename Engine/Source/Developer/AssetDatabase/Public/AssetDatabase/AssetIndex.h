@@ -255,6 +255,9 @@ private:
     Array<AssetIndexFolder> foundFolders_;
     Array<AssetIndexFolder> folders_;
     bool hasFolders_ = false;
+    // 준비한 색인과 그때의 변경 세대다. 확정은 둘 다 단언한다(CopyTo 복사본은 Revision이 같으므로
+    // 세대만으로는 다른 색인을 가려내지 못한다).
+    const AssetIndex* index_ = nullptr;
     uint64 revision_ = 0;
     bool ready_ = false;
 };
@@ -391,6 +394,37 @@ public:
     //   auto hash = index.ContentDigest(files, asset);
     //   if (hash) { writer.WriteDigest(hash.Value()); }
     Result<ContentHash> ContentDigest(platform::FileSystem& files, AssetId id) noexcept;
+
+    // 이 색인 전체를 out에 깊게 복사한다(Docs/Design/AssetSystem 22.4.2절 4 AS5f1 — 에디터 원천
+    // 준비 스레드의 색인 스냅숏). 항목(내용 해시 캐시 포함)·조회 표·진단·폴더·Revision이 같아져
+    // 복사본의 모든 조회가 원본과 같은 답을 낸다. 복사본은 out의 allocator를 쓰고, 복사 뒤 원본을
+    // 바꿔도 복사본은 그대로다. out은 같은 ProjectLayout 객체로 만든 색인이다(scheduler는 out
+    // 것을 그대로 둔다). 새 배열에 모두 만든 뒤 바꿔 끼우므로 실패하면 out은 그대로다.
+    // out이 이 색인이면 아무것도 하지 않는다. 성공하면 out에서 얻은 항목·폴더·진단 포인터(조회
+    // 결과)는 모두 무효이고, out에서 준비한 게시 plan(PrepareRefresh 등)도 확정할 수 없다(단언).
+    // out의 Revision은 이 색인의 값이 되므로 out을 Revision 비교로 관찰하던 쪽은 값이 우연히 같으면
+    // 바뀜을 놓친다(스냅숏 전용으로 쓴다). 오류: out의 layout이 다르면 InvalidArgument, 할당
+    // 실패. 이 색인과 out의 소유 스레드에서 부른다(두 색인 모두 그 동안 다른 스레드가 쓰지 않는다).
+    //
+    // 사용 예:
+    //   AssetIndex snapshot(allocator, index.Layout());
+    //   if (index.Revision() != snapshot.Revision()) {
+    //       if (auto copied = index.CopyTo(snapshot); !copied) { ... }   // snapshot은 옛 판 그대로
+    //   }
+    Result<void> CopyTo(AssetIndex& out) const noexcept;
+
+    // from(보통 이 색인의 CopyTo 복사본)이 ContentDigest로 계산한 내용 해시를 ids의 항목에 옮긴다
+    // (22.4.2절 4 — 스냅숏이 계산한 해시를 셸 색인에 돌려준다). id마다 두 색인 모두 하나뿐인 항목이
+    // 있고, from 항목에 해시가 있고, 두 항목의 마운트·파일 이름·크기·수정 시각이 같을 때만 옮긴다
+    // (해시는 그것을 계산할 때의 크기·수정 시각과 함께 옮기므로 ContentDigest의 다시 해시 판정이
+    // 그대로 맞다). 받는 항목에 이미 해시가 있어도 덮어쓴다(다른 시각의 해시였다면 다음
+    // ContentDigest가 한 번 더 해시할 뿐 값은 맞다). 조건이 맞지 않는 id는 건너뛴다. 할당하지 않고
+    // Revision을 바꾸지 않는다. 이
+    // 색인의 소유 스레드에서 부르고, 그 동안 from을 다른 스레드가 쓰지 않는다.
+    //
+    // 사용 예:
+    //   index.AdoptContentHashes(snapshot, cookedIds.View());
+    void AdoptContentHashes(const AssetIndex& from, Span<const AssetId> ids) noexcept;
 
     // directory(마운트 "/Game"·"/Engine" 또는 논리 경로) 아래 항목을 out에 붙인다(경로 키 순).
     // 빈 directory는 모든 마운트다(4.7절 4). recursive가 거짓이면 바로 아래만이다(빈 directory는

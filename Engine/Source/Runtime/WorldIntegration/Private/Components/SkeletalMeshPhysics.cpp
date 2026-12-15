@@ -302,6 +302,9 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     rootBody_ = root;
     // UE SetRootBodyIndex: 컴포넌트를 루트 body 장면 자세 기준으로 나타낸다(전환과 같은 함수).
     MeasureTransformToRoot();
+    // 뼈 body는 지금 컴포넌트 자세로 만들었다(PhysicsModule 11.3.3절 — 범위 안에서 다시 만들어도
+    // body별 질의 기준이 맞는다).
+    RecordBodyReferencePose();
 
     // constraint instance 프로필 값은 에셋 순 기본 값이다(UE CopyConstraintParamsFrom — Static
     // 컴포넌트·만들지 못한 constraint도 칸이 있다, 용량은 잡아 두었다).

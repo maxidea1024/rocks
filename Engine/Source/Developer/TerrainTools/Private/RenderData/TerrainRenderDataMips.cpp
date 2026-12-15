@@ -1,8 +1,8 @@
 // heightmap texel 배치·mip 생성(Docs/Design/Terrain 2.4절 렌더 데이터 규칙 1–3 — UE
 // VertexXYToTexelXY, GenerateMipsPS: LandscapeEditLayersHeightmaps.usf:244–311,
 // LandscapeEditLayersWeightmaps.usf:426–488).
+#include "../Merge/TerrainShaderMath.h"
 #include <Core/Assert.h>
-#include <Core/Math/MathUtility.h>
 #include <TerrainTools/RenderData/TerrainRenderData.h>
 
 namespace rocks {
@@ -11,12 +11,12 @@ namespace {
 
 constexpr usize MipBytesPerTexel = TerrainComponentTexels::BytesPerTexel;
 constexpr int32 MipSampleCount = 4;
-constexpr float MipByteMax = 255.0f;
-constexpr float MipUnormHalf = 0.5f;
+// mip texel 하나는 바로 위 mip의 2 × 2 texel에서 온다.
+constexpr int32 MipFootprint = 2;
 constexpr uint32 MipByteBits = 8;
 constexpr uint32 MipLowByteMask = 0xFFu;
 // UE ChannelOffsets: R·G·B·A의 FColor(B·G·R·A) 안 byte 자리다.
-constexpr usize MipWeightChannelBytes[MipSampleCount] = {2, 1, 0, 3};
+constexpr usize MipWeightChannelBytes[TerrainRenderData::WeightChannelCount] = {2, 1, 0, 3};
 
 // 2×2 표본 순서는 UE와 같다: (+0, +0)·(+1, +0)·(+0, +1)·(+1, +1).
 constexpr int32 MipSampleOffsets[MipSampleCount][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
@@ -53,13 +53,11 @@ uint8 AverageUnormBytes(const uint8 (&bytes)[MipSampleCount], const MipSampleMas
     float sum = 0.0f;
     for (int32 sample = 0; sample < MipSampleCount; ++sample) {
         if (mask.use[sample]) {
-            sum += static_cast<float>(bytes[sample]) / MipByteMax;
+            sum += terrain_shader_math::ByteToUnorm(bytes[sample]);
         }
     }
 
-    const float average = sum / static_cast<float>(mask.count);
-    const float clamped = math::Clamp(average, 0.0f, 1.0f);
-    return static_cast<uint8>(math::Floor(clamped * MipByteMax + MipUnormHalf));
+    return terrain_shader_math::UnormToByte(sum / static_cast<float>(mask.count));
 }
 
 // 16 bit 높이를 정수로 평균해 짝수 쪽으로 반올림한다(11.2절 정수 읽기).
@@ -100,8 +98,9 @@ void GenerateMipLevel(const TerrainComponentTexels& texels, TerrainMipKind kind,
             const uint8* samples[MipSampleCount] = {};
             for (int32 sample = 0; sample < MipSampleCount; ++sample) {
                 samples[sample] =
-                    source + MipTexelByte(2 * x + MipSampleOffsets[sample][0],
-                                          2 * y + MipSampleOffsets[sample][1], sourceSide);
+                    source + MipTexelByte(MipFootprint * x + MipSampleOffsets[sample][0],
+                                          MipFootprint * y + MipSampleOffsets[sample][1],
+                                          sourceSide);
             }
 
             uint8* out = target + MipTexelByte(x, y, targetSide);
@@ -145,7 +144,7 @@ bool IsValidMipKind(TerrainMipKind kind) noexcept {
 } // namespace
 
 usize TerrainRenderData::WeightChannelByte(int32 channel) noexcept {
-    ROCKS_ASSERT(channel >= 0 && channel < MipSampleCount);
+    ROCKS_ASSERT(channel >= 0 && channel < WeightChannelCount);
     return MipWeightChannelBytes[channel];
 }
 

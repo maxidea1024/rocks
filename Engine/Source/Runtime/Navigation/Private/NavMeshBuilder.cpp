@@ -1124,7 +1124,7 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
 
     navigation::NavMarkPlan marks;
     if (Result<void> prepared = navigation::PrepareAreaModifiers(
-            geometry, areas, origin, agent.radius, generation.cellHeight, marks);
+            geometry, areas, origin, agent.radius, agent.height, generation.cellHeight, marks);
         !prepared) {
         return prepared;
     }
@@ -1719,15 +1719,23 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
     return Result<void>::Success();
 }
 
-Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,
-                                              Array<NavTileCoord>& out) noexcept {
+Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& dirty,
+                                              Array<NavTileCoord>& out,
+                                              bool includeAgentHeight) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
     if (state == nullptr || state->mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (!area.IsValid()) {
+    if (!dirty.IsValid()) {
         return RejectArea();
+    }
+
+    // agent 높이 포함 modifier 영역은 아래로 agent 높이만큼 넓힌다(UE GrowDirtyBounds — 경계
+    // 자르기는 tile 범위로 아래에서 한다).
+    Box<double> area = dirty;
+    if (includeAgentHeight) {
+        area.min.z -= state->agent.height;
     }
 
     // 높이 범위(± cellHeight)와 겹치지 않으면 어떤 tile도 아니다(TileInputBounds의 Z와 같다).

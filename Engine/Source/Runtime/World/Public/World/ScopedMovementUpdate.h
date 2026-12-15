@@ -93,6 +93,8 @@ private:
     ObjectHandle component_;
     // 컴포넌트 범위 기록의 깊이(1부터)다. 0이면 미루지 않는 범위다.
     usize depth_ = 0;
+    // 컴포넌트가 준 범위 번호다(깊이가 같은 새 범위와 구별 — 11.3.2절).
+    uint64 serial_ = 0;
     Transform initialRelative_;
     Transform initialWorld_;
     ObjectHandle initialParent_;

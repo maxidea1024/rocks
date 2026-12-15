@@ -141,8 +141,8 @@ public:
     static constexpr uint32 MaxHierarchyDepth = 4096;
 
     explicit SceneComponent(Allocator& allocator) noexcept
-        : Component(allocator), physicsVolumeChanged(allocator), children_(allocator),
-          attachSocket_(allocator), scopedMovements_(allocator) {
+        : Component(allocator), physicsVolumeChanged(allocator), transformUpdated(allocator),
+          children_(allocator), attachSocket_(allocator), scopedMovements_(allocator) {
     }
 
     const Transform& RelativeTransform() const noexcept {
@@ -317,9 +317,9 @@ public:
         return scopedMovements_.Size();
     }
 
-    // body에 마지막으로 전한 월드 위치·회전이다: 미루는 범위 안이면 가장 바깥 범위 시작 값, 아니면
-    // 지금 값이다(11.3.3절 — skeletal body별 컴포넌트 질의가 body 자세를 이 기준 상대로 바꾼다).
-    // 한계: 조상만 범위 안이면(자기 범위 없음) 지금 값이다.
+    // body에 마지막으로 전한 월드 위치·회전이다(11.3.3절 — skeletal body별 컴포넌트 질의가 body
+    // 자세를 이 기준 상대로 바꾼다). transform 통지(OnTransformUpdated 직전)와 body 생성 때 적은
+    // 값이라, 자기나 조상의 미루는 범위 안에서는 통지가 미뤄진 옛 자세다.
     void BodyReferencePose(Vec3d& location, Quatd& rotation) const noexcept;
 
     // --- 가시성(23.3절) ---
@@ -408,6 +408,17 @@ public:
     //       [](WeakObjectRef<Actor> newVolume) noexcept { ... });
     ROCKS_PROPERTY(Category = "PhysicsVolume", Params = "newVolume")
     Event<WeakObjectRef<Actor>> physicsVolumeChanged;
+
+    // 월드 transform이 바뀌었다(UE USceneComponent::TransformUpdated — Docs/Design/Navigation
+    // 2.7.3절). 인자는 바뀐 컴포넌트(자기)다. 부모 바뀜으로 전해진 자손도 각자 낸다. 미루는 이동
+    // 범위 안이면 범위 끝 통지 때 낸다. 구독자는 변환 전파 도중에 불린다 — 이동·파괴·구독 바꾸기를
+    // 하지 말고 할 일을 미룬다.
+    //
+    // 사용 예:
+    //   (void)root.transformUpdated.TryAddLambda(
+    //       [](WeakObjectRef<SceneComponent> moved) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Transform", Params = "component")
+    Event<WeakObjectRef<SceneComponent>> transformUpdated;
 
 private:
     friend class World;
@@ -530,9 +541,19 @@ protected:
         (void)hits;
     }
 
-    // 가장 바깥 범위 끝의 overlap 갱신(updateOverlaps면)과 미룬 hit 발행이다. 기본은 overlap
-    // 갱신(자식·물리 볼륨)뿐이다. 범위 기록은 이미 꺼냈다.
-    virtual void FinishScopedMovement(bool updateOverlaps) noexcept;
+    // 가장 바깥 범위 끝(11.3.5절)이다. 범위 기록은 이미 꺼냈다. 기본은 PropagateScopedMovement 뒤
+    // overlap 갱신(자식·물리 볼륨)이다. 미룬 목록을 갖는 재정의는 전파 전에 목록을 꺼낸다 — 전파가
+    // 부르는 자손 hook이 같은 컴포넌트에 새 범위를 열 수 있다.
+    virtual void CompleteScopedMovement(const ScopedMovementRecord& record) noexcept;
+
+    // 범위 끝 전파다: 월드 transform이 범위 시작과 다르면 범위 이동 방식으로 자기·자손에
+    // OnTransformUpdated를 전한다(UE PropagateTransformUpdate(true, None, TeleportType)). overlap을
+    // 갱신해야 하면(바뀌었거나 범위 안에서 움직였으면) 참이다.
+    bool PropagateScopedMovement(const ScopedMovementRecord& record) noexcept;
+
+    // 지금 월드 위치·회전을 body 기준 자세로 적는다(11.3.3절). body를 만든 곳이 부른다(통지 때는
+    // SceneComponent가 적는다).
+    void RecordBodyReferencePose() noexcept;
 
     // 지금 범위에 overlap 갱신이 미뤄졌음을 표시한다(UE ForceOverlapUpdate·SetHasMoved). 범위
     // 밖이면 무동작이다.
@@ -551,22 +572,23 @@ private:
     void NotifyVisibilityChanged() noexcept;
 
     void MarkDirty() noexcept;
-    // 묶은 이동 갱신 범위 기록(11.3.2절)이다. Begin은 새 깊이(실패하면 0)를 돌려준다.
-    usize BeginScopedMovement() noexcept;
+    // 묶은 이동 갱신 범위 기록(11.3.2절)이다. Begin은 새 깊이(실패하면 0)를 돌려주고 serial에 범위
+    // 번호를 쓴다. 나머지는 (깊이, 번호)가 지금 기록과 맞을 때만 그 기록을 쓴다.
+    usize BeginScopedMovement(uint64& serial) noexcept;
     // 미룬 transform 통지의 이동 방식(t_moveTeleport)을 지금 범위에 올린다(큰 쪽).
     void RecordScopedMovementTeleport() noexcept;
-    void EndScopedMovement(usize depth) noexcept;
+    void EndScopedMovement(usize depth, uint64 serial) noexcept;
     // 가장 안쪽 범위(depth)의 RevertMove다(11.3.6절). deferring이 아니면 Immediate 범위다.
-    void RevertScopedMovement(usize depth, const Transform& relative, ObjectHandle parent,
-                              const Transform& initialWorld) noexcept;
-    bool ScopedMovementHasMoved(usize depth) const noexcept;
-    TeleportMode ScopedMovementTeleport(usize depth) const noexcept;
+    void RevertScopedMovement(usize depth, uint64 serial, const Transform& relative,
+                              ObjectHandle parent, const Transform& initialWorld) noexcept;
+    bool ScopedMovementHasMoved(usize depth, uint64 serial) const noexcept;
+    TeleportMode ScopedMovementTeleport(usize depth, uint64 serial) const noexcept;
+    // 깊이 depth 기록이 있고 번호가 serial인지다(파괴가 비웠거나 같은 깊이에 새 범위면 거짓).
+    bool ScopedMovementMatches(usize depth, uint64 serial) const noexcept;
     // 월드 위치·회전·scale 성분이다(범위 시작 값과 비교하는 UE FTransform).
     Transform WorldTransformComponents() const noexcept;
     // 월드 transform 성분이 initial과 SmallNumber 안에서 다른지다(UE FTransform::Equals).
     bool WorldTransformDiffers(const Transform& initial) const noexcept;
-    // 가장 바깥 범위 끝(11.3.5절)이다.
-    void CompleteScopedMovement(const ScopedMovementRecord& record) noexcept;
     // 자식의 overlap을 갱신한다(UpdateOverlaps의 자식 몫).
     void UpdateChildOverlaps(World& world) noexcept;
     // relativeTransform·절대 플래그·가시성 setter의 Apply다. 쓰기 borrow·통지 묶음 안에서
@@ -672,6 +694,11 @@ private:
     ROCKS_NATIVE() mutable bool boundsDirty_ = true;
     // 미루는 묶은 이동 갱신 범위 기록(깊이 순 — 11.3.2절)이다. 파괴 때 비운다.
     ROCKS_NATIVE() Array<ScopedMovementRecord> scopedMovements_;
+    // 마지막으로 연 범위 번호다(11.3.2절).
+    ROCKS_NATIVE() uint64 scopedMovementSerial_ = 0;
+    // body에 마지막으로 전한 월드 위치·회전이다(BodyReferencePose — 11.3.3절).
+    ROCKS_NATIVE() Vec3d bodyReferenceLocation_ = Vec3d::Zero();
+    ROCKS_NATIVE() Quatd bodyReferenceRotation_ = Quatd::Identity();
 };
 
 } // namespace rocks
