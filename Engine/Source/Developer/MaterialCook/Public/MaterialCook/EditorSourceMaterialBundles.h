@@ -12,11 +12,12 @@
 #include <ShaderCore/ShaderFormatFacts.h>
 
 // 에디터 패키지 원천의 머티리얼 셰이더 묶음 구독자다(Docs/Design/MaterialSystem 11.6절 SP-AS6
-// "MDS-2 구현 세부", 개정 133). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼
+// "MDS-2 구현 세부", 개정 134). 원천이 패키지를 준비하면 처음 보는 (AssetId, cookKey)의 머티리얼
 // 묶음을 쿠킹과 같은 규칙(CollectMaterialShaderBundles)으로 읽어 후보로 두고, 어느 AssetManager
 // (로더)가 그 항목을 받아 쥐는 동안 그 묶음을 개발 묶음 표(DevelopmentMaterialBundles)에 올린다.
-// 보유 수는 후보와 따로 센다(후보 없이 넘겨진 항목도 — 뒤에 후보가 생기면 그때 올린다). 후보는
-// 저장으로 대체된 판(그 asset의 최신 판이 아님)이고 아무도 쥐지 않을 때만 지운다. 개발
+// 보유 수는 후보와 따로 센다. 후보 없이 넘겨진 항목은 다시 읽을 목록에 두고 다음 준비가 읽어
+// 그때 올린다. 후보는 보유 수가 0이 되는 순간 그 판이 저장으로 대체됐을 때(그 asset의 최신 판이
+// 아님)만 지운다. 개발
 // 셰이더 공급자가 그 표로 Project 셰이더 라이브러리를 다시 만든다(UE 에디터가 로드한 머티리얼의
 // 셰이더 맵을 비동기 컴파일하는 것에 대응).
 //
@@ -89,14 +90,16 @@ public:
 
     // 준비 하나가 끝났다: request.packages의 머티리얼 항목으로 최신 판을 고치고, 처음 보는
     // (AssetId, cookKey)만 Collect해 후보로 둔다(이미 본 항목은 조회 한 번). editorPackages가
-    // 있으면 Collect가 연 패키지를 닫는다. 대체된 후보를 지우고, 새 후보가 이미 보유 중이거나
-    // 올리기가 밀려 있으면 올린다. 오류: request.allocator null InvalidArgument, 할당 실패(그
-    // 항목들은 후보가 되지 않아 다음 준비가 다시 읽는다).
+    // 있으면 Collect가 연 패키지를 닫는다. 다시 읽을 목록도 항목마다 읽는다. 새 후보가 이미 보유
+    // 중이거나 올리기가 밀려 있으면 올린다. 오류: request.allocator null InvalidArgument, 요청 단위
+    // Collect 오류(설정·프로필 InvalidArgument — 항목마다 다시 읽지 않는다), 할당 실패(그 항목들은
+    // 후보가 되지 않아 다음 준비가 다시 읽는다).
     Result<void> Prepared(const CookArtifactRequest& request) noexcept;
 
     // client 하나의 항목이 바뀌었다(removed는 놓은 항목, added는 새로 쥔 항목). 머티리얼 항목의
     // 보유 수를 고치고, 보유 묶음이 바뀌었거나 올리기가 밀려 있으면 snapshot을 올린다. 보유 수가
-    // 0이 된 대체 후보는 지운다. 오류: 보유 수 할당 실패.
+    // 0이 된 대체 후보는 지운다. 후보 없이 넘겨진 머티리얼은 Error 로그와 다시 읽을 목록이다.
+    // 오류: 보유 수·목록 할당 실패.
     Result<void> EntriesChanged(Span<const CookedManifestEntry* const> removed,
                                 Span<const CookedManifestEntry* const> added) noexcept;
 
