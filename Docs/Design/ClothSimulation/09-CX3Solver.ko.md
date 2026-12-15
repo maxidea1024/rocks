@@ -31,7 +31,8 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 
 #### 9.2.1 모듈과 타입
 
-- 새 런타임 모듈 `Cloth`(`Engine/Source/Runtime/Cloth`)다. 의존은 Core와 `Mesh`(천 데이터 타입)뿐이다. `PhysicsAssets`는 충돌 단계(CX5)에서 더한다.
+- 새 런타임 모듈 `Cloth`(`Engine/Source/Runtime/Cloth`)다. 의존은 Core, `Mesh`(천 데이터 타입), `DeterministicMath`(감쇠의 ln·exp)다. `PhysicsAssets`는 충돌 단계(CX5)에서 더한다.
+- UE 수학 식 모음 `Cloth/ClothMath.h`(8.6절 — `GetSafeNormal` 등)는 이 모듈 공개 헤더로 옮긴다. 쿠킹(MeshTools)과 solver가 같이 쓴다.
 - 공개 타입(한 파일 한 타입):
   - `ClothSolverFrame`: 한 번 진행의 입력이다. CX7에서는 문맥(4.3절)이 채운다.
     - `deltaTime`: 초, float.
@@ -46,6 +47,9 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
     - `SetActiveLod(cloth, lod)`: 다음 `Step`에서 쓸 천 LOD다. `ClothNoLod`면 그 천을 진행하지 않는다.
     - `Step(frame)`: 9.2.4 순서로 한 번 진행한다.
     - `Positions(cloth)`·`Normals(cloth)`: 활성 LOD의 solver 공간 입자 위치·법선이다(없으면 빈 span). 출력 공간 변환은 CX3f다.
+    - `ClothCount()`·`ActiveLod(cloth)`: 천 수와 `SetActiveLod`로 정한 LOD다.
+    - `Masses(cloth)`·`InverseMasses(cloth)`: 활성 LOD의 질량·역질량이다(UE 디버그 그리기 `DebugDrawInverseMasses`가 읽는 값 — 시험도 이것으로 질량을 본다).
+    - `LastIterationCount()`·`LastSubstepCount()`: 마지막 `Step`의 반복·substep 수다(delta 0이거나 천이 없으면 0 — interactor 통계).
     - 통계: `KinematicParticleCount(cloth)`·`DynamicParticleCount(cloth)`. 활성 LOD의 invM = 0 / ≠ 0 입자 수다(UE `NumKinematicParticles`·`NumDynamicParticles` — `ChaosClothingSimulationCloth.cpp:384–398`). interactor 통계(4.6절)가 이 값을 읽는다. 쿠킹 `fixedVertexCount`(8.2절 — 문턱 1e-8, map 없으면 0)와는 문턱이 달라 다른 수다.
 - 입자 배열은 solver 하나에 모은다(천 LOD마다 구간 — UE `PBDEvolution` 입자 범위). 칸은 원본과 같다.
   - 입자: `x`(위치)·`v`(속도)·`p`(예측 위치)·`m`(질량)·`invM`(역질량, 고정이면 0).
@@ -140,7 +144,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 2. **적분**(UE `PreIterationUpdate` — `:285–466`, 입자별 감쇠 없는 갈래 `:420–464`).
    - 감쇠 d = clamp(`dampingCoefficient`, 0, 1)에서 두 값을 정한다.
      - d > 1 − 1e-4면 powDt = integrated = 0이다.
-     - d > 1e-8이면 logF = ln(1 − d) × 60, powDt = exp(logF × dt), integrated = (powDt − 1) / logF다.
+     - d > 1e-8이면 logF = ln(1 − d) × 60, powDt = exp(logF × dt), integrated = (powDt − 1) / logF다. ln·exp는 DeterministicMath다(ln x = `Log2`(x) × ln 2, eʸ = `Exp2`(y × log₂ e)를 double로 계산해 float로 돌린다 — 8.1절 규칙, UE CRT 값과는 마지막 비트가 다를 수 있다).
      - 아니면 powDt = 1, integrated = dt다.
    - 동적 입자마다 다음 순서로 진행한다.
      - a = 천 중력이다(힘 규칙·속도장은 CX3e·CX6a가 끼운다).
@@ -167,7 +171,7 @@ CX3 하나로는 커서 여섯으로 나눈다. 각 단계는 앞 단계 위에 
 #### 9.2.8 오류·수명
 
 - `AddCloth` 오류:
-  - 천에 LOD가 없거나, `boneMatrices` 길이 ≤ `usedBoneIndices`의 최대 번호면 `InvalidArgument`다.
+  - 천에 LOD가 없거나, `boneMatrices` 길이 ≤ `usedBoneIndices`의 최대 번호이거나, 음수 번호가 있으면 `InvalidArgument`다.
   - `deltaTime`은 보지 않는다(더할 때 쓰지 않는다).
   - 할당 실패는 `OutOfMemory`다(실패하면 solver는 더하기 전 그대로다).
   - 천 데이터는 쿠킹·로드 검증(7.4절)을 지난 값이라고 본다.

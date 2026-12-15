@@ -240,10 +240,18 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         // 유지 자원 필드 쓰기가 저장 전에 실패하면 새 자원(우변 — 고정되지 않은 임시 레지스터)을
         // 멈춘다(누수 방지 — LC6d1 리뷰 B4). keep은 필드에 이미 같은 값이 있는 경우다.
         const VmLinkedModule::LocalField& local = link_->localFields_[DecodeAx(extra)];
+        auto dropNew = [&](uint64 keep) noexcept {
+            if (!get && local.held && bank == static_cast<uint32>(BytecodeBank::Ref) &&
+                banks.r[bb] != 0 && banks.r[bb] != keep) {
+                host->ReleaseHeld(banks.r[bb]);
+                banks.r[bb] = 0;
+            }
+        };
         // Sparks 클래스 필드의 클래스를 가진 링크다(다른 모듈 필드는 LinkImports가 푼 대상 —
         // EI6e4 e4-D4). 대상을 다시 링크했으면 계약 위반이다(함수 import의 CALL과 같다).
         const VmLinkedModule* owner = link_->FieldOwner(DecodeAx(extra));
         if (local.classIndex != NoBytecodeIndex && owner == nullptr) {
+            dropNew(0);
             return VmFaultKind::ContractViolation;
         }
 
@@ -261,13 +269,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
                     bank == 0 ? banks.s + bb : banks.r + bb, banks.b + bb, c, error);
             }
         }
-        auto dropNew = [&](uint64 keep) noexcept {
-            if (!get && local.held && bank == static_cast<uint32>(BytecodeBank::Ref) &&
-                banks.r[bb] != 0 && banks.r[bb] != keep) {
-                host->ReleaseHeld(banks.r[bb]);
-                banks.r[bb] = 0;
-            }
-        };
+
         // reload 기본값 계산(SparksReload 5절)은 임시 저장소를 쓰므로 host 객체를 보지 않는다.
         const bool staging = session_ != nullptr && local.classIndex != NoBytecodeIndex &&
                              session_->IsStaging(*owner, local.classIndex);

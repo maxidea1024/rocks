@@ -341,6 +341,11 @@ void AppendToolName(StringBuilderBase& out, StringView path, StringView classNam
     }
 }
 
+// reload 준비 중이면 아직 적용하지 않은 VM 쌍이다(다른 모듈 기반을 새 revision에서 찾게 한다).
+Span<const sparks::VmReloadModule> PendingOf(const ScriptRevisionStage* stage) noexcept {
+    return stage != nullptr ? stage->pending : Span<const sparks::VmReloadModule>();
+}
+
 } // namespace
 
 struct ScriptClassOps {
@@ -3619,11 +3624,14 @@ struct ScriptClassOps {
                 continue;
             }
 
-            // Sparks 필드 인자(f9-D9): 필드의 클래스가 component Sparks 클래스 사슬(같은 모듈)이다.
+            // Sparks 필드 인자(f9-D9): 필드의 클래스가 component Sparks 클래스 사슬이다. 비교는
+            // 필드를 선언한 클래스의 링크로 한다(다른 모듈 component 클래스의 필드면 쓰는 모듈이
+            // 아니라 주인 — 34장 32.92절 EI6e4 설계 리뷰 M1).
             if (write.local) {
+                const sparks::VmLinkedModule* fieldModule = nullptr;
                 uint32 fieldClass = sparks::NoBytecodeIndex;
                 bool inChain = runtime.session_.LocalDraftWriteClass(
-                    initial, static_cast<uint32>(at), fieldClass);
+                    initial, static_cast<uint32>(at), fieldModule, fieldClass);
                 const ScriptClassRecord* chain = nullptr;
                 for (const UniquePtr<ScriptClassRecord>& other : runtime.classes_) {
                     chain = other->id == owner->type ? other.Get() : chain;
@@ -3631,8 +3639,7 @@ struct ScriptClassOps {
 
                 bool found = false;
                 for (; inChain && chain != nullptr && !found; chain = chain->base) {
-                    found = chain->module == initial.components[write.draft].module &&
-                            chain->classIndex == fieldClass;
+                    found = chain->module == fieldModule && chain->classIndex == fieldClass;
                 }
 
                 if (!found) {
@@ -6059,7 +6066,8 @@ struct ScriptClassOps {
                 owned.type = componentType;
                 owned.name = bytecode.String(field.name);
                 sparks::VmFieldLocation location;
-                if (!runtime.session_.FieldLocation(linked, classIndex, at, location)) {
+                if (!runtime.session_.FieldLocation(linked, classIndex, at, location,
+                                                    PendingOf(stage))) {
                     return refuse(ErrorCode::InvalidArgument, "a field has no storage location");
                 }
 
@@ -6445,7 +6453,8 @@ struct ScriptClassOps {
                 value.kind == ValueKind::Struct     ? script_math::FindMathMirror(value.type)
                 : element.kind == ValueKind::Struct ? script_math::FindMathMirror(element.type)
                                                     : nullptr;
-            if (!runtime.session_.FieldLocation(linked, classIndex, at, script.location)) {
+            if (!runtime.session_.FieldLocation(linked, classIndex, at, script.location,
+                                                PendingOf(stage))) {
                 return refuse(ErrorCode::InvalidArgument, "a field has no storage location");
             }
 

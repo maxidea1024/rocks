@@ -3,7 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
-#include "../Private/Clothing/ClothMath.h"
+#include <Cloth/ClothMath.h>
 #include "../Private/Clothing/ClothTriangleGrid.h"
 
 // 천 매핑 삼각형 격자 시험이다(Docs/Design/ClothSimulation 8.12절 — CX2c). 격자의 최근접 삼각형과
