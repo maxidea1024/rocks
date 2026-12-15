@@ -259,7 +259,8 @@ public:
     // crowd가 다시 만들어져 이동 요청이 없다 — 이동 중이면 지금 조각을 다시 건다.
     void OnCrowdReset() noexcept;
     // crowd가 받지 못했다 — 실효 Disabled(다음 crowd 다시 만들기의 OnCrowdReset까지). 진행 중
-    // 이동은 Aborted·InvalidPath로 끝난다(Warning).
+    // 이동은 다음 경로 추종 Tick에 Aborted·InvalidPath로 끝난다(Warning — crowd Tick 안에서 게임
+    // hook을 부르지 않는다).
     void OnCrowdRejected() noexcept;
 
     // --- 경로 추종 재정의(42.5.5절 — 실효 Enabled가 아니면 부모 그대로) ---
@@ -330,6 +331,8 @@ private:
     ROCKS_NATIVE() bool crowdInitialized_ = false;
     ROCKS_NATIVE() bool crowdUnavailableWarned_ = false;
     ROCKS_NATIVE() bool uninitializedMoveWarned_ = false;
+    // 진행 중 이동이 거부됐다 — 다음 경로 추종 Tick이 끝낸다.
+    ROCKS_NATIVE() bool rejectedMovePending_ = false;
     ROCKS_NATIVE() bool suspendCrowdSteering_ = false;
     ROCKS_NATIVE() bool finalPathPart_ = false;
     ROCKS_NATIVE() bool canCheckMovingTooFar_ = true;
