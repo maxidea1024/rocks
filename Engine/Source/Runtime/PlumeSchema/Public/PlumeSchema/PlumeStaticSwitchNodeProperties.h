@@ -27,6 +27,10 @@ struct PlumeStaticSwitchNodeProperties {
     ROCKS_PROPERTY() Name inputParameter;
     // 참이면 Selector 정적 입력 핀을 둔다.
     ROCKS_PROPERTY() bool exposeAsPin = false;
+    // 비어 있지 않으면 컴파일러가 이 이름의 컴파일 상수 값으로 고른다(UE SwitchConstant —
+    // 06.12.11절, 예: "Script.Usage"). exposeAsPin·inputParameter보다 먼저이고 Selector 핀이
+    // 없다.
+    ROCKS_PROPERTY() Name switchConstant;
     ROCKS_PROPERTY() Array<PlumeGraphPin> outputs;
 };
 

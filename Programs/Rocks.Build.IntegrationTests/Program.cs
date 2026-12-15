@@ -17,6 +17,14 @@ if (args.Length == 1 && args[0] == "--package-microphone")
     return 0;
 }
 
+// Sparks compile action 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다): --sparks-compile [<SparksCli 경로>]. 경로를 주면 실제 도구로도 본다
+// (Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절).
+if (args.Length is 1 or 2 && args[0] == "--sparks-compile")
+{
+    await SparksCompileRunnerTests.RunAsync(args.Length == 2 ? args[1] : null);
+    return 0;
+}
+
 // SDK 파일 목록 시험만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--sdk-inventory")
 {
@@ -168,6 +176,7 @@ try
     MetadataLayoutTests.Run();
     PackageMicrophoneTests.Run();
     SdkInventoryTests.Run();
+    await SparksCompileRunnerTests.RunAsync(null);
     TargetDefinitionsTests.Run();
     TestProgramsTests.Run();
     TargetKindRulesTests.Run();
@@ -1151,6 +1160,43 @@ try
         "Game edit must compile one game source and the BuildInfo TU and relink without engine actions");
     Require(originalFiles.All(pair => Hashing.Sha256File(pair.Key) == pair.Value), "Game build modified installed SDK");
     Pass("game-edit-engine-reuse", timer.Elapsed);
+
+    timer.Restart();
+    // Sparks compile action(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.89절): SDK는 SparksCli와 변형별 엔진 schema를 싣는다. 패키지 없는 게임은
+    // Info 줄 하나만 더하고, 발급 대기가 있는 패키지는 game이 게시 뒤에 발급해 PASS한다(리뷰 M2). sparks 명령은 native 빌드 없이 같은 출력을 쓴다.
+    Require(File.Exists(SparksCompileRunner.SdkTool(sdk)), "SDK does not carry the Sparks compiler at " + SparksCompileRunner.SdkTool(sdk));
+    Require(File.Exists(Path.Combine(SparksCompileRunner.SdkSchemaFolder(sdk, NativeConfiguration.Debug, false), "CoreTypeBindings.sparkbind.json")),
+        "SDK does not carry the Debug Sparks binding schema of CoreTypeBindings");
+    var withoutPackages = await Game();
+    Require(withoutPackages.ExitCode == 0 && withoutPackages.StdOut.Contains($"Sparks: no packages in {game}", StringComparison.Ordinal),
+        "A game without Sparks packages must build and note it: " + withoutPackages.StdOut + withoutPackages.StdErr);
+    string scripts = Path.Combine(game, "Scripts");
+    File.WriteAllText(Path.Combine(Directory.CreateDirectory(scripts).FullName, "SparksPackage.json5"), "{ name: \"Game\", sparks: 1, profile: \"core\" }\n");
+    File.WriteAllText(Path.Combine(scripts, "Shapes.spark"), "struct Point {\n    var X: int = 0;\n}\n\nenum Side { Left, Right }\n");
+    try
+    {
+        var issued = await Game();
+        Require(issued.ExitCode == 0 && issued.StdOut.Contains("Game.rocksids.json: 5 new, 0 renamed", StringComparison.Ordinal) &&
+            issued.StdOut.Contains("Sparks: wrote 1 of 1 modules, program changed, ", StringComparison.Ordinal),
+            "game must issue the pending Sparks IDs after publishing: " + issued.StdOut + issued.StdErr);
+        Require(File.Exists(SparksCompileRunner.ProgramFile(output)) && File.Exists(Path.Combine(scripts, "Game.rocksids.json")),
+            "game did not write the Sparks program and ID manifest");
+        var keptProgram = await Game();
+        Require(keptProgram.ExitCode == 0 && keptProgram.StdOut.Contains("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal),
+            "A second game build must keep the Sparks program: " + keptProgram.StdOut + keptProgram.StdErr);
+        var saved = await Tool("sparks", "--project", game, "--sdk", sdk, "--configuration", "Debug");
+        Require(saved.ExitCode == 0 && saved.StdOut.Contains("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal) &&
+            !saved.StdOut.Contains("[Compile]", StringComparison.Ordinal), "The sparks command must compile without a native build: " + saved.StdOut + saved.StdErr);
+    }
+    finally
+    {
+        Directory.Delete(scripts, recursive: true);
+    }
+
+    var emptied = await Game();
+    Require(emptied.ExitCode == 0 && emptied.StdOut.Contains("Sparks: wrote 0 of 0 modules, program changed, ", StringComparison.Ordinal),
+        "Removing every Sparks package must empty the program: " + emptied.StdOut + emptied.StdErr);
+    Pass("game-sparks-compile", timer.Elapsed);
 
     timer.Restart();
     // 모듈 소유 메타데이터: 잘못된 선언은 메타 생성 전에 명확한 진단으로 거부하고 기존 생성물을 바꾸지 않는다.

@@ -20,7 +20,7 @@
 | 합성 읽기 | `ReadCombinedHeights`가 고른 layer와 아래 layer의 병합과 같다, 차이 쓰기 뒤 병합 결과가 도구 계산 결과와 같다 |
 | 편집 데이터 | `TerrainEditData` 읽기·쓰기 왕복(높이·height alpha·weight, component 경계·모서리를 걸친 사각형, 음수 `sectionBase`, 겹친 정점 모두 같은 값), 건너뛴 정점 수(빈 칸·모서리만 가진 이웃), 무작위 묶음·사각형의 `ComponentsInRect`·읽기를 무차별 참조와 비교(칸마다 찾기·전체 보기 두 경로), 병합 결과 읽기, 합성 읽기(실제 height alpha 평면 — spline layer가 값을 바꿈), sink 기록 값·첫·둘째 기록 실패 시 바뀐 것 없음, 잠긴·도구 불가 layer·Additive layer height alpha 거부, 일부 component에만 있는 height alpha 평면, weight 평면 만들기(0만 쓰는 component는 안 만듦)·전부 0이면 빼기·alpha 평면이 있으면 남기기, `RemoveUnusedPaintLayers`, 입력 오류(null `layerInfo` 읽기, int32 전체 사각형). 할당 실패 롤백은 Terrain allocator에 실패 주입이 없어 시험하지 않는다 |
 | 겹침 정점 | component 경계 정점 값 일치 검사가 어긋남을 잡는다(평면마다 Error 로그·행 우선으로 작은 `sectionBase` 값으로 맞춤·없는 평면 만들기·다음 저장에 반영). 무작위 묶음(음수 칸, L·T·TL·TR만 있는 모서리)의 모든 평면(weight alpha 포함)을 정점마다 무차별 참조와 비교하고, 평면 만들기 조건과 맞춘 수를 확인한다 |
-| 질의 | `GetHeightAtLocation`(칸 안·대각선 위·구멍 칸·지형 밖·회전한 지형), 법선, 에디터 weight, `RayCast`(스치는 ray·평행 ray·구멍 통과·여러 component) |
+| 질의 | `GetHeightAtLocation`(칸 안·대각선 위·구멍 칸·지형 밖·회전한 지형), 법선, 에디터 weight, `RayCast`(스치는 ray·평행 ray·구멍 통과·여러 component). TN1f `TerrainHeightQuery`: 정점 높이·삼각형 보간(Chaos 식 참조 구현과 비교, 대각선 양쪽·칸 경계·끝 선)·법선(scale 포함)·`RayCast`를 모든 칸·삼각형을 보는 무차별 참조와 무작위 비교(구멍·빈 칸·음수 칸·수직·수평·스치는 ray), `RefreshBounds` 뒤 새 높이 맞춤, 입력 오류 |
 | 저장 | 저장·불러오기 byte 일치(component별 bulk — TNR13), 빠진 bulk·잘린 bulk(`CorruptData`), 편집 데이터 형식 판 번호 |
 | 충돌 | 칸 표지(물리 머티리얼 번호·구멍 칸 128 → Jolt 재질 255), 우세 layer(최소 weight 문턱, 구멍 layer > 170이면 다른 layer보다 weight가 낮아도 이김, 칸 값 = 왼쪽 위 정점), 단순·복잡 mip과 질의 표지(같은 mip이면 형상 하나·다르면 둘), ray·sweep·overlap이 구멍을 지난다, 캐릭터가 지형 위를 걷는 World 시험 |
 | 렌더 기술 | LOD 식(3.1절 2·3)의 표 값, 강제 우선순위(충돌 보기 > view > render system > component), 이웃 LOD max, LOD 그룹 두 지형의 경계 LOD 일치, 조합 머티리얼 키 정렬 |
@@ -66,4 +66,24 @@ UE 코드를 실행하지 않는다. 대신 **UE 식을 그대로 옮긴 작은 
 
 - `TerrainMerge` 예산(5.3절)은 시험이 아니라 측정 도구가 잰다: 붓 적용 한 번(반경 2048 cm, 영향 component 최대 4개, 합성 읽기·layer마다 양자화 포함) ≤ 4 ms, 505² 정점 × layer 4 × 칠 layer 8 전체 ≤ 200 ms(Development 빌드, 측정 기계 기록). 넘으면 구간별 숫자와 함께 GPU 병합을 그 단계에서 더하는 결정(5.3절)을 이 문서에 적는다.
 - weightmap 배치(2.4절 규칙 6) 시간: component 256² 묶음에서 (모두 layer 3개 / layer 1·3개 섞음 / 드문드문 놓인 component) 경우를 재어 이 문서에 적는다(TN1f `TerrainBench`).
+- `TerrainBench`(`Programs/TerrainBench`, Development 빌드)가 재는 것. 경우마다 여러 번 돌려 중앙값과 구간별 숫자를 찍는다.
+  - 붓 적용 한 번: 2 × 2 component(CSQ 63), edit layer 4개(표준 셋 + 맨 위 spline 하나 — LegacyAlphaBlend와 height alpha 평면), 칠 layer 8개(FinalWeightBlending 여섯·PremultipliedAlphaBlending 하나·구멍 하나, edit layer마다 평면 여덟). 네 component가 만나는 모서리 중심 41 × 41 정점 사각형에 맨 위 표준 layer로 쓴다(`TerrainEditData`). UE처럼 붓 종류마다 바뀐 쪽만 병합한다(5.3절). 조각 붓: 합성 읽기·layer 읽기 → 값 바꾸기 → 쓰기 → 걸친 component 넷의 높이 병합·법선(네 component 묶음 격자). 칠 붓: 칠 layer 하나 weight 읽기 → 값 바꾸기 → 쓰기 → 걸친 component 넷의 weight 병합(다른 칠 layer 맞춤은 TN8). 예산은 둘 다 4 ms.
+  - 지형 전체 병합: 8 × 8 component(505² 정점), 같은 layer 구성의 높이 병합·법선(지형 전체 격자)·weight 병합. 예산 200 ms. 병합 결과 전체의 FNV-1a 값을 찍어 병합 구현을 바꿔도 결과가 같은지 비교한다.
+  - weightmap 배치: 위 세 경우.
+  - `RayCast`: 8 × 8 component 지형에 무작위 ray 한 번당 시간. 위에서 45도로 비스듬히(최고 높이 위에서 출발)와 기울기 2%로 거의 수평(시작점 지면 위 1 m에서 출발 — 지면을 따라 멀리 가다 맞는다), scale 100. 예산은 없고 붓 trace(7.4절)가 프레임마다 한 번이라 기록만 한다.
+- **TN1f 측정 기록**(2026-12-15, Development 빌드, Intel Core i5-13600KF·메모리 64 GB·Windows 11, `TerrainBench` 기본값 — 붓 200회·병합 10회·배치 5회·ray 5 × 20000개의 중앙값):
+
+  | 측정 | 구간(ms) | 합 | 예산 |
+  | --- | --- | --- | --- |
+  | 조각 붓 | 읽기·값 바꾸기 0.220, 쓰기 0.009, 높이 병합 0.292, 법선 1.051 | 1.622 ms | 4 ms |
+  | 칠 붓 | 읽기·값 바꾸기 0.008, 쓰기 0.010, weight 병합 1.863 | 1.881 ms | 4 ms |
+  | 지형 전체 병합 | 높이 4.592, 법선 16.809, weight 30.597 | 51.981 ms | 200 ms |
+  | 배치: 모두 layer 3개 | component 65536개, 텍스처 65536장 | 47.768 ms | — |
+  | 배치: layer 1·3개 바둑판 | component 65536개, 텍스처 32768장 | 43.774 ms | — |
+  | 배치: 4칸마다 하나(1·3개 바둑판) | component 4096개, 텍스처 2048장 | 2.946 ms | — |
+  | `RayCast` 45도 | ray 하나 1.961 µs(맞음 90.4%) | — | 기록만 |
+  | `RayCast` 2% | ray 하나 2.577 µs(맞음 89.2%) | — | 기록만 |
+
+  - 처음 잰 값은 붓 한 번(높이·weight 함께 병합) 8.7 ms, 지형 전체 158.9 ms(weight 132.0 ms)였다. 원인을 구간별로 재 보니 weight 병합이 정점마다 칠 layer·edit layer를 도는 구조(texel당 약 10 ns)였고, 기준 x86-64 빌드(SSE2)에서 `floorf`가 texel마다 2–3번 라이브러리 호출이었다. 두 가지를 고쳤다: 반올림 도우미(`RoundHalfToEven` — 2²³ 더했다 빼기, `UnormToByte` — 음 아닌 값의 정수 변환)를 floor 없이 같은 값으로(모든 float 2³²개에서 같음을 확인), weight 병합을 정점 256개 덩이·칠 layer 평면 단위로(alpha 평면 없는 흔한 경우의 안쪽 고리가 벡터화된다). 병합 결과 FNV 값은 바꾸기 전과 같다. 붓은 UE처럼 조각·칠로 나눴다(5.3절).
+  - 배치는 component마다 칠 layer가 전부 0인지 보는 비용(정점 4096개 × layer 수)이 대부분이다. 편집 중 다시 계산(11.2절)은 바뀐 묶음 하나에만 한다.
 - 쿠킹 heightmap 크기(TND17 — TN12): 무압축·공용 codec·중복 행 제거와 delta 전처리 + 공용 codec의 byte 수를 2.8절 지형과 큰 가져오기 지형에서 재어 이 문서에 적는다.

@@ -37,17 +37,41 @@ Name TranslatorFindName(NamePool& names, StringView text) noexcept {
     return found ? found.Value() : Name();
 }
 
+bool TranslatorIsSpawnRole(PlumeScriptRole role) noexcept {
+    return role == PlumeScriptRole::ParticleSpawn || role == PlumeScriptRole::EmitterSpawn ||
+           role == PlumeScriptRole::SystemSpawn;
+}
+
+// 단계 틀 문맥이다(시스템 단계 System, 이미터 단계 Emitter, 그 밖 Particle — 06.12.11 PU4e1).
+PlumeScriptContext TranslatorStageContext(PlumeScriptRole role) noexcept {
+    switch (role) {
+    case PlumeScriptRole::SystemSpawn:
+    case PlumeScriptRole::SystemUpdate:
+        return PlumeScriptContext::System;
+    case PlumeScriptRole::EmitterSpawn:
+    case PlumeScriptRole::EmitterUpdate:
+        return PlumeScriptContext::Emitter;
+    default:
+        break;
+    }
+
+    return PlumeScriptContext::Particle;
+}
+
 } // namespace
 
 PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& request,
                                              Allocator& allocator, bool collect) noexcept
     : request_(request), allocator_(allocator), collect_(collect), gathered_(allocator),
-      codeUnknownNames_(allocator), spawn_(request.role == PlumeScriptRole::ParticleSpawn),
-      messages_(allocator), uniforms_(allocator), uniformValues_(allocator), written_(allocator),
-      read_(allocator), attributes_(allocator), frames_(allocator), nodes_(allocator),
-      outputs_(allocator), values_(allocator), components_(allocator), entries_(allocator),
-      implicit_(allocator), stack_(allocator), codeVariables_(allocator), codeMapWrites_(allocator),
-      codeWork_(allocator), codeValues_(allocator), codePinNames_(allocator) {
+      codeUnknownNames_(allocator), spawn_(TranslatorIsSpawnRole(request.role)),
+      instance_(TranslatorStageContext(request.role) != PlumeScriptContext::Particle),
+      calledNames_(allocator), loweredEmitters_(allocator), messages_(allocator),
+      uniforms_(allocator), uniformValues_(allocator), written_(allocator), read_(allocator),
+      attributes_(allocator), frames_(allocator), nodes_(allocator), outputs_(allocator),
+      values_(allocator), components_(allocator), entries_(allocator), implicit_(allocator),
+      moduleAliased_(allocator), stack_(allocator), codeVariables_(allocator),
+      codeMapWrites_(allocator), codeWork_(allocator), codeValues_(allocator),
+      codePinNames_(allocator) {
     NamePool& names = request.registry.Names();
     sourcePin_ = TranslatorFindName(names, PlumeSourcePinName);
     destPin_ = TranslatorFindName(names, PlumeDestPinName);
@@ -58,6 +82,8 @@ PlumeScriptTranslator::PlumeScriptTranslator(const PlumeScriptCompileRequest& re
     outputPin_ = TranslatorFindName(names, PlumeInputNodeOutputPinName);
     defaultPin_ = TranslatorFindName(names, PlumeInputNodeDefaultPinName);
     dataInstanceAlive_ = TranslatorFindName(names, TranslatorDataInstanceAlive);
+    inputMapPin_ = TranslatorFindName(names, PlumeInputMapPinName);
+    outputMapPin_ = TranslatorFindName(names, PlumeOutputMapPinName);
     for (uint32 index = 0; index < PlumeNodeKindCount; ++index) {
         kindTypes_[index] =
             TranslatorFindName(names, PlumeNodeTypeName(static_cast<PlumeNodeKind>(index)));
@@ -75,6 +101,9 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         if (outOfMemory_) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
+        frames_[0].context = TranslatorStageContext(request_.role);
+        frames_[0].emitter = request_.emitterName;
     }
 
     const int32 output = graph != nullptr ? NodeIndex(0, request_.outputNode) : -1;
@@ -109,6 +138,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
     }
 
     frames_[0].output = static_cast<uint32>(output);
+    CheckDuplicateOutputs(request_.outputNode);
     for (usize index = 0; index < attributes.Size(); ++index) {
         const PlumeDataSetVariable variable = layout.Variable(static_cast<int32>(index));
         FrontAttribute attribute;
@@ -157,12 +187,20 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         }
     }
 
+    if (!outOfMemory_) {
+        ReportMissingEmitterRefs();
+    }
+
     return outOfMemory_ ? Result<void>::Failure(ErrorCode::OutOfMemory) : Result<void>::Success();
 }
 
 bool PlumeScriptTranslator::HasErrors() const noexcept {
-    for (const PlumeCompileMessage& message : messages_) {
-        if (message.severity == PlumeCompileSeverity::Error) {
+    return HasErrorsSince(0);
+}
+
+bool PlumeScriptTranslator::HasErrorsSince(usize first) const noexcept {
+    for (usize index = first; index < messages_.Size(); ++index) {
+        if (messages_[index].severity == PlumeCompileSeverity::Error) {
             return true;
         }
     }
@@ -250,6 +288,12 @@ uint32 PlumeScriptTranslator::OpenFrame(const nodegraph::GraphDocument& document
     frame.caller = caller;
     frame.depth = parent == FrontNone ? 0 : frames_[parent].depth + 1;
     frame.alias = alias;
+    // 호출 틀은 부른 틀의 이미터·문맥이다(이미터 틀은 OpenEmitterFrame이 다시 정한다).
+    if (parent != FrontNone) {
+        frame.emitter = frames_[parent].emitter;
+        frame.emitterSlot = frames_[parent].emitterSlot;
+        frame.context = frames_[parent].context;
+    }
     const auto index = static_cast<uint32>(frames_.Size());
     // 틀마다 정확 크기로 예약하면 인라인이 제곱 비용이라 기하 성장으로 늘린다.
     if (!frames_.TryPushBack(frame) ||

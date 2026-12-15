@@ -142,7 +142,7 @@ constexpr int32 LowerEnumMiddle = 5;
 constexpr int32 LowerEnumHigh = 9;
 constexpr int32 LowerStaticInput = 7;
 // Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation).
-constexpr uint32 LowerWarningCodes = 11;
+constexpr uint32 LowerWarningCodes = 13;
 constexpr usize LowerVectorComponents = 3;
 constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;
@@ -1561,7 +1561,7 @@ TEST(PlumeCompiler_CodeRandomErrors) {
 
 TEST(PlumeCompiler_CodeMessageTable) {
     // 모든 code에 영어 문구가 있고, Warning은 StaticSwitchOutOfRange·위치 검사 아홉·
-    // CodeImplicitTruncation뿐이다.
+    // CodeImplicitTruncation·InvalidWriteNamespace·DuplicateOutputNode뿐이다.
     uint32 warnings = 0;
     for (uint32 index = 0; index < PlumeCompileMessageCodeCount; ++index) {
         const auto code = static_cast<PlumeCompileMessageCode>(index);
@@ -1574,8 +1574,9 @@ TEST(PlumeCompiler_CodeMessageTable) {
         PlumeCompileMessageText(static_cast<PlumeCompileMessageCode>(PlumeCompileMessageCodeCount))
             .IsEmpty());
     using Code = PlumeCompileMessageCode;
-    for (const Code code : {Code::StaticSwitchOutOfRange, Code::PositionOperand,
-                            Code::ComparePositions, Code::CodeImplicitTruncation}) {
+    for (const Code code :
+         {Code::StaticSwitchOutOfRange, Code::PositionOperand, Code::ComparePositions,
+          Code::CodeImplicitTruncation, Code::InvalidWriteNamespace, Code::DuplicateOutputNode}) {
         CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Warning);
     }
 

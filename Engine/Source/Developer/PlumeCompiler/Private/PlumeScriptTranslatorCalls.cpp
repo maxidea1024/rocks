@@ -17,18 +17,6 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-// 호출 이름으로 쓸 수 없는 첫 마디다(5.2절 예약 이름공간 — 별칭 뒤 Module.X가 외부 상수·
-// 속성·지역 이름이 되지 않게).
-constexpr StringView CallReservedNames[] = {
-    "Engine", "User",         "System",           "Emitter",        "Particles", "Module",
-    "Local",  "Output",       "Transient",        "StackContext",   "Constants", "NPC",
-    "Array",  "DataInstance", "ScriptPersistent", "ScriptTransient"};
-
-// 인라인 노드 상태 수 상한이다(순환 없는 인라인도 지수로 늘 수 있다 — 6.12.7절).
-constexpr usize PlumeTranslatorMaxNodeStates = usize{1} << 20;
-// 상한을 넘었을 때 ScriptTooLarge의 대상이다.
-constexpr StringView CallNodeStateLimitSubject = "inlined node states";
-
 // FindCalleeOutput 결과: 역할 맞는 출력 노드 없음, 속성을 읽지 못한 출력 노드(알림 끝).
 constexpr int32 CallOutputMissing = -1;
 constexpr int32 CallOutputInvalid = -2;
@@ -135,14 +123,15 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
         return FrontNone;
     }
 
-    if (!CheckStaticSetDirectly(node, aliasText.View())) {
+    if (!CheckStaticSetDirectly(node, aliasText.View()) || !NoteCalled(aliasText.View())) {
         return FrontNone;
     }
 
     // 상한은 번역 전체 한 번만 알린다(뒤 호출도 같은 이유로 열리지 않는다).
-    if (tooLarge_ || nodes_.Size() + graph->nodes.Size() > PlumeTranslatorMaxNodeStates) {
+    if (tooLarge_ || nodes_.Size() + graph->nodes.Size() > TranslatorMaxNodeStates) {
         if (!tooLarge_) {
-            Report(PlumeCompileMessageCode::ScriptTooLarge, id, Name(), CallNodeStateLimitSubject);
+            Report(PlumeCompileMessageCode::ScriptTooLarge, id, Name(),
+                   TranslatorNodeStateLimitSubject);
         }
 
         tooLarge_ = true;
@@ -205,7 +194,7 @@ bool PlumeScriptTranslator::CheckCallName(uint32 node, StringView callName) noex
     bool valid = !callName.IsEmpty() &&
                  callName.Find(TranslatorNameSeparator, StringComparison::CaseSensitive) ==
                      StringView::NotFound;
-    for (const StringView reserved : CallReservedNames) {
+    for (const StringView reserved : TranslatorReservedNamespaces) {
         valid = valid && !EqualsIgnoringAsciiCase(callName, reserved);
     }
 
@@ -399,10 +388,8 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
 
 Name PlumeScriptTranslator::AliasName(uint32 node, Name name, Guid id, Name pin) noexcept {
     NameLease aliasLease;
-    return AliasNameWith(FrameAlias(node, aliasLease), name, id, pin);
-}
-
-Name PlumeScriptTranslator::AliasNameWith(StringView alias, Name name, Guid id, Name pin) noexcept {
+    const StringView alias = FrameAlias(node, aliasLease);
+    const FrontFrame& frame = frames_[nodes_[node].frame];
     NameLease lease;
     const StringView text = NameText(name, lease);
     StringView first;
@@ -411,46 +398,58 @@ Name PlumeScriptTranslator::AliasNameWith(StringView alias, Name name, Guid id, 
         return name;
     }
 
-    // 규칙은 차례로 건다(6.12.7절): StackContext.Module.X → Particles.Module.X →
-    // Particles.<별칭>.X.
-    StringBuilder<> context(allocator_);
-    bool appended = true;
-    bool changed = false;
-    if (EqualsIgnoringAsciiCase(first, TranslatorStackContextNamespace)) {
-        appended = context.TryAppend(TranslatorParticlesNamespace) &&
-                   context.TryAppend(TranslatorNameSeparator) && context.TryAppend(rest);
-        changed = true;
-        first = TranslatorParticlesNamespace;
-    }
-
     StringBuilder<> aliased(allocator_);
+    bool appended = true;
+    bool fromModule = false;
     StringView second;
     StringView tail;
-    if (alias.IsEmpty()) {
-        // 단계 틀은 Module 규칙이 없다.
-    } else if (EqualsIgnoringAsciiCase(first, TranslatorModuleNamespace)) {
-        appended = appended && aliased.TryAppend(alias) &&
-                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(rest);
-        changed = true;
-    } else if (rest.Split(TranslatorNameSeparator, second, tail, StringComparison::CaseSensitive) &&
-               EqualsIgnoringAsciiCase(second, TranslatorModuleNamespace)) {
-        appended = appended && aliased.TryAppend(first) &&
-                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(alias) &&
-                   aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(tail);
-        changed = true;
-    }
+    const bool hasSecond =
+        rest.Split(TranslatorNameSeparator, second, tail, StringComparison::CaseSensitive);
+    if (EqualsIgnoringAsciiCase(first, TranslatorEngineNamespace)) {
+        // 엔진 이름은 둘째 마디 Emitter만 바꾼다(UE AliasEngineSuppliedEmitterValue).
+        if (frame.emitter.IsEmpty() || !hasSecond ||
+            !EqualsIgnoringAsciiCase(second, TranslatorEmitterNamespace)) {
+            return name;
+        }
 
-    if (!appended) {
-        outOfMemory_ = true;
-        return Name();
-    }
+        appended = aliased.TryAppend(first) && aliased.TryAppend(TranslatorNameSeparator) &&
+                   aliased.TryAppend(frame.emitter) && aliased.TryAppend(TranslatorNameSeparator) &&
+                   aliased.TryAppend(tail);
+    } else {
+        // 차례는 UE AliasStandardParameter다: StackContext → 틀 문맥, 첫 마디 Emitter → 이미터
+        // 이름(아니면 Module → 모듈 별칭), 첫 마디 Module 규칙을 쓰지 않았으면 둘째 마디 Module →
+        // 모듈 별칭(PUD67).
+        bool changed = false;
+        StringView head = first;
+        if (EqualsIgnoringAsciiCase(head, TranslatorStackContextNamespace)) {
+            head = TranslatorContextNamespace(frame.context);
+            changed = true;
+        }
 
-    if (!changed) {
-        return name;
-    }
+        bool moduleFirst = false;
+        if (!frame.emitter.IsEmpty() && EqualsIgnoringAsciiCase(head, TranslatorEmitterNamespace)) {
+            head = frame.emitter;
+            changed = true;
+        } else if (!alias.IsEmpty() && EqualsIgnoringAsciiCase(head, TranslatorModuleNamespace)) {
+            head = alias;
+            changed = true;
+            moduleFirst = true;
+            fromModule = true;
+        }
 
-    if (aliased.View().IsEmpty()) {
-        appended = static_cast<bool>(aliased.TryAppend(context.View()));
+        const bool moduleSecond = !moduleFirst && !alias.IsEmpty() && hasSecond &&
+                                  EqualsIgnoringAsciiCase(second, TranslatorModuleNamespace);
+        if (!changed && !moduleSecond) {
+            return name;
+        }
+
+        appended = aliased.TryAppend(head) && aliased.TryAppend(TranslatorNameSeparator);
+        if (moduleSecond) {
+            appended = appended && aliased.TryAppend(alias) &&
+                       aliased.TryAppend(TranslatorNameSeparator) && aliased.TryAppend(tail);
+        } else {
+            appended = appended && static_cast<bool>(aliased.TryAppend(rest));
+        }
     }
 
     if (!appended) {
@@ -465,7 +464,37 @@ Name PlumeScriptTranslator::AliasNameWith(StringView alias, Name name, Guid id, 
         return Name();
     }
 
+    // Module.로 별칭된 이름은 이미터 경계에서 가린다(UE ConditionalUpdateAliasedVariable — 한 번
+    // Module.로 만나면 그 이름은 모듈 매개변수로 남는다).
+    if (fromModule && !moduleAliased_.Contains(interned.Value()) &&
+        !moduleAliased_.TryPushBack(interned.Value())) {
+        outOfMemory_ = true;
+        return Name();
+    }
+
     return interned.Value();
+}
+
+bool PlumeScriptTranslator::AppendAssignmentTarget(uint32 node, StringView target,
+                                                   StringBuilderBase& out) noexcept {
+    const FrontFrame& frame = frames_[nodes_[node].frame];
+    StringView first;
+    StringView rest;
+    if (!target.Split(TranslatorNameSeparator, first, rest, StringComparison::CaseSensitive)) {
+        return static_cast<bool>(out.TryAppend(target));
+    }
+
+    // UE AliasAssignmentInputNamespace: StackContext → 틀 문맥, 그다음 Emitter → 이미터 이름.
+    StringView head = first;
+    if (EqualsIgnoringAsciiCase(head, TranslatorStackContextNamespace)) {
+        head = TranslatorContextNamespace(frame.context);
+    }
+
+    if (!frame.emitter.IsEmpty() && EqualsIgnoringAsciiCase(head, TranslatorEmitterNamespace)) {
+        head = frame.emitter;
+    }
+
+    return out.TryAppend(head) && out.TryAppend(TranslatorNameSeparator) && out.TryAppend(rest);
 }
 
 } // namespace rocks::plume_compiler_detail

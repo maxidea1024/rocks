@@ -618,11 +618,12 @@ void PlumeScriptTranslator::CodeWriteTarget(FrontCodeContext& context,
         const uint32 written =
             MakeValue(target.mapType, Span<const PlumeIrValue>(components, variable.type.Count()));
         const usize firstMessage = messages_.Size();
-        const uint32 head =
-            WriteParameter(context.mapHead, target.mapName, written, context.node, Name());
+        const uint32 head = WriteParameter(context.graphNode, context.mapHead, target.mapName,
+                                           target.mapOriginal, written, context.node, Name());
         CodeMapPlaceMessages(context, firstMessage, target.line, target.column);
         if (head == context.mapHead) {
-            context.failed = true;
+            // Warning으로 버린 쓰기(막힌 이름공간 — PUD86)는 노드를 실패시키지 않는다.
+            context.failed = context.failed || HasErrorsSince(firstMessage) || outOfMemory_;
             return;
         }
 
