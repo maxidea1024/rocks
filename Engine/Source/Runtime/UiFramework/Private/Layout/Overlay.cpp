@@ -55,8 +55,12 @@ Result<void> Overlay::AttachPopupLayer(const PopupRequest& popup) noexcept {
     auto attached = TryAddSlot(popup.layer, NumericLimits<int32>::Max());
     if (!attached) {
         (void)popups_.TryRemoveAt(popups_.Size() - 1);
+        return attached;
     }
 
+    // 팝업 층은 창 내용의 지연 장식 위에 그리고 먼저 맞는다(Docs/Design/UiToolkit 48.3절 두
+    // 단계). 표시는 층을 떼면 Element가 끈다.
+    popup.layer->SetHostedPopupLayer(true);
     return attached;
 }
 

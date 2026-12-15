@@ -18,16 +18,17 @@ namespace rocks {
 // texel byte 순서는 B·G·R·A(UE FColor)다. heightmap은 B = 법선 X, G = 높이 하위 8 bit, R = 높이
 // 상위 8 bit, A = 법선 Y다.
 //
-// 사용 예(component 하나 → 공유 텍스처에 넣기):
+// 사용 예(component 하나 → 공유 텍스처에 넣기, texture는 0으로 채운 사슬):
 //   Array<uint8> component(allocator);
-//   component.TryResize(texels.MipChainByteSize());
-//   TerrainRenderData::BuildHeightmapMips(texels, merged.heights.View(), merged.normalX.View(),
-//                                         merged.normalY.View(), component.View());
+//   if (!component.TryResize(texels.MipChainByteSize())) { return ErrorCode::OutOfMemory; }
+//   auto built = TerrainRenderData::BuildHeightmapMips(texels, heights, normalX, normalY,
+//                                                      component.View());
+//   if (!built) { return built.Error(); }
 //   Array<double> deltas(allocator);
-//   deltas.TryResize(texels.MipToMipMaxDeltaCount());
+//   if (!deltas.TryResize(texels.MipToMipMaxDeltaCount())) { return ErrorCode::OutOfMemory; }
 //   auto box = TerrainRenderData::ComputeHeightBounds(texels, component.View(), deltas.View());
-//   TerrainRenderData::CopyComponentMips(texels, component.View(), placement, textureSize,
-//                                        texture.View());
+//   auto copied = TerrainRenderData::CopyComponentMips(texels, component.View(), placement,
+//                                                      textureSize, texture.View());
 //
 // 병행: 함수는 상태가 없다. 서로 다른 출력에는 여러 스레드에서 동시에 불러도 된다.
 struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
@@ -37,8 +38,11 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     static constexpr usize HeightHighByte = 2;
     static constexpr usize NormalYByte = 3;
 
+    // weightmap texel 하나의 channel 수(R·G·B·A)다.
+    static constexpr int32 WeightChannelCount = 4;
+
     // weightmap channel 0 – 3(R·G·B·A)의 byte 자리다(UE ChannelOffsets —
-    // LandscapeEditInterface.cpp:31). channel은 0 – 3이어야 한다(Debug assert).
+    // LandscapeEditInterface.cpp:31). channel이 0 – 3 밖이면 assert로 멈춘다(모든 빌드).
     static usize WeightChannelByte(int32 channel) noexcept;
 
     // component 정점 격자(행 우선, (componentSizeQuads + 1)²)의 병합 높이·법선 X·Y byte로 mip 0을
@@ -60,19 +64,24 @@ struct ROCKS_TERRAINTOOLS_API TerrainRenderData {
     // heightmap mip 사슬에서 cachedLocalBox(규칙 7 — X·Y 0 – componentSizeQuads, Z는 mip 0 로컬
     // 높이 최소·최대, 같으면 ±1)를 돌려주고 mipToMipMaxDeltas(규칙 8)를 쓴다. mipToMipMaxDeltas는
     // texels.MipToMipMaxDeltaCount()개이고 자리는 texels.MipToMipMaxDeltaIndex다.
+    // 전제: 사슬은 BuildHeightmapMips 출력이다(subsection 경계 texel 쌍이 같은 값 — UE는 정점
+    // 좌표로 읽으므로 이 전제에서만 같은 값이 나온다).
     // 실패: 무효 texels·사슬 길이·mipToMipMaxDeltas 길이가 다름은 InvalidArgument
     // (출력은 바뀌지 않는다).
     static Result<Box<double>> ComputeHeightBounds(const TerrainComponentTexels& texels,
                                                    Span<const uint8> heightmapMipChain,
                                                    Span<double> mipToMipMaxDeltas) noexcept;
 
-    // 공유 텍스처(mip 0 크기 textureSize, mip M개)의 mip 사슬 byte 수와 mip 시작 byte다. 크기는
-    // TerrainHeightmapSharing::TextureSize 값이어야 한다(각 mip 크기 = textureSize >> mip).
+    // 공유 텍스처(mip 0 크기 textureSize, mip mipCount개)의 mip 사슬 byte 수와 mip 시작 byte다.
+    // 크기는 TerrainHeightmapSharing::TextureSize 값(양의 2의 거듭제곱)이고 mip은 0 이상, 마지막
+    // mip 크기는 1 이상이어야 한다(각 mip 크기 = textureSize >> mip). 어기면 assert로 멈춘다.
     static usize TextureMipChainByteSize(IntVec2 textureSize, int32 mipCount) noexcept;
     static usize TextureMipByteOffset(IntVec2 textureSize, int32 mip) noexcept;
 
     // component mip 사슬을 공유 텍스처 사슬의 자리(placement.texelOffset >> mip)에 mip마다
-    // 복사한다. 다른 자리 byte는 건드리지 않는다. 실패: 무효 texels·component 사슬 길이·텍스처 사슬
+    // 복사한다. 다른 자리 byte는 건드리지 않는다. 규칙 4의 "component가 없는 자리는 0"은 호출자가
+    // 지킨다: 텍스처 사슬을 0으로 채운 뒤(Array::TryResize는 0으로 채운다) 묶음의 component마다
+    // 부른다. 실패: 무효 texels·component 사슬 길이·텍스처 사슬
     // 길이(TextureMipChainByteSize(textureSize, M))가 다름·textureSize가 2의 거듭제곱이
     // 아님·오프셋이 T의 배수가 아니거나 영역이 텍스처 밖은 InvalidArgument(텍스처는 바뀌지 않는다).
     static Result<void> CopyComponentMips(const TerrainComponentTexels& texels,

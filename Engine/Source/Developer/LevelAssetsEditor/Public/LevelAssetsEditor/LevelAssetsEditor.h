@@ -140,6 +140,62 @@ ROCKS_LEVELASSETSEDITOR_API Result<void>
 CollectLevelPlacementTypes(Allocator& allocator, const AssetTypeHookTable* table,
                            Span<const InstancedStruct<>> placements, Array<TypeId>& out) noexcept;
 
+// 배치 원소 payload 안 SoftEntityId 값 하나다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절
+// PA1f3c4 — LevelPackage 4.4절 entityLevels). payload 값은 원소가 펼친 노드를 가리키면 펼치기가
+// placed 꼴로 바꾸고, 아니면 그대로 World Entity다(prefab 펼치기의 RemapEntities).
+struct LevelPlacementEntityValue {
+    // payload에 담긴 값이다(빈 Guid가 아니다).
+    Guid value;
+    // value가 원소가 펼친 노드일 때의 World 값이다(prefab 배치는 PrefabInstanceEntity(instanceGuid,
+    // entityFrame, value)). 펼침이 없는 원소 타입은 value와 같다.
+    Guid placed;
+};
+
+// 배치 원소의 payload Entity 값 수집 hook이다(LevelPlacementEntityValuesExtension의 확장 값).
+// 원소의 스키마 안 SoftEntityId 필드는 본문 인코딩이 이미 세므로 payload byte 안처럼 인코딩이 보지
+// 못하는 값만 낸다.
+struct LevelPlacementEntityValuesHook {
+    // element(등록한 타입의 원소)의 Entity 값을 out(빈 배열로 들어온다)에 담는다. 빈 Guid 값은 내지
+    // 않는다. 순서·중복은 자유다. 오류: 원소 타입 불일치 TypeMismatch, payload 손상 CorruptData,
+    // 할당 실패 등(그대로 저장·쿠킹의 오류가 된다).
+    Result<void> (*collect)(Allocator& allocator, const InstancedStruct<>& element,
+                            Array<LevelPlacementEntityValue>& out) noexcept = nullptr;
+};
+
+// 레벨 저장·쿠킹이 배치 원소 타입의 Entity 값 수집 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
+// extensionKind). 확장 값은 const LevelPlacementEntityValuesHook*다.
+inline constexpr Guid LevelPlacementEntityValuesExtension{0x4c504c454e544954ull, 0x5041316334ull};
+
+// 배치 원소 타입 elementType의 Entity 값 수집 hook을 table에 등록한다(원소 타입 모듈의 편집기 쪽이
+// 부른다, PrefabEditor RegisterPrefabPlacementEntityValues). hook은 등록보다 오래 산다(상수로
+// 둔다).
+//
+// 사용 예:
+//   auto entities = RegisterLevelPlacementEntityValues(table, GeneratedType<PrefabPlacement>::Id(),
+//                                                      hook);
+//
+// 오류: 0 elementType·collect null InvalidArgument, AssetTypeHookTable::Register의 오류(같은 타입
+// 두 번 AlreadyExists 등).
+ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
+RegisterLevelPlacementEntityValues(AssetTypeHookTable& table, TypeId elementType,
+                                   const LevelPlacementEntityValuesHook& hook) noexcept;
+
+// placements(Level 배치 기록)의 원소마다 그 타입의 Entity 값 수집 hook(table의
+// LevelPlacementEntityValuesExtension)을 불러 값을 out 끝에 더한다(순서·중복 자유). 원소가 있는데
+// hook이 없는 타입(table null 포함)은 타입마다 Warning(원소 수)을 남기고 건너뛴다(그 payload 값은
+// entityLevels 행을 얻지 못한다). 빈 원소는 건너뛴다. 레벨 저장과 쿠킹이 부른다.
+//
+// 사용 예:
+//   Array<LevelPlacementEntityValue> values(allocator);
+//   auto done = CollectLevelPlacementEntityValues(allocator, set.Hooks(), level.Placements(),
+//                                                 values);
+//
+// 오류: hook의 오류(Error 로그), 할당 실패. 실패하면 out에 일부가 더해졌을 수 있다.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+CollectLevelPlacementEntityValues(Allocator& allocator, const AssetTypeHookTable* table,
+                                  Span<const InstancedStruct<>> placements,
+                                  Array<LevelPlacementEntityValue>& out) noexcept;
+
 // 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
 // 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은
 // 쓰지 않는다. 반환 값의 목록은 프로그램 수명 동안 산다.

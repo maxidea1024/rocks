@@ -3636,6 +3636,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SceneComponent::transformUpdated",
+      "id": "70b39ee1d55444b99eaf5dc122dc4500",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SceneComponent::visible_",
       "id": "a529060c44bd4a96bc497d955c488a44",
       "aliases": [],

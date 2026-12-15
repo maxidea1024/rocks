@@ -349,6 +349,10 @@ Span<const SharedPtr<Element>> OffscreenLayer::HitTestChildren() const noexcept 
     return ActiveChildren();
 }
 
+Span<const SharedPtr<Element>> OffscreenLayer::DeferredPaintChildren() const noexcept {
+    return ActiveChildren();
+}
+
 Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
     const CaptureKey key = CurrentKey();
     const auto* child = ChildAt(0);

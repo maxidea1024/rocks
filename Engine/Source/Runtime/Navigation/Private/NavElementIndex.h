@@ -21,6 +21,8 @@ enum class NavElementKind : uint8 {
     Bounds,
     // off-mesh link 컴포넌트다(분류·이동 표지만 — 색인에 넣지 않고 link 표가 쥔다, 6.3.2절).
     Link,
+    // NavRelevantComponent가 낸 area modifier다(2.7절 — 장애물과 같은 무리, 늘 다시 모은다).
+    ComponentModifier,
 };
 
 // 색인이 쥔 요소 값이다. bounds는 navigation 입력(수집한 삼각형·modifier)의 월드 AABB이고,
@@ -33,6 +35,8 @@ struct NavIndexedElement {
     NavElementKind kind = NavElementKind::None;
     // localBounds가 있는지다(transform 역변환 실패면 없음 — Moved가 다시 모은다).
     bool hasLocalBounds = false;
+    // 낸 modifier 가운데 agent 높이 포함이 있다(dirty 영역 UseAgentHeight — 2.7.2절).
+    bool usesAgentHeight = false;
 };
 
 // 컴포넌트 handle → (월드 AABB, 종류)와 AABB 질의다. 프록시 사용자 값은 항목 자리 번호다.

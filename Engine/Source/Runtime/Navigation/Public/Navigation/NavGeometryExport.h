@@ -56,8 +56,9 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementTriangles(const BodyShapeElem
 
 // components(부른 쪽이 정한 순서 — 색인 질의는 handle 순서)의 navigation 입력을 out 뒤에 더한다
 // (CollectNavGeometry와 같은 규칙: NavModifierVolume의 선언 root 상자는 volume modifier, 동적
-// 장애물 Shape는 장애물 modifier, 나머지 관여 Primitive는 형상. 파괴 요청·장부 밖 handle은
-// 건너뛴다). 오류: 할당 실패(OutOfMemory).
+// 장애물 Shape는 장애물 modifier, 나머지 관여 Primitive는 형상, 등록·관여인 NavRelevantComponent는
+// AppendNavigationModifiers가 낸 modifier — 거부되면 낸 것을 되돌리고 Warning 뒤 뺀다, Navigation
+// 2.7.1절. 파괴 요청·장부 밖 handle은 건너뛴다). 오류: 할당 실패(OutOfMemory).
 //
 // 수집 Warning(원소 형상 거부·modifier 거부·모르는 area 이름·32-bit index 초과)은 대상 컴포넌트
 // `#slot`을 밝힌다. warnings가 있으면 대상마다 처음 한 번만 남긴다(4.10절 NV4a3b — 증분 빌드는

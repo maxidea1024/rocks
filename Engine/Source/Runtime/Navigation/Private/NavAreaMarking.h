@@ -49,11 +49,12 @@ struct NavMarkPlan {
 
 // geometry modifier를 검사하고 넓혀 Recast 좌표로 바꾸고 칠할 순서로 정렬한다(2.6절). LowHeight를
 // 바꾸는 modifier는 효과가 없어 조용히 뺀다. 넓힌 hull이 방향을 잃으면(UE GrowConvexHull 실패)
-// Warning 뒤 그 modifier만 뺀다. 오류: InvalidArgument(모양·좌표·크기·area 번호·Null 바꾸기 —
+// Warning 뒤 그 modifier만 뺀다. includeAgentHeight modifier는 아래 넓힘에 agentHeight를 더한다
+// (2.7.2절 — UE OffsetZMin). 오류: InvalidArgument(모양·좌표·크기·area 번호·Null 바꾸기 —
 // Warning), OutOfMemory·Overflow.
 Result<void> PrepareAreaModifiers(const NavGeometry& geometry, const NavAreaTable& areas,
-                                  const Vec3d& origin, double agentRadius, double cellHeight,
-                                  NavMarkPlan& plan) noexcept;
+                                  const Vec3d& origin, double agentRadius, double agentHeight,
+                                  double cellHeight, NavMarkPlan& plan) noexcept;
 
 // 칠할 범위가 tile heightfield 범위(Recast, 가장자리 포함)와 x·z로 겹치는지다.
 bool ModifierTouchesTile(const NavMarkModifier& modifier, const float* bmin,

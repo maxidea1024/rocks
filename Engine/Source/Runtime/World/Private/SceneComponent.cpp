@@ -409,6 +409,13 @@ void SceneComponent::PropagateTransformUpdated() noexcept {
     // 11.3.3절).
     RecordBodyReferencePose();
     OnTransformUpdated();
+    // 구독이 있으면 바뀐 자기를 알린다(UE TransformUpdated.Broadcast — 자손도 각자).
+    if (transformUpdated.IsBound() && HasWorld()) {
+        World& world = GetWorld();
+        transformUpdated.Broadcast({world.Objects(), world.Access(), Handle()},
+                                   WeakObjectRef<SceneComponent>(Handle()));
+    }
+
     if (children_.Size() == 0 || !HasWorld()) {
         return;
     }

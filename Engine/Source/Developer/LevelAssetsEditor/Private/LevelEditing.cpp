@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -8,6 +9,7 @@
 #include <World/Level.generated.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
+#include "LevelEntityOrder.h"
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage 3.2절 LP3).
 namespace rocks {
@@ -398,6 +400,57 @@ void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& wo
     fields.navigationExported = true;
 }
 
+// entity의 Actor가 world의 level에 있는지다(없는 Actor·Level 조회 실패는 거짓).
+bool LevelSaveOwnsEntity(const World& world, ObjectHandle level, const Guid& entity) noexcept {
+    const ObjectHandle actor = world.FindActorByEntityId(entity);
+    if (actor.IsNull()) {
+        return false;
+    }
+
+    auto owner = world.GetActorLevel(actor);
+    return owner && owner.Value() == level;
+}
+
+// 행을 만들 다른 Level 값을 out에 (high, low) 순·중복 없이 채운다(4.4절, Docs/Design/Prefab/
+// 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4): 본문 다른 Level 값(encoded — 이미 정렬)과 배치
+// payload 값 가운데 이 Level에 없는 값이다. payload 값은 배치 노드 꼴(placed — 펼친 노드)이나 값
+// 자체(레벨 꼴)의 Actor가 이 Level에 있으면 같은 Level 값이다.
+Result<void> MergeLevelSaveCrossEntities(const World& world, ObjectHandle level,
+                                         Span<const Guid> encoded,
+                                         Span<const LevelPlacementEntityValue> placementValues,
+                                         Array<Guid>& out) noexcept {
+    if (auto appended = out.TryAppend(encoded); !appended) {
+        return appended;
+    }
+
+    const usize bodyCount = out.Size();
+    for (const LevelPlacementEntityValue& value : placementValues) {
+        if (LevelSaveOwnsEntity(world, level, value.placed) ||
+            LevelSaveOwnsEntity(world, level, value.value)) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(value.value); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (out.Size() == bodyCount) {
+        return Result<void>::Success();
+    }
+
+    algo::Sort(out.View(), &level_entity_order::Less);
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept == 0 || out[kept - 1] != out[index]) {
+            out[kept] = out[index];
+            ++kept;
+        }
+    }
+
+    return out.TryResize(kept);
+}
+
 // 저장 1–5단계다(SaveLevel·SaveLevelCopy 공용 — 오류는 SaveLevel과 같다).
 Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World& world,
                               ObjectHandle level, AssetId asset, AssetDiagnostic* failure,
@@ -528,6 +581,9 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     // 배치 원소 payload 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
     // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N4).
     // 배치 원소가 더하는 노드 타입도 모은다(레벨 쿠킹 키 — 29-Pf8Cook.ko.md 16.37.3절 B5).
+    // 배치 원소 payload 안 Entity 값도 모은다(다른 Level 값의 entityLevels 행 — Docs/Design/Prefab/
+    // 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
+    Array<LevelPlacementEntityValue> placementEntities(allocator);
     {
         Array<SoftObjectRef<>> placementValues(allocator);
         auto collected = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
@@ -535,6 +591,12 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                                         out.placementTypes);
                 !types) {
                 return types;
+            }
+
+            if (auto entities = CollectLevelPlacementEntityValues(
+                    allocator, set.Hooks(), owner.Placements(), placementEntities);
+                !entities) {
+                return entities;
             }
 
             return CollectLevelPlacementSoftValues(allocator, set.Hooks(), owner.Placements(),
@@ -562,10 +624,17 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
     LevelSaveResult& result = out.result;
     result.missingReferences = dependencies.missing;
 
-    // entityLevels(4.4절): 다른 Level 값마다 그 Actor가 속한 Level의 레벨 패키지, 상주하지 않으면
-    // 이전 행, 둘 다 없으면 경고.
+    // entityLevels(4.4절): 다른 Level 값(본문과 배치 payload)마다 그 Actor가 속한 Level의 레벨
+    // 패키지, 상주하지 않으면 이전 행, 둘 다 없으면 경고.
+    Array<Guid> crossLevelEntities(allocator);
+    if (auto merged = MergeLevelSaveCrossEntities(world, level, encoded.crossLevelEntities.View(),
+                                                  placementEntities.View(), crossLevelEntities);
+        !merged) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, merged.Error(), asset);
+    }
+
     Array<LevelEntityLevel>& entities = out.entities;
-    for (const Guid& entity : encoded.crossLevelEntities) {
+    for (const Guid& entity : crossLevelEntities) {
         AssetId owner{};
         const ObjectHandle actor = world.FindActorByEntityId(entity);
         if (!actor.IsNull()) {
@@ -585,7 +654,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
                                           ErrorCode::OutOfMemory, asset);
             }
         } else {
-            // 이전 표도 entity 정렬이다(4.4절 — 저장이 crossLevelEntities 순으로 쓴다).
+            // 이전 표도 entity 정렬이다(4.4절 — 저장이 합친 다른 Level 값 순으로 쓴다).
             usize low = 0;
             usize high = previous.Size();
             while (low < high) {
@@ -604,9 +673,9 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
             if (!found) {
                 ++result.unresolvedEntityLevels;
                 Log::Warning(LogLevelEditing,
-                             "Level {Level} has a reference to entity {Entity} in another level "
-                             "that is not loaded and has no saved level; it resolves only when "
-                             "that level is loaded",
+                             "Level {Level} has a reference to entity {Entity} that is not in a "
+                             "loaded level and has no saved level; it resolves only when the "
+                             "level that holds it is loaded",
                              asset.value, entity);
                 continue;
             }

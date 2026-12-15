@@ -90,7 +90,18 @@ inline constexpr StringView TextXliffStates[] = {
     "translated",
 };
 
-// state 확장 값의 머리다.
+// state 확장 값의 머리다(스키마 꼴 `x-[^\s]+` — 뒤에 공백 아닌 글자가 하나 이상).
 inline constexpr StringView TextXliffStateExtensionPrefix = "x-";
+
+// XML 공백 문자(XSD `\s`)다.
+inline constexpr StringView TextXliffWhitespace = " \t\n\r";
+
+// `<group>` 머리에 올 수 있는 XLIFF 메타 요소다(번역 내용이 아니다 — 가져오기는 넘어간다).
+inline constexpr StringView TextXliffGroupMetaElements[] = {
+    "context-group",
+    "count-group",
+    "note",
+    "prop-group",
+};
 
 } // namespace rocks

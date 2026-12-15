@@ -85,6 +85,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 25. nav 관여 component modifier는 root 변환과 주인 Actor의 Primitive 등록·해제·값 바뀜·표지 켜진 Moved를 따라 다시 모은다(ND58). UE는 root가 관여이면 root octree 항목에 붙어 root 갱신만 따르고, 아니면 root `TransformUpdated`만 따른다 — 다른 주인 Primitive의 모양 바뀜은 다음 bounds 계산까지 옛 모양이다. 표지 0인 root 아닌 Primitive의 상대 이동은 둘 다 따르지 않는다(같은 한계).
 26. `bAttachToOwnersRoot`·`ForceNavigationRelevancy`·`GetNavigationParent`가 없다 — 요소는 component마다 따로이고 색인 상자는 낸 modifier의 AABB다(UE는 component bounds를 따로 계산해 두고 회전한 failsafe 상자를 덮지 못할 수 있다).
 27. nav 관여 component 등록·갱신은 Tick 처음에 묶어 모은다(ND57 — 같은 프레임의 여러 바뀜이 한 번).
+28. `UseAgentHeight` dirty 영역은 높이 범위 검사 전에 아래로 넓힌다(2.7.2절). UE `GrowDirtyBounds`는 navigable 경계로 자른 뒤라 빌드 높이 범위 위쪽 agent 높이 안 영역을 버린다 — Rocks는 그 tile을 다시 짓는다(같은 결과, 다시 짓기가 더 많을 수 있다). nav modifier component는 주인 원소 하나의 실패를 그것만 건너뛴다(2.7.1절 — UE에는 원소 실패가 없다).
 
 ### 4.5 시험(NV1)
 
@@ -480,3 +481,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 82(2026-12-15): AI6a 구현 리뷰 반영(6.11.6절) — 등록·해제 칠하기 모음, 바꿀 것 없으면 질의 안 멈춤, 편입 끝 Warning, commit 일부 실패 칠하기, crowd hook 맡음 여부(차이 58), 레벨 인스턴스 한계(차이 59), 시험 보강.
 - 개정 87(2026-12-15): CM16a2 비Primitive nav 요소(2.7절) — `ComponentModifier` 종류·subsystem 접점 셋(ND56)·Tick 처음 묶기(ND57)·주인 Primitive 따라가기(ND58)·`includeAgentHeight`와 `UseAgentHeight`(ND59)·World `SceneComponent::transformUpdated`(ND60), 차이 17 갱신·25–27.
 - 개정 88(2026-12-15): 개정 87 설계 리뷰 반영 — 주인 따라가기 범위를 줄임(표지 0 상대 이동은 UE와 같은 한계), 통지 안 const 판정 `FollowsChangeOf`·모든 출구·대기 넣기만, 해제 관문, ND57 이유, 구독자 계약, Tick 처음 구독 맞추기, 표지 OR, spline 통지 이름 `NotifyNavigationDataChanged`, 시험 보강.
+- 개정 89(2026-12-15): CM16a2a 구현 리뷰 반영 — 전체 빌드 뒤 구독 맞추기, component 안 주인 Primitive·원소 실패 격리와 Warning(문맥 `warnings`), 수집 거부는 OutOfMemory 아닌 모든 오류, 차이 28(agent 높이 넓힘 순서).
