@@ -147,6 +147,23 @@ Result<Name> EqsQueryFinishedName(World& world) noexcept {
                             : Result<Name>::Failure(ErrorCode::NotReady);
 }
 
+// memory를 담은 instance의 묶음이다(delegate가 쥔다 — 노드 수명). 못 찾으면 계약 위반 Error 뒤
+// null이다.
+SharedPtr<const BehaviorTreeTemplateSet> EqsNodeTemplates(BehaviorTreeComponent& owner,
+                                                          const BtRuntimeNode& node,
+                                                          const uint8* memory) noexcept {
+    const int32 instance = owner.FindInstanceOwningMemory(memory);
+    SharedPtr<const BehaviorTreeTemplateSet> templates = owner.InstanceTemplates(instance);
+    if (!templates) {
+        Log::Error(LogBehaviorTree,
+                   "Behavior tree ({Asset}) node ({Node}) can't find the instance of its memory; "
+                   "the query is not started",
+                   node.OwnerTemplate().AssetName(), node.NodeName());
+    }
+
+    return templates;
+}
+
 // World의 질의를 중단한다(manager가 없으면 할 일 없음).
 void AbortEqsNodeQuery(World& world, int32 queryId) noexcept {
     if (queryId == EnvQueryInvalidId) {
@@ -233,14 +250,15 @@ void BtRuntimeRunEqsService::TickNode(BehaviorTreeComponent& owner, uint8* memor
         const ObjectHandle component = owner.Handle();
         const BtRuntimeRunEqsService* const node = this;
         // 노드를 든 묶음을 쥐어 delegate보다 노드가 먼저 사라지지 않게 한다(13.7절).
-        SharedPtr<const BehaviorTreeTemplateSet> templates =
-            owner.InstanceTemplates(owner.FindInstanceOwningMemory(memory));
-        auto finished = EnvQueryFinishedDelegate::CreateLambda(
-            [world, component, node,
-             templates = Move(templates)](const SharedPtr<EnvQueryResult>& result) noexcept {
-                node->OnQueryFinished(*world, component, result);
-            });
-        state.requestId = ExecuteEqsNodeRequest(owner, request_, querier, Move(finished));
+        SharedPtr<const BehaviorTreeTemplateSet> templates = EqsNodeTemplates(owner, *this, memory);
+        if (templates) {
+            auto finished = EnvQueryFinishedDelegate::CreateLambda(
+                [world, component, node,
+                 templates = Move(templates)](const SharedPtr<EnvQueryResult>& result) noexcept {
+                    node->OnQueryFinished(*world, component, result);
+                });
+            state.requestId = ExecuteEqsNodeRequest(owner, request_, querier, Move(finished));
+        }
     }
 
     BtRuntimeService::TickNode(owner, memory, deltaSeconds);
@@ -248,8 +266,7 @@ void BtRuntimeRunEqsService::TickNode(BehaviorTreeComponent& owner, uint8* memor
 
 void BtRuntimeRunEqsService::OnQueryFinished(
     World& world, ObjectHandle component, const SharedPtr<EnvQueryResult>& result) const noexcept {
-    // 중단은 OnCeaseRelevant·CleanupMemory가 id를 이미 비웠다(UE).
-    if (!result || result->IsAborted()) {
+    if (!result) {
         return;
     }
 
@@ -271,6 +288,16 @@ void BtRuntimeRunEqsService::OnQueryFinished(
             }
         }
 
+        // 자기 중단(OnCeaseRelevant·CleanupMemory)은 id를 이미 비웠다. 바깥에서 중단된 질의
+        // (RemoveAllQueriesByQuerier 등)는 id를 비워 다음 tick에 다시 질의하게 한다.
+        if (result->IsAborted()) {
+            if (memory != nullptr) {
+                BtNodeMemory<BtEqsQueryMemory>::Get(memory).requestId = EnvQueryInvalidId;
+            }
+
+            return;
+        }
+
         if (memory == nullptr) {
             // UE ensureMsgf.
             Log::Error(LogBehaviorTree,
@@ -280,8 +307,10 @@ void BtRuntimeRunEqsService::OnQueryFinished(
             return;
         }
 
-        (void)StoreEqsNodeResult(owner, *this, *result, key_, updateOnFail_, keyName_.View());
+        // 저장은 blackboard 관찰자를 동기로 부른다 — 그 안에서 트리가 멈추면 memory가 사라지므로
+        // id를 먼저 비우고 저장 뒤에는 memory를 건드리지 않는다.
         BtNodeMemory<BtEqsQueryMemory>::Get(memory).requestId = EnvQueryInvalidId;
+        (void)StoreEqsNodeResult(owner, *this, *result, key_, updateOnFail_, keyName_.View());
     });
 }
 
@@ -378,8 +407,11 @@ BtNodeResult BtRuntimeRunEqsQuery::ExecuteTask(BehaviorTreeComponent& owner,
     World* const worldPointer = &world;
     const ObjectHandle component = owner.Handle();
     const BtRuntimeRunEqsQuery* const node = this;
-    SharedPtr<const BehaviorTreeTemplateSet> templates =
-        owner.InstanceTemplates(owner.FindInstanceOwningMemory(memory));
+    SharedPtr<const BehaviorTreeTemplateSet> templates = EqsNodeTemplates(owner, *this, memory);
+    if (!templates) {
+        return BtNodeResult::Failed;
+    }
+
     auto finished = EnvQueryFinishedDelegate::CreateLambda(
         [worldPointer, component, node,
          templates = Move(templates)](const SharedPtr<EnvQueryResult>& result) noexcept {
@@ -424,6 +456,11 @@ void BtRuntimeRunEqsQuery::OnQueryFinished(World& world, ObjectHandle component,
             return StoreEqsNodeResult(owner, *this, *result, key_, updateOnFail_, keyName_.View());
         });
     if (!stored) {
+        return;
+    }
+
+    // 저장의 blackboard 관찰자가 component를 끝냈으면 보낼 곳이 없다.
+    if (!world.With<BehaviorTreeComponent>(component, [](BehaviorTreeComponent&) noexcept {})) {
         return;
     }
 
