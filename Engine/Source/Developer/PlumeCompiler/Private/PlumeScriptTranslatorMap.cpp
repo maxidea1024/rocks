@@ -358,6 +358,12 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
             return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
         }
 
+        // 시스템 합성의 모으기 컴파일은 갱신만 읽는 속성을 미룬다(입자 생성이 기본값을 쓴다 —
+        // 6.12.13절 PU4f1b, UE BuildMissingDefaults).
+        if (DefersMissing(text)) {
+            return ReadMissing(name, text, type, defaultValue, node, pin);
+        }
+
         Report(PlumeCompileMessageCode::AttributeNotWritten, node, pin, text);
         return ErrorValue();
     }
@@ -460,6 +466,83 @@ uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) no
     }
 
     return MakeValue(attribute.type, components.View());
+}
+
+bool PlumeScriptTranslator::DefersMissing(StringView text) const noexcept {
+    return request_.deferMissingAttributes && request_.role == PlumeScriptRole::ParticleUpdate &&
+           MapIsAttribute(text);
+}
+
+uint32 PlumeScriptTranslator::ReadMissing(Name name, StringView text, PlumeTypeId type,
+                                          uint32 defaultValue, Guid node, Name pin) noexcept {
+    bool first = true;
+    for (const PlumeMissingAttribute& missing : missing_) {
+        if (missing.name != name) {
+            continue;
+        }
+
+        if (missing.type != type) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, pin, text);
+            return ErrorValue();
+        }
+
+        first = false;
+        break;
+    }
+
+    // 저장 기본값이면 그 값과 byte, 연결 기본값(식)은 입자 생성 맥락에서 계산할 수 없어 Warning과
+    // 읽기 규칙 5 기본값이다(PUO13). 오류 값 기본값은 이미 알렸다.
+    Span<const uint8> bytes;
+    uint32 value = FrontNone;
+    if (defaultValue != FrontNone && !values_[defaultValue].IsError()) {
+        const FrontValue& entry = values_[defaultValue];
+        if (entry.stored && entry.type == type) {
+            bytes = storedBytes_.View().Slice(entry.storedOffset, entry.storedSize);
+            value = defaultValue;
+        } else if (first) {
+            Report(PlumeCompileMessageCode::AttributeDefaultNotConstant, node, pin, text);
+        }
+    }
+
+    if (value == FrontNone) {
+        value = AttributeDefault(text, type, node, pin);
+    }
+
+    if (!first) {
+        return value;
+    }
+
+    PlumeMissingAttribute missing(allocator_);
+    missing.name = name;
+    missing.type = type;
+    if (!missing.defaultValue.TryAppend(bytes) || !missing_.TryPushBack(Move(missing))) {
+        outOfMemory_ = true;
+        return ErrorValue();
+    }
+
+    return value;
+}
+
+bool PlumeScriptTranslator::MissingDefault(const FrontAttribute& attribute, StringView text,
+                                           Guid node, uint32& value) noexcept {
+    for (const PlumeMissingAttribute& missing : request_.missingDefaults) {
+        if (missing.name != attribute.name || missing.defaultValue.IsEmpty()) {
+            continue;
+        }
+
+        // 계약 위반은 크게 드러낸다(조용히 표 기본값으로 바꾸지 않는다).
+        if (missing.type != attribute.type) {
+            Report(PlumeCompileMessageCode::TypeMismatch, node, Name(), text);
+            value = ErrorValue();
+            return true;
+        }
+
+        value = BytesValue(PlumePinTypeRef{attribute.type, false}, missing.defaultValue.View(),
+                           node, Name());
+        return true;
+    }
+
+    return false;
 }
 
 uint32 PlumeScriptTranslator::AttributeDefault(StringView text, PlumeTypeId type, Guid node,
@@ -647,7 +730,10 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
             } else if (!spawn_) {
                 value = AttributeInput(attribute);
             } else if (!FindImplicit(attribute.name, value)) {
-                value = AttributeDefault(text, attribute.type, node, Name());
+                // 갱신만 읽는 속성은 합성이 넘긴 기본값이다(6.12.13절 PU4f1b).
+                if (!MissingDefault(attribute, text, node, value)) {
+                    value = AttributeDefault(text, attribute.type, node, Name());
+                }
             } else if (!values_[value].IsError() && values_[value].type != attribute.type) {
                 // 타입이 다른 읽기는 그 자리에서 TypeMismatch로 알렸다.
                 continue;

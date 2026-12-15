@@ -45,6 +45,8 @@ struct ScriptSessionReload {
     // R2 제자리 교체와 R3 재생성 모두). 편집기가 그 형 객체의 Inspector·거래 기록 값을 FieldId로
     // 다시 붙인다. regeneration처럼 session 사본이고(다음 ApplyPendingReload까지, EndWorld·
     // Close가 비운다) 복사 할당이 실패하면 비운 채 regeneration.incomplete다. 거부면 비었다.
+    // runtime이 아직 없는 session의 적용(첫 BindWorld가 모듈을 등록한다)도 비었다(32.104절 —
+    // 편집기는 레벨을 열 때 Inspector·기록부를 새로 짓는다).
     Span<const TypeId> revisedTypes{};
 };
 
