@@ -1487,11 +1487,24 @@ TEST(AssetImport_RebuildSourceHook) {
     CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument &&
           failure.code == AssetDiagnosticCode::InvalidSetting && failure.detail == 7);
     CHECK(!scene.files.Has("Content/Refused.rasset"));
+    // 지정 id(7.1절 27 A2l)도 닫혀 점유가 남지 않는다 — 같은 id로 다시 만든다.
+    const AssetId refusedId = FixedId(0xA2F6);
+    CHECK(!service.New(scene.lock, "TestAsset", "/Game/RefusedFixed", refusedId, bundle.list.View(),
+                       diagnostics, nullptr, nullptr) &&
+          service.Packages().Find(refusedId) == nullptr &&
+          !scene.files.Has("Content/RefusedFixed.rasset"));
     rebuild.fails = false;
     auto retried = service.New(scene.lock, "TestAsset", "/Game/Refused", {}, diagnostics);
     CHECK(retried && rebuild.cause == AssetSourceRebuildCause::New && rebuild.Fields().IsEmpty());
     if (retried) {
         REQUIRE(service.Packages().Close(retried.Value()));
+    }
+
+    auto retriedFixed = service.New(scene.lock, "TestAsset", "/Game/RefusedFixed", refusedId, {},
+                                    diagnostics, nullptr, nullptr);
+    CHECK(retriedFixed && retriedFixed.Value() == refusedId);
+    if (retriedFixed) {
+        REQUIRE(service.Packages().Close(retriedFixed.Value()));
     }
 
     // asset-set: Edit 까닭, 실패는 진단 그대로·저장하지 않음.

@@ -870,7 +870,10 @@ TEST(AssetCommand_NewFixedId) {
     const StringView idTwice[] = {"TestAsset", "/Game/A", id, id};
     const StringView caseTwice[] = {"TestAsset", "/Game/A", id,
                                     "--Asset-Id=0a2c0000-0000-4000-8000-0000000000d2"};
-    const Span<const StringView> usage[] = {nullId, badId, emptyId, idTwice, caseTwice};
+    // 값은 소문자 형식만 받는다(AssetId 글자 형식 — 대문자는 형식 오류).
+    const StringView upperId[] = {"TestAsset", "/Game/A",
+                                  "--asset-id=0A2C0000-0000-4000-8000-0000000000D1"};
+    const Span<const StringView> usage[] = {nullId, badId, emptyId, idTwice, caseTwice, upperId};
     for (Span<const StringView> args : usage) {
         Run run(env.allocator, nullptr);
         CHECK(run.New(args) == 2);

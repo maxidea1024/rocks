@@ -691,6 +691,11 @@ private:
     // AlreadyExists(detail), Stat 오류는 그 오류다.
     Result<void> DiskPathFree(const LogicalPath& path, uint64 detail,
                               AssetDiagnostic* failure) noexcept;
+    // 새 패키지 경로의 점유다(7.1절 22 A2g·27 A2l — 지정 id보다 먼저 본다): 별칭(related = 별칭
+    // 대상), 색인 항목(중복 경로 포함), 저장하지 않은 열린 새 패키지, 색인 밖 디스크 파일이면
+    // DuplicatePath / AlreadyExists다. 그 밖의 실패는 원인 오류다.
+    Result<void> NewPathFree(const LogicalPath& path, const AssetAliasTable& aliases,
+                             AssetDiagnostic* failure) noexcept;
     // 지정 id가 점유됐는지다(7.1절 22 A2g·27 A2l): 색인 항목(중복 id 항목 포함), 열린 패키지, 색인
     // 진단의 asset(읽지 못하는 옛 판 파일 등).
     bool RequestedIdTaken(AssetId id) noexcept;

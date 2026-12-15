@@ -1617,24 +1617,19 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
                                   parsed.Error());
     }
 
-    // 별칭이 있는 경로는 점유된 것이다(7.1절 12·17 — 별칭을 지운 뒤 쓴다).
+    // 경로 점유(별칭 — 7.1절 12·17, 별칭을 지운 뒤 쓴다 — 색인·저장하지 않은 열린 새 패키지·색인
+    // 밖 디스크 파일)를 먼저 본다(7.1절 27 A2l — 지정 id 임포트와 같은 순서·같은 함수).
     auto aliases = Aliases(parsed.Value().GetMount(), failure);
     if (!aliases) {
         return Result<AssetId>::Failure(aliases.Error());
     }
 
-    if (const usize alias = aliases.Value()->Find(parsed.Value().Key()); alias != AssetAliasNone) {
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->code = AssetDiagnosticCode::DuplicatePath;
-            failure->error = ErrorCode::AlreadyExists;
-            failure->related = aliases.Value()->At(alias).asset;
-        }
-
-        return Result<AssetId>::Failure(ErrorCode::AlreadyExists);
+    if (auto free = NewPathFree(parsed.Value(), *aliases.Value(), failure); !free) {
+        return Result<AssetId>::Failure(free.Error());
     }
 
-    // 지정 id(7.1절 27 A2l — 판정은 지정 id 임포트의 주 id와 같다)는 클래스·대입 전에 본다.
+    // 지정 id(7.1절 27 A2l — 판정은 지정 id 임포트의 주 id와 같다)는 경로 뒤, 클래스·대입 전에
+    // 본다.
     if (!id.IsNull() && RequestedIdTaken(id)) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};

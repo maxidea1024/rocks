@@ -1732,6 +1732,45 @@ Result<void> AssetService::CheckRequestedIds(const ImportRun& run, const Logical
     return Result<void>::Success();
 }
 
+Result<void> AssetService::NewPathFree(const LogicalPath& path, const AssetAliasTable& aliases,
+                                       AssetDiagnostic* failure) noexcept {
+    if (const usize alias = aliases.Find(path.Key()); alias != AssetAliasNone) {
+        auto failed =
+            FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath, ErrorCode::AlreadyExists);
+        if (failure != nullptr) {
+            failure->related = aliases.At(alias).asset;
+        }
+
+        return failed;
+    }
+
+    if (auto indexed = index_.FindByPath(path);
+        indexed || indexed.Error() == ErrorCode::AlreadyExists) {
+        return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                                ErrorCode::AlreadyExists);
+    }
+
+    for (usize index = 0; index < set_.Count(); ++index) {
+        const EditorPackageInfo& open = set_.At(index);
+        if (!open.unsaved) {
+            continue;
+        }
+
+        auto other = ParseLogicalPath(*allocator_, open.logicalPath.View());
+        if (!other) {
+            return FailImport<void>(failure, AssetDiagnosticCode::None, other.Error());
+        }
+
+        if (other.Value().Key() == path.Key()) {
+            return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
+                                    ErrorCode::AlreadyExists);
+        }
+    }
+
+    // 색인 밖 디스크 파일(읽지 못하는 옛 판 등 — 저장 단계 PlanNewTarget도 경쟁 대비로 다시 본다).
+    return DiskPathFree(path, 0, failure);
+}
+
 Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failure) noexcept {
     Allocator& allocator = *allocator_;
     const AssetImportGroupMember& member = *run.member;
@@ -1754,45 +1793,8 @@ Result<void> AssetService::PrepareImport(ImportRun& run, AssetDiagnostic* failur
         return Result<void>::Failure(aliases.Error());
     }
 
-    // 주 경로의 별칭·색인·저장하지 않은 새 패키지·디스크 점유를 원본을 읽기 전에 본다(큰 원본을
-    // 헛되이 읽지 않게 — 디스크에만 있는 파일은 아래 DiskPathFree, 7.1절 22 A2g).
-    if (const usize alias = aliases.Value()->Find(parsed.Value().Key()); alias != AssetAliasNone) {
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->code = AssetDiagnosticCode::DuplicatePath;
-            failure->error = ErrorCode::AlreadyExists;
-            failure->related = aliases.Value()->At(alias).asset;
-        }
-
-        return Result<void>::Failure(ErrorCode::AlreadyExists);
-    }
-
-    if (auto indexed = index_.FindByPath(parsed.Value());
-        indexed || indexed.Error() == ErrorCode::AlreadyExists) {
-        return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
-                                ErrorCode::AlreadyExists);
-    }
-
-    for (usize index = 0; index < set_.Count(); ++index) {
-        const EditorPackageInfo& open = set_.At(index);
-        if (!open.unsaved) {
-            continue;
-        }
-
-        auto other = ParseLogicalPath(allocator, open.logicalPath.View());
-        if (!other) {
-            return FailImport<void>(failure, AssetDiagnosticCode::None, other.Error());
-        }
-
-        if (other.Value().Key() == parsed.Value().Key()) {
-            return FailImport<void>(failure, AssetDiagnosticCode::DuplicatePath,
-                                    ErrorCode::AlreadyExists, {}, 0);
-        }
-    }
-
-    // 색인 밖 디스크 파일(읽지 못하는 옛 판 등)도 원본을 읽기 전에 거부한다(7.1절 22 A2g — 저장
-    // 단계 PlanNewTarget도 경쟁 대비로 다시 본다).
-    if (auto free = DiskPathFree(parsed.Value(), 0, failure); !free) {
+    // 주 경로 점유를 원본을 읽기 전에 본다(큰 원본을 헛되이 읽지 않게 — 7.1절 22 A2g).
+    if (auto free = NewPathFree(parsed.Value(), *aliases.Value(), failure); !free) {
         return free;
     }
 

@@ -4,12 +4,14 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/PackageFormat.h>
 #include <AssetRuntime/PackageReader.h>
+#include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
 
 // id 지정 asset-new 시험이다(Docs/Design/AssetSystem 7.1절 27 A2l): 지정 id로 만들기(파일 헤더·
 // 색인·다시 만든 색인), 지정하지 않으면 새 id, 거부(색인 항목·열린 패키지·색인 진단 asset —
-// 읽지 못하는 옛 판 파일), 판정 순서(별칭 경로가 먼저, 타입보다 id가 먼저), 디스크에만 있는 주
-// 경로, 거부 뒤 파일·열린 패키지가 남지 않고 같은 id로 다시 만들 수 있다.
+// 읽지 못하는 옛 판 파일), 판정 순서(경로 점유 — 별칭·색인·열린 새 패키지·디스크 파일 — 가
+// 먼저, 타입보다 id가 먼저), 대입 진단, 거부 뒤 파일·열린 패키지가 남지 않고 같은 id로 다시
+// 만들 수 있다.
 using namespace rocks;
 namespace asset_new_fixed_id_tests_file {
 
@@ -128,37 +130,44 @@ TEST(AssetService_NewFixedId) {
                service.Packages().Count() == open && service.Index().Count() == indexed;
     };
     constexpr auto Taken = AssetDiagnosticCode::DuplicateAssetId;
+    constexpr auto PathTaken = AssetDiagnosticCode::DuplicatePath;
     // 색인 항목(디스크에서 읽은 것·방금 만든 것), 열린 패키지, 색인 진단 asset.
     CHECK(rejected("TestAsset", "/Game/Other", hero, Taken, hero));
     CHECK(rejected("TestAsset", "/Game/Other", fixed, Taken, fixed));
     CHECK(rejected("TestAsset", "/Game/Other", pending, Taken, pending));
     CHECK(rejected("TestAsset", "/Game/Other", villain, Taken, villain));
-    // id는 타입보다 먼저 본다(모르는 타입이어도 점유가 먼저).
+    // id는 타입보다 먼저 본다(모르는 타입이어도 점유가 먼저 — 명령은 서비스 전에 타입 이름을 본다).
     CHECK(rejected("Nope", "/Game/Other", hero, Taken, hero));
-    // 별칭 경로는 id보다 먼저다(자기 별칭 경로·다른 에셋의 별칭 경로 모두 DuplicatePath).
-    CHECK(rejected("TestAsset", "/Game/OldHero", fresh, AssetDiagnosticCode::DuplicatePath, hero));
-    CHECK(rejected("TestAsset", "/Game/OldHero", fixed, AssetDiagnosticCode::DuplicatePath, hero));
-    CHECK(!scene.files.Has("Content/Other.rasset"));
-    // 디스크에만 있는 주 경로는 지금처럼 저장이 DuplicatePath로 막는다. 만든 패키지는 저장하지
-    // 않은 채 열려 있으므로(저장 실패의 기존 규칙 — 다시 저장할 수 있다) 그 id는 열린 패키지
-    // 점유다.
-    {
-        AssetDiagnostic failure;
-        auto made = service.New(scene.lock, "TestAsset", "/Game/Stray", fresh, {}, diagnostics,
-                                nullptr, &failure);
-        CHECK(!made && failure.code == AssetDiagnosticCode::DuplicatePath);
-        const EditorPackageInfo* stray = service.Packages().Find(fresh);
-        REQUIRE(stray != nullptr);
-        CHECK(stray->unsaved && PackageFiles(scene) == files &&
-              service.Packages().Count() == open + 1 && !service.Index().FindById(fresh));
-        AssetDiagnostic held;
-        CHECK(!service.New(scene.lock, "TestAsset", "/Game/Other", fresh, {}, diagnostics, nullptr,
-                           &held) &&
-              held.code == Taken && held.related == fresh);
+    // 경로 점유는 id보다 먼저다(지정 id 임포트와 같은 순서): 별칭(자기 별칭 경로·다른 에셋의 별칭
+    // 경로 — related = 별칭 대상), 색인 항목(같은 New를 두 번 — 같은 경로·같은 id), 저장하지 않은
+    // 열린 새 패키지, 색인 밖 디스크 파일. 지정하지 않아도 같다.
+    CHECK(rejected("TestAsset", "/Game/OldHero", fresh, PathTaken, hero));
+    CHECK(rejected("TestAsset", "/Game/OldHero", fixed, PathTaken, hero));
+    for (const AssetId id : {fixed, fresh, AssetId{}}) {
+        CHECK(rejected("TestAsset", "/Game/Fixed", id, PathTaken, {}));
+        CHECK(rejected("TestAsset", "/Game/Hero", id, PathTaken, {}));
+        CHECK(rejected("TestAsset", "/Game/Pending", id, PathTaken, {}));
+        CHECK(rejected("TestAsset", "/Game/Stray", id, PathTaken, {}));
     }
 
-    // 열린 패키지를 닫으면 같은 id로 다시 만들 수 있다.
-    REQUIRE(service.Packages().Close(pending) && service.Packages().Close(fresh));
+    CHECK(rejected("TestAsset", "/Game/Pending", pending, PathTaken, {}));
+    // 대입 진단(만들기 전 초기화 실패)도 아무것도 남기지 않는다.
+    {
+        Assignments wrong(env.allocator);
+        wrong.Add("nope=1");
+        TextDiagnostics refused(env.allocator);
+        auto made = service.New(scene.lock, "TestAsset", "/Game/Other", fresh, wrong.list.View(),
+                                refused, nullptr, nullptr);
+        CHECK(!made && made.Error() == ErrorCode::InvalidArgument && refused.Count() == 1);
+        CHECK(PackageFiles(scene) == files && service.Packages().Count() == open &&
+              service.Packages().Find(fresh) == nullptr);
+    }
+
+    CHECK(!scene.files.Has("Content/Other.rasset") && service.Packages().Find(fresh) == nullptr &&
+          !service.Index().FindById(fresh));
+
+    // 거부 뒤 같은 id로 다시 만들 수 있다.
+    REQUIRE(service.Packages().Close(pending));
     scene.files.Remove("Content/Stray.rasset");
     auto retried = service.New(scene.lock, "TestAsset", "/Game/Other", fresh, {}, diagnostics,
                                nullptr, nullptr);
