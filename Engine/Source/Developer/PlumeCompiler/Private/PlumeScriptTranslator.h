@@ -218,7 +218,8 @@ private:
                        Name pin) noexcept;
     // node의 입력 pin(맵 읽기 기본값 핀)부터 연결된 맵 읽기를 따라 missing의 bindings를 채우고,
     // 바인딩이 외부 상수에서 멈추지 않았으면 안쪽 핀부터 타입이 type과 같은 첫 저장 값을
-    // defaultValue에 둔다(깊이 상한 16). 할당 실패면 false다.
+    // defaultValue에 둔다. 할당 실패·깊이가 노드 수를 넘음(GraphCycle — 검증이 막는 계약 위반)이면
+    // false다.
     bool MissingDefaultFrom(uint32 node, Name pin, PlumeTypeId pinType, PlumeTypeId type,
                             uint32 depth, PlumeMissingAttribute& missing) noexcept;
     // 맵 읽기 노드 node의 출력 output에 짝인 기본값 입력 핀이다(Source 밖 입력의 같은 차례 —
@@ -228,8 +229,8 @@ private:
     // 값(속성 타입으로), 없으면 읽기 규칙 5 기본값이다.
     uint32 ReadMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
                        Name pin) noexcept;
-    // 입자 생성 커밋의 요청 missingDefaults 값이다: bindings 차례로 생성 사슬의 쓰기·떨어진 값
-    // 기록·외부 상수, 그다음 저장 byte. 풀리지 않거나 없는 이름이면 false다. head는 커밋 맵이다.
+    // 입자 생성 커밋의 요청 missingDefaults 값이다: bindings 차례로 떨어진 값 기록(생성의 첫 읽기
+    // 기본값)·외부 상수, 그다음 저장 byte. 풀리지 않거나 없는 이름이면 false다. head는 커밋 맵이다.
     bool MissingDefault(const FrontAttribute& attribute, StringView text, uint32 head, Guid node,
                         uint32& value) noexcept;
     // 입자 단계 읽기 규칙 4의 외부 상수 이름(Engine.·User.·NPC.·Array., 입자 단계의 바깥 값
