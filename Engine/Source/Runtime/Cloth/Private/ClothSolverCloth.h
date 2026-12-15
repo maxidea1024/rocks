@@ -48,6 +48,11 @@ struct ClothSolverCloth {
     // 이번 Update 자리의 그룹 변환이다(float로 좁힌 값 — UE PreSimulationTransforms, 10.2.4절 10).
     Quat groupRotation = Quat::Identity();
     Vec3 groupTranslation{0.0f, 0.0f, 0.0f};
+    // 이번 Update 자리의 가상 각속도와 회전 중심(solver 공간)이다(float — UE
+    // FictitiousAngularVelocities·ReferenceSpaceLocations, 10.4.1절). 그 Step의 모든 substep이
+    // 쓴다.
+    Vec3 fictitiousAngularVelocity{0.0f, 0.0f, 0.0f};
+    Vec3 referenceLocation{0.0f, 0.0f, 0.0f};
 };
 
 } // namespace rocks

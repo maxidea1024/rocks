@@ -1,16 +1,15 @@
 #pragma once
 
 #include <Base/Types.h>
-#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
-#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Core/TypeKey.h>
 #include <Engine/Engine.h>
 #include <ScriptGame/ScriptProgram.h>
+#include <ScriptGame/ScriptProgramHost.h>
 #include <ScriptWorld/ScriptSession.h>
 
 namespace rocks {
@@ -18,11 +17,6 @@ namespace rocks {
 namespace config {
 class ConfigContext;
 } // namespace config
-
-class ScriptAssetBridge;
-class ScriptAudioBridge;
-class ScriptInputBridge;
-class ScriptPrefabBridge;
 
 // `script.*` CVar(`script.program_file` — e-D5)를 등록하고 콘솔 이름 영역 `script`를 더한다(이미
 // 있으면 그대로). 모듈 RegisterSettings가 부르고, 호스트 없이 설정 문맥을 만드는 시험도 부른다.
@@ -55,6 +49,9 @@ RegisterScriptGameSettings(config::ConfigContext& context) noexcept;
 //
 // 입력 사전은 창 방식이다(e-D3): 첫 Game World의 창(GameInstance)이 내놓는 액션 이름 사전을
 // 쓴다. GameInstance 없이 만든 Game World는 첫 묶기가 NotFound로 실패한다.
+//
+// 프로그램 세대·session·bridge는 ScriptProgramHost가 가진다(35-EI6f.ko.md 32.103절 f3-D1 — 레벨
+// 편집기와 같은 규칙). 이 Subsystem은 목록 경로·bridge 공급처·World 수명·프레임 끝 정리를 정한다.
 //
 // 스레드: Engine과 같은 게임 스레드 전용이다.
 class ROCKS_SCRIPTGAME_API ScriptGameSubsystem final : public EngineSubsystem {
@@ -99,43 +96,30 @@ public:
 
     // 엔진 수명 session이다.
     ScriptSession& Session() noexcept {
-        return session_;
+        return host_.Session();
     }
 
     // session 목록의 프로그램이다(Initialize 뒤 — 적용된 reload가 바꾼다).
     const ScriptProgram* CurrentProgram() const noexcept {
-        return current_;
+        return host_.CurrentProgram();
     }
 
     // 읽은 목록 경로다(Initialize 뒤).
     StringView ProgramFile() const noexcept {
-        return programFile_.View();
+        return host_.ProgramFile();
     }
 
     // 쥔 프로그램 세대 수다(현재·대기 요청·옛 bytecode 보유 — 시험·진단).
     usize ProgramGenerationCount() const noexcept {
-        return programs_.Size();
+        return host_.ProgramGenerationCount();
     }
 
 private:
     // 목록 경로를 정한다(e-D5). configured는 설정 값이다.
-    Result<void> ResolveProgramFile(StringView configured) noexcept;
-    // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.
-    Result<const ScriptProgram*> Keep(UniquePtr<ScriptProgram> program) noexcept;
+    Result<String> ResolveProgramFile(StringView configured) noexcept;
 
     Allocator& allocator_;
-    // 선언 순서가 소멸 역순이다: session이 먼저 사라지고(bridge·프로그램보다 짧게 산다) bridge,
-    // 프로그램이 뒤에 사라진다.
-    Array<UniquePtr<ScriptProgram>> programs_;
-    UniquePtr<ScriptAssetBridge> assets_;
-    UniquePtr<ScriptInputBridge> input_;
-    UniquePtr<ScriptAudioBridge> audio_;
-    UniquePtr<ScriptPrefabBridge> prefab_;
-    ScriptSession session_;
-    String programFile_;
-    // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).
-    const ScriptProgram* current_ = nullptr;
-    const ScriptProgram* pending_ = nullptr;
+    ScriptProgramHost host_;
 };
 
 } // namespace rocks

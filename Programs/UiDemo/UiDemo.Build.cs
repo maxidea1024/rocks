@@ -38,8 +38,9 @@ public sealed class UiDemoProgram : ModuleRules
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>())],
             PrivateDefines = [$"UIDEMO_COOKED_SHADERS={(shaderProvider ? 0 : 1)}", $"UIDEMO_OPENGL={(openGl ? 1 : 0)}"],
             PrivateDependencies = ["EngineAssets", "Engine", "Material", "AssetRuntime", "RendererShaders", "AssetDatabase", "UiScreens", "UiWorld", "TextLayoutBackend", "HostConfig", "Config", "UiRemoteImage", "RasterCodec",
-                // --budget opens a trace session and reads its file back (Docs/Design/UiToolkit section 50.2), like Sandbox and Commandlet.
-                "TraceCapture", "TraceAnalysis"]
+                // --budget opens a trace session and reads its file back (Docs/Design/UiToolkit section 50.2), like Sandbox and Commandlet;
+                // UiBudgetAnalysis turns the render lane CPU scopes and the GPU scopes into per-frame budget samples.
+                "TraceCapture", "TraceAnalysis", "UiBudgetAnalysis"]
         };
     }
 }

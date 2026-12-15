@@ -94,7 +94,31 @@ struct ClothReferenceMotion {
                                NumericLimits<float>::Max()};
     float maxAngularVelocity = NumericLimits<float>::Max();
     float maxAngularAcceleration = NumericLimits<float>::Max();
+    // 가상 힘 모델과 각 배율이다(10.4.1절 — reset·teleport 갈래는 None).
+    ClothFictitiousForces fictitiousModel = ClothFictitiousForces::None;
+    float fictitiousAngularScale = 1.0f;
 };
+
+// 10.4.2절: 원심력 입력이다. angularVelocity는 천의 가상 각속도를 double로 넓힌 값, center는 회전
+// 중심(solver 공간)이다. enabled가 거짓이면 외력은 0이다.
+struct ClothFictitiousForce {
+    bool enabled = false;
+    Vec3d angularVelocity{0.0, 0.0, 0.0};
+    Vec3 center{0.0f, 0.0f, 0.0f};
+};
+
+// UE UE_KINDA_SMALL_NUMBER(IsNearlyZero 기본 허용 오차)다.
+inline constexpr float ClothFictitiousTolerance = 1.0e-4f;
+
+// 10.4.2절: 천의 원심력 입력을 만든다. 켜짐은 가상 각속도의 어느 성분이든 |ω| > (double)1e-4f다
+// (UE !IsNearlyZero — NaN이면 켜짐).
+ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noexcept;
+
+// 9.7.4절·10.4.2절: 입자 particle의 압력 전 가속도 = gravity + float3(원심력) × invM이다. 원심력은
+// 0 − (ω × (ω × X)) × m(double, X = double(x − center) — 빼기는 float)이고 꺼져 있으면 0이라 +0을
+// 더한다.
+Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
+                           const ClothFictitiousForce& fictitious) noexcept;
 
 // 10.3.1절: 천 설정의 자르기 값에 frame 전역 상한을 건다(reset·teleport가 아닌 갈래만).
 void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
@@ -229,10 +253,10 @@ void ApplyAnimDrive(ClothSolverState& state, const ClothSolverLod& lod, float dt
 Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noexcept;
 
 // 9.7.1절·9.7.3절·9.7.4절: 압력이 켜져 있으면 substep 시작 x·v로 요소 힘을 계산하고 LOD 입자마다
-// 가속도(baseAcceleration + 요소 번호 순 invM × 힘)를 lod.pressure.accelerations에 쓴 뒤 참을
-// 돌려준다. baseAcceleration은 중력 + 외력 자리다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
+// 가속도(ClothBaseAcceleration(gravity, fictitious) + 요소 번호 순 invM × 힘)를
+// lod.pressure.accelerations에 쓴 뒤 참을 돌려준다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
 bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
-                                 const ClothWeightedValue& pressure,
-                                 const Vec3& baseAcceleration) noexcept;
+                                 const ClothWeightedValue& pressure, const Vec3& gravity,
+                                 const ClothFictitiousForce& fictitious = {}) noexcept;
 
 } // namespace rocks::cloth_solver

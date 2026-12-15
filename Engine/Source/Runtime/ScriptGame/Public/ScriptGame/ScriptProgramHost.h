@@ -1,0 +1,147 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <ScriptGame/ScriptProgram.h>
+#include <ScriptWorld/ScriptSession.h>
+
+namespace rocks {
+
+class AssetManager;
+class ScriptAssetBridge;
+class ScriptAudioBridge;
+class ScriptInputBridge;
+class ScriptPrefabBridge;
+
+namespace input {
+class ActionNameDictionary;
+} // namespace input
+
+// ScriptProgramHost가 session에 넣는 bridge 넷의 공급처다(Docs/Design/ScriptRuntime/35-EI6f.ko.md
+// 32.103절 f3-D1). 게임(ScriptGame)은 Engine 에셋 manager와 창 사전 방식을, 레벨 편집기(Strata)는
+// 셸 에셋 manager와 셸이 빌드한 액션 사전을 준다.
+struct ScriptProgramBridges {
+    // 에셋 리터럴을 푸는 manager다. null이면 에셋 bridge가 그 사유로 에셋 리터럴을 거부한다.
+    AssetManager* assets = nullptr;
+    // 액션 이름 사전이다(windowActions가 거짓일 때). null이면 액션 리터럴을 쓰는 모듈의 링크가
+    // 거부된다(ScriptInputBridge 계약).
+    const input::ActionNameDictionary* actions = nullptr;
+    // 참이면 사전을 묶는 World의 바깥 창에서 찾는다(ScriptInputBridge::WindowActions — 게임).
+    // actions와 함께 쓰지 않는다(둘 중 하나 — Open이 InvalidArgument로 거부한다).
+    bool windowActions = false;
+};
+
+// ScriptProgramHost::Open이 목록 없음을 어떻게 다룰지다.
+enum class ScriptProgramMissing : uint8 {
+    // 목록이 없으면 빈 프로그램이다(Info 한 줄 — 게임 기본 경로, 레벨 편집기).
+    Empty,
+    // 목록이 없으면 Open 실패(NotFound)다(게임 설정 경로).
+    Fail,
+};
+
+// Sparks 프로그램 세대와 그것을 실행하는 ScriptSession 하나의 소유자다(Docs/Design/ScriptRuntime/
+// 35-EI6f.ko.md 32.102절 f3-D1·32.103절 — 34장 32.92절 e-D6–e-D9의 세대 규칙을 게임과 레벨 편집기가
+// 함께 쓴다). 목록(`sparks build --program`이 쓴 Program.sparkprogram.json)을 읽어 묶음 순으로
+// session에 넣고, bridge 넷을 확장으로 설치하고, 다시 읽은 목록을 reload로 요청하고, 옛 bytecode를
+// 놓은 세대를 정리한다. World 묶기·풀기와 reload 적용 시점은 소유자가 정한다(게임은 World 프레임
+// 끝, 편집기는 셸 Tick의 CheckIdle 구간).
+//
+// 사용 예(게임 — ScriptGameSubsystem):
+//   ScriptProgramHost host(allocator);
+//   ScriptProgramBridges bridges{&assets.Manager(), nullptr, true};
+//   (void)host.Open(programFile, bridges, ScriptProgramMissing::Empty);
+//   ... 저장 compile 뒤: (void)host.ReloadProgram();
+//   ... 프레임 끝(session이 적용한 뒤): host.Collect();
+//   ... 종료: (void)host.Close();
+//
+// 수명: host가 session·bridge·프로그램을 가진다. Open은 한 번이고, Close가 성공한 뒤에만 소멸할
+// 수 있다(등록이 runtime 함수표를 가리킨다 — ScriptSession 계약, 열린 채 소멸은 Fatal). 프로그램을
+// 처음부터 다시 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
+class ROCKS_SCRIPTGAME_API ScriptProgramHost final {
+public:
+    explicit ScriptProgramHost(Allocator& allocator) noexcept;
+    ~ScriptProgramHost();
+    ScriptProgramHost(const ScriptProgramHost&) = delete;
+    ScriptProgramHost& operator=(const ScriptProgramHost&) = delete;
+
+    // programFile의 목록을 읽고 bridge·모듈을 session에 넣는다(묶이지 않은 session — 첫 BindWorld가
+    // 등록한다). 실패(모두 Error 로그): 두 번째 Open WrongContext, missing이 Fail인데 목록 없음
+    // NotFound, windowActions와 actions를 함께 줌 InvalidArgument, 읽기 실패는
+    // ScriptProgram::Load의 오류, bridge 설치·모듈 추가 거부는 그 오류, 할당 실패 OutOfMemory.
+    // 실패한 host는 Close한 뒤 버린다.
+    Result<void> Open(StringView programFile, const ScriptProgramBridges& bridges,
+                      ScriptProgramMissing missing) noexcept;
+
+    // 목록을 다시 읽어 reload를 요청한다(e-D9 — 정지 실행은 Cancel). 바뀌지 않은 모듈은 지금 세대의
+    // 객체를 함께 쥔다(ScriptProgram::ShareUnchangedModules). 대기 요청이 있으면 새 요청이 칸을
+    // 덮는다(덮인 세대는 Collect가 놓는다). 먼저 풀린 대기 요청을 정리해(Collect 첫 단계) 바뀌지
+    // 않은 모듈의 기준이 실제 적용된 세대가 되게 한다(Collect 없이 다시 불러도 적용된 세대를 놓지
+    // 않는다). 실패: 열기 전 WrongContext, 읽기 실패는 요청하지 않고
+    // 앞 프로그램을 유지한다(그 오류 — Warning 로그), 모듈 없는 목록 Unsupported, 할당 실패
+    // OutOfMemory.
+    Result<void> ReloadProgram() noexcept;
+
+    // 세대를 정리한다(32.103절 f3-D1 — 게임은 프레임 끝, 편집기는 적용 직후): 대기 요청이 풀렸으면
+    // 적용이면 현재 세대로 옮기고 거부면 버린다. 현재·대기 밖 세대는 runtime이 옛 bytecode를 놓은
+    // 뒤 한꺼번에 놓는다.
+    void Collect() noexcept;
+
+    // session을 닫는다(열지 않았거나 Open이 실패했어도 부른다). 실패는 ScriptSession::Close와
+    // 같다(Busy — Sparks 객체가 남았다). 성공하면 IsOpen이 거짓이다.
+    Result<void> Close() noexcept;
+
+    // 열렸는지다(Open 성공 뒤·Close 전).
+    bool IsOpen() const noexcept {
+        return current_ != nullptr;
+    }
+
+    ScriptSession& Session() noexcept {
+        return session_;
+    }
+
+    // session 목록의 프로그램이다(열린 동안 — 적용된 reload가 바꾼다).
+    const ScriptProgram* CurrentProgram() const noexcept {
+        return current_;
+    }
+
+    // 읽은 목록 경로다(Open 뒤).
+    StringView ProgramFile() const noexcept {
+        return programFile_.View();
+    }
+
+    // 쥔 프로그램 세대 수다(현재·대기 요청·옛 bytecode 보유 — 시험·진단).
+    usize ProgramGenerationCount() const noexcept {
+        return programs_.Size();
+    }
+
+private:
+    // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.
+    Result<const ScriptProgram*> Keep(UniquePtr<ScriptProgram> program) noexcept;
+    // 풀린 대기 요청을 정리한다: 적용이면 현재 세대로 옮기고 거부면 버린다(Collect 첫 단계).
+    void SettlePending() noexcept;
+    // bridge 넷을 만들어 session 확장으로 넣는다.
+    Result<void> InstallBridges(const ScriptProgramBridges& bridges) noexcept;
+
+    Allocator& allocator_;
+    // 선언 순서가 소멸 역순이다: session이 먼저 사라지고(bridge·프로그램보다 짧게 산다) bridge,
+    // 프로그램이 뒤에 사라진다.
+    Array<UniquePtr<ScriptProgram>> programs_;
+    UniquePtr<ScriptAssetBridge> assets_;
+    UniquePtr<ScriptInputBridge> input_;
+    UniquePtr<ScriptAudioBridge> audio_;
+    UniquePtr<ScriptPrefabBridge> prefab_;
+    ScriptSession session_;
+    String programFile_;
+    // session 목록의 세대와 대기 reload 요청의 세대다(programs_ 안 — 없으면 null).
+    const ScriptProgram* current_ = nullptr;
+    const ScriptProgram* pending_ = nullptr;
+    // Open을 불렀는지다(성공·실패 모두 — 두 번째 Open 거부).
+    bool opened_ = false;
+};
+
+} // namespace rocks

@@ -205,11 +205,12 @@ TEST(ClothInertia_OriginMove) {
 }
 
 // 각 비율(10.2.4절 4·6): 기준 공간이 z축으로 90도 돌면 각 비율 0.75 몫은 월드에 남고 22.5도만 따라
-// 돈다(기준 공간 원점 둘레).
+// 돈다(기준 공간 원점 둘레). 원심력(10.4절)은 꺼서 그룹 회전만 본다.
 TEST(ClothInertia_AngularRatio) {
     SystemAllocator allocator;
     ClothingData data(allocator);
     REQUIRE(InertiaTestCloth(data, allocator, 1));
+    data.config.fictitiousForcesModel = ClothFictitiousForces::None;
     ClothSolver solver(allocator);
     ClothSolverFrame frame = InertiaTestFrame();
     REQUIRE(InertiaTestStart(solver, data, frame));
@@ -623,9 +624,9 @@ TEST(ClothInertia_SmoothedVelocityScale) {
     const double dt = static_cast<double>(smoothed);
     const double applied = ((ratio * 40.0) / dt) * dt;
     const double remaining = (40.0 - applied) * 1.0;
-    // 남는 몫 12.85가 float로 정확하지 않아 변 길이가 ulp만큼 달라지고 구속 풀이가 그만큼 고친다
-    // (재 보니 입자 하나는 bit 같고 둘은 1 ulp) — 허용 오차로 본다(smoothing 끄면 25, c 순서가
-    // 틀리면 수 단위로 갈린다).
+    // 남는 몫 12.85가 float로 정확하지 않아 변 길이가 ulp만큼 달라지고 구속 풀이가 그만큼
+    // 고친다(재 보니 입자 하나는 bit 같고 둘은 1 ulp) — 허용 오차로 본다. 이 시험이 가르는 것은
+    // smoothing을 켰을 때 v_s가 sm / raw를 반영하는지다(끄면 25).
     const Vec3 offset(static_cast<float>(remaining), 0.0f, 0.0f);
     for (usize i = 0; i < 3; ++i) {
         CHECK(InertiaTestNear(solver.Positions(0)[i], InertiaTestTriangle[i] + offset));

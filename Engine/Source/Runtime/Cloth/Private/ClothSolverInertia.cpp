@@ -108,6 +108,16 @@ double ClothInertiaVelocityClamp(double velocity, float maximum, double scale) n
     return math::Abs(velocity) > limit ? ClothInertiaSign(velocity) * limit : velocity;
 }
 
+// UE FMath::Min(double)이다(a <= b ? a : b).
+double ClothInertiaMinDouble(double a, double b) noexcept {
+    return a <= b ? a : b;
+}
+
+Vec3 ClothInertiaNarrow(const Vec3d& value) noexcept {
+    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
+                static_cast<float>(value.z));
+}
+
 // UE FMath::Min(float)이다(a < b ? a : b).
 float ClothInertiaMin(float a, float b) noexcept {
     return a < b ? a : b;
@@ -304,6 +314,28 @@ void SetReferenceVelocityScale(const ClothSolverState& state, ClothSolverCloth& 
     cloth.groupTranslation =
         Vec3(static_cast<float>(group.translation.x), static_cast<float>(group.translation.y),
              static_cast<float>(group.translation.z));
+
+    // 10.4.1절: 가상 힘 값(`:1326–1349`). 배율은 모델 None이면 0, 아니면 min(2, f)다(legacy).
+    // 회전 변위는 새 기준 회전으로 돌린다(TransformVector, scale 1).
+    const ClothFictitiousForces model = motion.fictitiousModel;
+    const double fictitiousScale =
+        model == ClothFictitiousForces::None
+            ? 0.0
+            : ClothInertiaMinDouble(2.0, static_cast<double>(motion.fictitiousAngularScale));
+    Vec3d displacement(0.0, 0.0, 0.0);
+    if (model == ClothFictitiousForces::Legacy) {
+        displacement = reference.rotation.RotateVector(deltaRotation) * fictitiousScale;
+    } else if (model == ClothFictitiousForces::AppliedScale) {
+        displacement = reference.rotation.RotateVector(appliedRotation) * fictitiousScale;
+    } else if (model == ClothFictitiousForces::FullScale) {
+        displacement = reference.rotation.RotateVector(fullRotation) * fictitiousScale;
+    }
+
+    // float 벡터를 float dt로 성분마다 나눈다(Chaos FSolverVec3 / FSolverReal).
+    cloth.fictitiousAngularVelocity =
+        deltaTime > 0.0f ? ClothInertiaNarrow(displacement) / deltaTime : Vec3(0.0f, 0.0f, 0.0f);
+    cloth.referenceLocation =
+        ClothInertiaNarrow((reference.translation - state.solverOrigin) * inverseScale);
 }
 
 void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelocity) noexcept {
