@@ -32,6 +32,7 @@ struct ScriptProgramBridges {
     // 거부된다(ScriptInputBridge 계약).
     const input::ActionNameDictionary* actions = nullptr;
     // 참이면 사전을 묶는 World의 바깥 창에서 찾는다(ScriptInputBridge::WindowActions — 게임).
+    // actions와 함께 쓰지 않는다(둘 중 하나 — Open이 InvalidArgument로 거부한다).
     bool windowActions = false;
 };
 
@@ -59,8 +60,8 @@ enum class ScriptProgramMissing : uint8 {
 //   ... 종료: (void)host.Close();
 //
 // 수명: host가 session·bridge·프로그램을 가진다. Open은 한 번이고, Close가 성공한 뒤에만 소멸할
-// 수 있다(등록이 runtime 함수표를 가리킨다 — ScriptSession 계약). 프로그램을 처음부터 다시
-// 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
+// 수 있다(등록이 runtime 함수표를 가리킨다 — ScriptSession 계약, 열린 채 소멸은 Fatal). 프로그램을
+// 처음부터 다시 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
 class ROCKS_SCRIPTGAME_API ScriptProgramHost final {
 public:
     explicit ScriptProgramHost(Allocator& allocator) noexcept;
@@ -70,14 +71,17 @@ public:
 
     // programFile의 목록을 읽고 bridge·모듈을 session에 넣는다(묶이지 않은 session — 첫 BindWorld가
     // 등록한다). 실패(모두 Error 로그): 두 번째 Open WrongContext, missing이 Fail인데 목록 없음
-    // NotFound, 읽기 실패는 ScriptProgram::Load의 오류, bridge 설치·모듈 추가 거부는 그 오류, 할당
-    // 실패 OutOfMemory. 실패한 host는 Close한 뒤 버린다.
+    // NotFound, windowActions와 actions를 함께 줌 InvalidArgument, 읽기 실패는
+    // ScriptProgram::Load의 오류, bridge 설치·모듈 추가 거부는 그 오류, 할당 실패 OutOfMemory.
+    // 실패한 host는 Close한 뒤 버린다.
     Result<void> Open(StringView programFile, const ScriptProgramBridges& bridges,
                       ScriptProgramMissing missing) noexcept;
 
     // 목록을 다시 읽어 reload를 요청한다(e-D9 — 정지 실행은 Cancel). 바뀌지 않은 모듈은 지금 세대의
     // 객체를 함께 쥔다(ScriptProgram::ShareUnchangedModules). 대기 요청이 있으면 새 요청이 칸을
-    // 덮는다(덮인 세대는 Collect가 놓는다). 실패: 열기 전 WrongContext, 읽기 실패는 요청하지 않고
+    // 덮는다(덮인 세대는 Collect가 놓는다). 먼저 풀린 대기 요청을 정리해(Collect 첫 단계) 바뀌지
+    // 않은 모듈의 기준이 실제 적용된 세대가 되게 한다(Collect 없이 다시 불러도 적용된 세대를 놓지
+    // 않는다). 실패: 열기 전 WrongContext, 읽기 실패는 요청하지 않고
     // 앞 프로그램을 유지한다(그 오류 — Warning 로그), 모듈 없는 목록 Unsupported, 할당 실패
     // OutOfMemory.
     Result<void> ReloadProgram() noexcept;
@@ -118,6 +122,8 @@ public:
 private:
     // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.
     Result<const ScriptProgram*> Keep(UniquePtr<ScriptProgram> program) noexcept;
+    // 풀린 대기 요청을 정리한다: 적용이면 현재 세대로 옮기고 거부면 버린다(Collect 첫 단계).
+    void SettlePending() noexcept;
     // bridge 넷을 만들어 session 확장으로 넣는다.
     Result<void> InstallBridges(const ScriptProgramBridges& bridges) noexcept;
 

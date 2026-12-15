@@ -214,6 +214,12 @@ ROCKS_SHADER_TYPE_NAME(DeferredDecalAmbientOcclusionPixelType,
 // 타입(정점 입력 축 없음, ShaderTypeDomainSpecific, 경로 무관)이다. VS는 FullscreenTriangleVertex,
 // 파라미터는 메시 pass 넷이다.
 ROCKS_SHADER_TYPE_NAME(LightFunctionAtlasPixelType, "LightFunctionAtlasPixel");
+// 볼륨 머티리얼 voxel화(40.5i절 VF5, 원문 /Engine/Private/Fog/VolumetricFogVoxelize*.rsf): 엔진
+// VS(정점 입력 축 없음 — instance마다 slice 사각형)와 Volume 영역 전용 머티리얼
+// PS(ShaderTypeDomainSpecific, 경로 무관)다. 파라미터는 메시 pass 넷과 Fog(격자)다. 출력은 atlas
+// 둘(RGBA16Float — (산란, 소멸)·발광, One·One)이다.
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizeVertexType, "VolumetricFogVoxelizeVertex");
+ROCKS_SHADER_TYPE_NAME(VolumetricFogVoxelizePixelType, "VolumetricFogVoxelizePixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
@@ -559,6 +565,10 @@ DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& trait
 // 호환, UE MaterialIsLightFunctionAtlasCompatible).
 ROCKS_RENDERERSHADERS_API bool
 LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// 볼륨 머티리얼 voxel화 PS를 컴파일하는가다(40.5i절 VF5 — Volume 영역, UE MD_Volume).
+ROCKS_RENDERERSHADERS_API bool
+VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

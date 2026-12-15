@@ -122,9 +122,7 @@ void FillSample(ClothingData& data, Allocator& allocator) {
     (void)lod1.transitionUpSkinData.TryPushBack(Mapping(0, 1, 3, 0));
     (void)lod1.transitionUpSkinData.TryPushBack(Mapping(1, 4, 3, 0));
     (void)lod1.transitionUpSkinData.TryPushBack(Mapping(3, 4, 6, 0));
-    (void)lod1.transitionUpSkinData.TryPushBack(
-        Mapping(ClothRenderMappingSkinOnly, ClothRenderMappingSkinOnly, ClothRenderMappingSkinOnly,
-                ClothRenderMappingSkinOnly));
+    (void)lod1.transitionUpSkinData.TryPushBack(Mapping(0, 1, 2, ClothRenderMappingSkinOnly));
     (void)data.lods.TryPushBack(Move(lod0));
     (void)data.lods.TryPushBack(Move(lod1));
     (void)data.lodMap.TryPushBack(0);
@@ -498,6 +496,11 @@ TEST(SkeletalMeshClothing_RejectsTransitions) {
                     data.lods[1].transitionUpSkinData[1].sourceIndices[2] = 9;
                 }),
                 MeshIssue::ClothTransition, 1, 1));
+    // flag가 skin만이어도 원천 번호를 본다(얹기는 flag를 보지 않는다 — ClothSimulation 10.5.5절).
+    CHECK(Fails(Check([](ClothingData& data, Allocator&) {
+                    data.lods[1].transitionUpSkinData[3].sourceIndices[0] = 9;
+                }),
+                MeshIssue::ClothTransition, 1, 3));
 }
 
 TEST(SkeletalMeshClothing_RejectsNonFinite) {

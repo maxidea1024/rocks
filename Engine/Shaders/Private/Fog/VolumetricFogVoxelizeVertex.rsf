@@ -1,0 +1,66 @@
+// 볼륨 머티리얼 voxel화 VS다(엔진 셰이더 타입 VolumetricFogVoxelizeVertex — Docs/Design/Renderer 40.5i절 VF5, UE
+// VolumetricFogVoxelization.usf VoxelizeVS·Voxelize의 OBJECT_BOX_MODE). 정점 입력이 없고 instance마다 slice 하나의
+// 사각형(삼각형 둘)을 낸다: 인스턴스 local 경계 상자 여덟 꼭짓점을 화면에 투영한 격자 셀 사각형(꼭짓점이 카메라
+// 뒤면 tile 전체)을 그 slice의 atlas tile에 놓는다. 경계 구가 덮지 않는 slice(UE near·far slice 밖)는 퇴화
+// 사각형이다. PS(머티리얼 VolumetricFogVoxelizePixel)가 셀마다 머티리얼을 평가해 상자 밖을 가린다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Private/Scene/GpuSceneRead.rsh"
+#include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricFogVoxelizeCommon.rsh"
+
+// 사각형 꼭짓점(삼각형 둘 — 0, 1, 2 / 2, 1, 3)이다.
+static const float2 VolumetricFogVoxelQuadCorners[VOLUMETRIC_FOG_VOXEL_QUAD_VERTICES] = {
+    float2(0.0, 0.0), float2(1.0, 0.0), float2(0.0, 1.0), float2(0.0, 1.0), float2(1.0, 0.0), float2(1.0, 1.0)};
+
+struct VolumetricFogVoxelizeVaryings {
+    float4 position : SV_Position;
+    nointerpolation uint instanceIndex : TEXCOORD0;
+};
+
+VolumetricFogVoxelizeVaryings VolumetricFogVoxelizeVertex(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    const uint sliceCount = max(volumetricFogGridSize.z, 1u);
+    const uint slice = instanceId % sliceCount;
+    const uint instanceIndex = GpuSceneInstanceIndex(instanceId / sliceCount);
+    const GpuSceneInstance instance = LoadGpuSceneInstance(instanceIndex);
+    VolumetricFogVoxelizeVaryings output;
+    output.instanceIndex = instanceIndex;
+    output.position = float4(0.0, 0.0, 0.0, 1.0);
+
+    // 경계 구(world 반경 = local 구 반지름 × 가장 긴 축 배율 — UE 인스턴스 world 경계)의 slice 범위다.
+    const float3 center = GpuSceneTranslatedWorldPosition(instance, instance.localBoundsCenter);
+    const float axisScale = max(max(length(instance.localToRelative0.xyz), length(instance.localToRelative1.xyz)),
+                                length(instance.localToRelative2.xyz));
+    const float radius = instance.localSphereRadius * axisScale;
+    const float centerDepth = mul(float4(center, 1.0), translatedWorldToView).z;
+    const uint lastSlice = sliceCount - 1u;
+    const uint nearSlice = uint(clamp(int(VolumetricFogSliceFromDepth(centerDepth - radius)), 0, int(lastSlice)));
+    const uint farSlice = uint(clamp(int(VolumetricFogSliceFromDepth(centerDepth + radius)), 0, int(lastSlice)));
+    if (slice >= nearSlice && slice <= farSlice) {
+        // 상자 꼭짓점의 화면 사각형(격자 셀 — 바깥으로 넓힘)이다.
+        const float2 gridSize = float2(volumetricFogGridSize.xy);
+        float2 cellMin = gridSize;
+        float2 cellMax = float2(0.0, 0.0);
+        bool behind = false;
+        [unroll] for (uint corner = 0u; corner < 8u; ++corner) {
+            const float3 axisSign = float3((corner & 1u) != 0u ? 1.0 : -1.0, (corner & 2u) != 0u ? 1.0 : -1.0,
+                                           (corner & 4u) != 0u ? 1.0 : -1.0);
+            const float3 local = instance.localBoundsCenter + instance.localBoundsExtent * axisSign;
+            const float4 clip = mul(float4(GpuSceneTranslatedWorldPosition(instance, local), 1.0), translatedWorldToClip);
+            behind = behind || clip.w <= 0.0;
+            const float2 uv = clip.xy / max(clip.w, 1.0e-6) * float2(0.5, -0.5) + 0.5;
+            const float2 cell = uv * renderSize / float(volumetricFogGridSize.w);
+            cellMin = min(cellMin, cell);
+            cellMax = max(cellMax, cell);
+        }
+
+        cellMin = behind ? float2(0.0, 0.0) : clamp(floor(cellMin), float2(0.0, 0.0), gridSize);
+        cellMax = behind ? gridSize : clamp(ceil(cellMax), float2(0.0, 0.0), gridSize);
+        const float2 quadCorner = VolumetricFogVoxelQuadCorners[vertexId % VOLUMETRIC_FOG_VOXEL_QUAD_VERTICES];
+        const float2 texel = float2(VolumetricFogVoxelTileOrigin(slice)) + lerp(cellMin, cellMax, quadCorner);
+        const float2 extent = float2(VolumetricFogVoxelAtlasExtent());
+        output.position = float4(texel.x / extent.x * 2.0 - 1.0, 1.0 - texel.y / extent.y * 2.0, 0.5, 1.0);
+    }
+
+    return output;
+}

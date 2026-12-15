@@ -14,6 +14,7 @@
 //   locked  — ReadOnly(Interactive 취소의 되쓰기는 ReadOnly를 허용한다), 참이면 CanEdit이 모든
 //             항목을 거부한다
 //   partner — 강한 참조(Interactive 시작 값을 상자에 담을 수 없다 — Unsupported)
+//   lockSourcedEdits — native, 참이면 CanEdit이 User·Tool 출처만 거부한다(Propagation은 받는다)
 // hook(BeforeEdit·AfterEdit·CanEdit·AfterUndo)은 private이다: 생성 EditHooks는
 // GeneratedType<EditTarget>(friend) 안에서 부르고, 파생(EditTargetChild)의 생성 코드는 기반 private
 // hook을 부를 수 없어 칸이 비므로 등록이 기반 레코드에서 물려받는다. log가 있으면 hook마다
@@ -109,6 +110,9 @@ public:
     // 교환 뒤인지 — CN-D28).
     ROCKS_NATIVE() const int32* peerLevel = nullptr;
     ROCKS_NATIVE() int32 peerSeen = 0;
+    // 참이면 CanEdit이 사용자·도구 출처 편집만 거부하고 그 밖의 출처(Propagation)는 받는다(지형
+    // region처럼 — EditQuery::origin, Docs/Design/RocksStrata 40.11절).
+    ROCKS_NATIVE() bool lockSourcedEdits = false;
 
     const String& ShownTitle() const noexcept {
         return shownTitle;
@@ -151,8 +155,14 @@ private:
             EditHookCall call;
             call.hook = EditHookName::CanEdit;
             call.memberField = query.memberField;
+            call.origin = query.origin;
             call.levelSeen = level;
             log->Push(call);
+        }
+
+        if (lockSourcedEdits &&
+            (query.origin == EditOrigin::User || query.origin == EditOrigin::Tool)) {
+            return false;
         }
 
         return !locked;

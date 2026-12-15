@@ -1,4 +1,5 @@
-// 지형 공유 속성 표·복사·region transform 맞춤(Docs/Design/Terrain 2.2절 TN2b2a).
+// 지형 공유 속성 표·복사·덮어쓰기 표지 토글·region transform 맞춤(Docs/Design/Terrain 2.2절
+// TN2b2a·TN2b2b1).
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
@@ -142,8 +143,8 @@ Result<void> TerrainSharedLookupNames(ObjectRegistry& registry,
             names[index] = found.Value();
         } else if (found.Error() != ErrorCode::NotFound) {
             Log::Error(terrain::LogTerrain,
-                       "Terrain shared properties were not copied: the override name '{Name}' "
-                       "could not be looked up: {Error}",
+                       "Terrain shared property override name '{Name}' could not be looked up: "
+                       "{Error}",
                        name, ErrorCodeName(found.Error()));
             return Result<void>::Failure(found.Error());
         }
@@ -239,6 +240,139 @@ EditWrite TerrainSharedWrite(void* user, ObjectHandle object, uint32 objectIndex
     return written.Value();
 }
 
+// 표에 없는 이름의 색인이다.
+constexpr usize TerrainSharedNoIndex = TerrainSharedPropertyCount;
+
+// 덮어쓰기 표지 필드 이름이다.
+constexpr StringView TerrainSharedOverrideField = "overriddenSharedProperties";
+
+// 표지 토글 한 번의 상태다(EditObjects 콜백이 받는다).
+struct TerrainSharedOverride {
+    World* world = nullptr;
+    ObjectHandle terrain{};
+    // 쓰기 사본의 allocator다(region 객체 allocator).
+    Allocator* allocator = nullptr;
+    // 표지 필드의 표 색인과 이름 토큰이다.
+    usize index = 0;
+    Name name{};
+    bool overridden = false;
+    // 표 순서의 이름 토큰이다(넣을 자리 찾기 — pool에 없으면 None).
+    Name names[TerrainSharedPropertyCount]{};
+};
+
+// 이름의 표 색인이다(FindTerrainSharedProperty 규칙 — 없으면 TerrainSharedNoIndex).
+usize TerrainSharedIndexOf(StringView name) noexcept {
+    const TerrainSharedProperty* found = FindTerrainSharedProperty(name);
+    return found == nullptr ? TerrainSharedNoIndex
+                            : static_cast<usize>(found - TerrainSharedPropertyTable);
+}
+
+// 표지 하나의 표 색인이다(표에 없는 이름은 TerrainSharedNoIndex — 맨 뒤로 본다).
+usize TerrainSharedMarkIndex(const TerrainSharedOverride& state, Name marked) noexcept {
+    for (usize index = 0; index < TerrainSharedPropertyCount; ++index) {
+        if (state.names[index] != Name{} && state.names[index] == marked) {
+            return index;
+        }
+    }
+
+    return TerrainSharedNoIndex;
+}
+
+// 붙이기는 표지가 없는 region, 떼기는 표지가 있거나 값이 주인과 다른 region이 바뀐다(UE 떼기는
+// 표지와 관계없이 주인 값을 복사한다 — 바뀔 것이 없는 region만 뺀다).
+bool TerrainSharedOverrideDiffers(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    const auto& state = *static_cast<const TerrainSharedOverride*>(user);
+    World& world = *state.world;
+    auto differs = world.With<Terrain>(state.terrain, [&](Terrain& owner) noexcept {
+        return world.With<TerrainRegion>(object, [&](TerrainRegion& region) noexcept {
+            const bool marked = TerrainSharedIsOverridden(region, state.name);
+            if (state.overridden) {
+                return !marked;
+            }
+
+            return marked || !TerrainSharedPropertyOpsTable[state.index].same(region, owner);
+        });
+    });
+    // 판정할 수 없으면 참이다(쓰기가 그 오류를 낸다 — EditDiffersFunction 규칙).
+    return !differs || differs.Value();
+}
+
+// 표지를 표 순서 자리에 넣는다(표 순서상 뒤에 오는 첫 이름 앞).
+EditWrite TerrainSharedAddMark(const TerrainSharedOverride& state, TerrainRegion& region) noexcept {
+    EditWrite result;
+    Array<Name>& marks = region.overriddenSharedProperties;
+    usize position = marks.Size();
+    for (usize at = 0; at < marks.Size(); ++at) {
+        if (TerrainSharedMarkIndex(state, marks[at]) > state.index) {
+            position = at;
+            break;
+        }
+    }
+
+    if (auto inserted = marks.TryInsert(state.name, position); !inserted) {
+        result.error = inserted.Error();
+        return result;
+    }
+
+    result.state = EditWriteState::Written;
+    result.changed = true;
+    return result;
+}
+
+// 주인 값을 쓴 뒤 표지를 모두 뺀다(값 쓰기가 실패하면 아무것도 쓰지 않는다).
+EditWrite TerrainSharedRemoveMark(const TerrainSharedOverride& state, const Terrain& owner,
+                                  TerrainRegion& region) noexcept {
+    EditWrite result;
+    const TerrainSharedPropertyOps& ops = TerrainSharedPropertyOpsTable[state.index];
+    if (!ops.same(region, owner)) {
+        if (auto assigned = ops.assign(region, owner, *state.allocator); !assigned) {
+            result.error = assigned.Error();
+            return result;
+        }
+
+        result.changed = true;
+    }
+
+    // 이름이 pool에 없으면(None) 어느 region도 표시하지 않았다 — 값만 쓴다.
+    Array<Name>& marks = region.overriddenSharedProperties;
+    for (usize at = state.name == Name{} ? 0 : marks.Size(); at > 0; --at) {
+        if (marks[at - 1] != state.name) {
+            continue;
+        }
+
+        if (auto removed = marks.TryRemoveAt(at - 1); !removed) {
+            result.error = removed.Error();
+            result.state = result.changed ? EditWriteState::Partial : EditWriteState::NotWritten;
+            return result;
+        }
+
+        result.changed = true;
+    }
+
+    result.state = EditWriteState::Written;
+    return result;
+}
+
+EditWrite TerrainSharedOverrideWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    const auto& state = *static_cast<const TerrainSharedOverride*>(user);
+    World& world = *state.world;
+    auto written = world.With<Terrain>(state.terrain, [&](Terrain& owner) noexcept {
+        return world.With<TerrainRegion>(object, [&](TerrainRegion& region) noexcept {
+            return state.overridden ? TerrainSharedAddMark(state, region)
+                                    : TerrainSharedRemoveMark(state, owner, region);
+        });
+    });
+    if (!written) {
+        EditWrite failed;
+        failed.error = written.Error();
+        return failed;
+    }
+
+    return written.Value();
+}
+
 // 지형 Actor root의 상대 transform이다(부모가 있으면 InvalidArgument).
 Result<Transform> TerrainSharedRootTransform(World& world, ObjectHandle root) noexcept {
     return world.With<SceneComponent>(
@@ -282,7 +416,7 @@ Span<const TerrainSharedProperty> TerrainSharedProperties() noexcept {
 
 const TerrainSharedProperty* FindTerrainSharedProperty(StringView name) noexcept {
     for (const TerrainSharedProperty& property : TerrainSharedPropertyTable) {
-        if (property.name == name) {
+        if (EqualsIgnoringAsciiCase(property.name, name)) {
             return &property;
         }
     }
@@ -352,6 +486,122 @@ Result<EditOutcome> CopyTerrainSharedProperties(World& world, ObjectHandle terra
         .objects = regions, .items = items.View(), .origin = EditOrigin::Propagation};
     return EditObjects(registry, world.Access(), request, &TerrainSharedWrite, &copy,
                        &TerrainSharedDiffers);
+}
+
+Result<EditOutcome> SetTerrainSharedPropertyOverride(World& world, ObjectHandle terrain,
+                                                     Span<const ObjectHandle> regions,
+                                                     StringView name, bool overridden,
+                                                     EditOrigin origin) noexcept {
+    const usize index = TerrainSharedIndexOf(name);
+    if (index == TerrainSharedNoIndex ||
+        TerrainSharedPropertyTable[index].kind != TerrainSharedPropertyKind::Overridable) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain shared property override was rejected: '{Name}' is not an "
+                   "overridable terrain shared property",
+                   name);
+        return Result<EditOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (origin != EditOrigin::User && origin != EditOrigin::Tool) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain shared property override of '{Name}' was rejected: it must be a user "
+                   "or tool edit",
+                   name);
+        return Result<EditOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto ownerGuid =
+        world.With<Terrain>(terrain, [](Terrain& owner) noexcept { return owner.terrainGuid; });
+    if (!ownerGuid) {
+        return Result<EditOutcome>::Failure(ownerGuid.Error());
+    }
+
+    // region은 그 지형의 것이어야 한다(UE 떼기는 region 자신의 주인 값을 쓴다 — 소유는 지형 GUID).
+    for (const ObjectHandle region : regions) {
+        auto regionGuid = world.With<TerrainRegion>(
+            region, [](TerrainRegion& value) noexcept { return value.terrainGuid; });
+        if (!regionGuid) {
+            return Result<EditOutcome>::Failure(regionGuid.Error());
+        }
+
+        if (regionGuid.Value() != ownerGuid.Value()) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain shared property override of '{Name}' was rejected: region "
+                       "'{Region}' (slot {RegionSlot}) does not belong to terrain '{Terrain}' "
+                       "(slot {TerrainSlot})",
+                       name, TerrainSharedObjectName(world, region).View(), region.slot,
+                       TerrainSharedObjectName(world, terrain).View(), terrain.slot);
+            return Result<EditOutcome>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (regions.IsEmpty()) {
+        return Result<EditOutcome>::Success(EditOutcome{});
+    }
+
+    ObjectRegistry& registry = world.Objects();
+    NamePool* pool = registry.Names();
+    const StringView field = TerrainSharedPropertyTable[index].name;
+    if (pool == nullptr) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain shared property override of '{Name}' needs the object name pool",
+                   field);
+        return Result<EditOutcome>::Failure(ErrorCode::Unsupported);
+    }
+
+    TerrainSharedOverride state;
+    state.world = &world;
+    state.terrain = terrain;
+    state.allocator = &registry.ObjectAllocator();
+    state.index = index;
+    state.overridden = overridden;
+    auto token = overridden ? pool->TryIntern(field) : pool->TryFind(field);
+    // 떼는 이름이 pool에 없으면(NotFound) 어느 region도 표시하지 않았다 — 이름은 None으로 두고 값만
+    // 주인 값으로 쓴다(UE 떼기와 같다).
+    if (token) {
+        state.name = token.Value();
+    } else if (overridden || token.Error() != ErrorCode::NotFound) {
+        Log::Error(terrain::LogTerrain,
+                   "Terrain shared property override name '{Name}' could not be resolved: "
+                   "{Error}",
+                   field, ErrorCodeName(token.Error()));
+        return Result<EditOutcome>::Failure(token.Error());
+    }
+
+    if (auto looked = TerrainSharedLookupNames(registry, state.names); !looked) {
+        return Result<EditOutcome>::Failure(looked.Error());
+    }
+
+    auto lease = registry.Types().Acquire(ObjectTypeIdOf<TerrainRegion>());
+    if (!lease) {
+        return Result<EditOutcome>::Failure(lease.Error());
+    }
+
+    constexpr usize TerrainSharedOverrideItems = 2;
+    Array<PropertyPathBuffer> paths(TerrainAllocator());
+    if (auto reserved = paths.TryResize(TerrainSharedOverrideItems); !reserved) {
+        return Result<EditOutcome>::Failure(reserved.Error());
+    }
+
+    const StringView itemNames[TerrainSharedOverrideItems] = {TerrainSharedOverrideField, field};
+    for (usize item = 0; item < TerrainSharedOverrideItems; ++item) {
+        if (auto parsed = ParsePropertyPath(lease.Value(), itemNames[item], paths[item]); !parsed) {
+            Log::Error(terrain::LogTerrain,
+                       "Terrain shared property override field '{Name}' is not a field of the "
+                       "terrain region type",
+                       itemNames[item]);
+            return Result<EditOutcome>::Failure(parsed.Error());
+        }
+    }
+
+    // 붙이기는 표지만, 떼기는 표지와 그 값 필드를 쓴다(undo가 둘을 함께 되돌린다).
+    const EditItem items[TerrainSharedOverrideItems] = {
+        {paths[0].View(), EditChangeKind::Committed}, {paths[1].View(), EditChangeKind::Committed}};
+    const usize itemCount = overridden ? 1 : TerrainSharedOverrideItems;
+    const EditRequest request{
+        .objects = regions, .items = Span<const EditItem>(items, itemCount), .origin = origin};
+    return EditObjects(registry, world.Access(), request, &TerrainSharedOverrideWrite, &state,
+                       &TerrainSharedOverrideDiffers);
 }
 #endif
 

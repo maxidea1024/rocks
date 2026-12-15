@@ -116,22 +116,44 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
     }
 
     ScriptLifecycleEntry entry(*this);
+    // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다). 생성 hook의
+    // 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가 spawn 실패
+    // instance에 Destroy hook을 돌리지 않게). 초기화가 끝나면 Done이다.
+    const auto initializeFresh = [&]() noexcept -> Out {
+        auto initialized = Initialize(handle);
+        if (!initialized) {
+            ForgetInstance(vm);
+            return Out::Failure(initialized.Error());
+        }
+
+        if (IsFault(initialized.Value())) {
+            ForgetInstance(vm);
+            return Out::Success(ExternalLifecycleOutcome::Faulted);
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    };
+    // 편집 모드(35-EI6f.ko.md 32.104절 f3-D10): 생성 초기화만 돌고 수명 hook은 없다. Destroy는
+    // hook 없이 뗀다.
+    if (editMode_) {
+        if (call.hook == ExternalLifecycleHook::Awake && call.fresh) {
+            return initializeFresh();
+        }
+
+        if (call.hook == ExternalLifecycleHook::Destroy) {
+            ForgetInstance(vm);
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
     const sparks::BytecodeHookKind kind = VmHookKind(call.hook);
     switch (call.hook) {
     case ExternalLifecycleHook::Awake: {
-        // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다).
-        // 생성 hook의 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가
-        // spawn 실패 instance에 Destroy hook을 돌리지 않게).
         if (call.fresh) {
-            auto initialized = Initialize(handle);
-            if (!initialized) {
-                ForgetInstance(vm);
-                return Out::Failure(initialized.Error());
-            }
-
-            if (IsFault(initialized.Value())) {
-                ForgetInstance(vm);
-                return Out::Success(ExternalLifecycleOutcome::Faulted);
+            auto initialized = initializeFresh();
+            if (!initialized || initialized.Value() != ExternalLifecycleOutcome::Done) {
+                return initialized;
             }
         }
 
