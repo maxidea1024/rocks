@@ -63,6 +63,9 @@ public:
     virtual Result<void> HandleBeginPlay() noexcept;
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // GameplayWorldSubsystem에 등록하고 이미 있는 PlayerState를 Spawn 순번으로 모은다(UE
     // GameStateBase PostInitializeComponents).
     Result<void> OnFrameworkPostAwake() noexcept final;
@@ -132,6 +135,9 @@ public:
     }
 
 protected:
+    // 재생성 뒤 반사 밖 native handle을 새 객체로 옮긴다(Docs/Design/EngineRuntime 41장).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // Director가 있으면 PlayerId를 받고, GameState가 있으면 목록에 들어간다(UE PlayerState
     // PostInitializeComponents).
     Result<void> OnFrameworkPostAwake() noexcept final;
