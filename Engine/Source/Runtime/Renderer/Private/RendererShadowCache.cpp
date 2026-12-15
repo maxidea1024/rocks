@@ -74,10 +74,10 @@ Result<void> RendererGpu::OpenShadowCacheCopy(ShaderSet& shaders,
     }
 
     FullscreenPixelShader opened;
-    if (auto made =
-            OpenFullscreenPixelShader(*allocator_, shaders, slots, vertex.Value(), pixel.Value(),
-                                      shader::ShaderParameterLayoutOf<ShadowCacheCopyParameters>(),
-                                      "shadow cache copy", opened);
+    if (auto made = OpenFullscreenPixelShader(
+            *allocator_, shaders, slots, vertex.Value(), pixel.Value(),
+            shader::ShaderParameterLayoutOf<ShadowCacheCopyParameters>(),
+            graphics::PipelineBindingNames{}, "shadow cache copy", opened);
         !made) {
         return made;
     }

@@ -18,6 +18,7 @@
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricFogParameters.rsh"
 #include "/Engine/Private/Fog/VolumetricFogCommon.rsh"
+#include "/Engine/Private/Common/HenyeyGreenstein.rsh"
 #include "/Engine/Private/Common/DeviceDepth.rsh"
 #include "/Engine/Private/Math/LowDiscrepancy.rsh"
 
@@ -43,7 +44,6 @@
 // height fog 밀도를 볼륨 안개 소멸에 맞추는 배율(UE MatchHeightFogFactor)과 적분 σt 하한이다.
 static const float VolumetricFogHeightFogMatchFactor = 0.5;
 static const float VolumetricFogMinExtinction = 0.00001;
-static const float VolumetricFogInvFourPi = 1.0 / (4.0 * 3.14159265358979);
 // 시간 표지 bit(C++ VolumetricFogFlag* — RendererShaderParameters.h)·jitter frame 순환(UE FrameNumber & 1023)·history
 // 거부 문턱(UE HistoryAlpha < .001)이다(40.5c절 VF3).
 static const uint VolumetricFogFlagJitterBit = 1u;
@@ -129,11 +129,9 @@ void VolumetricFogMaterialSetupCompute(uint3 cell : SV_DispatchThreadID) {
     vBufferBTarget[cell] = float4(volumetricFogEmissive.rgb, 0.0);
 }
 
-// UE HenyeyGreensteinPhase다: (1 − g²)/(4π(1 + g² + 2g·cosθ)^1.5).
+// UE HenyeyGreensteinPhase다(Common/HenyeyGreenstein.rsh — 지역 안개 볼륨과 같은 함수).
 float VolumetricFogPhase(float g, float cosTheta) {
-    const float numerator = 1.0 - g * g;
-    const float denominator = 1.0 + g * g + 2.0 * g * cosTheta;
-    return numerator * VolumetricFogInvFourPi / pow(max(denominator, 1.0e-6), 1.5);
+    return HenyeyGreensteinPhase(g, cosTheta);
 }
 
 // froxel 위치 P(view 깊이 viewDepth)의 산란광이다(광원 색 × volumetric 배율 × 감쇠 × 그림자 × 위상 + sky — 노출 전
