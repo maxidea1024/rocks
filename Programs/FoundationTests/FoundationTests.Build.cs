@@ -81,6 +81,7 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsContactSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCookedShapeTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCylinderTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsDeformableMeshSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsDofSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsForceSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsMaterialTests.cpp",
@@ -263,8 +264,9 @@ public abstract class TestsModule : ModuleRules
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
         ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
-        // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing.
-        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures"],
+        // The terrain asset tests (Docs/Design/Terrain section 12.1, TN2a) use the asset test support, which includes ContentHashing. The
+        // terrain actor tests (TN2b1) save and read the terrain actors with the graph codec.
+        ["Terrain"] = ["AssetTestFixtures", "ConfigTestFixtures", "ObjectSerialization"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

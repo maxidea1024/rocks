@@ -38,11 +38,10 @@ inline constexpr uint32 ClothCookVersion = 1;
 // 퇴화 여부(전환·렌더 매핑), warnings는 1의 경고(lod = 천 번호, 천 순서)다.
 struct ClothCookValues {
     explicit ClothCookValues(Allocator& allocator) noexcept
-        : allocator(&allocator), cloths(allocator), views(allocator), targets(allocator),
-          mappingDegenerate(allocator), warnings(allocator) {
+        : cloths(allocator), views(allocator), targets(allocator), mappingDegenerate(allocator),
+          warnings(allocator) {
     }
 
-    Allocator* allocator;
     Array<UniquePtr<ClothingData>> cloths;
     Array<const ClothingData*> views;
     Array<ClothingData*> targets;
@@ -50,14 +49,17 @@ struct ClothCookValues {
     Array<MeshCookWarning> warnings;
 };
 
-// 1. 쿠킹 천 값을 out에 만든다(8.9절 1): 천마다 깊은 복사, lodMap을 쿠킹 LOD로 옮김(sourceLods =
-// 쿠킹 LOD마다 원본 LOD 번호), weight map 밀어 넣기, bone 정규화, 고정 정점 수, 본 번호(없으면
-// Warning ClothBoneMissing), 기준 본, 미사용 설정(Warning ClothFeatureUnsupported). 비싼 칸
-// (자기 충돌·tether·전환)은 비워 둔다.
+// 1. 쿠킹 천 값을 out에 만든다(8.9절 1): 원본 검사(ValidateClothingSet — 이름·공유 설정,
+// ValidateSkeletalMeshClothBindings — 원본 LOD 바인딩), 천마다 깊은 복사, lodMap을 쿠킹 LOD로
+// 옮김(sourceLods = 쿠킹 LOD마다 원본 LOD 번호), weight map 밀어 넣기, bone 정규화, 고정 정점 수,
+// 본 번호(없으면 Warning ClothBoneMissing), 기준 본, 미사용 설정(Warning ClothFeatureUnsupported).
+// 비싼 칸 (자기 충돌·tether·전환)은 비워 둔다.
 //
-// 오류(CookFail, detail = 천 번호): 켜진 map 값 수 ≠ 정점 수 InvalidSetting(InvalidArgument),
+// 오류(CookFail): 원본 검사 위반 InvalidSource(InvalidArgument, detail = 천 번호 — 바인딩은 원본
+// LOD), 그 밖은 detail = 천 번호로 켜진 map 값 수 ≠ 정점 수 InvalidSetting(InvalidArgument),
 // 원본 lodMap이 원본 LOD보다 짧음·bone 영향 수·기준 본 번호 위반 InvalidSource(InvalidArgument),
-// 할당 실패 OutOfMemory(진단 None).
+// 끝의 천 단위 검사(ValidateClothValues — 비싼 칸이 빈 쿠킹 값) 위반 InvalidSource(InvalidArgument,
+// detail = 위반 위치), 할당 실패 OutOfMemory(진단 None).
 Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& mesh,
                                 Span<const uint32> sourceLods, ClothCookValues& out) noexcept;
 
@@ -87,24 +89,27 @@ Result<void> WriteClothPart(const ClothCookValues& values, Array<uint8>& out) no
 // 가리킨다 — 둘 다 비우고 채운다). 영향 하나 매핑의 퇴화는 values.mappingDegenerate에 더한다.
 //
 // 오류(CookFail): 섹션 번호 ≥ 빌드 섹션 수·삼각형 0 섹션 InvalidSetting(InvalidArgument, detail =
-// 쿠킹 LOD), 천·천 LOD 번호가 범위 밖 InvalidSource(InvalidArgument, detail = 쿠킹 LOD), 영향
-// 다섯 매핑의 퇴화 원천 삼각형 InvalidSetting(InvalidArgument, detail = 천 번호), 그 밖의 매핑
-// 위반 InvalidSource(detail = 천 번호), 할당 실패.
+// 쿠킹 LOD), 천·천 LOD 번호가 범위 밖 InvalidSource(InvalidArgument, detail = 쿠킹 LOD), 매핑 입력
+// 위반(ValidateClothMappingInput) InvalidSource(detail = 천 번호), 영향 다섯 매핑의 퇴화 원천
+// 삼각형 InvalidSetting(InvalidArgument, detail = 천 번호), 할당 실패.
 Result<void> BindClothSections(const CookContext& context,
                                Span<const SkeletalMeshClothBinding> bindings, uint32 cookedLod,
                                const StaticMeshBuildResult& built, ClothCookValues& values,
                                Array<Array<ClothRenderMapping>>& mappings,
                                Array<SkinnedClothSectionPack>& packs) noexcept;
 
-// 5. 쿠킹 천 값마다 ValidateClothingData(meshLodCount = 쿠킹 LOD 수)다. 오류: 그 오류(failure).
+// 5. 쿠킹 천 값의 ValidateClothingSet(이름·공유 설정), 천마다 ValidateClothingData(meshLodCount =
+// 쿠킹 LOD 수)다. 오류: 그 오류(failure).
 Result<void> ValidateClothValues(const ClothCookValues& values, usize boneCount, usize lodCount,
                                  MeshDiagnostic* failure) noexcept;
 
 // 6. 객체 천의 쿠킹으로 바뀌는 칸을 values와 맞바꾼다(8.9절 6 — lodMap·usedBoneIndices·
 // referenceBoneIndex, LOD마다 sim weightMaps·boneData·selfCollisionVertices·tether 둘·
 // fixedVertexCount·전환 둘). 같은 인자로 두 번 부르면 제자리다. 할당하지 않는다. values는
-// PrepareClothValues가 같은 mesh에서 만든 것이어야 한다(천 수·천 LOD 수가 같다).
-void SwapClothValues(SkeletalMesh& mesh, ClothCookValues& values) noexcept;
+// PrepareClothValues가 같은 mesh에서 만든 것이다.
+//
+// 오류: 천 수나 천마다 LOD 수가 values와 다르면 InvalidArgument(아무 칸도 바꾸지 않는다).
+Result<void> SwapClothValues(SkeletalMesh& mesh, ClothCookValues& values) noexcept;
 
 // 7. 천 경고를 낸다(천 번호 순서 — 천마다 1의 경고, 그다음 ClothMappingDegenerate, detail = 천
 // 번호). 오류: CookWarn의 오류.

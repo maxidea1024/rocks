@@ -277,4 +277,43 @@ TEST(PlumeCompiler_SystemExecutionStateColumns) {
     }
 }
 
+TEST(PlumeCompiler_SystemParticleUserTypeMismatch) {
+    // 입자 단계가 User 매개변수를 선언과 다른 타입으로 읽으면(User.Typed int ← float 읽기)
+    // TypeMismatch 오류다.
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    emitterA.Pass(emitterA.emitterSpawn);
+    emitterA.Pass(emitterA.emitterUpdate);
+    emitterA.Pass(emitterA.particleSpawn);
+    SystemReads(emitterA, emitterA.particleUpdate, {{"User.Typed", "float", "Particles.Q1"}});
+    SystemDoc system(env);
+    const PlumeUserParameterDecl users[] = {{env.Intern("User.Typed"), PlumeTypes::Int}};
+    system.userParameters = users;
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    CHECK(!compiled.succeeded);
+    CHECK(compiled.messages.Size() == 1);
+    CHECK(BindHas(compiled, PlumeCompileMessageCode::TypeMismatch, "User.Typed"));
+}
+
+TEST(PlumeCompiler_SystemExecutionStateWrongType) {
+    // 이미터 생성이 Emitter.ExecutionState를 실행 상태 타입이 아닌 float로 쓰면 A.ExecutionState
+    // 열은 결합하지 않는다(-1과 EmitterStateNotWritten Warning — 컴파일은 성공).
+    ScriptEnv env;
+    SystemEmitterDoc emitterA(env);
+    emitterA.writeState = false;
+    emitterA.WriteFloat(emitterA.emitterSpawn, "Emitter.ExecutionState", 0.0f);
+    emitterA.Pass(emitterA.emitterUpdate);
+    emitterA.Pass(emitterA.particleSpawn);
+    emitterA.Pass(emitterA.particleUpdate);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const PlumeCompiledSystem compiled = system.Compile(env, emitters);
+    REQUIRE(compiled.succeeded);
+    CHECK(static_cast<bool>(compiled.instanceLayout.FindVariable("A.ExecutionState")));
+    CHECK(compiled.emitters[0].executionState == -1);
+    CHECK(compiled.messages.Size() == 1);
+    CHECK(BindHas(compiled, PlumeCompileMessageCode::EmitterStateNotWritten, SystemEmitterA));
+}
+
 } // namespace rocks::plume_compiler_test

@@ -50,6 +50,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Time/DateTime.h>
 #include <Config/ConfigContext.h>
+#include <EngineAssets/ComponentAssetLoader.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Progress/ProgressHub.h>
@@ -1897,15 +1898,18 @@ void CheckImportContentDialog(Allocator& allocator, ui::UiWindowSet& windows, ui
 }
 
 // 편집 World subsystem 검사다(40장 40.5절 6 — WS1): 셸 편집 World가 catalog의 Navigation·
-// Physics를 만들어(World 연결점이 섰다) 게임 전용 LevelLoader·ComponentAssetLoader·Prefab은
-// 생략하고, 설정 문맥이 셸 settings, 객체 Registry 이름 pool이 셸 에셋 pool이다. RenderScene·
-// AiSystem·BodyMaterialResolver는 그 모듈(WorldIntegration·Ai)이 호스트 폐포 밖이라 아직 보지
-// 않는다(40.2절 10 — RenderScene은 ST9b가 WorldIntegration을 적재할 때).
+// Physics(World 연결점이 섰다)와 ComponentAssetLoader(판정 없음 — 편집 World 컴포넌트도 에셋을
+// 읽는다)를 만들고 게임 전용 LevelLoader·Prefab은 생략하며, 설정 문맥이 셸 settings, 객체
+// Registry 이름 pool이 셸 에셋 pool이다. RenderScene·AiSystem·BodyMaterialResolver는 그
+// 모듈(WorldIntegration·Ai)이 호스트 폐포 밖이라 아직 보지 않는다(40.2절 10 — RenderScene은
+// ST9b가 WorldIntegration을 적재할 때).
 void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* settings,
                                 const NamePool& names, const auto& expect) noexcept {
     expect(world.Kind() == WorldKind::Editor && world.GetNavigationSystem() != nullptr &&
                world.GetPhysicsScene() != nullptr,
            "the editor World has the Navigation and Physics subsystems");
+    expect(world.GetSubsystem<ComponentAssetLoader>() != nullptr,
+           "the editor World has the component asset loader");
     const auto skipped = [&world](StringView name) noexcept {
         for (const SkippedSubsystem& item : world.SkippedSubsystems()) {
             if (StringView(item.name) == name && item.reason == SubsystemSkipReason::NotWanted) {
@@ -1915,7 +1919,8 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
 
         return false;
     };
-    expect(skipped("LevelLoader") && skipped("ComponentAssetLoader") && skipped("Prefab"),
+
+    expect(skipped("LevelLoader") && skipped("Prefab"),
            "the editor World skips the game-only subsystems");
     expect(settings != nullptr && world.Settings() == settings,
            "the editor World uses the shell settings context");

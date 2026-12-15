@@ -29,6 +29,9 @@ struct EditorPrepareWorker {
     bool done = false;
     // 끝내라는 요청이다(파괴·Initialize 실패).
     bool stopping = false;
+    // Game이 끝나지 않은 일을 기다리는 중이다(세울 때 changed를 알린다 — 시험 지원이 이 표지를 보고
+    // gate를 풀어 기다리는 분기를 결정적으로 지난다, 22.4.2 9 AS5f4).
+    bool gameWaiting = false;
 };
 
 } // namespace rocks

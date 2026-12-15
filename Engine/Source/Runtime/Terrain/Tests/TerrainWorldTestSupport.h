@@ -1,0 +1,155 @@
+#pragma once
+
+// 지형 World 시험 공용 틀이다(Docs/Design/Terrain 12.1절 — TN2b 이후 Actor·component 시험):
+// World·Terrain 타입과 이름 pool을 갖춘 편집 World, 지형 로그 수 세기, 파괴 회수.
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Platform/Fatal.h>
+#include <Terrain/TerrainModule.h>
+#include <TestSupport/Test.h>
+#include <World/World.h>
+
+namespace rocks::test {
+
+// 지형 로그(category "Terrain")의 Info·Warning·Error 수를 센다.
+class TerrainTestLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category != StringView("Terrain")) {
+            return Result<void>::Success();
+        }
+
+        if (event.level == LogLevel::Info) {
+            ++infos;
+        } else if (event.level == LogLevel::Warning) {
+            ++warnings;
+        } else if (event.level == LogLevel::Error) {
+            ++errors;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 infos = 0;
+    uint32 warnings = 0;
+    uint32 errors = 0;
+};
+
+// 시험 동안 Manual LogSystem에 counter를 붙여 전역 대상으로 설치한다.
+struct TerrainTestLogs {
+    TerrainTestLogs() noexcept
+        : logs(allocator, MakeConfig()), installed(StartedLogs(logs, counter)) {
+    }
+
+    static LogSystem& StartedLogs(LogSystem& system, TerrainTestLogCounter& sink) noexcept {
+        if (!system.Start() || !system.AddSink(sink)) {
+            platform::Fatal("Manual log system did not start");
+        }
+
+        return system;
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Infos() noexcept {
+        (void)logs.Pump();
+        return counter.infos;
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return counter.warnings;
+    }
+
+    uint32 Errors() noexcept {
+        (void)logs.Pump();
+        return counter.errors;
+    }
+
+    SystemAllocator allocator;
+    TerrainTestLogCounter counter;
+    LogSystem logs;
+    LogInstallScope installed;
+};
+
+// World·Terrain 타입과 이름 pool을 갖춘 편집 World다. Ready가 World를 초기화한다.
+struct TerrainTestWorld {
+    static constexpr uint64 ContextHigh = 0x5445524143544f52ull;
+
+    TerrainTestWorld() noexcept : types(allocator), modules(types, allocator), names(allocator) {
+        registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
+                     RegisterTerrainTypes(modules).IsOk();
+        WorldDesc desc;
+        desc.name = "TerrainTests";
+        desc.context = {ContextHigh, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = WorldKind::Editor;
+        desc.objects.names = &names;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~TerrainTestWorld() {
+        world.Reset();
+        CHECK(modules.Unregister().IsOk());
+        CHECK(names.Shutdown().IsOk());
+    }
+
+    bool Ready() noexcept {
+        return registered && world && world->Initialize().IsOk();
+    }
+
+    Name Intern(const char* text) noexcept {
+        auto made = names.TryIntern(text);
+        return made ? made.Value() : Name{};
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    bool registered = false;
+    UniquePtr<World> world;
+};
+
+// 파괴 요청한 객체를 회수할 때까지 수집한다(진행 중 표시는 취소하고 남은 단계를 끝낸 뒤 돈다).
+inline bool TerrainTestCollect(World& world) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    if (objects.CollectionPhase() == GcPhase::Marking &&
+        !objects.CancelCollection(world.Access())) {
+        return false;
+    }
+
+    for (uint32 attempt = 0; attempt < 64 && objects.CollectionPhase() != GcPhase::Idle;
+         ++attempt) {
+        if (!objects.StepCollection(world.Access(), GcBudget{1u << 20, 0})) {
+            return false;
+        }
+    }
+
+    for (uint32 attempt = 0; attempt < 8; ++attempt) {
+        auto collected = objects.Collect(world.Access());
+        if (!collected) {
+            return false;
+        }
+
+        if (collected.Value().reclaimed == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+} // namespace rocks::test

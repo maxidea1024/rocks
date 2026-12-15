@@ -26,6 +26,19 @@ struct ClothMappingOutcome {
     bool degenerate = false;
 };
 
+// input의 형식을 본다(GenerateClothMeshToMeshMappings가 먼저 부르는 검사와 같다 — 처리기는 입력
+// 위반과 퇴화 원천 삼각형을 다른 진단으로 내려고 따로 부른다, ClothSimulation 8.9절 3). 원천
+// index가 비었거나 대상 위치가 비면 매핑이 빈 결과라 보지 않고 성공이다.
+//
+// 사용 예(입력 위반과 계산 실패를 다른 진단으로):
+//   if (!ValidateClothMappingInput(input)) { /* 원본 위반 */ }
+//   auto mapped = GenerateClothMeshToMeshMappings(input, scratch, out);  // 실패는 퇴화·할당
+//
+// 오류: 대상 법선 길이 ≠ 위치 수, tangent가 비지 않았는데 길이 ≠ 위치 수, maxDistances가 비지
+// 않았는데 길이 ≠ 원천 정점 수, 원천 정점 > ClothMappingMaxSourceVertices, index가 범위 밖·3의
+// 배수가 아님, 위치·법선·tangent에 유한하지 않은 성분 — 모두 InvalidArgument.
+ROCKS_MESHTOOLS_API Result<void> ValidateClothMappingInput(const ClothMappingInput& input) noexcept;
+
 // input으로 매핑을 out에 쓴다(대상 정점마다 영향 하나면 1개, 다섯이면 5개 — 대상 순서). 원천
 // index가 비었거나 대상 위치가 비면 빈 결과다. 식·정밀도·순서는 UE 그대로다(8.6절). scratch는 평균
 // 법선·후보 목록에 쓴다.
@@ -39,8 +52,7 @@ struct ClothMappingOutcome {
 //   input.sourceIndices = previous.simMesh.indices.View();
 //   auto mapped = GenerateClothMeshToMeshMappings(input, scratch, lod.transitionUpSkinData);
 //
-// 오류: 대상 법선·tangent 길이가 위치와 다르거나, index가 범위 밖·3의 배수가 아니거나, 위치·법선·
-// tangent에 유한하지 않은 성분이 있으면 InvalidArgument,
+// 오류: ValidateClothMappingInput 위반 InvalidArgument,
 // 영향 다섯에서 퇴화 원천 삼각형을 만나면 InvalidArgument(UE는 매핑을 비운다 — CXD15, 처리기가
 // InvalidSetting으로 알린다), 할당 실패. 실패하면 out은 부분적으로 채워질 수 있다.
 ROCKS_MESHTOOLS_API Result<ClothMappingOutcome>

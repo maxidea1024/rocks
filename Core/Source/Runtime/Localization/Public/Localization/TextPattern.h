@@ -142,23 +142,25 @@ enum class TextPatternValueStyle : uint8 {
     Josa             // {Name, josa, 을}
 };
 
-// 조사 쌍이다(5.4절). 앞은 받침 있는 말 뒤, 뒤는 받침 없는 말 뒤의 형태다.
+// 조사 쌍이다(5.4절). 앞은 받침 있는 말 뒤, 뒤는 받침 없는 말 뒤의 형태다. rieulTakesVowel이면 ㄹ
+// 받침 뒤에도 뒤 형태다(으로/로 — "길로", "서울로").
 struct TextJosaPair {
     StringView consonant;
     StringView vowel;
+    bool rieulTakesVowel = false;
 };
 
 inline constexpr TextJosaPair TextJosaPairs[] = {
-    {"\xEC\x9D\x84", "\xEB\xA5\xBC"},             // 을/를
-    {"\xEC\x9D\xB4", "\xEA\xB0\x80"},             // 이/가
-    {"\xEC\x9D\x80", "\xEB\x8A\x94"},             // 은/는
-    {"\xEA\xB3\xBC", "\xEC\x99\x80"},             // 과/와
-    {"\xEC\x9C\xBC\xEB\xA1\x9C", "\xEB\xA1\x9C"}, // 으로/로
-    {"\xEC\x95\x84", "\xEC\x95\xBC"},             // 아/야
-    {"\xEC\x9D\xB4\xEB\x9E\x91", "\xEB\x9E\x91"}, // 이랑/랑
-    {"\xEC\x9D\xB4\xEB\x82\x98", "\xEB\x82\x98"}, // 이나/나
-    {"\xEC\x9D\xB4\xEB\xA9\xB0", "\xEB\xA9\xB0"}, // 이며/며
-    {"\xEC\x9D\xB4\xEC\x97\xAC", "\xEC\x97\xAC"}, // 이여/여
+    {"\xEC\x9D\x84", "\xEB\xA5\xBC"},                   // 을/를
+    {"\xEC\x9D\xB4", "\xEA\xB0\x80"},                   // 이/가
+    {"\xEC\x9D\x80", "\xEB\x8A\x94"},                   // 은/는
+    {"\xEA\xB3\xBC", "\xEC\x99\x80"},                   // 과/와
+    {"\xEC\x9C\xBC\xEB\xA1\x9C", "\xEB\xA1\x9C", true}, // 으로/로
+    {"\xEC\x95\x84", "\xEC\x95\xBC"},                   // 아/야
+    {"\xEC\x9D\xB4\xEB\x9E\x91", "\xEB\x9E\x91"},       // 이랑/랑
+    {"\xEC\x9D\xB4\xEB\x82\x98", "\xEB\x82\x98"},       // 이나/나
+    {"\xEC\x9D\xB4\xEB\xA9\xB0", "\xEB\xA9\xB0"},       // 이며/며
+    {"\xEC\x9D\xB4\xEC\x97\xAC", "\xEC\x97\xAC"},       // 이여/여
 };
 
 inline constexpr usize TextJosaPairCount = sizeof(TextJosaPairs) / sizeof(TextJosaPairs[0]);

@@ -704,7 +704,13 @@ bool VmSession::FieldsReach(const VmLinkedModule& link, uint32 function,
         }
 
         const VmLinkedModule::LocalField& local = link.localFields_[ref];
-        const VmLinkedModule* module = &link;
+        // 다른 모듈 필드는 주인 링크의 클래스에서 시작한다(EI6e4 e4-D4). 대상을 다시 링크했으면
+        // 옮길 수 없다.
+        const VmLinkedModule* module = link.FieldOwner(ref);
+        if (module == nullptr) {
+            return false;
+        }
+
         uint32 classIndex = local.classIndex;
         uint32 offset = local.offset;
         // FieldSlots와 같은 상한(MaxRevisions 단계 — LC7b 리뷰 6). 끝은 쌍의 새 revision이거나

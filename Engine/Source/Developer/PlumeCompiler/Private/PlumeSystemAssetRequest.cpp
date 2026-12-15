@@ -99,6 +99,20 @@ Result<void> AssetRequestCorrupt(NamePool& names, Name parameter, StringView rea
     return Result<void>::Failure(ErrorCode::CorruptData);
 }
 
+// 출력 노드 property를 읽지 못했다. 할당 실패는 그대로, 그 밖은 Error 로그와 CorruptData다(조용히
+// 건너뛰면 원인 없는 OutputNodeMissing이 된다).
+Result<Guid> AssetRequestOutputCorrupt(Guid node, ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<Guid>::Failure(error);
+    }
+
+    Log::Error(LogPlumeCompiler,
+               "Plume system compile request was not built: output node {Node} properties could "
+               "not be read ({Error})",
+               node, ErrorCodeName(error));
+    return Result<Guid>::Failure(ErrorCode::CorruptData);
+}
+
 // 문서 main graph에서 꺼지지 않은 Plume.Output 가운데 역할이 맞는 첫 노드다(UE FindOutputNode).
 // 없으면 빈 id다.
 Result<Guid> AssetRequestOutput(const nodegraph::GraphDocument& document,
@@ -121,19 +135,15 @@ Result<Guid> AssetRequestOutput(const nodegraph::GraphDocument& document,
             detail::PlumeCompilerAllocator(), node.properties.bytes.View(),
             GeneratedType<PlumeOutputNodeProperties>::Schema());
         if (!reader) {
-            if (reader.Error() == ErrorCode::OutOfMemory) {
-                return Result<Guid>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            continue;
+            return AssetRequestOutputCorrupt(node.id, reader.Error());
         }
 
         auto read = reader.Value().ReadInteger("role", static_cast<int64>(PlumeScriptRole::Module));
-        if (!read && read.Error() == ErrorCode::OutOfMemory) {
-            return Result<Guid>::Failure(ErrorCode::OutOfMemory);
+        if (!read) {
+            return AssetRequestOutputCorrupt(node.id, read.Error());
         }
 
-        if (read && read.Value() == static_cast<int64>(role)) {
+        if (read.Value() == static_cast<int64>(role)) {
             return Result<Guid>::Success(node.id);
         }
     }
@@ -340,9 +350,13 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
     const PlumeSystem& value = *system.Value();
     out.systemGraph = &value.graph;
     auto spawn = AssetRequestOutput(value.graph, registry, PlumeScriptRole::SystemSpawn);
+    if (!spawn) {
+        return Result<void>::Failure(spawn.Error());
+    }
+
     auto update = AssetRequestOutput(value.graph, registry, PlumeScriptRole::SystemUpdate);
-    if (!spawn || !update) {
-        return Result<void>::Failure(!spawn ? spawn.Error() : update.Error());
+    if (!update) {
+        return Result<void>::Failure(update.Error());
     }
 
     out.spawnOutput = spawn.Value();
@@ -350,8 +364,8 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
 
     // 쿠킹 선택 실효 값(UE bBakeOutRapidIteration·bTrimAttributes 쌍).
     const PlumeCookOptions& cook = value.cookOptions;
-    out.rapidIteration = !(cook.bakeLiveConstants || (forCook && cook.bakeLiveConstantsOnCook));
-    out.trimAttributes = cook.trimAttributes || (forCook && cook.trimAttributesOnCook);
+    out.rapidIteration = forCook ? !cook.bakeLiveConstantsOnCook : !cook.bakeLiveConstants;
+    out.trimAttributes = forCook ? cook.trimAttributesOnCook : cook.trimAttributes;
     out.compressAttributes = cook.compressAttributes;
     out.optimize = true;
 
@@ -394,6 +408,12 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
             return text;
         }
 
+        // 비활성 slot은 컴파일하지 않으므로 즉시 상수·static 값을 모으지 않는다(UE도 비활성 이미터
+        // 스크립트를 컴파일하지 않는다).
+        if (!slot.enabled) {
+            continue;
+        }
+
         for (const ObjectHandle script :
              {data.emitterSpawn.Handle(), data.emitterUpdate.Handle(), data.particleSpawn.Handle(),
               data.particleUpdate.Handle()}) {
@@ -421,40 +441,6 @@ Result<void> AssetRequestBuild(ObjectRegistry& objects, ObjectHandle systemHandl
 }
 
 } // namespace
-
-PlumeSystemCompileInputs::PlumeSystemCompileInputs(
-    const nodegraph::NodeTypeRegistry& registryIn) noexcept
-    : registry(&registryIn), emitters(detail::PlumeCompilerAllocator()),
-      emitterNames(detail::PlumeCompilerAllocator()),
-      userParameters(detail::PlumeCompilerAllocator()),
-      staticValues(detail::PlumeCompilerAllocator()),
-      rapidIterationValues(detail::PlumeCompilerAllocator()),
-      constantNames(detail::PlumeCompilerAllocator()),
-      constantValues(detail::PlumeCompilerAllocator()),
-      emitterObjects(detail::PlumeCompilerAllocator()),
-      versionObjects(detail::PlumeCompilerAllocator()),
-      scriptObjects(detail::PlumeCompilerAllocator()) {
-}
-
-PlumeSystemCompileRequest PlumeSystemCompileInputs::Request() const noexcept {
-    if (systemGraph == nullptr || registry == nullptr) {
-        platform::Fatal("PlumeSystemCompileInputs::Request called before the request was built");
-    }
-
-    PlumeSystemCompileRequest request{*systemGraph, *registry};
-    request.scripts = scripts;
-    request.spawnOutput = spawnOutput;
-    request.updateOutput = updateOutput;
-    request.emitters = emitters.View();
-    request.userParameters = userParameters.View();
-    request.staticValues = staticValues.View();
-    request.rapidIteration = rapidIteration;
-    request.rapidIterationValues = rapidIterationValues.View();
-    request.trimAttributes = trimAttributes;
-    request.compressAttributes = compressAttributes;
-    request.optimize = optimize;
-    return request;
-}
 
 Result<void> BuildPlumeSystemCompileRequest(ObjectRegistry& objects, ObjectHandle system,
                                             bool forCook, PlumeSystemCompileInputs& out) noexcept {

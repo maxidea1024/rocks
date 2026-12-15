@@ -15,8 +15,15 @@
 //   ...
 //   source.RemoveListener(token.Value());         // 원천을 파괴하기 전에
 //
-// 호출: 원천 스레드(Game)에서만 부른다(Inline 방식). Thread 방식의 OnPrepared는 준비 스레드에서
-// 부르고 호출 중 표지를 세우지 않는다 — 그 호출에서 지킬 규칙은 22.4.2 6절이며 AS5f4가 확정한다.
+// 호출: 원천 스레드(Game)에서만 부른다(Inline 방식). Thread 방식(기본)의 OnPrepared는 준비
+// 스레드에서 부르고 호출 중 표지를 세우지 않는다(22.4.2 6절):
+//   - 안에서 원천·client를 부르지 않는다. 다른 스레드라 Result 함수는 WrongThread이고 그 밖
+//     (Status·Release·DestroyClient·RemoveListener·접근자·DeliveredEntries)은 platform::Fatal이다.
+//   - Game 스레드 일을 기다리지 않는다(Game이 CookAndDeliver·RemoveListener·원천 파괴에서 이 일을
+//     기다릴 수 있다 — 교착).
+//   - 순서: 한 기록의 OnPrepared는 그 기록을 넘기는 OnEntriesChanged보다 먼저 끝나고, 서로
+//     겹치지 않는다. 다른 기록의 OnPrepared와 OnEntriesChanged는 동시에 돌 수 있다 — 둘이 같은
+//     상태를 쓰면 listener가 잠근다.
 // Inline 호출 동안 원천·client의 상태 변경 함수는 WrongContext
 // (Result 함수) 또는 platform::Fatal(Release·DestroyClient·RemoveListener)이고, 읽기 함수
 // (Describe·접근자·Status·FindByPath·AssetType·PrimaryInfo·DeliveredEntries)는 된다. 인자 포인터는
