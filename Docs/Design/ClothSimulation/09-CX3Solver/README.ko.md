@@ -19,3 +19,4 @@
 - [9.3 구속 등록 순서(CX3b–CX3e — 원본 `CreatePBDRules`)](09.03-RuleOrder.ko.md)
 - [9.4 CX3b — 강성·가장자리 spring·굽힘 spring·면적](09.04-CX3bSprings.ko.md)
 - [9.5 CX3c — 굽힘 요소(dihedral)](09.05-CX3cBendingElements.ko.md)
+- [9.6 CX3d — 장거리 부착·최대 거리·backstop·anim drive](09.06-CX3dAttach.ko.md)
