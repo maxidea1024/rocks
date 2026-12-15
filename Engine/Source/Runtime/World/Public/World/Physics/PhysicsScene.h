@@ -158,11 +158,13 @@ public:
 
     // rotation으로 position에 놓은 shape가 body의 한 부분(part — null이면 루트 자신, 아니면 weld한
     // 자식 컴포넌트) 단순 역할 원소와 겹치면 참이고 out에 shape를 밀어낼 방향·거리를 쓴다(UE
-    // FBodyInstance::OverlapTest의 MTD — 7.1.13절·11.2.4절). 닿기만 해도 겹침이다(거리 0). 없는
-    // handle·옛 세대·없는 부분, Line·비유한 값·0 회전이면 거짓이다(out은 그대로).
-    virtual bool ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
-                                    const CollisionShape& shape, const Vec3d& position,
-                                    const Quatd& rotation, MtdResult& out) const noexcept = 0;
+    // FBodyInstance::OverlapTest의 MTD — 7.1.13절·11.2.4절). 닿기만 해도 겹침이다(거리 0). 반환
+    // 값은 겹침이 있는지다(거짓이면 out은 그대로). 오류(out 그대로): 없는 handle·옛 세대·없는
+    // 부분(StaleHandle — 부르는 쪽 장부가 어긋났다), Line·비유한 값·0 회전(InvalidArgument).
+    virtual Result<bool> ComputePenetration(PhysicsBodyHandle body, ObjectHandle part,
+                                            const CollisionShape& shape, const Vec3d& position,
+                                            const Quatd& rotation,
+                                            MtdResult& out) const noexcept = 0;
 
     // body 한 부분(part — ComputePenetration과 같다)의 원소만 대상으로 하는 line·shape trace다(UE
     // FBodyInstance::LineTrace·Sweep — 11.2.2·11.2.3절). shape가 Line이면 line trace다. 응답·채널·
@@ -179,10 +181,12 @@ public:
 
     // 점에서 body 한 부분(part — ComputePenetration과 같다)의 볼록 원소까지 가장 가까운 거리다(UE
     // FBodyInstance::GetSquaredDistanceToBody — 11.2.4절). 원소 질의 역할은 보지 않는다. 점이 원소
-    // 안이면 거리 0·점 그대로다. 볼록 원소가 없거나(삼각형 메시만) 없는 handle·옛 세대·없는 부분·
-    // 비유한 점이면 거짓이다(out은 그대로).
-    virtual bool DistanceToBody(PhysicsBodyHandle body, ObjectHandle part, const Vec3d& point,
-                                BodyPointDistance& out) const noexcept = 0;
+    // 안이면 거리 0·점 그대로다. 반환 값은 잴 볼록 원소가 있었는지다(삼각형 메시만이면 거짓 —
+    // out은 그대로). 오류(out 그대로): 없는 handle·옛 세대·없는 부분(StaleHandle), 비유한
+    // 점(InvalidArgument).
+    virtual Result<bool> DistanceToBody(PhysicsBodyHandle body, ObjectHandle part,
+                                        const Vec3d& point,
+                                        BodyPointDistance& out) const noexcept = 0;
 
     // body의 현재 운동 상태다. 오류: 없는 handle·옛 세대(StaleHandle).
     virtual Result<BodyKinematics> ReadKinematics(PhysicsBodyHandle body) const noexcept = 0;
