@@ -276,11 +276,13 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         {ObjectTypeIdOf<Level>(), TypeId{}, 5},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 9 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
-        // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속
+        // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
+        // 사건
+        // transformUpdated(Navigation 2.7.3절) + 상속
         // tickSettings·enabled·componentTags.
-        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 14},
+        {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15},
         {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields},
-        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 16},
+        {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 17},
     };
     for (const Expected& entry : expected) {
         auto lease = types.Acquire(entry.id);
