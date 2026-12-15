@@ -5,7 +5,6 @@
 
 #include "TerrainEditDataInternal.h"
 
-#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Terrain/TerrainSizing.h>
@@ -14,20 +13,7 @@
 
 namespace rocks {
 
-namespace {
-
-constexpr int64 EditInt32Max = NumericLimits<int32>::Max();
-
-// 행 우선(y 먼저, 그다음 x) 순서다.
-bool EditRowMajorLess(IntVec2 left, IntVec2 right) noexcept {
-    if (left.y != right.y) {
-        return left.y < right.y;
-    }
-
-    return left.x < right.x;
-}
-
-} // namespace
+namespace {} // namespace
 
 Result<TerrainEditData> TerrainEditData::Create(int32 componentSizeQuads,
                                                 Span<const TerrainEditComponent> components,
@@ -51,11 +37,7 @@ Result<TerrainEditData> TerrainEditData::Create(int32 componentSizeQuads,
     }
 
     for (const TerrainEditComponent& component : components) {
-        if (component.data == nullptr || component.data->componentSizeQuads != componentSizeQuads ||
-            component.sectionBase.x % componentSizeQuads != 0 ||
-            component.sectionBase.y % componentSizeQuads != 0 ||
-            static_cast<int64>(component.sectionBase.x) + componentSizeQuads > EditInt32Max ||
-            static_cast<int64>(component.sectionBase.y) + componentSizeQuads > EditInt32Max) {
+        if (component.data == nullptr || component.data->componentSizeQuads != componentSizeQuads) {
             return CreateResult::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -81,26 +63,22 @@ Result<TerrainEditData> TerrainEditData::Create(int32 componentSizeQuads,
         return CreateResult::Failure(appended.Error());
     }
 
-    if (auto resized = edit.sorted_.TryResize(components.Size()); !resized) {
+    // sectionBase 검증(배수·int32 넘침·중복)과 칸 색인은 TerrainComponentGrid가 한다.
+    Array<IntVec2> bases(TerrainAllocator());
+    if (auto resized = bases.TryResize(components.Size()); !resized) {
         return CreateResult::Failure(resized.Error());
     }
 
     for (usize index = 0; index < components.Size(); ++index) {
-        edit.sorted_[index] = static_cast<int32>(index);
+        bases[index] = components[index].sectionBase;
     }
 
-    edit.sorted_.Sort([components](int32 left, int32 right) noexcept {
-        return EditRowMajorLess(components[static_cast<usize>(left)].sectionBase,
-                                components[static_cast<usize>(right)].sectionBase);
-    });
-
-    for (usize index = 1; index < edit.sorted_.Size(); ++index) {
-        if (components[static_cast<usize>(edit.sorted_[index - 1])].sectionBase ==
-            components[static_cast<usize>(edit.sorted_[index])].sectionBase) {
-            return CreateResult::Failure(ErrorCode::InvalidArgument);
-        }
+    auto grid = TerrainComponentGrid::Create(componentSizeQuads, bases.View());
+    if (!grid) {
+        return CreateResult::Failure(grid.Error());
     }
 
+    edit.grid_ = Move(grid.Value());
     return CreateResult::Success(Move(edit));
 }
 
@@ -151,32 +129,6 @@ bool TerrainEditData::Overlap(int32 componentIndex, const TerrainVertexRect& rec
     return true;
 }
 
-int32 TerrainEditData::FindComponentAt(int64 cellX, int64 cellY) const noexcept {
-    const int64 baseX = cellX * componentSizeQuads_;
-    const int64 baseY = cellY * componentSizeQuads_;
-    usize low = 0;
-    usize high = sorted_.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        const IntVec2 base = components_[static_cast<usize>(sorted_[middle])].sectionBase;
-        const bool less = base.y != baseY ? base.y < baseY : base.x < baseX;
-        if (less) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    if (low < sorted_.Size()) {
-        const IntVec2 base = components_[static_cast<usize>(sorted_[low])].sectionBase;
-        if (base.x == baseX && base.y == baseY) {
-            return sorted_[low];
-        }
-    }
-
-    return -1;
-}
-
 // 정점 (x, y)의 "주인 칸"은 (floor(x / CSQ), floor(y / CSQ))다. 칸 component가 있으면 칸의 정점은
 // 모두 있다. 없으면 칸 왼쪽 열(x = 칸 x · CSQ)은 왼쪽 이웃이, 위쪽 행은 위 이웃이, 왼쪽 위
 // 모서리는 셋 중 하나가 가진다.
@@ -192,7 +144,7 @@ usize TerrainEditData::CountSkippedVertices(const TerrainVertexRect& rect) const
         const int64 highY = math::Min<int64>(rect.max.y, cellY * size + size - 1);
         const int64 height = highY - lowY + 1;
         for (int64 cellX = firstCellX; cellX <= lastCellX; ++cellX) {
-            if (FindComponentAt(cellX, cellY) >= 0) {
+            if (grid_.Find(cellX, cellY) >= 0) {
                 continue;
             }
 
@@ -201,11 +153,11 @@ usize TerrainEditData::CountSkippedVertices(const TerrainVertexRect& rect) const
             const int64 width = highX - lowX + 1;
             const bool hasLeftColumn = lowX == cellX * size;
             const bool hasTopRow = lowY == cellY * size;
-            const bool left = hasLeftColumn && FindComponentAt(cellX - 1, cellY) >= 0;
-            const bool top = hasTopRow && FindComponentAt(cellX, cellY - 1) >= 0;
+            const bool left = hasLeftColumn && grid_.Find(cellX - 1, cellY) >= 0;
+            const bool top = hasTopRow && grid_.Find(cellX, cellY - 1) >= 0;
             int64 covered = (left ? height : 0) + (top ? width : 0) - (left && top ? 1 : 0);
             if (hasLeftColumn && hasTopRow && !left && !top &&
-                FindComponentAt(cellX - 1, cellY - 1) >= 0) {
+                grid_.Find(cellX - 1, cellY - 1) >= 0) {
                 covered += 1;
             }
 

@@ -56,7 +56,7 @@
 5. **렌더 데이터.** 바뀐 component의 heightmap 텍스처 영역(subsection 경계 중복 배치)과 mip(5.1절 6 규칙), weightmap과 mip을 다시 만든다. 렌더 데이터 생성 함수도 `TerrainTools`에 있고 쿠커가 같은 함수를 쓴다(9.4절).
 6. **결과 반영.** 병합 높이·weight 배열 갱신 → 렌더 부분 갱신(3.2절) → 편집 충돌 형상(4.2절) → bounds·`mipToMipMaxDeltas` → grass map 무효화(6.6절) → 내비 dirty 영역(4.5절).
 - **병렬.** component마다 독립이라 Task로 나눈다. 같은 입력이면 결과 byte가 같다(쿠킹 재현 — 12장 시험).
-- **GPU 경로를 두지 않는 이유와 조건.** UE는 GPU로 병합하고 다시 읽는다. CPU 병합은 GPU readback 지연이 없고 쿠커·서버 프로세스에서 그대로 돈다. 붓 적용마다 병합하므로(5.4절) 예산은 **적용 한 번**에 걸린다: 브러시 반경 2048 cm(기본 — scale 100이면 지름 약 41 quad)가 63 quad component에 걸치는 최대 4개, 합성 읽기(5.1절 10)와 layer마다 양자화를 포함한 한 번 적용이 Development 빌드에서 4 ms 이하. 지형 전체(505×505 정점, layer 4개, 칠 layer 8개) 재병합이 200 ms 이하. TN1에서 재서(12.5절) 넘으면 GPU 병합(UE 셰이더와 같은 식)을 그 단계에서 더하고, CPU 결과와 byte 비교 시험을 둔다. 절차 layer(TN15)는 GPU 렌더가 본질이라 그 layer만 GPU에서 그려 CPU로 읽는다(UE `PerformSelectiveRenderEditLayersHeightmapsRT` 대응).
+- **GPU 경로를 두지 않는 이유와 조건.** UE는 GPU로 병합하고 다시 읽는다. CPU 병합은 GPU readback 지연이 없고 쿠커·서버 프로세스에서 그대로 돈다. 붓 적용마다 병합하므로(5.4절) 예산은 **적용 한 번**에 걸린다: 브러시 반경 2048 cm(기본 — scale 100이면 지름 약 41 quad)가 63 quad component에 걸치는 최대 4개, 합성 읽기(5.1절 10)와 layer마다 양자화를 포함한 한 번 적용이 Development 빌드에서 4 ms 이하. 지형 전체(505×505 정점, layer 4개, 칠 layer 8개) 재병합이 200 ms 이하. TN1에서 재서(12.5절) 넘으면 GPU 병합(UE 셰이더와 같은 식)을 그 단계에서 더하고, CPU 결과와 byte 비교 시험을 둔다. TN1f 측정은 모두 예산 안이라(조각 붓 1.6 ms·칠 붓 1.9 ms·지형 전체 52 ms — 12.5절) GPU 병합은 두지 않는다. 조각 붓은 heightmap만, 칠 붓은 weightmap만 다시 병합한다(UE `ELandscapeLayerUpdateMode`의 `Update_Heightmap_*`·`Update_Weightmap_*`와 같다 — 5.4절이 예약할 때 나눈다). 절차 layer(TN15)는 GPU 렌더가 본질이라 그 layer만 GPU에서 그려 CPU로 읽는다(UE `PerformSelectiveRenderEditLayersHeightmapsRT` 대응).
 
 ### 5.4 갱신 시점
 
