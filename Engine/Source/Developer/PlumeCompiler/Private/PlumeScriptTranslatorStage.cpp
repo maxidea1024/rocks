@@ -716,7 +716,7 @@ uint32 PlumeScriptTranslator::OpenEmitterFrame(uint32 node, uint32 slot,
     int64 role = 0;
     if (outputNode == nullptr || outputType.IsNone() || outputNode->type != outputType ||
         !ReadOutputRole(*outputNode, role) || role != static_cast<int64>(emitterRole)) {
-        Report(PlumeCompileMessageCode::OutputNodeMissing, id, Name(), emitter.name);
+        Report(PlumeCompileMessageCode::OutputNodeMissing, id, Name(), emitter.name, emitter.id);
         return FrontNone;
     }
 
@@ -784,7 +784,8 @@ void PlumeScriptTranslator::ReportMissingEmitterRefs() noexcept {
         }
 
         if (!lowered) {
-            Report(PlumeCompileMessageCode::EmitterRefMissing, Guid{}, Name(), emitter.name);
+            Report(PlumeCompileMessageCode::EmitterRefMissing, Guid{}, Name(), emitter.name,
+                   emitter.id);
         }
     }
 }
