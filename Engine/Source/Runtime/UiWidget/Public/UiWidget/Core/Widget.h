@@ -38,6 +38,12 @@ public:
     // 매 프레임 그려야 하는 서브트리에만 지정한다. 자체 애니메이션은 별도로 갱신된다.
     void SetForceVolatile(bool enabled) noexcept;
     bool IsForceVolatile() const noexcept;
+    // 자르기 방식이다(UE UWidget::SetClipping — Docs/Design/UiToolkit 48.2.1절). 만든 Element가
+    // 있으면 바로 넘긴다.
+    //   badge->SetClipping(WidgetClipping::ClipToBoundsWithoutIntersecting);
+    void SetClipping(WidgetClipping clipping) noexcept;
+    WidgetClipping GetClipping() const noexcept;
+    // SetClipping의 줄임이다. 참이면 ClipToBounds, 거짓이면 Inherit다.
     void SetClipToBounds(bool enabled) noexcept;
     bool IsVisible() const noexcept;
     bool IsRendered() const noexcept;

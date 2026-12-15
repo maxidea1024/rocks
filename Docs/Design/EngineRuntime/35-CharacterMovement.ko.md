@@ -132,7 +132,7 @@ CM13a에 들어간 시험(2026-12-04): 설정·중력 방향·모드 상태 머�
 ### 35.13 CM13b UE와 다른 점
 
 1. 시뮬레이션하는 base는 PrePhysics에서 따라간다(UE는 물리 뒤 Tick). 그 base를 따라가는 위치는 한 스텝 늦을 수 있다.
-2. `ApplyRepulsionForce`의 자기 capsule line trace는 해석 계산이다(Rocks에 컴포넌트 단위 trace가 없다). 침투 깊이는 시작 겹침일 때만 있다.
+2. (2026-12-15 닫음) `ApplyRepulsionForce`의 자기 capsule line trace는 UE처럼 `UpdatedComponent`의 `LineTraceComponent`다([물리 모듈](../PhysicsModule/11-CharacterMovementHooks.ko.md) 11.2.6절 PH12a — 물리 세션이 바꿈). 처음에는 컴포넌트 단위 trace가 없어 해석 계산이었다.
 3. `bFastAttachedMove`·`bBasedMovementIgnorePhysicsBase`·`bBaseOnAttachmentRoot`·`FormerBaseVelocityDecayHalfLife`(기본 0 — 즉시)는 들이지 않는다.
 4. `NotifyBumpedPawn`(회피 RVO)은 CR31이다.
 5. base를 따라가는 이동의 base 무시(UE `MOVECOMP_IgnoreBases` — `IsBasedOnActor` 양방향)는 직접 base Actor만 이동 무시 목록에 잠시 넣어 흉내 낸다. base의 base 사슬과 캐릭터 위에 선 Actor는 보지 않는다.

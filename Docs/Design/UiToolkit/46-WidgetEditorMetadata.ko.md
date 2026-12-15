@@ -27,7 +27,7 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
    | Rocks 필드 | 새 enum | Element 층 | UE |
    |---|---|---|---|
    | `Widget.visibility`, `HardwareVisibilityWidget.hiddenMode` | `WidgetVisibility` | `Visibility` | `ESlateVisibility` |
-   | `Widget.clipToBounds` | `WidgetClipping`(`Inherit`·`ClipToBounds`) | `Element::SetClipToBounds(bool)` | `EWidgetClipping` |
+   | `Widget.clipToBounds` | `WidgetClipping`(UE 5종 — 48장 UC1b) | `Element::SetClipping(ElementClipping)` | `EWidgetClipping` |
    | `Widget.cursorOverride` | 토글 `overrideCursor`와 `WidgetMouseCursor` 필드 `cursor`로 나눈다 | `input::MouseCursor` | `bOverride_Cursor`·`EMouseCursor` |
    | `Widget.accessibleBehavior`, `accessibleSummaryBehavior` | `WidgetAccessibleBehavior` | `AccessibleBehavior` | `ESlateAccessibleBehavior` |
    | `WidgetNavigationRule.rule` | `WidgetNavigationRuleKind` | `NavigationRule` | `EUINavigationRule` |
@@ -93,7 +93,7 @@ UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인�
      | `ExpandableAreaWidget`·`CarouselWidget`·`MarkdownWidget` | Rocks 예외 — 이 Element들은 기능(펼침 애니메이션·밀기·스크롤)에 자기 자르기를 쓴다(`SetClipToBounds(true)` — ExpandableArea·Carousel·MarkdownView). UE는 같은 자르기를 안쪽 Slate 위젯이 한다. Widget 값 `Inherit`이 그것을 끄지 않게 생성자 기본값을 `ClipToBounds`로 둔다. `WindowTitleBarAreaWidget`은 루트 Element(`WindowTitleBarArea`)가 자르지 않으므로(제목 글 자르기는 다른 Element `WindowTitleBar`의 안쪽 요소) UE처럼 `Inherit`이다 |
 
    - `cursorOverride_`(255 = 덮지 않음)는 UE처럼 토글(`overrideCursor`, `InlineToggle`)과 값(`cursor`, `EnableIf = "overrideCursor"`)으로 나눈다. 토글이 꺼져 있으면 Element 커서를 건드리지 않는다(UE `bOverride_Cursor`와 같다).
-   - `WidgetClipping`은 Element가 다룰 수 있는 두 값만 둔다. UE의 `ClipToBoundsWithoutIntersecting`·`ClipToBoundsAlways`·`OnDemand`는 Rocks에 없는 기능이라 5장 비고에 적는다. `Inherit`이 `false`(자르지 않음)이다. UE `Inherit`도 자기 경계로 자르지 않고 부모 clip만 따른다.
+   - `WidgetClipping`은 UE `EWidgetClipping` 5종(`Inherit`·`ClipToBounds`·`ClipToBoundsWithoutIntersecting`·`ClipToBoundsAlways`·`OnDemand`)이고 값 번호가 Element `ElementClipping`과 같다(48장 UC1b에서 넓힘 — 값의 뜻은 48.2.1절). `Widget::SetClipping`·`GetClipping`이 있고 `SetClipToBounds(bool)`은 줄임 setter다. UE `Inherit`도 자기 경계로 자르지 않고 부모 clip만 따른다.
    - 확인: WM1 완료 조건에 스냅샷 외에 hit 시험(패널이 형제 클릭을 가리지 않음, 버튼 안 그림 클릭, Spacer 통과, 장치에 따른 HardwareVisibility)을 둔다. 스냅샷은 hit 변화를 잡지 못한다.
 
 3. **직렬화**
@@ -138,7 +138,6 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 - Widget setter를 `ROCKS_SETTER` + `Apply`로 바꾼다. 그러면 Inspector 편집이 열린다. WidgetAsset Designer(Strata) 때 한다.
 - Widget 스타일(`ButtonStyle` 등) 노출은 UWS 테마 작업 몫이다.
 - setter를 거치지 않는 값(직접 편집 필드·에셋 값)은 `ApplyProperties`가 Element setter 실패를 `(void)`로 넘긴다(예: SizeBox 최소가 최대보다 큼). setter 생성 때 같은 검사를 거치게 하고, 그 전까지 남은 실패는 원인을 로그로 남긴다(WM3 리뷰 L4 — 로그는 WM6, 46.7절).
-- `WidgetClipping`의 UE 나머지 값(교차 없는 자르기·항상·필요 시)은 Element 기능이 생기면 더한다.
 - (WM4에서 정함) `TextLayoutWidget.clipText`는 지우고 기반 `clipping` 하나로 합쳤다(UE `UTextBlock`과 같다 — 46.6절 WM4).
 
 ### 46.6 기록
