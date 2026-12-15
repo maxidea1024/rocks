@@ -33,7 +33,12 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
         return curves;
     }
 
-    return RegisterMaterialSourceImporter(&importers.material, table, tokens);
+    if (auto material = RegisterMaterialSourceImporter(&importers.material, table, tokens);
+        !material) {
+        return material;
+    }
+
+    return RegisterPlumeScriptSourceImporter(&importers.plume, table, tokens);
 }
 
 } // namespace rocks
