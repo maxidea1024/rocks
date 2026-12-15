@@ -8,6 +8,8 @@
 #include "TextSourceStates.h"
 #include "TextToolCommand.h"
 #include "TextWaivers.h"
+#include "TextXliffFormat.h"
+#include "TextXliffReader.h"
 
 #include <Core/Algorithms.h>
 #include <Core/FileRead.h>
@@ -82,6 +84,61 @@ constexpr StringView ImportClearedFields[] = {TextFileTextField, TextFileTransla
 // 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
 constexpr usize ImportLineBytes = 256;
 constexpr usize ImportFileBytes = 4096;
+
+// 가져올 파일의 형식이다(확장자로 고른다).
+enum class ImportFormat : uint8 {
+    Po,
+    Csv,
+    Xliff
+};
+
+// format에 맞는 문구다(형식마다 다른 판정 문구를 고른다).
+StringView ImportByFormat(ImportFormat format, StringView po, StringView csv,
+                          StringView xliff) noexcept {
+    switch (format) {
+    case ImportFormat::Po:
+        return po;
+    case ImportFormat::Csv:
+        return csv;
+    case ImportFormat::Xliff:
+        return xliff;
+    }
+
+    platform::Fatal("ImportByFormat got an unknown import format");
+}
+
+// `<target state>`가 XLIFF 1.2 상태 또는 확장 값(`x-[^\s]+`)인지다.
+bool ImportIsXliffState(StringView state) noexcept {
+    if (state.StartsWith(TextXliffStateExtensionPrefix, StringComparison::CaseSensitive)) {
+        if (state.ByteCount() == TextXliffStateExtensionPrefix.ByteCount()) {
+            return false;
+        }
+
+        constexpr usize OneByte = 1;
+        for (usize at = 0; at < state.ByteCount(); ++at) {
+            if (TextXliffWhitespace.Contains(state.SliceBytes(at, OneByte),
+                                             StringComparison::CaseSensitive)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    for (const StringView known : TextXliffStates) {
+        if (state == known) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 검토된 번역의 `<target state>`(translated·signed-off·final)인지다.
+bool ImportIsXliffReviewed(StringView state) noexcept {
+    return state == TextXliffTranslatedState || state == TextXliffSignedOffState ||
+           state == TextXliffFinalState;
+}
 
 // 항목 판정이다(값 차례가 끝 줄의 차례다).
 enum class ImportVerdict : uint8 {
@@ -278,11 +335,12 @@ private:
         const StringView file = file_.View();
         if (file.EndsWith(ImportXlfExtension, StringComparison::IgnoreAsciiCase) ||
             file.EndsWith(ImportXliffExtension, StringComparison::IgnoreAsciiCase)) {
-            return tool_.Usage("xliff files are not supported yet");
-        }
-
-        csv_ = file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase);
-        if (!csv_ && !file.EndsWith(ImportPoExtension, StringComparison::IgnoreAsciiCase)) {
+            format_ = ImportFormat::Xliff;
+        } else if (file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase)) {
+            format_ = ImportFormat::Csv;
+        } else if (file.EndsWith(ImportPoExtension, StringComparison::IgnoreAsciiCase)) {
+            format_ = ImportFormat::Po;
+        } else {
             return tool_.Usage("the file must end in .po, .csv, .xlf or .xliff");
         }
 
@@ -466,7 +524,23 @@ private:
         }
 
         const StringView bytes(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size());
-        if (csv_) {
+        if (format_ == ImportFormat::Xliff) {
+            TextXliffReadError error(tool_.TextMemory());
+            auto parsed = ReadTextXliff(bytes, import_, error);
+            if (!parsed || parsed.Value()) {
+                return parsed;
+            }
+
+            if (auto printed = tool_.PrintDiagnostic(true, file_.View(), error.line, error.column,
+                                                     error.message.View());
+                !printed) {
+                return Result<bool>::Failure(printed.Error());
+            }
+
+            return Result<bool>::Success(false);
+        }
+
+        if (format_ == ImportFormat::Csv) {
             TextCsvReadError error(tool_.TextMemory());
             auto parsed = ReadTextCsv(bytes, import_, error);
             if (!parsed || parsed.Value()) {
@@ -502,10 +576,16 @@ private:
     }
 
     // 머리: Language가 --culture, 내보내기 id가 id 꼴이다. PO는 머리 항목이 있어야 하고 charset이
-    // UTF-8이다. CSV는 주석 행의 값이다(읽기가 행 둘을 이미 막았다).
+    // UTF-8이다. CSV는 주석 행의 값이다(읽기가 행 둘을 이미 막았다). XLIFF는 `<file>`의
+    // target-language·rocks:export-id다.
     Result<bool> CheckHeader() noexcept {
         StringView language;
-        if (csv_) {
+        if (format_ == ImportFormat::Xliff) {
+            language = import_.View(import_.language);
+            if (!import_.hasLanguage || language.IsEmpty()) {
+                return FileError(file_.View(), "the file element has no target-language");
+            }
+        } else if (format_ == ImportFormat::Csv) {
             if (!import_.hasLanguage) {
                 return FileError(file_.View(), "the file has no Language row");
             }
@@ -543,12 +623,16 @@ private:
                              culture_.View());
         }
 
-        if (csv_) {
+        if (format_ != ImportFormat::Po) {
             if (import_.hasExportId) {
                 exportId_ = import_.View(import_.exportId);
                 if (!IsTextExportId(exportId_)) {
                     return FileError(file_.View(),
-                                     "the export id row has '{}', which is not an export id",
+                                     format_ == ImportFormat::Csv
+                                         ? StringView("the export id row has '{}', which is not "
+                                                      "an export id")
+                                         : StringView("the export id attribute has '{}', which "
+                                                      "is not an export id"),
                                      exportId_);
                 }
             }
@@ -847,19 +931,31 @@ private:
         const TextImportEntry& entry = import_.entries[index];
         const StringView key = import_.View(entry.key);
         if (!entry.hasKey) {
-            return Refuse(entry, csv_ ? StringView("the row has no key")
-                                      : StringView("the entry has no msgctxt (text key)"));
+            return Refuse(entry, ImportByFormat(format_, "the entry has no msgctxt (text key)",
+                                                "the row has no key",
+                                                "the trans-unit has no id (text key)"));
         }
 
         if (!IsValidTextKey(key)) {
             return Refuse(entry,
-                          csv_ ? StringView("key '{}' is not a text key")
-                               : StringView("msgctxt '{}' is not a text key"),
+                          ImportByFormat(format_, "msgctxt '{}' is not a text key",
+                                         "key '{}' is not a text key", "id '{}' is not a text key"),
                           key);
         }
 
         if (duplicate_[index]) {
             return Refuse(entry, "text '{}' is in the file more than once", key);
+        }
+
+        if (entry.problem == TextImportUnitProblem::SourceCount) {
+            return Refuse(
+                entry, "the trans-unit of text '{}' needs one source and at most one target", key);
+        }
+
+        if (entry.problem == TextImportUnitProblem::InlineElement) {
+            return Refuse(entry,
+                          "text '{}' has the inline element <{}>; Rocks texts are plain text", key,
+                          import_.View(entry.inlineElement));
         }
 
         if (entry.plural) {
@@ -888,9 +984,25 @@ private:
             return Result<void>::Success();
         }
 
-        // CSV에는 fuzzy가 없다. state 칸은 상태 이름이거나 비어야 한다(판정 12가 본다).
+        // XLIFF 판정 4: `<target state>`는 XLIFF 1.2 상태여야 하고, translated·signed-off·final이
+        // 아니면 검토 안 됨이다(PO fuzzy와 같다). 없으면 판정 12가 본다.
         const StringView state = import_.View(entry.state);
-        if (!state.IsEmpty() && !entry.hasState) {
+        if (format_ == ImportFormat::Xliff && entry.stateGiven) {
+            if (!ImportIsXliffState(state)) {
+                return Refuse(entry,
+                              "text '{}' has the target state '{}', which is not an XLIFF 1.2 "
+                              "state",
+                              key, state);
+            }
+
+            if (!ImportIsXliffReviewed(state)) {
+                Count(ImportVerdict::NotReviewed);
+                return Result<void>::Success();
+            }
+        }
+
+        // CSV에는 fuzzy가 없다. state 칸은 상태 이름이거나 비어야 한다(판정 12가 본다).
+        if (format_ == ImportFormat::Csv && !state.IsEmpty() && !entry.hasState) {
             return Refuse(entry, "text '{}' has the state '{}', which is not a text state", key,
                           state);
         }
@@ -970,13 +1082,24 @@ private:
             baseHash = repoHash;
         }
 
-        if (!csv_ && CodeTextSourceRevision(import_.View(entry.source)) != baseRevision) {
+        if (format_ != ImportFormat::Csv &&
+            CodeTextSourceRevision(import_.View(entry.source)) != baseRevision) {
+            const bool xliff = format_ == ImportFormat::Xliff;
             if (trusted) {
-                return Refuse(entry, "text '{}' has a msgid that is not the current source text",
+                return Refuse(entry,
+                              xliff ? StringView("text '{}' has a source that is not the current "
+                                                 "source text")
+                                    : StringView("text '{}' has a msgid that is not the current "
+                                                 "source text"),
                               key);
             }
 
-            return Refuse(entry, "text '{}' has a msgid that was changed after the export", key);
+            return Refuse(entry,
+                          xliff ? StringView("text '{}' has a source that was changed after the "
+                                             "export")
+                                : StringView("text '{}' has a msgid that was changed after the "
+                                             "export"),
+                          key);
         }
 
         if (baseRevision != currentRevision) {
@@ -985,7 +1108,7 @@ private:
         }
 
         // CSV 판정 8은 9 뒤다(기준 원문이 지금 원문이다). 칸은 읽을 때 줄 끝을 LF로 바꿨다.
-        if (csv_ && entry.hasSource &&
+        if (format_ == ImportFormat::Csv && entry.hasSource &&
             !ImportSameAfterLineEnds(import_.View(entry.source), current.source)) {
             if (trusted) {
                 return Refuse(
@@ -1030,9 +1153,20 @@ private:
 
             // CSV: 확정 전·낡은 번역을 그대로 돌려준 것은 state 칸이 translated·reviewed일 때만
             // 확정이다(아니면 손대지 않은 것 — LD4).
-            if (csv_) {
+            if (format_ == ImportFormat::Csv) {
                 if (!entry.hasState || (entry.stateValue != TextSourceState::Translated &&
                                         entry.stateValue != TextSourceState::Reviewed)) {
+                    Count(ImportVerdict::NotReviewed);
+                    return Result<void>::Success();
+                }
+
+                return CheckAndAdd(index, source, repo);
+            }
+
+            // XLIFF: state가 없으면(표지를 버린 도구) 손대지 않은 것이고, 있으면 판정 4가 이미
+            // 검토된 상태(translated·signed-off·final)만 남겼다 — 경고 없이 확정이다.
+            if (format_ == ImportFormat::Xliff) {
+                if (!entry.stateGiven) {
                     Count(ImportVerdict::NotReviewed);
                     return Result<void>::Success();
                 }
@@ -1411,8 +1545,8 @@ private:
     CultureTag culture_;
     String file_;
     bool apply_ = false;
-    // 파일이 CSV다(아니면 PO — 확장자).
-    bool csv_ = false;
+    // 파일 형식이다(확장자 — 메시지 표 messages[format_]의 차례가 값 차례다).
+    ImportFormat format_ = ImportFormat::Po;
     bool trustUnbased_ = false;
     // 그 언어의 파일 하나라도 통째로 거부됐다(판정 6).
     bool cultureFileRejected_ = false;

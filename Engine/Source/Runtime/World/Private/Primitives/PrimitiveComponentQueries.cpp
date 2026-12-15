@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Physics/PhysicsScene.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
@@ -162,6 +163,76 @@ bool PrimitiveComponent::OverlapComponent(const Vec3d& position, const Quatd& ro
     const PhysicsBodyHandle body = TargetBody(*this, part);
     return !body.IsNull() &&
            OverlapOneBody(*this, *scene, body, part, shape, position, rotation, ignored);
+}
+
+bool PrimitiveComponent::ComponentOverlapComponent(ObjectHandle other, const Vec3d& location,
+                                                   const Quatd& rotation) noexcept {
+    // UE ComponentOverlapComponent(PC:3826-3890, skeletal SMP:3058-3080): other의 body를 놓아 이
+    // 컴포넌트 body(skeletal은 뼈 body마다)와 잰다(11.4.2절).
+    const PhysicsScene* scene = QueryScene(*this);
+    if (scene == nullptr || other.IsNull()) {
+        return false;
+    }
+
+    ObjectHandle placedPart;
+    PhysicsBodyHandle placed;
+    bool placedMultiBody = false;
+    auto borrowed = GetWorld().With<PrimitiveComponent>(
+        other, [&](const PrimitiveComponent& component) noexcept {
+            Span<const PhysicsBodyHandle> bodies;
+            placedMultiBody = component.QueryBodies(bodies);
+            if (!placedMultiBody) {
+                placed = TargetBody(component, placedPart);
+            }
+        });
+    if (!borrowed) {
+        // null·Primitive 아님·옛 handle은 호출 입력이라 결과 없음이다(UE null은 역참조로 죽는다).
+        return false;
+    }
+
+    if (placedMultiBody) {
+        Log::Warning(LogWorld,
+                     "Component #{Slot} cannot place multi-body component #{Other} for a component "
+                     "overlap test; the test found nothing ({Code})",
+                     Handle().slot, other.slot, DiagComponentOverlapUnsupported);
+        return false;
+    }
+
+    if (placed.IsNull()) {
+        return false;
+    }
+
+    auto overlapOne = [&](PhysicsBodyHandle target, ObjectHandle targetPart) noexcept {
+        const Result<bool> queried =
+            scene->OverlapBodyWithBody(placed, placedPart, location, rotation, target, targetPart);
+        if (!queried && queried.Error() == ErrorCode::StaleHandle) {
+            // 어느 쪽 (body, 부분)이 장면에 없는지 모르므로 둘 다 남긴다(장부 어긋남 — 계약 위반).
+            Log::Error(LogWorld,
+                       "Component overlap of #{Other} (body #{Placed}) against component #{Slot} "
+                       "(body #{Target}) found a body missing from the physics scene; the test "
+                       "found nothing ({Code})",
+                       other.slot, static_cast<uint64>(placed.index), Handle().slot,
+                       static_cast<uint64>(target.index), static_cast<int32>(queried.Error()));
+            return false;
+        }
+
+        return queried && queried.Value();
+    };
+
+    Span<const PhysicsBodyHandle> bodies;
+    if (QueryBodies(bodies)) {
+        for (const PhysicsBodyHandle body : bodies) {
+            if (!body.IsNull() && overlapOne(body, ObjectHandle{})) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    ObjectHandle part;
+    const PhysicsBodyHandle body = TargetBody(*this, part);
+    return !body.IsNull() && overlapOne(body, part);
 }
 
 bool PrimitiveComponent::GetSquaredDistanceToCollision(const Vec3d& point,

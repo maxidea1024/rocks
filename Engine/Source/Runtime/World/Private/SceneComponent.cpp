@@ -339,6 +339,36 @@ void SceneComponent::UpdateOverlaps() noexcept {
     }
 }
 
+bool SceneComponent::IsAttachedTo(ObjectHandle other) const noexcept {
+    // UE USceneComponent::IsAttachedTo(SceneComponent.cpp:2794): 부모 사슬을 올라가며 같은지 본다.
+    // 부착은 순환을 막으므로(AttachTo InvalidArgument) 사슬은 끝난다.
+    if (other.IsNull() || !HasWorld()) {
+        return false;
+    }
+
+    World& world = GetWorld();
+    ObjectHandle ancestor = parent_;
+    while (!ancestor.IsNull()) {
+        if (ancestor == other) {
+            return true;
+        }
+
+        auto next = world.With<SceneComponent>(
+            ancestor, [](SceneComponent& scene) noexcept { return scene.Parent(); });
+        if (!next) {
+            Log::Error(LogWorld,
+                       "Scene component #{Slot} could not walk its attach chain at ancestor "
+                       "#{Ancestor} ({Error}; {Code})",
+                       Handle().slot, ancestor.slot, next.Error(), DiagAttachChainBroken);
+            return false;
+        }
+
+        ancestor = next.Value();
+    }
+
+    return false;
+}
+
 void SceneComponent::UpdateChildOverlaps(World& world) noexcept {
     if (children_.Size() == 0) {
         return;
