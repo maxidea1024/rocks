@@ -47,8 +47,12 @@ render::RendererGpuDesc DescribeGpu(render::EngineRenderResources& resources,
     desc.reuseUnchangedSkyCapture = room;
     if (scene == Scene::Citadel) {
         desc.volumetricClouds.baseHeightCm = 8800;
-        desc.volumetricClouds.thicknessCm = 4800;
-        desc.volumetricClouds.coverage = 0.52f;
+        desc.volumetricClouds.thicknessCm = 4000;
+        desc.volumetricClouds.coverage = 0.48f;
+        desc.volumetricClouds.extinctionPerMeter = 0.15f;
+        desc.volumetricClouds.windXMetersPerSecond = 5.8f;
+        desc.volumetricClouds.windYMetersPerSecond = 1.5f;
+        desc.volumetricClouds.shadowStrength = 0.94f;
     }
     desc.voxelConeTracing = render::VoxelConeTracingSettingsFromCVars();
     desc.voxelConeTracing.relightBudget = 8;

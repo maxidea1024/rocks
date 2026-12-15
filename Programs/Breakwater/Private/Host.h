@@ -77,6 +77,7 @@ private:
     bool ready_ = false;
     bool pointerLocked_ = false;
     bool gi_ = true;
+    bool cloudShadows_ = true;
     bool benchmark_ = false;
     bool fixedExposure_ = false;
     Scene scene_ = Scene::Station;

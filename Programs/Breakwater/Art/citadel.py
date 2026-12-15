@@ -2494,11 +2494,11 @@ def sky():
     hdr = bpy.data.images.load(str(MAPS / "alps_field_sky.hdr"))
     data = pixels(hdr)[:, :, :3]
     data /= max(0.0001, np.percentile(data, 94))
-    sky_mat = material("HighCloud", (0, 0, 0), 1, 1)
+    # 원경도 직사광을 받는 무광 암반이다. 대기와 태양에 의한 색은 렌더러에서 더한다.
+    sky_mat = material("AlpineRidge", (1, 1, 1), 0.96)
     scales[sky_mat] = 1
-    shader = sky_mat.node_tree.nodes.get("Principled BSDF")
-    shader.inputs["Emission Strength"].default_value = 1450
-    texture(sky_mat, "Emission Color", packed("Alps", data**1.18 * (0.65, 0.91, 1.29)))
+    albedo = np.maximum(data, 0) ** 0.86 * (0.59, 0.72, 0.88)
+    texture(sky_mat, "Base Color", packed("Alps", albedo))
     # HDR에서 산 능선만 잘라 남긴다. 그 위는 실제 대기 패스의 태양과 구름이 보이는 빈 공간이다.
     # 이 파노라마의 하늘과 바위가 나뉘는 휘도는 94백분위로 정규화한 뒤 약 0.3이다.
     height, width = data.shape[:2]
@@ -2522,7 +2522,9 @@ def sky():
             for _ in range(4):
                 t = v * pi - 0.12 * sin(2 * t)
             a = tau * i / count
-            row.append((345 * cos(t) * cos(a), 345 * cos(t) * sin(a), 345 * sin(t)))
+            # 고도가 높을수록 바깥쪽으로 물러나는 사면으로 만들어 수직 벽의 자체 음영을 피한다.
+            radius = 248 + 298 * t + 5 * sin(9 * a + t * 11) + 2 * cos(31 * a - t * 7)
+            row.append((radius * cos(t) * cos(a), radius * cos(t) * sin(a), radius * sin(t)))
         indices = g.points(row)
         if last:
             for i, top in enumerate(crest):
