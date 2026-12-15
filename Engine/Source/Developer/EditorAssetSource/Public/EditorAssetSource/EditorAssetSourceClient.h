@@ -79,6 +79,9 @@ public:
     usize DeliveredEntries() const noexcept;
 
 private:
+    // 파괴 직전 통지(ReportDestroyed)는 원천만 부른다.
+    friend class EditorAssetSource;
+
     // Held Warning을 한 번만 남기려고 기억하는 (에셋, 디스크 쪽 cookKey) 쌍이다.
     struct HeldWarning {
         AssetId asset{};
@@ -94,6 +97,10 @@ private:
     // Held Warning을 남기고 기억한다(이미 기억한 쌍이면 아무것도 하지 않는다).
     void WarnHeld(const CookedManifestEntry& entry) noexcept;
 
+    // DestroyClient가 놓기 직전에 부른다: listener가 있고 넘긴 항목이 있으면 그 전부를 removed로
+    // OnEntriesChanged를 부른다(통지 포인터 배열 — 할당 없음, 22.4.1 client 파괴).
+    void ReportDestroyed() noexcept;
+
     EditorAssetSource::Impl* source_;
     // 넘긴 항목 복사본(id 오름차순 — 새 판 보호·경로 충돌의 전이 remove 재료)과 칸마다 그 항목을
     // 넘긴 기록의 쿠킹 순번이다.
@@ -101,6 +108,9 @@ private:
     Array<uint64> deliveredOrder_;
     // 기억한 Held Warning이다((에셋, cookKey) 오름차순).
     Array<HeldWarning> warned_;
+    // listener 통지 포인터 배열이다(넘기기 1단계가 용량을 max(removed + added, 넘기기 뒤 복사본
+    // 수) 이상으로 잡는다 — 파괴 통지가 할당하지 않게, 22.4.1).
+    Array<const CookedManifestEntry*> notify_;
 };
 
 } // namespace rocks

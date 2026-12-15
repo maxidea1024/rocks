@@ -390,6 +390,9 @@ private:
     void DetachForDestroy() noexcept;
 
 protected:
+    // 재생성 뒤 native handle 옮기기(ScriptRuntime 28장 32.65절 c5d2-D2 표).
+    uint32 RemapRegenerationHandles(ActorRegenerationRemap remap, void* user) noexcept override;
+
     // 자신이나 조상의 Transform·부착이 바뀐 뒤 그 변경 호출이 끝날 때 한 번 불린다(UE
     // OnUpdateTransform — 자신 → 자손 순). Render 시스템 상태는 다시 만들지 않는다: Render 상태를
     // 가진 컴포넌트가 이 hook에서 변환만 보낼 표지를 세운다(UE MarkRenderTransformDirty —

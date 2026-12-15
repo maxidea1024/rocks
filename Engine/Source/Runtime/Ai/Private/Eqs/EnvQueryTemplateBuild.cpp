@@ -41,6 +41,7 @@ public:
     Result<void> CheckContextType(const Guid& context, StringView field) noexcept;
 
     Result<void> CheckActorClass(const Guid& actorClass, StringView field) noexcept;
+    Result<void> CheckDerivedClass(const Guid& type, const Guid& base, StringView field) noexcept;
 
 private:
     using TestList = Array<UniquePtr<EnvQueryRuntimeTest>>;
@@ -119,6 +120,11 @@ Result<void> EnvQueryBuildContext::CheckActorClass(const Guid& actorClass,
     return builder_.CheckActorClass(actorClass, field);
 }
 
+Result<void> EnvQueryBuildContext::CheckDerivedClass(const Guid& type, const Guid& base,
+                                                     StringView field) const noexcept {
+    return builder_.CheckDerivedClass(type, base, field);
+}
+
 void EnvQueryTemplateBuilder::ReportInvalid(StringView field, StringView reason) const noexcept {
     Log::Error(LogEqs, "Query [{Query}] node [{Node}] {Field} is invalid: {Reason}", queryName_,
                context_.NodeName(), field, reason);
@@ -161,6 +167,16 @@ Result<void> EnvQueryTemplateBuilder::CheckActorClass(const Guid& actorClass,
     auto lease = assets_.Types().AcquireDerivedClass(actorClass, GeneratedType<Actor>::Id());
     if (!lease) {
         ReportInvalid(field, "the type is not a registered Actor class");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> EnvQueryTemplateBuilder::CheckDerivedClass(const Guid& type, const Guid& base,
+                                                        StringView field) noexcept {
+    if (type == Guid{} || !assets_.Types().AcquireDerivedClass(type, base)) {
+        ReportInvalid(field, "the type is not a registered class derived from the required base");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

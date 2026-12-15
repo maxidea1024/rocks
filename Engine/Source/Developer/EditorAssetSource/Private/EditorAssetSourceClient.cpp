@@ -72,7 +72,7 @@ Result<void> FillPrimaryInfo(EditorAssetSource::Impl& impl, AssetId asset,
 EditorAssetSourceClient::EditorAssetSourceClient(CreationKey,
                                                  EditorAssetSource::Impl& source) noexcept
     : source_(&source), delivered_(source.allocator), deliveredOrder_(source.allocator),
-      warned_(source.allocator) {
+      warned_(source.allocator), notify_(source.allocator) {
 }
 
 EditorAssetSourceClient::~EditorAssetSourceClient() = default;

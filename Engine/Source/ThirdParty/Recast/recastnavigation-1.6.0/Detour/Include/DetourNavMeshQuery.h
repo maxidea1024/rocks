@@ -429,10 +429,11 @@ public:
 	/// ROCKS: Floods the polygons whose path distance from the center is within @p pathDistance into the main node
 	/// pool (Unreal Engine findPolysInPathDistance, Docs/Design/Navigation 3.7.2 ND54); read the result with
 	/// #getNodePool. A node's position is the center for the start node and the middle of the portal it was entered
-	/// through otherwise (until it is opened, the latest portal); its total is the distance along those positions. A
-	/// neighbour that passes the filter is reached when its portal is within @p pathDistance (2D) of the center. It
-	/// is opened (DT_NODE_OPEN, later DT_NODE_CLOSED) when its total is below @p pathDistance; otherwise it keeps
-	/// flags 0 and total 0 like Unreal Engine, and its cost holds the smallest rejected distance (Rocks).
+	/// through when it was opened; its total is the distance along those positions. A neighbour that passes the
+	/// filter is reached when its portal is within @p pathDistance (2D) of the center. It is opened (DT_NODE_OPEN,
+	/// later DT_NODE_CLOSED) when its total is below @p pathDistance; otherwise it keeps flags 0 and total 0 like
+	/// Unreal Engine, and its cost and position hold the smallest rejected distance and the portal middle of that
+	/// attempt (Rocks).
 	///  @param[in]     startRef        The polygon the search starts from.
 	///  @param[in]     centerPos       The center of the search. [(x, y, z)]
 	///  @param[in]     pathDistance    The path distance limit. [Limit: > 0]
