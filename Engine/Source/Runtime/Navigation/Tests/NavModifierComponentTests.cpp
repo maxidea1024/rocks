@@ -1327,4 +1327,104 @@ TEST(SplineNavModifier_IgnoresOtherOwnerPrimitives) {
     CHECK(scene.AreaAtXY(Clear, -SplineAside) == HoleArea);
 }
 
+// 42.4.1절·ERD142: Editor World에서도 등록이 modifier를 navmesh에 넣고(첫 Rebuild 훑기) 그 뒤 주인
+// 이동을 따른다.
+TEST(NavModifierComponent_EditorWorldRegistersAndFollows) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Editor);
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.Navigation()->Rebuild());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.AreaAt(Clear) == DefaultArea);
+    REQUIRE(scene.MoveRoot(root, Vec3d(Right, 0.0, 50.0)));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+    CHECK(scene.AreaAt(Right) == HoleArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.7절 차이 8: 주인 scale이 음수여도 칠한 자리는 양수와 같다(상자 반크기 절댓값).
+TEST(NavModifierComponent_NegativeScaleOwner) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    const ObjectHandle root = scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier);
+    REQUIRE(!root.IsNull());
+    REQUIRE(scene.world->With<SceneComponent>(root, [](SceneComponent& value) noexcept {
+        return value.SetRelativeScale(Vec3d(-1.0, -1.0, 1.0)).IsOk();
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    CHECK(scene.AreaAt(Clear) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.11절: 게임을 끝내는 중(EndPlay의 Actor 정리)의 해제는 dirty를 쌓지 않고 Warning도 없다.
+TEST(NavModifierComponent_EndPlayLeavesNoDirtyAreas) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    ObjectHandle modifier;
+    REQUIRE(!scene.AddOwner(Vec3d(Left, 0.0, 50.0), true, modifier).IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    REQUIRE(scene.world->EndPlay(EndPlayReason::Quit));
+    CHECK(navigation.PendingNavRelevantCount() == 0u);
+    CHECK(navigation.PendingTileCount() == 0u);
+}
+
+// 42.4.3절: 따르던 spline(주인 root)이 사라지면 다시 모아 관이 지워지고, 못 찾음 Warning은
+// 컴포넌트마다 한 번이다.
+TEST(SplineNavModifier_SplineDestroyRecollects) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "found no spline");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    REQUIRE(scene.world->DestroyComponent(spline));
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAtXY(Clear, 0.0) == DefaultArea);
+    CHECK(scene.AreaAtXY(Left, 0.0) == DefaultArea);
+    CHECK(scene.Logged() == 1u);
+    // 다시 모아도 Warning은 더 나지 않는다.
+    REQUIRE(scene.OnSpline(modifier, [](SplineNavModifierComponent& value) noexcept {
+        value.UpdateNavigationWithComponentData();
+    }));
+    REQUIRE(scene.Settle());
+    CHECK(scene.Logged() == 1u);
+    // 전체 빌드 비교는 수집 Warning 표 없이 모아 Warning을 하나 더 낸다(문맥 표 null — 매번).
+    CHECK(scene.MatchesFullBuild());
+}
+
+// 42.7절 차이 8: 음수 scale spline도 관을 칠한다(관 반 폭은 절댓값 scale).
+TEST(SplineNavModifier_NegativeScaleSplinePaints) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    const Vec3d points[] = {Vec3d(-SplineEnd, 0.0, 0.0), Vec3d(SplineEnd, 0.0, 0.0)};
+    ObjectHandle modifier;
+    const ObjectHandle spline =
+        scene.AddSplineOwner(Vec3d::Zero(), Span<const Vec3d>(points), false, modifier);
+    REQUIRE(!spline.IsNull());
+    REQUIRE(scene.WithSpline(spline, [](SplineComponent& value) noexcept {
+        return value.SetRelativeScale(Vec3d(-1.0, -1.0, 1.0)).IsOk();
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAtXY(Left, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Right, 0.0) == HoleArea);
+    CHECK(scene.AreaAtXY(Clear, SplineAside) == DefaultArea);
+    CHECK(scene.MatchesFullBuild());
+}
+
 } // namespace rocks::test::nav_modifier_component_tests_file
