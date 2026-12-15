@@ -1036,6 +1036,9 @@ TEST(EqsBt_ServiceRelevantAgain) {
     CHECK(setup.RunUntil([&]() noexcept {
         return setup.scene.events.CountOf("Idle", ai_fixture::TestEventKind::Execute) > idleBefore;
     }));
+    // 세 확인이 서로 보완한다: 중단된 질의는 그 Tick에 빠지므로 null이 정상 경로다. 중단이 빠져
+    // 질의가 끝까지 돌면 저장(아래 Target 확인)이나, id만 비운 변형이면 늦은 완료의 대기 아님
+    // Error(끝의 NotWaiting 확인 — 이 트리엔 service가 있다)가 잡는다.
     const EnvQueryInstance* const ceased = setup.world.Manager().FindQuery(0);
     CHECK((ceased == nullptr || ceased->IsAborted()));
     CHECK(setup.Target() == AiInvalidLocation);
