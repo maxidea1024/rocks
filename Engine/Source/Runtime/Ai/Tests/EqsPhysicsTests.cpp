@@ -28,6 +28,12 @@
 #include <Gameplay/Controller.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
+#include <Ai/Eqs/Contexts/EnvQueryContextRegistry.h>
+#include <Ai/Eqs/Contexts/EnvQueryRuntimeContext.h>
+#include <Ai/Eqs/EnvQueryContextData.h>
+#include <Ai/Eqs/Items/EnvQueryItemTypeActor.h>
+#include <AiTestFixtures/TestEqsUnregisteredContext.generated.h>
+#include <AiTestFixtures/TestEqsUnregisteredContext.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Physics/PhysicsVolume.generated.h>
@@ -70,7 +76,8 @@ T* AddTestNode(EqsScene& scene, ObjectHandle query, ObjectHandle option) noexcep
 }
 
 // center(상자 중심)와 반 크기의 충돌 상자 Actor다.
-ObjectHandle AddBlock(World& world, const Vec3d& center, const Vec3d& half) noexcept {
+ObjectHandle AddBlock(World& world, const Vec3d& center, const Vec3d& half,
+                      CollisionResponse response = CollisionResponse::Block) noexcept {
     auto block = world.SpawnActorDeferred<Actor>();
     if (!block) {
         return {};
@@ -83,10 +90,8 @@ ObjectHandle AddBlock(World& world, const Vec3d& center, const Vec3d& half) noex
 
     auto placed = world.With<BoxComponent>(box.Value(), [&](BoxComponent& value) noexcept {
         value.SetMobility(ComponentMobility::Static);
-        (void)value.SetCollisionResponseToChannel(CollisionChannel::Visibility,
-                                                  CollisionResponse::Block);
-        (void)value.SetCollisionResponseToChannel(CollisionChannel::WorldStatic,
-                                                  CollisionResponse::Block);
+        (void)value.SetCollisionResponseToChannel(CollisionChannel::Visibility, response);
+        (void)value.SetCollisionResponseToChannel(CollisionChannel::WorldStatic, response);
         return value.SetBoxExtent(half).IsOk() && value.SetRelativeLocation(center).IsOk();
     });
     auto rooted = world.With<Actor>(block.Value(), [&](Actor& actor) noexcept {
@@ -208,6 +213,31 @@ ObjectHandle PawnAt(World& world, const Vec3d& at) noexcept {
     return pawn.Value();
 }
 
+// Volume context가 낼 Actor다(시험이 정한다).
+ObjectHandle& ContextVolume() noexcept {
+    static ObjectHandle volume;
+    return volume;
+}
+
+// ContextVolume() Actor 하나를 내는 context다.
+class VolumeContextRuntime final : public EnvQueryRuntimeContext {
+public:
+    void ProvideContext(EnvQueryInstance& query, EnvQueryContextData& out) const noexcept override {
+        (void)query;
+        (void)EnvQueryItemTypeActor::SetContextHelper(out, ContextVolume());
+    }
+};
+
+Result<UniquePtr<EnvQueryRuntimeContext>> MakeVolumeContext(Allocator& allocator) noexcept {
+    auto made = UniquePtr<VolumeContextRuntime>::TryMake(allocator);
+    if (!made) {
+        return Result<UniquePtr<EnvQueryRuntimeContext>>::Failure(made.Error());
+    }
+
+    return Result<UniquePtr<EnvQueryRuntimeContext>>::Success(
+        UniquePtr<EnvQueryRuntimeContext>(Move(made.Value())));
+}
+
 } // namespace
 
 TEST(Eqs_GeometryProjection) {
@@ -234,11 +264,21 @@ TEST(Eqs_GeometryProjection) {
         data.spaceBetween.defaultValue = 400.0f;
         data.projectionData.traceMode = EnvQueryTrace::GeometryByChannel;
         data.projectionData.traceShape = EnvTraceShape::Box;
+        // ProjectedPoints 기본 extentX는 0(UE)이라 얇은 상자다 — 정육면체로 둔다.
+        data.projectionData.extentX = 10.0f;
     }));
     REQUIRE(wide);
-    for (const Vec3d& point : s.Locations(*wide)) {
-        CHECK(math::Abs(point.x) <= FloorHalf + WallHalf.x && math::Abs(point.y) <= FloorHalf);
+    // owner (−100, 0): x {−500, −100, 300}·y {−400, 0, 400} 가운데 (−100, 0)은 바닥, (300, 0)은 벽
+    // 윗면(200)에 놓인다. Box(반 크기 10) 중심은 윗면 + 10이다.
+    Array<Vec3d> wideKept = s.Locations(*wide);
+    REQUIRE(wideKept.Size() == 2u);
+    for (const Vec3d& point : wideKept) {
+        const double top = math::Abs(point.x - WallX) < Loose ? 2.0 * WallHalf.z : 0.0;
+        CHECK(math::Abs(point.z - (top + 10.0)) < PhysicsHeightSlack);
     }
+
+    CHECK(Has(wideKept, -100.0, 0.0));
+    CHECK(Has(wideKept, WallX, 0.0));
 
     // 모르는 profile은 Error 뒤 모두 빠진다(Discard).
     auto unknown = s.Run(s.Query<EnvQueryGeneratorSimpleGrid>(3, [&](auto& data) {
@@ -463,9 +503,11 @@ TEST(Eqs_PerceivedActors) {
     auto all = s.Run(s.Query<EnvQueryGeneratorPerceivedActors>(60, [](auto&) {}));
     REQUIRE(all);
     REQUIRE(all->items.Size() == 2u);
-    // handle 순이다.
-    CHECK(ObjectHandleLess(all->ItemAsActor(0), all->ItemAsActor(1)) ||
-          ObjectHandleLess(all->ItemAsActor(1), all->ItemAsActor(0)));
+    // 더한 차례(dataOffset)가 handle 순이다(점수가 모두 0이라 결과 차례는 거꾸로다).
+    const bool firstAdded = all->items[0].dataOffset < all->items[1].dataOffset;
+    const ObjectHandle earlier = all->ItemAsActor(firstAdded ? 0 : 1);
+    const ObjectHandle later = all->ItemAsActor(firstAdded ? 1 : 0);
+    CHECK(ObjectHandleLess(earlier, later));
 
     // 반경 550: (500, 0)만(listener Actor 위치 기준 — controller는 Pawn 자리).
     auto radius = s.Run(s.Query<EnvQueryGeneratorPerceivedActors>(
@@ -497,6 +539,10 @@ TEST(Eqs_PerceivedActors) {
         65, [](auto& data) { data.allowedActorClass = GeneratedType<AiController>::Id(); }));
     REQUIRE(controllers);
     CHECK(controllers->items.Size() == 0u);
+    auto pawns = s.Run(s.Query<EnvQueryGeneratorPerceivedActors>(
+        67, [](auto& data) { data.allowedActorClass = GeneratedType<Pawn>::Id(); }));
+    REQUIRE(pawns);
+    CHECK(pawns->items.Size() == 2u);
 
     // listener가 아니면 Error다.
     s.owner = near;
@@ -504,6 +550,128 @@ TEST(Eqs_PerceivedActors) {
     REQUIRE(notListener);
     CHECK(notListener->items.Size() == 0u);
     CHECK(s.logs.Count(LogLevel::Error, ListenerError) == 1);
+}
+
+TEST(Eqs_TraceShapesUseExtents) {
+    Scene s;
+    REQUIRE(s.ready);
+    // 벽(y −200…200, 높이 0–200) 옆 y 225·높이 150을 +X로 지나는 trace: 선은 열리고, 반경 30은 닿고
+    // 10은 닿지 않는다(바닥에는 닿지 않는 높이).
+    s.owner = s.world.ActorAt(Vec3d(0.0, 225.0, 150.0));
+    const Vec3d points[] = {Vec3d(600.0, 225.0, 150.0)};
+    struct Case {
+        EnvTraceShape shape;
+        float x;
+        float y;
+        float z;
+        bool blocked;
+    };
+    // Capsule 반경은 x, Box 옆 반 크기는 y다(바뀌면 결과가 달라진다).
+    const Case cases[] = {{EnvTraceShape::Line, 30.0f, 30.0f, 30.0f, false},
+                          {EnvTraceShape::Sphere, 30.0f, 10.0f, 10.0f, true},
+                          {EnvTraceShape::Sphere, 10.0f, 30.0f, 30.0f, false},
+                          {EnvTraceShape::Capsule, 30.0f, 10.0f, 40.0f, true},
+                          {EnvTraceShape::Capsule, 10.0f, 10.0f, 60.0f, false},
+                          {EnvTraceShape::Box, 10.0f, 30.0f, 10.0f, true},
+                          {EnvTraceShape::Box, 30.0f, 10.0f, 10.0f, false}};
+    uint64 id = 70;
+    for (const Case& value : cases) {
+        const ObjectHandle query = s.PointsQuery(id++, Span<const Vec3d>(points, 1));
+        auto* trace = AddTestNode<EnvQueryTestTrace>(s.scene, query, s.option);
+        REQUIRE(trace != nullptr);
+        trace->traceData.traceShape = value.shape;
+        trace->traceData.extentX = value.x;
+        trace->traceData.extentY = value.y;
+        trace->traceData.extentZ = value.z;
+        auto result = s.Run(query);
+        REQUIRE(result);
+        CHECK((result->items.Size() == 1u) == value.blocked);
+    }
+}
+
+TEST(Eqs_OverlapAnyAndQuerier) {
+    Scene s;
+    REQUIRE(s.ready);
+    World& world = s.world.Current();
+    // 겹침 응답만 있는 상자: Any는 닿고 Blocking은 닿지 않는다.
+    REQUIRE(!AddBlock(world, Vec3d(-200.0, -200.0, 100.0), Vec3d(30.0, 30.0, 30.0),
+                      CollisionResponse::Overlap)
+                 .IsNull());
+    // querier 자체가 충돌 상자다(skipOverlapQuerier로 뺀다).
+    const ObjectHandle querier =
+        AddBlock(world, Vec3d(-200.0, 200.0, 100.0), Vec3d(30.0, 30.0, 30.0));
+    REQUIRE(!querier.IsNull());
+    s.Frames(SettleFrames);
+    s.owner = querier;
+    const Vec3d soft[] = {Vec3d(-200.0, -200.0, 100.0)};
+    const Vec3d self[] = {Vec3d(-200.0, 200.0, 100.0)};
+    auto run = [&](uint64 id, const Vec3d* point, bool blocking, bool skip) -> usize {
+        const ObjectHandle query = s.PointsQuery(id, Span<const Vec3d>(point, 1));
+        auto* overlap = AddTestNode<EnvQueryTestOverlap>(s.scene, query, s.option);
+        CHECK(overlap != nullptr);
+        if (overlap == nullptr) {
+            return 0;
+        }
+
+        overlap->overlapData.onlyBlockingHits = blocking;
+        overlap->overlapData.skipOverlapQuerier = skip;
+        auto result = s.Run(query);
+        return result ? result->items.Size() : 0;
+    };
+
+    CHECK(run(80, soft, false, false) == 1u);
+    CHECK(run(81, soft, true, false) == 0u);
+    CHECK(run(82, self, true, false) == 1u);
+    CHECK(run(83, self, true, true) == 0u);
+}
+
+TEST(Eqs_OnCircleIgnoresContextActors) {
+    Scene s;
+    REQUIRE(s.ready);
+    World& world = s.world.Current();
+    // 원 중심 querier가 충돌 상자다: Sphere trace는 시작에서 그 상자에 닿는다(시작 겹침).
+    const ObjectHandle querier = AddBlock(world, Vec3d(-150.0, 0.0, 50.0), Vec3d(20.0, 20.0, 20.0));
+    REQUIRE(!querier.IsNull());
+    s.Frames(SettleFrames);
+    s.owner = querier;
+    auto run = [&](uint64 id, bool ignore) -> Array<Vec3d> {
+        auto result = s.Run(s.Query<EnvQueryGeneratorOnCircle>(id, [ignore](auto& data) {
+            data.circleRadius.defaultValue = 600.0f;
+            data.pointOnCircleSpacingMethod = EnvQueryPointSpacingMethod::ByNumberOfPoints;
+            data.numberOfPoints.defaultValue = 4;
+            data.ignoreAnyContextActorsWhenGeneratingCircle = ignore;
+            data.traceData.traceMode = EnvQueryTrace::GeometryByChannel;
+            data.traceData.traceShape = EnvTraceShape::Sphere;
+            data.projectionData.traceMode = EnvQueryTrace::None;
+        }));
+        return result ? s.Locations(*result) : Array<Vec3d>(s.world.allocator);
+    };
+
+    // 무시하면 (−750, 0)까지 간다. 무시하지 않으면 시작에서 막혀 그 점이 없다.
+    CHECK(Has(run(90, true), -750.0, 0.0));
+    CHECK(!Has(run(91, false), -750.0, 0.0));
+}
+
+TEST(Eqs_VolumeFromContext) {
+    Scene s;
+    REQUIRE(s.ready);
+    World& world = s.world.Current();
+    auto volume = world.SpawnActor<PhysicsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0), Vec3d(2.0, 2.0, 2.0))));
+    REQUIRE(volume);
+    ContextVolume() = volume.Value();
+    const TypeId context = GeneratedType<ai_fixture::TestEqsUnregisteredContext>::Id();
+    REQUIRE(RegisterEnvQueryContext(context, &MakeVolumeContext));
+    const Vec3d points[] = {Vec3d(100.0, 0.0, 0.0), Vec3d(600.0, 0.0, 0.0)};
+    const ObjectHandle query = s.PointsQuery(95, Span<const Vec3d>(points, 2));
+    auto* test = AddTestNode<EnvQueryTestVolume>(s.scene, query, s.option);
+    REQUIRE(test != nullptr);
+    test->volumeContext = context;
+    auto result = s.Run(query);
+    (void)UnregisterEnvQueryContext(context);
+    REQUIRE(result);
+    REQUIRE(result->items.Size() == 1u);
+    CHECK(Has(s.Locations(*result), 100.0, 0.0));
 }
 
 } // namespace rocks::eqs_test::physics_file

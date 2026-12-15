@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/ScriptTypeShare.h>
@@ -12,6 +13,7 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
+#include <World/Component.generated.h>
 #include <World/World.h>
 
 // 공유 요청의 R3 재생성 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.44절 EI6c4c). 한
@@ -29,7 +31,9 @@ constexpr double Frame = 1.0 / 60.0;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
 ] })";
 
 // 첫 revision: Walker는 Actor에서 바로 나온다. Gone은 다음 revision이 지운다(거부 시험). 종료
@@ -39,7 +43,13 @@ constexpr StringView ProgramV1 = R"(struct Pace {
     var Step: int = 1;
 }
 
+// Walker가 소유하는 Sparks component다(공유 사슬의 부분 재생성·되돌리기 — 32.71절).
+class Counter : ScriptableComponent {
+    var Value: int = 1;
+}
+
 class Walker : Actor {
+    let Gear = Counter();
     var Steps: int = 0;
     var Last = Pace();
     on Tick() {
@@ -66,7 +76,12 @@ open class Base : Actor {
     var Level: int = 7;
 }
 
+class Counter : ScriptableComponent {
+    var Value: int = 1;
+}
+
 class Walker : Base {
+    let Gear = Counter();
     var Steps: int = 0;
     var Last = Pace();
     on Tick() {
@@ -85,7 +100,10 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Gone", "id": "00000000000000000000000000000f02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Gone.Mark", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Gone.Mark", "id": "00000000000000000000000000000f12", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000f05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Counter.Value", "id": "00000000000000000000000000000f17", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Walker.Gear", "id": "00000000000000000000000000000f18", "aliases": [], "retired": false }
 ] })json";
 
 constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
@@ -96,15 +114,22 @@ constexpr StringView RebaseManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Walker", "id": "00000000000000000000000000000f01", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Base", "id": "00000000000000000000000000000f03", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Walker.Steps", "id": "00000000000000000000000000000f11", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Base.Level", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Base.Level", "id": "00000000000000000000000000000f13", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Counter", "id": "00000000000000000000000000000f05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Counter.Value", "id": "00000000000000000000000000000f17", "aliases": [], "retired": false },
+{ "kind": "subobject", "name": "Game/Main.Walker.Gear", "id": "00000000000000000000000000000f18", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId WalkerType{0, 0xf01};
 constexpr TypeId GoneType{0, 0xf02};
+constexpr TypeId PaceType{0, 0xf04};
 constexpr Guid StepsId{0, 0xf11};
 constexpr Guid LevelId{0, 0xf13};
 constexpr Guid StepId{0, 0xf14};
 constexpr Guid LastId{0, 0xf15};
+constexpr Guid GaitId{0, 0xf16};
+constexpr Guid ValueId{0, 0xf17};
+constexpr Guid GearId{0, 0xf18};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -207,6 +232,30 @@ struct Fixture {
         return read ? value.signedInteger : -1;
     }
 
+    // owner의 선언 subobject 가운데 id 항목이다(없으면 null).
+    ObjectHandle Declared(Place& place, ObjectHandle owner, Guid id) noexcept {
+        DeclaredSubobjectValue parts[MaxClassSubobjects];
+        auto read =
+            place.world->Objects().ReadDeclaredSubobjects(place.world->Access(), owner, parts);
+        for (usize index = 0; read && index < read.Value(); ++index) {
+            if (parts[index].id == id) {
+                return parts[index].object;
+            }
+        }
+
+        return ObjectHandle{};
+    }
+
+    bool WriteInt(Place& place, ObjectHandle object, Guid id, int64 number) noexcept {
+        FieldValue value(allocator);
+        value.kind = ValueKind::Int64;
+        value.signedInteger = number;
+        const PathStep step{id};
+        return static_cast<bool>(PathWrite(place.world->Objects(), place.world->Access(), object,
+                                           PropertyPath{Span<const PathStep>(&step, 1)}, value)) ||
+               FailWith("write", "int");
+    }
+
     int64 Int(Place& place, ObjectHandle object, Guid id) noexcept {
         FieldValue value(allocator);
         const PathStep step{id};
@@ -248,6 +297,9 @@ TEST(ScriptWorld_ShareRegenerationRebasesBothWorlds) {
     REQUIRE(mainWalker && sideWalker);
     const Guid mainEntity = mainWorld.GetEntityId(mainWalker.Value());
     const Guid sideEntity = sideWorld.GetEntityId(sideWalker.Value());
+    const ObjectHandle mainGear = fixture.Declared(fixture.main, mainWalker.Value(), GearId);
+    REQUIRE(!mainGear.IsNull());
+    REQUIRE(fixture.WriteInt(fixture.main, mainGear, ValueId, 42));
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.side));
@@ -256,7 +308,9 @@ TEST(ScriptWorld_ShareRegenerationRebasesBothWorlds) {
     REQUIRE(applied);
     CHECK(applied.Value().regenerated == 2);
     CHECK(applied.Value().regenerationLost == 0);
-    CHECK(applied.Value().regenerationValues.moved == 2);
+    // 쓴 필드: 두 Walker Steps, main Gear Value. 소유 component는 두 World에서 짝이다(32.71절).
+    CHECK(applied.Value().regenerationValues.moved == 3);
+    CHECK(applied.Value().regeneratedParts == 2);
 
     const ObjectHandle mainFresh = mainWorld.FindActorByEntityId(mainEntity);
     const ObjectHandle sideFresh = sideWorld.FindActorByEntityId(sideEntity);
@@ -267,6 +321,12 @@ TEST(ScriptWorld_ShareRegenerationRebasesBothWorlds) {
     CHECK(fixture.Int(fixture.side, sideFresh, StepsId) == 1);
     CHECK(fixture.Int(fixture.main, mainFresh, LevelId) == 7);
     CHECK(fixture.Int(fixture.side, sideFresh, LevelId) == 7);
+    const ObjectHandle freshGear = fixture.Declared(fixture.main, mainFresh, GearId);
+    REQUIRE(!freshGear.IsNull());
+    CHECK(freshGear != mainGear);
+    CHECK(fixture.Int(fixture.main, freshGear, ValueId) == 42);
+    CHECK(fixture.Int(fixture.side, fixture.Declared(fixture.side, sideFresh, GearId), ValueId) ==
+          1);
 
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.side));
@@ -297,6 +357,9 @@ TEST(ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses) {
     auto gone = sideWorld.SpawnActor(GoneType);
     REQUIRE(walker && gone);
     const Guid entity = mainWorld.GetEntityId(walker.Value());
+    const ObjectHandle gear = fixture.Declared(fixture.main, walker.Value(), GearId);
+    REQUIRE(!gear.IsNull());
+    REQUIRE(fixture.WriteInt(fixture.main, gear, ValueId, 42));
     REQUIRE(fixture.Tick(fixture.main));
 
     auto applied = fixture.Rebase();
@@ -314,6 +377,16 @@ TEST(ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses) {
     CHECK(fixture.types.Acquire(GoneType).IsOk());
     // 종료 hook이 쓴 Last는 캡처 뒤라 옮기지 않는다 — 다시 만든 Walker는 캡처 값(기본 1)이다.
     CHECK(fixture.LastStep(fixture.main, again) == 1);
+    // 소유 component도 옛 revision으로 다시 만들어 값을 잇는다(부분 있는 되돌리기 — 32.71절).
+    const ObjectHandle gearAgain = fixture.Declared(fixture.main, again, GearId);
+    REQUIRE(!gearAgain.IsNull());
+    CHECK(gearAgain != gear);
+    CHECK(fixture.Int(fixture.main, gearAgain, ValueId) == 42);
+    // 값 타입도 옛 revision이다 — Pace에 Gait가 없다(32.66절 c5e1 되돌리기).
+    auto pace = fixture.types.AcquireValueType(PaceType, TypeKind::Struct);
+    REQUIRE(pace);
+    CHECK(pace.Value().FieldIndex(StepId) != TypeLease::NoField);
+    CHECK(pace.Value().FieldIndex(GaitId) == TypeLease::NoField);
 
     REQUIRE(fixture.Tick(fixture.main));
     REQUIRE(fixture.Tick(fixture.side));

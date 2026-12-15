@@ -4,7 +4,6 @@
 #include "TextToolCommand.h"
 
 #include <Core/Algorithms.h>
-#include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
@@ -29,15 +28,14 @@ constexpr StringView AcceptUsageText =
 constexpr StringView AcceptCultureOption = "--culture=";
 constexpr StringView AcceptKeyOption = "--key=";
 constexpr StringView AcceptAllOption = "--all-unaccepted";
-constexpr char AcceptPathSeparator = '/';
 constexpr StringView AcceptEndLine = "text-accept: {} accepted, {} refused\n";
-
-// 다시 읽은 언어 파일 머리의 최상위 필드 수다(format·culture·domain·texts).
-constexpr usize AcceptHeaderFields = 4;
 
 // 메시지·파일 내용 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
 constexpr usize AcceptMessageBytes = 256;
 constexpr usize AcceptFileBytes = 4096;
+
+// 확정할 때 바꾸는 필드 수다(translatedFrom·state·accepted).
+constexpr usize AcceptOverrideCount = 3;
 
 // 확정할 수 있는 항목인지다: 확정 전이거나, 확정했지만 text-sync가 확인을 요청했다.
 bool AcceptIsTarget(const TextEntryInspection& entry) noexcept {
@@ -64,21 +62,6 @@ StringView AcceptRejectedName(TextEntryStatus status) noexcept {
     }
 
     platform::Fatal("A text-accept refusal names an entry status that is not a rejection");
-}
-
-// 경로의 파일 이름에서 `.json5`를 뺀 것이다(언어 파일의 domain과 같아야 한다).
-StringView AcceptFileStem(StringView path) noexcept {
-    usize start = path.ByteCount();
-    while (start > 0 && path.Data()[start - 1] != AcceptPathSeparator) {
-        --start;
-    }
-
-    StringView name = path.SliceBytes(start, path.ByteCount() - start);
-    if (name.EndsWith(TextCatalogFileExtension, StringComparison::CaseSensitive)) {
-        name = name.SliceBytes(0, name.ByteCount() - TextCatalogFileExtension.ByteCount());
-    }
-
-    return name;
 }
 
 // 명령 한 번의 실행이다.
@@ -417,19 +400,20 @@ private:
     // 파일 하나를 다시 읽어 targets_[begin, end)를 확정하고 한 번 쓴다.
     Result<void> AcceptFile(usize file, usize begin, usize end) noexcept {
         const StringView path = inspection_->files[file].View();
-        JsonValue culture;
         JsonValue domain;
         JsonValue texts;
-        auto read = ReadBack(path, culture, domain, texts);
+        auto read =
+            ReadBackTextFile(tool_.Files(), path, culture_, bytes_, document_, domain, texts);
         if (!read) {
-            return Result<void>::Failure(read.Error());
+            return tool_.FailedAt(path, read.Error());
         }
 
         // 다시 읽은 text가 검사한 것과 같은 대상만 남긴다.
+        const bool usable = read.Value() == TextFileReadBack::Usable;
         usize kept = begin;
         for (usize index = begin; index < end; ++index) {
             const TextEntryInspection& entry = inspection_->entries[targets_[index]];
-            const JsonValue value = read.Value() ? texts.Find(entry.key) : JsonValue();
+            const JsonValue value = usable ? texts.Find(entry.key) : JsonValue();
             const JsonValue text = value.IsObject() ? value.Find(TextFileTextField) : JsonValue();
             if (text.IsString() && text.GetString() == entry.text) {
                 targets_[kept] = targets_[index];
@@ -452,8 +436,7 @@ private:
         }
 
         StringBuilder<AcceptFileBytes> out(tool_.TextMemory());
-        if (auto built = BuildFile(culture_.View(), domain.GetString(), texts, begin, kept, out);
-            !built) {
+        if (auto built = BuildFile(domain.GetString(), texts, begin, kept, out); !built) {
             if (built.Error() != ErrorCode::InvalidArgument) {
                 return built;
             }
@@ -503,149 +486,43 @@ private:
         return Result<void>::Success();
     }
 
-    // 언어 파일을 다시 읽는다. 머리가 검사 때 규칙(필드 넷, format 1, culture가 정규화해 이 언어,
-    // domain이 파일 이름)을 지키면 참이다(아니면 그 파일의 대상은 모두 바뀐 것으로 본다). 오류:
-    // IO·할당 실패.
-    Result<bool> ReadBack(StringView path, JsonValue& culture, JsonValue& domain,
-                          JsonValue& texts) noexcept {
-        bool existed = false;
-        if (auto loaded =
-                ReadWholeFile(tool_.Files(), path, MaxTextCatalogFileBytes, bytes_, existed);
-            !loaded) {
-            if (loaded.Error() == ErrorCode::CapacityExceeded) {
-                return Result<bool>::Success(false);
-            }
-
-            return Result<bool>::Failure(tool_.FailedAt(path, loaded.Error()).Error());
-        }
-
-        if (!existed) {
-            return Result<bool>::Success(false);
-        }
-
-        JsonReadOptions options;
-        options.syntax = JsonSyntax::Json5;
-        options.maxInputBytes = MaxTextCatalogFileBytes;
-        const JsonError parsed = document_.Parse(
-            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), options);
-        if (!parsed.Succeeded()) {
-            if (parsed.code == JsonErrorCode::OutOfMemory) {
-                return Result<bool>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            return Result<bool>::Success(false);
-        }
-
-        const JsonValue root = document_.Root();
-        if (!root.IsObject()) {
-            return Result<bool>::Success(false);
-        }
-
-        // 검사 때와 같은 머리 규칙이다(그사이 바뀌었으면 그 파일의 대상은 바뀐 것으로 본다).
-        const JsonValue format = root.Find(TextFileFormatField);
-        culture = root.Find(TextFileCultureField);
-        domain = root.Find(TextFileDomainField);
-        texts = root.Find(TextFileTextsField);
-        if (root.Size() != AcceptHeaderFields || format.Type() != JsonType::Integer ||
-            !culture.IsString() || !domain.IsString() || !texts.IsObject()) {
-            return Result<bool>::Success(false);
-        }
-
-        auto number = format.TryGetInt64();
-        auto tag = CultureTag::Parse(culture.GetString());
-        const bool usable = number && number.Value() == TextCatalogFileFormat && tag &&
-                            tag.Value().View() == culture_.View() &&
-                            domain.GetString() == AcceptFileStem(path);
-        return Result<bool>::Success(usable);
-    }
-
-    // targets_[begin, end)인 항목을 확정한 파일 내용을 out에 만든다(text-sync와 같은 모양).
-    Result<void> BuildFile(StringView culture, StringView domain, JsonValue texts, usize begin,
-                           usize end, StringBuilderBase& out) noexcept {
-        Array<usize> order(tool_.TextMemory());
-        if (auto sized = order.TryResize(texts.Size()); !sized) {
+    // targets_[begin, end)(키 byte 순)인 항목을 확정한 파일 내용을 out에 만든다.
+    Result<void> BuildFile(StringView domain, JsonValue texts, usize begin, usize end,
+                           StringBuilderBase& out) noexcept {
+        const usize count = end - begin;
+        Array<TextAcceptance> hashes(tool_.TextMemory());
+        Array<TextFieldOverride> fields(tool_.TextMemory());
+        Array<TextEntryEdit> edits(tool_.TextMemory());
+        if (auto sized = hashes.TryResize(count); !sized) {
             return sized;
         }
 
-        for (usize index = 0; index < order.Size(); ++index) {
-            order[index] = index;
+        if (auto sized = fields.TryResize(count * AcceptOverrideCount); !sized) {
+            return sized;
         }
 
-        algo::Sort(order.View(), [&texts](usize left, usize right) noexcept {
-            return StringView::CompareBytes(texts.KeyAt(left), texts.KeyAt(right)) < 0;
-        });
-
-        JsonWriterOptions options;
-        options.mode = JsonNumberMode::Preserve;
-        JsonWriter writer(out, options);
-        if (auto begun = BeginTextFile(writer, culture, domain, TextFileTextsField); !begun) {
-            return begun;
+        if (auto sized = edits.TryResize(count); !sized) {
+            return sized;
         }
 
-        for (const usize index : order) {
-            const StringView key = texts.KeyAt(index);
-            const JsonValue value = texts.ValueAt(index);
-            if (auto written = writer.Key(key); !written) {
-                return written;
+        for (usize index = 0; index < count; ++index) {
+            const TextEntryInspection& entry = inspection_->entries[targets_[begin + index]];
+            if (entry.source == IndexNone) {
+                platform::Fatal("A text-accept target has no source entry");
             }
 
-            if (!value.IsObject()) {
-                if (auto written = writer.Value(value); !written) {
-                    return written;
-                }
-
-                continue;
-            }
-
-            usize target = IndexNone;
-            for (usize at = begin; at < end; ++at) {
-                target = inspection_->entries[targets_[at]].key == key ? targets_[at] : target;
-            }
-
-            if (auto written = WriteEntry(writer, value, target); !written) {
-                return written;
-            }
+            hashes[index] = TextAcceptanceHash(entry.text);
+            TextFieldOverride* accepted = &fields[index * AcceptOverrideCount];
+            accepted[0] = {TextFileTranslatedFromField, inspection_->sources[entry.source].source};
+            accepted[1] = {TextFileStateField, TextCatalogStateTranslated};
+            accepted[2] = {TextFileAcceptedField, hashes[index].View()};
+            edits[index] = {entry.key, Span<const TextFieldOverride>(accepted, AcceptOverrideCount),
+                            Span<const StringView>()};
         }
 
-        return EndTextFile(writer);
-    }
-
-    // 항목 객체 하나를 쓴다. target이 IndexNone이 아니면 확정 필드 셋을 바꿔 쓴다.
-    Result<void> WriteEntry(JsonWriter& writer, JsonValue value, usize target) noexcept {
-        if (auto written = writer.BeginObject(); !written) {
-            return written;
-        }
-
-        const Span<const StringView> order(TextLanguageFieldOrder);
-        if (target == IndexNone) {
-            if (auto written =
-                    WriteTextEntryFields(writer, value, order, Span<const TextFieldOverride>(),
-                                         Span<const StringView>(), tool_.TextMemory());
-                !written) {
-                return written;
-            }
-
-            return writer.EndObject();
-        }
-
-        const TextEntryInspection& entry = inspection_->entries[target];
-        if (entry.source == IndexNone) {
-            platform::Fatal("A text-accept target has no source entry");
-        }
-
-        const TextAcceptance hash = TextAcceptanceHash(entry.text);
-        const TextFieldOverride accepted[] = {
-            {TextFileTranslatedFromField, inspection_->sources[entry.source].source},
-            {TextFileStateField, TextCatalogStateTranslated},
-            {TextFileAcceptedField, hash.View()}};
-        if (auto written =
-                WriteTextEntryFields(writer, value, order, Span<const TextFieldOverride>(accepted),
-                                     Span<const StringView>(), tool_.TextMemory());
-            !written) {
-            return written;
-        }
-
-        return writer.EndObject();
+        return BuildTextFile(culture_.View(), domain, texts,
+                             Span<const TextEntryEdit>(edits.Data(), edits.Size()), out,
+                             tool_.TextMemory());
     }
 
     TextToolCommand tool_;

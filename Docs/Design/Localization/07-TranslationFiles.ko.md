@@ -168,11 +168,13 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 - **기준 지문**: 내보낼 때 항목마다 (그때의 원문 revision, 그때의 번역문 해시)를 기록한다. 번역 도구가 주석이나 모르는 속성을 버려도 잃지 않도록, 정본은 저장소의 내보내기 기록 `<루트>/Content/Localization/<언어>/Exports/<내보내기 id>.json5`다(커밋해서 가져오는 사람이 달라도 쓴다). 파일에는 내보내기 id 하나만 넣는다(PO 헤더 `X-Rocks-Export-Id`, XLIFF `<file>` 속성, CSV 첫 행 주석). 대부분의 도구가 헤더를 보존한다. 보조로 항목마다 `#. rocks-base: ...`(PO)·unit 속성(XLIFF)·`base` 열(CSV)도 넣는다. 7.9절 충돌 판정에 쓴다.
 - `--only=todo`(또는 상태 이름 목록)로 할 일만 내보낸다. 기본은 그 언어의 전부다.
 
-`RocksCommandlet text-import <파일> --culture ko [--apply]`
+`RocksCommandlet text-import <파일> --culture=ko [--apply] [--trust-unbased] [--allow-clear]`
 
 - 기본은 미리보기다: 쓸 항목·거부할 항목·충돌 항목을 보고만 하고 파일을 바꾸지 않는다. `--apply`가 있을 때만 쓴다.
-- 통과한 번역을 언어별 JSON5의 맞는 파일에 쓰고 `translatedFrom`을 기준 지문의 원문으로, `state`를 받은 값으로, `accepted`를 그 번역의 해시로 채운다.
-- **확정하지 않는 항목**: PO의 `#, fuzzy`, XLIFF `state="initial"`, 번역문이 저장소의 낡은 번역과 같은 항목(번역자가 손대지 않고 돌려준 경우)은 쓰지 않고 "검토 안 됨"으로 보고한다. 낡은 번역이 그대로 최신으로 바뀌는 일을 막는다(LD4). 옛 번역이 새 원문에도 맞으면 번역자가 fuzzy 표시를 지우는 것이 확정이다.
+- 통과한 번역을 언어별 JSON5의 맞는 파일에 쓰고 `translatedFrom`을 기준 지문의 원문으로, `state`를 `translated`로, `accepted`를 그 번역의 해시로 채운다. 파일의 검토 상태는 쓸지 말지만 정한다(`reviewed`는 저장소에서 검수자가 정한다 — 가져오기가 올리지도 내리지도 않는다).
+- **확정하지 않는 항목**: 검토 표지가 "아직"인 항목(PO `#, fuzzy`, XLIFF `state="initial"` 등)은 쓰지 않고 "검토 안 됨"으로 보고한다. 낡은 번역이 그대로 최신으로 바뀌는 일을 막는다(LD4). 내보내기는 낡은·확인 요청·확정 전 번역에 이 표지를 단다.
+  - 표지를 담는 형식(PO)에서는 번역자가 표지를 지운 것이 확정이다(옛 번역이 새 원문에도 맞을 때). 번역문이 저장소의 낡은 번역과 같은데 표지가 없으면 쓰되 경고를 낸다(표지를 버리는 도구를 거쳤으면 보인다).
+  - 표지가 빠질 수 있는 형식(XLIFF `state` 없음, CSV `state` 빈 칸)에서 번역문이 저장소의 낡은 번역과 같으면(번역자가 손대지 않고 돌려준 경우) "검토 안 됨"이다.
 - 항목 검사·거부·충돌 규칙은 7.9절이다.
 
 `RocksCommandlet text-accept --culture ko --key <키>`(또는 `--all-unaccepted`): JSON5를 손으로 고친 뒤 확정한다. 대상은 확정 전 항목(`text` 해시 ≠ `accepted`)과 text-sync가 확인을 요청한 확정 항목(`state: needs-review`)뿐이다. 7.9절 항목 검사를 거쳐 `translatedFrom`을 지금 원문으로, `state`를 `translated`로, `accepted`를 새 해시로 맞춘다. 손대지 않은 낡은 항목은 대상이 아니다.
@@ -204,6 +206,7 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 
 - **검사용 읽기**(LZ3i1 — `InspectCultureFiles(files, roots, culture)` — `TextCatalog/CatalogInspection.h`). 도구가 언어 하나의 번역 상태를 항목마다 본다. `ReadCultureCatalog`와 같은 읽기(같은 reader — 파일 머리·필드 검사·원문 합치기·키 판정·진단)를 하고 catalog 대신 다음을 돌려준다(파일 기억은 쓰지 않는다 — 도구는 디스크 내용 그대로 본다).
   - `files`: 읽은 파일 경로(원문 파일 → 언어 파일, 읽은 순 — 항목의 `file`이 가리킨다. 도구 파일 Retired·Waivers는 읽지 않으므로 없다).
+  - `rejectedFiles`: 통째로 거부한 파일(크기·문법·머리)의 `files` 색인(읽은 순). 그 파일의 항목은 결과에 없다. 진단 수 한도와 상관없이 모두 담는다(text-import 판정 6 — LZ3j2).
   - `sources`: 합친 원문 항목(키 byte 순, 키마다 하나 — 필드 검사에서 거부한 것은 없다). 키·원문·처음 정의한 파일·위치.
   - `rejectedSources`: 필드 검사에서 거부한 원문 항목의 키(키 byte 순 — 두 원문 파일에서 거부했으면 두 번 있다). 그 키의 언어 항목이 없거나 다른 까닭으로 거부돼도 원문이 거부됐음을 안다(text-check 안 쓰인 승인 이유).
   - `entries`: 언어 항목(읽은 순). 키·`text`·`translatedFrom`·`state` 값(없으면 빈 값 — `hasText`가 `text` 필드가 있었는지, `Rejected`는 키·자리·원문 색인만)·상태·원문 색인(`sources` — 없으면 `IndexNone`)·파일·항목 위치·`text` 위치·`stale`(`text`가 있고 `translatedFrom`이 지금 원문과 다름)·발견 구간·발견 오류 수.
@@ -272,7 +275,7 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 - **text-export**(LZ3j1 — `RunTextExportCommand`, `LocalizationTools/TextExportCommandlet.h`).
   - 사용법: `text-export --culture=<태그> --out=<파일> [--format=po|xliff|csv] [--only=<상태>,…] [--date=YYYY-MM-DD] [--root=] [--project=]`.
     - `--culture`·`--out`은 필수다. `--culture`는 정규화하고, 틀리거나 `en`이면 사용법 오류다.
-    - `--format` 기본은 `po`다. `xliff`는 LZ3j4, `csv`는 LZ3j3이 될 때까지 "not supported yet" 사용법 오류다.
+    - `--format` 기본은 `po`다. `csv`는 LZ3j3a부터다. `xliff`는 LZ3j4가 될 때까지 "--format xliff is not supported yet" 사용법 오류다.
     - `--date`는 text-sync와 같은 검사다(없으면 오늘).
   - 읽기:
     - 코드 문구를 모은다(`Collect` — text-check와 같다). 쓰인 자리는 코드에서 얻는다(메모는 `args`·`maxChars`처럼 원문 언어 파일에서).
@@ -304,15 +307,94 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
   - 주석 줄(`#.`)은 줄바꿈에서 나누고, 탭을 뺀 제어 문자와 DEL을 `\ooo`로 쓴다(단독 `\r`이 범용 줄바꿈 도구에서 줄을 나누지 않게). 주석 안의 `\`는 그대로다.
   - 항목 사이는 빈 줄 하나다. 결정적이다(같은 입력 → 같은 byte).
   - 도구 호환은 LZ3j5에서 확인한다: `msgfmt -c` 머리 경고(`PO-Revision-Date`·`Last-Translator`·`Language-Team`), 문자 체계 태그의 `Language`(`zh-Hant` → 지금 `zh_Hant`, gettext 관례는 `@` 변이), polib의 `\ooo` 처리, msgid·msgstr 끝 `\n` 불일치(`msgfmt -c` 오류 — 항목 검사가 막는지).
-- **text-import**(LZ3j2부터 — PO). 7.5·7.9절 규칙을 이렇게 정한다(상세는 LZ3j2 스펙에서 먼저 쓴다):
-  - 기준 지문을 찾는 순서는 셋이다.
-    1. `X-Rocks-Export-Id`로 모든 루트의 `Exports/<id>.json5`를 찾는다.
-    2. 없으면 항목의 마지막 `#. rocks-base:` 줄 가운데 `<16 hex> <8 hex 또는 ->` 꼴인 것을 쓴다.
-    3. 둘 다 없으면 "기준 모름"이다(`--trust-unbased`면 지금 저장소를 기준으로 본다).
-  - 검토 표지가 쓸지 말지를 정한다(PO `#, fuzzy`, XLIFF `state`, CSV `state` 열).
-    - 표지가 "검토 안 됨"이면 쓰지 않는다.
-    - 낡은 번역을 손대지 않고 표지만 지운 것은 번역자의 확정이다(7.5절).
-    - 도구가 표지를 버려 표지가 없는 항목(XLIFF `state` 없음·CSV `state` 빈 칸)이고, 번역문이 저장소의 낡은 번역과 같으면 "검토 안 됨"이다(LD4).
+- **CSV 쓰기**(LZ3j3a — `text-export --format=csv`).
+  - 파일: UTF-8 BOM, 행 끝 CRLF(Excel이 바로 연다). 칸 안의 줄바꿈은 LF 그대로다(따옴표 안).
+  - 칸은 Core `AppendCsvField`(`Core/Text/Csv.h` — 읽기 옆)로 쓴다. RFC 4180: 값에 `,`·`"`·CR·LF가 있거나 첫·끝 글자가 공백·탭이면 `"`로 감싸고 `"`는 `""`로 쓴다. 아니면 그대로다(빈 값은 빈 칸).
+  - **수식 막기**: 값이 `'`를 0개 이상 앞세운 뒤 `=`·`+`·`-`·`@`·탭·CR로 시작하면 맨 앞에 `'` 하나를 붙인다. 가져오기는 `'`가 하나 이상 앞서고 그 뒤가 그 글자인 칸에서만 맨 앞 `'` 하나를 뗀다. 그래서 `=x` → `'=x` → `=x`, Excel이 표시용 `'`를 떼어 저장한 `=x`도 `=x`, 원래 `'=x`는 `''=x` → `'=x`이고, `'quoted'`처럼 뒤가 그 글자가 아닌 값은 붙이지도 떼지도 않는다. 한계: 원래 `'`로 시작하는 값(`'=x`, `'quoted'`)은 맨 앞 `'`를 숨기거나 떼는 도구를 거치면 `'` 하나를 잃는다(구조적 모호함 — 원문 칸이면 판정 8이 거부하고, 번역문은 그대로 들어온다). 공용 함수는 LocalizationTools `TextCsvFormat.h`다(쓰기 `AppendTextCsvCell`, 읽기 `TextCsvCellValue`).
+  - 행 차례:
+    1. `# Language: <태그>`(칸 하나 — 정규화한 태그 그대로, `pt-BR`).
+    2. `# X-Rocks-Export-Id: <id>`.
+    3. 머리 `key,area,source,translation,state,note,args,maxChars,used,previousSource,base`.
+    4. 항목마다 한 행(키 byte 순, `--only`에 든 것).
+  - 열 값:
+    - `key`, `area`(키의 첫 segment — text-status와 같은 `TextKeyArea`), `source`(원문), `translation`(번역문 — 없으면 빈 칸), `state`(내보내기 상태 이름).
+    - `note`: 메모. 검사 발견이 있으면 메모 뒤(메모가 있으면 LF 하나 뒤)에 발견마다 `error: <메시지>`·`warning: <메시지>` 줄을 LF로 잇는다(PO `#. error:`와 같은 내용).
+    - `args`: 인자마다 `<이름>: number|text`를 LF로 잇는다(선언 순). `maxChars`: 한도(없으면 빈 칸).
+    - `used`: 쓰인 자리 `<경로>:<행>`을 LF로 잇는다(PO `#:`와 같은 차례·최대 5개).
+    - `previousSource`: PO `#|`과 같은 조건의 `translatedFrom`(아니면 빈 칸).
+    - `base`: 보조 지문 `<16 hex> <8 hex 또는 ->`(PO `rocks-base`와 같은 값).
+  - 결정적이다(같은 입력 → 같은 byte). 끝 행도 CRLF로 끝난다.
+- **text-import**(LZ3j2 — PO, `RunTextImportCommand`, `LocalizationTools/TextImportCommandlet.h`). 7.5·7.9절 규칙의 구현이다.
+  - 사용법: `text-import <파일> --culture=<태그> [--apply] [--trust-unbased] [--allow-clear] [--root=] [--project=]`.
+    - 파일은 위치 인자 하나다(명령을 부른 폴더 기준, `\`는 `/`로 읽는다). 형식은 확장자(대소문자 무시)로 정한다: `.po`, `.csv`(LZ3j3b부터 — 그 전에는 "csv files are not supported yet"). `.xlf`·`.xliff`는 LZ3j4가 될 때까지 "xliff files are not supported yet" 사용법 오류이고, 다른 확장자도 사용법 오류다.
+    - `--culture`는 필수이고 text-export와 같은 검사다. 파일 둘·같은 옵션 두 번·빈 값·모르는 인자는 사용법 오류다.
+  - **파일 오류**: 아래는 아무것도 쓰지 않고 끝 줄 없이 종료 1이다. 오류 줄은 문법 오류가 `<파일>:<행>:<열>: error: …`, 머리·기록 오류가 `<파일>: error: …`, 파일 없음·언어 폴더 없음·원문 합치기 실패가 `text-import: error: …`다.
+    - 파일이 없음, `MaxTextCatalogFileBytes`(64 MiB) 초과.
+    - PO 문법 오류(아래 읽기 규칙), 풀어낸 문자열이 잘못된 UTF-8이거나 NUL을 담음.
+    - 머리 항목(`msgctxt` 없는 `msgid ""`)이 없거나 둘이다(둘은 읽기 중에 찾으므로 문법 오류 꼴 — 둘째 머리 자리 `the file has two header entries`). 머리 `Content-Type`의 `charset`이 UTF-8이 아니다(대소문자 무시, `charset`이 없으면 UTF-8로 본다).
+    - 머리 `Language`가 없거나, `_`를 `-`로 바꿔 정규화한 태그가 `--culture`와 다르다(7.9절 — 다른 언어 파일에 넣음은 파일 전체 거부. gettext `@` 변이는 태그가 아니라 거부된다). Poedit 같은 도구가 `Language: ko_KR`로 바꾸면 `--culture=ko-KR`이어야 하고 `ko`와는 다르다(언어 폴더가 다르다).
+    - `X-Rocks-Export-Id`가 있는데 id 꼴(`YYYYMMDD-<8 hex>`)이 아니다.
+    - 찾은 내보내기 기록이 형식을 어긴다(파싱 실패, 최상위 필드가 `format`·`culture`·`id`·`date`·`texts` 다섯이 아님, `format` 1이 아님, `culture`·`id`가 다름, 항목이 `sourceRevision`(16 hex)·`translation`(8 hex 또는 빈 값) 둘이 아님). 저장소 데이터가 깨졌으므로 고칠 때까지 멈춘다.
+    - 어느 루트에도 언어 폴더가 없다(text-export와 같은 뜻의 줄), 원문 합치기 실패(text-export와 같은 줄).
+  - **PO 읽기**:
+    - UTF-8이고 첫 BOM은 건너뛴다. 줄 끝은 LF·CRLF다. 줄 앞 공백·탭은 건너뛰고, 빈 줄은 무시한다.
+    - 주석: `#~`(옛 항목)은 통째로 무시하고, 그 앞에 모인 표지(`#, fuzzy`·`#. rocks-base:`)를 버린다(gettext는 옛 항목 앞의 표지를 접두 없이 쓴다 — 다음 항목으로 넘어가지 않게). `#`·`# …`(번역자 주석)·`#:`·`#|`도 무시한다. `#,`는 쉼표로 나눈 표지(앞뒤 공백 무시)이고 `fuzzy`만 본다. `#.`은 `rocks-base: ` 라벨 줄만 본다.
+    - 키워드는 `msgctxt`·`msgid`·`msgid_plural`·`msgstr`·`msgstr[N]`이고 뒤에 공백과 문자열이 온다. 문자열만 있는 다음 줄들은 이어붙는다.
+    - 항목은 `[msgctxt] msgid [msgid_plural] msgstr…` 차례다. 어기면 문법 오류다. 주석은 다음 항목 몫이다(`msgstr` 뒤의 주석·`msgctxt`·`msgid`가 새 항목을 연다). 파일 끝에 주석만 남으면 무시한다.
+    - 문자열 이스케이프: `\\` `\"` `\n` `\t` `\r` `\a` `\b` `\f` `\v` `\'` `\?`, 8진 1–3자리, `\x` 16진 1–2자리. 그 밖의 이스케이프, 닫히지 않은 따옴표, 닫는 따옴표 뒤의 글자는 문법 오류다.
+    - `msgid_plural`·`msgstr[N]`이 있는 항목은 그 항목만 거부한다("plural forms are not used; keep the ICU plural in msgstr" — 7.5절 ICU 복수형).
+  - **항목 판정**: 머리가 아닌 항목마다 차례대로 보고 처음 맞는 것에서 멈춘다. 진단 자리는 그 항목의 `msgctxt` 줄(없으면 `msgid` 줄)이다.
+    1. `msgctxt`가 없거나 키 문법(`IsValidTextKey`)이 아니면 거부한다.
+    2. 같은 `msgctxt`가 파일에 두 번 이상이면 모두 거부한다(7.9절 — 파일 안 중복). gettext 복수형 항목(`msgid_plural`·`msgstr[N]`)도 여기서 거부한다.
+    3. 원문에 없는 키는 거부한다(원문 항목이 필드 검사에서 거부된 키는 그 까닭을 적는다).
+    4. `#, fuzzy`는 "검토 안 됨"이다(쓰지 않고 센다 — 번역자가 표지를 지우는 것이 확정이다, 7.5절).
+    5. 빈 `msgstr`은 `--allow-clear`가 없으면 "비었음"이다(건드리지 않고 센다 — 7.9절 잃지 않기).
+    6. 저장소의 그 키 언어 항목이 필드 검사 거부이거나 언어 파일 둘에 있으면 거부한다("fix it with text-check first"). 항목 검사 오류만 있는 항목은 대상이다(가져오기로 고친다). 그 키의 언어 항목이 없는데 그 언어의 파일 하나라도 통째로 거부됐으면(`rejectedFiles`) 거부한다(`text '<키>' has no <언어> entry, but a <언어> translation file is rejected and may have it; fix it with text-check first` — 거부된 파일에 그 항목이 있으면 새로 쓴 항목과 언어 파일 사이 중복이 된다).
+    7. 기준 지문을 찾는다. 머리 id의 기록에 그 키가 있으면 그것, 없으면 항목의 마지막 `#. rocks-base: ` 줄 가운데 `<16 hex> <8 hex 또는 ->` 꼴인 것이다. 둘 다 없으면 `--trust-unbased`일 때 지금 저장소(원문 revision·번역문 해시)를 기준으로 하고, 아니면 "기준 모름"으로 거부한다.
+       - 기록은 모든 루트의 `<언어>/Exports/<id>.json5`를 루트 순으로 찾아 첫 것을 쓴다. 기록에 그 키가 있으면 보조 지문은 보지 않는다(기록이 정본 — 기록에 없는 키만 보조 지문으로 간다).
+       - 머리 id가 있는데 어느 루트에도 기록이 없으면 경고 줄 `text-import: warning: the export record <id> is not in any root; using the bases in the entries` 하나를 내고 보조 지문으로 간다(기록을 커밋하지 않은 저장소).
+       - 기준 모름의 메시지는 `text '<키>' has no base (not in the export record and no rocks-base comment); export again or use --trust-unbased`다.
+    8. `msgid`의 revision(`CodeTextSourceRevision`)이 기준 원문 revision과 다르면 거부한다("the msgid was changed after the export"). `--trust-unbased`로 지금 저장소를 기준으로 한 항목은 내보내기가 없었으므로 "the msgid is not the current source text"다.
+    9. 기준 원문 revision이 지금 원문 revision과 다르면 거부한다("the source text changed after the export; export again" — 옛 원문 기준 번역).
+    10. 저장소 번역문 해시(번역문이 없으면 없음)가 기준 번역 해시와 다르면: 가져온 번역문이 저장소 번역문과 같으면 "같음"(센다 — 번역문 없음과 빈 `msgstr`도 같음), 아니면 "충돌"이다. 충돌은 쓰지 않고 두 번역문을 PO 이스케이프로 나란히 보인다(`repository "…", file "…"` — 번역문 없음은 `(no translation)`, 빈 `msgstr`은 `(empty)`).
+       - 같은 내보내기 파일을 번역자가 더 고쳐 다시 보내면 앞선 가져오기가 저장소를 바꿨으므로 고친 항목은 충돌이다(뜻한 동작 — 다시 내보내서 보낸다). 고치지 않은 항목은 같음이다.
+    11. `--allow-clear`의 빈 `msgstr`은 저장소 번역문이 없으면 "같음", 있으면 "지움"이다.
+    12. 가져온 번역문이 저장소 번역문과 같고 저장소 항목이 확정·지금 원문 기준이고 `state`가 `translated`·`reviewed`면 "같음"이다(검수 끝을 translated로 내리지 않는다). 낡은 번역·`needs-review`·확정 전 항목(내보내기가 `#, fuzzy`를 단 것)을 표지 없이 그대로 돌려준 것은 번역자가 표지를 지운 확정이므로 쓰고, 경고 `text '<키>' came back unchanged without the fuzzy flag; the old translation is confirmed for the current source`를 낸다(7.5절 — 표지를 버리는 도구면 여기서 보인다).
+    13. 항목 검사(7.9절 — 지금 원문·`args`·`maxChars`, 검수 끝 아님)의 발견마다 진단을 낸다. 오류가 있으면 거부, 경고만 있으면 쓴다.
+    14. 나머지는 "씀"이다.
+  - **쓰기**:
+    - 씀: `text`는 번역문, `translatedFrom`은 지금 원문, `state`는 `translated`, `accepted`는 번역문 해시다. 다른 필드는 그대로다.
+    - 지움: `text`·`translatedFrom`·`accepted`를 빼고 `state: new`다.
+    - 대상 파일은 그 키의 언어 항목이 있으면 그 파일이다. 없으면(text-sync 전) 원문을 처음 정의한 원문 파일과 같은 루트·domain의 `<Localization 폴더>/<언어>/<domain>.json5`이고, 파일이 없으면 만든다. 그 루트에 언어 폴더가 없으면 그 항목을 거부한다("<폴더> has no <언어> folder") — 가져오기도 언어를 더하지 않는다.
+    - `--apply`면 파일마다 다시 읽어 검사 때와 같은지(머리 규칙, 대상 항목의 있음과 `text`·`translatedFrom`·`state` 값·있음) 본다. 달라진 항목은 거부한다("changed after it was checked; run text-import again"). 쓰는 모양은 text-sync·text-accept와 같다(키 byte 순, 필드 순). 다시 읽기와 파일 쓰기는 text-accept와 같은 공용 도움(`TextFileWriting`)이다.
+    - 미리보기(기본)는 다시 읽지도 쓰지도 않고 같은 판정 줄을 낸다.
+    - `--apply`는 거부·충돌이 있어도 통과한 항목을 쓴다(종료 코드가 1이 되어 알린다).
+  - **출력**:
+    - 진단(표준 오류): `<번역 파일>:<행>:<열>: error|warning: text '<키>' …`(자리는 판정 자리). 판정 1의 키가 없는 항목은 `the entry has no msgctxt (text key)`다. 언어 폴더 없는 루트는 `text '<키>' has no <언어> entry and <Localization 폴더> has no <언어> folder`, 다시 읽기에서 바뀐 항목은 `text '<키>' changed in <언어 파일> after it was checked; run text-import again`이다.
+    - 표준 출력: 씀·지움마다 `imported <키> (<언어 파일>)`·`cleared <키> (<언어 파일>)`(미리보기는 `would import`·`would clear`), 끝 줄 `text-import <언어>: <N> imported, <N> cleared, <N> unchanged, <N> not reviewed, <N> empty, <N> conflicts, <N> refused`. 미리보기면 끝 줄 뒤에 ` (preview; add --apply to write)`를 붙인다. 언어 파일 경로는 text-sync처럼 저장소·프로젝트 기준이다.
+    - 종료 0(충돌·거부 없음 — 검토 안 됨·비었음·같음은 정상), 1(충돌·거부가 하나라도, 파일 오류, IO·할당), 2(사용법).
+  - 공용 부분: PO 이스케이프(`TextPoFormat` — text-export와 같은 함수), 기록 형식 상수와 id 꼴(`TextExportRecord`), 16 hex·8 hex 읽기(`TextWaivers`의 것).
+  - 검토 표지가 쓸지 말지를 정한다(PO `#, fuzzy`, XLIFF `state`, CSV `state` 열). 도구가 표지를 버려 표지가 없는 항목(XLIFF `state` 없음·CSV `state` 빈 칸)이고 번역문이 저장소의 낡은 번역과 같으면 "검토 안 됨"이다(LD4 — LZ3j3·LZ3j4가 판정 4에 더한다). 쓰는 `state`는 형식과 상관없이 `translated`다(7.5절 — XLIFF `final`·`signed-off`도 `reviewed`로 올리지 않는다).
+  - **CSV 읽기**(LZ3j3b). PO 읽기 자리에 들어가고, 판정·쓰기·출력은 위와 같다(다른 점만 적는다). 읽은 결과는 PO와 같은 항목 목록(`TextImportFile` — 키·원문·번역문·보조 지문·검토 표지·자리)이다.
+    - 파일 오류(위 "파일 오류"와 같은 처리):
+      - BOM을 뗀 나머지가 UTF-8이 아니면 `the file is not UTF-8; save it as CSV UTF-8`(Excel의 ANSI 저장), NUL이 있으면 `the file contains NUL`.
+      - 따옴표 구조가 RFC 4180을 어기면 문법 오류다(`<파일>:<행>:<열>: error: …`): 따옴표로 시작하지 않은 칸 안의 `"`(`a quote is inside a cell that does not start with a quote`), 닫는 따옴표 뒤가 `,`·줄 끝·파일 끝이 아님(`unexpected text after the closing quote`), 닫히지 않은 따옴표(`the quote is not closed` — 자리는 연 따옴표). 검사를 통과한 파일만 Core `TryParseCsv`로 나눈다(관대한 읽기가 열을 조용히 삼키지 않게).
+      - `# Language:` 행이 없거나 둘, 태그(`_`도 `-`로 받는다)가 `--culture`와 다름, `# X-Rocks-Export-Id:` 행이 둘이거나 id 꼴이 아님: 머리 오류(`<파일>: error: …` — PO와 같은 문구, "header"는 "Language row"·"export id row"로).
+      - 머리 행이 없음, `key`·`translation` 열이 없음(`the header row needs the key and translation columns`), 아는 열이 두 번(`the header row has the column <이름> twice`).
+    - 행 사이 줄 끝은 CRLF·LF·CR을 받는다.
+    - 칸마다 차례대로: 수식 막기의 읽기 규칙(맨 앞 `'` 하나 떼기 — "CSV 쓰기", CR도 수식 글자이므로 먼저), 그다음 칸 안의 CRLF·CR을 LF로 바꾼다(표 계산기가 칸 안 줄바꿈을 바꿔 저장해도 같은 값). 번역문은 항목 검사가 CR을 막으므로 잃는 것이 없다.
+    - 주석 행: 첫 칸이 `#`로 시작하는 행(키는 `#`로 시작할 수 없다). `# <이름>: <값>` 꼴에서 이름(ASCII 대소문자 무시, 앞뒤 공백 무시)이 `Language`·`X-Rocks-Export-Id`인 것만 본다. 다른 주석과 나머지 칸은 무시한다. 주석 행은 어디에 있어도 된다(표 계산기에서 정렬해도).
+    - 빈 행(칸이 모두 빈 값)은 건너뛴다.
+    - 머리 행: 주석·빈 행이 아닌 첫 행. 열 이름은 앞뒤 공백을 떼고 ASCII 대소문자를 무시한다. 모르는 열은 무시한다(번역자가 더한 열). 열 순서는 상관없다.
+    - 항목 행: 머리 뒤의 주석·빈 행이 아닌 행. 자리는 `<파일>:<행 시작 물리 줄>:1`이다.
+      - `key` 칸이 키, `translation` 칸이 번역문, `source` 칸이 PO `msgid`(열이 없으면 판정 8을 건너뛴다 — 기준 원문 revision 검사 9는 한다), `base` 칸이 보조 지문(꼴이 아니거나 비면 없음 — PO와 같다), `state` 칸이 검토 표지다. 나머지 열은 읽지 않는다.
+      - 칸이 머리보다 적으면 없는 칸은 빈 값이다. 많고 넘친 칸에 빈 값이 아닌 것이 있으면 그 행을 거부한다(`the row has more cells than the header row` — 따옴표 밖 쉼표로 열이 밀린 경우).
+    - 판정 차이:
+      - 1: 키 칸이 비면 `the row has no key`.
+      - 2: gettext 복수형이 없다(넘친 칸 거부가 여기다).
+      - 4 대신: `state` 칸이 상태 이름(`translated`·`reviewed`·`needs-review`·`stale`·`unaccepted`·`new`·`rejected`)도 빈 칸도 아니면 거부한다(`text '<키>' has the state '<값>', which is not a text state`). CSV에는 fuzzy가 없다 — 번역문을 고친 것이 확정이다.
+      - 8: 판정 9 뒤에 한다(기준 원문이 지금 원문일 때만 뜻이 있다). 원문 칸과 지금 원문을 같은 줄 끝 정규화(CRLF·CR → LF) 뒤 byte로 비교한다(코드 원문에 CR이 있어도 CSV로 가져올 수 있게). 다르면 `text '<키>' has a source cell that was changed after the export (a spreadsheet may change numbers and dates); export again`이다(Excel이 `1/2`·`00123`을 바꾼 경우도 여기서 막는다).
+      - 12: 번역문이 저장소 번역문과 같고 저장소 항목이 확정·지금 원문 기준·`translated`·`reviewed`가 아니면(내보낼 때 낡음·확인 요청·확정 전), `state` 칸이 `translated`·`reviewed`일 때만 쓴다(번역자가 확정을 적은 것 — 경고 없음). 아니면 "검토 안 됨"이다(손대지 않고 돌려준 것 — LD4).
 
 ### 7.8 번역 미리보기
 
@@ -381,9 +463,9 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 
 **표 계산기(CSV) 부작용.**
 
-- 내보낼 때 `=`·`+`·`-`·`@`로 시작하는 칸은 앞에 `'`를 붙여 수식으로 해석되지 않게 한다. 가져올 때 맨 앞 `'` 하나를 뗀다(Excel이 표시용으로 떼어 저장한 경우도 같은 결과가 되도록, 맨 앞이 `'`가 아니면 그대로 둔다).
-- Excel이 `1/2`를 날짜로, `00123`을 숫자로 바꾸는 일은 CSV로 막을 수 없다. 같이 내보내는 `.xlsx`(모든 칸 텍스트 서식)를 권한다(LZ3에서 결정). CSV에서 원문의 숫자가 다른 형태로 바뀐 흔적은 경고다.
+- 내보낼 때 `=`·`+`·`-`·`@`·탭·CR로 시작하는 칸(앞의 `'`는 건너뛰고 본다)은 앞에 `'`를 붙여 수식으로 해석되지 않게 한다. 가져올 때 `'` 뒤가 그 글자인 칸만 맨 앞 `'` 하나를 뗀다(Excel이 표시용으로 떼어 저장한 경우도 같은 결과 — 규칙은 7.7절 "CSV 쓰기").
+- Excel이 `1/2`를 날짜로, `00123`을 숫자로 바꾸는 일은 CSV로 막을 수 없다(`.xlsx`는 만들지 않는다 — 12장). 원문 칸이 바뀐 행은 가져오기가 거부한다(판정 8 — "export again"). 번역문 칸이 바뀐 것은 항목 검사(숫자·인자)가 잡는 만큼만 막는다.
 - 열 이름으로 읽는다(열 순서가 바뀌어도 된다). 필수 열(`key`·`translation`)이 없으면 파일 전체 거부.
-- 줄바꿈은 CRLF·LF를 받아 LF로 바꾼다. UTF-8 BOM은 있어도 없어도 된다. UTF-8이 아니면(Excel의 ANSI 저장) 파일 전체 거부하고 "save as CSV UTF-8"을 알린다.
+- 줄바꿈은 CRLF·LF·CR을 받아 LF로 바꾼다. UTF-8 BOM은 있어도 없어도 된다. UTF-8이 아니면(Excel의 ANSI 저장) 파일 전체 거부하고 "save it as CSV UTF-8"을 알린다.
 
 **출시 문.** 출시 언어는 쿠킹 전에 `text-check --strict`를 통과해야 한다: 거부 0, `new` 0, `needs-review` 0, 확정 전 0. 경고는 `Waivers.json5`에 키·이유·**그때의 원문 revision과 번역문 해시**와 함께 승인한다. 원문이나 번역문이 바뀌면 승인이 풀린다.

@@ -38,5 +38,5 @@ Result<void> RegisterProductImporters(void* state, AssetImporterTable& table,
 
 } // namespace rocks
 
-// ProductAssetImporters 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절). 시작할 일이 없다.
+// ProductAssetImporters 모듈의 진입점이다(Docs/Design/ModuleLoader 3.2절).
 ROCKS_IMPLEMENT_MODULE(rocks::DefaultModuleImplementation, ProductAssetImporters)

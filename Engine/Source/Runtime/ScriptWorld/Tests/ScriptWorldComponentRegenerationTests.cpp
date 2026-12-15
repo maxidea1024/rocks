@@ -14,6 +14,9 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Movement/ProjectileMovementComponent.generated.h>
+#include <World/Movement/ProjectileMovementComponent.h>
+#include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
 // 소유 component(`let` 선언 subobject)가 있는 Actor의 reload 시험이다(Docs/Design/ScriptRuntime/
@@ -139,6 +142,30 @@ class Watcher : Actor {
 }
 )";
 
+// Grow에서 소유 component를 하나 더한다(두 번째 재생성 — 엔진 부분 Lamp의 VM 참조가 옮는다, 28장
+// 32.70절).
+constexpr StringView ProgramGrowMore = R"(class Counter : ScriptableComponent {
+    var Value: int = 1;
+}
+
+class Rig : Actor {
+    let Gear = Counter();
+    let Spare = Counter();
+    let Lamp = SceneComponent();
+    let Bolt = Counter();
+    var Hits: int = 0;
+    var Seen: int = 0;
+
+    on Tick() {
+        Seen = Gear.Value;
+    }
+}
+
+class Watcher : Actor {
+    var Target: Component?;
+}
+)";
+
 // clang-format off
 #define ROCKS_REGEN_ENTRY(kind, name, id)                                                          \
     "{ \"kind\": \"" kind "\", \"name\": \"Game/Main." name "\", \"id\": \"" id                    \
@@ -163,6 +190,11 @@ constexpr StringView ManifestGrow =
     "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
     ROCKS_REGEN_ENTRY("subobject", "Rig.Spare", "00000000000000000000000000000f16") ","
     ROCKS_REGEN_ENTRY("subobject", "Rig.Lamp", "00000000000000000000000000000f17") "] }";
+constexpr StringView ManifestGrowMore =
+    "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
+    ROCKS_REGEN_ENTRY("subobject", "Rig.Spare", "00000000000000000000000000000f16") ","
+    ROCKS_REGEN_ENTRY("subobject", "Rig.Lamp", "00000000000000000000000000000f17") ","
+    ROCKS_REGEN_ENTRY("subobject", "Rig.Bolt", "00000000000000000000000000000f1a") "] }";
 constexpr StringView ManifestShrink = "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON "] }";
 constexpr StringView ManifestRebase =
     "{ \"schema\": 1, \"entries\": [" ROCKS_REGEN_COMMON ROCKS_REGEN_GEAR ","
@@ -185,6 +217,7 @@ constexpr Guid SpareId{0, 0xf16};
 constexpr Guid LampId{0, 0xf17};
 constexpr Guid LevelId{0, 0xf18};
 constexpr Guid SeenId{0, 0xf19};
+constexpr Guid BoltId{0, 0xf1a};
 // 재생성은 기준(클래스·선언 component 기본값 레코드 — 28장 32.57절 c5b3-D5)과 다른 엔진 필드만
 // 옮긴다(32.50절 c5b-D2): 아래 시험은 Rig label·Gear enabled를 하나씩 바꾼다.
 constexpr uint32 ActorEngineFields = 1;
@@ -195,6 +228,7 @@ enum class Revision : uint32 {
     Grow,
     Shrink,
     Rebase,
+    GrowMore,
     Count
 };
 
@@ -205,7 +239,7 @@ struct Fixture {
     Fixture() noexcept
         : types(allocator), modules(types, allocator), schema(allocator), first(allocator),
           field(allocator), grow(allocator), shrink(allocator), rebase(allocator),
-          session(allocator), reason(allocator) {
+          growMore(allocator), session(allocator), reason(allocator) {
         prepared = Prepare();
     }
 
@@ -241,7 +275,9 @@ struct Fixture {
             shrink.Build(schema.View(), ProgramShrink, "Main.spark", ManifestShrink);
         revisions[static_cast<uint32>(Revision::Rebase)] =
             rebase.Build(schema.View(), ProgramRebase, "Main.spark", ManifestRebase);
-        Compiled* const compilers[] = {&field, &grow, &shrink, &rebase};
+        revisions[static_cast<uint32>(Revision::GrowMore)] =
+            growMore.Build(schema.View(), ProgramGrowMore, "Main.spark", ManifestGrowMore);
+        Compiled* const compilers[] = {&field, &grow, &shrink, &rebase, &growMore};
         if (v1 == nullptr) {
             return FailWith("compile", first.FirstDiagnostic());
         }
@@ -346,6 +382,7 @@ struct Fixture {
     Compiled grow;
     Compiled shrink;
     Compiled rebase;
+    Compiled growMore;
     const sparks::BytecodeModule* v1 = nullptr;
     const sparks::BytecodeModule* revisions[static_cast<uint32>(Revision::Count)] = {};
     ScriptSession session;
@@ -457,6 +494,71 @@ TEST(ScriptWorld_RegenerationAddsOwnedComponent) {
     REQUIRE(fixture.WriteInt(gear, ValueId, 77));
     REQUIRE(fixture.Tick());
     CHECK(fixture.Int(rig, SeenId) == 77);
+}
+
+// 두 번째 재생성: 앞 재생성이 만든 엔진 부분(Lamp)을 가리키는 VM 참조(Watcher Target)가 새 Rig의
+// 새 Lamp로 옮는다. 짝 지은 부분은 셋(Gear·Spare·Lamp)이다(28장 32.70절 c5e3).
+TEST(ScriptWorld_RegenerationMovesEnginePartReferences) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    Scene scene;
+    REQUIRE(Populate(fixture, scene));
+
+    REQUIRE(fixture.Request(Revision::Grow));
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.session.LastReload().error == ErrorCode::None);
+    const ObjectHandle grown = fixture.world->FindActorByEntityId(scene.entity);
+    REQUIRE(!grown.IsNull());
+    const ObjectHandle lamp = fixture.Declared(grown, LampId);
+    REQUIRE(!lamp.IsNull());
+    REQUIRE(fixture.WriteRef(scene.watcher, TargetId, lamp));
+    // native handle도 가리킨다(이동의 갱신 대상 — 32.71절).
+    auto mover = fixture.world->SpawnActor<Actor>();
+    REQUIRE(mover);
+    auto projectile = fixture.world->AddComponent<ProjectileMovementComponent>(mover.Value());
+    REQUIRE(projectile);
+    REQUIRE(fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(), [lamp](ProjectileMovementComponent& movement) noexcept {
+            return movement.SetUpdatedComponent(lamp);
+        }));
+
+    REQUIRE(fixture.Request(Revision::GrowMore));
+    REQUIRE(fixture.Tick());
+    const ScriptSessionReload& result = fixture.session.LastReload();
+    REQUIRE(result.error == ErrorCode::None || FailWith("reload", result.reason));
+    CHECK(result.report.regenerated == 1);
+    CHECK(result.report.regenerationLost == 0);
+    CHECK(result.report.regeneratedParts == 3);
+    CHECK(result.report.regenerationDroppedParts == 0);
+    const ObjectHandle rig = fixture.world->FindActorByEntityId(scene.entity);
+    REQUIRE(!rig.IsNull());
+    CHECK(rig != grown);
+    CHECK(fixture.DeclaredCount(rig) == 4);
+    const ObjectHandle freshLamp = fixture.Declared(rig, LampId);
+    REQUIRE(!freshLamp.IsNull());
+    CHECK(freshLamp != lamp);
+    CHECK(fixture.Ref(scene.watcher, TargetId) == freshLamp);
+    auto updated = fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(),
+        [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
+    CHECK(updated && updated.Value() == freshLamp);
+    auto subscribed =
+        fixture.world->With<SceneComponent>(freshLamp, [](SceneComponent& scene) noexcept {
+            return scene.physicsVolumeChanged.IsBound();
+        });
+    CHECK(subscribed && subscribed.Value());
+    CHECK(fixture.Int(fixture.Declared(rig, GearId), ValueId) == 42);
+    CHECK(fixture.Int(fixture.Declared(rig, BoltId), ValueId) == 1);
+    CHECK(!logs.Contains("were lost"));
+
+    // 다음 Tick 뒤에도 갱신 대상은 새 Lamp다(끝난 대상 해제 경로가 새 대상에 걸리지 않는다).
+    REQUIRE(fixture.Tick());
+    auto kept = fixture.world->With<ProjectileMovementComponent>(
+        projectile.Value(),
+        [](ProjectileMovementComponent& movement) noexcept { return movement.UpdatedComponent(); });
+    CHECK(kept && kept.Value() == freshLamp);
 }
 
 // 소유 component를 지우면 Rig을 새로 만들고 옛 Gear는 짝이 없어 버린다.

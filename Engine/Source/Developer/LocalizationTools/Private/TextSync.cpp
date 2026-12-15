@@ -35,7 +35,6 @@ constexpr StringView SyncTranslatedFromField = TextFileTranslatedFromField;
 constexpr StringView SyncStateField = TextFileStateField;
 constexpr StringView SyncAcceptedField = TextFileAcceptedField;
 constexpr StringView SyncDateField = "date";
-constexpr StringView SyncStateNew = "new";
 constexpr StringView SyncStateNeedsReview = TextCatalogStateNeedsReview;
 constexpr StringView SyncArgNumber = "number";
 constexpr StringView SyncArgText = "text";
@@ -1175,7 +1174,7 @@ private:
                        renamed != nullptr) {
                 renamed->consumed = true;
                 out.value = renamed->value;
-                out.state = HasText(renamed->value) ? SyncStateNeedsReview : SyncStateNew;
+                out.state = HasText(renamed->value) ? SyncStateNeedsReview : TextCatalogStateNew;
                 ++summary.renamed;
             } else if (SyncEntry* revived =
                            FindOld(oldKeys, key.key) != nullptr
@@ -1331,7 +1330,7 @@ private:
             }
 
             const StringView state =
-                !entry.value.IsValid() && entry.state.IsEmpty() ? SyncStateNew : entry.state;
+                !entry.value.IsValid() && entry.state.IsEmpty() ? TextCatalogStateNew : entry.state;
             const TextFieldOverride stateOverride[] = {{SyncStateField, state}};
             if (auto written = WriteTextEntryFields(
                     writer, entry.value, Span<const StringView>(TextLanguageFieldOrder),

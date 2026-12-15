@@ -1,14 +1,16 @@
 #include <AssetRuntime/AssetDuplicateGroup.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Prefab/PrefabInstance.h>
 #include <PrefabEditor/PrefabAssetHooks.h>
 #include <PrefabEditor/PrefabDuplicateRecord.h>
+#include "PrefabLayeredTestScene.h"
 #include "PrefabSessionOneLevelTestScene.h"
 
 // 묶음 복제를 집합으로 끝까지 쓰는 시험이다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절
 // G6·G7·16.39.4절 — PA1f3b3): prefab 사본이 묶음 prefab을 중첩·기준·추가 층으로 두면 집합이 받고,
 // 사본 칸은 묶음 사본 id·사본 원형 키(baseRevision)이며 사본을 놓으면 그 안 값·주소가 묶음 사본
-// 객체에 닿는다. 기록 resolvedRevision은 사본을 연 원형 키다. 레벨 배치는
-// PrefabPlacementDuplicateTests가 맡는다.
+// 객체에 닿는다. 기록 resolvedRevision은 사본을 연 원형 키다. 레벨 배치가 중첩·기준 층을 가리키는
+// 묶음 복제도 본다(그 밖의 레벨 배치는 PrefabPlacementDuplicateTests).
 namespace rocks::prefab_placement_test::group_duplicate_file {
 
 namespace {
@@ -45,10 +47,16 @@ constexpr uint64 GroupHolderId = 5894;
 constexpr const char* GroupHolderPath = "/Game/Prefabs/GroupHolder";
 constexpr uint64 GroupHolderCopyId = 5895;
 constexpr const char* GroupHolderCopyPath = "/Game/Prefabs/GroupHolderCopy";
+constexpr uint64 GroupLevelCopyId = 5896;
+constexpr const char* GroupLevelCopyPath = "/Game/Maps/GroupLevelCopy";
+constexpr uint64 GroupLevelAloneId = 5897;
+constexpr const char* GroupLevelAlonePath = "/Game/Maps/GroupLevelAlone";
 // 원본 안 중첩 배치와 그 안쪽 배치, 사본을 놓을 배치다.
 constexpr Guid GroupSlot{0x47445550ull, 1};
 constexpr Guid GroupInnerSlot{0x47445550ull, 2};
 constexpr Guid GroupPlacedSlot{0x47445550ull, 3};
+// 레벨에 놓는 variant 배치다.
+constexpr Guid GroupLevelVariantSlot{0x47445550ull, 4};
 
 // 묶음 원본 찾기다(세션과 같은 꼴 — 열린 패키지의 대표 객체).
 Result<ObjectHandle> FindGroupDuplicateSource(void* user, AssetId original) noexcept {
@@ -518,6 +526,99 @@ TEST(PrefabAsset_GroupDuplicateStaleBase) {
     REQUIRE(copy != nullptr && copy->nested.Size() == 1);
     CHECK(copy->nested[0].prefab.asset == FixedId(GroupLeafCopyId));
     CHECK(copy->nested[0].baseRevision == stale);
+}
+
+// 레벨 배치 주소가 중첩·기준 층을 가리키는 묶음 복제(16.39.2절 G9 PA1f3c1 리뷰 — 배치 hook의 prefab
+// 찾기는 레벨 Hard 의존에서 닿는 Hard 닫힘): Leaf를 중첩한 Holder H와 Leaf의 variant V를 레벨에
+// 놓고, H 배치 집합에 중첩 Leaf 노드 값(leafB → leafC — 주소 경로 [GroupSlot])을, V 배치 집합에
+// 값(leafB → leafA — 경로 없음, 기준 Leaf 노드)을 둔다. 레벨만 묶음으로 복사해도 성공하고, 레벨·H·
+// V·Leaf를 한 묶음으로 복사해 사본 레벨을 열면 두 값이 Leaf 사본 층 객체에 닿는다(배치 실패·걷기
+// Warning 없음).
+TEST(PrefabAsset_GroupDuplicateLevelNested) {
+    SaveScene save("prefab-group-duplicate-level-nested");
+    REQUIRE(save.ready);
+    OneLevelOuter nodes;
+    REQUIRE(OneLevelAuthorLeaf(save, nodes));
+    REQUIRE(AuthorGroupHolder(save, GroupHolderId, GroupHolderPath, OneLevelLeafId, GroupSlot));
+    World& world = *save.side.world;
+    REQUIRE(save.NewPrefab(GroupVariantId, GroupVariantPath));
+    {
+        auto edit = PlaceVariantEdit(save, OneLevelLeafId, GroupVariantId);
+        REQUIRE(edit);
+        REQUIRE(save.Save(VariantInput(save, edit.Value()), GroupVariantId));
+        REQUIRE(OneLevelDestroyInstance(save, edit.Value()));
+    }
+
+    // 레벨에 H·V를 놓고 배치 집합 값을 둔다.
+    {
+        auto holder = save.Place(GroupPlacedSlot, GroupHolderId, At(0.0, FirstX, 0.0));
+        auto variant = save.Place(GroupLevelVariantSlot, GroupVariantId, At(0.0, 0.0, FirstX));
+        REQUIRE(holder && variant);
+        const Guid slot[] = {GroupSlot};
+        const ObjectHandle holderB =
+            SessionLevelNodeAt(*save.side.prefabs, holder.Value(), slot, nodes.leafB);
+        const ObjectHandle holderC =
+            SessionLevelNodeAt(*save.side.prefabs, holder.Value(), slot, nodes.leafC);
+        auto variantA = FindPrefabNode(*save.side.prefabs, variant.Value(), nodes.leafA);
+        auto variantB = FindPrefabNode(*save.side.prefabs, variant.Value(), nodes.leafB);
+        REQUIRE(!holderB.IsNull() && !holderC.IsNull() && variantA && variantB);
+        REQUIRE(SetSoftEntity(world, holderB, EntityOf(world, holderC)));
+        REQUIRE(SetSoftEntity(world, variantB.Value(), EntityOf(world, variantA.Value())));
+        REQUIRE(save.side.Save());
+    }
+
+    Allocator& allocator = save.scene.env.allocator;
+    EditorPackageSet& set = *save.scene.set;
+    REQUIRE(set.Open(FixedId(LevelId)));
+    REQUIRE(set.Open(FixedId(GroupHolderId)));
+    REQUIRE(set.Open(FixedId(GroupVariantId)));
+    REQUIRE(set.Open(FixedId(OneLevelLeafId)));
+    const ObjectAccessContext access = set.Access();
+    layered_test::LogCount walkWarnings("PrefabPlacementRemapNoPrefab");
+    REQUIRE(walkWarnings.started);
+    {
+        const PackageAssetRemap alone[] = {{FixedId(LevelId), FixedId(GroupLevelAloneId)}};
+        AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, alone,
+                                  &FindGroupDuplicateSource, &set, &ReadGroupDuplicateBulk);
+        REQUIRE(CopyInGroup(save, group, alone, LevelId, GroupLevelAloneId, GroupLevelAlonePath));
+    }
+
+    PackageAssetRemap table[] = {{FixedId(LevelId), FixedId(GroupLevelCopyId)},
+                                 {FixedId(GroupHolderId), FixedId(GroupHolderCopyId)},
+                                 {FixedId(GroupVariantId), FixedId(GroupVariantCopyId)},
+                                 {FixedId(OneLevelLeafId), FixedId(GroupLeafCopyId)}};
+    SortGroupTable(table);
+    AssetDuplicateGroup group(allocator, set.Registry(), access, save.scene.hooks, table,
+                              &FindGroupDuplicateSource, &set, &ReadGroupDuplicateBulk);
+    REQUIRE(CopyInGroup(save, group, table, LevelId, GroupLevelCopyId, GroupLevelCopyPath));
+    REQUIRE(CopyInGroup(save, group, table, GroupHolderId, GroupHolderCopyId, GroupHolderCopyPath));
+    REQUIRE(
+        CopyInGroup(save, group, table, GroupVariantId, GroupVariantCopyId, GroupVariantCopyPath));
+    REQUIRE(CopyInGroup(save, group, table, OneLevelLeafId, GroupLeafCopyId, GroupLeafCopyPath));
+    CHECK(walkWarnings.Count() == 0);
+    const PrefabDuplicateRecord* leaf = GroupRecordOf(group, OneLevelLeafId);
+    REQUIRE(leaf != nullptr);
+    const Guid mappedA = GroupMapNode(*leaf, nodes.leafA);
+    const Guid mappedB = GroupMapNode(*leaf, nodes.leafB);
+    const Guid mappedC = GroupMapNode(*leaf, nodes.leafC);
+    REQUIRE(mappedA != Guid{} && mappedB != Guid{} && mappedC != Guid{});
+
+    auto copy = OpenLevel(allocator, set, world, FixedId(GroupLevelCopyId));
+    REQUIRE(copy);
+    CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0);
+    const Guid copyValue = FixedId(GroupLevelCopyId).value;
+    const PrefabInstanceId holderCopy = save.side.prefabs->FindInstanceByGuid(
+        DeriveGuid(World::DuplicatedPlacementDomain, copyValue, GroupPlacedSlot));
+    const PrefabInstanceId variantCopy = save.side.prefabs->FindInstanceByGuid(
+        DeriveGuid(World::DuplicatedPlacementDomain, copyValue, GroupLevelVariantSlot));
+    const Guid slot[] = {GroupSlot};
+    const ObjectHandle holderB = SessionLevelNodeAt(*save.side.prefabs, holderCopy, slot, mappedB);
+    const ObjectHandle holderC = SessionLevelNodeAt(*save.side.prefabs, holderCopy, slot, mappedC);
+    auto variantA = FindPrefabNode(*save.side.prefabs, variantCopy, mappedA);
+    auto variantB = FindPrefabNode(*save.side.prefabs, variantCopy, mappedB);
+    REQUIRE(!holderB.IsNull() && !holderC.IsNull() && variantA && variantB);
+    CHECK(SoftEntityOf(world, holderB) == EntityOf(world, holderC));
+    CHECK(SoftEntityOf(world, variantB.Value()) == EntityOf(world, variantA.Value()));
 }
 
 } // namespace rocks::prefab_placement_test::group_duplicate_file
