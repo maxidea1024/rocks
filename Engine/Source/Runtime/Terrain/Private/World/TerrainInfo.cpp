@@ -114,4 +114,21 @@ void TerrainInfo::RecomputeBounds() noexcept {
     });
 }
 
+void TerrainInfo::ComponentsChanged() noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+    DiscardHeightQuery();
+#endif
+}
+
+#if ROCKS_WITH_EDITOR_DATA
+void TerrainInfo::DiscardHeightQuery() noexcept {
+    // 질의 객체가 사본 배열을 빌리므로 먼저 버린다.
+    heightQuery_ = NullOpt;
+    queryComponents_.Clear();
+    queryIndices_.Clear();
+    queryHeights_.Clear();
+    queryHoles_.Clear();
+}
+#endif
+
 } // namespace rocks

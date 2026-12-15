@@ -203,7 +203,23 @@ Result<void> TerrainComponent::SetEditData(TerrainComponentEditData&& data) noex
     }
 
     editData_ = Move(made.Value());
+    NotifyEditDataReplaced();
     return Result<void>::Success();
+}
+
+void TerrainComponent::ResetEditData() noexcept {
+    editData_.Reset();
+    NotifyEditDataReplaced();
+}
+
+void TerrainComponent::NotifyEditDataReplaced() noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    if (auto* subsystem = GetWorld().GetSubsystem<TerrainWorldSubsystem>()) {
+        subsystem->ComponentEditDataReplaced(*this);
+    }
 }
 #endif
 
