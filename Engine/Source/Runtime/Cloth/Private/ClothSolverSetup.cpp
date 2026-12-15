@@ -62,7 +62,8 @@ Result<void> BuildSimTriangles(const ClothSimMesh& mesh, Array<uint32>& out) noe
 }
 
 void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolverFrame& frame,
-             Span<Vec3> positions, Span<Vec3> normals) noexcept {
+             const Transform3f& componentToSolver, Span<Vec3> positions,
+             Span<Vec3> normals) noexcept {
     for (usize vertex = 0; vertex < positions.Size(); ++vertex) {
         const ClothVertexBones& bones = mesh.boneData[vertex];
         const Vec3& referencePosition = mesh.positions[vertex];
@@ -82,9 +83,8 @@ void SkinLod(const ClothingData& data, const ClothSimMesh& mesh, const ClothSolv
             normal += boneMatrix.TransformVector(referenceNormal) * weight;
         }
 
-        positions[vertex] = frame.componentToSolver.TransformPoint(position);
-        normals[vertex] =
-            cloth_math::GetSafeNormal(frame.componentToSolver.TransformVector(normal));
+        positions[vertex] = componentToSolver.TransformPoint(position);
+        normals[vertex] = cloth_math::GetSafeNormal(componentToSolver.TransformVector(normal));
     }
 }
 

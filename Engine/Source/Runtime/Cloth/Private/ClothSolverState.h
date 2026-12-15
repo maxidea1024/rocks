@@ -37,6 +37,10 @@ struct ClothSolverState {
     Array<Vec3> normals;
     // 더한 순서의 천이다.
     Array<ClothSolverCloth> cloths;
+    // solver 공간의 월드 원점 L·길이 배율 s다(9.8.1절). 천이 하나라도 있을 때만 뜻이 있다(첫
+    // AddCloth가 정한다).
+    Vec3d solverOrigin{0.0, 0.0, 0.0};
+    double solverScale = 1.0;
     // 마지막으로 진행한 Step의 반복·substep 수다(진행하지 않았으면 0).
     uint32 lastIterationCount = 0;
     uint32 lastSubstepCount = 0;

@@ -59,6 +59,18 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
         return Result<uint32>::Failure(bones.Error());
     }
 
+    // 9.8.2절: solver 공간 값을 검사하고, 천이 있으면 같은 원점·배율이어야 한다(CXD24).
+    if (!cloth_solver::ValidComponentToWorld(frame) || !cloth_solver::ValidSolverSpace(frame) ||
+        !cloth_solver::ValidReferenceBone(data, frame)) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (state_ && state_->cloths.Size() != 0 &&
+        (!(frame.solverOrigin == state_->solverOrigin) ||
+         frame.solverScale != state_->solverScale)) {
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!state_) {
         auto created = UniquePtr<ClothSolverState>::TryMake(*allocator_, *allocator_);
         if (!created) {
@@ -149,6 +161,9 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
         return Result<uint32>::Failure(grown.Error());
     }
 
+    // 첫 천이면 frame 값이 solver 공간이 되고, 아니면 저장값과 같다(위에서 보았다).
+    const Transform3f componentToSolver = cloth_solver::ComponentToSolver(
+        frame.componentToWorld, frame.solverOrigin, frame.solverScale);
     // 입자는 LOD 역순으로 더한다(UE FClothingSimulationCloth::Add — 9.2.4절 1).
     usize offset = base;
     for (usize index = cloth.lods.Size(); index > 0; --index) {
@@ -160,7 +175,7 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
             continue;
         }
 
-        cloth_solver::SkinLod(data, mesh, frame,
+        cloth_solver::SkinLod(data, mesh, frame, componentToSolver,
                               Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
                               Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
         cloth_solver::ResetStartPose(state, lod);
@@ -189,6 +204,9 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
         ShrinkClothArrays(vectorArrays, scalarArrays, base);
         return Result<uint32>::Failure(pushed.Error());
     }
+
+    state.solverOrigin = frame.solverOrigin;
+    state.solverScale = frame.solverScale;
 
     return Result<uint32>::Success(clothIndex);
 }
@@ -219,13 +237,36 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 9.8.2절: delta 0 Step은 solver 원점·배율을 읽지 않는다(UE는 진행하지 않는 프레임에 지역
+    // 공간을 바꾸지 않는다).
+    if (!cloth_solver::ValidComponentToWorld(frame) ||
+        (delta > 0.0f && !cloth_solver::ValidSolverSpace(frame))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!state_) {
         return Result<void>::Success();
     }
 
     ClothSolverState& state = *state_;
-    // 활성 천만 skin하므로 활성 천의 본만 본다(9.2.8절).
+    // CXD24: 배율은 solver 수명 동안 상수이고(UE도 같다), 입자를 옮기는 CX4 전에는 진행하는 Step의
+    // 원점도 바뀌면 안 된다.
+    if (delta > 0.0f && state.cloths.Size() != 0) {
+        if (frame.solverScale != state.solverScale) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!(frame.solverOrigin == state.solverOrigin)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    // 활성 천만 skin하므로 활성 천의 본만 본다(9.2.8절). 기준 공간은 모든 천에서 잡는다(9.8.3절).
     for (const ClothSolverCloth& cloth : state.cloths) {
+        if (!cloth_solver::ValidReferenceBone(*cloth.data, frame)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         if (cloth.activeLod == ClothNoLod) {
             continue;
         }
@@ -235,12 +276,29 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         }
     }
 
+    // 9.8.3절 Update 자리: delta > 0이거나 어느 천이든 LOD가 바뀐 Step이다(UE Update(0)도 모든 천을
+    // 갱신한다). 그 밖의 Step은 상태를 바꾸지 않는다(UE Simulate_AnyThread 조기 반환).
+    bool updateSite = delta > 0.0f;
+    for (const ClothSolverCloth& cloth : state.cloths) {
+        updateSite = updateSite || cloth.activeLod != cloth.steppedLod;
+    }
+
+    state.lastIterationCount = 0;
+    state.lastSubstepCount = 0;
+    if (!updateSite) {
+        return Result<void>::Success();
+    }
+
     // 지난 skin 값을 보관한다(UE는 solver 배열 전체를 맞바꾼다 — 9.2.5절 1).
     SwapClothArrays(state.oldAnimPositions, state.animPositions);
     SwapClothArrays(state.oldAnimNormals, state.animNormals);
 
+    const Transform3f componentToSolver = cloth_solver::ComponentToSolver(
+        frame.componentToWorld, state.solverOrigin, state.solverScale);
     for (ClothSolverCloth& cloth : state.cloths) {
-        cloth_solver::UpdateClothScales(cloth, frame);
+        cloth_solver::UpdateClothScales(cloth, frame, delta > 0.0f);
+        cloth_solver::CaptureReferenceSpace(cloth, frame);
+
         if (cloth.activeLod == ClothNoLod) {
             cloth.steppedLod = ClothNoLod;
             continue;
@@ -249,6 +307,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         const usize lodIndex = static_cast<usize>(cloth.activeLod);
         const ClothSolverLod& lod = cloth.lods[lodIndex];
         cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,
+                              componentToSolver,
                               Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
                               Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
         // LOD가 바뀌면(없음 → L 포함) 이번 skin으로 reset한다. reset이 oldAnim도 이번 skin으로
@@ -261,8 +320,6 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         cloth.gravity = cloth_solver::ClothGravity(cloth.data->config, frame);
     }
 
-    state.lastIterationCount = 0;
-    state.lastSubstepCount = 0;
     if (delta > 0.0f && state.cloths.Size() != 0) {
         for (const ClothSolverCloth& cloth : state.cloths) {
             if (cloth.activeLod != ClothNoLod) {

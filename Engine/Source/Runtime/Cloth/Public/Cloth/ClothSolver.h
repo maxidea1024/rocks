@@ -8,6 +8,8 @@
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothResultInput.h>
+#include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolverFrame.h>
 
 // 천 PBD solver다(Docs/Design/ClothSimulation 3장·9장 — UE 5.8 Chaos cloth legacy
@@ -22,6 +24,8 @@
 //   frame.deltaTime = 1.0f / 60.0f;
 //   if (auto stepped = solver.Step(frame); !stepped) { ... }
 //   Span<const Vec3> positions = solver.Positions(cloth.Value());  // solver 공간
+//   ClothSimResult result(allocator);
+//   auto written = solver.GetResult(cloth.Value(), resultInput, result);  // 출력 공간
 //
 // 수명: 더한 ClothingData는 solver보다 오래 살아야 한다(sim 메시·map을 가리킨다).
 // 스레드: 한 solver는 한 스레드에서 쓴다.
@@ -43,7 +47,11 @@ public:
     // 질량·고정 입자, 법선. 활성 LOD는 없음(ClothNoLod)으로 시작한다. 천 번호(더한 순서)를
     // 돌려준다. data는 쿠킹·로드 검증을 지난 값이어야 한다.
     //
-    // 오류: 천 LOD가 없거나 frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호면
+    // 첫 천이면 frame의 solver 원점·배율이 solver 공간이 된다(9.8.2절).
+    //
+    // 오류: 천 LOD가 없거나, frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호이거나,
+    // componentToWorld·solverOrigin·solverScale이 잘못됐거나(IsValid 아님·비유한, 배율 ≤ 1e-8f),
+    // boneTransforms 안의 기준 본이 IsValid가 아니거나, 천이 있는 solver와 원점·배율이 다르면
     // InvalidArgument, 할당 실패 OutOfMemory(실패하면 solver는 더하기 전 그대로다).
     Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
 
@@ -53,11 +61,29 @@ public:
     // 오류: 천 번호가 범위 밖이거나 lod가 ClothNoLod도 천 LOD 범위도 아니면 InvalidArgument.
     Result<void> SetActiveLod(uint32 cloth, int32 lod) noexcept;
 
-    // 한 번 진행한다(9.2.5절). deltaTime 0이면 입자는 그대로이고 법선만 다시 계산한다.
+    // 한 번 진행한다(9.2.5절). deltaTime 0이면 입자는 그대로다. delta 0이고 어느 천의 활성 LOD도
+    // 바뀌지 않았으면 검사만 하고 상태를 바꾸지 않는다(UE 진행하지 않는 프레임 — 9.8.3절). 활성
+    // LOD를 바꾼 뒤 진행하지 않는 프레임에도 결과를 꺼내려면 delta 0 Step을 부른다(UE Update(0)).
     //
-    // 오류: deltaTime이 음수·비유한이거나 boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
-    // 길지 않으면 InvalidArgument(아무것도 바꾸지 않는다).
+    // delta 0 Step은 frame의 solver 원점·배율을 읽지 않는다.
+    //
+    // 오류: deltaTime이 음수·비유한이거나, boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
+    // 길지 않거나, componentToWorld나 boneTransforms 안의 기준 본이 IsValid가 아니거나, delta >
+    // 0인데 solverOrigin·solverScale이 잘못됐거나 천이 있는 solver와 배율이 다르면(배율은 solver
+    // 수명 동안 상수) InvalidArgument. delta > 0인데 천이 있는 solver와 원점이 다르면
+    // Unsupported(입자를 옮기는 CX4 전까지 — CXD24). 오류면 아무것도 바꾸지 않는다.
     Result<void> Step(const ClothSolverFrame& frame) noexcept;
+
+    // 천 하나의 출력 공간 결과를 out에 쓴다(9.8.4절 — UE AppendSimulationData). 위치는 시뮬레이션
+    // 때의 기준 본 공간이고 법선은 뒤집혀 있다(mirrored면 한 번 더). 진행한 LOD가 없으면 out을
+    // 비우고 거짓이다.
+    //
+    // 오류: 활성 LOD를 바꾸고 아직 Step하지 않았으면 NotReady(delta 0 Step을 먼저 부른다). 천
+    // 번호가 범위 밖이거나, 기준 본·leader map 번호가 input 범위 밖이거나(CXD25),
+    // input.componentToWorld· 기준 본 transform이 IsValid가 아니면 InvalidArgument, 할당 실패
+    // OutOfMemory. 오류면 out은 비어 있다.
+    Result<bool> GetResult(uint32 cloth, const ClothResultInput& input,
+                           ClothSimResult& out) const noexcept;
 
     // 천 수다.
     uint32 ClothCount() const noexcept;
