@@ -55,9 +55,11 @@ bool IsDrawableDistanceField(const PaintDistanceField& field) noexcept {
         return false;
     }
 
+    // bias가 0 이하면 거리장 끝 0 texel까지 칠해져 글리프 사각형이 드러난다(바깥 spread가
+    // 외곽선보다 좁음 — UE는 외곽선 두께로 spread를 넓혀 이 값이 나오지 않는다).
     return math::IsFinite(field.pixelSpread) && field.pixelSpread > 0 &&
-           math::IsFinite(field.emSpread) && field.emSpread > 0 && math::IsFinite(field.bias) &&
-           math::IsFinite(field.emSize) && field.emSize > 0;
+           math::IsFinite(field.emSpread) && field.emSpread > 0 && field.bias > 0 &&
+           field.bias < 1 && math::IsFinite(field.emSize) && field.emSize > 0;
 }
 
 // 거리장 외곽선 pass의 값이다(UE ElementBatcher 3441–3461·3530–3532행). 외곽선 두께를 em으로
@@ -311,6 +313,15 @@ Result<void> PaintList::PushClip(const Geometry& geometry, ClipOptions options) 
 }
 
 Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZone) noexcept {
+    // 거리장 상자는 텍스처를 읽는 보통 사각형이어야 한다(둥근 상자·선·머티리얼이 그리기 종류
+    // 우선순위에서 거리장을 조용히 이기지 않게 — 49.2절 UO1a 리뷰 반영).
+    if (box.distanceField.mode != PaintDistanceFieldMode::None &&
+        (!IsDrawableDistanceField(box.distanceField) || box.resource.IsNull() ||
+         box.kind != PaintBoxKind::Box || box.roundedBox || !box.material.IsNull() ||
+         box.operation != PaintOperation::Draw)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     PaintBox clipped = box;
     clipped.clipZoneFirst = 0;
     clipped.clipZoneCount = 0;
@@ -480,6 +491,18 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
         const bool distanceField = glyph.distanceField.mode != PaintDistanceFieldMode::None;
         if (distanceField && glyph.size.x > 0 && glyph.size.y > 0 &&
             (glyph.resource.IsNull() || !glyph.uv.IsValid())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 외곽선이 거리장 바깥 spread보다 두꺼우면 그릴 수 없다(계약 위반 — 외곽선이 든 키로
+        // 만든 거리장이어야 한다, 49.2절 UO1a 리뷰 반영).
+        if (distanceField && glyph.size.x > 0 && glyph.size.y > 0 && outline.size > 0 &&
+            !IsDrawableDistanceField(
+                DistanceFieldOutline(glyph.distanceField, geometry.render, outline))) {
+            Log::Error(LogUiPaintList,
+                       "A distance field glyph outline of {Size} units is wider than the field's "
+                       "outer spread; the glyph must come from a field made with that outline",
+                       outline.size);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

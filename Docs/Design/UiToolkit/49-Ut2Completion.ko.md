@@ -1,6 +1,6 @@
 ## 49. UT2 판정과 마무리: 거리장 글자·텍스트 장면·GPU 픽셀 비교(UO)
 
-- 상태: 개정 5(2026-12-15 — UO1a 구현 반영: `PaintDistanceField`에 emSize(외곽선 em 계산), 외곽선 bias·모드는 `TryAddGlyphOutlineRun`이, 셰이더 상수 xy는 페이지 크기로 셰이더가 나눔, 셰이더 파일은 `UiDistanceFieldText.rsf`). 개정 4(2026-12-15 — UO1 구현 규칙: UO1a 그리기 경로(`PaintDistanceField`를 글리프·상자·명령에, 명령 단위 상수, `UiDistanceFieldText.rsf`)와 UO1b 글자 쪽(CVar·face 설정·모드 선택·생성 일정)으로 나눔). 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
+- 상태: 개정 6(2026-12-15 — UO1a 리뷰 반영: bias는 (0, 1) 안이어야 그린다(외곽선이 거리장 바깥 spread를 넘으면 InvalidArgument — UE는 외곽선 두께로 spread를 넓힌다), `RecordBox`가 거리장 상자를 검사, batch는 셰이더가 쓰는 값만 비교. UO1b를 b1 설정·모드 선택, b2 기록 때 resolve(UE처럼 그리는 배율·외곽선으로 spread), b3 기울임, b4 생성 일정·갤러리로 나눔). 개정 5(2026-12-15 — UO1a 구현 반영: `PaintDistanceField`에 emSize(외곽선 em 계산), 외곽선 bias·모드는 `TryAddGlyphOutlineRun`이, 셰이더 상수 xy는 페이지 크기로 셰이더가 나눔, 셰이더 파일은 `UiDistanceFieldText.rsf`). 개정 4(2026-12-15 — UO1 구현 규칙: UO1a 그리기 경로(`PaintDistanceField`를 글리프·상자·명령에, 명령 단위 상수, `UiDistanceFieldText.rsf`)와 UO1b 글자 쪽(CVar·face 설정·모드 선택·생성 일정)으로 나눔). 개정 3(2026-12-15 — 재리뷰 반영: IME 후보 경계 세로는 시작 줄 위~끝 줄 아래(UE 식은 한 줄 위로 어긋남 — 20.12절 의도한 차이), 게임 스타일 글꼴은 typeface 이름만 대조하고 파일 구성은 FT7로). 개정 2(2026-12-15 — 설계 리뷰 반영: 줄바꿈은 문맥 culture로 구하고 바뀌면 다시 나눔(UE는 OS 기본 culture를 한 번 — 20.12절 의도한 차이), IME 후보 경계는 UE 규칙(여러 줄이면 글 영역 전체 폭), 거리장 그리기 종류는 내용 종류·거리장 표시·외곽선 모서리로(UE `ElementBatcher`), 픽셀 비교 전 명시 gate, UV8 글꼴 구성 대조를 빈자리로, 거리장을 만들 수 없는 글리프는 비트맵(의도한 차이), clip 누수는 장면 마스크로, OpenGL·lane 두 방식 비교, 조합 밑줄 조건, 거리장 켜기 CVar). 개정 1(2026-12-15 — 48장 UC1–UC3로 UT1이 끝난 뒤 9장 UT2 완료 조건(UV5, UV6 픽셀 비교, UV8 핵심·게임 스타일, 한국어 IME 조합)과 범위(PW1–PW7, TextLayout, UiRender, SVG, 기본 스타일)를 지금 코드·시험과 맞춰 본 판정과 빈자리의 설계). 설계만 있다.
 - 근거: 9장 UT2 행, 8장 UV5·UV6·UV8, 7.2절 PW1–PW7, [글꼴 설계](../Font/06-TextLayoutCore.ko.md) 6.5절 래스터·[10장](../Font/10-Stages.ko.md) FT6·FV15. UE 기준은 5.8(`C:\github\UnrealEngine`, 읽기만)이다.
 
 ### 49.1 판정(2026-12-15)
@@ -43,7 +43,48 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 - **생성 일정.** 자리표시 글리프는 바로 그리고, 생성 작업은 Task에서 `RunPendingDistanceFields(예산)`로 돈다. 바뀐 텍스처는 다음 `GlyphCacheTextures::Upload`가 올리고 텍스트 요소는 다시 그린다(무효화 — 자리표시와 metric이 같아 배치는 바뀌지 않는다).
 - **구현 규칙(UO1).** 둘로 나눈다.
   - **UO1a 그리기 경로.** UiCore `PaintDistanceField { mode(None·Sdf·Msdf), multichannel, pixelSpread, emSpread, bias, emSize }`를 `PaintGlyph`·`PaintBox`·`DrawCommand`에 둔다. 값은 글자 쪽이 `CachedGlyph`(em 안·바깥 spread, 거리장 ppem)에서 채운다: emSpread = 안 + 바깥, pixelSpread = emSpread × ppem, bias = 바깥 ÷ emSpread(채움), emSize = 로컬 단위 em 크기(배율 1 ppem). 외곽선은 `TryAddGlyphOutlineRun`이 같은 사각형·페이지에 bias를 외곽선 em ÷ emSpread만큼 낮춰 기록한다 — 외곽선 em = 외곽선 두께 ÷ emSize이고, 축 정렬 등배율 변환이면 두께를 그 배율 화소로 반올림한다(UE `RoundToFloat(OutlineSize × FontScale) ÷ TargetPpem`, 3447–3461행). 외곽선 모드는 MTSDF이고 mitered가 아니면 `Sdf`(실제 거리 채널), 아니면 채움과 같다(3530–3532행). 값 검사(유한, spread·emSize > 0, 모드 범위, `Msdf`면 multichannel)는 두 run이 하고 어긋나면 InvalidArgument다. `multichannel`은 텍스처 내용이 MTSDF인지다(단일 채널 거리장은 Alpha 페이지 R8, MTSDF는 linear RGBA8 — `GlyphCacheTextures`가 이미 그렇게 만든다). `TryAddGlyphRun`은 거리장 글리프를 화소에 맞추지 않고 다시 래스터하지도 않는다(크기와 무관). `DrawBatch`는 거리장 값이 같은 명령끼리만 묶는다(UE 3504행 batch 나눔과 같다 — 둥근 상자처럼 명령 단위 상수). UiRender는 `UiDistanceFieldText.rsf`의 `UiSdfTextPixel`·`UiMsdfTextPixel`을 고르고(텍스처 읽기 방식이 아니라 명령의 거리장 모드로 — 단일 채널 거리장은 비트맵과 같은 R8 페이지다) 상수 `UiDistanceFieldConstants`를 (0.5 × pixelSpread, 0.5 × pixelSpread, bias, emSpread)와 채널 선택(multichannel이면 1 — UE `ShaderParams2.x`)으로 채운다(UE 3586–3599행). UE는 xy에 페이지 크기 역수를 CPU에서 곱하지만 렌더러는 페이지 크기를 모르므로 셰이더가 `GetDimensions`로 나눈다(같은 값). 시험은 batch 나눔·상수 계산·셰이더 등록·거리장 글리프 화소 맞춤·다시 래스터 없음·외곽선 bias와 모드·값 검사다.
-  - **UO1b 글자 쪽.** `ui.font.distance_field_enable`·`ui.font.distance_field_mode`·`ui.font.distance_field_level` CVar(UiWindowHost — 글자 경로가 있는 모듈), 조합 글꼴 항목의 거리장 설정(글꼴 설계 4장 `FontDistanceFieldSettings` 모양 — FT3 Font 자산이 오면 그쪽이 채운다), `FontText`의 모드 선택과 `GlyphKey` 채우기·`PaintDistanceField` 계산·기울임 shear, 생성 작업 일정과 교체 뒤 다시 그리기, 갤러리 견본.
+  - **UO1a 리뷰 반영.**
+    - bias는 0보다 크고 1보다 작아야 그릴 수 있다. 채움 bias = 바깥 ÷ (안 + 바깥)은 늘 그 안이다. 외곽선 bias가 0 이하이면 거리장 바깥 spread가 외곽선보다 좁은 것이다. 그러면 페이지 끝 0 texel이 반투명·불투명 사각형이 된다. UE는 외곽선 두께로 바깥 spread를 넓혀 이런 값이 나오지 않는다(`FontCache.cpp` 1348–1349·1406–1416행). 그래서 계약 위반으로 InvalidArgument를 내고 원인을 Error 로그로 남긴다. 정상 경로에서는 UO1b2가 외곽선 글리프를 외곽선이 든 키로 resolve하므로 이 값이 나오지 않는다.
+    - 공개 `TryAddBox`로 들어온 거리장 상자도 `RecordBox`가 같은 값 검사를 한다. resource가 있어야 하고, 보통 사각형 그리기(`PaintBoxKind::Box`, 둥근 상자·머티리얼 아님)여야 한다. 어긋나면 InvalidArgument다. 둥근 상자나 선이 그리기 종류 우선순위에서 거리장을 조용히 이기지 않게 하려는 것이다.
+    - `DrawBatch`는 셰이더가 쓰는 값(모드·multichannel·pixelSpread·emSpread·bias)만 비교해 묶는다(UE 3504행은 EmSpread·PixelSpread·Bias). `emSize`는 기록 쪽 외곽선 계산용이라 비교하지 않는다. `CacheRoot` 자리 갱신은 struct 전체를 비교한다.
+    - 시험을 더한다. 거리장 그리기 종류는 기록 장치에서 거리장 상수(48 byte)가 묶이는지로 단언한다(R8 Mask 페이지 + `Sdf` 명령 → SdfText). CacheRoot는 거리장 값만 바뀐 상자를 자리 갱신하지 않는다. 값 검사 음성 시험에 pixelSpread 0·음수, emSpread·emSize inf, bias 0·1, 두꺼운 외곽선을 넣는다. 셰이더 계산은 UO3 픽셀 비교와 UO1b4 갤러리 스냅샷이 본다.
+  - **UO1b 글자 쪽.** 넷으로 나눈다.
+    - **UO1b1 설정·모드 선택.**
+      - TextLayout `FontDistanceFieldSettings`(글꼴 설계 4.2절 모양: enabled, sdfPpem·msdfPpem {low, medium, high}, overrideModes·modeOverride)를 `FontFaceDesc::distanceField`에 둔다. FT3 Font 자산이 오면 FontFace 자산이 채운다.
+      - `ResolvedCompositeFont::DistanceFieldSettings(face)`는 그 face를 연 entry의 설정을 준다. 이 글꼴이 연 face가 아니면 null이다.
+      - CVar는 UiWindowHost `RegisterUiFontSettings`가 등록한다. 이름·기본값은 UE와 같다.
+        - `ui.font.distance_field_enable`: bool, 기본 true(UE `UI.SlateSDFText.Enable`).
+        - `ui.font.distance_field_mode`: `FontRasterMode` enum, 기본 Bitmap(UE `UI.SlateSDFText.RasterizationMode`).
+        - `ui.font.distance_field_level`: int32 1–3, 기본 2(UE `UI.SlateSDFText.ResolutionLevel`).
+      - CVar 값은 `ReadUiFontRasterPolicy()`가 `FontRasterPolicy`로 읽는다. 호스트는 그 값을 `FontText::SetRasterPolicy`로 넘긴다. FontText는 CVar 문맥에 묶이지 않으므로 시험은 정책 값을 직접 준다.
+      - face 모드는 UE `UFontFace::UpdateDeviceRasterizationSettings`(`FontFace.cpp` 384–425행)와 같은 규칙이다.
+        - Bitmap이 되는 경우: face 설정이 꺼짐, 켜기 CVar가 꺼짐, 모드 CVar가 Bitmap.
+        - 그 밖에는 모드 CVar 값이고, overrideModes면 modeOverride 표를 거친다.
+        - ppem은 최종 모드가 Msdf면 msdfPpem, 아니면 sdfPpem에서 level로 고른다(1 이하 low, 3 이상 high, 나머지 medium).
+      - 정책이 바뀌면 `ShapingGeneration`이 올라 레이블이 다시 셰이핑한다. 켜기가 바뀌면 cache flush를 요청한다(UE `OnSlateSdfTextEnablementChanged`).
+      - 프로젝트 설정 `ui.font.distance_field_rasterization`(UE `bEnableDistanceFieldFontRasterization`)은 쿠킹 geometry와 함께 FT3이 더한다. 그 전에는 face 설정과 CVar 둘로 정한다.
+    - **UO1b2 거리장 글리프 기록.**
+      - FontText는 셰이핑 때 face 모드로 `GlyphKey::mode`·`distanceFieldPpem`을 채운다(배율 1, 외곽선 없음).
+      - cache가 거리장 글리프를 주면 `PaintGlyph`를 다음처럼 채운다.
+        - 사각형: quad bearing·크기(가장자리 반 화소를 뺀 값).
+        - uv: 칸 안쪽 반 texel(UE `StartU + 0.5`·`USize − 1`).
+        - `distanceField`: 모드는 Msdf면 `Msdf`, 아니면 `Sdf`. multichannel = 내용이 DistanceField. emSpread = 안 + 바깥, pixelSpread = emSpread × ppem, bias = 바깥 ÷ emSpread, emSize = 목표 ppem ÷ 배율.
+      - 거리장을 만들 수 없어 비트맵이 오면 보통 글리프다.
+      - `ResolvedGlyph`에 `distanceField`를 더한다(`PaintDistanceField`는 `GlyphResolver.h`로 옮긴다).
+      - `TryAddGlyphRun`은 거리장 글리프도 `GlyphRasterScale`이 0이 아니면 resolver로 그 배율의 글리프를 받는다. UE는 그릴 때마다 `FontScale`로 spread를 정한다(`GetSdfGlyphFontAtlasData`). 받은 offset·크기는 배율로 나눠 놓고 반올림하지 않는다. 받은 글리프가 거리장이 아니면(만들 수 없는 글리프) 비트맵처럼 화소에 맞춘다.
+      - `TryAddGlyphOutlineRun`은 거리장 글리프를 그 배율(0이면 1)과 외곽선으로 resolve한다. 그래서 바깥 spread에 외곽선이 든다(UE 1349행).
+        - 외곽선 em은 그 resolve 배율로 계산한다: Round(두께 × 배율) ÷ (emSize × 배율) = UE `RoundToFloat(OutlineSize × FontScale) ÷ TargetPpem`. 정수 목표 ppem까지 같다(리뷰 L1).
+        - resolver가 없는 거리장 글리프는 UO1a 규칙(변환 배율로 반올림)을 그대로 쓴다.
+      - 채움은 외곽선 없는 키의 글리프다. UE는 외곽선이 든 글리프 하나로 채움과 외곽선을 그린다. 채움 run이 외곽선을 모르기 때문이며, 화면 결과는 같다(20.12절 의도한 차이).
+    - **UO1b3 기울임.**
+      - `FontStyle::skew`(UE `FSlateFontInfo::SkewAmount`, 기본 0)를 둔다. 셰이핑 결과는 같으므로 `SameShaping`에 넣지 않는다. 래스터 값이라 `PaintGlyphSource::skew`로 간다.
+      - 비트맵 글리프는 `GlyphKey::skew`로 래스터한다(FreeType 변환 — 이미 있다).
+      - 거리장 글리프는 기울이지 않은 거리장을 정점 shear로 기울인다(UE 3793–3801행): x += skew × (기준선 위 높이). PaintList가 상자 변환에 shear를 넣는다.
+      - FontText는 레이블의 skew로 셰이핑·resolve한다. `TextLabel`은 글꼴 지정의 skew를 다른 그리기 값처럼 든다.
+    - **UO1b4 생성 일정·갤러리.**
+      - FontText는 남은 생성 작업이 있으면 Task 하나에서 `RunPendingDistanceFields(DistanceFieldJobBudget)`를 돌린다. 한 번에 Task 하나다. 작업이 끝나면 `Upload`가 바뀐 페이지를 올리고, 등록된 다시 그리기 요청(`SetRedrawRequest` — UiWindowSet이 창들을 다시 그리게 한다)을 부른다. 자리표시와 metric이 같으므로 다시 셰이핑하지 않는다.
+      - `FinishPendingDistanceFields()`는 남은 작업을 호출 스레드에서 모두 끝낸다(명시 gate). 스냅샷·픽셀 비교가 캡처 전에 부른다.
+      - 갤러리 Text 쪽에 거리장 견본을 둔다(Msdf·Sdf, 외곽선, 확대·회전·기울임). 견본 face만 거리장 설정을 켜고 정책을 견본 안에서 정한다. 스냅샷으로 확인한다.
 - **시험(CPU).** 모드 선택(켜기 CVar 꺼짐 → Bitmap, 기본 Bitmap, 설정·CVar 우선순위), 내용 종류·거리장 표시·외곽선 모서리 → 픽셀 모드, batch 나눔 조건, 기울임 shear, 자리표시 → 교체 뒤 다시 그리기, 거리장을 만들 수 없는 글리프는 비트맵. **시험(GPU).** UO3 장면에 거리장 글자(Msdf·Sdf, 외곽선, 확대·회전·기울임)를 넣는다(FV15 거리장 셰이더 픽셀 비교).
 
 ### 49.3 텍스트 장면(UO2 — UV5 나머지·UV8 글꼴 구성)
@@ -75,7 +116,7 @@ UE `EFontRasterizationMode`(`SlateCore/Public/Fonts/FontRasterizationMode.h`)·`
 
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
-| UO1a·UO1b | 거리장 글자(UO1a 그리기 경로, UO1b 글자 쪽): 켜기·모드 선택, 그리기 종류 고르기(내용 종류·거리장 표시·외곽선 모서리), `UiElements.rsf` `Sdf`·`Msdf` 모드, 정점 값·batch 나눔·shear, 생성 Task·교체 다시 그리기 | 49.2절 CPU 시험 통과, UiDemo 거리장 글자 견본 스냅샷 확인 |
+| UO1a·UO1b1–UO1b4 | 거리장 글자(UO1a 그리기 경로, UO1b1 설정·모드 선택, UO1b2 기록 때 resolve, UO1b3 기울임, UO1b4 생성 일정·갤러리): 켜기·모드 선택, 그리기 종류 고르기(내용 종류·거리장 표시·외곽선 모서리), `UiDistanceFieldText.rsf` `Sdf`·`Msdf` 모드, 정점 값·batch 나눔·shear, 생성 Task·교체 다시 그리기 | 49.2절 CPU 시험 통과, UiDemo 거리장 글자 견본 스냅샷 확인 |
 | UO2 | 줄바꿈 culture, 줄바꿈 위치 장면, IME 조합 중 줄바꿈(후보 경계·밑줄 조건), UV8 글꼴 구성 대조 | 49.3절 시험 통과 |
 | UO3 | `--pixel-check`·캡처 전 gate·기준 이미지·허용치·clip 누수 셈, backend·lane 비교 | 빌드의 모든 backend와 lane 두 방식 통과, 기준 이미지 확인 |
 
