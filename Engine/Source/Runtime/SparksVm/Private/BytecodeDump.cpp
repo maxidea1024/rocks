@@ -281,12 +281,71 @@ public:
             out_.Append("\n");
         }
 
+        // `@edit` 범위 표(형식 20): 클래스.필드(struct 멤버는 struct.멤버), 종류, 쓴 범위.
+        for (usize index = 0; index < module_.editRanges.Size(); ++index) {
+            const BytecodeEditRange& range = module_.editRanges[index];
+            out_.AppendFormat("edit{} = ", index);
+            EditRangeOwner(range);
+            out_.AppendFormat(" {}", BytecodeEditNumberKindName(range.kind));
+            if ((range.flags & BytecodeEditMinSet) != 0) {
+                out_.Append(" min=");
+                EditBound(range.kind, range.min);
+            }
+
+            if ((range.flags & BytecodeEditMaxSet) != 0) {
+                out_.Append(" max=");
+                EditBound(range.kind, range.max);
+            }
+
+            out_.Append("\n");
+        }
+
         for (const BytecodeFunction& function : module_.functions) {
             Function(function);
         }
     }
 
 private:
+    // 범위 항목의 `소유.필드`를 쓴다(검증한 모듈 — 번호가 표 안이다).
+    void EditRangeOwner(const BytecodeEditRange& range) noexcept {
+        if (range.owner == BytecodeEditOwner::ClassField) {
+            for (const BytecodeClass& owner : module_.classes) {
+                if (range.field >= owner.firstField &&
+                    range.field - owner.firstField < owner.fieldCount) {
+                    out_.AppendFormat("{}.", module_.String(owner.name));
+                    break;
+                }
+            }
+
+            out_.Append(module_.String(module_.classFields[range.field].name));
+            return;
+        }
+
+        for (const BytecodeType& owner : module_.types) {
+            if (range.field >= owner.firstField &&
+                range.field - owner.firstField < owner.fieldCount) {
+                out_.AppendFormat("{}.", module_.String(owner.name));
+                break;
+            }
+        }
+
+        out_.Append(module_.String(module_.typeFields[range.field].name));
+    }
+
+    void EditBound(BytecodeEditNumberKind kind, uint64 bits) noexcept {
+        switch (kind) {
+        case BytecodeEditNumberKind::Int:
+            out_.AppendFormat("{}", static_cast<int64>(bits));
+            break;
+        case BytecodeEditNumberKind::UInt:
+            out_.AppendFormat("{}", bits);
+            break;
+        default:
+            out_.AppendFormat("{}", platform::BitCast<double>(bits));
+            break;
+        }
+    }
+
     // 0이 아닌 안정 ID를 ` id <32자리 hex>`로 쓴다(형식 8 — manifest `id`와 같은 글자).
     void AppendStableId(const BytecodeStableId& id, const char* label = " id ") noexcept {
         if (id.IsZero()) {

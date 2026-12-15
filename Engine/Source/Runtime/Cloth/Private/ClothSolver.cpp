@@ -67,8 +67,8 @@ ClothSolver::ClothSolver(Allocator& allocator) noexcept : allocator_(&allocator)
 
 ClothSolver::~ClothSolver() noexcept = default;
 
-Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
-                                     const ClothSolverFrame& frame) noexcept {
+Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+                                     const ClothCollisionData* collision) noexcept {
     if (data.lods.Size() == 0) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
     }
@@ -106,6 +106,15 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data,
     // 천 LOD마다 구간 길이와 sim 삼각형 목록을 먼저 만든다(실패하면 solver는 그대로다).
     ClothSolverCloth cloth(*allocator_);
     cloth.data = &data;
+    // 11.2.3절: 충돌 형상 목록(배율은 이 frame의 컴포넌트 scale·solver 배율)이다.
+    if (collision != nullptr) {
+        if (auto built = cloth_solver::BuildClothCollisionShapes(
+                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes);
+            !built) {
+            return Result<uint32>::Failure(built.Error());
+        }
+    }
+
     if (auto reserved = cloth.lods.TryReserve(data.lods.Size()); !reserved) {
         return Result<uint32>::Failure(reserved.Error());
     }
@@ -368,9 +377,11 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                               componentToSolver,
                               Span<Vec3>(state.animPositions.Data() + lod.offset, lod.count),
                               Span<Vec3>(state.animNormals.Data() + lod.offset, lod.count));
-        // LOD가 바뀌면(없음 → L 포함) 천 reset이다. 전환 자료로 얹기(WrapDeformLOD)는
-        // CX4d다(10.5절).
-        if (cloth.activeLod != cloth.steppedLod) {
+        // 10.5절: LOD가 바뀌면 진행한 LOD에서 얹고(UE WrapDeformLOD), 얹을 수 없으면(없음 → M,
+        // 두 단계 이상, 전환 자료 없음) 천 reset이다. 얹은 뒤에도 문맥 reset이면 시작 pose가
+        // 이긴다.
+        if (cloth.activeLod != cloth.steppedLod &&
+            !cloth_solver::WrapClothLod(state, cloth, cloth.steppedLod, cloth.activeLod)) {
             cloth.needsReset = true;
         }
 

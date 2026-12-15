@@ -37,6 +37,8 @@ constexpr usize HandlerPathBytes = 4;
 constexpr usize EventBytes = 4 + 4 + 16 + 4;
 // 형식 19: 클래스·필드·이름·도움말, 종류·범위 표지, Min·Max, 기본값.
 constexpr usize CVarBytes = 4 * 4 + 1 + 1 + 8 + 8 + 8;
+// 형식 20: owner·종류·표지, 필드, Min·Max.
+constexpr usize EditRangeBytes = 1 + 1 + 1 + 4 + 8 + 8;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
@@ -305,6 +307,16 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteF64LE(cvar.min);
             writer.WriteF64LE(cvar.max);
             writer.WriteU64LE(cvar.defaultValue);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.editRanges.Size()));
+        for (const BytecodeEditRange& range : module.editRanges) {
+            writer.WriteU8(static_cast<uint8>(range.owner));
+            writer.WriteU8(static_cast<uint8>(range.kind));
+            writer.WriteU8(range.flags);
+            writer.WriteU32LE(range.field);
+            writer.WriteU64LE(range.min);
+            writer.WriteU64LE(range.max);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -758,6 +770,26 @@ private:
             cvar.min = reader.ReadF64LE();
             cvar.max = reader.ReadF64LE();
             cvar.defaultValue = reader.ReadU64LE();
+        }
+
+        if (!Count(reader, EditRangeBytes, count) || !Resize(out_.editRanges, count)) {
+            return Failure();
+        }
+
+        for (BytecodeEditRange& range : out_.editRanges) {
+            const uint8 owner = reader.ReadU8();
+            const uint8 kind = reader.ReadU8();
+            if (owner >= static_cast<uint8>(BytecodeEditOwner::Count) ||
+                kind >= static_cast<uint8>(BytecodeEditNumberKind::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            range.owner = static_cast<BytecodeEditOwner>(owner);
+            range.kind = static_cast<BytecodeEditNumberKind>(kind);
+            range.flags = reader.ReadU8();
+            range.field = reader.ReadU32LE();
+            range.min = reader.ReadU64LE();
+            range.max = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -1297,10 +1329,79 @@ public:
             }
         }
 
+        // `@edit` 범위 표(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1): owner 다음 필드 번호
+        // 오름차순(중복 없음), 필드는 `@edit` bit가 있는 클래스 필드나 이 모듈이 선언한 struct의
+        // 멤버, 표지는 하나 이상, 표지 없는 칸은 0, 실수는 유한, Min ≤ Max.
+        for (usize at = 0; at < module_.editRanges.Size(); ++at) {
+            const BytecodeEditRange& range = module_.editRanges[at];
+            if (at > 0) {
+                const BytecodeEditRange& before = module_.editRanges[at - 1];
+                if (static_cast<uint8>(before.owner) > static_cast<uint8>(range.owner) ||
+                    (before.owner == range.owner && before.field >= range.field)) {
+                    return Reject(BytecodeLoadError::BadTable);
+                }
+            }
+
+            if (!ValidEditRange(range)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+        }
+
         return BytecodeRejection{};
     }
 
 private:
+    // `@edit` 범위 항목 하나의 규칙이다(순서는 부르는 쪽이 본다).
+    bool ValidEditRange(const BytecodeEditRange& range) const noexcept {
+        if (range.flags == 0 || (range.flags & ~BytecodeEditRangeMask) != 0 ||
+            range.owner >= BytecodeEditOwner::Count ||
+            range.kind >= BytecodeEditNumberKind::Count) {
+            return false;
+        }
+
+        const bool minSet = (range.flags & BytecodeEditMinSet) != 0;
+        const bool maxSet = (range.flags & BytecodeEditMaxSet) != 0;
+        if ((!minSet && range.min != 0) || (!maxSet && range.max != 0)) {
+            return false;
+        }
+
+        if (range.owner == BytecodeEditOwner::ClassField) {
+            if (range.field >= module_.classFields.Size() ||
+                (module_.classFields[range.field].attributes & BytecodeFieldEdit) == 0) {
+                return false;
+            }
+        } else if (!DeclaredStructMember(range.field) ||
+                   (module_.typeFields[range.field].attributes & BytecodeFieldEdit) == 0) {
+            return false;
+        }
+
+        switch (range.kind) {
+        case BytecodeEditNumberKind::Int:
+            return !(minSet && maxSet) ||
+                   static_cast<int64>(range.min) <= static_cast<int64>(range.max);
+        case BytecodeEditNumberKind::UInt:
+            return !(minSet && maxSet) || range.min <= range.max;
+        default: {
+            const double min = platform::BitCast<double>(range.min);
+            const double max = platform::BitCast<double>(range.max);
+            return (!minSet || math::IsFinite(min)) && (!maxSet || math::IsFinite(max)) &&
+                   (!(minSet && maxSet) || min <= max);
+        }
+        }
+    }
+
+    // typeFields 번호가 이 모듈이 선언한 struct의 멤버인지다.
+    bool DeclaredStructMember(uint32 field) const noexcept {
+        for (const BytecodeType& type : module_.types) {
+            if (field >= type.firstField && field - type.firstField < type.fieldCount) {
+                return type.kind == BytecodeTypeKind::Struct &&
+                       (type.flags & BytecodeTypeDeclared) != 0;
+            }
+        }
+
+        return false;
+    }
+
     // `@cvar` 항목 하나의 규칙이다(필드 대응은 부르는 쪽이 본다).
     bool ValidCVar(const BytecodeCVar& cvar, usize strings) const noexcept {
         if (cvar.classIndex >= module_.classes.Size() || cvar.name >= strings ||

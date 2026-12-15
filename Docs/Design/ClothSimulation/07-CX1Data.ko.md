@@ -60,7 +60,7 @@
 | `ClothBoneData` | `influenceCount` > 12, 쓰는 칸의 번호 ≥ `usedBoneIndices` 길이, 빈 칸이 (0xFFFF, 0)이 아님(가져오기·쿠킹 정규화 결과 — 2.8절) | 정점 |
 | `ClothTether` | `batchStarts`: tether가 없으면 빔, 있으면 0으로 시작해 엄격 증가하고 모두 < tether 수(UE 묶음은 비지 않는다 — `ClothTetherData.cpp:315–333`). tether: 두 입자 번호가 [0, 정점 수) 밖, 두 입자가 같음, 거리 < 0(NaN은 `ClothNonFinite`). 묶음 안 동적 입자 유일(병렬 적용 전제)은 쿠킹 계약이고 검증하지 않는다(할당기 없는 검증에서 묶음마다 O(n²)) | 묶음 번호 또는 tether 위치(Euclidean 먼저, geodesic은 Euclidean 수를 더한 위치) |
 | `ClothSelfCollision` | 자기 충돌 정점이 엄격 증가가 아니거나 [0, 정점 수) 밖 | 위치 |
-| `ClothTransition` | 위 전환 자료가 LOD 0에, 아래 전환 자료가 마지막 LOD에 있음, 길이가 0도 정점 수도 아님, 매핑 `sourceIndices[0..2]`가 이웃 LOD(위 = 앞 LOD, 아래 = 다음 LOD) 정점 수 이상(`sourceIndices[3]`이 `ClothRenderMappingSkinOnly`면 건너뜀) | 매핑 위치 |
+| `ClothTransition` | 위 전환 자료가 LOD 0에, 아래 전환 자료가 마지막 LOD에 있음, 길이가 0도 정점 수도 아님, 매핑 `sourceIndices[0..2]`가 이웃 LOD(위 = 앞 LOD, 아래 = 다음 LOD) 정점 수 이상(모든 항목 — 얹기는 flag를 보지 않는다, 10.5.5절 개정 34) | 매핑 위치 |
 | `ClothNonFinite` | 설정·공유 설정의 float, 위치·법선, map 값, bone 가중치, tether 거리, 전환 매핑 float 중 비유한값 | 0 |
 
 - UE 전환 자료는 이 LOD 정점마다 하나이고 앞(위)·다음(아래) LOD 메시에 얹는다(`ClothingAsset.cpp:925–947` — `CurrentLod.TransitionUpSkinData`는 `PrevLod` 메시, `TransitionDownSkinData`는 `NextLod` 메시). 그래서 위 규칙이다.

@@ -266,6 +266,20 @@ private:
     // 필드 선언의 `@cvar` 인자를 out에 읽는다(attribute나 이름·Help가 없으면 false — 검사를 통과한
     // 선언에서 쓴다).
     bool CVarAttributeOf(uint32 module, uint32 declaration, CVarAttribute& out) noexcept;
+    // `@edit(Min:, Max:)` 범위다(ScriptRuntime 35장 32.107절 f3b-D2). 쓴 칸만 표지가 서고, 값은
+    // AttributeNumber 결과다. readable이 false면 쓴 범위 값을 읽지 못했다(검사를 통과한 선언이면
+    // 계약 위반).
+    struct EditRangeAttribute {
+        bool hasMin = false;
+        bool hasMax = false;
+        bool readable = true;
+        ConstantValue min;
+        ConstantValue max;
+    };
+    // 필드 선언의 `@edit` 범위를 out에 읽는다(integer — 정수 필드의 값 규칙). `@edit`가 없거나
+    // 범위를 쓰지 않았으면 false.
+    bool EditRangeOf(uint32 module, uint32 declaration, bool integer,
+                     EditRangeAttribute& out) noexcept;
     // `@cvar` 인자·필드 타입·초기값·겸용 attribute를 검사한다(d4-D1).
     void CheckCVarArguments(const CheckContext& context, uint32 declaration, uint32 attribute,
                             Span<const uint32> arguments) noexcept;

@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothResultInput.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolverFrame.h>
@@ -32,6 +33,7 @@
 namespace rocks {
 
 struct ClothSolverState;
+struct ClothSolverTestAccess;
 
 class ROCKS_CLOTH_API ClothSolver {
 public:
@@ -49,11 +51,17 @@ public:
     //
     // 첫 천이면 frame의 solver 원점·배율이 solver 공간이 된다(9.8.2절).
     //
+    // collision은 천 충돌 원천이다(null이면 충돌 형상 없음 — 11.2.3절). 이 호출 안에서 형상 목록을
+    // 만들어 복사하므로 호출이 끝나면 버려도 된다. 형상 배율은 frame componentToWorld scale의 X다
+    // (축이 다르면 LogCloth Warning).
+    //
     // 오류: 천 LOD가 없거나, frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호이거나,
     // componentToWorld·solverOrigin·solverScale이 잘못됐거나(IsValid 아님·비유한, 배율 ≤ 1e-8f),
     // boneTransforms 안의 기준 본이 IsValid가 아니거나, 천이 있는 solver와 원점·배율이 다르면
-    // InvalidArgument, 할당 실패 OutOfMemory(실패하면 solver는 더하기 전 그대로다).
-    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+    // InvalidArgument, collision 연결이 범위 밖·같은 구·다른 body면 InvalidArgument, 할당 실패
+    // OutOfMemory(실패하면 solver는 더하기 전 그대로다).
+    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+                            const ClothCollisionData* collision = nullptr) noexcept;
 
     // 다음 Step에서 진행할 천 LOD다. ClothNoLod면 그 천을 진행하지 않는다. 바뀐 LOD는 다음 Step이
     // 그 프레임 skin pose로 reset한다(9.2.5절 2).
@@ -115,6 +123,9 @@ public:
     float LastDeltaTime() const noexcept;
 
 private:
+    // 시험이 내부 상태(지난 skin·충돌 변환)를 읽는 통로다(Private/ClothSolverTestAccess.h).
+    friend struct ClothSolverTestAccess;
+
     Allocator* allocator_;
     UniquePtr<ClothSolverState> state_;
 };

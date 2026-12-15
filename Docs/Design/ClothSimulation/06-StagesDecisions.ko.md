@@ -71,6 +71,7 @@
 - 결과 LOD가 그리는 LOD와 다르면 skin으로 그린다(UE는 결과 LOD가 클 때만 버린다 — 5.2절).
 - frame `meshScale`이 유한하고 > 0, `maxDistanceScale`이 유한하고 ≥ 0이 아니면 `Step`이 `InvalidArgument`다 — 모든 축이 음수인 컴포넌트 scale 포함(CXD22, 9.6.2).
 - 충돌 원천을 더 늦은 단계에서 더한 첫 프레임은 원천의 앞 프레임 pose로 모은다(4.4절 — 늦춤은 다음 프레임부터).
+- 충돌 형상의 회전(캡슐 축·상자 회전)은 UE와 같은 식에 Core deterministic sin·cos를 쓴다. UE Windows 빌드는 SVML(`_mm_sincos_pd`)이라 마지막 비트가 다를 수 있다(11.2.4절).
 
 ### 6.4 시험
 
@@ -94,7 +95,7 @@
 | CXR7 | AnimationRuntime | notify 셋(천 정지·재개·reset) |
 | CXR8 | Sparks 바인딩 | 4.4·4.6절 API 노출 |
 
-물리 모듈: 9.9절 표 9번(cloth 충돌 원천)을 이 문서 3.8절로 잇는다(개정 1). 물리 쪽 일은 둘이다. physics asset 원소를 뼈별로 읽는 공용 함수(래그돌 생성과 천 collider가 같이 씀 — CX5), 물리 설정 `maxPhysicsDeltaTime`(UE `UPhysicsSettings::MaxPhysicsDeltaTime` 1/30 — 3.6절, CX7). 컴포넌트 도입 9장 표 "천·털·연성체·파괴" 행의 문서 칸을 이 문서로 잇는다(이번 개정).
+물리 모듈: 9.9절 표 9번(cloth 충돌 원천)을 이 문서 3.8절로 잇는다(개정 1). 물리 쪽 일은 하나다(개정 35 — 원소 공용 함수 요청은 철회: UE도 천 collider가 `AggGeom`을 직접 읽어 Cloth 모듈 꺼내기 함수로 충분하다, 11.1절). 물리 설정 `maxPhysicsDeltaTime`(UE `UPhysicsSettings::MaxPhysicsDeltaTime` 1/30 — 3.6절, CX7). 컴포넌트 도입 9장 표 "천·털·연성체·파괴" 행의 문서 칸을 이 문서로 잇는다(이번 개정).
 
 ### 6.6 확인 남은 것
 
@@ -129,6 +130,8 @@
 - 개정 31(2026-12-16): 10장 리뷰 반영 — θ 접기는 float π(π_f), `GetRotationAxis` 제곱합 (x² + z²) + y²(UE 기본 SSE2)·작은 각 축 (1, 0, 0) 유지, reset·teleport 갈래 공간은 기준 본, Lrot는 상태 `componentRotation`(첫 `AddCloth`·delta > 0 `Step`만 갱신), reset G를 항등으로 특수 처리하지 않음, 상대 속도 비교는 꺼져도 FLT_MAX, dt 0의 UE NaN 설명 정정, α 문턱 (double)1e-4f·길이 차례, `Inverse` 이동은 돌린 뒤 부호, deterministic acos·sin·cos, 시험 보강.
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
+- 개정 35(2026-12-16): CX4d 리뷰 반영 — 10.5.3절 지난 skin 실패 갈래는 reset이 대신함(문구 정정), 시험 보강(다음 진행의 지난 skin·animVelocities, teleport와 LOD 전환이 같은 Step, 첫 활성화 — 내부 상태는 `ClothSolverTestAccess`), 각속도 자르기 golden을 단위 축 (0.6, 0, 0.8)·maxAV 4.3f로. CX5 세부 11장 시작 — 단계 CX5a–CX5f(11.1절), CX5a 충돌 자료 꺼내기·형상 목록(11.2절), 물리 모듈 원소 공용 함수 요청 철회(6.5절), 회전 sin·cos 차이(6.3절).
+- 개정 34(2026-12-16): CX4c 구현 리뷰 반영 — `min(2, f)`는 UE 일반 템플릿 `a < b ? a : b`, 각속도 golden을 축 (0.6, 0, 0.28) 180°로 바꿔 maxAV × (1/√n)과 maxAV / √n을 가름(개정 33의 "찾지 못함" 정정 — float·double 제곱 비교는 경계에서만 갈려 그대로), 가상 각속도 bit golden(dt float(1/60) — float3(D) / dt)·회전 변위 방향·이번 원점 L 시험, 고정 입자 시험은 동적·고정이 섞이고 압력이 켜진 천으로, 배율 0 = None 시험. 원심력의 substep마다 x 다시 읽기와 원점·배율 대칭은 solver 경로 시험이 따로 없다(직접 golden과 구현 구조로만 본다). CX4d 구현 — `WrapClothLod`(입자 x·p·v와 지난 skin을 한 번에 얹음, 실패면 천 reset이 old도 이번 skin으로 덮음), Mesh `ValidateClothTransition`은 모든 항목의 원천 번호를 봄(7장 `ClothTransition` 행 정정, 샘플 자료의 skin만 항목은 원천 번호를 범위 안으로).
 - 개정 17(2026-12-16): CX3a 구현 맞춤(9.2절) — 모듈 의존에 DeterministicMath(감쇠 ln·exp를 `Log2`·`Exp2`로), `ClothMath.h`를 Cloth 공개 헤더로 옮김, 조회 `ClothCount`·`ActiveLod`·`Masses`·`InverseMasses`·`LastIterationCount`·`LastSubstepCount`, 음수 `usedBoneIndices`도 `InvalidArgument`.
 - 개정 16(2026-12-16): 9장 리뷰 반영 — 같은 번호 삼각형 제거(9.2.2), `AddCloth`가 모든 LOD를 만들고 활성 LOD는 따로(질량·기준값은 만들 때 skin pose), 활성화 첫 진행 reset, 고정 수는 solver 통계(쿠킹 `fixedVertexCount`와 다름), 지역 감쇠는 강체 회전도 줄임(시험 golden), 천 중력 override 허용 조건, delta 0 전처리 건너뜀, 반올림 시험, 결정적 수학·`GetSafeNormal`. 3.4절 기준 길이·고정 문턱·굽힘 요소 조건, 극단 변형 reset은 UE skeletal에서 동작 없음(두지 않음), CVar `gravityMultiplier`·`maxVelocity`.
 - 개정 12(2026-12-15): CX2c 세부(8.12절) — 삼각형 격자(넓힌 AABB·칸 목록 번호 오름차순), 최근접의 멈춤 조건과 전수와 같은 까닭, 후보 상자 격자 모으기·정렬, 전수로 남는 곳, 시험.

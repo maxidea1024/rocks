@@ -9,6 +9,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolverFrame.h>
 
 #include "ClothSolverCloth.h"
@@ -65,6 +66,13 @@ void CaptureReferenceSpace(ClothSolverCloth& cloth, const ClothSolverFrame& fram
 
 // 9.2.4절 1의 4: LOD 구간을 지금 skin 값(animPositions·animNormals)의 시작 pose로 놓는다.
 void ResetStartPose(ClothSolverState& state, const ClothSolverLod& lod) noexcept;
+
+// 10.5절: 진행한 LOD previous의 입자(p·법선·v)와 지난 skin(old 위치·법선)을 전환 자료로 활성 LOD
+// current에 얹는다(x = p, v, oldAnimPositions·oldAnimNormals). 배열 맞바꾸기와 current skin 뒤에
+// 부른다. 조건(10.5.1절 — 둘 다 LOD, 한 단계 차이, 자료 길이 = current 정점 수)을 만족하지 않으면
+// 아무것도 바꾸지 않고 거짓이다.
+bool WrapClothLod(ClothSolverState& state, const ClothSolverCloth& cloth, int32 previous,
+                  int32 current) noexcept;
 
 // 9.2.4절 1의 6·7: LOD 구간의 질량·역질량과 고정 입자 수를 정한다. x는 시작 pose여야 한다.
 void SetLodMass(ClothSolverState& state, ClothSolverLod& lod, const ClothConfig& config,
@@ -258,5 +266,12 @@ Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noe
 bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
                                  const ClothWeightedValue& pressure, const Vec3& gravity,
                                  const ClothFictitiousForce& fictitious = {}) noexcept;
+
+// 11.2.3절: 충돌 원천으로 천 형상 목록을 만든다(UE FLODData::Add). scale3D는 AddCloth frame
+// componentToWorld의 scale, solverScale은 solver 공간 배율이다. 비균등 scale이면 Warning 한 번.
+// 연결 번호가 범위 밖이거나 같은 구이거나 두 구의 body가 다르면 InvalidArgument다.
+Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
+                                       double solverScale,
+                                       Array<ClothCollisionShape>& out) noexcept;
 
 } // namespace rocks::cloth_solver

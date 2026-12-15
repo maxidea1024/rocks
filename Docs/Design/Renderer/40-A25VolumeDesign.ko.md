@@ -457,7 +457,7 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - jitter는 view jitter × (다운샘플 크기 ÷ render 크기)다(다운샘플 texel 단위). history 노출 비 보정은 하지 않는다(스펙대로).
   - **시험 정정 — 장면 LS TAA run.** 스펙의 (6)–(8)을 run 넷으로 나눴다: 가림·bloom(history 0/2/2), 가림만(0/1/1 — CPU 참조 대조), `allow_taa` 0(가림만, 0/0/0 — CPU 대조), 둘째 프레임 cut(가림·bloom, 0/0/2). 가림·bloom을 같이 켠 run은 bloom 입력이 가려진 장면 색이라 CPU 대조를 가림만 run에서 한다(허용 상대 5%, 불일치 2%).
   - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): TAA run history 0/2/2·cut 0/0/2, TAA 가림 run 불일치 0, allow_taa 끔 run 102–103(허용 1264), LS1b 값 그대로.
-#### 40.5i VF5 세부(개정 412)
+#### 40.5i VF5 세부(개정 412, 구현 기록 개정 413)
 
 근거(UE 5.8): R/VolumetricFogVoxelization.cpp:30–45(GS·VS layer 지원, pass당 slice 수), :640–687(`VoxelizeVolumePrimitive` — MD_Volume만, 사각형 메시로 덮어씀, 경계 구로 near·far slice), :700–790(`VoxelizeFogVolumePrimitives` — 볼륨 안개 view의 MD_Volume 메시), S/VolumetricFogVoxelization.usf:29–63(extinction·emissive·albedo 표본, 0–65000 자름), :102–200(slice마다 카메라를 향한 사각형 — `FrameJitterOffset0.z` slice 깊이), :260–290(`ComputeVolumeShapeMasking` — 구·물체 상자), :295–345(`VoxelizePS` — VBufferA (산란, 소멸)·VBufferB 발광 가산), MaterialSystem 10절 `SurfaceVolumetricFogCloud`(Volume 영역 출력 albedo·extinction·emissive·AO).
 
@@ -474,4 +474,12 @@ directional 광원만 대상이다(R/LightShaftRendering.cpp, S/LightShaftShader
   - 단위(Renderer): slice 범위(경계 구 → near·far, 자르기), atlas 배치(tile 좌표 ↔ slice·셀 왕복), 화면 사각형(상자 투영 → 셀 단위 넓힘).
   - Sandbox 장면 VV(형식 넷): height fog 볼륨 안개 위에 상수 Volume 머티리얼(albedo·extinction·emissive 상수) 상자 하나. (1) 상자 안 열의 적분이 CPU 열 참조(slice마다 상자 안이면 상수 매질 더함)와 장면 Y 허용 오차 안이다. (2) 상자 밖 열은 볼륨 머티리얼 없는 run과 같다(±1). (3) 숨긴 상자는 효과가 없다.
 - **나눔.** VF5a: 머티리얼 타입·CPU 몫(slice 범위·atlas 배치·사각형)과 단위 시험. VF5b: 셰이더·pass·장면 VV.
+- **구현 기록(개정 413 — VF5a1 80a5a4685, VF5b push 63b329674).**
+  - **스펙 정정 — 해소 CS 없음.** MaterialSetup이 atlas 둘을 Load해 매질에 더한다(RGBA16F 3D 볼륨 읽고 쓰기는 D3D11에서 선택 기능이라 피한다). voxel화는 MaterialSetup 앞이고, atlas가 없으면 1×1 검정을 묶어 셰이더가 크기로 건너뛴다.
+  - **스펙 정정 — slice.** 인스턴스마다 instance 수 = 격자 z(모든 slice)로 그리고, VS가 경계 구 near·far slice 밖은 퇴화 사각형으로 낸다(instance = 묶음 인스턴스 번호 × 격자 z + slice). 상자 mask가 있어 UE(범위만 그림)와 결과가 같다. 화면 사각형은 slice마다가 아니라 인스턴스 상자 여덟 꼭짓점 투영 하나다(보수적 — mask가 자른다). slice 깊이는 셀 중심이다(UE는 jitter z — MaterialSetup과 맞춤, 주의).
+  - atlas 배치는 격자만으로 정한다(최대 폭 4096 — `Shared/VolumetricFogVoxelizeLayout.h`, C++와 static_assert). 셀 위치 함수는 `Fog/VolumetricFogCell.rsh`로 옮겨 볼륨 안개 CS와 같이 쓴다.
+  - **Volume 머티리얼을 그리게 한 곳 넷.** 메시 pass 항목 `MeshPass::VolumetricFogVoxelize`(RenderScene — 대체 없이 Own일 때만), 지원 판정(`RendererSupportsMaterial`), 묶음 완전 판정(`MaterialBundlePasses` — voxel화 PS), section 머티리얼 선택(`ChooseSectionMaterial` — Volume은 대체하지 않음). 넷 중 하나라도 빠지면 엔진 기본 머티리얼로 바뀌어 조용히 사라진다(장치 시험에서 차례로 드러남).
+  - voxel화 pass는 GPU Scene buffer 넷(인스턴스 데이터·번호·skin·morph)을 pass 접근에 선언한다(VS·PS가 인스턴스를 읽는다 — 빠지면 자원 지도가 묶기를 거부한다). 묶기 실패 Error는 실패한 단계(공유 상수·장면 자원·머티리얼·draw 상수)를 남긴다.
+  - CPU 참조는 `VolumetricFogColumnInputs::volumeBoxes`(축 정렬 상수 상자)다. 시험 머티리얼 `M_VolumeConstant`(albedo (0.8, 0.6, 0.4), 소멸 0.002/cm, 발광 (0.002, 0, 0))를 TestContent에 더했다.
+  - 형식 넷 PASS(D3D12·D3D11·GL ES·Vulkan software): 장면 VV 상자 열 0.7441(CPU 0.7436, 상자 없음 0.0898), 먼 픽셀 53215개 같음, 숨긴 상자 같음.
 (그 뒤 단계는 구현 전에 덧붙인다.)

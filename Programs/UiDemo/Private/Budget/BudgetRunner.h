@@ -47,7 +47,8 @@ inline constexpr int BudgetArgumentExitCode = 2;
 inline constexpr uint16 BudgetGpuQueueId = 0;
 
 // 예산 측정 GPU 장부 설정이다(Docs/Design/UiToolkit 50.2절 "GPU 측정"): timestamp 켬, debug
-// marker 끔(marker 기록이 렌더 lane CPU에 들어가지 않게), queue BudgetGpuQueueId.
+// marker 끔(marker 기록이 렌더 lane CPU에 들어가지 않게), calibration은 세션 첫 프레임에서 한
+// 번만, queue BudgetGpuQueueId.
 //
 // 사용 예(Main — lane 시작 전):
 //   render::GpuTrace gpu(allocator, BudgetGpuTraceSettings());

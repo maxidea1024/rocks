@@ -375,6 +375,55 @@ constinit CVar<float> LightShaftFirstPassDistanceVar =
               "r.LightShaftFirstPassDistance).")
         .Range(0.0f, 1.0f);
 
+// 볼륨 구름(Renderer 44.5a절 VC1 — UE r.VolumetricCloud.* 기본값, VolumetricCloudRendering.cpp:
+// 46–80)이다.
+constinit CVar<int32> VolumetricCloudVar =
+    cvar::Var("render.volumetric_cloud", 1)
+        .Help("Volumetric cloud components are rendered when this is not 0 (UE r.VolumetricCloud).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudDistanceToSampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.distance_to_sample_max_count",
+              VolumetricCloudDefaultDistanceToSampleMaxCount)
+        .Help("Tracing distance in kilometers at which a cloud ray reaches its largest sample "
+              "count (UE r.VolumetricCloud.DistanceToSampleMaxCount).")
+        .Range(0.0f, 1000000.0f);
+
+constinit CVar<int32> VolumetricCloudSampleMinCountVar =
+    cvar::Var("render.volumetric_cloud.sample_min_count",
+              static_cast<int32>(VolumetricCloudDefaultSampleMinCount))
+        .Help("Smallest number of samples along a traced cloud ray (UE "
+              "r.VolumetricCloud.SampleMinCount).")
+        .Range(0, 65536);
+
+constinit CVar<int32> VolumetricCloudSampleClampCountVar =
+    cvar::Var("render.volumetric_cloud.sample_clamp_count",
+              static_cast<int32>(VolumetricCloudDefaultSampleClampCount))
+        .Help("Upper clamp of the evaluated cloud ray sample count (UE "
+              "r.VolumetricCloud.SampleClampCount).")
+        .Range(0, static_cast<int32>(VolumetricCloudDefaultSampleClampCount));
+
+constinit CVar<float> VolumetricCloudViewRaySampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.view_ray_sample_max_count",
+              VolumetricCloudDefaultViewRaySampleMaxCount)
+        .Help("Largest number of samples of primary cloud rays in views (UE "
+              "r.VolumetricCloud.ViewRaySampleMaxCount).")
+        .Range(0.0f, 65536.0f);
+
+constinit CVar<float> VolumetricCloudReflectionRaySampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.reflection_ray_sample_max_count",
+              VolumetricCloudDefaultReflectionRaySampleMaxCount)
+        .Help("Largest number of samples of primary cloud rays in reflections (UE "
+              "r.VolumetricCloud.ReflectionRaySampleMaxCount).")
+        .Range(0.0f, 65536.0f);
+
+constinit CVar<int32> VolumetricCloudStepSizeOnZeroConservativeDensityVar =
+    cvar::Var("render.volumetric_cloud.step_size_on_zero_conservative_density",
+              static_cast<int32>(VolumetricCloudDefaultStepSizeOnZeroConservativeDensity))
+        .Help("Ray march step in samples after a sample of zero conservative density (UE "
+              "r.VolumetricCloud.StepSizeOnZeroConservativeDensity).")
+        .Range(1, 1024);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -595,6 +644,13 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::LightShaftDownsampleFactorVar,
         renderer_settings_detail::LightShaftBlurPassesVar,
         renderer_settings_detail::LightShaftFirstPassDistanceVar,
+        renderer_settings_detail::VolumetricCloudVar,
+        renderer_settings_detail::VolumetricCloudDistanceToSampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudSampleMinCountVar,
+        renderer_settings_detail::VolumetricCloudSampleClampCountVar,
+        renderer_settings_detail::VolumetricCloudViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -663,6 +719,20 @@ LightShaftSettings LightShaftSettingsFromCVars() noexcept {
     settings.downsampleFactor = static_cast<uint32>(LightShaftDownsampleFactorVar.Get());
     settings.blurPasses = static_cast<uint32>(LightShaftBlurPassesVar.Get());
     settings.firstPassDistance = LightShaftFirstPassDistanceVar.Get();
+    return settings;
+}
+
+VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
+    using namespace renderer_settings_detail;
+    VolumetricCloudSettings settings;
+    settings.enabled = VolumetricCloudVar.Get() != 0;
+    settings.distanceToSampleMaxCount = VolumetricCloudDistanceToSampleMaxCountVar.Get();
+    settings.sampleMinCount = static_cast<uint32>(VolumetricCloudSampleMinCountVar.Get());
+    settings.sampleClampCount = static_cast<uint32>(VolumetricCloudSampleClampCountVar.Get());
+    settings.viewRaySampleMaxCount = VolumetricCloudViewRaySampleMaxCountVar.Get();
+    settings.reflectionRaySampleMaxCount = VolumetricCloudReflectionRaySampleMaxCountVar.Get();
+    settings.stepSizeOnZeroConservativeDensity =
+        static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
     return settings;
 }
 

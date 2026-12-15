@@ -618,7 +618,12 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         const RenderMaterialId own = sections.materials[section];
         const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         SectionState state;
-        if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface) {
+        // Volume 영역은 볼륨 안개 voxel화 항목 하나만 갖는다(40.5i절 VF5 — 엔진 기본 머티리얼로
+        // 바꾸지 않는다).
+        const bool volume =
+            ownMaterial != nullptr && ownMaterial->traits.domain == MaterialDomain::Volume;
+        if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface &&
+            !volume) {
             // decal 등 표면이 아닌 머티리얼은 메시가 그릴 수 없다(대체 로그의 원인 — 30.5절 개정
             // 133).
             state.verdict = RenderMaterialVerdict::Skip;
@@ -671,6 +676,16 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
 
         if (state.choice == SectionMaterialChoice::Wait) {
             ++sections.waiting;
+        }
+
+        if (volume) {
+            if (state.choice == SectionMaterialChoice::Own) {
+                (void)sections.items.TryPushBack(DrawItemKey{MeshPass::VolumetricFogVoxelize,
+                                                             mesh_[row], graphics::CullMode::None,
+                                                             own, section});
+            }
+
+            continue;
         }
 
         if (state.choice != SectionMaterialChoice::Own && !substituted) {
