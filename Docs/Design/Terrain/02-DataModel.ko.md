@@ -88,7 +88,7 @@ weight alpha 평면은 height alpha와 같은 `uint16`(상위 14 bit alpha·하�
 쿠킹(TerrainTools)이 병합 결과에서 만든다. 에디터는 같은 함수로 메모리에 만들어 바로 렌더러에 보낸다.
 
 - **heightmap 텍스처.** UE 배치와 같다: BGRA8, subsection 경계 texel 중복, 2.1절 7의 공유 규칙(한 텍스처 최대 512 texel), mip = LOD(mip 값은 5.1절 6의 GPU 규칙). 텍스처 하나는 region 안 component만 묶는다(region 단위로 스트리밍하므로).
-- **weightmap 텍스처.** BGRA8, component 크기, channel 공유는 UE `WeightmapUsage` 규칙과 같다. 구멍 layer도 weight channel 하나를 쓴다. mip은 UE `GenerateMipsTempl`(`LandscapeEdit.cpp:2584`)과 같은 방식으로 만든다.
+- **weightmap 텍스처.** BGRA8, component 크기, channel 공유는 UE `WeightmapUsage` 규칙과 같다. 구멍 layer도 weight channel 하나를 쓴다. mip은 UE 5.8 병합 경로의 GPU 셰이더 `GenerateMipsPS`(`SH/Landscape/LandscapeEditLayersWeightmaps.usf:426–488` — 높이 mip과 같은 subsection 경계 표본 규칙, channel 넷을 그대로 평균, 결과는 unorm 8 bit)와 같은 방식으로 만든다. CPU 함수 `GenerateMipsTempl`(`L/Private/LandscapeEdit.cpp:2584`)은 병합 결과의 원천이 아니다.
 - **저장 자리.** 레벨 패키지(region이 있으면 region이 든 패키지)의 쿠킹 bulk(sidecar — TNR13)다. 텍스처 에셋으로 따로 두지 않는다(UE도 proxy 하위 객체다). 렌더러에는 "삽입 텍스처"로 올린다. 텍스처 스트리밍이 생기기 전에는 mip 전체가 상주한다(9.5절 — TNR3).
 - **충돌 데이터.** 4장(쿠킹한 heightfield).
 - **grass map.** 6.6절.
