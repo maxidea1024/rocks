@@ -21,7 +21,7 @@
 | Format 처리 출처 | 코드 패턴 불일치는 개발 Fatal, 에셋 패턴 불일치는 Error와 원문 패턴(에디터가 죽지 않음) |
 | 패턴 해석 | 인자 없는 문구의 `'{'`·`''`·`Don't` golden, Invariant는 글자 그대로 |
 | 서식 해석 | plural·selectordinal·select·number·`::group-off`·`=N`·`#` golden |
-| CLDR 규칙 | ko·ja(other만), ru(one·few·many), ar(zero·two 포함), en 서수, 숫자 표기(de `1.234,5`, hi 묶음 크기 3·2) |
+| CLDR 규칙(LZ4a) | 생성기(Rocks.ToolTests self-test): 결정적, 원본 해시·판이 다르면 실패, 규칙 문법 밖 낱말·10^18의 약수가 아닌 나눗수·연속하지 않은 숫자 열·패턴 모양 밖·비교형이 겹치는데 내용이 다른 locale이면 실패, `@integer`·`@decimal` 예시가 생성 판정과 맞음, 정책 `cldr-tables`. `CultureRules`(Localization 시험): ko·ja(other만), ru(1 one·2 few·5 many·21 one·11 many·1.5 other), ar(0 zero·1 one·2 two·3 few·11 many·100 other, arab 숫자와 기호 — ar-MA는 latn), fr 기수 one(0·1)·many(1000000 — e = 0이어도 백만 단위는 many, 1000001은 other), en 서수(1·2·3·4·11·12·13·21·101), pt(0 one)·pt-PT(0 other)·pt-AO(복수 규칙은 subtag 떼기라 pt — 0 one, ICU와 같다)·hi-Latn 1 one·az-Cyrl 1 one·pa-Arab 0 one, 시험 전용 생성 표(CLDR 예시를 C++ 규칙으로 — 대표 키마다, (id, 키) 쌍 전수 `CultureMatchForm` 대조), 숫자 표기(de `1.234,5`, hi `12,34,567`, es `1234`·`12.345`(최소 묶음 2), fr 묶음 NNBSP, sv 음수 U+2212, NaN·무한대 기호, grouping 끔), 소수 자리(min 1이면 `1.0`이고 en 기수 other, 끝 0 떼기, 반올림해 `-0`), uint64를 넘는 실수(i 포화·나머지 — ru 1e20 many), `Find`(사슬 — `zh-TW`는 `zh-Hant`와 같은 규칙, 넣은 범위 밖 언어 NotFound, 표에 없는 언어 Unsupported, pseudo InvalidArgument), `Root`, 범주 목록, `TextNumber` 자리 계약 위반 Fatal(death test가 없으면 생략 — 기록) |
 | 태그 정규화·사슬 | `ko_KR`→`ko-KR`, 폴더 `ko`·`ko-KR`가 둘 다 있을 때 `ko-KR` 먼저, `zh-TW`가 폴더 `zh-Hant`에 맞고 `zh`(Hans)에는 안 맞음, `pt-AO`→`pt-PT`→`pt` |
 | josa | 받침 있음/없음/ㄹ(으로/로), 숫자 0–9, 라틴·기호·빈 값(두 형태), 닫는 괄호·따옴표 건너뛰기, 쌍 10개 각각 |
 | 언어 전환 재해석 | 같은 Format Text를 en → ko로 풀면 복수형·조사가 다시 골라짐 |

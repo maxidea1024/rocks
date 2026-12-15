@@ -2,42 +2,15 @@
 #include "PseudoText.h"
 #include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/CultureRules.h>
 
 // 문구 해석이다(Docs/Design/Localization 5.2·5.6절). Localized(코드·에셋 문구)와 번역은 서식
 // 문법(TextPattern.h)으로 읽고, Invariant·Integer는 글자 그대로다. Format은 pattern을 서식으로 읽어
-// 인자를 넣는다. 숫자·복수형은 임시 영어 규칙이다(5.5절 — LZ4가 언어별 CLDR 표로 바꾼다).
+// 인자를 넣는다. 숫자·복수형은 임시 영어 규칙이다(5.5절 — LZ4b가 CultureRules로 바꾼다).
+// PluralCategory는 CultureRules.h의 것이다(LZ4a).
 namespace rocks::detail {
 
 namespace {
-
-// 복수 범주의 selector 이름이다(PluralCategory 순서 — 5.5절).
-enum class PluralCategory : uint8 {
-    Zero,
-    One,
-    Two,
-    Few,
-    Many,
-    Other
-};
-
-constexpr StringView PluralCategoryName(PluralCategory category) noexcept {
-    switch (category) {
-    case PluralCategory::Zero:
-        return "zero";
-    case PluralCategory::One:
-        return "one";
-    case PluralCategory::Two:
-        return "two";
-    case PluralCategory::Few:
-        return "few";
-    case PluralCategory::Many:
-        return "many";
-    case PluralCategory::Other:
-        break;
-    }
-
-    return "other";
-}
 
 // 숫자 표기의 버퍼 크기다(double의 가장 큰 고정 소수점 표기 309자리 + 소수 3자리 + 부호·점).
 constexpr usize NumberTextBytes = 400;

@@ -7,13 +7,13 @@ using Rocks.Tooling.Common;
 namespace Rocks.Tooling.Checks;
 
 /// <summary>
-/// CLDR 데이터(<c>Core/Source/ThirdParty/CldrData</c>)에서 Localization의 언어 태그 표(<see cref="OutputPath"/>)를 만든다:
+/// CLDR 데이터(<c>Core/Source/ThirdParty/CldrData</c>)에서 Localization의 생성 표 둘을 만든다. 언어 태그 표(<see cref="OutputPath"/>):
 /// likely subtags, parentLocales, 한 subtag 언어 별칭, 대체가 하나인 지역 별칭. 태그는 32-bit 하나로 묶는다(언어 15 bit,
-/// 문자 체계 번호 8 bit, 지역 번호 9 bit). 결과는 결정적이다(정렬된 순회·고정 서식·LF). 정책 검사 <c>cldr-tables</c>는
-/// 저장소의 파일이 지금 원본으로 만든 결과와 byte 단위로 같은지 본다. 설계: Docs/Design/Localization/05-Formatting.ko.md
-/// 5.5절, 08-Runtime.ko.md 8.2절.
+/// 문자 체계 번호 8 bit, 지역 번호 9 bit). 언어 규칙 표(<see cref="RulesOutputPath"/>, CldrTables.Rules.cs): 복수 규칙 함수와
+/// 숫자 profile. 결과는 결정적이다(정렬된 순회·고정 서식·LF). 정책 검사 <c>cldr-tables</c>는 저장소의 두 파일이 지금 원본으로
+/// 만든 결과와 byte 단위로 같은지 본다. 설계: Docs/Design/Localization/05-Formatting.ko.md 5.5절, 08-Runtime.ko.md 8.2절.
 /// </summary>
-public static class CldrTables
+public static partial class CldrTables
 {
     public const string LibraryName = "CldrData";
     public const string OutputPath = "Core/Source/Runtime/Localization/Private/CldrTables.generated.h";
@@ -38,50 +38,93 @@ public static class CldrTables
     private const int MaxScripts = (1 << ScriptBits) - 1;
     private const int MaxRegions = (1 << RegionBits) - 1;
 
-    private static readonly string[] Inputs = [LikelyInput, ParentInput, AliasInput];
+    /// <summary>원본에서 생성한 언어 태그 헤더 텍스트다. 원본이 계약과 다르면(<see cref="FormatException"/>) 표를 만들지 않는다.</summary>
+    public static string Generate(string root) => Guarded(() =>
+    {
+        using var sources = new Sources(root);
+        Data data = LoadTagData(sources);
+        return Emit(sources.CldrVersion, sources.Hashes, data);
+    });
 
-    /// <summary>원본에서 생성한 헤더 텍스트다. 원본이 계약과 다르면(<see cref="FormatException"/>) 표를 만들지 않는다.</summary>
-    public static string Generate(string root)
+    /// <summary>저장소의 생성 파일 셋(태그 표·규칙 표·시험 표)이 원본으로 만든 결과와 같은지 본다(rule id <c>cldr-tables</c>). 원본 오류는 하나로, 파일은 각각 알린다.</summary>
+    public static IReadOnlyList<CheckFailure> Check(string root)
     {
         string library = Path.Combine(Path.GetFullPath(root), ThirdPartyManifest.CoreThirdPartyRoot, LibraryName);
-        ThirdPartyManifest manifest = ThirdPartyManifest.Read(library);
-        if (manifest.Kind != ThirdPartyKind.Data)
+        if (!Directory.Exists(library))
         {
-            throw new FormatException($"{LibraryName}: manifest must be a data library");
+            return [];
         }
 
-        string upstream = Path.Combine(library, manifest.UpstreamDirectory);
-        var hashes = new SortedDictionary<string, string>(StringComparer.Ordinal);
-        var documents = new Dictionary<string, JsonDocument>(StringComparer.Ordinal);
-        try
+        // 원본 오류는 처음 실패한 출력의 경로로 한 번만 알린다(같은 원본을 쓰는 뒤 출력도 같은 이유로 실패한다).
+        var outputs = new List<(string Path, string Text)>();
+        foreach ((string relative, Func<string> generate) in Generators(root))
         {
-            foreach (string name in Inputs)
+            try
             {
-                byte[] bytes = File.ReadAllBytes(Path.Combine(upstream, name));
-                string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-                if (!manifest.Files.TryGetValue(name, out string? listed) || listed != hash)
-                {
-                    throw new FormatException($"{LibraryName}: {name} differs from the manifest SHA-256");
-                }
+                outputs.Add((relative, generate()));
+            }
+            catch (Exception error) when (error is FormatException or IOException)
+            {
+                return [new(relative, 0, RuleId, error.Message)];
+            }
+        }
 
-                hashes[name] = hash;
-                try
-                {
-                    documents[name] = JsonDocument.Parse(bytes);
-                }
-                catch (JsonException error)
-                {
-                    throw new FormatException($"{LibraryName}: {name} is not valid JSON ({error.Message})");
-                }
+        var failures = new List<CheckFailure>();
+        foreach ((string relative, string expected) in outputs)
+        {
+            string path = Path.Combine(Path.GetFullPath(root), relative);
+            if (!File.Exists(path))
+            {
+                failures.Add(new(relative, 0, RuleId, "generated CLDR tables are missing (run cldr-tables --write)"));
+            }
+            else if (File.ReadAllText(path, new UTF8Encoding(false)) != expected)
+            {
+                failures.Add(new(relative, 0, RuleId, "generated CLDR tables are stale or edited (run cldr-tables --write)"));
+            }
+        }
+
+        return failures;
+    }
+
+    /// <summary>생성 결과 셋을 쓴다(write가 false면 차이만 보고). 하나라도 바뀌었으면 true다.</summary>
+    public static bool Run(string root, bool write)
+    {
+        bool changed = false;
+        foreach ((string relative, Func<string> generate) in Generators(root))
+        {
+            string expected = generate();
+            string path = Path.Combine(Path.GetFullPath(root), relative);
+            if (File.Exists(path) && File.ReadAllText(path, new UTF8Encoding(false)) == expected)
+            {
+                continue;
             }
 
-            string cldrVersion = manifest.Version.Split('.')[0];
-            JsonElement likely = Supplemental(documents[LikelyInput], LikelyInput, cldrVersion).GetProperty("likelySubtags");
-            JsonElement parents = Supplemental(documents[ParentInput], ParentInput, cldrVersion).GetProperty("parentLocales")
-                .GetProperty("parentLocale");
-            JsonElement aliases = Supplemental(documents[AliasInput], AliasInput, cldrVersion).GetProperty("metadata")
-                .GetProperty("alias");
-            return Emit(cldrVersion, hashes, BuildData(likely, parents, aliases));
+            changed = true;
+            if (write)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                string temporary = path + ".tmp";
+                File.WriteAllText(temporary, expected, new UTF8Encoding(false));
+                File.Move(temporary, path, overwrite: true);
+            }
+        }
+
+        return changed;
+    }
+
+    // 생성 파일 셋과 만드는 함수다. 규칙 표와 시험 표는 같은 읽기 한 번으로 만든다.
+    private static (string Path, Func<string> Generate)[] Generators(string root)
+    {
+        var rules = new Lazy<(string Rules, string Examples)>(() => BuildRules(root));
+        return [(OutputPath, () => Generate(root)), (RulesOutputPath, () => rules.Value.Rules), (RuleExamplesOutputPath, () => rules.Value.Examples)];
+    }
+
+    // JSON 모양이 기대와 다를 때 나는 예외를 생성 실패(FormatException)로 바꾼다.
+    private static string Guarded(Func<string> generate)
+    {
+        try
+        {
+            return generate();
         }
         catch (KeyNotFoundException error)
         {
@@ -91,64 +134,74 @@ public static class CldrTables
         {
             throw new FormatException($"{LibraryName}: unexpected JSON shape ({error.Message})");
         }
-        finally
+    }
+
+    // 언어 태그 표의 원본 셋을 읽는다(규칙 표도 비교형 키를 만들려고 쓴다).
+    private static Data LoadTagData(Sources sources)
+    {
+        JsonElement likely = Supplemental(sources.Load(LikelyInput), LikelyInput, sources.CldrVersion).GetProperty("likelySubtags");
+        JsonElement parents = Supplemental(sources.Load(ParentInput), ParentInput, sources.CldrVersion).GetProperty("parentLocales")
+            .GetProperty("parentLocale");
+        JsonElement aliases = Supplemental(sources.Load(AliasInput), AliasInput, sources.CldrVersion).GetProperty("metadata")
+            .GetProperty("alias");
+        return BuildData(likely, parents, aliases);
+    }
+
+    // manifest를 읽고 원본 파일을 해시 대조 뒤 JSON으로 연다. 연 문서는 Dispose 때 닫는다.
+    private sealed class Sources : IDisposable
+    {
+        private readonly List<JsonDocument> documents = [];
+
+        public Sources(string root)
         {
-            foreach (JsonDocument document in documents.Values)
+            string library = Path.Combine(Path.GetFullPath(root), ThirdPartyManifest.CoreThirdPartyRoot, LibraryName);
+            Manifest = ThirdPartyManifest.Read(library);
+            if (Manifest.Kind != ThirdPartyKind.Data)
+            {
+                throw new FormatException($"{LibraryName}: manifest must be a data library");
+            }
+
+            Upstream = Path.Combine(library, Manifest.UpstreamDirectory);
+            CldrVersion = Manifest.Version.Split('.')[0];
+        }
+
+        public ThirdPartyManifest Manifest { get; }
+
+        public string Upstream { get; }
+
+        public string CldrVersion { get; }
+
+        public SortedDictionary<string, string> Hashes { get; } = new(StringComparer.Ordinal);
+
+        public JsonElement Load(string name)
+        {
+            byte[] bytes = File.ReadAllBytes(Path.Combine(Upstream, name));
+            string hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
+            if (!Manifest.Files.TryGetValue(name, out string? listed) || listed != hash)
+            {
+                throw new FormatException($"{LibraryName}: {name} differs from the manifest SHA-256");
+            }
+
+            Hashes[name] = hash;
+            try
+            {
+                JsonDocument document = JsonDocument.Parse(bytes);
+                documents.Add(document);
+                return document.RootElement;
+            }
+            catch (JsonException error)
+            {
+                throw new FormatException($"{LibraryName}: {name} is not valid JSON ({error.Message})");
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach (JsonDocument document in documents)
             {
                 document.Dispose();
             }
         }
-    }
-
-    /// <summary>저장소의 생성 파일이 원본으로 만든 결과와 같은지 본다(rule id <c>cldr-tables</c>).</summary>
-    public static IReadOnlyList<CheckFailure> Check(string root)
-    {
-        string library = Path.Combine(Path.GetFullPath(root), ThirdPartyManifest.CoreThirdPartyRoot, LibraryName);
-        if (!Directory.Exists(library))
-        {
-            return [];
-        }
-
-        string expected;
-        try
-        {
-            expected = Generate(root);
-        }
-        catch (Exception error) when (error is FormatException or IOException)
-        {
-            return [new(OutputPath, 0, RuleId, error.Message)];
-        }
-
-        string path = Path.Combine(Path.GetFullPath(root), OutputPath);
-        if (!File.Exists(path))
-        {
-            return [new(OutputPath, 0, RuleId, "generated CLDR tables are missing (run cldr-tables --write)")];
-        }
-
-        return File.ReadAllText(path, new UTF8Encoding(false)) == expected
-            ? []
-            : [new(OutputPath, 0, RuleId, "generated CLDR tables are stale or edited (run cldr-tables --write)")];
-    }
-
-    /// <summary>생성 결과를 쓴다(write가 false면 차이만 보고). 바뀌었으면 true다.</summary>
-    public static bool Run(string root, bool write)
-    {
-        string expected = Generate(root);
-        string path = Path.Combine(Path.GetFullPath(root), OutputPath);
-        if (File.Exists(path) && File.ReadAllText(path, new UTF8Encoding(false)) == expected)
-        {
-            return false;
-        }
-
-        if (write)
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            string temporary = path + ".tmp";
-            File.WriteAllText(temporary, expected, new UTF8Encoding(false));
-            File.Move(temporary, path, overwrite: true);
-        }
-
-        return true;
     }
 
     private sealed record Tag(string Language, string Script, string Region);
@@ -164,9 +217,9 @@ public static class CldrTables
         public int MaxParentDepth;
     }
 
-    private static JsonElement Supplemental(JsonDocument document, string name, string cldrVersion)
+    private static JsonElement Supplemental(JsonElement document, string name, string cldrVersion)
     {
-        JsonElement supplemental = document.RootElement.GetProperty("supplemental");
+        JsonElement supplemental = document.GetProperty("supplemental");
         string? version = supplemental.GetProperty("version").GetProperty("_cldrVersion").GetString();
         if (version != cldrVersion)
         {
