@@ -1,0 +1,44 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Plume/PlumeDataSetLayout.h>
+#include <PlumeCompiler/PlumeCompileMessage.h>
+#include <PlumeCompiler/PlumeCompiledEmitter.h>
+#include <PlumeCompiler/PlumeCompiledScript.h>
+
+// 시스템 합성 결과다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2
+// 결과).
+// - succeeded: 어느 단계에도 Error 메시지가 없으면 참이다.
+// - messages: 이미터 검사 → 시스템 생성 → 시스템 갱신 → slot 순서로 입자 생성 → 입자 갱신
+//   메시지다(단계 스크립트 결과의 messages에도 같은 것이 있다).
+// - systemSpawn·systemUpdate: 시스템 단계 컴파일 결과다(이미터 검사 오류면 비어 있다).
+// - instanceLayout: 인스턴스 데이터셋 layout이다(모은 인스턴스 속성 — 이름 순).
+// - systemExecutionState: 인스턴스 layout의 System.ExecutionState 번호다(-1 — PU4e2c).
+// - emitters: 요청 slot 순서다(비활성 이미터는 스크립트 없이 자리만).
+//
+// 사용 예:
+//   auto compiled = CompilePlumeSystem(request);
+//   if (compiled && compiled.Value().succeeded) {
+//       const PlumeCompiledScript& update = compiled.Value().emitters[0].particleUpdate;
+//   }
+//
+// 수명: 값 타입이다(옮길 수 있고 복사할 수 없다). Name은 요청 등록표 pool의 이름이다.
+namespace rocks {
+
+struct ROCKS_PLUMECOMPILER_API PlumeCompiledSystem {
+    PlumeCompiledSystem() noexcept;
+    PlumeCompiledSystem(PlumeCompiledSystem&& other) noexcept = default;
+    PlumeCompiledSystem& operator=(PlumeCompiledSystem&& other) noexcept = default;
+    PlumeCompiledSystem(const PlumeCompiledSystem&) = delete;
+    PlumeCompiledSystem& operator=(const PlumeCompiledSystem&) = delete;
+
+    bool succeeded = false;
+    Array<PlumeCompileMessage> messages;
+    PlumeCompiledScript systemSpawn;
+    PlumeCompiledScript systemUpdate;
+    PlumeDataSetLayout instanceLayout;
+    int32 systemExecutionState = -1;
+    Array<PlumeCompiledEmitter> emitters;
+};
+
+} // namespace rocks
