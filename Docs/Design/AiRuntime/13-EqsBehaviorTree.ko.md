@@ -209,4 +209,7 @@ UE 에셋에 남은 `bUseBBKey`(쓰지 않는 필드)와 item 형식 `AddBlackbo
   - 병렬 시험은 main task가 배경 질의의 끝 메시지를 받는지 가린다 — main 질의는 네 단계(생성·점수 시험 둘·통과 못 하는 Filter)라 결과 없이 끝나고 배경 질의는 한 단계다. 배경 가지가 질의를 낸 뒤 시계를 멈추면 manager가 두 질의를 번갈아(breadth) 돌려 배경 질의가 먼저 성공한다. 요청 id가 질의 id 0 그대로면 main이 그 성공을 받아 After가 돌고, 제대로면 main이 실패해 Fallback이 돈다. 요청 id를 질의 id 그대로 쓰게 바꾸면 이 시험이 실패함을 확인했다. 시계를 멈출 때 main에 단계가 둘 이상 남았는지(지금 시험 번호 ≤ 1)도 확인한다 — 하나만 남으면 main이 먼저 끝나 시험이 가려내지 못한다.
   - 컨트롤러 파괴 시험은 `DestroyActor` 뒤 `Settle` 직후(manager Tick 전 — 질의가 스스로 끝날 수 없음) 질의가 중단됐는지 보고, 다음 Tick에 목록에서 빠지는지 본다. 정리·대기 아님 Error 확인은 service 경로 문구라 task 시험에서 뺐다.
   - Actor item 시험은 찾는 클래스(AiController)의 Actor가 AI 컨트롤러 하나뿐이고 질의 주인(Pawn)과 더 가까운 다른 Actor가 있는 장면에서 key 값이 그 컨트롤러인지 본다.
-- **남은 시험**: 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, 완료 메시지 대기 중 중단, 다른 Controller가 Pawn을 가진 경우, manager 정리 때 component가 살아 있는 대기 질의(World 끝).
+- **시험 더함(개정 60)**:
+  - 질의 중 다른 AI 컨트롤러가 Pawn을 가져가도(처음 컨트롤러는 `stopAiLogicOnUnpossess` 거짓) 결과는 질의를 시작한 트리의 blackboard에 저장되고 그 트리의 After가 돈다(차이 5).
+  - 질의 0번의 끝 메시지가 brain 대기열에 있는 동안 트리를 다시 시작(`ForceReevaluateRootNode`)하면, 낡은 메시지는 다시 시작한 task를 끝내지 않는다 — After는 다시 시작한 질의(1번, 두 단계)가 끝난 뒤에만 돈다.
+- **남은 시험**: 재귀 하위 트리 service, service relevant 끝 → 다시 relevant, manager 정리 때 component가 살아 있는 대기 질의(World 끝).

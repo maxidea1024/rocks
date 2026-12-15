@@ -871,4 +871,84 @@ TEST(EqsBt_ControllerDestroyedWhileQuerying) {
     CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
 }
 
+// 13.13절(차이 5): 질의 중 다른 Controller가 Pawn을 가져도 결과는 질의를 시작한 트리(component)에
+// 간다 — UE는 결과 주인 Pawn의 Controller에서 component를 찾아 엉뚱한 트리에 보낸다.
+TEST(EqsBt_OtherControllerTakesPawn) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    REQUIRE(current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { value.SetStopAiLogicOnUnpossess(false); }));
+    const Vec3d point[] = {Vec3d(90.0, 0.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(17, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    const ObjectHandle tree = setup.MakeTaskTree(17, setup.MakeBoard(17), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(
+        setup.RunUntil([&]() noexcept { return setup.world.Manager().FindQuery(0) != nullptr; }));
+    REQUIRE(!setup.world.Manager().FindQuery(0)->IsFinished());
+    auto other = current.SpawnActor<AiController>();
+    REQUIRE(other);
+    REQUIRE(current.With<Controller>(
+        other.Value(), [&](Controller& value) noexcept { return value.Possess(setup.pawn); }));
+    auto aiPawn = current.With<Controller>(
+        setup.ai, [](Controller& value) noexcept { return value.PawnHandle(); });
+    REQUIRE(aiPawn);
+    REQUIRE(aiPawn.Value().IsNull());
+
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.Target() == point[0]);
+}
+
+// 13.13절: 질의 끝 메시지가 brain 대기열에 있는 동안 task가 중단되면(트리 다시 시작) 그 메시지는
+// 다시 시작한 task를 끝내지 않는다 — 다시 시작한 task는 제 질의(1번)가 끝나야 끝난다.
+TEST(EqsBt_AbortWhileFinishQueued) {
+    Setup setup;
+    REQUIRE(setup.ready);
+    World& current = setup.world.Current();
+    const Vec3d point[] = {Vec3d(110.0, 0.0, 0.0)};
+    ObjectHandle test;
+    const ObjectHandle query =
+        setup.MakeQuery(18, Span<const Vec3d>(point, 1), Span<const float>(SlowValue, 1), &test);
+    auto* testData = setup.scene.TestData(test);
+    REQUIRE(testData != nullptr);
+    testData->filterType = EnvTestFilterType::Minimum;
+    const ObjectHandle tree = setup.MakeTaskTree(18, setup.MakeBoard(18), query);
+    REQUIRE(!tree.IsNull());
+    auto built = setup.scene.Build(tree);
+    REQUIRE(built);
+
+    // 질의 0번이 끝나 key에 저장됐지만 끝 메시지는 다음 트리 Tick까지 대기열에 있다.
+    ResetClock(SliceClockStep);
+    REQUIRE(RunBehaviorTree(current, setup.ai, built.Value()));
+    REQUIRE(setup.RunUntil([&]() noexcept { return setup.Target() == point[0]; }));
+    REQUIRE(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 0);
+    auto brain = current.With<AiController>(
+        setup.ai, [](AiController& value) noexcept { return value.Brain(); });
+    REQUIRE(brain);
+    REQUIRE(current.With<BehaviorTreeComponent>(
+        brain.Value(), [](BehaviorTreeComponent& value) noexcept {
+            value.RestartTree(BtRestartMode::ForceReevaluateRootNode);
+        }));
+
+    // 낡은 메시지가 다시 시작한 task를 끝내면 질의 1번이 도는 중에 After가 돈다.
+    CHECK(setup.RunUntil([&]() noexcept {
+        return setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) >= 1;
+    }));
+    CHECK(setup.scene.events.CountOf("After", ai_fixture::TestEventKind::Execute) == 1);
+    const EnvQueryInstance* const restarted = setup.world.Manager().FindQuery(1);
+    CHECK((restarted == nullptr || restarted->IsFinished()));
+}
+
 } // namespace rocks::eqs_test::behavior_tree_file
