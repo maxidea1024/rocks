@@ -1,6 +1,6 @@
 ## 39. 에디터 에셋 원천 셸 연결(ES 상세 설계)
 
-상태: 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
+상태: 개정 5(2026-12-15 — ES2 구현 맞춤: desc `sourceAllocator`, `EditorAssetSourceProjectOptions`, 로그 문구, 시험 나눔). 개정 4(2026-12-15 — DB 잠금은 호스트가 원천 `Initialize` 동안만 잡는다). 개정 3(2026-12-15 — ES2 세부: 등록 칸 struct·머티리얼 재료 함수·엔진 설정 디렉터리 칸·단계 이름, ES3 세부: 쇼케이스 쿠킹 찾기 건너뛰기·host bridge 자리). 개정 2(2026-12-15 — 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음, 쿠커 타입 등록, 설정 문맥, 셸 자리·Tick 자리, 구독자는 Start 때만, 등록 함수 주입, Sandbox 단계를 Strata 앞으로). 개정 1(2026-12-15 — 첫 설계).
 
 에디터 에셋 원천(`EditorAssetSource` — AssetSystem 22장, SP-AS5)은 런타임 세션이 AS5e까지 만들었다. 원천을 실제로 만드는 호스트는 아직 없다. 그래서 머티리얼 셰이더 묶음 구독자(`EditorSourceMaterialBundles` — MaterialSystem 11.6절 MDS-2)는 붙을 곳이 없다. 이 장은 다음을 정한다.
 
@@ -60,17 +60,18 @@
    - 공개 형식(한 파일에 클래스 하나):
      - `EditorAssetSourceHostDesc`(모두 빌림 — 호스트보다 오래 산다):
        - `modules`(서비스 표·모듈 싣기), `types`·`names`, `files`(null이면 `PhysicalFileSystem`), `layout`·`index`(호스트 에셋 세션 것), `configRegistry`·`configAccess`(설정 읽기 Registry — 호스트 패키지 집합). DB 잠금은 desc에 없다(8 — 호스트가 잡는다).
-       - `engineConfigDirectory`: 비면 `<layout 엔진 디렉터리>/Config`다. 시험은 메모리 파일 시스템 경로(`Engine/Config`)를 준다. 둘 다 없으면 `InvalidArgument`다. 프로젝트 설정 디렉터리는 늘 `layout.ConfigDirectory()`다.
+       - `engineConfigDirectory`: 비면 `<layout 엔진 디렉터리>/Config`다. 시험은 메모리 파일 시스템의 배치 루트 아래 절대 경로(`<root>/Engine/Config` — 메모리 파일 시스템은 배치 루트 기준으로 파일을 두고 절대 경로로 읽는다)를 준다. 둘 다 없으면 `InvalidArgument`와 Error("The editor asset source has no engine configuration directory for '{Root}'")다. 프로젝트 설정 디렉터리는 늘 `layout.ConfigDirectory()`다.
        - `settings`(처리기가 읽는 설정 문맥 — 물리·navigation), `deviceBackend`(backend 이름)·`deviceShaderFormat`(`EngineShaderFormat` 값), `shaderTypes`(null 허용 — STD214), `platform`(빈 값이면 호스트 플랫폼 — `ReadHostTargetProfile` 인자).
        - `typeHooks`(`EditorAssetSourceHookSetup` — `registerHooks`·`state`): `registerHooks`가 null이면 제품 등록 `RegisterProductTypeHooks`다(STD213).
        - `cookProcessors`(`EditorAssetSourceProcessorSetup` — `registerProcessors`·`state`·`materialParts`): `registerProcessors`가 null이면 호스트가 `ProductCookProcessors`를 소유해 `RegisterProductCookProcessors`로 등록하고, 머티리얼 재료도 그 인스턴스의 `bundles`·`rebuilder`·`formats`다. 시험은 fixture 등록과 state(호출자 소유)를 준다. `materialParts(state)`는 원천 전용 머티리얼 처리기의 `EditorSourceMaterialParts{table, rebuilder, formats}`를 돌려준다. `shaderTypes`가 있는데 fixture 등록에 `materialParts`가 없으면 `InvalidArgument`다.
+       - `sourceAllocator`: 원천이 소유하는 메모리의 allocator(`EditorAssetSourceConfig::allocator`)다. null이면 원천 모듈 기본 allocator다. 시험이 실패 주입 allocator를 줄 때만 쓴다.
        - 등록 칸 struct는 AssetCommandlets의 `AssetTypeHookSetup`·`AssetCookProcessorSetup`과 같은 꼴이지만 호스트 모듈에 따로 둔다. 호스트는 명령 모듈에 의존하지 않는다.
      - `EditorAssetSourceHost`: `Start(desc)`·`Tick()`·`HasPendingWork()`·`Stop()`·`IsRunning()`·`Source()`(실행 중일 때만 non-null)·`HasMaterialBundles()`.
    - 호스트가 소유하는 것: 엔진 `Config` 경로 문자열, 장치 형식 배열(원천 설정이 view로 빌린다), `TargetProfile`·`CookSettings`·`EngineContentSettings`, `NuggetCache`, hook 표·등록 토큰, 처리기 state(기본 `ProductCookProcessors`)·`DefaultCookProcessor`·`CookProcessorTable`, `WorkerScheduler`, 원천, 구독자, 서비스.
    - **`Start` 순서**(실패하면 그때까지 잡은 것을 거꾸로 놓고 오류를 돌려준다. 단계 이름을 넣은 Error 로그 "The editor asset source could not start at {Stage} ({Error})". 단계 이름은 차례로 `arguments`·`cooker module`·`configuration`·`nugget cache`·`type hooks`·`cook processors`·`source`·`material bundles`·`service`다):
-     1. 인자 검사: 필수 칸(`modules`·`types`·`names`·`layout`·`index`·`configRegistry`·`settings`) null·빈 장치 칸, 이미 실행 중, 엔진 전용 배치는 `InvalidArgument`(STD216 — 호출자가 먼저 거른다).
+     1. 인자 검사: 필수 칸(`modules`·`types`·`names`·`layout`·`index`·`configRegistry`·`settings`) null·빈 장치 칸, 이미 실행 중, 엔진 전용 배치는 `InvalidArgument`(STD216 — 호출자가 먼저 거른다). 칸마다 원인 Error를 먼저 남긴다(이미 실행 중은 "The editor asset source is already running" — 실행 중인 원천은 그대로다).
      2. 쿠커 타입: `modules.Load("AssetCooker")`. 호스트 타입 세션의 등록기가 붙어 있어야 설정 struct 타입이 `types`에 들어간다(셸·`EditorAssetSourceProject` 계약). 실패는 그 오류다.
-     3. 설정 읽기: `CookConfigContext`(엔진 `<엔진>/Config`, 프로젝트 `layout.ConfigDirectory()`) → 호스트 프로필(`ReadHostTargetProfile` — 같은 칸의 `TargetProfileContext`, 실패는 `ToCookConfigFile`·`ToCookConfigField`로 옮긴다) → `ReadCookSettings` → `ReadEngineContentSettings`. 거부는 실패한 파일·칸을 Error 로그에 넣는다(명령의 `WriteConfigFailure`와 같은 정보).
+     3. 설정 읽기: `CookConfigContext`(엔진 `<엔진>/Config`, 프로젝트 `layout.ConfigDirectory()`) → 호스트 프로필(`ReadHostTargetProfile` — 같은 칸의 `TargetProfileContext`, 실패는 `ToCookConfigFile`·`ToCookConfigField`로 옮긴다) → `ReadCookSettings` → `ReadEngineContentSettings`. 거부는 실패한 파일·칸을 Error 로그에 넣는다(명령의 `WriteConfigFailure`와 같은 정보): "The editor asset source configuration was rejected: {File}, field {Field} (index {Index}, line {Line}, column {Column}) ({Error})" 뒤 대입 진단마다 "The editor asset source configuration has {Code} at '{Path}': {Message}"다.
      4. 너겟 캐시: `ReadNuggetCacheSettings` → `NuggetCache::Open`. 열었지만 캐시가 꺼졌으면(`OpenError`) Warning("The nugget cache is disabled for the editor asset source ({Error})") 뒤 계속한다(명령과 같다).
      5. 원천 전용 hook 표와 hook 등록.
      6. 원천 전용 처리기 state(`settings` = desc 설정 문맥)·`DefaultCookProcessor`·`CookProcessorTable`과 처리기 등록.
@@ -79,10 +80,12 @@
      9. 구독자: `shaderTypes`가 있으면 `EditorSourceMaterialBundles::TryCreate`(원천 전용 머티리얼 처리기의 `bundles`·`rebuilder`·`formats`, output null) → `AddListener`. 없으면 STD214 Info.
      10. 서비스: `EditorAssetSourceService`를 만들고 `modules.Services().Register<AssetPrepareService>`. 이미 다른 서비스가 있으면 그 오류다.
      11. Info 로그 "The editor asset source is ready at '{Root}' (profile '{Profile}', device '{Backend}')".
-   - **`Tick`**: 실행 중이면 원천 `Tick()` 한 번이다. 오류는 Error 로그다. 같은 오류 코드가 이어지면 처음 한 번만 남긴다. 다른 코드가 오거나 성공하면 다시 남긴다.
+   - **`Tick`**: 실행 중이면 원천 `Tick()` 한 번이다. 오류는 Error 로그("The editor asset source could not prepare packages ({Error})")다. 같은 오류 코드가 이어지면 처음 한 번만 남긴다. 다른 코드가 오거나 성공하면 다시 남긴다.
    - **`HasPendingWork`**: 원천 `Describe`의 `pendingRecords`가 0이 아닌지다. 셸은 이것으로 프레임 간격을 짧게 둔다(39.1절 14).
    - **`Stop`**(소멸자도 부른다): 서비스 표에서 내림 → 서비스 파괴(내준 준비자가 남았으면 서비스가 Fatal — Engine을 먼저 끝내는 것은 호출자 계약) → `RemoveListener` → 구독자 파괴 → 원천 파괴 → 너겟 캐시 `Shutdown` → scheduler `Shutdown` → 처리기 표·처리기 state → hook 등록 해제·hook 표. 실행 중이 아니면 아무것도 하지 않는다.
-   - **`EditorAssetSourceProject`**(에셋 세션이 없는 호스트용): `Open(modules, projectDirectory)`가 타입 세션(`AssetTypeSession` — 에셋 타입 모듈 시작·등록기), 호스트 hook 표와 제품 hook, `AssetService`(Registry 문맥 `EditorAssetSourceProjectContext{0x4544534F55524345ull, 2}` — 호스트 원천 문맥과 다름, 색인 캐시 사용)를 연다. 호스트 desc에 넣을 칸(`types`·`names`·`layout`·`index`·`configRegistry`·`configAccess`)을 접근자로 준다. 명령의 읽기 세션 여는 순서와 같다(AssetCommandlets `OpenSession`, write 거짓). DB 잠금은 쥐지 않는다(읽기만 한다 — 색인 캐시도 쓰지 않는다). 닫기는 소멸 순서다(서비스 → hook → 타입 세션).
+   - **`EditorAssetSourceProject`**(에셋 세션이 없는 호스트용): `Open(modules, projectDirectory, options)`가 타입 세션(`AssetTypeSession` — 에셋 타입 모듈 시작·등록기), 호스트 hook 표와 hook, `AssetService`(Registry 문맥 `EditorAssetSourceProjectContext{0x4544534F55524345ull, 2}` — 호스트 원천 문맥과 다름, 색인 캐시 사용)를 연다. 호스트 desc에 넣을 칸(`types`·`names`·`layout`·`index`·`configRegistry`·`configAccess`)을 접근자로 준다. 명령의 읽기 세션 여는 순서와 같다(AssetCommandlets `OpenSession`, write 거짓). DB 잠금은 쥐지 않는다(읽기만 한다 — 색인 캐시도 쓰지 않는다). 닫기는 소멸 순서다(서비스 → hook → 타입 세션).
+     - `EditorAssetSourceProjectOptions`(기본값이 제품 세션): `typeModule`(비면 에셋 타입 모듈 전부 — 명령의 `typeModule`과 같다), `typeHooks`(`EditorAssetSourceHookSetup` — `registerHooks`가 null이면 `RegisterProductTypeHooks`). 시험은 fixture 타입 모듈(`AssetTestFixtures`)과 빈 hook 등록을 준다(EngineTests 프로세스에는 제품 타입 모듈 전부가 없다).
+     - 실패: 빈 디렉터리·이미 열림은 `InvalidArgument`다(연 세션은 그대로다). 엔진 디렉터리를 찾지 못하면 그 오류다. 디렉터리에 `*.rocksproject`가 없으면 `NotFound`와 Error("There is no '*.rocksproject' in '{Root}'")다(위로 올라가 찾은 다른 프로젝트는 받지 않는다). 실패마다 Error("The editor asset source project '{Project}' could not open ({Error})")를 남기고 닫힌 상태다. 열리지 않은 세션의 접근자는 Fatal이다.
    - 스레드: 모든 함수는 호스트를 만든 스레드(Sandbox Game·셸 UI)에서 부른다.
    - AS5f: `prepareMode` 칸이 생기면 8에서 `Thread`로 둔다(STD213). 그 전에는 원천이 `Tick` 안에서 쿠킹한다.
    - 한계: 호스트 타입 세션의 TypeRegistry가 바뀌면(모듈 적재) 원천을 다시 만들어야 한다(22.4절 5 Initialize 한계). 호스트는 다시 만들지 않는다 — 다시 시작해야 한다.
@@ -108,14 +111,16 @@
 
 - **ES1:** 명령 실행 파일 빌드와 쿠킹 명령 시험(`Rocks.Commandlet.Tests`의 `asset-cook`)이 회귀한다. 전역 binding을 다른 binding이 쥐고 있으면 Busy인 것도 그대로다.
 - **ES2(EngineTests — 원천 시험 장면, fixture 등록 칸):**
-  - 공통: 시험은 메모리 파일 시스템에 `Engine/Config/TargetProfiles/Windows.json5`(backend Vulkan 하나)와 `Engine/Config/EngineContent.json5`를 쓰고 `engineConfigDirectory = "Engine/Config"`로 준다. 설정 읽기 단계를 실제로 지난다. 쿠커 모듈은 `test::ProcessModules()`로 싣는다(이미 실렸으면 그대로다).
+  - 공통: 시험은 메모리 파일 시스템에 `Engine/Config/TargetProfiles/Windows.json5`(backend Vulkan 하나)와 `Engine/Config/EngineContent.json5`를 쓰고 `engineConfigDirectory = "<root>/Engine/Config"`(배치 루트 아래 절대 경로)로 준다. 원천 시험 장면이 쥔 DB 잠금은 놓는다(호스트가 잡는다). 설정 읽기 단계를 실제로 지난다. 쿠커 모듈은 `test::ProcessModules()`로 싣는다(이미 실렸으면 그대로다).
   - `EditorAssetSourceHost_StartStop`: Start 뒤 원천 Initialize·서비스 표에 `AssetPrepareService`·구독자 없음(Info 로그). 서비스로 만든 준비자로 에셋 하나를 Begin → `HasPendingWork` 참 → `Tick` → Ready. 준비자를 놓은 뒤 Stop → 서비스 표에서 빠짐·원천 없음. 다시 Start 가능.
   - `EditorAssetSourceHost_StartFailures`: 필수 칸 null·두 번째 Start `InvalidArgument`, 잘못된 프로필 파일 → 설정 단계 실패·서비스 없음·잡은 것 놓음(다시 Start 성공), 장치 backend가 프로필에 없음 → 원천 단계 실패, 다른 잠금 객체가 DB 잠금을 쥠 → 원천 단계 Busy, 이미 등록된 `AssetPrepareService` → 서비스 단계 실패·원천 놓음. 성공한 Start 뒤 DB 잠금이 풀려 있다(다른 객체가 잡을 수 있다).
   - `EditorAssetSourceHost_SourceOnlyTables`: 등록 함수가 원천 전용 표로 불림(셸 표와 다른 객체). 셰이더 타입 등록부를 준 Start는 구독자를 붙이고 desc에 원천 전용 머티리얼 처리기의 `bundles`·`rebuilder`가 들어감(`Stats().listeners` 1).
-  - `EditorAssetSourceHost_TickLogsOnce`: 고장 상태 원천의 `Tick` 오류가 연속이면 Error 한 번.
-  - `EditorAssetSourceProject_OpenClose`: 프로젝트 세션 칸이 채워짐, 없는 디렉터리·엔진 전용은 실패, 연 동안 DB 잠금을 쥐지 않음, 문맥 상수 셋이 서로·`EditorAssetContext`·`CommandletAssetContext`와 다름.
+  - `EditorAssetSourceHost_TickLogsOnce`: 고장 상태 원천의 `Tick` 오류가 연속이면 Error 한 번. 고장은 `sourceAllocator`의 실패 주입(n번째 할당부터 실패)으로 만들고, 첫 Tick 오류가 난 n에서 Tick을 더 불러도 Error는 한 번이다.
+  - `EditorAssetSourceProject_OpenClose`: 프로젝트 세션 칸이 채워짐(배치 루트·Game 마운트·엔진 디렉터리·색인 — `/Engine` 마운트도 색인하므로 비지 않음·설정 Registry 문맥), 연 동안 다른 객체가 DB 잠금을 잡을 수 있음, 두 번째 Open `InvalidArgument`·연 세션 그대로, 닫은 뒤 다시 열림.
+  - `EditorAssetSourceProject_OpenFailures`: 빈 디렉터리 `InvalidArgument`, 기술자 없는 디렉터리·없는 디렉터리 `NotFound`, 실패마다 닫힌 상태.
+  - `EditorAssetSourceProject_Contexts`: 문맥 상수 셋(`EditorAssetSourceContext`·`EditorAssetSourceProjectContext`·`CommandletAssetContext`)이 서로 다름. 셸 `EditorAssetContext`와의 비교는 ES4 EditorTests가 한다(EngineTests는 Editor 층 모듈을 보지 않는다).
 - **ES3(Sandbox 실행):** 39.3절 3 확인 실행. 원천 시작 실패(없는 프로젝트) → 종료 1과 Error.
-- **ES4(EditorTests·self-test):** 위 self-check, Tryout이 원천 모드로 시작해 에셋 참조를 읽음, 원천이 없을 때 Warning.
+- **ES4(EditorTests·self-test):** 위 self-check, Tryout이 원천 모드로 시작해 에셋 참조를 읽음, 원천이 없을 때 Warning, 원천 문맥 상수 둘이 셸 `EditorAssetContext`와 다름.
 
 ### 39.5 단계
 
@@ -143,3 +148,4 @@
 | 2 | 2026-12-15 | 설계 리뷰 반영: Tryout Engine에 EngineAssets가 없음(39.1절 9 — ES4가 Tryout 시작 인자·Warning 조건을 고침), 쿠커 모듈 싣기와 호스트 프로필 읽기 감싸기, 설정 문맥 null은 건너뜀, 셸 자리는 `ShellLevels` 전, `Tick`은 frame update·`HasPendingWork`, 구독자는 `Start` 때만(STD214), hook·처리기 등록 칸(STD213), 호스트 소유물, 장치 형식은 호출자가, `EditorAssetSourceProject`, Sandbox 단계를 ES3로 앞당김, 한계 3·4 |
 | 3 | 2026-12-15 | ES1 결과(39.1절 4). ES2 세부: 등록 칸 struct(`EditorAssetSourceHookSetup`·`EditorAssetSourceProcessorSetup`)·머티리얼 재료 함수(`materialParts`)·`engineConfigDirectory`·단계 이름·worker 시작 실패 Warning, 시험 설정 파일. ES3 세부: bridge 포인터와 `PumpEvents` Tick 자리, MDS-4a 자리, 쇼케이스 쿠킹 찾기 건너뛰기(머티리얼 세션 요청) |
 | 4 | 2026-12-15 | DB 잠금: 셸 세션은 쓰기 범위 밖에서 잠금을 쥐지 않으므로(39.1절 13) desc의 `lock`을 빼고 호스트가 원천 `Initialize` 동안만 잡는다. `EditorAssetSourceProject`는 잠금을 쥐지 않고, ES4의 `EditorAssetSession` 잠금 접근자는 더하지 않는다. 시험 맞춤 |
+| 5 | 2026-12-15 | ES2 구현 맞춤: desc `sourceAllocator`(시험 실패 주입), `EditorAssetSourceProjectOptions`(`typeModule`·`typeHooks` — 기본값 제품 세션), `Open` 실패와 로그, 설정 거부·Tick 오류·이미 실행 중 로그 문구, 시험의 엔진 설정 경로는 배치 루트 아래 절대 경로, 프로젝트 시험을 셋으로 나눔(`OpenClose`·`OpenFailures`·`Contexts`), 셸 `EditorAssetContext` 비교는 ES4로 |
