@@ -157,7 +157,8 @@ bool RouteOnce(Application& app, CallOrder& order) noexcept {
 
 // 전처리기 구간과 구간 안 위치(48.4절, UE InputPreProcessorsHelper): 앞 구간이 먼저 보고, 위치
 // 번호는 빈 칸을 허용하며, 해제는 뒤 칸을 당긴다. 같은 함수를 두 번 붙이면 두 번 불린다(20.12절
-// 의도한 차이). 범위 밖 구간·넘치는 위치는 InvalidArgument, 번호 0 해제는 아무 일도 하지 않는다.
+// 의도한 차이). 범위 밖 구간·InputPreprocessorPriorityLimit 이상 위치는 InvalidArgument(20.12절
+// 의도한 차이), 번호 0 해제는 아무 일도 하지 않는다.
 TEST(UiFramework_InputPreprocessorStagesAndSlots) {
     SystemAllocator allocator;
     auto made = SharedPtr<Button>::TryMake(allocator, allocator);
@@ -223,11 +224,19 @@ TEST(UiFramework_InputPreprocessorStagesAndSlots) {
     constexpr auto OutOfRangeStage =
         static_cast<InputPreprocessorStage>(InputPreprocessorStageCount);
     const InputPreprocessorKey badStage{.stage = OutOfRangeStage};
+    const InputPreprocessorKey atLimit{.priority = InputPreprocessorPriorityLimit};
     const InputPreprocessorKey hugePriority{.priority = MaxSize - 1};
+    const InputPreprocessorKey belowLimit{.priority = InputPreprocessorPriorityLimit - 1};
     CHECK(app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, 1), badStage)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, 1), atLimit)
               .Error() == ErrorCode::InvalidArgument);
     CHECK(app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, 1), hugePriority)
               .Error() == ErrorCode::InvalidArgument);
+    auto last =
+        app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, 1), belowLimit);
+    REQUIRE(last);
+    app.RemoveInputPreprocessor(last.Value());
     auto kept = app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, TagA), atTwo);
     REQUIRE(kept);
     app.RemoveInputPreprocessor(0);
@@ -238,7 +247,8 @@ TEST(UiFramework_InputPreprocessorStagesAndSlots) {
 }
 
 // 처리 중 등록(48.4절, UE ProcessorsPendingAddition): 번호는 바로 오고 이 사건에는 불리지 않으며
-// 다음 사건부터 제 위치에서 불린다. 같은 콜백에서 붙였다 뗀 것은 한 번도 불리지 않는다.
+// 다음 사건부터 제 위치에서 불린다. 같은 콜백에서 붙였다 뗀 것은 한 번도 불리지 않는다. 상한
+// 이상 위치는 알림 중에도 바로 InvalidArgument다.
 TEST(UiFramework_InputPreprocessorAddedWhilePreviewingWaits) {
     SystemAllocator allocator;
     auto made = SharedPtr<Button>::TryMake(allocator, allocator);
@@ -253,9 +263,10 @@ TEST(UiFramework_InputPreprocessorAddedWhilePreviewingWaits) {
     constexpr uint32 TagGone = 3;
     Result<uint64> front = Result<uint64>::Success(0);
     Result<uint64> gone = Result<uint64>::Success(0);
+    Result<uint64> rejected = Result<uint64>::Success(0);
     bool added = false;
     auto host = app.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
-        [&app, &order, &front, &gone, &added](const InputPreview&) noexcept {
+        [&app, &order, &front, &gone, &rejected, &added](const InputPreview&) noexcept {
             if (order.count < input_preprocessor_file::CallOrder::Capacity) {
                 order.tags[order.count] = TagHost;
             }
@@ -271,6 +282,11 @@ TEST(UiFramework_InputPreprocessorAddedWhilePreviewingWaits) {
                 if (gone) {
                     app.RemoveInputPreprocessor(gone.Value());
                 }
+
+                // 상한 이상 위치는 알림 중에도 바로 거절한다(미뤘다가 할당에서 실패하지 않게).
+                rejected =
+                    app.AddInputPreprocessor(input_preprocessor_file::MakeRecorder(order, TagGone),
+                                             {.priority = InputPreprocessorPriorityLimit});
             }
 
             return false;
@@ -279,6 +295,7 @@ TEST(UiFramework_InputPreprocessorAddedWhilePreviewingWaits) {
     REQUIRE(input_preprocessor_file::RouteOnce(app, order));
     REQUIRE(front && gone);
     CHECK(front.Value() != 0 && gone.Value() != 0);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
     constexpr uint32 FirstOrder[] = {TagHost};
     CHECK(order.Equals(FirstOrder, 1));
     REQUIRE(input_preprocessor_file::RouteOnce(app, order));
