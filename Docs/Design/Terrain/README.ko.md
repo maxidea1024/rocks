@@ -22,7 +22,7 @@
 | [7. 편집 모드와 화면](07-EditorMode.ko.md) | UE 모드 구조, Rocks에 없는 것, 편집 모드 틀 요구, `TerrainEditMode`, 패널·설정 기본값 |
 | [8. 편집 도구](08-EditorTools.ko.md) | 붓, 세기 규칙, Sculpt·Paint·Manage 도구, Splines 도구, gizmo, 가져오기·내보내기 |
 | [9. region·스트리밍·쿠킹](09-CookStreaming.ko.md) | World Partition region, 가장자리 일치, 쿠킹 산출, 스트리밍, HLOD |
-| [10. 단계·선행·요청](10-StagesRequests.ko.md) | 단계 TN0–TN15, 선행, 요청 TNR1–TNR13, 다른 문서 개정 |
+| [10. 단계·선행·요청](10-StagesRequests.ko.md) | 단계 TN0–TN15, 선행, 요청 TNR1–TNR16, 다른 문서 개정 |
 | [11. 결정·UE와 다른 점](11-Decisions.ko.md) | 결정 TND1–TND17, UE와 다른 점 |
 | [12. 시험](12-Tests.ko.md) | 런타임·에디터 시험, UE 식 대조, 결정성·쿠킹, 측정 |
 | [13. 개정 기록](13-Revisions.ko.md) | 개정 이력, 리뷰 |

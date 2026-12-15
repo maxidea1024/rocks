@@ -117,7 +117,7 @@ UE 공유 속성 중 들이는 것(근거 `LandscapeProxy.h` 줄 번호, 기본�
 | `lodGroupKey` | `LODGroupKey`(549–550) | 상속 | 0(그룹 없음 — TND16) |
 | `useScalableLodSettings`·품질별 세 값 | (561–573) | 상속 | 끔 |
 | `lodBlendRange` | `LODBlendRange`(577) | 상속 | 0.1(0.01–1) |
-| `terrainMaterial`·`terrainHoleMaterial` | (603·607) | 덮어쓰기 가능 | `TerrainSettings::defaultTerrainMaterial`·비움(비면 지형 머티리얼을 쓰고 Opaque면 Masked로 바꿔 쓴다 — UE 주석 `:606`) |
+| `terrainMaterial`·`terrainHoleMaterial` | (603·607) | 덮어쓰기 가능 | 비움(새 지형을 만들 때 `TerrainSettings::defaultTerrainMaterial`로 채운다 — UE `DefaultLandscapeMaterial`은 새 지형 화면에 미리 채우는 값)·비움(비면 지형 머티리얼을 쓰고 Opaque면 Masked로 바꿔 쓴다 — UE 주석 `:606`) |
 | `useDynamicMaterialInstance` | `bUseDynamicMaterialInstance`(945) | 덮어쓰기 가능 | 끔(켜면 component마다 런타임 머티리얼 instance — 3.4절) |
 | `perLodOverrideMaterials` | (494) | 덮어쓰기 가능 | 비움 |
 | `negativeZBoundsExtension`·`positiveZBoundsExtension` | (671·677) | 덮어쓰기 가능 | 0 |
@@ -151,7 +151,7 @@ UE `ULandscapeLayerInfoObject`와 같은 필드: `layerName`, `physicalMaterial`
 
 - `TerrainWorldSubsystem`(World subsystem)이 GUID → `TerrainInfo`와 LOD 그룹 키 → 지형 목록(TND16)을 갖는다. proxy가 World에 등록·해제될 때 갱신된다(UE `ULandscapeInfo::RegisterActor`·`RegisterActorComponent`).
 - `TerrainInfo`: 주인(`Terrain`, 없을 수 있음 — region만 로드된 경우), region 목록(정렬), `(componentX, componentY) → TerrainComponent`, 칠 layer 사용 표, 선택 영역 mask(편집 — 8.1절).
-- subsystem은 에디터 병합 예약 표를 갖는다(5.4절 — 처리는 `TerrainEditor`의 편집 World subsystem이 한다. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). subsystem Tick: grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
+- subsystem은 에디터 병합 예약 표를 갖는다(`#if ROCKS_WITH_EDITOR_DATA` — 5.4절). 처리는 `TerrainEditor`가 정해진 시점에 동기로 한다(Tick이 아니다 — 편집 World 시계는 흐르지 않는다, Strata 37.7절 2. 병합은 Developer 모듈 `TerrainTools`라 게임 빌드의 런타임 모듈이 부르지 않는다). 편집 World에 이 subsystem이 생기려면 TNR14가 필요하다. subsystem Tick(게임 World): grass 갱신(6.6절), 에디터에서 이웃 region이 로드·내림될 때 가장자리 법선 재계산과 `neighborEdges` 갱신(9.3절). 런타임 가장자리 보정은 없다(TND15).
 
 ### 2.8 크기 계산 예
 
