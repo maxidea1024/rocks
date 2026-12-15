@@ -5,29 +5,34 @@ namespace Rocks.Tooling.Checks;
 
 /// <summary>
 /// UI UE 기준값의 알려진 차이 표(<see cref="HeaderPath"/>)와 문서 차이 표(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.6절)가
-/// 같은 (장면, 항목) 짝을 갖는지 본다(47.8절 UP4a). 헤더는 <c>KnownDifferenceTable</c> 안의 <c>{"장면", "항목",</c>으로 시작하는
-/// 줄을 읽고, 문서는 <c>| 장면 | 항목 |</c> 머리 줄 아래 행의 장면 칸(<c>·</c>로 나눈 이름)과 항목 칸(backtick으로 감싼 이름)의
-/// 곱을 짝으로 본다. 값 문자열과 사유는 대조하지 않는다.
+/// 같은 (장면, 항목) 짝을 갖는지 본다(47.8절 UP4a). 헤더는 <c>KnownDifferenceTable</c> 본문의 <c>{"장면", "항목",</c> 항목을 줄을
+/// 넘어서도 읽고, 읽지 못한 <c>{</c> 줄은 실패로 본다. 문서는 47.6절 안의 <c>| 장면 | 항목 |</c> 머리 줄 아래 행에서 장면 칸(<c>·</c>로
+/// 나눈 이름, backtick은 벗김)과 항목 칸(backtick으로 감싼 이름)의 곱을 짝으로 본다. 값 문자열과 사유는 대조하지 않는다.
 /// </summary>
 public static class UeUiParityDifferenceTable
 {
     public const string HeaderPath = "Engine/Source/Runtime/UiFramework/Tests/UeParity/UeParityDifferences.h";
     public const string DocumentPath = "Docs/Design/UiToolkit/47-UeParityDump.ko.md";
 
-    private const string RuleId = "ue-ui-parity-tables";
-    private const string TableStart = "KnownDifferenceTable[] = {";
+    private const string RuleId = "ue-ui-parity-differences";
+    private const string TableName = "KnownDifferenceTable[]";
+    private const char TableOpen = '{';
     private const string TableEnd = "};";
+    private const string SectionHeading = "### 47.6";
+    private const string HeadingPrefix = "### ";
     private const string DocumentTableHeader = "| 장면 | 항목 |";
     private const string RowStart = "|";
     private const string SeparatorRowStart = "|---";
     private const char CellSeparator = '|';
     private const char Escape = '\\';
+    private const char Backtick = '`';
+    private const char NewLine = '\n';
     private const string SceneSeparator = "·";
     private const int SceneCell = 1;
     private const int ItemCell = 2;
     private const int MinimumCells = 3;
 
-    private static readonly Regex EntryPattern = new("^\\s*\\{\"(?<scene>[^\"]+)\", \"(?<item>[^\"]+)\",");
+    private static readonly Regex EntryPattern = new("\\{\\s*\"(?<scene>[^\"]+)\"\\s*,\\s*\"(?<item>[^\"]+)\"\\s*,");
     private static readonly Regex ItemPattern = new("`(?<item>[^`]+)`");
 
     /// <summary>저장소의 두 표를 대조한다. 헤더가 없으면(도구가 없는 저장소) 아무것도 보지 않는다.</summary>
@@ -40,6 +45,7 @@ public static class UeUiParityDifferenceTable
             return [];
         }
 
+        // 47장을 장별 폴더로 나누면 이 경로와 47.6절 찾기 규칙을 함께 고친다(47.8절 UP4 상세).
         string document = Path.Combine(full, DocumentPath);
         if (!File.Exists(document))
         {
@@ -81,26 +87,45 @@ public static class UeUiParityDifferenceTable
         List<CheckFailure> failures)
     {
         Dictionary<(string Scene, string Item), int> entries = [];
-        int start = IndexOf(lines, line => line.Contains(TableStart, StringComparison.Ordinal), 0);
-        if (start < 0)
+        int name = IndexOf(lines, line => line.Contains(TableName, StringComparison.Ordinal), 0, lines.Count);
+        // 여는 중괄호는 이름 줄이나 그 뒤 줄에 있다. 본문은 그 다음 줄부터 닫는 줄 앞까지다.
+        int open = name < 0 ? -1 : IndexOf(lines, line => line.Contains(TableOpen), name, lines.Count);
+        if (open < 0)
         {
             failures.Add(new(HeaderPath, 0, RuleId, "KnownDifferenceTable was not found"));
             return entries;
         }
 
-        for (int i = start + 1; i < lines.Count && lines[i].Trim() != TableEnd; ++i)
+        int first = open + 1;
+        int end = IndexOf(lines, line => line.Trim() == TableEnd, first, lines.Count);
+        if (end < 0)
         {
-            Match match = EntryPattern.Match(lines[i]);
-            if (!match.Success)
-            {
-                continue;
-            }
+            failures.Add(new(HeaderPath, open + 1, RuleId, "KnownDifferenceTable is not closed"));
+            return entries;
+        }
 
+        // 항목이 줄을 넘어도 읽도록 본문을 이어 붙이고, 일치 위치에서 줄 번호를 센다.
+        string body = string.Join(NewLine, lines.Skip(first).Take(end - first));
+        HashSet<int> readLines = [];
+        foreach (Match match in EntryPattern.Matches(body))
+        {
+            int line = first + 1 + body.AsSpan(0, match.Index).Count(NewLine);
+            readLines.Add(line);
             (string, string) pair = (match.Groups["scene"].Value, match.Groups["item"].Value);
-            if (!entries.TryAdd(pair, i + 1))
+            if (!entries.TryAdd(pair, line))
+            {
+                failures.Add(new(HeaderPath, line, RuleId,
+                    $"difference {pair.Item1} {pair.Item2} is listed twice (also line {entries[pair]})"));
+            }
+        }
+
+        // 항목 모양을 벗어난 줄(이어 붙인 문자열 등)은 조용히 빠지지 않게 실패로 본다.
+        for (int i = first; i < end; ++i)
+        {
+            if (lines[i].TrimStart().StartsWith(TableOpen) && !readLines.Contains(i + 1))
             {
                 failures.Add(new(HeaderPath, i + 1, RuleId,
-                    $"difference {pair.Item1} {pair.Item2} is listed twice (also line {entries[pair]})"));
+                    "a KnownDifferenceTable entry must start with {\"scene\", \"item\", (one string literal each)"));
             }
         }
 
@@ -111,14 +136,26 @@ public static class UeUiParityDifferenceTable
         List<CheckFailure> failures)
     {
         Dictionary<(string Scene, string Item), int> rows = [];
-        int header = IndexOf(lines, line => line.StartsWith(DocumentTableHeader, StringComparison.Ordinal), 0);
-        if (header < 0)
+        int section = IndexOf(lines, line => line.StartsWith(SectionHeading, StringComparison.Ordinal), 0, lines.Count);
+        if (section < 0)
         {
-            failures.Add(new(DocumentPath, 0, RuleId, "the 47.6 difference table header was not found"));
+            failures.Add(new(DocumentPath, 0, RuleId, "section 47.6 was not found"));
             return rows;
         }
 
-        for (int i = header + 1; i < lines.Count && lines[i].StartsWith(RowStart, StringComparison.Ordinal); ++i)
+        int sectionEnd = IndexOf(lines, line => line.StartsWith(HeadingPrefix, StringComparison.Ordinal), section + 1, lines.Count);
+        sectionEnd = sectionEnd < 0 ? lines.Count : sectionEnd;
+        List<int> headers = [.. Enumerable.Range(0, lines.Count)
+            .Where(i => lines[i].StartsWith(DocumentTableHeader, StringComparison.Ordinal))];
+        if (headers.Count != 1 || headers[0] < section || headers[0] >= sectionEnd)
+        {
+            int line = headers.Count == 0 ? 0 : headers[^1] + 1;
+            failures.Add(new(DocumentPath, line, RuleId,
+                $"the document needs exactly one '{DocumentTableHeader}' table, inside section 47.6 (found {headers.Count})"));
+            return rows;
+        }
+
+        for (int i = headers[0] + 1; i < sectionEnd && lines[i].StartsWith(RowStart, StringComparison.Ordinal); ++i)
         {
             if (lines[i].StartsWith(SeparatorRowStart, StringComparison.Ordinal))
             {
@@ -128,7 +165,7 @@ public static class UeUiParityDifferenceTable
             List<string> cells = SplitCells(lines[i]);
             string[] scenes = cells.Count < MinimumCells
                 ? []
-                : [.. cells[SceneCell].Split(SceneSeparator).Select(name => name.Trim()).Where(name => name.Length > 0)];
+                : [.. cells[SceneCell].Split(SceneSeparator).Select(scene => scene.Trim().Trim(Backtick)).Where(scene => scene.Length > 0)];
             string[] items = cells.Count < MinimumCells
                 ? []
                 : [.. ItemPattern.Matches(cells[ItemCell]).Select(match => match.Groups["item"].Value)];
@@ -181,9 +218,9 @@ public static class UeUiParityDifferenceTable
         return cells;
     }
 
-    private static int IndexOf(IReadOnlyList<string> lines, Func<string, bool> predicate, int start)
+    private static int IndexOf(IReadOnlyList<string> lines, Func<string, bool> predicate, int start, int end)
     {
-        for (int i = start; i < lines.Count; ++i)
+        for (int i = start; i < end; ++i)
         {
             if (predicate(lines[i]))
             {

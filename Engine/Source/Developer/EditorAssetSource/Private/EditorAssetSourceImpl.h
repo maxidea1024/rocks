@@ -39,6 +39,8 @@ struct EditorPrepareRecord {
     // 붙은 handle의 우선순위 최댓값과 Begin 순번이다(Tick이 고르는 순서).
     LoadPriority priority = LoadPriority::Low;
     uint64 sequence = 0;
+    // Cooked가 된 차례다(넘기기 순서 — AS5d3 "쿠킹 순번").
+    uint64 cookSequence = 0;
     EditorPrepareRecordState state = EditorPrepareRecordState::Pending;
     // 쿠킹 결과 항목이다(폐포 전체, id 오름차순 — AS5d2b가 채운다).
     Array<CookedManifestEntry> entries;
@@ -56,9 +58,11 @@ struct EditorPrepareHandleSlot {
     uint32 record = 0;
     AssetId asset{};
     LoadPriority priority = LoadPriority::Low;
-    // handle만의 실패다(쿠킹 1단계 — 없으면 None).
+    // handle만의 실패다(쿠킹 1단계·넘기기 — 없으면 None).
     ErrorCode error = ErrorCode::None;
     AssetDiagnostic diagnostic{};
+    // 넘기기가 이 handle을 끝냈다(새 항목 올림·같은 항목·Held라 지금 항목으로 진행 — Ready, AS5d3).
+    bool ready = false;
 };
 
 // 원천 상태다(Initialize가 만들고 원천이 파괴할 때 놓는다). 멤버 순서가 파괴 순서를 정한다: client·
@@ -91,6 +95,7 @@ struct EditorAssetSource::Impl {
     Array<EditorPrepareRecord> records;
     Array<uint32> freeRecords;
     uint64 nextSequence = 0;
+    uint64 nextCookSequence = 0;
     // 원천 고장 상태의 오류다(None이면 정상 — AS5d2b).
     ErrorCode broken = ErrorCode::None;
     // 누계와 마지막 준비다(Describe).
@@ -135,6 +140,17 @@ CookPublishConfig EditorPublishConfigOf(const EditorAssetSource::Impl& impl) noe
 // 아니면 우선순위 → Begin 순번으로 고른 기록 하나를 쿠킹한다. 기록 하나의 실패는 그 기록의
 // Failed이고, 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
 Result<void> TickEditorSource(EditorAssetSource::Impl& impl) noexcept;
+
+// 기록 하나를 쿠킹한다(쿠킹 한 번 1–7 — Tick과 client CookAndDeliver가 같이 쓴다). 기록은
+// Cooked나 Failed가 된다. 오류는 원천 단위 오류(패키지 닫기 실패 — 고장 상태)뿐이다.
+Result<void> CookEditorRecord(EditorAssetSource::Impl& impl, uint32 record) noexcept;
+
+// client가 넘기기를 기다리는 handle인지다(살아 있음·그 client·그 기록·Ready 아님·실패 없음).
+inline bool EditorHandleWaiting(const EditorPrepareHandleSlot& slot,
+                                const EditorAssetSourceClient& client, uint32 record) noexcept {
+    return slot.live && slot.client == &client && slot.record == record && !slot.ready &&
+           slot.error == ErrorCode::None;
+}
 
 } // namespace detail
 

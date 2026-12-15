@@ -83,7 +83,8 @@ public:
     // 끝난 준비의 항목을 sink로 넘긴다(work가 CookAndDeliver면 기다리는 준비를 먼저 쿠킹한다).
     // AssetManager는 이 동안 콜백 중 표시를 세운다(AssetManager 공개 상태 변경 API는 WrongContext
     // — sink는 된다). 오류는 준비자 단위의 자원 실패뿐이다(준비 하나의 실패는 그 준비의 Failed).
-    // AssetManager는 오류가 나도 나머지 Pump 단계를 돌고 처음 오류를 돌려준다.
+    // AssetManager는 오류가 나도 나머지 Pump 단계를 돌고 처음 오류를 돌려준다. LoadBlocking은 그
+    // Pump에서 대상이 Ready·Failed가 됐으면 그 결과를 따르고, 아니면 그 오류로 끝난다.
     virtual Result<void> Pump(AssetEntrySink& sink, AssetPrepareWork work) noexcept = 0;
 
     // 로드 없이 읽는 조회다(원천 모드에서는 로더 표보다 먼저 본다 — 색인이 권위다). 없으면

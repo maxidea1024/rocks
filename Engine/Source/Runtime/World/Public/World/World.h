@@ -815,7 +815,9 @@ public:
 
     // actor에 type의 새 Component를 record.position 자리(목록 끝을 넘으면 끝)에 만들고 hook
     // 단계(등록·OnAwake·OnEnable)는 FinishComponentRegeneration으로 미룬다(Constructed). 이름·출처·
-    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다.
+    // 타입 규칙·클러스터는 AddComponent와 같고 오류도 같다. position은 지금 목록 안 번호다 — 같은
+    // Actor의 component 여럿을 끝낸 뒤 다시 만들면 기록한 자리 오름차순으로 만들어야 원래 순서다
+    // (다른 순서면 호출자가 아직 만들지 않은 앞 component 수만큼 줄여 넘긴다).
     Result<ObjectHandle>
     AddComponentForRegeneration(ObjectHandle actor, TypeId type,
                                 const ComponentRegenerationRecord& record) noexcept;
