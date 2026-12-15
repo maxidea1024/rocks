@@ -23,6 +23,10 @@ struct PaintGlyphSource {
     // 글리프 position에서 펜 위치(기준선 위 원점)까지의 거리다(Element 로컬 단위, 배율 1 bearing의
     // 반대). 줄 배치가 position을 옮겨도 펜 위치가 같이 옮겨진다.
     Vec2 penOffset{};
+    // 래스터 기울임이다(FontStyle::skew를 자른 값 — Docs/Design/UiToolkit 49.2절 UO1b3). 비트맵
+    // 글리프는 이 값으로 래스터되어 오고, 거리장 글리프는 PaintList가 상자를 펜 위치 기준선으로
+    // shear한다. 유한하지 않으면 기록이 InvalidArgument로 거절한다.
+    float skew = 0.0f;
 };
 
 // 거리장 글자의 픽셀 모드다(Docs/Design/UiToolkit 49.2절 — UE ESlateShader SdfFont·MsdfFont).
@@ -97,7 +101,7 @@ class ROCKS_UICORE_API GlyphResolver {
 public:
     virtual ~GlyphResolver() noexcept = default;
 
-    // source 글리프를 scale 배율로 래스터한 자리다. 같은 (글리프, 배율, 외곽선)은 같은 자리를
+    // source 글리프를 scale 배율로 래스터한 자리다. 같은 (글리프, skew, 배율, 외곽선)은 같은 자리를
     // 돌려준다. outline.size > 0이면 그 외곽선 글리프다(bearing은 외곽선만큼 바깥 — 펜 위치
     // 기준으로 놓으면 채움과 맞는다). 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 크기
     // 0이다(UE SupportsOutline 거짓 — 외곽선 pass가 건너뛴다). 배율이 0 이하이거나 유한하지 않거나

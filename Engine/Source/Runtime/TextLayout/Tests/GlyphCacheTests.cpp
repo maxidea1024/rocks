@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <TextLayout/FontAtlas.h>
 #include <TextLayout/GlyphCache.h>
+#include <TextLayout/TextBackend.h>
 #include <string.h>
 
 using namespace rocks;
@@ -73,10 +74,61 @@ public:
     }
 
     Result<void> ExtractGeometry(uint32, text::GlyphGeometry&) noexcept override {
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        return geometry ? Result<void>::Success() : Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     int32 rasterCount = 0;
+    // 참이면 geometry를 준다(가짜 backend가 거리장을 만든다).
+    bool geometry = false;
+};
+
+// 거리장만 만드는 가짜 backend다. side 화소 정사각 거리장을 내고, failWiderThan보다 넓은 바깥
+// spread는 만들지 못한다(0이면 늘 만든다).
+class FakeFieldBackend final : public text::TextBackend {
+public:
+    Result<int32> CountSubFaces(const text::FontFaceData&) noexcept override {
+        return Result<int32>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<UniquePtr<text::BackendFace>> OpenFace(const text::FontFaceDesc&) noexcept override {
+        return Result<UniquePtr<text::BackendFace>>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> FindBoundaries(text::TextBoundaryKind, StringView, StringView,
+                                Array<usize>&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> ResolveBidi(StringView, text::TextBaseDirection, Array<text::BidiRun>&,
+                             bool&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    Result<void> GenerateDistanceField(const text::GlyphGeometry&,
+                                       const text::DistanceFieldRequest& request,
+                                       text::GlyphBitmap& out) const noexcept override {
+        if (failWiderThan > 0 && request.emOuterSpread > failWiderThan) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        out.content = request.multichannel ? text::FontAtlasContent::DistanceField
+                                           : text::FontAtlasContent::Alpha;
+        out.width = static_cast<int32>(side);
+        out.height = static_cast<int32>(side);
+        out.bearingX = FakeBearingX;
+        out.bearingY = FakeBearingY;
+        const usize bytes =
+            static_cast<usize>(side) * side * text::FontAtlasBytesPerPixel(out.content);
+        if (!out.pixels.TryResize(bytes)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        memset(out.pixels.Data(), FakeCoverage, bytes);
+        return Result<void>::Success();
+    }
+
+    uint32 side = 8;
+    float failWiderThan = 0;
 };
 
 constexpr text::AtlasRect Rect(uint32 x, uint32 y, uint32 width, uint32 height) noexcept {
@@ -85,6 +137,21 @@ constexpr text::AtlasRect Rect(uint32 x, uint32 y, uint32 width, uint32 height) 
 
 text::GlyphKey Key(FakeFace& face, uint32 glyph) noexcept {
     return {.face = &face, .glyphIndex = glyph, .size = 24.0f, .scale = 1.0f};
+}
+
+// 24 pt(32 px)·거리장 ppem 32 MSDF 키다. 외곽선 2는 바깥 spread를 2/32에서 4/32 em으로 넓히고
+// 범주(floor(ln spread))는 같다.
+constexpr uint32 FieldPpem = 32;
+constexpr float WideOutline = 2.0f;
+
+text::GlyphKey FieldKey(FakeFace& face, float outline) noexcept {
+    return {.face = &face,
+            .glyphIndex = 7,
+            .size = 24.0f,
+            .scale = 1.0f,
+            .outline = {.size = outline},
+            .mode = text::FontRasterMode::Msdf,
+            .distanceFieldPpem = FieldPpem};
 }
 
 UniquePtr<text::GlyphCache> MakeCache(SystemAllocator& allocator) noexcept {
@@ -343,6 +410,66 @@ TEST(TextLayout_GlyphCacheTextureLimit) {
     CHECK(cache->TextureCount() == text::MaxFontTextures);
     auto over = cache->FindOrAdd(Key(face, SmallAtlas + 1000));
     CHECK(over && !over.Value().valid && cache->TextureCount() == text::MaxFontTextures);
+}
+
+// 같은 범주의 거리장을 넓히다 텍스처 상한에 걸리면 있던 거리장을 두고 이번 요청만 invalid다(UE
+// FontCache 1570–1574행 — 다음 요청이 다시 시도한다, Docs/Design/UiToolkit 49.2절 UO1b2 리뷰 반영).
+TEST(TextLayout_GlyphCacheWideningAtTheTextureLimitKeepsTheField) {
+    SystemAllocator allocator;
+    FakeFace face;
+    face.geometry = true;
+    FakeFieldBackend backend;
+    // atlas보다 큰 거리장이라 만들 때마다 텍스처 하나를 쓴다.
+    backend.side = SmallAtlas + 1;
+    auto created = text::GlyphCache::TryCreate(allocator,
+                                               {.alphaAtlasSize = SmallAtlas,
+                                                .colorAtlasSize = SmallAtlas,
+                                                .distanceFieldAtlasSize = SmallAtlas},
+                                               &backend);
+    REQUIRE(created);
+    text::GlyphCache& cache = *created.Value();
+
+    auto narrow = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(narrow);
+    REQUIRE(narrow.Value().valid && narrow.Value().distanceField);
+    for (uint32 index = 0; cache.TextureCount() < text::MaxFontTextures; ++index) {
+        auto filler = cache.FindOrAdd(Key(face, SmallAtlas + 1 + index));
+        REQUIRE(filler && filler.Value().valid);
+    }
+
+    auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
+    REQUIRE(wide);
+    CHECK(!wide.Value().valid);
+    auto again = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(again);
+    CHECK(again.Value().valid && again.Value().distanceField);
+    CHECK(again.Value().texture == narrow.Value().texture);
+    CHECK((again.Value().rect == narrow.Value().rect));
+    CHECK(again.Value().emOuterSpread == narrow.Value().emOuterSpread);
+}
+
+// 넓은 거리장만 만들 수 없으면 그 요청은 비트맵이고 좁은 거리장은 그대로 쓴다.
+TEST(TextLayout_GlyphCacheWideningFailureKeepsTheField) {
+    constexpr float NarrowOuterLimit = 0.1f;
+    SystemAllocator allocator;
+    FakeFace face;
+    face.geometry = true;
+    FakeFieldBackend backend;
+    backend.failWiderThan = NarrowOuterLimit;
+    auto created = text::GlyphCache::TryCreate(allocator, {}, &backend);
+    REQUIRE(created);
+    text::GlyphCache& cache = *created.Value();
+
+    auto narrow = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(narrow);
+    REQUIRE(narrow.Value().valid && narrow.Value().distanceField);
+    auto wide = cache.FindOrAdd(FieldKey(face, WideOutline));
+    REQUIRE(wide);
+    CHECK(wide.Value().valid && !wide.Value().distanceField);
+    auto again = cache.FindOrAdd(FieldKey(face, 0));
+    REQUIRE(again);
+    CHECK(again.Value().valid && again.Value().distanceField);
+    CHECK((again.Value().rect == narrow.Value().rect));
 }
 
 } // namespace glyph_cache_tests_file

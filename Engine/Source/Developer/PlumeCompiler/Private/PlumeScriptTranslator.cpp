@@ -145,6 +145,8 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
         FrontAttribute attribute;
         attribute.name = attributes[index].name;
         attribute.type = attributes[index].type;
+        attribute.storage = attributes[index].storageType.IsValid() ? attributes[index].storageType
+                                                                    : attributes[index].type;
         attribute.floatStart = variable.floatStart;
         attribute.intStart = variable.int32Start;
         attribute.halfStart = variable.halfStart;

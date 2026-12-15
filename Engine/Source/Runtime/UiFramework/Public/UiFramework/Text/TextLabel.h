@@ -188,9 +188,9 @@ public:
     // 된다: 트리 밖 레이블은 owner가 그리기 전에 RefreshText를 불러야 하고, 안 부른 채 OnPaint가
     // 불리면 Fatal이다. SetShapedText(그래서 TextShaper::Shape)가 성공하면 묶음이 풀린다. shaper는
     // 레이블이 쥔다.
-    // 오류: 빈 text·null shaper·유한하지 않거나 0 이하인 style.size·무효 style.outline
-    // InvalidArgument. 셰이핑 뒤 외곽선을 넣다 다시 배치가 실패하면(할당) Error 로그와 그
-    // 오류이고, 새 글자·묶음은 남되 외곽선은 이전 값이다(쥔 FontStyle은 새 값이라 다음
+    // 오류: 빈 text·null shaper·유한하지 않거나 0 이하인 style.size·유한하지 않은 style.skew·무효
+    // style.outline InvalidArgument. 셰이핑 뒤 외곽선을 넣다 다시 배치가 실패하면(할당) Error
+    // 로그와 그 오류이고, 새 글자·묶음은 남되 외곽선은 이전 값이다(쥔 FontStyle은 새 값이라 다음
     // RefreshText가 다시 넣는다). 해석
     // 실패(한도 초과)는 Error 로그와 그 오류이고 레이블은 원문 패턴(Text::SourcePattern —
     // `{Count}`가 보인다)을 보이며 묶음은 남는다(다음 문맥 바뀜에 다시 푼다). 셰이핑 오류(또는

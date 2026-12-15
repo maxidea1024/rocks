@@ -171,6 +171,9 @@ public:
     // 글리프 왼쪽 위를 창 픽셀에 맞춘다. 축 정렬 변환의 배율이 1이 아니고 글리프에 원본(source)이
     // 있으면 그 배율로 다시 래스터한 자리를 그린다(UE FontScale — Retina·고 DPI에서 늘린 글자가
     // 뿌옇게 보이지 않게, Docs/Design/UiToolkit 19.2절). 다시 래스터하지 못한 글리프는 늘려 그린다.
+    // 거리장 글리프는 source.skew만큼 펜 위치 기준선을 축으로 상자를 shear한다(49.2절 UO1b3).
+    // 실패하면 이 run의 글리프는 하나도 기록되지 않는다(글리프 값 오류·resolver가 그릴 수 없는
+    // 거리장을 줌 InvalidArgument, 할당 실패).
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
     // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
@@ -181,7 +184,7 @@ public:
     // 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 GlyphOutlineFailures()에
     // 세고(프로세스 첫 실패만 Warning) missing대로 건너뛰거나 실루엣으로 그린다.
     // outline.size가 0이거나 color 알파가 0이면 아무것도 기록하지 않는다. 색·두께·글리프 값이
-    // 그릴 수 없는 값이면 InvalidArgument다.
+    // 그릴 수 없는 값이면 InvalidArgument다. 실패하면 이 run의 글리프는 하나도 기록되지 않는다.
     //
     // 사용 예(외곽선 → 채움 순):
     //   (void)list.TryAddGlyphOutlineRun(area, glyphs, {.size = 2}, outlineColor, layer);

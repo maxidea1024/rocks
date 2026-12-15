@@ -49,6 +49,16 @@ int32 PlumeScriptTranslator::FindStatic(Name name, int32 fallback) const noexcep
     return fallback;
 }
 
+bool PlumeScriptTranslator::Discarded(Name name) const noexcept {
+    for (const Name discarded : request_.discardedAttributes) {
+        if (discarded == name) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 const FrontAttribute* PlumeScriptTranslator::FindAttribute(Name name) const noexcept {
     for (const FrontAttribute& attribute : attributes_) {
         if (attribute.name == name) {
@@ -339,8 +349,8 @@ uint32 PlumeScriptTranslator::ReadAttribute(Name name, StringView text, PlumeTyp
     if (attribute == nullptr) {
         // 처음 번역은 쓰는 속성을 아직 모른다(두 번째 번역이 판정한다). if 합치기의 쓰지 않은
         // 쪽은 사용자 읽기가 아니고, 어느 커밋도 쓰지 않은 속성이라 그 값은 커밋 출력에 닿지
-        // 않는다(닿으면 쓴 속성이다 — PU4d4d).
-        if (collect_ || codeMergeRead_) {
+        // 않는다(닿으면 쓴 속성이다 — PU4d4d). 다듬기가 버린 속성도 남길 출력에 닿지 않는다.
+        if (collect_ || codeMergeRead_ || Discarded(name)) {
             return ZeroValue(PlumePinTypeRef{type, false}, node, pin);
         }
 
@@ -411,7 +421,7 @@ uint32 PlumeScriptTranslator::SpawnIdentity(Name name, StringView text, PlumeTyp
 }
 
 uint32 PlumeScriptTranslator::AttributeInput(const FrontAttribute& attribute) noexcept {
-    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+    const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.storage);
     Array<PlumeIrType> types(allocator_);
     if (layout == nullptr || !ComponentTypes(attribute.type, types)) {
         return ErrorValue();
@@ -584,7 +594,8 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
             continue;
         }
 
-        bool seen = false;
+        // 다듬기가 버린 속성 쓰기는 커밋하지 않는다(06.12.11 PU4e2b).
+        bool seen = Discarded(write.name);
         for (const PlumeScriptAttribute& attribute : written_) {
             seen = seen || attribute.name == write.name;
         }
@@ -648,7 +659,7 @@ bool PlumeScriptTranslator::Commit(uint32 head, Guid node) noexcept {
             idValue = value;
         }
 
-        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.type);
+        const PlumeTypeLayout* layout = PlumeTypeRegistry::Layout(attribute.storage);
         const Span<const PlumeIrValue> components = Components(value);
         if (layout == nullptr) {
             continue;
