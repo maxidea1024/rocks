@@ -391,3 +391,18 @@
 | 8 | 낮음(문서) | 스펙 근원 순서(속성, 수식)가 코드(수식 먼저)와 다르고 재실행 근거가 c2 쓰기만 말함, `DataInstance.Alive` 근원 없음 | 순서·근거 정정(코드 출력을 받은 그래프 MapSet 쓰기), `DataInstance.Alive`(bool)를 근원에 더함, `Engine.ExecIndex`는 엔진 상수 표, 두 이름 읽기 시험 |
 | 9 | 낮음 | 오타 같은 진짜 모르는 이름에도 재실행, `again` 번역기를 늘 만듦 | 모르는 이름(별칭 뒤)을 모아 그중 하나가 모은 표나 쓴 속성에 생길 때만 다시 함, 번역기는 반복 안에서 만듦 |
 | 10 | 낮음(시험) | 시험 빠짐(호출 틀 별칭, 즉시 상수 두 모드, static, `UnsupportedType`, Initial, 생성 단계 기본값, 맵 이름 쓰기, 차례 회귀 등) | 위 시험에 더해 `UnsupportedType`(id 모은 이름), 생성 단계 `Particles.Age`·`Particles.Initial.Age`가 MapGet과 같은 값, 맵 이름 쓰기는 아직 `CodeUnknownName`. 호출 틀 안 `Module.` 별칭 읽기는 별칭 함수(`AliasName`)가 MapGet과 같아 PU4d4c2 호출 틀 시험에 함께 둠, 맵 입력 오류 무메시지는 오류 맵을 만드는 노드가 PU4e 합성이라 그때 |
+
+## 24.20 PU4d4c2 구현 리뷰
+
+같은 리뷰어가 Plume 코드 노드 맵 쓰기(`CodeMapTarget`·맵 대상 쓰기·맵 출력 핀 값)와 시험을 6.12.9절 PU4d4c2·UE `HandleCustomHlslNode`(`NiagaraNodeCustomHlsl.cpp` — 코드 낱말은 `HandleExternalVariableRead` 읽기로만 등록, 출력 맵 핀은 `RegisterParameterMapPin`, 이력 밖 이름 "hasn't been encountered yet", 두 맵 핀 이름 모두 Context 맵)와 대조했다. 맵 출력 값(쓴 때만 노드 안 사슬 머리), 값 먼저 계산 뒤 대상 지금 값 읽기, 일부 성분 쓰기, static 쓰기 거부, 엔진 관리 이름 거부, 쓰기 거부 때 노드 실패, 모르는 이름 복합 대입의 모으기 반복 대상은 맞았다.
+
+| # | 심각도 | 지적 | 조치 |
+|---|---|---|---|
+| 1 | 중간 | 코드가 만든 새 이름의 타입이 모은 표에 처음 기록 우선으로 들어가 낮추는 차례에 좌우됨(`Local.X = 1` int 뒤 MapGet float는 `TypeMismatch`) | 코드는 새 이름을 만들지 않음(UE와 같음), 코드 쓰기를 모은 표에 담지 않음, 모르는 이름은 대입 꼴과 무관하게 `CodeUnknownParameterType`·모으기 반복 대상, 맵 입력이 오류인 MapGet·MapSet도 이름을 모음(실패한 코드 노드 뒤 MapGet이 타입을 알려 줌). 뒤 MapGet이 float로 읽는 `Local.X = 1`(int → float)·뒤 MapGet vec3의 `Local.Foo.x = 9` 시험 |
+| 2 | 중간 | 끝 마디가 swizzle 꼴인데 앞부분을 모르면 전체를 새 이름으로 만들어 UE 최장 접두와 반대이고 오타(`Particles.Colr.r`)를 숨김 | 1의 조치로 오류, `Particles.Colr.r`·`Local.Foo.x` 음성 시험 |
+| 3 | 중간 | 새 이름의 이름공간을 검사하지 않음(`Partciles.Age`·한 마디 `MapOut.Foo`) | 새 이름이 없어 모르는 이름 오류, 두 음성 시험 |
+| 4 | 낮음 | int 리터럴 새 속성이 int 속성 | 새 이름이 없어 알려진 타입으로 바꿈(`Particles.Mass = 5` → 뒤 MapGet float 5.0) 시험 |
+| 5 | 낮음(문서) | 리터럴 static 쓰기도 막힘 — MapSet static 핀과 다름 | 스펙에 코드 값은 리터럴이어도 static 값이 아님(static 전파는 그래프만) |
+| 6 | 낮음 | `CodeMapPlaceMessages` 범위가 같은 노드의 line 0 메시지 전체 | 주석에 불변식(first 뒤 그 노드 메시지는 이 호출의 읽기·쓰기 규칙만 — 노드 핀 메시지는 코드 실행 전) |
+| 7 | 낮음(문서) | 쓰기 거부 때 노드 단위 실패가 MapSet(다른 핀 계속)과 다른데 근거가 없음 | 스펙에 근거(코드 문장은 앞 문장 결과에 기댐) |
+| 8 | 낮음(시험) | 시험 빠짐(호출 틀 `Module.` 별칭, 수식 이름 쓰기, 출력 핀만 있는 노드, 쓰지 않은 맵 출력 통과, 두 뿌리 섞기 등) | 호출 틀 안 `Module.`·`Local.Module.` 읽기·쓰기(깊이 1 — 깊이 2 별칭은 MapGet과 같은 `AliasName`이라 호출 시험), `Particles.Previous.Age = 1` `EngineManagedWrite`, 출력 핀만 있는 노드 쓰기, 쓰지 않은 맵 출력이 입력 사슬 통과, `M.Local.X = 1; Out = MapOut.Local.X`, bool 이름 쓰기. `DataInstance.Alive` 쓰기(입자 죽이기)는 남김 mask 실행이 PU4e 합성과 같이 시험 |
