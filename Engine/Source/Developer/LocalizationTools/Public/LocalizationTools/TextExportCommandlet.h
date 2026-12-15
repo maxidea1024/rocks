@@ -15,7 +15,7 @@
 //                     [--date=YYYY-MM-DD] [--root=<저장소 폴더>] [--project=<프로젝트 폴더>]
 //   --culture   내보낼 언어(정규화한 태그, en 아님). 필수.
 //   --out       만들 파일(명령을 부른 폴더 기준, 폴더는 있어야 한다). 필수.
-//   --format    po(기본). xliff·csv는 아직 없다(사용법 오류).
+//   --format    po(기본)·csv(BOM·CRLF — 7.7절 "CSV 쓰기"). xliff는 아직 없다(사용법 오류).
 //   --only      내보낼 상태(translated·reviewed·needs-review·stale·unaccepted·new·rejected,
 //               todo = translated·reviewed를 뺀 다섯). 없으면 전부.
 //   --date      기록 날짜(없으면 오늘 UTC — id가 날짜를 담는다).

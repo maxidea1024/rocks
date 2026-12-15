@@ -255,10 +255,13 @@ private:
         }
 
         const StringView file = file_.View();
-        if (file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase) ||
-            file.EndsWith(ImportXlfExtension, StringComparison::IgnoreAsciiCase) ||
+        if (file.EndsWith(ImportCsvExtension, StringComparison::IgnoreAsciiCase)) {
+            return tool_.Usage("csv files are not supported yet");
+        }
+
+        if (file.EndsWith(ImportXlfExtension, StringComparison::IgnoreAsciiCase) ||
             file.EndsWith(ImportXliffExtension, StringComparison::IgnoreAsciiCase)) {
-            return tool_.Usage("csv and xliff files are not supported yet");
+            return tool_.Usage("xliff files are not supported yet");
         }
 
         if (!file.EndsWith(ImportPoExtension, StringComparison::IgnoreAsciiCase)) {
