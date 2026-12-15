@@ -243,6 +243,63 @@ TEST(TryoutSession_PauseAndSingleStep) {
     CHECK(session.State() == TryoutState::Stopped);
 }
 
+// 에디터 Pause·Resume은 디버그 pause라서 게임이 스스로 건 pause를 풀지 않는다(엔진 런타임 5.1절,
+// Strata 35장 ST10c 주의 해소).
+TEST(TryoutSession_EditorResumeKeepsGamePause) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    TryoutSession session(env.allocator);
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(scene.Copy(body));
+    REQUIRE(session.Start(SessionArgs(2), Move(body)));
+    World* world = session.GetEngine()->WorldAt(0);
+    REQUIRE(world != nullptr);
+    REQUIRE(session.Step());
+
+    // 게임이 pause한 World에 에디터 Pause → Resume을 해도 게임 pause는 남는다.
+    world->SetPaused(true);
+    REQUIRE(session.SetPaused(true));
+    CHECK(world->IsGamePaused() && world->IsDebugPaused());
+    REQUIRE(session.SetPaused(false));
+    CHECK(world->IsPaused() && world->IsGamePaused() && !world->IsDebugPaused());
+    const double held = world->Clock().GameTimeSeconds();
+    REQUIRE(session.Step());
+    CHECK(world->Clock().GameTimeSeconds() == held);
+
+    // 에디터 Pause 중 디버그 pause가 빠진 World(그 뒤 열린 World와 같은 처지)는 Step이 다시 건다 —
+    // 게임 pause가 걸려 있어도 그렇다. 그래서 게임이 pause를 풀어도 에디터 Pause 동안은 멈춘다.
+    REQUIRE(session.SetPaused(true));
+    world->SetDebugPaused(false);
+    REQUIRE(session.Step());
+    CHECK(world->IsDebugPaused());
+    world->SetPaused(false);
+    REQUIRE(session.Step());
+    CHECK(world->IsPaused() && world->Clock().GameTimeSeconds() == held);
+
+    // 한 프레임 진행은 게임 pause가 다시 걸려 있어도 한 프레임을 흐른다.
+    world->SetPaused(true);
+    REQUIRE(session.RequestSingleStep());
+    REQUIRE(session.Step());
+    CHECK(world->LastStep().singleStep && world->Clock().GameTimeSeconds() > held);
+    const double stepped = world->Clock().GameTimeSeconds();
+
+    // 에디터 Resume 뒤에도 게임 pause로 멈춰 있고, 게임이 풀어야 흐른다.
+    REQUIRE(session.SetPaused(false));
+    REQUIRE(session.Step());
+    CHECK(world->Clock().GameTimeSeconds() == stepped);
+    world->SetPaused(false);
+    REQUIRE(session.Step());
+    CHECK(world->Clock().GameTimeSeconds() > stepped);
+    session.RequestStop();
+    REQUIRE(session.Step());
+    CHECK(session.State() == TryoutState::Stopped);
+}
+
 TEST(TryoutSession_StartFailuresClean) {
     AssetEnv env;
     REQUIRE(env.Ready());

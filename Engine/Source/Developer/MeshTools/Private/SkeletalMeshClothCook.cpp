@@ -191,6 +191,17 @@ Result<void> PrepareClothValues(const CookContext& context, const SkeletalMesh& 
                                    ErrorCode::InvalidArgument, invalid.index);
     }
 
+    // 원본 lodMap 전체(길이 = 원본 LOD 수·범위·중복)를 LOD를 빼기 전에 본다 — 뺀 LOD에만 있는
+    // 위반이 쿠킹 값에서 사라지지 않게(8.9절 1).
+    for (uint32 index = 0; index < mesh.clothing.Size(); ++index) {
+        if (auto valid =
+                ValidateClothLodMap(mesh.clothing[index], index, mesh.sourceLods.Size(), &invalid);
+            !valid) {
+            return mesh_cook::CookFail(context, AssetDiagnosticCode::InvalidSource,
+                                       ErrorCode::InvalidArgument, invalid.index);
+        }
+    }
+
     const usize count = mesh.clothing.Size();
     if (!out.cloths.TryReserve(count) || !out.views.TryReserve(count) ||
         !out.targets.TryReserve(count) || !out.mappingDegenerate.TryReserve(count)) {

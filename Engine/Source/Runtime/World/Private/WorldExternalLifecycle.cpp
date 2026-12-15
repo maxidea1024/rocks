@@ -180,7 +180,7 @@ ExternalLifecycleCall World::ExternalCall(ExternalLifecycleHook hook) const noex
     ExternalLifecycleCall call;
     call.hook = hook;
     // Tick 프레임(WorldTicks.cpp)과 같은 판정이다: 디버그 단일 스텝 프레임은 pause가 아니다.
-    call.paused = clock_.IsPaused() && !lastStep_.singleStep;
+    call.paused = IsFramePaused();
     call.phase = static_cast<uint8>(TickPhase::PrePhysics);
     call.frameIndex = lastStep_.frameIndex;
     return call;

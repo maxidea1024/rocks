@@ -114,8 +114,9 @@ bool VmSession::LocalDraftWriteClass(const VmInitialValues& values, uint32 write
         return false;
     }
 
+    // 다른 모듈 필드는 주인 링크가 그 뒤 다시 링크됐으면 적용하지 않는다(EI6e4 e4-D4).
     classIndex = module->localFields_[entry.ref].classIndex;
-    return classIndex != NoBytecodeIndex;
+    return classIndex != NoBytecodeIndex && module->FieldOwner(entry.ref) != nullptr;
 }
 
 bool VmSession::LocalDraftWriteFits(const VmInitialValues& values, uint32 write) const noexcept {
@@ -149,8 +150,8 @@ Result<void> VmSession::ApplyLocalDraftWrite(const VmInitialValues& values, uint
     VmBuffer** buffers = nullptr;
     uint32 instance = NoBytecodeIndex;
     uint32 where = 0;
-    if (!FieldSlots(handle, module, classIndex, entry.bank, local.offset, entry.slots, slots,
-                    buffers, instance, where) ||
+    if (!FieldSlots(handle, *module.FieldOwner(entry.ref), classIndex, entry.bank, local.offset,
+                    entry.slots, slots, buffers, instance, where) ||
         instance == NoBytecodeIndex) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
