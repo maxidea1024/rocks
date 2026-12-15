@@ -1018,6 +1018,111 @@
     },
     {
       "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::affectFallingVelocity_",
+      "id": "c94d5c6754f44e4caeeb93866eb1ed3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::anticipateTurns_",
+      "id": "443a3a193de14309b079dda4bee49fdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::avoidanceQuality_",
+      "id": "f62ebc3be7714d4f946deb4e625511dc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::avoidanceRangeMultiplier_",
+      "id": "e1bb54d9536140e5bb0ad4e6b324b455",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::collisionQueryRange_",
+      "id": "34f3e1bacbb14a86b712d1272707d458",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::obstacleAvoidance_",
+      "id": "2555af829d6a4d2289bce8f349ac68bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::optimizeTopology_",
+      "id": "376ec43028a3456f970e56d21bf24c5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::optimizeVisibility_",
+      "id": "446457143613410e981237aeec8b299d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::pathOptimizationRange_",
+      "id": "1fb62a2991bd4bd38af01afb64d5c2c0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::replanOnResume_",
+      "id": "ab47e5d8665042588ff6b07646bd802c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::rotateToVelocity_",
+      "id": "f13845a6cfca4212a74bb1b0482fb0b6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::separationWeight_",
+      "id": "bfae76b6bb8f4af1aa0f5d53869ca4ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::separation_",
+      "id": "35b8620cce4c4797b2c102c82f87b3a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::simulationState_",
+      "id": "fb6c1ebaf8114f26bc0c3be270fc0dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::CrowdFollowingComponent::slowdownAtGoal_",
+      "id": "297ad742d8764e03a70a728baeea635b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::FloatingPawnMovement::acceleration_",
       "id": "e426fbed442c4bd8b5d20b76bcbd257f",
       "aliases": [],
@@ -1363,6 +1468,20 @@
       "kind": "type",
       "name": "rocks::Controller",
       "id": "de221b0a116c47e2a1be5fdcd3d2c277",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CrowdFollowingComponent",
+      "id": "55c1178b9169436f86f2700041d22eeb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::CrowdSimulationState",
+      "id": "d889734899f84f1ca303e821cd7e027f",
       "aliases": [],
       "retired": false
     },
