@@ -263,13 +263,31 @@ void PathFollowingComponent::SetNavMovement(ObjectHandle movement) noexcept {
         return;
     }
 
+    ObjectHandle previous;
     auto bound =
         world.With<NavMovementComponent>(movement, [&](NavMovementComponent& value) noexcept {
             defaultAcceptanceRadius_ =
                 static_cast<double>(value.NavAgentPropertiesForPaths().radius) *
                 DefaultAcceptanceRadiusRatio;
+            previous = value.PathFollowingAgent();
             value.SetPathFollowingAgent(self);
         });
+    // 다른 살아 있는 경로 추종이 이 이동을 쓰고 있었으면 알리고 그 연결을 끊는다(EngineRuntime
+    // 42.5.2절 — 두 경로 추종이 정지·착지·link 통지를 나눠 갖지 않게).
+    if (bound && !previous.IsNull() && previous != self && !world.IsPendingDestroy(previous)) {
+        auto taken = world.With<PathFollowingComponent>(
+            previous, [movement](PathFollowingComponent& other) noexcept {
+                if (other.navMovement_ == movement) {
+                    other.navMovement_ = {};
+                }
+            });
+        if (taken) {
+            Log::Warning(LogGameplay,
+                         "PathFollowingComponent #{Slot} takes over nav movement #{Movement} from "
+                         "path following #{Previous}",
+                         self.slot, movement.slot, previous.slot);
+        }
+    }
     if (bound) {
         navMovement_ = movement;
     }
@@ -361,7 +379,7 @@ AiRequestId PathFollowingComponent::RequestMove(const AiMoveRequest& request, Na
         SetAcceptanceRadius(radius);
         UpdateDecelerationData();
         SetStatus(PathFollowingStatus::Moving);
-        SetMoveSegment(DetermineStartingPathPoint());
+        SetMoveSegment(DetermineStartingPathPoint(&path_));
         // 시작 점 smart link의 처리기가 이 안에서 새 요청·중단을 했으면 옛 요청 뒤처리를 하지
         // 않는다(AiRuntime 10.6절).
         if (currentRequestId_ != moveId) {
@@ -444,26 +462,12 @@ void PathFollowingComponent::ResumeMove(AiRequestId id) noexcept {
         return;
     }
 
-    // UE ShouldCheckPathOnResume(PFC:558).
-    bool movedDuringPause = true;
-    const Optional<Vec3d> feet = AgentFeetLocation();
-    if (!navMovement_.IsNull() && feet.HasValue()) {
-        double radius = 0.0;
-        double halfHeight = 0.0;
-        AgentCylinder(radius, halfHeight);
-        const double moved2DSquared =
-            PathFollowingDistance2DSquared(locationWhenPaused_, feet.Value());
-        const double movedZ = math::Abs(feet.Value().z - locationWhenPaused_.z);
-        if (moved2DSquared < radius * radius && movedZ < halfHeight * ResumeHeightRatio) {
-            movedDuringPause = false;
-        }
-    }
-
+    const bool movedDuringPause = ShouldCheckPathOnResume();
     if (IsOnPath()) {
         SetStatus(PathFollowingStatus::Moving);
         const bool pathUpdated = hasPath_ && pathUpdateSerial_ > pathSerialWhenPaused_;
         if (movedDuringPause || pathUpdated) {
-            SetMoveSegment(DetermineStartingPathPoint());
+            SetMoveSegment(DetermineStartingPathPoint(&path_));
         } else {
             UpdateMoveFocus();
         }
@@ -471,6 +475,21 @@ void PathFollowingComponent::ResumeMove(AiRequestId id) noexcept {
         OnPathFinished(PathFollowingResult::FromCode(PathFollowingResultCode::OffPath,
                                                      PathFollowingResultFlags::None));
     }
+}
+
+bool PathFollowingComponent::ShouldCheckPathOnResume() const noexcept {
+    // UE ShouldCheckPathOnResume(PFC:558).
+    const Optional<Vec3d> feet = AgentFeetLocation();
+    if (navMovement_.IsNull() || !feet.HasValue()) {
+        return true;
+    }
+
+    double radius = 0.0;
+    double halfHeight = 0.0;
+    AgentCylinder(radius, halfHeight);
+    const double moved2DSquared = PathFollowingDistance2DSquared(locationWhenPaused_, feet.Value());
+    const double movedZ = math::Abs(feet.Value().z - locationWhenPaused_.z);
+    return !(moved2DSquared < radius * radius && movedZ < halfHeight * ResumeHeightRatio);
 }
 
 void PathFollowingComponent::LockResource(AiRequestPriority priority) noexcept {
@@ -726,8 +745,10 @@ void PathFollowingComponent::UpdateMoveFocus() noexcept {
 
 // --- 구간 ---
 
-int64 PathFollowingComponent::DetermineStartingPathPoint() const noexcept {
-    // UE DetermineStartingPathPoint(PFC:836).
+int64 PathFollowingComponent::DetermineStartingPathPoint(const NavPath* considered) const noexcept {
+    // UE DetermineStartingPathPoint(PFC:836). 기반은 지금 경로로 고른다(considered가 null이어도
+    // — 새 경로 없이 다시 고르기).
+    (void)considered;
     if (!HasValidPath()) {
         return NoPathIndex;
     }
@@ -1660,7 +1681,7 @@ bool PathFollowingComponent::HandlePathUpdateEvent() noexcept {
     decelerationSegmentIndex_ = NoPathIndex;
     UpdateDecelerationData();
     if (status_ == PathFollowingStatus::Moving) {
-        SetMoveSegment(DetermineStartingPathPoint());
+        SetMoveSegment(DetermineStartingPathPoint(&path_));
     }
 
     return true;

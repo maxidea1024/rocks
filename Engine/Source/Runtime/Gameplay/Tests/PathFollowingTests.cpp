@@ -1528,4 +1528,35 @@ TEST(PathFollowing_MoveFinishedMessage) {
     CHECK(received.messageFlags == PathFollowingResultFlags::UserAbort);
 }
 
+// EngineRuntime 42.5.2절(CM16b1): 같은 이동에 다른 경로 추종을 걸면 나중 것이 갖고 옛 것은 연결을
+// 잃는다(Warning — UE는 조용히 나중 것이 이긴다).
+TEST(PathFollowing_SecondFollowerTakesOverMovement) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    Agent agent = SpawnAgent(world, Vec3d(0.0, 0.0, 0.0));
+    REQUIRE(!agent.pathFollowing.IsNull() && !agent.movement.IsNull());
+    auto second = world.AddComponent<PathFollowingComponent>(agent.pawn);
+    REQUIRE(second);
+    REQUIRE(world
+                .With<PathFollowingComponent>(second.Value(),
+                                              [&](PathFollowingComponent& value) noexcept {
+                                                  value.SetNavMovement(agent.movement);
+                                                  return value.NavMovement() == agent.movement;
+                                              })
+                .Value());
+    CHECK(world
+              .With<NavMovementComponent>(agent.movement,
+                                          [&](NavMovementComponent& value) noexcept {
+                                              return value.PathFollowingAgent() == second.Value();
+                                          })
+              .Value());
+    CHECK(world
+              .With<PathFollowingComponent>(agent.pathFollowing,
+                                            [](PathFollowingComponent& value) noexcept {
+                                                return value.NavMovement().IsNull();
+                                            })
+              .Value());
+}
+
 } // namespace gameplay_path_following_tests_file

@@ -487,6 +487,18 @@ public:
         return NavAvoidanceBits(settings_.groupsToIgnore);
     }
 
+    void SetAvoidanceGroupMask(uint32 bits) noexcept override {
+        settings_.avoidanceGroup = static_cast<NavAvoidanceMask>(bits);
+    }
+
+    void SetGroupsToAvoidMask(uint32 bits) noexcept override {
+        settings_.groupsToAvoid = static_cast<NavAvoidanceMask>(bits);
+    }
+
+    void SetGroupsToIgnoreMask(uint32 bits) noexcept override {
+        settings_.groupsToIgnore = static_cast<NavAvoidanceMask>(bits);
+    }
+
     // 자주 바꾸는 값의 단축 setter다(오류는 SetSettings와 같다).
     Result<void> SetMaxWalkSpeed(double speed) noexcept;
     Result<void> SetJumpZVelocity(double velocity) noexcept;
