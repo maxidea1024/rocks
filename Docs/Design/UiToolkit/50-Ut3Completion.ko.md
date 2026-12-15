@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 3(2026-12-16).
+- 상태: 개정 5(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -15,6 +15,17 @@
     - 보이는 Element 정의를 "자기 그리기를 낸 Element"로 고치고, 세는 hook(`PaintList::PaintingElements`)과 따로 기록하는 셈을 적었다.
     - `VirtualList`에 잰 높이 목록을 더했다. 구현에서 찾은 O(N) 경로를 UB3 후보로 적었다.
     - 구현 결정: 잠금 확인은 PlatformWindow, vsync는 창 표면 기본값, 드라이버 버전은 기록에 손으로 적는다, UE 기준값은 Insights 내보내기로 잰다.
+  - 개정 4(UB2 설계 보강 — 구현 앞):
+    - trace 집계(렌더 lane CPU·GPU 프레임)를 Developer 모듈 `UiBudgetAnalysis`로 옮긴다. 입력이 TraceModel 배열이라 EngineTests가 배열을 지어 시험한다.
+    - 측정 프레임은 lane 프레임 번호 범위로 맞춘다(`LaneUiRenderer::LastFrameNumber`). GPU 완료는 `WaitFramesIdle`로 기다린다. 측정 실행의 장부는 debug marker를 끈다.
+  - 개정 5(39ab9dfea 리뷰 반영 — UB2와 함께):
+    - 실행 잔여를 장치 제출·획득 구간(RenderGraph `GraphSubmit`·`GraphAcquire`)의 합으로 바꾼다. 그래프 compile·업로드·자원 준비·정리는 렌더 lane UI CPU에 든다. `UiLaneBuild` 합을 따로 낸다(UE `Slate::DrawWindow_RenderThread` 대응).
+    - `Game`의 모델 갱신 시간(`ModelUpdate`)을 게임 lane UI CPU에 넣는다.
+    - 보이는 Element 정의에 빠지는 경우(지역 cache 아래·overlay 단계)를 적고, 이름을 "그리기를 낸 Element 수"로 맞춘다. hook 시험을 더한다.
+    - `VirtualList`는 경우마다 스크롤이 실제로 줄을 다시 썼는지 본다. 행 글은 고정 폭이다.
+    - timestamp 칸: K는 장치 기록 수다. 해결안(lane slot 1)을 지운다.
+    - GPU 완료 순서: `WaitFramesIdle` 뒤 marker를 한 번 더 기다린다(통지는 lane이 inbox를 처리할 때 나온다).
+    - 잠금 확인을 경우마다 한다. `drawnWindows`는 다시 그린 창만 센다.
   - UB1 코드·시험이 들어갔다. 측정은 50.5절(화면 잠김으로 대기).
 - 근거:
   - 9장 UT3 행, 8장 UV9.
@@ -97,7 +108,7 @@ Rocks는 같은 경계를 이렇게 잰다.
   - 작업 영역이 1920×1080 이상이어야 한다.
   - 창 client 크기가 1920×1080 논리 화소로 잡혔는지를 첫 측정 프레임에서 다시 본다.
 - 표시: 창 표면은 vsync 없음이다(`UiWindowSurfaceDesc::vsync = false` — 기본값). `UiWindowSet`이 창 표면을 이 기본값으로 만든다(창 집합에는 따로 넣는 자리가 없어 기본값에 기댄다). present가 화면 갱신을 기다리지 않는다.
-- 세션: 화면 잠금(LogonUI) 중이면 거절한다. 잠금 중에는 창 present가 막혀 시간이 늘어난다. Windows `WTSQuerySessionInformationW(WTSSessionInfoEx)`의 `SessionFlags`가 잠금이면 거절하고, 측정이 끝난 뒤에도 다시 본다. 확인은 PlatformWindow `QueryDesktopSessionLocked`다.
+- 세션: 화면 잠금(LogonUI) 중이면 거절한다. 잠금 중에는 창 present가 막혀 시간이 늘어난다. Windows `WTSQuerySessionInformationW(WTSSessionInfoEx)`의 `SessionFlags`가 잠금이면 거절하고, 경우마다 측정이 끝난 뒤에도 다시 본다(측정 중에 잠겼다 풀린 경우를 잡는다 — 경우 사이 간격보다 짧은 잠금은 잡지 못한다). 확인은 PlatformWindow `QueryDesktopSessionLocked`다.
   - Windows 10 이상의 플래그 뜻이다(Windows 7은 LOCK·UNLOCK이 반대다 — 엔진은 Windows 10 이상만 지원한다).
   - 다른 플랫폼은 Unsupported다. 실행기는 경고를 남기고 진행한다(UT3 판정은 Win64 — 50.4절).
   - 화면 보호기가 아니라 세션 연결 끊김(원격 연결 종료)도 잠금으로 보인다.
@@ -115,7 +126,10 @@ Rocks는 같은 경계를 이렇게 잰다.
   - `SlotWait`: `LaneUiRenderer::DrawWindows`의 `RenderLane::BeginFrame` 대기(`LaneUiRenderer.cpp` 736행 — 앞 프레임이 slot을 비울 때까지).
   - `Submit`: 나머지다. packet 기록 `RecordWindows`와 `SubmitFrame` 넣기다.
   - 구현: `LaneUiRenderer`가 마지막 `DrawWindows`의 대기 시간을 재서 내준다(UiRender는 UiWindowHost를 모르므로 값만 내준다). `UiWindowSet`이 그 값을 `FrameStage::SlotWait`로 적고 Submit에서 뺀다.
-- 게임 lane UI CPU는 Input·Layout·Record·PaintCache·Regions·Batch·Submit의 합이다. `SlotWait`은 넣지 않는다.
+- 모델 갱신: 장면의 `Update`(글·진행률 바꾸기)는 `Step` 밖에서 돈다. 그런데 `FontText::SetText`는 그 자리에서 글자를 shaping한다. UE `STextBlock::SetText`는 무효화만 하고 shaping은 Slate tick·prepass 안이다(`STAT_SlateTickTime`에 든다).
+  - 그래서 실행기가 `Update`를 재서 표본 열 `ModelUpdate`로 둔다(실행기 시계 — `FrameStats`와 같은 단조 시계). 21.5절의 "초당 100번 model update에서"를 지키려고 게임 lane UI CPU에 넣는다.
+  - `FrameStats` 단계는 더하지 않는다. 보통 프레임에는 장면 갱신이 없다.
+- 게임 lane UI CPU는 Input·Layout·Record·PaintCache·Regions·Batch·Submit과 `ModelUpdate`의 합이다. `SlotWait`은 넣지 않는다.
   - `SlotWait`은 따로 p50·p95·최대를 보고한다.
   - p95가 크면 렌더 lane이나 GPU가 병목이라는 신호다. 예산 판정에는 쓰지 않는다.
 
@@ -123,16 +137,27 @@ Rocks는 같은 경계를 이렇게 잰다.
 - `UiLaneRenderer::Render`의 trace CPU 구간이다.
   - `UiLaneRender`: `Render` 전체(셰이더 교체 확인, 대상마다 그래프 짓기·실행)
   - `UiLaneBuild`: 대상 하나의 그래프 짓기(`AddPasses`)
-  - `UiLaneExecute`: 대상 하나의 그래프 실행. 바로 아래에 RenderGraph의 pass별 CPU 구간(`UiSceneBatch`·`UiSurface`·`UiTarget` 등 — 명령 기록)이 있다. pass 구간 밖의 시간은 장치 제출·present·획득(`Device::EndFrame`)이다.
-- UE는 그리기와 present를 나눈다. `Slate::DrawWindow_RenderThread`(`SlateRHIRenderer.cpp` 1235행)는 명령 기록이고, `PresentWindow_RenderThread`(1286행 — 1501–1503행에서 부름)는 따로다. present 시간은 `GSwapBufferTime`(1322–1324행)으로 따로 잰다.
+  - `UiLaneExecute`: 대상 하나의 그래프 실행. 그 안에 RenderGraph의 일이 다 든다.
+    - compile, 업로드(UI 정점·index — `ExecuteUploads`), 풀 자원 확보·view·전이, pass별 CPU 구간(`UiSceneBatch`·`UiSurface`·`UiTarget` 등 — 명령 기록), 정리(`FinishGraph`의 회수·반납)
+    - 장치 제출과 present: `GraphSubmit`(`CloseRecording`의 `Device::EndFrame` — present하는 기록이면 present도 여기다)
+    - 스왑 체인 획득: `GraphAcquire`(스왑 체인 pass의 `Device::BeginFrame`)
+  - `GraphSubmit`·`GraphAcquire`는 UB2가 RenderGraph에 더하는 CPU 구간이다. 관측만 더하고 동작은 바꾸지 않는다. 다른 그래프(장면 렌더러)의 trace에도 같은 이름으로 나온다.
+- UE는 그리기와 present를 나눈다.
+  - `Slate::DrawWindow_RenderThread`(`SlateRHIRenderer.cpp` 1235행)는 RDG에 pass를 더하는 일만 담는다. `GraphBuilder.Execute()`(1493행)는 그 구간 밖이고, `ParallelExecute`(1478행)라 pass 기록은 worker가 한다.
+  - `PresentWindow_RenderThread`(1286행 — 1501–1503행에서 부름)는 따로다. present 시간은 `GSwapBufferTime`(1322–1324행)으로 따로 잰다.
+  - 그래서 UE 기준값과 견줄 수치는 `UiLaneBuild` 합이다(Build ≈ `DrawWindow_RenderThread`, 그래프 실행 ≈ RDG Execute).
 - Rocks도 같게 나눈다.
-  - 실행 잔여 = 대상마다 `UiLaneExecute` 길이 − 바로 아래 pass 구간 길이의 합, 이것을 대상끼리 더한 값
+  - 실행 잔여 = `UiLaneRender` 안의 `GraphSubmit`·`GraphAcquire` 구간 길이의 합(깊이와 상관없이 — 서로 겹치지 않는다)
   - 렌더 lane UI CPU = `UiLaneRender` 길이 − 실행 잔여
-  - 프레임마다 두 값을 표본으로 삼는다. 판정은 렌더 lane UI CPU로 한다. 실행 잔여는 p50·p95·최대를 따로 보고만 한다(GPU 병목이면 커진다 — 판정에 넣으면 GPU 병목이 렌더 lane CPU로 보인다).
+  - 짓기 = `UiLaneRender` 바로 아래 `UiLaneBuild` 길이의 합
+  - 프레임마다 세 값을 표본으로 삼는다. 판정은 렌더 lane UI CPU로 한다. 실행 잔여와 짓기는 p50·p95·최대를 따로 보고만 한다(잔여는 GPU 병목이면 커진다 — 판정에 넣으면 GPU 병목이 렌더 lane CPU로 보인다).
+  - 잔여가 pass 구간에 기대지 않으므로 나중에 UI 그래프가 병렬 기록(pass CPU 구간이 worker 스레드)을 켜도 정의가 그대로다. 제출은 lane 스레드에서 한다.
 - 측정 구간 맞춤:
   - 게임 lane이 측정 프레임을 trace CPU 구간 `UiBudgetMeasure`로 감싼다(경우마다 하나, 경우 순서대로).
   - 구간을 열기 전과 닫기 전에 `PostMarker`·`WaitMarker`로 lane을 비운다. 그래서 구간 안에서 시작하고 끝난 `UiLaneRender`가 측정 프레임과 하나씩 맞는다.
   - 그 수가 측정 프레임 수와 다르거나, 어느 스레드에 trace 손실·짝 없는 끝이 있거나, 쓰는 구간에 끝이 없으면 Error다.
+  - 손실 검사는 trace 전체다(손실 기록에는 tick이 없어 측정 창으로 좁힐 수 없다). 엄격한 쪽을 고른다.
+  - 측정 창 뒤에 시작한 구간은 끝이 없어도 보지 않는다(다음 경우의 데움 등).
 
 **trace 세션.**
 - `--budget`은 UiDemo 안에서 `TraceSession`을 연다. 설정은 `TraceSessionSettings` 기본값이고(writer Thread 모드), 장면마다 새 세션이다. 아래 채널을 켠다.
@@ -153,25 +178,39 @@ Rocks는 같은 경계를 이렇게 잰다.
 - UI 렌더러는 지금 `MakeRenderGraphDesc(context, *pool_)`로 trace 없이 그래프를 짓는다.
 - UB2가 하는 일:
   - `UiLaneRenderer`에 `SetGpuTrace(render::GpuTrace*)`를 둔다. 장부는 host가 갖고, lane보다 오래 산다. 이 렌더러가 짓는 그래프에 그 장부를 넘긴다.
-  - `StandaloneUiLaneProcessor`가 그 설정을 내준다.
-  - `--budget`이 장부를 만들어 lane 시작 전에 넣는다.
-  - RenderBase는 바꾸지 않는다. 장부·`GpuScope`·`Consume`은 렌더 세션의 기존 공개 API다.
+  - `StandaloneUiLaneProcessor::Ui()`가 그 렌더러를 내준다.
+  - `--budget`이 장부를 만들어 lane 시작 전에 넣는다(Main — 장부는 lane보다 늦게 만들고 먼저 부순다, 장치보다 먼저 부순다). 설정은 timestamp 켬, debug marker 끔이다(marker 기록이 렌더 lane CPU에 들어가지 않게). lane이 도는 동안 장부를 바꾸지 않는다(렌더 lane이 그래프를 지으며 읽는다).
+  - RenderBase는 바꾸지 않는다. 장부·`GpuScope`·`Consume`은 렌더 세션의 기존 공개 API다. RenderGraph에는 CPU 구간 둘(`GraphSubmit`·`GraphAcquire`)만 더한다(위 렌더 lane).
+  - `UiLaneRenderer::Stats`에 장치 기록 수 `recordings`(그래프 `GraphStats::recordings`의 합)를 더한다. 아래 timestamp 칸 확인에 쓴다.
 - 완료 통지:
   - `GpuTrace::Consume`은 lane 통지(`RenderNoticeKind::GpuTimestamp`)를 받아 끝난 구간을 trace에 쓴다.
   - UiDemo에서 UI lane 통지를 가져가는 쪽은 하나뿐이어야 한다(`GalleryMaterials::Tick` 주석). `--budget`은 갤러리를 띄우지 않으므로 budget 실행기가 유일한 소비자다.
   - 실행기는 프레임마다 `Notices().TakeAll` 뒤 `Consume`을 부른다.
-  - 측정이 끝나면 `PostMarker`·`WaitMarker`로 lane을 비운다. 다음에 남은 통지를 `Consume`하고 trace를 멈춘다. 시간으로 기다리지 않는다.
+  - 측정이 끝나면 아래 순서로 기다린다. 시간으로 기다리지 않는다.
+    - `PostMarker`·`WaitMarker`로 lane을 비운다(CPU).
+    - `WaitFramesIdle`로 모든 프레임 slot의 GPU 완료를 기다린다. slot은 fence 통지 때 비지만, timestamp 통지는 lane이 inbox의 프레임 완료를 처리할 때 나온다(`RenderLane::PublishTimestamps`).
+    - 그래서 marker를 한 번 더 기다린다. marker 작업은 inbox를 먼저 처리한다.
+    - 남은 통지를 `Consume`하고 장부의 `pending`이 0인지 본다. 0이 아니면 Error다.
+  - 경우마다 GPU 채널을 켠 채 같은 장부를 쓴다. 장부 `Stats`의 `invalid`는 경우 앞뒤 차이로 경우에 붙인다.
 - 값:
   - 프레임 GPU 시간은 그 프레임 번호의 깊이 0 pass GPU 구간(`TraceModelGpuScope`) 길이의 합이다(GPU가 UI를 실제로 그린 바쁜 시간).
   - `TraceModelGpuFrame`의 `endTick − beginTick`은 참고로만 쓴다. pass마다 따로 제출하므로 pass 사이 빈틈(CPU 기록 대기)이 들어간다.
   - 한 프레임에 그래프가 여럿이면(창·대상마다 하나) 같은 프레임 번호의 합을 더한다.
   - pass별 GPU 구간(`TraceModelGpuScope` — `UiSceneBatch`·`UiSurface`·`UiTarget`·`UiWindowPresent` 등)은 원인 찾기용으로 결과에 함께 쓴다.
-  - 측정 프레임 범위(데움 뒤 600프레임)의 프레임 번호만 쓴다.
+  - 측정 프레임 범위(데움 뒤 600프레임)의 프레임 번호만 쓴다. 범위는 측정 앞뒤의 `LaneUiRenderer::LastFrameNumber()`(마지막 `DrawWindows`가 받은 lane 프레임 번호) 사이 (앞, 뒤]다. 범위 길이가 측정 프레임 수와 다르면 Error다(한 Step이 프레임 하나를 낸다 — `drawnWindows` 1 확인과 같은 뜻).
+  - 집계 함수(`UiBudgetAnalysis`):
+    - `ReadBudgetLaneFrames`(UB1에서 옮김): 스레드 배열·이름 id(측정·`UiLaneRender`·`UiLaneBuild`·`GraphSubmit`·`GraphAcquire`)·tick 빈도 → 프레임마다 UI·짓기·실행 잔여
+    - `ReadBudgetGpuFrames`: GPU 구간·프레임 배열, queue, 프레임 범위, tick 빈도 → 프레임마다 바쁜 시간(깊이 0 구간 합)·프레임 간격(같은 번호 프레임 기록의 처음 시작~마지막 끝)·깊이 0 구간 수
+    - `ListBudgetGpuPassNames`: 같은 범위의 깊이 0 GPU 구간 이름 id 목록(처음 나온 순서)
+    - `ReadBudgetGpuPassFrames`: 같은 범위에서 pass 이름 하나의 프레임마다 합(pass별 p95용)
+    - `FindBudgetScopeNameId`: 모델의 구간 이름 id 찾기(CPU·GPU 구간이 같은 이름 표를 쓴다)
   - 측정 범위의 프레임 가운데 GPU 프레임이 없는 프레임이 있으면 Error다. 값을 추정하지 않는다.
 - timestamp 칸:
-  - `GpuTrace`의 프레임 timestamp 칸은 `TimestampFrameSlots`(4)이고, 칸이 차면 `WriteTimestamp`가 Busy를 돌려준다. lane 프레임 slot은 2다.
-  - 한 프레임의 pass 수 K가 크면 칸이 모자라 구간이 무효가 된다. UB2는 장면마다 K와 `GpuTraceStats`의 무효 수를 결과에 쓴다.
-  - 무효가 0이 아니면 측정 Error다. 그때 해결(예: lane 프레임 slot 1로 GPU만 따로 재는 실행)을 이 장에 설계한다.
+  - 장치 timestamp 칸은 `TimestampFrameSlots`(4)개 장치 프레임이다. 장치 프레임은 pass가 아니라 장치 기록(제출 — `Device::EndFrame`)마다 하나다. 앞 칸의 결과가 회수 전이면 `WriteTimestamp`가 Busy를 돌려준다.
+  - lane 프레임 하나의 장치 기록 수 K는 대상마다 그래프 `GraphStats::recordings`의 합이다. 차 있는 칸 수는 K와 lane slot 수(최소 2 — `RenderLane.h` `MinFrameSlots`)만이 아니라 GPU 완료 지연(DXGI 큐)에도 달려 있다.
+  - UB2는 경우마다 K(측정 프레임 평균 — `UiLaneRenderer::Stats().recordings` 차이 ÷ 프레임 수)와 장부 `invalid` 차이를 결과에 쓴다.
+  - 무효가 0이 아니면 측정 Error다. 해결은 Graphics의 `TimestampFrameSlots`를 늘리거나 ring을 lane 프레임 단위로 바꾸는 것이다. 둘 다 렌더 세션 소관이라 그때 렌더 세션에 요청하고 이 장에 적는다.
+  - 바쁜 시간을 깊이 0 GPU 구간 합으로 보는 것은 UI 그래프가 그래프 구간(`GraphScope`)을 쓰지 않는 동안만 "깊이 0 = pass"다. UI가 그래프 구간을 쓰게 되면 이 정의를 고친다.
 - UB2 시험(EngineTests — 시간에 기대지 않음):
   - 가짜 장치(RenderBase 시험의 `RecordingDevice`처럼 timestamp를 정해 돌려주는 장치)로 UI 렌더러가 그래프를 실행한다.
   - 통지를 `Consume`한 trace를 `TraceModel`로 읽으면 UI pass 이름의 GPU 구간과 프레임이 나온다.
@@ -185,8 +224,9 @@ Rocks는 같은 경계를 이렇게 잰다.
   - 드라이버 버전은 `DeviceInfo`에 없어 JSON에 쓰지 않는다. 50.5절 기록에 손으로 적는다.
   - 보이는 Element 수(아래 정의)
   - 게임 lane 단계별·합계 p50·p95·최대, `SlotWait`
-  - 렌더 lane UI CPU와 실행 잔여의 p50·p95·최대
-  - GPU p50·p95·최대와 pass별 GPU p95
+  - 렌더 lane UI CPU·짓기·실행 잔여의 p50·p95·최대
+  - `ModelUpdate`의 p50·p95·최대
+  - GPU 바쁜 시간 p50·p95·최대, 프레임 간격 p50·p95(참고), pass별 GPU p95, K, timestamp 무효 수
   - 목표·판정
   - VirtualList 장면이면 아래 횟수
 - 요약은 Info로, 목표를 넘은 항목은 Error로 남긴다. 목표를 넘으면 종료 코드 1이다.
@@ -204,6 +244,11 @@ Rocks는 같은 경계를 이렇게 잰다.
   - 단추 안 글처럼 자식이 따로 그리면 각각 센다. 한 Element가 상자를 여럿 내도(진행 막대의 바탕·채움) 하나로 센다.
   - hook: `Element::PaintContents`가 cache를 쓰지 않고 자기 `OnPaint`를 부른 뒤 목록의 상자 수가 늘었으면 `PaintList::PaintingElements`를 하나 올린다.
   - 셈 방법: 데움 뒤 장면 부분 나무(창 장식 제외)를 창 Application의 테마·아이콘 해석기·프레임 시각을 단 새 `PaintList`에 따로 기록해 센다. 창 그리기 목록으로 세지 않는다 — paint cache가 다시 쓴 부분은 기록하지 않고 창 장식이 섞인다.
+  - 빠지는 것:
+    - 지역 `CachePanel` 아래 Element는 세지 않는다(cache가 기록을 붙이기만 한다 — `PaintList.h` 주석). 지금 세 장면에는 `CachePanel`이 없다.
+    - overlay 단계(`PaintOverlayPass`)로만 그리는 Element는 세지 않는다.
+    - 따로 그릴 때 창 clip이 없으므로 창 밖 Element도 센다. 그래서 정확히는 "그리기를 낸 Element 수"다. `Game`의 `UniformGrid`는 창을 채우므로 같다.
+  - hook 시험(UB2): 패널 0, 자식 있는 `Button`은 배경과 자식이 각각 1, `ProgressBar`는 상자가 여럿이어도 1, `CachePanel` 아래 0.
 - **`Game`**(21.5절 고정 장면):
   - 보이는 Element 500개다. 격자 칸 100개를 `UniformGrid`에 둔다. 칸마다 다섯 개다: 이름 `TextLabel`·값 `TextLabel`·`ProgressBar`·아이콘 `Image`·`Button`(배경만 — 글 없는 아이콘 단추).
   - 위 정의로 센 수가 500이 아니면 Error다.
@@ -226,7 +271,9 @@ Rocks는 같은 경계를 이렇게 잰다.
     - `RebuildTops` 호출 수
     - `TreeView::RebuildHierarchy` 호출 수
     - 장면 allocator를 감싼 세는 allocator의 할당 횟수
+  - 행 글은 고정 폭이다(`Item ` 뒤 0을 채운 8자리 key — key는 (index+1)×16이라 100만 item에서 8자리). 글 길이가 index를 따라 바뀌면 다시 쓴 줄의 glyph 배열이 커지며 할당이 잡혀, 크기 탓이 아닌 거짓 실패가 난다.
   - 횟수 판정(시험과 같은 성질 — 기계마다 같다):
+    - 경우마다 다시 쓴 줄 수가 측정 프레임 수 이상이고 만든 줄 수가 0이다. 보기가 움직이지 않으면(배치가 안 되었거나 스크롤할 길이가 없으면) 세 크기가 모두 0으로 같아 통과해 버리므로 먼저 본다.
     - 세 크기에서 만든 줄 수·다시 쓴 줄 수·할당 횟수가 같다.
     - 스크롤 중 `Refresh`·`RebuildTops`·`RebuildHierarchy`가 0번이다. 셋은 item 수에 비례하는(O(N)) 작업이다.
   - 시간 판정(보조):
@@ -272,7 +319,7 @@ Rocks는 같은 경계를 이렇게 잰다.
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
 | UB1 | `FrameStats` 표본 모드(단계별 p50·p95·최대)와 `SlotWait` 단계, `LaneUiRenderer` 대기 시간, `UiLaneRender`·`UiLaneBuild`·`UiLaneExecute` CPU 구간과 실행 잔여, `PaintList::PaintingElements`, `QueryDesktopSessionLocked`. `UiDemo --budget=`·`--budget-frames=`: 실행 조건 확인, trace 세션·파일, 데움·측정, 결과 JSON·로그·종료 코드. 장면 `Game`·`Editor`·`VirtualList`, 보이는 Element 수, `ListViewStats`·세는 allocator. CPU 목표 대조. 시험 `UiFramework_CommandsHandledKeyBlocksGlobal`. UE 5.8 기준값 측정 | `FrameStats` 백분위 시험(주입 표본 — 시간에 기대지 않음). `ListViewStats` 시험(스크롤이 `Refresh`·`RebuildTops`·`RebuildHierarchy`를 부르지 않음). 명령 시험 통과. 세 장면 CPU 측정과 UE 기준값을 이 장에 적음 |
-| UB2 | `UiLaneRenderer::SetGpuTrace`(그래프에 장부를 넘김)·`StandaloneUiLaneProcessor` 연결, budget 실행기의 통지 `Consume`·끝의 marker 대기, trace의 pass GPU 구간 합·GPU 프레임 집계, 장면마다 pass 수·timestamp 무효 수, timestamp 미지원 거절, GPU 목표 대조 | UI 렌더러 GPU 구간 시험(가짜 timestamp 장치 → `TraceModel`에 UI pass GPU 구간), 집계 시험(주입 GPU 구간·프레임 — 맞춤·pass 합·그래프 합·빠진 프레임 Error). 세 장면 GPU 측정을 이 장에 적음 |
+| UB2 | `UiLaneRenderer::SetGpuTrace`(그래프에 장부를 넘김)·`recordings`, `LaneUiRenderer::LastFrameNumber`, RenderGraph `GraphSubmit`·`GraphAcquire` 구간, Developer 모듈 `UiBudgetAnalysis`(lane·GPU 집계), budget 실행기의 통지 `Consume`·끝의 GPU 완료 대기, 경우마다 K·timestamp 무효 수, timestamp 미지원 거절, GPU 목표 대조. 39ab9dfea 리뷰 반영(잔여 정의·짓기·`ModelUpdate`·VirtualList 확인·고정 폭 행 글·경우마다 잠금 확인·`drawnWindows`) | UI 렌더러 GPU 구간 시험(가짜 timestamp 장치 → `TraceModel`에 UI pass GPU 구간), 집계 시험(주입 구간·프레임 — 측정 창·잔여·짓기·손실 Error, GPU 맞춤·pass 합·그래프 합·빠진 프레임 Error), 그리기 Element hook 시험. 세 장면 GPU 측정을 이 장에 적음 |
 | UB3 | 목표를 넘은 항목의 원인 측정·고침(필요할 때만 — 넘지 않으면 비운다) | 모든 장면이 목표 안 |
 
 - 순서는 UB1 → UB2 → UB3이다. 단계마다 리뷰어 하나가 확인한다.

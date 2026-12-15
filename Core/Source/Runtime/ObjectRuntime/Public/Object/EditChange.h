@@ -143,10 +143,15 @@ private:
     Array<Guid>& fields_;
 };
 
-// 편집 가능 판정(CanEdit — UE CanEditChange)의 질문이다. path는 질문 동안만 유효하다.
+// 편집 가능 판정(CanEdit — UE CanEditChange)의 질문이다. path는 질문 동안만 유효하다. origin은 이
+// 편집의 출처다(Docs/Design/ChangeNotification.ko.md CN-D17 개정 22 — 편집 진입점은 요청 출처,
+// Inspector 행 잠금 질문은 User). 형은 출처를 보고 잠글 수 있다 — 예: 지형 region은 사용자·도구
+// 편집만 잠그고 주인 → region 복사(Propagation)는 받는다(UE CopyProperty는 CanEditChange를
+// 거치지 않는다).
 struct EditQuery {
     Guid memberField{};
     PropertyPath path{};
+    EditOrigin origin = EditOrigin::User;
 };
 
 // undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, 관찰자 OnUndoApplied —
