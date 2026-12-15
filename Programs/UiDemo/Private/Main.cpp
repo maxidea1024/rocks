@@ -42,6 +42,7 @@
 #include <Localization/TextContext.h>
 #include <TextCatalog/HostTextService.h>
 #include <UiWindowHost/Text/FontTextShaper.h>
+#include <UiWindowHost/Text/UiFontSettings.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -954,6 +955,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                 }));
         windows.SetFrameStats(frameStats);
         windows.SetFontText(&font);
+        // 글꼴 래스터 정책(ui.font.distance_field_*)을 창마다 그리기 앞에서 읽는다(49.2절 UO1b1).
+        windows.SetFontRasterPolicySource(
+            Delegate<text::FontRasterPolicy()>::CreateStatic(&ReadUiFontRasterPolicy));
         // 개발 빌드는 모든 창에 키 보기(Ctrl+Alt+K — Docs/Design/Localization 7.8절)를 건다.
         if constexpr (!IsReleaseBuild) {
             if (auto attached = windows.SetTextKeyViewer(shaper); !attached) {
