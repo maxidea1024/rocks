@@ -1,6 +1,6 @@
 # Rocks 천 시뮬레이션(Cloth) 상세 설계
 
-기준일: 2026-12-16, 개정 58(CX6b3 엉킴 풀기 구현. 개정 이력은 6.7절).
+기준일: 2026-12-16, 개정 59(CX7 단계 나눔·CX7a 보조 Tick 항목 설계. 개정 이력은 6.7절).
 
 이 문서 묶음은 skeletal mesh에 붙는 천 시뮬레이션의 상세 설계다. UE 5.8.4의 skeletal mesh clothing(런타임 `ClothingSystemRuntimeInterface`·`ClothingSystemRuntimeCommon` 모듈과 기본 켜짐 플러그인 `ChaosCloth`)과 같은 기능을 들인다. 사용자 결정(2026-12-15 "cloth 스펙 써"): 스펙은 지금 쓰고, 구현 시작은 계획 순서(전체 구현 계획 15.1·33.2절 — M8/M9, 고급 cloth P3)를 따른다(6.1절).
 
@@ -27,3 +27,4 @@
 | [10. CX4 세부: solver 공간 이동·관성·teleport·LOD 전환](10-CX4Inertia/README.ko.md) | 단계 CX4a–CX4d, 문맥 값·reset·teleport·원점 이동·그룹 변환·시뮬레이션 전 변환, 속도·가속도 자르기, 가상 힘, LOD 전환 얹기 |
 | [11. CX5 세부: 충돌](11-CX5Collision/README.ko.md) | 단계 CX5a–CX5f, CX5a 충돌 자료 꺼내기·형상 목록 |
 | [12. CX6 세부: 공기역학·자기 충돌](12-CX6Forces/README.ko.md) | 단계 CX6a·CX6b1–CX6b3, CX6a frame 바람·천 공기 값·계수 자르기와 map·켜짐·요소 힘·점 기반 바람 외력, CX6b1 자기 충돌 구 켜짐·init 쌍 찾기(점 공간 해시)·적용·차례·할당, CX6b2 collision spring 부분 메시·이웃 끔·삼각형 계층 해시·제약 찾기·적용, CX6b3 엉킴 풀기 위상·가장자리–면 교차·윤곽·채우기 색·spring GIA 갈래·윤곽 최소화 적용 |
+| [13. CX7 세부: SkeletalMeshComponent 연결](13-CX7Component/README.ko.md) | 단계 CX7a–CX7e, CX7a 보조 Tick 항목 기반(엔진 런타임 15.6절 ERD148 — 천 시작·합류 항목 자리) |
