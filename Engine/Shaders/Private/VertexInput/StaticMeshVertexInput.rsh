@@ -50,14 +50,18 @@
 #error "the material uses more vertex interpolators than the StaticMesh vertex input can pass (see Renderer 21.5, MSR22)"
 #endif
 
+// tangentToWorld0.w(pass 전용 값)의 기본값이다.
+static const float VertexInputPassScalarDefault = 1.0;
+
 // 단계 사이 struct는 SV_Position을 맨 앞에, 그 뒤 TEXCOORDn을 n 오름차순으로 둔다(셰이더 시스템 7.2절 7항).
 struct VertexInputVaryings {
     // clip 위치(jitter 포함)다. precise다(21.3절 위치 불변 — SPIR-V 경로는 Invariant 장식, 7.2절 8항).
     precise float4 position : SV_Position;
     // 카메라 상대 위치(WPO 포함)다.
     float3 translatedWorldPosition : TEXCOORD0;
-    // T′와 N′·부호(w)다(UE TangentToWorld0·2).
-    float3 tangentToWorld0 : TEXCOORD1;
+    // T′와 N′·부호(w)다(UE TangentToWorld0·2). tangentToWorld0.w는 pass 전용 값 한 칸이다(TEXCOORD0–15가
+    // 모두 차 있어 남는 성분에 싣는다 — 기본 1, 반투명·물 pass는 정점 구름 그림자, Renderer 44.5d절 VC4b3b).
+    float4 tangentToWorld0 : TEXCOORD1;
     float4 tangentToWorld2 : TEXCOORD2;
     float4 vertexColor : TEXCOORD3;
     // GPU Scene 인스턴스 번호(픽셀 PRIMITIVE 값)다.
@@ -184,7 +188,7 @@ VertexInputVaryings VertexInputGetVaryings(VertexInputAttributes input, VertexIn
     VertexInputVaryings varyings = (VertexInputVaryings)0;
     varyings.position = clipPosition;
     varyings.translatedWorldPosition = translatedWorldPosition;
-    varyings.tangentToWorld0 = intermediates.basis.tangent;
+    varyings.tangentToWorld0 = float4(intermediates.basis.tangent, VertexInputPassScalarDefault);
     varyings.tangentToWorld2 = float4(intermediates.basis.normal, intermediates.basis.sign);
     varyings.vertexColor = GetVertexInputColor(input);
     varyings.instanceIndex = intermediates.instanceIndex;
@@ -275,9 +279,9 @@ MaterialInputs VertexInputGetMaterialInputs(VertexInputVaryings varyings, bool i
 #endif
     inputs.vertexColor = varyings.vertexColor;
     inputs.vertexNormal = varyings.tangentToWorld2.xyz;
-    inputs.vertexTangent = varyings.tangentToWorld0;
+    inputs.vertexTangent = varyings.tangentToWorld0.xyz;
     inputs.tangentToWorld =
-        StaticMeshTangentToWorld(varyings.tangentToWorld0, varyings.tangentToWorld2.xyz, tangentSign);
+        StaticMeshTangentToWorld(varyings.tangentToWorld0.xyz, varyings.tangentToWorld2.xyz, tangentSign);
     inputs.unMirrored = tangentSign;
     inputs.translatedWorldPosition = translated;
     inputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);

@@ -451,9 +451,9 @@ Result<void> ValidateInstancedEdit(const FieldWriteTarget& target) noexcept {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    // 원소 모드면 원소·Map 값, 아니면 필드 값이 InstancedStruct여야 한다.
+    // 원소 모드면 원소·Map 값, 아니면 필드 값이 InstancedStruct·PropertyBag이어야 한다.
     const ValueType& value = target.element ? target.actual->element : target.actual->value;
-    if (value.kind != ValueKind::InstancedStruct) {
+    if (value.kind != ValueKind::InstancedStruct && value.kind != ValueKind::PropertyBag) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 

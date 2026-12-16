@@ -280,11 +280,11 @@ Result<ObjectHandle> TerrainCreateFailed(StringView what, ErrorCode error) noexc
 }
 
 // 지형 색인이 주인과 모든 component를 받았는지 본다(등록 hook은 실패를 Terrain Error로만 남기고
-// FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 Actor를 파괴 요청하고 원인 Error와
-// InvalidArgument다.
+// FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 sink 구조 함수로 Actor를 없애고(기록
+// sink는 기록 파괴 — 5.7절 TN2d4d) 원인 Error와 InvalidArgument다.
 Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsystem& subsystem,
                                           const Guid& terrainGuid, ObjectHandle terrain,
-                                          usize componentCount) noexcept {
+                                          usize componentCount, TerrainChangeSink& sink) noexcept {
     const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
     const usize registered = info != nullptr ? info->ComponentCount() : 0;
     if (info != nullptr && info->Owner() == terrain && registered == componentCount) {
@@ -297,7 +297,7 @@ Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsys
                registered, componentCount,
                info != nullptr && info->Owner() == terrain ? StringView()
                                                            : StringView(" and not the owner"));
-    if (auto destroyed = world.DestroyActor(terrain); !destroyed) {
+    if (auto destroyed = sink.DestroyActor(world, terrain); !destroyed) {
         Log::Error(LogTerrainTools,
                    "Terrain creation could not destroy the terrain owner it failed to register: "
                    "{Error}",
@@ -391,7 +391,7 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
     }
 
     if (auto registered = TerrainCreateCheckRegistered(world, *subsystem, terrainGuid.Value(),
-                                                       spawned.Value(), componentCount);
+                                                       spawned.Value(), componentCount, sink);
         !registered) {
         return Result<ObjectHandle>::Failure(registered.Error());
     }

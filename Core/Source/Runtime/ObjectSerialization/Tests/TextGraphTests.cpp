@@ -29,6 +29,9 @@ namespace {
 
 constexpr TextId TitleId{0x7458, 1};
 constexpr TextId LineId{0x7458, 2};
+// 저장 hook이 바꿔 쓰는 id다.
+constexpr TextId NewTitleId{0x7459, 1};
+constexpr TextId NewLineId{0x7459, 2};
 
 const FieldSchema& SchemaField(const TypeSchema& schema, StringView name) noexcept {
     for (const FieldSchema& field : schema.fields) {
@@ -295,6 +298,120 @@ TEST(TextGraph_FormsRoundTripInEveryPosition) {
                 SaveObjectGraph(allocator, target, target.OwnerAccess(), loaded.Value().Handle());
             REQUIRE(again);
             CHECK(test::graph::SameBytes(saved.Value().View(), again.Value().View()));
+        }
+
+        REQUIRE(source.Shutdown(source.OwnerAccess()));
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
+// 저장 hook SubstituteTextId다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"): 에셋 문구 id만
+// 모든 자리(필드·Array 원소·Map 값)에서 바뀌고 원문·revision은 그대로, Invariant·빈 Text는 hook을
+// 부르지 않는다. 원본 객체는 바뀌지 않는다. hook이 null id를 주면 InvalidArgument, 실패를 주면 그
+// 오류다.
+TEST(TextGraph_SaveHookSubstitutesAssetTextIds) {
+    struct Identity final : FieldCodecHooks {};
+
+    struct Substitute final : FieldCodecHooks {
+        Result<Guid> SubstituteTextId(Guid id) noexcept override {
+            ++calls;
+            if (failure != ErrorCode::None) {
+                return Result<Guid>::Failure(failure);
+            }
+
+            if (giveNull) {
+                return Result<Guid>::Success(Guid{});
+            }
+
+            if (id == TitleId) {
+                return Result<Guid>::Success(NewTitleId);
+            }
+
+            return Result<Guid>::Success(id == LineId ? NewLineId : id);
+        }
+
+        uint32 calls = 0;
+        bool giveNull = false;
+        ErrorCode failure = ErrorCode::None;
+    };
+
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterFixture(types));
+    {
+        ObjectRegistry source(allocator, types, {0x5447, 1});
+        ObjectRegistry target(allocator, types, {0x5447, 2});
+        {
+            RootRef<TextFieldHolder> holder = New(source);
+            Fill(source, holder.Handle());
+            // 정적 배열 원소·struct 멤버의 에셋 문구와 코드 문구(note)를 더한다.
+            Allocator& objectAllocator = source.ObjectAllocator();
+            With(source, holder.Handle(), [&](TextFieldHolder& value) noexcept {
+                value.note = Loc("GraphTest.HookNote", "Hook note");
+                value.fixed[1] = MakeLocalized(objectAllocator, TitleId, 3, "Title");
+                value.caption.label = MakeLocalized(objectAllocator, LineId, 9, "cap");
+            });
+            Substitute hooks;
+            ObjectGraphSaveOptions options;
+            options.hooks = &hooks;
+            auto saved =
+                SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), options);
+            REQUIRE(saved);
+            // Localized 자리는 title·lines[2]·fixed[1]·byKey[2]·caption.label 다섯이다(코드 문구·
+            // Invariant·빈 Text는 부르지 않는다).
+            CHECK(hooks.calls == 5u);
+            // 원본 객체는 그대로다.
+            With(source, holder.Handle(), [](TextFieldHolder& value) noexcept {
+                CHECK(HasForm(value.title, TextPersistentForm::Localized, "Title", TitleId, 3));
+                CHECK(HasForm(value.fixed[1], TextPersistentForm::Localized, "Title", TitleId, 3));
+                CHECK(
+                    HasForm(value.caption.label, TextPersistentForm::Localized, "cap", LineId, 9));
+            });
+            auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                          saved.Value().View());
+            REQUIRE(loaded);
+            With(target, loaded.Value().Handle(), [&](TextFieldHolder& value) noexcept {
+                CHECK(HasForm(value.title, TextPersistentForm::Localized, "Title", NewTitleId, 3));
+                TextPersistentView note;
+                CHECK(value.note.TryGetPersistentForm(note) &&
+                      note.form == TextPersistentForm::CodeLiteral &&
+                      note.key == StringView("GraphTest.HookNote"));
+                REQUIRE(value.lines.Size() == 3);
+                CHECK(HasForm(value.lines[0], TextPersistentForm::Invariant, "a"));
+                CHECK(!value.lines[1].IsValid());
+                CHECK(HasForm(value.lines[2], TextPersistentForm::Localized, "b", NewLineId, 9));
+                CHECK(HasForm(value.fixed[0], TextPersistentForm::Invariant, "f"));
+                CHECK(
+                    HasForm(value.fixed[1], TextPersistentForm::Localized, "Title", NewTitleId, 3));
+                REQUIRE(value.byKey.Find(2u) != nullptr);
+                CHECK(HasForm(*value.byKey.Find(2u), TextPersistentForm::Localized, "y", NewLineId,
+                              9));
+                CHECK(HasForm(value.caption.label, TextPersistentForm::Localized, "cap", NewLineId,
+                              9));
+            });
+
+            // hook 없는 저장과 기본 hook은 id를 그대로 쓴다.
+            Identity identity;
+            ObjectGraphSaveOptions plainOptions;
+            plainOptions.hooks = &identity;
+            auto plain = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(),
+                                         plainOptions);
+            auto bare = SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle());
+            REQUIRE(plain && bare);
+            CHECK(test::graph::SameBytes(plain.Value().View(), bare.Value().View()));
+
+            Substitute nullHooks;
+            nullHooks.giveNull = true;
+            options.hooks = &nullHooks;
+            CHECK(SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), options)
+                      .Error() == ErrorCode::InvalidArgument);
+            Substitute failing;
+            failing.failure = ErrorCode::OutOfMemory;
+            options.hooks = &failing;
+            CHECK(SaveObjectGraph(allocator, source, source.OwnerAccess(), holder.Handle(), options)
+                      .Error() == ErrorCode::OutOfMemory);
         }
 
         REQUIRE(source.Shutdown(source.OwnerAccess()));

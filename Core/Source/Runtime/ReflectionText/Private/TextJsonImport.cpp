@@ -73,6 +73,12 @@ struct Importer {
     Result<void> Members(const SchemaScope& scope, uint32 flags, JsonValue object,
                          bool instanced = false) noexcept;
     Result<void> InstancedAt(const TextSlot& slot, JsonValue value) noexcept;
+    Result<void> ContentAt(const TextSlot& slot, JsonValue value) noexcept;
+    Result<void> BagAt(const TextSlot& slot, JsonValue value) noexcept;
+    Result<bool> BagDescs(JsonValue list, TextValue& out) noexcept;
+    Result<bool> BagDesc(JsonValue item, PropertyBagPropertyDesc& desc) noexcept;
+    Result<bool> BagKind(JsonValue word, JsonValue object, PropertyBagPropertyType& type,
+                         TypeId& id) noexcept;
     Result<void> Field(const SchemaScope& scope, usize index, uint32 flags,
                        JsonValue value) noexcept;
     Result<void> Whole(const TextSlot& slot, JsonValue value) noexcept;
@@ -228,6 +234,8 @@ Result<void> Importer::Whole(const TextSlot& slot, JsonValue value) noexcept {
         return Members(SchemaScope{nullptr, slot.structView}, slot.flags, value);
     case ValueKind::InstancedStruct:
         return InstancedAt(slot, value);
+    case ValueKind::PropertyBag:
+        return BagAt(slot, value);
     case ValueKind::Optional:
         if (value.IsNull()) {
             return Assign(AssignmentKind::Unset, slot, value, nullptr);
@@ -331,6 +339,263 @@ Result<void> Importer::InstancedAt(const TextSlot& slot, JsonValue value) noexce
     return Members(SchemaScope{nullptr, content.Value().Struct()}, slot.flags, value, true);
 }
 
+// 내용 값 자리(InstancedStruct·PropertyBag)를 종류에 따라 읽는다.
+Result<void> Importer::ContentAt(const TextSlot& slot, JsonValue value) noexcept {
+    return detail::IsBagSlot(slot) ? BagAt(slot, value) : InstancedAt(slot, value);
+}
+
+// PropertyBag 자리(필드·원소·Map 값 — 리플렉션 B9n3b, Docs/Design/ReflectionExtensions.ko.md
+// 28.5절)다: null과 `{}`는 비우기, `descs`가 있으면 그 목록으로 서술을 바꾸고(통째 교체) `values`를
+// 새 배치에 병합한다. `descs` 없이 `values`만 있으면 지금 배치에 병합한다. 모르는 키·배열이 아닌
+// descs·서술 위반은 진단이고, 서술 바꾸기가 진단을 남기면 값은 보지 않는다.
+Result<void> Importer::BagAt(const TextSlot& slot, JsonValue value) noexcept {
+    TextValue bag(state.allocator);
+    bag.shape = TextValueShape::PropertyBag;
+    if (value.IsNull() || (value.IsObject() && value.Size() == 0)) {
+        return Assign(AssignmentKind::Set, slot, value, &bag);
+    }
+
+    if (!value.IsObject()) {
+        return Report(TextDiagnosticCode::InvalidValue, value, "expected an object or null");
+    }
+
+    usize descsAt = IndexNone;
+    usize valuesAt = IndexNone;
+    for (usize index = 0; index < value.Size(); ++index) {
+        const StringView key = value.KeyAt(index);
+        if (auto charged = Context().ChargeInput(key.ByteCount()); !charged) {
+            return charged;
+        }
+
+        if (key == detail::BagDescsKey) {
+            descsAt = index;
+        } else if (key == detail::BagValuesKey) {
+            valuesAt = index;
+        } else {
+            return Report(TextDiagnosticCode::InvalidValue, value.ValueAt(index),
+                          "unknown property bag key");
+        }
+    }
+
+    if (descsAt != IndexNone) {
+        auto read = BagDescs(value.ValueAt(descsAt), bag);
+        if (!read || !read.Value()) {
+            return read ? Result<void>::Success() : Result<void>::Failure(read.Error());
+        }
+
+        const uint64 before = DiagnosticCount();
+        if (auto assigned = Assign(AssignmentKind::Set, slot, value, &bag); !assigned) {
+            return assigned;
+        }
+
+        if (DiagnosticCount() != before) {
+            return Result<void>::Success();
+        }
+    }
+
+    if (valuesAt == IndexNone) {
+        return Result<void>::Success();
+    }
+
+    // 값은 준비 상태(같은 import의 서술 바꾸기 뒤 상자)의 배치로 병합한다.
+    TypeLease layout;
+    if (auto prepared = detail::PreparedInstancedType(state, path.View(), layout); !prepared) {
+        return prepared;
+    }
+
+    if (!layout.IsValid()) {
+        return Report(TextDiagnosticCode::InvalidValue, value.ValueAt(valuesAt),
+                      "property bag has no properties for values");
+    }
+
+    return Members(SchemaScope{nullptr, layout.Struct()}, slot.flags, value.ValueAt(valuesAt));
+}
+
+// `descs` 배열을 out(모양 PropertyBag — 값은 없음)에 읽는다. 진단을 남기면 false다.
+Result<bool> Importer::BagDescs(JsonValue list, TextValue& out) noexcept {
+    if (!list.IsArray()) {
+        auto reported = Report(TextDiagnosticCode::InvalidValue, list, "expected a descs array");
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    }
+
+    if (list.Size() > Context().Options().maxElements) {
+        auto reported =
+            Report(TextDiagnosticCode::OutOfRange, list, "too many property bag properties");
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    }
+
+    if (auto reserved = out.descs.TryReserve(list.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    if (auto reserved = out.values.TryReserve(list.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    bool ok = true;
+    for (usize index = 0; index < list.Size() && !Stopped(); ++index) {
+        PropertyBagPropertyDesc desc(state.allocator);
+        auto read = BagDesc(list.At(index), desc);
+        if (!read) {
+            return read;
+        }
+
+        ok = ok && read.Value();
+        FieldValue none(state.allocator);
+        none.present = false;
+        (void)out.descs.TryPushBack(Move(desc)); // 예약했다
+        (void)out.values.TryPushBack(Move(none));
+    }
+
+    if (!ok) {
+        return Result<bool>::Success(false);
+    }
+
+    detail::ScalarFailure failure;
+    auto named = detail::CheckBagDescNames(out.descs.View(), failure);
+    if (!named || named.Value()) {
+        return named;
+    }
+
+    auto reported = Report(failure.code, list, failure.message);
+    return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+}
+
+// 서술 객체 하나를 desc에 읽는다(`id`가 없으면 0 — 적용 때 이름으로 정한다). 진단을 남기면 false다.
+Result<bool> Importer::BagDesc(JsonValue item, PropertyBagPropertyDesc& desc) noexcept {
+    const auto fail = [this](JsonValue at, TextDiagnosticCode code,
+                             StringView message) noexcept -> Result<bool> {
+        auto reported = Report(code, at, message);
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    };
+
+    if (!item.IsObject()) {
+        return fail(item, TextDiagnosticCode::InvalidValue, "expected a property bag desc object");
+    }
+
+    constexpr StringView Keys[] = {detail::BagIdKey,           detail::BagNameKey,
+                                   detail::BagTypeKey,         detail::BagTypeObjectKey,
+                                   detail::BagContainerKey,    detail::BagKeyTypeKey,
+                                   detail::BagKeyTypeObjectKey};
+    constexpr usize KeyCount = sizeof(Keys) / sizeof(Keys[0]);
+    JsonValue fields[KeyCount];
+    constexpr usize IdSlot = 0;
+    constexpr usize NameSlot = 1;
+    constexpr usize TypeSlot = 2;
+    constexpr usize TypeObjectSlot = 3;
+    constexpr usize ContainerSlot = 4;
+    constexpr usize KeyTypeSlot = 5;
+    constexpr usize KeyTypeObjectSlot = 6;
+    for (usize index = 0; index < item.Size(); ++index) {
+        const StringView key = item.KeyAt(index);
+        const JsonValue field = item.ValueAt(index);
+        if (auto charged = Context().ChargeInput(key.ByteCount()); !charged) {
+            return Result<bool>::Failure(charged.Error());
+        }
+
+        usize slotIndex = IndexNone;
+        for (usize known = 0; known < KeyCount; ++known) {
+            if (key == Keys[known]) {
+                slotIndex = known;
+                break;
+            }
+        }
+
+        if (slotIndex == IndexNone) {
+            return fail(field, TextDiagnosticCode::InvalidValue, "unknown property bag desc key");
+        }
+
+        if (!field.IsString()) {
+            return fail(field, TextDiagnosticCode::InvalidValue, "expected a string");
+        }
+
+        if (auto charged = Context().ChargeInput(field.GetString().ByteCount()); !charged) {
+            return Result<bool>::Failure(charged.Error());
+        }
+
+        fields[slotIndex] = field;
+    }
+
+    if (!fields[NameSlot].IsValid() || !fields[TypeSlot].IsValid()) {
+        return fail(item, TextDiagnosticCode::InvalidValue,
+                    "a property bag desc needs a name and a type");
+    }
+
+    if (fields[IdSlot].IsValid()) {
+        // 0은 "id 없음"과 구별되지 않으므로 받지 않는다(id를 빼면 적용 때 정한다).
+        auto id = TryParseGuid(fields[IdSlot].GetString());
+        if (!id || id.Value() == Guid{}) {
+            return fail(fields[IdSlot], TextDiagnosticCode::InvalidValue,
+                        "a property bag desc id is a nonzero Guid");
+        }
+
+        desc.id = id.Value();
+    }
+
+    if (auto named = desc.name.TryAssign(fields[NameSlot].GetString()); !named) {
+        return Result<bool>::Failure(named.Error());
+    }
+
+    auto kind = BagKind(fields[TypeSlot], fields[TypeObjectSlot], desc.valueType, desc.valueTypeId);
+    if (!kind || !kind.Value()) {
+        return kind;
+    }
+
+    if (fields[ContainerSlot].IsValid() &&
+        !detail::ParseBagContainerWord(fields[ContainerSlot].GetString(), desc.container)) {
+        return fail(fields[ContainerSlot], TextDiagnosticCode::InvalidValue,
+                    "unknown property bag container");
+    }
+
+    if (desc.container != PropertyBagContainerType::Map) {
+        if (fields[KeyTypeSlot].IsValid() || fields[KeyTypeObjectSlot].IsValid()) {
+            return fail(item, TextDiagnosticCode::InvalidValue, "only a map desc has a key type");
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    if (!fields[KeyTypeSlot].IsValid()) {
+        return fail(item, TextDiagnosticCode::InvalidValue, "a map desc needs a key type");
+    }
+
+    return BagKind(fields[KeyTypeSlot], fields[KeyTypeObjectSlot], desc.keyType, desc.keyTypeId);
+}
+
+// 서술 객체의 종류 칸(word)과 대상 칸(object — 없으면 IsValid가 거짓)을 읽는다.
+Result<bool> Importer::BagKind(JsonValue word, JsonValue object, PropertyBagPropertyType& type,
+                               TypeId& id) noexcept {
+    const auto fail = [this](JsonValue at, TextDiagnosticCode code,
+                             StringView message) noexcept -> Result<bool> {
+        auto reported = Report(code, at, message);
+        return reported ? Result<bool>::Success(false) : Result<bool>::Failure(reported.Error());
+    };
+
+    if (!detail::ParseBagTypeWord(word.GetString(), type)) {
+        return fail(word, TextDiagnosticCode::InvalidValue, "unknown property bag type spelling");
+    }
+
+    id = TypeId{};
+    if (!detail::BagTypeNeedsObject(type)) {
+        return object.IsValid() ? fail(object, TextDiagnosticCode::InvalidValue,
+                                       "this property bag type takes no type object")
+                                : Result<bool>::Success(true);
+    }
+
+    if (!object.IsValid()) {
+        return fail(word, TextDiagnosticCode::InvalidValue,
+                    "this property bag type needs a type object");
+    }
+
+    detail::ScalarFailure failure;
+    auto resolved = detail::ResolveBagObject(Context(), type, object.GetString(), id, failure);
+    if (!resolved || resolved.Value()) {
+        return resolved;
+    }
+
+    return fail(object, failure.code, failure.message);
+}
+
 Result<void> Importer::ScalarAt(const TextSlot& slot, JsonValue value) noexcept {
     String text(state.allocator);
     if (auto made = PathText(text); !made) {
@@ -413,9 +678,10 @@ Result<void> Importer::Elements(const TextSlot& slot, JsonValue value) noexcept 
         return result;
     }
 
-    if (field.element.kind == ValueKind::InstancedStruct) {
-        // InstancedStruct 원소(리플렉션 B9j): Array는 비운 뒤 `a[i]=<타입>`이 끝에 원소를 더하고,
-        // 정적 배열은 원소마다 바꾼다.
+    if (field.element.kind == ValueKind::InstancedStruct ||
+        field.element.kind == ValueKind::PropertyBag) {
+        // InstancedStruct 원소(리플렉션 B9j)·PropertyBag 원소(B9n3b): Array는 비운 뒤
+        // `a[i]=<값>`이 끝에 원소를 더하고, 정적 배열은 원소마다 바꾼다.
         const TextSlot element = PartSlot(slot, TextSlotPart::Element);
         if (field.value.kind == ValueKind::Array) {
             TextValue cleared(state.allocator);
@@ -425,7 +691,7 @@ Result<void> Importer::Elements(const TextSlot& slot, JsonValue value) noexcept 
 
         for (usize index = 0; result && index < value.Size() && !Stopped(); ++index) {
             path.SetIndex(static_cast<uint32>(index));
-            result = InstancedAt(element, value.At(index));
+            result = ContentAt(element, value.At(index));
             path.ClearSelector();
         }
 
@@ -533,8 +799,10 @@ Result<void> Importer::Entries(const TextSlot& slot, JsonValue value) noexcept {
     const TextScalarType valueType = SlotValueType(slot);
     const TextSlot entrySlot = PartSlot(slot, TextSlotPart::MapValue);
     const bool structValue = field.element.kind == ValueKind::Struct;
-    // InstancedStruct 값(리플렉션 B9j)은 항목마다 통째 교체다(MergeByKey여도 그 항목은 교체).
-    const bool instancedValue = field.element.kind == ValueKind::InstancedStruct;
+    // InstancedStruct 값(리플렉션 B9j)·PropertyBag 값(B9n3b)은 항목마다 통째 교체다(MergeByKey여도
+    // 그 항목은 교체).
+    const bool instancedValue = field.element.kind == ValueKind::InstancedStruct ||
+                                field.element.kind == ValueKind::PropertyBag;
     // 옵션 MergeByKey는 모든 Map을, 필드 플래그 TextMapMergeByKey는 그 Map만 키별로
     // 병합한다(플래그는 전파하지 않는다 — 자기 필드의 flags만 본다).
     const bool merge = Context().Options().mapMerge == MapMergeMode::MergeByKey ||
@@ -584,7 +852,7 @@ Result<void> Importer::Entries(const TextSlot& slot, JsonValue value) noexcept {
             }
 
             if (instancedValue) {
-                result = InstancedAt(entrySlot, item);
+                result = ContentAt(entrySlot, item);
             } else if (!structValue) {
                 result = ScalarAt(entrySlot, item);
             } else if (merge) {

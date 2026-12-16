@@ -11,6 +11,13 @@
       "source": "Variable {Name} is read but no script writes it",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
+    "Plume.Compile.BeginDefaultsOutsideDefault": {
+      "source": "Cannot have a Begin Defaults node if you are not tracing a default value from a Get node."
+    },
+    "Plume.Compile.BeginDefaultsShared": {
+      "source": "The default of {Name} uses a Begin Defaults node that also serves another Get node at a different point of the parameter map. Use a separate Begin Defaults node for each Get node.",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.CallCycle": {
       "source": "Function call {Name} calls a script that is already being called",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
@@ -102,6 +109,14 @@
     "Plume.Compile.CustomHlslDynamicInputMissingOutputs": {
       "source": "Custom hlsl dynamic input signature should have one and only one output."
     },
+    "Plume.Compile.DefaultPinLinkIgnored": {
+      "source": "The default pin of {Name} is linked, but {Name} is never read from its default here, so the link is not compiled.",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.DefaultPinLinkNotCustom": {
+      "source": "The default pin of {Name} is linked, but its default mode is not Custom. Set the default mode to Custom to use the linked value.",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.DisabledNodeUsed": {
       "source": "A disabled node's output is used but the node can't pass it through"
     },
@@ -166,6 +181,10 @@
     },
     "Plume.Compile.InvalidComponent": {
       "source": "The conversion component {Name} doesn't exist",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
+    "Plume.Compile.InvalidDefaultPinMapSource": {
+      "source": "Default found for {Name}, but the parameter map source for default pins needs to be a Begin Defaults node, not a generic input node.",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
     },
     "Plume.Compile.InvalidEmitterName": {

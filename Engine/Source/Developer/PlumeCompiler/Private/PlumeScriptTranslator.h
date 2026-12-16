@@ -20,6 +20,8 @@
 #include "PlumeFrontCodeValue.h"
 #include "PlumeFrontCodeVariable.h"
 #include "PlumeFrontCodeWork.h"
+#include "PlumeFrontDefaultSite.h"
+#include "PlumeFrontDefaultUse.h"
 #include "PlumeFrontEmitterFlag.h"
 #include "PlumeFrontSeedCounter.h"
 #include "PlumeOpDomainForms.h"
@@ -233,6 +235,9 @@ private:
                      uint32& value) noexcept;
     // 기본값으로 정한 읽기 값을 암시 쓰기 표에 남기고 그 값을 돌려준다(오류 값은 남기지 않음).
     uint32 RecordImplicit(Name name, uint32 value) noexcept;
+    // 연결 기본값 값을 떨어진 값 기록에 남긴다: 같은 이름 기록(기본값 그래프 안 읽기)이 있으면
+    // 덮는다 (06.12.17 규칙 2 — UE 7812·7830–7846).
+    uint32 RecordDefault(Name name, uint32 value) noexcept;
     // 떨어진 값 기록에서 name의 값을 찾는다(없으면 false).
     bool FindImplicit(Name name, uint32& value) const noexcept;
     // static 타입 맵 읽기다: 사슬의 static 쓰기, 없으면 즉시 상수 후보(rapidName이 빈 값이
@@ -372,8 +377,9 @@ private:
     // RapidIterationParameter usage Plume.Input 값이다.
     uint32 RapidInputValue(uint32 node, StringView text, PlumePinTypeRef type,
                            Span<const uint8> defaultBytes, Guid id, Name pin) noexcept;
-    // TranslatorConstant usage Plume.Input 값이다(Translator.CallID).
-    uint32 TranslatorConstantValue(StringView text, PlumePinTypeRef type, Guid id,
+    // TranslatorConstant usage Plume.Input 값이다(Translator.CallID, Begin Defaults — node는 그
+    // Input 노드).
+    uint32 TranslatorConstantValue(uint32 node, StringView text, PlumePinTypeRef type, Guid id,
                                    Name pin) noexcept;
     bool LowerAssignment(uint32 node) noexcept;
     // Assignment 대상 하나의 기본값(PlumeAssignmentDefault의 value·binding)이다: binding이면
@@ -450,6 +456,23 @@ private:
     bool LowerReroute(uint32 node) noexcept;
     bool LowerInput(uint32 node) noexcept;
     bool LowerMapGet(uint32 node) noexcept;
+    // MapGet 출력마다 기본값 핀 쓰임을 정해 defaultUses에 둔다(06.12.17 PU4f2d1a — 맵 오류여도
+    // 정한다). 메모리가 모자라면 거짓이다(outOfMemory_).
+    bool PrepareDefaults(uint32 node, uint32 map) noexcept;
+    // 연결된 기본값 핀 하나의 쓰임이다(읽기 규칙 차례 그대로 — 사슬·떨어진 값 기록·실행 행 번호·
+    // 남김 mask·단계 static 값은 Unused, 외부 상수·uniform으로 읽는 인스턴스 이름은 Ignored, 그
+    // 밖은 Needed). Needed만 맵 근원을 검사한다(UE 7790–7810).
+    FrontDefaultUse ClassifyDefault(uint32 node, Name key, PlumePinTypeRef type, Name defaultPin,
+                                    uint32 head, bool mapFailed) noexcept;
+    // 속성 이름(ReadsAttribute) 읽기의 연결 기본값 쓰임이다(앞 규칙을 지난 뒤 — 생성 단계·입자 이름
+    // 막음은 Unused, uniform으로 읽는 인스턴스 이름은 Ignored, 미루는 갱신 속성만 Needed).
+    FrontDefaultUse AttributeDefaultUse(Name name, StringView text) const noexcept;
+    // 기본값 핀 연결 사슬의 parameterMap 근원이 모두 Begin Defaults면 참이다(위로 같은 그래프
+    // 연결을 따라간다). 단계 틀에서 맵 머리(head)가 다른 자리가 이미 쓴 Begin Defaults를 만나면
+    // shared를 참으로 하고 거짓이다.
+    bool DefaultMapSourceValid(uint32 node, Name defaultPin, uint32 head, bool& shared) noexcept;
+    // 기본값 그래프를 낮추는 동안 올린 기본값 자리를 내린다(node가 올렸으면).
+    void PopDefaultSite(uint32 node) noexcept;
     bool LowerMapSet(uint32 node) noexcept;
     bool LowerOutput(uint32 node) noexcept;
     bool LowerSelect(uint32 node) noexcept;
@@ -749,6 +772,10 @@ private:
     Array<FrontMapEntry> implicit_;
     // Module.로 별칭된 이름들이다(이미터 경계 가리기 — UE VariablesWithOriginalAliasesIntact).
     Array<Name> moduleAliased_;
+    // 기본값 그래프를 낮추는 자리들이다(위가 지금 자리 — Begin Defaults 값, 06.12.17 PU4f2d1a).
+    Array<FrontDefaultSite> defaultSites_;
+    // DefaultPinLinkIgnored를 낸 변수 이름이다(이름마다 한 번).
+    Array<Name> ignoredDefaults_;
     Array<uint32> stack_;
     // Plume 코드 노드 낮추기 상태(노드마다 비운다 — 6.12.9절 PU4d4).
     Array<FrontCodeVariable> codeVariables_;

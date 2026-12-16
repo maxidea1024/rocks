@@ -93,6 +93,7 @@ public:
     void EndStructBaseline() noexcept override;
     Result<bool> OmitCurrent(uint32 wire, Span<const uint8> payload,
                              usize referenceMark) noexcept override;
+    Result<bool> BaselineHoldsTextId(Guid id) noexcept override;
 
     // 기준과 같아도 생략하지 않을 최상위 필드 두 개다(선언 subobject의 소유 구조 — Root 필드와 부착
     // 부모: 레코드 값은 null이라 사용자가 지운 null이 기준과 같아 사라지면 복원이 표 대상을 다시

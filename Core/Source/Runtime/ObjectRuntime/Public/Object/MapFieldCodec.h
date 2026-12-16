@@ -337,7 +337,7 @@ Result<uint32> EncodeMapField(const Container& source, ArchiveWriter& out,
                 }
             } else if constexpr (IsSameV<Value, Text>) {
                 // Text 값(리플렉션 B9l)은 노드를 복사하지 않고 영속 형태를 쓴다.
-                if (auto written = WriteTextValue(out, entry.value); !written) {
+                if (auto written = WriteTextValue(out, entry.value, context); !written) {
                     return Result<uint32>::Failure(written.Error());
                 }
             } else if constexpr (structValue) {

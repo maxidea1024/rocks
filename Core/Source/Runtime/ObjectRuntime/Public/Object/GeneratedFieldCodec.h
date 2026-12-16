@@ -46,7 +46,7 @@ Result<uint32> EncodeMemberValue(const Member& source, ArchiveWriter& out,
         return EncodeStructRecord(context.Current()->structure, &source, out, context);
     } else if constexpr (IsSameV<Member, Text>) {
         // Text(리플렉션 B9l)는 노드를 복사하지 않고 영속 형태를 바로 쓴다.
-        if (auto written = WriteTextValue(out, source); !written) {
+        if (auto written = WriteTextValue(out, source, context); !written) {
             return Result<uint32>::Failure(written.Error());
         }
 

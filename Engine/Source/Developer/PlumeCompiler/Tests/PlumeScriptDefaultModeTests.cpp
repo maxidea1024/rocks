@@ -11,7 +11,7 @@
 // override·입구 맵·떨어진 값 기록·옛 위치 고침·컴파일 상수 binding·실패·무시되는 경우·별칭·깊이·
 // 둘째 마디 Module·입구 별칭 문맥·단계 틀·생성 단계 0), FailIfPreviouslyNotSet(진단 없는 경우만 —
 // 숨은 기록은 앞선 쓰기가 아니고 뒤 보이는 읽기는 드러내되 코드 노드 읽기는 그대로 둠, 입구는
-// 진단하지 않음, 숨음은 노드 틀 표), Custom·속성 이름 변수 막음, 컴파일러 판.
+// 진단하지 않음, 숨음은 노드 틀 표), 속성 이름 변수 막음, 컴파일러 판.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -791,6 +791,38 @@ TEST(PlumeCompiler_DefaultModeHiddenByOriginalMode) {
     }
 }
 
+TEST(PlumeCompiler_DefaultModeDepthLinkedCustom) {
+    // 깊이 2 함수 자기 표의 별칭 없는 이름은 기본값 핀이 연결된 Custom이어도 PU17까지
+    // UnsupportedFeature다(입구가 깊이 1 표로 풀고, 연결 그래프는 컴파일하지 않는다 — 06.12.17
+    // PU4f2d1a 리뷰 반영).
+    ScriptEnv env;
+    ScriptDoc outer(env);
+    ModeOuterModule(outer);
+    ScriptDoc inner(env);
+    {
+        const ModuleShell shell = MakeModuleShell(inner);
+        const Guid get = inner.MapGet({{"Transient.Speed", "float"}});
+        const Guid set = inner.MapSet({{"Particles.Mass", "float"}});
+        inner.Connect(inner.Input("User.Linked", "float", PlumeInputUsage::SystemConstant),
+                      "Output", get, "Transient.Speed Default");
+        inner.Connect(shell.map, "Output", get, "Source");
+        inner.Connect(shell.map, "Output", set, "Source");
+        inner.Connect(get, "Transient.Speed", set, "Particles.Mass");
+        inner.Connect(set, "Dest", shell.output, "Source");
+    }
+
+    const PlumeCompileVariable custom[] = {
+        ModeVariable(env, "Transient.Speed", PlumeTypes::Float, PlumeDefaultMode::Custom)};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(ModeModuleScript), outer, Span<const PlumeCompileVariable>());
+    scripts.Add(CallScriptId(ModeInnerScript), inner, custom);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
+    CHECK(OnlyMessage(ModeCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
+                      "Transient.Speed"));
+}
+
 TEST(PlumeCompiler_DefaultModeEntryDefaultsOwnTable) {
     // 깊이 2의 별칭 없는 이름을 깊이 1 표로 푸는 입구는 FailIfPreviouslyNotSet을 진단하지 않는다(UE
     // bIgnoreDefaultSetFirst — 안쪽 저장 기본값을 읽는다, 24.40절 리뷰 3).
@@ -873,13 +905,9 @@ TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetStatic) {
 }
 
 TEST(PlumeCompiler_DefaultModeBlocked) {
-    // Custom과 속성 이름 변수(Particles.Age)의 Binding은 UnsupportedFeature다(subject = 변수 이름).
+    // 속성 이름 변수(Particles.Age)의 Binding은 UnsupportedFeature다(subject = 변수 이름). Custom은
+    // PU4f2d1a 시험이다(PlumeScriptDefaultPinTests).
     ScriptEnv env;
-    const PlumeCompileVariable custom[] = {
-        ModeVariable(env, "Module.Speed", PlumeTypes::Float, PlumeDefaultMode::Custom)};
-    CHECK(OnlyMessage(ModeSpeedCompile(env, custom), PlumeCompileMessageCode::UnsupportedFeature,
-                      "Module.Speed"));
-
     ScriptDoc callee(env);
     ModeReadModule(callee, "Particles.Age", "float", "Particles.Mass");
     const PlumeCompileVariable attribute[] = {ModeVariable(

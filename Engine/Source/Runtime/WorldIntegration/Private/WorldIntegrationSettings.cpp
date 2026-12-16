@@ -138,6 +138,21 @@ constinit CVar<float> GlobalMaxAngularAccelerationVar =
         .Help("Global upper bound of the cloth reference angular acceleration; 0 disables (UE "
               "p.ChaosCloth.MaxAngularAcceleration).");
 
+constinit CVar<float> EnvironmentPaddingVar =
+    cvar::Var("physics.cloth.environment_padding", ClothEnvironmentDefaultPadding)
+        .Help("Padding in cm added to the cloth component bounds when querying environment "
+              "collisions (UE [ClothSettings] EnvironmentCollisionPadding).");
+
+constinit CVar<float> EnvironmentThicknessVar =
+    cvar::Var("physics.cloth.environment_thickness", ClothEnvironmentDefaultThickness)
+        .Help("Thickness in cm added to environment boxes and convex planes for cloth (UE "
+              "[ClothSettings] EnvironmentCollisionThickness).");
+
+constinit CVar<int32> EnvironmentMaxShapesVar =
+    cvar::Var("physics.cloth.environment_max_shapes", ClothEnvironmentDefaultMaxShapes)
+        .Help("Maximum shape count of one environment body used for cloth collision (UE "
+              "[ClothSettings] EnvironmentCollisionMaxShapes).");
+
 } // namespace skeletal_mesh_cloth_settings
 
 namespace ragdoll_settings {
@@ -173,7 +188,10 @@ Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) no
                             skeletal_mesh_cloth_settings::GlobalMaxLinearVelocityVar,
                             skeletal_mesh_cloth_settings::GlobalMaxLinearAccelerationVar,
                             skeletal_mesh_cloth_settings::GlobalMaxAngularVelocityVar,
-                            skeletal_mesh_cloth_settings::GlobalMaxAngularAccelerationVar);
+                            skeletal_mesh_cloth_settings::GlobalMaxAngularAccelerationVar,
+                            skeletal_mesh_cloth_settings::EnvironmentPaddingVar,
+                            skeletal_mesh_cloth_settings::EnvironmentThicknessVar,
+                            skeletal_mesh_cloth_settings::EnvironmentMaxShapesVar);
 }
 
 } // namespace rocks

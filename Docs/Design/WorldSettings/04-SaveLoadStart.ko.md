@@ -35,7 +35,7 @@ UE `LoadMap`은 맵 패키지 읽기(동기) → `InitWorld`(편집기 빌드면
    - `PrepareLevelBody(allocator, world, stage, options, checks, loaded) → Result<PreparedLevel>`: 지금 `AdoptLevelBody`의 앞 절반(허가 → `JoinLevelCluster` → `CommitLevelBody` → 쿠킹 검사 → 편집 수리 → 허가 놓기 → `loaded` 콜백 — 콜백은 지금처럼 허가 밖이다).
    - `AdoptPreparedLevel(world, PreparedLevel&&) → Result<LevelAdoption>`: 뒤 절반(`World::AdoptLevel` → 배치 펼치기 → 참조 되살리기). `AdoptLevelBody`는 두 함수를 잇달아 부르는 것이 된다(동작 같음).
    - 쿠킹 맵은 `LevelLoader::PrepareLevelNow(levelRef, LevelLoadOptions) → Result<PreparedLevel>`로 같은 단계(에셋 준비 → 본문 읽기 → 해석 → 검증 → componentData 적용)를 호출 스레드에서 끝까지 돌린다(UE `LoadMap`이 맵 패키지를 동기로 읽는 것과 같다 — 비동기 `RequestLevel`과 같은 단계 함수를 쓴다). `LevelLoadOptions::main`을 더한다.
-2. `MapDesc`에 `prepare`(함수 포인터 + context, `Result<PreparedLevel>(World&, void*)`)를 더한다. populate는 prepare가 돌려준 `PreparedLevel`을 받아(`MapDesc::populate`의 새 인자) `AdoptPreparedLevel`로 주 Level 편입한다.
+2. `MapDesc`에 `prepare`(함수 포인터 + context, `Result<PreparedLevel>(World&, void*)`)를 더한다. populate는 prepare가 돌려준 `PreparedLevel`을 받아(`MapDesc::populate`의 새 인자 `PreparedLevel*` — prepare가 없으면 null) `AdoptPreparedLevel`로 주 Level 편입한다. prepare가 비었거나 주 편입이 아닌 것을 돌려주면, populate가 편입을 빠뜨리면(성공 뒤에도 prepared가 차 있거나 그 Level이 주 Level이 아님), prepare만 있고 populate가 없으면 `InvalidArgument`로 열기가 실패한다(Error 한 줄 — `OpenWorldNow`가 대신 편입하지 않는다. Tryout처럼 편입 앞뒤에 자기 일을 하는 populate가 있어 편입은 populate 몫이다 — 엔진 런타임 18.5절).
 3. `OpenWorldNow` 순서: World 생성·Initialize(5단계) → **prepare → `ReserveMainLevel(prepared.Level())`** → Director 선택·spawn(6단계) → populate 편입(7단계) → Login(8–9) → BeginPlay(10).
 4. **Director 클래스 우선순위**(UE `GameInstance.cpp:1525–1603` — 엔진 런타임 19.1·19.3절을 함께 고친다, 6.5절):
    1. 여는 쪽 지정: `MapDesc::directorType`(코드가 여는 맵의 지정 — UE URL `?Game=`과 같은 자리로 맵 값을 덮는다). URL `?Game=` 별칭은 19.3절대로 후속이고 생기면 이 자리다.
@@ -45,11 +45,11 @@ UE `LoadMap`은 맵 패키지 읽기(동기) → `InitWorld`(편집기 빌드면
    5. 모두 비면 `GameDirector`. 이때는 GameInstance `OverrideDirectorType`을 부르지 않는다(UE `:1594–1603` — raw `AGameModeBase`로 떨어진 경우에는 `OverrideGameModeClass`를 부르지 않는다). 1–4에서 정했으면 부른다.
    - 고른 형이 `GameDirector` 파생이 아니면 Error 한 줄 뒤 맵 열기 실패 `InvalidArgument`(지금 `SpawnDirector`·ERD134와 같은 코드. 조용히 다음 순위로 내려가지 않는다 — WTD7. UE는 `TSubclassOf`가 형을 보장한다).
 5. 예약 동안 유효 WorldSettings는 맵의 것이다(2.4절). Director `InitGame`·GameState·Director `OnAwake`가 WorldSettings를 읽으면 맵 값을 본다(UE와 같다).
-6. prepare가 없는 `MapDesc`(Sandbox 손 populate·시험)는 지금 순서 그대로이고 유효 WorldSettings는 persistent Level의 것이다. populate가 레벨을 `main = true`로 편입하면 그때부터 그 레벨의 것이다(Director override는 늦어 쓰이지 않는다 — prepare를 쓰라는 Warning 한 줄: `MapDesc '<이름>' adopted a main level without prepare; its directorOverride was not used`. override가 null이면 내지 않는다).
+6. prepare가 없는 `MapDesc`(Sandbox 손 populate·시험)는 지금 순서 그대로이고 유효 WorldSettings는 persistent Level의 것이다. populate가 레벨을 `main = true`로 편입하면 그때부터 그 레벨의 것이다(Director override는 늦어 쓰이지 않는다 — prepare를 쓰라는 Warning 한 줄: `MapDesc <이름> adopted a main level without prepare; its directorOverride was not used`. Director를 만들지 않은 World·Client, 여는 쪽 지정 `directorType`이 있는 맵, override가 null이면 내지 않는다).
 7. 실패 정리 순서:
    - prepare 실패: `PrepareLevelBody`·`PrepareLevelNow`가 이미 만든 것을 놓고(허가는 그 안에서 놓는다) `Prepare` 단계 실패로 World를 정리한다(지금 populate 실패와 같다).
    - Director 실패·populate 실패: (1) `ReleaseMainLevelReservation`(`PreparedLevel` 소멸이 자기 예약을 풀므로 생략해도 같다) → (2) `PreparedLevel` 소멸(root·lease 놓기 — 편입 전 객체는 GC가 회수) → (3) 지금 실패 경로대로 Director·World 정리(`DestroyWorld`). 허가는 prepare가 이미 놓았으므로 `Shutdown`이 Busy가 되지 않는다.
-8. Tryout(`TryoutSession`)은 prepare = 복제 본문 Commit(`PreparedLevel`), populate = 편입으로 나눈다(지금 `PopulateTryoutWorld`가 둘 다 한다 — 요청 WTR2). 게임 실행 파일의 기본 맵 populate(엔진 런타임 40장 — 아직 없음)도 `PrepareLevelNow`·`AdoptPreparedLevel`로 만든다.
+8. Tryout(`TryoutSession`)은 prepare = 복제 본문 준비(`PrepareTryoutLevel` — `PreparedLevel`), populate = 편입(`AdoptPreparedTryoutLevel`)으로 나눈다(요청 WTR2 — Strata 40.20절 TRP1). prepare는 본문이 편집 World의 주 Level일 때(`TryoutLevelBody::main`)만 단다 — 맵 열기는 prepare가 주 Level을 주어야 하고, 주가 아닌 본문은 populate가 바로 편입한다(`AdoptTryoutLevel` — 유효 WorldSettings가 바뀌지 않아 override도 쓰지 않는다). 게임 실행 파일의 기본 맵 populate(엔진 런타임 40장 — 아직 없음)도 `PrepareLevelNow`·`AdoptPreparedLevel`로 만든다.
 
 ## 4.5 하위 레벨·레벨 인스턴스
 

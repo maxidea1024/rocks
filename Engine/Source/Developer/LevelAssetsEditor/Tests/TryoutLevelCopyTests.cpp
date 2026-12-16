@@ -43,6 +43,8 @@ constexpr int32 UnsavedScore = 77;
 // 복제 제외 필드(DuplicateTransient)와 남는 필드의 편집 값이다.
 constexpr int32 CachedValue = 5;
 constexpr int32 KeptValue = 6;
+// prepare가 report를 먼저 비우는지 보려고 미리 넣어 두는 값이다.
+constexpr uint32 DirtyReportValue = 99;
 
 // Tryout Engine의 타입 Registry를 흉내 낸다(편집기와 다른 Registry, 같은 모듈 집합).
 struct TryoutTypes {
@@ -374,7 +376,38 @@ bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
     return true;
 }
 
+// PrepareTryoutLevel → (주 Level이면 예약) → AdoptPreparedTryoutLevel로 나눠 편입한다(40.20절
+// TRP1).
+bool AdoptInSteps(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                  TryoutLevelAdoption& report) noexcept {
+    auto prepared = PrepareTryoutLevel(allocator, tryout, body, nullptr, report, nullptr);
+    if (!prepared) {
+        return false;
+    }
+
+    if (prepared.Value().IsMain() && !tryout.ReserveMainLevel(prepared.Value().Level())) {
+        return false;
+    }
+
+    return static_cast<bool>(AdoptPreparedTryoutLevel(tryout, Move(prepared.Value()), report));
+}
+
+// 나눈 편입과 한 번 편입의 결과 칸이 같은지다(Level handle은 World마다 달라 뺀다).
+bool SameAdoptionCounts(const TryoutLevelAdoption& left,
+                        const TryoutLevelAdoption& right) noexcept {
+    return left.removedActors == right.removedActors &&
+           left.removedComponents == right.removedComponents &&
+           left.nativeDataNodes == right.nativeDataNodes &&
+           left.nativeDataError == right.nativeDataError &&
+           left.adopted.actors == right.adopted.actors &&
+           left.adopted.failedActors == right.adopted.failedActors &&
+           left.adopted.droppedEntries == right.adopted.droppedEntries &&
+           left.adopted.failedPlacements == right.adopted.failedPlacements &&
+           left.adopted.orphanedReferences == right.adopted.orphanedReferences;
+}
+
 } // namespace
+
 TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -540,6 +573,144 @@ TEST(TryoutLevelCopy_FailuresLeaveNoLevel) {
     REQUIRE(edit->Shutdown());
 }
 
+// prepare·편입 나눔(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.20절 TRP1): 나눈 두 함수의
+// 결과가 같은 본문을 다른 Tryout World에 한 번에 편입한 것과 같고, 준비 뒤 주 예약이면 유효
+// WorldSettings가 복제 본문의 것이며, 준비만 하고 버리면 예약이 풀리고 Level이 남지 않는다(GC 뒤
+// handle이 풀리지 않는다). Prepare는 report의 모든 칸을 먼저 비운다. Tryout World가 아니면
+// InvalidArgument이고 report는 빈다. 빈 준비·다른 World의 준비의 편입은 InvalidArgument다.
+TEST(TryoutLevelCopy_PrepareThenAdopt) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TryoutTypes tryoutTypes(true);
+    REQUIRE(tryoutTypes.registered);
+
+    UniquePtr<World> edit = MakeCopyWorld(env.allocator, env.types, WorldKind::Editor, 14);
+    REQUIRE(edit.Get() != nullptr);
+    ObjectHandle level{};
+    Array<Guid> guids(env.allocator);
+    Guid cache{};
+    REQUIRE(BuildEditLevel(*edit, level, guids, cache));
+    REQUIRE(SyncLevelsForTryout(*edit));
+    TryoutLevelBody body(env.allocator);
+    REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, nullptr, body));
+    // CreateLevel은 주 Level을 정하지 않으므로 Encode 결과는 main=false다. 맵 열기 prepare의 주
+    // 편입(예약 포함)을 보려고 참으로 둔다.
+    CHECK(!body.main);
+    body.main = true;
+
+    // 버린 준비: 예약이 풀리고 Level이 남지 않는다.
+    {
+        UniquePtr<World> tryout =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 15);
+        REQUIRE(tryout.Get() != nullptr);
+        const uint32 levels = CountLevels(*tryout);
+        ObjectHandle dropped{};
+        {
+            TryoutLevelAdoption report;
+            auto prepared =
+                PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, report, nullptr);
+            REQUIRE(prepared);
+            dropped = prepared.Value().Level();
+            REQUIRE(tryout->ReserveMainLevel(dropped));
+            CHECK(tryout->ReservedMainLevel() == dropped);
+        }
+
+        CHECK(tryout->ReservedMainLevel().IsNull());
+        CHECK(tryout->MainLevel().IsNull());
+        CHECK(CountLevels(*tryout) == levels);
+        CHECK(CountActors(*tryout) == 0);
+        REQUIRE(tryout->Objects().Collect(tryout->Access()));
+        CHECK(!tryout->Objects().Resolve<Object>(tryout->Access(), dropped).IsOk());
+        REQUIRE(tryout->Shutdown());
+    }
+
+    // 견줄 기준: 같은 본문을 다른 Tryout World에 한 번에 편입한 결과다.
+    UniquePtr<World> reference =
+        MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 18);
+    REQUIRE(reference.Get() != nullptr);
+    auto whole = AdoptTryoutLevel(tryoutTypes.allocator, *reference, body, nullptr, nullptr);
+    REQUIRE(whole);
+    CHECK(reference->MainLevel() == whole.Value().adopted.level);
+
+    // 준비 → 예약(유효 WorldSettings는 복제 본문의 것) → 편입.
+    UniquePtr<World> tryout =
+        MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 16);
+    REQUIRE(tryout.Get() != nullptr);
+    const uint32 tryoutLevels = CountLevels(*tryout);
+    const ObjectHandle persistentSettings = tryout->WorldSettingsActor();
+    // Prepare가 모든 칸을 먼저 비우는지 보려고 성공 경로에서 덮어쓰지 않는 칸도 더럽혀 둔다.
+    TryoutLevelAdoption report;
+    report.removedActors = DirtyReportValue;
+    report.adopted.actors = DirtyReportValue;
+    report.adopted.failedPlacements = DirtyReportValue;
+    report.nativeDataNodes = DirtyReportValue;
+    report.nativeDataError = ErrorCode::CorruptData;
+    AssetDiagnosticCode code = AssetDiagnosticCode::CorruptPackage;
+    auto prepared =
+        PrepareTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, report, &code);
+    REQUIRE(prepared);
+    CHECK(code == AssetDiagnosticCode::None);
+    CHECK(prepared.Value().IsMain());
+    CHECK(report.removedActors == whole.Value().removedActors);
+    CHECK(report.removedComponents == whole.Value().removedComponents);
+    CHECK(report.nativeDataNodes == 0);
+    CHECK(report.nativeDataError == ErrorCode::None);
+    CHECK(report.adopted.level.IsNull());
+    CHECK(report.adopted.actors == 0);
+    CHECK(report.adopted.failedPlacements == 0);
+    CHECK(CountLevels(*tryout) == tryoutLevels);
+    const ObjectHandle prepareLevel = prepared.Value().Level();
+    CHECK(tryout->WorldSettingsActor() == persistentSettings);
+    REQUIRE(tryout->ReserveMainLevel(prepareLevel));
+    const ObjectHandle mapSettings = tryout->WorldSettingsActor();
+    CHECK(!mapSettings.IsNull());
+    CHECK(mapSettings != persistentSettings);
+
+    // 다른 Tryout World의 준비는 InvalidArgument이고 prepared·report·예약은 그대로다.
+    CHECK(AdoptPreparedTryoutLevel(*reference, Move(prepared.Value()), report).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(prepared.Value().IsValid());
+    CHECK(report.adopted.level.IsNull());
+    CHECK(tryout->ReservedMainLevel() == prepareLevel);
+
+    REQUIRE(AdoptPreparedTryoutLevel(*tryout, Move(prepared.Value()), report));
+    CHECK(!prepared.Value().IsValid());
+    CHECK(report.adopted.level == prepareLevel);
+    CHECK(SameAdoptionCounts(report, whole.Value()));
+    CHECK(report.adopted.actors == CopyActors + 2);
+    CHECK(report.adopted.failedActors == 0);
+    CHECK(tryout->MainLevel() == prepareLevel);
+    CHECK(tryout->ReservedMainLevel().IsNull());
+    CHECK(tryout->WorldSettingsActor() == mapSettings);
+    CHECK(tryout->LevelWorldSettings(prepareLevel) == mapSettings);
+    CHECK(CountActors(*tryout) == CopyActors + 1);
+    CHECK(CountActors(*tryout) == CountActors(*reference));
+    CHECK(CountLevels(*tryout) == tryoutLevels + 1);
+    CHECK(ScoreOf(*tryout, guids[1]) == 2);
+
+    // 빈 준비(이미 편입한 것)는 InvalidArgument이고 report는 그대로다.
+    CHECK(AdoptPreparedTryoutLevel(*tryout, Move(prepared.Value()), report).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(report.adopted.level == prepareLevel);
+    REQUIRE(tryout->Shutdown());
+    REQUIRE(reference->Shutdown());
+
+    // Tryout World가 아니면 InvalidArgument이고 report는 빈다.
+    UniquePtr<World> game =
+        MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Game, 17);
+    REQUIRE(game.Get() != nullptr);
+    TryoutLevelAdoption wrong;
+    wrong.removedActors = DirtyReportValue;
+    CHECK(PrepareTryoutLevel(tryoutTypes.allocator, *game, body, nullptr, wrong, nullptr).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(wrong.removedActors == 0);
+    REQUIRE(game->Shutdown());
+    REQUIRE(edit->Shutdown());
+}
+
 // native 편집 데이터(40.8절): 본문 Actor 아래 hook 객체만 노드이고(EditorOnly Actor 아래는 빠짐),
 // Tryout World에서 등록 전에 용도 Tryout으로 읽혀 payload가 그대로다. 노드가 없는 레벨은
 // 블록·노드가 빈다. 읽기 실패 형은 편입은 되고 nativeDataError CorruptData·payload 빈 상태, 쓰기
@@ -603,6 +774,20 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
         CHECK(SameBytes(copied.payload.View(), bytes));
         CHECK(copied.reads == 1 && !copied.readWhileRegistered && copied.registered);
         CHECK(copied.purpose == NativeEditDataPurpose::Tryout);
+
+        // 나눈 편입(40.20절 TRP1)도 native 노드 수·첫 오류·payload가 같다.
+        UniquePtr<World> steps =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 19);
+        REQUIRE(steps.Get() != nullptr);
+        TryoutLevelAdoption report;
+        REQUIRE(AdoptInSteps(tryoutTypes.allocator, *steps, body, report));
+        CHECK(SameAdoptionCounts(report, adopted.Value()));
+        TryoutPayload stepped(tryoutTypes.allocator);
+        ReadTryoutPayload(*steps, body.nativeNodes[0], report.adopted.level, stepped);
+        CHECK(stepped.found);
+        CHECK(SameBytes(stepped.payload.View(), bytes));
+        CHECK(stepped.reads == 1 && !stepped.readWhileRegistered && stepped.registered);
+        REQUIRE(steps->Shutdown());
         REQUIRE(tryout->Shutdown());
     }
 
@@ -620,6 +805,16 @@ TEST(TryoutLevelCopy_CarriesNativeEditData) {
         TryoutPayload copied(tryoutTypes.allocator);
         ReadTryoutPayload(*tryout, body.nativeNodes[0], adopted.Value().adopted.level, copied);
         CHECK(copied.found && copied.payload.IsEmpty() && copied.reads == 1);
+
+        // 나눈 편입도 같은 첫 오류다.
+        UniquePtr<World> steps =
+            MakeCopyWorld(tryoutTypes.allocator, tryoutTypes.types, WorldKind::Tryout, 20);
+        REQUIRE(steps.Get() != nullptr);
+        TryoutLevelAdoption report;
+        REQUIRE(AdoptInSteps(tryoutTypes.allocator, *steps, body, report));
+        CHECK(report.nativeDataError == ErrorCode::CorruptData);
+        CHECK(SameAdoptionCounts(report, adopted.Value()));
+        REQUIRE(steps->Shutdown());
         REQUIRE(tryout->Shutdown());
     }
 

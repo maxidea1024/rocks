@@ -11,6 +11,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
+#include <Core/Guid.h>
 #include <Core/Hash/Crc32.h>
 #include <AssetRuntime/PackageReader.h>
 #include <ObjectSerialization/ClassDefaults.h>
@@ -61,12 +62,36 @@ public:
     WriterHooks(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
                 ObjectHandle package, AssetId self, AssetId source) noexcept
         : registry_(registry), access_(access), package_(package), self_(self), source_(source),
-          softUses_(allocator), bulk_(allocator), bulkIds_(allocator) {
+          softUses_(allocator), bulk_(allocator), bulkIds_(allocator), textIds_(allocator) {
     }
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
         return Result<AssetId>::Success(
             info.asset == source_ ? self_ : RemapPackageAssetId(remap_, info.asset));
+    }
+
+    // 복제 쓰기의 에셋 문구 재발급이다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"): 사본의
+    // 번역이 원본과 엮이지 않게 새 id를 주고, 같은 옛 id는 같은 새 id다(같은 에셋 안 복사본의
+    // 공유를 둔다). 복제가 아닌 쓰기는 그대로다.
+    Result<Guid> SubstituteTextId(Guid id) noexcept override {
+        if (!reissueTextIds_) {
+            return Result<Guid>::Success(id);
+        }
+
+        if (const Guid* known = textIds_.Find(id)) {
+            return Result<Guid>::Success(*known);
+        }
+
+        auto issued = TryNewGuid();
+        if (!issued) {
+            return issued;
+        }
+
+        if (auto inserted = textIds_.Insert(id, issued.Value()); !inserted) {
+            return Result<Guid>::Failure(inserted.Error());
+        }
+
+        return issued;
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -190,6 +215,11 @@ public:
         remap_ = remap;
     }
 
+    // 에셋 문구 id를 새로 받는 쓰기인지다(복제·ID 수정 — duplicateId가 있는 쓰기).
+    void SetReissueTextIds(bool reissue) noexcept {
+        reissueTextIds_ = reissue;
+    }
+
     // Soft 참조 검사가 거부한 진단 코드와 대상이다(거부가 없으면 None).
     AssetDiagnosticCode RejectedSoft() const noexcept {
         return rejectedSoft_;
@@ -239,6 +269,9 @@ private:
     Array<BulkDraft> bulk_;
     // 옛 bulkId → 새 bulkId다(참조 수에 비례하게 — 같은 옛 id를 찾느라 bulk_를 훑지 않는다).
     HashMap<uint32, uint32> bulkIds_;
+    // 옛 에셋 문구 id → 새 id다(복제 쓰기 — 한 쓰기 동안).
+    HashMap<Guid, Guid> textIds_;
+    bool reissueTextIds_ = false;
     BulkDataRef substituted_{};
     bool unpackaged_ = false;
     int64 notCookableEventBinding_ = 0;
@@ -1569,6 +1602,7 @@ Result<PackageWriteResult> WritePackage(Allocator& allocator, ObjectRegistry& re
     hooks.SetSoftCheck(options.softReferenceCheck);
     hooks.SetBulkReplacement(options.bulkReplacement);
     hooks.SetReferenceRemap(options.referenceRemap);
+    hooks.SetReissueTextIds(!options.duplicateId.IsNull());
     ObjectGraphSaveOptions save;
     save.unsaveable = UnsaveablePolicy::Exclude;
     save.unsaveableTypeFlags = unsaveableMask;

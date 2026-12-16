@@ -85,8 +85,9 @@ ROCKS_LEVELASSETS_API Result<PreparedLevel> PrepareLevelBody(Allocator& allocato
 // 노드 참조 되살리기 → navigation 편입 끝 알림. 성공하면 Level·keepAlive는 World의 Level 레코드가
 // 쥐고 prepared는 비워진다. 오류: prepared가 비었거나 다른 World의 것이면
 // InvalidArgument(prepared는 그대로), AdoptLevel의 오류(같은 Entity ID AlreadyExists, 주 편입 규칙
-// — WorldSettings 2.4절 등. 그때 root·keepAlive는 prepared에 남아 prepared와 함께 놓인다 — 주
-// 예약은 AdoptLevel이 푼다).
+// — WorldSettings 2.4절 등. 그때 root는 World::AdoptLevel이 가져가 그 안에서 놓고 prepared에는
+// keepAlive만 남아 prepared와 함께 놓인다 — 주 예약은 AdoptLevel이 푼다. 만든 객체는 GC가
+// 회수한다).
 //
 // 사용 예:
 //   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));

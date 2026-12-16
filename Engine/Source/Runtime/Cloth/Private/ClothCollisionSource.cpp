@@ -105,24 +105,80 @@ bool ClothSourceValidConnection(const ClothCollisionSourceShapes& source,
 
 } // namespace
 
-Result<void> ExtractClothCollisionSource(const PhysicsAsset& asset,
-                                         Span<const Name> sourceMeshBoneNames,
-                                         ClothCollisionSourceShapes& out) noexcept {
-    out.spheres.Clear();
-    out.connections.Clear();
+Result<void> ExtractClothCollisionSourceBodies(const PhysicsAsset& asset,
+                                               ClothCollisionSourceBodies& out) noexcept {
+    out.boneNames.Clear();
+    out.shapes.spheres.Clear();
+    out.shapes.connections.Clear();
+    if (auto reserved = out.boneNames.TryReserve(asset.bodies.Size()); !reserved) {
+        return reserved;
+    }
+
     for (usize index = 0; index < asset.bodies.Size(); ++index) {
         const PhysicsAssetBody& body = asset.bodies[index];
-        // UE FindBoneIndex가 INDEX_NONE이면 그 body를 건너뛴다.
-        const int32 bone = ClothSourceBoneIndex(sourceMeshBoneNames, body.boneName);
-        if (bone < 0) {
-            continue;
-        }
-
-        if (auto extracted = ClothSourceBody(body.geometry, bone, out); !extracted) {
+        (void)out.boneNames.TryPushBack(body.boneName);
+        if (auto extracted = ClothSourceBody(body.geometry, static_cast<int32>(index), out.shapes);
+            !extracted) {
             return extracted;
         }
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> BindClothCollisionSource(const ClothCollisionSourceBodies& bodies,
+                                      Span<const Name> sourceMeshBoneNames,
+                                      ClothCollisionSourceShapes& out) noexcept {
+    out.spheres.Clear();
+    out.connections.Clear();
+    const Span<const ClothCollisionSphere> spheres = bodies.shapes.spheres.View();
+    const Span<const ClothCollisionConnection> connections = bodies.shapes.connections.View();
+    // 구는 body 차례로 이어져 있다. body마다 [first, end) 구간을 묶고, 그 구간을 가리키는 연결을
+    // 같은 차례로 옮긴다(한 번에 꺼내기와 같은 차례).
+    usize sphere = 0;
+    usize connection = 0;
+    for (usize body = 0; body < bodies.boneNames.Size(); ++body) {
+        const usize first = sphere;
+        while (sphere < spheres.Size() && spheres[sphere].bone == static_cast<int32>(body)) {
+            ++sphere;
+        }
+
+        const usize connectionFirst = connection;
+        while (connection < connections.Size() &&
+               static_cast<usize>(connections[connection].sphere0) < sphere) {
+            ROCKS_ASSERT(static_cast<usize>(connections[connection].sphere0) >= first &&
+                         static_cast<usize>(connections[connection].sphere1) >= first &&
+                         static_cast<usize>(connections[connection].sphere1) < sphere);
+            ++connection;
+        }
+
+        // UE FindBoneIndex가 INDEX_NONE이면 그 body를 뺀다.
+        const int32 bone = ClothSourceBoneIndex(sourceMeshBoneNames, bodies.boneNames[body]);
+        if (bone < 0) {
+            continue;
+        }
+
+        const int32 base = static_cast<int32>(out.spheres.Size()) - static_cast<int32>(first);
+        for (usize index = first; index < sphere; ++index) {
+            ClothCollisionSphere bound = spheres[index];
+            bound.bone = bone;
+            if (auto pushed = out.spheres.TryPushBack(bound); !pushed) {
+                return pushed;
+            }
+        }
+
+        for (usize index = connectionFirst; index < connection; ++index) {
+            ClothCollisionConnection bound = connections[index];
+            bound.sphere0 += base;
+            bound.sphere1 += base;
+            if (auto pushed = out.connections.TryPushBack(bound); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    // 모든 구·연결이 어느 body에 들었다(계약 — 구 bone이 body 차례로 늘어남).
+    ROCKS_ASSERT(sphere == spheres.Size() && connection == connections.Size());
     return Result<void>::Success();
 }
 

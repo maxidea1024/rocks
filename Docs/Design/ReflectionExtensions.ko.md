@@ -1854,7 +1854,7 @@ codec 사슬 조각 `Object/PropertyBagFieldCodec.h`(InstancedStructFieldCodec �
 - **decode 문맥**: 배치 hook(`AcquirePropertyBagLayout`)은 InstancedStruct 판정 hook을 구현한 두 문맥이 같이 구현한다 — 그래프 Validate(GraphLoad)와 부분 Record 적용(PartialRecord — 프리팹 override·추가 노드). 그 밖 문맥은 InstancedStruct처럼 기본 Unsupported다.
 - **ObjectRecord 걷기**: 참조 번호 다시 쓰기(`RewriteRecordReferences`·`RewriteUnitReferences` — 필드·원소·Map 값 자리)는 서술에서 배치 ID를 다시 계산해 Record schema와 맞춰 보고(다르면 CorruptData) 배치 struct로 내려간다 — 배치 struct는 일반 조회 `AcquireValueType`에서 숨김이므로 decode 1단계와 같은 배치 표 `Acquire`로 연다 — 결과가 그 배치를 쥔 값이 지금 살아 있는지에 달리지 않는다(프리팹 수집은 `unknownMembers`를 실패·폐기로 다룬다). 생성 스레드면 없을 때 등록하고, 서술 대상 미등록(`TypeNotFound`)과 생성 스레드 밖의 미등록 배치(`LayoutNotRegistered`)는 InstancedStruct처럼 풀 수 없는 자리 `unknownMembers`로 세며, 서술 규칙 위반은 codec과 같은 판정(`detail::PropertyBagDescriptorViolation`)으로 CorruptData다. 스키마 없는 걷기(Guid 다시 쓰기·`ScanWireNumbers`·`ScanWireSoftReferences`·`RewriteWireSoftReferences`)와 자리 자르기(`SliceSlotValue` — 원소·Map 값 u64 길이 + 내용)는 묶음 Record로 내려간다(InstancedStruct 내용과 같다). 서술을 읽는 도우미 `detail::CopyPropertyBagWireDescs`(PropertyBagFieldCodec.h)를 codec 1단계와 같이 쓴다.
 - **함수·이벤트 frame**: 등록의 frame 칸 검사(TypeRegistryFunctions `ValidSlot`)는 PropertyBag 값과 원소·Map 값 자리의 InstancedStruct·PropertyBag을 거부한다(MetaCompiler `HoldsInstancedContent`와 같은 규칙 — 손 서술·Sparks 서술도 막는다. 원소 자리 InstancedStruct는 처음부터 빠져 있던 구멍이다).
-- **경로 thunk(B9n3 전)**: fixture가 생성 경로 thunk를 인스턴스화하므로 thunk는 PropertyBag 자리를 InstancedStruct처럼 수명만 다룬다 — Array 원소 삽입·Map `PathInsertKey`는 빈 묶음을 넣고, 원소·Map 키 지우기는 된다. 묶음으로 내려가기와 끝 단계 연산(통째 읽기·쓰기 포함)은 B9n3까지 Unsupported(AggregateValue)다(`PathPropertyBag` — 다른 연산으로 흘리지 않는다).
+- **경로 thunk(B9n3a 전의 상태 — 지금은 28.5절)**: fixture가 생성 경로 thunk를 인스턴스화하므로 B9n1·B9n2 동안 thunk는 PropertyBag 자리를 InstancedStruct처럼 수명만 다뤘다 — Array 원소 삽입·Map `PathInsertKey`는 빈 묶음을 넣고, 원소·Map 키 지우기는 됐다. 묶음으로 내려가기와 끝 단계 연산은 Unsupported(AggregateValue)였다. B9n3a가 내려가기·담긴 타입 조회·서술 연산을 더했고 통째 읽기·쓰기는 계속 Unsupported(AggregateValue)다(`PathPropertyBag` — 다른 연산으로 흘리지 않는다).
 
 ### 28.4 같음 `Identical`
 
@@ -1871,9 +1871,48 @@ ObjectSerialization `ObjectSerialization/PropertyBagIdentical.h`: `PropertyBagId
 - **경로 멤버 단계**: `f.<member>`는 InstancedStruct 멤버 단계와 같다(`PathCursor`가 묶음 단계에서 지금 배치 lease로 내려가 다음 단계를 푼다, FieldId = 서술 id). 멤버 쓰기는 경로 쓰기 규칙을 그대로 따르므로 weak Object 값은 `WriteTargetValue`가 대상 생존·형식을 본다(StateTree 2.8절 9).
 - **연산**: `PathReadPropertyBagDescs(…, Array<PropertyBagPropertyDesc>& out)`(비었으면 0개), `PathSetPropertyBagDescs(…, Span<const PropertyBagPropertyDesc>, Array<Guid>* skipped = nullptr)`(새 배치를 얻어 id로 값을 옮긴다 — `MigrateTo`, 서술 0개면 비우기), 사유 `PropertyPathError::NotPropertyBag`, 검증은 ReadOnly·깊이 합. 새 배치 등록이 필요하면 생성 스레드에서만 된다(다른 스레드 WrongThread). 통째 읽기·쓰기는 AggregateValue, Array 원소 삽입·Map `PathInsertKey`는 빈 묶음을 넣는다.
 - **문자열 경로**: InstancedStruct와 같은 resolver hook으로 멤버 이름(서술 이름, 대소문자 무시)을 푼다.
+- **구현에서 정한 점(B9n3a — 2026-12-17)**:
+  - 묶음 값은 안에 `InstancedStruct<>`(배치 struct)를 쥐므로 멤버 단계는 InstancedStruct와 같은 길(`ResolveInstancedStep` 앞부분 조회 → `DescendInstanced`)로 내려간다. 담긴 타입 조회 `PathReadInstancedType`은 묶음 끝에서 배치 struct lease를 돌려준다(묶음의 담긴 struct — 그래서 문자열 해석·`ResolvePathFields`·ReflectionText의 resolver가 바뀌지 않고 묶음 멤버를 푼다). 형 바꾸기·비우기(`PathSetInstancedType`·`PathClearInstanced`)는 InstancedStruct 끝만 받는다(묶음은 TypeMismatch(NotInstanced) — 묶음은 서술 연산으로 바꾼다).
+  - 경로 연산 종류 `QueryPropertyBag`·`SetPropertyBagDescs`를 더한다. 끝이 묶음 값(필드·멤버·Array·정적 배열 원소·Map 값)이 아니면 TypeMismatch(NotPropertyBag)다.
+  - `PathReadPropertyBagDescs`는 배치 lease를 조회한 뒤 배치의 서술을 out의 allocator로 복사해 out을 바꾼다(실패하면 out은 그대로, 할당 실패 OutOfMemory).
+  - `PathSetPropertyBagDescs`의 검증 순서: 끝 종류 → ReadOnly(Unsupported(ReadOnly)) → 서술이 있으면 `TypeRegistry::PropertyBags().Acquire`(오류 코드는 그대로 — 서술 위반 InvalidArgument·AlreadyExists·TypeMismatch, 대상 미등록 NotFound, 생성 스레드 밖 새 배치 WrongThread — 사유 InvalidValue) → 깊이 합(`CheckInstancedStructDepth` — 사유 InvalidValue). thunk는 고정 아래 새 배치의 기본 값을 값 allocator로 만들고 `CopyMatchingValuesById`(MigrateTo와 같은 옮기기 규칙)로 옛 값을 옮긴 뒤 owner를 다시 확인하고 무할당 이동으로 게시한다(옛 값은 고정을 푼 뒤 소멸). 서술 0개면 비운다. 못 옮긴 id는 진입점이 skipped의 allocator로 만든 지역 목록에 받고 성공한 뒤에 skipped를 그 목록으로 바꾼다(더하기가 아니다 — 게시 뒤 할당 실패가 없고, 실패하면 skipped는 그대로다). 새 기본 값 트리에 검증 hook이 있으면 형 바꾸기처럼 hook 상자 경로로 간다.
+  - 값 트리 검증 `ValueValidate<PropertyBag>`(B9n1에서 빠졌던 생성 코드 조각)을 더한다: InstancedStruct처럼 묶음 struct의 등록 validateTree를 부른다(묶음 멤버 struct의 검증 hook — 상자 붙이기·setter 경유·hook 상자 경로가 본다). 배치 struct(XF10 런타임 struct)는 늘 validateTree를 가지므로 객체 시작 위치의 서술 바꾸기는 늘 hook 상자 경로(그 자리 단위 분리 → 상자 위 연산·검증 → 게시)로 간다.
+  - hook 상자 단위 당기기(CurveData V6 보강): 묶음 멤버의 hook struct는 묶음 내용(owner 저장소 밖 버퍼) 안이라 그 자리를 상자로 게시할 수 없다(묶음 게시가 저장소 밖 자리를 Fatal로 막는다). 실행기는 hook 단계 앞의 첫 저장소 경계(값 Array 원소·Map 값·InstancedStruct·PropertyBag 내용)를 단위로 당긴다 — 같은 구멍이던 `Array<hook 없는 struct{hook 멤버}>` 원소·hook 없는 struct를 담은 InstancedStruct 안의 hook 멤버 쓰기도 함께 고친다.
+  - Array<PropertyBag> 원소 삽입은 값 없이 빈 묶음을 넣고(값을 주면 Unsupported(AggregateValue)), 원소 지우기에 removed를 주면 InvalidArgument(AggregateValue)다(InstancedStruct 원소와 같다 — 실행기의 값 없는 원소 판정에 묶음을 더한다).
 - **ReflectionText 명령행**: 새 값 모양 `TextValueShape::PropertyBag` — `f=bag(<이름>:<형식>[=<값>],…)`가 서술을 통째로 바꾸고 단일 값을 대입한다(`f=bag()`는 비우기). 형식 철자는 `Bool`·`Int8`…`UInt64`·`Float32`·`Float64`·`String`·`Name`·`Text`·`Enum<도구 이름>`·`Struct<도구 이름>`·`Object<도구 이름>`·`SoftObject<도구 이름>`·`Class<도구 이름>`, 컨테이너는 `Array<T>`·`Set<T>`·`Map<K,T>`다. 같은 이름(대소문자 무시)의 서술이 이미 있으면 그 id를 이어 쓰고, 없으면 id를 이름에서 결정적으로 만든다(BLAKE3 `rocks.propertybag.id.v1` + 소문자 이름의 앞 16 byte — UE는 `NewGuid`. 같은 텍스트가 같은 byte가 되게 한다). 컨테이너 값과 멤버 하나는 `f.<이름>=v`(기존 값 문법)로 넣는다.
 - **JSON**: export는 비었으면 null, 아니면 `{"descs": [{"id", "name", "type", "typeObject"?, "container"?, "keyType"?, "keyTypeObject"?}...], "values": {이름: 값...}}`(type 철자는 명령행과 같고 type object는 도구 이름). import는 null·`{}` 비우기, `descs`가 있으면 서술을 그대로(id 포함) 바꾼 뒤 `values`를 병합한다. 도구 이름 없는 형식은 Unsupported다.
 - **값 순회(VisitValues)**: 묶음은 InstancedStruct처럼 비면 Absent, 아니면 배치 struct와 그 멤버를 방문한다. 그래서 묶음 Text 값이 현지화 수집(text-sync·text-check)에, Soft 값이 쿠킹 참조 수집에 잡힌다.
+- **구현에서 정한 점(B9n3b — 2026-12-17)**:
+  - 결정적 id는 ObjectRuntime 공용 `PropertyBagLayouts::IdFromName(StringView)`다. BLAKE3에 도메인 `rocks.propertybag.id.v1`과 ASCII 소문자로 바꾼 이름 byte를 넣고, 앞 16 byte를 TypeId와 같은 little-endian 두 칸으로 읽는다. Sparks·에디터도 같은 함수를 쓴다.
+  - 값 모양: `TextValue`에 `descs`(서술 목록)를 더한다. `TextValueShape::PropertyBag`에서 `values[i]`는 `descs[i]`의 값이고, 값을 주지 않으면 `present = false`다. id가 0인 서술은 적용할 때 정한다: 지금 묶음에 같은 이름(ASCII 대소문자 무시)의 서술이 있으면 그 id, 없으면 `IdFromName`이다. 명령행은 `#<id>`가 없으면 0으로 읽고, JSON은 `id`가 없을 때만 0이다(명시한 0 id는 둘 다 InvalidValue — "없음"과 구별되지 않는다). 정한 id는 적용 단위의 지역 사본에 쓴다(입력 값은 바뀌지 않아 다른 대상에 다시 적용할 수 있다).
+  - 명령행 문법: 값 텍스트가 `bag(`(대소문자 무시)로 시작해 `)`로 끝나야 묶음 값이다.
+    - 안쪽 항목은 escape되지 않은 `,` 가운데 `<>` 밖의 것으로 나눈다(목록 escape 표). 항목은 `<이름>[#<id>]:<형식>[=<값>]`이다. 이름은 첫 `:`까지이고(그 안의 첫 `#` 뒤는 id) 목록 escape(`\,`·`\;`·`\:`)를 푼다. `#`은 이름 금지 문자라 모호하지 않다. id는 36자·32자 Guid 텍스트이고 0이 아니어야 한다. 형식은 `<>` 밖의 첫 `=`까지, 나머지가 값이다.
+    - 형식 철자는 대소문자를 무시한다. 컨테이너는 한 겹만 받고, Map 키는 단일 형식이다.
+    - `<>` 안의 대상은 ClassRef 텍스트처럼 도구 이름(`AcquireByToolName`) 또는 TypeId(36자 하이픈 또는 32자 rocksids 표기, 소문자)다. enum은 도구 이름 색인이 없으므로(`AcquireByToolName`은 클래스·struct만 연다) TypeId만 받는다. 출력은 도구 이름이 있으면 그 이름, 없으면(enum·수동 등록) TypeId다 — 그래서 묶음 서술은 늘 텍스트로 쓸 수 있다.
+    - 진단:
+      - 문법 오류, 모르는 철자, 컨테이너 안 컨테이너, 이름 규칙 위반(`IsPropertyBagNameValid`), 같은 이름 두 번, 형식 종류가 다른 도구 이름(Enum 자리의 struct 등): InvalidValue
+      - 등록되지 않은 도구 이름: UnknownType
+      - 컨테이너·Struct 형식에 값을 줌, 잘못된 `#<id>`: InvalidValue(멤버는 경로 `f.<이름>=v`로 쓴다)
+      - 항목 수가 `maxElements`를 넘음: OutOfRange
+    - 값은 그 형식의 단일 값 표기(`ParseTextScalar`)다. 서술 규칙 위반(담을 수 없는 struct·키 규칙 등)은 적용 때 `PathSetPropertyBagDescs`가 InvalidValue 진단으로 낸다. 같은 호출의 호출 오류(배치 등록의 OutOfMemory, 생성 스레드 밖 새 배치 WrongThread, ShuttingDown 등 — 경로 연산이 사유 InvalidValue를 붙여도)는 진단이 아니라 Prepare·Append의 실패다(10.2절 경로 연산 실패의 진단 변환).
+    - 읽기가 실패하면(진단·오류 모두) 값은 빈 값으로 돌아온다.
+  - 대입 묶음에서 묶음은 InstancedStruct처럼 값 단위(상자 — `ValueCopy<PropertyBag>`)이고 override 경로는 묶음에서 자른다. 적용 순서는 셋이다.
+    1. 자리를 만든다. Map 값이 없으면 빈 값을 넣고, Array index가 길이와 같으면 끝에 더한다.
+    2. id를 정하고 `PathSetPropertyBagDescs`를 부른다.
+    3. 값마다 멤버 경로(끝 단계 + 서술 id)로 `PathWrite`한다.
+
+    ReadOnly 호출 끝 대조는 배치 id와 멤버를 깊게 본다(InstancedStruct 대조와 같다). 멤버 대입 `f.m=v`는 준비 상태 resolver로 같은 묶음의 앞 서술 바꾸기 위에서 해석된다.
+  - 줄 내보내기: 빈 묶음은 `f=bag()`이다. 비지 않으면 값 없는 `f=bag(<이름>[#<id>]:<형식>,…)` 한 줄 뒤에 멤버 줄을 쓴다(InstancedStruct의 타입 줄 + 멤버 줄과 같다). `FormatTextValue`는 묶음 모양의 값이 있는 항목을 `=<값>`과 함께 쓴다.
+    - id는 `IdFromName(이름)`과 다를 때만 쓴다(C++ API·JSON·Sparks·UE 가져오기로 만든 id). 그래서 줄 복사·붙여넣기가 JSON처럼 서술 id(StateTree 바인딩이 가리키는 것)와 배치 TypeId를 보존한다. 쓰지 않은 id는 적용 대상의 같은 이름 규칙을 따르므로, 같은 이름의 다른 id를 가진 묶음에 붙이면 그 id를 이어 쓴다(새 객체·빈 묶음에서는 원래 id와 같다).
+  - JSON:
+    - 내보내기의 서술 객체 칸은 `id`(36자 소문자)·`name`·`type`(형식 철자의 종류 부분, 예: `Enum`)·`typeObject`(명령행 `<>` 안과 같은 도구 이름 또는 TypeId)·`container`(`Array`·`Set`·`Map`)·`keyType`·`keyTypeObject`다. 칸은 해당할 때만 쓴다.
+    - `values`는 배치 struct의 멤버 객체다(키 = 서술 이름).
+    - 가져오기:
+      - null·`{}`는 비운다.
+      - `descs`가 있으면 그 목록으로 서술을 바꾸고(통째 교체 — Map MergeByKey여도 그 항목은 교체), 준비 상태 resolver로 새 배치를 열어 `values`를 병합한다.
+      - `descs` 없이 `values`만 있으면 지금 배치에 병합한다(빈 묶음이면 InvalidValue).
+      - 모르는 칸, 0 id, 서술 수가 `maxElements`를 넘음(OutOfRange)은 진단이다(그 밖의 서술 진단은 명령행과 같다).
+  - 값 순회: 비지 않은 묶음은 `Instanced(배치 TypeId, 빈 이름)` 뒤 배치 struct다. 기존 visitor 넷(Nugget 키 기록·bundle 태그·SetText·Outliner)은 이름을 쓰지 않는다. 키 기록은 배치 TypeId(서술에서 결정적)를 쓴다.
 
 ### 28.6 소비자(B9n4)
 
@@ -1891,7 +1930,8 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 |---|---|---|
 | B9n1 | 값 종류·성질 표(C++·C#·대조 헤더)·MetaCompiler 철자·descriptor·등록(형질 전파·깊이)·생성 코드(ValueCopy·ValueSame·Trace)·fixture. codec 조각이 생기기 전에는 encode·decode가 PropertyBag 필드를 Unsupported로 끝낸다(시험으로 고정) | SR0b1 |
 | B9n2 | Serialization wire 19(형식 시험 먼저)·codec 두 단계·문맥 hook(`AcquirePropertyBagLayout` — 판정 기록은 InstancedStruct의 `CollectInstancedStruct`·`TakeInstancedStruct`를 같이 쓴다)·`PropertyBagIdentical`·그래프 왕복 시험 | SR0b2 |
-| B9n3 | 경로 멤버 단계·서술 연산·문자열 resolver·ReflectionText 명령행·JSON·값 순회 | SR0b3 |
+| B9n3a | 경로 멤버 단계·서술 연산·문자열 resolver | SR0b3a |
+| B9n3b | ReflectionText 명령행·JSON·값 순회 | SR0b3b |
 | B9n4 | 소비자(28.6절) | SR0b4 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.
@@ -1902,7 +1942,8 @@ MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린�
 
 - B9n1: ObjectRuntime `ValueKindProperties_*`의 새 행, Required·Optional 내부·키 거부, 등록 형질 전파(PropertyBag을 담은 struct의 InstancedStruct 내용·묶음 struct 멤버 거부), 깊이 합. ToolTests `Meta.PropertyBagFieldsReachDescriptorAndGeneratedCode`·`Meta.PropertyBagRejectsRequired`·`Meta.PropertyBagOptionalInnerIsRejected`·`Meta.PropertyBagKeyPositionsAreRejected`, `Meta.ValueKindTable*`의 PropertyBag 칸. fixture ReflectionTestFixtures/PropertyBagFixture.h.
 - B9n2: Serialization `PropertyBagWire_*`(필드·원소 자리 byte 대조와 읽기, 모든 잘림·서술 수 상한·모자란 byte·서술 0개 뒤 byte·Record 아님·maxValueBytes와 cursor·서술 목록 불변, writer 오용)와 1.2절 자리 표 시험(WireSlot·KeyedWire·OptionalWire·ValueArray)의 새 칸, ObjectSerialization `PropertyBagGraph_*` — 모든 종류·컨테이너·자리(필드·Array 원소·StaticArray 원소·Map 값·struct 멤버) 왕복과 다시 저장 byte 같음(같은 그래프 weak 값 포함), 필드 wire 손 조립 대조(버전 byte·빈 묶음), 모르는 버전·Record schema 불일치·깨진 서술(빈 이름·같은 id·모르는 종류·종류 불일치·담을 수 없는 struct·깊이 초과) CorruptData, 미등록 enum Reject·ReportAndClear(진단 경로), 깊이 합, 다른 스레드 1단계 WrongThread·등록된 배치 열기, lease가 등록을 붙잡음, Soft 수집 경로, `PropertyBagIdentical_*`(비어 있음·서술 이름 대소문자·id·종류·수, 값 하나씩의 차이, 삽입 순서만 다른 Set·Map, 대소문자만 다른 Name, NaN·−0 비트, weak handle과 struct Record의 weak 한계). fixture에 `PropertyBagWeakPoint`(weak 멤버 struct)를 더한다. 리뷰 반영: `PropertyBagGraph_ObjectRecordWalksBags`(다섯 자리 weak 번호 다시 쓰기 byte 대조, 배치 없는 TypeRegistry의 생성 스레드 등록·같은 결과와 다른 스레드의 풀 수 없는 자리, 미등록 enum 서술의 풀 수 없는 자리, 서술 이름을 바꾼 schema 불일치 CorruptData·버퍼 불변, 스키마 없는 번호 훑기)·`PropertyBagGraph_SchemaLessWalksReachBagRecords`(네 자리 Soft 값 훑기·바꾸기와 Guid 바꾸기)·`PropertyBagGraph_PartialRecordAppliesBags`(묶음 필드·묶음 배열 단위 적용과 weak resolve)·`PropertyBagGraph_HostStructIsNotInstancedContent`(B9n1의 내용 거부 — `CheckInstancedStructContent`·`Emplace`), `FunctionCall_RegistrationRejectsBadTables`의 frame 칸 InstancedStruct·PropertyBag(값·원소).
-- B9n3: `PropertyBagPath_*`(멤버 읽기·쓰기, weak 대상 검사, 서술 읽기·바꾸기·건너뛴 id, 원소·Map 값 자리, ReadOnly), ReflectionText `TextPropertyBag_*`(명령행 서술·값, 결정적 id, 거부 진단, JSON 왕복), 값 순회의 Text·Soft.
+- B9n3a: ObjectSerialization `PropertyBagPath_*`(모든 자리의 멤버 읽기·쓰기·문자열 경로 왕복, 통째·형 바꾸기 거부와 원소 삽입·지우기 규칙, 서술 읽기·바꾸기·건너뛴 id·실패 때 불변, 원소·Map 값 자리의 없는 키·범위 밖 index, 묶음 아님·ReadOnly(서술 바꾸기와 멤버 쓰기)·깊이 합, weak 대상 검사, 모든 자리의 묶음 멤버 hook struct와 묶음 Array 멤버 원소의 hook, 생성 스레드 밖 새 배치 WrongThread), `ValidateHookPath_HookBehindStorageBoundary`(값 Array 원소·Map 값·InstancedStruct 내용 뒤의 hook).
+- B9n3b: ReflectionText `TextPropertyBag_*`(명령행 서술·값, 결정적 id, 거부 진단, JSON 왕복), 값 순회의 Text·Soft.
 - B9n4: weak 교체·remap이 묶음 weak 값을 바꿈, 차이 단위, bundle 태그, Inspector 읽기 전용 표시.
 
 ### 28.9 UE 대조

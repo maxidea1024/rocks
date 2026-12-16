@@ -136,7 +136,7 @@ ObjectHandle spawnedWalker;
 ObjectHandle spawnedHopper;
 bool spawnHopper = false;
 
-Result<void> SpawnWalker(World& world, void*) noexcept {
+Result<void> SpawnWalker(World& world, PreparedLevel*, void*) noexcept {
     auto spawned = world.SpawnActor(WalkerType);
     if (!spawned) {
         return Result<void>::Failure(spawned.Error());

@@ -105,6 +105,10 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     game_ = args.game;
     game_.defaultMap.name = mapName_.View();
     game_.defaultMap.kind = WorldKind::Tryout;
+    // 주 Level 본문만 prepare로 준비한다 — 맵 열기는 prepare가 주 Level을 주어야 하고 주 예약은
+    // 주 편입에만 쓴다(Strata 40.20절). 주가 아니면 populate가 바로 편입한다.
+    game_.defaultMap.prepare = body_.main ? &TryoutSession::PrepareTryoutWorld : nullptr;
+    game_.defaultMap.prepareContext = body_.main ? this : nullptr;
     game_.defaultMap.populate = &TryoutSession::PopulateTryoutWorld;
     game_.defaultMap.populateContext = this;
 
@@ -168,12 +172,25 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
     return Result<void>::Success();
 }
 
-Result<void> TryoutSession::PopulateTryoutWorld(World& world, void* context) noexcept {
+Result<PreparedLevel> TryoutSession::PrepareTryoutWorld(World& world, void* context) noexcept {
     auto* session = static_cast<TryoutSession*>(context);
     // Tryout 쪽 binder는 이 World 바깥 창의 Sparks host로 합류 host를 열어 임시 Registry를 묶는다
     // (LevelPackage 3.7절 LP8b, Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D8). host가
-    // 없으면 Get()이 null이고 Sparks 클래스 노드는 WrongContext로 편입 실패다. 편입은 이 호출
+    // 없으면 Get()이 null이고 Sparks 클래스 노드는 WrongContext로 편입 실패다. 다시 쓰기는 이 호출
     // 안에서 묶고 풀므로 binder는 지역 수명이다.
+    ScriptWorldRegistryBinder binder(session->allocator_, world);
+    return PrepareTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
+                              session->adoption_, &session->diagnostic_);
+}
+
+Result<void> TryoutSession::PopulateTryoutWorld(World& world, PreparedLevel* prepared,
+                                                void* context) noexcept {
+    auto* session = static_cast<TryoutSession*>(context);
+    if (prepared != nullptr) {
+        return AdoptPreparedTryoutLevel(world, Move(*prepared), session->adoption_);
+    }
+
+    // binder는 PrepareTryoutWorld와 같다(편입 호출 안에서 묶고 푸는 지역 수명).
     ScriptWorldRegistryBinder binder(session->allocator_, world);
     auto adopted = AdoptTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
                                     &session->diagnostic_);

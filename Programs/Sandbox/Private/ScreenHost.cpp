@@ -1249,10 +1249,16 @@ Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) 
 
     // HUD가 먼저, 상태 패널이 그 위다(같은 창 대상 둘 — 렌더러가 순서대로 겹쳐 그린다).
     if (gameViewport_ != nullptr) {
-        if (auto drawn = RecordGameViewport(*buffer.Value()); !drawn && !gameViewportWarned_) {
-            gameViewportWarned_ = true;
-            Log::Warning(LogSandboxScreen, "The game viewport UI was left out of a frame: {Error}",
-                         ErrorCodeName(drawn.Error()));
+        // 실패가 이어지는 동안 한 번만 알린다. 그린 프레임이 오면 다음 실패를 다시 알린다.
+        if (auto drawn = RecordGameViewport(*buffer.Value()); !drawn) {
+            if (!gameViewportWarned_) {
+                gameViewportWarned_ = true;
+                Log::Warning(LogSandboxScreen,
+                             "The game viewport UI was left out of a frame: {Error}",
+                             ErrorCodeName(drawn.Error()));
+            }
+        } else {
+            gameViewportWarned_ = false;
         }
     }
 

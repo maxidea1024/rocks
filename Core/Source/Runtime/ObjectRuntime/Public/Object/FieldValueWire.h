@@ -355,8 +355,11 @@ static_assert(MaxTextKeyBytes == TextWireMaxKeyBytes,
 // Localized·CodeLiteral(코드 문구 — 키와 저장 당시 원문, Docs/Design/Localization 4.9절)이고
 // Format·Integer 이력은 Unsupported(런타임에 만든 조합 문구는 저장 대상이 아니다), 원문이
 // TextCreateLimits 기본 maxSourceBytes(1 MiB)를 넘으면 CapacityExceeded다(그 밖의 형식 오류와
-// maxValueBytes 한도는 WriteTextWire). 노드를 복사하지 않는다(원문은 view).
-inline Result<void> WriteTextValue(ArchiveWriter& out, const Text& text) noexcept {
+// maxValueBytes 한도는 WriteTextWire). 노드를 복사하지 않는다(원문은 view). 에셋 문구의 id는
+// 문맥의 SubstituteTextId가 정한다(패키지 복제의 재발급 — Docs/Design/Localization 6.4절 "LZ5c2
+// 구현 규칙", hook의 오류는 그대로).
+inline Result<void> WriteTextValue(ArchiveWriter& out, const Text& text,
+                                   FieldEncodeContext& context) noexcept {
     TextPersistentView view;
     if (auto got = text.TryGetPersistentForm(view); !got) {
         return got;
@@ -375,6 +378,14 @@ inline Result<void> WriteTextValue(ArchiveWriter& out, const Text& text) noexcep
     } else {
         wire.textId = view.id;
         wire.sourceRevision = view.sourceRevision;
+        if (view.form == TextPersistentForm::Localized) {
+            auto substituted = context.SubstituteTextId(view.id);
+            if (!substituted) {
+                return Result<void>::Failure(substituted.Error());
+            }
+
+            wire.textId = substituted.Value();
+        }
     }
 
     return WriteTextWire(out, wire);
@@ -483,7 +494,7 @@ inline Result<void> WriteValueWire(ArchiveWriter& out, FieldEncodeContext& conte
     case ValueKind::Digest256:
         return out.WriteBytes(Span<const uint8>(value.digest.bytes, ContentHash::Bytes));
     case ValueKind::Text:
-        return WriteTextValue(out, value.text);
+        return WriteTextValue(out, value.text, context);
     case ValueKind::SoftObjectReference: {
         // C++에서 직접 쓴 값은 쓰기 검증을 거치지 않았으므로 저장 때 다시 검사한다.
         const AssetId asset{value.guid};

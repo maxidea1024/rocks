@@ -431,6 +431,10 @@ private:
                                    : Result<AssetId>::Success(info.asset);
         }
 
+        Result<Guid> SubstituteTextId(Guid id) noexcept override {
+            return user != nullptr ? user->SubstituteTextId(id) : Result<Guid>::Success(id);
+        }
+
         Span<const TypeId> ObservedStructs() noexcept override {
             return user != nullptr ? user->ObservedStructs() : Span<const TypeId>();
         }
