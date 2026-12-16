@@ -504,7 +504,8 @@ TEST(ClothPressure_SharedGolden) {
     ClothSolverCloth cloth(allocator);
     cloth.data = &data;
     cloth.gravity = Vec3(0.25f, -0.5f, -980.0f);
-    cloth_solver::AdvanceOneTimeStep(direct.state, cloth, direct.lod, PressureTestDelta, 1);
+    REQUIRE(
+        cloth_solver::AdvanceOneTimeStep(direct.state, cloth, direct.lod, PressureTestDelta, 1));
 
     const Array<Vec3>& forces = direct.lod.velocityField.forces;
     REQUIRE(forces.Size() == 3);

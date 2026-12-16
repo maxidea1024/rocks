@@ -444,10 +444,10 @@ TEST(ClothAerodynamics_NormalsHeldAcrossSubsteps) {
     direct.state.windAdaptation = 0.35f;
     direct.cloth.gravity = Vec3(0.0f, 0.0f, -980.0f);
     const float dt = 1.0f / 120.0f;
-    cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
     CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40a7daf6u, 0x40b67d75u, 0x40de44d8u)));
     CHECK(AeroTestSameVec(direct.state.v[0], AeroTestBits(0x41eba8d3u, 0xc20ea625u, 0xc0cfbabfu)));
-    cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
     CHECK(AeroTestSameVec(direct.state.normals[0], Vec3(0.6f, 0.0f, 0.8f)));
     CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40b43b1eu, 0x40ae33fdu, 0x40da029bu)));
     CHECK(AeroTestSameVec(direct.state.v[0], AeroTestBits(0x4239a257u, 0xc1f89c0fu, 0xc17f864bu)));
@@ -476,7 +476,8 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     direct.state.windVelocity = Vec3(0.0f, 0.0f, -500.0f);
     direct.state.interpolatedAnimPositions[0] = Vec3(1.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(30.0f, 0.0f, 0.0f);
-    cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), AeroTestDelta, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
+                                             AeroTestDelta, 1));
     REQUIRE(direct.state.x[0] == Vec3(1.0f, 0.0f, 0.0f));
     REQUIRE(direct.state.x[1] == Vec3(10.0f, 0.0f, 0.0f));
     REQUIRE(direct.state.v[1] == Vec3(0.0f, 0.0f, 0.0f));
@@ -486,7 +487,8 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     data.config.lift = ClothWeightedValue{0.3f, 0.3f};
     direct.state.interpolatedAnimPositions[0] = Vec3(2.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(7.0f, 0.0f, 0.0f);
-    cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), AeroTestDelta, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
+                                             AeroTestDelta, 1));
     const Vec3& force = direct.Lod().velocityField.forces[0];
     CHECK(AeroTestSameVec(force, AeroTestBits(0xbd61cac0u, 0x00000000u, 0xc05cb631u)));
     CHECK(!AeroTestSameVec(force, AeroTestBits(0xbbd2bd3cu, 0x00000000u, 0xc05c80bcu)));
