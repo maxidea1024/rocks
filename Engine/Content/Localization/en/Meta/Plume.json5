@@ -124,6 +124,10 @@
       "source": "Dynamic Input",
       "context": "rocks::PlumeScriptRole::DynamicInput DisplayName"
     },
+    "18a58ec2-d3fc-a21a-a743-d25c9eae66e8": {
+      "source": "Fail if Previously Not Set",
+      "context": "rocks::PlumeDefaultMode::FailIfPreviouslyNotSet DisplayName"
+    },
     "1975b166-371b-4917-9522-880505aa219b": {
       "source": "Continuous",
       "context": "rocks::PlumeScaleUpdateFrequency::Continuous DisplayName"
@@ -148,6 +152,10 @@
       "source": "Plume Stencil Write Mask",
       "context": "rocks::PlumeStencilWriteMask DisplayName"
     },
+    "23eaef5f-4efd-fbf7-ebe8-0cc0b1cdcb94": {
+      "source": "Plume Script Variable",
+      "context": "rocks::PlumeScriptVariable DisplayName"
+    },
     "279fe5bd-23c9-05ab-dc08-abc55e98b056": {
       "source": "Cook Options",
       "context": "rocks::PlumeSystem::cookOptions DisplayName"
@@ -163,6 +171,10 @@
     "2bad45fb-b521-96a5-9113-985ddec44e98": {
       "source": "Hidden",
       "context": "rocks::PlumeLibraryVisibility::Hidden DisplayName"
+    },
+    "2bbb986d-c65f-923b-6193-821461912414": {
+      "source": "Name",
+      "context": "rocks::PlumeScriptVariable::name DisplayName"
     },
     "2bff164c-93a2-8c14-0d8c-1ce324cd8d91": {
       "source": "Cpu",
@@ -352,6 +364,10 @@
       "source": "Unexposed",
       "context": "rocks::PlumeLibraryVisibility::Unexposed DisplayName"
     },
+    "54815d09-771e-034e-d4bd-0c955435cafd": {
+      "source": "Variables",
+      "context": "rocks::PlumeScriptVersion::variables DisplayName"
+    },
     "55762c53-646a-4120-99ed-39b923ad1b06": {
       "source": "Allow Culling for Local Players",
       "context": "rocks::PlumeScaleProfile::allowCullingForLocalPlayers DisplayName"
@@ -432,6 +448,10 @@
       "source": "Custom Depth Stencil Value",
       "context": "rocks::PlumeRenderOverrides::customDepthStencilValue DisplayName"
     },
+    "65b4c062-224e-dfd4-18be-2a76f6caac75": {
+      "source": "Value",
+      "context": "rocks::PlumeDefaultMode::Value DisplayName"
+    },
     "65e30896-86a5-5564-9424-1b766405edd1": {
       "source": "Support Large World",
       "context": "rocks::PlumeSystem::supportLargeWorld DisplayName"
@@ -439,6 +459,10 @@
     "67924911-9c14-a321-f2bd-ab2b32a17a5c": {
       "source": "Plume Channel Variable",
       "context": "rocks::PlumeChannelVariable DisplayName"
+    },
+    "681dd30d-2701-a549-fd51-c74354f1d7c0": {
+      "source": "Type",
+      "context": "rocks::PlumeScriptVariable::type DisplayName"
     },
     "688e49d5-d5ba-acfe-aaaf-fd6af522067f": {
       "source": "Versioning Enabled",
@@ -788,6 +812,10 @@
       "source": "Update",
       "context": "rocks::PlumeModuleDependencyUsage::Update DisplayName"
     },
+    "ba368cec-1501-c706-45b6-19211ee870a4": {
+      "source": "Plume Default Mode",
+      "context": "rocks::PlumeDefaultMode DisplayName"
+    },
     "bb93dd78-5fe0-8e6b-2c48-f243825e6e99": {
       "source": "None",
       "context": "rocks::PlumeModuleDependencyUsage::None DisplayName"
@@ -795,6 +823,10 @@
     "bbc6d613-809e-7357-4f66-7546455d3635": {
       "source": "Plume Asset Version",
       "context": "rocks::PlumeAssetVersion DisplayName"
+    },
+    "bd87e41f-ddd5-a980-3ec9-e8024c346466": {
+      "source": "Default Binding",
+      "context": "rocks::PlumeScriptVariable::defaultBinding DisplayName"
     },
     "be74cc06-715c-437d-5d20-5d4856aa1d91": {
       "source": "Particle Spawn",
@@ -904,6 +936,10 @@
       "source": "Upgrade Hook",
       "context": "rocks::PlumeEmitterVersion::upgradeHook DisplayName"
     },
+    "d36881f0-24bb-549a-1a59-3b1b52b7dc11": {
+      "source": "Default Mode",
+      "context": "rocks::PlumeScriptVariable::defaultMode DisplayName"
+    },
     "d6bf5b17-7cd5-f687-be0c-f345d19db22b": {
       "source": "Low",
       "context": "rocks::PlumeScaleUpdateFrequency::Low DisplayName"
@@ -911,6 +947,10 @@
     "d6fadd40-a686-92b2-125f-447628c9c319": {
       "source": "Visibility",
       "context": "rocks::PlumeChannel::visibility DisplayName"
+    },
+    "d7898b2f-7de4-c30f-ce01-44604b3ced06": {
+      "source": "Custom",
+      "context": "rocks::PlumeDefaultMode::Custom DisplayName"
     },
     "d7a62863-97de-99a6-20fd-a53875a28e84": {
       "source": "Module Dependencies",
@@ -1043,6 +1083,10 @@
     "f05c6226-8cb4-1f99-190e-81540b04e076": {
       "source": "Name",
       "context": "rocks::PlumeStoredParameter::name DisplayName"
+    },
+    "f0648e94-6643-38fc-17cc-73252f3b3a4f": {
+      "source": "Binding",
+      "context": "rocks::PlumeDefaultMode::Binding DisplayName"
     },
     "f0f698b6-c53e-7687-c4e4-8e8c1081e542": {
       "source": "Render Overrides",

@@ -1,5 +1,6 @@
 #include "GraphArrangeInternal.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 
@@ -14,8 +15,9 @@ Result<void> BuildArrangeIndex(Span<const ArrangeNode> nodes, Allocator& allocat
     index.idRank.Clear();
     for (usize i = 0; i < nodes.Size(); ++i) {
         const ArrangeNode& node = nodes[i];
-        if (!math::IsFinite(node.position.x) || !math::IsFinite(node.position.y) || !math::IsFinite(node.size.x) ||
-            !math::IsFinite(node.size.y) || node.size.x < 0.0f || node.size.y < 0.0f) {
+        if (!math::IsFinite(node.position.x) || !math::IsFinite(node.position.y) ||
+            !math::IsFinite(node.size.x) || !math::IsFinite(node.size.y) || node.size.x < 0.0f ||
+            node.size.y < 0.0f) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -352,7 +354,7 @@ constexpr uint32 StraightenOutput = 0;
 constexpr uint32 StraightenInput = 1;
 constexpr uint32 StraightenDirections = 2;
 // 사슬 길이 표의 아직 계산하지 않은 값이다.
-constexpr uint64 StraightenChainUnset = ~uint64(0);
+constexpr uint64 StraightenChainUnset = NumericLimits<uint64>::Max();
 
 class StraightenSolver {
 public:

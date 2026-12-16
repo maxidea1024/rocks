@@ -1,5 +1,6 @@
 #include "GraphArrangeInternal.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Algorithms.h>
 #include <Core/Math/MathUtility.h>
 #include <NodeGraphTools/GraphAutoLayout.h>
@@ -412,7 +413,7 @@ private:
             return sized;
         }
 
-        constexpr usize NoKey = ~usize(0);
+        constexpr usize NoKey = NumericLimits<usize>::Max();
         for (usize& value : rootKey) {
             value = NoKey;
         }

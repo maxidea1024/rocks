@@ -7,6 +7,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
+#include <GraphView/GraphAdvancedArrowState.h>
 #include <GraphView/GraphCanvasClipboard.h>
 #include <GraphView/GraphCanvasStyle.h>
 #include <GraphView/GraphContextMenuContext.h>
@@ -236,6 +237,16 @@ public:
     bool ResetPinValue(const GraphPinRef& pin) noexcept;
     // 고아 pin과 그 간선을 지운다(제목 "Delete Orphaned Pin").
     bool DeleteOrphanedPin(const GraphPinRef& pin) noexcept;
+    // node의 고급 핀을 펼치거나 접는다(Docs/Design/NodeGraph 11.4.11절 ME0c — 화살표 줄 클릭이
+    // 부른다). 배치를 복사해 showAdvanced만 바꾼 SetLayout 하나다(제목 "Show Advanced Pins"·"Hide
+    // Advanced Pins" — undo 하나). 고급 화살표가 없는 노드·문서 배치가 이미 그 상태·없는 노드는
+    // false(로그 없음)다. 위 명령들과 같은 규칙으로 읽기 전용·닫힌 모델은 Info, 실패는 Warning과
+    // false다. 같은 상태 판정은 문서 배치로 한다(캔버스는 다음 배치에야 따라오므로 연이은 호출도
+    // 빈 undo를 쌓지 않는다).
+    //
+    // 사용 예:
+    //   (void)canvas->SetAdvancedPinsShown(node, true);
+    bool SetAdvancedPinsShown(Guid node, bool shown) noexcept;
     // node 하나만 선택하고 확대를 그대로 둔 채 그 노드가 패널 가운데에 오게 옮긴다(모델 변경
     // 없음 — 노드가 없으면 Warning과 false). 측정·배치 전이면 다음 배치에서 그 노드 측정 상자
     // 가운데로 옮긴다(UE DeferredMovementTargetObject — 그 사이 보기를 정하면 취소된다).
@@ -601,6 +612,8 @@ private:
         Marquee,
         // 핀에서 연결 drag 중이다(NG5d — 문턱 없이 누를 때부터).
         Connect,
+        // 고급 핀 화살표 줄을 눌렀다(11.4.11절 ME0c — 놓을 때 줄 위면 펼치기·접기, drag 없음).
+        ArrowPress,
         // 취소·실패한 몸짓이다(버튼을 뗄 때 capture만 놓는다).
         Ended
     };
@@ -782,6 +795,19 @@ private:
     bool RunContextCommand(const nodegraph::GraphCommandList& list, const Text& title) noexcept;
     // 문맥 메뉴 편집 명령을 낼 수 있는지다(없으면 Info).
     bool ContextEditable() const noexcept;
+    // 화살표 줄 단추를 누를 수 있는지다(열린·쓸 수 있는 모델 — 로그 없음).
+    bool ArrowEditable() const noexcept;
+    // 패널 점 local이 node의 고급 핀 화살표 줄 위인지다.
+    bool ArrowUnder(Vec2 local, Guid node) const noexcept;
+    // 고급 핀 펼침을 바꾼다(shown이 없으면 문서 배치 값을 뒤집는다 — SetAdvancedPinsShown 규칙).
+    bool ChangeAdvancedPins(Guid node, const Optional<bool>& shown) noexcept;
+    // 화살표 줄 단추 바탕을 node 하나에 건다(이전 노드는 Normal로 — 없는 노드나 Normal이면 지운다).
+    // 바꿀 수 없는 그래프(ArrowEditable 거짓)에는 바탕을 걸지 않는다.
+    void SetArrowLook(const Optional<Guid>& node, GraphAdvancedArrowState state) noexcept;
+    // 노드 Element를 다시 채우거나 만든 뒤 화살표 줄 바탕을 맞춘다. 다시 채우지 않은 Element의
+    // 바탕은 둔다. 다시 채운 Element는 줄이 옮겨졌을 수 있어 hover를 지우고(다음 포인터 이동이 다시
+    // 건다), 누르는 중의 Pressed만 되건다.
+    void RestoreArrowLook() noexcept;
     // 메뉴 항목을 실행한다(메뉴를 닫고 명령을 만들어 Execute — 실패는 Warning).
     void ChooseAction(const nodegraph::GraphActionEntry& entry) noexcept;
 
@@ -927,6 +953,9 @@ private:
     Optional<GraphPinRef> hoveredPin_;
     Optional<nodegraph::GraphEdge> hoveredWire_;
     Optional<Guid> hoveredNode_;
+    // 화살표 줄 단추 바탕을 건 노드와 상태다(다시 채운 Element에 다시 건다).
+    Optional<Guid> arrowNode_;
+    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
     Name nodesDomain_;
     SharedPtr<GraphViewModel> model_;

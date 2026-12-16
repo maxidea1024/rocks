@@ -1531,8 +1531,8 @@ internal static class ModuleDescriptor
             FieldModel Slot(JsonElement slot, string slotName)
             {
                 SlotType slotType = ReadSlotType(slot, ValueKindProperty.Field, Invalid);
-                if (slotType.Kind is StaticArrayRules.StaticArray or "InstancedStruct" or "ObjectReference" ||
-                    slotType.TargetKind is "InstancedStruct" or "ObjectReference" || slotType.KeyKind == "ObjectReference")
+                if (slotType.Kind is StaticArrayRules.StaticArray or "InstancedStruct" or "PropertyBag" or "ObjectReference" ||
+                    slotType.TargetKind is "InstancedStruct" or "PropertyBag" or "ObjectReference" || slotType.KeyKind == "ObjectReference")
                 {
                     throw Invalid($"function slot kind {slotType.Kind} in {owner}::{name}");
                 }
@@ -1721,8 +1721,8 @@ internal static class ModuleDescriptor
             }
 
             SlotType slotType = ReadSlotType(parameter, ValueKindProperty.Field, invalid);
-            if (slotType.Kind is StaticArrayRules.StaticArray or "InstancedStruct" or "ObjectReference" ||
-                slotType.TargetKind is "InstancedStruct" or "ObjectReference" || slotType.KeyKind == "ObjectReference" ||
+            if (slotType.Kind is StaticArrayRules.StaticArray or "InstancedStruct" or "PropertyBag" or "ObjectReference" ||
+                slotType.TargetKind is "InstancedStruct" or "PropertyBag" or "ObjectReference" || slotType.KeyKind == "ObjectReference" ||
                 (objectHandle && (slotType.Kind != "WeakObjectReference" || slotType.ReferenceId is not null)))
             {
                 throw invalid($"event argument kind {slotType.Kind} in {owner}::{fieldName}");

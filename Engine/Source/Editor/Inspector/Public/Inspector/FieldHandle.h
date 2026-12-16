@@ -313,6 +313,27 @@ public:
     // 못하면 그 경로 읽기 오류(PathRead — out은 그대로).
     Result<InspectorValueState> Read(FieldValue& out) const noexcept;
 
+    // 모든 대상의 값을 대상 순서로 out에 둔다(값마다 out의 allocator — Text 값 칸이 대상마다 형태를
+    // 보고 대상별 요청을 만든다, Docs/Design/Localization 6.4절 LZ5c1). out은 먼저 비운다. 오류는
+    // Read와 같다(읽기 실패면 out은 빈다).
+    //
+    // 사용 예:
+    //   Array<FieldValue> values(allocator);
+    //   if (auto read = handle.ReadEach(values); !read) { return read; }
+    Result<void> ReadEach(Array<FieldValue>& out) const noexcept;
+
+    // Text 행을 편집 명령 SetText로 쓴다(Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙" — 원문
+    // 확정·Localize·코드 문구 고르기·Unlink가 모두 이것이다). requests는 하나(모든 대상)거나 대상
+    // 순서로 하나씩이다(호출 동안 산다). 지금 값과 같은 대상은 명령이 쓰지 않고, 모두 같으면 기록이
+    // 없다. Transaction 제목은 Set과 같다("Edit {Name}"). 오류(명령을 부르지 않음): Text 행이 아님
+    // Unsupported, 나머지는 Set과 같다. 명령 거부(서식 오류 InvalidValue 등)·충돌·실패는 성공 결과
+    // 안의 CommandResult다(Warning은 Set과 같다).
+    //
+    // 사용 예(칸 확정 — 모든 대상이 에셋 문구):
+    //   const TextEditRequest request{.form = TextEditForm::Asset, .source = typed, .key = {}};
+    //   auto set = handle.SetText(Span<const TextEditRequest>(&request, 1));
+    Result<CommandResult> SetText(Span<const TextEditRequest> requests) const noexcept;
+
     // value를 모든 대상에 쓴다(SetProperty — Transaction 하나). 오류(명령을 부르지 않음): 없는 행
     // NotFound, 값이 아닌 행 Unsupported, 읽기 전용 행(DisplayOnly·ReadOnly·읽기 실패·원본에 편집
     // 명령 없음) PermissionDenied, 원본에 진행 중인 끌기 Busy, 할당 실패. 명령 거부·충돌·실패는

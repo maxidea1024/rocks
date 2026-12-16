@@ -4,7 +4,7 @@
 #include <NodeGraph/GraphSchema.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 통과 핀 시험이다(Docs/Design/NodeGraph 11.4.8절 NG5f2 GD-V73): 재경유는 입력·출력 한 쌍, Flow
 // 입력·출력이 하나씩이면 그 쌍(Data 핀은 세지 않음), Flow 출력·입력이 둘이면 없음, Data만 있는

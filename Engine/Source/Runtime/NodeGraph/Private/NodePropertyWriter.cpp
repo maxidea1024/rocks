@@ -1,5 +1,6 @@
 #include <NodeGraph/NodePropertyWriter.h>
-#include <Object/GeneratedFieldCodec.h>
+
+#include <Base/NumericLimits.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 
@@ -18,6 +19,35 @@ bool PropertyWriterUnsignedKind(ValueKind kind) noexcept {
 bool PropertyWriterSignedKind(ValueKind kind) noexcept {
     return kind == ValueKind::Int8 || kind == ValueKind::Int16 || kind == ValueKind::Int32 ||
            kind == ValueKind::Int64;
+}
+
+// 좁은 부호 없는 정수 종류(UInt8·UInt16·UInt32)의 상한이다. 리플렉션 load가 Overflow로 보는 폭과
+// 같다(ObjectRuntime FieldValueWire — NodeGraph 손 소스는 Object 헤더를 쓰지 않는다, 11.1절).
+uint64 PropertyWriterUnsignedLimit(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::UInt8:
+        return NumericLimits<uint8>::Max();
+    case ValueKind::UInt16:
+        return NumericLimits<uint16>::Max();
+    case ValueKind::UInt32:
+        return NumericLimits<uint32>::Max();
+    default:
+        return NumericLimits<uint64>::Max();
+    }
+}
+
+// value가 부호 있는 정수 종류 kind의 폭 안인지다(Int64는 늘 참 — load와 같은 판정).
+bool PropertyWriterFitsSigned(ValueKind kind, int64 value) noexcept {
+    switch (kind) {
+    case ValueKind::Int8:
+        return value >= NumericLimits<int8>::Min() && value <= NumericLimits<int8>::Max();
+    case ValueKind::Int16:
+        return value >= NumericLimits<int16>::Min() && value <= NumericLimits<int16>::Max();
+    case ValueKind::Int32:
+        return value >= NumericLimits<int32>::Min() && value <= NumericLimits<int32>::Max();
+    default:
+        return true;
+    }
 }
 
 } // namespace
@@ -103,7 +133,7 @@ Result<void> NodePropertyWriter::WriteInteger(StringView field, int64 value) noe
             return Store(index.Value(), static_cast<uint32>(WireType::U64), payload.View());
         }
 
-        if (unsignedValue > ::rocks::detail::UnsignedLimit(kind)) {
+        if (unsignedValue > PropertyWriterUnsignedLimit(kind)) {
             return Result<void>::Failure(ErrorCode::Overflow);
         }
 
@@ -118,7 +148,7 @@ Result<void> NodePropertyWriter::WriteInteger(StringView field, int64 value) noe
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (!::rocks::detail::FitsSignedLimit(kind, value)) {
+    if (!PropertyWriterFitsSigned(kind, value)) {
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 

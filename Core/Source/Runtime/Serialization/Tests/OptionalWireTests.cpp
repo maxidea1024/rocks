@@ -166,12 +166,13 @@ TEST(OptionalWire_UnsetScalarAndRecordMatchFormat) {
 
 TEST(OptionalWire_PresentByteAndInnerTagChecksRunInOrder) {
     SystemAllocator allocator;
-    // 기대 내부 tag 자체가 Optional 내부 tag가 아니면(참조·InstancedStruct·Text·컨테이너) 먼저
-    // InvalidArgument다.
+    // 기대 내부 tag 자체가 Optional 내부 tag가 아니면(참조·InstancedStruct·Text·PropertyBag·
+    // 컨테이너) 먼저 InvalidArgument다.
     const uint8 unset[] = {0};
     const uint32 notInner[] = {Wire(WireType::SoftObjectReference),
                                Wire(WireType::InstancedStruct),
                                Wire(WireType::Text),
+                               Wire(WireType::PropertyBag),
                                Wire(WireType::RecordList),
                                Wire(WireType::ValueArray),
                                Wire(WireType::Optional),

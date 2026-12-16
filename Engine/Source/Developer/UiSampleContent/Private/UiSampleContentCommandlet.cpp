@@ -4,6 +4,7 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Platform/File.h>
 #include <Core/Text/StringBuilder.h>
 #include <UiSampleContent/SandboxHud.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
@@ -21,8 +22,13 @@ constexpr StringView UiSampleContentUsage =
     "  Take the project write lock and write the Sandbox HUD widget asset\n"
     "  /Game/Ui/W_SandboxHud with its fixed AssetId through the asset service. Prints\n"
     "  '<path> <AssetId>'. An existing package at the path fails with AlreadyExists;\n"
-    "  --replace deletes it first (refused while other packages reference it) and writes\n"
-    "  it again with the same id.\n";
+    "  --replace moves it to Saved/UiSampleContent/Trash (also while other packages\n"
+    "  reference it - the id stays the same), writes it again and deletes the trash file.\n"
+    "  If writing fails the original package is restored. A file with the fixed id at\n"
+    "  another path fails with DuplicateAssetId; move or delete it first.\n";
+
+// --replace가 원본을 옮기는 휴지통 디렉터리다(프로젝트 Saved 아래 — 같은 볼륨이어야 옮길 수 있다).
+constexpr StringView UiSampleContentTrash = "/UiSampleContent/Trash";
 
 // ui-sample-content 인수다.
 struct UiSampleContentArgs {
@@ -86,30 +92,33 @@ bool ParseUiSampleContent(Span<const StringView> args, UiSampleContentArgs& out)
     return out.wait.IsEmpty() || ParseWaitMilliseconds(out.wait, milliseconds);
 }
 
-// --replace: 경로에 패키지가 있으면 지운다(없으면 아무것도 하지 않는다). 실패하면 줄을 쓰고
+// --replace: 경로에 패키지가 있으면 휴지통으로 옮긴다(없으면 trashFile이 빈 채 성공). 참조자가
+// 있어도 옮긴다(force) — 같은 고정 id로 다시 쓰므로 참조가 그대로 이어진다. 실패하면 줄을 쓰고
 // failure에 종료 코드를 둔다.
-bool DeleteExistingHud(CommandletOutput& output, Allocator& allocator, EditSession& session,
-                       const LogicalPath& path, Result<int32>& failure) noexcept {
+bool MoveExistingHudToTrash(CommandletOutput& output, Allocator& allocator, EditSession& session,
+                            const LogicalPath& path, String& trashFile,
+                            Result<int32>& failure) noexcept {
     if (!session.service->Index().FindByPath(path)) {
         return true;
     }
 
-    AssetDiagnostic diagnostic;
-    AssetDeleteResult result(allocator);
-    auto deleted = session.service->Delete(session.lock, ui::SandboxHudPath, false, result,
-                                           &session.warnings, &diagnostic);
-    // 지우기를 막은 참조자다(UE처럼 참조가 남은 에셋은 강제 없이 지우지 않는다).
-    for (usize index = 0; index < result.referencerIds.Size(); ++index) {
-        auto written = Fail(
-            output, allocator, UiSampleContentName, 0, "ReferencedBy: {}: {} references {}",
-            result.referencerPaths[index].View(), result.referencerIds[index], ui::SandboxHudPath);
-        if (!written) {
-            failure = Move(written);
-            return false;
-        }
+    String trash(allocator);
+    if (auto appended = trash.TryAppend(session.layout.SavedDirectory()); !appended) {
+        failure = Result<int32>::Failure(appended.Error());
+        return false;
     }
 
-    // 지우기 경고(지운 별칭 등)는 여기서 쓰고 비운다(저장 경고와 섞지 않는다).
+    if (auto appended = trash.TryAppend(UiSampleContentTrash); !appended) {
+        failure = Result<int32>::Failure(appended.Error());
+        return false;
+    }
+
+    AssetDiagnostic diagnostic;
+    AssetDeleteResult result(allocator);
+    auto moved =
+        session.service->DeleteToTrash(session.lock, ui::SandboxHudPath, true, trash.View(), result,
+                                       &session.warnings, &diagnostic);
+    // 옮기기 경고(지운 별칭 등)는 여기서 쓰고 비운다(저장 경고와 섞지 않는다).
     if (auto warned = WriteWarnings(output, allocator, UiSampleContentName, session.warnings);
         !warned) {
         failure = Move(warned);
@@ -117,13 +126,87 @@ bool DeleteExistingHud(CommandletOutput& output, Allocator& allocator, EditSessi
     }
 
     session.warnings.Clear();
-    if (!deleted) {
+    if (!moved) {
         failure = WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
-                               session.diagnostics, diagnostic, deleted.Error());
+                               session.diagnostics, diagnostic, moved.Error());
         return false;
     }
 
+    trashFile = Move(result.trashFile);
     return true;
+}
+
+// 새 패키지를 만들고 트리를 지어 저장한다. 실패하면 줄을 쓰고 종료 코드(1)를 돌려준다. 저장 전에
+// 실패하면 파일은 생기지 않는다(파일은 첫 Save가 만든다) — 저장하지 않은 새 패키지만 집합에 남는다.
+Result<int32> WriteHudPackage(CommandletOutput& output, Allocator& allocator, EditSession& session,
+                              const LogicalPath& path) noexcept {
+    EditorPackageSet& set = session.service->Packages();
+    AssetDiagnostic diagnostic;
+    auto package =
+        set.Create(path, GeneratedType<ui::WidgetAsset>::Id(), ui::SandboxHudAssetId, &diagnostic);
+    if (!package) {
+        return WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
+                            session.diagnostics, diagnostic, package.Error());
+    }
+
+    // 대표 에셋은 패키지의 이름 없는 자식이다(EditorPackageSet::Create). 새 패키지는 이미 dirty다.
+    auto asset = set.Registry().FindChild(set.Access(), package.Value(), StringView());
+    if (!asset) {
+        return Fail(output, allocator, UiSampleContentName, 1, "{}: {}: no widget asset",
+                    ErrorCodeName(asset.Error()), ui::SandboxHudPath);
+    }
+
+    if (auto built = ui::BuildSandboxHud(set.Registry(), asset.Value()); !built) {
+        if (built.Error() == ErrorCode::OutOfMemory) {
+            return Result<int32>::Failure(built.Error());
+        }
+
+        return Fail(output, allocator, UiSampleContentName, 1, "{}: {}: failed to build the HUD",
+                    ErrorCodeName(built.Error()), ui::SandboxHudPath);
+    }
+
+    auto saved = set.Save(ui::SandboxHudAssetId, session.lock, EditorSaveOptions{},
+                          &session.warnings, &diagnostic);
+    if (auto warned = WriteWarnings(output, allocator, UiSampleContentName, session.warnings);
+        !warned) {
+        return warned;
+    }
+
+    if (!saved) {
+        return WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
+                            session.diagnostics, diagnostic, saved.Error());
+    }
+
+    return Result<int32>::Success(0);
+}
+
+// 다시 쓰기에 실패한 뒤 휴지통의 원본을 제자리로 되돌린다. 저장하지 않은 새 패키지가 남았으면 먼저
+// 닫는다(Delete는 그런 패키지를 닫기만 한다 — 없으면 NotFound). 되돌리면 written(실패 코드·오류)을
+// 그대로 돌려주고, 되돌리지 못하면 휴지통 파일 경로를 알리고 1이다.
+Result<int32> RestoreHud(CommandletOutput& output, Allocator& allocator, EditSession& session,
+                         StringView trashFile, Result<int32> written) noexcept {
+    AssetDeleteResult closed(allocator);
+    auto close =
+        session.service->Delete(session.lock, ui::SandboxHudPath, true, closed, nullptr, nullptr);
+    AssetDiagnostic diagnostic;
+    AssetRestoreResult restored(allocator);
+    auto restore = close || close.Error() == ErrorCode::NotFound
+                       ? session.service->Restore(session.lock, trashFile, ui::SandboxHudPath,
+                                                  restored, &diagnostic)
+                       : Result<void>::Failure(close.Error());
+    if (!restore) {
+        return Fail(output, allocator, UiSampleContentName, 1,
+                    "{}: {}: the original package could not be restored; it is at {}",
+                    ErrorCodeName(restore.Error()), ui::SandboxHudPath, trashFile);
+    }
+
+    if (auto line = Fail(output, allocator, UiSampleContentName, 0,
+                         "{}: restored the original package", ui::SandboxHudPath);
+        !line) {
+        return line;
+    }
+
+    return written;
 }
 
 } // namespace
@@ -153,49 +236,34 @@ Result<int32> RunUiSampleContentCommand(void* context, Span<const StringView> ar
         return failure;
     }
 
-    if (parsed.replace && !DeleteExistingHud(output, allocator, session, path.Value(), failure)) {
+    String trashFile(allocator);
+    if (parsed.replace &&
+        !MoveExistingHudToTrash(output, allocator, session, path.Value(), trashFile, failure)) {
         return failure;
     }
 
-    EditorPackageSet& set = session.service->Packages();
-    AssetDiagnostic diagnostic;
-    auto package = set.Create(path.Value(), GeneratedType<ui::WidgetAsset>::Id(),
-                              ui::SandboxHudAssetId, &diagnostic);
-    if (!package) {
-        return WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
-                            session.diagnostics, diagnostic, package.Error());
+    auto written = WriteHudPackage(output, allocator, session, path.Value());
+    if (!written || written.Value() != 0) {
+        return trashFile.IsEmpty()
+                   ? Move(written)
+                   : RestoreHud(output, allocator, session, trashFile.View(), Move(written));
     }
 
-    // 대표 에셋은 패키지의 이름 없는 자식이다(EditorPackageSet::Create).
-    auto asset = set.Registry().FindChild(set.Access(), package.Value(), StringView());
-    if (!asset) {
-        return Fail(output, allocator, UiSampleContentName, 1, "{}: {}: no widget asset",
-                    ErrorCodeName(asset.Error()), ui::SandboxHudPath);
-    }
-
-    if (auto built = ui::BuildSandboxHud(set.Registry(), asset.Value()); !built) {
-        if (built.Error() == ErrorCode::OutOfMemory) {
-            return Result<int32>::Failure(built.Error());
+    // 다시 쓰기가 끝났으니 휴지통 원본을 지운다. 남으면 다음 --replace가 같은 이름 때문에
+    // 실패하므로 경고 줄로 알린다(새 패키지는 이미 저장됐다).
+    if (!trashFile.IsEmpty()) {
+        const platform::FileStatus removed =
+            platform::PhysicalFileSystem().Delete(trashFile.View().Data(), trashFile.ByteCount());
+        if (!removed) {
+            if (auto line =
+                    Fail(output, allocator, UiSampleContentName, 0,
+                         "warning: {}: the replaced package stays at {} (file code {}, native {})",
+                         ui::SandboxHudPath, trashFile.View(), static_cast<uint32>(removed.code),
+                         removed.nativeError);
+                !line) {
+                return line;
+            }
         }
-
-        return Fail(output, allocator, UiSampleContentName, 1, "{}: {}: failed to build the HUD",
-                    ErrorCodeName(built.Error()), ui::SandboxHudPath);
-    }
-
-    if (auto dirty = set.MarkDirty(ui::SandboxHudAssetId); !dirty) {
-        return Result<int32>::Failure(dirty.Error());
-    }
-
-    auto saved = set.Save(ui::SandboxHudAssetId, session.lock, EditorSaveOptions{},
-                          &session.warnings, &diagnostic);
-    if (auto warned = WriteWarnings(output, allocator, UiSampleContentName, session.warnings);
-        !warned) {
-        return warned;
-    }
-
-    if (!saved) {
-        return WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
-                            session.diagnostics, diagnostic, saved.Error());
     }
 
     StringBuilder<LineBytes> line(allocator);
@@ -204,8 +272,8 @@ Result<int32> RunUiSampleContentCommand(void* context, Span<const StringView> ar
         return Result<int32>::Failure(formatted.Error());
     }
 
-    if (auto written = Write(output, CommandletStream::Output, line.View(), 0); !written) {
-        return written;
+    if (auto lineWritten = Write(output, CommandletStream::Output, line.View(), 0); !lineWritten) {
+        return lineWritten;
     }
 
     return FlushCache(output, allocator, UiSampleContentName, session);

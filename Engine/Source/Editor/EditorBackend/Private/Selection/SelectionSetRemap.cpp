@@ -102,4 +102,19 @@ Result<bool> SelectionSet::Remap(const ObjectRemapInput& input) noexcept {
     return Result<bool>::Success(true);
 }
 
+Result<bool> SelectionSet::ClearReinstanced() noexcept {
+    if (!document_.History().IsReplacingObjects()) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (elements_.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
+    elements_.Clear();
+    index_.Clear();
+    Changed(SelectionCause::Reinstanced);
+    return Result<bool>::Success(true);
+}
+
 } // namespace rocks::editor
