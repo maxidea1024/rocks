@@ -4,7 +4,9 @@
 
 ## 4.1 새 레벨
 
-- `LevelAssetsEditor::NewLevelAsset`(빈 Level 인코딩 — 레벨 패키지 3장 LP3c)과 편집기 새 레벨(Strata File > New Level)이 만드는 Level은 설정 클래스(2.6절)의 WorldSettings 하나를 `actors` 0번에 갖는다. 기본값 그대로다. UE `InitializeNewWorld`와 같다. `NewLevelAsset`은 설정 클래스 TypeId와 그것을 아는 TypeRegistry를 받는다(2.6절). 편집 World의 `World::CreateLevel`도 같다(2.3절).
+- `LevelAssetsEditor::NewLevelAsset`(빈 Level 인코딩 — 레벨 패키지 3장 LP3c)과 편집기 새 레벨(Strata File > New Level)이 만드는 Level은 설정 클래스(2.6절)의 WorldSettings 하나를 `actors` 0번에 갖는다. 기본값 그대로다. UE `InitializeNewWorld`와 같다. `NewLevelAsset`은 설정 클래스 TypeId(마지막 인자 `worldSettingsType` — 비면 `WorldSettings`, `WorldDesc::worldSettingsType`과 같은 규칙)와 그것을 아는 TypeRegistry를 받는다(2.6절). 파생 아님·추상·등록 안 됨은 `InvalidArgument`다. 편집 World의 `World::CreateLevel`도 같다(2.3절).
+- World 없는 임시 Registry의 편입 전 Level에 만드는 길은 World 정적 함수 `World::AddNewLevelWorldSettings(registry, access, level, worldSettingsType) → Result<ObjectHandle>`다(Level·Actor 비공개 필드를 쓰므로 World 멤버 — 생성 문맥으로 Actor와 선언 subobject를 만들고, 새 Entity Guid·label `WorldSettings`를 둔 뒤 `actors` 0번에 끼운다. Level이 이미 WorldSettings를 가지면 `AlreadyExists`).
+- 편집기 설정: `EditorAssetSessionConfig::worldSettingsType`(새 레벨)과 `EditorLevelSessionConfig::worldSettingsType`(편집 World의 `WorldDesc::worldSettingsType` — 수리·`CreateLevel`의 클래스)이다. 비면 `WorldSettings`다. 셸이 프로젝트 설정 클래스를 풀어 둘에 넣는 일은 WT4(요청 WTR1)다.
 - 새 레벨·`CreateLevel`의 WorldSettings 생성은 트랜잭션 밖이다(undo로 지울 수 없다 — 2.5절 표).
 - label은 `WorldSettings`, Entity Guid는 다른 Actor와 같은 규칙으로 새로 만든다(WorldEditing 2.3절). UE가 이름을 클래스 이름으로 고정하는 것(복제 이름 맞춤)은 Rocks에서 Entity ID가 맡는다(4.7절).
 
@@ -12,7 +14,7 @@
 
 - `ValidateLevelForSave`(레벨 패키지 6.4절)에 규칙 하나를 더한다: Level은 WorldSettings를 정확히 하나 가지며 그것이 `actors` 0번이다. 검사 자리마다 결과:
   - 저장(`SaveLevel`)·쿠킹(쿠커): `InvalidArgument`(진단: Level 이름, 찾은 수, 0번 형). 편집기에서는 편집 수리(2.5절)와 `CreateLevel`이 늘 이 상태를 만들므로 이 오류는 수리를 거치지 않은 길(도구가 만든 본문 등)의 버그를 잡는다.
-  - 쿠킹 본문 로드(`CookedLoad` — `AdoptLevelBody`가 Commit 뒤·편입 전에 돌린다): 위반마다 Error 뒤 `CorruptData`(기존 규칙 그대로 — 쿠커가 막았으므로 생기면 손상이다). 게임은 수리하지 않는다(2.5절).
+  - 쿠킹 본문 로드(`CookedLoad` — `AdoptLevelBody`가 Commit 뒤·편입 전에 돌린다): 위반마다 Error 뒤 `CorruptData`(기존 규칙 그대로 — 쿠커가 막았으므로 생기면 손상이다). 게임은 수리하지 않는다(2.5절). 게임에 등록되지 않은 설정 클래스(쿠킹과 런타임의 타입 집합이 어긋남)는 모르는 타입 건너뛰기(레벨 패키지 LP9)로 그 Actor가 빠져 `MissingWorldSettings` → `CorruptData`다 — 조용히 기본 WorldSettings로 바꿔 열지 않는다(의도한 동작).
   - Tryout 복제 검사(`TryoutLevelCopy`): `InvalidArgument`(기존 규칙 그대로 — 편집 레벨이 이미 수리됐으므로 생기면 버그다).
 - 저장은 `actors` 순서를 값으로 지키므로(레벨 패키지 2.3절) 0번 규칙으로 같은 값이면 같은 byte다.
 
@@ -29,9 +31,9 @@
 
 UE `LoadMap`은 맵 패키지 읽기(동기) → `InitWorld`(편집기 빌드면 수리) → `SetGameMode`(WorldSettings `DefaultGameMode`) → `InitializeActorsForPlay`(배치 Actor 초기화) 순서다. GameMode는 배치 Actor 초기화 전에 만들어지고, 그때 맵 WorldSettings는 "읽혔지만 초기화 전"이다. Rocks `OpenWorldNow`는 Director(21.2절 6단계) 뒤 populate(7단계)가 맵을 읽고 편입까지 한 번에 하므로 Director가 맵 WorldSettings를 볼 수 없다(1.3절). 이렇게 바꾼다(WTD4):
 
-1. **`PreparedLevel`**(LevelAssets, move-only): Commit했고 검사를 마친 편입 전 본문 하나를 소유한다 — Level root(`RootRef<Object>`), 본문 stage(`UniquePtr<WorldBodyStage>` — 편입 뒤 배치 펼치기·`ApplyLevelExpandedReferences`가 쓴다), 편입 옵션(`LevelAdoptOptions` — `keepAlive` lease·`clustered`·`levelAsset`·`main`), 검사 구성(`LevelBodyAdoptChecks`), 쿠킹 componentData 적용 상태. `Level()`로 handle을 내준다. 소멸하면(편입하지 않고) root·lease를 놓고 객체는 GC가 회수한다. World 생성 허가는 쥐지 않는다(prepare가 Commit 뒤 놓는다 — World `Shutdown`이 Busy가 되지 않게).
-   - `PrepareLevelBody(allocator, world, stage, options, checks, loaded) → Result<PreparedLevel>`: 지금 `AdoptLevelBody`의 앞 절반(허가 → `JoinLevelCluster` → `CommitLevelBody` → 쿠킹 검사 → 편집 수리 → `loaded` 콜백 → 허가 놓기).
-   - `AdoptPreparedLevel(allocator, world, PreparedLevel&&) → Result<LevelAdoption>`: 뒤 절반(`World::AdoptLevel` → 배치 펼치기 → 참조 되살리기). `AdoptLevelBody`는 두 함수를 잇달아 부르는 것이 된다(동작 같음).
+1. **`PreparedLevel`**(LevelAssets, move-only): Commit했고 검사를 마친 편입 전 본문 하나를 소유한다 — Level root(`RootRef<Object>`), 편입 옵션(`LevelAdoptOptions` — `keepAlive` lease·`clustered`·`levelAsset`·`main`, navigation byte는 `PreparedLevel`이 쥔 사본을 가리킨다), 검사 구성(`LevelBodyAdoptChecks`), 수리 결과(`LevelWorldSettingsRepair`). 본문 stage는 쥐지 않는다(Commit 뒤에는 배치 펼치기·`ApplyLevelExpandedReferences`가 Level 레코드의 값만 쓴다 — 개정 5에서 코드로 확인). 쿠킹 componentData는 prepare 안 콜백에서 이미 적용했다. `Level()`로 handle을 내준다. 소멸하면(편입하지 않고) 자기 Level에 걸린 주 예약을 풀고(`World::ReservedMainLevel()`이 그 Level이면 `ReleaseMainLevelReservation` — 회수될 Level의 WorldSettings가 유효 것으로 남지 않게), root·lease를 놓고 객체는 GC가 회수한다. 이동 대입도 먼저 쥔 것을 같은 꼴로 놓는다. World 생성 허가는 쥐지 않는다(prepare가 Commit 뒤 놓는다 — World `Shutdown`이 Busy가 되지 않게). World 파괴 전에 놓아야 한다(Level root가 World registry를 가리킨다).
+   - `PrepareLevelBody(allocator, world, stage, options, checks, loaded) → Result<PreparedLevel>`: 지금 `AdoptLevelBody`의 앞 절반(허가 → `JoinLevelCluster` → `CommitLevelBody` → 쿠킹 검사 → 편집 수리 → 허가 놓기 → `loaded` 콜백 — 콜백은 지금처럼 허가 밖이다).
+   - `AdoptPreparedLevel(world, PreparedLevel&&) → Result<LevelAdoption>`: 뒤 절반(`World::AdoptLevel` → 배치 펼치기 → 참조 되살리기). `AdoptLevelBody`는 두 함수를 잇달아 부르는 것이 된다(동작 같음).
    - 쿠킹 맵은 `LevelLoader::PrepareLevelNow(levelRef, LevelLoadOptions) → Result<PreparedLevel>`로 같은 단계(에셋 준비 → 본문 읽기 → 해석 → 검증 → componentData 적용)를 호출 스레드에서 끝까지 돌린다(UE `LoadMap`이 맵 패키지를 동기로 읽는 것과 같다 — 비동기 `RequestLevel`과 같은 단계 함수를 쓴다). `LevelLoadOptions::main`을 더한다.
 2. `MapDesc`에 `prepare`(함수 포인터 + context, `Result<PreparedLevel>(World&, void*)`)를 더한다. populate는 prepare가 돌려준 `PreparedLevel`을 받아(`MapDesc::populate`의 새 인자) `AdoptPreparedLevel`로 주 Level 편입한다.
 3. `OpenWorldNow` 순서: World 생성·Initialize(5단계) → **prepare → `ReserveMainLevel(prepared.Level())`** → Director 선택·spawn(6단계) → populate 편입(7단계) → Login(8–9) → BeginPlay(10).
@@ -46,7 +48,7 @@ UE `LoadMap`은 맵 패키지 읽기(동기) → `InitWorld`(편집기 빌드면
 6. prepare가 없는 `MapDesc`(Sandbox 손 populate·시험)는 지금 순서 그대로이고 유효 WorldSettings는 persistent Level의 것이다. populate가 레벨을 `main = true`로 편입하면 그때부터 그 레벨의 것이다(Director override는 늦어 쓰이지 않는다 — prepare를 쓰라는 Warning 한 줄: `MapDesc '<이름>' adopted a main level without prepare; its directorOverride was not used`. override가 null이면 내지 않는다).
 7. 실패 정리 순서:
    - prepare 실패: `PrepareLevelBody`·`PrepareLevelNow`가 이미 만든 것을 놓고(허가는 그 안에서 놓는다) `Prepare` 단계 실패로 World를 정리한다(지금 populate 실패와 같다).
-   - Director 실패·populate 실패: (1) `ReleaseMainLevelReservation` → (2) `PreparedLevel` 소멸(root·lease 놓기 — 편입 전 객체는 GC가 회수) → (3) 지금 실패 경로대로 Director·World 정리(`DestroyWorld`). 허가는 prepare가 이미 놓았으므로 `Shutdown`이 Busy가 되지 않는다.
+   - Director 실패·populate 실패: (1) `ReleaseMainLevelReservation`(`PreparedLevel` 소멸이 자기 예약을 풀므로 생략해도 같다) → (2) `PreparedLevel` 소멸(root·lease 놓기 — 편입 전 객체는 GC가 회수) → (3) 지금 실패 경로대로 Director·World 정리(`DestroyWorld`). 허가는 prepare가 이미 놓았으므로 `Shutdown`이 Busy가 되지 않는다.
 8. Tryout(`TryoutSession`)은 prepare = 복제 본문 Commit(`PreparedLevel`), populate = 편입으로 나눈다(지금 `PopulateTryoutWorld`가 둘 다 한다 — 요청 WTR2). 게임 실행 파일의 기본 맵 populate(엔진 런타임 40장 — 아직 없음)도 `PrepareLevelNow`·`AdoptPreparedLevel`로 만든다.
 
 ## 4.5 하위 레벨·레벨 인스턴스

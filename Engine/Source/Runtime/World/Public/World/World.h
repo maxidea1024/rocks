@@ -1349,6 +1349,35 @@ public:
     // World의 CreateLevel).
     ObjectHandle LevelWorldSettings(ObjectHandle level) const noexcept;
 
+    // persistent Level·편집 CreateLevel·수리가 만드는 WorldSettings 클래스다(WorldDesc::
+    // worldSettingsType — 비었으면 WorldSettings, Docs/Design/WorldSettings 2.6절).
+    TypeId WorldSettingsType() const noexcept {
+        return worldSettingsType_;
+    }
+
+    // type이 Level에 둘 수 있는 WorldSettings 클래스인지다: types에 등록된, 추상이 아니고 만들 수
+    // 있는 WorldSettings 파생(WorldSettings 자신 포함 — Docs/Design/WorldSettings 2.6절).
+    static bool IsWorldSettingsClass(TypeRegistry& types, TypeId type) noexcept;
+
+    // World 없는 Registry(정책 없는 임시 Registry — 새 레벨 본문 등)의 편입 전 Level에
+    // WorldSettings를 만들어 actors 0번에 끼운다(Docs/Design/WorldSettings 4.1절 — UE
+    // InitializeNewWorld). 클래스는 worldSettingsType(비면 WorldSettings)이고 선언 subobject도 함께
+    // 만든다. 새 Entity Guid와 label "WorldSettings"(편집 데이터 빌드)를 둔다. 반환은 만든 Actor
+    // handle이고 level의 강한 간선이 소유한다. 오류: IsWorldSettingsClass가 아닌 클래스·Level이
+    // 아닌 객체·World에 편입한 Level InvalidArgument, Level이 이미 WorldSettings 형 Actor를 가짐
+    // AlreadyExists, 객체 접근 오류는 그 오류, 생성·Guid·할당 실패는 그 오류(그때 level은 바꾸지
+    // 않았다 — 만든 객체는 GC가 회수한다).
+    //
+    // 사용 예:
+    //   ObjectRegistry temporary(allocator, types, context);
+    //   auto level = temporary.NewObject<Level>(access, GeneratedType<Level>::Id());
+    //   auto settings = World::AddNewLevelWorldSettings(temporary, access,
+    //                                                   level.Value().Handle(), {});
+    static Result<ObjectHandle> AddNewLevelWorldSettings(ObjectRegistry& registry,
+                                                         const ObjectAccessContext& access,
+                                                         ObjectHandle level,
+                                                         TypeId worldSettingsType) noexcept;
+
     // 주 Level이다(LevelAdoptOptions::main으로 편입한 Level — 없거나 파괴를 요청했으면 null).
     ObjectHandle MainLevel() const noexcept {
         return mainLevel_;
@@ -1370,6 +1399,12 @@ public:
 
     // 예약을 푼다(없으면 아무것도 하지 않는다).
     void ReleaseMainLevelReservation() noexcept;
+
+    // 주 Level로 예약한 편입 전 Level이다(없으면 null — 주 편입·ReleaseMainLevelReservation이
+    // 푼다). PreparedLevel이 소멸할 때 자기 예약인지 본다.
+    ObjectHandle ReservedMainLevel() const noexcept {
+        return reservedLevel_;
+    }
 
     // 유효 WorldSettings를 T로 빌려 function(T&)을 부른다. 반환 규칙은 With와 같다(void면
     // Result<void>, Result<X>면 그대로, X면 Result<X>). 유효 것이 T(파생 포함)가 아니면
