@@ -8,6 +8,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/CatalogBinary.h>
 #include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 #include <Platform/DirectoryWatch.h>
@@ -35,6 +36,15 @@ inline constexpr usize MaxTextCatalogRootFolders = 256;
 // 그 언어의 알림과 셈을 멈춘다.
 inline constexpr usize MaxReportedTranslationMisses = 4096;
 
+// 쿠킹한 이진 catalog 파일 이름 끝이다(`<언어>.textcat` — 7.6절). 정확히 이 byte만 받는다
+// (`fr.TEXTCAT`은 언어 목록에 들지 않는다).
+inline constexpr StringView CookedTextCatalogExtension = ".textcat";
+
+// 쿠킹한 catalog 폴더 바로 아래 `.textcat` 파일의 최대 수다. 넘으면 SetCulture가 Error 로그와 함께
+// CapacityExceeded다. 파일 하나의 크기 상한은 MaxCatalogBinaryBytes다(넘으면 그 파일을 읽지 않고
+// CapacityExceeded).
+inline constexpr usize MaxCookedTextCatalogFiles = 256;
+
 namespace textcatalog {
 class TranslationMissLog;
 } // namespace textcatalog
@@ -44,6 +54,15 @@ struct TextServiceDesc {
     // Localization 폴더 목록이다(엔진·프로젝트·플러그인 순으로 앞이 먼저 — ReadCultureCatalog의
     // roots). Create가 복사한다.
     Span<const StringView> roots;
+    // 쿠킹한 이진 catalog 폴더다(Docs/Design/Localization 7.6절 "LZ5b1c 구현 규칙" — 바로 아래
+    // `<언어>.textcat`, 원문 언어 `en.textcat`은 코드 문구 등록부 전용). 비어 있지 않으면 쿠킹
+    // 방식이다: roots는 비어야 하고 mode는 보지 않으며 감시하지 않는다. 폴더가 없으면 Warning 뒤
+    // 원문 언어만 고를 수 있다. Create가 복사한다.
+    //
+    // 사용 예:
+    //   TextServiceDesc desc;
+    //   desc.cookedFolder = "Content/Localization/Cooked";
+    StringView cookedFolder;
     // 파일 시스템이다. nullptr이면 platform::PhysicalFileSystem()이다. 서비스보다 오래 살아야 한다.
     platform::FileSystem* files = nullptr;
     // 확정 전 항목을 어떻게 다룰지다(7.8절 — 개발 빌드는 Preview).
@@ -82,9 +101,9 @@ class ROCKS_TEXTCATALOG_API TextService final : public TextContextProvider {
 
 public:
     // 원문 언어(Culture() "en", Acquire()는 TextContextSnapshot::Source())로 시작하는 서비스를
-    // 만든다. desc.roots는 복사한다. 오류: 빈 root InvalidArgument, root가 MaxTextCatalogRoots보다
-    // 많음 CapacityExceeded, 할당 실패(ScopedTextAllocatorOverride 아래에서만 — 기본 문구
-    // allocator는 Fatal).
+    // 만든다. desc.roots·desc.cookedFolder는 복사한다. 오류: 빈 root, roots와 cookedFolder를 함께
+    // 줌 InvalidArgument, root가 MaxTextCatalogRoots보다 많음 CapacityExceeded, 할당 실패
+    // (ScopedTextAllocatorOverride 아래에서만 — 기본 문구 allocator는 Fatal).
     static Result<UniquePtr<TextService>> Create(const TextServiceDesc& desc) noexcept;
 
     // Create만 쓴다(ConstructionKey는 밖에서 만들 수 없다).
@@ -103,6 +122,12 @@ public:
     // 가리지 않는 파일 시스템에서는 그 폴더가 읽히므로 건너뛸 수 없다).
     // pseudo 언어(IsPseudoCulture — pseudo·en-XA, 8.5절)는 폴더를 찾거나 읽지 않고 빈 사슬의 pseudo
     // 문맥을 게시한다(원문 언어처럼 진단하지 않고 카운터를 0으로 맞춘다).
+    // 쿠킹 방식(desc.cookedFolder)은 폴더 대신 `<cookedFolder>/<태그>.textcat` 파일을 같은 규칙으로
+    // 가르고(원문 언어 파일은 사슬에 넣지 않는다, 파일 수 상한 MaxCookedTextCatalogFiles) 사슬
+    // 단계마다 CatalogSnapshot::FromBinary로 읽는다. 읽기 실패(목록 뒤 사라짐 IoError — 처음 언어
+    // 고르기가 없는 언어로 넘어가지 않게, 크기 상한 MaxCatalogBinaryBytes CapacityExceeded, IO
+    // 오류, FromBinary의 오류, 파일 culture가 이름 태그와 다름 CorruptData)는 Error 로그 뒤 그
+    // 오류다(이전 내용으로 대신하지 않는다). 파일 거부 진단은 없다.
     //
     // 오류(실패하면 언어·문맥은 그대로이고 알리지 않는다): 빈 값·태그 문법·대소문자만 다른 폴더
     // InvalidArgument, 출시 빌드의 pseudo Unsupported, 태그가 MaxCultureTagBytes를 넘음
@@ -126,8 +151,8 @@ public:
     // 루트마다 번역 파일 감시(platform::DirectoryWatcher, 하위 폴더 포함)를 연다(Docs/Design/
     // Localization 7.8·8.3절 "파일 감시와 재게시", 개발 빌드). 이벤트는 ReloadChangedFiles가
     // 모은다. 루트 폴더가 없으면 Info, 그 밖의 열기 오류는 Warning을 남기고 그 루트를 빼고
-    // 성공한다(감시는 개발 편의라 시작을 막지 않는다). 오류: 출시 빌드 Unsupported(기록하지
-    // 않는다), 이미 감시 중 AlreadyExists, 할당 실패.
+    // 성공한다(감시는 개발 편의라 시작을 막지 않는다). 오류: 출시 빌드와 쿠킹 방식 Unsupported
+    // (기록하지 않는다 — 쿠킹 결과는 바뀌지 않는다), 이미 감시 중 AlreadyExists, 할당 실패.
     Result<void> StartWatching() noexcept;
 
     // 파일 변경 하나(경로는 루트 기준)를 본다. 지금 언어 사슬(BuildCultureChain)의 언어 부분 태그
@@ -139,7 +164,8 @@ public:
     // 등록부의 소유자(FillCodeTextRegistry)면 원문 언어 폴더(en — 변형 아님) 자체·그 바로 아래
     // .json5 변경과 Overflow·RootRemoved에 등록부 다시 채우기 대기도 표시한다(en/Meta는 등록부에
     // 없으므로 아니다). 폴더 이름은 ASCII
-    // 대소문자를 가리지 않는다. 시험은 이것으로 이벤트를 직접 넣는다.
+    // 대소문자를 가리지 않는다. 시험은 이것으로 이벤트를 직접 넣는다. 쿠킹 방식은 아무것도 하지
+    // 않는다.
     void NoteFileChange(const platform::DirectoryChange& change) noexcept;
 
     // 열린 감시를 모두 Poll해 NoteFileChange로 넘긴다. 등록부 다시 채우기 대기가 있으면 먼저
@@ -180,6 +206,10 @@ public:
     // 원문 언어 폴더(en) 바로 아래 번역 파일·그 폴더 자체의 변경이나 Overflow·RootRemoved를 보면
     // ReloadChangedFiles가 언어 재게시 전에 다시 채우고, 파괴될 때 ClearCodeTextRegistry로 비운다.
     // 이미 읽은 CodeLiteral 값은 그대로이고 다음 읽기부터 새 원문이다. 게임 스레드에서 부른다.
+    // 쿠킹 방식은 `<cookedFolder>/en.textcat`(원문 언어 catalog)을 SetCodeTextRegistryFromCatalog로
+    // 넣는다: 파일이 없으면 Info 로그 뒤 등록부를 비우고(채우지 않은 상태), 그 밖의 실패(크기 상한
+    // CapacityExceeded, IO 오류, 파일 오류, 키 표 없음 InvalidArgument)는 Error 로그 뒤 그 오류이고
+    // 등록부는 그대로다.
     //
     // 오류: 다른 서비스가 소유 중 AlreadyRegistered(로그 없음, 등록부 그대로). 그 밖의 실패
     // (ReadSourceTexts의 AlreadyExists·IO 오류, 등록부 검사 InvalidArgument 등)는 Error 로그를
@@ -211,6 +241,14 @@ private:
     static bool IsSourceTextPath(StringView path) noexcept;
     Result<void> FindCultureFolders(Array<CultureTag>& folders) const noexcept;
     Result<void> FindRootFolders(StringView root, Array<CultureTag>& folders) const noexcept;
+    // 쿠킹 방식의 언어 찾기다(cookedFolder_ 바로 아래 `<태그>.textcat`).
+    Result<void> FindCookedCultures(Array<CultureTag>& cultures) const noexcept;
+    // culture의 쿠킹한 catalog 경로다(`<cookedFolder_>/<태그>.textcat`).
+    Result<String> CookedCatalogPath(StringView culture) const noexcept;
+    // culture의 쿠킹한 catalog를 읽는다(실패는 Error 로그 뒤 그 오류).
+    Result<CatalogSnapshot> ReadCookedCatalog(const CultureTag& culture) const noexcept;
+    // 쿠킹 방식의 FillCodeTextRegistry 몸통이다(소유는 이미 정했다).
+    Result<void> FillCookedCodeTexts() noexcept;
     SharedPtr<textcatalog::TranslationMissLog>
     FindMissLog(const CultureTag& culture) const noexcept;
     // culture의 숫자 root 표기를 이미 알렸으면 참이다(rootNumberCultures_).
@@ -227,6 +265,8 @@ private:
     TextCatalogReadMode mode_;
     Array<String> roots_;
     Array<StringView> rootViews_;
+    // 쿠킹한 catalog 폴더다(비어 있으면 JSON5 방식).
+    String cookedFolder_;
     CultureTag culture_;
     MulticastDelegate<void(uint64)> changed_;
     mutable platform::Mutex gate_;
