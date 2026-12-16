@@ -612,6 +612,27 @@ TEST(ProjectRebuild_CancelSignalsStopAndWaitsForTheRunner) {
     CHECK(process.terminates == 0);
 }
 
+// 늦은 취소: 러너가 일을 마친 뒤 신호를 봐 종료 0이면 성공이다(32.123절 N1). 실패 종료는 취소다.
+TEST(ProjectRebuild_CompletionBeatsLateCancel) {
+    FakeBuildProcess process;
+    process.resetOnStart = true;
+    ProjectRebuild rebuild(process);
+    RecordingListener listener;
+    REQUIRE(rebuild.Start(TestRequest));
+    rebuild.Cancel();
+    process.Exit(0);
+    rebuild.Pump(listener);
+    CHECK(rebuild.State() == ProjectRebuildState::Succeeded);
+    CHECK(listener.finishedState == ProjectRebuildState::Succeeded);
+
+    REQUIRE(rebuild.Start(TestRequest));
+    rebuild.Cancel();
+    process.Exit(1);
+    rebuild.Pump(listener);
+    CHECK(rebuild.State() == ProjectRebuildState::Cancelled);
+    CHECK(rebuild.FailureText().IsEmpty());
+}
+
 // WaitToFinish는 조각마다 출력을 읽고 기다린다. 끝나면 OnFinished까지 보내고, 끝나지 않으면 조각
 // 수만큼 기다린 뒤 Running으로 돌아온다(32.122절 M1).
 TEST(ProjectRebuild_WaitToFinishPumpsUntilTheEnd) {

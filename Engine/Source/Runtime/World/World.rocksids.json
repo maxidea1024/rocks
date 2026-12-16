@@ -556,8 +556,71 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::castCloudShadows_",
+      "id": "69f3b5eca81545b1b92d3cadc6996262",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::castShadowsOnClouds_",
+      "id": "c40343bbfc754f4d9229da52cfde0648",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::cloudScatteredLuminanceScale_",
       "id": "c2ace78b9b9140f790847951e8ed6a34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowDepthBias_",
+      "id": "404f47c47b344df5851a6870c670e859",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowExtent_",
+      "id": "70ba7b3a822b4b15a7387d6e9358c9e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowMapResolutionScale_",
+      "id": "72c9ba00ea524a708b3587c2b3da1e48",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowOnAtmosphereStrength_",
+      "id": "ff80294d859b41b3827ba21a08ae8eef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_",
+      "id": "e4cdc535b27441d2a1d7a6dca60129d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowRaySampleCountScale_",
+      "id": "4cc0c05a607c4ed5b269c57f8c2c7e84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudShadowStrength_",
+      "id": "d1cd8a4d201d47f5a0bd8b84f00b7fcd",
       "aliases": [],
       "retired": false
     },

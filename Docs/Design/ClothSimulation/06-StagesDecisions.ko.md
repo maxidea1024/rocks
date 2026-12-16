@@ -60,6 +60,7 @@
 | CXD25 | 결과의 기준 본·leader map 번호가 범위 밖이면 `GetResult`가 `InvalidArgument` | UE는 경고 한 번 뒤 그 호출의 남은 천 결과를 건너뛴다(return)(`ChaosClothingSimulation.cpp:735–741`). 잘못된 본 배열은 호출자 계약 위반이라 크게 알린다 |
 | CXD26 | 자기 충돌 구 쌍 목록 늘리기가 실패하면 그 substep은 구 규칙 없이 진행하고 `Step`을 마친 뒤 `OutOfMemory` | 쌍 수는 위치로 정해져 `AddCloth`가 다 잡을 수 없다(최악 N²). substep 중간에 멈추면 x·v·p가 어긋나므로 끝까지 진행하고, 쌍 일부만 적용하지 않고 그 substep 전체를 빼서 결과를 설명할 수 있게 한다. UE `TArray`는 할당 실패에서 멈춘다(12.3.6절) |
 | CXD27 | 자기 충돌 구 적용에서 거리 0 쌍은 건너뜀 | UE는 Δp = 0, d = 0이라 0 / 0으로 두 입자가 NaN이 된다. 겹친 두 입자는 방향이 없어 밀 수 없으므로 건너뛴다(12.3.4절) |
+| CXD28 | collision spring 이웃 끔 목록에서 삼각형에 없는 정점의 이웃은 비어 있음 | UE `GetNRing`은 그 정점에서 `TMap` `operator[]`가 실패한다(개발 빌드 check, shipping은 잘못된 참조). 삼각형이 없는 정점은 이웃이 없다는 뜻이 분명하므로 그대로 빈 집합으로 둔다(12.4.3절) |
 | CXD23 | 압력(CX3e)이 속도장 힘 식 전체와 자료를 옮기고 공기역학 값은 CX6a까지 0 | UE는 압력과 공기역학을 한 속도장(`FVelocityAndPressureField`)·한 식으로 계산한다. 식을 나눠 옮기면 CX6a에서 압력 결과의 bit가 바뀔 수 있으므로 식은 처음부터 그대로 두고, CX6a는 drag·lift·밀도·바람·난류 값만 채운다. 그 전에는 UE 기본(drag·lift·밀도 1.225 켜짐)과 결과가 다르다(단계 차이). CX6a가 채운다(12.2절) |
 
 ### 6.3 UE와 다른 점
@@ -75,6 +76,7 @@
 - 충돌 원천을 더 늦은 단계에서 더한 첫 프레임은 원천의 앞 프레임 pose로 모은다(4.4절 — 늦춤은 다음 프레임부터).
 - 충돌 형상의 회전(캡슐 축·상자 회전)은 UE와 같은 식에 Core deterministic sin·cos를 쓴다. UE Windows 빌드는 SVML(`_mm_sincos_pd`)이라 마지막 비트가 다를 수 있다. 상자 회전은 UE 벡터 갈래와 곱 결합 순서도 다르다(11.2.4절).
 - 충돌 입자 보간의 float acos·sin은 double deterministic 값을 float로 좁힌다. UE는 CRT `acosf`·`sinf`라 마지막 비트가 다를 수 있다(11.3.7절).
+- collision spring: 해시 넣기·제약 찾기가 단일 스레드 차례(CXD10), 삼각형 없는 정점의 이웃은 빈 집합(CXD28), 칸·LOD 정수 변환은 x86 SSE 규칙(12.4.9절).
 - 자기 충돌 구: 항목 256개 이상도 단일 스레드 차례(CXD10), 거리 0 쌍 건너뜀(CXD27), 쌍 목록 늘리기 실패는 `OutOfMemory`(CXD26), 칸 번호 변환은 모든 플랫폼에서 x86 규칙(12.3.7절).
 
 ### 6.4 시험
@@ -134,6 +136,8 @@
 - 개정 31(2026-12-16): 10장 리뷰 반영 — θ 접기는 float π(π_f), `GetRotationAxis` 제곱합 (x² + z²) + y²(UE 기본 SSE2)·작은 각 축 (1, 0, 0) 유지, reset·teleport 갈래 공간은 기준 본, Lrot는 상태 `componentRotation`(첫 `AddCloth`·delta > 0 `Step`만 갱신), reset G를 항등으로 특수 처리하지 않음, 상대 속도 비교는 꺼져도 FLT_MAX, dt 0의 UE NaN 설명 정정, α 문턱 (double)1e-4f·길이 차례, `Inverse` 이동은 돌린 뒤 부호, deterministic acos·sin·cos, 시험 보강.
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
+- 개정 56(2026-12-16): CX6b2 구현 — LOD 칸 `ClothCollisionSprings`, `BuildLodCollisionSprings`·`InitCollisionSprings`·`ApplyCollisionSprings`·LOD·해시·SSE 정수 변환·최근접 점(`ClothSolverCollisionSpring.cpp`), cvtss2si 규칙을 `ClothSseRoundToInt32`로 모음(12.3절 칸 번호와 같이 씀), 이웃 끔은 너비 우선 CSR, φ 정렬은 결과 번호 IntroSort. 시험 `ClothCollisionSpringTests.cpp`(12.4.11절 — 진행 시험은 두 층 천). CX6b2 끝.
+- 개정 55(2026-12-16): CX6b2 세부(12.4절) — 켜짐 `useSelfCollisions`(구 갈래 없음), t = Max(두께, 0)·μ = Clamp(·, 0, 1)·k = 0.5·이웃 끔 거리 5(`AddCloth` 때), 고정 충돌체·층·끈 면·GIA 갈래 없음(legacy), 동적 부분 메시(세 꼭짓점 고정 삼각형 버림)·동적 정점(첫 등장 차례·invM > 0)·이웃 끔(N-ring 5), 삼각형 계층 공간 해시(LOD = Max(L(4t), L(가장 긴 변)), SSE FloorToInt32·CeilToInt32, 원소 x→y→z 앞에 넣기, H = RoundUpPow2(2N), 쓴 LOD 차례), 제약 찾기(질의 3t, 넓은 시험 이웃 끔·상자, 최근접 점 전체 식, φ IntroSort 셋, 보간 애니메이션 위치 거르기 (t + t)², 뒤집음), 적용(h = 2t, 마찰), 단일 스레드 차례(CXD10), Step 할당 없음, 삼각형 없는 정점(CXD28).
 - 개정 54(2026-12-16): CX6b1 구현 — LOD 칸 `ClothSelfCollisionSpheres`, `BuildLodSelfCollisionSpheres`·`InitSelfCollisionSpheres`·`ApplySelfCollisionSpheres`·`ClothSelfCollisionCell`·`ClothSelfCollisionHash`(`ClothSolverSelfCollision.cpp`), `AdvanceOneTimeStep`이 `Result<void>`(늘리기 실패 알림 — CXD26). 시험 `ClothSelfCollisionSphereTests.cpp`(12.3.9절 — LOD 시험은 offset 번호로 정정). CX6b1 끝.
 - 개정 53(2026-12-16): CX6b를 CX6b1(자기 충돌 구)·CX6b2(collision spring·삼각형 메시 충돌)·CX6b3(엉킴 풀기)로 나눔(12.1절). CX6b1 세부(12.3절) — 켜짐 = `useSelfCollisionSpheres` ∧ ¬`useSelfCollisions`(`AddCloth` 때), R = Max(r, 0)(`AddCloth` 때), k = Clamp(·, 0, 1)(`Step`마다), 집합 = `selfCollisionVertices` + offset, init은 x로 점 공간 해시(칸 = 2R, (t + (t − 0.5f)) 짝수 반올림 >> 1, xor 해시 & (H − 1), 앞에 넣기 사슬, 같은 칸 뒤 원소·앞쪽 이웃 13칸 차례)·결합 역질량 < 1e-7f 버림, 적용 Δ = ((k(d − D))Δp) / (w d) 성분 나눗셈, 충돌 뒤 규칙. 늘 단일 스레드 차례(CXD10), 늘리기 실패 `OutOfMemory`(CXD26), 거리 0 건너뜀(CXD27).
 - 개정 52(2026-12-16): CX6a 구현 — frame 바람 칸 셋, 천 `fluidDensity`·천 바람 칸, CX3e 압력 자료를 속도장 자료로 넓힘(`ClothVelocityField` 대상 다섯 map, `MakeClothVelocityFieldValues`·`UpdateVelocityFieldAccelerations`), 점 기반 바람 `ClothPointWind`를 `ClothBaseAcceleration`에 넘김, `ClothWorldScale` 공용. 12.2.5절 정정: 원심력과 바람은 항이 둘이라 차례로 값이 갈리지 않음. 앞 단계 식 대조 시험 셋(자유 낙하·보간 위치·공유 꼭짓점 golden)은 drag·lift (0, 0). 시험 `ClothAerodynamicsTests.cpp`(12.2.8절 — 9.7.6절에서 넘긴 고정 입자 v 시점 포함). CX6a 끝.

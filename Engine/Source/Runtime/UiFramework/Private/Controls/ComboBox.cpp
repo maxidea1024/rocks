@@ -68,6 +68,7 @@ Result<void> ComboBox::Construct(Args&& args) noexcept {
 
     SetOptionFactory(Move(args.makeOption));
     makeHeader_ = Move(args.makeHeader);
+    decorateRow_ = Move(args.decorateRow);
     SetFocusMenuOnOpen(makeHeader_.IsBound());
     SetOnSelectionChanged(Move(args.onSelectionChanged));
     SetOnOpening(Move(args.onOpening));
@@ -77,6 +78,7 @@ Result<void> ComboBox::Construct(Args&& args) noexcept {
 void ComboBox::DisconnectModel() noexcept {
     DisconnectMenu();
     makeOption_.Unbind();
+    decorateRow_.Unbind();
     selectionChanged_.Unbind();
     UpdateOptions(0, -1);
 }
@@ -255,6 +257,11 @@ Result<SharedPtr<Element>> ComboBox::MakeMenu() noexcept {
         auto added = row.Value()->SetStyle(rowButton);
         if (added) {
             added = row.Value()->TryAddChild(content.Value());
+        }
+
+        // 행 꾸미기(툴팁 등)는 내용을 넣은 뒤, 목록에 붙이기 전이다(31.7절 개정 3).
+        if (added && decorateRow_.IsBound()) {
+            added = decorateRow_.Execute(i, *row.Value());
         }
 
         if (added) {

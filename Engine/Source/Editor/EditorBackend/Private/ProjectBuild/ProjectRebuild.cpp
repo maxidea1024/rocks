@@ -393,14 +393,15 @@ void ProjectRebuild::Finish(ProjectRebuildListener& listener) noexcept {
 
     char text[FailureTextBytes];
     FixedStringBuilder builder{Span<char>(text)};
+    // 완료가 늦은 취소를 이긴다(32.123절 N1 — 러너가 일을 마친 뒤 신호를 보면 0으로 끝난다).
     if (readFailed_) {
         state_ = ProjectRebuildState::Failed;
-    } else if (cancelRequested_) {
-        state_ = ProjectRebuildState::Cancelled;
-        Log::Info(*log_, "The {Work} was cancelled", ProjectToolWorkName(command_));
     } else if (exit_.exited && exit_.code == 0) {
         state_ = ProjectRebuildState::Succeeded;
         Log::Info(*log_, "The {Work} succeeded", ProjectToolWorkName(command_));
+    } else if (cancelRequested_) {
+        state_ = ProjectRebuildState::Cancelled;
+        Log::Info(*log_, "The {Work} was cancelled", ProjectToolWorkName(command_));
     } else if (exit_.exited) {
         exitCode_ = exit_.code;
         (void)builder.TryAppendFormat("The build tool exited with code {}", exit_.code);

@@ -170,6 +170,73 @@ Result<void> DirectionalLightComponent::SetOcclusionMaskDarkness(float darkness)
     return ChangeLightData(occlusionMaskDarkness_, darkness, "occlusionMaskDarkness");
 }
 
+Result<void> DirectionalLightComponent::SetCastCloudShadows(bool cast) noexcept {
+    return ChangeLightData(castCloudShadows_, cast, "castCloudShadows");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowStrength(float strength) noexcept {
+    if (!math::IsFinite(strength) || strength < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowStrength_, strength, "cloudShadowStrength");
+}
+
+Result<void>
+DirectionalLightComponent::SetCloudShadowOnAtmosphereStrength(float strength) noexcept {
+    if (!math::IsFinite(strength) || strength < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowOnAtmosphereStrength_, strength,
+                           "cloudShadowOnAtmosphereStrength");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowOnSurfaceStrength(float strength) noexcept {
+    if (!math::IsFinite(strength) || strength < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowOnSurfaceStrength_, strength, "cloudShadowOnSurfaceStrength");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowDepthBias(float bias) noexcept {
+    if (!math::IsFinite(bias)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowDepthBias_, bias, "cloudShadowDepthBias");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowExtent(float extent) noexcept {
+    if (!math::IsFinite(extent) || extent < MinCloudShadowExtent || extent > MaxCloudShadowExtent) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowExtent_, extent, "cloudShadowExtent");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowMapResolutionScale(float scale) noexcept {
+    if (!math::IsFinite(scale) || scale < MinCloudShadowScale) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowMapResolutionScale_, scale, "cloudShadowMapResolutionScale");
+}
+
+Result<void> DirectionalLightComponent::SetCloudShadowRaySampleCountScale(float scale) noexcept {
+    if (!math::IsFinite(scale) || scale < MinCloudShadowScale) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudShadowRaySampleCountScale_, scale,
+                           "cloudShadowRaySampleCountScale");
+}
+
+Result<void> DirectionalLightComponent::SetCastShadowsOnClouds(bool cast) noexcept {
+    return ChangeLightData(castShadowsOnClouds_, cast, "castShadowsOnClouds");
+}
+
 Result<void> DirectionalLightComponent::SetOcclusionDepthRange(float range) noexcept {
     if (!math::IsFinite(range) || !(range > 0.0f)) {
         return component_checks::Invalid();

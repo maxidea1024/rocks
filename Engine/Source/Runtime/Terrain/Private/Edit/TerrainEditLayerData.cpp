@@ -29,9 +29,25 @@ TerrainEditLayerData::FindWeights(const AssetId& layerInfo) const noexcept {
     return nullptr;
 }
 
+usize TerrainEditLayerData::FindWeightsIndex(const AssetId& layerInfo) const noexcept {
+    for (usize index = 0; index < weights.Size(); ++index) {
+        if (weights[index].layerInfo == layerInfo) {
+            return index;
+        }
+    }
+
+    return weights.Size();
+}
+
 Result<TerrainEditLayerWeights*> TerrainEditLayerData::TryAddWeights(const AssetId& layerInfo,
                                                                      usize vertexCount) noexcept {
-    if (layerInfo.IsNull() || vertexCount == 0) {
+    return TryInsertWeights(weights.Size(), layerInfo, vertexCount);
+}
+
+Result<TerrainEditLayerWeights*>
+TerrainEditLayerData::TryInsertWeights(usize index, const AssetId& layerInfo,
+                                       usize vertexCount) noexcept {
+    if (index > weights.Size() || layerInfo.IsNull() || vertexCount == 0) {
         return Result<TerrainEditLayerWeights*>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -46,11 +62,11 @@ Result<TerrainEditLayerWeights*> TerrainEditLayerData::TryAddWeights(const Asset
         return Result<TerrainEditLayerWeights*>::Failure(resized.Error());
     }
 
-    if (auto pushed = weights.TryPushBack(Move(entry)); !pushed) {
-        return Result<TerrainEditLayerWeights*>::Failure(pushed.Error());
+    if (auto inserted = weights.TryInsert(Move(entry), index); !inserted) {
+        return Result<TerrainEditLayerWeights*>::Failure(inserted.Error());
     }
 
-    return Result<TerrainEditLayerWeights*>::Success(&weights.Last());
+    return Result<TerrainEditLayerWeights*>::Success(&weights[index]);
 }
 
 Result<TerrainEditLayerData> TerrainEditLayerData::TryClone() const noexcept {

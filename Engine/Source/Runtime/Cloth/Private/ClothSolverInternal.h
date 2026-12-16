@@ -400,6 +400,10 @@ Result<void> BuildClothExternalShapes(const ClothCollisionData& external, double
                                       Array<ClothCollisionShape>& out,
                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept;
 
+// x86 cvtss2si·cvtps2dq 규칙의 float → int32다(짝수 반올림, 범위 밖·NaN은 INT32_MIN —
+// 12.3.3절 4).
+int32 ClothSseRoundToInt32(float value) noexcept;
+
 // 12.3.3절 4: UE CellIdxForPoint(float) 성분 하나의 칸 번호다. t = position / cellSize,
 // u = t + (t − 0.5f)를 x86 cvtps2dq 규칙(짝수 반올림, 범위 밖·NaN은 INT32_MIN)으로 바꾼 뒤 >>
 // 1이다.
@@ -424,5 +428,37 @@ Result<void> InitSelfCollisionSpheres(const ClothSolverState& state,
 // 12.3.4절: 충돌 뒤 규칙 — 쌍 차례로 겹친 두 입자의 p를 밀어낸다(Gauss-Seidel).
 void ApplySelfCollisionSpheres(ClothSolverState& state, const ClothSelfCollisionSpheres& spheres,
                                float stiffness) noexcept;
+
+// 12.4.4절 2: UE Windows SSE FMath::FloorToInt32(F) = cvtss2si(F + F − 0.5f) >> 1,
+// CeilToInt32(F) = −(cvtss2si(−0.5f − (F + F)) >> 1)다.
+int32 ClothSseFloorToInt32(float value) noexcept;
+int32 ClothSseCeilToInt32(float value) noexcept;
+
+// 12.4.4절 2: UE THierarchicalSpatialHash::LodForCellSize(float)·CellSizeForLod다.
+int32 ClothCollisionSpringLod(float cellSize) noexcept;
+float ClothCollisionSpringCellSize(int32 lod) noexcept;
+
+// 12.4.4절 4: UE FHashIndex::GetTypeHash(x, y, z, lod)다(int32 wrap 곱의 xor).
+uint32 ClothCollisionSpringHash(int32 x, int32 y, int32 z, int32 lod) noexcept;
+
+// 12.4.5절 3: UE FindClosestPointAndBaryOnTriangle(float)다. 삼각형 (p0, p1, p2)에서 point의
+// 최근접 점을 돌려주고 무게를 bary에 쓴다(퇴화 삼각형은 가장 긴 변·점으로).
+Vec3 ClothClosestPointOnTriangle(const Vec3& p0, const Vec3& p1, const Vec3& p2, const Vec3& point,
+                                 Vec3& bary) noexcept;
+
+// 12.4.1절·12.4.3절·12.4.8절: useSelfCollisions LOD의 collision spring 자료(동적 부분 메시·동적
+// 정점·이웃 끔 목록·해시·질의·제약 버퍼)를 잡고 두께·마찰을 정한다. lod 구간의 invM(시작 pose)을
+// 읽는다. 실패는 할당 오류다.
+Result<void> BuildLodCollisionSprings(const ClothSolverState& state, ClothSolverLod& lod,
+                                      const ClothConfig& config, Allocator& allocator) noexcept;
+
+// 12.4.4절·12.4.5절: substep init — x로 동적 삼각형 계층 공간 해시를 만들고 동적 정점마다 제약을
+// 찾는다(단일 스레드 차례 — CXD10). lodOffset은 LOD 첫 입자 번호다. 할당하지 않는다.
+void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& springs,
+                          uint32 lodOffset) noexcept;
+
+// 12.4.6절: 충돌 뒤 규칙 — 제약 차례로 입자를 삼각형 면에서 두께만큼 밀어낸다(마찰 포함,
+// Gauss-Seidel).
+void ApplyCollisionSprings(ClothSolverState& state, const ClothCollisionSprings& springs) noexcept;
 
 } // namespace rocks::cloth_solver
