@@ -6,6 +6,13 @@
 PROJECT="$1"
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
 [ -n "$PROJECT" ] || { echo "usage: run_baseline.sh <work dir>"; exit 2; }
+mkdir -p "$PROJECT" || exit 1
+# 저장소 안이면 UE의 Saved·Intermediate·DerivedDataCache와 utrace(수백 MB)가 작업 트리에 생긴다.
+if git -C "$PROJECT" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "work dir is inside a git work tree: $PROJECT"
+    exit 2
+fi
+
 mkdir -p "$PROJECT/Config" || exit 1
 cp "$TOOLS/Template/UeBaseline.uproject" "$PROJECT/" && cp "$TOOLS"/Template/Config/*.ini "$PROJECT/Config/" &&
     cp "$TOOLS/budget_setup.py" "$TOOLS/resize_and_gate.ps1" "$TOOLS/watch_load.ps1" "$PROJECT/" ||
@@ -20,8 +27,9 @@ editor_running() {
     tasklist //FI "IMAGENAME eq UnrealEditor.exe" 2>/dev/null | grep -q UnrealEditor.exe
 }
 "$EDITOR" "$PROJECT/UeBaseline.uproject" -ExecutePythonScript="$PROJECT/budget_setup.py" \
-    -trace=cpu,gpu,frame,region -statnamedevents -tracefile="$PROJECT/ui_budget.utrace" -NoSplash &
+    -trace=cpu,gpu,frame,region -statnamedevents -d3d11 -tracefile="$PROJECT/ui_budget.utrace" -NoSplash &
 sleep 30
+# RHI는 Rocks 판정 기계와 같은 D3D11로 고정한다(UE 5.8 Windows 에디터 기본은 D3D12 — 50.2절).
 # setup 완료 줄을 기다린다(최대 90분). 로그는 실행마다 새로 쓰인다.
 for i in $(seq 1 5400); do
     if grep -q "UiBudget setup done" "$LOG" 2>/dev/null; then break; fi
@@ -30,6 +38,7 @@ for i in $(seq 1 5400); do
 done
 grep -q "UiBudget setup done" "$LOG" || { echo "setup timeout"; exit 1; }
 echo "setup done"
+grep -q "Loading RHI module D3D11RHI" "$LOG" || { echo "editor is not on D3D11; see $LOG"; exit 1; }
 sleep 20
 [ -f "$PROJECT/ue_load.txt" ] && mv "$PROJECT/ue_load.txt" "$PROJECT/ue_load.$STAMP.txt"
 powershell -NoProfile -ExecutionPolicy Bypass -File "$PROJECT/resize_and_gate.ps1" -ProjectDir "$PROJECT" || { echo "resize failed"; exit 1; }

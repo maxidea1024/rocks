@@ -389,7 +389,18 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         const PlumeCompileVariable* variable = FindVariable(defaultsFrame, pin.key, type.type);
         NameLease aliasedLease;
         const StringView aliasedText = name.IsNone() ? StringView() : NameText(name, aliasedLease);
-        const PlumeDefaultMode mode = MapGetMode(variable, type, name, aliasedText);
+        PlumeDefaultMode mode = MapGetMode(variable, type, name, aliasedText);
+        // 노드 틀 표의 모드다(숨은 기본값 핀·FailIfPreviouslyNotSet 진단은 MapGet 그래프의 표 — UE
+        // 7351). 입구가 푸는 FailIfPreviouslyNotSet은 진단하지 않는다(UE bIgnoreDefaultSetFirst).
+        const bool entryDefaults = defaultsFrame != nodes_[node].frame;
+        const PlumeDefaultMode ownMode =
+            entryDefaults ? MapGetMode(FindVariable(nodes_[node].frame, pin.key, type.type), type,
+                                       name, aliasedText)
+                          : mode;
+        if (entryDefaults && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
+            mode = PlumeDefaultMode::Value;
+        }
+
         const bool bound = mode == PlumeDefaultMode::Binding;
         const bool candidate =
             !bound && IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
@@ -410,12 +421,12 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
-        // Value가 아닌 모드 읽기의 기록은 숨은 기본값 핀 기록이다(FrontMapEntry::hidden).
-        recordHidden_ = mode != PlumeDefaultMode::Value;
+        // 노드 틀 표가 Value가 아닌 읽기의 기록은 숨은 기본값 핀 기록이다(FrontMapEntry::hidden).
+        recordHidden_ = ownMode != PlumeDefaultMode::Value;
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
-        } else if (!ModeSupported(node, defaultsFrame, mode, pin.key, name, aliasedText, type,
-                                  rapidPath, values_[map].map, id)) {
+        } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, pin.key, name, aliasedText,
+                                  type, rapidPath, values_[map].map, id)) {
             value = ErrorValue();
         } else if (bound) {
             value = ReadBound(node, defaultsFrame, *variable, name, type.type, values_[map].map, id,

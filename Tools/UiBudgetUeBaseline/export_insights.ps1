@@ -1,4 +1,4 @@
-param([string]$WorkDir)
+﻿param([string]$WorkDir)
 # 작업 폴더의 ui_budget.utrace에서 UiBudget 영역의 timing 이벤트를 ue_events.csv로 내보낸다
 # (Rocks UiToolkit 50.2절 "UE 기준값"). -ExecOnAnalysisCompleteCmd는 값만 따옴표로 감싼다 — 인자 전체를
 # 감싸면 UnrealInsights가 명령을 읽지 못하고 조용히 끝난다.

@@ -52,6 +52,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO13 | **닫힘(24.30절)** — UE는 연결된 식을 생성에서 계산하지 않는다(`HandleReadUnknownMissingDefault`: 외부 상수 MapGet 읽기·지역 MapGet 기본값 핀 따라감·핀 자신의 저장 값). Rocks가 같은 순회를 따르고 `AttributeDefaultNotConstant`는 없앴다. 원래 문제: 갱신만 읽는 속성의 기본값 입력이 식(연결)이면 UE는 그 식을 입자 생성 스크립트 안에서 컴파일한다고 보았다(6.12.13절 PU4f1b) | 그 식을 쓰는 UE 기본 모듈을 만나면 — 갱신 문서의 그 핀 식을 입자 생성 번역에서 낮추는 방법(호출 틀 경로 포함)을 정함 | Warning으로 드러냄 |
 | PUO14 | `Plume.Call`의 대상 스크립트가 패키지 의존으로 기록되지 않는다(참조자 찾기·삭제 경고에 안 보임 — 머티리얼은 `SyncMaterialReferences`가 기록) | PU16 스크립트 편집기 — 저장 때 호출 대상을 참조 필드로 동기화 | 엔진 원본은 엔진 자산 시험이 대상을 표와 대조(6.12.14절) |
 | PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다). 그 전에 그 분기를 고르면 컴파일 `UnsupportedFeature`(조용히 다른 분기로 가지 않는다) |
+| PUO17 | 미룬 속성(PU4f1b)의 기본값 모드: 갱신 단계 binding 안쪽 읽기가 쓰지 않은 속성을 만나 미뤄지면 합성은 생성 기본값(속성 기본값 표 — `sourced`)을 쓴다. UE `BuildMissingDefaults`가 미룬 속성에 변수 기본값 모드(Binding·Custom)를 적용하는 방식과 맞출지 | 속성 이름 변수의 Value가 아닌 모드를 쓰는 엔진 모듈이 들어올 때(6.12.16절 규칙 5) | 24.40절 리뷰 6. Add Velocity는 생성 전용이라 이 경우가 없다 |
 | PUO16 | 엔진 모듈 사용 mask를 UE 그대로 옮기기: Gravity Force는 UE 184(생성·보간 생성·갱신·시뮬레이션 단계 — 이벤트 없음)인데 Rocks는 PU4f1c부터 기본 mask(이벤트 포함). PUD106(UE `RequiredDependencies` 그대로)을 사용 mask까지 넓힐지 | 이벤트 단계(PU8 이후)·스택 편집기(PU16) 전 | 6.12.16절 PU4f2c3 리뷰(24.39절 참고 8). 지금은 이벤트 단계가 없어 값 차이가 드러나지 않는다 |
 
 ## 23.3 미확인 목록
