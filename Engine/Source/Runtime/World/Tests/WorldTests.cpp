@@ -399,7 +399,8 @@ TEST(World_LifecycleHooksFollowDocumentedOrder) {
                                     "a.destroy",  "c.unregister"};
     CHECK(EventsAre(expected));
     CHECK(!world.HasActor(actor.Value()));
-    CHECK(world.Stats().actors == 0 && world.Stats().components == 0);
+    // persistent Level의 WorldSettings만 남는다.
+    CHECK(world.Stats().actors == 1 && world.Stats().components == 0);
     REQUIRE(world.Shutdown());
 }
 
@@ -454,8 +455,8 @@ TEST(World_DestroyDuringTickSkipsLaterTicksAndReclaimsStorage) {
         REQUIRE(world.Tick(0.016));
     }
 
-    // 영구 Level과 killer만 남는다.
-    CHECK(world.Objects().Stats().liveObjects == 2);
+    // 영구 Level·그 WorldSettings와 killer만 남는다.
+    CHECK(world.Objects().Stats().liveObjects == 3);
     CHECK(world.Resolve<Actor>(victim.Value()).Error() == ErrorCode::StaleHandle);
     REQUIRE(world.Shutdown());
 }
@@ -499,9 +500,9 @@ TEST(World_ComponentsAreOwnedByActorThroughGcEdges) {
     auto second = world.AddComponent<Component>(actor.Value());
     REQUIRE(first && second);
     // World는 Level 루트만 보유한다. Actor는 Level의, Component는 Actor의 간선으로 살아 있어야
-    // 한다.
+    // 한다(persistent Level의 WorldSettings 하나를 더 센다).
     REQUIRE(world.Objects().Collect(world.Access()));
-    CHECK(world.Objects().Stats().liveObjects == 4);
+    CHECK(world.Objects().Stats().liveObjects == 5);
     CHECK(world.Objects().Stats().roots == 1);
     ObjectHandle handles[4];
     auto listed = world.GetComponents(actor.Value(), handles);
@@ -522,7 +523,8 @@ TEST(World_AwakeFailureFailsSpawnWithoutOnDestroy) {
     CHECK(spawned.Error() == ErrorCode::DependencyFailed);
     REQUIRE(world.Tick(0.016));
     CHECK(CountEvent("a.awake") == 1 && CountEvent("a.destroy") == 0);
-    CHECK(world.Stats().actors == 0);
+    // persistent Level의 WorldSettings만 남는다.
+    CHECK(world.Stats().actors == 1);
     REQUIRE(world.Shutdown());
 }
 
@@ -916,9 +918,9 @@ TEST(World_LevelsOwnActorsAndDestroyingLevelDestroysItsActors) {
         REQUIRE(world.Tick(0.016));
     }
 
-    // 영구 Level 루트 하나와 Level·hero만 남는다.
+    // 영구 Level 루트 하나와 Level·그 WorldSettings·hero만 남는다.
     CHECK(world.Objects().Stats().roots == 1);
-    CHECK(world.Objects().Stats().liveObjects == 2);
+    CHECK(world.Objects().Stats().liveObjects == 3);
     REQUIRE(world.Shutdown());
     CHECK(world.PersistentLevel().IsNull() && world.Stats().levels == 0);
 }
@@ -1108,7 +1110,8 @@ TEST(World_InvalidTickSettingsFailSpawn) {
     REQUIRE(world.Initialize());
     CHECK(world.SpawnActor<BadTickActor>().Error() == ErrorCode::InvalidArgument);
     REQUIRE(world.Tick(0.016));
-    CHECK(world.Stats().actors == 0);
+    // persistent Level의 WorldSettings만 남는다.
+    CHECK(world.Stats().actors == 1);
     REQUIRE(world.Shutdown());
 }
 
@@ -1197,8 +1200,15 @@ namespace {
 // Docs/Design/Prefab 14.4절)을 합쳐 expected와 같은 집합인지 본다.
 bool LevelHoldsExactly(World& world, ObjectHandle level,
                        Span<const ObjectHandle> expected) noexcept {
+    // 0번 WorldSettings(그 Level의 것)는 빼고 비교한다.
+    const ObjectHandle settings = world.LevelWorldSettings(level);
     auto held = world.With<Level>(level, [&](Level& value) noexcept {
-        const Span<const ObjectHandle> lists[] = {value.Actors(), value.SpawnedActors()};
+        const Span<const ObjectHandle> placed = value.Actors();
+        const usize skip =
+            !settings.IsNull() && placed.Size() != 0 && placed[0] == settings ? 1 : 0;
+        const Span<const ObjectHandle> lists[] = {
+            Span<const ObjectHandle>(placed.Data() + skip, placed.Size() - skip),
+            value.SpawnedActors()};
         if (lists[0].Size() + lists[1].Size() != expected.Size()) {
             return false;
         }
@@ -1554,10 +1564,11 @@ TEST(World_MassShutdownReleasesThousandsOfActors) {
     }
 
     REQUIRE(world.Tick(0.016));
-    CHECK(world.Stats().actors == 3000 && world.Stats().components == 3000);
+    // persistent Level의 WorldSettings 하나를 더 센다.
+    CHECK(world.Stats().actors == 3001 && world.Stats().components == 3000);
     REQUIRE(world.DestroyLevel(level.Value()));
     REQUIRE(world.Tick(0.016));
-    CHECK(world.Stats().actors == 1500 && !world.HasLevel(level.Value()));
+    CHECK(world.Stats().actors == 1501 && !world.HasLevel(level.Value()));
     REQUIRE(world.Shutdown());
     CHECK(world.Stats().actors == 0 && world.Stats().components == 0);
 }
@@ -1664,7 +1675,8 @@ TEST(World_NativeDerivedActorKeepsComponentsAliveThroughGeneratedTrace) {
     });
     REQUIRE(rooted);
     REQUIRE(CollectNow(world));
-    CHECK(world.Objects().Stats().liveObjects == 4);
+    // Level·WorldSettings·Actor·Component 둘이다.
+    CHECK(world.Objects().Stats().liveObjects == 5);
     CHECK(world.Resolve<TickingScene>(scene.Value()).IsOk());
     CHECK(world.Resolve<LoggingComponent>(logging.Value()).IsOk());
     {

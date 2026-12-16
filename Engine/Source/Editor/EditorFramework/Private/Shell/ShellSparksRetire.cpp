@@ -292,6 +292,8 @@ void ShellSparksRetire::Confirm(Span<const StringView> entries) noexcept {
                      "The Retire Stable IDs prompt could not be shown ({Error}); the IDs are not "
                      "retired",
                      ErrorCodeName(shown.Error()));
+        // 누름에 화면 반응이 없지 않게 거절 알림을 낸다(d4 리뷰 N2).
+        NotifyRefused(Text::FromValue(StringView(ErrorCodeName(shown.Error()))));
     }
 }
 
@@ -302,17 +304,18 @@ void ShellSparksRetire::HandleClosed(int32 result) noexcept {
         return;
     }
 
-    StringView views[MaxRetireIdsPerCompile];
-    const usize count =
-        entries_.Size() < MaxRetireIdsPerCompile ? entries_.Size() : MaxRetireIdsPerCompile;
-    for (usize index = 0; index < count; ++index) {
-        views[index] = entries_[index].View();
+    // 상한을 넘는 항목은 Confirm이 묻지 않으므로 오지 않는다. 오면 RequestRetire처럼 거절한다.
+    const usize count = entries_.Size();
+    Result<void> requested = Result<void>::Failure(ErrorCode::CapacityExceeded);
+    if (count <= MaxRetireIdsPerCompile) {
+        StringView views[MaxRetireIdsPerCompile];
+        for (usize index = 0; index < count; ++index) {
+            views[index] = entries_[index].View();
+        }
+
+        requested = save_.RequestRetire(Span<const StringView>(views, count));
     }
 
-    // 상한을 넘는 항목은 RequestRetire가 CapacityExceeded로 거절한다(메뉴가 막으므로 오지 않는다).
-    const auto requested = entries_.Size() <= MaxRetireIdsPerCompile
-                               ? save_.RequestRetire(Span<const StringView>(views, count))
-                               : Result<void>::Failure(ErrorCode::CapacityExceeded);
     entries_.Clear();
     if (requested) {
         return;
@@ -321,12 +324,13 @@ void ShellSparksRetire::HandleClosed(int32 result) noexcept {
     Log::Warning(LogEditorFramework, "The stable IDs could not be retired ({Error})",
                  ErrorCodeName(requested.Error()));
     const Text blocked = BlockedReason(count);
+    NotifyRefused(blocked.IsEmpty() ? Text::FromValue(StringView(ErrorCodeName(requested.Error())))
+                                    : blocked.Clone());
+}
+
+void ShellSparksRetire::NotifyRefused(Text&& reason) noexcept {
     ui::NotificationInfo info(allocator_);
-    info.text =
-        Text::Format(RetireRefusedText,
-                     {{"Reason", blocked.IsEmpty()
-                                     ? Text::FromValue(StringView(ErrorCodeName(requested.Error())))
-                                     : blocked.Clone()}});
+    info.text = Text::Format(RetireRefusedText, {{"Reason", Move(reason)}});
     info.defaultState = ui::NotificationCompletionState::Fail;
     (void)notifications_.AddShowLogLink(info);
     // 원인은 Add가 Warning으로 남긴다(STD93).

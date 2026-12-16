@@ -23,6 +23,7 @@
 #include <UiCore/ManualClock.h>
 #include <UiCore/ModalWindowService.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Layout/Overlay.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -35,9 +36,10 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
-// Retire ID 흐름 시험이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.127절 d4-D1–d4-D4): 은퇴
-// 요청의 오류와 다음 compile, 도구 인자 `--retire-ids`, 결과 알림 넷, 확인 대화상자(본문·Cancel·
-// Retire·열린 동안 둘째 요청), 행 메뉴 항목(중복·상한·꺼짐·목록이 바뀐 뒤 실행). 도구는 가짜
+// Retire ID 흐름 시험이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.127절 d4-D1–d4-D4와 d4 리뷰
+// 반영): 은퇴 요청의 오류와 다음 compile, 도구 인자 `--retire-ids`, 결과 알림 넷, 진행 없이 직접
+// 알림과 링크, 은퇴 안 됨의 진단 목록 유지, 시작 실패·꺼짐 알림, 확인 대화상자(본문·Cancel·Retire·
+// 열린 동안 둘째 요청·띄우지 못함), 행 메뉴 항목(중복·상한·꺼짐·목록이 바뀐 뒤 실행). 도구는 가짜
 // process이고 모달 창은 두 번째 Application에 내용을 붙이는 가짜 서비스다.
 
 namespace shell_sparks_retire_tests_file {
@@ -62,6 +64,12 @@ constexpr StringView RetireTypeEntry = "type:Game/Old";
 constexpr StringView RetireArgumentList = "field:Game/Hero.Health,type:Game/Old";
 constexpr StringView RetireOption = "--retire-ids";
 constexpr StringView RetireListingId = "Sparks";
+// 결과 알림의 제목·링크 글이다.
+constexpr StringView RetireNoticeTitle = "Compiling Sparks scripts";
+constexpr StringView RetireShowLog = "Show Log";
+constexpr StringView RetireShowMessageLog = "Show Message Log";
+// 은퇴 compile이 아닌 끝에서 앞 실행이 남긴 진단 수다(FillLostDiagnostics).
+constexpr usize RetireLostDiagnosticCount = 2;
 // 알림 글자 폭과 시험 창 크기다(셰이핑 결과는 보지 않는다).
 constexpr float RetireGlyphAdvance = 8.0f;
 constexpr Vec2 RetireArea{800, 600};
@@ -174,6 +182,10 @@ public:
     Result<ui::ModalWindowId> OpenModal(ui::ModalWindowRequest&& request,
                                         const SharedPtr<ui::Element>& content) noexcept override {
         (void)request;
+        if (failOpen) {
+            return Result<ui::ModalWindowId>::Failure(ErrorCode::OutOfMemory);
+        }
+
         if (!content || content->Parent()) {
             return Result<ui::ModalWindowId>::Failure(ErrorCode::InvalidArgument);
         }
@@ -205,6 +217,8 @@ public:
 
     ui::ModalWindowId open = 0;
     int32 opens = 0;
+    // 참이면 창을 열지 못한다(대화상자를 띄우지 못한 경우).
+    bool failOpen = false;
 
 private:
     ui::Application& dialogApp_;
@@ -400,6 +414,34 @@ struct RetireBench {
         const usize count = list->Count();
         return count != 0 && list->Item(count - 1)->TextElement() != nullptr &&
                list->Item(count - 1)->TextElement()->GetText() == expected;
+    }
+
+    // 마지막 알림의 부제다(없으면 빈 값).
+    StringView LastSubText() const noexcept {
+        const usize count = list->Count();
+        if (count == 0 || list->Item(count - 1)->SubTextLabel() == nullptr) {
+            return {};
+        }
+
+        return list->Item(count - 1)->SubTextLabel()->GetText();
+    }
+
+    // 마지막 알림의 링크 글이다(없으면 빈 값).
+    StringView LastLink() const noexcept {
+        const usize count = list->Count();
+        if (count == 0 || list->Item(count - 1)->HyperlinkElement() == nullptr) {
+            return {};
+        }
+
+        return list->Item(count - 1)->HyperlinkElement()->GetText();
+    }
+
+    // 진행 hub를 끈다(진행 작업 없이 도는 compile — 결과를 직접 알린다).
+    void StopHub() noexcept {
+        if (hub.ready) {
+            ProgressHub::Get().Shutdown();
+            hub.ready = false;
+        }
     }
 
     SystemAllocator allocator;
@@ -608,8 +650,118 @@ TEST(ShellSparksSave_RetireResultNotices) {
     CHECK(!bench.save.IsRetiring());
 }
 
+// 은퇴 안 됨의 진단 목록(d4 리뷰 S1): 은퇴 compile이 0으로 끝나도 은퇴를 보고하지 않았고 build
+// result가 없으면 앞 목록을 두고 진행은 실패다. 출력이 없는 끝과 `retired`가 모자란 끝 둘이다.
+TEST(ShellSparksSave_RetireKeepsDiagnosticsWhenNotRetired) {
+    RetireBench bench("retire-kept");
+    REQUIRE(bench.Make());
+    REQUIRE(FillLostDiagnostics(bench));
+
+    const StringView one[] = {RetireFieldEntry};
+    REQUIRE(bench.save.RequestRetire(one));
+    bench.Finish({}, 0);
+    const ProgressEvent* ended = bench.hub.PullEnd();
+    REQUIRE(ended != nullptr);
+    CHECK(ended->outcome == ProgressOutcome::Failed);
+    CHECK(RetireShowsAs(ended->detail,
+                        "Stable IDs not retired: the compile did not report the retired IDs"));
+    CHECK(bench.save.Diagnostics().Diagnostics().Size() == RetireLostDiagnosticCount);
+    CHECK(!bench.save.IsRetiring());
+
+    REQUIRE(bench.save.RequestRetire(RetireTwoEntries));
+    const StringView shortOf[] = {RetireIdsOne};
+    bench.Finish(shortOf, 0);
+    ended = bench.hub.PullEnd();
+    REQUIRE(ended != nullptr);
+    CHECK(ended->outcome == ProgressOutcome::Failed);
+    CHECK(bench.save.Diagnostics().Diagnostics().Size() == RetireLostDiagnosticCount);
+    CHECK(!bench.save.IsRetiring());
+}
+
+// 진행 작업 없이 직접 알림(d4-D4 끝 문단·d3-D3 링크 규칙): hub가 꺼지면 은퇴됨·compile 실패는 진행
+// 제목·부제와 Show Message Log(이번 compile이 진단을 확정), 은퇴 안 됨은 Show Log(앞 목록을 둠)다.
+// 은퇴 안 됨·취소는 알림이 없다.
+TEST(ShellSparksSave_RetireNoticesWithoutProgress) {
+    RetireBench bench("retire-direct");
+    REQUIRE(bench.Make());
+    bench.StopHub();
+    const StringView one[] = {RetireFieldEntry};
+
+    REQUIRE(bench.save.RequestRetire(one));
+    const StringView failed[] = {RetireIdsOne, RetireTypeDiagnostic, RetireBuildFailedOne};
+    bench.Finish(failed, 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.LastNoticeIs(RetireNoticeTitle));
+    CHECK(bench.LastSubText() == "Stable IDs retired \xE2\x80\x94 compile failed");
+    CHECK(bench.LastLink() == RetireShowMessageLog);
+
+    REQUIRE(bench.save.RequestRetire(one));
+    const StringView refused[] = {RetireRunnerError};
+    bench.Finish(refused, 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.LastNoticeIs(RetireNoticeTitle));
+    CHECK(bench.LastSubText() ==
+          "Stable IDs not retired: Sparks: retiring the stable IDs failed (exit 1)");
+    CHECK(bench.LastLink() == RetireShowLog);
+    const usize noticesBefore = bench.list->Count();
+
+    // 은퇴 안 됨·취소: 알림이 없다.
+    bench.process.exitOnStop = false;
+    REQUIRE(bench.save.RequestRetire(one));
+    bench.save.HoldForRebuild();
+    bench.process.Exit(project_build_test::StopExitCode);
+    bench.now += RetireLongWait;
+    bench.save.Tick(bench.now);
+    CHECK(!bench.save.IsRetiring());
+    REQUIRE(bench.Frame());
+    CHECK(bench.list->Count() == noticesBefore);
+    bench.save.ReleaseRebuild();
+    bench.process.exitOnStop = true;
+    bench.now += RetireLongWait;
+    bench.save.Tick(bench.now);
+    const StringView clean[] = {RetireBuildClean};
+    bench.Finish(clean, 0);
+}
+
+// 버려지는 은퇴의 알림(d4-D3·d4 리뷰 S2): 도구를 시작하지 못하면, 대기 중 저장 compile이 꺼지면
+// 실패 알림이고 은퇴는 풀린다.
+TEST(ShellSparksSave_RetireDroppedNotices) {
+    RetireBench bench("retire-dropped");
+    REQUIRE(bench.Make());
+    const StringView one[] = {RetireFieldEntry};
+
+    // 시작 실패.
+    bench.process.startStatus = {.code = platform::FileCode::NotFound, .nativeError = 0};
+    REQUIRE(bench.save.RequestRetire(one));
+    CHECK(!bench.save.IsRetiring());
+    REQUIRE(bench.Frame());
+    CHECK(bench.LastNoticeIs(RetireNoticeTitle));
+    CHECK(bench.LastSubText().StartsWith("Stable IDs not retired: "));
+    CHECK(bench.LastLink() == RetireShowLog);
+    bench.process.startStatus = {};
+
+    // 도는 compile 뒤에 대기하던 은퇴가 프로젝트 폴더 삭제로 버려진다.
+    bench.save.CompileScripts();
+    REQUIRE(bench.process.starts == 2);
+    REQUIRE(bench.save.RequestRetire(one));
+    CHECK(bench.save.IsRetiring());
+    platform::DirectoryChange removed;
+    removed.kind = platform::DirectoryChangeKind::RootRemoved;
+    removed.entry = platform::DirectoryEntryKind::Unknown;
+    removed.path = "";
+    (void)bench.save.NoteChange(removed, bench.now);
+    CHECK(!bench.save.IsRetiring());
+    REQUIRE(bench.Frame());
+    CHECK(bench.LastNoticeIs(RetireNoticeTitle));
+    CHECK(bench.LastSubText() == "Stable IDs not retired: Sparks compiles were turned off");
+    const StringView clean[] = {RetireBuildClean};
+    bench.Finish(clean, 0);
+    CHECK(bench.process.starts == 2);
+}
+
 // 확인 대화상자(d4-D2): 본문(하나·여럿), Cancel은 도구를 시작하지 않고, Retire는 `--retire-ids`로
-// 돈다. 물음이 열린 동안 둘째 요청은 버린다. 창이 없으면 묻지 않는다.
+// 돈다. 물음이 열린 동안 둘째 요청은 버린다. 띄우지 못하면 거절 알림이다(d4 리뷰 N2). 창이 없으면
+// 묻지 않는다.
 TEST(ShellSparksRetire_ConfirmStartsRetireCompile) {
     RetireBench bench("retire-confirm");
     REQUIRE(bench.Make());
@@ -643,6 +795,16 @@ TEST(ShellSparksRetire_ConfirmStartsRetireCompile) {
     CHECK(bench.RetireArgument() == RetireArgumentList);
     const StringView retired[] = {RetireIdsTwo, RetireBuildClean};
     bench.Finish(retired, 0);
+    (void)bench.hub.PullEnd();
+
+    // 띄우지 못하면 거절 알림이고 은퇴하지 않는다.
+    bench.service->failOpen = true;
+    retire.Confirm(one);
+    CHECK(!retire.IsPrompting());
+    CHECK(bench.process.starts == 1);
+    REQUIRE(bench.Frame());
+    CHECK(bench.LastNoticeIs("The stable IDs could not be retired (OutOfMemory)"));
+    bench.service->failOpen = false;
 
     // 창을 떼면 묻지 않는다(은퇴하지 않는다).
     retire.DetachWindow();

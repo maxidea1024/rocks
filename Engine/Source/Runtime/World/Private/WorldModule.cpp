@@ -14,6 +14,8 @@
 #include <World/Navigation/AvoidanceManager.h>
 #include <World/Navigation/AvoidanceSettings.generated.h>
 #include <World/SubsystemCatalogOffer.h>
+#include <World/WorldClassesSettings.generated.h>
+#include <World/WorldClassesSettings.h>
 #include <World/WorldSubsystemCatalog.h>
 
 ROCKS_DEFINE_HOST_SERVICE(rocks::WorldSubsystemCatalog)
@@ -26,12 +28,17 @@ namespace {
 // 만들어 호스트 서비스로 올리고 디버그 선 World Subsystem을 올린다(Docs/Design/EngineRuntime 40장
 // ERD135 — World에 의존하는 엔진 모듈은 이 뒤에 시작해 Startup에서 catalog를 찾는다). 시네마틱
 // 카메라 프리셋 설정(Docs/Design/EngineRuntime 37.11.2절)은 HostSettings가 설정 파일을 읽기 전에
-// 모든 모듈의 RegisterSettings를 부를 때 등록한다.
+// 모든 모듈의 RegisterSettings를 부를 때 등록한다. 프로젝트 WorldSettings 클래스 설정(Docs/Design/
+// WorldSettings 2.2절)도 여기서 등록한다.
 class WorldModule final : public ModuleImplementation {
 public:
     static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
         if (Result<void> camera = context.RegisterSettings<CinematicCameraSettings>(); !camera) {
             return camera;
+        }
+
+        if (Result<void> classes = context.RegisterSettings<WorldClassesSettings>(); !classes) {
+            return classes;
         }
 
         // RVO 회피 설정·CVar(Docs/Design/AiRuntime 10.7절).

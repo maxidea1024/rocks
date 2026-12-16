@@ -122,7 +122,7 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5b2b | 대상 타깃 domain 집합: 링크 폐포 모듈 이름을 쿠킹에 넘김, 여러 모듈이 쓰는 키를 Runtime 모듈 domain에 두는 text-sync 규칙(빌드 세션과 맞춤) |
 | LZ5b2c | asset-cook이 쿠킹 루트 `Localization/`에 `.textcat`을 둠, 호스트의 `cookedFolder`, 출시 빌드의 `roots` 거부(쿠킹·에셋 세션과 맞춤) |
 | LZ5b2d | 설치형 에디터의 `<언어>.editor.textcat`(후속 — 설치형 배포 때) |
-| LZ5c1 | 인스펙터 Text 편집기(6.4절): 원문 편집(번역은 옆에 읽기 전용), 코드 문구 고르기·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id |
+| LZ5c1 | 인스펙터 Text 편집기(6.4절 "LZ5c1 구현 규칙"): 원문 편집(번역은 메뉴·툴팁에 읽기 전용), 코드 문구 고르기·Unlink·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id — 편집 명령 `SetText`(EditorBackend)·값 칸(Inspector)·`CopyCodeTextRegistry`(Strata 세션과 맞춤) |
 | LZ5c2 | 에셋 문구 재발급: 복제·Save As·다른 에셋 붙여 넣기(클립보드 출처 에셋 id), Prefab 덮어쓰기, 재발급하지 않는 경우 시험 |
 | LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |

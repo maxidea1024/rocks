@@ -1,5 +1,6 @@
 #include "WorldInternal.h"
 
+#include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
 #include <Collision/CollisionSettings.generated.h>
 #include <Collision/CollisionSettings.h>
@@ -19,6 +20,8 @@
 #include <World/World.module.generated.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldLog.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks {
 
@@ -154,7 +157,10 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       regenerationSlots_(allocator), regenerationEnded_(allocator),
-      regenerationListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
+      regenerationListeners_(allocator),
+      worldSettingsType_(desc.worldSettingsType != TypeId{} ? desc.worldSettingsType
+                                                            : ObjectTypeIdOf<WorldSettings>()),
+      worldSettingsListeners_(allocator), gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler),
       settings_(desc.settings), tags_(desc.tags), collisionProfiles_(allocator),
       gcSchedule_(desc.gcSchedule) {
     kind_ = desc.kind;
@@ -404,6 +410,25 @@ Result<void> World::Initialize() noexcept {
         return built;
     }
 
+    // WorldSettings 클래스는 등록된, 만들 수 있는 WorldSettings 파생이어야 한다(Docs/Design/
+    // WorldSettings 2.6절 — 엔진은 시작 때 이미 검사했다. 직접 만든 World의 잘못된 값을 여기서
+    // 막는다).
+    {
+        TypeRegistry& types = objects_.Types();
+        auto derived = types.IsA(worldSettingsType_, ObjectTypeIdOf<WorldSettings>());
+        auto lease = types.Acquire(worldSettingsType_);
+        const bool constructible = lease &&
+                                   !HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract) &&
+                                   lease.Value().Ops().construct != nullptr;
+        if (!derived || !derived.Value() || !constructible) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld, "WorldDesc::worldSettingsType is not a registered, constructible "
+                                 "WorldSettings class");
+            ReleaseCVarScope();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     ObjectAccessScope scope(Access());
     auto persistent = CreateLevelInternal("Persistent", true);
     if (!persistent) {
@@ -415,6 +440,21 @@ Result<void> World::Initialize() noexcept {
 
     // Subsystem Initialize가 Actor를 Spawn할 수 있도록 먼저 Initialized로 둔다.
     state_ = WorldState::Initialized;
+    // persistent Level의 WorldSettings다(Docs/Design/WorldSettings 2.4절 — UE InitializeNewWorld
+    // 자리, 기본값, 저장하지 않음). 실패하면 Created로 되돌린다.
+    if (auto settings = SpawnLevelWorldSettings(persistentLevel_, false); !settings) {
+        DestroyAllActors(EndPlayReason::Quit);
+        while (levels_.Size() != 0) {
+            ReleaseLevel(levels_.Size() - 1);
+        }
+
+        persistentLevel_ = {};
+        ReleaseCVarScope();
+        state_ = WorldState::Created;
+        return Result<void>::Failure(settings.Error());
+    }
+
+    notifiedWorldSettings_ = WorldSettingsActor();
     Result<void> initialized = Result<void>::Success();
     outerOpen_ = true;
     {
@@ -433,6 +473,10 @@ Result<void> World::Initialize() noexcept {
     if (!initialized) {
         // 그동안 Spawn된 Actor와 Level을 정리하고 Created로 되돌린다.
         DestroyAllActors(EndPlayReason::Quit);
+        mainLevel_ = {};
+        reservedLevel_ = {};
+        reservedWorldSettings_ = {};
+        notifiedWorldSettings_ = {};
         pendingStart_.Clear();
         pendingComponentStart_.Clear();
         while (levels_.Size() != 0) {
@@ -585,16 +629,9 @@ Result<void> World::EndPlay(EndPlayReason reason) noexcept {
     ChangeTermination termination(*this);
     state_ = WorldState::EndingPlay;
     // 모든 Actor를 그 이유로 정리 대기에 넣고 바로 정리한다(프레임 밖이므로 안전 지점을 기다리지
-    // 않는다). LevelScript가 생기면 Level마다 LevelScript를 먼저 넣는다(LD8 — DestroyLevel과 같은
-    // 규칙).
-    for (const ActorRecord& record : actors_) {
-        if (record.state != ActorState::PendingDestroy) {
-            auto destroyed = DestroyActorFor(record.handle, reason);
-            (void)destroyed;
-        }
-    }
-
-    FlushDestroys();
+    // 않는다 — WorldSettings는 마지막, DestroyAllActors). LevelScript가 생기면 Level마다
+    // LevelScript를 먼저 넣는다(LD8 — DestroyLevel과 같은 규칙).
+    DestroyAllActors(reason);
     {
         HookScope hooks(*this);
         for (usize index = subsystems_.Count(); index > 0; --index) {
@@ -829,6 +866,10 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         }
 
         persistentLevel_ = {};
+        mainLevel_ = {};
+        reservedLevel_ = {};
+        reservedWorldSettings_ = {};
+        notifiedWorldSettings_ = {};
         ReleaseCVarScope();
     }
 

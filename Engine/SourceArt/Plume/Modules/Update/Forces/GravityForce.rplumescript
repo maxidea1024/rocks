@@ -14,7 +14,12 @@
       "version.major": 1,
       "libraryVisibility": "Library",
       "category": "Forces",
-      "description": "Applies a gravity force to particles in cm/s^2. This acceleration is the same regardless of mass."
+      "description": "Applies a gravity force to particles in cm/s^2. This acceleration is the same regardless of mass.",
+      "moduleDependencies[0]": "{}",
+      "moduleDependencies[0].id": "SolveForcesAndVelocity",
+      "moduleDependencies[0].type": "PostDependency",
+      "moduleDependencies[0].scriptConstraint": "SameScript",
+      "moduleDependencies[0].description": "In particle update, add a Solve Forces and Velocity module after this one. In particle spawn, add an Apply Initial Forces module at the end of the stack."
     }
   },
   "graph": {

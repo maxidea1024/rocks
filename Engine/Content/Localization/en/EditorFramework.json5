@@ -798,6 +798,9 @@
     "Shell.Sparks.RetireBusy": {
       "source": "Stable IDs are being retired"
     },
+    "Shell.Sparks.RetireDroppedOff": {
+      "source": "Sparks compiles were turned off"
+    },
     "Shell.Sparks.RetireId": {
       "source": "Retire ID"
     },
@@ -824,6 +827,9 @@
     },
     "Shell.Sparks.RetireTooMany": {
       "source": "Select at most {Count} IDs to retire at once"
+    },
+    "Shell.Sparks.RetireUnreported": {
+      "source": "the compile did not report the retired IDs"
     },
     "Shell.Sparks.RetiredCompileCancelled": {
       "source": "Stable IDs retired — the compile was cancelled"

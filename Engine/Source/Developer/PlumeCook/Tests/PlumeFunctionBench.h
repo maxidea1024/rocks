@@ -208,15 +208,42 @@ inline float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max)
     return min + product;
 }
 
+// Unit Vector 함수의 각 범위·z 범위다(UE 호출 핀 저장 값 6.283185, −1·1).
+inline constexpr float RandomTwoPi = 6.283185f;
+inline constexpr float RandomZMin = -1.0f;
+inline constexpr float RandomZWidth = 2.0f;
+
+// Unit Vector 3D의 z 기대값이다: Range vec2 호출의 둘째 성분 −1 + r₁ × 2.
+inline float RandomExpectedZ(const RandomSeeds& seeds) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
+    const float product = lanes[1] * RandomZWidth;
+    return RandomZMin + product;
+}
+
+// Unit Vector 3D의 각 θ다: Range vec2 호출의 첫 성분 0 + r₀ × 2π.
+inline float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
+    return lanes[0] * RandomTwoPi;
+}
+
 // ---- 함수 시험 이미터 ----
 
 // 라이브러리 함수 시험 이미터다: 입자 생성 사슬(시험이 호출·probe를 넣는다), 나머지 단계는 통과.
 struct BenchFunctionEmitter {
-    BenchFunctionEmitter() noexcept
-        : emitter(bench.env), spawn(emitter.doc, emitter.map), update(emitter.doc, emitter.map) {
-        // 가져오기는 PlumeCook_EngineScriptSources가 시험한다 — 여기서는 준비다.
-        plume_compiler_test::Need(bench.ready && bench.ImportAll(), "function bench import failed");
+    // 엔진 스크립트를 스스로 가져온다.
+    BenchFunctionEmitter() noexcept : BenchFunctionEmitter(ownBench, true) {
     }
+
+    // 이미 가져온 shared를 함께 쓴다(probe 패스마다 다시 가져오지 않는다 — 가져오기가 패스 시간의
+    // 대부분이다). shared는 이 이미터보다 오래 산다.
+    explicit BenchFunctionEmitter(ModuleBench& shared) noexcept
+        : BenchFunctionEmitter(shared, false) {
+    }
+
+    BenchFunctionEmitter(const BenchFunctionEmitter&) = delete;
+    BenchFunctionEmitter& operator=(const BenchFunctionEmitter&) = delete;
 
     // 함수 호출 노드다(인터페이스 핀은 시험이 고른다 — 저장 값은 Set으로 넣는다).
     Guid Call(StringView name, AssetId function,
@@ -301,7 +328,20 @@ struct BenchFunctionEmitter {
         return Span<const PlumeSystemCompileEmitter>(entries);
     }
 
-    ModuleBench bench;
+private:
+    BenchFunctionEmitter(ModuleBench& scripts, bool import) noexcept
+        : bench(scripts), emitter(bench.env), spawn(emitter.doc, emitter.map),
+          update(emitter.doc, emitter.map) {
+        // 가져오기는 PlumeCook_EngineScriptSources가 시험한다 — 여기서는 준비다.
+        plume_compiler_test::Need(bench.ready && (!import || bench.ImportAll()),
+                                  "function bench import failed");
+    }
+
+    // 스스로 가져올 때의 bench다(함께 쓰면 비어 있다 — 선언 차례상 bench보다 먼저 만들어진다).
+    ModuleBench ownBench;
+
+public:
+    ModuleBench& bench;
     plume_compiler_test::SystemEmitterDoc emitter;
     BenchChain spawn;
     BenchChain update;
@@ -310,9 +350,10 @@ struct BenchFunctionEmitter {
 
 // 함수 시험 시스템 컴파일이다(사슬을 끝내고 합성한다).
 struct BenchFunctionCompile {
-    BenchFunctionCompile(BenchFunctionEmitter& function, bool determinism) noexcept
+    BenchFunctionCompile(BenchFunctionEmitter& function, bool determinism,
+                         bool localSpace = false) noexcept
         : system(function.bench.env),
-          compiled(function.Finish(false, determinism), system, function.Emitters()) {
+          compiled(function.Finish(localSpace, determinism), system, function.Emitters()) {
     }
 
     // 성공했고 메시지가 없는가. 아니면 메시지를 stderr에 찍는다(오류를 기대하는 시험은 이 함수를
@@ -662,22 +703,44 @@ private:
     }
 };
 
-// build(function)으로 시험 호출을 넣고 expect(probes)로 기대값을 계산해, 기대값 계산이 모르는
-// probe를 찾지 않을 때까지 probe와 함께 컴파일·실행을 되풀이한 뒤 check(run)을 부른다.
-// determinism은 이미터 결정성 표지다.
+// 실행 틀이 엔진·User 값을 묻는 함수다(DataRunFill 값 함수).
+using BenchValueFunction = uint32 (*)(PlumeUniformSourceKind kind, StringView name,
+                                      uint32 component) noexcept;
+
+// 함수 시험 시스템의 이미터 표지와 엔진 값이다.
+struct BenchProbeSetup {
+    // 이미터 결정성 표지다.
+    bool determinism = false;
+    // 이미터 로컬 공간 표지다.
+    bool localSpace = false;
+    BenchValueFunction values = BenchValues;
+};
+
+// expect(probes)로 기대값을 계산해, 기대값 계산이 모르는 probe를 찾지 않을 때까지 probe만 넣은
+// 시스템의 컴파일·실행을 되풀이한다(probe 값을 모으는 패스에는 시험 호출이 필요 없다 — 모듈 시험의
+// 컴파일 시간). 마지막 패스는 build(function)의 시험 호출과 probe를 한 시스템에 넣어 돌리고
+// check(run)을 부른다(비교하는 probe bit는 시험 호출과 같은 시스템의 값이다).
 template <typename Build, typename Expect, typename Check>
-void BenchWithProbes(bool determinism, Build&& build, Expect&& expect, Check&& check) noexcept {
+void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expect,
+                     Check&& check) noexcept {
+    // 엔진 스크립트는 한 번 가져와 모든 패스가 함께 쓴다.
+    ModuleBench scripts;
+    REQUIRE(scripts.ready);
+    REQUIRE(scripts.ImportAll());
     FunctionProbes probes;
     for (usize pass = 0; pass < FunctionProbePasses; ++pass) {
         probes.Begin();
         expect(probes);
         const bool complete = probes.Complete();
-        BenchFunctionEmitter function;
-        build(function);
+        BenchFunctionEmitter function(scripts);
+        if (complete) {
+            build(function);
+        }
+
         probes.Add(function);
-        BenchFunctionCompile compiled(function, determinism);
+        BenchFunctionCompile compiled(function, setup.determinism, setup.localSpace);
         REQUIRE(compiled.Clean());
-        BenchExecution run(compiled.compiled.data);
+        BenchExecution run(compiled.compiled.data, setup.values);
         probes.Read(run);
         if (complete) {
             check(run);
@@ -687,6 +750,15 @@ void BenchWithProbes(bool determinism, Build&& build, Expect&& expect, Check&& c
 
     // probe 깊이가 FunctionProbePasses를 넘었다(시험 결함).
     CHECK(false);
+}
+
+// determinism은 이미터 결정성 표지다(월드 공간, 엔진 값 BenchValues).
+template <typename Build, typename Expect, typename Check>
+void BenchWithProbes(bool determinism, Build&& build, Expect&& expect, Check&& check) noexcept {
+    BenchProbeSetup setup;
+    setup.determinism = determinism;
+    BenchWithProbes(setup, static_cast<Build&&>(build), static_cast<Expect&&>(expect),
+                    static_cast<Check&&>(check));
 }
 
 } // namespace rocks::plume_cook_test
