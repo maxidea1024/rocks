@@ -1,6 +1,7 @@
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
 #include "../Private/Shell/ShellAssetEditing.h"
 
+#include <Base/Compiler.h>
 #include <Core/Time/DateTime.h>
 #include <Core/Time/TimeSpan.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>

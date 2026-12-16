@@ -6,6 +6,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
 #include <EditorBackend/AssetEditing/AssetEditingListener.h>
+#include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 #include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
@@ -36,8 +37,11 @@ class ROCKS_EDITORBACKEND_API AssetEditing final : private PackageDirtyTracker,
                                                    private EditObserver,
                                                    private AutosaveParticipant {
 public:
+    // preSave는 저장 전 hook 표다(Docs/Design/MaterialEditor 5.4절 — null이면 hook 없음). 이
+    // 기반보다 오래 산다.
     AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
-                 TransactionLimits limits = {}) noexcept;
+                 TransactionLimits limits = {},
+                 const AssetPreSaveHooks* preSave = nullptr) noexcept;
     ~AssetEditing();
     AssetEditing(const AssetEditing&) = delete;
     AssetEditing& operator=(const AssetEditing&) = delete;
@@ -95,10 +99,12 @@ public:
     Result<void> CloseDocument(AssetDocument& document) noexcept;
 
     // 열린 패키지 id를 저장한다(19.5절). 앞검사(Busy — 아무것도 쓰지 않는다): 기록부의 열린
-    // Transaction·적용·통지 중, 그 문서의 끝나지 않은 명령 끌기. 그 뒤
+    // Transaction·적용·통지 중, 그 문서의 끝나지 않은 명령 끌기. 그 뒤 대표 객체 타입의 저장 전
+    // hook(MaterialEditor 5.4절 — 표가 있고 그 타입이 등록됐을 때, warnings를 넘긴다)을 부르고
     // EditorPackageSet::Save다(성공하면 집합이 저장 수를 올리고 dirty를 지운다 — 기록부는 그대로라
-    // 저장 뒤에도 undo한다). 오류: 시작 전 NotReady, 앞검사 Busy, 집합 Save의
-    // 오류(ExternalModification 포함 — failure 진단).
+    // 저장 뒤에도 undo한다). hook이 실패하면 아무것도 쓰지 않고 Error 로그 한 줄과 그
+    // 오류다(failure 진단은 code None·error·asset). 오류: 시작 전 NotReady, 앞검사 Busy, 대표 객체
+    // 타입 조회 오류, hook의 오류, 집합 Save의 오류(ExternalModification 포함 — failure 진단).
     Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
                       const EditorSaveOptions& options = {},
                       Array<EditorWarning>* warnings = nullptr,
@@ -163,7 +169,12 @@ private:
     // at의 문서를 알리고 등록을 풀고 부순다(선택 단계는 뗀 뒤).
     void DestroyDocument(usize at) noexcept;
 
+    // 열린 패키지 id 대표 객체 타입의 저장 전 hook을 부른다(표·hook이 없으면 아무것도 하지 않는다).
+    Result<void> RunPreSave(AssetId id, Array<EditorWarning>* warnings,
+                            AssetDiagnostic* failure) noexcept;
+
     Allocator& allocator_;
+    const AssetPreSaveHooks* preSave_ = nullptr;
     EditorPackageSet& set_;
     EditDocuments& registered_;
     RegistryEditing editing_;

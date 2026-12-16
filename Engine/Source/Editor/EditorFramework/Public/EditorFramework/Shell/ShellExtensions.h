@@ -4,6 +4,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/AssetDetailsExtension.h>
 #include <EditorFramework/Shell/AssetPickerExtension.h>
+#include <EditorFramework/Shell/AssetPreSaveExtension.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <EditorFramework/Shell/PathPickerExtension.h>
 #include <EditorFramework/Shell/ReferenceViewerExtension.h>
@@ -12,6 +13,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 
 namespace rocks::editor {
 
@@ -233,6 +235,16 @@ public:
     // InvalidArgument, 그 밖은 등록한 함수의 오류.
     Result<void> ShowReferences(Span<const AssetId> assets) noexcept;
 
+    // 에셋 타입의 저장 전 hook을 등록한다(Docs/Design/MaterialEditor 5.4절 — 셸 에셋 편집 기반이
+    // AssetPreSave() 표로 부른다). 토큰을 놓으면 hook(그 lease)을 놓는다. 오류: 빈 type·hook 없음
+    // InvalidArgument, 같은 type AlreadyExists, 할당 실패.
+    Result<ShellExtensionToken> RegisterAssetPreSave(AssetPreSaveExtension&& extension) noexcept;
+
+    // 저장 전 hook 표다(셸 에셋 편집 기반이 쥔다 — 이 등록부와 같은 수명).
+    const AssetPreSaveHooks& AssetPreSave() const noexcept {
+        return preSaveHooks_;
+    }
+
 private:
     friend class ShellExtensionToken;
 
@@ -249,6 +261,13 @@ private:
     struct PageEntry {
         uint64 handle = 0;
         GalleryPageExtension page;
+    };
+
+    // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease).
+    struct PreSaveEntry {
+        uint64 handle = 0;
+        AssetPreSaveToken token;
+        ModuleLease lease;
     };
 
     void Release(uint64 handle) noexcept;
@@ -285,6 +304,9 @@ private:
     ReferenceViewerExtension referenceViewer_{};
     uint64 referenceViewerHandle_ = 0;
     RestartAction restart_{};
+    // 저장 전 hook 표와 그 등록이다(등록이 표보다 먼저 부서진다 — 선언 순서).
+    AssetPreSaveHooks preSaveHooks_;
+    Array<PreSaveEntry> preSaves_;
     uint64 nextHandle_ = 1;
 };
 

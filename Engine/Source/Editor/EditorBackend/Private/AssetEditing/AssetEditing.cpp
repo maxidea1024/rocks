@@ -49,8 +49,8 @@ bool IsInteractive(EditChangeKind kind) noexcept {
 
 // 기록부는 집합 Registry 위에 만든다(집합이 Initialize된 뒤여야 한다).
 AssetEditing::AssetEditing(Allocator& allocator, EditorPackageSet& set, EditDocuments& documents,
-                           TransactionLimits limits) noexcept
-    : allocator_(allocator), set_(set), registered_(documents),
+                           TransactionLimits limits, const AssetPreSaveHooks* preSave) noexcept
+    : allocator_(allocator), preSave_(preSave), set_(set), registered_(documents),
       editing_(allocator, set.Registry(), set.Access(), limits), documents_(allocator),
       listeners_(allocator) {
 }
@@ -217,7 +217,55 @@ Result<void> AssetEditing::Save(AssetId id, const AssetDatabaseLock& lock,
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
+    if (auto prepared = RunPreSave(id, warnings, failure); !prepared) {
+        return prepared;
+    }
+
     return set_.Save(id, lock, options, warnings, failure);
+}
+
+Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings,
+                                      AssetDiagnostic* failure) noexcept {
+    // 열리지 않은 패키지는 집합 Save가 NotFound로 거부한다.
+    const EditorPackageInfo* info = set_.Find(id);
+    if (preSave_ == nullptr || preSave_->Count() == 0 || info == nullptr) {
+        return Result<void>::Success();
+    }
+
+    ObjectRegistry& registry = set_.Registry();
+    const ObjectAccessContext access = set_.Access();
+    auto representative = registry.FindChild(access, info->package, "");
+    if (!representative) {
+        // 대표 객체가 없는 패키지는 맞출 대상이 없다(hook은 대표 객체 타입에 건다).
+        return representative.Error() == ErrorCode::NotFound
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(representative.Error());
+    }
+
+    auto type = registry.AcquireType(access, representative.Value());
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    const TypeId typeId = type.Value().Id();
+    const AssetPreSaveHook* hook = preSave_->Find(typeId);
+    if (hook == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto ran = hook->Execute({id, representative.Value(), set_, warnings});
+    if (!ran) {
+        // 조용히 낡은 파생 값으로 저장하지 않는다 — 저장이 hook 오류로 실패한다.
+        Log::Error(LogEditorBackend, "The pre-save hook of {Asset} (type {Type}) failed: {Error}",
+                   id, typeId, ErrorCodeName(ran.Error()));
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = ran.Error();
+            failure->asset = id;
+        }
+    }
+
+    return ran;
 }
 
 Result<void> AssetEditing::ClosePackage(AssetId id, bool discard,

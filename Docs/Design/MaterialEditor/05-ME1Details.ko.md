@@ -56,7 +56,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - `Register(TypeId type, AssetPreSaveHook&& hook) → Result<AssetPreSaveToken>`. 같은 타입 두 번이면 AlreadyExists다. 토큰을 놓으면 뗀다. 대응은 정확한 타입이다(base 사슬을 따르지 않음 — 함수·인스턴스는 ME9에서 따로 등록).
 - `Find(TypeId) → const AssetPreSaveHook*`.
 
-**소유와 노출.** 셸 모듈(EditorFramework)이 표 하나를 모듈 수명으로 쥔다(`ShellExtensions`와 같은 수명). 편집기 모듈은 `ShellExtensions::RegisterAssetPreSave(TypeId, AssetPreSaveHook&&) → Result<ShellExtensionToken>`로 건다(셸 확장 등록과 같은 토큰·lease 규칙 — 모듈을 내리면 풀린다). `AssetEditing`은 생성 때 `const AssetPreSaveHooks*`(null이면 hook 없음)를 받는다. RunShell의 `ShellAssetEditing`이 셸의 표를 넘긴다.
+**소유와 노출.** 셸 확장 등록부(`ShellExtensions`)가 표 하나를 쥔다(같은 수명 — `ShellExtensions::AssetPreSave()`가 const 참조를 준다). 편집기 모듈은 `ShellExtensions::RegisterAssetPreSave(AssetPreSaveExtension&&) → Result<ShellExtensionToken>`로 건다. `AssetPreSaveExtension{type, hook, lease}`이고 다른 셸 확장과 같은 토큰·lease 규칙이다(lease는 등록이 남은 동안 hook 코드를 보존한다 — 모듈을 내리면 토큰을 놓아 풀린다). 오류: hook 없음·빈 타입 InvalidArgument, 같은 타입 AlreadyExists. hook 호출 안에서 등록을 바꾸지 않는다(소유 스레드·모듈 수명 등록이라 저장 중 모듈을 내리지 않는다). `AssetEditing`은 생성 때 `const AssetPreSaveHooks*`(null이면 hook 없음)를 받는다. RunShell의 `ShellAssetEditing`이 셸의 표를 넘긴다.
 
 **hook 인자 `AssetPreSaveArgs`.**
 - `asset`: 저장할 에셋 id.

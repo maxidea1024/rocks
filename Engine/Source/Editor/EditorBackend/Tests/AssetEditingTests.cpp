@@ -7,6 +7,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -134,7 +135,7 @@ struct Scene {
     explicit Scene(AssetEnv& env) noexcept
         : allocator(env.allocator), root("asset-editing"), project(env.allocator, root.Root()),
           hooks(env.allocator, env.types), documents(env.allocator),
-          commands(env.allocator, documents) {
+          commands(env.allocator, documents), preSave(env.allocator) {
     }
 
     // 타입 등록(레벨 — 거부 시험)·집합·패키지·편집 기반을 만든다. sources가 있으면 시험 원본
@@ -167,7 +168,8 @@ struct Scene {
             return false;
         }
 
-        auto editingMade = UniquePtr<AssetEditing>::TryMake(allocator, allocator, *set, documents);
+        auto editingMade = UniquePtr<AssetEditing>::TryMake(allocator, allocator, *set, documents,
+                                                            editor::TransactionLimits{}, &preSave);
         if (!editingMade) {
             return false;
         }
@@ -251,6 +253,8 @@ struct Scene {
     UniquePtr<EditorPackageSet> set;
     EditDocuments documents;
     EditCommands commands;
+    // 저장 전 hook 표다(비면 hook 없음 — 편집 기반보다 오래 산다).
+    editor::AssetPreSaveHooks preSave;
     // 집합보다 먼저 부순다(멤버 역순).
     UniquePtr<AssetEditing> editing;
     uint64 requests = 0;
@@ -757,6 +761,130 @@ TEST(AssetEditing_ReloadAfterExternalChange) {
     REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
     CHECK(files.Has(fileName.View()) && !scene.Info(HeroEditId).missing);
     CHECK(!scene.Info(HeroEditId).dirty);
+}
+
+namespace {
+
+// 저장 전 hook이 본 인자와 부른 수다.
+struct PreSaveProbe {
+    usize calls = 0;
+    AssetId asset{};
+    ObjectHandle object{};
+    const EditorPackageSet* packages = nullptr;
+    Array<EditorWarning>* warnings = nullptr;
+    // 부를 때 그 패키지가 아직 저장 전(dirty)이었는지다.
+    bool dirtyAtCall = false;
+    ErrorCode fail = ErrorCode::None;
+};
+
+editor::AssetPreSaveHook ProbeHook(PreSaveProbe& probe) noexcept {
+    return editor::AssetPreSaveHook::CreateLambda(
+        [&probe](const editor::AssetPreSaveArgs& args) noexcept {
+            ++probe.calls;
+            probe.asset = args.asset;
+            probe.object = args.object;
+            probe.packages = &args.packages;
+            probe.warnings = args.warnings;
+            const EditorPackageInfo* info = args.packages.Find(args.asset);
+            probe.dirtyAtCall = info != nullptr && info->dirty;
+            return probe.fail == ErrorCode::None ? Result<void>::Success()
+                                                 : Result<void>::Failure(probe.fail);
+        });
+}
+
+} // namespace
+
+// 표 등록: 빈 타입·hook 없음 InvalidArgument, 같은 타입 AlreadyExists, 토큰을 놓으면(옮긴 토큰
+// 포함) 뗀다(MaterialEditor 5.4절).
+TEST(AssetEditing_PreSaveHookTableRules) {
+    SystemAllocator allocator;
+    editor::AssetPreSaveHooks table(allocator);
+    PreSaveProbe probe;
+    const TypeId type = GeneratedType<EditableAsset>::Id();
+    CHECK(ErrorOf(table.Register(TypeId{}, ProbeHook(probe))) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(table.Register(type, editor::AssetPreSaveHook{})) == ErrorCode::InvalidArgument);
+    auto token = table.Register(type, ProbeHook(probe));
+    REQUIRE(token);
+    CHECK(token.Value().IsActive() && table.Count() == 1 && table.Find(type) != nullptr);
+    CHECK(ErrorOf(table.Register(type, ProbeHook(probe))) == ErrorCode::AlreadyExists);
+    CHECK(table.Find(GeneratedType<LevelAsset>::Id()) == nullptr);
+    editor::AssetPreSaveToken moved = Move(token.Value());
+    CHECK(!token.Value().IsActive() && moved.IsActive());
+    token.Value().Reset();
+    CHECK(table.Count() == 1);
+    moved.Reset();
+    moved.Reset();
+    CHECK(table.Count() == 0 && table.Find(type) == nullptr);
+    auto again = table.Register(type, ProbeHook(probe));
+    CHECK(again && table.Count() == 1);
+}
+
+// 저장은 앞검사 뒤 대표 객체 타입의 hook을 부르고(저장 전 — 패키지는 아직 dirty) 집합 Save다.
+// hook에는 에셋·대표 객체·집합·경고 목록이 간다. 다른 타입 hook은 부르지 않는다.
+TEST(AssetEditing_PreSaveHookRunsBeforeSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    PreSaveProbe probe;
+    PreSaveProbe levelProbe;
+    auto token = scene.preSave.Register(GeneratedType<EditableAsset>::Id(), ProbeHook(probe));
+    auto levelToken =
+        scene.preSave.Register(GeneratedType<LevelAsset>::Id(), ProbeHook(levelProbe));
+    REQUIRE(token && levelToken);
+    AssetDocument* hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    Array<EditorWarning> warnings(scene.allocator);
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock, {}, &warnings));
+    CHECK(probe.calls == 1 && levelProbe.calls == 0);
+    CHECK(probe.asset == FixedId(HeroEditId));
+    CHECK(probe.object == scene.Representative(HeroEditId));
+    CHECK(probe.packages == scene.set.Get() && probe.warnings == &warnings);
+    CHECK(probe.dirtyAtCall);
+    CHECK(!scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
+
+    // 끌기 중 앞검사 Busy면 hook을 부르지 않는다.
+    PropertyPathBuffer path;
+    REQUIRE(scene.LevelPath(HeroEditId, path));
+    const ObjectHandle targets[] = {scene.Representative(HeroEditId)};
+    auto begun = scene.commands.BeginInteractive(scene.Header(*hero), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock)) == ErrorCode::Busy);
+    CHECK(probe.calls == 1);
+    REQUIRE(scene.commands.CancelInteractive(scene.Header(*hero, begun.transactionId)).IsSuccess());
+
+    // 토큰을 놓으면 부르지 않는다.
+    token.Value().Reset();
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(probe.calls == 1);
+}
+
+// hook이 실패하면 그 오류로 저장이 실패하고 아무것도 쓰지 않는다(진단 code None·error·asset).
+TEST(AssetEditing_PreSaveHookFailureWritesNothing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    PreSaveProbe probe;
+    probe.fail = ErrorCode::NotFound;
+    auto token = scene.preSave.Register(GeneratedType<EditableAsset>::Id(), ProbeHook(probe));
+    REQUIRE(token);
+    AssetDocument* hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    AssetDiagnostic failure;
+    failure.code = AssetDiagnosticCode::CorruptPackage;
+    auto saved = scene.editing->Save(FixedId(HeroEditId), scene.lock, {}, nullptr, &failure);
+    CHECK(ErrorOf(saved) == ErrorCode::NotFound);
+    CHECK(probe.calls == 1 && probe.warnings == nullptr);
+    CHECK(failure.code == AssetDiagnosticCode::None && failure.error == ErrorCode::NotFound);
+    CHECK(failure.asset == FixedId(HeroEditId));
+    CHECK(scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 1);
+    // hook이 성공하면 같은 저장이 된다.
+    probe.fail = ErrorCode::None;
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(!scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
 }
 
 } // namespace asset_editing_tests_file

@@ -13,8 +13,10 @@
 namespace rocks::editor {
 
 ShellAssetEditing::ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets,
-                                     EditorLevelSession& levels) noexcept
-    : assets_(assets), levels_(levels), editing_(allocator, assets.Packages(), levels.Documents()) {
+                                     EditorLevelSession& levels,
+                                     const AssetPreSaveHooks* preSave) noexcept
+    : assets_(assets), levels_(levels),
+      editing_(allocator, assets.Packages(), levels.Documents(), {}, preSave) {
 }
 
 ShellAssetEditing::~ShellAssetEditing() noexcept {

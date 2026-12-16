@@ -21,7 +21,8 @@ class EditorLevelSession;
 // 집합의 편집 기반(AssetEditing)을 쥐고 레벨 세션의 문서 표에 에셋 문서를 등록한다 — 레벨 세션의
 // 편집 명령(EditCommands)이 에셋 문서도 쓴다. 일반 에셋 창(ST8d2b)과 에셋 편집기 모듈이 문서를
 // 연다. 창을 닫아도 패키지는 열린 채(dirty 그대로) 남고, 나가기 물음(ST8d2c)이 dirty 패키지를
-// 묻는다(UE 에셋 편집기와 같다). UI 스레드 전용이다.
+// 묻는다(UE 에셋 편집기와 같다). 저장은 셸 확장 등록부의 저장 전 hook 표를 거친다(preSave —
+// MaterialEditor 5.4절, null이면 hook 없음 — 표는 이 객체보다 오래 산다). UI 스레드 전용이다.
 //
 // 사용 예:
 //   ShellAssetEditing editing(allocator, assets.Session(), levels.Session());
@@ -34,8 +35,8 @@ class EditorLevelSession;
 // 세션보다 먼저 부순다). 자동 저장 서비스는 SetAutosave(nullptr)까지 산다.
 class ShellAssetEditing final {
 public:
-    ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets,
-                      EditorLevelSession& levels) noexcept;
+    ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets, EditorLevelSession& levels,
+                      const AssetPreSaveHooks* preSave = nullptr) noexcept;
     ~ShellAssetEditing() noexcept;
 
     ShellAssetEditing(const ShellAssetEditing&) = delete;
