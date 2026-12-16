@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <World/World.h>
 
@@ -26,15 +27,17 @@
 //   // session이 묶는 것 — Sparks ScriptWorldRegistryBinder::Get(), 없으면 nullptr):
 //   AssetDiagnosticCode code = AssetDiagnosticCode::None;
 //   auto adopted = AdoptTryoutLevel(allocator, tryoutWorld, body, tryoutBinder, &code);
+//   // 맵 열기 prepare·populate로 나눌 때는 PrepareTryoutLevel·AdoptPreparedTryoutLevel(40.20절).
 //
-// 스레드: 두 함수 모두 넘긴 World의 소유 스레드 전용이다(binder의 Bind·Release도 그 스레드에서
-// 부른다). body는 두 호출 사이에 다른 스레드로 옮겨도 된다(값만 가진다).
+// 스레드: 이 헤더의 네 함수 모두 넘긴 World의 소유 스레드 전용이다(binder의 Bind·Release도 그
+// 스레드에서 부른다). body는 Encode와 편입 사이에 다른 스레드로 옮겨도 된다(값만 가진다).
 //
-// Sparks 클래스(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b): 두 함수는 본문을 임시
-// Registry에 다시 쓴다. Sparks 클래스 객체를 만들려면 그 Registry에 runtime이 묶여 있어야 하므로
-// binder가 있으면 임시 Registry를 만든 직후 Bind하고 Shutdown 뒤 Release한다(LP8a 계약 —
-// LevelScriptHooks.h). binder가 nullptr이면 묶지 않는다(Sparks 클래스 노드는 WrongContext로
-// 실패한다). Bind 실패는 그 함수의 실패이고(진단 code None) Release를 부르지 않는다.
+// Sparks 클래스(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b): EncodeLevelForTryout과
+// PrepareTryoutLevel(AdoptTryoutLevel은 그 안에서)은 본문을 임시 Registry에 다시 쓴다. Sparks
+// 클래스 객체를 만들려면 그 Registry에 runtime이 묶여 있어야 하므로 binder가 있으면 임시 Registry를
+// 만든 직후 Bind하고 Shutdown 뒤 Release한다(LP8a 계약 — LevelScriptHooks.h). binder가 nullptr이면
+// 묶지 않는다(Sparks 클래스 노드는 WrongContext로 실패한다). Bind 실패는 그 함수의 실패이고(진단
+// code None) Release를 부르지 않는다.
 namespace rocks {
 
 class LevelScriptRegistryBinder;
@@ -111,11 +114,45 @@ EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
 // DuplicateTransient 필드는 생성자 값으로 둔다(Tryout 복제 규칙 — NonTryoutDuplicateTransient는
 // 원본 값). 오류: Tryout World가 아님 InvalidArgument(Error 로그), binder Bind 실패(그 오류 —
 // 진단 None), 본문 해석 오류(모르는 타입 NotFound — 두 Registry의 모듈 집합이 다름, 손상
-// CorruptData 등), 쿠킹 검증 위반 InvalidArgument, 편입 오류(같은 Entity ID AlreadyExists 등),
-// 할당 실패. 실패는 원인을 아는 곳의 로그(본문 해석·검증 위반)와 여기서 남기는 요약 Error 한
-// 줄이다.
+// CorruptData 등), 쿠킹 본문 검사 위반 CorruptData(위반마다 Error 로그 — 쿠커가 막았어야 하는
+// 손상), 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패. 실패는 원인을 아는 곳의 로그(본문
+// 해석·검증 위반)와 여기서 남기는 요약 Error 한 줄이다. PrepareTryoutLevel과
+// AdoptPreparedTryoutLevel을 잇달아 부르는 것과 같다.
 ROCKS_LEVELASSETSEDITOR_API Result<TryoutLevelAdoption>
 AdoptTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
                  const LevelScriptRegistryBinder* binder, AssetDiagnosticCode* diagnostic) noexcept;
+
+// AdoptTryoutLevel의 앞 절반이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.20절 TRP1 —
+// 맵 열기 prepare, Director가 맵 WorldSettings를 편입 전에 보게): 다시 쓰기 → 해석·검증 →
+// PrepareLevelBody(쿠킹 본문 검사, native 편집 데이터 읽기). binder·diagnostic은 AdoptTryoutLevel과
+// 같다(binder는 다시 쓰기의 임시 Registry에 Bind·Release 한 번씩). report는 먼저 비우고
+// removedActors·removedComponents·nativeDataNodes·nativeDataError를 채운다(adopted는 빈 채다 —
+// AdoptPreparedTryoutLevel이 채운다). 돌려준 PreparedLevel을 편입하지 않고 놓으면 Level은 편입되지
+// 않고 주 예약도 풀리며 객체는 GC가 회수한다. 오류와 로그는 AdoptTryoutLevel의 편입 전 오류와
+// 같다(Tryout World가 아님 InvalidArgument 등). 실패하면 report는 빈다.
+//
+// 사용 예(맵 열기 prepare·populate):
+//   TryoutLevelAdoption report;
+//   auto prepared = PrepareTryoutLevel(allocator, tryoutWorld, body, tryoutBinder, report, &code);
+//   if (!prepared) { return prepared.Error(); }
+//   // 주 Level일 때만 예약한다(body.main — 주가 아닌 Level을 예약하면 그 편입이 InvalidArgument).
+//   if (prepared.Value().IsMain()) {
+//       (void)tryoutWorld.ReserveMainLevel(prepared.Value().Level());   // Director가 맵 값을 본다
+//   }
+//   ... Director spawn ...
+//   auto adopted = AdoptPreparedTryoutLevel(tryoutWorld, Move(prepared.Value()), report);
+ROCKS_LEVELASSETSEDITOR_API Result<PreparedLevel>
+PrepareTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                   const LevelScriptRegistryBinder* binder, TryoutLevelAdoption& report,
+                   AssetDiagnosticCode* diagnostic) noexcept;
+
+// AdoptTryoutLevel의 뒤 절반이다: prepared(PrepareTryoutLevel 결과)를 AdoptPreparedLevel로 편입하고
+// report.adopted를 채운다. 오류는 AdoptPreparedLevel의 오류다(prepared가 비었거나 다른 World의
+// 것이면 InvalidArgument — prepared는 그대로, 같은 Entity ID AlreadyExists 등 — 그때 Level root는
+// 편입 시도가 놓고 주 예약도 풀린다. 만든 객체는 GC가 회수한다). 실패하면 요약 Error 한 줄이고
+// report는 그대로다.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+AdoptPreparedTryoutLevel(World& tryout, PreparedLevel&& prepared,
+                         TryoutLevelAdoption& report) noexcept;
 
 } // namespace rocks

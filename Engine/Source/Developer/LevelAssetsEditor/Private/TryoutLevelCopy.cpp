@@ -330,10 +330,12 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     return Result<void>::Success();
 }
 
-Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout,
-                                             const TryoutLevelBody& body,
-                                             const LevelScriptRegistryBinder* binder,
-                                             AssetDiagnosticCode* diagnostic) noexcept {
+Result<PreparedLevel> PrepareTryoutLevel(Allocator& allocator, World& tryout,
+                                         const TryoutLevelBody& body,
+                                         const LevelScriptRegistryBinder* binder,
+                                         TryoutLevelAdoption& report,
+                                         AssetDiagnosticCode* diagnostic) noexcept {
+    report = TryoutLevelAdoption{};
     if (diagnostic != nullptr) {
         *diagnostic = AssetDiagnosticCode::None;
     }
@@ -342,27 +344,27 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
         Log::Error(LogTryoutLevelCopy,
                    "Tryout level adoption needs a tryout world; world kind {Kind} is not one",
                    WorldKindName(tryout.Kind()));
-        return Result<TryoutLevelAdoption>::Failure(ErrorCode::InvalidArgument);
+        return Result<PreparedLevel>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 1. 편집 본문 → tryout 타입으로 임시 Registry(binder가 묶는다 — 3.7절 LP8b) → EditorOnly
     // 빼기 → Cooked 본문(쿠커와 같다).
     LevelBodyEncodeResult cooked(allocator);
-    level_detail::LevelRecodeReport report;
+    level_detail::LevelRecodeReport recode;
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
             WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
-            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr, binder);
+            TryoutLevelCopyUse, cooked, recode, nullptr, nullptr, nullptr, binder);
         !recoded) {
         if (diagnostic != nullptr) {
-            *diagnostic = report.code;
+            *diagnostic = recode.code;
         }
 
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} could not be prepared for tryout: {Error} (diagnostic {Code})",
                    body.level.value, ErrorCodeName(recoded.Error()),
-                   AssetDiagnosticName(report.code));
-        return Result<TryoutLevelAdoption>::Failure(recoded.Error());
+                   AssetDiagnosticName(recode.code));
+        return Result<PreparedLevel>::Failure(recoded.Error());
     }
 
     // 2. Tryout World Registry로 해석·검증(LevelLoader와 같은 Cooked 구성 — 모르는 타입은 다시
@@ -386,10 +388,10 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} tryout body could not be read: {Error} (diagnostic {Code})",
                    body.level.value, ErrorCodeName(valid.Error()), AssetDiagnosticName(code));
-        return Result<TryoutLevelAdoption>::Failure(valid.Error());
+        return Result<PreparedLevel>::Failure(valid.Error());
     }
 
-    // 3. 편입(쿠킹 본문 검사 포함). Entity Guid는 다시 매기지 않는다(WE-D4).
+    // 3. 편입 전 준비(Commit·쿠킹 본문 검사). Entity Guid는 다시 매기지 않는다(WE-D4).
     LevelAdoptOptions adopt;
     adopt.levelAsset = body.level;
     adopt.main = body.main;
@@ -406,22 +408,52 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     }
 #endif
 
-    auto adopted = AdoptLevelBody(allocator, tryout, *stage.Value(), Move(adopt), checks, loaded);
+    auto prepared =
+        PrepareLevelBody(allocator, tryout, *stage.Value(), Move(adopt), checks, loaded);
+    if (!prepared) {
+        Log::Error(LogTryoutLevelCopy, "Level {Level} could not be adopted for tryout: {Error}",
+                   body.level.value, ErrorCodeName(prepared.Error()));
+        return Result<PreparedLevel>::Failure(prepared.Error());
+    }
+
+    report.removedActors = recode.stripped.removedActors;
+    report.removedComponents = recode.stripped.removedComponents;
+    report.nativeDataNodes = static_cast<uint32>(body.nativeNodes.Size());
+#if ROCKS_WITH_EDITOR_DATA
+    report.nativeDataError = native.error;
+#endif
+    return Result<PreparedLevel>::Success(Move(prepared.Value()));
+}
+
+Result<void> AdoptPreparedTryoutLevel(World& tryout, PreparedLevel&& prepared,
+                                      TryoutLevelAdoption& report) noexcept {
+    const AssetId level = prepared.Asset();
+    auto adopted = AdoptPreparedLevel(tryout, Move(prepared));
     if (!adopted) {
         Log::Error(LogTryoutLevelCopy, "Level {Level} could not be adopted for tryout: {Error}",
-                   body.level.value, ErrorCodeName(adopted.Error()));
+                   level.value, ErrorCodeName(adopted.Error()));
+        return Result<void>::Failure(adopted.Error());
+    }
+
+    report.adopted = adopted.Value();
+    return Result<void>::Success();
+}
+
+Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout,
+                                             const TryoutLevelBody& body,
+                                             const LevelScriptRegistryBinder* binder,
+                                             AssetDiagnosticCode* diagnostic) noexcept {
+    TryoutLevelAdoption report;
+    auto prepared = PrepareTryoutLevel(allocator, tryout, body, binder, report, diagnostic);
+    if (!prepared) {
+        return Result<TryoutLevelAdoption>::Failure(prepared.Error());
+    }
+
+    if (auto adopted = AdoptPreparedTryoutLevel(tryout, Move(prepared.Value()), report); !adopted) {
         return Result<TryoutLevelAdoption>::Failure(adopted.Error());
     }
 
-    TryoutLevelAdoption result;
-    result.adopted = adopted.Value();
-    result.removedActors = report.stripped.removedActors;
-    result.removedComponents = report.stripped.removedComponents;
-    result.nativeDataNodes = static_cast<uint32>(body.nativeNodes.Size());
-#if ROCKS_WITH_EDITOR_DATA
-    result.nativeDataError = native.error;
-#endif
-    return Result<TryoutLevelAdoption>::Success(result);
+    return Result<TryoutLevelAdoption>::Success(report);
 }
 
 } // namespace rocks

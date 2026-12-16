@@ -7,6 +7,12 @@
     "GraphView.AddNode": {
       "source": "Add Node"
     },
+    "GraphView.AdvancedPins.Hide": {
+      "source": "Hide Advanced Pins"
+    },
+    "GraphView.AdvancedPins.Show": {
+      "source": "Show Advanced Pins"
+    },
     "GraphView.BreakPinLink": {
       "source": "Break Pin Link"
     },

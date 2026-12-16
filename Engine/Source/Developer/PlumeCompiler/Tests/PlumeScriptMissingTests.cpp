@@ -1,3 +1,4 @@
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 #include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
@@ -65,6 +66,17 @@ MissingGraph MissingReadInto(ScriptDoc& doc, StringView name, StringView type, S
     }
 
     return graph;
+}
+
+// 기본값 핀 연결 사슬의 맵 뿌리다(06.12.17 PU4f2d1a — 기본값 사슬은 Begin Defaults에서 읽는다).
+Guid MissingBeginDefaults(ScriptDoc& doc) noexcept {
+    return doc.Input("Begin Defaults", "parameterMap", PlumeInputUsage::TranslatorConstant);
+}
+
+// 기본값 핀을 잇는 변수의 Custom 모드 항목이다(06.12.17 규칙 4).
+PlumeCompileVariable MissingCustom(ScriptEnv& env, StringView name) noexcept {
+    return PlumeCompileVariable{env.Intern(name), PlumeTypes::Float, PlumeDefaultMode::Custom,
+                                Name()};
 }
 
 bool MissingBytesAre(const Array<uint8>& actual, const Array<uint8>& expected) noexcept {
@@ -162,8 +174,8 @@ void MissingCounterChain(ScriptDoc& doc, Guid map, Guid output) noexcept {
 
 // 합성 시험 이미터다: 이미터 단계·입자 생성은 통과(spawnMass면 입자 생성이 Mass를 씀,
 // spawnRead면 입자 생성이 Mass를 기본값 4로 읽어 Particles.Seen에 씀), 입자 갱신은 Mass(저장
-// 기본값 1 — linked면 Engine.DeltaTime 연결)·SpriteSize(기본값 없음)·Custom(기본값 없음, 표에도
-// 없음)·Position(근원 값)을 읽어 Age·Probe·Copy·Where에 쓴다. 갱신 get 노드 id다.
+// 기본값 1)·SpriteSize(기본값 없음)·Custom(기본값 없음, 표에도 없음)·Position(근원 값)을 읽어
+// Age·Probe·Copy·Where에 쓴다. 갱신 get 노드 id다.
 // 입자 생성이 지역 이름 Local.Value를 어떻게 다루는가(binding 풀기 시험).
 enum class MissingLocal : uint8 {
     Reads,
@@ -177,7 +189,7 @@ enum class MissingSpawn : uint8 {
     ReadsMass
 };
 
-Guid MissingEmitter(SystemEmitterDoc& emitter, MissingSpawn spawn, bool linked) noexcept {
+Guid MissingEmitter(SystemEmitterDoc& emitter, MissingSpawn spawn) noexcept {
     emitter.Pass(emitter.emitterSpawn);
     emitter.Pass(emitter.emitterUpdate);
     ScriptDoc& doc = emitter.doc;
@@ -199,13 +211,7 @@ Guid MissingEmitter(SystemEmitterDoc& emitter, MissingSpawn spawn, bool linked) 
                                  {"Particles.SpriteSize", "vec2"},
                                  {"Particles.Custom", "float"},
                                  {"Particles.Position", "position"}});
-    if (linked) {
-        const Guid engine = doc.MapGet({{MissingDeltaTimeName, "float"}});
-        doc.Connect(emitter.map, "Output", engine, "Source");
-        doc.Connect(engine, MissingDeltaTimeName, get, MissingMassDefaultPin);
-    } else {
-        doc.SetValue(get, MissingMassDefaultPin, FloatBytes({MissingMassDefault}));
-    }
+    doc.SetValue(get, MissingMassDefaultPin, FloatBytes({MissingMassDefault}));
 
     const Guid set = doc.MapSet({{"Particles.Age", "float"},
                                  {"Particles.Probe", "vec2"},
@@ -342,9 +348,11 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
         doc.deferMissingAttributes = true;
         const MissingGraph graph = MissingReadInto(doc, MissingMass, "float", "Particles.Age",
                                                    PlumeScriptRole::ParticleUpdate);
+        const PlumeCompileVariable custom[] = {MissingCustom(env, MissingMass)};
+        doc.variables = custom;
         const Guid local = doc.MapGet({{"Local.Value", "float"}});
         doc.SetValue(local, "Local.Value Default", FloatBytes({MissingOtherDefault}));
-        doc.Connect(graph.map, "Output", local, "Source");
+        doc.Connect(MissingBeginDefaults(doc), "Output", local, "Source");
         doc.Connect(local, "Local.Value", graph.get, MissingMassDefaultPin);
         const PlumeCompiledScript compiled =
             doc.Compile(graph.output, PlumeScriptRole::ParticleUpdate);
@@ -365,11 +373,15 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
         const MissingGraph graph = MissingReadInto(doc, MissingMass, "float", "Particles.Age",
                                                    PlumeScriptRole::ParticleUpdate);
         doc.SetValue(graph.get, MissingMassDefaultPin, FloatBytes({MissingMassDefault}));
+        const PlumeCompileVariable custom[] = {MissingCustom(env, MissingMass),
+                                               MissingCustom(env, "Local.A")};
+        doc.variables = custom;
+        const Guid begin = MissingBeginDefaults(doc);
         const Guid outer = doc.MapGet({{"Local.A", "float"}});
         const Guid inner = doc.MapGet({{"Local.B", "float"}});
         doc.SetValue(outer, "Local.A Default", FloatBytes({MissingOtherDefault}));
-        doc.Connect(graph.map, "Output", outer, "Source");
-        doc.Connect(graph.map, "Output", inner, "Source");
+        doc.Connect(begin, "Output", outer, "Source");
+        doc.Connect(begin, "Output", inner, "Source");
         doc.Connect(inner, "Local.B", outer, "Local.A Default");
         doc.Connect(outer, "Local.A", graph.get, MissingMassDefaultPin);
         const PlumeCompiledScript compiled =
@@ -387,8 +399,10 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
         const MissingGraph graph = MissingReadInto(doc, MissingMass, "float", "Particles.Age",
                                                    PlumeScriptRole::ParticleUpdate);
         doc.SetValue(graph.get, MissingMassDefaultPin, FloatBytes({MissingMassDefault}));
+        const PlumeCompileVariable custom[] = {MissingCustom(env, MissingMass)};
+        doc.variables = custom;
         const Guid engine = doc.MapGet({{MissingDeltaTimeName, "float"}});
-        doc.Connect(graph.map, "Output", engine, "Source");
+        doc.Connect(MissingBeginDefaults(doc), "Output", engine, "Source");
         doc.Connect(engine, MissingDeltaTimeName, graph.get, MissingMassDefaultPin);
         const PlumeCompiledScript compiled =
             doc.Compile(graph.output, PlumeScriptRole::ParticleUpdate);
@@ -409,9 +423,11 @@ TEST(PlumeCompiler_ScriptMissingDefaultRules) {
         doc.deferMissingAttributes = true;
         const MissingGraph graph = MissingReadInto(doc, MissingMass, "float", "Particles.Age",
                                                    PlumeScriptRole::ParticleUpdate);
+        const PlumeCompileVariable custom[] = {MissingCustom(env, MissingMass)};
+        doc.variables = custom;
         const Guid local = doc.MapGet({{"Local.Value", "float"}});
         const Guid add = doc.Op("Numeric::Add");
-        doc.Connect(graph.map, "Output", local, "Source");
+        doc.Connect(MissingBeginDefaults(doc), "Output", local, "Source");
         doc.Connect(local, "Local.Value", add, "A");
         doc.Connect(local, "Local.Value", add, "B");
         doc.Connect(add, "Result", graph.get, MissingMassDefaultPin);
@@ -696,7 +712,7 @@ TEST(PlumeCompiler_SystemGathersUpdateOnlyAttributes) {
     const auto run = [](MissingSpawn spawn, float expectedMass) noexcept {
         ScriptEnv env;
         SystemEmitterDoc emitter(env);
-        MissingEmitter(emitter, spawn, false);
+        MissingEmitter(emitter, spawn);
         SystemDoc system(env);
         PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
         const PlumeCompiledSystem compiled = system.Compile(env, emitters);
@@ -766,7 +782,7 @@ TEST(PlumeCompiler_SystemMissingDefaultsSurviveTrim) {
     // 다듬기 재컴파일(남길 Age가 Mass를 읽음)도 같은 기본값을 입자 생성에 넘긴다.
     ScriptEnv env;
     SystemEmitterDoc emitter(env);
-    MissingEmitter(emitter, MissingSpawn::Pass, false);
+    MissingEmitter(emitter, MissingSpawn::Pass);
     SystemDoc system(env);
     system.trim = true;
     const Name preserve[] = {env.Intern("Particles.Age")};
@@ -788,12 +804,36 @@ TEST(PlumeCompiler_SystemMissingDefaultsSurviveTrim) {
 }
 
 TEST(PlumeCompiler_SystemMissingExternalBinding) {
-    // 갱신만 읽는 Mass의 기본값 입력이 Engine.DeltaTime 연결이면 입자 생성이 그 외부 값을 쓴다
-    // (경고 없음 — UE와 같다).
+    // 갱신만 읽는 Mass의 기본값 입력이 Engine.DeltaTime 연결(Custom 모드)이면 입자 생성이 그 외부
+    // 값을 쓴다(경고 없음 — UE와 같다). 단계 그래프는 변수 표가 없으므로(연결은
+    // DefaultPinLinkNotCustom) 갱신 모듈 안에서 읽는다.
     ScriptEnv env;
+    ScriptDoc module(env);
+    {
+        const ModuleShell shell = MakeModuleShell(module);
+        const Guid get = module.MapGet({{MissingMass, "float"}});
+        const Guid engine = module.MapGet({{MissingDeltaTimeName, "float"}});
+        const Guid set = module.MapSet({{"Particles.Age", "float"}});
+        module.Connect(shell.map, "Output", get, "Source");
+        module.Connect(MissingBeginDefaults(module), "Output", engine, "Source");
+        module.Connect(shell.map, "Output", set, "Source");
+        module.Connect(engine, MissingDeltaTimeName, get, MissingMassDefaultPin);
+        module.Connect(get, MissingMass, set, "Particles.Age");
+        module.Connect(set, "Dest", shell.output, "Source");
+    }
+
+    const PlumeCompileVariable custom[] = {MissingCustom(env, MissingMass)};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(1), module, custom);
     SystemEmitterDoc emitter(env);
-    MissingEmitter(emitter, MissingSpawn::Pass, true);
+    emitter.Pass(emitter.emitterSpawn);
+    emitter.Pass(emitter.emitterUpdate);
+    emitter.Pass(emitter.particleSpawn);
+    const Guid call = ModuleCall(emitter.doc, "Mass", CallScriptId(1));
+    emitter.doc.Connect(emitter.map, "Output", call, "Source");
+    emitter.doc.Connect(call, "Dest", emitter.particleUpdate, "Source");
     SystemDoc system(env);
+    system.scripts = &scripts;
     PlumeSystemCompileEmitter emitters[] = {emitter.Entry(0, SystemEmitterA)};
     const PlumeCompiledSystem compiled = system.Compile(env, emitters);
     REQUIRE(compiled.succeeded);

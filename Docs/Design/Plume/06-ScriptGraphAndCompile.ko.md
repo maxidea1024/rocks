@@ -106,7 +106,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 ### 6.11.2 연결 판정(UE `UEdGraphSchema_Niagara::CanCreateConnection`·`FNiagaraTypeDefinition::TypesAreAssignable` 엄격 모드 — UE 기본 `bEnforceStrictStackTypes = true`)
 
 순서대로 본다.
-1. 같은 노드·핀 종류가 다르면 거부. `Plume.MapGet` 노드의 값 편집 `ReadOnly` 입력(기본값 핀)이면 거부(`NotConnectable` — 노드 종류와 핀 편집 둘 다 본다).
+1. 같은 노드·핀 종류가 다르면 거부. `Plume.MapGet` 노드의 값 편집 `ReadOnly` 입력(기본값 핀)은 이름 첫 마디가 `Engine`(대소문자 무시)일 때만 거부(`NotConnectable` — 노드 종류·핀 편집·이름을 본다. UE `SynchronizeDefaultInputPin`. 나머지 기본값 핀은 연결을 받고 모드 판정은 컴파일러가 한다 — 06.12.17절 PUD107).
 2. 간선이 순환을 만들면 거부(사유 `Cycle`). 순환 검사 자체가 실패하면(메모리) 거부(사유 `CycleCheckFailed` — 조용히 허용하지 않는다).
 3. 한쪽이 wildcard(`Graph.Reroute`·`Plume.AutoConvert`)면 공통 규칙.
 4. 등록되지 않은 타입이면 거부(`UnknownType`).
@@ -133,7 +133,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 |---|---|---|
 | `Plume.Input` | `name: Name`, `type: Name`, `isStatic`, `usage: PlumeInputUsage`(`Parameter`·`Attribute`·`SystemConstant`·`TranslatorConstant`·`RapidIterationParameter`, 기본 `Parameter`), `callSortPriority: int32`, UE `FNiagaraInputExposureOptions` 기본값 `exposed = true`·`required = true`·`canAutoBind = false`·`hidden = false`, `defaultValue: Array<uint8>`(4.11.2절 저장 형식) | (기본값 입력 `Default`, 그 타입 — UE `UNiagaraNodeInput`: 선택 입력(`required` 거짓)·`exposed`·`usage = Parameter`이고 Object·DataPort 계열이 아니며 그래프의 `Plume.Output` 역할이 모듈·함수·동적 입력일 때만), 출력 `Output`(그 타입, 표시 이름 = 매개변수 이름). 이름·타입이 둘 다 비면 핀 없음 |
 | `Plume.Output` | `role: PlumeScriptRole`, `stageId: Guid`, `outputs: Array<PlumeGraphPin>` | 함수·동적 입력이면 `outputs` 입력들, 그 밖(모듈·단계 역할 — 빈 속성의 기본 모듈 포함)이면 입력 `Source`(parameterMap) 하나. `SinglePerDocument` 아님(이미터 그래프는 단계마다 하나 — 6.1절), `CanDelete` 없음 |
-| `Plume.MapGet` | `outputs: Array<PlumeGraphPin>` | 입력 `Source`, `outputs` 출력, 출력마다 기본값 입력(키 `<이름> Default`, 표시 이름 없음, 값 편집 ReadOnly, 연결 불가 — UE `CreateDefaultPin`의 이름 없는 `bNotConnectable`·`bDefaultValueIsReadOnly` 핀) |
+| `Plume.MapGet` | `outputs: Array<PlumeGraphPin>` | 입력 `Source`, `outputs` 출력, 출력마다 기본값 입력(키 `<이름> Default`, 표시 이름 없음, 값 편집 ReadOnly — UE `CreateDefaultPin`의 이름 없는 `bDefaultValueIsReadOnly` 핀. 연결은 받는다(Custom 기본값 모드 — 06.12.17절 PUD107), `Engine.` 이름만 연결 불가) |
 | `Plume.MapSet` | `inputs: Array<PlumeGraphPin>` | 입력 `Source`, `inputs` 입력, 출력 `Dest` |
 | `Plume.MapFor` | `inputs` | 입력 `Source`·`Iteration Count`(int), `inputs` 입력, 출력 `Dest` |
 | `Plume.Call` | `name: Name`(호출 이름 — UE `FunctionDisplayName`, 그래프 안 고유. 편집기가 정하고 모듈 별칭이 된다 — 6.12.7절), `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
