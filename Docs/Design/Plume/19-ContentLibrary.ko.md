@@ -9,6 +9,7 @@
   - P = `Engine/Build/Commit.gitdeps.xml`에 경로만 있음(GitDependencies로 받는 콘텐츠). 이름·폴더 확인, 입력·식은 받은 뒤 UE 편집기에서 기록(PUO1).
   - C = UE C++가 경로로 참조(`/Niagara/Modules/...`) — 존재 확인, 동작은 미확인.
   - S = Stateless C++ 모듈 구현이 있음 — 동작 식을 코드로 확인.
+  - G = GitDependencies로 받은 자산을 연구용 판독기로 읽음 — 입력·타입·기본값·static·enum 값·메타데이터·노출 버전·식 확인(6.12.15절). 받은 자산과 옮긴 그래프는 저장소에 넣지 않는다.
 - **범위는 전부다.** UE 5.8 Niagara 콘텐츠 `.uasset` 1,157개(Modules 283·DynamicInputs 303·Functions 250·Enums 184·DefaultAssets 87·VectorFields 24·ParameterDefinitions 7·그 밖 19, 버전 판 V2·V3 포함)의 전수 목록은 25장이다. 19.2–19.8절은 단계 순서를 정하는 1차 묶음이고, PU24 완료 조건은 25장 목록 전부(버전 판은 최신 판만 Rocks 자산으로, 옛 판은 변환 hook 대상으로 — 16.9절)다.
 - 버전 변환 스크립트(`Modules/Spawn/Initialization/InitializeParticle.py` 하나)는 PUD31 변환 hook으로 옮긴다.
 - 모듈마다 golden 시험(입력 고정 → 속성 값 비교)과 CPU·GPU 일치 시험을 둔다(22.2절).
@@ -32,13 +33,13 @@
 
 | 모듈 | 근거 |
 |---|---|
-| Initialize Particle | C·S |
-| Shape Location(박스·구·원기둥·원뿔·원환·링·평면 — 한 모듈 enum) | S·P |
+| Initialize Particle | C·S·G |
+| Shape Location(박스·구·원기둥·원뿔·원환·링·평면 — 한 모듈 enum) | S·G |
 | Sphere Location (System) · Grid Location · Place Particles On A Rectangle · Wedge Location | L |
 | Static Mesh Location · Sample Static Mesh (Position Only) | L·P |
 | Skeletal Mesh Location · Initialize/Prepare Traverse Skeletal Mesh | L·P |
 | System Location | C |
-| Add Velocity | C·S |
+| Add Velocity | C·S·G |
 | Add Velocity from Point · Add Velocity in Cone | P |
 | Inherit Velocity | L |
 | Initial Mesh Orientation | L·S |
@@ -53,7 +54,7 @@
 | 모듈 | 근거 |
 |---|---|
 | Particle State(나이·수명·죽음) · Update Age | C·P |
-| Gravity Force | S |
+| Gravity Force | S·G |
 | Drag | S |
 | Curl Noise Force | L·S |
 | Acceleration Force | S |
