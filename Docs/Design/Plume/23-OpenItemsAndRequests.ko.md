@@ -51,7 +51,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO12 | **닫힘(PUD80)** — 코드 읽기는 떨어진 값을 기록하지 않는다(뒤 MapGet은 제 연결 기본값, 코드 값의 차례 의존은 UE와 같은 한계 — 6.12.9절 주의). 원래 문제: 코드 노드 맵 읽기와 핀에 연결된 MapGet 기본값: 모은 표는 저장 기본값 byte·static 기본값만 담는다(연결 값은 그 번역 안 노드 값이다). 그래서 다른 사슬 MapGet이 연결 기본값으로 읽는 이름을 코드가 먼저 읽으면 타입 0이 떨어진 값으로 기록되고 뒤 MapGet도 그 값을 받는다(MapGet이 먼저면 연결 값). UE는 사슬마다 맵 값이 따로라 다른 사슬 코드는 그 기본값을 보지 않는다. 떨어진 값 기록을 사슬별로 나눌지, 코드 읽기는 기록하지 않을지 | PU4e(합성) 전 | 그 전엔 연결 기본값 이름의 코드 읽기가 낮추는 차례에 좌우된다(6.12.9절 PU4d4c1) |
 | PUO13 | **닫힘(24.30절)** — UE는 연결된 식을 생성에서 계산하지 않는다(`HandleReadUnknownMissingDefault`: 외부 상수 MapGet 읽기·지역 MapGet 기본값 핀 따라감·핀 자신의 저장 값). Rocks가 같은 순회를 따르고 `AttributeDefaultNotConstant`는 없앴다. 원래 문제: 갱신만 읽는 속성의 기본값 입력이 식(연결)이면 UE는 그 식을 입자 생성 스크립트 안에서 컴파일한다고 보았다(6.12.13절 PU4f1b) | 그 식을 쓰는 UE 기본 모듈을 만나면 — 갱신 문서의 그 핀 식을 입자 생성 번역에서 낮추는 방법(호출 틀 경로 포함)을 정함 | Warning으로 드러냄 |
 | PUO14 | `Plume.Call`의 대상 스크립트가 패키지 의존으로 기록되지 않는다(참조자 찾기·삭제 경고에 안 보임 — 머티리얼은 `SyncMaterialReferences`가 기록) | PU16 스크립트 편집기 — 저장 때 호출 대상을 참조 필드로 동기화 | 엔진 원본은 엔진 자산 시험이 대상을 표와 대조(6.12.14절) |
-| PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다) |
+| PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다). 그 전에 그 분기를 고르면 컴파일 `UnsupportedFeature`(조용히 다른 분기로 가지 않는다) |
 
 ## 23.3 미확인 목록
 

@@ -1,0 +1,205 @@
+#include "PlumeEngineTypeTable.h"
+
+#include <Plume/PlumeLibraryEnums.h>
+
+// 라이브러리 enum 값 표다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.15-ParticleSpawnModules.ko.md 라이브러리 enum). 값은 UE 표의 차례 번호다(UE
+// NewEnumeratorN의 N이 아니다).
+namespace rocks::detail {
+
+namespace {
+
+constexpr PlumeEnumValue CoordinateSpaceValues[] = {
+    {"Simulation", 0},
+    {"World", 1},
+    {"Local", 2},
+};
+
+constexpr PlumeEnumValue RandomnessModeValues[] = {
+    {"SimulationDefaults", 0},
+    {"Deterministic", 1},
+    {"NonDeterministic", 2},
+};
+
+constexpr PlumeEnumValue RandomnessEvaluationValues[] = {
+    {"SpawnOnly", 0},
+    {"EveryFrame", 1},
+};
+
+constexpr PlumeEnumValue LifetimeModeValues[] = {
+    {"DirectSet", 0},
+    {"Random", 1},
+};
+
+constexpr PlumeEnumValue PositionInitializationModeValues[] = {
+    {"Unset", 0},
+    {"DirectSet", 1},
+    {"SimulationPosition", 2},
+};
+
+constexpr PlumeEnumValue MassInitializationModeValues[] = {
+    {"Unset", 0},
+    {"DirectSet", 1},
+    {"Random", 2},
+};
+
+constexpr PlumeEnumValue ColorInitializationModeValues[] = {
+    {"Unset", 0},
+    {"DirectSet", 1},
+    {"RandomRange", 2},
+    {"RandomHueSaturationValue", 3},
+};
+
+constexpr PlumeEnumValue ChannelCorrelationValues[] = {
+    {"LinkRgba", 0},
+    {"LinkRgbLinkA", 1},
+    {"RandomIndividualChannels", 2},
+};
+
+constexpr PlumeEnumValue SizeScaleModeValues[] = {
+    {"Unset", 0}, {"Uniform", 1}, {"RandomUniform", 2}, {"NonUniform", 3}, {"RandomNonUniform", 4},
+};
+
+constexpr PlumeEnumValue UvFlippingModeValues[] = {
+    {"Unset", 0}, {"RandomX", 1}, {"RandomY", 2}, {"RandomXY", 3}, {"Custom", 4},
+};
+
+constexpr PlumeEnumValue SpriteRotationModeValues[] = {
+    {"Unset", 0},
+    {"Random", 1},
+    {"DirectAngle", 2},
+    {"DirectNormalizedAngle", 3},
+};
+
+constexpr PlumeEnumValue UnsetDirectSetValues[] = {
+    {"Unset", 0},
+    {"DirectSet", 1},
+};
+
+constexpr PlumeEnumValue UnsetDirectSetRandomValues[] = {
+    {"Unset", 0},
+    {"DirectSet", 1},
+    {"Random", 2},
+};
+
+constexpr PlumeEnumValue AngleInputValues[] = {
+    {"Degrees", 0},
+    {"NormalizedAngle", 1},
+    {"Radians", 2},
+};
+
+constexpr PlumeEnumValue VelocityModeValues[] = {
+    {"Linear", 0},
+    {"FromPoint", 1},
+    {"InCone", 2},
+};
+
+constexpr PlumeEnumValue RotationModeValues[] = {
+    {"Default", 0},    {"AxisAngle", 1}, {"YawPitchRoll", 2},
+    {"Quaternion", 3}, {"Matrix", 4},    {"None", 5},
+};
+
+constexpr PlumeEnumValue DefaultNoneValues[] = {
+    {"Default", 0},
+    {"None", 1},
+};
+
+constexpr PlumeEnumValue TransformTypeValues[] = {
+    {"Default", 0},
+    {"CustomMatrix", 1},
+};
+
+constexpr PlumeEnumValue TransformOrderValues[] = {
+    {"ScaleRotateOffset", 0},
+    {"ScaleOffsetRotate", 1},
+};
+
+constexpr PlumeEnumValue LocationShapesValues[] = {
+    {"Sphere", 0}, {"Cylinder", 1}, {"BoxPlane", 2}, {"Torus", 3}, {"RingDisc", 4}, {"Cone", 5},
+};
+
+constexpr PlumeEnumValue SphereDistributionModeValues[] = {
+    {"Random", 0},
+    {"Direct", 1},
+    {"Uniform", 2},
+};
+
+constexpr PlumeEnumValue ExpansionModeValues[] = {
+    {"Inside", 0},
+    {"Centered", 1},
+    {"Outside", 2},
+};
+
+constexpr PlumeEnumValue RandomDirectValues[] = {
+    {"Random", 0},
+    {"Direct", 1},
+};
+
+constexpr PlumeEnumValue ConeModeValues[] = {
+    {"SphericalCone", 0},
+    {"SphericalWedge", 1},
+};
+
+constexpr PlumeEnumValue BoxPlaneModeValues[] = {
+    {"Box", 0},
+    {"Plane", 1},
+};
+
+constexpr PlumeEnumValue RingDiscModeValues[] = {
+    {"Circle", 0},
+    {"Hexagon", 1},
+};
+
+constexpr PlumeEnumValue ShapeTorusModeValues[] = {
+    {"Torus", 0},
+    {"TorusKnot", 1},
+};
+
+constexpr PlumeEnumValue AttributeSamplingApplyOutputValues[] = {
+    {"Apply", 0},
+    {"Output", 1},
+};
+
+const PlumeEngineEnumEntry LibraryEnums[] = {
+    {PlumeCoordinateSpaceTypeName, Span<const PlumeEnumValue>(CoordinateSpaceValues)},
+    {PlumeRandomnessModeTypeName, Span<const PlumeEnumValue>(RandomnessModeValues)},
+    {PlumeRandomnessEvaluationTypeName, Span<const PlumeEnumValue>(RandomnessEvaluationValues)},
+    {PlumeLifetimeModeTypeName, Span<const PlumeEnumValue>(LifetimeModeValues)},
+    {PlumePositionInitializationModeTypeName,
+     Span<const PlumeEnumValue>(PositionInitializationModeValues)},
+    {PlumeMassInitializationModeTypeName, Span<const PlumeEnumValue>(MassInitializationModeValues)},
+    {PlumeColorInitializationModeTypeName,
+     Span<const PlumeEnumValue>(ColorInitializationModeValues)},
+    {PlumeChannelCorrelationTypeName, Span<const PlumeEnumValue>(ChannelCorrelationValues)},
+    {PlumeSizeScaleModeTypeName, Span<const PlumeEnumValue>(SizeScaleModeValues)},
+    {PlumeUvFlippingModeTypeName, Span<const PlumeEnumValue>(UvFlippingModeValues)},
+    {PlumeSpriteRotationModeTypeName, Span<const PlumeEnumValue>(SpriteRotationModeValues)},
+    {PlumeUnsetDirectSetTypeName, Span<const PlumeEnumValue>(UnsetDirectSetValues)},
+    {PlumeUnsetDirectSetRandomTypeName, Span<const PlumeEnumValue>(UnsetDirectSetRandomValues)},
+    {PlumeAngleInputTypeName, Span<const PlumeEnumValue>(AngleInputValues)},
+    {PlumeVelocityModeTypeName, Span<const PlumeEnumValue>(VelocityModeValues)},
+    {PlumeRotationModeTypeName, Span<const PlumeEnumValue>(RotationModeValues)},
+    {PlumeScaleModeTypeName, Span<const PlumeEnumValue>(DefaultNoneValues)},
+    {PlumeOffsetModeTypeName, Span<const PlumeEnumValue>(DefaultNoneValues)},
+    {PlumeTransformTypeTypeName, Span<const PlumeEnumValue>(TransformTypeValues)},
+    {PlumeTransformOrderTypeName, Span<const PlumeEnumValue>(TransformOrderValues)},
+    {PlumeLocationShapesTypeName, Span<const PlumeEnumValue>(LocationShapesValues)},
+    {PlumeSphereDistributionModeTypeName, Span<const PlumeEnumValue>(SphereDistributionModeValues)},
+    {PlumeExpansionModeTypeName, Span<const PlumeEnumValue>(ExpansionModeValues)},
+    {PlumeCylinderModeTypeName, Span<const PlumeEnumValue>(RandomDirectValues)},
+    {PlumeConeModeTypeName, Span<const PlumeEnumValue>(ConeModeValues)},
+    {PlumeBoxPlaneModeTypeName, Span<const PlumeEnumValue>(BoxPlaneModeValues)},
+    {PlumeRingDiscModeTypeName, Span<const PlumeEnumValue>(RingDiscModeValues)},
+    {PlumeShapeTorusModeTypeName, Span<const PlumeEnumValue>(ShapeTorusModeValues)},
+    {PlumeTorusDistributionModeTypeName, Span<const PlumeEnumValue>(RandomDirectValues)},
+    {PlumeAttributeSamplingApplyOutputTypeName,
+     Span<const PlumeEnumValue>(AttributeSamplingApplyOutputValues)},
+};
+
+} // namespace
+
+Span<const PlumeEngineEnumEntry> PlumeLibraryEnumEntries() noexcept {
+    return Span<const PlumeEngineEnumEntry>(LibraryEnums);
+}
+
+} // namespace rocks::detail
