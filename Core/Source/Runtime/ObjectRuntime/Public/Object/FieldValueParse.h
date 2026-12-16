@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Object/FieldValueWire.h>
+#include <Serialization/WireSlot.h>
 
 // 필드 codec 사슬의 둘째 조각으로 단일 값의 wire 읽기 쪽과 codec 공용 판정이다(Docs/Design/
 // ReflectionFoundations.ko.md 5.6·6.4절). 읽은 값(ParsedValue), 값 읽기(ReadValueWire)·미선언
@@ -773,23 +774,107 @@ inline Result<void> SkipUnknownField(FieldDecodeContext& context, Guid fieldId) 
 }
 
 // 스키마에 있는 필드(또는 struct 멤버) field의 저장 wire(storedWire)가 지금 wire와 다르고
-// retypedField 정책이 SkipAndReport면 진단(RetypedField) 뒤 참(건너뛴다)이다(Docs/Design/
-// ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1). Reject이거나 wire가 같거나 지금 wire를 구할 수
-// 없는 형식이면 거짓이다 — 지금처럼 해석으로 넘긴다(Reject의 다른 wire는 해석이 TypeMismatch다).
-// 필드 scope를 열기 전에 부른다(진단 경로가 모르는 필드와 같다). 1·2단계가 같은 판정을 한다.
+// 다른 안쪽 tag가 없음(판정하지 않음)을 뜻하는 tag다(0은 어느 자리에서도 받지 않는 tag다).
+inline constexpr uint32 NoRetypedWire = 0;
+// 컨테이너 payload 머리의 tag 하나의 byte 수다(u32 little-endian).
+inline constexpr usize RetypedTagBytes = 4;
+// 값이 있는 Optional의 present byte 값과 그 뒤 내부 tag의 위치다(OptionalWire.h).
+inline constexpr uint8 RetypedOptionalPresent = 1;
+inline constexpr usize RetypedOptionalTagOffset = 1;
+
+// payload의 offset 위치 tag(u32 little-endian)다. 잘렸으면 NoRetypedWire다(손상은 해석이 본다).
+inline uint32 StoredInnerWire(Span<const uint8> payload, usize offset) noexcept {
+    if (payload.Size() < offset + RetypedTagBytes) {
+        return NoRetypedWire;
+    }
+
+    const uint8* bytes = payload.Data() + offset;
+    return static_cast<uint32>(bytes[0]) | (static_cast<uint32>(bytes[1]) << 8) |
+           (static_cast<uint32>(bytes[2]) << 16) | (static_cast<uint32>(bytes[3]) << 24);
+}
+
+// 안쪽 자리 하나의 판정이다: 저장 tag가 그 자리가 받는 tag이고 지금 종류의 wire와 다르면 저장
+// tag, 아니면 NoRetypedWire다(자리가 받지 않는 tag는 해석이 CorruptData로 본다).
+inline uint32 RetypedSlotWire(WireSlot slot, uint32 stored, ValueKind kind,
+                              uint32 referenceWire) noexcept {
+    if (stored == NoRetypedWire || !WireSlotShape(slot, stored)) {
+        return NoRetypedWire;
+    }
+
+    auto current = FieldWireType(kind, referenceWire);
+    if (!current || current.Value() == stored) {
+        return NoRetypedWire;
+    }
+
+    return stored;
+}
+
+// 바깥 wire가 지금과 같은 컨테이너 필드의 다른 저장 안쪽 tag다(Docs/Design/ScriptRuntime/
+// 39-EI6f3c.ko.md 32.131절 c2-D8): ValueArray·Set 원소 tag, Map 키 tag(다르지 않으면 값 tag), 값이
+// 있는 Optional의 내부 tag. 지금 안쪽 wire는 codec과 같은 FieldWireType(종류)다. 그 밖의 wire·
+// unset Optional·잘린 머리는 NoRetypedWire다.
+inline uint32 RetypedInnerWire(const FieldSchema& field, const FieldView& stored,
+                               uint32 referenceWire) noexcept {
+    const uint32 wire = stored.wireType;
+    if (wire == static_cast<uint32>(WireType::ValueArray)) {
+        return RetypedSlotWire(WireSlot::ArrayElement, StoredInnerWire(stored.payload, 0),
+                               field.element.kind, referenceWire);
+    }
+
+    if (wire == static_cast<uint32>(WireType::Set)) {
+        return RetypedSlotWire(WireSlot::Key, StoredInnerWire(stored.payload, 0),
+                               field.element.kind, referenceWire);
+    }
+
+    if (wire == static_cast<uint32>(WireType::Map)) {
+        const uint32 key = RetypedSlotWire(WireSlot::Key, StoredInnerWire(stored.payload, 0),
+                                           field.key.kind, referenceWire);
+        if (key != NoRetypedWire) {
+            return key;
+        }
+
+        return RetypedSlotWire(WireSlot::MapValue, StoredInnerWire(stored.payload, RetypedTagBytes),
+                               field.element.kind, referenceWire);
+    }
+
+    if (wire == static_cast<uint32>(WireType::Optional) && !stored.payload.IsEmpty() &&
+        stored.payload[0] == RetypedOptionalPresent) {
+        return RetypedSlotWire(WireSlot::OptionalInner,
+                               StoredInnerWire(stored.payload, RetypedOptionalTagOffset),
+                               field.element.kind, referenceWire);
+    }
+
+    return NoRetypedWire;
+}
+
+// 스키마에 있는 필드(field)의 저장 값(stored)이 지금 형과 다른 wire인지 판정한다(Docs/Design/
+// ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1·c2-D8·c2-D9): 바깥 wire tag가 다르거나 컨테이너
+// 안쪽 tag가 다르면 형이 바뀐 필드다. 그러면 RetypedField(value = 다른 저장 tag)를 보고하고
+// retypedField 정책이 SkipAndReport면 참(건너뛴다), Reject면 정책의 rejectedRetype에 남기고
+// TypeMismatch다. 같거나 지금 wire를
+// 구할 수 없는 형식이면 거짓이다 — 해석으로 넘긴다. 필드 scope를 열기 전에 부른다(진단 경로가
+// 모르는 필드와 같다). 1·2단계가 같은 판정을 하고 보고는 기록 단계에서만 한다.
 inline Result<bool> SkipRetypedField(FieldDecodeContext& context, const FieldSchema& field,
-                                     uint32 storedWire) noexcept {
-    if (context.Policy().retypedField != RetypedFieldPolicy::SkipAndReport) {
-        return Result<bool>::Success(false);
-    }
-
+                                     const FieldView& stored) noexcept {
     auto wire = FieldWireType(field, context.ReferenceWireType());
-    if (!wire || wire.Value() == storedWire) {
+    if (!wire) {
         return Result<bool>::Success(false);
     }
 
-    if (auto reported = context.ReportRetypedField(field.id, storedWire); !reported) {
+    const uint32 retyped = wire.Value() != stored.wireType
+                               ? stored.wireType
+                               : RetypedInnerWire(field, stored, context.ReferenceWireType());
+    if (retyped == NoRetypedWire) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reported = context.ReportRetypedField(field.id, retyped); !reported) {
         return Result<bool>::Failure(reported.Error());
+    }
+
+    if (context.Policy().retypedField != RetypedFieldPolicy::SkipAndReport) {
+        context.NoteRejectedRetype(field.id, retyped);
+        return Result<bool>::Failure(ErrorCode::TypeMismatch);
     }
 
     return Result<bool>::Success(true);

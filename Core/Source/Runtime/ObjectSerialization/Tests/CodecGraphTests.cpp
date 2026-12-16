@@ -384,8 +384,9 @@ usize RetypedCount(const RecordingHooks& hooks) noexcept {
 }
 
 // 형이 바뀐 저장 필드(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1): 스키마에 있는
-// FieldId(depth — int32, wire I64)가 F32로 저장됐다. 기본(Reject)은 TypeMismatch, SkipAndReport는
-// 건너뛰고(생성자 값) RetypedField 진단 하나(FieldId·저장 wire), 진단 받을 곳이 없는
+// FieldId(depth — int32, wire I64)가 F32로 저장됐다. 기본(Reject)은 TypeMismatch(진단 하나와 정책
+// 기록 자리 — c2-D9), SkipAndReport는 건너뛰고(생성자 값) RetypedField 진단 하나(FieldId·저장
+// wire), 진단 받을 곳이 없는
 // SkipAndReport는 InvalidArgument다. wire가 같으면 정책과 무관하게 읽는다. 한 필드 기록이라 빠진
 // 필드 진단도 오므로 RetypedField만 센다.
 TEST(Codec_RetypedFieldRejectOrSkip) {
@@ -403,14 +404,23 @@ TEST(Codec_RetypedFieldRejectOrSkip) {
         auto graph = test::graph::Single(allocator, TypeIdOf<WorldChild>(), retyped.Value().View());
         REQUIRE(graph);
 
-        RecordingHooks hooks;
+        RecordingHooks rejected;
+        RetypedFieldNote note;
         ObjectGraphLoadOptions options;
-        options.hooks = &hooks;
+        options.hooks = &rejected;
+        options.policy.rejectedRetype = &note;
         CHECK(LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.Value().View(),
                               options)
                   .Error() == ErrorCode::TypeMismatch);
-        CHECK(RetypedCount(hooks) == 0);
+        CHECK(RetypedCount(rejected) == 1);
+        CHECK(note.found);
+        CHECK(note.field == depthId);
+        CHECK(note.storedWire == static_cast<uint32>(WireType::F32));
+        CHECK(note.objectType == TypeIdOf<WorldChild>());
 
+        RecordingHooks hooks;
+        options.hooks = &hooks;
+        options.policy.rejectedRetype = nullptr;
         options.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
         {
             auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),

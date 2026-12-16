@@ -480,6 +480,9 @@ private:
     StringView label_;
     // graph_보다 먼저 만든다(graph 옵션이 가리킨다).
     SkipHooks skipHooks_;
+    // Reject가 거부한 첫 형이 바뀐 필드다(graph 정책 rejectedRetype — Validate 실패의 원인 로그,
+    // Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D9).
+    RetypedFieldNote retypedNote_;
     ObjectGraphStage graph_;
     Array<WorldBodyType> types_;
     Array<WorldBodySubobject> subobjects_;

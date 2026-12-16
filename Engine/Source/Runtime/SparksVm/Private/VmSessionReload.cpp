@@ -83,6 +83,19 @@ Result<void> VmReject(StringBuilderBase& reason, StringView format, const Args&.
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
+// 다시 만들어야 하는 instance 때문에 제자리로 적용할 수 없는 판정 실패다: reason에 이유를 쓰고
+// Unsupported(할당 실패는 그 오류)다(요청이 틀린 것이 아니다 — Docs/Design/ScriptRuntime/
+// 39-EI6f3c.ko.md 32.130절 c3-D9, 셸은 다시 세움·Tryout 다시 시작으로 받는다).
+template <typename... Args>
+Result<void> VmRespawnReject(StringBuilderBase& reason, StringView format,
+                             const Args&... args) noexcept {
+    if (auto appended = reason.TryAppendFormat(format, args...); !appended) {
+        return appended;
+    }
+
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 // 클래스의 kind hook 함수다(없으면 NoIndex).
 uint32 VmHookOf(const BytecodeModule& module, uint32 classIndex, BytecodeHookKind kind) noexcept {
     const BytecodeClass& entry = module.classes[classIndex];
@@ -345,10 +358,10 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
         const bool used = HasInstancesOf(*entry.old, oldClass, &leaving);
         if (newClass == NoBytecodeIndex) {
             if (used) {
-                return VmReject(reason,
-                                "class {} was removed while it has instances (they need a "
-                                "respawn)",
-                                name);
+                return VmRespawnReject(reason,
+                                       "class {} was removed while it has instances (they need a "
+                                       "respawn)",
+                                       name);
             }
 
             continue;
@@ -356,10 +369,10 @@ Result<void> VmSession::PlanModule(VmReloadPlan::Entry& entry, StringBuilderBase
 
         if (VmBaseText(before, oldClass) != VmBaseText(after, newClass)) {
             if (used) {
-                return VmReject(reason,
-                                "the base of class {} changed while it has instances (they need "
-                                "a respawn)",
-                                name);
+                return VmRespawnReject(reason,
+                                       "the base of class {} changed while it has instances (they "
+                                       "need a respawn)",
+                                       name);
             }
 
             continue;

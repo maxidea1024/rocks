@@ -908,8 +908,8 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
         // 형이 바뀐 저장 필드는 정책대로 건너뛴다(2단계 적용 목록에 넣지 않는다 — 모르는 필드와
         // 같다). 이벤트 필드는 바인딩 기록이라 판정하지 않는다.
         if (!event) {
-            auto retyped = detail::SkipRetypedField(context, schema.fields[schemaIndex],
-                                                    field.Value().wireType);
+            auto retyped =
+                detail::SkipRetypedField(context, schema.fields[schemaIndex], field.Value());
             if (!retyped) {
                 return Result<void>::Failure(retyped.Error());
             }

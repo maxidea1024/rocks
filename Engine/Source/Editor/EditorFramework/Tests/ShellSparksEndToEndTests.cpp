@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 
 // 레벨 편집 Sparks 셸 끝까지 시험이다(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.130절 c3-D3):
 // 실제 레벨 세션·디스크 패키지·셸 session으로 배치 → 저장 → 다시 열기, 저장 compile 뒤 R2·R3
@@ -101,6 +102,9 @@ constexpr Guid DepthId{0, 0xe35};
 constexpr double MissingValue = -1.0;
 // 바뀐 판의 Seeded 기본값이다.
 constexpr double ChangedSeeded = 2.5;
+// 형 바뀐 판으로 다시 열 때의 Warning 수다: 클래스 기본값이 저장 때와 다르다는 WorldBody Warning,
+// 형이 바뀐 값 Warning, 읽기 전용 열기 Warning 둘(레벨 세션·셸).
+constexpr uint32 RetypedOpenWarnings = 4;
 
 // 붙잡은 Warning 이상 수가 expected인지 본다. 다르면 붙잡은 기록을 모두 찍는다(원인 확인용).
 bool WarningsAre(Logs& logs, uint32 expected) noexcept {
@@ -470,9 +474,9 @@ TEST(ShellSparksEndToEnd_MissingClassOpensReadOnly) {
 }
 
 // 인스턴스가 있는 클래스의 모듈 뺌(c3-D3 7·c3-D9 — 리뷰 반영): 열린 레벨에 Extra Actor를 둔 채
-// Extra 모듈을 뺀 판은 VM이 거부해(b6-D3 — 다시 만들 instance) 앞 판을 유지하고 실패 알림을 낸다
-// (Actor는 그대로). 레벨을 닫아 instance가 없으면 같은 판이 제자리로 적용되고, 저장해 둔 Extra
-// Actor는 다시 열 때 LP9로 건너뛰어 읽기 전용이다.
+// Extra 모듈을 뺀 판은 제자리로 적용할 수 없어(Unsupported — 다시 만들 instance) 앞 판을 유지하고
+// "다시 열기" 알림을 낸다(Actor는 그대로). 레벨을 닫기만 하면 다시 세움이 모듈 하나로 적용되고,
+// 저장해 둔 Extra Actor는 다시 열 때 LP9로 건너뛰어 읽기 전용이다.
 TEST(ShellSparksEndToEnd_RemovedModuleWithInstances) {
     Logs logs;
     EndToEnd scene("e2e-removed");
@@ -487,24 +491,24 @@ TEST(ShellSparksEndToEnd_RemovedModuleWithInstances) {
 
     REQUIRE(scene.bench.Write(scene.keeperModule));
     scene.bench.SaveCompiled();
-    CHECK(!scene.bench.edit.RebuildPending());
+    CHECK(scene.bench.edit.RebuildPending());
     CHECK(scene.bench.OpenNotices() == 1);
-    CHECK(scene.bench.LastNoticeIs(EditReloadFailedText, ui::NotificationCompletionState::Fail));
-    CHECK(logs.Contains("of removed module Extra has instances"));
+    CHECK(scene.bench.LastNoticeIs(EditReopenText, ui::NotificationCompletionState::Pending));
     REQUIRE(scene.bench.edit.Session() != nullptr);
     CHECK(scene.bench.edit.Session()->ModuleCount() == 2);
     CHECK(scene.bench.LevelWorld().FindActorByEntityId(entity) == extra);
 
     REQUIRE(scene.bench.scene.levels->Close());
-    scene.bench.SaveCompiled();
     CHECK(!scene.bench.edit.RebuildPending());
     REQUIRE(scene.bench.edit.Session() != nullptr);
     CHECK(scene.bench.edit.Session()->ModuleCount() == 1);
+    CHECK(scene.bench.OpenNotices() == 0);
     REQUIRE(scene.bench.Open());
     CHECK(scene.bench.LevelWorld().FindActorByEntityId(entity).IsNull());
     CHECK(scene.bench.scene.levels->IsReadOnly());
     CHECK(logs.Contains("opened read-only"));
-    // Warning 이상은 reload 거부 Error 하나(b-D7 실패 알림)와 LP9 열기 Warning 넷이다.
+    // Warning 이상은 session의 reload 거부 Error 하나(다시 세움으로 받는다)와 LP9 열기 Warning
+    // 넷이다.
     CHECK(logs.Errors() == 1);
     CHECK(WarningsAre(logs, 5));
 }
@@ -523,6 +527,8 @@ TEST(ShellSparksEndToEnd_RetypedFieldOpensReadOnly) {
     const Guid entity = scene.bench.LevelWorld().GetEntityId(keeper);
     REQUIRE(scene.Set(keeper, SeededId, 11));
     REQUIRE(scene.Set(keeper, KeptId, 2));
+    String levelPath(scene.allocator);
+    REQUIRE(scene.bench.scene.levels->LevelPath(levelPath));
     REQUIRE(scene.SaveAndClose());
 
     REQUIRE(scene.bench.Write(scene.changedModule));
@@ -534,8 +540,29 @@ TEST(ShellSparksEndToEnd_RetypedFieldOpensReadOnly) {
     CHECK(scene.Read(reopened, SeededId) == ChangedSeeded);
     CHECK(scene.Read(reopened, KeptId) == 2);
     CHECK(scene.Read(reopened, AddedId) == 5);
-    CHECK(logs.Contains("changed type"));
+    CHECK(scene.bench.scene.levels->OpenResult().retypedFields == 1);
+    CHECK(logs.Contains("stored field values changed type"));
     CHECK(!scene.bench.scene.SaveSettled());
+    CHECK(logs.Errors() == 0);
+    CHECK(WarningsAre(logs, RetypedOpenWarnings));
+
+    // 읽기 전용으로 연 패키지는 사본을 만들지 않는다(EditorPackageCopy — NewerVersion·Unsupported
+    // — 형이 바뀐 값을 잃은 사본이 생기지 않는다).
+    AssetOperationReport report(scene.allocator);
+    CHECK(scene.bench.scene.base.session.Duplicate(levelPath.View(), report).Error() ==
+          ErrorCode::Unsupported);
+
+    // 탈출로(리뷰 S4): 옛 형 판으로 되돌려 다시 열면 저장 값이 돌아오고 읽기 전용이 아니다.
+    REQUIRE(scene.bench.scene.levels->Close());
+    REQUIRE(scene.bench.Write(scene.keeperModule));
+    scene.bench.SaveCompiled();
+    CHECK(!scene.bench.edit.RebuildPending());
+    const ObjectHandle restored = scene.Reopen(entity);
+    REQUIRE(!restored.IsNull());
+    CHECK(!scene.bench.scene.levels->IsReadOnly());
+    CHECK(scene.bench.scene.levels->OpenResult().retypedFields == 0);
+    CHECK(scene.Read(restored, SeededId) == 11);
+    CHECK(scene.Read(restored, KeptId) == 2);
     CHECK(logs.Errors() == 0);
 }
 

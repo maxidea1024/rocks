@@ -181,7 +181,7 @@ inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* con
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
-        auto retyped = SkipRetypedField(context, member, field.Value().wireType);
+        auto retyped = SkipRetypedField(context, member, field.Value());
         if (!retyped) {
             return Result<void>::Failure(retyped.Error());
         }

@@ -25,6 +25,20 @@ public:
         return policy_;
     }
 
+    // Reject가 거부한 형이 바뀐 필드를 정책의 기록 자리(rejectedRetype)에 남긴다(첫 것만 — 없으면
+    // 아무것도 하지 않는다).
+    void NoteRejectedRetype(Guid field, uint32 storedWire) noexcept {
+        RetypedFieldNote* note = Policy().rejectedRetype;
+        if (note == nullptr || note->found) {
+            return;
+        }
+
+        note->objectType = ObjectType();
+        note->field = field;
+        note->storedWire = storedWire;
+        note->found = true;
+    }
+
     // 이 유효 플래그의 필드·멤버가 이 데이터에 없어야 하는지다(policy.excludedFlags — 쿠킹 로드의
     // EditorOnly). 있으면 직렬화기·struct codec이 InvalidArgument로 거부한다.
     bool IsExcluded(uint32 effectiveFlags) const noexcept {

@@ -668,7 +668,7 @@ Result<void> ValidatePartialFields(const TypeLease& lease, RecordReader& record,
         }
 
         // 형이 바뀐 저장 필드는 정책대로 건너뛴다(그래프 로드와 같다).
-        auto retyped = detail::SkipRetypedField(context, schemaField, field.Value().wireType);
+        auto retyped = detail::SkipRetypedField(context, schemaField, field.Value());
         if (!retyped) {
             return Result<void>::Failure(retyped.Error());
         }
