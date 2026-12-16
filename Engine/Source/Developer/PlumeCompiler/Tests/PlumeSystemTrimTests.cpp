@@ -1,7 +1,8 @@
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
 
 // PU4e2b1 속성 다듬기
 // 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2 다듬기, 시험

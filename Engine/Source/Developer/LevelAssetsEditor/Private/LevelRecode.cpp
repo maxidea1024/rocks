@@ -88,10 +88,6 @@ Result<void> CollectRecodedPlacementValues(Allocator& allocator, ObjectRegistry&
     return Result<void>::Success();
 }
 
-bool LevelEntityActorLess(const LevelEntityActor& left, const LevelEntityActor& right) noexcept {
-    return GuidLess(left.entity, right.entity);
-}
-
 // check의 노드가 level(임시 Registry의 다시 쓴 Level)의 Cooked 본문 노드(nodes)에 있는지 carried에
 // 둔다. 임시 Registry에서 풀리지 않는 노드는 InvalidArgument다(Error 로그).
 Result<void> CheckRecodedNodes(Allocator& allocator, ObjectRegistry& registry,
@@ -136,89 +132,13 @@ Result<void> CheckRecodedNodes(Allocator& allocator, ObjectRegistry& registry,
 
 } // namespace
 
-Result<void> BuildLevelEntityTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle level, Array<LevelEntityActor>& out) noexcept {
-    out.Clear();
-    Array<ObjectHandle> actors(out.GetAllocator());
-    {
-        auto borrowed = registry.Resolve<Level>(access, level);
-        if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto owner = borrowed.Value().Get();
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
-        }
-
-        if (auto copied = actors.TryAppend(owner.Value()->Actors()); !copied) {
-            return copied;
-        }
-    }
-
-    if (auto reserved = out.TryReserve(actors.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const ObjectHandle actor : actors) {
-        if (actor.IsNull()) {
-            continue;
-        }
-
-        auto borrowed = registry.Resolve<Actor>(access, actor);
-        if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
-        }
-
-        auto value = borrowed.Value().Get();
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        (void)out.TryPushBack(LevelEntityActor{value.Value()->GetEntityGuid(), actor});
-    }
-
-    algo::Sort(out.View(), &LevelEntityActorLess);
-    return Result<void>::Success();
-}
-
-ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 Span<const LevelEntityActor> table,
-                                 const EntityRef& ref) noexcept {
-    const usize at =
-        algo::LowerBound(table, LevelEntityActor{ref.entity, {}}, &LevelEntityActorLess);
-    if (at >= table.Size() || table[at].entity != ref.entity) {
-        return ObjectHandle{};
-    }
-
-    ObjectHandle current = table[at].actor;
-    const StringView path = ref.subPath.View();
-    const char separator = World::EntityRefPathSeparator.Data()[0];
-    usize start = 0;
-    while (start < path.ByteCount()) {
-        usize end = start;
-        while (end < path.ByteCount() && path.Data()[end] != separator) {
-            ++end;
-        }
-
-        auto child = registry.FindChild(access, current, path.SliceBytes(start, end - start));
-        if (!child || child.Value().IsNull()) {
-            return ObjectHandle{};
-        }
-
-        current = child.Value();
-        start = end + 1;
-    }
-
-    return current;
-}
-
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
                                    const LevelRecodePlacements* placements,
-                                   const LevelRecodeNodeCheck* nodeCheck) noexcept {
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -242,14 +162,29 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            // componentData 행의 노드는 Strip 전에 찾는다(07-ComponentData.ko.md 7.4절 — Strip
+            // 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없다).
+            ErrorCode located = ErrorCode::None;
+            if (root && componentData != nullptr && componentData->locate != nullptr) {
+                if (auto locatedRows = componentData->locate(
+                        temporary, access, root.Value().Handle(), componentData->user);
+                    !locatedRows) {
+                    located = locatedRows.Error();
+                }
+            }
+
             // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
             // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
             Array<LevelDiagnostic> found(allocator);
             Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
-                     : Result<LevelStripResult>::Failure(root.Error());
+                !root ? Result<LevelStripResult>::Failure(root.Error())
+                : located != ErrorCode::None
+                    ? Result<LevelStripResult>::Failure(located)
+                    : StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found);
             if (!root) {
                 error = root.Error();
+            } else if (located != ErrorCode::None) {
+                error = located;
             } else if (!stripped) {
                 if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
                     LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
@@ -313,6 +248,17 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                                   out.nodes.View(), asset, use, *nodeCheck);
                             !checked) {
                             error = checked.Error();
+                        }
+                    }
+
+                    // componentData 행 쿠킹(07-ComponentData.ko.md 7.4절 — 임시 Registry가 살아
+                    // 있는 동안, 실린 노드만).
+                    if (error == ErrorCode::None && componentData != nullptr &&
+                        componentData->cook != nullptr) {
+                        if (auto cooked = componentData->cook(
+                                temporary, access, level, out.nodes.View(), componentData->user);
+                            !cooked) {
+                            error = cooked.Error();
                         }
                     }
                 }

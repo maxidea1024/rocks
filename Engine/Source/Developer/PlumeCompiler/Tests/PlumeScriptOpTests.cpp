@@ -1,5 +1,5 @@
 #include "../Private/PlumeOpLowering.h"
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -7,12 +7,14 @@
 #include <PlumeSchema/PlumeOpTable.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // 연산 낮추기 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.5·6.12.6절): 낮추기
 // 표가 연산 표 100개를 덮음, 연산마다 VM 실행 값(7.12절 식 — 0 나누기·정수 감김·범위 밖
 // 역삼각·주기 핀·도 단위 상수), 실수 꼴과 정수 꼴, Int 입력의 실수 꼴과 f2i, 스칼라 퍼짐·성분 수
 // 불일치·Bool 거부, 더한 입력 접기, 줄이는 연산, 비교·논리, 위치 규칙 아홉과 Custom 출력 타입,
-// 수치 제한 오류, static 접기 20개. 난수·해시·행렬은 PlumeScriptOpRandomTests.cpp다.
+// 수치 제한 오류, pinTypes 고정 핀, static 접기 20개. 난수·해시·행렬은
+// PlumeScriptOpRandomTests.cpp다.
 namespace rocks::plume_compiler_test {
 
 using plume_compiler_detail::FindPlumeOpLowering;
@@ -38,6 +40,9 @@ constexpr float OpMathFoldFalse = 2.0f;
 constexpr StringView OpMathFoldPins[OpMathFoldCases] = {"Value if 0", "Value if 1", "Value if 2"};
 constexpr StringView OpMathFoldInputs[] = {"SA", "SB", "SC"};
 constexpr StringView OpMathFoldEnum = "PlumeCompilerTestOpEnum";
+// pinTypes 시험의 저장 리터럴·입력 값이다.
+constexpr int32 OpPinTypesLiteral = 1;
+constexpr int32 OpPinTypesInput = 5;
 
 float OpMathAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
@@ -518,6 +523,45 @@ TEST(PlumeCompiler_OpAddedInputs) {
         REQUIRE(compiled.succeeded);
         OpTestRun run(compiled, args);
         CHECK(run.Int() == (last ? OpTestTrue : 0));
+    }
+}
+
+TEST(PlumeCompiler_OpPinTypes) {
+    // pinTypes로 고정한 핀은 고정 핀처럼 읽는다(6.12.5절 1단계, UE 저장 핀 타입): 잇지 않으면
+    // 저장 값, 저장 값이 없으면 그 타입의 0이다(표 기본 문자열은 쓰지 않는다).
+    ScriptEnv env;
+    for (const bool stored : {true, false}) {
+        ScriptDoc doc(env);
+        PlumeOpNodeProperties properties(env.allocator);
+        properties.op = env.Intern("Numeric::Add");
+        REQUIRE(properties.pinTypes.TryPushBack(env.Pin({"B", "int"})));
+        const Guid op = doc.Add(PlumeNodeKind::Op, properties);
+        if (stored) {
+            doc.SetValue(op, "B", IntBytes({OpPinTypesLiteral}));
+        }
+
+        const Guid input = doc.Input(OpTestInputNames[0], "int", PlumeInputUsage::Parameter);
+        doc.Connect(input, "Output", op, "A");
+        const Guid output = OpTestWriteResult(doc, op, "Result", "int");
+        const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+        REQUIRE(compiled.succeeded && compiled.messages.IsEmpty());
+        const OpTestArg args[] = {OpTestInt(OpPinTypesInput)};
+        OpTestRun run(compiled, args);
+        CHECK(run.Int() == OpPinTypesInput + (stored ? OpPinTypesLiteral : 0));
+    }
+
+    {
+        // 수치 제한은 고정 핀 타입도 본다: Rand Integer의 Max를 float로 고정하면 잇지 않아도
+        // FloatNumericInput이다.
+        ScriptDoc doc(env);
+        PlumeOpNodeProperties properties(env.allocator);
+        properties.op = env.Intern("Numeric::Rand Integer");
+        REQUIRE(properties.pinTypes.TryPushBack(env.Pin({"Max", "float"})));
+        const Guid op = doc.Add(PlumeNodeKind::Op, properties);
+        const Guid output = OpTestWriteResult(doc, op, "Result", "int");
+        const PlumeCompiledScript compiled = doc.Compile(output, PlumeScriptRole::ParticleUpdate);
+        CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::FloatNumericInput,
+                          "Numeric::Rand Integer"));
     }
 }
 

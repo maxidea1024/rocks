@@ -1,5 +1,5 @@
-#include "PlumeCompilerTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Text/String.h>
@@ -9,6 +9,7 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSourceKind.h>
+#include <TestSupport/Test.h>
 
 // PU4e3b 결과 형식 읽기 검사 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e3, 시험 목록 06.12.12절): 손으로 만든 구역 byte(기준 시스템 —
@@ -106,6 +107,9 @@ enum class ReaderFault : uint32 {
     UserToEngine,
     LiveUnknownType,
     LowercaseUser,
+    EmitterValueNoEmitter,
+    EmitterNameMissing,
+    EngineNameCase,
 };
 
 // 구역 하나의 byte를 쌓는다(정렬은 구역 처음 기준 — 읽기 cursor와 같다).
@@ -287,9 +291,11 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
     ReaderSection parameters;
     parameters.U32(is(F::UniformScriptCount) ? ReaderScriptCount - 1 : ReaderScriptCount);
     parameters.U32(2);
-    const bool emitterEngine = is(F::EmitterEngineNoEmitter);
-    const StringView engineName =
-        emitterEngine ? "Engine.Emitter.NumParticles" : "Engine.DeltaTime";
+    // 이미터 값 엔진 이름(Engine.Emitter.·Emitter. — int)은 이미터 번호가 있어야 한다.
+    const bool emitterEngine = is(F::EmitterEngineNoEmitter) || is(F::EmitterValueNoEmitter);
+    const StringView engineName = is(F::EmitterEngineNoEmitter)  ? "Engine.Emitter.NumParticles"
+                                  : is(F::EmitterValueNoEmitter) ? "Emitter.RandomSeed"
+                                                                 : "Engine.DeltaTime";
     parameters.Uniform(engineName, emitterEngine || is(F::EngineTypeMismatch) ? "int" : "float", 0,
                        1, ReaderKind(PlumeUniformSourceKind::Engine),
                        is(F::KindNameMismatch)    ? 1
@@ -318,7 +324,10 @@ Array<uint8> ReaderBuild(ReaderFault fault) noexcept {
                        is(F::EmitterFieldUnbound) ? 0 : ReaderNone);
     parameters.U32(0);
     parameters.U32(is(F::NameTableTwice) || is(F::UnusedNameEntry) ? 3 : 2);
-    parameters.Text(is(F::EngineNameMissing) ? "Engine.Nope" : engineName);
+    parameters.Text(is(F::EngineNameMissing)    ? "Engine.Nope"
+                    : is(F::EmitterNameMissing) ? "Emitter.Nope"
+                    : is(F::EngineNameCase)     ? "Engine.deltaTime"
+                                                : engineName);
     parameters.Text(is(F::NameTablePrefix) ? "Users.Scale"
                     : is(F::LowercaseUser) ? "user.Scale"
                                            : "User.Scale");
@@ -533,7 +542,7 @@ TEST(PlumeCompiler_CompiledReaderUniformChecks) {
                         "a uniform source index is out of range (unbound)"));
     CHECK(ReaderRejects(F::NameTableTwice, section, "a name table entry appears twice"));
     CHECK(ReaderRejects(F::NameTablePrefix, section,
-                        "a name table entry is neither an Engine nor a User name"));
+                        "a name table entry is neither an engine constant nor a User name"));
     CHECK(ReaderRejects(F::EngineNameMissing, section,
                         "an engine name is not in the engine constant table"));
     CHECK(ReaderRejects(F::NameIndexRange, section,
@@ -602,7 +611,21 @@ TEST(PlumeCompiler_CompiledReaderMoreChecks) {
                         "a uniform source kind does not match its name table entry"));
     CHECK(ReaderRejects(F::LiveUnknownType, "LiveConstants", "a type name is not registered"));
     CHECK(ReaderRejects(F::LowercaseUser, "ParameterLayouts",
-                        "a name table entry is neither an Engine nor a User name"));
+                        "a name table entry is neither an engine constant nor a User name"));
+}
+
+TEST(PlumeCompiler_CompiledReaderEmitterEngineNames) {
+    // PU4f2a: 엔진 상수 표 이름은 Emitter.로도 시작한다(Emitter.RandomSeed — 이미터가 주는 값).
+    // 이미터 번호가 없으면 이미터 값이라 거부하고, 표에 없는 Emitter. 이름과 대소문자가 다른 표
+    // 이름(정규 꼴은 표 이름 그대로)은 엔진 표에 없는 이름이다.
+    using F = ReaderFault;
+    constexpr StringView section = "ParameterLayouts";
+    CHECK(
+        ReaderRejects(F::EmitterValueNoEmitter, section, "an emitter engine value has no emitter"));
+    CHECK(ReaderRejects(F::EmitterNameMissing, section,
+                        "an engine name is not in the engine constant table"));
+    CHECK(ReaderRejects(F::EngineNameCase, section,
+                        "an engine name is not in the engine constant table"));
 }
 
 } // namespace rocks::plume_compiler_test

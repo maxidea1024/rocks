@@ -138,7 +138,7 @@ PU3b는 NodeGraph 도메인 `Plume`의 정책 층만 만든다: 핀 타입 표, 
 | `Plume.MapFor` | `inputs` | 입력 `Source`·`Iteration Count`(int), `inputs` 입력, 출력 `Dest` |
 | `Plume.Call` | `name: Name`(호출 이름 — UE `FunctionDisplayName`, 그래프 안 고유. 편집기가 정하고 모듈 별칭이 된다 — 6.12.7절), `script: AssetId`(노드 속성 안 자산 참조는 MaterialSchema `MaterialAssetReference`와 같은 AssetId — 푸는 것은 PU4 컴파일러), `scriptVersion: Guid`, `function: Name`(포트 함수면 그 이름, 스크립트 호출이면 None), `portType: Name`, `debugState: PlumeFunctionDebugState`(`NoDebug`·`Basic`), `inputs`·`outputs: Array<PlumeGraphPin>`(대상 interface 사본 — 갱신은 편집기·컴파일러) | `inputs` 입력, `outputs` 출력(모듈은 첫 쌍이 `Source`·`Dest` parameterMap) |
 | `Plume.Assignment` | `name: Name`(호출 이름 — UE `SetVariables_` 접두 이름), `targets: Array<PlumeGraphPin>`, `defaults: Array<PlumeAssignmentDefault{value: Array<uint8>, binding: Name}>`(대상과 같은 순서의 기본값 — 6.12.7절, PUD64) | 입력 `Source`, `targets` 입력, 출력 `Dest` |
-| `Plume.Op` | `op: Name`(연산 이름 `Numeric::Add` 꼴 — 6.11.4절), `addedInputs: Array<PlumeGraphPin>`(UE `AddedPins` — 이름·타입은 편집기가 정한다, 새 핀 기본 타입은 연산의 `addedInputType`) | 연산 표 입력, 더한 입력(연산이 `supportsAddedInputs`일 때만 — 아니면 `InvalidArgument`), 연산 표 출력. 표 핀 표시 이름은 연산 핀 이름이다. `op`가 비면 핀 없음, 모르는 연산은 `InvalidArgument` |
+| `Plume.Op` | `op: Name`(연산 이름 `Numeric::Add` 꼴 — 6.11.4절), `addedInputs: Array<PlumeGraphPin>`(UE `AddedPins` — 이름·타입은 편집기가 정한다, 새 핀 기본 타입은 연산의 `addedInputType`), `pinTypes: Array<PlumeGraphPin>`(표 핀 타입 지정 — UE는 핀마다 타입을 저장해 `genericNumeric` 표 핀도 구체 타입이 될 수 있다(예: UE `CalculateRandomRangeInteger`의 `Numeric::Add` B 핀 int 리터럴 1). 원소는 연산 표의 `genericNumeric` 입력·출력 핀 이름과 그 자리에 둘 구체 수치 타입(float·int·vec2·vec3·vec4·color·position·quat, static 아님 — 6.11.2절 대입 규칙으로 `genericNumeric`에 들어가는 타입)이다. 표에 없는 이름·`genericNumeric`이 아닌 표 핀·겹친 이름·static·수치가 아닌 타입·`genericNumeric`은 `InvalidArgument`. PU4f2a 리뷰에서 더함) | 연산 표 입력, 더한 입력(연산이 `supportsAddedInputs`일 때만 — 아니면 `InvalidArgument`), 연산 표 출력. 표 핀 타입은 `pinTypes`에 있으면 그 타입이다. 표 핀 표시 이름은 연산 핀 이름이다. `op`가 비면 핀 없음, 모르는 연산은 `InvalidArgument` |
 | `Plume.CustomCode` | `code: String`, `gpuOnly`, `expression`(식 꼴 — PU4d4에서 더함, 6.12.9절), `inputs`·`outputs: Array<PlumeGraphPin>` | `inputs` 입력, `outputs` 출력 |
 | `Plume.StaticSwitch` | `switchType`(`Bool`·`Integer`·`Enum`), `enumType: Name`, `caseCount: int32`(정수 경우 수 — 기본 2, 2–32), `inputParameter: Name`, `exposeAsPin`, `switchConstant: Name`(UE `SwitchConstant` — 비어 있지 않으면 컴파일러가 값을 정함, 6.12.11절), `outputs: Array<PlumeGraphPin>` | 경우마다 출력마다 입력 `<출력> if <경우>`, (`exposeAsPin`이고 `switchConstant`가 비면 정적 입력 `Selector`), `outputs` 출력 — UE 순서(경우 입력 → 선택자 → 출력). 경우 순서와 이름은 UE와 같다: bool `true`·`false`, 정수 `0`…, enum 값 이름 |
 | `Plume.Select` | `selectorType: Name`(bool·int·enum 타입 이름, 비면 int), `caseCount`(정수 경우 수 — 2–32), `outputs` | 경우마다 출력마다 `<출력> if <경우>`(bool은 `True`·`False` 순), 입력 `Selector`, `outputs` 출력(UE 순서) |
@@ -184,7 +184,7 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 | PU4d3 | Plume 코드 구문(6.6·6.12.9): 어휘·구문 분석·구문 나무·위치 있는 메시지 | 구문 양성·음성 |
 | PU4d4 | Plume 코드 의미·낮추기(6.12.9): 이름·타입, 핀·맵 접근, 내장 함수, `if`·`for`, 식 꼴, GPU 전용 | 그래프 노드와 실행 값 같음, 의미 오류 |
 | PU4e | 합성·결과 형식·캐시·메시지(6.12.11): PU4e1 시스템·이미터 단계 번역(인스턴스 데이터셋·`Plume.EmitterRef`·`Emitter` 별칭), PU4e2 시스템 합성(속성 모으기·영속 ID·다듬기 PUD70·압축·uniform 근원), PU4e3 `PlumeCompiledFormat` 구역 내용(4.6절), PU4e4 컴파일 키·캐시, PU4e5 메시지 위치·`Text`(6.9절) | 시스템 하나 컴파일 → 형식 왕복, 같은 입력 같은 byte |
-| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1a 원본 형식·가져오기, PU4f1b 갱신만 읽는 속성, PU4f1c 고정 id·golden 틀·Gravity Force, PU4f2 입자 생성, PU4f3 힘·적분, PU4f4 외형, PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
+| PU4f | 기본 모듈 첫 묶음(20장 PU4 줄의 14개) 자산과 golden(6.12.13절 — PU4f1a 원본 형식·가져오기, PU4f1b 갱신만 읽는 속성, PU4f1c 고정 id·golden 틀·Gravity Force, PU4f2 입자 생성(6.12.15절 — a–f), PU4f3 힘·적분, PU4f4 외형, PU4f5 이미터·`PlumeSpawnInfo`) | 모듈마다 golden(19.1절) |
 
 6.12의 세부 절은 장 폴더의 절 파일이다(문서가 500줄을 넘어 나눔 — 절 번호는 그대로):
 
@@ -202,3 +202,4 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.12 PU4e 시험](06-ScriptGraphAndCompile/06.12.12-Pu4eTests.ko.md)
 - [6.12.13 기본 모듈 첫 묶음(PU4f)](06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md)
 - [6.12.14 PU4f 시험](06-ScriptGraphAndCompile/06.12.14-Pu4fTests.ko.md)
+- [6.12.15 입자 생성 모듈(PU4f2)](06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md)

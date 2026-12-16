@@ -173,6 +173,8 @@ public abstract class TestsModule : ModuleRules
         ["Base"] = ["Core"],
         ["Compression"] = ["AsyncCompression", "Task"],
         ["CompressionTraining"] = ["Task"],
+        // The cloth collision extraction tests build physics assets in test packages (ClothSimulation 11.2.5).
+        ["Cloth"] = ["AssetTestFixtures", "ContentHashing"],
         ["Collision"] = ["ConfigTestFixtures"],
         ["Config"] = ["ConfigTestFixtures", "CoreTypeBindings"],
         // The segment stream negative tests compress their payloads.
@@ -223,6 +225,8 @@ public abstract class TestsModule : ModuleRules
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4).
         ["LevelEditor"] = ["WorldTestFixtures", "Gameplay", "Navigation"],
+        // The metadata gather tests read the editor metadata fixture types (Docs/Design/Localization section 7.3 "LZ5a2d1 implementation rules").
+        ["LocalizationTools"] = ["ReflectionTestFixtures"],
         // The settings screen tests register the world fixture settings structs in their own config context (Docs/Design/RocksStrata section 31.5).
         ["SettingsEditor"] = ["WorldTestFixtures"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
@@ -261,7 +265,7 @@ public abstract class TestsModule : ModuleRules
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
-        ["MeshTools"] = ["AssetTestFixtures", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics", "Config", "HostConfig"],
+        ["MeshTools"] = ["AssetTestFixtures", "Cloth", "Compression", "CoreTypeBindings", "Curves", "MaterialSchema", "Physics", "Config", "HostConfig"],
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
@@ -329,8 +333,10 @@ public abstract class TestsModule : ModuleRules
             "AssetTestFixtures", "ContentHashing", "WorldBody", "WorldTestFixtures"],
         // The script program tests hash fixture module files for the program list (Docs/Design/ScriptRuntime/34-EI6e.ko.md section 32.92
         // EI6e2); the script game subsystem tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test
-        // support and set script.program_file through the config test support (EI6e3b).
-        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures"],
+        // support and set script.program_file through the config test support (EI6e3b). The edit bridge tests cook fixture asset packages
+        // with the script asset test scene and build an action name dictionary (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.111).
+        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures",
+            "ScriptAssets", "AssetTestFixtures", "ObjectSerialization", "InputActions"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
@@ -339,11 +345,11 @@ public abstract class TestsModule : ModuleRules
         // The Plume schema tests write node property records (Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md section 6.11.6).
         ["PlumeSchema"] = ["ObjectSerialization"],
         // The Plume compiler tests build the system compile request from a system asset made with the asset test rig
-        // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d).
-        ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing"],
-        // The Plume script source importer tests assemble their graphs with the Plume compiler test environment until the fixtures move to
-        // PlumeTestFixtures (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
-        ["PlumeCook"] = ["PlumeCompiler", "PlumeVm", "ObjectSerialization"],
+        // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2d) and assemble their graphs with the shared Plume test
+        // environment (PlumeTestFixtures — Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
+        ["PlumeCompiler"] = ["AssetTestFixtures", "ContentHashing", "PlumeTestFixtures"],
+        // The Plume script source importer tests assemble their graphs with the shared Plume test environment (PlumeTestFixtures, PU4f1c).
+        ["PlumeCook"] = ["PlumeTestFixtures", "ObjectSerialization"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         // The literal dictionary export tests build a settings context with the config test support and read the written file back with the
@@ -397,6 +403,7 @@ public abstract class TestsModule : ModuleRules
         ["ScriptInput"] = ["AssetRuntime"],
         ["ScriptAudio"] = ["AssetRuntime"],
         ["ScriptPrefab"] = ["AssetRuntime"],
+        ["ScriptGame"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.
@@ -504,7 +511,8 @@ public abstract class TestsModule : ModuleRules
         // shader parameter fixture (ShaderParameterTestFixtures: generated shader parameter structs, Docs/Design/ShaderSystem section 16.2) and the
         // input actions fixture (InputActionsTestFixtures: reflected handlers for the function binding tests, Docs/Design/InputActions section 5.1) and the
         // curve assets fixture (CurveAssetsTestFixtures: an asset holding the curve sources, Docs/Design/CurveAssets section 3.1) and the AI fixture
-        // (AiTestFixtures: behavior tree test nodes, Docs/Design/AiRuntime section 3.9).
+        // (AiTestFixtures: behavior tree test nodes, Docs/Design/AiRuntime section 3.9) and the Plume fixture (PlumeTestFixtures: script graph
+        // assembly and run helpers, Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
         string[] fixtures = Layer switch
         {
             TestLayer.Core => [],
@@ -513,7 +521,7 @@ public abstract class TestsModule : ModuleRules
             // packages for the asset editing tests (section 19.10).
             TestLayer.Editor => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures"],
             _ => ["ReflectionTestFixtures", "ConfigTestFixtures", "CurvesTestFixtures", "WorldTestFixtures", "AssetTestFixtures", "ShaderParameterTestFixtures",
-                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures"]
+                "InputActionsTestFixtures", "CurveAssetsTestFixtures", "AiTestFixtures", "PlumeTestFixtures"]
         };
         return new()
         {

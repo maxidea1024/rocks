@@ -5,6 +5,7 @@
 #include <AssetCommandlets/AssetEditCommandlet.h>
 #include <AssetCommandlets/AssetIndexCommandlet.h>
 #include <AssetCommandlets/ClassDefaultsCommandlet.h>
+#include <AssetCommandlets/LevelDataCommandlet.h>
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
 #include "CommandletCookProcessors.h"
@@ -404,6 +405,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register(
         {"asset-duplicate", "Save a copy of an editor package under a new path and AssetId.",
          &RunAssetDuplicateCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+    registered = registry.Register({"level-data-drop",
+                                    "Drop component data rows of a level package and save it.",
+                                    &RunLevelDataDropCommand, &assetContext});
     if (!registered) {
         return 1;
     }

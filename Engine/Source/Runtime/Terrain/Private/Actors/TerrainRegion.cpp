@@ -24,8 +24,8 @@ TerrainRegion::~TerrainRegion() noexcept = default;
 #if ROCKS_WITH_EDITOR_DATA
 bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
     // 주인 → region 복사(Propagation)와 undo는 잠그지 않는다(UE CopyProperty·undo는 CanEditChange를
-    // 거치지 않는다). World 밖 region은 원형이다(UE IsTemplate).
-    if ((query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) || !HasWorld()) {
+    // 거치지 않는다).
+    if (query.origin != EditOrigin::User && query.origin != EditOrigin::Tool) {
         return true;
     }
 
@@ -34,14 +34,27 @@ bool TerrainRegion::CanEdit(const EditQuery& query) const noexcept {
         return true;
     }
 
+    // 원형(World 밖 — UE IsTemplate)은 상속 필드를 연다(ALandscapeProxy). 덮어쓰기 가능 필드는
+    // 원형이어도 표지를 본다(ALandscapeStreamingProxy).
     if (shared->kind == TerrainSharedPropertyKind::Inherited) {
+        return !HasWorld();
+    }
+
+    if (overriddenSharedProperties.IsEmpty()) {
         return false;
+    }
+
+    // World 밖 객체는 이름 pool을 볼 수 없어 표지 이름을 대조하지 못한다 — 표지가 있으면 연다(2.2절
+    // 한계).
+    if (!HasWorld()) {
+        return true;
     }
 
     const NamePool* pool = GetWorld().Objects().Names();
     if (pool == nullptr) {
         Log::Error(terrain::LogTerrain,
-                   "Terrain region edit of '{Name}' was locked: the object name pool is missing",
+                   "Terrain region edit of '{Name}' was locked: the region has override marks "
+                   "but its world has no object name pool",
                    shared->name);
         return false;
     }

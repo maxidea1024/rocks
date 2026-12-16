@@ -123,7 +123,7 @@ Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHan
             allocator, edit.Objects(), out.level, encoded.bytes.View(),
             WorldBodyTables{encoded.description.types.View(),
                             encoded.description.subobjects.View()},
-            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check);
+            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check, nullptr);
         !recoded) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data nodes could not be checked against the tryout "
@@ -183,10 +183,10 @@ void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
     TryoutNativeRead& read = *static_cast<TryoutNativeRead*>(user);
     const TryoutLevelBody& body = read.body;
     ObjectAccessScope scope(read.tryout.Access());
-    Array<level_detail::LevelEntityActor> table(read.allocator);
+    Array<LevelEntityActor> table(read.allocator);
     Array<ObjectHandle> nodes(read.allocator);
-    Result<void> built = level_detail::BuildLevelEntityTable(read.tryout.Objects(),
-                                                             read.tryout.Access(), level, table);
+    Result<void> built =
+        BuildLevelEntityTable(read.tryout.Objects(), read.tryout.Access(), level, table);
     if (built) {
         built = nodes.TryReserve(body.nativeNodes.Size());
     }
@@ -201,8 +201,8 @@ void ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
 
     for (usize index = 0; index < body.nativeNodes.Size(); ++index) {
         const EntityRef& ref = body.nativeNodes[index];
-        const ObjectHandle node = level_detail::FindLevelEntityNode(
-            read.tryout.Objects(), read.tryout.Access(), table.View(), ref);
+        const ObjectHandle node =
+            FindLevelEntityNode(read.tryout.Objects(), read.tryout.Access(), table.View(), ref);
         if (node.IsNull()) {
             Log::Error(LogTryoutLevelCopy,
                        "Native edit data node {Index} (entity {High}:{Low}, path '{Path}') is "
@@ -336,7 +336,7 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
             WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
-            TryoutLevelCopyUse, cooked, report);
+            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr);
         !recoded) {
         if (diagnostic != nullptr) {
             *diagnostic = report.code;

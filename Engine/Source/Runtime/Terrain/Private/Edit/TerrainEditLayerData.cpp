@@ -53,6 +53,40 @@ Result<TerrainEditLayerWeights*> TerrainEditLayerData::TryAddWeights(const Asset
     return Result<TerrainEditLayerWeights*>::Success(&weights.Last());
 }
 
+Result<TerrainEditLayerData> TerrainEditLayerData::TryClone() const noexcept {
+    TerrainEditLayerData copy;
+    copy.layerGuid = layerGuid;
+    if (auto appended = copy.heights.TryAppend(heights); !appended) {
+        return Result<TerrainEditLayerData>::Failure(appended.Error());
+    }
+
+    if (auto appended = copy.heightAlpha.TryAppend(heightAlpha); !appended) {
+        return Result<TerrainEditLayerData>::Failure(appended.Error());
+    }
+
+    if (auto reserved = copy.weights.TryReserve(weights.Size()); !reserved) {
+        return Result<TerrainEditLayerData>::Failure(reserved.Error());
+    }
+
+    for (const TerrainEditLayerWeights& entry : weights) {
+        TerrainEditLayerWeights cloned;
+        cloned.layerInfo = entry.layerInfo;
+        if (auto appended = cloned.weights.TryAppend(entry.weights); !appended) {
+            return Result<TerrainEditLayerData>::Failure(appended.Error());
+        }
+
+        if (auto appended = cloned.alpha.TryAppend(entry.alpha); !appended) {
+            return Result<TerrainEditLayerData>::Failure(appended.Error());
+        }
+
+        if (auto pushed = copy.weights.TryPushBack(Move(cloned)); !pushed) {
+            return Result<TerrainEditLayerData>::Failure(pushed.Error());
+        }
+    }
+
+    return Result<TerrainEditLayerData>::Success(Move(copy));
+}
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

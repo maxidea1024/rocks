@@ -1,9 +1,10 @@
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // Plume 코드 분기·루프 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.9-OptimizeAndCode.ko.md PU4d4d): if 두 쪽 select 합치기(지역·벡터 성분·블록 선언·맵 쓰기·

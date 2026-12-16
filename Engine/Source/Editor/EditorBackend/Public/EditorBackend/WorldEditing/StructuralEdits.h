@@ -9,8 +9,8 @@ namespace rocks::editor {
 
 // 기록되는 World 구조 변경 진입점이다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md 17.9절·
 // 17.11절 ST4c3c — UE는 Modify된 Actor를 Transaction이 객체째 쥔다, Rocks는 같은 handle로 되살리는
-// 스냅샷 기록이다). 열린 Transaction에 구조 단계를 더해 undo·redo가 Actor·Component를 없애고 같은
-// handle로 되살리거나 부착을 바꾸게 한다(c3).
+// 스냅샷 기록이다). 열린 Transaction에 구조 단계를 더해 undo·redo가 Actor·Component·일반 하위
+// 객체(40장 40.13절)를 없애고 같은 handle로 되살리거나 부착을 바꾸게 한다(c3).
 //
 // 공통 규칙:
 // - history는 world의 Registry(world.Objects())를 기록해야 하고(아니면 InvalidArgument), world는
@@ -103,6 +103,66 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
 ROCKS_EDITORBACKEND_API Result<void>
 DestroyComponentsRecorded(TransactionHistory& history, World& world,
                           Span<const ObjectHandle> components) noexcept;
+
+// outer 아래 name으로 type 일반 하위 객체를 만들고 생성을 기록한다(Docs/Design/RocksStrata/
+// 40-PeerRequests.ko.md 40.13절 SO1 — UE ALandscape::CreateLayer의 NewObject(this, …,
+// RF_Transactional)). undo는 없애고(Discard — 이름이 풀리고 레벨 저장에 없다) redo는 같은 handle·
+// 이름·Outer로 되살린다. 일반 하위 객체는 World 장부 밖 Inner다(Actor·Component·Level이 아닌 형).
+// 형이 선언한 subobject도 같은 생성에서 만든다(ConstructionContext::CreateDeclaredSubobjects — UE
+// 생성자의 CreateDefaultSubobject).
+//
+// 수명: World Registry에서 Outer는 Inner를 살리지 않는다. 기록은 "있음" 동안 객체를 쥐므로 같은
+// Transaction에서 주인 필드(예: ObjectRefArray 목록)에 넣기 전 회수에도 산다. 열린 Transaction이
+// 없으면 쥐는 것이 없다 — 호출자가 곧바로 강한 참조로 잇는다. 이름은 호출자가 정한다(UE
+// MakeUniqueObjectName도 호출자 몫).
+//
+// outer는 이 World Registry의 살아 있는 객체이고 Outer 사슬(자신 포함)이 파괴 대기 아닌 이 World
+// Actor에 닿아야 한다(Actor 자신·그 Component·다른 하위 객체).
+//
+// 오류: 공통 규칙의 오류, 빈 name InvalidArgument, type이 Actor·Component·Level(또는 파생)이면
+// Unsupported(Warning — SpawnActorRecorded·AddComponentRecorded를 쓴다), 등록되지 않은 type은 그
+// 조회 오류, outer 조회 오류(StaleHandle 등)·Actor에 닿지 않는 outer InvalidArgument, 기록 자리
+// 확보 실패(만들기 전), 생성 오류(이미 쓰는 이름 AlreadyExists, 선언 subobject 만들기 오류 등 —
+// 생성 트랜잭션이 되돌린다), 기록 할당 실패·있음 고정 실패·만들기 사이 hook이 Transaction을
+// 닫음(그때 객체는 Discard된다). 실패하면 Registry는 그대로다.
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Create Layer");
+//   auto layer = NewSubobjectRecorded<TerrainEditLayer>(editing.History(), world, terrain,
+//                                                       "Layer_1");
+//   // 같은 Transaction에서 주인 목록에 넣는다(PathInsertElement 등).
+ROCKS_EDITORBACKEND_API Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history,
+                                                                  World& world, ObjectHandle outer,
+                                                                  TypeId type,
+                                                                  StringView name) noexcept;
+
+template <class T>
+Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& world,
+                                          ObjectHandle outer, StringView name) noexcept {
+    return NewSubobjectRecorded(history, world, outer, ObjectTypeIdOf<T>(), name);
+}
+
+// 일반 하위 객체들을 지우고 기록한다(40.13절 — UE ALandscape::DeleteLayer, 객체는 저장되지 않는다).
+// 순서는 DestroyActorsRecorded와 같다(끊기 → 모두 스냅샷 → 모두 Discard → 회수)이고 부착 단계가
+// 없다. undo는 같은 handle·이름·Outer로 되살리고 리플렉션 밖 데이터(부가 byte — 40.6절)를 되읽는다.
+// 주인 필드의 참조는 먼저 값 편집으로 빼는 것을 권한다 — 남은 강한 참조는 끊기가 null로 기록한다
+// (ObjectRefArray 원소는 빠지지 않고 null로 남는다).
+//
+// 오류: 공통 규칙의 오류, 빈 목록·중복·한 객체가 다른 객체의 부분 트리 안 InvalidArgument, 회수할
+// 수 없는 때 Busy(ObjectRegistry::CheckCollectSafepoint), 객체 조회 오류(StaleHandle 등), 부분
+// 트리에 Actor·Component·Level 노드가 있거나 선언 subobject(ObjectOrigin::ClassSubobject — 형
+// 생성자가 만든 것)면 Unsupported(Warning), Actor에 닿지 않는 Outer InvalidArgument, 그 밖은
+// DestroyActorsRecorded와 같다. 열린 Transaction이 없으면 끊기를 기록할 수 없으므로 부분 트리
+// 밖에서 그 안을 강한 참조로 가리키는 객체가 있으면 Unsupported(Warning)다. 검사 실패면 아무것도
+// 바꾸지 않는다.
+//
+// 사용 예:
+//   TransactionScope scope(editing.History(), "Delete Layer");
+//   // 주인 목록에서 먼저 뺀다(PathRemoveElement 등).
+//   (void)DestroySubobjectsRecorded(editing.History(), world, layers);
+ROCKS_EDITORBACKEND_API Result<void>
+DestroySubobjectsRecorded(TransactionHistory& history, World& world,
+                          Span<const ObjectHandle> objects) noexcept;
 
 // child를 parent의 socket에 rules로 붙이고 기록한다(UE 편집 부착 — 기본 KeepWorldTransform).
 // undo·redo는 부모·socket·상대 Transform·부모 자식 목록 안 자리를 기록한 값으로 되쓴다

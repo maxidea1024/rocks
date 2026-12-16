@@ -1,3 +1,5 @@
+#include "PlumeEngineTypeTable.h"
+
 #include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeCompileUsage.h>
@@ -106,12 +108,7 @@ constexpr PlumeEnumValue FunctionDebugStateValues[] = {
     {"Basic", PlumeFunctionDebugStateBasic},
 };
 
-struct EngineEnumEntry {
-    StringView name;
-    Span<const PlumeEnumValue> values;
-};
-
-const EngineEnumEntry EngineEnums[] = {
+const detail::PlumeEngineEnumEntry EngineEnums[] = {
     {PlumeExecutionStateTypeName, Span<const PlumeEnumValue>(ExecutionStateValues)},
     {PlumeSimTargetTypeName, Span<const PlumeEnumValue>(SimTargetValues)},
     {PlumeCompileUsageTypeName, Span<const PlumeEnumValue>(CompileUsageValues)},
@@ -119,17 +116,27 @@ const EngineEnumEntry EngineEnums[] = {
     {PlumeFunctionDebugStateTypeName, Span<const PlumeEnumValue>(FunctionDebugStateValues)},
 };
 
-bool EngineIsEngineType(StringView typeName) noexcept {
-    for (const EngineEnumEntry& entry : EngineEnums) {
-        if (entry.name == typeName) {
+} // namespace
+
+namespace detail {
+
+bool IsPlumeEngineTypeName(StringView name) noexcept {
+    for (const PlumeEngineEnumEntry& entry : EngineEnums) {
+        if (EqualsIgnoringAsciiCase(entry.name, name)) {
             return true;
         }
     }
 
-    return typeName == PlumeEmitterIdTypeName;
+    for (const PlumeEngineEnumEntry& entry : PlumeLibraryEnumEntries()) {
+        if (EqualsIgnoringAsciiCase(entry.name, name)) {
+            return true;
+        }
+    }
+
+    return EqualsIgnoringAsciiCase(PlumeEmitterIdTypeName, name);
 }
 
-} // namespace
+} // namespace detail
 
 Span<const PlumeEngineConstant> PlumeEngineConstants() noexcept {
     return Span<const PlumeEngineConstant>(EngineConstantTable);
@@ -146,7 +153,14 @@ const PlumeEngineConstant* FindPlumeEngineConstant(StringView name) noexcept {
 }
 
 Result<void> RegisterPlumeEngineTypes() noexcept {
-    for (const EngineEnumEntry& entry : EngineEnums) {
+    for (const detail::PlumeEngineEnumEntry& entry : EngineEnums) {
+        if (auto registered = PlumeTypeRegistry::RegisterEnum(entry.name, entry.values);
+            !registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+    }
+
+    for (const detail::PlumeEngineEnumEntry& entry : detail::PlumeLibraryEnumEntries()) {
         if (auto registered = PlumeTypeRegistry::RegisterEnum(entry.name, entry.values);
             !registered) {
             return Result<void>::Failure(registered.Error());
@@ -163,7 +177,7 @@ Result<void> RegisterPlumeEngineTypes() noexcept {
 }
 
 Result<PlumeTypeId> PlumeEngineConstantType(const PlumeEngineConstant& constant) noexcept {
-    if (EngineIsEngineType(constant.typeName)) {
+    if (detail::IsPlumeEngineTypeName(constant.typeName)) {
         if (auto registered = RegisterPlumeEngineTypes(); !registered) {
             return Result<PlumeTypeId>::Failure(registered.Error());
         }

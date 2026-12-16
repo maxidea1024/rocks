@@ -1,7 +1,8 @@
-#include "PlumeScriptStageTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
+#include <TestSupport/Test.h>
 
 // PU4e1 이미터 별칭 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md 이미터 별칭, 시험 목록 06.12.12절): 이미터 틀·혼자 컴파일하는 이미터

@@ -14,6 +14,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Core/Time/TimeSpan.h>
 #include <Platform/File.h>
+#include <Tags/TagDictionary.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -237,7 +238,8 @@ struct LevelScene {
 
     bool Start(AssetEnv& env, const WorldSubsystemCatalog* catalog = nullptr,
                config::ConfigContext* settings = nullptr, OuterSubsystemLookup outerSubsystems = {},
-               EditorWorldEndHook worldEnded = {}) noexcept {
+               EditorWorldEndHook worldEnded = {},
+               const tags::TagDictionary* tags = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
             !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
@@ -255,6 +257,7 @@ struct LevelScene {
         config.settings = settings;
         config.outerSubsystems = outerSubsystems;
         config.worldEnded = worldEnded;
+        config.tags = tags;
         auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
         if (!made) {
             return false;
@@ -818,6 +821,34 @@ TEST(EditorLevelSession_OuterSubsystemsReachTheWorld) {
     }
 
     REQUIRE(levels.Close());
+}
+
+// 편집 World 태그 사전(Docs/Design/RocksStrata 40.12절 SN1b): 준 사전이 열 때마다(다른 레벨로
+// 바꿔 열어도) World::Tags()이고, 주지 않으면 사전 없는 World다.
+TEST(EditorLevelSession_TagDictionaryReachesTheWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        tags::TagDictionary dictionary(env.allocator);
+        LevelScene scene(env);
+        REQUIRE(scene.Start(env, nullptr, nullptr, {}, {}, &dictionary));
+        EditorLevelSession& levels = *scene.levels;
+        const uint64 levelIds[] = {MainLevelId, OtherLevelId};
+        for (const uint64 id : levelIds) {
+            REQUIRE(levels.Open(FixedId(id)));
+            CHECK(levels.GetWorld()->Tags() == &dictionary);
+        }
+
+        REQUIRE(levels.Close());
+    }
+
+    AssetEnv bare;
+    REQUIRE(bare.Ready());
+    LevelScene scene(bare);
+    REQUIRE(scene.Start(bare));
+    REQUIRE(scene.levels->Open(FixedId(MainLevelId)));
+    CHECK(scene.levels->GetWorld()->Tags() == nullptr);
+    REQUIRE(scene.levels->Close());
 }
 
 namespace {

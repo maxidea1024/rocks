@@ -188,15 +188,15 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     REQUIRE(catalog.Collect(PlacementCategory::Shapes, {}, items));
     CHECK(items.IsEmpty());
 
-    // 없는 셋(PostProcessVolume·VolumetricCloud·PlanarReflection)은 빠지고 이름마다 한 번 Info다.
+    // 없는 둘(PostProcessVolume·PlanarReflection)은 빠지고 이름마다 한 번 Info다.
     REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
-    const StringView effects[] = {"SkyAtmosphere",        "HeightFog",
-                                  "LocalFogVolume",       "SphereReflectionCapture",
-                                  "BoxReflectionCapture", "DecalActor"};
+    const StringView effects[] = {
+        "SkyAtmosphere",           "VolumetricCloud",      "HeightFog", "LocalFogVolume",
+        "SphereReflectionCapture", "BoxReflectionCapture", "DecalActor"};
     CHECK(SameNames(items, effects));
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 2);
     REQUIRE(catalog.Collect(PlacementCategory::VisualEffects, {}, items));
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 2);
 
     CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Recent).IsEmpty());
     CHECK(PlacementCatalog::CategoryTable(PlacementCategory::Volumes).IsEmpty());
@@ -216,11 +216,11 @@ TEST(PlacementCatalog_SharedLeftOutNotesOnce) {
         REQUIRE(first.Collect(PlacementCategory::VisualEffects, {}, items));
     }
 
-    CHECK(leftOut.Size() == 3);
+    CHECK(leftOut.Size() == 2);
     PlacementCatalog second(fixture.allocator, fixture.types, leftOut);
     REQUIRE(second.Collect(PlacementCategory::VisualEffects, {}, items));
-    CHECK(leftOut.Size() == 3);
-    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 3);
+    CHECK(leftOut.Size() == 2);
+    CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 2);
 }
 
 TEST(PlacementCatalog_VolumesAndAllFilterTypes) {

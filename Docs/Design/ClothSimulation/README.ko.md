@@ -1,6 +1,6 @@
 # Rocks 천 시뮬레이션(Cloth) 상세 설계
 
-기준일: 2026-12-16, 개정 34(CX4c 리뷰 반영·CX4d LOD 전환 얹기 — CX4 끝. 개정 이력은 6.7절).
+기준일: 2026-12-16, 개정 42(CX5d3 천 convex 자료·추출·거리 식 구현 — CX5d 끝. 개정 이력은 6.7절).
 
 이 문서 묶음은 skeletal mesh에 붙는 천 시뮬레이션의 상세 설계다. UE 5.8.4의 skeletal mesh clothing(런타임 `ClothingSystemRuntimeInterface`·`ClothingSystemRuntimeCommon` 모듈과 기본 켜짐 플러그인 `ChaosCloth`)과 같은 기능을 들인다. 사용자 결정(2026-12-15 "cloth 스펙 써"): 스펙은 지금 쓰고, 구현 시작은 계획 순서(전체 구현 계획 15.1·33.2절 — M8/M9, 고급 cloth P3)를 따른다(6.1절).
 
@@ -25,3 +25,4 @@
 | [8. CX2 세부: 쿠킹 계산](08-CX2Cook.ko.md) | weight map·bone·기준 본·고정 수, tether 두 방식, 자기 충돌 정점, 메시 대 메시 매핑(렌더·LOD 전환), 처리기·너겟·시험 |
 | [9. CX3 세부: solver 핵심](09-CX3Solver/README.ko.md) | 단계 CX3a–CX3f, CX3a 모듈·입자·skin·질량·적분·감쇠·반복·substep·법선, 구속 등록 순서, CX3b 강성·spring·면적, CX3c 굽힘 요소, CX3d 부착·최대 거리·backstop·anim drive, CX3e 압력, CX3f solver 공간·출력 공간 결과 |
 | [10. CX4 세부: solver 공간 이동·관성·teleport·LOD 전환](10-CX4Inertia/README.ko.md) | 단계 CX4a–CX4d, 문맥 값·reset·teleport·원점 이동·그룹 변환·시뮬레이션 전 변환, 속도·가속도 자르기, 가상 힘, LOD 전환 얹기 |
+| [11. CX5 세부: 충돌](11-CX5Collision/README.ko.md) | 단계 CX5a–CX5f, CX5a 충돌 자료 꺼내기·형상 목록 |

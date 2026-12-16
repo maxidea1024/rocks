@@ -56,6 +56,8 @@ const char* ServiceHookName(ExternalLifecycleHook hook) noexcept {
         return "Disable";
     case ExternalLifecycleHook::Destroy:
         return "Destroy";
+    case ExternalLifecycleHook::Construct:
+        return "Construct";
     case ExternalLifecycleHook::Count:
         break;
     }

@@ -1,0 +1,1265 @@
+// CalculateRandomRange: random library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2a).
+// Asset id 44b394d6-d2c2-4373-8d1a-94349c9501c9.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "6eee0b16-39f5-4cb4-bf72-d29dc946e4ef",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "keywords": "Random",
+      "description": "Returns a random value in [Range Min, Range Max) per component. The input type decides the output type.",
+      "moduleUsageMask": 504,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "1f18fb9a-c18b-4ac6-8350-fb8b0cab6950",
+    "graphs": [
+      {
+        "id": "1f18fb9a-c18b-4ac6-8350-fb8b0cab6950",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "003f3309-1ac2-41a9-8eb0-21e18418698a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Range Min",
+                "type": "genericNumeric",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "20de41b0-2b49-44f4-9fb4-bd9877614b5c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Range Max",
+                "type": "genericNumeric",
+                "defaultValue": "",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "279bfe98-09a3-40b1-a053-c1db9815701e",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Seed",
+                "type": "int",
+                "defaultValue": "/////w==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "ec0829b8-3727-44e4-86e9-ad47215a01b3",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Evaluation Type",
+                "type": "PlumeRandomnessEvaluation",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "e185dc62-1723-4aa1-bd73-dfce4e9bf041",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Randomness Mode",
+                "type": "PlumeRandomnessMode",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 39,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "b51b2ce6-7627-4000-b4e6-13962c040dee",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Override Seed",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 41,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "3e6a6cb5-fc02-445b-92c8-9f0a51cea258",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Fixed Random Seed",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 42,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "a64279af-315d-4d77-9787-3befb3a0080c",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 40.0
+            }
+          },
+          {
+            "id": "7b69b998-4ba9-48d1-a39d-f773f03e1d3f",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Particles.UniqueID",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Attribute",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 600.0
+            }
+          },
+          {
+            "id": "1cde04ae-3bc9-4268-8969-aa4ce5814f72",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Emitter.RandomSeed",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 680.0
+            }
+          },
+          {
+            "id": "8255ba64-4333-44cd-a106-777e3f4867e4",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.System.RandomSeed",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 760.0
+            }
+          },
+          {
+            "id": "cc1875fc-b675-4645-b341-a2b825ef0901",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.System.TickCount",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 840.0
+            }
+          },
+          {
+            "id": "a2cac9f2-0366-4ecd-98d4-dab156805ba2",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Emitter.InstanceSeed",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 920.0
+            }
+          },
+          {
+            "id": "d786e502-412f-44c0-a7f3-9e0fb56e2525",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Translator.CallID",
+                "type": "int",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "TranslatorConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 1000.0
+            }
+          },
+          {
+            "id": "3c74e351-fe3e-4549-8da2-86f30d11d092",
+            "type": "Plume.UsageSelect",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+            "type": "Plume.UsageSelect",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 800.0
+            }
+          },
+          {
+            "id": "0a1746f1-9485-438b-9e55-e143cf46b017",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Override Seed",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 600.0
+            }
+          },
+          {
+            "id": "12c58c03-2baf-4071-8ac5-e4b84cad85a3",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeRandomnessEvaluation",
+                "caseCount": 2,
+                "inputParameter": "Evaluation Type",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 760.0
+            }
+          },
+          {
+            "id": "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "Fixed Random Seed",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Seed 1",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Seed 2",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Seed 3",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Seed 2 if true": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Seed 3 if true": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 680.0
+            }
+          },
+          {
+            "id": "fea07088-9eab-4b58-be50-5406c591e300",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::SeededRand"
+              }
+            },
+            "layout": {
+              "x": 1200.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "3270249f-93f9-4de5-acff-49bd1ec81754",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Rand"
+              }
+            },
+            "layout": {
+              "x": 1200.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::SeededRand"
+              }
+            },
+            "layout": {
+              "x": 1200.0,
+              "y": 720.0
+            }
+          },
+          {
+            "id": "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeCompileUsage",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Usage",
+                "outputs": [
+                  {
+                    "name": "R",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1500.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "b4d60736-a1e4-4d49-a40e-1c8dbca60e4f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeRandomnessEvaluation",
+                "caseCount": 2,
+                "inputParameter": "Evaluation Type",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "R",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1800.0,
+              "y": 600.0
+            }
+          },
+          {
+            "id": "7d5e6afd-acba-4336-b0e0-f97ea7bca480",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.Determinism",
+                "outputs": [
+                  {
+                    "name": "R",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "D",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "D if true": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "D if false": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2100.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeRandomnessMode",
+                "caseCount": 2,
+                "inputParameter": "Randomness Mode",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "R",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "D",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "D if Deterministic": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              },
+              "D if NonDeterministic": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2400.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeScriptContext",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Script.Context",
+                "outputs": [
+                  {
+                    "name": "R",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "D",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "D if System": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "/////w=="
+                }
+              }
+            },
+            "layout": {
+              "x": 2700.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "367ff40f-3a3e-48b7-a804-91f704c5c8e5",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 3000.0,
+              "y": 300.0
+            }
+          },
+          {
+            "id": "6578584b-ec94-466b-8228-3535a9e2a032",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "RandomValue",
+                    "type": "genericNumeric",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "IsDeterministic",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 3300.0,
+              "y": 300.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "20de41b0-2b49-44f4-9fb4-bd9877614b5c",
+              "Output"
+            ],
+            "to": [
+              "a64279af-315d-4d77-9787-3befb3a0080c",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "003f3309-1ac2-41a9-8eb0-21e18418698a",
+              "Output"
+            ],
+            "to": [
+              "a64279af-315d-4d77-9787-3befb3a0080c",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "1cde04ae-3bc9-4268-8969-aa4ce5814f72",
+              "Output"
+            ],
+            "to": [
+              "3c74e351-fe3e-4549-8da2-86f30d11d092",
+              "Seed if Particle"
+            ]
+          },
+          {
+            "from": [
+              "1cde04ae-3bc9-4268-8969-aa4ce5814f72",
+              "Output"
+            ],
+            "to": [
+              "3c74e351-fe3e-4549-8da2-86f30d11d092",
+              "Seed if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "8255ba64-4333-44cd-a106-777e3f4867e4",
+              "Output"
+            ],
+            "to": [
+              "3c74e351-fe3e-4549-8da2-86f30d11d092",
+              "Seed if System"
+            ]
+          },
+          {
+            "from": [
+              "7b69b998-4ba9-48d1-a39d-f773f03e1d3f",
+              "Output"
+            ],
+            "to": [
+              "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+              "Seed if Particle"
+            ]
+          },
+          {
+            "from": [
+              "279bfe98-09a3-40b1-a053-c1db9815701e",
+              "Output"
+            ],
+            "to": [
+              "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+              "Seed if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "279bfe98-09a3-40b1-a053-c1db9815701e",
+              "Output"
+            ],
+            "to": [
+              "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+              "Seed if System"
+            ]
+          },
+          {
+            "from": [
+              "279bfe98-09a3-40b1-a053-c1db9815701e",
+              "Output"
+            ],
+            "to": [
+              "0a1746f1-9485-438b-9e55-e143cf46b017",
+              "Seed if true"
+            ]
+          },
+          {
+            "from": [
+              "3c74e351-fe3e-4549-8da2-86f30d11d092",
+              "Seed"
+            ],
+            "to": [
+              "0a1746f1-9485-438b-9e55-e143cf46b017",
+              "Seed if false"
+            ]
+          },
+          {
+            "from": [
+              "d786e502-412f-44c0-a7f3-9e0fb56e2525",
+              "Output"
+            ],
+            "to": [
+              "12c58c03-2baf-4071-8ac5-e4b84cad85a3",
+              "Seed if SpawnOnly"
+            ]
+          },
+          {
+            "from": [
+              "cc1875fc-b675-4645-b341-a2b825ef0901",
+              "Output"
+            ],
+            "to": [
+              "12c58c03-2baf-4071-8ac5-e4b84cad85a3",
+              "Seed if EveryFrame"
+            ]
+          },
+          {
+            "from": [
+              "0a1746f1-9485-438b-9e55-e143cf46b017",
+              "Seed"
+            ],
+            "to": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 1 if true"
+            ]
+          },
+          {
+            "from": [
+              "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+              "Seed"
+            ],
+            "to": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 1 if false"
+            ]
+          },
+          {
+            "from": [
+              "12c58c03-2baf-4071-8ac5-e4b84cad85a3",
+              "Seed"
+            ],
+            "to": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 2 if false"
+            ]
+          },
+          {
+            "from": [
+              "0a1746f1-9485-438b-9e55-e143cf46b017",
+              "Seed"
+            ],
+            "to": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 3 if false"
+            ]
+          },
+          {
+            "from": [
+              "a64279af-315d-4d77-9787-3befb3a0080c",
+              "Result"
+            ],
+            "to": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 1"
+            ],
+            "to": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Seed 1"
+            ]
+          },
+          {
+            "from": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 2"
+            ],
+            "to": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Seed 2"
+            ]
+          },
+          {
+            "from": [
+              "bffdc7a9-2935-4773-8a93-8d613212d4d9",
+              "Seed 3"
+            ],
+            "to": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Seed 3"
+            ]
+          },
+          {
+            "from": [
+              "a64279af-315d-4d77-9787-3befb3a0080c",
+              "Result"
+            ],
+            "to": [
+              "3270249f-93f9-4de5-acff-49bd1ec81754",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "a64279af-315d-4d77-9787-3befb3a0080c",
+              "Result"
+            ],
+            "to": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "299e3e88-34a0-4ef7-a7e9-2e62f4447154",
+              "Seed"
+            ],
+            "to": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Seed 1"
+            ]
+          },
+          {
+            "from": [
+              "d786e502-412f-44c0-a7f3-9e0fb56e2525",
+              "Output"
+            ],
+            "to": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Seed 2"
+            ]
+          },
+          {
+            "from": [
+              "a2cac9f2-0366-4ecd-98d4-dab156805ba2",
+              "Output"
+            ],
+            "to": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Seed 3"
+            ]
+          },
+          {
+            "from": [
+              "3270249f-93f9-4de5-acff-49bd1ec81754",
+              "Result"
+            ],
+            "to": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R if Spawn"
+            ]
+          },
+          {
+            "from": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Result"
+            ],
+            "to": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R if Update"
+            ]
+          },
+          {
+            "from": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Result"
+            ],
+            "to": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R if Event"
+            ]
+          },
+          {
+            "from": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Result"
+            ],
+            "to": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R if SimulationStage"
+            ]
+          },
+          {
+            "from": [
+              "edea1786-22d1-46f0-a37a-dd4a4afaedcb",
+              "Result"
+            ],
+            "to": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R if Default"
+            ]
+          },
+          {
+            "from": [
+              "83b31ff8-4ea0-40c1-be2a-1d8e512da69f",
+              "R"
+            ],
+            "to": [
+              "b4d60736-a1e4-4d49-a40e-1c8dbca60e4f",
+              "R if SpawnOnly"
+            ]
+          },
+          {
+            "from": [
+              "3270249f-93f9-4de5-acff-49bd1ec81754",
+              "Result"
+            ],
+            "to": [
+              "b4d60736-a1e4-4d49-a40e-1c8dbca60e4f",
+              "R if EveryFrame"
+            ]
+          },
+          {
+            "from": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Result"
+            ],
+            "to": [
+              "7d5e6afd-acba-4336-b0e0-f97ea7bca480",
+              "R if true"
+            ]
+          },
+          {
+            "from": [
+              "b4d60736-a1e4-4d49-a40e-1c8dbca60e4f",
+              "R"
+            ],
+            "to": [
+              "7d5e6afd-acba-4336-b0e0-f97ea7bca480",
+              "R if false"
+            ]
+          },
+          {
+            "from": [
+              "7d5e6afd-acba-4336-b0e0-f97ea7bca480",
+              "R"
+            ],
+            "to": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "R if SimulationDefaults"
+            ]
+          },
+          {
+            "from": [
+              "7d5e6afd-acba-4336-b0e0-f97ea7bca480",
+              "D"
+            ],
+            "to": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "D if SimulationDefaults"
+            ]
+          },
+          {
+            "from": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Result"
+            ],
+            "to": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "R if Deterministic"
+            ]
+          },
+          {
+            "from": [
+              "b4d60736-a1e4-4d49-a40e-1c8dbca60e4f",
+              "R"
+            ],
+            "to": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "R if NonDeterministic"
+            ]
+          },
+          {
+            "from": [
+              "fea07088-9eab-4b58-be50-5406c591e300",
+              "Result"
+            ],
+            "to": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "R if System"
+            ]
+          },
+          {
+            "from": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "R"
+            ],
+            "to": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "R if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "D"
+            ],
+            "to": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "D if Emitter"
+            ]
+          },
+          {
+            "from": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "R"
+            ],
+            "to": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "R if Particle"
+            ]
+          },
+          {
+            "from": [
+              "12b3428b-d3fe-4b68-ba44-572c2201af7e",
+              "D"
+            ],
+            "to": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "D if Particle"
+            ]
+          },
+          {
+            "from": [
+              "003f3309-1ac2-41a9-8eb0-21e18418698a",
+              "Output"
+            ],
+            "to": [
+              "367ff40f-3a3e-48b7-a804-91f704c5c8e5",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "R"
+            ],
+            "to": [
+              "367ff40f-3a3e-48b7-a804-91f704c5c8e5",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "367ff40f-3a3e-48b7-a804-91f704c5c8e5",
+              "Result"
+            ],
+            "to": [
+              "6578584b-ec94-466b-8228-3535a9e2a032",
+              "RandomValue"
+            ]
+          },
+          {
+            "from": [
+              "534e18ca-0015-4cc6-9e64-5f3cc0727061",
+              "D"
+            ],
+            "to": [
+              "6578584b-ec94-466b-8228-3535a9e2a032",
+              "IsDeterministic"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

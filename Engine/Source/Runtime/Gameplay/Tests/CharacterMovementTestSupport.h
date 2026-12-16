@@ -4,8 +4,14 @@
 // Docs/Design/EngineRuntime 35장, PhysicsModule 11.3절).
 #include <World/Navigation/AvoidanceManager.h>
 #include <Base/InitializerList.h>
+#include <Collision/BodySettings.generated.h>
+#include <Collision/CollisionSettings.generated.h>
+#include <Collision/CollisionSettings.h>
+#include <Collision/CollisionTypes.generated.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Gameplay/Character.generated.h>
 #include <Gameplay/Character.h>
 #include <Gameplay/Components/CharacterMovementComponent.generated.h>
@@ -22,6 +28,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/Pawn.generated.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -64,6 +71,14 @@ constexpr double StandHeight =
 constexpr double HeightTolerance = 0.6;
 constexpr double FloorHalfExtent = 2000.0;
 constexpr double FloorHalfThickness = 50.0;
+// navigation World의 충돌 profile 층이다. 엔진 기본(Engine.json5)과 같은 'NoCollision'만 두어
+// 경계 volume이 막지 않게 한다. 나머지 profile은 표에 없어 각자 custom 값(막음)을 쓴다
+// (CollisionData 5절 — 바닥 상자·capsule이 그 값으로 막는다).
+constexpr const char* NoCollisionProfileLayer = R"({ "Collision": { "profiles": [
+    { "name": "NoCollision", "collisionEnabled": "NoCollision", "objectTypeName": "WorldStatic",
+      "customResponses": [ { "channel": "Visibility", "response": "Ignore" },
+                           { "channel": "Camera", "response": "Ignore" } ] }
+  ] } })";
 
 inline bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
     return math::Abs(value - expected) <= tolerance;
@@ -177,8 +192,11 @@ inline Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
 }
 
 struct Fixture {
-    // withAvoidance면 RVO 회피 관리자도 넣는다(Docs/Design/AiRuntime 10.9절).
-    explicit Fixture(bool withPhysics, bool withAvoidance = false) noexcept {
+    // withAvoidance면 RVO 회피 관리자도 넣는다(Docs/Design/AiRuntime 10.9절). withNavigation이면
+    // navmesh·crowd를 두는 NavigationWorldSubsystem과 'NoCollision' profile 설정 층도 넣는다(crowd
+    // Character 시험 — ER 42.21절).
+    explicit Fixture(bool withPhysics, bool withAvoidance = false,
+                     bool withNavigation = false) noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "Field";
         usize count = 0;
@@ -188,6 +206,11 @@ struct Fixture {
 
         if (withAvoidance) {
             subsystems[count++] = AvoidanceManager::Type();
+        }
+
+        if (withNavigation) {
+            subsystems[count++] = NavigationWorldSubsystem::Type();
+            profileLayer = StringView(NoCollisionProfileLayer);
         }
 
         if (count != 0) {
@@ -200,6 +223,12 @@ struct Fixture {
     }
 
     Result<void> Start() noexcept {
+        if (!profileLayer.IsEmpty()) {
+            if (auto installed = InstallProfileLayer(); !installed) {
+                return installed;
+            }
+        }
+
         auto madeClient = UniquePtr<GameInstanceClient>::TryMake(allocator, allocator, game);
         if (!madeClient) {
             return Result<void>::Failure(madeClient.Error());
@@ -308,10 +337,46 @@ struct Fixture {
             .IsOk();
     }
 
+    // 충돌 profile 층을 얹은 설정 문맥을 Engine에 넘긴다.
+    Result<void> InstallProfileLayer() noexcept {
+        auto made = UniquePtr<test::config::ConfigFixture>::TryMake(allocator);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        settings = Move(made.Value());
+        rocks::config::ConfigContext& context = settings->Context();
+        if (auto registered = RegisterCollisionTypes(settings->registration); !registered) {
+            return registered;
+        }
+
+        if (auto registered = context.RegisterSettings<CollisionSettings>(); !registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        if (auto added = context.AddLayerText(rocks::config::ConfigLayer::Engine, "Engine.json5",
+                                              "Engine", "<engine>", profileLayer);
+            !added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto synced = context.Sync(); !synced) {
+            return Result<void>::Failure(synced.Error());
+        }
+
+        // 호스트처럼 설정 문맥과 엔진이 이름 pool 하나를 나눈다(navigation area 이름 다시 intern
+        // Warning이 없다).
+        config.settings = &context;
+        config.sharedNames = &settings->names;
+        return Result<void>::Success();
+    }
+
     SystemAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
+    StringView profileLayer;
+    UniquePtr<test::config::ConfigFixture> settings;
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
     ObjectHandle controller;

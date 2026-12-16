@@ -148,6 +148,9 @@ struct RenderLightDesc {
     // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
     int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;
     Vec3d atmosphereSunDiskColorScale{1.0, 1.0, 1.0};
+    // 볼륨 구름 산란 휘도 배율(UE CloudScatteredLuminanceScale — Renderer 44.5b절 VC2, 대기 광원일
+    // 때 구름 조명에 곱한다)이다.
+    Vec3d cloudScatteredLuminanceScale{1.0, 1.0, 1.0};
     // 광선 축(Renderer 40.5g절 LS1 — directional만 쓴다): 가림 켬·가림 0일 때 밝기·가림 깊이
     // 범위(cm, > 0), 광선 축 덮어쓰기 광원 쪽 단위 벡터(UE LightShaftOverrideDirection을 뒤집은
     // 것 — 0 벡터면 덮어쓰기 없음, 렌더러가 direction을 쓴다), bloom 켬·배율·문턱·최대 밝기·
@@ -270,6 +273,49 @@ struct RenderSkyAtmosphereDesc {
     float transmittanceMinLightElevationAngle = -90.0f;
     // 거짓이면 하늘 pass를 그리지 않는다(LUT는 만든다 — UE bRenderInMainPass).
     bool renderInMainPass = true;
+};
+
+// 볼륨 구름 추적 최대 거리 방식이다(UE EVolumetricCloudTracingMaxDistanceMode).
+enum class RenderVolumetricCloudTracingMaxDistanceMode : uint8 {
+    // 층 진입점부터 잰다.
+    DistanceFromCloudLayerEntryPoint = 0,
+    // 카메라부터 잰다.
+    DistanceFromPointOfView = 1
+};
+
+// 장면 볼륨 구름 값이다(Renderer 44.5a절 VC1 — UE FVolumetricCloudSceneProxy, 장면에 하나). 거리는
+// km(컴포넌트 값 그대로)다. 범위는 컴포넌트 setter가 지키고 렌더러가 다시 검사한다.
+struct RenderVolumetricCloudDesc {
+    bool present = false;
+    float layerBottomAltitudeKm = 5.0f;
+    float layerHeightKm = 10.0f;
+    float tracingStartMaxDistanceKm = 350.0f;
+    float tracingStartDistanceFromCameraKm = 0.0f;
+    RenderVolumetricCloudTracingMaxDistanceMode tracingMaxDistanceMode =
+        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
+    float tracingMaxDistanceKm = 50.0f;
+    // 장면에 대기가 있으면 대기 행성 반지름·중심을 쓴다(UE와 같다 — VolumetricCloudLayerOf).
+    float planetRadiusKm = 6360.0f;
+    // 선형 지면 albedo(sRGB 8비트 색을 바꾼 값)다.
+    Vec3d groundAlbedo;
+    // 구름 머티리얼(Volume 영역 — 없으면 null)이다. 게임 lane이 Ready이고 렌더러에 추가가 간
+    // 뒤에만 싣는다.
+    RenderMaterialId material;
+    bool usePerSampleAtmosphericLightTransmittance = false;
+    float skyLightCloudBottomOcclusion = 0.5f;
+    float viewSampleCountScale = 1.0f;
+    float reflectionViewSampleCountScale = 1.0f;
+    float shadowViewSampleCountScale = 1.0f;
+    float shadowReflectionViewSampleCountScale = 1.0f;
+    float shadowTracingDistanceKm = 15.0f;
+    float stopTracingTransmittanceThreshold = 0.005f;
+    float aerialPerspectiveRayleighScatteringStartDistanceKm = 0.0f;
+    float aerialPerspectiveRayleighScatteringFadeDistanceKm = 0.0f;
+    float aerialPerspectiveMieScatteringStartDistanceKm = 0.0f;
+    float aerialPerspectiveMieScatteringFadeDistanceKm = 0.0f;
+    bool holdout = false;
+    bool renderInMainPass = true;
+    bool visibleInRealTimeSkyCaptures = true;
 };
 
 // sky light 광원 출처다(UE ESkyLightSourceType).

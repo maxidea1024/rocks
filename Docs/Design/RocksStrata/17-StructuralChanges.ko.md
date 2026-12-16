@@ -2,7 +2,7 @@
 
 15장 Transaction에 World 구조 변경을 더한다. 대상 연산은 Actor 생성·삭제, Component 추가·삭제, 부모 바꾸기다. 15.4절·15.6절이 ST4c로 미룬 두 가지도 여기서 정한다. 하나는 강한 참조 기록(15.6 (c))이고, 다른 하나는 삭제 취소로 다시 만든 객체의 handle(15.6 (e))이다.
 
-상태: 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
+상태: 개정 23(2026-12-16 — 17.9절 일반 하위 객체 진입점, 세부는 40장 40.13절 SO1). 개정 22(2026-12-16 — 17.5절 부가 byte는 등록 전에 읽음, 40장 개정 7). 개정 21(2026-12-16 — 17.5절 부가 byte 블록, 40장 NP1). 개정 20(2026-12-09 — 루트 없는 Actor의 AddComponent 루트 지정 `RootRecord`). 개정 19(2026-12-08 — ST4c3c c3 재확인 반영, 15.4절 대상 순서, 17.11절).
 
 UE 근거는 5.8 소스다.
 - `Editor/UnrealEd/Private/EditorTransaction.cpp`
@@ -177,6 +177,7 @@ StructuralRecord {
 | `DestroyActorsRecorded(history, world, actors)` | 17.3절 1–5단계 |
 | `AddComponentRecorded`·`DestroyComponentRecorded` | 같은 방식 |
 | `AttachRecorded`·`DetachRecorded` | Attach 기록 |
+| `NewSubobjectRecorded`·`DestroySubobjectsRecorded` | 일반 하위 객체(Actor·Component·Level 아닌 Inner) 생성·삭제 기록과 있음 고정 — 세부는 [40장 40.13절](40-PeerRequests.ko.md)(SO1) |
 
 - **열린 Transaction이 없으면** 연산을 하고 기록 없음 진단을 남긴다(15.4절 규칙). 명령 계층(ST4d)은 늘 연다.
 - **적용 중이거나 drag 중이면** `Busy`다(15.7절·17.6절).
@@ -472,6 +473,7 @@ UE 기준(5.8): 편집 Actor 삭제는 `UWorld::DestroyActor`가 붙은 자식 A
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 23 | 2026-12-16 | 17.9절: 일반 하위 객체 진입점 `NewSubobjectRecorded`·`DestroySubobjectsRecorded`(40장 개정 23 — SO1, 지형 TNR20) |
 | 21 | 2026-12-16 | 17.5절: 스냅샷이 리플렉션 graph 뒤 native 부가 byte 블록을 함께 쥔다(40장 40.6절 NP1) |
 | 22 | 2026-12-16 | 17.5절: 부가 byte는 `World::RestoreActor`·`RestoreComponent`의 로드 뒤·편입 전 콜백에서 읽는다(40장 개정 7 — UE 등록 전 순서) |
 | 20 | 2026-12-09 | 17.11절 c3: 루트 없는 Actor에 SceneComponent를 더하면 루트로 둔다(UE `AddNewSubobject`), 기록 `RootRecord`(Rocks Strata 24장 STD70 — Outliner self-test의 부착) |

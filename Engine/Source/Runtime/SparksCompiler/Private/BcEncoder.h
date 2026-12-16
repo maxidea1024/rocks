@@ -33,6 +33,9 @@ public:
     bool EncodeClasses(Span<const uint64> bodies) noexcept;
     // 이 모듈이 선언한 enum·struct를 모두 TYPE 표에 싣는다(형식 12 — ScriptRuntime 12절 EI2f8e1).
     bool EncodeDeclaredTypes() noexcept;
+    // 모듈을 끝낼 때 struct 멤버 범위가 남지 않았는지다(EncodeDeclaredTypes 뒤에 모은 범위는 내림의
+    // 결함 — InvalidArgument로 실패하고 false).
+    bool MemberRangesFlushed() noexcept;
     // struct symbol의 TYPE 항목에 기본값 함수 번호를 싣는다(형식 13 — ScriptRuntime 12절 EI2f8e3b).
     bool SetStructDefault(uint32 symbol, uint32 function) noexcept;
 
@@ -70,6 +73,14 @@ private:
     // `@cvar` 필드(symbol — 선언 declaration, classFields 번호 field)의 cvars 항목을 붙인다(형식
     // 19 — 클래스 번호는 부르는 쪽이 클래스를 쓴 뒤 채운다). 실패하면 false(원인은 Fail).
     bool AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept;
+    // `@edit` 필드(symbol — module의 선언 declaration, owner 표의 번호 field)에 범위가 있으면
+    // editRanges 항목을 붙인다(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1·D3). struct 멤버
+    // 항목은 모았다가 EncodeDeclaredTypes 끝에 클래스 항목 뒤로 붙인다. 실패하면 false(원인은
+    // Fail).
+    bool AddEditRange(uint32 symbol, uint32 module, uint32 declaration, BytecodeEditOwner owner,
+                      uint32 field) noexcept;
+    // 모은 struct 멤버 범위 항목을 editRanges 끝(클래스 항목 뒤)에 붙인다(EncodeDeclaredTypes 끝).
+    bool AppendMemberRanges() noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
     // CLASS 필드의 형태 표기(형식 v6 — SparksReload 5절)를 out에 붙인다. open은 이 형태에서 이미
@@ -134,6 +145,8 @@ private:
     // TYPE 표(형식 버전 2): Sparks struct·enum 심볼 → TYPE 번호, struct 필드 심볼 → TYPE 필드 번호.
     HashMap<uint64, uint32> typeIndex_;
     HashMap<uint64, uint32> fieldIndex_;
+    // struct 멤버의 `@edit` 범위 항목(형식 20 — typeFields 순, EncodeDeclaredTypes가 붙인다).
+    Array<BytecodeEditRange> memberRanges_;
     bool tooLarge_ = false;
 
     // 함수 하나의 상태.

@@ -145,6 +145,23 @@ constexpr StringView CVarProgram = R"(class Keeper : WorldService {
 }
 )";
 
+// `@edit` 범위(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1) 시험의 모듈이다. Plain은 범위 없는
+// `@edit` 필드, Label은 숫자 아닌 `@edit` 필드, Tint.Plain은 `@edit` 없는 struct 멤버다.
+constexpr StringView EditRangeProgram = R"(struct Tint {
+    @edit(Min: 0, Max: 255) var Level: uint8 = 0;
+    var Plain: int = 0;
+}
+
+class Ranged : WorldService {
+    @edit(Min: -5, Max: 5) var Small: int8 = 0;
+    @edit var Plain: int = 0;
+    @edit(Max: 1.5) var Speed: float32 = 1.0;
+    @edit(Min: 2) var Count: uint64 = 2;
+    @edit var Label: string = "";
+    var Paint: Tint;
+}
+)";
+
 // program(기본 Program)을 컴파일한 모듈의 `.sparkc` byte를 out에 둔다.
 bool CompileFile(Allocator& allocator, Array<uint8>& out, StringView program = Program) noexcept {
     SourceSet sources(allocator);
@@ -810,6 +827,193 @@ TEST(SparksBytecodeFile_CVarTable) {
     Array<uint8> bad(allocator);
     REQUIRE(WriteBytecodeFile(loaded, bad));
     CHECK(ReadError(allocator, bad.View()) == BytecodeLoadError::BadTable);
+}
+
+// 이름이 name인 클래스 필드의 번호다(없으면 NoBytecodeIndex).
+uint32 ClassFieldNamed(const BytecodeModule& module, StringView name) noexcept {
+    for (uint32 at = 0; at < module.classFields.Size(); ++at) {
+        if (module.String(module.classFields[at].name) == name) {
+            return at;
+        }
+    }
+
+    return NoBytecodeIndex;
+}
+
+// `@edit` 범위 표(형식 20 — ScriptRuntime 35장 32.107절 f3b-D1): 클래스 필드 항목이 필드 순으로
+// 먼저, struct 멤버 항목이 뒤에 오고 값은 필드 종류대로(정수 정확한 값, float32도 double)다. 왕복이
+// 같은 byte이고 덤프가 보인다. verifier는 정의 밖 owner·종류·표지, 빈 표지, 범위 밖·bit 없는 필드,
+// 순서·중복, 표지 없는 칸의 값, 비유한 실수, Min > Max, 필드 타입과 다른 종류·숫자 아닌 필드,
+// 타입에 들지 않는 값(정수 비트 폭, float32 반올림 한계)을, 읽기는 정의 밖 owner·종류 byte를
+// 거부한다.
+TEST(SparksBytecodeFile_EditRangeTable) {
+    SystemAllocator allocator;
+    Array<uint8> file(allocator);
+    REQUIRE(CompileFile(allocator, file, EditRangeProgram));
+    BytecodeModule loaded(allocator);
+    BytecodeRejection rejection;
+    REQUIRE(ReadBytecodeFile(file.View(), loaded, rejection));
+    REQUIRE(loaded.editRanges.Size() == 4);
+    const uint32 small = ClassFieldNamed(loaded, "Small");
+    const uint32 plain = ClassFieldNamed(loaded, "Plain");
+    REQUIRE(small != NoBytecodeIndex);
+    REQUIRE(plain != NoBytecodeIndex);
+    const BytecodeEditRange& first = loaded.editRanges[0];
+    CHECK(first.owner == BytecodeEditOwner::ClassField);
+    CHECK(first.field == small);
+    CHECK(first.kind == BytecodeEditNumberKind::Int);
+    CHECK(first.flags == BytecodeEditRangeMask);
+    CHECK(static_cast<int64>(first.min) == -5);
+    CHECK(static_cast<int64>(first.max) == 5);
+    const BytecodeEditRange& speed = loaded.editRanges[1];
+    CHECK(loaded.String(loaded.classFields[speed.field].name) == "Speed");
+    CHECK(speed.kind == BytecodeEditNumberKind::Float);
+    CHECK(speed.flags == BytecodeEditMaxSet);
+    CHECK(speed.min == 0);
+    CHECK(platform::BitCast<double>(speed.max) == 1.5);
+    const BytecodeEditRange& count = loaded.editRanges[2];
+    CHECK(loaded.String(loaded.classFields[count.field].name) == "Count");
+    CHECK(count.kind == BytecodeEditNumberKind::UInt);
+    CHECK(count.flags == BytecodeEditMinSet);
+    CHECK(count.min == 2);
+    const BytecodeEditRange& level = loaded.editRanges[3];
+    CHECK(level.owner == BytecodeEditOwner::StructMember);
+    CHECK(loaded.String(loaded.typeFields[level.field].name) == "Level");
+    CHECK(level.kind == BytecodeEditNumberKind::UInt);
+    CHECK(level.min == 0);
+    CHECK(level.max == 255);
+    const uint32 memberPlain = level.field + 1;
+    CHECK(loaded.String(loaded.typeFields[memberPlain].name) == "Plain");
+
+    Array<uint8> again(allocator);
+    REQUIRE(WriteBytecodeFile(loaded, again));
+    REQUIRE(again.Size() == file.Size());
+    bool same = true;
+    for (usize index = 0; index < file.Size(); ++index) {
+        same = same && file[index] == again[index];
+    }
+
+    CHECK(same);
+    StringBuilder<16384> dump(allocator);
+    REQUIRE(AppendBytecodeDump(dump, loaded));
+    CHECK(dump.View().Contains("edit0 = Ranged.Small int min=-5 max=5\n"));
+    CHECK(dump.View().Contains("edit1 = Ranged.Speed float max=1.5\n"));
+    CHECK(dump.View().Contains("edit2 = Ranged.Count uint min=2\n"));
+    CHECK(dump.View().Contains("edit3 = Tint.Level uint min=0 max=255\n"));
+
+    auto verify = [&](auto&& change) noexcept {
+        BytecodeModule module(allocator);
+        BytecodeRejection read;
+        if (!ReadBytecodeFile(file.View(), module, read)) {
+            return BytecodeLoadError::Truncated;
+        }
+
+        change(module);
+        return VerifyBytecode(module).error;
+    };
+    constexpr BytecodeLoadError Bad = BytecodeLoadError::BadTable;
+    CHECK(verify([](BytecodeModule&) noexcept {}) == BytecodeLoadError::None);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].owner = static_cast<BytecodeEditOwner>(5);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].kind = static_cast<BytecodeEditNumberKind>(7);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[0].flags = 0; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[0].flags |= 1u << 2; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[2].field = 99; }) == Bad);
+    // 범위 없는 `@edit` 필드(Plain)는 되지만(bit가 있다) 순서를 지켜야 한다 — Small 뒤·Speed 앞.
+    CHECK(verify([&](BytecodeModule& m) noexcept {
+              m.editRanges[0].field = plain;
+              m.editRanges[0].min = 0;
+              m.editRanges[0].max = 0;
+              m.editRanges[0].flags = BytecodeEditMinSet;
+          }) == BytecodeLoadError::None);
+    // bit 없는 필드(Paint).
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[2].field = ClassFieldNamed(m, "Paint");
+          }) == Bad);
+    // bit 없는 struct 멤버(Tint.Plain)·범위 밖 멤버 번호.
+    CHECK(verify([&](BytecodeModule& m) noexcept { m.editRanges[3].field = memberPlain; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[3].field = 999; }) == Bad);
+    // 순서: 필드 순이 뒤집힘, 같은 필드 둘, struct 멤버가 클래스 필드 앞.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const BytecodeEditRange swapped = m.editRanges[0];
+              m.editRanges[0] = m.editRanges[1];
+              m.editRanges[1] = swapped;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[1] = m.editRanges[0]; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              const BytecodeEditRange swapped = m.editRanges[2];
+              m.editRanges[2] = m.editRanges[3];
+              m.editRanges[3] = swapped;
+          }) == Bad);
+    // 표지 없는 칸의 값, 비유한 실수, Min > Max(정수·부호 없음·실수).
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[1].min = 7; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].max = platform::BitCast<uint64>(NumericLimits<double>::Max() * 2.0);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].min = static_cast<uint64>(int64{6});
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[3].min = 300; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].flags = BytecodeEditRangeMask;
+              m.editRanges[1].min = platform::BitCast<uint64>(2.0);
+          }) == Bad);
+    // 종류가 필드 타입과 다름(int8에 Float·UInt, float32에 Int), 숫자 아닌 필드(Label).
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].kind = BytecodeEditNumberKind::Float;
+              m.editRanges[0].min = platform::BitCast<uint64>(-5.0);
+              m.editRanges[0].max = platform::BitCast<uint64>(5.0);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].kind = BytecodeEditNumberKind::UInt;
+              m.editRanges[0].min = 0;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].kind = BytecodeEditNumberKind::Int;
+              m.editRanges[1].max = 1;
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[2].field = ClassFieldNamed(m, "Label");
+          }) == Bad);
+    // 타입에 들지 않는 값: int8에 -129·128, uint8 멤버에 256, float32에 반올림 한계(무한대가 되는
+    // 크기). 한계 바로 아래(FLT_MAX)와 int8 끝값은 된다.
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[0].min = static_cast<uint64>(int64{-129});
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[0].max = 128; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept { m.editRanges[3].max = 256; }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].max = platform::BitCast<uint64>(Float32RoundingLimit);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].flags = BytecodeEditRangeMask;
+              m.editRanges[1].min = platform::BitCast<uint64>(-Float32RoundingLimit);
+          }) == Bad);
+    CHECK(verify([](BytecodeModule& m) noexcept {
+              m.editRanges[1].max =
+                  platform::BitCast<uint64>(static_cast<double>(NumericLimits<float>::Max()));
+              m.editRanges[0].min = static_cast<uint64>(int64{-128});
+              m.editRanges[0].max = 127;
+          }) == BytecodeLoadError::None);
+
+    // 정의 밖 owner·종류 byte는 읽기가 거부한다(쓰기는 값을 그대로 싣는다).
+    for (usize which = 0; which < 2; ++which) {
+        BytecodeModule changed(allocator);
+        BytecodeRejection read;
+        REQUIRE(ReadBytecodeFile(file.View(), changed, read));
+        if (which == 0) {
+            changed.editRanges[0].owner = static_cast<BytecodeEditOwner>(9);
+        } else {
+            changed.editRanges[0].kind = static_cast<BytecodeEditNumberKind>(9);
+        }
+
+        Array<uint8> bad(allocator);
+        REQUIRE(WriteBytecodeFile(changed, bad));
+        CHECK(ReadError(allocator, bad.View()) == Bad);
+    }
 }
 
 TEST(SparksBytecodeFile_AllocationFailureEverywhere) {

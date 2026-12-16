@@ -89,8 +89,9 @@ CopyTerrainSharedProperties(World& world, ObjectHandle terrain,
 // 않는다), 이름 pool이 없거나 이름을 넣거나 찾지 못함(Error 로그 — 떼기의 NotFound는 표시한
 // region이 없다는 뜻이라 오류가 아니다), 할당 실패 OutOfMemory, EditObjects 오류(Busy 등). region
 // 쓰기 실패(주인 값 복사·표지 넣기)는 그 region을 쓰지 않은 채 Success이고
-// outcome.failed·firstError가 알린다. 떼기의 뒤 편집(표지 없는 region)이 오류면 앞 편집의 쓰기는
-// Transaction에 남은 채 그 오류다(호출자가 Transaction을 취소한다). 예:
+// outcome.failed·firstError가 알린다. 떼기의 뒤 편집(표지 없는 region)이 오류로 끝나면 앞
+// 편집이 있었을 때는 Success이고 표지 없는 region 모두를 failed로 세며 firstError에 그 오류를
+// 두고 Error 로그를 남긴다(Failure는 늘 아무것도 쓰지 않음이다). 예:
 //   const ObjectHandle selected[] = {region};
 //   auto marked = SetTerrainSharedPropertyOverride(world, terrain, selected, "castShadow", true,
 //                                                  EditOrigin::User);

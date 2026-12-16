@@ -133,6 +133,17 @@ public:
         }
     }
 
+    bool IsBound(const TagDictionary& dictionary) noexcept {
+        platform::LockGuard lock(mutex_);
+        for (uint32 index = 0; index < boundCount_; ++index) {
+            if (bound_[index] == &dictionary) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     Result<void> TryAddTo(TagDictionaryBuilder& builder, Allocator& allocator) noexcept {
         platform::LockGuard lock(mutex_);
         StringBuilder<128> origin(allocator);
@@ -199,6 +210,10 @@ NativeTagBindReport BindNativeTags(const TagDictionary& dictionary) noexcept {
 
 void UnbindNativeTags(const TagDictionary& dictionary) noexcept {
     NativeTagRegistry::Get().Unbind(dictionary);
+}
+
+bool IsNativeTagsBound(const TagDictionary& dictionary) noexcept {
+    return NativeTagRegistry::Get().IsBound(dictionary);
 }
 
 Result<void> TagDictionaryBuilder::TryAddRegisteredNatives() noexcept {

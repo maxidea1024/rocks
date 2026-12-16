@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Object/EditObjects.h>
 
 #if ROCKS_WITH_EDITOR_DATA

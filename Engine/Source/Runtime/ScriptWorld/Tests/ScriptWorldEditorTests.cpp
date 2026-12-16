@@ -11,6 +11,7 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagDictionaryBuilder.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
@@ -20,7 +21,8 @@
 // 등록하고 객체를 만들지만 수명 hook은 돌지 않는다(편집 모드), 같은 session이 뒤에 Game World에
 // 묶이면 hook이 돈다. 묶기가 실패해도 편집 World는 Error 한 줄과 함께 열리고(Game World는 실패),
 // 다시 묶기 실패는 session을 닫아 등록된 형을 내린다(레벨 읽기가 그 Actor를 건너뛰게). 편집
-// World에도 R2·R3 reload가 적용되고 재생성된 객체는 생성 초기화만 돈다(32.106절).
+// World에도 R2·R3 reload가 적용되고 재생성된 객체는 생성 초기화만 돈다(32.106절). 묶음 밖 World의
+// 만들기 거부, revisedTypes 할당 실패, 편집 모드 `$init` trap은 32.110절이다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -34,7 +36,9 @@ constexpr StringView TagSource = R"({ tags: [ { name: "Item.Key" } ] })";
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
-{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true }
+{ "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
 ] })";
 
 // Awake·Start·Tick이 표시를 남기고 Destroy는 trap이다(돌면 VM fault 기록). 편집 World에서는 어느
@@ -61,8 +65,26 @@ constexpr StringView Program = R"(class Marker : Actor {
         return int(uint8(Seeded - Seeded - 1));
     }
 
+    fn Boom() {
+        Woke = Trip();
+    }
+
+    fn Prime() {
+        Log.Info("seed");
+        Seeded = 9;
+    }
+
     on Destroy() {
         Woke = Trip();
+    }
+}
+
+class Gadget : ScriptableComponent {
+    var Charge: int = 1;
+
+    fn Prime() {
+        Log.Info("gadget");
+        Charge = 4;
     }
 }
 )";
@@ -94,6 +116,10 @@ constexpr StringView ProgramAdded = R"(class Marker : Actor {
     on Destroy() {
         Woke = Trip();
     }
+}
+
+class Gadget : ScriptableComponent {
+    var Charge: int = 1;
 }
 )";
 
@@ -129,10 +155,16 @@ class Marker : Base {
         Woke = Trip();
     }
 }
+
+class Gadget : ScriptableComponent {
+    var Charge: int = 1;
+}
 )";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Marker", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Gadget", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Gadget.Charge", "id": "00000000000000000000000000000e17", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Seeded", "id": "00000000000000000000000000000e11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Woke", "id": "00000000000000000000000000000e12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Started", "id": "00000000000000000000000000000e13", "aliases": [], "retired": false },
@@ -141,6 +173,8 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 
 constexpr StringView AddedManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Marker", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Gadget", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Gadget.Charge", "id": "00000000000000000000000000000e17", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Seeded", "id": "00000000000000000000000000000e11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Woke", "id": "00000000000000000000000000000e12", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Started", "id": "00000000000000000000000000000e13", "aliases": [], "retired": false },
@@ -150,6 +184,8 @@ constexpr StringView AddedManifest = R"json({ "schema": 1, "entries": [
 
 constexpr StringView RebasedManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Marker", "id": "00000000000000000000000000000e01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Gadget", "id": "00000000000000000000000000000e03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Gadget.Charge", "id": "00000000000000000000000000000e17", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Base", "id": "00000000000000000000000000000e02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Seeded", "id": "00000000000000000000000000000e11", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Marker.Woke", "id": "00000000000000000000000000000e12", "aliases": [], "retired": false },
@@ -160,14 +196,18 @@ constexpr StringView RebasedManifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr TypeId MarkerType{0, 0xe01};
+constexpr TypeId GadgetType{0, 0xe03};
 constexpr Guid SeededId{0, 0xe11};
 constexpr Guid WokeId{0, 0xe12};
 constexpr Guid StartedId{0, 0xe13};
 constexpr Guid TickedId{0, 0xe14};
 constexpr Guid AddedId{0, 0xe15};
 constexpr Guid LevelId{0, 0xe16};
+constexpr Guid ChargeId{0, 0xe17};
 // 편집 World를 돌리는 프레임 수다(Tick을 돌려도 hook이 없음을 본다).
 constexpr int EditorFrames = 3;
+// revisedTypes 할당 실패 시도의 상한이다(실패가 닿지 않는 시도에 이르면 멈춘다).
+constexpr uint64 MaxReloadAllocations = 4000;
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -190,11 +230,13 @@ bool BuildEditorDictionary(Allocator& allocator, tags::TagDictionary& dictionary
 
 // 타입·사전 둘·컴파일·session 한 벌이다. 소멸은 Shutdown → EndWorld → World 소멸 → session → 타입
 // 순이다.
+// initializer가 있으면 Marker의 `$init`을 그 메서드로 바꾼다(손 bytecode — 32.110절: trap하는
+// Marker.Boom, 캡처할 수 없는 Marker.Prime). session은 실패 주입 allocator(failing)로 할당한다.
 struct Fixture {
-    Fixture() noexcept
+    explicit Fixture(StringView initializer = StringView()) noexcept
         : types(allocator), modules(types, allocator), schema(allocator), compiled(allocator),
           added(allocator), rebased(allocator), dictionary(allocator), otherDictionary(allocator),
-          session(allocator), reason(allocator) {
+          session(failing), reason(allocator), init(initializer) {
         prepared = Prepare();
     }
 
@@ -233,18 +275,38 @@ struct Fixture {
             return FailWith("compile", rebased.FirstDiagnostic());
         }
 
+        if (!init.IsEmpty()) {
+            // 이름의 클래스 부분(`Gadget.Prime`이면 Gadget)의 `$init`을 바꾼다.
+            const usize dot = init.Find(".", StringComparison::CaseSensitive);
+            if (dot == StringView::NotFound) {
+                return FailWith("initializer", init);
+            }
+
+            const uint32 owner = ClassNamed(*module, init.SliceBytes(0, dot));
+            const uint32 method = FunctionNamed(*module, init);
+            if (owner == sparks::NoBytecodeIndex || method == sparks::NoBytecodeIndex) {
+                return FailWith("initializer", init);
+            }
+
+            const_cast<sparks::BytecodeModule*>(module)->classes[owner].initializer = method;
+        }
+
         return session.AddModule(*module, reason) ? true : FailWith("module", reason.View());
     }
 
-    // World 하나를 만든다(kind 종류, tags는 그 World가 빌리는 사전).
-    bool Make(WorldKind kind, const tags::TagDictionary* tags) noexcept {
+    // World 하나를 만든다(kind 종류, tags는 그 World가 빌리는 사전). bound가 거짓이면 session을
+    // 주지 않는다(프리팹 편집기·Preview World 장면 — f3-D3).
+    bool Make(WorldKind kind, const tags::TagDictionary* tags, bool bound = true) noexcept {
         WorldDesc desc;
         desc.name = "Edited";
         desc.context = {0x45444954ull, ++made};
         desc.kind = kind;
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
-        desc.outerSubsystems = {&FindSession, &session};
+        if (bound) {
+            desc.outerSubsystems = {&FindSession, &session};
+        }
+
         desc.tags = tags;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (!created) {
@@ -324,7 +386,13 @@ struct Fixture {
         return types.Acquire(MarkerType).IsOk();
     }
 
+    uint32 MarkerRevision() noexcept {
+        auto lease = types.Acquire(MarkerType);
+        return lease ? lease.Value().Revision() : 0;
+    }
+
     SystemAllocator allocator;
+    test::NFailAllocator failing{allocator};
     TypeRegistry types;
     ModuleRegistration modules;
     StringBuilder<1024> schema;
@@ -340,6 +408,7 @@ struct Fixture {
     StringBuilder<256> reason;
     UniquePtr<World> world;
     uint64 made = 0;
+    StringView init;
     bool prepared = false;
 };
 
@@ -500,6 +569,158 @@ TEST(ScriptWorld_EditorWorldAppliesReloads) {
     REQUIRE(fixture.Frames());
     CHECK(fixture.Read(fresh, TickedId) == 0);
     CHECK(logs.Warnings() == 0);
+}
+
+// 묶음 밖 World(32.110절 f3c-D1 — 프리팹 편집기 장면): 레벨 편집 World가 묶인 동안 session 없는
+// 다른 Editor World(같은 TypeRegistry)에서 Sparks Actor 만들기와 엔진 Actor에 Sparks Component
+// 붙이기는 WrongContext와 Warning이다. 엔진 Actor 만들기는 되고, 묶인 World의 Sparks Actor 만들기도
+// 된다.
+TEST(ScriptWorld_UnboundWorldRefusesSparksObjects) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    UniquePtr<World> level = Move(fixture.world);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary, false));
+    REQUIRE(fixture.world->Initialize());
+    World& prefab = *fixture.world;
+    CHECK(fixture.session.BoundWorld() == level.Get());
+    auto marker = prefab.SpawnActor(MarkerType);
+    REQUIRE(!marker);
+    CHECK(marker.Error() == ErrorCode::WrongContext);
+    auto plain = prefab.SpawnActor(ObjectTypeIdOf<Actor>());
+    REQUIRE(plain);
+    auto gadget = prefab.AddComponent(plain.Value(), GadgetType);
+    REQUIRE(!gadget);
+    CHECK(gadget.Error() == ErrorCode::WrongContext);
+    CHECK(logs.Contains("Sparks class Main.Marker objects can only be made in the World its "
+                        "script session is bound to"));
+    CHECK(logs.Contains("Sparks class Main.Gadget objects can only be made in the World its "
+                        "script session is bound to"));
+    CHECK(logs.Warnings() == 2);
+    // 거부는 Warning만 남긴다(사람이 만들려 한 결과 — f3c-D1, 32.111절 리뷰 N3).
+    CHECK(logs.Errors() == 0);
+    fixture.End();
+
+    fixture.world = Move(level);
+    auto placed = fixture.world->SpawnActor(MarkerType);
+    REQUIRE(placed);
+    CHECK(fixture.Read(placed.Value(), SeededId) == 7);
+    CHECK(logs.Warnings() == 2);
+}
+
+// revisedTypes 할당 실패(32.110절): session allocator의 n번째 할당을 실패시키고 편집 World에 R2를
+// 적용한다. 성공이면 revisedTypes가 {Marker}이거나 비고 incomplete·Error다(session 사본). 거부면
+// OutOfMemory이고 Marker revision·필드가 그대로다(runtime revisedTypes_ 예약 포함). 성공한 시도는
+// 처음 revision으로 되돌려 같은 장면에서 이어 간다.
+TEST(ScriptWorld_EditorWorldRevisedTypesAllocationFailures) {
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    auto marker = fixture.world->SpawnActor(MarkerType);
+    REQUIRE(marker);
+    bool reached = false;
+    uint64 refused = 0;
+    uint64 incomplete = 0;
+    uint64 complete = 0;
+    for (uint64 attempt = 1; !reached && attempt < MaxReloadAllocations; ++attempt) {
+        Logs logs;
+        const uint32 before = fixture.MarkerRevision();
+        const sparks::BytecodeModule* const program[] = {fixture.addedModule};
+        REQUIRE(fixture.session.RequestReload(program, sparks::VmReloadExecutions::Cancel));
+        fixture.failing.FailOnAttempt(attempt);
+        static_cast<void>(fixture.session.ApplyPendingReload());
+        reached = fixture.failing.Attempts() < attempt;
+        fixture.failing.DisableFailure();
+        const ScriptSessionReload& result = fixture.session.LastReload();
+        if (result.error != ErrorCode::None) {
+            REQUIRE(result.error == ErrorCode::OutOfMemory || FailWith("reload", result.reason));
+            ++refused;
+            CHECK(fixture.MarkerRevision() == before);
+            CHECK(fixture.Read(marker.Value(), AddedId) == -1);
+            continue;
+        }
+
+        if (result.revisedTypes.IsEmpty()) {
+            ++incomplete;
+            CHECK(result.regeneration.incomplete);
+            CHECK(logs.Contains("could not be copied"));
+        } else {
+            ++complete;
+            CHECK(result.revisedTypes.Size() == 1 && result.revisedTypes[0] == MarkerType);
+        }
+
+        CHECK(fixture.MarkerRevision() > before);
+        CHECK(fixture.Read(marker.Value(), AddedId) == 5);
+        REQUIRE(fixture.Apply(fixture.module));
+        fixture.session.Runtime()->NotifyFrameEnd();
+    }
+
+    // session 사본 실패(incomplete)는 이 순서로는 닿지 않을 수 있다: 사본 배열은 첫 성공 reload
+    // 뒤 용량을 쥐어 그 뒤 시도는 할당하지 않는다(32.110절 — 그 분기는 시도마다 session을 다시
+    // 여는 ScriptWorld_RegenerationAllocationFailures가 지난다).
+    CHECK(reached);
+    CHECK(refused > 0);
+    CHECK(complete > 0);
+    static_cast<void>(incomplete);
+}
+
+// 편집 모드 생성 초기화 실패(32.106절 재리뷰 nit — 손 bytecode): `$init`이 trap하면 편집 World의
+// 만들기가 실패하고(통로 Construct Faulted — 32.110절 f3c-D2) fault 기록은 `$init` 하나다(캡처
+// 시도의 trap은 기록이 아니다). instance가 남지 않아 Destroy hook이 돌지
+// 않고(fault가 늘지 않는다) World 정리와 session 닫기가 깨끗하다.
+TEST(ScriptWorld_EditorWorldInitTrapDropsInstance) {
+    Logs logs;
+    Fixture fixture("Marker.Boom");
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.Faults() == 0);
+    auto spawned = fixture.world->SpawnActor(MarkerType);
+    REQUIRE(!spawned);
+    CHECK(spawned.Error() == ErrorCode::DependencyFailed);
+    CHECK(fixture.Faults() == 1);
+    REQUIRE(fixture.Frames());
+    fixture.End();
+    CHECK(fixture.Faults() == 1);
+}
+
+// 캡처할 수 없는 클래스(NeedsInit — `$init`이 host를 부른다)도 편집 World에서 `$init` 값을 갖는다
+// (32.110절 f3c-D2 결함 정정 — 전에는 0 값). 게임 hook은 돌지 않는다(Woke 0).
+TEST(ScriptWorld_EditorWorldRunsDeferredInit) {
+    Logs logs;
+    Fixture fixture("Marker.Prime");
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    auto spawned = fixture.world->SpawnActor(MarkerType);
+    REQUIRE(spawned);
+    CHECK(fixture.Read(spawned.Value(), SeededId) == 9);
+    CHECK(fixture.Read(spawned.Value(), WokeId) == 0);
+    REQUIRE(fixture.Frames());
+    CHECK(fixture.Faults() == 0);
+    fixture.End();
+}
+
+// 캡처할 수 없는 Sparks Component(32.111절 리뷰 S1)도 편집 World에서 엔진 Actor에 붙이면 `$init`
+// 값을 갖는다(Component 경로의 Construct).
+TEST(ScriptWorld_EditorWorldRunsDeferredComponentInit) {
+    Logs logs;
+    Fixture fixture("Gadget.Prime");
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    auto plain = fixture.world->SpawnActor(ObjectTypeIdOf<Actor>());
+    REQUIRE(plain);
+    auto gadget = fixture.world->AddComponent(plain.Value(), GadgetType);
+    REQUIRE(gadget);
+    CHECK(fixture.Read(gadget.Value(), ChargeId) == 4);
+    REQUIRE(fixture.Frames());
+    CHECK(fixture.Faults() == 0);
+    CHECK(logs.Warnings() == 0);
+    fixture.End();
 }
 
 } // namespace script_world_editor_tests_file

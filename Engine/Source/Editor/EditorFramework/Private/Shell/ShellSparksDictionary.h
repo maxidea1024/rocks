@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShellTagSources.h"
+
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -30,7 +32,7 @@ namespace rocks::editor {
 inline constexpr StringView SparksDictionaryDirectoryName = "Sparks";
 inline constexpr StringView SparksDictionaryFileName = "Project.sparkdict.json";
 // 원천 폴더 이름이다(Config 아래 — STD170).
-inline constexpr StringView SparksTagSourceDirectoryName = "Tags";
+inline constexpr StringView SparksTagSourceDirectoryName = ShellTagSourceDirectoryName;
 inline constexpr StringView SparksActionSourceDirectoryName = "InputActions";
 // 마지막 원천 바뀜 뒤 다시 쓰기까지 기다리는 시간(초)이다(STD173 — 저장 한 번이 여러 이벤트로
 // 온다).
@@ -123,7 +125,6 @@ public:
     }
 
 private:
-    Result<void> AddSource(StringView config) noexcept;
     // 원천 폴더로 태그·액션 사전을 짓는다(원천 오류는 보고와 함께 Warning 뒤 InvalidArgument).
     Result<void> BuildSources(tags::TagDictionary& tags,
                               input::ActionNameDictionary& actions) noexcept;

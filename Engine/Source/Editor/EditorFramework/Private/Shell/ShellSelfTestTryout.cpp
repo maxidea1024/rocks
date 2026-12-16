@@ -170,6 +170,9 @@ void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSessio
 
     expect(engine->Settings() == tryoutSettings && tryoutSettings != settings,
            "the Tryout engine reads the Tryout settings context, not the shell one");
+    // Tryout Engine·Tryout 설정·셸 설정이 이름 pool 하나를 나눈다(40.12절 SN1a).
+    expect(tryoutSettings->Names() == &engine->Names() && settings->Names() == &engine->Names(),
+           "the Tryout engine, the Tryout settings and the shell share one name pool");
     const EngineAssetsSubsystem* assets = engine->GetSubsystem<EngineAssetsSubsystem>();
     expect(assets != nullptr && assets->Stats().editorSource,
            "the Tryout engine reads assets from the editor asset source");
@@ -262,6 +265,16 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(played && session != nullptr && session->State() == TryoutState::Running &&
                session->GetEngine() != nullptr && session->Frames() > 0,
            "the Tryout session runs after Play");
+    // 편집 World와 Tryout World가 셸 태그 사전 하나(같은 번호)를 쓴다(40.12절 SN1b).
+    const World* editWorld = level.GetWorld();
+    Engine* tryoutEngine = session != nullptr ? session->GetEngine() : nullptr;
+    const World* tryoutWorld = tryoutEngine != nullptr && tryoutEngine->WorldCount() > 0
+                                   ? tryoutEngine->WorldAt(0)
+                                   : nullptr;
+    expect(editWorld != nullptr && tryoutWorld != nullptr && editWorld->Tags() != nullptr &&
+               tryoutWorld->Tags() == editWorld->Tags() &&
+               &tryoutEngine->Tags() == editWorld->Tags(),
+           "the editor World and the Tryout World share the shell tag dictionary");
     expect(session != nullptr && session->Adoption().adopted.actors == TryoutSelfTestActors,
            "the Tryout world adopted the level actors");
     expect(!tryout.CanPlay() && tryout.CanStop() && tryout.IsTryoutInProgress(),

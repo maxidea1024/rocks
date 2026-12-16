@@ -5,6 +5,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
+#include "../Merge/TerrainMergeHeightAlpha.h"
 #include "../TerrainToolsLog.h"
 #include "TerrainWorldMergeState.h"
 #include "TerrainWorldNames.h"
@@ -231,6 +232,9 @@ void TerrainWorldMergeLogFailure(const TerrainWorldMergeState& state, usize inde
 void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
     TerrainWorldEdit& edit = state.edit;
     Array<TerrainHeightMergeLayer> layers(TerrainAllocator());
+    // alpha 평면이 없는 비Additive layer가 읽는 alpha 0 평면이다(HeightAlphaInput — 처음 필요할 때
+    // 만든다).
+    Array<uint16> zeroAlpha(TerrainAllocator());
     if (auto reserved = layers.TryReserve(edit.LayerCount()); !reserved) {
         // 높이 예약 component 모두가 처리되지 않는다(예약을 되돌린다).
         for (usize index = 0; index < state.entries.Size(); ++index) {
@@ -261,12 +265,21 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
                 break;
             }
 
+            auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
+                layer.state.heightBlendMode, layerData->heightAlpha.View(), data.VertexCount(),
+                zeroAlpha);
+            if (!alpha) {
+                failure = alpha.Error();
+                break;
+            }
+
             TerrainHeightMergeLayer input;
             input.heights = layerData->heights.View();
-            input.heightAlpha = layerData->heightAlpha.View();
+            input.heightAlpha = alpha.Value();
             input.blendMode = layer.state.heightBlendMode;
             input.alpha = layer.state.heightAlpha;
             input.visible = layer.state.visible;
+
             (void)layers.TryPushBack(input);
         }
 

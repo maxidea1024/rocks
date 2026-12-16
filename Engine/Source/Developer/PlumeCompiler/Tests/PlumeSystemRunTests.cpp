@@ -1,10 +1,11 @@
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 #include <Plume/PlumeEngineConstants.h>
+#include <TestSupport/Test.h>
 
 // PU4e2 시스템 실행 golden
 // 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2, 시험 목록
@@ -82,25 +83,6 @@ void RunFill(ScriptRun& run, const PlumeCompiledScript& script, const PlumeCompi
     }
 }
 
-// from 실행의 출력 열을 to 실행의 입력 열로 옮긴다(to의 layout 변수마다, rows행).
-void RunCarry(ScriptRun& from, ScriptRun& to, const PlumeDataSetLayout& layout,
-              usize rows) noexcept {
-    for (int32 index = 0; index < layout.VariableCount(); ++index) {
-        const PlumeDataSetVariable variable = layout.Variable(index);
-        for (usize row = 0; row < rows; ++row) {
-            for (uint32 component = 0; component < variable.floatCount; ++component) {
-                to.SetFloat(variable.name, component, row,
-                            from.OutFloat(variable.name, component, row));
-            }
-
-            for (uint32 component = 0; component < variable.int32Count; ++component) {
-                to.SetInt(variable.name, component, row,
-                          from.OutInt(variable.name, component, row));
-            }
-        }
-    }
-}
-
 } // namespace
 
 TEST(PlumeCompiler_SystemRunsAllScripts) {
@@ -148,7 +130,7 @@ TEST(PlumeCompiler_SystemRunsAllScripts) {
     RunFill(systemSpawn, compiled.systemSpawn, compiled, nullptr);
     systemSpawn.Execute();
     ScriptRun systemUpdate(compiled.systemUpdate, RunInstanceRows);
-    RunCarry(systemSpawn, systemUpdate, compiled.systemUpdate.particleLayout, RunInstanceRows);
+    VmRunCarry(systemSpawn, systemUpdate, compiled.systemUpdate.particleLayout, RunInstanceRows);
     RunFill(systemUpdate, compiled.systemUpdate, compiled, nullptr);
     systemUpdate.Execute();
     CHECK(systemUpdate.OutFloat("A.Rate", 0, RunInstanceRow) == RunUserScale);
@@ -161,7 +143,7 @@ TEST(PlumeCompiler_SystemRunsAllScripts) {
     RunFill(particleSpawn, a.particleSpawn, compiled, &systemUpdate);
     particleSpawn.Execute();
     ScriptRun particleUpdate(a.particleUpdate, SystemRows);
-    RunCarry(particleSpawn, particleUpdate, a.particleUpdate.particleLayout, SystemRows);
+    VmRunCarry(particleSpawn, particleUpdate, a.particleUpdate.particleLayout, SystemRows);
     RunFill(particleUpdate, a.particleUpdate, compiled, &systemUpdate);
     particleUpdate.Execute();
     for (usize row = 0; row < SystemRows; ++row) {

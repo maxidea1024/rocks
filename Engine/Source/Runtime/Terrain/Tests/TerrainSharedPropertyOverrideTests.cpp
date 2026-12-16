@@ -37,14 +37,28 @@ constexpr uint32 OverrideUnmarkItems = 2;
 // 표지 없는 region의 떼기는 값 필드 하나다(Propagation — TN2b2b2).
 constexpr uint32 OverrideCopyItems = 1;
 
-// 편집 발행을 기록한다(Before·After 수, origin, 객체·항목 수).
+// 기록하는 편집 batch 수다(시험마다 이보다 적다).
+constexpr uint32 OverrideMaxBatches = 32;
+
+// batch 하나의 발행 값이다.
+struct OverrideBatch {
+    EditOrigin origin = EditOrigin::Propagation;
+    uint32 objects = 0;
+    uint32 items = 0;
+};
+
+// 편집 발행을 기록한다(Before·After 수, 마지막 origin·객체·항목 수, batch마다의 값).
 class OverrideEditRecorder final : public EditObserver {
 public:
     void OnBeforeEdit(const EditBatch& batch) noexcept override {
-        ++befores;
         origin = batch.origin;
         objects = static_cast<uint32>(batch.objects.Size());
         items = static_cast<uint32>(batch.items.Size());
+        if (befores < OverrideMaxBatches) {
+            batches[befores] = OverrideBatch{origin, objects, items};
+        }
+
+        ++befores;
     }
 
     void OnAfterEdit(const EditBatch& batch) noexcept override {
@@ -63,6 +77,7 @@ public:
     uint32 objects = 0;
     uint32 items = 0;
     EditOrigin origin = EditOrigin::Propagation;
+    OverrideBatch batches[OverrideMaxBatches]{};
 };
 
 // region 표지가 expected와 같은 순서·같은 이름인지다.
@@ -300,22 +315,30 @@ TEST(Terrain_SharedPropertyOverrideManyRegions) {
     CHECK(unmarked.Value().written == 3);
     CHECK(recorder.befores == 2 && recorder.objects == 3 && recorder.items == OverrideUnmarkItems);
 
-    // 섞인 떼기: 표시한 region은 표지·값 편집(받은 origin), 값만 다른 region은 값 필드 하나의
-    // Propagation 편집, 값도 같은 region은 빠진다. outcome은 둘을 더한다.
+    // 섞인 떼기: 표시한 region(요청 가운데 — 값도 다름)은 표지·값 편집(받은 origin)이 먼저, 값만
+    // 다른 region은 값 필드 하나의 Propagation 편집이 뒤, 값도 같은 region은 빠진다. outcome은 둘을
+    // 더한다.
     REQUIRE(SetTerrainSharedPropertyOverride(world, terrain.Value(),
-                                             Span<const ObjectHandle>(selected, 1), "holdout", true,
-                                             EditOrigin::User));
-    REQUIRE(world.With<TerrainRegion>(second.Value(),
-                                      [](TerrainRegion& value) noexcept { value.holdout = true; }));
+                                             Span<const ObjectHandle>(selected + 1, 1), "holdout",
+                                             true, EditOrigin::User));
+    for (const ObjectHandle region : Span<const ObjectHandle>(selected, 2)) {
+        REQUIRE(world.With<TerrainRegion>(
+            region, [](TerrainRegion& value) noexcept { value.holdout = true; }));
+    }
+
     const uint32 beforeMixed = recorder.befores;
     auto mixed = SetTerrainSharedPropertyOverride(world, terrain.Value(), selected, "holdout",
                                                   false, EditOrigin::Tool);
     REQUIRE(mixed);
     CHECK(mixed.Value().written == 2 && mixed.Value().unchanged == 1);
     CHECK(mixed.Value().failed == 0 && mixed.Value().firstError == ErrorCode::None);
-    CHECK(recorder.befores == beforeMixed + 2);
-    CHECK(recorder.origin == EditOrigin::Propagation && recorder.objects == 1);
-    CHECK(recorder.items == OverrideCopyItems);
+    REQUIRE(recorder.befores == beforeMixed + 2);
+    const OverrideBatch& markedBatch = recorder.batches[beforeMixed];
+    const OverrideBatch& copyBatch = recorder.batches[beforeMixed + 1];
+    CHECK(markedBatch.origin == EditOrigin::Tool && markedBatch.objects == 1);
+    CHECK(markedBatch.items == OverrideUnmarkItems);
+    CHECK(copyBatch.origin == EditOrigin::Propagation && copyBatch.objects == 1);
+    CHECK(copyBatch.items == OverrideCopyItems);
     for (const ObjectHandle region : selected) {
         CHECK(world.With<TerrainRegion>(region, [](TerrainRegion& value) noexcept {
             CHECK(!value.holdout);

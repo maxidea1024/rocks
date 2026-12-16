@@ -36,7 +36,7 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
            !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
            changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           !changes.engineDefaultMaterial.IsNull();
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -48,8 +48,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft), views_(allocator),
-      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
@@ -1147,6 +1148,47 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                     return pushed;
                 }
             }
+        }
+    }
+
+    // 볼륨 구름(44.5b절 VC2 — UE ShouldRenderVolumetricCloud)이다. 대기 광원 조도는 지면 투과율 뒤
+    // 값 × 광원 구름 산란 배율이다(UE AtmosphereLightIlluminanceOnGroundPostTransmittance ×
+    // AtmosphericLightCloudScatteredLuminanceScale, 대기 광원 표본을 끄면 0).
+    {
+        const RenderLightTable& cloudLights = scene.Lights();
+        const RenderVolumetricCloudDesc& cloud = cloudLights.VolumetricCloud();
+        result.volumetricCloud = cloud.present && cloud.renderInMainPass &&
+                                 volumetricCloud_.enabled && result.view.lighting &&
+                                 !cloud.material.IsNull();
+        result.volumetricCloudMaterial = cloud.material;
+        result.volumetricCloudTraceSize = VolumetricCloudTraceSize(result.view.renderSize);
+        result.volumetricCloudConstants = VolumetricCloudConstants{};
+        if (result.volumetricCloud) {
+            if (cloud.usePerSampleAtmosphericLightTransmittance &&
+                !volumetricCloudPerSampleTransmittanceReported_) {
+                volumetricCloudPerSampleTransmittanceReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Volumetric cloud per-sample atmospheric light transmittance is not "
+                             "supported yet; the ground transmittance is used for every sample");
+            }
+
+            VolumetricCloudViewInputs cloudView;
+            cloudView.cameraLocationCm = result.view.cameraLocation;
+            cloudView.traceSize = result.volumetricCloudTraceSize;
+            for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+                if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
+                    cloudView.lights[index].enabled = true;
+                    cloudView.lights[index].toLight = light->direction;
+                    cloudView.lights[index].illuminance =
+                        volumetricCloud_.atmosphericLightsSampling
+                            ? cloudLights.AtmosphereLightIlluminanceOnGround(index) *
+                                  light->cloudScatteredLuminanceScale
+                            : Vec3d();
+                }
+            }
+
+            result.volumetricCloudConstants = ComputeVolumetricCloudConstants(
+                cloud, cloudLights.SkyAtmosphere(), volumetricCloud_, cloudView);
         }
     }
 

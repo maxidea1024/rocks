@@ -17,11 +17,14 @@ namespace rocks::editor {
 // RunWindows가 창 집합·패널 등록부보다 먼저 만든다(패널 내용이 세션을 쥔다 — 나중에 부서진다).
 // UI 스레드 전용이다.
 //
-// 수명: modules는 이 객체보다 오래 산다. 소멸 순서가 세션 닫기 → 임포터 등록 해제 → 임포터 표 →
-// 임포터 묶음 → hook 등록 해제 → hook 표 → 타입 세션이다(멤버 선언 역순).
+// 이름 pool은 sharedNames(호스트 설정 pool — Docs/Design/RocksStrata 40.12절 SN1a, 셸 pool 하나)다.
+// 없으면(설정 문맥 없는 시험 호스트) 타입 세션이 자기 pool을 연다.
+//
+// 수명: modules·sharedNames는 이 객체보다 오래 산다. 소멸 순서가 세션 닫기 → 임포터 등록 해제 →
+// 임포터 표 → 임포터 묶음 → hook 등록 해제 → hook 표 → 타입 세션이다(멤버 선언 역순).
 class ShellAssets {
 public:
-    ShellAssets(Allocator& allocator, ModuleLoader& modules) noexcept;
+    ShellAssets(Allocator& allocator, ModuleLoader& modules, NamePool* sharedNames) noexcept;
     ShellAssets(const ShellAssets&) = delete;
     ShellAssets& operator=(const ShellAssets&) = delete;
 

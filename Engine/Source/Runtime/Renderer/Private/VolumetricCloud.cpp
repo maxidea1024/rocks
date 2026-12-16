@@ -1,0 +1,537 @@
+#include <Renderer/VolumetricCloud.h>
+
+#include <Base/NumericLimits.h>
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/VolumetricFog.h>
+
+// 볼륨 구름의 CPU 몫이다(Docs/Design/Renderer 44.5a절 VC1).
+namespace rocks::render {
+
+namespace {
+
+// 등방 위상(UE IsotropicPhase — 1/(4π))이다.
+constexpr double CloudIsotropicPhase = 1.0 / (4.0 * 3.14159265358979323846);
+
+// 구 교차 해 둘(가까운 것 먼저)이다(UE RayIntersectSphereSolution). 판별식이 음이면 거짓이다.
+bool CloudSphereSolutions(const Vec3d& origin, const Vec3d& direction, const Vec3d& center,
+                          double radius, double& nearT, double& farT) noexcept {
+    const Vec3d local = origin - center;
+    const double a = Dot(direction, direction);
+    const double b = 2.0 * Dot(direction, local);
+    const double c = Dot(local, local) - radius * radius;
+    const double discriminant = b * b - 4.0 * a * c;
+    if (!(discriminant >= 0.0)) {
+        return false;
+    }
+
+    const double root = platform::PlatformMath::Sqrt(discriminant);
+    nearT = (-b - root) / (2.0 * a);
+    farT = (-b + root) / (2.0 * a);
+    return true;
+}
+
+double CloudSaturate(double value) noexcept {
+    return math::Clamp(value, 0.0, 1.0);
+}
+
+// 머티리얼 소멸·발광을 셰이더처럼 [0, 65000]으로 자른다.
+Vec3d CloudClampCoefficient(const Vec3d& value) noexcept {
+    return Vec3d(math::Clamp(value.x, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.y, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.z, 0.0, VolumetricCloudMaxCoefficient));
+}
+
+shader::ShaderFloat4 CloudFloat4(double x, double y, double z, double w) noexcept {
+    return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
+            static_cast<float>(w)};
+}
+
+shader::ShaderFloat4 CloudFloat4(const Vec3d& value, double w) noexcept {
+    return CloudFloat4(value.x, value.y, value.z, w);
+}
+
+// 셰이더 상수와 같게 float로 줄인다.
+double CloudFloat(double value) noexcept {
+    return static_cast<double>(static_cast<float>(value));
+}
+
+// 그림자 x² ray march 끝 허용(UE ShadowT ≤ 1.00001)·jitter(UE 0.5), 앞 깊이 판정 투과율(UE 0.99),
+// 깊이 출력 상한(UE MaxHalfFloat)이다.
+constexpr float CloudShadowEnd = 1.00001f;
+constexpr double CloudShadowJitter = 0.5;
+constexpr double CloudNoCloudTransmittance = 0.99;
+constexpr double CloudMaxHalfFloat = VolumetricCloudNoDepthKm;
+constexpr double CloudCentimetersToKilometers = 0.00001;
+
+// 층 안 정규 고도(0–1 밖이면 층 밖 — UE CloudSampleNormAltitudeInLayer)다.
+double CloudNormAltitude(const VolumetricCloudLayer& layer, const Vec3d& pointKm) noexcept {
+    const double radius = (pointKm - layer.centerKm).Length();
+    return CloudSaturate((radius - layer.bottomRadiusKm) /
+                         (layer.topRadiusKm - layer.bottomRadiusKm));
+}
+
+} // namespace
+
+VolumetricCloudLayer VolumetricCloudLayerOf(const RenderVolumetricCloudDesc& cloud,
+                                            const RenderSkyAtmosphereDesc& atmosphere) noexcept {
+    VolumetricCloudLayer layer;
+    if (atmosphere.present) {
+        layer.planetRadiusKm = atmosphere.bottomRadiusKm;
+        layer.centerKm = atmosphere.planetCenterKm;
+    } else {
+        layer.planetRadiusKm = cloud.planetRadiusKm;
+        layer.centerKm = Vec3d(0.0, 0.0, -layer.planetRadiusKm);
+    }
+
+    layer.bottomRadiusKm = layer.planetRadiusKm + cloud.layerBottomAltitudeKm;
+    layer.topRadiusKm = layer.bottomRadiusKm + cloud.layerHeightKm;
+    layer.tracingStartMaxDistanceCm =
+        math::Max(0.0, VolumetricCloudKilometersToCentimeters * cloud.tracingStartMaxDistanceKm);
+    layer.tracingStartDistanceFromCameraCm = math::Max(
+        0.0, VolumetricCloudKilometersToCentimeters * cloud.tracingStartDistanceFromCameraKm);
+    layer.tracingMaxDistanceCm =
+        math::Max(0.0, VolumetricCloudKilometersToCentimeters * cloud.tracingMaxDistanceKm);
+    layer.tracingMaxDistanceMode = cloud.tracingMaxDistanceMode;
+    return layer;
+}
+
+VolumetricCloudTraceRange ComputeVolumetricCloudTraceRange(const VolumetricCloudLayer& layer,
+                                                           const Vec3d& rayOriginKm,
+                                                           const Vec3d& rayDirection,
+                                                           bool depthTest,
+                                                           double depthDistanceCm) noexcept {
+    VolumetricCloudTraceRange range;
+    // 층 꼭대기·바닥 구와의 해다(UE tTop2·tBottom2 — 바닥과 만나지 않으면 −1).
+    double topNear = -1.0;
+    double topFar = -1.0;
+    double bottomNear = -1.0;
+    double bottomFar = -1.0;
+    if (!CloudSphereSolutions(rayOriginKm, rayDirection, layer.centerKm, layer.topRadiusKm, topNear,
+                              topFar)) {
+        return range;
+    }
+
+    double tMin = 0.0;
+    double tMax = 0.0;
+    const bool bottomHit = CloudSphereSolutions(rayOriginKm, rayDirection, layer.centerKm,
+                                                layer.bottomRadiusKm, bottomNear, bottomFar);
+    const bool bottomAhead = bottomHit && bottomNear > 0.0 && bottomFar > 0.0;
+    if (bottomHit) {
+        // 두 해가 모두 앞이면 가까운 것, 아니면 먼 것이다. 바닥이 앞에 보이면 꼭대기는 카메라나
+        // 가까운 꼭대기 해다.
+        double top =
+            topNear > 0.0 && topFar > 0.0 ? math::Min(topNear, topFar) : math::Max(topNear, topFar);
+        const double bottom =
+            bottomAhead ? math::Min(bottomNear, bottomFar) : math::Max(bottomNear, bottomFar);
+        if (bottomAhead) {
+            top = math::Max(0.0, math::Min(topNear, topFar));
+        }
+
+        tMin = math::Min(bottom, top);
+        tMax = math::Max(bottom, top);
+    } else {
+        tMin = topNear;
+        tMax = topFar;
+    }
+
+    tMin = math::Max(0.0, tMin) * VolumetricCloudKilometersToCentimeters;
+    tMax = math::Max(0.0, tMax) * VolumetricCloudKilometersToCentimeters;
+    if (tMax <= tMin || tMin > layer.tracingStartMaxDistanceCm) {
+        return range;
+    }
+
+    if (depthTest) {
+        if (depthDistanceCm < tMin) {
+            return range;
+        }
+
+        tMax = math::Min(tMax, depthDistanceCm);
+    }
+
+    if (layer.tracingMaxDistanceMode ==
+        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint) {
+        // 층 진입점에서 최대 거리까지다.
+        tMax = tMin + math::Min(layer.tracingMaxDistanceCm, tMax - tMin);
+    } else {
+        // 카메라에서 최대 거리까지다. 바닥 두 해가 앞이고 먼 바닥이 최대 거리 안이면 층을 나갔다
+        // 다시 드는 구간도 추적한다(꼭대기 먼 해까지, 깊이 버퍼 먼 값으로 자름).
+        tMin = math::Min(layer.tracingMaxDistanceCm, tMin);
+        const double maxBottom =
+            math::Max(bottomNear, bottomFar) * VolumetricCloudKilometersToCentimeters;
+        if (bottomAhead && maxBottom <= layer.tracingMaxDistanceCm) {
+            tMax = math::Min(layer.tracingMaxDistanceCm,
+                             math::Max(topNear, topFar) * VolumetricCloudKilometersToCentimeters);
+            if (depthTest) {
+                tMax = math::Min(tMax, depthDistanceCm);
+            }
+        } else {
+            tMax = math::Min(tMax, layer.tracingMaxDistanceCm);
+        }
+
+        if (tMax - tMin <= 0.0) {
+            return range;
+        }
+    }
+
+    tMin = math::Max(tMin, layer.tracingStartDistanceFromCameraCm);
+    tMax = math::Max(tMin, tMax);
+    range.trace = true;
+    range.tMinCm = tMin;
+    range.tMaxCm = tMax;
+    return range;
+}
+
+double VolumetricCloudSampleCountMax(const VolumetricCloudSettings& settings,
+                                     const RenderVolumetricCloudDesc& cloud,
+                                     bool reflection) noexcept {
+    const double scale =
+        reflection ? cloud.reflectionViewSampleCountScale : cloud.viewSampleCountScale;
+    const double maximum =
+        reflection ? settings.reflectionRaySampleMaxCount : settings.viewRaySampleMaxCount;
+    return math::Max(
+        static_cast<double>(VolumetricCloudMinSampleCountMax),
+        math::Min(static_cast<double>(VolumetricCloudBaseViewRaySampleCount) * scale, maximum));
+}
+
+VolumetricCloudSampleCounts VolumetricCloudSampleCount(double rangeCm,
+                                                       const VolumetricCloudSettings& settings,
+                                                       double sampleCountMax) noexcept {
+    // UE는 거리 km × 1e5를 1 이상으로 자른 역수를 곱한다.
+    const double distanceCm = math::Max(VolumetricCloudMinDistanceToSampleMaxCountCm,
+                                        VolumetricCloudKilometersToCentimeters *
+                                            static_cast<double>(settings.distanceToSampleMaxCount));
+    // float 32비트 셰이더 값과 같게 float로 계산해 uint로 내린다.
+    const float evaluated =
+        math::Max(static_cast<float>(settings.sampleMinCount),
+                  static_cast<float>(sampleCountMax) *
+                      static_cast<float>(CloudSaturate(rangeCm * (1.0 / distanceCm))));
+    VolumetricCloudSampleCounts counts;
+    counts.evaluated = static_cast<uint32>(evaluated);
+    counts.traced = math::Min(counts.evaluated, settings.sampleClampCount);
+    return counts;
+}
+
+double VolumetricCloudPhase(double cosTheta, double g, double g2, double blend) noexcept {
+    const double first = VolumetricFogPhase(
+        math::Clamp(g, -VolumetricCloudMaxPhaseG, VolumetricCloudMaxPhaseG), -cosTheta);
+    const double second = VolumetricFogPhase(
+        math::Clamp(g2, -VolumetricCloudMaxPhaseG, VolumetricCloudMaxPhaseG), -cosTheta);
+    return first + CloudSaturate(blend) * (second - first);
+}
+
+VolumetricCloudOctaves ComputeVolumetricCloudOctaves(const Vec3d& albedo, const Vec3d& extinction,
+                                                     double multiScatteringScattering,
+                                                     double multiScatteringExtinction,
+                                                     double multiScatteringPhase,
+                                                     uint32 octaveCount,
+                                                     double basePhase) noexcept {
+    VolumetricCloudOctaves out;
+    out.count = 1 + math::Min(octaveCount, VolumetricCloudMaxOctaveCount - 1);
+    out.octaves[0].scattering = albedo * extinction;
+    out.octaves[0].extinction = extinction;
+    out.octaves[0].phase = basePhase;
+    double scatteringFactor = multiScatteringScattering;
+    double extinctionFactor = multiScatteringExtinction;
+    double phaseFactor = multiScatteringPhase;
+    for (uint32 octave = 1; octave < out.count; ++octave) {
+        out.octaves[octave].scattering = out.octaves[octave - 1].scattering * scatteringFactor;
+        out.octaves[octave].extinction = out.octaves[octave - 1].extinction * extinctionFactor;
+        out.octaves[octave].phase =
+            CloudIsotropicPhase + (basePhase - CloudIsotropicPhase) * phaseFactor;
+        scatteringFactor *= scatteringFactor;
+        extinctionFactor *= extinctionFactor;
+        phaseFactor *= phaseFactor;
+    }
+
+    return out;
+}
+
+double VolumetricCloudShadowSampleCount(const VolumetricCloudSettings& settings,
+                                        const RenderVolumetricCloudDesc& cloud) noexcept {
+    return math::Max(static_cast<double>(VolumetricCloudMinSampleCountMax),
+                     math::Min(static_cast<double>(VolumetricCloudBaseShadowRaySampleCount) *
+                                   cloud.shadowViewSampleCountScale,
+                               static_cast<double>(settings.shadowViewRaySampleMaxCount)));
+}
+
+IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept {
+    return IntVec2((math::Max(viewSize.x, 0) + 1) / 2, (math::Max(viewSize.y, 0) + 1) / 2);
+}
+
+VolumetricCloudConstants ComputeVolumetricCloudConstants(
+    const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
+    const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept {
+    const VolumetricCloudLayer layer = VolumetricCloudLayerOf(cloud, atmosphere);
+    VolumetricCloudConstants constants;
+    const Vec3d center = layer.centerKm - view.cameraLocationCm * CloudCentimetersToKilometers;
+    constants.cloudLayerCenterKm = CloudFloat4(center, layer.planetRadiusKm);
+    constants.cloudLayerRadiiKm =
+        CloudFloat4(layer.bottomRadiusKm, layer.topRadiusKm, layer.tracingStartMaxDistanceCm,
+                    layer.tracingStartDistanceFromCameraCm);
+    const double distanceCm = math::Max(VolumetricCloudMinDistanceToSampleMaxCountCm,
+                                        VolumetricCloudKilometersToCentimeters *
+                                            static_cast<double>(settings.distanceToSampleMaxCount));
+    constants.cloudTracing = CloudFloat4(
+        layer.tracingMaxDistanceCm, VolumetricCloudSampleCountMax(settings, cloud, view.reflection),
+        1.0 / distanceCm,
+        math::Clamp(static_cast<double>(cloud.stopTracingTransmittanceThreshold), 0.0, 1.0));
+    const double shadowDistanceCm = VolumetricCloudKilometersToCentimeters *
+                                    math::Max(VolumetricCloudMinShadowTracingDistanceKm,
+                                              static_cast<double>(cloud.shadowTracingDistanceKm));
+    constants.cloudShadow =
+        CloudFloat4(shadowDistanceCm, VolumetricCloudShadowSampleCount(settings, cloud),
+                    1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion),
+                    atmosphere.present ? 1.0 : 0.0);
+    constants.cloudControl = {static_cast<uint32>(cloud.tracingMaxDistanceMode),
+                              settings.sampleMinCount, settings.sampleClampCount,
+                              math::Max(settings.stepSizeOnZeroConservativeDensity, 1u)};
+    constants.cloudGroundAlbedo = CloudFloat4(cloud.groundAlbedo, 0.0);
+    constants.cloudLight0Direction =
+        CloudFloat4(view.lights[0].toLight, view.lights[0].enabled ? 1.0 : 0.0);
+    constants.cloudLight1Direction =
+        CloudFloat4(view.lights[1].toLight, view.lights[1].enabled ? 1.0 : 0.0);
+    constants.cloudLight0Illuminance = CloudFloat4(view.lights[0].illuminance, 0.0);
+    constants.cloudLight1Illuminance = CloudFloat4(view.lights[1].illuminance, 0.0);
+    constants.cloudDistantSkyLuminance =
+        CloudFloat4(0.0, 0.0, 0.0, settings.distantSkyLightSampling ? 1.0 : 0.0);
+    const double width = math::Max(view.traceSize.x, 1);
+    const double height = math::Max(view.traceSize.y, 1);
+    constants.cloudTraceSize = CloudFloat4(width, height, 1.0 / width, 1.0 / height);
+    return constants;
+}
+
+VolumetricCloudLayerReferenceResult
+EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept {
+    const Vec3d extinction = CloudClampCoefficient(input.extinction);
+    const Vec3d emissive = CloudClampCoefficient(input.emissive);
+    VolumetricCloudLayerReferenceResult result;
+    result.depthKm = Vec2d(CloudMaxHalfFloat, CloudMaxHalfFloat);
+    const double depthKm =
+        math::Min(input.depthCm * CloudCentimetersToKilometers, CloudMaxHalfFloat);
+    const double depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
+    // 깊이 버퍼를 읽는 단계에 이르면(층과 만나고 시작 최대 거리 안 — 최대 거리 방식·시작 거리 전)
+    // 깊이 출력은 깊이 거리다.
+    VolumetricCloudLayer layerNoLimits = input.layer;
+    layerNoLimits.tracingMaxDistanceMode =
+        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
+    layerNoLimits.tracingMaxDistanceCm = NumericLimits<double>::Max();
+    layerNoLimits.tracingStartDistanceFromCameraCm = 0.0;
+    if (ComputeVolumetricCloudTraceRange(layerNoLimits, input.cameraKm, input.direction, false, 0.0)
+            .trace) {
+        result.depthKm = Vec2d(depthKm, depthKm);
+    }
+
+    const VolumetricCloudTraceRange range = ComputeVolumetricCloudTraceRange(
+        input.layer, input.cameraKm, input.direction, true, depthCm);
+    if (!range.trace) {
+        return result;
+    }
+
+    const VolumetricCloudSampleCounts counts = VolumetricCloudSampleCount(
+        range.tMaxCm - range.tMinCm, input.settings, CloudFloat(input.sampleCountMax));
+    const double stepCm = (range.tMaxCm - range.tMinCm) / static_cast<double>(counts.evaluated);
+    const double stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
+    const double scatteringFactor = input.advanced ? input.multiScatteringScattering : 1.0;
+    const double extinctionFactor =
+        input.advanced ? CloudSaturate(input.multiScatteringExtinction) : 1.0;
+    const double phaseFactor = input.advanced ? CloudSaturate(input.multiScatteringPhase) : 1.0;
+    const uint32 octaves = input.advanced ? input.octaveCount : 0u;
+    double phases[RenderAtmosphereLightCount] = {};
+    VolumetricCloudOctaves media[RenderAtmosphereLightCount];
+    for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+        const double cosTheta = Dot(input.lights[light].toLight, input.direction);
+        phases[light] = input.advanced ? VolumetricCloudPhase(cosTheta, input.phaseG, input.phaseG2,
+                                                              input.phaseBlend)
+                                       : VolumetricCloudPhase(0.0, 0.0, 0.0, 0.0);
+        media[light] =
+            ComputeVolumetricCloudOctaves(input.albedo, extinction, scatteringFactor,
+                                          extinctionFactor, phaseFactor, octaves, phases[light]);
+    }
+
+    const bool scatters = input.albedo.x * extinction.x > 0.0 ||
+                          input.albedo.y * extinction.y > 0.0 ||
+                          input.albedo.z * extinction.z > 0.0;
+    const bool extinguishes = extinction.x > 0.0 || extinction.y > 0.0 || extinction.z > 0.0;
+    const float invShadowCount = 1.0f / static_cast<float>(input.shadowSampleCount);
+    const double shadowMeters = input.shadowTracingDistanceCm * VolumetricCloudCentimetersToMeters;
+    Vec3d luminance;
+    Vec3d transmittance(1.0, 1.0, 1.0);
+    double weightedT = 0.0;
+    double weights = 0.0;
+    double t = range.tMinCm + 0.5 * stepCm;
+    for (uint32 sample = 0; sample < counts.traced; ++sample, t += stepCm) {
+        const Vec3d pointKm = input.cameraKm + input.direction * (t * CloudCentimetersToKilometers);
+        const double radius = (pointKm - input.layer.centerKm).Length();
+        const double inLayer = (radius - input.layer.bottomRadiusKm) /
+                               (input.layer.topRadiusKm - input.layer.bottomRadiusKm);
+        if (!(inLayer > 0.0 && inLayer < 1.0)) {
+            continue;
+        }
+
+        // 광원마다 그림자 광학 깊이(x² 분포, 층을 나가면 멈춤)다.
+        Vec3d shadow[RenderAtmosphereLightCount][VolumetricCloudMaxOctaveCount];
+        for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
+                shadow[light][octave] = Vec3d(1.0, 1.0, 1.0);
+            }
+
+            if (!scatters || !input.lights[light].enabled) {
+                continue;
+            }
+
+            double opticalSum = 0.0;
+            float previous = 0.0f;
+            for (float shadowT = invShadowCount; shadowT <= CloudShadowEnd;
+                 shadowT += invShadowCount) {
+                const float current = shadowT * shadowT;
+                const double delta = static_cast<double>(current - previous);
+                const double distanceCm =
+                    input.shadowTracingDistanceCm *
+                    (static_cast<double>(previous) + delta * CloudShadowJitter);
+                previous = current;
+                const double shadowAltitude = CloudNormAltitude(
+                    input.layer, pointKm + input.lights[light].toLight *
+                                               (distanceCm * CloudCentimetersToKilometers));
+                if (shadowAltitude <= 0.0 || shadowAltitude >= 1.0) {
+                    break;
+                }
+
+                opticalSum += delta;
+            }
+
+            for (uint32 octave = 0; octave < media[light].count; ++octave) {
+                const Vec3d& extinction = media[light].octaves[octave].extinction;
+                shadow[light][octave] =
+                    Vec3d(platform::PlatformMath::Exp(-extinction.x * opticalSum * shadowMeters),
+                          platform::PlatformMath::Exp(-extinction.y * opticalSum * shadowMeters),
+                          platform::PlatformMath::Exp(-extinction.z * opticalSum * shadowMeters));
+            }
+        }
+
+        const Vec3d sky = input.distantSkyLuminance *
+                          CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
+        Vec3d segment0(1.0, 1.0, 1.0);
+        for (uint32 index = media[0].count; index-- > 0;) {
+            Vec3d sunSky;
+            for (uint32 light = 0; light < RenderAtmosphereLightCount; ++light) {
+                if (input.lights[light].enabled) {
+                    sunSky += shadow[light][index] * input.lights[light].illuminance *
+                              media[light].octaves[index].phase;
+                }
+            }
+
+            if (index == 0) {
+                sunSky += sky;
+            }
+
+            const VolumetricCloudOctave& octave = media[0].octaves[index];
+            const Vec3d scattered = sunSky * octave.scattering + emissive;
+            const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, octave.extinction.x),
+                             math::Max(VolumetricCloudSafeExtinction, octave.extinction.y),
+                             math::Max(VolumetricCloudSafeExtinction, octave.extinction.z));
+            const Vec3d segment(platform::PlatformMath::Exp(-safe.x * stepMeters),
+                                platform::PlatformMath::Exp(-safe.y * stepMeters),
+                                platform::PlatformMath::Exp(-safe.z * stepMeters));
+            luminance += transmittance * Vec3d((scattered.x - scattered.x * segment.x) / safe.x,
+                                               (scattered.y - scattered.y * segment.y) / safe.y,
+                                               (scattered.z - scattered.z * segment.z) / safe.z);
+            segment0 = segment;
+        }
+
+        if (extinguishes) {
+            const double weight =
+                math::Min(transmittance.x, math::Min(transmittance.y, transmittance.z));
+            weightedT += t * weight;
+            weights += weight;
+        }
+
+        transmittance = transmittance * segment0;
+        if (transmittance.x < input.stopTracingTransmittanceThreshold &&
+            transmittance.y < input.stopTracingTransmittanceThreshold &&
+            transmittance.z < input.stopTracingTransmittanceThreshold) {
+            break;
+        }
+    }
+
+    const double mean = (transmittance.x + transmittance.y + transmittance.z) / 3.0;
+    const double gray = mean < input.stopTracingTransmittanceThreshold ? 0.0 : mean;
+    const double tAp = weights == 0.0 ? range.tMaxCm : weightedT / math::Max(1.0e-10, weights);
+    result.color = Vec4d(luminance.x, luminance.y, luminance.z, gray);
+    result.depthKm = Vec2d((gray > CloudNoCloudTransmittance ? range.tMaxCm : tAp) *
+                               CloudCentimetersToKilometers,
+                           depthKm);
+    return result;
+}
+
+VolumetricCloudSlabResult
+EvaluateVolumetricCloudSlab(const VolumetricCloudSlabInput& input) noexcept {
+    VolumetricCloudSlabResult result;
+    if (input.sampleCount == 0 || !(input.tMaxCm > input.tMinCm)) {
+        return result;
+    }
+
+    const double phase = VolumetricCloudPhase(Dot(input.toLight, input.direction), input.phaseG,
+                                              input.phaseG2, input.phaseBlend);
+    const VolumetricCloudOctaves media = ComputeVolumetricCloudOctaves(
+        input.albedo, input.extinction, input.multiScatteringScattering,
+        input.multiScatteringExtinction, input.multiScatteringPhase, input.octaveCount, phase);
+    const double stepCm = (input.tMaxCm - input.tMinCm) / static_cast<double>(input.sampleCount);
+    const double stepMeters = stepCm * VolumetricCloudCentimetersToMeters;
+    const uint32 traced = input.tracedSampleCount == 0
+                              ? input.sampleCount
+                              : math::Min(input.tracedSampleCount, input.sampleCount);
+    double t = input.tMinCm + 0.5 * stepCm;
+    for (uint32 sample = 0; sample < traced; ++sample, t += stepCm) {
+        const Vec3d position = input.originCm + input.direction * t;
+        if (position.z < input.bottomCm || position.z > input.topCm) {
+            continue;
+        }
+
+        // 광원 쪽 거리(m)다 — 광원이 수평 아래면 무한(투과율 0)이다.
+        const bool lit = input.toLight.z > 0.0;
+        const double lightMeters =
+            lit ? (input.topCm - position.z) / input.toLight.z * VolumetricCloudCentimetersToMeters
+                : 0.0;
+        // 셰이더처럼 높은 항부터 0으로 내려온다(항 0에서 광선 투과율을 갱신한다).
+        for (uint32 index = media.count; index-- > 0;) {
+            const VolumetricCloudOctave& octave = media.octaves[index];
+            const Vec3d& scattering = octave.scattering;
+            const Vec3d& extinction = octave.extinction;
+            Vec3d lightTransmittance;
+            if (lit) {
+                lightTransmittance =
+                    Vec3d(platform::PlatformMath::Exp(-extinction.x * lightMeters),
+                          platform::PlatformMath::Exp(-extinction.y * lightMeters),
+                          platform::PlatformMath::Exp(-extinction.z * lightMeters));
+            }
+
+            const Vec3d scattered =
+                lightTransmittance * input.lightIlluminance * octave.phase * scattering +
+                input.emissive;
+            const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, extinction.x),
+                             math::Max(VolumetricCloudSafeExtinction, extinction.y),
+                             math::Max(VolumetricCloudSafeExtinction, extinction.z));
+            const Vec3d segment(platform::PlatformMath::Exp(-safe.x * stepMeters),
+                                platform::PlatformMath::Exp(-safe.y * stepMeters),
+                                platform::PlatformMath::Exp(-safe.z * stepMeters));
+            const Vec3d integral((scattered.x - scattered.x * segment.x) / safe.x,
+                                 (scattered.y - scattered.y * segment.y) / safe.y,
+                                 (scattered.z - scattered.z * segment.z) / safe.z);
+            result.luminance += result.transmittance * integral;
+            if (index == 0) {
+                result.transmittance = result.transmittance * segment;
+            }
+        }
+
+        if (result.transmittance.x < input.stopTracingTransmittanceThreshold &&
+            result.transmittance.y < input.stopTracingTransmittanceThreshold &&
+            result.transmittance.z < input.stopTracingTransmittanceThreshold) {
+            break;
+        }
+    }
+
+    return result;
+}
+
+} // namespace rocks::render
