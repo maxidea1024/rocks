@@ -29,7 +29,7 @@ internal static class RunnerCancelSignalTests
     private static readonly TimeSpan GatePoll = TimeSpan.FromMilliseconds(10);
 
     // 취소로 끝난 러너의 종료 코드다(Rocks.Build.Cli Program — ROCKS-BUILD-CANCELLED).
-    private const int CancelledExitCode = 130;
+    private const int CancelledExitCode = CancelSignal.CancelledExitCode;
 
     public static async Task RunAsync(string root)
     {
@@ -97,8 +97,8 @@ internal static class RunnerCancelSignalTests
     }
 
     /// <summary>
-    /// 러너 자식이다(Rocks.Build.Cli Program과 같은 취소 배선 — 입력 끝 감시와 취소 종료 130). 토큰이 취소되면 취소 표시를 쓴다.
-    /// args: 옵션, 프로젝트, 출력, SDK, 도구, schema, gate.
+    /// 러너 자식이다(Rocks.Build.Cli Program과 같은 취소 배선 <see cref="CancelSignal.RunAsync"/>·<see cref="CancelSignal.ReportCancelled"/>를
+    /// 쓴다). 토큰이 취소되면 취소 표시를 쓴다. args: 옵션, 프로젝트, 출력, SDK, 도구, schema, gate.
     /// </summary>
     public static async Task<int> RunnerChildAsync(string[] args)
     {
@@ -106,16 +106,15 @@ internal static class RunnerCancelSignalTests
         using var cancellation = new CancellationTokenSource();
         using CancellationTokenRegistration marked =
             cancellation.Token.Register(() => File.WriteAllText(Path.Combine(gate, RunnerCancelled), ""));
-        _ = CancelSignal.WatchAsync(Console.OpenStandardInput(), cancellation);
         try
         {
-            await SparksCompileRunner.RunAsync(new(args[1], args[2], args[3], args[4], args[5], EditorSave: false, IssueIds: false, Json: true),
-                cancellation.Token);
-            return 0;
+            return await CancelSignal.RunAsync([CancelSignal.Option, CancelSignal.StandardInput], cancellation, (_, token) =>
+                SparksCompileRunner.RunAsync(new(args[1], args[2], args[3], args[4], args[5], EditorSave: false, IssueIds: false, Json: true),
+                    token));
         }
         catch (OperationCanceledException)
         {
-            return CancelledExitCode;
+            return CancelSignal.ReportCancelled();
         }
     }
 
