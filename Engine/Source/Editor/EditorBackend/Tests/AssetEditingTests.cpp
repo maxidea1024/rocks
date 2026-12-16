@@ -887,6 +887,65 @@ TEST(AssetEditing_PreSaveHookFailureWritesNothing) {
     CHECK(!scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 2);
 }
 
+// hook은 기록하지 않는 편집 구간 안에서 돈다: 대표 객체에 쓴 값이 저장되고 undo·redo 목록은
+// 그대로다. hook이 연 의존 패키지는 열린 채라 저장 뒤에도 앞 편집을 undo한다(MaterialEditor
+// 5.4절 — 닫으면 기록부가 비워진다).
+TEST(AssetEditing_PreSaveHookIsUnrecorded) {
+    constexpr int32 DerivedLevel = EditedLevel + 1;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.set->Close(FixedId(OtherEditId)));
+    struct UnrecordedProbe {
+        TransactionHistory* history = nullptr;
+        ObjectRegistry* registry = nullptr;
+        bool unrecordedAtCall = false;
+        bool wrote = false;
+        bool openedDependency = false;
+    } probe;
+    probe.history = &scene.History();
+    probe.registry = &scene.set->Registry();
+    auto token = scene.preSave.Register(
+        GeneratedType<EditableAsset>::Id(),
+        editor::AssetPreSaveHook::CreateLambda([&probe](
+                                                   const editor::AssetPreSaveArgs& args) noexcept {
+            probe.unrecordedAtCall = probe.history->IsUnrecordedOpen();
+            probe.openedDependency = static_cast<bool>(args.packages.Open(FixedId(OtherEditId)));
+            probe.wrote = WithBorrow<EditableAsset>(*probe.registry, args.object,
+                                                    [](EditableAsset& asset) noexcept {
+                                                        asset.level = DerivedLevel;
+                                                        return true;
+                                                    });
+            return Result<void>::Success();
+        }));
+    REQUIRE(token);
+    AssetDocument* hero = scene.Open(HeroEditId);
+    REQUIRE(hero != nullptr);
+    REQUIRE(scene.SetLevel(*hero, HeroEditId, EditedLevel).IsSuccess());
+    const usize undoCount = scene.History().UndoCount();
+    REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));
+    CHECK(probe.unrecordedAtCall && probe.wrote && probe.openedDependency);
+    CHECK(!scene.History().IsUnrecordedOpen());
+    CHECK(scene.Level(HeroEditId) == DerivedLevel && !scene.Info(HeroEditId).dirty);
+    CHECK(scene.set->Find(FixedId(OtherEditId)) != nullptr);
+    CHECK(scene.History().UndoCount() == undoCount);
+    REQUIRE(scene.commands.Undo(scene.Header(*hero)).IsSuccess());
+    CHECK(scene.Level(HeroEditId) == 0);
+
+    // 열린 Transaction이 있으면 구간을 열지 못한다 — 앞검사 Busy와 같은 결과다(hook을 부르지
+    // 않는다).
+    probe.wrote = false;
+    PropertyPathBuffer path;
+    REQUIRE(scene.LevelPath(HeroEditId, path));
+    const ObjectHandle targets[] = {scene.Representative(HeroEditId)};
+    auto begun = scene.commands.BeginInteractive(scene.Header(*hero), targets, path.View());
+    REQUIRE(begun.IsSuccess());
+    CHECK(ErrorOf(scene.editing->Save(FixedId(HeroEditId), scene.lock)) == ErrorCode::Busy);
+    CHECK(!probe.wrote);
+    REQUIRE(scene.commands.CancelInteractive(scene.Header(*hero, begun.transactionId)).IsSuccess());
+}
+
 } // namespace asset_editing_tests_file
 
 #endif

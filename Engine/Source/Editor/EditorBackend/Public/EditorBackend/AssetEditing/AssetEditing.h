@@ -100,11 +100,13 @@ public:
 
     // 열린 패키지 id를 저장한다(19.5절). 앞검사(Busy — 아무것도 쓰지 않는다): 기록부의 열린
     // Transaction·적용·통지 중, 그 문서의 끝나지 않은 명령 끌기. 그 뒤 대표 객체 타입의 저장 전
-    // hook(MaterialEditor 5.4절 — 표가 있고 그 타입이 등록됐을 때, warnings를 넘긴다)을 부르고
+    // hook(MaterialEditor 5.4절 — 표가 있고 그 타입이 등록됐을 때, warnings를 넘긴다)을 기록하지
+    // 않는 편집 구간(BeginUnrecorded — undo·redo 목록 그대로) 안에서 부르고
     // EditorPackageSet::Save다(성공하면 집합이 저장 수를 올리고 dirty를 지운다 — 기록부는 그대로라
     // 저장 뒤에도 undo한다). hook이 실패하면 아무것도 쓰지 않고 Error 로그 한 줄과 그
     // 오류다(failure 진단은 code None·error·asset). 오류: 시작 전 NotReady, 앞검사 Busy, 대표 객체
-    // 타입 조회 오류, hook의 오류, 집합 Save의 오류(ExternalModification 포함 — failure 진단).
+    // 타입 조회 오류, 기록하지 않는 편집 구간을 열지 못함(그 오류 — hook을 부르지 않는다), hook의
+    // 오류, 집합 Save의 오류(ExternalModification 포함 — failure 진단).
     Result<void> Save(AssetId id, const AssetDatabaseLock& lock,
                       const EditorSaveOptions& options = {},
                       Array<EditorWarning>* warnings = nullptr,

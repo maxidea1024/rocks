@@ -253,7 +253,23 @@ Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings
         return Result<void>::Success();
     }
 
+    // hook은 기록하지 않는 편집 구간 안에서 쓴다(파생 값 — undo·redo 목록은 그대로).
+    auto unrecorded = History().BeginUnrecorded();
+    if (!unrecorded) {
+        Log::Error(LogEditorBackend,
+                   "The pre-save hook of {Asset} (type {Type}) could not start ({Error})", id,
+                   typeId, ErrorCodeName(unrecorded.Error()));
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = unrecorded.Error();
+            failure->asset = id;
+        }
+
+        return Result<void>::Failure(unrecorded.Error());
+    }
+
     auto ran = hook->Execute({id, representative.Value(), set_, warnings});
+    unrecorded.Value().Reset();
     if (!ran) {
         // 조용히 낡은 파생 값으로 저장하지 않는다 — 저장이 hook 오류로 실패한다.
         Log::Error(LogEditorBackend, "The pre-save hook of {Asset} (type {Type}) failed: {Error}",

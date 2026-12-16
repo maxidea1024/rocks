@@ -64,7 +64,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - `packages`: 패키지 집합(`EditorPackageSet&`). 의존 열기(`EditorDependencyOpener`)를 hook이 이 집합 위에 만든다.
 - `warnings`: 진단 sink(`Array<EditorWarning>*` — 저장 경고와 같은 목록). null일 수 있다. null이면 hook은 경고를 Warning 로그로만 남긴다.
 
-**순서.** 앞검사(Busy) → 대표 객체 타입의 hook → `EditorPackageSet::Save`다. hook은 기록하지 않는 편집(`BeginUnrecorded`)으로 대표 객체에 쓴다(파생 값이라 undo 대상이 아님).
+**순서.** 앞검사(Busy) → 대표 객체 타입의 hook → `EditorPackageSet::Save`다. `AssetEditing`이 hook 호출 동안 기록하지 않는 편집 구간(`History().BeginUnrecorded()`)을 열어 두고 hook이 끝나면 닫는다 — hook은 그 안에서 대표 객체에 쓴다(파생 값이라 undo 대상이 아님. undo·redo 목록은 그대로다). 구간을 열지 못하면(열린 Transaction 등 Busy) hook을 부르지 않고 저장이 그 오류다.
 
 **실패.** hook이 실패하면 그 저장이 그 오류로 실패한다. 아무것도 쓰지 않고 Error 로그 한 줄(에셋 id·타입·오류)이다. `failure`가 있으면 진단 코드는 `AssetDiagnosticCode::None`이고 메시지 인자는 hook 오류 이름이다(대화상자 글은 기존 저장 실패 글을 쓴다). 조용히 낡은 값으로 저장하지 않는다.
 
