@@ -1,4 +1,4 @@
-#include "PlumeModuleBench.h"
+#include "PlumeFunctionBench.h"
 
 #include <Base/InitializerList.h>
 #include <Core/Hash/Fnv1a.h>
@@ -13,9 +13,9 @@
 // PU4f2a 무작위 라이브러리 함수 golden이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.15-ParticleSpawnModules.ko.md "PU4f2a 무작위 함수" 시험 목록): 엔진 원본
 // Functions/V2/CalculateRandom*를 가져와 시험 모듈 사슬이 부르고, 결과 형식을 쓰고 읽어 돌린 값을
-// 본다. seed 난수 값은 기준 구현(6.12.5절 rand3·rand4)에 s1·s2·s3·호출 번호를 명시해 넘긴 값과
-// bit로 비교한다. 기대 Translator.CallID는 절대값(FNV-1a 32(이미터 이름) + 역할 번호 × 1024 +
-// 손으로 센 읽기 차례 n)이다.
+// 본다. seed 난수 값은 기준 구현(PlumeFunctionBench.h — 6.12.5절 rand3·rand4)에 s1·s2·s3·호출
+// 번호를 명시해 넘긴 값과 bit로 비교한다. 기대 Translator.CallID는 절대값(FNV-1a 32(이미터 이름)
+// + 역할 번호 × 1024 + 손으로 센 읽기 차례 n)이다.
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -65,16 +65,6 @@ constexpr int32 RandomGenericIntMax = 5;
 constexpr float RandomGenericFloatMin = -1.0f;
 constexpr float RandomGenericFloatMax = 1.0f;
 
-// seed 난수 기준 구현 상수다(UE NiagaraEmitterInstanceShader.usf rand3·rand4).
-constexpr uint32 RandomLcgMultiplier = 1664525u;
-constexpr uint32 RandomLcgIncrement = 1013904223u;
-constexpr uint32 RandomRounds = 2;
-constexpr uint32 RandomSeedShift = 16;
-constexpr uint32 RandomMantissaShift = 8;
-constexpr uint32 RandomMantissaMask = 0x00FFFFFFu;
-constexpr float RandomMantissaScale = 1.0f / 16777216.0f;
-constexpr usize RandomLanes = 4;
-constexpr usize RandomRand3Width = 3;
 // Translator.CallID 기준의 역할 간격이다(06.12.7절 PUD63).
 constexpr uint32 RandomCallIdRoleStride = 1024u;
 
@@ -84,69 +74,6 @@ constexpr StringView RandomEmitter = pct::SystemEmitterA;
 constexpr int32 RandomSecondEmitter = 1;
 // 시스템 스크립트 번역의 이미터 이름이다(이미터 단계도 시스템 스크립트 안에서 번역된다).
 constexpr StringView RandomSystemTranslation = "";
-
-float RandomUnit(uint32 value) noexcept {
-    return static_cast<float>((value >> RandomMantissaShift) & RandomMantissaMask) *
-           RandomMantissaScale;
-}
-
-uint32 RandomLcg(int32 seed) noexcept {
-    return static_cast<uint32>(seed) * RandomLcgMultiplier + RandomLcgIncrement;
-}
-
-// seed 난수 기준 구현이다(6.12.5절): 폭 3 이하는 rand3(int3(s1, s2, c | (s3 << 16))), 4는
-// rand4(int4(c, s1, s2, s3)). 정수 결과는 폭 1이다.
-void RandomReference(int32 s1, int32 s2, int32 s3, int32 counter, usize width,
-                     float (&out)[RandomLanes]) noexcept {
-    if (width <= RandomRand3Width) {
-        uint32 v[RandomRand3Width] = {
-            RandomLcg(s1), RandomLcg(s2),
-            RandomLcg(static_cast<int32>(static_cast<uint32>(counter) |
-                                         (static_cast<uint32>(s3) << RandomSeedShift)))};
-        for (uint32 round = 0; round < RandomRounds; ++round) {
-            v[0] += v[1] * v[2];
-            v[1] += v[2] * v[0];
-            v[2] += v[0] * v[1];
-        }
-
-        for (usize lane = 0; lane < RandomRand3Width; ++lane) {
-            out[lane] = RandomUnit(v[lane]);
-        }
-
-        out[RandomRand3Width] = 0.0f;
-        return;
-    }
-
-    uint32 v[RandomLanes] = {RandomLcg(counter), RandomLcg(s1), RandomLcg(s2), RandomLcg(s3)};
-    for (uint32 round = 0; round < RandomRounds; ++round) {
-        v[0] += v[1] * v[3];
-        v[1] += v[2] * v[0];
-        v[2] += v[0] * v[1];
-        v[3] += v[1] * v[2];
-    }
-
-    for (usize lane = 0; lane < RandomLanes; ++lane) {
-        out[lane] = RandomUnit(v[lane]);
-    }
-}
-
-// seed 난수 하나다.
-struct RandomSeeds {
-    int32 s1 = 0;
-    int32 s2 = 0;
-    int32 s3 = 0;
-    // 번역 안 seed 난수 호출 번호(1부터 — UE RandomCounterDeterministic)다.
-    int32 counter = 1;
-};
-
-// Float 함수 기대값이다: Min + r × (Max − Min)(곱 다음 덧셈 — VM 차례).
-float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 1, lanes);
-    const float width = max - min;
-    const float product = lanes[0] * width;
-    return min + product;
-}
 
 // Integer 함수 기대값이다: Min + int(r × (Max − Min + 1)).
 int32 RandomExpectedInteger(const RandomSeeds& seeds, int32 min, int32 max) noexcept {

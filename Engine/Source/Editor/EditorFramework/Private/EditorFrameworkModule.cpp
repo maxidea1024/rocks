@@ -16,6 +16,7 @@
 #include "Shell/ShellFileNotices.h"
 #include "Shell/ShellDrawers.h"
 #include "Shell/ShellElementTree.h"
+#include "Shell/ShellMessageLog.h"
 #include "Shell/ShellExitPrompts.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
@@ -33,6 +34,7 @@
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
+#include "Shell/ShellSparksMessageLog.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStatusBarToolBar.h"
 #include "Shell/ShellStartupLevel.h"
@@ -42,6 +44,7 @@
 #include "Shell/ShellTryout.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Style/StrataStyle.h>
@@ -513,6 +516,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                      ErrorCodeName(set.Error()));
     }
 
+    // Message Log listing 등록부다(ScriptRuntime 32.126절 d3-D2 — 패널 재료라 등록부보다 먼저
+    // 만들어 나중에 부순다).
+    MessageLogRegistry messageLogs(allocator);
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
@@ -529,7 +535,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .saving = &folderSaving,
                                        .settings = args.settings,
                                        .modules = args.modules,
-                                       .sourceCode = &sourceCode});
+                                       .sourceCode = &sourceCode,
+                                       .messageLogs = &messageLogs});
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
     // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
@@ -624,6 +631,26 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(started.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    // Message Log의 Sparks listing과 진단 있는 compile 실패 알림의 Show Message Log다(32.126절
+    // d3-D3·d3-D4). 저장 compile보다 먼저 부서지고 등록부·진행 소비자에서 먼저 뗀다.
+    ShellSparksMessageLog sparksMessageLog(sparksSave.Diagnostics());
+    if (auto registered = messageLogs.Register(
+            SparksMessageLogId, ShellSparksMessageLog::DisplayName(), sparksMessageLog);
+        !registered) {
+        Log::Error(LogEditorFramework, "The Sparks message log could not be registered ({Error})",
+                   ErrorCodeName(registered.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    progress.SetFailureMessageLogFinder(ShellProgress::FailureMessageLogFinder::CreateLambda(
+        [&sparksSave](ProgressTaskId task) noexcept {
+            return sparksSave.FailedWithDiagnostics(task) ? SparksMessageLogId : StringView();
+        }));
+    ROCKS_ON_SCOPE_EXIT {
+        progress.SetFailureMessageLogFinder({});
+        (void)messageLogs.Unregister(SparksMessageLogId);
+    };
 
     // Play가 감시가 아는 원천 상태를 쓴다(b-D8). 저장 compile보다 Tryout이 오래 살므로 먼저 뗀다.
     tryout.SetSparksSave(&sparksSave);
@@ -1069,6 +1096,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                               ErrorCodeName(opened.Error()));
                              }
                          }));
+    notifications.SetMessageLogs(&messageLogs);
     ROCKS_ON_SCOPE_EXIT {
         notifications.Detach();
     };
@@ -1131,6 +1159,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    // Message Log 패널이다(ScriptRuntime 32.126절 d3-D5 — 기본 배치에 열지 않는다, Window 메뉴·
+    // 알림 링크로 연다). 보이기 동작은 패널 등록부를 잡으므로 등록부보다 먼저 뗀다.
+    if (auto registered = RegisterShellMessageLog(panels, messageLogs); !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        messageLogs.SetShowAction(MessageLogRegistry::ShowAction());
+    };
 
     // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
     // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).

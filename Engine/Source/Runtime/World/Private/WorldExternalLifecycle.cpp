@@ -383,7 +383,7 @@ Result<void> World::CompleteExternalStart(ObjectHandle object) noexcept {
         return Result<void>::Success();
     }
 
-    auto completed = With<Component>(object, [this](Component& value) noexcept {
+    auto completed = With<Component>(object, [this, object](Component& value) noexcept {
         if (value.world_ != this) {
             return Result<void>::Failure(ErrorCode::StaleHandle);
         }
@@ -398,6 +398,7 @@ Result<void> World::CompleteExternalStart(ObjectHandle object) noexcept {
 
         value.externalStartHeld_ = false;
         SetTicksEnabled(value.ticks_, TicksActive(value));
+        SyncTickFunctionsEnabled(object, value.enabledApplied_);
         return Result<void>::Success();
     });
     if (!completed && completed.Error() == ErrorCode::Destroyed) {

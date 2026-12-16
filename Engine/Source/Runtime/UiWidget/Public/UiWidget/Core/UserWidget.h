@@ -2,6 +2,7 @@
 
 #include <UiWidget/Core/WidgetTree.h>
 #include <UiWidget/Animation/UserWidgetAnimation.h>
+#include <UiWidget/Core/ViewportWidgetOwner.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 
 namespace rocks::ui {
@@ -52,8 +53,30 @@ public:
     void ReleaseElements() noexcept override;
     // 호스트가 화면 또는 분할 화면 플레이어 영역에 배치한 캔버스에 부착한다.
     // 기본 배치는 영역 전체를 채우며 z 순서는 같은 영역의 화면 사이에서 비교한다.
+    // owner가 있으면 이 Widget이 layer에서 떨어질 때(RemoveFromParent·ReleaseElements) 한 번
+    // owner->OnViewportWidgetRemoved를 부른다(51.5절). 오류: layer가 없거나 zOrder가 유한하지
+    // 않으면 InvalidArgument, 이미 패널 슬롯이나 viewport에 있으면 AlreadyExists.
+    //
+    // 사용 예:
+    //   screen.AddToViewport(objects, playerLayer, 0, &viewportSubsystem);
     Result<void> AddToViewport(ObjectRegistry& objects, const SharedPtr<AnchorCanvas>& layer,
-                               float zOrder = 0) noexcept;
+                               float zOrder = 0, ViewportWidgetOwner* owner = nullptr) noexcept;
+    // 이 Widget을 붙인 viewport 소유자다. 붙지 않았거나 소유자 없이 붙었으면 null이다.
+    ViewportWidgetOwner* ViewportOwner() const noexcept;
+
+    // 이 화면의 소유 플레이어(LocalPlayer handle — UE SetPlayerContext·GetOwningLocalPlayer)다.
+    // UiWidget은 Gameplay를 모르므로 handle만 든다(약한 참조 — 플레이어가 사라지면 Resolve가 실패).
+    // 설정하면 자기 WidgetTree 안의 하위 UserWidget을 모두 덮어쓴다(UE 1426–1442행). 하위
+    // UserWidget이 Element를 만들 때 값이 없으면 outer 사슬의 가장 가까운 조상 UserWidget 값을
+    // 받는다(51.5절). 오류: 하위 Widget을 읽지 못하면 그 오류(앞서 바꾼 하위는 그대로 둔다).
+    //
+    // 사용 예:
+    //   REQUIRE(hud.SetOwningPlayer(objects, localPlayer));
+    Result<void> SetOwningPlayer(ObjectRegistry& objects, ObjectHandle localPlayer) noexcept;
+    ObjectHandle OwningPlayer() const noexcept;
+    // widget(UserWidget이면 그 값)에서 outer 사슬을 올라가 처음 만나는 UserWidget의 소유 플레이어를
+    // 돌려준다. 없으면 빈 handle이다. 목록 엔트리 풀처럼 outer가 없는 엔트리에 값을 줄 때 쓴다.
+    static ObjectHandle NearestOwningPlayer(ObjectRegistry& objects, ObjectHandle widget) noexcept;
     Result<void> SetViewportLayout(const CanvasSlot& placement) noexcept;
     CanvasSlot GetViewportLayout() const noexcept;
     Result<void> SetPositionInViewport(Vec2 position) noexcept;
@@ -94,6 +117,10 @@ private:
     // 먼저). 남은 해체가 없으면 아무 일도 없다. 다시 구성하기 전(BuildElement)과 대기열 항목이
     // 부른다.
     void FinishPendingTeardown(ObjectRegistry& objects) noexcept;
+    // viewport 소유자에게 떨어짐을 한 번 알린다(부르기 전에 포인터를 지운다).
+    void NotifyViewportOwnerRemoved() noexcept;
+    // 소유 플레이어가 없으면 outer 사슬의 가장 가까운 조상 UserWidget 값을 받는다.
+    void InheritOwningPlayer(ObjectRegistry& objects) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "animations") ObjectRefArray<WidgetAnimation> animations_;
     ROCKS_PROPERTY(Transient, ReadOnly, Name = "viewModel") ObjectRef<Object> viewModel_;
     ROCKS_NATIVE() SharedPtr<WidgetModelConnections> modelConnections_;
@@ -107,6 +134,9 @@ private:
     bool focusable_ = false;
     ROCKS_NATIVE() bool initialized_ = false;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> viewportLayer_;
+    ROCKS_NATIVE() ViewportWidgetOwner* viewportOwner_ = nullptr;
+    // LocalPlayer handle이다(약한 참조 — GC가 따라가지 않는다).
+    ROCKS_NATIVE() ObjectHandle owningPlayer_ {};
     ROCKS_NATIVE() CanvasSlot viewportSlot_ {.anchorMax = {1, 1}, .offset = {}, .alignment = {} };
     ROCKS_PROPERTY(ReadOnly, Name = "widgetTree") ObjectRef<WidgetTree> tree_;
     // 미룬 해체 번호의 "없음" 표지다.

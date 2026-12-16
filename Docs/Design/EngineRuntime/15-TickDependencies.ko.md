@@ -143,12 +143,12 @@ Tick·hook 안에서도 부를 수 있다. 반영 시점은 8절 새 등록과 �
   - 주 Tick 켜짐(`SetTickEnabled`)과 스크립트 Tick 중지(`StopExternalTicks`)는 보조 항목에 영향이 없다. UE `SetComponentTickEnabled`도 주 Tick만 바꾼다.
   - 주 Tick과 함께 끄려면 아래 hook에서 하위 클래스가 해제한다.
 - **hook 둘.**
-  - `virtual void OnRegisterTickFunctions() noexcept`: Component가 Tick에 들어갈 때 한 번 부른다. 시작 처리가 주 Tick을 등록한 직후이고, 이때 Component와 소유 Actor는 Playing이다. UE `RegisterComponentTickFunctions(true)` 재정의 자리다. 여기서 등록한 항목은 그 프레임의 다음 단계 경계부터 돈다. 시작 처리는 PrePhysics 앞이라 첫 프레임의 PrePhysics부터다.
+  - `virtual void OnRegisterTickFunctions() noexcept`: Component가 Tick에 들어갈 때 한 번 부른다. 시작 처리가 주 Tick을 등록한 직후이고, 이때 Component와 소유 Actor는 Playing이다. UE `RegisterComponentTickFunctions(true)` 재정의 자리다. UE는 Component `BeginPlay` 앞에서 부르고(`Actor.cpp:4824–4825`), Rocks는 기존 주 Tick 등록과 같은 자리인 `OnStart` 뒤에 부른다(`WorldStarts.cpp:56–80`) — `OnStart`가 보조 항목 등록에 쓸 상태를 먼저 마련할 수 있다. 여기서 등록한 항목은 그 프레임의 다음 단계 경계부터 돈다. 시작 처리는 PrePhysics 앞이라 첫 프레임의 PrePhysics부터다.
   - `virtual void OnTickEnabledChanged(bool enabled) noexcept`: `Component::SetTickEnabled`가 값을 바꾼 뒤 부른다(World 밖 포함, 같은 값이면 부르지 않는다). UE `SetComponentTickEnabled` 재정의 자리다.
 - **수명.** 등록은 실행 상태다. 저장·복제·재생성(41장)이 옮기지 않는다.
   - Component의 Tick 등록이 풀리는 모든 경로(파괴·EndPlay·GC 정리·우회 파괴 복구)가 보조 항목도 함께 푼다.
   - 보조 지점에 선언한 의존도 hook처럼 파괴 때 지운다.
-- **진단.** `DumpTickGraph`는 보조 항목을 `Function<n>` hook 이름으로 적는다. `TickStats`는 주 Tick과 함께 센다.
+- **진단.** `DumpTickGraph`는 보조 항목을 `OnTickFunction<n>` hook 이름으로 적는다. `TickStats`는 주 Tick과 함께 센다.
 
 **시험(완료 조건).**
 

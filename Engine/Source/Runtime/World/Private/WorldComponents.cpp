@@ -531,6 +531,7 @@ Result<void> World::MarkComponentDestroy(ObjectHandle component) noexcept {
         entry->pendingDestroy = true;
     }
 
+    UnregisterTickFunctions(component);
     return With<Component>(component, [this](Component& value) noexcept {
         value.endReason_ = EndPlayReason::Destroyed;
         value.state_ = ComponentState::PendingDestroy;

@@ -499,6 +499,45 @@
     "Shell.Menu.Window.SaveLayoutToolTip": {
       "source": "Saves the current panel layout"
     },
+    "Shell.MessageLog.Category": {
+      "source": "Category",
+      "note": "Heading of the message log list."
+    },
+    "Shell.MessageLog.Copy": {
+      "source": "Copy"
+    },
+    "Shell.MessageLog.Empty": {
+      "source": "No message logs are registered."
+    },
+    "Shell.MessageLog.Errors": {
+      "source": "Errors"
+    },
+    "Shell.MessageLog.Info": {
+      "source": "Info"
+    },
+    "Shell.MessageLog.OpenSource": {
+      "source": "Open Source"
+    },
+    "Shell.MessageLog.Show": {
+      "source": "Show",
+      "note": "Menu button that filters messages by type."
+    },
+    "Shell.MessageLog.ShowToolTip": {
+      "source": "Only show messages of the selected types"
+    },
+    "Shell.MessageLog.Sparks": {
+      "source": "Sparks",
+      "note": "Name of the script language message log."
+    },
+    "Shell.MessageLog.SparksCompiling": {
+      "source": "Compiling Sparks scripts..."
+    },
+    "Shell.MessageLog.SparksIncomplete": {
+      "source": "Some diagnostics are missing; see the Output Log"
+    },
+    "Shell.MessageLog.Warnings": {
+      "source": "Warnings"
+    },
     "Shell.Notification.KeyBindingsSaveFailed": {
       "source": "Keyboard shortcuts could not be saved"
     },
@@ -511,11 +550,17 @@
     "Shell.Notification.TranslationFileSkipped": {
       "source": "A translation file could not be read; the source text is shown"
     },
+    "Shell.Notifications.ShowMessageLog": {
+      "source": "Show Message Log"
+    },
     "Shell.Panel.ElementTree.Name": {
       "source": "Element Tree"
     },
     "Shell.Panel.KeyboardShortcuts.Name": {
       "source": "Keyboard Shortcuts"
+    },
+    "Shell.Panel.MessageLog.Name": {
+      "source": "Message Log"
     },
     "Shell.Panel.OutputLog.Name": {
       "source": "Output Log"

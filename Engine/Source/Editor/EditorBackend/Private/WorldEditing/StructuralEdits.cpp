@@ -648,10 +648,13 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
         note.changed = changed.Value();
         if (changed.Value()) {
             history.MarkStepPackages(scratch);
-            Log::Warning(LogEditorBackend,
-                         "Scene component #{Slot} was re-attached outside a transaction; it "
-                         "cannot be undone",
-                         child.slot);
+            // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+            if (!history.IsUnrecordedOpen()) {
+                Log::Warning(LogEditorBackend,
+                             "Scene component #{Slot} was re-attached outside a transaction; it "
+                             "cannot be undone",
+                             child.slot);
+            }
         }
 
         return Result<void>::Success();
@@ -724,9 +727,13 @@ Result<ObjectHandle> RecordSpawnedActor(TransactionHistory& history, World& worl
                                         ReservedRecord& reservation, bool record,
                                         ObjectHandle actor) noexcept {
     if (!record) {
-        Log::Warning(LogEditorBackend,
-                     "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
-                     actor.slot);
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
+                         actor.slot);
+        }
+
         const ObjectHandle spawnedActor[] = {actor};
         history.MarkPackages(spawnedActor);
         history.NoteUnrecorded();
@@ -891,9 +898,14 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
     }
 
     if (!entered.Value()) {
-        Log::Warning(LogEditorBackend,
-                     "{Count} actor(s) were deleted outside a transaction; they cannot be undone",
-                     actors.Size());
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(
+                LogEditorBackend,
+                "{Count} actor(s) were deleted outside a transaction; they cannot be undone",
+                actors.Size());
+        }
+
         UnrecordedChange note(history);
         note.changed = true;
         history.MarkPackages(actors);
@@ -946,9 +958,13 @@ Result<ObjectHandle> AddComponentRecorded(TransactionHistory& history, World& wo
     const ObjectHandle component = added.Value();
     const bool becomesRoot = rootless && IsSceneComponent(world, component);
     if (!entered.Value()) {
-        Log::Warning(LogEditorBackend,
-                     "Component #{Slot} was added outside a transaction; it cannot be undone",
-                     component.slot);
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "Component #{Slot} was added outside a transaction; it cannot be undone",
+                         component.slot);
+        }
+
         const ObjectHandle addedComponent[] = {component};
         history.MarkPackages(addedComponent);
         history.NoteUnrecorded();
@@ -1107,10 +1123,14 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
     }
 
     if (!entered.Value()) {
-        Log::Warning(LogEditorBackend,
-                     "{Count} component(s) were deleted outside a transaction; they cannot be "
-                     "undone",
-                     components.Size());
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "{Count} component(s) were deleted outside a transaction; they cannot be "
+                         "undone",
+                         components.Size());
+        }
+
         UnrecordedChange note(history);
         note.changed = true;
         history.MarkPackages(components);
@@ -1202,9 +1222,13 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
     const ObjectHandle object = created.Handle();
     const ObjectHandle createdObject[] = {object};
     if (!entered.Value()) {
-        Log::Warning(LogEditorBackend,
-                     "Subobject #{Slot} was created outside a transaction; it cannot be undone",
-                     object.slot);
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "Subobject #{Slot} was created outside a transaction; it cannot be undone",
+                         object.slot);
+        }
+
         history.MarkPackages(createdObject);
         history.NoteUnrecorded();
         return Result<ObjectHandle>::Success(object);
@@ -1295,10 +1319,14 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
             return outside;
         }
 
-        Log::Warning(LogEditorBackend,
-                     "{Count} subobject(s) were deleted outside a transaction; they cannot be "
-                     "undone",
-                     objects.Size());
+        // 기록 없는 편집 구간 안이면 알리지 않는다(40장 40.17절 2).
+        if (!history.IsUnrecordedOpen()) {
+            Log::Warning(LogEditorBackend,
+                         "{Count} subobject(s) were deleted outside a transaction; they cannot be "
+                         "undone",
+                         objects.Size());
+        }
+
         UnrecordedChange note(history);
         note.changed = true;
         history.MarkPackages(objects);

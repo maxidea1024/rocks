@@ -212,6 +212,8 @@ TEST(ProgressDisplayModel_FailuresAreTopLevelFailedOrAbandoned) {
     REQUIRE(model.Update(snapshot).IsOk());
     const Span<const ProgressFailureNotice> failures = model.Failures();
     REQUIRE(failures.Size() == 2);
+    CHECK(failures[0].task == 1);
+    CHECK(failures[1].task == 2);
     CHECK(failures[0].title.SourcePattern() == "Cook");
     CHECK(failures[0].detail.SourcePattern() == "Disk full");
     CHECK(failures[0].outcome == ProgressOutcome::Failed);
