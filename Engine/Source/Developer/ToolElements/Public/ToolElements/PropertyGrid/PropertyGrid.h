@@ -189,6 +189,12 @@ private:
     // 앱 스타일 "Scrollbar" 두께의 막대를 16 칸 가운데에 둔다(35.13 — UE SBox WidthOverride 16).
     // 여백 키가 바뀌면 검색 줄·표·빈 결과 칸에 다시 넣고 보이는 행을 다시 묶는다(42.7절 UWS3b2).
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 언어가 바뀌면(또는 처음 붙으면) 검색 중일 때 다음 프레임에 다시 거른다 — 맞음은 번역한
+    // 이름으로 정하므로 옛 언어의 결과가 남지 않게 한다(배치 도중에 표를 다시 짓지 않는다,
+    // Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙").
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+    // 미룬 다시 거르기다(프레임 시작 — 검색이 끝났으면 하지 않는다).
+    void RunQueuedRefilter() noexcept;
     // 검색 줄·표·빈 결과 칸에 spacing을 넣는다(행은 다시 묶을 때 읽는다).
     Result<void> ApplySpacing(const PropertyGridSpacing& spacing) noexcept;
 
@@ -209,7 +215,9 @@ private:
     Result<void> SetAdvancedState(uint64 categoryKey, bool expanded) noexcept;
     // 펼침 바뀜을 원본에 알린다(검색 중·조용한 구간이면 하지 않는다).
     void ExpansionChanged(uint64 key, bool advanced, bool expanded) noexcept;
-    bool Matches(const PropertyGridItem& item, bool forCategory) const noexcept;
+    // 항목이 검색 낱말에 모두 맞는지다(번역한 표시 이름·내부 이름·값·검색 글자). 이름을 풀지
+    // 못하면 거르기 한 번에 Warning 하나만 남기고 이름 없이 찾는다.
+    bool Matches(const PropertyGridItem& item, bool forCategory) noexcept;
     bool IsModified(uint64 key) const noexcept;
     void SearchChanged(StringView text) noexcept;
     void ViewOptionsChanged() noexcept;
@@ -267,6 +275,13 @@ private:
     uint64 pulseKey_ = 0;
     double pulseStart_ = -1;
     SharedPtr<UiTimer> pulseTimer_;
+    // 언어가 바뀐 뒤 프레임 시작에 다시 거르는 항목을 넣었는지와 넣은 묶음·버림 세대다(버려졌으면
+    // 다시 넣는다 — UiToolkit 22.6절).
+    bool refilterQueued_ = false;
+    const UiHostServices* refilterHost_ = nullptr;
+    uint64 refilterEpoch_ = 0;
+    // 이번 거르기에서 이름 풀기 실패를 이미 알렸는지다(거르기마다 Warning 하나).
+    bool searchNameWarned_ = false;
     // 거르는 보기 설정이 켜졌음을 알리는 배지(보기 설정 버튼 위)다.
     SharedPtr<Element> badge_;
     // 한 번이라도 본 키다(처음 볼 때만 원본의 처음 펼침을 묻는다).

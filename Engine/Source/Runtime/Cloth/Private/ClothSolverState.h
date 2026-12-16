@@ -5,6 +5,8 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 
+#include <Cloth/ClothSolverFrame.h>
+
 #include "ClothCcdHit.h"
 #include "ClothSolverCloth.h"
 
@@ -66,6 +68,11 @@ struct ClothSolverState {
     // 마지막 Update 자리의 delta(smoothing 뒤 — UE DeltaTime)와 관성 비율(UE VelocityScale)이다.
     float deltaTime = ClothInitialDeltaTime;
     double velocityScale = 1.0;
+    // 이번 진행 Step의 solver 바람(cm/s — frame windVelocity × 100f), 점 기반 바람 적응 값, 점 기반
+    // 바람 천의 공기역학 끔 표지다(12.2.1절). delta > 0 Step만 바꾼다.
+    Vec3 windVelocity{0.0f, 0.0f, 0.0f};
+    float windAdaptation = ClothDefaultWindAdaptation;
+    bool pointBasedWindDisablesAerodynamics = true;
     // 충돌 substep 보간의 float 누적 시간이다(UE FPBDEvolution::MTime과 solver Time — 11.3.1절).
     // substep마다 evolutionTime에 substep delta를 더하고, 진행 Step 끝에 time = evolutionTime이다.
     // 되돌리지 않는다.

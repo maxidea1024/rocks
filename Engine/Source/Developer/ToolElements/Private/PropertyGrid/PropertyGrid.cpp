@@ -16,6 +16,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/ScrollBarStyle.h>
 #include <UiCore/Styles/StyleBrush.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
@@ -529,7 +530,7 @@ Result<void> PropertyGrid::UpdateItemStates() noexcept {
         }
 
         item.key = entry.key;
-        node.item = item;
+        node.item = Move(item);
     }
 
     for (usize i = 0; i < tree_->ChildCount(); ++i) {
@@ -559,14 +560,26 @@ const PropertyGrid::Node* PropertyGrid::FindNode(uint64 key) const noexcept {
     return nodes_.Find(key);
 }
 
-bool PropertyGrid::Matches(const PropertyGridItem& item, bool forCategory) const noexcept {
+bool PropertyGrid::Matches(const PropertyGridItem& item, bool forCategory) noexcept {
     if (forCategory && !options_.showChildOnCategoryMatch) {
         return false;
     }
 
+    // 이름은 행 label과 같은 언어로 푼 글자로 찾는다(번역한 이름 — 내부 이름은 영어 도구 이름).
+    // 풀지 못하면 거르기 한 번에 Warning 하나를 남기고 이름 없이 나머지 글자로 찾는다.
+    auto shown = ResolveGridText(*this, item.displayName.text);
+    if (!shown && !searchNameWarned_) {
+        searchNameWarned_ = true;
+        Log::Warning(LogToolElements,
+                     "The property grid could not resolve the name of row {Key} for search: "
+                     "{Error}",
+                     item.key, ErrorCodeName(shown.Error()));
+    }
+
+    const StringView name = shown ? shown.Value().value.View() : StringView();
     for (const String& word : words_) {
         const StringView text = word.View();
-        if (!ContainsWord(item.displayName, text) && !ContainsWord(item.internalName, text) &&
+        if (!ContainsWord(name, text) && !ContainsWord(item.internalName, text) &&
             !ContainsWord(item.valueText, text) && !ContainsWord(item.filterText, text)) {
             return false;
         }
@@ -656,6 +669,7 @@ Result<bool> PropertyGrid::Filter(uint64 key, bool ancestorMatched) noexcept {
 }
 
 Result<void> PropertyGrid::ApplyFilter() noexcept {
+    searchNameWarned_ = false;
     visibleRoots_.Clear();
     for (uint64 root : roots_) {
         auto visible = Filter(root, false);
@@ -1156,21 +1170,41 @@ Result<SharedPtr<Element>> PropertyGrid::MakeRowMenu() noexcept {
                          ErrorCodeName(written.Error()));
         }
     };
+    // 표시 이름은 행 label과 같은 언어로 푼 글자다(Docs/Design/Localization 6.2절 "LZ5a3 구현
+    // 규칙"). 풀지 못하면 Warning만 남기고 복사하지 않는다.
+    const auto copyDisplayName = [self, copyText](const PropertyGridItem& named) noexcept {
+        auto shown = ResolveGridText(*self, named.displayName.text);
+        if (!shown) {
+            Log::Warning(LogToolElements,
+                         "The property grid could not resolve the name of row "
+                         "{Key}: {Error}",
+                         named.key, ErrorCodeName(shown.Error()));
+            return;
+        }
+
+        copyText(shown.Value().value.View());
+    };
     // 이름 글자는 누를 때 그 키의 지금 서술에서 읽는다(원본 글자 수명 — 35.10.9).
-    menu.AddEntry(GridCopyDisplayName,
-                  {.execute = Delegate<void()>::CreateLambda([self, copyText, key]() noexcept {
-                       if (const Node* current = self->FindNode(key)) {
-                           copyText(current->item.displayName);
-                       }
-                   })});
-    menu.AddEntry(GridCopyInternalName,
-                  {.execute = Delegate<void()>::CreateLambda([self, copyText, key]() noexcept {
-                       if (const Node* current = self->FindNode(key)) {
-                           const PropertyGridItem& named = current->item;
-                           copyText(named.internalName.IsEmpty() ? named.displayName
-                                                                 : named.internalName);
-                       }
-                   })});
+    menu.AddEntry(GridCopyDisplayName, {.execute = Delegate<void()>::CreateLambda(
+                                            [self, copyDisplayName, key]() noexcept {
+                                                if (const Node* current = self->FindNode(key)) {
+                                                    copyDisplayName(current->item);
+                                                }
+                                            })});
+    menu.AddEntry(GridCopyInternalName, {.execute = Delegate<void()>::CreateLambda(
+                                             [self, copyText, copyDisplayName, key]() noexcept {
+                                                 const Node* current = self->FindNode(key);
+                                                 if (current == nullptr) {
+                                                     return;
+                                                 }
+
+                                                 if (current->item.internalName.IsEmpty()) {
+                                                     copyDisplayName(current->item);
+                                                     return;
+                                                 }
+
+                                                 copyText(current->item.internalName);
+                                             })});
     source_->CustomMenuItems(key, menu);
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
@@ -1463,6 +1497,56 @@ void PropertyGrid::ApplyStyles(const UiHostServices& host) noexcept {
     spacing_ = spacing;
     // 행은 묶을 때 여백을 읽는다 — 보이는 행을 다시 묶는다.
     tree_->Refresh();
+}
+
+void PropertyGrid::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_ || words_.IsEmpty()) {
+        return;
+    }
+
+    // 넣은 항목이 같은 묶음에 살아 있으면(버림 세대가 같으면) 다시 넣지 않는다.
+    const SharedPtr<UiHostServices> services = FindUiHostServicesRef();
+    if (refilterQueued_ && services && services.Get() == refilterHost_ &&
+        services->FrameActionEpoch() == refilterEpoch_) {
+        return;
+    }
+
+    // 측정·배치 순회 안이라 표를 바로 다시 짓지 않고 프레임 시작으로 미룬다(UiToolkit 22.6절).
+    const SharedPtr<Element> self = SelfReference();
+    if (!services || !self) {
+        Log::Warning(LogToolElements,
+                     "The property grid could not update the search after a language change: it "
+                     "is not in a host tree");
+        return;
+    }
+
+    auto queued = services->DeferFrameAction(
+        Delegate<void()>::CreateLambda([weak = WeakPtr<Element>(self)]() noexcept {
+            if (const SharedPtr<Element> element = weak.Lock()) {
+                StaticElementCast<PropertyGrid>(*element).RunQueuedRefilter();
+            }
+        }));
+    if (!queued) {
+        Log::Warning(LogToolElements,
+                     "The property grid could not update the search after a language change: "
+                     "{Error}",
+                     ErrorCodeName(queued.Error()));
+        return;
+    }
+
+    refilterQueued_ = true;
+    refilterHost_ = services.Get();
+    refilterEpoch_ = services->FrameActionEpoch();
+}
+
+void PropertyGrid::RunQueuedRefilter() noexcept {
+    refilterQueued_ = false;
+    if (words_.IsEmpty()) {
+        return;
+    }
+
+    WarnGridFailure(ApplyFilter(), "update the search after a language change");
 }
 
 Result<void> PropertyGrid::ApplySpacing(const PropertyGridSpacing& spacing) noexcept {

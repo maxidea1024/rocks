@@ -229,6 +229,9 @@ ROCKS_SHADER_TYPE_NAME(VolumetricCloudTracePixelType, "VolumetricCloudTracePixel
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudDepthDownsamplePixelType,
                        "VolumetricCloudDepthDownsamplePixel");
 ROCKS_SHADER_TYPE_NAME(VolumetricCloudComposePixelType, "VolumetricCloudComposePixel");
+// 볼륨 구름 재구성 엔진 PS(44.5c절 VC3 — Mode 0, 1/4 추적 + history → 1/2, 출력 RGBA16Float·
+// RG16Float)다.
+ROCKS_SHADER_TYPE_NAME(VolumetricCloudReconstructPixelType, "VolumetricCloudReconstructPixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget

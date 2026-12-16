@@ -116,3 +116,31 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
   - `usePerSampleAtmosphericLightTransmittance`가 켜져 있으면 Warning 한 번이고 지면 투과율을 쓴다(VC6). 공중 원근·지면 기여·local 광원은 켜는 칸이 없어(UE는 대기가 있으면 늘 적용) VC6·VC7에서 들일 때까지 적용하지 않는다.
   - 구름 셰이더 형식이 없으면(타입 없음) Error 한 번, MSAA view는 Warning 한 번이고 구름을 그리지 않는다.
   - 시험: Renderer `VolumetricCloud` 10·Renderer_ 135·RendererShaders 12·RendererSettings 13·World 529·WorldIntegration 69·RenderBase 43 통과. 장면 CL(D3D12·D3D11·GL ES·Vulkan software, 새로 쿠킹): 추적 텍셀 여섯이 CPU 층 참조와 맞고(상대 2%·절대 2e-3·깊이 0.01 km), 합성 하늘 픽셀이 추적 텍셀과 맞고(상대 5%), 상자 안 픽셀이 구름 없음 run과 같고, 구름 없음 하늘은 검다 — 네 형식 모두 traced (0.9785, T 0.0891)·하늘 픽셀 15553, 기존 장면(R·LS·VV 등) 어긋남 0.
+
+#### 44.5c VC3 세부(개정 422)
+
+근거(UE 5.8): R/VolumetricRenderTarget.cpp:32–36(`r.VolumetricRenderTarget.Mode` 기본 0), :57–70(재투영 CVar), :140–175(축소 배수 — Mode 0은 재구성 1/2·추적은 그 1/2), :240–330(`Initialise` — ping-pong, `bHistoryValid = !cut && 직전 재구성 RT 있음`, `FrameId`·2×2 순서 {0, 2, 3, 1}), :615–645(`TracingCoordToZbufferCoordScaleBias`·`TracingCoordToFullResPixelCoordScaleBias`), :655–705(추적 view jitter), :790–945(재구성 pass), S/VolumetricRenderTarget.usf:92–248(안전 Load·Sample, `FixupDepthDataSafe`), :249–622(`ReconstructVolumetricRenderTargetPS` — `CLOUD_MIN_AND_MAX_DEPTH` 0 경로: Rocks 추적은 PS라 UE도 min·max 깊이를 쓰지 않는다), S/VolumetricCloud.usf:588–589(깊이 좌표), :796–805(blue noise jitter).
+
+- **방식 CVar `render.volumetric_render_target.mode`(기본 0 — UE).** 0 = 1/4 추적 + 1/2 재구성(history) + 업샘플, 1 = 1/2 추적 + 업샘플(VC2 경로). 2·3(1/4 추적 전체 해상도 재구성·영화 방식)은 후속이다 — 2·3이면 Warning 한 번이고 0으로 그린다. `render.volumetric_render_target.min_distance_km_to_enable_reprojection`(0 — UE)과 `.reprojection_box_constraint`(0 — UE)를 더한다.
+- **크기.** 재구성 크기 R = ceil(view / 2), 추적 크기 T = ceil(R / 2)(Mode 0). Mode 1은 R = view, T = ceil(view / 2)이다(VC2 그대로 — 재구성 pass 없음).
+- **픽셀 오프셋(view마다).** history에 `frameId`(0–3)를 둔다. history가 없으면(첫 프레임·historyReset·크기 바뀜) 직전 값은 0이다. 이번 값 = (직전 + 1) mod 4, 오프셋 = 순서[이번](순서 {0, 2, 3, 1} → (n mod 2, n / 2)). Mode 1은 늘 (0, 0)이다.
+- **추적 좌표(일반식 — 두 방식 공통).** 추적 픽셀 t(정수)의 광선은 장면 픽셀 위치 t·S + B를 지난다: S = 추적 배수 × 재구성 배수, B = (0.5 × 추적 배수 + 오프셋 + 0.5 − 재구성 배수 / 2) × 재구성 배수(UE 추적 view jitter와 같다 — Mode 0은 재구성 픽셀 2t + 오프셋의 중심, Mode 1은 S = 2·B = 1로 VC2와 같다). 1/2 깊이 좌표는 t·Z + 오프셋 × (Mode 0이면 1, 아니면 0)이고 Z = 재구성 배수 × 추적 배수 / 2다(UE :588–589). 구름 상수 `cloudTraceMap`(S, B)·`cloudDepthMap`(Z, 오프셋)으로 넘긴다.
+- **jitter(UE :796–805).** 표본 시작 t = TMin + 잡음 × step이다. 잡음 = `BlueNoiseScalar(uint2((t + 0.5) × S), frame mod 8)`(RenderBase 11.6절 — UE `FullResPixelCoord`·`StateFrameIndexMod8`, frame은 view `frameIndex`). 반사·capture view는 0.5다(VC6). CPU 층 참조에 `jitter`(기본 0.5)를 더한다.
+- **재구성(`VolumetricCloudReconstructPixel` — 엔진 PS, 크기 R).** 입력: 추적 색·깊이, 직전 재구성 색·깊이(history), 1/2 깊이(checkerboard — VC2와 같은 텍스처), View 상수(`clipToPrevClip`·`invDeviceZToWorldZTransform`). 출력: 재구성 색(RGBA16Float)·깊이(RG16Float — (앞 깊이 km, 깊이 버퍼 거리 km)). 식은 UE MINMAX 0 경로 그대로다.
+  - history 없음: 추적 텍스처를 bilinear로 읽는다(UV = 화면 UV × 추적 UV 배율, 유효 UV 안으로 자르기 — UE `SafeSampleTracing*`).
+  - history 있음: 새 표본 = (픽셀 mod 2 == 오프셋). 추적 앞 깊이(픽셀/2 Load)를 장치 Z로 바꿔(UE `ConvertToDeviceZ` — 앞 깊이를 view Z로 근사) `clipToPrevClip`로 직전 화면 UV를 구한다. 유효 = UV가 (0, 1) 안이고 앞 깊이 ≥ 재투영 최소 거리다. 새 표본이면 추적 texel Load, 유효하면 history bilinear(rgb × 노출 전 배율 보정 = 이번 ÷ 직전), 아니면 추적 bilinear다. history를 쓴 픽셀은 1/2 깊이(이 픽셀)로 픽셀 거리(km)를 구해 |거리 − history 깊이 버퍼 거리| > 거리 × 0.1이면 이웃 추적 texel 여덟 가운데 깊이 버퍼 거리가 가장 가까운 것을 쓴다(UE :530–549). 아니면 상자 제약(CVar — 이웃 여덟 + 새 표본의 색·깊이 AABB로 자르기, UE :551–577)이다. 결과가 유한하지 않으면 (0, 0, 0, 1)·(1000, 1000)이다. 깊이는 `FixupDepthDataSafe`(60000 km 넘으면 65504)를 새 표본·history에 한다.
+  - 주의(UE와 다른 점): UE는 픽셀 거리를 추적 해상도 view의 `SvPositionToTranslatedWorld(CenterSample)`로 구한다(근사) — Rocks는 재구성 픽셀 중심 NDC와 1/2 깊이로 구한다. 깊이 0(하늘)이면 UE는 무한 거리라 비교가 거짓이 된다 — Rocks는 장치 Z 0을 명시적으로 "이웃 찾기 안 함"으로 둔다(형식마다 inf 처리가 달라질 수 있어서). history 크기가 이번과 다르면 UE는 UV 배율로 읽지만 Rocks는 history 없음으로 둔다(동적 해상도 후속).
+- **history(view마다 — VF3·LS1c와 같은 틀).** 재구성 색·깊이를 export하고 (view, 색, 깊이, 크기, frameId, 노출 전 배율) 항목을 둔다. 다음 프레임에 이어지고(historyReset 아님) handle이 Ready이며 크기가 같을 때만 쓴다. 장면·view가 빠지면 놓는다.
+- **합성.** VC2 합성 PS 그대로(UpsamplingMode 4, 체적 텍스처 = Mode 0은 재구성 결과, Mode 1은 추적 결과 — 둘 다 크기 ceil(view / 2)).
+- **추적 PS 바뀜.** 장면 픽셀 위치·1/2 깊이 좌표·jitter를 위 상수로 바꾼다. RT0·RT1 부호화는 그대로다.
+- **시험.**
+  - 단위(Renderer): 크기·오프셋 순서(첫 프레임 (0, 1)·(1, 1)·(1, 0)·(0, 0) 순환), 추적 좌표 S·B(두 방식), CPU 층 참조 jitter(0.5 = 기존 값, 0·1 끝값에서 표본 위치 이동), CVar 기본값.
+  - 장면 CL(형식 넷): Mode 0, 정지 카메라로 프레임 다섯(첫 프레임은 historyReset). 마지막 프레임 재구성 결과의 표본 texel이 그 texel을 마지막으로 추적한 프레임(오프셋 순서로 정해진다)의 jitter(CPU 파란 잡음 표에서 같은 좌표·프레임으로 읽은 값)로 계산한 CPU 층 참조와 같다. 첫 프레임(history 없음) 재구성은 추적 bilinear다(새 표본 자리 texel = 추적 texel). 합성 하늘 픽셀 = 재구성 휘도, 상자 픽셀은 그대로(VC2 대조를 Mode 0 결과로). Mode 1 run(VC2 대조)도 그대로 둔다.
+- **단계.** VC3a: 파란 잡음 표(RenderBase 11.6절 — 생성기·팩·셰이더 함수·시험). VC3b: Mode 0 재구성·history·jitter·CVar·장면 CL 시간 run.
+- **VC3 구현 기록(개정 423).** 설계대로다. 다른 점과 덧붙인 것:
+  - 파란 잡음 표(RenderBase 11.6절): SHA-256 `a0d9ba51…fdbe`, 저주파 고리 평균 power가 전체의 6.4e-5(백색 잡음 1.3), 8bit 값마다 64개. 내장 팩 텍스처는 13개가 됐다. 머티리얼 `ScalarBlueNoise`(21.6.1절)는 아직 0이다 — 메시 pass 공용 묶음에 넣는 것은 후속이다(지금은 구름 추적 pass만 `systemTextures.blueNoise`를 묶는다).
+  - 합성 원본 크기는 새 칸 `cloudReconstructSize`(두 방식 모두 ceil(view / 2))다 — VC2 합성이 쓰던 `cloudTraceSize`는 Mode 0에서 1/4가 되므로 갈랐다. 1/2 깊이 pass도 이 크기다.
+  - `Common/DeviceDepth.rsh`에 `ConvertToDeviceZ`(UE Common.ush:1354)를 더했다. 현재 → 직전 clip은 구름 상수 `cloudClipToPrevClip`(RenderViewResult 값)이다.
+  - 시험이 재구성 결과를 읽도록 `RendererGpu::LatestVolumetricCloudHistory(장면, view)`를 둔다(그래프는 같은 텍스처를 두 번 export하지 못한다).
+  - 장면 CL 대조는 모든 run에서 셰이더와 같은 파란 잡음 jitter(CPU 표·R2 이동·frame mod 8)를 쓴다. 표본은 층 하나를 8개 안팎(최대 96 × 거리 ÷ 15 km)으로 지나므로 jitter가 0·1 근처면 첫·끝 표본이 층 경계에서 0.3 m 안에 놓인다. GPU float 고도(6361 km 반지름의 오차 약 0.4 m)와 CPU double이 안팎을 다르게 판정해 표본 하나(투과율 약 27%)가 갈린다. 그래서 jitter ± 0.01에서도 맞춰 보고, 세 참조가 서로 다르면 "층 경계"로 세고 대조하지 않는다(대조 수의 2% 이하).
+  - 시험: Renderer_ 136(배치·오프셋 순환·상수·jitter)·RendererShaders 12(형식 넷 컴파일)·RendererSettings 13·RenderBase 44(파란 잡음 표·팩) 통과. 장면 CL(형식 넷): 기존 대조(위·기운·경계 띠) 그대로 통과, 시간 run(Mode 0, 프레임 다섯) 재구성 1015 텍셀이 마지막으로 추적한 프레임의 CPU 참조와 맞고(층 경계 D3D12·D3D11·GL ES 1, Vulkan software 2) 마지막 프레임 번호 1, 합성 하늘 = 재구성 휘도. RenderUtility 팩 readback(파란 잡음 byte 대조) 통과.

@@ -403,6 +403,55 @@ TEST(UiFramework_ListRefreshItemsKeepsKeyedStateAndScrollPlace) {
     app.SetRoot({});
 }
 
+// RefreshItems 뒤 배치 전에 온 입력도 붙은 행의 키로 지금 번호를 쓴다(50.6절 — 입력 처리기 안의
+// 다시 채움 뒤 같은 프레임 입력): Shift 범위가 키 기준이고, 항목 목록에서 빠진 행의 누름은
+// 무시하며(배열 밖을 읽지 않는다), 행 초점의 아래 이동은 초점 행의 새 번호에서 시작한다.
+TEST(UiFramework_ListInputBeforeArrangeUsesKeysAfterRefreshItems) {
+    constexpr float EarlyRowHeight = 10;
+    SystemAllocator allocator;
+    WindowedSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(EarlyRowHeight));
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    app.SetRoot(made.Value());
+    const auto area = Geometry::Root({80, EarlyRowHeight * 3}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    const auto press = [&app](float y) noexcept {
+        return app.RoutePointer({PointerEventType::Down, {2, y}, 0}).IsOk() &&
+               app.RoutePointer({PointerEventType::Up, {2, y}, 0}).IsOk();
+    };
+
+    // 키 2를 고른 뒤 키 1이 빠진다. 배치 없이 Shift로 셋째 행(아직 키 3)을 누르면 키 2–3이다.
+    REQUIRE(press(15));
+    source.base = 1;
+    view.RefreshItems();
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(press(25));
+    CHECK(view.SelectedKeys().Size() == 2 && view.IsSelected(2) && view.IsSelected(3));
+
+    // 항목이 줄어 셋째 행의 키 3이 빠지면 그 누름은 무시한다.
+    source.roots = 1;
+    view.RefreshItems();
+    REQUIRE(press(25));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(view.SelectedKeys().Size() == 2);
+
+    // 행 초점(키 3)이 있는 채로 키 2가 빠지면 아래 이동은 키 3의 새 번호(0)에서 키 4로 간다.
+    source.roots = 10;
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.ItemAtRow(1).key == 3);
+    REQUIRE(app.SetFocus(0, view.ChildRefAt(1)));
+    source.base = 2;
+    view.RefreshItems();
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(4));
+    app.SetRoot({});
+}
+
 // 행 묶기 콜백이 배치 중에 모델을 줄이고 다시 채우기를 요청해도 그 배치는 지금 항목 수 안에서
 // 끝나고, 다시 채우기는 배치 뒤로 미뤄져 다음 배치에 적용된다(Docs/Design/UiToolkit 26.10절).
 // 트리의 ExpandAll도 배치 중이면 다음 다시 채우기로 미룬다.
@@ -1099,6 +1148,458 @@ TEST(UiFramework_ListMeasuredRowsUseMeasuredHeightsAndKeepTheAnchorRow) {
     const auto* last = list.ChildAt(list.RowCount() - 1);
     CHECK(list.ItemAtRow(list.RowCount() - 1).key == source.roots);
     CHECK(last->GetGeometry().WindowBounds().Value().max.y == 100);
+    app.SetRoot({});
+}
+
+namespace {
+
+// 1/4 px 격자 위 높이(10–20)를 키마다 정하는 원본이다(위치 누적 트리 시험 — 격자 값이라 더하는
+// 순서가 달라도 합이 같다).
+class GridHeightSource final : public TableRowSource {
+public:
+    static float HeightOf(uint64 key) noexcept {
+        constexpr uint64 GridSteps = 41;
+        constexpr uint64 GridMultiplier = 37;
+        constexpr float GridUnit = 0.25f;
+        constexpr float GridBase = 10;
+        return GridBase + static_cast<float>((key * GridMultiplier) % GridSteps) * GridUnit;
+    }
+
+    // 키 key 행의 높이다(changedKey면 changedHeight).
+    float Height(uint64 key) const noexcept {
+        return key == changedKey ? changedHeight : HeightOf(key);
+    }
+
+    uint32 RootCount() const noexcept override {
+        return roots;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        // 지금 항목 수 밖을 읽으면 센다(배치 중 원본이 줄어든 시험 — 배열 원본이면 범위 밖 읽기).
+        if (index >= roots) {
+            ++outOfRange;
+        }
+
+        return base + index + 1;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto row = SharedPtr<SizedRow>::TryMake(allocator, allocator);
+        if (!row) {
+            return Result<SharedPtr<Element>>::Failure(row.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(Move(row.Value()));
+    }
+
+    Result<void> BindRow(Element& row, TableItem item) noexcept override {
+        auto& sized = StaticElementCast<SizedRow>(row);
+        sized.height = Height(item.key);
+        sized.InvalidateLayout();
+        onBind.ExecuteIfBound();
+        return Result<void>::Success();
+    }
+
+    // 행 묶기 안에서 부르는 시험 고리다(배치 중 원본 줄이기 — 26.10절).
+    Delegate<void()> onBind{};
+    uint64 base = 0;
+    uint64 changedKey = 0;
+    float changedHeight = 0;
+    uint32 roots = 200;
+    mutable uint32 outOfRange = 0;
+};
+
+// 할당 횟수를 세는 allocator다(목록 스크롤 할당 비교).
+class ListCountingAllocator final : public Allocator {
+public:
+    explicit ListCountingAllocator(Allocator& inner) noexcept : inner_(inner) {
+    }
+
+    Result<void*> Allocate(usize bytes, usize alignment, uint32 tag = 0) noexcept override {
+        auto allocated = inner_.Allocate(bytes, alignment, tag);
+        if (allocated && allocated.Value() != nullptr) {
+            ++allocations;
+        }
+
+        return allocated;
+    }
+
+    Result<void> Deallocate(void* address) noexcept override {
+        return inner_.Deallocate(address);
+    }
+
+    uint64 allocations = 0;
+
+private:
+    Allocator& inner_;
+};
+
+} // namespace
+
+// 잰 높이 목록의 위치 누적 트리(Docs/Design/UiToolkit 50.6절 UB3b): 모든 행을 잰 뒤 어느
+// 오프셋에서도 첫 행·그 자리·최대 오프셋이 단순 합과 같고, 스크롤은 트리를 다시 만들지 않는다.
+// 보이는 행의 높이가 바뀌면 트리만 고쳐 뒤 행 자리와 최대 오프셋이 그만큼 옮긴다.
+TEST(UiFramework_ListMeasuredTopsMatchPlainSums) {
+    constexpr float GridViewHeight = 100;
+    constexpr double GridScrollStep = 13.25;
+    constexpr float GridChangedHeight = 30;
+    SystemAllocator allocator;
+    GridHeightSource source;
+    Application app(allocator);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(view);
+    auto& list = *view.Value();
+    REQUIRE(list.SetRowHeight(10));
+    list.SetRowHeightMode(ListRowHeightMode::Measured);
+    app.SetRoot(view.Value());
+    const auto viewport = Geometry::Root({100, GridViewHeight}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+
+    // 끝까지 한 번 내려 모든 행을 잰다.
+    for (double offset = 0; offset <= list.MaxScrollOffset(); offset += GridScrollStep) {
+        REQUIRE(list.SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(viewport, 1));
+    }
+
+    REQUIRE(list.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    double total = 0;
+    for (uint32 i = 0; i < source.roots; ++i) {
+        total += GridHeightSource::HeightOf(i + 1);
+    }
+
+    CHECK(list.MaxScrollOffset() == total - GridViewHeight);
+    list.ResetStats();
+    for (double offset = 0; offset <= list.MaxScrollOffset(); offset += GridScrollStep) {
+        REQUIRE(list.SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(viewport, 1));
+        // 단순 합으로 첫 행(위가 오프셋 이하인 마지막 항목)과 그 위 y를 낸다.
+        uint32 first = 0;
+        double top = 0;
+        while (first + 1 < source.roots && top + GridHeightSource::HeightOf(first + 1) <= offset) {
+            top += GridHeightSource::HeightOf(first + 1);
+            ++first;
+        }
+
+        // 마지막 보이는 행은 위가 오프셋+화면 높이보다 작은 마지막 항목이다(끝은 strict).
+        uint32 last = first;
+        double lastTop = top;
+        while (last + 1 < source.roots &&
+               lastTop + GridHeightSource::HeightOf(last + 1) < offset + GridViewHeight) {
+            lastTop += GridHeightSource::HeightOf(last + 1);
+            ++last;
+        }
+
+        REQUIRE(list.RowCount() > 0);
+        CHECK(list.ItemAtRow(0).key == first + 1);
+        CHECK(list.ChildAt(0)->GetGeometry().WindowBounds().Value().min.y ==
+              static_cast<float>(top - offset));
+        CHECK(list.RowCount() == last - first + 1);
+    }
+
+    // 오프셋+화면 높이가 항목 GridEdgeIndex의 위에 꼭 닿으면 그 항목은 보이지 않는다.
+    constexpr uint32 GridEdgeIndex = 40;
+    double edgeTop = 0;
+    for (uint32 i = 0; i < GridEdgeIndex; ++i) {
+        edgeTop += GridHeightSource::HeightOf(i + 1);
+    }
+
+    REQUIRE(list.SetScrollOffset(edgeTop - GridViewHeight));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(list.RowCount() > 0);
+    CHECK(list.ItemAtRow(list.RowCount() - 1).key == GridEdgeIndex);
+    CHECK(list.Stats().topRebuilds == 0);
+
+    // 맨 위 행의 높이를 바꾸면 트리만 고친다: 다음 행이 그만큼 내려가고 최대 오프셋이 는다.
+    REQUIRE(list.SetScrollOffset(0));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    const double maxBefore = list.MaxScrollOffset();
+    auto& firstRow = StaticElementCast<SizedRow>(*list.ChildAt(0));
+    const float delta = GridChangedHeight - firstRow.height;
+    firstRow.height = GridChangedHeight;
+    firstRow.InvalidateLayout();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(list.ChildAt(1)->GetGeometry().WindowBounds().Value().min.y == GridChangedHeight);
+    CHECK(list.MaxScrollOffset() == maxBefore + delta);
+    CHECK(list.Stats().topRebuilds == 0);
+
+    // 항목 목록이 바뀌면(Refresh) 다시 만든다.
+    source.roots = 50;
+    list.Refresh();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(list.Stats().topRebuilds == 1);
+    app.SetRoot({});
+}
+
+// 잰 높이 목록을 한 줄씩 내릴 때 행 작업·할당이 항목 수와 무관하다(50.6절 UB3b — VirtualList
+// MeasuredList): 100·1만·100만에서 위치표 다시 만들기 0, 할당(잰 높이 표 성장 제외)이 같다.
+TEST(UiFramework_ListMeasuredScrollWorkIsIndependentOfItemCount) {
+    constexpr uint32 MeasuredScrollSteps = 20;
+    constexpr float MeasuredStepHeight = 10;
+    struct MeasuredRun {
+        ListViewStats stats;
+        uint64 allocations = 0;
+        bool ok = false;
+    };
+    const auto run = [](uint32 roots) noexcept {
+        SystemAllocator system;
+        ListCountingAllocator allocator(system);
+        GridHeightSource source;
+        source.roots = roots;
+        MeasuredRun result;
+        Application app(allocator);
+        auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+        if (!made || !made.Value()->SetRowHeight(MeasuredStepHeight)) {
+            return result;
+        }
+
+        ListView& view = *made.Value();
+        view.SetRowHeightMode(ListRowHeightMode::Measured);
+        app.SetRoot(made.Value());
+        const auto viewport = Geometry::Root({100, 60}, {});
+        bool ok = static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+        view.ResetStats();
+        const uint64 before = allocator.allocations;
+        for (uint32 step = 1; ok && step <= MeasuredScrollSteps; ++step) {
+            ok = view.SetScrollOffset(step * MeasuredStepHeight) &&
+                 app.UpdatePaintCache(viewport, 1);
+        }
+
+        result.allocations = allocator.allocations - before;
+        result.stats = view.Stats();
+        result.ok = ok;
+        app.SetRoot({});
+        return result;
+    };
+
+    const MeasuredRun small = run(100);
+    const MeasuredRun medium = run(10000);
+    const MeasuredRun large = run(1000000);
+    REQUIRE(small.ok && medium.ok && large.ok);
+    const MeasuredRun* const runs[] = {&small, &medium, &large};
+    for (const MeasuredRun* result : runs) {
+        CHECK(result->stats.topRebuilds == 0 && result->stats.refreshes == 0);
+        CHECK(result->stats.rowsCreated == small.stats.rowsCreated &&
+              result->stats.rowsReused == small.stats.rowsReused);
+        CHECK(result->allocations - result->stats.heightCacheGrowths ==
+              small.allocations - small.stats.heightCacheGrowths);
+    }
+
+    CHECK(small.stats.rowsReused > 0);
+}
+
+// 잰 높이 목록의 RefreshItems(Docs/Design/UiToolkit 50.6절 UB3a·UB3b): 앞 항목이 빠지고 보이는
+// 행 하나의 높이가 바뀌어도 위치 트리는 한 번만 다시 만들고, 보던 맨 위 행이 같은 자리에 남으며,
+// 남긴 행의 새 높이는 지금 번호로 트리에 고친다(뒤 행 자리가 단순 합과 같다).
+TEST(UiFramework_ListMeasuredRefreshItemsKeepsTheTopRowInPlace) {
+    constexpr float RefreshViewHeight = 100;
+    constexpr double RefreshScrollStep = 13.25;
+    constexpr double RefreshViewOffset = 150;
+    constexpr uint64 RefreshDropped = 3;
+    constexpr float RefreshChangedHeight = 30;
+    SystemAllocator allocator;
+    GridHeightSource source;
+    Application app(allocator);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(view);
+    auto& list = *view.Value();
+    REQUIRE(list.SetRowHeight(10));
+    list.SetRowHeightMode(ListRowHeightMode::Measured);
+    app.SetRoot(view.Value());
+    const auto viewport = Geometry::Root({100, RefreshViewHeight}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    for (double offset = 0; offset <= list.MaxScrollOffset(); offset += RefreshScrollStep) {
+        REQUIRE(list.SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(viewport, 1));
+    }
+
+    REQUIRE(list.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(list.SetScrollOffset(RefreshViewOffset));
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(list.RowCount() > 2);
+    const uint64 topKey = list.ItemAtRow(0).key;
+    const float topY = list.ChildAt(0)->GetGeometry().WindowBounds().Value().min.y;
+
+    // 키 1–3이 빠지고(남은 키 4–200은 모두 잰 것) 둘째 행의 높이가 바뀐다.
+    double dropped = 0;
+    for (uint64 key = 1; key <= RefreshDropped; ++key) {
+        dropped += GridHeightSource::HeightOf(key);
+    }
+
+    list.ResetStats();
+    source.base = RefreshDropped;
+    source.roots -= static_cast<uint32>(RefreshDropped);
+    source.changedKey = list.ItemAtRow(1).key;
+    source.changedHeight = RefreshChangedHeight;
+    list.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(list.RowCount() > 2);
+    CHECK(list.ItemAtRow(0).key == topKey);
+    CHECK(list.ChildAt(0)->GetGeometry().WindowBounds().Value().min.y == topY);
+    CHECK(list.ScrollOffset() == RefreshViewOffset - dropped);
+    CHECK(list.ChildAt(2)->GetGeometry().WindowBounds().Value().min.y ==
+          list.ChildAt(1)->GetGeometry().WindowBounds().Value().min.y + RefreshChangedHeight);
+    CHECK(list.Stats().topRebuilds == 1 && list.Stats().refreshes == 0);
+    CHECK(list.Stats().rowsKept > 0 && list.Stats().itemRefreshes == 1);
+
+    // 고친 트리가 단순 합과 같다(스크롤은 다시 만들지 않는다).
+    for (double offset = 0; offset <= list.MaxScrollOffset(); offset += RefreshScrollStep * 7) {
+        REQUIRE(list.SetScrollOffset(offset));
+        REQUIRE(app.UpdatePaintCache(viewport, 1));
+        uint32 first = 0;
+        double top = 0;
+        while (first + 1 < source.roots && top + source.Height(source.base + first + 1) <= offset) {
+            top += source.Height(source.base + first + 1);
+            ++first;
+        }
+
+        REQUIRE(list.RowCount() > 0);
+        CHECK(list.ItemAtRow(0).key == source.base + first + 1);
+        CHECK(list.ChildAt(0)->GetGeometry().WindowBounds().Value().min.y ==
+              static_cast<float>(top - offset));
+    }
+
+    CHECK(list.Stats().topRebuilds == 1);
+    app.SetRoot({});
+}
+
+// 잰 높이 목록이 요청 항목으로 스크롤하는 배치 중 행 묶기 콜백이 원본을 줄여도(26.10절) 배치는
+// 원본의 지금 항목 수 밖을 읽지 않고, 미룬 다시 채우기가 다음 배치에 적용된다(50.6절 UB3b —
+// 높이는 번호 대신 키로 찾는다).
+TEST(UiFramework_ListMeasuredRequestSurvivesSourceShrinkDuringArrange) {
+    constexpr uint32 ShrinkRequested = 150;
+    constexpr uint32 ShrinkRoots = 10;
+    SystemAllocator allocator;
+    GridHeightSource source;
+    Application app(allocator);
+    auto view = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(view);
+    auto& list = *view.Value();
+    REQUIRE(list.SetRowHeight(10));
+    list.SetRowHeightMode(ListRowHeightMode::Measured);
+    app.SetRoot(view.Value());
+    const auto viewport = Geometry::Root({100, 100}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(list.ScrollIndexIntoView(ShrinkRequested));
+    bool shrunk = false;
+    source.onBind = Delegate<void()>::CreateLambda([&]() noexcept {
+        if (!shrunk) {
+            shrunk = true;
+            source.roots = ShrinkRoots;
+            list.Refresh();
+        }
+    });
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(shrunk && list.IsRefreshPending());
+    CHECK(source.outOfRange == 0);
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(!list.IsRefreshPending() && list.RowCount() > 0);
+    CHECK(list.ItemAtRow(list.RowCount() - 1).key == ShrinkRoots);
+    CHECK(source.outOfRange == 0);
+    app.SetRoot({});
+}
+
+namespace {
+
+// 키 1 아래 자식 수가 바뀌는 트리 원본이다(뿌리 키 1부터, 자식 키 100부터 — TreeView RefreshItems
+// 시험). UpdateRow는 같은 키면 다시 묶지 않는다.
+class GrowingTreeSource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return roots;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        return index + 1;
+    }
+
+    uint32 ChildCount(uint64 key) const noexcept override {
+        return key == 1 ? children : 0u;
+    }
+
+    uint64 ChildKey(uint64, uint32 index) const noexcept override {
+        return index + 100u;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto row = SharedPtr<ListTestRow>::TryMake(allocator, allocator);
+        if (!row) {
+            return Result<SharedPtr<Element>>::Failure(row.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(Move(row.Value()));
+    }
+
+    Result<void> BindRow(Element&, TableItem) noexcept override {
+        ++bound;
+        return Result<void>::Success();
+    }
+
+    Result<void> UpdateRow(Element& row, TableItem previous, TableItem item) noexcept override {
+        return previous.key == item.key ? Result<void>::Success() : BindRow(row, item);
+    }
+
+    uint32 roots = 5;
+    uint32 children = 2;
+    uint32 bound = 0;
+};
+
+} // namespace
+
+// TreeView RefreshItems(Docs/Design/UiToolkit 50.6절 UB3a): 펼친 노드 아래 자식이 생기거나 빠져도
+// 붙은 행을 남기고 보던 맨 위 항목이 같은 자리에 남는다. 키로 쥔 범위 기준은 원본의 뿌리 번호가
+// 아니라 펼친 행 목록의 번호로 옮긴다(Shift 범위가 키 기준).
+TEST(UiFramework_TreeRefreshItemsKeepsRowsAndKeyedStateOfExpandedRows) {
+    constexpr float TreeRowHeight = 10;
+    constexpr uint32 TreeVisibleRows = 4;
+    SystemAllocator allocator;
+    GrowingTreeSource source;
+    Application app(allocator);
+    auto made = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    TreeView& tree = *made.Value();
+    REQUIRE(tree.SetRowHeight(TreeRowHeight));
+    tree.SetSelectionMode(ListSelectionMode::Multi);
+    app.SetRoot(made.Value());
+    const auto area = Geometry::Root({80, TreeRowHeight * TreeVisibleRows}, {});
+    const auto press = [&app](float y) noexcept {
+        return app.RoutePointer({PointerEventType::Down, {2, y}, 0}).IsOk() &&
+               app.RoutePointer({PointerEventType::Up, {2, y}, 0}).IsOk();
+    };
+
+    // 펼친 행은 1, 100, 101, 2, 3, 4, 5다. 셋 내려 키 2–5를 보이고 키 3을 고른다(범위 기준 키 3).
+    REQUIRE(tree.SetExpanded(1, true));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(tree.SetScrollOffset(TreeRowHeight * 3));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(tree.ItemAtRow(0).key == 2);
+    REQUIRE(press(15));
+    REQUIRE(tree.RangeAnchorKey() == Optional<uint64>(3));
+
+    // 키 1 아래에 자식 102가 생긴다: 키 2가 맨 위 자리에 남고(오프셋 40), 붙은 행 넷을 다시 묶지
+    // 않고 남긴다.
+    tree.ResetStats();
+    const uint32 bound = source.bound;
+    source.children = 3;
+    tree.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(tree.ItemAtRow(0).key == 2 && tree.ScrollOffset() == TreeRowHeight * 4);
+    CHECK(tree.Stats().rowsKept == TreeVisibleRows && tree.Stats().refreshes == 0);
+    CHECK(source.bound == bound);
+
+    // Shift로 키 5(넷째 행)를 누르면 기준 키 3의 펼친 행 번호(5)부터 고른다 — 키 3–5.
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(press(35));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(tree.SelectedKeys().Size() == 3 && tree.IsSelected(3) && tree.IsSelected(5));
+
+    // 자식이 하나로 줄면 키 2가 위 자리에 남고(오프셋 20) 선택·기준은 키로 남는다.
+    source.children = 1;
+    tree.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(tree.ItemAtRow(0).key == 2 && tree.ScrollOffset() == TreeRowHeight * 2);
+    CHECK(tree.SelectedKeys().Size() == 3 && tree.RangeAnchorKey() == Optional<uint64>(3));
     app.SetRoot({});
 }
 

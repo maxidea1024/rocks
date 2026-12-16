@@ -24,7 +24,8 @@ constexpr uint32 MeasuredArrangePasses = 3;
 ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       rowKinds_(allocator), spare_(allocator), spareKinds_(allocator), measured_(allocator),
-      tops_(allocator), keptIndices_(allocator), selected_(allocator), presses_(allocator) {
+      heightTree_(allocator), countTree_(allocator), keptIndices_(allocator), selected_(allocator),
+      presses_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -65,6 +66,7 @@ Result<void> ListView::SetRowHeight(float height) noexcept {
 void ListView::SetRowHeightMode(ListRowHeightMode mode) noexcept {
     if (heightMode_ != mode) {
         heightMode_ = mode;
+        treeDirty_ = true;
         InvalidateLayout();
     }
 }
@@ -81,6 +83,7 @@ float ListView::EstimatedRowHeight() const noexcept {
 void ListView::InvalidateRowHeights() noexcept {
     measured_.Clear();
     measuredSum_ = 0;
+    treeDirty_ = true;
     InvalidateLayout();
 }
 
@@ -229,20 +232,51 @@ void ListView::ReanchorIndices() noexcept {
     }
 }
 
+Optional<uint32> ListView::RowIndex(usize row) noexcept {
+    // 다시 채움이 걸려 있으면 붙은 행·first_가 옛 항목 목록 기준이다 — 키로 지금 번호를 찾는다
+    // (항목 목록에서 빠졌으면 빈 값).
+    if (!refresh_ && !refreshItems_) {
+        return first_ + static_cast<uint32>(row);
+    }
+
+    if (!PrepareItems()) {
+        return {};
+    }
+
+    return LocateItem(items_[row].key);
+}
+
 void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
     if (requestedIndex_) {
         return;
     }
 
     // 맨 위 행부터 남은 첫 항목을 찾아 그 줄이 옮긴 만큼 스크롤 위치를 옮긴다(넘침은 뒤에서
-    // 막는다).
+    // 막는다). 찾기는 옛 창 앞뒤로 붙은 행 수만큼 넓힌 범위에서 하고(보통 덧붙이기·앞 버림은 그
+    // 안이다), 없으면 마지막 붙은 행 하나만 키로 찾는다(LocateItem — 기본 원본은 항목 수 비례).
+    if (items_.IsEmpty()) {
+        return;
+    }
+
+    const auto shift = [this, columns](usize row, uint32 found) noexcept {
+        const uint32 before = (first_ + static_cast<uint32>(row)) / arrangedColumns_;
+        const uint32 after = found / columns;
+        offset_ += (static_cast<double>(after) - static_cast<double>(before)) * rowHeight_;
+    };
+    const auto rows = static_cast<uint32>(items_.Size());
+    const uint32 count = ItemCount();
+    const uint32 low = first_ > rows ? first_ - rows : 0;
+    const uint32 high = first_ < count && count - first_ > 2 * rows ? first_ + 2 * rows : count;
     for (usize row = 0; row < items_.Size(); ++row) {
-        if (const Optional<uint32> found = LocateItem(items_[row].key)) {
-            const uint32 before = (first_ + static_cast<uint32>(row)) / columns;
-            const uint32 after = *found / columns;
-            offset_ += (static_cast<double>(after) - static_cast<double>(before)) * rowHeight_;
+        if (const Optional<uint32> found = FindKeyFrom(items_[row].key, low, high)) {
+            shift(row, *found);
             return;
         }
+    }
+
+    const usize last = items_.Size() - 1;
+    if (const Optional<uint32> found = LocateItem(items_[last].key)) {
+        shift(last, *found);
     }
 }
 
@@ -390,6 +424,14 @@ Result<void> ListView::SelectAll() noexcept {
 }
 
 Result<void> ListView::SelectRange(uint32 first, uint32 last, SelectionCause cause) noexcept {
+    const uint32 count = ItemCount();
+    if (first >= count || last >= count) {
+        // 부르는 쪽이 낡은 번호를 넘겼다(계약 위반 — 조용히 줄이지 않는다).
+        Log::Error(LogList, "The list range {First}..{Last} is outside its {Count} items", first,
+                   last, count);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const uint32 begin = first < last ? first : last;
     const uint32 end = first < last ? last : first;
     Array<uint64> range(allocator_);
@@ -496,6 +538,7 @@ void ListView::Refresh() noexcept {
 
     presses_.Clear();
     ResetIndexState();
+    treeDirty_ = true;
     refresh_ = true;
     refreshItems_ = false;
     InvalidateLayout();
@@ -514,6 +557,8 @@ void ListView::RefreshItems() noexcept {
         refreshItems_ = true;
         reanchor_ = true;
     }
+
+    treeDirty_ = true;
 
     InvalidateLayout();
 }
@@ -1103,6 +1148,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
         return synced;
     }
 
+    arrangedColumns_ = columns;
     const float cellWidth = ColumnWidth(rowWidth, columns);
     for (usize i = 0; i < items_.Size(); ++i) {
         const auto index = first_ + static_cast<uint32>(i);
@@ -1232,26 +1278,88 @@ void ListView::AlignRequested(double top, double bottom, float viewHeight) noexc
     }
 }
 
-float ListView::MeasuredHeight(uint32 index, float estimate) const noexcept {
-    const float* height = measured_.Find(ItemAt(index).key);
+float ListView::MeasuredHeight(uint64 key, float estimate) const noexcept {
+    const float* height = measured_.Find(key);
     return height ? *height : estimate;
 }
 
 Result<void> ListView::RebuildTops(uint32 count) noexcept {
     ++stats_.topRebuilds;
-    if (auto sized = tops_.TryResize(static_cast<usize>(count) + 1); !sized) {
+    const usize size = static_cast<usize>(count) + 1;
+    if (auto sized = heightTree_.TryResize(size); !sized) {
         return sized;
     }
 
-    const float estimate = EstimatedRowHeight();
-    double y = 0;
-    for (uint32 i = 0; i < count; ++i) {
-        tops_[i] = y;
-        y += MeasuredHeight(i, estimate);
+    if (auto sized = countTree_.TryResize(size); !sized) {
+        return sized;
     }
 
-    tops_[count] = y;
+    // 칸마다 그 항목 값을 둔 뒤 부모 칸으로 더해 올린다(O(N) Fenwick 만들기).
+    heightTree_[0] = 0;
+    countTree_[0] = 0;
+    for (uint32 i = 0; i < count; ++i) {
+        const float* height = measured_.Find(ItemAt(i).key);
+        heightTree_[i + 1] = height ? *height : 0.0;
+        countTree_[i + 1] = height ? 1u : 0u;
+    }
+
+    for (usize i = 1; i < size; ++i) {
+        const usize parent = i + (i & (~i + 1));
+        if (parent < size) {
+            heightTree_[parent] += heightTree_[i];
+            countTree_[parent] += countTree_[i];
+        }
+    }
+
+    treeCount_ = count;
+    treeDirty_ = false;
     return Result<void>::Success();
+}
+
+void ListView::UpdateTop(uint32 index, double heightDelta, bool newlyMeasured) noexcept {
+    for (usize i = static_cast<usize>(index) + 1; i <= treeCount_; i += i & (~i + 1)) {
+        heightTree_[i] += heightDelta;
+        countTree_[i] += newlyMeasured ? 1u : 0u;
+    }
+}
+
+double ListView::TopOf(uint32 index, float estimate) const noexcept {
+    double height = 0;
+    uint32 measuredCount = 0;
+    for (usize i = index; i > 0; i -= i & (~i + 1)) {
+        height += heightTree_[i];
+        measuredCount += countTree_[i];
+    }
+
+    return height + static_cast<double>(estimate) * static_cast<double>(index - measuredCount);
+}
+
+uint32 ListView::CountWithinTop(double limit, float estimate, bool strict) const noexcept {
+    // 큰 칸부터 내려가며 더해도 한계를 넘지 않는 칸을 받는다(칸 높이 = 잰 합 + 추정 × 안 잰 수 —
+    // 높이가 모두 0보다 커 합이 단조 증가한다).
+    usize step = 1;
+    while (step * 2 <= treeCount_) {
+        step *= 2;
+    }
+
+    usize position = 0;
+    double sum = 0;
+    for (; step > 0; step /= 2) {
+        const usize next = position + step;
+        if (next > treeCount_) {
+            continue;
+        }
+
+        const double candidate =
+            sum + heightTree_[next] +
+            static_cast<double>(estimate) * static_cast<double>(step - countTree_[next]);
+        if (strict ? candidate < limit : candidate <= limit) {
+            position = next;
+            sum = candidate;
+        }
+    }
+
+    return static_cast<uint32>(position);
 }
 
 Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept {
@@ -1259,47 +1367,49 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
     const float rowWidth = math::Max(0.0f, geometry.size.x - reservedWidth_);
     const bool visible = rowWidth > 0 && viewHeight > 0;
     const float scale = MeasuredLayoutScale() > 0 ? MeasuredLayoutScale() : 1.0f;
-    // 잰 높이가 추정과 다르면 위치가 바뀌어 보이는 행이 달라진다 — 몇 번만 다시 맞춘다(행 높이가
-    // 행 폭에만 달렸으므로 보통 한 번이면 멈춘다).
-    Optional<uint32> anchor;
-    double anchorDelta = 0;
-    if (anchorKey_ && !requestedIndex_) {
-        for (uint32 i = 0; i < count; ++i) {
-            if (ItemAt(i).key == *anchorKey_) {
-                anchor = i;
-                anchorDelta = anchorDelta_;
-                break;
-            }
-        }
-    }
-
-    for (uint32 pass = 0; pass < MeasuredArrangePasses; ++pass) {
+    // 항목 목록이 바뀌었을 때만 트리를 다시 만든다(O(N)). 스크롤·새로 잰 높이는 트리를 고친다.
+    if (treeDirty_ || treeCount_ != count) {
         if (auto built = RebuildTops(count); !built) {
             return built;
         }
+    }
 
-        if (requestedIndex_ && *requestedIndex_ < count && viewHeight > 0) {
-            AlignRequested(tops_[*requestedIndex_], tops_[*requestedIndex_ + 1], viewHeight);
+    // 잰 높이가 추정과 다르면 위치가 바뀌어 보이는 행이 달라진다 — 몇 번만 다시 맞춘다(행 높이가
+    // 행 폭에만 달렸으므로 보통 한 번이면 멈춘다). 앞 기준 항목은 지난 번호의 키가 같으면 그대로
+    // 쓰고, 아니면(항목 목록이 바뀜) 키로 찾는다.
+    Optional<uint32> anchor;
+    double anchorDelta = 0;
+    if (anchorKey_ && !requestedIndex_) {
+        anchor = anchorIndex_ < count && ItemAt(anchorIndex_).key == *anchorKey_
+                     ? Optional<uint32>(anchorIndex_)
+                     : LocateItem(*anchorKey_);
+        anchorDelta = anchorDelta_;
+    }
+
+    for (uint32 pass = 0; pass < MeasuredArrangePasses; ++pass) {
+        const float estimate = EstimatedRowHeight();
+        if (requestedIndex_ && requestedKey_ && *requestedIndex_ < count && viewHeight > 0) {
+            const double top = TopOf(*requestedIndex_, estimate);
+            AlignRequested(top, top + MeasuredHeight(*requestedKey_, estimate), viewHeight);
         } else if (anchor && *anchor < count) {
             // 앞 행의 높이가 바뀌어도 보던 행이 화면에서 움직이지 않게 한다.
-            offset_ = tops_[*anchor] + anchorDelta;
+            offset_ = TopOf(*anchor, estimate) + anchorDelta;
         }
 
-        maxOffset_ = math::Max(0.0, tops_[count] - viewHeight);
+        maxOffset_ = math::Max(0.0, TopOf(count, estimate) - viewHeight);
         offset_ = math::Clamp(offset_, 0.0, maxOffset_);
         uint32 start = 0;
-        while (start + 1 < count && tops_[start + 1] <= offset_) {
-            ++start;
-        }
-
-        uint32 end = start;
-        while (visible && end < count && tops_[end] < offset_ + viewHeight) {
-            ++end;
+        uint32 end = 0;
+        if (count > 0) {
+            const uint32 above = CountWithinTop(offset_, estimate, false);
+            start = above < count ? above : count - 1;
+            const uint32 before = CountWithinTop(offset_ + viewHeight, estimate, true);
+            end = !visible ? start : (before < count ? before + 1 : count);
         }
 
         if (!anchor && count > 0) {
             anchor = start;
-            anchorDelta = offset_ - tops_[start];
+            anchorDelta = offset_ - TopOf(start, estimate);
         }
 
         if (auto synced = SyncRows(start, end); !synced) {
@@ -1315,18 +1425,25 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
 
             const float height = math::Max(rowHeight_, row->MeasureForWidth(rowWidth).y);
             const uint64 key = items_[i].key;
-            if (const float* known = measured_.Find(key); known && *known == height) {
+            const float* known = measured_.Find(key);
+            if (known && *known == height) {
                 continue;
-            } else if (known) {
-                measuredSum_ -= *known;
             }
 
+            const double previous = known ? *known : 0.0;
+            const bool newlyMeasured = known == nullptr;
+            const usize capacity = measured_.Capacity();
             auto stored = measured_.InsertOrAssign(key, height);
             if (!stored) {
                 return Result<void>::Failure(stored.Error());
             }
 
-            measuredSum_ += height;
+            if (measured_.Capacity() != capacity) {
+                ++stats_.heightCacheGrowths;
+            }
+
+            measuredSum_ += height - previous;
+            UpdateTop(first_ + static_cast<uint32>(i), height - previous, newlyMeasured);
             changed = true;
         }
 
@@ -1335,24 +1452,23 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
         }
     }
 
-    if (auto built = RebuildTops(count); !built) {
-        return built;
-    }
-
+    const float estimate = EstimatedRowHeight();
+    double y = first_ < count ? TopOf(first_, estimate) : 0.0;
     if (!items_.IsEmpty() && first_ < count) {
         anchorKey_ = items_[0].key;
-        anchorDelta_ = offset_ - tops_[first_];
+        anchorIndex_ = first_;
+        anchorDelta_ = offset_ - y;
     }
 
-    const float estimate = EstimatedRowHeight();
     for (usize i = 0; i < items_.Size(); ++i) {
-        const uint32 index = first_ + static_cast<uint32>(i);
-        const float y = static_cast<float>(tops_[index] - offset_);
+        const float height = MeasuredHeight(items_[i].key, estimate);
         auto placed = ChildAt(i)->ArrangeIfNeeded(GetGeometry().MakeChild(
-            {rowWidth, MeasuredHeight(index, estimate)}, {1, 0, 0, 1, 0, y}, {}, {}));
+            {rowWidth, height}, {1, 0, 0, 1, 0, static_cast<float>(y - offset_)}, {}, {}));
         if (!placed) {
             return placed;
         }
+
+        y += height;
     }
 
     return Result<void>::Success();
@@ -1422,8 +1538,9 @@ void ListView::OnPointerReleaseInPath(const PointerEvent& event) noexcept {
                 if (items_[row].key == press.key &&
                     ChildAt(row)->GetGeometry().Contains(event.position)) {
                     if (event.source == PointerSource::Touch) {
-                        SelectFromPointer(first_ + static_cast<uint32>(row), press.key,
-                                          event.userId);
+                        if (const Optional<uint32> index = RowIndex(row)) {
+                            SelectFromPointer(*index, press.key, event.userId);
+                        }
                     }
 
                     itemClicked_.ExecuteIfBound(press.key);
@@ -1518,7 +1635,8 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
     ReanchorIndices();
     const uint32 columns = Columns(RowAreaWidth());
     const Optional<uint32> keyboard = KeyboardAnchor(user);
-    int64 index = keyboard ? static_cast<int64>(*keyboard) : static_cast<int64>(first_);
+    const Optional<uint32> top = items_.IsEmpty() ? Optional<uint32>{} : RowIndex(0);
+    int64 index = keyboard ? static_cast<int64>(*keyboard) : static_cast<int64>(top.ValueOr(0));
     const bool hasAnchor = keyboard.HasValue();
     const bool multi = selectionMode_ == ListSelectionMode::Multi;
     if (multi && pressed == input::Key::A && IsControlDown(user)) {
@@ -1661,7 +1779,13 @@ bool ListView::PressRow(const PointerEvent& event) noexcept {
             continue;
         }
 
-        const uint32 index = first_ + static_cast<uint32>(i);
+        // 항목 목록에서 빠진 행(배치 전 다시 채움)의 누름은 무시한다.
+        const Optional<uint32> located = RowIndex(i);
+        if (!located) {
+            return false;
+        }
+
+        const uint32 index = *located;
         const uint64 key = items_[i].key;
         SetNavigationIndex(index, key);
         if (itemClicked_ || event.source == PointerSource::Touch) {
@@ -1714,7 +1838,7 @@ Optional<uint32> ListView::KeyboardAnchor(uint32 user) noexcept {
         if (auto focus = app ? app->GetFocus(user) : SharedPtr<Element>{}) {
             for (usize i = 0; i < items_.Size(); ++i) {
                 if (focus->IsWithin(*ChildAt(i))) {
-                    return first_ + static_cast<uint32>(i);
+                    return RowIndex(i);
                 }
             }
         }

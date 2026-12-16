@@ -205,6 +205,9 @@ public:
     // SelectorItem): 요청 항목·키보드 자리·범위 기준은 그 키의 새 번호로 옮기고(빠진 키면 지운다),
     // 누르고 있는 행 기록은 남은 행의 것을 둔다. 고정 높이 목록은 보던 맨 위 남은 항목이 같은
     // 자리에 오게 스크롤 위치를 옮긴다(요청 항목이 없을 때 — 앞 항목이 빠져도 글이 밀리지 않는다).
+    // 키로 다시 찾는 일은 LocateItem이다(기본 원본은 항목 수 비례 — 큰 원본은
+    // TableRowSource::FindRootIndex를 재정의한다). 다음 배치 전에 온 입력도 붙은 행의 키로 번호를
+    // 낸다.
     // 배치 중이면 배치 뒤로 미룬다(Refresh가 함께 걸리면 Refresh가 이긴다).
     //
     // 사용 예(로그 끝에 줄을 덧붙임):
@@ -288,6 +291,9 @@ private:
     // 고정 높이 배치에서 RefreshItems 전 맨 위에 보이던 남은 항목이 같은 자리에 오게 offset_을
     // 옮긴다(요청 항목이 있으면 하지 않는다).
     void KeepTopItemInPlace(uint32 columns) noexcept;
+    // 붙은 행 row의 지금 항목 번호다. 다시 채움이 걸려 있으면(배치 전 — 붙은 행이 옛 항목 목록
+    // 기준) 키로 찾고, 빠졌으면 빈 값이다.
+    Optional<uint32> RowIndex(usize row) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     // 막대 위치(전체를 1로 둔 비율)로 스크롤한다(막대 끌기).
     void ScrollToFraction(float fraction) noexcept;
@@ -309,10 +315,17 @@ private:
     void AlignRequested(double top, double bottom, float viewHeight) noexcept;
     // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
     Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
-    // Measured에서 항목 index의 높이(잰 값 또는 추정)다.
-    float MeasuredHeight(uint32 index, float estimate) const noexcept;
-    // tops_를 다시 계산한다(tops_[i]는 항목 i의 위 y, 마지막은 전체 높이).
+    // Measured에서 키 key 항목의 높이(잰 값 또는 추정)다. 번호 대신 키로 찾아 배치 중 원본이 줄어도
+    // 원본을 읽지 않는다.
+    float MeasuredHeight(uint64 key, float estimate) const noexcept;
+    // 위치 누적 트리 둘을 항목 count개로 다시 만든다(O(N) — 잰 높이 표에서 항목마다 찾는다).
     Result<void> RebuildTops(uint32 count) noexcept;
+    // 항목 index의 잰 높이가 heightDelta만큼 바뀌었다(newlyMeasured면 처음 잰 것 — 잰 수도 늘린다).
+    void UpdateTop(uint32 index, double heightDelta, bool newlyMeasured) noexcept;
+    // 항목 index의 위 y다(앞 항목 높이 합 — 잰 높이 합 + 추정 × 안 잰 수, O(log N)).
+    double TopOf(uint32 index, float estimate) const noexcept;
+    // 앞 p개의 높이 합이 limit 이하(strict면 미만)인 가장 큰 p다(0..항목 수 — 트리 내림 O(log N)).
+    uint32 CountWithinTop(double limit, float estimate, bool strict) const noexcept;
     // 붙은 행과 같은 종류의 반납 행을 찾는다(없으면 spare_.Size()).
     usize FindSpare(uint32 kind) const noexcept;
     void RecycleRow(usize row) noexcept;
@@ -326,12 +339,23 @@ private:
     // Measured: 항목 키별 잰 높이와 그 합·수(추정 높이), 항목 위치 누적이다.
     HashMap<uint64, float> measured_;
     double measuredSum_ = 0;
-    Array<double> tops_;
+    // Measured: 항목 번호 위 누적(Fenwick) 트리 둘이다(1부터 — 칸 i는 항목 i−lowbit(i)..i−1을
+    // 덮는다). 잰 높이 합 M과 잰 항목 수 C로 항목 i의 위 y = M(i) + 추정 × (i − C(i))다(추정이
+    // 바뀌어도 트리는 그대로 — 50.6절 UB3b).
+    Array<double> heightTree_;
+    Array<uint32> countTree_;
+    uint32 treeCount_ = 0;
+    // 트리를 다시 만들어야 한다(Refresh·RefreshItems·높이 모드·잰 높이 지움·행 높이).
+    bool treeDirty_ = true;
     // Measured: 지난 배치에서 맨 위에 보이던 항목과 그 행 위에서 화면 위까지의 거리다. 높이가 바뀐
     // 다음 배치에서 이 항목이 같은 자리에 오게 한다(SetScrollOffset·스크롤 요청이 지운다).
     Optional<uint64> anchorKey_;
+    // anchorKey_ 항목의 지난 번호다(그 번호의 키가 같으면 찾지 않는다).
+    uint32 anchorIndex_ = 0;
     double anchorDelta_ = 0;
     uint32 first_ = 0;
+    // 지난 고정 높이 배치의 한 줄 항목 수다(KeepTopItemInPlace가 옛 줄을 낸다).
+    uint32 arrangedColumns_ = 1;
     float rowHeight_ = 24;
     // 목록 스크롤 막대다(38장). 안쪽 막대는 늘 행 뒤 마지막 자식이다(행 번호와 섞이지 않는다).
     SharedPtr<ScrollBar> bar_;

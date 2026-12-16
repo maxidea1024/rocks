@@ -6,6 +6,7 @@
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelLoader.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -14,6 +15,8 @@
 #include <Task/WorkerScheduler.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceMark.h>
+
+#include "LevelLoaderComponentData.h"
 
 // 쿠킹 레벨 런타임 로더다(Docs/Design/LevelPackage 3.3절 LP5b).
 namespace rocks {
@@ -105,12 +108,125 @@ void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
     static_cast<ReadMark*>(context)->Complete(result.error);
 }
 
+// 쿠킹 componentData 행 하나의 읽기 칸이다(07-ComponentData.ko.md 7.6절 — 본문 읽기와 같은 규칙:
+// sidecar면 buffer에 읽고, 패키지 안이면 Package bulk span을 빌린다). bytes는 푼 byte다.
+struct LevelLoaderRow {
+    explicit LevelLoaderRow(Allocator& allocator) noexcept : buffer(allocator), decoded(allocator) {
+    }
+
+    StreamedBulk streamed;
+    BulkReadHandle read;
+    ReadMark mark;
+    Array<uint8> buffer;
+    Span<const uint8> stored{};
+    Array<uint8> decoded;
+    Span<const uint8> bytes{};
+};
+
+// 행 읽기가 하나라도 걸려 있는지다.
+bool RowsReading(Span<const UniquePtr<LevelLoaderRow>> rows) noexcept {
+    for (const UniquePtr<LevelLoaderRow>& row : rows) {
+        if (row->read.IsValid() && !row->mark.IsDone()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 걸린 행 읽기를 모두 취소한다(완료 callback은 여전히 온다).
+void CancelRowReads(Span<UniquePtr<LevelLoaderRow>> rows) noexcept {
+    for (UniquePtr<LevelLoaderRow>& row : rows) {
+        if (row->read.IsValid() && !row->mark.IsDone()) {
+            row->read.Cancel();
+        }
+    }
+}
+
+// 행 데이터를 out에 깊게 복사한다. 오류: 할당 실패.
+Result<void> CopyLoadedRows(Span<const LevelComponentData> rows,
+                            Array<LevelComponentData>& out) noexcept {
+    Allocator& allocator = out.GetAllocator();
+    if (auto reserved = out.TryReserve(rows.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const LevelComponentData& row : rows) {
+        LevelComponentData copy(allocator);
+        copy.entity = row.entity;
+        copy.type = row.type;
+        copy.data = row.data;
+        copy.codec = row.codec;
+        copy.rawBytes = row.rawBytes;
+        copy.hash = row.hash;
+        if (auto assigned = copy.subPath.TryAssign(row.subPath.View()); !assigned) {
+            return assigned;
+        }
+
+        (void)out.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+
+// 읽은 행 byte를 푼다(검증 자리 — worker 또는 inline). Zstd 행은 푼 뒤 읽기 buffer를 놓는다.
+// 실패하면 행 색인과 Error 로그 뒤 그 오류다.
+ErrorCode DecodeLoadedRows(AssetId asset, Span<const LevelComponentData> rows,
+                           Span<UniquePtr<LevelLoaderRow>> reads) noexcept {
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const LevelComponentData& row = rows[index];
+        LevelLoaderRow& read = *reads[index];
+        auto bytes = DecodeWorldBodyBytes(row.codec, row.rawBytes, MaxLevelBodyBytes, read.stored,
+                                          read.decoded);
+        if (!bytes) {
+            Log::Error(LogLevelLoader,
+                       "Level {Level} cooked component data at entity {High}:{Low} path '{Path}' "
+                       "(row {Row}) could not be decoded ({Error})",
+                       asset.value, row.entity.high, row.entity.low, row.subPath.View(), index,
+                       ErrorCodeName(bytes.Error()));
+            return bytes.Error();
+        }
+
+        read.bytes = bytes.Value();
+        if (row.codec != WorldBodyCodec::None) {
+            // 압축 byte는 더 쓰지 않는다 — 용량째 놓는다(최고 메모리 7.6절).
+            read.stored = {};
+            read.buffer.Reset();
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+// 편입 전 콜백의 문맥이다(LevelBodyLoaded user).
+struct LoadedRowsApply {
+    LoadedRowsApply(Allocator& applyAllocator, World& applyWorld) noexcept
+        : allocator(applyAllocator), world(applyWorld) {
+    }
+
+    Allocator& allocator;
+    World& world;
+    AssetId asset{};
+    Span<const LevelComponentData> rows;
+    Span<const Span<const uint8>> bytes;
+    uint32 skippedNodes = 0;
+    uint32 skippedRows = 0;
+};
+
+Result<void> ApplyLoadedRows(void* user, ObjectHandle level) noexcept {
+    LoadedRowsApply& apply = *static_cast<LoadedRowsApply*>(user);
+    return level_detail::ApplyLoadedLevelComponentData(apply.allocator, apply.world, level,
+                                                       apply.asset, apply.rows, apply.bytes,
+                                                       apply.skippedNodes, apply.skippedRows);
+}
+
 } // namespace
 
 struct LevelLoader::Request {
     explicit Request(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
-          decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator) {
+          decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator),
+          componentRows(allocator), rowReads(allocator) {
     }
 
     enum class State : uint8 {
@@ -165,6 +281,12 @@ struct LevelLoader::Request {
     Span<const uint8> navigationStored{};
     Array<uint8> navigationDecoded;
     Span<const uint8> navigationBytes{};
+    // 쿠킹 componentData 행(07-ComponentData.ko.md 7.6절)과 행마다 읽기 칸이다(같은 순서 — 편입 뒤
+    // 놓는다). Validating 동안 worker가 칸의 buffer·stored·decoded·bytes를 쓰므로 Game 쪽은 검증이
+    // 끝나기 전에 그 칸을 건드리지 않는다(Quiet·Cancel·Deinitialize는 read·mark만 본다 —
+    // FinishAdopt· 거두기는 검증 끝 뒤).
+    Array<LevelComponentData> componentRows;
+    Array<UniquePtr<LevelLoaderRow>> rowReads;
     UniquePtr<WorldBodyStage> stage;
     WorkerTaskHandle validation;
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
@@ -265,6 +387,13 @@ void LevelLoader::Deinitialize(World& world) noexcept {
         if (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) {
             request.navigationRead.Cancel();
             request.navigationMark.WaitDone();
+        }
+
+        for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
+            if (row->read.IsValid() && !row->mark.IsDone()) {
+                row->read.Cancel();
+                row->mark.WaitDone();
+            }
         }
 
         if (request.validation.IsValid()) {
@@ -431,6 +560,8 @@ void LevelLoader::Cancel(uint64 serial) noexcept {
         if (request->navigationRead.IsValid()) {
             request->navigationRead.Cancel();
         }
+
+        CancelRowReads(request->rowReads.View());
     }
 }
 
@@ -462,7 +593,8 @@ LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
 
 bool LevelLoader::Quiet(const Request& request) noexcept {
     const bool reading = (request.read.IsValid() && !request.readMark.IsDone()) ||
-                         (request.navigationRead.IsValid() && !request.navigationMark.IsDone());
+                         (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) ||
+                         RowsReading(request.rowReads.View());
     const bool validating = request.validation.IsValid() && !ValidationEnded(request).ended;
     return !reading && !validating;
 }
@@ -496,10 +628,16 @@ bool LevelLoader::Step(Request& request) noexcept {
 
             break;
         case Request::State::Reading:
-            // 본문(sidecar면)과 navigation 데이터 읽기를 함께 기다린다.
+            // 본문(sidecar면)·navigation 데이터·componentData 행 읽기를 함께 기다린다.
             if ((request.read.IsValid() && !request.readMark.IsDone()) ||
-                (request.navigationRead.IsValid() && !request.navigationMark.IsDone())) {
+                (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) ||
+                RowsReading(request.rowReads.View())) {
                 return false;
+            }
+
+            if (ErrorCode rowError = FinishRowReads(request); rowError != ErrorCode::None) {
+                Fail(request, rowError);
+                break;
             }
 
             if (request.navigationRead.IsValid()) {
@@ -586,6 +724,12 @@ void LevelLoader::StartRead(Request& request) noexcept {
             return;
         }
 
+        if (auto copied = CopyLoadedRows(level.componentData.View(), request.componentRows);
+            !copied) {
+            error = copied.Error();
+            return;
+        }
+
         // 의존 목록(02 2.4절): Soft 값과 Hard 대상의 패키지 AssetId다.
         Array<AssetId>& known = request.softCounter.known;
         for (const SoftObjectRef<>& soft : level.softReferences) {
@@ -629,7 +773,19 @@ void LevelLoader::StartRead(Request& request) noexcept {
         return;
     }
 
+    // 쿠킹 componentData 표 검사(07-ComponentData.ko.md 7.6절 — 키 순·중복·상한, 위반은 Error 로그
+    // 뒤 CorruptData).
+    if (auto checked = CheckLevelComponentDataTable(request.componentRows.View(), request.asset);
+        !checked) {
+        Fail(request, checked.Error());
+        return;
+    }
+
     StartNavigationRead(request, package);
+    if (ErrorCode rowError = StartRowReads(request, package); rowError != ErrorCode::None) {
+        Fail(request, rowError);
+        return;
+    }
 
     // sidecar 본문: 한 번 읽는다(worker callback은 표지만 세운다).
     auto streamed = manager_->OpenStreamedBulk(request.lease, request.body);
@@ -697,12 +853,129 @@ void LevelLoader::StartRead(Request& request) noexcept {
         return;
     }
 
-    if (request.navigationRead.IsValid()) {
+    if (request.navigationRead.IsValid() || RowsReading(request.rowReads.View())) {
         request.state = Request::State::Reading;
         return;
     }
 
     StartBody(request);
+}
+
+ErrorCode LevelLoader::StartRowReads(Request& request, ObjectHandle package) noexcept {
+    if (auto reserved = request.rowReads.TryReserve(request.componentRows.Size()); !reserved) {
+        return reserved.Error();
+    }
+
+    for (usize index = 0; index < request.componentRows.Size(); ++index) {
+        const LevelComponentData& row = request.componentRows[index];
+        auto made = UniquePtr<LevelLoaderRow>::TryMake(allocator_, allocator_);
+        if (!made) {
+            return made.Error();
+        }
+
+        (void)request.rowReads.TryPushBack(Move(made.Value()));
+        LevelLoaderRow& read = *request.rowReads[index];
+        if (row.data.IsEmpty()) {
+            continue;
+        }
+
+        auto streamed = manager_->OpenStreamedBulk(request.lease, row.data);
+        if (streamed) {
+            read.streamed = Move(streamed.Value());
+            if (auto sized = read.buffer.TryResize(static_cast<usize>(read.streamed.Bytes()));
+                !sized) {
+                return sized.Error();
+            }
+
+            auto started =
+                read.streamed.Read(0, Span<uint8>(read.buffer.Data(), read.buffer.Size()),
+                                   BulkReadPriority::Normal, &OnBodyRead, &read.mark);
+            if (!started) {
+                Log::Error(LogLevelLoader,
+                           "Level {Level} cooked component data (row {Row}) could not start "
+                           "reading ({Error})",
+                           request.asset.value, index, ErrorCodeName(started.Error()));
+                return started.Error();
+            }
+
+            read.read = Move(started.Value());
+            continue;
+        }
+
+        if (streamed.Error() != ErrorCode::Unsupported) {
+            Log::Error(LogLevelLoader,
+                       "Level {Level} cooked component data (row {Row}) could not be opened "
+                       "({Error})",
+                       request.asset.value, index, ErrorCodeName(streamed.Error()));
+            return streamed.Error();
+        }
+
+        // 패키지 안 행(서버 프로필 — 본문과 같다: lease가 쥐는 동안 span이 바뀌지 않는다).
+        ErrorCode error = ErrorCode::None;
+        auto opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
+            ObjectRegistry& registry = manager_->Registry();
+            auto owner = registry.Resolve<Package>(registry.OwnerAccess(), package);
+            if (!owner) {
+                error = owner.Error();
+                return;
+            }
+
+            auto value = owner.Value().Get();
+            if (!value) {
+                error = value.Error();
+                return;
+            }
+
+            auto bytes = value.Value()->BulkBytes(row.data);
+            if (!bytes) {
+                error = bytes.Error();
+                return;
+            }
+
+            read.stored = bytes.Value();
+        });
+        if (!opened || error != ErrorCode::None) {
+            const ErrorCode failed = opened ? error : opened.Error();
+            if (failed == ErrorCode::Unsupported) {
+                Log::Error(LogLevelLoader,
+                           "Level {Level} cooked component data (row {Row}) is a streamed bulk but "
+                           "the asset manager has no range IO to read it",
+                           request.asset.value, index);
+            } else {
+                Log::Error(LogLevelLoader,
+                           "Level {Level} cooked component data (row {Row}) could not be read "
+                           "({Error})",
+                           request.asset.value, index, ErrorCodeName(failed));
+            }
+
+            return failed;
+        }
+    }
+
+    return ErrorCode::None;
+}
+
+ErrorCode LevelLoader::FinishRowReads(Request& request) noexcept {
+    for (usize index = 0; index < request.rowReads.Size(); ++index) {
+        LevelLoaderRow& read = *request.rowReads[index];
+        if (!read.read.IsValid()) {
+            continue;
+        }
+
+        if (read.mark.error != ErrorCode::None) {
+            const LevelComponentData& row = request.componentRows[index];
+            Log::Error(LogLevelLoader,
+                       "Level {Level} cooked component data at entity {High}:{Low} path '{Path}' "
+                       "(row {Row}) could not be read ({Error})",
+                       request.asset.value, row.entity.high, row.entity.low, row.subPath.View(),
+                       index, ErrorCodeName(read.mark.error));
+            return read.mark.error;
+        }
+
+        read.stored = read.buffer.View();
+    }
+
+    return ErrorCode::None;
 }
 
 void LevelLoader::StartNavigationRead(Request& request, ObjectHandle package) noexcept {
@@ -825,6 +1098,11 @@ void LevelLoader::StartBody(Request& request) noexcept {
                 ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
                 if (auto valid = ValidateWorldBody(*target->stage); !valid) {
                     context.Fail(valid.Error());
+                } else if (ErrorCode decoded =
+                               DecodeLoadedRows(target->asset, target->componentRows.View(),
+                                                target->rowReads.View());
+                           decoded != ErrorCode::None) {
+                    context.Fail(decoded);
                 }
             });
         if (!body) {
@@ -845,7 +1123,9 @@ void LevelLoader::StartBody(Request& request) noexcept {
     ROCKS_TRACE_CPU_SCOPE("LevelLoad.Validate");
     auto valid = ValidateWorldBody(*request.stage);
     request.validated = true;
-    request.validateError = valid ? ErrorCode::None : valid.Error();
+    request.validateError = !valid ? valid.Error()
+                                   : DecodeLoadedRows(request.asset, request.componentRows.View(),
+                                                      request.rowReads.View());
 }
 
 LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& request) noexcept {
@@ -894,8 +1174,34 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;
     checks.level = request.asset;
-    auto adopted = AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks);
+    // 쿠킹 componentData 행은 편입 전(등록 전)에 노드 hook에 넘긴다(07-ComponentData.ko.md 7.6절).
+    Array<Span<const uint8>> rowBytes(allocator_);
+    if (auto reserved = rowBytes.TryReserve(request.rowReads.Size()); !reserved) {
+        request.stage.Reset();
+        Fail(request, reserved.Error());
+        return;
+    }
+
+    for (const UniquePtr<LevelLoaderRow>& row : request.rowReads) {
+        (void)rowBytes.TryPushBack(row->bytes);
+    }
+
+    LoadedRowsApply apply(allocator_, *world_);
+    apply.asset = request.asset;
+    apply.rows = request.componentRows.View();
+    apply.bytes = rowBytes.View();
+    apply.skippedNodes = skipped;
+    LevelBodyLoaded beforeAdopt;
+    if (!request.componentRows.IsEmpty()) {
+        beforeAdopt.function = &ApplyLoadedRows;
+        beforeAdopt.user = &apply;
+    }
+
+    auto adopted =
+        AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks, beforeAdopt);
     request.stage.Reset();
+    request.rowReads.Clear();
+    request.componentRows.Clear();
     request.buffer.Clear();
     request.decoded.Clear();
     request.stored = {};
@@ -916,6 +1222,8 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.failedPlacements_ = adopted.Value().failedPlacements;
     loaded.orphanedReferences_ = adopted.Value().orphanedReferences;
     loaded.skippedObjects_ = skipped;
+    loaded.skippedComponentData_ = apply.skippedRows;
+    stats_.skippedComponentData += apply.skippedRows;
     stats_.failedPlacements += adopted.Value().failedPlacements;
     stats_.orphanedReferences += adopted.Value().orphanedReferences;
     stats_.skippedObjects += skipped;
@@ -936,6 +1244,16 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
 }
 
 void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
+    // 걸린 읽기는 더 필요 없다(취소해도 완료 callback은 온다 — Quiet가 그 뒤 거둔다).
+    if (request.read.IsValid() && !request.readMark.IsDone()) {
+        request.read.Cancel();
+    }
+
+    if (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) {
+        request.navigationRead.Cancel();
+    }
+
+    CancelRowReads(request.rowReads.View());
     request.state = Request::State::Finished;
     request.stage.Reset();
     request.lease = AssetLease();

@@ -67,6 +67,39 @@ ROCKS_PLATFORMBASE_API bool TryUtcTicks(int64& ticks) noexcept;
 //   int64 offset = 0;
 //   if (TryLocalOffsetTicks(utc, offset)) { /* 지역 벽시계 = utc + offset */ }
 ROCKS_PLATFORMBASE_API bool TryLocalOffsetTicks(int64 utcTicks, int64& offset) noexcept;
+// CPU 사용 시간 누적값이다(100 ns 단위 — 기준 시점은 정하지 않으므로 같은 프로세스에서 읽은 값끼리
+// 빼서만 쓴다). 기계 전체 값은 모든 논리 코어의 합이다.
+struct CpuTimes {
+    // 기계 전체가 바빴던 시간이다(커널 + 사용자, idle 제외).
+    uint64 systemBusy = 0;
+    // 기계 전체 시간이다(커널 + 사용자 — idle 포함).
+    uint64 systemTotal = 0;
+    // 이 프로세스의 모든 스레드가 쓴 시간이다(커널 + 사용자).
+    uint64 process = 0;
+};
+
+// QueryCpuTimes 결과다.
+enum class CpuTimesQuery : uint8 {
+    Ok,
+    // 이 플랫폼에서는 읽지 않는다(times는 그대로다).
+    Unsupported,
+    // OS 조회가 실패했다(times는 그대로다).
+    Failed,
+};
+
+// 기계 전체와 이 프로세스의 CPU 사용 시간 누적값을 읽는다(UE FPlatformTime::GetCPUTime 대응 —
+// 시간을 재는 실행이 측정 중 다른 프로세스 부하를 확인한다, Docs/Design/UiToolkit 50.6절 UB3c). 두
+// 번 읽어 (Δ systemBusy − Δ process) ÷ Δ systemTotal이 다른 프로세스 부하다. Windows는
+// GetSystemTimes(커널 값에 idle이 들어 있어 바쁜 시간 = 커널 − idle + 사용자)와
+// GetProcessTimes이고, OS 갱신 단위(보통 15.6 ms 타이머 틱)로 바뀐다. 프로세서 그룹이 여럿인
+// Windows 기계(논리 코어 64개 초과)와 다른 플랫폼은 Unsupported다.
+// 어느 스레드에서나 부를 수 있다.
+//
+// 사용 예:
+//   CpuTimes before;
+//   if (QueryCpuTimes(before) == CpuTimesQuery::Ok) { /* ... 일 ... 다시 읽어 뺀다 */ }
+ROCKS_PLATFORMBASE_API CpuTimesQuery QueryCpuTimes(CpuTimes& times) noexcept;
+
 // 현재 native thread의 식별 값이다. 종료된 thread의 ID는 OS가 재사용할 수 있으므로
 // 장기 보존하는 작업·객체의 generation이나 프로세스 간 식별자를 대체하지 않는다.
 ROCKS_PLATFORMBASE_API uint64 CurrentThreadId() noexcept;

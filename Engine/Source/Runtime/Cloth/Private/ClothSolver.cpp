@@ -39,7 +39,7 @@ void ShrinkClothArrays(Array<Vec3>* const (&vectors)[VectorCount],
 // UE 시간 스텝 smoothing 비율이다(prev + (dt − prev) × 0.1f — ChaosClothingSimulation.cpp:579–583).
 constexpr float ClothTimeStepSmoothingRate = 0.1f;
 
-// 10.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
+// 10.2.1절·12.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
 bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
     return static_cast<uint8>(frame.teleportMode) <=
                static_cast<uint8>(ClothTeleportMode::HardReset) &&
@@ -51,7 +51,9 @@ bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
            math::IsFinite(frame.globalMaxAngularVelocity) &&
            frame.globalMaxAngularVelocity >= 0.0f &&
            math::IsFinite(frame.globalMaxAngularAcceleration) &&
-           frame.globalMaxAngularAcceleration >= 0.0f;
+           frame.globalMaxAngularAcceleration >= 0.0f && math::IsFinite(frame.windVelocity.x) &&
+           math::IsFinite(frame.windVelocity.y) && math::IsFinite(frame.windVelocity.z) &&
+           math::IsFinite(frame.windAdaptation);
 }
 
 void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
@@ -432,6 +434,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         const bool needsTeleport = frame.teleportMode > ClothTeleportMode::None;
         state.solverOrigin = frame.solverOrigin;
         state.componentRotation = frame.componentToWorld.rotation;
+        // 12.2.1절: solver 바람(UE SetWindVelocity — × WorldScale, float)·적응 값·끔 표지다.
+        state.windVelocity = frame.windVelocity * cloth_solver::ClothWorldScale;
+        state.windAdaptation = frame.windAdaptation;
+        state.pointBasedWindDisablesAerodynamics = frame.pointBasedWindDisablesAerodynamics;
         if (needsReset) {
             state.oldSolverOrigin = frame.solverOrigin;
         }
@@ -531,6 +537,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     // Update(0)).
     cloth_solver::ApplyPreSimulationTransforms(state, frame.maxRelativeVelocity);
 
+    // 12.3.6절(CXD26): 자기 충돌 구 쌍 목록을 늘리지 못한 substep이 있으면 Step을 끝까지 마친 뒤
+    // OutOfMemory다.
+    bool sphereFailure = false;
     if (solverDelta > 0.0f && state.cloths.Size() != 0) {
         // 반복·substep 수는 천 0의 공유 설정이다(모든 천에서 같다 — 7.4절). delta는 smoothing
         // 값이다.
@@ -553,7 +562,11 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                 cloth_solver::UpdateCollisionKinematics(cloth, collisionAlpha, substepDelta);
                 ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
                 cloth_solver::InterpolateAnimation(state, lod, alpha);
-                cloth_solver::AdvanceOneTimeStep(state, cloth, lod, substepDelta, iterationCount);
+                if (auto advanced = cloth_solver::AdvanceOneTimeStep(state, cloth, lod,
+                                                                     substepDelta, iterationCount);
+                    !advanced) {
+                    sphereFailure = true;
+                }
             }
         }
 
@@ -572,6 +585,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     state.oldSolverOrigin = state.solverOrigin;
     if (delta > 0.0f) {
         state.simulated = true;
+    }
+
+    if (sphereFailure) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     return Result<void>::Success();

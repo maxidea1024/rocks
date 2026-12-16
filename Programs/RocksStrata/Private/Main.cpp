@@ -1,3 +1,4 @@
+#include "StrataCommand.h"
 #include "StrataLog.h"
 #include "StrataSettings.h"
 
@@ -71,6 +72,13 @@ constexpr int TextServiceFailed = 27;
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
 constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser", "LevelEditor", "Inspector",
                                                       "SettingsEditor", "GraphView"};
+
+// 에디터가 싣는 엔진 런타임 리플렉션 모듈이다(40.14절 7 — UE 에디터가 엔진 런타임 모듈을 시작
+// 때 싣는 것과 같다). 셸 뒤·기능 모듈 앞에 시작해 Freeze 전에 타입·설정 절·셰이더 타입이
+// 갖춰진다.
+constexpr rocks::StringView StrataRuntimeModules[] = {
+    "Ai",      "EngineAudio", "Plume",    "PlumeSchema", "ScriptRuntime",   "ScriptWorld",
+    "Terrain", "UiScreens",   "UiWidget", "UiWorld",     "WorldIntegration"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 표의 마지막 AttachedModuleCount()개다.
@@ -301,10 +309,12 @@ StartStrataTextServices(rocks::Span<const rocks::StringView> arguments, bool una
     return rocks::Result<StrataTextServices>::Success(rocks::Move(services));
 }
 
-// 사람 없는 실행(self-test·snapshot)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1).
+// 사람 없는 실행(self-test·snapshot·명령 모드)은 시스템 오류 대화상자를 띄우지 않는다(16.5절 1,
+// 40.14절 1).
 void Configure(rocks::Span<const rocks::StringView> arguments,
                rocks::launch::ApplicationSettings& settings) noexcept {
-    if (HasArgument(arguments, SelfTestArgument) || HasArgument(arguments, SnapshotArgument)) {
+    if (HasArgument(arguments, SelfTestArgument) || HasArgument(arguments, SnapshotArgument) ||
+        rocks::editor::IsStrataCommandRun(arguments)) {
         settings.suppressSystemErrorDialogs = true;
     }
 }
@@ -312,6 +322,11 @@ void Configure(rocks::Span<const rocks::StringView> arguments,
 // 부트 순서만 쥔다(Docs/Design/RocksStrata 16.5절): 셰이더 호스트 1단계(붙이기·엔진 모듈 묶음 시작)
 // → 셸 모듈 적재(동적 폐포 모듈의 셰이더 타입 등록 자리) → Freeze → 셸 실행 → 종료.
 int Run(rocks::launch::ApplicationContext& context) noexcept {
+    // 명령 모드는 로그 고리·설정·현지화 서비스·시작 화면·그래픽·셸 없이 갈린다(40.14절 1).
+    if (rocks::editor::IsStrataCommandRun(context.Arguments())) {
+        return rocks::editor::RunStrataCommand(context);
+    }
+
     // Output Log 패널이 읽는 최근 로그 고리를 가장 먼저 도구 로그에 단다(21장 STD38 — 셰이더
     // 호스트·backend·셸 적재 로그도 보인다). 달지 못하면 Warning이고 셸은 안내 패널을 연다(STD40).
     rocks::LogSystem* const toolLog = context.ToolLog();
@@ -507,6 +522,19 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                           rocks::StringView(loaded.failed), rocks::StringView(loaded.stage),
                           rocks::StringView(loaded.message));
         return ShellLoadFailed;
+    }
+
+    for (const rocks::StringView runtime : StrataRuntimeModules) {
+        const rocks::ModuleLoadReport runtimeLoaded = context.Modules().Load(runtime);
+        if (!runtimeLoaded.IsOk()) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The runtime module {Runtime} could not load: {Module} at {Stage}: "
+                              "{Message}",
+                              runtime, rocks::StringView(runtimeLoaded.failed),
+                              rocks::StringView(runtimeLoaded.stage),
+                              rocks::StringView(runtimeLoaded.message));
+            return FeatureLoadFailed;
+        }
     }
 
     for (const rocks::StringView feature : StrataFeatureModules) {

@@ -1098,9 +1098,9 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.fixedCount = node->field != nullptr && node->field->value.kind == ValueKind::StaticArray;
 
     out.advanced = node->advanced;
-    out.displayName = node->displayName.View();
+    out.displayName = node->nameText.Clone();
     out.internalName = node->internalName;
-    out.toolTip = node->toolTip;
+    out.toolTip = node->toolTipText.Clone();
     out.toolTipNote = &node->gateNote;
     out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;

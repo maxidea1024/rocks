@@ -175,10 +175,10 @@ Result<void> InspectorSinglePropertyView::Bind() noexcept {
 
     SharedPtr<ui::TextLabel> name;
     if (namePlacement_ != InspectorPropertyNamePlacement::Hidden) {
-        // 덮어쓰기가 없으면 행 표시 이름이다(값 글자로 복사해 묶는다 — 원본 글자는 다음
-        // 짓기까지만).
+        // 덮어쓰기가 없으면 행 표시 이름 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현
+        // 규칙" — 언어를 바꾸면 다시 푼다).
         auto made = ui::MakePlainLabel(allocator_, shaper_,
-                                       nameOverride_.IsEmpty() ? Text::FromValue(item.displayName)
+                                       nameOverride_.IsEmpty() ? item.displayName.text.Clone()
                                                                : nameOverride_.Clone(),
                                        InspectorValueFontSize);
         if (!made) {

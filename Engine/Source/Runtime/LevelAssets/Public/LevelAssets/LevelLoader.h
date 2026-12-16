@@ -30,12 +30,16 @@
 //
 // 진행: tickable Subsystem의 OnTick(LateUpdate 시작)이 단계를 넘긴다 — 에셋 준비 → 본문 읽기 →
 // 해석 시작(Cooked) → 검증(World::GcScheduler()가 있으면 그 worker, 없으면 OnTick 안) → 편입.
-// 틱 없는 도구는 Advance를 부른다.
+// 쿠킹 componentData 행(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절)은 본문과 같은
+// 단계에서 읽고, 검증 자리에서 풀고, 편입 전(등록 전)에 그 노드의 ReadCookedLevelData hook에 넘긴다
+// — 적용이 실패하면 편입하지 않는다. 틱 없는 도구는 Advance를 부른다.
 //
 // 스레드: World의 게임 스레드(AssetManager 소유 스레드와 같다) 전용이다. 읽기 완료 callback과 검증
 // task는 worker에서 돌고 완료 표지만 세운다(검증은 task 끝 상태). worker 검증이 Subsystem
-// allocator로 할당하므로 그 allocator(World allocator)는 동시 사용을 지원해야 한다. 풀기(Zstd)와
-// 해석 시작은 Game OnTick에서 돈다 — 큰 레벨의 프레임 비용은 LP5c 측정으로 본다.
+// allocator로 할당하므로 그 allocator(World allocator)는 동시 사용을 지원해야 한다. 본문
+// 풀기(Zstd)와 해석 시작은 Game OnTick에서 돈다 — 큰 레벨의 프레임 비용은 LP5c 측정으로 본다. 쿠킹
+// componentData 행 풀기는 검증 task에서 돈다(worker가 있으면 worker — 행 decoded를 Subsystem
+// allocator로 할당하고, 패키지 안 행은 lease가 쥐는 동안 바뀌지 않는 Package bulk 메모리를 읽는다).
 namespace rocks {
 
 class LevelLoader;
@@ -109,6 +113,12 @@ public:
         return skippedObjects_;
     }
 
+    // 건너뛴 객체(LP9)의 것이라 버린 쿠킹 componentData 행 수다(Docs/Design/LevelPackage/
+    // 07-ComponentData.ko.md 7.6절 — 행마다 Warning).
+    uint32 SkippedComponentData() const noexcept {
+        return skippedComponentData_;
+    }
+
 private:
     friend class LevelLoader;
 
@@ -119,6 +129,7 @@ private:
     uint32 failedPlacements_ = 0;
     uint32 orphanedReferences_ = 0;
     uint32 skippedObjects_ = 0;
+    uint32 skippedComponentData_ = 0;
 };
 
 // 결과 callback이다(Game에서 정확히 한 번 — 티켓을 먼저 놓으면 오지 않는다).
@@ -161,6 +172,9 @@ struct LevelLoaderStats {
     uint64 cancelled = 0;
     // 편입한 레벨에서 모르는 타입이라 건너뛴 객체 누적 수다(2.5절 LP9).
     uint64 skippedObjects = 0;
+    // 편입한 레벨에서 건너뛴 객체의 것이라 버린 쿠킹 componentData 행 누적 수다(07-ComponentData
+    // 7.6절).
+    uint64 skippedComponentData = 0;
     // 편입한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
     // 수다(02 2.4절 — 레벨마다 Warning 한 줄).
     uint64 outsideSoftReferences = 0;
@@ -208,8 +222,9 @@ public:
     // Unsupported, World 종료 뒤 ShuttingDown, AssetManager RequestAsset·OnReady의
     // 오류(매니페스트에 없는 id NotFound 등), 할당 실패. 그 뒤 실패는 callback으로 온다: 에셋 로드
     // 오류(타입이 LevelAsset이 아님 TypeMismatch 포함), 본문 읽기 오류, 본문 손상 CorruptData, 지문
-    // 다름 UnsupportedVersion·모르는 타입 NotFound(BeginLevelBody), 편입 오류(같은 Entity ID
-    // AlreadyExists 등), World·loader 종료 ShuttingDown.
+    // 다름 UnsupportedVersion·모르는 타입 NotFound(BeginLevelBody), 쿠킹 componentData 오류(표
+    // 위반· 노드 없음·형 다름·hook 없음 CorruptData, 행 읽기·풀기 오류, hook 오류 — 편입하지
+    // 않는다), 편입 오류(같은 Entity ID AlreadyExists 등), World·loader 종료 ShuttingDown.
     Result<LevelLoadTicket> RequestLevel(const SoftObjectRef<LevelAsset>& level,
                                          const LevelLoadOptions& options,
                                          LevelLoadCallback&& callback) noexcept;
@@ -250,6 +265,11 @@ private:
     // navigation 데이터 읽기를 건다(Navigation 5.6절 — 본문과 같은 배치, 실패는 Warning 뒤 데이터
     // 없음).
     void StartNavigationRead(Request& request, ObjectHandle package) noexcept;
+    // 쿠킹 componentData 행 읽기를 건다(07-ComponentData.ko.md 7.6절 — sidecar 행은 범위 읽기,
+    // 패키지 안 행은 Package bulk span). 오류는 그 오류다(Error 로그).
+    ErrorCode StartRowReads(Request& request, ObjectHandle package) noexcept;
+    // 끝난 행 읽기의 결과를 받는다(읽기 오류는 Error 로그 뒤 그 오류).
+    ErrorCode FinishRowReads(Request& request) noexcept;
     void StartBody(Request& request) noexcept;
     void FinishAdopt(Request& request) noexcept;
     void Fail(Request& request, ErrorCode error) noexcept;

@@ -118,13 +118,13 @@ PBD 강성은 Chaos 방식(반복 수에 덜 매이도록 0–1 값을 반복 �
 
 - 중력: 설정 `useGravityOverride`면 설정 `gravity`, 아니면 World 중력 × `gravityScale`. interactor `EnableGravityOverride`가 이긴다(UE 순서 — CX4 세부 절에서 원본 확인).
 - 바람 속도: UE는 장면 바람(`WindDirectionalSourceComponent` — 렌더 장면 `GetWindParameters_GameThread`)을 컴포넌트 위치에서 읽는다. Rocks에는 바람 원천 컴포넌트가 없다. 그 컴포넌트가 생길 때까지 바람은 interactor `SetWind`·`SetAerodynamics` 값뿐이다(요청 CXR6). 조용한 대체가 아니라 기능 부재이므로 문서 차이로 적는다(6.3절).
-- drag·lift(삼각형 면 기준, 바깥 면 값 따로 켬), `usePointBasedWindModel`이면 점 기반.
+- drag·lift(삼각형 면 기준, 바깥 면 값 따로 켬), `usePointBasedWindModel`이면 점 기반. 원본 식·순서는 12.2절(CX6a)이다.
 - 공기 밀도: 설정 값은 1.225 kg/m³다(UE `ChaosClothingSimulationConfig.cpp:204`). interactor `SetWind`의 인자는 kg/cm³(기본 1.225e-6)이고 ×100³ 해서 kg/m³로 저장한다(`ChaosClothingSimulationInteractor.cpp:157`). Rocks도 같은 단위·변환이다.
 
 ### 3.10 자기 충돌
 
 - `useSelfCollisions`: 입자–삼각형 반발(두께 `selfCollisionThickness`, 마찰). `useSelfIntersections`: 엉킴 풀기. `useSelfCollisionSpheres`: 쿠킹한 부분 집합 입자끼리 구 반발(반경·강성·cull 배수).
-- 공간 해시·BVH는 자체 구현(결정적 순서 — 3.11절).
+- 공간 해시·BVH는 자체 구현(결정적 순서 — 3.11절). 원본 식·순서는 12.3절(CX6b1 구)부터다.
 
 ### 3.11 스레드·결정성
 

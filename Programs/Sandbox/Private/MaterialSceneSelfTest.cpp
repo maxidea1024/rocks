@@ -6289,13 +6289,18 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              Array<render::RenderHandle>& removals,
                              VolumetricCloudSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
-    out.traceSize = render::VolumetricCloudTraceSize(out.size);
+    const render::VolumetricCloudRenderTarget target = render::VolumetricCloudRenderTargetOf(
+        out.size, VolumetricCloudSceneRenderTargetMode(mode), 0u);
+    out.traceSize = target.traceSize;
+    out.reconstructSize = target.reconstructSize;
+    out.firstFrame = FirstFrame;
     out.mode = mode;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
+    desc.volumetricCloud.renderTargetMode = VolumetricCloudSceneRenderTargetMode(mode);
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6365,20 +6370,31 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         packet.changes.volumetricCloud.material = MaterialIdOf(TestMaterial::VolumeConstant);
     }
 
-    render::RenderGraphDesc graphDesc;
-    graphDesc.device = &device;
-    graphDesc.handles = &handles;
-    graphDesc.pool = &pool;
-    graphDesc.arena = &arena;
-    graphDesc.frame = FirstFrame;
+    const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
     render::RenderHandle exported[3] = {};
     bool ok = true;
     bool cloudExported = false;
-    {
+    for (uint32 frameIndex = 0; ok && frameIndex < frames; ++frameIndex) {
+        const uint64 frame = FirstFrame + frameIndex;
+        const bool last = frameIndex + 1 == frames;
+        // 첫 프레임은 cut이다(history 없음 — 44.5c절).
+        view.frameIndex = frameIndex;
+        view.cut = frameIndex == 0;
+        render::RendererFramePacket framePacket = packet;
+        if (frameIndex > 0) {
+            framePacket.changes = render::SceneChangeList{};
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
         render::RenderGraph graph(graphDesc);
         Array<render::RendererSceneOutput> outputs(allocator);
-        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+        ok = renderer.ApplyFrame(framePacket, frame).IsOk() &&
              gpu.UploadScene(device, handles, VolumetricCloudSceneId).IsOk() &&
              gpu.AddScenePasses(device, handles, graph, cache, VolumetricCloudSceneId, outputs,
                                 frameRetired)
@@ -6386,15 +6402,18 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
              outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
         Check(ok, "scene CL applies, uploads and adds the scene passes");
         if (ok) {
+            cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
+                            !outputs[0].volumetricCloudDepth.IsNull();
+            Check(cloudExported == withCloud,
+                  "scene CL traces the volumetric cloud exactly when the scene has one");
+        }
+
+        if (ok && last) {
             out.view = renderer.Views()[0].view;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
             exported[0] = handle ? handle.Value() : render::RenderHandle{};
             Check(ok, "scene CL output exports");
-            cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
-                            !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported == withCloud,
-                  "scene CL traces the volumetric cloud exactly when the scene has one");
             if (ok && cloudExported) {
                 auto color = graph.ExportTexture(outputs[0].volumetricCloudColor);
                 auto depth = graph.ExportTexture(outputs[0].volumetricCloudDepth);
@@ -6413,9 +6432,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         ok = executed.IsOk();
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene CL frame");
     }
 
-    Check(device.WaitIdle().IsOk(), "the device finishes the scene CL frame");
     if (ok) {
         const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
         out.present = ReadExported(device, handles, exported[0], bytes, out.color);
@@ -6424,6 +6443,20 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             out.present = out.present &&
                           ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
                           ReadExported(device, handles, exported[2], texels * 4, out.cloudDepth);
+        }
+
+        // 시간 run: 렌더러가 history로 export한 마지막 재구성 결과를 읽는다(렌더러 소유 handle).
+        if (target.mode == 0 && withCloud) {
+            const render::RendererGpu::VolumetricCloudHistoryHandles history =
+                gpu.LatestVolumetricCloudHistory(VolumetricCloudSceneId, view.id);
+            const usize halfTexels =
+                static_cast<usize>(out.reconstructSize.x) * out.reconstructSize.y;
+            out.reconstructFrameId = history.frameId;
+            out.present =
+                out.present && !history.color.IsNull() && history.size == out.reconstructSize &&
+                ReadExported(device, handles, history.color, halfTexels * 8,
+                             out.reconstructColor) &&
+                ReadExported(device, handles, history.depth, halfTexels * 4, out.reconstructDepth);
         }
 
         Check(out.present, "scene CL output reads back");
@@ -16366,15 +16399,16 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 CL(볼륨 구름 — 44.5b절 VC2): 구름 없음·구름·기운 구름.
+            // 장면 CL(볼륨 구름 — 44.5b절 VC2·44.5c절 VC3): 구름 없음·구름·기운 구름·시간 재구성.
             if (meshes && testContent) {
                 VolumetricCloudSceneReadback cloudRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator)};
                 const VolumetricCloudSceneMode cloudModes[] = {
                     VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
-                    VolumetricCloudSceneMode::CloudTilted};
+                    VolumetricCloudSceneMode::CloudTilted, VolumetricCloudSceneMode::CloudTemporal};
                 static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) ==
                               VolumetricCloudSceneRunCount);
                 for (uint32 index = 0; index < VolumetricCloudSceneRunCount; ++index) {

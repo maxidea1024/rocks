@@ -1,5 +1,10 @@
 #include "InspectorTestFixture.h"
 
+#include "../Private/InspectorFieldLookup.h"
+
+#include <Base/Compiler.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/MetadataTextId.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
@@ -19,6 +24,8 @@ using editor::InspectorValueState;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
 using inspector_test_fixture::FrameSeconds;
+using inspector_test_fixture::GermanTextContext;
+using inspector_test_fixture::ShownText;
 using world_fixture::InspectorProbeChildComponent;
 using world_fixture::InspectorProbeComponent;
 
@@ -34,7 +41,7 @@ void ChildNames(const InspectorSource& source, uint64 parent, String& out) noexc
             CHECK(out.TryAppend(",").IsOk());
         }
 
-        CHECK(out.TryAppend(Describe(source, key).displayName).IsOk());
+        CHECK(out.TryAppend(Describe(source, key).displayName.text.SourcePattern()).IsOk());
     }
 }
 
@@ -56,12 +63,19 @@ void CheckKeys(const InspectorSource& source, uint64 parent, Array<uint64>& seen
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (Describe(source, source.RootKey(index)).displayName == name) {
+        if (Describe(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }
 
     return 0;
+}
+
+// schema에서 도구 이름이 tool인 필드 id다(없으면 CHECK 실패와 빈 Guid).
+Guid FieldIdNamed(const TypeSchema& schema, StringView tool) noexcept {
+    const usize index = editor::FindFieldByToolName(schema, tool);
+    CHECK(index != TypeLease::NoField);
+    return index != TypeLease::NoField ? schema.fields[index].id : Guid{};
 }
 
 } // namespace
@@ -83,7 +97,7 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     const uint64 behavior = source.RootKey(0);
     const ui::PropertyGridItem behaviorItem = Describe(source, behavior);
     CHECK(behaviorItem.kind == ui::PropertyGridItemKind::Category);
-    CHECK(behaviorItem.displayName == StringView("Behavior"));
+    CHECK(behaviorItem.displayName.text.SourcePattern() == StringView("Behavior"));
     CHECK(behaviorItem.persistId == StringView("InspectorProbeComponent/Behavior"));
     CHECK(RootNamed(source, "Internal") == 0);
     CHECK(RootNamed(source, "Child") == 0);
@@ -97,6 +111,13 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     String names(fixture.allocator);
     ChildNames(source, behavior, names);
     CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits,Values,Mode"));
+    // 격자에 넘기는 이름·툴팁은 짓기 때 만든 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현
+    // 규칙" LZ5a3a): 도움말이 툴팁이고, 도움말이 없으면 툴팁 없음(빈 Text)이다.
+    const ui::PropertyGridItem speedItem = Describe(source, source.ChildKey(behavior, 0));
+    CHECK(speedItem.displayName.text.SourcePattern() == StringView("Speed"));
+    CHECK(speedItem.toolTip.text.SourcePattern() == StringView("Units per second."));
+    CHECK(Describe(source, source.ChildKey(behavior, 1)).toolTip.text.IsEmpty());
+    CHECK(behaviorItem.toolTip.text.IsEmpty() && behaviorItem.displayName.text.IsValid());
     CHECK(Describe(source, source.ChildKey(behavior, 2)).advanced);
     CHECK(!Describe(source, source.ChildKey(behavior, 0)).advanced);
     CHECK(Describe(source, source.ChildKey(behavior, 3)).readOnly);
@@ -149,6 +170,121 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(source.FindKey("InspectorProbeComponent/Rendering/brightness") == brightness);
     CHECK(RootNamed(source, "Rendering") == rendering);
+}
+
+// 행 이름·툴팁은 메타데이터 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3b1): 번역
+// 문맥으로 풀면 필드 이름·도움말, 범주·묶음 행(경로 id), struct 멤버, 범주 없는 필드의 타입 범주가
+// 번역 글자다. 파생 대상의 상속 필드도 선언 타입 id라 같은 번역이다. 배열 원소 행은 번호 그대로이고
+// 툴팁은 컨테이너 도움말이다. 번역이 없는 이름은 원문이다.
+TEST(InspectorSource_RowNamesAreMetadataTexts) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeChildComponent>();
+    REQUIRE(!probe.IsNull());
+    REQUIRE(fixture.world
+                ->With<InspectorProbeChildComponent>(
+                    probe,
+                    [](InspectorProbeChildComponent& value) noexcept {
+                        if (auto pushed = value.values.TryPushBack(7); !pushed) {
+                            return pushed;
+                        }
+
+                        return value.values.TryPushBack(8);
+                    })
+                .IsOk());
+
+    auto probeType = fixture.types.Acquire(GeneratedType<InspectorProbeComponent>::Id());
+    REQUIRE(probeType.IsOk());
+    auto rangeType = fixture.types.AcquireValueType(
+        GeneratedType<world_fixture::InspectorProbeRange>::Id(), TypeKind::Struct);
+    REQUIRE(rangeType.IsOk());
+    const TypeSchema& probeSchema = probeType.Value().Schema();
+    const Guid probeId = GeneratedType<InspectorProbeComponent>::Id();
+    const Guid rangeId = GeneratedType<world_fixture::InspectorProbeRange>::Id();
+    const Guid speed = FieldIdNamed(probeSchema, "speed");
+    const Guid values = FieldIdNamed(probeSchema, "values");
+    const Guid low = FieldIdNamed(rangeType.Value().Schema(), "low");
+    auto tintType = fixture.types.AcquireValueType(
+        GeneratedType<world_fixture::InspectorProbeTint>::Id(), TypeKind::Struct);
+    REQUIRE(tintType.IsOk());
+    const Guid tintId = GeneratedType<world_fixture::InspectorProbeTint>::Id();
+    const Guid red = FieldIdNamed(tintType.Value().Schema(), "red");
+    const CatalogEntry entries[] = {
+        {MetadataTextId(probeId, speed, MetadataTextKind::FieldDisplayName),
+         CodeTextSourceRevision("Speed"), "Tempo"},
+        {MetadataTextId(probeId, speed, MetadataTextKind::FieldHelp),
+         CodeTextSourceRevision("Units per second."), "Einheiten pro Sekunde."},
+        {MetadataTextId(probeId, values, MetadataTextKind::FieldHelp),
+         CodeTextSourceRevision("Values to keep."), "Werte zum Behalten."},
+        {MetadataTextId(rangeId, low, MetadataTextKind::FieldDisplayName),
+         CodeTextSourceRevision("Low"), "Unten"},
+        {MetadataTextId(probeId, Guid{}, MetadataTextKind::TypeDisplayName),
+         CodeTextSourceRevision("Inspector Probe Component"), "Probe-Komponente"},
+        {MetadataTextId(tintId, red, MetadataTextKind::FieldDisplayName),
+         CodeTextSourceRevision("Red"), "Rot"},
+        {CategoryTextId("Behavior"), CodeTextSourceRevision("Behavior"), "Verhalten"},
+        {CategoryTextId("Behavior|Limits"), CodeTextSourceRevision("Limits"), "Grenzen"},
+    };
+    const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+
+    // 자식 대상 하나면 기준 타입은 자식이고 speed·values는 부모가 선언한 상속 필드다.
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(source.BaseType() == GeneratedType<InspectorProbeChildComponent>::Id());
+    const uint64 behavior = source.FindKey("InspectorProbeChildComponent/Behavior");
+    REQUIRE(behavior != 0);
+    CHECK(
+        ShownText(Describe(source, behavior).displayName.text, german, fixture.allocator).View() ==
+        StringView("Verhalten"));
+
+    const ui::PropertyGridItem speedItem =
+        Describe(source, source.FindKey("InspectorProbeChildComponent/Behavior/speed"));
+    CHECK(ShownText(speedItem.displayName.text, german, fixture.allocator).View() ==
+          StringView("Tempo"));
+    CHECK(ShownText(speedItem.toolTip.text, german, fixture.allocator).View() ==
+          StringView("Einheiten pro Sekunde."));
+    // 번역이 없는 이름은 원문이다.
+    const ui::PropertyGridItem acceleration =
+        Describe(source, source.FindKey("InspectorProbeChildComponent/Behavior/acceleration"));
+    CHECK(ShownText(acceleration.displayName.text, german, fixture.allocator).View() ==
+          StringView("Acceleration"));
+
+    // 묶음 행은 경로 전체 id, struct 멤버는 struct 선언 id다.
+    const uint64 limits = source.FindKey("InspectorProbeChildComponent/Behavior|Limits");
+    REQUIRE(limits != 0);
+    CHECK(ShownText(Describe(source, limits).displayName.text, german, fixture.allocator).View() ==
+          StringView("Grenzen"));
+    const uint64 lowRow = source.FindKey("InspectorProbeChildComponent/Behavior|Limits/range/low");
+    REQUIRE(lowRow != 0);
+    CHECK(ShownText(Describe(source, lowRow).displayName.text, german, fixture.allocator).View() ==
+          StringView("Unten"));
+
+    // 범주 자리 FlattenStruct 멤버는 그 struct 선언 id다.
+    const uint64 redRow = source.FindKey("InspectorProbeChildComponent/Rendering/tint/red");
+    REQUIRE(redRow != 0);
+    CHECK(ShownText(Describe(source, redRow).displayName.text, german, fixture.allocator).View() ==
+          StringView("Rot"));
+
+    // 범주 없는 필드의 범주 행은 선언 타입(부모)의 표시 이름 Text다.
+    const uint64 typeCategory = RootNamed(source, "Inspector Probe Component");
+    REQUIRE(typeCategory != 0);
+    CHECK(ShownText(Describe(source, typeCategory).displayName.text, german, fixture.allocator)
+              .View() == StringView("Probe-Komponente"));
+
+    // 배열 원소 행은 번호 그대로이고 툴팁은 컨테이너 필드 도움말이다.
+    const uint64 valuesRow = source.FindKey("InspectorProbeChildComponent/Behavior/values");
+    REQUIRE(valuesRow != 0);
+    REQUIRE(source.ChildCount(valuesRow) == 2u);
+    const ui::PropertyGridItem first = Describe(source, source.ChildKey(valuesRow, 0));
+    CHECK(ShownText(first.displayName.text, german, fixture.allocator).View() == StringView("0"));
+    CHECK(ShownText(first.toolTip.text, german, fixture.allocator).View() ==
+          StringView("Werte zum Behalten."));
+
+    // 원문 문맥에서는 원문 이름이다.
+    const TextContextSnapshot sourceContext = TextContextSnapshot::Source();
+    CHECK(ShownText(speedItem.displayName.text, sourceContext, fixture.allocator).View() ==
+          StringView("Speed"));
 }
 
 TEST(InspectorSource_CommonBaseAndTargetFilter) {

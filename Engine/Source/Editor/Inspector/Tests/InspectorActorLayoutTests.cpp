@@ -2,7 +2,9 @@
 
 #include "../Private/InspectorActorLayout.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Localization/CodeTextId.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -26,7 +28,9 @@ using editor::InspectorSectionRow;
 using editor::InspectorSource;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
+using inspector_test_fixture::GermanTextContext;
 using inspector_test_fixture::InspectorActor;
+using inspector_test_fixture::ShownText;
 
 namespace {
 
@@ -41,7 +45,7 @@ FieldValue Float64Value(Allocator& allocator, double number) noexcept {
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (Describe(source, source.RootKey(index)).displayName == name) {
+        if (Describe(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }
@@ -52,7 +56,7 @@ uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
 uint64 ChildNamed(const InspectorSource& source, uint64 parent, StringView name) noexcept {
     for (uint32 index = 0; index < source.ChildCount(parent); ++index) {
         const uint64 key = source.ChildKey(parent, index);
-        if (Describe(source, key).displayName == name) {
+        if (Describe(source, key).displayName.text.SourcePattern() == name) {
             return key;
         }
     }
@@ -158,11 +162,24 @@ TEST(InspectorActorLayout_TransformRowsWriteRootComponent) {
     // Transform(Transform 우선순위)이 맨 앞이고 행은 Location·Rotation·Scale 순이다.
     REQUIRE(source.RootCount() > 0u);
     const uint64 transform = source.RootKey(0);
-    CHECK(Describe(source, transform).displayName == StringView("Transform"));
+    CHECK(Describe(source, transform).displayName.text.SourcePattern() == StringView("Transform"));
     REQUIRE(source.ChildCount(transform) >= 3u);
-    CHECK(Describe(source, source.ChildKey(transform, 0)).displayName == StringView("Location"));
-    CHECK(Describe(source, source.ChildKey(transform, 1)).displayName == StringView("Rotation"));
-    CHECK(Describe(source, source.ChildKey(transform, 2)).displayName == StringView("Scale"));
+    CHECK(Describe(source, source.ChildKey(transform, 0)).displayName.text.SourcePattern() ==
+          StringView("Location"));
+    CHECK(Describe(source, source.ChildKey(transform, 1)).displayName.text.SourcePattern() ==
+          StringView("Rotation"));
+    CHECK(Describe(source, source.ChildKey(transform, 2)).displayName.text.SourcePattern() ==
+          StringView("Scale"));
+    // 구획 행 이름은 레이아웃 Loc Text다(Docs/Design/Localization 6.2절 LZ5a3b1 — 번역 문맥이면
+    // 번역 글자).
+    {
+        const CatalogEntry entries[] = {{CodeKeyTextId("Inspector.Transform.Location"),
+                                         CodeTextSourceRevision("Location"), "Position"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(ShownText(Describe(source, source.ChildKey(transform, 0)).displayName.text, german,
+                        fixture.allocator)
+                  .View() == StringView("Position"));
+    }
 
     // Location X 쓰기는 루트 구성 요소에 가고 제목 "Set Location"·undo 하나다.
     const uint64 location = source.ChildKey(transform, 0);
@@ -257,10 +274,10 @@ TEST(InspectorActorLayout_SectionFilteringAndHiding) {
     // 구획은 없다.
     REQUIRE(source.RootCount() > 0u);
     const uint64 placement = source.RootKey(0);
-    CHECK(Describe(source, placement).displayName == StringView("Placement"));
+    CHECK(Describe(source, placement).displayName.text.SourcePattern() == StringView("Placement"));
     REQUIRE(source.ChildCount(placement) == 1u);
     const uint64 where = source.ChildKey(placement, 0);
-    CHECK(Describe(source, where).displayName == StringView("Where"));
+    CHECK(Describe(source, where).displayName.text.SourcePattern() == StringView("Where"));
     CHECK(RootNamed(source, "Broken") == 0);
     CHECK(RootNamed(source, "Hidden") == 0);
 
