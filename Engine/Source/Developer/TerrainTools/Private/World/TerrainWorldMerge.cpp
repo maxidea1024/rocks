@@ -471,6 +471,18 @@ void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept {
     TerrainWorldBoundsWrite write;
     write.world = &state.world;
     write.values = values.View();
+    if (state.deferFieldWrites) {
+        // 끄는 동안은 쓰지 않는다(EditObjects Busy). 값이 바뀌는 component는 놓을 때 쓴다(읽지
+        // 못하면 바뀐 것으로 본다 — 놓을 때의 처리가 오류를 낸다).
+        for (usize object = 0; object < values.Size(); ++object) {
+            if (TerrainWorldBoundsDiffer(&write, objects[object], static_cast<uint32>(object))) {
+                state.entries[values[object].index].heightsDeferred = true;
+            }
+        }
+
+        return;
+    }
+
     Array<PropertyPathBuffer> paths(TerrainAllocator());
     Array<EditItem> items(TerrainAllocator());
     ErrorCode failure = ErrorCode::None;
@@ -503,9 +515,10 @@ void TerrainWorldMergeBounds(TerrainWorldMergeState& state) noexcept {
     }
 }
 
-Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
-                                                       TerrainPaintLayerSource& paintLayers,
-                                                       const ObjectAccessContext& access) noexcept {
+Result<TerrainMergeOutcome>
+TerrainWorldMerge::Process(World& world, const Guid& terrainGuid,
+                           TerrainPaintLayerSource& paintLayers, const ObjectAccessContext& access,
+                           const TerrainWorldMergeOptions& options) noexcept {
     using ProcessResult = Result<TerrainMergeOutcome>;
     TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
@@ -545,6 +558,7 @@ Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid&
         .indices = HashMap<ObjectHandle, usize>(TerrainAllocator()),
         .firstError = ErrorCode::None,
         .outcome = TerrainMergeOutcome{},
+        .deferFieldWrites = options.deferFieldWrites,
     };
     TerrainWorldMergeEntry initial;
     initial.requested = batch.full;
@@ -614,9 +628,13 @@ Result<TerrainMergeOutcome> TerrainWorldMerge::Process(World& world, const Guid&
             }
         }
 
+        if (entry.heightsDeferred || entry.weightsDeferred) {
+            ++state.outcome.deferredComponents;
+        }
+
         TerrainMergeKind remaining = TerrainMergeKind::None;
         if (HasTerrainMergeKind(entry.requested, TerrainMergeKind::Heightmap) &&
-            (!entry.heightsMerged || entry.heightsFailed)) {
+            (!entry.heightsMerged || entry.heightsFailed || entry.heightsDeferred)) {
             remaining = remaining | TerrainMergeKind::Heightmap;
         }
 

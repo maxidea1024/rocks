@@ -159,6 +159,12 @@ ErrorCode TerrainWorldMergeComponentWeights(TerrainWorldMergeState& state, usize
         return same.Error();
     }
 
+    if (state.deferFieldWrites && !same.Value()) {
+        // 배치가 바뀌는 weight는 놓을 때 배치와 함께 넣는다(평면이 배치와 어긋나지 않게).
+        state.entries[index].weightsDeferred = true;
+        return ErrorCode::None;
+    }
+
     data.merged.weights = Move(result);
     state.entries[index].layerSetChanged = !same.Value();
     return ErrorCode::None;
@@ -495,12 +501,21 @@ void TerrainWorldMergeWeights(TerrainWorldMergeState& state,
             continue;
         }
 
+        if (entry.weightsDeferred) {
+            continue;
+        }
+
         entry.weightsMerged = true;
         ++state.outcome.weightComponents;
     }
 }
 
 void TerrainWorldMergeAllocations(TerrainWorldMergeState& state) noexcept {
+    // 미룸 처리는 배치를 쓰지 않는다(집합이 바뀐 component는 weight를 넣지 않았다).
+    if (state.deferFieldWrites) {
+        return;
+    }
+
     // 배치를 다시 만들 proxy 묶음이다(UE는 weight를 갱신할 때마다 다시 배치하지만 Rocks는 칠
     // layer 집합이 바뀔 때만 — 2.7절 TN2d1 세부).
     Array<ObjectHandle> proxies(TerrainAllocator());

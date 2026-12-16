@@ -15,4 +15,8 @@ public sealed class TerrainEditor : EngineModuleRules
     // sink interface, the change records and the swap functions. Terrain: the component edit source and the merge requests. World: the
     // edit World whose components the records name.
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "EditorBackend", "TerrainTools", "Terrain", "World"];
+
+    // Config: the merge processor reads the project setting TerrainSettings::updateEditLayersDuringInteractiveChanges from the World
+    // settings context.
+    protected override string[] PrivateDependencies => ["Config"];
 }
