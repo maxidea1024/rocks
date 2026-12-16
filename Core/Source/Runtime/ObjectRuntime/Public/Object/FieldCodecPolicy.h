@@ -64,6 +64,16 @@ enum class UnknownFieldPolicy : uint8 {
     Reject
 };
 
+// 스키마에 있는 필드의 저장 wire가 지금 필드의 wire와 다를 때(필드 형을 바꿨다 — 예: Sparks
+// `var Seeded: int` → `float`, 같은 FieldId): 거부(기본, TypeMismatch) 또는 진단(RetypedField) 후
+// 건너뛰기(값은 지금 값 — 에디터 열기가 읽기 전용으로 연다, Docs/Design/ScriptRuntime/
+// 39-EI6f3c.ko.md 32.131절). 건너뛰기는 진단을 받을 곳(hooks)이 있어야 한다. wire가 같은 형
+// 바꿈(int ↔ enum, struct A ↔ B)은 이 정책 밖이다.
+enum class RetypedFieldPolicy : uint8 {
+    Reject,
+    SkipAndReport
+};
+
 // 저장 정책이다. rejectMissingRequired는 패키지 저장·쿠킹이 켜며 Required 참조가 null이면
 // InvalidArgument다. excludedFlags의 비트(예: 쿠킹의 EditorOnly, 에셋 복제의 DuplicateTransient |
 // NonTryoutDuplicateTransient)를 유효 플래그에 가진 필드는 저장하지 않는다(Transient는 항상 제외).
@@ -94,6 +104,8 @@ struct FieldDecodePolicy {
     UndeclaredEnumPolicy undeclaredEnum = UndeclaredEnumPolicy::Reject;
     NewerVersionPolicy newerVersion = NewerVersionPolicy::Reject;
     UnknownFieldPolicy unknownField = UnknownFieldPolicy::SkipAndReport;
+    // 형이 바뀐 저장 필드 정책이다(위 RetypedFieldPolicy).
+    RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
     uint32 excludedFlags = 0;
     UnknownClassPolicy unknownClass = UnknownClassPolicy::Reject;
     // 포함 필터다(0이면 끔 — 리플렉션 B9h1, 저장의 includeFlags와 짝): 0이 아니면 자기 플래그에 이

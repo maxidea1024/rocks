@@ -91,6 +91,7 @@ constexpr StringView ExtraManifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr TypeId KeeperType{0, 0xe21};
+constexpr TypeId ExtraType{0, 0xe23};
 constexpr Guid SeededId{0, 0xe31};
 constexpr Guid KeptId{0, 0xe32};
 constexpr Guid ScratchId{0, 0xe33};
@@ -149,12 +150,12 @@ struct EndToEnd {
         return bench.folder.WriteProgram(modules, {});
     }
 
-    // 열린 레벨에 Keeper를 기록과 함께 Spawn한다(실패면 null).
-    ObjectHandle Spawn() noexcept {
+    // 열린 레벨에 type(기본 Keeper) Actor를 기록과 함께 Spawn한다(실패면 null).
+    ObjectHandle Spawn(TypeId type = KeeperType) noexcept {
         SpawnParams params;
         params.level = bench.scene.levels->Level();
-        auto spawned = bench.scene.levels->StructureCommands().SpawnActor(bench.scene.Header(),
-                                                                          KeeperType, params);
+        auto spawned =
+            bench.scene.levels->StructureCommands().SpawnActor(bench.scene.Header(), type, params);
         return spawned.IsSuccess() ? spawned.created : ObjectHandle{};
     }
 
@@ -300,6 +301,7 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR2) {
     const Guid entity = world.GetEntityId(keeper);
     REQUIRE(scene.Set(keeper, KeptId, 2));
     REQUIRE(scene.Set(keeper, SeededId, 11));
+    REQUIRE(scene.SetDirect(keeper, ScratchId, 9));
     TransactionHistory& history = scene.bench.Document().History();
     REQUIRE(history.UndoCount() == 3);
 
@@ -311,6 +313,8 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR2) {
     CHECK(scene.Read(keeper, AddedId) == 5);
     CHECK(scene.Read(keeper, KeptId) == 2);
     CHECK(scene.Read(keeper, SeededId) == ChangedSeeded);
+    // 제자리 교체는 그대로인 VM 필드를 옮긴다(저장하지 않는 필드도 — VM 운명 Moved).
+    CHECK(scene.Read(keeper, ScratchId) == 9);
     CHECK(history.UndoCount() == 2);
 
     REQUIRE(history.Undo());
@@ -322,6 +326,9 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR2) {
     const ObjectHandle redone = world.FindActorByEntityId(entity);
     REQUIRE(!redone.IsNull());
     CHECK(scene.Read(redone, KeptId) == 2);
+    // 배치 기록의 스냅샷도 새 판으로 되살린다(형이 바뀐 필드는 새 기본값, 더한 필드는 초기값).
+    CHECK(scene.Read(redone, SeededId) == ChangedSeeded);
+    CHECK(scene.Read(redone, AddedId) == 5);
 
     REQUIRE(scene.SaveAndClose());
     const ObjectHandle reopened = scene.Reopen(entity);
@@ -329,7 +336,8 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR2) {
     CHECK(scene.Read(reopened, SeededId) == ChangedSeeded);
     CHECK(scene.Read(reopened, KeptId) == 2);
     CHECK(scene.Read(reopened, AddedId) == 5);
-    CHECK(logs.Errors() == 0);
+    CHECK(scene.Read(reopened, ScratchId) == 1);
+    CHECK(WarningsAre(logs, 0));
 }
 
 // R3 왕복(c3-D3 3, RocksStrata RM1 8): 재생성이 같은 Entity의 새 handle로 바꾸고, 기록이 새
@@ -346,6 +354,8 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR3) {
     World& world = scene.bench.LevelWorld();
     const Guid entity = world.GetEntityId(keeper);
     REQUIRE(scene.Set(keeper, KeptId, 2));
+    REQUIRE(scene.SetDirect(keeper, ScratchId, 9));
+    REQUIRE(scene.bench.Select(keeper));
 
     REQUIRE(scene.bench.Write(scene.groundModule));
     scene.bench.SaveCompiled();
@@ -355,8 +365,12 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR3) {
     const ObjectHandle fresh = world.FindActorByEntityId(entity);
     REQUIRE(!fresh.IsNull());
     CHECK(fresh != keeper);
+    CHECK(scene.Read(keeper, KeptId) == MissingValue);
     CHECK(scene.Read(fresh, KeptId) == 2);
     CHECK(scene.Read(fresh, DepthId) == 3);
+    CHECK(scene.Read(fresh, ScratchId) == 9);
+    CHECK(scene.bench.Document().Selection().Contains(fresh));
+    CHECK(!scene.bench.Document().Selection().Contains(keeper));
 
     TransactionHistory& history = scene.bench.Document().History();
     REQUIRE(history.UndoCount() == 2);
@@ -370,7 +384,7 @@ TEST(ShellSparksEndToEnd_ReloadRoundTripR3) {
     REQUIRE(!reopened.IsNull());
     CHECK(scene.Read(reopened, KeptId) == 2);
     CHECK(scene.Read(reopened, DepthId) == 3);
-    CHECK(logs.Errors() == 0);
+    CHECK(WarningsAre(logs, 0));
 }
 
 // 모듈 집합 바뀜(c3-D3 4): 독립 모듈을 빼고 필드를 더한 판은 열린 레벨에 제자리로 적용된다(다시
@@ -438,6 +452,7 @@ TEST(ShellSparksEndToEnd_MissingClassOpensReadOnly) {
     REQUIRE(scene.bench.Open());
     CHECK(scene.bench.LevelWorld().FindActorByEntityId(entity).IsNull());
     CHECK(scene.bench.scene.levels->IsReadOnly());
+    CHECK(!scene.bench.scene.SaveSettled());
     CHECK(logs.Warnings() != 0);
     CHECK(logs.Contains("opened read-only"));
 
@@ -452,6 +467,76 @@ TEST(ShellSparksEndToEnd_MissingClassOpensReadOnly) {
     CHECK(!scene.bench.scene.levels->IsReadOnly());
     // 빈 목록 reload 거부 하나와 LP9 열기 Warning 넷(등록 없음·건너뜀·읽기 전용 둘)이다.
     CHECK(WarningsAre(logs, 5));
+}
+
+// 인스턴스가 있는 클래스의 모듈 뺌(c3-D3 7·c3-D9 — 리뷰 반영): 열린 레벨에 Extra Actor를 둔 채
+// Extra 모듈을 뺀 판은 VM이 거부해(b6-D3 — 다시 만들 instance) 앞 판을 유지하고 실패 알림을 낸다
+// (Actor는 그대로). 레벨을 닫아 instance가 없으면 같은 판이 제자리로 적용되고, 저장해 둔 Extra
+// Actor는 다시 열 때 LP9로 건너뛰어 읽기 전용이다.
+TEST(ShellSparksEndToEnd_RemovedModuleWithInstances) {
+    Logs logs;
+    EndToEnd scene("e2e-removed");
+    REQUIRE(scene.Make());
+    REQUIRE(scene.WriteWithExtra());
+    scene.bench.Start();
+    REQUIRE(scene.bench.Open());
+    const ObjectHandle extra = scene.Spawn(ExtraType);
+    REQUIRE(!extra.IsNull());
+    const Guid entity = scene.bench.LevelWorld().GetEntityId(extra);
+    REQUIRE(scene.bench.scene.SaveSettled());
+
+    REQUIRE(scene.bench.Write(scene.keeperModule));
+    scene.bench.SaveCompiled();
+    CHECK(!scene.bench.edit.RebuildPending());
+    CHECK(scene.bench.OpenNotices() == 1);
+    CHECK(scene.bench.LastNoticeIs(EditReloadFailedText, ui::NotificationCompletionState::Fail));
+    CHECK(logs.Contains("of removed module Extra has instances"));
+    REQUIRE(scene.bench.edit.Session() != nullptr);
+    CHECK(scene.bench.edit.Session()->ModuleCount() == 2);
+    CHECK(scene.bench.LevelWorld().FindActorByEntityId(entity) == extra);
+
+    REQUIRE(scene.bench.scene.levels->Close());
+    scene.bench.SaveCompiled();
+    CHECK(!scene.bench.edit.RebuildPending());
+    REQUIRE(scene.bench.edit.Session() != nullptr);
+    CHECK(scene.bench.edit.Session()->ModuleCount() == 1);
+    REQUIRE(scene.bench.Open());
+    CHECK(scene.bench.LevelWorld().FindActorByEntityId(entity).IsNull());
+    CHECK(scene.bench.scene.levels->IsReadOnly());
+    CHECK(logs.Contains("opened read-only"));
+    // Warning 이상은 reload 거부 Error 하나(b-D7 실패 알림)와 LP9 열기 Warning 넷이다.
+    CHECK(logs.Errors() == 1);
+    CHECK(WarningsAre(logs, 5));
+}
+
+// 형이 바뀐 저장 필드(32.131절 c2-D4·D6): int로 저장한 Seeded를 float 판으로 다시 열면 그 필드를
+// 건너뛰어 클래스 기본값으로 읽고(나머지는 저장 값) 읽기 전용이며 Warning이 까닭을 말한다.
+TEST(ShellSparksEndToEnd_RetypedFieldOpensReadOnly) {
+    Logs logs;
+    EndToEnd scene("e2e-retyped");
+    REQUIRE(scene.Make());
+    REQUIRE(scene.bench.Write(scene.keeperModule));
+    scene.bench.Start();
+    REQUIRE(scene.bench.Open());
+    const ObjectHandle keeper = scene.Spawn();
+    REQUIRE(!keeper.IsNull());
+    const Guid entity = scene.bench.LevelWorld().GetEntityId(keeper);
+    REQUIRE(scene.Set(keeper, SeededId, 11));
+    REQUIRE(scene.Set(keeper, KeptId, 2));
+    REQUIRE(scene.SaveAndClose());
+
+    REQUIRE(scene.bench.Write(scene.changedModule));
+    scene.bench.SaveCompiled();
+    CHECK(!scene.bench.edit.RebuildPending());
+    const ObjectHandle reopened = scene.Reopen(entity);
+    REQUIRE(!reopened.IsNull());
+    CHECK(scene.bench.scene.levels->IsReadOnly());
+    CHECK(scene.Read(reopened, SeededId) == ChangedSeeded);
+    CHECK(scene.Read(reopened, KeptId) == 2);
+    CHECK(scene.Read(reopened, AddedId) == 5);
+    CHECK(logs.Contains("changed type"));
+    CHECK(!scene.bench.scene.SaveSettled());
+    CHECK(logs.Errors() == 0);
 }
 
 // 셸 닫기 순서(c3-D3 6): 레벨·Keeper·기록·적용 대기 reload가 있는 채 셸 순서(종료 시작 → 레벨

@@ -169,8 +169,20 @@ Result<void> WriteLevelSaveFields(ObjectRegistry& registry, const ObjectAccessCo
     return Result<void>::Success();
 }
 
-// 열기 해석에 주는 hook이다(새 스키마 읽기 전용 해석에 hook이 있어야 한다 — 진단은 버린다).
-class LevelOpenHooks final : public FieldCodecHooks {};
+// 열기 해석에 주는 hook이다(새 스키마 읽기 전용 해석에 hook이 있어야 한다). 형이 바뀐 필드
+// 진단만 센다(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4 — 그 밖의 진단은 버린다).
+class LevelOpenHooks final : public FieldCodecHooks {
+public:
+    Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override {
+        if (diagnostic.kind == FieldDiagnosticKind::RetypedField) {
+            ++retypedFields;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 retypedFields = 0;
+};
 
 // 저장·사본 저장이 함께 쓰는 준비 결과다(안전 지점·검증·본문·의존 표·entityLevels — 1–5단계).
 struct PreparedLevelSave {
@@ -994,6 +1006,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     options.keepUnresolvedEventBindings = true;
     options.hooks = &hooks;
     options.skipUnknownTypes = true;
+    options.retypedField = RetypedFieldPolicy::SkipAndReport;
     options.diagnostic = &code;
     auto stage =
         BeginLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
@@ -1039,6 +1052,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.orphanedReferences = adopted.Value().orphanedReferences;
     result.failedComponentData = componentRead.match.failed;
     result.worldSettingsRepair = repair;
+    result.retypedFields = hooks.retypedFields;
     // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
     // 펼치지 못한 배치만으로는 아니다: 배치 hook 계약상 저장 sync가 그 원소를 원래 byte 그대로 다시
     // 내거나 저장을 거부하고(hook이 통째로 실패하면 World가 저장 sync를 거부한다), hook·sync가 없는
@@ -1058,7 +1072,8 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
                       result.droppedEntries != 0 || result.failedActors != 0 ||
                       result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
-                      orphanedByFailedPlacement || repair.droppedFields != 0;
+                      orphanedByFailedPlacement || repair.droppedFields != 0 ||
+                      result.retypedFields != 0;
     // 수리로 클래스를 바꾸며 옛 값을 버렸으면 읽기 전용이다(값을 잃은 채 저장되지 않게 —
     // WorldSettings 4.3절). 두 길: 설정 클래스를 되돌리거나 읽기 전용을 풀고 그대로 저장한다.
     if (repair.droppedFields != 0) {
@@ -1068,6 +1083,16 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
                      "clear read-only and save to accept the loss",
                      asset.value, repair.droppedFields);
     }
+
+    // 형이 바뀐 필드는 클래스 기본값으로 읽었다(저장하면 옛 값을 잃는다 — 32.131절 c2-D4).
+    if (result.retypedFields != 0) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} opened read-only: {Retyped} stored fields changed type; their "
+                     "values were reset to the class defaults; restore the old field types to keep "
+                     "them, or clear read-only and save to accept the loss",
+                     asset.value, result.retypedFields);
+    }
+
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "

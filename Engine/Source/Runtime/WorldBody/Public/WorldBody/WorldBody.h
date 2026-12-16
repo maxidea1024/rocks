@@ -319,6 +319,10 @@ struct WorldBodyLoadOptions {
     // 객체)를 건너뛰고 연다(LP9 — graph skipUnknownNodeTypes). 미등록 타입 표 행은 판정하지 않고
     // Warning을 남긴다(거짓이면 미등록 타입은 NotFound).
     bool skipUnknownTypes = false;
+    // 형이 바뀐 저장 필드 정책이다(graph decode 정책 retypedField — Docs/Design/ScriptRuntime/
+    // 39-EI6f3c.ko.md 32.131절 c2-D4). SkipAndReport면 hooks가 있어야 한다(없으면 InvalidArgument).
+    // 레벨 편집 열기만 SkipAndReport를 주고 hooks로 센다. 쿠킹·게임 본문은 Reject다.
+    RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
     // 로그에 쓰는 본문 종류 이름이다.
     StringView label = "World body";
     // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·

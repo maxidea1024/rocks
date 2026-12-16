@@ -772,6 +772,29 @@ inline Result<void> SkipUnknownField(FieldDecodeContext& context, Guid fieldId) 
     return context.ReportUnknownField(fieldId);
 }
 
+// 스키마에 있는 필드(또는 struct 멤버) field의 저장 wire(storedWire)가 지금 wire와 다르고
+// retypedField 정책이 SkipAndReport면 진단(RetypedField) 뒤 참(건너뛴다)이다(Docs/Design/
+// ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1). Reject이거나 wire가 같거나 지금 wire를 구할 수
+// 없는 형식이면 거짓이다 — 지금처럼 해석으로 넘긴다(Reject의 다른 wire는 해석이 TypeMismatch다).
+// 필드 scope를 열기 전에 부른다(진단 경로가 모르는 필드와 같다). 1·2단계가 같은 판정을 한다.
+inline Result<bool> SkipRetypedField(FieldDecodeContext& context, const FieldSchema& field,
+                                     uint32 storedWire) noexcept {
+    if (context.Policy().retypedField != RetypedFieldPolicy::SkipAndReport) {
+        return Result<bool>::Success(false);
+    }
+
+    auto wire = FieldWireType(field, context.ReferenceWireType());
+    if (!wire || wire.Value() == storedWire) {
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reported = context.ReportRetypedField(field.id, storedWire); !reported) {
+        return Result<bool>::Failure(reported.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 // 필드(또는 struct 멤버) 값이 Required 위치를 품는지다: 필드 자신이 Required이거나(단일 참조·
 // 참조 배열), struct 필드·struct 원소 배열의 struct가 Required 후손을 담는다(StructView::
 // ContainsRequired — 중첩 struct·배열 멤버·원소 struct 포함). 그래프 로드의 Required 실효 값

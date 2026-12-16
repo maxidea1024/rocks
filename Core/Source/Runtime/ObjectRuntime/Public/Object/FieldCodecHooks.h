@@ -89,7 +89,12 @@ enum class FieldDiagnosticKind : uint8 {
     // subobject 노드의 저장 형(Record header 형)이 등록되지 않아 그 Record를 적용하지 않았다 —
     // 객체는 지금 표 형의 subobject 기본값이다(Docs/Design/Prefab 16.40.5절). objectType은 지금 표
     // 형, valueType은 저장 형, objectIndex는 노드 위치다. 옵션이 없으면 로드가 NotFound다.
-    SubobjectRecordSkipped
+    SubobjectRecordSkipped,
+    // 스키마에 있는 필드(field = FieldId)의 저장 wire tag(value)가 지금 필드의 wire와 달라 decode
+    // 정책 RetypedFieldPolicy::SkipAndReport대로 건너뛰었다(값은 지금 값 — 새 객체면 클래스
+    // 기본값). path는 UnknownField와 같은 규칙이다(struct 안이면 감싼 필드까지 — Docs/Design/
+    // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1). Reject 정책(기본)은 진단 없이 TypeMismatch다.
+    RetypedField
 };
 
 // EventBindingDropped 진단의 이유(FieldDiagnostic::value)다.

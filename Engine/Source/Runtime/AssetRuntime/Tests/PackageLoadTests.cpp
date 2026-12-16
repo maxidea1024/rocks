@@ -383,7 +383,8 @@ TEST(AssetPackage_InstantiateArgumentsAndResolver) {
 
 // 로드 hook의 진단 분류(AS 5.7절 8·9): 쿠킹의 Required 실효 누락은 실패(손상 — writer가
 // 거부하므로), 에디터는 세고 계속한다. 모르는 필드·더 새 버전은 읽기 전용 표시, 그 밖 진단은
-// 무시한다. Soft 수집·BulkDataRef 관찰은 빈 ref를 건너뛴다.
+// 무시한다. 형이 바뀐 필드(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4)도 모르는
+// 필드처럼 읽기 전용 표시다. Soft 수집·BulkDataRef 관찰은 빈 ref를 건너뛴다.
 TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
     SystemAllocator allocator;
     const bool cookedValues[] = {true, false};
@@ -398,6 +399,10 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
         CHECK(hooks.sawNewer);
         hooks.sawNewer = false;
         diagnostic.kind = FieldDiagnosticKind::NewerVersion;
+        CHECK(hooks.Report(diagnostic));
+        CHECK(hooks.sawNewer);
+        hooks.sawNewer = false;
+        diagnostic.kind = FieldDiagnosticKind::RetypedField;
         CHECK(hooks.Report(diagnostic));
         CHECK(hooks.sawNewer);
         // 그 밖의 진단(선언되지 않은 enum 값 등)은 무시한다(그래프가 정책대로 처리한다).

@@ -796,6 +796,7 @@ struct WorldBodyAccess {
         graph.hooks = options.hooks;
         graph.policy.skippedFlags = options.skippedFlags;
         graph.policy.excludedFlags = excluded;
+        graph.policy.retypedField = options.retypedField;
         graph.skipNodes = options.skipNodes;
 
         if (judged.readOnly) {

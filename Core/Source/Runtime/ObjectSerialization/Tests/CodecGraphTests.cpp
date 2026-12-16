@@ -371,6 +371,102 @@ TEST(Codec_EditorOnlyFieldIdsWithoutEditorData) {
     CHECK(types.Shutdown());
 }
 
+// RetypedField 진단 수다.
+usize RetypedCount(const RecordingHooks& hooks) noexcept {
+    usize count = 0;
+    for (usize index = 0; index < hooks.diagnosticCount; ++index) {
+        if (hooks.diagnostics[index].kind == FieldDiagnosticKind::RetypedField) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+// 형이 바뀐 저장 필드(Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1): 스키마에 있는
+// FieldId(depth — int32, wire I64)가 F32로 저장됐다. 기본(Reject)은 TypeMismatch, SkipAndReport는
+// 건너뛰고(생성자 값) RetypedField 진단 하나(FieldId·저장 wire), 진단 받을 곳이 없는
+// SkipAndReport는 InvalidArgument다. wire가 같으면 정책과 무관하게 읽는다. 한 필드 기록이라 빠진
+// 필드 진단도 오므로 RetypedField만 센다.
+TEST(Codec_RetypedFieldRejectOrSkip) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    REQUIRE(RegisterWorldFixture(types));
+    const Guid depthId = SchemaField(TypeOf<WorldChild>(), "depth").id;
+    {
+        ObjectRegistry target(allocator, types, {0x4344, 0x52});
+        ArchiveWriter floatPayload(allocator);
+        REQUIRE(floatPayload.WriteF32(2.5f));
+        auto retyped = OneFieldRecord(allocator, TypeIdOf<WorldChild>(), depthId, WireType::F32,
+                                      floatPayload.View());
+        REQUIRE(retyped);
+        auto graph = test::graph::Single(allocator, TypeIdOf<WorldChild>(), retyped.Value().View());
+        REQUIRE(graph);
+
+        RecordingHooks hooks;
+        ObjectGraphLoadOptions options;
+        options.hooks = &hooks;
+        CHECK(LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.Value().View(),
+                              options)
+                  .Error() == ErrorCode::TypeMismatch);
+        CHECK(RetypedCount(hooks) == 0);
+
+        options.policy.retypedField = RetypedFieldPolicy::SkipAndReport;
+        {
+            auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                          graph.Value().View(), options);
+            REQUIRE(loaded);
+            auto borrowed =
+                target.Resolve<WorldChild>(target.OwnerAccess(), loaded.Value().Handle());
+            REQUIRE(borrowed);
+            CHECK(borrowed.Value().Get().Value()->depth == 0);
+        }
+
+        CHECK(RetypedCount(hooks) == 1);
+        for (usize index = 0; index < hooks.diagnosticCount; ++index) {
+            const auto& diagnostic = hooks.diagnostics[index];
+            if (diagnostic.kind == FieldDiagnosticKind::RetypedField) {
+                CHECK(diagnostic.field == depthId);
+                CHECK(diagnostic.value == static_cast<int64>(WireType::F32));
+                CHECK(diagnostic.pathSize == 0);
+                CHECK(diagnostic.objectType == TypeIdOf<WorldChild>());
+            }
+        }
+
+        options.hooks = nullptr;
+        CHECK(LoadObjectGraph(allocator, target, types, target.OwnerAccess(), graph.Value().View(),
+                              options)
+                  .Error() == ErrorCode::InvalidArgument);
+
+        // 같은 wire는 판정 밖이다(정책과 무관하게 읽는다).
+        ArchiveWriter intPayload(allocator);
+        REQUIRE(intPayload.WriteI64(4));
+        auto same = OneFieldRecord(allocator, TypeIdOf<WorldChild>(), depthId, WireType::I64,
+                                   intPayload.View());
+        REQUIRE(same);
+        auto sameGraph =
+            test::graph::Single(allocator, TypeIdOf<WorldChild>(), same.Value().View());
+        REQUIRE(sameGraph);
+        RecordingHooks quiet;
+        options.hooks = &quiet;
+        {
+            auto loaded = LoadObjectGraph(allocator, target, types, target.OwnerAccess(),
+                                          sameGraph.Value().View(), options);
+            REQUIRE(loaded);
+            auto borrowed =
+                target.Resolve<WorldChild>(target.OwnerAccess(), loaded.Value().Handle());
+            REQUIRE(borrowed);
+            CHECK(borrowed.Value().Get().Value()->depth == 4);
+        }
+
+        CHECK(RetypedCount(quiet) == 0);
+        REQUIRE(target.Collect(target.OwnerAccess()));
+        REQUIRE(target.Shutdown(target.OwnerAccess()));
+    }
+
+    CHECK(types.Shutdown());
+}
+
 // 저장 버전이 현재보다 높으면 migrate를 부르지 않는다. 기본은 Unsupported, 높은 버전 정책이면 아는
 // 필드만 읽고 NewerVersion을 보고한다.
 TEST(Codec_NewerRecordVersionPolicy) {
