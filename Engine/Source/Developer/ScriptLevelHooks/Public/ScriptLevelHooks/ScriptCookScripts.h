@@ -91,6 +91,9 @@ private:
     UniquePtr<input::ActionNameDictionary> actions_;
     UniquePtr<ObjectRegistry> anchor_;
     UniquePtr<ScriptProgramHost> host_;
+    // host_가 anchor에 묶여 링크됐는지다(거짓이면 묶기 실패를 되돌리지 못해 쥐고만 있는 host —
+    // binder·키에 주지 않는다).
+    bool linked_ = false;
     UniquePtr<ScriptWorldRegistryBinder> binder_;
     AssetTypeHookRegistration token_;
     UniquePtr<ScriptClassKeys> keys_;

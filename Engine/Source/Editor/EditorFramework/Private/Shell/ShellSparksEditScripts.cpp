@@ -91,6 +91,7 @@ ShellSparksEditScripts::~ShellSparksEditScripts() noexcept {
     // 레벨 세션은 이미 끝났다(묶인 World 없음). 닫지 못하면 host 소멸이 Fatal로 원인을 남긴다
     // (32.105절 nit 3 — 셸 종료 때 Sparks 객체가 남은 계약 위반). binder는 host보다 먼저 뗀다(R5 —
     // 묶인 합류가 남았으면 binder 소멸이 Fatal로 원인을 남긴다).
+    // 묶인 합류가 남아 떼지 못하면 SetHost가 Error를 남기고, 아래 binder 소멸이 Fatal로 끝낸다.
     if (binder_) {
         (void)binder_->SetHost(nullptr);
     }
@@ -393,6 +394,12 @@ void ShellSparksEditScripts::Rebuild() noexcept {
     }
 
     if (!CloseHost()) {
+        // 옛 host가 열린 채 남았으면(앞서 닫지 못한 host가 먼저 막힘) binder를 다시 붙인다 — 편집
+        // World와 레벨 사본이 같은 프로그램을 쓴다. 닫는 중으로 옮겨졌으면 host 없음이 맞다.
+        if (binder_ && host_) {
+            (void)binder_->SetHost(host_.Get());
+        }
+
         ReportRebuildBlocked();
         return;
     }

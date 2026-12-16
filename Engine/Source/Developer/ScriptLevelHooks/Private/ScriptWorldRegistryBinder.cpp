@@ -63,14 +63,15 @@ Result<void> ScriptWorldRegistryBinder::SetHost(ScriptProgramHost* host) noexcep
 
     host_ = host;
     reported_ = nullptr;
+    reportedAny_ = false;
     return Result<void>::Success();
 }
 
 Result<void> ScriptWorldRegistryBinder::Bind(ObjectRegistry& registry) const noexcept {
     if (platform::CurrentThreadId() != owner_) {
         Log::Error(LogScriptLevelHooks,
-                   "ScriptWorldRegistryBinder::Bind was called off the thread that owns the type "
-                   "registry; Sparks classes cannot be bound there");
+                   "ScriptWorldRegistryBinder::Bind was called off the thread that made it; Sparks "
+                   "classes cannot be bound there");
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
@@ -103,19 +104,31 @@ Result<void> ScriptWorldRegistryBinder::Bind(ObjectRegistry& registry) const noe
     if (bound) {
         bound = joined.Session().BindRegistry(registry, registry.OwnerAccess(), context_, reason);
     } else {
-        reason.Append("the program could not be joined");
+        (void)reason.TryAppendFormat("the program could not be joined ({})",
+                                     ErrorCodeName(bound.Error()));
     }
 
     if (!bound) {
-        // 묶지 못한 합류 session에는 runtime이 없다 — 닫기는 실패하지 않는다.
-        if (auto closed = joined.Close(); !closed) {
+        // 묶기가 실패해도 등록 되돌리기가 막히면 session이 registry에 묶인 채 남는다. 풀기를 다시
+        // 해 보고, 그래도 묶였거나 닫지 못하면 묶인 성공으로 돌려 레벨 쪽 Release가 다시 풀게
+        // 한다(LevelScriptHooks 계약 — 실패한 Bind 뒤에는 Release가 오지 않는다).
+        Result<void> undone = Result<void>::Success();
+        if (joined.Session().BoundRegistry() == &registry) {
+            undone = joined.Session().ReleaseRegistry(registry);
+        }
+
+        if (undone) {
+            undone = joined.Close();
+        }
+
+        if (!undone) {
             Log::Error(LogScriptLevelHooks,
-                       "ScriptWorldRegistryBinder could not close a joined host that failed to "
-                       "bind ({Error})",
-                       ErrorCodeName(closed.Error()));
+                       "ScriptWorldRegistryBinder could not undo a failed bind ({Error}); the "
+                       "temporary registry stays bound until its Release",
+                       ErrorCodeName(undone.Error()));
             joined_ = Move(made.Value());
             registry_ = &registry;
-            return Result<void>::Failure(closed.Error());
+            return Result<void>::Success();
         }
 
         if (bound.Error() == ErrorCode::OutOfMemory) {
@@ -141,7 +154,13 @@ void ScriptWorldRegistryBinder::Release(ObjectRegistry& registry) const noexcept
     }
 
     if (joined_) {
-        if (auto released = joined_->Session().ReleaseRegistry(registry); !released) {
+        // 실패한 Bind가 남긴 합류는 이미 풀렸을 수 있다(닫기만 남음).
+        Result<void> released = Result<void>::Success();
+        if (joined_->Session().BoundRegistry() == &registry) {
+            released = joined_->Session().ReleaseRegistry(registry);
+        }
+
+        if (!released) {
             Log::Error(
                 LogScriptLevelHooks,
                 "ScriptWorldRegistryBinder could not release a temporary registry ({Error}); "
@@ -166,11 +185,12 @@ void ScriptWorldRegistryBinder::Release(ObjectRegistry& registry) const noexcept
 
 void ScriptWorldRegistryBinder::ReportUnavailable(StringView reason) const noexcept {
     const ScriptProgram* program = host_->CurrentProgram();
-    if (program == reported_) {
+    if (reportedAny_ && program == reported_) {
         return;
     }
 
     reported_ = program;
+    reportedAny_ = true;
     Log::Error(LogScriptLevelHooks,
                "Sparks classes are unavailable in a temporary level registry: {Reason}; levels "
                "with Sparks classes fail there",

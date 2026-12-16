@@ -125,12 +125,32 @@ Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry
                    "levels with Sparks classes fail to cook with an unknown type",
                    programFile, assets, reason.View());
         static_cast<void>(registry.Shutdown(registry.OwnerAccess()));
-        static_cast<void>(host.Value()->Close());
+        Result<void> undone = Result<void>::Success();
+        if (host.Value()->Session().BoundRegistry() == &registry) {
+            undone = host.Value()->Session().ReleaseRegistry(registry);
+        }
+
+        if (undone) {
+            undone = host.Value()->Close();
+        }
+
+        if (!undone) {
+            // 묶인 채 남은 host·anchor를 지금 놓으면 소멸이 Fatal이다 — 쿠킹 끝(Stop)까지 쥐고
+            // binder에는 주지 않는다(linked_ 거짓).
+            Log::Error(LogScriptLevelHooks,
+                       "The Sparks cook program could not undo its failed anchor binding "
+                       "({Error}); it is kept until the cook ends",
+                       ErrorCodeName(undone.Error()));
+            anchor_ = Move(anchor.Value());
+            host_ = Move(host.Value());
+        }
+
         return bound.Error() == ErrorCode::OutOfMemory ? Move(bound) : Result<void>::Success();
     }
 
     anchor_ = Move(anchor.Value());
     host_ = Move(host.Value());
+    linked_ = true;
     return Result<void>::Success();
 }
 
@@ -160,7 +180,8 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
     ScriptRegistryContext context;
     context.tags = tags_.Get();
     context.settings = settings;
-    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, host_.Get(),
+    ScriptProgramHost* linkedHost = linked_ ? host_.Get() : nullptr;
+    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, linkedHost,
                                                                 types, context);
     if (!binder) {
         return fail(Result<void>::Failure(binder.Error()));
@@ -180,7 +201,7 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
     }
 
     token_ = Move(registered.Value());
-    if (host_) {
+    if (linked_) {
         auto keys = UniquePtr<ScriptClassKeys>::TryMake(allocator_, allocator_);
         if (!keys) {
             return fail(Result<void>::Failure(keys.Error()));
@@ -219,9 +240,11 @@ void ScriptCookScripts::Stop() noexcept {
                        ErrorCodeName(closed.Error()));
         }
 
+        // 풀지 못했으면 이 소멸이 Fatal로 원인을 남긴다(ScriptSession 소멸 규칙 — 위 Error가 먼저).
         host_.Reset();
     }
 
+    linked_ = false;
     anchor_.Reset();
     actions_.Reset();
     tags_.Reset();

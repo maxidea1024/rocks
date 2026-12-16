@@ -29,6 +29,12 @@ struct ForeignBind {
     ErrorCode error = ErrorCode::None;
 };
 
+// 다른 스레드에서 Release를 부르고 끝난다.
+void ReleaseFromForeignThread(void* context) noexcept {
+    auto& state = *static_cast<ForeignBind*>(context);
+    state.binder->Release(*state.registry);
+}
+
 } // namespace
 
 // 셸 생성자: Bind하면 합류 host가 클래스를 등록하고 Probe를 만들 수 있다(초기값은 instancing).
@@ -120,6 +126,15 @@ TEST(ScriptWorldRegistryBinder_LinkRefusedBindsNothing) {
     CHECK(logs.Contains("Sparks classes are unavailable in a temporary level registry"));
     CHECK(logs.Contains("no action name dictionary"));
     CHECK(ErrorsAre(logs, 1));
+
+    // host를 다시 붙이면(셸 다시 세우기) 원인을 다시 한 번 남긴다.
+    REQUIRE(binder.SetHost(nullptr));
+    REQUIRE(binder.SetHost(&opened.host));
+    ObjectRegistry again(types.env.allocator, types.env.types, {HookContextHigh, 49});
+    REQUIRE(binder.Bind(again));
+    REQUIRE(again.Shutdown(again.OwnerAccess()));
+    binder.Release(again);
+    CHECK(ErrorsAre(logs, 2));
 }
 
 // 묶인 동안 SetHost는 InvalidArgument다(옛 host를 닫지 말라는 신호 — R5). Release 뒤
@@ -167,8 +182,18 @@ TEST(ScriptWorldRegistryBinder_OtherThread) {
     REQUIRE(thread.Join() == platform::ThreadStatus::Success);
     CHECK(foreign.error == ErrorCode::WrongContext);
     CHECK(!binder.IsBound());
-    CHECK(logs.Contains("off the thread that owns the type registry"));
+    CHECK(logs.Contains("off the thread that made it"));
+
+    // 다른 스레드의 Release도 거절이고 묶임은 그대로다(만든 스레드의 Release가 푼다).
+    REQUIRE(binder.Bind(registry));
+    platform::Thread releaser;
+    REQUIRE(releaser.Start(&ReleaseFromForeignThread, &foreign) == platform::ThreadStatus::Success);
+    REQUIRE(releaser.Join() == platform::ThreadStatus::Success);
+    CHECK(binder.IsBound());
+    CHECK(logs.Contains("got a registry it did not bind on this thread"));
     REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+    binder.Release(registry);
+    CHECK(!binder.IsBound());
 }
 
 // World 생성자는 바깥 subsystem의 host를 찾고(없으면 Get() null) World 문맥으로 묶는다. 셸 생성자에

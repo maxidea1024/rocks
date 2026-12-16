@@ -40,8 +40,8 @@ class World;
 // 번).
 //
 // 수명: host·types·context의 사전·설정은 이 객체보다 오래 산다. 묶인 합류가 남은 채 소멸하면
-// Fatal이다(Release 실패가 이미 Error를 남겼다). 만든 스레드 전용이다(TypeRegistry·공유 객체 소유
-// 스레드).
+// Fatal이다(Release 실패가 이미 Error를 남겼다). 만든 스레드 전용이다 — Bind·Release는 만든
+// 스레드와 비교한다(TypeRegistry·공유 객체 소유 스레드에서 만드는 것은 호출자 몫이다).
 class ROCKS_SCRIPTLEVELHOOKS_API ScriptWorldRegistryBinder final
     : public LevelScriptRegistryBinder {
 public:
@@ -92,7 +92,9 @@ private:
     uint64 owner_ = 0;
     mutable UniquePtr<ScriptProgramHost> joined_;
     mutable ObjectRegistry* registry_ = nullptr;
+    // 원인을 남긴 parent 세대다(reportedAny_가 거짓이면 아직 없음 — 세대 없는 host 포함).
     mutable const ScriptProgram* reported_ = nullptr;
+    mutable bool reportedAny_ = false;
 };
 
 } // namespace rocks
