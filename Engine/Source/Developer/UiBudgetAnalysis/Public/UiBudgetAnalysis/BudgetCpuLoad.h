@@ -22,6 +22,7 @@ inline constexpr double BudgetOtherCpuLoadLimit = 0.10;
 //       if (platform::QueryCpuTimes(end) == platform::CpuTimesQuery::Ok &&
 //           BudgetOtherCpuLoad(begin, end) > BudgetOtherCpuLoadLimit) { /* 측정 버림 */ }
 //   }
-double BudgetOtherCpuLoad(const platform::CpuTimes& begin, const platform::CpuTimes& end) noexcept;
+ROCKS_UIBUDGETANALYSIS_API double BudgetOtherCpuLoad(const platform::CpuTimes& begin,
+                                                     const platform::CpuTimes& end) noexcept;
 
 } // namespace rocks::ui::budget
