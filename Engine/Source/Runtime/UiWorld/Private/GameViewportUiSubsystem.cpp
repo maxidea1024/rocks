@@ -113,6 +113,7 @@ Result<void> GameViewportUiSubsystem::Attach(GameViewportUi& viewport) noexcept 
 
     viewport_ = &viewport;
     viewport.attachedTo_ = this;
+    ++attachGeneration_;
     return Result<void>::Success();
 }
 
@@ -135,10 +136,15 @@ void GameViewportUiSubsystem::Detach() noexcept {
 
     viewport_->attachedTo_ = nullptr;
     viewport_ = nullptr;
+    ++attachGeneration_;
 }
 
 GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
     return viewport_;
+}
+
+uint64 GameViewportUiSubsystem::AttachGeneration() const noexcept {
+    return attachGeneration_;
 }
 
 Result<void> GameViewportUiSubsystem::AddWidget(ObjectHandle widget,

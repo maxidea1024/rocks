@@ -253,9 +253,12 @@ private:
     float localCapLength_;
 };
 
-// 선분이 축 정렬인지다(가로 또는 세로).
+// 선분이 축 정렬인지다(가로 또는 세로). 길이 0 선분은 방향이 없어 축 정렬이 아니다.
 bool IsAxisAligned(Vec2 delta) noexcept {
-    return math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance;
+    const bool degenerate =
+        math::Abs(delta.x) < LineAxisTolerance && math::Abs(delta.y) < LineAxisTolerance;
+    return !degenerate &&
+           (math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance);
 }
 
 // 두 축 정렬 선분이 서로 수직인지다(가로 다음 세로, 세로 다음 가로).
@@ -408,6 +411,21 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
             positions[i] = {math::Floor(positions[i].x + 0.5f - centerX) + centerX,
                             math::Floor(positions[i].y + 0.5f - centerY) + centerY};
         }
+
+        // 맞춘 뒤 같은 자리에 겹친 연속 점은 하나로 줄인다(색은 첫 점 것). 길이 0 선분이 남으면
+        // 정사각 이음 판정에서 영 벡터가 가로로 보여 모서리를 두 번 칠하거나 비운다.
+        usize kept = count == 0 ? 0 : 1;
+        for (usize i = 1; i < count; ++i) {
+            if (positions[i].x != positions[kept - 1].x ||
+                positions[i].y != positions[kept - 1].y) {
+                positions[kept] = positions[i];
+                colors[kept] = colors[i];
+                ++kept;
+            }
+        }
+
+        (void)positions.TryResize(kept); // 줄이기는 실패하지 않는다.
+        (void)colors.TryResize(kept);
 
         // GeometrySink는 변환을 참조로 들므로 이름 있는 항등 변환을 넘긴다.
         const AffineTransform2D identity{};

@@ -12,6 +12,12 @@
 #include <UiWorld/InputRoute.h>
 #include <UiWorld/ViewportInputState.h>
 
+namespace rocks::ui {
+
+class ScreenInputRouter;
+
+} // namespace rocks::ui
+
 namespace rocks {
 
 class GameViewportUiSubsystem;
@@ -121,7 +127,24 @@ public:
     // player의 입력 사건 하나를 보낸다. 마우스·터치·키·문자·패드는 UI(InputAdapter)와 게임 중
     // 어디로 갈지 정하고, 창 사건(focus 상실·capture 상실·마우스 떠남·테두리 누름)은 UI에 알린 뒤
     // ToGame이다 (게임 입력 상태도 정리해야 한다). 오류: 없는 플레이어 NotFound, UI 라우팅 오류.
+    //
+    // 그 플레이어에 화면 라우터가 걸려 있으면(SetPlayerRouter) UI가 처리하지 않은 사건은 라우터의
+    // RouteUnhandled가 본다(UE viewport InputKey → ProcessInput — Docs/Design/UiToolkit 51.6절 UG2a
+    // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
+    // 라우터가 차단을 정한다.
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+
+    // 플레이어의 화면 라우터를 건다(PlayerScreenUi가 활성 라우터를 고를 때마다 부른다). null이면
+    // 뗀다. router는 걸려 있는 동안 살아 있어야 한다. 없는 플레이어는 NotFound다.
+    Result<void> SetPlayerRouter(ObjectHandle player, ui::ScreenInputRouter* router) noexcept;
+    // 플레이어의 PC 있음과 PC 커서 표시(UE APlayerController::bShowMouseCursor)를 알린다.
+    // viewport는 PC가 있는 첫 플레이어의 값을 쓴다(UE GetFirstLocalPlayerController — 51.6절 UG2a
+    // 3항). 없는 플레이어는 NotFound다.
+    Result<void> SetPlayerCursor(ObjectHandle player, bool hasController, bool showCursor) noexcept;
+    // viewport에 키보드 focus를 준다(GameViewportHost::FocusViewport — 실패하면 Warning).
+    void FocusViewport() noexcept;
+    // 커서를 viewport 가운데로 옮긴다(GameViewportHost::SetCursorPosition — 실패하면 Warning).
+    void CenterCursor() noexcept;
 
     // 입력 상태를 바꾼다(마지막으로 쓴 쪽이 이긴다 — UE ApplyInputMode가 viewport 하나를 바꾼다).
     // releaseCapture이거나, 입력 무시를 켜거나 capture 모드가 없음이 되면 걸린 capture를 푼다(UE
@@ -131,9 +154,9 @@ public:
     const ViewportInputState& InputState() const noexcept;
     // 걸린 capture를 푼다(UE SlateOperations.ReleaseMouseCapture — UiOnly·GameAndUi 적용).
     void ReleaseCapture() noexcept;
-    // 창 focus가 있으면 지금 capture한다(UE GameOnly의 UseHighPrecisionMouseMovement). 기준점은
-    // 마지막 포인터 위치이고, 아직 모르면 viewport 가운데다. 입력 무시나 capture 없음 모드면
-    // 아무것도 하지 않는다.
+    // 창 focus가 있으면 지금 상대 이동으로 capture한다(UE GameOnly·영구 capture 화면 설정의
+    // UseHighPrecisionMouseMovement). 기준점은 마지막 포인터 위치이고, 아직 모르면 viewport
+    // 가운데다. 입력 무시나 capture 없음 모드면 아무것도 하지 않는다.
     void CaptureNow() noexcept;
     bool IsCaptured() const noexcept;
     // 그 플레이어의 UI focus를 비운다(viewport focus — UE GameOnly SetUserFocus(viewport)). 없는
@@ -147,13 +170,32 @@ private:
         ObjectHandle player;
         SharedPtr<ui::AnchorCanvas> layer;
         uint32 user = 0;
+        // 그 플레이어의 활성 화면 라우터다(없으면 null — PlayerScreenUi가 건다).
+        ui::ScreenInputRouter* router = nullptr;
+        // PC가 있는지와 PC 커서 표시다(PlayerScreenUi::Sync가 알린다).
+        bool hasController = false;
+        bool showCursor = false;
     };
 
     const PlayerEntry* FindPlayer(ObjectHandle player) const noexcept;
+    PlayerEntry* FindPlayerForWrite(ObjectHandle player) noexcept;
     uint32 FreeUser() const noexcept;
+    // PC가 있는 첫 플레이어다(UE GetFirstLocalPlayerController — 없으면 null).
+    const PlayerEntry* FirstControllerPlayer() const noexcept;
+    // capture 규칙이 보는 PC 커서 표시다(UE PC && ShouldShowMouseCursor — PC가 없으면 거짓).
+    bool CaptureSeesCursor() const noexcept;
+    // 커서가 보이는지다(UE GetCursor — 창 focus도 capture도 없으면 보임, PC가 없으면 보임).
+    bool CursorShown() const noexcept;
     bool CaptureStartsOn(input::MouseButton button) const noexcept;
-    // 상대 이동 기준점이 anchor인 capture를 건다(viewport 지역 픽셀).
-    void BeginCapture(Vec2 anchor) noexcept;
+    // 상대 이동 기준점이 anchor인 capture를 건다(viewport 지역 픽셀). relative면 상대 이동이다.
+    void BeginCapture(Vec2 anchor, bool relative) noexcept;
+    // 누름·focus 되찾음 capture의 상대 이동 여부다(UE SceneViewport.cpp 753–783행 — 커서를 숨기는
+    // capture이거나 PC가 커서를 숨길 때).
+    bool PressCaptureIsRelative() const noexcept;
+    // UI가 처리하지 않은 사건을 라우터에 보낸다(라우터가 없으면 거짓 — 게임). 참이면 게임에 주지
+    // 않는다.
+    Result<bool> RouteUnhandled(ui::ScreenInputRouter* router,
+                                const input::InputEvent& event) noexcept;
     // 마지막 포인터 위치다. 아직 모르면 viewport 가운데다(UE SceneViewport.cpp 1435행).
     Vec2 PointerAnchor() const noexcept;
     Vec2 ViewportCenter() const noexcept;
@@ -167,8 +209,10 @@ private:
     void SyncWindow() noexcept;
     // 배치·그리기 목록을 지금 크기로 갱신한다(Record·RecordToTexture 공용).
     Result<void> UpdateBatch() noexcept;
-    Result<InputRoute> RoutePointer(const input::InputEvent& event) noexcept;
-    Result<InputRoute> RouteKey(const input::InputEvent& event) noexcept;
+    Result<InputRoute> RoutePointer(const input::InputEvent& event,
+                                    ui::ScreenInputRouter* router) noexcept;
+    Result<InputRoute> RouteKey(const input::InputEvent& event,
+                                ui::ScreenInputRouter* router) noexcept;
 
     Allocator& allocator_;
     GameViewportHost& host_;
@@ -193,6 +237,8 @@ private:
     bool windowFocused_ = true;
     bool fullscreen_ = false;
     bool captured_ = false;
+    // 걸린 capture가 상대 이동인지다(BeginCapture가 정한다).
+    bool relativeCapture_ = false;
     bool mouseLocked_ = false;
     bool cursorHidden_ = false;
     bool pointerLocked_ = false;

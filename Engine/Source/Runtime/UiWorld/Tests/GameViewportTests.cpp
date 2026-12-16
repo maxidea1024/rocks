@@ -4,7 +4,11 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Object/NativeClass.h>
+#include <Gameplay/PlayerController.h>
 #include <TestSupport/Test.h>
+#include <UiScreens/Screen.generated.h>
+#include <UiScreens/ScreenInputRouter.h>
+#include <UiScreens/ScreenStackWidget.generated.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
@@ -12,8 +16,9 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 
-// 게임 viewport UI 시험이다(Docs/Design/UiToolkit 51.5절 UG1): 플레이어 layer·Widget 표·소유
-// 플레이어 규칙·World 제거·입력 모드(viewport 상태 기계)를 엔진·GameInstance·LocalPlayer와 함께
+// 게임 viewport UI 시험이다(Docs/Design/UiToolkit 51.5절 UG1·51.6절 UG2a): 플레이어 layer·Widget
+// 표·소유 플레이어 규칙·World 제거·입력 모드(viewport 상태 기계), 화면 입력(UI 먼저·메뉴 차단·
+// 화면 설정 적용·PC 쪽 Sync·컨테이너 여럿·두 플레이어)을 엔진·GameInstance·LocalPlayer와 함께
 // 본다.
 
 // 시험 실행기(Programs/FoundationTests/Private/Main.cpp)가 정의한다.
@@ -60,10 +65,24 @@ public:
         pointerLocked = false;
     }
 
+    Result<void> FocusViewport() noexcept override {
+        ++focusRequests;
+        return Result<void>::Success();
+    }
+
+    Result<void> SetCursorPosition(float x, float y) noexcept override {
+        ++cursorMoves;
+        cursorAt = Vec2(x, y);
+        return Result<void>::Success();
+    }
+
     bool cursorVisible = true;
     bool mouseLocked = false;
     bool pointerLocked = false;
     Vec2 lockAt{};
+    uint32 focusRequests = 0;
+    uint32 cursorMoves = 0;
+    Vec2 cursorAt{};
 };
 
 // 해체 통지 hook이 다시 붙이려는 시도다(수명 시험 하나 동안만 쓴다).
@@ -137,9 +156,27 @@ public:
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override {
         ui::PointerReply reply;
         reply.handled = event.type == ui::PointerEventType::Down;
+        if (reply.handled) {
+            ++presses;
+        }
+
         return reply;
     }
+
+    uint32 presses = 0;
 };
+
+// 플레이어 layer에 붙인 화면 스택이다(Widget root와 layer에 넣은 Element).
+struct PlacedScreenStack {
+    RootRef<ui::ScreenStackWidget> widget;
+    SharedPtr<ui::Element> element;
+};
+
+// 시험 PC의 가짜 handle이다(PlayerScreenUi는 handle로 교체만 본다).
+constexpr ObjectHandle FirstControllerHandle{0x5043, 1, 1};
+constexpr ObjectHandle SecondControllerHandle{0x5043, 2, 1};
+// 스택 컨테이너 Element가 없을 때의 사용자 번호다.
+constexpr uint32 NoStackUser = ~uint32{0};
 
 const EngineSubsystemType viewportEngineSubsystems[] = {
     MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
@@ -301,6 +338,144 @@ struct ViewportFixture {
         return target;
     }
 
+    // 그 플레이어의 PlayerScreenUi다(플레이어가 있는 동안 유효하다).
+    PlayerScreenUi* ScreenUi(ObjectHandle player) noexcept {
+        PlayerScreenUi* screens = nullptr;
+        (void)client->WithInstance([&](GameInstance& instance) noexcept {
+            return instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+                screens = local.GetSubsystem<PlayerScreenUi>();
+            });
+        });
+        return screens;
+    }
+
+    // 엔진 Registry에 화면 스택을 만들어 그 플레이어 화면 입력에 layer로 등록하고, Element를
+    // 플레이어 layer 전체에 붙여 배치한다(나중에 붙인 것이 위다).
+    Result<PlacedScreenStack> PlaceStack(ObjectHandle player, int32 layer) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto made = objects.NewObject<ui::ScreenStackWidget>(
+            access, GeneratedType<ui::ScreenStackWidget>::Id());
+        if (!made) {
+            return Result<PlacedScreenStack>::Failure(made.Error());
+        }
+
+        if (auto added = ScreenUi(player)->AddScreens(made.Value().Handle(), layer); !added) {
+            return Result<PlacedScreenStack>::Failure(added.Error());
+        }
+
+        auto stack = objects.ResolveForWrite<ui::ScreenStackWidget>(access, made.Value().Handle());
+        if (!stack) {
+            return Result<PlacedScreenStack>::Failure(stack.Error());
+        }
+
+        auto element = stack.Value().Get().Value()->TakeElement(objects);
+        if (!element) {
+            return Result<PlacedScreenStack>::Failure(element.Error());
+        }
+
+        ui::CanvasSlot slot;
+        slot.anchorMin = Vec2(0.0f, 0.0f);
+        slot.anchorMax = Vec2(1.0f, 1.0f);
+        if (auto added = viewport.PlayerLayer(player)->TryAddSlot(element.Value(), slot); !added) {
+            return Result<PlacedScreenStack>::Failure(added.Error());
+        }
+
+        const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+        if (auto painted = viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+            !painted) {
+            return Result<PlacedScreenStack>::Failure(painted.Error());
+        }
+
+        PlacedScreenStack placed;
+        placed.widget = Move(made.Value());
+        placed.element = Move(element.Value());
+        return Result<PlacedScreenStack>::Success(Move(placed));
+    }
+
+    // 스택에 화면을 올리고 입력 설정을 준다.
+    Result<ObjectHandle> PushScreen(const PlacedScreenStack& stack,
+                                    const ui::ScreenInputConfig& config) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(access, stack.widget.Handle());
+        if (!widget) {
+            return Result<ObjectHandle>::Failure(widget.Error());
+        }
+
+        auto pushed =
+            widget.Value().Get().Value()->PushScreen(ClassRef<ui::Screen>::Of<ui::Screen>());
+        if (!pushed) {
+            return pushed;
+        }
+
+        auto screen = objects.ResolveForWrite<ui::Screen>(access, pushed.Value());
+        if (!screen) {
+            return Result<ObjectHandle>::Failure(screen.Error());
+        }
+
+        screen.Value().Get().Value()->SetInputConfig(config);
+        return pushed;
+    }
+
+    Result<void> SetScreenConfig(ObjectHandle screen,
+                                 const ui::ScreenInputConfig& config) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto resolved = objects.ResolveForWrite<ui::Screen>(access, screen);
+        if (!resolved) {
+            return Result<void>::Failure(resolved.Error());
+        }
+
+        resolved.Value().Get().Value()->SetInputConfig(config);
+        return Result<void>::Success();
+    }
+
+    Result<void> PopScreen(const PlacedScreenStack& stack, ObjectHandle screen) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(access, stack.widget.Handle());
+        return widget ? widget.Value().Get().Value()->RemoveScreen(screen)
+                      : Result<void>::Failure(widget.Error());
+    }
+
+    // 스택 컨테이너가 묶인 UI 사용자 번호다(Element가 없으면 NoStackUser).
+    uint32 StackUser(const PlacedScreenStack& stack) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(access, stack.widget.Handle());
+        if (!widget) {
+            return NoStackUser;
+        }
+
+        auto native = widget.Value().Get().Value()->NativeContainer();
+        return native ? native->UserId() : NoStackUser;
+    }
+
+    // 스택 Element를 layer에서 떼고(Detach가 layer를 지울 수 있게) 화면을 비운 뒤 Element를 놓는다
+    // (UserWidget 트리 제거가 하는 일 — 엔진 종료 때 화면 객체가 남지 않게).
+    bool Unplace(ObjectHandle player, const PlacedScreenStack& stack) noexcept {
+        if (!viewport.PlayerLayer(player)->RemoveChild(*stack.element)) {
+            return false;
+        }
+
+        ObjectRegistry& objects = engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(access, stack.widget.Handle());
+        if (!widget || !widget.Value().Get().Value()->ClearScreens()) {
+            return false;
+        }
+
+        widget.Value().Get().Value()->ReleaseElements();
+        return true;
+    }
+
     SystemAllocator allocator;
     RecordingViewportHost host;
     GameInstanceConfig game;
@@ -347,6 +522,28 @@ InputRoute RouteOf(GameViewportUi& viewport, ObjectHandle player,
     CHECK(route);
     // 실패하면 CHECK가 시험을 실패로 적고, 단언이 기대하지 않는 값을 돌려준다.
     return route ? route.Value() : InputRoute::Consumed;
+}
+
+// 호스트 입구(PlayerScreenUi::RouteInput — 활성 라우터를 고른 뒤 viewport 라우팅)다.
+InputRoute ScreenRouteOf(PlayerScreenUi& screens, const input::InputEvent& event) noexcept {
+    auto route = screens.RouteInput(event);
+    CHECK(route);
+    return route ? route.Value() : InputRoute::Consumed;
+}
+
+// 메뉴 설정(UE FUIInputConfig 기본 — Menu·capture 없음)이다.
+ui::ScreenInputConfig MenuConfig(bool ignoreGameInput = false) noexcept {
+    ui::ScreenInputConfig config;
+    config.ignoreMove = ignoreGameInput;
+    config.ignoreLook = ignoreGameInput;
+    return config;
+}
+
+// capture 없는 Game 설정이다(처리하지 않은 입력은 게임).
+ui::ScreenInputConfig GameConfig() noexcept {
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::Game;
+    return config;
 }
 
 } // namespace
@@ -512,7 +709,7 @@ TEST(UiWorld_GameViewportInputModesRouteAndCapture) {
 
     // 첫 상태는 UE 엔진 기본(첫 누름 포함 영구 capture·capture 때 잠금)이다.
     CHECK(viewport.InputState().captureMode ==
-          MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown);
+          ui::MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown);
 
     // GameAndUi: UI가 처리한 누름은 UI, 처리하지 않은 누름은 게임이고 누르는 동안 capture한다.
     REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
@@ -530,7 +727,7 @@ TEST(UiWorld_GameViewportInputModesRouteAndCapture) {
     CHECK(!viewport.IsCaptured() && host.cursorVisible);
 
     // UiOnly: 게임 입력 없음, capture 없음, LockAlways 잠금. focus 대상이 없으면 focus를 유지한다.
-    REQUIRE(fixture.SetMode(player, InputModeUiOnly{.lockMode = MouseLockMode::LockAlways}));
+    REQUIRE(fixture.SetMode(player, InputModeUiOnly{.lockMode = ui::MouseLockMode::LockAlways}));
     CHECK(host.mouseLocked);
     CHECK(RouteOf(viewport, player, enter) == InputRoute::ToUi);
     CHECK(RouteOf(viewport, player, unhandledKey) == InputRoute::ToUi);
@@ -605,12 +802,27 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
     CHECK(!viewport.IsCaptured() && !host.pointerLocked && host.cursorVisible);
 
-    // 커서를 숨기지 않는 GameAndUi capture는 절대 이동이다.
+    // 커서를 숨기지 않는 GameAndUi capture는 PC가 커서를 보이면 절대 이동이다(SceneViewport.cpp
+    // 753–754행). PC가 없으면 capture는 숨김으로 본다 — 상대 이동이다.
     REQUIRE(fixture.SetMode(player, InputModeGameAndUi{.hideCursorDuringCapture = false}));
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured() && host.pointerLocked && !host.cursorVisible);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+    REQUIRE(viewport.SetPlayerCursor(player, true, true));
     CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
     CHECK(viewport.IsCaptured() && !host.pointerLocked && host.cursorVisible);
     CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
     CHECK(!viewport.IsCaptured());
+    // PC가 커서를 숨기면 capture한 viewport의 커서는 숨고(GetCursor None) 상대 이동이며, 놓아도
+    // 커서가 보이지 않으니 누르는 동안 모드만 푼다.
+    REQUIRE(viewport.SetPlayerCursor(player, true, false));
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured() && host.pointerLocked && !host.cursorVisible);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured() && !host.cursorVisible);
+    REQUIRE(viewport.SetPlayerCursor(player, false, false));
+    CHECK(host.cursorVisible);
 
     // 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 패널 밖이어도 넘긴다(개정 11). 그
     // 놓음이 누른 단추 묶음을 비워 뒤의 누름 capture가 놓음에서 풀린다.
@@ -631,9 +843,12 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
         CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
     }
 
-    // 오른쪽 누름 동안: 왼쪽 누름은 capture하지 않고, 오른쪽 놓음만 푼다.
+    // 오른쪽 누름 동안: 왼쪽 누름은 capture하지 않고, 오른쪽 놓음만 푼다. 모드 규칙만 보도록 PC가
+    // 커서를 숨긴다(커서가 보이면 모든 단추를 놓을 때 모드와 상관없이 푼다 — SceneViewport.cpp
+    // 822–826행).
+    REQUIRE(viewport.SetPlayerCursor(player, true, false));
     ViewportInputState rightOnly = viewport.InputState();
-    rightOnly.captureMode = MouseCaptureMode::CaptureDuringRightMouseDown;
+    rightOnly.captureMode = ui::MouseCaptureMode::CaptureDuringRightMouseDown;
     viewport.SetInputState(rightOnly);
     CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
     CHECK(!viewport.IsCaptured());
@@ -646,6 +861,14 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     CHECK(viewport.IsCaptured());
     CHECK(RouteOf(viewport, player, press(input::MouseButton::Right)) == InputRoute::ToGame);
     CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+    // 커서가 보이면(PC 없음 — GetCursor 기본) 같은 순서의 왼쪽 놓음이 모든 단추를 놓아 푼다.
+    REQUIRE(viewport.SetPlayerCursor(player, false, false));
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
     CHECK(!viewport.IsCaptured());
 
     // 영구 모드는 focus를 되찾으면 가운데에서 바로 capture한다. FocusLost 사건도 창 focus를 끈다.
@@ -680,10 +903,13 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     CHECK(viewport.IsCaptured() && host.pointerLocked);
     CHECK(host.lockAt == pressedAt);
 
-    // LockInFullscreen은 전체 화면일 때만 가둔다.
+    // LockInFullscreen은 capture 중이면 창 모드여도 가두고(UE LockDuringCapture), capture가 없으면
+    // 전체 화면일 때만 가둔다(ShouldAlwaysLockMouse).
     ViewportInputState fullscreenLock = viewport.InputState();
-    fullscreenLock.lockMode = MouseLockMode::LockInFullscreen;
+    fullscreenLock.lockMode = ui::MouseLockMode::LockInFullscreen;
     viewport.SetInputState(fullscreenLock);
+    CHECK(viewport.IsCaptured() && host.mouseLocked);
+    viewport.ReleaseCapture();
     CHECK(!host.mouseLocked);
     viewport.SetFullscreen(true);
     CHECK(host.mouseLocked);
@@ -838,7 +1064,7 @@ TEST(UiWorld_GameViewportFocusIsPerPlayerAndLastModeWins) {
         // 다른 플레이어의 GameAndUi가 viewport 상태를 덮지만 첫 플레이어 focus는 그대로다.
         REQUIRE(fixture.SetMode(second.Value(), InputModeGameAndUi{}));
         CHECK(!viewport.InputState().ignoreInput);
-        CHECK(viewport.InputState().captureMode == MouseCaptureMode::CaptureDuringMouseDown);
+        CHECK(viewport.InputState().captureMode == ui::MouseCaptureMode::CaptureDuringMouseDown);
         CHECK(viewport.App().GetFocus(firstUser.Value()));
 
         // focus 없는 UiOnly는 기존 focus를 유지한다(키는 UI).
@@ -940,4 +1166,347 @@ TEST(UiWorld_GameViewportDpiScale) {
         const float difference = scale > item.scale ? scale - item.scale : item.scale - scale;
         CHECK(difference <= Tolerance);
     }
+}
+
+// UG2a 6항: UI가 먼저 받는다 — 메뉴 화면이 위에 있어도 화면 밖 HUD 버튼은 클릭을 받고, 메뉴는
+// 처리하지 않은 키·포인터를 게임에 주지 않는다(capture 중 포인터도). Game 화면은 처리하지 않은
+// 입력을 게임에 준다.
+TEST(UiWorld_PlayerScreensRouteUiFirstAndMenuBlocks) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    auto hud = fixture.PlaceTarget(player);
+    REQUIRE(hud);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    const auto unhandledKey = input::InputEvent::KeyDown(input::Key::A);
+    const auto pressHud = MouseEvent(input::InputEventType::MouseDown, InsideTarget);
+    const auto releaseHud = MouseEvent(input::InputEventType::MouseUp, InsideTarget);
+    const auto pressOutside = MouseEvent(input::InputEventType::MouseDown, OutsideTarget);
+    const auto releaseOutside = MouseEvent(input::InputEventType::MouseUp, OutsideTarget);
+    // 첫 고르기 전에는 라우터가 없다 — 컨테이너 Element가 생긴 뒤 첫 고르기에서 만든다.
+    CHECK(screens->ActiveRouter() == nullptr);
+
+    auto menu = fixture.PushScreen(stack.Value(), MenuConfig());
+    REQUIRE(menu);
+    CHECK(ScreenRouteOf(*screens, pressHud) == InputRoute::ToUi);
+    CHECK(hud.Value()->presses == 1);
+    CHECK(screens->ActiveRouter() != nullptr);
+    (void)ScreenRouteOf(*screens, releaseHud);
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToUi);
+    CHECK(ScreenRouteOf(*screens, pressOutside) == InputRoute::ToUi);
+    CHECK(!viewport.IsCaptured());
+    (void)ScreenRouteOf(*screens, releaseOutside);
+
+    // Game 화면: HUD는 여전히 UI가 받고, 처리하지 않은 입력은 게임이다.
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), GameConfig()));
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToGame);
+    CHECK(ScreenRouteOf(*screens, pressHud) == InputRoute::ToUi);
+    CHECK(hud.Value()->presses == 2);
+    (void)ScreenRouteOf(*screens, releaseHud);
+    CHECK(ScreenRouteOf(*screens, pressOutside) == InputRoute::ToGame);
+    (void)ScreenRouteOf(*screens, releaseOutside);
+
+    // 누르는 동안 capture하는 Game 화면에서 capture를 건 뒤 메뉴로 바뀌면 capture 중 포인터도
+    // 게임에 주지 않는다.
+    REQUIRE(fixture.SetScreenConfig(
+        menu.Value(),
+        ui::ScreenInputConfig::WithCapture(ui::ScreenInputMode::Game,
+                                           ui::MouseCaptureMode::CaptureDuringMouseDown, true)));
+    CHECK(ScreenRouteOf(*screens, pressOutside) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), MenuConfig()));
+    CHECK(ScreenRouteOf(*screens, MouseEvent(input::InputEventType::MouseMove, OutsideTarget)) ==
+          InputRoute::ToUi);
+    CHECK(!viewport.IsCaptured());
+    (void)ScreenRouteOf(*screens, releaseOutside);
+
+    // 메뉴를 닫으면 차단이 풀린다(빈 컨테이너는 Game) — 마지막 라우터가 라우팅을 계속한다.
+    ui::ScreenInputRouter* last = screens->ActiveRouter();
+    REQUIRE(fixture.PopScreen(stack.Value(), menu.Value()));
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToGame);
+    CHECK(screens->ActiveRouter() == last);
+    CHECK(fixture.Unplace(player, stack.Value()));
+    CHECK(viewport.PlayerLayer(player)->RemoveChild(*hud.Value()));
+}
+
+// UG2a 2·3·4항: 화면 설정이 viewport capture·잠금·커서와 PC 커서에 맞게 적용되고, 다시 보일 때
+// 가운데로 옮기며(첫 적용·터치 제외) 영구 capture는 viewport focus를 요청한다.
+TEST(UiWorld_PlayerScreensApplyViewportInput) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    auto& host = fixture.host;
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    PlayerController controller(fixture.allocator);
+    const Vec2 center(static_cast<float>(ViewportWidth) * 0.5f,
+                      static_cast<float>(ViewportHeight) * 0.5f);
+    // PC 커서 기본은 거짓이다(UE bShowMouseCursor).
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(!screens->ShowMouseCursor());
+
+    // 첫 적용(메뉴): PC 커서를 켜고 capture를 푼다. 첫 적용이라 가운데로 옮기지 않는다.
+    auto screen = fixture.PushScreen(stack.Value(), MenuConfig());
+    REQUIRE(screen);
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(screens->ShowMouseCursor());
+    CHECK(viewport.InputState().captureMode == ui::MouseCaptureMode::NoCapture);
+    CHECK(!viewport.IsCaptured() && host.cursorVisible && !host.mouseLocked);
+    CHECK(host.cursorMoves == 0 && host.focusRequests == 0);
+
+    // 영구 capture(숨김): PC 커서 끔, viewport focus 요청, 바로 상대 이동 capture, capture 때 잠금.
+    REQUIRE(fixture.SetScreenConfig(
+        screen.Value(),
+        ui::ScreenInputConfig::WithCapture(ui::ScreenInputMode::Game,
+                                           ui::MouseCaptureMode::CapturePermanently, true)));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(!screens->ShowMouseCursor());
+    CHECK(host.focusRequests == 1);
+    CHECK(viewport.IsCaptured() && host.pointerLocked && host.mouseLocked && !host.cursorVisible);
+
+    // 다시 메뉴: 커서가 다시 보이므로 가운데로 옮긴다.
+    REQUIRE(fixture.SetScreenConfig(screen.Value(), MenuConfig()));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(!viewport.IsCaptured() && host.cursorVisible && !host.mouseLocked);
+    CHECK(host.cursorMoves == 1 && host.cursorAt == center);
+
+    // 영구 capture인데 잠금 없음이고 PC 커서가 숨으면 capture 때 잠금으로 쓴다(UE 1925–1950행 —
+    // 다시 capture할 때도 잠근다).
+    ui::ScreenInputConfig unlocked = ui::ScreenInputConfig::WithCapture(
+        ui::ScreenInputMode::Game, ui::MouseCaptureMode::CapturePermanently, true);
+    unlocked.lockMode = ui::MouseLockMode::DoNotLock;
+    REQUIRE(fixture.SetScreenConfig(screen.Value(), unlocked));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(viewport.InputState().lockMode == ui::MouseLockMode::LockOnCapture);
+    CHECK(viewport.IsCaptured() && host.mouseLocked);
+    // 커서를 숨기지 않는 영구 capture는 잠금 없음 그대로이고 PC 커서는 보인다.
+    unlocked.hideCursorDuringCapture = false;
+    REQUIRE(fixture.SetScreenConfig(screen.Value(), unlocked));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(screens->ShowMouseCursor());
+    CHECK(viewport.InputState().lockMode == ui::MouseLockMode::DoNotLock);
+    CHECK(viewport.IsCaptured() && !host.mouseLocked);
+    CHECK(host.cursorMoves == 2);
+
+    // 터치 장치면 다시 보여도 옮기지 않는다.
+    REQUIRE(fixture.SetScreenConfig(
+        screen.Value(),
+        ui::ScreenInputConfig::WithCapture(ui::ScreenInputMode::Game,
+                                           ui::MouseCaptureMode::CapturePermanently, true)));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(!screens->ShowMouseCursor());
+    auto device = screens->ActiveRouter()->ObserveDevice();
+    REQUIRE(device);
+    device.Value()->SetDevice(ui::ScreenInputDevice::Touch);
+    REQUIRE(fixture.SetScreenConfig(screen.Value(), MenuConfig()));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(screens->ShowMouseCursor());
+    CHECK(host.cursorMoves == 2);
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2a 7항: PC 쪽 적용은 Sync에서 — 이동·시선 무시는 원하는 값을 맞추고, Flush는 한 프레임 늦게
+// 한 번이다. PC가 바뀌면 새 PC에 무시를 다시 걸고 커서를 마지막 설정에서 다시 정한다.
+TEST(UiWorld_PlayerScreensSyncControllerInput) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    PlayerController first(fixture.allocator);
+    PlayerController second(fixture.allocator);
+
+    // 스페이스에 묶은 Jump다 — Flush가 눌린 바인딩을 끝내는지로 Flush 시점을 본다.
+    constexpr Guid jump{0x55473241, 1};
+    input::InputContextBundle bundle(fixture.allocator);
+    bundle.id = Guid{0x55473241, 2};
+    {
+        input::InputActionData action(fixture.allocator);
+        action.id = jump;
+        REQUIRE(bundle.actions.TryPushBack(Move(action)));
+        input::InputBinding binding(fixture.allocator);
+        binding.action = jump;
+        REQUIRE(binding.key.TryAssign("SpaceBar"));
+        REQUIRE(bundle.data.bindings.TryPushBack(Move(binding)));
+    }
+
+    REQUIRE(first.ActionInput().AddContext(Move(bundle), 0));
+    input::InputState keys;
+    const input::ActionEvalContext evaluation{1.0 / 60.0, 1.0, false, 0.0f, false, 0};
+    const input::InputEvent spaceDown[] = {input::InputEvent::KeyDown(input::Key::Space)};
+    const auto jumpEvents = [&]() noexcept { return first.ActionInput().ActionState(jump).events; };
+    // 첫 평가가 컨텍스트를 다시 만든다 — 그때 눌린 키는 놓을 때까지 무시하므로 빈 프레임부터다.
+    keys.BeginFrame({});
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    keys.BeginFrame(Span<const input::InputEvent>(spaceDown, 1));
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    CHECK(jumpEvents() == (input::ActionEvent::Started | input::ActionEvent::Triggered));
+
+    // 프레임 N: 메뉴(무시 켬)를 열면 무시는 이 Sync에서, Flush는 다음 프레임 Sync에서다.
+    auto menu = fixture.PushScreen(stack.Value(), MenuConfig(true));
+    REQUIRE(menu);
+    screens->Sync(FirstControllerHandle, &first);
+    CHECK(first.IsMoveInputIgnored() && first.IsLookInputIgnored());
+    keys.BeginFrame({});
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    CHECK(jumpEvents() == input::ActionEvent::Triggered);
+    // 프레임 N+1: Flush — 눌린 채인 Jump가 끝난다.
+    screens->Sync(FirstControllerHandle, &first);
+    keys.BeginFrame({});
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    CHECK(jumpEvents() == input::ActionEvent::Completed);
+    // Flush는 한 번이다 — 놓고 다시 누르면 시작한다.
+    screens->Sync(FirstControllerHandle, &first);
+    const input::InputEvent spaceUp[] = {input::InputEvent::KeyUp(input::Key::Space)};
+    keys.BeginFrame(Span<const input::InputEvent>(spaceUp, 1));
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    screens->Sync(FirstControllerHandle, &first);
+    keys.BeginFrame(Span<const input::InputEvent>(spaceDown, 1));
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    CHECK(jumpEvents() == (input::ActionEvent::Started | input::ActionEvent::Triggered));
+
+    // 같은 설정을 다시 Sync해도 무시 수는 하나다.
+    screens->Sync(FirstControllerHandle, &first);
+    first.SetIgnoreMoveInput(false);
+    CHECK(!first.IsMoveInputIgnored());
+    first.SetIgnoreMoveInput(true);
+
+    // PC 교체: 새 PC에 무시를 다시 걸고 커서를 마지막 설정(메뉴 — 보임)에서 다시 정한다.
+    screens->SetShowMouseCursor(false);
+    CHECK(!screens->ShowMouseCursor());
+    screens->Sync(SecondControllerHandle, &second);
+    CHECK(second.IsMoveInputIgnored() && second.IsLookInputIgnored());
+    CHECK(screens->ShowMouseCursor());
+
+    // 메뉴를 Game으로 바꾸면 지금 PC의 무시를 푼다.
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), GameConfig()));
+    screens->Sync(SecondControllerHandle, &second);
+    CHECK(!second.IsMoveInputIgnored() && !second.IsLookInputIgnored());
+
+    // PC가 없으면 요청한 Flush는 버린다(다음 PC에 늦게 걸리지 않는다) — 눌린 채인 Jump가 그대로다.
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), MenuConfig()));
+    screens->Sync(ObjectHandle{}, nullptr);
+    screens->Sync(FirstControllerHandle, &first);
+    screens->Sync(FirstControllerHandle, &first);
+    keys.BeginFrame({});
+    REQUIRE(first.ActionInput().Evaluate(keys, evaluation));
+    CHECK(jumpEvents() == input::ActionEvent::Triggered);
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2a 5항: 컨테이너 여럿 — 활성 화면이 있는 가장 위 layer의 라우터가 활성이고, 메뉴를 닫으면 아래
+// 컨테이너로 돌아간다. 활성 화면이 없으면 SetInputMode가 덮이지 않는다. 등록 오류.
+TEST(UiWorld_PlayerScreensSelectActiveContainer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    // 창이 붙지 않았으면 NotReady다.
+    CHECK(screens->AddScreens(ObjectHandle{0x5043, 3, 1}, 0).Error() == ErrorCode::NotReady);
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const auto unhandledKey = input::InputEvent::KeyDown(input::Key::A);
+
+    auto game = fixture.PlaceStack(player, 0);
+    auto menus = fixture.PlaceStack(player, 1);
+    REQUIRE(game && menus);
+    // 오류: 빈 handle·화면 컨테이너가 아닌 Widget은 InvalidArgument, 다시 등록은 AlreadyExists,
+    // 없는 등록 지우기는 NotFound.
+    CHECK(screens->AddScreens(ObjectHandle{}, 0).Error() == ErrorCode::InvalidArgument);
+    auto plain = fixture.NewScreen();
+    REQUIRE(plain);
+    CHECK(screens->AddScreens(plain.Value().Handle(), 0).Error() == ErrorCode::InvalidArgument);
+    CHECK(screens->AddScreens(game.Value().widget.Handle(), 0).Error() == ErrorCode::AlreadyExists);
+    CHECK(screens->RemoveScreens(plain.Value().Handle()).Error() == ErrorCode::NotFound);
+
+    auto hud = fixture.PushScreen(game.Value(), GameConfig());
+    REQUIRE(hud);
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToGame);
+    ui::ScreenInputRouter* gameRouter = screens->ActiveRouter();
+    REQUIRE(gameRouter != nullptr);
+
+    // 위 layer에 메뉴가 열리면 그 라우터가 활성이다.
+    auto menu = fixture.PushScreen(menus.Value(), MenuConfig());
+    REQUIRE(menu);
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToUi);
+    ui::ScreenInputRouter* menuRouter = screens->ActiveRouter();
+    CHECK(menuRouter != nullptr && menuRouter != gameRouter);
+    // 메뉴를 닫으면 아래 Game 컨테이너로 돌아간다.
+    REQUIRE(fixture.PopScreen(menus.Value(), menu.Value()));
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToGame);
+    CHECK(screens->ActiveRouter() == gameRouter);
+
+    // 활성 화면이 없으면 마지막 설정 그대로다 — SetInputMode(GameOnly)가 덮이지 않는다.
+    REQUIRE(fixture.PopScreen(game.Value(), hud.Value()));
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    screens->Sync(ObjectHandle{}, nullptr);
+    CHECK(viewport.InputState().captureMode == ui::MouseCaptureMode::CapturePermanently);
+    CHECK(viewport.IsCaptured());
+    CHECK(ScreenRouteOf(*screens, unhandledKey) == InputRoute::ToGame);
+    CHECK(screens->ActiveRouter() == gameRouter);
+
+    // 등록을 지우면 그 라우터도 없어진다.
+    REQUIRE(screens->RemoveScreens(game.Value().widget.Handle()));
+    CHECK(screens->ActiveRouter() == nullptr);
+    CHECK(fixture.Unplace(player, game.Value()));
+    CHECK(fixture.Unplace(player, menus.Value()));
+}
+
+// UG2a 5·6항: 두 플레이어는 각자 라우터와 UI 사용자를 갖는다 — 한 플레이어의 메뉴가 다른 플레이어
+// 입력을 막지 않는다. 창을 떼면 라우터가 모두 지워진다.
+TEST(UiWorld_PlayerScreensSeparatePlayers) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    PlayerScreenUi* firstScreens = fixture.ScreenUi(first);
+    PlayerScreenUi* secondScreens = fixture.ScreenUi(second.Value());
+    REQUIRE(firstScreens != nullptr && secondScreens != nullptr);
+    auto firstStack = fixture.PlaceStack(first, 0);
+    auto secondStack = fixture.PlaceStack(second.Value(), 0);
+    REQUIRE(firstStack && secondStack);
+    auto firstUser = viewport.PlayerUser(first);
+    auto secondUser = viewport.PlayerUser(second.Value());
+    REQUIRE(firstUser && secondUser);
+    CHECK(firstUser.Value() != secondUser.Value());
+    CHECK(fixture.StackUser(firstStack.Value()) == firstUser.Value());
+    CHECK(fixture.StackUser(secondStack.Value()) == secondUser.Value());
+
+    const auto unhandledKey = input::InputEvent::KeyDown(input::Key::A);
+    REQUIRE(fixture.PushScreen(firstStack.Value(), MenuConfig()));
+    REQUIRE(fixture.PushScreen(secondStack.Value(), GameConfig()));
+    CHECK(ScreenRouteOf(*firstScreens, unhandledKey) == InputRoute::ToUi);
+    CHECK(ScreenRouteOf(*secondScreens, unhandledKey) == InputRoute::ToGame);
+    CHECK(firstScreens->ActiveRouter() != nullptr && secondScreens->ActiveRouter() != nullptr);
+    CHECK(firstScreens->ActiveRouter() != secondScreens->ActiveRouter());
+
+    // 창을 떼면 라우터가 지워지고, 다시 붙이기 전에는 라우팅하지 않는다.
+    CHECK(fixture.Unplace(first, firstStack.Value()));
+    CHECK(fixture.Unplace(second.Value(), secondStack.Value()));
+    subsystem->Detach();
+    CHECK(firstScreens->RouteInput(unhandledKey).Error() == ErrorCode::NotReady);
+    CHECK(secondScreens->RouteInput(unhandledKey).Error() == ErrorCode::NotReady);
+    CHECK(firstScreens->ActiveRouter() == nullptr);
+    CHECK(secondScreens->ActiveRouter() == nullptr);
 }

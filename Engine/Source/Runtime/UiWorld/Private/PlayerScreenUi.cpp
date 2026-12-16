@@ -1,7 +1,12 @@
 #include <UiWorld/PlayerScreenUi.h>
 
+#include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
 #include <Engine/Engine.h>
+#include <Gameplay/PlayerController.h>
+#include <UiScreens/ScreenContainerWidget.generated.h>
+#include <UiScreens/ScreenInputRouter.h>
+#include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlayerScreenUi)
@@ -12,36 +17,101 @@ namespace {
 
 constexpr LogCategory LogPlayerScreenUi{"UiWorld"};
 
+// 마지막으로 적용한 화면 설정에서 PC 커서 값을 정한다(UE ApplyUIInputConfig 1907–1925행 —
+// 영구 capture면 숨김의 반대, 아니면 보임).
+bool PlayerScreenCursorFor(const ui::ScreenInputConfig& config) noexcept {
+    return ui::IsPermanentCapture(config.captureMode) ? !config.hideCursorDuringCapture : true;
+}
+
 } // namespace
 
+// 등록·라우터·PC 의도다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로
+// 만든다.
+struct PlayerScreenUi::State {
+    struct Screens {
+        ObjectHandle widget;
+        int32 layer = 0;
+        // 라우터가 참조하는 컨테이너다(라우터보다 오래 산다).
+        SharedPtr<ui::ScreenContainer> container;
+        UniquePtr<ui::ScreenInputRouter> router;
+    };
+
+    explicit State(Allocator& allocator) noexcept : allocator(allocator), screens(allocator) {
+    }
+
+    Allocator& allocator;
+    Array<Screens> screens;
+    ui::ScreenInputRouter* active = nullptr;
+    // 활성 라우터에 입력 호스트를 걸었는지다(활성 화면이 없으면 뗀다).
+    bool hostAttached = false;
+    uint64 generation = 0;
+    bool routing = false;
+
+    // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
+    Optional<ui::ScreenInputConfig> lastConfig;
+    bool showCursor = false;
+
+    ObjectHandle controller{};
+    bool desiredIgnoreMove = false;
+    bool desiredIgnoreLook = false;
+    // controller에 적용한 무시다(Controller 무시는 수를 센다).
+    bool appliedIgnoreMove = false;
+    bool appliedIgnoreLook = false;
+    bool flushRequested = false;
+    bool flushDue = false;
+};
+
+PlayerScreenUi::PlayerScreenUi() noexcept = default;
+
+PlayerScreenUi::~PlayerScreenUi() noexcept = default;
+
 Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
-    auto* viewports = player.GetEngine().GetSubsystem<GameViewportUiSubsystem>();
+    Engine& engine = player.GetEngine();
+    auto* viewports = engine.GetSubsystem<GameViewportUiSubsystem>();
     if (viewports == nullptr) {
         Log::Error(LogPlayerScreenUi,
                    "PlayerScreenUi needs GameViewportUiSubsystem in EngineConfig::subsystems");
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    auto state = UniquePtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
     if (auto added = viewports->AddPlayer(player.Handle()); !added) {
         return added;
     }
 
+    state.Value()->generation = viewports->AttachGeneration();
+    state_ = Move(state.Value());
+    engine_ = &engine;
     viewports_ = viewports;
     player_ = player.Handle();
     return Result<void>::Success();
 }
 
 void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
+    if (state_) {
+        if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
+            (void)viewport->SetPlayerRouter(player_, nullptr);
+        }
+
+        DropRouters();
+    }
+
     if (viewports_ != nullptr) {
         viewports_->RemovePlayer(player_);
     }
 
+    state_.Reset();
+    engine_ = nullptr;
     viewports_ = nullptr;
     player_ = {};
 }
 
 Result<void> PlayerScreenUi::SetInputMode(const InputModeUiOnly& mode) noexcept {
-    GameViewportUi* viewport = viewports_ != nullptr ? viewports_->Viewport() : nullptr;
+    GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -49,15 +119,14 @@ Result<void> PlayerScreenUi::SetInputMode(const InputModeUiOnly& mode) noexcept 
     // UE FInputModeUIOnly::ApplyInputMode: focus·잠금 → capture 풀기 → 입력 무시·capture 없음.
     ViewportInputState state = viewport->InputState();
     state.ignoreInput = true;
-    state.captureMode = MouseCaptureMode::NoCapture;
+    state.captureMode = ui::MouseCaptureMode::NoCapture;
     state.lockMode = mode.lockMode;
-    state.relativeMovement = false;
     viewport->SetInputState(state, true);
     return mode.focus.IsNull() ? Result<void>::Success() : FocusWidget(mode.focus);
 }
 
 Result<void> PlayerScreenUi::SetInputMode(const InputModeGameAndUi& mode) noexcept {
-    GameViewportUi* viewport = viewports_ != nullptr ? viewports_->Viewport() : nullptr;
+    GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
@@ -65,22 +134,21 @@ Result<void> PlayerScreenUi::SetInputMode(const InputModeGameAndUi& mode) noexce
     // UE FInputModeGameAndUI::ApplyInputMode: 누르는 동안 capture, capture 중 커서 숨김.
     ViewportInputState state = viewport->InputState();
     state.ignoreInput = false;
-    state.captureMode = MouseCaptureMode::CaptureDuringMouseDown;
+    state.captureMode = ui::MouseCaptureMode::CaptureDuringMouseDown;
     state.lockMode = mode.lockMode;
     state.hideCursorDuringCapture = mode.hideCursorDuringCapture;
-    state.relativeMovement = false;
     viewport->SetInputState(state, true);
     return mode.focus.IsNull() ? Result<void>::Success() : FocusWidget(mode.focus);
 }
 
 Result<void> PlayerScreenUi::SetInputMode(const InputModeGameOnly& mode) noexcept {
-    GameViewportUi* viewport = viewports_ != nullptr ? viewports_->Viewport() : nullptr;
+    GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     // UE FInputModeGameOnly::ApplyInputMode: viewport focus·high precision·capture 때 잠금·영구
-    // capture(첫 누름 소비 여부).
+    // capture(첫 누름 소비 여부). 바로 capture는 늘 상대 이동이다.
     if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
         return cleared;
     }
@@ -88,21 +156,351 @@ Result<void> PlayerScreenUi::SetInputMode(const InputModeGameOnly& mode) noexcep
     ViewportInputState state = viewport->InputState();
     state.ignoreInput = false;
     state.captureMode = mode.consumeCaptureMouseDown
-                            ? MouseCaptureMode::CapturePermanently
-                            : MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown;
-    state.lockMode = MouseLockMode::LockOnCapture;
-    state.relativeMovement = true;
+                            ? ui::MouseCaptureMode::CapturePermanently
+                            : ui::MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown;
+    state.lockMode = ui::MouseLockMode::LockOnCapture;
     viewport->SetInputState(state);
+    viewport->FocusViewport();
     viewport->CaptureNow();
     return Result<void>::Success();
+}
+
+Result<void> PlayerScreenUi::AddScreens(ObjectHandle container, int32 layer) noexcept {
+    GameViewportUi* viewport = LiveViewport();
+    if (viewport == nullptr || !state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (container.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const auto& screens : state_->screens) {
+        if (screens.widget == container) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    auto user = viewport->PlayerUser(player_);
+    if (!user) {
+        return Result<void>::Failure(user.Error());
+    }
+
+    if (auto reserved = state_->screens.TryReserve(state_->screens.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    {
+        ObjectRegistry& objects = engine_->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto borrowed = objects.ResolveForWrite<ui::ScreenContainerWidget>(access, container);
+        if (!borrowed) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto bound = borrowed.Value().Get().Value()->BindPlayer(user.Value()); !bound) {
+            return bound;
+        }
+    }
+
+    State::Screens screens;
+    screens.widget = container;
+    screens.layer = layer;
+    return state_->screens.TryPushBack(Move(screens));
+}
+
+Result<void> PlayerScreenUi::RemoveScreens(ObjectHandle container) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (state_->routing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    GameViewportUi* viewport = LiveViewport();
+    for (usize index = 0; index < state_->screens.Size(); ++index) {
+        auto& screens = state_->screens[index];
+        if (screens.widget != container) {
+            continue;
+        }
+
+        if (screens.router && screens.router.Get() == state_->active) {
+            screens.router->SetInputHost(nullptr);
+            state_->active = nullptr;
+            state_->hostAttached = false;
+            if (viewport != nullptr) {
+                (void)viewport->SetPlayerRouter(player_, nullptr);
+            }
+        }
+
+        return state_->screens.TryRemoveAt(index);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) noexcept {
+    GameViewportUi* viewport = LiveViewport();
+    if (viewport == nullptr || !state_) {
+        return Result<InputRoute>::Failure(ErrorCode::NotReady);
+    }
+
+    if (state_->routing) {
+        return Result<InputRoute>::Failure(ErrorCode::Busy);
+    }
+
+    SelectRouter(*viewport);
+    state_->routing = true;
+    auto routed = viewport->RouteInput(player_, event);
+    state_->routing = false;
+    return routed;
+}
+
+void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* controller) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    State& state = *state_;
+    if (controllerHandle != state.controller) {
+        // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
+        // (UE는 다시 적용하지 않는다 — 51.6절 "UE와 다른 점").
+        state.controller = controllerHandle;
+        state.appliedIgnoreMove = false;
+        state.appliedIgnoreLook = false;
+        state.showCursor = state.lastConfig ? PlayerScreenCursorFor(*state.lastConfig) : false;
+    }
+
+    ReportCursor();
+    if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
+        SelectRouter(*viewport);
+    }
+
+    if (controller == nullptr) {
+        state.flushDue = false;
+        state.flushRequested = false;
+        return;
+    }
+
+    if (state.appliedIgnoreMove != state.desiredIgnoreMove) {
+        controller->SetIgnoreMoveInput(state.desiredIgnoreMove);
+        state.appliedIgnoreMove = state.desiredIgnoreMove;
+    }
+
+    if (state.appliedIgnoreLook != state.desiredIgnoreLook) {
+        controller->SetIgnoreLookInput(state.desiredIgnoreLook);
+        state.appliedIgnoreLook = state.desiredIgnoreLook;
+    }
+
+    // UE SetTimerForNextTick(1900–1905행): 앞 프레임에 요청한 Flush를 지금 한다. 그래서 요청한
+    // 프레임의 평가가 눌림으로 본 게임 키도 풀린다.
+    if (state.flushDue) {
+        controller->ActionInput().Flush();
+    }
+
+    state.flushDue = state.flushRequested;
+    state.flushRequested = false;
+}
+
+void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    state_->showCursor = show;
+    ReportCursor();
+}
+
+bool PlayerScreenUi::ShowMouseCursor() const noexcept {
+    return state_ && state_->showCursor;
 }
 
 ObjectHandle PlayerScreenUi::Player() const noexcept {
     return player_;
 }
 
+ui::ScreenInputRouter* PlayerScreenUi::ActiveRouter() const noexcept {
+    return state_ ? state_->active : nullptr;
+}
+
+void PlayerScreenUi::SetIgnoreMoveInput(bool ignore) noexcept {
+    if (state_) {
+        state_->desiredIgnoreMove = ignore;
+    }
+}
+
+void PlayerScreenUi::SetIgnoreLookInput(bool ignore) noexcept {
+    if (state_) {
+        state_->desiredIgnoreLook = ignore;
+    }
+}
+
+void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
+                                        bool touchDevice) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    State& state = *state_;
+    const bool firstApply = !state.lastConfig;
+    const bool wasHidden = !state.showCursor;
+    state.lastConfig = config;
+    state.showCursor = PlayerScreenCursorFor(config);
+    GameViewportUi* viewport = LiveViewport();
+    if (viewport == nullptr) {
+        return;
+    }
+
+    ReportCursor();
+    // UE 1907–1950행: capture 모드·잠금 모드·capture 중 숨김은 viewport에, 입력 무시는 쓰지 않는다
+    // (메뉴 차단은 라우터 결과다).
+    ViewportInputState input = viewport->InputState();
+    input.captureMode = config.captureMode;
+    input.lockMode = config.lockMode;
+    input.hideCursorDuringCapture = config.hideCursorDuringCapture;
+    if (ui::IsPermanentCapture(config.captureMode)) {
+        // PC 커서가 숨으면 UE는 이 적용에서 한 번 잠근다. Rocks viewport는 잠금을 상태에서
+        // 계산하므로 capture 때 잠금으로 쓴다(다시 capture할 때도 잠근다 — 51.6절 "UE와 다른 점").
+        if (!state.showCursor && input.lockMode == ui::MouseLockMode::DoNotLock) {
+            input.lockMode = ui::MouseLockMode::LockOnCapture;
+        }
+
+        viewport->SetInputState(input);
+        viewport->FocusViewport();
+        viewport->CaptureNow();
+    } else {
+        viewport->SetInputState(input, true);
+    }
+
+    // UE 1957–1985행: 커서가 다시 보이면 가운데로 옮긴다. 이 호스트의 첫 적용(bForceRefresh)과
+    // 터치는 옮기지 않는다.
+    if (wasHidden && state.showCursor && !firstApply && !touchDevice) {
+        viewport->CenterCursor();
+    }
+}
+
+void PlayerScreenUi::FlushPressedKeys() noexcept {
+    if (state_) {
+        state_->flushRequested = true;
+    }
+}
+
 Result<void> PlayerScreenUi::FocusWidget(ObjectHandle widget) noexcept {
     return viewports_->FocusWidget(player_, widget);
+}
+
+GameViewportUi* PlayerScreenUi::LiveViewport() noexcept {
+    if (viewports_ == nullptr || !state_) {
+        return nullptr;
+    }
+
+    // 창을 떼면 플레이어 layer와 그 Element가 사라진다 — 라우터는 옛 Application을 가리키므로
+    // 지운다.
+    if (const uint64 generation = viewports_->AttachGeneration();
+        generation != state_->generation) {
+        DropRouters();
+        state_->generation = generation;
+    }
+
+    return viewports_->Viewport();
+}
+
+void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
+    State& state = *state_;
+    State::Screens* best = nullptr;
+    {
+        ObjectRegistry& objects = engine_->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        for (auto& screens : state.screens) {
+            SharedPtr<ui::ScreenContainer> native;
+            auto borrowed =
+                objects.ResolveForWrite<ui::ScreenContainerWidget>(access, screens.widget);
+            if (borrowed) {
+                native = borrowed.Value().Get().Value()->NativeContainer();
+            }
+
+            if (native.Get() != screens.container.Get()) {
+                // Element가 새로 생겼거나 다시 만들어졌거나 사라졌다 — 라우터를 그 컨테이너에
+                // 맞춘다.
+                if (screens.router && screens.router.Get() == state.active) {
+                    screens.router->SetInputHost(nullptr);
+                    state.active = nullptr;
+                    state.hostAttached = false;
+                }
+
+                screens.router.Reset();
+                screens.container = {};
+                if (native) {
+                    auto router = UniquePtr<ui::ScreenInputRouter>::TryMake(
+                        state.allocator, state.allocator, viewport.App(), *native);
+                    if (!router) {
+                        Log::Warning(LogPlayerScreenUi,
+                                     "Could not create the screen input router: {Error}",
+                                     router.Error());
+                        continue;
+                    }
+
+                    screens.router = Move(router.Value());
+                    screens.container = Move(native);
+                }
+            }
+
+            // 활성 화면이 있는 컨테이너 중 layer가 가장 큰 것, 같으면 나중에 더한 것이다.
+            if (screens.router && !screens.container->ActiveScreen().IsNull() &&
+                (best == nullptr || screens.layer >= best->layer)) {
+                best = &screens;
+            }
+        }
+    }
+
+    if (best == nullptr) {
+        // 활성 화면이 없으면 마지막 라우터가 라우팅만 한다. 설정은 마지막 적용 그대로다(UE
+        // 1622–1632행).
+        if (state.active != nullptr && state.hostAttached) {
+            state.active->SetInputHost(nullptr);
+            state.hostAttached = false;
+        }
+
+        (void)viewport.SetPlayerRouter(player_, state.active);
+        return;
+    }
+
+    if (best->router.Get() != state.active || !state.hostAttached) {
+        if (state.active != nullptr && state.hostAttached) {
+            state.active->SetInputHost(nullptr);
+        }
+
+        // 새 라우터는 처음부터(무시하지 않던 상태에서) 다시 적용한다 — 원하는 무시도 처음부터 든다.
+        state.desiredIgnoreMove = false;
+        state.desiredIgnoreLook = false;
+        state.active = best->router.Get();
+        state.active->SetInputHost(this);
+        state.hostAttached = true;
+    }
+
+    (void)viewport.SetPlayerRouter(player_, state.active);
+    (void)state.active->ApplyInputConfig();
+}
+
+void PlayerScreenUi::DropRouters() noexcept {
+    State& state = *state_;
+    if (state.active != nullptr && state.hostAttached) {
+        state.active->SetInputHost(nullptr);
+    }
+
+    state.active = nullptr;
+    state.hostAttached = false;
+    state.screens.Clear();
+}
+
+void PlayerScreenUi::ReportCursor() noexcept {
+    GameViewportUi* viewport = viewports_ != nullptr ? viewports_->Viewport() : nullptr;
+    if (viewport != nullptr && state_) {
+        (void)viewport->SetPlayerCursor(player_, !state_->controller.IsNull(), state_->showCursor);
+    }
 }
 
 } // namespace rocks

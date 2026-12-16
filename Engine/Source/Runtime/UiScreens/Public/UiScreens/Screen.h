@@ -2,33 +2,11 @@
 
 #include <UiWidget/Core/Widget.h>
 #include <UiWidget/Core/UserWidget.h>
+#include <UiScreens/ScreenInputConfig.h>
 
 namespace rocks::ui {
 
 class ScreenContainer;
-
-ROCKS_ENUM()
-enum class ScreenInputMode : uint8 {
-    Game,
-    Menu,
-    GameAndMenu
-};
-
-ROCKS_STRUCT()
-struct ScreenInputConfig {
-    ROCKS_GENERATED_BODY()
-
-    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Input Mode")
-    ScreenInputMode mode = ScreenInputMode::Menu;
-    ROCKS_PROPERTY(Edit, Category = "Input") bool showCursor = true;
-    ROCKS_PROPERTY(Edit, Category = "Input") bool captureMouse = false;
-    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Ignore Move Input")
-    bool ignoreMove = true;
-    ROCKS_PROPERTY(Edit, Category = "Input", DisplayName = "Ignore Look Input")
-    bool ignoreLook = true;
-
-    bool operator==(const ScreenInputConfig&) const noexcept = default;
-};
 
 ROCKS_CLASS()
 class ROCKS_UISCREENS_API Screen : public UserWidget {
