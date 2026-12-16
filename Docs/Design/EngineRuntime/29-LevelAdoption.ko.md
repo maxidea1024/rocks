@@ -18,6 +18,7 @@
     - `failedActors`는 FinishSpawning이 실패한 Actor 수다(그 Actor는 Spawn 실패와 같이 정리된다).
     - `droppedEntries`는 정리한 null·잘못된 원소 수다.
   - 성공하면 `loaded`의 소유가 World의 Level 레코드로 넘어간다. 실패하면 호출자의 `RootRef`는 놓인다. 검증 실패면 객체는 그대로 장부 밖에 남고 GC가 회수한다.
+- **주 Level(WT1·WT3 — [WorldSettings](../WorldSettings/02-TypeAndWorld.ko.md) 2.4절).** `LevelAdoptOptions::main`이면 주 Level로 편입한다(World에 하나 — 이미 있으면 `AlreadyExists`, actors 0번의 WorldSettings가 정확히 하나가 아니면 `InvalidArgument`). 편입 전 Level은 `World::ReserveMainLevel`로 예약할 수 있다(맵 열기가 Director를 만들기 전 — 18.5절). 예약 동안 유효 WorldSettings는 그 Level의 것이고, 그 Level의 주 편입(실패 포함)·`ReleaseMainLevelReservation`·그 Level을 쥔 `PreparedLevel`의 소멸이 예약을 푼다. 레벨 본문 편입은 `PrepareLevelBody`(편입 전 `PreparedLevel`)·`AdoptPreparedLevel` 두 단계다(레벨 패키지 6장).
 
 ### 29.2 순서(4절 (1)–(6))
 

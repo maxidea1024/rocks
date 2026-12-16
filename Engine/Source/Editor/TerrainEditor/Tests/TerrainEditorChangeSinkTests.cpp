@@ -17,7 +17,7 @@ using editor::TransactionScope;
 
 namespace {
 
-// 부르면 안 되는 준비다(SpawnActor 거부 — 부른 수를 센다).
+// 부르면 안 되는 준비다(다른 World SpawnActor 거부 — 부른 수를 센다).
 class SinkUnusedPrepare final : public TerrainSpawnPrepare {
 public:
     Result<void> Prepare(World& world, ObjectHandle actor) noexcept override {
@@ -318,10 +318,13 @@ TEST(TerrainEditor_SinkRefusals) {
 
         SinkUnusedPrepare prepare;
         SpawnParams params;
-        auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), params, prepare);
+        auto spawned = sink.SpawnActor(*other.world, ObjectTypeIdOf<Terrain>(), params, prepare);
         REQUIRE(!spawned);
-        refused(spawned.Error(), ErrorCode::Unsupported);
+        refused(spawned.Error(), ErrorCode::InvalidArgument);
         CHECK(prepare.calls == 0);
+        auto destroyed = sink.DestroyActor(*other.world, scene.owner);
+        REQUIRE(!destroyed);
+        refused(destroyed.Error(), ErrorCode::InvalidArgument);
 
         TerrainChangeRecord nameless;
         nameless.plane = TerrainChangePlane::Heights;

@@ -17,11 +17,17 @@
 #include <Terrain/TerrainAllocator.h>
 #include <TerrainEditor/TerrainEditorChangeSink.h>
 #include <TerrainEditor/TerrainRectChangeStep.h>
+#include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 #include <World/World.h>
 
 namespace rocks {
 
 namespace {
+
+// 기록 Spawn의 준비 단계다(user는 TerrainSpawnPrepare — SpawnActor 호출 동안 산다).
+Result<void> EditorSinkSpawnPrepare(World& world, ObjectHandle actor, void* user) noexcept {
+    return static_cast<TerrainSpawnPrepare*>(user)->Prepare(world, actor);
+}
 
 // component의 소유 proxy Actor와 그 지형 GUID다.
 struct EditorSinkOwner {
@@ -223,13 +229,21 @@ Result<void> TerrainEditorChangeSink::DestroySubobjects(World& world,
 Result<ObjectHandle> TerrainEditorChangeSink::SpawnActor(World& world, TypeId type,
                                                          const SpawnParams& params,
                                                          TerrainSpawnPrepare& prepare) noexcept {
-    (void)world;
-    (void)type;
-    (void)params;
-    (void)prepare;
-    Log::Error(LogTerrainEditor,
-               "Terrain actor spawning was refused: the editor change sink cannot record it yet");
-    return Result<ObjectHandle>::Failure(ErrorCode::Unsupported);
+    if (auto checked = CheckStructural(world, "terrain spawning"); !checked) {
+        return Result<ObjectHandle>::Failure(checked.Error());
+    }
+
+    const editor::SpawnPrepare wrapped{&EditorSinkSpawnPrepare, &prepare};
+    return editor::SpawnActorRecorded(history_, world, type, params, wrapped);
+}
+
+Result<void> TerrainEditorChangeSink::DestroyActor(World& world, ObjectHandle actor) noexcept {
+    if (auto checked = CheckStructural(world, "terrain actor destruction"); !checked) {
+        return checked;
+    }
+
+    const ObjectHandle doomed[] = {actor};
+    return editor::DestroyActorsRecorded(history_, world, Span<const ObjectHandle>(doomed));
 }
 
 } // namespace rocks

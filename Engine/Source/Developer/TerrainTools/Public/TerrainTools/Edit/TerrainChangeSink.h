@@ -26,8 +26,8 @@ struct SpawnParams;
 //       Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 //   };
 //
-// 구조 함수 셋(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3)은
-// 기록하지 않는 기본 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
+// 구조 함수 넷(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3,
+// DestroyActor — 5.7절 TN2d4d)은 기록하지 않는 기본 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
 //
 // 수명: TerrainEditData가 사는 동안 빌린다. 같은 스레드에서만 불린다.
 class ROCKS_TERRAINTOOLS_API TerrainChangeSink {
@@ -86,6 +86,14 @@ public:
     //   auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), params, prepare);
     virtual Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
                                             TerrainSpawnPrepare& prepare) noexcept;
+
+    // 새 지형 만들기가 등록되지 못한 Actor를 없앤다(8.5절 TN2d3 "실패", 5.7절 TN2d4d — SpawnActor가
+    // 성공한 뒤의 정리). 기본 구현은 기록하지 않고 World::DestroyActor다(파괴 요청 — 이미 정리
+    // 대기면 성공). 에디터 sink는 Strata DestroyActorsRecorded로 없애 undo가 같은 handle로 되살리게
+    // 한다(기록된 생성 단계의 Actor를 기록 밖에서 없애지 않는다). 오류는 그 함수의 오류다(조작이
+    // 원인을 적은 Error를 남긴다). 예:
+    //   auto destroyed = sink.DestroyActor(world, terrain);
+    virtual Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept;
 };
 
 } // namespace rocks

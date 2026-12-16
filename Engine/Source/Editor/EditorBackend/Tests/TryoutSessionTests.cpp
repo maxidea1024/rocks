@@ -310,6 +310,89 @@ TEST(TryoutSession_StartFailuresClean) {
     CHECK(test::ProcessModules().EngineGroupUsers() == users);
 }
 
+// 주 Level 본문의 prepare·populate(Docs/Design/WorldSettings 4.4절 7 — WT3, Strata 40.20절 TRP1):
+// 본문이 편집 World의 주 Level이면 세션이 PrepareTryoutLevel로 준비해 주 예약하므로 Director 선택이
+// 복제 본문 WorldSettings의 directorOverride를 본다 — GameDirector가 아닌 override는 시작이
+// InvalidArgument로 실패하고 Engine을 정리한다. override가 비면 주 Level로 편입되어 그
+// WorldSettings가 유효 것이다. 주가 아닌 본문은 prepare 없이 바로 편입하므로 override를 쓰지
+// 않는다.
+TEST(TryoutSession_MainLevelOverrideDecidesDirector) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+    const usize users = test::ProcessModules().EngineGroupUsers();
+    ObjectHandle level;
+    scene.edit->ForEachLevel([&](ObjectHandle candidate) noexcept {
+        if (candidate != scene.edit->PersistentLevel()) {
+            level = candidate;
+        }
+    });
+    REQUIRE(!level.IsNull());
+    const ObjectHandle settings = scene.edit->LevelWorldSettings(level);
+    REQUIRE(!settings.IsNull());
+    const auto encode = [&](TypeId director, bool main, TryoutLevelBody& body) noexcept {
+        auto written =
+            scene.edit->With<WorldSettings>(settings, [director](WorldSettings& value) noexcept {
+                value.directorOverride = ClassRef<Actor>(director);
+            });
+        // 편집 World의 주 Level이었는지는 복사 표시다(시험 편집 레벨은 CreateLevel이라 주가
+        // 아니다).
+        const bool encoded = written && SyncLevelsForTryout(*scene.edit) &&
+                             EncodeLevelForTryout(env.allocator, *scene.edit, level, nullptr, body);
+        body.main = main;
+        return encoded;
+    };
+
+    // 주 Level 본문 + GameDirector 아닌 override: Director 선택이 맵 값을 보고 거부한다.
+    {
+        TryoutSession session(env.allocator);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(encode(ObjectTypeIdOf<SaveActor>(), true, body));
+        CHECK(session.Start(SessionArgs(6), Move(body)).Error() == ErrorCode::InvalidArgument);
+        CHECK(session.State() == TryoutState::Failed && session.GetEngine() == nullptr);
+    }
+
+    // 주가 아닌 본문은 prepare 없이 편입한다 — override를 쓰지 않아 시작한다.
+    {
+        TryoutSession session(env.allocator);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(encode(ObjectTypeIdOf<SaveActor>(), false, body));
+        REQUIRE(session.Start(SessionArgs(7), Move(body)));
+        World* world = session.GetEngine()->WorldAt(0);
+        REQUIRE(world != nullptr);
+        CHECK(world->MainLevel().IsNull());
+        CHECK(session.Adoption().adopted.actors == SessionActors + 1);
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.State() == TryoutState::Stopped);
+    }
+
+    // 주 Level 본문 + 빈 override: prepare가 준비하고 populate가 주 Level로 편입한다(제거 수는
+    // prepare가, 편입 수는 populate가 채운다).
+    {
+        TryoutSession session(env.allocator);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(encode(TypeId{}, true, body));
+        REQUIRE(session.Start(SessionArgs(8), Move(body)));
+        World* world = session.GetEngine()->WorldAt(0);
+        REQUIRE(world != nullptr);
+        const ObjectHandle adopted = session.Adoption().adopted.level;
+        CHECK(!adopted.IsNull() && world->MainLevel() == adopted);
+        CHECK(world->WorldSettingsActor() == world->LevelWorldSettings(adopted));
+        CHECK(world->ReservedMainLevel().IsNull());
+        CHECK(session.Adoption().adopted.actors == SessionActors + 1);
+        CHECK(session.Adoption().removedActors == 1);
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.State() == TryoutState::Stopped);
+    }
+
+    CHECK(test::ProcessModules().EngineGroupUsers() == users);
+}
+
 // Tryout이 Sparks 프로그램을 돌리는 연결이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1):
 // 봉인 전 Session 대입으로 넣은 `script.program_file`을 ScriptGameSubsystem이 읽고, ScriptWorld
 // 모듈이 World catalog로 준 서비스가 모듈 Subsystem을 쓰는 Tryout World에 생겨 session에 묶인다.

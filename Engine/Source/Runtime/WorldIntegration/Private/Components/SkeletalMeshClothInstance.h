@@ -14,6 +14,7 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <Task/WorkerScheduler.h>
+#include <World/Physics/OverlapResult.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 #include "SkeletalMeshClothContext.h"
@@ -98,6 +99,11 @@ public:
 
     const ClothCollisionData& ExternalCollisions() const noexcept {
         return external_;
+    }
+
+    // 환경 질의 결과 작업 배열이다(13.4.7절 — 모을 때마다 비우고 다시 쓴다, 용량을 둔다).
+    Array<OverlapResult>& EnvironmentOverlaps() noexcept {
+        return environmentOverlaps_;
     }
 
     // 만들 때 읽은 최대 물리 delta(초)다.
@@ -200,6 +206,7 @@ private:
     SkeletalMeshClothContext context_;
     // 외부 충돌 목록이다(게임 스레드가 합류 뒤에만 쓰고 worker는 진행 중 읽기만 한다).
     ClothCollisionData external_;
+    Array<OverlapResult> environmentOverlaps_;
     float maxPhysicsDelta_ = 0.0f;
     // solver 공간 배율 s다(만들 때 정하고 수명 동안 상수 — 9.8.1절).
     double solverScale_ = 1.0;

@@ -226,11 +226,13 @@ public:
     // --- World(18.5절) ---
 
     // 맵을 연다(UE LoadMap): 현재 게임 World를 EndPlay(LevelTransition)로 끝내고 바로 파괴한 뒤 새
-    // World를 만들어 map.populate → BeginPlay한다. 엔진 프레임 안(OnEngineTick 밖 — World Tick·loop
-    // hook)에서 부르면 요청을 기록하고 다음 OnEngineTick에서 실행한다(마지막 요청만 남고 덮어쓰면
-    // Warning). 오류: 이름이 비거나 Engine이 Running이 아니면 InvalidArgument, OpenWorld 실행
-    // 중(정리 hook 안)이면 Busy, 새 World 생성·populate·BeginPlay 실패는 그 오류(새 World를
-    // 정리하고 현재 World는 없음이 된다 — 이전 World는 이미 정리했다).
+    // World를 만들어 map.prepare(주 예약) → GameDirector → map.populate(편입) → BeginPlay한다. 엔진
+    // 프레임 안(OnEngineTick 밖 — World Tick·loop hook)에서 부르면 요청을 기록하고 다음
+    // OnEngineTick에서 실행한다(마지막 요청만 남고 덮어쓰면 Warning). 오류: 이름이 비거나 Engine이
+    // Running이 아니거나 prepare만 있고 populate가 없으면 InvalidArgument, OpenWorld 실행 중(정리
+    // hook 안)이면 Busy, 새 World 생성·prepare·Director·populate·BeginPlay 실패는 그 오류(prepare가
+    // 주 Level을 주지 않았거나 populate가 편입하지 않았으면 InvalidArgument — 새 World를 정리하고
+    // 현재 World는 없음이 된다, 이전 World는 이미 정리했다).
     Result<void> OpenWorld(const MapDesc& map) noexcept;
 
     // 현재 게임 World다(없으면 null). OpenWorld·종료까지, 또는 누가 Engine::DestroyWorld로 지울
@@ -264,8 +266,10 @@ protected:
         return Result<void>::Success();
     }
 
-    // GameDirector 타입을 마지막으로 바꾼다(UE OverrideGameModeClass — 19.3절). 받은 타입은 맵 →
-    // 프로젝트 기본 → GameDirector 순으로 정한 것이다. 기본은 그대로 돌려준다.
+    // GameDirector 타입을 마지막으로 바꾼다(UE OverrideGameModeClass — 19.3절). 받은 타입은 여는 쪽
+    // 지정(MapDesc::directorType) → 맵 WorldSettings directorOverride → 프로젝트 기본 순으로 정한
+    // 것이다. 셋 다 비어 GameDirector로 정하면 부르지 않는다(UE와 같다). 기본은 그대로 돌려준다.
+    // 돌려준 타입도 GameDirector 파생이어야 한다(아니면 OpenWorld가 InvalidArgument).
     virtual TypeId OverrideDirectorType(TypeId type) noexcept {
         return type;
     }
@@ -285,8 +289,9 @@ private:
     // 미룬 요청을 지금 실행한다(OnEngineTick).
     Result<void> RunPendingOpen() noexcept;
     Result<void> OpenWorldNow(const MapDesc& map) noexcept;
-    // 조건(19.3절)이 맞으면 GameDirector를 Spawn한다(InitGame → FinishSpawning). stage는 실패한
-    // 단계 이름을 받는다.
+    // 조건(19.3절)이 맞으면 GameDirector를 Spawn한다(타입 선택 → InitGame → FinishSpawning).
+    // 타입은 유효 WorldSettings(prepare가 예약한 맵의 것)를 본다. stage는 실패한 단계 이름을
+    // 받는다.
     Result<void> SpawnDirector(World& world, const MapDesc& map, const char*& stage) noexcept;
     // 현재 World를 reason으로 끝내고 파괴를 요청한다(없으면 아무것도 하지 않는다). 21.3절 정리를
     // 먼저 한다.

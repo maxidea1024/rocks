@@ -377,6 +377,13 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "here, so the link is not compiled.",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::BeginDefaultsShared:
+        return Loc("Plume.Compile.BeginDefaultsShared",
+                   "The default of {Name} uses a Begin Defaults node that also serves another Get "
+                   "node at a different point of the parameter map. Use a separate Begin Defaults "
+                   "node for each Get node.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

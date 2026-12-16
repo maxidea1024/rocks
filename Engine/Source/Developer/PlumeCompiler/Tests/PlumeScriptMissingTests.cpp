@@ -805,8 +805,8 @@ TEST(PlumeCompiler_SystemMissingDefaultsSurviveTrim) {
 
 TEST(PlumeCompiler_SystemMissingExternalBinding) {
     // 갱신만 읽는 Mass의 기본값 입력이 Engine.DeltaTime 연결(Custom 모드)이면 입자 생성이 그 외부
-    // 값을 쓴다(경고 없음 — UE와 같다). 단계 그래프는 변수 표가 없으므로(연결은
-    // DefaultPinLinkNotCustom) 갱신 모듈 안에서 읽는다.
+    // 값을 쓴다(경고 없음 — UE와 같다). 속성 이름 연결은 Custom 항목만 받고 단계 그래프에는 변수
+    // 표가 없으므로(DefaultPinLinkNotCustom) 갱신 모듈 안에서 읽는다.
     ScriptEnv env;
     ScriptDoc module(env);
     {
