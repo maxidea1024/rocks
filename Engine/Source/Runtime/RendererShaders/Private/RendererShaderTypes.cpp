@@ -1112,14 +1112,16 @@ constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeVertexDesc =
 constexpr shader::ShaderTypeDesc VolumetricFogVoxelizePixelDesc = MakeVolumetricFogVoxelizePixel();
 
 // 볼륨 구름 추적(44.5b절 VC2)이다: Volume 영역 전용 머티리얼 PS(정점 입력 축 없음, 경로 무관),
-// 파라미터는 메시 pass 넷(1/2 깊이는 sceneDepth, sky SH는 forwardLight)·SkyLight·VolumetricCloud다.
+// 파라미터는 메시 pass 넷(1/2 깊이는 sceneDepth, sky SH는 forwardLight)·SkyLight·VolumetricCloud·
+// CloudShadowSampling(44.5d절 VC4b — 그림자 맵 경로)이다.
 constexpr shader::ShaderParameterLayout VolumetricCloudTraceLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>(),
-    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>()};
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 
 bool VolumetricCloudTraceShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
                                        uint32, const shader::ShaderFormatFacts& format) noexcept {
@@ -1857,6 +1859,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          ConstantBlockLifetime::PerFrame},
         {"VolumetricCloudShadow",
          &shader::ShaderParameterLayoutOf<VolumetricCloudShadowConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"CloudShadowSampling", &shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

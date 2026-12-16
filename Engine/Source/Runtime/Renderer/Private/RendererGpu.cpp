@@ -2267,6 +2267,22 @@ Result<ConstantBlock*> RendererGpu::VolumetricCloudShadowConstantBlock(SceneBuff
     return Result<ConstantBlock*>::Success(scene.volumetricCloudShadowConstants[index].Get());
 }
 
+Result<ConstantBlock*> RendererGpu::CloudShadowSamplingConstantBlock(SceneBuffers& scene,
+                                                                     usize index) noexcept {
+    while (scene.cloudShadowSamplingConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<render::CloudShadowSamplingConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.cloudShadowSamplingConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.cloudShadowSamplingConstants[index].Get());
+}
+
 Result<ConstantBlock*> RendererGpu::ForwardSsrConstantBlock(SceneBuffers& scene,
                                                             usize index) noexcept {
     while (scene.forwardSsrConstants.Size() <= index) {
@@ -5583,6 +5599,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sceneColorCopyBlack = black.Value();
         return Result<void>::Success();
     };
+    // 구름 그림자 맵이 없는 광원의 표본 자리(1×1 검정 — 44.5d절 VC4b, 구름을 추적하는 첫 view가
+    // 만든다)다.
+    GraphTexture cloudShadowBlack{};
     // 구름 그림자 맵 공간(44.5d절 VC4 — UE :1830·1797: family 첫 view의 카메라·frame 번호)을
     // 프레임에 한 번 정한다. 모든 view가 같은 맵 공간을 쓰고 맵은 view마다 만든다.
     VolumetricCloudShadowMap cloudShadowSpaces[VolumetricCloudShadowMaxLights];
@@ -5711,7 +5730,36 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             cloudShadows = made.Value();
         }
 
-        (void)cloudShadows;
+        // 맵을 읽는 쪽 상수(공유 slot CloudShadowSampling — 44.5d절 VC4b)를 모든 view에 묶는다.
+        // 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다.
+        const VolumetricCloudShadowMap* cloudShadowMapSpaces[VolumetricCloudShadowMaxLights] = {};
+        for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+            if (!cloudShadows.maps[light].IsNull()) {
+                cloudShadowMapSpaces[light] = &cloudShadowSpaces[light];
+            }
+        }
+
+        auto cloudShadowSamplingBlock = CloudShadowSamplingConstantBlock(buffers, viewIndex);
+        if (!cloudShadowSamplingBlock) {
+            return Result<void>::Failure(cloudShadowSamplingBlock.Error());
+        }
+
+        if (auto set =
+                cloudShadowSamplingBlock.Value()->SetStruct(ComputeCloudShadowSamplingConstants(
+                    cloudShadowMapSpaces, view.volumetricCloudShadowLights,
+                    view.view.cameraLocation));
+            !set) {
+            return set;
+        }
+
+        if (auto committed = cloudShadowSamplingBlock.Value()->Commit(device); !committed) {
+            return committed;
+        }
+
+        if (!bindings.Bind("CloudShadowSampling", cloudShadowSamplingBlock.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
         // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
         // decal을 끄지 않는다). 감김 반전은 UE bReverseCulling 식이다(cube face는 반전 아님).
@@ -8287,6 +8335,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.distantSkyLightLut = cloudDistantLight;
                 traceInputs.skyIrradiance = sky.irradiance;
                 traceInputs.blueNoise = blueNoise.Value();
+                for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+                    traceInputs.cloudShadowMaps[light] = cloudShadows.maps[light];
+                    if (!traceInputs.cloudShadowMaps[light].IsNull()) {
+                        continue;
+                    }
+
+                    if (cloudShadowBlack.IsNull()) {
+                        auto black = CreateVolumetricCloudShadowBlackTexture(graph);
+                        if (!black) {
+                            return Result<void>::Failure(black.Error());
+                        }
+
+                        cloudShadowBlack = black.Value();
+                    }
+
+                    traceInputs.cloudShadowMaps[light] = cloudShadowBlack;
+                }
+
                 auto traced = AddVolumetricCloudTracePass(
                     device, handles, graph, cache, importedTextures, *parameters,
                     *cloudBindings.Value(), view.volumetricCloudMaterial, traceInputs);

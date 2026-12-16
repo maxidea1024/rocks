@@ -130,6 +130,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
     VolumetricCloudTraceTargets targets;
+    for (const GraphTexture map : inputs.cloudShadowMaps) {
+        if (map.IsNull()) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     MaterialGpu* material = PrepareMaterial(device, cloudMaterial);
     if (material == nullptr || !material->hasVolumetricCloud) {
         // 준비 실패는 PrepareMaterial이 revision마다 알린다. PS가 없으면 여기서 한 번 알린다.
@@ -213,6 +219,17 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.blueNoise, graphics::ResourceAccess::SrvGraphics);
+    // 구름 그림자 맵(44.5d절 VC4b — 그림자 맵 경로, 짝 샘플러 bilinear·clamp)도 이 pass만 묶는다.
+    // 두 광원이 같은 검정을 쓰면 접근은 한 번 선언한다.
+    parameters->cloudShadowMaps.map0.texture = inputs.cloudShadowMaps[0];
+    parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
+    parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    accesses.Texture(inputs.cloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+    if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
+        accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
+    }
+
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
             .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,

@@ -356,6 +356,20 @@ struct alignas(16) VolumetricCloudShadowConstants {
     shader::ShaderFloat4 cloudShadowLayerRadiiKm;
 };
 
+// 볼륨 구름 그림자 맵을 읽는 쪽 상수 slot `CloudShadowSampling`이다(Renderer 44.5d절 VC4b —
+// view마다 블록 하나, 수명 PerFrame, UE FLightCloudTransmittanceParameters의 상수 몫). 대기 광원
+// 0·1마다 translated world → 광원 clip(행 벡터 p·M)과 (far km, 표면 강도, 대기 강도, 있음 1·0)이다.
+// 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다. Renderer/VolumetricCloudShadow.h
+// ComputeCloudShadowSamplingConstants가 채우고
+// /Engine/Private/Fog/VolumetricCloudShadowSample.rsh가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "CloudShadowSampling")
+struct alignas(16) CloudShadowSamplingConstants {
+    shader::ShaderFloat4x4 cloudShadowTranslatedToClip0;
+    shader::ShaderFloat4x4 cloudShadowTranslatedToClip1;
+    shader::ShaderFloat4 cloudShadowSampling0;
+    shader::ShaderFloat4 cloudShadowSampling1;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -597,6 +611,16 @@ struct alignas(16) SystemTextureResources {
     GraphTextureParameter<shader::ShaderTexture2D<float>> blueNoise;
 };
 
+// 구름 그림자 맵 묶음이다(Renderer 44.5d절 VC4b — 대기 광원 0·1의 최종 맵, RGBA16Float (앞 깊이 km,
+// 평균 소멸 1/m, 최대 광학 깊이)). 맵이 없는 광원은 1×1 검정(광학 깊이 0)이고 짝 샘플러는
+// bilinear·clamp(UE GetCloudVolumetricShadow)다. 파라미터 구조체가 멤버 이름 cloudShadowMaps로
+// 포함하면 HLSL 이름은 cloudShadowMaps_map0·cloudShadowMaps_map1(짝 …Sampler)이다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) CloudShadowMapResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> map0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> map1;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
@@ -639,6 +663,9 @@ struct alignas(16) MeshPassParameters {
     // pass만 묶는다, 없으면 1×1). 설정을 켜고 컴파일한 머티리얼만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> forwardSsrHzb;
     GraphTextureParameter<shader::ShaderTexture2D<>> forwardSsrColor;
+    // 구름 그림자 맵(Renderer 44.5d절 VC4b — 공유 slot CloudShadowSampling과 짝, 지금은 볼륨 구름
+    // 추적 pass만 묶는다)이다.
+    CloudShadowMapResources cloudShadowMaps;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE

@@ -97,6 +97,15 @@ ROCKS_RENDERER_API VolumetricCloudShadowConstants ComputeVolumetricCloudShadowCo
     const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
     const Vec3d& viewCameraCm) noexcept;
 
+// 맵을 읽는 쪽 상수다(공유 slot CloudShadowSampling — 44.5d절 VC4b). maps[i]가 null이면 그 광원은
+// 단위 행렬·(1, 0, 0, 0)(맵 없음 — UE :3186–3193)이고, 있으면 viewCameraCm 기준 translated → 광원
+// clip 행렬과 (far km, lights[i] 표면 강도, 대기 강도, 1)이다. 맵 값에 이미 cloudShadowStrength가
+// 곱해져 있으므로 그 강도는 싣지 않는다.
+ROCKS_RENDERER_API CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
+    const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
+    const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
+    const Vec3d& viewCameraCm) noexcept;
+
 // 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).
 // extinction은 표본 world 위치의 회색 소멸이다(null이면 매질 없음).
 ROCKS_RENDERER_API VolumetricCloudShadowTexel EvaluateVolumetricCloudShadowTexel(
