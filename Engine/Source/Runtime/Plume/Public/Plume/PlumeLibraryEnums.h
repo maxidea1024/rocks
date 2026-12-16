@@ -1,0 +1,80 @@
+#pragma once
+
+#include <Core/Text/StringView.h>
+
+// 엔진 스크립트 라이브러리(모듈·함수·동적 입력)가 쓰는 enum 타입 이름이다
+// (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md 라이브러리 enum —
+// PUD98). UE Niagara 콘텐츠 enum(UserDefinedEnum 자산)과 모듈이 쓰는 C++ enum에 대응한다. 값은 UE
+// 표의 차례 번호(0부터)이고 값 이름은 UE 표시 문자열의 PascalCase다(UE 이름 대응은 문서 표).
+// 등록은 엔진 타입 등록(RegisterPlumeEngineTypes — PlumeEngineTypes.h)이 함께 하고, 등록표가
+// 이름을 처음 찾을 때도 저절로 된다.
+//
+// 사용 예:
+//   auto mode = PlumeTypeRegistry::Find(PlumeRandomnessModeTypeName);
+//   // mode.Value()의 값 목록: SimulationDefaults 0, Deterministic 1, NonDeterministic 2
+namespace rocks {
+
+// UE ENiagaraCoordinateSpace: Simulation, World, Local.
+inline constexpr StringView PlumeCoordinateSpaceTypeName = "PlumeCoordinateSpace";
+// UE ENiagaraRandomnessMode: SimulationDefaults, Deterministic, NonDeterministic.
+inline constexpr StringView PlumeRandomnessModeTypeName = "PlumeRandomnessMode";
+// UE ENiagaraRandomnessEvaluation: SpawnOnly, EveryFrame.
+inline constexpr StringView PlumeRandomnessEvaluationTypeName = "PlumeRandomnessEvaluation";
+// UE ENiagara_LifetimeMode: DirectSet, Random.
+inline constexpr StringView PlumeLifetimeModeTypeName = "PlumeLifetimeMode";
+// UE ENiagara_PositionInitializationMode: Unset, DirectSet, SimulationPosition.
+inline constexpr StringView PlumePositionInitializationModeTypeName =
+    "PlumePositionInitializationMode";
+// UE ENiagara_MassInitializationMode: Unset, DirectSet, Random.
+inline constexpr StringView PlumeMassInitializationModeTypeName = "PlumeMassInitializationMode";
+// UE ENiagara_ColorInitializationMode: Unset, DirectSet, RandomRange, RandomHueSaturationValue.
+inline constexpr StringView PlumeColorInitializationModeTypeName = "PlumeColorInitializationMode";
+// UE ENiagaraChannelCorrelation: LinkRgba, LinkRgbLinkA, RandomIndividualChannels.
+inline constexpr StringView PlumeChannelCorrelationTypeName = "PlumeChannelCorrelation";
+// UE ENiagara_SizeScaleMode: Unset, Uniform, RandomUniform, NonUniform, RandomNonUniform.
+inline constexpr StringView PlumeSizeScaleModeTypeName = "PlumeSizeScaleMode";
+// UE ENiagara_UVFlippingMode: Unset, RandomX, RandomY, RandomXY, Custom.
+inline constexpr StringView PlumeUvFlippingModeTypeName = "PlumeUvFlippingMode";
+// UE ENiagara_SpriteRotationMode: Unset, Random, DirectAngle, DirectNormalizedAngle.
+inline constexpr StringView PlumeSpriteRotationModeTypeName = "PlumeSpriteRotationMode";
+// UE ENiagara_UnsetDirectSet: Unset, DirectSet.
+inline constexpr StringView PlumeUnsetDirectSetTypeName = "PlumeUnsetDirectSet";
+// UE ENiagara_UnsetDirectSetRandom: Unset, DirectSet, Random.
+inline constexpr StringView PlumeUnsetDirectSetRandomTypeName = "PlumeUnsetDirectSetRandom";
+// UE ENiagara_AngleInput: Degrees, NormalizedAngle, Radians.
+inline constexpr StringView PlumeAngleInputTypeName = "PlumeAngleInput";
+// UE ENiagara_VelocityMode: Linear, FromPoint, InCone.
+inline constexpr StringView PlumeVelocityModeTypeName = "PlumeVelocityMode";
+// UE ENiagara_RotationMode: Default, AxisAngle, YawPitchRoll, Quaternion, Matrix, None.
+inline constexpr StringView PlumeRotationModeTypeName = "PlumeRotationMode";
+// UE ENiagara_ScaleMode: Default, None.
+inline constexpr StringView PlumeScaleModeTypeName = "PlumeScaleMode";
+// UE ENiagara_OffsetMode: Default, None.
+inline constexpr StringView PlumeOffsetModeTypeName = "PlumeOffsetMode";
+// UE ENiagara_TransformType: Default, CustomMatrix.
+inline constexpr StringView PlumeTransformTypeTypeName = "PlumeTransformType";
+// UE ENiagara_TransformOrder: ScaleRotateOffset, ScaleOffsetRotate.
+inline constexpr StringView PlumeTransformOrderTypeName = "PlumeTransformOrder";
+// UE ENiagara_LocationShapes: Sphere, Cylinder, BoxPlane, Torus, RingDisc, Cone.
+inline constexpr StringView PlumeLocationShapesTypeName = "PlumeLocationShapes";
+// UE ENiagaraSphereDistributionMode: Random, Direct, Uniform.
+inline constexpr StringView PlumeSphereDistributionModeTypeName = "PlumeSphereDistributionMode";
+// UE ENiagaraExpansionMode: Inside, Centered, Outside.
+inline constexpr StringView PlumeExpansionModeTypeName = "PlumeExpansionMode";
+// UE ENiagara_CylinderMode: Random, Direct.
+inline constexpr StringView PlumeCylinderModeTypeName = "PlumeCylinderMode";
+// UE ENiagara_ConeMode: SphericalCone, SphericalWedge.
+inline constexpr StringView PlumeConeModeTypeName = "PlumeConeMode";
+// UE ENiagara_BoxPlaneMode: Box, Plane.
+inline constexpr StringView PlumeBoxPlaneModeTypeName = "PlumeBoxPlaneMode";
+// UE ENiagaraRingDiscMode: Circle, Hexagon.
+inline constexpr StringView PlumeRingDiscModeTypeName = "PlumeRingDiscMode";
+// UE ENiagaraShapeTorusMode: Torus, TorusKnot.
+inline constexpr StringView PlumeShapeTorusModeTypeName = "PlumeShapeTorusMode";
+// UE ENiagaraTorusDistributionMode: Random, Direct.
+inline constexpr StringView PlumeTorusDistributionModeTypeName = "PlumeTorusDistributionMode";
+// UE ENiagara_AttributeSamplingApplyOutput: Apply, Output.
+inline constexpr StringView PlumeAttributeSamplingApplyOutputTypeName =
+    "PlumeAttributeSamplingApplyOutput";
+
+} // namespace rocks

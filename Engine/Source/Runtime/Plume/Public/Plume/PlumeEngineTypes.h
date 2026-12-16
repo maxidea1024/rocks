@@ -16,6 +16,9 @@
 //   C++ enum은 호출 노드 속성이 쓰는 PlumeSchema의 PlumeFunctionDebugState이고, 여기는 값 상수만
 //   둔다 (Plume은 PlumeSchema에 기대지 않는다).
 //
+// 라이브러리 enum(PlumeLibraryEnums.h — 엔진 스크립트 라이브러리가 쓰는 enum)도 함께 등록한다.
+// PlumeTypeRegistry::Find는 엔진 타입 이름을 처음 찾을 때 이 등록을 부른다.
+//
 // 사용 예:
 //   if (auto registered = RegisterPlumeEngineTypes(); !registered) { /* OutOfMemory 등 */ }
 //   auto state = PlumeTypeRegistry::Find(PlumeExecutionStateTypeName);
