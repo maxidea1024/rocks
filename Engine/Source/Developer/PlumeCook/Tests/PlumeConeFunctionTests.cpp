@@ -347,6 +347,8 @@ TEST(PlumeCook_ConeSphereProperties) {
     rotated.axis = VmVec3{{0.0f, 0.6f, 0.8f}};
     ConePropertyCheck(rotated);
 
+    // 축 0이면 Cone Tangent는 cross(cross(N, 0), N) = 0 벡터다(UE도 회전 참 쪽 축이 원래 Cone
+    // Axis라 같다) — 수직 검사는 늘 맞고 실질 검사는 각이다.
     ConeProperty fallback = basic;
     fallback.call.rotation = true;
     fallback.call.axis = VmVec3{{0.0f, 0.0f, 0.0f}};
