@@ -201,9 +201,12 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 ### 5.9 다른 세션·문서 요청
 
-- **UI 툴킷(UI 세션):** `UiWindowSet::Add`의 창마다 주 메뉴 공장(5.7절 메뉴 막대 기반). ME1b 착수 전에 협의한다.
+- **UI 툴킷(UI 세션 답 2026-12-17):** 창별 주 메뉴는 Strata가 UiToolkit 33.21절(개정 14)에 스펙을 쓰고 ME1b에서 구현한다. push 뒤 UI 세션이 리뷰한다. 탭 줄 숨김도 UiToolkit 33.20절에 같이 적는다(ME1a).
 - **EditorBackend(Ignis에 먼저 알림):** `AssetPreSaveHooks`·`AssetEditing` 생성 인자(5.4절), `GraphEditing::CloseSessions`(5.5절), `EditorAssetSession::CreateAsset`(5.8절).
-- **MaterialCook:** `MaterialCookCatalog::MutableRegistry()`(5.8절).
+- **MaterialCook(머티리얼 세션 동의 2026-12-17):** `MaterialCookCatalog::MutableRegistry()`(5.8절). 조건 둘:
+  - 주석에 스레드 규칙을 적는다: 구독 붙이기·떼기(`AddListener`·`RemoveListener` — `GraphEditing::Watch`)는 등록부를 바꾸므로 소유 스레드에서 다른 스레드가 읽지 않을 때만 부른다. 노드 종류 등록·해제는 하지 않는다(엔진 노드 묶음은 `Initialize`만 등록한다).
+  - 편집기용 `MaterialCookCatalog`는 따로 둔다(원천 구독자 `EditorSourceMaterialBundles`·쿠킹 처리기의 catalog와 같이 쓰지 않는다 — 둘 다 준비 스레드에서 읽는다). Name pool은 에셋 Registry 것을 같이 쓴다(스레드 안전).
+  - 시험: `MutableRegistry()`와 `Registry()`가 같은 객체이고, listener를 붙였다 뗀 뒤에도 `Catalog()` 번역 결과가 같다.
 - **Strata 문서(스펙 먼저 — ME1b):** 20장 20.10절 10("에셋 편집기 창은 서랍 줄이 있다(MaterialEditor 5.7절). 띄운 패널 창은 지금처럼 없다"), 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바·상태 표시줄 생김), 25장(AssetEditor 메뉴 이름과 하위 메뉴 등록), 26장(`AssetEditorFindInAssetBrowserCommand` Ctrl+B).
 
 ### 5.10 시험
