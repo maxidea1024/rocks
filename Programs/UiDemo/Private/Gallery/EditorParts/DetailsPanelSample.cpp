@@ -285,156 +285,157 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
     case DetailsTransformCategory:
         out.kind = PropertyGridItemKind::Category;
         out.persistId = "Transform";
-        out.displayName = "Transform";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Transform", "Transform");
         return true;
     case DetailsRenderingCategory:
         out.kind = PropertyGridItemKind::Category;
         out.persistId = "Rendering";
-        out.displayName = "Rendering";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Rendering", "Rendering");
         return true;
     case DetailsAppearanceCategory:
         out.kind = PropertyGridItemKind::Category;
         out.persistId = "Appearance";
-        out.displayName = "Appearance";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Appearance", "Appearance");
         out.categoryColor = ThemeSlot::AccentBlue;
         return true;
     case DetailsArraysCategory:
         out.kind = PropertyGridItemKind::Category;
         out.persistId = "Arrays";
-        out.displayName = "Arrays";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Arrays", "Arrays");
         return true;
     case DetailsLocationKey:
         out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeLocation";
-        out.displayName = "Location";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Location", "Location");
         out.internalName = "RelativeLocation";
-        out.toolTip = "Location of the component relative to its parent";
+        out.toolTip = Loc("UiDemo.EditorParts.Details.LocationToolTip",
+                          "Location of the component relative to its parent");
         out.undetermined = data_.multiple;
         return true;
     case DetailsRotationKey:
         out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeRotation";
-        out.displayName = "Rotation";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Rotation", "Rotation");
         out.internalName = "RelativeRotation";
         return true;
     case DetailsScaleKey:
         out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeScale3D";
-        out.displayName = "Scale";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Scale", "Scale");
         out.internalName = "RelativeScale3D";
         return true;
     case DetailsVisibleKey:
         out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "bVisible";
-        out.displayName = "Visible";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Visible", "Visible");
         out.internalName = "bVisible";
         out.valueText = data_.visible ? "true" : "false";
         return true;
     case DetailsMobilityKey:
         out.valueWidth = PropertyGridComboValueWidth;
         out.persistId = "Mobility";
-        out.displayName = "Mobility";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Mobility", "Mobility");
         out.valueText = MobilityOptions[data_.mobility];
         return true;
     case DetailsShadowBiasKey:
         out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "ShadowBias";
-        out.displayName = "Shadow Bias";
+        out.displayName = Loc("UiDemo.EditorParts.Details.ShadowBias", "Shadow Bias");
         out.undetermined = data_.multiple;
         return true;
     case DetailsObjectIdKey:
         out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "ObjectId";
-        out.displayName = "Object Id";
+        out.displayName = Loc("UiDemo.EditorParts.Details.ObjectId", "Object Id");
         out.valueText = ObjectIdText.Source();
         out.readOnly = true;
         return true;
     case DetailsCastShadowKey:
         out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "CastShadow";
-        out.displayName = "Cast Shadow";
+        out.displayName = Loc("UiDemo.EditorParts.Details.CastShadow", "Cast Shadow");
         out.advanced = true;
         return true;
     case DetailsLodScaleKey:
         out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "LodScale";
-        out.displayName = "LOD Scale";
+        out.displayName = Loc("UiDemo.EditorParts.Details.LodScale", "LOD Scale");
         out.filterText = "level of detail";
         out.advanced = true;
         return true;
     case DetailsTintKey:
         out.valueWidth = PropertyGridColorValueWidth;
         out.persistId = "Tint";
-        out.displayName = "Tint";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Tint", "Tint");
         return true;
     case DetailsLabelKey:
         out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "Label";
-        out.displayName = "Label";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Label", "Label");
         out.valueText = data_.label.View();
         return true;
     case DetailsGlowKey:
         out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "Glow";
-        out.displayName = "Glow Amount";
+        out.displayName = Loc("UiDemo.EditorParts.Details.GlowAmount", "Glow Amount");
         out.editConditionToggle = ToCheckState(data_.glowEnabled);
         return true;
     case DetailsTagsKey:
         out.kind = PropertyGridItemKind::ArrayHeader;
         out.containerKind = PropertyGridContainerKind::Array;
         out.persistId = "Tags";
-        out.displayName = "Tags";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Tags", "Tags");
         out.arrayCount = static_cast<uint32>(data_.tags.Size());
         out.undetermined = data_.multiple;
         return true;
     case DetailsNotesKey:
         out.valueWidth = PropertyGridMultiLineTextValueWidth;
         out.persistId = "Notes";
-        out.displayName = "Notes";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Notes", "Notes");
         out.valueText = NotesFirstLine.Source();
         return true;
     case DetailsCollisionCategory:
         out.kind = PropertyGridItemKind::Category;
         out.persistId = "Collision";
-        out.displayName = "Collision";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Collision", "Collision");
         return true;
     case DetailsBodySetupKey:
         out.valueWidth = PropertyGridStructHeaderValueWidth;
         out.persistId = "BodySetup";
-        out.displayName = "Body Setup";
+        out.displayName = Loc("UiDemo.EditorParts.Details.BodySetup", "Body Setup");
         return true;
     case DetailsOverlapsKey:
         out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "GenerateOverlaps";
-        out.displayName = "Generate Overlaps";
+        out.displayName = Loc("UiDemo.EditorParts.Details.GenerateOverlaps", "Generate Overlaps");
         return true;
     case DetailsMassKey:
         out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "BodySetup/Mass";
-        out.displayName = "Mass in Kg";
+        out.displayName = Loc("UiDemo.EditorParts.Details.MassInKg", "Mass in Kg");
         return true;
     case DetailsResponseKey:
         out.valueWidth = PropertyGridStructHeaderValueWidth;
         out.persistId = "BodySetup/Response";
-        out.displayName = "Response";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Response", "Response");
         return true;
     case DetailsProfileKey:
         out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "BodySetup/Response/Profile";
-        out.displayName = "Profile Name";
+        out.displayName = Loc("UiDemo.EditorParts.Details.ProfileName", "Profile Name");
         out.valueText = data_.profile.View();
         return true;
     case DetailsNotifyKey:
         out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "BodySetup/Response/Notify";
-        out.displayName = "Notify Hits";
+        out.displayName = Loc("UiDemo.EditorParts.Details.NotifyHits", "Notify Hits");
         out.editConditionToggle = ToCheckState(data_.notifyEnabled);
         return true;
     case DetailsChannelsKey:
         out.kind = PropertyGridItemKind::ArrayHeader;
         out.containerKind = PropertyGridContainerKind::Array;
         out.persistId = "BodySetup/Response/Channels";
-        out.displayName = "Channels";
+        out.displayName = Loc("UiDemo.EditorParts.Details.Channels", "Channels");
         out.arrayCount = static_cast<uint32>(data_.channels.Size());
         return true;
     default:
@@ -448,7 +449,12 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.kind = PropertyGridItemKind::ArrayElement;
         out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = header == DetailsTagsKey ? "Tags" : "BodySetup/Response/Channels";
-        out.displayName = header == DetailsTagsKey ? "Tags" : "Channels";
+        if (header == DetailsTagsKey) {
+            out.displayName = Loc("UiDemo.EditorParts.Details.Tags", "Tags");
+        } else {
+            out.displayName = Loc("UiDemo.EditorParts.Details.Channels", "Channels");
+        }
+
         out.arrayIndex = static_cast<uint32>(index);
         out.valueText = values[index].View();
         out.differsFromDefault = false;

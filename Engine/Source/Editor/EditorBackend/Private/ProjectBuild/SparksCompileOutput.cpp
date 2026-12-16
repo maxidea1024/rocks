@@ -169,9 +169,11 @@ void SparksCompileOutput::BeginCompile() noexcept {
     sawBuild_ = false;
     sawIds_ = false;
     buildDiagnostics_ = 0;
+    buildExit_ = 0;
     retired_ = 0;
     errorLogs_ = 0;
     unparsed_ = 0;
+    outOfMemory_ = 0;
     lastErrorBytes_ = 0;
     lastProblemBytes_ = 0;
 }
@@ -181,7 +183,13 @@ SparksCompileLineKind SparksCompileOutput::Parse(StringView line) noexcept {
     progress_ = SparksCompileProgress{};
     result_ = SparksCompileResultView{};
     log_ = SparksCompileLogView{};
-    if (!document_.Parse(line).Succeeded() || !document_.Root().IsObject()) {
+    const JsonError parsed = document_.Parse(line);
+    if (parsed.code == JsonErrorCode::OutOfMemory) {
+        ++outOfMemory_;
+        return Unparsed(line);
+    }
+
+    if (!parsed.Succeeded() || !document_.Root().IsObject()) {
         return Unparsed(line);
     }
 
@@ -227,7 +235,8 @@ SparksCompileLineKind SparksCompileOutput::ParseObject(JsonValue root) noexcept 
 
     if (kind == ResultKindName) {
         if (!SparksOutputText(root, "command", false, result_.command) ||
-            !SparksOutputCount(root, "diagnostics", result_.diagnostics)) {
+            !SparksOutputCount(root, "diagnostics", result_.diagnostics) ||
+            !SparksOutputCount(root, "exit", result_.exit)) {
             result_ = SparksCompileResultView{};
             return SparksCompileLineKind::Unparsed;
         }
@@ -244,6 +253,7 @@ SparksCompileLineKind SparksCompileOutput::ParseObject(JsonValue root) noexcept 
         if (result_.command == BuildCommandName) {
             sawBuild_ = true;
             buildDiagnostics_ = result_.diagnostics;
+            buildExit_ = result_.exit;
         } else if (result_.command == IdsCommandName) {
             sawIds_ = true;
             retired_ = result_.retired;

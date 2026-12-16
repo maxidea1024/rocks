@@ -242,8 +242,8 @@ void WarnSource(const Result<void>& result, StringView action) noexcept {
 ProjectSettingsSource::ProjectSettingsSource(Allocator& allocator, SharedPtr<TextShaper> shaper,
                                              Platform platform) noexcept
     : allocator_(allocator), shaper_(Move(shaper)), platform_(platform), values_(allocator),
-      sectionTitles_(allocator), groups_(allocator), sectionGroupStart_(allocator),
-      sectionFieldStart_(allocator), section_(FirstSection) {
+      sectionTitles_(allocator), sectionTitleTexts_(allocator), groups_(allocator),
+      sectionGroupStart_(allocator), sectionFieldStart_(allocator), section_(FirstSection) {
 }
 
 Result<void> ProjectSettingsSource::Initialize() noexcept {
@@ -258,6 +258,10 @@ Result<void> ProjectSettingsSource::Initialize() noexcept {
         auto built = title.TryAppendFormat("{} - {}", section.category, section.name);
         if (built) {
             built = titleText.TryAssign(title.View());
+        }
+
+        if (built) {
+            built = sectionTitleTexts_.TryPushBack(Text::FromValue(titleText.View()));
         }
 
         if (built) {
@@ -298,6 +302,7 @@ Result<void> ProjectSettingsSource::Initialize() noexcept {
                 return text;
             }
 
+            value.nameText = Text::FromValue(spec.name);
             if (auto stored = values_.TryPushBack(Move(value)); !stored) {
                 return stored;
             }
@@ -317,6 +322,7 @@ Result<void> ProjectSettingsSource::Initialize() noexcept {
             if (group == groups_.Size()) {
                 GroupInfo info(allocator_);
                 info.name = spec.group;
+                info.nameText = Text::FromValue(spec.group);
                 info.section = s;
                 if (spec.group == NestedSettingsGroup && f > 0) {
                     const StringView outer = section.fields[f - 1].group;
@@ -588,14 +594,14 @@ bool ProjectSettingsSource::Describe(uint64 key, PropertyGridItem& out) const no
         out.kind = section_ >= 0 && group.parent < 0 ? PropertyGridItemKind::Category
                                                      : PropertyGridItemKind::Group;
         out.persistId = group.name;
-        out.displayName = group.name;
+        out.displayName = group.nameText.Clone();
         return true;
     }
 
     if (!parts.field) {
         out.kind = PropertyGridItemKind::Category;
         out.persistId = sectionTitles_[parts.section].View();
-        out.displayName = sectionTitles_[parts.section].View();
+        out.displayName = sectionTitleTexts_[parts.section].Clone();
         return true;
     }
 
@@ -604,7 +610,7 @@ bool ProjectSettingsSource::Describe(uint64 key, PropertyGridItem& out) const no
     if (parts.element) {
         out.kind = PropertyGridItemKind::ArrayElement;
         out.persistId = spec.name;
-        out.displayName = spec.name;
+        out.displayName = value.nameText.Clone();
         out.arrayIndex = static_cast<uint32>(*parts.element);
         out.valueText = value.elements[*parts.element].View();
         out.valueWidth = PropertyGridTextValueWidth;
@@ -612,7 +618,7 @@ bool ProjectSettingsSource::Describe(uint64 key, PropertyGridItem& out) const no
     }
 
     out.persistId = spec.name;
-    out.displayName = spec.name;
+    out.displayName = value.nameText.Clone();
     out.differsFromDefault = Differs(parts.section, *parts.field);
     // 분할 화면을 끄면 배치 행이 비활성이다(UE EditCondition = bUseSplitscreen — 다른 속성이라
     // 체크 상자는 없다).

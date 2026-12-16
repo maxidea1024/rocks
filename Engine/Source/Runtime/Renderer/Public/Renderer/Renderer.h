@@ -262,11 +262,15 @@ struct RenderViewResult {
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
     bool skyAtmosphereMainPass = false;
     // 볼륨 구름(44.5b절 VC2 — 장면 구름 present·renderInMainPass·설정 켬·조명 view·머티리얼 있음,
-    // capture view는 GPU가 거른다)과 그 상수·머티리얼·추적 크기(view의 1/2 올림)다.
+    // capture view는 GPU가 거른다)과 그 상수·머티리얼·추적 크기(44.5c절 — Mode 0은 view의 1/4 올림,
+    // Mode 1은 1/2 올림)·볼륨 렌더 타깃 방식(지원 값 0·1)·설정(재구성 칸 — GPU가 history와 함께
+    // 싣는다)이다.
     bool volumetricCloud = false;
     VolumetricCloudConstants volumetricCloudConstants{};
     RenderMaterialId volumetricCloudMaterial;
     IntVec2 volumetricCloudTraceSize;
+    uint32 volumetricCloudMode = VolumetricRenderTargetDefaultMode;
+    VolumetricCloudSettings volumetricCloudSettings{};
     SkyAtmosphereViewData skyAtmosphereView;
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
@@ -662,6 +666,8 @@ private:
     VolumetricCloudSettings volumetricCloud_;
     // 구름의 표본마다 대기 투과율(VC6 몫)을 무시함을 알렸는가(Warning 한 번 — 44.5b절)다.
     bool volumetricCloudPerSampleTransmittanceReported_ = false;
+    // 지원하지 않는 볼륨 렌더 타깃 방식(2·3)을 0으로 그림을 알렸는가(Warning 한 번 — 44.5c절)다.
+    bool volumetricCloudModeReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

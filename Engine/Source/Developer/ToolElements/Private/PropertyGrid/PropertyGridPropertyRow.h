@@ -96,7 +96,8 @@ private:
     SharedPtr<Button> arrayAdd_;
     SharedPtr<Button> arrayClear_;
     SharedPtr<MenuAnchor> elementMenu_;
-    String accessibleName_;
+    // 접근성 이름이다(항목 표시 이름 Text — 읽는 쪽이 지금 언어로 푼다).
+    Text accessibleName_;
     bool expanded_ = false;
     bool hasChildren_ = false;
     // 이름 레이블에 검색 강조를 거는 행이다(검색이 맞은 행 — 묶을 때 정한다).

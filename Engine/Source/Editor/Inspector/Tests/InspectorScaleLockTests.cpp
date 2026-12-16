@@ -89,7 +89,7 @@ TransformRows FindTransformRows(const InspectorSource& source) noexcept {
     }
 
     const uint64 transform = source.RootKey(0);
-    if (Describe(source, transform).displayName != StringView("Transform") ||
+    if (Describe(source, transform).displayName.text.SourcePattern() != StringView("Transform") ||
         source.ChildCount(transform) < 3) {
         return {};
     }

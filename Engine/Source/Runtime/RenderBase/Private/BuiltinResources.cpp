@@ -260,6 +260,13 @@ Result<void> BuiltinResources::CreateTextures(graphics::Device& device) noexcept
     }
 
     textures_[Index(BuiltinTexture::PerlinGradient3D)] = gradient3D.Value();
+    // 파란 잡음 시스템 텍스처(11.6절): 저장소 표를 생성 업로드로 넘긴다.
+    auto blueNoise = device.CreateTexture(BlueNoise2DDesc(), BlueNoise2DTexels());
+    if (!blueNoise) {
+        return Fail(device, blueNoise.Error(), "builtin blue noise texture");
+    }
+
+    textures_[Index(BuiltinTexture::BlueNoise2D)] = blueNoise.Value();
     graphics::PassDesc pass;
     pass.colorCount = 0;
     pass.depth.texture = depth.Value();

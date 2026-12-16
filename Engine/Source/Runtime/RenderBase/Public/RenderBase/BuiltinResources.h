@@ -64,10 +64,13 @@ enum class BuiltinTexture : uint8 {
     PerlinGradient2D,
     // 16×16×16 RGBA8Unorm, 샘플러 bilinear·wrap — 3D gradient·내적 표(11.5절,
     // PerlinGradient3DTexels)
-    PerlinGradient3D
+    PerlinGradient3D,
+    // 128×128 R8Unorm, 샘플러 point·wrap — 파란 잡음 표(11.6절, BlueNoise2DTexels와 byte 단위로
+    // 같다)
+    BlueNoise2D
 };
 
-inline constexpr uint32 BuiltinTextureCount = 12;
+inline constexpr uint32 BuiltinTextureCount = 13;
 
 // 팩 버퍼다(typed SRV view 함께).
 enum class BuiltinBuffer : uint8 {

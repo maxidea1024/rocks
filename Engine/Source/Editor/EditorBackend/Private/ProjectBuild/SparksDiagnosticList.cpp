@@ -37,6 +37,12 @@ Result<void> SparksDiagnosticList::Add(const SparksCompileDiagnosticView& diagno
     return Result<void>::Success();
 }
 
+void SparksDiagnosticList::MarkIncomplete() noexcept {
+    if (compiling_) {
+        pendingIncomplete_ = true;
+    }
+}
+
 void SparksDiagnosticList::Commit() noexcept {
     if (!compiling_) {
         return;
