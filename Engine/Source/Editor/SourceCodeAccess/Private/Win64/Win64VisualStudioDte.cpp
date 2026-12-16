@@ -34,7 +34,7 @@ constexpr wchar_t DteMainWindowName[] = L"MainWindow";
 constexpr wchar_t DteActivateName[] = L"Activate";
 constexpr wchar_t DteItemOperationsName[] = L"ItemOperations";
 constexpr wchar_t DteOpenFileName[] = L"OpenFile";
-constexpr wchar_t DteActiveDocumentName[] = L"ActiveDocument";
+constexpr wchar_t DteDocumentName[] = L"Document";
 constexpr wchar_t DteSelectionName[] = L"Selection";
 constexpr wchar_t DteMoveToLineAndOffsetName[] = L"MoveToLineAndOffset";
 constexpr wchar_t DteGotoLineName[] = L"GotoLine";
@@ -269,10 +269,18 @@ Result<VisualStudioOpen> OpenInDte(IDispatch* dte, const wchar_t* path, uint32 l
         return DteFailure(result);
     }
 
+    // 연 창의 문서에서 옮긴다(ActiveDocument는 재시도 사이에 다른 탭일 수 있다 — d2 리뷰 S2).
     // 열린 뒤에는 문서·선택이 잠시 없을 수 있다(UE는 0.1 s씩 다섯 번 — 여기서는 Busy로 돌려 셸
     // Tick이 다시 부른다).
+    ComRef<IDispatch> openedWindow;
+    opened.TakeDispatch(openedWindow);
+    if (!openedWindow) {
+        return Result<VisualStudioOpen>::Success(VisualStudioOpen::Busy);
+    }
+
     ComRef<IDispatch> document;
-    if (const HRESULT read = GetDteObject(dte, DteActiveDocumentName, document); FAILED(read)) {
+    if (const HRESULT read = GetDteObject(openedWindow.Get(), DteDocumentName, document);
+        FAILED(read)) {
         return DteFailure(read);
     }
 
@@ -300,16 +308,22 @@ Result<VisualStudioOpen> OpenInDte(IDispatch* dte, const wchar_t* path, uint32 l
         return Result<VisualStudioOpen>::Success(VisualStudioOpen::Busy);
     }
 
-    if (FAILED(moved)) {
-        // 열이 줄 밖이면 줄만 옮긴다(UE와 같다). 이것도 실패해도 파일은 열렸다.
-        VARIANT gotoArguments[2];
-        SetDteBool(gotoArguments[0], true);
-        SetDteLong(gotoArguments[1], line);
-        (void)InvokeDte(selection.Get(), DteGotoLineName, DISPATCH_METHOD, gotoArguments, 2,
-                        nullptr);
+    if (SUCCEEDED(moved)) {
+        return Result<VisualStudioOpen>::Success(VisualStudioOpen::Opened);
     }
 
-    return Result<VisualStudioOpen>::Success(VisualStudioOpen::Opened);
+    // 열이 줄 밖이면 줄만 옮긴다(UE와 같다). 이것도 실패하면 파일만 열렸다.
+    VARIANT gotoArguments[2];
+    SetDteBool(gotoArguments[0], true);
+    SetDteLong(gotoArguments[1], line);
+    const HRESULT went =
+        InvokeDte(selection.Get(), DteGotoLineName, DISPATCH_METHOD, gotoArguments, 2, nullptr);
+    if (IsDteBusy(went)) {
+        return Result<VisualStudioOpen>::Success(VisualStudioOpen::Busy);
+    }
+
+    return Result<VisualStudioOpen>::Success(SUCCEEDED(went) ? VisualStudioOpen::Opened
+                                                             : VisualStudioOpen::OpenedWithoutLine);
 }
 
 } // namespace

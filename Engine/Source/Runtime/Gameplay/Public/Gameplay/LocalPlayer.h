@@ -8,6 +8,7 @@
 
 namespace rocks {
 
+class Engine;
 class GameInstance;
 class LocalPlayer;
 
@@ -110,6 +111,17 @@ public:
         return owner_;
     }
 
+    // 이 LocalPlayer를 만든 엔진이다(UE ULocalPlayer::GetGameInstance()->GetEngine()). LocalPlayer
+    // Subsystem이 Initialize·Deinitialize에서 엔진 Subsystem을 찾을 때 쓴다(Registry 없이
+    // OwnerHandle로 GameInstance를 읽을 수 없어서다 — Docs/Design/UiToolkit 51.5절). 엔진은
+    // LocalPlayer보다 오래 산다. GameInstance::CreateLocalPlayer가 Subsystem 초기화 전에 넣는다.
+    //
+    // 사용 예:
+    //   auto* viewport = player.GetEngine().GetSubsystem<GameViewportUiSubsystem>();
+    Engine& GetEngine() const noexcept {
+        return *engine_;
+    }
+
     // T 종류의 LocalPlayer Subsystem이다. 없으면 nullptr이고 포인터는 이 LocalPlayer를 제거할
     // 때까지 유효하다.
     template <class T>
@@ -127,6 +139,7 @@ private:
     friend class GameInstanceClient;
 
     ROCKS_NATIVE() ObjectHandle owner_;
+    ROCKS_NATIVE() Engine* engine_ = nullptr;
     ROCKS_NATIVE() ObjectHandle playerController_;
     ROCKS_NATIVE() const input::InputState* input_ = nullptr;
     ROCKS_NATIVE() LocalPlayerSubsystems subsystems_;

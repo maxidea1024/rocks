@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/RenderView.h>
 
 // 볼륨 구름 그림자 맵의 CPU 몫이다(Docs/Design/Renderer 44.5d절 VC4).
 namespace rocks::render {
@@ -47,6 +48,11 @@ Vec3d ShadowProject(const Mat4d& matrix, const Vec3d& position, double& z) noexc
     const Vec4d clip = Vec4d::Point(position) * matrix;
     z = clip.z / clip.w;
     return Vec3d(clip.x / clip.w, clip.y / clip.w, z);
+}
+
+shader::ShaderFloat4 ShadowFloat4(double x, double y, double z, double w) noexcept {
+    return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
+            static_cast<float>(w)};
 }
 
 VolumetricCloudShadowTexel ShadowLerpTexel(const VolumetricCloudShadowTexel& a,
@@ -177,6 +183,29 @@ Mat4d VolumetricCloudShadowTranslatedToClip(const VolumetricCloudShadowMap& map,
 Mat4d VolumetricCloudShadowClipToTranslated(const VolumetricCloudShadowMap& map,
                                             const Vec3d& viewCameraCm) noexcept {
     return map.lightClipToWorld * Mat4d::Translation(-viewCameraCm);
+}
+
+VolumetricCloudShadowConstants
+ComputeVolumetricCloudShadowConstants(const VolumetricCloudLayer& layer,
+                                      const VolumetricCloudShadowMap& map,
+                                      const Vec3d& viewCameraCm) noexcept {
+    VolumetricCloudShadowConstants constants;
+    constants.cloudShadowClipToTranslated =
+        ToShaderMatrix(VolumetricCloudShadowClipToTranslated(map, viewCameraCm));
+    constants.cloudShadowTrace =
+        ShadowFloat4(map.farDepthKm, map.strength, map.depthBias, map.sampleCount);
+    const double resolution = static_cast<double>(math::Max(map.resolution, 1u));
+    constants.cloudShadowTracing =
+        ShadowFloat4(static_cast<double>(map.tracingScale), map.tracingOffset.x,
+                     map.tracingOffset.y, 1.0 / resolution);
+    constants.cloudShadowDirection =
+        ShadowFloat4(map.traceDirection.x, map.traceDirection.y, map.traceDirection.z, resolution);
+    const Vec3d center = layer.centerKm - viewCameraCm * ShadowCentimetersToKilometers;
+    constants.cloudShadowLayerCenterKm =
+        ShadowFloat4(center.x, center.y, center.z, layer.planetRadiusKm);
+    constants.cloudShadowLayerRadiiKm =
+        ShadowFloat4(layer.bottomRadiusKm, layer.topRadiusKm, 0.0, 0.0);
+    return constants;
 }
 
 VolumetricCloudShadowTexel

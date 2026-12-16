@@ -39,7 +39,7 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
    - 앞 프레임 작업이 남아 있으면 기다린다(UE `HandleExistingParallelClothSimulation`).
    - 문맥 채우기(4.3절), worker 작업 보내기(`WorkerScheduler` — 한 컴포넌트 한 작업).
 2. **물리 섞기 중**(skeletal이 시뮬레이션·물리 섞기 중이라 end physics 콜백이 등록된 경우 — 물리 9.5절 PH9d2): UE는 천 tick에 end physics tick 선행을 건다(`SMC:808` — "we are doing physics blending so we should wait for its results"). Rocks 선행 늦춤(엔진 런타임 15장 ERD3)은 다음 프레임부터 적용되어, 섞기가 시작되는 첫 프레임에 천이 물리 마무리 전에 시작한다. 그래서 늦춤을 쓰지 않고 시작 항목을 둘 둔다(CXD14): PrePhysics 항목과 PostPhysics 항목(end physics 마무리 뒤). 그 프레임에 PrePhysics 항목이 섞기 여부를 판정해, 섞기 중이면 시작을 PostPhysics 항목에 넘긴다. 아니면 PostPhysics 항목은 할 일 없이 끝난다.
-3. **합류.** `waitForParallelClothTask`(또는 CVar `physics.cloth.waitForTask`)면 PostPhysics 처음 항목이 기다리고 결과를 되돌린다(그 뒤 PostPhysics 항목이 결과를 본다 — UE `DontCompleteUntil`과 같은 관찰). 아니면 PreRender에서 렌더 상태 보내기 전에 기다린다(UE `TG_LastDemotable` 끝 tick). 합류 항목도 컴포넌트가 등록한다(같은 단계 선행 규칙 안).
+3. **합류.** `waitForParallelClothTask`(또는 CVar `physics.cloth.wait_for_task`)면 PostPhysics 처음 항목이 기다리고 결과를 되돌린다(그 뒤 PostPhysics 항목이 결과를 본다 — UE `DontCompleteUntil`과 같은 관찰). 아니면 PreRender에서 렌더 상태 보내기 전에 기다린다(UE `TG_LastDemotable` 끝 tick). 합류 항목도 컴포넌트가 등록한다(같은 단계 선행 규칙 안).
 4. **되돌림.** 합류가 끝나면 게임 스레드에서 결과를 컴포넌트에 쓴다(UE `WritebackClothingSimulationData` — leader pose면 bone map이 비었을 때 비움).
 
 등록·해제는 UE `UpdateClothTickRegisteredState`처럼 주 tick 등록 + 진행 조건으로 정한다(메시·LOD·허용 칸·CVar가 바뀔 때 다시 판정).
@@ -50,8 +50,8 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 - 천 만들기(UE `RecreateClothingActors` — `SMCP:3132–3205`): 등록된 컴포넌트, World가 물리를 진행할 때(UE `bShouldSimulatePhysics` — Rocks는 World 물리 장면이 있고 진행 중), 허용 칸·CVar. 메시 변경·등록·`RecreateClothingActors` 호출 때 다시 만든다. 만들 때 결과를 한 번 쓴다(UE와 같음).
 - hitch 처리(UE `FillDeltaSeconds`·`FillTeleportMode` — `CRC/Private/ClothingSimulation.cpp:166–182`):
   - delta는 min(delta, 최대 물리 delta)로 자른다(최대 물리 delta 1/30 — 3.6절).
-  - delta > 최대 물리 delta × `physics.cloth.maxDeltaTimeTeleportMultiplier`(1.5)이면 `Teleport`(3.6절).
-  - 관성 비율 = clamp(`clothVelocityScale`, 0, `physics.cloth.maxVelocityScale`(1)) × min(delta, 최대)/delta. teleport 모드이거나 delta가 0이면 0이다.
+  - delta > 최대 물리 delta × `physics.cloth.max_delta_time_teleport_multiplier`(1.5)이면 `Teleport`(3.6절).
+  - 관성 비율 = clamp(`clothVelocityScale`, 0, `physics.cloth.max_velocity_scale`(1)) × min(delta, 최대)/delta. teleport 모드이거나 delta가 0이면 0이다.
 - 문맥(UE `FillContextAndPrepareTick`): 자른 delta와 관성 비율, 컴포넌트 transform(double)·이전 transform, 본 행렬(쓰는 본만), 기준 본, 예측 LOD, teleport 모드, 중력, 바람, 천 데이터 physics asset 원소 본 transform, 외부 충돌 형상(3.8절 — 외부 충돌 공간), `clothMaxDistanceScale`, interactor 바뀐 값. 문맥은 인스턴스가 하나 가지고 앞 작업 합류 뒤 채운다(UE도 문맥 하나 — 개정 60에서 "버퍼 둘"을 고침, 13.3.6절).
 
 ### 4.4 API(UE 공개 함수 — `SkeletalMeshComponent.h:1371–1700, 2556–2760`)
@@ -78,20 +78,20 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | Rocks | UE | 기본 |
 |---|---|---|
 | `physics.cloth.enabled` | `p.ClothPhysics`(Scalability) | 1 |
-| `physics.cloth.lodThreshold` | `p.ClothPhysics.LODThreshold` | −1 |
-| `physics.cloth.useWorkerThread` | `p.ClothPhysics.UseTaskThread`(0이면 게임 스레드에서 바로) | 1 |
-| `physics.cloth.waitForTask` | `p.ClothPhysics.WaitForParallelClothTask` | 0 |
-| `physics.cloth.transformTeleport` | `p.ClothPhysics.OnUpdateTransformTeleport` | 1 |
-| `physics.cloth.teleportOverride`·`resetAfterTeleport`·`teleportDistanceThreshold`·`teleportRotationThreshold` | `p.Cloth.TeleportOverride` 외 셋 | 0·1·300·0 |
-| `physics.cloth.maxDeltaTimeTeleportMultiplier` | `p.Cloth.MaxDeltaTimeTeleportMultiplier`(`CRC/Private/ClothingSimulation.cpp:17–21`) | 1.5 |
-| `physics.cloth.maxVelocityScale` | `p.Cloth.MaxVelocityScale`(같은 파일 `:23–28` — 0이면 관성 없음) | 1 |
-| `physics.cloth.disableTimeDependentIterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
-| `physics.cloth.gravityMultiplier` | `p.ChaosCloth.GravityMultiplier`(`ChaosClothingSimulationCloth.cpp:59–62` — 천 중력에 곱함, 9.2.6절) | 1 |
-| `physics.cloth.maxVelocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4a — 10.2절) | 0 |
-| `physics.cloth.legacyDisablesAccurateWind` | `p.ChaosCloth.LegacyDisablesAccurateWind`(`ChaosClothingSimulationCloth.cpp:54–56` — 점 기반 바람 천의 속도장 공기역학 끔, frame `pointBasedWindDisablesAerodynamics`, CX6a — 12.2절) | 1 |
-| `physics.cloth.triangleIntersectionMaxDelta` | `p.Chaos.TriangleIntersections.MaxDelta`(`PBDTriangleMeshIntersections.cpp:6–7` — 엉킴 풀기 한 번 최대 이동, frame `triangleIntersectionMaxDelta`, CX6b3 — 12.5절) | 0.01 |
-| `physics.cloth.timeStepSmoothing` | `p.ChaosCloth.UseTimeStepSmoothing`(`ChaosClothingSimulation.cpp:66–67` — solver delta smoothing, CX4a) | 1 |
-| `physics.cloth.globalMaxLinearVelocity`·`globalMaxLinearAcceleration`·`globalMaxAngularVelocity`·`globalMaxAngularAcceleration` | `p.ChaosCloth.MaxLinearVelocity` 외 셋(`ChaosClothingSimulationCloth.cpp:64–94` — 천 자르기 값의 전역 상한, 0 = 끔, CX4b — 10.3절) | 0 |
+| `physics.cloth.lod_threshold` | `p.ClothPhysics.LODThreshold` | −1 |
+| `physics.cloth.use_worker_thread` | `p.ClothPhysics.UseTaskThread`(0이면 게임 스레드에서 바로) | 1 |
+| `physics.cloth.wait_for_task` | `p.ClothPhysics.WaitForParallelClothTask` | 0 |
+| `physics.cloth.transform_teleport` | `p.ClothPhysics.OnUpdateTransformTeleport` | 1 |
+| `physics.cloth.teleport_override`·`reset_after_teleport`·`teleport_distance_threshold`·`teleport_rotation_threshold` | `p.Cloth.TeleportOverride` 외 셋 | 0·1·300·0 |
+| `physics.cloth.max_delta_time_teleport_multiplier` | `p.Cloth.MaxDeltaTimeTeleportMultiplier`(`CRC/Private/ClothingSimulation.cpp:17–21`) | 1.5 |
+| `physics.cloth.max_velocity_scale` | `p.Cloth.MaxVelocityScale`(같은 파일 `:23–28` — 0이면 관성 없음) | 1 |
+| `physics.cloth.disable_time_dependent_iterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
+| `physics.cloth.gravity_multiplier` | `p.ChaosCloth.GravityMultiplier`(`ChaosClothingSimulationCloth.cpp:59–62` — 천 중력에 곱함, 9.2.6절) | 1 |
+| `physics.cloth.max_velocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4a — 10.2절) | 0 |
+| `physics.cloth.legacy_disables_accurate_wind` | `p.ChaosCloth.LegacyDisablesAccurateWind`(`ChaosClothingSimulationCloth.cpp:54–56` — 점 기반 바람 천의 속도장 공기역학 끔, frame `pointBasedWindDisablesAerodynamics`, CX6a — 12.2절) | 1 |
+| `physics.cloth.triangle_intersection_max_delta` | `p.Chaos.TriangleIntersections.MaxDelta`(`PBDTriangleMeshIntersections.cpp:6–7` — 엉킴 풀기 한 번 최대 이동, frame `triangleIntersectionMaxDelta`, CX6b3 — 12.5절) | 0.01 |
+| `physics.cloth.time_step_smoothing` | `p.ChaosCloth.UseTimeStepSmoothing`(`ChaosClothingSimulation.cpp:66–67` — solver delta smoothing, CX4a) | 1 |
+| `physics.cloth.global_max_linear_velocity`·`global_max_linear_acceleration`·`global_max_angular_velocity`·`global_max_angular_acceleration` | `p.ChaosCloth.MaxLinearVelocity` 외 셋(`ChaosClothingSimulationCloth.cpp:64–94` — 천 자르기 값의 전역 상한, 0 = 끔, CX4b — 10.3절) | 0 |
 
 UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기 스위치)·`TickWithMontages`(옛 동작)는 들이지 않는다 — Rocks 합류 자리는 하나다(4.2절). `p.ChaosCloth.UseLegacyEvolution`(legacy 경로만 — CXD13)·`p.ChaosCloth.Solver.UseVelocityScale`(늘 곱함 — 3.5절)·`p.ChaosCloth.Solver.BrokenAccelerationClampingHack`(옛 잘못된 동작 — 10.3.2절)도 들이지 않는다. 품질 묶음(CVarGroup) 연결은 CVar 체계 규칙대로.
 

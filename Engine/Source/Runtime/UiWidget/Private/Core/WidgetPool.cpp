@@ -5,8 +5,10 @@
 
 namespace rocks::ui {
 
-WidgetPool::WidgetPool(ObjectRegistry& objects, TypeId widgetClass) noexcept
-    : objects_(objects), widgetClass_(widgetClass), entries_(objects.ObjectAllocator()) {
+WidgetPool::WidgetPool(ObjectRegistry& objects, TypeId widgetClass,
+                       ObjectHandle owningWidget) noexcept
+    : objects_(objects), widgetClass_(widgetClass), owningWidget_(owningWidget),
+      entries_(objects.ObjectAllocator()) {
 }
 
 WidgetPool::~WidgetPool() noexcept {
@@ -49,7 +51,20 @@ Result<WidgetPoolEntry> WidgetPool::Acquire() noexcept {
         return Result<WidgetPoolEntry>::Failure(borrowed.Error());
     }
 
-    auto element = borrowed.Value().Get().Value()->TakeElement(objects_);
+    // 엔트리는 outer가 없어 조상에서 소유 플레이어를 찾지 못한다. 풀의 소유 Widget 값을 준다(UE
+    // FUserWidgetPool이 OwningWidget으로 CreateWidget — Docs/Design/UiToolkit 51.5절).
+    auto* entry = borrowed.Value().Get().Value();
+    if (entry->OwningPlayer().IsNull() && !owningWidget_.IsNull()) {
+        auto player = UserWidget::NearestOwningPlayer(objects_, owningWidget_);
+        if (!player.IsNull()) {
+            auto set = entry->SetOwningPlayer(objects_, player);
+            if (!set) {
+                return Result<WidgetPoolEntry>::Failure(set.Error());
+            }
+        }
+    }
+
+    auto element = entry->TakeElement(objects_);
     if (!element) {
         return Result<WidgetPoolEntry>::Failure(element.Error());
     }

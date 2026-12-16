@@ -1,0 +1,528 @@
+#include "../Private/MessageLog/MessageLogMessageRow.h"
+#include "../Private/MessageLog/MessageLogView.h"
+
+#include <EditorFramework/MessageLog/MessageLogListing.h>
+#include <EditorFramework/MessageLog/MessageLogRegistry.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
+#include <EditorFramework/SourceCode/SourceCodeAccess.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
+#include <SourceCodeAccess/SourceCodeLauncher.h>
+#include <TestSupport/Test.h>
+#include <UiCore/KeyEvent.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShapeRun.h>
+#include <UiFramework/Text/TextShaper.h>
+
+// Message Log 패널 시험이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절 d3-D5·d3-D6
+// EI6f4d3b): 빈 등록부 안내, 범주 고르기(처음 첫 listing·목록 누름·보이기 요청), SHOW 거르기, 행
+// 글(코드·메시지·`파일 이름:줄:열`), Copy 글(보이는 순서, Ctrl+C), 원천 열기(Enter·위치 글 누름 →
+// 가짜 실행기, 위치 없는 행은 Open Source 비활성), Version 갱신(직접·0.2 s 타이머).
+
+namespace message_log_view_tests_file {
+
+using namespace rocks;
+using namespace rocks::editor;
+
+namespace {
+
+constexpr Vec2 MessageLogTestViewport{900, 300};
+constexpr float MessageLogTestGlyphAdvance = 7.0f;
+// 타이머 간격(0.2 s)을 넘는 시각이다(2진 소수로 정확한 값).
+constexpr double MessageLogTestTimerStep = 0.25;
+constexpr StringView FirstLogId = "Sparks";
+constexpr StringView SecondLogId = "Build";
+constexpr StringView MessageLogTestCode = "C:/Tools/Code/Code.exe";
+constexpr StringView MessageLogTestPath = "C:/Game/Scripts/Main.spark";
+constexpr StringView MessageLogTestOtherPath = "C:/Game/Scripts/Other.spark";
+constexpr StringView MessageLogTestLocation = "C:/Game/Scripts/Main.spark:12:5";
+constexpr StringView MessageLogTestStatus = "Compiling...";
+
+// Ctrl+C가 쓴 클립보드 글이다(시험 전역 — 실제 클립보드를 건드리지 않는다).
+String* gMessageLogClipboard = nullptr;
+
+Result<void> WriteMessageLogClipboard(StringView text) noexcept {
+    return gMessageLogClipboard ? gMessageLogClipboard->TryAssign(text)
+                                : Result<void>::Failure(ErrorCode::NotReady);
+}
+
+// run이 없을 때 시험 shaper가 쓰는 글자 크기다.
+constexpr float MessageLogTestRunFontSize = 10.0f;
+
+// 글자마다 같은 폭으로 자르는 시험 shaper다.
+class MessageLogTestShaper final : public ui::TextShaper {
+public:
+    explicit MessageLogTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> ShapeStyled(ui::TextLabel& label, StringView resolved,
+                             const ui::FontStyle& style) noexcept override {
+        return ShapePlain(label, resolved, style.size);
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        auto got = text.TryGetPersistentForm(view);
+        if (!got) {
+            return got;
+        }
+
+        return ShapePlain(label, view.source, size);
+    }
+
+    Result<void> ShapeRuns(Allocator&, ui::TextLabel& label, StringView plain,
+                           Span<const ui::TextShapeRun> runs,
+                           const ui::ParagraphShapeOptions&) noexcept override {
+        return ShapePlain(label, plain,
+                          runs.IsEmpty() ? MessageLogTestRunFontSize : runs[0].font.size);
+    }
+
+private:
+    Result<void> ShapePlain(ui::TextLabel& label, StringView plain, float size) noexcept {
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize i = 0; i < plain.ByteCount(); ++i) {
+            if (auto added =
+                    clusters.TryPushBack({.byteEnd = i + 1, .advance = MessageLogTestGlyphAdvance});
+                !added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(plain, clusters.View(), {}, size + 4, false);
+    }
+
+    Allocator& allocator_;
+};
+
+// 시험이 메시지를 정하는 listing이다. 복사 글은 "코드: 메시지"다.
+class TestListing final : public MessageLogListing {
+public:
+    explicit TestListing(Allocator& allocator) noexcept : messages(allocator) {
+    }
+
+    uint64 Version() const noexcept override {
+        return version;
+    }
+
+    usize Count() const noexcept override {
+        return messages.Size();
+    }
+
+    MessageLogMessageView At(usize index) const noexcept override {
+        return messages[index];
+    }
+
+    Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept override {
+        return out.TryAppendFormat("{}: {}", messages[index].code, messages[index].text);
+    }
+
+    Text StatusText() const noexcept override {
+        return status ? Text::FromValue(MessageLogTestStatus) : Text();
+    }
+
+    // 메시지를 더하고 Version을 올린다.
+    void Add(MessageLogMessageView message) noexcept {
+        REQUIRE(messages.TryPushBack(message));
+        ++version;
+    }
+
+    Array<MessageLogMessageView> messages;
+    uint64 version = 1;
+    bool status = false;
+};
+
+// 오류·경고·정보 세 메시지다(위치: 줄 있음 · 파일만 · 없음).
+void AddThreeMessages(TestListing& listing) noexcept {
+    listing.Add({.severity = MessageLogSeverity::Error,
+                 .code = "SPK100",
+                 .text = "first",
+                 .location = {.path = MessageLogTestPath, .line = 12, .column = 5}});
+    listing.Add({.severity = MessageLogSeverity::Warning,
+                 .code = "SPK200",
+                 .text = "second",
+                 .location = {.path = MessageLogTestOtherPath}});
+    listing.Add({.severity = MessageLogSeverity::Info, .code = "SPK300", .text = "third"});
+}
+
+// 부른 것을 적는 가짜 실행기다(VS Code만 찾는다).
+class ViewTestLauncher final : public source_code::SourceCodeLauncher {
+public:
+    explicit ViewTestLauncher(Allocator& allocator) noexcept : lastLocation(allocator) {
+    }
+
+    Result<void> CheckSourceFile(StringView path) noexcept override {
+        (void)path;
+        return Result<void>::Success();
+    }
+
+    Result<void> FindVisualStudioCode(String& found) noexcept override {
+        return found.TryAssign(MessageLogTestCode);
+    }
+
+    Result<void> FindVisualStudio(String& devenv) noexcept override {
+        (void)devenv;
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<source_code::VisualStudioOpen>
+    OpenInRunningVisualStudio(StringView path, uint32 line, uint32 column) noexcept override {
+        (void)path;
+        (void)line;
+        (void)column;
+        return Result<source_code::VisualStudioOpen>::Failure(ErrorCode::NotFound);
+    }
+
+    Result<source_code::SourceLaunch> Launch(StringView executable,
+                                             Span<const StringView> arguments) noexcept override {
+        (void)executable;
+        ++launches;
+        if (!arguments.IsEmpty()) {
+            if (auto kept = lastLocation.TryAssign(arguments[arguments.Size() - 1]); !kept) {
+                return Result<source_code::SourceLaunch>::Failure(kept.Error());
+            }
+        }
+
+        return Result<source_code::SourceLaunch>::Success({});
+    }
+
+    Result<void> OpenWithDefaultApp(StringView path) noexcept override {
+        (void)path;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    uint32 launches = 0;
+    String lastLocation;
+};
+
+// 패널 하나를 Application 루트에 두고 주입 시계로 프레임을 돌리는 시험대다.
+struct ViewBench {
+    explicit ViewBench(Allocator& allocator, SourceCodeAccess* sourceCode = nullptr) noexcept
+        : allocator_(allocator), registry(allocator), app(allocator), sourceCode_(sourceCode) {
+    }
+
+    ~ViewBench() noexcept {
+        app.SetRoot({});
+    }
+
+    bool Make() noexcept {
+        auto shaper = SharedPtr<MessageLogTestShaper>::TryMake(allocator_, allocator_);
+        auto root = SharedPtr<ui::Overlay>::TryMake(allocator_, allocator_);
+        if (!shaper || !root) {
+            return false;
+        }
+
+        auto made = SharedPtr<MessageLogView>::TryMake(
+            allocator_, allocator_, SharedPtr<ui::TextShaper>(shaper.Value()), registry,
+            sourceCode_, ui::Platform{.writeClipboardText = &WriteMessageLogClipboard});
+        if (!made || !made.Value()->Initialize() || !root.Value()->TryAddChild(made.Value())) {
+            return false;
+        }
+
+        view = made.Value();
+        host = root.Value();
+        app.SetClock(clock.Function());
+        app.SetRoot(host);
+        return Frame();
+    }
+
+    bool Frame(double seconds = 0) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(
+            app.UpdatePaintCache(ui::Geometry::Root(MessageLogTestViewport, {}), 1));
+    }
+
+    // 보이는 자리 row의 행이다(만들어지지 않았으면 nullptr).
+    const MessageLogMessageRow* Row(usize row) const noexcept {
+        ui::ListView& list = *view->Messages();
+        for (usize at = 0; at < list.ChildCount(); ++at) {
+            const auto* found = ui::ElementCast<MessageLogMessageRow>(list.ChildAt(at));
+            if (found && found->Key() == MessageLogView::KeyOf(row)) {
+                return found;
+            }
+        }
+
+        return nullptr;
+    }
+
+    Allocator& allocator_;
+    MessageLogRegistry registry;
+    ui::ManualClock clock;
+    ui::Application app;
+    SourceCodeAccess* sourceCode_;
+    SharedPtr<ui::Overlay> host;
+    SharedPtr<MessageLogView> view;
+};
+
+ui::KeyReply PressKey(MessageLogView& view, input::Key key, bool control) noexcept {
+    const auto down = input::InputEvent::KeyDown(key);
+    return view.OnKeyEvent(ui::KeyEvent{.input = down, .chord = {.control = control}});
+}
+
+} // namespace
+
+// 등록부가 비면 안내 글이 보이고 메시지 목록은 접힌다. 첫 등록은 다음 갱신에 범주와 목록을 보인다.
+TEST(MessageLogView_EmptyRegistryShowsHint) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    CHECK(view.CategoryCount() == 0);
+    CHECK(view.SelectedListing() == MessageLogView::NoListing);
+    CHECK(view.EmptyHint()->GetVisibility() == ui::Visibility::Visible);
+    CHECK(view.EmptyHint()->GetText() == "No message logs are registered.");
+    CHECK(view.Messages()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(view.StatusLabel()->GetVisibility() == ui::Visibility::Collapsed);
+
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    view.Refresh();
+    REQUIRE(view.CategoryCount() == 1);
+    CHECK(view.CategoryName(0).SourcePattern() == "Sparks");
+    CHECK(view.SelectedListing() == 0);
+    CHECK(view.VisibleCount() == 3);
+    CHECK(view.EmptyHint()->GetVisibility() == ui::Visibility::Collapsed);
+    CHECK(view.Messages()->GetVisibility() == ui::Visibility::Visible);
+
+    // 해제하면 다시 안내 글이다.
+    REQUIRE(bench.registry.Unregister(FirstLogId));
+    view.Refresh();
+    CHECK(view.CategoryCount() == 0);
+    CHECK(view.SelectedListing() == MessageLogView::NoListing);
+    CHECK(view.VisibleCount() == 0);
+    CHECK(view.EmptyHint()->GetVisibility() == ui::Visibility::Visible);
+}
+
+// 처음에는 첫 listing을 고른다. 범주 목록을 고르면 그 listing이고, 보이기 요청은 다음 갱신에 그
+// listing을 고른다. 범위 밖 index는 InvalidArgument다.
+TEST(MessageLogView_SelectsCategory) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing first(allocator);
+    TestListing second(allocator);
+    AddThreeMessages(first);
+    second.Add({.severity = MessageLogSeverity::Error, .code = "BLD1", .text = "only"});
+    second.status = true;
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), first));
+    REQUIRE(bench.registry.Register(SecondLogId, Text::FromValue("Build"), second));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    REQUIRE(view.CategoryCount() == 2);
+    CHECK(view.CategoryName(1).SourcePattern() == "Build");
+    CHECK(view.SelectedListing() == 0);
+    CHECK(view.SelectedListingObject() == &first);
+    CHECK(view.VisibleCount() == 3);
+    CHECK(view.StatusLabel()->GetVisibility() == ui::Visibility::Collapsed);
+
+    // 범주 목록을 고르면(사용자 고름과 같은 선택 바뀜) 그 listing이고 상태 글이 보인다.
+    REQUIRE(view.Categories()->SelectIndex(1));
+    CHECK(view.SelectedListing() == 1);
+    CHECK(view.VisibleCount() == 1);
+    CHECK(view.StatusLabel()->GetVisibility() == ui::Visibility::Visible);
+    CHECK(view.StatusLabel()->GetText() == MessageLogTestStatus);
+
+    REQUIRE(view.SelectListing(0));
+    CHECK(view.SelectedListing() == 0);
+    CHECK(view.Categories()->IsSelected(MessageLogView::KeyOf(0)));
+    CHECK(!view.Categories()->IsSelected(MessageLogView::KeyOf(1)));
+    CHECK(!view.SelectListing(2));
+
+    // 보이기 요청은 다음 갱신에 그 listing을 고른다.
+    uint32 opened = 0;
+    bench.registry.SetShowAction(
+        MessageLogRegistry::ShowAction::CreateLambda([&opened]() noexcept { ++opened; }));
+    REQUIRE(bench.registry.Show(SecondLogId));
+    CHECK(opened == 1);
+    view.Refresh();
+    CHECK(view.SelectedListing() == 1);
+    CHECK(view.Categories()->IsSelected(MessageLogView::KeyOf(1)));
+
+    // 앞 listing이 빠져도 고른 listing을 잇는다(등록 번호).
+    REQUIRE(bench.registry.Unregister(FirstLogId));
+    view.Refresh();
+    REQUIRE(view.CategoryCount() == 1);
+    CHECK(view.SelectedListing() == 0);
+    CHECK(view.SelectedListingObject() == &second);
+    bench.registry.SetShowAction({});
+}
+
+// SHOW 거르기는 심각도마다 끄고 켜며, 보이는 자리는 listing index를 가리킨다.
+TEST(MessageLogView_SeverityFilter) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    CHECK(view.IsSeverityShown(MessageLogSeverity::Error));
+    CHECK(view.IsSeverityShown(MessageLogSeverity::Warning));
+    CHECK(view.IsSeverityShown(MessageLogSeverity::Info));
+    REQUIRE(view.VisibleCount() == 3);
+
+    view.SetSeverityShown(MessageLogSeverity::Warning, false);
+    CHECK(!view.IsSeverityShown(MessageLogSeverity::Warning));
+    REQUIRE(view.VisibleCount() == 2);
+    CHECK(view.VisibleMessage(0) == 0);
+    CHECK(view.VisibleMessage(1) == 2);
+
+    view.SetSeverityShown(MessageLogSeverity::Error, false);
+    view.SetSeverityShown(MessageLogSeverity::Info, false);
+    CHECK(view.VisibleCount() == 0);
+    // 거르기는 listing을 바꾸지 않는다(안내 글은 등록부가 빌 때만).
+    CHECK(view.EmptyHint()->GetVisibility() == ui::Visibility::Collapsed);
+
+    view.SetSeverityShown(MessageLogSeverity::Info, true);
+    REQUIRE(view.VisibleCount() == 1);
+    CHECK(view.VisibleMessage(0) == 2);
+}
+
+// 행은 코드·메시지·위치 글(`파일 이름:줄:열`, 줄이 없으면 파일 이름, 위치가 없으면 빈 칸)이다.
+TEST(MessageLogView_RowText) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+
+    const MessageLogMessageRow* first = bench.Row(0);
+    const MessageLogMessageRow* second = bench.Row(1);
+    const MessageLogMessageRow* third = bench.Row(2);
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    REQUIRE(third != nullptr);
+    CHECK(first->Severity() == MessageLogSeverity::Error);
+    CHECK(first->CodeLabel()->GetText() == "SPK100");
+    CHECK(first->TextLabelCell()->GetText() == "first");
+    CHECK(first->HasLocation());
+    CHECK(first->LocationLabel()->GetText() == "Main.spark:12:5");
+    CHECK(second->Severity() == MessageLogSeverity::Warning);
+    CHECK(second->LocationLabel()->GetText() == "Other.spark");
+    CHECK(third->Severity() == MessageLogSeverity::Info);
+    CHECK(!third->HasLocation());
+    CHECK(third->LocationLabel()->GetText().IsEmpty());
+    // 위치 글은 메시지 글 오른쪽에 있다.
+    CHECK(first->LocationLabel()->GetGeometry().render.Apply({}).x >
+          first->TextLabelCell()->GetGeometry().render.Apply({}).x);
+}
+
+// Copy는 고른 메시지를 보이는 순서로 줄마다 쓴다(Ctrl+C와 같다). 고른 것이 없으면 쓰지 않는다.
+TEST(MessageLogView_CopyText) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+
+    String text(allocator);
+    REQUIRE(view.SelectedText(text));
+    CHECK(text.IsEmpty());
+    // 뒤 것을 먼저 골라도 보이는 순서다.
+    REQUIRE(view.Messages()->SetItemSelection(MessageLogView::KeyOf(2), true));
+    REQUIRE(view.Messages()->SetItemSelection(MessageLogView::KeyOf(0), true));
+    REQUIRE(view.SelectedText(text));
+    CHECK(text.View() == "SPK100: first\nSPK300: third");
+
+    String clipboard(allocator);
+    gMessageLogClipboard = &clipboard;
+    CHECK(PressKey(view, input::Key::C, true).IsHandled());
+    gMessageLogClipboard = nullptr;
+    CHECK(clipboard.View() == "SPK100: first\nSPK300: third");
+
+    // 거르기를 바꾸면 선택을 지운다(메시지에 안정 키가 없다).
+    view.SetSeverityShown(MessageLogSeverity::Warning, false);
+    REQUIRE(view.SelectedText(text));
+    CHECK(text.IsEmpty());
+}
+
+// 원천 열기: Enter·위치 글 누름은 원천 열기 서비스로 연다(가짜 실행기 — VS Code `-g 경로:줄:열`).
+// 위치 없는 행은 Open Source가 비활성이고 열지 않는다. 서비스가 없으면 열지 않는다.
+TEST(MessageLogView_OpensSource) {
+    SystemAllocator allocator;
+    ViewTestLauncher launcher(allocator);
+    EditorNotifications notifications;
+    SourceCodeAccess access(allocator, launcher, nullptr, notifications);
+    ViewBench bench(allocator, &access);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+
+    CHECK(!view.CanOpenSelectedSource());
+    REQUIRE(view.SelectRow(0));
+    CHECK(view.CanOpenSelectedSource());
+    CHECK(PressKey(view, input::Key::Enter, false).IsHandled());
+    CHECK(launcher.launches == 1);
+    CHECK(launcher.lastLocation.View() == MessageLogTestLocation);
+
+    // 위치 없는 행만 고르면 Open Source가 비활성이고 Enter는 처리하지 않는다.
+    REQUIRE(view.SelectRow(2));
+    CHECK(!view.CanOpenSelectedSource());
+    CHECK(!PressKey(view, input::Key::Enter, false).IsHandled());
+    view.OpenSelectedSource();
+    CHECK(launcher.launches == 1);
+
+    // 위치 글을 누르면(놓을 때) 그 행의 원천을 연다. 줄이 없는 위치는 줄 1이다.
+    const MessageLogMessageRow* second = bench.Row(1);
+    REQUIRE(second != nullptr);
+    const ui::Geometry& location = second->LocationLabel()->GetGeometry();
+    const Vec2 center = location.render.Apply(location.size * 0.5f);
+    REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Down, center}));
+    REQUIRE(bench.app.RoutePointer({ui::PointerEventType::Up, center}));
+    CHECK(launcher.launches == 2);
+    CHECK(launcher.lastLocation.View() == "C:/Game/Scripts/Other.spark:1:1");
+
+    // 서비스가 없는 패널은 열지 않는다(Warning).
+    ViewBench bare(allocator);
+    REQUIRE(bare.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bare.Make());
+    REQUIRE(bare.view->SelectRow(0));
+    bare.view->OpenSelectedSource();
+    CHECK(launcher.launches == 2);
+}
+
+// listing Version이 바뀌면 갱신이 목록을 다시 짓는다(직접 Refresh와 0.2 s 타이머). 바뀌지 않으면
+// 선택을 그대로 둔다.
+TEST(MessageLogView_RefreshFollowsVersion) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing listing(allocator);
+    listing.Add({.severity = MessageLogSeverity::Error, .code = "SPK100", .text = "first"});
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    REQUIRE(view.VisibleCount() == 1);
+
+    // 바뀐 것이 없으면 선택을 지우지 않는다.
+    REQUIRE(view.SelectRow(0));
+    view.Refresh();
+    CHECK(view.Messages()->IsSelected(MessageLogView::KeyOf(0)));
+
+    listing.Add({.severity = MessageLogSeverity::Warning, .code = "SPK200", .text = "second"});
+    CHECK(view.VisibleCount() == 1);
+    view.Refresh();
+    CHECK(view.VisibleCount() == 2);
+    CHECK(!view.Messages()->IsSelected(MessageLogView::KeyOf(0)));
+
+    // 타이머가 같은 갱신을 부른다.
+    listing.Add({.severity = MessageLogSeverity::Info, .code = "SPK300", .text = "third"});
+    REQUIRE(bench.Frame());
+    CHECK(view.VisibleCount() == 2);
+    REQUIRE(bench.Frame(MessageLogTestTimerStep));
+    CHECK(view.VisibleCount() == 3);
+    REQUIRE(bench.Frame());
+    CHECK(bench.Row(2) != nullptr);
+}
+
+} // namespace message_log_view_tests_file

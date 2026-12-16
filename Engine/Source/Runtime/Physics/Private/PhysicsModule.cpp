@@ -66,6 +66,13 @@ Result<void> PhysicsSettings::Validate(const PhysicsSettings& settings) noexcept
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // UE ClampMin·ClampMax(PhysicsSettings.h:319–321)다.
+    if (!math::IsFinite(settings.maxPhysicsDeltaTime) ||
+        settings.maxPhysicsDeltaTime < MinPhysicsMaxDeltaTime ||
+        settings.maxPhysicsDeltaTime > MaxPhysicsMaxDeltaTime) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     return Result<void>::Success();
 }
 

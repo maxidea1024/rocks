@@ -2,8 +2,13 @@
 
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Text/Name.h>
+#include <Core/Containers/OrderedSet.h>
+#include <Object/ClassRef.h>
 #include <Object/InstancedStruct.h>
+#include <Object/Object.h>
+#include <Object/ObjectRefs.h>
 #include <Object/PropertyBagLayout.h>
+#include <Object/SoftObjectRef.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
 #include <Platform/Clock.h>
@@ -18,7 +23,7 @@ namespace {
 constexpr StringView BagStructName("PropertyBag");
 constexpr uint32 BagStructVersion = 1;
 
-// 종류에 대응하는 값 종류다(SR0a1 — 컨테이너 없음).
+// 종류에 대응하는 값 종류다(컨테이너는 원소·키·Map 값의 종류).
 ValueKind BagValueKindOf(PropertyBagPropertyType type) noexcept {
     switch (type) {
     case PropertyBagPropertyType::Bool:
@@ -73,6 +78,64 @@ bool BagTypeNeedsTypeId(PropertyBagPropertyType type) noexcept {
            type == PropertyBagPropertyType::Class;
 }
 
+// Set 원소·Map 키로 받는 종류다(2.3절 — Rocks 생성 키 규칙: Bool·정수·enum·Name·String·Soft·Class).
+bool BagHashable(PropertyBagPropertyType type) noexcept {
+    switch (type) {
+    case PropertyBagPropertyType::Float32:
+    case PropertyBagPropertyType::Float64:
+    case PropertyBagPropertyType::Text:
+    case PropertyBagPropertyType::Struct:
+    case PropertyBagPropertyType::Object:
+    case PropertyBagPropertyType::None:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// 컨테이너·키 검사다(2.13절 — Set 원소와 Map 키는 키 규칙, Map의 Name 키·값은 형식 지움 Map에
+// 둘 수 없다, 키 type id 유무).
+Result<void> ValidateBagContainer(const PropertyBagPropertyDesc& desc,
+                                  PropertyBagError& reason) noexcept {
+    if (desc.container != PropertyBagContainerType::Map) {
+        if (desc.keyType != PropertyBagPropertyType::None || desc.keyTypeId != TypeId{}) {
+            reason = PropertyBagError::TypeIdUnexpected;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (desc.container == PropertyBagContainerType::Set && !BagHashable(desc.valueType)) {
+            reason = PropertyBagError::KeyTypeNotHashable;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (desc.keyType == PropertyBagPropertyType::None) {
+        reason = PropertyBagError::KeyTypeMissing;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (desc.keyType == PropertyBagPropertyType::Name ||
+        desc.valueType == PropertyBagPropertyType::Name) {
+        reason = PropertyBagError::NameInErasedMap;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!BagHashable(desc.keyType)) {
+        reason = PropertyBagError::KeyTypeNotHashable;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool needs = BagTypeNeedsTypeId(desc.keyType);
+    if (needs != (desc.keyTypeId != TypeId{})) {
+        reason = needs ? PropertyBagError::TypeIdMissing : PropertyBagError::TypeIdUnexpected;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
 // 등록과 무관한 서술 검사다(2.3·2.4절 — 이름·종류 범위·type id 유무·겹침·상한).
 Result<void> ValidateBagDescs(Span<const PropertyBagPropertyDesc> descs,
                               PropertyBagError& reason) noexcept {
@@ -101,14 +164,8 @@ Result<void> ValidateBagDescs(Span<const PropertyBagPropertyDesc> descs,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (desc.container != PropertyBagContainerType::None) {
-            reason = PropertyBagError::ContainerPending;
-            return Result<void>::Failure(ErrorCode::Unsupported);
-        }
-
-        if (desc.keyType != PropertyBagPropertyType::None || desc.keyTypeId != TypeId{}) {
-            reason = PropertyBagError::TypeIdUnexpected;
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        if (auto shaped = ValidateBagContainer(desc, reason); !shaped) {
+            return shaped;
         }
 
         const bool needs = BagTypeNeedsTypeId(desc.valueType);
@@ -202,6 +259,101 @@ ErrorCode BagTypeFailure(ErrorCode error, PropertyBagError& reason) noexcept {
     return error;
 }
 
+// 종류의 형식 lease를 연다(enum·struct·참조 대상·Class Base — 그 밖은 빈 lease).
+Result<TypeLease> BagAcquireType(TypeRegistry& types, PropertyBagPropertyType type,
+                                 TypeId id) noexcept {
+    switch (type) {
+    case PropertyBagPropertyType::Enum:
+        return types.AcquireValueType(id, TypeKind::Enum);
+    case PropertyBagPropertyType::Struct:
+        return types.AcquireValueType(id, TypeKind::Struct);
+    case PropertyBagPropertyType::Object:
+    case PropertyBagPropertyType::SoftObject:
+        return types.AcquireReferenceTarget(id);
+    case PropertyBagPropertyType::Class:
+        return types.Acquire(id);
+    default:
+        return Result<TypeLease>::Success(TypeLease{});
+    }
+}
+
+// 묶음에 둘 수 있는 struct인지다(InstancedStruct 담기 조건, 묶음 struct 깊이 = struct 깊이 + 1).
+Result<void> BagCheckStruct(const StructView& view, PropertyBagError& reason) noexcept {
+    if (!detail::CheckInstancedStructContent(view)) {
+        reason = PropertyBagError::StructNotContainable;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (view.Depth() + 1 > MaxStructDepth) {
+        reason = PropertyBagError::TooDeep;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+// 생성 Array<T> 상자 함수표다(원소 종류마다 — 참조 원소의 C++ 형식은 Object 기반, 대상 형식은
+// 필드 스키마 element.type이다).
+RuntimeExternalFieldOps BagGeneratedArrayOps(ValueKind element) noexcept {
+    switch (element) {
+    case ValueKind::Bool:
+        return detail::MakeExternalFieldOps<Array<bool>, ValueKind::Bool>();
+    case ValueKind::Int8:
+        return detail::MakeExternalFieldOps<Array<int8>, ValueKind::Int8>();
+    case ValueKind::Int16:
+        return detail::MakeExternalFieldOps<Array<int16>, ValueKind::Int16>();
+    case ValueKind::Int32:
+        return detail::MakeExternalFieldOps<Array<int32>, ValueKind::Int32>();
+    case ValueKind::Int64:
+        return detail::MakeExternalFieldOps<Array<int64>, ValueKind::Int64>();
+    case ValueKind::UInt8:
+        return detail::MakeExternalFieldOps<Array<uint8>, ValueKind::UInt8>();
+    case ValueKind::UInt16:
+        return detail::MakeExternalFieldOps<Array<uint16>, ValueKind::UInt16>();
+    case ValueKind::UInt32:
+        return detail::MakeExternalFieldOps<Array<uint32>, ValueKind::UInt32>();
+    case ValueKind::UInt64:
+        return detail::MakeExternalFieldOps<Array<uint64>, ValueKind::UInt64>();
+    case ValueKind::Float32:
+        return detail::MakeExternalFieldOps<Array<float>, ValueKind::Float32>();
+    case ValueKind::Float64:
+        return detail::MakeExternalFieldOps<Array<double>, ValueKind::Float64>();
+    case ValueKind::Utf8String:
+        return detail::MakeExternalFieldOps<Array<String>, ValueKind::Utf8String>();
+    case ValueKind::Name:
+        return detail::MakeExternalFieldOps<Array<Name>, ValueKind::Name>();
+    case ValueKind::Text:
+        return detail::MakeExternalFieldOps<Array<Text>, ValueKind::Text>();
+    case ValueKind::SoftObjectReference:
+        return detail::MakeExternalFieldOps<Array<SoftObjectRef<Object>>,
+                                            ValueKind::SoftObjectReference>();
+    case ValueKind::WeakObjectReference:
+        return detail::MakeExternalFieldOps<Array<WeakObjectRef<Object>>,
+                                            ValueKind::WeakObjectReference>();
+    case ValueKind::ClassReference:
+        return detail::MakeExternalFieldOps<Array<ClassRef<Object>>, ValueKind::ClassReference>();
+    default:
+        platform::Fatal("PropertyBag generated array element kind has no box");
+    }
+}
+
+// 형식 지움 상자의 형식 채우기다(XF10b shapeBox — 상자 함수표 문맥이 배치의 필드 스키마다).
+void BagShapeErasedArray(const detail::ErasedStructMember& member, void* box) noexcept {
+    const FieldSchema& field = *static_cast<const FieldSchema*>(member.box->context);
+    auto& array = *static_cast<detail::ErasedArray*>(box);
+    if (field.element.kind == ValueKind::Struct) {
+        array.SetStructElements(*member.box->inner);
+    } else {
+        array.SetEnumElements(field.element.type);
+    }
+}
+
+void BagShapeErasedMap(const detail::ErasedStructMember& member, void* box) noexcept {
+    const FieldSchema& field = *static_cast<const FieldSchema*>(member.box->context);
+    static_cast<detail::ErasedMap*>(box)->SetShape(
+        detail::ErasedMapShapeOf(field, member.box->inner));
+}
+
 } // namespace
 
 PropertyBagLayouts::PropertyBagLayouts(TypeRegistry& types, Allocator& allocator) noexcept
@@ -250,6 +402,7 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
     if (!layout.descs_.TryReserve(count) || !layout.fields_.TryReserve(count) ||
         !layout.members_.TryReserve(count) || !layout.fieldOps_.TryResize(count) ||
         !layout.inners_.TryResize(count) || !layout.typeLeases_.TryResize(count) ||
+        !layout.keyLeases_.TryResize(count) || !layout.slots_.TryResize(count) ||
         !layout.boxes_.TryResize(count)) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
@@ -265,73 +418,126 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
 
     for (usize index = 0; index < count; ++index) {
         const PropertyBagPropertyDesc& desc = layout.descs_[index];
-        const ValueType value{BagValueKindOf(desc.valueType), desc.valueTypeId};
-        detail::ErasedStructMember member{desc.id, value};
-        // 값 형식(enum·struct·참조 대상·Class Base)은 배치가 lease로 붙잡는다(2.5절 — 등록된
-        // 동안 그 형식의 Unregister는 Busy).
-        Result<TypeLease> lease = Result<TypeLease>::Success(TypeLease{});
-        switch (desc.valueType) {
-        case PropertyBagPropertyType::Enum:
-            lease = types_.AcquireValueType(desc.valueTypeId, TypeKind::Enum);
-            break;
-        case PropertyBagPropertyType::Struct:
-            lease = types_.AcquireValueType(desc.valueTypeId, TypeKind::Struct);
-            break;
-        case PropertyBagPropertyType::Object:
-        case PropertyBagPropertyType::SoftObject:
-            lease = types_.AcquireReferenceTarget(desc.valueTypeId);
-            break;
-        case PropertyBagPropertyType::Class:
-            lease = types_.Acquire(desc.valueTypeId);
-            break;
-        default:
-            break;
-        }
-
+        // 값 형식(enum·struct·참조 대상·Class Base — 컨테이너는 원소·Map 값)과 Map 키 형식은 배치가
+        // lease로 붙잡는다(2.5절 — 등록된 동안 그 형식의 Unregister는 Busy).
+        auto lease = BagAcquireType(types_, desc.valueType, desc.valueTypeId);
         if (!lease) {
             return Made::Failure(BagTypeFailure(lease.Error(), reason));
         }
 
-        layout.typeLeases_[index] = Move(lease.Value());
-        const TypeLease& held = layout.typeLeases_[index];
-        switch (desc.valueType) {
-        case PropertyBagPropertyType::Struct: {
-            const StructView view = held.Struct();
-            if (!detail::CheckInstancedStructContent(view)) {
-                reason = PropertyBagError::StructNotContainable;
-                return Made::Failure(ErrorCode::InvalidArgument);
-            }
+        auto keyLease = BagAcquireType(types_, desc.keyType, desc.keyTypeId);
+        if (!keyLease) {
+            return Made::Failure(BagTypeFailure(keyLease.Error(), reason));
+        }
 
-            // 묶음 struct 깊이는 멤버 struct 깊이 + 1이다(InstancedStruct 담기 깊이 규칙의 바탕).
-            if (view.Depth() + 1 > MaxStructDepth) {
-                reason = PropertyBagError::TooDeep;
-                return Made::Failure(ErrorCode::InvalidArgument);
+        layout.typeLeases_[index] = Move(lease.Value());
+        layout.keyLeases_[index] = Move(keyLease.Value());
+        const TypeLease& held = layout.typeLeases_[index];
+        const ValueType element{BagValueKindOf(desc.valueType), desc.valueTypeId};
+        const bool isStruct = desc.valueType == PropertyBagPropertyType::Struct;
+        uint32 depth = 0;
+        if (isStruct) {
+            const StructView view = held.Struct();
+            if (auto checked = BagCheckStruct(view, reason); !checked) {
+                return Made::Failure(checked.Error());
             }
 
             detail::StructValueOps(held, layout.inners_[index]);
-            member.inner = &layout.inners_[index];
-            member.depth = view.Depth();
-            break;
-        }
-        case PropertyBagPropertyType::Name:
-            // Name·Text는 엔진 값 상자 멤버다(SRD15 — 형식 지움 칸은 Name을 담지 못한다).
-            layout.boxes_[index] = detail::MakeExternalFieldOps<Name, ValueKind::Name>();
-            member.box = &layout.boxes_[index];
-            break;
-        case PropertyBagPropertyType::Text:
-            layout.boxes_[index] = detail::MakeExternalFieldOps<Text, ValueKind::Text>();
-            member.box = &layout.boxes_[index];
-            break;
-        default:
-            break;
+            depth = view.Depth();
         }
 
         FieldSchema field;
         field.id = desc.id;
         field.kind = FieldKind::Value;
         field.name = Span<const char>(desc.name.Data(), desc.name.ByteCount());
-        field.value = value;
-        static_cast<void>(layout.fields_.TryPushBack(field));   // 예약했다
+        switch (desc.container) {
+        case PropertyBagContainerType::Array:
+            field.value = ValueType{ValueKind::Array, TypeId{}};
+            break;
+        case PropertyBagContainerType::Set:
+            field.value = ValueType{ValueKind::Set, TypeId{}};
+            break;
+        case PropertyBagContainerType::Map:
+            field.value = ValueType{ValueKind::Map, TypeId{}};
+            field.key = ValueType{BagValueKindOf(desc.keyType), desc.keyTypeId};
+            break;
+        case PropertyBagContainerType::None:
+            field.value = element;
+            break;
+        }
+
+        if (desc.container != PropertyBagContainerType::None) {
+            field.element = element;
+            field.maxElements = MaxArrayElements;
+        }
+
+        static_cast<void>(layout.fields_.TryPushBack(field)); // 예약했다
+        const FieldSchema& stored = layout.fields_[index];
+        detail::ErasedStructMember member{desc.id, stored.value};
+        member.depth = depth;
+        RuntimeExternalFieldOps& box = layout.boxes_[index];
+        const RuntimeValueOps* inner = isStruct ? &layout.inners_[index] : nullptr;
+        const bool enumElement = element.kind == ValueKind::Enum;
+        switch (desc.container) {
+        case PropertyBagContainerType::None:
+            if (isStruct) {
+                member.inner = inner;
+            } else if (element.kind == ValueKind::Name) {
+                // Name·Text는 엔진 값 상자 멤버다(SRD15 — 형식 지움 칸은 Name을 담지 못한다).
+                box = detail::MakeExternalFieldOps<Name, ValueKind::Name>();
+                member.box = &box;
+            } else if (element.kind == ValueKind::Text) {
+                box = detail::MakeExternalFieldOps<Text, ValueKind::Text>();
+                member.box = &box;
+            }
+
+            break;
+        case PropertyBagContainerType::Array:
+            if (isStruct || enumElement) {
+                // enum·struct 원소는 형식 지움 배열이다(XF8 — 원소 형식은 실행 중에 정해진다).
+                layout.slots_[index] =
+                    RuntimeParameterOps{&detail::ErasedArrayValueOps(), nullptr, nullptr, nullptr};
+                box = detail::MakeErasedArrayExternalFieldOps(layout.slots_[index], inner);
+                box.context = &stored;
+                member.valueNativeType =
+                    isStruct ? layout.inners_[index].nativeType : detail::ErasedValueNativeType();
+                member.shapeBox = &BagShapeErasedArray;
+            } else {
+                box = BagGeneratedArrayOps(element.kind);
+            }
+
+            member.box = &box;
+            break;
+        case PropertyBagContainerType::Set:
+            if (element.kind == ValueKind::Name) {
+                // Name 원소는 생성 Set 상자다(형식 지움 Set 칸에는 Name이 없다 — 2.3절).
+                box = detail::MakeExternalFieldOps<OrderedSet<Name>, ValueKind::Name>();
+            } else {
+                layout.slots_[index] =
+                    RuntimeParameterOps{&detail::ErasedMapValueOps(), nullptr, nullptr, nullptr};
+                box = detail::MakeErasedMapExternalFieldOps(layout.slots_[index], nullptr);
+                box.context = &stored;
+                member.valueNativeType = enumElement ? detail::ErasedValueNativeType() : nullptr;
+                member.shapeBox = &BagShapeErasedMap;
+            }
+
+            member.box = &box;
+            break;
+        case PropertyBagContainerType::Map:
+            layout.slots_[index] =
+                RuntimeParameterOps{&detail::ErasedMapValueOps(), nullptr, nullptr, nullptr};
+            box = detail::MakeErasedMapExternalFieldOps(layout.slots_[index], inner);
+            box.context = &stored;
+            member.keyNativeType =
+                stored.key.kind == ValueKind::Enum ? detail::ErasedValueNativeType() : nullptr;
+            member.valueNativeType = isStruct      ? layout.inners_[index].nativeType
+                                     : enumElement ? detail::ErasedValueNativeType()
+                                                   : nullptr;
+            member.shapeBox = &BagShapeErasedMap;
+            member.box = &box;
+            break;
+        }
+
         static_cast<void>(layout.members_.TryPushBack(member)); // 예약했다
     }
 
@@ -342,7 +548,8 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
     // enum 기본 값은 미선언 값의 대체 규칙(EnumReplacementValue — 0이 선언됐으면 0, 아니면 첫
     // 열거자, Flags는 0)이다. 0이 열거자가 아닌 enum도 저장·복원된다(UE는 0 메모리).
     for (usize index = 0; index < count; ++index) {
-        if (layout.descs_[index].valueType == PropertyBagPropertyType::Enum) {
+        if (layout.descs_[index].valueType == PropertyBagPropertyType::Enum &&
+            layout.descs_[index].container == PropertyBagContainerType::None) {
             layout.layout_.DefaultSlot(index).bits =
                 static_cast<uint64>(EnumReplacementValue(layout.typeLeases_[index].Enum(), 0));
         }

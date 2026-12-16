@@ -1,0 +1,362 @@
+#include <UiWorld/GameViewportUiSubsystem.h>
+
+#include <Core/Diagnostics/Log.h>
+
+#include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Core/Widget.generated.h>
+
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::GameViewportUiSubsystem)
+
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogGameViewportSubsystem{"UiWorld"};
+
+} // namespace
+
+// 표 묶음이다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로 만든다.
+struct GameViewportUiSubsystem::State {
+    struct Entry {
+        ObjectHandle widget;
+        // 빈 handle이면 전체 화면 canvas다.
+        ObjectHandle player;
+        World* world = nullptr;
+        bool autoRemove = true;
+    };
+
+    explicit State(Allocator& allocator) noexcept
+        : allocator(allocator), entries(allocator), players(allocator) {
+    }
+
+    Allocator& allocator;
+    Array<Entry> entries;
+    // 알려진 플레이어다(PlayerScreenUi가 알린 순서 — Attach가 이 순서로 layer를 만든다).
+    Array<ObjectHandle> players;
+};
+
+GameViewportUiSubsystem::GameViewportUiSubsystem() noexcept = default;
+
+GameViewportUiSubsystem::~GameViewportUiSubsystem() noexcept = default;
+
+Result<void> GameViewportUiSubsystem::Initialize(Engine& engine) noexcept {
+    auto state = UniquePtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
+    if (!state) {
+        return Result<void>::Failure(state.Error());
+    }
+
+    engine_ = &engine;
+    state_ = Move(state.Value());
+    return Result<void>::Success();
+}
+
+void GameViewportUiSubsystem::Deinitialize(Engine&) noexcept {
+    Detach();
+    state_.Reset();
+    engine_ = nullptr;
+}
+
+void GameViewportUiSubsystem::OnWorldDestroyed(Engine&, World& world) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    RemoveWidgetsWhere([&world](const State::Entry& entry) noexcept {
+        return entry.world == &world && entry.autoRemove;
+    });
+    // 끈 slot은 남기고 포인터만 지운다(주소 재사용에 안전).
+    for (auto& entry : state_->entries) {
+        if (entry.world == &world) {
+            entry.world = nullptr;
+        }
+    }
+}
+
+Result<void> GameViewportUiSubsystem::Attach(GameViewportUi& viewport) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (viewport_ != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    for (usize index = 0; index < state_->players.Size(); ++index) {
+        auto layer = viewport.AddPlayerLayer(state_->players[index]);
+        if (!layer) {
+            for (usize undo = 0; undo < index; ++undo) {
+                (void)viewport.RemovePlayerLayer(state_->players[undo]);
+            }
+
+            return Result<void>::Failure(layer.Error());
+        }
+    }
+
+    viewport_ = &viewport;
+    return Result<void>::Success();
+}
+
+void GameViewportUiSubsystem::Detach() noexcept {
+    if (viewport_ == nullptr || !state_) {
+        return;
+    }
+
+    RemoveWidgetsWhere([](const State::Entry&) noexcept { return true; });
+    for (const ObjectHandle player : state_->players) {
+        if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
+            Log::Warning(LogGameViewportSubsystem,
+                         "Could not remove a player layer while detaching the game viewport: "
+                         "{Error}",
+                         removed.Error());
+        }
+    }
+
+    viewport_ = nullptr;
+}
+
+GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
+    return viewport_;
+}
+
+Result<void> GameViewportUiSubsystem::AddWidget(ObjectHandle widget,
+                                                const GameViewportWidgetSlot& slot) noexcept {
+    return AddEntry(widget, {}, slot);
+}
+
+Result<void>
+GameViewportUiSubsystem::AddWidgetForPlayer(ObjectHandle widget, ObjectHandle player,
+                                            const GameViewportWidgetSlot& slot) noexcept {
+    if (player.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return AddEntry(widget, player, slot);
+}
+
+Result<void> GameViewportUiSubsystem::AddEntry(ObjectHandle widget, ObjectHandle player,
+                                               const GameViewportWidgetSlot& slot) noexcept {
+    if (!state_ || viewport_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (widget.IsNull() || (slot.autoRemoveOnWorldDestroyed && slot.world == nullptr)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (IsWidgetAdded(widget)) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    const SharedPtr<ui::AnchorCanvas> layer =
+        player.IsNull() ? viewport_->FullScreenLayer() : viewport_->PlayerLayer(player);
+    if (!layer) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = objects.ResolveForWrite<ui::UserWidget>(access, widget);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto& screen = *borrowed.Value().Get().Value();
+    // 소유 플레이어 규칙(51.5절): 없으면 이 플레이어로 정하고, 다르면 거절한다. 실패하면 되돌린다.
+    bool ownerSet = false;
+    if (!player.IsNull()) {
+        const ObjectHandle owner = screen.OwningPlayer();
+        if (!owner.IsNull() && owner != player) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (owner.IsNull()) {
+            if (auto set = screen.SetOwningPlayer(objects, player); !set) {
+                return set;
+            }
+
+            ownerSet = true;
+        }
+    }
+
+    const auto undoOwner = [&]() noexcept {
+        if (ownerSet) {
+            (void)screen.SetOwningPlayer(objects, {});
+        }
+    };
+    if (auto reserved = state_->entries.TryReserve(state_->entries.Size() + 1); !reserved) {
+        undoOwner();
+        return reserved;
+    }
+
+    if (auto placed = screen.SetViewportLayout(slot.layout); !placed) {
+        undoOwner();
+        return placed;
+    }
+
+    if (auto added = screen.AddToViewport(objects, layer, slot.zOrder, this); !added) {
+        undoOwner();
+        return added;
+    }
+
+    (void)state_->entries.TryPushBack(
+        State::Entry{widget, player, slot.world, slot.autoRemoveOnWorldDestroyed});
+    return Result<void>::Success();
+}
+
+Result<void> GameViewportUiSubsystem::RemoveWidget(ObjectHandle widget) noexcept {
+    if (!IsWidgetAdded(widget)) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = objects.ResolveForWrite<ui::UserWidget>(access, widget);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    // 떼면 통지(OnViewportWidgetRemoved)가 표 항목을 지운다.
+    return borrowed.Value().Get().Value()->RemoveFromParent(objects);
+}
+
+bool GameViewportUiSubsystem::IsWidgetAdded(ObjectHandle widget) const noexcept {
+    if (!state_) {
+        return false;
+    }
+
+    for (const auto& entry : state_->entries) {
+        if (entry.widget == widget) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+usize GameViewportUiSubsystem::WidgetCount() const noexcept {
+    return state_ ? state_->entries.Size() : 0;
+}
+
+Result<void> GameViewportUiSubsystem::FocusWidget(ObjectHandle player,
+                                                  ObjectHandle widget) noexcept {
+    if (!state_ || viewport_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto user = viewport_->PlayerUser(player);
+    if (!user) {
+        return Result<void>::Failure(user.Error());
+    }
+
+    ObjectRegistry& objects = engine_->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = objects.ResolveForWrite<ui::Widget>(access, widget);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    return borrowed.Value().Get().Value()->SetUserFocus(viewport_->App(), user.Value());
+}
+
+Result<void> GameViewportUiSubsystem::AddPlayer(ObjectHandle player) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (player.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const ObjectHandle known : state_->players) {
+        if (known == player) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto reserved = state_->players.TryReserve(state_->players.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (viewport_ != nullptr) {
+        auto layer = viewport_->AddPlayerLayer(player);
+        if (!layer) {
+            return Result<void>::Failure(layer.Error());
+        }
+    }
+
+    (void)state_->players.TryPushBack(player);
+    return Result<void>::Success();
+}
+
+void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    for (usize index = 0; index < state_->players.Size(); ++index) {
+        if (state_->players[index] != player) {
+            continue;
+        }
+
+        RemoveWidgetsWhere(
+            [player](const State::Entry& entry) noexcept { return entry.player == player; });
+        if (viewport_ != nullptr) {
+            if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
+                Log::Warning(LogGameViewportSubsystem,
+                             "Could not remove the layer of a removed player: {Error}",
+                             removed.Error());
+            }
+        }
+
+        (void)state_->players.TryRemoveAt(index);
+        return;
+    }
+}
+
+void GameViewportUiSubsystem::OnViewportWidgetRemoved(ObjectHandle widget) noexcept {
+    if (!state_) {
+        return;
+    }
+
+    for (usize index = 0; index < state_->entries.Size(); ++index) {
+        if (state_->entries[index].widget == widget) {
+            (void)state_->entries.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+template <class Predicate>
+void GameViewportUiSubsystem::RemoveWidgetsWhere(Predicate&& predicate) noexcept {
+    Array<ObjectHandle> targets(state_->allocator);
+    for (const auto& entry : state_->entries) {
+        if (predicate(entry) && !targets.TryPushBack(entry.widget)) {
+            Log::Error(LogGameViewportSubsystem,
+                       "Could not collect the game viewport widgets to remove (out of memory)");
+            return;
+        }
+    }
+
+    for (const ObjectHandle widget : targets) {
+        // 앞 Widget의 사용자 hook(OnDestruct)이 이미 뗐을 수 있다.
+        if (!IsWidgetAdded(widget)) {
+            continue;
+        }
+
+        auto removed = RemoveWidget(widget);
+        if (!removed || IsWidgetAdded(widget)) {
+            // 떼지 못했거나 통지가 오지 않은 Widget도 표에서는 지운다(표가 창과 어긋나지 않게 —
+            // 경고로 알린다).
+            Log::Warning(LogGameViewportSubsystem,
+                         "Could not remove a game viewport widget cleanly ({Error}); it is dropped "
+                         "from the table",
+                         removed ? ErrorCode::None : removed.Error());
+            OnViewportWidgetRemoved(widget);
+        }
+    }
+}
+
+} // namespace rocks
