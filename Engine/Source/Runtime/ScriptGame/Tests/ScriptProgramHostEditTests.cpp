@@ -8,9 +8,11 @@
 #include <Core/Text/StringBuilder.h>
 #include <InputActions/ActionNameDictionary.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
+#include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <ScriptGame/ScriptProgramHost.h>
 #include <ScriptGame/Tests/ScriptProgramFolder.h>
+#include <ScriptRuntime/ScriptTypeShare.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
@@ -35,6 +37,8 @@ constexpr double Frame = 1.0 / 60.0;
 constexpr uint64 PackPackage = 1;
 // 편집 World 문맥의 상위 값이다.
 constexpr uint64 EditContextHigh = 0x45445442ull;
+// 합류 host 시험의 임시 Registry 문맥 상위 값이다.
+constexpr uint64 JoinContextHigh = 0x4a4f494eull;
 
 constexpr StringView ActionSource = R"({ actions: [
   { name: "Jump", id: "6f1c0a3e9b2d4c58a7e1f0d2c3b4a596" },
@@ -271,6 +275,82 @@ TEST(ScriptProgramHost_EditBridgesMissingRefuseLink) {
         CHECK(fixture.world->SpawnActor(SignalType));
         CHECK(logs.Errors() == 1);
     }
+}
+
+// 합류 host(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D2·R4): parent 세대와 bridge
+// 설정을 빌려 열고 자기 bridge 넷으로 임시 Registry에 링크한다(액션·에셋 리터럴 모두). parent가
+// 묶이지 않았으면 합류 session이 클래스를 직접 등록하고 풀면 해제한다. 합류가 열린 동안 parent
+// Close는 Busy이고, 합류 host의 reload·두 번째 열기와 열리지 않은 parent는 거부한다.
+TEST(ScriptProgramHost_OpenJoined) {
+    Logs logs;
+    Fixture fixture("joined", Supply::Both);
+    REQUIRE(fixture.prepared);
+    ScriptProgramHost& parent = *fixture.host;
+    {
+        ScriptProgramHost unopened(fixture.env.allocator);
+        ScriptProgramHost orphan(fixture.env.allocator);
+        CHECK(orphan.OpenJoined(unopened).Error() == ErrorCode::WrongContext);
+        CHECK(orphan.Close().IsOk());
+    }
+
+    ScriptProgramHost joined(fixture.env.allocator, parent.Session().TypeShare());
+    REQUIRE(joined.OpenJoined(parent));
+    CHECK(joined.IsOpen());
+    CHECK(joined.CurrentProgram() == parent.CurrentProgram());
+    CHECK(joined.Bridges().actions == &fixture.actions);
+    CHECK(joined.Bridges().assets == parent.Bridges().assets);
+    CHECK(parent.JoinedCount() == 1);
+    CHECK(joined.OpenJoined(parent).Error() == ErrorCode::WrongContext);
+    CHECK(joined.ReloadProgram().Error() == ErrorCode::WrongContext);
+    CHECK(parent.Close().Error() == ErrorCode::Busy);
+    CHECK(parent.IsOpen());
+    CHECK(logs.Contains("joined hosts still borrow its program"));
+
+    const uint32 before = fixture.env.types.Stats().registeredTypes;
+    {
+        ObjectRegistry registry(fixture.env.allocator, fixture.env.types, {JoinContextHigh, 1});
+        StringBuilder<256> reason(fixture.env.allocator);
+        REQUIRE(joined.Session().BindRegistry(registry, registry.OwnerAccess(),
+                                              ScriptRegistryContext{}, reason));
+        CHECK(fixture.env.types.Stats().registeredTypes == before + 1);
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        REQUIRE(joined.Session().ReleaseRegistry(registry));
+    }
+
+    CHECK(fixture.env.types.Stats().registeredTypes == before);
+    REQUIRE(joined.Close());
+    CHECK(parent.JoinedCount() == 0);
+    CHECK(!joined.IsOpen());
+}
+
+// parent가 편집 World에 묶여 있으면 합류 host는 parent의 공유 객체에 합류해 다시 등록하지 않는다.
+TEST(ScriptProgramHost_JoinedSharesBoundParent) {
+    Logs logs;
+    Fixture fixture("joined-bound", Supply::Both);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Open());
+    ScriptProgramHost& parent = *fixture.host;
+    REQUIRE(parent.Session().BoundWorld() == fixture.world.Get());
+    ScriptTypeShare* share = parent.Session().TypeShare();
+    REQUIRE(share != nullptr);
+    ScriptProgramHost joined(fixture.env.allocator, share);
+    REQUIRE(joined.OpenJoined(parent));
+    const uint32 before = fixture.env.types.Stats().registeredTypes;
+    {
+        ObjectRegistry registry(fixture.env.allocator, fixture.env.types, {JoinContextHigh, 2});
+        StringBuilder<256> reason(fixture.env.allocator);
+        REQUIRE(joined.Session().BindRegistry(registry, registry.OwnerAccess(),
+                                              ScriptRegistryContext{}, reason));
+        CHECK(share->RuntimeCount() == 2);
+        CHECK(fixture.env.types.Stats().registeredTypes == before);
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        REQUIRE(joined.Session().ReleaseRegistry(registry));
+    }
+
+    CHECK(share->RuntimeCount() == 1);
+    CHECK(fixture.env.types.Stats().registeredTypes == before);
+    REQUIRE(joined.Close());
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_program_host_edit_tests_file

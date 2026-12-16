@@ -252,20 +252,12 @@ public:
     // 저장이 그 오류로 실패한다. 한 쓰기 안에서 같은 id에 같은 값을 돌려주는 것(같은 에셋 안
     // 복사본이 공유하던 id를 사본에서도 공유)은 hook의 책임이다.
     //
-    // 사용 예(패키지 복제 — 사본의 에셋 문구가 원본의 번역과 엮이지 않게 새 id를 준다; issued_는
-    // HashMap<Guid, Guid>):
+    // 사용 예(패키지 복제 — 사본의 에셋 문구가 원본의 번역과 엮이지 않게 새 id를 준다; copy_는 사본
+    // 에셋 id, CopyTextDomain은 호출자의 파생 도메인 문자열). 같은 복제를 기록용으로 다시 세는 쪽
+    // (묶음 복제 기록 hook 등)과 같은 값을 내야 하면 결정적이어야 한다 — 무작위 id면 기록과 실제
+    // 사본이 갈라진다(AssetRuntime DeriveDuplicatedTextId가 이 꼴이다):
     //   Result<Guid> SubstituteTextId(Guid id) noexcept override {
-    //       if (const Guid* known = issued_.Find(id)) {
-    //           return Result<Guid>::Success(*known);
-    //       }
-    //       auto fresh = TryNewGuid();
-    //       if (!fresh) {
-    //           return fresh;
-    //       }
-    //       if (auto inserted = issued_.Insert(id, fresh.Value()); !inserted) {
-    //           return Result<Guid>::Failure(inserted.Error());
-    //       }
-    //       return fresh;
+    //       return Result<Guid>::Success(DeriveGuid(CopyTextDomain, copy_, id));
     //   }
     virtual Result<Guid> SubstituteTextId(Guid id) noexcept {
         return Result<Guid>::Success(id);

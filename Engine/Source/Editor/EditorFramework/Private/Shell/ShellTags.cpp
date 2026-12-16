@@ -1,7 +1,5 @@
 #include "ShellTags.h"
 
-#include "ShellTagSources.h"
-
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
@@ -12,6 +10,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
+#include <SparksDictionaryExport/SparksConfigSources.h>
 #include <Tags/NativeTag.h>
 #include <Tags/TagDictionary.h>
 #include <Tags/TagDictionaryBuilder.h>
@@ -67,13 +66,10 @@ Result<void> ShellTags::Start(const ProjectLayout& layout) noexcept {
 
 Result<void> ShellTags::Build(const ProjectLayout& layout, bool& causeLogged) noexcept {
     Array<String> configs(allocator_);
-    if (auto collected = CollectShellConfigDirectories(allocator_, layout, configs); !collected) {
+    if (auto collected = CollectSparksConfigDirectories(allocator_, layout.EngineDirectory(),
+                                                        layout.ConfigDirectory(), configs);
+        !collected) {
         return collected;
-    }
-
-    tags::TagDictionaryBuilder builder(allocator_);
-    if (auto added = AddShellTagSources(allocator_, builder, configs.View()); !added) {
-        return added;
     }
 
     auto dictionary = UniquePtr<tags::TagDictionary>::TryMake(allocator_, allocator_);
@@ -82,7 +78,9 @@ Result<void> ShellTags::Build(const ProjectLayout& layout, bool& causeLogged) no
     }
 
     StringBuilder<ShellTagReportBytes> report(allocator_);
-    if (auto built = builder.TryBuild(*dictionary.Value(), report); !built) {
+    if (auto built =
+            BuildSparksTagDictionary(allocator_, configs.View(), *dictionary.Value(), report);
+        !built) {
         if (built.Error() == ErrorCode::InvalidArgument) {
             Log::Error(LogEditorFramework,
                        "The shell tag dictionary sources have errors; levels open without "

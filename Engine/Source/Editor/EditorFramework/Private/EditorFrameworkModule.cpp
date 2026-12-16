@@ -412,7 +412,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). 첫 레벨은 프레임
     // 루프에서 열린다(시작 레벨·자동 저장 복구). 셸에는 아직 AssetManager가 없다(Strata ST9b4 —
     // 그때까지 에셋 리터럴을 쓰는 프로그램은 편집 World에 묶이지 않는다, b-D2·EI6f3b3).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr);
+    // 레벨 사본의 임시 Registry는 셸 hook 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 —
+    // 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr,
+                            {.hooks = &assets.Hooks(),
+                             .types = &assets.Types(),
+                             .tags = shellTags.Dictionary(),
+                             .settings = args.settings});
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
