@@ -96,6 +96,7 @@ UE의 GameplayTag 입력 모드 필터는 7.4절이다.
 - `name`: 저장 키다. 프로젝트 안에서 유일하다.
 - `displayName`·`displayCategory`(Text)
 - `supportedProfiles`: 비면 모든 프로필이다.
+- `metadata`(`InstancedStruct<>`, IA11 — IAD19): 매핑에 딸린 표시·연결 정보다(UE `Metadata` — `PlayerMappableKeySettings.h:41-43`, CommonUI가 `UCommonInputMetadata`를 넣는다). 담을 수 있는 struct는 `InstancedStruct` 담기 조건을 따른다(강한 참조 없음). 비어 있을 수 있다. 평가는 읽지 않는다. 사본(2.7절)은 깊은 복사이고(`TryCopyValue`), 충돌 진단(같은 id 다른 설정)은 보지 않는다(설명·표시 이름과 같다). 읽는 쪽(UiScreens `ScreenActionMetadata` 등)은 비었거나 모르는 struct면 자기 기본값을 쓴다.
 
 ### 2.6 오류 코드
 
