@@ -123,6 +123,17 @@ Result<void> LayoutFailing(InspectorLayoutBuilder& layout) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+// 범주 표시 이름을 준다(LZ5a3d — UE EditCategory NewLocalizedDisplayName).
+Result<void> LayoutNamedRendering(InspectorLayoutBuilder& layout) noexcept {
+    return layout.EditCategory("Rendering", InspectorCategoryPriority::Important,
+                               Text::FromValue("Look"));
+}
+
+// 우선순위만 바꾼다(부모가 준 표시 이름은 그대로다).
+Result<void> LayoutChildPriorityOnly(InspectorLayoutBuilder& layout) noexcept {
+    return layout.EditCategory("Rendering", InspectorCategoryPriority::Uncommon);
+}
+
 Result<void> LayoutRenderingFirst(InspectorLayoutBuilder& layout) noexcept {
     return layout.EditCategory("Rendering", InspectorCategoryPriority::Important);
 }
@@ -146,6 +157,43 @@ Result<void> LayoutLimits(InspectorLayoutBuilder& layout) noexcept {
 }
 
 } // namespace
+
+// 배치가 준 범주 표시 이름이 범주 행 이름이고, 이름 없이 우선순위만 바꾼 파생 배치는 그 이름을
+// 지우지 않는다. 배치가 없으면 범주 메타데이터 Text다(Docs/Design/Localization 6.2절 LZ5a3d).
+TEST(InspectorLayout_CategoryDisplayName) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeChildComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 plain = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(plain != 0);
+    CHECK(Describe(source, plain).displayName.text.SourcePattern() == StringView("Rendering"));
+
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeComponent>::Id(), LayoutOwner,
+                          &LayoutNamedRendering)
+                .IsOk());
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeChildComponent>::Id(), LayoutOwner,
+                          &LayoutChildPriorityOnly)
+                .IsOk());
+    source.SetClassLayouts(&layouts);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 named = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(named != 0);
+    const ui::PropertyGridItem item = Describe(source, named);
+    CHECK(item.kind == ui::PropertyGridItemKind::Category);
+    CHECK(item.displayName.text.SourcePattern() == StringView("Look"));
+    // 묶음 찾기·펼침 저장은 범주 경로 그대로다.
+    CHECK(item.persistId == StringView("InspectorProbeChildComponent/Rendering"));
+    // 우선순위는 파생 배치(Uncommon)다 — Rendering이 맨 뒤다.
+    CHECK(source.RootKey(source.RootCount() - 1) == named);
+    CHECK(layouts.UnregisterOwner(LayoutOwner) == 2u);
+}
 
 TEST(InspectorLayout_PriorityAndHiddenFields) {
     Fixture fixture;

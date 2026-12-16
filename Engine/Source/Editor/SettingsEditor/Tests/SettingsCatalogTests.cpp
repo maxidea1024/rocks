@@ -7,7 +7,10 @@
 #include <EditorBackend/EditorBackend.module.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/MapsSettings.generated.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <Object/EditorDisplayText.h>
+#include <Platform/Fatal.h>
 #include <Object/TypeLease.h>
 
 // 설정 화면 절 목록 시험이다(Docs/Design/RocksStrata 31장 STD128·31.4 세부 1·31.5): 컨테이너
@@ -31,6 +34,28 @@ usize IndexOf(Span<const SettingsCatalogSection> sections, TypeId type) noexcept
     }
 
     return IndexNone;
+}
+
+// text를 pseudo 문맥으로 풀면 pseudo 꼴(`[`로 시작)인지다(Docs/Design/Localization 6.2절 LZ5a3d —
+// 원문 그대로 보이는 자리 찾기). 풀지 못하면 거짓이다.
+bool SettingsShowsPseudo(const Text& text, const TextContextSnapshot& pseudo) noexcept {
+    auto shown = ResolveText(text, pseudo);
+    return shown.IsOk() && shown.Value().value.View().StartsWith("[");
+}
+
+// pseudo 언어 문맥이다(만들지 못하면 Fatal).
+TextContextSnapshot SettingsPseudoContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The pseudo test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The pseudo test text context could not be created");
+    }
+
+    return Move(context.Value());
 }
 
 TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
@@ -88,6 +113,25 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
 
     CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeRules>::Id()) == &sections[rules]);
     CHECK(catalog.Find(TypeId{}) == nullptr);
+}
+
+// pseudo 문맥으로 형식 등록부에 있는 절의 이름·설명이 모두 pseudo 꼴이다(LZ5a3d). 기본 범주 글은
+// 화면의 Loc이다(SettingsView — 이 카탈로그 밖).
+TEST(SettingsCatalog_PseudoShowsEveryName) {
+    SettingsFixture fixture;
+    SettingsSections overrides(fixture.allocator);
+    SettingsCatalog catalog(fixture.allocator);
+    REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+    REQUIRE(!catalog.Sections().IsEmpty());
+    const TextContextSnapshot pseudo = SettingsPseudoContext();
+    for (const SettingsCatalogSection& section : catalog.Sections()) {
+        if (!section.available) {
+            continue;
+        }
+
+        CHECK(SettingsShowsPseudo(section.displayName, pseudo));
+        CHECK(section.description.IsEmpty() || SettingsShowsPseudo(section.description, pseudo));
+    }
 }
 
 TEST(SettingsCatalog_SkipsSectionsWithoutShownFields) {

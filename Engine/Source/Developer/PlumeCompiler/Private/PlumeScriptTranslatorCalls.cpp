@@ -434,9 +434,14 @@ bool PlumeScriptTranslator::LowerFunctionInput(uint32 node, uint32 caller, Name 
 }
 
 Name PlumeScriptTranslator::AliasName(uint32 node, Name name, Guid id, Name pin) noexcept {
+    return AliasNameIn(nodes_[node].frame, name, id, pin);
+}
+
+Name PlumeScriptTranslator::AliasNameIn(uint32 frameIndex, Name name, Guid id, Name pin) noexcept {
+    const FrontFrame& frame = frames_[frameIndex];
+    // 단계 틀 별칭은 None이다(글자 "None"이 아니라 빈 별칭).
     NameLease aliasLease;
-    const StringView alias = FrameAlias(node, aliasLease);
-    const FrontFrame& frame = frames_[nodes_[node].frame];
+    const StringView alias = frame.alias.IsNone() ? StringView() : NameText(frame.alias, aliasLease);
     NameLease lease;
     const StringView text = NameText(name, lease);
     StringView first;
