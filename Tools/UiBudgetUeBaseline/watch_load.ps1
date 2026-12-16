@@ -10,6 +10,7 @@
 # 끝 표시 뒤 한 번 더 읽어 짧은 끝 구간은 평균에만 넣는다(Rocks BudgetCpuLoadWatch와 같다).
 # 구간 최대에는 잰 길이가 250 ms를 채운 구간만 넣는다 — Sleep은 timer 틱 단위로 일찍 깰 수 있다.
 # 대조 창은 UnrealEditor가 떠 있으면 거절한다(앞 실행이 닫히는 중이면 그 몫이 빠진 값이 된다).
+# 측정 중 에디터가 끝 표시 전에 끝나면 판정을 ABORTED로 적고 exit 1로 끝난다.
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
@@ -76,12 +77,13 @@ $isrPeak = 0.0
 $intervals = 0
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $intervalClock = [Diagnostics.Stopwatch]::StartNew()
+$aborted = $false
 while ($true) {
     if ($ControlSeconds -gt 0) {
         if ($clock.Elapsed.TotalSeconds -ge $ControlSeconds) { break }
     } else {
         if (Test-Path $doneFile) { break }
-        if ($null -eq (Get-Process UnrealEditor -ErrorAction SilentlyContinue)) { Write-Output "editor exited"; break }
+        if ($null -eq (Get-Process UnrealEditor -ErrorAction SilentlyContinue)) { Write-Output "editor exited"; $aborted = $true; break }
     }
 
     $remaining = $intervalMilliseconds - $intervalClock.Elapsed.TotalMilliseconds
@@ -103,8 +105,9 @@ while ($true) {
 $whole = Get-Load $start (Read-Times)
 $average = $whole.Other
 if ($intervals -eq 0 -or $peak -lt $average) { $peak = $average }
-$verdict = if ($average -gt $limit -or $peak -gt $limit) { "REJECT" } else { "OK" }
+$verdict = if ($aborted) { "ABORTED" } elseif ($average -gt $limit -or $peak -gt $limit) { "REJECT" } else { "OK" }
 $line = "otherCpuLoad {0:F3} otherCpuLoadPeak {1:F3} intervals {2} {3} | raw avg {4:F3} peak {5:F3} | interruptDpc avg {6:F3} peak {7:F3}" -f `
     $average, $peak, $intervals, $verdict, $whole.Raw, $rawPeak, $whole.Isr, $isrPeak
 Set-Content -Path $outFile -Value $line
 Write-Output $line
+if ($aborted) { exit 1 }
