@@ -1,6 +1,7 @@
 #include "InspectorSource.h"
 
 #include "Editors/DefaultValueEditors.h"
+#include "Editors/ValueEditorSupport.h"
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
 #include "InspectorStructShapes.h"
@@ -14,6 +15,7 @@
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/FieldValueSame.h>
+#include <Object/PropertyBagLayout.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
@@ -32,6 +34,32 @@ namespace {
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
 // 객체 구획 행 쓰기 범위 이름 앞이다(UE FComponentTransformDetails "Set Location").
 constexpr StringView InspectorSetTitlePrefix = "Set ";
+// PropertyBag 요약 검색 글자의 내장 byte 수다("PropertyBag (n)").
+constexpr usize InspectorBagSummaryInlineBytes = 32;
+// 요약 문구의 서술 수 자리다.
+constexpr StringView InspectorBagCountSlot = "{Count}";
+
+// 요약 문구 원문의 {Count} 자리에 count를 넣어 text 끝에 붙인다(자리가 없는 문구는
+// InvalidArgument — 문구는 코드의 Loc 원문이라 늘 자리가 있다).
+Result<void> AppendInspectorBagSummary(StringBuilder<InspectorBagSummaryInlineBytes>& text,
+                                       uint32 count) noexcept {
+    const StringView pattern = Text(InspectorPropertyBagSummaryText).SourcePattern();
+    const usize slot = pattern.Find(InspectorBagCountSlot);
+    if (slot == StringView::NotFound) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto head = text.TryAppend(pattern.SliceBytes(0, slot)); !head) {
+        return head;
+    }
+
+    if (auto number = text.TryAppendFormat("{}", count); !number) {
+        return number;
+    }
+
+    const usize after = slot + InspectorBagCountSlot.ByteCount();
+    return text.TryAppend(pattern.SliceBytes(after, pattern.ByteCount() - after));
+}
 
 // 행 값 칸 폭이다(UiToolkit 35.16·35.17절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열
 // 머리 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장
@@ -90,6 +118,8 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridAssetValueWidth;
     case ValueKind::InstancedStruct:
         return ui::PropertyGridInstancedStructValueWidth;
+    case ValueKind::PropertyBag:
+        return ui::PropertyGridTextValueWidth;
     case ValueKind::Struct:
         break;
     default:
@@ -429,12 +459,19 @@ void InspectorSource::ReadValues() noexcept {
             continue;
         }
 
-        auto read = ReadNode(node, value);
+        const bool bag = node.value.kind == ValueKind::PropertyBag;
+        if (bag) {
+            node.valueText.Clear();
+        }
+
+        auto read = bag ? ReadBagNode(node) : ReadNode(node, value);
         node.unreadable = !read;
         node.undetermined = read && read.Value() == InspectorValueState::Multiple;
-        node.valueText.Clear();
-        if (read && !node.undetermined) {
-            FormatValueText(node, value);
+        if (!bag) {
+            node.valueText.Clear();
+            if (read && !node.undetermined) {
+                FormatValueText(node, value);
+            }
         }
 
         if (!read) {
@@ -477,6 +514,71 @@ Result<InspectorValueState> InspectorSource::ReadNode(const InspectorNode& node,
 
     out = Move(first);
     return Result<InspectorValueState>::Success(state);
+}
+
+Result<InspectorValueState> InspectorSource::ReadBagNode(InspectorNode& node) noexcept {
+    ObjectRegistry& registry = Registry();
+    const ObjectAccessContext& access = Access();
+    const PropertyPath path = table_.PathOf(node);
+    InspectorValueState state = InspectorValueState::Single;
+    TypeId firstLayout{};
+    uint32 firstCount = 0;
+    const Span<const ObjectHandle> targets = TargetsOf(node);
+    for (usize index = 0; index < targets.Size(); ++index) {
+        // 묶음 끝의 lease는 배치 struct다(빈 묶음은 빈 lease — 서술 0개).
+        auto lease = PathReadInstancedType(registry, access, targets[index], path);
+        if (!lease) {
+            return Result<InspectorValueState>::Failure(lease.Error());
+        }
+
+        const PropertyBagLayout* layout = PropertyBagLayoutOf(lease.Value());
+        const TypeId type = layout != nullptr ? layout->Type() : TypeId{};
+        const auto count = static_cast<uint32>(layout != nullptr ? layout->PropertyCount() : 0);
+        if (index == 0) {
+            firstLayout = type;
+            firstCount = count;
+        } else if (type != firstLayout) {
+            state = InspectorValueState::Multiple;
+        }
+    }
+
+    node.bagCount = firstCount;
+    if (state == InspectorValueState::Single) {
+        // 검색 글자는 값 칸 문구의 원문이다(열거자처럼 — 창 언어와 무관하게 같은 글자로 찾는다).
+        StringBuilder<InspectorBagSummaryInlineBytes> text(allocator_);
+        Result<void> written = AppendInspectorBagSummary(text, firstCount);
+        if (written) {
+            written = node.valueText.TryAssign(text.View());
+        }
+
+        if (!written) {
+            node.valueText.Clear();
+            Log::Warning(LogInspector,
+                         "The Inspector could not make the search text of {Field} ({Error}); "
+                         "search does not match its value",
+                         node.persistId.View(), ErrorCodeName(written.Error()));
+        }
+    }
+
+    return Result<InspectorValueState>::Success(state);
+}
+
+Result<uint32> InspectorSource::PropertyBagCountOf(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsValueNode(*node) || node->value.kind != ValueKind::PropertyBag) {
+        return Result<uint32>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 읽지 못한 행의 수는 이전 읽기의 값이라 내주지 않는다(값 칸은 빈 글자).
+    if (node->unreadable) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    return Result<uint32>::Success(node->bagCount);
 }
 
 void InspectorSource::WarnReadFailure(const InspectorNode& node, ErrorCode error,
@@ -558,12 +660,14 @@ Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& o
 }
 
 void InspectorSource::ReadOne(InspectorNode& node) noexcept {
+    // 묶음 행은 값 읽기가 아니라 배치 읽기다(ReadValues와 같은 갈래 — 28.6절 B9n4b).
+    const bool bag = node.value.kind == ValueKind::PropertyBag;
     FieldValue value(allocator_);
-    auto read = ReadNode(node, value);
+    node.valueText.Clear();
+    auto read = bag ? ReadBagNode(node) : ReadNode(node, value);
     node.unreadable = !read;
     node.undetermined = read && read.Value() == InspectorValueState::Multiple;
-    node.valueText.Clear();
-    if (read && !node.undetermined) {
+    if (!bag && read && !node.undetermined) {
         FormatValueText(node, value);
     }
 

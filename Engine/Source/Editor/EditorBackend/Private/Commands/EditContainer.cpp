@@ -220,10 +220,10 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
         return result;
     }
 
-    // struct·InstancedStruct 원소·값은 aggregate다(넣기는 기본·빈 값 — 값을 주지 않는다, 리플렉션
-    // B9j).
+    // struct·InstancedStruct·PropertyBag 원소·값은 aggregate다(넣기는 기본·빈 값 — 값을 주지
+    // 않는다, 리플렉션 B9j·28.6절 B9n4b).
     const bool structValue =
-        field.element.kind == ValueKind::Struct || field.element.kind == ValueKind::InstancedStruct;
+        field.element.kind == ValueKind::Struct || ValueKindHoldsContent(field.element.kind);
     if (op == ContainerOp::Duplicate) {
         // StructRefArray 원소와 복사 함수가 없는 struct 원소는 복제하지 않는다(29장 ST6b3b4 —
         // 리플렉션 27절 PathElementDuplicable).
