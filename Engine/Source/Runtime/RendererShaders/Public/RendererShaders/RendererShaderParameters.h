@@ -1078,6 +1078,12 @@ struct alignas(16) SkyAtmosphereLutParameters {
     GraphTextureUavParameter<
         shader::ShaderRWTexture3D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
         volumeTarget;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — sky view LUT·AP 볼륨이 행성 그림자 항에
+    // 곱한다, 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants byte를 float4
+    // 11칸으로 올린 buffer다(상수 slot을 더하면 GLES compute uniform 상한 128을 넘는다 — View 99 +
+    // SkyAtmosphere 20 + 11).
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
 };
 
 // sky light capture·축소·필터·SH CS의 dispatch별 상수다(Renderer 30.2절 RS7a1 — 셰이더는
@@ -1132,6 +1138,12 @@ struct alignas(16) SkyLightParameters {
     // 먼 하늘빛 LUT(capture CS만 묶는다 — Renderer 28.8절 RS5g, 대기가 없으면 1×1 검정)다. capture
     // 안개가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 대기 광원 0·1의 구름 그림자 맵과 표본 값(capture CS만 묶는다 — 44.5d절 VC4b5b, 대기 ray
+    // march가 행성 그림자 항에 곱한다)이다. 표본 값은 capture 위치 기준
+    // CloudShadowSamplingConstants byte를 float4 11칸으로 올린 buffer다(GLES compute uniform 상한 —
+    // SkyAtmosphereLutParameters와 같다).
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
@@ -1144,6 +1156,9 @@ struct alignas(16) SkyAtmospherePassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — 대기 밖 카메라의 직접 ray march가 읽는다, 표본
+    // 값은 공유 slot CloudShadowSampling)이다.
+    CloudShadowMapResources cloudShadowMaps;
 };
 
 // 하늘 pass의 표본별 판 파라미터 구조체다(Renderer 31.9절 RS8b1 — 엔진 타입
@@ -1156,6 +1171,7 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> multiScatteringLut;
     GraphTextureParameter<shader::ShaderTexture2D<>> skyViewLut;
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
+    CloudShadowMapResources cloudShadowMaps;
 };
 
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다

@@ -246,7 +246,8 @@ UE와의 차이(6.2절):
   - 배율 범위 둘·`minUndilatedFrameTime`도 비유한 값이면 기본이다.
   - `maxUndilatedFrameTime`은 NaN만 해당한다(+∞는 정상 — "자르지 않음").
 - 음수 시간 값(배율 범위 둘·delta 범위 둘)은 0으로 쓴다(UE `PostLoad`가 0으로 자른다).
-- 순서: 비유한 판정이 먼저, 그다음 음수 판정이다. 그래서 `maxUndilatedFrameTime`의 −∞는 음수라 0이다.
+- `minUndilatedFrameTime`이 게임 시계 상한 `TimeStepPolicy::MaxFrameDeltaSeconds`(60초)보다 크면 60으로 쓴다(UE에는 상한이 없다 — 6.2절. 이보다 큰 최소 프레임 시간은 배율과 곱해 게임 시간을 넘치게 할 수 있다).
+- 순서: 비유한 판정이 먼저, 그다음 음수 판정, 그다음 상한 판정이다. 그래서 `maxUndilatedFrameTime`의 −∞는 음수라 0이다.
 - 편집기는 `ClampMin = 0`으로 막는다. 이 규칙은 코드의 쓰기를 위한 것이다(스크립트는 ScriptReadOnly).
 
 ### 3.4.3 중력(WT5b, ERD82 개정)
@@ -283,10 +284,11 @@ Jolt 장면 구현도 WT5b 커밋이 함께 한다. 작은 접점이라 이 단�
 
 ### 3.4.4 KillZ·월드 경계(WT5c)
 
-`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다.
+`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다. 상수와 판정 함수 `IsOutsideWorldBounds(bounds)`는 `World/WorldSettingsValues.h`에 둔다.
 
-**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disableChecks`:
-- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다.
+**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = `World::AreWorldBoundsChecksEnabled() const` = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disable_checks`:
+- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다. 이름은 CVar 이름 규칙(소문자 점 경로 — CVarSystem 4절)을 따른다.
+- 공개 함수 `RegisterWorldBoundsSettings(context)`(`World/WorldBoundsSettings.h`)가 콘솔 영역 `world`와 함께 등록한다. World 모듈 설정 등록(`RegisterSettings`)이 부르고, 설정 문맥을 받은 `World::Initialize`도 CVar 범위를 만든 뒤 그 문맥에 부른다(같은 핸들 재등록은 멱등 — 호스트 없이 직접 만든 문맥(시험·도구)도 판정이 미등록 CVar 읽기 Fatal에 걸리지 않는다. GameInstance가 `input.*`를 다시 등록하는 것과 같은 방식). 영역이 이미 있으면 성공이다.
 - World의 CVar 범위로 읽는다(`CVarScope`). 설정 문맥 없는 World는 기본값이다.
 - 아래 "경계 검사가 꺼짐"은 모두 이 값이다.
 
@@ -324,7 +326,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 **컴포넌트 판정**(UE와 같이 이동 컴포넌트가 자기 판정을 가진다):
 
-`ProjectileMovementComponent::CheckStillInWorld()`·`PathMoverComponent::CheckStillInWorld()`:
+`virtual ProjectileMovementComponent::CheckStillInWorld()`·`virtual PathMoverComponent::CheckStillInWorld()`(UE와 같이 파생이 바꿀 수 있다):
 1. 대상(`UpdatedComponent`)이 없거나 World 밖이면 거짓.
 2. 경계 검사가 꺼졌으면 참.
 3. 대상의 소유 Actor가 없거나 파괴 대기면 거짓.
@@ -347,26 +349,29 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - 지역 Controller 분기 안, 입력을 속도에 적용한 뒤·이동 전에 `LimitWorldBounds()`(UE `FPM:52`).
   - 경계 검사가 켜져 있고 대상 위치 Z < `killZ`면 속도 Z = min(최대 속도, killZ − Z + 2)이고 참, 아니면 거짓.
 - 물리 body(요청 WTR3):
-  - 대상: Physics의 PhysicsResults 단계(시뮬레이션 body 결과)와 skeletal 물리 마무리 단계(ragdoll 결과 — `SkeletalPhysicsFinalize`)다.
+  - 자리: Physics의 PhysicsResults 엔진 단계(`PhysicsWorldSubsystem::ApplyResults`) 끝이다. 시뮬레이션 body 결과 반영과 end physics 콜백 뒤다. skeletal ragdoll은 end physics 콜백(`SkeletalMeshComponent::OnEndPhysics` — 루트 body 따라가기, UE `SyncComponentToRBPhysics` 자리)에서 결과를 받으므로 같은 단계다. 엔진 단계 `SkeletalPhysicsFinalize`는 쓰는 곳이 없다.
   - 결과를 컴포넌트에 쓰는 루프가 끝난 뒤(컴포넌트를 빌린 루프 밖) 부른다.
-  - 그 프레임에 결과를 받은 body의 소유 Actor를 중복 없이 모은다.
+  - 모으는 Actor: 그 프레임에 결과를 받은 body의 컴포넌트 소유 Actor, end physics 콜백을 받은 컴포넌트 중 물리 시뮬레이션 중인 것의 소유 Actor. handle 순으로 정렬해 중복을 없앤다(호출 순서도 handle 순이다).
   - 파괴 대기 Actor는 건너뛰고 나머지에 `Actor::CheckStillInWorld`를 부른다.
   - UE는 장면 동기화 뒤(`PhysScene_Chaos.cpp:2708`)와 컴포넌트 동기화(`SyncComponentToRBPhysics`)에서 body·컴포넌트마다 부른다. Rocks는 Actor마다 한 번이다(6.2절). 파괴는 안전 지점까지 미뤄지므로, 첫 판정이 파괴를 요청하면 같은 Actor의 다음 판정은 1항에서 거짓이 되어 결과가 같다.
 
 ### 3.4.5 시간(WT5d)
 
-**`World::SetTimeDilation(double dilation) → Result<double>`**(UE `AWorldSettings::SetTimeDilation`, `ScriptCallable`):
+**`World::SetTimeDilation(double dilation) → Result<double>`**(UE `AWorldSettings::SetTimeDilation`):
 1. NaN이면 `InvalidArgument`이고 시계는 그대로다(UE `FMath::Clamp(NaN)`은 최댓값 — 6.2절).
-2. 유효 `[minGlobalTimeDilation, maxGlobalTimeDilation]`로 UE `FMath::Clamp` 규칙으로 자른다. min > max면 min보다 작을 때 min, 아니면 max다.
+2. 유효 `[minGlobalTimeDilation, maxGlobalTimeDilation]`로 UE 5.8 `FMath::Clamp` 규칙으로 자른다(`Max(Min(x, max), min)` — `UnrealMathUtility.h:592–595`). min > max면 늘 min이다.
+   - 범위는 World가 맡은 값이다(UE는 부를 때 읽는다 — 6.2절). 이번 프레임에 쓴 범위는 다시 읽은 뒤부터 쓴다.
 3. 그 값을 `GameClock::MaxTimeScale`(1000) 이하로 자른다.
 4. `Clock().SetTimeScale`로 적용하고 실제 배율을 돌려준다.
 
-게임 코드·스크립트는 이 함수를 쓴다. `Clock().SetTimeScale`은 그대로 낮은 층이다(엔진·시험 — 배율 0 멈춤 포함). 유효 WorldSettings가 바뀌어도 지금 배율을 다시 자르지 않는다(UE와 같다).
+게임 코드는 이 함수를 쓴다. `Clock().SetTimeScale`은 그대로 낮은 층이다(엔진·시험 — 배율 0 멈춤 포함). 유효 WorldSettings가 바뀌어도 지금 배율을 다시 자르지 않는다(UE와 같다).
+
+스크립트 경로: World는 반사 클래스가 아니라 `ScriptCallable`을 달 수 없다. UE 블루프린트 경로도 정적 함수 `UGameplayStatics::SetGlobalTimeDilation`(→ `SetTimeDilation`)이다. Rocks의 대응은 Sparks 내장 시간 함수(ScriptRuntime 26.2절 `Time.*`)라서, 그 문서에 `Time.SetDilation(f64) → f64`(이 함수를 부르고 실제 배율을 돌려줌 — NaN은 스크립트 오류)와 `Time.Dilation() → f64`를 요청한다(6.5절 WTR6).
 
 **프레임 delta 자르기**(UE `FixupDeltaSeconds`): `GameClock::SetGameFrameTimeRange(minSeconds, maxSeconds) → Result<void>`를 더한다.
 - 인자:
-  - `minSeconds`는 유한하고 0 이상, `maxSeconds`는 NaN이 아니고 0 이상이다(+∞ 허용). 어기면 `InvalidArgument`이고 범위는 그대로다.
-  - min > max도 받는다. 자르기는 UE `FMath::Clamp` 규칙이다.
+  - `minSeconds`는 유한하고 [0, `TimeStepPolicy::MaxFrameDeltaSeconds`(60)], `maxSeconds`는 NaN이 아니고 0 이상이다(+∞ 허용). 어기면 `InvalidArgument`이고 범위는 그대로다. min 상한 때문에 게임 delta는 늘 60 × `MaxTimeScale` 이하다(자른 값은 min, unscaled delta(≤ 60), 그보다 작은 max 중 하나다).
+  - min > max도 받는다. 자르기는 UE 5.8 `FMath::Clamp` 규칙(`Max(Min(d, max), min)` — min > max면 늘 min)이고 `GameClock::ClampGameFrameSeconds`가 공개한다(렌더 view delta도 쓴다 — UE `DeltaTimeSeconds`는 자른 값).
   - 기본 범위는 [0, +∞), 곧 자르지 않음이다(World 밖 시계). `SetGameFrameTimeRange(0, +∞)`가 기본으로 되돌린다.
 - 게임 delta:
   - Clamp(unscaled delta, min, max) × scale이다(pause면 0).
@@ -420,10 +425,10 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - `MovementComponent::GravityZ`와 발사체 낙하.
   - Jolt 장면: 다음 step부터 새 중력, 잠든 body는 그대로.
 
-**WT5c**(`KillZ_`, Gameplay `KillZPawn_`):
+**WT5c**(Physics `KillZ_` — World 공개 API만 쓰는 Actor·이동 컴포넌트·물리 body 판정, Gameplay `KillZPawn_`, WorldIntegration `SkeletalPhysics_KillZ…`):
 - Actor 판정:
   - KillZ 아래 → `FellOutOfWorld`(시뮬레이션·충돌 끔, 숨김, 파괴).
-  - 경계 검사 끔(필드·CVar 각각)이면 참, root 없음 참, 파괴 대기 거짓.
+  - 경계 검사 끔(필드·CVar `world.bounds.disable_checks` 각각)이면 참, root 없음 참, 파괴 대기 거짓.
   - 경계 밖 → Warning·`OutsideWorldBounds`·충돌·시뮬레이션 끔.
 - 컴포넌트 판정:
   - 발사체·경로 이동 각각 Tick 시작과 막는 hit에서.
@@ -440,11 +445,12 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - `PlayerController::FellOutOfWorld`는 파괴하지 않음.
 
 **WT5d**(`WorldTime_`, Core `GameClock_`):
-- `SetTimeDilation`: 범위 자르기, min > max(UE Clamp 규칙), 1000 위 자르기, NaN 거부, 유효 설정이 바뀌어도 지금 배율 유지.
+- `SetTimeDilation`: 범위 자르기, min > max(늘 min), 1000 위 자르기, NaN 거부, 유효 설정이 바뀌고 Tick이 돌아도 지금 배율 유지.
 - `SetGameFrameTimeRange`:
-  - 인자 검사(음수·NaN 거부, max +∞ 허용, min > max 받음).
+  - 인자 검사(음수·NaN 거부, min 60 초과 거부, max +∞ 허용, min > max 받음 — 늘 min).
+  - 배율 0이면 `Advance(0)`도 게임 delta 0·고정 스텝 0.
   - 자르기 × scale, pause 0, 고정 스텝 수가 자른 delta를 따름.
   - `Advance(0)`이 min × scale.
   - 단일 스텝·unscaled delta를 자르지 않음.
   - `maxFrameDeltaSeconds`가 `maxUndilatedFrameTime`보다 작을 때 작은 쪽.
-- World Tick이 유효 범위를 씀(기본 0.0005·0.4).
+- World Tick이 유효 범위를 씀(기본 0.0005·0.4), 다시 읽기·전체 정리(EndPlay·Shutdown) 때 범위를 넣음, `minUndilatedFrameTime` 60 초과는 60 + Warning.

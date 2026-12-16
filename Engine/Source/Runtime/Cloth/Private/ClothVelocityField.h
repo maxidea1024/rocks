@@ -4,14 +4,13 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 
+#include <Cloth/ClothRuntimeSettings.h>
+
 // 천 LOD 하나의 속도장이다(Docs/Design/ClothSimulation 9.7절·12.2절, UE FVelocityAndPressureField —
 // legacy 그룹 속도장). 압력과 공기역학(drag·lift)을 한 식으로 계산한다. 요소는 LOD 삼각형 전체이고,
 // substep마다 적분 전에 요소 힘을 계산해 동적 입자 가속도에 더한다. 배열은 AddCloth 때 잡는다(값이
 // Animatable이라 실행 중 켜질 수 있다).
 namespace rocks {
-
-// UE legacy 설정 변환의 공기 밀도(kg/m³ — ChaosClothingSimulationConfig.cpp:204)다.
-inline constexpr float ClothDefaultFluidDensity = 1.225f;
 
 struct ClothVelocityField {
     explicit ClothVelocityField(Allocator& allocator) noexcept

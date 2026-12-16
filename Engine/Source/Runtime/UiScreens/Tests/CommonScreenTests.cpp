@@ -250,6 +250,55 @@ TEST(UiScreens_DeviceStateSetDeviceNotifiesOnlyChanges) {
     CHECK(changes == 1);
 }
 
+// 패드 이름(51.7절 UG3a 3항 — UE SetGamepadInputType): 정하면 같은 이름이어도 지금 장치로 알린다.
+TEST(UiScreens_DeviceStateGamepadNameNotifiesEvenWhenUnchanged) {
+    SystemAllocator allocator;
+    ScreenDeviceState state(allocator, ScreenInputDevice::Gamepad);
+    uint32 changes = 0;
+    ScreenInputDevice last = ScreenInputDevice::KeyboardMouse;
+    REQUIRE(state.OnChanged().TryAddLambda([&](ScreenInputDevice device) noexcept {
+        ++changes;
+        last = device;
+    }));
+    CHECK(state.GamepadName().IsEmpty());
+    REQUIRE(state.SetGamepadName("XSX"));
+    CHECK(changes == 1 && last == ScreenInputDevice::Gamepad && state.GamepadName() == "XSX");
+    REQUIRE(state.SetGamepadName("XSX"));
+    CHECK(changes == 2 && state.GamepadName() == "XSX");
+}
+
+// 지원 장치(51.7절 UG3a 3항 — UE SupportsInputType): 지원 밖 장치로는 바뀌지 않고, 지금 장치가
+// 지원 밖이 되면 fallback으로 옮겨 알리며, fallback이 지원 밖이거나 마스크가 범위 밖이면 거부한다.
+// release가 아닌 빌드는 Touch를 늘 지원한다.
+TEST(UiScreens_DeviceStateSupportedDevicesGateSwitches) {
+    SystemAllocator allocator;
+    ScreenDeviceState state(allocator, ScreenInputDevice::KeyboardMouse);
+    uint32 changes = 0;
+    REQUIRE(state.OnChanged().TryAddLambda([&](ScreenInputDevice) noexcept { ++changes; }));
+    CHECK(state.SupportedDevices() == AllScreenInputDevices);
+
+    const uint8 gamepadOnly = ScreenInputDeviceBit(ScreenInputDevice::Gamepad);
+    CHECK(state.SetSupportedDevices(gamepadOnly, ScreenInputDevice::KeyboardMouse).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(state.SetSupportedDevices(0x80, ScreenInputDevice::Gamepad).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(state.Device() == ScreenInputDevice::KeyboardMouse && changes == 0);
+
+    REQUIRE(state.SetSupportedDevices(gamepadOnly, ScreenInputDevice::Gamepad));
+    CHECK(state.Device() == ScreenInputDevice::Gamepad && changes == 1);
+    state.SetDevice(ScreenInputDevice::KeyboardMouse);
+    CHECK(state.Device() == ScreenInputDevice::Gamepad && changes == 1);
+    CHECK(!state.Supports(ScreenInputDevice::KeyboardMouse));
+
+#if ROCKS_BUILD_RELEASE
+    CHECK(!state.Supports(ScreenInputDevice::Touch));
+#else
+    CHECK(state.Supports(ScreenInputDevice::Touch));
+    state.SetDevice(ScreenInputDevice::Touch);
+    CHECK(state.Device() == ScreenInputDevice::Touch && changes == 2);
+#endif
+}
+
 // 바깥에서 정한 장치를 라우터가 따른다(39.7절): 상태를 Gamepad로 정하면 라우터 장치·알림도
 // Gamepad이고, 그 뒤 키보드 입력은 상태를 KeyboardMouse로 되돌린다.
 TEST(UiScreens_RouterFollowsExternalDeviceState) {
@@ -274,6 +323,9 @@ TEST(UiScreens_RouterFollowsExternalDeviceState) {
         auto state = router.ObserveDevice();
         REQUIRE(state);
         state.Value()->SetDevice(ScreenInputDevice::Gamepad);
+        CHECK(router.Device() == ScreenInputDevice::Gamepad && changes == 1);
+        // 패드 이름만 바뀐 알림은 라우터 장치 바뀜이 아니다(51.7절 UG3a 3항).
+        REQUIRE(state.Value()->SetGamepadName("PS5"));
         CHECK(router.Device() == ScreenInputDevice::Gamepad && changes == 1);
         REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
         CHECK(state.Value()->Device() == ScreenInputDevice::KeyboardMouse &&

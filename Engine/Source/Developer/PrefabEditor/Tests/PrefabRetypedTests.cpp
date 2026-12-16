@@ -1,4 +1,5 @@
 #include <Prefab/PrefabArchetypeCache.h>
+#include <PrefabEditor/PrefabMakeVariant.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <TestSupport/Test.h>
@@ -21,6 +22,9 @@ constexpr const char* RetypedPath = "/Game/Prefabs/Retyped";
 // 세션 저장을 다른 asset에 시도할 빈 prefab이다.
 constexpr uint64 ElsewhereId = 5792;
 constexpr const char* ElsewherePath = "/Game/Prefabs/Elsewhere";
+// 원 World 거부 시험(16.41.5절)의 새 variant V로 쓰는 빈 prefab이다.
+constexpr uint64 RetypedMadeId = 5793;
+constexpr const char* RetypedMadePath = "/Game/Prefabs/RetypedMade";
 constexpr int32 StoredScore = 7;
 constexpr const char* StoredCaption = "Kept";
 // 저장 Record 필드 머리(FieldId 16 byte 뒤 u32 wire tag)에서 wire tag가 있는 위치다.
@@ -36,16 +40,20 @@ constexpr const char* CauseError = "changed type (stored wire";
 constexpr const char* NestedError = "could not be opened: its nested prefab";
 constexpr const char* BaseError = "could not be opened: its variant base";
 constexpr const char* SessionError = "cannot be saved from a session that opened";
+constexpr const char* SourceError =
+    "stored field values with a changed type; restore the old field types before";
 
 // 16.41절 로그 문구마다 수를 센다(LogSystem 하나 — 설치는 전역이라 하나만 둔다. World보다 먼저
 // 만든다).
 struct RetypedLogs {
     RetypedLogs() noexcept
         : warnings(ReadOnlyWarning), causes(CauseError), nested(NestedError), base(BaseError),
-          refusals(SessionError), logs(logAllocator, LogCount::Config()), installed(logs) {
+          refusals(SessionError), sources(SourceError), logs(logAllocator, LogCount::Config()),
+          installed(logs) {
         started = logs.Start().IsOk() && logs.AddSink(warnings).IsOk() &&
                   logs.AddSink(causes).IsOk() && logs.AddSink(nested).IsOk() &&
-                  logs.AddSink(base).IsOk() && logs.AddSink(refusals).IsOk();
+                  logs.AddSink(base).IsOk() && logs.AddSink(refusals).IsOk() &&
+                  logs.AddSink(sources).IsOk();
     }
 
     uint32 Count(NeedleCounter& counter) noexcept {
@@ -58,6 +66,7 @@ struct RetypedLogs {
     NeedleCounter nested;
     NeedleCounter base;
     NeedleCounter refusals;
+    NeedleCounter sources;
     SystemAllocator logAllocator;
     LogSystem logs;
     LogInstallScope installed;
@@ -121,23 +130,47 @@ bool RetypeScore(SaveScene& save, uint64 id) noexcept {
     return true;
 }
 
+// 저장 값(score·caption)을 가진 SaveActor를 놓는다(실패하면 null).
+ObjectHandle SpawnStored(SaveScene& save) noexcept {
+    const ObjectHandle actor = save.Spawn<SaveActor>();
+    auto set = save.side.world->With<SaveActor>(actor, [](SaveActor& value) noexcept {
+        value.score = StoredScore;
+        return value.caption.TryAssign(StringView(StoredCaption)).IsOk();
+    });
+    return set && set.Value() ? actor : ObjectHandle{};
+}
+
 // SaveActor 하나(score·caption)인 Retyped prefab을 저장한다.
 bool AuthorRetyped(SaveScene& save) noexcept {
     if (!save.NewPrefab(RetypedId, RetypedPath)) {
         return false;
     }
 
-    const ObjectHandle actor = save.Spawn<SaveActor>();
-    auto set = save.side.world->With<SaveActor>(actor, [](SaveActor& value) noexcept {
-        value.score = StoredScore;
-        return value.caption.TryAssign(StringView(StoredCaption)).IsOk();
-    });
-    if (!set || !set.Value()) {
+    const ObjectHandle actor = SpawnStored(save);
+    if (actor.IsNull()) {
         return false;
     }
 
     const ObjectHandle roots[] = {actor};
     return save.Save(save.Input({}, roots), RetypedId).IsOk();
+}
+
+// 본문 SaveActor(score·caption)와 P(OuterId) 중첩 HolderNested 하나인 Holder를 저장하고 치운다.
+bool AuthorRetypedHolder(SaveScene& save) noexcept {
+    if (!save.NewPrefab(HolderId, HolderPath)) {
+        return false;
+    }
+
+    auto nested = save.Place(HolderNested, OuterId, Transform{});
+    const ObjectHandle actor = SpawnStored(save);
+    if (!nested || actor.IsNull()) {
+        return false;
+    }
+
+    const PrefabInstanceId ids[] = {nested.Value()};
+    const ObjectHandle roots[] = {actor};
+    return save.Save(save.Input(ids, roots), HolderId).IsOk() &&
+           AppliedDestroy(*save.side.world, *save.side.prefabs, nested.Value(), roots);
 }
 
 bool ScoreIs(World& world, ObjectHandle actor, int32 score) noexcept {
@@ -432,6 +465,125 @@ TEST(PrefabRetyped_ApplyRejected) {
     CHECK(!ReadOnly(scene.save, OuterId));
     CHECK(logs.Count(logs.causes) == 1);
     CHECK(logs.Count(logs.warnings) == 0);
+}
+
+// 형이 바뀐 값을 읽은 원 World의 Apply·Make variant 거부(16.41.5절 PF7h2 J1–J3): 레벨 I는
+// sourceRetypedFields가 0이 아니면, 세션 중첩 N과 레벨 I는 원 World에 형 바뀐 값을 읽은 Holder
+// 세션이 열려 있으면 둘 다 Unsupported·NewerVersion(failure.asset은 Apply면 P, Make variant면
+// V)이고 P·V·I·N은 그대로다. 세션도 수도 없으면 I의 Make variant는 성공한다.
+TEST(PrefabRetyped_ApplyAndMakeVariantRefuseRetypedSource) {
+    RetypedLogs logs;
+    REQUIRE(logs.started);
+    AppliedScene scene("prefab-retyped-source");
+    REQUIRE(scene.Build());
+    SaveScene& save = scene.save;
+    World& world = *save.side.world;
+    Allocator& allocator = save.scene.env.allocator;
+    REQUIRE(AuthorRetypedHolder(save));
+    REQUIRE(save.NewPrefab(RetypedMadeId, RetypedMadePath));
+    REQUIRE(RetypeScore(save, HolderId));
+    PrefabEditSession holder(allocator);
+    PrefabEditOpenInput opening;
+    opening.set = save.scene.set.Get();
+    opening.placements = save.side.placements.Get();
+    opening.asset = FixedId(HolderId);
+    opening.level = save.side.level;
+    opening.retypedField = RetypedFieldPolicy::SkipAndReport;
+    REQUIRE(OpenPrefabAssetForEditing(opening, holder));
+    REQUIRE(holder.RetypedFields() == 1);
+    REQUIRE(holder.Nested().Size() == 1);
+    const PrefabInstanceId nested = holder.Nested()[0];
+    PrefabEditSession* sessions[] = {&holder};
+
+    // 레벨 I(J1): sourceRetypedFields 1이면 Apply·Make variant 모두 거부한다.
+    REQUIRE(AppliedSetValue(world, scene.Node(scene.instance, scene.keeper), EditedValue));
+    REQUIRE(scene.Plan());
+    const Snapshot outerBefore = save.Take(OuterId);
+    const Snapshot madeBefore = save.Take(RetypedMadeId);
+    PrefabApplyInput apply = scene.Input();
+    apply.sourceRetypedFields = 1;
+    PrefabApplyResult applied(allocator);
+    AssetDiagnostic failure;
+    CHECK(save_test::SaveErrorOf(ApplyPrefabInstance(allocator, apply, applied, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(OuterId));
+    CheckAppliedUnchanged(scene, outerBefore, applied);
+    CHECK(logs.Count(logs.sources) == 1);
+
+    PrefabMakeVariantInput made;
+    made.source = save.side.placements.Get();
+    made.sync = save.side.sync.Get();
+    made.instance = scene.instance;
+    made.variant = FixedId(RetypedMadeId);
+    made.scratch = scene.scratch.placements.Get();
+    made.scratchLevel = scene.scratch.level;
+    made.set = save.scene.set.Get();
+    made.lock = &save.scene.lock;
+    made.explicitOverrides = &scene.marks;
+    made.sourceRetypedFields = 1;
+    PrefabMakeVariantResult variant(allocator);
+    CHECK(save_test::SaveErrorOf(MakePrefabVariant(allocator, made, variant, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(RetypedMadeId));
+    CHECK(save.Take(RetypedMadeId) == madeBefore);
+    CHECK(!variant.save.written);
+    CHECK(variant.current == scene.instance);
+    CHECK(logs.Count(logs.sources) == 2);
+
+    // 세션 N(J2): sourceRetypedFields 0이어도 원 World에 열린 Holder의 수로 거부한다.
+    REQUIRE(AppliedSetValue(world, scene.Node(nested, scene.keeper), EditedValue));
+    PrefabApplyPlanInput nestedPrepare;
+    nestedPrepare.capture.guids = holder.Guids();
+    PrefabApplyPlan nestedPlan(allocator);
+    REQUIRE(PlanPrefabApply(*save.side.prefabs, nested, nestedPrepare, nestedPlan));
+    apply = scene.Input();
+    apply.instance = nested;
+    apply.prepare = &nestedPrepare;
+    apply.plan = &nestedPlan;
+    apply.sessions = sessions;
+    apply.explicitOverrides = nullptr;
+    CHECK(save_test::SaveErrorOf(ApplyPrefabInstance(allocator, apply, applied, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(failure.asset == FixedId(OuterId));
+    CHECK(save.Take(OuterId) == outerBefore);
+    CHECK(applied.saves.IsEmpty());
+    CHECK(logs.Count(logs.sources) == 3);
+
+    made.instance = nested;
+    made.sessions = sessions;
+    made.explicitOverrides = nullptr;
+    made.sourceRetypedFields = 0;
+    CHECK(save_test::SaveErrorOf(MakePrefabVariant(allocator, made, variant, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::NewerVersion);
+    CHECK(save.Take(RetypedMadeId) == madeBefore);
+    CHECK(variant.current == nested);
+    REQUIRE(holder.Nested().Size() == 1);
+    CHECK(holder.Nested()[0] == nested);
+    CHECK(logs.Count(logs.sources) == 4);
+
+    // 레벨 I(J2): Holder가 I를 담지 않아도 원 World에 열려 있으면 센다(그 본문 Actor가 I의 추가
+    // 노드로 모일 수 있다 — 리뷰 S1).
+    made.instance = scene.instance;
+    made.explicitOverrides = &scene.marks;
+    CHECK(save_test::SaveErrorOf(MakePrefabVariant(allocator, made, variant, &failure)) ==
+          ErrorCode::Unsupported);
+    CHECK(save.Take(RetypedMadeId) == madeBefore);
+    CHECK(variant.current == scene.instance);
+    CHECK(logs.Count(logs.sources) == 5);
+
+    // 대조: 세션도 수도 없으면 I의 Make variant는 성공한다(거부 원인은 Holder의 수뿐이다).
+    made.sessions = {};
+    REQUIRE(MakePrefabVariant(allocator, made, variant));
+    CHECK(variant.save.written);
+    const PrefabInstanceRecord* record = save.side.prefabs->FindInstance(variant.current);
+    REQUIRE(record != nullptr);
+    CHECK(record->asset == FixedId(RetypedMadeId));
+    CHECK(logs.Count(logs.sources) == 5);
+    CHECK(ReadOnly(save, HolderId));
 }
 
 } // namespace rocks::prefab_placement_test::prefab_retyped_file

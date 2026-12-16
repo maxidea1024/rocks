@@ -8,6 +8,8 @@
 
 namespace rocks {
 
+class AssetManager;
+
 // 게임 viewport에 붙인 UserWidget의 표다(UE UGameViewportSubsystem — GameViewportSubsystem.h
 // 52행, Docs/Design/UiToolkit 51.5절). 호스트가 EngineConfig::subsystems에 넣고(모듈 catalog에
 // 등록하지 않는다) 게임 창의 GameViewportUi를 Attach로 건다. 창 없는 헤드리스·서버는 붙이지 않는다.
@@ -47,6 +49,16 @@ public:
     // Attach·Detach마다 1씩 느는 세대 번호다. 창 Application을 참조하는 쪽(PlayerScreenUi의 화면
     // 라우터)이 붙은 창이 바뀐 것을 알아 그 참조를 버리는 데 쓴다(같은 주소의 새 창도 구분한다).
     uint64 AttachGeneration() const noexcept;
+
+    // 화면 mapping context(Screen::InputMapping)를 상주 lease로 쥘 AssetManager다(51.6절 "UG2c
+    // 세부"). 호스트가 정한 것, 없으면 엔진의 EngineAssetsSubsystem Manager, 둘 다 없으면 null이다.
+    // 호스트 지정은 엔진 밖 AssetManager로 읽은 에셋(시험·도구)을 위한 것이고 assets는 이
+    // Subsystem보다 오래 살아야 한다(null은 해제).
+    //
+    // 사용 예:
+    //   viewports->SetInputAssets(&toolAssets);
+    void SetInputAssets(AssetManager* assets) noexcept;
+    AssetManager* InputAssets() const noexcept;
 
     // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
     // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
@@ -88,6 +100,7 @@ private:
     Engine* engine_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     uint64 attachGeneration_ = 0;
+    AssetManager* inputAssets_ = nullptr;
     UniquePtr<State> state_;
     // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
     bool detaching_ = false;

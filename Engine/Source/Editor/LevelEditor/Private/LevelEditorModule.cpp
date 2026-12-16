@@ -4,6 +4,7 @@
 #include "Placement/PlacementMenus.h"
 #include "Selection/LevelEditorCommands.h"
 #include "Selection/LevelSelectMenu.h"
+#include "WorldOverride/WorldOverrideMenu.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -18,6 +19,7 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <SettingsEditor/SettingsEditorModuleApi.h>
 #include <UiFramework/Application/Commands.h>
 
 // LevelEditor 모듈의 수명 객체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63): Startup이
@@ -102,6 +104,16 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // Sparks 메뉴 Project Settings 절의 프로젝트 값 쓰기 길이다(41장 41.6절 3 — 의존 모듈이라
+        // 먼저 올라 있다).
+        auto* settings =
+            context.Loader().Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName);
+        if (settings == nullptr) {
+            Log::Error(LogLevelEditor, "The level editor needs the settings editor module {Module}",
+                       StringView(SettingsEditorModuleApi::ModuleName));
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
         // 명령 셋을 먼저 올린다(Outliner가 열 때 범위 목록을 만든다 — 36장 36.3절 18).
         if (auto commands = RegisterCommands(*shell, context); !commands) {
             return commands;
@@ -149,6 +161,17 @@ public:
             added = selectMenu_.Register(shell->Menus(), menus.Value(), shell->Commands());
             if (!added) {
                 Log::Error(LogLevelEditor, "The Select menu could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
+        // 주 툴바 Sparks 콤보와 Project Settings·World Override 절(41장 41.6절 1·3)도 같은
+        // 소유자다.
+        if (added) {
+            added = worldOverride_.Register(shell->Menus(), menus.Value(), *settings);
+            if (!added) {
+                Log::Error(LogLevelEditor,
+                           "The Sparks tool bar menu could not be registered ({Error})",
                            ErrorCodeName(added.Error()));
             }
         }
@@ -209,9 +232,11 @@ private:
     SystemAllocator allocator_;
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
-    // 배치 메뉴·Select 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
+    // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
+    // 부서진다).
     PlacementMenus placement_{allocator_};
     LevelSelectMenu selectMenu_{allocator_};
+    WorldOverrideMenu worldOverride_{allocator_};
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;

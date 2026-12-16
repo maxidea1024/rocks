@@ -10,7 +10,40 @@ namespace rocks {
 template <class T>
 struct GeneratedType;
 
+// Sparks 재정의 대리 클래스다(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D5). 메타
+// 컴파일러가 ScriptOverridable 함수가 있는 ScriptExtensible 클래스 X마다 X의 생성 소스에서
+// 특수화한다(`template <> class ScriptProxy<X> final : public X`). 등록하지 않는 구현 세부이고
+// X와 크기·배치가 같다. ROCKS_GENERATED_BODY()가 friend로 두므로 여기서 선언한다.
+template <class T>
+class ScriptProxy;
+
 namespace detail {
+
+// 리플렉션 멤버 함수 포인터 형식의 매개변수·반환이다(대리 override 선언 — a-D4). 리플렉션 함수는
+// noexcept이고 참조 한정자가 없다(RMC2701). 매개변수는 참조·const를 그대로 둔다.
+template <class Pointer>
+struct ReflectedMemberFunction;
+
+template <class Return, class Owner, class... Parameters>
+struct ReflectedMemberFunction<Return (Owner::*)(Parameters...) noexcept> {
+    using ReturnType = Return;
+    template <decltype(sizeof(0)) Index>
+    using Parameter = TypePackElement<Index, Parameters...>;
+};
+
+template <class Return, class Owner, class... Parameters>
+struct ReflectedMemberFunction<Return (Owner::*)(Parameters...) const noexcept> {
+    using ReturnType = Return;
+    template <decltype(sizeof(0)) Index>
+    using Parameter = TypePackElement<Index, Parameters...>;
+};
+
+// MemberParamT<decltype(&X::F), I>는 F의 I번째 매개변수 형식, MemberResultT는 반환 형식이다.
+template <class Pointer, decltype(sizeof(0)) Index>
+using MemberParamT = typename ReflectedMemberFunction<Pointer>::template Parameter<Index>;
+
+template <class Pointer>
+using MemberResultT = typename ReflectedMemberFunction<Pointer>::ReturnType;
 
 // ROCKS_GENERATED_BODY()가 타입에 남긴 표지를 읽는다. 매크로가 이 struct를 friend로 두므로 표지가
 // private 구역에 있어도 보인다. 표지는 자기 타입의 포인터를 돌려주는 멤버 함수 선언이어서, 기반

@@ -339,6 +339,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::kindList",
+      "id": "eb11ef605ae84ef985b5553609ca37a2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::maybeCount",
       "id": "95d3fb73ff95453281e78f510889ecf1",
       "aliases": [],

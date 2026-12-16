@@ -15,6 +15,12 @@ inline constexpr StringView OutlinerContextMenuName = "LevelEditor.Outliner.Cont
 // 주 메뉴 Select 이름이다(36장 36.3절 18 — UE LevelEditor.MainMenu.Select). LevelEditor가 등록해
 // 셸 주 메뉴 막대 Help 앞에 단다.
 inline constexpr StringView LevelEditorSelectMenuName = "LevelEditor.MainMenu.Select";
+// 주 툴바 Sparks 콤보가 여는 메뉴 이름이다(41장 41.6절 1 — UE
+// LevelEditor.LevelEditorToolBar.OpenBlueprint). 묶음은 Project Settings(`ProjectSettingsClasses` —
+// 41.6절 3)와 그 뒤 World Override(`WorldSettingsClasses`)다.
+inline constexpr StringView LevelEditorSparksMenuName = "LevelEditor.MainToolBar.Sparks";
+inline constexpr StringView LevelEditorProjectSettingsSection = "ProjectSettingsClasses";
+inline constexpr StringView LevelEditorWorldOverrideSection = "WorldSettingsClasses";
 
 // 레벨 편집 명령 셋 이름이다(36.3절 18 — UE binding context "LevelEditor"). 부모는
 // Strata.Generic이다.

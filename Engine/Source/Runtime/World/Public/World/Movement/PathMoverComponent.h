@@ -155,8 +155,7 @@ public:
     // 오류: 범위 밖 enum.
     Result<void> SetTeleportType(TeleportMode mode) noexcept;
 
-    // KillZ·월드 경계 검사를 할지다(UE bCheckIfStillInWorld — Rocks에 KillZ가 생길 때 쓴다,
-    // 34.10절).
+    // KillZ·월드 경계 검사를 할지다(UE bCheckIfStillInWorld — CheckStillInWorld가 쓴다).
     bool ChecksIfStillInWorld() const noexcept {
         return checkIfStillInWorld_;
     }
@@ -196,6 +195,12 @@ public:
     // 대상을 풀고(Tick 꺼짐) velocity 0, OnPathStop(hit, 지금 시간)·pathStopped를 낸다(UE
     // StopSimulating).
     void StopSimulating(const HitResult& hit) noexcept;
+
+    // KillZ·월드 경계 판정이다(UE CheckStillInWorld — Docs/Design/WorldSettings 3.4.4절). 발사체와
+    // 같고, checkIfStillInWorld가 거짓이면 경계 검사 켬·소유 확인 뒤 참이다. 대상 경계 밖이면
+    // StopSimulating(빈 hit)이다. Tick 시작과 벽 충돌 처리 시작이 부른다. 파생이 판정을 바꿀 수
+    // 있다(UE virtual).
+    virtual bool CheckStillInWorld() noexcept;
 
     // 막는 hit 응답이다(UE HandleImpact — 34.4절): pauseOnImpact면 대기 시작, 아니면 OneShot 정지,
     // OneShotReverse는 돌아오는 중이면 정지·아니면 반전, LoopReset은 처음으로, PingPong은 반전.

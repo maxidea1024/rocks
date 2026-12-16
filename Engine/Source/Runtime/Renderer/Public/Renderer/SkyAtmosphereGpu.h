@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/VolumetricCloudShadow.h>
 
 // sky atmosphere의 그래프 쪽이다(Docs/Design/Renderer 28.5절 RS5d2). 장면마다 transmittance·다중
 // 산란·먼 하늘빛(28.8절 RS5g — 1×1, 안개 하늘 ambient) LUT를, view마다 sky view LUT·AP 볼륨을
@@ -67,6 +68,14 @@ struct SkyAtmosphereViewLuts {
     GraphTexture aerialPerspective;
 };
 
+// view LUT 둘이 읽는 구름 그림자다(44.5d절 VC4b5 — 같은 그래프의 것): 대기 광원 0·1의 최종 맵(없는
+// 광원은 1×1 검정 — 렌더러 sampledCloudShadowMaps)과 그 view의 CloudShadowSamplingConstants를
+// PackCloudShadowSamplingBuffer로 올린 float4 buffer view다.
+struct SkyAtmosphereCloudShadow {
+    GraphTexture maps[VolumetricCloudShadowMaxLights];
+    GraphBufferView sampling;
+};
+
 // view 하나의 하늘 pass 입력이다(그래프 자원 — 같은 그래프의 것).
 struct SkyAtmospherePassInputs {
     GraphTexture sceneColor;
@@ -75,10 +84,13 @@ struct SkyAtmospherePassInputs {
     uint32 sampleCount = 1;
     SkyAtmosphereSceneLuts sceneLuts;
     SkyAtmosphereViewLuts viewLuts;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b5 — 대기 밖 카메라의 직접 ray march, 없는 광원은
+    // 1×1 검정)이다. 표본 값은 bindings의 공유 slot CloudShadowSampling이다.
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;
-    // View·SkyAtmosphere 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
+    // View·SkyAtmosphere·CloudShadowSampling 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
 };
 
@@ -100,12 +112,12 @@ AddSkyAtmosphereSceneLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderS
                                const SharedConstantBindings& bindings) noexcept;
 
 // view LUT 둘(sky view, AP 볼륨)을 compute pass로 넣는다. bindings는 그 view의 View·SkyAtmosphere
-// 묶음이다. 실패: 그래프 arena·파이프라인 오류.
-ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts>
-AddSkyAtmosphereViewLutPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
-                              const SkyAtmosphereShaders& opened,
-                              const SkyAtmosphereSceneLuts& sceneLuts,
-                              const SharedConstantBindings& bindings) noexcept;
+// 묶음이고 cloudShadow는 두 LUT가 행성 그림자 항에 곱하는 구름 그림자(44.5d절 VC4b5)다. 실패: 맵
+// 하나라도 null이거나 buffer가 없음 InvalidArgument(Log Error), 그래프 arena·파이프라인 오류.
+ROCKS_RENDERER_API Result<SkyAtmosphereViewLuts> AddSkyAtmosphereViewLutPasses(
+    RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+    const SkyAtmosphereShaders& opened, const SkyAtmosphereSceneLuts& sceneLuts,
+    const SharedConstantBindings& bindings, const SkyAtmosphereCloudShadow& cloudShadow) noexcept;
 
 // 대기가 없는 view의 투명 pass가 묶는 빈 AP 볼륨을 만든다(28.5절 RS5d3 — 1×1×1 RGBA16Float, 빈
 // compute pass가 쓰기 상태로 연다). 셰이더는 SkyAtmosphere 상수가 0이면 읽지 않는다(UE 검은 볼륨
@@ -120,8 +132,9 @@ ROCKS_RENDERER_API Result<GraphTexture> CreateSkyAtmosphereBlackLut(RenderGraph&
                                                                     const char* name) noexcept;
 
 // view 하나의 하늘 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그
-// 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 그래프
-// arena·파이프라인 오류(그래프 오류로도 남는다).
+// 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 구름
+// 그림자 맵 하나라도 null InvalidArgument — Log Error, 그래프 arena·파이프라인 오류(그래프 오류로도
+// 남는다).
 ROCKS_RENDERER_API Result<void>
 AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                      const SkyAtmosphereShaders& opened,

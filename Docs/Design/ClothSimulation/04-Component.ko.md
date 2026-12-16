@@ -97,10 +97,12 @@ UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기
 
 ### 4.6 interactor(UE `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor`·`UChaosClothingInteractor`)
 
-- 컴포넌트 단위 `ClothInteractor`: `PhysicsAssetUpdated`, `ClothConfigUpdated`, `SetAnimDriveSpringStiffness`, `EnableGravityOverride(vector)`·`DisableGravityOverride`, `SetNumIterations`·`SetMaxNumIterations`·`SetNumSubsteps`, 통계 읽기(천 수·고정·동적 입자 수·반복·substep·시뮬레이션 시간 ms). 고정·동적 입자 수는 solver의 활성 LOD 역질량에서 센다(9.2.1절 — 쿠킹 `fixedVertexCount`와 문턱이 다르다).
-- 천 단위(`GetClothingInteractor(name)`): `SetMaterialLinear`·`SetMaterial`·`SetMaterialBuckling`·`SetLongRangeAttachmentLinear`·`SetLongRangeAttachment`·`SetCollision`·`SetBackstop`·`SetDamping`·`SetAerodynamics`·`SetWind`·`SetPressure`·`SetGravity`·`SetAnimDriveLinear`·`SetAnimDrive`·`SetVelocityScale`·`SetVelocityClamps`·`ResetAndTeleport`(UE `ChaosClothingSimulationInteractor.h` 함수 목록, 기본 인자 UE 그대로).
+세부는 13.6절이다(개정 77).
+
+- 컴포넌트 단위 `ClothSimulationInteractor`: `PhysicsAssetUpdated`, `ClothConfigUpdated`, `SetAnimDriveSpringStiffness`, `EnableGravityOverride(vector)`·`DisableGravityOverride`, `SetNumIterations`·`SetMaxNumIterations`·`SetNumSubsteps`, 통계 읽기(천 수·고정·동적 입자 수·반복·substep·시뮬레이션 시간 ms). 고정·동적 입자 수는 solver 천 LOD 역질량에서 센다(9.2.1절 — 쿠킹 `fixedVertexCount`와 문턱이 다르다). 세는 때는 13.6.7절이다.
+- 천 단위 `ClothInteractor`(`GetClothingInteractor(name)` — 모르는 이름은 null, CXD49): `SetMaterialLinear`·`SetMaterial`·`SetMaterialBuckling`·`SetLongRangeAttachmentLinear`·`SetLongRangeAttachment`·`SetCollision`·`SetBackstop`·`SetDamping`·`SetAerodynamics`·`SetWind`·`SetPressure`·`SetGravity`·`SetAnimDriveLinear`·`SetAnimDrive`·`SetVelocityScale`·`SetVelocityClamps`·`ResetAndTeleport`(UE `ChaosClothingSimulationInteractor.h` 함수 목록, 기본 인자 UE 그대로).
 - 값은 게임 스레드에서 쌓고 문맥 채우기 때 넘긴다(UE `SyncClothingInteractor`). 작업 중인 solver를 직접 만지지 않는다.
-- 이름 없는 찾기(`NAME_None`)는 첫 천이고, 천이 둘 이상인데 이름이 없으면 Warning(UE와 같은 문구 뜻).
+- 이름 없는 찾기(`NAME_None`)는 인스턴스의 interactor다. UE Warning은 시뮬레이션 인스턴스가 둘 이상일 때라 Rocks(인스턴스 하나 — CXD2)에는 없다(개정 77에서 고침 — 13.6.8절).
 - Sparks 노출은 Sparks 바인딩 단계에서(요청 CXR8).
 
 ### 4.7 bounds·렌더 결과·leader pose

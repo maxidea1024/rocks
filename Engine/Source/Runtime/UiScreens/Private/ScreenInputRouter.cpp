@@ -65,6 +65,10 @@ void ScreenInputRouter::SetActionKeys(const ScreenActionKeys* keys) noexcept {
     actionKeys_ = keys;
 }
 
+void ScreenInputRouter::Abandon() noexcept {
+    abandoned_ = true;
+}
+
 void ScreenInputRouter::SetInputHost(ScreenInputHost* host,
                                      const Optional<ScreenInputConfig>& applied) noexcept {
     inputHost_ = host;
@@ -142,8 +146,13 @@ Result<void> ScreenInputRouter::ShareDevice(SharedPtr<ScreenDeviceState> state) 
         return Result<void>::Success();
     }
 
-    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
+    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다. 상태는 패드
+    // 이름만 바뀌어도 알리므로(51.7절 UG3a 3항) 장치가 실제로 바뀐 것만 넘긴다.
     auto subscribed = state->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
+        if (device_ == device) {
+            return;
+        }
+
         device_ = device;
         deviceChanged_.ExecuteIfBound(device);
     });
@@ -194,13 +203,20 @@ void ScreenInputRouter::Observe(ScreenInputDevice device) noexcept {
 }
 
 Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) noexcept {
-    if (actionKeys_ == nullptr || pressed.IsEmpty()) {
+    // 앞 단계의 처리기가 플레이어를 지웠으면 지운 플레이어의 화면 동작을 부르지 않는다.
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
+    // 처리기가 원천을 바꿔도 이 사건은 처음 원천으로 맞춘다(다음 사건부터 — SetActionKeys).
+    const ScreenActionKeys* source = actionKeys_;
+    if (source == nullptr || pressed.IsEmpty()) {
         return Result<bool>::Success(false);
     }
 
     for (const auto& mapping : mappings_) {
         keyScratch_.Clear();
-        if (auto keys = actionKeys_->KeysFor(mapping.action, keyScratch_); !keys) {
+        if (auto keys = source->KeysFor(mapping.action, keyScratch_); !keys) {
             return Result<bool>::Failure(keys.Error());
         }
 
@@ -213,8 +229,9 @@ Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) no
 
             if (!logged && keylessLogged_.TryPushBack(mapping.action)) {
                 Log::Debug(LogScreenInputRouter,
-                           "A screen action has no key in the current input bindings; it "
-                           "matches no press");
+                           "Screen action {High}:{Low} has no key in the current input "
+                           "bindings; it matches no press",
+                           mapping.action.high, mapping.action.low);
             }
 
             continue;
@@ -232,6 +249,11 @@ Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) no
         }
 
         auto result = screens_.DispatchAction(mapping.domain, mapping.action);
+        // 처리기가 이 라우터의 플레이어를 지웠으면 막은 것으로 끝난다.
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
         if (!result || result.Value()) {
             return result;
         }
@@ -285,7 +307,7 @@ void ScreenInputRouter::ObservePointerOrKey(const input::InputEvent& event) noex
 }
 
 void ScreenInputRouter::NoteHandled(const input::InputEvent& event) noexcept {
-    if (routing_) {
+    if (routing_ || abandoned_) {
         return;
     }
 
@@ -342,6 +364,10 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
     const auto root = screens_.ActiveRoot();
     if (routeUi && root) {
         auto routed = app_.RouteGamepadState(user, index, pad, root);
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
         if (!routed || routed.Value()) {
             return routed;
         }
@@ -355,7 +381,10 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
     // 맞춘다.
     auto mapped = DispatchGamepad(pressed);
     if (!mapped || mapped.Value()) {
-        app_.SyncGamepadState(user, index, pad);
+        if (!abandoned_) {
+            app_.SyncGamepadState(user, index, pad);
+        }
+
         return mapped;
     }
 
@@ -380,11 +409,20 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         return Result<bool>::Failure(ErrorCode::Busy);
     }
 
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     routing_ = true;
     ROCKS_ON_SCOPE_EXIT {
         routing_ = false;
     };
+    // 설정 적용의 focus 비우기가 focus 잃음 처리기를 부르고 그 처리기가 플레이어를 지울 수 있다.
     (void)ApplyInputConfig();
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     using input::InputEventType;
     const auto mode = screens_.InputConfig().mode;
     const bool allowUi = mode != ScreenInputMode::Game;
@@ -417,6 +455,10 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
     local.userId = screens_.UserId();
     if (routeUi) {
         auto handled = adapter_.RouteWithin(local, screens_.ActiveRoot());
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
         if (!handled || handled.Value()) {
             return handled;
         }
@@ -445,6 +487,10 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         if ((config.DirectionFromKey(event, chord) ||
              config.ActionFromKey(event) == NavigationAction::Accept) &&
             screens_.FocusDesiredTarget()) {
+            return Result<bool>::Success(true);
+        }
+
+        if (abandoned_) {
             return Result<bool>::Success(true);
         }
     }

@@ -234,15 +234,17 @@ void MenuBuilder::AddHeading(const Text& heading) noexcept {
     }
 }
 
-void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill) noexcept {
+void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill, MenuAction action) noexcept {
     FlushPending();
     if (!status_) {
         return;
     }
 
+    // 하위 메뉴 행은 누르면 열기만 한다(실행 delegate를 부르지 않는다 — 문서 계약).
+    action.execute = {};
     // 하위 메뉴는 열 때마다 채운다(UE FNewMenuDelegate). 하위 메뉴의 owner는 그 항목이다 — 항목이
     // 만들어진 뒤 factory를 바꿔 단다.
-    status_ = AddRow(label, {}, {}, MenuAnchor::MenuFactory::CreateLambda([]() noexcept {
+    status_ = AddRow(label, Move(action), {}, MenuAnchor::MenuFactory::CreateLambda([]() noexcept {
                          return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
                      }));
     if (!status_) {

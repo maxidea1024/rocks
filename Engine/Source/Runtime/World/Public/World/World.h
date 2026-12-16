@@ -1470,6 +1470,12 @@ public:
         return settingsValues_;
     }
 
+    // KillZ·월드 경계 판정을 하는지다(UE AreWorldBoundsChecksEnabled — Docs/Design/WorldSettings
+    // 3.4.4절): 맡은 값 enableWorldBoundsChecks이고 이 World 범위의 CVar
+    // world.bounds.disable_checks가 거짓이다(설정 문맥 없는 World는 CVar 기본 거짓). 예:
+    //   if (world.AreWorldBoundsChecksEnabled() && z < world.SettingsValues().killZ) { ... }
+    bool AreWorldBoundsChecksEnabled() const noexcept;
+
     // 유효 WorldSettings 값을 지금 다시 읽는다(같은 프레임 안에 반영해야 하는 도구·시험 — 보통은
     // 다음 Tick 시작이 읽는다). 비유한 값은 기본, 음수 시간 값은 0으로 쓰고 Warning을 한 번
     // 낸다(같은 필드가 같은 비정상 값인 동안). 중력이 바뀌었으면 물리 장면에 넘긴다. 예:
@@ -2079,6 +2085,20 @@ public:
     const GameClock& Clock() const noexcept {
         return clock_;
     }
+
+    // 게임 시간 배율을 정한다(UE AWorldSettings::SetTimeDilation — Docs/Design/WorldSettings
+    // 3.4.5절). 유효 WorldSettings의 [minGlobalTimeDilation, maxGlobalTimeDilation]로 자르고(UE 5.8
+    // FMath::Clamp = Max(Min(x, max), min) — min > max면 늘 min) GameClock::MaxTimeScale 이하로
+    // 자른 값을 다음 프레임부터 쓴다. 범위는 World가 맡은 값이다(UE는 부를 때 읽는다): 이번
+    // 프레임에 쓴 범위는 다시 읽은 뒤(다음 Tick 시작 또는 RefreshWorldSettingsValues)부터 쓴다.
+    // 게임 코드는 이 함수를 쓰고, Clock().SetTimeScale은 범위를 보지 않는 낮은 층이다(엔진·시험).
+    // 유효 설정이 나중에 바뀌어도 지금 배율을 다시 자르지 않는다.
+    //
+    // 사용 예:
+    //   auto applied = world.SetTimeDilation(0.25);   // 슬로 모션 — 실제 적용 배율을 돌려준다
+    //
+    // 오류: dilation이 NaN이면 InvalidArgument이고 배율은 그대로다.
+    Result<double> SetTimeDilation(double dilation) noexcept;
 
     // World 게임 pause다. 게임 코드·스크립트가 쓴다. pause 중에는 tickWhenPaused 등록만 unscaled
     // delta로 실행한다. 디버그 단일 스텝 프레임(Clock().RequestSingleStep())은 예외로 pause가 아닌
@@ -2887,6 +2907,8 @@ private:
     double CheckSettingValue(usize field, double value, bool invalid, double replacement) noexcept;
     // 맡은 값을 기본으로 되돌리고 Warning 기억을 지운다(Shutdown·초기화 실패 뒤).
     void ResetSettingsValues() noexcept;
+    // 맡은 프레임 시간 범위를 게임 시계에 넣는다(3.4.5절 — 다시 읽기·전체 정리 뒤).
+    void ApplyFrameTimeRange() noexcept;
     // 유효 WorldSettings가 마지막으로 알린 것과 다르면 listener를 hook 범위 안에서 부른다(정리
     // 중이면 기록만, 알리는 중이면 바깥 알림이 끝난 뒤 다시 본다).
     void NotifyWorldSettingsIfChanged() noexcept;

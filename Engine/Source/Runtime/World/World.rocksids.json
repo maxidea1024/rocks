@@ -4049,6 +4049,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkyLightComponent::cloudAmbientOcclusionApertureScale_",
+      "id": "2fcbc4b45b314c3eb942920e55ffb087",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkyLightComponent::cloudAmbientOcclusionExtent_",
+      "id": "3ac85a89123c4750af73fd243502d514",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkyLightComponent::cloudAmbientOcclusionMapResolutionScale_",
+      "id": "662b498048964b71afc5eafddd142d00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkyLightComponent::cloudAmbientOcclusionStrength_",
+      "id": "e7e812b0c8a04401a88861e5c51442c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkyLightComponent::cloudAmbientOcclusion_",
+      "id": "eddba26c6b58453ca5f1985501aa6805",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkyLightComponent::cubemapResolution_",
       "id": "58fb54b0539347c48a826acc3ab3f832",
       "aliases": [],
@@ -4618,6 +4653,13 @@
       "kind": "field",
       "name": "rocks::WorldSettings::overrideWorldGravity",
       "id": "6f5a1d4951c64cc0bf32f030e5696c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::CheckStillInWorld",
+      "id": "e72f9494f6f8471d8a10718da37b2901",
       "aliases": [],
       "retired": false
     },

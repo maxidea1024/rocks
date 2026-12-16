@@ -16,7 +16,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr StringView ToolBarAddContentEntry = "AddContent";
 constexpr TextLiteral ToolBarAddText = Loc("Shell.ToolBar.Add", "Add");
 constexpr TextLiteral ToolBarAddToolTip =
     Loc("Shell.ToolBar.AddToolTip", "Quickly add to the project.");
@@ -66,7 +65,7 @@ Result<void> ShellToolBar::RegisterAddEntries() noexcept {
         added = registry_.AddEntry(
             owner_, ShellMainToolBarName, ShellToolBarContentSection,
             {.kind = MenuEntryKind::SubMenu,
-             .name = ToolBarAddContentEntry,
+             .name = ShellToolBarAddContentEntry,
              .label = ToolBarAddText,
              .action = {.icon = ShellAddContentIcon, .toolTip = ToolBarAddToolTip},
              .subMenu = ShellAddQuickMenuName});

@@ -36,8 +36,13 @@ public:
     Result<void> RemoveMapping(Guid domain, Guid action) noexcept;
     Span<const ScreenActionMapping> Mappings() const noexcept;
     // 화면 동작의 키 원천이다(null이면 동작에 맞추지 않는다). keys는 라우터보다 오래 살거나 떼기
-    // 전까지 살아야 한다. 라우팅 중에 바꾸면 다음 사건부터다.
+    // 전까지 살아야 한다. 라우팅 중에 바꾸면 다음 사건부터이고, 옛 원천은 그 사건이 끝날 때까지
+    // 살아야 한다.
     void SetActionKeys(const ScreenActionKeys* keys) noexcept;
+    // 이 라우터를 버린다(라우팅 중 그 플레이어가 지워짐 — Docs/Design/UiToolkit 51.6절 개정 24).
+    // 도는 라우팅은 처리기를 부른 다음 단계에서 막은 것(참)으로 바로 끝나고(뒤로·focus 복구
+    // 없음), 뒤의 Route·RouteUnhandled는 아무것도 하지 않고 참이다. 되돌릴 수 없다.
+    void Abandon() noexcept;
     // 사건 하나를 화면에 보낸다(단독 입구 — UiDemo·시험). 활성 화면 범위 안 UI 라우팅, 처리하지
     // 않은 누름(키·마우스 단추·패드 새 누름)의 화면 동작 맞춤, focus 없는 navigation 복구, 뒤로
     // 순서다(UE Slate가 처리하지 않은 키만 viewport InputKey로 와서 라우터가 본다). 참이면
@@ -114,6 +119,7 @@ private:
     // 마지막으로 호스트에 적용한 설정이다(없으면 아직 적용 전).
     Optional<ScreenInputConfig> appliedConfig_;
     bool routing_ = false;
+    bool abandoned_ = false;
 };
 
 } // namespace rocks::ui

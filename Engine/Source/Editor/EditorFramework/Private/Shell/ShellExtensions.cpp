@@ -226,10 +226,80 @@ void ShellExtensions::RemoveDrawer(Entry& entry) noexcept {
 void ShellExtensions::Attach(PanelRegistry& panels, PanelDrawerHost* drawers) noexcept {
     panels_ = &panels;
     drawers_ = drawers;
+    // 등록 순서가 아니라 배치 기준 순서로 올린다(22장 22.4절 4): relativeTo가 아직 올리지 않은 다른
+    // 확장이면 그 뒤다(모듈 시작 순서가 바뀌어도 같은 배치 — UE 선언형 FLayout). 실패 원인은
+    // Publish가 Error로 남겼다 — 그 확장만 빠진다.
     for (const UniquePtr<Entry>& entry : entries_) {
-        // 실패 원인은 Publish가 Error로 남겼다 — 그 확장만 빠진다.
-        (void)Publish(*entry);
+        entry->attachPending = true;
     }
+
+    for (;;) {
+        bool progressed = false;
+        for (const UniquePtr<Entry>& entry : entries_) {
+            if (entry->attachPending && !WaitsForPendingTarget(*entry)) {
+                entry->attachPending = false;
+                progressed = true;
+                (void)Publish(*entry);
+            }
+        }
+
+        if (progressed) {
+            continue;
+        }
+
+        // 남은 것은 모두 기준을 기다린다 — 순환이 있다. 순환에 든 것 중 등록이 가장 앞선 하나만
+        // 올려 끊고 다시 돈다(순환 밖 확장은 제 기준 뒤에 오른다). 자리가 없으면 Publish가
+        // Warning이다.
+        Entry* first = nullptr;
+        for (const UniquePtr<Entry>& entry : entries_) {
+            if (entry->attachPending && InPendingPlacementCycle(*entry)) {
+                first = entry.Get();
+                break;
+            }
+        }
+
+        // 진행이 없으면 남은 것은 모두 남은 것을 기다리므로 순환이 늘 있다. 없으면 남은 것이 없다.
+        if (first == nullptr) {
+            break;
+        }
+
+        first->attachPending = false;
+        (void)Publish(*first);
+    }
+}
+
+bool ShellExtensions::WaitsForPendingTarget(const Entry& entry) const noexcept {
+    return PendingTargetOf(entry) != nullptr;
+}
+
+const ShellExtensions::Entry* ShellExtensions::PendingTargetOf(const Entry& entry) const noexcept {
+    const PanelPlacement& placement = entry.extension.placement;
+    if (placement.edge || placement.relativeTo.IsEmpty()) {
+        return nullptr;
+    }
+
+    for (const UniquePtr<Entry>& other : entries_) {
+        if (other.Get() != &entry && other->attachPending &&
+            other->extension.panel.id == placement.relativeTo) {
+            return other.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+bool ShellExtensions::InPendingPlacementCycle(const Entry& entry) const noexcept {
+    // 기다리는 기준을 따라간다(확장 수만큼 가면 순환이 있어도 끝난다).
+    const Entry* step = PendingTargetOf(entry);
+    for (usize walked = 0; step != nullptr && walked < entries_.Size(); ++walked) {
+        if (step == &entry) {
+            return true;
+        }
+
+        step = PendingTargetOf(*step);
+    }
+
+    return false;
 }
 
 void ShellExtensions::Detach() noexcept {

@@ -4,12 +4,15 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <Cloth/ClothMath.h>
+#include <Cloth/ClothUeAlgo.h>
 #include "../Private/Clothing/ClothTriangleGrid.h"
 
 // 천 매핑 삼각형 격자 시험이다(Docs/Design/ClothSimulation 8.12절 — CX2c). 격자의 최근접 삼각형과
 // 상자 겹침 후보가 전수(CX2a의 탐색을 옮긴 시험 쪽 사본)와 같은지를 결정적 무작위 메시로 본다:
 // 삼각형 1·7·150·3000개, 평면·입체, 퇴화·아주 작은 삼각형, 큰 좌표(1e5 cm), 격자 밖 가까운·먼 점,
 // 같은 거리가 많은 격자 정점 위 점, 다른 고리에 걸친 0 아닌 동률, 칸 항목 예산을 넘는 큰 삼각형.
+// 영향 다섯 전수 갈래의 먼 삼각형 건너뛰기(CX2c2)는 건너뛴 삼각형의 거리 ≥ bound와 전수 heap
+// 배치가 같은지를 본다.
 using namespace rocks;
 namespace cloth_cook_mapping_grid_tests_file {
 
@@ -219,6 +222,112 @@ bool GridTestMatches(GridTestMesh& mesh, GridTestRandom& random, Allocator& allo
     return same;
 }
 
+// 영향 다섯 heap 칸 수와 칸 하나다(매핑의 ClothMappingNearTriangle과 같은 꼴).
+constexpr usize GridTestHeapSlots = 5;
+
+struct GridTestHeapEntry {
+    usize triangle = 0;
+    float distance = 0.0f;
+};
+
+// 매핑과 같은 float 거리다(double 최근접점 거리를 float로).
+float GridTestDistance(const GridTestMesh& mesh, const Vec3d& point, usize triangle) noexcept {
+    const Vec3d a = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3]]);
+    const Vec3d b = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3 + 1]]);
+    const Vec3d c = cloth_math::ToDouble(mesh.positions[mesh.indices[triangle * 3 + 2]]);
+    const Vec3d onTriangle = cloth_math::ClosestPointOnTriangleToPoint(point, a, b, c);
+    return static_cast<float>(cloth_math::Size(cloth_math::Sub(onTriangle, point)));
+}
+
+// UE GetNBestTrianglesBaseIndices<5>의 전수 갈래다(앞 다섯으로 채워 Heapify, 그 뒤 root보다
+// 엄격히 작으면 root를 바꾸고 Heapify). grid가 있으면 NextPossiblyCloser로 건너뛰고, 건너뛴
+// 삼각형이 모두 그때 bound 이상인지 본다(아니면 skipOk 거짓).
+void GridTestHeap(const GridTestMesh& mesh, const Vec3d& point, const ClothTriangleGrid* grid,
+                  GridTestHeapEntry (&heap)[GridTestHeapSlots], bool& skipOk,
+                  usize& skippedCount) noexcept {
+    const auto farther = [](const GridTestHeapEntry& left,
+                            const GridTestHeapEntry& right) noexcept {
+        return left.distance > right.distance;
+    };
+    const usize count = mesh.indices.Size() / 3;
+    usize position = 0;
+    for (; position < GridTestHeapSlots; ++position) {
+        heap[position].triangle = position;
+        heap[position].distance = GridTestDistance(mesh, point, position);
+    }
+
+    cloth_ue_algo::Heapify(heap, GridTestHeapSlots, farther);
+    for (; position < count; ++position) {
+        if (grid != nullptr) {
+            const float bound = heap[0].distance;
+            const usize next = grid->NextPossiblyCloser(point, position, bound);
+            for (usize skipped = position; skipped < next && skipped < count; ++skipped) {
+                skipOk = skipOk && GridTestDistance(mesh, point, skipped) >= bound;
+                ++skippedCount;
+            }
+
+            position = next;
+            if (position >= count) {
+                break;
+            }
+        }
+
+        const float distance = GridTestDistance(mesh, point, position);
+        if (distance < heap[0].distance) {
+            heap[0].triangle = position;
+            heap[0].distance = distance;
+            cloth_ue_algo::Heapify(heap, GridTestHeapSlots, farther);
+        }
+    }
+}
+
+// 메시 하나의 질의 점마다 건너뛰기 heap = 전수 heap(칸마다 번호·거리)이고 건너뛴 삼각형이 모두
+// bound 이상인지다. 건너뛴 삼각형이 하나라도 있었는지를 skippedAny에 쓴다.
+bool GridTestSkipMatches(const GridTestMesh& mesh, GridTestRandom& random, Allocator& allocator,
+                         bool& skippedAny, double offset = 0.0) noexcept {
+    ClothTriangleGrid grid(allocator);
+    if (!grid.Build(mesh.positions.View(), mesh.indices.View())) {
+        return false;
+    }
+
+    Array<Vec3d> points(allocator);
+    GridTestPoints(mesh, random, offset, points);
+    bool same = true;
+    for (const Vec3d& point : points) {
+        GridTestHeapEntry expected[GridTestHeapSlots];
+        GridTestHeapEntry actual[GridTestHeapSlots];
+        bool skipOk = true;
+        usize skippedCount = 0;
+        GridTestHeap(mesh, point, nullptr, expected, skipOk, skippedCount);
+        GridTestHeap(mesh, point, &grid, actual, skipOk, skippedCount);
+        bool equal = skipOk;
+        for (usize slot = 0; slot < GridTestHeapSlots; ++slot) {
+            equal = equal && expected[slot].triangle == actual[slot].triangle &&
+                    expected[slot].distance == actual[slot].distance;
+        }
+
+        CHECK(equal);
+        same = same && equal;
+        skippedAny = skippedAny || skippedCount > 0;
+    }
+
+    return same;
+}
+
+// 메시의 삼각형 차례를 결정적으로 섞는다(번호 순서가 공간과 상관없는 메시).
+void GridTestShuffleTriangles(GridTestMesh& mesh, GridTestRandom& random) noexcept {
+    const usize count = mesh.indices.Size() / 3;
+    for (usize triangle = count; triangle > 1; --triangle) {
+        const usize other =
+            static_cast<usize>(random.Next(0.0f, 1.0f) * static_cast<float>(triangle)) % triangle;
+        for (usize corner = 0; corner < 3; ++corner) {
+            const uint32 kept = mesh.indices[(triangle - 1) * 3 + corner];
+            mesh.indices[(triangle - 1) * 3 + corner] = mesh.indices[other * 3 + corner];
+            mesh.indices[other * 3 + corner] = kept;
+        }
+    }
+}
+
 } // namespace
 
 // 삼각형 1·7·150·3000개의 입체·평면 무작위 메시(퇴화·아주 작은 삼각형 포함)에서 격자 = 전수.
@@ -357,6 +466,110 @@ TEST(ClothCookMappingGrid_EmptyMesh) {
     Array<int32> out(allocator);
     REQUIRE(grid.GatherOverlaps(Vec3d(-1.0, -1.0, -1.0), Vec3d(1.0, 1.0, 1.0), out));
     CHECK(out.IsEmpty());
+}
+
+// 먼 삼각형 건너뛰기(CX2c2): 무작위 메시(퇴화·아주 작은 삼각형 포함 — 늘 보는 목록), 평면·입체,
+// 큰 좌표, 번호 순 평면 격자와 차례를 섞은 격자에서 건너뛴 삼각형은 모두 bound 이상이고 heap
+// 배치가 전수와 같다. 메시마다 실제로 건너뛴 삼각형이 있다.
+TEST(ClothCookMappingGrid_SkipFarTrianglesKeepsHeap) {
+    SystemAllocator allocator;
+    GridTestRandom random;
+    const uint32 counts[] = {150, 3000};
+    for (const uint32 count : counts) {
+        for (const bool planar : {false, true}) {
+            GridTestMesh mesh(allocator);
+            GridTestSoup(mesh, random, count, planar, 0.0f);
+            bool skipped = false;
+            CHECK(GridTestSkipMatches(mesh, random, allocator, skipped));
+            CHECK(skipped);
+        }
+    }
+
+    GridTestMesh large(allocator);
+    GridTestSoup(large, random, 600, false, GridTestLargeOffset);
+    bool largeSkipped = false;
+    CHECK(GridTestSkipMatches(large, random, allocator, largeSkipped, GridTestLargeOffset));
+    CHECK(largeSkipped);
+
+    GridTestMesh sheet(allocator);
+    GridTestSheet(sheet, 40, 2.5f);
+    bool sheetSkipped = false;
+    CHECK(GridTestSkipMatches(sheet, random, allocator, sheetSkipped));
+    CHECK(sheetSkipped);
+
+    GridTestShuffleTriangles(sheet, random);
+    bool shuffledSkipped = false;
+    CHECK(GridTestSkipMatches(sheet, random, allocator, shuffledSkipped));
+    CHECK(shuffledSkipped);
+}
+
+// 묶음 건너뛰기(64개): 묶음 0은 먼 삼각형(그 가운데 40번은 일직선 — 늘 보는 목록), 묶음 1은 점
+// 가까이, 마지막 부분 묶음(128·129번)은 멀다. 늘 보는 삼각형이 든 묶음은 통째로 넘지 않고, 그
+// 삼각형을 보통으로 바꾸면 묶음 0을 넘는다. 묶음 중간에서 시작해도 맞고, 끝 묶음이 멀면 삼각형
+// 수다. 원천보다 아주 먼 점은 건너뛰지 않는다.
+TEST(ClothCookMappingGrid_SkipBlocks) {
+    constexpr usize blockSize = ClothTriangleGrid::TrianglesPerBlock;
+    constexpr usize collinear = 40;
+    constexpr usize triangleCount = blockSize * 2 + 2;
+    SystemAllocator allocator;
+    for (const bool withCollinear : {true, false}) {
+        GridTestMesh mesh(allocator);
+        for (usize triangle = 0; triangle < triangleCount; ++triangle) {
+            const bool near = triangle >= blockSize && triangle < blockSize * 2;
+            const float x = near ? static_cast<float>(triangle - blockSize)
+                                 : 1000.0f + static_cast<float>(triangle);
+            const uint32 first = static_cast<uint32>(mesh.positions.Size());
+            (void)mesh.positions.TryPushBack(Vec3(x, 0.0f, 0.0f));
+            (void)mesh.positions.TryPushBack(Vec3(x + 1.0f, 0.0f, 0.0f));
+            const bool line = withCollinear && triangle == collinear;
+            (void)mesh.positions.TryPushBack(line ? Vec3(x + 2.0f, 0.0f, 0.0f)
+                                                  : Vec3(x, 1.0f, 0.0f));
+            for (uint32 corner = 0; corner < 3; ++corner) {
+                (void)mesh.indices.TryPushBack(first + corner);
+            }
+        }
+
+        ClothTriangleGrid grid(allocator);
+        REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+        // 점은 가까운 묶음 위 1 cm(거리 1)다. bound 2면 가까운 삼각형은 본다.
+        const Vec3d point(0.25, 0.25, 1.0);
+        CHECK(grid.NextPossiblyCloser(point, 0, 2.0f) == (withCollinear ? collinear : blockSize));
+        CHECK(grid.NextPossiblyCloser(point, collinear + 1, 2.0f) == blockSize);
+        CHECK(grid.NextPossiblyCloser(point, 10, 2.0f) == (withCollinear ? collinear : blockSize));
+        CHECK(grid.NextPossiblyCloser(point, blockSize * 2, 2.0f) == triangleCount);
+        // 가까운 삼각형도 bound 0.5 이상이라 모두 건너뛴다(늘 보는 삼각형만 남는다).
+        CHECK(grid.NextPossiblyCloser(point, 0, 0.5f) ==
+              (withCollinear ? collinear : triangleCount));
+        // 원천 좌표 크기(약 1e3)의 1e6배보다 먼 점은 건너뛰지 않는다.
+        CHECK(grid.NextPossiblyCloser(Vec3d(1.0e10, 0.0, 0.0), 3, 1.0f) == 3);
+    }
+}
+
+// bound가 0 이하면 더 작은 거리가 없어 끝(삼각형 수)이다. 늘 보는(법선 0) 삼각형은 멀어도
+// 건너뛰지 않는다.
+TEST(ClothCookMappingGrid_SkipBoundaries) {
+    SystemAllocator allocator;
+    GridTestMesh mesh(allocator);
+    const Vec3 corners[] = {
+        Vec3(0.0f, 0.0f, 0.0f),       Vec3(1.0f, 0.0f, 0.0f),       Vec3(0.0f, 1.0f, 0.0f),
+        Vec3(1000.0f, 0.0f, 0.0f),    Vec3(1001.0f, 0.0f, 0.0f),    Vec3(1002.0f, 0.0f, 0.0f),
+        Vec3(500.0f, 500.0f, 500.0f), Vec3(501.0f, 500.0f, 500.0f), Vec3(500.0f, 501.0f, 500.0f)};
+    for (usize index = 0; index < 9; ++index) {
+        (void)mesh.positions.TryPushBack(corners[index]);
+        (void)mesh.indices.TryPushBack(static_cast<uint32>(index));
+    }
+
+    ClothTriangleGrid grid(allocator);
+    REQUIRE(grid.Build(mesh.positions.View(), mesh.indices.View()));
+    const Vec3d point(0.25, 0.25, 1.0);
+    CHECK(grid.NextPossiblyCloser(point, 0, 0.0f) == 3);
+    // 0번은 거리 1이라 bound 0.5에서 건너뛰고(bound 1은 여유 안이라 본다), 1번(법선 0 — 거리 0)은
+    // 멀어도 본다.
+    CHECK(grid.NextPossiblyCloser(point, 0, 1.0f) == 0);
+    CHECK(grid.NextPossiblyCloser(point, 0, 0.5f) == 1);
+    // 2번은 거리 약 865라 bound 2에서 건너뛴다.
+    CHECK(grid.NextPossiblyCloser(point, 2, 2.0f) == 3);
+    CHECK(grid.NextPossiblyCloser(point, 2, 1000.0f) == 2);
 }
 
 } // namespace cloth_cook_mapping_grid_tests_file

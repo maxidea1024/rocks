@@ -1,6 +1,7 @@
 #include <UiWorld/GameViewportUiSubsystem.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <EngineAssets/EngineAssetsSubsystem.h>
 
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
@@ -141,6 +142,20 @@ void GameViewportUiSubsystem::Detach() noexcept {
 
 GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
     return viewport_;
+}
+
+void GameViewportUiSubsystem::SetInputAssets(AssetManager* assets) noexcept {
+    inputAssets_ = assets;
+}
+
+AssetManager* GameViewportUiSubsystem::InputAssets() const noexcept {
+    if (inputAssets_ != nullptr) {
+        return inputAssets_;
+    }
+
+    EngineAssetsSubsystem* engineAssets =
+        engine_ != nullptr ? engine_->GetSubsystem<EngineAssetsSubsystem>() : nullptr;
+    return engineAssets != nullptr ? &engineAssets->Manager() : nullptr;
 }
 
 uint64 GameViewportUiSubsystem::AttachGeneration() const noexcept {

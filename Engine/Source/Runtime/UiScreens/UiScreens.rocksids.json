@@ -38,6 +38,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::Screen::inputMappingPriority_",
+      "id": "6ca5857b7fec45adac918678d31087ee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Screen::inputMapping_",
+      "id": "9a82ef2b89d84336a1b286cbe37627bd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::Screen::modal_",
       "id": "2d0983af32f04155b668178eb1b2f407",
       "aliases": [],

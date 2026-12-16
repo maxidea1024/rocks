@@ -101,6 +101,7 @@ internal static partial class ModuleMetaTests
         RegisterSparksBinding(suite, options, environment);
         RegisterFunctions(suite, options, environment);
         RegisterInterfaces(suite, options, environment);
+        RegisterScriptOverrides(suite, options, environment);
         RegisterEvents(suite, options, environment);
         RegisterNotify(suite, options, environment);
         RegisterEditorOverrides(suite, options, environment);

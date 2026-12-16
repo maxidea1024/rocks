@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/RenderLightTable.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <TestSupport/Test.h>
@@ -50,6 +51,43 @@ Vec3d ShadowClip(const Mat4d& matrix, const Vec3d& position) noexcept {
 
 double ShadowConstantExtinction(const Vec3d&, const void* context) noexcept {
     return *static_cast<const double*>(context);
+}
+
+// 구름 sky AO 시험 값이다(44.5e절 VC5): 지구 크기 행성, 층 5–15 km, 기본 snap 20 km면 R = 15 + 20
+// = 35 km, far 70 km다.
+constexpr double SkyAoPlanetKm = 6360.0;
+constexpr double SkyAoBottomKm = 5.0;
+constexpr double SkyAoTopKm = 15.0;
+constexpr double SkyAoDepthRangeKm = 35.0;
+
+render::RenderSkyLightDesc SkyAoLight() noexcept {
+    render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.cloudAmbientOcclusion = true;
+    return sky;
+}
+
+// 층 안(행성 중심 거리로 본 고도가 [바닥, 꼭대기])만 sigma인 매질이다.
+struct SkyAoMedium {
+    render::VolumetricCloudLayer layer;
+    double sigma = 0.0;
+};
+
+double SkyAoLayerExtinction(const Vec3d& worldCm, const void* context) noexcept {
+    const SkyAoMedium& medium = *static_cast<const SkyAoMedium*>(context);
+    const double radiusKm = (worldCm / ShadowTestKm - medium.layer.centerKm).Length();
+    return radiusKm >= medium.layer.bottomRadiusKm && radiusKm <= medium.layer.topRadiusKm
+               ? medium.sigma
+               : 0.0;
+}
+
+render::VolumetricCloudShadowTexel SkyAoTexel(double depth, double extinction,
+                                              double opticalDepth) noexcept {
+    render::VolumetricCloudShadowTexel texel;
+    texel.frontDepthKm = depth;
+    texel.meanExtinction = extinction;
+    texel.maxOpticalDepth = opticalDepth;
+    return texel;
 }
 
 } // namespace volumetric_cloud_shadow_tests_file
@@ -339,6 +377,56 @@ TEST(Renderer_VolumetricCloudShadowSample) {
                                               map.farDepthKm, map.anchorCm, &depth) == 1.0);
 }
 
+// 하드웨어 정밀도 범위(44.5d절 VC4b5 — 행렬은 단위라 clip이 곧 위치, far 600 km): fp16로 정확한
+// 균일 맵은 두 끝이 정확한 값과 같다. 앞 깊이 290·600 km 두 texel 사이 fx 0.001(앞 290.31 km,
+// 표본 깊이 290.5 km)에서는 Lower가 −1/256 texel 흔들기의 앞 290 km 값(OD 2⁻⁹ × 500), Upper가
+// +1/256 흔들기 앞 291.52 km를 fp16 위 이웃 291.75로 올린 값(표본보다 광원 쪽 — 그림자 없음)이고
+// 정확한 값은 그 사이다. 맵 크기가 틀리면 두 끝 모두 1이다.
+TEST(Renderer_VolumetricCloudShadowSampleBound) {
+    constexpr double FarKm = 600.0;
+    constexpr double SampleDepthKm = 290.5;
+    constexpr double Extinction = 1.0 / 512.0;
+    const Mat4d identity = Mat4d::Identity();
+    render::VolumetricCloudShadowTexel texels[2];
+    for (render::VolumetricCloudShadowTexel& texel : texels) {
+        texel.frontDepthKm = 290.0;
+        texel.meanExtinction = Extinction;
+        texel.maxOpticalDepth = 100.0;
+    }
+
+    const Span<const render::VolumetricCloudShadowTexel> view(texels);
+    const IntVec2 size(2, 1);
+    const double z = 1.0 - SampleDepthKm / FarKm;
+    const Vec3d uniformPosition(0.0, 0.0, z);
+    const double uniform =
+        render::SampleVolumetricCloudShadow(view, size, identity, FarKm, uniformPosition, nullptr);
+    CHECK(ShadowNear(uniform, platform::PlatformMath::Exp(-Extinction * 500.0), 1e-12));
+    CHECK(render::SampleVolumetricCloudShadowBound(view, size, identity, FarKm, uniformPosition,
+                                                   render::VolumetricCloudShadowBound::Lower) ==
+          uniform);
+    CHECK(render::SampleVolumetricCloudShadowBound(view, size, identity, FarKm, uniformPosition,
+                                                   render::VolumetricCloudShadowBound::Upper) ==
+          uniform);
+
+    // texel 좌표 x = (u × 2 − 0.5) = 0.001 → u 0.2505 → clip x −0.499다.
+    texels[1].frontDepthKm = 600.0;
+    const Vec3d edgePosition(-0.499, 0.0, z);
+    const double exact =
+        render::SampleVolumetricCloudShadow(view, size, identity, FarKm, edgePosition, nullptr);
+    const double lower = render::SampleVolumetricCloudShadowBound(
+        view, size, identity, FarKm, edgePosition, render::VolumetricCloudShadowBound::Lower);
+    const double upper = render::SampleVolumetricCloudShadowBound(
+        view, size, identity, FarKm, edgePosition, render::VolumetricCloudShadowBound::Upper);
+    CHECK(ShadowNear(exact, platform::PlatformMath::Exp(-Extinction * 190.0), 1e-9));
+    CHECK(ShadowNear(lower, platform::PlatformMath::Exp(-Extinction * 500.0), 1e-12));
+    CHECK(upper == 1.0);
+    CHECK(lower < exact && exact < upper);
+
+    CHECK(
+        render::SampleVolumetricCloudShadowBound(view, IntVec2(3, 1), identity, FarKm, edgePosition,
+                                                 render::VolumetricCloudShadowBound::Lower) == 1.0);
+}
+
 // 맵을 읽는 쪽 상수(44.5d절 VC4b): 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이고, 있으면 그 view
 // 카메라 기준 translated → 광원 clip 행렬(기준점 → clip (0, 0)·z 0.5)과 (far km, 표면 강도, 대기
 // 강도, 1)이다. 표면 광원 칸(VC4b3)은 맵이 있는 광원 0의 directional 번호, 맵 없는 광원 1은 −1,
@@ -489,6 +577,274 @@ TEST(Renderer_CloudShadowSamplingVertexLight) {
     vertex.cloudShadowOnForwardLitTranslucent = false;
     vertex.cloudShadowOnSingleLayerWater = true;
     CHECK(render::CloudShadowVertexPasses(vertex) == render::CloudShadowVertexWater);
+}
+
+// 구름 sky AO 조건(UE ShouldRenderCloudSkyAO)과 해상도(512 × 배율 버림, 최대 자름)다(44.5e절 VC5).
+TEST(Renderer_VolumetricCloudSkyAoWantedAndResolution) {
+    render::VolumetricCloudSettings settings;
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    CHECK(render::VolumetricCloudSkyAoWanted(sky, settings));
+    settings.skyAo = false;
+    CHECK(!render::VolumetricCloudSkyAoWanted(sky, settings));
+    settings.skyAo = true;
+    sky.cloudAmbientOcclusion = false;
+    CHECK(!render::VolumetricCloudSkyAoWanted(sky, settings));
+    sky.cloudAmbientOcclusion = true;
+    sky.present = false;
+    CHECK(!render::VolumetricCloudSkyAoWanted(sky, settings));
+    // 세기 0도 맵을 만든다(UE와 같다 — 값이 0).
+    sky.present = true;
+    sky.cloudAmbientOcclusionStrength = 0.0f;
+    CHECK(render::VolumetricCloudSkyAoWanted(sky, settings));
+
+    CHECK(render::VolumetricCloudSkyAoResolution(sky, settings) == 512);
+    sky.cloudAmbientOcclusionMapResolutionScale = 1.3f;
+    CHECK(render::VolumetricCloudSkyAoResolution(sky, settings) == 665);
+    sky.cloudAmbientOcclusionMapResolutionScale = 0.25f;
+    CHECK(render::VolumetricCloudSkyAoResolution(sky, settings) == 128);
+    sky.cloudAmbientOcclusionMapResolutionScale = 8.0f;
+    CHECK(render::VolumetricCloudSkyAoResolution(sky, settings) == 2048);
+    settings.skyAoMaxResolution = 300;
+    CHECK(render::VolumetricCloudSkyAoResolution(sky, settings) == 300);
+}
+
+// 카메라 바로 아래 기준점의 손 계산 값이다: 기준점은 snap된 원점, d = −Z(|d·Z| > 0.99라 up X — view
+// X = X × (−Z) = +Y world, Y = (−Z) × (+Y) = +X world), 광원 위치 z = R(35 km), far 2R, 기준점 clip
+// (0, 0, 0.5)·광원 위치 z 1·기준점 아래 R은 z 0, 기준점에서 extent만큼 +Y는 clip x 0.5, +X는 clip y
+// 0.5(한 변 4 × extent)다.
+TEST(Renderer_VolumetricCloudSkyAoMapZenith) {
+    const render::VolumetricCloudLayer layer =
+        ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    sky.cloudAmbientOcclusionStrength = 0.7f;
+    const render::VolumetricCloudSettings settings;
+    const render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudSkyAoMapOf(layer, sky, settings, Vec3d(12345.0, -6789.0, 5000.0));
+    CHECK(map.resolution == 512 && map.tracingResolution == 512 && map.tracingScale == 1);
+    CHECK(map.tracingOffset.x == 0 && map.tracingOffset.y == 0);
+    CHECK(map.anchorCm.x == 0.0 && map.anchorCm.y == 0.0 && map.anchorCm.z == 0.0);
+    CHECK(ShadowNear(map.traceDirection.z, -1.0, 1e-12));
+    CHECK(ShadowNear(map.traceDirection.x, 0.0, 1e-12) &&
+          ShadowNear(map.traceDirection.y, 0.0, 1e-12));
+    CHECK(ShadowNear(map.lightPositionCm.z, SkyAoDepthRangeKm * ShadowTestKm, 1e-6));
+    CHECK(ShadowNear(map.farDepthKm, 2.0 * SkyAoDepthRangeKm, 1e-9));
+    CHECK(ShadowNear(map.strength, 0.7, 1e-7) && map.depthBias == 0.0);
+    CHECK(map.sampleCount == 10.0);
+
+    const double extentCm = 150.0 * ShadowTestKm;
+    const Vec3d anchor = ShadowClip(map.worldToLightClip, Vec3d());
+    CHECK(ShadowNear(anchor.x, 0.0, 1e-9) && ShadowNear(anchor.y, 0.0, 1e-9));
+    CHECK(ShadowNear(anchor.z, 0.5, 1e-9));
+    CHECK(ShadowNear(ShadowClip(map.worldToLightClip, map.lightPositionCm).z, 1.0, 1e-9));
+    CHECK(ShadowNear(
+        ShadowClip(map.worldToLightClip, Vec3d(0.0, 0.0, -SkyAoDepthRangeKm * ShadowTestKm)).z, 0.0,
+        1e-9));
+    const Vec3d east = ShadowClip(map.worldToLightClip, Vec3d(0.0, extentCm, 0.0));
+    CHECK(ShadowNear(east.x, 0.5, 1e-9) && ShadowNear(east.y, 0.0, 1e-9));
+    const Vec3d north = ShadowClip(map.worldToLightClip, Vec3d(extentCm, 0.0, 0.0));
+    CHECK(ShadowNear(north.x, 0.0, 1e-9) && ShadowNear(north.y, 0.5, 1e-9));
+    // 역행렬이 맞다.
+    const Vec4d back = Vec4d(east.x, east.y, east.z, 1.0) * map.lightClipToWorld;
+    CHECK(ShadowNear(back.y / back.w, extentCm, 1e-3));
+}
+
+// 기준점 snap(성분마다 floor((x + s/2) ÷ s) × s)과 snap 길이 설정, 추적 방향이 층 중심 쪽이다.
+TEST(Renderer_VolumetricCloudSkyAoMapSnapping) {
+    const render::VolumetricCloudLayer layer =
+        ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    const render::RenderSkyLightDesc sky = SkyAoLight();
+    render::VolumetricCloudSettings settings;
+    // 카메라 31 km 동쪽: 표면 점 x ≈ 3.1e6 cm는 20 km snap으로 40 km(2.05 → 2), z ≈ −7555 cm는
+    // 0이다.
+    const Vec3d camera(3.1e6, 0.0, 1000.0);
+    render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudSkyAoMapOf(layer, sky, settings, camera);
+    CHECK(map.anchorCm.x == 4.0e6 && map.anchorCm.y == 0.0 && map.anchorCm.z == 0.0);
+    const Vec3d toCenter = (layer.centerKm * ShadowTestKm - map.anchorCm).NormalizedOr(Vec3d());
+    CHECK(ShadowNear(Dot(map.traceDirection, toCenter), 1.0, 1e-12));
+    const double depthRangeCm = SkyAoDepthRangeKm * ShadowTestKm;
+    const Vec3d expectedLight = map.anchorCm - map.traceDirection * depthRangeCm;
+    CHECK(ShadowNear((map.lightPositionCm - expectedLight).Length(), 0.0, 1e-6));
+    // snap 10 km면 3.1e6 → floor(3.6) × 1e6 = 3e6이고 깊이 범위도 15 + 10 km다.
+    settings.skyAoSnapLength = 10.0f;
+    map = render::VolumetricCloudSkyAoMapOf(layer, sky, settings, camera);
+    CHECK(map.anchorCm.x == 3.0e6 && map.anchorCm.z == 0.0);
+    CHECK(ShadowNear(map.farDepthKm, 2.0 * (SkyAoTopKm + 10.0), 1e-9));
+    settings.skyAoTraceSampleCount = 3;
+    CHECK(render::VolumetricCloudSkyAoMapOf(layer, sky, settings, camera).sampleCount == 3.0);
+}
+
+// 균일 층 매질의 가운데 texel은 위에서 똑바로 내려가 광학 깊이 = 세기 × σ × 두께(10 km)다(상수
+// 매질 중점 규칙이라 정확 — texel 중심이 반 texel 비켜 곡률 몫만 남는다). 앞 깊이는 near 평면(35
+// km) → 꼭대기 20 km + 첫 표본 0.5 km다.
+TEST(Renderer_VolumetricCloudSkyAoTexelReference) {
+    SkyAoMedium medium;
+    medium.layer = ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    medium.sigma = 0.002;
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    sky.cloudAmbientOcclusionStrength = 0.7f;
+    const render::VolumetricCloudSettings settings;
+    const render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudSkyAoMapOf(medium.layer, sky, settings, Vec3d());
+    const render::VolumetricCloudShadowTexel texel = render::EvaluateVolumetricCloudShadowTexel(
+        medium.layer, map, IntVec2(256, 256), SkyAoLayerExtinction, &medium);
+    const double strength = static_cast<double>(sky.cloudAmbientOcclusionStrength);
+    const double analytic = strength * medium.sigma * (SkyAoTopKm - SkyAoBottomKm) * 1000.0;
+    CHECK(ShadowNear(texel.maxOpticalDepth, analytic, analytic * 1e-3));
+    CHECK(ShadowNear(texel.meanExtinction, strength * medium.sigma, 1e-12));
+    CHECK(ShadowNear(texel.frontDepthKm, SkyAoDepthRangeKm - SkyAoTopKm + 0.5, 1e-3));
+    // 세기 0이면 값이 0이다(맵은 만든다).
+    sky.cloudAmbientOcclusionStrength = 0.0f;
+    const render::VolumetricCloudShadowMap none =
+        render::VolumetricCloudSkyAoMapOf(medium.layer, sky, settings, Vec3d());
+    const render::VolumetricCloudShadowTexel zero = render::EvaluateVolumetricCloudShadowTexel(
+        medium.layer, none, IntVec2(256, 256), SkyAoLayerExtinction, &medium);
+    CHECK(zero.maxOpticalDepth == 0.0 && zero.meanExtinction == 0.0);
+}
+
+// 필터 방향(UE UniformSampleHemisphere(U ÷ 4, (1 − a) + a × V ÷ 4), U·V = 0.125 + 번호)의 손
+// 값이다.
+TEST(Renderer_VolumetricCloudSkyAoFilterDirections) {
+    constexpr double TwoPi = 6.283185307179586;
+    const double fractions[] = {0.03125, 0.28125, 0.53125, 0.78125};
+    for (uint32 u = 0; u < 4; ++u) {
+        for (uint32 v = 0; v < 4; ++v) {
+            const Vec3d direction = render::VolumetricCloudSkyAoFilterDirection(u * 4 + v, 1.0);
+            const double cosTheta = fractions[v];
+            const double sinTheta = platform::PlatformMath::Sqrt(1.0 - cosTheta * cosTheta);
+            const double phi = TwoPi * fractions[u];
+            CHECK(ShadowNear(direction.z, cosTheta, 1e-12));
+            CHECK(ShadowNear(direction.x, sinTheta * platform::PlatformMath::Cos(phi), 1e-12));
+            CHECK(ShadowNear(direction.y, sinTheta * platform::PlatformMath::Sin(phi), 1e-12));
+            // aperture 0은 바로 위, 0.05는 cos = 0.95 + 0.05 × 비율이다.
+            const Vec3d up = render::VolumetricCloudSkyAoFilterDirection(u * 4 + v, 0.0);
+            CHECK(up.x == 0.0 && up.y == 0.0 && up.z == 1.0);
+            CHECK(ShadowNear(render::VolumetricCloudSkyAoFilterDirection(u * 4 + v, 0.05).z,
+                             0.95 + 0.05 * cosTheta, 1e-12));
+        }
+    }
+
+    const Vec3d outside = render::VolumetricCloudSkyAoFilterDirection(16, 1.0);
+    CHECK(outside.x == 0.0 && outside.y == 0.0 && outside.z == 1.0);
+}
+
+// 필터 texel이다: aperture 0은 가운데 texel 그대로, 균일 맵은 그대로, 반은 비고 반은 짙은 맵의 경계
+// texel은 방향마다 x 오프셋(층 바닥 고도 ÷ (반지름 ÷ 해상도) × tanθ cos φ texel)으로 짙은 쪽 몫을
+// 섞은 투과율 평균이다(손으로 쓴 방향 식). 투과율 합이 0이면 100이다.
+TEST(Renderer_VolumetricCloudSkyAoFilterTexel) {
+    const render::VolumetricCloudLayer layer =
+        ShadowLayer(SkyAoPlanetKm, SkyAoBottomKm, SkyAoTopKm);
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    constexpr int32 Size = 64;
+    render::VolumetricCloudShadowTexel texels[Size * Size];
+    for (int32 y = 0; y < Size; ++y) {
+        for (int32 x = 0; x < Size; ++x) {
+            texels[y * Size + x] = SkyAoTexel(1.0 + 0.01 * x, 0.001 * y, 0.05 * (x + y));
+        }
+    }
+
+    const Span<const render::VolumetricCloudShadowTexel> view(texels, Size * Size);
+    sky.cloudAmbientOcclusionApertureScale = 0.0f;
+    const render::VolumetricCloudShadowTexel center = render::FilterVolumetricCloudSkyAoTexel(
+        view, IntVec2(Size, Size), IntVec2(3, 5), layer, sky);
+    const render::VolumetricCloudShadowTexel& source = texels[5 * Size + 3];
+    CHECK(ShadowNear(center.frontDepthKm, source.frontDepthKm, 1e-12));
+    CHECK(ShadowNear(center.meanExtinction, source.meanExtinction, 1e-12));
+    CHECK(ShadowNear(center.maxOpticalDepth, source.maxOpticalDepth, 1e-12));
+
+    for (render::VolumetricCloudShadowTexel& texel : texels) {
+        texel = SkyAoTexel(12.0, 0.003, 1.5);
+    }
+
+    sky.cloudAmbientOcclusionApertureScale = 1.0f;
+    const render::VolumetricCloudShadowTexel uniform = render::FilterVolumetricCloudSkyAoTexel(
+        view, IntVec2(Size, Size), IntVec2(20, 40), layer, sky);
+    CHECK(ShadowNear(uniform.frontDepthKm, 12.0, 1e-12));
+    CHECK(ShadowNear(uniform.meanExtinction, 0.003, 1e-12));
+    CHECK(ShadowNear(uniform.maxOpticalDepth, 1.5, 1e-12));
+
+    // x ≥ 32는 광학 깊이 5, 나머지는 0이다. 반지름 150 km·해상도 64면 texel 세계 크기 234375 cm,
+    // 바닥 고도 5 km면 오프셋 = 2.1333 × tanθ texel이다. aperture 0.05면 tanθ ≤ 0.33이라 x 31
+    // texel의 표본은 31–32 사이(짙은 쪽 몫 = max(0, 오프셋))이고 x 10·50은 한쪽만 읽는다.
+    for (int32 y = 0; y < Size; ++y) {
+        for (int32 x = 0; x < Size; ++x) {
+            texels[y * Size + x] = SkyAoTexel(2.0, 0.0, x >= Size / 2 ? 5.0 : 0.0);
+        }
+    }
+
+    sky.cloudAmbientOcclusionApertureScale = 0.05f;
+    const double offsetScale = SkyAoBottomKm * ShadowTestKm / (150.0 * ShadowTestKm / Size);
+    // 원뿔 크기는 float 값 그대로다(0.05f).
+    const double aperture = static_cast<double>(sky.cloudAmbientOcclusionApertureScale);
+    constexpr double TwoPi = 6.283185307179586;
+    double transmittance = 0.0;
+    for (uint32 u = 0; u < 4; ++u) {
+        for (uint32 v = 0; v < 4; ++v) {
+            const double cosTheta = (1.0 - aperture) + aperture * (0.125 + v) / 4.0;
+            const double tanTheta =
+                platform::PlatformMath::Sqrt(1.0 - cosTheta * cosTheta) / cosTheta;
+            const double dx =
+                offsetScale * tanTheta * platform::PlatformMath::Cos(TwoPi * (0.125 + u) / 4.0);
+            transmittance += platform::PlatformMath::Exp(-5.0 * math::Max(0.0, dx));
+        }
+    }
+
+    const double expected = -platform::PlatformMath::Log(transmittance / 16.0);
+    const render::VolumetricCloudShadowTexel edge = render::FilterVolumetricCloudSkyAoTexel(
+        view, IntVec2(Size, Size), IntVec2(31, 31), layer, sky);
+    CHECK(ShadowNear(edge.maxOpticalDepth, expected, 1e-9));
+    CHECK(edge.maxOpticalDepth > 0.0 && edge.maxOpticalDepth < 5.0);
+    CHECK(ShadowNear(edge.frontDepthKm, 2.0, 1e-12));
+    CHECK(render::FilterVolumetricCloudSkyAoTexel(view, IntVec2(Size, Size), IntVec2(10, 31), layer,
+                                                  sky)
+              .maxOpticalDepth == 0.0);
+    CHECK(ShadowNear(render::FilterVolumetricCloudSkyAoTexel(view, IntVec2(Size, Size),
+                                                             IntVec2(50, 31), layer, sky)
+                         .maxOpticalDepth,
+                     5.0, 1e-12));
+
+    // 모든 방향이 불투명(exp 아래넘침)이면 100이다.
+    for (render::VolumetricCloudShadowTexel& texel : texels) {
+        texel = SkyAoTexel(2.0, 0.0, 1.0e6);
+    }
+
+    CHECK(render::FilterVolumetricCloudSkyAoTexel(view, IntVec2(Size, Size), IntVec2(8, 8), layer,
+                                                  sky)
+              .maxOpticalDepth == render::VolumetricCloudSkyAoOpaqueOpticalDepth);
+    // 크기가 틀리면 빈 texel이다.
+    CHECK(render::FilterVolumetricCloudSkyAoTexel(view, IntVec2(Size + 1, Size), IntVec2(8, 8),
+                                                  layer, sky)
+              .maxOpticalDepth == 0.0);
+}
+
+// sky light 구름 sky AO 값 검사(UE ClampMin·ClampMax)다.
+TEST(Renderer_SkyLightCloudAoValidation) {
+    render::RenderSkyLightDesc sky = SkyAoLight();
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) == nullptr);
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    sky.cloudAmbientOcclusionStrength = -0.1f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky.cloudAmbientOcclusionStrength = nan;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky = SkyAoLight();
+    sky.cloudAmbientOcclusionExtentKm = 0.5f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky = SkyAoLight();
+    sky.cloudAmbientOcclusionMapResolutionScale = 0.2f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky = SkyAoLight();
+    sky.cloudAmbientOcclusionApertureScale = 1.01f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky.cloudAmbientOcclusionApertureScale = -0.01f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    // 꺼져 있어도 값은 본다.
+    sky.cloudAmbientOcclusion = false;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) != nullptr);
+    sky.cloudAmbientOcclusionApertureScale = 1.0f;
+    sky.cloudAmbientOcclusionExtentKm = 1.0f;
+    sky.cloudAmbientOcclusionMapResolutionScale = 0.25f;
+    sky.cloudAmbientOcclusionStrength = 0.0f;
+    CHECK(render::RenderLightTable::ValidateSkyLightCloudAo(sky) == nullptr);
 }
 
 } // namespace rocks::test

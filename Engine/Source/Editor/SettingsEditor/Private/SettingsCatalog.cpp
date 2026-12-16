@@ -11,8 +11,6 @@ namespace rocks::editor {
 
 namespace {
 
-// Editor Preferences 컨테이너의 branch다(UE EditorPerProjectUserSettings 자리).
-constexpr StringView CatalogEditorBranch = "Editor";
 constexpr StringView CatalogGameBranch = "Game";
 
 // 두 절의 순서다: 컨테이너 → 범주 열쇠 → 표시 이름 원문(SourcePattern) → 섹션 이름(모두 byte 순 —
@@ -56,7 +54,7 @@ SettingsCatalog::SettingsCatalog(Allocator& allocator) noexcept
 }
 
 StringView SettingsCatalog::DefaultCategory(StringView branch) noexcept {
-    if (branch == CatalogEditorBranch) {
+    if (branch == SettingsEditorBranch) {
         return GeneralCategory;
     }
 
@@ -108,7 +106,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
                                    .branch = info.branch,
                                    .section = info.section,
                                    .schema = info.schema,
-                                   .container = info.branch == CatalogEditorBranch
+                                   .container = info.branch == SettingsEditorBranch
                                                     ? SettingsContainer::EditorPreferences
                                                     : SettingsContainer::ProjectSettings,
                                    .category = String(allocator_)};

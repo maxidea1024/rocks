@@ -133,6 +133,9 @@ public:
         bool displayOnly = false;
         bool flagReadOnly = false;
         bool topSetter = false;
+        // 배치가 이 최상위 필드의 ClassReference 후보를 좁힌 클래스다(RestrictFieldClass — 없으면
+        // 빈 TypeId, 아래 마디가 물려받는다).
+        TypeId fieldClass{};
     };
 
 private:

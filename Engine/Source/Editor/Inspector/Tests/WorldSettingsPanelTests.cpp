@@ -15,6 +15,9 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
+#include <Gameplay/LocalPlayer.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
@@ -104,6 +107,11 @@ bool PanelShowsLevelSettings(WorldSettingsPanel& panel, World& world) noexcept {
            panel.View()->IsShowingGrid();
 }
 
+// 레벨 장면에 Gameplay 형(GameDirector)을 더한다.
+bool RegisterPanelGameplayTypes(ModuleRegistration& modules) noexcept {
+    return RegisterGameplayTypes(modules).IsOk();
+}
+
 bool PanelShowsEmptyText(WorldSettingsPanel& panel) noexcept {
     return panel.Target().IsNull() && panel.View()->TargetCount() == 0 &&
            !panel.View()->IsShowingGrid();
@@ -188,6 +196,42 @@ TEST(WorldSettingsPanel_EditsUndo) {
     FieldValue restored(env.allocator);
     REQUIRE(director.Read(restored));
     CHECK(restored.guid == TypeId{});
+    CHECK(scene.levels->Close(true));
+}
+
+// Director Override 후보(41.6절 2 WSP1d2): 기본 WorldSettings 배치가 ClassRef<Actor> 행을
+// GameDirector로 좁혀 후보가 모두 GameDirector이거나 파생이고, GameDirector를 포함하며
+// WorldSettings· Actor 같은 다른 Actor 클래스는 없다.
+TEST(WorldSettingsPanel_DirectorChoicesAreDirectors) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LevelScene scene(env);
+    scene.extraTypes = &RegisterPanelGameplayTypes;
+    REQUIRE(scene.Start(env));
+    PanelScene setup(env.allocator);
+    REQUIRE(setup.Make(env.allocator, *scene.levels));
+    WorldSettingsPanel& panel = *setup.panel;
+    REQUIRE(panel.Initialize());
+    REQUIRE(scene.levels->Open(FixedId(MainLevelId)));
+    REQUIRE(PanelShowsLevelSettings(panel, *scene.levels->GetWorld()));
+
+    FieldHandle director = panel.View()->FindField(PanelDirectorRow);
+    REQUIRE(director.IsValid());
+    Array<editor::InspectorTypeChoice> choices(env.allocator);
+    REQUIRE(director.ClassChoices(choices));
+    const TypeId root = GeneratedType<GameDirector>::Id();
+    bool hasRoot = false;
+    bool allDirectors = !choices.IsEmpty();
+    for (const editor::InspectorTypeChoice& choice : choices) {
+        auto lease = env.types.Acquire(choice.type);
+        allDirectors = allDirectors && lease && lease.Value().IsA(root);
+        hasRoot = hasRoot || choice.type == root;
+        CHECK(choice.type != ObjectTypeIdOf<WorldSettings>());
+        CHECK(choice.type != ObjectTypeIdOf<Actor>());
+    }
+
+    CHECK(allDirectors);
+    CHECK(hasRoot);
     CHECK(scene.levels->Close(true));
 }
 

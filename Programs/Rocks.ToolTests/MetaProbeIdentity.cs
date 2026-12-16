@@ -42,6 +42,13 @@ internal static class MetaProbeIdentity
             "probe::IScore::Score", "probe::IScore::Peek", "probe::IScore2::Score", "probe::IScore2::Rank", "probe::IMark::Ping", "probe::IPong::Ping",
             "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank", "probe::IRank::Rank"];
 
+    // 재정의 가능 함수 시험(MetaTests.ScriptOverrides — ScriptRuntime 40장 a-D1)의 타입·함수다.
+    private static readonly string[] OverrideTypes = ["probe::Shape", "probe::Bare", "probe::Square", "probe::Grandchild"];
+
+    private static readonly string[] OverrideFunctions =
+        ["probe::Thing::Ping", "probe::Thing::Check", "probe::Thing::Refresh", "probe::Thing::Quiet", "probe::Thing::Signal", "probe::Thing::Evaluate",
+            "probe::Shape::Signal", "probe::Shape::Evaluate", "probe::Bare::Jump", "probe::IUse::Use"];
+
     // 리플렉션 함수 시험의 타입·필드다(base가 있고 접근 수준이 섞인 struct 매개변수).
     private static readonly string[] FunctionTypes = ["probe::Root", "probe::Mixed"];
 
@@ -119,7 +126,7 @@ internal static class MetaProbeIdentity
                 "probe::AtomicLeaf", "probe::A", "probe::B", "probe::RefBase", "probe::Range", "probe::Hidden", "probe::Child",
                 "probe::Range::Inner", "probe::ModeBinding", "probe::KeeperBinding", "probe::Tone", "probe::Hollow", "probe::Cell",
                 "probe::ViaAliasTemplate", "probe::ViaMemberTypedef", "probe::ViaDecltype", "probe::TwoTags", "probe::Tool" }
-                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes))
+                .Concat(Enumerable.Range(1, 17).Select(level => $"probe::Chain{level}")).Concat(SparksBindingTypes).Concat(FunctionTypes).Concat(SubobjectTypes).Concat(SetterTypes).Concat(InterfaceTypes).Concat(EditHookTypes).Concat(OverrideTypes))
             {
                 manifest.Register("type", name);
             }
@@ -200,7 +207,7 @@ internal static class MetaProbeIdentity
                 manifest.Register("function", name);
             }
 
-            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions))
+            foreach (string name in FunctionNames.Concat(SetterFunctions).Concat(ComputedFunctions).Concat(OverrideFunctions))
             {
                 manifest.Register("function", name);
             }

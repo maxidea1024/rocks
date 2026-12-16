@@ -2,6 +2,7 @@
 #include "../Private/Editors/ValueEditorSupport.h"
 
 #include <Base/Compiler.h>
+#include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
@@ -60,6 +61,36 @@ ui::TextComboBox* MakeCombo(Fixture& fixture, InspectorSource& source, StringVie
     CHECK(element.IsOk());
     holder = element ? element.Value() : SharedPtr<ui::Element>{};
     return ui::ElementCast<ui::TextComboBox>(holder.Get());
+}
+
+// RestrictFieldClass 시험 배치다(29장 ST6d 세부 2): kindList 원소를 관계없는 클래스(프로브 형)로,
+// anyKind 행 후보를 Plain으로, 뒤 배치는 뿌리 Kind로 좁힌다. 빈 기반·빈 이름 거부는 기록해 둔다
+// (시험이 시작할 때 거짓으로 되돌린다).
+constexpr StringView RestrictListOwner = "RestrictListTest";
+constexpr StringView RestrictOwner = "RestrictTest";
+constexpr StringView RestrictLaterOwner = "RestrictLaterTest";
+constexpr StringView AnyKindField = "anyKind";
+constexpr StringView KindListField = "kindList";
+constexpr StringView KindListRow = "CommandShapeProbeComponent/Kinds/kindList";
+// 원소 후보를 읽지 못했을 때의 표지다(후보 수와 겹치지 않는다).
+constexpr usize RestrictChoicesFailed = NumericLimits<usize>::Max();
+bool restrictRejectsEmpty = false;
+
+Result<void> LayoutRestrictListAway(editor::InspectorLayoutBuilder& layout) noexcept {
+    return layout.RestrictFieldClass(KindListField,
+                                     GeneratedType<CommandShapeProbeComponent>::Id());
+}
+
+Result<void> LayoutRestrictToPlain(editor::InspectorLayoutBuilder& layout) noexcept {
+    return layout.RestrictFieldClass(AnyKindField, GeneratedType<CommandShapeKindPlain>::Id());
+}
+
+Result<void> LayoutRestrictToKind(editor::InspectorLayoutBuilder& layout) noexcept {
+    auto emptyBase = layout.RestrictFieldClass(AnyKindField, TypeId{});
+    auto emptyName = layout.RestrictFieldClass({}, GeneratedType<CommandShapeKind>::Id());
+    restrictRejectsEmpty = !emptyBase && emptyBase.Error() == ErrorCode::InvalidArgument &&
+                           !emptyName && emptyName.Error() == ErrorCode::InvalidArgument;
+    return layout.RestrictFieldClass(AnyKindField, GeneratedType<CommandShapeKind>::Id());
 }
 
 TypeId ReadClass(InspectorSource& source, StringView row, Allocator& allocator) noexcept {
@@ -146,6 +177,70 @@ TEST(InspectorClassRef_Choices) {
     CHECK(source.Handle(source.FindKey(KindRow)).StructChoices(choices).Error() ==
           ErrorCode::Unsupported);
     CHECK(editor::FieldHandle().ClassChoices(choices).Error() == ErrorCode::NotFound);
+}
+
+// 배치 RestrictFieldClass(29장 ST6d 세부 2 — UE MetaClass 인스턴스 메타데이터): 좁힌 필드의 원소
+// 행까지 기반 파생만이고 다른 최상위 필드는 그대로다. 같은 필드를 뒤 배치가 다시 좁히면 마지막
+// 기록이 이긴다. 빈 기반·빈 이름은 InvalidArgument다. 배치를 지우면 좁힘이 없다.
+TEST(InspectorLayout_RestrictFieldClass) {
+    restrictRejectsEmpty = false;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandShapeProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    REQUIRE(fixture.world->With<CommandShapeProbeComponent>(
+        probe, [](CommandShapeProbeComponent& value) noexcept {
+            return value.kindList.TryPushBack(ClassRef<CommandShapeKind>());
+        }));
+    InspectorSource source(fixture.allocator);
+    editor::InspectorClassLayouts layouts(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle targets[] = {probe};
+    const TypeId kind = GeneratedType<CommandShapeKind>::Id();
+    const TypeId plain = GeneratedType<CommandShapeKindPlain>::Id();
+    Array<InspectorTypeChoice> choices(fixture.allocator);
+    const auto elementChoices = [&]() noexcept {
+        const uint64 element = source.ChildKey(source.FindKey(KindListRow), 0);
+        return source.Handle(element).ClassChoices(choices).IsOk() ? choices.Size()
+                                                                   : RestrictChoicesFailed;
+    };
+
+    // 배치가 없으면 원소 행 후보는 Plain 하나, anyKind는 Kind·Plain이다.
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(elementChoices() == 1u);
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    CHECK(choices.Size() == 2u);
+
+    // kindList를 관계없는 클래스로 좁히면 원소 행 후보가 없고 다른 필드(anyKind)는 그대로다.
+    const TypeId probeType = GeneratedType<CommandShapeProbeComponent>::Id();
+    REQUIRE(layouts.Register(probeType, RestrictListOwner, &LayoutRestrictListAway).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(elementChoices() == 0u);
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    CHECK(choices.Size() == 2u);
+
+    // anyKind를 Plain으로 좁힌다.
+    REQUIRE(layouts.Register(probeType, RestrictOwner, &LayoutRestrictToPlain).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    REQUIRE(choices.Size() == 1u);
+    CHECK(choices[0].type == plain);
+
+    // 뒤에 등록한 배치가 뿌리로 다시 좁히면 그 기록이 이겨 Abstract 뿌리도 돌아온다.
+    REQUIRE(layouts.Register(probeType, RestrictLaterOwner, &LayoutRestrictToKind).IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    REQUIRE(choices.Size() == 2u);
+    CHECK(choices[0].type == kind && choices[1].type == plain);
+    CHECK(restrictRejectsEmpty);
+
+    CHECK(layouts.UnregisterOwner(RestrictListOwner) == 1u);
+    CHECK(layouts.UnregisterOwner(RestrictOwner) == 1u);
+    CHECK(layouts.UnregisterOwner(RestrictLaterOwner) == 1u);
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    CHECK(elementChoices() == 1u);
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    CHECK(choices.Size() == 2u);
 }
 
 // 클래스 콤보: 보통 행은 "None" + 후보이고 고름은 지금 값이다. 코드 고름은 쓰지 않고 사용자 고름은

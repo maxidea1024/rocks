@@ -94,6 +94,16 @@ public:
     // 기준 타입의 최상위 필드 하나(도구 이름 — FlattenStruct 필드면 올린 멤버 모두)를 숨긴다. 없는
     // 필드면 아무 일도 없다. 오류는 EditCategory와 같다.
     Result<void> HideField(StringView toolName) noexcept;
+    // 기준 타입의 최상위 필드 하나와 그 아래 행(원소·Map 값·struct 멤버)의 ClassReference 후보를
+    // base나 그 파생으로 더 좁힌다(UE IPropertyHandle::SetInstanceMetaData("MetaClass") — 필드 형을
+    // 적은 모듈이 그 클래스를 모를 때). 필드 메타 거름·행 기대 형식에 더해지는 조건이고 지금 값
+    // 표시·쓰기 검사는 바꾸지 않는다. 같은 필드에 여러 번이면 마지막 기록(파생 배치)이 이긴다. 없는
+    // 필드면 아무 일도 없다(이름은 배치가 확인한다). 오류: 빈 이름·빈 base InvalidArgument, 기록
+    // 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예(WorldSettings의 ClassRef<Actor> 필드를 GameDirector로):
+    //   layout.RestrictFieldClass("directorOverride", GeneratedType<GameDirector>::Id());
+    Result<void> RestrictFieldClass(StringView toolName, TypeId base) noexcept;
     // 객체 구획을 기록한다(복사한다 — 객체 거르기·필드 확인은 짓는 쪽이 하고 맞지 않으면 그
     // 구획·행을 짓지 않고 Warning이다). 오류: 빈 category·field·objects·rows·멤버 이름
     // InvalidArgument, objects가 InspectorMaxTargets 넘음·구획 수·행 수 상한 CapacityExceeded,
@@ -128,6 +138,8 @@ public:
     const Text* CategoryDisplayNameOf(StringView category) const noexcept;
     bool IsCategoryHidden(StringView category) const noexcept;
     bool IsFieldHidden(StringView toolName) const noexcept;
+    // RestrictFieldClass의 마지막 기록 base다(없으면 빈 TypeId).
+    TypeId FieldClassOf(StringView toolName) const noexcept;
 
     // 기록한 구획 행·구획이다(짓는 쪽 읽기 — 기록 순서).
     struct SectionRow {
@@ -164,7 +176,8 @@ private:
     enum class EditKind : uint8 {
         Category,
         HiddenCategory,
-        HiddenField
+        HiddenField,
+        FieldClass
     };
 
     struct Edit {
@@ -173,10 +186,12 @@ private:
         String name;
         // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text).
         Text displayName{};
+        // 좁힐 클래스다(RestrictFieldClass만).
+        TypeId type{};
     };
 
     Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
-                        Text displayName) noexcept;
+                        Text displayName, TypeId type = {}) noexcept;
 
     Allocator& allocator_;
     const TypeLease& base_;

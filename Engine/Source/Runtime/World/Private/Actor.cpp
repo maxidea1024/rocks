@@ -15,6 +15,7 @@
 #include <World/SceneComponent.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSettingsValues.h>
 #include <Core/Diagnostics/Log.h>
 
 namespace rocks {
@@ -228,6 +229,65 @@ void Actor::DisableComponentsSimulatePhysics() noexcept {
             primitive.SetSimulatePhysics(false);
         });
     }
+}
+
+bool Actor::CheckStillInWorld() noexcept {
+    // UE AActor::CheckStillInWorld(Actor.cpp:2300–2350 — 권한 판정은 네트워크 단계).
+    if (world_ == nullptr || world_->IsPendingDestroy(Handle())) {
+        return false;
+    }
+
+    World& world = *world_;
+    if (!world.AreWorldBoundsChecksEnabled()) {
+        return true;
+    }
+
+    // root가 없으면 위치가 없어 판정하지 않는다(UE는 원점을 위치로 본다 — WorldSettings 6.2절).
+    const ObjectHandle root = RootComponent();
+    if (root.IsNull()) {
+        return true;
+    }
+
+    struct RootView {
+        double z = 0.0;
+        ComponentBounds bounds;
+    };
+
+    auto view = world.With<SceneComponent>(root, [](SceneComponent& scene) noexcept {
+        return RootView{scene.WorldLocation().z, scene.Bounds()};
+    });
+    if (!view) {
+        return true;
+    }
+
+    if (view.Value().z < world.SettingsValues().killZ) {
+        FellOutOfWorld();
+        return false;
+    }
+
+    if (IsOutsideWorldBounds(view.Value().bounds)) {
+        Log::Warning(LogWorld, "Actor #{Actor} is outside the world bounds", Handle().slot);
+        OutsideWorldBounds();
+        // 이 뒤로는 물리·충돌을 쓰지 않는다(UE와 같이 파괴 요청 뒤에도 끈다).
+        (void)SetActorEnableCollision(false);
+        DisableComponentsSimulatePhysics();
+        return false;
+    }
+
+    return true;
+}
+
+void Actor::FellOutOfWorld() noexcept {
+    // UE AActor::FellOutOfWorld(Actor.cpp:3373–3383).
+    DisableComponentsSimulatePhysics();
+    (void)SetActorHiddenInGame(true);
+    (void)SetActorEnableCollision(false);
+    (void)Destroy();
+}
+
+void Actor::OutsideWorldBounds() noexcept {
+    // UE AActor::OutsideWorldBounds(Actor.cpp:3658–3661).
+    (void)Destroy();
 }
 
 Result<void> Actor::Destroy() noexcept {

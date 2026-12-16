@@ -92,13 +92,45 @@ Vec3d DistantOf(const render::RenderSkyAtmosphereDesc& atmosphere,
     return render::ComputeSkyDistantLight(atmosphere, lights, luts);
 }
 
-// 대기 광원 둘의 sky view LUT를 out에 만든다.
+// 대기 광원 둘의 sky view LUT를 out에 만든다(cloudShadow는 선택 구름 그림자 표본).
 bool SkyViewOf(const render::RenderSkyAtmosphereDesc& atmosphere,
                const render::SkyAtmosphereViewData& view, const render::SkyAtmosphereLight& light0,
                const render::SkyAtmosphereLight& light1, const render::SkyAtmosphereLuts& luts,
-               Array<float>& out) noexcept {
+               Array<float>& out,
+               const render::SkyCloudShadowSampler* cloudShadow = nullptr) noexcept {
     const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {light0, light1};
-    return render::BuildSkyViewLut(atmosphere, view, lights, luts, out).IsOk();
+    return render::BuildSkyViewLut(atmosphere, view, lights, luts, out, cloudShadow).IsOk();
+}
+
+// 구름 그림자 콜백 시험 값이다(44.5d절 VC4b5): world 고정 배율의 폭(cm — translated x가 ±폭이면
+// 최소·1), 최소 배율, 역회전 대조 시선의 고도(°)·경도 간격(°)·허용(상대)과 world 쪽 두 방향의 배율
+// 비 차이 하한이다.
+constexpr double CloudFieldWidthCm = 2.0e6;
+constexpr double CloudFieldMin = 0.1;
+constexpr double CloudFieldElevationDegrees = 20.0;
+constexpr double CloudFieldLongitudeStepDegrees = 30.0;
+constexpr double CloudRotationTolerance = 0.02;
+constexpr double CloudFieldMinimumContrast = 0.2;
+
+// 문맥(double)의 상수 배율이다.
+double ConstantCloudShadow(uint32, const Vec3d&, const void* context) noexcept {
+    return *static_cast<const double*>(context);
+}
+
+// translated x(카메라가 world 원점 위라 world x와 같은 축)에 따라 CloudFieldMin–1로 바뀌는 world
+// 고정 배율이다(+X 쪽이 밝다).
+double WorldFieldCloudShadow(uint32, const Vec3d& translatedCm, const void*) noexcept {
+    return math::Clamp(0.55 + 0.45 * translatedCm.x / CloudFieldWidthCm, CloudFieldMin, 1.0);
+}
+
+// 고도 CloudFieldElevationDegrees·경도 longitude(°)의 world 시선이다.
+Vec3d CloudFieldDirection(double longitudeDegrees) noexcept {
+    const double elevation = math::DegreesToRadians(CloudFieldElevationDegrees);
+    const double longitude = math::DegreesToRadians(longitudeDegrees);
+    const double horizontal = platform::PlatformMath::Cos(elevation);
+    return Vec3d(horizontal * platform::PlatformMath::Cos(longitude),
+                 horizontal * platform::PlatformMath::Sin(longitude),
+                 platform::PlatformMath::Sin(elevation));
 }
 
 } // namespace
@@ -512,6 +544,225 @@ TEST(SkyAtmosphere_SecondLight) {
     const render::SkyAtmosphereConstants alone =
         render::ComputeSkyAtmosphereConstants(earth, view, sunAlone);
     CHECK(alone.atmosphereLight1Illuminance.w == 0.0f);
+}
+
+// 시험: 구름 그림자 표본(44.5d절 VC4b5). null과 상수 1 표본은 sky view LUT·AP 볼륨이 byte 같고,
+// 상수 0 표본은 행성 그림자 항만 지워 휘도가 줄지만 다중 산란 항이 남아 0보다 크다(transmittance
+// a는 그대로다).
+TEST(SkyAtmosphere_CloudShadowSamplerScalesSingleScattering) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
+    const render::SkyAtmosphereLight absent{};
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 20000.0), Vec3d(0.6, 0.8, 0.0), 10.0);
+    const double one = 1.0;
+    const double zero = 0.0;
+    const render::SkyCloudShadowSampler unit{&ConstantCloudShadow, &one};
+    const render::SkyCloudShadowSampler dark{&ConstantCloudShadow, &zero};
+    Array<float> plain(TestAllocator());
+    Array<float> unitLut(TestAllocator());
+    Array<float> darkLut(TestAllocator());
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, plain));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, unitLut, &unit));
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, darkLut, &dark));
+    REQUIRE(unitLut.Size() == plain.Size() && darkLut.Size() == plain.Size());
+    bool same = true;
+    bool darker = true;
+    bool alphaSame = true;
+    double darkMax = 0.0;
+    double plainMax = 0.0;
+    for (usize texel = 0; texel < plain.Size() / render::SkyLutChannels; ++texel) {
+        const usize base = texel * render::SkyLutChannels;
+        for (usize channel = 0; channel < render::SkyLutChannels; ++channel) {
+            same = same && unitLut[base + channel] == plain[base + channel];
+        }
+
+        for (usize channel = 0; channel < 3; ++channel) {
+            darker = darker && darkLut[base + channel] <= plain[base + channel];
+            darkMax = math::Max(darkMax, static_cast<double>(darkLut[base + channel]));
+            plainMax = math::Max(plainMax, static_cast<double>(plain[base + channel]));
+        }
+
+        alphaSame = alphaSame && darkLut[base + 3] == plain[base + 3];
+    }
+
+    CHECK(same);
+    CHECK(darker);
+    CHECK(alphaSame);
+    CHECK(darkMax > 0.0 && darkMax < plainMax);
+
+    const Mat4d clipToTranslatedWorld =
+        Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, 0.0, 1.0), Vec4d(0.0, 0.0, 1.0, 0.0));
+    const render::SkyAtmosphereLight pair[render::RenderAtmosphereLightCount] = {sun, absent};
+    Array<float> plainAp(TestAllocator());
+    Array<float> unitAp(TestAllocator());
+    Array<float> darkAp(TestAllocator());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    plainAp)
+                .IsOk());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    unitAp, &unit)
+                .IsOk());
+    REQUIRE(render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld, luts,
+                                                    darkAp, &dark)
+                .IsOk());
+    bool apSame = unitAp.Size() == plainAp.Size() && darkAp.Size() == plainAp.Size();
+    bool apDarker = apSame;
+    for (usize index = 0; apSame && index < plainAp.Size(); ++index) {
+        apSame = unitAp[index] == plainAp[index];
+        apDarker = apDarker && darkAp[index] <= plainAp[index];
+    }
+
+    CHECK(apSame);
+    CHECK(apDarker);
+}
+
+// 시험: sky view LUT의 구름 그림자는 world에 고정된다(44.5d절 VC4b5 — 기준 축 local 표본 위치를
+// world로 돌린다). world x에 따라 바뀌는 표본으로 view 앞 방향만 +X·+Y로 바꾼 두 LUT의 하늘 값이
+// 같은 world 시선마다 허용 안에서 같고(LUT 격자만 돈다), +X 시선과 −X 시선의 배율 비가 크게
+// 다르다(표본이 실제로 world 위치를 받는다). 광원 0만·광원 1만 두 갈래다(Rocks는 광원 1도 돌린다 —
+// UE는 불투명 그림자를 끄면 광원 1을 local로 읽는다).
+TEST(SkyAtmosphere_CloudShadowSkyViewIsWorldAnchored) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
+    render::RenderLightDesc moonDesc = Sun(10.0, 1);
+    moonDesc.direction = sunDesc.direction;
+    const render::SkyAtmosphereLight moon = render::MakeSkyAtmosphereLight(&moonDesc);
+    const render::SkyAtmosphereLight absent{};
+    const render::SkyAtmosphereViewData towardX = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 20000.0), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const render::SkyAtmosphereViewData towardY = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 20000.0), Vec3d(0.0, 1.0, 0.0), 10.0);
+    const render::SkyCloudShadowSampler field{&WorldFieldCloudShadow, nullptr};
+    const render::SkyAtmosphereLight pairs[2][render::RenderAtmosphereLightCount] = {
+        {sun, absent}, {absent, moon}};
+    // 경우마다(+X 앞 표본, +Y 앞 표본, +X 앞 표본 없음) LUT를 다시 만들어 world 시선의 파랑 휘도를
+    // 모은다.
+    constexpr usize directionCount = 12;
+    static_assert(directionCount * CloudFieldLongitudeStepDegrees == 360.0);
+    const render::SkyAtmosphereViewData* views[3] = {&towardX, &towardY, &towardX};
+    const render::SkyCloudShadowSampler* samplers[3] = {&field, &field, nullptr};
+    for (const auto& pair : pairs) {
+        double blue[3][directionCount] = {};
+        for (usize kind = 0; kind < 3; ++kind) {
+            REQUIRE(SkyViewOf(earth, *views[kind], pair[0], pair[1], luts, luts.skyView,
+                              samplers[kind]));
+            for (usize index = 0; index < directionCount; ++index) {
+                const Vec3d direction = CloudFieldDirection(static_cast<double>(index) *
+                                                            CloudFieldLongitudeStepDegrees);
+                blue[kind][index] =
+                    render::EvaluateSkyAtmospherePixel(earth, *views[kind], pair, luts, direction,
+                                                       0.0, Vec3d(), 0.0, 0.0)
+                        .luminance.z;
+            }
+        }
+
+        bool rotated = true;
+        bool lit = true;
+        for (usize index = 0; index < directionCount; ++index) {
+            rotated = rotated &&
+                      Near(blue[0][index], blue[1][index], CloudRotationTolerance * blue[0][index]);
+            lit = lit && blue[2][index] > 0.0;
+        }
+
+        CHECK(rotated);
+        REQUIRE(lit);
+        // 경도 0°(+X — 배율 1 쪽)와 180°(−X — 최소 쪽)의 배율 비다.
+        const double brightRatio = blue[0][0] / blue[2][0];
+        const double darkRatio = blue[0][directionCount / 2] / blue[2][directionCount / 2];
+        CHECK(brightRatio - darkRatio > CloudFieldMinimumContrast);
+    }
+}
+
+// 대기 밖 ray march 시험(44.5d절 VC4b5b)의 카메라 고도(cm — 대기 꼭대기 60 km 밖), 아래쪽 시선
+// 고도(° — 대기를 스치는 쪽과 지면에 닿는 쪽), 경도 수·간격(°)이다.
+constexpr double RayMarchCameraAltitudeCm = 2.0e7;
+constexpr double RayMarchElevationsDegrees[] = {-13.0, -30.0};
+constexpr uint32 RayMarchLongitudeCount = 8;
+constexpr double RayMarchLongitudeStepDegrees = 45.0;
+
+// 시험: 대기 밖 view의 하늘 픽셀은 원반 + 직접 ray march다(44.5d절 VC4b5b — sky light capture CS와
+// 같은 함수 EvaluateSkyAtmosphereRayMarch). 원반이 없는 아래쪽 시선(대기를 스치는 −13°, 지면에 닿는
+// −30°)에서 픽셀과 ray march가 byte 같고, 구름 그림자 상수 1은 null과 byte 같으며, 상수 0은 휘도를
+// 줄이되 0보다 크다(다중 산란 항은 곱하지 않는다). 대기를 지나지 않는 위쪽 시선은 휘도 0·
+// transmittance 1이다.
+TEST(SkyAtmosphere_RayMarchMatchesSpacePixel) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+        render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, RayMarchCameraAltitudeCm), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const double one = 1.0;
+    const double zero = 0.0;
+    const render::SkyCloudShadowSampler unit{&ConstantCloudShadow, &one};
+    const render::SkyCloudShadowSampler dark{&ConstantCloudShadow, &zero};
+    bool samePixel = true;
+    bool sameUnit = true;
+    bool darker = true;
+    bool lit = true;
+    for (const double elevationDegrees : RayMarchElevationsDegrees) {
+        for (uint32 step = 0; step < RayMarchLongitudeCount; ++step) {
+            const double elevation = math::DegreesToRadians(elevationDegrees);
+            const double longitude = math::DegreesToRadians(RayMarchLongitudeStepDegrees * step);
+            const double horizontal = platform::PlatformMath::Cos(elevation);
+            const Vec3d direction(horizontal * platform::PlatformMath::Cos(longitude),
+                                  horizontal * platform::PlatformMath::Sin(longitude),
+                                  platform::PlatformMath::Sin(elevation));
+            const render::SkyAtmospherePixel pixel = render::EvaluateSkyAtmospherePixel(
+                earth, view, lights, luts, direction, 0.0, Vec3d(), 0.0, 0.0);
+            const render::SkyAtmospherePixel marched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction);
+            const render::SkyAtmospherePixel unitMarched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, &unit);
+            const render::SkyAtmospherePixel darkMarched =
+                render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, direction, &dark);
+            samePixel = samePixel && pixel.luminance.x == marched.luminance.x &&
+                        pixel.luminance.y == marched.luminance.y &&
+                        pixel.luminance.z == marched.luminance.z &&
+                        pixel.transmittance == marched.transmittance;
+            sameUnit = sameUnit && unitMarched.luminance.x == marched.luminance.x &&
+                       unitMarched.luminance.y == marched.luminance.y &&
+                       unitMarched.luminance.z == marched.luminance.z &&
+                       unitMarched.transmittance == marched.transmittance;
+            const double plainSum = marched.luminance.x + marched.luminance.y + marched.luminance.z;
+            const double darkSum =
+                darkMarched.luminance.x + darkMarched.luminance.y + darkMarched.luminance.z;
+            lit = lit && plainSum > 0.0;
+            darker = darker && darkSum > 0.0 && darkSum < plainSum &&
+                     darkMarched.transmittance == marched.transmittance;
+        }
+    }
+
+    CHECK(samePixel);
+    CHECK(sameUnit);
+    CHECK(lit);
+    CHECK(darker);
+    const render::SkyAtmospherePixel up =
+        render::EvaluateSkyAtmosphereRayMarch(earth, view, lights, luts, Vec3d(0.0, 0.0, 1.0));
+    CHECK(up.luminance.x == 0.0 && up.luminance.y == 0.0 && up.luminance.z == 0.0);
+    CHECK(up.transmittance == 1.0);
 }
 
 } // namespace sky_atmosphere_tests_file
