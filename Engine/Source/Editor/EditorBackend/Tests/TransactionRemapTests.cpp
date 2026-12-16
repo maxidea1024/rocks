@@ -686,6 +686,46 @@ TEST(TransactionRemap_SelectionRemaps) {
     selection.RemoveListener(probe);
 }
 
+// 선택 비우기(ScriptRuntime 32.128절 b-D8 — reload 결과 미완의 물러나기): 구간 밖은
+// InvalidArgument, 구간 안에서 기록 없이 비우고 Reinstanced로 한 번 알린다. 빈 선택은 알리지
+// 않는다.
+TEST(TransactionRemap_SelectionClearReinstanced) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RemapDocument document(allocator, fixture.editing);
+    REQUIRE(document.Start());
+    SelectionSet& selection = document.Selection();
+    RootRef<EditTarget> a = fixture.Make(0);
+    RootRef<EditTarget> b = fixture.Make(0);
+    REQUIRE(a.IsValid() && b.IsValid());
+    const ObjectHandle picked[] = {a.Handle(), b.Handle()};
+    REQUIRE(selection.Apply(SelectionEdit{SelectionMode::Replace, picked}));
+    const usize recorded = fixture.History().UndoCount();
+    RemapSelectionProbe probe;
+    REQUIRE(selection.AddListener(probe));
+
+    CHECK(ErrorOf(selection.ClearReinstanced()) == ErrorCode::InvalidArgument);
+    CHECK(selection.Count() == 2);
+    CHECK(probe.count == 0);
+    {
+        ObjectReplaceScope scope(fixture.History());
+        REQUIRE(scope.IsOpen());
+        auto cleared = selection.ClearReinstanced();
+        REQUIRE(cleared);
+        CHECK(cleared.Value());
+        auto again = selection.ClearReinstanced();
+        REQUIRE(again);
+        CHECK(!again.Value());
+    }
+
+    CHECK(selection.Count() == 0);
+    CHECK(probe.count == 1);
+    CHECK(probe.last == SelectionCause::Reinstanced);
+    CHECK(fixture.History().UndoCount() == recorded);
+    selection.RemoveListener(probe);
+}
+
 // 선택: 새 handle이 이미 원소면 옛 자리를 빼고 새 handle의 자리를 지킨다.
 TEST(TransactionRemap_SelectionKeepsExistingFresh) {
     SystemAllocator allocator;
