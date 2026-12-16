@@ -73,13 +73,13 @@ enum class PropertyBagError : uint8 {
     TypeNotFound,
     // InvalidArgument: type id가 종류가 다른 레코드다(enum 자리에 struct ID 등).
     TypeKindMismatch,
-    // InvalidArgument: 키로 받지 않는 종류, 담을 수 없는 struct, 깊이 초과, Name Map.
+    // InvalidArgument: 키로 받지 않는 종류(Set 원소·Map 키), 담을 수 없는 struct, 깊이 초과, Name
+    // 키·값 Map(2.3절 상자 표), Map 키 없음.
     KeyTypeNotHashable,
     StructNotContainable,
     TooDeep,
     NameInErasedMap,
-    // Unsupported: 아직 들이지 않은 컨테이너(SR0a1 — 컨테이너는 SR0a2).
-    ContainerPending,
+    KeyTypeMissing,
     // CapacityExceeded: 속성 수 상한.
     TooManyProperties,
     // WrongThread: 생성 스레드 밖에서 등록되지 않은 배치를 연다(2.5절).

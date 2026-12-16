@@ -1242,6 +1242,7 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
             continue;
         }
 
+        UnregisterTickFunctions(component);
         auto marked = With<Component>(component, [this, reason](Component& value) noexcept {
             // 먼저 단독 파괴가 요청된 Component는 그 이유를 유지한다(17.2절).
             if (value.state_ != ComponentState::PendingDestroy) {

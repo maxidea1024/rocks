@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
 #include <Platform/Atomics.h>
+#include <RenderBase/ComputeDispatch.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/FullscreenPass.h>
 #include <RenderBase/PipelineStatePresets.h>
@@ -16,6 +17,9 @@
 namespace rocks::render {
 
 namespace {
+
+// 그림자 맵 검정 1×1 texel byte 수(RGBA16Float 넷)다.
+constexpr usize VolumetricCloudShadowBlackBytes = 8;
 
 TraceScopeName VolumetricCloudDepthPassName("Renderer.VolumetricCloudDepth");
 TraceScopeName VolumetricCloudComposePassName("Renderer.VolumetricCloudCompose");
@@ -97,6 +101,25 @@ Result<void> OpenVolumetricCloudPixel(Allocator& allocator, ShaderSet& shaders,
                                      graphics::PipelineBindingNames{}, what, out);
 }
 
+TraceScopeName VolumetricCloudShadowFilterPassName("Renderer.VolumetricCloudShadowFilter");
+TraceScopeName VolumetricCloudShadowExpandPassName("Renderer.VolumetricCloudShadowExpand");
+// 그림자 맵 CS 묶음 크기(8 × 8 — UE와 같다)다.
+constexpr uint32 VolumetricCloudShadowGroupSize = 8;
+
+graphics::PipelineBindingNames VolumetricCloudShadowBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.writableTextures[0] = "cloudShadowTarget";
+    return names;
+}
+
+struct VolumetricCloudShadowRecord {
+    const ShaderResourceMap* resourceMap = nullptr;
+    const VolumetricCloudShadowFilterParameters* parameters = nullptr;
+    graphics::PipelineHandle pipeline;
+    ComputeGroupCount groups;
+    uint32* failures = nullptr;
+};
+
 } // namespace
 
 graphics::SamplerDesc VolumetricCloudSampler() noexcept {
@@ -106,6 +129,27 @@ graphics::SamplerDesc VolumetricCloudSampler() noexcept {
     sampler.addressV = graphics::AddressMode::Clamp;
     sampler.addressW = graphics::AddressMode::Clamp;
     return sampler;
+}
+
+Result<GraphTexture> CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = VolumetricCloudShadowFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "VolumetricCloudShadowBlack");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint8 black[VolumetricCloudShadowBlackBytes] = {};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0, Span<const uint8>(black, VolumetricCloudShadowBlackBytes));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
@@ -146,8 +190,134 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return built;
     }
 
+    // 그림자 맵 CS 둘(44.5d절 VC4)이다. 공유 상수를 쓰지 않는다.
+    const shader::ShaderTypeName shadowTypes[VolumetricCloudShadowComputeCount] = {
+        VolumetricCloudShadowFilterComputeType, VolumetricCloudShadowTemporalComputeType};
+    for (uint32 index = 0; index < VolumetricCloudShadowComputeCount; ++index) {
+        auto entry = shaders.FindEntry(shadowTypes[index].hash, shader::NoVertexInputType);
+        if (!entry) {
+            return Result<void>::Failure(entry.Error());
+        }
+
+        const shader::ShaderBindingLayout* stages[] = {shaders.BindingLayout(entry.Value())};
+        const char* reason = nullptr;
+        auto resourceMap = ShaderResourceMap::Build(
+            allocator, shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>(),
+            stages, VolumetricCloudShadowBindingNames(), &reason);
+        if (!resourceMap) {
+            Log::Error(LogRenderer,
+                       "Renderer volumetric cloud shadow {Type} resource map failed: {Reason}",
+                       shadowTypes[index].name, reason != nullptr ? reason : "no reason");
+            return Result<void>::Failure(resourceMap.Error());
+        }
+
+        auto map = UniquePtr<ShaderResourceMap>::TryMake(allocator, Move(resourceMap.Value()));
+        if (!map) {
+            return Result<void>::Failure(map.Error());
+        }
+
+        opened.shadowEntries[index] = entry.Value();
+        opened.shadowMaps[index] = Move(map.Value());
+    }
+
     out = Move(opened);
     return Result<void>::Success();
+}
+
+Result<GraphTexture> AddVolumetricCloudShadowComputePass(RenderGraph& graph, PipelineCache& cache,
+                                                         ShaderSet& shaders,
+                                                         const VolumetricCloudShaders& opened,
+                                                         VolumetricCloudShadowCompute kind,
+                                                         GraphTexture source,
+                                                         const IntVec2& outputSize) noexcept {
+    using ResultType = Result<GraphTexture>;
+    const uint32 index = static_cast<uint32>(kind);
+    if (!opened.IsOpen() || source.IsNull() || outputSize.x <= 0 || outputSize.y <= 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ComputePipelineRequest request;
+    request.set = &shaders;
+    request.computeEntry = opened.shadowEntries[index];
+    request.state.bindings = VolumetricCloudShadowBindingNames();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud shadow pipeline could not be created: {Error}",
+                   ErrorCodeName(pipeline.Error()));
+        return ResultType::Failure(pipeline.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(outputSize.x);
+    desc.height = static_cast<uint32>(outputSize.y);
+    desc.format = VolumetricCloudShadowFormat;
+    desc.usage = graphics::TextureUsage::Storage;
+    auto output = graph.CreateTexture(desc, kind == VolumetricCloudShadowCompute::Filter
+                                                ? "VolumetricCloudShadowFiltered"
+                                                : "VolumetricCloudShadowExpanded");
+    if (!output) {
+        return ResultType::Failure(output.Error());
+    }
+
+    graphics::TextureViewDesc viewDesc;
+    viewDesc.access = graphics::ViewAccess::ReadWrite;
+    auto write = graph.CreateTextureView(output.Value(), viewDesc);
+    auto* parameters = graph.AllocateParameters<VolumetricCloudShadowFilterParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!write || parameters == nullptr || !failures) {
+        return ResultType::Failure(!write ? write.Error() : ErrorCode::OutOfMemory);
+    }
+
+    parameters->cloudShadowSource.texture = source;
+    parameters->cloudShadowTarget.view = write.Value();
+    const ShaderResourceMap* resourceMap = opened.shadowMaps[index].Get();
+    GraphPassAccesses accesses(graph);
+    if (auto collected = CollectGraphPassAccesses(
+            accesses, GraphPassKind::Compute,
+            shader::ShaderParameterLayoutOf<VolumetricCloudShadowFilterParameters>(), parameters,
+            resourceMap);
+        !collected) {
+        return ResultType::Failure(collected.Error());
+    }
+
+    VolumetricCloudShadowRecord record;
+    record.resourceMap = resourceMap;
+    record.parameters = parameters;
+    record.pipeline = pipeline.Value();
+    record.groups =
+        ComputeGroupCount{(static_cast<uint32>(outputSize.x) + VolumetricCloudShadowGroupSize - 1) /
+                              VolumetricCloudShadowGroupSize,
+                          (static_cast<uint32>(outputSize.y) + VolumetricCloudShadowGroupSize - 1) /
+                              VolumetricCloudShadowGroupSize,
+                          1};
+    record.failures = failures.Value();
+    TraceScopeName& name = kind == VolumetricCloudShadowCompute::Filter
+                               ? VolumetricCloudShadowFilterPassName
+                               : VolumetricCloudShadowExpandPassName;
+    auto added = graph.AddPass(
+        name, GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& context) noexcept {
+            graphics::CommandContext& commands = context.Commands();
+            commands.SetPipeline(record.pipeline);
+            if (!context.SetParameters(*record.resourceMap, record.parameters)) {
+                // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 결과는 지우지 않은 값이다).
+                if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
+                    Log::Error(LogRenderer,
+                               "Renderer volumetric cloud shadow map pass could not bind its "
+                               "resources; the shadow map is undefined this frame");
+                }
+
+                return;
+            }
+
+            commands.Dispatch(record.groups.x, record.groups.y, record.groups.z);
+        });
+    if (!added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    return ResultType::Success(output.Value());
 }
 
 Result<GraphTexture>

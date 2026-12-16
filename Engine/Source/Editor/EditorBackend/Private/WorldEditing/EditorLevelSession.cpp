@@ -61,6 +61,16 @@ EditorLevelSession::~EditorLevelSession() {
     (void)Teardown();
 }
 
+namespace {
+
+// 문서 저장 전 hook이 편집 World 서비스 목록을 부른다(40.17절 1).
+void NotifyServicesSaving(void* context, World& world, AssetId level, bool copy) noexcept {
+    (void)world;
+    static_cast<EditorWorldServices*>(context)->NotifySaving(level, copy);
+}
+
+} // namespace
+
 Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noexcept {
     CheckNotInWorldEndHook("Open");
     if (config_.assets == nullptr || config_.types == nullptr || !config_.assets->IsOpen()) {
@@ -154,6 +164,11 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     }
 
     document_ = Move(madeDocument.Value());
+    // 문서 저장·자동 저장 사본 직전에 World 서비스를 부른다(40.17절 1).
+    if (config_.worldServices != nullptr) {
+        document_->SetSaveHook({&NotifyServicesSaving, config_.worldServices});
+    }
+
     if (auto tracked = document_->TrackLevels(set); !tracked) {
         return fail(Move(tracked));
     }
@@ -174,7 +189,8 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     // 편집 World 서비스를 시작한다(40.16절 4 — 실패하면 목록이 시작한 것을 이미 끝냈다).
     if (config_.worldServices != nullptr) {
-        if (auto started = config_.worldServices->StartWorld(*world_, document_->History());
+        if (auto started =
+                config_.worldServices->StartWorld(*world_, document_->History(), *config_.assets);
             !started) {
             return fail(Move(started));
         }

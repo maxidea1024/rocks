@@ -280,6 +280,19 @@ public:
     // 커서를 이 창 client 영역 안에 가둔다(UE LockMouseToWidget). 창이 초점을 잃거나 최소화되면
     // 풀고, 초점을 다시 얻거나 옮기거나 크기가 바뀌면 다시 가둔다. 지원하지 않으면 Unsupported다.
     virtual Result<void> SetMouseLocked(bool locked) noexcept;
+    // SetMouseLocked가 가둘 client 사각형(픽셀, 반열린 [min, max))을 정한다(Docs/Design/UiToolkit
+    // 51.5절 "창 안 viewport" — UE LockMouseToWidget의 Widget 사각형). 빈 사각형이면 client 전체다
+    // (기본). client 밖 부분은 client로 자른다. 잠금이 켜져 있으면 바로 다시 가둔다(Mac은 다음
+    // 포인터 이동부터). client와 겹치지 않으면 가두지 않고, 겹침이 없어질 때 Warning을 한 번
+    // 남긴다. 오류: min > max인 사각형은 InvalidArgument, 지원하지 않으면 Unsupported다.
+    //
+    // 사용 예(창 안 게임 viewport — Strata Tryout):
+    //   const IntRect panel({panelX, panelY}, {panelX + width, panelY + height});
+    //   (void)window.SetMouseLockArea(panel);
+    //   (void)window.SetMouseLocked(true);
+    //   ...
+    //   (void)window.SetMouseLockArea({});   // 다시 client 전체
+    virtual Result<void> SetMouseLockArea(const IntRect& clientArea) noexcept;
     // 끄는 동안 커서를 숨기고 client (x, y)에 붙여 둔다(Docs/Design/UiToolkit 23.5절 — UE
     // FReply::UseHighPrecisionMouseMovement). 그 뒤 마우스 이동은 MouseMove(relative, 위치는 잠금
     // 자리, deltaX·deltaY는 이동량)로 오고, 창이 메시지를 바꾸는 자리에서 커서를 잠금 자리로

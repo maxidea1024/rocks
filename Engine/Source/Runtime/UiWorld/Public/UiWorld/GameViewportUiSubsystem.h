@@ -1,0 +1,94 @@
+#pragma once
+
+#include <Core/Memory/UniquePtr.h>
+#include <Engine/Engine.h>
+#include <UiWidget/Core/ViewportWidgetOwner.h>
+#include <UiWorld/GameViewportUi.h>
+#include <UiWorld/GameViewportWidgetSlot.h>
+
+namespace rocks {
+
+// 게임 viewport에 붙인 UserWidget의 표다(UE UGameViewportSubsystem — GameViewportSubsystem.h
+// 52행, Docs/Design/UiToolkit 51.5절). 호스트가 EngineConfig::subsystems에 넣고(모듈 catalog에
+// 등록하지 않는다) 게임 창의 GameViewportUi를 Attach로 건다. 창 없는 헤드리스·서버는 붙이지 않는다.
+//
+// Widget은 엔진 Registry(Engine::Objects)의 UserWidget handle이다. 붙인 Widget이 어느 길로
+// 떨어지든(RemoveWidget·직접 RemoveFromParent·ReleaseElements·World 제거·플레이어 제거·Detach) 표가
+// 맞다(ViewportWidgetOwner 통지).
+//
+// 사용 예:
+//   auto* viewport = engine.GetSubsystem<GameViewportUiSubsystem>();
+//   (void)viewport->Attach(gameViewportUi);
+//   GameViewportWidgetSlot slot;
+//   slot.world = world;
+//   (void)viewport->AddWidgetForPlayer(hud, localPlayer, slot);
+//
+// 스레드: 엔진 게임 스레드 전용이다.
+class ROCKS_UIWORLD_API GameViewportUiSubsystem final : public EngineSubsystem,
+                                                        public ui::ViewportWidgetOwner {
+public:
+    GameViewportUiSubsystem() noexcept;
+    ~GameViewportUiSubsystem() noexcept override;
+
+    Result<void> Initialize(Engine& engine) noexcept override;
+    // 붙은 Widget을 모두 뗀다(UserWidget에 낡은 소유자 포인터가 남지 않는다).
+    void Deinitialize(Engine& engine) noexcept override;
+    // 그 World의 자동 제거 Widget을 떼고, 끈 Widget의 World 포인터를 지운다.
+    void OnWorldDestroyed(Engine& engine, World& world) noexcept override;
+
+    // 게임 창을 건다. 이미 알려진 플레이어마다 layer를 만든다. viewport에 역참조를 남겨 붙은 채
+    // 지워지면 스스로 떨어지게 한다. 두 번째 Attach는 AlreadyExists, Initialize 전은 NotReady,
+    // layer 생성 오류는 그 오류(만든 layer를 되돌린다).
+    Result<void> Attach(GameViewportUi& viewport) noexcept;
+    // 붙은 Widget을 모두 떼고(표도 빈다) 플레이어 layer를 지운 뒤 창을 놓는다. 붙지 않았으면 아무
+    // 것도 하지 않는다. 다시 Attach하면 빈 layer부터다. 떼는 동안 AddWidget은 Busy다.
+    void Detach() noexcept;
+    GameViewportUi* Viewport() const noexcept;
+
+    // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
+    // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
+    // AlreadyExists, 없는 Widget은 Resolve 오류.
+    Result<void> AddWidget(ObjectHandle widget, const GameViewportWidgetSlot& slot = {}) noexcept;
+    // 그 플레이어 layer에 붙인다(UE AddWidgetForPlayer). Widget에 소유 플레이어가 없으면 그
+    // 플레이어로 정한다. 다른 플레이어가 소유하면 InvalidArgument다(UE와 다른 점 — 51.5절). 모르는
+    // 플레이어는 NotFound, 그 밖은 AddWidget과 같다.
+    Result<void> AddWidgetForPlayer(ObjectHandle widget, ObjectHandle player,
+                                    const GameViewportWidgetSlot& slot = {}) noexcept;
+    // 붙인 Widget을 뗀다(UE RemoveWidget). 붙지 않았으면 NotFound, 떼기 오류는 그 오류.
+    Result<void> RemoveWidget(ObjectHandle widget) noexcept;
+    bool IsWidgetAdded(ObjectHandle widget) const noexcept;
+    usize WidgetCount() const noexcept;
+    // 엔진 Registry의 widget에 그 플레이어의 UI focus를 준다(입력 모드의 focus 대상). 오류: 창이
+    // 없으면 NotReady, 모르는 플레이어 NotFound, Widget Resolve·focus 오류(Element가 없으면 그
+    // 오류).
+    Result<void> FocusWidget(ObjectHandle player, ObjectHandle widget) noexcept;
+
+    // PlayerScreenUi가 부른다: 플레이어를 알리고 창이 있으면 layer를 더한다. 이미 알면
+    // AlreadyExists.
+    Result<void> AddPlayer(ObjectHandle player) noexcept;
+    // 그 플레이어의 Widget을 떼고 layer를 지운 뒤 플레이어를 잊는다. 모르면 아무것도 하지 않는다.
+    void RemovePlayer(ObjectHandle player) noexcept;
+
+    void OnViewportWidgetRemoved(ObjectHandle widget) noexcept override;
+
+private:
+    struct State;
+
+    Result<void> AddEntry(ObjectHandle widget, ObjectHandle player,
+                          const GameViewportWidgetSlot& slot) noexcept;
+    // 조건에 맞는 Widget을 먼저 모은 뒤 뗀다(떼는 동안 통지가 표를 지운다 — UE HandleRemoveWorld).
+    template <class Predicate>
+    void RemoveWidgetsWhere(Predicate&& predicate) noexcept;
+    // 통지 없이 표에서 버린 Widget의 owner 포인터를 지운다(이 Subsystem일 때만).
+    void ForgetOwnerOf(ObjectHandle widget) noexcept;
+
+    Engine* engine_ = nullptr;
+    GameViewportUi* viewport_ = nullptr;
+    UniquePtr<State> state_;
+    // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
+    bool detaching_ = false;
+};
+
+} // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::GameViewportUiSubsystem, ROCKS_UIWORLD_API)

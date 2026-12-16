@@ -1,0 +1,201 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Object/ObjectRegistry.h>
+#include <UiCore/DrawBatch.h>
+#include <UiCore/Rendering/UiDrawBuffer.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Application/InputAdapter.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiWorld/GameViewportHost.h>
+#include <UiWorld/InputRoute.h>
+#include <UiWorld/ViewportInputState.h>
+
+namespace rocks {
+
+class GameViewportUiSubsystem;
+
+// 게임 창 하나의 UI다(UE UGameViewportClient의 viewport overlay·플레이어 layer·입력 상태와
+// FSceneViewport의 capture — Docs/Design/UiToolkit 51.5절). 호스트가 게임 창마다 하나 만들어
+// GameViewportUiSubsystem에 건다.
+//
+// 구조: 자기 Application(창 하나)의 root Overlay에 아래에서부터 플레이어 layer 묶음과 전체 화면
+// canvas를 쌓는다(UE 전체 화면 canvas는 ZOrder + 10). 분할 화면이 없는 지금 플레이어 영역은 모두
+// 창 전체다.
+//
+// 그리기: 게임 lane에서 Record가 창 대상 그리기 목록을 draw buffer에 더하고 호스트가
+// RecordWindows로 넘긴다(Sandbox ScreenOverlay와 같은 경로). 창 안 영역에 놓인 viewport(Strata
+// Tryout — UE Selected Viewport)는 RecordToTexture로 텍스처에 그리고 호스트가 장면 위에
+// 합성한다. 크기·입력 좌표·LockPointer 좌표는 모두 viewport 지역 값이고 창 좌표로는 호스트가
+// 바꾼다.
+//
+// 입력: RouteInput이 플레이어의 입력 사건 하나를 UI와 게임 중 어디로 보낼지 정한다. 판정 순서는
+// 입력 무시 → capture 중 포인터 → UI 먼저다. capture는 UE FSceneViewport처럼 누름·놓음·창 focus
+// 상실·되찾음의 상태 기계이고, 창 기능(커서·가둠·상대 이동)은 GameViewportHost로 부른다.
+//
+// 사용 예(호스트, 게임 lane):
+//   GameViewportUi viewport(allocator, windowHost);
+//   REQUIRE(viewport.Create());
+//   (void)viewport.Resize(width, height, scale);
+//   (void)subsystem.Attach(viewport);
+//   viewport.BeginFrame();
+//   auto route = viewport.RouteInput(player, event);   // ToGame이면 게임 입력에 넣는다
+//   (void)viewport.Record(window, *buffer);
+//
+// 수명: host와 allocator는 이 객체보다 오래 산다. 붙은 Widget의 ObjectRegistry도 이 객체보다
+// 오래 살아야 한다(미룬 해체 대기열이 UserWidget을 붙잡는다). 지우기 전에 Subsystem에서 Detach한다.
+// 붙은 채 지우면 Error를 남기고 스스로 Detach한다(그 Subsystem이 살아 있어야 한다).
+// 스레드: 게임 lane 전용이다.
+class ROCKS_UIWORLD_API GameViewportUi final {
+public:
+    // 전체 화면 canvas의 Overlay z 순서다(UE GameViewportSubsystem.cpp 192행 ZOrder + 10).
+    static constexpr int32 FullScreenZOrder = 10;
+
+    GameViewportUi(Allocator& allocator, GameViewportHost& host,
+                   const ViewportInputState& initial = {}) noexcept;
+    // 붙어 있으면 Error와 함께 Detach한 뒤 root를 떼고 Application을 닫는다(미룬 해체 통지를
+    // 돌린다 — UiToolkit 21.4절).
+    ~GameViewportUi() noexcept;
+    GameViewportUi(const GameViewportUi&) = delete;
+    GameViewportUi& operator=(const GameViewportUi&) = delete;
+
+    // root Overlay·플레이어 layer 묶음·전체 화면 canvas를 만든다. 두 번 부르면 Busy, 할당 실패는
+    // 그 오류다.
+    Result<void> Create() noexcept;
+
+    // 창 client 크기(픽셀)와 UI 배율이다. UI 좌표 = 픽셀 / 배율. 0 크기, 유한하지 않거나 0 이하
+    // 배율은 InvalidArgument다.
+    Result<void> Resize(uint32 width, uint32 height, float scale) noexcept;
+    // 창이 전체 화면인지다(LockInFullscreen 판정).
+    void SetFullscreen(bool fullscreen) noexcept;
+    // 창(창 안 viewport면 그 패널)의 키보드 focus다. 첫 값은 focus 있음이다. 잃으면 capture를 푼다
+    // (UE 영구 capture도 focus 상실에서 푼다). 되찾음은 입력 사건이 없으므로 호스트가 늘 이것으로
+    // 알린다. 되찾을 때 captureAllowed이고 영구 capture 모드이며 입력 무시가 아니고 크기가
+    // 정해졌으면 viewport 가운데를 기준으로 바로 capture한다(UE OnFocusReceived — SceneViewport.cpp
+    // 1418–1440행). 게임 창(Sandbox)은 늘 켠다. Strata Tryout은 늘 끈다: UE 에디터의 마우스 원인
+    // capture는 누름 경로가 먼저 걸므로, 포인터로 focus를 얻으면 이것을 부른 뒤 그 누름을
+    // RouteInput에 보낸다(누른 자리에서 capture하고 첫 누름 소비를 지킨다 — 51.5절).
+    //
+    // 사용 예(Tryout 패널이 누름으로 focus를 얻음):
+    //   viewport.SetWindowFocused(true, false);
+    //   auto route = viewport.RouteInput(player, pressEvent);
+    void SetWindowFocused(bool focused, bool captureAllowed) noexcept;
+
+    // 플레이어 layer를 플레이어 묶음 끝에 더한다. 오류: 만들기 전 NotReady, null handle
+    // InvalidArgument, 이미 있으면 AlreadyExists, 할당 실패.
+    Result<SharedPtr<ui::AnchorCanvas>> AddPlayerLayer(ObjectHandle player) noexcept;
+    // 플레이어 layer를 지운다. 위의 Widget을 먼저 떼야 한다(남았으면 Busy — 51.5절, layer 소멸은
+    // Widget 통지 길이 아니다). 없으면 NotFound다. 그 플레이어의 UI focus·포인터 상태도 지운다.
+    Result<void> RemovePlayerLayer(ObjectHandle player) noexcept;
+    // 플레이어 layer다(없으면 null).
+    SharedPtr<ui::AnchorCanvas> PlayerLayer(ObjectHandle player) const noexcept;
+    // index번째로 더한 플레이어의 layer다(WorldWidgetComponent playerId 해석 — 없으면 null).
+    SharedPtr<ui::AnchorCanvas> PlayerLayerAt(uint32 index) const noexcept;
+    uint32 PlayerLayerCount() const noexcept;
+    // 플레이어의 UI 사용자 번호(Application user)다. 없으면 NotFound다.
+    Result<uint32> PlayerUser(ObjectHandle player) const noexcept;
+    // 모든 플레이어 layer 위의 전체 화면 canvas다(만들기 전 null).
+    const SharedPtr<ui::AnchorCanvas>& FullScreenLayer() const noexcept;
+    ui::Application& App() noexcept;
+
+    // 프레임을 시작한다(미룬 해체 통지가 여기서 돈다 — 21.4절). 입력 라우팅 전에 부른다.
+    void BeginFrame() noexcept;
+    // 배치·그리기 목록을 갱신해 창 대상(window)을 buffer에 더한다. buffer는 다음 RecordWindows까지
+    // 이 객체의 그리기 묶음을 가리킨다. 오류: 만들기 전이거나 크기가 없으면 NotReady, 배치·그리기·
+    // 버퍼 오류는 그 오류.
+    Result<void> Record(ui::UiWindowSurfaceId window, ui::UiDrawBuffer& buffer) noexcept;
+    // 창 안 영역에 놓인 viewport를 그린다. 배치·그리기 목록을 갱신해 target(Resize 크기, 투명
+    // 바탕)에 그리는 보관 pass를 buffer에 쌓는다(WorldWidgetPresenter와 같은 길). 보관 pass는
+    // 다음 대상 앞에 그려지므로 호스트는 이 텍스처를 쓰는 자기 창 대상(AddWindow)보다 먼저
+    // 부른다. target은 호스트가 Resize 크기로 만들어 쥔다. 오류: 만들기 전이거나 크기가 없으면
+    // NotReady, 빈 target은 InvalidArgument, 배치·그리기·버퍼 오류는 그 오류.
+    //
+    // 사용 예(Strata viewport 패널 — 장면 그림 위에 합성):
+    //   (void)viewport.Resize(panelWidth, panelHeight, scale);
+    //   (void)viewport.RecordToTexture(gameUiTexture, *buffer);
+    //   ... 패널 Element가 장면 이미지 위에 gameUiTexture를 그린다
+    //   (void)buffer->AddWindow(editorWindow, width, height, clear, editorBatch);
+    Result<void> RecordToTexture(ui::UiTextureId target, ui::UiDrawBuffer& buffer) noexcept;
+
+    // player의 입력 사건 하나를 보낸다. 마우스·터치·키·문자·패드는 UI(InputAdapter)와 게임 중
+    // 어디로 갈지 정하고, 창 사건(focus 상실·capture 상실·마우스 떠남·테두리 누름)은 UI에 알린 뒤
+    // ToGame이다 (게임 입력 상태도 정리해야 한다). 오류: 없는 플레이어 NotFound, UI 라우팅 오류.
+    Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+
+    // 입력 상태를 바꾼다(마지막으로 쓴 쪽이 이긴다 — UE ApplyInputMode가 viewport 하나를 바꾼다).
+    // releaseCapture이거나, 입력 무시를 켜거나 capture 모드가 없음이 되면 걸린 capture를 푼다(UE
+    // UiOnly·GameAndUi의 ReleaseMouseCapture). 잠금·커서·상대 이동은 새 상태대로 한 번에 다시
+    // 건다.
+    void SetInputState(const ViewportInputState& state, bool releaseCapture = false) noexcept;
+    const ViewportInputState& InputState() const noexcept;
+    // 걸린 capture를 푼다(UE SlateOperations.ReleaseMouseCapture — UiOnly·GameAndUi 적용).
+    void ReleaseCapture() noexcept;
+    // 창 focus가 있으면 지금 capture한다(UE GameOnly의 UseHighPrecisionMouseMovement). 기준점은
+    // 마지막 포인터 위치이고, 아직 모르면 viewport 가운데다. 입력 무시나 capture 없음 모드면
+    // 아무것도 하지 않는다.
+    void CaptureNow() noexcept;
+    bool IsCaptured() const noexcept;
+    // 그 플레이어의 UI focus를 비운다(viewport focus — UE GameOnly SetUserFocus(viewport)). 없는
+    // 플레이어는 NotFound다.
+    Result<void> ClearUserFocus(ObjectHandle player) noexcept;
+
+private:
+    friend class GameViewportUiSubsystem;
+
+    struct PlayerEntry {
+        ObjectHandle player;
+        SharedPtr<ui::AnchorCanvas> layer;
+        uint32 user = 0;
+    };
+
+    const PlayerEntry* FindPlayer(ObjectHandle player) const noexcept;
+    uint32 FreeUser() const noexcept;
+    bool CaptureStartsOn(input::MouseButton button) const noexcept;
+    // 상대 이동 기준점이 anchor인 capture를 건다(viewport 지역 픽셀).
+    void BeginCapture(Vec2 anchor) noexcept;
+    // 마지막 포인터 위치다. 아직 모르면 viewport 가운데다(UE SceneViewport.cpp 1435행).
+    Vec2 PointerAnchor() const noexcept;
+    Vec2 ViewportCenter() const noexcept;
+    // 누른 왼쪽·가운데·오른쪽 단추 묶음을 사건대로 갱신한다.
+    void TrackButtons(const input::InputEvent& event) noexcept;
+    // capture 중 놓음이 capture를 푸는지다(UE SceneViewport.cpp 832–860행).
+    bool ReleasesCaptureOn(const input::InputEvent& event) const noexcept;
+    // 창 focus를 잃었다(capture와 누른 단추를 잊는다).
+    void LoseWindowFocus() noexcept;
+    // 가둠·커서 숨김·상대 이동을 지금 상태에 맞춘다(바뀐 것만 host에 부른다).
+    void SyncWindow() noexcept;
+    // 배치·그리기 목록을 지금 크기로 갱신한다(Record·RecordToTexture 공용).
+    Result<void> UpdateBatch() noexcept;
+    Result<InputRoute> RoutePointer(const input::InputEvent& event) noexcept;
+    Result<InputRoute> RouteKey(const input::InputEvent& event) noexcept;
+
+    Allocator& allocator_;
+    GameViewportHost& host_;
+    ui::Application app_;
+    ui::InputAdapter adapter_;
+    ui::DrawBatch batch_;
+    SharedPtr<ui::Overlay> root_;
+    SharedPtr<ui::Overlay> players_;
+    SharedPtr<ui::AnchorCanvas> fullScreen_;
+    Array<PlayerEntry> entries_;
+    ViewportInputState state_;
+    // Attach한 Subsystem이다(붙은 채 지워질 때 스스로 Detach — Subsystem이 놓는다).
+    GameViewportUiSubsystem* attachedTo_ = nullptr;
+    Vec2 lastPointer_{};
+    Vec2 captureAnchor_{};
+    float scale_ = 1.0f;
+    uint32 width_ = 0;
+    uint32 height_ = 0;
+    // 누른 단추 묶음이다(MouseButton 값 번째 bit — 왼쪽·오른쪽·가운데만).
+    uint8 pressedButtons_ = 0;
+    bool pointerKnown_ = false;
+    bool windowFocused_ = true;
+    bool fullscreen_ = false;
+    bool captured_ = false;
+    bool mouseLocked_ = false;
+    bool cursorHidden_ = false;
+    bool pointerLocked_ = false;
+};
+
+} // namespace rocks

@@ -56,6 +56,8 @@ struct ProgressWindowItem {
 
 // 알림으로 남길 실패 끝이다(28장 STD101).
 struct ProgressFailureNotice {
+    // 끝난 작업이다(셸이 Show Message Log를 고를 때 본다 — ScriptRuntime 37-EI6f4d.ko.md d3-D3).
+    ProgressTaskId task = NoProgressTask;
     Text title;
     // Finish의 사유다(없으면 무효 Text — 보이는 쪽이 outcome 이름을 쓴다).
     Text detail;

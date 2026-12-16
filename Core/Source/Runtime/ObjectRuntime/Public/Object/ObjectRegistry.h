@@ -1637,10 +1637,11 @@ private:
                            const detail::StructElementLocation* element) noexcept;
     // 열린 구간과 컨테이너 위치(owner 저장소 안)를 확인한다.
     void CheckBatchContainer(const void* storage, usize bytes) const noexcept;
-    // 게시로 빠지는 옛 대상을 검사합에 넣는다.
+    // 게시로 빠지는 옛 대상을 검사합에 넣는다. 소속 owner면 장부 감소를 미뤄 기록한다(13.4절).
     void NoteBatchRemoved(ObjectHandle removed) noexcept;
     // 새 값 하나를 정규화(null)·재확인·shade하고 검사합에 넣는다. 재확인에 실패해도 retained(state,
     // 값)가 참이면(컨테이너 옛 내용의 대상 — 이미 게시된 간선, 리플렉션 B9i5) 검사합에만 넣는다.
+    // 소속 owner면 두 경우 모두 장부를 늘린다(13.4절).
     void PublishBatchTarget(ObjectHandle& value, const void* nativeType,
                             bool (*retained)(const void*, ObjectHandle) noexcept = nullptr,
                             const void* state = nullptr) noexcept;
@@ -1763,6 +1764,9 @@ private:
     uint64 batchApplied_ = 0;
     bool batchActive_ = false;
     bool batchPublished_ = false;
+    // 묶음 게시 owner가 클러스터 소속이라 빠지고 들어오는 값마다 장부를 고친다(GC 설계 13.4절 —
+    // BeginBatchPublish가 정한다).
+    bool batchLedger_ = false;
     // 객체별 변경 통지 상태(Docs/Design/ChangeNotification.ko.md CN-D4 — 슬롯 index → 상태, 첫 구독
     // 때 만들고 비면 반환한다). 상태가 있는 슬롯은 hot 레코드의 notified bit가 켜져 있다. 소유
     // 스레드만 읽고 바꾼다. 통지 중 깊이(CN-D6)와 구독 목록 일련번호(해제 handle의 ABA 방지)다.

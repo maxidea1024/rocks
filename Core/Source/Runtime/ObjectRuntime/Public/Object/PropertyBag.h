@@ -3,7 +3,10 @@
 #include <Core/Text/Name.h>
 #include <Localization/Text.h>
 #include <Object/InstancedStruct.h>
+#include <Object/PropertyBagArrayRef.h>
 #include <Object/PropertyBagLayout.h>
+#include <Object/PropertyBagMapRef.h>
+#include <Object/PropertyBagSetRef.h>
 #include <Object/PropertyBagTypes.h>
 #include <Object/RuntimeTypeOps.h>
 
@@ -167,7 +170,24 @@ public:
     Result<const void*> GetStruct(StringView name, TypeId structType) const noexcept;
     Result<void> SetStruct(StringView name, TypeId structType, const void* value) noexcept;
 
+    // ---- 컨테이너 멤버(UE GetArrayRef·GetMutableArrayRef·GetSetRef·GetMapRef — 2.13절). View는
+    // 읽기, Ref는 쓰기다. 이름이 없으면 NotFound, 그 컨테이너가 아니면 TypeMismatch다. 돌려준
+    // View·Ref는 배치를 lease 없이 가리키므로 이 묶음의 서술 변경·대입·Reset·이동(원천 쪽)·소멸
+    // 전까지만 유효하다. 단일 값 API(GetValue·SetValue·GetInt64 등)는 컨테이너 멤버에
+    // TypeMismatch다. ----
+    Result<PropertyBagArrayView> GetArray(StringView name) const noexcept;
+    Result<PropertyBagArrayRef> GetMutableArray(StringView name) noexcept;
+    Result<PropertyBagSetView> GetSet(StringView name) const noexcept;
+    Result<PropertyBagSetRef> GetMutableSet(StringView name) noexcept;
+    Result<PropertyBagMapView> GetMap(StringView name) const noexcept;
+    Result<PropertyBagMapRef> GetMutableMap(StringView name) noexcept;
+
 private:
+    // 이름 멤버가 kind 컨테이너면 그 번호다(없으면 NotFound, 다른 종류면 TypeMismatch).
+    Result<usize> ContainerIndex(StringView name, ValueKind kind) const noexcept;
+    // 번호 멤버의 상자 값 주소다(칸 structure).
+    void* MemberBox(usize index) const noexcept;
+
     // 서술 목록 descs로 새 값을 만들어 같은 id 값을 옮긴 뒤 바꾼다(변경 함수의 공통 끝).
     Result<void> Rebuild(TypeRegistry& types, Allocator& allocator,
                          Span<const PropertyBagPropertyDesc> descs, Array<Guid>* skipped,

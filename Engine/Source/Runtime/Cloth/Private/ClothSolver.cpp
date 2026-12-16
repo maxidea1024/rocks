@@ -608,6 +608,74 @@ int32 ClothSolver::ActiveLod(uint32 cloth) const noexcept {
     return state_->cloths[cloth].activeLod;
 }
 
+BoxSphereBounds<double> ClothSolver::CalculateBounds() const noexcept {
+    BoxSphereBounds<double> bounds;
+    if (!state_) {
+        return bounds;
+    }
+
+    const ClothSolverState& state = *state_;
+    bounds.origin = state.solverOrigin;
+    const float largest = NumericLimits<float>::Max();
+    Vec3 low(largest, largest, largest);
+    Vec3 high(-largest, -largest, -largest);
+    bool any = false;
+    // UE GrowToInclude: Min(a, b) = a ≤ b ? a : b, Max(a, b) = a ≥ b ? a : b.
+    const auto lower = [](float a, float b) noexcept { return a <= b ? a : b; };
+    const auto higher = [](float a, float b) noexcept { return a >= b ? a : b; };
+    for (const ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.steppedLod == ClothNoLod) {
+            continue;
+        }
+
+        const ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.steppedLod)];
+        for (usize index = lod.offset; index < lod.offset + lod.count; ++index) {
+            const Vec3& x = state.x[index];
+            low = Vec3(lower(low.x, x.x), lower(low.y, x.y), lower(low.z, x.z));
+            high = Vec3(higher(high.x, x.x), higher(high.y, x.y), higher(high.z, x.z));
+            any = true;
+        }
+    }
+
+    if (!any) {
+        return bounds;
+    }
+
+    // Chaos TAABB::Center·Extents(float)다.
+    const Vec3 size = high - low;
+    const Vec3 center = size * 0.5f + low;
+    float squaredRadius = 0.0f;
+    for (const ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.steppedLod == ClothNoLod) {
+            continue;
+        }
+
+        const ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.steppedLod)];
+        for (usize index = lod.offset; index < lod.offset + lod.count; ++index) {
+            const Vec3 offset = state.x[index] - center;
+            const float lengthSquared =
+                offset.x * offset.x + offset.y * offset.y + offset.z * offset.z;
+            squaredRadius = higher(squaredRadius, lengthSquared);
+        }
+    }
+
+    // UE FBoxSphereBounds(L + s × c, s × FVector(크기 × 0.5f), s × √r²): float 벡터 × double 배율은
+    // double로 곱해 float로 좁힌다(UE TVector<float>::operator*).
+    const double scale = state.solverScale;
+    const Vec3 scaledCenter(static_cast<float>(static_cast<double>(center.x) * scale),
+                            static_cast<float>(static_cast<double>(center.y) * scale),
+                            static_cast<float>(static_cast<double>(center.z) * scale));
+    bounds.origin = state.solverOrigin + Vec3d(static_cast<double>(scaledCenter.x),
+                                               static_cast<double>(scaledCenter.y),
+                                               static_cast<double>(scaledCenter.z));
+    const Vec3 half = size * 0.5f;
+    bounds.boxExtent =
+        Vec3d(static_cast<double>(half.x) * scale, static_cast<double>(half.y) * scale,
+              static_cast<double>(half.z) * scale);
+    bounds.sphereRadius = static_cast<double>(math::Sqrt(squaredRadius)) * scale;
+    return bounds;
+}
+
 Span<const Vec3> ClothSolver::Positions(uint32 cloth) const noexcept {
     const int32 lodIndex = ActiveLod(cloth);
     if (lodIndex == ClothNoLod) {

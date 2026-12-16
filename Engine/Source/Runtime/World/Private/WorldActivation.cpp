@@ -145,6 +145,7 @@ bool World::EnableComponent(ObjectHandle component, bool enabled, bool spawning)
 
         value.enabledApplied_ = enabled;
         SetTicksEnabled(value.ticks_, TicksActive(value));
+        SyncTickFunctionsEnabled(component, value.enabledApplied_ && !value.externalStartHeld_);
         if (!enabled && value.externalEnabled_) {
             value.externalEnabled_ = false;
             disableOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Disable);

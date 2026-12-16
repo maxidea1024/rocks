@@ -339,4 +339,48 @@ TEST(Renderer_VolumetricCloudShadowSample) {
                                               map.farDepthKm, map.anchorCm, &depth) == 1.0);
 }
 
+// 맵을 읽는 쪽 상수(44.5d절 VC4b): 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이고, 있으면 그 view
+// 카메라 기준 translated → 광원 clip 행렬(기준점 → clip (0, 0)·z 0.5)과 (far km, 표면 강도, 대기
+// 강도, 1)이다.
+TEST(Renderer_CloudShadowSamplingConstants) {
+    const render::VolumetricCloudLayer layer = ShadowLayer(6360.0, 5.0, 15.0);
+    const render::VolumetricCloudSettings settings = ShadowSettingsNoSnap();
+    render::RenderLightDesc light = ShadowSun(Vec3d(0.0, 0.0, 1.0));
+    light.cloudShadowOnSurfaceStrength = 0.25f;
+    light.cloudShadowOnAtmosphereStrength = 0.75f;
+    const render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudShadowMapOf(layer, light, settings, Vec3d(0.0, 0.0, 100.0), 0);
+    const render::VolumetricCloudShadowMap* const maps[render::VolumetricCloudShadowMaxLights] = {
+        &map, nullptr};
+    const render::RenderLightDesc lights[render::VolumetricCloudShadowMaxLights] = {light, light};
+    const Vec3d camera(1000.0, -2000.0, 300.0);
+    const render::CloudShadowSamplingConstants constants =
+        render::ComputeCloudShadowSamplingConstants(maps, lights, camera);
+    CHECK(ShadowNear(constants.cloudShadowSampling0.x, map.farDepthKm, 1e-3));
+    CHECK(constants.cloudShadowSampling0.y == 0.25f && constants.cloudShadowSampling0.z == 0.75f &&
+          constants.cloudShadowSampling0.w == 1.0f);
+    const Vec3d anchor = map.anchorCm - camera;
+    const shader::ShaderFloat4x4& toClip = constants.cloudShadowTranslatedToClip0;
+    double clip[4] = {};
+    for (int column = 0; column < 4; ++column) {
+        clip[column] = anchor.x * toClip.m[0][column] + anchor.y * toClip.m[1][column] +
+                       anchor.z * toClip.m[2][column] + toClip.m[3][column];
+    }
+
+    CHECK(ShadowNear(clip[0], 0.0, 1e-4) && ShadowNear(clip[1], 0.0, 1e-4));
+    CHECK(ShadowNear(clip[2], 0.5, 1e-4) && ShadowNear(clip[3], 1.0, 1e-6));
+
+    const shader::ShaderFloat4x4& absent = constants.cloudShadowTranslatedToClip1;
+    bool identity = true;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            identity = identity && absent.m[row][column] == (row == column ? 1.0f : 0.0f);
+        }
+    }
+
+    CHECK(identity);
+    CHECK(constants.cloudShadowSampling1.x == 1.0f && constants.cloudShadowSampling1.y == 0.0f &&
+          constants.cloudShadowSampling1.z == 0.0f && constants.cloudShadowSampling1.w == 0.0f);
+}
+
 } // namespace rocks::test

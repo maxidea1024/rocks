@@ -439,6 +439,7 @@ void ShellSparksSave::OnFinished(const ProjectRebuild& rebuild) noexcept {
 }
 
 void ShellSparksSave::BeginProgress() noexcept {
+    lastTaskId_ = NoProgressTask;
     const Text title(SparksCompileProgressTitle);
     ProgressTaskDesc desc;
     desc.title = &title;
@@ -462,6 +463,7 @@ void ShellSparksSave::BeginProgress() noexcept {
     }
 
     task_ = Move(begun.Value());
+    lastTaskId_ = task_.Id();
 }
 
 void ShellSparksSave::SetProgressStage(const SparksCompileProgress& progress) noexcept {

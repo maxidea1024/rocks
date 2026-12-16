@@ -160,8 +160,17 @@ void SourceCodeAccess::Tick(double nowSeconds) noexcept {
         return;
     }
 
-    if (running.Value() == source_code::VisualStudioOpen::Opened) {
+    switch (running.Value()) {
+    case source_code::VisualStudioOpen::Opened:
         ClearPendingOpen();
+        break;
+    case source_code::VisualStudioOpen::OpenedWithoutLine:
+        NoteOpenedWithoutLine(pendingPath_.View(), pendingLine_);
+        ClearPendingOpen();
+        break;
+    case source_code::VisualStudioOpen::NoInstance:
+    case source_code::VisualStudioOpen::Busy:
+        break;
     }
 }
 
@@ -207,6 +216,9 @@ Result<void> SourceCodeAccess::OpenInVisualStudio(StringView path, uint32 line,
     switch (running.Value()) {
     case source_code::VisualStudioOpen::Opened:
         return Result<void>::Success();
+    case source_code::VisualStudioOpen::OpenedWithoutLine:
+        NoteOpenedWithoutLine(path, targetLine);
+        return Result<void>::Success();
     case source_code::VisualStudioOpen::Busy:
         return SetPendingOpen(path, targetLine, targetColumn);
     case source_code::VisualStudioOpen::NoInstance:
@@ -218,7 +230,19 @@ Result<void> SourceCodeAccess::OpenInVisualStudio(StringView path, uint32 line,
         return found;
     }
 
-    const StringView arguments[] = {VisualStudioEditOption, path};
+    // devenv는 Windows 구분자를 받는다(`//server` 꼴이 스위치로 읽히지 않게 — UE
+    // MakePlatformFilename).
+    String windowsPath(allocator_);
+    if (auto copied = windowsPath.TryAssign(path); !copied) {
+        return copied;
+    }
+
+    if (auto replaced = windowsPath.TryReplace("/", "\\", StringComparison::CaseSensitive);
+        !replaced) {
+        return Result<void>::Failure(replaced.Error());
+    }
+
+    const StringView arguments[] = {VisualStudioEditOption, windowsPath.View()};
     auto launched = launcher_.Launch(devenv.View(), arguments);
     if (!launched) {
         return Result<void>::Failure(launched.Error());
@@ -246,6 +270,11 @@ void SourceCodeAccess::ClearPendingOpen() noexcept {
     pending_ = false;
     pendingTimed_ = false;
     pendingPath_.Clear();
+}
+
+void SourceCodeAccess::NoteOpenedWithoutLine(StringView path, uint32 line) noexcept {
+    Log::Warning(LogEditorFramework,
+                 "Visual Studio opened {Path} but could not move to line {Line}", path, line);
 }
 
 void SourceCodeAccess::NoteLaunch(const source_code::SourceLaunch& launched,

@@ -5,6 +5,7 @@
 #include <EditorBackend/Documents/AutosaveParticipant.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/WorldEditing/WorldSaveHook.h>
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/World.h>
 
@@ -49,8 +50,9 @@ public:
     // level id를 편입한 Level을 그 레벨 패키지로 저장한다(LevelAssetsEditor SaveLevel — 성공하면
     // 집합이 dirty를 지우고 저장 수를 올린다, 기록부는 그대로라 저장 뒤에도 undo한다). lock은 쥔
     // 에셋 DB 잠금이다. 오류(진단은 failure): TrackLevels 전 NotReady, 기록부가 쉬지 않음(열린
-    // Transaction·적용 중)·이 문서의 끌기·안전 지점 밖(World::IsSettled 거짓) Busy, 그 id를 편입한
-    // Level이 없음 NotFound, 그 밖은 SaveLevel의 오류.
+    // Transaction·적용 중)·이 문서의 끌기·안전 지점 밖(World::IsSettled 거짓)·저장 전 hook 안
+    // Busy, 그 id를 편입한 Level이 없음 NotFound, 그 밖은 SaveLevel의 오류. 검사 뒤 쓰기 전에 저장
+    // 전 hook(SetSaveHook)을 부르고, 그 뒤 World가 정착하지 않았으면 Busy다.
     //
     // 사용 예:
     //   AssetDiagnostic failure;
@@ -67,6 +69,12 @@ public:
     //   (void)autosave.AddParticipant(document.Autosave());
     AutosaveParticipant& Autosave() noexcept {
         return *this;
+    }
+
+    // 저장 전 hook을 건다(40장 40.17절 1 — WorldSaveHook, 빈 hook이면 뗀다). SaveLevel·자동 저장
+    // 사본이 검사 뒤 쓰기 전에 부른다. hook의 context는 걸린 동안 산다.
+    void SetSaveHook(WorldSaveHook hook) noexcept {
+        saveHook_ = hook;
     }
 
     bool Contains(ObjectHandle object) const noexcept override;
@@ -100,6 +108,10 @@ private:
     Result<void> WriteLevelCopy(AssetId id, StringView path,
                                 AssetDiagnostic* failure) noexcept override;
 
+    // 저장 전 hook을 부른다(없으면 성공): 돌아온 뒤 기록부가 쉬지 않거나 drag가 열렸으면 Fatal,
+    // World가 정착하지 않았으면 Busy다.
+    Result<void> RunSaveHook(AssetId level, bool copy) noexcept;
+
     // id를 편입한 Level을 level에 두고 참이다.
     bool FindLevel(AssetId id, ObjectHandle& level) const noexcept;
 
@@ -107,6 +119,9 @@ private:
     World& world_;
     RegistryEditing editing_;
     EditorPackageSet* levels_ = nullptr;
+    WorldSaveHook saveHook_{};
+    // 저장 전 hook을 부르는 중인지다(같은 문서 저장 재진입 Busy).
+    bool saving_ = false;
 };
 
 } // namespace rocks::editor
