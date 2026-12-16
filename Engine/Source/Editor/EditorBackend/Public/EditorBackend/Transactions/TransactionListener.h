@@ -46,8 +46,9 @@ struct TransactionEvent {
     // 단계가 바꾼 것이 있을 때 참이다. 선택만 바꾼 적용과 그 밖의 종류는 거짓이다.
     bool contentChanged = false;
     // 그 기록·적용이 닿은 추적 패키지다(Docs/Design/RocksStrata/19-EditDocuments.ko.md 19.3절 —
-    // 기록부를 나눠 쓰는 문서가 자기 패키지일 때만 revision을 올린다). StepRecorded·적용 통지는 그
-    // Transaction의 패키지 기록 전체, Unrecorded는 그 변경의 패키지다. 비어 있으면 모른다(추적기
+    // 기록부를 나눠 쓰는 문서가 자기 패키지일 때만 revision을 올린다). StepRecorded·적용 통지·
+    // Finalized는 그 Transaction의 패키지 기록 전체(Finalized는 40-PeerRequests 40.19절 2 — 에셋
+    // 변경 알림), Unrecorded는 그 변경의 패키지다. 비어 있으면 모른다(추적기
     // 없음·복사 실패 — 모든 문서가 자기 것으로 본다).
     Span<const AssetId> packages{};
 };

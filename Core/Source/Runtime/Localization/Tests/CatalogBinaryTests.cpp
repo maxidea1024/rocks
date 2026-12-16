@@ -179,8 +179,9 @@ void FillCodeRaw(CodeRaw& code, StringView key, StringView translations) noexcep
     code.raw.keys = key;
 }
 
-ErrorCode FillError(Span<const uint8> bytes, CatalogLimits limits = {}) noexcept {
-    auto filled = SetCodeTextRegistryFromCatalog(bytes, limits);
+ErrorCode FillError(Span<const uint8> bytes, CatalogLimits limits = {},
+                    StringView sourceCulture = "en") noexcept {
+    auto filled = SetCodeTextRegistryFromCatalog(bytes, sourceCulture, limits);
     return filled ? ErrorCode::None : filled.Error();
 }
 
@@ -866,7 +867,7 @@ TEST(CatalogBinaryFillsTheCodeTextRegistry) {
 
         // 등록부를 통째 바꾼다: 코드 문구만 들고(비코드 항목은 없다), 저장된 CodeLiteral이 파일
         // 원문을 보이며, 앞 항목은 없다.
-        REQUIRE(SetCodeTextRegistryFromCatalog(bytes.View()));
+        REQUIRE(SetCodeTextRegistryFromCatalog(bytes.View(), "en"));
         CHECK(CodeTextRegistrySize() == 2);
         {
             auto ok = Text::CodeLiteral(OkKey, "Stored");
@@ -878,7 +879,16 @@ TEST(CatalogBinaryFillsTheCodeTextRegistry) {
             CHECK(IsCodeLiteralOf(gone.Value(), "CatalogTest.Sentinel", "Stored"));
         }
 
-        // 실패하면 등록부는 그대로다: 키 표 없는 파일, 판, 한도, 한도 상한, 손상.
+        // 실패하면 등록부는 그대로다: 원문 언어 인자가 정규화 표기가 아님, 다른 언어 파일, 키 표
+        // 없는 파일, 판, 한도, 한도 상한, 손상.
+        CHECK(FillError(bytes.View(), {}, "EN") == ErrorCode::InvalidArgument);
+        CHECK(FillError(bytes.View(), {}, "") == ErrorCode::InvalidArgument);
+        CHECK(FillError(bytes.View(), {}, "fr") == ErrorCode::CorruptData);
+        auto french = CatalogSnapshot::Create("fr", 1, Span<const CatalogEntry>(entries));
+        REQUIRE(french);
+        Array<uint8> frenchBytes(allocator);
+        REQUIRE(WriteCatalogBinary(french.Value(), Span<const StringView>(keys), frenchBytes));
+        CHECK(FillError(frenchBytes.View()) == ErrorCode::CorruptData);
         Array<uint8> plain(allocator);
         REQUIRE(WriteCatalogBinary(made.Value(), plain));
         CHECK(FillError(plain.View()) == ErrorCode::InvalidArgument);
@@ -907,7 +917,7 @@ TEST(CatalogBinaryFillsTheCodeTextRegistry) {
         // 지운 문구라 Error다(Warning이 아니다).
         Array<uint8> noCode(allocator);
         REQUIRE(WriteCatalogBinary(made.Value(), Span<const StringView>(), noCode));
-        REQUIRE(SetCodeTextRegistryFromCatalog(noCode.View()));
+        REQUIRE(SetCodeTextRegistryFromCatalog(noCode.View(), "en"));
         CHECK(CodeTextRegistrySize() == 0);
         {
             LogInstallScope installed(logs);

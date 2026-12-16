@@ -368,8 +368,26 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
     return constants;
 }
 
+double VolumetricCloudShadowMapOctaveTransmittance(double opticalDepth, double extinctionFactor,
+                                                   uint32 octave) noexcept {
+    double factor = 1.0;
+    for (uint32 index = 0; index < octave; ++index) {
+        factor *= extinctionFactor;
+    }
+
+    return platform::PlatformMath::Exp(-opticalDepth * factor);
+}
+
 VolumetricCloudLayerReferenceResult
 EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept {
+    if (input.lightTransmittance == VolumetricCloudLightTransmittance::ShadowMap &&
+        input.shadowOpticalDepth == nullptr) {
+        const double invalid = platform::PlatformMath::QuietNaN<double>();
+        VolumetricCloudLayerReferenceResult rejected;
+        rejected.color = Vec4d(invalid, invalid, invalid, invalid);
+        return rejected;
+    }
+
     const Vec3d extinction = CloudClampCoefficient(input.extinction);
     const Vec3d emissive = CloudClampCoefficient(input.emissive);
     VolumetricCloudLayerReferenceResult result;
@@ -443,7 +461,22 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
                 shadow[light][octave] = Vec3d(1.0, 1.0, 1.0);
             }
 
-            if (!scatters || !input.lights[light].enabled) {
+            if (!scatters || !input.lights[light].enabled ||
+                input.lightTransmittance == VolumetricCloudLightTransmittance::None) {
+                continue;
+            }
+
+            if (input.lightTransmittance == VolumetricCloudLightTransmittance::ShadowMap) {
+                // 그림자 맵 경로(44.5d절 VC4b — GPU처럼 translated = 방향 × 거리 cm, 회색 광학
+                // 깊이)다.
+                const double opticalDepth =
+                    input.shadowOpticalDepth(light, input.direction * t, input.shadowContext);
+                for (uint32 octave = 0; octave < media[light].count; ++octave) {
+                    const double value = VolumetricCloudShadowMapOctaveTransmittance(
+                        opticalDepth, extinctionFactor, octave);
+                    shadow[light][octave] = Vec3d(value, value, value);
+                }
+
                 continue;
             }
 

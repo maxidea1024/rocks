@@ -233,6 +233,9 @@ enum class TestMaterial : uint8 {
     // Volume 반공간(44.5d절 VC4a — 원본 M_VolumeConstant와 같은 albedo, world X ≥ 0에서만 소멸
     // 0.002, 장면 CS 경계 run만 쓴다).
     VolumeHalfSpace,
+    // Volume 상수 + 기본값 고급 출력 노드(44.5d절 VC4b — 광원 그림자 ray march, 매질은
+    // M_VolumeConstant와 같다, 장면 CL과 맵 없는 CS run).
+    VolumeConstantRayMarch,
     Count
 };
 
@@ -317,7 +320,8 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_TranslucentContact",
                                          "/Game/Materials/M_TranslucentContactOff",
                                          "/Game/Materials/M_VolumeConstant",
-                                         "/Game/Materials/M_VolumeHalfSpace"};
+                                         "/Game/Materials/M_VolumeHalfSpace",
+                                         "/Game/Materials/M_VolumeConstantRayMarch"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -340,7 +344,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1416,9 +1420,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 71, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 72, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6375,9 +6380,16 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
-        packet.changes.volumetricCloud.material = MaterialIdOf(
-            mode == VolumetricCloudSceneMode::CloudShadowBoundary ? TestMaterial::VolumeHalfSpace
-                                                                  : TestMaterial::VolumeConstant);
+        // 장면 CL·맵 없는 CS run은 ray march 머티리얼, 맵을 만들거나 읽는 CS run은 노드 없는
+        // 머티리얼(경계 run은 반공간)이다(44.5d절 VC4b).
+        TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
+        if (VolumetricCloudSceneRayMarchShadow(mode)) {
+            cloudMaterial = TestMaterial::VolumeConstantRayMarch;
+        } else if (mode == VolumetricCloudSceneMode::CloudShadowBoundary) {
+            cloudMaterial = TestMaterial::VolumeHalfSpace;
+        }
+
+        packet.changes.volumetricCloud.material = MaterialIdOf(cloudMaterial);
     }
 
     // 1/2 추적 run은 프레임마다 렌더러가 export한 맵 공간 오프셋을 기록하고 그 프레임의 최종 맵이
@@ -16479,13 +16491,17 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator)};
                 const VolumetricCloudSceneMode shadowModes[] = {
                     VolumetricCloudSceneMode::CloudShadow,
                     VolumetricCloudSceneMode::CloudShadowHalf,
                     VolumetricCloudSceneMode::CloudShadowBoundary,
                     VolumetricCloudSceneMode::CloudShadowNoStrength,
-                    VolumetricCloudSceneMode::CloudShadowDisabled};
+                    VolumetricCloudSceneMode::CloudShadowDisabled,
+                    VolumetricCloudSceneMode::CloudShadowApplied,
+                    VolumetricCloudSceneMode::CloudShadowNone};
                 static_assert(sizeof(shadowModes) / sizeof(shadowModes[0]) ==
                               VolumetricCloudShadowSceneRunCount);
                 for (uint32 index = 0; index < VolumetricCloudShadowSceneRunCount; ++index) {
@@ -16495,7 +16511,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                             shadowModes[index], removals, shadowRuns[index]);
                 }
 
-                CheckVolumetricCloudShadowScene(cloudRuns, shadowRuns, &Check);
+                CheckVolumetricCloudShadowScene(cloudRuns, shadowRuns, allocator, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

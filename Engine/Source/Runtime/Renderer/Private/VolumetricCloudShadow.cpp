@@ -208,6 +208,34 @@ ComputeVolumetricCloudShadowConstants(const VolumetricCloudLayer& layer,
     return constants;
 }
 
+CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
+    const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
+    const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
+    const Vec3d& viewCameraCm) noexcept {
+    shader::ShaderFloat4x4 matrices[VolumetricCloudShadowMaxLights];
+    shader::ShaderFloat4 sampling[VolumetricCloudShadowMaxLights];
+    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+        if (maps[light] == nullptr) {
+            matrices[light] = ToShaderMatrix(Mat4d::Identity());
+            sampling[light] = ShadowFloat4(1.0, 0.0, 0.0, 0.0);
+            continue;
+        }
+
+        matrices[light] =
+            ToShaderMatrix(VolumetricCloudShadowTranslatedToClip(*maps[light], viewCameraCm));
+        sampling[light] =
+            ShadowFloat4(maps[light]->farDepthKm, lights[light].cloudShadowOnSurfaceStrength,
+                         lights[light].cloudShadowOnAtmosphereStrength, 1.0);
+    }
+
+    CloudShadowSamplingConstants constants;
+    constants.cloudShadowTranslatedToClip0 = matrices[0];
+    constants.cloudShadowTranslatedToClip1 = matrices[1];
+    constants.cloudShadowSampling0 = sampling[0];
+    constants.cloudShadowSampling1 = sampling[1];
+    return constants;
+}
+
 VolumetricCloudShadowTexel
 EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
                                    const VolumetricCloudShadowMap& map, const IntVec2& tracingTexel,

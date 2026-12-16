@@ -26,7 +26,7 @@ Result<SharedPtr<ui::Element>> MessageLogMessageSource::CreateRow(Allocator& all
     auto ready = row.Value()->Initialize(
         MessageLogMessageRow::OpenHandler::CreateLambda([view](uint64 key) noexcept {
             const usize index = MessageLogView::IndexOf(key);
-            if (index < view->VisibleCount()) {
+            if (view->EnsureCurrent() && index < view->VisibleCount()) {
                 view->OpenMessageSource(view->VisibleMessage(index));
             }
         }));
@@ -39,6 +39,11 @@ Result<void> MessageLogMessageSource::BindRow(ui::Element& row, ui::TableItem it
     const MessageLogListing* listing = view_.SelectedListingObject();
     if (listing == nullptr || index >= view_.VisibleCount()) {
         return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // listing이 바뀐 뒤 다시 짓기 전이면 옛 글을 둔다(다음 갱신이 다시 묶는다 — d3 리뷰 M1).
+    if (!view_.IsCurrent() || view_.VisibleMessage(index) >= listing->Count()) {
+        return Result<void>::Success();
     }
 
     return ui::StaticElementCast<MessageLogMessageRow>(row).Bind(

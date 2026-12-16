@@ -8,6 +8,7 @@
 #include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshCloth.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
@@ -23,7 +24,7 @@ class Skeleton;
 struct SkinnedMeshLodInfo {
     explicit SkinnedMeshLodInfo(Allocator& allocator) noexcept
         : requiredBones(allocator), boneMap(allocator), morphTargets(allocator),
-          morphDriven(allocator) {
+          morphDriven(allocator), clothDataIndices(allocator) {
     }
 
     // 평가할 메시 본 번호(오름차순)다.
@@ -33,6 +34,9 @@ struct SkinnedMeshLodInfo {
     // morph target(이름·항목 수 — 렌더가 쓰는 stream 자리 그대로)과 morph 커브로 움직이는지다.
     Array<SkinnedMorphTarget> morphTargets;
     Array<bool> morphDriven;
+    // 그 LOD 천 섹션의 천 데이터 번호다(섹션 차례 — LOD 안에서 겹치지 않는다). 비면 그 LOD에 천이
+    // 없다(Docs/Design/ClothSimulation 13.3.3절·13.3.14절).
+    Array<uint32> clothDataIndices;
     // 그릴 데이터가 있는지다(정점 수 > 0 — UE GetNumVertices, 최소 LOD 고르기 38.7절).
     bool hasData = false;
 };
@@ -41,6 +45,7 @@ struct SkinnedMeshLodInfo {
 // 값). 만든 뒤 바꾸지 않는다. 두 몫이다:
 //   pose 몫(늘 있다): bones·bounds·meshMinLod·머티리얼 슬롯·morphCurves.
 //   렌더 몫(쿠킹 데이터가 있을 때): lods·inverseBindMatrices. 편집기 패키지는 비어 있다.
+//   천 몫(렌더 몫이 있을 때 — ClothSimulation 13.3.14절): cloth·LOD clothDataIndices.
 //
 // 사용 예(로드 통지 안 — 33.4절):
 //   auto shared = ready.loader->FindShared<SkinnedMeshShared>(ready);
@@ -50,7 +55,7 @@ struct SkinnedMeshLodInfo {
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator), slotBodyMaterials(allocator) {
+          inverseBindMatrices(allocator), slotBodyMaterials(allocator), cloth(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -95,6 +100,9 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 대체 재질은 슬롯 0, per-poly 삼각형 재질은 그 슬롯, 정적 메시 슬롯 재질과 같은 규칙).
     // registry가 없으면 비어 있다(그때 슬롯은 기본 재질).
     Array<BodyMaterial> slotBodyMaterials;
+    // 메시 천 데이터 번호 순 천 몫이다(길이 = 메시 천 수 — ClothSimulation 13.3.14절). 렌더 몫이
+    // 없거나 천 자료를 쓸 수 없으면(Warning — CXD35) 비고 모든 LOD clothDataIndices도 빈다.
+    Array<SkinnedMeshCloth> cloth;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost
@@ -104,7 +112,8 @@ struct SkinnedMeshShared final : ComponentAssetShared {
 // 오류: 본 계층 손상(ValidateBoneHierarchy — 메시·스켈레톤), PoseSkeleton 만들기 실패(그 오류 —
 // failure·report는 Warning으로 남긴다), 할당 실패. 렌더 몫이
 // 손상이거나(ValidateSkeletalMeshRenderData) bulk를 읽지 못하면(패키지 없음·sidecar·크기 불일치)
-// Warning을 남기고 렌더 몫만 비운다(pose 몫은 남는다 — 조용히 넘기지 않는다).
+// Warning을 남기고 렌더 몫만 비운다(pose 몫은 남는다 — 조용히 넘기지 않는다). 천 자료(검증·천
+// physics asset)를 쓸 수 없으면 Warning을 남기고 천 몫만 비운다(ClothSimulation 13.3.14절).
 ROCKS_WORLDINTEGRATION_API Result<void>
 ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& skeleton, const Package* package,
                       ObjectRegistry* registry, SkinnedMeshShared& out) noexcept;

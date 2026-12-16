@@ -14,6 +14,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/FullscreenPixelShader.h>
+#include <Renderer/VolumetricCloudShadow.h>
 
 // 볼륨 구름 엔진 PS 셋(1/2 깊이·재구성·합성)이다(Docs/Design/Renderer 44.5b절 VC2·44.5c절 VC3 — UE
 // DownsampleDepthPixelShader CBMINMAX, ReconstructVolumetricRenderTargetPS,
@@ -82,13 +83,16 @@ struct VolumetricCloudPassInputs {
 };
 
 // 머티리얼 추적 pass 입력이다: 추적 크기, 1/2 깊이, 먼 하늘빛 LUT(대기가 없으면 1×1 검정), sky
-// light 조도 SH(7×1), 파란 잡음 시스템 텍스처(RenderBase 11.6절 — jitter)다.
+// light 조도 SH(7×1), 파란 잡음 시스템 텍스처(RenderBase 11.6절 — jitter), 대기 광원 0·1의 구름
+// 그림자 맵(44.5d절 VC4b — 없으면 CreateVolumetricCloudShadowBlackTexture의 1×1 검정, null은
+// 거부)이다.
 struct VolumetricCloudTraceInputs {
     IntVec2 traceSize;
     GraphTexture halfDepth;
     GraphTexture distantSkyLightLut;
     GraphTexture skyIrradiance;
     GraphTexture blueNoise;
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —
@@ -112,6 +116,11 @@ struct VolumetricCloudTraceTargets {
 ROCKS_RENDERER_API Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
                                                     const SharedConstantSlotTable& slots,
                                                     VolumetricCloudShaders& out) noexcept;
+
+// 구름 그림자 맵이 없는 광원의 표본 자리(1×1 VolumetricCloudShadowFormat 0 — 광학 깊이 0, 44.5d절
+// VC4b)를 만든다. 실패: 그래프 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept;
 
 // 1/2 깊이 pass를 넣고 R32Float 텍스처(1/2 크기)를 돌려준다.
 ROCKS_RENDERER_API Result<GraphTexture>

@@ -8,8 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 
-// 장면 CS(구름 그림자 맵 — Docs/Design/Renderer 44.5d절 VC4a) 대조다. 렌더러가 export한 추적·최종
-// 맵을 렌더러와 따로 계산한 CPU 맵 공간·texel 참조·복제·2×2 축소와 견준다.
+// 장면 CS(구름 그림자 맵 — Docs/Design/Renderer 44.5d절 VC4a·VC4b) 대조다. 렌더러가 export한
+// 추적·최종 맵을 렌더러와 따로 계산한 CPU 맵 공간·texel 참조·복제·2×2 축소와 견주고, 맵을 읽는 구름
+// 추적을 CPU ShadowMap·None 참조와 견준다.
 namespace sandbox {
 
 namespace {
@@ -193,7 +194,8 @@ double SceneCsAnalyticOpticalDepth(const VolumetricCloudSceneReadback& run,
     const double cosine = sun.direction.z / sun.direction.Length();
     const double samples =
         rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
-    return SceneCsExtinction * SceneCsLayerMeters / cosine * samples;
+    return static_cast<double>(sun.cloudShadowStrength) * SceneCsExtinction * SceneCsLayerMeters /
+           cosine * samples;
 }
 
 struct SceneCsBoundaryResult {
@@ -287,6 +289,96 @@ void SceneCsCheckNoMap(
            strength ? "strength 0" : "CVar off", same ? "yes" : "no");
 }
 
+// 맵 표본 문맥이다(44.5d절 VC4b): readback한 최종 맵 texel·크기, 그 view 카메라 기준 translated →
+// 광원 clip 행렬과 far km다. 광원 1은 맵이 없다(광학 깊이 0).
+struct SceneCsShadowSampler {
+    rocks::Span<const rocks::render::VolumetricCloudShadowTexel> texels;
+    rocks::IntVec2 size;
+    rocks::Mat4d translatedToClip;
+    double farDepthKm = 0.0;
+};
+
+double SceneCsShadowOpticalDepth(rocks::uint32 light, const rocks::Vec3d& translatedCm,
+                                 const void* context) noexcept {
+    const SceneCsShadowSampler& sampler = *static_cast<const SceneCsShadowSampler*>(context);
+    double depth = 0.0;
+    if (light == 0) {
+        (void)rocks::render::SampleVolumetricCloudShadow(sampler.texels, sampler.size,
+                                                         sampler.translatedToClip,
+                                                         sampler.farDepthKm, translatedCm, &depth);
+    }
+
+    return depth;
+}
+
+// 상자 밖 대표 추적 텍셀(가로 1/4·세로 가운데 — 가운데는 상자)의 휘도다(읽지 못했으면 음수).
+double SceneCsCenterLuminance(const VolumetricCloudSceneReadback& run) noexcept {
+    const rocks::usize texels =
+        static_cast<rocks::usize>(run.traceSize.x) * static_cast<rocks::usize>(run.traceSize.y);
+    if (!run.present || texels == 0 || run.cloudColor.Size() != texels * 8) {
+        return -1.0;
+    }
+
+    const rocks::usize center = static_cast<rocks::usize>(run.traceSize.y / 2) * run.traceSize.x +
+                                static_cast<rocks::usize>(run.traceSize.x / 4);
+    return SceneCsHalf(run.cloudColor, center * 4);
+}
+
+// (8) 적용 run: 노드 없는 머티리얼의 구름 추적 격자 텍셀이 readback한 최종 맵을 표본으로 쓰는 CPU
+// ShadowMap 참조와 같다.
+void SceneCsCheckApplied(const VolumetricCloudSceneReadback& run, double centerOpticalDepth,
+                         double analytic, rocks::Allocator& allocator,
+                         VolumetricCloudSceneCheck check) noexcept {
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> texels(allocator);
+    const rocks::usize count = static_cast<rocks::usize>(run.shadowMapSize.x) *
+                               static_cast<rocks::usize>(run.shadowMapSize.y);
+    bool converted = run.shadowMap.Size() == count * 8 && texels.TryReserve(count).IsOk();
+    for (rocks::int32 y = 0; converted && y < run.shadowMapSize.y; ++y) {
+        for (rocks::int32 x = 0; converted && x < run.shadowMapSize.x; ++x) {
+            converted =
+                texels.TryPushBack(SceneCsTexel(run.shadowMap, run.shadowMapSize, x, y)).IsOk();
+        }
+    }
+
+    check(converted, "scene CS applied run converts its final cloud shadow map");
+    if (!converted) {
+        return;
+    }
+
+    SceneCsShadowSampler sampler;
+    sampler.texels =
+        rocks::Span<const rocks::render::VolumetricCloudShadowTexel>(texels.Data(), texels.Size());
+    sampler.size = run.shadowMapSize;
+    sampler.translatedToClip = rocks::render::VolumetricCloudShadowTranslatedToClip(
+        run.shadowSpace, run.view.cameraLocation);
+    sampler.farDepthKm = run.shadowSpace.farDepthKm;
+    const VolumetricCloudSceneGridResult grid = CompareVolumetricCloudSceneGrid(
+        run, rocks::render::VolumetricCloudLightTransmittance::ShadowMap,
+        &SceneCsShadowOpticalDepth, &sampler, "scene CS applied");
+    check(VolumetricCloudSceneGridPasses(grid),
+          "scene CS cloud without the advanced output node reads its self shadow from the cloud "
+          "shadow map (CPU shadow map reference)");
+    printf("    scene CS applied: strength 0.5, center optical depth %.4f (analytic %.4f), traced "
+           "%u texels (%.4f..%.4f), layer boundary %u\n",
+           centerOpticalDepth, analytic, grid.compared, grid.lowest, grid.highest, grid.boundary);
+}
+
+// (9) 맵 없음 run: 노드 없는 머티리얼은 맵이 없으면 광원 투과율 1이다(자기 그림자 없음 — UE와
+// 같다).
+void SceneCsCheckNone(const VolumetricCloudSceneReadback& run,
+                      VolumetricCloudSceneCheck check) noexcept {
+    check(run.present && !run.shadowPresent,
+          "scene CS run without castCloudShadows makes no cloud shadow map");
+    const VolumetricCloudSceneGridResult grid =
+        CompareVolumetricCloudSceneGrid(run, rocks::render::VolumetricCloudLightTransmittance::None,
+                                        nullptr, nullptr, "scene CS none");
+    check(VolumetricCloudSceneGridPasses(grid),
+          "scene CS cloud without the advanced output node and without a map has no self shadow "
+          "(CPU reference without light transmittance)");
+    printf("    scene CS none: traced %u texels (%.4f..%.4f), layer boundary %u\n", grid.compared,
+           grid.lowest, grid.highest, grid.boundary);
+}
+
 // (5) 1/2 추적 run: 프레임마다 렌더러 오프셋이 그 frame의 CPU 값이고 넷이 모두 다르며, 프레임마다
 // 최종 맵이 CPU 복제·축소다.
 bool SceneCsCheckHalfFrames(const VolumetricCloudSceneReadback& run) noexcept {
@@ -359,7 +451,7 @@ bool VolumetricCloudShadowSceneFilteredMatches(
 void CheckVolumetricCloudShadowScene(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     const VolumetricCloudSceneReadback (&shadowRuns)[VolumetricCloudShadowSceneRunCount],
-    VolumetricCloudSceneCheck check) noexcept {
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
     // (1) 장면 CL run의 해는 구름 그림자를 드리우지 않는다.
     bool noMaps = true;
     for (const VolumetricCloudSceneReadback& run : cloudRuns) {
@@ -371,6 +463,11 @@ void CheckVolumetricCloudShadowScene(
         if (run.mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
             run.mode == VolumetricCloudSceneMode::CloudShadowDisabled) {
             SceneCsCheckNoMap(cloudRuns, run, check);
+            continue;
+        }
+
+        if (run.mode == VolumetricCloudSceneMode::CloudShadowNone) {
+            SceneCsCheckNone(run, check);
             continue;
         }
 
@@ -420,6 +517,11 @@ void CheckVolumetricCloudShadowScene(
 
         check(SceneCsNear(traced.centerOpticalDepth, analytic, SceneCsRelative, SceneCsAbsolute),
               "scene CS center optical depth matches the planar analytic value");
+        if (run.mode == VolumetricCloudSceneMode::CloudShadowApplied) {
+            SceneCsCheckApplied(run, traced.centerOpticalDepth, analytic, allocator, check);
+            continue;
+        }
+
         const bool half = run.mode == VolumetricCloudSceneMode::CloudShadowHalf;
         if (half) {
             check(SceneCsCheckHalfFrames(run),
@@ -439,6 +541,21 @@ void CheckVolumetricCloudShadowScene(
 
         printf("\n");
     }
+
+    // (9) 자기 그림자가 있는 적용 run의 상자 밖 대표 추적 텍셀은 맵 없음 run보다 어둡다.
+    double appliedCenter = -1.0;
+    double noneCenter = -1.0;
+    for (const VolumetricCloudSceneReadback& run : shadowRuns) {
+        if (run.mode == VolumetricCloudSceneMode::CloudShadowApplied) {
+            appliedCenter = SceneCsCenterLuminance(run);
+        } else if (run.mode == VolumetricCloudSceneMode::CloudShadowNone) {
+            noneCenter = SceneCsCenterLuminance(run);
+        }
+    }
+
+    check(appliedCenter > 0.0 && noneCenter > appliedCenter,
+          "scene CS cloud shadow map darkens the cloud compared with the run without a map");
+    printf("    scene CS off-box texel: applied %.4f, no map %.4f\n", appliedCenter, noneCenter);
 }
 
 } // namespace sandbox

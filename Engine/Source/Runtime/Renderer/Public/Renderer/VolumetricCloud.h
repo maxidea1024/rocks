@@ -280,6 +280,30 @@ ROCKS_RENDERER_API VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
     const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept;
 
+// 추적 PS의 광원 투과율 방식이다(44.5d절 VC4b): RayMarch는 x² ray march(머티리얼 매크로
+// MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW 1), ShadowMap은 구름 그림자 맵의 광학 깊이(0
+// — 고급 출력 노드가 없는 머티리얼 포함, UE :1069–1077), None은 맵이 없는 ShadowMap(광원 투과율
+// 1)이다.
+enum class VolumetricCloudLightTransmittance : uint8 {
+    RayMarch,
+    ShadowMap,
+    None
+};
+
+// 그림자 맵 광학 깊이 콜백이다: 대기 광원 번호와 표본의 translated 위치(cm — 카메라 상대, 광선 방향
+// × 거리로 GPU와 같다)를 받아 광학 깊이를 돌려준다. 보통 Renderer/VolumetricCloudShadow.h
+// SampleVolumetricCloudShadow로 구현한다. context는 입력의 shadowContext다.
+using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
+                                                             const Vec3d& translatedCm,
+                                                             const void* context) noexcept;
+
+// 그림자 맵 경로의 항 octave 투과율 exp(−광학 깊이 × f^octave)다(UE :1156–1164
+// pow(MsExtinctionFactor, ms) — ray march 갈래의 항 2 = f³과 다르다). f는 다중 산란 소멸
+// 배율(saturate 뒤)이다.
+ROCKS_RENDERER_API double VolumetricCloudShadowMapOctaveTransmittance(double opticalDepth,
+                                                                      double extinctionFactor,
+                                                                      uint32 octave) noexcept;
+
 // 구 층 CPU 참조 입력이다(44.5b절 — 추적 PS와 같은 식, 층 안 상수 매질).
 struct VolumetricCloudLayerReferenceInput {
     VolumetricCloudLayer layer;
@@ -311,6 +335,12 @@ struct VolumetricCloudLayerReferenceInput {
     double skyLightBottomVisibility = 1.0;
     // 첫 표본 위치 TMin + jitter·step의 jitter(0–1 — 0.5는 반사 view 값, 주 view는 파란 잡음 값)다.
     double jitter = 0.5;
+    // 광원 투과율 방식과 ShadowMap의 광학 깊이 콜백·문맥이다(44.5d절 VC4b). ShadowMap인데 콜백이
+    // 없으면 결과 색이 NaN이다(잘못된 입력 — 다른 방식으로 바꾸지 않는다).
+    VolumetricCloudLightTransmittance lightTransmittance =
+        VolumetricCloudLightTransmittance::RayMarch;
+    VolumetricCloudShadowOpticalDepthFunction shadowOpticalDepth = nullptr;
+    const void* shadowContext = nullptr;
 };
 
 // 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼
@@ -320,8 +350,8 @@ struct VolumetricCloudLayerReferenceResult {
     Vec2d depthKm;
 };
 
-// 추적 PS 한 픽셀의 CPU 참조다(VolumetricCloudTrace.rsf와 같은 식 — 그림자 x² ray march, 표본 t =
-// TMin + (i + jitter)·step).
+// 추적 PS 한 픽셀의 CPU 참조다(VolumetricCloudTrace.rsf와 같은 식 — 그림자는 lightTransmittance
+// 방식, 표본 t = TMin + (i + jitter)·step).
 ROCKS_RENDERER_API VolumetricCloudLayerReferenceResult
 EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept;
 

@@ -607,8 +607,24 @@ TEST(ShellSparksSave_ProgressTask) {
     CHECK(!scene.save.FailedWithDiagnostics(failedTask + 1));
     CHECK(!scene.save.FailedWithDiagnostics(NoProgressTask));
 
+    // build result 없이 실패한 compile은 앞 목록을 두지만 그 목록으로 안내하지 않는다(d3 리뷰 S2).
     scene.save.CompileScripts();
     REQUIRE(scene.process.starts == 2);
+    scene.process.Exit(1);
+    now += SaveShortWait;
+    scene.save.Tick(now);
+    REQUIRE(hub.Pull());
+    ended = hub.FirstEnd();
+    REQUIRE(ended != nullptr);
+    CHECK(ended->outcome == ProgressOutcome::Failed);
+    CHECK(ended->id != failedTask);
+    CHECK(scene.save.LastTaskId() == ended->id);
+    CHECK(scene.save.Diagnostics().Diagnostics().Size() == 2);
+    CHECK(!scene.save.FailedWithDiagnostics(ended->id));
+    CHECK(!scene.save.FailedWithDiagnostics(failedTask));
+
+    scene.save.CompileScripts();
+    REQUIRE(scene.process.starts == 3);
     scene.process.Exit(0);
     scene.save.Tick(now + SaveShortWait);
     REQUIRE(hub.Pull());
