@@ -325,12 +325,19 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
         } else {
             // genericNumeric 출력은 피호출이 정한 타입이다: 호출 핀이 구체 타입이면 그 타입과
             // 같아야 한다(다르면 낡은 호출 — 조용히 바꾸지 않는다).
+            // 피호출 출력이 구체 타입이면 값 타입은 그 타입이다(다르면 번역기 결함).
             const nodegraph::PinDescriptor* calleePin = FindPin(calleeOutput, pin.key);
-            if (calleePin != nullptr && CallPinFits(type, PlumePinTypeOf(calleePin->type))) {
+            const PlumePinTypeRef calleeType =
+                calleePin != nullptr ? PlumePinTypeOf(calleePin->type) : PlumePinTypeRef{};
+            if (calleePin != nullptr && CallPinFits(type, calleeType)) {
                 value = FindOutput(calleeOutput, pin.key);
                 const bool concrete = type.type != PlumeTypes::GenericNumeric;
-                if (value != FrontNone && !values_[value].IsError() && concrete &&
-                    values_[value].type != type.type) {
+                const bool differs = value != FrontNone && !values_[value].IsError() && concrete &&
+                                     values_[value].type != type.type;
+                if (differs && calleeType.type != PlumeTypes::GenericNumeric) {
+                    Report(PlumeCompileMessageCode::InternalError, id, pin.key, StringView());
+                    value = ErrorValue();
+                } else if (differs) {
                     value = FrontNone;
                 }
             }

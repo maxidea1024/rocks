@@ -39,7 +39,7 @@ enum class AdditiveType : uint8 {
 - `Category`는 필드마다가 아니라 **분류 이름마다** 하나다. `|`로 나눈 계층(`Rendering|Lighting`)의 각 경로(`Rendering`, `Rendering|Lighting`)가 항목이고, TextId = `DeriveGuid("Rocks.Text.Category.v1", [경로 문자열])`. 같은 분류 이름은 모든 타입에서 한 번만 번역한다.
 - 메타데이터 문구는 패턴이 아니다(노드의 패턴 표지가 꺼짐 — 4.4·5.2절). `{`가 든 도움말이 깨지지 않게 원문도 번역문도 글자 그대로다.
 - 에디터 빌드에만 있다. 인스펙터·노드 그래프·enum 선택기가 표시할 때 `Text`를 만들어 쓴다. 메타데이터 조회 API가 `Text`를 돌려주는 것은 LZ5에서 리플렉션 쪽과 맞춘다.
-- 수집은 `text-sync`가 리플렉션 등록부를 순회해 한다(7.3절). 생성 파일을 따로 두지 않는다. 번역 파일의 항목 키는 TextId이고, 사람이 읽는 경로(`AnimationClip.AdditiveType.LocalSpace.DisplayName`)는 문맥 필드다(이름을 바꿔도 항목이 유지된다).
+- 수집은 `text-sync`가 리플렉션 등록부를 순회해 한다(7.3절). 생성 파일을 따로 두지 않는다. 번역 파일의 항목 키는 TextId이고, 사람이 읽는 경로는 문맥 필드다(이름을 바꿔도 항목이 유지된다 — 형식 `rocks::AdditiveType::LocalSpace DisplayName`은 7.3절 "LZ5a2d1 구현 규칙", LZ5a2d1에서 바뀜).
 - `DisplayName`을 쓰지 않은 필드·타입·열거자도 기본 표시 이름(도구 이름에서 만든 `DefaultDisplayName` — EditorMetadata 1.4절)이 원문인 메타데이터 문구다. UE도 `DisplayName` 메타데이터가 없으면 `FName::NameToDisplayString` 값을 같은 namespace·키로 번역 대상 Text로 만든다(`Runtime/CoreUObject/Private/UObject/Field.cpp` 913–931행 `FField::GetDisplayNameText`). 도구 이름을 바꾸면 원문이 바뀌어 번역이 낡음이 된다(id는 그대로).
 
 **LZ5a1 구현 규칙** (2026-12-16)

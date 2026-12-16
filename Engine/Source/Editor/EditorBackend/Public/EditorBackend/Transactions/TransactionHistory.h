@@ -202,6 +202,29 @@ public:
     // undo), 통지 발행 중, 추적기 콜백 안이면 Busy다.
     Result<void> CheckIdle() const noexcept;
 
+    // 객체 교체 구간을 연다·닫는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 2 — Sparks
+    // reload가 옛 객체를 끝내고 새 객체를 만든 뒤 기록부가 그것을 다시 잇기까지, UE
+    // OnObjectsReinstanced 처리 구간). 보통 ObjectReplaceScope로 쓴다. 열린 동안 CheckIdle·
+    // CheckCommandEntry·CheckStructuralEntry,
+    // Begin·BeginToken·Undo·Redo·Reset·장벽·DetachSelection이 Busy이고(아직 잇지 않은 기록을
+    // 적용하지 않게) RequestReset은 예약만 한다. 구간 안의 남의 undo 적용(코어 ReplaceReferences
+    // 등)은 세어 둔다 — 문서는 그동안 revision 올리기를 미룬다(EditDocument). 닫으면 예약된 비우기를
+    // 하고(그 통지가 나간다), 비우지 않았는데 기록부가 바뀌었거나 남의 적용을 보았으면
+    // HistoryChanged를 한 번 낸다(contentChanged 거짓). 오류(열기): 이미 열림 Busy, CheckIdle의
+    // 오류. 열지 않은 구간 닫기는 계약 위반이다(Fatal).
+    //
+    // 사용 예(셸 Tick — 15.13절 2 순서):
+    //   if (auto opened = history.BeginObjectReplace(); opened) {
+    //       ... reload 적용 → RemapObjects → SelectionSet::Remap ...
+    //       history.EndObjectReplace();
+    //   }
+    Result<void> BeginObjectReplace() noexcept;
+    void EndObjectReplace() noexcept;
+
+    bool IsReplacingObjects() const noexcept {
+        return replacing_;
+    }
+
     // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
     // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
     // OutOfMemory, 장벽 없는 Pop InvalidArgument.
@@ -502,6 +525,11 @@ private:
     bool exclusive_ = false;
     // 쉬게 되면 비운다(RequestReset).
     bool resetRequested_ = false;
+    // 객체 교체 구간이 열렸다(BeginObjectReplace — 15.13절 2).
+    bool replacing_ = false;
+    // 구간 안에서 기록부가 바뀌었는지(RemapObjects)·남의 undo 적용을 보았는지다(닫을 때 통지).
+    bool replaceChanged_ = false;
+    bool replaceSawApply_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).

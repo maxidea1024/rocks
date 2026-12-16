@@ -34,6 +34,9 @@ public:
 
     // frames 행을 미리 잡고 지금까지의 행을 버린다. 오류: frames 0은 InvalidArgument, 할당 실패.
     Result<void> Reserve(uint32 frames) noexcept;
+    // 지금까지의 행을 버리고 잡은 칸은 둔다(할당 없음). 데움 프레임이 쌓은 행을 측정 직전에 비울 때
+    // 쓴다. 데움 중에 칸이 차면 UiWindowSet은 더 쌓지 않는다.
+    void Clear() noexcept;
     // 행 하나를 더한다. 오류: Reserve한 수가 찼으면 CapacityExceeded(측정 중 늘리지 않는다).
     Result<void> Add(const FrameSampleRow& row) noexcept;
     usize Count() const noexcept;

@@ -298,10 +298,6 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
 
     result.paintingElements = painting.Value();
     result.expectedPaintingElements = run.scene.ExpectedPaintingElements();
-    if (auto reserved = run.samples.Reserve(run.desc.frames); !reserved) {
-        return reserved;
-    }
-
     // 데움 프레임의 GPU 완료까지 기다려 통지를 모두 넘긴다. 측정은 GPU가 빈 상태에서 시작하고,
     // 데움의 무효 구간이 이 경우의 기준값 뒤로 넘어오지 않는다(50.2절 "완료 통지").
     if (auto settled = FinishBudgetGpu(run, result, "warm-up"); !settled) {
@@ -317,6 +313,8 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
+    // 데움 프레임이 쌓은 표본 행을 버린다(칸은 장면 시작 때 잡았다 — 측정 중 할당 없음).
+    run.samples.Clear();
     run.modelTimes.Clear();
     run.gameTimes.Clear();
     if (auto reserved = run.modelTimes.TryReserve(run.desc.frames); !reserved) {
@@ -565,7 +563,10 @@ Result<UniquePtr<platform::Window>> CreateBudgetWindow(Allocator& allocator) noe
     windowDesc.width = BudgetWindowWidth;
     windowDesc.height = BudgetWindowHeight;
     windowDesc.centerInWorkArea = true;
-    windowDesc.frame = platform::WindowFrame::System;
+    // 제품 주 창처럼 테두리를 직접 그린다(제목 막대는 client 안 — UE 에디터 주 창도 같다). 바깥
+    // 크기가 client와 같아 폭 1920 작업 영역에도 1920×1080 client가 들어간다(50.2절 "실행 조건").
+    // 직접 그린 테두리를 지원하지 않는 플랫폼은 Create가 Unsupported로 실패하고 측정하지 않는다.
+    windowDesc.frame = platform::WindowFrame::Custom;
     auto window = platform::Window::Create(allocator, windowDesc);
     if (!window) {
         Log::Error(LogUiDemo, "The budget window could not be created ({Error})",
@@ -615,7 +616,13 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 표본 칸은 창 집합에 달기 전에 잡는다. 데움 프레임도 측정과 같은 경로로 행을 쌓고, 측정
+    // 직전에 Clear로 비운다(데움이 칸을 채우면 창 집합이 더 쌓지 않는다).
     FrameSamples samples(desc.allocator);
+    if (auto reserved = samples.Reserve(desc.frames); !reserved) {
+        return reserved;
+    }
+
     BudgetCountingAllocator counted(desc.allocator);
     UiWindowSet windows(desc.allocator, desc.renderer, {}, desc.icons, {});
     windows.SetFontText(&desc.font);
