@@ -334,6 +334,12 @@ TEST(Light_ComponentDefaultsMatchUe) {
         CHECK(light.SkyDistanceThreshold() == 150000.0f);
         CHECK(!light.CapturesEmissiveOnly() && light.IsLowerHemisphereBlack());
         CHECK(light.LowerHemisphereColor() == LinearColor::Black());
+        // 구름 sky AO(Renderer 44.5e절 VC5 — UE SkyLightComponent.cpp:332–336)다.
+        CHECK(!light.UsesCloudAmbientOcclusion());
+        CHECK(light.CloudAmbientOcclusionStrength() == 1.0f);
+        CHECK(light.CloudAmbientOcclusionExtent() == 150.0f);
+        CHECK(light.CloudAmbientOcclusionMapResolutionScale() == 1.0f);
+        CHECK(light.CloudAmbientOcclusionApertureScale() == 0.05f);
     });
     CHECK(skyChecked);
 
@@ -507,6 +513,29 @@ TEST(Light_SettersValidateValues) {
               ErrorCode::InvalidArgument);
         // 하늘광 세기는 Unitless라 음수를 거부한다.
         CHECK(ErrorOf(light.SetIntensity(-1.0f)) == ErrorCode::InvalidArgument);
+        // 구름 sky AO 범위(UE ClampMin·ClampMax)다: 거부하면 값이 그대로다.
+        CHECK(light.SetCloudAmbientOcclusion(true) && light.UsesCloudAmbientOcclusion());
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionStrength(-1.0f)) == ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionStrength(nan)) == ErrorCode::InvalidArgument);
+        CHECK(light.SetCloudAmbientOcclusionStrength(2.5f) &&
+              light.CloudAmbientOcclusionStrength() == 2.5f);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionExtent(0.5f)) == ErrorCode::InvalidArgument);
+        CHECK(light.CloudAmbientOcclusionExtent() == 150.0f);
+        CHECK(light.SetCloudAmbientOcclusionExtent(1.0f) &&
+              light.CloudAmbientOcclusionExtent() == 1.0f);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionMapResolutionScale(0.2f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionMapResolutionScale(infinity)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(light.SetCloudAmbientOcclusionMapResolutionScale(0.25f) &&
+              light.CloudAmbientOcclusionMapResolutionScale() == 0.25f);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionApertureScale(1.5f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(ErrorOf(light.SetCloudAmbientOcclusionApertureScale(-0.1f)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(light.CloudAmbientOcclusionApertureScale() == 0.05f);
+        CHECK(light.SetCloudAmbientOcclusionApertureScale(1.0f) &&
+              light.CloudAmbientOcclusionApertureScale() == 1.0f);
     });
     CHECK(skyChecked);
     REQUIRE(world.Shutdown());
@@ -1023,7 +1052,8 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // 11·LightComponent 24(IES 셋 — Renderer 32.14.6절, contact shadow 세기 둘 — RS10e1, 광선 축
     // bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot 2·Rect 7(source texture 셋
     // — 32.14.5절)·Directional 30(광선 축 가림 넷 — LS1, 구름 산란 배율 — Renderer 44.5b절 VC2,
-    // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다. 에디터
+    // 구름 그림자 아홉 — 44.5d절 VC4)·Sky 13(구름 sky AO 다섯 — 44.5e절 VC5), 광원 Actor 1(선언
+    // root — Prefab 10.7절)이다. 에디터
     // 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
@@ -1035,7 +1065,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 64, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 65, false},
         {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 84, false},
-        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 35, false},
+        {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 40, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 12 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
         {ObjectTypeIdOf<SkyLight>(), ObjectTypeIdOf<Light>(), 13 + ActorEditorFields, false},
