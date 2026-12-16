@@ -35,6 +35,7 @@
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksCommands.h"
 #include "Shell/ShellSparksMessageLog.h"
+#include "Shell/ShellSparksRetire.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStatusBarToolBar.h"
 #include "Shell/ShellStartupLevel.h"
@@ -646,9 +647,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 은퇴 결과 알림과 Retire ID 흐름이다(37-EI6f4d.ko.md 32.127절 d4-D5). 은퇴 부품은 listing보다
+    // 먼저 만들어 나중에 부순다(listing 행 메뉴가 가리킨다).
+    sparksSave.SetNotifications(&notifications);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksSave.SetNotifications(nullptr);
+    };
+    ShellSparksRetire sparksRetire(allocator, shaper.Value(), sparksSave, notifications);
+
     // Message Log의 Sparks listing과 진단 있는 compile 실패 알림의 Show Message Log다(32.126절
     // d3-D3·d3-D4). 저장 compile보다 먼저 부서지고 등록부·진행 소비자에서 먼저 뗀다.
-    ShellSparksMessageLog sparksMessageLog(sparksSave.Diagnostics());
+    ShellSparksMessageLog sparksMessageLog(sparksSave.Diagnostics(), &sparksRetire);
     if (auto registered = messageLogs.Register(
             SparksMessageLogId, ShellSparksMessageLog::DisplayName(), sparksMessageLog);
         !registered) {
@@ -1047,6 +1056,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
     saveContent.AttachWindow(content.Value().root);
+    sparksRetire.AttachWindow(content.Value().root);
+    ROCKS_ON_SCOPE_EXIT {
+        sparksRetire.DetachWindow();
+    };
     exits.AttachWindow(*primary.Value());
     ROCKS_ON_SCOPE_EXIT {
         exits.DetachWindow();

@@ -116,6 +116,9 @@ struct VolumetricCloudSettings {
     uint32 shadowMapMaxResolution = VolumetricCloudShadowMapDefaultMaxResolution;
     uint32 shadowMapSpatialFiltering = VolumetricCloudShadowMapDefaultSpatialFiltering;
     float shadowMapTemporalNewFrameWeight = 1.0f;
+    // 대기 광원 0의 whole-scene directional 그림자를 구름 추적이 읽는가다(44.5d절 VC4b2 — UE
+    // r.VolumetricCloud.Shadow.SampleAtmosphericLightShadowmap, 광원이 castShadowsOnClouds일 때).
+    bool sampleAtmosphericLightShadowmap = true;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp
@@ -297,6 +300,12 @@ using VolumetricCloudShadowOpticalDepthFunction = double (*)(uint32 light,
                                                              const Vec3d& translatedCm,
                                                              const void* context) noexcept;
 
+// 불투명 그림자 콜백이다(44.5d절 VC4b2 — 대기 광원 0의 whole-scene directional 그림자): 표본의
+// translated 위치(cm — 카메라 상대)를 받아 가시도(0–1)를 돌려준다. context는 입력의
+// opaqueShadowContext다.
+using VolumetricCloudOpaqueShadowFunction = double (*)(const Vec3d& translatedCm,
+                                                       const void* context) noexcept;
+
 // 그림자 맵 경로의 항 octave 투과율 exp(−광학 깊이 × f^octave)다(UE :1156–1164
 // pow(MsExtinctionFactor, ms) — ray march 갈래의 항 2 = f³과 다르다). f는 다중 산란 소멸
 // 배율(saturate 뒤)이다.
@@ -341,6 +350,10 @@ struct VolumetricCloudLayerReferenceInput {
         VolumetricCloudLightTransmittance::RayMarch;
     VolumetricCloudShadowOpticalDepthFunction shadowOpticalDepth = nullptr;
     const void* shadowContext = nullptr;
+    // 불투명 그림자 콜백·문맥이다(44.5d절 VC4b2). 있으면 산란 있는 표본의 광원 0 항 투과율
+    // 모두에 곱한다(UE PMC.TransmittanceToLight0 *= OpaqueShadow). 없으면 곱하지 않는다.
+    VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
+    const void* opaqueShadowContext = nullptr;
 };
 
 // 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼

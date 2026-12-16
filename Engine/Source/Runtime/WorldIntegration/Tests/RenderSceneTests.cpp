@@ -548,6 +548,7 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetCloudShadowMapResolutionScale(2.0f);
             (void)value.SetCloudShadowRaySampleCountScale(0.5f);
             (void)value.SetCastShadowsOnClouds(true);
+            (void)value.SetShadowDistanceFadeoutFraction(0.3f);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -604,6 +605,10 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(sunDesc->cloudShadowOnSurfaceStrength == 0.25f && sunDesc->cloudShadowDepthBias == -0.5f);
     CHECK(sunDesc->cloudShadowExtent == 40.0f && sunDesc->cloudShadowMapResolutionScale == 2.0f);
     CHECK(sunDesc->cloudShadowRaySampleCountScale == 0.5f);
+    // CSM 거리 fade 비율(Renderer 44.5d절 VC4b2)은 값 그대로다. 다른 광원은 기본값이다.
+    CHECK(sunDesc->shadowDistanceFadeoutFraction == 0.3f &&
+          spotDesc->shadowDistanceFadeoutFraction ==
+              render::RenderLightDefaultShadowDistanceFadeoutFraction);
     CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     rig.connection->Commit(true);
