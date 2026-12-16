@@ -168,7 +168,7 @@ Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineD
 
     binder_ = Move(binder.Value());
     AssetTypeHooks extension;
-    extension.extension = binder_.Get();
+    extension.extension = static_cast<const LevelScriptRegistryBinder*>(binder_.Get());
     extension.extensionKind = LevelScriptRegistryBinderExtension;
     auto registered = hooks.Register(GeneratedType<LevelAsset>::Id(), extension);
     if (!registered) {

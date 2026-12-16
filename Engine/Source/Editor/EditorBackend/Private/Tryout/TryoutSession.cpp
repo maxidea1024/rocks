@@ -6,6 +6,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Platform/Fatal.h>
+#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 
 // Tryout 세션이다(Docs/Design/RocksStrata/35-Tryout.ko.md 35.4·35.5절 — ST10b2).
 namespace rocks::editor {
@@ -169,12 +170,13 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
 
 Result<void> TryoutSession::PopulateTryoutWorld(World& world, void* context) noexcept {
     auto* session = static_cast<TryoutSession*>(context);
-    // Tryout 쪽 binder는 이 World의 Sparks session이 묶는다(LevelPackage 3.7절 LP8b) — Sparks
-    // EI6f3b2가 ScriptWorldRegistryBinder로 넘긴다. 그때까지 묶지 않는다(Sparks 클래스 노드는
-    // WrongContext로 편입 실패).
-    const LevelScriptRegistryBinder* binder = nullptr;
-    auto adopted =
-        AdoptTryoutLevel(session->allocator_, world, session->body_, binder, &session->diagnostic_);
+    // Tryout 쪽 binder는 이 World 바깥 창의 Sparks host로 합류 host를 열어 임시 Registry를 묶는다
+    // (LevelPackage 3.7절 LP8b, Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D8). host가
+    // 없으면 Get()이 null이고 Sparks 클래스 노드는 WrongContext로 편입 실패다. 편입은 이 호출
+    // 안에서 묶고 풀므로 binder는 지역 수명이다.
+    ScriptWorldRegistryBinder binder(session->allocator_, world);
+    auto adopted = AdoptTryoutLevel(session->allocator_, world, session->body_, binder.Get(),
+                                    &session->diagnostic_);
     if (!adopted) {
         return Result<void>::Failure(adopted.Error());
     }

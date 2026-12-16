@@ -34,11 +34,13 @@ public sealed class EditorFramework : EngineModuleRules
     // section 32.122 d1-D2).
     // ScriptGame and ScriptWorld: Tryout runs the project's Sparks program through the ScriptGame engine subsystem, and ScriptWorld offers the
     // script World service to the World catalog of the host closure (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
+    // ScriptLevelHooks: level copies (LP7 duplicate, new level, Tryout encoding) bind the Sparks classes of the level editor program through a
+    // registry binder in the shell asset hook table (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 c-D3).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
             "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld", "ScriptLevelHooks",
             "SourceCodeAccess",
         ];
 }

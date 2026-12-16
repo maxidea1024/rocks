@@ -53,6 +53,12 @@ public:
         return hooks_;
     }
 
+    // 셸 기능이 hook·확장을 더하는 같은 표다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절
+    // c-D2 — Sparks 레벨 사본 binder). 등록 handle은 이 객체보다 먼저 놓는다.
+    AssetTypeHookTable& Hooks() noexcept {
+        return hooks_;
+    }
+
     // 타입 세션의 이름 pool이다(에디터 에셋 원천 — 39.3절 4).
     NamePool& Names() noexcept {
         return types_.Names();
