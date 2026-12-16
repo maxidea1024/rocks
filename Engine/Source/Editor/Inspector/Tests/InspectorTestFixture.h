@@ -2,6 +2,7 @@
 
 #include "../Private/InspectorSource.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/NamePool.h>
@@ -25,7 +26,6 @@
 #include <World/Component.generated.h>
 #include <World/World.h>
 #include <WorldTestFixtures/InspectorFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // Inspector 시험 공용 준비다(Docs/Design/RocksStrata 29.5절): 편집 World 하나, 그 문서(문서 표에
 // 등록)와 편집 명령, 시험 Actor 타입.
@@ -34,6 +34,10 @@
 namespace rocks::inspector_test_fixture {
 
 inline constexpr double FrameSeconds = 1.0 / 60.0;
+
+// WorldTestFixtures 모듈 타입(과 의존 모듈 타입)을 modules에 등록한다(모듈 생성 헤더는 손으로 쓴
+// 헤더가 include하지 않는다 — 정의는 InspectorTestFixture.cpp). 오류는 생성 등록 함수의 것이다.
+Result<void> RegisterInspectorFixtureTypes(ModuleRegistration& modules) noexcept;
 
 class InspectorActor final : public Actor {
     ROCKS_NATIVE_TYPE(InspectorActor, Actor, 0x5d0f2a7c94e13b68ull, 0xb2c6e41f08a97d35ull)
@@ -49,7 +53,7 @@ struct Fixture {
         : types(allocator), modules(types, allocator), names(allocator), documents(allocator),
           commands(allocator, documents) {
         registered = names.Initialize().IsOk() && RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+                     RegisterInspectorFixtureTypes(modules).IsOk();
         auto token = RegisterNativeClass<InspectorActor>(types);
         registered = registered && token.IsOk();
         if (token) {
