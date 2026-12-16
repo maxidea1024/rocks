@@ -2,6 +2,7 @@
 
 #include "GraphEvents.h"
 
+#include <Base/NumericLimits.h>
 #include <Object/OverrideSet.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Serialization/TextWire.h>
@@ -479,7 +480,7 @@ Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payl
 
 // 기준 Text 배열을 열 때의 원소 수 상한이다(기준 레코드는 이 저장이 만든 byte다 — 원소 수는
 // 레코드 예산이 막는다).
-constexpr uint32 BaselineTextArrayMaxCount = 0xffffffffu;
+constexpr uint32 BaselineTextArrayMaxCount = NumericLimits<uint32>::Max();
 
 Result<bool> GraphEncodeContext::BaselineHoldsTextId(Guid id) noexcept {
     const FieldCodecFrame* frame = Current();
