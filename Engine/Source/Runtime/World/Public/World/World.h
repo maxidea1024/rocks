@@ -2316,6 +2316,12 @@ private:
                                                   const RuntimeExternalInstanceOps& ops,
                                                   const ExternalLifecycleCall& call,
                                                   bool* failed = nullptr) noexcept;
+    // 편집 World 모드의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2)다. Actor는
+    // decode하지 않았으면 자기 Construct 뒤 Component마다 ConstructExternalComponent다(게임 경로
+    // Awake 순서). Component는 한 번만(externalConstructed_), decode했거나 파괴 대기면 하지 않는다.
+    // 거짓이면 Faulted다(Component는 이미 제거했다 — Actor는 호출자가 정리한다).
+    bool ConstructExternalActor(ObjectHandle actor) noexcept;
+    bool ConstructExternalComponent(ObjectHandle component) noexcept;
     // 선언한 Tick 계열 비트(hooks — Awake 직전 객체에 담은 값)를 더한 실효 Tick 설정이다.
     // externalOnly는 통로만 원한 hook 비트(1 << TickHook — 그 등록은 tickWhenPaused 거짓)다.
     static TickSettings EffectiveTickSettings(uint16 hooks, const TickSettings& settings,

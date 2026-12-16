@@ -39,6 +39,8 @@ struct TerrainLayerOpsFields {
     Guid heightAlpha{};
     Guid weightAlpha{};
     Guid subtractiveLayers{};
+    // 위 id를 모두 찾았는지다(생성 스키마 필드 이름이 바뀌면 거짓).
+    bool complete = false;
 };
 
 TerrainLayerOpsFields TerrainLayerOpsMakeFields() noexcept {
@@ -66,6 +68,10 @@ TerrainLayerOpsFields TerrainLayerOpsMakeFields() noexcept {
         }
     }
 
+    const Guid none{};
+    fields.complete = fields.editLayers != none && fields.name != none && fields.visible != none &&
+                      fields.locked != none && fields.heightAlpha != none &&
+                      fields.weightAlpha != none && fields.subtractiveLayers != none;
     return fields;
 }
 
@@ -74,9 +80,21 @@ const TerrainLayerOpsFields& TerrainLayerOpsFieldIds() noexcept {
     return fields;
 }
 
-// 주인의 edit layer 목록 사본과 찾은 layer다.
+// 필드 id를 모두 찾았는지 본다. 못 찾으면 Error와 InvalidArgument다(5.5절 — 불변식 위반).
+Result<void> TerrainLayerOpsCheckFields() noexcept {
+    if (TerrainLayerOpsFieldIds().complete) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogTerrainTools, "Terrain edit layer operations could not find their reflected "
+                                "fields in the generated schema");
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// 주인의 edit layer 목록 사본(handle과 GUID — 색인이 같다)과 찾은 layer다.
 struct TerrainLayerOpsStack {
     Array<ObjectHandle> layers{TerrainAllocator()};
+    Array<Guid> guids{TerrainAllocator()};
     Guid terrainGuid{};
     usize target = 0;
 };
@@ -92,10 +110,15 @@ struct TerrainLayerOpsFacts {
     Name name{};
 };
 
-// 주인 editLayers를 읽는다. null 항목은 InvalidArgument와 Error 로그다.
+// 주인 editLayers를 읽는다. null 항목은 InvalidArgument, 읽을 수 없는 항목(사라진 handle·다른
+// 형)은 그 읽기 오류이고 둘 다 Error 로그다(불변식 위반).
 Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
                                  TerrainLayerOpsStack& out) noexcept {
-    return world.With<Terrain>(terrain, [&](Terrain& owner) noexcept -> Result<void> {
+    if (auto fields = TerrainLayerOpsCheckFields(); !fields) {
+        return fields;
+    }
+
+    auto read = world.With<Terrain>(terrain, [&](Terrain& owner) noexcept -> Result<void> {
         out.terrainGuid = owner.terrainGuid;
         if (auto reserved = out.layers.TryReserve(owner.editLayers.Size()); !reserved) {
             return reserved;
@@ -115,6 +138,29 @@ Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
 
         return Result<void>::Success();
     });
+    if (!read) {
+        return read;
+    }
+
+    if (auto reserved = out.guids.TryReserve(out.layers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < out.layers.Size(); ++index) {
+        auto guid = world.With<TerrainEditLayer>(
+            out.layers[index], [](TerrainEditLayer& value) noexcept { return value.guid; });
+        if (!guid) {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} edit layer {Index} cannot be read and cannot be edited: "
+                       "{Error}",
+                       out.terrainGuid, index, ErrorCodeName(guid.Error()));
+            return Result<void>::Failure(guid.Error());
+        }
+
+        (void)out.guids.TryPushBack(guid.Value());
+    }
+
+    return Result<void>::Success();
 }
 
 // 주인 목록을 읽고 layer(GUID)의 번호를 찾는다. 없는 GUID는 NotFound다.
@@ -124,16 +170,8 @@ Result<void> TerrainLayerOpsOpen(World& world, ObjectHandle terrain, const Guid&
         return read;
     }
 
-    for (usize index = 0; index < out.layers.Size(); ++index) {
-        auto same =
-            world.With<TerrainEditLayer>(out.layers[index], [&](TerrainEditLayer& value) noexcept {
-                return value.guid == layer;
-            });
-        if (!same) {
-            return Result<void>::Failure(same.Error());
-        }
-
-        if (same.Value()) {
+    for (usize index = 0; index < out.guids.Size(); ++index) {
+        if (out.guids[index] == layer) {
             out.target = index;
             return Result<void>::Success();
         }
@@ -294,12 +332,16 @@ Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& sta
     }
 
     TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    Result<void> requested = Result<void>::Failure(ErrorCode::NotFound);
-    if (subsystem != nullptr) {
-        requested = subsystem->RequestFullMerge(stack.terrainGuid, TerrainMergeKind::Heightmap |
-                                                                       TerrainMergeKind::Weightmap);
+    if (subsystem == nullptr) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not request a merge: the world "
+                   "has no TerrainWorldSubsystem",
+                   stack.terrainGuid, operation);
+        return Result<bool>::Failure(ErrorCode::NotFound);
     }
 
+    auto requested = subsystem->RequestFullMerge(
+        stack.terrainGuid, TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
     if (!requested) {
         Log::Error(LogTerrainTools,
                    "Terrain {Terrain} edit layer {Operation} could not request a merge: {Error}",
@@ -358,7 +400,29 @@ EditWrite TerrainLayerOpsReorderWrite(void* user, ObjectHandle object,
                                  PropertyPath{Span<const PathStep>(steps)}, value);
         if (!written) {
             result.error = written.Error();
-            result.state = result.changed ? EditWriteState::Partial : EditWriteState::NotWritten;
+            // 쓴 자리를 원래 handle로 거꾸로 되돌린다(5.5절 "바꾸기 전 확인과 실패").
+            bool restored = true;
+            for (usize back = slot; back > first; --back) {
+                value.reference = reorder.stack->layers[back - 1];
+                const PathStep restore[TerrainLayerOpsPathSteps] = {
+                    {TerrainLayerOpsFieldIds().editLayers, static_cast<uint32>(back - 1),
+                     PathSelector::Index}};
+                if (!PathWrite(world.Objects(), world.Access(), object,
+                               PropertyPath{Span<const PathStep>(restore)}, value)) {
+                    restored = false;
+                    break;
+                }
+            }
+
+            if (!restored) {
+                Log::Error(LogTerrainTools,
+                           "Terrain {Terrain} could not restore its edit layer order after a "
+                           "failed reorder",
+                           reorder.stack->terrainGuid);
+            }
+
+            result.changed = !restored;
+            result.state = restored ? EditWriteState::NotWritten : EditWriteState::Partial;
             return result;
         }
 
@@ -412,6 +476,8 @@ struct TerrainLayerOpsVisibility {
     World* world = nullptr;
     // 이 번호만 보인다(TerrainLayerOpsAllVisible이면 모두 보인다).
     usize only = 0;
+    // 쓴 layer 색인이다(실패 때 되돌린다 — layer 수만큼 미리 잡아 둔다).
+    Array<uint32>* written = nullptr;
 };
 
 constexpr usize TerrainLayerOpsAllVisible = NumericLimits<usize>::Max();
@@ -447,17 +513,90 @@ EditWrite TerrainLayerOpsVisibilityWrite(void* user, ObjectHandle object,
         return result;
     }
 
+    (void)state.written->TryPushBack(objectIndex);
     result.state = EditWriteState::Written;
     result.changed = true;
     return result;
 }
 
+// 보임 되돌리기 상태다(objects는 쓴 layer — 색인은 written의 자리다).
+struct TerrainLayerOpsVisibilityRestore {
+    const TerrainLayerOpsVisibility* state = nullptr;
+};
+
+EditWrite TerrainLayerOpsVisibilityRestoreWrite(void* user, ObjectHandle object,
+                                                uint32 objectIndex) noexcept {
+    const auto& restore = *static_cast<const TerrainLayerOpsVisibilityRestore*>(user);
+    const TerrainLayerOpsVisibility& state = *restore.state;
+    World& world = *state.world;
+    FieldValue value(TerrainAllocator());
+    value.kind = ValueKind::Bool;
+    value.boolean = !TerrainLayerOpsWantedVisible(state, (*state.written)[objectIndex]);
+    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().visible}};
+    auto written = PathWrite(world.Objects(), world.Access(), object,
+                             PropertyPath{Span<const PathStep>(steps)}, value);
+    EditWrite result;
+    if (!written) {
+        result.error = written.Error();
+        return result;
+    }
+
+    result.state = EditWriteState::Written;
+    result.changed = true;
+    return result;
+}
+
+// 일부만 쓰고 실패한 보임 일괄 바꾸기를 되돌린다(5.5절 — 되돌리기도 실패하면 Error).
+void TerrainLayerOpsRestoreVisibility(World& world, const TerrainLayerOpsStack& stack,
+                                      const TerrainLayerOpsVisibility& state,
+                                      StringView operation) noexcept {
+    Array<ObjectHandle> objects(TerrainAllocator());
+    ErrorCode failure = ErrorCode::None;
+    if (auto reserved = objects.TryReserve(state.written->Size()); !reserved) {
+        failure = reserved.Error();
+    } else {
+        for (const uint32 index : *state.written) {
+            (void)objects.TryPushBack(stack.layers[index]);
+        }
+
+        TerrainLayerOpsVisibilityRestore restore;
+        restore.state = &state;
+        const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().visible}};
+        const EditItem items[] = {
+            {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Committed}};
+        const EditRequest request{.objects = objects.View(),
+                                  .items = Span<const EditItem>(items),
+                                  .origin = EditOrigin::Tool};
+        auto restored = EditObjects(world.Objects(), world.Access(), request,
+                                    &TerrainLayerOpsVisibilityRestoreWrite, &restore);
+        if (!restored) {
+            failure = restored.Error();
+        } else if (restored.Value().written != objects.Size()) {
+            failure = restored.Value().firstError == ErrorCode::None ? ErrorCode::InvalidArgument
+                                                                     : restored.Value().firstError;
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not restore visibility after a "
+                   "failed write: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(failure));
+    }
+}
+
 // 보임 일괄 바꾸기(Show Only·Show All)다.
 Result<bool> TerrainLayerOpsShow(World& world, const TerrainLayerOpsStack& stack, usize only,
                                  StringView operation) noexcept {
+    Array<uint32> written(TerrainAllocator());
+    if (auto reserved = written.TryReserve(stack.layers.Size()); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
     TerrainLayerOpsVisibility state;
     state.world = &world;
     state.only = only;
+    state.written = &written;
     const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().visible}};
     const EditItem items[] = {
         {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Committed}};
@@ -467,6 +606,11 @@ Result<bool> TerrainLayerOpsShow(World& world, const TerrainLayerOpsStack& stack
     auto edited =
         EditObjects(world.Objects(), world.Access(), request, &TerrainLayerOpsVisibilityWrite,
                     &state, &TerrainLayerOpsVisibilityDiffers);
+    if (edited && (edited.Value().failed != 0 || edited.Value().partial != 0) &&
+        !written.IsEmpty()) {
+        TerrainLayerOpsRestoreVisibility(world, stack, state, operation);
+    }
+
     return TerrainLayerOpsFinish(world, stack, operation, edited, true);
 }
 
@@ -747,10 +891,23 @@ Result<bool> SetTerrainEditLayerAlpha(World& world, ObjectHandle terrain, const 
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // Visibility 대상 alpha를 지원하는 layer는 아직 없다(UE 기반 클래스도 Heightmap·Weightmap만).
-    const Guid field = type == TerrainToolTargetType::Heightmap
-                           ? TerrainLayerOpsFieldIds().heightAlpha
-                           : TerrainLayerOpsFieldIds().weightAlpha;
+    // Visibility 대상 alpha는 쓸 필드가 없다(UE 기반 클래스도 Heightmap·Weightmap만 지원 —
+    // 지원한다고 답하는 형이 생겨도 다른 필드에 쓰지 않는다).
+    Guid field{};
+    switch (type) {
+    case TerrainToolTargetType::Heightmap:
+        field = TerrainLayerOpsFieldIds().heightAlpha;
+        break;
+    case TerrainToolTargetType::Weightmap:
+        field = TerrainLayerOpsFieldIds().weightAlpha;
+        break;
+    case TerrainToolTargetType::Visibility:
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Layer} has no visibility alpha field to write",
+                   stack.terrainGuid, layer);
+        return Result<bool>::Failure(ErrorCode::Unsupported);
+    }
+
     FieldValue value(TerrainAllocator());
     value.kind = ValueKind::Float32;
     value.float32 = alpha;
@@ -795,6 +952,11 @@ Result<bool> SetTerrainEditLayerSubtractive(World& world, ObjectHandle terrain, 
     }
 
     if (place.Value().present == subtractive) {
+        // 쓰지 않아도 편집 진입은 본다(EditObjects가 같은 값을 거르기 전에 보는 것과 같다).
+        if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
+            return Result<bool>::Failure(entered.Error());
+        }
+
         return Result<bool>::Success(false);
     }
 
@@ -833,6 +995,10 @@ Result<bool> ShowAllTerrainEditLayers(World& world, ObjectHandle terrain) noexce
     }
 
     if (stack.layers.IsEmpty()) {
+        if (auto entered = world.Objects().CheckEditEntry(world.Access()); !entered) {
+            return Result<bool>::Failure(entered.Error());
+        }
+
         return Result<bool>::Success(false);
     }
 

@@ -137,7 +137,8 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
                                    const LevelRecodePlacements* placements,
-                                   const LevelRecodeNodeCheck* nodeCheck) noexcept {
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -161,14 +162,29 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
         } else {
             ConstructionContext transaction(temporary, access);
             auto root = CommitLevelBody(*stage.Value(), transaction, {});
+            // componentData 행의 노드는 Strip 전에 찾는다(07-ComponentData.ko.md 7.4절 — Strip
+            // 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없다).
+            ErrorCode located = ErrorCode::None;
+            if (root && componentData != nullptr && componentData->locate != nullptr) {
+                if (auto locatedRows = componentData->locate(
+                        temporary, access, root.Value().Handle(), componentData->user);
+                    !locatedRows) {
+                    located = locatedRows.Error();
+                }
+            }
+
             // 쿠킹 검증(06-World 6.2·6.4절)은 Strip이 배열을 고치기 전에 한 번 돌리고 위반을
             // found로 돌려준다 — 그것을 에셋 진단으로 낸다.
             Array<LevelDiagnostic> found(allocator);
             Result<LevelStripResult> stripped =
-                root ? StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found)
-                     : Result<LevelStripResult>::Failure(root.Error());
+                !root ? Result<LevelStripResult>::Failure(root.Error())
+                : located != ErrorCode::None
+                    ? Result<LevelStripResult>::Failure(located)
+                    : StripEditorOnlyLevelObjects(temporary, access, root.Value().Handle(), found);
             if (!root) {
                 error = root.Error();
+            } else if (located != ErrorCode::None) {
+                error = located;
             } else if (!stripped) {
                 if (stripped.Error() == ErrorCode::InvalidArgument && !found.IsEmpty()) {
                     LogLevelDiagnostics(asset, LevelCheckPoint::Cook, found.View());
@@ -232,6 +248,17 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                                   out.nodes.View(), asset, use, *nodeCheck);
                             !checked) {
                             error = checked.Error();
+                        }
+                    }
+
+                    // componentData 행 쿠킹(07-ComponentData.ko.md 7.4절 — 임시 Registry가 살아
+                    // 있는 동안, 실린 노드만).
+                    if (error == ErrorCode::None && componentData != nullptr &&
+                        componentData->cook != nullptr) {
+                        if (auto cooked = componentData->cook(
+                                temporary, access, level, out.nodes.View(), componentData->user);
+                            !cooked) {
+                            error = cooked.Error();
                         }
                     }
                 }

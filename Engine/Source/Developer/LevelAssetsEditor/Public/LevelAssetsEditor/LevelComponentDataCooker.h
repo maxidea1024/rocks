@@ -1,0 +1,63 @@
+#pragma once
+
+#include <AssetCooker/CookProcessor.h>
+#include <AssetDatabase/AssetIndex.h>
+#include <Core/Containers/Array.h>
+#include <LevelAssetsEditor/LevelComponentCookInput.h>
+#include <Meta/TypeSchema.h>
+
+// 레벨 componentData 행의 형별 쿠커다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절 —
+// LevelPlacementCooker와 같은 꼴). 쿠킹 패키지는 편집 원천을 담지 않으므로, 행마다 그 노드 형의
+// 쿠커가 에디터 byte(native 편집 데이터)에서 쿠킹 byte를 만든다(예: 지형 렌더 데이터·충돌). 쿠킹
+// byte는 레벨 로드가 편입 전에 그 형의 ReadCookedLevelData hook에 넘긴다(7.6절 — 쿠커 형에 hook이
+// 없으면 쿠킹이 Unsupported로 실패한다). 쿠커는 LevelCookProcessor::AddComponentDataCooker로 건다.
+// 쿠커는 노드 형부터 base 사슬로 찾는다(파생 형도 base 쿠커로 쿠킹된다).
+//
+// 사용 예(구현):
+//   class MyComponentCooker final : public LevelComponentDataCooker {
+//       Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
+//                                  const AssetIndex& index) const noexcept override {
+//           writer.WriteU32(MyCookedFormatVersion);   // 쿠킹 byte 판
+//           return Result<void>::Success();
+//       }
+//       Result<void> WriteComponentKey(NuggetKeyWriter& writer,
+//                                      const LevelComponentCookInput& input) const noexcept
+//                                      override;
+//       Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
+//                                  Array<uint8>& out) const noexcept override;
+//   };
+namespace rocks {
+
+// componentData 행 쿠커다. 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
+class LevelComponentDataCooker {
+public:
+    virtual ~LevelComponentDataCooker() = default;
+
+    // 레벨 level의 cookKey 유도 입력을 writer에 쓴다(LevelCookProcessor::WriteDerivedKey가 그 형
+    // Guid 뒤에 부른다). 색인만 본다 — 쿠커 설정·쿠킹 byte 판을 쓴다(판이 바뀌면 레벨이 다시
+    // 쿠킹된다). 오류는 그대로 키 유도 실패다.
+    virtual Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
+                                       const AssetIndex& index) const noexcept = 0;
+
+    // 행 하나의 너겟 키 입력을 쓴다(7.5절 — 쿠킹 결과가 기대는 입력 전부: 자기 byte hash, 이웃
+    // 행 hash, 의존 에셋 지문). TNR13c의 행 너겟이 부른다. 오류는 그 행 쿠킹 실패다.
+    virtual Result<void> WriteComponentKey(NuggetKeyWriter& writer,
+                                           const LevelComponentCookInput& input) const noexcept = 0;
+
+    // 행 하나를 쿠킹해 out(빈 배열로 온다)에 쓴다. out을 비워 두면 쿠킹 패키지에 그 행이 없다.
+    // 실패하면 그 오류를 돌려준다 — 레벨 쿠킹이 실패한다. 진단을 두려면 context.failure의 code나
+    // error를 채운다(related = 원인 에셋 등). 처리기가 error를 돌려준 오류로 맞추고 asset = 레벨,
+    // detail = 행 색인을 채운다. 두지 않으면 처리기가 진단을 만든다. 처리기는 부르기 전과 성공한
+    // 뒤에 진단을 비운다(성공 경로의 진단은 남지 않는다).
+    virtual Result<void> CookComponent(CookContext& context, const LevelComponentCookInput& input,
+                                       Array<uint8>& out) const noexcept = 0;
+};
+
+// 노드 형 하나와 그 쿠커다(LevelCookProcessor가 TypeId 순으로 든다). cooker는 처리기보다 오래
+// 산다.
+struct LevelComponentDataCookerRow {
+    TypeId type{};
+    const LevelComponentDataCooker* cooker = nullptr;
+};
+
+} // namespace rocks

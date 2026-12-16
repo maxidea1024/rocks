@@ -21,6 +21,7 @@ bool ScriptEditorSameNumber(const EditNumber& left, const EditNumber& right) noe
     case EditNumber::Kind::UInt:
         return left.unsignedValue == right.unsignedValue;
     case EditNumber::Kind::Float:
+        // bit 비교다 — 0.0과 -0.0은 다르다고 본다(쓸데없는 revision 하나일 뿐 동작은 맞다).
         return platform::MemoryEquals(&left.real, &right.real, sizeof(left.real));
     default:
         return true;

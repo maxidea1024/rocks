@@ -2004,6 +2004,12 @@ TEST(ScriptReload_SharedFieldRevision) {
     REQUIRE(Applied(revised, owner));
     CHECK(revised.Value().modules == 2);
     CHECK(revised.Value().typeRevisions == 2);
+    // 각 runtime의 revisedTypes는 자기 클래스 기록의 revision이다(35장 32.110절 — 사슬 합계·중복
+    // 아님).
+    REQUIRE(owner.runtime.LastRevisedTypes().Size() == 1);
+    CHECK(owner.runtime.LastRevisedTypes()[0] == CounterType);
+    REQUIRE(joined.runtime.LastRevisedTypes().Size() == 1);
+    CHECK(joined.runtime.LastRevisedTypes()[0] == CounterType);
     CHECK(revised.Value().replacedObjects == 2);
     CHECK(revised.Value().pendingReplacements == 0);
     CHECK(owner.CurrentRevision(a) == 2);

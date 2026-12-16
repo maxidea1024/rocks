@@ -32,6 +32,10 @@
 | 29 | 2026-12-16 | PU4f1c를 c1(fixture·고정 id 표·golden 틀·Gravity Force·엔진 원본 검사)과 c2(엔진 패키지 검사)로 나눔. 실행 도움 `VmRun`·`DataRun`·`DataRunFill`·`VmRunCarry`, 틀 해석기의 버전 규칙, Gravity Force 원본 그래프·버전 칸, golden 질량을 `(ExecIndex + 1) × 0.5`로, 즉시 상수·생성 단계 호출 이름(6.12.13·6.12.14절) |
 | 30 | 2026-12-16 | PU4f1c1 구현 리뷰 반영(24.31절): fixture 안 시험 대상 판정은 `Expect`(꽂힌 실패 보고 함수 — 시험 실행 파일이 TestSupport 실패 기록을 꽂음, 준비 실패만 `Need` Fatal), `DataRunFill` 근원 종류·크기 판정, `SourceArt/Plume` 원본 목록 = 표(양방향), Gravity 호출별 즉시 상수 시험 |
 | 31 | 2026-12-16 | PU4f1c2 엔진 패키지 검사(6.12.13절 자리와 고정 id): `Content/Plume` 패키지 목록 = 표, 에디터 종류·지금 엔진 버전으로 열어 에셋 id·가져오기 기록(소유·임포터 이름·판·원본 role·root·경로·크기·해시)·노출 버전·그래프 정규 dump 비교. PU4f1c1 반영분 리뷰 반영(24.31절): golden 틀 판정 CHECK, Core 목록 함수, `DataRunSourceFits` |
+| 32 | 2026-12-16 | PU4f1c2 리뷰 반영(24.32절): 패키지 타입 판 = 지금 판·커스텀 버전 없음, 스크립트·노출 버전 칸 전부 비교와 칸 수 대조, 재귀 목록 폴더 수 상한 4096(6.12.13·6.12.14절) |
+| 33 | 2026-12-16 | PU4f1c2 재리뷰 반영(24.32절): 타입 판 어긋남 실패 메시지(타입·판·명령), 칸 수 대조 별도 시험, 다른 모듈 판 올림도 다시 만들기 조건(6.12.13절) |
+| 34 | 2026-12-16 | PU4f2 설계(6.12.15절): 근거 등급 G(GitDependencies 콘텐츠를 받아 그래프 읽기 — PUO1 해결 방법, 19.1절), 작성 꼴 PUD97, 라이브러리 enum PUD98(30종 표), 세부 PU4f2a–f, PU4f2a 무작위 함수 다섯의 입력·난수 뜻·시험, Gravity `Coordinate Space` 누락 확인(PU4f2b), PUO15 |
+| 35 | 2026-12-16 | PU4f2 설계 리뷰 반영(24.33절): UnitVector 호출별 static 전파(실제 Fixed = Override ∧ Fixed, 생성 단계 SpawnOnly), 전파 목록 핀만 연결 규칙, 결정성 시험 보강(seed 자리·CallID 절대값), 함수별 정렬, Bool 의도 차이, mask는 함수 호출을 거르지 않음, 미룬 분기 `UnsupportedFeature`. PU4f2a 라이브러리 enum 30종 등록·등록표가 엔진 타입을 처음 찾을 때 등록 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -68,3 +72,5 @@
 - [24.29 PU4f1a 구현 리뷰](24-Revisions/24.29-Pu4f1aReview.ko.md)
 - [24.30 PU4f1b 구현 리뷰·PU4f1a 후속](24-Revisions/24.30-Pu4f1bReview.ko.md)
 - [24.31 PU4f1c1 구현 리뷰](24-Revisions/24.31-Pu4f1c1Review.ko.md)
+- [24.32 PU4f1c2 구현 리뷰](24-Revisions/24.32-Pu4f1c2Review.ko.md)
+- [24.33 PU4f2 설계 리뷰](24-Revisions/24.33-Pu4f2DesignReview.ko.md)

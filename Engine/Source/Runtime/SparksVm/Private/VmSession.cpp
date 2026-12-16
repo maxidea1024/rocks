@@ -329,6 +329,9 @@ Result<void> VmSession::RunInitializers(uint32 number, VmCallResult& init) noexc
         init.steps = steps;
         execution_.ReleaseReturned();
         if (init.outcome != VmOutcome::Returned) {
+            // `$init` trap도 spawn hook trap처럼 기록한다(35-EI6f.ko.md 32.110절 f3c-D3 — 격리
+            // 계수는 없다: 생성 실패로 떨어지거나 host가 결과로 판정한다).
+            RecordFault(init.fault, number);
             break;
         }
     }

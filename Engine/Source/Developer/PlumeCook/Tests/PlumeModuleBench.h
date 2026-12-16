@@ -39,6 +39,8 @@ inline constexpr uint64 BenchMaxSourceBytes = 1024u * 1024u;
 // 시험 소스에서 저장소 Engine 폴더까지 걷어 낼 경로 조각
 // 수다(파일·Tests·PlumeCook·Developer·Source).
 inline constexpr uint32 BenchLevelsBelowEngine = 5;
+// 엔진 폴더 훑기가 방문하는 폴더 수 상한이다(폴더 link 순환을 끊는다).
+inline constexpr usize BenchMaxFolders = 4096;
 // golden 시스템의 입자 수다.
 inline constexpr usize BenchRows = 3;
 // golden 시스템의 시스템 인스턴스 수다.
@@ -76,8 +78,9 @@ inline bool BenchReadEngineFile(StringView relative, Allocator& allocator,
 
 // 저장소 Engine 폴더 아래 relative 폴더(하위 폴더 포함)에서 이름이 extension으로 끝나는(대소문자
 // 구분 — Core ListDirectoryFiles 규칙) 파일의 Engine 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더
-// 하나씩 Core ListDirectoryFiles·ListDirectoryFolders로 훑는다. 시작 폴더가 없거나 열거하지 못하면
-// 거짓이다(시험은 실패로 다룬다). 차례는 정하지 않는다.
+// 하나씩 Core ListDirectoryFiles·ListDirectoryFolders로 훑는다 — 폴더 link·junction도 따라간다
+// (Core 규칙). 자기 위를 가리키는 link가 끝없이 돌지 않게 방문 폴더 수가 BenchMaxFolders를 넘으면
+// 실패한다. 시작 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로 다룬다). 차례는 정하지 않는다.
 inline bool BenchListEngineFiles(StringView relative, StringView extension, Allocator& allocator,
                                  Array<String>& out) noexcept {
     Array<String> folders(allocator);
@@ -86,7 +89,12 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
         return false;
     }
 
+    usize visited = 0;
     while (!folders.IsEmpty()) {
+        if (++visited > BenchMaxFolders) {
+            return false;
+        }
+
         auto popped = folders.TryPopBack();
         if (!popped) {
             return false;
@@ -138,7 +146,7 @@ class ModuleBench final : public PlumeScriptResolver {
 public:
     ModuleBench() noexcept
         : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
-          versionIds_(env.allocator), versions_(env.allocator) {
+          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator) {
     }
 
     // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
@@ -158,13 +166,12 @@ public:
 
         ObjectHandle version{};
         Guid exposed{};
-        {
-            auto script =
-                env.objects.Resolve<PlumeScript>(env.objects.OwnerAccess(), context.output);
-            if (!script) {
-                return false;
-            }
+        auto script = env.objects.Resolve<PlumeScript>(env.objects.OwnerAccess(), context.output);
+        if (!script) {
+            return false;
+        }
 
+        {
             auto value = script.Value().Get();
             if (!value || value.Value()->versions.Size() != 1) {
                 return false;
@@ -186,6 +193,7 @@ public:
 
         return ids_.TryPushBack(entry.id).IsOk() &&
                versionIds_.TryPushBack(entry.versionId).IsOk() &&
+               scripts_.TryPushBack(Move(script.Value())).IsOk() &&
                versions_.TryPushBack(Move(borrowed.Value())).IsOk();
     }
 
@@ -203,6 +211,13 @@ public:
     // 가져온 스크립트 수다.
     usize Count() const noexcept {
         return versions_.Size();
+    }
+
+    // index번째 가져온 스크립트다(역할·버전 목록 칸).
+    const PlumeScript& Script(usize index) const noexcept {
+        auto value = scripts_[index].Get();
+        plume_compiler_test::Need(static_cast<bool>(value), "bench script borrow failed");
+        return *value.Value();
     }
 
     // index번째 가져온 스크립트의 노출 버전이다(그래프·배치·버전 칸).
@@ -235,6 +250,7 @@ public:
 private:
     Array<AssetId> ids_;
     Array<Guid> versionIds_;
+    Array<Borrow<PlumeScript>> scripts_;
     Array<Borrow<PlumeScriptVersion>> versions_;
 };
 

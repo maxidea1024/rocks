@@ -57,12 +57,28 @@ internal static partial class MetaTests
             ProcessResult redeclared = await probe.CompileGeneratedAsync();
             Verify.Equal(0, redeclared.ExitCode, "a derived class redeclaring the hook compiles: " + redeclared.StdOut + redeclared.StdErr);
         });
-        // hook 모양이 계약과 다르면(반환 형식·noexcept 없음·const·const 참조·rvalue 참조·값 매개변수) 생성 코드 검증이 RMC2907 문구의 static_assert로
-        // 거부한다(RMC3000 — 조용히 빠지지 않게).
+        // 계약 형식이 없는 오버로드 묶음(이름만 같다)은 hook이 아니다 — 칸은 비고 컴파일된다.
+        suite.Add("Meta.CookedLevelDataHookOverloadsIgnored", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(CookedLevelValue(
+                "void ReadCookedLevelData(int value) noexcept { (void)value; }\nvoid ReadCookedLevelData(float value) noexcept { (void)value; }\n"));
+            string compact = Compact(File.ReadAllText(probe.Output) + File.ReadAllText(probe.Source));
+            Verify.That(compact.Contains("ops.readCookedLevelData=GeneratedType<", StringComparison.Ordinal), "the ops table still asks the detection");
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "an overload set without the contract shape compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+        // hook 모양이 계약과 다르면(반환 형식·noexcept 없음·const·const 참조·rvalue 참조·값 매개변수·다른 매개변수 형식 하나·static) 생성 코드 검증이
+        // RMC2907 문구의 static_assert로 거부한다(RMC3000 — 조용히 빠지지 않게). 파생이 다른 모양 하나로 기반 hook 이름을 가려도 같다.
         suite.Add("Meta.CookedLevelDataHookShapeRejected", async () =>
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);
             const string success = "{ return rocks::Result<void>::Success(); }\n";
+            await probe.RejectAsync(CookedLevelValue("rocks::Result<void> ReadCookedLevelData(rocks::CookedLevelDataReader) noexcept " + success), "RMC3000", "RMC2907");
+            await probe.RejectAsync(CookedLevelValue("rocks::Result<void> ReadCookedLevelData(int) noexcept " + success), "RMC3000", "RMC2907");
+            await probe.RejectAsync(CookedLevelValue("static rocks::Result<void> ReadCookedLevelData(rocks::CookedLevelDataReader&) noexcept " + success),
+                "RMC3000", "RMC2907");
+            await probe.RejectAsync(CookedLevelDerived("rocks::Result<void> ReadCookedLevelData(int) noexcept " + success), "RMC3000", "RMC2907");
             await probe.RejectAsync(CookedLevelValue("void ReadCookedLevelData(rocks::CookedLevelDataReader&) noexcept {}\n"), "RMC3000", "RMC2907");
             await probe.RejectAsync(CookedLevelValue("rocks::Result<void> ReadCookedLevelData(rocks::CookedLevelDataReader&) " + success), "RMC3000", "RMC2907");
             await probe.RejectAsync(CookedLevelValue("rocks::Result<void> ReadCookedLevelData(rocks::CookedLevelDataReader&) const noexcept " + success),
