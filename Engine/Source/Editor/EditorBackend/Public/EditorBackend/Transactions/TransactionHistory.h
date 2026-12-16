@@ -149,16 +149,21 @@ public:
     // 둔다, Started), 아니면 바깥 Transaction의 id다. 오류: 적용 중 Busy, 할당 실패 OutOfMemory.
     Result<uint64> Begin(StringView title, StringView context = {}) noexcept;
 
-    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 닫는다: 확정된 기록이 없으면 버리고 떼어
-    // 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged. 이미 취소된 id는 아무것도 하지
-    // 않는다. 오류: 적용 중 Busy, 열린 적 없는 id InvalidArgument.
+    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 먼저 닫기 직전 구독자를 부르고
+    // (TransactionClosingListener — 40장 40.16절 1, 그 안의 기록은 이 Transaction에 든다) 닫는다:
+    // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged.
+    // 이미 취소된 id는 아무것도 하지 않는다. 오류: 적용 중·StepRecorded 통지 중·닫기 직전 통지 안
+    // (같은 Transaction 깊이 1)·Spawn 준비 구간 안 Busy, 열린 적 없는 id InvalidArgument. 통지가 연
+    // 중첩 Transaction·Interactive 편집·준비 구간·배타 상호작용을 닫지 않고 돌아오면 Fatal이다.
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
-    // 오류: 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지), 구조
-    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id
-    // InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는
-    // 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다
+    // 닫기 직전 구독자는 부르지 않는다. 오류: 닫기 직전 통지 안·Spawn 준비 구간 안 Busy(40장
+    // 40.16절 1), 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지),
+    // 구조 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지),
+    // 모르는 id InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지).
+    // 대상별·단계별 실패는 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌
+    // Transaction으로 남긴다
     // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
     // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;

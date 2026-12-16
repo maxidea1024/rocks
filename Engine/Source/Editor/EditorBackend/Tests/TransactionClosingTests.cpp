@@ -14,6 +14,7 @@
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/CommandFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -31,9 +32,13 @@ using editor::AddComponentRecorded;
 using editor::RegistryEditing;
 using editor::SpawnActorRecorded;
 using editor::TransactionClosingListener;
+using editor::TransactionEvent;
+using editor::TransactionEventKind;
 using editor::TransactionHistory;
 using editor::TransactionLimits;
+using editor::TransactionListener;
 using editor::TransactionScope;
+using world_fixture::CommandProbeComponent;
 using world_fixture::ReferenceProbeComponent;
 
 namespace {
@@ -125,11 +130,16 @@ struct ClosingFixture {
         return found && found.Value();
     }
 
+    // probe의 strong 필드 경로다.
+    bool StrongPath(PropertyPathBuffer& path) noexcept {
+        auto lease = types.Acquire(TypeIdOf<ReferenceProbeComponent>());
+        return lease && ParsePropertyPath(lease.Value(), StringView("strong"), path);
+    }
+
     // probe의 strong 참조를 기록되는 편집으로 value로 바꾼다.
     bool EditPoint(ObjectHandle value) noexcept {
-        auto lease = types.Acquire(TypeIdOf<ReferenceProbeComponent>());
         PropertyPathBuffer path;
-        if (!lease || !ParsePropertyPath(lease.Value(), StringView("strong"), path)) {
+        if (!StrongPath(path)) {
             return false;
         }
 
@@ -162,6 +172,10 @@ public:
     void OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept override {
         ++calls;
         lastId = id;
+        if (sequence != nullptr) {
+            order = ++*sequence;
+        }
+
         openInside = history.IsOpen() && history.OpenId() == id;
         if (edit) {
             edited = fixture.EditPoint(fixture.target);
@@ -177,6 +191,11 @@ public:
             auto nested = history.Begin("Nested");
             nestedBegin = ClosingErrorOf(nested);
             if (nested) {
+                if (editInNest) {
+                    edited = fixture.EditPoint(fixture.target);
+                    nestedCancel = ClosingErrorOf(history.Cancel(nested.Value()));
+                }
+
                 nestedEnd = ClosingErrorOf(history.End(nested.Value()));
             }
         }
@@ -188,6 +207,10 @@ public:
 
         if (removeSelf) {
             history.RemoveClosingListener(*this);
+        }
+
+        if (removeOther != nullptr) {
+            history.RemoveClosingListener(*removeOther);
         }
 
         if (addOther != nullptr) {
@@ -204,14 +227,30 @@ public:
     bool addComponent = false;
     ObjectHandle component{};
     bool nest = false;
+    bool editInNest = false;
     ErrorCode nestedBegin = ErrorCode::None;
+    ErrorCode nestedCancel = ErrorCode::None;
     ErrorCode nestedEnd = ErrorCode::None;
     bool reenter = false;
     ErrorCode endError = ErrorCode::None;
     ErrorCode cancelError = ErrorCode::None;
     bool removeSelf = false;
+    ClosingProbe* removeOther = nullptr;
     ClosingProbe* addOther = nullptr;
+    // 부른 순서다(sequence가 있으면 그 값을 올려 order에 둔다).
+    uint32* sequence = nullptr;
+    uint32 order = 0;
     ErrorCode addedOther = ErrorCode::None;
+};
+
+// 구조 기록 통지(StepRecorded) 수를 센다.
+class ClosingStepProbe final : public TransactionListener {
+public:
+    void OnTransactionEvent(const TransactionEvent& event) noexcept override {
+        steps += event.kind == TransactionEventKind::StepRecorded ? 1u : 0u;
+    }
+
+    uint32 steps = 0;
 };
 
 } // namespace
@@ -225,13 +264,22 @@ TEST(TransactionClosing_RecordsIntoClosingTransaction) {
     probe.edit = true;
     probe.addComponent = true;
     REQUIRE(history.AddClosingListener(probe));
+    ClosingStepProbe steps;
+    REQUIRE(history.AddListener(steps));
     uint64 id = 0;
+    ObjectHandle spawned;
     {
         TransactionScope scope(history, "Edit Layer");
         id = scope.Id();
-        REQUIRE(SpawnActorRecorded<Actor>(history, *fixture.world));
+        auto made = SpawnActorRecorded<Actor>(history, *fixture.world);
+        REQUIRE(made);
+        spawned = made.Value();
+        // 닫기 전에는 Spawn의 구조 기록 하나다.
+        CHECK(steps.steps == 1);
     }
 
+    // 통지 안 AddComponentRecorded도 구조 기록 통지를 낸다(18.7절).
+    CHECK(steps.steps == 2);
     CHECK(probe.calls == 1);
     CHECK(probe.lastId == id);
     CHECK(probe.openInside);
@@ -243,9 +291,13 @@ TEST(TransactionClosing_RecordsIntoClosingTransaction) {
     REQUIRE(history.Undo());
     CHECK(fixture.Pointed().IsNull());
     CHECK(!fixture.HasComponent(fixture.target, probe.component));
+    auto state =
+        fixture.world->With<Actor>(spawned, [](Actor& value) noexcept { return value.GetState(); });
+    CHECK(!state || state.Value() == ActorState::PendingDestroy);
     REQUIRE(history.Redo());
     CHECK(fixture.Pointed() == fixture.target);
     CHECK(fixture.HasComponent(fixture.target, probe.component));
+    history.RemoveListener(steps);
     history.RemoveClosingListener(probe);
 }
 
@@ -275,15 +327,15 @@ TEST(TransactionClosing_EmptyTransactionKeepsListenerRecord) {
     history.RemoveClosingListener(probe);
 }
 
-// 통지 안의 Begin은 중첩이고 그 End는 통지를 다시 부르지 않는다. 같은 Transaction의 End·Cancel은
-// Busy다.
+// 통지 안의 Begin은 중첩이고 그 End는 통지를 다시 부르지 않는다. 중첩 범위 안 편집도 같은
+// Transaction에 든다. 같은 Transaction의 End·Cancel과 중첩 범위의 Cancel은 Busy다.
 TEST(TransactionClosing_NestedAndReentry) {
     ClosingFixture fixture;
     REQUIRE(fixture.Start());
     TransactionHistory& history = fixture.History();
     ClosingProbe probe(fixture);
-    probe.edit = true;
     probe.nest = true;
+    probe.editInNest = true;
     probe.reenter = true;
     REQUIRE(history.AddClosingListener(probe));
     {
@@ -291,12 +343,16 @@ TEST(TransactionClosing_NestedAndReentry) {
     }
 
     CHECK(probe.calls == 1);
+    CHECK(probe.edited);
     CHECK(probe.nestedBegin == ErrorCode::None);
+    CHECK(probe.nestedCancel == ErrorCode::Busy);
     CHECK(probe.nestedEnd == ErrorCode::None);
     CHECK(probe.endError == ErrorCode::Busy);
     CHECK(probe.cancelError == ErrorCode::Busy);
     CHECK(!history.IsOpen());
     CHECK(history.UndoCount() == 1);
+    REQUIRE(history.Undo());
+    CHECK(fixture.Pointed().IsNull());
     history.RemoveClosingListener(probe);
 }
 
@@ -323,34 +379,106 @@ TEST(TransactionClosing_NotCalledForCancelAndInnerEnd) {
     // 바깥 범위의 늦은 End는 성공 무동작이다(취소된 id).
     REQUIRE(history.End(outer.Value()));
     CHECK(probe.calls == 0);
+
+    // 안쪽이 깊이 2에서 바깥 전체를 취소하면 바깥 End는 성공 무동작이고 통지가 없다.
+    auto second = history.Begin("Second Outer");
+    REQUIRE(second);
+    auto nested = history.Begin("Second Inner");
+    REQUIRE(nested);
+    REQUIRE(fixture.EditPoint(fixture.target));
+    REQUIRE(history.Cancel(nested.Value()));
+    CHECK(!history.IsOpen());
+    REQUIRE(history.End(second.Value()));
+    CHECK(probe.calls == 0);
     history.RemoveClosingListener(probe);
 }
 
-// 통지 중 제거는 즉시(같은 통지의 뒤 구독자도 그 뒤로 받지 않는다), 추가는 다음 닫기부터다.
+// 통지 중 제거는 즉시(앞 구독자가 뒤 구독자를 빼면 뒤는 불리지 않는다), 추가는 다음 닫기부터다.
+// 남은 구독자는 등록 순으로 불린다.
 TEST(TransactionClosing_RemoveAndAddDuringNotify) {
     ClosingFixture fixture;
     REQUIRE(fixture.Start());
     TransactionHistory& history = fixture.History();
+    uint32 sequence = 0;
     ClosingProbe first(fixture);
+    ClosingProbe middle(fixture);
+    ClosingProbe last(fixture);
     ClosingProbe late(fixture);
-    first.removeSelf = true;
+    first.sequence = &sequence;
+    middle.sequence = &sequence;
+    last.sequence = &sequence;
+    late.sequence = &sequence;
+    first.removeOther = &middle;
     first.addOther = &late;
     REQUIRE(history.AddClosingListener(first));
+    REQUIRE(history.AddClosingListener(middle));
+    REQUIRE(history.AddClosingListener(last));
     CHECK(ClosingErrorOf(history.AddClosingListener(first)) == ErrorCode::InvalidArgument);
     {
         TransactionScope scope(history, "First");
     }
 
     CHECK(first.calls == 1);
-    CHECK(first.addedOther == ErrorCode::None);
+    CHECK(middle.calls == 0);
+    CHECK(last.calls == 1);
     CHECK(late.calls == 0);
+    CHECK(first.order == 1);
+    CHECK(last.order == 2);
+    CHECK(first.addedOther == ErrorCode::None);
+
+    first.removeOther = nullptr;
+    first.addOther = nullptr;
+    first.removeSelf = true;
     {
         TransactionScope scope(history, "Second");
     }
 
-    CHECK(first.calls == 1);
+    // first(자기 제거) → last → late 순이다(빠진 middle 자리는 당겨졌다).
+    CHECK(first.calls == 2);
+    CHECK(middle.calls == 0);
+    CHECK(last.calls == 2);
     CHECK(late.calls == 1);
+    CHECK(first.order == 3);
+    CHECK(last.order == 4);
+    CHECK(late.order == 5);
+    {
+        TransactionScope scope(history, "Third");
+    }
+
+    CHECK(first.calls == 2);
+    CHECK(last.calls == 3);
+    CHECK(late.calls == 2);
+    history.RemoveClosingListener(last);
     history.RemoveClosingListener(late);
+}
+
+// 열린 Interactive 편집이 있으면 통지 안의 구조 진입은 Busy다(통지는 그대로 불린다).
+TEST(TransactionClosing_OpenInteractiveEditBlocksStructural) {
+    ClosingFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    ClosingProbe probe(fixture);
+    probe.addComponent = true;
+    REQUIRE(history.AddClosingListener(probe));
+    // 끌기는 숫자 필드다(참조 필드는 Interactive 편집 대상이 아니다).
+    auto counter = fixture.world->AddComponent<CommandProbeComponent>(fixture.owner);
+    REQUIRE(counter);
+    auto lease = fixture.types.Acquire(TypeIdOf<CommandProbeComponent>());
+    REQUIRE(lease);
+    PropertyPathBuffer path;
+    REQUIRE(ParsePropertyPath(lease.Value(), StringView("count"), path));
+    const ObjectHandle targets[] = {counter.Value()};
+    const EditItem items[] = {{path.View(), EditChangeKind::Interactive}};
+    auto opened = history.Begin("Drag");
+    REQUIRE(opened);
+    auto drag = InteractiveEdit::Begin(fixture.world->Objects(), fixture.world->Access(),
+                                       EditRequest{targets, items, EditOrigin::User});
+    REQUIRE(drag);
+    REQUIRE(history.End(opened.Value()));
+    CHECK(probe.calls == 1);
+    CHECK(probe.component.IsNull());
+    REQUIRE(drag.Value().Cancel());
+    history.RemoveClosingListener(probe);
 }
 
 // 준비 구간 안의 End·Cancel은 Busy다(바깥 Spawn의 Transaction을 닫지 않는다).

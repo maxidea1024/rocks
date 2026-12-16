@@ -35,8 +35,12 @@ void TransactionHistory::RemoveClosingListener(TransactionClosingListener& liste
 }
 
 void TransactionHistory::NotifyClosing(uint64 id) noexcept {
-    // 통지 중 추가된 구독자는 다음 닫기부터다(지금 수까지만 돈다).
+    // 통지 중 추가된 구독자는 다음 닫기부터다(지금 수까지만 돈다). 통지가 열고 닫지 않은 것을
+    // 알아보려고 지금 상태를 둔다.
     const usize count = closingListeners_.Size();
+    const usize editsBefore = openEditCount_;
+    const bool preparingBefore = preparing_;
+    const bool exclusiveBefore = exclusive_;
     closing_ = true;
     for (usize index = 0; index < count; ++index) {
         if (TransactionClosingListener* listener = closingListeners_[index]) {
@@ -62,6 +66,15 @@ void TransactionHistory::NotifyClosing(uint64 id) noexcept {
     // 통지 안에서 연 중첩 Transaction은 통지 안에서 닫아야 한다(남기면 이 닫기가 확정할 수 없다).
     if (depth_ != 1 || openId_ != id) {
         platform::Fatal("A transaction closing listener left a nested transaction open");
+    }
+
+    // 통지가 연 Interactive 편집·준비 구간·배타 상호작용도 닫고 돌아와야 한다(남기면 확정 뒤 기록
+    // 없는 쓰기나 영구 Busy가 된다 — 40.16절 1).
+    if (openEditCount_ > editsBefore || (preparing_ && !preparingBefore) ||
+        (exclusive_ && !exclusiveBefore)) {
+        platform::Fatal(
+            "A transaction closing listener left an edit, a spawn prepare section or an "
+            "exclusive interaction open");
     }
 }
 

@@ -1610,6 +1610,9 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
             return Result<void>::Failure(ErrorCode::Busy);
         }
 
+        // 확보한 자리는 통지 전에 비운다 — 닫는 End는 확보한 진입점 밖이고, 남은 자리가 있으면 통지
+        // 안 RecordStructural이 진입 검사를 건너뛴다(40.16절 1).
+        reservedSteps_.Clear();
         // 확정 전에 알린다 — 그 안의 기록은 이 Transaction에 든다(UE PreTransactionFinalized).
         NotifyClosing(id);
     }
@@ -1661,8 +1664,7 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
 }
 
 Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
-    // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1).
-    if (Reentered() || recordNotifying_ > 0 || closing_ || preparing_) {
+    if (Reentered() || recordNotifying_ > 0) {
         return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
@@ -1670,6 +1672,12 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         return HasId(canceledIds_, id)
                    ? Result<TransactionOutcome>::Success(TransactionOutcome{})
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1 — 이미 취소된 id는
+    // 위에서 성공 무동작이다).
+    if (closing_ || preparing_) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지). 편집
