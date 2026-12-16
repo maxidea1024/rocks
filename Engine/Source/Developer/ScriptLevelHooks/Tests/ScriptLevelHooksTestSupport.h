@@ -3,7 +3,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/AssetTestSupport.h"
 
 #include <ReflectionTestFixtures/FunctionFixture.generated.h>
-#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 
 #include <Core/Containers/Span.h>
 #include <Core/Error.h>
@@ -83,20 +82,9 @@ struct HookTypes {
         prepared = Prepare();
     }
 
-    bool Prepare() noexcept {
-        if (!env.Ready() || !RegisterWorldTypes(env.modules) ||
-            !RegisterScriptWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            !generated::ReflectionTestFixtures::RegisterModuleTypes(env.modules)) {
-            return FailWith("register", "types");
-        }
-
-        if (!script_runtime::ExpandSchema(env.types, Span<const script_runtime::NamedTypeId>(),
-                                          SchemaText, schema)) {
-            return FailWith("schema", schema.View());
-        }
-
-        return true;
-    }
+    // 형을 등록하고 schema를 편다(ScriptLevelHooksTestSupport.cpp — 모듈 생성 헤더는 .cpp에서만
+    // 읽는다).
+    bool Prepare() noexcept;
 
     asset_test::AssetEnv env;
     StringBuilder<1024> schema;
