@@ -1,3 +1,4 @@
+#include "MapPrepareTestSupport.h"
 #include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Gameplay/Ai/AiController.generated.h>
@@ -434,8 +435,18 @@ Result<void> RegisterFlowTypes(TypeRegistry& types) noexcept {
     return registered;
 }
 
-// 7단계 배치: PlayerStart(100, 0, 0) → 배치 Actor → AI가 붙는 배치 Pawn(Tick 없음).
-Result<void> PopulateArena(World& world, void*) noexcept {
+// 5a단계: 맵 Level 준비(prepare 사건을 적는다 — 18.5절).
+void RecordPrepare() noexcept {
+    Record("map.prepare");
+}
+
+// 7단계 배치: 준비한 맵 Level 편입 → PlayerStart(100, 0, 0) → 배치 Actor → AI가 붙는 배치
+// Pawn(Tick 없음).
+Result<void> PopulateArena(World& world, PreparedLevel* prepared, void* context) noexcept {
+    if (auto adopted = gameplay_test::AdoptMap(world, prepared, context); !adopted) {
+        return adopted;
+    }
+
     const Transform start(Quatd::Identity(), Vec3d(100.0, 0.0, 0.0), Vec3d::One());
     auto placedStart = world.SpawnActor<PlayerStart>(SpawnParams::At(start));
     auto actor = world.SpawnActor<FlowActor>();
@@ -482,6 +493,8 @@ ObjectHandle FirstPlayerController(GameInstanceClient& client) noexcept {
 TEST(GameplayFlow_FourteenStepScenario) {
     SystemAllocator allocator;
     {
+        gameplay_test::PreparedMap map(allocator);
+        map.onPrepare = &RecordPrepare;
         GameInstanceConfig game;
         game.gameInstanceType = ObjectTypeIdOf<FlowGameInstance>();
         game.defaultDirectorType = ObjectTypeIdOf<FlowDirector>();
@@ -490,7 +503,10 @@ TEST(GameplayFlow_FourteenStepScenario) {
         game.worldSubsystems = worldSubsystems;
         game.timeStep = {1.0 / 60.0, 0.25, 8};
         game.defaultMap.name = "Arena";
+        game.defaultMap.prepare = &gameplay_test::PrepareMap;
+        game.defaultMap.prepareContext = &map;
         game.defaultMap.populate = &PopulateArena;
+        game.defaultMap.populateContext = &map;
         GameInstanceClient client(allocator, game);
         EngineConfig config;
         config.modules = &test::ProcessModules();
@@ -499,10 +515,11 @@ TEST(GameplayFlow_FourteenStepScenario) {
         config.fixedFrameDeltaSeconds = 1.0 / 60.0;
         config.registerTypes = &RegisterFlowTypes;
         Engine engine(allocator);
+        map.engine = &engine;
         ResetEvents();
 
-        // 1–10단계: Engine 초기화 → GameInstance → LocalPlayer → 기본 맵(World → Director·GameState
-        // → 배치 → Login·Possess → BeginPlay).
+        // 1–10단계: Engine 초기화 → GameInstance → LocalPlayer → 기본 맵(World → 맵 Level 준비 →
+        // Director·GameState → 편입·배치 → Login·Possess → BeginPlay).
         REQUIRE(engine.Initialize(config));
         const char* const started[] = {"es.init", // 1
                                        "gi.init",
@@ -511,6 +528,7 @@ TEST(GameplayFlow_FourteenStepScenario) {
                                        "lps.init",    // 3
                                        "ws.init",
                                        "ws.postinit", // 4–5
+                                       "map.prepare", // 5a
                                        "director.initgame",
                                        "gamestate.awake",
                                        "director.awake", // 6
@@ -534,6 +552,7 @@ TEST(GameplayFlow_FourteenStepScenario) {
                                        "gi.start"};
         CHECK(EventsAre(started));
         World& arena = CurrentOf(client);
+        CHECK(map.prepares == 1 && map.populateGotPrepared && arena.MainLevel() == map.level);
         auto* gameplay = arena.GetSubsystem<GameplayWorldSubsystem>();
         REQUIRE(gameplay != nullptr);
         auto matchStarted =
