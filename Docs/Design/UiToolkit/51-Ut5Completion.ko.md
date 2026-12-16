@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 11(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
+- 상태: 개정 12(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -49,6 +49,10 @@
     - focus 되찾음은 사건이 아니라 호스트가 `SetWindowFocused(true, …)`로 알린다(입력 사건에 FocusGained가 없다). Tryout은 패널이 focus 없이 시작하면 `Attach` 전에 `SetWindowFocused(false, false)`를 부른다. viewport focus 요청(`GameViewportHost::FocusViewport` — UE `SetUserFocus(viewport)`)은 UG2에서 ST10e 전에 더한다.
     - 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 위치와 상관없이 넘긴다(누른 단추 묶음이 남지 않게). PlayerController 커서 표시(`bShowMouseCursor`)가 없는 차이 둘을 적었다. Win64 영역 잠금 경고는 겹침이 없어질 때 한 번이다.
     - capture 기준점은 크기가 정해진 뒤만 쓴다(크기 없이 focus를 되찾으면 capture하지 않는다).
+  - 개정 12(UiSampleContent 세부 — 51.5절 "Sandbox HUD"):
+    - 에셋 명령·에디터 셸이 시작하는 타입 모듈 목록(`AssetTypeModules`)에 UiWidget을 더한다. 빠지면 패키지 열기·`asset-cook`이 `WidgetAsset`을 모른다(Commandlet 링크만으로는 부족).
+    - `ui-sample-content`는 `WritePackage`를 직접 부르지 않고 에셋 서비스(`EditorPackageSet::Create` → 트리 구성 → `Save`)로 쓴다. 인자는 `--out <폴더>` 대신 다른 에셋 명령과 같은 `--project`다. 고정 AssetId·`--replace`·HUD 구성을 적었다.
+    - 에셋 명령 공용 출력(`WriteWarnings`·`WriteFailure`·`FlushCache`)을 `AssetCommandlets/AssetCommandletSupport.h`로 공개했다(다른 모듈의 명령이 같은 진단 줄을 쓰도록 — 복제하지 않는다). Sandbox는 이번에 UiWidget만 링크한다(SandboxSource 세션이 목록 전부를 시작한다). UiScreens·UiWorld는 HUD 연결 때 링크한다. 시험이 저장 값을 비교하도록 `ProgressBarWidget::FillColor`를 더했다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -164,9 +168,9 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 게임 입력 무시면 UI에 주고 게임에 주지 않는다.
   - capture 중 포인터 입력은 UI를 거치지 않고 게임에 준다(UE에서 capture한 viewport가 포인터를 바로 받는다).
   - 그 밖의 입력은 UI에 먼저 준다. UI가 처리하지 않은 입력은 게임에 준다(UE도 Slate가 먼저 받고 처리하지 않은 것이 viewport로 간다).
-  - capture 상태 기계(UE `FSceneViewport`): 처리하지 않은 누름에서 capture 모드대로 capture를 걸고, 잠금 모드대로 `SetMouseLocked`를 건다. capture 중 커서 숨김이면 커서를 숨긴다. 상대 이동이거나 capture 중 커서를 숨기면 `LockPointer`를 쓴다(UE `AcquireFocusAndCapture`는 커서를 숨기면 늘 `UseHighPrecisionMouseMovement` — `SceneViewport.cpp` 756–783행). 잠금 자리는 누른 자리라 놓으면 커서가 그 자리에 다시 보인다(UE `MousePosBeforeHiddenDueToCapture`). 포인터 위치를 아직 모르면 viewport 가운데다(UE 1435행 `GetSizeXY()/2`). `누름 동안` 모드는 왼쪽·가운데·오른쪽 단추가 모두 올라간 놓음에서 풀고, `오른쪽 누름 동안`은 그 놓음이 오른쪽 단추일 때만 푼다(UE 832–860행). 영구 모드는 창 focus를 잃을 때 푼다. focus 상실은 `SetWindowFocused(false)`와 `FocusLost` 사건 둘 다로 안다.
+  - capture 상태 기계(UE `FSceneViewport`): 처리하지 않은 누름에서 capture 모드대로 capture를 걸고, 잠금 모드대로 `SetMouseLocked`를 건다. capture 중 커서 숨김이면 커서를 숨긴다. 상대 이동이거나 capture 중 커서를 숨기면 `LockPointer`를 쓴다(UE `AcquireFocusAndCapture`는 커서를 숨기면 늘 `UseHighPrecisionMouseMovement` — `SceneViewport.cpp` 756–783행). 잠금 자리는 누른 자리라 놓으면 커서가 그 자리에 다시 보인다(UE `MousePosBeforeHiddenDueToCapture`). 포인터 위치를 아직 모르면 viewport 가운데다(UE 1435행 `GetSizeXY()/2`). `누름 동안` 모드는 왼쪽·가운데·오른쪽 단추가 모두 올라간 놓음에서 풀고, `오른쪽 누름 동안`은 그 놓음이 오른쪽 단추일 때만 푼다(UE 832–860행). `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다. 영구 모드는 창 focus를 잃을 때 푼다. focus 상실은 `SetWindowFocused(false)`와 `FocusLost` 사건 둘 다로 안다.
   - 창 focus를 되찾으면(`SetWindowFocused(true, captureAllowed)`) 영구 capture 모드이고 입력 무시가 아니면 viewport 가운데를 기준점으로 바로 capture한다(UE `OnFocusReceived` — 1418–1440행, `AcquireFocusAndCapture(GetSizeXY()/2)`). 크기(`Resize`)가 정해지기 전이면 capture하지 않는다. UE 에디터는 focus 원인이 마우스일 때만 capture하지만 그 capture는 누름 경로가 먼저 건다. 그래서 Tryout 호스트는 `captureAllowed`를 늘 끄고 누름을 `RouteInput`에 보낸다(위 "창 안 viewport"). Sandbox(비에디터)는 늘 켠다.
-  - UE와 다른 점(PlayerController 커서 표시가 없다): UE는 PC가 커서를 보이면(`bShowMouseCursor` — `GameViewportClient.cpp` 1131–1152행) 모드와 상관없이 모든 단추가 올라간 놓음에서 capture를 풀고(`SceneViewport.cpp` 826–830행), 커서를 보이지 않으면 늘 상대 이동이다(762·779행). Rocks `ViewportInputState`에는 그 값이 없어 `GameAndUi`는 PC가 커서를 보이는 경우, `GameOnly`는 숨기는 경우로 고정된다. 영향 둘: `GameOnly`에 커서를 보이는 게임(탑다운류)의 영구 capture가 놓음에서 풀리지 않고, `GameAndUi{hideCursorDuringCapture = false}`에 PC 커서를 숨긴 게임은 상대 이동이 아니다. PC 커서 표시는 UG2(라우터·InputActions)에서 viewport 상태에 더한다. `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다.
+  - UE와 다른 점(PlayerController 커서 표시가 없다): UE는 PC가 커서를 보이면(`bShowMouseCursor` — `GameViewportClient.cpp` 1131–1152행) 모드와 상관없이 모든 단추가 올라간 놓음에서 capture를 풀고(`SceneViewport.cpp` 826–830행), 커서를 보이지 않으면 늘 상대 이동이다(762·779행). Rocks `ViewportInputState`에는 그 값이 없어 `GameAndUi`는 PC가 커서를 보이는 경우, `GameOnly`는 숨기는 경우로 고정된다. 영향 둘: `GameOnly`에 커서를 보이는 게임(탑다운류)의 영구 capture가 놓음에서 풀리지 않고, `GameAndUi{hideCursorDuringCapture = false}`에 PC 커서를 숨긴 게임은 상대 이동이 아니다. PC 커서 표시는 UG2(라우터·InputActions)에서 viewport 상태에 더한다.
 - UG2의 `ScreenInputRouter`도 활성 화면의 입력 설정을 같은 viewport 상태에 쓴다. `ScreenInputHost`(21.3절)는 `PlayerScreenUi`가 구현한다. 지금 메서드 중 `SetIgnoreMoveInput`·`SetIgnoreLookInput`·`FlushPressedKeys`는 UE에서 PlayerController 몫(플레이어별)이라 viewport 하나인 `GameViewportUi`가 구현할 수 없다. viewport 부분(capture·잠금·커서·입력 무시)만 `PlayerScreenUi`가 `GameViewportUi`로 넘긴다. 규칙은 UE CommonUI와 같다: 화면 활성 상태가 바뀔 때 적용하고, 마지막으로 쓴 쪽이 이긴다. 21.3절 `ScreenInputHost`를 viewport 상태 묶음으로 넓히는 일은 UG2에서 21.3절을 먼저 고쳐 한다.
 - Sandbox의 입력 다리는 지금 모든 입력을 `InputState`로 넣는다. UG1은 Sandbox 입력을 바꾸지 않는다. HUD는 입력을 받지 않는다. Sandbox 입력을 `RouteInput`에 잇는 일은 UG2의 선행 요청이다.
 
@@ -181,11 +185,15 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 
 **Sandbox HUD.**
 - Sandbox가 UiWidget·UiScreens·UiWorld를 링크한다. 게임 창마다 `GameViewportUi`를 만들어 Subsystem에 건다. `GameViewportHost`는 Sandbox 엔진 창(`platform::Window`)으로 구현한다. 장면 tone map 뒤, 상태 패널과 같은 스왑체인에 그린다.
-- 쿠킹 모듈 묶음: cooker는 Sandbox shipping이 링크하는 Runtime 모듈을 모두 링크해야 한다(`Programs/Commandlet/Commandlet.Build.cs` 40–46행 주석, policy `cooker-module-set`). Commandlet에 UiWidget·UiScreens·UiWorld를 더한다. 그래야 cooker TypeRegistry가 `WidgetAsset`과 Widget 타입을 안다.
+- 쿠킹 모듈 묶음: cooker는 Sandbox shipping이 링크하는 Runtime 모듈을 모두 링크해야 한다(`Programs/Commandlet/Commandlet.Build.cs` 40–46행 주석, policy `cooker-module-set`). Commandlet에 UiWidget·UiScreens·UiWorld를 더한다.
+- 에셋 타입 모듈: 에셋 명령·에디터 셸·편집 원천 호스트는 `AssetTypeSession`이 시작한 모듈의 타입만 안다(`AssetDatabase/AssetTypeSession.h` `AssetTypeModules`). 그 목록에 UiWidget을 더한다. 그래야 패키지 열기·`asset-new`·`asset-cook`이 `WidgetAsset`과 Widget·slot 타입을 안다. 목록을 쓰는 호스트(Commandlet·RocksStrata·Sandbox 두 target·FoundationTests)는 모두 UiWidget을 링크한다(Sandbox는 이번에 링크한다). 공용 파일이라 알림이다.
 - 쿠킹 처리기: 기본 처리기가 에디터 객체 그래프를 그대로 쿠킹 패키지로 낸다(`Engine/Source/Developer/AssetCooker/Public/AssetCooker/CookProcessor.h`). `WidgetAsset`에 따로 처리기가 필요 없다.
 - HUD 에셋은 컨트롤러가 없는 `UserWidget`이다. Sandbox 프로그램 안 C++ 클래스는 cooker가 모른다.
 - 견본 생성 명령: Designer 전이라 WidgetAsset 원본을 쓰는 도구가 없다(UiDemo `GameHud`는 메모리에서 만든다).
-  - Developer 모듈 `UiSampleContent`가 Commandlet 명령 `ui-sample-content --out <폴더>`로 견본 WidgetAsset을 editor 패키지로 쓴다(`WritePackage`). 엔진 Runtime에는 도구를 두지 않는다.
+  - Developer 모듈 `UiSampleContent`가 Commandlet 명령 `ui-sample-content [--project=<프로젝트>] [--replace] [--wait=<초>]`를 준다. 엔진 Runtime에는 도구를 두지 않는다.
+  - 쓰는 길은 다른 에셋 명령과 같다: `OpenSession`(쓰기 잠금) → `EditorPackageSet::Create("/Game/Ui/W_SandboxHud", WidgetAsset, 고정 AssetId)` → 열린 대표 에셋에 트리를 짓고 `MarkDirty` → `Save`. 색인·잠금·임시 파일 교체를 서비스가 맡는다. `WritePackage`를 직접 부르지 않는다.
+  - AssetId는 고정 값이라 다시 만들어도 참조가 바뀌지 않는다. 같은 경로가 있으면 `AlreadyExists`로 실패하고, `--replace`면 지운 뒤(`AssetService::Delete`) 같은 id로 다시 만든다. 성공하면 `<경로> <AssetId>` 한 줄을 쓴다.
+  - HUD 구성(글자 없음, 단색 — UI flat 규칙): root `AnchorCanvasWidget`. 왼쪽 아래에 어두운 반투명 `BorderWidget` 틀 둘과 그 안 `ProgressBarWidget` 둘(체력 — 빨강, 기운 — 파랑, 고정 값). 가운데에 가로·세로 `BorderWidget` 두 개로 조준선. 트리 짓기는 `BuildSandboxHud(objects, asset)`로 공개해 시험이 그대로 부른다.
   - UG1은 HUD 하나, UG6은 메뉴·설정 화면을 더한다.
   - Sandbox `TestContent`에 쓰고 `asset-cook`으로 쿠킹해 커밋한다(TestContent 규칙).
 - 글꼴 에셋(Font FT3)이 아직 없다. 그래서 HUD는 글자 없이 진행 막대와 단색 brush로 짓는다(텍스처 의존 없음). 글자는 FT3 뒤에 더한다.
@@ -221,6 +229,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 창 focus를 되찾으면 영구 모드는 바로 capture한다(`captureAllowed` 꺼짐이면 하지 않는다). `captureAllowed` 없이 되찾은 뒤 누르면 `Consumed`이고 기준점은 누른 자리다(Tryout 흐름). 패널 밖으로 넘긴 놓음이 누른 단추 묶음을 비워 뒤의 `누름 동안` capture가 놓음에서 풀린다. `FocusLost`·`PointerCaptureLost` 사건이 capture를 푼다. `LockInFullscreen`은 전체 화면일 때만 가둔다.
 - 수명(개정 10): 해체 통지 hook이 `Detach` 중 `AddWidget`하면 `Busy`이고, 끝난 뒤 표와 owner가 비어 있다. fixture가 `Detach` 없이 끝나도 Subsystem `Deinitialize`가 모두 뗀다. 직접 뗀 뒤 World 제거는 아무것도 하지 않는다. 붙은 채 지운 `GameViewportUi`는 Error와 함께 스스로 떨어진다.
 - 그리기: `Record`가 창 대상 하나를 viewport 크기로, `RecordToTexture`가 보관 pass 하나를 투명 바탕으로 쌓는다. 두 플레이어 layer는 창 전체 사각형이다.
+- 견본 명령(`UiSampleContent_*` — 명령 함수를 프로세스 안에서 부른다, 타입 모듈 UiWidget): 새 프로젝트에 HUD 패키지를 쓰고 `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리 구성(Widget 종류·이름·slot 배치·진행 값·색)이 같다. 같은 경로에 다시 부르면 `AlreadyExists`, `--replace`면 같은 id로 다시 쓴다. 모르는 인자는 사용법 오류다.
 
 **다른 세션.**
 - 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 렌더 쪽 새 hook이 없다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`다. 그래서 선행 요청은 없다.

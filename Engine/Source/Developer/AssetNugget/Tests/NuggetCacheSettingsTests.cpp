@@ -97,8 +97,8 @@ TEST(NuggetSettings_DefaultsAndFields) {
 }
 
 // 거부: 문법(위치), 루트가 객체 아님, 모르는 키(대소문자만 다름 포함), 칸 타입, backend 값(대문자·
-// 모르는 값), 빈 localPath·NUL, generation 형식(32자·중괄호·잘못된 글자·숫자), 엄격 JSON(주석·끝
-// 쉼표), 중복 키.
+// 모르는 값), 빈 localPath·NUL, generation 형식(32자·중괄호·잘못된 글자·숫자), JSON5 문법
+// 오류(닫히지 않은 주석·겹친 쉼표), 중복 키. JSON5 주석·끝 쉼표는 받는다.
 TEST(NuggetSettings_Rejects) {
     SettingsScene scene;
     REQUIRE(scene.files.Ready());
@@ -131,12 +131,22 @@ TEST(NuggetSettings_Rejects) {
          NuggetSettingsField::Generation},
         {"{\"generation\": \"0123abcd-0123-4567-89ab-0123456789ag\"}",
          NuggetSettingsField::Generation},
-        {"{\"backend\": \"off\", // note\n}", NuggetSettingsField::Json},
-        {"{\"backend\": \"off\",}", NuggetSettingsField::Json},
+        {"{\"backend\": \"off\" /* note", NuggetSettingsField::Json},
+        {"{\"backend\": \"off\",,}", NuggetSettingsField::Json},
         {"{\"backend\": \"off\", \"backend\": \"auto\"}", NuggetSettingsField::Json},
     };
     for (const Case& item : cases) {
         CHECK(scene.Reject(item.text) == item.field);
+    }
+
+    // JSON5 문법은 받는다(Config 4.1절 — 주석·끝 쉼표).
+    const char* const json5[] = {
+        "{\"backend\": \"off\", // note\n}",
+        "{\"backend\": \"off\",}",
+        "/* settings */ {\"backend\": \"off\"}",
+    };
+    for (const char* text : json5) {
+        CHECK(scene.Reject(text) == NuggetSettingsField::None);
     }
 
     // 대문자 Guid는 받는다(TryParseGuid 표준 문자열).

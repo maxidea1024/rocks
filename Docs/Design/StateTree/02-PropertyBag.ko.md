@@ -208,7 +208,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
 **버전과 차이**
 
 - 묶음 struct 자체에는 버전 마이그레이션이 없다. TypeId가 서술 해시라서 서술이 바뀌면 다른 struct가 된다. 담긴 enum·struct의 버전 마이그레이션은 중첩 struct 규칙 그대로다.
-- 차이 단위(A5)는 묶음 통째다(InstancedStruct와 같다). 같음(`PropertyBag::Identical` — UE `Identical`)은 서술 같음 + 멤버별 값 같음이다: Set·Map은 순서와 무관하게 원소·항목을 대조하고, Name은 `NameTextEquals`(ASCII 대소문자 무시), Text는 Text 같음, struct는 멤버별이다. 저장 byte 같음으로 정하지 않는다 — Set·Map byte는 삽입 순서를 따르고 Name은 철자를 그대로 쓴다.
+- 차이 단위(A5)는 묶음 통째다(InstancedStruct와 같다). 같음(ObjectSerialization `PropertyBagIdentical` — UE `Identical`, 세부는 리플렉션 보강 28.4절)은 서술 같음 + 멤버별 값 같음이다: Set·Map은 순서와 무관하게 원소·항목을 대조하고, Name은 `NameTextEquals`(ASCII 대소문자 무시), Text는 Text 같음, 실수는 비트 같음, struct 멤버는 Record byte 같음이다. 묶음 전체를 저장 byte 같음으로 정하지 않는다 — Set·Map byte는 삽입 순서를 따르고 Name은 철자를 그대로 쓴다.
 - UE의 속성별 override(`MigrateToNewBagInstanceWithOverrides` — 상태 매개변수의 override id 목록)는 소비자(StateTree SR2)가 id 목록으로 따로 가진다.
 
 ### 2.7 경로·텍스트·편집
@@ -260,7 +260,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
 |---|---|
 | SR0a1 | TypeRegistry 숨김 표지(`TypeFlags::PropertyBag` — struct 전용, 도구 이름 색인에 넣지 않고 형식 조회·참조 해석·`ListTypeVersions`가 보지 않음, 배치 표 전용 조회 `AcquirePropertyBagStruct`), `PropertyBagLayout`·`PropertyBagLayouts`(TypeRegistry 소유, 생성 스레드 회수, 생성 스레드 밖 열기), C++ `PropertyBag`의 단일 값 멤버(수·String·Name·Text 상자·enum·struct·Soft·Class·weak): 서술 변경·옮기기·읽기·쓰기(`Identical`은 SR0b — 2.12절). 멤버 값은 값 칸(`ErasedStructSlots`)과 상자 저장소로 직접 다룬다(경로 연산은 SR0b) |
 | SR0a2 | 컨테이너 멤버(2.3절 상자 표 — 생성 `Array<T>`·`Set<Name>` 상자, 형식 지움 배열·Set·Map)와 그 접근(원소 읽기·쓰기·더하기·지우기), 컨테이너 옮기기(같음은 SR0b) |
-| SR0b | 값 종류 `PropertyBag`(B9n): MetaCompiler 철자 인식, 성질 표, wire 19 codec 두 단계, 경로 resolver·서술 연산, 텍스트 표기, 값 순회(쿠킹 참조·현지화 수집), 그래프 왕복 시험 |
+| SR0b | 값 종류 `PropertyBag`(B9n — [리플렉션 보강](../ReflectionExtensions.ko.md) 28절): SR0b1 = B9n1 값 종류·성질 표·MetaCompiler 철자·등록·생성 코드, SR0b2 = B9n2 wire 19·codec 두 단계·`PropertyBagIdentical`·그래프 왕복, SR0b3 = B9n3 경로·텍스트·JSON·값 순회, SR0b4 = B9n4 소비자(weak 교체·remap·차이 단위·bundle 태그·Inspector 읽기 전용) |
 
 - 단계마다 구현 → 리뷰어 1명 → 커밋·push 순서다.
 - SR0a1·SR0a2만으로는 묶음을 리플렉션 필드나 에셋에 저장할 수 없다. StateTree SR2(매개변수)의 선행은 SR0b다.

@@ -152,56 +152,137 @@ bool PinIs(const GraphNodePinContent& pin, Name key, bool connected, bool orphan
 
 } // namespace
 
-// 배치식: 제목 50 × 12, 입력 데이터 핀(이름 20 × 10), 출력 흐름 핀(이름 없음). 핀 줄 높이 = slot
-// 4 + 안쪽 4 + 내용 + 안쪽 4 + slot 4, 끝점은 입력 x = 14·출력 x = 폭 − 14이고 줄 위젯 세로
-// 중앙이다.
+// 배치식(기대값은 스타일 상수에서 계산 — 11.4.10절 ME0): 제목 50 × 12, 입력 데이터 핀(이름 20 ×
+// 10), 출력 흐름 핀(이름 없음). 핀 줄 높이 = max(pinRowMinHeight, slot 위 + 안쪽 + 내용 + 안쪽 +
+// slot 아래)이고 위젯은 줄 안 세로 가운데다. 끝점은 입력 x = slot 왼쪽 + 안쪽·출력 x = 폭 − slot
+// 오른쪽 − 안쪽이고 위젯 세로 중앙이다. 폭은 최소 폭 이상이고 남는 폭은 입력 열이 갖는다.
 TEST(GraphView_NodeLayoutRows) {
     const GraphNodeStyle style;
     SystemAllocator allocator;
-    const GraphPinRowInput inputs[] = {{{20, 10}, {}, PinKind::Data}};
+    const Vec2 label{20, 10};
+    const Vec2 titleText{50, 12};
+    const GraphPinRowInput inputs[] = {{label, {}, PinKind::Data}};
     const GraphPinRowInput outputs[] = {{{}, {}, PinKind::Flow}};
     GraphNodeLayoutInput input;
-    input.titleSize = {50, 12};
+    input.titleSize = titleText;
     input.inputs = inputs;
     input.outputs = outputs;
     GraphNodeLayout layout(allocator);
     REQUIRE(ComputeGraphNodeLayout(style, input, layout));
 
-    // 폭 = max(제목 10 + 50 + 30, 입력 열 10 + 8 + 15 + 5 + 20 + 10 + 출력 열 10 + 8 + 12 + 5 +
-    // 10).
-    CHECK(Near(layout.size, {113, 58}));
-    CHECK(BoxIs(layout.title, {0, 0}, {113, 20}));
-    CHECK(BoxIs(layout.titleText, {10, 5}, {60, 17}));
+    const editor::GraphMargin& title = style.titlePadding;
+    const editor::GraphMargin& in = style.inputPinPadding;
+    const editor::GraphMargin& out = style.outputPinPadding;
+    const float inset = style.pinWidgetInset;
+    const float gap = style.pinLabelGap;
+    const Vec2 dataIcon = style.dataPinIconSize;
+    const Vec2 flowIcon = style.flowPinIconSize;
+    const float titleHeight = title.top + titleText.y + title.bottom;
+    const float inputContentWidth = dataIcon.x + gap + label.x;
+    const float outputContentWidth = flowIcon.x + gap;
+    const float inputWidth = in.left + inset * 2.0f + inputContentWidth + in.right;
+    const float outputWidth = out.left + inset * 2.0f + outputContentWidth + out.right;
+    const float width =
+        math::Max(math::Max(style.minNodeWidth, title.left + titleText.x + title.right),
+                  inputWidth + outputWidth);
+    const float pinTop = titleHeight + style.pinAreaVerticalPadding;
+    const float inputContentHeight = math::Max(dataIcon.y, label.y);
+    const float inputNatural = in.top + inset * 2.0f + inputContentHeight + in.bottom;
+    const float inputSlot = math::Max(style.pinRowMinHeight, inputNatural);
+    const float inputWidgetTop = pinTop + in.top + (inputSlot - inputNatural) * 0.5f;
+    const float inputWidgetHeight = inset * 2.0f + inputContentHeight;
+    const float inputMiddle = inputWidgetTop + inputWidgetHeight * 0.5f;
+    const float outputNatural = out.top + inset * 2.0f + flowIcon.y + out.bottom;
+    const float outputSlot = math::Max(style.pinRowMinHeight, outputNatural);
+    const float outputWidgetTop = pinTop + out.top + (outputSlot - outputNatural) * 0.5f;
+    const float outputWidgetHeight = inset * 2.0f + flowIcon.y;
+    const float outputMiddle = outputWidgetTop + outputWidgetHeight * 0.5f;
+    const float pinBottom =
+        pinTop + math::Max(inputSlot, outputSlot) + style.pinAreaVerticalPadding;
+
+    // 기본 스타일에서 이름만 있는 줄은 최소 높이를 타고 위젯이 줄 세로 가운데다(MEG4 — 이 단언이
+    // 없으면 아래 기대값이 최소 높이 없이도 맞을 수 있다).
+    CHECK(inputNatural < style.pinRowMinHeight && outputNatural < style.pinRowMinHeight);
+    CHECK(Near(layout.inputs.IsEmpty() ? 0.0f : layout.inputs[0].slot.Size().y,
+               style.pinRowMinHeight));
+    CHECK(math::Abs(inputWidgetTop - (pinTop + in.top)) > Tolerance);
+    CHECK(Near(layout.size, {width, pinBottom}));
+    CHECK(BoxIs(layout.title, {0, 0}, {width, titleHeight}));
+    CHECK(BoxIs(layout.titleText, {title.left, title.top},
+                {title.left + titleText.x, title.top + titleText.y}));
+    CHECK(BoxIs(layout.pinArea, {0, titleHeight}, {width, pinBottom}));
+    CHECK(Near(layout.columnSplit, width - outputWidth));
     REQUIRE(layout.inputs.Size() == 1);
     REQUIRE(layout.outputs.Size() == 1);
-    CHECK(BoxIs(layout.inputs[0].slot, {0, 23}, {68, 50}));
-    CHECK(BoxIs(layout.inputs[0].widget, {10, 27}, {58, 46}));
-    CHECK(BoxIs(layout.inputs[0].icon, {14, 31}, {29, 42}));
-    CHECK(BoxIs(layout.inputs[0].label, {34, 31.5f}, {54, 41.5f}));
-    CHECK(Near(layout.inputs[0].endpoint, {14, 36.5f}));
-    CHECK(BoxIs(layout.outputs[0].widget, {78, 27}, {103, 51}));
-    CHECK(BoxIs(layout.outputs[0].icon, {87, 31}, {99, 47}));
-    CHECK(Near(layout.outputs[0].endpoint, {113 - 14, 39}));
+    CHECK(BoxIs(layout.inputs[0].slot, {0, pinTop}, {inputWidth, pinTop + inputSlot}));
+    CHECK(BoxIs(layout.inputs[0].widget, {in.left, inputWidgetTop},
+                {in.left + inset * 2.0f + inputContentWidth, inputWidgetTop + inputWidgetHeight}));
+    const float iconLeft = in.left + inset;
+    CHECK(BoxIs(layout.inputs[0].icon, {iconLeft, inputMiddle - dataIcon.y * 0.5f},
+                {iconLeft + dataIcon.x, inputMiddle + dataIcon.y * 0.5f}));
+    const float labelLeft = iconLeft + dataIcon.x + gap;
+    CHECK(BoxIs(layout.inputs[0].label, {labelLeft, inputMiddle - label.y * 0.5f},
+                {labelLeft + label.x, inputMiddle + label.y * 0.5f}));
+    CHECK(Near(layout.inputs[0].endpoint, {iconLeft, inputMiddle}));
+    const float outputRight = width - out.right;
+    CHECK(BoxIs(layout.outputs[0].widget,
+                {outputRight - inset * 2.0f - outputContentWidth, outputWidgetTop},
+                {outputRight, outputWidgetTop + outputWidgetHeight}));
+    CHECK(BoxIs(layout.outputs[0].icon,
+                {outputRight - inset - flowIcon.x, outputMiddle - flowIcon.y * 0.5f},
+                {outputRight - inset, outputMiddle + flowIcon.y * 0.5f}));
+    CHECK(Near(layout.outputs[0].endpoint, {outputRight - inset, outputMiddle}));
     CHECK(!layout.hasBanner && !layout.hasError && !layout.hasAdvancedArrow);
 
     // 띠·오류·화살표 줄이 핀 영역 아래에 차례로 붙는다.
-    input.bannerSize = {30, 10};
-    input.errorSize = {40, 14};
+    const Vec2 bannerText{30, 10};
+    const Vec2 errorRow{40, 14};
+    input.bannerSize = bannerText;
+    input.errorSize = errorRow;
     input.advancedArrow = true;
     REQUIRE(ComputeGraphNodeLayout(style, input, layout));
     CHECK(layout.hasBanner && layout.hasError && layout.hasAdvancedArrow);
-    CHECK(BoxIs(layout.banner, {2, 58}, {111, 68}));
-    CHECK(BoxIs(layout.error, {0, 68}, {113, 82}));
-    CHECK(BoxIs(layout.advancedArrow, {3, 82}, {110, 98}));
-    CHECK(Near(layout.size, {113, 101}));
+    const float banner = style.bannerHorizontalPadding;
+    CHECK(BoxIs(layout.banner, {banner, pinBottom}, {width - banner, pinBottom + bannerText.y}));
+    const float errorTop = pinBottom + bannerText.y;
+    CHECK(BoxIs(layout.error, {0, errorTop}, {width, errorTop + errorRow.y}));
+    const editor::GraphMargin& arrow = style.advancedArrowPadding;
+    const float arrowTop = errorTop + errorRow.y + arrow.top;
+    CHECK(BoxIs(layout.advancedArrow, {arrow.left, arrowTop},
+                {width - arrow.right, arrowTop + style.advancedArrowHeight}));
+    CHECK(Near(layout.size, {width, arrowTop + style.advancedArrowHeight + arrow.bottom}));
+    // 핀 영역은 아래 줄이 붙어도 그대로다.
+    CHECK(BoxIs(layout.pinArea, {0, titleHeight}, {width, pinBottom}));
 
-    // 기본값 편집기는 이름 뒤 간격 다음이고 줄 높이·열 폭을 키운다.
-    const GraphPinRowInput edited[] = {{{20, 10}, {30, 20}, PinKind::Data}};
+    // 기본값 편집기는 이름 뒤 간격 다음이고 줄 높이·열 폭을 키운다. 입력 열만 있으면 열 경계는
+    // 노드 폭이다.
+    const Vec2 editorSize{30, 20};
+    const GraphPinRowInput edited[] = {{label, editorSize, PinKind::Data}};
     input = {};
     input.inputs = edited;
     REQUIRE(ComputeGraphNodeLayout(style, input, layout));
-    CHECK(BoxIs(layout.inputs[0].slot, {0, 11}, {103, 47}));
-    CHECK(BoxIs(layout.inputs[0].editor, {59, 19}, {89, 39}));
+    const float editedTop = title.top + title.bottom + style.pinAreaVerticalPadding;
+    const float editedContentHeight = math::Max(inputContentHeight, editorSize.y);
+    const float editedNatural = in.top + inset * 2.0f + editedContentHeight + in.bottom;
+    const float editedSlot = math::Max(style.pinRowMinHeight, editedNatural);
+    // 편집기가 있는 줄은 최소 높이보다 높다.
+    CHECK(editedNatural > style.pinRowMinHeight);
+    const float editedSlotWidth =
+        in.left + inset * 2.0f + inputContentWidth + gap + editorSize.x + in.right;
+    CHECK(BoxIs(layout.inputs[0].slot, {0, editedTop}, {editedSlotWidth, editedTop + editedSlot}));
+    const float editedWidgetTop = editedTop + in.top + (editedSlot - editedNatural) * 0.5f;
+    const float editedMiddle = editedWidgetTop + (inset * 2.0f + editedContentHeight) * 0.5f;
+    const float editorLeft = labelLeft + label.x + gap;
+    CHECK(BoxIs(layout.inputs[0].editor, {editorLeft, editedMiddle - editorSize.y * 0.5f},
+                {editorLeft + editorSize.x, editedMiddle + editorSize.y * 0.5f}));
+    CHECK(Near(layout.columnSplit, layout.size.x));
+    CHECK(layout.size.x >= style.minNodeWidth);
+
+    // 출력 열만 있으면 열 경계는 0이다.
+    input = {};
+    input.outputs = outputs;
+    REQUIRE(ComputeGraphNodeLayout(style, input, layout));
+    CHECK(Near(layout.columnSplit, 0.0f));
 
     // 음수 크기와 핀 줄 상한.
     const GraphPinRowInput negative[] = {{{-1, 10}, {}, PinKind::Data}};

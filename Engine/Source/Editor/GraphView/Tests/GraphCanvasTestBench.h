@@ -87,15 +87,15 @@ struct CanvasBench {
         return Pointer(ui::PointerEventType::Wheel, at, input::MouseButton::Left, wheel);
     }
 
-    // graph 노드 측정 상자 합의 가운데다(주석 없는 그래프 — 전체 보기가 맞출 자리). 측정 전 노드가
-    // 있으면 비었다.
-    Optional<Vec2> NodeBoxCenter(Guid graph) noexcept {
+    // graph 노드 측정 상자 합의 가운데다(전체 보기가 맞출 자리). extra(주석 상자 등)가 있으면 합에
+    // 넣는다. 측정 전 노드가 있으면 비었다.
+    Optional<Vec2> NodeBoxCenter(Guid graph, Optional<Box2<float>> extra = {}) noexcept {
         auto read = model->Read();
         if (!read) {
             return {};
         }
 
-        Optional<Box2<float>> merged;
+        Optional<Box2<float>> merged = extra;
         for (const nodegraph::Graph& candidate : read.Value().Document().graphs) {
             if (!(candidate.id == graph)) {
                 continue;

@@ -66,6 +66,16 @@ public:
         return selected_;
     }
 
+    // hover 테두리를 켠다(Docs/Design/NodeGraph 11.4.10절 — 노드는 포인터를 받지 않으므로 캔버스가
+    // capture 없는 이동의 적중으로 정한다). 선택 테두리가 있으면 그것만 그린다. 같으면 아무것도
+    // 하지 않는다.
+    void SetHovered(bool hovered) noexcept;
+
+    // 캔버스가 건 hover 상태다(선택 중이어도 참일 수 있다 — 그때 테두리는 선택 테두리만).
+    bool Hovered() const noexcept {
+        return hovered_;
+    }
+
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
     // GraphIncompatiblePinTint를 곱한다). index는 그 방향 핀 줄 번호다(범위 밖은 무시). 내용을 다시
     // 채우면(SetContent) 모두 지워진다 — 캔버스가 다시 넣는다. 할당 실패는 Warning 로그와 함께
@@ -145,6 +155,7 @@ private:
     GraphNodeStyle style_;
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
+    bool hovered_ = false;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
     uint64 fillRevision_ = 0;
