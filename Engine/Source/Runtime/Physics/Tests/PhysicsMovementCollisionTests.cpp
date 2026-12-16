@@ -16,6 +16,8 @@
 #include <World/Movement/ProjectileMovementComponent.h>
 #include <World/Movement/RotatingMovementComponent.generated.h>
 #include <World/Movement/RotatingMovementComponent.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 using namespace rocks;
 namespace physics_movement_collision_tests_file {
@@ -35,6 +37,8 @@ constexpr double StartX = 105.0;
 // sweep이 멈춘 자리 허용 오차(cm — pullback·Jolt float)다.
 constexpr double StopTolerance = 1.5;
 constexpr double ExactTolerance = 1.0e-6;
+// WorldSettings 중력 override 시험 값(cm/s²)이다.
+constexpr double OverrideGravityZ = -300.0;
 // 한 프레임 10 cm(600 cm/s × 1/60 s)로 벽까지 8 프레임이다. 넉넉히 돈다.
 constexpr double ProjectileSpeed = 600.0;
 constexpr double ProjectileSideSpeed = 300.0;
@@ -223,7 +227,7 @@ void ConfigurePath(PathMoverComponent& path, PathMoverBehaviour behaviour) noexc
 } // namespace
 
 // 34.2절 ERD82: World 중력은 물리 장면 설정(기본 −980), 장면이 없으면 DefaultGravityZ, 발사체는
-// scale을 곱한다.
+// scale을 곱한다. WorldSettings override(3.4.3절)가 있으면 그 값이고 발사체도 따른다.
 TEST(MovementCollision_WorldGravity) {
     MoveWorld physics;
     REQUIRE(physics.started);
@@ -233,13 +237,40 @@ TEST(MovementCollision_WorldGravity) {
     CHECK(Near(physics.GetWorld().GravityZ(), GravityZ, ExactTolerance));
     ObjectHandle sphere;
     ObjectHandle shot;
+    // 벽에서 멀어지는 +x로 쏜다(낙하만 본다).
     REQUIRE(physics.Mover<ProjectileMovementComponent>(
-        Vec3d(StartX, 0.0, 0.0), sphere, shot,
-        [](ProjectileMovementComponent& p) noexcept { CHECK(p.SetProjectileGravityScale(0.5)); }));
+        Vec3d(StartX, 0.0, 0.0), sphere, shot, [](ProjectileMovementComponent& p) noexcept {
+            CHECK(p.SetProjectileGravityScale(0.5));
+            CHECK(p.SetVelocity(Vec3d(ProjectileSpeed, 0.0, 0.0)));
+        }));
     CHECK(Apply<ProjectileMovementComponent>(
         physics.GetWorld(), shot, [](ProjectileMovementComponent& p) noexcept {
             CHECK(Near(p.GravityZ(), 0.5 * GravityZ, ExactTolerance));
         }));
+    REQUIRE(
+        physics.GetWorld().WithWorldSettings<WorldSettings>([](WorldSettings& settings) noexcept {
+            settings.overrideWorldGravity = true;
+            settings.globalGravityZ = OverrideGravityZ;
+        }));
+    physics.GetWorld().RefreshWorldSettingsValues();
+    CHECK(Near(physics.GetWorld().GravityZ(), OverrideGravityZ, ExactTolerance));
+    CHECK(Apply<ProjectileMovementComponent>(
+        physics.GetWorld(), shot, [](ProjectileMovementComponent& p) noexcept {
+            CHECK(Near(p.GravityZ(), 0.5 * OverrideGravityZ, ExactTolerance));
+        }));
+    // 실제 낙하: 시작한 뒤 한 프레임의 속도 Z 변화가 override 중력 × 0.5 × 프레임 시간이다.
+    physics.fixture.Step(1);
+    double before = 0.0;
+    double after = 0.0;
+    auto readZ = [&](double& out) noexcept {
+        return Apply<ProjectileMovementComponent>(
+            physics.GetWorld(), shot,
+            [&](ProjectileMovementComponent& p) noexcept { out = p.Velocity().z; });
+    };
+    CHECK(readZ(before));
+    physics.fixture.Step(1);
+    CHECK(readZ(after));
+    CHECK(Near(after - before, 0.5 * OverrideGravityZ * StepSeconds, ExactTolerance));
 
     MoveWorld bare(false);
     REQUIRE(bare.started);
