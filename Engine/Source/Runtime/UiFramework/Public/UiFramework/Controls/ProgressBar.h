@@ -65,8 +65,10 @@ public:
     Result<void> SetStyle(const ProgressBarStyle& style) noexcept;
     const ProgressBarStyle& GetStyle() const noexcept;
 
-    // 원하는 크기는 Frame 값(내용·여백·desiredSize)과 marquee 이미지 크기 20×12 가운데 큰 쪽이다
-    // (UE SProgressBar::ComputeDesiredSize — 내용 없는 막대도 세로 쌓기에서 높이 0이 되지 않는다).
+    // 원하는 크기는 Frame 값(내용·여백·desiredSize)과 스타일 marquee 이미지 크기(기본 20×12)
+    // 가운데 큰 쪽이다(UE SProgressBar::ComputeDesiredSize — 내용 없는 막대도 세로 쌓기에서 높이
+    // 0이 되지 않는다). desiredSize로 정한 축(0보다 큼)은 바닥 없이 그 값이다 — 예: 높이 4 막대는
+    // Args{.desiredSize = Vec2(0, 4)}.
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Vec2 MeasureForWidth(float width) noexcept override;
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override;

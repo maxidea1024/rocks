@@ -392,6 +392,58 @@ TEST(UndoRebind_ReplaceUndoValueHandles) {
                                           &swap)) == ErrorCode::InvalidArgument);
 }
 
+// 참조 기록: 같은 FieldId·같은 모양이어도 기대 타입이 바뀐 필드(ObjectRef<Object> →
+// ObjectRef<DefaultsCounter>)에는 묶지 않는다(TypeMismatch — 적용 때 경로가 대상 타입을 거부할 것을
+// 미리 본다). 기록은 옛 lease를 그대로 쥐고 옛 객체에 여전히 쓸 수 있다.
+TEST(UndoRebind_ReferenceTypeChangeIsMismatch) {
+    SystemAllocator allocator;
+    // revision 스키마 사본은 등록부보다 오래 산다(먼저 선언).
+    Array<FieldSchema> revisedFields(allocator);
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    const ObjectHandle old = fixture.Make<DefaultsHolder>();
+    const ObjectHandle target = fixture.Make<DefaultsCounter>();
+    REQUIRE(!old.IsNull() && !target.IsNull());
+    {
+        DefaultsHolder* object = fixture.Read(old);
+        REQUIRE(object);
+        REQUIRE(fixture.registry.SetReference(fixture.access, old, object->link, target));
+    }
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid linkField = Fixture::Id("link");
+    UndoReferenceValue link(objects);
+    REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, old, linkField, link));
+
+    const TypeSchema& schema = GeneratedType<DefaultsHolder>::Schema();
+    REQUIRE(revisedFields.TryAppend(schema.fields));
+    bool changed = false;
+    for (FieldSchema& field : revisedFields) {
+        if (field.id == linkField) {
+            field.value.type = TypeIdOf<DefaultsCounter>();
+            changed = true;
+        }
+    }
+
+    REQUIRE(changed);
+    TypeSchema revised = schema;
+    revised.fields = revisedFields.View();
+    auto next = fixture.types.RegisterRevision(fixture.holder, revised,
+                                               GeneratedType<DefaultsHolder>::Ops());
+    REQUIRE(next);
+    fixture.holder = next.Value();
+    const ObjectHandle fresh = fixture.Make<DefaultsHolder>();
+    REQUIRE(!fresh.IsNull());
+
+    CHECK(ErrorOf(RebindUndoReferences(fixture.registry, fixture.access, fresh, link)) ==
+          ErrorCode::TypeMismatch);
+    CHECK(link.FieldId() == linkField);
+    const Guid referenceFields[] = {linkField};
+    UndoReferenceValue* const references[] = {&link};
+    const UndoTarget back{old, {}, {}, referenceFields, references};
+    CHECK(AssignDetachedValues(fixture.registry, fixture.access, back));
+}
+
 } // namespace undo_rebind_tests_file
 
 #endif

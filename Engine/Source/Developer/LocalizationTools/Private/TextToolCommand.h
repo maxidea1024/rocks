@@ -9,6 +9,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Localization/CultureTag.h>
+#include <LocalizationTools/MetadataTextGather.h>
 #include <LocalizationTools/TextSync.h>
 #include <Platform/File.h>
 #include <TextCatalog/CatalogFiles.h>
@@ -86,6 +87,14 @@ public:
     // 오류·깊이 초과는 표준 오류에 쓰고 ScanErrors()로 센다. invariants면 `Invariant` 자리도
     // 모은다. 오류: IO 실패(FailedAt으로 경로를 기억한다)·할당 실패·출력 실패.
     Result<void> Collect(bool invariants) noexcept;
+
+    // Collect 전에 부르면 걷는 모듈 폴더의 안정 ID 등록 파일(`<모듈>.rocksids.json`)도 읽어
+    // 루트마다 메타데이터 모듈 목록(MetadataModules)을 만든다(7.3절 "LZ5a2d2a 구현 규칙" —
+    // text-sync에 등록부 context가 있을 때). 귀속 파일 오류는 표준 오류에 쓰고 MetadataErrors()로
+    // 센다.
+    void IncludeMetadata() noexcept {
+        collectMetadata_ = true;
+    }
 
     // Collect처럼 루트(엔진, 엔진 플러그인, 프로젝트, 프로젝트 플러그인 순)만 찾는다(코드는 읽지
     // 않는다 — 번역 파일만 다루는 text-accept·text-status). 오류: IO 실패(FailedAt)·할당 실패.
@@ -167,6 +176,17 @@ public:
         return scanErrors_;
     }
 
+    // Roots()의 root번째 루트에서 귀속 파일이 있는 모듈들이다(걷기 순서 — IncludeMetadata 뒤
+    // Collect). 전제: root < Roots().Size().
+    Span<const MetadataGatherModule> MetadataModules(usize root) const noexcept {
+        return metadataModules_[root].View();
+    }
+
+    // 걷기가 알린 귀속 파일 오류 수다(꼴 오류·크기 초과 — IncludeMetadata 뒤 Collect).
+    usize MetadataErrors() const noexcept {
+        return metadataErrors_;
+    }
+
 private:
     // 출력 줄·경로 조립 버퍼의 처음 크기다(넘치면 allocator로 자란다).
     static constexpr usize LineBytes = 512;
@@ -180,6 +200,7 @@ private:
     Result<void> FindPlugins(StringView relative, Array<String>& plugins, usize depth) noexcept;
     Result<void> Walk(StringView relative, bool programs, usize domain, usize depth) noexcept;
     Result<void> ScanFile(StringView path, StringView shown, usize domain) noexcept;
+    Result<void> ReadIdsFile(StringView path, StringView shown, StringView module) noexcept;
 
     Allocator& allocator_;
     platform::FileSystem& files_;
@@ -197,7 +218,11 @@ private:
     bool collectInvariants_ = false;
     // 루트를 찾으며 코드도 걷는지다(CollectRoots는 걷지 않는다).
     bool walkCode_ = true;
+    // 모듈 폴더의 귀속 파일도 읽는지다(IncludeMetadata).
+    bool collectMetadata_ = false;
     Array<TextSyncRoot> roots_;
+    // roots_와 같은 순서의 메타데이터 모듈 목록이다.
+    Array<Array<MetadataGatherModule>> metadataModules_;
     Array<String> pluginNames_;
     Array<TextToolInvariant> invariants_;
     // 낸 언어 파일 진단(정렬 — FirstDiagnostic)이다.
@@ -206,6 +231,7 @@ private:
     usize modules_ = 0;
     usize texts_ = 0;
     usize scanErrors_ = 0;
+    usize metadataErrors_ = 0;
 };
 
 } // namespace rocks

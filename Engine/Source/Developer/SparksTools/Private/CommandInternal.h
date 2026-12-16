@@ -53,7 +53,9 @@ struct RetireTarget {
     explicit RetireTarget(Allocator& allocator) noexcept : kind(allocator), name(allocator) {
     }
 
-    uint32 package = 0; // 작업 공간 패키지 번호
+    uint32 package = 0;   // 작업 공간 패키지 번호
+    usize diagnostic = 0; // 맞춘 S1005 진단 번호(settled 색인)
+    bool written = false; // 그 패키지 manifest를 썼다(쓰기 실패 때 안 쓴 것만 다시 연다)
     String kind;
     String name;
 };
@@ -160,12 +162,21 @@ Result<void> AppendOpenDiagnostics(StringBuilderBase& out, const CommandContext&
 // write). 아니면 아무것도 하지 않는다. 값 false는 할당·쓰기 실패(명령은 ExitError).
 bool EmitProgress(CommandContext& context, StringView stage, uint32 done, uint32 total) noexcept;
 
-// 고쳐지지 않은 진단마다 diagnostic 객체 한 줄을 붙인다(S1005에는 retireId action). 실패: 할당
+// 고쳐지지 않은 진단마다 diagnostic 객체 한 줄을 붙인다(S1005에는 은퇴할 수 있을 때만 retireId
+// action — 같은 패키지 모듈에 진단이 있으면 은퇴가 거부되므로 싣지 않는다, 32.117절 S2). 실패: 할당
 // 실패, 잘못된 UTF-8(InvalidArgument).
 Result<void> AppendJsonDiagnostics(StringBuilderBase& out, const CommandContext& context) noexcept;
 
 // result 객체 한 줄을 붙인다. 실패: 할당 실패.
 Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& context) noexcept;
+
+// 진단 경로가 path인 ID manifest의 작업 공간 패키지 번호다. 없으면 NoPackage.
+uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept;
+
+// 패키지의 모듈 원문에 진단이 있는가다(은퇴 거부 — ScriptRuntime 36장 32.116절 M1).
+// CheckStableIds의 unstable(그 단계까지의 진단)보다 넓을 수 있다: 뒤 단계 진단도 본다(보수적 —
+// 거부가 늘 뿐이다).
+bool PackageHasModuleDiagnostics(const CommandContext& context, uint32 package) noexcept;
 
 // `ids --retire` 인자를 이 컴파일의 S1005 진단과 맞춰 retireTargets·settled를 채운다. 값은
 // 계속하면 ExitSuccess, 아니면 종료 코드(맞지 않는 항목은 사유를 표준 오류에 쓴다 — f4-D2).

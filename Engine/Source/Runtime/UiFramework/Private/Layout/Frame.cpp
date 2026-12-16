@@ -89,6 +89,10 @@ void Frame::BindDesiredSize(Bindable<Vec2> source) noexcept {
     desiredSize_.Assign(Move(source));
 }
 
+Vec2 Frame::GetDesiredSizeMinimum() const noexcept {
+    return desiredSize_.Get();
+}
+
 Vec4 Frame::GetPadding() const noexcept {
     return padding_;
 }
