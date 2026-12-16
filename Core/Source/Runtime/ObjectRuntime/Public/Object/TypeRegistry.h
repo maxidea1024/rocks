@@ -309,7 +309,9 @@ public:
     Result<bool> IsA(TypeId actual, TypeId expected) noexcept;
     Result<void> Unregister(TypeRegistrationToken) noexcept;
     // 신규 Acquire/Clone을 닫는다. lease가 남으면 Busy이며, 반환 후 다시 호출한다.
-    // Busy를 무시한 Registry 파괴는 강제 해제 대신 즉시 종료한다.
+    // Busy를 무시한 Registry 파괴는 강제 해제 대신 즉시 종료한다. 닫기 전에 매개변수 묶음 배치를
+    // 거둔다(PropertyBags().Collect) — 묶음 lease가 남아 배치가 남으면 닫지 않고 Busy다(그동안
+    // Acquire는 열려 있다 — 묶음을 놓은 뒤 다시 부른다).
     Result<void> Shutdown() noexcept;
     TypeStats Stats() const noexcept;
 
@@ -400,6 +402,9 @@ private:
     Result<FunctionHandle> FindFunctionLocked(TypeId type, Match match) noexcept;
     // 잠금 보유: ID·native 키 색인 조회다(없으면 nullptr).
     Record* FindLocked(TypeId) const noexcept;
+    // 잠금 보유: 다른 형식이 참조로 쓸 수 있는 레코드 조회다(숨김 묶음 struct — TypeFlags::
+    // PropertyBag — 는 nullptr). 등록의 참조 해석·Acquire 계열이 쓴다(ID 겹침 검사는 FindLocked).
+    Record* FindVisibleLocked(TypeId) const noexcept;
     Record* FindNativeLocked(const void* nativeType, TypeKind kind) const noexcept;
     // 잠금 보유: 타입 도구 이름 색인 조회다(빈 이름·없으면 nullptr).
     Record* FindToolNameLocked(Span<const char> toolName) const noexcept;

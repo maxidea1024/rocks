@@ -1,12 +1,17 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/InterfaceFixture.generated.h>
+#include <ReflectionTestFixtures/MapFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/NamePool.h>
+#include <Object/ExternalFieldOps.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyBag.h>
 #include <Object/PropertyBagLayouts.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
+#include <Platform/Memory.h>
 #include <Platform/Sync.h>
 #include <Platform/Thread.h>
 #include <TestSupport/Test.h>
@@ -19,6 +24,11 @@ using reflection_fixture::AssignInner;
 using reflection_fixture::AssignKindBase;
 using reflection_fixture::AssignKindCurrent;
 using reflection_fixture::AssignMixed;
+using reflection_fixture::IFixtureReusable;
+using reflection_fixture::IFixtureUsable;
+using reflection_fixture::InterfaceUser;
+using reflection_fixture::MapAccess;
+using reflection_fixture::MapColor;
 using reflection_fixture::TextQuality;
 namespace property_bag_tests_file {
 
@@ -28,12 +38,15 @@ constexpr Guid SpeedId{0x5230, 1};
 constexpr Guid CountId{0x5230, 2};
 constexpr Guid LabelId{0x5230, 3};
 
-// 서술 하나를 만든다(이름 할당 실패는 시험이 REQUIRE로 잡는다 — 빈 이름이 남는다).
+// 서술 하나를 만든다(이름 할당 실패는 시험 환경 고장이라 Fatal이다).
 PropertyBagPropertyDesc MakeDesc(Allocator& allocator, Guid id, StringView name,
                                  PropertyBagPropertyType type, TypeId typeId = TypeId{}) noexcept {
     PropertyBagPropertyDesc desc(allocator);
     desc.id = id;
-    static_cast<void>(desc.name.TryAssign(name));
+    if (!desc.name.TryAssign(name)) {
+        platform::Fatal("PropertyBag test descriptor name allocation failed");
+    }
+
     desc.valueType = type;
     desc.valueTypeId = typeId;
     return desc;
@@ -125,6 +138,12 @@ TEST(PropertyBag_DescriptorValidation) {
     check(MakeDesc(allocator, SpeedId, "Mixed", PropertyBagPropertyType::Struct,
                    GeneratedType<AssignMixed>::Id()),
           ErrorCode::InvalidArgument, PropertyBagError::StructNotContainable);
+    check(MakeDesc(allocator, SpeedId, "Grade", PropertyBagPropertyType::Enum,
+                   GeneratedType<AssignInner>::Id()),
+          ErrorCode::InvalidArgument, PropertyBagError::TypeKindMismatch);
+    check(MakeDesc(allocator, SpeedId, "Kind", PropertyBagPropertyType::Class,
+                   GeneratedType<TextQuality>::Id()),
+          ErrorCode::InvalidArgument, PropertyBagError::TypeKindMismatch);
     PropertyBagPropertyDesc unknown =
         MakeDesc(allocator, SpeedId, "Speed", PropertyBagPropertyType::Float32);
     unknown.valueType = static_cast<PropertyBagPropertyType>(PropertyBagPropertyTypeCount);
@@ -190,7 +209,38 @@ TEST(PropertyBag_LayoutSharingHidingAndCollect) {
         const TypeId bagType = first.Layout()->Type();
         auto hidden = types.AcquireValueType(bagType, TypeKind::Struct);
         CHECK(!hidden && hidden.Error() == ErrorCode::NotFound);
-        CHECK(!types.AcquireByToolName(Span<const char>("PropertyBag", 11)));
+        auto asClass = types.Acquire(bagType);
+        CHECK(!asClass && asClass.Error() == ErrorCode::NotFound);
+        auto asTarget = types.AcquireReferenceTarget(bagType);
+        CHECK(!asTarget && asTarget.Error() == ErrorCode::NotFound);
+        auto byNative = types.AcquireStructByNative(first.Layout());
+        CHECK(!byNative && byNative.Error() == ErrorCode::NotFound);
+
+        // 다른 등록이 묶음 TypeId를 struct 멤버 형식으로 쓰면 NotFound다(묶음에 의존을 걸어
+        // 배치를 영원히 붙잡지 못한다).
+        {
+            RuntimeValueOps bagOps;
+            detail::StructValueOps(first.StructType(), bagOps);
+            constexpr Guid HolderMemberId{0x5230, 90};
+            detail::ErasedStructMember member{HolderMemberId, {ValueKind::Struct, bagType}};
+            member.inner = &bagOps;
+            detail::ErasedStructLayout holder(allocator);
+            REQUIRE(holder.Assign(Span<const detail::ErasedStructMember>(&member, 1)));
+            FieldSchema field;
+            field.id = HolderMemberId;
+            field.name = Span<const char>("Bag", 3);
+            field.value = member.type;
+            RuntimeStructFieldOps fieldOps[1];
+            RuntimeStructOps ops = detail::MakeErasedStructOps(holder, &holder, fieldOps);
+            TypeSchema schema;
+            schema.id = TypeId{0x5230, 91};
+            schema.version = 1;
+            schema.fields = Span<const FieldSchema>(&field, 1);
+            schema.name = Span<const char>("Holder", 6);
+            auto refused = types.RegisterStruct(schema, Move(ops));
+            CHECK(!refused && refused.Error() == ErrorCode::NotFound);
+        }
+
         Array<TypeVersionEntry> during(allocator);
         REQUIRE(types.ListTypeVersions(during));
         CHECK(during.Size() == before.Size());
@@ -212,6 +262,16 @@ TEST(PropertyBag_LayoutSharingHidingAndCollect) {
     CHECK(types.PropertyBags().Count() == 0);
     auto gone = types.AcquireValueType(PropertyBagLayouts::TypeIdOf(descs), TypeKind::Struct);
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
+
+    // Shutdown은 남은 묶음이 있으면 닫지 않고 Busy다 — 놓은 뒤 다시 부르면 닫는다.
+    {
+        PropertyBag kept;
+        REQUIRE(kept.MigrateTo(types, allocator, descs));
+        auto busy = types.Shutdown();
+        CHECK(!busy && busy.Error() == ErrorCode::Busy);
+        CHECK(types.PropertyBags().Count() == 1);
+    }
+
     CHECK(fixture.Finish());
 }
 
@@ -279,14 +339,16 @@ TEST(PropertyBag_SingleValues) {
                      kindBase),
             MakeDesc(allocator, Guid{0x5230, 20}, "Asset", PropertyBagPropertyType::SoftObject,
                      kindBase),
-            MakeDesc(allocator, Guid{0x5230, 21}, "Kind", PropertyBagPropertyType::Class,
-                     kindBase)};
+            MakeDesc(allocator, Guid{0x5230, 21}, "Kind", PropertyBagPropertyType::Class, kindBase),
+            MakeDesc(allocator, Guid{0x5230, 24}, "Wide", PropertyBagPropertyType::Int64)};
         PropertyBag bag;
         REQUIRE(bag.MigrateTo(types, allocator, descs));
 
         // 수: 대상 종류로 변환하고 범위 밖은 Overflow, 수가 아닌 멤버는 TypeMismatch.
         REQUIRE(bag.SetInt64("Small", -128));
         CHECK(bag.GetInt64("Small").Value() == -128);
+        REQUIRE(bag.SetInt64("Wide", NumericLimits<int64>::Min()));
+        CHECK(bag.GetInt64("Wide").Value() == NumericLimits<int64>::Min());
         auto low = bag.SetInt64("Small", -129);
         CHECK(!low && low.Error() == ErrorCode::Overflow);
         auto negative = bag.SetInt64("Count", -1);
@@ -298,6 +360,21 @@ TEST(PropertyBag_SingleValues) {
         REQUIRE(bag.SetBool("Enabled", true));
         CHECK(bag.GetBool("Enabled").Value());
         CHECK(bag.GetInt64("Enabled").Value() == 1);
+        // 실수 경계: NaN은 Bool·정수로 바꾸지 않고, Float32 범위 밖 유한 값은 Overflow, 무한대는
+        // 그대로다. UInt64 끝(2^64)은 Overflow, Int64 최솟값은 그대로다.
+        const double NotANumber = platform::BitCast<double>(uint64{0x7FF8000000000000});
+        const double Infinity = platform::BitCast<double>(uint64{0x7FF0000000000000});
+        auto nanBool = bag.SetFloat64("Enabled", NotANumber);
+        CHECK(!nanBool && nanBool.Error() == ErrorCode::Overflow);
+        auto nanInt = bag.SetFloat64("Small", NotANumber);
+        CHECK(!nanInt && nanInt.Error() == ErrorCode::Overflow);
+        auto huge = bag.SetFloat64("Speed", 1e39);
+        CHECK(!huge && huge.Error() == ErrorCode::Overflow);
+        REQUIRE(bag.SetFloat64("Speed", Infinity));
+        CHECK(bag.GetFloat64("Speed").Value() == Infinity);
+        REQUIRE(bag.SetUInt64("Speed", 600));
+        auto past = bag.SetFloat64("Count", 18446744073709551616.0);
+        CHECK(!past && past.Error() == ErrorCode::Overflow);
         auto notNumber = bag.SetInt64("Label", 1);
         CHECK(!notNumber && notNumber.Error() == ErrorCode::TypeMismatch);
         auto missing = bag.GetInt64("Nope");
@@ -316,11 +393,21 @@ TEST(PropertyBag_SingleValues) {
         REQUIRE(bag.SetText("Caption", caption));
         CHECK(bag.GetText("Caption").Value().IsIdentical(caption));
 
-        // enum: 다른 enum ID는 TypeMismatch, 기본 값은 첫 열거자.
+        // enum: 다른 enum ID는 TypeMismatch, 선언되지 않은 값은 InvalidArgument(FieldValue 쓰기도).
         CHECK(bag.GetEnum("Grade", quality).Value() == static_cast<int64>(TextQuality::Low));
         REQUIRE(bag.SetEnum("Grade", quality, static_cast<int64>(TextQuality::High)));
         CHECK(bag.GetEnum("Grade", quality).Value() == static_cast<int64>(TextQuality::High));
-        CHECK(!bag.SetEnum("Grade", inner, 0));
+        auto otherEnum = bag.SetEnum("Grade", inner, 0);
+        CHECK(!otherEnum && otherEnum.Error() == ErrorCode::TypeMismatch);
+        auto undeclared = bag.SetEnum("Grade", quality, 99);
+        CHECK(!undeclared && undeclared.Error() == ErrorCode::InvalidArgument);
+        FieldValue undeclaredValue(allocator);
+        undeclaredValue.kind = ValueKind::Enum;
+        undeclaredValue.type = quality;
+        undeclaredValue.signedInteger = 99;
+        auto undeclaredSet = bag.SetValue("Grade", undeclaredValue);
+        CHECK(!undeclaredSet && undeclaredSet.Error() == ErrorCode::InvalidArgument);
+        CHECK(bag.GetEnum("Grade", quality).Value() == static_cast<int64>(TextQuality::High));
 
         // struct: 주소 읽기·깊은 복사 쓰기.
         AssignInner value;
@@ -343,6 +430,21 @@ TEST(PropertyBag_SingleValues) {
         FieldValue wrong(allocator);
         wrong.kind = ValueKind::Int32;
         CHECK(!bag.SetValue("Kind", wrong));
+        // Class 값은 Base의 파생이어야 한다(무관한 클래스·enum ID는 TypeMismatch, 미등록 NotFound,
+        // 0은 null). 실패하면 값은 그대로다.
+        classValue.guid = GeneratedType<InterfaceUser>::Id();
+        auto unrelated = bag.SetValue("Kind", classValue);
+        CHECK(!unrelated && unrelated.Error() == ErrorCode::TypeMismatch);
+        classValue.guid = quality;
+        auto enumAsClass = bag.SetValue("Kind", classValue);
+        CHECK(!enumAsClass && enumAsClass.Error() == ErrorCode::TypeMismatch);
+        classValue.guid = TypeId{0x5230, 99};
+        auto unknownClass = bag.SetValue("Kind", classValue);
+        CHECK(!unknownClass && unknownClass.Error() == ErrorCode::NotFound);
+        REQUIRE(bag.GetValue("Kind", read));
+        CHECK(read.guid == GeneratedType<AssignKindCurrent>::Id());
+        classValue.guid = TypeId{};
+        REQUIRE(bag.SetValue("Kind", classValue));
         FieldValue soft(allocator);
         soft.kind = ValueKind::SoftObjectReference;
         soft.guid = Guid{0x5230, 77};
@@ -354,6 +456,28 @@ TEST(PropertyBag_SingleValues) {
         weak.kind = ValueKind::WeakObjectReference;
         REQUIRE(bag.GetValue("Target", weak));
         CHECK(weak.reference == ObjectHandle{});
+    }
+
+    // enum 기본 값: 0이 열거자가 아니면 첫 열거자(MapColor::Red = 1), Flags는 0. Flags는 선언
+    // 비트의 OR만 받는다.
+    {
+        const TypeId color = GeneratedType<MapColor>::Id();
+        const TypeId access = GeneratedType<MapAccess>::Id();
+        PropertyBagPropertyDesc descs[] = {
+            MakeDesc(allocator, Guid{0x5230, 22}, "Color", PropertyBagPropertyType::Enum, color),
+            MakeDesc(allocator, Guid{0x5230, 23}, "Access", PropertyBagPropertyType::Enum, access)};
+        PropertyBag bag;
+        REQUIRE(bag.MigrateTo(types, allocator, descs));
+        CHECK(bag.GetEnum("Color", color).Value() == static_cast<int64>(MapColor::Red));
+        CHECK(bag.GetEnum("Access", access).Value() == 0);
+        const int64 readExec =
+            static_cast<int64>(MapAccess::Read) | static_cast<int64>(MapAccess::Exec);
+        REQUIRE(bag.SetEnum("Access", access, readExec));
+        CHECK(bag.GetEnum("Access", access).Value() == readExec);
+        auto unknownBit = bag.SetEnum("Access", access, 8);
+        CHECK(!unknownBit && unknownBit.Error() == ErrorCode::InvalidArgument);
+        auto zeroColor = bag.SetEnum("Color", color, 0);
+        CHECK(!zeroColor && zeroColor.Error() == ErrorCode::InvalidArgument);
     }
 
     CHECK(fixture.Finish());
@@ -504,10 +628,110 @@ TEST(PropertyBag_MigrationAndCopy) {
         REQUIRE(from.MigrateTo(types, allocator, left));
         REQUIRE(to.MigrateTo(types, allocator, right));
         REQUIRE(from.SetFloat64("Speed", 1.5));
-        REQUIRE(to.CopyMatchingValuesById(types, from));
+        REQUIRE(to.CopyMatchingValuesById(from));
         CHECK(to.GetFloat64("speed").Value() == 0.0);
-        REQUIRE(to.CopyMatchingValuesByName(types, from));
+        REQUIRE(to.CopyMatchingValuesByName(from));
         CHECK(to.GetFloat64("speed").Value() == 1.5);
+    }
+
+    CHECK(fixture.Finish());
+}
+
+// 상자(Name·Text)·struct 멤버가 서술 변경(MigrateTo·AddProperties)·사본·복제를 거쳐 깊게 복사된다.
+TEST(PropertyBag_BoxedAndStructMembersSurviveChanges) {
+    BagFixture fixture;
+    REQUIRE(fixture.Start());
+    Allocator& allocator = fixture.allocator;
+    TypeRegistry& types = fixture.types;
+    const TypeId inner = GeneratedType<AssignInner>::Id();
+    NamePool names(allocator);
+    REQUIRE(names.Initialize());
+    auto socket = names.TryIntern("Socket_7");
+    REQUIRE(socket);
+    const Text caption = Text::FromValue("hello");
+    {
+        PropertyBagPropertyDesc descs[] = {
+            MakeDesc(allocator, Guid{0x5230, 50}, "Tag", PropertyBagPropertyType::Name),
+            MakeDesc(allocator, Guid{0x5230, 51}, "Caption", PropertyBagPropertyType::Text),
+            MakeDesc(allocator, Guid{0x5230, 52}, "Inner", PropertyBagPropertyType::Struct, inner)};
+        PropertyBag bag;
+        REQUIRE(bag.MigrateTo(types, allocator, descs));
+        REQUIRE(bag.SetName("Tag", socket.Value()));
+        REQUIRE(bag.SetText("Caption", caption));
+        AssignInner value;
+        value.value = 42;
+        REQUIRE(bag.SetStruct("Inner", inner, &value));
+
+        // 서술을 더하면(새 배치) 상자·struct 값이 옮겨진다.
+        PropertyBagPropertyDesc extra =
+            MakeDesc(allocator, Guid{}, "Speed", PropertyBagPropertyType::Float64);
+        REQUIRE(
+            bag.AddProperties(types, allocator, Span<const PropertyBagPropertyDesc>(&extra, 1)));
+        CHECK(bag.GetName("Tag").Value() == socket.Value());
+        CHECK(bag.GetText("Caption").Value().IsIdentical(caption));
+        CHECK(static_cast<const AssignInner*>(bag.GetStruct("Inner", inner).Value())->value == 42);
+
+        // 사본은 깊은 값이다(사본을 바꿔도 원본은 그대로).
+        auto clone = bag.TryClone(allocator);
+        REQUIRE(clone);
+        AssignInner changed;
+        changed.value = 7;
+        REQUIRE(clone.Value().SetStruct("Inner", inner, &changed));
+        REQUIRE(clone.Value().SetText("Caption", Text::FromValue("bye")));
+        CHECK(static_cast<const AssignInner*>(bag.GetStruct("Inner", inner).Value())->value == 42);
+        CHECK(bag.GetText("Caption").Value().IsIdentical(caption));
+        CHECK(clone.Value().GetName("Tag").Value() == socket.Value());
+
+        // 복제는 상자·struct 값을 새 멤버에 복사한다.
+        REQUIRE(bag.DuplicateProperty(types, allocator, "Inner"));
+        REQUIRE(bag.DuplicateProperty(types, allocator, "Caption"));
+        REQUIRE(bag.DuplicateProperty(types, allocator, "Tag"));
+        CHECK(static_cast<const AssignInner*>(bag.GetStruct("Inner_2", inner).Value())->value ==
+              42);
+        CHECK(bag.GetText("Caption_2").Value().IsIdentical(caption));
+        CHECK(bag.GetName("Tag_2").Value() == socket.Value());
+    }
+
+    CHECK(fixture.Finish());
+}
+
+// Object 대상 호환(UE CompatibleType — interface 대상 포함): 같은 interface는 서술을 바꿔도 값이
+// 남고, 구현 클래스 → interface·파생 interface → 기반 interface는 호환, 그 반대는 건너뛴다.
+TEST(PropertyBag_InterfaceTargetMigration) {
+    BagFixture fixture;
+    REQUIRE(fixture.Start());
+    Allocator& allocator = fixture.allocator;
+    TypeRegistry& types = fixture.types;
+    const TypeId usable = GeneratedType<IFixtureUsable>::Id();
+    const TypeId reusable = GeneratedType<IFixtureReusable>::Id();
+    const TypeId user = GeneratedType<InterfaceUser>::Id();
+    const Guid targetId{0x5230, 60};
+    {
+        PropertyBagPropertyDesc first[] = {
+            MakeDesc(allocator, targetId, "Target", PropertyBagPropertyType::Object, usable)};
+        PropertyBag bag;
+        REQUIRE(bag.MigrateTo(types, allocator, first));
+        PropertyBagPropertyDesc more[] = {
+            MakeDesc(allocator, targetId, "Target", PropertyBagPropertyType::Object, usable),
+            MakeDesc(allocator, SpeedId, "Speed", PropertyBagPropertyType::Float32)};
+        Array<Guid> skipped(allocator);
+        REQUIRE(bag.MigrateTo(types, allocator, more, &skipped));
+        CHECK(skipped.Size() == 0);
+
+        const auto moves = [&](TypeId from, TypeId to) noexcept {
+            PropertyBagPropertyDesc source[] = {
+                MakeDesc(allocator, targetId, "Target", PropertyBagPropertyType::Object, from)};
+            PropertyBagPropertyDesc target[] = {
+                MakeDesc(allocator, targetId, "Target", PropertyBagPropertyType::Object, to)};
+            PropertyBag value;
+            Array<Guid> refused(allocator);
+            return value.MigrateTo(types, allocator, source) &&
+                   value.MigrateTo(types, allocator, target, &refused) && refused.Size() == 0;
+        };
+        CHECK(moves(user, usable));
+        CHECK(moves(reusable, usable));
+        CHECK(!moves(usable, user));
+        CHECK(!moves(usable, reusable));
     }
 
     CHECK(fixture.Finish());

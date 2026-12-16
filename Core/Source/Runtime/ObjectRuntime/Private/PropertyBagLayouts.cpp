@@ -186,6 +186,22 @@ bool OnTypeOwnerThread(uint64 owner) noexcept {
     return platform::CurrentThreadId() == owner;
 }
 
+// 서술 type id의 형식 lease 실패를 사유와 오류로 옮긴다(없으면 NotFound·TypeNotFound, 종류가
+// 다르면 InvalidArgument·TypeKindMismatch, 그 밖은 그 오류 그대로).
+ErrorCode BagTypeFailure(ErrorCode error, PropertyBagError& reason) noexcept {
+    if (error == ErrorCode::NotFound) {
+        reason = PropertyBagError::TypeNotFound;
+        return error;
+    }
+
+    if (error == ErrorCode::TypeMismatch) {
+        reason = PropertyBagError::TypeKindMismatch;
+        return ErrorCode::InvalidArgument;
+    }
+
+    return error;
+}
+
 } // namespace
 
 PropertyBagLayouts::PropertyBagLayouts(TypeRegistry& types, Allocator& allocator) noexcept
@@ -233,7 +249,7 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
     // 값 연산·상자 함수표는 멤버가 주소를 쥐므로 크기를 먼저 정한다(뒤에 자라지 않는다).
     if (!layout.descs_.TryReserve(count) || !layout.fields_.TryReserve(count) ||
         !layout.members_.TryReserve(count) || !layout.fieldOps_.TryResize(count) ||
-        !layout.inners_.TryResize(count) || !layout.leases_.TryReserve(count) ||
+        !layout.inners_.TryResize(count) || !layout.typeLeases_.TryResize(count) ||
         !layout.boxes_.TryResize(count)) {
         return Made::Failure(ErrorCode::OutOfMemory);
     }
@@ -251,23 +267,36 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
         const PropertyBagPropertyDesc& desc = layout.descs_[index];
         const ValueType value{BagValueKindOf(desc.valueType), desc.valueTypeId};
         detail::ErasedStructMember member{desc.id, value};
+        // 값 형식(enum·struct·참조 대상·Class Base)은 배치가 lease로 붙잡는다(2.5절 — 등록된
+        // 동안 그 형식의 Unregister는 Busy).
+        Result<TypeLease> lease = Result<TypeLease>::Success(TypeLease{});
         switch (desc.valueType) {
-        case PropertyBagPropertyType::Enum: {
-            if (!types_.AcquireValueType(desc.valueTypeId, TypeKind::Enum)) {
-                reason = PropertyBagError::TypeNotFound;
-                return Made::Failure(ErrorCode::NotFound);
-            }
-
+        case PropertyBagPropertyType::Enum:
+            lease = types_.AcquireValueType(desc.valueTypeId, TypeKind::Enum);
+            break;
+        case PropertyBagPropertyType::Struct:
+            lease = types_.AcquireValueType(desc.valueTypeId, TypeKind::Struct);
+            break;
+        case PropertyBagPropertyType::Object:
+        case PropertyBagPropertyType::SoftObject:
+            lease = types_.AcquireReferenceTarget(desc.valueTypeId);
+            break;
+        case PropertyBagPropertyType::Class:
+            lease = types_.Acquire(desc.valueTypeId);
+            break;
+        default:
             break;
         }
-        case PropertyBagPropertyType::Struct: {
-            auto lease = types_.AcquireValueType(desc.valueTypeId, TypeKind::Struct);
-            if (!lease) {
-                reason = PropertyBagError::TypeNotFound;
-                return Made::Failure(ErrorCode::NotFound);
-            }
 
-            const StructView view = lease.Value().Struct();
+        if (!lease) {
+            return Made::Failure(BagTypeFailure(lease.Error(), reason));
+        }
+
+        layout.typeLeases_[index] = Move(lease.Value());
+        const TypeLease& held = layout.typeLeases_[index];
+        switch (desc.valueType) {
+        case PropertyBagPropertyType::Struct: {
+            const StructView view = held.Struct();
             if (!detail::CheckInstancedStructContent(view)) {
                 reason = PropertyBagError::StructNotContainable;
                 return Made::Failure(ErrorCode::InvalidArgument);
@@ -279,27 +308,9 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
                 return Made::Failure(ErrorCode::InvalidArgument);
             }
 
-            detail::StructValueOps(lease.Value(), layout.inners_[index]);
+            detail::StructValueOps(held, layout.inners_[index]);
             member.inner = &layout.inners_[index];
             member.depth = view.Depth();
-            static_cast<void>(layout.leases_.TryPushBack(Move(lease.Value()))); // 예약했다
-            break;
-        }
-        case PropertyBagPropertyType::Object:
-        case PropertyBagPropertyType::SoftObject: {
-            if (!types_.AcquireReferenceTarget(desc.valueTypeId)) {
-                reason = PropertyBagError::TypeNotFound;
-                return Made::Failure(ErrorCode::NotFound);
-            }
-
-            break;
-        }
-        case PropertyBagPropertyType::Class: {
-            if (!types_.Acquire(desc.valueTypeId)) {
-                reason = PropertyBagError::TypeNotFound;
-                return Made::Failure(ErrorCode::NotFound);
-            }
-
             break;
         }
         case PropertyBagPropertyType::Name:
@@ -328,16 +339,12 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
         return Made::Failure(assigned.Error());
     }
 
-    // enum 기본 값은 첫 열거자다(0이 열거자가 아닌 enum도 저장·복원된다 — UE는 0 메모리).
+    // enum 기본 값은 미선언 값의 대체 규칙(EnumReplacementValue — 0이 선언됐으면 0, 아니면 첫
+    // 열거자, Flags는 0)이다. 0이 열거자가 아닌 enum도 저장·복원된다(UE는 0 메모리).
     for (usize index = 0; index < count; ++index) {
-        if (layout.descs_[index].valueType != PropertyBagPropertyType::Enum) {
-            continue;
-        }
-
-        auto lease = types_.AcquireValueType(layout.descs_[index].valueTypeId, TypeKind::Enum);
-        if (lease && lease.Value().Enum().values.Size() != 0) {
+        if (layout.descs_[index].valueType == PropertyBagPropertyType::Enum) {
             layout.layout_.DefaultSlot(index).bits =
-                static_cast<uint64>(lease.Value().Enum().values[0].value);
+                static_cast<uint64>(EnumReplacementValue(layout.typeLeases_[index].Enum(), 0));
         }
     }
 
@@ -355,6 +362,7 @@ PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type
         return Made::Failure(token.Error());
     }
 
+    layout.types_ = &types_;
     layout.type_ = type;
     layout.token_ = token.Value();
     return made;
@@ -424,7 +432,12 @@ Result<TypeLease> PropertyBagLayouts::Acquire(Span<const PropertyBagPropertyDesc
     }
 
     checkSame(lease.Value());
-    static_cast<void>(Collect());
+    // 새 기록을 만든 때만 거둔다(같은 배치를 다시 여는 Acquire는 표 전체를 돌지 않는다 — 나머지는
+    // 엔진 프레임 끝·Shutdown의 Collect가 거둔다).
+    if (!found) {
+        static_cast<void>(Collect());
+    }
+
     return finish(Move(lease));
 }
 
