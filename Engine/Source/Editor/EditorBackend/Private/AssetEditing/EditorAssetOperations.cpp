@@ -6,6 +6,8 @@
 #include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 
 // 에디터 에셋 세션의 조작 넷(이름 바꾸기·이동·삭제·복제)이다(Docs/Design/RocksStrata/
@@ -737,10 +739,11 @@ Result<void> EditorAssetSession::CopyCore(StringView source, StringView targetDi
     return Result<void>::Success();
 }
 
-Result<void> EditorAssetSession::CreateLevel(StringView path,
+Result<void> EditorAssetSession::CreateAsset(StringView path, TypeId type,
+                                             const AssetCreateInitializer& init,
                                              AssetOperationReport& report) noexcept {
     report.Clear();
-    if (!open_ || types_ == nullptr) {
+    if (!open_ || type == TypeId{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -758,6 +761,7 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
         return Result<void>::Failure(scope.Error());
     }
 
+    EditorPackageSet& set = Packages();
     DuplicateNameSequence names(target.Value().Name());
     String name(*allocator_);
     String text(*allocator_);
@@ -785,8 +789,7 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
         }
 
         report.diagnostic = AssetDiagnostic{};
-        auto made = NewLevelAsset(*allocator_, Packages(), *types_, candidate.Value(), AssetId{},
-                                  &report.diagnostic, worldSettingsType_);
+        auto made = set.Create(candidate.Value(), type, AssetId{}, &report.diagnostic);
         // 검사와 만들기 사이에 생긴 점유(외부 변경)는 다음 후보로 다시 한다.
         if (!made && made.Error() == ErrorCode::AlreadyExists &&
             report.diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
@@ -797,31 +800,52 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
             return Result<void>::Failure(made.Error());
         }
 
-        auto owner = Packages().FindPathOwner(candidate.Value(), AssetId{});
+        auto owner = set.FindPathOwner(candidate.Value(), AssetId{});
         if (!owner || owner.Value().IsNull()) {
-            Log::Error(LogEditorBackend, "The new level '{Path}' was created but cannot be found",
+            Log::Error(LogEditorBackend, "The new asset '{Path}' was created but cannot be found",
                        candidate.Value().Text());
             return Result<void>::Failure(owner ? ErrorCode::NotFound : owner.Error());
         }
 
         const AssetId id = owner.Value();
-        if (auto saved = Packages().Save(id, scope.Value().Lock(), EditorSaveOptions{},
-                                         &report.warnings, &report.diagnostic);
-            !saved) {
-            // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다).
-            if (auto closed = Packages().Close(id); !closed) {
+        // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다).
+        const auto discard = [&set, id, &candidate]() noexcept {
+            if (auto closed = set.Close(id); !closed) {
                 Log::Warning(LogEditorBackend,
-                             "The unsaved new level '{Path}' could not be closed ({Error})",
+                             "The unsaved new asset '{Path}' could not be closed ({Error})",
                              candidate.Value().Text(), ErrorCodeName(closed.Error()));
             }
+        };
 
+        if (init.IsBound()) {
+            ObjectRegistry& registry = set.Registry();
+            auto representative =
+                registry.FindChild(registry.OwnerAccess(), made.Value(), StringView());
+            if (!representative) {
+                discard();
+                return Result<void>::Failure(representative.Error());
+            }
+
+            if (auto filled = init.Execute({id, representative.Value(), set, &report.diagnostic});
+                !filled) {
+                Log::Error(LogEditorBackend, "The new asset '{Path}' could not be filled ({Error})",
+                           candidate.Value().Text(), ErrorCodeName(filled.Error()));
+                discard();
+                return filled;
+            }
+        }
+
+        if (auto saved = set.Save(id, scope.Value().Lock(), EditorSaveOptions{}, &report.warnings,
+                                  &report.diagnostic);
+            !saved) {
+            discard();
             return saved;
         }
 
-        // 만든 레벨은 열린 채 두지 않는다(여는 쪽이 OpenLevel로 연다 — 복제 사본과 같다).
-        if (auto closed = Packages().Close(id); !closed) {
+        // 만든 에셋은 열린 채 두지 않는다(여는 쪽이 연다 — 복제 사본과 같다).
+        if (auto closed = set.Close(id); !closed) {
             Log::Warning(LogEditorBackend,
-                         "The new level '{Path}' could not be closed ({Error}); it stays open",
+                         "The new asset '{Path}' could not be closed ({Error}); it stays open",
                          candidate.Value().Text(), ErrorCodeName(closed.Error()));
         }
 
@@ -835,6 +859,21 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
     }
 
     return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
+Result<void> EditorAssetSession::CreateLevel(StringView path,
+                                             AssetOperationReport& report) noexcept {
+    if (!open_ || types_ == nullptr) {
+        report.Clear();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto init =
+        AssetCreateInitializer::CreateLambda([this](const AssetCreateInitArgs& args) noexcept {
+            return FillNewLevelAsset(*allocator_, args.packages, *types_, args.asset, args.failure,
+                                     worldSettingsType_);
+        });
+    return CreateAsset(path, GeneratedType<LevelAsset>::Id(), init, report);
 }
 
 void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,

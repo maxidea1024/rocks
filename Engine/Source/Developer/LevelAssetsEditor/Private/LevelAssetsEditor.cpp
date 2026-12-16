@@ -849,39 +849,66 @@ WorldBodyReferenceRules LevelReferenceRules() noexcept {
     return rules;
 }
 
+namespace {
+
+// 새 레벨의 본문(Level 하나와 그 WorldSettings — 정책 없는 임시 Registry, World 장부 밖, Docs/
+// Design/WorldSettings 4.1절)을 인코딩한다.
+Result<void> EncodeNewLevelBody(Allocator& allocator, TypeRegistry& types, TypeId worldSettingsType,
+                                LevelBodyEncodeResult& encoded) noexcept {
+    ObjectRegistry temporary(allocator, types, NewLevelRegistryContext);
+    const ObjectAccessContext access = temporary.OwnerAccess();
+    ErrorCode error = ErrorCode::None;
+    {
+        auto level = temporary.NewObject<Level>(access, GeneratedType<Level>::Id());
+        if (!level) {
+            error = level.Error();
+        } else if (auto settings = World::AddNewLevelWorldSettings(
+                       temporary, access, level.Value().Handle(), worldSettingsType);
+                   !settings) {
+            error = settings.Error();
+        } else if (auto made =
+                       EncodeLevelBody(allocator, temporary, types, access, level.Value().Handle(),
+                                       LevelSaveConfig::Editor, encoded);
+                   !made) {
+            error = made.Error();
+        }
+    }
+
+    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+        error = closed.Error();
+    }
+
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
+// 인코딩한 본문을 set의 레벨 패키지 id 대표 에셋에 둔다(StageBulk·WriteSaveFields).
+Result<void> StageNewLevelBody(EditorPackageSet& set, AssetId id, LevelBodyEncodeResult& encoded,
+                               AssetDiagnostic* failure) noexcept {
+    auto body = set.StageBulk(id, Move(encoded.bytes));
+    if (!body) {
+        return Fail<void>(failure, AssetDiagnosticCode::None, body.Error(), id);
+    }
+
+    NewLevelFields fields;
+    fields.body = body.Value();
+    fields.description = &encoded.description;
+    fields.actorCount = encoded.actorCount;
+    if (auto written = set.WriteSaveFields(id, &WriteNewLevelFields, &fields); !written) {
+        return Fail<void>(failure, AssetDiagnosticCode::None, written.Error(), id);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
                                    const LogicalPath& path, AssetId id, AssetDiagnostic* failure,
                                    TypeId worldSettingsType) noexcept {
-    // Level 하나와 그 WorldSettings의 본문(정책 없는 임시 Registry — World 장부 밖, Docs/Design/
-    // WorldSettings 4.1절).
+    // 인코딩이 실패하면 패키지를 만들지 않는다.
     LevelBodyEncodeResult encoded(allocator);
-    {
-        ObjectRegistry temporary(allocator, types, NewLevelRegistryContext);
-        const ObjectAccessContext access = temporary.OwnerAccess();
-        ErrorCode error = ErrorCode::None;
-        {
-            auto level = temporary.NewObject<Level>(access, GeneratedType<Level>::Id());
-            if (!level) {
-                error = level.Error();
-            } else if (auto settings = World::AddNewLevelWorldSettings(
-                           temporary, access, level.Value().Handle(), worldSettingsType);
-                       !settings) {
-                error = settings.Error();
-            } else if (auto made = EncodeLevelBody(allocator, temporary, types, access,
-                                                   level.Value().Handle(), LevelSaveConfig::Editor,
-                                                   encoded);
-                       !made) {
-                error = made.Error();
-            }
-        }
-
-        if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
-            error = closed.Error();
-        }
-
-        if (error != ErrorCode::None) {
-            return Fail<ObjectHandle>(failure, AssetDiagnosticCode::None, error, id);
-        }
+    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, encoded); !made) {
+        return Fail<ObjectHandle>(failure, AssetDiagnosticCode::None, made.Error(), id);
     }
 
     auto package = set.Create(path, GeneratedType<LevelAsset>::Id(), id, failure);
@@ -907,20 +934,22 @@ Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, 
         created = asset.Value().Get().Value()->Id();
     }
 
-    auto body = set.StageBulk(created, Move(encoded.bytes));
-    if (!body) {
-        return Fail<ObjectHandle>(failure, AssetDiagnosticCode::None, body.Error(), created);
-    }
-
-    NewLevelFields fields;
-    fields.body = body.Value();
-    fields.description = &encoded.description;
-    fields.actorCount = encoded.actorCount;
-    if (auto written = set.WriteSaveFields(created, &WriteNewLevelFields, &fields); !written) {
-        return Fail<ObjectHandle>(failure, AssetDiagnosticCode::None, written.Error(), created);
+    if (auto staged = StageNewLevelBody(set, created, encoded, failure); !staged) {
+        return Result<ObjectHandle>::Failure(staged.Error());
     }
 
     return package;
+}
+
+Result<void> FillNewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
+                               AssetId id, AssetDiagnostic* failure,
+                               TypeId worldSettingsType) noexcept {
+    LevelBodyEncodeResult encoded(allocator);
+    if (auto made = EncodeNewLevelBody(allocator, types, worldSettingsType, encoded); !made) {
+        return Fail<void>(failure, AssetDiagnosticCode::None, made.Error(), id);
+    }
+
+    return StageNewLevelBody(set, id, encoded, failure);
 }
 
 } // namespace rocks

@@ -197,6 +197,10 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
+- `init` 형식(EditorBackend 공개 헤더 `EditorBackend/AssetEditing/AssetCreateInitializer.h`): `struct AssetCreateInitArgs{AssetId asset; ObjectHandle object; EditorPackageSet& packages; AssetDiagnostic* failure;}`, `using AssetCreateInitializer = Delegate<Result<void>(const AssetCreateInitArgs&)>`. `object`는 새 대표 객체이고, `init`은 패키지 쓰기 구간 안·저장 전에 한 번 불린다(대표 객체에 직접 쓴다 — 편집 문서가 아니라 기록이 없다. bulk·저장 필드는 `StageBulk`·`WriteSaveFields`). 비어 있으면(unbound) 대표 객체는 타입 기본값 그대로다.
+- 대상 마운트는 `/Game`만이다(아니면 InvalidArgument — `CreateLevel`과 같다). `type` 0은 InvalidArgument다.
+- 오류: `CreateLevel`과 같고(열리지 않음·마운트 InvalidArgument, 경로 규칙 InvalidPath, 이름 시도 초과 AlreadyExists, BeginWrite·`EditorPackageSet::Create`·저장의 오류), `init`의 오류가 더해진다. `init`이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일이 없다). 진단은 `report.diagnostic`이다(`init`은 `failure`에 남긴다).
+- `CreateLevel`은 `CreateAsset(path, LevelAsset, init)`이고 `init`은 LevelAssetsEditor `FillNewLevelAsset(allocator, set, types, id, failure, worldSettingsType)`이다 — `NewLevelAsset`의 본문 인코딩·`StageBulk`·`WriteSaveFields`를 이미 만든 레벨 패키지에 하는 부분이다(`NewLevelAsset` = 인코딩 → `Create` → 같은 채우기, 동작 같음).
 - 바로 저장하고 닫는 이유: Asset Browser `FinishCreateAsset`이 색인에서 새 에셋을 찾는다.
 - 머티리얼 `init`: 그래프는 `MaterialGraphSchema::CreateDefaultNodes`(결과 노드 하나)로 만든다. 결과 노드 자리는 (0, 0)이다. UE에서는 `UMaterialFactoryNew`가 노드를 만들지 않고, 결과 노드는 편집기 그래프(`UMaterialGraph`)의 root 노드이며 자리는 `Material::EditorX·EditorY`(기본 0)다.
 - 이 첫 저장은 저장 전 hook을 지나지 않는다(5.4절).
