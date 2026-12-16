@@ -100,9 +100,9 @@ constexpr StringView OtherManifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr TypeId MarkerType{0, 0x1d01};
-constexpr Guid ScoreId{0, 0x1d11};
-constexpr Guid GainId{0, 0x1d12};
-constexpr Guid SeededId{0, 0x1d13};
+constexpr Guid MarkerScoreId{0, 0x1d11};
+constexpr Guid MarkerGainId{0, 0x1d12};
+constexpr Guid MarkerSeededId{0, 0x1d13};
 
 // 저작이 Marker에 쓰는 값이다(Seeded는 Transient라 저장·복사 뒤 초기값 SeededInitial이다).
 constexpr int64 AuthoredScore = 11;
@@ -239,8 +239,9 @@ inline bool MarkerIs(World& world, Guid entity, int64 score, int64 gain, int64 s
         return FailWith("marker", "missing");
     }
 
-    return (ReadInt(world, marker, ScoreId) == score && ReadInt(world, marker, GainId) == gain &&
-            ReadInt(world, marker, SeededId) == seeded) ||
+    return (ReadInt(world, marker, MarkerScoreId) == score &&
+            ReadInt(world, marker, MarkerGainId) == gain &&
+            ReadInt(world, marker, MarkerSeededId) == seeded) ||
            FailWith("marker", "values");
 }
 
@@ -467,9 +468,9 @@ struct SparksAuthor {
         }
 
         markerEntity = world->GetEntityId(marker.Value());
-        if (!WriteInt(*world, marker.Value(), ScoreId, AuthoredScore) ||
-            !WriteInt(*world, marker.Value(), GainId, AuthoredGain) ||
-            !WriteInt(*world, marker.Value(), SeededId, AuthoredSeeded)) {
+        if (!WriteInt(*world, marker.Value(), MarkerScoreId, AuthoredScore) ||
+            !WriteInt(*world, marker.Value(), MarkerGainId, AuthoredGain) ||
+            !WriteInt(*world, marker.Value(), MarkerSeededId, AuthoredSeeded)) {
             return false;
         }
 

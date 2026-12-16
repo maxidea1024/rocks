@@ -142,9 +142,9 @@ TEST(ScriptLevelTryout_CopiesSparksActor) {
     params.level = level.Value();
     auto marker = editWorld.SpawnActor(MarkerType, params);
     REQUIRE(marker);
-    REQUIRE(WriteInt(editWorld, marker.Value(), ScoreId, AuthoredScore));
-    REQUIRE(WriteInt(editWorld, marker.Value(), GainId, AuthoredGain));
-    REQUIRE(WriteInt(editWorld, marker.Value(), SeededId, AuthoredSeeded));
+    REQUIRE(WriteInt(editWorld, marker.Value(), MarkerScoreId, AuthoredScore));
+    REQUIRE(WriteInt(editWorld, marker.Value(), MarkerGainId, AuthoredGain));
+    REQUIRE(WriteInt(editWorld, marker.Value(), MarkerSeededId, AuthoredSeeded));
     const Guid markerEntity = editWorld.GetEntityId(marker.Value());
     auto holder = editWorld.SpawnActorDeferred<world_fixture::SaveActor>(params);
     REQUIRE(holder);
