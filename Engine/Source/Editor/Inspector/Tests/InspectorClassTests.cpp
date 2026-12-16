@@ -1,6 +1,10 @@
 #include "InspectorTestFixture.h"
+#include "../Private/Editors/ValueEditorSupport.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/MetadataTextId.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -66,6 +70,49 @@ TypeId ReadClass(InspectorSource& source, StringView row, Allocator& allocator) 
 
 } // namespace
 
+// 클래스 후보 이름은 타입 표시 이름 Text이고 콤보 선택지 문구는
+// InspectorTypeComboText다(Docs/Design/ Localization 6.2절 LZ5a3b2): 번역 문맥이면 번역 글자,
+// None이 있으면 0번은 "None"이고 후보는 한 칸 밀린다, 범위 밖은 무효 Text다.
+TEST(InspectorClassRef_ChoiceTextsAreTypeTexts) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandShapeProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    const TypeId kind = GeneratedType<CommandShapeKind>::Id();
+    const TypeId plain = GeneratedType<CommandShapeKindPlain>::Id();
+    Array<InspectorTypeChoice> choices(fixture.allocator);
+    REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
+    REQUIRE(choices.Size() == 2u);
+    REQUIRE(choices[0].type == kind && choices[1].type == plain);
+
+    const CatalogEntry entries[] = {
+        {MetadataTextId(kind, Guid{}, MetadataTextKind::TypeDisplayName),
+         CodeTextSourceRevision(KindName), "Befehlsform"},
+        {MetadataTextId(plain, Guid{}, MetadataTextKind::TypeDisplayName),
+         CodeTextSourceRevision(PlainName), "Schlichte Form"}};
+    const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+    CHECK(ShownText(choices[0].displayName, german, fixture.allocator).View() ==
+          StringView("Befehlsform"));
+    CHECK(ShownText(choices[1].displayName, german, fixture.allocator).View() ==
+          StringView("Schlichte Form"));
+
+    const Span<const InspectorTypeChoice> view = choices.View();
+    CHECK(ShownText(editor::InspectorTypeComboText(view, 0, true), german, fixture.allocator)
+              .View() == StringView("None"));
+    CHECK(ShownText(editor::InspectorTypeComboText(view, 1, true), german, fixture.allocator)
+              .View() == StringView("Befehlsform"));
+    CHECK(ShownText(editor::InspectorTypeComboText(view, 2, true), german, fixture.allocator)
+              .View() == StringView("Schlichte Form"));
+    CHECK(ShownText(editor::InspectorTypeComboText(view, 0, false), german, fixture.allocator)
+              .View() == StringView("Befehlsform"));
+    CHECK(!editor::InspectorTypeComboText(view, 3, true).IsValid());
+    CHECK(!editor::InspectorTypeComboText(view, 2, false).IsValid());
+}
+
 // 클래스 후보: 보통 행은 Base 파생 가운데 Abstract·HiddenInPicker·Deprecated를 빼고, AllowAbstract
 // 행은 Abstract 기반도 받는다(표시 이름 순). InstancedStruct 후보는 ExcludedTypes를 뺀다. 종류가
 // 맞지 않는 행은 Unsupported다.
@@ -83,11 +130,11 @@ TEST(InspectorClassRef_Choices) {
     Array<InspectorTypeChoice> choices(fixture.allocator);
     REQUIRE(source.Handle(source.FindKey(KindRow)).ClassChoices(choices).IsOk());
     REQUIRE(choices.Size() == 1u);
-    CHECK(choices[0].type == plain && choices[0].displayName.View() == PlainName);
+    CHECK(choices[0].type == plain && choices[0].displayName.SourcePattern() == PlainName);
 
     REQUIRE(source.Handle(source.FindKey(AnyKindRow)).ClassChoices(choices).IsOk());
     REQUIRE(choices.Size() == 2u);
-    CHECK(choices[0].type == kind && choices[0].displayName.View() == KindName);
+    CHECK(choices[0].type == kind && choices[0].displayName.SourcePattern() == KindName);
     CHECK(choices[1].type == plain);
 
     REQUIRE(source.Handle(source.FindKey(BaseOnlyRow)).StructChoices(choices).IsOk());

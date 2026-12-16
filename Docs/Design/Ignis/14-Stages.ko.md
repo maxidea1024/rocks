@@ -4,14 +4,14 @@
 
 ## 14. 단계·선행·다른 문서 개정
 
-### 14.1 선행 WS: WorldSettings 정식 구현
+### 14.1 선행 WT: WorldSettings 정식 구현
 
 Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldSettings에 둔다. Rocks에는 UE `AWorldSettings`에 해당하는 것이 없다. `World::Settings()`(`config::ConfigContext`)는 프로젝트·엔진 설정 문맥(UE `GetDefault<U…Settings>`에 해당)이고 레벨에 저장되는 값이 아니다. 다른 자리(LevelAsset 필드·프로젝트 설정)에 임시로 두지 않고 WorldSettings를 먼저 정식으로 만든다(IGD14).
 
-- **범위(WorldSettings 스펙이 정함).** UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당하는 레벨별 설정 Actor. Level마다 하나, persistent Level 것이 World 설정이다(UE `ULevel::GetWorldSettings`·`UWorld::GetWorldSettings` — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`). 레벨 패키지에 저장되고, Strata "World Settings" 패널(UE 배치)에서 고친다. 이름 규칙과 리플렉션 ID 등록은 엔진 규칙대로다.
-- **이미 기다리는 소비자**(다른 문서가 "World 설정이 생기면"으로 남겨 둔 것): 기본 GameMode(EngineRuntime 19장), KillZ·월드 경계(34장), World 중력 override(26·34장), World 후처리 기본값(28장 ERD57), 기본 리버브·기본 사운드 믹스(오디오 3.15·3.43절), 시네마틱 카메라 프리셋 자리 검토(37장). WorldSettings 스펙은 이 목록 전부의 필드 자리를 정하고, 필드별 구현 단계는 각 소비자 문서가 가진다.
-- **Ignis가 더하는 것**: `lightBakeSettings` 묶음(4.2절 표)과 Strata 패널의 "Lightmass" 범주에 해당하는 "Light Bake" 범주.
-- **순서**: WorldSettings 스펙(별도 문서 `Docs/Design/WorldSettings/`) 작성·리뷰 → WS 구현(Actor·저장·패널) → IG3(`BakeScene` 추출이 설정을 읽음). IG1·IG2는 WS와 겹쳐 진행할 수 있다.
+- **범위(WorldSettings 스펙이 정함).** UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당하는 레벨별 설정 Actor. 스펙은 [WorldSettings](../WorldSettings/README.ko.md)(개정 1)다. Level마다 하나, 주 Level(UE persistent Level 대응 — WorldSettings 2.4절)의 것이 World 전체에 적용된다(UE `ULevel::GetWorldSettings`·`UWorld::GetWorldSettings` — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`). 레벨 패키지에 저장되고, Strata "World Settings" 패널(UE 배치)에서 고친다. 이름 규칙과 리플렉션 ID 등록은 엔진 규칙대로다.
+- **이미 기다리는 소비자**(다른 문서가 "World 설정이 생기면"으로 남겨 둔 것): 기본 Director(EngineRuntime 19장), KillZ·월드 경계(34장), World 중력 override(26·34장), 시간 배율 범위(5장), 기본 리버브·기본 사운드 믹스(오디오 3.15·3.43절). (개정 3 정정: 개정 1–2가 넣은 28장 ERD57 "World 설정"은 World 모듈 `PostProcessSettings` struct를 뜻하고, 37장 시네마틱 카메라 프리셋은 이미 프로젝트 설정이라 WorldSettings 소비자가 아니다 — WorldSettings 1.3절.) WorldSettings 스펙은 이 목록 전부의 필드 자리를 정하고, 필드별 구현 단계는 각 소비자 문서가 가진다.
+- **Ignis가 더하는 것**: `lightBakeSettings` 묶음(4.2절 표 — 형 `LightBakeWorldSettings`, EditorOnly)·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`(WorldSettings 3.2절)와 Strata 패널의 "Lightmass" 범주에 해당하는 "Light Bake" 범주.
+- **순서**: WorldSettings 스펙(별도 문서 `Docs/Design/WorldSettings/`) 작성·리뷰 → WT1·WT2(Actor·편입·저장 — WorldSettings 6.3절) → IG3(`BakeScene` 추출이 설정을 읽음, 위 필드를 더함). 패널(WT4)은 IG3의 선행이 아니다. IG1·IG2는 WT와 겹쳐 진행할 수 있다. 단계 코드 WT는 Strata 40장 WS1(편집 World subsystem)과 겹치지 않게 개정 3에서 WS를 바꾼 것이다.
 
 ### 14.2 선행 IG-RT: Graphics 가속 구조 API
 
@@ -35,7 +35,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | 컴포넌트 카탈로그 | `LightBakeImportanceVolume`·`VolumeLightmapDensityVolume`(VolumeShape, CD1), `LightBakePortalComponent` 구현 단계, primitive `lightBakeSettings`·`lightmapType`, 광원 `lightBakeSettings`(4.2절) | — | IG3 |
 | 메시·애니메이션 에셋 | 라이트맵 UV 설정 "보존" → "구현(IG2)", 진단 `LightmapUvPackFailed`, 빌드 뒤 라이트맵 제약 적용(5.2절), LOD별 원본 여부(4.1절 LOD 규칙) | — | IG2 |
 | 머티리얼 19장 | `MPQ-LightBake` 소비자 = Ignis, `LightBakePassSwitch`의 pass = `lightBake` 대상, 근사 연산 상수(6.5절) | — | IG4 |
-| WorldSettings(새 문서) | 14.1절 | — | WS |
+| [WorldSettings](../WorldSettings/README.ko.md)(개정 1) | 14.1절 | — | WT |
 | 진행 보고 10장(프로세스 경계) | `ParentControlListener` 확장 명령 처리기 등록(지금은 `cancel`만, 모르는 줄은 Warning 뒤 버림), `ChildProgressReader` 확장 사건 처리기 등록 — Ignis 명령 `ignis.priority`·`ignis.viewportRealtime`·`ignis.restart`, 사건 `ignis.previewTile`(3.6·12.7절) | RQ-IG6 | IG-V |
 | 에셋 시스템 쿠커(TargetProfile) | `highQualityLightmaps`·`lowQualityLightmaps`(UE `AllowHighQualityLightmaps`·`r.SupportLowQualityLightmaps` — 9.1·11.4절) | — | IG1 |
 | 렌더 설정(CVar) | 라이트맵 밀도 기준 `idealLightmapDensity` 0.2·`maxLightmapDensity` 0.8(5.5절) | RQ-IG4에 포함 | IG7 |
@@ -59,7 +59,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG0 | 이 스펙(리뷰 반영) | — | 리뷰 반영, 14.3절 IG0 행 개정 |
 | IG1 | `StaticLighting` 모듈: 데이터 타입, `LevelLightingData` 에셋, 인코딩(IgnisCore)·디코딩(CPU 짝) 왕복, 등록부(11.2절), 레벨 패키지 필드 | IG0 | 13.2절 인코딩·직렬화 시험, 합성 데이터 에셋 저장·적재 |
 | IG2 | `LightmapUvLayout`(5장), 검사기, 라이트맵 제약, LOD 규칙 | IG0 | 13.2절 배치 시험 |
-| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드 | WS, IG1, IG2 | 13.2절 직렬화, 지문 시험(13.8절 첫 항) |
+| IG3 | `BakeScene` 추출·형식·revision·진단(4장), 볼륨·portal 컴포넌트, primitive·광원 설정 필드 | WT1·WT2, IG1, IG2 | 13.2절 직렬화, 지문 시험(13.8절 첫 항) |
 | IG4 | `BakeMaterialProfile` 평가기(6장), 표면 데이터 캐시 | IG3 | 13.2절 머티리얼 시험 전 연산 |
 | IG5 | IgnisCore 추정식(7장) + CPU 백엔드(Embree) + `IgnisWorker` 프로세스·진행·취소, 라이트맵 직접·간접 | IG4, Embree | 13.3절 해석 장면, 13.5절 항 분리(라이트맵 몫) |
 | IG6 | Stationary 정적 그림자 SDF·채널 배정, 하늘 가림, 하늘 CapturedScene(4.3절) | IG5 | 13.3절 그림자 장면, 13.5절 |
@@ -73,7 +73,7 @@ Ignis의 레벨 굽기 설정(4.2절 `lightBakeSettings`)은 UE와 같이 WorldS
 | IG-P | 성능 측정(`IgnisBench`), light grid·광선 묶음 등 측정 기반 개선 | IG9 | 8.5절 측정 항목 |
 | IG-U | UE 대조(13.9절), RocksExport 내보내기 | IG7 | 13.9절 |
 | IG-D | 분산 굽기 | IG7 | 1.3절 |
-| IG-S | 조명 시나리오·adaptive probe volume(LT04) | IG8 | 계획 M5·M6 |
+| IG-S | 조명 시나리오 선택(한 번에 한 벌 — 혼합 없음, IGD23)·adaptive probe volume(LT04) | IG8 | 계획 M5·M6 |
 
 - IG-V는 계획 14.10절 필수(progressive preview)라 후속이 아니다. IG7 바로 뒤에 한다.
 - 렌더 RS7e는 IG1이 끝나면 합성 데이터로 시작할 수 있다. 실제 결과로 하는 대조는 IG12다.

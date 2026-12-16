@@ -95,14 +95,24 @@ Result<SharedPtr<Element>> GameBudgetScene::MakeCell(BudgetSceneContext& context
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 아이콘은 단추 안에 둔 글 없는 아이콘 단추다. 단추는 칸 왼쪽에 제 크기로 둔다 — 세로 스택의
+    // 기본 Fill 정렬이면 단추와 아이콘이 칸 너비로 늘어난다.
     Result<void> made = icon.Value()->SetBrush(
         Brush::Vector(VectorImageKey::FromPath(GameBudgetIconPath), GameBudgetIconSize));
-    const SharedPtr<Element> parts[] = {title.Value(), value.Value(), bar.Value(), icon.Value(),
-                                        button.Value()};
+    if (made) {
+        made = button.Value()->TryAddChild(icon.Value());
+    }
+
+    const SharedPtr<Element> parts[] = {title.Value(), value.Value(), bar.Value()};
     for (const SharedPtr<Element>& part : parts) {
         if (made) {
             made = stack.Value()->TryAddChild(part);
         }
+    }
+
+    if (made) {
+        made = stack.Value()->TryAddSlot(button.Value(),
+                                         StackSlot{.alignment = StackAlignment::Start});
     }
 
     if (made) {

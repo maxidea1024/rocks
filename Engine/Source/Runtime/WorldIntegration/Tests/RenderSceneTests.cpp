@@ -539,6 +539,15 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
             (void)value.SetLightShaftOverrideDirection(Vec3d(0.0, 0.0, -2.0));
             (void)value.SetEnableLightShaftBloom(true);
             (void)value.SetBloomTint(Color(255, 128, 0));
+            (void)value.SetCastCloudShadows(true);
+            (void)value.SetCloudShadowStrength(0.75f);
+            (void)value.SetCloudShadowOnAtmosphereStrength(0.5f);
+            (void)value.SetCloudShadowOnSurfaceStrength(0.25f);
+            (void)value.SetCloudShadowDepthBias(-0.5f);
+            (void)value.SetCloudShadowExtent(40.0f);
+            (void)value.SetCloudShadowMapResolutionScale(2.0f);
+            (void)value.SetCloudShadowRaySampleCountScale(0.5f);
+            (void)value.SetCastShadowsOnClouds(true);
         }));
     REQUIRE(rig.world->With<PointLightComponent>(
         hidden, [](PointLightComponent& value) noexcept { value.SetVisibility(false); }));
@@ -588,6 +597,14 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     CHECK(sunDesc->lightShaftBloom && sunDesc->bloomTint.x == 1.0 && sunDesc->bloomTint.z == 0.0);
     CHECK(Near(sunDesc->bloomTint.y, LinearColor::FromSRGB(Color(255, 128, 0)).g, 1e-6));
     CHECK(spotDesc->lightShaftOverrideToLight == Vec3d() && !spotDesc->lightShaftBloom);
+    // 구름 그림자(Renderer 44.5d절 VC4)는 값 그대로다(km). 다른 광원은 기본값이다.
+    CHECK(sunDesc->castCloudShadows && sunDesc->castShadowsOnClouds);
+    CHECK(sunDesc->cloudShadowStrength == 0.75f &&
+          sunDesc->cloudShadowOnAtmosphereStrength == 0.5f);
+    CHECK(sunDesc->cloudShadowOnSurfaceStrength == 0.25f && sunDesc->cloudShadowDepthBias == -0.5f);
+    CHECK(sunDesc->cloudShadowExtent == 40.0f && sunDesc->cloudShadowMapResolutionScale == 2.0f);
+    CHECK(sunDesc->cloudShadowRaySampleCountScale == 0.5f);
+    CHECK(!spotDesc->castCloudShadows && spotDesc->cloudShadowExtent == 150.0f);
     CHECK(Near(sunDesc->color.x, DirectionalLightComponent::DefaultDirectionalIntensity));
     rig.connection->Commit(true);
 

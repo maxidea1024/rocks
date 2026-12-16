@@ -16,8 +16,6 @@ namespace rocks::editor {
 namespace {
 
 // 꺼진 사유 글이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.121절 c2-D4).
-constexpr TextLiteral SparksCompileReadyToolTip =
-    Loc("Shell.Sparks.CompileToolTip", "Compiles the project's Sparks scripts now");
 constexpr TextLiteral SparksCompileOffToolTip =
     Loc("Shell.Sparks.CompileOff", "Sparks scripts are not compiled in this session");
 constexpr TextLiteral SparksCompileNoProjectToolTip =
@@ -33,10 +31,10 @@ constexpr TextLiteral SparksCompileFolderRemovedToolTip =
 
 } // namespace
 
-Text SparksCompileToolTip(SparksSaveOffReason reason) noexcept {
+Text SparksCompileToolTip(SparksSaveOffReason reason, const Text& description) noexcept {
     switch (reason) {
     case SparksSaveOffReason::None:
-        return Text(SparksCompileReadyToolTip);
+        return description.Clone();
     case SparksSaveOffReason::Off:
         return Text(SparksCompileOffToolTip);
     case SparksSaveOffReason::NoProject:
@@ -48,8 +46,6 @@ Text SparksCompileToolTip(SparksSaveOffReason reason) noexcept {
     case SparksSaveOffReason::FolderRemoved:
         return Text(SparksCompileFolderRemovedToolTip);
     }
-
-    return Text(SparksCompileOffToolTip);
 }
 
 ShellSparksCommands::ShellSparksCommands(Allocator& allocator, MenuRegistry& registry,
@@ -123,7 +119,8 @@ Result<void> ShellSparksCommands::Register() noexcept {
 
 void ShellSparksCommands::Refresh() noexcept {
     if (!owner_.IsActive() ||
-        (save_.IsEnabled() == registeredEnabled_ && CurrentChord() == registeredChord_)) {
+        (save_.IsEnabled() == registeredEnabled_ && save_.OffReason() == registeredReason_ &&
+         CurrentChord() == registeredChord_)) {
         return;
     }
 
@@ -161,6 +158,7 @@ Result<void> ShellSparksCommands::AttachCommands(ui::Application& app) noexcept 
 Result<void> ShellSparksCommands::AddEntries() noexcept {
     // 단 때의 값을 먼저 둔다(실패해도 프레임마다 다시 시도하지 않는다 — Error 한 번).
     registeredEnabled_ = save_.IsEnabled();
+    registeredReason_ = save_.OffReason();
     registeredChord_ = CurrentChord();
     const ui::CommandInfo* info = commands_->Definitions().Find(SparksCompileScriptsCommand);
     ShellSparksSave* save = &save_;
@@ -168,17 +166,18 @@ Result<void> ShellSparksCommands::AddEntries() noexcept {
     const StringView sections[] = {ShellToolsProgrammingSection, ShellStatusBarCompileSection};
     Result<void> added = Result<void>::Success();
     for (usize index = 0; added && index < sizeof(menus) / sizeof(menus[0]); ++index) {
-        added = registry_.AddEntry(owner_, menus[index], sections[index],
-                                   {.kind = MenuEntryKind::Action,
-                                    .name = ShellCompileScriptsEntry,
-                                    .label = info->label.Clone(),
-                                    .action = {.execute = Delegate<void()>::CreateLambda(
-                                                   [save]() noexcept { save->CompileScripts(); }),
-                                               .canExecute = Delegate<bool()>::CreateLambda(
-                                                   [save]() noexcept { return save->IsEnabled(); }),
-                                               .icon = ShellCompileScriptsIcon,
-                                               .toolTip = SparksCompileToolTip(save_.OffReason())},
-                                    .shortcut = registeredChord_});
+        added = registry_.AddEntry(
+            owner_, menus[index], sections[index],
+            {.kind = MenuEntryKind::Action,
+             .name = ShellCompileScriptsEntry,
+             .label = info->label.Clone(),
+             .action = {.execute = Delegate<void()>::CreateLambda(
+                            [save]() noexcept { save->CompileScripts(); }),
+                        .canExecute = Delegate<bool()>::CreateLambda(
+                            [save]() noexcept { return save->IsEnabled(); }),
+                        .icon = ShellCompileScriptsIcon,
+                        .toolTip = SparksCompileToolTip(registeredReason_, info->description)},
+             .shortcut = registeredChord_});
     }
 
     return added;

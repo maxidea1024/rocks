@@ -140,9 +140,10 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
-    // 대상 하나의 이름 줄 글이다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label, 비었거나
-    // Actor가 아니면 형식 표시 이름). 대상이 하나가 아니면 WrongContext, 그 밖은 Actor 읽기 오류.
-    Result<void> TargetName(String& out) const noexcept;
+    // 대상 하나의 이름 줄 Text다(29장 ST6d3a — Outliner 행과 같은 규칙: Actor면 label 값, 비었거나
+    // Actor가 아니면 형식 표시 이름 Text — Docs/Design/Localization 6.2절 LZ5a3b2). 대상이 하나가
+    // 아니면 WrongContext, 그 밖은 Actor 읽기·TypeDisplayName 오류, 할당 실패 OutOfMemory.
+    Result<Text> TargetName() const noexcept;
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;

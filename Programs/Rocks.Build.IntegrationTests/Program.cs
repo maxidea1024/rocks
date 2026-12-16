@@ -10,6 +10,17 @@ if (args.Length != 0 && args[0] == "--output-lock-child")
     return await OutputInvocationLockTests.ChildAsync(args);
 }
 
+// 러너 정상 취소 신호 시험의 러너 자식과 SparksCli 대역이다(RunnerCancelSignalTests — 대역은 gate 환경 변수가 있을 때의 build 호출이다).
+if (args.Length == 7 && args[0] == RunnerCancelSignalTests.RunnerChildOption)
+{
+    return await RunnerCancelSignalTests.RunnerChildAsync(args);
+}
+
+if (args.Length != 0 && args[0] == "build" && Environment.GetEnvironmentVariable(RunnerCancelSignalTests.GateVariable) is { Length: > 0 } cancelGate)
+{
+    return await RunnerCancelSignalTests.ToolStandInAsync(cancelGate);
+}
+
 // 묶음 규칙 마이크 opt-in만 본다(빠른 확인 — 전체 실행에도 들어 있다).
 if (args.Length == 1 && args[0] == "--package-microphone")
 {

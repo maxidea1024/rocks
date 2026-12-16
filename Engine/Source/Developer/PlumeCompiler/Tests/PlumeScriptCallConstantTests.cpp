@@ -164,10 +164,13 @@ TEST(PlumeCompiler_ScriptCallFunctionConstantTypeMismatch) {
 }
 
 TEST(PlumeCompiler_ScriptCallKnownNameParameter) {
-    // 노출 매개변수라도 이름이 엔진 상수(Engine.Owner.Position)면 외부 상수 uniform을, 흔한 입자
-    // 속성(Particles.Lifetime)이면 속성을, DataInstance.Alive면 남김 mask(참)를 읽는다 — 호출 핀
-    // 저장 값은 쓰이지 않는다(UE GetKnownConstant, PUD103). 기본값 표에만 있는 이름
-    // (Particles.LightExponent)은 아는 이름이 아니라 호출 핀 값이다.
+    // 노출 매개변수라도 이름이 아는 변수(엔진 상수·흔한 입자 속성 — byte 비교)면 호출 핀 저장
+    // 값을 쓰지 않는다(UE GetKnownConstant, PUD103). 그 뒤 읽기는 Rocks Input 규칙이다: 엔진
+    // 상수(Engine.Owner.Position)는 외부 상수 uniform, 흔한 입자 속성(Particles.Lifetime)은 속성,
+    // DataInstance.Alive는 남김 mask(참 — UE는 Emitter. uniform 기본값, 06.12.11절 차이)다.
+    // 기본값 표에만 있는 이름(Particles.LightExponent)과 철자가 다른 이름
+    // (engine.owner.position — Rocks 매개변수 이름은 대소문자를 구별, UE와 다름)은 아는 이름이
+    // 아니라 호출 핀 값이다.
     constexpr float position[] = {1.5f, -2.0f, 4.25f};
     constexpr float lifetime = 0.75f;
     {
@@ -184,6 +187,17 @@ TEST(PlumeCompiler_ScriptCallKnownNameParameter) {
         for (uint32 component = 0; component < CallKnownPositionComponents; ++component) {
             CHECK(run.OutFloat("Particles.Probe", component, 0) == position[component]);
         }
+    }
+
+    {
+        const PlumeCompiledScript compiled = CallKnownNameCompile(
+            "engine.owner.position", "position", FloatBytes({CallSharedStored, 0.0f, 0.0f}));
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(compiled.uniforms.IsEmpty());
+        ScriptRun run(compiled, CallConstantRows);
+        run.Execute();
+        CHECK(run.OutFloat("Particles.Probe", 0, 0) == CallSharedStored);
     }
 
     {

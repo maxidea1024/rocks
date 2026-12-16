@@ -30,12 +30,14 @@ struct InspectorProbeTint {
     ROCKS_PROPERTY(Edit) float green = 1.0f;
 };
 
-// enum 값 칸 fixture다(29.5절 — 표시 이름 있는 열거자, 숨김 열거자는 콤보에 없다).
+// enum 값 칸 fixture다(29.5절 — 표시 이름 있는 열거자, 숨김 열거자는 콤보에 없다). 숨김 뒤의
+// 열거자(Pause)는 선택지 번호와 열거자 번호가 다른 경우다(Docs/Design/Localization LZ5a3b2).
 ROCKS_ENUM()
 enum class InspectorProbeMode : uint8 {
     Idle = 0,
     Run ROCKS_ENUMERATOR(DisplayName = "Running") = 1,
     Debug ROCKS_ENUMERATOR(Hidden) = 2,
+    Pause ROCKS_ENUMERATOR(DisplayName = "Paused") = 3,
 };
 
 // Inspector 행 생성 fixture다(29.5절): 범주·묶음(Behavior|Limits)·PrioritizeCategories(Behavior가

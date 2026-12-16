@@ -31,7 +31,7 @@ platform::FileStatus PlatformProjectBuildProcess::Start(StringView tool,
         .argumentCount = arguments.Size(),
         .workingDirectory = nullptr,
         .workingDirectoryBytes = 0,
-        .input = platform::ProcessStreamMode::Null,
+        .input = platform::ProcessStreamMode::Pipe,
         .output = platform::ProcessStreamMode::Pipe,
         .error = platform::ProcessStreamMode::Pipe,
         .mergeErrorIntoOutput = true,
@@ -56,6 +56,25 @@ bool PlatformProjectBuildProcess::TryGetExit(ProjectBuildExit& exit) noexcept {
 
     exit = {.exited = observed.kind == platform::ProcessExitKind::Exited, .code = observed.code};
     return true;
+}
+
+void PlatformProjectBuildProcess::RequestStop() noexcept {
+    if (!process_.IsStarted()) {
+        return;
+    }
+
+    // 이미 닫았으면 NotOpen이다(두 번째 요청 — 할 일이 없다).
+    if (const platform::FileStatus status = process_.CloseInput();
+        !status && status.code != platform::FileCode::NotOpen) {
+        Log::Warning(
+            LogProjectBuild,
+            "Could not signal the build tool to stop (file code {Code}, OS error {Native})",
+            static_cast<uint32>(status.code), status.nativeError);
+    }
+}
+
+bool PlatformProjectBuildProcess::WaitForExit(uint32 milliseconds) noexcept {
+    return process_.IsStarted() && process_.Wait(milliseconds) == platform::WaitResult::Signaled;
 }
 
 void PlatformProjectBuildProcess::Terminate() noexcept {
