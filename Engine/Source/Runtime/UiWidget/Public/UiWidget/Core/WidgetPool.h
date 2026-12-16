@@ -12,7 +12,11 @@ struct WidgetPoolEntry {
 // 같은 클래스의 목록 엔트리를 재사용한다. 풀과 대여한 Element는 객체 저장소보다 먼저 해제한다.
 class ROCKS_UIWIDGET_API WidgetPool final {
 public:
-    WidgetPool(ObjectRegistry& objects, TypeId widgetClass) noexcept;
+    // owningWidget은 목록을 가진 Widget이다(없으면 빈 handle). 대여할 때 소유 플레이어가 없는
+    // 엔트리에 owningWidget의 가장 가까운 UserWidget 소유 플레이어를 준다(UE FUserWidgetPool의
+    // OwningWidget). 엔트리는 outer가 없어 스스로 조상을 찾지 못하기 때문이다.
+    WidgetPool(ObjectRegistry& objects, TypeId widgetClass,
+               ObjectHandle owningWidget = {}) noexcept;
     ~WidgetPool() noexcept;
     WidgetPool(const WidgetPool&) = delete;
     WidgetPool& operator=(const WidgetPool&) = delete;
@@ -32,6 +36,7 @@ private:
 
     ObjectRegistry& objects_;
     TypeId widgetClass_;
+    ObjectHandle owningWidget_;
     Array<Entry> entries_;
     usize activeCount_ = 0;
     bool updating_ = false;

@@ -164,6 +164,7 @@ Result<ObjectHandle> GameInstance::CreateLocalPlayer(int32 controllerId,
                                                      services_->localPlayerSubsystems.Size());
     auto initialized = WithLocalPlayer(handle, [&](LocalPlayer& player) noexcept {
         player.owner_ = owner;
+        player.engine_ = engine_;
         player.controllerId_ = controllerId;
         player.index_ = index;
         // 실패하면 묶음이 이미 초기화한 것을 되돌린다.

@@ -3,8 +3,8 @@
 namespace rocks::ui {
 
 Result<void> UserWidget::AddToViewport(ObjectRegistry& objects,
-                                       const SharedPtr<AnchorCanvas>& layer,
-                                       float zOrder) noexcept {
+                                       const SharedPtr<AnchorCanvas>& layer, float zOrder,
+                                       ViewportWidgetOwner* owner) noexcept {
     if (!layer || !math::IsFinite(zOrder)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -24,9 +24,22 @@ Result<void> UserWidget::AddToViewport(ObjectRegistry& objects,
     if (added) {
         viewportLayer_ = WeakPtr<AnchorCanvas>(layer);
         viewportSlot_ = layout;
+        viewportOwner_ = owner;
     }
 
     return added;
+}
+
+ViewportWidgetOwner* UserWidget::ViewportOwner() const noexcept {
+    return viewportOwner_;
+}
+
+void UserWidget::NotifyViewportOwnerRemoved() noexcept {
+    auto* owner = viewportOwner_;
+    viewportOwner_ = nullptr;
+    if (owner) {
+        owner->OnViewportWidgetRemoved(Handle());
+    }
 }
 
 bool UserWidget::IsInViewport() const noexcept {
