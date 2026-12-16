@@ -19,6 +19,7 @@
 namespace rocks {
 
 class TerrainPaintLayerSource;
+class TerrainWorldSubsystem;
 class World;
 
 namespace editor {
@@ -67,7 +68,8 @@ class TransactionHistory;
 //   (예약은 남아 다음 처리 지점이 다시 한다).
 //
 // 재저장 목록(등록 맞추기가 바꾼 proxy — TerrainInfo::ModifiedProxyCount)은 시작·통지 뒤·저장 전에
-// 패키지를 dirty로 두고 비운다(MarkModifiedProxies, TN2d5).
+// 패키지를 dirty로 두고 비운다(MarkModifiedProxies, TN2d5). 레벨을 연 뒤에는 겹친 정점을 검사해
+// 맞춘다(CheckOpenedTerrains, TN2e).
 //
 // 사용 예(편집 World 서비스 started·tick·ended):
 //   TerrainEditorMerge merge(world, history, paintLayers);
@@ -136,6 +138,26 @@ public:
     //   merge->ProcessBeforeSave();
     void ProcessBeforeSave() noexcept;
 
+    // 열기 검사다(Docs/Design/Terrain 2.3절 TN2e — Rocks 고유, UE에 대응 기능이 없다): 지형 색인의
+    // 지형마다 편집 묶음(TerrainWorldEdit)을 열어 component 경계의 겹친 정점을 맞춘다
+    // (TerrainEditData::ReconcileSharedVertices — 어긋난 평면마다 Error). 맞춘 지형은 component
+    // 패키지를 기록 없이 dirty로 두고(TransactionHistory::MarkPackages — 추적기가 없으면 건너뛴다,
+    // 읽기 전용 패키지도 둔다) 높이·weight 전체 병합을 예약한다(맞춤은 경계 값만 고쳐 안쪽 법선·
+    // bounds·weightmap 배치가 낡는다). 맞춘 지형이 있으면 끝에 NoteUnrecorded 한 번과
+    // ProcessPending을 부른다(처리 실패는 Warning — 예약은 남고 새 예약 표지를 켜 다음 Tick이 한 번
+    // 다시 한다). 묶음을 열지 못했거나 패키지 목록 자리를 잡지 못한 지형(편집 원천이 없는
+    // component — 손상 행 등, 할당 실패)은 Warning을 남기고 건너뛴다(아무것도 바꾸기 전). 맞춤의
+    // 할당 실패는 이미 맞춘 평면이 남으므로 Warning을 남기고 맞춘 지형처럼 다룬다. 값은 기록하지
+    // 않는다. 달려 있지 않거나 지형 색인이 없거나 처리 중이거나 열린 Transaction이 있으면(Debug)
+    // 아무것도 하지 않는다. 스스로 기록 없는 구간을 열지 않는다 — 부르는 쪽(셸
+    // 서비스 started)이 열어 재저장 목록 통지와 하나로 묶는다.
+    //
+    // 사용 예(서비스 started — Attach 뒤):
+    //   auto scope = history.BeginUnrecorded();
+    //   if (scope) { merge->CheckOpenedTerrains(); }
+    //   merge->MarkModifiedProxies();
+    void CheckOpenedTerrains() noexcept;
+
     // 재저장 목록을 dirty로 두고 비운다(5.7절 TN2d5 — UE ULandscapeInfo::
     // MarkModifiedPackagesAsDirty): 지형마다 목록 proxy의 패키지를 기록 없이 dirty로 두고
     // (TransactionHistory::MarkPackages) 목록을 비운 뒤, 하나라도 비웠으면 문서 revision 통지를
@@ -198,6 +220,9 @@ private:
 
     // 통지의 revived에서 되살린 지형 proxy·component를 예약한다(위 되살림 규칙).
     void ReserveRevived(Span<const ObjectHandle> revived) noexcept;
+
+    // 열기 검사의 지형 하나다(겹친 정점을 맞췄으면 참 — 패키지 dirty와 병합 예약까지 한다).
+    bool CheckOpenedTerrain(TerrainWorldSubsystem& subsystem, const Guid& terrainGuid) noexcept;
 
     // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
