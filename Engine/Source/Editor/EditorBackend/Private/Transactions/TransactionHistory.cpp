@@ -188,7 +188,7 @@ Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
     // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
     if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || exclusive_ ||
-        replacing_) {
+        replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -211,7 +211,7 @@ Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive,
     }
 
     if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
-        (exclusive_ && !allowExclusive)) {
+        preparing_ || (exclusive_ && !allowExclusive)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1444,7 +1444,8 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
+        preparing_) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -2161,6 +2162,10 @@ TransactionAvailability TransactionHistory::Availability(bool undo) const noexce
         return {false, ErrorCode::Busy, "Reloaded objects are being replaced"};
     }
 
+    if (preparing_) {
+        return {false, ErrorCode::Busy, "A spawned actor is being prepared"};
+    }
+
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return {false, entered.Error(), "An edit is in progress"};
     }
@@ -2235,7 +2240,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
 
 Result<void> TransactionHistory::Reset() noexcept {
     // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
-    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2267,7 +2272,8 @@ void TransactionHistory::ResetIfRequested() noexcept {
 }
 
 Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {
-    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_) {
+    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_ ||
+        preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2323,7 +2329,7 @@ usize TransactionHistory::DropNoEffect() noexcept {
 
 Result<void> TransactionHistory::CheckIdle() const noexcept {
     if (Reentered() || depth_ > 0 || applying_ || registry_.IsApplyingUndo() || emitting_ > 0 ||
-        recordNotifying_ > 0 || replacing_) {
+        recordNotifying_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2331,7 +2337,7 @@ Result<void> TransactionHistory::CheckIdle() const noexcept {
 }
 
 Result<void> TransactionHistory::PushUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2339,7 +2345,7 @@ Result<void> TransactionHistory::PushUndoBarrier() noexcept {
 }
 
 Result<void> TransactionHistory::PopUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2375,6 +2381,19 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
     TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
     if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
+        return;
+    }
+
+    // Spawn 준비 구간의 값 편집은 기록하지 않는다(40장 40.15절 3 — 관찰자는 편집을 거부할 수
+    // 없다). 바뀐 패키지는 기록 없이 dirty로 두고 위반을 표시한다(닫기가 Busy, 진입점이 정리한다).
+    if (preparing_) {
+        prepareViolated_ = true;
+        Log::Error(LogEditorBackend, "A recorded edit ran inside a spawn prepare; prepare writes "
+                                     "the new actor's fields directly");
+        for (const ObjectHandle object : batch.objects) {
+            NotePackage(nullptr, object);
+        }
+
         return;
     }
 
