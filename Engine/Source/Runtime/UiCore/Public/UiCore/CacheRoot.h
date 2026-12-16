@@ -44,9 +44,10 @@ public:
     // inheritedForeground는 root가 부모에게서 물려받은 전경색이다(창 루트는 흰색). 기록 때와 다르면
     // 전체를 다시 만든다.
     // inheritedDisabled는 root의 조상이 비활성인지다(비활성 효과 — PaintList::IsDisabledEffect).
+    // inheritedPixelSnap은 root가 물려받은 꼭짓점 픽셀 맞춤이다(PaintList::IsPixelSnapping).
     Result<void> Update(const Element& root, int32 layer,
                         LinearColor inheritedForeground = {1, 1, 1, 1},
-                        bool inheritedDisabled = false) noexcept;
+                        bool inheritedDisabled = false, bool inheritedPixelSnap = true) noexcept;
     const PaintList& List() const noexcept;
     int32 HighestLayer() const noexcept;
     uint64 Revision() const noexcept;
@@ -76,6 +77,9 @@ private:
         // 기록 때 비활성 효과 안이었는지다. 활성 상태가 바뀌면 그리기 계획이 바뀌어 전체를 다시
         // 만든다.
         bool disabled;
+        // 기록 때 꼭짓점 픽셀 맞춤 값이다(52.2절 1). 바뀌면 그리기 계획이 바뀌어 전체를 다시
+        // 만든다.
+        bool pixelSnap;
         // 본문과 전경은 같은 부모 본문을 참조한다. 캐시 루트는 부모를 갖지 않는다.
         usize parentBody = MaxSize;
         bool clipped;
@@ -117,6 +121,7 @@ private:
     int32 layer_ = 0, highest_ = 0;
     LinearColor rootForeground_{1, 1, 1, 1};
     bool rootDisabled_ = false;
+    bool rootPixelSnap_ = true;
     PaintCacheStats stats_{};
     bool verticesOnly_ = false;
     bool resolvesDeferred_ = true;

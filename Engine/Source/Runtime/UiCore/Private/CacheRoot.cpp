@@ -70,7 +70,7 @@ void CacheRoot::MarkDeferredRoot(usize body) noexcept {
 }
 
 Result<Element::InheritedPaint> CacheRoot::DeferredInheritance(const Entry& entry) const noexcept {
-    const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false};
+    const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false, rootPixelSnap_};
     if (entry.element == root_) {
         return Result<Element::InheritedPaint>::Success(base);
     }
@@ -103,12 +103,14 @@ Span<const PaintRange> CacheRoot::ChangedRanges() const noexcept {
 }
 
 Result<void> CacheRoot::Update(const Element& root, int32 layer, LinearColor inheritedForeground,
-                               bool inheritedDisabled) noexcept {
+                               bool inheritedDisabled, bool inheritedPixelSnap) noexcept {
     stats_ = {};
     if (root_ != &root || plan_ != root.planRevision_ || layer_ != layer ||
-        rootForeground_ != inheritedForeground || rootDisabled_ != inheritedDisabled) {
+        rootForeground_ != inheritedForeground || rootDisabled_ != inheritedDisabled ||
+        rootPixelSnap_ != inheritedPixelSnap) {
         rootForeground_ = inheritedForeground;
         rootDisabled_ = inheritedDisabled;
+        rootPixelSnap_ = inheritedPixelSnap;
         return Rebuild(root, layer);
     }
 
@@ -194,6 +196,7 @@ Result<void> CacheRoot::Record(const Element& element, int32 layer, bool overlay
     entry.foreground = scratch_.foreground_;
     entry.nextForeground = entry.foreground;
     entry.disabled = scratch_.disabled_;
+    entry.pixelSnap = scratch_.pixelSnap_;
     entry.clipped = !scratch_.clips_.IsEmpty();
     if (entry.clipped) {
         entry.clip = scratch_.clips_[scratch_.clips_.Size() - 1];
@@ -257,6 +260,7 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
     scratch_.Clear();
     scratch_.foreground_ = rootForeground_;
     scratch_.disabled_ = rootDisabled_;
+    scratch_.pixelSnap_ = rootPixelSnap_;
     next_.Clear();
     nextZones_.Clear();
     const uint64 plan = root.planRevision_;
@@ -279,7 +283,8 @@ Result<void> CacheRoot::Rebuild(const Element& root, int32 layer) noexcept {
     // 아직 옛 값일 수 있어 지연 뿌리 상속은 root를 직접 쓴다. 안쪽 cache가 받은 지연은 Publish가
     // 버린다(주인이 QueueDeferredDescendants로 받는 목록에 넣는다).
     if (resolvesDeferred_) {
-        const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false};
+        const Element::InheritedPaint base{1.0f, rootForeground_, rootDisabled_, false,
+                                           rootPixelSnap_};
         auto resolved = root.PaintDeferredQueue(scratch_, 0, 0, highest, this, base);
         if (!resolved) {
             return resolved;
@@ -393,6 +398,7 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         scratch_.opacity_ = paint != paint_ ? entry.nextOpacity : entry.opacity;
         scratch_.foreground_ = paint != paint_ ? entry.nextForeground : entry.foreground;
         scratch_.disabled_ = entry.disabled;
+        scratch_.pixelSnap_ = entry.pixelSnap;
         auto painted =
             Record(*entry.element, entry.layer, entry.overlay, entry.everyFrame, highest);
         if (entry.clipped) {

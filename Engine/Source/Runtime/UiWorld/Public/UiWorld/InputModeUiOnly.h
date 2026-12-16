@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Object/ObjectRegistry.h>
-#include <UiWorld/MouseLockMode.h>
+#include <UiScreens/MouseLockMode.h>
 
 namespace rocks {
 
@@ -12,7 +12,7 @@ struct InputModeUiOnly {
     // SetFocusAndLocking).
     ObjectHandle focus{};
     // UE 기본은 전체 화면일 때만 가둔다.
-    MouseLockMode lockMode = MouseLockMode::LockInFullscreen;
+    ui::MouseLockMode lockMode = ui::MouseLockMode::LockInFullscreen;
 };
 
 } // namespace rocks

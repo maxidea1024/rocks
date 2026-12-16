@@ -659,9 +659,10 @@ void GraphPinValueEditor::ApplyStyles(const ui::UiHostServices& host) noexcept {
     const ui::EditableTextBoxStyle* theme =
         host.FindStyle<ui::EditableTextBoxStyle>(PinValueTextBoxStyleName);
     ui::EditableTextBoxStyle narrow = theme != nullptr ? *theme : ui::DefaultEditableTextBoxStyle();
-    // 벡터 성분 칸은 칸 안 축 색 막대 뒤에서 글자가 시작한다(11.4.10절 ME0b).
-    narrow.padding =
-        vector_ != nullptr ? style_.pinValueAxisTextPadding : style_.pinValueTextPadding;
+    // 벡터 성분 칸 글자는 VectorInputBox가 테마로 계산한 시작 위치(축 색 막대 뒤 — 11.4.10절
+    // ME0b, UiToolkit 52.4절)에서 시작한다. 글 상자는 여백 왼쪽과 그 값 중 큰 쪽을 쓰므로 모든
+    // 칸이 같은 여백이다.
+    narrow.padding = style_.pinValueTextPadding;
     const ui::StyleBrush cell =
         ui::StyleBrush::RoundedBox(style_.pinValueBackgroundColor, style_.pinValueCornerRadius,
                                    style_.pinValueBorderColor, PinValueBorderWidth);

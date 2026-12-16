@@ -1084,6 +1084,12 @@ public:
 
     Result<ActorState> GetActorState(ObjectHandle actor) const noexcept;
 
+    // Actor의 게임 숨김·충돌 켬 표지다(Actor::IsHidden·GetActorEnableCollision의 장부 사본 —
+    // Docs/Design/WorldSettings 3.4.1절). 레코드가 없으면 숨김 거짓·충돌 참이다(Actor 표지가
+    // 없으면 컴포넌트 자기 값).
+    bool IsActorHiddenInGame(ObjectHandle actor) const noexcept;
+    bool IsActorCollisionEnabled(ObjectHandle actor) const noexcept;
+
     // object가 이 World의 파괴 대기 Actor·Component인지다(스크립트 host의 PendingDestroy 조회 —
     // ScriptRuntime 12장 15절 EI3b2 D4, SparksBinding B12). Actor는 상태가 PendingDestroy,
     // Component는 자기 파괴 요청이 적용됐거나 소유 Actor가 파괴 대기다. 스크립트 진입 안에서 미뤄진
@@ -2177,8 +2183,11 @@ private:
         Guid entityId;
         // 마지막 SetLifeSpan의 번호다(0이면 없음 — 힙의 오래된 항목은 번호가 달라 무시한다).
         uint64 lifeSpanSequence = 0;
-        // 시작 전에 건 LifeSpan(초)이다. 시작할 때 건다(0이면 없음).
-        double pendingLifeSpan = 0.0;
+        // Actor 필드 사본이다(SyncActorFlags — 질의·overlap 경로와 통계가 Actor를 빌리지 않게).
+        // initialLifeSpan은 시작할 때 건다(0 이하면 없음).
+        double initialLifeSpan = 0.0;
+        bool hidden = false;
+        bool collisionEnabled = true;
         // Level 클러스터의 소속이다(Component도 같은 클러스터에 넣는다).
         bool clustered = false;
         bool awake = false;
@@ -2811,6 +2820,15 @@ private:
     Result<void> SetActorOwner(ObjectHandle actor, ObjectHandle owner) noexcept;
     Result<void> SetActorInstigator(ObjectHandle actor, ObjectHandle instigator) noexcept;
     Result<void> SetActorLifeSpan(ObjectHandle actor, double seconds) noexcept;
+    // LifeSpan 타이머를 건다(seconds > 0이고 Playing일 때 — 아니면 지금 타이머만 푼다).
+    Result<void> ArmActorLifeSpan(ObjectHandle actor, double seconds) noexcept;
+    // Actor의 hidden·actorEnableCollision·initialLifeSpan 필드를 장부 사본에 옮긴다.
+    void SyncActorFlags(ObjectHandle actor) noexcept;
+    // 숨김·충돌 표지가 바뀐 뒤의 효과다(Docs/Design/WorldSettings 3.4.1절): 가시성은
+    // SceneComponent마다, 충돌은 Component마다 OnActorEnableCollisionChanged 뒤 overlap 한 번(맨 위
+    // SceneComponent마다 — 시작 처리와 같다). 둘 다 먼저 장부 사본을 맞춘다.
+    void ApplyActorVisibility(ObjectHandle actor) noexcept;
+    void ApplyActorCollision(ObjectHandle actor) noexcept;
     // 만료된 LifeSpan Actor를 파괴한다(엔진 단계 Timers의 World 부분).
     void ExpireLifeSpans() noexcept;
     // 켜진 Component가 모두 시작 준비됐는지다.

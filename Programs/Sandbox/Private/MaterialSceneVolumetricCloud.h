@@ -56,7 +56,17 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudSurfaceNone,
     CloudSurfaceDark,
     CloudSurfaceForward,
-    CloudSurfaceForwardNone
+    CloudSurfaceForwardNone,
+    // 장면 CS 정점(44.5d절 VC4b3b): 표면 run의 카메라·해·구름 아래 바닥 대신 판(상자 윗면 — 꼭짓점
+    // 넷, 배경 검정)을 Forward+ view로 그린다. 반투명 DefaultLit 판(M_TranslucentContactOff —
+    // Additive)과 물 판(M_Water)마다 그 pass 표지 켬, 끔(다른 pass 표지 켬), 표지 켬·표면 강도
+    // 0이다.
+    CloudTranslucent,
+    CloudTranslucentOff,
+    CloudTranslucentNone,
+    CloudWater,
+    CloudWaterOff,
+    CloudWaterNone
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -64,6 +74,8 @@ inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 9;
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
 // 장면 CS 표면 run 수다(44.5d절 VC4b3).
 inline constexpr rocks::uint32 VolumetricCloudSurfaceSceneRunCount = 6;
+// 장면 CS 정점 run 수다(44.5d절 VC4b3b).
+inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -78,8 +90,17 @@ inline constexpr double VolumetricCloudSceneCasterHalf = 20000.0;
 inline const rocks::Vec3d VolumetricCloudSceneSurfaceCamera(-100000.0, 0.0, 50000.0);
 inline const rocks::Vec3d VolumetricCloudSceneFloorCenter(-100000.0, 0.0, -1000.0);
 inline const rocks::Vec3d VolumetricCloudSceneFloorHalf(300000.0, 300000.0, 1000.0);
+// 정점 run(44.5d절 VC4b3b)의 판 반 크기(cm — 중심은 바닥과 같아 윗면이 world z 0, 한 변 600 m라
+// 꼭짓점 넷이 화면 안이고 그림자 경계가 판을 가로지른다)다.
+inline const rocks::Vec3d VolumetricCloudScenePlateHalf(30000.0, 30000.0, 1000.0);
 // run이 표면 run인가, Deferred view인가, 카메라 위치(cm)다.
 bool VolumetricCloudSceneSurface(VolumetricCloudSceneMode mode) noexcept;
+// run이 정점 run(표면 run의 일부 — 44.5d절 VC4b3b)인가, 물 판인가, 반투명·물 정점 표지(설정
+// cloudShadowOnForwardLitTranslucent·cloudShadowOnSingleLayerWater)를 켜는가다.
+bool VolumetricCloudSceneVertex(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneVertexWater(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneTranslucentFlag(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneWaterFlag(VolumetricCloudSceneMode mode) noexcept;
 bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept;
 rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept;
 // run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
@@ -92,6 +113,15 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept;
 // 장면 구름 값이다(머티리얼은 호출자가 넣는다).
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept;
+// 장면 구름 층(균일 M_VolumeConstant)을 다 지나는 해 광선의 평면 해석 광학 깊이다:
+// cloudShadowStrength × σ × 두께 ÷ cosθ × (표본 수 ÷ N)(44.5d절 VC4a 맵 시험의 식 — 행렬 코드와
+// 따로). space는 그 해의 맵 공간이다.
+double VolumetricCloudSceneUniformOpticalDepth(
+    const rocks::render::RenderLightDesc& sun,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept;
+// 위 광학 깊이의 투과율이다. 맵 공간은 장면 구름 층·기본 설정·카메라 원점으로 따로 구한다(볼륨 안개
+// 구름 그림자 run — 44.5d절 VC4b4).
+double VolumetricCloudSceneUniformTransmittance(const rocks::render::RenderLightDesc& sun) noexcept;
 // run의 그림자 맵 시간 필터 새 프레임 가중이다(1/2 추적 run 0.5, 그 밖 1 — 끔).
 float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept;
 // run 구름 머티리얼이 고급 출력 노드로 광원 그림자를 ray march하는가다(44.5d절 VC4b — 장면 CL run과
@@ -228,6 +258,16 @@ void CheckVolumetricCloudShadowScene(
 // texel 변환에 쓴다.
 void CheckVolumetricCloudSurfaceScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSurfaceSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CS 정점 run을 대조한다(44.5d절 VC4b3b): (1) 표지 끔 run과 표지 켬·표면 강도 0 run은 byte
+// 같다(반투명·물 각각), (2) 반투명 표지 켬 run이 그림자 맵을 만든다, (3) 격자 픽셀(시작 4·간격
+// 8)마다 반투명 판 직접광(초록)의 끔 run 대비 비율이 판 윗면 삼각형 꼭짓점의 T(readback 최종 맵에
+// SampleVolumetricCloudShadow)를 무게중심 좌표로 보간한 값과 맞다, (4) 그 값이 픽셀 위치의 T와
+// 분명히 다른 픽셀이 있다(정점 보간), (5) 그림자가 분명한 픽셀이 있다, (6) 물 표지 켬 run은 그림자
+// 속 물 픽셀이 끔 run보다 어둡고 더 밝은 픽셀이 없다. allocator는 맵 texel 변환에 쓴다.
+void CheckVolumetricCloudVertexScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudVertexSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

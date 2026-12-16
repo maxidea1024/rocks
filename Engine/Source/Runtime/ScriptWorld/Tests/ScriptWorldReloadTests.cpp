@@ -551,7 +551,7 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.Request(fixture.extra));
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
-    CHECK(fixture.observed.error == ErrorCode::InvalidArgument);
+    CHECK(fixture.observed.error == ErrorCode::Unsupported);
     CHECK(fixture.ReasonHas("has instances (they need a respawn)"));
     // 거부는 revision을 바꾸지 않았다(f3-D6).
     CHECK(fixture.session.LastReload().revisedTypes.IsEmpty());
@@ -561,7 +561,7 @@ TEST(ScriptWorld_ReloadRefusalKeepsRevision) {
     REQUIRE(fixture.Tick());
     CHECK(fixture.observed.count == 1);
     CHECK(fixture.StepsAre(walker.Value(), 2));
-    CHECK(logs.Contains("Sparks reload rejected (InvalidArgument)"));
+    CHECK(logs.Contains("Sparks reload rejected (Unsupported)"));
 
     CHECK(fixture.session
               .RequestReload(Span<const sparks::BytecodeModule* const>(),
@@ -600,7 +600,7 @@ TEST(ScriptWorld_ReloadAddsAndRemovesModule) {
 
     REQUIRE(fixture.Request(fixture.v1));
     REQUIRE(fixture.Tick());
-    CHECK(fixture.session.LastReload().error == ErrorCode::InvalidArgument);
+    CHECK(fixture.session.LastReload().error == ErrorCode::Unsupported);
     CHECK(fixture.ReasonHas("has instances (they need a respawn)"));
     CHECK(fixture.session.ModuleCount() == 2);
     CHECK(fixture.Glow(sparkle.Value()) == 2);

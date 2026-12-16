@@ -59,9 +59,23 @@ constexpr StringView HudMenuPath = "/Game/Ui/W_Menu";
 constexpr StringView HudMenuFile = "Content/Ui/W_Menu.rasset";
 constexpr AssetId HudMenuAssetId{Guid{0x4d454e5530303031ull, 0x5553433154455354ull}};
 constexpr StringView HudPackageFile = "Content/Ui/W_SandboxHud.rasset";
+// 별칭을 남기려고 잠시 옮겨 두는 경로다.
+constexpr StringView HudAwayPath = "/Game/Ui/W_SandboxHudAway";
 
 // 실패하는 트리 짓기다(다시 쓰기 실패 → 원본 되돌리기 경로).
 Result<void> FailingHudBuild(ObjectRegistry&, ObjectHandle) noexcept {
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+// BlockingHudBuild가 패키지 경로에 파일을 둘 장면이다(시험 하나가 쓰는 동안만 둔다).
+CommandScene* hudBlockingScene = nullptr;
+
+// 실패하기 전에 패키지 파일 자리를 차지해 되돌리기도 실패하게 한다(경로 점유 — DuplicatePath).
+Result<void> BlockingHudBuild(ObjectRegistry&, ObjectHandle) noexcept {
+    if (hudBlockingScene == nullptr || !hudBlockingScene->WriteFile(HudPackageFile, "blocked\n")) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
@@ -226,6 +240,20 @@ void EditSavedHealthValue(Allocator& allocator, SampleRun& run, StringView proje
 
     REQUIRE(set.MarkDirty(SandboxHudAssetId));
     REQUIRE(set.Save(SandboxHudAssetId, session.lock, EditorSaveOptions{}, &session.warnings));
+}
+
+// HUD를 다른 경로로 옮겼다가 되돌려 HUD를 가리키는 별칭 하나를 남긴다(옛 경로 → HUD 경로).
+void LeaveAliasToHud(Allocator& allocator, SampleRun& run, StringView project) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", project, {}, {}, true, session,
+                        failure));
+    AssetMoveResult away;
+    REQUIRE(session.service->Move(session.lock, SandboxHudPath, HudAwayPath, away));
+    AssetMoveResult back;
+    REQUIRE(session.service->Move(session.lock, HudAwayPath, SandboxHudPath, back));
+    CHECK(back.aliases == 1);
 }
 
 // HUD를 resource로 참조하는 메뉴 패키지(HudMenuPath — Image 하나)를 저장한다.
@@ -455,12 +483,86 @@ TEST(UiSampleContent_ReplaceKeepsTheOriginalWhenTheTrashIsTaken) {
     const StringView replace[] = {"--replace", projectOption.View()};
     CHECK(run.Call(replace) == 1);
     CHECK(run.captured.out.IsEmpty());
-    CHECK(StringView(run.captured.error.View()).StartsWith("ui-sample-content: "));
+    const StringView error(run.captured.error.View());
+    CHECK(error.StartsWith("ui-sample-content: "));
+    CHECK(error.Contains("AlreadyExists"));
     Array<uint8> after(allocator);
     REQUIRE(ReadSceneFile(scene, HudPackageFile, after));
     CHECK(before.Size() == after.Size() &&
           platform::MemoryCompare(before.Data(), after.Data(), before.Size()) == 0);
+    // 휴지통 자리의 파일도 그대로다.
+    Array<uint8> taken(allocator);
+    REQUIRE(ReadSceneFile(scene, trashFile.View(), taken));
+    CHECK(taken.Size() == 6 && platform::MemoryCompare(taken.Data(), "taken\n", 6) == 0);
     CheckSavedHud(allocator, run, scene.root.Root());
+}
+
+// 되돌리기도 실패하면(패키지 자리를 다른 파일이 차지) 되돌리기 원인 줄과 "휴지통에 있다" 줄을
+// 쓰고 1이다. 원본은 휴지통에 남는다.
+TEST(UiSampleContent_ReplaceReportsWhereTheOriginalIsWhenRestoreFails) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-restore-fails");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    REQUIRE(run.Call(write) == 0);
+    Array<uint8> original(allocator);
+    REQUIRE(ReadSceneFile(scene, HudPackageFile, original));
+
+    hudBlockingScene = &scene;
+    const StringView replace[] = {"--replace", projectOption.View()};
+    CHECK(run.Call(replace, &BlockingHudBuild) == 1);
+    hudBlockingScene = nullptr;
+    const StringView error(run.captured.error.View());
+    CHECK(error.Contains("InvalidArgument: /Game/Ui/W_SandboxHud: failed to build the HUD"));
+    CHECK(error.Contains("DuplicatePath"));
+    char trash[256] = {};
+    FixedStringBuilder trashFile{Span<char>(trash)};
+    REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
+    // 휴지통 파일 경로는 프로젝트 Saved 아래 전체 경로다(파일 이름까지 같은 줄에 있다).
+    char name[128] = {};
+    FixedStringBuilder trashName{Span<char>(name)};
+    REQUIRE(trashName.TryAppendFormat("{}.rasset\n", SandboxHudAssetId));
+    const StringView whereLine =
+        "/Game/Ui/W_SandboxHud: the original package could not be restored; it is at ";
+    const usize where = error.Find(whereLine, StringComparison::CaseSensitive);
+    REQUIRE(where != StringView::NotFound);
+    const usize start = where + whereLine.ByteCount();
+    const StringView rest = error.SliceBytes(start, error.ByteCount() - start);
+    const usize lineEnd = rest.Find("\n", StringComparison::CaseSensitive);
+    REQUIRE(lineEnd != StringView::NotFound);
+    CHECK(rest.SliceBytes(0, lineEnd + 1).EndsWith(trashName.View()));
+    CHECK(!error.Contains("restored the original package\n"));
+    Array<uint8> kept(allocator);
+    REQUIRE(ReadSceneFile(scene, trashFile.View(), kept));
+    CHECK(kept.Size() == original.Size() &&
+          platform::MemoryCompare(kept.Data(), original.Data(), kept.Size()) == 0);
+}
+
+// HUD를 가리키던 별칭은 휴지통으로 옮길 때 지워지고, 되돌린 뒤에도 되살리지 않는다 — 되돌림
+// 줄이 그 수를 적는다.
+TEST(UiSampleContent_ReplaceReportsRemovedAliases) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-aliases");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    REQUIRE(run.Call(write) == 0);
+    LeaveAliasToHud(allocator, run, scene.root.Root());
+
+    const StringView replace[] = {"--replace", projectOption.View()};
+    CHECK(run.Call(replace, &FailingHudBuild) == 1);
+    const StringView error(run.captured.error.View());
+    CHECK(error.Contains("AliasRemoved"));
+    CHECK(error.Contains(
+        "/Game/Ui/W_SandboxHud: restored the original package (1 removed aliases are not "
+        "restored)\n"));
 }
 
 // 참조자가 있어도 --replace하고, 참조는 같은 id로 이어진다(참조자 파일은 그대로).

@@ -137,7 +137,7 @@ TextSyncResult SyncMeta(const TextSyncRoot& root, StringView date = Today,
 
 const TextSyncCultureSummary* FindSummary(const TextSyncResult& result, bool metadata) {
     for (const TextSyncCultureSummary& summary : result.cultures) {
-        if (summary.metadata == metadata) {
+        if ((summary.scope == TextSyncScope::Metadata) == metadata) {
             return &summary;
         }
     }
@@ -365,7 +365,7 @@ TEST(TextSyncMetadata_RemovesFilesOfMissingModulesAndKeepLeavesThem) {
     CHECK(scratch.Read("Loc/en/Meta/Physics.json5").View() != "<missing>");
     CHECK(scratch.Read("Loc/ko/Meta/Physics.json5").View() != "<missing>");
     for (const TextSyncCultureSummary& summary : kept.cultures) {
-        CHECK(!summary.metadata);
+        CHECK(summary.scope == TextSyncScope::Code);
     }
 
     // Sync에서 모듈이 없으면 그 모듈의 Meta 파일을 지운다(코드 문구 파일은 그대로).

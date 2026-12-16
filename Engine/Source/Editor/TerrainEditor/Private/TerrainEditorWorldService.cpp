@@ -34,6 +34,7 @@ TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
     return services_.Add({.name = ServiceName,
                           .started = &TerrainEditorWorldService::Started,
                           .ended = &TerrainEditorWorldService::Ended,
+                          .saving = &TerrainEditorWorldService::Saving,
                           .packagesChanged = &TerrainEditorWorldService::PackagesChanged,
                           .tick = &TerrainEditorWorldService::Ticked,
                           .context = this,
@@ -97,6 +98,20 @@ Result<void> TerrainEditorWorldService::Started(void* context, World& world,
         return attached;
     }
 
+    // 열기 검사(2.3절 TN2e)와 재저장 목록(5.7절 TN2d5 — 레벨 적재 때 등록 맞추기가 바꾼 region은
+    // 열자마자 수정됨이다)을 기록 없는 구간 하나로 묶어 통지를 한 번으로 모은다.
+    TerrainEditorMerge& merge = *self.entries_[self.entries_.Size() - 1].merge;
+    auto scope = history.BeginUnrecorded();
+    if (scope) {
+        merge.CheckOpenedTerrains();
+    } else {
+        Log::Warning(LogTerrainEditor,
+                     "Terrains were not checked at level open: an unrecorded edit scope could not "
+                     "be opened: {Error}",
+                     ErrorCodeName(scope.Error()));
+    }
+
+    merge.MarkModifiedProxies();
     return Result<void>::Success();
 }
 
@@ -110,6 +125,17 @@ void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
     self.entries_[index].merge->Detach();
     if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
         platform::Fatal("A terrain merge processor entry could not be removed");
+    }
+}
+
+void TerrainEditorWorldService::Saving(void* context, World& world, AssetId level,
+                                       bool copy) noexcept {
+    // 저장할 레벨·자동 저장 사본과 상관없이 남은 예약을 모두 처리한다(5.7절 TN2d5).
+    (void)level;
+    (void)copy;
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (TerrainEditorMerge* merge = self.Find(world)) {
+        merge->ProcessBeforeSave();
     }
 }
 

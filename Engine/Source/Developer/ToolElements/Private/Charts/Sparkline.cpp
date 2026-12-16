@@ -15,7 +15,6 @@ constexpr LogCategory LogSparkline{"UiFramework.Charts"};
 // 마지막 값 점 크기·최소·최대 띠 알파다.
 constexpr float LastDotSize = 3;
 constexpr float RangeBandAlpha = 0.2f;
-constexpr float PixelCenter = 0.5f;
 // 접근성 요약 문구다(값은 실행 중 값 — 없으면 "-").
 constexpr TextLiteral SparklineSummaryText =
     Loc("ToolElements.Sparkline.Summary", "last {Last}, min {Min}, max {Max}",
@@ -148,8 +147,6 @@ Result<void> Sparkline::Arrange(const Geometry& geometry) noexcept {
 
 Result<void> Sparkline::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
-    const Geometry pixel =
-        geometry.MakeChild(geometry.size, {1, 0, 0, 1, PixelCenter, PixelCenter}, {}, {});
     Result<void> painted = Result<void>::Success();
     if (showRange_ && !line_.points.IsEmpty()) {
         LinearColor band = color_;
@@ -163,7 +160,7 @@ Result<void> Sparkline::OnPaint(PaintList& list, int32 layer) const noexcept {
         const usize begin = line_.starts[batch];
         const usize end =
             batch + 1 < line_.starts.Size() ? line_.starts[batch + 1] : line_.points.Size();
-        painted = list.TryAddLines(pixel, line_.points.View().Slice(begin, end - begin),
+        painted = list.TryAddLines(geometry, line_.points.View().Slice(begin, end - begin),
                                    {.color = color_, .thickness = 1, .antialias = false}, layer);
     }
 

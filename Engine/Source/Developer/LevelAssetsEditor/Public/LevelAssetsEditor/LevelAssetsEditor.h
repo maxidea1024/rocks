@@ -220,4 +220,24 @@ NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
               const LogicalPath& path, AssetId id = {}, AssetDiagnostic* failure = nullptr,
               TypeId worldSettingsType = {}) noexcept;
 
+// set에 이미 만든(저장하지 않은) 레벨 패키지 id의 대표 에셋(LevelAsset)에 새 레벨 본문을 둔다 —
+// NewLevelAsset에서 Create 뒤의 채우기 부분이다(Docs/Design/MaterialEditor 5.8절 끝 — 일반 에셋
+// 만들기 EditorAssetSession::CreateAsset의 init이 쓴다). 본문·worldSettingsType 규칙은
+// NewLevelAsset과 같다.
+//
+// 오류(failure 진단): worldSettingsType이 WorldSettings 클래스가 아님 InvalidArgument, 본문 인코딩
+// 오류, StageBulk·WriteSaveFields의 오류(열리지 않은 id NotFound, 대표 에셋이 LevelAsset이 아님 그
+// 해석 오류), 할당 실패. 실패해도 패키지는 열린 채다(닫기는 부르는 쪽 몫).
+//
+// 사용 예:
+//   auto made = set.Create(path, GeneratedType<LevelAsset>::Id());
+//   ... id = 대표 에셋 id ...
+//   auto filled = FillNewLevelAsset(allocator, set, types, id);
+//   if (!filled) {
+//       (void)set.Close(id);   // 저장 전 새 패키지 — 파일이 없다
+//   }
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+FillNewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types, AssetId id,
+                  AssetDiagnostic* failure = nullptr, TypeId worldSettingsType = {}) noexcept;
+
 } // namespace rocks

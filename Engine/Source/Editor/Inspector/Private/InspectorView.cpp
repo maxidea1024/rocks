@@ -5,6 +5,7 @@
 #include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Localization/Loc.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
@@ -56,7 +57,9 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    if (!shaper_ || args.editors == nullptr) {
+    const bool ratioValid = math::IsFinite(args.valueColumnRatio) && args.valueColumnRatio > 0.0f &&
+                            args.valueColumnRatio < 1.0f;
+    if (!shaper_ || args.editors == nullptr || !ratioValid) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -85,6 +88,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetDefaultsProvider(args.defaults);
     source_->SetEditGate(args.editGate);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
+    gridArgs.valueRatio = args.valueColumnRatio;
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();
         gridArgs.onViewOptionsChanged =

@@ -1,8 +1,11 @@
 #include "MaterialSceneVolumetricCloud.h"
 
+#include "MaterialSceneSimpleElements.h"
+
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/BuiltinResources.h>
 #include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <stdio.h>
@@ -55,6 +58,19 @@ constexpr rocks::uint32 SceneCsSurfaceMinShadowed = 100;
 constexpr rocks::uint32 SceneCsSurfaceMinAnalytic = 50;
 // 층 바닥 높이(cm — 장면 CL 층 바닥 1 km)다.
 constexpr double SceneCsSurfaceLayerBottomCm = 100000.0;
+// 정점 run(44.5d절 VC4b3b): 판 테두리에서 뺄 여유(cm — 래스터 경계 픽셀), 정점 보간이 픽셀 T와
+// 분명히 다르다고 볼 차이와 그런 픽셀 최소 수, 최소 대조·그림자 픽셀 수, 물이 어두워졌다고 볼
+// 비율과 최소 픽셀 수, 무게중심 좌표 안쪽 허용이다.
+constexpr double SceneCsVertexEdgeMarginCm = 1000.0;
+constexpr double SceneCsVertexInterpolationGap = 0.02;
+constexpr rocks::uint32 SceneCsVertexMinInterpolated = 10;
+constexpr rocks::uint32 SceneCsVertexMinCompared = 300;
+constexpr rocks::uint32 SceneCsVertexMinShadowed = 50;
+constexpr double SceneCsVertexWaterDarker = 0.98;
+constexpr rocks::uint32 SceneCsVertexWaterMinDarker = 50;
+constexpr double SceneCsVertexBarycentricSlack = 1.0e-6;
+// 판 윗면 삼각형 상한(상자 면마다 정점 4 — 삼각형 둘)이다.
+constexpr rocks::uint32 SceneCsVertexMaxTopTriangles = 2;
 
 double SceneCsHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -209,16 +225,10 @@ bool SceneCsGrazingWithin(const SceneCsTraceResult& traced) noexcept {
            static_cast<rocks::uint32>(SceneCsGrazeFraction * (traced.compared + traced.grazing));
 }
 
-// 층을 다 지나는 광선의 평면 해석 광학 깊이다: σ × 두께 ÷ cosθ × (표본 수 ÷ N) — 행렬 코드와
-// 따로다.
+// run 해의 층을 다 지나는 광선의 평면 해석 광학 깊이다(VolumetricCloudSceneUniformOpticalDepth).
 double SceneCsAnalyticOpticalDepth(const VolumetricCloudSceneReadback& run,
                                    const rocks::render::VolumetricCloudShadowMap& space) noexcept {
-    const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
-    const double cosine = sun.direction.z / sun.direction.Length();
-    const double samples =
-        rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
-    return static_cast<double>(sun.cloudShadowStrength) * SceneCsExtinction * SceneCsLayerMeters /
-           cosine * samples;
+    return VolumetricCloudSceneUniformOpticalDepth(VolumetricCloudSceneSun(run.mode), space);
 }
 
 struct SceneCsBoundaryResult {
@@ -460,7 +470,67 @@ bool SceneCsSurfaceNear(double actual, double expected) noexcept {
            SceneCsSurfaceAbsolute + SceneCsSurfaceRelative * rocks::math::Abs(expected);
 }
 
+// run이 readback한 최종 맵(RGBA16Float)을 표본 texel로 바꾼다. 맵이 없거나 크기가 맞지 않으면
+// 거짓이다.
+bool SceneCsMapTexels(const VolumetricCloudSceneReadback& run,
+                      rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels) noexcept {
+    const rocks::usize count = static_cast<rocks::usize>(run.shadowMapSize.x) *
+                               static_cast<rocks::usize>(run.shadowMapSize.y);
+    bool converted =
+        run.shadowPresent && run.shadowMap.Size() == count * 8 && texels.TryReserve(count).IsOk();
+    for (rocks::int32 y = 0; converted && y < run.shadowMapSize.y; ++y) {
+        for (rocks::int32 x = 0; converted && x < run.shadowMapSize.x; ++x) {
+            converted =
+                texels.TryPushBack(SceneCsTexel(run.shadowMap, run.shadowMapSize, x, y)).IsOk();
+        }
+    }
+
+    return converted;
+}
+
+// 판 윗면 삼각형 하나다: 꼭짓점 world xy(cm)와 그 꼭짓점의 정점 구름 그림자(CPU 맵 표본 T)다.
+struct SceneCsTopTriangle {
+    rocks::Vec3d corners[3];
+    double transmittance[3] = {};
+};
+
+// 점 p(world xy)의 삼각형 무게중심 좌표다. 안이면 참이다.
+bool SceneCsBarycentric(const SceneCsTopTriangle& triangle, const rocks::Vec3d& p,
+                        double (&weights)[3]) noexcept {
+    const rocks::Vec3d& a = triangle.corners[0];
+    const rocks::Vec3d& b = triangle.corners[1];
+    const rocks::Vec3d& c = triangle.corners[2];
+    const double area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (area == 0.0) {
+        return false;
+    }
+
+    weights[0] = ((b.x - p.x) * (c.y - p.y) - (c.x - p.x) * (b.y - p.y)) / area;
+    weights[1] = ((c.x - p.x) * (a.y - p.y) - (a.x - p.x) * (c.y - p.y)) / area;
+    weights[2] = 1.0 - weights[0] - weights[1];
+    return weights[0] >= -SceneCsVertexBarycentricSlack &&
+           weights[1] >= -SceneCsVertexBarycentricSlack &&
+           weights[2] >= -SceneCsVertexBarycentricSlack;
+}
+
 } // namespace
+
+double VolumetricCloudSceneUniformOpticalDepth(
+    const rocks::render::RenderLightDesc& sun,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept {
+    const double cosine = sun.direction.z / sun.direction.Length();
+    const double samples =
+        rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
+    return static_cast<double>(sun.cloudShadowStrength) * SceneCsExtinction * SceneCsLayerMeters /
+           cosine * samples;
+}
+
+double
+VolumetricCloudSceneUniformTransmittance(const rocks::render::RenderLightDesc& sun) noexcept {
+    const rocks::render::VolumetricCloudShadowMap space = rocks::render::VolumetricCloudShadowMapOf(
+        SceneCsLayer(0.0), sun, rocks::render::VolumetricCloudSettings{}, rocks::Vec3d(), 0);
+    return rocks::platform::PlatformMath::Exp(-VolumetricCloudSceneUniformOpticalDepth(sun, space));
+}
 
 bool VolumetricCloudShadowSceneFilteredMatches(
     const rocks::Array<rocks::uint8>& traced, const rocks::IntVec2& tracedSize,
@@ -662,17 +732,7 @@ void CheckVolumetricCloudSurfaceScene(
     // (1) 맵을 표본 문맥으로 바꾼다.
     check(full->shadowPresent, "scene CS surface run makes a cloud shadow map");
     rocks::Array<rocks::render::VolumetricCloudShadowTexel> texels(allocator);
-    const rocks::usize count = static_cast<rocks::usize>(full->shadowMapSize.x) *
-                               static_cast<rocks::usize>(full->shadowMapSize.y);
-    bool converted = full->shadowPresent && full->shadowMap.Size() == count * 8 &&
-                     texels.TryReserve(count).IsOk();
-    for (rocks::int32 y = 0; converted && y < full->shadowMapSize.y; ++y) {
-        for (rocks::int32 x = 0; converted && x < full->shadowMapSize.x; ++x) {
-            converted =
-                texels.TryPushBack(SceneCsTexel(full->shadowMap, full->shadowMapSize, x, y)).IsOk();
-        }
-    }
-
+    const bool converted = SceneCsMapTexels(*full, texels);
     check(converted, "scene CS surface run converts its final cloud shadow map");
     if (!converted) {
         return;
@@ -756,6 +816,202 @@ void CheckVolumetricCloudSurfaceScene(
            "%.4f, analytic %u (%.4f, mismatches %u), Forward+ same bytes %s\n",
            compared, mismatches, shadowed, lowest, analyticCount, analytic, analyticMismatches,
            forwardSame ? "yes" : "no");
+}
+
+void CheckVolumetricCloudVertexScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudVertexSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback* translucent = nullptr;
+    const VolumetricCloudSceneReadback* translucentOff = nullptr;
+    const VolumetricCloudSceneReadback* translucentNone = nullptr;
+    const VolumetricCloudSceneReadback* water = nullptr;
+    const VolumetricCloudSceneReadback* waterOff = nullptr;
+    const VolumetricCloudSceneReadback* waterNone = nullptr;
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        translucent = run.mode == VolumetricCloudSceneMode::CloudTranslucent ? &run : translucent;
+        translucentOff =
+            run.mode == VolumetricCloudSceneMode::CloudTranslucentOff ? &run : translucentOff;
+        translucentNone =
+            run.mode == VolumetricCloudSceneMode::CloudTranslucentNone ? &run : translucentNone;
+        water = run.mode == VolumetricCloudSceneMode::CloudWater ? &run : water;
+        waterOff = run.mode == VolumetricCloudSceneMode::CloudWaterOff ? &run : waterOff;
+        waterNone = run.mode == VolumetricCloudSceneMode::CloudWaterNone ? &run : waterNone;
+    }
+
+    const bool present = translucent != nullptr && translucentOff != nullptr &&
+                         translucentNone != nullptr && water != nullptr && waterOff != nullptr &&
+                         waterNone != nullptr && translucent->present && translucentOff->present &&
+                         translucentNone->present && water->present && waterOff->present &&
+                         waterNone->present;
+    check(present, "scene CS vertex runs read back");
+    if (!present) {
+        return;
+    }
+
+    // (1) 표지를 끄면(다른 pass 표지는 켬) 대표 광원 표면 강도 0인 run과 같다.
+    const bool translucentSame = SceneCsSameBytes(translucentOff->color, translucentNone->color);
+    const bool waterSame = SceneCsSameBytes(waterOff->color, waterNone->color);
+    check(translucentSame, "scene CS translucent plate without the translucent cloud shadow flag "
+                           "matches the run without a surface cloud shadow");
+    check(waterSame, "scene CS water plate without the water cloud shadow flag matches the run "
+                     "without a surface cloud shadow");
+    // (2) 맵을 표본 문맥으로 바꾼다.
+    check(translucent->shadowPresent, "scene CS translucent run makes a cloud shadow map");
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> texels(allocator);
+    const bool converted = SceneCsMapTexels(*translucent, texels);
+    check(converted, "scene CS translucent run converts its final cloud shadow map");
+    if (!converted) {
+        return;
+    }
+
+    const rocks::Span<const rocks::render::VolumetricCloudShadowTexel> map(texels.Data(),
+                                                                           texels.Size());
+    const rocks::Vec3d camera = translucent->view.cameraLocation;
+    const rocks::Mat4d toClip =
+        rocks::render::VolumetricCloudShadowTranslatedToClip(translucent->shadowSpace, camera);
+    const auto sampleAt = [&](const rocks::Vec3d& world) noexcept {
+        return rocks::render::SampleVolumetricCloudShadow(map, translucent->shadowMapSize, toClip,
+                                                          translucent->shadowSpace.farDepthKm,
+                                                          world - camera, nullptr);
+    };
+    // 판 윗면 삼각형(상자 +Z 면 — 꼭짓점 셋 모두 local z = 반 크기)과 꼭짓점 T다.
+    const rocks::render::BuiltinMeshData cube =
+        rocks::render::GetBuiltinMeshData(rocks::render::BuiltinMesh::Cube);
+    const rocks::Vec3d scale = VolumetricCloudScenePlateHalf * (1.0 / SimpleSceneCubeHalf);
+    SceneCsTopTriangle top[SceneCsVertexMaxTopTriangles];
+    rocks::uint32 topCount = 0;
+    bool topFits = true;
+    for (rocks::usize first = 0; first + 2 < cube.indices.Size(); first += 3) {
+        bool onTop = true;
+        SceneCsTopTriangle triangle;
+        for (rocks::usize corner = 0; corner < 3; ++corner) {
+            const rocks::render::BuiltinVertex& vertex =
+                cube.vertices[cube.indices[first + corner]];
+            onTop = onTop && static_cast<double>(vertex.position[2]) == SimpleSceneCubeHalf;
+            triangle.corners[corner] =
+                rocks::Vec3d(vertex.position[0] * scale.x, vertex.position[1] * scale.y,
+                             vertex.position[2] * scale.z) +
+                VolumetricCloudSceneFloorCenter;
+            triangle.transmittance[corner] = sampleAt(triangle.corners[corner]);
+        }
+
+        if (!onTop) {
+            continue;
+        }
+
+        topFits = topFits && topCount < SceneCsVertexMaxTopTriangles;
+        if (topCount < SceneCsVertexMaxTopTriangles) {
+            top[topCount++] = triangle;
+        }
+    }
+
+    check(topFits && topCount == SceneCsVertexMaxTopTriangles,
+          "scene CS plate top face is two triangles of the builtin cube");
+    const double plateTop = VolumetricCloudSceneFloorCenter.z + VolumetricCloudScenePlateHalf.z;
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 interpolated = 0;
+    rocks::uint32 shadowed = 0;
+    double lowest = 1.0;
+    double widestGap = 0.0;
+    for (rocks::int32 y = SceneCsSurfaceGridStart; y < translucent->size.y;
+         y += SceneCsSurfaceGridStep) {
+        for (rocks::int32 x = SceneCsSurfaceGridStart; x < translucent->size.x;
+             x += SceneCsSurfaceGridStep) {
+            const rocks::Vec3d direction =
+                VolumetricCloudScenePixelRay(*translucent, x + 0.5, y + 0.5);
+            if (!(direction.z < 0.0)) {
+                continue;
+            }
+
+            const rocks::Vec3d hit = camera + direction * ((plateTop - camera.z) / direction.z);
+            const rocks::Vec3d local = hit - VolumetricCloudSceneFloorCenter;
+            if (rocks::math::Abs(local.x) >
+                    VolumetricCloudScenePlateHalf.x - SceneCsVertexEdgeMarginCm ||
+                rocks::math::Abs(local.y) >
+                    VolumetricCloudScenePlateHalf.y - SceneCsVertexEdgeMarginCm) {
+                continue;
+            }
+
+            double expected = -1.0;
+            for (rocks::uint32 index = 0; expected < 0.0 && index < topCount; ++index) {
+                double weights[3] = {};
+                if (SceneCsBarycentric(top[index], hit, weights)) {
+                    expected = weights[0] * top[index].transmittance[0] +
+                               weights[1] * top[index].transmittance[1] +
+                               weights[2] * top[index].transmittance[2];
+                }
+            }
+
+            const double direct = SceneCsGreen(*translucentOff, x, y);
+            if (expected < 0.0 || !(direct > SceneCsSurfaceMinDirect)) {
+                if (mismatches == 0) {
+                    printf("    scene CS translucent pixel (%d, %d): no plate (expected %.4f, "
+                           "direct %.4f)\n",
+                           x, y, expected, direct);
+                }
+
+                ++mismatches;
+                continue;
+            }
+
+            const double ratio = SceneCsGreen(*translucent, x, y) / direct;
+            const double pixelT = sampleAt(hit);
+            ++compared;
+            shadowed += expected < SceneCsSurfaceShadowedT ? 1u : 0u;
+            lowest = rocks::math::Min(lowest, ratio);
+            const double gap = rocks::math::Abs(expected - pixelT);
+            widestGap = rocks::math::Max(widestGap, gap);
+            interpolated += gap > SceneCsVertexInterpolationGap ? 1u : 0u;
+            if (!SceneCsSurfaceNear(ratio, expected)) {
+                if (mismatches == 0) {
+                    printf("    scene CS translucent pixel (%d, %d): ratio %.4f (expected %.4f, "
+                           "pixel T %.4f), direct %.4f\n",
+                           x, y, ratio, expected, pixelT, direct);
+                }
+
+                ++mismatches;
+            }
+        }
+    }
+
+    check(mismatches == 0 && compared >= SceneCsVertexMinCompared,
+          "scene CS translucent plate direct light is scaled by the vertex cloud shadow "
+          "interpolated across the plate triangles");
+    check(interpolated >= SceneCsVertexMinInterpolated,
+          "scene CS translucent vertex cloud shadow differs from the per pixel shadow "
+          "(interpolated, not sampled per pixel)");
+    check(shadowed >= SceneCsVertexMinShadowed,
+          "scene CS translucent plate has pixels clearly in the cloud shadow");
+    // (6) 물: 켬 run은 끔 run보다 어둡거나 같다(그림자 속 픽셀은 분명히 어둡다).
+    rocks::uint32 waterPixels = 0;
+    rocks::uint32 darker = 0;
+    rocks::uint32 brighter = 0;
+    double waterLowest = 1.0;
+    for (rocks::int32 y = SceneCsSurfaceGridStart; y < water->size.y; y += SceneCsSurfaceGridStep) {
+        for (rocks::int32 x = SceneCsSurfaceGridStart; x < water->size.x;
+             x += SceneCsSurfaceGridStep) {
+            const double off = SceneCsGreen(*waterOff, x, y);
+            if (!(off > SceneCsSurfaceMinDirect)) {
+                continue;
+            }
+
+            const double on = SceneCsGreen(*water, x, y);
+            ++waterPixels;
+            waterLowest = rocks::math::Min(waterLowest, on / off);
+            darker += on < off * SceneCsVertexWaterDarker ? 1u : 0u;
+            brighter += on > off + SceneCsSurfaceAbsolute ? 1u : 0u;
+        }
+    }
+
+    check(darker >= SceneCsVertexWaterMinDarker && brighter == 0,
+          "scene CS water plate darkens under the vertex cloud shadow and never brightens");
+    printf("    scene CS vertex: translucent compared %u pixels, mismatches %u, shadowed %u, "
+           "darkest ratio %.4f, interpolated %u (widest gap %.4f), off same bytes %s; water %u "
+           "pixels, darker %u, brighter %u, darkest ratio %.4f, off same bytes %s\n",
+           compared, mismatches, shadowed, lowest, interpolated, widestGap,
+           translucentSame ? "yes" : "no", waterPixels, darker, brighter, waterLowest,
+           waterSame ? "yes" : "no");
 }
 
 } // namespace sandbox

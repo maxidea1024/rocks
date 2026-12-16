@@ -1,7 +1,11 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <Platform/Memory.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <ToolElements/PropertyGrid/PropertyGridColumns.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
@@ -33,6 +37,9 @@ constexpr StringView SpeedRow = "InspectorProbeComponent/Behavior/speed";
 constexpr StringView VerboseRow = "InspectorProbeComponent/Behavior/verbose";
 constexpr StringView ModeRow = "InspectorProbeComponent/Behavior/mode";
 constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
+// 값 열 비율 시험 값이다(World Settings 패널 — Docs/Design/RocksStrata 41.3절 2).
+constexpr float EvenValueRatio = 0.5f;
+constexpr uint32 RatioQuietNaNBits = 0x7fc00000u;
 
 FieldValue Int32Value(Allocator& allocator, int32 number) noexcept {
     FieldValue value(allocator);
@@ -250,6 +257,42 @@ TEST(InspectorView_RevisionDropsDeletedTargets) {
     REQUIRE(read.IsOk());
     CHECK(read.Value() == editor::InspectorValueState::Single);
     CHECK(value.signedInteger == 5);
+}
+
+// 값 열 비율(41.3절 2): 기본은 격자 기본 비율, 준 값은 격자에 들어가고, 0 이하·1 이상·NaN은
+// InvalidArgument다(보기는 그대로 만들 수 있다).
+TEST(InspectorView_ValueColumnRatio) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    Editors editors(fixture);
+    REQUIRE(editors.ready);
+    const auto make = [&]() noexcept {
+        return SharedPtr<InspectorView>::TryMake(fixture.allocator, fixture.allocator,
+                                                 editors.shaper, ui::Platform{});
+    };
+    auto plain = make();
+    REQUIRE(plain.IsOk());
+    REQUIRE(plain.Value()->Initialize({.editors = &editors.registry}).IsOk());
+    REQUIRE(plain.Value()->Grid() != nullptr);
+    CHECK(plain.Value()->Grid()->Columns().ValueRatio() == ui::PropertyGridValueColumnRatio);
+
+    auto even = make();
+    REQUIRE(even.IsOk());
+    REQUIRE(even.Value()
+                ->Initialize({.editors = &editors.registry, .valueColumnRatio = EvenValueRatio})
+                .IsOk());
+    REQUIRE(even.Value()->Grid() != nullptr);
+    CHECK(even.Value()->Grid()->Columns().ValueRatio() == EvenValueRatio);
+
+    const float invalid[] = {0.0f, -0.25f, 1.0f, 1.5f, platform::BitCast<float>(RatioQuietNaNBits)};
+    for (const float ratio : invalid) {
+        auto view = make();
+        REQUIRE(view.IsOk());
+        CHECK(view.Value()
+                  ->Initialize({.editors = &editors.registry, .valueColumnRatio = ratio})
+                  .Error() == ErrorCode::InvalidArgument);
+        CHECK(view.Value()->Grid() == nullptr);
+    }
 }
 
 } // namespace inspector_view_tests_file

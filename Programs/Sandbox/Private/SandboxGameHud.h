@@ -32,7 +32,8 @@ inline constexpr StringView SandboxGameHudPath = "/Game/Ui/W_SandboxHud";
 
 // Sandbox 엔진 창의 게임 HUD다(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"). 쿠킹된 WidgetAsset을
 // 읽어 UserWidget으로 만들고 첫 LocalPlayer 화면 layer에 붙인 뒤, 창 화면(ScreenHost)이 상태 패널
-// 아래에 그리게 한다. 입력은 받지 않는다(UG2).
+// 아래에 그리게 한다. 띄우면 첫 플레이어 입력 모드를 InputModeGameAndUi{}로 건다(첫 클릭이 커서를
+// 가두지 않게 — 51.6절 "UG2b 세부"). 입력은 호스트가 Viewport()로 GameInputFilter에 넘긴다.
 //
 // 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
 //   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
@@ -66,12 +67,26 @@ public:
     // 것도 하지 않는다.
     void Hide() noexcept;
 
+    // 띄운 동안의 게임 viewport UI다(입력 거르기 — GameInputFilter). 띄우지 않았으면 null이다.
+    GameViewportUi* Viewport() noexcept;
+
+    // 첫 플레이어 입력 모드를 UiOnly(참)나 GameOnly(거짓)로 건다(시험 인자
+    // `--hud-ui-only-until-frame`). 오류: 띄우지 않았음 NotReady, 플레이어가 없음 NotFound,
+    // SetInputMode의 오류.
+    Result<void> SetUiOnlyInput(bool uiOnly) noexcept;
+
 private:
+    // 첫 플레이어 PlayerScreenUi에 fn을 부른다(GameInstance 빌림 안).
+    template <class Fn>
+    Result<void> WithPlayerScreens(Fn&& fn) noexcept;
+
     Allocator& allocator_;
     SandboxViewportHost host_;
     GameViewportUi viewport_;
     screen::ScreenHost* screen_ = nullptr;
     GameViewportUiSubsystem* subsystem_ = nullptr;
+    GameInstanceClient* client_ = nullptr;
+    ObjectHandle player_{};
     RootRef<ui::UserWidget> hud_;
 };
 

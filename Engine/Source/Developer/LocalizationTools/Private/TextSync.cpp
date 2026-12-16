@@ -6,6 +6,7 @@
 #include <Core/FileRead.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/Json.h>
+#include <Core/Text/NameComponent.h>
 #include <Core/Text/StringBuilder.h>
 #include <Core/Time/DateTime.h>
 #include <Localization/CultureTag.h>
@@ -33,6 +34,8 @@ constexpr StringView SyncNoteField = "note";
 constexpr StringView SyncArgsField = "args";
 constexpr StringView SyncMaxCharsField = "maxChars";
 constexpr StringView SyncContextField = "context";
+constexpr StringView SyncAssetField = "asset";
+constexpr StringView SyncFieldField = "field";
 constexpr StringView SyncTextField = TextFileTextField;
 constexpr StringView SyncTranslatedFromField = TextFileTranslatedFromField;
 constexpr StringView SyncStateField = TextFileStateField;
@@ -189,6 +192,9 @@ struct SyncKey {
     uint32 maxChars = 0;
     // 메타데이터 문구의 사람이 읽는 경로다(코드 문구는 비어 있다).
     StringView context;
+    // 에셋 문구의 에셋과 자리다(다른 범위는 비어 있다).
+    StringView asset;
+    StringView field;
     StringView domain;
 };
 
@@ -243,17 +249,17 @@ struct SyncPlannedFile {
     Array<uint8> bytes;
 };
 
-// 범위 하나(코드 문구 또는 `Meta` 하위 폴더의 메타데이터 문구 — 7.3절 "LZ5a2a 구현 규칙")의
-// 동기화다. Plan이 모든 루트를 계획하고, 호출자가 모든 범위에 오류가 없을 때 모든 범위의
-// ApplyWrites 뒤 ApplyRemovals를 부른다.
+// 범위 하나(코드 문구, `Meta` 하위 폴더의 메타데이터 문구 — 7.3절 "LZ5a2a 구현 규칙", `Assets`
+// 하위 폴더의 에셋 문구 — "LZ5c3a 구현 규칙")의 동기화다. Plan이 모든 루트를 계획하고, 호출자가
+// 모든 범위에 오류가 없을 때 모든 범위의 ApplyWrites 뒤 ApplyRemovals를 부른다.
 class SyncRun {
 public:
     SyncRun(platform::FileSystem& files, Span<const TextSyncRoot> roots, StringView date,
-            TextSyncMode mode, bool metadata, TextSyncResult& out) noexcept
+            TextSyncMode mode, TextSyncScope scope, TextSyncResult& out) noexcept
         : allocator_(TextAllocator()), files_(files), roots_(roots), date_(date), mode_(mode),
-          metadata_(metadata), out_(out), keys_(allocator_), keyRoots_(allocator_),
+          scope_(scope), out_(out), keys_(allocator_), keyRoots_(allocator_),
           documents_(allocator_), paths_(allocator_), planned_(allocator_), removals_(allocator_),
-          bytes_(allocator_) {
+          bytes_(allocator_), assetKeys_(allocator_), metadataKeys_(allocator_) {
     }
 
     Result<void> Plan() noexcept {
@@ -373,7 +379,16 @@ private:
 
     // 이 범위의 domain 목록이다.
     const Array<TextSyncDomain>& DomainsOf(usize root) const noexcept {
-        return metadata_ ? roots_[root].metadataDomains : roots_[root].domains;
+        if (scope_ == TextSyncScope::Metadata) {
+            return roots_[root].metadataDomains;
+        }
+
+        return scope_ == TextSyncScope::Assets ? roots_[root].assetDomains : roots_[root].domains;
+    }
+
+    // 키가 TextId 표준형인 범위(메타데이터·에셋)인지다.
+    bool IdKeyed() const noexcept {
+        return scope_ != TextSyncScope::Code;
     }
 
     const TextSyncText& TextOf(const SyncUse& use) const noexcept {
@@ -384,9 +399,10 @@ private:
         return DomainsOf(use.root)[use.domain].name.View();
     }
 
-    // `<folder>/<culture>`(메타데이터 범위면 `<folder>/<culture>/Meta`)다.
+    // `<folder>/<culture>`(메타데이터 범위면 `<folder>/<culture>/Meta`, 에셋 범위면
+    // `<folder>/<culture>/Assets`)다.
     Result<void> ScopeDirectory(StringView folder, StringView culture, String& out) const noexcept {
-        if (auto joined = JoinPath(folder, culture, out); !joined || !metadata_) {
+        if (auto joined = JoinPath(folder, culture, out); !joined || !IdKeyed()) {
             return joined;
         }
 
@@ -395,7 +411,10 @@ private:
             return moved;
         }
 
-        return JoinPath(base.View(), TextCatalogMetadataFolder, out);
+        return JoinPath(base.View(),
+                        scope_ == TextSyncScope::Metadata ? TextCatalogMetadataFolder
+                                                          : TextCatalogAssetsFolder,
+                        out);
     }
 
     // 같은 키 쓰임 무리 [begin, end)의 모든 자리에 Error 진단을 낸다.
@@ -477,8 +496,116 @@ private:
         return keyRoots_.TryPushBack(uses[begin].root);
     }
 
+    // 에셋 문구 무리 [begin, end)를 검사해 받으면 keys_에 넣는다(7.3절 "LZ5c3a 구현 규칙" — 표준형
+    // TextId 키, 한 에셋, 한 폴더·루트, 같은 원문, 비지 않고 MaxTextSourceBytes 이하인 원문, 서식
+    // 문법, 메타데이터 문구와 다른 id — 둘째 검사 뒤). 처음 걸린 검사 하나만 낸다. 같은 에셋 같은
+    // 원문의 여러 자리는 byte 순 첫 field 하나다.
+    Result<void> MergeAssets(const Array<SyncUse>& uses, usize begin, usize end) noexcept {
+        const TextSyncText& first = TextOf(uses[begin]);
+        if (!TryParseMetadataTextKey(first.key.View())) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text id '{}' is not a non-zero text id in the standard "
+                                "form (36 lowercase characters with hyphens)",
+                                first.key.View());
+        }
+
+        bool otherAsset = false;
+        bool otherSource = false;
+        usize fieldUse = begin;
+        for (usize index = begin + 1; index < end; ++index) {
+            const TextSyncText& other = TextOf(uses[index]);
+            otherAsset = otherAsset || other.asset.View() != first.asset.View();
+            otherSource = otherSource || other.source.View() != first.source.View();
+            if (StringView::CompareBytes(other.field.View(), TextOf(uses[fieldUse]).field.View()) <
+                0) {
+                fieldUse = index;
+            }
+        }
+
+        if (otherAsset) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text id '{}' is used by more than one asset ({} uses — all "
+                                "of them are listed); run text-fix-ids to give the copies new ids",
+                                first.key.View(), end - begin);
+        }
+
+        // 실행 중 catalog는 메타데이터·에셋 문구를 한 표에 넣는다(7.2절 "LZ5c3b1 구현 규칙").
+        if (IsMetadataKey(first.key.View())) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text id '{}' of {} is also a metadata text id; run "
+                                "text-fix-ids to give the asset text a new id",
+                                first.key.View(), first.asset.View());
+        }
+
+        // 한 에셋은 한 폴더·루트에 있다(모으는 쪽의 잘못을 조용히 하나로 고르지 않는다).
+        bool otherPlace = false;
+        for (usize index = begin + 1; index < end; ++index) {
+            otherPlace = otherPlace || uses[index].root != uses[begin].root ||
+                         DomainOf(uses[index]) != DomainOf(uses[begin]);
+        }
+
+        if (otherPlace) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text '{}' of {} is collected in more than one content "
+                                "folder or root ({} uses — all of them are listed)",
+                                first.key.View(), first.asset.View(), end - begin);
+        }
+
+        if (otherSource) {
+            return DiagnoseUses(uses, begin, end,
+                                "asset text '{}' has different source texts in {} ({} uses — all "
+                                "of them are listed); edit one of them to give it a new id",
+                                first.key.View(), first.asset.View(), end - begin);
+        }
+
+        const TextSyncText& site = TextOf(uses[fieldUse]);
+        if (first.source.View().IsEmpty()) {
+            return DiagnoseUses(uses, begin, end,
+                                "the source text of asset text '{}' ({} {}) is empty",
+                                first.key.View(), first.asset.View(), site.field.View());
+        }
+
+        if (first.source.View().ByteCount() > MaxTextSourceBytes) {
+            return DiagnoseUses(
+                uses, begin, end,
+                "the source text of asset text '{}' ({} {}) is longer than {} bytes",
+                first.key.View(), first.asset.View(), site.field.View(), MaxTextSourceBytes);
+        }
+
+        auto read = outline_.Read(first.source.View());
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        if (read.Value().Failed()) {
+            return DiagnoseUses(uses, begin, end,
+                                "the source text of asset text '{}' ({} {}) has a format error: {} "
+                                "at byte {}",
+                                first.key.View(), first.asset.View(), site.field.View(),
+                                TextPatternErrorName(read.Value().error), read.Value().offset);
+        }
+
+        SyncKey key;
+        key.key = first.key.View();
+        key.source = first.source.View();
+        key.asset = first.asset.View();
+        key.field = site.field.View();
+        key.domain = DomainOf(uses[begin]);
+        if (auto pushed = keys_.TryPushBack(key); !pushed) {
+            return pushed;
+        }
+
+        return keyRoots_.TryPushBack(uses[begin].root);
+    }
+
     // 모든 루트의 문구를 키로 모아 소유 루트·domain을 정한다(7.3절 "합치기").
     Result<void> Merge() noexcept {
+        if (scope_ == TextSyncScope::Assets) {
+            if (auto collected = CollectMetadataKeys(); !collected) {
+                return collected;
+            }
+        }
+
         Array<SyncUse> uses(allocator_);
         for (usize root = 0; root < roots_.Size(); ++root) {
             for (usize domain = 0; domain < DomainsOf(root).Size(); ++domain) {
@@ -523,8 +650,10 @@ private:
                 ++end;
             }
 
-            if (metadata_) {
-                if (auto merged = MergeMetadata(uses, begin, end); !merged) {
+            if (IdKeyed()) {
+                auto merged = scope_ == TextSyncScope::Metadata ? MergeMetadata(uses, begin, end)
+                                                                : MergeAssets(uses, begin, end);
+                if (!merged) {
                     return merged;
                 }
 
@@ -605,9 +734,106 @@ private:
         return Result<void>::Success();
     }
 
+    // 모든 루트의 메타데이터 문구 키를 metadataKeys_에 byte 순으로 모은다(메타데이터가 Keep이면
+    // 입력에 없어 비어 있다 — 7.2절 "LZ5c3b1 구현 규칙").
+    Result<void> CollectMetadataKeys() noexcept {
+        metadataKeys_.Clear();
+        for (const TextSyncRoot& root : roots_) {
+            for (const TextSyncDomain& domain : root.metadataDomains) {
+                for (const TextSyncText& entry : domain.texts) {
+                    if (auto pushed = metadataKeys_.TryPushBack(entry.key.View()); !pushed) {
+                        return pushed;
+                    }
+                }
+            }
+        }
+
+        algo::Sort(metadataKeys_.View(), [](StringView left, StringView right) noexcept {
+            return StringView::CompareBytes(left, right) < 0;
+        });
+        return Result<void>::Success();
+    }
+
+    // key가 모은 메타데이터 문구 키에 있는지다.
+    bool IsMetadataKey(StringView key) const noexcept {
+        return algo::BinarySearch(metadataKeys_.View(), key,
+                                  [](StringView left, StringView right) noexcept {
+                                      return StringView::CompareBytes(left, right) < 0;
+                                  }) != algo::NotFound;
+    }
+
+    // 에셋 domain 이름 검사(7.3절 "LZ5c3a 구현 규칙"): TextSyncAssetsRootDomain이거나 논리 경로
+    // 구성 요소이고, 예약 이름이 아니고, 같은 루트의 앞 domain과 같거나 대소문자만 다르지 않아야
+    // 한다(비교 키는 TryMakeNameComponentKey — 논리 경로 비교와 같다). 키는 domain마다 한 번
+    // assetKeys_(이 루트의 domain 순)에 만든다. 앞 두 검사를 어긴 이름의 키는 비어 있어 견주지
+    // 않는다(그 이름의 Error가 이미 나갔다).
+    Result<void> CheckAssetDomainName(usize root, usize domain) noexcept {
+        if (domain == 0) {
+            assetKeys_.Clear();
+        }
+
+        if (auto pushed = assetKeys_.TryPushBack(String(allocator_)); !pushed) {
+            return pushed;
+        }
+
+        const StringView folder = roots_[root].localizationFolder.View();
+        const StringView name = DomainsOf(root)[domain].name.View();
+        if (name != TextSyncAssetsRootDomain) {
+            if (auto valid = ValidateNameComponent(name, allocator_); !valid) {
+                if (valid.Error() != ErrorCode::InvalidArgument) {
+                    return valid;
+                }
+
+                return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                                "the content folder name '{}' cannot be an asset translation file "
+                                "name (it must be a logical path component or {})",
+                                name, TextSyncAssetsRootDomain);
+            }
+        }
+
+        if (SyncIsReservedStem(name)) {
+            return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                            "the content folder name '{}' is reserved for a tool file of the "
+                            "translation folders; rename the folder",
+                            name);
+        }
+
+        // _Root는 이름 구성 요소가 아니지만 TryMakeCaselessKey 규칙으로 키를 만든다(`_root`는
+        // 위에서 거부되므로 _Root와 같은 키는 _Root뿐이다).
+        StringBuilder<SyncPathBytes> key(allocator_);
+        if (auto made = TryMakeNameComponentKey(name, key); !made) {
+            return made;
+        }
+
+        if (auto assigned = assetKeys_[domain].TryAssign(key.View()); !assigned) {
+            return assigned;
+        }
+
+        for (usize other = 0; other < domain; ++other) {
+            const StringView earlier = DomainsOf(root)[other].name.View();
+            if (assetKeys_[other].View() != key.View()) {
+                continue;
+            }
+
+            return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
+                            earlier == name
+                                ? StringView("the content folder name '{}' is listed twice ('{}')")
+                                : StringView("the content folder names '{}' and '{}' differ only "
+                                             "in letter case; their files would be the same file "
+                                             "on some file systems"),
+                            earlier, name);
+        }
+
+        return Result<void>::Success();
+    }
+
     // domain 이름 검사(7.3절 "합치기"): 파일 이름으로 쓸 수 있고, 예약 이름이 아니고, 같은 루트의
     // 앞 domain과 같거나 대소문자만 다르지 않아야 한다.
     Result<void> CheckDomainName(usize root, usize domain) noexcept {
+        if (scope_ == TextSyncScope::Assets) {
+            return CheckAssetDomainName(root, domain);
+        }
+
         const StringView folder = roots_[root].localizationFolder.View();
         const StringView name = DomainsOf(root)[domain].name.View();
         // 파일 이름으로 쓸 수 있는지다(경로 구분자·`..`·숨김 파일을 막는다 — 쿠킹 범위와 같은
@@ -1089,12 +1315,14 @@ private:
 
                 // 손으로 넣은 표준형이 아닌 메타데이터 키는 어떤 문구와도 맞지 않아 없어진 키로
                 // 다뤄진다(Retired나 버림). 실행 중 읽기도 거부하므로 원인을 알린다.
-                if (metadata_ && !isRetired && !TryParseMetadataTextKey(items.KeyAt(index))) {
-                    if (auto reported = Diagnose(
-                            TextSyncSeverity::Warning, path.View(), value.Position(),
-                            "metadata text key '{}' is not a text id in the standard form; "
-                            "text-sync treats it as a removed text",
-                            items.KeyAt(index));
+                if (IdKeyed() && !isRetired && !TryParseMetadataTextKey(items.KeyAt(index))) {
+                    if (auto reported =
+                            Diagnose(TextSyncSeverity::Warning, path.View(), value.Position(),
+                                     "{} text key '{}' is not a text id in the standard form; "
+                                     "text-sync treats it as a removed text",
+                                     scope_ == TextSyncScope::Metadata ? StringView("metadata")
+                                                                       : StringView("asset"),
+                                     items.KeyAt(index));
                         !reported) {
                         return reported;
                     }
@@ -1196,10 +1424,74 @@ private:
         return removals_.TryPushBack(Move(copy));
     }
 
+    // 원문 서식에서 파생한 `args`(이름·형식이 정해진 인자만, 이름 byte 순)를 적는다. 없으면 적지
+    // 않는다. Merge가 서식 오류인 원문을 받지 않았다(받았으면 InvalidArgument).
+    Result<void> WriteArguments(JsonWriter& writer, StringView source,
+                                Array<usize>& arguments) noexcept {
+        auto read = outline_.Read(source);
+        if (!read) {
+            return Result<void>::Failure(read.Error());
+        }
+
+        // Merge가 서식 오류인 키를 받지 않았다.
+        if (read.Value().Failed()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        arguments.Clear();
+        const Span<const TextPatternOutline::Argument> declared = outline_.Arguments();
+        for (usize argument = 0; argument < declared.Size(); ++argument) {
+            if (declared[argument].use != TextArgumentUse::Any) {
+                if (auto pushed = arguments.TryPushBack(argument); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        algo::Sort(arguments.View(), [&declared](usize left, usize right) noexcept {
+            return StringView::CompareBytes(declared[left].name, declared[right].name) < 0;
+        });
+        if (!arguments.IsEmpty()) {
+            if (auto written = writer.Key(SyncArgsField); !written) {
+                return written;
+            }
+
+            if (auto written = writer.BeginObject(); !written) {
+                return written;
+            }
+
+            for (const usize argument : arguments) {
+                if (auto written = writer.Key(declared[argument].name); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(declared[argument].use == TextArgumentUse::Number
+                                                     ? SyncArgNumber
+                                                     : SyncArgText);
+                    !written) {
+                    return written;
+                }
+            }
+
+            if (auto written = writer.EndObject(); !written) {
+                return written;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
     // 원문 언어 파일 하나의 내용이다(7.3절 "원문 언어 파일").
     Result<void> BuildSourceFile(StringView domain, const Array<usize>& rootKeys,
                                  StringBuilderBase& text) noexcept {
-        text.Append(metadata_ ? TextSyncMetadataGeneratedComment : TextSyncGeneratedComment);
+        if (scope_ == TextSyncScope::Metadata) {
+            text.Append(TextSyncMetadataGeneratedComment);
+        } else if (scope_ == TextSyncScope::Assets) {
+            text.Append(TextSyncAssetsGeneratedComment);
+        } else {
+            text.Append(TextSyncGeneratedComment);
+        }
+
         text.Append("\n");
         JsonWriterOptions options;
         options.mode = JsonNumberMode::Preserve;
@@ -1233,7 +1525,36 @@ private:
             }
 
             // 메타데이터 문구는 문맥만 적는다(메모·글자 수 한도가 없고 패턴이 아니라 args가 없다).
-            if (metadata_) {
+            // 에셋 문구는 args(패턴이다)와 에셋·자리를 적는다(메모·글자 수 한도가 없다).
+            if (scope_ == TextSyncScope::Assets) {
+                if (auto written = WriteArguments(writer, key.source, arguments); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.Key(SyncAssetField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(key.asset); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.Key(SyncFieldField); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.String(key.field); !written) {
+                    return written;
+                }
+
+                if (auto written = writer.EndObject(); !written) {
+                    return written;
+                }
+
+                continue;
+            }
+
+            if (scope_ == TextSyncScope::Metadata) {
                 if (auto written = writer.Key(SyncContextField); !written) {
                     return written;
                 }
@@ -1259,54 +1580,8 @@ private:
                 }
             }
 
-            auto read = outline_.Read(key.source);
-            if (!read) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            // Merge가 서식 오류인 키를 받지 않았다.
-            if (read.Value().Failed()) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            arguments.Clear();
-            const Span<const TextPatternOutline::Argument> declared = outline_.Arguments();
-            for (usize argument = 0; argument < declared.Size(); ++argument) {
-                if (declared[argument].use != TextArgumentUse::Any) {
-                    if (auto pushed = arguments.TryPushBack(argument); !pushed) {
-                        return pushed;
-                    }
-                }
-            }
-
-            algo::Sort(arguments.View(), [&declared](usize left, usize right) noexcept {
-                return StringView::CompareBytes(declared[left].name, declared[right].name) < 0;
-            });
-            if (!arguments.IsEmpty()) {
-                if (auto written = writer.Key(SyncArgsField); !written) {
-                    return written;
-                }
-
-                if (auto written = writer.BeginObject(); !written) {
-                    return written;
-                }
-
-                for (const usize argument : arguments) {
-                    if (auto written = writer.Key(declared[argument].name); !written) {
-                        return written;
-                    }
-
-                    if (auto written = writer.String(
-                            declared[argument].use == TextArgumentUse::Number ? SyncArgNumber
-                                                                              : SyncArgText);
-                        !written) {
-                        return written;
-                    }
-                }
-
-                if (auto written = writer.EndObject(); !written) {
-                    return written;
-                }
+            if (auto written = WriteArguments(writer, key.source, arguments); !written) {
+                return written;
             }
 
             if (key.maxChars != 0) {
@@ -1644,21 +1919,56 @@ private:
     }
 
     // 남지 않는 domain의 파일 하나를 지우기로 계획한다. 남는 domain과 대소문자만 다르면 지우지 않고
-    // 오류다(대소문자를 가리지 않는 파일 시스템에서는 새로 쓴 파일을 지우게 된다).
+    // 오류다(대소문자를 가리지 않는 파일 시스템에서는 새로 쓴 파일을 지우게 된다). 에셋 범위는
+    // 이름 구성 요소 키(TryMakeNameComponentKey — 대소문자·NFC/NFD만 다름)로 견준다(7.3절 "LZ5c3a
+    // 구현 규칙" — 남은 파일 비교).
     Result<void> PlanStaleFile(StringView path, const Array<StringView>& domains) noexcept {
         const StringView stem = SyncFileStem(path);
+        StringBuilder<SyncPathBytes> stemKey(allocator_);
+        StringBuilder<SyncPathBytes> domainKey(allocator_);
+        bool keyed = false;
+        if (scope_ == TextSyncScope::Assets) {
+            auto made = TryMakeNameComponentKey(stem, stemKey);
+            // 잘못된 UTF-8 이름은 키가 없다(ASCII 대소문자로만 견준다).
+            if (!made && made.Error() != ErrorCode::InvalidArgument) {
+                return made;
+            }
+
+            keyed = static_cast<bool>(made);
+        }
+
         for (const StringView domain : domains) {
             if (domain == stem) {
                 return Result<void>::Success();
             }
 
-            if (EqualsIgnoringAsciiCase(domain, stem)) {
+            bool same = EqualsIgnoringAsciiCase(domain, stem);
+            if (!same && keyed) {
+                domainKey.Clear();
+                if (auto made = TryMakeNameComponentKey(domain, domainKey); !made) {
+                    return made;
+                }
+
+                same = domainKey.View() == stemKey.View();
+            }
+
+            if (!same) {
+                continue;
+            }
+
+            if (scope_ == TextSyncScope::Assets) {
                 return Diagnose(TextSyncSeverity::Error, path, SyncWholeFile,
-                                "the file name differs from module '{}' only in letter case; "
-                                "rename the file to '{}{}' in every translation folder and run "
-                                "text-sync again",
+                                "the file name differs from content folder '{}' only in letter "
+                                "case or normalization; rename the file to '{}{}' in every "
+                                "translation folder and run text-sync again",
                                 domain, domain, TextCatalogFileExtension);
             }
+
+            return Diagnose(TextSyncSeverity::Error, path, SyncWholeFile,
+                            "the file name differs from module '{}' only in letter case; "
+                            "rename the file to '{}{}' in every translation folder and run "
+                            "text-sync again",
+                            domain, domain, TextCatalogFileExtension);
         }
 
         return PlanRemoval(path);
@@ -1861,7 +2171,7 @@ private:
 
             // 건너뛰는 언어 폴더의 Warning은 코드 문구 범위가 한 번만 낸다.
             auto parsed = CultureTag::Parse(culture.View());
-            if (metadata_ && (!parsed || parsed.Value().View() != culture.View() ||
+            if (IdKeyed() && (!parsed || parsed.Value().View() != culture.View() ||
                               IsPseudoCulture(parsed.Value()))) {
                 continue;
             }
@@ -1905,7 +2215,7 @@ private:
             }
 
             TextSyncCultureSummary summary;
-            summary.metadata = metadata_;
+            summary.scope = scope_;
             if (auto assigned = summary.localizationFolder.TryAssign(folder); !assigned) {
                 return assigned;
             }
@@ -1980,8 +2290,8 @@ private:
     Span<const TextSyncRoot> roots_;
     StringView date_;
     TextSyncMode mode_;
-    // 메타데이터 범위(`Meta` 하위 폴더, metadataDomains)다.
-    bool metadata_;
+    // 범위다(코드 문구 domains, `Meta` 하위 폴더 metadataDomains, `Assets` 하위 폴더 assetDomains).
+    TextSyncScope scope_;
     TextSyncResult& out_;
     // 합친 키(키 순)와 그 소유 루트다.
     Array<SyncKey> keys_;
@@ -1994,13 +2304,19 @@ private:
     Array<uint8> bytes_;
     // 원문 서식 읽기(합치기의 서식 검사와 args 파생)다.
     TextPatternOutline outline_;
+    // 에셋 범위에서 지금 검사하는 루트의 domain 비교 키(domain 순 — CheckAssetDomainName)다.
+    Array<String> assetKeys_;
+    // 에셋 범위에서 모든 루트의 메타데이터 문구 키(byte 순)다. 같은 id가 메타데이터 문구이기도 한
+    // 에셋 문구를 찾는다(MergeAssets).
+    Array<StringView> metadataKeys_;
 };
 
 } // namespace
 
 TextSyncText::TextSyncText() noexcept
     : key(TextAllocator()), source(TextAllocator()), note(TextAllocator()),
-      context(TextAllocator()), file(TextAllocator()) {
+      context(TextAllocator()), asset(TextAllocator()), field(TextAllocator()),
+      file(TextAllocator()) {
 }
 
 TextSyncDomain::TextSyncDomain() noexcept : name(TextAllocator()), texts(TextAllocator()) {
@@ -2008,7 +2324,7 @@ TextSyncDomain::TextSyncDomain() noexcept : name(TextAllocator()), texts(TextAll
 
 TextSyncRoot::TextSyncRoot() noexcept
     : localizationFolder(TextAllocator()), domains(TextAllocator()),
-      metadataDomains(TextAllocator()) {
+      metadataDomains(TextAllocator()), assetDomains(TextAllocator()) {
 }
 
 TextSyncDiagnostic::TextSyncDiagnostic() noexcept
@@ -2028,9 +2344,11 @@ TextSyncResult::TextSyncResult() noexcept
 
 namespace {
 
-// 입력 계약(7.3절 "LZ5a2a 구현 규칙"): Keep이면 메타데이터 문구가 없고, 코드 문구에는 context가,
-// 메타데이터 문구에는 note·maxChars가 없다.
-bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadata) noexcept {
+// 입력 계약(7.3절 "LZ5a2a 구현 규칙"·"LZ5c3a 구현 규칙"): Keep인 범위의 문구가 없고, 코드 문구에는
+// context·asset·field가, 메타데이터 문구에는 note·maxChars·asset·field가, 에셋 문구에는
+// note·maxChars·context가 없고 asset·field가 비지 않는다.
+bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadata,
+                        TextSyncAssets assets) noexcept {
     for (const TextSyncRoot& root : roots) {
         if (root.localizationFolder.View().IsEmpty()) {
             return false;
@@ -2040,9 +2358,14 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
             return false;
         }
 
+        if (assets == TextSyncAssets::Keep && !root.assetDomains.IsEmpty()) {
+            return false;
+        }
+
         for (const TextSyncDomain& domain : root.domains) {
             for (const TextSyncText& text : domain.texts) {
-                if (!text.context.View().IsEmpty()) {
+                if (!text.context.View().IsEmpty() || !text.asset.View().IsEmpty() ||
+                    !text.field.View().IsEmpty()) {
                     return false;
                 }
             }
@@ -2050,7 +2373,18 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
 
         for (const TextSyncDomain& domain : root.metadataDomains) {
             for (const TextSyncText& text : domain.texts) {
-                if (!text.note.View().IsEmpty() || text.maxChars != 0) {
+                if (!text.note.View().IsEmpty() || text.maxChars != 0 ||
+                    !text.asset.View().IsEmpty() || !text.field.View().IsEmpty()) {
+                    return false;
+                }
+            }
+        }
+
+        for (const TextSyncDomain& domain : root.assetDomains) {
+            for (const TextSyncText& text : domain.texts) {
+                if (!text.note.View().IsEmpty() || text.maxChars != 0 ||
+                    !text.context.View().IsEmpty() || text.asset.View().IsEmpty() ||
+                    text.field.View().IsEmpty()) {
                     return false;
                 }
             }
@@ -2064,25 +2398,28 @@ bool SyncInputsAreValid(Span<const TextSyncRoot> roots, TextSyncMetadata metadat
 
 Result<void> SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot> roots,
                            StringView date, TextSyncResult& out, TextSyncMode mode,
-                           TextSyncMetadata metadata) noexcept {
+                           TextSyncMetadata metadata, TextSyncAssets assets) noexcept {
     out.diagnostics.Clear();
     out.errorCount = 0;
     out.changes.Clear();
     out.cultures.Clear();
-    if (!IsValidTextSyncDate(date) || !SyncInputsAreValid(roots, metadata)) {
+    if (!IsValidTextSyncDate(date) || !SyncInputsAreValid(roots, metadata, assets)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    SyncRun code(files, roots, date, mode, false, out);
-    if (auto planned = code.Plan(); !planned) {
-        return planned;
-    }
+    // 범위마다 따로 계획하고(키 공간·폴더가 다르다), 모든 범위에 오류가 없을 때만 쓴다. 지우기는
+    // 모든 범위의 쓰기를 마친 뒤다.
+    SyncRun code(files, roots, date, mode, TextSyncScope::Code, out);
+    SyncRun meta(files, roots, date, mode, TextSyncScope::Metadata, out);
+    SyncRun asset(files, roots, date, mode, TextSyncScope::Assets, out);
+    SyncRun* runs[] = {&code, metadata == TextSyncMetadata::Sync ? &meta : nullptr,
+                       assets == TextSyncAssets::Sync ? &asset : nullptr};
+    for (SyncRun* run : runs) {
+        if (run == nullptr) {
+            continue;
+        }
 
-    // 메타데이터 범위는 따로 계획하고(키 공간이 다르다), 두 범위에 오류가 없을 때만 쓴다.
-    const bool syncsMetadata = metadata == TextSyncMetadata::Sync;
-    SyncRun meta(files, roots, date, mode, true, out);
-    if (syncsMetadata) {
-        if (auto planned = meta.Plan(); !planned) {
+        if (auto planned = run->Plan(); !planned) {
             return planned;
         }
     }
@@ -2091,21 +2428,27 @@ Result<void> SyncTextFiles(platform::FileSystem& files, Span<const TextSyncRoot>
         return Result<void>::Success();
     }
 
-    if (auto applied = code.ApplyWrites(); !applied) {
-        return applied;
-    }
+    for (SyncRun* run : runs) {
+        if (run == nullptr) {
+            continue;
+        }
 
-    if (syncsMetadata) {
-        if (auto applied = meta.ApplyWrites(); !applied) {
+        if (auto applied = run->ApplyWrites(); !applied) {
             return applied;
         }
     }
 
-    if (auto applied = code.ApplyRemovals(); !applied) {
-        return applied;
+    for (SyncRun* run : runs) {
+        if (run == nullptr) {
+            continue;
+        }
+
+        if (auto applied = run->ApplyRemovals(); !applied) {
+            return applied;
+        }
     }
 
-    return syncsMetadata ? meta.ApplyRemovals() : Result<void>::Success();
+    return Result<void>::Success();
 }
 
 } // namespace rocks

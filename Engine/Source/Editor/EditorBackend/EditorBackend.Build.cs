@@ -24,5 +24,7 @@ public sealed class EditorBackend : EngineModuleRules
     // EngineAssets: a Tryout session warns only when its engine does not read the editor asset source (section 39.3 item 4, ES4b).
     // ReflectionText: SetText walks the values of a package's objects for Text ids already in use (Docs/Design/Localization section
     // 6.4 "LZ5c1 implementation rules").
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText"];
+    // ScriptLevelHooks: a Tryout session binds the Sparks classes of its level through the engine's Sparks program host (Docs/Design/
+    // ScriptRuntime/38-EI6f3b.ko.md section 32.129 b2-D8).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "LevelAssets", "HostConfig", "EngineAssets", "ContentHashing", "ReflectionText", "ScriptLevelHooks"];
 }

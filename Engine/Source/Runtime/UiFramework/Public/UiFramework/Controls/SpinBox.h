@@ -90,6 +90,11 @@ public:
     // 글자를 칠 때마다 숫자면 값을 알린다(UE BroadcastValueChangesPerKey).
     void SetBroadcastValueChangesPerKey(bool enabled) noexcept;
     Result<void> SetMinDesiredWidth(float width) noexcept;
+    // 글자 칸 왼쪽 시작의 최소값이다(칸 왼쪽 끝에서 잰 값 — 기본 0). 글자는 스타일 여백과 이 값 중
+    // 큰 곳에서 시작한다. 칸 위에 겹친 레이블(벡터 입력 칸 축 막대 — Docs/Design/UiToolkit
+    // 52.4절)과 글자 사이를 띄울 때 쓴다. 음수·비유한이면 InvalidArgument다.
+    //   spin->SetLeadingInset(10.0f);
+    Result<void> SetLeadingInset(float inset) noexcept;
     // 칸의 단위다(24.4절 — 표시 "100 cm", 입력 "1m").
     // 설정이 IsNumericUnitOptionsValid가 아니면(고정 표시 단위 비호환, 단위 숨김 규칙 위반)
     // InvalidArgument이고 그대로다.
@@ -159,6 +164,8 @@ private:
     double DefaultStep(float multiplier) const noexcept;
     float Multiplier(bool shift, bool control, bool alt) const noexcept;
     NumericFormatOptions FormatOptions() const noexcept;
+    // 글자 칸 왼쪽 시작이다(스타일 여백과 앞쪽 inset 중 큰 값).
+    float TextLeft() const noexcept;
 
     enum class CommitMethod : uint8 {
         Spin,
@@ -225,6 +232,7 @@ private:
     Optional<double> wheelStep_{};
     bool perKey_ = false;
     float minDesiredWidth_ = 0;
+    float leadingInset_ = 0;
     NumericUnitOptions units_{};
     bool clearFocusOnCommit_ = false;
     TextOverride displayText_;

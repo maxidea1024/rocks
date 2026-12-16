@@ -23,6 +23,9 @@ public:
     Result<void> SetMouseLocked(bool locked) noexcept override;
     Result<void> LockPointer(float x, float y) noexcept override;
     void UnlockPointer() noexcept override;
+    // viewport가 곧 창이라 할 일이 없다(UE도 OS 창을 앞으로 내지 않는다 — UiToolkit 51.6절).
+    Result<void> FocusViewport() noexcept override;
+    Result<void> SetCursorPosition(float x, float y) noexcept override;
 
 private:
     platform::Window& window_;

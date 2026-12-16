@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
+#include <ScriptRuntime/ScriptModuleReferences.h>
 #include "ScriptRegenerationWork.h"
 #include "ScriptClasses.h"
 #include "ScriptModuleOrder.h"
@@ -227,19 +228,6 @@ bool ReloadImportsPath(const sparks::BytecodeModule& module, StringView path) no
             continue;
         }
 
-        const StringView name = module.String(ref.name);
-        if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
-            name.Data()[path.ByteCount()] == ':') {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-// module이 path 모듈의 선언을 쓰는지다(함수·타입·필드·이벤트 — `<경로>:` 접두 참조).
-bool ReloadReferencesPath(const sparks::BytecodeModule& module, StringView path) noexcept {
-    for (const sparks::BytecodeRef& ref : module.refs) {
         const StringView name = module.String(ref.name);
         if (name.ByteCount() > path.ByteCount() && name.StartsWith(path) &&
             name.Data()[path.ByteCount()] == ':') {
@@ -545,7 +533,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
     for (usize asked = 0; asked < modules.Size(); ++asked) {
         for (usize at = 0; requested[asked] == 0 && at < count; ++at) {
             const StringView path = ReloadModulePath(modules_[at]->Module());
-            if (r2[at] != 0 && ReloadReferencesPath(*modules[asked], path)) {
+            if (r2[at] != 0 && ScriptModuleReferencesPath(*modules[asked], path)) {
                 reason.AppendFormat("module '{}' is added in the same reload that changes the "
                                     "registration of module '{}' it uses; add it in a later reload",
                                     ReloadModulePath(*modules[asked]), path);

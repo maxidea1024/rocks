@@ -137,11 +137,17 @@ void ScriptGameSubsystem::Deinitialize(Engine&) noexcept {
 }
 
 Span<const SubsystemKey> ScriptGameSubsystem::OuterObjectKeys() const noexcept {
-    static const SubsystemKey keys[] = {SubsystemKeyOf<ScriptSession>()};
+    static const SubsystemKey keys[] = {SubsystemKeyOf<ScriptSession>(),
+                                        SubsystemKeyOf<ScriptProgramHost>()};
     return keys;
 }
 
 void* ScriptGameSubsystem::FindOuterObject(SubsystemKey key) noexcept {
+    // host 키는 임시 Registry binder가 찾는다(32.129절 b2-D2 — Tryout 합류).
+    if (key == SubsystemKeyOf<ScriptProgramHost>()) {
+        return &host_;
+    }
+
     return key == SubsystemKeyOf<ScriptSession>() ? &host_.Session() : nullptr;
 }
 

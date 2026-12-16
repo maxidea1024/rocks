@@ -1,5 +1,6 @@
 #include "AssetTestSupport.h"
 
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <AssetTestFixtures/TestAssets.h>
@@ -183,10 +184,26 @@ TEST(AssetPackage_DuplicateWrite) {
                   asset_fixture::DuplicableClassLineId, asset_fixture::DuplicableClassRevision));
     CHECK(HasForm(loaded->classLines[1], TextPersistentForm::Localized, "Title", newTitle,
                   TitleRevision));
+    // 새 id는 사본 id에서 파생한 결정적 값이다(LevelPackage 4.2절 LZ5c2a2 — 값 그래프 본문의
+    // 복제 hook과 묶음 기록 hook이 같은 값을 쓴다). 파생 도메인은 바꾸지 않는다(같은 원본·같은 사본
+    // id의 복제 결과가 달라진다).
+    CHECK(DuplicatedTextDomain == StringView("Rocks.Asset.DuplicatedText.v1"));
+    CHECK(newTitle == DeriveDuplicatedTextId(FixedId(CopyId), TitleId));
+    CHECK(newLine == DeriveDuplicatedTextId(FixedId(CopyId), LineId));
+    CHECK(DeriveDuplicatedTextId(FixedId(OtherId), TitleId) != newTitle);
+    // 같은 사본 id로 다시 쓰면 같은 byte다.
+    const Array<uint8> copiedAgain = Write(env.allocator, registry, package.Handle(), duplicate);
+    REQUIRE(copiedAgain.Size() == copied.Size());
+    bool sameBytes = true;
+    for (usize index = 0; index < copied.Size(); ++index) {
+        sameBytes = sameBytes && copied[index] == copiedAgain[index];
+    }
+
+    CHECK(sameBytes);
     // 원본 객체의 문구 id는 바뀌지 않는다.
     CHECK(IdOf(value->title) == TitleId && IdOf(value->lines[0]) == LineId);
 
-    // 할당 실패(재발급 표 포함 — 쓰기의 모든 할당 지점)는 OutOfMemory로 쓰기 실패다.
+    // 할당 실패(쓰기의 모든 할당 지점)는 OutOfMemory로 쓰기 실패다.
     {
         test::NFailAllocator failing(env.allocator);
         uint32 writeFailures = 0;

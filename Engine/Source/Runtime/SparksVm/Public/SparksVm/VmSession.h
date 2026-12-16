@@ -884,9 +884,10 @@ public:
 
     // session 모듈 old를 fresh(같은 모듈 경로의 새 revision — 새 VmLinkedModule이고 session의
     // host로 링크·import 풀기에 성공했다)로 바꾸는 계획을 세운다(클래스·필드·handler·함수 대응 —
-    // SparksReload 5절). session은 바뀌지 않는다. 판정 실패(instance가 있는 클래스의 삭제·기반
-    // 변경 — R3 필요, fresh가 아직 참조되는 이전 revision 객체)와
-    // 잘못된 인자는 reason에 이유(영어 한 문장)를 쓰고 InvalidArgument, 할당 실패는 OutOfMemory다.
+    // SparksReload 5절). session은 바뀌지 않는다. 판정 실패(fresh가 아직 참조되는 이전 revision
+    // 객체)와 잘못된 인자는 reason에 이유(영어 한 문장)를 쓰고 InvalidArgument다. instance가 있는
+    // 클래스의 삭제·기반 변경(R3 필요 — 제자리로 적용할 수 없음)은 reason을 쓰고 Unsupported다
+    // (ScriptRuntime 32.130절 c3-D9). 할당 실패는 OutOfMemory다.
     // 사용 예:
     //   VmReloadPlan plan(allocator);
     //   if (session.PlanReload(old, fresh, VmReloadExecutions::Cancel, plan, reason)) {
@@ -932,9 +933,10 @@ public:
     // 모듈 제거 검사다(session을 바꾸지 않는다). removing은 뺄 session 모듈, bundle은 같은 요청의
     // reload 쌍이다(비어도 된다 — 새 revision이 removing을 부르면 안 된다). 거부(InvalidArgument,
     // reason에 영어 한 문장): session 닫힘·실행 중, removing이 session 모듈이 아니거나 겹침,
-    // removing 클래스의 붙은 instance(기반 사슬 포함), removing 밖 session 모듈(bundle의 옛
-    // revision은 빼고)이나 bundle 새 revision이 removing을 import하거나 그 클래스를 `<경로>:Class`
-    // 기반으로 씀. reason 쓰기의 할당 실패는 그 오류다.
+    // removing 밖 session 모듈(bundle의 옛 revision은 빼고)이나 bundle 새 revision이 removing을
+    // import하거나 그 클래스를 `<경로>:Class` 기반으로 씀. removing 클래스의 붙은 instance(기반
+    // 사슬 포함)는 Unsupported다(다시 만들어야 해 제자리로 적용할 수 없음 — ScriptRuntime 32.130절
+    // c3-D9). reason 쓰기의 할당 실패는 그 오류다.
     //   if (session.CheckModuleRemoval(removing, pairs, reason) &&
     //       session.ReserveModuleRemoval(removing.Size())) {
     //       // ... PlanReload(pairs, executions, plan, reason, removing)·ApplyReload(plan) ...

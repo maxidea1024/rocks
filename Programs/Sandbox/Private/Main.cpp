@@ -39,7 +39,9 @@
 //                                  --request-termination-at-frame N은 시험용으로 N번째 프레임에서
 //                                  같은 종료 요청 표시를 남긴다
 //                                  --inject-key-at-frame N은 시험용으로 N번째 프레임에 입력 큐에
-//                                  W 키 눌림을 넣는다
+//                                  W 키 눌림을, 다음 프레임에 놓음을 넣는다(두 번까지)
+//                                  --hud-ui-only-until-frame N은 시험용으로 HUD 첫 플레이어를
+//                                  UiOnly로 두고 N번째 프레임에 GameOnly로 돌린다(--hud 필요)
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
@@ -128,6 +130,7 @@ int Usage() noexcept {
                     "--engine [--window] [--frames N] "
                     "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
                     "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
+                    "[--hud-ui-only-until-frame N] [--inject-key-at-frame N]... "
                     "[--preview-mesh <asset-id>] "
                     "[--preview-placement x y z pitch yaw roll scale] "
                     "[--capture <png> [--capture-frame N | --capture-after-supply K]] "
@@ -144,6 +147,8 @@ int Usage() noexcept {
 constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 // 에디터 에셋 원천 모드 인자의 앞부분이다(뒤가 프로젝트 디렉터리).
 constexpr StringView EditorSourcePrefix = "--editor-source=";
+// --inject-key-at-frame을 받는 횟수다(EngineHostOptions::injectKeyAtFrames).
+constexpr rocks::usize InjectKeyFrameCount = 2;
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
@@ -224,6 +229,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool shaderReload = false;
     bool rendererPasses = false;
     bool framesGiven = false;
+    rocks::usize injectKeyCount = 0;
     bool audioTone = false;
     bool microphone = false;
     bool secondsGiven = false;
@@ -380,7 +386,12 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
                    ParseFrames(arguments[index + 1], options.requestTerminationAtFrame)) {
             ++index;
         } else if (Is(argument, "--inject-key-at-frame") && hasValue &&
-                   ParseFrames(arguments[index + 1], options.injectKeyAtFrame)) {
+                   injectKeyCount < InjectKeyFrameCount &&
+                   ParseFrames(arguments[index + 1], options.injectKeyAtFrames[injectKeyCount])) {
+            ++injectKeyCount;
+            ++index;
+        } else if (Is(argument, "--hud-ui-only-until-frame") && hasValue &&
+                   ParseFrames(arguments[index + 1], options.hudUiOnlyUntilFrame)) {
             ++index;
         } else if (Is(argument, "--camera-path") && hasValue &&
                    sandbox::screen::ParseScreenCameraPath(arguments[index + 1],
@@ -426,8 +437,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절).
+    // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절). HUD 입력 모드 시험은
+    // --hud가 있어야 한다(51.6절 "UG2b 세부").
     if (options.hud && (!engine || !options.window || !options.render)) {
+        return Usage();
+    }
+
+    if (options.hudUiOnlyUntilFrame != 0 && !options.hud) {
         return Usage();
     }
 

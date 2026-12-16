@@ -52,8 +52,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::captureMode",
+      "id": "3114d599548b4e0dac1279599774f808",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ScreenInputConfig::captureMouse",
       "id": "01b683e756b64a3a8cd877684071382a",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::hideCursorDuringCapture",
+      "id": "67266eb170cc4f289436bce04e329a8d",
       "aliases": [],
       "retired": false
     },
@@ -73,6 +87,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ScreenInputConfig::lockMode",
+      "id": "df030c9c23de421db613b4561d823104",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::ScreenInputConfig::mode",
       "id": "f624fc86f9af4134b3c7e29b18948c18",
       "aliases": [],
@@ -83,7 +104,7 @@
       "name": "rocks::ui::ScreenInputConfig::showCursor",
       "id": "b742e5927db042d9828faf8fbcbada37",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -117,6 +138,20 @@
       "kind": "type",
       "name": "rocks::ui::HardwareVisibilityWidget",
       "id": "209eacc2fb2d436ca15444a527a69df3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::MouseCaptureMode",
+      "id": "6159698106d340f9a601518dd37d69c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::MouseLockMode",
+      "id": "8ccdec76a51c407ea128ac38700f4684",
       "aliases": [],
       "retired": false
     },

@@ -130,16 +130,24 @@ struct WorldBodySoftUse {
     bool required = false;
 };
 
-// 인코딩이 쓰는 Soft 값의 AssetId 바꾸기 표다(복제 — 원본 자신·함께 복사한 원본을 가리키는 값을
-// 사본 id로, Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3). table은 from 오름차순·중복
-// 없음이고(PackageAssetRemap 표 계약) 인코딩이 끝날 때까지 살아 있어야 한다. 비면 바꾸지 않는다.
-// 객체 경로는 그대로다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+// 인코딩이 쓰는 값 바꾸기다(복제 — 객체 값은 그대로 두고 쓰는 byte만 바꾼다).
 //
-// 사용 예(복제 hook — 원소 하나인 표):
+// table: Soft 값의 AssetId 바꾸기 표다(원본 자신·함께 복사한 원본을 가리키는 값을 사본 id로,
+// Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G3). from 오름차순·중복 없음이고
+// (PackageAssetRemap 표 계약) 인코딩이 끝날 때까지 살아 있어야 한다. 비면 바꾸지 않는다. 객체
+// 경로는 그대로다. 쓰임 표(softUses)는 바꾸기 전 값이다.
+//
+// textCopy: null이 아니면 에셋 문구(Localized Text) id를 DeriveDuplicatedTextId(textCopy, 옛
+// id)로 쓴다(복제 사본 id — Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절
+// LZ5c2a2). 클래스 소유 문구(차이 쓰기 기준의 같은 자리 같은 id)는 그대로다(Core 그래프 저장
+// 문맥이 판정한다). null이면 바꾸지 않는다(호출자 hook의 SubstituteTextId가 받는다).
+//
+// 사용 예(복제 hook — 원소 하나인 표와 사본 id):
 //   const PackageAssetRemap self[] = {{original, copy}};
-//   options.rewrite = WorldBodySoftRewrite{self};
-struct WorldBodySoftRewrite {
+//   options.rewrite = WorldBodyRewrite{self, copy};
+struct WorldBodyRewrite {
     Span<const PackageAssetRemap> table{};
+    AssetId textCopy{};
 };
 
 // 인코딩의 노드 집합 정책이다.
@@ -161,10 +169,11 @@ struct WorldBodyEncodeOptions {
     // 저장 불가 객체 정책과 더할 저장 불가 타입 플래그다(graph 기본값에 OR — 쿠킹은 EditorOnly).
     UnsaveablePolicy unsaveable = UnsaveablePolicy::Exclude;
     uint32 unsaveableTypeFlags = 0;
-    WorldBodySoftRewrite rewrite;
+    WorldBodyRewrite rewrite;
     // 호출자 hook이다. 공통 hook(Soft 쓰임 수집·바꾸기)이 먼저 받고 나머지 호출을 이 hook으로
-    // 넘긴다. Soft 바꾸기(SubstituteSoftReference)는 rewrite만 하고 넘기지 않는다. null이면 graph
-    // 기본 동작이다(Fixed의 집합 밖 참조는 Reject).
+    // 넘긴다. Soft 바꾸기(SubstituteSoftReference)는 rewrite만 하고 넘기지 않는다. Text id
+    // 바꾸기(SubstituteTextId)는 rewrite.textCopy가 있으면 그것만 하고 넘기지 않으며, 없으면 이
+    // hook으로 넘긴다. null이면 graph 기본 동작이다(Fixed의 집합 밖 참조는 Reject).
     FieldCodecHooks* hooks = nullptr;
     // 집합 밖 weak 값의 정책이다(graph weakExternals — Import면 hook에 묻지 않고 import로 쓴다,
     // 프리팹 부분 그래프 Docs/Design/Prefab/30-Pf8cPartialGraphs.ko.md 16.38.1절 W2). Include와
@@ -310,6 +319,10 @@ struct WorldBodyLoadOptions {
     // 객체)를 건너뛰고 연다(LP9 — graph skipUnknownNodeTypes). 미등록 타입 표 행은 판정하지 않고
     // Warning을 남긴다(거짓이면 미등록 타입은 NotFound).
     bool skipUnknownTypes = false;
+    // 형이 바뀐 저장 필드 정책이다(graph decode 정책 retypedField — Docs/Design/ScriptRuntime/
+    // 39-EI6f3c.ko.md 32.131절 c2-D4). SkipAndReport면 hooks가 있어야 한다(없으면 InvalidArgument).
+    // 레벨 편집 열기만 SkipAndReport를 주고 hooks로 센다. 쿠킹·게임 본문은 Reject다.
+    RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
     // 로그에 쓰는 본문 종류 이름이다.
     StringView label = "World body";
     // null이 아니면 단계 실패의 에셋 진단 코드를 받는다(CorruptPackage·UnsupportedVersion·
@@ -467,6 +480,9 @@ private:
     StringView label_;
     // graph_보다 먼저 만든다(graph 옵션이 가리킨다).
     SkipHooks skipHooks_;
+    // Reject가 거부한 첫 형이 바뀐 필드다(graph 정책 rejectedRetype — Validate 실패의 원인 로그,
+    // Docs/Design/ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D9).
+    RetypedFieldNote retypedNote_;
     ObjectGraphStage graph_;
     Array<WorldBodyType> types_;
     Array<WorldBodySubobject> subobjects_;

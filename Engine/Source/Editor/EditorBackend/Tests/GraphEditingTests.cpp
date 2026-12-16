@@ -1044,6 +1044,118 @@ TEST(GraphEditing_RandomSequence) {
     CHECK(SameBytes(scene.Bytes(*session), last));
 }
 
+namespace {
+
+// 세션 닫힘 통지를 센다.
+class SessionClosingCounter final : public editor::GraphEditingListener {
+public:
+    void OnSessionClosing(GraphEditSession&) noexcept override {
+        ++count;
+    }
+
+    usize count = 0;
+};
+
+// 세션 닫힘 통지 안에서 다시 CloseSessions를 부른다(통지 중 Busy — MaterialEditor 5.5절).
+class ReentrantSessionCloser final : public editor::GraphEditingListener {
+public:
+    void OnSessionClosing(GraphEditSession&) noexcept override {
+        auto nested = graphs->CloseSessions(*registry);
+        nestedError = nested ? ErrorCode::None : nested.Error();
+        ++calls;
+    }
+
+    GraphEditing* graphs = nullptr;
+    const nodegraph::NodeTypeRegistry* registry = nullptr;
+    ErrorCode nestedError = ErrorCode::None;
+    usize calls = 0;
+};
+
+} // namespace
+
+// 등록부를 쓰는 세션 닫기(Docs/Design/MaterialEditor 5.5절): 세션 없는 등록부는 0, 열린
+// Transaction이면 Busy(아무것도 닫지 않음), 닫힘 통지 안의 다시 부르기도 Busy, 닫으면 그 등록부
+// 세션만 통지·닫힘(다른 등록부 세션은 남음)·기록부 비움·패키지는 열린 채 dirty, 등록부 구독이
+// 떨어져 등록표가 바뀌어도 기록부가 그대로다. 다시 열면 새 세션이다.
+TEST(GraphEditing_CloseSessionsByRegistry) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    // 세션 통지·두 번째 등록부는 표가 부서질 때도 쓰이므로 장면보다 먼저 만든다(늦게 부서진다).
+    SessionClosingCounter counter;
+    ReentrantSessionCloser reentrant;
+    TestEnv second(env.names);
+    REQUIRE(second.ready);
+    Scene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Seed(HeroGraphId));
+    REQUIRE(scene.Seed(OtherGraphId));
+    AssetDocument* hero = scene.Open(HeroGraphId);
+    AssetDocument* other = scene.Open(OtherGraphId);
+    REQUIRE(hero != nullptr && other != nullptr);
+    REQUIRE(scene.OpenSession(*hero, HeroGraphId) != nullptr);
+    // Other는 같은 노드 종류를 가진 두 번째 등록부로 연다.
+    const GraphBinding secondBinding =
+        MakeGraphBinding<EditableGraphAsset, &EditableGraphAsset::graph,
+                         &EditableGraphAsset::layout>(second.registry, "graph", "layout",
+                                                      &scene.ids);
+    REQUIRE(secondBinding.IsValid());
+    REQUIRE(scene.graphs->Open(other->Id(), scene.Representative(OtherGraphId), secondBinding));
+    REQUIRE(scene.graphs->AddListener(counter));
+    reentrant.graphs = scene.graphs.Get();
+    reentrant.registry = &scene.nodes.registry;
+    REQUIRE(scene.graphs->AddListener(reentrant));
+    REQUIRE(
+        scene.graphCommands
+            ->Execute(scene.Header(*hero), scene.Representative(HeroGraphId), scene.AddAndConnect())
+            .IsSuccess());
+    CHECK(scene.History().UndoCount() == 1 && scene.set->Find(FixedId(HeroGraphId))->dirty);
+
+    TestEnv foreign;
+    REQUIRE(foreign.ready);
+    auto none = scene.graphs->CloseSessions(foreign.registry);
+    CHECK(none && none.Value() == 0);
+    CHECK(scene.graphs->SessionCount() == 2 && scene.History().UndoCount() == 1);
+
+    const CommandResult outer = scene.commands.BeginTransaction(scene.Header(*hero), "Outer");
+    REQUIRE(outer.IsSuccess());
+    auto busy = scene.graphs->CloseSessions(scene.nodes.registry);
+    CHECK(!busy && busy.Error() == ErrorCode::Busy);
+    CHECK(scene.graphs->SessionCount() == 2 && counter.count == 0);
+    REQUIRE(scene.commands.EndTransaction(scene.Header(*hero, outer.transactionId)).IsSuccess());
+
+    auto closed = scene.graphs->CloseSessions(scene.nodes.registry);
+    REQUIRE(closed);
+    CHECK(closed.Value() == 1 && counter.count == 1);
+    CHECK(reentrant.calls == 1 && reentrant.nestedError == ErrorCode::Busy);
+    scene.graphs->RemoveListener(reentrant);
+    CHECK(scene.graphs->SessionCount() == 1);
+    CHECK(scene.graphs->Find(FixedId(OtherGraphId), scene.Representative(OtherGraphId)) != nullptr);
+    CHECK(scene.History().UndoCount() == 0 && scene.History().RedoCount() == 0);
+    CHECK(scene.set->Find(FixedId(HeroGraphId)) != nullptr);
+    CHECK(scene.set->Find(FixedId(HeroGraphId))->dirty);
+    CHECK(scene.editing->DocumentCount() == 2);
+    // 닫을 것이 없으면 0이다.
+    auto again = scene.graphs->CloseSessions(scene.nodes.registry);
+    CHECK(again && again.Value() == 0);
+
+    // 구독이 떨어졌다: 등록표가 바뀌어도 다른 기록이 지워지지 않는다.
+    REQUIRE(scene.SetLevel(*hero, HeroGraphId, 3).IsSuccess());
+    CHECK(scene.History().UndoCount() == 1);
+    auto extraName = scene.nodes.names.TryIntern("Test.CloseExtra");
+    REQUIRE(extraName);
+    const PinDescriptor extraPins[] = {OutputPin(scene.nodes.pinValue, TestFloatType, "Value")};
+    NodeTypeDescriptor extra;
+    extra.type = extraName.Value();
+    extra.staticPins = extraPins;
+    REQUIRE(scene.nodes.registry.RegisterNodeType(scene.nodes.domain, extra, ModuleLease()));
+    CHECK(scene.History().UndoCount() == 1);
+
+    // 다시 열면 새 세션이다.
+    REQUIRE(scene.OpenSession(*hero, HeroGraphId) != nullptr);
+    CHECK(scene.graphs->SessionCount() == 2);
+    scene.graphs->RemoveListener(counter);
+}
+
 } // namespace graph_editing_tests_file
 
 #endif

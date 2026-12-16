@@ -53,10 +53,12 @@ struct SpawnPrepare {
 
 // 준비 단계가 있는 기록 Spawn이다(40.15절 — UE 새 지형 만들기처럼 FinishSpawning 전에 채워야 하는
 // Actor). 순서: 공통 검사 → 기록 자리 확보 → World::SpawnActorDeferred → 준비 구간에서 prepare →
-// FinishSpawning → 생성 기록 하나. 기록은 FinishSpawning 뒤 상태를 찍으므로 prepare가 만든
-// Component와 Actor 아래 일반 하위 객체가 모두 들어간다 — undo는 그 부분 트리째 없애고 redo는 같은
-// handle·이름·Outer·값·부가 byte로 되살린다(prepare를 다시 부르지 않는다, 기록은 prepare를 쥐지
-// 않는다). 열린 Transaction이 없으면 같은 순서로 기록 없이 만들고 Warning이다.
+// FinishSpawning → 생성 기록 하나. 생성 기록은 FinishSpawning 뒤의 부분 트리 노드 목록(prepare가
+// 만든 Component와 Actor 아래 일반 하위 객체 포함)만 둔다. 값 byte와 부가 byte(native 편집
+// 데이터)는 undo가 그 부분 트리를 없애기 직전에 찍으므로, 같은 Transaction에서 생성 뒤 바뀐 값도
+// 들어간다 — undo는 그 부분 트리째 없애고 redo는 같은 handle·이름·Outer·값·부가 byte로
+// 되살린다(prepare를 다시 부르지 않는다, 기록은 prepare를 쥐지 않는다). 열린 Transaction이 없으면
+// 같은 순서로 기록 없이 만들고 Warning이다.
 //
 // 오류: prepare.function null InvalidArgument(아무것도 바꾸지 않는다), 공통 규칙의 오류, 기록 자리
 // 확보 실패(Spawn 전), SpawnActorDeferred의 오류, prepare의 오류, 준비 구간 값 편집 Busy,

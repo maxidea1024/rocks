@@ -1,8 +1,7 @@
+#include <Base/InitializerList.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
-
-#include <initializer_list>
 
 namespace rocks::platform {
 

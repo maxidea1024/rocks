@@ -23,7 +23,7 @@ asset-alias-remove <옛 path>   (경로 마운트의 표, /Engine은 엔진 쓰�
 asset-alias-prune [--mount=Game|Engine]   (기본 /Game 표만 — 엔진 표는 --mount=Engine일 때만)
 asset-orphans-list
 asset-orphans-delete <path>
-asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json]
+asset-cook --profile=<id> [<path>…] [--verify-nuggets] [--verify-nuggets-source=local|remote] [--json] [--sparks-program=<목록>]   (--sparks-program: 프로젝트 Sparks 프로그램 목록 — 레벨의 Sparks 클래스를 등록만 하고 묶어 쿠킹한다, 상대 경로는 작업 디렉터리 기준, --engine과 함께면·Sparks 쿠킹 준비가 없는 호스트면 사용법 오류 — ScriptRuntime 38-EI6f3b.ko.md 32.129절 b2-D10)
 asset-cook --engine --profile=<id> [--verify-nuggets] [--json] [--wait=<초>]   (A4f·EC2 — 프로젝트 없이 엔진 전용 배치로: 엔진 필수 에셋(Engine/Config/EngineContent.json5)과 Engine·Project 셰이더 라이브러리, 쿠킹 루트 Engine/Saved/Cooked/<id>, 잠금은 Engine/Intermediate 에셋 DB 잠금 → Engine/Saved/Locks/Cooked-<id>.lock, --project·경로 인자와 함께 쓰면 사용법 오류 — 10.3절 7항·10.4절)
 asset-load-cooked --profile=<id> [<AssetId|경로 힌트>] [--project=<dir> | --engine] [--verify-sidecars]   (--engine: 엔진 쿠킹 루트 — 10.4절)
 ui-sample-content [--replace]   (견본 위젯 에셋 /Game/Ui/W_SandboxHud — 정의는 UiToolkit 51.5절 "Sandbox HUD", UiSampleContent 모듈)

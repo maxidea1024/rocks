@@ -334,6 +334,8 @@ Result<void> DockWindowController::OpenTabWindow(Entry& source, StringView id,
 
     // 떼어 낸 창의 탭 머리도 같은 셰이퍼로 툴팁을 단다.
     area.Value()->SetTextShaper(source.area->GetTextShaper());
+    // 떠 있는 창의 왼쪽 위 탭 줄은 창을 끄는 손잡이라 숨기지 못한다(33.20절).
+    area.Value()->SetFloatingWindow(true);
 
     auto added = windows_.Add(Move(window.Value()), area.Value(), title);
     if (!added) {

@@ -66,6 +66,10 @@ public:
     // "NormalEditableTextBox"(없으면 DefaultEditableTextBoxStyle)다(20.11절). 안쪽 편집기에는
     // style.text를 넘긴다. 바탕 brush가 해석되지 않거나 여백이 음수면 InvalidArgument다.
     Result<void> SetStyle(const EditableTextBoxStyle& style) noexcept;
+    // 글자 왼쪽 시작의 최소값이다(상자 왼쪽 끝에서 잰 값 — 기본 0). 편집기 왼쪽 여백은
+    // style.padding.x와 이 값 중 큰 값이다. 상자 위에 겹친 레이블과 글자 사이를 띄울 때 쓴다
+    // (Docs/Design/UiToolkit 52.4절). 음수·비유한이면 InvalidArgument다.
+    Result<void> SetLeadingInset(float inset) noexcept;
     const EditableTextBoxStyle& GetStyle() const noexcept;
     // 지금 상태의 전경이다(UE SEditableTextBox::DetermineForegroundColor — 읽기 전용 > 초점 >
     // 보통). 자식(편집기·힌트)이 이 색을 물려받는다.
@@ -113,6 +117,7 @@ private:
     SharedPtr<ScrollBar> bar_;
     Text errorText_;
     EditableTextBoxStyle style_ = DefaultEditableTextBoxStyle();
+    float leadingInset_ = 0;
     uint32 hoverCount_ = 0;
     bool multiline_;
     // 초점 받음의 전체 선택이다(22장 — 한 줄 기본 켬).

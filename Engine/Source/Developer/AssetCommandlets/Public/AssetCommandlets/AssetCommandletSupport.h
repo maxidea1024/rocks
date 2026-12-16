@@ -113,6 +113,21 @@ struct AssetCookProcessorSetup {
     void* state = nullptr;
 };
 
+struct EditSession;
+
+// asset-cook의 Sparks 쿠킹 준비다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10):
+// `--sparks-program=<목록>`이 있으면 처리기 등록 뒤·CookProject 전에 begin(state, 세션, 목록 절대
+// 경로, 프로세스 설정 문맥 — null 가능)을 부르고, begin이 성공했으면 명령 끝에 end(state)를
+// 부른다. begin은 세션 hook 표에 레벨 binder를, 레벨 처리기에 클래스 키 공급을 건다(제품 호스트
+// — CommandletHost). begin 실패는 명령 실패이고 begin이 자기 준비를 되돌린다. begin이 없으면
+// 옵션은 사용법 오류다.
+struct AssetCookScriptSetup {
+    Result<void> (*begin)(void* state, EditSession& session, StringView programFile,
+                          config::ConfigContext* settings) noexcept = nullptr;
+    void (*end)(void* state) noexcept = nullptr;
+    void* state = nullptr;
+};
+
 // 에셋 명령의 문맥이다(commandlet_host::Run이 건다): 작업 메모리와 Launch의 프로세스 모듈 로더,
 // 에셋 타입 모듈 이름(비면 AssetTypeModules 전부 — 시험은 fixture 모듈), 임포터 등록, 타입 hook
 // 등록, 임포트 예약 인자 번역기(12.12절 — 없으면 예약 인자는 사용법 오류), 쿠킹 처리기 등록.
@@ -124,6 +139,8 @@ struct AssetCommandContext {
     AssetTypeHookSetup typeHooks{};
     AssetImportTranslator importTranslator{};
     AssetCookProcessorSetup cookProcessors{};
+    // asset-cook `--sparks-program`의 준비다(없으면 그 옵션은 사용법 오류).
+    AssetCookScriptSetup cookScripts{};
     // 프로세스 설정 문맥이다(호스트 HostSettings — 부팅에 실패했거나 시험이면 null). asset-cook은
     // 처리기 등록 전에 쿠킹 프로젝트의 `Config/Engine.json5`을 이 문맥의 Project 층으로 넣는다
     // (Docs/Design/PhysicsModule 7.1.30절 PH6e3c — 처리기가 실행 중 장면과 같은 프로젝트 설정으로

@@ -823,4 +823,96 @@ TEST(PhysicsOverlapEvent_EndPlayDoesNotNotify) {
     CHECK(OverlapRecordingActor::count == 2);
 }
 
+// Actor 충돌을 끄면 겹침이 끝나고 다시 켜면 시작한다(WorldSettings 3.4.1절 — UE
+// SetActorEnableCollision의 UpdateOverlaps). 컴포넌트 자기 값은 바뀌지 않는다.
+TEST(PhysicsOverlapEvent_ActorCollisionFlagEndsAndRestarts) {
+    OverlapWorld scene;
+    REQUIRE(scene.started);
+    const ObjectHandle mover = scene.Box(0.0);
+    const ObjectHandle trigger = scene.Trigger(TriggerX);
+    REQUIRE(!mover.IsNull() && !trigger.IsNull());
+    scene.Settle();
+    const ObjectHandle moverActor = scene.Owner(mover);
+    const ObjectHandle triggerActor = scene.Owner(trigger);
+    REQUIRE(scene.Place(mover, TriggerX));
+    REQUIRE(scene.Overlapping(trigger, mover));
+    const int before = OverlapRecordingActor::count;
+
+    World& world = *scene.fixture.world;
+    REQUIRE(world.With<Actor>(
+        moverActor, [](Actor& actor) noexcept { return actor.SetActorEnableCollision(false); }));
+    CHECK(!scene.Overlapping(trigger, mover));
+    CHECK(OverlapRecordingActor::Count(moverActor, triggerActor, false) == 1);
+    CHECK(OverlapRecordingActor::Count(triggerActor, moverActor, false) == 1);
+    CHECK(OverlapRecordingActor::count == before + 2);
+
+    REQUIRE(world.With<Actor>(
+        moverActor, [](Actor& actor) noexcept { return actor.SetActorEnableCollision(true); }));
+    CHECK(scene.Overlapping(trigger, mover));
+    CHECK(OverlapRecordingActor::Count(moverActor, triggerActor, true) == 2);
+    CHECK(OverlapRecordingActor::count == before + 4);
+}
+
+// WorldSettings 3.4.1절: Actor 충돌 표지는 맨 위 SceneComponent(부모 없음)마다 overlap을 갱신한다.
+// 맨 위 둘과 그 하나에 붙은 자식이 각자 trigger와 겹치면 끌 때 셋 모두 끝, 켤 때 셋 모두 시작이다.
+TEST(PhysicsOverlapEvent_ActorCollisionFlagUpdatesEveryTopComponent) {
+    OverlapWorld scene;
+    REQUIRE(scene.started);
+    World& world = *scene.fixture.world;
+    auto actor = world.SpawnActorDeferred<OverlapRecordingActor>();
+    REQUIRE(actor);
+    auto first = world.AddComponent<BoxComponent>(actor.Value());
+    auto attached = world.AddComponent<BoxComponent>(actor.Value());
+    auto second = world.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(first && attached && second);
+    auto shape = [&](ObjectHandle box, double x) noexcept {
+        return world
+            .With<BoxComponent>(box,
+                                [x](BoxComponent& value) noexcept {
+                                    (void)value.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf));
+                                    return value.SetRelativeLocation(Vec3d(x, 0.0, 0.0));
+                                })
+            .IsOk();
+    };
+    REQUIRE(shape(first.Value(), TriggerX));
+    REQUIRE(shape(attached.Value(), FarX));
+    REQUIRE(shape(second.Value(), TriggerX + 2.0 * FarX));
+    REQUIRE(world.With<BoxComponent>(attached.Value(), [&](BoxComponent& value) noexcept {
+        return value.AttachTo(first.Value());
+    }));
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    const ObjectHandle movers[] = {first.Value(), attached.Value(), second.Value()};
+    const ObjectHandle triggers[] = {scene.Trigger(TriggerX), scene.Trigger(TriggerX + FarX),
+                                     scene.Trigger(TriggerX + 2.0 * FarX)};
+    scene.Settle();
+    ObjectHandle triggerActors[3];
+    for (usize at = 0; at < 3; ++at) {
+        REQUIRE(!triggers[at].IsNull());
+        REQUIRE(scene.Overlapping(triggers[at], movers[at]));
+        triggerActors[at] = scene.Owner(triggers[at]);
+    }
+
+    OverlapRecordingActor::Reset();
+    REQUIRE(world.With<Actor>(
+        actor.Value(), [](Actor& value) noexcept { return value.SetActorEnableCollision(false); }));
+    for (usize at = 0; at < 3; ++at) {
+        CHECK(!scene.Overlapping(triggers[at], movers[at]));
+        CHECK(OverlapRecordingActor::Count(actor.Value(), triggerActors[at], false) == 1);
+        CHECK(OverlapRecordingActor::Count(triggerActors[at], actor.Value(), false) == 1);
+    }
+
+    CHECK(OverlapRecordingActor::count == 6);
+
+    OverlapRecordingActor::Reset();
+    REQUIRE(world.With<Actor>(
+        actor.Value(), [](Actor& value) noexcept { return value.SetActorEnableCollision(true); }));
+    for (usize at = 0; at < 3; ++at) {
+        CHECK(scene.Overlapping(triggers[at], movers[at]));
+        CHECK(OverlapRecordingActor::Count(actor.Value(), triggerActors[at], true) == 1);
+        CHECK(OverlapRecordingActor::Count(triggerActors[at], actor.Value(), true) == 1);
+    }
+
+    CHECK(OverlapRecordingActor::count == 6);
+}
+
 } // namespace physics_overlap_event_tests_file

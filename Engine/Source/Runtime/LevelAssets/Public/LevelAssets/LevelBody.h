@@ -90,7 +90,7 @@ struct LevelBodyEncodeResult {
 ROCKS_LEVELASSETS_API Result<void>
 EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                 const ObjectAccessContext& access, ObjectHandle level, LevelSaveConfig config,
-                LevelBodyEncodeResult& out, WorldBodySoftRewrite rewrite = {},
+                LevelBodyEncodeResult& out, WorldBodyRewrite rewrite = {},
                 Array<LevelExpandedReference>* references = nullptr) noexcept;
 
 // 레벨 한도(MakeLevelGraphLimits)와 로그 이름으로 BeginWorldBody를 부른다(options.limits·label은

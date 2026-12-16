@@ -341,7 +341,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 이름 pool은 호스트 설정 pool 하나다(40.12절 SN1a — 에셋·편집 World·Tryout이 나눈다).
     ShellAssets assets(allocator, *args.modules,
                        args.settings != nullptr ? args.settings->Names() : nullptr);
-    if (auto opened = assets.Open(projectDirectory); !opened) {
+    if (auto opened = assets.Open(projectDirectory, args.settings); !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
@@ -412,7 +412,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). 첫 레벨은 프레임
     // 루프에서 열린다(시작 레벨·자동 저장 복구). 셸에는 아직 AssetManager가 없다(Strata ST9b4 —
     // 그때까지 에셋 리터럴을 쓰는 프로그램은 편집 World에 묶이지 않는다, b-D2·EI6f3b3).
-    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr);
+    // 레벨 사본의 임시 Registry는 셸 hook 표의 binder가 같은 프로그램으로 묶는다(32.129절 c-D2 —
+    // 셸 타입·태그 사전·설정 문맥).
+    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr,
+                            {.hooks = &assets.Hooks(),
+                             .types = &assets.Types(),
+                             .tags = shellTags.Dictionary(),
+                             .settings = args.settings});
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
@@ -438,7 +444,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     };
     // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 표를 쓰므로 레벨 재료 뒤에 만들어 먼저
     // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
-    ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session());
+    ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session(),
+                                   &extensions.AssetPreSave());
     if (auto started = assetEditing.Start(); !started) {
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
@@ -1158,6 +1165,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
     shellTags.NotifyIfFailed(notifications);
+    assets.WorldSettingsClass().NotifyIfFailed(notifications);
 
     // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
     // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림

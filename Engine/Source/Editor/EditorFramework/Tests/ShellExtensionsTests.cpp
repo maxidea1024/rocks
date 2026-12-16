@@ -61,6 +61,8 @@ constexpr uint64 PanelNameRevision = 1;
 constexpr const char* PanelNameSource = "Log";
 constexpr const char* PanelNameGerman = "Protokoll";
 constexpr TextLiteral TestPanelName = Loc("ShellExtensionsTests.Panel.Name", "Test Panel");
+constexpr TextLiteral PanelToolTipText =
+    Loc("ShellExtensionsTests.Panel.ToolTip", "Opens the test panel.");
 // 언어 시험의 화면 크기다(논리 픽셀).
 constexpr Vec2 PanelTestViewport{400, 300};
 
@@ -517,6 +519,29 @@ TEST(ShellExtensions_PanelNamesAreTextAndNeverEmpty) {
     REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
     const Text expected = TestPanelName;
     CHECK(panels.DisplayNameAt(1).IsIdentical(expected));
+    token.Value().Reset();
+    extensions.Detach();
+}
+
+// 패널 툴팁(RocksStrata 41.3절 3 — Window 메뉴 항목 툴팁)은 확장 등록부가 등록부로 복제해 올린다.
+// 주지 않으면 빈 값이고 넘는 번호도 빈 값이다.
+TEST(ShellExtensions_PanelToolTipReachesTheRegistry) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    PanelExtension described = MakeExtension(BrowserId, LogId, counters);
+    described.panel.toolTip = PanelToolTipText;
+    auto token = extensions.RegisterPanel(Move(described));
+    REQUIRE(token);
+    extensions.Attach(panels);
+    REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
+    const Text expected = PanelToolTipText;
+    CHECK(panels.ToolTipAt(1).IsIdentical(expected));
+    CHECK(panels.ToolTipAt(0).IsEmpty());
+    CHECK(panels.ToolTipAt(2).IsEmpty());
     token.Value().Reset();
     extensions.Detach();
 }
@@ -1021,6 +1046,34 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     CHECK(area.IsOpen(SmallId) && windows.newWindows == 3);
     token.Value().Reset();
     extensions.Detach();
+}
+
+// 저장 전 hook 확장(Docs/Design/MaterialEditor 5.4절): 등록하면 AssetPreSave() 표에 들고, 빈
+// 타입·hook 없음 InvalidArgument, 같은 타입 AlreadyExists다. 토큰을 놓으면 표에서 빠진다.
+TEST(ShellExtensions_AssetPreSaveHooks) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    const TypeId type{Guid{7, 9}};
+    const auto hook = []() noexcept {
+        return editor::AssetPreSaveHook::CreateLambda(
+            [](const editor::AssetPreSaveArgs&) noexcept { return Result<void>::Success(); });
+    };
+    CHECK(extensions.AssetPreSave().Count() == 0);
+    auto untyped = extensions.RegisterAssetPreSave({.type = {}, .hook = hook(), .lease = {}});
+    CHECK(!untyped && untyped.Error() == ErrorCode::InvalidArgument);
+    auto unbound = extensions.RegisterAssetPreSave({.type = type, .hook = {}, .lease = {}});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+    auto token = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    REQUIRE(token);
+    CHECK(extensions.AssetPreSave().Find(type) != nullptr);
+    auto second = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+    CHECK(extensions.AssetPreSave().Count() == 1);
+    token.Value().Reset();
+    CHECK(extensions.AssetPreSave().Count() == 0 &&
+          extensions.AssetPreSave().Find(type) == nullptr);
+    auto again = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    CHECK(again && extensions.AssetPreSave().Count() == 1);
 }
 
 } // namespace shell_extensions_tests_file

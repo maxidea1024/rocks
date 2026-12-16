@@ -257,8 +257,10 @@ TEST(TextCatalog_RejectsInvalidSourceEntries) {
     REQUIRE(WritePair(
         folder, "Engine", "ko", "Edit",
         "    \"Edit.Full\": { source: \"Full {Count}\", note: \"n\", args: { Count: \"number\", "
-        "Name: \"text\" }, maxChars: 12, asset: \"a\", field: \"f\" },\n"
+        "Name: \"text\" }, maxChars: 12 },\n"
         "    \"Edit.NoSource\": { note: \"n\" },\n"
+        // 에셋 문맥은 Assets 파일에만 있다(LZ5c3b1 — 코드 문구에는 모르는 필드다).
+        "    \"Edit.Asset\": { source: \"x\", asset: \"a\", field: \"f\" },\n"
         "    \"Edit.BadArg\": { source: \"x\", args: { Count: \"integer\" } },\n"
         "    \"Edit.ArgsList\": { source: \"x\", args: [\"Count\"] },\n"
         "    \"Edit.Zero\": { source: \"x\", maxChars: 0 },\n"
@@ -283,13 +285,17 @@ TEST(TextCatalog_RejectsInvalidSourceEntries) {
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "invalid 'maxChars'") == 2);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "invalid 'note'") == 1);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "unknown field 'context'") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "'Edit.Asset' has unknown field 'asset'") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "'Edit.Asset' has unknown field 'field'") == 1);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "invalid 'source'") == 1);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "'Edit.Plain' must be an object") ==
           1);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "must not be empty") == 1);
     CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
                            "'Edit.NoSource' has no usable source entry") == 1);
-    CHECK(result.errorCount == 11);
+    CHECK(result.errorCount == 13);
     CHECK(ShowText(result.catalog, "Edit.Full", "Full {Count}").value.View() == "전부");
 }
 
@@ -418,11 +424,14 @@ TEST(TextCatalog_MissingFoldersAndOtherFilesAreIgnored) {
     SystemAllocator allocator;
     CatalogScratchDirectory folder;
     REQUIRE(folder.created);
-    // Meta 말고 다른 하위 폴더(Assets — LZ5c3, Meta 아래 폴더)와 다른 확장자는 읽지 않는다.
-    REQUIRE(folder.MakeFolders("Engine/ko/Assets"));
+    // Meta·Assets 말고 다른 하위 폴더(Meta·Assets 아래 폴더 포함)와 다른 확장자는 읽지 않는다.
+    REQUIRE(folder.MakeFolders("Engine/ko/Assets/Draft"));
     REQUIRE(folder.MakeFolders("Engine/ko/Meta/Draft"));
+    REQUIRE(folder.MakeFolders("Engine/ko/Old"));
     REQUIRE(folder.MakeFolders("Engine/en"));
-    REQUIRE(folder.Write("Engine/ko/Assets/Broken.json5", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Assets/Draft/Broken.json5", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Assets/Notes.txt", "{ broken"));
+    REQUIRE(folder.Write("Engine/ko/Old/Broken.json5", "{ broken"));
     REQUIRE(folder.Write("Engine/ko/Meta/Draft/Broken.json5", "{ broken"));
     REQUIRE(folder.Write("Engine/ko/Meta/Notes.txt", "{ broken"));
     REQUIRE(folder.Write("Engine/ko/Notes.txt", "{ broken"));

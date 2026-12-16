@@ -11,6 +11,8 @@
 #include <ScriptPrefab/ScriptPrefabBridge.h>
 #include "ScriptGameLog.h"
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptProgramHost)
+
 // Sparks 프로그램 세대·session 소유자다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.102절 f3-D1·
 // 32.103절, 34장 32.92절 e-D6–e-D9).
 namespace rocks {
@@ -22,8 +24,9 @@ constexpr usize HostReasonInlineBytes = 256;
 
 } // namespace
 
-ScriptProgramHost::ScriptProgramHost(Allocator& allocator) noexcept
-    : allocator_(allocator), programs_(allocator), session_(allocator), programFile_(allocator) {
+ScriptProgramHost::ScriptProgramHost(Allocator& allocator, ScriptTypeShare* share) noexcept
+    : allocator_(allocator), programs_(allocator), session_(allocator, share),
+      programFile_(allocator) {
 }
 
 ScriptProgramHost::~ScriptProgramHost() {
@@ -129,6 +132,7 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
         return Result<void>::Failure(kept.Error());
     }
 
+    bridges_ = bridges;
     if (auto installed = InstallBridges(bridges); !installed) {
         return installed;
     }
@@ -149,7 +153,46 @@ Result<void> ScriptProgramHost::Open(StringView programFile, const ScriptProgram
     return Result<void>::Success();
 }
 
+Result<void> ScriptProgramHost::OpenJoined(ScriptProgramHost& parent) noexcept {
+    if (opened_ || &parent == this || !parent.IsOpen()) {
+        Log::Error(LogScriptGame,
+                   "ScriptProgramHost::OpenJoined needs an unopened host and another open parent "
+                   "host");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    opened_ = true;
+    bridges_ = parent.bridges_;
+    if (auto installed = InstallBridges(bridges_); !installed) {
+        return installed;
+    }
+
+    // 모듈은 parent 세대의 묶음 순이다(e-D8 — 묶이지 않은 session이라 목록에만 넣는다).
+    const ScriptProgram& program = *parent.current_;
+    StringBuilder<HostReasonInlineBytes> reason(allocator_);
+    for (usize group = 0; group < program.GroupCount(); ++group) {
+        reason.Clear();
+        if (auto added = session_.AddModules(program.Group(group), reason); !added) {
+            Log::Error(LogScriptGame,
+                       "Sparks program {Path} could not be joined ({Error}): {Reason}",
+                       parent.programFile_.View(), ErrorCodeName(added.Error()), reason.View());
+            return added;
+        }
+    }
+
+    current_ = &program;
+    parent_ = &parent;
+    ++parent.joined_;
+    return Result<void>::Success();
+}
+
 Result<void> ScriptProgramHost::ReloadProgram() noexcept {
+    if (parent_ != nullptr) {
+        Log::Error(LogScriptGame, "ScriptProgramHost::ReloadProgram was called on a joined host; "
+                                  "reload the parent host instead");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
     if (current_ == nullptr) {
         Log::Error(LogScriptGame,
                    "ScriptProgramHost::ReloadProgram was called before the program was opened");
@@ -211,6 +254,11 @@ void ScriptProgramHost::SettlePending() noexcept {
 
 void ScriptProgramHost::Collect() noexcept {
     SettlePending();
+    // 합류 host가 세대를 빌리고 있으면 놓지 않는다(32.129절 R4 — 다음 Collect가 정리한다).
+    if (joined_ != 0) {
+        return;
+    }
+
     // 현재·대기 밖의 세대는 runtime이 옛 bytecode를 놓은 뒤 한꺼번에 놓는다(e-D9 S4).
     const usize held = (current_ != nullptr ? 1 : 0) + (pending_ != nullptr ? 1 : 0);
     if (programs_.Size() <= held || session_.HoldsReplacedBytecode()) {
@@ -226,8 +274,22 @@ void ScriptProgramHost::Collect() noexcept {
 }
 
 Result<void> ScriptProgramHost::Close() noexcept {
+    if (joined_ != 0) {
+        Log::Error(
+            LogScriptGame,
+            "ScriptProgramHost {Path} could not close: {Count} joined hosts still borrow its "
+            "program",
+            programFile_.View(), joined_);
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     if (auto closed = session_.Close(); !closed) {
         return closed;
+    }
+
+    if (parent_ != nullptr) {
+        --parent_->joined_;
+        parent_ = nullptr;
     }
 
     current_ = nullptr;

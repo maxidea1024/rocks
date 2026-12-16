@@ -1,4 +1,7 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Atomics.h>
+#include <Platform/Memory.h>
 #include <UiFramework/Controls/AxisColors.h>
 #include <UiFramework/Controls/VectorInputBox.h>
 
@@ -13,6 +16,30 @@ constexpr TextLiteral ComponentToolTipFormat =
     Loc("UiFramework.VectorInputBox.ComponentToolTip", "{Name}: ");
 constexpr LinearColor DefaultComponentColors[MaxVectorComponents] = {AxisColorX, AxisColorY,
                                                                      AxisColorZ, AxisColorW};
+
+constexpr LogCategory LogVectorInputBox{"UiFramework.VectorInputBox"};
+// 마지막으로 경고한 잘못된 간격 값의 bit다(0 = 아직 없음 — 0은 올바른 값이라 겹치지 않는다).
+// 테마 적용마다 상자 수만큼 같은 경고가 쌓이지 않게 값이 바뀔 때만 다시 경고한다.
+uint32 vectorInputWarnedGapBits = 0;
+
+// 축 막대 성분 칸 글자 왼쪽 시작이다 — 막대 여백 x + 막대 폭 + 간격(52.4절). 테마가 음수 간격을
+// 주면 0으로 쓰고, 그 잘못된 값마다 Warning을 한 번 남긴다(글자가 막대 위로 겹치지 않게 — 테마
+// 값 오류다).
+float AxisTextLeft(Vec4 labelPadding, float gap) noexcept {
+    if (!(gap >= 0.0f) || !math::IsFinite(gap)) {
+        const uint32 bits = platform::BitCast<uint32>(gap);
+        if (platform::AtomicExchange(&vectorInputWarnedGapBits, bits) != bits) {
+            Log::Warning(LogVectorInputBox,
+                         "The theme metric VectorInputBox.AxisBarTextGap is {Gap}; using 0 "
+                         "instead (it must be a finite value of 0 or more)",
+                         gap);
+        }
+
+        gap = 0.0f;
+    }
+
+    return math::Max(0.0f, labelPadding.x + NumericNarrowColorLabelWidth + gap);
+}
 
 // swizzle이 성분 수 안의 순열인지다.
 bool IsPermutation(const VectorInputOptions& options) noexcept {
@@ -147,8 +174,14 @@ Result<void> VectorInputBox::RefreshLabel(uint32 component) noexcept {
         return Result<void>::Failure(bar.Error());
     }
 
-    return entry->SetLabel(bar.Value(), NumericLabelLocation::Inside,
-                           FindMetric(VectorInputLabelPaddingMetric));
+    const Vec4 padding = FindMetric(VectorInputLabelPaddingMetric);
+    auto labeled = entry->SetLabel(bar.Value(), NumericLabelLocation::Inside, padding);
+    if (!labeled) {
+        return labeled;
+    }
+
+    return entry->SetFieldLeadingInset(
+        AxisTextLeft(padding, FindMetric(VectorInputAxisBarTextGapMetric)));
 }
 
 void VectorInputBox::ApplyStyles(const UiHostServices& host) noexcept {
@@ -158,9 +191,11 @@ void VectorInputBox::ApplyStyles(const UiHostServices& host) noexcept {
     }
 
     const Vec4 padding = host.Metric(VectorInputLabelPaddingMetric);
+    const float textLeft = AxisTextLeft(padding, host.Metric(VectorInputAxisBarTextGapMetric));
     for (const auto& entry : entries_) {
         if (entry) {
             (void)entry->SetLabelPadding(padding);
+            (void)entry->SetFieldLeadingInset(textLeft);
         }
     }
 }

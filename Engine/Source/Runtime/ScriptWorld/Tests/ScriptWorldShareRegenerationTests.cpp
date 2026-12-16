@@ -364,7 +364,7 @@ TEST(ScriptWorld_ShareRegenerationRollsBackWhenInnerRefuses) {
 
     auto applied = fixture.Rebase();
     REQUIRE(!applied);
-    CHECK(applied.Error() == ErrorCode::InvalidArgument);
+    CHECK(applied.Error() == ErrorCode::Unsupported);
     CHECK(fixture.reason.View().Find("has instances", StringComparison::CaseSensitive) !=
           StringView::NotFound);
     CHECK(logs.Contains("1 were made again with the previous revision and 0 were lost"));

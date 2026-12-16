@@ -89,7 +89,12 @@ enum class FieldDiagnosticKind : uint8 {
     // subobject 노드의 저장 형(Record header 형)이 등록되지 않아 그 Record를 적용하지 않았다 —
     // 객체는 지금 표 형의 subobject 기본값이다(Docs/Design/Prefab 16.40.5절). objectType은 지금 표
     // 형, valueType은 저장 형, objectIndex는 노드 위치다. 옵션이 없으면 로드가 NotFound다.
-    SubobjectRecordSkipped
+    SubobjectRecordSkipped,
+    // 스키마에 있는 필드(field = FieldId)의 저장 wire tag(value)가 지금 필드의 wire와 달라 decode
+    // 정책 RetypedFieldPolicy::SkipAndReport대로 건너뛰었다(값은 지금 값 — 새 객체면 클래스
+    // 기본값). path는 UnknownField와 같은 규칙이다(struct 안이면 감싼 필드까지 — Docs/Design/
+    // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D1). Reject 정책(기본)은 진단 없이 TypeMismatch다.
+    RetypedField
 };
 
 // EventBindingDropped 진단의 이유(FieldDiagnostic::value)다.
@@ -252,20 +257,12 @@ public:
     // 저장이 그 오류로 실패한다. 한 쓰기 안에서 같은 id에 같은 값을 돌려주는 것(같은 에셋 안
     // 복사본이 공유하던 id를 사본에서도 공유)은 hook의 책임이다.
     //
-    // 사용 예(패키지 복제 — 사본의 에셋 문구가 원본의 번역과 엮이지 않게 새 id를 준다; issued_는
-    // HashMap<Guid, Guid>):
+    // 사용 예(패키지 복제 — 사본의 에셋 문구가 원본의 번역과 엮이지 않게 새 id를 준다; copy_는 사본
+    // 에셋 id, CopyTextDomain은 호출자의 파생 도메인 문자열). 같은 복제를 기록용으로 다시 세는 쪽
+    // (묶음 복제 기록 hook 등)과 같은 값을 내야 하면 결정적이어야 한다 — 무작위 id면 기록과 실제
+    // 사본이 갈라진다(AssetRuntime DeriveDuplicatedTextId가 이 꼴이다):
     //   Result<Guid> SubstituteTextId(Guid id) noexcept override {
-    //       if (const Guid* known = issued_.Find(id)) {
-    //           return Result<Guid>::Success(*known);
-    //       }
-    //       auto fresh = TryNewGuid();
-    //       if (!fresh) {
-    //           return fresh;
-    //       }
-    //       if (auto inserted = issued_.Insert(id, fresh.Value()); !inserted) {
-    //           return Result<Guid>::Failure(inserted.Error());
-    //       }
-    //       return fresh;
+    //       return Result<Guid>::Success(DeriveGuid(CopyTextDomain, copy_, id));
     //   }
     virtual Result<Guid> SubstituteTextId(Guid id) noexcept {
         return Result<Guid>::Success(id);

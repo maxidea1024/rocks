@@ -549,7 +549,8 @@ Result<void> CheckOptions(const StructRecordOptions& options, bool load) noexcep
 
     if (load && !options.hooks &&
         (options.decodePolicy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
-         options.decodePolicy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown)) {
+         options.decodePolicy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown ||
+         options.decodePolicy.retypedField == RetypedFieldPolicy::SkipAndReport)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

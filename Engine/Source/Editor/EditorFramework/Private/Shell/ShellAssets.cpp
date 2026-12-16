@@ -12,10 +12,11 @@ ShellAssets::ShellAssets(Allocator& allocator, ModuleLoader& modules,
                          NamePool* sharedNames) noexcept
     : types_(allocator, modules, {}, sharedNames), hooks_(allocator, types_.Types()),
       hookTokens_(allocator), importers_(allocator, types_.Types()), importerTokens_(allocator),
-      session_(allocator), events_(allocator) {
+      worldSettingsClass_(allocator), session_(allocator), events_(allocator) {
 }
 
-Result<void> ShellAssets::Open(StringView projectDirectory) noexcept {
+Result<void> ShellAssets::Open(StringView projectDirectory,
+                               const config::ConfigContext* settings) noexcept {
     if (auto started = types_.Start(); !started) {
         Log::Error(LogEditorFramework, "The asset type module {Module} could not start ({Error})",
                    types_.Module(), ErrorCodeName(started.Error()));
@@ -45,6 +46,9 @@ Result<void> ShellAssets::Open(StringView projectDirectory) noexcept {
     // 임포터 표와 원본 하나의 임포터 선택 번역기다(23장 STD51 — DDS 머리의 차원).
     config.importers = &importers_;
     config.importTranslator = {&TranslateTextureImportArguments, nullptr};
+    // 새 레벨의 WorldSettings 클래스다(41.3절 4 — 게임 모듈 타입이 등록된 타입 세션으로 푼다).
+    worldSettingsClass_.Resolve(types_.Types(), settings);
+    config.worldSettingsType = worldSettingsClass_.Type();
     // 원인(배치·색인·휴지통)은 세션이 Error로 남긴다.
     if (auto opened = session_.Open(config); !opened) {
         Log::Error(LogEditorFramework, "The asset session could not be opened ({Error})",

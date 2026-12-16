@@ -3,6 +3,13 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::Actor::actorEnableCollision_",
+      "id": "96d9c48e43b64ff5ad5547a2f98037b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Actor::actorHit",
       "id": "04e1337c7f7349e49c213f9266cd4005",
       "aliases": [],
@@ -40,6 +47,20 @@
       "kind": "field",
       "name": "rocks::Actor::entityGuid_",
       "id": "278b039096a943e4b4087cca3e9a2c3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::hidden_",
+      "id": "2eae8dc99d4a4c359ae4014393f37850",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Actor::initialLifeSpan_",
+      "id": "c3e55e6edd6f4a2d934c5e6dcd2d49de",
       "aliases": [],
       "retired": false
     },
@@ -4548,6 +4569,20 @@
       "kind": "function",
       "name": "rocks::Actor::RequestDestroy",
       "id": "68359cc00eb444f6b73ebc0ff2c5e993",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::SetActorEnableCollision",
+      "id": "143d455c9ec341c0924d21e3be07af1e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::SetActorHiddenInGame",
+      "id": "10506fa413e640dcbce56770b58401e7",
       "aliases": [],
       "retired": false
     },

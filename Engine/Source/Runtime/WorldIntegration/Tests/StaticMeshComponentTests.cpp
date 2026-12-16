@@ -645,7 +645,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(Primitive 72 — SceneComponent transformUpdated 사건 CM16a2a 포함,
-    // Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
+    // Actor 12 — Actor 표지 셋 WorldSettings 3.4.1절·영속 Entity ID·태그 ER 31.4절·물리 이벤트
     // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a·
     // alwaysCreatePhysicsState PhysicsModule 9.9.10절·접촉 쌍 시작·끝 PH10 포함).
     // MeshComponent가 4,
@@ -656,7 +656,7 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     const Expected expected[] = {
         {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 76, true},
         {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 103, false},
-        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10 + ActorEditorFields, false},
+        {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {
         auto lease = fixture.types.Acquire(entry.id);

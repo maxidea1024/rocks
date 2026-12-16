@@ -101,8 +101,11 @@ struct LevelOpenResult {
     // 편집 열기의 WorldSettings 수리 결과다(Docs/Design/WorldSettings 2.5절 — Changed()면 패키지가
     // dirty, droppedFields가 0이 아니면 읽기 전용).
     LevelWorldSettingsRepair worldSettingsRepair;
+    // 저장 형이 지금 필드 형과 달라 건너뛴 필드 수다(클래스 기본값으로 남는다 — Docs/Design/
+    // ScriptRuntime/39-EI6f3c.ko.md 32.131절 c2-D4, Sparks 필드 형 바꿈). 0이 아니면 읽기 전용이다.
+    uint32 retypedFields = 0;
     // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·droppedEntries·
-    // failedActors·unkeptPlacements·failedComponentData 가운데 하나가 0이 아니거나,
+    // failedActors·unkeptPlacements·failedComponentData·retypedFields 가운데 하나가 0이 아니거나,
     // failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한 배치의 노드를
     // 가리켰을 수 있다 — Prefab 16.6a절).
     bool readOnly = false;

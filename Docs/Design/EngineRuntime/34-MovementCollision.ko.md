@@ -114,7 +114,7 @@ UE처럼 `NavMovementComponent`·`PawnMovementComponent`는 그 자체로는 움
 
 **FloatingPawnMovement**(UE `FPM`):
 - 데이터: `maxSpeed` 1200, `acceleration` 4000, `deceleration` 8000(cm/s, cm/s²), `turningBoost` 8(0 이상 — UE ClampMin). setter: `maxSpeed`는 0 이상(UE는 범위가 없다 — 34.10절 12), `acceleration`·`deceleration`은 유한하면 받고 절댓값을 쓴다(UE와 같다). `MaxSpeed()`가 `maxSpeed`다. 상태 `positionCorrected`(영속하지 않음).
-- Tick(`FPM:23–81`): 기반 Tick(사라진 대상 해제 — UE는 파괴 대기 대상이 skip을 통과해 Super가 푼다, 회전·발사체와 같은 순서) → skip이거나 Pawn·대상이 없으면 끝 → Controller가 있고 `IsLocalController`일 때만: (`IsLocalPlayerController`이거나 `IsFollowingAPath`가 거짓이거나 `useAccelerationForPaths`)면 `ApplyControlInputToVelocity(dt)`, 아니면 최대 속도를 넘을 때 속도를 최대 속도로 자른다. `positionCorrected` 거짓, Δ = v·dt가 1e-6보다 크면 지금 회전으로 `SafeMoveUpdatedComponent`(sweep), 막는 hit면 `HandleImpact` 뒤 `SlideAlongSurface(Δ, 1 − time, normal, hit, true)`, 위치가 보정되지 않았으면 v = (새 위치 − 옛 위치)/dt. 끝에 `UpdateComponentVelocity`. KillZ 보정(`LimitWorldBounds`)은 World 설정 때다(34.9절).
+- Tick(`FPM:23–81`): 기반 Tick(사라진 대상 해제 — UE는 파괴 대기 대상이 skip을 통과해 Super가 푼다, 회전·발사체와 같은 순서) → skip이거나 Pawn·대상이 없으면 끝 → Controller가 있고 `IsLocalController`일 때만: (`IsLocalPlayerController`이거나 `IsFollowingAPath`가 거짓이거나 `useAccelerationForPaths`)면 `ApplyControlInputToVelocity(dt)`, 아니면 최대 속도를 넘을 때 속도를 최대 속도로 자른다. `positionCorrected` 거짓, Δ = v·dt가 1e-6보다 크면 지금 회전으로 `SafeMoveUpdatedComponent`(sweep), 막는 hit면 `HandleImpact` 뒤 `SlideAlongSurface(Δ, 1 − time, normal, hit, true)`, 위치가 보정되지 않았으면 v = (새 위치 − 옛 위치)/dt. 끝에 `UpdateComponentVelocity`. 입력 적용 뒤·이동 전에 KillZ 보정 `LimitWorldBounds`(WT5c — [WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.4절).
 - `ApplyControlInputToVelocity(dt)`(`FPM:103–145`): 입력 = clamp(대기 입력, 1), 아날로그 = |입력|, 최대 = `MaxSpeed()` × 아날로그, 넘침 = `IsExceedingMaxSpeed(최대)`. 아날로그 > 0이고 넘치지 않으면 v ≠ 0일 때 v += (입력 × |v| − v) × clamp(dt × `turningBoost`, 0, 1). 아니면 v ≠ 0일 때 |v| = max(|v| − |`deceleration`| × dt, 0)로 줄이고, 넘치던 중 최대 아래로 내려가면 옛 방향 × 최대로 둔다. 그다음 새 상한 = 넘치면 |v|, 아니면 최대, v += 입력 × |`acceleration`| × dt, 상한으로 자르고 입력을 소비한다.
 - `ResolvePenetration` 재정의: 기반 결과를 `positionCorrected`에 OR한다(`FPM:147`).
 
@@ -138,7 +138,7 @@ UE `ADefaultPawn`·`ASpectatorPawn` Actor(구 충돌 + 이 이동 + 기본 입�
 
 | ID | 항목 | 결정 | 근거 |
 |---|---|---|---|
-| ERD82 | 월드 중력 | 물리 장면 설정(`PhysicsScene::GravityZ`), 없으면 −980 | 시뮬레이션 body와 같은 값. World 설정·물리 볼륨은 아직 없다 |
+| ERD82 | 월드 중력 | 유효 WorldSettings `overrideWorldGravity` ? `globalGravityZ` : 프로젝트 기본(물리 장면이 있으면 `PhysicsScene::DefaultGravityZ` — 프로젝트 물리 설정, 없으면 −980). 물리 장면은 이 값을 `SetGravityZ`로 받는다(WT5b 개정 — [WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.3절) | UE `AWorldSettings::GetGravityZ`. 장면의 적용 값을 읽지 않아 순환이 없다 |
 | ERD83 | 이동 경로 | sweep 없는 2인자 `MoveUpdatedComponent` 삭제, 모두 `MoveComponent` | UE 경로 하나(겹침 갱신·body teleport가 빠지지 않게) |
 | ERD84 | PathMover 충돌 이벤트 | time은 경로 시간, OneShot 충돌 정지는 한 번 발행 | UE는 단계 초를 넘기고(`IT:328`) 정지를 두 번 발행한다(`HandleImpact`·`StopSimulating`) — 26.1절 인자 정의와 맞춘다 |
 | ERD85 | 모듈 | `NavMovementComponent`는 World, Pawn 이동 계열은 Gameplay | World는 Pawn을 모른다(ERD49) |
@@ -147,7 +147,7 @@ UE `ADefaultPawn`·`ASpectatorPawn` Actor(구 충돌 + 이 이동 + 기본 입�
 
 ### 34.10 UE와 다른 점
 
-1. KillZ·월드 경계 검사(`CheckStillInWorld`·`LimitWorldBounds`·`FellOutOfWorld`·`OutsideWorldBounds`)가 없다. 대상·World·소유 Actor 확인만 한다. World 설정(KillZ)이 생기면 넣는다.
+1. KillZ·월드 경계 검사(`CheckStillInWorld`·`LimitWorldBounds`·`FellOutOfWorld`·`OutsideWorldBounds`)는 WT5c가 넣는다([WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.4절 — 호출 자리·발사체와 경로 이동의 자기 판정은 UE와 같다). 권한 판정(복제 프록시 제외)은 네트워크 단계가 더한다.
 2. physics volume(`GetPhysicsVolume`·`IsInWater`·`PhysicsVolumeChanged`)은 CM13이다. 중력은 ERD82다.
 3. 발사체 네트워크 보간(`SetInterpolatedComponent`·`MoveInterpolationTarget`·throttle)은 CR28이다. 지연 이동 갱신(`FScopedMovementUpdate`·`bSimulationUseScopedMovement`)은 Rocks에 아직 없어 이동마다 바로 갱신한다.
 4. `bUpdateOnlyIfRendered`(렌더 시간 기반 skip)는 렌더 단계다.
