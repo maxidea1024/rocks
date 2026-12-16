@@ -31,7 +31,8 @@ uint64 NextRegistryDomain() noexcept {
 
 TypeRegistry::TypeRegistry(Allocator& allocator) noexcept
     : allocator_(allocator), byId_(allocator), byNative_(allocator), byToolName_(allocator),
-      domain_(detail::NextRegistryDomain()), ownerThread_(platform::CurrentThreadId()) {
+      domain_(detail::NextRegistryDomain()), ownerThread_(platform::CurrentThreadId()),
+      propertyBags_(*this, allocator) {
 }
 
 TypeRegistry::~TypeRegistry() {
@@ -224,12 +225,28 @@ Result<TypeLease> TypeRegistry::AcquireValueType(TypeId type, TypeKind kind) noe
     }
 
     Record* record = FindLocked(type);
-    if (record == nullptr) {
+    // 묶음 struct는 숨김이다(배치 표만 AcquirePropertyBagStruct로 연다 — SRD13).
+    if (record == nullptr || HasFlag(record->schema.flags, TypeFlags::PropertyBag)) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
 
     if (record->kind != kind) {
         return Result<TypeLease>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return LeaseLocked(record);
+}
+
+Result<TypeLease> TypeRegistry::AcquirePropertyBagStruct(TypeId type) noexcept {
+    platform::LockGuard lock(gate_);
+    if (closed_) {
+        return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    Record* record = FindLocked(type);
+    if (record == nullptr || record->kind != TypeKind::Struct ||
+        !HasFlag(record->schema.flags, TypeFlags::PropertyBag)) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
 
     return LeaseLocked(record);
@@ -616,6 +633,18 @@ Result<void> TypeRegistry::Shutdown() noexcept {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }
 
+    // 묶음 배치를 먼저 거둔다(묶음 struct는 다른 레코드를 의존으로 붙잡는다). 남은 배치는 묶음
+    // lease가 있다는 뜻이다(SRD13).
+    if (!closed_) {
+        if (auto collected = propertyBags_.Collect(); !collected) {
+            return Result<void>::Failure(collected.Error());
+        }
+
+        if (propertyBags_.Count() != 0) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+    }
+
     Record* removed = nullptr;
     // 색인 저장소는 잠금 밖에서 반환한다(잠금 안에서는 빈 색인으로 바꾸기만 한다).
     IdIndex retiredId(allocator_);
@@ -720,7 +749,8 @@ Result<void> TypeRegistry::ListTypeVersions(Array<TypeVersionEntry>& out) const 
         }
 
         for (Record* record = records_; record; record = record->next) {
-            count += record->retired ? 0 : 1;
+            count +=
+                (record->retired || HasFlag(record->schema.flags, TypeFlags::PropertyBag)) ? 0 : 1;
         }
     }
 
@@ -733,8 +763,8 @@ Result<void> TypeRegistry::ListTypeVersions(Array<TypeVersionEntry>& out) const 
         platform::LockGuard lock(gate_);
         for (Record* record = records_; record; record = record->next) {
             // 옛 revision은 cook key의 타입 집합에 들지 않는다(Docs/Design/TypeRevision.ko.md
-            // TR-D1).
-            if (record->retired) {
+            // TR-D1). 묶음 struct는 그때 로드된 데이터에 따라 생기고 사라지므로 빠진다(SRD13).
+            if (record->retired || HasFlag(record->schema.flags, TypeFlags::PropertyBag)) {
                 continue;
             }
 

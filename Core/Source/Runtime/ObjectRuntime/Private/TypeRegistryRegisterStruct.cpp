@@ -28,7 +28,8 @@ using detail::ValidateFieldList;
 
 // 클래스·struct가 받는 TypeFlags 비트다. 그 밖의 비트(클래스의 Atomic, struct의 Abstract·
 // WorldOnly 포함)는 InvalidArgument다.
-constexpr uint32 KnownStructFlags = static_cast<uint32>(TypeFlags::Atomic);
+constexpr uint32 KnownStructFlags =
+    static_cast<uint32>(TypeFlags::Atomic) | static_cast<uint32>(TypeFlags::PropertyBag);
 
 // struct 함수표에서 필드 ID의 valueNativeType(key면 keyNativeType)을 찾는다.
 const void* StructThunkType(const void* context, Guid fieldId, bool key) noexcept {
@@ -225,7 +226,9 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
         (ops.constructWith != nullptr && ops.construct != &detail::ConstructWithoutContext) ||
         ops.fields.Size() != schema.fields.Size() ||
         !StringView(schema.name.Data(), schema.name.Size()).ValidateUtf8() ||
-        (schema.toolName.Size() != 0 && !IsTypeToolName(schema.toolName))) {
+        (schema.toolName.Size() != 0 && !IsTypeToolName(schema.toolName)) ||
+        // 묶음 struct는 숨김이라 도구 이름 색인에 들어가지 않는다(SRD13).
+        (HasFlag(schema.flags, TypeFlags::PropertyBag) && schema.toolName.Size() != 0)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 

@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyBagLayouts.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <Platform/Sync.h>
@@ -323,9 +324,19 @@ public:
     //   if (auto listed = registry.ListTypeVersions(types); !listed) { return listed; }
     Result<void> ListTypeVersions(Array<TypeVersionEntry>& out) const noexcept;
 
+    // 매개변수 묶음 배치 표다(Docs/Design/StateTree/02-PropertyBag.ko.md 2.5절 — 묶음 struct를
+    // 등록·회수한다). Shutdown이 먼저 거두고, 남은 묶음 lease가 있으면 Busy다.
+    //
+    // 사용 예:
+    //   auto lease = types.PropertyBags().Acquire(descs.View());
+    PropertyBagLayouts& PropertyBags() noexcept {
+        return propertyBags_;
+    }
+
 private:
     friend class TypeLease;
     friend class StructView;
+    friend class PropertyBagLayouts;
     struct Record;
     struct IndexGrowth;
 
@@ -376,6 +387,10 @@ private:
     // 잠금 보유: 옛 revision을 색인(ID·도구 이름·native 키)에서 떼고 retired로 두며 새 레코드의
     // revision 번호를 정한다(새 레코드의 게시 — PublishLocked — 와 같은 잠금 안에서 부른다).
     void RetireLocked(Record* replaced, Record* record) noexcept;
+
+    // 숨김 묶음 struct(TypeFlags::PropertyBag) 레코드를 연다 — 배치 표 전용(SRD13). 묶음 struct가
+    // 아니면 NotFound다.
+    Result<TypeLease> AcquirePropertyBagStruct(TypeId type) noexcept;
 
     // 잠금 보유: 레코드 하나에 lease를 더해 돌려준다(계수 포화는 Overflow).
     Result<TypeLease> LeaseLocked(Record*) noexcept;
@@ -446,6 +461,8 @@ private:
     uint32 nextGeneration_ = 1;
     bool closed_ = false;
     bool mutating_ = false;
+    // 묶음 배치 표다(색인·잠금 뒤에 선언 — 소멸은 그 앞이다).
+    PropertyBagLayouts propertyBags_;
 };
 
 } // namespace rocks
