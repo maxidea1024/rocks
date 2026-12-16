@@ -108,6 +108,8 @@ struct InspectorNode {
     bool conditionOff = false;
     // 검색용 값 글자다(ReadValues — 세부 7, 값 행이 아니거나 미정·읽기 실패면 빈 글자).
     String valueText;
+    // PropertyBag 값 행의 서술 수다(ReadValues — 리플렉션 B9n4b, 대상마다 같을 때만 뜻이 있다).
+    uint32 bagCount = 0;
     // 기본값이다(29장 ST6c2 세부 4): resettable은 저장 차이 단위 행(짓기 뒤 MarkResettable),
     // differs는 대상 하나라도 노드 기준과 다름(ReadValues).
     bool resettable = false;

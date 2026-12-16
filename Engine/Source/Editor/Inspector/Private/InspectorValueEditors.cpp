@@ -36,6 +36,7 @@ constexpr DefaultEditor DefaultEditors[] = {
     {ValueKind::AssetId, &MakeAssetValue},
     {ValueKind::Digest256, &MakeReadOnlyValue},
     {ValueKind::InstancedStruct, &MakeInstancedStructValue},
+    {ValueKind::PropertyBag, &MakePropertyBagValue},
     {ValueKind::ClassReference, &MakeClassValue},
     {ValueKind::ObjectReference, &MakeObjectValue},
     {ValueKind::WeakObjectReference, &MakeObjectValue},
