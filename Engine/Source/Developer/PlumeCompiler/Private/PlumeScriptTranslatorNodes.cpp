@@ -255,9 +255,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
                                   defaultBytes.Value());
     }
 
-    // 단계 틀 Parameter Input도 컴파일 상수다(UE GetParameter — 06.12.11 PU4e1).
+    // 단계 틀 Parameter Input과 어느 틀이든 외부 상수 Input은 컴파일 상수를 먼저 본다(UE
+    // GetParameter가 아는 상수를 매개변수보다 먼저 접는다 — 함수 안 Emitter.LocalSpace도 상수,
+    // 06.12.11 PU4e1·06.12.15 PU4f2b1).
     uint32 constant = FrontNone;
-    if (caller == FrontNone && inputUsage == PlumeInputUsage::Parameter &&
+    const bool constantCandidate =
+        (caller == FrontNone && inputUsage == PlumeInputUsage::Parameter) ||
+        inputUsage == PlumeInputUsage::SystemConstant;
+    if (constantCandidate &&
         ReadCompileConstant(node, name.Value(), type, graphNode.id, output->key, false, constant)) {
         AddOutput(node, output->key, constant);
         return true;
@@ -291,10 +296,9 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
             // 6.12.4절).
             const Name aliased = AliasName(node, name.Value(), graphNode.id, output->key);
             NameLease aliasedLease;
-            value = aliased.IsNone()
-                        ? ErrorValue()
-                        : ReadExternal(NameText(aliased, aliasedLease), type.type, graphNode.id,
-                                       output->key);
+            value = aliased.IsNone() ? ErrorValue()
+                                     : ReadExternal(NameText(aliased, aliasedLease), type.type,
+                                                    graphNode.id, output->key);
             break;
         }
         case PlumeInputUsage::Attribute:

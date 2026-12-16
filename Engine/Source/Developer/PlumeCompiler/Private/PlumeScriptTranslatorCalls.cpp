@@ -323,14 +323,18 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
                 value = FindOutput(calleeOutput, sourcePin_);
             }
         } else {
+            // 피호출 출력 이름은 목록 이름(표시 이름)이다: 입력과 이름이 같은 출력은 키가
+            // "<이름>#Out"이다(6.11.3절 핀 세부, PUD100). 피호출에 없는 이름이면 낡은 호출이다.
+            auto calleeName = request_.registry.Names().TryFind(pin.displayName);
             // genericNumeric 출력은 피호출이 정한 타입이다: 호출 핀이 구체 타입이면 그 타입과
             // 같아야 한다(다르면 낡은 호출 — 조용히 바꾸지 않는다).
             // 피호출 출력이 구체 타입이면 값 타입은 그 타입이다(다르면 번역기 결함).
-            const nodegraph::PinDescriptor* calleePin = FindPin(calleeOutput, pin.key);
+            const nodegraph::PinDescriptor* calleePin =
+                calleeName ? FindPin(calleeOutput, calleeName.Value()) : nullptr;
             const PlumePinTypeRef calleeType =
                 calleePin != nullptr ? PlumePinTypeOf(calleePin->type) : PlumePinTypeRef{};
             if (calleePin != nullptr && CallPinFits(type, calleeType)) {
-                value = FindOutput(calleeOutput, pin.key);
+                value = FindOutput(calleeOutput, calleePin->key);
                 const bool concrete = type.type != PlumeTypes::GenericNumeric;
                 const bool differs = value != FrontNone && !values_[value].IsError() && concrete &&
                                      values_[value].type != type.type;

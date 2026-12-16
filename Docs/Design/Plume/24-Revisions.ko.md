@@ -38,6 +38,7 @@
 | 35 | 2026-12-16 | PU4f2 설계 리뷰 반영(24.33절): UnitVector 호출별 static 전파(실제 Fixed = Override ∧ Fixed, 생성 단계 SpawnOnly), 전파 목록 핀만 연결 규칙, 결정성 시험 보강(seed 자리·CallID 절대값), 함수별 정렬, Bool 의도 차이, mask는 함수 호출을 거르지 않음, 미룬 분기 `UnsupportedFeature`. PU4f2a 라이브러리 enum 30종 등록·등록표가 엔진 타입을 처음 찾을 때 등록 |
 | 36 | 2026-12-16 | PU4f2a 무작위 함수 다섯 구현(`Functions/V2/CalculateRandom*` 원본·패키지·고정 id): 호출 일반 수치 핀 규칙(6.12.7절 — 구체 호출 핀·`UnresolvedNumeric`·`CallInterfaceMismatch`), 외부 상수 Input 별칭(6.12.4절 — 이미터 틀 `Emitter.X`), 결과 형식 읽기의 `Emitter.` 엔진 이름(6.12.11절), 입력 메타데이터(고급·설명·EditorSortPriority)는 PUO10과 함께, 시험 묶음·VM 실행 seed(6.12.15절) |
 | 37 | 2026-12-16 | PU4f2a 구현 리뷰 반영(24.34절): `Plume.Op` `pinTypes`(6.11.3절 — 일반 수치 표 핀을 구체 수치 타입으로 고정, UE 저장 핀 타입)와 고정 핀 읽기·수치 제한(6.12.5절), 호출 출력 구체 타입 불일치는 `InternalError`(6.12.7절), Integer 폭을 UE 그래프대로, 결과 형식 읽기 문구, 일반 수치 int 범위를 경로별로, 전파·호출 순서·이미터 둘 시험(6.12.15절). PU4f2b를 PU4f2b1(공간 함수 다섯·Gravity Coordinate Space)·PU4f2b2(회전)로 나누고 PU4f2b1 상세, PUD99(엔진 함수는 UE 노출 버전 인터페이스) |
+| 38 | 2026-12-16 | PU4f2b1 구현(`Functions/Localspace/TransformBase`·`SimulationPosition`·`TransformVector`·`TransformPosition`, `Functions/DirectionAndLengthSafe` 원본·패키지·고정 id, Gravity Force `Coordinate Space`)과 리뷰 반영(24.35절): 외부 상수 Input은 어느 틀이든 컴파일 상수를 먼저 봄(6.12.11절 — 함수 안 `Emitter.LocalSpace`), TransformBase 원값 조건을 같은 공간 셋으로, PUD99 차이 목록, `Plume.Call` 같은 이름 입력·출력(6.11.3절 핀 세부 — 출력 키 `<이름>#Out`, 짝은 목록 이름, PUD100), 시험 보강(연산 고정 핀은 Mul, 결정적 int는 Max가 나옴) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -77,3 +78,4 @@
 - [24.32 PU4f1c2 구현 리뷰](24-Revisions/24.32-Pu4f1c2Review.ko.md)
 - [24.33 PU4f2 설계 리뷰](24-Revisions/24.33-Pu4f2DesignReview.ko.md)
 - [24.34 PU4f2a 구현 리뷰](24-Revisions/24.34-Pu4f2aReview.ko.md)
+- [24.35 PU4f2b1 설계·구현 리뷰](24-Revisions/24.35-Pu4f2b1Review.ko.md)
