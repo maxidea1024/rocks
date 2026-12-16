@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Delegate.h>
@@ -125,7 +126,7 @@ private:
         uint64 binding = 0;
     };
 
-    static constexpr uint32 NoSlot = ~uint32{0};
+    static constexpr uint32 NoSlot = NumericLimits<uint32>::Max();
 
     static uint64 KeyOf(uint32 index, uint32 generation) noexcept {
         return (static_cast<uint64>(index) << 32) | generation;

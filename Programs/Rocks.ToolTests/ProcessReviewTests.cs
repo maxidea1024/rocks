@@ -85,7 +85,19 @@ internal static class ProcessReviewTests
             {
                 OnOutputLine = _ => throw new InvalidOperationException("callback failed")
             };
-            await Verify.ThrowsAsync<InvalidOperationException>(() => ProcessRunner.RunAsync(command));
+            Exception? caught = null;
+            try
+            {
+                await ProcessRunner.RunAsync(command);
+            }
+            catch (Exception error)
+            {
+                caught = error;
+            }
+
+            // 감싼 정리 예외(파생 형)가 아니라 콜백의 그 예외다(32.118절 N4).
+            Verify.That(caught?.GetType() == typeof(InvalidOperationException) && caught.Message == "callback failed",
+                "Callback failure: " + caught);
         });
         suite.Add("process-review-running-cancellation-drains", async () =>
         {
