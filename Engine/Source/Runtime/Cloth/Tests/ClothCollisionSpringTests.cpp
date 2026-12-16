@@ -715,6 +715,37 @@ TEST(ClothCollisionSpring_HashOrder) {
     }
 }
 
+// 12.4.4절 4: 아주 큰 유한 좌표(칸 크기가 LOD 30에 묶임)의 삼각형은 칸이 8을 넘어 원소를 넣지
+// 않는다(UE ensureAlways 뒤 뺌). 상자와 쓴 LOD는 그대로 기록한다.
+TEST(ClothCollisionSpring_OversizedTriangle) {
+    constexpr float hugeCoordinate = 3.0e9f;
+    constexpr int32 largestLod = 30;
+    // 빈 버킷 머리 값이다(UE INDEX_NONE).
+    constexpr int32 emptyBucket = -1;
+    SystemAllocator allocator;
+    const Vec3 positions[] = {{-hugeCoordinate, -hugeCoordinate, 0.0f},
+                              {hugeCoordinate, -hugeCoordinate, 0.0f},
+                              {-hugeCoordinate, hugeCoordinate, 0.0f}};
+    const float inverseMasses[] = {1.0f, 1.0f, 1.0f};
+    const uint32 triangles[] = {0, 1, 2};
+    ClothingData data(allocator);
+    SpringTestDirect direct(allocator, data);
+    REQUIRE(direct.Init(allocator, Span<const Vec3>(positions, 3),
+                        Span<const float>(inverseMasses, 3), Span<const uint32>(triangles, 3)));
+    ClothCollisionSprings& springs = direct.Springs();
+    direct.InitSprings(springs);
+    CHECK(springs.elementCount == 0);
+    for (const int32 head : springs.heads) {
+        CHECK(head == emptyBucket);
+    }
+
+    REQUIRE(springs.boundsMax.Size() == 1);
+    CHECK(springs.boundsMax[0].x == hugeCoordinate);
+    CHECK(springs.boundsMin[0].y == -hugeCoordinate);
+    REQUIRE(springs.usedLodCount == 1);
+    CHECK(springs.usedLods[0] == largestLod);
+}
+
 // 12.4.5절 3: UE FindClosestPointAndBaryOnTriangle 전체 식(영역 판정·퇴화)의 Q·무게 bit다.
 TEST(ClothCollisionSpring_Closest) {
     constexpr usize caseCount = sizeof(SpringTestClosestInputs) / sizeof(Vec3) / 4;
