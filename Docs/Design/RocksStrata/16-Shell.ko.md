@@ -1,6 +1,6 @@
 ## 16. Strata 뼈대(ST3 상세 설계)
 
-ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 7(2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
+ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을 지금 코드에 맞춰 구체화하고, 6장과 어긋나는 곳은 이 장에서 정정한다(16.9절). 상태: 개정 8(2026-12-16 — self-test 프레임 돌리기 규칙 16.14절; 개정 7 2026-12-04 — ST3a·ST3b·ST3c 구현, 그래픽 backend 등록부 16.12절, ST3c 16.13절, ST3d 상세 16.14절). 개정 1 초안, 개정 2 교차 검증 반영(16.11절).
 
 ### 16.1 확인한 사실
 
@@ -133,6 +133,7 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 - **창 캡처**: `UiWindowSet::CaptureWindow(UiWindow&, Array<uint8>& rgba, uint32& width, uint32& height)` — 그 창의 마지막 batch를 같은 크기 오프스크린 타깃에 창 바탕(테마 Background)과 함께 그려 RGBA(위→아래, 4 byte/픽셀)로 읽는다. Step 밖에서 부른다. 한 번도 그리지 않은 창·크기 0, 마지막 batch가 지금 창 크기나 아이콘 atlas revision과 맞지 않으면(크기 조절 반영 전·atlas 비움 뒤 — 틀린 그림을 성공으로 내지 않게) `NotReady`이고 호출자는 Step을 한 번 더 돈다(self-test는 `MaxCaptureAttempts`(3)까지). 숨긴 창도 된다(self-test).
 - **PPM**: `EncodePpm(rgba, width, height, out)`(UiWindowHost `Capture/PpmImage.h` — P6 RGB). UiDemo 갤러리 캡처의 PPM 쓰기도 위 편집 구간 뒤 이것으로 바꾼다.
 - **self-test 픽셀 표본**(16.6절): 셸 구조 검사(두 탭 머리가 있음 포함) 뒤 주 창을 캡처해 본다 — (1) 메뉴 막대·독 영역·상태 표시줄 영역의 가운데 화소가 창 바탕색(테마 Background를 sRGB로)이 아니다(그 영역을 그렸다), (2) 메뉴 막대·상태 표시줄·두 탭 머리(`DockManager::TabHeader`) 영역 안에 그 영역의 바탕(안쪽 모서리 화소)과 다른 화소가 있다(글자를 그렸다). 비교는 채널마다 `ShellPixelTolerance`(8/255) 밖이면 다르다고 본다. 판정 함수는 `Shell/ShellPixelChecks`(장치 없이 시험 — 바탕만 칠한 그림에서 실패하는 음성 시험 포함, EditorTests). 실패는 무엇을 보았는지 Error 로그와 종료 코드 `SelfTestFailed`(9)다.
+- **self-test 프레임 돌리기**(`DrawShellFrames`): 조작 뒤 Step을 `ShellCheckFrames`(3)번 돌려 미룬 일(창 빼기·메뉴·도구 막대 다시 짓기·레이아웃)을 반영한다. 실패는 Step 오류뿐이다(원인 이름 Error 로그). Step은 바뀐 것이 있을 때만 다시 그리므로(`UiWindowSet::Step`이 참 = 다시 그린 창 있음) "세 프레임 동안 다시 그린 창 없음"은 실패가 아니다 — 그것을 실패로 보면 앞 조작에서 이미 다 그린 뒤 같은 상태를 다시 확인하는 검사(같은 에셋 다시 열기 뒤 캡처, 창 닫기, 모달 버튼 뒤)가 비동기 일이 언제 끝나는지에 따라 갈렸다(개정 8 전 "The shell drew no frame" 실패 여섯 건). 창이 실제로 그려졌는지는 캡처가 본다: 한 번도 그리지 않은 창은 `CaptureWindow`가 NotReady이고 `Capture`는 Step을 한 번 더 돌고 다시 찍어 `MaxCaptureAttempts`(3)번째에도 NotReady면 실패한다. 그래서 그리지 못하는 셸은 픽셀 표본 검사에서 여전히 실패한다.
 - **`--snapshot`**: self-test처럼 숨긴 창·WARP 장치·배율 1로 셸을 조립해 몇 프레임 그린 뒤 캡처해 `Saved/RocksStrata/Shell.ppm`(현재 폴더 기준 — UiDemo `Saved/UiDemo`와 같은 자리)에 원자 교체로 쓴다(`WriteFileAtomically`). 사람 확인 자료이고 통과 기준이 아니다. 쓰기 실패는 원인 이름과 Error, 종료 코드 `SnapshotFailed`(10).
 - **ShaderCompileWorker 찾기**: 출력을 지정한 빌드(CI `/p:NativeOutput=X`)는 선행 타깃을 `X-shadercompileworker`에 둔다(빌드 도구 `SeparateTargetOutput`). `FindShaderCompileWorker`가 이 자리도 찾는다(ST3e에서 드러남 — 시험 `ShaderWorkerLocation*`).
 
@@ -147,3 +148,4 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 | 5 | 그래픽 backend 등록부(16.12절 — 사용자 지시)로 정정 D1 해소: 호스트가 `--graphics=`로 backend 모듈을 적재해 고르고 셸은 등록부로 장치를 만든다 |
 | 6 | ST3c 설계(16.13절): 코드 문자열 키(`LocalizedTextDesc` — (namespace, key) 파생 ID, 원문 파생 revision), 표 배치, 해석 자리, catalog 파일·culture는 SO10 후속. `StrataStyle` 자식 집합과 `UiWindowSet::SetStyleRegistry`. 구현 리뷰(필수 1·권장 8·참고 6) 반영: 번역이 낡거나 없으면 Warning(`ResolveLocalizedText` — Localization 공용으로), revision에 도메인, 빌드 때 표 검사, 한 번만 풀기, 패널 이름 key 필수, 상태 표시줄 색 UE Panel, `StrataStyle` SharedPtr 보유 |
 | 7 | ST3d 상세(16.14절) — 구현 리뷰(필수 2·권장 6·참고 7) 반영: 보인 뒤 한 프레임 더 그리고 시작 화면 닫기, 탭 머리·메뉴 이름 글자 표본, 캡처 NotReady 조건, 스냅샷 원자 쓰기, 인자 검사, `ShellPixelChecks` 음성 시험, `EncodePpm` 시험, 워커 찾기의 지정 출력 규칙. 처음 내용: 호스트 시작 화면 입력·칸, 셸의 숨긴 주 창 → 첫 프레임·`canHideSplash` 뒤 보이기, 창 그림을 UiWindowHost `WindowRasterImages`로(O2), `UiWindowSet::CaptureWindow`·`EncodePpm`, self-test 픽셀 표본 셋, `--snapshot` PPM |
+| 8 | self-test 프레임 돌리기(16.14절): `DrawShellFrames`는 Step 오류만 실패로 본다 — 다시 그린 창이 없음은 실패가 아니고, 그려졌는지는 캡처(NotReady 재시도)가 본다. 시간에 따라 갈리던 "The shell drew no frame" 실패 여섯 건 해소 |
