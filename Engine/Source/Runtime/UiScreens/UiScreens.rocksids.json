@@ -17,6 +17,139 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::InputIconBrush::image",
+      "id": "9e8861e81519434db2b0862cb38142ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconBrush::imageSize",
+      "id": "cbafc9b1c052434c8b390917003e3cd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconBrush::tint",
+      "id": "9b21b92ff1764b248e0c1810d1f77968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconHardwareId::deviceName",
+      "id": "ce355e25cfc144e5a4351f98caafe9ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconHardwareId::hardwareId",
+      "id": "374c89f16ef5423dbdb9656c4f86150e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::controllerButtonMaskImage",
+      "id": "802226ed4a1f486486d854795fdbb9fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::controllerImage",
+      "id": "b5e780519fe24b1abae6e44a024e6eaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::device",
+      "id": "3c4a61ec0671484eae1cea3cb3b1eabb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadCategory",
+      "id": "6d7d48bc7fbe46aeaa3cc31cf4d4e039",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadDisplayName",
+      "id": "9be91d1eca15416db3c97a19927ec0cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadHardwareIds",
+      "id": "21cbc0ed55754eb6a1f4bd1958b67dc5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadName",
+      "id": "d7216bf34e0340048417b536a197dfe0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::gamepadPlatformName",
+      "id": "2fadd3a54cee411e8243bcedcce7c0b9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::keyIcons",
+      "id": "4351318a30e14b7b8070213d569356bb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputIconSet::keySetIcons",
+      "id": "4cbc0ef166cc486e8b6d364602669b6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeyIcon::icon",
+      "id": "8fbaa663982e4b7dbebdb614fcb33b27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeyIcon::key",
+      "id": "15d7600eab144db094f7a3917df79949",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeySetIcon::icon",
+      "id": "c4599be6c33f4ebb8feb2f50b47660b1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::InputKeySetIcon::keys",
+      "id": "86693848842a4abcac78624c795cd5e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::Screen::config_",
       "id": "f1330064e3434f888e0cf261d55b0069",
       "aliases": [],
@@ -157,6 +290,41 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::InputIconBrush",
+      "id": "ba424411bf8040a5bcce724b7e9d04f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputIconHardwareId",
+      "id": "0eb40add2feb460a845a17b820722257",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputIconSet",
+      "id": "6dd324cebfc048d986b401731c9ee649",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputKeyIcon",
+      "id": "607a9552f3a744cc9b736758706bb0f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::InputKeySetIcon",
+      "id": "6f6a56c7bcd74512bc63dd58523fd800",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::MouseCaptureMode",
       "id": "6159698106d340f9a601518dd37d69c1",
       "aliases": [],
@@ -187,6 +355,13 @@
       "kind": "type",
       "name": "rocks::ui::ScreenInputConfig",
       "id": "761d69f21d414676bdab303d9c7f3cdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ScreenInputDevice",
+      "id": "fc676082fcf74540925d3e6aef9d1f28",
       "aliases": [],
       "retired": false
     },

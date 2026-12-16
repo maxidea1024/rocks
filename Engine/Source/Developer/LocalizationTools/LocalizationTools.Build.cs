@@ -16,9 +16,13 @@ public sealed class LocalizationTools : EngineModuleRules
     // Core: String and Array appear in the public headers. Localization and TextCatalog: TextCook.h exposes CultureTag and
     // TextCatalogDiagnostic (section 7.6 "LZ5b2a implementation rules"); privately they also give the key grammar, literal limits,
     // the format grammar and outline, rich text markup, the text allocator, the translation file constants and InspectCultureFiles.
-    protected override string[] PublicDependencies => ["Core", "Localization", "TextCatalog"];
+    // ObjectRuntime: AssetTextGather.h takes the package ObjectHandle (section 7.3 "LZ5c3c implementation rules"); privately it also
+    // gives the type registry and the editor display text sources that GatherMetadataTexts reads (section 7.3 "LZ5a2d1
+    // implementation rules").
+    protected override string[] PublicDependencies => ["Core", "Localization", "TextCatalog", "ObjectRuntime"];
 
-    // Projects: FindEngineDirectory, the default repository folder of the text-* commands. ObjectRuntime: the type registry and the
-    // editor display text sources that GatherMetadataTexts reads (section 7.3 "LZ5a2d1 implementation rules").
-    protected override string[] PrivateDependencies => ["Projects", "ObjectRuntime"];
+    // Projects: FindEngineDirectory, the default repository folder of the text-* commands. ReflectionText: the reflection value walk
+    // and the path key text hook that GatherAssetTexts uses (section 7.3 "LZ5c3c implementation rules"). ObjectSerialization: the
+    // unsaveable object test (IsUnsaveableObject) that keeps GatherAssetTexts to the objects a cooked package writes.
+    protected override string[] PrivateDependencies => ["Projects", "ReflectionText", "ObjectSerialization"];
 }
