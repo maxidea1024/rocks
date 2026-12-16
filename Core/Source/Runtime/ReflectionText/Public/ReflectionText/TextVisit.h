@@ -15,7 +15,8 @@ namespace rocks::reflection_text {
 //   배열     := BeginArray(n) 값×n EndArray          (Array·StaticArray — byte 배열은 Bytes 하나)
 //   집합     := BeginSet(n) Value×n EndSet            (Set 원소 — 저장 순서)
 //   사전     := BeginMap(n) (MapKey 값)×n EndMap      (Map 항목 — 저장 순서)
-//   인스턴스 := Absent | Instanced(type, 이름) struct (InstancedStruct)
+//   인스턴스 := Absent | Instanced(type, 이름) struct (InstancedStruct — PropertyBag은 배치
+//               struct, 이름은 비어 있다)
 // 실패를 돌려주면 순회가 그 오류로 멈춘다(VisitValues가 그대로 돌려준다).
 class ValueVisitor {
 public:
@@ -47,7 +48,8 @@ public:
     virtual Result<void> MapKey(const FieldValue& key) noexcept = 0;
     virtual Result<void> EndMap() noexcept = 0;
     // InstancedStruct에 담긴 struct의 타입이다(toolName은 비어 있을 수 있다 — 수동 등록). 뒤에 그
-    // struct가 온다.
+    // struct가 온다. PropertyBag(리플렉션 B9n3b)이면 type은 배치 struct ID(서술에서 결정적)이고
+    // toolName은 비어 있다.
     virtual Result<void> Instanced(TypeId type, StringView toolName) noexcept = 0;
 };
 

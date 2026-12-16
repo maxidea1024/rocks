@@ -1882,6 +1882,37 @@ ObjectSerialization `ObjectSerialization/PropertyBagIdentical.h`: `PropertyBagId
 - **ReflectionText 명령행**: 새 값 모양 `TextValueShape::PropertyBag` — `f=bag(<이름>:<형식>[=<값>],…)`가 서술을 통째로 바꾸고 단일 값을 대입한다(`f=bag()`는 비우기). 형식 철자는 `Bool`·`Int8`…`UInt64`·`Float32`·`Float64`·`String`·`Name`·`Text`·`Enum<도구 이름>`·`Struct<도구 이름>`·`Object<도구 이름>`·`SoftObject<도구 이름>`·`Class<도구 이름>`, 컨테이너는 `Array<T>`·`Set<T>`·`Map<K,T>`다. 같은 이름(대소문자 무시)의 서술이 이미 있으면 그 id를 이어 쓰고, 없으면 id를 이름에서 결정적으로 만든다(BLAKE3 `rocks.propertybag.id.v1` + 소문자 이름의 앞 16 byte — UE는 `NewGuid`. 같은 텍스트가 같은 byte가 되게 한다). 컨테이너 값과 멤버 하나는 `f.<이름>=v`(기존 값 문법)로 넣는다.
 - **JSON**: export는 비었으면 null, 아니면 `{"descs": [{"id", "name", "type", "typeObject"?, "container"?, "keyType"?, "keyTypeObject"?}...], "values": {이름: 값...}}`(type 철자는 명령행과 같고 type object는 도구 이름). import는 null·`{}` 비우기, `descs`가 있으면 서술을 그대로(id 포함) 바꾼 뒤 `values`를 병합한다. 도구 이름 없는 형식은 Unsupported다.
 - **값 순회(VisitValues)**: 묶음은 InstancedStruct처럼 비면 Absent, 아니면 배치 struct와 그 멤버를 방문한다. 그래서 묶음 Text 값이 현지화 수집(text-sync·text-check)에, Soft 값이 쿠킹 참조 수집에 잡힌다.
+- **구현에서 정한 점(B9n3b — 2026-12-17)**:
+  - 결정적 id는 ObjectRuntime 공용 `PropertyBagLayouts::IdFromName(StringView)`다. BLAKE3에 도메인 `rocks.propertybag.id.v1`과 ASCII 소문자로 바꾼 이름 byte를 넣고, 앞 16 byte를 TypeId와 같은 little-endian 두 칸으로 읽는다. Sparks·에디터도 같은 함수를 쓴다.
+  - 값 모양: `TextValue`에 `descs`(서술 목록)를 더한다. `TextValueShape::PropertyBag`에서 `values[i]`는 `descs[i]`의 값이고, 값을 주지 않으면 `present = false`다. id가 0인 서술은 적용할 때 정한다: 지금 묶음에 같은 이름(ASCII 대소문자 무시)의 서술이 있으면 그 id, 없으면 `IdFromName`이다. 명령행은 `#<id>`가 없으면 0으로 읽고, JSON은 `id`가 없을 때만 0이다(명시한 0 id는 둘 다 InvalidValue — "없음"과 구별되지 않는다). 정한 id는 적용 단위의 지역 사본에 쓴다(입력 값은 바뀌지 않아 다른 대상에 다시 적용할 수 있다).
+  - 명령행 문법: 값 텍스트가 `bag(`(대소문자 무시)로 시작해 `)`로 끝나야 묶음 값이다.
+    - 안쪽 항목은 escape되지 않은 `,` 가운데 `<>` 밖의 것으로 나눈다(목록 escape 표). 항목은 `<이름>[#<id>]:<형식>[=<값>]`이다. 이름은 첫 `:`까지이고(그 안의 첫 `#` 뒤는 id) 목록 escape(`\,`·`\;`·`\:`)를 푼다. `#`은 이름 금지 문자라 모호하지 않다. id는 36자·32자 Guid 텍스트이고 0이 아니어야 한다. 형식은 `<>` 밖의 첫 `=`까지, 나머지가 값이다.
+    - 형식 철자는 대소문자를 무시한다. 컨테이너는 한 겹만 받고, Map 키는 단일 형식이다.
+    - `<>` 안의 대상은 ClassRef 텍스트처럼 도구 이름(`AcquireByToolName`) 또는 TypeId(36자 하이픈 또는 32자 rocksids 표기, 소문자)다. enum은 도구 이름 색인이 없으므로(`AcquireByToolName`은 클래스·struct만 연다) TypeId만 받는다. 출력은 도구 이름이 있으면 그 이름, 없으면(enum·수동 등록) TypeId다 — 그래서 묶음 서술은 늘 텍스트로 쓸 수 있다.
+    - 진단:
+      - 문법 오류, 모르는 철자, 컨테이너 안 컨테이너, 이름 규칙 위반(`IsPropertyBagNameValid`), 같은 이름 두 번, 형식 종류가 다른 도구 이름(Enum 자리의 struct 등): InvalidValue
+      - 등록되지 않은 도구 이름: UnknownType
+      - 컨테이너·Struct 형식에 값을 줌, 잘못된 `#<id>`: InvalidValue(멤버는 경로 `f.<이름>=v`로 쓴다)
+      - 항목 수가 `maxElements`를 넘음: OutOfRange
+    - 값은 그 형식의 단일 값 표기(`ParseTextScalar`)다. 서술 규칙 위반(담을 수 없는 struct·키 규칙 등)은 적용 때 `PathSetPropertyBagDescs`가 InvalidValue 진단으로 낸다. 같은 호출의 호출 오류(배치 등록의 OutOfMemory, 생성 스레드 밖 새 배치 WrongThread, ShuttingDown 등 — 경로 연산이 사유 InvalidValue를 붙여도)는 진단이 아니라 Prepare·Append의 실패다(10.2절 경로 연산 실패의 진단 변환).
+    - 읽기가 실패하면(진단·오류 모두) 값은 빈 값으로 돌아온다.
+  - 대입 묶음에서 묶음은 InstancedStruct처럼 값 단위(상자 — `ValueCopy<PropertyBag>`)이고 override 경로는 묶음에서 자른다. 적용 순서는 셋이다.
+    1. 자리를 만든다. Map 값이 없으면 빈 값을 넣고, Array index가 길이와 같으면 끝에 더한다.
+    2. id를 정하고 `PathSetPropertyBagDescs`를 부른다.
+    3. 값마다 멤버 경로(끝 단계 + 서술 id)로 `PathWrite`한다.
+
+    ReadOnly 호출 끝 대조는 배치 id와 멤버를 깊게 본다(InstancedStruct 대조와 같다). 멤버 대입 `f.m=v`는 준비 상태 resolver로 같은 묶음의 앞 서술 바꾸기 위에서 해석된다.
+  - 줄 내보내기: 빈 묶음은 `f=bag()`이다. 비지 않으면 값 없는 `f=bag(<이름>[#<id>]:<형식>,…)` 한 줄 뒤에 멤버 줄을 쓴다(InstancedStruct의 타입 줄 + 멤버 줄과 같다). `FormatTextValue`는 묶음 모양의 값이 있는 항목을 `=<값>`과 함께 쓴다.
+    - id는 `IdFromName(이름)`과 다를 때만 쓴다(C++ API·JSON·Sparks·UE 가져오기로 만든 id). 그래서 줄 복사·붙여넣기가 JSON처럼 서술 id(StateTree 바인딩이 가리키는 것)와 배치 TypeId를 보존한다. 쓰지 않은 id는 적용 대상의 같은 이름 규칙을 따르므로, 같은 이름의 다른 id를 가진 묶음에 붙이면 그 id를 이어 쓴다(새 객체·빈 묶음에서는 원래 id와 같다).
+  - JSON:
+    - 내보내기의 서술 객체 칸은 `id`(36자 소문자)·`name`·`type`(형식 철자의 종류 부분, 예: `Enum`)·`typeObject`(명령행 `<>` 안과 같은 도구 이름 또는 TypeId)·`container`(`Array`·`Set`·`Map`)·`keyType`·`keyTypeObject`다. 칸은 해당할 때만 쓴다.
+    - `values`는 배치 struct의 멤버 객체다(키 = 서술 이름).
+    - 가져오기:
+      - null·`{}`는 비운다.
+      - `descs`가 있으면 그 목록으로 서술을 바꾸고(통째 교체 — Map MergeByKey여도 그 항목은 교체), 준비 상태 resolver로 새 배치를 열어 `values`를 병합한다.
+      - `descs` 없이 `values`만 있으면 지금 배치에 병합한다(빈 묶음이면 InvalidValue).
+      - 모르는 칸, 0 id, 서술 수가 `maxElements`를 넘음(OutOfRange)은 진단이다(그 밖의 서술 진단은 명령행과 같다).
+  - 값 순회: 비지 않은 묶음은 `Instanced(배치 TypeId, 빈 이름)` 뒤 배치 struct다. 기존 visitor 넷(Nugget 키 기록·bundle 태그·SetText·Outliner)은 이름을 쓰지 않는다. 키 기록은 배치 TypeId(서술에서 결정적)를 쓴다.
 
 ### 28.6 소비자(B9n4)
 

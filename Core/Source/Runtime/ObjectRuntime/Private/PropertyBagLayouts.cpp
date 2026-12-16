@@ -387,6 +387,29 @@ TypeId PropertyBagLayouts::TypeIdOf(Span<const PropertyBagPropertyDesc> descs) n
     return TypeId{BagReadLittleEndian(hash.bytes), BagReadLittleEndian(hash.bytes + 8)};
 }
 
+Guid PropertyBagLayouts::IdFromName(StringView name) noexcept {
+    constexpr usize ChunkBytes = 64;
+    ContentHasher hasher;
+    BagHashBytes(hasher, PropertyBagIdDomain, sizeof(PropertyBagIdDomain) - 1);
+    // ASCII 소문자로 바꾸며 조각마다 넣는다(이름 비교 규칙 NameTextEquals와 같다).
+    uint8 chunk[ChunkBytes];
+    const char* data = name.Data();
+    const usize size = name.ByteCount();
+    for (usize start = 0; start < size; start += ChunkBytes) {
+        const usize count = size - start < ChunkBytes ? size - start : ChunkBytes;
+        for (usize index = 0; index < count; ++index) {
+            const char letter = data[start + index];
+            chunk[index] =
+                static_cast<uint8>(letter >= 'A' && letter <= 'Z' ? letter - 'A' + 'a' : letter);
+        }
+
+        BagHashBytes(hasher, chunk, count);
+    }
+
+    const ContentHash hash = hasher.Finish();
+    return Guid{BagReadLittleEndian(hash.bytes), BagReadLittleEndian(hash.bytes + 8)};
+}
+
 Result<UniquePtr<PropertyBagLayout>>
 PropertyBagLayouts::Build(Span<const PropertyBagPropertyDesc> descs, TypeId type,
                           PropertyBagError& reason) noexcept {

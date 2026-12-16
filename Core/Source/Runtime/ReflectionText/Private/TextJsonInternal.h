@@ -115,6 +115,19 @@ inline TextSlot PartSlot(const TextSlot& slot, TextSlotPart part) noexcept {
 // 타입 도구 이름).
 inline constexpr StringView InstancedTypeKey = "_structType";
 
+// PropertyBag JSON 객체의 키다(리플렉션 B9n3b — Docs/Design/ReflectionExtensions.ko.md 28.5절:
+// `{"descs": [{"id", "name", "type", "typeObject"?, "container"?, "keyType"?,
+// "keyTypeObject"?}...], "values": {서술 이름: 값...}}`).
+inline constexpr StringView BagDescsKey = "descs";
+inline constexpr StringView BagValuesKey = "values";
+inline constexpr StringView BagIdKey = "id";
+inline constexpr StringView BagNameKey = "name";
+inline constexpr StringView BagTypeKey = "type";
+inline constexpr StringView BagTypeObjectKey = "typeObject";
+inline constexpr StringView BagContainerKey = "container";
+inline constexpr StringView BagKeyTypeKey = "keyType";
+inline constexpr StringView BagKeyTypeObjectKey = "keyTypeObject";
+
 // Localized Text JSON 객체의 키다(리플렉션 B9l — Docs/Design/ReflectionExtensions.ko.md 10.4절:
 // `{"id": "<36자 TextId>", "revision": <sourceRevision>, "source": "<fallback 원문>"}`).
 inline constexpr StringView TextIdKey = "id";
