@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 22(2026-12-17 — 세부 16 공개 프로젝트 설정 쓰기, 41.6절 3). 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -216,9 +216,15 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
       - Editor Preferences: Editor.Inspector 절을 고르고 행 `preserveScaleRatio` 값이 config 값과 같은지 본다. 캡처 `EditorPreferences.ppm`.
       - 두 패널 모두: 쓸 층이 없으면(구현 중 확인 — 사람 없는 실행은 Sealed라 사용자 층이 없고, 설정은 self-test 프로젝트를 열기 전에 시작해 프로젝트 층도 없다, STD36) 보기가 읽기 전용이고 안내 줄이 보이며 저장 줄이 숨고 Reset·행 편집이 꺼진다. 그래서 self-test는 쓰지 않는다 — 쓰기·Reset 흐름은 EditorTests(`SettingsSession_*`·`SettingsView_*`)가 본다.
     - 세션 공개: `ExportConfigValue(type, JsonDocument&)` — 연 절(대리 객체가 있는 절)의 지금 config 값이다. 오류: 시작 전 NotReady, 열지 않은 절·config 값 없음 NotFound, 내보내기 오류.
+16. **공개 프로젝트 설정 쓰기(41장 41.6절 3 WSP1d3 — UE `UGameMapsSettings::SetGlobalDefaultGameMode` + `ISettingsSection::Save`).** 다른 편집기 모듈이 설정 화면 밖에서 프로젝트 설정 필드 하나를 쓴다(Sparks 콤보 Project Settings 절).
+    - `SettingsEditorModuleApi::CanWriteProjectSettings(const config::ConfigContext&)` — 프로젝트 층이 있는지다(`SettingsTarget::CanWrite(ProjectSettings)`와 같은 판정 — 프로젝트 폴더). UE는 설정 파일이 읽기 전용·체크아웃 필요면 끈다(`CanSelectGameModeBlueprint`) — Rocks는 소스 관리 연동이 없어 층 유무만 보고, 파일 쓰기 실패는 쓰기 오류로 돌려준다.
+    - `SettingsEditorModuleApi::WriteProjectSetting(config::ConfigContext&, TypeId type, StringView field, StringView jsonValue)` → `Result<ProjectSettingWrite>`(`shadowed` — 더 강한 층에 가려 값이 바뀌지 않음). type의 branch·section은 `GetSettingsTypes`에서 찾고, 프로젝트 층 파일 `<Project>/Config/<Branch>.json5`에 `{"<Section>": {"<field>": <jsonValue>}}`를 쓰고 Sync한다(설정 화면 쓰기와 같은 `SettingsTarget::Write` 길 — Json5Edit·원자 교체). 열린 설정 세션은 이 Sync를 바깥 변경으로 받아 그 절을 다시 읽는다(STD135). 기록부 밖이다(UE도 Transaction이 없다).
+    - 오류: 등록되지 않은 type NotFound, Editor branch(사용자 층 — 설정 화면 길) InvalidArgument, 빈 field·jsonValue InvalidArgument, 프로젝트 층 없음 PermissionDenied, 층 입력 거부 InvalidArgument, 파일 읽기·쓰기 오류. 실패면 config 값은 그대로다. 로그는 부르는 쪽이 남긴다.
+    - 공개 헤더 `SettingsEditor/ProjectSettingWrite.h`(결과 struct). 구현은 모듈이 부를 때마다 `SettingsTarget`을 만들어 `Prepare` 뒤 쓴다(층 폴더는 config 문맥의 지금 값).
 
 ### 31.5 시험
 
+- EditorTests `SettingsProjectWrite_*`(세부 16): 프로젝트 층 필드 쓰기(파일·config 값·다른 멤버 그대로), 미등록 NotFound·Editor branch InvalidArgument·층 없음 PermissionDenied, 빈 인자 InvalidArgument.
 - Core(FoundationTests·CoreFoundationTests):
   - `GetSettingsTypes`의 등록 순서.
   - `ClearPath`(값 드러남·빈 섹션 지움·없는 경로 무동작·다른 층 무관·출처 스택 갱신).
@@ -293,3 +299,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 19 | 2026-12-12 | ST5g 교차 검증 반영: `Json5RemoveMember` 공백 원문은 빈 객체(파일 없는 프로젝트 Reset 실패 수정)·주석 있는 객체는 접지 않음, 다시 읽기 대기 중 버린 편집은 쓸 수 있는 대리 객체 모두 다시 읽기, 쓰기 비교 실패는 다시 읽기 + Fail 알림, 자기 쓰기 Sync에 든 같은 섹션 바깥 변경 감지, 재시작 알림 `SettingsRestartNotice`(모듈 수명), 기본 범주 글 Loc, `InspectorPreferences` 사용자 층 없음은 Info 한 번, STD132 다름 문구·세부 9 copy null·세부 14 c1 경로 단계 정정, 31.6절 주의, EditorTests 3 더함 |
 | 20 | 2026-12-14 | 세부 1: 노출 필드 없는 설정 struct는 절을 만들지 않음(36장 PA2b 리뷰 — `PlacementUserSettings`가 빈 절로 보였다), 시험 하나 |
 | 21 | 2026-12-16 | 세부 1: 절 이름·설명은 타입 메타데이터 Text(`TypeDisplayName`·`TypeHelp`), `SettingsSectionDesc` 이름·설명은 Text, 섹션 이름 낱말 나눔 없앰(표시 이름 없던 엔진 설정 struct 8개에 `DisplayName`) — Localization 6.2절 LZ5a3c |
+| 22 | 2026-12-17 | 세부 16: 공개 프로젝트 설정 쓰기 `CanWriteProjectSettings`·`WriteProjectSetting`(UE SetGlobalDefaultGameMode + Section Save — 41.6절 3 WSP1d3), 31.5 `SettingsProjectWrite_*` |
