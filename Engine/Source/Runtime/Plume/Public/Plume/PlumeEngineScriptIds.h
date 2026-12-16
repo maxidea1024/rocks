@@ -54,6 +54,68 @@ inline constexpr AssetId PlumeEngineScriptTransformVectorId{
 inline constexpr Guid PlumeEngineScriptTransformVectorVersionId{0x9fee388021d44065ull,
                                                                 0x93f2b87f7a8c91c7ull};
 
+// 회전 라이브러리 함수(Functions/Rotation/ — 06.12.15절 PU4f2b2)다.
+// Angle Unit Converter: 도·정규화 각(1 = 360도)·라디안 사이 각 바꾸기.
+inline constexpr AssetId PlumeEngineScriptAngleUnitConverterId{
+    Guid{0x88c6db2b4a9440f1ull, 0xb92f7d74196ccddfull}};
+inline constexpr Guid PlumeEngineScriptAngleUnitConverterVersionId{0x5be5a06593fd4b82ull,
+                                                                   0x8e74c3145142587aull};
+
+// Axis Angle To Quaternion: 축(XYZ)과 각(W, 라디안)의 사원수.
+inline constexpr AssetId PlumeEngineScriptAxisAngleToQuaternionId{
+    Guid{0xd544a9c972d143abull, 0x9c47df52c2b8527eull}};
+inline constexpr Guid PlumeEngineScriptAxisAngleToQuaternionVersionId{0x1b4649b90f8c4d02ull,
+                                                                      0xb9401da4d5eae628ull};
+
+// Find Quat Between: From 방향을 To 방향으로 돌리는 가장 짧은 회전.
+inline constexpr AssetId PlumeEngineScriptFindQuatBetweenId{
+    Guid{0xe5e5fc68c06446a5ull, 0x969a92c7622d88c3ull}};
+inline constexpr Guid PlumeEngineScriptFindQuatBetweenVersionId{0x461fc80d0b9e4ccbull,
+                                                                0x85dc616f5aea26d2ull};
+
+// Invert Quaternion: 사원수의 반대 회전(켤레).
+inline constexpr AssetId PlumeEngineScriptInvertQuaternionId{
+    Guid{0x462f56600bac4863ull, 0x98f1bb17db3922ffull}};
+inline constexpr Guid PlumeEngineScriptInvertQuaternionVersionId{0x7e955c6ad3434b73ull,
+                                                                 0xa7f5cc44ae8eb4c4ull};
+
+// Make Quaternion From 3 Basis Vectors: 세 기준 축 벡터가 X·Y·Z 축인 회전의 사원수.
+inline constexpr AssetId PlumeEngineScriptMakeQuaternionFrom3BasisVectorsId{
+    Guid{0xbf2b1c4a620f41a5ull, 0xbe81bf62fb32c916ull}};
+inline constexpr Guid PlumeEngineScriptMakeQuaternionFrom3BasisVectorsVersionId{
+    0x1c3bd3e67a7946b1ull, 0xb38712455403da91ull};
+
+// Matrix To Quaternion: 회전 행렬의 방향 사원수(UE VM 판 식).
+inline constexpr AssetId PlumeEngineScriptMatrixToQuaternionId{
+    Guid{0xdefbc49faa204d61ull, 0x95530089cf914c71ull}};
+inline constexpr Guid PlumeEngineScriptMatrixToQuaternionVersionId{0x2abbcdd90205457cull,
+                                                                   0xa2f3d815b140699aull};
+
+// Multiply Quaternion: 두 회전 합치기(B 먼저, 그다음 A).
+inline constexpr AssetId PlumeEngineScriptMultiplyQuaternionId{
+    Guid{0x18fa62c0f9c3451aull, 0xbb36aea490bcff81ull}};
+inline constexpr Guid PlumeEngineScriptMultiplyQuaternionVersionId{0xa3968fa39d1049edull,
+                                                                   0x9c54dbc511f528e8ull};
+
+// Multiply Vector With Quaternion: 벡터를 사원수로 돌리기.
+inline constexpr AssetId PlumeEngineScriptMultiplyVectorWithQuaternionId{
+    Guid{0xd3f77936b4d348c1ull, 0x9d8371043d7a9593ull}};
+inline constexpr Guid PlumeEngineScriptMultiplyVectorWithQuaternionVersionId{0x40805781557b4e2cull,
+                                                                             0xa20e49e90897311dull};
+
+// Transform Stack Rotation: 벡터·법선·접선·종법선을 회전 모드(공간·축과
+// 각·Yaw/Pitch/Roll·사원수·행렬)로 돌리기.
+inline constexpr AssetId PlumeEngineScriptTransformStack_RotationId{
+    Guid{0xef038e5f5ecf42edull, 0xaf881c0fe137bd36ull}};
+inline constexpr Guid PlumeEngineScriptTransformStack_RotationVersionId{0xbbf6080d68fd4e2dull,
+                                                                        0xa91ba27cada7cd76ull};
+
+// XYZ Rotation To Quaternion: X·Y·Z 축 회전(정규화 각)의 사원수.
+inline constexpr AssetId PlumeEngineScriptXYZRotationToQuaternionId{
+    Guid{0x4998161b563443d5ull, 0xa3caeb6043598aedull}};
+inline constexpr Guid PlumeEngineScriptXYZRotationToQuaternionVersionId{0xad6fdb3588c0449dull,
+                                                                        0x81ee47bf724b53fbull};
+
 // 무작위 라이브러리 함수(Functions/V2/ — 06.12.15절 PU4f2a)다.
 // Calculate Random Bool: 무작위 참·거짓(Integer 함수 [0, 1]을 bool로).
 inline constexpr AssetId PlumeEngineScriptCalculateRandomBoolId{
@@ -102,6 +164,38 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptTransformVectorId, PlumeEngineScriptTransformVectorVersionId,
      "/Engine/Plume/Functions/Localspace/TransformVector",
      "SourceArt/Plume/Functions/Localspace/TransformVector.rplumescript"},
+    {PlumeEngineScriptAngleUnitConverterId, PlumeEngineScriptAngleUnitConverterVersionId,
+     "/Engine/Plume/Functions/Rotation/AngleUnitConverter",
+     "SourceArt/Plume/Functions/Rotation/AngleUnitConverter.rplumescript"},
+    {PlumeEngineScriptAxisAngleToQuaternionId, PlumeEngineScriptAxisAngleToQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/AxisAngleToQuaternion",
+     "SourceArt/Plume/Functions/Rotation/AxisAngleToQuaternion.rplumescript"},
+    {PlumeEngineScriptFindQuatBetweenId, PlumeEngineScriptFindQuatBetweenVersionId,
+     "/Engine/Plume/Functions/Rotation/FindQuatBetween",
+     "SourceArt/Plume/Functions/Rotation/FindQuatBetween.rplumescript"},
+    {PlumeEngineScriptInvertQuaternionId, PlumeEngineScriptInvertQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/InvertQuaternion",
+     "SourceArt/Plume/Functions/Rotation/InvertQuaternion.rplumescript"},
+    {PlumeEngineScriptMakeQuaternionFrom3BasisVectorsId,
+     PlumeEngineScriptMakeQuaternionFrom3BasisVectorsVersionId,
+     "/Engine/Plume/Functions/Rotation/MakeQuaternionFrom3BasisVectors",
+     "SourceArt/Plume/Functions/Rotation/MakeQuaternionFrom3BasisVectors.rplumescript"},
+    {PlumeEngineScriptMatrixToQuaternionId, PlumeEngineScriptMatrixToQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/MatrixToQuaternion",
+     "SourceArt/Plume/Functions/Rotation/MatrixToQuaternion.rplumescript"},
+    {PlumeEngineScriptMultiplyQuaternionId, PlumeEngineScriptMultiplyQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/MultiplyQuaternion",
+     "SourceArt/Plume/Functions/Rotation/MultiplyQuaternion.rplumescript"},
+    {PlumeEngineScriptMultiplyVectorWithQuaternionId,
+     PlumeEngineScriptMultiplyVectorWithQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/MultiplyVectorWithQuaternion",
+     "SourceArt/Plume/Functions/Rotation/MultiplyVectorWithQuaternion.rplumescript"},
+    {PlumeEngineScriptTransformStack_RotationId, PlumeEngineScriptTransformStack_RotationVersionId,
+     "/Engine/Plume/Functions/Rotation/TransformStack/TransformStack_Rotation",
+     "SourceArt/Plume/Functions/Rotation/TransformStack/TransformStack_Rotation.rplumescript"},
+    {PlumeEngineScriptXYZRotationToQuaternionId, PlumeEngineScriptXYZRotationToQuaternionVersionId,
+     "/Engine/Plume/Functions/Rotation/XYZRotationToQuaternion",
+     "SourceArt/Plume/Functions/Rotation/XYZRotationToQuaternion.rplumescript"},
     {PlumeEngineScriptCalculateRandomBoolId, PlumeEngineScriptCalculateRandomBoolVersionId,
      "/Engine/Plume/Functions/V2/CalculateRandomBool",
      "SourceArt/Plume/Functions/V2/CalculateRandomBool.rplumescript"},

@@ -40,6 +40,12 @@ uint64 MonotonicTickFrequency() noexcept {
     return detail::PosixMonotonicTickFrequency();
 }
 
+// 기계 전체 CPU 시간은 플랫폼마다 원천이 달라(Linux /proc/stat, Apple host_statistics) 아직 읽지
+// 않는다 — 시간을 재는 실행은 경고하고 진행한다(UT3 판정은 Win64).
+CpuTimesQuery QueryCpuTimes(CpuTimes&) noexcept {
+    return CpuTimesQuery::Unsupported;
+}
+
 bool TryUtcTicks(int64& ticks) noexcept {
     timespec time{};
     if (clock_gettime(CLOCK_REALTIME, &time) != 0) {

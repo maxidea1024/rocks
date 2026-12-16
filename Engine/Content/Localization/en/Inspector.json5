@@ -112,6 +112,12 @@
     "Inspector.Reference.UseSelectedAsset": {
       "source": "Use Selected Asset from the Asset Browser"
     },
+    "Inspector.Rows.MoreElements": {
+      "source": "{Count, plural, one {# more element} other {# more elements}}",
+      "args": {
+        "Count": "number"
+      }
+    },
     "Inspector.Transform.Location": {
       "source": "Location"
     },

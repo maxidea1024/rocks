@@ -1278,8 +1278,8 @@ void ListView::AlignRequested(double top, double bottom, float viewHeight) noexc
     }
 }
 
-float ListView::MeasuredHeight(uint32 index, float estimate) const noexcept {
-    const float* height = measured_.Find(ItemAt(index).key);
+float ListView::MeasuredHeight(uint64 key, float estimate) const noexcept {
+    const float* height = measured_.Find(key);
     return height ? *height : estimate;
 }
 
@@ -1388,9 +1388,9 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
 
     for (uint32 pass = 0; pass < MeasuredArrangePasses; ++pass) {
         const float estimate = EstimatedRowHeight();
-        if (requestedIndex_ && *requestedIndex_ < count && viewHeight > 0) {
+        if (requestedIndex_ && requestedKey_ && *requestedIndex_ < count && viewHeight > 0) {
             const double top = TopOf(*requestedIndex_, estimate);
-            AlignRequested(top, top + MeasuredHeight(*requestedIndex_, estimate), viewHeight);
+            AlignRequested(top, top + MeasuredHeight(*requestedKey_, estimate), viewHeight);
         } else if (anchor && *anchor < count) {
             // 앞 행의 높이가 바뀌어도 보던 행이 화면에서 움직이지 않게 한다.
             offset_ = TopOf(*anchor, estimate) + anchorDelta;
@@ -1461,8 +1461,7 @@ Result<void> ListView::ArrangeMeasured(const Geometry& geometry, uint32 count) n
     }
 
     for (usize i = 0; i < items_.Size(); ++i) {
-        const uint32 index = first_ + static_cast<uint32>(i);
-        const float height = MeasuredHeight(index, estimate);
+        const float height = MeasuredHeight(items_[i].key, estimate);
         auto placed = ChildAt(i)->ArrangeIfNeeded(GetGeometry().MakeChild(
             {rowWidth, height}, {1, 0, 0, 1, 0, static_cast<float>(y - offset_)}, {}, {}));
         if (!placed) {

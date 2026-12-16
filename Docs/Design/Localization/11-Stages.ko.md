@@ -108,7 +108,8 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a2d2b | 호스트: 모든 리플렉션 모듈과 프로젝트 모듈을 싣고 context를 주는 실행 파일(권장: Strata 명령 모드 — UE `UnrealEditor-Cmd -run=GatherText`, Strata가 리플렉션 모듈을 모두 싣게 한 뒤, Strata 세션과 맞춘다) |
 | LZ5a2d3 | 엔진 `en/Meta` 생성·커밋과 `--check` 시험 |
 | LZ5a3a | PropertyGrid 이름·툴팁 Text(6.2절 "LZ5a3 구현 규칙"): `PropertyGridItem::displayName`·`toolTip`을 Text로, 행 label·툴팁이 그대로 씀, 검색·복사·접근성 이름은 지금 언어 글자(내부 이름도 검색) |
-| LZ5a3b | Inspector 표시 Text: 필드 이름·도움말·타입 머리·범주 행·enum 콤보, `FieldHandle::displayName` Text |
+| LZ5a3b1 | Inspector 짓기 행 Text(6.2절 "LZ5a3 구현 규칙"): 필드 이름·도움말은 메타데이터 Text(선언 타입 기준), 범주·묶음 행은 `CategoryText`(범주 없는 필드의 범주는 `TypeDisplayName`), 객체 구획 행은 레이아웃 `Loc`, 원소·키 행은 값 Text, 남은 원소 수 행은 `Loc` 복수 서식 |
+| LZ5a3b2 | Inspector 값 편집기·머리 Text: enum 콤보 항목·툴팁(`EnumeratorDisplayName`·`EnumeratorHelp`), 형 고르기 후보 `InspectorTypeChoice::displayName` Text(정렬은 원문), 이름 칸의 타입 이름 |
 | LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text, 배치 목록 검색 |
 | LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |

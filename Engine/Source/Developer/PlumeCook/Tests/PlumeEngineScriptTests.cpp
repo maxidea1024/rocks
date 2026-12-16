@@ -22,8 +22,8 @@ constexpr StringView EngineScriptMissingFolder = "SourceArt/Plume/Missing";
 constexpr StringView EngineScriptSourceExtension = ".rplumescript";
 constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // 엔진 원본 전체의 호출 노드 수다(Bool 1 + Unit Vector 8 + Transform Vector·Position 각 1 + Gravity
-// 1).
-constexpr usize EngineScriptCallNodes = 12;
+// 1 + Make Quaternion From 3 Basis Vectors 1 + Transform Stack Rotation 37).
+constexpr usize EngineScriptCallNodes = 50;
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
@@ -124,8 +124,11 @@ TEST(PlumeCook_EngineScriptSources) {
     CHECK(nodes.Size() >= graphs.Size());
     // 호출 노드는 Calculate Random Bool의 Integer 호출 하나, Calculate Random Unit Vector의 여덟
     // 개(Range·Float 각 넷 — 06.12.15절 PU4f2a), Transform Vector·Position의 Transform Base 호출
-    // 각 하나와 Gravity Force의 Transform Vector 호출 하나(PU4f2b1)다. 부르는 스크립트가 들어오면
-    // 이 수가 는다.
+    // 각 하나와 Gravity Force의 Transform Vector 호출 하나(PU4f2b1), Make Quaternion From 3 Basis
+    // Vectors의 Matrix To Quaternion 호출 하나와 Transform Stack Rotation의 서른일곱 개(모드별
+    // Transform Vector 넷, Axis Angle 여덟, 벡터 넷 × 사원수 모드 셋의 Multiply Vector With
+    // Quaternion 열둘, Yaw / Pitch / Roll 일곱, Quaternion 여섯 — PU4f2b2)다. 부르는 스크립트가
+    // 들어오면 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
 }
 

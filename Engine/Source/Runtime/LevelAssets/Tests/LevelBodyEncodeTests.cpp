@@ -62,18 +62,20 @@ struct LoadedProbe {
     bool inWorldAtCall = true;
 };
 
-void RecordLoaded(void* user, ObjectHandle level) noexcept {
+Result<void> RecordLoaded(void* user, ObjectHandle level) noexcept {
     LoadedProbe& probe = *static_cast<LoadedProbe*>(user);
     ++probe.calls;
     probe.level = level;
     probe.inWorldAtCall = probe.world->HasLevel(level);
     auto borrowed = probe.world->Objects().Resolve<Level>(probe.world->Access(), level);
     if (!borrowed) {
-        return;
+        return Result<void>::Success();
     }
 
     auto value = borrowed.Value().Get();
     probe.adoptedAtCall = !value || value.Value()->IsAdopted();
+
+    return Result<void>::Success();
 }
 
 } // namespace

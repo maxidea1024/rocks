@@ -721,7 +721,7 @@ Result<void> BuildLodConstraints(const ClothSolverState& state, ClothSolverLod& 
         return attached;
     }
 
-    return BuildLodPressure(lod, mesh);
+    return BuildLodVelocityField(lod, mesh);
 }
 
 void PrepareStiffness(ClothStiffness& stiffness, const ClothWeightedValue& value, float dt,
