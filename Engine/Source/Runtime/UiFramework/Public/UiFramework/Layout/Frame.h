@@ -41,7 +41,8 @@ public:
     Result<void> SetBrush(const Brush& brush) noexcept;
     const Brush& GetBrush() const noexcept;
     // 테마로 푸는 바탕이다(UE SBorder BorderImage — Docs/Design/UiToolkit 23.2절). 그릴 때마다 지금
-    // 테마·전경색 문맥으로 풀므로 테마를 바꿔도 따라간다. color는 그대로 tint로 곱한다. 기본
+    // 테마·전경색 문맥으로 풀므로 테마를 바꿔도 따라간다. color는 그대로 tint로 곱한다. 칠하지 않는
+    // 그릇으로 쓰려면 StyleBrush::None()을 준다 — 기본 brush(Brush{})는 흰 사각형을 그린다. 기본
     // 테마로 풀리지 않는 brush는 InvalidArgument다.
     //
     // 사용 예:
