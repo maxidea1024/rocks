@@ -944,6 +944,9 @@ ROCKS_OBJECTRUNTIME_API const void* ErasedOptionalStructNativeType() noexcept;
 
 // 외부 instance의 엔진 수명 hook 종류다(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1a —
 // 엔진 수명 dispatch가 C++ 가상 함수와 함께 부른다). 비트 합(1 << 값)이 선언한 hook이다.
+// Construct는 게임 hook을 돌리지 않는 엔진 계층(World 편집 모드)이 값을 decode하지 않은 새 객체에
+// 등록 뒤 한 번 부르는 생성 초기화다(UE 생성자·construction script 대응 — ScriptRuntime 35장
+// 32.110절 f3c-D2). 게임 hook을 돌리는 계층은 부르지 않는다(Awake fresh가 생성 초기화를 겸한다).
 enum class ExternalLifecycleHook : uint8 {
     Awake,
     Enable,
@@ -953,6 +956,7 @@ enum class ExternalLifecycleHook : uint8 {
     LateTick,
     Disable,
     Destroy,
+    Construct,
     Count
 };
 
@@ -1010,11 +1014,11 @@ struct ExternalLifecycleCall {
     double deltaSeconds = 0.0;
     // Destroy의 정리 이유다.
     ExternalEndReason endReason = ExternalEndReason::Destroyed;
-    // Awake: 값을 decode하지 않은 새 객체다(통로가 새 객체 초기화를 부를지 정한다 — 로드·편입·
-    // 복원은 거짓).
+    // Awake·Construct: 값을 decode하지 않은 새 객체다(통로가 새 객체 초기화를 부를지 정한다 —
+    // 로드·편입·복원은 거짓, Construct는 늘 참).
     bool fresh = false;
-    // Awake·Enable: 그 객체를 처음 활성화하는 생성·편입 묶음 안이다(재활성화면 거짓). 이때의
-    // Faulted는 그 생성의 실패다.
+    // Awake·Enable·Construct: 그 객체를 처음 활성화하는 생성·편입 묶음 안이다(재활성화면 거짓).
+    // 이때의 Faulted는 그 생성의 실패다.
     bool spawning = false;
     // 이 진입의 엔진 프레임이 pause인지다(디버그 단일 스텝 프레임은 pause가 아니다). 통로가 pause
     // 중 실행하지 않을 hook(스크립트 Start 등)을 판단한다.
@@ -1032,8 +1036,8 @@ enum class ExternalLifecycleOutcome : uint8 {
     // Start만: hook이 정지했다(완료는 통로 쪽이 엔진 계층에 따로 알린다 — World
     // CompleteExternalStart).
     Pending,
-    // Awake와 spawning Enable만: hook fault·실패로 그 생성이 실패한다(SL 5.1절 SD43). 그 밖의 hook
-    // fault는 통로가 처리하고 Done을 돌려준다.
+    // Awake·Construct와 spawning Enable만: hook fault·실패로 그 생성이 실패한다(SL 5.1절 SD43). 그
+    // 밖의 hook fault는 통로가 처리하고 Done을 돌려준다.
     Faulted
 };
 
