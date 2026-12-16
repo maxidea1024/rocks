@@ -8,6 +8,7 @@
 #include <Platform/Win64/WideString.h>
 #include <Input/TouchIndexAllocator.h>
 #include <PlatformWindow/Window.h>
+#include <PlatformWindow/MouseLockArea.h>
 
 #include "../Common/GamepadMotorMapping.h"
 #include "../Common/ModifierLatch.h"
@@ -1113,6 +1114,18 @@ public:
     Result<void> SetMouseLocked(bool locked) noexcept override {
         AssertOwnerThread();
         mouseLocked_ = locked;
+        ApplyMouseClip();
+        return Result<void>::Success();
+    }
+
+    Result<void> SetMouseLockArea(const IntRect& clientArea) noexcept override {
+        AssertOwnerThread();
+        if (!clientArea.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        mouseLockArea_ = clientArea;
+        lockAreaMissReported_ = false;
         ApplyMouseClip();
         return Result<void>::Success();
     }
@@ -2681,8 +2694,26 @@ private:
         RECT client{};
         POINT corners[2]{};
         if (mouseLocked_ && focused_ && !minimized_ && GetClientRect(window_, &client)) {
-            corners[0] = {client.left, client.top};
-            corners[1] = {client.right, client.bottom};
+            // 영역이 있으면 client로 자른 그 사각형에 가둔다(SetMouseLockArea).
+            const IntRect clip =
+                MouseLockClip(static_cast<int32>(client.right - client.left),
+                              static_cast<int32>(client.bottom - client.top), mouseLockArea_);
+            if (clip.IsEmpty()) {
+                // 이동·크기 바뀜마다 불리므로 겹침이 없어질 때 한 번만 알린다.
+                if (!mouseLockArea_.IsEmpty() && !lockAreaMissReported_) {
+                    Log::Warning(LogWin64Window,
+                                 "The mouse lock area does not overlap the client area; the "
+                                 "cursor is not confined");
+                    lockAreaMissReported_ = true;
+                }
+
+                ReleaseMouseClip();
+                return;
+            }
+
+            lockAreaMissReported_ = false;
+            corners[0] = {client.left + clip.min.x, client.top + clip.min.y};
+            corners[1] = {client.left + clip.max.x, client.top + clip.max.y};
             if (ClientToScreen(window_, &corners[0]) && ClientToScreen(window_, &corners[1])) {
                 const RECT area{corners[0].x, corners[0].y, corners[1].x, corners[1].y};
                 if (ClipCursor(&area)) {
@@ -2733,6 +2764,10 @@ private:
     // SetMouseLocked 값과 지금 이 창이 ClipCursor를 걸었는지다.
     bool mouseLocked_ = false;
     bool clipping_ = false;
+    // SetMouseLockArea 값이다(빈 사각형은 client 전체).
+    IntRect mouseLockArea_{};
+    // 잠금 영역이 client와 겹치지 않음을 이미 알렸다(겹치거나 영역이 바뀌면 다시 알린다).
+    bool lockAreaMissReported_ = false;
     // 끄는 동안 커서를 붙여 두는 잠금이다(23.5절 — LockPointer).
     PointerLock pointerLock_;
     // 잠근 동안 Raw Input 마우스를 이 창에 등록했는지와 이동량 계산이다(23.5절).

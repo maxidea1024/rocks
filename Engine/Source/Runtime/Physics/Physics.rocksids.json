@@ -80,6 +80,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicsSettings::maxPhysicsDeltaTime",
+      "id": "e71b3b5cd4d54c17b77bf86a0b82a4da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PhysicsSettings::minDeltaVelocityForHitEvents",
       "id": "a41f2ea36cae4c0b9076417b40668e6b",
       "aliases": [],

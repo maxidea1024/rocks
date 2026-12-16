@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/BoxSphereBounds.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -107,6 +108,13 @@ public:
 
     // 천 수다.
     uint32 ClothCount() const noexcept;
+
+    // 지난 Step이 진행한 LOD 입자(모든 천, 고정 입자 포함)의 월드 bounds다(UE
+    // FClothingSimulationSolver::CalculateBounds legacy 갈래 — 13.3.10절). solver 공간 위치 x로
+    // float 상자를 키우고 중심 c = (max − min) × 0.5 + min, 반지름² = max |x − c|²다. 결과 origin =
+    // L + s·c, extent = s·(크기 × 0.5), 반지름 = s·√반지름²다(L·s는 solver 원점·배율). 진행한
+    // 입자가 없으면 (L, 0, 0)이다(천이 없으면 L = 0).
+    BoxSphereBounds<double> CalculateBounds() const noexcept;
 
     // 천의 활성 LOD다(없으면 ClothNoLod). 범위 밖 천도 ClothNoLod다.
     int32 ActiveLod(uint32 cloth) const noexcept;

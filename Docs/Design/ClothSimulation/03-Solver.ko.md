@@ -48,7 +48,7 @@ Rocks에 들어 있는 Jolt 5.7 SoftBody(`J/Physics/SoftBody/`)와 UE Chaos clot
 4. 시뮬레이션 전 변환: teleport(3.6절), 지역 공간 이동과 관성 비율(3.5절).
 5. delta > 0이면:
    - substep 수 = `subdivisionCount`(UE 동적 substep 간격 설정은 0 = 꺼짐이 기본 — Rocks는 고정 substep만, CXD6).
-   - 반복 수 = clamp(round(60 × delta × `iterationCount`), 1, `maxIterationCount`)(UE `SolverFrequency` 60, `TimeDependentNumIterations`). delta는 문맥이 자른 값이다(4.3절). 전체 delta로 한 번 계산해 **substep마다 같은 값**을 쓴다(`ChaosClothingSimulationSolver.cpp:2242–2262`). CVar `physics.cloth.disableTimeDependentIterations`(4.5절)를 켜면 `iterationCount` 그대로다.
+   - 반복 수 = clamp(round(60 × delta × `iterationCount`), 1, `maxIterationCount`)(UE `SolverFrequency` 60, `TimeDependentNumIterations`). delta는 문맥이 자른 값이다(4.3절). 전체 delta로 한 번 계산해 **substep마다 같은 값**을 쓴다(`ChaosClothingSimulationSolver.cpp:2242–2262`). CVar `physics.cloth.disable_time_dependent_iterations`(4.5절)를 켜면 `iterationCount` 그대로다.
    - substep마다: skin 위치·collider transform을 (i + 1)/substep 비율로 보간(UE `PreSubstep`), 한 시간 스텝 진행(UE `PBDEvolution::AdvanceOneTimeStep` — 힘 적분 → 예측 위치 → 반복마다 구속 → 충돌 → 속도 갱신·감쇠). 구속 적용 순서는 Chaos 순서 그대로(CX3 세부 절).
 6. 극단 변형 reset: UE skeletal 경로에서는 동작이 없다. `FPBDExtremeDeformationConstraints::IsEnabled`가 요구하는 속성을 legacy 설정 변환(`ChaosClothingSimulationConfig.cpp`)이 넣지 않아 구속이 생기지 않는다. 그래서 Rocks는 두지 않는다(9.3절 — 개정 16).
 7. 천마다 뒤 갱신: 법선 계산, 결과 쓰기.
@@ -88,14 +88,14 @@ PBD 강성은 Chaos 방식(반복 수에 덜 매이도록 0–1 값을 반복 �
 
 - 모드 `ClothTeleportMode`: `None`, `Teleport`(관성 없이 옮김, 모양 유지), `TeleportAndReset`(관성 없이 옮기고 skin pose로), `HardReset`(설정을 다시 읽고 reset). 큰 값이 이긴다.
 - 컴포넌트 판정(UE `CheckClothTeleport`·`CalculateClothingTeleport` — `CRI/Private/ClothingSimulationTeleportHelpers.cpp`): 루트 본 행렬의 프레임 간 이동 제곱 > `teleportDistanceThreshold`²(300 cm, 0 이하면 끔)이거나, 회전 cos < cos(`teleportRotationThreshold`)(0° = 끔)이면 `resetAfterTeleport`(참)에 따라 `TeleportAndReset` 또는 `Teleport`. 이미 모드가 있으면 판정하지 않는다. CVar override(4.5절)가 켜지면 CVar 값이 이긴다.
-- hitch 자동 teleport: 모드가 `Teleport`보다 작고 delta > 최대 물리 delta × `physics.cloth.maxDeltaTimeTeleportMultiplier`(1.5)이면 `Teleport`를 건다(UE `FillTeleportMode` — `CRC/Private/ClothingSimulation.cpp:171–182`). 최대 물리 delta는 UE `UPhysicsSettings::MaxPhysicsDeltaTime` 1/30이다(`E/Private/PhysicsEngine/PhysicsSettings.cpp:22`). 그래서 20 fps보다 느린 프레임은 teleport된다. Rocks 물리 설정에는 이 칸이 없다 — CX7에서 물리 설정에 `maxPhysicsDeltaTime`(1/30)을 더한다(6.5절 물리 모듈 행).
+- hitch 자동 teleport: 모드가 `Teleport`보다 작고 delta > 최대 물리 delta × `physics.cloth.max_delta_time_teleport_multiplier`(1.5)이면 `Teleport`를 건다(UE `FillTeleportMode` — `CRC/Private/ClothingSimulation.cpp:171–182`). 최대 물리 delta는 UE `UPhysicsSettings::MaxPhysicsDeltaTime` 1/30이다(`E/Private/PhysicsEngine/PhysicsSettings.cpp:22`). 그래서 20 fps보다 느린 프레임은 teleport된다. Rocks 물리 설정에는 이 칸이 없다 — CX7에서 물리 설정에 `maxPhysicsDeltaTime`(1/30)을 더한다(6.5절 물리 모듈 행).
 - 컴포넌트 transform 갱신의 teleport 종류(`TeleportPhysics` → `Teleport`, `ResetPhysics` → `TeleportAndReset`)도 올린다. 외부 충돌 다시 모으기 표지(3.8절)를 거는 같은 경로다(UE `UpdateClothSimulationContext` — `SMC:2701–2743`, 올리기는 `:2709–2720`, CVar `OnUpdateTransformTeleport` 참일 때).
 - 천을 진행하지 않는 프레임(보이지 않음 — 4.2절)은 `TeleportAndReset`을 걸어 둔다(UE `TickClothing` else 갈래).
 - 문맥을 채운 뒤 모드를 `None`으로 되돌린다.
 
 ### 3.7 LOD
 
-- 메시 LOD → 천 LOD는 `lodMap`. 예측 LOD(UE `GetPredictedLODLevel`)의 천 LOD가 −1이거나 CVar `physics.cloth.lodThreshold`(−1 = 끔)를 넘으면 그 천은 진행하지 않는다(UE `ShouldSimulateLOD`·`CanSimulateClothing`).
+- 메시 LOD → 천 LOD는 `lodMap`. 예측 LOD(UE `GetPredictedLODLevel`)의 천 LOD가 −1이거나 CVar `physics.cloth.lod_threshold`(−1 = 끔)를 넘으면 그 천은 진행하지 않는다(UE `ShouldSimulateLOD`·`CanSimulateClothing`).
 - LOD가 바뀌면 새 LOD 입자를 옛 LOD 결과에 transition skin 자료(2.3절)로 얹어 시작한다(위·아래 방향 따로). 자료가 없으면 skin pose로 reset.
 
 ### 3.8 충돌

@@ -39,6 +39,12 @@ inline constexpr float DefaultPhysicsRestitutionThreshold = 1000.0f;
 inline constexpr float DefaultPhysicsCollisionMarginFraction = 0.05f;
 inline constexpr float DefaultPhysicsCollisionMarginMax = 10.0f;
 
+// UE MaxPhysicsDeltaTime(초 — PhysicsSettings.h:319–321)의 기본값과 허용 범위다. 천 문맥 delta
+// 자르기가 읽는다(Docs/Design/ClothSimulation 13.3.2절).
+inline constexpr float DefaultPhysicsMaxDeltaTime = 1.0f / 30.0f;
+inline constexpr float MinPhysicsMaxDeltaTime = 0.0013f;
+inline constexpr float MaxPhysicsMaxDeltaTime = 1.0f;
+
 // 프로젝트 기본 자유도다(UE ESettingsDOF — PhysicsSettings.h:73-78, PhysicsModule 6.8절·7.1.16절):
 // body dofMode가 Default면 이 값이다(Full3D는 잠금 없음, 평면은 그 평면에 가둔다).
 ROCKS_ENUM()
@@ -54,8 +60,8 @@ struct PhysicsSettings {
     ROCKS_GENERATED_BODY()
 
     // 리플렉션 검증 hook이다: 용량이 0이거나, 중력이 유한하지 않거나, hit 문턱·반발 문턱·margin
-    // 칸이 음수·비유한이거나, 속도 상한이 0 이하·비유한이거나, 결합 방식을 모르면
-    // InvalidArgument다.
+    // 칸이 음수·비유한이거나, 속도 상한이 0 이하·비유한이거나, 결합 방식을 모르거나, 최대 물리
+    // delta가 [0.0013, 1] 밖·비유한이면 InvalidArgument다.
     ROCKS_PHYSICS_API static Result<void> Validate(const PhysicsSettings& settings) noexcept;
 
     // 월드 Z축 중력 가속도(cm/s²)다. 음수가 아래(−Z)다.
@@ -110,6 +116,13 @@ struct PhysicsSettings {
     // body dofMode Default의 자유도다(UE DefaultDegreesOfFreedom — 기본 Full3D).
     ROCKS_PROPERTY(Edit, Category = "Simulation")
     SettingsDof defaultDegreesOfFreedom = SettingsDof::Full3D;
+    // 한 프레임 물리 delta의 상한(초)이다(UE MaxPhysicsDeltaTime — 기본 1/30). 천 시뮬레이션 문맥이
+    // 프레임 delta를 이 값으로 자르고, 1.5배를 넘는 hitch는 teleport다(Docs/Design/ClothSimulation
+    // 4.3절). 물리 tick 자르기·spring arm 사용처는 그 기능 때 잇는다.
+    ROCKS_PROPERTY(Edit, Category = "Framerate", Min = 0.0013, Max = 1, Units = "Seconds",
+                   Help = "Max delta time in seconds that the physics simulation is allowed to "
+                          "take in a single frame.")
+    float maxPhysicsDeltaTime = DefaultPhysicsMaxDeltaTime;
 };
 
 // Physics 모듈의 리플렉션 타입(PhysicsSettings)을 registration에 등록한다

@@ -40,13 +40,13 @@ struct ClothSolverFrame {
     ClothTeleportMode teleportMode = ClothTeleportMode::None;
     // 문맥 관성 비율이다(UE Context->VelocityScale). 유한하고 ≥ 0이어야 한다.
     float velocityScale = 1.0f;
-    // solver delta smoothing을 쓰는가다(CVar physics.cloth.timeStepSmoothing).
+    // solver delta smoothing을 쓰는가다(CVar physics.cloth.time_step_smoothing).
     bool timeStepSmoothing = true;
-    // skin 대비 상대 속도 상한(cm/s)이다(CVar physics.cloth.maxVelocity, 0 = 끔). 유한하고 ≥
+    // skin 대비 상대 속도 상한(cm/s)이다(CVar physics.cloth.max_velocity, 0 = 끔). 유한하고 ≥
     // 0이어야 한다.
     float maxRelativeVelocity = 0.0f;
     // 천 설정 기준 공간 자르기 값에 거는 전역 상한이다(10.3.1절 — CVar
-    // physics.cloth.globalMaxLinearVelocity·globalMaxLinearAcceleration·globalMaxAngularVelocity·
+    // physics.cloth.global_max_linear_velocity·globalMaxLinearAcceleration·globalMaxAngularVelocity·
     // globalMaxAngularAcceleration, UE p.ChaosCloth.MaxLinearVelocity 등). 0이면 끔이고 > 0이면 천
     // 설정이 꺼져 있어도 이 값으로 자른다. 선 값은 cm/s·cm/s², 각 값은 rad/s·rad/s²다. 유한하고
     // ≥ 0이어야 한다.
@@ -74,9 +74,9 @@ struct ClothSolverFrame {
     Vec3 gravity{0.0f, 0.0f, ClothDefaultGravityZ};
     // 천 설정 useGravityOverride를 쓸 수 있는가다(interactor override 중이면 거짓).
     bool clothGravityOverrideAllowed = true;
-    // 천 중력에 곱하는 값이다(CVar physics.cloth.gravityMultiplier).
+    // 천 중력에 곱하는 값이다(CVar physics.cloth.gravity_multiplier).
     float gravityMultiplier = 1.0f;
-    // 시간 의존 반복 수를 쓰는가다(CVar physics.cloth.disableTimeDependentIterations의 반대).
+    // 시간 의존 반복 수를 쓰는가다(CVar physics.cloth.disable_time_dependent_iterations의 반대).
     bool timeDependentIterations = true;
     // 메시 배율이다(UE MeshScale = (float)컴포넌트 world scale의 GetMax() × (1 / LocalSpaceScale),
     // 9.6.2절). tether 배율·최대 거리·backstop 반지름·거리에 곱한다. 유한하고 > 0이어야 한다(아니면
@@ -102,10 +102,10 @@ struct ClothSolverFrame {
     // |내적|에 곱해 1로 자른다. 유한해야 한다(음수도 받는다). delta > 0 Step만 읽는다.
     float windAdaptation = ClothDefaultWindAdaptation;
     // 점 기반 바람 천(설정 usePointBasedWindModel)의 속도장 공기역학을 끄는가다(CVar
-    // physics.cloth.legacyDisablesAccurateWind — UE p.ChaosCloth.LegacyDisablesAccurateWind, 기본
-    // 참). 압력은 끄지 않는다.
+    // physics.cloth.legacy_disables_accurate_wind — UE p.ChaosCloth.LegacyDisablesAccurateWind,
+    // 기본 참). 압력은 끄지 않는다.
     bool pointBasedWindDisablesAerodynamics = true;
-    // 엉킴 풀기 한 번의 최대 이동(cm)이다(CVar physics.cloth.triangleIntersectionMaxDelta — UE
+    // 엉킴 풀기 한 번의 최대 이동(cm)이다(CVar physics.cloth.triangle_intersection_max_delta — UE
     // p.Chaos.TriangleIntersections.MaxDelta, 기본 0.01 — 12.5.1절). 윤곽 최소화 기울기 방향으로
     // 가장자리 꼭짓점을 밀고 면 꼭짓점을 당긴다. 유한해야 한다(음수도 받는다 — 아니면 Step이
     // InvalidArgument). delta > 0 Step만 읽는다.
