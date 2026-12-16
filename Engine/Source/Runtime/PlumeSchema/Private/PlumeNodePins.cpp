@@ -385,6 +385,64 @@ Result<void> PinListInputPins(const nodegraph::DynamicPinsInput& input,
     return AddListPins(input, reader.Value(), "inputs", nodegraph::PinDirection::Input, out);
 }
 
+namespace {
+
+// 호출 출력 핀을 더한다. 입력에 같은 이름이 있는 출력은 키가 "<이름>#Out"이고 표시 이름은 목록
+// 이름이다(UE 함수는 입력·출력이 같은 이름일 수 있다 — 6.11.3절 핀 세부, PUD100). 입력 핀을 먼저
+// 더한 `out`을 받는다.
+Result<void> CallOutputPinsAdd(const nodegraph::DynamicPinsInput& input,
+                               nodegraph::NodePropertyReader& reader,
+                               nodegraph::PinList& out) noexcept {
+    auto pins = reader.OpenStructArray("outputs", GeneratedType<PlumeGraphPin>::Schema());
+    if (!pins) {
+        return Result<void>::Failure(PinReadError(pins.Error()));
+    }
+
+    SystemAllocator scratch;
+    String key(scratch);
+    for (usize index = 0; index < pins.Value().Count(); ++index) {
+        auto element = pins.Value().Element(index);
+        if (!element) {
+            return Result<void>::Failure(PinReadError(element.Error()));
+        }
+
+        auto name = element.Value().ReadText("name");
+        auto typeName = element.Value().ReadText("type");
+        auto isStatic = element.Value().ReadBool("isStatic", false);
+        if (!name || !typeName || !isStatic || name.Value().IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto type = ResolvePinType(typeName.Value(), isStatic.Value());
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        auto found = input.names.TryFind(name.Value());
+        const nodegraph::PinDescriptor* same = found ? out.Find(found.Value()) : nullptr;
+        key.Clear();
+        if (auto built = key.TryAppend(name.Value()); !built) {
+            return built;
+        }
+
+        if (same != nullptr && same->direction == nodegraph::PinDirection::Input) {
+            if (auto built = key.TryAppend(PlumeCallSharedOutputPinSuffix); !built) {
+                return built;
+            }
+        }
+
+        if (auto added = AddPin(input, out, nodegraph::PinDirection::Output, key.View(),
+                                type.Value(), name.Value());
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> CallNodePins(const nodegraph::DynamicPinsInput& input,
                           nodegraph::PinList& out) noexcept {
     SystemAllocator scratch;
@@ -400,7 +458,7 @@ Result<void> CallNodePins(const nodegraph::DynamicPinsInput& input,
         return inputs;
     }
 
-    return AddListPins(input, reader.Value(), "outputs", nodegraph::PinDirection::Output, out);
+    return CallOutputPinsAdd(input, reader.Value(), out);
 }
 
 Result<void> AssignmentNodePins(const nodegraph::DynamicPinsInput& input,

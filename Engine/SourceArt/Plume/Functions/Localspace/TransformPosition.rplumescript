@@ -1,0 +1,565 @@
+// TransformPosition: space library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b1).
+// Asset id aa5819fc-10e7-4f3b-8e29-650ffa9503c1.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "75fbce94-f628-446d-a480-362181f92ef0",
+    "properties": {
+      "version.major": 2,
+      "libraryVisibility": "Library",
+      "category": "Utility",
+      "keywords": "Localspace Transform",
+      "description": "Transforms a position from the source coordinate space into the destination coordinate space.",
+      "moduleUsageMask": 7,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "b2fdf3d2-74ad-47ae-80e9-45118ede4d66",
+    "graphs": [
+      {
+        "id": "b2fdf3d2-74ad-47ae-80e9-45118ede4d66",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "901d4e90-6e66-406c-a3c8-ba9f9c26b79a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Position",
+                "type": "position",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": -5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "41b49571-7016-4d40-88c2-ea49dfbbc4f4",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Source Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AQAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "1becd010-dfc3-4347-a64e-4f4b3781c415",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Destination Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "ef16ff79-1390-4ad0-92c4-eb6f5c748968",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Apply Scale",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "30c36e81-b750-46d1-b741-82332a1be087",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemLocalToWorld",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "e803c54c-9cba-44e5-b537-a01c2ba5561f",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemWorldToLocal",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 400.0
+            }
+          },
+          {
+            "id": "be669e97-5578-430b-a590-ad8c18eff46c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemLocalToWorldNoScale",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 480.0
+            }
+          },
+          {
+            "id": "d85af031-c653-4b28-afbe-9cc2b0ab2ba5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Engine.Owner.SystemWorldToLocalNoScale",
+                "type": "matrix",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 560.0
+            }
+          },
+          {
+            "id": "c12de20b-744f-4755-8340-b95a448dac9d",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": false,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Emitter.LocalSpace",
+                "type": "bool",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "SystemConstant",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 640.0
+            }
+          },
+          {
+            "id": "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "LocalToWorld",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WorldToLocal",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformBase",
+                "script": "f62fee9b-69db-421c-b703-0dfea3cd13a2",
+                "scriptVersion": "6647bc86-4e02-4282-8b63-d370c9c48a4b",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "LocalToWorldTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WorldToLocalTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "bLocalSpace",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "bUseOriginal",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "OutTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "7fe99eba-c235-451f-b493-17113e212c55",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Matrix::TransformPosition"
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "0d439ffe-a908-4295-b221-72519d7627b1",
+            "type": "Plume.Select",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeSelectNodeProperties",
+              "value": {
+                "selectorType": "bool",
+                "caseCount": 2,
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1200.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "75e335e4-a24c-4d9a-9179-2d1d6d429c07",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Position",
+                    "type": "position",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1500.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "ef16ff79-1390-4ad0-92c4-eb6f5c748968",
+              "Output"
+            ],
+            "to": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "30c36e81-b750-46d1-b741-82332a1be087",
+              "Output"
+            ],
+            "to": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "LocalToWorld if True"
+            ]
+          },
+          {
+            "from": [
+              "be669e97-5578-430b-a590-ad8c18eff46c",
+              "Output"
+            ],
+            "to": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "LocalToWorld if False"
+            ]
+          },
+          {
+            "from": [
+              "e803c54c-9cba-44e5-b537-a01c2ba5561f",
+              "Output"
+            ],
+            "to": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "WorldToLocal if True"
+            ]
+          },
+          {
+            "from": [
+              "d85af031-c653-4b28-afbe-9cc2b0ab2ba5",
+              "Output"
+            ],
+            "to": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "WorldToLocal if False"
+            ]
+          },
+          {
+            "from": [
+              "41b49571-7016-4d40-88c2-ea49dfbbc4f4",
+              "Output"
+            ],
+            "to": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "1becd010-dfc3-4347-a64e-4f4b3781c415",
+              "Output"
+            ],
+            "to": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "Destination Space"
+            ]
+          },
+          {
+            "from": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "LocalToWorld"
+            ],
+            "to": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "LocalToWorldTransform"
+            ]
+          },
+          {
+            "from": [
+              "0c156226-0b3a-499d-8e9b-2d007fc925c1",
+              "WorldToLocal"
+            ],
+            "to": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "WorldToLocalTransform"
+            ]
+          },
+          {
+            "from": [
+              "c12de20b-744f-4755-8340-b95a448dac9d",
+              "Output"
+            ],
+            "to": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "bLocalSpace"
+            ]
+          },
+          {
+            "from": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "OutTransform"
+            ],
+            "to": [
+              "7fe99eba-c235-451f-b493-17113e212c55",
+              "M"
+            ]
+          },
+          {
+            "from": [
+              "901d4e90-6e66-406c-a3c8-ba9f9c26b79a",
+              "Output"
+            ],
+            "to": [
+              "7fe99eba-c235-451f-b493-17113e212c55",
+              "V"
+            ]
+          },
+          {
+            "from": [
+              "0fb312f5-29e7-42d0-b406-de1ed48fc818",
+              "bUseOriginal"
+            ],
+            "to": [
+              "0d439ffe-a908-4295-b221-72519d7627b1",
+              "Selector"
+            ]
+          },
+          {
+            "from": [
+              "901d4e90-6e66-406c-a3c8-ba9f9c26b79a",
+              "Output"
+            ],
+            "to": [
+              "0d439ffe-a908-4295-b221-72519d7627b1",
+              "Position if True"
+            ]
+          },
+          {
+            "from": [
+              "7fe99eba-c235-451f-b493-17113e212c55",
+              "Result"
+            ],
+            "to": [
+              "0d439ffe-a908-4295-b221-72519d7627b1",
+              "Position if False"
+            ]
+          },
+          {
+            "from": [
+              "0d439ffe-a908-4295-b221-72519d7627b1",
+              "Position"
+            ],
+            "to": [
+              "75e335e4-a24c-4d9a-9179-2d1d6d429c07",
+              "Position"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
