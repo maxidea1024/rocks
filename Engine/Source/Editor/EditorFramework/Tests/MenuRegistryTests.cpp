@@ -237,9 +237,10 @@ TEST(MenuRegistry_ReleaseOwner) {
         [](ui::MenuBuilder&, const editor::MenuFillContext&) noexcept {
             return Result<void>::Success();
         });
+    // 암묵 묶음 Shared는 처음 선언(동적 묶음) 때 선언 순서 자리로 옮겨 Own 뒤다(STD75).
     REQUIRE(registry.AddDynamicSection(bench.module, TestMenu, Section("Shared"), Move(fill)));
     CHECK(bench.OutlineIs(TestMenu,
-                          {"[Shared]", "{Shared}", "ShellItem", "ModuleItem", "[Own]", "OwnItem"}));
+                          {"[Own]", "OwnItem", "[Shared]", "{Shared}", "ShellItem", "ModuleItem"}));
 
     bench.module.Reset();
     CHECK(!bench.module.IsActive());
@@ -448,6 +449,26 @@ TEST(MenuRegistry_DeclaredSectionOverridesImplicit) {
     CHECK(bench.OutlineIs(TestMenu, {"[History]", "Undo", "[Configuration]", "Settings"}));
     CHECK(HeadingOf(bench, TestMenu, "Configuration") == "Setup");
     reloaded.Value().Reset();
+
+    // 암묵 묶음은 자리가 없다: 모듈이 먼저 Content에 더해도 셸이 Default로 File·Content·Play를
+    // 선언하면 그 순서다(주 툴바 Sparks 콤보, 41.6절).
+    constexpr StringView toolBar = "Test.ToolBar";
+    REQUIRE(registry.RegisterMenu(bench.shell, toolBar));
+    auto feature = registry.CreateOwner("Feature");
+    REQUIRE(feature);
+    REQUIRE(registry.AddEntry(feature.Value(), toolBar, "Content",
+                              Action("Sparks", MenuInsertPosition::After, "Add")));
+    for (const StringView section :
+         {StringView("File"), StringView("Content"), StringView("Play")}) {
+        REQUIRE(registry.AddSection(bench.shell, toolBar, Section(section)));
+    }
+
+    REQUIRE(registry.AddEntry(bench.shell, toolBar, "File", Action("Save")));
+    REQUIRE(registry.AddEntry(bench.shell, toolBar, "Content", Action("Add")));
+    REQUIRE(registry.AddEntry(bench.shell, toolBar, "Play", Action("Play")));
+    CHECK(bench.OutlineIs(toolBar,
+                          {"[File]", "Save", "[Content]", "Add", "Sparks", "[Play]", "Play"}));
+    feature.Value().Reset();
 }
 
 // 묶음 소유자가 먼저 놓이면 주인 없는 묶음이 되고, 남은 항목 소유자가 놓이면 지워진다(빈 묶음이
