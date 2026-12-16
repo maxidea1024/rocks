@@ -35,12 +35,19 @@ public:
 
     // 레벨 level의 cookKey 유도 입력을 writer에 쓴다(LevelCookProcessor::WriteDerivedKey가 그 형
     // Guid 뒤에 부른다). 색인만 본다 — 쿠커 설정·쿠킹 byte 판을 쓴다(판이 바뀌면 레벨이 다시
-    // 쿠킹된다). 오류는 그대로 키 유도 실패다.
+    // 쿠킹된다). 행 너겟 키에도 같은 출력이 들어간다(설정이 바뀌면 행 너겟도 모두 놓친다 — 같은
+    // 입력에 같은 byte를 써야 한다). 오류는 그대로 키 유도 실패, 행 너겟 키에서는 그 행 쿠킹
+    // 실패다.
     virtual Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry& level,
                                        const AssetIndex& index) const noexcept = 0;
 
-    // 행 하나의 너겟 키 입력을 쓴다(7.5절 — 쿠킹 결과가 기대는 입력 전부: 자기 byte hash, 이웃
-    // 행 hash, 의존 에셋 지문). TNR13c의 행 너겟이 부른다. 오류는 그 행 쿠킹 실패다.
+    // 행 하나의 너겟 키 입력을 쓴다(7.5절). 처리기가 앞에 처리기 머리·노드 형·쿠커 형·프로필
+    // 설정·이 쿠커의 WriteLevelKey 출력·자기 에디터 byte hash를 쓰고, 쿠커는 그 밖에 쿠킹 결과가
+    // 기대는 입력을 모두 쓴다: 이웃 행 hash와 없음 표지, 읽는 노드 리플렉션 값(과 그 값이 가리키는
+    // 에셋), 읽는 에셋마다의 지문(input.index의 fingerprint — 의존의 의존처럼 간접으로 읽는 에셋
+    // 포함). 너겟 캐시가 있을 때만 CookComponent 전에 불린다(적중이면 CookComponent는 불리지
+    // 않는다). 빠진 입력은 낡은 쿠킹 byte의 재사용이다. 오류는 그 행 쿠킹 실패다(처리기 진단 —
+    // context가 없으므로 진단을 둘 수 없다).
     virtual Result<void> WriteComponentKey(NuggetKeyWriter& writer,
                                            const LevelComponentCookInput& input) const noexcept = 0;
 
