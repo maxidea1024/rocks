@@ -91,7 +91,8 @@ enum class CpuTimesQuery : uint8 {
 // 시간을 재는 실행이 측정 중 다른 프로세스 부하를 확인한다, Docs/Design/UiToolkit 50.6절 UB3c). 두
 // 번 읽어 (Δ systemBusy − Δ process) ÷ Δ systemTotal이 다른 프로세스 부하다. Windows는
 // GetSystemTimes(커널 값에 idle이 들어 있어 바쁜 시간 = 커널 − idle + 사용자)와
-// GetProcessTimes이고, OS 갱신 단위(보통 15.6 ms 타이머 틱)로 바뀐다. 다른 플랫폼은 Unsupported다.
+// GetProcessTimes이고, OS 갱신 단위(보통 15.6 ms 타이머 틱)로 바뀐다. 프로세서 그룹이 여럿인
+// Windows 기계(논리 코어 64개 초과)와 다른 플랫폼은 Unsupported다.
 // 어느 스레드에서나 부를 수 있다.
 //
 // 사용 예:
