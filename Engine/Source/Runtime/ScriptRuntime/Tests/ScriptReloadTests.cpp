@@ -1465,6 +1465,8 @@ TEST(ScriptReload_BorrowedObjectWaits) {
         CHECK(bench.runtime.RetiredClassRecords() == 1);
         bench.runtime.NotifyFrameEnd();
         CHECK(bench.runtime.PendingReplacements() == 1);
+        // 재시도가 아직 바꾸지 못했다(36-EI6f4.ko.md 32.113절 rm-D2).
+        CHECK(bench.runtime.RetriedTypes().IsEmpty());
     }
 
     REQUIRE(bench.Tick(counter));
@@ -1474,6 +1476,12 @@ TEST(ScriptReload_BorrowedObjectWaits) {
     CHECK(bench.Score(counter) == 40);
     bench.runtime.NotifyFrameEnd();
     CHECK(bench.runtime.PendingReplacements() == 0);
+    // 프레임 끝 재시도가 바꾼 클래스가 남고, 가져간 쪽이 비운다(다음 reload는 비우지 않는다).
+    REQUIRE(bench.runtime.RetriedTypes().Size() == 1);
+    CHECK(bench.runtime.RetriedTypes()[0] == CounterType);
+    CHECK(!bench.runtime.RetriedTypesIncomplete());
+    bench.runtime.ClearRetriedTypes();
+    CHECK(bench.runtime.RetriedTypes().IsEmpty());
     CHECK(bench.runtime.RetiredClassRecords() == 0);
     CHECK(bench.CurrentRevision(counter) == 2);
     CHECK(bench.Field(counter, LeadId) == 6);

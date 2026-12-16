@@ -315,12 +315,22 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
         return Result<void>::Success();
     }
 
-    if (ShapeOf(lease.Value().Schema().fields[position]) != record.Shape()) {
+    // 기록한 필드와 지금 필드가 같은 모양·형식이어야 한다(단일 참조의 기대 타입, 컨테이너 원소·키
+    // 형식 — 적용 때 경로가 대조하는 것을 미리 본다).
+    const usize recorded = held.FieldIndex(record.FieldId());
+    if (recorded == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const FieldSchema& current = lease.Value().Schema().fields[position];
+    if (ShapeOf(current) != record.Shape() ||
+        !detail::SameFieldShape(held.Schema().fields[recorded], current)) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    if (record.Shape() == UndoReferenceShape::Map) {
-        // 사본의 해제 함수·allocator가 지금 Map 형의 것과 같아야 교환이 사본을 게시할 수 있다.
+    if (record.Shape() == UndoReferenceShape::Array || record.Shape() == UndoReferenceShape::Map) {
+        // 사본 연산 표(Map은 컨테이너 allocator도)가 지금 컨테이너 형의 것과 같아야 적용
+        // (UndoReferencePlan::Prepare)이 사본을 맞바꿀 수 있다.
         UndoReferenceValue probe(record.GetAllocator());
         if (auto captured =
                 CaptureUndoReferences(registry, access, object, record.FieldId(), probe);
@@ -329,8 +339,9 @@ Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessCo
         }
 
         if (UndoReferenceAccess::Ops(probe) != UndoReferenceAccess::Ops(record) ||
-            UndoReferenceAccess::ContainerAllocator(probe) !=
-                UndoReferenceAccess::ContainerAllocator(record)) {
+            (record.Shape() == UndoReferenceShape::Map &&
+             UndoReferenceAccess::ContainerAllocator(probe) !=
+                 UndoReferenceAccess::ContainerAllocator(record))) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
     }

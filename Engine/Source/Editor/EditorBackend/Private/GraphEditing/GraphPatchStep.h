@@ -31,6 +31,12 @@ public:
         return false;
     }
 
+    // 그래프 문서 patch라 World 객체 handle을 쥐지 않는다(Docs/Design/RocksStrata/
+    // 15-Transactions.ko.md 15.13절 4 — 명시적 무동작).
+    Result<void> RemapObjects(const ObjectRemapTable&) noexcept override {
+        return Result<void>::Success();
+    }
+
     usize BoxCount() const noexcept override {
         return 1;
     }

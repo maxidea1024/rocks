@@ -7,7 +7,8 @@
 namespace rocks::editor {
 
 Result<void> TransactionHistory::BeginObjectReplace() noexcept {
-    if (replacing_) {
+    // 열린 편집(Before와 After 사이 — Transaction 없는 편집 포함)이 옛 객체를 쥐고 있을 수 있다.
+    if (replacing_ || openEditCount_ > 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

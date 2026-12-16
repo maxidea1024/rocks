@@ -96,7 +96,10 @@ Result<void> AppendJsonDiagnostic(StringBuilderBase& out, const CommandContext& 
             return Result<void>::Failure(found.Error());
         }
 
-        retire = found.Value();
+        // 같은 패키지 모듈에 진단이 있으면 ResolveRetire가 거부하므로 action을 싣지 않는다(32.117절
+        // S2).
+        retire = found.Value() &&
+                 !PackageHasModuleDiagnostics(context, PackageOfIdsFile(context, file.Path()));
     }
 
     StringBuilder<JsonLineInlineBytes> entry(allocator);

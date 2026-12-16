@@ -1,0 +1,325 @@
+// edit layer 조작 파일들이 함께 쓰는 helper(Docs/Design/Terrain 5.5절 TN2d2 세부).
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "../TerrainToolsLog.h"
+#include "TerrainEditLayerOpsShared.h"
+
+#include <Base/Guid.h>
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Guid.h>
+#include <Core/Move.h>
+#include <Core/Text/NameComponent.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
+#include <Meta/TypeSchema.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/Edit/TerrainEditLayerData.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
+#include <Terrain/TerrainHeightCodec.h>
+#include <Terrain/TerrainSettings.h>
+#include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Edit/TerrainChangeSink.h>
+#include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/World/TerrainEditLayerOps.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+TerrainLayerOpsFields TerrainLayerOpsMakeFields() noexcept {
+    TerrainLayerOpsFields fields;
+    for (const FieldSchema& schema : GeneratedType<Terrain>::Schema().fields) {
+        if (StringView(schema.name.Data(), schema.name.Size()) == StringView("editLayers")) {
+            fields.editLayers = schema.id;
+        }
+    }
+
+    for (const FieldSchema& schema : GeneratedType<TerrainEditLayer>::Schema().fields) {
+        const StringView name(schema.name.Data(), schema.name.Size());
+        if (name == StringView("name")) {
+            fields.name = schema.id;
+        } else if (name == StringView("visible")) {
+            fields.visible = schema.id;
+        } else if (name == StringView("locked")) {
+            fields.locked = schema.id;
+        } else if (name == StringView("heightAlpha")) {
+            fields.heightAlpha = schema.id;
+        } else if (name == StringView("weightAlpha")) {
+            fields.weightAlpha = schema.id;
+        } else if (name == StringView("subtractiveLayers")) {
+            fields.subtractiveLayers = schema.id;
+        }
+    }
+
+    const Guid none{};
+    fields.complete = fields.editLayers != none && fields.name != none && fields.visible != none &&
+                      fields.locked != none && fields.heightAlpha != none &&
+                      fields.weightAlpha != none && fields.subtractiveLayers != none;
+    return fields;
+}
+
+} // namespace
+
+const TerrainLayerOpsFields& TerrainLayerOpsFieldIds() noexcept {
+    static const TerrainLayerOpsFields fields = TerrainLayerOpsMakeFields();
+    return fields;
+}
+
+Result<void> TerrainLayerOpsCheckFields() noexcept {
+    if (TerrainLayerOpsFieldIds().complete) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogTerrainTools, "Terrain edit layer operations could not find their reflected "
+                                "fields in the generated schema");
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
+Result<void> TerrainLayerOpsRead(World& world, ObjectHandle terrain,
+                                 TerrainLayerOpsStack& out) noexcept {
+    if (auto fields = TerrainLayerOpsCheckFields(); !fields) {
+        return fields;
+    }
+
+    auto read = world.With<Terrain>(terrain, [&](Terrain& owner) noexcept -> Result<void> {
+        out.terrainGuid = owner.terrainGuid;
+        if (auto reserved = out.layers.TryReserve(owner.editLayers.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (usize index = 0; index < owner.editLayers.Size(); ++index) {
+            const ObjectHandle handle = owner.editLayers[index];
+            if (handle.IsNull()) {
+                Log::Error(LogTerrainTools,
+                           "Terrain {Terrain} edit layer {Index} is null and cannot be edited",
+                           owner.terrainGuid, index);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            (void)out.layers.TryPushBack(handle);
+        }
+
+        return Result<void>::Success();
+    });
+    if (!read) {
+        return read;
+    }
+
+    if (auto reserved = out.guids.TryReserve(out.layers.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < out.layers.Size(); ++index) {
+        auto guid = world.With<TerrainEditLayer>(
+            out.layers[index], [](TerrainEditLayer& value) noexcept { return value.guid; });
+        if (!guid) {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} edit layer {Index} cannot be read and cannot be edited: "
+                       "{Error}",
+                       out.terrainGuid, index, ErrorCodeName(guid.Error()));
+            return Result<void>::Failure(guid.Error());
+        }
+
+        (void)out.guids.TryPushBack(guid.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainLayerOpsOpen(World& world, ObjectHandle terrain, const Guid& layer,
+                                 TerrainLayerOpsStack& out) noexcept {
+    if (auto read = TerrainLayerOpsRead(world, terrain, out); !read) {
+        return read;
+    }
+
+    for (usize index = 0; index < out.guids.Size(); ++index) {
+        if (out.guids[index] == layer) {
+            out.target = index;
+            return Result<void>::Success();
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<TerrainLayerOpsFacts> TerrainLayerOpsReadFacts(World& world, ObjectHandle layer) noexcept {
+    return world.With<TerrainEditLayer>(layer, [](TerrainEditLayer& value) noexcept {
+        TerrainLayerOpsFacts facts;
+        facts.visible = value.visible;
+        facts.locked = value.locked;
+        facts.editingTools = value.SupportsEditingTools();
+        facts.collapsesTo = value.SupportsCollapsingTo();
+        facts.collapsedAway = value.SupportsBeingCollapsedAway();
+        facts.heightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Heightmap);
+        facts.weightAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Weightmap);
+        facts.visibilityAlpha = value.SupportsAlphaForTargetType(TerrainToolTargetType::Visibility);
+        facts.name = value.name;
+        return facts;
+    });
+}
+
+Result<TerrainEditLayerRefusal>
+TerrainLayerOpsLockedRefusal(World& world, const TerrainLayerOpsStack& stack) noexcept {
+    auto facts = TerrainLayerOpsReadFacts(world, stack.layers[stack.target]);
+    if (!facts) {
+        return Result<TerrainEditLayerRefusal>::Failure(facts.Error());
+    }
+
+    return Result<TerrainEditLayerRefusal>::Success(
+        facts.Value().locked ? TerrainEditLayerRefusal::Locked : TerrainEditLayerRefusal::None);
+}
+
+StringView TerrainLayerOpsNameText(World& world, Name name, NameLease& holder) noexcept {
+    NamePool* pool = world.Objects().Names();
+    if (pool == nullptr) {
+        return StringView();
+    }
+
+    auto acquired = pool->Acquire(name);
+    if (!acquired) {
+        return StringView();
+    }
+
+    holder = Move(acquired.Value());
+    return holder.View();
+}
+
+Result<bool> TerrainLayerOpsRefuse(const TerrainLayerOpsStack& stack, const Guid& layer,
+                                   StringView reason) noexcept {
+    Log::Warning(LogTerrainTools, "{Reason} (terrain {Terrain}, edit layer {Layer})", reason,
+                 stack.terrainGuid, layer);
+    return Result<bool>::Failure(ErrorCode::InvalidArgument);
+}
+
+StringView TerrainLayerOpsTypeBaseName(const TypeLease& type) noexcept {
+    const TypeSchema& schema = type.Schema();
+    Span<const char> base = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    for (usize index = base.Size(); index > 0; --index) {
+        if (base[index - 1] == '.' || base[index - 1] == ':') {
+            base = Span<const char>(base.Data() + index, base.Size() - index);
+            break;
+        }
+    }
+
+    return StringView(base.Data(), base.Size());
+}
+
+Result<void> TerrainLayerOpsRequestMerge(World& world, const TerrainLayerOpsStack& stack,
+                                         StringView operation, TerrainMergeKind kinds) noexcept {
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not request a merge: the world "
+                   "has no TerrainWorldSubsystem",
+                   stack.terrainGuid, operation);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto requested = subsystem->RequestFullMerge(stack.terrainGuid, kinds);
+    if (!requested) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not request a merge: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(requested.Error()));
+    }
+
+    return requested;
+}
+
+Result<bool> TerrainLayerOpsFinish(World& world, const TerrainLayerOpsStack& stack,
+                                   StringView operation, const Result<EditOutcome>& edited,
+                                   bool requestsMerge) noexcept {
+    if (!edited) {
+        return Result<bool>::Failure(edited.Error());
+    }
+
+    const EditOutcome& outcome = edited.Value();
+    if (outcome.failed != 0 || outcome.partial != 0) {
+        const ErrorCode error =
+            outcome.firstError == ErrorCode::None ? ErrorCode::InvalidArgument : outcome.firstError;
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} failed to write: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(error));
+        return Result<bool>::Failure(error);
+    }
+
+    const bool changed = outcome.written != 0;
+    if (!changed || !requestsMerge) {
+        return Result<bool>::Success(changed);
+    }
+
+    if (auto requested = TerrainLayerOpsRequestMerge(
+            world, stack, operation, TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap);
+        !requested) {
+        return Result<bool>::Failure(requested.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
+usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept {
+    usize bytes = entry.heights.Size() * sizeof(entry.heights[0]) +
+                  entry.heightAlpha.Size() * sizeof(entry.heightAlpha[0]);
+    for (const TerrainEditLayerWeights& weights : entry.weights) {
+        bytes += weights.weights.Size() * sizeof(weights.weights[0]) +
+                 weights.alpha.Size() * sizeof(weights.alpha[0]);
+    }
+
+    return bytes;
+}
+
+Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLayerOpsStack& stack,
+                                        StringView operation,
+                                        const TerrainLayerEntryRecord& record) noexcept {
+    auto recorded = sink.RecordLayerEntry(record);
+    if (!recorded) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not record an edit layer entry "
+                   "change: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(recorded.Error()));
+    }
+
+    return recorded;
+}
+
+ErrorCode TerrainLayerOpsFailed(const Guid& terrain, StringView operation, StringView what,
+                                ErrorCode error) noexcept {
+    Log::Error(LogTerrainTools,
+               "Terrain {Terrain} edit layer {Operation} could not {What}: {Error}", terrain,
+               operation, what, ErrorCodeName(error));
+    return error;
+}
+
+Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLayerOpsStack& stack,
+                                                 StringView operation,
+                                                 TerrainChangeSink& sink) noexcept {
+    auto opened = TerrainWorldEdit::Open(world, stack.terrainGuid, sink);
+    if (!opened) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not open the terrain edit "
+                   "data: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(opened.Error()));
+    }
+
+    return opened;
+}
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA
