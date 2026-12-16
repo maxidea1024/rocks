@@ -792,6 +792,57 @@
     "Shell.Sparks.CompileWritingCount": {
       "source": "Writing {Done}/{Total}"
     },
+    "Shell.Sparks.NotRetired": {
+      "source": "Stable IDs not retired: {Reason}"
+    },
+    "Shell.Sparks.RetireBusy": {
+      "source": "Stable IDs are being retired"
+    },
+    "Shell.Sparks.RetireDroppedOff": {
+      "source": "Sparks compiles were turned off"
+    },
+    "Shell.Sparks.RetireId": {
+      "source": "Retire ID"
+    },
+    "Shell.Sparks.RetireIdToolTip": {
+      "source": "Retire the stable IDs of the selected diagnostics; saved data that uses them no longer loads"
+    },
+    "Shell.Sparks.RetireOff": {
+      "source": "Sparks compiles are off"
+    },
+    "Shell.Sparks.RetirePromptMany": {
+      "source": "Retire {Count} stable IDs? Saved data that uses them will no longer load into those fields.\n{Keys}"
+    },
+    "Shell.Sparks.RetirePromptOne": {
+      "source": "Retire the stable ID ''{Key}''? Saved data that uses it will no longer load into this field."
+    },
+    "Shell.Sparks.RetirePromptRetire": {
+      "source": "Retire"
+    },
+    "Shell.Sparks.RetirePromptTitle": {
+      "source": "Retire Stable IDs"
+    },
+    "Shell.Sparks.RetireRefused": {
+      "source": "The stable IDs could not be retired ({Reason})"
+    },
+    "Shell.Sparks.RetireTooMany": {
+      "source": "Select at most {Count} IDs to retire at once"
+    },
+    "Shell.Sparks.RetireUnreported": {
+      "source": "the compile did not report the retired IDs"
+    },
+    "Shell.Sparks.RetiredCompileCancelled": {
+      "source": "Stable IDs retired — the compile was cancelled"
+    },
+    "Shell.Sparks.RetiredCompileFailed": {
+      "source": "Stable IDs retired — compile failed"
+    },
+    "Shell.Sparks.RetiredMany": {
+      "source": "{Count} stable IDs retired"
+    },
+    "Shell.Sparks.RetiredOne": {
+      "source": "Stable ID retired"
+    },
     "Shell.Status.Ready": {
       "source": "Ready"
     },

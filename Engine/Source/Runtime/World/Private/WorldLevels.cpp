@@ -101,7 +101,22 @@ Result<ObjectHandle> World::CreateLevel(StringView name) noexcept {
     }
 
     ObjectAccessScope scope(Access());
-    return CreateLevelInternal(name, false);
+    auto created = CreateLevelInternal(name, false);
+    if (!created || kind_ != WorldKind::Editor) {
+        return created;
+    }
+
+    // 편집 World의 Level은 저장할 수 있게 WorldSettings를 0번에 둔다(Docs/Design/WorldSettings
+    // 2.3절). 실패하면 만든 Level을 파괴한다 — 생성 도중 실패한 Actor는 파괴 대기에 있으므로 정리
+    // 단계가 그 Actor를 정리한 뒤 Level을 회수한다(없으면 hook 밖에서 바로). 편집 World는 스크립트
+    // 진입이 없어 DestroyLevel은 실패하지 않는다.
+    if (auto settings = SpawnLevelWorldSettings(created.Value(), true); !settings) {
+        auto removed = DestroyLevel(created.Value());
+        (void)removed;
+        return Result<ObjectHandle>::Failure(settings.Error());
+    }
+
+    return created;
 }
 
 Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
@@ -126,6 +141,12 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
 
     ObjectAccessScope scope(Access());
     record->pendingDestroy = true;
+    // 주 Level이면 요청 때 주 표시를 지운다(Docs/Design/WorldSettings 2.4절 — 유효 WorldSettings가
+    // persistent Level의 것으로 돌아간다. 알림은 아래 파괴 요청을 마친 뒤).
+    const bool wasMain = level == mainLevel_;
+    if (wasMain) {
+        mainLevel_ = {};
+    }
     // Level 객체가 World API 밖에서 파괴됐으면(우회 파괴 복구) 빌릴 수 없어 pendingDestroy_를 켜지
     // 않는다 — 그 Level은 곧 회수되고 World 쪽 판단은 레코드의 pendingDestroy로 한다.
     auto marked = With<Level>(level, [](Level& value) noexcept { value.pendingDestroy_ = true; });
@@ -167,6 +188,10 @@ Result<void> World::DestroyLevel(ObjectHandle level) noexcept {
     // Tick·hook 밖에서 요청했고 소속 Actor가 이미 없으면 바로 회수한다.
     if (!inTick_ && hookDepth_ == 0) {
         FinishLevelDestroys();
+    }
+
+    if (wasMain) {
+        NotifyWorldSettingsIfChanged();
     }
 
     return Result<void>::Success();

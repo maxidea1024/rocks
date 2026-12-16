@@ -19,6 +19,8 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <Animation/AnimationClip.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
 #include <WorldIntegration/Actors/SkeletalMeshActor.h>
@@ -272,9 +274,11 @@ struct SkinnedAssets {
     // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
     // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
     // 없음, inverse bind는 항등이다. skeletonId는 메시 스켈레톤 id다(단일 클립 대조).
+    // clothLodMask 비트 LOD는 천 섹션 하나(천 데이터 0번 — 천 판정 시험, 천 자료는 없다)를 둔다.
     rocks::SharedPtr<const rocks::SkinnedMeshShared>
     ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
-                 rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false) noexcept {
+                 rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false,
+                 uint32 clothLodMask = 0) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
         if (!made) {
             return {};
@@ -309,6 +313,10 @@ struct SkinnedAssets {
             }
 
             info.hasData = ((noDataMask >> lod) & 1u) == 0;
+            if (((clothLodMask >> lod) & 1u) != 0 && !info.clothDataIndices.TryPushBack(0)) {
+                return {};
+            }
+
             if (!shared.lods.TryPushBack(rocks::Move(info))) {
                 return {};
             }

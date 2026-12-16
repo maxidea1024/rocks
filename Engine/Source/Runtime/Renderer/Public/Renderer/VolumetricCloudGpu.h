@@ -85,7 +85,8 @@ struct VolumetricCloudPassInputs {
 // 머티리얼 추적 pass 입력이다: 추적 크기, 1/2 깊이, 먼 하늘빛 LUT(대기가 없으면 1×1 검정), sky
 // light 조도 SH(7×1), 파란 잡음 시스템 텍스처(RenderBase 11.6절 — jitter), 대기 광원 0·1의 구름
 // 그림자 맵(44.5d절 VC4b — 없으면 CreateVolumetricCloudShadowBlackTexture의 1×1 검정, null은
-// 거부)이다.
+// 거부), 그 view의 광원 데이터 buffer와 그림자 atlas(44.5d절 VC4b2 — 대기 광원 0 불투명 그림자,
+// 구름 상수가 끄면 읽지 않는다, null은 거부)다.
 struct VolumetricCloudTraceInputs {
     IntVec2 traceSize;
     GraphTexture halfDepth;
@@ -93,6 +94,8 @@ struct VolumetricCloudTraceInputs {
     GraphTexture skyIrradiance;
     GraphTexture blueNoise;
     GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
+    GraphBufferView lightData;
+    GraphTexture shadowAtlas;
 };
 
 // 재구성 pass 입력이다(44.5c절 VC3): 이번 추적 결과 둘, 직전 재구성 결과 둘(history가 없으면 null —

@@ -11,6 +11,8 @@
 #include <World/Level.generated.h>
 #include <World/LevelExpandedReference.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/SkipFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -233,7 +235,12 @@ struct DetachedCopy {
             return false;
         }
 
+        // 편집 World Level의 0번 WorldSettings는 저장 fixture Actor가 아니라 뺀다.
         for (const ObjectHandle actor : level.Value().Get().Value()->Actors()) {
+            if (registry.Resolve<WorldSettings>(registry.OwnerAccess(), actor)) {
+                continue;
+            }
+
             auto value = registry.Resolve<SaveActor>(registry.OwnerAccess(), actor);
             if (!value || !entities.TryPushBack(value.Value().Get().Value()->GetEntityGuid()) ||
                 !targets.TryPushBack(value.Value().Get().Value()->target.entity)) {
@@ -285,7 +292,8 @@ TEST(WorldEntityRemap_RemapsActorsAndSameGraphReferences) {
         Array<EntityRemap> issued(fixture.allocator);
         REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
                               copy.nodes.View(), callbacks, issued));
-        REQUIRE(issued.Size() == 2);
+        // 저장 Actor 둘과 그 Level의 WorldSettings다.
+        REQUIRE(issued.Size() == 3);
         CHECK(issued[0].from.high < issued[1].from.high ||
               (issued[0].from.high == issued[1].from.high &&
                issued[0].from.low < issued[1].from.low));
@@ -384,7 +392,8 @@ TEST(WorldEntityRemap_ClearsValuesMappedToEmpty) {
     Array<EntityRemap> issued(fixture.allocator);
     REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
                           copy.nodes.View(), callbacks, issued));
-    CHECK(issued.Size() == 4);
+    // WorldSettings의 Entity 하나를 더 센다.
+    CHECK(issued.Size() == 5);
     Array<Guid> entities(fixture.allocator);
     Array<Guid> targets(fixture.allocator);
     REQUIRE(copy.Actors(entities, targets));
@@ -395,7 +404,8 @@ TEST(WorldEntityRemap_ClearsValuesMappedToEmpty) {
     CHECK(user.from == OtherLevelEntity);
     auto level2 = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());
     REQUIRE(level2);
-    CHECK(user.object == level2.Value().Get().Value()->Actors()[1]);
+    // [0]은 WorldSettings, [1]은 first, [2]는 다른 Level 값을 든 second다.
+    CHECK(user.object == level2.Value().Get().Value()->Actors()[2]);
     REQUIRE(user.node < copy.nodes.Size());
     CHECK(copy.nodes[user.node] == user.object);
 }
@@ -540,8 +550,8 @@ TEST(WorldEntityRemap_LevelPlacementsAndRows) {
         Array<EntityRemap> issued(fixture.allocator);
         REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
                               copy.nodes.View(), callbacks, issued));
-        // Entity 대응표는 Actor 둘 + 파생 하나다(인스턴스 Guid는 담지 않는다).
-        CHECK(issued.Size() == 3);
+        // Entity 대응표는 Actor 둘·WorldSettings + 파생 하나다(인스턴스 Guid는 담지 않는다).
+        CHECK(issued.Size() == 4);
         const Guid fresh = DeriveGuid(World::DuplicatedPlacementDomain, asset, instance);
         const Guid newSecond = DeriveGuid(World::DuplicatedEntityDomain, asset, secondEntity);
         auto copied = copy.registry.Resolve<Level>(copy.registry.OwnerAccess(), copy.root.Handle());

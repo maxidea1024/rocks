@@ -13,6 +13,8 @@
 #include <Object/TypeLease.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks::editor {
 
@@ -424,7 +426,11 @@ bool OutlinerActions::IsLevelActor(World& world, ObjectHandle level, ObjectHandl
 
     auto resolved = borrowed.Value().Get();
     const ObjectHandle owner = level.IsNull() ? world.PersistentLevel() : level;
-    return resolved && resolved.Value()->GetLevel() == owner;
+    return resolved && resolved.Value()->GetLevel() == owner && !IsHiddenActor(world, actor);
+}
+
+bool OutlinerActions::IsHiddenActor(World& world, ObjectHandle actor) noexcept {
+    return static_cast<bool>(world.Resolve<WorldSettings>(actor));
 }
 
 Result<void> OutlinerActions::AttachCandidates(Allocator& allocator, World& world,

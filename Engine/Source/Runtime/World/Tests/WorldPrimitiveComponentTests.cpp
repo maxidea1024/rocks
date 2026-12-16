@@ -34,6 +34,8 @@
 #include <World/Primitives/TriggerSphere.h>
 #include <World/Primitives/TriggerCapsule.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -619,10 +621,15 @@ TEST(Primitive_ReflectionAndSaveRoundTrip) {
             auto borrowed = loaded.Resolve<Level>(access, root.Value().Handle());
             REQUIRE(borrowed);
             Level* pointer = Get(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 3);
+            // 편집 World Level이라 WorldSettings가 함께 온다.
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 4);
             // Level actors 순서는 보장하지 않는다(7.2절) — 타입과 profile 이름으로 고른다.
-            for (usize index = 0; index < 3; ++index) {
+            for (usize index = 0; index < 4; ++index) {
                 const ObjectHandle candidate = pointer->Actors()[index];
+                if (loaded.Resolve<WorldSettings>(access, candidate)) {
+                    continue;
+                }
+
                 if (loaded.Resolve<TriggerBox>(access, candidate)) {
                     loadedZone = candidate;
                     continue;

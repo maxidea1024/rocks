@@ -445,6 +445,23 @@ constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
               "r.VolumetricCloud.EnableAtmosphericLightsSampling).")
         .Range(0, 1);
 
+// 구름 불투명 그림자(Renderer 44.5d절 VC4b2 — UE
+// r.VolumetricCloud.Shadow.SampleAtmosphericLightShadowmap·r.SkyAtmosphere.SampleLightShadowmap
+// 기본값)다.
+constinit CVar<int32> VolumetricCloudSampleAtmosphericLightShadowmapVar =
+    cvar::Var("render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap", 1)
+        .Help("Shadow volumetric clouds with the whole-scene shadow of atmosphere sun light 0 "
+              "when that light casts shadows on clouds (UE "
+              "r.VolumetricCloud.Shadow.SampleAtmosphericLightShadowmap).")
+        .Range(0, 1);
+
+constinit CVar<int32> SkyAtmosphereSampleLightShadowmapVar =
+    cvar::Var("render.sky_atmosphere.sample_light_shadowmap", 1)
+        .Help("Start the bounds of the last shadow cascade of a light that casts shadows on "
+              "clouds at the view near plane, so clouds can sample it (UE "
+              "r.SkyAtmosphere.SampleLightShadowmap).")
+        .Range(0, 1);
+
 // 볼륨 렌더 타깃(Renderer 44.5c절 VC3 — UE r.VolumetricRenderTarget.Mode·
 // MinimumDistanceKmToEnableReprojection·ReprojectionBoxConstraint 기본값)이다.
 constinit CVar<int32> VolumetricRenderTargetModeVar =
@@ -760,6 +777,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
+        renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
+        renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
         renderer_settings_detail::VolumetricRenderTargetModeVar,
         renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
         renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
@@ -876,6 +895,8 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
         static_cast<uint32>(VolumetricCloudShadowMapSpatialFilteringVar.Get());
     settings.shadowMapTemporalNewFrameWeight =
         VolumetricCloudShadowMapTemporalNewFrameWeightVar.Get();
+    settings.sampleAtmosphericLightShadowmap =
+        VolumetricCloudSampleAtmosphericLightShadowmapVar.Get() != 0;
     return settings;
 }
 
@@ -1018,6 +1039,10 @@ bool TranslucencyStandardSeparatedSetting() noexcept {
 
 bool TranslucencySeparateSetting() noexcept {
     return renderer_settings_detail::TranslucencySeparateVar.Get() != 0;
+}
+
+bool SkyAtmosphereSampleLightShadowmapSetting() noexcept {
+    return renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar.Get() != 0;
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

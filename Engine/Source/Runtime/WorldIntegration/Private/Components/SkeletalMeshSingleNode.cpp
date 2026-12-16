@@ -238,6 +238,9 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
 
     // physics asset body override를 요청한다(9.9.12절 PH9e13b — 물리 상태 만들기 전).
     SyncBodyOverrides();
+    // 천 시작 항목의 선행(같은 Component 주 Tick)과 앞 루트 본 행렬이다(13.3.3절·13.3.11절).
+    RegisterClothTickPrerequisite();
+    prevRootBoneMatrix_ = RootBoneWorldMatrix();
     return Result<void>::Success();
 }
 

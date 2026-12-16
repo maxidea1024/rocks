@@ -13,12 +13,12 @@ public sealed class LocalizationTools : EngineModuleRules
     // Unity build: this module passes the unity collision policy checks (Docs/Design/UnityBuildPch.ko.md section 9.3).
     protected override UnityMode Unity => UnityMode.On;
 
-    // Core: String and Array appear in the public headers.
-    protected override string[] PublicDependencies => ["Core"];
+    // Core: String and Array appear in the public headers. Localization and TextCatalog: TextCook.h exposes CultureTag and
+    // TextCatalogDiagnostic (section 7.6 "LZ5b2a implementation rules"); privately they also give the key grammar, literal limits,
+    // the format grammar and outline, rich text markup, the text allocator, the translation file constants and InspectCultureFiles.
+    protected override string[] PublicDependencies => ["Core", "Localization", "TextCatalog"];
 
-    // Localization: key grammar, literal limits, the format grammar and outline, rich text markup, culture tags and the text allocator.
-    // TextCatalog: the translation file constants (extension, format, size limit, reserved tool file names) and InspectCultureFiles
-    // for text-check. Projects: FindEngineDirectory, the default repository folder of the text-* commands. ObjectRuntime: the type
-    // registry and the editor display text sources that GatherMetadataTexts reads (section 7.3 "LZ5a2d1 implementation rules").
-    protected override string[] PrivateDependencies => ["Localization", "TextCatalog", "Projects", "ObjectRuntime"];
+    // Projects: FindEngineDirectory, the default repository folder of the text-* commands. ObjectRuntime: the type registry and the
+    // editor display text sources that GatherMetadataTexts reads (section 7.3 "LZ5a2d1 implementation rules").
+    protected override string[] PrivateDependencies => ["Projects", "ObjectRuntime"];
 }

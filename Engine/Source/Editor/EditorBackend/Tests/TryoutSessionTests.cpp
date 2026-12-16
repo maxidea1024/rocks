@@ -20,6 +20,8 @@
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -46,9 +48,14 @@ constexpr uint32 SessionFrames = 5;
 // Play/Stop 반복 수다(PI06).
 constexpr uint32 PlayStopRounds = 1000;
 
+// WorldSettings(Level마다 하나 — Docs/Design/WorldSettings 2.3절)를 뺀 Actor 수다.
 uint32 CountActors(World& world) noexcept {
     uint32 count = 0;
-    world.ForEachActor([&](ObjectHandle) noexcept { ++count; });
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        if (!world.Resolve<WorldSettings>(actor)) {
+            ++count;
+        }
+    });
     return count;
 }
 
@@ -76,7 +83,8 @@ TEST(TryoutSession_StartsStepsAndStops) {
     REQUIRE(session.Start(SessionArgs(1), Move(body)));
     CHECK(platform::CurrentRunStage() == hostStage);
     CHECK(session.State() == TryoutState::Running);
-    CHECK(session.Adoption().adopted.actors == SessionActors);
+    // 복제 본문의 WorldSettings 하나가 더 편입된다.
+    CHECK(session.Adoption().adopted.actors == SessionActors + 1);
     CHECK(session.Adoption().removedActors == 1);
     REQUIRE(session.GetEngine() != nullptr);
     REQUIRE(session.GetEngine()->WorldCount() == 1);

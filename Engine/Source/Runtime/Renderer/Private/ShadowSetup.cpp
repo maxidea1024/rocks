@@ -159,6 +159,9 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     const Vec3d right = view.viewToTranslatedWorld.TransformVector(Vec3d(1.0, 0.0, 0.0));
     const Vec3d up = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 1.0, 0.0));
     const Vec3d forward = view.viewToTranslatedWorld.TransformVector(Vec3d(0.0, 0.0, 1.0));
+    // 구름·대기가 마지막 단을 읽으면 그 단의 구는 첫 단 near부터 잡는다(UE
+    // DirectionalLightComponent.cpp:996–1008 — split·fade 값은 그대로, 44.5d절 VC4b2).
+    const bool nearOverride = light.castShadowsOnClouds && settings.atmosphereSampleLightShadowmap;
     for (uint32 index = 0; index < count; ++index) {
         CsmCascade& cascade = out[index];
         const double splitNear =
@@ -180,8 +183,9 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
         cascade.fadeLength = fadeExtension;
 
         // UE GetShadowSplitBoundsDepthRange(원근 분기).
+        const double boundsNear = nearOverride && index + 1 == count ? nearPlane : splitNear;
         Vec3d corners[8];
-        const double depths[2] = {splitNear, splitFar};
+        const double depths[2] = {boundsNear, splitFar};
         for (uint32 side = 0; side < 2; ++side) {
             const double depth = depths[side];
             const Vec3d leftOffset = right * (-depth * tanX * (1.0 + asymmetricX));
@@ -195,13 +199,13 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
             corners[side * 4 + 3] = base + leftOffset + bottomOffset;
         }
 
-        const double length = splitFar - splitNear;
+        const double length = splitFar - boundsNear;
         const double farDiagonal =
             (tanX * splitFar) * (tanX * splitFar) + (tanY * splitFar) * (tanY * splitFar);
         const double nearDiagonal =
-            (tanX * splitNear) * (tanX * splitNear) + (tanY * splitNear) * (tanY * splitNear);
+            (tanX * boundsNear) * (tanX * boundsNear) + (tanY * boundsNear) * (tanY * boundsNear);
         const double optimalOffset = (nearDiagonal - farDiagonal) / (2.0 * length) + length * 0.5;
-        const double centreZ = Clamp(splitFar - optimalOffset, splitNear, splitFar);
+        const double centreZ = Clamp(splitFar - optimalOffset, boundsNear, splitFar);
         cascade.center = view.cameraLocation + forward * centreZ;
         double radiusSquared = 0.0;
         for (const Vec3d& corner : corners) {
@@ -214,6 +218,25 @@ uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
     }
 
     return count;
+}
+
+ShadowDistanceFade ComputeShadowDistanceFade(const RenderLightDesc& light,
+                                             const ShadowSettings& settings) noexcept {
+    // UE GetDirectionalLightDistanceFadeParameters(DirectionalLightComponent.cpp:510–531)·
+    // GetCSMMaxDistance(:701–713). far cascade 거리·r.Shadow.FarShadowDistanceOverride는 Rocks에
+    // far cascade가 없어 넣지 않고 r.Shadow.CSMShadowDistanceFadeoutMultiplier는 UE 기본 1이다.
+    constexpr double MinFadeLength = 1.0e-4;
+    const double farDistance =
+        settings.csmMaxCascades == 0
+            ? 0.0
+            : light.dynamicShadowDistance *
+                  Clamp(static_cast<double>(settings.distanceScale), 0.0, 2.0);
+    const double nearDistance =
+        farDistance - farDistance * static_cast<double>(light.shadowDistanceFadeoutFraction);
+    ShadowDistanceFade fade;
+    fade.scale = 1.0 / math::Max(farDistance - nearDistance, MinFadeLength);
+    fade.offset = -nearDistance * fade.scale;
+    return fade;
 }
 
 ShadowViewSetup MakeCascadeShadow(const RenderLightDesc& light, uint32 lightRow, uint32 viewIndex,
