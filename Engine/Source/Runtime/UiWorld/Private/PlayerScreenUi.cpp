@@ -107,6 +107,14 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
 }
 
 void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
+    // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다 — 라우팅 중(UI 처리기 안)이면 돌아온
+    // RouteInput과 거르기가 해제된 객체를 쓴다(51.6절 "UG2b 세부" 빌림 순서 2).
+    if (state_ && state_->routing) {
+        Log::Fatal(LogPlayerScreenUi,
+                   "A local player was removed while its input was being routed to the game "
+                   "UI; remove it after the frame's input");
+    }
+
     if (state_) {
         if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
             (void)viewport->SetPlayerRouter(player_, nullptr);
@@ -300,6 +308,9 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         state.cursorController = controllerHandle;
         state.appliedIgnoreMove = false;
         state.appliedIgnoreLook = false;
+    } else if (state.cursorController.IsNull()) {
+        // Sync 사이에 정한 커서 값은 이 PC의 것이 된다.
+        state.cursorController = controllerHandle;
     }
 
     state.hasController = controller != nullptr;
@@ -339,8 +350,10 @@ void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
         return;
     }
 
+    // 다음 Sync가 보는 PC의 값이다 — PC가 바뀐 직후(Sync 전) 새 PC 시작 코드가 켠 값이 남는다
+    // (UE BeginPlay의 bShowMouseCursor).
     state_->showCursor = show;
-    state_->cursorController = state_->controller;
+    state_->cursorController = {};
     ReportCursor();
 }
 

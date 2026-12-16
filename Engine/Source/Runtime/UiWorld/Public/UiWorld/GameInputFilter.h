@@ -12,12 +12,17 @@ namespace rocks {
 class GameInstanceClient;
 class GameViewportUi;
 class PlayerScreenUi;
+class World;
 
 // 프레임 입력 사건 중 게임에 줄 것만 남긴다(UE: viewport·라우터가 Handled로 본 입력은
 // PlayerController로 보내지 않는다 — Docs/Design/UiToolkit 51.6절 "UG2b 세부"). 사건마다 장치의
 // LocalPlayer를 정해 PlayerScreenUi::RouteInput(UI 먼저·메뉴 차단)으로 보내고, 누름의 반복·놓음은
 // 그 누름을 받은 쪽(주인)을 따른다. 끝에 플레이어마다 그 PC의 World 빌림 안에서
 // PlayerScreenUi::Sync를 부른다(사건이 없는 프레임에도).
+//
+// UI 처리기는 엔진·GameInstance 빌림을 쓸 수 있다 — UI로 보낸 사건 뒤에는 플레이어와 World를
+// 다시 모은다. 처리기가 라우팅 중인 플레이어 자신을 지우면 Fatal이다(그 PlayerScreenUi가 그
+// 자리에서 파괴된다 — 제거는 그 프레임 뒤에 한다).
 //
 // 장치 → 플레이어: 키보드·마우스·터치·창 사건은 첫 LocalPlayer, 패드 i는 ControllerId가 i인
 // LocalPlayer다. 맞는 플레이어·PlayerScreenUi·layer가 없으면 그대로 게임에 준다.
@@ -39,9 +44,9 @@ public:
 
     // events를 거르고 게임에 줄 사건을 toGame 끝에 붙인다(toGame은 비우지 않는다). 패드 상태
     // 사건은 UI가 주인인 단추를 가리고, UI로 간 패드 사건은 게임이 주인인 눌린 단추만 남긴 같은
-    // 패드 상태(축 0)로 바꿔 준다. 오류: GameInstance를 빌리지 못하면 그 오류(아무것도 붙이지
-    // 않는다), toGame에 넣지 못하면 그 오류. 한 사건의 UI 라우팅 오류는 Warning을 남기고 그
-    // 사건을 게임에 준다.
+    // 패드 상태(축 0)로 바꿔 준다. 오류: 라우팅 전에 toGame에 events 수만큼 자리를 잡지 못하면
+    // 그 오류(아무것도 라우팅하지 않는다), GameInstance를 빌리지 못하면 그 오류(그 뒤 사건은
+    // 라우팅하지 않는다). 한 사건의 UI 라우팅 오류는 Warning을 남기고 그 사건을 게임에 준다.
     Result<void> Filter(GameInstanceClient& client, GameViewportUi& viewport,
                         Span<const input::InputEvent> events,
                         Array<input::InputEvent>& toGame) noexcept;
@@ -62,6 +67,16 @@ private:
         ObjectHandle controller;
         int32 controllerId = 0;
     };
+
+    // GameInstance 빌림 한 번으로 모은 플레이어(앞에서 MaxPlayers개)와 지금 World다.
+    struct Players {
+        Player items[MaxPlayers];
+        uint32 count = 0;
+        World* world = nullptr;
+    };
+
+    // 플레이어와 World를 모은다. 넘는 플레이어는 Warning 한 번이다.
+    Result<void> Gather(GameInstanceClient& client, Players& players) noexcept;
 
     // 누름 하나의 주인을 정하고 게임에 줄지 돌려준다. press면 주인이 없을 때 새 주인을 기록하고,
     // release면 주인을 지운다.

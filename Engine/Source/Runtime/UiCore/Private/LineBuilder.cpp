@@ -409,6 +409,13 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
             }
         }
 
+        // 꺾은선 끝에서 접힌 묶음은 마지막 원래 점을 남긴다 — 끝 경계 규칙(Floor(x + 0.5))은 같은
+        // 가운데 픽셀이라도 원래 좌표에 따라 1 px 달라진다. 끝 묶음의 마지막 점(count − 1)은 앞으로
+        // 옮겨 쓴 자리보다 뒤라 덮이지 않았다.
+        if (kept > 1) {
+            positions[kept - 1] = positions[count - 1];
+        }
+
         (void)positions.TryResize(kept); // 줄이기는 실패하지 않는다.
         (void)colors.TryResize(kept);
 

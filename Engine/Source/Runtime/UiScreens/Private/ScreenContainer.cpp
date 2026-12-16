@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
+#include <Object/ObjectAccessContext.h>
 #include <UiScreens/ScreenContainer.h>
 #include <UiScreens/Screen.generated.h>
 
@@ -146,10 +147,19 @@ uint32 ScreenContainer::UserId() const noexcept {
 
 ScreenInputConfig ScreenContainer::InputConfig() const noexcept {
     if (!pages_.IsEmpty()) {
+        // 라우터는 다른 Registry 범위 안(World 빌림 중 Sync 등)에서도 부른다 — 이 Registry 범위를
+        // 직접 연다(51.6절 개정 20).
+        ObjectAccessScope scope(objects_.OwnerAccess());
         auto screen = objects_.Resolve<Screen>(objects_.OwnerAccess(), ActiveScreen());
-        if (screen) {
-            return screen.Value().Get().Value()->InputConfig();
+        auto value = screen ? screen.Value().Get() : Result<Screen*>::Failure(screen.Error());
+        if (value) {
+            return value.Value()->InputConfig();
         }
+
+        Log::Warning(LogUiScreens,
+                     "The active screen could not be read for its input config: {Error}; the "
+                     "container uses the Game mode",
+                     value.Error());
     }
 
     // 활성 화면이 없으면 Game 모드이고 나머지는 UE 기본값(capture 없음·무시 없음)이다.
@@ -167,6 +177,7 @@ Result<bool> ScreenContainer::DispatchAction(Guid domain, Guid action) noexcept 
         return Result<bool>::Success(false);
     }
 
+    ObjectAccessScope scope(objects_.OwnerAccess());
     auto screen = objects_.ResolveForWrite<Screen>(objects_.OwnerAccess(), ActiveScreen());
     if (!screen) {
         return Result<bool>::Failure(screen.Error());
@@ -182,6 +193,7 @@ bool ScreenContainer::IsModal() const noexcept {
         return false;
     }
 
+    ObjectAccessScope scope(objects_.OwnerAccess());
     auto screen = objects_.Resolve<Screen>(objects_.OwnerAccess(), ActiveScreen());
     return screen && screen.Value().Get().Value()->IsModal();
 }
@@ -349,6 +361,7 @@ bool ScreenContainer::FocusDesiredTarget() noexcept {
     }
 
     Page& page = pages_[Top()];
+    ObjectAccessScope scope(objects_.OwnerAccess());
     auto screen = objects_.Resolve<Screen>(objects_.OwnerAccess(), page.screen);
     return screen && ApplyDesiredFocus(page, *screen.Value().Get().Value());
 }
@@ -447,6 +460,7 @@ Result<bool> ScreenContainer::Back() noexcept {
         return Result<bool>::Success(false);
     }
 
+    ObjectAccessScope scope(objects_.OwnerAccess());
     auto screen = objects_.ResolveForWrite<Screen>(objects_.OwnerAccess(), handle);
     if (!screen) {
         return Result<bool>::Failure(screen.Error());

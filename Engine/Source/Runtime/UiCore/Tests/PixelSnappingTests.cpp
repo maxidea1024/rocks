@@ -398,6 +398,34 @@ TEST(UiCore_PixelSnappedStaircaseCoversCornersOnce) {
     }
 }
 
+// 꺾은선 끝에서 접힌 점 묶음은 마지막 원래 점을 남긴다(51장 개정 20): 끝 10.4 뒤의 10.6은 같은
+// 가운데 픽셀이지만 끝 경계는 10.6을 따라 11이다 — 10.6까지 곧게 그린 선과 같은 꼭짓점이다.
+TEST(UiCore_PixelSnappedCollapsedEndKeepsLastPoint) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    SnapBuilt collapsed(allocator);
+    SnapBuilt straight(allocator);
+    const Vec2 folded[] = {{2, 3}, {10.4f, 3}, {10.6f, 3.1f}};
+    const Vec2 direct[] = {{2, 3}, {10.6f, 3}};
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), folded, {.thickness = 1, .antialias = false},
+                             0));
+    REQUIRE(collapsed.From(list));
+    list.Clear();
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), direct, {.thickness = 1, .antialias = false},
+                             0));
+    REQUIRE(straight.From(list));
+    const Span<const DrawVertex> a = collapsed.Vertices();
+    const Span<const DrawVertex> b = straight.Vertices();
+    REQUIRE(a.Size() == b.Size());
+    float maxX = 0;
+    for (usize i = 0; i < a.Size(); ++i) {
+        CHECK(a[i].position == b[i].position);
+        maxX = math::Max(maxX, a[i].position.x);
+    }
+
+    CHECK(maxX == 11.0f);
+}
+
 // 벡터 래스터 상자: 배율 0.73에서 11 UI 아이콘은 8 px로 래스터하고, 축 정렬이면 왼쪽 위만 맞춰
 // 위치 x.5에서도 정확히 8 px다(꼭짓점마다 맞추면 7·9 px가 될 수 있다). 회전이면 꼭짓점마다
 // 맞춘다. 조각(region) 기록은 래스터 크기를 싣지 않는다.
