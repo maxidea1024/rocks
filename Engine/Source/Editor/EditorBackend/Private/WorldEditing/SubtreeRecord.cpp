@@ -7,7 +7,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Object/FieldCodecHooks.h>
 #include <Object/NativeEditData.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
@@ -83,7 +86,47 @@ void ReadSubtreeNativeData(void* user) noexcept {
     }
 }
 
+// hold에 handle이 등록돼 있는지다(되살린 루트가 그 슬롯인지 — 새 handle로 조용히 만들지 않는다).
+bool SubtreeHoldHas(const ObjectSlotHold& hold, ObjectHandle handle) noexcept {
+    for (usize position = 0; position < hold.Size(); ++position) {
+        if (hold.HandleAt(position) == handle) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept {
+    TypeRegistry& types = world.Objects().Types();
+    const TypeId ledger[] = {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<Component>(),
+                             ObjectTypeIdOf<Level>()};
+    for (const TypeId base : ledger) {
+        auto derived = types.IsA(type, base);
+        if (!derived) {
+            return derived;
+        }
+
+        if (derived.Value()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept {
+    auto lease = world.Objects().AcquireType(world.Access(), object);
+    if (!lease) {
+        return Result<bool>::Failure(lease.Error());
+    }
+
+    return Result<bool>::Success(lease.Value().IsA(ObjectTypeIdOf<Actor>()) ||
+                                 lease.Value().IsA(ObjectTypeIdOf<Component>()) ||
+                                 lease.Value().IsA(ObjectTypeIdOf<Level>()));
+}
 
 SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept
     : allocator_(allocator), world_(world), kind_(kind), roots_(roots), attach_(allocator, world),
@@ -91,7 +134,16 @@ SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Root
 }
 
 StringView SubtreeRecord::RootNoun() const noexcept {
-    return roots_ == Roots::Actor ? StringView("Actor") : StringView("Component");
+    switch (roots_) {
+    case Roots::Actor:
+        return "Actor";
+    case Roots::Component:
+        return "Component";
+    case Roots::Subobject:
+        return "Subobject";
+    }
+
+    platform::Fatal("A structural record has an unknown root kind");
 }
 
 Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
@@ -128,12 +180,13 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
     // 건너뛴다(나머지 항목의 적용을 막지 않는다).
     // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
     // 하 4).
+    // 일반 하위 객체는 장부가 없다 — Registry 생존(Discard되지 않음)만 본다(40.13절 2).
     auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
-    bool pending = true;
+    bool pending = false;
     if (roots_ == Roots::Actor) {
         auto actorState = world_.GetActorState(entry.root);
         pending = !actorState || actorState.Value() == ActorState::PendingDestroy;
-    } else {
+    } else if (roots_ == Roots::Component) {
         auto componentState = world_.GetComponentState(entry.root);
         pending = !componentState || componentState.Value() == ComponentState::PendingDestroy;
     }
@@ -144,6 +197,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
                      "change is skipped",
                      RootNoun(), entry.root.slot);
         entry.lost = true;
+        SyncPresentPin(entry);
         return Result<void>::Success();
     }
 
@@ -152,6 +206,18 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
     }
 
     const ObjectHandle root = entry.root;
+    if (roots_ == Roots::Subobject) {
+        auto outer = world_.Objects().GetOuter(world_.Access(), root);
+        if (!outer) {
+            return Result<void>::Failure(outer.Error());
+        }
+
+        entry.owner = outer.Value();
+        entry.position = 0;
+        SyncPresentPin(entry);
+        return Result<void>::Success();
+    }
+
     bool listed = false;
     usize position = 0;
     const auto find = [&](Span<const ObjectHandle> list) noexcept {
@@ -209,6 +275,11 @@ void SubtreeRecord::DropSnapshot(SubtreeEntry& entry) noexcept {
 Result<void> SubtreeRecord::CaptureOrders(SubtreeEntry& entry) noexcept {
     entry.orders.Clear();
     entry.orderedChildren.Clear();
+    // 일반 하위 객체 부분 트리에는 장부 형(SceneComponent)이 없다(진입점이 거부한다).
+    if (roots_ == Roots::Subobject) {
+        return Result<void>::Success();
+    }
+
     for (const ObjectHandle node : entry.nodes) {
         // SceneComponent가 아닌 노드(Actor·일반 Component)는 TypeMismatch로 건너뛴다.
         auto captured = world_.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
@@ -417,9 +488,19 @@ Result<void> SubtreeRecord::Detach() noexcept {
             continue;
         }
 
-        const Result<void> destroyed = roots_ == Roots::Actor
-                                           ? world_.DestroyActor(entry->root, entry->hold)
-                                           : world_.DestroyComponent(entry->root, entry->hold);
+        Result<void> destroyed = Result<void>::Success();
+        switch (roots_) {
+        case Roots::Actor:
+            destroyed = world_.DestroyActor(entry->root, entry->hold);
+            break;
+        case Roots::Component:
+            destroyed = world_.DestroyComponent(entry->root, entry->hold);
+            break;
+        case Roots::Subobject:
+            destroyed = DiscardSubobject(*entry);
+            break;
+        }
+
         if (!destroyed) {
             Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be deleted ({Error})",
                          RootNoun(), entry->root.slot, ErrorCodeName(destroyed.Error()));
@@ -516,7 +597,8 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             continue;
         }
 
-        if (anyFailed && entry->owner == failedOwner) {
+        // 일반 하위 객체는 위치 색인이 없다 — 같은 owner의 뒤 항목도 되살린다.
+        if (anyFailed && entry->owner == failedOwner && roots_ != Roots::Subobject) {
             Log::Warning(LogEditorBackend,
                          "{Kind} #{Slot} is not restored because an earlier one of the same owner "
                          "could not be restored",
@@ -533,13 +615,28 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
             loaded.user = &native;
         }
 
-        auto restored =
-            roots_ == Roots::Actor
-                ? world_.RestoreActor(entry->owner, entry->snapshot.View(), entry->imports.View(),
-                                      entry->hold, entry->position, loaded)
-                : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
-                                          entry->imports.View(), entry->hold, entry->position,
-                                          loaded);
+        Result<void> restored = Result<void>::Success();
+        RootRef<Object> revivedRoot;
+        if (roots_ == Roots::Subobject) {
+            auto revived = RestoreSubobject(*entry, loaded);
+            if (revived) {
+                revivedRoot = Move(revived.Value());
+            } else {
+                restored = Result<void>::Failure(revived.Error());
+            }
+        } else {
+            auto revived = roots_ == Roots::Actor
+                               ? world_.RestoreActor(entry->owner, entry->snapshot.View(),
+                                                     entry->imports.View(), entry->hold,
+                                                     entry->position, loaded)
+                               : world_.RestoreComponent(entry->owner, entry->snapshot.View(),
+                                                         entry->imports.View(), entry->hold,
+                                                         entry->position, loaded);
+            if (!revived) {
+                restored = Result<void>::Failure(revived.Error());
+            }
+        }
+
         if (!restored) {
             Log::Warning(LogEditorBackend, "{Kind} #{Slot} could not be restored ({Error})",
                          RootNoun(), entry->root.slot, ErrorCodeName(restored.Error()));
@@ -569,6 +666,9 @@ Result<void> SubtreeRecord::RestoreAll() noexcept {
         entry->hold.Release();
         entry->present = true;
         entry->changed = true;
+        // 일반 하위 객체는 되살린 루트를 있음 고정으로 쥔다(40.13절 3 — 값 단계가 다시 잇기 전 같은
+        // 적용 안 회수에도 산다). 다른 종류는 비었다.
+        entry->presentPin = Move(revivedRoot);
     }
 
     // 되살린 뒤 부착을 전 상태로 옮긴다(되살리지 못한 노드가 낀 항목은 항목별 실패다).
@@ -671,12 +771,18 @@ void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept 
                 (void)entry->pins.TryRemoveAtSwap(index - 1, 1);
             }
         }
+
+        // covering이 이 루트를 없앴으면 놓고 되살렸으면 다시 쥔다(40.13절 3).
+        if (roots_ == Roots::Subobject && covering.Covers(entry->root)) {
+            SyncPresentPin(*entry);
+        }
     }
 }
 
 void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
+            SyncPresentPin(*entry);
             continue;
         }
 
@@ -711,6 +817,99 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
                          failed, entry->root.slot, ErrorCodeName(firstError));
         }
     }
+}
+
+void SubtreeRecord::SyncPresentPin(SubtreeEntry& entry) noexcept {
+    if (roots_ != Roots::Subobject) {
+        return;
+    }
+
+    auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
+    const bool keep =
+        entry.present && !entry.lost && state && state.Value() == ObjectLifecycle::Alive;
+    if (!keep) {
+        entry.presentPin.Reset();
+        return;
+    }
+
+    if (entry.presentPin.IsValid()) {
+        return;
+    }
+
+    auto pin = world_.Objects().TryPin<Object>(world_.Access(), entry.root);
+    if (!pin) {
+        Log::Warning(LogEditorBackend,
+                     "Subobject #{Slot} of a structural record could not be kept alive ({Error}); "
+                     "it is reclaimed unless something else references it",
+                     entry.root.slot, ErrorCodeName(pin.Error()));
+        return;
+    }
+
+    entry.presentPin = Move(pin.Value());
+}
+
+Result<void> SubtreeRecord::DiscardSubobject(SubtreeEntry& entry) noexcept {
+    // 노드 목록(Describe의 CollectSubtree)의 슬롯을 붙잡은 뒤 Discard한다 — 이름 열쇠는 등록 때
+    // 읽고(17.4절), Discard는 이름 색인·자식 고리에서 부분 트리를 바로 뺀다(레벨 저장의
+    // CollectInners에 없다). 실패하면 붙잡은 등록을 놓고 아무것도 바꾸지 않는다.
+    ObjectRegistry& objects = world_.Objects();
+    auto held = objects.HoldSlots(world_.Access(), entry.nodes.View());
+    if (!held) {
+        return Result<void>::Failure(held.Error());
+    }
+
+    if (auto discarded = objects.Discard(world_.Access(), entry.root); !discarded) {
+        return discarded;
+    }
+
+    entry.hold = Move(held.Value());
+    // 회수(Finish)가 막히지 않게 자기 고정을 놓는다.
+    entry.presentPin.Reset();
+    return Result<void>::Success();
+}
+
+Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
+                                                        const WorldRestoreLoaded& loaded) noexcept {
+    ObjectRegistry& objects = world_.Objects();
+    ObjectAccessScope scope(world_.Access());
+    // WorldOnly 생성 키를 주지 않는다 — 장부 형 노드는 로드가 거부한다(40.13절 2).
+    ObjectGraphLoadOptions options;
+    options.baseOuter = entry.owner;
+    options.imports = entry.imports.View();
+    options.revive = &entry.hold;
+    auto root = LoadObjectGraph(allocator_, objects, objects.Types(), world_.Access(),
+                                entry.snapshot.View(), Move(options));
+    if (!root) {
+        return root;
+    }
+
+    // 되살린 루트가 그 슬롯이고 Outer가 owner이며 장부 형 노드가 없는지 본다(어긋나면 로드한 것을
+    // 버린다 — 회수 뒤 슬롯이 다시 붙잡혀 다시 시도할 수 있다).
+    const ObjectHandle restored = root.Value().Handle();
+    auto outer = objects.GetOuter(world_.Access(), restored);
+    bool valid = restored == entry.root && SubtreeHoldHas(entry.hold, restored) && outer &&
+                 outer.Value() == entry.owner;
+    for (usize index = 0; valid && index < entry.nodes.Size(); ++index) {
+        auto ledger = IsWorldLedgerObject(world_, entry.nodes[index]);
+        valid = ledger && !ledger.Value();
+    }
+
+    if (!valid) {
+        if (auto discarded = objects.Discard(world_.Access(), restored); !discarded) {
+            Log::Error(LogEditorBackend,
+                       "A subobject restored against its record could not be discarded ({Error}); "
+                       "it stays until it is reclaimed",
+                       ErrorCodeName(discarded.Error()));
+        }
+
+        return Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (loaded.function != nullptr) {
+        loaded.function(loaded.user);
+    }
+
+    return root;
 }
 
 StructuralNativeData SubtreeRecord::LastNativeData() const noexcept {
