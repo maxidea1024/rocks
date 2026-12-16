@@ -55,6 +55,8 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
         }
 
         InputRoute route = InputRoute::ToGame;
+        // 처리기가 플레이어를 지우면 다시 모으며 target이 바뀌므로 handle을 먼저 복사한다.
+        const ObjectHandle targetHandle = target != nullptr ? target->handle : ObjectHandle{};
         if (target != nullptr && target->screens != nullptr &&
             static_cast<bool>(viewport.PlayerLayer(target->handle))) {
             auto routed = target->screens->RouteInput(event);
@@ -70,7 +72,17 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
             if (auto gathered = Gather(client, players); !gathered) {
                 return gathered;
             }
+        } else if (auto noted = viewport.NoteUnroutedWindowEvent(event); !noted) {
+            // 플레이어가 없어도 창 사건은 UI에 알린다(51.6절 개정 27).
+            Log::Warning(LogGameInputFilter,
+                         "A window event could not be reported to the game UI: {Error}",
+                         noted.Error());
         }
+
+        // 패드 상태는 라우팅 결과와 상관없이 UI 패드 상태에 맞춘다(패드 번호마다 앱 하나 — 라우팅
+        // 실패·대상 없음·처리기의 플레이어 제거 뒤에도 다음 첫 누름을 놓치지 않게, 51.6절 개정 27).
+        // 라우팅이 이미 맞췄으면 아무것도 바꾸지 않는다.
+        viewport.NoteGamepadState(targetHandle, event);
 
         input::InputEvent forwarded = event;
         if (DecideForGame(event, route != InputRoute::ToGame, forwarded)) {

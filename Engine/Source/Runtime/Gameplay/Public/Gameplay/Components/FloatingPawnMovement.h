@@ -79,6 +79,11 @@ protected:
     // 이동 입력을 속도에 반영하고 입력을 소비한다(UE ApplyControlInputToVelocity — :103–145).
     virtual void ApplyControlInputToVelocity(double deltaSeconds) noexcept;
 
+    // KillZ 아래면 속도 Z를 위로 고친다(UE LimitWorldBounds — :87–103, Docs/Design/WorldSettings
+    // 3.4.4절): 경계 검사가 켜져 있고 대상 위치 Z < killZ면 속도 Z = min(최대 속도, killZ − Z +
+    // 2)이고 참, 아니면 거짓이다. 입력 적용 뒤·이동 전에 부른다.
+    virtual bool LimitWorldBounds() noexcept;
+
     ROCKS_PROPERTY(ReadOnly, Name = "deceleration", Edit, Category = "Floating Pawn Movement")
     double deceleration_ = DefaultDeceleration;
 

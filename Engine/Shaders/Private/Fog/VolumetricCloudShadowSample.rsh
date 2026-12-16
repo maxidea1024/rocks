@@ -20,7 +20,7 @@ float4x4 CloudShadowTranslatedToClip(uint light) {
                     CLOUD_SHADOW_SAMPLING_BUFFER[base + 2u], CLOUD_SHADOW_SAMPLING_BUFFER[base + 3u]);
 }
 
-// 대기 광원 light(0·1)의 (far km, 표면 강도, 0, 있음)다.
+// 대기 광원 light(0·1)의 (far km, 표면 강도, 대기 강도, 있음)다.
 float4 CloudShadowSamplingOf(uint light) {
     return CLOUD_SHADOW_SAMPLING_BUFFER[CloudShadowSamplingBufferSampling + light];
 }

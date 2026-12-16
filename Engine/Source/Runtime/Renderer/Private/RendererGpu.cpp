@@ -5739,7 +5739,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 맵을 읽는 pass(구름 추적·Deferred 조명·볼륨 안개·반투명·물 — 44.5d절 VC4b)가 묶는 이
+        // 맵을 읽는 pass(구름 추적·Deferred 조명·볼륨 안개·대기·반투명·물 — 44.5d절 VC4b)가 묶는 이
         // view의 맵이다. 맵이 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
         const auto sampledCloudShadowMaps =
             [&](GraphTexture(&out)[VolumetricCloudShadowMaxLights]) noexcept -> Result<void> {
@@ -5786,6 +5786,26 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (!bindings.Bind("CloudShadowSampling", cloudShadowSamplingBlock.Value())) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+
+        // 같은 값을 올린 float4 buffer(44.5d절 VC4b4·VC4b5 — GLES compute uniform 상한 때문에 상수
+        // slot 대신 이것을 읽는 대기 view LUT·볼륨 안개 LightScattering이 함께 쓴다)를 처음 쓸 때
+        // 한 번 올린다.
+        GraphBufferView cloudShadowSamplingView;
+        const auto cloudShadowSamplingBuffer = [&]() noexcept -> Result<GraphBufferView> {
+            if (cloudShadowSamplingView.IsNull()) {
+                shader::ShaderFloat4 rows[CloudShadowSamplingBufferFloat4Count];
+                PackCloudShadowSamplingBuffer(cloudShadowSampling, rows);
+                auto uploaded = UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
+                                                   "CloudShadowSampling");
+                if (!uploaded) {
+                    return Result<GraphBufferView>::Failure(uploaded.Error());
+                }
+
+                cloudShadowSamplingView = uploaded.Value();
+            }
+
+            return Result<GraphBufferView>::Success(cloudShadowSamplingView);
+        };
 
         // view decal 목록(30.5절 RS7d2·RS7d3 — 렌더 lane, 그리지 않는 원인은 decal마다 바뀔 때
         // 로그)이다. capture face view(반사·sky)도 그린다(RS7d5 — UE CaptureSceneToScratchCubemap은
@@ -7830,8 +7850,21 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skySceneLutsReady = true;
             }
 
-            auto viewLuts = AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_,
-                                                          skySceneLuts, *skyCopy.Value());
+            // view LUT 둘과 하늘 pass는 대기 광원의 구름 그림자를 곱한다(44.5d절 VC4b5).
+            SkyAtmosphereCloudShadow skyCloudShadow;
+            if (auto sampled = sampledCloudShadowMaps(skyCloudShadow.maps); !sampled) {
+                return sampled;
+            }
+
+            auto skySampling = cloudShadowSamplingBuffer();
+            if (!skySampling) {
+                return Result<void>::Failure(skySampling.Error());
+            }
+
+            skyCloudShadow.sampling = skySampling.Value();
+            auto viewLuts =
+                AddSkyAtmosphereViewLutPasses(graph, cache, *shaders_, skyAtmosphere_, skySceneLuts,
+                                              *skyCopy.Value(), skyCloudShadow);
             if (!viewLuts) {
                 return Result<void>::Failure(viewLuts.Error());
             }
@@ -7850,6 +7883,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 skyInputs.sampleCount = viewSamples;
                 skyInputs.sceneLuts = skySceneLuts;
                 skyInputs.viewLuts = viewLuts.Value();
+                skyInputs.cloudShadowMaps[0] = skyCloudShadow.maps[0];
+                skyInputs.cloudShadowMaps[1] = skyCloudShadow.maps[1];
                 skyInputs.viewRectMin = view.view.viewRectMin;
                 skyInputs.renderSize = view.view.renderSize;
                 skyInputs.bindings = skyCopy.Value();
@@ -8049,16 +8084,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.distantSkyLightLut = skyDistantLight;
             // 구름 그림자 표본 값(44.5d절 VC4b4 — GLES uniform 상한 때문에 상수 slot 대신
             // buffer)이다.
-            shader::ShaderFloat4 cloudShadowSamplingRows[CloudShadowSamplingBufferFloat4Count];
-            PackCloudShadowSamplingBuffer(cloudShadowSampling, cloudShadowSamplingRows);
-            auto cloudShadowSamplingView =
-                UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(cloudShadowSamplingRows),
-                                   "VolumetricFogCloudShadowSampling");
-            if (!cloudShadowSamplingView) {
-                return Result<void>::Failure(cloudShadowSamplingView.Error());
+            auto fogSampling = cloudShadowSamplingBuffer();
+            if (!fogSampling) {
+                return Result<void>::Failure(fogSampling.Error());
             }
 
-            volumeInputs.cloudShadowSampling = cloudShadowSamplingView.Value();
+            volumeInputs.cloudShadowSampling = fogSampling.Value();
             // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
             auto voxels = AddVolumetricFogVoxelizePasses(
                 device, handles, graph, cache, importedTextures, parameters, *fogBindings,

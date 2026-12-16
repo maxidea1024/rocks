@@ -1,0 +1,393 @@
+#include "MaterialSceneVolumetricCloud.h"
+
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
+#include <Renderer/SkyAtmosphere.h>
+#include <Renderer/VolumetricCloudShadow.h>
+#include <stdio.h>
+#include <string.h>
+
+// 장면 CS 대기(구름 그림자의 대기 적용 — Docs/Design/Renderer 44.5d절 VC4b5) 대조다. 렌더러가 만든
+// sky view LUT·AP 볼륨과 하늘 픽셀을 readback한 구름 그림자 맵을 표본하는 CPU 대기 참조와 견준다.
+namespace sandbox {
+
+namespace {
+
+// LUT 허용(장면 E 대기 대조와 같다 — 절대 1e−4, 상대 2%)과 픽셀 허용(장면 E 안개 허용 — 절대
+// 2/255, 상대 2%)이다.
+constexpr double SceneCsSkyLutTolerance = 1.0e-4;
+constexpr double SceneCsSkyLutRelativeTolerance = 0.02;
+constexpr double SceneCsSkyPixelTolerance = 2.0 / 255.0;
+constexpr double SceneCsSkyPixelRelativeTolerance = 0.02;
+// 픽셀 광선을 만드는 두 device 깊이(근평면 1, 가운데 0.5 — reversed Z)다.
+constexpr double SceneCsSkyNearDeviceDepth = 1.0;
+constexpr double SceneCsSkyMidDeviceDepth = 0.5;
+// RGBA16Float 한 texel의 byte 수다.
+constexpr rocks::usize SceneCsSkyTexelBytes = 8;
+// LUT의 회색 transmittance 채널(a)이다. 구름 그림자는 산란 휘도(rgb)만 곱하고 a는 바꾸지 않아 이
+// 대조는 rgb만 본다(a는 장면 E 대기 대조 — 28.5절 RS5d2 — 가 본다. 이 장면의 지평을 스치는 먼 AP
+// texel에서 lavapipe가 허용 경계 1.002배에 걸렸고 광원 0·1 run이 같은 값이었다).
+constexpr rocks::usize SceneCsSkyTransmittanceChannel = 3;
+// 대기 밖 run의 비공허(화면 휘도 합): CPU 구름 그림자가 합을 줄이는 최소 비율과 GPU 감소가 CPU
+// 감소에 맞아야 하는 상대 범위다.
+constexpr double SceneCsSkySpaceMinimumDarkening = 0.005;
+constexpr double SceneCsSkySpaceDarkeningAgreement = 0.25;
+
+// 구름 그림자 표본 문맥이다: readback 최종 맵 texel과 크기, view 카메라 기준 translated → 광원
+// clip, far km, 맵을 만든 대기 광원 번호와 그 광원의 대기 강도, 그리고 표본 값이다: bounded가
+// 거짓이면 정확한 값(SampleVolumetricCloudShadow), 참이면 bound 쪽 하드웨어 정밀도 끝
+// (SampleVolumetricCloudShadowBound)이다.
+struct SceneCsSkySampler {
+    rocks::Span<const rocks::render::VolumetricCloudShadowTexel> texels;
+    rocks::IntVec2 size;
+    rocks::Mat4d translatedToClip;
+    double farDepthKm = 0.0;
+    rocks::uint32 light = 0;
+    double strength = 1.0;
+    bool bounded = false;
+    rocks::render::VolumetricCloudShadowBound bound =
+        rocks::render::VolumetricCloudShadowBound::Lower;
+};
+
+// 셰이더 SkyCloudShadow와 같은 식이다: 맵을 만든 광원이고 대기 강도가 0보다 크면
+// saturate(lerp(1, T, 강도)), 아니면 1이다(강도 ≥ 0이라 T의 하한·상한이 결과의 하한·상한이다).
+double SceneCsSkyCloudShadow(rocks::uint32 light, const rocks::Vec3d& translatedCm,
+                             const void* context) noexcept {
+    const SceneCsSkySampler& sampler = *static_cast<const SceneCsSkySampler*>(context);
+    double shadow = 1.0;
+    if (light == sampler.light && sampler.strength > 0.0) {
+        const double transmittance =
+            sampler.bounded ? rocks::render::SampleVolumetricCloudShadowBound(
+                                  sampler.texels, sampler.size, sampler.translatedToClip,
+                                  sampler.farDepthKm, translatedCm, sampler.bound)
+                            : rocks::render::SampleVolumetricCloudShadow(
+                                  sampler.texels, sampler.size, sampler.translatedToClip,
+                                  sampler.farDepthKm, translatedCm, nullptr);
+        shadow = rocks::math::Clamp(1.0 + (transmittance - 1.0) * sampler.strength, 0.0, 1.0);
+    }
+
+    return shadow;
+}
+
+double SceneCsSkyHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    rocks::uint16 half = 0;
+    memcpy(&half, bytes.Data() + index * 2, sizeof(half));
+    return rocks::Float16{half}.ToFloat();
+}
+
+rocks::Vec3d SceneCsSkyUnproject(const rocks::Mat4d& clipToTranslatedWorld, double ndcX,
+                                 double ndcY, double depth) noexcept {
+    const rocks::Vec4d point =
+        clipToTranslatedWorld.TransformVector4(rocks::Vec4d(ndcX, ndcY, depth, 1.0));
+    return rocks::Vec3d(point.x, point.y, point.z) / point.w;
+}
+
+bool SceneCsSkyNear(double actual, double expected, double absolute, double relative) noexcept {
+    return rocks::math::Abs(actual - expected) <= absolute + relative * rocks::math::Abs(expected);
+}
+
+// GPU LUT(RGBA16Float readback)와 CPU LUT의 rgb를 대조한다: 채널이 CPU 값·하한·상한 LUT의 범위에서
+// 허용 (CPU 값 기준) 안이면 맞다. 틀린 채널 수를 돌려주고 첫 틀림·가장 나쁜 비율(CPU 값 기준)과
+// 범위로만 맞은 채널 수를 출력한다. 크기가 다르면 채널 수 전체를 돌려준다.
+rocks::usize SceneCsSkyLutMismatches(const char* label, const rocks::Array<rocks::uint8>& gpu,
+                                     const rocks::Array<float>& cpu, const rocks::Array<float>& low,
+                                     const rocks::Array<float>& high) noexcept {
+    if (gpu.Size() != cpu.Size() * sizeof(rocks::uint16) || low.Size() != cpu.Size() ||
+        high.Size() != cpu.Size()) {
+        printf("    scene CS sky %s: %u bytes, expected %u\n", label,
+               static_cast<rocks::uint32>(gpu.Size()),
+               static_cast<rocks::uint32>(cpu.Size() * sizeof(rocks::uint16)));
+        return cpu.Size() + 1;
+    }
+
+    rocks::usize mismatches = 0;
+    rocks::usize bracketed = 0;
+    double worst = 0.0;
+    for (rocks::usize index = 0; index < cpu.Size(); ++index) {
+        if (index % rocks::render::SkyLutChannels == SceneCsSkyTransmittanceChannel) {
+            continue;
+        }
+
+        const double expected = cpu[index];
+        const double lowest =
+            rocks::math::Min(expected, rocks::math::Min<double>(low[index], high[index]));
+        const double highest =
+            rocks::math::Max(expected, rocks::math::Max<double>(low[index], high[index]));
+        const double actual = SceneCsSkyHalf(gpu, index);
+        const double tolerance =
+            SceneCsSkyLutTolerance + SceneCsSkyLutRelativeTolerance * rocks::math::Abs(expected);
+        worst = rocks::math::Max(worst, rocks::math::Abs(actual - expected) / tolerance);
+        const bool exact = rocks::math::Abs(actual - expected) <= tolerance;
+        const bool inRange = actual >= lowest - tolerance && actual <= highest + tolerance;
+        bracketed += !exact && inRange ? 1u : 0u;
+        if (!inRange) {
+            if (mismatches == 0) {
+                printf("    scene CS sky %s texel %u channel %u: %g, expected %g (range %g to "
+                       "%g)\n",
+                       label, static_cast<rocks::uint32>(index / rocks::render::SkyLutChannels),
+                       static_cast<rocks::uint32>(index % rocks::render::SkyLutChannels), actual,
+                       expected, lowest, highest);
+            }
+
+            ++mismatches;
+        }
+    }
+
+    printf("    scene CS sky %s: %u mismatching channels, %u inside only the hardware filter "
+           "range, worst "
+           "%g x tolerance\n",
+           label, static_cast<rocks::uint32>(mismatches), static_cast<rocks::uint32>(bracketed),
+           worst);
+    return mismatches;
+}
+
+// GPU LUT 채널 가운데 CPU LUT(구름 그림자 없음)와 허용보다 다른 수다.
+rocks::usize SceneCsSkyLutDiffering(const rocks::Array<rocks::uint8>& gpu,
+                                    const rocks::Array<float>& cpu) noexcept {
+    rocks::usize differing = 0;
+    if (gpu.Size() == cpu.Size() * sizeof(rocks::uint16)) {
+        for (rocks::usize index = 0; index < cpu.Size(); ++index) {
+            differing += SceneCsSkyNear(SceneCsSkyHalf(gpu, index), cpu[index],
+                                        SceneCsSkyLutTolerance, SceneCsSkyLutRelativeTolerance)
+                             ? 0u
+                             : 1u;
+        }
+    }
+
+    return differing;
+}
+
+// run 하나의 픽셀 대조 결과다: 틀린 픽셀 수, 구름 그림자 없는 CPU 값과 허용보다 다른 픽셀 수, 화면
+// 휘도 합(GPU, 구름 그림자 CPU, 구름 그림자 없는 CPU — RGB 모두, preExposure 곱)이다.
+struct SceneCsSkyPixelResult {
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 differing = 0;
+    double actualSum = 0.0;
+    double expectedSum = 0.0;
+    double plainSum = 0.0;
+};
+
+// 모든 픽셀(물체 없음 — 하늘, 배경 0)을 CPU 하늘 pass 값 × preExposure와 대조한다. withShadow는
+// 구름 그림자 표본, withoutShadow는 null 표본(비공허 기준)이다.
+SceneCsSkyPixelResult SceneCsSkyPixels(
+    const char* label, const VolumetricCloudSceneReadback& run,
+    const rocks::render::RenderSkyAtmosphereDesc& atmosphere,
+    const rocks::render::SkyAtmosphereLight (&lights)[rocks::render::RenderAtmosphereLightCount],
+    const rocks::render::SkyAtmosphereLuts& withShadowLuts,
+    const rocks::render::SkyAtmosphereLuts& withoutShadowLuts,
+    const rocks::render::SkyCloudShadowSampler& sampler) noexcept {
+    SceneCsSkyPixelResult result;
+    const rocks::usize pixels = static_cast<rocks::usize>(run.size.x) * run.size.y;
+    if (run.color.Size() != pixels * SceneCsSkyTexelBytes) {
+        result.mismatches = static_cast<rocks::uint32>(pixels) + 1u;
+        printf("    scene CS sky %s colors: %u bytes, expected %u\n", label,
+               static_cast<rocks::uint32>(run.color.Size()),
+               static_cast<rocks::uint32>(pixels * SceneCsSkyTexelBytes));
+        return result;
+    }
+
+    const double exposure = run.view.preExposure;
+    for (rocks::int32 y = 0; y < run.size.y; ++y) {
+        for (rocks::int32 x = 0; x < run.size.x; ++x) {
+            const rocks::usize pixel = static_cast<rocks::usize>(y) * run.size.x + x;
+            const double ndcX = (x + 0.5) / run.size.x * 2.0 - 1.0;
+            const double ndcY = 1.0 - (y + 0.5) / run.size.y * 2.0;
+            const rocks::Vec3d nearPoint = SceneCsSkyUnproject(run.view.clipToTranslatedWorld, ndcX,
+                                                               ndcY, SceneCsSkyNearDeviceDepth);
+            const rocks::Vec3d midPoint = SceneCsSkyUnproject(run.view.clipToTranslatedWorld, ndcX,
+                                                              ndcY, SceneCsSkyMidDeviceDepth);
+            const rocks::Vec3d direction = (midPoint - nearPoint).TryNormalize().Value();
+            const rocks::render::SkyAtmospherePixel expected =
+                rocks::render::EvaluateSkyAtmospherePixel(atmosphere, run.skyView, lights,
+                                                          withShadowLuts, direction, 0.0,
+                                                          rocks::Vec3d(), ndcX, ndcY, &sampler);
+            const rocks::render::SkyAtmospherePixel plain =
+                rocks::render::EvaluateSkyAtmospherePixel(atmosphere, run.skyView, lights,
+                                                          withoutShadowLuts, direction, 0.0,
+                                                          rocks::Vec3d(), ndcX, ndcY, nullptr);
+            const double values[3] = {expected.luminance.x, expected.luminance.y,
+                                      expected.luminance.z};
+            const double plainValues[3] = {plain.luminance.x, plain.luminance.y, plain.luminance.z};
+            bool pixelMismatch = false;
+            bool pixelDiffers = false;
+            for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                const double actual = SceneCsSkyHalf(run.color, pixel * 4 + channel);
+                const double value = values[channel] * exposure;
+                const bool off = !SceneCsSkyNear(actual, value, SceneCsSkyPixelTolerance,
+                                                 SceneCsSkyPixelRelativeTolerance);
+                if (off && result.mismatches == 0 && !pixelMismatch) {
+                    printf("    scene CS sky %s pixel (%d, %d) channel %u: %f, expected %f "
+                           "(without cloud shadow %f)\n",
+                           label, x, y, channel, actual, value, plainValues[channel] * exposure);
+                }
+
+                pixelMismatch = pixelMismatch || off;
+                result.actualSum += actual;
+                result.expectedSum += value;
+                result.plainSum += plainValues[channel] * exposure;
+                pixelDiffers =
+                    pixelDiffers ||
+                    !SceneCsSkyNear(actual, plainValues[channel] * exposure,
+                                    SceneCsSkyPixelTolerance, SceneCsSkyPixelRelativeTolerance);
+            }
+
+            result.mismatches += pixelMismatch ? 1u : 0u;
+            result.differing += pixelDiffers ? 1u : 0u;
+        }
+    }
+
+    printf("    scene CS sky %s pixels: %u mismatches, %u differ from the sky without cloud "
+           "shadow (of %u), luminance sum %g (CPU %g, without cloud shadow %g)\n",
+           label, result.mismatches, result.differing, static_cast<rocks::uint32>(pixels),
+           result.actualSum, result.expectedSum, result.plainSum);
+    return result;
+}
+
+} // namespace
+
+void CheckVolumetricCloudSkyScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkySceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
+    // 세 run의 대기는 같다(장면 E) — 투과율·다중 산란 LUT는 한 번 만든다.
+    const rocks::render::RenderSkyAtmosphereDesc& atmosphere = runs[0].skyAtmosphere;
+    rocks::render::SkyAtmosphereLuts shared(allocator);
+    const bool sharedBuilt =
+        rocks::render::BuildSkyTransmittanceLut(atmosphere, shared.transmittance).IsOk() &&
+        rocks::render::BuildSkyMultiScatteringLut(atmosphere, shared.transmittance.View(),
+                                                  shared.multiScattering)
+            .IsOk();
+    check(sharedBuilt, "scene CS sky CPU transmittance and multi-scattering LUTs build");
+    if (!sharedBuilt) {
+        return;
+    }
+
+    const char* const labels[VolumetricCloudSkySceneRunCount] = {"light 0", "light 1", "space"};
+    for (rocks::uint32 index = 0; index < VolumetricCloudSkySceneRunCount; ++index) {
+        const VolumetricCloudSceneReadback& run = runs[index];
+        const char* label = labels[index];
+        const bool inside = run.mode != VolumetricCloudSceneMode::CloudSkySpace;
+        check(run.present && run.skyPresent, "scene CS sky runs read back color and sky LUTs");
+        check(run.shadowPresent && run.shadowLight == VolumetricCloudSceneSunIndex(run.mode),
+              "scene CS sky runs make the cloud shadow map of the sun's atmosphere light");
+        rocks::Array<rocks::render::VolumetricCloudShadowTexel> texels(allocator);
+        const bool mapped = VolumetricCloudSceneMapTexels(run, texels);
+        check(mapped, "scene CS sky run cloud shadow map converts to CPU texels");
+        if (!(run.present && run.skyPresent && mapped)) {
+            continue;
+        }
+
+        const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
+        rocks::render::SkyAtmosphereLight lights[rocks::render::RenderAtmosphereLightCount];
+        lights[run.shadowLight] = rocks::render::MakeSkyAtmosphereLight(&sun);
+        SceneCsSkySampler context;
+        context.texels = rocks::Span<const rocks::render::VolumetricCloudShadowTexel>(
+            texels.Data(), texels.Size());
+        context.size = run.shadowMapSize;
+        context.translatedToClip = rocks::render::VolumetricCloudShadowTranslatedToClip(
+            run.shadowSpace, run.view.cameraLocation);
+        context.farDepthKm = run.shadowSpace.farDepthKm;
+        context.light = run.shadowLight;
+        context.strength = sun.cloudShadowOnAtmosphereStrength;
+        SceneCsSkySampler lowContext = context;
+        lowContext.bounded = true;
+        lowContext.bound = rocks::render::VolumetricCloudShadowBound::Lower;
+        SceneCsSkySampler highContext = context;
+        highContext.bounded = true;
+        highContext.bound = rocks::render::VolumetricCloudShadowBound::Upper;
+        rocks::render::SkyCloudShadowSampler sampler;
+        sampler.function = &SceneCsSkyCloudShadow;
+        sampler.context = &context;
+        rocks::render::SkyCloudShadowSampler lowSampler = sampler;
+        lowSampler.context = &lowContext;
+        rocks::render::SkyCloudShadowSampler highSampler = sampler;
+        highSampler.context = &highContext;
+
+        // 구름 그림자 표본을 쓴 CPU LUT와 쓰지 않은 CPU LUT(비공허 기준)다.
+        rocks::render::SkyAtmosphereLuts withShadow(allocator);
+        rocks::render::SkyAtmosphereLuts withoutShadow(allocator);
+        const bool built =
+            withShadow.transmittance.TryAppend(shared.transmittance.View()).IsOk() &&
+            withShadow.multiScattering.TryAppend(shared.multiScattering.View()).IsOk() &&
+            withoutShadow.transmittance.TryAppend(shared.transmittance.View()).IsOk() &&
+            withoutShadow.multiScattering.TryAppend(shared.multiScattering.View()).IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                           withShadow.skyView, &sampler)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           run.view.clipToTranslatedWorld, shared,
+                                                           withShadow.aerialPerspective, &sampler)
+                .IsOk() &&
+            rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                           withoutShadow.skyView)
+                .IsOk() &&
+            rocks::render::BuildSkyAerialPerspectiveVolume(atmosphere, run.skyView, lights,
+                                                           run.view.clipToTranslatedWorld, shared,
+                                                           withoutShadow.aerialPerspective)
+                .IsOk();
+        check(built, "scene CS sky CPU sky view LUTs and aerial perspective volumes build");
+        if (!built) {
+            continue;
+        }
+
+        // 대기 안 run은 맵 표본의 하드웨어 정밀도 범위(fp16 보간 결과·8비트 subtexel)로 만든
+        // 하한·상한 LUT도 만든다(반공간 경계에서 GPU가 정확한 CPU 값을 벗어난다).
+        rocks::render::SkyAtmosphereLuts lowLuts(allocator);
+        rocks::render::SkyAtmosphereLuts highLuts(allocator);
+        const bool bracketBuilt =
+            !inside || (rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                                       lowLuts.skyView, &lowSampler)
+                            .IsOk() &&
+                        rocks::render::BuildSkyAerialPerspectiveVolume(
+                            atmosphere, run.skyView, lights, run.view.clipToTranslatedWorld, shared,
+                            lowLuts.aerialPerspective, &lowSampler)
+                            .IsOk() &&
+                        rocks::render::BuildSkyViewLut(atmosphere, run.skyView, lights, shared,
+                                                       highLuts.skyView, &highSampler)
+                            .IsOk() &&
+                        rocks::render::BuildSkyAerialPerspectiveVolume(
+                            atmosphere, run.skyView, lights, run.view.clipToTranslatedWorld, shared,
+                            highLuts.aerialPerspective, &highSampler)
+                            .IsOk());
+        check(bracketBuilt, "scene CS sky CPU hardware filter range LUTs build");
+        if (inside && bracketBuilt) {
+            char lutLabel[64];
+            snprintf(lutLabel, sizeof(lutLabel), "%s sky view LUT", label);
+            check(SceneCsSkyLutMismatches(lutLabel, run.skyViewLut, withShadow.skyView,
+                                          lowLuts.skyView, highLuts.skyView) == 0,
+                  "scene CS sky view LUT matches the CPU LUT with the cloud shadow sampler");
+            snprintf(lutLabel, sizeof(lutLabel), "%s aerial perspective volume", label);
+            check(SceneCsSkyLutMismatches(lutLabel, run.skyAerialPerspective,
+                                          withShadow.aerialPerspective, lowLuts.aerialPerspective,
+                                          highLuts.aerialPerspective) == 0,
+                  "scene CS sky aerial perspective volume matches the CPU volume with the cloud "
+                  "shadow sampler");
+            const rocks::usize differing =
+                SceneCsSkyLutDiffering(run.skyViewLut, withoutShadow.skyView);
+            printf("    scene CS sky %s sky view LUT: %u channels differ from the LUT without "
+                   "cloud shadow\n",
+                   label, static_cast<rocks::uint32>(differing));
+            check(differing > 0, "scene CS sky view LUT is darkened by the cloud shadow");
+        }
+
+        const SceneCsSkyPixelResult pixels =
+            SceneCsSkyPixels(label, run, atmosphere, lights, withShadow, withoutShadow, sampler);
+        check(pixels.mismatches == 0,
+              "scene CS sky pixels match the CPU sky pass with the cloud shadow sampler");
+        // 대기 밖 run의 비공허: 구름 그림자가 화면 휘도 합을 분명히 줄이고(CPU) GPU 합도 그만큼
+        // 줄었다(픽셀 하나하나는 허용보다 작게 바뀔 수 있다 — 낮은 층만 그림자 속이다).
+        if (!inside) {
+            const double cpuDarkening =
+                pixels.plainSum > 0.0 ? 1.0 - pixels.expectedSum / pixels.plainSum : 0.0;
+            const double gpuDarkening =
+                pixels.plainSum > 0.0 ? 1.0 - pixels.actualSum / pixels.plainSum : 0.0;
+            printf("    scene CS sky %s darkening: GPU %g, CPU %g\n", label, gpuDarkening,
+                   cpuDarkening);
+            check(cpuDarkening > SceneCsSkySpaceMinimumDarkening &&
+                      rocks::math::Abs(gpuDarkening - cpuDarkening) <=
+                          SceneCsSkySpaceDarkeningAgreement * cpuDarkening,
+                  "scene CS sky ray march from space is darkened by the cloud shadow");
+        }
+    }
+}
+
+} // namespace sandbox

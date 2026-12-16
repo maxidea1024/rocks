@@ -266,6 +266,32 @@ public:
     // 모든 PrimitiveComponent의 물리 시뮬레이션을 끈다(UE DisableComponentsSimulatePhysics).
     void DisableComponentsSimulatePhysics() noexcept;
 
+    // --- KillZ·월드 경계(Docs/Design/WorldSettings 3.4.4절) ---
+
+    // 아직 월드 안에 있는지 판정한다(UE AActor::CheckStillInWorld). 순서:
+    // 1. 파괴 대기거나 World 밖이면 거짓.
+    // 2. 경계 검사가 꺼졌으면(World::AreWorldBoundsChecksEnabled) 참.
+    // 3. root가 없으면 참(위치가 없다 — UE는 원점을 위치로 본다).
+    // 4. root 위치 Z < killZ면 FellOutOfWorld를 부르고 거짓.
+    // 5. root 경계가 ±HalfWorldMax 밖이면 Warning → OutsideWorldBounds → 충돌 끔 → 물리 시뮬레이션
+    //    끔 → 거짓.
+    // 6. 그 밖은 참.
+    // 캐릭터 이동과 물리 결과 반영이 부른다. 게임 코드가 순간 이동 뒤에 불러도 된다. 네트워크 권한
+    // 판정은 네트워크 단계가 더한다.
+    //
+    // 사용 예:
+    //   if (!actor.CheckStillInWorld()) { return; }   // 떨어졌거나 경계 밖 — 정리 중이다
+    ROCKS_FUNCTION(ScriptCallable) bool CheckStillInWorld() noexcept;
+
+    // KillZ 아래로 떨어졌을 때 불린다(UE FellOutOfWorld). 기본은 물리 시뮬레이션 끔 → 게임 숨김 →
+    // 충돌 끔 → 파괴(UE와 같은 순서)다. 재정의는 기본을 부르지 않아도 된다(PlayerController는
+    // 아무것도 하지 않는다). 피해 형 인자는 피해 시스템 단계가 더한다.
+    virtual void FellOutOfWorld() noexcept;
+
+    // 경계 상자가 월드 경계 밖으로 나갔을 때 불린다(UE OutsideWorldBounds). 기본은 파괴다. 부른
+    // 쪽이 그 뒤 충돌·물리 시뮬레이션을 끈다(UE와 같다 — 파괴는 안전 지점까지 미뤄진다).
+    virtual void OutsideWorldBounds() noexcept;
+
     // 소음을 낸다(UE AActor::MakeNoise — Docs/Design/AiRuntime 8.20절). World 소음 처리기(AI
     // perception hearing)에 ActorNoise를 넘긴다. 처리기가 없으면 아무도 듣지 않는다.
     // - instigator: 원인 Pawn. null이면 Instigator()이고 그래도 null이면 Warning 뒤 보내지 않는다.

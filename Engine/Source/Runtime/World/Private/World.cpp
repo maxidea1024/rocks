@@ -18,6 +18,7 @@
 #include <World/Physics/WorldGravity.h>
 #include <World/World.h>
 #include <World/World.module.generated.h>
+#include <World/WorldBoundsSettings.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldLog.h>
 #include <World/WorldSettings.generated.h>
@@ -401,6 +402,12 @@ Result<void> World::Initialize() noexcept {
         }
 
         cvarScope_ = created.Value();
+        // 경계 판정 CVar를 이 문맥에 등록한다(WorldSettings 3.4.4절 — 호스트는 모듈
+        // RegisterSettings가 이미 했다. 멱등이라 직접 만든 문맥도 판정이 읽을 수 있다).
+        if (auto registered = RegisterWorldBoundsSettings(*settings_); !registered) {
+            ReleaseCVarScope();
+            return registered;
+        }
     }
 
     // 충돌 profile 표다(CollisionData 9절 CD2). 설정 struct가 등록되지 않은 문맥은 빈 표로 둔다.

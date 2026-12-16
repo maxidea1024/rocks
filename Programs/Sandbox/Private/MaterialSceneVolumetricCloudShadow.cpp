@@ -532,6 +532,12 @@ VolumetricCloudSceneUniformTransmittance(const rocks::render::RenderLightDesc& s
     return rocks::platform::PlatformMath::Exp(-VolumetricCloudSceneUniformOpticalDepth(sun, space));
 }
 
+bool VolumetricCloudSceneMapTexels(
+    const VolumetricCloudSceneReadback& run,
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels) noexcept {
+    return SceneCsMapTexels(run, texels);
+}
+
 bool VolumetricCloudShadowSceneFilteredMatches(
     const rocks::Array<rocks::uint8>& traced, const rocks::IntVec2& tracedSize,
     const rocks::Array<rocks::uint8>& map, const rocks::IntVec2& mapSize,
