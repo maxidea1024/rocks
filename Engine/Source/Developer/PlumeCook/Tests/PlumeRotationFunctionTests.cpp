@@ -1,11 +1,13 @@
 #include "PlumeModuleBench.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Text/String.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeLibraryEnums.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumeOpNodeProperties.generated.h>
 #include <TestSupport/Test.h>
@@ -738,6 +740,105 @@ Guid RotStackCall(RotBench& rot, const RotStackCase& test) noexcept {
     return call;
 }
 
+// ---- 행마다 다른 입력(Engine.ExecIndex로 고른 코드 노드 값 — 접기를 막아 lane마다 가지가 갈린다)
+
+constexpr usize RotRowCases = BenchRows;
+// 값은 1/8 단위 정수다(코드 글과 float가 정확히 같다).
+constexpr int32 RotEighthsPerUnit = 8;
+constexpr StringView RotEighthFractions[RotEighthsPerUnit] = {"0", "125", "25", "375",
+                                                              "5", "625", "75", "875"};
+
+float RotEighth(int32 eighths) noexcept {
+    return static_cast<float>(eighths) / static_cast<float>(RotEighthsPerUnit);
+}
+
+// eighths/8의 float 글(−1–1 범위)을 붙인다.
+bool RotAppendEighth(String& text, int32 eighths) noexcept {
+    const int32 magnitude = eighths < 0 ? -eighths : eighths;
+    const bool whole = magnitude >= RotEighthsPerUnit;
+    return text.TryAppend(eighths < 0 ? StringView("-") : StringView()).IsOk() &&
+           text.TryAppend(whole ? StringView("1.") : StringView("0.")).IsOk() &&
+           text.TryAppend(RotEighthFractions[magnitude % RotEighthsPerUnit]).IsOk() &&
+           text.TryAppend("f").IsOk();
+}
+
+// 행 하나의 코드 노드 대입 글이다(pin = 생성자(값…)).
+bool RotAppendAssign(String& text, StringView pin, StringView constructor, const int32* values,
+                     usize count) noexcept {
+    if (!text.TryAppend("    ").IsOk() || !text.TryAppend(pin).IsOk() ||
+        !text.TryAppend(" = ").IsOk() || !text.TryAppend(constructor).IsOk() ||
+        !text.TryAppend("(").IsOk()) {
+        return false;
+    }
+
+    for (usize index = 0; index < count; ++index) {
+        if ((index > 0 && !text.TryAppend(", ").IsOk()) || !RotAppendEighth(text, values[index])) {
+            return false;
+        }
+    }
+
+    return text.TryAppend(");\n").IsOk();
+}
+
+// 행 번호(Index)로 경우를 고르는 if 사슬의 행 머리 글이다.
+bool RotAppendRowHead(String& text, usize row) noexcept {
+    constexpr StringView heads[RotRowCases] = {"if (Index == 0)\n{\n", "else if (Index == 1)\n{\n",
+                                               "else\n{\n"};
+    return text.TryAppend(heads[row]).IsOk();
+}
+
+// 행 번호 Engine.ExecIndex를 Index 핀에 받는 코드 노드다(출력은 outputs).
+Guid RotRowCode(RotBench& rot, StringView code,
+                std::initializer_list<pct::ScriptPin> outputs) noexcept {
+    PlumeCustomCodeNodeProperties properties(rot.emitter.doc.env.allocator);
+    pct::Need(properties.code.TryAssign(code).IsOk(), "rotation row code failed");
+    rot.emitter.doc.env.Pins(properties.inputs, {{"Index", "int"}});
+    rot.emitter.doc.env.Pins(properties.outputs, outputs);
+    const Guid node = rot.emitter.doc.Add(PlumeNodeKind::CustomCode, properties);
+    const Guid get = rot.emitter.doc.MapGet({{"Engine.ExecIndex", "int"}});
+    rot.emitter.doc.Connect(rot.spawn.node, rot.spawn.pin, get, "Source");
+    rot.emitter.doc.Connect(get, "Engine.ExecIndex", node, "Index");
+    return node;
+}
+
+// 행마다 3×3 행렬(1/8 단위, 4행·4열은 0)을 Out(matrix)으로 내는 코드 노드다.
+Guid RotRowMatrices(RotBench& rot, const int32 (&rows)[RotRowCases][RotComponents3][RotComponents3],
+                    RotMatrix (&out)[RotRowCases]) noexcept {
+    String code(rot.emitter.doc.env.allocator);
+    for (usize row = 0; row < RotRowCases; ++row) {
+        int32 values[RotMatrixComponents] = {};
+        for (usize r = 0; r < RotComponents3; ++r) {
+            for (usize c = 0; c < RotComponents3; ++c) {
+                values[r * RotSide + c] = rows[row][r][c];
+            }
+        }
+
+        for (usize component = 0; component < RotMatrixComponents; ++component) {
+            out[row].m[component] = RotEighth(values[component]);
+        }
+
+        pct::Need(RotAppendRowHead(code, row) &&
+                      RotAppendAssign(code, "Out", "float4x4", values, RotMatrixComponents) &&
+                      code.TryAppend("}\n").IsOk(),
+                  "rotation row matrix code failed");
+    }
+
+    return RotRowCode(rot, code.View(), {{"Out", "matrix"}});
+}
+
+// 행 row의 name이 expected와 bit까지 같은가.
+bool RotIsRow(BenchExecution& run, StringView name, usize row, const float* expected,
+              usize count) noexcept {
+    for (usize component = 0; component < count; ++component) {
+        const float actual = run.particleSpawn.OutFloat(name, static_cast<uint32>(component), row);
+        if (pct::FloatBits(actual) != pct::FloatBits(expected[component])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // Transform Stack Rotation 한 경우를 돌려 네 출력이 기대 bit인가.
 void RotStackCheck(const RotStackCase& test) noexcept {
     RotTrig trig;
@@ -1099,17 +1200,40 @@ TEST(PlumeCook_RotationMeaning) {
         CHECK(RotNear(run, "Particles.Q1", yaw.v, RotComponents4));
     }
 
-    // Transform Stack Rotation: Yaw / Pitch / Roll (90, 0, 0)과 Axis Angle (0, 0, 1)·90°는
-    // (1, 0, 0)을 (0, 1, 0)으로 돌린다(UE 양의 Yaw는 X → Y — 로컬·월드 공간).
+    // Transform Stack Rotation(UE FRotator — 로컬·월드 공간):
+    // - Yaw / Pitch / Roll (90, 0, 0)과 Axis Angle (0, 0, 1)·90°는 (1, 0, 0) → (0, 1, 0)(양의 Yaw는
+    //   X → Y).
+    // - (0, 90, 0)은 (1, 0, 0) → (0, 0, 1)(양의 Pitch는 X → Z), (0, 0, 90)은 (0, 1, 0) →
+    //   (0, 0, −1)(Roll) — YPR → XYZ 연결(Pitch ↔ Roll)을 고정한다.
+    // - Quaternion 모드 Q = Yaw 90°에 Additional Pitch 90°: Additional이 먼저라 (1, 0, 0) →
+    //   (0, 0, 1) → (0, 0, 1)(곱 차례가 반대면 (0, 1, 0)).
+    struct Meaning {
+        int32 mode;
+        RotVec yawPitchRoll;
+        RotVec input;
+        RotVec expected;
+        bool additional;
+    };
+    const RotVec zAxis{{0.0f, 0.0f, 1.0f}};
+    const Meaning meanings[] = {
+        {RotModeYawPitchRoll, RotVec{{90.0f, 0.0f, 0.0f}}, xAxis, yAxis, false},
+        {RotModeAxisAngle, RotVec{{0.0f, 0.0f, 0.0f}}, xAxis, yAxis, false},
+        {RotModeYawPitchRoll, RotVec{{0.0f, 90.0f, 0.0f}}, xAxis, zAxis, false},
+        {RotModeYawPitchRoll, RotVec{{0.0f, 0.0f, 90.0f}}, yAxis, RotVec{{0.0f, 0.0f, -1.0f}},
+         false},
+        {RotModeQuaternion, RotVec{{0.0f, 0.0f, 0.0f}}, xAxis, zAxis, true}};
     for (const bool local : {false, true}) {
-        for (const int32 mode : {RotModeYawPitchRoll, RotModeAxisAngle}) {
+        for (const Meaning& meaning : meanings) {
             RotStackCase test;
-            test.mode = mode;
+            test.mode = meaning.mode;
             test.localSpace = local;
-            test.vectors[0] = xAxis;
-            test.yawPitchRoll = RotVec{{90.0f, 0.0f, 0.0f}};
-            test.axis = RotVec{{0.0f, 0.0f, 1.0f}};
+            test.vectors[0] = meaning.input;
+            test.yawPitchRoll = meaning.yawPitchRoll;
+            test.axis = zAxis;
             test.angle = 90.0f;
+            test.quaternion = RotQuat{{0.0f, 0.0f, half, half}};
+            test.additional = meaning.additional;
+            test.additionalYawPitchRoll = RotVec{{0.0f, 90.0f, 0.0f}};
             RotTrig trig;
             RotVec expected[RotStackVectors];
             RotStackExpected(test, trig, expected);
@@ -1120,7 +1244,102 @@ TEST(PlumeCook_RotationMeaning) {
             REQUIRE(result.Clean());
             BenchExecution run(result.compiled.data, RotValues);
             RotReadTrig(run, trig);
-            CHECK(RotNear(run, RotStackTargets[0], yAxis.v, RotComponents3));
+            CHECK(RotNear(run, RotStackTargets[0], meaning.expected.v, RotComponents3));
+        }
+    }
+}
+
+TEST(PlumeCook_RotationRowMatrixToQuaternion) {
+    // 행마다 다른 행렬(실행 값 — 접히지 않는다): A는 tr > 0·i = 0·i = 1, B는 i = 2·같은 값 대각
+    // (m11 = m22 > m00 → i = 1)·tr = 0 순열(else 가지 i = 0). 한 실행에서 lane마다 가지가 갈린다.
+    constexpr int32 first[RotRowCases][RotComponents3][RotComponents3] = {
+        {{6, 1, -2}, {3, 4, 4}, {-5, 6, 2}},
+        {{4, 2, 1}, {-4, -6, 5}, {3, -2, -7}},
+        {{-6, -1, 4}, {2, 4, -3}, {5, 1, -7}}};
+    constexpr int32 second[RotRowCases][RotComponents3][RotComponents3] = {
+        {{-4, 3, -1}, {4, -5, 2}, {-3, 5, 6}},
+        {{-7, 1, 2}, {-3, 2, 4}, {6, -4, 2}},
+        {{0, 0, 8}, {8, 0, 0}, {0, 8, 0}}};
+    RotBench rot;
+    RotMatrix firstMatrices[RotRowCases];
+    RotMatrix secondMatrices[RotRowCases];
+    const Guid firstCode = RotRowMatrices(rot, first, firstMatrices);
+    const Guid secondCode = RotRowMatrices(rot, second, secondMatrices);
+    const Guid firstCall = RotQuatCall(rot, "First", PlumeEngineScriptMatrixToQuaternionId,
+                                       {{"NewInput", "matrix"}}, "Quat");
+    const Guid secondCall = RotQuatCall(rot, "Second", PlumeEngineScriptMatrixToQuaternionId,
+                                        {{"NewInput", "matrix"}}, "Quat");
+    rot.emitter.doc.Connect(firstCode, "Out", firstCall, "NewInput");
+    rot.emitter.doc.Connect(secondCode, "Out", secondCall, "NewInput");
+    rot.spawn.Store(firstCall, "Quat", "Particles.Q0", "quat");
+    rot.spawn.Store(secondCall, "Quat", "Particles.Q1", "quat");
+    RotCompiled result(rot, false);
+    REQUIRE(result.Clean());
+    BenchExecution run(result.compiled.data, RotValues);
+    for (usize row = 0; row < RotRowCases; ++row) {
+        CHECK(RotIsRow(run, "Particles.Q0", row, RotMatrixQuaternion(firstMatrices[row]).v,
+                       RotComponents4));
+        CHECK(RotIsRow(run, "Particles.Q1", row, RotMatrixQuaternion(secondMatrices[row]).v,
+                       RotComponents4));
+    }
+}
+
+TEST(PlumeCook_RotationRowFindQuatBetween) {
+    // 행마다 다른 From·To: 보통 쌍, 반대 방향(|F.x| > |F.y| — fallback), From 0(항등).
+    constexpr int32 froms[RotRowCases][RotComponents3] = {{8, 4, -2}, {6, 2, 1}, {0, 0, 0}};
+    constexpr int32 tos[RotRowCases][RotComponents3] = {{-2, 6, 3}, {-6, -2, -1}, {1, 2, 3}};
+    RotBench rot;
+    String code(rot.emitter.doc.env.allocator);
+    for (usize row = 0; row < RotRowCases; ++row) {
+        pct::Need(RotAppendRowHead(code, row) &&
+                      RotAppendAssign(code, "From", "float3", froms[row], RotComponents3) &&
+                      RotAppendAssign(code, "To", "float3", tos[row], RotComponents3) &&
+                      code.TryAppend("}\n").IsOk(),
+                  "rotation row vector code failed");
+    }
+
+    const Guid pick = RotRowCode(rot, code.View(), {{"From", "vec3"}, {"To", "vec3"}});
+    const Guid call = RotQuatCall(rot, "Between", PlumeEngineScriptFindQuatBetweenId,
+                                  {{"From", "vec3"}, {"To", "vec3"}}, "NewOutput");
+    rot.emitter.doc.Connect(pick, "From", call, "From");
+    rot.emitter.doc.Connect(pick, "To", call, "To");
+    rot.spawn.Store(call, "NewOutput", "Particles.Q0", "quat");
+    RotCompiled result(rot, false);
+    REQUIRE(result.Clean());
+    BenchExecution run(result.compiled.data, RotValues);
+    for (usize row = 0; row < RotRowCases; ++row) {
+        RotVec from;
+        RotVec to;
+        for (usize axis = 0; axis < RotComponents3; ++axis) {
+            from.v[axis] = RotEighth(froms[row][axis]);
+            to.v[axis] = RotEighth(tos[row][axis]);
+        }
+
+        CHECK(RotIsRow(run, "Particles.Q0", row, RotBetween(from, to).v, RotComponents4));
+    }
+}
+
+TEST(PlumeCook_RotationRowInvertQuaternion) {
+    // Transform Stack Rotation Quaternion 모드의 Invert Rotation Quaternion을 행마다 다른 bool로
+    // 준다(행 1만 참 — 실행 Select가 lane마다 갈린다).
+    RotStackCase test;
+    test.mode = RotModeQuaternion;
+    RotBench rot;
+    // 코드 노드는 호출 앞 사슬에서 읽는다(호출 출력 쓰기 뒤에서 읽으면 순환이다).
+    const Guid pick = RotRowCode(rot, "Out = Index == 1;", {{"Out", "bool"}});
+    const Guid call = RotStackCall(rot, test);
+    rot.emitter.doc.Connect(pick, "Out", call, "Invert Rotation Quaternion");
+    RotCompiled result(rot, false);
+    REQUIRE(result.Clean());
+    BenchExecution run(result.compiled.data, RotValues);
+    for (usize row = 0; row < RotRowCases; ++row) {
+        RotStackCase rowCase = test;
+        rowCase.invert = row == 1;
+        RotTrig trig;
+        RotVec expected[RotStackVectors];
+        RotStackExpected(rowCase, trig, expected);
+        for (usize index = 0; index < RotStackVectors; ++index) {
+            CHECK(RotIsRow(run, RotStackTargets[index], row, expected[index].v, RotComponents3));
         }
     }
 }

@@ -126,6 +126,12 @@ Result<void> AssignDisplayText(StringView text, Out& out) noexcept {
 template <typename Out>
 Result<void> BuildDefaultDisplayName(StringView toolName, Out& out) noexcept {
     out.Clear();
+    // 끝 밑줄(Rocks private 멤버 접미 `id_`)은 낱말이 아니다(EditorMetadata 1.4절 개정 23 — UE
+    // 이름에는 없어 UE는 다루지 않는다). 떼지 않으면 표시 이름이 공백으로 끝난다.
+    while (!toolName.IsEmpty() && toolName.Data()[toolName.ByteCount() - 1] == '_') {
+        toolName = toolName.SliceBytes(0, toolName.ByteCount() - 1);
+    }
+
     // UE 상태 변수와 같은 뜻이다(UnrealNames.cpp:2738-2742).
     bool inRun = false;
     bool wasSpace = false;

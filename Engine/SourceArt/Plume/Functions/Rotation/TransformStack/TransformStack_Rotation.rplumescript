@@ -388,30 +388,6 @@
             }
           },
           {
-            "id": "2068adc2-a80d-4368-92cf-3e45b24a6778",
-            "type": "Plume.Input",
-            "typeVersion": 1,
-            "properties": {
-              "type": "PlumeInputNodeProperties",
-              "value": {
-                "exposed": false,
-                "canAutoBind": false,
-                "hidden": false,
-                "name": "Emitter.LocalSpace",
-                "type": "bool",
-                "defaultValue": "",
-                "callSortPriority": 0,
-                "isStatic": false,
-                "usage": "SystemConstant",
-                "required": true
-              }
-            },
-            "layout": {
-              "x": 0.0,
-              "y": 1400.0
-            }
-          },
-          {
             "id": "813f1cb3-717a-41c9-9b87-171d0dd024f6",
             "type": "Plume.Input",
             "typeVersion": 1,
