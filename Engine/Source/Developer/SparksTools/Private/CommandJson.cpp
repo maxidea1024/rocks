@@ -56,7 +56,9 @@ private:
     JsonWriter writer_;
 };
 
-// 진단 path 값이다: 작업 폴더 기준 절대 경로, 구분자 `/`(f4-D1).
+// 진단 path 값이다: 작업 폴더 기준 절대 경로, 구분자 `/`(f4-D1). 기준은 프로세스의 작업 폴더다 —
+// 명령이 받은 FileSystem이 다른 뿌리를 쓰는 가상 파일 시스템이면 이 경로는 그 기준과
+// 어긋난다(도구는 물리 파일 시스템으로만 돈다).
 Result<String> JsonPath(Allocator& allocator, StringView path) noexcept {
     auto absolute = BuildAbsolutePath(allocator, path);
     if (!absolute) {
@@ -237,7 +239,7 @@ Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& cont
         }
     }
 
-    if (report.issuedIds) {
+    if (report.issuedIds || command == "ids") {
         line.Number("issued", report.issued);
         line.Number("renamed", report.renamed);
         line.Number("retired", report.retired);
