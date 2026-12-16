@@ -5,8 +5,8 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../Edit/TerrainEditDataInternal.h"
-#include "../Merge/TerrainMergeHeightAlpha.h"
 #include "../TerrainToolsLog.h"
+#include "TerrainWorldMergeInputs.h"
 #include "TerrainWorldMergeState.h"
 #include "TerrainWorldNames.h"
 
@@ -265,22 +265,13 @@ void TerrainWorldMergeHeights(TerrainWorldMergeState& state) noexcept {
                 break;
             }
 
-            auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
-                layer.state.heightBlendMode, layerData->heightAlpha.View(), data.VertexCount(),
-                zeroAlpha);
-            if (!alpha) {
-                failure = alpha.Error();
+            auto input = TerrainWorldHeightInput(layer, *layerData, data.VertexCount(), zeroAlpha);
+            if (!input) {
+                failure = input.Error();
                 break;
             }
 
-            TerrainHeightMergeLayer input;
-            input.heights = layerData->heights.View();
-            input.heightAlpha = alpha.Value();
-            input.blendMode = layer.state.heightBlendMode;
-            input.alpha = layer.state.heightAlpha;
-            input.visible = layer.state.visible;
-
-            (void)layers.TryPushBack(input);
+            (void)layers.TryPushBack(input.Value());
         }
 
         Array<uint16> merged(TerrainAllocator());

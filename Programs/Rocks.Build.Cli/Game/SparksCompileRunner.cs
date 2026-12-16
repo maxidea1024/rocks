@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Cli;
@@ -124,11 +125,18 @@ internal static class SparksCompileRunner
     }
 
     /// <summary>
-    /// SparksCli 인자다: <c>build</c>, schema 폴더마다 <c>--schema</c>, <c>--out</c>, <c>--program</c>, (issueIds면) <c>--issue-ids</c>, 패키지 뿌리.
+    /// SparksCli 인자다: <c>build</c>, (json이면) <c>--json</c>, schema 폴더마다 <c>--schema</c>, <c>--out</c>, <c>--program</c>, (issueIds면)
+    /// <c>--issue-ids</c>, 패키지 뿌리.
     /// </summary>
-    public static IReadOnlyList<string> Arguments(string output, IReadOnlyList<string> schemas, bool issueIds, IReadOnlyList<string> roots)
+    public static IReadOnlyList<string> Arguments(string output, IReadOnlyList<string> schemas, bool issueIds, IReadOnlyList<string> roots,
+        bool json = false)
     {
         var arguments = new List<string> { "build" };
+        if (json)
+        {
+            arguments.Add("--json");
+        }
+
         foreach (string schema in schemas)
         {
             arguments.AddRange(["--schema", schema]);
@@ -145,11 +153,41 @@ internal static class SparksCompileRunner
     }
 
     /// <summary>
+    /// SparksCli 은퇴 인자다(32.114절 b-D4, 32.116절 M2): <c>ids --json</c>(출력 형식과 상관없이 — 러너가 result로 판정한다), 항목마다
+    /// <c>--retire</c>, schema 폴더마다 <c>--schema</c>, 패키지 뿌리. <c>--out</c>은 없다(ids는 모듈을 쓰지 않는다).
+    /// </summary>
+    public static IReadOnlyList<string> RetireArguments(IReadOnlyList<string> schemas, IReadOnlyList<string> entries, IReadOnlyList<string> roots)
+    {
+        var arguments = new List<string> { "ids", "--json" };
+        foreach (string entry in entries)
+        {
+            arguments.AddRange(["--retire", entry]);
+        }
+
+        foreach (string schema in schemas)
+        {
+            arguments.AddRange(["--schema", schema]);
+        }
+
+        arguments.AddRange(roots);
+        return arguments;
+    }
+
+    /// <summary>
     /// 단계를 돈다. 반환값은 0(성공 — 패키지가 없고 목록도 없으면 도구 없이 성공) 또는 1(도구 실패 — 도구 출력을 그대로 냈다)이다. 도구·SDK
-    /// schema가 없거나 편집기 저장 경로의 게임 schema 폴더가 없으면 예외다(건너뛰지 않는다).
+    /// schema가 없거나 편집기 저장 경로의 게임 schema 폴더가 없으면 예외다(건너뛰지 않는다). 은퇴 항목이 있으면 compile 앞에 은퇴를 돈다.
+    /// compile은 은퇴 결과와 무관하게 돌아 최종 진단 목록을 정하고, 은퇴가 실패했으면 반환은 1이다(32.116절 M2).
     /// </summary>
     public static async Task<int> RunAsync(SparksCompileRequest request, CancellationToken cancellationToken)
     {
+        var output = new SparksRunOutput(request.Json);
+        IReadOnlyList<string> retireIds = request.RetireIds ?? [];
+        if (retireIds.Count != 0 && !request.IssueIds)
+        {
+            // ids는 발급 대기도 처리하므로 발급하지 않는 구성에서는 돌지 않는다(e2-D6).
+            throw new InvalidOperationException("Retiring stable IDs needs a configuration that issues IDs (not Release).");
+        }
+
         string gameSchema = GameSchemaFolder(request.Output);
         if (request.EditorSave)
         {
@@ -162,7 +200,12 @@ internal static class SparksCompileRunner
         var schemas = new List<string>();
         if (roots.Count == 0)
         {
-            Console.WriteLine($"Sparks: no packages in {request.Project}");
+            if (retireIds.Count != 0)
+            {
+                throw new InvalidOperationException("There are no Sparks packages to retire IDs in.");
+            }
+
+            output.Info($"Sparks: no packages in {request.Project}");
             // Sparks를 쓴 적 없는 프로젝트는 도구·schema가 필요 없다. 목록이 있으면 빈 프로그램으로 비운다(32.86절 e2-D3).
             if (!File.Exists(ProgramFile(request.Output)))
             {
@@ -170,7 +213,7 @@ internal static class SparksCompileRunner
             }
 
             RequireTool(request.Tool);
-            return await RunToolAsync(request, Arguments(request.Output, schemas, false, roots), discovery, cancellationToken);
+            return await RunToolAsync(request, output, Arguments(request.Output, schemas, false, roots, request.Json), discovery, cancellationToken);
         }
 
         RequireTool(request.Tool);
@@ -194,10 +237,14 @@ internal static class SparksCompileRunner
         else
         {
             // 대조 시점이 링크로 옮는다는 것을 알린다(EI5-D3 — 조용한 대체가 아니다).
-            Console.WriteLine("Sparks: no literal dictionary; Tag, Action, CVar and Asset literals are checked when the module links");
+            output.Info("Sparks: no literal dictionary; Tag, Action, CVar and Asset literals are checked when the module links");
         }
 
-        return await RunToolAsync(request, Arguments(request.Output, schemas, request.IssueIds, roots), discovery, cancellationToken);
+        bool retired = retireIds.Count == 0 || await RetireAsync(request, output, RetireArguments(schemas, retireIds, roots), retireIds.Count,
+            cancellationToken);
+        int compiled = await RunToolAsync(request, output, Arguments(request.Output, schemas, request.IssueIds, roots, request.Json), discovery,
+            cancellationToken);
+        return retired ? compiled : 1;
     }
 
     /// <summary>
@@ -222,25 +269,132 @@ internal static class SparksCompileRunner
         }
     }
 
-    // 도구를 끝까지 기다린다: 취소 토큰을 넘기지 않아 잠금을 쥔 도구를 죽이지 않고, 끝난 뒤에 취소를 알린다(d-D5).
-    private static async Task<int> RunToolAsync(SparksCompileRequest request, IReadOnlyList<string> arguments, long discovery,
+    private static async Task<int> RunToolAsync(SparksCompileRequest request, SparksRunOutput output, IReadOnlyList<string> arguments, long discovery,
         CancellationToken cancellationToken)
     {
         long start = Stopwatch.GetTimestamp();
-        ProcessResult result = await ProcessRunner.RunAsync(new(request.Tool, arguments, request.Project, Timeout: ToolTimeout,
-            StandardOutputEncoding: new UTF8Encoding(false), StandardErrorEncoding: new UTF8Encoding(false)), CancellationToken.None);
+        (int exitCode, List<string> lines) = await StreamToolAsync(request, output, arguments, cancellationToken);
         long milliseconds = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds;
-        Console.Write(result.StdOut);
-        Console.Error.Write(result.StdErr);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (result.ExitCode != 0)
+        if (exitCode != 0)
         {
-            Console.WriteLine($"Sparks: compile failed (exit {result.ExitCode}), {milliseconds} ms");
+            output.Error($"Sparks: compile failed (exit {exitCode}), {milliseconds} ms");
             return 1;
         }
 
-        Console.WriteLine(StepLine(result.StdOut, milliseconds, discovery));
+        output.Info(output.Json ? StepLineFromResult(lines, milliseconds, discovery) : StepLine(string.Join('\n', lines), milliseconds, discovery));
         return 0;
+    }
+
+    // 은퇴 단계다(32.116절 M2). 성공이면 참이다. ids의 stdout(진단·진행·result)은 흘려보내지 않는다: 같은 진단을 뒤 compile이 다시 낸다.
+    // 남은 진단이 있으면 은퇴에 성공해도 ids는 종료 1이므로 result의 retired를 요청 수와 맞춰 판정한다.
+    private static async Task<bool> RetireAsync(SparksCompileRequest request, SparksRunOutput output, IReadOnlyList<string> arguments, int requested,
+        CancellationToken cancellationToken)
+    {
+        (int exitCode, List<string> lines) = await StreamToolAsync(request, output, arguments, passOutput: false, cancellationToken);
+        if (!RetireSucceeded(lines, requested))
+        {
+            output.Error($"Sparks: retiring the stable IDs failed (exit {exitCode})");
+            return false;
+        }
+
+        output.Info(string.Create(CultureInfo.InvariantCulture, $"Sparks: retired {requested} stable IDs"));
+        return true;
+    }
+
+    private static Task<(int ExitCode, List<string> Lines)> StreamToolAsync(SparksCompileRequest request, SparksRunOutput output,
+        IReadOnlyList<string> arguments, CancellationToken cancellationToken) =>
+        StreamToolAsync(request, output, arguments, passOutput: true, cancellationToken);
+
+    // 도구를 돌며 stderr를(passOutput이면 stdout도) 줄마다 흘려보내고(b-D2) stdout 줄을 모아 돌려준다. 도구를 끝까지 기다린다: 취소 토큰을
+    // 넘기지 않아 잠금을 쥔 도구를 죽이지 않고, 끝난 뒤에 취소를 알린다(d-D5).
+    private static async Task<(int ExitCode, List<string> Lines)> StreamToolAsync(SparksCompileRequest request, SparksRunOutput output,
+        IReadOnlyList<string> arguments, bool passOutput, CancellationToken cancellationToken)
+    {
+        // stdout 콜백은 한 스레드에서 차례로 오고, 목록은 프로세스가 끝난 뒤(await 뒤)에만 읽는다.
+        var lines = new List<string>();
+        ProcessResult result = await ProcessRunner.RunAsync(new(request.Tool, arguments, request.Project, Timeout: ToolTimeout,
+            StandardOutputEncoding: new UTF8Encoding(false), StandardErrorEncoding: new UTF8Encoding(false),
+            OnOutputLine: line =>
+            {
+                lines.Add(line);
+                if (passOutput)
+                {
+                    output.ToolLine(line);
+                }
+            },
+            OnErrorLine: output.ToolErrorLine), CancellationToken.None);
+        cancellationToken.ThrowIfCancellationRequested();
+        return (result.ExitCode, lines);
+    }
+
+    /// <summary>
+    /// JSON 모드 도구 출력의 <c>build</c> result 객체로 단계 줄을 만든다(32.114절 b-D3 — 글 모드 <see cref="StepLine"/>과 같은 문장). result 줄이
+    /// 없거나 <c>written</c>·<c>modules</c>·<c>program</c>이 없으면 계약 위반 예외다.
+    /// </summary>
+    public static string StepLineFromResult(IReadOnlyList<string> toolLines, long milliseconds, long discovery)
+    {
+        JsonElement result = ToolResult(toolLines, "build");
+        if (!result.TryGetProperty("written", out JsonElement written) || !result.TryGetProperty("modules", out JsonElement modules) ||
+            !result.TryGetProperty("program", out JsonElement program))
+        {
+            throw new InvalidOperationException("The Sparks compiler did not report the written modules and the program.");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"Sparks: {WrotePrefix}{written.GetInt64()} of {modules.GetInt64()}{WroteSuffix}, {ProgramPrefix}{program.GetString()}, {milliseconds} ms " +
+            $"(package discovery {discovery} ms)");
+    }
+
+    /// <summary>
+    /// 은퇴가 성공했는가다(32.116절 M2): <c>ids --json</c> result가 있고 그 <c>retired</c>가 요청한 항목 수와 같아야 한다. 남은 진단으로 종료가
+    /// 1이어도 성공일 수 있고, result가 없거나(거부·입출력) 일부 패키지만 쓰였으면(retired가 모자람) 실패다.
+    /// </summary>
+    public static bool RetireSucceeded(IReadOnlyList<string> toolLines, int requested) => RetiredCountOrNull(toolLines) == requested;
+
+    /// <summary>
+    /// <c>ids --json</c> result 객체의 <c>retired</c>다. result 줄이 없으면(항목 거부·사용법·입출력 오류 — 32.116절 M2) null이다. result가 있는데
+    /// 값이 없으면 계약 위반 예외다.
+    /// </summary>
+    public static long? RetiredCountOrNull(IReadOnlyList<string> toolLines)
+    {
+        if (FindToolResult(toolLines, "ids") is not { } result)
+        {
+            return null;
+        }
+
+        return result.TryGetProperty("retired", out JsonElement retired) ? retired.GetInt64()
+            : throw new InvalidOperationException("The Sparks compiler did not report the retired IDs.");
+    }
+
+    // 마지막 result 줄이다. 없으면 계약 위반 예외다.
+    private static JsonElement ToolResult(IReadOnlyList<string> toolLines, string command) =>
+        FindToolResult(toolLines, command) ?? throw new InvalidOperationException($"The Sparks compiler did not write the {command} result line.");
+
+    // 마지막 result 줄이다(SparksTools 7.6절 — result는 끝 줄 하나다). 다른 명령의 result이거나 없으면 null이다.
+    private static JsonElement? FindToolResult(IReadOnlyList<string> toolLines, string command)
+    {
+        for (int index = toolLines.Count - 1; index >= 0; --index)
+        {
+            string line = toolLines[index];
+            if (line.Length == 0 || line[0] != '{')
+            {
+                continue;
+            }
+
+            using JsonDocument document = JsonDocument.Parse(line);
+            JsonElement root = document.RootElement;
+            if (root.TryGetProperty("kind", out JsonElement kind) && kind.GetString() == "result")
+            {
+                if (!root.TryGetProperty("command", out JsonElement named) || named.GetString() != command)
+                {
+                    return null;
+                }
+
+                return root.Clone();
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

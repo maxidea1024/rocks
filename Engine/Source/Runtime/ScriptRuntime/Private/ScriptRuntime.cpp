@@ -37,7 +37,7 @@ ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), listeners_(allocator),
       regenerationPairs_(allocator), regenerationEnded_(allocator), revisedTypes_(allocator),
-      session_(allocator, &host_) {
+      retriedTypes_(allocator), session_(allocator, &host_) {
     // VM Text 버퍼의 host 값(엔진 Text)을 놓는 hook(23.2절 b-D5 — host_가 session_보다 오래 산다).
     static_cast<void>(session_.Execution().SetHostValueHooks(&ScriptHost::ReleaseTextValue,
                                                              &ScriptHost::SameTextValue, &host_));

@@ -1,0 +1,314 @@
+// TransformBase: space library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b1).
+// Asset id f62fee9b-69db-421c-b703-0dfea3cd13a2.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "6647bc86-4e02-4282-8b63-d370c9c48a4b",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Utility",
+      "keywords": "Localspace Transform",
+      "description": "Picks the matrix that moves a value from one coordinate space to another, or reports that the value stays as it is.",
+      "moduleUsageMask": 7,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "ce6e94b5-6e13-4fe2-8cf5-b5e6f3119277",
+    "graphs": [
+      {
+        "id": "ce6e94b5-6e13-4fe2-8cf5-b5e6f3119277",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f623087b-b84b-4598-8512-e5a64374a46b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Source Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AQAAAA==",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "a40965dd-7f15-4ec9-a209-c3d9a80c9613",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Destination Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "c555d0cd-3ae8-4cf8-a522-624cd5b01fd2",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "LocalToWorldTransform",
+                "type": "matrix",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 5,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "dbcba7a9-bf49-4e4c-b12b-9f6da0fe76c5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "WorldToLocalTransform",
+                "type": "matrix",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAgD8AAAAAAAAAAAAAAAAAAIA/AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 6,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "816e7da2-4a7a-4fc5-acbc-9531c9589829",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "bLocalSpace",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 7,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "fd42714d-c624-470d-9a61-342125311c04",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "bool sourceSimulation = SourceSpace == 0;\nbool sourceWorld = SourceSpace == 1;\nbool sourceLocal = SourceSpace == 2;\nbool destinationSimulation = DestinationSpace == 0;\nbool destinationWorld = DestinationSpace == 1;\nbool destinationLocal = DestinationSpace == 2;\nbUseOriginal = (sourceSimulation && destinationSimulation) || (sourceWorld && destinationWorld) ||\n    (sourceLocal && destinationLocal) ||\n    (bLocalSpace && ((sourceSimulation && destinationLocal) || (sourceLocal && destinationSimulation))) ||\n    (!bLocalSpace && ((sourceSimulation && destinationWorld) || (sourceWorld && destinationSimulation)));\nbool localToWorld = (bLocalSpace && sourceSimulation && destinationWorld) || (sourceLocal && destinationWorld) ||\n    (!bLocalSpace && sourceLocal && destinationSimulation);\nOutTransform = localToWorld ? LocalToWorldTransform : WorldToLocalTransform;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "SourceSpace",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "DestinationSpace",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "LocalToWorldTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "WorldToLocalTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "bLocalSpace",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "bUseOriginal",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "OutTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "c6067c8a-0e84-4e12-986d-b47434429dc7",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "bUseOriginal",
+                    "type": "bool",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "OutTransform",
+                    "type": "matrix",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 900.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "f623087b-b84b-4598-8512-e5a64374a46b",
+              "Output"
+            ],
+            "to": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "SourceSpace"
+            ]
+          },
+          {
+            "from": [
+              "a40965dd-7f15-4ec9-a209-c3d9a80c9613",
+              "Output"
+            ],
+            "to": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "DestinationSpace"
+            ]
+          },
+          {
+            "from": [
+              "c555d0cd-3ae8-4cf8-a522-624cd5b01fd2",
+              "Output"
+            ],
+            "to": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "LocalToWorldTransform"
+            ]
+          },
+          {
+            "from": [
+              "dbcba7a9-bf49-4e4c-b12b-9f6da0fe76c5",
+              "Output"
+            ],
+            "to": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "WorldToLocalTransform"
+            ]
+          },
+          {
+            "from": [
+              "816e7da2-4a7a-4fc5-acbc-9531c9589829",
+              "Output"
+            ],
+            "to": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "bLocalSpace"
+            ]
+          },
+          {
+            "from": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "bUseOriginal"
+            ],
+            "to": [
+              "c6067c8a-0e84-4e12-986d-b47434429dc7",
+              "bUseOriginal"
+            ]
+          },
+          {
+            "from": [
+              "fd42714d-c624-470d-9a61-342125311c04",
+              "OutTransform"
+            ],
+            "to": [
+              "c6067c8a-0e84-4e12-986d-b47434429dc7",
+              "OutTransform"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

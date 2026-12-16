@@ -7,7 +7,7 @@
 #include <Mesh/SkeletalMesh/Clothing/ClothRenderMapping.h>
 #include <Cloth/ClothMath.h>
 #include "ClothTriangleGrid.h"
-#include "ClothUeAlgo.h"
+#include <Cloth/ClothUeAlgo.h>
 
 namespace rocks {
 

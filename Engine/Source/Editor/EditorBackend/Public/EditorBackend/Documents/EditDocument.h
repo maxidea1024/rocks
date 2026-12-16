@@ -31,7 +31,8 @@ constexpr bool AllowsEditScope(EditScope wanted, EditScope target) noexcept {
 // revision은 문서 내용이 바뀔 때마다 오른다: 편집 관찰자(OnAfterEdit의 changed·OnEditCancelled·
 // OnUndoApplied의 쓰인 객체 — 문서 객체만)와 기록부 통지(TransactionEvent::contentChanged — 구조
 // 단계 기록·적용·기록 없는 구조 진입)가 올린다. 선택은 내용이 아니라 올리지 않는다. World 실행
-// API를 직접 부른 변경은 잡지 못한다(18.3절 한계).
+// API를 직접 부른 변경은 잡지 못한다(18.3절 한계). 기록부의 객체 교체 구간(15장 15.13절 2) 안의
+// undo 적용은 구간을 닫는 통지에서 한 번 올린다(구독자가 아직 잇지 않은 handle을 보지 않게).
 //
 // 수명: Editing()보다 먼저 Stop해야 한다. 파생 클래스가 RegistryEditing을 소유하면 자기 소멸자
 // 첫 줄에서 Stop을 부른다(기반 소멸자는 파생 멤버가 사라진 뒤 돌기 때문이다).
@@ -178,6 +179,8 @@ private:
     uint64 revision_ = FirstRevision;
     uint32 openDrags_ = 0;
     uint32 emitting_ = 0;
+    // 객체 교체 구간에서 미룬 revision 올리기가 있다(OnUndoApplied — 15장 15.13절 2).
+    bool deferredBump_ = false;
     bool listenerRemoved_ = false;
     bool started_ = false;
     bool readOnly_ = false;

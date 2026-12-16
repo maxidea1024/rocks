@@ -18,6 +18,7 @@ public sealed class LocalizationTools : EngineModuleRules
 
     // Localization: key grammar, literal limits, the format grammar and outline, rich text markup, culture tags and the text allocator.
     // TextCatalog: the translation file constants (extension, format, size limit, reserved tool file names) and InspectCultureFiles
-    // for text-check. Projects: FindEngineDirectory, the default repository folder of the text-* commands.
-    protected override string[] PrivateDependencies => ["Localization", "TextCatalog", "Projects"];
+    // for text-check. Projects: FindEngineDirectory, the default repository folder of the text-* commands. ObjectRuntime: the type
+    // registry and the editor display text sources that GatherMetadataTexts reads (section 7.3 "LZ5a2d1 implementation rules").
+    protected override string[] PrivateDependencies => ["Localization", "TextCatalog", "Projects", "ObjectRuntime"];
 }

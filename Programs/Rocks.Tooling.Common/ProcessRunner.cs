@@ -18,7 +18,14 @@ public sealed record ProcessSpec(
     Encoding? StandardErrorEncoding = null,
     Encoding? StandardInputEncoding = null,
     // 끝난 프로세스의 CPU 시간과 최대 메모리를 읽어 ProcessResult.Usage에 싣는가. 측정이 필요한 호출자만 켠다(빌드의 묶음 크기 실측).
-    bool MeasureUsage = false);
+    bool MeasureUsage = false,
+    // 표준 출력·오류를 줄마다 받는 콜백이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.114절 b-D2 — StreamReader.ReadLineAsync 기준이라
+    // LF, CR LF, CR 하나가 모두 줄 끝이고 줄 끝은 빼고 넘긴다. 메시지 안의 CR 하나도 줄을 나눈다). 콜백이 있는 stream은 끝까지 모으지 않고
+    // 읽는 대로 넘기며 ProcessResult의 그 문자열은 빈 값이다. 두 stream의 콜백은 서로 다른 스레드에서 올 수 있다(받는 쪽이 직렬화한다).
+    // 콜백이 던지면 그 뒤 줄은 넘기지 않고 EOF까지 읽어 버린 뒤(자식이 가득 찬 pipe에 막히지 않는다 — 32.117절 S1) 첫 예외로 실행이
+    // 실패한다.
+    Action<string>? OnOutputLine = null,
+    Action<string>? OnErrorLine = null);
 
 /// <summary>
 /// 프로세스 하나가 쓴 자원이다. <c>CpuTime</c>은 사용자·커널 CPU 시간의 합이다. <c>PeakWorkingSetBytes</c>는 실행 중 가장 컸던
@@ -117,8 +124,10 @@ public static class ProcessRunner
             process.Start();
             started = true;
             // 양쪽 pipe를 동시에 비운다. parent 종료뿐 아니라 EOF 수신에도 같은 deadline을 적용한다.
-            stdout = process.StandardOutput.ReadToEndAsync(linked.Token);
-            stderr = process.StandardError.ReadToEndAsync(linked.Token);
+            stdout = spec.OnOutputLine is null ? process.StandardOutput.ReadToEndAsync(linked.Token)
+                : PumpLinesAsync(process.StandardOutput, spec.OnOutputLine, linked.Token);
+            stderr = spec.OnErrorLine is null ? process.StandardError.ReadToEndAsync(linked.Token)
+                : PumpLinesAsync(process.StandardError, spec.OnErrorLine, linked.Token);
             if (spec.StandardInput is not null)
             {
                 await process.StandardInput.WriteAsync(spec.StandardInput.AsMemory(), linked.Token);
@@ -193,6 +202,32 @@ public static class ProcessRunner
             // timeout 이후에도 실제 정리가 끝날 때까지 예약을 보유한다. 미완료 상태를 재사용하지 않는다.
             reservation.ReleaseAfter(cleanupTask ?? Task.CompletedTask);
         }
+    }
+
+    // stream을 줄마다 읽어 콜백에 넘긴다(EOF까지). 결과 문자열은 빈 값이다(ProcessSpec.OnOutputLine). 콜백이 던지면 남은 줄을 읽어 버리고
+    // EOF 뒤 그 예외를 다시 던진다.
+    private static async Task<string> PumpLinesAsync(StreamReader reader, Action<string> onLine, CancellationToken cancellationToken)
+    {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
+        while (await reader.ReadLineAsync(cancellationToken) is { } line)
+        {
+            if (failure is not null)
+            {
+                continue;
+            }
+
+            try
+            {
+                onLine(line);
+            }
+            catch (Exception error)
+            {
+                failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+            }
+        }
+
+        failure?.Throw();
+        return "";
     }
 
     // 완료되지 않는 Dispose가 caller를 묶지 못하도록 전용 worker로 이전한다.

@@ -121,7 +121,9 @@ bool RuleRun(ClothSolver& solver, const ClothSolverFrame& frame, int32 steps) no
 ClothCollisionShape RuleShape(const ClothCollisionData& collision) noexcept {
     SystemAllocator allocator;
     Array<ClothCollisionShape> shapes(allocator);
-    if (!cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes) ||
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    if (!cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes,
+                                                 convexes) ||
         shapes.Size() != 1) {
         return ClothCollisionShape{};
     }
@@ -525,8 +527,8 @@ TEST(ClothCollisionRule_Thickness) {
     }
 }
 
-// useCcd(11.4.1절): CCD 천에는 이 규칙을 걸지 않는다(CX5e 전까지 충돌 없음).
-TEST(ClothCollisionRule_SkipCcd) {
+// useCcd(11.4.1절·11.6.1절): CCD 천에는 이 규칙 대신 CCD 규칙을 걸어 상자 위에 머문다.
+TEST(ClothCollisionRule_CcdCloth) {
     SystemAllocator allocator;
     ClothingData data(allocator);
     REQUIRE(RuleCloth(data, allocator));
@@ -538,7 +540,10 @@ TEST(ClothCollisionRule_SkipCcd) {
     REQUIRE(solver.AddCloth(data, frame, &collision));
     REQUIRE(solver.SetActiveLod(0, 0));
     REQUIRE(RuleRun(solver, frame, 40));
-    CHECK(solver.Positions(0)[0].z < -2.0f);
+    for (uint32 i = 0; i < 3; ++i) {
+        CHECK(solver.Positions(0)[i].z > 0.9f);
+        CHECK(solver.Positions(0)[i].z < 1.5f);
+    }
 }
 
 // 마찰(11.4.4절 7): 옆으로 움직이는 상자 위 천은 μ > 1e-4f면 끌려가고, μ = 0·1e-4f면 x가 그대로다.

@@ -3,6 +3,7 @@
 #include <EditorBackend/EditorBackendLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/Transactions/ObjectRemapTable.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Component.h>
 #include <World/SceneComponent.generated.h>
@@ -253,6 +254,30 @@ usize AttachRecord::AppendChanged(Array<ObjectHandle>&, Array<ObjectHandle>&) co
 
 bool AttachRecord::Covers(ObjectHandle) const noexcept {
     return false;
+}
+
+Result<bool> AttachRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
+    for (const UniquePtr<AttachEntry>& entry : entries_) {
+        if (table.IsEnded(entry->child) || table.IsEnded(entry->before.parent) ||
+            table.IsEnded(entry->after.parent)) {
+            return Result<bool>::Failure(ErrorCode::Destroyed);
+        }
+    }
+
+    bool changed = false;
+    const auto remap = [&table, &changed](ObjectHandle& handle) noexcept {
+        const ObjectHandle mapped = table.Map(handle);
+        changed = changed || mapped != handle;
+        handle = mapped;
+    };
+
+    for (UniquePtr<AttachEntry>& entry : entries_) {
+        remap(entry->child);
+        remap(entry->before.parent);
+        remap(entry->after.parent);
+    }
+
+    return Result<bool>::Success(changed);
 }
 
 usize AttachRecord::BoxCount() const noexcept {

@@ -1,12 +1,12 @@
 // 볼륨 구름 추적 PS다(머티리얼 셰이더 타입 VolumetricCloudTracePixel — Docs/Design/Renderer 44.5b절 VC2, UE VolumetricCloud.usf
-// MainCommon·MainPS). FullscreenTriangleVertex와 짝이고 추적 텍스처(view의 1/2 해상도)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
+// MainCommon·MainPS). FullscreenTriangleVertex와 짝이고 추적 텍스처(Mode 0은 view의 1/4, Mode 1은 1/2 — 44.5c절)에 쓴다: RT0 RGBA16Float (휘도 × 노출 전
 // 배율, 회색 투과율), RT1 RG16Float (앞 깊이 km, 추적에 쓴 깊이 버퍼 거리 km). 1/2 깊이는 sceneDepth(메시 pass 파라미터)로
 // 받는다. 픽셀마다:
-//   1. 추적 픽셀 중심 × 2의 장면 픽셀 위치로 광선을 만들고 1/2 깊이로 깊이 버퍼 거리를 구한다.
+//   1. 추적 픽셀 t의 장면 픽셀 위치 t·S + B(cloudTraceMap)로 광선을 만들고 1/2 깊이(t·Z + 오프셋)로 깊이 버퍼 거리를 구한다.
 //   2. 구간·표본 수(Fog/VolumetricCloudCommon.rsh)를 정하고 표본마다 머티리얼을 평가한다(층 밖·보수 밀도 0이면 건너뜀).
 //   3. 산란이 있으면 대기 광원마다 volume 그림자를 ray march하고(x² 분포) 다중 산란 항마다 에너지 보존 적분을 더한다.
-// CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + 0.5)·step이다(UE 주
-// view의 blue noise jitter는 VC3 — 44.5a절 주의).
+// CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + jitter)·step이고 주
+// view의 jitter는 파란 잡음(UE :796–805 — 44.5c절), 그 밖은 0.5다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -30,6 +30,7 @@
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Private/Math/ScreenNoise.rsh"
 
 // 머티리얼 volume 공급 값이다(UE UpdateMaterialCloudParam — VolumetricCloudMaterialPixelCommon.ush:45–76). 고도는 cm다.
 static float VolumetricCloudPassAltitude;
@@ -80,11 +81,13 @@ static float3 VolumetricCloudPassWorldPosition;
 
 // 그림자 구간 끝 허용(UE ShadowT ≤ 1.00001), jitter(UE ShadowJitterNorm 0.5), 앞 깊이 판정 투과율(UE 0.99)이다.
 static const float VolumetricCloudShadowEnd = 1.00001;
+// 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000])이다.
+static const float VolumetricCloudMaxCoefficient = 65000.0;
 static const float VolumetricCloudShadowJitter = 0.5;
 static const float VolumetricCloudNoCloudTransmittance = 0.99;
-// 추적 픽셀 → 장면 픽셀 배율(Mode 1 — 1/2 해상도)과 reversed-Z 근평면 장치 깊이다.
+// reversed-Z 근평면 장치 깊이와 jitter가 없을 때의 표본 위치(UE 반사 view 0.5)다.
 static const float VolumetricCloudNearDeviceDepth = 1.0;
-static const float VolumetricCloudTraceToScene = 2.0;
+static const float VolumetricCloudFixedJitter = 0.5;
 
 static MaterialInputs VolumetricCloudInputs;
 
@@ -164,7 +167,7 @@ float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float 
                 inside = false;
             } else {
                 const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = shadowSurface.subsurfaceColor;
+                const float3 extinction = clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 octave0 += extinction * delta;
                 octave1 += extinction * extinctionFactor * delta;
                 octave2 += extinction * extinctionFactor * extinctionFactor * extinctionFactor * delta;
@@ -179,8 +182,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     outColor = float4(0.0, 0.0, 0.0, 1.0);
     outDepth = float2(VolumetricCloudMaxHalfFloat, VolumetricCloudMaxHalfFloat);
 
-    // 추적 픽셀 중심 × 2가 장면 픽셀 위치다(UE TracingCoordToFullResPixelCoordScaleBias).
-    const float2 scenePixel = svPosition.xy * VolumetricCloudTraceToScene;
+    // 추적 픽셀 t의 장면 픽셀 위치는 t·S + B다(44.5c절 — UE 추적 view jitter와 TracingCoordToFullResPixelCoordScaleBias).
+    const uint2 tracePixel = uint2(svPosition.xy);
+    const float2 scenePixel = float2(tracePixel) * cloudTraceMap.xy + cloudTraceMap.zw;
     const float2 viewUv = scenePixel * invRenderSize;
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     // reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서 w가 0이다. 카메라가 translated 원점이다.
@@ -206,7 +210,8 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     VolumetricCloudUpdate(direction, 0.0);
 
     // 1/2 깊이의 깊이 버퍼 거리(UE :612–617 — device Z ≥ 1e-12, km는 65504에서 자름)다.
-    const float deviceZ = max(sceneDepth.Load(int3(int2(svPosition.xy), 0)), 0.000000000001);
+    const int2 depthPixel = int2(tracePixel * cloudTraceDepthMap.x + cloudTraceDepthMap.yz);
+    const float deviceZ = max(sceneDepth.Load(int3(depthPixel, 0)), 0.000000000001);
     const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
     const float depthKm = min(length(depthPoint.xyz / depthPoint.w) * VolumetricCloudCentimetersToKilometers, VolumetricCloudMaxHalfFloat);
     const float depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
@@ -230,13 +235,14 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float3 light0 = cloudLight0Direction.w > 0.0 ? cloudLight0Illuminance.rgb : float3(0.0, 0.0, 0.0);
         const float3 light1 = cloudLight1Direction.w > 0.0 ? cloudLight1Illuminance.rgb : float3(0.0, 0.0, 0.0);
 
-        // 먼 sky light(UE :723–740): 대기면 먼 하늘빛 LUT, 아니면 sky light SH(L0·L1)이다.
+        // 먼 sky light(UE :723–740): 대기면 먼 하늘빛 LUT, 아니면 sky light SH(L0·L1 — UE처럼 sky light 색을
+        // 곱하지 않는다)다.
         float3 distantSky = float3(0.0, 0.0, 0.0);
         if (cloudDistantSkyLuminance.w > 0.0) {
             if (cloudShadow.w > 0.0) {
                 distantSky = skyDistantLightLut.Load(int3(0, 0, 0)).rgb;
             } else if (skyLightColor.w > 0.0) {
-                distantSky = SkyLightingShDiffuseSimple(float3(0.0, 0.0, 0.0)) * skyLightColor.rgb;
+                distantSky = SkyLightingShDiffuseSimple(float3(0.0, 0.0, 0.0));
             }
         }
 
@@ -252,7 +258,11 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         float3 transmittance = float3(1.0, 1.0, 1.0);
         float weightedT = 0.0;
         float weights = 0.0;
-        float t = tMin + 0.5 * stepCm;
+        // 첫 표본 위치다(UE :796–805 — 주 view는 장면 픽셀 좌표·frame mod 8의 파란 잡음).
+        const uint2 noisePixel = uint2(svPosition.xy * cloudTraceMap.xy);
+        const float jitter = cloudTraceDepthMap.w != 0u ? BlueNoiseScalar(systemTextures_blueNoise, noisePixel, frameIndexMod8)
+                                                        : VolumetricCloudFixedJitter;
+        float t = tMin + jitter * stepCm;
         bool tracing = true;
         for (uint sampleIndex = 0u; sampleIndex < traced && tracing; ++sampleIndex) {
             const float3 translated = direction * t;
@@ -265,9 +275,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 advance = float(cloudControl.w) * stepCm;
             } else if (inLayer) {
                 const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = surface.subsurfaceColor;
+                const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 const float3 albedo = saturate(surface.baseColor);
-                const float3 emissive = surface.emissive;
+                const float3 emissive = clamp(surface.emissive, 0.0, VolumetricCloudMaxCoefficient);
 #if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
                 const float basePhase0 = VolumetricCloudLightPhase(phaseCos0);
                 const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);

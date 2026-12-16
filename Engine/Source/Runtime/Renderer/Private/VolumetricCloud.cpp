@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/VolumetricFog.h>
 
 // 볼륨 구름의 CPU 몫이다(Docs/Design/Renderer 44.5a절 VC1).
@@ -35,6 +36,13 @@ double CloudSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
 
+// 머티리얼 소멸·발광을 셰이더처럼 [0, 65000]으로 자른다.
+Vec3d CloudClampCoefficient(const Vec3d& value) noexcept {
+    return Vec3d(math::Clamp(value.x, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.y, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.z, 0.0, VolumetricCloudMaxCoefficient));
+}
+
 shader::ShaderFloat4 CloudFloat4(double x, double y, double z, double w) noexcept {
     return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
             static_cast<float>(w)};
@@ -54,8 +62,13 @@ double CloudFloat(double value) noexcept {
 constexpr float CloudShadowEnd = 1.00001f;
 constexpr double CloudShadowJitter = 0.5;
 constexpr double CloudNoCloudTransmittance = 0.99;
-constexpr double CloudMaxHalfFloat = 65504.0;
+constexpr double CloudMaxHalfFloat = VolumetricCloudNoDepthKm;
 constexpr double CloudCentimetersToKilometers = 0.00001;
+// 볼륨 렌더 타깃 Mode 0 배수(UE 재구성 1/2·추적은 그 1/2)와 2 × 2 픽셀 오프셋 순서(UE
+// OrderDithering2x2)다.
+constexpr int32 CloudReconstructDownsample = 2;
+constexpr int32 CloudTraceDownsample = 2;
+constexpr uint32 CloudPixelOffsetOrder[VolumetricRenderTargetFrameCycle] = {0u, 2u, 3u, 1u};
 
 // 층 안 정규 고도(0–1 밖이면 층 밖 — UE CloudSampleNormAltitudeInLayer)다.
 double CloudNormAltitude(const VolumetricCloudLayer& layer, const Vec3d& pointKm) noexcept {
@@ -252,6 +265,66 @@ IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept {
     return IntVec2((math::Max(viewSize.x, 0) + 1) / 2, (math::Max(viewSize.y, 0) + 1) / 2);
 }
 
+uint32 VolumetricCloudRenderTargetMode(uint32 requested) noexcept {
+    return requested <= VolumetricRenderTargetMaxSupportedMode ? requested
+                                                               : VolumetricRenderTargetDefaultMode;
+}
+
+VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(const IntVec2& viewSize, uint32 mode,
+                                                          uint32 previousFrameId) noexcept {
+    VolumetricCloudRenderTarget target;
+    target.mode = VolumetricCloudRenderTargetMode(mode);
+    const bool reconstruct = target.mode == 0;
+    // 재구성·추적 배수(UE GetMainDownsampleFactor·GetTraceDownsampleFactor)다.
+    const int32 reconstructDownsample = reconstruct ? CloudReconstructDownsample : 1;
+    const int32 traceDownsample = CloudTraceDownsample;
+    target.reconstructSize = VolumetricCloudTraceSize(viewSize);
+    target.traceSize =
+        reconstruct ? VolumetricCloudTraceSize(target.reconstructSize) : target.reconstructSize;
+    target.frameId = (previousFrameId + 1u) % VolumetricRenderTargetFrameCycle;
+    if (reconstruct) {
+        const uint32 order = CloudPixelOffsetOrder[target.frameId];
+        target.pixelOffset =
+            IntVec2(static_cast<int32>(order % 2u), static_cast<int32>(order / 2u));
+    }
+
+    const double scale = static_cast<double>(traceDownsample * reconstructDownsample);
+    const auto bias = [&](int32 offset) noexcept {
+        return (0.5 * traceDownsample + offset + 0.5 - 0.5 * reconstructDownsample) *
+               reconstructDownsample;
+    };
+    target.traceScale = Vec2d(scale, scale);
+    target.traceBias = Vec2d(bias(target.pixelOffset.x), bias(target.pixelOffset.y));
+    target.depthScale = static_cast<uint32>(reconstructDownsample * traceDownsample / 2);
+    target.depthBias = reconstruct ? target.pixelOffset : IntVec2();
+    return target;
+}
+
+void ApplyVolumetricCloudRenderTarget(VolumetricCloudConstants& constants,
+                                      const VolumetricCloudRenderTarget& target,
+                                      const VolumetricCloudSettings& settings,
+                                      const VolumetricCloudReconstructInputs& inputs) noexcept {
+    const auto sizeOf = [](const IntVec2& size) noexcept {
+        const double width = math::Max(size.x, 1);
+        const double height = math::Max(size.y, 1);
+        return CloudFloat4(width, height, 1.0 / width, 1.0 / height);
+    };
+    constants.cloudTraceSize = sizeOf(target.traceSize);
+    constants.cloudReconstructSize = sizeOf(target.reconstructSize);
+    constants.cloudTraceMap = CloudFloat4(target.traceScale.x, target.traceScale.y,
+                                          target.traceBias.x, target.traceBias.y);
+    constants.cloudTraceDepthMap = {target.depthScale, static_cast<uint32>(target.depthBias.x),
+                                    static_cast<uint32>(target.depthBias.y),
+                                    inputs.jitter ? 1u : 0u};
+    constants.cloudReconstructControl = {
+        static_cast<uint32>(target.pixelOffset.x), static_cast<uint32>(target.pixelOffset.y),
+        inputs.historyValid ? 1u : 0u, settings.reprojectionBoxConstraint ? 1u : 0u};
+    constants.cloudReconstructHistory = CloudFloat4(
+        inputs.preExposureCorrection,
+        math::Max(0.0, static_cast<double>(settings.minDistanceKmToEnableReprojection)), 0.0, 0.0);
+    constants.cloudClipToPrevClip = ToShaderMatrix(inputs.clipToPrevClip);
+}
+
 VolumetricCloudConstants ComputeVolumetricCloudConstants(
     const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
     const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept {
@@ -296,6 +369,8 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
 
 VolumetricCloudLayerReferenceResult
 EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept {
+    const Vec3d extinction = CloudClampCoefficient(input.extinction);
+    const Vec3d emissive = CloudClampCoefficient(input.emissive);
     VolumetricCloudLayerReferenceResult result;
     result.depthKm = Vec2d(CloudMaxHalfFloat, CloudMaxHalfFloat);
     const double depthKm =
@@ -336,22 +411,21 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
                                                               input.phaseBlend)
                                        : VolumetricCloudPhase(0.0, 0.0, 0.0, 0.0);
         media[light] =
-            ComputeVolumetricCloudOctaves(input.albedo, input.extinction, scatteringFactor,
+            ComputeVolumetricCloudOctaves(input.albedo, extinction, scatteringFactor,
                                           extinctionFactor, phaseFactor, octaves, phases[light]);
     }
 
-    const bool scatters = input.albedo.x * input.extinction.x > 0.0 ||
-                          input.albedo.y * input.extinction.y > 0.0 ||
-                          input.albedo.z * input.extinction.z > 0.0;
-    const bool extinguishes =
-        input.extinction.x > 0.0 || input.extinction.y > 0.0 || input.extinction.z > 0.0;
+    const bool scatters = input.albedo.x * extinction.x > 0.0 ||
+                          input.albedo.y * extinction.y > 0.0 ||
+                          input.albedo.z * extinction.z > 0.0;
+    const bool extinguishes = extinction.x > 0.0 || extinction.y > 0.0 || extinction.z > 0.0;
     const float invShadowCount = 1.0f / static_cast<float>(input.shadowSampleCount);
     const double shadowMeters = input.shadowTracingDistanceCm * VolumetricCloudCentimetersToMeters;
     Vec3d luminance;
     Vec3d transmittance(1.0, 1.0, 1.0);
     double weightedT = 0.0;
     double weights = 0.0;
-    double t = range.tMinCm + 0.5 * stepCm;
+    double t = range.tMinCm + input.jitter * stepCm;
     for (uint32 sample = 0; sample < counts.traced; ++sample, t += stepCm) {
         const Vec3d pointKm = input.cameraKm + input.direction * (t * CloudCentimetersToKilometers);
         const double radius = (pointKm - input.layer.centerKm).Length();
@@ -418,7 +492,7 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
             }
 
             const VolumetricCloudOctave& octave = media[0].octaves[index];
-            const Vec3d scattered = sunSky * octave.scattering + input.emissive;
+            const Vec3d scattered = sunSky * octave.scattering + emissive;
             const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, octave.extinction.x),
                              math::Max(VolumetricCloudSafeExtinction, octave.extinction.y),
                              math::Max(VolumetricCloudSafeExtinction, octave.extinction.z));

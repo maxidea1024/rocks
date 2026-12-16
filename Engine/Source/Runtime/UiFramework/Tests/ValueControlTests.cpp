@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
+#include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/InputKeySelector.h>
 #include <UiFramework/Application/InputAdapter.h>
@@ -165,6 +166,36 @@ TEST(UiFramework_KeySelectorCaptionIsTheShownChordText) {
 
     REQUIRE(selector.Value()->SetSelectedKey(KeyChord{}));
     CHECK(KeySelectorCaptionSourceIs(caption, "Empty"));
+}
+
+// 내용 없는 막대의 원하는 크기는 UE SProgressBar처럼 marquee 이미지 크기 20×12다(세로 쌓기에서
+// 높이 0이 되지 않는다 — 50장 UB 첫 실측). desiredSize·여백이 더 크면 그 축은 Frame 값이다.
+TEST(UiFramework_ProgressBarDesiredSizeIsAtLeastMarqueeImage) {
+    SystemAllocator allocator;
+    ProgressBar bar(allocator);
+    // MeasureForWidth는 배치처럼 Prepass가 채운 원하는 크기를 쓴다.
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(20, 12));
+    REQUIRE(bar.Prepass(1));
+    CHECK(bar.MeasureForWidth(200) == Vec2(20, 12));
+    // 정한 축은 바닥 없이 그 값이다(Sandbox 4 px·Strata 8·3 px 막대).
+    bar.SetDesiredSize({0, 4});
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(20, 4));
+    REQUIRE(bar.Prepass(1));
+    CHECK(bar.MeasureForWidth(200) == Vec2(20, 4));
+    bar.SetDesiredSize({150, 0});
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(150, 12));
+    REQUIRE(bar.SetPadding({0, 10, 0, 10}));
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(150, 20));
+
+    // 바닥은 스타일 marquee 이미지 크기다(UE FProgressBarStyle.MarqueeImage). 음수는 거절한다.
+    REQUIRE(bar.SetPadding({}));
+    ProgressBarStyle style = DefaultProgressBarStyle();
+    style.marqueeImageSize = {8, 3};
+    REQUIRE(bar.SetStyle(style));
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(150, 3));
+    style.marqueeImageSize = {-1, 3};
+    CHECK(bar.SetStyle(style).Error() == ErrorCode::InvalidArgument);
+    CHECK(bar.GetStyle().marqueeImageSize == Vec2(8, 3));
 }
 
 TEST(UiFramework_ProgressBarDrawsSevenFillDirectionsAndRestoresCache) {

@@ -12,11 +12,13 @@
 #include "TextXliffReader.h"
 
 #include <Core/Algorithms.h>
+#include <Core/FileError.h>
 #include <Core/FileRead.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/CodeTextId.h>
+#include <Localization/MetadataTextId.h>
 #include <Localization/TextKey.h>
 #include <Platform/Fatal.h>
 #include <TextCatalog/CatalogFiles.h>
@@ -162,13 +164,15 @@ struct ImportItem {
     ImportVerdict verdict = ImportVerdict::Import;
 };
 
-// 쓸 언어 파일 하나다. listed는 검사 때 읽은 파일인지다(아니면 새로 만든다).
+// 쓸 언어 파일 하나다. listed는 검사 때 읽은 파일인지다(아니면 새로 만든다). metadata면
+// `<언어>/Meta`의 파일이다(언어 폴더는 있고 Meta 폴더는 없을 수 있다 — 쓸 때 만든다).
 struct ImportTarget {
     ImportTarget() noexcept : path(TextAllocator()) {
     }
 
     String path;
     bool listed = false;
+    bool metadata = false;
 };
 
 // path(`/`로 나눈다)의 마지막 `/` 앞이다(없으면 빈 값).
@@ -441,9 +445,16 @@ private:
         }
 
         inspection_ = Move(inspected.Value());
+        // 통째로 거부된 언어 파일은 범위별로 본다(Meta 파일은 메타데이터만, 언어 폴더 파일은 코드
+        // 문구만 담는다).
         for (const usize file : inspection_.rejectedFiles) {
             const StringView folder = ImportFolderOf(inspection_.files[file].View());
-            cultureFileRejected_ = cultureFileRejected_ || ImportNameOf(folder) == culture_.View();
+            if (ImportNameOf(folder) == culture_.View()) {
+                cultureFileRejected_ = true;
+            } else if (ImportNameOf(folder) == TextCatalogMetadataFolder &&
+                       ImportNameOf(ImportFolderOf(folder)) == culture_.View()) {
+                metadataFileRejected_ = true;
+            }
         }
 
         if (auto reported = ReportDiagnostics(); !reported) {
@@ -937,10 +948,14 @@ private:
                                                 "the trans-unit has no id (text key)"));
         }
 
-        if (!IsValidTextKey(key)) {
+        // 코드 문구 키나 메타데이터 키(TextId 표준형)다. 두 키 공간은 겹치지 않으므로 원문 찾기가
+        // 범위를 가린다.
+        if (!IsValidTextKey(key) && !TryParseMetadataTextKey(key)) {
             return Refuse(entry,
-                          ImportByFormat(format_, "msgctxt '{}' is not a text key",
-                                         "key '{}' is not a text key", "id '{}' is not a text key"),
+                          ImportByFormat(format_,
+                                         "msgctxt '{}' is not a text key or a metadata text id",
+                                         "key '{}' is not a text key or a metadata text id",
+                                         "id '{}' is not a text key or a metadata text id"),
                           key);
         }
 
@@ -1030,7 +1045,9 @@ private:
 
         // 통째로 거부된 언어 파일에 그 항목이 있을 수 있다(새로 쓰면 고친 뒤 언어 파일 사이
         // 중복이 된다).
-        if (repo == IndexNone && cultureFileRejected_) {
+        const bool rejectedInScope =
+            inspection_.sources[source].metadata ? metadataFileRejected_ : cultureFileRejected_;
+        if (repo == IndexNone && rejectedInScope) {
             return Refuse(entry,
                           "text '{}' has no {} entry, but a {} translation file is rejected and "
                           "may have it; fix it with text-check first",
@@ -1237,10 +1254,12 @@ private:
             }
         }
 
-        const TranslatedTextSource checked{
+        // 메타데이터는 글자 그대로 검사한다(서식이 아니다 — 인자·한도도 없다).
+        TranslatedTextSource checked{
             current.source,
             Span<const TextArgumentDeclaration>(declarations_.Data(), declarations_.Size()),
             current.maxChars};
+        checked.pattern = !current.metadata;
         if (auto ran = checker_.Check(checked, import_.View(entry.text), culture_, false); !ran) {
             return ran;
         }
@@ -1262,17 +1281,21 @@ private:
     }
 
     // 쓸 항목을 넣는다. 대상 파일은 언어 항목의 파일이고, 없으면 원문 파일과 같은 루트·domain의
-    // 언어 파일이다(그 루트에 언어 폴더가 없으면 거부).
+    // 언어 파일이다(메타데이터는 `<언어>/Meta/<모듈>.json5` — 그 루트에 언어 폴더가 없으면 거부).
     Result<void> AddItem(usize index, usize source, usize repo, ImportVerdict verdict) noexcept {
         const TextImportEntry& entry = import_.entries[index];
+        const bool metadata = inspection_.sources[source].metadata;
         StringBuilder<ImportLineBytes> path(tool_.TextMemory());
         if (repo != IndexNone) {
             path.Append(inspection_.files[inspection_.entries[repo].file].View());
         } else {
-            // `<Localization 폴더>/en/<domain>.json5`에서 Localization 폴더를 찾는다.
+            // `<Localization 폴더>/en/<domain>.json5`(메타데이터는 `<Localization 폴더>/en/Meta/
+            // <모듈>.json5`)에서 Localization 폴더를 찾는다.
             const StringView sourcePath =
                 inspection_.files[inspection_.sources[source].file].View();
-            const StringView folder = ImportFolderOf(ImportFolderOf(sourcePath));
+            const StringView sourceFolder =
+                metadata ? ImportFolderOf(ImportFolderOf(sourcePath)) : ImportFolderOf(sourcePath);
+            const StringView folder = ImportFolderOf(sourceFolder);
             usize root = 0;
             while (root < folders_.Size() && folders_[root] != folder) {
                 ++root;
@@ -1288,10 +1311,12 @@ private:
                               culture_.View());
             }
 
-            path.Append(folder)
-                .Append(ImportPathSeparatorText)
-                .Append(culture_.View())
-                .Append(ImportPathSeparatorText)
+            path.Append(folder).Append(ImportPathSeparatorText).Append(culture_.View());
+            if (metadata) {
+                path.Append(ImportPathSeparatorText).Append(TextCatalogMetadataFolder);
+            }
+
+            path.Append(ImportPathSeparatorText)
                 .Append(TextFileStem(sourcePath))
                 .Append(TextCatalogFileExtension);
         }
@@ -1314,6 +1339,8 @@ private:
             for (const String& file : inspection_.files) {
                 added.listed = added.listed || file.View() == path.View();
             }
+
+            added.metadata = metadata;
 
             if (auto pushed = targets_.TryPushBack(Move(added)); !pushed) {
                 return pushed;
@@ -1383,6 +1410,15 @@ private:
                 return RefuseUnwritable(path, begin, kept);
             }
 
+            // 새 Meta 파일이면 Meta 폴더 한 단계만 만든다(text-sync와 같다). 언어 폴더는 검사 때
+            // 있었다(AddItem) — 그사이 사라졌으면 다시 만들지 않고 IO 오류다(가져오기는 언어를
+            // 더하지 않는다).
+            if (target.metadata && !target.listed) {
+                if (auto made = MakeMetadataFolder(path); !made) {
+                    return made;
+                }
+            }
+
             if (auto written = tool_.WriteFile(path, out.View(), false); !written) {
                 return written;
             }
@@ -1403,6 +1439,19 @@ private:
         }
 
         return Result<void>::Success();
+    }
+
+    // path(`<언어>/Meta/<모듈>.json5`)의 Meta 폴더를 만든다(이미 있으면 그대로). 부모(언어 폴더)가
+    // 없으면 IO 오류다.
+    Result<void> MakeMetadataFolder(StringView path) noexcept {
+        const StringView folder = ImportFolderOf(path);
+        const platform::FileStatus made =
+            tool_.Files().MakeDirectory(folder.Data(), folder.ByteCount());
+        if (made || made.code == platform::FileCode::AlreadyExists) {
+            return Result<void>::Success();
+        }
+
+        return tool_.FailedAt(folder, FileErrorCode(made));
     }
 
     // 파일을 다시 읽어 검사 때와 같은 항목만 [begin, 결과)로 남긴다(나머지는 거부).
@@ -1549,8 +1598,10 @@ private:
     // 파일 형식이다(확장자 — 메시지 표 messages[format_]의 차례가 값 차례다).
     ImportFormat format_ = ImportFormat::Po;
     bool trustUnbased_ = false;
-    // 그 언어의 파일 하나라도 통째로 거부됐다(판정 6).
+    // 통째로 거부된 언어 파일이 있는지다(판정 6 — cultureFileRejected_는 언어 폴더,
+    // metadataFileRejected_는 그 Meta 폴더).
     bool cultureFileRejected_ = false;
+    bool metadataFileRejected_ = false;
     bool allowClear_ = false;
     Array<uint8> bytes_;
     TextImportFile import_;

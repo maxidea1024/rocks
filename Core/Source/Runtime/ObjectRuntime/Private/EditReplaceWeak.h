@@ -29,6 +29,13 @@ inline usize FindReplacement(Span<const ObjectReplacement> table, ObjectHandle h
     return low < table.Size() && table[low].from == handle ? low : table.Size();
 }
 
+// 교체 표 조회 replace다(user는 from으로 정렬한 표의 Span): from이면 to, 아니면 그대로다.
+inline ObjectHandle ReplaceFromSortedTable(void* user, ObjectHandle handle) noexcept {
+    const auto& table = *static_cast<const Span<const ObjectReplacement>*>(user);
+    const usize at = FindReplacement(table, handle);
+    return at == table.Size() ? handle : table[at].to;
+}
+
 // weak를 바꾼 최상위 필드 하나다: owner의 field 값 기록 상자(weak를 to로 바꾼 값 — ApplyUndo가
 // 객체 값과 맞바꾼다)와 바꾼 weak 수다.
 struct WeakFieldEdit {

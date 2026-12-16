@@ -2,6 +2,7 @@
 
 #include "TextCsvFormat.h"
 #include "TextExportRecord.h"
+#include "TextFileWriting.h"
 #include "TextPoFormat.h"
 #include "TextSourceStates.h"
 #include "TextToolCommand.h"
@@ -31,16 +32,19 @@ namespace {
 constexpr StringView ExportName = "text-export";
 constexpr StringView ExportUsageText =
     "usage: text-export --culture=<tag> --out=<file> [--format=po|xliff|csv] "
-    "[--only=<state>,...] [--date=YYYY-MM-DD] [--root=<repository folder>] "
-    "[--project=<project folder>]\n";
+    "[--only=<state>,...] [--scope=code|metadata] [--date=YYYY-MM-DD] "
+    "[--root=<repository folder>] [--project=<project folder>]\n";
 constexpr StringView ExportCultureOption = "--culture=";
 constexpr StringView ExportOutOption = "--out=";
 constexpr StringView ExportFormatOption = "--format=";
 constexpr StringView ExportOnlyOption = "--only=";
+constexpr StringView ExportScopeOption = "--scope=";
 constexpr StringView ExportDateOption = "--date=";
 constexpr StringView ExportFormatPo = "po";
 constexpr StringView ExportFormatXliff = "xliff";
 constexpr StringView ExportFormatCsv = "csv";
+constexpr StringView ExportScopeCode = "code";
+constexpr StringView ExportScopeMetadata = "metadata";
 // --only의 묶음 이름이다(translated·reviewed를 뺀 다섯).
 constexpr StringView ExportTodoName = "todo";
 constexpr char ExportListSeparator = ',';
@@ -173,6 +177,19 @@ enum class ExportFormat : uint8 {
     Xliff,
     Csv
 };
+
+// 내보내는 원문의 범위다(--scope — 없으면 둘 다).
+enum class ExportScope : uint8 {
+    All,
+    Code,
+    Metadata
+};
+
+// 번역자에게 보일 메모다. 메타데이터에는 메모가 없고 문맥(사람이 읽는 경로)이 그 자리에 간다
+// (7.7절 "LZ5a2c2 구현 규칙").
+StringView ExportNoteOf(const TextSourceInspection& source) noexcept {
+    return source.metadata ? source.context : source.note;
+}
 
 // XLIFF 조립이다. 글자와 속성 값은 Core XML 이스케이프로 쓰고, XML이 담을 수 없는 글자를 만나면
 // 그 값을 빼고 표시한다(Unholdable — 부른 쪽이 오류 줄을 내고 아무것도 쓰지 않는다). 할당 실패는
@@ -345,6 +362,7 @@ private:
         bool formatGiven = false;
         bool onlyGiven = false;
         bool dateGiven = false;
+        bool scopeGiven = false;
         for (const StringView arg : args) {
             bool taken = false;
             auto root = tool_.TakeRootOption(arg, taken);
@@ -356,9 +374,11 @@ private:
                 continue;
             }
 
-            const StringView options[] = {ExportCultureOption, ExportOutOption, ExportFormatOption,
-                                          ExportOnlyOption, ExportDateOption};
-            bool* const given[] = {&cultureGiven, &outGiven_, &formatGiven, &onlyGiven, &dateGiven};
+            const StringView options[] = {ExportCultureOption, ExportOutOption,
+                                          ExportFormatOption,  ExportOnlyOption,
+                                          ExportScopeOption,   ExportDateOption};
+            bool* const given[] = {&cultureGiven, &outGiven_,  &formatGiven,
+                                   &onlyGiven,    &scopeGiven, &dateGiven};
             usize option = 0;
             while (option < sizeof(options) / sizeof(options[0]) &&
                    !arg.StartsWith(options[option], StringComparison::CaseSensitive)) {
@@ -437,6 +457,14 @@ private:
             }
         } else if (option == ExportOnlyOption) {
             return ReadOnly(value);
+        } else if (option == ExportScopeOption) {
+            if (value == ExportScopeCode) {
+                scope_ = ExportScope::Code;
+            } else if (value == ExportScopeMetadata) {
+                scope_ = ExportScope::Metadata;
+            } else {
+                return tool_.Usage("--scope must be code or metadata");
+            }
         } else if (auto assigned = date_.TryAssign(value); !assigned) {
             return tool_.Failed(assigned.Error());
         }
@@ -636,17 +664,36 @@ private:
         }
 
         for (usize index = 0; index < states_.Size(); ++index) {
-            // 메타데이터 원문은 LZ5a2c2(번역자 형태의 context)부터 내보낸다.
-            if (inspection_.sources[index].metadata) {
-                continue;
-            }
-
-            if (wanted_[static_cast<usize>(states_[index])]) {
+            const bool metadata = inspection_.sources[index].metadata;
+            const bool inScope =
+                scope_ == ExportScope::All || (scope_ == ExportScope::Metadata) == metadata;
+            if (inScope && wanted_[static_cast<usize>(states_[index])]) {
                 if (auto pushed = exported_.TryPushBack(index); !pushed) {
                     return Result<int32>::Failure(pushed.Error());
                 }
             }
         }
+
+        // 코드 문구(키 순) 다음 메타데이터(모듈 순, 모듈 안은 키 순 — TextId는 무작위라 키
+        // 순만으로는 모듈이 섞인다). 기록의 texts도 이 차례다.
+        algo::Sort(exported_.View(), [this](usize left, usize right) noexcept {
+            const TextSourceInspection& first = inspection_.sources[left];
+            const TextSourceInspection& second = inspection_.sources[right];
+            if (first.metadata != second.metadata) {
+                return second.metadata;
+            }
+
+            if (first.metadata) {
+                const int module =
+                    StringView::CompareBytes(TextFileStem(inspection_.files[first.file].View()),
+                                             TextFileStem(inspection_.files[second.file].View()));
+                if (module != 0) {
+                    return module < 0;
+                }
+            }
+
+            return StringView::CompareBytes(first.key, second.key) < 0;
+        });
 
         // 기록과 내보낼 파일을 모두 만든 뒤에 쓴다(만들다 멈추면 아무것도 쓰지 않는다).
         StringBuilder<ExportFileBytes> record(tool_.TextMemory());
@@ -950,8 +997,8 @@ private:
         const usize entryIndex = textEntries_[index];
         const TextEntryInspection* entry =
             entryIndex == IndexNone ? nullptr : &inspection_.entries[entryIndex];
-        if (!source.note.IsEmpty()) {
-            AppendPoComment(po, StringView(), source.note);
+        if (const StringView note = ExportNoteOf(source); !note.IsEmpty()) {
+            AppendPoComment(po, StringView(), note);
         }
 
         for (usize argument = 0; argument < source.argumentCount; ++argument) {
@@ -1092,7 +1139,7 @@ private:
         const TextEntryInspection* entry =
             entryIndex == IndexNone ? nullptr : &inspection_.entries[entryIndex];
         StringBuilder<ExportLineBytes> note(tool_.TextMemory());
-        note.Append(source.note);
+        note.Append(ExportNoteOf(source));
         if (entry != nullptr) {
             for (usize at = entry->firstFinding; at < entry->firstFinding + entry->findingCount;
                  ++at) {
@@ -1142,7 +1189,16 @@ private:
 
         StringBuilder<ExportLineBytes> base(tool_.TextMemory());
         AppendBase(base, source, entry);
-        const StringBuilderBase* parts[] = {&note, &arguments, &maxChars, &used, &base};
+        // 영역은 text-status와 같다(코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`).
+        StringBuilder<ExportLineBytes> area(tool_.TextMemory());
+        if (source.metadata) {
+            area.Append(TextMetadataAreaPrefix)
+                .Append(TextFileStem(inspection_.files[source.file].View()));
+        } else {
+            area.Append(TextKeyArea(source.key));
+        }
+
+        const StringBuilderBase* parts[] = {&note, &arguments, &maxChars, &used, &base, &area};
         for (const StringBuilderBase* part : parts) {
             if (auto built = part->Status(); !built) {
                 return built;
@@ -1153,7 +1209,7 @@ private:
                               entry->translatedFrom != source.source;
         const StringView cells[TextCsvColumnCount] = {
             source.key,
-            TextKeyArea(source.key),
+            area.View(),
             source.source,
             entry != nullptr ? entry->text : StringView(),
             TextSourceStateName(states_[index]),
@@ -1297,9 +1353,9 @@ private:
                                TextXliffStateAttribute, ExportXliffTargetState(state), entry->text);
         }
 
-        if (!source.note.IsEmpty()) {
+        if (const StringView note = ExportNoteOf(source); !note.IsEmpty()) {
             writer.TextElement(ExportXliffChildDepth, TextXliffNoteElement, TextXliffFromAttribute,
-                               TextXliffDeveloperNote, source.note);
+                               TextXliffDeveloperNote, note);
         }
 
         if (source.argumentCount != 0) {
@@ -1378,6 +1434,7 @@ private:
     String out_;
     bool outGiven_ = false;
     ExportFormat format_ = ExportFormat::Po;
+    ExportScope scope_ = ExportScope::All;
     String date_;
     String id_;
     // 내보낼 상태다(TextSourceState 값 차례).

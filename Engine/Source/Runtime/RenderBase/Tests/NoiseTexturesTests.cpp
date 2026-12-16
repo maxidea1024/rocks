@@ -1,4 +1,5 @@
 #include <Core/Hash/Sha256.h>
+#include <Core/Math/MathUtility.h>
 #include <RenderBase/LcgFractionStream.h>
 #include <RenderBase/NoiseTextures.h>
 #include <TestSupport/Test.h>
@@ -16,6 +17,14 @@ constexpr char Gradient2DSha256[] =
     "b5912ef59469abca3ab27758ca0593fea07226ed3201e5f44dbb885dfa158d56";
 constexpr char Gradient3DSha256[] =
     "fd01a19cf42c9e66bb281833ddb0620b77375d9c12f22c9fecdfe621146b8006";
+// Tools/BlueNoise/generate.py 출력 표의 SHA-256이다(11.6절 6항).
+constexpr char BlueNoiseSha256[] =
+    "a0d9ba51b522c10064f3c184b9e832940ec7654760a4685e1f413043bf97fdbe";
+// 파란 잡음 저주파 고리(DFT 반지름 < 8)의 평균 power 상한(전체 평균 대비 — 백색 잡음이면 1
+// 근처)이다.
+constexpr int32 BlueNoiseLowRadius = 8;
+constexpr double BlueNoiseLowPowerRatio = 0.1;
+constexpr double BlueNoiseTwoPi = 6.28318530717958647692;
 
 bool DigestIs(Span<const uint8> bytes,
               const char (&expected)[Sha256Digest::HexBytes + 1]) noexcept {
@@ -121,6 +130,89 @@ TEST(RenderBase_LcgFractionStreamMatchesUe) {
     }
 
     CHECK(inside);
+}
+
+TEST(RenderBase_BlueNoiseTable) {
+    const Span<const uint8> table = BlueNoise2DTexels();
+    REQUIRE(table.Size() == BlueNoise2DBytes);
+    CHECK(DigestIs(table, BlueNoiseSha256));
+    // 8bit 값마다 texel 64개다(고른 분포).
+    uint32 counts[256] = {};
+    for (const uint8 value : table) {
+        ++counts[value];
+    }
+
+    bool uniform = true;
+    for (const uint32 count : counts) {
+        uniform = uniform && count == BlueNoise2DBytes / 256;
+    }
+
+    CHECK(uniform);
+    // 저주파 power: 평균을 뺀 값의 DFT를 반지름 < 8 고리에서만 계산해 Parseval 전체 평균과
+    // 비교한다.
+    constexpr int32 Extent = static_cast<int32>(BlueNoise2DExtent);
+    double values[BlueNoise2DBytes];
+    double mean = 0.0;
+    for (usize index = 0; index < BlueNoise2DBytes; ++index) {
+        values[index] = (table[index] + 0.5) / 256.0;
+        mean += values[index];
+    }
+
+    mean /= static_cast<double>(BlueNoise2DBytes);
+    double energy = 0.0;
+    for (double& value : values) {
+        value -= mean;
+        energy += value * value;
+    }
+
+    double cosines[Extent];
+    double sines[Extent];
+    for (int32 index = 0; index < Extent; ++index) {
+        cosines[index] = math::Cos(BlueNoiseTwoPi * index / Extent);
+        sines[index] = math::Sin(BlueNoiseTwoPi * index / Extent);
+    }
+
+    double lowPower = 0.0;
+    uint32 lowCount = 0;
+    for (int32 ky = -BlueNoiseLowRadius; ky <= BlueNoiseLowRadius; ++ky) {
+        for (int32 kx = -BlueNoiseLowRadius; kx <= BlueNoiseLowRadius; ++kx) {
+            const int32 squared = kx * kx + ky * ky;
+            if (squared == 0 || squared >= BlueNoiseLowRadius * BlueNoiseLowRadius) {
+                continue;
+            }
+
+            double real = 0.0;
+            double imaginary = 0.0;
+            for (int32 y = 0; y < Extent; ++y) {
+                for (int32 x = 0; x < Extent; ++x) {
+                    const int32 phase = ((kx * x + ky * y) % Extent + Extent) % Extent;
+                    const double value = values[y * Extent + x];
+                    real += value * cosines[phase];
+                    imaginary -= value * sines[phase];
+                }
+            }
+
+            lowPower += real * real + imaginary * imaginary;
+            ++lowCount;
+        }
+    }
+
+    // Parseval: 모든 주파수 power 합 = N · Σx², 0 주파수는 평균을 뺐으므로 0이다.
+    const double count = static_cast<double>(BlueNoise2DBytes);
+    const double averagePower = count * energy / (count - 1.0);
+    REQUIRE(lowCount > 0);
+    CHECK(lowPower / lowCount < BlueNoiseLowPowerRatio * averagePower);
+
+    const graphics::TextureDesc desc = BlueNoise2DDesc();
+    CHECK(desc.dimension == graphics::TextureDimension::Texture2D &&
+          desc.width == BlueNoise2DExtent && desc.height == BlueNoise2DExtent && desc.depth == 1 &&
+          desc.mipLevels == 1);
+    CHECK(desc.format == graphics::PixelFormat::R8Unorm &&
+          desc.usage == graphics::TextureUsage::Sampled);
+    CHECK(desc.sampler.filter == graphics::Filter::Point &&
+          desc.sampler.addressU == graphics::AddressMode::Wrap &&
+          desc.sampler.addressV == graphics::AddressMode::Wrap && !desc.sampler.comparison);
+    CHECK(graphics::TextureMipPlaneBytes(desc, 0, 0) == BlueNoise2DBytes);
 }
 
 TEST(RenderBase_NoiseTextureDescs) {

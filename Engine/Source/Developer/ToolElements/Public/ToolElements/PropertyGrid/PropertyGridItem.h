@@ -2,15 +2,47 @@
 
 #include <Core/Optional.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Loc.h>
+#include <Localization/Text.h>
 #include <ToolElements/PropertyGrid/PropertyGridValueWidth.h>
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/CheckState.h>
 
-namespace rocks {
-class Text;
-} // namespace rocks
-
 namespace rocks::ui {
+
+// 격자 항목의 표시 문구 칸이다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" — LZ5a3a). 격자는
+// 항목을 값으로 복사하므로 복사가 Text를 Clone한다(참조 계수 — 할당 없음). 원본은 Describe 때
+// 자기가 쥔 Text의 Clone이나 코드 문구(Loc)를 넣는다.
+//
+// 사용 예:
+//   out.displayName = node.name.Clone();                          // 메타데이터 Text
+//   out.displayName = Loc("MyTool.Grid.Transform", "Transform");  // 코드 문구
+//   if (!item.displayName.text.IsEmpty()) { ... }
+struct PropertyGridText {
+    PropertyGridText() noexcept = default;
+    // Text·코드 문구에서 바로 만든다(`out.displayName = Loc(...)`).
+    PropertyGridText(Text value) noexcept : text(Move(value)) {
+    }
+
+    PropertyGridText(const TextLiteral& literal) noexcept : text(literal) {
+    }
+
+    PropertyGridText(const PropertyGridText& other) noexcept : text(other.text.Clone()) {
+    }
+
+    PropertyGridText& operator=(const PropertyGridText& other) noexcept {
+        if (this != &other) {
+            text = other.text.Clone();
+        }
+
+        return *this;
+    }
+
+    PropertyGridText(PropertyGridText&&) noexcept = default;
+    PropertyGridText& operator=(PropertyGridText&&) noexcept = default;
+
+    Text text;
+};
 
 // 격자 항목 종류다(Docs/Design/UiToolkit 35.2절). 고급 펼침 행은 격자가 범주마다 스스로 만든다
 // (advanced 항목이 있는 범주 — UE FDetailAdvancedDropdownNode).
@@ -50,11 +82,13 @@ struct PropertyGridItem {
     bool advanced = false;
     // 범주 색 띠(왼쪽 2 px)다.
     Optional<ThemeSlot> categoryColor{};
-    // 표시: 이름, 내부 이름(검색·"Copy Internal Name"), 툴팁, 검색용 값 글자·사용자 정의 행 검색
-    // 글자.
-    StringView displayName{};
+    // 표시: 이름·툴팁은 Text다(행 label·툴팁이 그대로 쓰고 언어를 바꾸면 다시 푼다. 빈 툴팁은 툴팁
+    // 없음 — Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙"). 검색·"Copy Display Name"·접근성
+    // 이름은 행 label과 같은 언어 문맥으로 푼 글자다. 내부 이름(검색·"Copy Internal Name" — 영어
+    // 도구 이름이라 번역 화면에서도 찾는다), 검색용 값 글자·사용자 정의 행 검색 글자는 문자열이다.
+    PropertyGridText displayName{};
     StringView internalName{};
-    StringView toolTip{};
+    PropertyGridText toolTip{};
     // 툴팁 끝 안내 한 줄이다(원본이 쥔다 — 위 문자열과 같은 수명, null이나 빈 Text면 없음). 행은
     // 툴팁을 "toolTip, 빈 줄, 안내"로 짓는다(Docs/Design/RocksStrata 31장 세부 14 c1 — 설정 화면
     // "Not a user setting").

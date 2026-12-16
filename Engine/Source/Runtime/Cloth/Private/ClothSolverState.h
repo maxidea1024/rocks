@@ -5,6 +5,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 
+#include "ClothCcdHit.h"
 #include "ClothSolverCloth.h"
 
 // ClothSolver의 입자·천 목록이다(Docs/Design/ClothSimulation 9.2.1절 — UE PBDEvolution 입자와
@@ -21,7 +22,9 @@ struct ClothSolverState {
           animPositions(allocator), oldAnimPositions(allocator),
           interpolatedAnimPositions(allocator), animNormals(allocator), oldAnimNormals(allocator),
           interpolatedAnimNormals(allocator), animVelocities(allocator), normals(allocator),
-          cloths(allocator) {
+          cloths(allocator), ccdHits(allocator), externalShapes(allocator),
+          externalConvexes(allocator), externalBuildShapes(allocator),
+          externalBuildConvexes(allocator) {
     }
 
     // 입자: 위치·속도·예측 위치·질량·역질량(고정이면 0)이다.
@@ -42,6 +45,15 @@ struct ClothSolverState {
     Array<Vec3> normals;
     // 더한 순서의 천이다.
     Array<ClothSolverCloth> cloths;
+    // CCD convex 평면 교차 후보 작업 배열이다(11.6.7절). AddCloth가 천들의 convex 평면 수 최댓값
+    // 이상으로 용량을 잡아 단계 안에서는 할당하지 않는다.
+    Array<cloth_solver::ClothCcdHit> ccdHits;
+    // 외부 형상 목록과 convex 자료다(11.7.2절 — 모든 천이 같이 쓴다). Update 자리마다 frame 외부
+    // 목록으로 작업 배열(externalBuild…)에 만든 뒤 맞바꾼다(실패해도 지금 목록이 그대로다).
+    Array<ClothCollisionShape> externalShapes;
+    Array<cloth_convex::ClothConvexFaces> externalConvexes;
+    Array<ClothCollisionShape> externalBuildShapes;
+    Array<cloth_convex::ClothConvexFaces> externalBuildConvexes;
     // solver 공간의 월드 원점 L·길이 배율 s다(9.8.1절). 천이 하나라도 있을 때만 뜻이 있다(첫
     // AddCloth가 정한다).
     Vec3d solverOrigin{0.0, 0.0, 0.0};

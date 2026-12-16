@@ -12,6 +12,7 @@
 #include <Platform/File.h>
 #include <Plume/PlumeCompiledFormat.h>
 #include <Plume/PlumeEngineScriptIds.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeModule.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
@@ -80,7 +81,8 @@ inline bool BenchReadEngineFile(StringView relative, Allocator& allocator,
 // 구분 — Core ListDirectoryFiles 규칙) 파일의 Engine 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더
 // 하나씩 Core ListDirectoryFiles·ListDirectoryFolders로 훑는다 — 폴더 link·junction도 따라간다
 // (Core 규칙). 자기 위를 가리키는 link가 끝없이 돌지 않게 방문 폴더 수가 BenchMaxFolders를 넘으면
-// 실패한다. 시작 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로 다룬다). 차례는 정하지 않는다.
+// 실패한다. 시작 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로 다룬다). 차례는 정하지
+// 않는다.
 inline bool BenchListEngineFiles(StringView relative, StringView extension, Allocator& allocator,
                                  Array<String>& out) noexcept {
     Array<String> folders(allocator);
@@ -114,15 +116,15 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
             return false;
         }
 
-        // ListDirectoryFiles 경로는 path와 이름을 '/'로 잇는다 — 이름만 떼어 Engine 기준으로 다시 잇는다.
+        // ListDirectoryFiles 경로는 path와 이름을 '/'로 잇는다 — 이름만 떼어 Engine 기준으로 다시
+        // 잇는다.
         for (const String& file : files) {
             const StringView full = file.View();
             const usize skip = path.ByteCount() + 1;
             String joined(allocator);
             if (full.ByteCount() <= skip || !joined.TryAssign(folder.View()).IsOk() ||
                 !joined.TryAppend("/").IsOk() ||
-                !joined.TryAppend(StringView(full.Data() + skip, full.ByteCount() - skip))
-                     .IsOk() ||
+                !joined.TryAppend(StringView(full.Data() + skip, full.ByteCount() - skip)).IsOk() ||
                 !out.TryPushBack(Move(joined)).IsOk()) {
                 return false;
             }
@@ -138,6 +140,18 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
     }
 
     return true;
+}
+
+// 고정 id 표에서 id의 줄이다(표에 없으면 준비 실패 — 시험 결함).
+inline const PlumeEngineScriptEntry& BenchEntry(AssetId id) noexcept {
+    for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+        if (entry.id == id) {
+            return entry;
+        }
+    }
+
+    plume_compiler_test::Need(false, "bench entry is not in the engine script table");
+    return PlumeEngineScripts[0];
 }
 
 // 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
@@ -287,6 +301,13 @@ struct BenchChain {
         Then(set);
     }
 
+    // value 노드의 pin 출력을 target(타입 type)에 쓴다.
+    void Store(Guid value, StringView pin, StringView target, StringView type) noexcept {
+        const Guid set = doc.MapSet({{target, type}});
+        doc.Connect(value, pin, set, target);
+        Then(set);
+    }
+
     // 지금 맵에서 from을 읽어 to(같은 타입)에 쓴다.
     void Copy(StringView from, StringView to, StringView type) noexcept {
         const Guid get = doc.MapGet({{from, type}});
@@ -320,11 +341,16 @@ struct BenchCompile {
     BenchCompile(ModuleBench& bench, plume_compiler_test::SystemDoc& system,
                  Span<const PlumeSystemCompileEmitter> emitters,
                  Span<const PlumeCompileConstant> values = {}) noexcept
+        : BenchCompile(bench, BenchRequest(bench, system, emitters), values) {
+    }
+
+    // 요청을 그대로 컴파일한다(해석기는 요청 scripts — 시험 시스템 문서가 SystemDoc이 아닐 때).
+    BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
+                 Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
-        system.scripts = &bench;
-        auto compiled = CompilePlumeSystem(system.Request(bench.env, emitters));
+        auto compiled = CompilePlumeSystem(request);
         CHECK(static_cast<bool>(compiled));
         if (!compiled) {
             return;
@@ -341,7 +367,8 @@ struct BenchCompile {
         }
 
         succeeded = false;
-        const bool written = static_cast<bool>(WritePlumeCompiledSystemData(compiled.Value(), bytes));
+        const bool written =
+            static_cast<bool>(WritePlumeCompiledSystemData(compiled.Value(), bytes));
         CHECK(written);
         if (!written) {
             return;
@@ -364,6 +391,14 @@ struct BenchCompile {
         CHECK(read);
         CHECK(!read || data.emitters.Size() > 0);
         succeeded = read && data.emitters.Size() > 0;
+    }
+
+    // system의 해석기를 bench로 둔 요청이다.
+    static PlumeSystemCompileRequest
+    BenchRequest(ModuleBench& bench, plume_compiler_test::SystemDoc& system,
+                 Span<const PlumeSystemCompileEmitter> emitters) noexcept {
+        system.scripts = &bench;
+        return system.Request(bench.env, emitters);
     }
 
     // 메시지에 code가 있는가.
@@ -392,8 +427,14 @@ BenchFirstEmitter(const PlumeCompiledSystemData& data) noexcept {
 }
 
 // 읽은 시스템의 시스템 생성 → 갱신 → 첫 이미터의 입자 생성 → 갱신을 돌린다(생성은 BenchRows행).
+// values는 DataRunFill 값 함수다(없으면 BenchValues).
 struct BenchExecution {
     explicit BenchExecution(const PlumeCompiledSystemData& data) noexcept
+        : BenchExecution(data, BenchValues) {
+    }
+
+    template <typename Values>
+    BenchExecution(const PlumeCompiledSystemData& data, const Values& values) noexcept
         : systemSpawn(data.systemSpawn, data.instanceLayout, BenchInstanceRows),
           systemUpdate(data.systemUpdate, data.instanceLayout, BenchInstanceRows),
           particleSpawn(BenchFirstEmitter(data).particleSpawn,
@@ -401,16 +442,16 @@ struct BenchExecution {
           particleUpdate(BenchFirstEmitter(data).particleUpdate,
                          BenchFirstEmitter(data).particleLayout, BenchRows) {
         const PlumeDataSetLayout& particles = BenchFirstEmitter(data).particleLayout;
-        plume_compiler_test::DataRunFill(systemSpawn, data, nullptr, BenchValues);
+        plume_compiler_test::DataRunFill(systemSpawn, data, nullptr, values);
         systemSpawn.Execute();
         plume_compiler_test::VmRunCarry(systemSpawn, systemUpdate, data.instanceLayout,
                                         BenchInstanceRows);
-        plume_compiler_test::DataRunFill(systemUpdate, data, nullptr, BenchValues);
+        plume_compiler_test::DataRunFill(systemUpdate, data, nullptr, values);
         systemUpdate.Execute();
-        plume_compiler_test::DataRunFill(particleSpawn, data, &systemUpdate, BenchValues);
+        plume_compiler_test::DataRunFill(particleSpawn, data, &systemUpdate, values);
         particleSpawn.Execute();
         plume_compiler_test::VmRunCarry(particleSpawn, particleUpdate, particles, BenchRows);
-        plume_compiler_test::DataRunFill(particleUpdate, data, &systemUpdate, BenchValues);
+        plume_compiler_test::DataRunFill(particleUpdate, data, &systemUpdate, values);
         particleUpdate.Execute();
     }
 
@@ -418,6 +459,71 @@ struct BenchExecution {
     plume_compiler_test::DataRun systemUpdate;
     plume_compiler_test::DataRun particleSpawn;
     plume_compiler_test::DataRun particleUpdate;
+};
+
+// 시스템 생성 사슬에 호출을 넣는 시스템 문서다(SystemDoc과 같은 모양: 실행 상태 쓰기 → 시험 사슬 →
+// EmitterRef → 출력, 갱신은 EmitterRef만).
+struct BenchStageSystemDoc {
+    explicit BenchStageSystemDoc(plume_compiler_test::ScriptEnv& env) noexcept
+        : doc(env), map(doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter)),
+          spawn(doc.Output(PlumeScriptRole::SystemSpawn)), chain(doc, map) {
+        chain.Write("System.ExecutionState", PlumeExecutionStateTypeName,
+                    plume_compiler_test::IntBytes({0}));
+    }
+
+    // 이미터 하나 또는 둘(emitters 수 — StageEmitterId 0·1)의 EmitterRef를 사슬에 잇는다.
+    PlumeSystemCompileRequest Request(ModuleBench& bench,
+                                      Span<const PlumeSystemCompileEmitter> emitters) noexcept {
+        const Guid spawnFirst = plume_compiler_test::StageEmitterRef(
+            doc, plume_compiler_test::StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
+        const Guid updateFirst = plume_compiler_test::StageEmitterRef(
+            doc, plume_compiler_test::StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
+        Guid update;
+        if (emitters.Size() > 1) {
+            const Guid spawnSecond = plume_compiler_test::StageEmitterRef(
+                doc, plume_compiler_test::StageEmitterId(1), PlumeScriptRole::EmitterSpawn);
+            const Guid updateSecond = plume_compiler_test::StageEmitterRef(
+                doc, plume_compiler_test::StageEmitterId(1), PlumeScriptRole::EmitterUpdate);
+            plume_compiler_test::StageChain(doc, chain.node, chain.pin, {spawnFirst, spawnSecond},
+                                            spawn);
+            update = plume_compiler_test::StageSystem(doc, PlumeScriptRole::SystemUpdate,
+                                                      {updateFirst, updateSecond});
+        } else {
+            plume_compiler_test::StageChain(doc, chain.node, chain.pin, {spawnFirst}, spawn);
+            update =
+                plume_compiler_test::StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateFirst});
+        }
+        doc.Canonicalize();
+        PlumeSystemCompileRequest request{doc.document, bench.env.registry};
+        request.spawnOutput = spawn;
+        request.updateOutput = update;
+        request.emitters = emitters;
+        request.scripts = &bench;
+        return request;
+    }
+
+    plume_compiler_test::ScriptDoc doc;
+    Guid map;
+    Guid spawn;
+    BenchChain chain;
+};
+
+// 시스템 생성·갱신을 한 번 돌린 실행이다(입자 단계 uniform의 인스턴스 근원 — engine은
+// DataRunFill 값 함수).
+struct BenchSystemRun {
+    template <typename Values>
+    BenchSystemRun(const PlumeCompiledSystemData& data, const Values& engine) noexcept
+        : spawn(data.systemSpawn, data.instanceLayout, BenchInstanceRows),
+          update(data.systemUpdate, data.instanceLayout, BenchInstanceRows) {
+        plume_compiler_test::DataRunFill(spawn, data, nullptr, engine);
+        spawn.Execute();
+        plume_compiler_test::VmRunCarry(spawn, update, data.instanceLayout, BenchInstanceRows);
+        plume_compiler_test::DataRunFill(update, data, nullptr, engine);
+        update.Execute();
+    }
+
+    plume_compiler_test::DataRun spawn;
+    plume_compiler_test::DataRun update;
 };
 
 } // namespace rocks::plume_cook_test

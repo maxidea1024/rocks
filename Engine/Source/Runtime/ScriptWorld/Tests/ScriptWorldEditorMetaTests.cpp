@@ -162,6 +162,56 @@ constexpr Guid LevelId{0, 0xf11};
 constexpr Guid PlainId{0, 0xf12};
 constexpr Guid AlphaId{0, 0xf13};
 
+// 기반 Dial의 `@edit` 필드를 파생 FineDial이 물려받는다(상속 필드 블록 비교 — 32.109절 리뷰 S1).
+constexpr StringView DialFirst = R"(open class Dial : Actor {
+    @edit(Max: 10) var Turn: int = 0;
+}
+
+class FineDial : Dial {
+    @edit(Min: 1) var Step: int = 1;
+}
+)";
+
+// 기반 범위만 바꾼 저장이다.
+constexpr StringView DialBase = R"(open class Dial : Actor {
+    @edit(Max: 20) var Turn: int = 0;
+}
+
+class FineDial : Dial {
+    @edit(Min: 1) var Step: int = 1;
+}
+)";
+
+// 이어서 파생 범위만 바꾼 저장이다.
+constexpr StringView DialDerived = R"(open class Dial : Actor {
+    @edit(Max: 20) var Turn: int = 0;
+}
+
+class FineDial : Dial {
+    @edit(Min: 2) var Step: int = 1;
+}
+)";
+
+constexpr StringView DialManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Dial", "id": "00000000000000000000000000000e31", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.FineDial", "id": "00000000000000000000000000000e32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Dial.Turn", "id": "00000000000000000000000000000f21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.FineDial.Step", "id": "00000000000000000000000000000f22", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId DialType{0, 0xe31};
+constexpr TypeId FineDialType{0, 0xe32};
+constexpr Guid TurnId{0, 0xf21};
+constexpr Guid StepId{0, 0xf22};
+
+const StringView PanelPrograms[] = {ProgramBase, ProgramMax, ProgramAttach, ProgramMember};
+const StringView DialPrograms[] = {DialFirst, DialBase, DialDerived};
+// PanelPrograms·DialPrograms의 저장 번호다(0이 등록).
+constexpr usize MaxRevisions = 4;
+constexpr usize SecondRevision = 1;
+constexpr usize ThirdRevision = 2;
+constexpr usize FourthRevision = 3;
+
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
 const FieldSchema* FieldOf(const TypeSchema& schema, Guid id) noexcept {
@@ -178,12 +228,12 @@ bool SameName(Span<const char> text, StringView expected) noexcept {
     return StringView(text.Data(), text.Size()) == expected;
 }
 
-// 편집 World 하나와 session, 저장 revision 넷의 컴파일이다(소멸은 World → session → 타입 순).
+// 편집 World 하나와 session, 저장 revision(처음이 등록 — MaxRevisions 이하)의 컴파일이다(소멸은
+// World → session → 타입 순).
 struct Fixture {
-    Fixture() noexcept
-        : types(allocator), modules(types, allocator), schema(allocator), base(allocator),
-          max(allocator), attach(allocator), member(allocator), dictionary(allocator),
-          session(allocator), reason(allocator) {
+    Fixture(Span<const StringView> programs, StringView manifest) noexcept
+        : types(allocator), modules(types, allocator), schema(allocator), dictionary(allocator),
+          session(allocator), reason(allocator), sources(programs), manifestText(manifest) {
         prepared = Prepare();
     }
 
@@ -217,18 +267,25 @@ struct Fixture {
             return FailWith("schema", schema.View());
         }
 
-        Compiled* const builds[] = {&base, &max, &attach, &member};
-        const StringView programs[] = {ProgramBase, ProgramMax, ProgramAttach, ProgramMember};
-        const sparks::BytecodeModule** const outputs[] = {&baseModule, &maxModule, &attachModule,
-                                                          &memberModule};
-        for (usize at = 0; at < 4; ++at) {
-            *outputs[at] = builds[at]->Build(schema.View(), programs[at], "Main.spark", Manifest);
-            if (*outputs[at] == nullptr) {
+        if (sources.IsEmpty() || sources.Size() > MaxRevisions) {
+            return FailWith("programs", "count");
+        }
+
+        for (usize at = 0; at < sources.Size(); ++at) {
+            auto made = UniquePtr<Compiled>::TryMake(allocator, allocator);
+            if (!made) {
+                return FailWith("compile", "allocate");
+            }
+
+            builds[at] = Move(made.Value());
+            revisions[at] =
+                builds[at]->Build(schema.View(), sources[at], "Main.spark", manifestText);
+            if (revisions[at] == nullptr) {
                 return FailWith("compile", builds[at]->FirstDiagnostic());
             }
         }
 
-        if (!session.AddModule(*baseModule, reason)) {
+        if (!session.AddModule(*revisions[0], reason)) {
             return FailWith("module", reason.View());
         }
 
@@ -249,8 +306,10 @@ struct Fixture {
         return world->Initialize() || FailWith("world", "initialize");
     }
 
-    // next로 reload를 요청하고 셸 적용 구간처럼 바로 적용한다(f3-D5).
+    // next로 reload를 요청하고 셸 적용 구간처럼 바로 적용한다(f3-D5). 셸 Tick처럼 앞 적용의 편집
+    // 변경을 먼저 가져간다(32.118절 S1 — 가져가지 않은 묶음을 덮으면 Error다).
     bool Apply(const sparks::BytecodeModule* next) noexcept {
+        static_cast<void>(session.DrainEditChanges());
         const sparks::BytecodeModule* const program[] = {next};
         if (!session.RequestReload(program, sparks::VmReloadExecutions::Cancel)) {
             return FailWith("reload", "request");
@@ -271,18 +330,14 @@ struct Fixture {
     TypeRegistry types;
     ModuleRegistration modules;
     StringBuilder<1024> schema;
-    Compiled base;
-    Compiled max;
-    Compiled attach;
-    Compiled member;
+    UniquePtr<Compiled> builds[MaxRevisions];
+    const sparks::BytecodeModule* revisions[MaxRevisions] = {};
     tags::TagDictionary dictionary;
-    const sparks::BytecodeModule* baseModule = nullptr;
-    const sparks::BytecodeModule* maxModule = nullptr;
-    const sparks::BytecodeModule* attachModule = nullptr;
-    const sparks::BytecodeModule* memberModule = nullptr;
     ScriptSession session;
     StringBuilder<256> reason;
     UniquePtr<World> world;
+    Span<const StringView> sources;
+    StringView manifestText;
     bool prepared = false;
 };
 
@@ -335,7 +390,7 @@ bool SameOrder(Span<const Guid> order, Span<const Guid> expected) noexcept {
 // 없는 빌드는 블록이 없다.
 TEST(ScriptWorld_EditorMetadataBlocks) {
     Logs logs;
-    Fixture fixture;
+    Fixture fixture(PanelPrograms, Manifest);
     REQUIRE(fixture.prepared);
     auto panel = fixture.types.Acquire(PanelType);
     REQUIRE(panel);
@@ -409,7 +464,7 @@ TEST(ScriptWorld_EditorMetadataBlocks) {
 // 값이다.
 TEST(ScriptWorld_EditorMetadataReload) {
     Logs logs;
-    Fixture fixture;
+    Fixture fixture(PanelPrograms, Manifest);
     REQUIRE(fixture.prepared);
     const uint32 panelFirst = fixture.RevisionOf(PanelType, false);
     const uint32 otherFirst = fixture.RevisionOf(OtherType, false);
@@ -418,7 +473,7 @@ TEST(ScriptWorld_EditorMetadataReload) {
     REQUIRE(otherFirst != 0);
     REQUIRE(tintFirst != 0);
 
-    REQUIRE(fixture.Apply(fixture.maxModule));
+    REQUIRE(fixture.Apply(fixture.revisions[SecondRevision]));
     const ScriptSessionReload& max = fixture.session.LastReload();
     CHECK(max.report.typeRevisions == 1);
     REQUIRE(max.revisedTypes.Size() == 1);
@@ -436,11 +491,12 @@ TEST(ScriptWorld_EditorMetadataReload) {
         CHECK(IntRange(small->editor->max, 9));
     }
 
-    REQUIRE(fixture.Apply(fixture.attachModule));
+    REQUIRE(fixture.Apply(fixture.revisions[ThirdRevision]));
     const ScriptSessionReload& attach = fixture.session.LastReload();
     REQUIRE(attach.revisedTypes.Size() == 1);
     CHECK(attach.revisedTypes[0] == PanelType);
-    CHECK(fixture.RevisionOf(PanelType, false) > panelMax);
+    const uint32 panelAttach = fixture.RevisionOf(PanelType, false);
+    CHECK(panelAttach > panelMax);
     CHECK(fixture.RevisionOf(OtherType, false) == otherFirst);
     {
         auto panel = fixture.types.Acquire(PanelType);
@@ -457,7 +513,14 @@ TEST(ScriptWorld_EditorMetadataReload) {
         CHECK(SameOrder(schema.editor->fieldOrder, order));
     }
 
-    REQUIRE(fixture.Apply(fixture.memberModule));
+    // struct 멤버만 바꾸면 struct가 새 revision이고, Tint 값 필드를 가진 Panel도 따라 revision되어
+    // revisedTypes에 든다(Inspector가 Reinstanced로 다시 읽는다). Tint를 쓰지 않는 Other는
+    // 그대로다.
+    REQUIRE(fixture.Apply(fixture.revisions[FourthRevision]));
+    const ScriptSessionReload& member = fixture.session.LastReload();
+    REQUIRE(member.revisedTypes.Size() == 1);
+    CHECK(member.revisedTypes[0] == PanelType);
+    CHECK(fixture.RevisionOf(PanelType, false) > panelAttach);
     CHECK(fixture.RevisionOf(TintType, true) > tintFirst);
     CHECK(fixture.RevisionOf(OtherType, false) == otherFirst);
     {
@@ -466,6 +529,67 @@ TEST(ScriptWorld_EditorMetadataReload) {
         const FieldSchema* level = FieldOf(tint.Value().Schema(), LevelId);
         REQUIRE(PlainBlock(level));
         CHECK(UIntRange(level->editor->max, 250));
+    }
+
+    fixture.session.Runtime()->NotifyFrameEnd();
+    CHECK(logs.Warnings() == 0);
+}
+#endif
+
+#if ROCKS_WITH_EDITOR_DATA
+// 상속한 `@edit` 필드(32.109절 리뷰 S1): 파생의 fieldOrder는 자기 필드만이고 상속 필드는 기반
+// 블록을 가진다. 기반 범위만 바꾸면 기반과 파생이 함께 새 revision이고 파생의 상속 블록도 새
+// 값이다. 이어서 파생 범위만 바꾸면 파생만 새 revision이고(기반은 R1) 상속 블록은 레지스트리 사본과
+// 같다고 본다.
+TEST(ScriptWorld_EditorMetadataInheritedReload) {
+    Logs logs;
+    Fixture fixture(DialPrograms, DialManifest);
+    REQUIRE(fixture.prepared);
+    {
+        auto fine = fixture.types.Acquire(FineDialType);
+        REQUIRE(fine);
+        const TypeSchema& schema = fine.Value().Schema();
+        const FieldSchema* turn = FieldOf(schema, TurnId);
+        REQUIRE(PlainBlock(turn));
+        CHECK(IntRange(turn->editor->max, 10));
+        REQUIRE(schema.editor != nullptr);
+        const Guid order[] = {StepId};
+        CHECK(SameOrder(schema.editor->fieldOrder, order));
+    }
+
+    const uint32 dialFirst = fixture.RevisionOf(DialType, false);
+    const uint32 fineFirst = fixture.RevisionOf(FineDialType, false);
+    REQUIRE(fixture.Apply(fixture.revisions[SecondRevision]));
+    const ScriptSessionReload& based = fixture.session.LastReload();
+    CHECK(based.revisedTypes.Size() == 2);
+    const uint32 dialBased = fixture.RevisionOf(DialType, false);
+    const uint32 fineBased = fixture.RevisionOf(FineDialType, false);
+    CHECK(dialBased > dialFirst);
+    CHECK(fineBased > fineFirst);
+    {
+        auto fine = fixture.types.Acquire(FineDialType);
+        REQUIRE(fine);
+        const FieldSchema* turn = FieldOf(fine.Value().Schema(), TurnId);
+        REQUIRE(PlainBlock(turn));
+        CHECK(IntRange(turn->editor->max, 20));
+    }
+
+    REQUIRE(fixture.Apply(fixture.revisions[ThirdRevision]));
+    const ScriptSessionReload& derived = fixture.session.LastReload();
+    REQUIRE(derived.revisedTypes.Size() == 1);
+    CHECK(derived.revisedTypes[0] == FineDialType);
+    CHECK(fixture.RevisionOf(DialType, false) == dialBased);
+    CHECK(fixture.RevisionOf(FineDialType, false) > fineBased);
+    {
+        auto fine = fixture.types.Acquire(FineDialType);
+        REQUIRE(fine);
+        const TypeSchema& schema = fine.Value().Schema();
+        const FieldSchema* step = FieldOf(schema, StepId);
+        REQUIRE(PlainBlock(step));
+        CHECK(IntRange(step->editor->min, 2));
+        const FieldSchema* turn = FieldOf(schema, TurnId);
+        REQUIRE(PlainBlock(turn));
+        CHECK(IntRange(turn->editor->max, 20));
     }
 
     fixture.session.Runtime()->NotifyFrameEnd();

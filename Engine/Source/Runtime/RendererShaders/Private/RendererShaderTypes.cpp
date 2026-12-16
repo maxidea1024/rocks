@@ -66,6 +66,8 @@ constexpr char VolumetricCloudTraceSource[] = "/Engine/Private/Fog/VolumetricClo
 constexpr char VolumetricCloudComposeSource[] = "/Engine/Private/Fog/VolumetricCloudCompose.rsf";
 constexpr char VolumetricCloudDepthDownsampleSource[] =
     "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
+constexpr char VolumetricCloudReconstructSource[] =
+    "/Engine/Private/Fog/VolumetricCloudReconstruct.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
@@ -1148,6 +1150,11 @@ constexpr shader::ShaderParameterLayout VolumetricCloudComposeLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
     shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>()};
+// 재구성 PS(44.5c절 VC3)다.
+constexpr shader::ShaderParameterLayout VolumetricCloudReconstructLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>()};
 
 constexpr shader::ShaderTypeDesc
 MakeVolumetricCloudEnginePixel(shader::ShaderTypeName type, StringView source, StringView entry,
@@ -1165,6 +1172,10 @@ constexpr shader::ShaderTypeDesc VolumetricCloudDepthDownsamplePixelDesc =
 constexpr shader::ShaderTypeDesc VolumetricCloudComposePixelDesc =
     MakeVolumetricCloudEnginePixel(VolumetricCloudComposePixelType, VolumetricCloudComposeSource,
                                    "VolumetricCloudComposePixel", VolumetricCloudComposeLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudReconstructPixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudReconstructPixelType, VolumetricCloudReconstructSource,
+        "VolumetricCloudReconstructPixel", VolumetricCloudReconstructLayouts);
 
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
@@ -1510,6 +1521,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &VolumetricCloudTracePixelDesc,
                                                    &VolumetricCloudDepthDownsamplePixelDesc,
                                                    &VolumetricCloudComposePixelDesc,
+                                                   &VolumetricCloudReconstructPixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,

@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -247,7 +248,7 @@ TEST(InspectorInstanced_ElementsAndTargets) {
     RebuildIfChanged(source);
     REQUIRE(source.ChildCount(rows) == 1u);
     const uint64 value = source.ChildKey(rows, 0);
-    CHECK(Describe(source, value).displayName == StringView("0"));
+    CHECK(Describe(source, value).displayName.text.SourcePattern() == StringView("0"));
     REQUIRE(source.Handle(value).SetInstancedType(derived).IsOk());
     RebuildIfChanged(source);
     REQUIRE(source.ChildCount(value) == 2u);

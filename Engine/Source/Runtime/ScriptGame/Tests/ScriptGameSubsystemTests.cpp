@@ -14,6 +14,7 @@
 #include <Platform/Process.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <ScriptGame/ScriptProgramHost.h>
+#include <ScriptGame/Tests/ScriptProgramFolder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -113,8 +114,6 @@ constexpr Guid WalkerTraceId{0, 0xb11};
 constexpr TypeId HopperType{0, 0xb02};
 constexpr Guid HopperCountId{0, 0xb21};
 
-constexpr StringView ListName = "Program.sparkprogram.json";
-
 // ScriptWorldSubsystem 뒤에서 초기화가 실패할 수 있는 World Subsystem이다(failWorldInit).
 bool failWorldInit = false;
 
@@ -156,28 +155,16 @@ Result<void> SpawnWalker(World& world, void*) noexcept {
     return Result<void>::Success();
 }
 
-// 시험 폴더와 그 안의 목록·모듈 파일이다. 모듈 byte는 실제 컴파일러로 만든다(Walker 한 클래스).
-struct ProgramFolder {
+// 시험 폴더(ProgramFolderFiles)에 Walker 모듈을 실제 컴파일러로 만들어 쓴다.
+struct ProgramFolder : test::script_game::ProgramFolderFiles {
     explicit ProgramFolder(const char* tag) noexcept
-        : types(allocator), modules(types, allocator), schema(allocator), listPath(allocator) {
-        const int count = snprintf(root, sizeof(root), "rocks-script-game-%s-%u", tag,
-                                   static_cast<unsigned>(platform::CurrentProcessId()));
-        rootBytes = count > 0 ? static_cast<usize>(count) : 0;
-        char modulesFolder[160];
-        const int folderCount = snprintf(modulesFolder, sizeof(modulesFolder), "%s/Modules", root);
-        made = rootBytes != 0 && rootBytes < sizeof(root) && folderCount > 0 &&
-               platform::MakeDirectoryTree(platform::PhysicalFileSystem(), modulesFolder,
-                                           static_cast<usize>(folderCount));
-        listPath.AppendFormat("{}/{}", StringView(root, rootBytes), ListName);
+        : ProgramFolderFiles("script-game", tag), types(allocator), modules(types, allocator),
+          schema(allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
                      ExpandSchema(types, Span<const NamedTypeId>(), SchemaText, schema);
     }
 
     ~ProgramFolder() noexcept {
-        if (made) {
-            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
-        }
-
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -215,75 +202,9 @@ struct ProgramFolder {
         return WriteProgram(modules, {});
     }
 
-    // 모듈 파일(`Modules/M<번호>.sparkc`)과 목록을 쓴다. hashOf는 첫 모듈의 목록 hash를 바꾼다.
-    bool WriteProgram(Span<const sparks::BytecodeModule* const> modules,
-                      Span<const uint8> hashOf) noexcept {
-        StringBuilder<1024> list(allocator);
-        list.Append("{\"format\": 1, \"modules\": [");
-        Array<uint8> first(allocator);
-        for (usize at = 0; at < modules.Size(); ++at) {
-            const sparks::BytecodeModule& module = *modules[at];
-            Array<uint8> bytes(allocator);
-            if (!WriteBytecodeFile(module, bytes).IsOk()) {
-                return FailWith("bytecode", "write");
-            }
-
-            StringBuilder<32> file(allocator);
-            file.AppendFormat("Modules/M{}.sparkc", at);
-            StringBuilder<192> modulePath(allocator);
-            modulePath.AppendFormat("{}/{}", StringView(root, rootBytes), file.View());
-            char hex[ContentHash::HexBytes + 1];
-            ContentHasher::Hash(at == 0 && hashOf.Size() != 0 ? hashOf : bytes.View()).ToHex(hex);
-            list.AppendFormat("{}{{\"package\": \"Game\", \"path\": \"{}\", \"file\": \"{}\", "
-                              "\"fileHash\": \"{}\"}}",
-                              at == 0 ? "" : ", ", module.String(module.path), file.View(),
-                              StringView(hex, ContentHash::HexBytes));
-            if (!WriteBytes(modulePath.View(), bytes.View())) {
-                return false;
-            }
-
-            if (at == 0) {
-                first = Move(bytes);
-            }
-        }
-
-        list.Append("]}\n");
-        if (list.HasFailed() || !WriteList(list.View())) {
-            return FailWith("list", "write");
-        }
-
-        // 다음 Write의 섞인 읽기 장면이 쓸 byte다(hash는 위에서 이미 셌다).
-        lastBytes = Move(first);
-        return true;
-    }
-
-    // 목록 자리에 text를 쓴다(깨진 목록).
-    bool WriteList(StringView text) noexcept {
-        return WriteBytes(
-            listPath.View(),
-            Span<const uint8>(reinterpret_cast<const uint8*>(text.Data()), text.ByteCount()));
-    }
-
-    static bool WriteBytes(StringView path, Span<const uint8> bytes) noexcept {
-        platform::File file;
-        if (!file.Open(platform::PhysicalFileSystem(), path.Data(), path.ByteCount(),
-                       platform::FileOpenMode::CreateAlways)) {
-            return FailWith("open", path);
-        }
-
-        auto written = file.WriteAll(bytes.Data(), bytes.Size());
-        return written.status && written.bytes == bytes.Size() && file.Close();
-    }
-
-    SystemAllocator allocator;
     TypeRegistry types;
     ModuleRegistration modules;
     StringBuilder<1024> schema;
-    StringBuilder<192> listPath;
-    Array<uint8> lastBytes{allocator};
-    char root[96]{};
-    usize rootBytes = 0;
-    bool made = false;
     bool registered = false;
 };
 

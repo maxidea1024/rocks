@@ -445,6 +445,29 @@ constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
               "r.VolumetricCloud.EnableAtmosphericLightsSampling).")
         .Range(0, 1);
 
+// 볼륨 렌더 타깃(Renderer 44.5c절 VC3 — UE r.VolumetricRenderTarget.Mode·
+// MinimumDistanceKmToEnableReprojection·ReprojectionBoxConstraint 기본값)이다.
+constinit CVar<int32> VolumetricRenderTargetModeVar =
+    cvar::Var("render.volumetric_render_target.mode",
+              static_cast<int32>(VolumetricRenderTargetDefaultMode))
+        .Help("Volumetric render target mode: 0 traces clouds at quarter resolution and "
+              "reconstructs half resolution with history, 1 traces at half resolution; 2 and 3 "
+              "are not supported yet and draw as 0 (UE r.VolumetricRenderTarget.Mode).")
+        .Range(0, 3);
+
+constinit CVar<float> VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar =
+    cvar::Var("render.volumetric_render_target.min_distance_km_to_enable_reprojection",
+              VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection)
+        .Help("Smallest cloud front depth in kilometers whose history is reprojected (UE "
+              "r.VolumetricRenderTarget.MinimumDistanceKmToEnableReprojection).")
+        .Range(0.0f, 65504.0f);
+
+constinit CVar<int32> VolumetricRenderTargetReprojectionBoxConstraintVar =
+    cvar::Var("render.volumetric_render_target.reprojection_box_constraint", 0)
+        .Help("Clamp reprojected cloud history to the neighborhood of the new samples (UE "
+              "r.VolumetricRenderTarget.ReprojectionBoxConstraint).")
+        .Range(0, 1);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -675,6 +698,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
+        renderer_settings_detail::VolumetricRenderTargetModeVar,
+        renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
+        renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -760,6 +786,11 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
     settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
     settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
+    settings.renderTargetMode = static_cast<uint32>(VolumetricRenderTargetModeVar.Get());
+    settings.minDistanceKmToEnableReprojection =
+        VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar.Get();
+    settings.reprojectionBoxConstraint =
+        VolumetricRenderTargetReprojectionBoxConstraintVar.Get() != 0;
     return settings;
 }
 

@@ -1,8 +1,29 @@
 #include "SelectionStep.h"
 
+#include <EditorBackend/Transactions/ObjectRemapTable.h>
+
 namespace rocks::editor::detail {
 
 namespace {
+
+// list의 handle을 table로 바꾸고 ended를 뺀다(순서 유지 — 제자리, 할당 없음). 바꿨거나 뺐는지를
+// 돌려준다. 기록된 목록은 reload 앞에 만들어졌고 새 handle은 reload가 만든 객체라(세대가 다르다)
+// 목록에 이미 있을 수 없어 겹침을 보지 않는다(지금 선택 SelectionSet::Remap은 reload 사이에 바뀔 수
+// 있어 겹침을 본다).
+bool RemapSelectionHandles(Array<ObjectHandle>& list, const ObjectRemapTable& table) noexcept {
+    bool changed = false;
+    usize kept = 0;
+    for (usize index = 0; index < list.Size(); ++index) {
+        const ObjectHandle mapped = table.Map(list[index]);
+        changed = changed || mapped != list[index];
+        if (!mapped.IsNull()) {
+            list[kept++] = mapped;
+        }
+    }
+
+    (void)list.TryResize(kept); // 축소는 실패하지 않는다
+    return changed;
+}
 
 // to를 from으로 바꾼다(실패하면 to는 그대로다).
 Result<void> AssignHandles(Array<ObjectHandle>& to, Span<const ObjectHandle> from) noexcept {
@@ -54,6 +75,12 @@ Result<void> SelectionStep::Init(Span<const ObjectHandle> before,
 
 Result<void> SelectionStep::SetAfter(Span<const ObjectHandle> after) noexcept {
     return AssignHandles(after_, after);
+}
+
+Result<bool> SelectionStep::RemapObjects(const ObjectRemapTable& table) noexcept {
+    const bool before = RemapSelectionHandles(before_, table);
+    const bool after = RemapSelectionHandles(after_, table);
+    return Result<bool>::Success(before || after);
 }
 
 Result<void> SelectionStep::CheckApply() const noexcept {

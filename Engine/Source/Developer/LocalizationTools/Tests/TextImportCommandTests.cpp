@@ -437,7 +437,7 @@ TEST(TextImport_EntryRefusals) {
     CHECK(RunImport(Span<const StringView>(args), captured) == TextImportCommandFailed);
     const StringView lines[] = {
         ":5:1: error: the entry has no msgctxt (text key)\n",
-        ":8:1: error: msgctxt 'bad key!' is not a text key\n",
+        ":8:1: error: msgctxt 'bad key!' is not a text key or a metadata text id\n",
         ":12:1: error: text 'Alpha.Hello' is in the file more than once\n",
         ":16:1: error: text 'Alpha.Hello' is in the file more than once\n",
         ":20:1: error: text 'Alpha.Gone' is not in the source language files\n",

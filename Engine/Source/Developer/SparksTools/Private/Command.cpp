@@ -30,12 +30,8 @@ Result<void> ModuleOrder(const Workspace& workspace, bool selectedOnly,
 }
 
 void AppendSummary(StringBuilderBase& text, const CommandContext& context) noexcept {
-    usize modules = 0;
-    for (const WorkspaceFile& file : context.workspace.Files()) {
-        modules += file.kind == WorkspaceFileKind::Module ? 1 : 0;
-    }
-
-    text.AppendFormat("{} errors in {} modules\n", context.diagnostics.Count(), modules);
+    text.AppendFormat("{} errors in {} modules\n", OpenDiagnosticCount(context),
+                      ModuleCount(context));
 }
 
 int32 ReportProblem(CommandContext& context, StringView path, StringView message,
@@ -70,6 +66,15 @@ int32 LoadContext(CommandContext& context) noexcept {
         }
 
         return ioFailure ? ExitError : ExitFailure;
+    }
+
+    for (const String& link : context.workspace.SkippedLinks()) {
+        StringBuilder<OutputInlineBytes> note(context.allocator);
+        note.AppendFormat("sparks: note: {}: a link outside the Sparks packages is not followed\n",
+                          link.View());
+        if (note.HasFailed() || !context.output.WriteError(note.View())) {
+            return ExitError;
+        }
     }
 
     return ExitSuccess;
@@ -112,6 +117,7 @@ commands:
   build    write each module's bytecode to --out <folder>/<package>/<module>.sparkc
            (fails when stable IDs are pending, unless --issue-ids)
   ids      issue the pending stable IDs into each package's .rocksids.json
+           (--retire <kind>:<name>: also retire an ID reported as lost; may repeat)
   fmt      rewrite each module in the official format (--check: only list the files that differ)
   test     run the @test functions of the modules on the headless test host
 options:
@@ -123,6 +129,8 @@ options:
   --issue-ids         'build' first issues the pending stable IDs (like 'ids')
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)
+  --json              'check', 'build' and 'ids' write JSON Lines to the standard output
+                      (diagnostic, progress and result objects)
 a path is a folder (every package below it, or the package it is in) or a .spark file (its package;
 dump, fmt and test use the modules below the path only). 'build --program' without a path writes an
 empty program.
@@ -153,6 +161,21 @@ uint32 ParseFrames(StringView text) noexcept {
     }
 
     return value;
+}
+
+// `--retire` 값이 `<kind>:<이름>`(kind는 S1005가 나는 넷 — SL 8장 S1005)인지다.
+bool IsRetireEntry(StringView entry) noexcept {
+    usize colon = 0;
+    while (colon < entry.ByteCount() && entry.Data()[colon] != ':') {
+        ++colon;
+    }
+
+    if (colon + 1 >= entry.ByteCount()) {
+        return false;
+    }
+
+    const StringView kind(entry.Data(), colon);
+    return kind == "type" || kind == "field" || kind == "subobject" || kind == "enumCase";
 }
 
 // 사용법 오류: 문장과 사용법을 오류 스트림에 쓴다.
@@ -243,6 +266,48 @@ bool Parse(Span<const StringView> input, CommandArguments& out, StringView& mess
             }
 
             out.issueIds = true;
+            continue;
+        }
+
+        if (argument == "--json") {
+            const bool allowed =
+                out.command == "check" || out.command == "build" || out.command == "ids";
+            if (!allowed || out.json) {
+                message = !allowed ? "'--json' is only for 'check', 'build' and 'ids'"
+                                   : "'--json' is given twice";
+                return false;
+            }
+
+            out.json = true;
+            continue;
+        }
+
+        if (argument == "--retire") {
+            if (out.command != "ids" || at + 1 == input.Size()) {
+                message = out.command != "ids" ? "'--retire' is only for 'ids'"
+                                               : "'--retire' needs <kind>:<name>";
+                return false;
+            }
+
+            const StringView entry = input[++at];
+            if (!IsRetireEntry(entry)) {
+                message = "'--retire' needs <kind>:<name> (kind is type, field, subobject or "
+                          "enumCase)";
+                return false;
+            }
+
+            for (const StringView given : out.retire) {
+                if (given == entry) {
+                    message = "'--retire' names one ID twice";
+                    return false;
+                }
+            }
+
+            outOfMemory = !out.retire.TryPushBack(entry);
+            if (outOfMemory) {
+                return false;
+            }
+
             continue;
         }
 
@@ -404,6 +469,10 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
     // 작업 공간(T3).
     CommandContext context(allocator, files, parsed, output);
     context.moduleFolder = Move(moduleFolder);
+    if (!detail::EmitProgress(context, "load", 0, 0)) {
+        return ExitError;
+    }
+
     if (const int32 code = detail::LoadContext(context); code != ExitSuccess) {
         return code;
     }
@@ -419,16 +488,24 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         return code;
     }
 
-    if (!detail::CompileContext(context, StageOf(parsed.dump))) {
+    const uint32 moduleCount = detail::ModuleCount(context);
+    if (!detail::EmitProgress(context, "compile", 0, moduleCount) ||
+        !detail::CompileContext(context, StageOf(parsed.dump)) ||
+        !detail::EmitProgress(context, "compile", moduleCount, moduleCount)) {
         return ExitError;
     }
 
+    // 은퇴할 항목을 이 컴파일의 S1005와 맞춘다(고친 진단은 출력·수에서 빠진다 — f4-D2).
+    if (parsed.command == "ids") {
+        if (const int32 resolved = detail::ResolveRetire(context); resolved != ExitSuccess) {
+            return resolved;
+        }
+    }
+
+    // 진단은 본문 뒤에 만든다: 은퇴를 쓰지 못한 ids는 그 S1005를 다시 연다(32.115절). `--json`이면
+    // 본문 글은 버리고 진단·result 객체를 쓴다(32.112절 f4-D1).
     StringBuilder<OutputInlineBytes> text(allocator);
-    if (!AppendDiagnostics(text, context.sources, context.diagnostics)) {
-        return ExitError;
-    }
-
-    int32 code = context.diagnostics.Count() == 0 ? ExitSuccess : ExitFailure;
+    int32 code = detail::OpenDiagnosticCount(context) == 0 ? ExitSuccess : ExitFailure;
     if (parsed.command == "dump") {
         // 모듈 목록(진단 경로 byte 순 — 파일 인자는 고른 모듈만).
         Array<usize> order(allocator);
@@ -459,7 +536,19 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
         detail::AppendSummary(text, context);
     }
 
-    if (text.HasFailed() || !output.WriteOutput(text.View())) {
+    if (parsed.json) {
+        StringBuilder<OutputInlineBytes> json(allocator);
+        if (!detail::AppendJsonDiagnostics(json, context) ||
+            !detail::AppendJsonResult(json, context, code) || !output.WriteOutput(json.View())) {
+            return ExitError;
+        }
+
+        return code;
+    }
+
+    StringBuilder<OutputInlineBytes> diagnostics(allocator);
+    if (!detail::AppendOpenDiagnostics(diagnostics, context) || text.HasFailed() ||
+        !output.WriteOutput(diagnostics.View()) || !output.WriteOutput(text.View())) {
         return ExitError;
     }
 

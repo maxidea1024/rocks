@@ -398,7 +398,8 @@ constexpr uint32 Bit(ExternalLifecycleHook hook) noexcept {
 
 constexpr uint32 AlwaysBits =
     Bit(ExternalLifecycleHook::Awake) | Bit(ExternalLifecycleHook::Enable) |
-    Bit(ExternalLifecycleHook::Disable) | Bit(ExternalLifecycleHook::Destroy);
+    Bit(ExternalLifecycleHook::Disable) | Bit(ExternalLifecycleHook::Destroy) |
+    Bit(ExternalLifecycleHook::Construct);
 
 } // namespace
 

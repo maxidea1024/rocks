@@ -1,3 +1,4 @@
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 
@@ -16,6 +17,10 @@ constexpr double ClothPhiSmallNumberDouble = static_cast<double>(1.0e-8f);
 constexpr float ClothPhiSmallNumberFloat = 1.0e-8f;
 // UE TAABB::PhiWithNormal의 모서리 부호 갈래 문턱(UE_KINDA_SMALL_NUMBER — double 비교)이다.
 constexpr double ClothPhiBoxCornerThreshold = static_cast<double>(1.0e-4f);
+// Chaos FindClosestPointOnTriangle의 무게중심 여유(double(1e-4f))와 선분 퇴화 문턱(double
+// 1e-4)이다.
+constexpr double ClothPhiTriangleEpsilon = static_cast<double>(1.0e-4f);
+constexpr double ClothPhiSegmentDegenerate = 1.0e-4;
 
 Vec3 ClothPhiNarrow(const Vec3d& value) noexcept {
     return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
@@ -170,6 +175,132 @@ double ClothPhiBox(const ClothCollisionShape& shape, const Vec3d& point, Vec3d& 
     return phi;
 }
 
+// 11.5.10절: Chaos ComputeBarycentricInPlane(double)이다.
+void ClothPhiBarycentric(const Vec3d& p0, const Vec3d& p1, const Vec3d& p2, const Vec3d& point,
+                         double& b0, double& b1) noexcept {
+    const Vec3d p10 = p1 - p0;
+    const Vec3d p20 = p2 - p0;
+    const Vec3d pp0 = point - p0;
+    const double size10 = p10.x * p10.x + p10.y * p10.y + p10.z * p10.z;
+    const double size20 = p20.x * p20.x + p20.y * p20.y + p20.z * p20.z;
+    const double projSides = Dot(p10, p20);
+    const double projP1 = Dot(pp0, p10);
+    const double projP2 = Dot(pp0, p20);
+    const double denominator = size10 * size20 - projSides * projSides;
+    b0 = (size20 * projP1 - projSides * projP2) / denominator;
+    b1 = (size10 * projP2 - projSides * projP1) / denominator;
+}
+
+// Chaos FindClosestPointOnLineSegment(double — 길이² < 1e-4면 P0)다.
+Vec3d ClothPhiSegmentPoint(const Vec3d& p0, const Vec3d& p1, const Vec3d& point) noexcept {
+    const Vec3d p10 = p1 - p0;
+    const Vec3d pp0 = point - p0;
+    const double projection = Dot(p10, pp0);
+    if (projection < 0.0) {
+        return p0;
+    }
+
+    const double denominator = p10.x * p10.x + p10.y * p10.y + p10.z * p10.z;
+    if (denominator < ClothPhiSegmentDegenerate) {
+        return p0;
+    }
+
+    const double normalized = projection / denominator;
+    if (normalized > 1.0) {
+        return p1;
+    }
+
+    return Vec3d(p0.x + normalized * p10.x, p0.y + normalized * p10.y, p0.z + normalized * p10.z);
+}
+
+double ClothPhiDistanceSquared(const Vec3d& a, const Vec3d& b) noexcept {
+    const Vec3d difference = a - b;
+    return difference.x * difference.x + difference.y * difference.y + difference.z * difference.z;
+}
+
+// Chaos FindClosestPointOnTriangle(평면 위 점, P0, P1, P2, 원래 점)이다.
+Vec3d ClothPhiTrianglePoint(const Vec3d& onPlane, const Vec3d& p0, const Vec3d& p1, const Vec3d& p2,
+                            const Vec3d& point) noexcept {
+    double b0 = 0.0;
+    double b1 = 0.0;
+    ClothPhiBarycentric(p0, p1, p2, onPlane, b0, b1);
+    if (b0 >= -ClothPhiTriangleEpsilon && b0 <= 1.0 + ClothPhiTriangleEpsilon &&
+        b1 >= -ClothPhiTriangleEpsilon && b1 <= 1.0 + ClothPhiTriangleEpsilon &&
+        (b0 + b1) <= (1.0 + ClothPhiTriangleEpsilon)) {
+        return onPlane;
+    }
+
+    const Vec3d closest10 = ClothPhiSegmentPoint(p0, p1, point);
+    const Vec3d closest20 = ClothPhiSegmentPoint(p0, p2, point);
+    const Vec3d closest21 = ClothPhiSegmentPoint(p1, p2, point);
+    const double distance10 = ClothPhiDistanceSquared(point, closest10);
+    const double distance20 = ClothPhiDistanceSquared(point, closest20);
+    const double distance21 = ClothPhiDistanceSquared(point, closest21);
+    if (distance10 < distance20) {
+        return distance10 < distance21 ? closest10 : closest21;
+    }
+
+    return distance20 < distance21 ? closest20 : closest21;
+}
+
+// 11.5.10절: UE FConvex::PhiWithNormalInternal(double)이다.
+double ClothPhiConvex(const cloth_convex::ClothConvexFaces& convex, const Vec3d& point,
+                      Vec3d& normal) noexcept {
+    const usize planeCount = convex.planes.Size();
+    if (planeCount == 0) {
+        return static_cast<double>(NumericLimits<float>::Max());
+    }
+
+    double maxPhi = NumericLimits<double>::Lowest();
+    usize maxPlane = 0;
+    for (usize index = 0; index < planeCount; ++index) {
+        const cloth_convex::ClothConvexPlane& plane = convex.planes[index];
+        const double phi = Dot(point - ClothPhiWiden(plane.point), ClothPhiWiden(plane.normal));
+        if (phi > maxPhi) {
+            maxPhi = phi;
+            maxPlane = index;
+        }
+    }
+
+    double phi = maxPhi;
+    normal = ClothPhiWiden(convex.planes[maxPlane].normal);
+    if (phi <= 0.0) {
+        return phi;
+    }
+
+    // 밖이면 그 면의 부채꼴 삼각형에서 가장 가까운 점을 찾는다.
+    const Array<int32>& face = convex.faces[maxPlane];
+    const Vec3d onPlane(point.x - phi * normal.x, point.y - phi * normal.y,
+                        point.z - phi * normal.z);
+    ROCKS_ASSERT(face.Size() >= 3);
+    double closestDistance = NumericLimits<double>::Max();
+    Vec3d closest(0.0, 0.0, 0.0);
+    const Vec3d a = ClothPhiWiden(convex.vertices[static_cast<usize>(face[0])]);
+    for (usize index = 0; index + 2 < face.Size(); ++index) {
+        const Vec3d b = ClothPhiWiden(convex.vertices[static_cast<usize>(face[index + 1])]);
+        const Vec3d c = ClothPhiWiden(convex.vertices[static_cast<usize>(face[index + 2])]);
+        const Vec3d candidate = ClothPhiTrianglePoint(onPlane, a, b, c, point);
+        if (onPlane == point) {
+            return phi;
+        }
+
+        const double distance = math::Sqrt(ClothPhiDistanceSquared(candidate, onPlane));
+        if (distance < closestDistance) {
+            closestDistance = distance;
+            closest = candidate;
+        }
+    }
+
+    const Vec3d difference = point - closest;
+    phi = math::Sqrt(difference.x * difference.x + difference.y * difference.y +
+                     difference.z * difference.z);
+    if (phi > ClothPhiSmallNumberDouble) {
+        normal = Vec3d(difference.x / phi, difference.y / phi, difference.z / phi);
+    }
+
+    return phi;
+}
+
 } // namespace
 
 void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept {
@@ -209,12 +340,13 @@ void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept {
         break;
     }
     case ClothCollisionShapeKind::Box:
+    case ClothCollisionShapeKind::Convex:
         break;
     }
 }
 
-double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point,
-                         Vec3d& normal) noexcept {
+double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point, Vec3d& normal,
+                         const cloth_convex::ClothConvexFaces* convex) noexcept {
     switch (shape.kind) {
     case ClothCollisionShapeKind::Sphere:
         return ClothPhiSphere(shape, point, normal);
@@ -224,6 +356,9 @@ double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point,
         return ClothPhiTaperedCapsule(shape, point, normal);
     case ClothCollisionShapeKind::Box:
         return ClothPhiBox(shape, point, normal);
+    case ClothCollisionShapeKind::Convex:
+        ROCKS_ASSERT(convex != nullptr);
+        return ClothPhiConvex(*convex, point, normal);
     }
 
     ROCKS_ASSERT(false);

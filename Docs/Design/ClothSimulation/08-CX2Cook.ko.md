@@ -10,7 +10,7 @@
 - **CX2b.** 처리기 통합: 쿠킹된 천 값 만들기, 섹션 바인딩 → `clothSections`·매핑 stream 패킹, 패키지에 쓰고 되돌리기, 너겟 키·part·적중 판정·verify, 경고. 8.9–8.11절.
 - 계산은 모두 UE 원본과 같은 식·같은 순서·같은 정밀도다(float 자리는 float, double 자리는 double). 2.6절의 "결정적 double 계산 후 float로 굽는다"는 이 규칙으로 바꾼다. UE도 단일 스레드 결과와 병렬 결과가 같은 함수들이라(입력 순서로만 정해짐) 결정성(CXD10)과 맞는다.
 - 초월 함수(`Acos`·`Cos`·`Pow`·정렬 깊이의 `Loge`)는 DeterministicMath를 쓴다(플랫폼 사이 같은 byte — UE CRT 값과는 마지막 비트가 다를 수 있다). `Sqrt`는 IEEE 정확 반올림이라 그대로다.
-- UE 정렬·heap은 `Algo::IntroSort`(8개 이하 선택 정렬 — 처음 나온 최댓값을 끝으로 보내 같은 키의 순서가 뒤집힌다, 9개 이상 가운데 pivot quicksort, 깊이 한도 (uint32)(ln n × 2)를 넘으면 heap sort — 모두 안정 아님 — `Core/Public/Algo/IntroSort.h:55–140`)와 `Algo/Impl/BinaryHeap.h`를 줄 단위로 옮긴 내부 헤더(`MeshTools/Private/Clothing/ClothUeAlgo.h`)로 한다. 같은 키 원소의 순서까지 UE와 같아야 하기 때문이다(리뷰 반영 — 개정 9).
+- UE 정렬·heap은 `Algo::IntroSort`(8개 이하 선택 정렬 — 처음 나온 최댓값을 끝으로 보내 같은 키의 순서가 뒤집힌다, 9개 이상 가운데 pivot quicksort, 깊이 한도 (uint32)(ln n × 2)를 넘으면 heap sort — 모두 안정 아님 — `Core/Public/Algo/IntroSort.h:55–140`)와 `Algo/Impl/BinaryHeap.h`를 줄 단위로 옮긴 헤더(`Cloth/ClothUeAlgo.h` — 처음엔 MeshTools 내부, 11.5.1절에서 Cloth 공개 헤더로 옮김)로 한다. 같은 키 원소의 순서까지 UE와 같아야 하기 때문이다(리뷰 반영 — 개정 9).
 - UE 경로 약어는 1.5절이다(`CRC` = `Engine/Source/Runtime/ClothingSystemRuntimeCommon`, `CC` = ChaosCloth 플러그인). Core 수학은 `Core/`(`Engine/Source/Runtime/Core`)로 줄인다.
 
 ### 8.2 2장 정정
