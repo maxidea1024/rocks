@@ -703,13 +703,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellProgress* progress;
         const ShellTryout* tryout;
         const ShellAssetSource* assetSource;
+        const SourceCodeAccess* sourceCode;
     };
     BackgroundTargets backgroundTargets{.settings = &settingsSync,
                                         .assets = &assets,
                                         .levels = &levels,
                                         .progress = &progress,
                                         .tryout = &tryout,
-                                        .assetSource = &assetSource};
+                                        .assetSource = &assetSource,
+                                        .sourceCode = &sourceCode};
     BackgroundTargets* background = &backgroundTargets;
     ui::UiWindowSet windows(allocator, renderer, {}, icons,
                             MakeLabelFactory(allocator, labelShaper));
@@ -757,9 +759,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         background->assets->Tick();
         background->levels->Tick();
         const bool progressPending = background->progress->Pull();
-        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다).
+        // 원천에 준비 기록이 남았으면 유휴 대기를 줄인다(39.3절 4 — 프레임 갱신이 거둔다). Visual
+        // Studio 대기 열기도 프레임이 와야 다시 해 본다(ScriptRuntime 36장 32.125절 d2-D4).
         return progressPending || background->tryout->NeedsFrames() ||
-               background->assetSource->HasPendingWork();
+               background->assetSource->HasPendingWork() ||
+               background->sourceCode->HasPendingOpen();
     }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
     // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
@@ -782,6 +786,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
         ShellSparksCommands* sparksCommands;
+        SourceCodeAccess* sourceCode;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -796,7 +801,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
-                              .sparksCommands = &sparksCommands};
+                              .sparksCommands = &sparksCommands,
+                              .sourceCode = &sourceCode};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -813,6 +819,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        // Visual Studio 대기 열기다(ScriptRuntime 36장 32.125절 d2-D2 — 같은 단조 초).
+        frame->sourceCode->Tick(seconds);
         // 저장 compile이 꺼지면(프로젝트 폴더가 지워짐) 명령 항목 툴팁이 사유로 바뀐다(c2-D4).
         frame->sparksCommands->Refresh();
         frame->tryout->Tick();

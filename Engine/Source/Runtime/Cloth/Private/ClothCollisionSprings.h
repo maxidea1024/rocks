@@ -59,7 +59,8 @@ struct ClothCollisionSprings {
     Array<float> resultPhis;
     Array<uint32> resultOrder;
     // 이번 substep 제약이다(용량 3 × 동적 정점 — 앞 constraintCount개). 제약마다 입자·삼각형
-    // 꼭짓점 셋(solver 입자 번호), 무게, 뒤집음(1이면 참)이다.
+    // 꼭짓점 셋(solver 입자 번호), 무게, 표지(bit 0 면 방향 뒤집음, bit 1 GIA 뒤집음 — 마찰 0,
+    // 12.5.8절)다.
     Array<uint32> constraints;
     Array<Vec3> barys;
     Array<uint8> flips;

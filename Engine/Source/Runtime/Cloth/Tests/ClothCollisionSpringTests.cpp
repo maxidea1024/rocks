@@ -123,6 +123,14 @@ struct SpringTestDirect {
         return cloth.lods[0].collisionSprings;
     }
 
+    // collision spring init을 직접 부른다(엉킴 풀기는 꺼져 있다 — 12.5절).
+    void InitSprings(ClothCollisionSprings& springs) noexcept {
+        ClothSolverLod& lod = cloth.lods[0];
+        CHECK(cloth_solver::InitCollisionSprings(state, springs, lod.selfIntersections, lod.offset,
+                                                 lod.count)
+                  .IsOk());
+    }
+
     // 원점 반경 radius 충돌 구 하나를 천 형상으로 둔다(충돌 입자는 원점·정지).
     bool AddCollisionSphere(Allocator& allocator, float radius) noexcept {
         ClothCollisionData collision(allocator);
@@ -569,7 +577,7 @@ TEST(ClothCollisionSpring_SubMesh) {
     CHECK(fixedCloth.Springs().enabled);
     CHECK(fixedCloth.Springs().triangles.IsEmpty());
     CHECK(fixedCloth.Springs().vertices.IsEmpty());
-    cloth_solver::InitCollisionSprings(fixedCloth.state, fixedCloth.Springs(), 0);
+    fixedCloth.InitSprings(fixedCloth.Springs());
     CHECK(fixedCloth.Springs().constraintCount == 0);
 }
 
@@ -683,7 +691,7 @@ TEST(ClothCollisionSpring_HashOrder) {
                             Span<const float>(inverseMasses, 21),
                             Span<const uint32>(triangles, 21)));
         ClothCollisionSprings& springs = direct.Springs();
-        cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+        direct.InitSprings(springs);
         REQUIRE(springs.elementCount == elementCounts[run]);
         for (usize e = 0; e < elementCounts[run]; ++e) {
             for (usize k = 0; k < 4; ++k) {
@@ -705,6 +713,37 @@ TEST(ClothCollisionSpring_HashOrder) {
             CHECK(SpringTestSameFloat(springs.usedLodSizes[u], lodSizes[run][u]));
         }
     }
+}
+
+// 12.4.4절 4: 아주 큰 유한 좌표(칸 크기가 LOD 30에 묶임)의 삼각형은 칸이 8을 넘어 원소를 넣지
+// 않는다(UE ensureAlways 뒤 뺌). 상자와 쓴 LOD는 그대로 기록한다.
+TEST(ClothCollisionSpring_OversizedTriangle) {
+    constexpr float hugeCoordinate = 3.0e9f;
+    constexpr int32 largestLod = 30;
+    // 빈 버킷 머리 값이다(UE INDEX_NONE).
+    constexpr int32 emptyBucket = -1;
+    SystemAllocator allocator;
+    const Vec3 positions[] = {{-hugeCoordinate, -hugeCoordinate, 0.0f},
+                              {hugeCoordinate, -hugeCoordinate, 0.0f},
+                              {-hugeCoordinate, hugeCoordinate, 0.0f}};
+    const float inverseMasses[] = {1.0f, 1.0f, 1.0f};
+    const uint32 triangles[] = {0, 1, 2};
+    ClothingData data(allocator);
+    SpringTestDirect direct(allocator, data);
+    REQUIRE(direct.Init(allocator, Span<const Vec3>(positions, 3),
+                        Span<const float>(inverseMasses, 3), Span<const uint32>(triangles, 3)));
+    ClothCollisionSprings& springs = direct.Springs();
+    direct.InitSprings(springs);
+    CHECK(springs.elementCount == 0);
+    for (const int32 head : springs.heads) {
+        CHECK(head == emptyBucket);
+    }
+
+    REQUIRE(springs.boundsMax.Size() == 1);
+    CHECK(springs.boundsMax[0].x == hugeCoordinate);
+    CHECK(springs.boundsMin[0].y == -hugeCoordinate);
+    REQUIRE(springs.usedLodCount == 1);
+    CHECK(springs.usedLods[0] == largestLod);
 }
 
 // 12.4.5절 3: UE FindClosestPointAndBaryOnTriangle 전체 식(영역 판정·퇴화)의 Q·무게 bit다.
@@ -737,7 +776,7 @@ TEST(ClothCollisionSpring_FindGolden) {
     }
 
     ClothCollisionSprings& springs = direct.Springs();
-    cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+    direct.InitSprings(springs);
     const usize count = sizeof(SpringTestFindFlips) / sizeof(uint8);
     REQUIRE(springs.constraintCount == count);
     for (usize c = 0; c < count; ++c) {
@@ -750,7 +789,7 @@ TEST(ClothCollisionSpring_FindGolden) {
     }
 
     // 다시 부르면 같은 목록이다(이전 substep 자료를 비운다).
-    cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+    direct.InitSprings(springs);
     CHECK(springs.constraintCount == count);
 }
 
@@ -815,8 +854,8 @@ TEST(ClothCollisionSpring_AfterCollision) {
         REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth,
                                                  advanced.cloth.lods[0], SpringTestDelta,
                                                  iterationCount));
-        cloth_solver::InitCollisionSprings(manual.state, manual.Springs(), 0);
-        cloth_solver::InitCollisionSprings(reversed.state, reversed.Springs(), 0);
+        manual.InitSprings(manual.Springs());
+        reversed.InitSprings(reversed.Springs());
         REQUIRE(manual.Springs().constraintCount > 0);
         for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
             cloth_solver::ApplyClothCollisions(manual.state, manual.cloth, manual.cloth.lods[0],

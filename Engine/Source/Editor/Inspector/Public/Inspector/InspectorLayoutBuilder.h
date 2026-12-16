@@ -1,6 +1,5 @@
 #pragma once
 
-#include <Localization/Text.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
@@ -56,8 +55,9 @@ struct InspectorObjectSection {
 };
 
 // 배치 함수가 받는 작성기다(짓기 동안만 산다 — 함수 밖에 두지 않는다). 기준 타입·대상을 읽고 범주
-// 우선순위·숨김을 기록한다. 같은 범주에 우선순위를 여러 번 주면 마지막 것이다(파생 배치가 부모 뒤에
-// 불리므로 파생이 이긴다). 소유 스레드 전용이다.
+// 우선순위·숨김·표시 이름을 기록한다. 같은 범주에 우선순위를 여러 번 주면 마지막 것이고, 표시
+// 이름은 비지 않은 이름을 준 마지막 기록이다(파생 배치가 부모 뒤에 불리므로 파생이 이긴다). 실패한
+// 배치 함수의 기록은 모두 버린다. 소유 스레드 전용이다.
 //
 // 사용 예(배치 함수):
 //   Result<void> LayoutLamp(InspectorLayoutBuilder& layout) noexcept {

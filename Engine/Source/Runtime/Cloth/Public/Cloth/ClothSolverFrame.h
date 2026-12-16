@@ -28,6 +28,8 @@ struct ClothCollisionData;
 
 // 문맥 바람 적응 값의 기본이다(UE GetWindForCloth_GameThread의 바람 없는 갈래 — 12.2.1절).
 inline constexpr float ClothDefaultWindAdaptation = 2.0f;
+// 엉킴 풀기 한 번의 최대 이동 기본값이다(UE p.Chaos.TriangleIntersections.MaxDelta — 12.5.1절).
+inline constexpr float ClothDefaultTriangleIntersectionMaxDelta = 0.01f;
 
 struct ClothSolverFrame {
     // 진행 시간(초 — 문맥 delta)이다. solver가 smoothing한 값으로 진행한다(10.2.2절). 0이면
@@ -103,6 +105,11 @@ struct ClothSolverFrame {
     // physics.cloth.legacyDisablesAccurateWind — UE p.ChaosCloth.LegacyDisablesAccurateWind, 기본
     // 참). 압력은 끄지 않는다.
     bool pointBasedWindDisablesAerodynamics = true;
+    // 엉킴 풀기 한 번의 최대 이동(cm)이다(CVar physics.cloth.triangleIntersectionMaxDelta — UE
+    // p.Chaos.TriangleIntersections.MaxDelta, 기본 0.01 — 12.5.1절). 윤곽 최소화 기울기 방향으로
+    // 가장자리 꼭짓점을 밀고 면 꼭짓점을 당긴다. 유한해야 한다(음수도 받는다 — 아니면 Step이
+    // InvalidArgument). delta > 0 Step만 읽는다.
+    float triangleIntersectionMaxDelta = ClothDefaultTriangleIntersectionMaxDelta;
 };
 
 } // namespace rocks

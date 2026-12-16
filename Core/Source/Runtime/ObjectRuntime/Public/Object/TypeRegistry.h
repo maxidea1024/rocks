@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyBagLayouts.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 #include <Platform/Sync.h>
@@ -308,7 +309,9 @@ public:
     Result<bool> IsA(TypeId actual, TypeId expected) noexcept;
     Result<void> Unregister(TypeRegistrationToken) noexcept;
     // 신규 Acquire/Clone을 닫는다. lease가 남으면 Busy이며, 반환 후 다시 호출한다.
-    // Busy를 무시한 Registry 파괴는 강제 해제 대신 즉시 종료한다.
+    // Busy를 무시한 Registry 파괴는 강제 해제 대신 즉시 종료한다. 닫기 전에 매개변수 묶음 배치를
+    // 거둔다(PropertyBags().Collect) — 묶음 lease가 남아 배치가 남으면 닫지 않고 Busy다(그동안
+    // Acquire는 열려 있다 — 묶음을 놓은 뒤 다시 부른다).
     Result<void> Shutdown() noexcept;
     TypeStats Stats() const noexcept;
 
@@ -323,9 +326,19 @@ public:
     //   if (auto listed = registry.ListTypeVersions(types); !listed) { return listed; }
     Result<void> ListTypeVersions(Array<TypeVersionEntry>& out) const noexcept;
 
+    // 매개변수 묶음 배치 표다(Docs/Design/StateTree/02-PropertyBag.ko.md 2.5절 — 묶음 struct를
+    // 등록·회수한다). Shutdown이 먼저 거두고, 남은 묶음 lease가 있으면 Busy다.
+    //
+    // 사용 예:
+    //   auto lease = types.PropertyBags().Acquire(descs.View());
+    PropertyBagLayouts& PropertyBags() noexcept {
+        return propertyBags_;
+    }
+
 private:
     friend class TypeLease;
     friend class StructView;
+    friend class PropertyBagLayouts;
     struct Record;
     struct IndexGrowth;
 
@@ -377,6 +390,10 @@ private:
     // revision 번호를 정한다(새 레코드의 게시 — PublishLocked — 와 같은 잠금 안에서 부른다).
     void RetireLocked(Record* replaced, Record* record) noexcept;
 
+    // 숨김 묶음 struct(TypeFlags::PropertyBag) 레코드를 연다 — 배치 표 전용(SRD13). 묶음 struct가
+    // 아니면 NotFound다.
+    Result<TypeLease> AcquirePropertyBagStruct(TypeId type) noexcept;
+
     // 잠금 보유: 레코드 하나에 lease를 더해 돌려준다(계수 포화는 Overflow).
     Result<TypeLease> LeaseLocked(Record*) noexcept;
     // 잠금 보유: FindFunction·FindFunctionByName의 본문이다(match가 참인 첫 함수 — 정의는
@@ -385,6 +402,9 @@ private:
     Result<FunctionHandle> FindFunctionLocked(TypeId type, Match match) noexcept;
     // 잠금 보유: ID·native 키 색인 조회다(없으면 nullptr).
     Record* FindLocked(TypeId) const noexcept;
+    // 잠금 보유: 다른 형식이 참조로 쓸 수 있는 레코드 조회다(숨김 묶음 struct — TypeFlags::
+    // PropertyBag — 는 nullptr). 등록의 참조 해석·Acquire 계열이 쓴다(ID 겹침 검사는 FindLocked).
+    Record* FindVisibleLocked(TypeId) const noexcept;
     Record* FindNativeLocked(const void* nativeType, TypeKind kind) const noexcept;
     // 잠금 보유: 타입 도구 이름 색인 조회다(빈 이름·없으면 nullptr).
     Record* FindToolNameLocked(Span<const char> toolName) const noexcept;
@@ -446,6 +466,8 @@ private:
     uint32 nextGeneration_ = 1;
     bool closed_ = false;
     bool mutating_ = false;
+    // 묶음 배치 표다(색인·잠금 뒤에 선언 — 소멸은 그 앞이다).
+    PropertyBagLayouts propertyBags_;
 };
 
 } // namespace rocks
