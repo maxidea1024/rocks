@@ -26,6 +26,10 @@ inline float ClothClamp(float value, float low, float high) noexcept {
     return value < low ? low : (value < high ? value : high);
 }
 
+// UE ClothingSimulationSolverConstant::WorldScale(1 m = 100 cm)다(밀도 kg/m² → kg/cm², 설정의 m
+// 기준 값 → solver cm — 9.2.4절·9.7.1절·12.2.1절).
+inline constexpr float ClothWorldScale = 100.0f;
+
 // UE FMath::Abs(float)다.
 inline float ClothAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
@@ -123,11 +127,30 @@ inline constexpr float ClothFictitiousTolerance = 1.0e-4f;
 // (UE !IsNearlyZero — NaN이면 켜짐).
 ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noexcept;
 
-// 9.7.4절·10.4.2절: 입자 particle의 압력 전 가속도 = gravity + float3(원심력) × invM이다. 원심력은
-// 0 − (ω × (ω × X)) × m(double, X = double(x − center) — 빼기는 float)이고 꺼져 있으면 0이라 +0을
-// 더한다.
+// UE AddExternalForces의 LegacyWindMultiplier(25)와 TVector::Normalize 기본 문턱 UE_SMALL_NUMBER
+// (float 1e-8f — double 비교에서는 (double)1e-8f)다(12.2.5절).
+inline constexpr float ClothLegacyWindMultiplier = 25.0f;
+inline constexpr float ClothPointWindNormalizeTolerance = 1.0e-8f;
+
+// 12.2.5절: 점 기반 바람 입력이다. velocity는 W_L = double(float(solver 바람 × 25f)), adaptation은
+// 이번 Step의 적응 값 α다. enabled가 거짓이면 바람 쪽 외력이 없다.
+struct ClothPointWind {
+    bool enabled = false;
+    Vec3d velocity{0.0, 0.0, 0.0};
+    float adaptation = 0.0f;
+};
+
+// 12.2.5절: 천 설정 usePointBasedWindModel과 solver 바람·적응 값으로 점 기반 바람 입력을 만든다.
+ClothPointWind MakeClothPointWind(const ClothSolverState& state,
+                                  bool usePointBasedWindModel) noexcept;
+
+// 9.7.4절·10.4.2절·12.2.5절: 입자 particle의 속도장 전 가속도 = gravity + float3(E) × invM이다.
+// 외력 E는 0에서 원심력 0 − (ω × (ω × X)) × m(double, X = double(x − center) — 빼기는 float)을
+// 빼고, 점 기반 바람(Δ = W_L − v, 정규화 방향과 법선의 |내적| × α를 1로 자른 k로 (Δ × k) × m)을
+// 더한다. 둘 다 꺼져 있으면 E = 0이라 +0을 더한다.
 Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
-                           const ClothFictitiousForce& fictitious) noexcept;
+                           const ClothFictitiousForce& fictitious,
+                           const ClothPointWind& wind = {}) noexcept;
 
 // 10.3.1절: 천 설정의 자르기 값에 frame 전역 상한을 건다(reset·teleport가 아닌 갈래만).
 void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
@@ -311,16 +334,52 @@ void ApplyBackstop(ClothSolverState& state, const ClothSolverLod& lod, float mes
 // 9.6.7절: anim drive다. dt는 substep dt다.
 void ApplyAnimDrive(ClothSolverState& state, const ClothSolverLod& lod, float dt) noexcept;
 
-// 9.7.2절: LOD 하나의 압력 속도장 배열(요소 힘·입자 가속도)을 잡고, Pressure map이 있으면 요소
-// 평균 w_t를 만든다. 실패는 할당 오류다.
-Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noexcept;
+// 9.7.2절·12.2.3절 6: LOD 하나의 속도장 배열(요소 힘·입자 가속도)을 잡고, Pressure·Drag·
+// OuterDrag·Lift·OuterLift map이 있으면 대상마다 요소 평균 w_t를 만든다. 실패는 할당 오류다.
+Result<void> BuildLodVelocityField(ClothSolverLod& lod, const ClothSimMesh& mesh) noexcept;
 
-// 9.7.1절·9.7.3절·9.7.4절: 압력이 켜져 있으면 substep 시작 x·v로 요소 힘을 계산하고 LOD 입자마다
-// 가속도(ClothBaseAcceleration(gravity, fictitious) + 요소 번호 순 invM × 힘)를
-// lod.pressure.accelerations에 쓴 뒤 참을 돌려준다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
-bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
-                                 const ClothWeightedValue& pressure, const Vec3& gravity,
-                                 const ClothFictitiousForce& fictitious = {}) noexcept;
+// 9.7.1절·12.2.3절: 속도장 계수 하나다. low·range는 값을 바꾼 뒤(압력 /100, 공기 [0, 10] 자르기)
+// 값이고, weights는 map 쓰기(map 있음 ∧ |range| > 1e-4)일 때만 요소 평균을 가리킨다.
+struct ClothFieldCoefficient {
+    float low = 0.0f;
+    float range = 0.0f;
+    const Array<float>* weights = nullptr;
+};
+
+// 12.2.1절·12.2.2절: 속도장 값을 만드는 천·solver 공기 입력이다. clothWind는 천 바람(m/s),
+// solverWind는 solver 바람(cm/s — frame 바람 × 100f)이다.
+struct ClothAirInput {
+    float fluidDensity = ClothDefaultFluidDensity;
+    Vec3 clothWind{0.0f, 0.0f, 0.0f};
+    Vec3 solverWind{0.0f, 0.0f, 0.0f};
+    bool pointBasedWindDisablesAerodynamics = true;
+};
+
+// 12.2.3절: substep 속도장 값이다. enabled는 UE IsActive(압력 쪽 ∨ (qρ > 0 ∧ 공기 계수 조건))다.
+struct ClothVelocityFieldValues {
+    ClothFieldCoefficient pressure;
+    ClothFieldCoefficient drag;
+    ClothFieldCoefficient outerDrag;
+    ClothFieldCoefficient lift;
+    ClothFieldCoefficient outerLift;
+    float quarterRho = 0.0f;
+    Vec3 wind{0.0f, 0.0f, 0.0f};
+    bool enabled = false;
+};
+
+// 9.7.1절·12.2.3절: 천 설정과 공기 입력으로 속도장 값을 만든다. 계수의 weights는 field 배열을
+// 가리키므로 field가 살아 있는 동안만 쓴다.
+ClothVelocityFieldValues MakeClothVelocityFieldValues(const ClothVelocityField& field,
+                                                      const ClothConfig& config,
+                                                      const ClothAirInput& air) noexcept;
+
+// 9.7.3절·9.7.4절·12.2.4절: 속도장이 켜져 있으면 substep 시작 x·v로 요소 힘을 계산하고 LOD 입자마다
+// 가속도(ClothBaseAcceleration(gravity, fictitious, wind) + 요소 번호 순 invM × 힘)를
+// lod.velocityField.accelerations에 쓴 뒤 참을 돌려준다. 꺼져 있으면 아무것도 쓰지 않고 거짓이다.
+bool UpdateVelocityFieldAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
+                                      const ClothVelocityFieldValues& values, const Vec3& gravity,
+                                      const ClothFictitiousForce& fictitious = {},
+                                      const ClothPointWind& wind = {}) noexcept;
 
 // 11.2.3절: 충돌 원천으로 천 형상 목록을 만든다(UE FLODData::Add). scale3D는 AddCloth frame
 // componentToWorld의 scale, solverScale은 solver 공간 배율이다. 비균등 scale이면 Warning 한 번.
