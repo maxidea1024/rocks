@@ -137,3 +137,10 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
   - 단위(Renderer): 크기·오프셋 순서(첫 프레임 (0, 1)·(1, 1)·(1, 0)·(0, 0) 순환), 추적 좌표 S·B(두 방식), CPU 층 참조 jitter(0.5 = 기존 값, 0·1 끝값에서 표본 위치 이동), CVar 기본값.
   - 장면 CL(형식 넷): Mode 0, 정지 카메라로 프레임 다섯(첫 프레임은 historyReset). 마지막 프레임 재구성 결과의 표본 texel이 그 texel을 마지막으로 추적한 프레임(오프셋 순서로 정해진다)의 jitter(CPU 파란 잡음 표에서 같은 좌표·프레임으로 읽은 값)로 계산한 CPU 층 참조와 같다. 첫 프레임(history 없음) 재구성은 추적 bilinear다(새 표본 자리 texel = 추적 texel). 합성 하늘 픽셀 = 재구성 휘도, 상자 픽셀은 그대로(VC2 대조를 Mode 0 결과로). Mode 1 run(VC2 대조)도 그대로 둔다.
 - **단계.** VC3a: 파란 잡음 표(RenderBase 11.6절 — 생성기·팩·셰이더 함수·시험). VC3b: Mode 0 재구성·history·jitter·CVar·장면 CL 시간 run.
+- **VC3 구현 기록(개정 423).** 설계대로다. 다른 점과 덧붙인 것:
+  - 파란 잡음 표(RenderBase 11.6절): SHA-256 `a0d9ba51…fdbe`, 저주파 고리 평균 power가 전체의 6.4e-5(백색 잡음 1.3), 8bit 값마다 64개. 내장 팩 텍스처는 13개가 됐다. 머티리얼 `ScalarBlueNoise`(21.6.1절)는 아직 0이다 — 메시 pass 공용 묶음에 넣는 것은 후속이다(지금은 구름 추적 pass만 `systemTextures.blueNoise`를 묶는다).
+  - 합성 원본 크기는 새 칸 `cloudReconstructSize`(두 방식 모두 ceil(view / 2))다 — VC2 합성이 쓰던 `cloudTraceSize`는 Mode 0에서 1/4가 되므로 갈랐다. 1/2 깊이 pass도 이 크기다.
+  - `Common/DeviceDepth.rsh`에 `ConvertToDeviceZ`(UE Common.ush:1354)를 더했다. 현재 → 직전 clip은 구름 상수 `cloudClipToPrevClip`(RenderViewResult 값)이다.
+  - 시험이 재구성 결과를 읽도록 `RendererGpu::LatestVolumetricCloudHistory(장면, view)`를 둔다(그래프는 같은 텍스처를 두 번 export하지 못한다).
+  - 장면 CL 대조는 모든 run에서 셰이더와 같은 파란 잡음 jitter(CPU 표·R2 이동·frame mod 8)를 쓴다. 표본은 층 하나를 8개 안팎(최대 96 × 거리 ÷ 15 km)으로 지나므로 jitter가 0·1 근처면 첫·끝 표본이 층 경계에서 0.3 m 안에 놓인다. GPU float 고도(6361 km 반지름의 오차 약 0.4 m)와 CPU double이 안팎을 다르게 판정해 표본 하나(투과율 약 27%)가 갈린다. 그래서 jitter ± 0.01에서도 맞춰 보고, 세 참조가 서로 다르면 "층 경계"로 세고 대조하지 않는다(대조 수의 2% 이하).
+  - 시험: Renderer_ 136(배치·오프셋 순환·상수·jitter)·RendererShaders 12(형식 넷 컴파일)·RendererSettings 13·RenderBase 44(파란 잡음 표·팩) 통과. 장면 CL(형식 넷): 기존 대조(위·기운·경계 띠) 그대로 통과, 시간 run(Mode 0, 프레임 다섯) 재구성 1015 텍셀이 마지막으로 추적한 프레임의 CPU 참조와 맞고(층 경계 D3D12·D3D11·GL ES 1, Vulkan software 2) 마지막 프레임 번호 1, 합성 하늘 = 재구성 휘도. RenderUtility 팩 readback(파란 잡음 byte 대조) 통과.
