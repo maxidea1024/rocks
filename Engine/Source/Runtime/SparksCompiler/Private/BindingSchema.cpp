@@ -818,6 +818,13 @@ private:
             }
         }
 
+        // IR-D14 override의 id는 구현한 interface 함수의 ID다(dispatch 키 — ScriptRuntime 40장
+        // a-D2). 그 interface 항목이 같은 ID를 가지므로 이 자리는 ID 중복 대조에서 뺀다.
+        if (function.overridable && function.interfaceName.length != 0 && !ids_.IsEmpty() &&
+            ids_[ids_.Size() - 1].span.begin == function.idSpan.begin) {
+            (void)ids_.TryPopBack();
+        }
+
         function.pure = ReadBool(object, "pure", false);
         function.oneShot = ReadBool(object, "oneShot", false);
         if (function.pure && function.oneShot) {

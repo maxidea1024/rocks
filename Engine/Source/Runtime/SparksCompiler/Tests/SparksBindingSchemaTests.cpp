@@ -824,6 +824,31 @@ TEST(SparksBindingSchema_ImplementedInterfaces) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// IR-D14 override(ScriptRuntime 40장 a-D2)의 id는 구현한 interface 함수의 ID라 그 interface 항목과
+// 같아도 중복이 아니다. interface key가 없으면 같은 ID는 중복이다.
+TEST(SparksBindingSchema_InterfaceOverrideSharesId) {
+    SystemAllocator allocator;
+    {
+        auto schema = [&](StringView marker) noexcept {
+            return Join(allocator,
+                        "{\n\"format\": 1, \"package\": \"Rocks\", \"module\": \"Engine\",\n"
+                        "\"types\": [\n"
+                        "{\"name\": \"Scored\", \"id\": \"5a7e0000000000000000000000000010\", "
+                        "\"kind\": \"interface\",\n"
+                        " \"functions\": [{\"name\": \"Score\", \"id\": "
+                        "\"5a7e0000000000000000000000000011\"}]},\n"
+                        "{\"name\": \"Thing\", \"id\": \"5a7e0000000000000000000000000012\", "
+                        "\"kind\": \"object\", \"interfaces\": [\"Scored\"],\n"
+                        " \"functions\": [{\"name\": \"Score\", \"id\": "
+                        "\"5a7e0000000000000000000000000011\", \"overridable\": true",
+                        marker, "}]}\n]\n}\n");
+        };
+        CHECK(Accepts(schema(", \"interface\": \"Scored\"").View()));
+        CHECK(FirstSays(schema("").View(), "This ID is used twice in the binding schema."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 오류가 여럿이면 모두 알린다.
 // kind × kind가 제한하는 key 전체다. 허용하지 않으면 그 key의 진단 하나로 끝나고 값(틀린 값 5)은
 // 검사하지 않는다. 허용하면 틀린 값의 진단 하나다.
