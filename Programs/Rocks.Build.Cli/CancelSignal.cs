@@ -14,8 +14,36 @@ internal static class CancelSignal
     /// <summary>표준 입력의 끝을 취소로 보는 값이다(유일한 값).</summary>
     public const string StandardInput = "stdin";
 
+    /// <summary>취소로 끝난 실행의 종료 코드다.</summary>
+    public const int CancelledExitCode = 130;
+
+    // 취소로 끝난 실행이 표준 오류에 쓰는 줄이다.
+    private const string CancelledLine = "ROCKS-BUILD-CANCELLED: Build cancelled before successful completion.";
+
     // 표준 입력을 읽어 버리는 칸 크기다.
     private const int DrainBufferBytes = 256;
+
+    /// <summary>
+    /// 러너 진입점의 취소 배선이다(Program과 시험이 같은 코드를 쓴다 — 32.123절 리뷰 nit). args에서 신호를 떼고, 있으면 표준 입력의 끝을
+    /// 감시한 뒤 나머지 인자와 토큰으로 body를 돈다. 취소 예외는 그대로 올린다(<see cref="ReportCancelled"/>가 받는다).
+    /// </summary>
+    public static Task<int> RunAsync(string[] args, CancellationTokenSource cancellation, Func<string[], CancellationToken, Task<int>> body)
+    {
+        string[] rest = Take(args, out bool standardInput);
+        if (standardInput)
+        {
+            _ = WatchAsync(Console.OpenStandardInput(), cancellation);
+        }
+
+        return body(rest, cancellation.Token);
+    }
+
+    /// <summary>취소로 끝났음을 표준 오류에 한 줄로 알리고 <see cref="CancelledExitCode"/>를 돌려준다.</summary>
+    public static int ReportCancelled()
+    {
+        Console.Error.WriteLine(CancelledLine);
+        return CancelledExitCode;
+    }
 
     /// <summary>
     /// args에서 <c>--cancel-signal &lt;값&gt;</c> 쌍을 떼어 낸 나머지를 돌려준다. standardInput은 쌍이 있었는지다. 값이 없거나, <c>stdin</c>이
