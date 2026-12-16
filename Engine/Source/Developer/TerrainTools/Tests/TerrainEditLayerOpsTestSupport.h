@@ -184,8 +184,9 @@ inline TerrainComponentEditData OpsEditData(usize layerCount, bool painted = fal
 // component 하나를 가진 region을 둔다. withNames가 거짓이면 World Registry에 이름 pool이 없다.
 struct OpsScene {
     explicit OpsScene(usize layerCount = OpsLayerCount, bool painted = false,
-                      bool withRegion = false, bool withNames = true) noexcept
-        : fixture(WorldKind::Editor, true, withNames) {
+                      bool withRegion = false, bool withNames = true,
+                      rocks::config::ConfigContext* settings = nullptr) noexcept
+        : fixture(WorldKind::Editor, true, withNames, settings) {
         if (!fixture.Ready()) {
             return;
         }

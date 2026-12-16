@@ -285,6 +285,9 @@ public abstract class TestsModule : ModuleRules
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
         ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
+        // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
+        // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource).
+        ["TerrainEditor"] = ["ConfigTestFixtures"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
@@ -423,6 +426,12 @@ public abstract class TestsModule : ModuleRules
 
     private const string AssetTestSupportSource = AssetTestSupportDirectory + "/AssetTestSupport.cpp";
 
+    // The config test fixture source (ConfigFixture constructor) the editor runner compiles without the rest of the config tests: the
+    // terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn a project setting on through a config fixture.
+    private const string ConfigTestSupportDirectory = "Core/Source/Runtime/Config/Tests";
+
+    private const string ConfigTestSupportSource = ConfigTestSupportDirectory + "/ConfigTestSupport.cpp";
+
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
 
@@ -483,7 +492,9 @@ public abstract class TestsModule : ModuleRules
             new SourceGroup(support, ExecutableName, [], ["PlatformBase"]),
             // The editor runner's single asset runtime test source (AssetTestSupportSource) sees the asset runtime tests area like the asset
             // runtime test group.
-            .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>()),
+            // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
+            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -497,9 +508,11 @@ public abstract class TestsModule : ModuleRules
         }
 
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
+        // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
+            sources.Add(context.PathInRoot(ConfigTestSupportSource));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan

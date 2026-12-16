@@ -53,6 +53,9 @@ constexpr float SpaceVector[SpaceVectorComponents] = {1.5f, -2.25f, 3.0f};
 constexpr float SpacePosition[SpaceVectorComponents] = {0.75f, 4.5f, -1.25f};
 // Gravity Force 기본 Gravity다(질량은 쓰지 않아 핀 기본값 1).
 constexpr float SpaceGravity[SpaceVectorComponents] = {0.0f, 0.0f, -980.0f};
+// Gravity Force Coordinate Space 핀에 값을 저장하지 않으면 피호출 Input 기본값이다(UE
+// StaticSwitchDefaultValue 1 — World, 06.12.15절 static 기본값 규칙).
+constexpr int32 SpaceGravityDefault = SpaceWorld;
 // VM rsq·rcp·sqrt의 0 보호 문턱이다(7.12절).
 constexpr float SpaceSafeEpsilon = 1.0e-8f;
 
@@ -398,8 +401,9 @@ void SpaceSafeCheck(const SpaceSafeCase& test) noexcept {
     }
 }
 
-// Gravity Force를 Coordinate Space(static) 값으로 입자 갱신에 부르고 더한 힘을 본다.
-void SpaceGravityCheck(int32 coordinate, bool local) noexcept {
+// Gravity Force를 Coordinate Space(static) 값으로 입자 갱신에 부르고 더한 힘을 본다. stored가
+// 거짓이면 핀 값을 저장하지 않고(피호출 기본값) coordinate는 그 기대 공간이다.
+void SpaceGravityCheck(int32 coordinate, bool local, bool stored) noexcept {
     SpaceBench space;
     pct::ScriptDoc& doc = space.emitter.doc;
     const PlumeEngineScriptEntry& entry = BenchEntry(PlumeEngineScriptGravityForceId);
@@ -411,7 +415,10 @@ void SpaceGravityCheck(int32 coordinate, bool local) noexcept {
                                      {"Coordinate Space", PlumeCoordinateSpaceTypeName, true}});
     doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
     const Guid call = doc.Add(PlumeNodeKind::Call, properties);
-    doc.SetValue(call, "Coordinate Space", pct::IntBytes({coordinate}));
+    if (stored) {
+        doc.SetValue(call, "Coordinate Space", pct::IntBytes({coordinate}));
+    }
+
     space.update.Then(call);
     space.update.Copy("Transient.PhysicsForce", "Particles.Probe", "vec3");
     space.Finish(local);
@@ -650,12 +657,17 @@ TEST(PlumeCook_SpaceDirectionAndLengthSafe) {
 
 // Gravity Force Coordinate Space 셋 × 로컬 공간 둘(06.12.15절 표): Simulation은 그대로, World는
 // 로컬 공간이면 WorldToLocal(크기 없음)로 바꾸고, Local은 월드 공간이면 LocalToWorld(크기 없음)로
-// 바꾼다. 기본값 Simulation은 지금 Gravity golden과 같다(PlumeGravityForceTests.cpp).
+// 바꾼다. 값을 저장하지 않은 핀은 UE 기본값 World다(월드 공간이면 그대로라 지금 Gravity golden과
+// 같고, 로컬 공간이면 WorldToLocal — 기본값이 Simulation이면 다르다).
 TEST(PlumeCook_SpaceGravityCoordinateSpace) {
     for (int32 coordinate = 0; coordinate < SpaceKnownCount; ++coordinate) {
         for (const bool local : {false, true}) {
-            SpaceGravityCheck(coordinate, local);
+            SpaceGravityCheck(coordinate, local, true);
         }
+    }
+
+    for (const bool local : {false, true}) {
+        SpaceGravityCheck(SpaceGravityDefault, local, false);
     }
 }
 

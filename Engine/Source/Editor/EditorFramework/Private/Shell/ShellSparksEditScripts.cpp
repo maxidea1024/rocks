@@ -42,6 +42,10 @@ constexpr TextLiteral SparksEditReopenText =
 constexpr TextLiteral SparksEditReloadFailedText =
     Loc("Shell.Sparks.EditReloadFailed",
         "Sparks reload failed in the level editor — previous revision kept");
+constexpr TextLiteral SparksEditRebuildBlockedText =
+    Loc("Shell.Sparks.EditRebuildBlocked",
+        "Sparks scripts could not be rebuilt — close the objects that use them or restart the "
+        "editor");
 // 실패 알림이 떠 있는 시간이다(초 — Tryout Sparks 알림과 같다).
 constexpr float SparksEditNoticeExpire = 6.0f;
 // 액션 원천 보고·목록 경로의 inline byte 수다(넘으면 할당한다).
@@ -174,6 +178,12 @@ void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
 
     // 끝낼 레벨 World가 없으면 표지의 다시 세우기를 hook까지 미루지 않는다(32.128절 S2).
     const bool levelOpen = level != nullptr && level->GetWorld() != nullptr;
+    // 에셋 리터럴 거부는 묶기 실패 때 표지를 세우지 않는다(고칠 수 없는 원인 — ST9b4 전).
+    // 프로그램이 바뀌었으니 이제 다시 세워 본다(그 리터럴을 뺐을 수 있다 — 32.128절 리뷰 N1).
+    if (host_ && host_->RefusedAssetsWithoutManager()) {
+        rebuild_ = true;
+    }
+
     if (rebuild_ && !levelOpen && !closing_) {
         Rebuild();
         return;
@@ -203,9 +213,7 @@ void ShellSparksEditScripts::OnCompileFinished(ProjectRebuildState result,
     }
 
     // 원인 Warning은 host가 남겼다.
-    pendingFailed_ = true;
-    pendingFailure_.Clear();
-    (void)pendingFailure_.TryAssign(ErrorCodeName(reloaded.Error()));
+    QueueReloadFailure(reloaded.Error(), StringView());
 }
 
 void ShellSparksEditScripts::OnWorldEnded(void* context, World& world) noexcept {
@@ -309,11 +317,17 @@ void ShellSparksEditScripts::Rebuild() noexcept {
                          "The Sparks scripts could not be rebuilt: {Count} Sparks objects are "
                          "still alive outside the level; restart the editor to apply the changes",
                          static_cast<uint64>(alive));
+            ReportRebuildBlocked();
             return;
         }
     }
 
-    if (!CloseHost() || !OpenHost()) {
+    if (!CloseHost()) {
+        ReportRebuildBlocked();
+        return;
+    }
+
+    if (!OpenHost()) {
         return;
     }
 
@@ -368,9 +382,10 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
     WorldDocument* document = level != nullptr ? level->Document() : nullptr;
     if (document == nullptr) {
         // 열린 레벨이 없다: 기록할 문서가 없어 구간 없이 적용하고 변경 묶음은 버린다(b-D6 1).
+        bool unsupported = false;
         if (session.ReloadPending()) {
             (void)session.ApplyPendingReload();
-            ReadReloadResult();
+            unsupported = ReadReloadResult(false);
         }
 
         if (ScriptRuntime* runtime = session.Runtime();
@@ -380,6 +395,11 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
 
         (void)session.DrainEditChanges();
         host_->Collect();
+        // 끝낼 World가 없으니 그 자리에서 다시 세운다(32.128절 S2·리뷰 N2 — "다시 열기" 알림 없음).
+        if (unsupported && !closing_) {
+            Rebuild();
+        }
+
         return;
     }
 
@@ -397,7 +417,7 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
 
         if (session.ReloadPending()) {
             (void)session.ApplyPendingReload();
-            ReadReloadResult();
+            (void)ReadReloadResult(true);
         }
 
         // 교체 대기 재시도가 Remap 앞에서 revision을 바꾸게 한다(rm-D1).
@@ -438,23 +458,38 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
     host_->Collect();
 }
 
-void ShellSparksEditScripts::ReadReloadResult() noexcept {
+bool ShellSparksEditScripts::ReadReloadResult(bool levelOpen) noexcept {
     const ScriptSessionReload& reload = host_->Session().LastReload();
     if (reload.error == ErrorCode::None) {
         // 적용은 runtime이 Output Log에 남겼다(f3-D5).
-        return;
+        return false;
     }
 
     if (reload.error == ErrorCode::Unsupported) {
         rebuild_ = true;
-        pendingReopen_ = true;
+        pendingReopen_ = levelOpen;
+        return true;
+    }
+
+    QueueReloadFailure(reload.error, reload.reason);
+    return false;
+}
+
+void ShellSparksEditScripts::QueueReloadFailure(ErrorCode error, StringView reason) noexcept {
+    pendingFailed_ = true;
+    pendingError_ = error;
+    pendingFailure_.Clear();
+    if (reason.IsEmpty()) {
         return;
     }
 
-    pendingFailed_ = true;
-    pendingFailure_.Clear();
-    (void)pendingFailure_.TryAssign(
-        reload.reason.IsEmpty() ? StringView(ErrorCodeName(reload.error)) : reload.reason);
+    // 사유를 쥐지 못하면 알림 부제는 오류 이름이다(사유는 runtime이 이미 로그에 남겼다).
+    if (auto kept = pendingFailure_.TryAssign(reason); !kept) {
+        Log::Warning(LogSparksEdit,
+                     "The Sparks reload failure reason could not be kept for the notice ({Error}); "
+                     "the notice shows the error name",
+                     ErrorCodeName(kept.Error()));
+    }
 }
 
 void ShellSparksEditScripts::CheckBinding(EditorLevelSession* level) noexcept {
@@ -468,7 +503,12 @@ void ShellSparksEditScripts::CheckBinding(EditorLevelSession* level) noexcept {
     }
 
     reportedWorld_ = world;
-    rebuild_ = true;
+    // 에셋 리터럴 거부는 셸 AssetManager가 생기기 전에는 다시 세워도 같다 — 다음 저장 compile이
+    // 표지를 세운다(OnCompileFinished — 32.128절 리뷰 N1).
+    if (!host_->RefusedAssetsWithoutManager()) {
+        rebuild_ = true;
+    }
+
     ReportLoadFailure();
 }
 
@@ -513,7 +553,7 @@ void ShellSparksEditScripts::ReportReopen() noexcept {
     }
 }
 
-void ShellSparksEditScripts::ReportReloadFailure(StringView detail) noexcept {
+void ShellSparksEditScripts::ReportReloadFailure() noexcept {
     // 같은 일의 실패 알림은 하나다(새 실패가 앞 알림을 바꾼다 — Tryout 32.101절 N3와 같다).
     if (const SharedPtr<ui::NotificationItem> previous = failureNotice_.Lock(); previous) {
         previous->Fadeout();
@@ -521,12 +561,31 @@ void ShellSparksEditScripts::ReportReloadFailure(StringView detail) noexcept {
 
     ui::NotificationInfo info(allocator_);
     info.text = Text(SparksEditReloadFailedText);
-    info.subText = Text::FromValue(detail);
+    info.subText =
+        Text::FromValue(pendingFailure_.IsEmpty() ? StringView(ErrorCodeName(pendingError_))
+                                                  : pendingFailure_.View());
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = SparksEditNoticeExpire;
     (void)notifications_.AddShowLogLink(info);
     if (auto added = notifications_.Add(Move(info)); added) {
         failureNotice_ = added.Value();
+    }
+}
+
+void ShellSparksEditScripts::ReportRebuildBlocked() noexcept {
+    // 다시 열어도 고쳐지지 않으므로 "다시 열기" 알림을 닫는다(32.128절 리뷰 S1).
+    FadeSparksEditNotice(reopenNotice_);
+    if (blockedNotice_.Lock()) {
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = Text(SparksEditRebuildBlockedText);
+    info.defaultState = ui::NotificationCompletionState::Fail;
+    info.expireDuration = SparksEditNoticeExpire;
+    (void)notifications_.AddShowLogLink(info);
+    if (auto added = notifications_.Add(Move(info)); added) {
+        blockedNotice_ = added.Value();
     }
 }
 
@@ -538,13 +597,14 @@ void ShellSparksEditScripts::PostPending() noexcept {
 
     if (pendingFailed_) {
         pendingFailed_ = false;
-        ReportReloadFailure(pendingFailure_.View());
+        ReportReloadFailure();
     }
 }
 
 void ShellSparksEditScripts::CloseRebuildNotices() noexcept {
     FadeSparksEditNotice(loadNotice_);
     FadeSparksEditNotice(reopenNotice_);
+    FadeSparksEditNotice(blockedNotice_);
 }
 
 } // namespace rocks::editor

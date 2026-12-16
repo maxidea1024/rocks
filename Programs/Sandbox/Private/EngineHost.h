@@ -33,6 +33,10 @@ struct EngineHostOptions {
     // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — capture 시험이 사람
     // 입력에 흔들리지 않게).
     bool ignoreInput = false;
+    // 게임 HUD를 capture 실행에서도 띄우고, 띄우지 못하면 실행 실패다(`--hud` — Docs/Design/
+    // UiToolkit 51.5절 "Sandbox HUD"). 없으면 창 렌더 실행은 HUD가 쿠킹에 있을 때 띄우고
+    // capture 실행은 띄우지 않는다.
+    bool hud = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
