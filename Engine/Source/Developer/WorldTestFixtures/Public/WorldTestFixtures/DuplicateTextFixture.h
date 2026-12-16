@@ -1,10 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Optional.h>
 #include <Localization/Text.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.h>
+#include <World/Component.h>
 
 namespace rocks::world_fixture {
 
@@ -37,6 +40,41 @@ public:
     ROCKS_PROPERTY() Text title;
     ROCKS_PROPERTY() Array<Text> lines;
     ROCKS_PROPERTY() Text classTitle;
+};
+
+// 물려받은 에셋 문구 질의(Docs/Design/Prefab/10-Pf4Override.ko.md 13.8.3절 LZ5c2b2)의 struct 멤버
+// 자리다.
+ROCKS_STRUCT()
+struct InheritedTextBlock {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() Text caption;
+};
+
+// 질의의 Component 대상(Outer 사슬로 인스턴스를 찾는다)이다.
+ROCKS_CLASS()
+class InheritedTextComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Component::Component;
+
+    ROCKS_PROPERTY() Text label;
+};
+
+// 질의 자리 모양 fixture다: struct 멤버(block.caption), Optional struct 멤버(extra.caption — 중간
+// 단계가 Record가 아니라 읽지 않는다), 선언 subobject Component(part.label). Text는 Optional 안쪽
+// 형이 될 수 없다(RMC2306).
+ROCKS_CLASS()
+class InheritedTextHolder final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    using Actor::Actor;
+
+    ROCKS_PROPERTY() InheritedTextBlock block;
+    ROCKS_PROPERTY() Optional<InheritedTextBlock> extra;
+    ROCKS_PROPERTY(Subobject) ObjectRef<InheritedTextComponent> part;
 };
 
 } // namespace rocks::world_fixture
