@@ -1218,7 +1218,7 @@ internal static partial class CppEmitter
     // struct가 InstancedStruct 값(단일·원소 배열·정적 배열·Map 값)을 (중첩 struct·원소·Optional·Map 값 struct까지) 담는지다(리플렉션
     // B9j — 런타임 등록 형질 StructView::ContainsInstancedStruct와 같은 규칙, Transient 멤버도 센다).
     internal static bool ContainsInstancedStruct(SchemaModel schema, ClassModel type) =>
-        type.Fields.Any(field => field.TargetKind == "InstancedStruct" ||
+        type.Fields.Any(field => field.HoldsInstancedContent ||
             (field.StructTarget && ContainsInstancedStruct(schema, schema.Find(field.Reference!))));
 
     // struct가 Required 멤버를 (중첩 struct·원소 struct까지, Transient 멤버 아래는 빼고) 담는지다(리플렉션 B9j — 런타임 등록 형질

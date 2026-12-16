@@ -367,8 +367,11 @@ class InstancedContentScope {
 public:
     [[nodiscard]] InstancedContentScope(FieldCodecContext& context, StructView content) noexcept
         : frame_(context.current_) {
-        if (!frame_ || FieldTargetType(*frame_->field).kind != ValueKind::InstancedStruct) {
-            platform::Fatal("InstancedContentScope requires an InstancedStruct field frame");
+        // InstancedStruct·PropertyBag(리플렉션 B9j·B9n) 필드 프레임만 담긴 struct로 채운다.
+        const ValueKind kind = frame_ ? FieldTargetType(*frame_->field).kind : ValueKind::Opaque;
+        if (kind != ValueKind::InstancedStruct && kind != ValueKind::PropertyBag) {
+            platform::Fatal(
+                "InstancedContentScope requires an InstancedStruct or PropertyBag field frame");
         }
 
         previous_ = frame_->structure;

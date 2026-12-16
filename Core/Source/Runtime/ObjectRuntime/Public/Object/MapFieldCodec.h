@@ -176,7 +176,7 @@ Result<uint32> EncodeMapField(const Container& source, ArchiveWriter& out,
     using Value = typename Traits::Value;
     constexpr bool set = Traits::IsSet;
     constexpr bool structValue = !set && ReflectedStructField<Value>::Supported;
-    constexpr bool instancedValue = !set && InstancedStructField<Value>::Supported;
+    constexpr bool instancedValue = !set && InstancedContentField<Value>::Supported;
     constexpr bool registry = Traits::Registry;
     static_assert(Traits::Supported);
     static_assert(set ? ValueKindCanBeSetElement(FieldValueKind<Key>())
@@ -331,9 +331,8 @@ Result<uint32> EncodeMapField(const Container& source, ArchiveWriter& out,
                     return Result<uint32>::Failure(written.Error());
                 }
             } else if constexpr (instancedValue) {
-                // InstancedStruct 값(리플렉션 B9j)은 u64 길이 + 내용이다.
-                if (auto written = EncodeInstancedStructElement(entry.value, out, context);
-                    !written) {
+                // InstancedStruct·PropertyBag 값(리플렉션 B9j·B9n)은 u64 길이 + 내용이다.
+                if (auto written = EncodeContentElement(entry.value, out, context); !written) {
                     return Result<uint32>::Failure(written.Error());
                 }
             } else if constexpr (IsSameV<Value, Text>) {
@@ -402,7 +401,7 @@ Result<void> DecodeMapEntries(ConstructionContext* construction, ObjectHandle ow
     constexpr bool set = Traits::IsSet;
     constexpr bool registry = Traits::Registry;
     constexpr bool structValue = !set && ReflectedStructField<Value>::Supported;
-    constexpr bool instancedValue = !set && InstancedStructField<Value>::Supported;
+    constexpr bool instancedValue = !set && InstancedContentField<Value>::Supported;
     const FieldSchema& schema = context.Field();
     const ValueType& keyType = set ? schema.element : schema.key;
     const EnumSchema* keyEnum = set ? context.FieldEnum() : context.FieldKeyEnum();
@@ -566,8 +565,7 @@ Result<void> DecodeMapEntries(ConstructionContext* construction, ObjectHandle ow
                 value = added.Value().value;
             }
 
-            if (auto decoded =
-                    DecodeInstancedStructElement(construction, owner, value, entries, context);
+            if (auto decoded = DecodeContentElement(construction, owner, value, entries, context);
                 !decoded) {
                 return decoded;
             }

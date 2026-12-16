@@ -620,6 +620,20 @@ Result<PropertyBag> PropertyBag::TryClone(Allocator& allocator) const noexcept {
     return Result<PropertyBag>::Success(Move(clone));
 }
 
+Result<void> PropertyBag::EmplaceLayout(TypeLease layout, Allocator& allocator) noexcept {
+    if (PropertyBagLayoutOf(layout) == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    InstancedStruct<> next;
+    if (auto made = next.Emplace(Move(layout), allocator); !made) {
+        return made;
+    }
+
+    value_ = Move(next);
+    return Result<void>::Success();
+}
+
 Result<void> PropertyBag::Rebuild(TypeRegistry& types, Allocator& allocator,
                                   Span<const PropertyBagPropertyDesc> descs, Array<Guid>* skipped,
                                   PropertyBagError* reason) noexcept {

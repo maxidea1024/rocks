@@ -266,9 +266,11 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
         // weak 참조 멤버: 단일 WeakObjectRef와 Array<WeakObjectRef>(Transient 포함 — 관찰 struct
         // 제한이 쓴다).
         weakMember = weakMember || FieldTargetType(field).kind == ValueKind::WeakObjectReference;
-        // InstancedStruct 멤버: 단일·원소 배열·정적 배열·Map 값(리플렉션 B9j — Transient 포함).
-        instancedMember =
-            instancedMember || FieldTargetType(field).kind == ValueKind::InstancedStruct;
+        // InstancedStruct·PropertyBag 멤버: 단일·원소 배열·정적 배열·Map 값(리플렉션 B9j·B9n —
+        // Transient 포함). 둘 다 실행 중 정해지는 struct 내용을 담아 같은 형질로 중첩을 막는다.
+        const ValueKind targetKind = FieldTargetType(field).kind;
+        instancedMember = instancedMember || targetKind == ValueKind::InstancedStruct ||
+                          targetKind == ValueKind::PropertyBag;
         strongReference = strongReference || referenceTarget;
         // Registry 컨테이너 멤버: ObjectRefArray와 ObjectRefMap(리플렉션 B9f4 — 원소 블록이 owner
         // 저장소 밖인 StructRefArray 원소 struct에는 둘 수 없다, RF 결정 15).

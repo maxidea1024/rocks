@@ -79,6 +79,11 @@ Result<WireValueShape> WireSlotShape(WireSlot slot, uint32 wire) noexcept {
         shape = {1, false};
         slots = Element;
         break;
+    case WireType::PropertyBag:
+        // 원소·Map 값 자리는 u64 길이 + 내용(형식 버전 + 서술 수 + 서술들 + Record)이다.
+        shape = {LengthPrefixBytes, false};
+        slots = Element;
+        break;
     case WireType::Record:
         // Map 값은 u64 길이 + Record, Optional 내부는 길이 prefix 없이 Record다.
         if (slot == WireSlot::MapValue) {
@@ -133,7 +138,7 @@ Result<WireValueShape> ResolveSlotShape(WireSlot slot, uint32 wire, WireValueSha
     usize offset = 0;
     usize fixedBytes = 0;
     // 고정 폭에 다른 폭, exact인데 wire 최소보다 작은 크기, 길이 prefix 하나로 크기가 정해지지 않는
-    // 가변 wire(Record·InstancedStruct·Text)의 exact는 모순이다.
+    // 가변 wire(Record·InstancedStruct·Text·PropertyBag)의 exact는 모순이다.
     if ((element.exact && shape.minElementBytes != 0 &&
          shape.minElementBytes != element.minElementBytes) ||
         (shape.exact && shape.minElementBytes < element.minElementBytes) ||

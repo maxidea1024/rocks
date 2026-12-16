@@ -233,11 +233,11 @@ Result<void> DecodeStaticStructArray(ConstructionContext* construction, ObjectHa
     return Result<void>::Success();
 }
 
-// InstancedStruct 원소 정적 배열(InstancedStruct<> x[N] — 리플렉션 B9j)의 decode다(원소 tag
-// InstancedStruct, u64 길이 + 내용). count ≠ N은 원소를 읽기 전에 InvalidArgument다. 원소는 소유
-// 저장소 안이라 2단계는 원소 자리에 제자리로 DecodeInstancedStructElement를 한다(관찰 자리는 오지
-// 않는다 — InvalidArgument). 2단계 몫은 원소 자리 쓰기 N이다(값 블록·멤버는 원소의 1과 멤버 codec이
-// 덮는다).
+// InstancedStruct·PropertyBag 원소 정적 배열(InstancedStruct<> x[N]·PropertyBag x[N] — 리플렉션
+// B9j·B9n)의 decode다(원소 tag InstancedStruct·PropertyBag, u64 길이 + 내용). count ≠ N은 원소를
+// 읽기 전에 InvalidArgument다. 원소는 소유 저장소 안이라 2단계는 원소 자리에 제자리로
+// DecodeInstancedStructElement를 한다(관찰 자리는 오지 않는다 — InvalidArgument). 2단계 몫은 원소
+// 자리 쓰기 N이다(값 블록·멤버는 원소의 1과 멤버 codec이 덮는다).
 template <class Element, usize N>
 Result<void> DecodeStaticInstancedArray(ConstructionContext* construction, ObjectHandle owner,
                                         Element (*target)[N], const FieldView& field,
@@ -246,8 +246,7 @@ Result<void> DecodeStaticInstancedArray(ConstructionContext* construction, Objec
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto opened = context.OpenValueArray(field, static_cast<uint32>(WireType::InstancedStruct),
-                                         MaxArrayElements);
+    auto opened = context.OpenValueArray(field, InstancedContentWire<Element>(), MaxArrayElements);
     if (!opened) {
         return Result<void>::Failure(opened.Error());
     }
@@ -264,9 +263,9 @@ Result<void> DecodeStaticInstancedArray(ConstructionContext* construction, Objec
     ElementIndexScope element(context);
     for (usize index = 0; index < N; ++index) {
         element.Set(static_cast<uint32>(index));
-        if (auto decoded = DecodeInstancedStructElement(construction, owner,
-                                                        target ? &(*target)[index] : nullptr,
-                                                        reader.Elements(), context);
+        if (auto decoded =
+                DecodeContentElement(construction, owner, target ? &(*target)[index] : nullptr,
+                                     reader.Elements(), context);
             !decoded) {
             return decoded;
         }
@@ -319,7 +318,7 @@ Result<void> DecodeStaticArrayField(ConstructionContext* construction, ObjectHan
         }
 
         return DecodeStaticStructArray(construction, owner, target, field, context);
-    } else if constexpr (InstancedStructField<Element>::Supported) {
+    } else if constexpr (InstancedContentField<Element>::Supported) {
         return DecodeStaticInstancedArray(construction, owner, target, field, context);
     } else {
         return DecodeStaticValueArray(construction, owner, target, field, context);
