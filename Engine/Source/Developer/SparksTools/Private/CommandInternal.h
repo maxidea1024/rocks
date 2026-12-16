@@ -53,7 +53,9 @@ struct RetireTarget {
     explicit RetireTarget(Allocator& allocator) noexcept : kind(allocator), name(allocator) {
     }
 
-    uint32 package = 0; // 작업 공간 패키지 번호
+    uint32 package = 0;   // 작업 공간 패키지 번호
+    usize diagnostic = 0; // 맞춘 S1005 진단 번호(settled 색인)
+    bool written = false; // 그 패키지 manifest를 썼다(쓰기 실패 때 안 쓴 것만 다시 연다)
     String kind;
     String name;
 };

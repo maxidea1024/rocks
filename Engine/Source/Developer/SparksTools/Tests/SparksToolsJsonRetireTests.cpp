@@ -62,6 +62,24 @@ constexpr StringView OtherBroken = R"(fn Bad() {
 }
 )";
 
+// 둘째 패키지(Other)다.
+constexpr StringView OtherManifest = "{ name: \"Other\", sparks: 1, profile: \"full\" }\n";
+
+// 둘째 패키지의 Gate다(Lost를 지우면 S1005).
+constexpr StringView GateSource = R"(class Gate : ScriptableComponent {
+    @save var Open = false;
+    @save var Lost = 1;
+}
+)";
+
+constexpr StringView GateWithoutLost = R"(class Gate : ScriptableComponent {
+    @save var Open = false;
+}
+)";
+
+constexpr StringView GateLostEntry = "field:Other/Gates/Gate.Gate.Lost";
+constexpr StringView GateLostKey = "Other/Gates/Gate.Gate.Lost";
+
 // 출력의 줄을 나눈다(끝 LF 뒤 빈 줄은 없다).
 Array<StringView> SplitLines(Allocator& allocator, StringView text) noexcept {
     Array<StringView> lines(allocator);
@@ -612,8 +630,11 @@ TEST(SparksTools_IdsRetireWithOtherDiagnostics) {
     RetireScene scene(allocator);
     REQUIRE(scene.Prepare(DoorTwoLost));
     REQUIRE(scene.WriteSource(DoorWithoutLost));
-    // 다른 모듈의 타입 오류(Door 모듈은 오류 없이 판정되어 S1005 둘이 난다).
-    REQUIRE(scene.temp.Write("Pkg/Other.spark", OtherBroken));
+    // 다른 패키지 모듈의 타입 오류(Door 모듈은 오류 없이 판정되어 S1005 둘이 난다 — 같은 패키지의
+    // 오류는 은퇴를 막는다, SparksTools_IdsRetireRefusesWithErrorsInItsPackage).
+    REQUIRE(scene.temp.Write("Broken/SparksPackage.json5", OtherManifest));
+    REQUIRE(scene.temp.Write("Broken/Other.spark", OtherBroken));
+    const String broken = scene.temp.PathOf("Broken");
     const String before = scene.ManifestText();
 
     // 쓰기 실패(잠금)면 은퇴하지 않았으므로 그 S1005가 출력에 남는다.
@@ -624,7 +645,8 @@ TEST(SparksTools_IdsRetireWithOtherDiagnostics) {
                                     LostEntry,
                                     "--schema",
                                     scene.schema.View(),
-                                    scene.folder.View()};
+                                    scene.folder.View(),
+                                    broken.View()};
     {
         BufferOutput output(allocator);
         CHECK(scene.Run(arguments, output) == ExitFailure);
@@ -632,14 +654,17 @@ TEST(SparksTools_IdsRetireWithOtherDiagnostics) {
         CHECK(scene.ManifestText().View() == before.View());
         const Array<StringView> lines = SplitLines(allocator, output.output.View());
         usize lost = 0;
+        usize diagnostics = 0;
         for (const StringView line : lines) {
             const JsonLine parsed(allocator, line);
+            diagnostics += parsed.Text("kind") == "diagnostic" ? 1 : 0;
             lost += parsed.Text("code") == "S1005" ? 1 : 0;
         }
 
         CHECK(lost == 2);
         const JsonLine result(allocator, lines[lines.Size() - 1]);
         CHECK(result.Text("kind") == "result");
+        CHECK(result.Number("diagnostics") == static_cast<int64>(diagnostics));
         CHECK(result.Number("retired") == 0);
         CHECK(result.Number("issued") == 0);
     }
@@ -705,6 +730,76 @@ TEST(SparksTools_IdsRetiresTwoLostIds) {
     CHECK(result.Number("issued") == 0);
     CHECK(result.Number("renamed") == 0);
     CHECK(result.Number("retired") == 0);
+}
+
+TEST(SparksTools_IdsRetireRefusesWithErrorsInItsPackage) {
+    SystemAllocator allocator;
+    RetireScene scene(allocator);
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.WriteSource(DoorWithoutLost));
+    // 같은 패키지 모듈에 오류가 있으면 그 모듈의 `@formerly`가 판정되지 않으므로(옮긴 선언일 수
+    // 있다) S1005가 나도 은퇴하지 않는다(32.116절 M1).
+    REQUIRE(scene.temp.Write("Pkg/Other.spark", OtherBroken));
+    const String before = scene.ManifestText();
+    const StringView arguments[] = {"ids",      "--retire",          LostEntry,
+                                    "--schema", scene.schema.View(), scene.folder.View()};
+    BufferOutput output(allocator);
+    CHECK(scene.Run(arguments, output) == ExitFailure);
+    StringBuilder<512> expected(allocator);
+    REQUIRE(expected.TryAppendFormat(
+        "{}/Game.rocksids.json: cannot retire field {}: a module of its package has errors (an "
+        "@formerly there is not judged)\n",
+        scene.shown.View(), LostKey));
+    CHECK(output.error.View() == expected.View());
+    CHECK(scene.ManifestText().View() == before.View());
+}
+
+TEST(SparksTools_IdsRetirePartialWriteReopensUnwritten) {
+    SystemAllocator allocator;
+    RetireScene scene(allocator);
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.temp.Write("Gates/SparksPackage.json5", OtherManifest));
+    REQUIRE(scene.temp.Write("Gates/Gates/Gate.spark", GateSource));
+    const String gates = scene.temp.PathOf("Gates");
+    const String gateManifest = scene.temp.PathOf("Gates/Other.rocksids.json");
+    {
+        const StringView issue[] = {"ids", "--schema", scene.schema.View(), scene.folder.View(),
+                                    gates.View()};
+        BufferOutput output(allocator);
+        REQUIRE(scene.Run(issue, output) == ExitSuccess);
+    }
+
+    REQUIRE(scene.WriteSource(DoorWithoutLost));
+    REQUIRE(scene.temp.Write("Gates/Gates/Gate.spark", GateWithoutLost));
+    // 쓰기는 manifest 진단 경로 byte 순이라 Gates/…가 Pkg/… 앞이다. 뒤에 쓰는 Pkg manifest를 잠가
+    // 앞 Gates만 쓰이게 한다.
+    REQUIRE(scene.temp.Write("Pkg/Game.rocksids.json.lock", ""));
+    const StringView arguments[] = {
+        "ids",         "--json",   "--retire",          LostEntry,           "--retire",
+        GateLostEntry, "--schema", scene.schema.View(), scene.folder.View(), gates.View()};
+    BufferOutput output(allocator);
+    CHECK(scene.Run(arguments, output) == ExitFailure);
+    CHECK(output.error.View().Contains("the manifest is locked by another tool"));
+    const Array<StringView> lines = SplitLines(allocator, output.output.View());
+    usize diagnostics = 0;
+    for (const StringView line : lines) {
+        const JsonLine parsed(allocator, line);
+        if (parsed.Text("kind") == "diagnostic") {
+            ++diagnostics;
+            // 쓴 Gates의 S1005는 닫히고 쓰지 못한 Door의 S1005만 다시 열린다.
+            CHECK(parsed.Text("code") == "S1005");
+            CHECK(parsed.Text("message").Contains("Door.Door.Lost"));
+        }
+    }
+
+    CHECK(diagnostics == 1);
+    const JsonLine result(allocator, lines[lines.Size() - 1]);
+    CHECK(result.Number("diagnostics") == 1);
+    CHECK(result.Number("retired") == 1);
+    String gateText(allocator);
+    REQUIRE(ReadText(allocator, gateManifest.View(), gateText));
+    CHECK(RetiredState(allocator, gateText.View(), "field", GateLostKey) == 1);
+    CHECK(RetiredState(allocator, scene.ManifestText().View(), "field", LostKey) == 0);
 }
 
 } // namespace sparks_tools_json_retire_tests_file
