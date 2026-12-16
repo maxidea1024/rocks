@@ -1,10 +1,12 @@
 #include "InspectorTestFixture.h"
 
+#include "../Private/Editors/ValueEditorSupport.h"
 #include "../Private/InspectorFieldLookup.h"
 
 #include <Base/Compiler.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
+#include <Object/EditorDisplayText.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
@@ -170,6 +172,100 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
     CHECK(source.FindKey("InspectorProbeComponent/Rendering/brightness") == brightness);
     CHECK(RootNamed(source, "Rendering") == rendering);
+}
+
+// 열거자 선택지 표시 문구는 열거자 표시 이름 Text다(Docs/Design/Localization 6.2절 LZ5a3b2): 번역
+// 문맥이면 번역 글자, 번역 없는 열거자는 원문, Hidden 열거자는 선택지가 없다. 선택지 값 글자는 원문
+// 그대로다(검색·EnableIf 대조). Hidden 뒤의 열거자(Pause)도 제 열거자 id로 번역된다(선택지 번호가
+// 아니라 열거자 번호로 Text를 짓는다).
+TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const Guid modeId = GeneratedType<world_fixture::InspectorProbeMode>::Id();
+    auto mode = fixture.types.AcquireValueType(modeId, TypeKind::Enum);
+    REQUIRE(mode.IsOk());
+    editor::InspectorEnumOptions options(fixture.allocator);
+    REQUIRE(editor::BuildEnumOptions(mode.Value().Enum(), options).IsOk());
+    REQUIRE(options.texts.Size() == 3u);
+    REQUIRE(options.views.Size() == 3u);
+    REQUIRE(options.values.Size() == 3u);
+    CHECK(options.views[0] == StringView("Idle"));
+    CHECK(options.views[1] == StringView("Running"));
+    CHECK(options.views[2] == StringView("Paused"));
+    CHECK(options.values[0] == 0 && options.values[1] == 1 && options.values[2] == 3);
+    for (usize index = 0; index < options.texts.Size(); ++index) {
+        CHECK(options.texts[index].SourcePattern() == options.views[index]);
+    }
+
+    // 도움말은 열거자 번호의 EnumeratorHelp다(LZ5a3b3 — Hidden 뒤의 Pause는 열거자 3번).
+    REQUIRE(options.helps.Size() == 3u);
+    constexpr usize EnumeratorIndices[] = {0, 1, 3};
+    for (usize index = 0; index < options.helps.Size(); ++index) {
+        auto help = EnumeratorHelp(mode.Value().Enum(), EnumeratorIndices[index]);
+        REQUIRE(help.IsOk());
+        CHECK(options.helps[index].IsIdentical(help.Value()));
+    }
+
+    CHECK(options.helps[0].IsEmpty());
+    CHECK(options.helps[1].SourcePattern() == StringView("The probe runs."));
+    CHECK(options.helps[2].IsEmpty());
+
+    const CatalogEntry entries[] = {
+        {MetadataTextId(modeId, MetadataEnumeratorItem(1), MetadataTextKind::EnumeratorDisplayName),
+         CodeTextSourceRevision("Running"), "Läuft"},
+        {MetadataTextId(modeId, MetadataEnumeratorItem(3), MetadataTextKind::EnumeratorDisplayName),
+         CodeTextSourceRevision("Paused"), "Pausiert"}};
+    const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+    CHECK(ShownText(options.texts[0], german, fixture.allocator).View() == StringView("Idle"));
+    CHECK(ShownText(options.texts[1], german, fixture.allocator).View() == StringView("Läuft"));
+    CHECK(ShownText(options.texts[2], german, fixture.allocator).View() == StringView("Pausiert"));
+}
+
+// 이름 칸의 대상 이름은 Text다(Docs/Design/Localization 6.2절 LZ5a3b2): label 있는 Actor는 label
+// 그대로(값), label 없는 Actor·Component는 타입 표시 이름 번역, 대상이 둘이면(같은 타입이어도)
+// WrongContext.
+TEST(InspectorSource_TargetNameIsText) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle actor = fixture.lastActor;
+    const CatalogEntry entries[] = {
+        {MetadataTextId(GeneratedType<InspectorProbeComponent>::Id(), Guid{},
+                        MetadataTextKind::TypeDisplayName),
+         CodeTextSourceRevision("Inspector Probe Component"), "Probe-Komponente"},
+        {MetadataTextId(inspector_test_fixture::InspectorActor::StaticTypeId, Guid{},
+                        MetadataTextKind::TypeDisplayName),
+         CodeTextSourceRevision("Inspector Actor"), "Prüf-Actor"}};
+    const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle component[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(component)).IsOk());
+    auto named = source.TargetName();
+    REQUIRE(named.IsOk());
+    CHECK(ShownText(named.Value(), german, fixture.allocator).View() ==
+          StringView("Probe-Komponente"));
+
+    const ObjectHandle bare[] = {actor};
+    REQUIRE(source.SetTargets(fixture.Targets(bare)).IsOk());
+    named = source.TargetName();
+    REQUIRE(named.IsOk());
+    CHECK(ShownText(named.Value(), german, fixture.allocator).View() == StringView("Prüf-Actor"));
+
+    REQUIRE(fixture.world
+                ->With<Actor>(actor, [](Actor& value) noexcept { return value.SetLabel("Hero"); })
+                .IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(bare)).IsOk());
+    named = source.TargetName();
+    REQUIRE(named.IsOk());
+    CHECK(ShownText(named.Value(), german, fixture.allocator).View() == StringView("Hero"));
+
+    const ObjectHandle other = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!other.IsNull());
+    const ObjectHandle both[] = {probe, other};
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
+    CHECK(source.TargetName().Error() == ErrorCode::WrongContext);
 }
 
 // 행 이름·툴팁은 메타데이터 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3b1): 번역

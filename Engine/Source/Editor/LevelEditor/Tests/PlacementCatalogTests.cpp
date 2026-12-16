@@ -15,6 +15,7 @@
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavigationModule.h>
+#include <Object/EditorDisplayText.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -177,7 +178,20 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     const StringView basic[] = {"Actor",       "Character",  "Pawn",         "PointLight",
                                 "PlayerStart", "TriggerBox", "TriggerSphere"};
     CHECK(SameNames(items, basic));
-    CHECK(items[0].displayName.View() == "Actor" && items[3].displayName.View() == "Point Light");
+    CHECK(items[0].displayName.SourcePattern() == "Actor" &&
+          items[3].displayName.SourcePattern() == "Point Light");
+    // 이름·도움말은 타입 메타데이터 Text다(Docs/Design/Localization 6.2절 LZ5a3c — 창 언어로
+    // 풀린다).
+    {
+        const TypeSchema& pointLight = GeneratedType<PointLight>::Schema();
+        auto name = TypeDisplayName(pointLight);
+        auto help = TypeHelp(pointLight);
+        REQUIRE(name.IsOk() && help.IsOk());
+        CHECK(items[3].displayName.IsIdentical(name.Value()));
+        CHECK(items[3].help.IsIdentical(help.Value()));
+        // 도움말이 없는 타입은 빈 Text다(메뉴 툴팁이 이름으로 간다).
+        CHECK(items[3].help.IsEmpty());
+    }
 
     REQUIRE(catalog.Collect(PlacementCategory::Lights, {}, items));
     const StringView lights[] = {"DirectionalLight", "PointLight", "SpotLight", "RectLight",
@@ -262,15 +276,23 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Pawn>()) != nullptr);
     bool ordered = true;
     for (usize index = 1; index < items.Size(); ++index) {
-        ordered = ordered && StringView::CompareBytes(items[index - 1].displayName.View(),
-                                                      items[index].displayName.View()) <= 0;
+        ordered =
+            ordered && StringView::CompareBytes(items[index - 1].displayName.SourcePattern(),
+                                                items[index].displayName.SourcePattern()) <= 0;
     }
 
     CHECK(ordered);
     const PlacementItem* plain =
         FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>());
     REQUIRE(plain != nullptr);
-    CHECK(plain->displayName.View() == "Placement Plain");
+    CHECK(plain->displayName.SourcePattern() == "Placement Plain");
+    // 도움말이 있는 타입은 그 메타데이터 Text다.
+    {
+        auto help = TypeHelp(GeneratedType<PlacementFixturePlainActor>::Schema());
+        REQUIRE(help.IsOk());
+        CHECK(plain->help.SourcePattern() == "A plain actor to place.");
+        CHECK(plain->help.IsIdentical(help.Value()));
+    }
     CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
 }
 

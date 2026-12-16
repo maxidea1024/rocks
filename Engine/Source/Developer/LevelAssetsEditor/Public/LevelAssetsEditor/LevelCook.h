@@ -55,6 +55,10 @@ class ConfigContext;
 // 그 행의 에디터 표 색인이다.
 inline constexpr uint64 LevelComponentDataNoRow = NumericLimits<uint64>::Max();
 
+// componentData 행 너겟의 bucket이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.5절 — 키는
+// 처리기 머리·노드 형·쿠커 형·프로필 설정·쿠커의 WriteComponentKey, 값은 id 0 하나 = 쿠킹 byte).
+inline constexpr char LevelComponentDataNuggetBucket[] = "level_component";
+
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
     Guid{0x524f434b4c455656ull, 0x0000000000000004ull}};
@@ -65,8 +69,8 @@ inline constexpr NuggetProcessorId LevelCookProcessorId{
 // (CorruptPackage·UnsupportedVersion), Required 대상 없음·낡은 의존 표 MissingDependency, 의존 열기
 // 오류, 배치 쿠커의 오류(그 진단), 배치 Soft 값 모으기 오류, componentData 오류(진단 detail = 행
 // 색인 — 표 위반·행 읽기 실패·노드 형 다름은 진단 CorruptPackage, 쿠커 형에 런타임 hook 없음
-// Unsupported, 쿠킹 byte 상한 초과 CapacityExceeded, 쿠커의 오류), 쓰기 오류, 되돌리기 오류, 할당
-// 실패.
+// Unsupported, 쿠킹 byte 상한 초과 CapacityExceeded, 쿠커의 오류, 행 너겟 verify 불일치
+// NuggetMismatch·required 너겟 실패), 쓰기 오류, 되돌리기 오류, 할당 실패.
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
     explicit LevelCookProcessor(Allocator& allocator) noexcept

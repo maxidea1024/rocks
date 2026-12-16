@@ -4,7 +4,7 @@
 
 ## 12. CX6 세부: 공기역학·자기 충돌
 
-3.9절(바람·공기역학)과 3.10절(자기 충돌)을 원본 식·순서로 적는다(CX6a 설계 개정 51, 구현 개정 52. CX6b1 설계 개정 53, 구현 개정 54).
+3.9절(바람·공기역학)과 3.10절(자기 충돌)을 원본 식·순서로 적는다(CX6a 설계 개정 51, 구현 개정 52. CX6b1 설계 개정 53, 구현 개정 54. CX6b2 설계 개정 55, 구현 개정 56. CX6b3 설계 개정 57).
 
 - 옮기는 원본은 legacy `FPBDEvolution` 경로다(3.2절).
   - 속도장(공기역학 쪽): `Softs::FVelocityAndPressureField`(`C/Public/Chaos/VelocityField.h:22–25, 155–163, 228–259`, `C/Private/Chaos/VelocityField.cpp:27–166, 377–413, 427–599`). 압력 쪽과 자료 구조는 9.7절이 이미 옮겼다(CXD23).
@@ -23,3 +23,5 @@
 - [12.1 단계 나눔](12.01-Stages.ko.md)
 - [12.2 CX6a — 공기역학·바람](12.02-CX6aAerodynamics.ko.md)
 - [12.3 CX6b1 — 자기 충돌 구](12.03-CX6b1SelfCollisionSpheres.ko.md)
+- [12.4 CX6b2 — collision spring](12.04-CX6b2CollisionSprings.ko.md)
+- [12.5 CX6b3 — 엉킴 풀기](12.05-CX6b3SelfIntersections.ko.md)

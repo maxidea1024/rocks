@@ -71,8 +71,9 @@ public:
     void Pump(ProjectRebuildListener& listener) noexcept;
 
     // Running이면 러너에 정상 취소를 알린다(입력 닫기 — 32.122절 M1). 도구를 죽이지 않으므로 러너가
-    // 끝날 때까지 Running이고, 끝나면 Pump가 남은 출력과 OnFinished(Cancelled)를 보낸다. 두 번째
-    // 호출은 할 일이 없다.
+    // 끝날 때까지 Running이고, 끝나면 Pump가 남은 출력과 OnFinished를 보낸다. 끝은 Cancelled이고,
+    // 러너가 일을 마친 뒤 신호를 봐 종료 0이면 Succeeded다(완료가 늦은 취소를 이긴다 — 32.123절
+    // N1). 두 번째 호출은 할 일이 없다.
     void Cancel() noexcept;
 
     // Running인 동안 Pump와 WaitSliceMilliseconds 기다림을 되풀이한다(최대 maxMilliseconds —

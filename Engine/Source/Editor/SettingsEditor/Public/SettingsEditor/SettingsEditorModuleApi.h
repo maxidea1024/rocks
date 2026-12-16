@@ -14,7 +14,9 @@ namespace rocks::editor {
 //   auto* settings =
 //       context.Loader().Find<SettingsEditorModuleApi>(SettingsEditorModuleApi::ModuleName);
 //   if (settings != nullptr) {
-//       (void)settings->Sections().Register({.type = id, .displayName = "Physics"}, "Physics");
+//       (void)settings->Sections().Register(
+//           {.type = id, .displayName = Loc("PhysicsEditor.Settings.Physics", "Physics")},
+//           "Physics");
 //   }
 class SettingsEditorModuleApi : public ModuleImplementation {
 public:

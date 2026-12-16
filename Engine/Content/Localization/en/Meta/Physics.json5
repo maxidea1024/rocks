@@ -117,7 +117,7 @@
       "context": "rocks::PhysicsSettings::maxContactConstraints DisplayName"
     },
     "f5c63b9d-5e9e-4803-68a2-f5808e7cc7d6": {
-      "source": "Physics Settings",
+      "source": "Physics",
       "context": "rocks::PhysicsSettings DisplayName"
     }
   }

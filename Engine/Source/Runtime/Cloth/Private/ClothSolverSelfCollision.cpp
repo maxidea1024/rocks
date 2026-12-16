@@ -94,21 +94,25 @@ usize ClothSphereBucket(const ClothSelfCollisionSpheres& spheres,
 
 } // namespace
 
-int32 ClothSelfCollisionCell(float position, float cellSize) noexcept {
-    const float t = position / cellSize;
-    const float u = t + (t - ClothSphereHalf);
-    // SSE cvtps2dq: 범위 밖·NaN은 INT32_MIN(integer indefinite), 안이면 짝수 반올림이다.
+int32 ClothSseRoundToInt32(float value) noexcept {
+    // SSE cvtss2si·cvtps2dq: 범위 밖·NaN은 INT32_MIN(integer indefinite), 안이면 짝수 반올림이다.
     int32 rounded = NumericLimits<int32>::Min();
-    if (u >= -ClothSphereIntRange && u < ClothSphereIntRange) {
-        const float floored = math::Floor(u);
+    if (value >= -ClothSphereIntRange && value < ClothSphereIntRange) {
+        const float floored = math::Floor(value);
         rounded = static_cast<int32>(floored);
-        const float fraction = u - floored;
+        const float fraction = value - floored;
         if (fraction > ClothSphereHalf || (fraction == ClothSphereHalf && (rounded & 1) != 0)) {
             ++rounded;
         }
     }
 
-    return rounded >> 1;
+    return rounded;
+}
+
+int32 ClothSelfCollisionCell(float position, float cellSize) noexcept {
+    const float t = position / cellSize;
+    const float u = t + (t - ClothSphereHalf);
+    return ClothSseRoundToInt32(u) >> 1;
 }
 
 uint32 ClothSelfCollisionHash(int32 x, int32 y, int32 z) noexcept {

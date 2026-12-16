@@ -98,7 +98,8 @@ struct MemoryBucketDefinition {
 };
 
 // 기기 프로필 정의와 선택이다(섹션 `DeviceProfiles`).
-ROCKS_STRUCT(Settings(Branch = "DeviceProfiles", Section = "DeviceProfiles"))
+ROCKS_STRUCT(Settings(Branch = "DeviceProfiles", Section = "DeviceProfiles"),
+             DisplayName = "Device Profiles")
 struct DeviceProfileSettings {
     ROCKS_GENERATED_BODY()
 
