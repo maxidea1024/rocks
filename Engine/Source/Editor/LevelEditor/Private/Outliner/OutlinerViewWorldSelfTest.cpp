@@ -115,6 +115,10 @@ bool OutlinerView::CheckWorldRow(ObjectHandle parent, ObjectHandle child,
                row->Label()->GetVisibility() == ui::Visibility::Collapsed &&
                row->Icon()->GetVisibility() != ui::Visibility::Collapsed,
            "the World row shows '<Level> (Editor)', the World type, a tool tip and an icon");
+    expect(row != nullptr && row->WorldLabel()->GetClipping() == ui::ElementClipping::OnDemand &&
+               row->Label()->GetClipping() == ui::ElementClipping::OnDemand &&
+               row->Type()->GetClipping() == ui::ElementClipping::OnDemand,
+           "the Outliner row cells clip at their column edge");
 
     // 맞는 것이 없는 검색에도 World 줄이 남고, 지우면 펼침이 돌아온다. 접어 둔 World 줄은 검색
     // 뒤에도 접혀 있다.

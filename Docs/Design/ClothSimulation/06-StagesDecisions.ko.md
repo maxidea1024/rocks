@@ -78,6 +78,9 @@
 | CXD43 | 정적 메시 로드 사본에 천 환경 몫(단순 충돌 사본·convex 캐시·삼각형 메시 수)을 에셋 범위에서 만든다 | UE는 body 형상(쿠킹 implicit)을 그때 읽는다. Rocks 게임 스레드는 에셋 객체를 읽지 않고 body 원소에는 단순 충돌 원본 값이 없다 — CXD39와 같은 까닭, 공유 사본이라 메시마다 한 번 |
 | CXD44 | 환경 질의에서 같은 weld body(뿌리·weld 자식 결과)가 여러 번 나와도 모으기마다 한 번만 붙인다 | UE는 결과마다 뿌리 actor 형상 전체를 다시 붙인다(`EnvironmentalCollisions.cpp:52–90`). 같은 형상이 겹쳐 들어가 형상 수·solver 비용만 늘고 밀어내기는 같다. 버린 대안: UE 그대로 — 외부 목록이 겹치는 결과 수에 따라 부푼다 |
 | CXD46 | leader pose follower의 천 문맥 본 transform은 자기 컴포넌트 공간 pose(leader pose 사본)를 쓴다(leader 본 표가 비면 단위 transform) | 사본 규칙(대응 본은 leader 값, 없는 본은 부모 × 참조 local)이 UE `FillBoneTransforms` leader 갈래와 같고, 천 1번 항목 전에 사본이 지금 leader pose로 새로 된다(13.5.2절). 버린 대안: 채울 때 leader를 빌려 다시 계산 — 같은 값을 두 곳에서 만든다 |
+| CXD47 | 천마다 실행 중 설정 `ClothRuntimeSettings`(UE 속성 중 interactor가 쓰는 값만)를 두고, 구속·힘의 있음은 데이터 설정, 값은 실행 중 설정에서 읽는다. `Dirty` 표지는 두지 않는다 | UE interactor는 속성 `Enabled`를 바꾸지 않고(backstop만 예외), 바뀐 값은 다음 진행 Update가 읽는다. Rocks는 같은 자리에서 Step마다 읽어 결과가 같다(13.6.1절). 버린 대안: `ClothConfig` 통째 사본 — 질량처럼 바꿔도 효과 없는 칸이 섞인다. UE 속성 모음(이름 표) 그대로 — 문자열 열쇠·형 지움이라 값 struct 원칙(CXD3)과 어긋난다 |
+| CXD48 | `PhysicsAssetUpdated`는 solver `RebuildCloths`(solver 단위 상태 유지, 새 상태에 만든 뒤 바꿔 끼움)로 한다 | UE `RefreshCloths`는 천만 다시 더하고 solver 칸(delta smoothing·시간·공간)을 건드리지 않는다. 버린 대안: 인스턴스 `HardReset` 재사용 — delta smoothing·시간이 처음으로 돌아가 UE와 다르다 |
+| CXD49 | interactor 명령은 UE처럼 호출 차례 목록으로 쌓아 동기화 때 같은 차례로 한다. `GetClothingInteractor`의 모르는 이름은 null이다 | 같은 프레임 `ClothConfigUpdated`와 천 명령의 차례가 UE와 같아진다(13.6.7절). UE는 아무 일도 안 하는 기본 객체를 돌려준다. Rocks에는 그런 객체가 없고, null이 잘못된 이름을 바로 알린다 |
 | CXD45 | physics asset 로드 사본의 body마다 천 환경 몫(`ClothEnvironmentGeometry` — 단순 충돌 사본·convex 캐시)을 에셋 범위에서 만든다 | CXD43과 같은 까닭(게임 스레드는 에셋 객체를 읽지 않고, 사본 body 원소에는 UE 숫자에 필요한 원본 값이 없다). 사본은 같은 physics asset을 쓰는 컴포넌트가 나눈다 |
 | CXD34 | 진행(`Step`) 오류: `OutOfMemory`면 Warning 뒤 되돌림, 다른 오류면 Error 뒤 앞 결과 유지 | `OutOfMemory`는 진행한 결과(CXD26·CXD29)이거나 아무것도 안 바꾼 경우라 되돌려도 맞다. 다른 오류는 입력이 잘못된 프레임이라 결과를 쓰지 않는다(13.3.7절) |
 
@@ -88,6 +91,7 @@
 - 바람 원천 없음(CXD8). 패턴 천·캐시·ML·Mutable 없음(1.3절).
 - 합류 자리: UE CVar로 끝 tick ↔ end-of-frame 기다림을 고르는 스위치 없음(4.5절).
 - 결과가 스레드 수와 무관하게 같다(CXD10).
+- interactor: 비유한 인자는 `InvalidArgument`로 쌓지 않는다(UE는 그대로 쌓는다). `GetClothingInteractor`의 모르는 이름은 null이다(CXD49). 받은 포인터는 인스턴스를 지울 때까지만 유효하다(13.6.4절).
 - UE skeletal 경로가 읽지 않는 칸(XPBD·지역 공간 스위치·사면체·얇은 껍질·shape target·volume)을 기본값과 다르게 두면 Warning(UE는 조용히 무시한다 — 결과는 같다).
 - 결과 LOD가 그리는 LOD와 다르면 skin으로 그린다(UE는 결과 LOD가 클 때만 버린다 — 5.2절).
 - frame `meshScale`이 유한하고 > 0, `maxDistanceScale`이 유한하고 ≥ 0이 아니면 `Step`이 `InvalidArgument`다 — 모든 축이 음수인 컴포넌트 scale 포함(CXD22, 9.6.2).
@@ -157,6 +161,7 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 77(2026-12-17): CX7e 세부(13.6절) — CX7e1(Cloth 실행 중 설정 `ClothRuntimeSettings`·반복 설정 `ClothSolverIterations`·천 reset·teleport·`RebuildCloths`·LOD별 입자 수)과 CX7e2(`ClothSimulationInteractor`·`ClothInteractor`, 명령 차례·동기화 자리, 중력 override, 통계)로 나눔. 4.6절 이름 없는 찾기 Warning 서술 정정. CXD47–CXD49.
 - 개정 76(2026-12-17): CX7d 구현 리뷰 반영(13.5절) — 기준 본 범위 판정은 인스턴스가 `GetResult` 전에(다른 `InvalidArgument`와 섞지 않음), Warning 표지는 `HardReset`이 내림(UE `ResetStats`), Warning은 천 로그 범주, leader 본 표가 빈 단위 transform 수는 `BoneCount()`(가상 본 포함), 시험 목록 정정(bounds는 결과와 따로, 진행 대조, 묶임·leader 없음·진행 켬).
 - 개정 75(2026-12-17): CX7d 세부(13.5절) — 묶기·풀기(`bindClothToLeader_`, UE는 `restoreSimulationSpace`를 읽지 않음 — 4.7절 정정), leader가 있을 때 문맥 본(CXD46)·되돌림(leader pose·leader 본 표, 기준 본 범위 밖은 UE처럼 남은 천 건너뜀·Warning 한 번), 묶인 합류는 leader 먼저, 렌더 값 `GetUpdateClothSimulationData`·`ClothSimulationUpdate`.
 - 개정 74(2026-12-17): CX7c2b2 리뷰 반영(13.4.9절) — UE 결과 단위 정정(`FOverlapKey`에 `PhysicsObject`가 들어가 multiBodyOverlap와 상관없이 뼈 body마다 결과), `QueryParams::overlapPerBody`를 천 환경 질의가 켬, 합친 결과 body 규칙을 장면 질의·컴포넌트 합치기로 나눠 적음.
