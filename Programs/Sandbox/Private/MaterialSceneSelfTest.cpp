@@ -6314,6 +6314,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
     desc.volumetricCloud.shadowMap = mode != VolumetricCloudSceneMode::CloudShadowDisabled;
+    // 불투명 그림자를 끄는 run은 CVar
+    // render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap을 끈다(44.5d절 VC4b2).
+    desc.volumetricCloud.sampleAtmosphericLightShadowmap =
+        mode != VolumetricCloudSceneMode::CloudOpaqueShadowDisabled;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6355,6 +6359,15 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instance.desc.actorWorldPosition = VolumetricCloudSceneBoxCenter;
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    // 불투명 그림자 run(44.5d절 VC4b2)은 층 위에 그림자를 드리우는 상자를 더 둔다.
+    const double casterScale = VolumetricCloudSceneCasterHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instances[2] = {instance, instance};
+    instances[1].id = render::RenderInstanceId{SlotHandle{1, 1}};
+    instances[1].desc.localToWorld = Mat4d::Scale(Vec3d(casterScale, casterScale, casterScale)) *
+                                     Mat4d::Translation(VolumetricCloudSceneCasterCenter);
+    instances[1].desc.actorWorldPosition = VolumetricCloudSceneCasterCenter;
+    instances[1].desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    const usize instanceCount = VolumetricCloudSceneOpaqueCaster(mode) ? 2 : 1;
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
                                        VolumetricCloudSceneSun(mode)};
     render::ViewDesc view;
@@ -6374,7 +6387,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
     packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
-    packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(instances, instanceCount);
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
     const bool withCloud = mode != VolumetricCloudSceneMode::NoCloud;
     if (withCloud) {
@@ -16485,8 +16498,10 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
 
                 CheckVolumetricCloudScene(cloudRuns, &Check);
                 // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적·반공간 경계·맵 없음
-                // 둘(강도 0·CVar 끔).
+                // 둘(강도 0·CVar 끔), 적용·맵 없음(VC4b), 불투명 그림자 켬·끔(VC4b2).
                 VolumetricCloudSceneReadback shadowRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
@@ -16501,7 +16516,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     VolumetricCloudSceneMode::CloudShadowNoStrength,
                     VolumetricCloudSceneMode::CloudShadowDisabled,
                     VolumetricCloudSceneMode::CloudShadowApplied,
-                    VolumetricCloudSceneMode::CloudShadowNone};
+                    VolumetricCloudSceneMode::CloudShadowNone,
+                    VolumetricCloudSceneMode::CloudOpaqueShadow,
+                    VolumetricCloudSceneMode::CloudOpaqueShadowDisabled};
                 static_assert(sizeof(shadowModes) / sizeof(shadowModes[0]) ==
                               VolumetricCloudShadowSceneRunCount);
                 for (uint32 index = 0; index < VolumetricCloudShadowSceneRunCount; ++index) {
