@@ -60,6 +60,62 @@ void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
     b = Move(held);
 }
 
+template <typename Element>
+void SwapClothExternalArrays(Array<Element>& a, Array<Element>& b) noexcept {
+    Array<Element> held = Move(a);
+    a = Move(b);
+    b = Move(held);
+}
+
+// 11.7.2절·11.7.4절·11.7.5절: Update 자리의 외부 형상 목록을 작업 배열에 만들고, 활성 천의 외부
+// 입자 용량과 CCD 작업 배열 용량을 잡은 뒤 지금 목록과 맞바꾼다. 실패하면 지금 목록과 입자 값은
+// 그대로다(작업 배열·용량만 바뀐다).
+Result<void> PrepareClothExternalCollisions(ClothSolverState& state,
+                                            const ClothSolverFrame& frame) noexcept {
+    Array<ClothCollisionShape>& shapes = state.externalBuildShapes;
+    Array<cloth_convex::ClothConvexFaces>& convexes = state.externalBuildConvexes;
+    if (frame.externalCollisions != nullptr) {
+        // 배율은 상태 solver 배율이다(delta > 0 Step은 frame 값과 같음을 보았고, delta 0 Step은
+        // frame 배율을 읽지 않는다 — 9.8.2절).
+        if (auto built = cloth_solver::BuildClothExternalShapes(
+                *frame.externalCollisions, state.solverScale, shapes, convexes);
+            !built) {
+            return built;
+        }
+    } else {
+        shapes.Clear();
+        convexes.Clear();
+    }
+
+    for (ClothSolverCloth& cloth : state.cloths) {
+        if (cloth.activeLod == ClothNoLod) {
+            continue;
+        }
+
+        if (auto reserved = cloth_solver::ReserveClothExternalParticles(cloth, shapes.Size());
+            !reserved) {
+            return reserved;
+        }
+    }
+
+    usize planeCapacity = 0;
+    for (const cloth_convex::ClothConvexFaces& convex : convexes) {
+        if (convex.planes.Size() > planeCapacity) {
+            planeCapacity = convex.planes.Size();
+        }
+    }
+
+    if (planeCapacity > state.ccdHits.Capacity()) {
+        if (auto reserved = state.ccdHits.TryReserve(planeCapacity); !reserved) {
+            return reserved;
+        }
+    }
+
+    SwapClothExternalArrays(state.externalShapes, shapes);
+    SwapClothExternalArrays(state.externalConvexes, convexes);
+    return Result<void>::Success();
+}
+
 } // namespace
 
 ClothSolver::ClothSolver(Allocator& allocator) noexcept : allocator_(&allocator) {
@@ -254,6 +310,12 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
 
     // 천이 있으면 frame 원점은 지금 원점과 같다(위에서 보았다). 지난 원점도 같게 두어 첫 진행 전의
     // delta 0 Update 자리가 입자를 옮기지 않는다(10.2.5절).
+    // 11.7.3절: UE AddCloth는 외부 범위를 지워 기존 천의 외부 범위가 다음 Update에서 다시
+    // 만들어진다(바뀜 — 시작 pose).
+    for (uint32 index = 0; index < clothIndex; ++index) {
+        state.cloths[index].externalRangeReset = true;
+    }
+
     state.solverOrigin = frame.solverOrigin;
     state.oldSolverOrigin = frame.solverOrigin;
     state.solverScale = frame.solverScale;
@@ -301,6 +363,12 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 11.7.1절: 외부 목록 검사는 모든 Step에서 한다.
+    if (frame.externalCollisions != nullptr &&
+        !cloth_solver::ValidExternalCollisions(*frame.externalCollisions)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!state_) {
         return Result<void>::Success();
     }
@@ -336,6 +404,13 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     bool updateSite = delta > 0.0f;
     for (const ClothSolverCloth& cloth : state.cloths) {
         updateSite = updateSite || cloth.activeLod != cloth.steppedLod;
+    }
+
+    // 11.7.2절: Update 자리마다 외부 목록을 다시 넣는다(실패하면 상태를 바꾸기 전에 끝난다).
+    if (updateSite) {
+        if (auto prepared = PrepareClothExternalCollisions(state, frame); !prepared) {
+            return prepared;
+        }
     }
 
     state.lastIterationCount = 0;
@@ -398,6 +473,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         // 11.3.2절: 충돌 변환은 기준 공간을 잡은 뒤·skin 앞이다(UE collider Update). 없음 LOD 천은
         // 건너뛴다(다시 켜는 Step은 늘 reset이라 덮는다).
         cloth_solver::UpdateCollisionTransforms(cloth, frame, componentToSolver);
+        // 11.7.4절 1–3: 외부 충돌 입자(바뀌면 다시 채우고 시작 pose)다.
+        cloth_solver::UpdateExternalCollisions(cloth, state.externalShapes, frame,
+                                               componentToSolver);
         const usize lodIndex = static_cast<usize>(cloth.activeLod);
         const ClothSolverLod& lod = cloth.lods[lodIndex];
         cloth_solver::SkinLod(*cloth.data, cloth.data->lods[lodIndex].simMesh, frame,

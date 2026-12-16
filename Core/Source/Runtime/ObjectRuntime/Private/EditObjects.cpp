@@ -1387,17 +1387,6 @@ UndoTargetWidth CheckUndoTargets(Span<const UndoTarget> targets) noexcept {
     return width;
 }
 
-// 두 필드가 같은 FieldId·같은 모양(종류·값·원소·키 형식·원소 상한)인지다(AssignDetachedValues의
-// 다시 묶기).
-bool AssignSameFieldShape(const FieldSchema& left, const FieldSchema& right) noexcept {
-    const auto same = [](const ValueType& a, const ValueType& b) noexcept {
-        return a.kind == b.kind && a.type == b.type;
-    };
-    return left.id == right.id && left.kind == right.kind && same(left.value, right.value) &&
-           same(left.element, right.element) && same(left.key, right.key) &&
-           left.maxElements == right.maxElements;
-}
-
 // 같은 객체가 두 대상이면 참이다(objects를 제자리 정렬 — O(n log n), 호출자가 대상 순서로 다시
 // 채운다).
 bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
@@ -1415,7 +1404,7 @@ bool HasDuplicateObjects(Span<ObjectHandle> objects) noexcept {
 
 Result<void> RebindUndoValue(ObjectRegistry& registry, const ObjectAccessContext& access,
                              ObjectHandle object, DetachedValue& box) noexcept {
-    if (box.IsEmpty() || box.Field() == nullptr) {
+    if (box.IsEmpty() || box.Field() == nullptr || !detail::PathRunner::IsTopLevelRestoreBox(box)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1434,7 +1423,7 @@ Result<void> RebindUndoValue(ObjectRegistry& registry, const ObjectAccessContext
         return Result<void>::Success();
     }
 
-    if (!AssignSameFieldShape(*box.Field(), field)) {
+    if (!detail::SameFieldShape(*box.Field(), field)) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -1631,7 +1620,7 @@ Result<void> AssignDetachedValues(ObjectRegistry& registry, const ObjectAccessCo
         }
 
         const FieldSchema& field = lease.Value().Schema().fields[position];
-        if (box.Field() != &field && !AssignSameFieldShape(*box.Field(), field)) {
+        if (box.Field() != &field && !detail::SameFieldShape(*box.Field(), field)) {
             return Result<void>::Failure(ErrorCode::TypeMismatch);
         }
 

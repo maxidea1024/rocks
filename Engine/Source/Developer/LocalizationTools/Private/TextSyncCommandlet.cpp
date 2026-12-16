@@ -4,7 +4,9 @@
 
 #include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
+#include <LocalizationTools/MetadataTextGather.h>
 #include <LocalizationTools/TextSync.h>
+#include <Platform/Fatal.h>
 
 namespace rocks {
 
@@ -27,14 +29,20 @@ constexpr StringView SyncCommandMetadataTag = " Meta";
 // 명령 한 번의 실행이다.
 class TextSyncCommandRun {
 public:
-    explicit TextSyncCommandRun(CommandletOutput& output) noexcept
-        : tool_(SyncCommandName, SyncCommandUsageText, output), date_(tool_.TextMemory()) {
+    // types는 메타데이터를 모을 등록부다(없으면 nullptr — 메타데이터 범위는 Keep).
+    TextSyncCommandRun(CommandletOutput& output, TypeRegistry* types) noexcept
+        : tool_(SyncCommandName, SyncCommandUsageText, output), date_(tool_.TextMemory()),
+          types_(types) {
     }
 
     Result<int32> Run(Span<const StringView> args) noexcept {
         auto parsed = ParseArguments(args);
         if (!parsed || parsed.Value() != TextSyncCommandSuccess) {
             return parsed;
+        }
+
+        if (types_ != nullptr) {
+            tool_.IncludeMetadata();
         }
 
         auto collected = tool_.Collect(false);
@@ -48,10 +56,20 @@ public:
                                 tool_.ScanErrors());
         }
 
+        TextSyncMetadata metadata = TextSyncMetadata::Keep;
+        if (types_ != nullptr) {
+            auto gathered = GatherMetadata();
+            if (!gathered || gathered.Value() != TextSyncCommandSuccess) {
+                return gathered;
+            }
+
+            metadata = TextSyncMetadata::Sync;
+        }
+
         TextSyncResult result;
         if (auto synced = SyncTextFiles(
                 tool_.Files(), Span<const TextSyncRoot>(tool_.Roots().Data(), tool_.Roots().Size()),
-                date_.View(), result, check_ ? TextSyncMode::Check : TextSyncMode::Write);
+                date_.View(), result, check_ ? TextSyncMode::Check : TextSyncMode::Write, metadata);
             !synced) {
             return tool_.Failed(synced.Error());
         }
@@ -60,6 +78,83 @@ public:
     }
 
 private:
+    // 루트마다 귀속 파일의 모듈로 메타데이터 문구를 모아 metadataDomains에 넣는다(7.3절 "LZ5a2d2a
+    // 구현 규칙" — 모으기). 귀속 파일 오류(걷기가 이미 알렸다)와 모으지 못한 항목이 하나라도 있으면
+    // 모두 알린 뒤 TextSyncCommandFailed다.
+    Result<int32> GatherMetadata() noexcept {
+        usize errors = tool_.MetadataErrors();
+        Array<MetadataGatherProblem> problems(tool_.TextMemory());
+        Array<TextSyncRoot>& roots = tool_.Roots();
+        for (usize index = 0; index < roots.Size(); ++index) {
+            const Span<const MetadataGatherModule> modules = tool_.MetadataModules(index);
+            if (auto gathered =
+                    GatherMetadataTexts(*types_, modules, roots[index].metadataDomains, problems);
+                !gathered) {
+                return tool_.Failed(gathered.Error());
+            }
+
+            for (const MetadataGatherProblem& problem : problems) {
+                ++errors;
+                auto message = ProblemMessage(problem);
+                if (!message) {
+                    return tool_.Failed(message.Error());
+                }
+
+                if (auto printed = tool_.PrintDiagnostic(true, ProblemFile(modules, problem), 0, 0,
+                                                         message.Value().View());
+                    !printed) {
+                    return Result<int32>::Failure(printed.Error());
+                }
+            }
+
+            for (const TextSyncDomain& domain : roots[index].metadataDomains) {
+                metadataTexts_ += domain.texts.Size();
+            }
+        }
+
+        if (errors != 0) {
+            return tool_.Finish(
+                CommandletStream::Error,
+                "text-sync: {} errors in the reflection metadata; no file was changed\n", errors);
+        }
+
+        return Result<int32>::Success(TextSyncCommandSuccess);
+    }
+
+    // 모으지 못한 항목을 알릴 귀속 파일 경로다. problem의 모듈은 늘 입력 모듈 가운데 하나다
+    // (GatherMetadataTexts 계약 — 아니면 Fatal).
+    static StringView ProblemFile(Span<const MetadataGatherModule> modules,
+                                  const MetadataGatherProblem& problem) noexcept {
+        for (const MetadataGatherModule& module : modules) {
+            if (module.name.View() == problem.module.View()) {
+                return module.idsFile.View();
+            }
+        }
+
+        platform::Fatal("A text-sync metadata gather problem names a module that was not given");
+    }
+
+    // 모으지 못한 항목의 영어 메시지다(7.3절 "LZ5a2d2a 구현 규칙").
+    Result<String> ProblemMessage(const MetadataGatherProblem& problem) noexcept {
+        if (problem.error == ErrorCode::NotFound) {
+            return TryFormat(tool_.TextMemory(),
+                             "type '{}' of module {} is not registered; the text-sync host must "
+                             "load every reflection module",
+                             problem.context.View(), problem.module.View());
+        }
+
+        if (problem.error == ErrorCode::AlreadyExists) {
+            return TryFormat(tool_.TextMemory(),
+                             "type '{}' is listed again in module {}; a type belongs to one module",
+                             problem.context.View(), problem.module.View());
+        }
+
+        return TryFormat(tool_.TextMemory(),
+                         "the metadata texts of '{}' in module {} could not be gathered ({})",
+                         problem.context.View(), problem.module.View(),
+                         StringView(ErrorCodeName(problem.error)));
+    }
+
     // 인자를 읽고 저장소 폴더·날짜를 정한다. 사용법 오류면 TextSyncCommandUsage다.
     Result<int32> ParseArguments(Span<const StringView> args) noexcept {
         bool dateGiven = false;
@@ -166,10 +261,20 @@ private:
             }
         }
 
-        if (auto printed = tool_.Print(CommandletStream::Output,
-                                       "text-sync: {} modules, {} texts, {} written, {} removed\n",
-                                       tool_.Modules(), tool_.Texts(), written, removed);
-            !printed) {
+        // 메타데이터를 모았으면 그 문구 수를 붙인다(7.3절 "LZ5a2d2a 구현 규칙" — 끝줄).
+        if (types_ != nullptr) {
+            if (auto printed = tool_.Print(
+                    CommandletStream::Output,
+                    "text-sync: {} modules, {} texts, {} metadata texts, {} written, {} removed\n",
+                    tool_.Modules(), tool_.Texts(), metadataTexts_, written, removed);
+                !printed) {
+                return Result<int32>::Failure(printed.Error());
+            }
+        } else if (auto printed =
+                       tool_.Print(CommandletStream::Output,
+                                   "text-sync: {} modules, {} texts, {} written, {} removed\n",
+                                   tool_.Modules(), tool_.Texts(), written, removed);
+                   !printed) {
             return Result<int32>::Failure(printed.Error());
         }
 
@@ -184,18 +289,29 @@ private:
 
     TextToolCommand tool_;
     String date_;
+    TypeRegistry* types_ = nullptr;
+    // 모은 메타데이터 문구 수다(모든 루트 domain 문구의 합).
+    usize metadataTexts_ = 0;
     bool check_ = false;
 };
 
 } // namespace
 
-Result<int32> RunTextSyncCommand(void*, Span<const StringView> args,
+Result<int32> RunTextSyncCommand(void* context, Span<const StringView> args,
                                  CommandletOutput& output) noexcept {
     if (output.write == nullptr) {
         return Result<int32>::Failure(ErrorCode::InvalidArgument);
     }
 
-    TextSyncCommandRun run(output);
+    TypeRegistry* types = nullptr;
+    if (context != nullptr) {
+        types = static_cast<TextSyncCommandContext*>(context)->types;
+        if (types == nullptr) {
+            return Result<int32>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    TextSyncCommandRun run(output, types);
     return run.Run(args);
 }
 

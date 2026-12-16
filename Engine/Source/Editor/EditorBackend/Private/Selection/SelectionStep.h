@@ -39,6 +39,10 @@ public:
 
     bool DetachSelection(const SelectionSet& selection) noexcept override;
 
+    // 앞·뒤 목록의 handle을 바꾸고 ended를 뺀다(15장 15.13절 4 — 선택은 내용이 아니라 Destroyed를
+    // 내지 않는다). 할당하지 않는다.
+    Result<void> RemapObjects(const ObjectRemapTable& table) noexcept override;
+
     bool HasEffect() const noexcept override {
         return selection_ != nullptr;
     }

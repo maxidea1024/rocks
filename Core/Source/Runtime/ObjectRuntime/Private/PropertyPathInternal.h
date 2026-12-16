@@ -69,7 +69,29 @@ struct PathRunner {
         box.field_ = &field;
     }
 
-    // 두 상자가 같은 값 형 레코드(값 연산 표·경로 진입 함수·enum·키 enum·struct)로 분리됐는지다
+    // 두 값 연산 표가 같은 값 형을 다루는지다(같은 표이거나 내용이 같다 — Sparks 클래스는 struct
+    // 필드의 값 연산 사본을 클래스 revision마다 새로 만들므로 포인터만으로는 가르지 못한다,
+    // CN-D32).
+    static bool SameValueOps(const RuntimeValueOps* left, const RuntimeValueOps* right) noexcept {
+        if (left == right) {
+            return true;
+        }
+
+        if (left == nullptr || right == nullptr) {
+            return false;
+        }
+
+        return left->size == right->size && left->alignment == right->alignment &&
+               left->nativeType == right->nativeType && left->construct == right->construct &&
+               left->destroy == right->destroy && left->copy == right->copy &&
+               left->swap == right->swap && left->validateTree == right->validateTree &&
+               left->constructWith == right->constructWith &&
+               left->constructContext == right->constructContext &&
+               left->optionalElement == right->optionalElement &&
+               left->optionalValue == right->optionalValue;
+    }
+
+    // 두 상자가 같은 값 형 레코드(값 연산·경로 진입 함수·enum·키 enum·struct)로 분리됐는지다
     // (Docs/Design/ChangeNotification.ko.md CN-D32 — 같은 TypeId의 새 revision struct·enum은
     // 레코드가 달라 배치가 다를 수 있다).
     static bool SameValueBinding(const DetachedValue& left, const DetachedValue& right) noexcept {
@@ -77,17 +99,27 @@ struct PathRunner {
             left.target_.IsEmpty()
                 ? right.target_.IsEmpty()
                 : !right.target_.IsEmpty() && &left.target_.Schema() == &right.target_.Schema();
-        return left.ops_ == right.ops_ && left.enter_ == right.enter_ &&
+        return SameValueOps(left.ops_, right.ops_) && left.enter_ == right.enter_ &&
                left.enumeration_ == right.enumeration_ &&
                left.keyEnumeration_ == right.keyEnumeration_ && sameStruct;
     }
 
+    // 최상위 필드 값의 기록 상자인지다(CaptureUndoValue가 만든 것 — 경로로 멤버를 분리한 상자는
+    // 아니다).
+    static bool IsTopLevelRestoreBox(const DetachedValue& box) noexcept {
+        return box.restore_ && box.position_ == 0;
+    }
+
     // box를 probe(같은 FieldId를 지금 형에서 분리한 상자 — SameValueBinding이 참)의 필드에 묶고
-    // 소유 타입 lease를 lease로 바꾼다(CN-D32 — 옛 revision lease를 놓는다). 값은 그대로다.
+    // 소유 타입 lease를 lease로 바꾼다(CN-D32 — 옛 revision lease를 놓는다). 값 연산·struct view도
+    // probe 것으로 바꾼다(내용이 같은 옛 사본은 옛 lease와 함께 사라진다). 값은 그대로다.
     static void AdoptBinding(DetachedValue& box, const DetachedValue& probe,
                              TypeLease lease) noexcept {
         box.field_ = probe.field_;
         box.effectiveFlags_ = probe.effectiveFlags_;
+        box.ops_ = probe.ops_;
+        box.enter_ = probe.enter_;
+        box.target_ = probe.target_;
         box.lease_ = Move(lease);
     }
 

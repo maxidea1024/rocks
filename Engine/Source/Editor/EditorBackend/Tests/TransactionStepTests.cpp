@@ -82,6 +82,11 @@ public:
         return !covered.IsNull() && handle == covered;
     }
 
+    // World 객체 handle을 쥐지 않는다(15장 15.13절 4 — 명시적 무동작).
+    Result<void> RemapObjects(const ObjectRemapTable&) noexcept override {
+        return Result<void>::Success();
+    }
+
     usize BoxCount() const noexcept override {
         return boxes;
     }

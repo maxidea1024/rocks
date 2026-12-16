@@ -359,21 +359,24 @@ bool ClothCollisionIntersect(const ClothCollisionShape& shape, const Vec3d& star
     return false;
 }
 
-void ApplyClothCcdCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
-                             const ClothSolverLod& lod, float dt, float thickness,
-                             float friction) noexcept {
-    const ClothCollisionParticles& particles = cloth.collisionParticles;
+namespace {
+
+// 11.6.9절: 형상 범위 하나를 CCD로 건다(입자마다 자기 x·p만 쓰므로 범위마다 돌아도 형상 차례가
+// 같다 — 11.7.5절).
+void ClothCcdApplyRange(ClothSolverState& state, const Array<ClothCollisionShape>& shapes,
+                        const Array<cloth_convex::ClothConvexFaces>& convexes,
+                        const ClothCollisionParticles& particles, const ClothSolverLod& lod,
+                        float dt, float thickness, float friction) noexcept {
     const auto thicknessd = static_cast<double>(thickness);
     for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
         if (state.invM[i] == 0.0f) {
             continue;
         }
 
-        for (usize j = 0; j < cloth.collisionShapes.Size(); ++j) {
-            const ClothCollisionShape& shape = cloth.collisionShapes[j];
+        for (usize j = 0; j < shapes.Size(); ++j) {
+            const ClothCollisionShape& shape = shapes[j];
             const cloth_convex::ClothConvexFaces* convex =
-                shape.convex >= 0 ? &cloth.collisionConvexes[static_cast<usize>(shape.convex)]
-                                  : nullptr;
+                shape.convex >= 0 ? &convexes[static_cast<usize>(shape.convex)] : nullptr;
             // 11.6.9절 1–2: 시작은 직전 틀, 끝은 이번 틀의 형상 공간이다(UE
             // InverseTransformPositionNoScale).
             const Transform3f& previous = particles.lastSubframeTransforms[j];
@@ -418,6 +421,19 @@ void ApplyClothCcdCollisions(ClothSolverState& state, const ClothSolverCloth& cl
             }
         }
     }
+}
+
+} // namespace
+
+void ApplyClothCcdCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                             const ClothSolverLod& lod, float dt, float thickness,
+                             float friction) noexcept {
+    ClothCcdApplyRange(state, cloth.collisionShapes, cloth.collisionConvexes,
+                       cloth.collisionParticles, lod, dt, thickness, friction);
+    // 11.7.5절: physics asset 형상 뒤 외부 형상이다.
+    ROCKS_ASSERT(cloth.externalParticles.x.Size() == state.externalShapes.Size());
+    ClothCcdApplyRange(state, state.externalShapes, state.externalConvexes, cloth.externalParticles,
+                       lod, dt, thickness, friction);
 }
 
 } // namespace rocks::cloth_solver
