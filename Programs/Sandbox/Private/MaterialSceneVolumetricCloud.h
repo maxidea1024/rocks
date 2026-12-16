@@ -113,6 +113,15 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept;
 // 장면 구름 값이다(머티리얼은 호출자가 넣는다).
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept;
+// 장면 구름 층(균일 M_VolumeConstant)을 다 지나는 해 광선의 평면 해석 광학 깊이다:
+// cloudShadowStrength × σ × 두께 ÷ cosθ × (표본 수 ÷ N)(44.5d절 VC4a 맵 시험의 식 — 행렬 코드와
+// 따로). space는 그 해의 맵 공간이다.
+double VolumetricCloudSceneUniformOpticalDepth(
+    const rocks::render::RenderLightDesc& sun,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept;
+// 위 광학 깊이의 투과율이다. 맵 공간은 장면 구름 층·기본 설정·카메라 원점으로 따로 구한다(볼륨 안개
+// 구름 그림자 run — 44.5d절 VC4b4).
+double VolumetricCloudSceneUniformTransmittance(const rocks::render::RenderLightDesc& sun) noexcept;
 // run의 그림자 맵 시간 필터 새 프레임 가중이다(1/2 추적 run 0.5, 그 밖 1 — 끔).
 float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept;
 // run 구름 머티리얼이 고급 출력 노드로 광원 그림자를 ray march하는가다(44.5d절 VC4b — 장면 CL run과

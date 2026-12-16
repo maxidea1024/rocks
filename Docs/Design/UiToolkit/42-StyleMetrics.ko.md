@@ -459,6 +459,6 @@
 #### PS2(2026-12-17 — 52.4절)
 
 - **키**: float "VectorInputBox.AxisBarTextGap"(CoreStyle, float 표 57번, `VectorInputAxisBarTextGapValue` 5 — 단계 밖 값). UE는 3이고(`SVectorInputBox` LabelPadding 3 + NarrowDecorator 2, `SSpinBox` Inset 1 + TextPadding 7) 사용자 확인으로 넓혔다(47.6절 목록).
-- **공식**: `colorAxisLabels` 성분 칸 글자 왼쪽 시작 = "VectorInputBox.LabelPadding".x + 막대 폭(`NumericNarrowColorLabelWidth` 2) + 간격. 음수·비유한 간격은 테마 값 오류라 Warning을 남기고 0으로 쓴다(글자가 막대 위로 겹치지 않게).
+- **공식**: `colorAxisLabels` 성분 칸 글자 왼쪽 시작 = "VectorInputBox.LabelPadding".x + 막대 폭(`NumericNarrowColorLabelWidth` 2) + 간격. 음수·비유한 간격은 테마 값 오류라 0으로 쓰고(글자가 막대 위로 겹치지 않게), 잘못된 값마다 Warning을 한 번 남긴다(테마 적용마다 상자 수만큼 쌓이지 않게).
 - **부품이 읽는 법**: VectorInputBox가 레이블을 붙일 때 `FindMetric`, `ApplyStyles`에서 `host.Metric`으로 읽어 성분 칸마다 `NumericEntryBox::SetFieldLeadingInset`(새)을 넣는다. 칸은 스핀 `SpinBox::SetLeadingInset`(새 — 글자 칸 왼쪽 = max(contentPadding.x + textPadding.x, inset))과 글자 상자 `EditableTextBox::SetLeadingInset`(새 — 편집기 왼쪽 여백 = max(style.padding.x, inset))에 넘긴다. 셋 다 음수·비유한이면 InvalidArgument, 칸은 Initialize 전이면 NotReady다.
 - **함께 맞춰지는 곳**: Inspector Vector·Rotator·Scale·Quat 값 편집기, `TransformInputBox`(모두 VectorInputBox를 쓴다). GraphView 핀 값 칸의 직접 값(`pinValueAxisTextPadding`)은 Strata가 이 공식으로 바꾼다(52.6절).

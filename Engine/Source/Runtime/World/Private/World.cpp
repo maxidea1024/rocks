@@ -926,7 +926,10 @@ WorldStats World::Stats() const noexcept {
     }
 
     for (const ActorRecord& record : actors_) {
-        if (record.lifeSpanSequence != 0 || record.pendingLifeSpan > 0.0) {
+        // 걸린 타이머와, 시작 전이라 시작 때 걸 initialLifeSpan이다.
+        const bool beforeStart =
+            record.state == ActorState::Constructed || record.state == ActorState::Initialized;
+        if (record.lifeSpanSequence != 0 || (beforeStart && record.initialLifeSpan > 0.0)) {
             ++stats.pendingLifeSpans;
         }
     }

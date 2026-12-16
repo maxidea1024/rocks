@@ -119,6 +119,19 @@ ROCKS_RENDERER_API CloudShadowSamplingConstants ComputeCloudShadowSamplingConsta
 
 // 설정의 정점 경로 표지다(44.5d절 VC4b3b — 반투명 CloudShadowVertexTranslucent, 물
 // CloudShadowVertexWater).
+// 상수 값을 float4 buffer로 올리는 배치다(44.5d절 VC4b4 — 볼륨 안개 LightScattering은 GLES uniform
+// 상한 때문에 상수 slot 대신 이 buffer를 읽는다). 칸: 행렬 0의 행 넷(0–3), 행렬 1의 행 넷(4–7),
+// sampling0·1(8·9), lights(10). 셰이더 VolumetricCloudShadowSample.rsh의 buffer 칸 번호와 같다.
+inline constexpr uint32 CloudShadowSamplingBufferMatrixRows = 4u;
+inline constexpr uint32 CloudShadowSamplingBufferSampling = 8u;
+inline constexpr uint32 CloudShadowSamplingBufferLights = 10u;
+inline constexpr uint32 CloudShadowSamplingBufferFloat4Count = 11u;
+// constants를 위 배치로 out에 옮긴다. 예: PackCloudShadowSamplingBuffer(
+// ComputeCloudShadowSamplingConstants(...), values) 뒤 values를 buffer로 올린다.
+ROCKS_RENDERER_API void PackCloudShadowSamplingBuffer(
+    const CloudShadowSamplingConstants& constants,
+    shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept;
+
 ROCKS_RENDERER_API uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept;
 
 // 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).

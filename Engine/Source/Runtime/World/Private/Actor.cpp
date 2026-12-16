@@ -54,8 +54,14 @@ Result<void> Actor::SetInstigator(ObjectHandle instigator) noexcept {
 }
 
 Result<void> Actor::SetLifeSpan(double seconds) noexcept {
+    // World에 들기 전(생성자 — 클래스 기본값)에는 initialLifeSpan만 쓴다(UE SetLifeSpan은
+    // InitialLifeSpan을 먼저 쓰고 시작 전이면 타이머를 걸지 않는다).
     if (world_ == nullptr) {
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+        if (!math::IsFinite(seconds)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return AssignInitialLifeSpan(seconds);
     }
 
     return world_->SetActorLifeSpan(Handle(), seconds);
@@ -142,6 +148,86 @@ void Actor::OnEnabledAssigned() noexcept {
 
 void Actor::OnTickSettingsAssigned() noexcept {
     DeferEditEffect(EditEffect::Ticks);
+}
+
+void Actor::OnHiddenAssigned() noexcept {
+    DeferEditEffect(EditEffect::Visibility);
+}
+
+void Actor::OnActorEnableCollisionAssigned() noexcept {
+    DeferEditEffect(EditEffect::ActorCollision);
+}
+
+void Actor::OnInitialLifeSpanAssigned() noexcept {
+    // 효과는 없고(시작이 건다) 장부 사본만 맞춘다.
+    if (world_ != nullptr) {
+        world_->SyncActorFlags(Handle());
+    }
+}
+
+Result<void> Actor::SetActorHiddenInGame(bool hidden) noexcept {
+    // 실행 중 API는 생성 setter를 지나고 효과를 바로 한다(Docs/Design/WorldEditing.ko.md 3.1절
+    // 2·3항, SetEnabled와 같은 규칙). 같은 값이면 아무것도 하지 않는다(UE와 같다 — 편집이 미뤄 둔
+    // 효과는 flush가 한다).
+    if (hidden_ == hidden) {
+        return Result<void>::Success();
+    }
+
+    const bool held = HoldEditEffect(EditEffect::Visibility);
+    auto assigned = AssignHidden(hidden);
+    if (hidden_ != hidden) {
+        if (!held) {
+            ReleaseEditEffect(EditEffect::Visibility);
+        }
+
+        return assigned;
+    }
+
+    ReleaseEditEffect(EditEffect::Visibility);
+    if (world_ != nullptr) {
+        world_->ApplyActorVisibility(Handle());
+    }
+
+    return assigned;
+}
+
+Result<void> Actor::SetActorEnableCollision(bool enable) noexcept {
+    // SetActorHiddenInGame과 같은 규칙이다.
+    if (actorEnableCollision_ == enable) {
+        return Result<void>::Success();
+    }
+
+    const bool held = HoldEditEffect(EditEffect::ActorCollision);
+    auto assigned = AssignActorEnableCollision(enable);
+    if (actorEnableCollision_ != enable) {
+        if (!held) {
+            ReleaseEditEffect(EditEffect::ActorCollision);
+        }
+
+        return assigned;
+    }
+
+    ReleaseEditEffect(EditEffect::ActorCollision);
+    if (world_ != nullptr) {
+        world_->ApplyActorCollision(Handle());
+    }
+
+    return assigned;
+}
+
+void Actor::DisableComponentsSimulatePhysics() noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    // 끄기가 목록을 바꾸지 않지만 Component 통지를 지나므로 handle을 하나씩 다시 읽는다.
+    World& world = *world_;
+    for (usize index = 0; index < components_.Size(); ++index) {
+        const ObjectHandle component = components_[index];
+        (void)world.With<PrimitiveComponent>(component, [](PrimitiveComponent& primitive) noexcept {
+            primitive.SetSimulatePhysics(false);
+        });
+    }
 }
 
 Result<void> Actor::Destroy() noexcept {

@@ -70,6 +70,9 @@ struct VolumetricFogInputs {
     // R32Uint view, 안개 pass와 같은 buffer)이다. 필수다(볼륨이 없으면 머리만 — 수 0).
     GraphBufferView localFogVolumeData;
     GraphBufferView localFogVolumeTiles;
+    // 구름 그림자 표본 값(44.5d절 VC4b4 — PackCloudShadowSamplingBuffer를 올린 RGBA32Float view,
+    // 맵은 lighting->cloudShadowMaps)이다. 필수다.
+    GraphBufferView cloudShadowSampling;
     // 볼륨 머티리얼 voxel화 atlas(40.5i절 VF5 — 없으면 null, MaterialSetup이 1×1 검정을 읽고
     // 건너뛴다)다.
     VolumetricFogVoxelTargets voxels;

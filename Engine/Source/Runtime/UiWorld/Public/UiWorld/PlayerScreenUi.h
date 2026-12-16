@@ -1,30 +1,60 @@
 #pragma once
 
+#include <Core/Memory/UniquePtr.h>
 #include <Gameplay/LocalPlayer.h>
+#include <UiScreens/ScreenInputHost.h>
 #include <UiWorld/InputModeGameAndUi.h>
 #include <UiWorld/InputModeGameOnly.h>
 #include <UiWorld/InputModeUiOnly.h>
+#include <UiWorld/InputRoute.h>
 
 namespace rocks {
 
-class GameViewportUiSubsystem;
+namespace input {
+struct InputEvent;
+} // namespace input
 
-// LocalPlayer 하나의 게임 화면 UI 연결이다(UE UGameViewportClient의 플레이어 추가·제거와
-// APlayerController::SetInputMode — Docs/Design/UiToolkit 51.5절). 호스트가
-// GameInstanceConfig::localPlayerSubsystems에 넣는다(모듈 catalog에 등록하지 않는다 — 51.5절).
+namespace ui {
+class ScreenInputRouter;
+} // namespace ui
+
+class GameViewportUi;
+class GameViewportUiSubsystem;
+class PlayerController;
+
+// LocalPlayer 하나의 게임 화면 UI 연결이다(UE UGameViewportClient의 플레이어 추가·제거,
+// APlayerController::SetInputMode·SetShowMouseCursor, CommonUI 플레이어별 동작 라우터 —
+// Docs/Design/ UiToolkit 51.5·51.6절). 호스트가 GameInstanceConfig::localPlayerSubsystems에
+// 넣는다(모듈 catalog에 등록하지 않는다 — 51.5절).
+//
+// 화면 입력: AddScreens로 등록한 화면 컨테이너마다 ScreenInputRouter를 든다. 활성 화면이 있는
+// 컨테이너 중 layer가 가장 큰 것(같으면 나중에 더한 것)의 라우터가 활성이고, viewport 라우팅(UI
+// 먼저, 처리하지 않은 입력은 라우터)과 화면 입력 설정 적용을 맡는다. 활성 화면이 있는 컨테이너가
+// 없으면 마지막 라우터가 라우팅만 하고(빈 컨테이너는 Game 모드라 차단이 풀린다) 설정은 마지막 적용
+// 그대로다.
+//
+// 호스트 순서(프레임마다): 사건마다 World 빌림 없이 RouteInput → 플레이어마다 그 PC의 World 빌림
+// 안에서 Sync. 라우팅 중 PC 쪽 적용(이동·시선 무시·Flush)은 의도만 적고 Sync가 적용한다(51.6절
+// 7항).
 //
 // 사용 예:
 //   auto* screen = localPlayer.GetSubsystem<PlayerScreenUi>();
+//   (void)screen->AddScreens(menuStack, 1);
+//   auto route = screen->RouteInput(event);              // 빌림 없이
+//   screen->Sync(localPlayer.PlayerControllerHandle(), pc); // PC의 World 빌림 안에서
 //   (void)screen->SetInputMode(InputModeGameOnly{});
-//   (void)screen->SetInputMode(InputModeUiOnly{.focus = pauseMenu});
 //
 // 스레드: 엔진 게임 스레드 전용이다.
-class ROCKS_UIWORLD_API PlayerScreenUi final : public LocalPlayerSubsystem {
+class ROCKS_UIWORLD_API PlayerScreenUi final : public LocalPlayerSubsystem,
+                                               public ui::ScreenInputHost {
 public:
+    PlayerScreenUi() noexcept;
+    ~PlayerScreenUi() noexcept override;
+
     // 엔진의 GameViewportUiSubsystem에 이 플레이어를 알린다(창이 붙었으면 layer를 더한다). 그
     // Subsystem이 없으면 NotFound와 Error 로그로 실패한다(그러면 CreateLocalPlayer가 실패한다).
     Result<void> Initialize(LocalPlayer& player) noexcept override;
-    // 이 플레이어의 Widget을 떼고 표 항목과 layer를 지운다.
+    // 라우터를 모두 지우고 이 플레이어의 Widget을 떼고 표 항목과 layer를 지운다.
     void Deinitialize(LocalPlayer& player) noexcept override;
 
     // 입력 모드를 바꾼다. viewport 상태는 창 하나의 것이라 마지막 호출이 이긴다(UE ApplyInputMode).
@@ -32,13 +62,65 @@ public:
     // 주지 못하면 그 오류(입력 상태는 이미 바뀌었다).
     Result<void> SetInputMode(const InputModeUiOnly& mode) noexcept;
     Result<void> SetInputMode(const InputModeGameAndUi& mode) noexcept;
+    // viewport에 키보드 focus를 요청하고 바로 capture한다(상대 이동).
     Result<void> SetInputMode(const InputModeGameOnly& mode) noexcept;
 
+    // 화면 컨테이너 Widget(ScreenStackWidget·ScreenQueueWidget 등)을 이 플레이어 화면 입력에
+    // 등록한다(51.6절 5항). container는 이 플레이어 layer나 전체 화면 canvas에 붙일(또는 붙은)
+    // Widget이고, 이 호출이 그 컨테이너를 이 플레이어 UI 사용자에 묶는다(BindPlayer — Element를
+    // 만들기 전에 불러야 한다). layer가 클수록 위다. 라우터는 컨테이너 Element가 생긴 뒤 첫 고르기
+    // (RouteInput·Sync)에서 만든다. 창을 떼었다 다시 붙이면 등록이 모두 지워지므로 다시 부른다.
+    // 오류: 창이 붙지 않았으면 NotReady, handle이 비었거나 화면 컨테이너 Widget이 아니면
+    // InvalidArgument, 이미 등록했으면 AlreadyExists, 다른 사용자로 이미 Element를 만들었으면 Busy.
+    Result<void> AddScreens(ObjectHandle container, int32 layer) noexcept;
+    // 등록을 지우고 그 라우터를 지운다. 오류: 등록이 없으면 NotFound, RouteInput 안(UI 처리기)에서
+    // 부르면 Busy(라우팅 중인 라우터를 지울 수 없다).
+    Result<void> RemoveScreens(ObjectHandle container) noexcept;
+
+    // 이 플레이어의 입력 사건 하나를 보낸다. 활성 라우터를 고른 뒤 GameViewportUi::RouteInput이다
+    // (UI 먼저, 처리하지 않은 입력은 라우터 — 메뉴·modal이면 ToUi). World 빌림 밖에서 부른다(UI
+    // 처리기가 엔진·GameInstance 빌림을 쓸 수 있다). 오류: 창이 붙지 않았으면 NotReady, 라우팅
+    // 오류.
+    Result<InputRoute> RouteInput(const input::InputEvent& event) noexcept;
+    // 라우팅이 적은 PC 쪽 의도를 그 PC에 적용한다(51.6절 7항). 프레임마다 라우팅 뒤 부른다(사건이
+    // 없어도). controllerHandle은 LocalPlayer::PlayerControllerHandle()이고 controller는 그 World
+    // 빌림 안에서 푼 PC다(없으면 null). 하는 일: PC가 바뀌면 무시 적용 값을 비우고 PC 커서를 마지막
+    // 설정에서 다시 정함, PC 있음과 커서를 viewport에 알림, 활성 라우터 고르기와 설정 적용, 이동·
+    // 시선 무시 맞춤, 앞 프레임에 요청한 Flush(PC가 없으면 버림).
+    void Sync(ObjectHandle controllerHandle, PlayerController* controller) noexcept;
+
+    // 이 플레이어 PC의 커서 표시다(UE APlayerController::SetShowMouseCursor, 기본 거짓). viewport는
+    // PC가 있는 첫 플레이어의 값을 쓴다(커서 보임·capture의 상대 이동·놓음 때 capture 해제 — 51.6절
+    // 3항). 화면 설정 적용도 이 값을 바꾼다. 값은 지금 PC의 것이라 Sync가 PC 교체를 보면 마지막
+    // 화면 설정에서 다시 정한다(설정이 없으면 거짓) — PC가 생긴 뒤 부른다.
+    void SetShowMouseCursor(bool show) noexcept;
+    bool ShowMouseCursor() const noexcept;
+
     ObjectHandle Player() const noexcept;
+    // 지금 활성 라우터다(없으면 nullptr). 다음 고르기까지 유효하다(시험·진단용).
+    ui::ScreenInputRouter* ActiveRouter() const noexcept;
+
+    // ScreenInputHost — 활성 라우터만 부른다.
+    void SetIgnoreMoveInput(bool ignore) noexcept override;
+    void SetIgnoreLookInput(bool ignore) noexcept override;
+    void ApplyViewportInput(const ui::ScreenInputConfig& config,
+                            bool touchDevice) noexcept override;
+    void FlushPressedKeys() noexcept override;
 
 private:
-    Result<void> FocusWidget(ObjectHandle widget) noexcept;
+    struct State;
 
+    Result<void> FocusWidget(ObjectHandle widget) noexcept;
+    // 붙은 viewport다. 붙임 세대가 바뀌었으면 등록·라우터를 먼저 모두 지운다.
+    GameViewportUi* LiveViewport() noexcept;
+    // 컨테이너 Element를 따라 라우터를 만들거나 지우고 활성 라우터를 고른다(바뀌면 입력 호스트를
+    // 옮기고 viewport에 알린다). 활성이면 설정을 적용한다.
+    void SelectRouter(GameViewportUi& viewport) noexcept;
+    void DropRouters() noexcept;
+    void ReportCursor() noexcept;
+
+    UniquePtr<State> state_;
+    Engine* engine_ = nullptr;
     GameViewportUiSubsystem* viewports_ = nullptr;
     ObjectHandle player_{};
 };

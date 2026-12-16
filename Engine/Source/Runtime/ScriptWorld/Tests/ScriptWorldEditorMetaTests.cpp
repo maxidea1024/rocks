@@ -46,7 +46,7 @@ constexpr StringView ProgramBase = R"(struct Tint {
 
 class Panel : Actor {
     @edit(Min: -5, Max: 5) var Small: int8 = 0;
-    var Hidden: int = 0;
+    var Secret: int = 0;
     @edit var Free: int = 0;
     @edit(Min: 2) var Count: uint64 = 2;
     @edit(Min: -0.5, Max: 3.4028235e38) var Speed: float32 = 0.0;
@@ -68,7 +68,7 @@ constexpr StringView ProgramMax = R"(struct Tint {
 
 class Panel : Actor {
     @edit(Min: -5, Max: 9) var Small: int8 = 0;
-    var Hidden: int = 0;
+    var Secret: int = 0;
     @edit var Free: int = 0;
     @edit(Min: 2) var Count: uint64 = 2;
     @edit(Min: -0.5, Max: 3.4028235e38) var Speed: float32 = 0.0;
@@ -90,7 +90,7 @@ constexpr StringView ProgramAttach = R"(struct Tint {
 
 class Panel : Actor {
     @edit(Min: -5, Max: 9) var Small: int8 = 0;
-    var Hidden: int = 0;
+    var Secret: int = 0;
     @edit(Min: 1) var Free: int = 0;
     @edit(Min: 2) var Count: uint64 = 2;
     @edit(Min: -0.5, Max: 3.4028235e38) var Speed: float32 = 0.0;
@@ -112,7 +112,7 @@ constexpr StringView ProgramMember = R"(struct Tint {
 
 class Panel : Actor {
     @edit(Min: -5, Max: 9) var Small: int8 = 0;
-    var Hidden: int = 0;
+    var Secret: int = 0;
     @edit(Min: 1) var Free: int = 0;
     @edit(Min: 2) var Count: uint64 = 2;
     @edit(Min: -0.5, Max: 3.4028235e38) var Speed: float32 = 0.0;
@@ -134,7 +134,7 @@ constexpr StringView Manifest = "{ \"schema\": 1, \"entries\": ["
     ROCKS_META_ENTRY("type", "Other", "00000000000000000000000000000e22") ","
     ROCKS_META_ENTRY("type", "Tint", "00000000000000000000000000000e23") ","
     ROCKS_META_ENTRY("field", "Panel.Small", "00000000000000000000000000000f01") ","
-    ROCKS_META_ENTRY("field", "Panel.Hidden", "00000000000000000000000000000f02") ","
+    ROCKS_META_ENTRY("field", "Panel.Secret", "00000000000000000000000000000f02") ","
     ROCKS_META_ENTRY("field", "Panel.Free", "00000000000000000000000000000f03") ","
     ROCKS_META_ENTRY("field", "Panel.Count", "00000000000000000000000000000f04") ","
     ROCKS_META_ENTRY("field", "Panel.Speed", "00000000000000000000000000000f05") ","
@@ -152,7 +152,7 @@ constexpr TypeId PanelType{0, 0xe21};
 constexpr TypeId OtherType{0, 0xe22};
 constexpr TypeId TintType{0, 0xe23};
 constexpr Guid SmallId{0, 0xf01};
-constexpr Guid HiddenId{0, 0xf02};
+constexpr Guid SecretId{0, 0xf02};
 constexpr Guid FreeId{0, 0xf03};
 constexpr Guid CountId{0, 0xf04};
 constexpr Guid SpeedId{0, 0xf05};
@@ -403,9 +403,9 @@ TEST(ScriptWorld_EditorMetadataBlocks) {
     REQUIRE(PlainBlock(small));
     CHECK(IntRange(small->editor->min, -5));
     CHECK(IntRange(small->editor->max, 5));
-    const FieldSchema* hidden = FieldOf(schema, HiddenId);
-    REQUIRE(hidden != nullptr);
-    CHECK(hidden->editor == nullptr);
+    const FieldSchema* secret = FieldOf(schema, SecretId);
+    REQUIRE(secret != nullptr);
+    CHECK(secret->editor == nullptr);
     const FieldSchema* loose = FieldOf(schema, FreeId);
     REQUIRE(PlainBlock(loose));
     CHECK(NoRange(loose->editor->min));

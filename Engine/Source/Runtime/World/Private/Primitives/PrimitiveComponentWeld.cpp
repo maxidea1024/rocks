@@ -98,8 +98,9 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
         return false;
     }
 
-    // 시뮬레이션하지 않던 것이 weld로 시뮬레이션하지 않게 한다(UE — QueryOnly·NoCollision).
-    auto resolved = TryResolveCollision();
+    // 시뮬레이션하지 않던 것이 weld로 시뮬레이션하지 않게 한다(UE — QueryOnly·NoCollision). body
+    // 구조 판단이라 자기 값이다(Actor 충돌 표지는 필터만 바꾼다 — WorldSettings 3.4.1절).
+    auto resolved = ResolveOwnCollision();
     if (!resolved || !CanWeldCollision(resolved.Value().collisionEnabled)) {
         return false;
     }
@@ -410,7 +411,8 @@ void PrimitiveComponent::ApplyWeldOnChildren() noexcept {
     const Transform rootWorld = BodyWorldTransform();
     for (const ObjectHandle target : targets) {
         (void)world.With<PrimitiveComponent>(target, [&](PrimitiveComponent& child) noexcept {
-            auto resolved = child.TryResolveCollision();
+            // body 구조 판단이라 자기 값이다(WorldSettings 3.4.1절).
+            auto resolved = child.ResolveOwnCollision();
             const bool physics =
                 resolved && CollisionEnabledHasPhysics(resolved.Value().collisionEnabled);
             if (!physics || !child.HasSystemState(SystemStateKind::Physics) ||

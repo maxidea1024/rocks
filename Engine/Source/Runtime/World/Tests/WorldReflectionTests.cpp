@@ -273,18 +273,19 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
     const Expected expected[] = {
         // tickSettings(A5c)가 Actor·Component에 하나씩, 태그(31.4절 tags·componentTags)가 하나씩,
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
-        // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다).
+        // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다). Actor 표지 셋(hidden·
+        // actorEnableCollision·initialLifeSpan — WorldSettings 3.4.1절)도 더해졌다.
         // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
         // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절).
         {ObjectTypeIdOf<Level>(), TypeId{}, 5},
-        {ObjectTypeIdOf<Actor>(), TypeId{}, 9 + ActorEditorFields},
+        {ObjectTypeIdOf<Actor>(), TypeId{}, 12 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 변환
         // 사건
         // transformUpdated(Navigation 2.7.3절) + 상속
         // tickSettings·enabled·componentTags.
         {ObjectTypeIdOf<SceneComponent>(), ObjectTypeIdOf<Component>(), 15},
-        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 13 + ActorEditorFields},
+        {ObjectTypeIdOf<SaveActor>(), ObjectTypeIdOf<Actor>(), 16 + ActorEditorFields},
         {ObjectTypeIdOf<SaveComponent>(), ObjectTypeIdOf<SceneComponent>(), 17},
     };
     for (const Expected& entry : expected) {
@@ -619,6 +620,7 @@ TEST(WorldReflection_RootComponentIsTracedAndClearedWithItsComponent) {
 // 기본값이고 부착 계층(parent·children)은 저장되지 않는다. 로드한 객체는 World 장부 밖이라
 // 계층·World API가 InvalidArgument다(상대 Transform 설정과 월드 행렬 계산은 된다).
 TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
+    constexpr double SavedLifeSpan = 2.5;
     ReflectedWorld fixture(5);
     REQUIRE(fixture.Ready());
     World& world = *fixture.world;
@@ -655,6 +657,19 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
 
         if (auto disabled = actor.SetEnabled(false); !disabled) {
             return disabled;
+        }
+
+        // Actor 표지 셋(WorldSettings 3.4.1절)도 왕복한다.
+        if (auto hidden = actor.SetActorHiddenInGame(true); !hidden) {
+            return hidden;
+        }
+
+        if (auto collision = actor.SetActorEnableCollision(false); !collision) {
+            return collision;
+        }
+
+        if (auto lifeSpan = actor.SetLifeSpan(SavedLifeSpan); !lifeSpan) {
+            return lifeSpan;
         }
 
         return actor.SetRootComponent(second.Value());
@@ -734,6 +749,12 @@ TEST(WorldReflection_LevelGraphRoundTripsWithoutHierarchy) {
                 CHECK(actor->target.entity == SavedEntityTarget);
                 CHECK(actor->target.subPath.View() == StringView("SceneComponent_0"));
                 CHECK(!actor->IsEnabled());
+                CHECK(actor->IsHidden() && !actor->GetActorEnableCollision());
+                CHECK(actor->InitialLifeSpan() == SavedLifeSpan);
+                // World 밖(생성자와 같다)의 SetLifeSpan은 initialLifeSpan만 쓴다.
+                CHECK(actor->SetLifeSpan(SavedLifeSpan * 2.0).IsOk());
+                CHECK(actor->InitialLifeSpan() == SavedLifeSpan * 2.0);
+                CHECK(actor->SetLifeSpan(SavedLifeSpan).IsOk());
                 // NATIVE 멤버는 저장하지 않으므로 기본값이다.
                 CHECK(actor->lease.token == 0);
                 CHECK(!actor->HasWorld() && actor->GetLevel().IsNull());
@@ -1103,5 +1124,47 @@ TEST(WorldReflection_PathReadsWorldFieldsAndWritesOnlyFixtureFields) {
         return value.score == 9 && value.caption.View() == StringView("이름");
     });
     CHECK(values && values.Value());
+    REQUIRE(world.Shutdown());
+}
+
+// WorldSettings 3.4.1절: Actor 표지(hidden·actorEnableCollision)의 경로 쓰기(편집·undo·prefab
+// override)는 값만 바꾸고 효과·장부 사본은 flush가 맞춘다. initialLifeSpan은 사본만 바로 맞춘다.
+TEST(WorldReflection_ActorFlagPathWritesApplyOnFlush) {
+    ReflectedWorld fixture(8);
+    REQUIRE(fixture.Ready());
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto actor = world.SpawnActorDeferred<SaveActor>();
+    REQUIRE(actor);
+    Allocator& allocator = fixture.allocator;
+    ObjectRegistry& objects = world.Objects();
+    const ObjectAccessContext access = world.Access();
+    auto actorType = fixture.types.Acquire(ObjectTypeIdOf<SaveActor>());
+    REQUIRE(actorType);
+    PropertyPathBuffer path;
+    PropertyPathFailure failure;
+
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("hidden"), path));
+    REQUIRE(PathWrite(objects, access, actor.Value(), path.View(), BoolValue(allocator, true),
+                      nullptr, &failure));
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("actorEnableCollision"), path));
+    REQUIRE(PathWrite(objects, access, actor.Value(), path.View(), BoolValue(allocator, false),
+                      nullptr, &failure));
+    CHECK(!world.IsActorHiddenInGame(actor.Value()));
+    CHECK(world.IsActorCollisionEnabled(actor.Value()));
+    world.FlushDeferredEditEffects();
+    CHECK(world.IsActorHiddenInGame(actor.Value()));
+    CHECK(!world.IsActorCollisionEnabled(actor.Value()));
+    auto flags = world.With<Actor>(actor.Value(), [](Actor& value) noexcept {
+        return value.IsHidden() && !value.GetActorEnableCollision();
+    });
+    CHECK(flags && flags.Value());
+
+    FieldValue seconds(allocator);
+    seconds.kind = ValueKind::Float64;
+    seconds.float64 = 3.0;
+    REQUIRE(ParsePropertyPath(actorType.Value(), StringView("initialLifeSpan"), path));
+    REQUIRE(PathWrite(objects, access, actor.Value(), path.View(), seconds, nullptr, &failure));
+    CHECK(world.Stats().pendingLifeSpans == 1);
     REQUIRE(world.Shutdown());
 }

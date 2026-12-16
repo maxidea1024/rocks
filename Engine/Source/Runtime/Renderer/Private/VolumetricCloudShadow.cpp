@@ -261,6 +261,36 @@ uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept
            (settings.cloudShadowOnSingleLayerWater ? CloudShadowVertexWater : 0u);
 }
 
+void PackCloudShadowSamplingBuffer(
+    const CloudShadowSamplingConstants& constants,
+    shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept {
+    static_assert(CloudShadowSamplingBufferSampling ==
+                      VolumetricCloudShadowMaxLights * CloudShadowSamplingBufferMatrixRows,
+                  "the sampling rows follow the matrix rows of every light");
+    static_assert(CloudShadowSamplingBufferLights ==
+                      CloudShadowSamplingBufferSampling + VolumetricCloudShadowMaxLights,
+                  "the lights row follows the sampling rows");
+    static_assert(sizeof(CloudShadowSamplingConstants) ==
+                      CloudShadowSamplingBufferFloat4Count * sizeof(shader::ShaderFloat4),
+                  "the buffer holds every constant");
+    const shader::ShaderFloat4x4* matrices[VolumetricCloudShadowMaxLights] = {
+        &constants.cloudShadowTranslatedToClip0, &constants.cloudShadowTranslatedToClip1};
+    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+        for (uint32 row = 0; row < CloudShadowSamplingBufferMatrixRows; ++row) {
+            const float (&values)[4] = matrices[light]->m[row];
+            shader::ShaderFloat4& target = out[light * CloudShadowSamplingBufferMatrixRows + row];
+            target.x = values[0];
+            target.y = values[1];
+            target.z = values[2];
+            target.w = values[3];
+        }
+    }
+
+    out[CloudShadowSamplingBufferSampling] = constants.cloudShadowSampling0;
+    out[CloudShadowSamplingBufferSampling + 1] = constants.cloudShadowSampling1;
+    out[CloudShadowSamplingBufferLights] = constants.cloudShadowLights;
+}
+
 VolumetricCloudShadowTexel
 EvaluateVolumetricCloudShadowTexel(const VolumetricCloudLayer& layer,
                                    const VolumetricCloudShadowMap& map, const IntVec2& tracingTexel,

@@ -1,5 +1,6 @@
 #include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
+#include <Renderer/VolumetricCloudGpu.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -45,6 +46,8 @@ constexpr uint32 VolumetricFogIntegrationGroupSize = 8;
 // 광원 자원 버퍼 view 이름 자리다(조명 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLightDataSlot = 0;
 constexpr uint32 VolumetricFogLightGridSlot = 1;
+// 구름 그림자 표본 값 buffer view 이름 자리다(44.5d절 VC4b4 — LightScattering).
+constexpr uint32 VolumetricFogCloudShadowSamplingSlot = 2;
 // 지역 안개 볼륨 buffer view 이름 자리다(MaterialSetup — 안개 pass와 같은 HLSL 이름).
 constexpr uint32 VolumetricFogLocalFogVolumeDataSlot = 0;
 constexpr uint32 VolumetricFogLocalFogVolumeTilesSlot = 1;
@@ -65,6 +68,7 @@ graphics::PipelineBindingNames VolumetricFogBindingNames(VolumetricFogPass pass)
         names.writableTextures[0] = "lightScatteringTarget";
         names.bufferViews[VolumetricFogLightDataSlot] = "forwardLight_lightData";
         names.bufferViews[VolumetricFogLightGridSlot] = "forwardLight_lightGrid";
+        names.bufferViews[VolumetricFogCloudShadowSamplingSlot] = "cloudShadowSamplingData";
         break;
     case VolumetricFogPass::FinalIntegration:
         names.writableTextures[0] = "integratedTarget";
@@ -252,6 +256,11 @@ void FillVolumetricFogLighting(const DeferredLightingInputs& lighting,
     parameters.forwardLight.skyLightCube.sampler = SamplerOverride::Of(SkyLightCubeSampler());
     parameters.forwardLight.reflectionCubeArray.sampler =
         SamplerOverride::Of(SkyLightCubeSampler());
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b4)이다.
+    parameters.cloudShadowMaps.map0.texture = lighting.cloudShadowMaps[0];
+    parameters.cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters.cloudShadowMaps.map1.texture = lighting.cloudShadowMaps[1];
+    parameters.cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
 }
 
 } // namespace
@@ -270,6 +279,15 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
     if (inputs.distantSkyLightLut.IsNull()) {
         Log::Error(LogRenderer, "Renderer volumetric fog needs the distant sky light LUT (or the "
                                 "black LUT without an atmosphere); it adds no volumetric fog");
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 구름 그림자 맵은 LightScattering이 읽는다(44.5d절 VC4b4 — 없는 광원도 검정 1×1).
+    if (inputs.lighting->cloudShadowMaps[0].IsNull() ||
+        inputs.lighting->cloudShadowMaps[1].IsNull() || inputs.cloudShadowSampling.IsNull()) {
+        Log::Error(LogRenderer, "Renderer volumetric fog needs both cloud shadow maps (black when "
+                                "absent) and the cloud shadow sampling buffer; it adds no "
+                                "volumetric fog");
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -377,6 +395,7 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
         inputs.lightScatteringHistory.IsNull() ? vBufferA.Value() : inputs.lightScatteringHistory;
     light->skyDistantLightLut.texture = inputs.distantSkyLightLut;
     FillVolumetricFogLighting(*inputs.lighting, *light);
+    light->cloudShadowSamplingData.view = inputs.cloudShadowSampling;
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::LightScattering, *inputs.bindings,
             light, cellGroups, VolumetricFogLightScatteringPassName, "light scattering");

@@ -253,22 +253,49 @@ private:
     float localCapLength_;
 };
 
+// 선분이 축 정렬인지다(가로 또는 세로). 길이 0 선분은 방향이 없어 축 정렬이 아니다.
+bool IsAxisAligned(Vec2 delta) noexcept {
+    const bool degenerate =
+        math::Abs(delta.x) < LineAxisTolerance && math::Abs(delta.y) < LineAxisTolerance;
+    return !degenerate &&
+           (math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance);
+}
+
+// 두 축 정렬 선분이 서로 수직인지다(가로 다음 세로, 세로 다음 가로).
+bool IsPerpendicularAxisJoint(Vec2 before, Vec2 after) noexcept {
+    return IsAxisAligned(before) && IsAxisAligned(after) &&
+           (math::Abs(before.y) < LineAxisTolerance) != (math::Abs(after.y) < LineAxisTolerance);
+}
+
 // 안티에일리어싱 없는 선: 선분마다 사각형이다(UE 두께 ≠ 1 경로 — 두께 1의 LineList 대신).
+// squareJoins면 축 정렬 선분이 수직으로 꺾이는 안쪽 점에서 두 선분을 길이 방향으로 반 두께씩
+// 민다: 들어오는 선분은 모서리 픽셀을 끝까지 덮고, 나가는 선분은 그 픽셀 바깥 경계에서 시작한다.
+// 픽셀 맞춤 점(픽셀 가운데)에서 모서리 픽셀을 한 번만, 래스터 규칙에 기대지 않고 덮는다.
 Result<void> BuildSolidLine(GeometrySink& sink, Span<const Vec2> points,
-                            Span<const LinearColor> colors, float thickness) noexcept {
+                            Span<const LinearColor> colors, float thickness,
+                            bool squareJoins = false) noexcept {
     const float half = thickness * 0.5f;
     for (usize i = 0; i + 1 < points.Size(); ++i) {
         Vec2 direction;
         float length = 0;
-        DirectionAndLength({points[i + 1].x - points[i].x, points[i + 1].y - points[i].y},
-                           direction, length);
+        const Vec2 delta{points[i + 1].x - points[i].x, points[i + 1].y - points[i].y};
+        DirectionAndLength(delta, direction, length);
         if (length <= LineSmallNumber || half <= 0) {
             continue;
         }
 
         const Vec2 up{-direction.y * half, direction.x * half};
-        const Vec2 a = points[i];
-        const Vec2 b = points[i + 1];
+        const Vec2 shift{direction.x * half, direction.y * half};
+        Vec2 a = points[i];
+        Vec2 b = points[i + 1];
+        if (squareJoins && i > 0 && IsPerpendicularAxisJoint(points[i] - points[i - 1], delta)) {
+            a = a + shift;
+        }
+
+        if (squareJoins && i + 2 < points.Size() &&
+            IsPerpendicularAxisJoint(delta, points[i + 2] - points[i + 1])) {
+            b = b + shift;
+        }
         auto built = sink.Emit({a.x + up.x, a.y + up.y}, {}, colors[i]);
         if (built) {
             built = sink.Emit({a.x - up.x, a.y - up.y}, {}, colors[i]);
@@ -361,8 +388,8 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
         }
 
         // 축 정렬 선분의 끝점(꺾은선 처음·끝)은 길이 방향 좌표를 픽셀 경계에 맞춘다 — 끝이 픽셀
-        // 가운데에 걸려 래스터 규칙에 기대지 않게(가로선이면 x, 세로선이면 y). 안쪽 점은 이음이
-        // 덮으므로 두 축 모두 중심 규칙이다.
+        // 가운데에 걸려 래스터 규칙에 기대지 않게(가로선이면 x, 세로선이면 y). 안쪽 점은 두 축 모두
+        // 중심 규칙이고, 수직으로 꺾이면 BuildSolidLine의 정사각 이음이 모서리를 덮는다.
         const usize count = positions.Size();
         bool alongX[2] = {};
         bool alongY[2] = {};
@@ -385,10 +412,25 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
                             math::Floor(positions[i].y + 0.5f - centerY) + centerY};
         }
 
+        // 맞춘 뒤 같은 자리에 겹친 연속 점은 하나로 줄인다(색은 첫 점 것). 길이 0 선분이 남으면
+        // 정사각 이음 판정에서 영 벡터가 가로로 보여 모서리를 두 번 칠하거나 비운다.
+        usize kept = count == 0 ? 0 : 1;
+        for (usize i = 1; i < count; ++i) {
+            if (positions[i].x != positions[kept - 1].x ||
+                positions[i].y != positions[kept - 1].y) {
+                positions[kept] = positions[i];
+                colors[kept] = colors[i];
+                ++kept;
+            }
+        }
+
+        (void)positions.TryResize(kept); // 줄이기는 실패하지 않는다.
+        (void)colors.TryResize(kept);
+
         // GeometrySink는 변환을 참조로 들므로 이름 있는 항등 변환을 넘긴다.
         const AffineTransform2D identity{};
         GeometrySink windowSink(identity, vertices, indices);
-        return BuildSolidLine(windowSink, positions.View(), colors.View(), pixels);
+        return BuildSolidLine(windowSink, positions.View(), colors.View(), pixels, true);
     }
 
     GeometrySink sink(box.geometry.render, vertices, indices);

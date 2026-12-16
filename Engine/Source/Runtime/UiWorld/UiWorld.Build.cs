@@ -12,5 +12,7 @@ public sealed class UiWorld : EngineModuleRules
     // (Docs/Design/UiToolkit section 41.16, AB3).
     // Gameplay (with Engine): the game viewport UI connects LocalPlayer subsystems and the engine subsystem that owns
     // the viewport widget table (Docs/Design/UiToolkit section 51.5, UG1).
-    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration", "Gameplay", "Engine"];
+    // UiScreens: the screen input router each player's screens route through and the capture and lock modes the
+    // viewport input state shares with screen input configs (Docs/Design/UiToolkit section 51.6, UG2a).
+    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration", "Gameplay", "Engine", "UiScreens"];
 }

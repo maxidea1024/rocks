@@ -299,6 +299,12 @@ protected:
         static_cast<void>(enabled);
     }
 
+    // 소유 Actor의 충돌 표지(Actor::SetActorEnableCollision)가 바뀐 뒤 부른다(UE
+    // OnActorEnableCollisionChanged — Docs/Design/WorldSettings 3.4.1절). 기본은 아무것도 하지
+    // 않는다. overlap은 Actor가 한 번 갱신하므로 재정의가 하지 않는다.
+    virtual void OnActorEnableCollisionChanged() noexcept {
+    }
+
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항)다. DeferEditEffect는 setter Apply가
     // 부른다: World에 붙은 객체이고 비트가 꺼져 있으면 켜고 World 대기열에 넣는다(같은 객체는 한
     // 번만). 실행 중 API는 setter 전에 HoldEditEffect로 비트를 켜 Apply가 대기열에 넣지 않게 하고,

@@ -6,7 +6,8 @@
 //   1. MaterialSetup(4³): froxel 중심 world 높이의 height fog 매질 — 밀도 Σ 밀도ᵢ·2^(−falloffᵢ·(z − 높이ᵢ)) × 0.5,
 //      소멸 = 밀도 × 소멸 배율, 산란 = albedo × 소멸, 발광은 상수다(VBufferA = (산란, 소멸), VBufferB = 발광).
 //   2. LightScattering(4³): directional 전부 + froxel의 light grid 셀 local 광원의 색 × volumetric 배율 × 감쇠(역제곱은
-//      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas) × HG 위상, sky(SH 확산 × sky 색 — 40.5b절 VF2r) × sky 배율. 출력은
+//      froxel 반경 bias) × 그림자(볼륨 그림자 광원만 — 그림자 atlas, directional 번호 0은 구름 그림자 맵도 —
+//      Renderer 44.5d절 VC4b4) × HG 위상, sky(SH 확산 × sky 색 — 40.5b절 VF2r) × sky 배율. 출력은
 //      (preExposure·(산란광 × 산란 + 발광), 소멸)이다.
 //   3. FinalIntegration(8×8): 열마다 Z 순서로 에너지 보존 적분(Frostbite)한다 — (내산란, 투과율).
 //   LightScattering은 보수 깊이 뒤 셀을 0으로 두고, 지난 프레임 산란을 재투영해 섞으며(history 가중치), history가
@@ -43,6 +44,9 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Fog/HeightFogInscattering.rsh"
+// 구름 그림자 표본 값은 상수 slot 대신 buffer로 읽는다(44.5d절 VC4b4 — GLES uniform 상한).
+#define CLOUD_SHADOW_SAMPLING_BUFFER cloudShadowSamplingData
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #define LOCAL_FOG_VOLUME_DATA localFogVolumeData
 #define LOCAL_FOG_VOLUME_TILES localFogVolumeTiles
 #include "/Engine/Private/Fog/LocalFogVolumeCommon.rsh"
@@ -229,8 +233,16 @@ float3 VolumetricFogInscattering(uint3 cell, float3 P, float viewDepth, float bi
         }
 
         float shadow = 1.0;
-        if (light.castsVolumetricShadow && light.castsShadows) {
-            shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+        if (light.castsVolumetricShadow) {
+            if (light.castsShadows) {
+                shadow = ForwardLightShadow(light, P, L, viewDepth, 1.0, ShadowNoSubsurfaceDensity, noTransmission, false).x;
+            }
+
+            // 대표 directional(번호 0)의 구름 그림자다(44.5d절 VC4b4 — UE VolumetricFog.usf:969–973, 볼륨
+            // 그림자를 켠 광원만 — 동적 그림자 유무와 따로 본다).
+            if (item == 0u && directionalCount > 0u) {
+                shadow *= SampleCloudShadowRepresentative(P);
+            }
         }
 
         // 광원 함수(40.5d절 VF4 — UE GetLocalLightFunctionCommon·GetDirectionalLightFunction, 표면과 같은 atlas)를

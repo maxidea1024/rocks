@@ -146,7 +146,7 @@ rocks::Vec4d SceneYFogAt(const VolumetricFogSceneReadback& run, rocks::uint32 pa
     inputs.lightColor = run.overrideColors
                             ? SceneYOverrideLightColor(run, path)
                             : rocks::Vec3d(SceneYLightLevel, SceneYLightLevel, SceneYLightLevel) *
-                                  run.lightFunctionScale;
+                                  (run.lightFunctionScale * run.cloudShadowScale);
     inputs.toLight = SceneYToLight;
     inputs.skyLighting = SceneYSkyLighting(run, path, ray);
     const rocks::Vec4d column = rocks::render::EvaluateVolumetricFogColumnAtDepth(
@@ -467,6 +467,41 @@ void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
         check(SceneYNear(clear, expected),
               "scene Y light function scales the volumetric fog like the CPU column");
         check(clear.x < unmasked.x, "scene Y light function darkens the volumetric fog");
+    }
+}
+
+void CheckVolumetricFogCloudShadow(const VolumetricFogSceneReadback& on,
+                                   const VolumetricFogSceneReadback& cloud,
+                                   const VolumetricFogSceneReadback& noVolumetric,
+                                   VolumetricFogSceneCheck check) noexcept {
+    const bool present = on.present && cloud.present && noVolumetric.present;
+    check(present, "scene Y cloud shadow runs read back");
+    if (!present) {
+        return;
+    }
+
+    check(cloud.cloudShadowMap && noVolumetric.cloudShadowMap,
+          "scene Y cloud shadow runs make the atmospheric light 0 cloud shadow map");
+    for (rocks::uint32 path = 0; path < VolumetricFogSceneViewCount; ++path) {
+        const rocks::Vec3d ray = SceneYPixelRay(cloud.views[path], SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d shadowed = SceneYPixelColor(cloud, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d expected = SceneYSkyExpected(cloud, path, ray);
+        const rocks::Vec3d unshadowed =
+            SceneYPixelColor(noVolumetric, path, SceneYSkyClearX, SceneYSkyRow);
+        const rocks::Vec3d unshadowedExpected = SceneYSkyExpected(noVolumetric, path, ray);
+        const rocks::Vec3d without = SceneYPixelColor(on, path, SceneYSkyClearX, SceneYSkyRow);
+        printf("    scene Y cloud shadow %s: clear sky %.4f (CPU %.4f, scale %.4f), without "
+               "volumetric shadow %.4f (CPU %.4f), without cloud %.4f\n",
+               path == 0 ? "forward" : "deferred", shadowed.x, expected.x, cloud.cloudShadowScale,
+               unshadowed.x, unshadowedExpected.x, without.x);
+        check(SceneYNear(shadowed, expected),
+              "scene Y cloud shadow scales the directional volumetric fog by lerp(1, T, surface "
+              "strength) like the CPU column");
+        check(shadowed.x < without.x && shadowed.x < unshadowed.x,
+              "scene Y cloud shadow darkens the volumetric fog");
+        check(SceneYNear(unshadowed, unshadowedExpected),
+              "scene Y light without volumetric shadow ignores the cloud shadow in the volumetric "
+              "fog");
     }
 }
 

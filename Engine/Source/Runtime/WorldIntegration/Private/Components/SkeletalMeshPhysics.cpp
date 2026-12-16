@@ -101,7 +101,8 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
         return false;
     }
 
-    auto resolved = TryResolveCollision();
+    // body 구조 판단이라 자기 값이다(Actor 충돌 표지는 필터만 바꾼다 — WorldSettings 3.4.1절).
+    auto resolved = ResolveOwnCollision();
     return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
 }
 

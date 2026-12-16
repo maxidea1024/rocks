@@ -11,6 +11,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Meta/TypeSchema.h>
@@ -30,7 +32,10 @@
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Edit/TerrainEditData.h>
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
+#include <TerrainTools/World/TerrainWorldEdit.h>
 #include <TerrainTools/World/TerrainWorldMerge.h>
 #include <TerrainTools/World/TerrainWorldMergeOptions.h>
 #include <World/Actor.generated.h>
@@ -844,6 +849,128 @@ void TerrainEditorMerge::ProcessBeforeSave() noexcept {
     }
 
     MarkModifiedProxies();
+}
+
+void TerrainEditorMerge::CheckOpenedTerrains() noexcept {
+    if (observers_ == nullptr) {
+        return;
+    }
+
+    if (processing_) {
+        Log::Debug(LogTerrainEditor, "Terrains were not checked at level open: merging is running");
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    if (history_.IsOpen()) {
+        Log::Debug(LogTerrainEditor,
+                   "Terrains were not checked at level open: a transaction is open");
+        return;
+    }
+
+    // 묶음 열기가 색인을 정리할 수 있으므로(PruneGone) GUID를 먼저 모은다.
+    Array<Guid> terrains(TerrainAllocator());
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        if (auto added = terrains.TryPushBack(subsystem->InfoAt(index).TerrainGuid()); !added) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrains could not be listed for the level open check: {Error}",
+                         ErrorCodeName(added.Error()));
+            return;
+        }
+    }
+
+    bool reconciled = false;
+    for (const Guid& guid : terrains) {
+        if (CheckOpenedTerrain(*subsystem, guid)) {
+            reconciled = true;
+        }
+    }
+
+    if (!reconciled) {
+        return;
+    }
+
+    // MarkPackages는 revision을 올리지 않는다 — 구간을 닫을 때 한 번 통지한다.
+    history_.NoteUnrecorded();
+    if (auto merged = ProcessPending(); !merged) {
+        // 직접 예약은 새 예약 표지를 켜지 않으므로 켜서 다음 Tick이 한 번 다시 하게 한다.
+        newRequests_ = true;
+        Log::Warning(LogTerrainEditor,
+                     "Terrain merge after the level open check failed; the requests stay for the "
+                     "next processing point: {Error}",
+                     ErrorCodeName(merged.Error()));
+    }
+}
+
+bool TerrainEditorMerge::CheckOpenedTerrain(TerrainWorldSubsystem& subsystem,
+                                            const Guid& terrainGuid) noexcept {
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+    if (info == nullptr) {
+        return false;
+    }
+
+    // 로그 이름은 주인 Actor 이름이고, 주인이 없거나 읽지 못하면 GUID 표기다.
+    String name(TerrainAllocator());
+    const ObjectHandle owner = info->Owner();
+    if (owner.IsNull() || !world_.Objects().GetName(world_.Access(), owner, name)) {
+        auto formatted = TryFormat(TerrainAllocator(), "{}", terrainGuid);
+        if (formatted) {
+            name = Move(formatted.Value());
+        } else {
+            name.Clear();
+        }
+    }
+
+    Array<ObjectHandle> components(TerrainAllocator());
+    {
+        TerrainDiscardChangeSink discard;
+        auto edit = TerrainWorldEdit::Open(world_, terrainGuid, discard);
+        if (!edit) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} was not checked at level open: {Error}", terrainGuid,
+                         ErrorCodeName(edit.Error()));
+            return false;
+        }
+
+        // 맞추기 전에 패키지 목록 자리를 잡는다(맞춘 뒤에 못 만들면 dirty를 잃는다).
+        if (auto reserved = components.TryReserve(edit.Value().ComponentCount()); !reserved) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} was not checked at level open: {Error}", terrainGuid,
+                         ErrorCodeName(reserved.Error()));
+            return false;
+        }
+
+        for (usize index = 0; index < edit.Value().ComponentCount(); ++index) {
+            // 자리를 잡았으므로 실패하지 않는다.
+            (void)components.TryPushBack(edit.Value().ComponentAt(index));
+        }
+
+        auto reconciled = edit.Value().Data().ReconcileSharedVertices(name.View());
+        if (!reconciled) {
+            // 이미 맞춘 평면은 남는다 — 바뀌었을 수 있으므로 맞춘 지형처럼 다룬다.
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} shared vertices could not be fully reconciled at level "
+                         "open; the reconciled part is kept: {Error}",
+                         terrainGuid, ErrorCodeName(reconciled.Error()));
+        } else if (reconciled.Value() == 0) {
+            return false;
+        }
+    }
+
+    // 맞춤은 편집 원천을 직접 고쳐 Registry 편집이 아니다 — 패키지를 따로 둔다.
+    history_.MarkPackages(components.View());
+    if (auto requested = subsystem.RequestFullMerge(terrainGuid, EditorMergeAllKinds); !requested) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} reconciled at level open could not request its merge: "
+                     "{Error}",
+                     terrainGuid, ErrorCodeName(requested.Error()));
+    }
+
+    return true;
 }
 
 void TerrainEditorMerge::MarkModifiedProxies() noexcept {

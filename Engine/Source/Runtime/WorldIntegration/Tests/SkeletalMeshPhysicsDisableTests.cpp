@@ -314,6 +314,55 @@ TEST(SkeletalPhysics_DisableResetsWithPhysicsState) {
     });
 }
 
+// WorldSettings 3.4.1절: Actor 충돌을 꺼도 뼈 body는 남는다(body 구조는 자기 값). 꺼진 동안 충돌
+// 설정을 바꿔도 body가 지워지지 않고, 꺼진 채 메시를 넣어도 body가 생긴다. 켜도 그대로다.
+TEST(SkeletalPhysics_ActorCollisionFlagKeepsBodies) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    World& world = *rig.fixture.world;
+    auto setActorCollision = [&](ObjectHandle mesh, bool enable) noexcept {
+        ObjectHandle owner;
+        rig.Inspect(
+            mesh, [&](SkeletalMeshComponent& component) noexcept { owner = component.GetOwner(); });
+        return world
+            .With<Actor>(
+                owner,
+                [enable](Actor& actor) noexcept { return actor.SetActorEnableCollision(enable); })
+            .IsOk();
+    };
+    auto bodies = [&](ObjectHandle mesh) noexcept {
+        usize count = 0;
+        rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+            count = component.PhysicsBodies().Size();
+        });
+        return count;
+    };
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    const usize made = bodies(mesh);
+    REQUIRE(made > 0);
+    REQUIRE(setActorCollision(mesh, false));
+    CHECK(bodies(mesh) == made);
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::QueryOnly));
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics));
+    });
+    CHECK(bodies(mesh) == made);
+    REQUIRE(setActorCollision(mesh, true));
+    CHECK(bodies(mesh) == made);
+
+    const ObjectHandle late = rig.Spawn([&](SkeletalMeshComponent& component) noexcept {
+        CHECK(world.With<Actor>(component.GetOwner(), [](Actor& actor) noexcept {
+            return actor.SetActorEnableCollision(false);
+        }));
+    });
+    REQUIRE(!late.IsNull());
+    const usize lateMade = bodies(late);
+    CHECK(lateMade > 0);
+    REQUIRE(setActorCollision(late, true));
+    CHECK(bodies(late) == lateMade);
+}
+
 // 물리 상태가 없으면(NoCollision) Below 끔은 ForEachBodyBelow의 Warning 뒤 무동작이고, 읽기는
 // 거짓이다.
 TEST(SkeletalPhysics_DisableWithoutPhysicsState) {

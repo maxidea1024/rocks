@@ -649,4 +649,97 @@ TEST(SceneFoundation_SkewedParentKeepWorldAndAbsoluteRotation) {
               .Error() == ErrorCode::InvalidArgument);
     REQUIRE(world.Shutdown());
 }
+
+// WorldSettings 3.4.1절 Actor 숨김(UE SetActorHiddenInGame·ShouldRender): 게임 World에서 모든
+// SceneComponent가 숨고 컴포넌트마다 가시성 hook이 한 번 난다. 편집 World는 그대로 보인다(hook은
+// 난다). 같은 값은 아무것도 하지 않고, 되돌리면 다시 보인다.
+TEST(SceneFoundation_ActorHiddenInGameHidesAllComponents) {
+    for (WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        Fixture fixture(kind);
+        REQUIRE(fixture.registered);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        auto actor = world.SpawnActor<EmptyActor>();
+        REQUIRE(actor);
+        const ObjectHandle parent =
+            fixture.AddScene<CountingScene>(actor.Value(), Transform::Identity());
+        const ObjectHandle child =
+            fixture.AddScene<CountingScene>(actor.Value(), Transform::Identity());
+        REQUIRE(world.With<SceneComponent>(
+            child, [&](SceneComponent& value) noexcept { return value.AttachTo(parent); }));
+        auto visible = [&](ObjectHandle scene) noexcept {
+            return world
+                .With<SceneComponent>(
+                    scene, [](SceneComponent& value) noexcept { return value.IsVisible(); })
+                .Value();
+        };
+        auto hooks = [&](ObjectHandle scene) noexcept {
+            return world
+                .With<CountingScene>(
+                    scene, [](CountingScene& value) noexcept { return value.visibilityCount; })
+                .Value();
+        };
+        auto hide = [&](bool hidden) noexcept {
+            return world.With<Actor>(actor.Value(), [hidden](Actor& value) noexcept {
+                return value.SetActorHiddenInGame(hidden);
+            });
+        };
+        const bool game = kind == WorldKind::Game;
+        REQUIRE(hide(true));
+        CHECK(world.IsActorHiddenInGame(actor.Value()));
+        CHECK(visible(parent) == !game && visible(child) == !game);
+        CHECK(hooks(parent) == 1 && hooks(child) == 1);
+        REQUIRE(hide(true));
+        CHECK(hooks(parent) == 1 && hooks(child) == 1);
+        REQUIRE(hide(false));
+        CHECK(!world.IsActorHiddenInGame(actor.Value()));
+        CHECK(visible(parent) && visible(child));
+        CHECK(hooks(parent) == 2 && hooks(child) == 2);
+        REQUIRE(world.Shutdown());
+    }
+}
+
+// WorldSettings 3.4.1절 LifeSpan(UE InitialLifeSpan·SetLifeSpan): SetLifeSpan은 initialLifeSpan에
+// 쓰고(0 이하 포함, 비유한 값은 아무것도 바꾸지 않음), 시작 전 값은 시작 때 걸린다. 통계는 시작 전
+// initialLifeSpan과 걸린 타이머를 센다.
+TEST(SceneFoundation_InitialLifeSpanStartsAtPlay) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    auto actor = world.SpawnActorDeferred<EmptyActor>();
+    REQUIRE(actor);
+    auto lifeSpan = [&](double seconds) noexcept {
+        return world.With<Actor>(
+            actor.Value(), [seconds](Actor& value) noexcept { return value.SetLifeSpan(seconds); });
+    };
+    auto initial = [&]() noexcept {
+        return world
+            .With<Actor>(actor.Value(),
+                         [](Actor& value) noexcept { return value.InitialLifeSpan(); })
+            .Value();
+    };
+    REQUIRE(lifeSpan(-1.0));
+    CHECK(initial() == -1.0);
+    CHECK(world.Stats().pendingLifeSpans == 0);
+    REQUIRE(lifeSpan(2.0 / 60.0));
+    volatile double zero = 0.0;
+    CHECK(lifeSpan(1.0 / zero).Error() == ErrorCode::InvalidArgument);
+    CHECK(initial() == 2.0 / 60.0);
+    CHECK(world.Stats().pendingLifeSpans == 1);
+    REQUIRE(world.FinishSpawning(actor.Value()));
+    // 시작 프레임에 걸리고 두 프레임 뒤 만료된다.
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(world.HasActor(actor.Value()));
+    CHECK(world.Stats().pendingLifeSpans == 1);
+    for (int frame = 0; frame < 4 && world.HasActor(actor.Value()); ++frame) {
+        REQUIRE(world.Tick(1.0 / 60.0));
+    }
+
+    CHECK(!world.HasActor(actor.Value()));
+    CHECK(world.Stats().pendingLifeSpans == 0);
+    REQUIRE(world.Shutdown());
+}
+
 } // namespace world_scene_foundation_tests_file
