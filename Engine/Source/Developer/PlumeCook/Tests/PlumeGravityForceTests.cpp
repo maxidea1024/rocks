@@ -39,7 +39,7 @@ struct GravityCase {
 };
 
 const PlumeEngineScriptEntry& GravityEntry() noexcept {
-    return PlumeEngineScripts[0];
+    return BenchEntry(PlumeEngineScriptGravityForceId);
 }
 
 // Particles.Mass = (Engine.ExecIndex + Local.One) × Local.Half를 사슬에 더한다.

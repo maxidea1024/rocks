@@ -1,0 +1,321 @@
+// CalculateRandomBool: random library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2a).
+// Asset id 341dc1be-ad5c-4e64-a635-79db574156b0.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "7af19bde-68a0-444f-9878-77b74d305b2d",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Math",
+      "keywords": "Random",
+      "description": "Returns a random true or false.",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "6509b174-f782-4d80-97ae-0f3eab8775fe",
+    "graphs": [
+      {
+        "id": "6509b174-f782-4d80-97ae-0f3eab8775fe",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "ee49d4b6-f798-48a4-b9a2-47a706670971",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Seed",
+                "type": "int",
+                "defaultValue": "/////w==",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "3ffee1b7-1c11-4474-b7e2-99c25230c07b",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Evaluation Type",
+                "type": "PlumeRandomnessEvaluation",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "22a3c562-7773-445a-9ab9-e9983e17f59c",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Randomness Mode",
+                "type": "PlumeRandomnessMode",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 39,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "f4219af6-93cd-4e5b-9610-247eb30bd5c5",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Override Seed",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 41,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 240.0
+            }
+          },
+          {
+            "id": "4a7dd9be-2e8f-4133-90d9-2bb1baf5f734",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Fixed Random Seed",
+                "type": "bool",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 42,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 320.0
+            }
+          },
+          {
+            "id": "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "CalculateRandomRangeInteger",
+                "script": "8d142548-6e34-47a2-a623-b1147f32040f",
+                "scriptVersion": "d5b14f40-e697-4f32-96d5-6e9fe2be1f34",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "Integer Min",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Integer Max",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Seed",
+                    "type": "int",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Evaluation Type",
+                    "type": "PlumeRandomnessEvaluation",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Randomness Mode",
+                    "type": "PlumeRandomnessMode",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Override Seed",
+                    "type": "bool",
+                    "isStatic": true
+                  },
+                  {
+                    "name": "Fixed Random Seed",
+                    "type": "bool",
+                    "isStatic": true
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "RandomValue",
+                    "type": "int",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Integer Min": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Integer Max": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "a661e9b0-ffd1-44bf-a211-d3754f4a70fd",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "RandomBool",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "ee49d4b6-f798-48a4-b9a2-47a706670971",
+              "Output"
+            ],
+            "to": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "Seed"
+            ]
+          },
+          {
+            "from": [
+              "3ffee1b7-1c11-4474-b7e2-99c25230c07b",
+              "Output"
+            ],
+            "to": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "Evaluation Type"
+            ]
+          },
+          {
+            "from": [
+              "22a3c562-7773-445a-9ab9-e9983e17f59c",
+              "Output"
+            ],
+            "to": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "Randomness Mode"
+            ]
+          },
+          {
+            "from": [
+              "f4219af6-93cd-4e5b-9610-247eb30bd5c5",
+              "Output"
+            ],
+            "to": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "Override Seed"
+            ]
+          },
+          {
+            "from": [
+              "4a7dd9be-2e8f-4133-90d9-2bb1baf5f734",
+              "Output"
+            ],
+            "to": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "Fixed Random Seed"
+            ]
+          },
+          {
+            "from": [
+              "6f3b9926-dfbd-46fe-9e81-28e4b97ced92",
+              "RandomValue"
+            ],
+            "to": [
+              "a661e9b0-ffd1-44bf-a211-d3754f4a70fd",
+              "RandomBool"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

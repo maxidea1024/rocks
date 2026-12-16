@@ -140,6 +140,18 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
     return true;
 }
 
+// 고정 id 표에서 id의 줄이다(표에 없으면 준비 실패 — 시험 결함).
+inline const PlumeEngineScriptEntry& BenchEntry(AssetId id) noexcept {
+    for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+        if (entry.id == id) {
+            return entry;
+        }
+    }
+
+    plume_compiler_test::Need(false, "bench entry is not in the engine script table");
+    return PlumeEngineScripts[0];
+}
+
 // 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
 // 노출 버전).
 class ModuleBench final : public PlumeScriptResolver {
@@ -320,11 +332,16 @@ struct BenchCompile {
     BenchCompile(ModuleBench& bench, plume_compiler_test::SystemDoc& system,
                  Span<const PlumeSystemCompileEmitter> emitters,
                  Span<const PlumeCompileConstant> values = {}) noexcept
+        : BenchCompile(bench, BenchRequest(bench, system, emitters), values) {
+    }
+
+    // 요청을 그대로 컴파일한다(해석기는 요청 scripts — 시험 시스템 문서가 SystemDoc이 아닐 때).
+    BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
+                 Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
-        system.scripts = &bench;
-        auto compiled = CompilePlumeSystem(system.Request(bench.env, emitters));
+        auto compiled = CompilePlumeSystem(request);
         CHECK(static_cast<bool>(compiled));
         if (!compiled) {
             return;
@@ -364,6 +381,14 @@ struct BenchCompile {
         CHECK(read);
         CHECK(!read || data.emitters.Size() > 0);
         succeeded = read && data.emitters.Size() > 0;
+    }
+
+    // system의 해석기를 bench로 둔 요청이다.
+    static PlumeSystemCompileRequest BenchRequest(ModuleBench& bench,
+                                                  plume_compiler_test::SystemDoc& system,
+                                                  Span<const PlumeSystemCompileEmitter> emitters) noexcept {
+        system.scripts = &bench;
+        return system.Request(bench.env, emitters);
     }
 
     // 메시지에 code가 있는가.
