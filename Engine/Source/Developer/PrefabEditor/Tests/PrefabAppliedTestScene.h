@@ -306,6 +306,14 @@ struct AppliedScene {
             return false;
         }
 
+        // 형 바꿈 시험(Docs/Design/Prefab 16.41절)만 score를 본문에 남긴다(기본 0은 저장하지
+        // 않는다).
+        if (doomedScore != 0 && !world.With<SaveActor>(doomedActor, [&](SaveActor& value) noexcept {
+                value.score = doomedScore;
+            })) {
+            return false;
+        }
+
         GuidFill nestedGuids{nested.Value(), part.Value(), NestedPartNode};
         GuidFill bodyGuids{PrefabInstanceId{}, probe.Value(), ProbeNode};
         const PrefabInstanceId ids[] = {nested.Value()};
@@ -434,6 +442,8 @@ struct AppliedScene {
     SaveScene save;
     EditorSide scratch;
     Authored nodes;
+    // 0이 아니면 P 본문 SaveActor의 score다(Build 전에 둔다).
+    int32 doomedScore = 0;
     Guid keeper;
     Guid doomed;
     PrefabInstanceId instance;

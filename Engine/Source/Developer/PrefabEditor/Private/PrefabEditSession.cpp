@@ -47,6 +47,20 @@ Result<void> OpenForward(AssetDiagnostic* failure, ErrorCode error, AssetId asse
     return Result<void>::Failure(error);
 }
 
+// 열기가 남의 본문(중첩 배치·variant 기준) spawn에 실패한 원인 한 줄이다(Docs/Design/Prefab
+// 16.41절 H5 — 본문 해석 원인 Error의 label에는 asset이 없다). what은 "nested prefab"·"variant
+// base"다. 층 원형(추가 중첩을 붙인 원형)은 그래프마다 asset을 두지 않아 원인이 그 층일 수 있으므로
+// 문구가 그것도 말한다(H5 한계).
+void LogOpenSpawnFailed(AssetId asset, const char* what, AssetId other, ErrorCode error,
+                        const AssetDiagnostic* failure) noexcept {
+    const AssetDiagnosticCode code = failure != nullptr ? failure->code : AssetDiagnosticCode::None;
+    Log::Error(LogPrefabEditSession,
+               "Prefab {Prefab} could not be opened: its {What} {Other} (or one of its nested "
+               "layers) could not be spawned ({Error}, {Code})",
+               asset.value, StringView(what), other.value, ErrorCodeName(error),
+               AssetDiagnosticName(code));
+}
+
 bool HasNestedInstance(const PrefabOverrideSet& set) noexcept {
     for (const PrefabAddedNode& node : set.added) {
         if (node.kind == PrefabAddedNodeKind::NestedInstance) {
@@ -442,6 +456,8 @@ struct PrefabEditOpenAccess {
         }
 
         (void)out.actors_.TryAppend(placed.Value().actors.View());
+        // 형이 바뀐 저장 필드 수다(16.41절 H6 — SkipAndReport 놓기만 0이 아닐 수 있다).
+        out.retypedFields_ = placed.Value().retypedFields;
         if (options.added != nullptr) {
             *options.added = Move(added);
         }
@@ -601,6 +617,7 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
                        ? SpawnPrefab(prefabs, lease, params, failure)
                        : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
     if (!spawned) {
+        LogOpenSpawnFailed(asset, "variant base", archetype->Asset(), spawned.Error(), failure);
         return OpenForward(failure, spawned.Error(), asset);
     }
 
@@ -720,6 +737,17 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         input.level.IsNull()) {
         Log::Error(LogPrefabEditSession,
                    "Prefab {Prefab} open needs a package set, placements, an asset and a level",
+                   asset.value);
+        return OpenFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    // SkipAndReport는 사용자 편집 열기만 준다(16.41절 H1): Apply·Make variant 열기가 받으면
+    // 기본값이 저장될 수 있으므로 거부한다.
+    if (input.retypedField == RetypedFieldPolicy::SkipAndReport &&
+        (input.apply != nullptr || !input.variantBase.IsNull())) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} cannot be opened for apply or make variant with stored fields "
+                   "of a changed type reset to defaults",
                    asset.value);
         return OpenFail(failure, ErrorCode::InvalidArgument, asset);
     }
@@ -944,6 +972,8 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
     for (const PrefabPlacement& nested : copied.nested) {
         auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
         if (!spawned) {
+            LogOpenSpawnFailed(asset, "nested prefab", nested.prefab.asset, spawned.Error(),
+                               failure);
             return fail(spawned.Error());
         }
 
@@ -953,6 +983,8 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
     for (const PrefabPlacement& nested : addedNested) {
         auto spawned = SpawnPrefabPlacement(placements, input.level, nested, input.issues, failure);
         if (!spawned) {
+            LogOpenSpawnFailed(asset, "nested prefab", nested.prefab.asset, spawned.Error(),
+                               failure);
             return fail(spawned.Error());
         }
 
@@ -971,10 +1003,31 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         options.overrides = bodySet;
         options.issues = input.issues;
         options.references = &references;
+        // 자기 본문만 호출자가 고른 정책이다(16.41절 H1 — Apply·Make variant는 Reject).
+        options.retypedField = input.retypedField;
         if (auto placed = PlaceBody(prefabs, bodyArchetype, input.level, out, options, failure);
             !placed) {
             return fail(placed.Error());
         }
+    }
+
+    // 형이 바뀐 값을 클래스 기본값으로 읽었다 — 저장하면 옛 값을 잃으므로 읽기 전용이다(16.41절
+    // H2). 패키지가 열려 있는 동안 계속된다(닫기는 호출자 몫 — H9).
+    if (out.retypedFields_ != 0) {
+        // 패키지는 1단계에서 열었으므로 실패하지 않지만, 실패하면 놓은 본문 Actor도 치운다.
+        if (auto marked = set.MarkReadOnly(asset); !marked) {
+            for (const ObjectHandle actor : out.actors_) {
+                (void)world.DestroyActor(actor);
+            }
+
+            return fail(marked.Error());
+        }
+
+        Log::Warning(LogPrefabEditSession,
+                     "Prefab {Prefab} opened read-only: {Retyped} stored field values changed "
+                     "type; they were reset to the class defaults; restore the old field types to "
+                     "keep them",
+                     asset.value, out.retypedFields_);
     }
 
     out.aliases_ = Move(aliases);
@@ -1026,6 +1079,7 @@ void PrefabEditSession::Clear() noexcept {
     pathAliases_.Clear();
     variant_ = PrefabInstanceId{};
     base_ = AssetId{};
+    retypedFields_ = 0;
 }
 
 PrefabSaveInput PrefabEditSession::SaveInput(PrefabWorld& prefabs) noexcept {
@@ -1037,6 +1091,7 @@ PrefabSaveInput PrefabEditSession::SaveInput(PrefabWorld& prefabs) noexcept {
     input.variant = variant_;
     input.aliases = aliases_.View();
     input.pathAliases = pathAliases_.View();
+    input.retypedFields = retypedFields_;
     return input;
 }
 
@@ -1046,11 +1101,13 @@ Result<Guid> PrefabEditSession::Lookup(ObjectHandle node, void* user) noexcept {
 
 Result<void> OpenPrefabForEditing(PrefabWorld& prefabs,
                                   const SharedPtr<const PrefabArchetype>& archetype,
-                                  ObjectHandle level, PrefabEditSession& out,
-                                  AssetDiagnostic* failure) noexcept {
+                                  ObjectHandle level, RetypedFieldPolicy retypedField,
+                                  PrefabEditSession& out, AssetDiagnostic* failure) noexcept {
     out.Clear();
-    if (auto placed = PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out,
-                                                      PrefabPlaceOptions{}, failure);
+    PrefabPlaceOptions place;
+    place.retypedField = retypedField;
+    if (auto placed =
+            PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out, place, failure);
         !placed) {
         out.Clear();
         return placed;

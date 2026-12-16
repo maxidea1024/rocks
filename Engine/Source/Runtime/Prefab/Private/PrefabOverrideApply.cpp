@@ -1770,6 +1770,10 @@ Result<void> SpawnRequiredHooks::Report(const FieldDiagnostic& diagnostic) noexc
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (diagnostic.kind == FieldDiagnosticKind::RetypedField) {
+        ++retypedFields;
+    }
+
     return Result<void>::Success();
 }
 

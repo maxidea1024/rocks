@@ -1276,6 +1276,17 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
                                    asset);
     }
 
+    // 형이 바뀐 값을 클래스 기본값으로 읽은 세션은 어느 asset에도 쓰지 않는다(Docs/Design/Prefab
+    // 16.41절 H8 — 패키지를 열기 전에 본다. 다른 asset에 저장해도 옛 값이 기본값으로 바뀐다).
+    if (input.retypedFields != 0) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} cannot be saved from a session that opened {Retyped} stored "
+                   "field values with a changed type",
+                   asset.value, input.retypedFields);
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::NewerVersion,
+                                   ErrorCode::Unsupported, asset);
+    }
+
     auto package = OpenPrefabPackage(set, asset, failure);
     if (!package) {
         return PrefabEditForward<Out>(failure, package.Error(), asset);
