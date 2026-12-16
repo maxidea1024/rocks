@@ -89,6 +89,10 @@ enum class PropertyBagError : uint8 {
     PropertyTypeMismatch
 };
 
+// 묶음 wire(WireType::PropertyBag — 리플렉션 B9n)의 형식 버전이다. 서술 칸이나 종류·컨테이너 번호가
+// 바뀌면 올린다(배치 해시 도메인 PropertyBagHashDomain도 함께 — StateTree SRD12).
+inline constexpr uint8 PropertyBagFormatVersion = 1;
+
 // 한 묶음의 속성 수 상한이다(Record 필드 상한 RecordLimits::maxFields와 같다).
 inline constexpr usize MaxPropertyBagProperties = 4096;
 

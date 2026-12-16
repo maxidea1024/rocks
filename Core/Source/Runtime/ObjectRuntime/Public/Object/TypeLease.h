@@ -97,7 +97,8 @@ public:
     //   }
     bool ContainsWeakReference() const noexcept;
 
-    // InstancedStruct 값(ValueKind::InstancedStruct — 단일 멤버·원소 배열·정적 배열·Map 값 멤버)을
+    // InstancedStruct 값(ValueKind::InstancedStruct — 단일 멤버·원소 배열·정적 배열·Map 값
+    // 멤버)이나 PropertyBag 값(ValueKind::PropertyBag — 같은 자리, 리플렉션 B9n)을
     // 담는지다(리플렉션 B9j). 등록이 계산한 형질이며 중첩 struct 멤버와 struct 원소 배열·Optional·
     // Map 멤버의 대상 struct에서 전파되고 Transient 멤버도 센다. 이것이 참인 struct는
     // InstancedStruct의 내용이 될 수 없고(중첩 금지 — detail::CheckInstancedStructContent,

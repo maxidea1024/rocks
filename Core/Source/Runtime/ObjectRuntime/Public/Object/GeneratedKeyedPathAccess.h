@@ -215,8 +215,10 @@ Result<void> InsertPathKey(PathCursor& cursor, Container& container, const Looku
             return Result<void>::Success();
         }
     } else {
-        static_assert(Target == ValueKind::Struct || Target == ValueKind::InstancedStruct,
-                      "only struct- and InstancedStruct-valued maps insert default values");
+        static_assert(Target == ValueKind::Struct || Target == ValueKind::InstancedStruct ||
+                          Target == ValueKind::PropertyBag,
+                      "only struct-, InstancedStruct- and PropertyBag-valued maps insert default "
+                      "values");
         static_assert(IsNothrowAssignableV<Value&, Value&&>,
                       "map struct values must be nothrow move assignable");
         if (Value* existing = known ? container.Find(lookup) : nullptr) {
@@ -328,7 +330,8 @@ Result<void> ErasePathKey(PathCursor& cursor, Container& container, const Lookup
             return pinned;
         }
 
-        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct) {
+        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct ||
+                      Target == ValueKind::PropertyBag) {
             // 소멸을 게시(와 고정 해제) 뒤로 미루려고 붙잡는다.
             [[maybe_unused]] Value previous(Move(*value));
             if (!container.Erase(lookup)) {
@@ -622,6 +625,9 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
     constexpr bool structValue = !set && Target == ValueKind::Struct;
     // InstancedStruct 값 Map(리플렉션 B9j)은 값 struct Map처럼 넣고 지우며 값으로 내려간다.
     constexpr bool instancedValue = !set && Target == ValueKind::InstancedStruct;
+    // PropertyBag 값 Map(리플렉션 B9n)은 빈 묶음을 넣고 지운다. 값으로 내려가기는 B9n3이 연다
+    // (PathPropertyBag).
+    constexpr bool bagValue = !set && Target == ValueKind::PropertyBag;
     const PathFrame& frame = cursor.Frame();
     const PathOperation operation = cursor.Operation();
     if (frame.selector == PathSelector::None) {
@@ -676,6 +682,13 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
             }
 
             return PathInstanced(cursor, *value);
+        } else if constexpr (bagValue) {
+            Value* value = known ? container.Find(lookup) : nullptr;
+            if (!value) {
+                return cursor.FailMissingKey();
+            }
+
+            return PathPropertyBag(cursor, *value);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotStruct);
         }
@@ -693,7 +706,7 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
         cursor.SetLength(known && container.Contains(lookup) ? 1 : 0);
         return Result<void>::Success();
     case PathOperation::InsertKey:
-        if constexpr (set || structValue || instancedValue) {
+        if constexpr (set || structValue || instancedValue || bagValue) {
             return InsertPathKey<Target>(cursor, container, lookup, known);
         } else {
             return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::InvalidValue);
@@ -717,7 +730,7 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
     case PathOperation::Write:
         if constexpr (set) {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotMap);
-        } else if constexpr (structValue || instancedValue) {
+        } else if constexpr (structValue || instancedValue || bagValue) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
         } else {
             Value* value = known ? container.Find(lookup) : nullptr;

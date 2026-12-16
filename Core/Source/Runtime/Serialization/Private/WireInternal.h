@@ -20,6 +20,11 @@ struct WireAccess {
         return Span<const uint8>(reader.source_.Data() + reader.position_, reader.Remaining());
     }
 
+    // reader의 값 하나 byte 상한(ArchiveLimits::maxValueBytes)이다(길이 prefix 내용 검사).
+    static usize MaxValueBytes(const ArchiveReader& reader) noexcept {
+        return reader.limits_.maxValueBytes;
+    }
+
     // 실패한 복합 읽기가 cursor를 호출 전 위치로 되돌린다(소비한 예산은 환급하지 않는다).
     static void Rewind(ArchiveReader& reader, usize position) noexcept {
         reader.position_ = position;

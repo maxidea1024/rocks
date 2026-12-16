@@ -27,7 +27,8 @@ namespace {
 // 2026-12-11 CaptionTarget 추가, 2026-12-12 클래스 migrate fixture 셋 추가 — Prefab PF7g0,
 // 2026-12-16 NativeEditHolder·NativeEditHolderChild 추가 — Strata NP1, 같은 날
 // EditCompanionTarget·EditCompanionChild 추가 — Strata EF1, CookedLevelHolder·
-// CookedLevelHolderChild·CookedLevelHolderGrandchild·CookedLevelPlain 추가 — LevelPackage TNR13b1).
+// CookedLevelHolderChild·CookedLevelHolderGrandchild·CookedLevelPlain 추가 — LevelPackage TNR13b1,
+// PropertyBagHolder 추가 — 리플렉션 B9n).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -135,6 +136,9 @@ constexpr const char* GoldenLines[] = {
     "3c20eb80-8945-4c9b-a02a-c0054b9b61c8 present "
     "3708926563bf1590ae19dde31f287c698f6122a3454ee544a02b17bfac0e29cc "
     "3256f2fe9b24eb48e193aad11a240c6ddd3eee3c98f581aca75408b2acd41bc6",
+    "3c36025d-00aa-441e-9958-15407d194ef5 present "
+    "4fac365f101ef1f8ae38fea745eaf6e8ce14955f06dacab71fe9154f4b0a9732 "
+    "4be5f5c6830b5525b9a2292184327d6883236796a849eb639cce5b95a3e6a6c9",
     "3e857728-824c-4dcb-9755-fb9a9370fa16 present "
     "f520bf9a19d8614ee07b4a14bca765d88f08f6e87eb0b340d38037f04e2194ea "
     "925fd4e9ff44795bb398e5a14346b70dce82905194ca461b8b4f2006c55767a4",
