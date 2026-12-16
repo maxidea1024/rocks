@@ -214,11 +214,12 @@ ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& 
                                 const AssetId& layerInfo, TerrainChangeSink& sink) noexcept;
 
 // layer(i)를 바로 아래 layer(i−1)로 합친다(UE CollapseLayer — 5.5절 TN2d2b2). component마다 두
-// layer만 보이게 켜서(숨김도) 섞은 높이와 최종 정규화 없는 칠 layer weight(16 bit 값의 내림 8
-// bit)를 i−1 항목에 쓰고(있던 weight 평면은 제자리, 없던 칠 layer는 0이 아닐 때 끝에 더하기, 모두
-// 0인 평면 빼기 — UE SetAlphaData), i를 지운다. i−1의 alpha·섞기 방식·빼기 표지는 그대로다(UE와
-// 같다 — 1이 아닌 alpha는 합친 값에 한 번 더 곱해진다). 칠 layer 섞기 값은 paintLayers에서
-// 찾는다(병합 처리와 같은 원천).
+// layer만 보이게 켜서(숨김도) 섞은 높이와 칠 layer weight(최종 정규화 뒤 16 bit 값의 내림 8 bit —
+// TerrainMerge::MergeIntermediateWeights)를 i−1 항목에 쓰고(있던 weight 평면은 제자리, 없던 칠
+// layer는 0이 아닐 때 끝에 더하기, 모두 0인 평면 빼기 — UE SetAlphaData), i를 지운다. i−1의
+// alpha·섞기 방식·빼기 표지는 그대로다(UE와 같다 — 1이 아닌 alpha는 합친 값에 한 번 더 곱해진다).
+// 칠 layer 섞기 값은 paintLayers에서 찾는다(병합 처리와 같은 원천). paintLayers·sink는 호출 동안만
+// 쓴다(붙잡지 않는다).
 //
 // 기록: component마다 i−1 바꿔 넣기(Removed 원래 항목·Added 결과), 그다음 component마다 i Removed.
 // 기록 byte가 sink.SnapshotBudgetBytes()를 넘으면(기록이 모두 성공한 뒤) Warning이다. 그 뒤
@@ -227,10 +228,10 @@ ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& 
 //
 // 오류: 없는 layer는 NotFound, 거부(CanCollapseTerrainEditLayer — 이유 글은 UE 그대로)는
 // InvalidArgument와 Warning, 진행 중 편집은 Busy, 주인이 editLayers 바꾸기를 거부하면 Unsupported와
-// Warning, 묶음 열기·불변식 위반(항목 없음)·섞기 값 없음·병합 입력 오류·할당 실패·sink 기록 실패·
-// editLayers 쓰기 실패는 그 오류와 원인 Error다(모두 아무것도 바꾸지 않는다). 목록을 바꾼 뒤의
-// 실패(불변식 위반·객체 없애기·병합 예약)는 그 오류와 Error이고 바뀐 것과 기록은 남는다(호출자가
-// Transaction을 Cancel해 되돌린다). 예:
+// Warning, 묶음 열기·불변식 위반(항목 없음, 묶음의 layer 순서가 지형 목록과 다름)·섞기 값 없음·병합
+// 입력 오류·할당 실패·sink 기록 실패· editLayers 쓰기 실패는 그 오류와 원인 Error다(모두 아무것도
+// 바꾸지 않는다). 목록을 바꾼 뒤의 실패(불변식 위반·객체 없애기·병합 예약)는 그 오류와 Error이고
+// 바뀐 것과 기록은 남는다(호출자가 Transaction을 Cancel해 되돌린다). 예:
 //   auto collapsed = CollapseTerrainEditLayer(world, terrain, upperGuid, paintLayers, sink);
 ROCKS_TERRAINTOOLS_API Result<void> CollapseTerrainEditLayer(World& world, ObjectHandle terrain,
                                                              const Guid& layer,
@@ -241,6 +242,7 @@ ROCKS_TERRAINTOOLS_API Result<void> CollapseTerrainEditLayer(World& world, Objec
 // layer를 그 보임·alpha대로 최종 병합한 높이와 0이 아닌 최종 칠 layer weight(병합 처리와 같은 식 —
 // 숨긴 layer 데이터는 버려진다)를 0번 항목으로 바꿔 넣고, 1번부터 끝까지 지운다. 0번의 height alpha
 // 평면·보임·alpha·빼기 표지는 그대로다(UE와 같다 — 0번이 숨김이면 결과도 숨은 채다).
+// paintLayers·sink는 호출 동안만 쓴다(붙잡지 않는다).
 //
 // 기록: component마다 0번 바꿔 넣기, 그다음 위 layer부터 layer마다 component마다 Removed(그때
 // 자리). 예산 Warning·목록 빼기(EditObjects 한 번)·맞바꾸기·항목 빼기·객체 없애기(DestroySubobjects

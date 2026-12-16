@@ -1,8 +1,9 @@
 // edit layer Collapse·Collapse All 시험이다(Docs/Design/Terrain 10장 TN2d2b2 — 에디터 데이터 빌드):
 // 거부 질의 순서와 이유 글, Collapse 결과 항목(숨긴 layer도 켜서 합침·다른 layer 빼기·두 layer 직접
-// 병합 높이·정규화 없는 weight 내림·구멍 layer·i−1 alpha와 빼기 표지 그대로·0 평면 빼기와 새 평면
-// 끝에 더하기), 기록 순서와 되돌리기·다시 적용, 예산 Warning, sink 기록·구조 함수·목록 쓰기 실패,
-// Busy, 섞기 값 없음, Collapse All 결과(직접 최종 병합·숨긴 layer 버림)와 합친 뒤 병합 처리 결과.
+// 병합 높이·최종 정규화 뒤 weight 내림·구멍 layer·i−1 alpha와 빼기 표지 그대로·0 평면 빼기와 새
+// 평면 끝에 더하기), 기록 순서와 되돌리기·다시 적용, 항목 순서가 목록 순서와 다를 때의 기록 자리,
+// 예산 Warning, sink 기록·구조 함수·목록 쓰기 실패, Busy, 섞기 값 없음, Collapse All 결과(직접 최종
+// 병합·숨긴 layer 버림)와 합친 뒤 병합 처리 결과.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -33,8 +34,32 @@ inline constexpr float CollapseUpperWeightAlpha = 0.316f;
 // rock(alpha 1 AlphaBlend): lerp(0, 100 / 255, 0.316) · 65535 → 8121 → 31.
 inline constexpr uint8 CollapseExpectedGrass = 195;
 inline constexpr uint8 CollapseExpectedRock = 31;
+// grass·rock이 FinalWeightBlending일 때 위 값의 중간 병합 8 bit 값이다: 50321·8121을 합으로 나눠
+// 56428·9107 → 내림 219·35(반올림이면 220, 정규화가 없으면 195·31).
+inline constexpr uint8 CollapseBlendedGrass = 219;
+inline constexpr uint8 CollapseBlendedRock = 35;
 // 다른 layer(합치지 않는 맨 위 layer)의 높이다(섞이면 결과가 달라진다).
 inline constexpr uint16 CollapseOtherHeight = 40000;
+// Reorder 뒤 장면의 edit layer 순서(Base·Upper·Splines) 번호와 항목 자리(Base·Splines·Upper)다.
+inline constexpr usize CollapseReorderedUpperIndex = 1;
+inline constexpr usize CollapseUpperEntryPosition = 2;
+inline constexpr usize CollapseSplinesEntryPosition = 1;
+
+// grass·rock을 FinalWeightBlending으로 주는 섞기 값 원천이다(구멍 layer는 정규화에서 빠진다).
+class CollapseBlendedTable final : public TerrainPaintLayerSource {
+public:
+    Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
+        auto found = table.Find(layerInfo, out);
+        if (found && !out.hole) {
+            out.blendMethod = TerrainLayerBlendMethod::FinalWeightBlending;
+        }
+
+        return found;
+    }
+
+private:
+    OpsPaintTable table;
+};
 
 // 장면의 component다(주인·region — region이 없으면 null).
 void CollapseComponents(OpsScene& scene, ObjectHandle (&out)[OpsClearComponents]) noexcept {
@@ -141,6 +166,26 @@ void CollapseCheckRecord(const OpsRecordedEntry& entry, ObjectHandle component, 
     CHECK(entry.change == change);
     CHECK(entry.position == position);
     CHECK(entry.hasData);
+}
+
+// 표준 layer 쌍의 위 layer grass weight와 두 layer weight alpha를 시험 값으로 둔다.
+void CollapseWeightAlphas(OpsScene& scene) noexcept {
+    World& world = scene.GetWorld();
+    const Guid base = OpsLayerGuid(OpsBase);
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    ObjectHandle components[OpsClearComponents] = {};
+    CollapseComponents(scene, components);
+    for (const ObjectHandle component : components) {
+        CollapseChangeEntry(world, component, upper, [](TerrainEditLayerData& entry) noexcept {
+            CollapseSetWeights(entry, OpsGrass, CollapseUpperGrass);
+        });
+    }
+
+    REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, base, TerrainToolTargetType::Weightmap,
+                                     CollapseBaseWeightAlpha));
+    REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, upper, TerrainToolTargetType::Weightmap,
+                                     CollapseUpperWeightAlpha));
+    (void)scene.TakeMergeKinds();
 }
 
 // 병합 처리 높이다(지형 전체 예약 뒤 처리).
@@ -301,7 +346,8 @@ TEST(Terrain_EditLayerCollapseRefusals) {
 }
 
 // Collapse는 i−1과 i만 섞는다: 숨긴 i도 켜고, 위의 다른 layer는 섞지 않는다. i−1 높이는 두 layer
-// 직접 병합이고 weight는 최종 정규화 없는 값의 내림(구멍 layer 포함 — 없던 평면은 끝에 더한다)이다.
+// 직접 병합이고 weight는 최종 정규화(여기서는 대상 없음) 뒤 값의 내림(구멍 layer 포함 — 없던 평면은
+// 병합 순서대로 끝에 더한다)이다.
 // i−1의 alpha·빼기 표지는 그대로다. 기록은 component마다 i−1 Removed·Added, 그다음 component마다 i
 // Removed이고, 되돌리면 두 항목이 byte까지 돌아오고 다시 적용하면 결과로 간다. i 객체를 없애고 전체
 // 병합을 예약한다.
@@ -314,20 +360,11 @@ TEST(Terrain_EditLayerCollapse) {
     const Guid upper = OpsLayerGuid(OpsUpper);
     ObjectHandle components[OpsClearComponents] = {};
     CollapseComponents(scene, components);
-    for (const ObjectHandle component : components) {
-        CollapseChangeEntry(world, component, upper, [](TerrainEditLayerData& entry) noexcept {
-            CollapseSetWeights(entry, OpsGrass, CollapseUpperGrass);
-        });
-    }
-
+    CollapseWeightAlphas(scene);
     REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, base, TerrainToolTargetType::Heightmap,
                                      CollapseBaseHeightAlpha));
-    REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, base, TerrainToolTargetType::Weightmap,
-                                     CollapseBaseWeightAlpha));
     REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, upper, TerrainToolTargetType::Heightmap,
                                      CollapseUpperHeightAlpha));
-    REQUIRE(SetTerrainEditLayerAlpha(world, scene.owner, upper, TerrainToolTargetType::Weightmap,
-                                     CollapseUpperWeightAlpha));
     REQUIRE(SetTerrainEditLayerSubtractive(world, scene.owner, base, OpsSand, true));
     REQUIRE(SetTerrainEditLayerVisible(world, scene.owner, upper, false));
     (void)scene.TakeMergeKinds();
@@ -372,9 +409,12 @@ TEST(Terrain_EditLayerCollapse) {
         const TerrainEditLayerData& result = results[index];
         CHECK(OpsSameHeights(result.heights, direct));
         CHECK(result.heightAlpha.IsEmpty());
-        // 있던 grass 평면은 제자리, 없던 rock·구멍은 끝에 더한다(alpha 평면 없음).
+        // 있던 grass 평면은 제자리, 없던 rock·구멍은 병합 순서(rock·grass·구멍 — AssetId 순)대로
+        // 끝에 더한다(alpha 평면 없음). 결과 순서는 병합 순서와 다르다.
         REQUIRE(result.weights.Size() == CollapsePaintCount);
         CHECK(result.weights[0].layerInfo == OpsGrass);
+        CHECK(result.weights[1].layerInfo == OpsRock);
+        CHECK(result.weights[2].layerInfo == EngineTerrainHoleLayerId);
         CHECK(CollapseUniformPlane(result, OpsGrass, CollapseExpectedGrass));
         CHECK(CollapseUniformPlane(result, OpsRock, CollapseExpectedRock));
         CHECK(CollapseUniformPlane(result, EngineTerrainHoleLayerId, OpsHoleWeight));
@@ -435,6 +475,112 @@ TEST(Terrain_EditLayerCollapse) {
 
     CHECK(scene.logs.ToolWarnings() == 0);
     CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// FinalWeightBlending 칠 layer는 Collapse에서도 정규화한다(UE 선택 렌더가 weight-blended 렌더러를
+// 붙인다): 두 layer 병합 값을 합으로 나눈 16 bit 값의 내림이다. 구멍 layer는 빠진다.
+TEST(Terrain_EditLayerCollapseFinalBlending) {
+    OpsScene scene(OpsLayerCount, true, true);
+    REQUIRE(scene.ready);
+    CollapseStandardPair(scene);
+    World& world = scene.GetWorld();
+    CollapseWeightAlphas(scene);
+    ObjectHandle components[OpsClearComponents] = {};
+    CollapseComponents(scene, components);
+
+    CollapseBlendedTable paintLayers;
+    TerrainDiscardChangeSink sink;
+    REQUIRE(
+        CollapseTerrainEditLayer(world, scene.owner, OpsLayerGuid(OpsUpper), paintLayers, sink));
+    for (const ObjectHandle component : components) {
+        const OpsFoundEntry found = OpsEntryOf(world, component, OpsLayerGuid(OpsBase));
+        REQUIRE(found.found);
+        CHECK(CollapseUniformPlane(found.data, OpsGrass, CollapseBlendedGrass));
+        CHECK(CollapseUniformPlane(found.data, OpsRock, CollapseBlendedRock));
+        CHECK(CollapseUniformPlane(found.data, EngineTerrainHoleLayerId, OpsHoleWeight));
+    }
+
+    CHECK(scene.logs.ToolWarnings() == 0);
+    CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// 항목 순서가 edit layer 순서와 다르면(Reorder는 항목을 옮기지 않는다) 기록 자리는 항목 자리이고
+// 되돌리면 항목이 원래 자리로 돌아온다. Collapse All은 위 layer부터 그때 자리로 뺀다.
+TEST(Terrain_EditLayerCollapseReordered) {
+    const bool modes[] = {false, true};
+    for (const bool all : modes) {
+        OpsScene scene(OpsLayerCount, true, true);
+        REQUIRE(scene.ready);
+        World& world = scene.GetWorld();
+        const Guid base = OpsLayerGuid(OpsBase);
+        const Guid splines = OpsLayerGuid(OpsSplines);
+        const Guid upper = OpsLayerGuid(OpsUpper);
+        REQUIRE(ReorderTerrainEditLayer(world, scene.owner, upper, CollapseReorderedUpperIndex));
+        (void)scene.TakeMergeKinds();
+        ObjectHandle components[OpsClearComponents] = {};
+        CollapseComponents(scene, components);
+        for (const ObjectHandle component : components) {
+            REQUIRE(OpsEntryOf(world, component, upper).position == CollapseUpperEntryPosition);
+            REQUIRE(OpsEntryOf(world, component, splines).position == CollapseSplinesEntryPosition);
+        }
+
+        TerrainEditLayerData before[OpsClearComponents][OpsLayerCount];
+        for (usize index = 0; index < OpsClearComponents; ++index) {
+            for (usize layer = 0; layer < OpsLayerCount; ++layer) {
+                before[index][layer] =
+                    OpsEntryOf(world, components[index], OpsLayerGuid(layer)).data;
+            }
+        }
+
+        OpsPaintTable paintLayers;
+        OpsRecordingSink sink;
+        if (all) {
+            REQUIRE(CollapseAllTerrainEditLayers(world, scene.owner, paintLayers, sink));
+            // 위 layer부터: Splines(항목 자리 1), 그다음 Upper(자리 2 — Splines가 빠져 1).
+            REQUIRE(sink.entries.Size() ==
+                    OpsClearComponents * (CollapseReplaceRecords + OpsLayerCount - 1));
+            usize next = OpsClearComponents * CollapseReplaceRecords;
+            for (usize index = 0; index < OpsClearComponents; ++index) {
+                CollapseCheckRecord(sink.entries[next++], components[index], splines,
+                                    TerrainLayerEntryChange::Removed, CollapseSplinesEntryPosition);
+            }
+
+            for (usize index = 0; index < OpsClearComponents; ++index) {
+                CollapseCheckRecord(sink.entries[next++], components[index], upper,
+                                    TerrainLayerEntryChange::Removed, CollapseSplinesEntryPosition);
+            }
+        } else {
+            REQUIRE(CollapseTerrainEditLayer(world, scene.owner, upper, paintLayers, sink));
+            REQUIRE(sink.entries.Size() ==
+                    OpsClearComponents * (CollapseReplaceRecords + CollapseRemoveRecords));
+            for (usize index = 0; index < OpsClearComponents; ++index) {
+                CollapseCheckRecord(sink.entries[index * CollapseReplaceRecords], components[index],
+                                    base, TerrainLayerEntryChange::Removed, 0);
+                CollapseCheckRecord(
+                    sink.entries[OpsClearComponents * CollapseReplaceRecords + index],
+                    components[index], upper, TerrainLayerEntryChange::Removed,
+                    CollapseUpperEntryPosition);
+                const OpsFoundEntry kept = OpsEntryOf(world, components[index], splines);
+                REQUIRE(kept.found);
+                CHECK(kept.position == CollapseSplinesEntryPosition);
+                CHECK(OpsSameEntry(kept.data, before[index][OpsSplines]));
+            }
+        }
+
+        OpsApplyEntries(world, sink, true);
+        for (usize index = 0; index < OpsClearComponents; ++index) {
+            for (usize layer = 0; layer < OpsLayerCount; ++layer) {
+                const OpsFoundEntry restored =
+                    OpsEntryOf(world, components[index], OpsLayerGuid(layer));
+                REQUIRE(restored.found);
+                CHECK(restored.position == layer);
+                CHECK(OpsSameEntry(restored.data, before[index][layer]));
+            }
+        }
+
+        CHECK(scene.logs.ToolWarnings() == 0);
+        CHECK(scene.logs.ToolErrors() == 0);
+    }
 }
 
 // Collapse weight 쓰기는 UE SetAlphaData 규칙이다: 모두 0이 된 평면은 alpha 평면이 없으면 빼고
@@ -587,7 +733,7 @@ TEST(Terrain_EditLayerCollapseAll) {
         CHECK(OpsSameEntry(OpsEntryOf(world, components[index], guids[0]).data, results[index]));
     }
 
-    // 합친 뒤 병합 처리 결과가 합치기 전과 같다(정규화 대상 칠 layer 없음).
+    // 합친 뒤 병합 처리 결과가 합치기 전과 같다(이 장면의 칠 layer는 정규화 대상이 아니다).
     Array<uint16> mergedAfter(TerrainAllocator());
     CollapseProcessedHeights(scene, mergedAfter);
     CHECK(OpsSameHeights(mergedAfter, mergedBefore));
