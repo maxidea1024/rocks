@@ -441,6 +441,10 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
 
         const RuntimeFieldOps* ops = base.FieldOps(index);
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
+        if (layout_ != nullptr) {
+            frame.fieldClass = layout_->FieldClassOf(BuilderTextView(EffectiveToolName(field)));
+        }
+
         if (auto collected = CollectEntry(field, schema, base.FieldStruct(index), frame,
                                           category.View(), named.Value(), entries);
             !collected) {
@@ -1106,6 +1110,7 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
     node.pathCount = frame.depth;
     node.keyStart = keyStart;
     node.keyCount = frame.keyCount;
+    node.fieldClass = frame.fieldClass;
     return Result<void>::Success();
 }
 
