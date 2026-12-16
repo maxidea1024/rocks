@@ -4,6 +4,7 @@
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssetsEditor/LevelComponentDataCooker.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>
@@ -113,6 +114,13 @@ public:
     Result<void> AddComponentDataCooker(TypeId nodeType,
                                         const LevelComponentDataCooker& cooker) noexcept;
 
+    // 레벨 cookKey의 Sparks 클래스 입력 공급을 건다(쿠킹 commandlet의 Sparks 쪽이 건다, null이면
+    // 뗀다 — Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a). 공급은 처리기보다 오래 산다.
+    // 공급이 없거나 본문에 Sparks 클래스가 없으면 cookKey는 공급이 없을 때와 같다.
+    void SetScriptClassKeySource(const LevelScriptClassKeySource* source) noexcept {
+        scriptClassKeys_ = source;
+    }
+
     // 프로젝트 agent 지문 표를 둔다(Docs/Design/Navigation 5.6절 NV5b2 —
     // ConfigureLevelCookNavigation이 부른다). 표가 있으면 쿠킹이 옮기는 navigation 데이터를 열어
     // 런타임에 버려질 agent(열 수 없음· 모르는 이름·지문 다름)를 Warning과 실행 진단으로 알린다.
@@ -142,6 +150,8 @@ private:
     Array<LevelPlacementCookerRow> placementCookers_;
     // 노드 형별 componentData 쿠커다(TypeId 순).
     Array<LevelComponentDataCookerRow> componentCookers_;
+    // Sparks 클래스 cookKey 입력 공급이다(없으면 null).
+    const LevelScriptClassKeySource* scriptClassKeys_ = nullptr;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를

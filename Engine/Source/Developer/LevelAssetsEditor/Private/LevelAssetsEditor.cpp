@@ -18,6 +18,7 @@
 
 #include "LevelComponentRows.h"
 #include "LevelEntityOrder.h"
+#include "LevelScriptBind.h"
 
 // 레벨 패키지 편집기 도구다(Docs/Design/LevelPackage 2.4·3.2절).
 namespace rocks {
@@ -412,7 +413,16 @@ Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopy
     options.names = registry.Names();
     ObjectRegistry temporary(allocator, context.types, NewLevelRegistryContext, options);
     const ObjectAccessContext access = temporary.OwnerAccess();
-    {
+    // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
+    const LevelScriptRegistryBinder* binder = FindLevelScriptRegistryBinder(&context.table);
+    bool bound = false;
+    if (auto bindResult = level_detail::BindLevelScriptRegistry(binder, temporary, source.original,
+                                                                "duplication", bound);
+        !bindResult) {
+        error = bindResult.Error();
+    }
+
+    if (error == ErrorCode::None) {
         WorldBodyLoadOptions load;
         load.configuration = ClassDefaultsConfiguration::Editor;
         load.keepUnresolvedEventBindings = true;
@@ -450,9 +460,13 @@ Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopy
         }
     }
 
-    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+    auto closed = temporary.Shutdown(access);
+    if (!closed && error == ErrorCode::None) {
         error = closed.Error();
     }
+
+    level_detail::ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(),
+                                             source.original, "duplication");
 
     if (error != ErrorCode::None) {
         return Result<void>::Failure(error);

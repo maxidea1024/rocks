@@ -266,7 +266,7 @@ void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexce
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
                  ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
-                 EditorNotifications& notifications) noexcept {
+                 EditorNotifications& notifications, EditorWorldServices& worldServices) noexcept {
     Allocator& allocator = *args.allocator;
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
@@ -372,7 +372,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellOuterSubsystems outerSubsystems(allocator);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
-                       outerSubsystems.Lookup(), EditorWorldEndHook{}, shellTags.Dictionary());
+                       outerSubsystems.Lookup(), EditorWorldEndHook{}, &worldServices,
+                       shellTags.Dictionary());
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {
@@ -1421,12 +1422,12 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     return RunWindows(args, renderer, font, extensions_, kinds_, menus_, commands_, shellCommands_,
-                      notifications_);
+                      notifications_, worldServices_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept
     : extensions_(allocator_), kinds_(allocator_), menus_(allocator_), commands_(allocator_),
-      shellCommands_(allocator_) {
+      shellCommands_(allocator_), worldServices_(allocator_) {
 }
 
 Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& context) noexcept {

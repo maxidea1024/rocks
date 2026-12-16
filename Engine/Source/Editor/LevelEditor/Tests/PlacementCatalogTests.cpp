@@ -15,6 +15,8 @@
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavigationModule.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
@@ -165,6 +167,28 @@ const PlacementItem* FindPlacementItem(const Array<PlacementItem>& items, TypeId
     return nullptr;
 }
 
+// text를 pseudo 문맥으로 풀면 pseudo 꼴(`[`로 시작)인지다(Docs/Design/Localization 6.2절 LZ5a3d —
+// 원문 그대로 보이는 자리 찾기). 풀지 못하면 거짓이다.
+bool PlacementShowsPseudo(const Text& text, const TextContextSnapshot& pseudo) noexcept {
+    auto shown = ResolveText(text, pseudo);
+    return shown.IsOk() && shown.Value().value.View().StartsWith("[");
+}
+
+// pseudo 언어 문맥이다(만들지 못하면 Fatal).
+TextContextSnapshot PlacementPseudoContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The pseudo test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The pseudo test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
 } // namespace
 
 TEST(PlacementCatalog_TablesFollowUeOrder) {
@@ -294,6 +318,22 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
         CHECK(plain->help.IsIdentical(help.Value()));
     }
     CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
+}
+
+// pseudo 문맥으로 모든 항목 이름·도움말이 pseudo 꼴이다(LZ5a3d).
+TEST(PlacementCatalog_PseudoShowsEveryName) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+    REQUIRE(catalog.Collect(PlacementCategory::All, {}, items));
+    REQUIRE(!items.IsEmpty());
+    const TextContextSnapshot pseudo = PlacementPseudoContext();
+    for (const PlacementItem& item : items) {
+        CHECK(PlacementShowsPseudo(item.displayName, pseudo));
+        CHECK(item.help.IsEmpty() || PlacementShowsPseudo(item.help, pseudo));
+    }
 }
 
 TEST(PlacementCatalog_RecentKeepsOrderAndDropsUnknown) {

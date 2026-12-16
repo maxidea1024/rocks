@@ -149,6 +149,7 @@ struct EditorShellArgs {
 class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
+class EditorWorldServices;
 class MenuRegistry;
 class ShellExtensions;
 
@@ -196,6 +197,12 @@ public:
     // EditorFramework/Notifications/EditorNotifications.h). 셸 주 창 오른쪽 아래에 알림을 띄운다
     // (셸 창이 없으면 NotReady). 셸 모듈이 살아 있는 동안 유효하다.
     virtual EditorNotifications& Notifications() noexcept = 0;
+
+    // 편집 World 서비스 목록이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 4 — 정의는
+    // EditorBackend/WorldEditing/EditorWorldServices.h). 기능 모듈이 Startup에서 편집 World마다
+    // 붙일 일을 started·ended 짝으로 등록하고(토큰) Shutdown에서 토큰을 놓는다. 셸 레벨 세션이 편집
+    // World를 열고 놓을 때 부른다. 셸 모듈이 살아 있는 동안 유효하다.
+    virtual EditorWorldServices& WorldServices() noexcept = 0;
 };
 
 } // namespace rocks::editor
