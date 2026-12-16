@@ -127,6 +127,35 @@ struct ItemDefinition {
 - 지금 [리플렉션 확장](../ReflectionExtensions.ko.md) 20절의 열린 문제(TextId 정체성: 복제 때 유지·재발급, 누가 발급하는가)를 이것으로 닫는다.
 - UI 위젯 에셋(WidgetAsset)의 버튼·레이블 문구도 Text 속성이므로 같은 규칙이다.
 
+**LZ5c1 구현 규칙** (2026-12-16 — 인스펙터 Text 편집기. 몫: 값 계산·id 발급은 편집 명령(EditorBackend — Strata 18장), 화면은 Inspector 값 칸(Strata 29장 STD112 표의 Text 행), 코드 문구 목록은 Localization. Strata 세션과 맞춘 뒤 구현한다)
+
+- **UE 대응**: `STextPropertyEditableTextBox`(`Editor/EditorWidgets/Private/STextPropertyEditableTextBox.cpp`). 칸은 원문을 편집하고(707–790행), 옆 고급 단추 메뉴에 "Localize" 체크(799–800행 — 끄면 culture invariant), String Table 고르기(49–130행 — 표·키 콤보, Unlink 단추), 식별(Package·Namespace·Key)이 있다. 확정(1146–1231행)은 빈 글자면 빈 Text, invariant는 invariant로 두고(첫 편집이 기본값이면 예외), 나머지는 안정 키(`GetStableTextId` — 같은 패키지에서 다른 문구가 같은 식별을 쓰면 새 키, 1421행 메시지)로 `ChangeKey`한다. 외부 String Table 참조는 원문을 편집할 수 없다(963–990행). 툴팁에 식별·원문·지금 표시가 있다(1013–1083행).
+- **값 세 종류와 칸의 모양**(6.4절 표):
+  - 에셋 문구(Localized)·번역 안 함(Invariant): 칸이 원문을 편집한다.
+  - 코드 문구(CodeLiteral): 칸은 원문을 읽기 전용으로 보인다(키가 원문의 주인 — UE 외부 String Table 참조와 같다). 메뉴의 "Unlink"가 같은 원문의 에셋 문구(새 id)로 바꾼다.
+  - 다른 값(Format·숫자 이력 — 저장할 수 없는 값)은 읽기 전용 칸이다(지금 읽기 전용 행과 같다).
+  - 대상마다 값이 다르면 빈 칸 + 힌트 "Multiple Values"(지금 글자 상자와 같다). 종류가 섞이면 칸은 편집할 수 있고 메뉴의 "Localize" 체크는 미정 상태다.
+- **편집 명령**(EditorBackend `EditCommands::SetText(header, targets, path, const TextEditRequest& request, title = {})`): `TextEditRequest{TextEditForm form; StringView source; StringView key;}` — `form`은 `Asset`·`Invariant`·`Code`다. 18.6절 1–8단계(필드 몫 — 값이 Text 필드·원소인지 포함)를 본 뒤 한 범위(비면 "Edit {Name}" — SetProperty와 같은 제목) 안에서 대상마다 값을 정해 쓴다. 모든 대상이 이미 그 값이면 기록 없이 Success다(SetProperty와 같다).
+  - `Asset`: `source`가 비면 빈 Text(UE `FText::GetEmpty`). 아니면 서식 문법을 확정 전에 검사한다(`ValidateTextPattern` — 5.2절, 틀리면 InvalidValue 거부·아무것도 쓰지 않음, 원인 오류 InvalidArgument). 대상마다 id: 지금 값이 에셋 문구이고 그 id를 같은 패키지(대상 객체의 에셋 — `AssetOfObject`)의 다른 Text 자리도, 이번 명령의 앞 대상도 쓰지 않으면 그 id를 둔다(원문만 바뀌어 번역은 낡음이 된다 — 6.4절 "원문 편집"). 아니면 `TryNewGuid`로 새 id다(처음 확정·Invariant·코드 문구에서 바꿈·같은 에셋 안 복사본·여러 대상이 같은 id). sourceRevision은 `CodeTextSourceRevision(source)`(4.3절 — 원문 파생)이다. 다른 자리 찾기는 패키지 객체마다 `reflection_text::VisitValues`(Text 값의 id 비교)다.
+  - `Invariant`: `Text::FromValue(source)`(서식 검사 없음 — UE `AsCultureInvariant`도 검사하지 않는다). 빈 `source`는 빈 Text다.
+  - `Code`: `Text::FindCodeText(key)`(지금 원문 — 코드 문구 등록부). 없는 키는 InvalidValue 거부(원인 NotFound). `source`는 보지 않는다.
+  - 형태 유지(UE 1150–1186행): 칸의 확정은 지금 값이 Invariant인 대상에는 `Invariant`로, 나머지에는 `Asset`으로 보낸다(대상마다 형태가 다르면 대상별로 — 명령을 형태별로 나눠 한 Transaction에 묶는다). 기본값에서 처음 편집할 때 invariant를 푸는 UE 예외는 두지 않는다(Rocks 기본값 Invariant는 코드가 정한 것이다).
+  - 코드 문구 대상의 칸 확정은 없다(읽기 전용 칸).
+- **고급 메뉴**(값 칸 뒤 작은 아이콘 단추 — `MakeValueIconButton`, UE `SSimpleComboButton`): 위에서부터
+  - "Localize" 체크: 켜면 Invariant 대상을 `Asset`으로(같은 원문, 새 id), 끄면 에셋·코드 문구 대상을 `Invariant`로(지금 원문 — UE 1563–1611행). 코드 문구 대상을 끄는 것도 같다.
+  - "Code Text": 코드 문구 고르기 — 검색 칸 + 목록(키 byte 순, 행은 키와 원문). 고르면 모든 대상을 `Code`로. 목록은 코드 문구 등록부의 사본이다(아래). 비어 있으면 "No code texts available"(UE 171행).
+  - "Unlink": 코드 문구 대상이 있을 때만 켠다. 그 대상을 같은 원문의 `Asset`(새 id)으로.
+  - 읽기 전용 줄: 식별(코드 문구는 `Key <키>`, 에셋 문구는 `Id <Guid 정규 글자>`, Invariant는 `Not localized`), 원문, 지금 언어(에디터 UI 언어 — 8.4절 미리보기 언어가 켜져 있으면 그 언어)의 번역(해석 결과 — 원문과 같으면 `(no translation)`). 여러 대상이 다르면 "Multiple Values".
+  - 모든 메뉴 동작은 명령 하나(한 undo)다. 단추 아이콘은 Invariant면 경고 아이콘(UE 1625–1636행 — "이 문구는 번역되지 않는다" 툴팁 1621행), 아니면 설정 아이콘이다(`Engine/Content/Editor/Icons`의 SVG).
+- **툴팁**(칸): 메뉴의 읽기 전용 줄과 같은 내용(UE 1013–1083행). 미리보기 잠금(UE 1081행)은 두지 않는다 — 칸은 언제나 원문이고 번역은 메뉴·툴팁에만 보인다(6.4절 "원문 편집 잠금").
+- **서식 오류 표시**: 확정이 서식 문법으로 거부되면 칸이 오류 모양(글자 상자 오류 상태 — UE `SetTextError`)과 오류 툴팁(`TextPatternErrorName`과 위치)을 보이고 칸 글자는 입력한 그대로 둔다(고칠 수 있게). 다음 확정이 성공하거나 값이 다시 그려지면 지운다.
+- **코드 문구 목록**(Localization `CodeTextRegistry.h`): `Result<void> CopyCodeTextRegistry(Array<CodeTextEntry>& out)` — 등록부 사본(키·원문 String, 키 byte 순). 오류: 할당 실패(out은 비운다). 등록부가 비었으면 빈 목록이다(에디터는 원문 언어 JSON5로 채운다 — LZ3h4).
+- **시험**:
+  - EditorBackend `EditCommandsText_*`: 처음 확정의 새 id, 원문 편집은 id 유지, 같은 패키지 안 같은 id의 다른 자리 → 새 id(다른 패키지의 같은 id는 이 단계 밖 — LZ5c3 text-check), 여러 대상의 같은 id → 앞 대상 유지·뒤 대상 새 id, 서식 오류 InvalidValue·쓰기 없음, Invariant 유지, Code 고르기·없는 키 거부, 같은 값 기록 없음, undo가 이전 Text(id 포함)로.
+  - Inspector `InspectorText_*`(헤드리스): 세 종류의 칸(편집·읽기 전용), Multiple Values, 확정 경로(형태 유지), 메뉴 동작 셋, 오류 표시와 지우기.
+  - Localization `CodeTextRegistry_Copy`: 정렬·빈 등록부·할당 실패.
+  - 화면: Sandbox·Strata 스냅샷으로 칸과 메뉴를 직접 확인한다(push 전 — 9장).
+
 ### 6.5 언어별 에셋 교체
 
 문자열이 아닌 대상은 같은 에셋의 언어별 판으로 바꾼다. 참조하는 쪽(코드·레벨·위젯)은 원본 경로만 안다.
