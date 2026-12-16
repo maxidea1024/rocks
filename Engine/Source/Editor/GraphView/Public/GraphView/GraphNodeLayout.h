@@ -56,6 +56,11 @@ struct GraphNodeLayout {
     // 제목 색 칸과 제목 글자 자리다.
     Box2<float> title;
     Box2<float> titleText;
+    // 핀 영역(제목 아래부터 핀 줄과 위아래 여백까지 — 노드 폭 전체)과 입력·출력 열 경계 x다(MEG2 —
+    // 출력 열은 출력 줄 내용의 최대 폭으로 오른쪽에 붙고 남는 폭은 입력 열이 갖는다). 출력 핀이
+    // 없으면 경계는 노드 폭(입력 열만), 입력 핀이 없고 출력 핀이 있으면 0(출력 열만)이다.
+    Box2<float> pinArea;
+    float columnSplit = 0.0f;
     Array<GraphPinRowLayout> inputs;
     Array<GraphPinRowLayout> outputs;
     bool hasBanner = false;
@@ -67,10 +72,11 @@ struct GraphNodeLayout {
 };
 
 // 노드 기본 시각의 배치를 계산한다(Docs/Design/NodeGraph 11.4절 NG5b — UE SGraphNode·SGraphPin
-// 배치식). 위에서 아래로 제목, 핀 영역(왼쪽 열 입력·오른쪽 열 출력), 비활성 띠, 오류 줄, 고급
-// 화살표 줄이다. 핀 줄 높이 = slot 위 + 안쪽 + max(그림, 이름, 편집기) + 안쪽 + slot 아래, 노드 폭
-// = max(제목, 입력 열 + 출력 열, 띠·오류·화살표). 끝점은 입력 x = slot 왼쪽 + 안쪽, 출력 x = 폭 −
-// slot 오른쪽 − 안쪽이다. LOD와 무관하다(GD-V6). 이름 + 간격 + 편집기 폭이 pinValueWrapWidth를
+// 배치식, 11.4.10절 ME0). 위에서 아래로 제목, 핀 영역(왼쪽 열 입력·오른쪽 열 출력), 비활성 띠, 오류
+// 줄, 고급 화살표 줄이다. 핀 줄 높이 = max(pinRowMinHeight, slot 위 + 안쪽 + max(그림, 이름,
+// 편집기) + 안쪽 + slot 아래)이고 핀 위젯은 줄 안 세로 가운데다. 노드 폭 = max(minNodeWidth, 제목,
+// 입력 열 + 출력 열, 띠·오류·화살표). 끝점은 입력 x = slot 왼쪽 + 안쪽, 출력 x = 폭 − slot 오른쪽 −
+// 안쪽이다. LOD와 무관하다(GD-V6). 이름 + 간격 + 편집기 폭이 pinValueWrapWidth를
 // 넘으면 편집기를 이름 아래 줄(이름 왼쪽에 맞춤, 간격 pinValueWrapGap)로 내리고 그림·이름·끝점은 첫
 // 줄 가운데다(11.4.7절 GD-V53).
 //

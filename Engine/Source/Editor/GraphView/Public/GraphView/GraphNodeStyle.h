@@ -15,79 +15,98 @@ struct GraphMargin {
     float bottom = 0.0f;
 };
 
-// 그래프 노드 기본 시각의 모양 값이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13·NG5b4 GD-V31–35).
-// UE 값 그대로인 것(글꼴·여백·핀 그림 크기·비활성 배율)과 평면 모양으로 새로 정한 것(본문·테두리·
-// 제목 색 배율·아래 줄·말풍선 — 그라데이션·흐린 그림자 없음)이 있다. 단위는 그래프 좌표(1:1에서
-// 패널 1단위)다.
+// 그래프 노드 기본 시각의 모양 값이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13·NG5b4 GD-V31–35,
+// 11.4.10절 ME0 — Docs/Design/MaterialEditor 3장 MEG1–MEG8). UE 값 그대로인 것(핀 그림 상자·비활성
+// 배율·핀 값 폭)과 정돈한 평면 모양(열 바탕 둘·제목 단색과 위 띠·고리 핀·하늘색 선택 — 그라데이션·
+// 흐린 그림자 없음)이 있다. 색은 선형 값이고 주석은 sRGB다. 단위는 그래프 좌표(1:1에서 패널
+// 1단위)다.
 //
 // 사용 예:
 //   GraphNodeStyle style;
 //   style.bodyCornerRadius = 4;
 //   canvas->SetNodeStyle(style);
 struct GraphNodeStyle {
-    // 제목 Bold 10·핀 이름 Regular 9(UE Graph.Node.NodeTitle·PinName).
-    ui::FontStyle titleFont{ui::Typeface::Bold, 10.0f};
-    ui::FontStyle pinFont{ui::Typeface::Regular, 9.0f};
+    // 제목 Regular 13·핀 이름 Regular 12(MEG3·MEG4 — UE Bold 10·Regular 9보다 크게).
+    ui::FontStyle titleFont{ui::Typeface::Regular, 13.0f};
+    ui::FontStyle pinFont{ui::Typeface::Regular, 12.0f};
 
-    // 글자색(UE GetNodeTitleTextColor·SGraphPin::GetPinTextColor): 흰색, 비활성이면 제목 알파
-    // ×0.3·핀 이름 (1, 1, 1, 0.5), 고아 핀 이름은 빨강(비활성이면 알파 0.25).
-    LinearColor titleTextColor{1.0f, 1.0f, 1.0f, 1.0f};
+    // 글자색: 제목 sRGB #C8C8C8·핀 이름 #C4C4C4(MEG3·MEG4). 비활성이면 제목 알파 ×0.3·핀 이름
+    // 알파 0.5(UE GetNodeTitleTextColor·SGraphPin::GetPinTextColor), 고아 핀 이름은 빨강(비활성이면
+    // 알파 0.25).
+    LinearColor titleTextColor{0.5776f, 0.5776f, 0.5776f, 1.0f};
     float disabledTitleTextAlpha = 0.3f;
-    LinearColor pinTextColor{1.0f, 1.0f, 1.0f, 1.0f};
+    LinearColor pinTextColor{0.552f, 0.552f, 0.552f, 1.0f};
     float disabledPinTextAlpha = 0.5f;
     float disabledOrphanPinTextAlpha = 0.25f;
     // 비활성 핀 그림 알파 배율이다(UE SGraphPin 1197–1199행).
     float disabledPinIconAlpha = 0.5f;
 
-    // 여백(UE SGraphNode TitleBorderMargin, GraphEditorSettings 핀 slot 여백).
-    GraphMargin titlePadding{10.0f, 5.0f, 30.0f, 3.0f};
-    GraphMargin inputPinPadding{10.0f, 4.0f, 10.0f, 4.0f};
-    GraphMargin outputPinPadding{10.0f, 4.0f, 10.0f, 4.0f};
+    // 여백(MEG3·MEG4): 제목 10 넷(글자 위아래 10 — 13pt에서 제목 줄 약 36), 핀 slot 좌우
+    // 8·위아래 0(줄 높이는 pinRowMinHeight와 위젯 높이 중 큰 값이고 위젯은 줄 세로 가운데라 위아래
+    // 간격은 최소 높이가 만든다 — 11.4.10절).
+    GraphMargin titlePadding{10.0f, 10.0f, 10.0f, 10.0f};
+    GraphMargin inputPinPadding{8.0f, 0.0f, 8.0f, 0.0f};
+    GraphMargin outputPinPadding{8.0f, 0.0f, 8.0f, 0.0f};
     // 핀 위젯 안쪽 여백이다(UE SGraphPin SBorder 두 겹 기본 padding 2 + 2).
     float pinWidgetInset = 4.0f;
-    // 핀 그림–이름 간격이다(UE SideToSideMargin — 이름 없는 핀도 남는다).
-    float pinLabelGap = 5.0f;
+    // 핀 그림–이름 간격이고 이름–편집기 간격이다(MEG4 — 이름 없는 핀도 남는다).
+    float pinLabelGap = 6.0f;
     // 핀 영역 위아래 여백이다(UE SGraphNode 1117행).
     float pinAreaVerticalPadding = 3.0f;
     // 비활성 띠 좌우 여백(UE 993행), 고급 화살표 줄 여백(UE 1176행).
     float bannerHorizontalPadding = 2.0f;
     GraphMargin advancedArrowPadding{3.0f, 0.0f, 3.0f, 3.0f};
+    // 핀 줄 최소 높이다(MEG4 — 값 편집기가 더 높거나 내린 줄이면 그만큼 높다).
+    float pinRowMinHeight = 24.0f;
 
-    // 핀 그림 크기다(UE 기본 DataPinStyle VariantA 15×11, 흐름 12×16).
+    // 핀 그림 상자다(데이터 UE VariantA 15×11, 흐름 9×12 — MEG4, UE 12×16과 같은 비율).
     Vec2 dataPinIconSize{15.0f, 11.0f};
-    Vec2 flowPinIconSize{12.0f, 16.0f};
+    Vec2 flowPinIconSize{9.0f, 12.0f};
     // 흐린 그림자 크기다(UE Graph.Node.ShadowSize 12 — 평면 모양 기본은 0, 0이면 그리지 않는다,
     // GD-V32).
     float shadowSize = 0.0f;
 
-    // 비활성 배율(UE SGraphNode 644·658행): 제목색 ×(0.5, 0.5, 0.5, 0.4), 본문 알파 ×0.5.
-    LinearColor disabledTitleColorScale{0.5f, 0.5f, 0.5f, 0.4f};
+    // 비활성 본문 알파 배율이다(UE SGraphNode 658행 — 제목 칸·열 바탕·구분선에도 같은 배율, 제목
+    // 띠는 disabledTitleTextAlpha).
     float disabledBodyAlpha = 0.5f;
     // 비활성 띠 색이다(UE 줄무늬 그림 색 — 줄무늬 대신 단색).
     LinearColor disabledBannerColor{0.5f, 0.5f, 0.5f, 0.3f};
 
-    // 평면 본문(GD-V31): 반경, 불투명 단색(sRGB #2B2B2B), 테두리 색(sRGB #111111)·두께.
+    // 평면 본문(MEG2): 반경, 입력 열 바탕(sRGB #363636 — 노드 전체 바탕이기도 하다), 출력 열 바탕
+    // (#2C2C2C), 열 구분선(#222222)·두께, 테두리(#191919)·두께, 최소 폭.
     float bodyCornerRadius = 4.0f;
-    LinearColor bodyColor{0.0242f, 0.0242f, 0.0242f, 1.0f};
-    LinearColor bodyBorderColor{0.0056f, 0.0056f, 0.0056f, 1.0f};
+    LinearColor bodyColor{0.0369f, 0.0369f, 0.0369f, 1.0f};
+    LinearColor outputColumnColor{0.0252f, 0.0252f, 0.0252f, 1.0f};
+    LinearColor columnDividerColor{0.016f, 0.016f, 0.016f, 1.0f};
+    float columnDividerWidth = 1.0f;
+    LinearColor bodyBorderColor{0.0097f, 0.0097f, 0.0097f, 1.0f};
     float bodyBorderWidth = 1.0f;
-    // 제목 칸은 도메인 제목색 RGB에 이 배율을 곱한 단색이다(흰 제목 글자와 대비 — GD-V31).
-    float titleColorScale = 0.35f;
-    // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 빈 핀 고리 두께, 고급 화살표 줄 높이.
+    float minNodeWidth = 120.0f;
+    // 제목 줄(MEG3): 단색 바탕(sRGB #363636), 아래 구분선(#222222)·두께, 위 가장자리 도메인
+    // 제목색 띠 높이.
+    LinearColor titleBackgroundColor{0.0369f, 0.0369f, 0.0369f, 1.0f};
+    LinearColor titleDividerColor{0.016f, 0.016f, 0.016f, 1.0f};
+    float titleDividerWidth = 1.0f;
+    float titleStripeHeight = 2.0f;
+    // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 핀 고리 두께, 고급 화살표 줄 높이.
     LinearColor shadowColor{0.0f, 0.0f, 0.0f, 0.5f};
     float disconnectedRingThickness = 1.5f;
     float advancedArrowHeight = 16.0f;
     // 오류 줄(sRGB #B83A2E·흰 글자)과 경고 줄(sRGB #D9A400·sRGB #1A1A1A 글자 — 노랑 위 흰 글자는
-    // 대비가 낮다)이다(GD-V34).
+    // 대비가 낮다)이다(GD-V34). 줄 높이·글꼴·앞 아이콘 크기는 MEG8이다.
     LinearColor errorRowColor{0.4793f, 0.0423f, 0.0273f, 1.0f};
     LinearColor errorTextColor{1.0f, 1.0f, 1.0f, 1.0f};
     LinearColor warningRowColor{0.6935f, 0.3712f, 0.0f, 1.0f};
     LinearColor warningTextColor{0.0103f, 0.0103f, 0.0103f, 1.0f};
-    // 말풍선(GD-V35): 바탕(sRGB #3A3A3A)·테두리(sRGB #555555)·글자색(sRGB #E6E6E6), 테두리 두께,
-    // 안쪽 여백, 노드와의 간격, 반경.
-    LinearColor bubbleColor{0.0423f, 0.0423f, 0.0423f, 1.0f};
-    LinearColor bubbleBorderColor{0.0908f, 0.0908f, 0.0908f, 1.0f};
-    LinearColor bubbleTextColor{0.7913f, 0.7913f, 0.7913f, 1.0f};
+    float issueRowHeight = 20.0f;
+    ui::FontStyle issueFont{ui::Typeface::Regular, 11.0f};
+    float issueIconSize = 12.0f;
+    // 말풍선(MEG8): 바탕(sRGB #2A2A2A)·테두리(#3A3A3A)·글자색(#C8C8C8), 글꼴, 테두리 두께, 안쪽
+    // 여백, 노드와의 간격, 반경.
+    LinearColor bubbleColor{0.0232f, 0.0232f, 0.0232f, 1.0f};
+    LinearColor bubbleBorderColor{0.0423f, 0.0423f, 0.0423f, 1.0f};
+    LinearColor bubbleTextColor{0.5776f, 0.5776f, 0.5776f, 1.0f};
+    ui::FontStyle bubbleFont{ui::Typeface::Regular, 11.0f};
     float bubbleBorderWidth = 1.0f;
     float bubblePadding = 4.0f;
     float bubbleGap = 4.0f;
@@ -96,30 +115,40 @@ struct GraphNodeStyle {
     float advancedArrowGlyphSize = 8.0f;
     // 오류 줄 글자 둘레 여백이다(UE ErrorReporting 위젯 여백 근사).
     GraphMargin issuePadding{6.0f, 2.0f, 6.0f, 2.0f};
-    // 데이터 핀 원 지름이다(그림 상자 높이 11 − 1 — 원은 연결선 끝점 쪽 가장자리에 붙는다,
-    // GD-V33). UE VariantA 원 옆 작은 화살표는 그리지 않는다.
-    float dataPinDiameter = 10.0f;
-    // 선택 테두리(NG5c): 본문 바깥 간격·두께(그래프 단위)와 색(UE 선택 그림의 주황 sRGB 238·170·0 —
-    // BlackGlass_ExitNode_ShadowSelected.png, 선형 값).
-    float selectionOutlineGap = 2.0f;
+    // 데이터 핀 고리 지름과 연결되면 가운데 채우는 점 지름이다(MEG4 — 고리는 연결선 끝점 쪽
+    // 가장자리에 붙는다).
+    float dataPinDiameter = 9.0f;
+    float connectedDotDiameter = 4.0f;
+    // 선택 테두리(MEG6): 본문 바깥 간격·두께(그래프 단위)와 색(sRGB #44C0FF).
+    float selectionOutlineGap = 1.0f;
     float selectionOutlineWidth = 2.0f;
-    LinearColor selectionColor{0.854993f, 0.401978f, 0.0f, 1.0f};
+    LinearColor selectionColor{0.057805f, 0.527115f, 1.0f, 1.0f};
+    // hover 테두리(MEG6 — 포인터가 노드 위, 선택 테두리가 있으면 그것만): 색(sRGB #5A5A5A)·두께.
+    LinearColor hoverOutlineColor{0.1022f, 0.1022f, 0.1022f, 1.0f};
+    float hoverOutlineWidth = 1.0f;
 
     // 핀 값 편집기(Docs/Design/NodeGraph 11.4.7절 GD-V53·GD-V54 — UE SGraphPinNum SNumericEntryBox
     // MinDesiredValueWidth 18·원하는 폭 64·최대 400, SGraphPin SWrapBox PreferredSize 150,
     // SGraphPinEnum 폭 150): 수·글 칸 폭 최소·원하는·최대, 이름 + 간격 + 편집기가 넘으면 편집기를
-    // 이름 아래로 내리는 폭, 내린 줄과 이름 줄 사이 간격, Enum 칸 폭, 색 견본 크기(테두리 1은 색
-    // 선택기 버튼이 두른다).
+    // 이름 아래로 내리는 폭, 내린 줄과 이름 줄 사이 간격, Enum 칸 폭, 색 견본 크기(MEG5 — 테두리
+    // 1은 색 선택기 버튼이 두른다).
     float pinValueMinWidth = 18.0f;
     float pinValueDesiredWidth = 64.0f;
     float pinValueWrapWidth = 150.0f;
     float pinValueMaxWidth = 400.0f;
     float pinValueWrapGap = 2.0f;
     float pinValueEnumWidth = 150.0f;
-    Vec2 pinValueSwatchSize{16.0f, 16.0f};
+    Vec2 pinValueSwatchSize{14.0f, 14.0f};
     // 핀 값 글 칸 안쪽 여백이다(왼쪽·위·오른쪽·아래 — 테마 "NormalEditableTextBox"의 (8, 3, 8, 4)는
-    // 노드 안에서 넓어 줄인다, 나머지 모양은 테마 그대로).
+    // 노드 안에서 넓어 줄인다).
     Vec4 pinValueTextPadding{3.0f, 1.0f, 3.0f, 1.0f};
+    // 핀 값 칸 모양(MEG5): 바탕(sRGB #262626)·테두리(#1A1A1A — 두께 1)·반경과 글꼴이다. 테마
+    // "NormalEditableTextBox"의 보통·올림·읽기 전용 바탕과 모든 상태의 반경을 바꾸고 초점 외곽선
+    // 색은 테마 그대로 둔다.
+    LinearColor pinValueBackgroundColor{0.0194f, 0.0194f, 0.0194f, 1.0f};
+    LinearColor pinValueBorderColor{0.0103f, 0.0103f, 0.0103f, 1.0f};
+    float pinValueCornerRadius = 3.0f;
+    ui::FontStyle pinValueFont{ui::Typeface::Regular, 11.0f};
 };
 
 } // namespace rocks::editor

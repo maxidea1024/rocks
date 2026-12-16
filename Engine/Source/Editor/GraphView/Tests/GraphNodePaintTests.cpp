@@ -5,13 +5,16 @@
 #include <TestSupport/Test.h>
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/VectorImageResolver.h>
 #include <UiFramework/Text/TextLabel.h>
 
-// 노드 평면 그리기 시험이다(Docs/Design/NodeGraph 11.4절 NG5b4 GD-V31–35): 그라데이션·흐린 그림자
-// 없음(선택 노드·노드 층 포함, 그림자 크기를 주면 노드 층이 그린다), 테두리 상자(비활성은 테두리
-// 알파 × disabledBodyAlpha), 제목 칸 단색(제목색 × 배율), 데이터 핀만 있는 노드는 삼각형 기록
-// 없음(원 옆 화살표 없음), 원은 연결선 끝점 쪽 가장자리, 맨 아래 오류 줄·비활성 띠의 아래 모서리
-// 반경, 경고 줄 색·글자색, 말풍선 테두리.
+// 노드 평면 그리기 시험이다(Docs/Design/NodeGraph 11.4절 NG5b4 GD-V31–35, 11.4.10절 ME0):
+// 그라데이션·흐린 그림자 없음(선택 노드·노드 층 포함, 그림자 크기를 주면 노드 층이 그린다), 테두리
+// 상자(비활성은 테두리 알파 × disabledBodyAlpha), 제목 칸 단색 바탕과 도메인 색 띠, 데이터 핀만
+// 있는 노드는 삼각형 기록 없음(원 옆 화살표 없음), 고리는 연결선 끝점 쪽 가장자리·연결 핀만 점, 두
+// 열 바탕과 구분선, 맨 아래 오류 줄·비활성 띠의 아래 모서리 반경, 경고 줄 색·글자색·앞 아이콘,
+// 말풍선 테두리.
 
 using namespace rocks;
 
@@ -63,6 +66,72 @@ const ui::TextLabel* FindLabel(const GraphNodeElement& element, StringView text)
     return nullptr;
 }
 
+// 받은 키를 적고 키마다 다른 자리를 돌려주는 벡터 그림 resolver다(창·GPU 없는 시험에서 아이콘
+// 기록을 남긴다).
+class IssueIconProbe final : public ui::VectorImageResolver {
+public:
+    Result<ui::ResolvedVectorImage> Resolve(ui::VectorImageKey key, uint32 width,
+                                            uint32 height) noexcept override {
+        (void)width;
+        (void)height;
+        lastKey = key;
+        ui::ResolvedVectorImage image;
+        image.resource = SlotHandle{static_cast<uint32>(key.hash >> 48) + 1, 1};
+        return Result<ui::ResolvedVectorImage>::Success(image);
+    }
+
+    uint64 Revision() const noexcept override {
+        return 0;
+    }
+
+    ui::VectorImageKey lastKey{};
+};
+
+// 노드 전체 모양(네 모서리 radius)에서 잘라 칠한 영역 기록이 있는지다(본문 영역 칠하기 — 기록
+// 상자는 region 자리·크기이고 둥근 모양 크기는 노드 크기다).
+bool HasRegion(const GraphNodeElement& element, const ui::PaintList& list,
+               const Box2<float>& region, const LinearColor& color, float radius) noexcept {
+    const Vec2 size = element.Layout().size;
+    for (const ui::PaintBox& box : list.Boxes()) {
+        Vec2 origin;
+        if (!box.roundedBox || !SameColor(box.color, color) || !LocalOrigin(element, box, origin)) {
+            continue;
+        }
+
+        if (Near(box.roundedSize.x, size.x) && Near(box.roundedSize.y, size.y) &&
+            Near(box.cornerRadius.x, radius) && Near(box.cornerRadius.z, radius) &&
+            Near(origin.x, region.min.x) && Near(origin.y, region.min.y) &&
+            Near(box.geometry.size.x, region.Size().x) &&
+            Near(box.geometry.size.y, region.Size().y)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+LinearColor Faded(LinearColor color, float scale) noexcept {
+    color.a *= scale;
+    return color;
+}
+
+// ParamA에 경고, Add에 오류 표지를 건다.
+bool SetSampleIssues(CanvasBench& bench) noexcept {
+    Allocator& allocator = bench.env.allocator;
+    const auto make = [&](Guid node, GraphDiagnosticSeverity severity) noexcept {
+        GraphDiagnostic diagnostic(allocator);
+        diagnostic.graph = SampleMain;
+        diagnostic.node = node;
+        diagnostic.severity = severity;
+        (void)diagnostic.message.TryAssign("Check");
+        return diagnostic;
+    };
+    Array<GraphDiagnostic> diagnostics(allocator);
+    return diagnostics.TryPushBack(make(SampleParamA, GraphDiagnosticSeverity::Warning)) &&
+           diagnostics.TryPushBack(make(SampleAdd, GraphDiagnosticSeverity::Error)) &&
+           static_cast<bool>(bench.canvas->SetDiagnostics(diagnostics.View())) && bench.Paint();
+}
+
 } // namespace
 
 TEST(GraphView_NodePaintFlat) {
@@ -101,27 +170,19 @@ TEST(GraphView_NodePaintFlat) {
         CHECK(bordered);
     }
 
-    // 데이터 핀만 있는 노드(Add)는 삼각형 기록이 없다(원 옆 화살표 없음). 제목 칸은 제목색 × 배율
-    // 단색이다.
+    // 데이터 핀만 있는 노드(Add)는 삼각형 기록이 없다(원 옆 화살표 없음). 제목 칸은 단색 바탕이다
+    // (MEG3 — 노드 모양의 제목 영역 조각).
     const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
     REQUIRE(add != nullptr);
     REQUIRE(Paint(*add, list));
     usize meshes = 0;
-    bool titled = false;
-    const LinearColor title = add->Content().titleColor;
-    const float scale = style.titleColorScale;
-    const LinearColor flatTitle{title.r * scale, title.g * scale, title.b * scale, title.a};
     const float radius = style.bodyCornerRadius;
     for (const ui::PaintBox& box : list.Boxes()) {
         meshes += box.kind == ui::PaintBoxKind::Mesh ? 1 : 0;
-        if (Near(box.cornerRadius.x, radius) && Near(box.cornerRadius.z, 0.0f) &&
-            SameColor(box.color, flatTitle)) {
-            titled = true;
-        }
     }
 
     CHECK(meshes == 0);
-    CHECK(titled);
+    CHECK(HasRegion(*add, list, add->Layout().title, style.titleBackgroundColor, radius));
 
     // 알 수 없는 종류 노드는 맨 아래 오류 줄이고 아래 모서리만 둥글다.
     const GraphNodeElement* unknown = canvas.FindNodeElement(SampleUnknown);
@@ -181,49 +242,224 @@ TEST(GraphView_NodePaintDisabled) {
     CHECK(banner);
 }
 
-// 데이터 핀 원은 연결선 끝점 쪽 가장자리에 붙는다(입력은 그림 상자 왼쪽, 출력은 오른쪽).
-TEST(GraphView_NodePaintPinCircles) {
+// 데이터 핀 고리는 연결선 끝점 쪽 가장자리에 붙는다(입력은 그림 상자 왼쪽, 출력은 오른쪽).
+// 연결된 핀만 고리 가운데에 점을 채우고 열린 핀은 고리뿐이다(MEG4). 주 그래프 모든 노드의 데이터
+// 핀을 본다(연결된 핀과 열린 핀이 다 있다).
+TEST(GraphView_NodePaintPinRing) {
     CanvasBench bench;
     REQUIRE(bench.Make());
     editor::GraphCanvas& canvas = *bench.canvas;
     const GraphNodeStyle& style = canvas.NodeStyle();
-    const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
-    REQUIRE(add != nullptr);
+    const float diameter = style.dataPinDiameter;
+    const float dot = style.connectedDotDiameter;
     ui::PaintList list(bench.env.allocator);
-    REQUIRE(Paint(*add, list));
+    Array<Vec2> rings(bench.env.allocator);
+    Array<Vec2> dots(bench.env.allocator);
+    bool sawConnected = false;
+    bool sawOpen = false;
+    for (usize node = 0; node < canvas.NodeElementCount(); ++node) {
+        const GraphNodeElement* element = canvas.NodeElementAt(node);
+        REQUIRE(element != nullptr);
+        REQUIRE(Paint(*element, list));
 
-    // 원(가로세로 같은 둥근 상자, 반경 = 지름 / 2)의 노드 로컬 왼쪽 위 목록이다.
-    Array<Vec2> circles(bench.env.allocator);
-    float diameter = 0.0f;
-    for (const ui::PaintBox& box : list.Boxes()) {
-        const Vec2 size = box.roundedSize;
-        if (box.roundedBox && size.x > 0.0f && Near(size.x, size.y) &&
-            Near(box.cornerRadius.x, size.x * 0.5f)) {
+        // 원(가로세로 같은 둥근 상자, 반경 = 지름 / 2)의 노드 로컬 왼쪽 위 목록이다. 고리는
+        // 외곽선만, 점은 채움만이다.
+        rings.Clear();
+        dots.Clear();
+        for (const ui::PaintBox& box : list.Boxes()) {
+            const Vec2 size = box.roundedSize;
+            if (!box.roundedBox || !(size.x > 0.0f) || !Near(size.x, size.y) ||
+                !Near(box.cornerRadius.x, size.x * 0.5f)) {
+                continue;
+            }
+
             Vec2 origin;
-            REQUIRE(LocalOrigin(*add, box, origin));
-            REQUIRE(circles.TryPushBack(origin));
-            diameter = size.x;
-        }
-    }
-
-    REQUIRE(Near(diameter, style.dataPinDiameter));
-    const auto found = [&](float left, float middle) noexcept {
-        for (const Vec2& circle : circles) {
-            if (Near(circle.x, left) && Near(circle.y + diameter * 0.5f, middle)) {
-                return true;
+            REQUIRE(LocalOrigin(*element, box, origin));
+            if (Near(size.x, diameter) && box.outlineWidth > 0.0f) {
+                REQUIRE(rings.TryPushBack(origin));
+            } else if (Near(size.x, dot) && !(box.outlineWidth > 0.0f)) {
+                REQUIRE(dots.TryPushBack(origin));
             }
         }
 
-        return false;
-    };
-    REQUIRE(add->Layout().inputs.Size() > 0 && add->Layout().outputs.Size() > 0);
-    for (const auto& row : add->Layout().inputs) {
-        CHECK(found(row.icon.min.x, row.icon.Center().y));
+        const auto found = [](const Array<Vec2>& circles, float left, float middle,
+                              float size) noexcept {
+            for (const Vec2& circle : circles) {
+                if (Near(circle.x, left) && Near(circle.y + size * 0.5f, middle)) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        const auto check = [&](const editor::GraphPinRowLayout& row,
+                               const editor::GraphNodePinContent& pin, float ringLeft) noexcept {
+            if (pin.kind != PinKind::Data) {
+                return;
+            }
+
+            sawConnected = sawConnected || pin.connected;
+            sawOpen = sawOpen || !pin.connected;
+            const float middle = row.icon.Center().y;
+            CHECK(found(rings, ringLeft, middle, diameter));
+            const float dotLeft = ringLeft + (diameter - dot) * 0.5f;
+            CHECK(found(dots, dotLeft, middle, dot) == pin.connected);
+        };
+        const editor::GraphNodeLayout& layout = element->Layout();
+        const editor::GraphNodeContent& content = element->Content();
+        for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size();
+             ++index) {
+            check(layout.inputs[index], content.inputs[index], layout.inputs[index].icon.min.x);
+        }
+
+        for (usize index = 0; index < layout.outputs.Size() && index < content.outputs.Size();
+             ++index) {
+            check(layout.outputs[index], content.outputs[index],
+                  layout.outputs[index].icon.max.x - diameter);
+        }
     }
 
-    for (const auto& row : add->Layout().outputs) {
-        CHECK(found(row.icon.max.x - diameter, row.icon.Center().y));
+    CHECK(sawConnected);
+    CHECK(sawOpen);
+}
+
+// 두 열 바탕(MEG2): 노드 모양을 겹치지 않는 영역으로 잘라 칠한다 — 핀 영역의 입력 열(bodyColor,
+// 왼쪽부터 열 경계까지 — 남는 폭은 입력 열)과 출력 열(outputColumnColor, 경계부터 오른쪽 끝까지 —
+// 출력 줄 slot 최대 폭). 구분선은 경계 가운데에 두께만큼이다. 한 열 노드는 그 열 바탕 하나이고
+// 구분선이 없다. 비활성 노드는 모든 영역이 같은 알파 배율이다.
+TEST(GraphView_NodePaintColumns) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    editor::GraphCanvas& canvas = *bench.canvas;
+    const GraphNodeStyle& style = canvas.NodeStyle();
+    const float radius = style.bodyCornerRadius;
+    ui::PaintList list(bench.env.allocator);
+
+    const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
+    REQUIRE(add != nullptr);
+    const editor::GraphNodeLayout& layout = add->Layout();
+    const Vec2 size = layout.size;
+    const Box2<float>& pins = layout.pinArea;
+    REQUIRE(layout.columnSplit > 0.0f && layout.columnSplit < size.x);
+    REQUIRE(pins.max.y > pins.min.y);
+    float outputWidth = 0.0f;
+    for (const editor::GraphPinRowLayout& row : layout.outputs) {
+        outputWidth = math::Max(outputWidth, row.slot.Size().x);
     }
+
+    CHECK(Near(layout.columnSplit, size.x - outputWidth));
+    REQUIRE(Paint(*add, list));
+    const float split = layout.columnSplit;
+    CHECK(HasRegion(*add, list, Box2<float>({0.0f, pins.min.y}, {split, pins.max.y}),
+                    style.bodyColor, radius));
+    CHECK(HasRegion(*add, list, Box2<float>({split, pins.min.y}, {size.x, pins.max.y}),
+                    style.outputColumnColor, radius));
+    const float half = style.columnDividerWidth * 0.5f;
+    CHECK(HasRegion(*add, list, Box2<float>({split - half, pins.min.y}, {split + half, pins.max.y}),
+                    style.columnDividerColor, radius));
+    // 영역끼리 겹치지 않는다: 노드 전체 크기 본문 상자가 없다.
+    CHECK(!HasRegion(*add, list, Box2<float>({0.0f, 0.0f}, size), style.bodyColor, radius));
+
+    // 출력만 있는 노드(ParamA)는 출력 열 바탕 하나이고 구분선이 없다.
+    const GraphNodeElement* param = canvas.FindNodeElement(SampleParamA);
+    REQUIRE(param != nullptr);
+    const editor::GraphNodeLayout& paramLayout = param->Layout();
+    REQUIRE(paramLayout.inputs.IsEmpty() && !paramLayout.outputs.IsEmpty());
+    CHECK(Near(paramLayout.columnSplit, 0.0f));
+    REQUIRE(Paint(*param, list));
+    const Box2<float>& paramPins = paramLayout.pinArea;
+    CHECK(HasRegion(*param, list,
+                    Box2<float>({0.0f, paramPins.min.y}, {paramLayout.size.x, paramPins.max.y}),
+                    style.outputColumnColor, radius));
+    // 열 구분선(핀 영역 높이)이 없다(제목 구분선은 같은 색일 수 있어 높이로 가른다).
+    for (const ui::PaintBox& box : list.Boxes()) {
+        CHECK(!(SameColor(box.color, style.columnDividerColor) &&
+                Near(box.geometry.size.y, paramPins.Size().y)));
+    }
+
+    // 비활성 노드(Toggle)는 제목 칸·열 바탕이 모두 disabledBodyAlpha 배율이다.
+    const GraphNodeElement* toggle = canvas.FindNodeElement(SampleToggle);
+    REQUIRE(toggle != nullptr);
+    REQUIRE(toggle->Content().disabled);
+    const editor::GraphNodeLayout& toggleLayout = toggle->Layout();
+    REQUIRE(Paint(*toggle, list));
+    const float alpha = style.disabledBodyAlpha;
+    CHECK(HasRegion(*toggle, list, toggleLayout.title, Faded(style.titleBackgroundColor, alpha),
+                    radius));
+    const Box2<float>& togglePins = toggleLayout.pinArea;
+    const float toggleSplit = toggleLayout.columnSplit;
+    if (toggleSplit > 0.0f) {
+        CHECK(HasRegion(*toggle, list,
+                        Box2<float>({0.0f, togglePins.min.y}, {toggleSplit, togglePins.max.y}),
+                        Faded(style.bodyColor, alpha), radius));
+    }
+
+    if (toggleSplit < toggleLayout.size.x) {
+        CHECK(HasRegion(
+            *toggle, list,
+            Box2<float>({toggleSplit, togglePins.min.y}, {toggleLayout.size.x, togglePins.max.y}),
+            Faded(style.outputColumnColor, alpha), radius));
+    }
+}
+
+// 제목 칸(MEG3): 위 가장자리 도메인 제목색 띠(노드 모양 조각이라 위 모서리 곡선을 따른다)와 아래
+// 구분선이다. LowestDetail에서도 칸·띠·구분선을 그리고 제목 글자만 숨긴다.
+TEST(GraphView_NodePaintTitleStripe) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    editor::GraphCanvas& canvas = *bench.canvas;
+    const GraphNodeStyle& style = canvas.NodeStyle();
+    const float radius = style.bodyCornerRadius;
+    const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
+    REQUIRE(add != nullptr);
+    const Box2<float> title = add->Layout().title;
+    const Box2<float> stripe(title.min, {title.max.x, title.min.y + style.titleStripeHeight});
+    const Box2<float> divider({title.min.x, title.max.y - style.titleDividerWidth}, title.max);
+    ui::PaintList list(bench.env.allocator);
+
+    // 제목 글자 레이블이다(노드 로컬 왼쪽 위가 titleText 자리인 자식).
+    const auto titleLabel = [&]() noexcept -> const ui::Element* {
+        ui::AffineTransform2D inverse;
+        if (!add->GetGeometry().layout.TryInverse(inverse)) {
+            return nullptr;
+        }
+
+        const Box2<float>& text = add->Layout().titleText;
+        for (usize index = 0; index < add->ChildCount(); ++index) {
+            const ui::Element* child = add->ChildAt(index);
+            if (child == nullptr) {
+                continue;
+            }
+
+            const Vec2 origin = inverse.Apply(child->GetGeometry().layout.Apply(Vec2{0, 0}));
+            if (Near(origin.x, text.min.x) && Near(origin.y, text.min.y)) {
+                return child;
+            }
+        }
+
+        return nullptr;
+    };
+    const auto paintsTitle = [&]() noexcept {
+        return Paint(*add, list) &&
+               HasRegion(*add, list, title, style.titleBackgroundColor, radius) &&
+               HasRegion(*add, list, stripe, add->Content().titleColor, radius) &&
+               HasRegion(*add, list, divider, style.titleDividerColor, radius);
+    };
+
+    CHECK(add->Detail() != editor::GraphDetail::Lowest);
+    CHECK(paintsTitle());
+    const ui::Element* label = titleLabel();
+    REQUIRE(label != nullptr);
+    CHECK(label->GetVisibility() != ui::Visibility::Hidden);
+
+    // 가장 작은 확대 단계는 LowestDetail이다.
+    editor::GraphViewTransform lowest = canvas.View();
+    lowest.zoomLevel = 0;
+    canvas.SetView(lowest);
+    REQUIRE(bench.Paint());
+    REQUIRE(add->Detail() == editor::GraphDetail::Lowest);
+    CHECK(paintsTitle());
+    CHECK(label->GetVisibility() == ui::Visibility::Hidden);
 }
 
 // 경고 표지는 노랑 줄·어두운 글자, 오류 표지는 빨강 줄·흰 글자다. 말풍선은 테두리 있는 둥근
@@ -243,19 +479,7 @@ TEST(GraphView_NodePaintIssueRowsAndBubble) {
     editor::GraphCanvas& canvas = *bench.canvas;
     const GraphNodeStyle& style = canvas.NodeStyle();
     Allocator& allocator = bench.env.allocator;
-    const auto make = [&](Guid node, GraphDiagnosticSeverity severity) noexcept {
-        GraphDiagnostic diagnostic(allocator);
-        diagnostic.graph = SampleMain;
-        diagnostic.node = node;
-        diagnostic.severity = severity;
-        (void)diagnostic.message.TryAssign("Check");
-        return diagnostic;
-    };
-    Array<GraphDiagnostic> diagnostics(allocator);
-    REQUIRE(diagnostics.TryPushBack(make(SampleParamA, GraphDiagnosticSeverity::Warning)));
-    REQUIRE(diagnostics.TryPushBack(make(SampleAdd, GraphDiagnosticSeverity::Error)));
-    REQUIRE(canvas.SetDiagnostics(diagnostics.View()));
-    REQUIRE(bench.Paint());
+    REQUIRE(SetSampleIssues(bench));
 
     const GraphNodeElement* warned = canvas.FindNodeElement(SampleParamA);
     const GraphNodeElement* failed = canvas.FindNodeElement(SampleAdd);
@@ -298,6 +522,53 @@ TEST(GraphView_NodePaintIssueRowsAndBubble) {
     }
 
     CHECK(bubble);
+}
+
+// 표지 줄(MEG8): 높이는 issueRowHeight이고, 줄 왼쪽 여백 뒤에 issueIconSize 정사각 공용 알림
+// 아이콘(경고 Warning·오류 Error)을 줄 글자색으로 칠해 줄 세로 가운데에 둔다. 글자는 아이콘 +
+// pinLabelGap 뒤, 줄 세로 가운데다.
+TEST(GraphView_NodePaintIssueIcon) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    editor::GraphCanvas& canvas = *bench.canvas;
+    const GraphNodeStyle& style = canvas.NodeStyle();
+    REQUIRE(SetSampleIssues(bench));
+    const GraphNodeElement* warned = canvas.FindNodeElement(SampleParamA);
+    const GraphNodeElement* failed = canvas.FindNodeElement(SampleAdd);
+    REQUIRE(warned != nullptr && failed != nullptr);
+    ui::PaintList list(bench.env.allocator);
+    IssueIconProbe probe;
+    list.SetVectorImageResolver(&probe);
+    const float icon = style.issueIconSize;
+    const auto check = [&](const GraphNodeElement& element, StringView text, ui::VectorImageKey key,
+                           const LinearColor& color) noexcept {
+        REQUIRE(element.Layout().hasError);
+        const Box2<float>& row = element.Layout().error;
+        CHECK(Near(row.Size().y, style.issueRowHeight));
+        REQUIRE(Paint(element, list));
+        CHECK(probe.lastKey == key);
+        bool found = false;
+        for (const ui::PaintBox& box : list.Boxes()) {
+            Vec2 origin;
+            REQUIRE(LocalOrigin(element, box, origin));
+            if (Near(box.geometry.size.x, icon) && Near(box.geometry.size.y, icon) &&
+                Near(origin.x, row.min.x + style.issuePadding.left) &&
+                Near(origin.y + icon * 0.5f, row.Center().y) && SameColor(box.color, color)) {
+                found = true;
+            }
+        }
+
+        CHECK(found);
+        const ui::TextLabel* label = FindLabel(element, text);
+        REQUIRE(label != nullptr);
+        ui::AffineTransform2D inverse;
+        REQUIRE(element.GetGeometry().layout.TryInverse(inverse));
+        const Vec2 labelOrigin = inverse.Apply(label->GetGeometry().layout.Apply(Vec2{0, 0}));
+        CHECK(Near(labelOrigin.x, row.min.x + style.issuePadding.left + icon + style.pinLabelGap));
+        CHECK(Near(labelOrigin.y + label->GetDesiredSize().y * 0.5f, row.Center().y));
+    };
+    check(*warned, "WARNING!", ui::icons::Warning, style.warningTextColor);
+    check(*failed, "ERROR!", ui::icons::Error, style.errorTextColor);
 }
 
 // 노드 층은 기본(그림자 크기 0)이면 흐린 그림자를 하나도 그리지 않고, 크기를 주면 그린다.

@@ -8,6 +8,7 @@
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
+#include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/AxisColors.h>
@@ -26,6 +27,8 @@ namespace {
 
 // 테마의 편집 글자 상자 이름이다(UiCore StyleSet — 핀 값 칸은 이 모양에 여백만 좁힌다).
 constexpr StringView PinValueTextBoxStyleName = "NormalEditableTextBox";
+// 핀 값 칸 테두리 두께다(MEG5).
+constexpr float PinValueBorderWidth = 1.0f;
 // 편집기 초점을 셈하는 사용자다(에디터 화면은 사용자 하나 — LOD 숨김 전 확정).
 constexpr uint32 PinValueFocusUser = 0;
 // 성분 이름표 글자색이다(축 색 바탕 위 흰색 — UE SVectorTextBox 이름표).
@@ -202,7 +205,7 @@ Result<void> GraphPinValueEditor::MakeNumeric() noexcept {
 
     ui::NumericEntryBox& box = *made.Value();
     // 끌기 없음(UE SGraphPinNum — SNumericEntryBox 기본 AllowSpin 거짓).
-    if (auto ready = box.Initialize(style_.pinFont.size, false); !ready) {
+    if (auto ready = box.Initialize(style_.pinValueFont.size, false); !ready) {
         return ready;
     }
 
@@ -250,7 +253,7 @@ Result<void> GraphPinValueEditor::MakeVector() noexcept {
     const uint32 count = nodegraph::GraphPinValueComponentCount(value_.info.kind);
     ui::VectorInputOptions options;
     options.componentCount = count;
-    if (auto ready = box.Initialize(style_.pinFont.size, options); !ready) {
+    if (auto ready = box.Initialize(style_.pinValueFont.size, options); !ready) {
         return ready;
     }
 
@@ -265,7 +268,7 @@ Result<void> GraphPinValueEditor::MakeVector() noexcept {
         }
 
         auto label =
-            ui::NumericEntryBox::MakeLabel(allocator_, shaper_, name, style_.pinFont.size,
+            ui::NumericEntryBox::MakeLabel(allocator_, shaper_, name, style_.pinValueFont.size,
                                            ui::ColorRef::Specified(PinValueAxisLabelText),
                                            ui::ColorRef::Specified(PinValueAxisColors[component]));
         if (!label) {
@@ -320,7 +323,7 @@ Result<void> GraphPinValueEditor::MakeColor() noexcept {
     }
 
     ui::ColorPickerButton& button = *made.Value();
-    if (auto ready = button.Initialize(style_.pinFont.size); !ready) {
+    if (auto ready = button.Initialize(style_.pinValueFont.size); !ready) {
         return ready;
     }
 
@@ -382,7 +385,7 @@ Result<void> GraphPinValueEditor::MakeCombo() noexcept {
 
     ui::TextComboBox::Args args;
     args.options = enumNames_.View();
-    args.fontSize = style_.pinFont.size;
+    args.fontSize = style_.pinValueFont.size;
     args.onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
         [this](int32 index, StringView, ui::SelectionCause) noexcept {
             if (filling_ || sink_ == nullptr || index < 0 ||
@@ -415,7 +418,7 @@ Result<void> GraphPinValueEditor::MakeText() noexcept {
         return Result<void>::Failure(made.Error());
     }
 
-    if (auto ready = made.Value()->Initialize(StringView(), style_.pinFont.size); !ready) {
+    if (auto ready = made.Value()->Initialize(StringView(), style_.pinValueFont.size); !ready) {
         return ready;
     }
 
@@ -665,11 +668,22 @@ bool GraphPinValueEditor::OnPreviewKeyChord(uint32 user, const input::InputEvent
 
 void GraphPinValueEditor::ApplyStyles(const ui::UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
-    // 핀 칸은 테마 편집 상자 모양에 여백만 좁힌다(GD-V53 — 노드 안 좁은 칸).
+    // 핀 칸은 테마 편집 상자 모양에 여백을 좁히고(GD-V53 — 노드 안 좁은 칸) 보통·올림·읽기 전용
+    // 바탕을 그래프 값 칸 brush로, 모든 상태의 반경을 값 칸 반경으로 바꾼다(MEG5 — 초점 외곽선 색은
+    // 테마 그대로).
     const ui::EditableTextBoxStyle* theme =
         host.FindStyle<ui::EditableTextBoxStyle>(PinValueTextBoxStyleName);
     ui::EditableTextBoxStyle narrow = theme != nullptr ? *theme : ui::DefaultEditableTextBoxStyle();
     narrow.padding = style_.pinValueTextPadding;
+    const ui::StyleBrush cell =
+        ui::StyleBrush::RoundedBox(style_.pinValueBackgroundColor, style_.pinValueCornerRadius,
+                                   style_.pinValueBorderColor, PinValueBorderWidth);
+    narrow.normal = cell;
+    narrow.hovered = cell;
+    narrow.readOnly = cell;
+    narrow.focused.fill = cell.fill;
+    narrow.focused.cornerRadii = cell.cornerRadii;
+    narrow.focused.rounding = cell.rounding;
     Result<void> styled = Result<void>::Success();
     ForEachTextBox(
         Delegate<void(ui::EditableTextBox&)>::CreateLambda([&](ui::EditableTextBox& box) noexcept {
