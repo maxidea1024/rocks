@@ -14,7 +14,7 @@ namespace rocks {
 //
 // 사용 예:
 //   ClothCollisionSourceShapes cache(allocator);
-//   if (auto made = ExtractClothCollisionSource(asset, sourceBoneNames, cache); !made) { ... }
+//   if (auto made = BindClothCollisionSource(bodies, sourceBoneNames, cache); !made) { ... }
 //   // 프레임마다 AppendClothCollisionSource(cache, sourceBones, sourceToCloth, external)
 //
 // 원천 메시가 바뀌면 다시 만든다(UE CachedSkeletalMesh 비교 — 컴포넌트 일).

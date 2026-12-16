@@ -1189,6 +1189,15 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                 !cloud.material.IsNull() && VolumetricCloudShadowMapWanted(light, volumetricCloud_);
             result.volumetricCloudShadowLights[index] =
                 light != nullptr ? *light : RenderLightDesc{};
+            result.volumetricCloudShadowDirectional[index] = -1;
+            for (uint32 position = 0;
+                 light != nullptr && result.volumetricCloudShadowDirectional[index] < 0 &&
+                 position < result.lights.directional.Size();
+                 ++position) {
+                if (&cloudLights.Desc(result.lights.directional[position]) == light) {
+                    result.volumetricCloudShadowDirectional[index] = static_cast<int32>(position);
+                }
+            }
             result.volumetricCloudShadow =
                 result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
         }

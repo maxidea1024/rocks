@@ -31,6 +31,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::inspector_gallery::InspectorGalleryComponent::caption",
+      "id": "2107da3b39394726870682273429ddf9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::inspector_gallery::InspectorGalleryComponent::cell",
       "id": "3013578837eb473d87546134b6099482",
       "aliases": [],

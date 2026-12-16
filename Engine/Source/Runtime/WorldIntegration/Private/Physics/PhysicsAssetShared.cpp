@@ -1,6 +1,7 @@
 #include "SimpleCollisionElements.h"
 
 #include <AssetRuntime/Package.generated.h>
+#include <Cloth/ClothCollisionSource.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
@@ -122,7 +123,10 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
     // 번호 표가 0부터 매기므로 빈 사본에만 쓴다(계약 위반을 조용히 넘기지 않는다).
     if (!out.bodies.IsEmpty() || !out.constraints.IsEmpty() ||
         !out.collisionDisabledPairs.IsEmpty() || !out.bodyIndices.IsEmpty() ||
-        !out.constraintIndices.IsEmpty() || !out.asset.IsNull()) {
+        !out.constraintIndices.IsEmpty() || !out.asset.IsNull() ||
+        !out.clothCollisionSource.boneNames.IsEmpty() ||
+        !out.clothCollisionSource.shapes.spheres.IsEmpty() ||
+        !out.clothCollisionSource.shapes.connections.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -201,8 +205,15 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
         }
     }
 
-    return detail::TryCopyValue(out.collisionDisabledPairs, asset.collisionDisabledPairs,
-                                allocator);
+    if (auto copied = detail::TryCopyValue(out.collisionDisabledPairs, asset.collisionDisabledPairs,
+                                           allocator);
+        !copied) {
+        return copied;
+    }
+
+    // 천 충돌 원천 몸(ClothSimulation 13.4.4절 1 — 게임 스레드는 에셋 객체를 읽지 않으므로 여기서
+    // 꺼낸다).
+    return ExtractClothCollisionSourceBodies(asset, out.clothCollisionSource);
 }
 
 Result<SharedPtr<const PhysicsAssetShared>>

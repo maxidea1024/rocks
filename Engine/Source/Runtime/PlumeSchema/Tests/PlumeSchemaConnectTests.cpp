@@ -204,15 +204,27 @@ TEST(PlumeSchema_ConnectStructuralRules) {
     const Guid second = AddSource(doc, "float");
     const Guid sink = AddSink(doc, "float");
 
-    // MapGet 기본값 핀은 연결을 받지 않는다.
+    // MapGet 기본값 핀은 연결을 받는다(Custom 기본값 모드 — 06.12.17 PUD107). 엔진 매개변수
+    // 기본값 핀만 막는다(첫 마디 Engine, 대소문자 무시 — UE SynchronizeDefaultInputPin).
     PlumePinListProperties getProperties(env.objects.ObjectAllocator());
     REQUIRE(getProperties.outputs.TryPushBack(env.Pin("Particles.Age", "float")));
+    REQUIRE(getProperties.outputs.TryPushBack(env.Pin("Engine.DeltaTime", "float")));
+    REQUIRE(getProperties.outputs.TryPushBack(env.Pin("ENGINE.Owner.Scale", "float")));
+    REQUIRE(getProperties.outputs.TryPushBack(env.Pin("EngineX.Value", "float")));
     const Guid get = doc.Add(PlumeNodeKind::MapGet, getProperties);
     REQUIRE(doc.ready);
-    nodegraph::ConnectVerdict defaultPin =
-        JudgeConnect(doc, first, "Output", get, "Particles.Age Default");
-    CHECK(defaultPin.action == nodegraph::ConnectAction::Deny);
-    CHECK(defaultPin.reasonCode == Reason(PlumeConnectReason::NotConnectable));
+    CHECK(JudgeConnect(doc, first, "Output", get, "Particles.Age Default").action ==
+          nodegraph::ConnectAction::Make);
+    CHECK(JudgeConnect(doc, first, "Output", get, "EngineX.Value Default").action ==
+          nodegraph::ConnectAction::Make);
+    nodegraph::ConnectVerdict engineDefault =
+        JudgeConnect(doc, first, "Output", get, "Engine.DeltaTime Default");
+    CHECK(engineDefault.action == nodegraph::ConnectAction::Deny);
+    CHECK(engineDefault.reasonCode == Reason(PlumeConnectReason::NotConnectable));
+    nodegraph::ConnectVerdict upperDefault =
+        JudgeConnect(doc, first, "Output", get, "ENGINE.Owner.Scale Default");
+    CHECK(upperDefault.action == nodegraph::ConnectAction::Deny);
+    CHECK(upperDefault.reasonCode == Reason(PlumeConnectReason::NotConnectable));
 
     // 입력 핀이 차 있으면 바꾸기다.
     CHECK(JudgeConnect(doc, first, "Output", sink, "In").action == nodegraph::ConnectAction::Make);

@@ -8,6 +8,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 #include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
 #include <Core/Text/String.h>
@@ -18,6 +19,7 @@
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
 #include <Terrain/Actors/TerrainRegion.generated.h>
+#include <Terrain/Actors/TerrainTargetLayerSettings.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
@@ -179,6 +181,146 @@ inline TerrainComponentEditData OpsEditData(usize layerCount, bool painted = fal
     return data;
 }
 
+// 지형 주인의 칠 layer 설정 하나다(targetLayers 항목 — 이름과 layer info id. 빈 id는 이름만
+// 있는 자리다 — 구멍 이름이면 사용 표가 엔진 구멍 layer로 채운다).
+struct OpsTargetLayer {
+    const char* name = nullptr;
+    AssetId layerInfo{};
+};
+
+// OpsSpawnTerrain이 놓은 객체다.
+struct OpsSpawned {
+    ObjectHandle owner{};
+    ObjectHandle component{};
+    ObjectHandle layers[OpsLayerCount] = {};
+};
+
+// world에 지형 주인 하나(component 하나)와 edit layer layerCount개(Base 표준·Splines spline·Upper
+// 표준 순)를 놓는다(OpsScene과 에디터 레벨 World 시험 — Docs/Design/Terrain 5.7절 TN2d4c3).
+// painted면 칠 weight를 두고(OpsEditData), targets는 FinishSpawning 전에 주인 targetLayers에
+// 넣는다(칠 layer 사용 표 — TerrainInfo::LayerAt). 이름은 names로 만든다(world Registry의 이름
+// pool). terrainGuid는 지형 표지다(지형 둘을 놓는 시험이 바꾼다). 끝에 만들기의 병합 예약을
+// 비운다(world에 지형 색인이 없으면 NotFound). 실패해도 그때까지 놓은 객체는 out에 있다.
+inline Result<void> OpsSpawnTerrain(World& world, NamePool& names, usize layerCount, bool painted,
+                                    Span<const OpsTargetLayer> targets, OpsSpawned& out,
+                                    const Guid& terrainGuid = OpsTerrainGuid()) noexcept {
+    Allocator& objects = world.Objects().ObjectAllocator();
+    auto spawned = world.SpawnActorDeferred<Terrain>();
+    if (!spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    out.owner = spawned.Value();
+    const ObjectHandle owner = out.owner;
+    if (auto set = world.With<TerrainProxy>(
+            owner,
+            [&](TerrainProxy& proxy) noexcept -> Result<void> {
+                proxy.terrainGuid = terrainGuid;
+                proxy.componentSizeQuads = OpsQuads;
+                proxy.subsectionSizeQuads = OpsQuads;
+                proxy.numSubsections = 1;
+                for (const OpsTargetLayer& target : targets) {
+                    auto name = names.TryIntern(target.name);
+                    if (!name) {
+                        return Result<void>::Failure(name.Error());
+                    }
+
+                    TerrainTargetLayerSettings settings(objects);
+                    if (target.layerInfo != AssetId{}) {
+                        if (auto assigned =
+                                settings.layerInfo.TryAssign(target.layerInfo, StringView());
+                            !assigned) {
+                            return assigned;
+                        }
+                    }
+
+                    if (auto inserted = proxy.targetLayers.Insert(name.Value(), Move(settings));
+                        !inserted) {
+                        return Result<void>::Failure(inserted.Error());
+                    }
+                }
+
+                return Result<void>::Success();
+            });
+        !set) {
+        return set;
+    }
+
+    auto added = world.AddComponent<TerrainComponent>(owner);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    out.component = added.Value();
+    const ObjectHandle component = out.component;
+    if (auto set = world.With<TerrainComponent>(
+            component,
+            [&](TerrainComponent& value) noexcept -> Result<void> {
+                value.sectionBase = IntVec2{0, 0};
+                return value.SetEditData(OpsEditData(layerCount, painted));
+            });
+        !set) {
+        return set;
+    }
+
+    if (auto finished = world.FinishSpawning(owner); !finished) {
+        return finished;
+    }
+
+    for (usize index = 0; index < layerCount; ++index) {
+        if (index == OpsSplines) {
+            auto made = world.Objects().NewObject<TerrainSplineLayer>(
+                world.Access(), ObjectTypeIdOf<TerrainSplineLayer>(), owner, OpsLayerNames[index]);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            out.layers[index] = made.Value().Handle();
+        } else {
+            auto made = world.Objects().NewObject<TerrainStandardLayer>(
+                world.Access(), ObjectTypeIdOf<TerrainStandardLayer>(), owner,
+                OpsLayerNames[index]);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            out.layers[index] = made.Value().Handle();
+        }
+
+        auto interned = names.TryIntern(OpsLayerNames[index]);
+        if (!interned) {
+            return Result<void>::Failure(interned.Error());
+        }
+
+        const Name name = interned.Value();
+        if (auto set = world.With<TerrainEditLayer>(out.layers[index],
+                                                    [&](TerrainEditLayer& layer) noexcept {
+                                                        layer.guid = OpsLayerGuid(index);
+                                                        layer.name = name;
+                                                    });
+            !set) {
+            return set;
+        }
+
+        auto linked = world.With<Terrain>(owner, [&](Terrain& terrain) noexcept {
+            return world.Objects().AddReference(world.Access(), owner, terrain.editLayers,
+                                                out.layers[index]);
+        });
+        if (!linked) {
+            return linked;
+        }
+    }
+
+    // 만들기·component 등록의 예약을 비운다(시험은 조작의 예약만 본다).
+    auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    TerrainMergeBatch batch;
+    return subsystem->TakeMergeRequests(terrainGuid, batch);
+}
+
 // 지형 장면이다: 주인 하나(component 하나)와 edit layer layerCount개(Base 표준·Splines
 // spline·Upper 표준 순). painted면 칠 weight를 두고(OpsEditData), withRegion이면 오른쪽 칸(1, 0)에
 // component 하나를 가진 region을 둔다. withNames가 거짓이면 World Registry에 이름 pool이 없다.
@@ -241,87 +383,16 @@ struct OpsScene {
     }
 
     Result<void> Spawn(usize layerCount, bool painted) noexcept {
-        World& world = *fixture.world;
-        auto spawned = world.SpawnActorDeferred<Terrain>();
-        if (!spawned) {
-            return Result<void>::Failure(spawned.Error());
+        OpsSpawned spawned;
+        Result<void> made =
+            OpsSpawnTerrain(*fixture.world, fixture.names, layerCount, painted, {}, spawned);
+        owner = spawned.owner;
+        component = spawned.component;
+        for (usize index = 0; index < OpsLayerCount; ++index) {
+            layers[index] = spawned.layers[index];
         }
 
-        owner = spawned.Value();
-        if (auto set = world.With<TerrainProxy>(owner,
-                                                [](TerrainProxy& proxy) noexcept {
-                                                    proxy.terrainGuid = OpsTerrainGuid();
-                                                    proxy.componentSizeQuads = OpsQuads;
-                                                    proxy.subsectionSizeQuads = OpsQuads;
-                                                    proxy.numSubsections = 1;
-                                                });
-            !set) {
-            return set;
-        }
-
-        auto added = world.AddComponent<TerrainComponent>(owner);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        component = added.Value();
-        if (auto set = world.With<TerrainComponent>(
-                component,
-                [&](TerrainComponent& value) noexcept -> Result<void> {
-                    value.sectionBase = IntVec2{0, 0};
-                    return value.SetEditData(OpsEditData(layerCount, painted));
-                });
-            !set) {
-            return set;
-        }
-
-        if (auto finished = world.FinishSpawning(owner); !finished) {
-            return finished;
-        }
-
-        for (usize index = 0; index < layerCount; ++index) {
-            if (index == OpsSplines) {
-                auto made = world.Objects().NewObject<TerrainSplineLayer>(
-                    world.Access(), ObjectTypeIdOf<TerrainSplineLayer>(), owner,
-                    OpsLayerNames[index]);
-                if (!made) {
-                    return Result<void>::Failure(made.Error());
-                }
-
-                layers[index] = made.Value().Handle();
-            } else {
-                auto made = world.Objects().NewObject<TerrainStandardLayer>(
-                    world.Access(), ObjectTypeIdOf<TerrainStandardLayer>(), owner,
-                    OpsLayerNames[index]);
-                if (!made) {
-                    return Result<void>::Failure(made.Error());
-                }
-
-                layers[index] = made.Value().Handle();
-            }
-
-            const Name name = fixture.Intern(OpsLayerNames[index]);
-            if (auto set = world.With<TerrainEditLayer>(layers[index],
-                                                        [&](TerrainEditLayer& layer) noexcept {
-                                                            layer.guid = OpsLayerGuid(index);
-                                                            layer.name = name;
-                                                        });
-                !set) {
-                return set;
-            }
-
-            auto linked = world.With<Terrain>(owner, [&](Terrain& terrain) noexcept {
-                return world.Objects().AddReference(world.Access(), owner, terrain.editLayers,
-                                                    layers[index]);
-            });
-            if (!linked) {
-                return linked;
-            }
-        }
-
-        // 만들기·component 등록의 예약을 비운다(시험은 조작의 예약만 본다).
-        TerrainMergeBatch batch;
-        return Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch);
+        return made;
     }
 
     World& GetWorld() noexcept {

@@ -11,6 +11,7 @@
 #include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <Renderer/LightProfileAtlasGpu.h>
@@ -128,6 +129,14 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 구름 그림자 맵은 직접광 pass만 읽는다(44.5d절 VC4b3 — 없는 광원도 검정 1×1).
+    if (!reflection && (inputs.cloudShadowMaps[0].IsNull() || inputs.cloudShadowMaps[1].IsNull())) {
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting pass needs both cloud shadow maps (black when "
+                   "absent)");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // SSR 결과는 반사 합성 pass만 읽는다(직접 조명 pass는 SSR보다 먼저 돈다 — 34.2절 RS10b).
     if (reflection && inputs.screenSpaceReflections.IsNull()) {
         Log::Error(
@@ -187,6 +196,12 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         SamplerOverride::Of(LightProfileAtlasSampler());
     parameters->forwardLight.rectLightAtlas.texture = inputs.rectLightAtlas;
     parameters->forwardLight.rectLightAtlas.sampler = SamplerOverride::Of(RectLightAtlasSampler());
+    if (!reflection) {
+        parameters->cloudShadowMaps.map0.texture = inputs.cloudShadowMaps[0];
+        parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+        parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
+        parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    }
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -213,6 +228,11 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.rectLightAtlas, graphics::ResourceAccess::SrvGraphics);
     if (reflection) {
         accesses.Texture(inputs.screenSpaceReflections, graphics::ResourceAccess::SrvGraphics);
+    } else {
+        accesses.Texture(inputs.cloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+        if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
+            accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
+        }
     }
 
     DeferredLightingRecord record{

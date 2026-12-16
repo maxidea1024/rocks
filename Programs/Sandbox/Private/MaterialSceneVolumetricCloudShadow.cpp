@@ -37,6 +37,24 @@ constexpr double SceneCsBoundaryAmbiguity = 0.02;
 constexpr rocks::uint32 SceneCsOpaqueMinCompared = 100;
 constexpr double SceneCsOpaqueMaxBoundaryRatio = 0.02;
 constexpr rocks::uint32 SceneCsOpaqueMinShadowed = 4;
+// 표면 run(44.5d절 VC4b3): 격자 시작·간격(픽셀), 바닥 윗면 높이(cm), 비율 허용(절대 0.005·상대
+// 1% — RGBA16Float 장면 색·GPU bilinear 가중 정밀도), 직접광이 있다고 볼 최소 초록 값, 그림자가
+// 분명한 T 문턱, 분석 해 비교 여유(cm — 반공간 경계에서 떨어진 쪽)와 허용(상대 2% — 평면 근사),
+// 최소 대조·그림자·분석 픽셀 수다.
+constexpr rocks::int32 SceneCsSurfaceGridStart = 4;
+constexpr rocks::int32 SceneCsSurfaceGridStep = 8;
+constexpr double SceneCsSurfaceFloorTopCm = 0.0;
+constexpr double SceneCsSurfaceAbsolute = 0.005;
+constexpr double SceneCsSurfaceRelative = 0.01;
+constexpr double SceneCsSurfaceMinDirect = 0.01;
+constexpr double SceneCsSurfaceShadowedT = 0.9;
+constexpr double SceneCsSurfaceAnalyticMarginCm = 5000.0;
+constexpr double SceneCsSurfaceAnalyticRelative = 0.02;
+constexpr rocks::uint32 SceneCsSurfaceMinCompared = 900;
+constexpr rocks::uint32 SceneCsSurfaceMinShadowed = 100;
+constexpr rocks::uint32 SceneCsSurfaceMinAnalytic = 50;
+// 층 바닥 높이(cm — 장면 CL 층 바닥 1 km)다.
+constexpr double SceneCsSurfaceLayerBottomCm = 100000.0;
 
 double SceneCsHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -430,6 +448,18 @@ bool SceneCsCheckHalfFrames(const VolumetricCloudSceneReadback& run) noexcept {
     return matches;
 }
 
+// 장면 색(RGBA16Float) 픽셀의 초록이다.
+double SceneCsGreen(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                    rocks::int32 y) noexcept {
+    const rocks::usize pixel = static_cast<rocks::usize>(y) * run.size.x + x;
+    return SceneCsHalf(run.color, pixel * 4 + 1);
+}
+
+bool SceneCsSurfaceNear(double actual, double expected) noexcept {
+    return rocks::math::Abs(actual - expected) <=
+           SceneCsSurfaceAbsolute + SceneCsSurfaceRelative * rocks::math::Abs(expected);
+}
+
 } // namespace
 
 bool VolumetricCloudShadowSceneFilteredMatches(
@@ -595,6 +625,137 @@ void CheckVolumetricCloudShadowScene(
     check(appliedCenter > 0.0 && noneCenter > appliedCenter,
           "scene CS cloud shadow map darkens the cloud compared with the run without a map");
     printf("    scene CS off-box texel: applied %.4f, no map %.4f\n", appliedCenter, noneCenter);
+}
+
+void CheckVolumetricCloudSurfaceScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSurfaceSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback* full = nullptr;
+    const VolumetricCloudSceneReadback* half = nullptr;
+    const VolumetricCloudSceneReadback* none = nullptr;
+    const VolumetricCloudSceneReadback* dark = nullptr;
+    const VolumetricCloudSceneReadback* forward = nullptr;
+    const VolumetricCloudSceneReadback* forwardNone = nullptr;
+    for (const VolumetricCloudSceneReadback& run : runs) {
+        full = run.mode == VolumetricCloudSceneMode::CloudSurface ? &run : full;
+        half = run.mode == VolumetricCloudSceneMode::CloudSurfaceHalf ? &run : half;
+        none = run.mode == VolumetricCloudSceneMode::CloudSurfaceNone ? &run : none;
+        dark = run.mode == VolumetricCloudSceneMode::CloudSurfaceDark ? &run : dark;
+        forward = run.mode == VolumetricCloudSceneMode::CloudSurfaceForward ? &run : forward;
+        forwardNone =
+            run.mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone ? &run : forwardNone;
+    }
+
+    const bool present = full != nullptr && half != nullptr && none != nullptr && dark != nullptr &&
+                         forward != nullptr && forwardNone != nullptr && full->present &&
+                         half->present && none->present && dark->present && forward->present &&
+                         forwardNone->present;
+    check(present, "scene CS surface runs read back");
+    if (!present) {
+        return;
+    }
+
+    // (5) Forward+ 불투명은 구름 그림자를 곱하지 않는다(UE와 같다).
+    const bool forwardSame = SceneCsSameBytes(forward->color, forwardNone->color);
+    check(forwardSame, "scene CS Forward+ floor ignores the surface cloud shadow strength (UE "
+                       "forward base pass has no opaque cloud shadow)");
+    // (1) 맵을 표본 문맥으로 바꾼다.
+    check(full->shadowPresent, "scene CS surface run makes a cloud shadow map");
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel> texels(allocator);
+    const rocks::usize count = static_cast<rocks::usize>(full->shadowMapSize.x) *
+                               static_cast<rocks::usize>(full->shadowMapSize.y);
+    bool converted = full->shadowPresent && full->shadowMap.Size() == count * 8 &&
+                     texels.TryReserve(count).IsOk();
+    for (rocks::int32 y = 0; converted && y < full->shadowMapSize.y; ++y) {
+        for (rocks::int32 x = 0; converted && x < full->shadowMapSize.x; ++x) {
+            converted =
+                texels.TryPushBack(SceneCsTexel(full->shadowMap, full->shadowMapSize, x, y)).IsOk();
+        }
+    }
+
+    check(converted, "scene CS surface run converts its final cloud shadow map");
+    if (!converted) {
+        return;
+    }
+
+    const rocks::Span<const rocks::render::VolumetricCloudShadowTexel> map(texels.Data(),
+                                                                           texels.Size());
+    const rocks::Mat4d toClip = rocks::render::VolumetricCloudShadowTranslatedToClip(
+        full->shadowSpace, full->view.cameraLocation);
+    const rocks::Vec3d toLight = VolumetricCloudSceneSun(full->mode).direction;
+    // 매질(world X ≥ 0)을 다 지나는 바닥: 해 쪽 광선이 층 바닥에서 X ≥ 0이다(여유 50 m).
+    const double fullShadowX =
+        -toLight.x / toLight.z * SceneCsSurfaceLayerBottomCm + SceneCsSurfaceAnalyticMarginCm;
+    // 맵 ray march의 표본 수 비율을 곱한 평면 해석 해다(맵 시험 (3)과 같은 식).
+    const double analytic =
+        rocks::platform::PlatformMath::Exp(-SceneCsAnalyticOpticalDepth(*full, full->shadowSpace));
+    rocks::uint32 compared = 0;
+    rocks::uint32 mismatches = 0;
+    rocks::uint32 shadowed = 0;
+    rocks::uint32 analyticCount = 0;
+    rocks::uint32 analyticMismatches = 0;
+    double lowest = 1.0;
+    const rocks::Vec3d camera = full->view.cameraLocation;
+    for (rocks::int32 y = SceneCsSurfaceGridStart; y < full->size.y; y += SceneCsSurfaceGridStep) {
+        for (rocks::int32 x = SceneCsSurfaceGridStart; x < full->size.x;
+             x += SceneCsSurfaceGridStep) {
+            const rocks::Vec3d direction = VolumetricCloudScenePixelRay(*full, x + 0.5, y + 0.5);
+            if (!(direction.z < 0.0)) {
+                continue;
+            }
+
+            const rocks::Vec3d translated =
+                direction * ((SceneCsSurfaceFloorTopCm - camera.z) / direction.z);
+            const double transmittance = rocks::render::SampleVolumetricCloudShadow(
+                map, full->shadowMapSize, toClip, full->shadowSpace.farDepthKm, translated,
+                nullptr);
+            const double emissive = SceneCsGreen(*dark, x, y);
+            const double direct = SceneCsGreen(*none, x, y) - emissive;
+            if (!(direct > SceneCsSurfaceMinDirect)) {
+                ++mismatches;
+                continue;
+            }
+
+            const double fullRatio = (SceneCsGreen(*full, x, y) - emissive) / direct;
+            const double halfRatio = (SceneCsGreen(*half, x, y) - emissive) / direct;
+            const double halfExpected = 1.0 + (transmittance - 1.0) * 0.5;
+            ++compared;
+            shadowed += transmittance < SceneCsSurfaceShadowedT ? 1u : 0u;
+            lowest = rocks::math::Min(lowest, fullRatio);
+            if (!SceneCsSurfaceNear(fullRatio, transmittance) ||
+                !SceneCsSurfaceNear(halfRatio, halfExpected)) {
+                if (mismatches == 0) {
+                    printf("    scene CS surface pixel (%d, %d): ratio %.4f (expected %.4f), half "
+                           "%.4f (expected %.4f), direct %.4f, emissive %.4f\n",
+                           x, y, fullRatio, transmittance, halfRatio, halfExpected, direct,
+                           emissive);
+                }
+
+                ++mismatches;
+            }
+
+            if (camera.x + translated.x > fullShadowX) {
+                ++analyticCount;
+                analyticMismatches += rocks::math::Abs(transmittance - analytic) <=
+                                              SceneCsSurfaceAnalyticRelative * analytic
+                                          ? 0u
+                                          : 1u;
+            }
+        }
+    }
+
+    check(mismatches == 0 && compared >= SceneCsSurfaceMinCompared,
+          "scene CS Deferred floor direct light is scaled by lerp(1, cloud shadow map "
+          "transmittance, surface strength) for strengths 1 and 0.5");
+    check(shadowed >= SceneCsSurfaceMinShadowed,
+          "scene CS floor has pixels clearly in the cloud shadow");
+    check(analyticCount >= SceneCsSurfaceMinAnalytic && analyticMismatches == 0,
+          "scene CS floor under the whole medium matches the analytic transmittance "
+          "exp(-sigma * thickness / cos)");
+    printf("    scene CS surface: compared %u pixels, mismatches %u, shadowed %u, darkest ratio "
+           "%.4f, analytic %u (%.4f, mismatches %u), Forward+ same bytes %s\n",
+           compared, mismatches, shadowed, lowest, analyticCount, analytic, analyticMismatches,
+           forwardSame ? "yes" : "no");
 }
 
 } // namespace sandbox

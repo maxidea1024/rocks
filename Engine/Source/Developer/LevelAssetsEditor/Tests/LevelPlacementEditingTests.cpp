@@ -398,7 +398,7 @@ TEST(LevelPlacementEditing_DuplicateNeedsPlacementRemap) {
     PlacementHooks state(env);
     REQUIRE(Bind(*world, state, false));
     auto original = OpenLevel(env.allocator, set, *world, FixedId(MainId));
-    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId));
+    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId), nullptr, false);
     REQUIRE(original && copy);
     CHECK(FirstInstance(*world, original.Value().level) == PlacedInstance);
     CHECK(FirstInstance(*world, copy.Value().level) ==

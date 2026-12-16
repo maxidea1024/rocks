@@ -17,6 +17,7 @@
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
 #include "SkeletalMeshClothInstance.h"
+#include "SkeletalMeshClothSources.h"
 
 namespace rocks {
 
@@ -35,11 +36,14 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       bodyOverrideIndices_(allocator), constraints_(allocator), constraintValues_(allocator),
       boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
       blendWorld_(allocator), blendWorldReady_(allocator), perPolyBones_(allocator),
-      perPolyMatrices_(allocator), perPolyVertices_(allocator), clothData_(allocator) {
+      perPolyMatrices_(allocator), perPolyVertices_(allocator), clothData_(allocator),
+      boneTransformsFinalized_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
-    // 천 시작 항목(UE ClothTickFunction bCanEverTick — 13.3.3절).
+    // 천 항목 셋(UE ClothTickFunction·ClothEndTickFunction bCanEverTick — 13.3.3절·13.3.12절).
     DeclareTickFunction(ClothStartTickFunction);
+    DeclareTickFunction(ClothPhysicsTickFunction);
+    DeclareTickFunction(ClothEndTickFunction);
 }
 
 Result<void>
@@ -238,6 +242,12 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
     SkinnedMeshComponent::OnTick(context);
+    // 미루지 않은 Tick은 여기서 pose가 확정된다(UE PostAnimEvaluation → FinalizeAnimationUpdate —
+    // follower·메시 없음은 내지 않는다, ClothSimulation 13.4.2절 1).
+    if (LeaderPoseComponent().IsNull() && !poseFinalizeDeferred_ &&
+        LoadedSkinnedMesh() != nullptr) {
+        BroadcastBoneTransformsFinalized();
+    }
     // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
     UpdateClothTickRegistration();
     if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {

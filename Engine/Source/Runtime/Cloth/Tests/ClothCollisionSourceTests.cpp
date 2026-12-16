@@ -159,8 +159,9 @@ bool SourceCloth(ClothingData& data, Allocator& allocator) noexcept {
 
 } // namespace
 
-// 11.7.6절 캐시: body 차례로 구 → 캡슐 → 테이퍼드 캡슐(길이 0도 연결), 원천 메시에 없는 뼈의
-// body는 건너뛰고, 상자·실린더는 꺼내지 않는다.
+// 13.4.4절 몸 꺼내기·묶기: body 차례로 구 → 캡슐 → 테이퍼드 캡슐(길이 0도 연결), 상자·실린더는
+// 꺼내지 않는다. 몸은 모든 body(구 bone = body 번호)이고, 묶기는 원천 메시에 없는 뼈의 body를 빼고
+// 뒤 body의 연결 번호를 고친다.
 TEST(ClothCollisionSource_Cache) {
     SourceAssetRig rig(0xC105F201u);
     REQUIRE(rig.asset != nullptr);
@@ -199,14 +200,33 @@ TEST(ClothCollisionSource_Cache) {
     REQUIRE(rig.AddBody("root", [](SimpleCollision& geometry) noexcept {
         CollisionSphere sphere;
         sphere.radius = 1.0f;
-        return geometry.spheres.TryPushBack(sphere).IsOk();
+        CollisionCapsule capsule;
+        capsule.radius = 0.5f;
+        capsule.length = 2.0f;
+        return geometry.spheres.TryPushBack(sphere).IsOk() &&
+               geometry.capsules.TryPushBack(capsule).IsOk();
     }));
 
-    const Name bones[] = {rig.Intern("root"), rig.Intern("pelvis")};
     SystemAllocator allocator;
+    ClothCollisionSourceBodies bodies(allocator);
+    REQUIRE(ExtractClothCollisionSourceBodies(*rig.asset, bodies));
+    REQUIRE(bodies.boneNames.Size() == 3);
+    CHECK(bodies.boneNames[0] == rig.Intern("pelvis"));
+    CHECK(bodies.boneNames[1] == rig.Intern("ghost"));
+    CHECK(bodies.boneNames[2] == rig.Intern("root"));
+    REQUIRE(bodies.shapes.spheres.Size() == 11);
+    CHECK(SourceSphereIs(bodies.shapes.spheres[0], 0, Vec3d(7.0, 8.0, 9.0), 2.0f));
+    CHECK(SourceSphereIs(bodies.shapes.spheres[7], 1, Vec3d(0.0, 0.0, 0.0), 1.0f));
+    CHECK(SourceSphereIs(bodies.shapes.spheres[8], 2, Vec3d(0.0, 0.0, 0.0), 1.0f));
+    CHECK(SourceSphereIs(bodies.shapes.spheres[9], 2, Vec3d(0.0, 0.0, -1.0), 0.5f));
+    REQUIRE(bodies.shapes.connections.Size() == 4);
+    CHECK(bodies.shapes.connections[3].sphere0 == 9);
+    CHECK(bodies.shapes.connections[3].sphere1 == 10);
+
+    const Name bones[] = {rig.Intern("root"), rig.Intern("pelvis")};
     ClothCollisionSourceShapes cache(allocator);
-    REQUIRE(ExtractClothCollisionSource(*rig.asset, Span<const Name>(bones, 2), cache));
-    REQUIRE(cache.spheres.Size() == 8);
+    REQUIRE(BindClothCollisionSource(bodies, Span<const Name>(bones, 2), cache));
+    REQUIRE(cache.spheres.Size() == 10);
     CHECK(SourceSphereIs(cache.spheres[0], 1, Vec3d(7.0, 8.0, 9.0), 2.0f));
     CHECK(SourceSphereIs(cache.spheres[1], 1, Vec3d(1.0, 2.0, 3.0), 4.0f));
     CHECK(SourceSphereIs(cache.spheres[2], 1, Vec3d(1.0, 2.0, 3.0), 4.0f));
@@ -215,17 +235,32 @@ TEST(ClothCollisionSource_Cache) {
     CHECK(SourceSphereIs(cache.spheres[5], 1, Vec3d(0.0, 0.0, 4.0), 2.0f));
     CHECK(SourceSphereIs(cache.spheres[6], 1, Vec3d(0.0, 0.0, -2.0), 3.0f));
     CHECK(SourceSphereIs(cache.spheres[7], 0, Vec3d(0.0, 0.0, 0.0), 1.0f));
-    REQUIRE(cache.connections.Size() == 3);
+    CHECK(SourceSphereIs(cache.spheres[8], 0, Vec3d(0.0, 0.0, -1.0), 0.5f));
+    CHECK(SourceSphereIs(cache.spheres[9], 0, Vec3d(0.0, 0.0, 1.0), 0.5f));
+    REQUIRE(cache.connections.Size() == 4);
     CHECK(cache.connections[0].sphere0 == 1);
     CHECK(cache.connections[0].sphere1 == 2);
     CHECK(cache.connections[1].sphere0 == 3);
     CHECK(cache.connections[1].sphere1 == 4);
     CHECK(cache.connections[2].sphere0 == 5);
     CHECK(cache.connections[2].sphere1 == 6);
+    // 빠진 ghost 구 하나만큼 root 캡슐 연결 번호가 당겨진다.
+    CHECK(cache.connections[3].sphere0 == 8);
+    CHECK(cache.connections[3].sphere1 == 9);
 
-    // 다시 만들면 먼저 비운다. 뼈 이름이 하나도 맞지 않으면 비어 있다.
+    // 같은 이름의 첫 뼈다(뒤 번호의 같은 이름은 보지 않는다).
+    const Name repeated[] = {rig.Intern("spine"), rig.Intern("root"), rig.Intern("root")};
+    REQUIRE(BindClothCollisionSource(bodies, Span<const Name>(repeated, 3), cache));
+    REQUIRE(cache.spheres.Size() == 3);
+    CHECK(cache.spheres[0].bone == 1);
+    CHECK(cache.spheres[2].bone == 1);
+    REQUIRE(cache.connections.Size() == 1);
+    CHECK(cache.connections[0].sphere0 == 1);
+    CHECK(cache.connections[0].sphere1 == 2);
+
+    // 다시 묶으면 먼저 비운다. 뼈 이름이 하나도 맞지 않으면 비어 있다.
     const Name none[] = {rig.Intern("spine")};
-    REQUIRE(ExtractClothCollisionSource(*rig.asset, Span<const Name>(none, 1), cache));
+    REQUIRE(BindClothCollisionSource(bodies, Span<const Name>(none, 1), cache));
     CHECK(cache.spheres.Size() == 0);
     CHECK(cache.connections.Size() == 0);
 }

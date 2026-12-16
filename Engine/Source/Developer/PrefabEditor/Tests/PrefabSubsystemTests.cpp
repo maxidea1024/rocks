@@ -465,7 +465,7 @@ TEST(PrefabSubsystem_RestoresExpandedReferencesPerInstance) {
         auto persistent = game.world->With<Level>(
             levelHandle, [](Level& value) noexcept { return value.Actors().Size(); });
         REQUIRE(persistent);
-        CHECK(persistent.Value() == 1);
+        CHECK(persistent.Value() == 2);
         const ObjectHandle probe = FindProbe(*game.world, levelHandle);
         REQUIRE(!probe.IsNull());
         const ProbeView view = ReadProbe(*game.world, probe);

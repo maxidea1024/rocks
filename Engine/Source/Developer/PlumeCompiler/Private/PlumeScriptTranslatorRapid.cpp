@@ -142,10 +142,26 @@ uint32 PlumeScriptTranslator::RapidInputValue(uint32 node, StringView text, Plum
     return RapidConstant(text, type.type, defaultBytes, id, pin);
 }
 
-uint32 PlumeScriptTranslator::TranslatorConstantValue(StringView text, PlumePinTypeRef type,
-                                                      Guid id, Name pin) noexcept {
+uint32 PlumeScriptTranslator::TranslatorConstantValue(uint32 node, StringView text,
+                                                      PlumePinTypeRef type, Guid id,
+                                                      Name pin) noexcept {
+    if (EqualsIgnoringAsciiCase(text, TranslatorBeginDefaultsName)) {
+        // 기본값 핀 사슬의 맵 뿌리다: 그 틀에서 기본값을 푸는 자리의 맵이다(06.12.17 PU4f2d1a —
+        // UE GetParameterInternal 5547, 자리 밖은 InitializingDefaults 오류).
+        if (defaultSites_.IsEmpty() || defaultSites_.Last().frame != nodes_[node].frame) {
+            Report(PlumeCompileMessageCode::BeginDefaultsOutsideDefault, id, pin, text);
+            return ErrorValue();
+        }
+
+        if (type.isStatic || type.type != PlumeTypes::ParameterMap) {
+            Report(PlumeCompileMessageCode::ConstantTypeMismatch, id, pin, text);
+            return ErrorValue();
+        }
+
+        return MakeMap(defaultSites_.Last().head);
+    }
+
     if (!EqualsIgnoringAsciiCase(text, RapidCallIdName)) {
-        // Begin Defaults(기본값 핀 사슬 뿌리)는 기본값 핀 연결과 함께 PUO10이다.
         Report(PlumeCompileMessageCode::UnsupportedFeature, id, pin, text);
         return ErrorValue();
     }

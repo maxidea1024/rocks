@@ -53,4 +53,9 @@ void CloseScope(TransactionHistory& history, uint64 id) noexcept;
 // 경로 연산 결과의 EditObjects 쓰기 결과다(성공은 Written·changed, 실패는 NotWritten + 오류).
 EditWrite WrittenOf(Result<void> done) noexcept;
 
+// 경로 쓰기 검사(PathCheckWrite) 거부의 이유다(18.6절 6단계 형식 — ReadOnly·경로 thunk 없음·
+// struct 통째 쓰기·검증 hook struct 안은 편집할 수 없음, 값 종류·enum·참조 타입은 형식, 그 밖의 값
+// 거부는 값).
+CommandIssue WriteCheckIssue(ErrorCode error, const PropertyPathFailure& failure) noexcept;
+
 } // namespace rocks::editor

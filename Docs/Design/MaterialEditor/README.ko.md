@@ -1,12 +1,12 @@
 # 머티리얼 에디터(MaterialEditor) 설계
 
-기준일: 2026-12-16, 개정 2. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
+기준일: 2026-12-17, 개정 3. 이 문서는 Rocks Strata의 머티리얼 에셋 편집기(`EditorMaterial` 모듈)를 정한다. 노드 그래프 기반([NodeGraph](../NodeGraph/README.ko.md))의 첫 적용이다.
 
 기준은 UE 5.8 Material Editor(`ED/MaterialEditor`)다. 목표는 UE와 같은 수준으로 실제 머티리얼을 만들 수 있는 편집기다. 축소하지 않는다(사용자 결정 2026-12-13). 화면 모양은 UE 구성을 따르되, 노드 그래프 그림은 NodeGraphProcessor처럼 깔끔하게 정돈한다(사용자 지시 2026-12-13, 3장).
 
 UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약어는 [NodeGraph](../NodeGraph/README.ko.md)와 같다(`ED/` = `Engine/Source/Editor/`).
 
-상태: **설계(개정 2 — 교차 리뷰 반영)**. 결정은 모두 권장안이다. 다음은 ME0·ME1이다(서로 나란히 할 수 있다).
+상태: **ME0 완료(a061552ec), ME1 세부 설계(개정 3 — 5장)**. 결정은 모두 권장안이다. 다음은 ME1a다.
 
 ## 장
 
@@ -16,6 +16,7 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 | [02-EditorFrame](02-EditorFrame.ko.md) | 편집기 창·host·탭·툴바·명령·저장의 결정(MED1–MED13) |
 | [03-GraphLook](03-GraphLook.ko.md) | 그래프 화면 시각 정돈(GraphView 기본 모양 — MEG1–MEG8, ME0 범위, 대체되는 NodeGraph 결정) |
 | [04-Stages](04-Stages.ko.md) | 단계 ME0–ME9, 선행·막힘, 완료 기준, 화면 확인, 창 상태 표시줄 |
+| [05-ME1Details](05-ME1Details.ko.md) | ME1 세부: 하위 단계 ME1a–ME1d, 탭 줄 숨김, 저장 전 hook 표, 그래프 세션 닫기·셸 소유, 공개 에셋 편집기 host API(창 틀·메뉴·창마다 서랍·배치), EditorMaterial 모듈, 일반 에셋 만들기, 다른 세션 요청, 시험 |
 
 ## 요약
 
@@ -42,3 +43,4 @@ UE 근거는 UE 5.8.4 로컬 클론(`C:\github\UnrealEngine`)이다. 경로 약�
 |---|---|---|
 | 1 | 2026-12-13 | 첫 초안. 사용자 지시(툴바 없음·실사용 불가 지적, NodeGraphProcessor 수준의 정돈, UE 5.8 구성 — 왼쪽 미리보기·가운데 그래프·오른쪽 인스펙터·아래 통계)로 머티리얼 에디터를 NG7 뒤에서 앞당겼다 |
 | 2 | 2026-12-16 | 교차 리뷰(2026-12-13) 반영 — 5장 대기 목록을 1–4장에 녹이고 지움. Stats·Platform Stats 탭 이름과 토글 정정, Home = `RecenterEditor`, Viewport 구성(UI 미리보기·"Shaders: N"·툴바), 섞인 선택 Details, 탭 이름 Parameters·Overview, 창 1000×600(UE), 창 메뉴 막대, `SetOpener` 철회 → STD148 등록 + 공개 에셋 편집기 host, GraphEditing 소유, Inspector struct 값 대상, 저장 전 참조 맞춤, 새 머티리얼, `/Game` 저장 왕복, ME0 범위와 대체되는 NodeGraph 결정, 연결선 흰색 고정, 단계 선행·비동기 gate, 권장 항목 단계 배정, 창 상태 표시줄 |
+| 3 | 2026-12-17 | ME0 완료(NodeGraph 11.4.10절, a061552ec). 5장 ME1 세부(리뷰 반영) — ME1a 기반(DockManager `SetHideTabWell`·선택 키 `hideTabWell`·탭 문맥 메뉴 "Hide Tabs", 셸 소유 `AssetPreSaveHooks`·의존 패키지는 열어 둠, `GraphEditing::CloseSessions`, 셸 `GraphCommands`·`GraphEditing` 소유, `EditorAssetSession::CreateAsset`), ME1b 공개 host(`RegisterAssetEditor`·창 틀·주 창과 같은 상태 표시줄·창마다 서랍·명령 항목 메뉴·Find in Asset Browser Ctrl+B·배치 `AssetEditor-<name>`), ME1c `EditorMaterial`(`MaterialCookCatalog` 재사용·지연 생성, 왼쪽 기둥 1:1, self-test 대상 옮김), ME1d 시험 텍스처·머티리얼 임포트·`/Game` 왕복. Inspector 숨길 필드 철회(노출 필드만 보이는 사실), Save As는 ME1에 넣지 않음 |

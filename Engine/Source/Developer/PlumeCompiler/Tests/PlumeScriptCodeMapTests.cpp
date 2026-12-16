@@ -512,12 +512,15 @@ TEST(PlumeCompiler_CodeMapReadOrderFree) {
         CHECK(run.OutFloat("Particles.Other", 0, 0) == CodeMapLocalDefault);
     }
 
-    // 핀에 연결된 기본값은 MapGet이 정한다: 코드가 먼저 읽어도 MapGet은 연결 값이다(코드 읽기는
-    // 떨어진 값을 기록하지 않는다 — PUD80). 코드 값은 차례에 따른다(먼저면 0 — UE HLSL 내보내기
-    // 차례와 같은 한계).
+    // 핀에 연결된 기본값(Custom 모드)은 MapGet이 정한다: 코드가 먼저 읽어도 MapGet은 연결 값이다
+    // (코드 읽기는 떨어진 값을 기록하지 않는다 — PUD80). 코드 값은 차례에 따른다(먼저면 0 — UE HLSL
+    // 내보내기 차례와 같은 한계).
     for (const bool codeFirst : {true, false}) {
         ScriptEnv env;
         ScriptDoc doc(env);
+        const PlumeCompileVariable custom[] = {
+            {env.Intern("Local.L"), PlumeTypes::Float, PlumeDefaultMode::Custom, Name()}};
+        doc.variables = custom;
         const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
         const Guid get = doc.MapGet({{"Local.L", "float"}});
         const Guid linked = doc.Input("User.Linked", "float", PlumeInputUsage::SystemConstant);

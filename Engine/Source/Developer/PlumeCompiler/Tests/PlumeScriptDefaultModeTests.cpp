@@ -11,7 +11,7 @@
 // override·입구 맵·떨어진 값 기록·옛 위치 고침·컴파일 상수 binding·실패·무시되는 경우·별칭·깊이·
 // 둘째 마디 Module·입구 별칭 문맥·단계 틀·생성 단계 0), FailIfPreviouslyNotSet(진단 없는 경우만 —
 // 숨은 기록은 앞선 쓰기가 아니고 뒤 보이는 읽기는 드러내되 코드 노드 읽기는 그대로 둠, 입구는
-// 진단하지 않음, 숨음은 노드 틀 표), Custom·속성 이름 변수 막음, 컴파일러 판.
+// 진단하지 않음, 숨음은 노드 틀 표), 속성 이름 변수 막음, 컴파일러 판.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -873,13 +873,9 @@ TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetStatic) {
 }
 
 TEST(PlumeCompiler_DefaultModeBlocked) {
-    // Custom과 속성 이름 변수(Particles.Age)의 Binding은 UnsupportedFeature다(subject = 변수 이름).
+    // 속성 이름 변수(Particles.Age)의 Binding은 UnsupportedFeature다(subject = 변수 이름). Custom은
+    // PU4f2d1a 시험이다(PlumeScriptDefaultPinTests).
     ScriptEnv env;
-    const PlumeCompileVariable custom[] = {
-        ModeVariable(env, "Module.Speed", PlumeTypes::Float, PlumeDefaultMode::Custom)};
-    CHECK(OnlyMessage(ModeSpeedCompile(env, custom), PlumeCompileMessageCode::UnsupportedFeature,
-                      "Module.Speed"));
-
     ScriptDoc callee(env);
     ModeReadModule(callee, "Particles.Age", "float", "Particles.Mass");
     const PlumeCompileVariable attribute[] = {ModeVariable(

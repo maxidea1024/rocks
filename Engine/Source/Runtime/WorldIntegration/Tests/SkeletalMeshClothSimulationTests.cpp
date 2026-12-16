@@ -2,11 +2,59 @@
 
 #include "../Private/Components/SkeletalMeshClothHitch.h"
 
+#include <Cloth/ClothCollisionSourceBodies.h>
+#include <Task/WorkerScheduler.h>
+#include <World/Physics/MoveOptions.h>
+
 // SkeletalMeshComponent 천 인스턴스 시험이다(Docs/Design/ClothSimulation 13.3.5–13.3.13절 —
 // CX7b1b2a): 만들기 조건(물리 장면·허용·CVar·천 없는 메시·메시 교체), 만든 직후 빈 결과와 첫 진행
 // 뒤 결과, 진행 막기(disableClothSimulation·보이지 않음), 돌지 않는 프레임(정지·CVar·천 없는 LOD),
-// teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b).
+// teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b),
+// worker 작업·합류 자리·합류 항목 등록·물리 섞기 시작·진행 중 지우기(CX7b2 — 13.3.12절), 충돌
+// 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절).
 namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file {
+
+// 천 결과 관찰 항목이 부르는 동작과 기록이다(13.3.12절 시험).
+struct ClothSimProbe {
+    ObjectHandle mesh;
+    // PostPhysics(천 1번 항목 뒤)·LateUpdate에서 부른다(null이면 건너뛴다).
+    void (*post)(World& world, ClothSimProbe& probe) noexcept = nullptr;
+    void (*late)(World& world, ClothSimProbe& probe) noexcept = nullptr;
+    // 시험이 쓰는 기록·인자 칸이다.
+    Vec3 position;
+    bool found = false;
+    int calls = 0;
+    int action = 0;
+    void* context = nullptr;
+};
+
+// PostPhysics OnTick(선행은 천 1번 항목)과 LateUpdate OnLateTick에서 probe를 부른다.
+class ClothSimObserver final : public Component {
+    ROCKS_NATIVE_TYPE(ClothSimObserver, Component, 0x3c71e5a90d2b4f86ull, 0x8a4f2c17e6d93b05ull)
+
+public:
+    explicit ClothSimObserver(Allocator& allocator) noexcept : Component(allocator) {
+        TickSettings& tick = PrimaryTick();
+        tick.tick = true;
+        tick.phase = TickPhase::PostPhysics;
+        tick.lateTick = true;
+    }
+
+    ClothSimProbe* probe = nullptr;
+
+protected:
+    void OnTick(const TickContext&) noexcept override {
+        if (probe != nullptr && probe->post != nullptr) {
+            probe->post(GetWorld(), *probe);
+        }
+    }
+
+    void OnLateTick(const TickContext&) noexcept override {
+        if (probe != nullptr && probe->late != nullptr) {
+            probe->late(GetWorld(), *probe);
+        }
+    }
+};
 
 using ragdoll_test_support::UsePhysicsWorld;
 using skinned_mesh_component_tests_file::EmptyActor;
@@ -23,6 +71,35 @@ constexpr int ClothSimFirstResultFrames = 2;
 // 자유 정점이 고정 정점에 매달려 메시 bounds 아래로 늘어질 만큼의 프레임 수다(0.5초).
 constexpr int ClothSimHangFrames = 30;
 constexpr StringView ClothSimEnabledName = "physics.cloth.enabled";
+constexpr StringView ClothSimWorkerName = "physics.cloth.use_worker_thread";
+constexpr StringView ClothSimWaitName = "physics.cloth.wait_for_task";
+// worker 갈래 시험의 scheduler 설정이다.
+constexpr uint32 ClothSimWorkers = 2;
+constexpr uint32 ClothSimInFlight = 64;
+// 꽉 찬 scheduler는 칸 하나를 이벤트로 쥐어 모든 Submit을 CapacityExceeded로 거부한다
+// (WorkerScheduler.h). 이 scheduler만 worker가 하나다: World GC 병렬 표식이 worker 수만큼
+// 제출하므로 칸을 푼 뒤 World를 내릴 때 거부되지 않게 한다.
+constexpr uint32 ClothSimSaturatedWorkers = 1;
+constexpr uint32 ClothSimSaturatedInFlight = 1;
+// 진행 중 지우기 시험의 LateUpdate 동작과 남은 작업 시험의 멈춘 프레임 수다.
+constexpr int ClothSimActionNone = 0;
+constexpr int ClothSimActionRecreate = 1;
+constexpr int ClothSimActionSwapMesh = 2;
+constexpr int ClothSimActionWait = 3;
+constexpr int ClothSimHeldFrames = 2;
+// 세 갈래 비교에서 프레임마다 컴포넌트를 옮기는 거리(cm)다(관성이 결과에 들어가게).
+constexpr double ClothSimStride = 2.0;
+// 합류 자리 시험의 관찰 프레임 수다(첫 결과 뒤 자유 정점이 매 프레임 움직이는 구간).
+constexpr int ClothSimObservedFrames = 6;
+// 물리 섞기 시험: 천 weight를 두는 arm 본, arm 끝 고정 정점(1번 — arm 공간 (10, 0, 0))과 그
+// 쉼 위치(루트 공간 (20, 0, 0)), 섞기로 arm이 쳐질 때까지의 프레임 수, 위치 허용 오차(cm)다.
+constexpr uint16 ClothSimArmBone = 1;
+constexpr uint32 ClothSimArmVertex = 1;
+const Vec3 ClothSimArmLocal(10.0f, 0.0f, 0.0f);
+const Vec3 ClothSimArmRest(20.0f, 0.0f, 0.0f);
+constexpr int ClothSimBlendFrames = 20;
+constexpr float ClothSimBlendTolerance = 1.0e-2f;
+constexpr float ClothSimBlendMoved = 1.0f;
 // 시험 메시 LOD 수와 천 LOD 비트다. 시험 메시 최소 LOD가 1이라 자동 예측 LOD는 1이다.
 constexpr uint32 ClothSimLods = 2;
 constexpr uint32 ClothSimAllLods = 3u;
@@ -49,10 +126,20 @@ float ClothSimDistance(const Vec3& a, const Vec3& b) noexcept {
 
 // 물리 장면이 있는 Game World(physics가 참)나 물리 없는 Game World와 천 시험 메시 컴포넌트다.
 struct ClothSimRig {
-    explicit ClothSimRig(bool physics = true) noexcept : settings(fixture), assets(fixture) {
+    explicit ClothSimRig(bool physics = true, WorkerScheduler* scheduler = nullptr) noexcept
+        : settings(fixture), assets(fixture) {
         ready = fixture.registered && settings.ready && assets.ready;
+        if (ready) {
+            auto token = RegisterNativeClass<ClothSimObserver>(fixture.types);
+            observerRegistered = token.IsOk();
+            ready = observerRegistered;
+            if (token) {
+                observerToken = token.Value();
+            }
+        }
+
         if (ready && physics) {
-            ready = UsePhysicsWorld(fixture, subsystems);
+            ready = UsePhysicsWorld(fixture, subsystems, scheduler);
         } else if (ready) {
             ready = fixture.world->Initialize().IsOk() && fixture.world->BeginPlay().IsOk();
         }
@@ -93,6 +180,17 @@ struct ClothSimRig {
         return shared && applied.IsOk();
     }
 
+    // 관찰 Component가 있는 World를 먼저 없앤 뒤 그 타입 등록을 푼다.
+    ~ClothSimRig() noexcept {
+        fixture.world.Reset();
+        if (observerRegistered) {
+            CHECK(fixture.types.Unregister(observerToken).IsOk());
+        }
+    }
+
+    ClothSimRig(const ClothSimRig&) = delete;
+    ClothSimRig& operator=(const ClothSimRig&) = delete;
+
     template <class Fn>
     bool With(ObjectHandle mesh, Fn&& fn) noexcept {
         auto called = fixture.world->With<SkeletalMeshComponent>(
@@ -101,6 +199,30 @@ struct ClothSimRig {
                 return true;
             });
         return called && called.Value();
+    }
+
+    // probe.mesh 천 1번 항목 뒤 PostPhysics와 LateUpdate에서 probe를 부르는 관찰 Component를
+    // 더한다.
+    bool AddObserver(ClothSimProbe& probe) noexcept {
+        auto actor = fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
+        if (!actor) {
+            return false;
+        }
+
+        auto added = fixture.world->AddComponent<ClothSimObserver>(actor.Value());
+        if (!added) {
+            return false;
+        }
+
+        auto set = fixture.world->With<ClothSimObserver>(added.Value(),
+                                                         [&](ClothSimObserver& observer) noexcept {
+                                                             observer.probe = &probe;
+                                                             return true;
+                                                         });
+        const TickPoint observer{added.Value(), TickHook::Update};
+        const TickPoint cloth{probe.mesh,
+                              TickFunctionHook(SkeletalMeshComponent::ClothPhysicsTickFunction)};
+        return set && set.Value() && fixture.world->AddTickPrerequisite(observer, cloth).IsOk();
     }
 
     void Frames(int count) noexcept {
@@ -139,8 +261,90 @@ struct ClothSimRig {
     SettingsFixture settings;
     SkinnedAssets assets;
     WorldSubsystemType subsystems[1];
+    TypeRegistrationToken observerToken{};
+    bool observerRegistered = false;
     bool ready = false;
 };
+
+// 기다림 꺼짐을 지키며 지금 천 결과(아직 합류하지 않은 작업은 반영 전)의 vertex 위치를 읽는다.
+// GetCurrentClothingData의 첫 호출은 Warning 뒤 칸을 켜므로 두 번째 호출로 읽고 칸을 다시 끈다
+// (다음 등록 판정은 꺼짐 그대로다 — 시작한 작업의 합류 자리는 시작 때 정해진다).
+bool ClothSimPeek(SkeletalMeshComponent& component, uint32 vertex, Vec3& out) noexcept {
+    const bool waits = component.WaitsForParallelClothTask();
+    (void)component.GetCurrentClothingData();
+    const Span<const ClothSimResult> data = component.GetCurrentClothingData();
+    component.SetWaitForParallelClothTask(waits);
+    if (data.IsEmpty() || vertex >= data[0].positions.Size()) {
+        return false;
+    }
+
+    out = data[0].positions[vertex];
+    return true;
+}
+
+// 관찰 항목에서 probe.mesh 자유 정점을 ClothSimPeek로 읽는다.
+void ClothSimPeekFree(World& world, ClothSimProbe& probe) noexcept {
+    ++probe.calls;
+    probe.found = false;
+    CHECK(world.With<SkeletalMeshComponent>(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+        probe.found = ClothSimPeek(c, ClothSimFreeVertex, probe.position);
+        return true;
+    }));
+}
+
+// 컴포넌트를 프레임마다 옮기며 hang 프레임을 돌린 뒤 천 0번 정점 위치를 모은다. workerOn이
+// 거짓이면 CVar physics.cloth.use_worker_thread를 끈다. occupied가 있으면 World를 내리기 전에
+// 완료한다(GC 병렬 표식은 제출 실패를 오류로 다뤄 꽉 찬 scheduler로는 World Shutdown이 실패한다).
+bool ClothSimRunScene(WorkerScheduler* scheduler, bool workerOn, Vec3 (&out)[ClothSimVertices],
+                      const WorkerTaskEvent* occupied = nullptr) noexcept {
+    ClothSimRig rig(true, scheduler);
+    if (!rig.ready || (!workerOn && !rig.settings.Assign(ClothSimWorkerName, "false"))) {
+        return false;
+    }
+
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    if (mesh.IsNull()) {
+        return false;
+    }
+
+    for (int frame = 0; frame < ClothSimHangFrames; ++frame) {
+        const double x = ClothSimStride * static_cast<double>(frame);
+        CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            CHECK(c.SetWorldLocationAndRotation(Vec3d(x, 0.0, 0.0), Quatd::Identity()));
+        }));
+        rig.Frames(1);
+    }
+
+    bool read = true;
+    for (uint32 vertex = 0; vertex < ClothSimVertices; ++vertex) {
+        read = read && rig.Position(mesh, vertex, out[vertex]);
+    }
+
+    if (occupied != nullptr) {
+        CHECK(occupied->TryTrigger());
+    }
+
+    return read;
+}
+
+bool ClothSimSame(const Vec3 (&a)[ClothSimVertices], const Vec3 (&b)[ClothSimVertices]) noexcept {
+    for (usize vertex = 0; vertex < ClothSimVertices; ++vertex) {
+        if (a[vertex].x != b[vertex].x || a[vertex].y != b[vertex].y ||
+            a[vertex].z != b[vertex].z) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+WorkerSchedulerConfig ClothSimSchedulerConfig(uint32 inFlight,
+                                              uint32 workers = ClothSimWorkers) noexcept {
+    WorkerSchedulerConfig config;
+    config.workerCount = workers;
+    config.maxInFlight = inFlight;
+    return config;
+}
 
 } // namespace
 
@@ -417,6 +621,750 @@ TEST(SkeletalMeshClothSim_HitchMath) {
     CHECK(ClothHitchVelocityScale(ClothTeleportMode::Teleport, 1.0f, 1.0f, frame, maxDelta) ==
           0.0f);
     CHECK(ClothHitchVelocityScale(ClothTeleportMode::None, 1.0f, 1.0f, 0.0f, maxDelta) == 0.0f);
+}
+
+// 세 갈래(worker·CVar 0 바로 진행·scheduler 없음)와 제출 실패(꽉 찬 scheduler — Warning 뒤 바로
+// 진행)의 결과가 비트 단위로 같다(13.3.12절 — CXD36).
+TEST(SkeletalMeshClothSim_WorkerPathsMatch) {
+    Vec3 inlineRun[ClothSimVertices];
+    REQUIRE(ClothSimRunScene(nullptr, true, inlineRun));
+    CHECK(ClothSimDistance(inlineRun[ClothSimFreeVertex], ClothSimFreeRest) > ClothSimFar);
+
+    SystemAllocator schedulerAllocator;
+    Vec3 workerRun[ClothSimVertices];
+    Vec3 directRun[ClothSimVertices];
+    {
+        WorkerScheduler scheduler(schedulerAllocator);
+        REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+        CHECK(ClothSimRunScene(&scheduler, true, workerRun));
+        CHECK(ClothSimRunScene(&scheduler, false, directRun));
+        CHECK(scheduler.Shutdown());
+    }
+
+    Vec3 refusedRun[ClothSimVertices];
+    {
+        WorkerScheduler scheduler(schedulerAllocator);
+        REQUIRE(scheduler.Start(
+            ClothSimSchedulerConfig(ClothSimSaturatedInFlight, ClothSimSaturatedWorkers)));
+        auto occupied = scheduler.TryCreateEvent();
+        REQUIRE(occupied);
+        CHECK(ClothSimRunScene(&scheduler, true, refusedRun, &occupied.Value()));
+        CHECK(scheduler.Shutdown());
+    }
+
+    CHECK(ClothSimSame(inlineRun, workerRun));
+    CHECK(ClothSimSame(inlineRun, directRun));
+    CHECK(ClothSimSame(inlineRun, refusedRun));
+}
+
+// 결과는 합류 자리에서만 바뀐다(13.3.12절): 기다림 꺼짐이면 LateUpdate가 앞 프레임 결과를 보고
+// 프레임 뒤(2번 항목 합류)에 새 결과다. 기다림 켬이면 1번 항목에 선행을 건 PostPhysics 관찰이 이미
+// 새 결과를 본다. worker 갈래와 scheduler 없는 갈래가 같다.
+TEST(SkeletalMeshClothSim_WritebackAtJoin) {
+    SystemAllocator schedulerAllocator;
+    WorkerScheduler scheduler(schedulerAllocator);
+    REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+    WorkerScheduler* const schedulers[] = {&scheduler, nullptr};
+    for (WorkerScheduler* used : schedulers) {
+        ClothSimRig rig(true, used);
+        REQUIRE(rig.ready);
+        ClothSimProbe probe;
+        probe.mesh = rig.AddMesh(ClothSimAllLods);
+        REQUIRE(!probe.mesh.IsNull());
+        probe.late = ClothSimPeekFree;
+        REQUIRE(rig.AddObserver(probe));
+        rig.Frames(ClothSimFirstResultFrames);
+
+        Vec3 before;
+        CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+            CHECK(ClothSimPeek(c, ClothSimFreeVertex, before));
+        }));
+        for (int frame = 0; frame < ClothSimObservedFrames; ++frame) {
+            rig.Frames(1);
+            Vec3 after;
+            CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                CHECK(!c.WaitsForParallelClothTask());
+                CHECK(ClothSimPeek(c, ClothSimFreeVertex, after));
+            }));
+            REQUIRE(probe.found);
+            CHECK(probe.position == before);
+            CHECK(!(after == before));
+            before = after;
+        }
+
+        // 기다림 켬: PostPhysics 관찰이 이번 프레임 결과를 본다(다음 프레임부터 1번이 합류).
+        CHECK(rig.With(probe.mesh, [](SkeletalMeshComponent& c) noexcept {
+            c.SetWaitForParallelClothTask(true);
+        }));
+        rig.Frames(1);
+        probe.late = nullptr;
+        probe.post = ClothSimPeekFree;
+        for (int frame = 0; frame < ClothSimObservedFrames; ++frame) {
+            rig.Frames(1);
+            Vec3 after;
+            REQUIRE(rig.Position(probe.mesh, ClothSimFreeVertex, after));
+            REQUIRE(probe.found);
+            CHECK(probe.position == after);
+        }
+    }
+
+    CHECK(scheduler.Shutdown());
+}
+
+// 합류 항목 등록(13.3.12절): 1번은 0번과 같이, 2번은 기다림 꺼짐일 때만. GetCurrentClothingData가
+// 켠 기다림과 CVar wait_for_task는 다음 판정에서 2번을 해제하고, 끄면 다시 등록한다. 주 Tick을
+// 끄면 셋 다 해제된다.
+TEST(SkeletalMeshClothSim_JoinTickRegistration) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!mesh.IsNull());
+    World& world = *rig.fixture.world;
+    const auto registered = [&](uint8 function) noexcept {
+        return world.IsTickFunctionRegistered(mesh, function);
+    };
+    rig.Frames(1);
+    CHECK(registered(SkeletalMeshComponent::ClothStartTickFunction));
+    CHECK(registered(SkeletalMeshComponent::ClothPhysicsTickFunction));
+    CHECK(registered(SkeletalMeshComponent::ClothEndTickFunction));
+
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.GetCurrentClothingData().IsEmpty());
+    }));
+    rig.Frames(1);
+    CHECK(registered(SkeletalMeshComponent::ClothPhysicsTickFunction));
+    CHECK(!registered(SkeletalMeshComponent::ClothEndTickFunction));
+
+    CHECK(rig.With(
+        mesh, [](SkeletalMeshComponent& c) noexcept { c.SetWaitForParallelClothTask(false); }));
+    rig.Frames(1);
+    CHECK(registered(SkeletalMeshComponent::ClothEndTickFunction));
+
+    REQUIRE(rig.settings.Assign(ClothSimWaitName, "true"));
+    rig.Frames(1);
+    CHECK(!registered(SkeletalMeshComponent::ClothEndTickFunction));
+    REQUIRE(rig.settings.Assign(ClothSimWaitName, "false"));
+    rig.Frames(1);
+    CHECK(registered(SkeletalMeshComponent::ClothEndTickFunction));
+
+    CHECK(
+        rig.With(mesh, [](SkeletalMeshComponent& c) noexcept { CHECK(c.SetTickEnabled(false)); }));
+    CHECK(!registered(SkeletalMeshComponent::ClothStartTickFunction));
+    CHECK(!registered(SkeletalMeshComponent::ClothPhysicsTickFunction));
+    CHECK(!registered(SkeletalMeshComponent::ClothEndTickFunction));
+}
+
+// 물리 섞기 중(end physics 등록)이면 1번 항목이 end physics 뒤 pose로 시작한다(CXD14): arm에
+// 붙은 고정 정점 결과가 섞기로 떨어진 arm 위치와 같다(PrePhysics 시작이면 애니메이션 쉼 위치다).
+// arm body가 매달리지 않고 떨어지게 constraint 없는 physics asset을 쓴다.
+TEST(SkeletalMeshClothSim_PhysicsBlendStartsAfterEndPhysics) {
+    ragdoll_test_support::Ragdoll rig;
+    REQUIRE(rig.ready);
+    auto shared = rig.assets.ReadWithLods(
+        rig.fixture.allocator, ClothSimLods, 0, {}, false, ClothSimAllLods,
+        rig.MakePhysics(BodyCollisionResponse::Enabled, false), ClothSimArmBone);
+    REQUIRE(shared);
+    auto actor = rig.fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(actor);
+    auto added = rig.fixture.world->AddComponent<SkeletalMeshComponent>(actor.Value());
+    REQUIRE(added);
+    const ObjectHandle mesh = added.Value();
+    REQUIRE(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        c.SetWaitForParallelClothTask(true);
+        return c.SetSkinnedAsset(rig.hero).IsOk() &&
+               c.ApplyLoadedSkinnedMesh(HeroAsset, shared).IsOk();
+    }));
+    int finalized = 0;
+    REQUIRE(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        return c
+            .RegisterOnBoneTransformsFinalized(
+                Delegate<void()>::CreateLambda([&finalized]() noexcept { ++finalized; }))
+            .IsOk();
+    }));
+    rig.Frames(ClothSimBlendFrames - 1);
+    // 미룬 마무리(end physics)도 pose 확정 알림을 프레임마다 한 번 낸다(13.4.2절 2).
+    const int finalizedBefore = finalized;
+    rig.Frames(1);
+    CHECK(finalized == finalizedBefore + 1);
+    rig.Inspect(mesh, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.IsEndPhysicsRegistered());
+        CHECK(c.HasClothingSimulation());
+        const Span<const Transform3f> bones = c.ComponentSpaceTransforms();
+        REQUIRE(bones.Size() > ClothSimArmBone);
+        auto expected = bones[0].TryInverseTransformPoint(
+            bones[ClothSimArmBone].TransformPoint(ClothSimArmLocal));
+        REQUIRE(expected);
+        Vec3 pinned;
+        REQUIRE(c.GetClothSimulatedPosition(0, ClothSimArmVertex, pinned));
+        CHECK(ClothSimDistance(pinned, expected.Value()) < ClothSimBlendTolerance);
+        CHECK(ClothSimDistance(expected.Value(), ClothSimArmRest) > ClothSimBlendMoved);
+    });
+}
+
+// 진행 중 지우기·기다림(13.3.12절 합류 자리): LateUpdate(작업 진행 중)에서 다시 만들기·메시
+// 교체를 해도 합류 뒤 인스턴스가 바뀌어 계속 진행하고, WaitForExistingParallelClothSimulation은
+// 바로 이번 프레임 결과를 되돌린다(프레임 끝 값과 같다).
+TEST(SkeletalMeshClothSim_JoinWhilePending) {
+    SystemAllocator schedulerAllocator;
+    WorkerScheduler scheduler(schedulerAllocator);
+    REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+    {
+        ClothSimRig rig(true, &scheduler);
+        REQUIRE(rig.ready);
+        ClothSimProbe probe;
+        probe.mesh = rig.AddMesh(ClothSimAllLods);
+        REQUIRE(!probe.mesh.IsNull());
+        // 교체할 메시 사본은 프레임 전에 읽어 둔다(LateUpdate에서는 넣기만 한다).
+        SharedPtr<const SkinnedMeshShared> swapped = rig.assets.ReadWithLods(
+            rig.fixture.allocator, ClothSimLods, 0, {}, false, ClothSimAllLods);
+        REQUIRE(swapped);
+        probe.context = &swapped;
+        probe.late = [](World& world, ClothSimProbe& p) noexcept {
+            ++p.calls;
+            if (p.action == ClothSimActionRecreate) {
+                CHECK(world.With<SkeletalMeshComponent>(
+                    p.mesh, [](SkeletalMeshComponent& c) noexcept {
+                        return c.RecreateClothingActors().IsOk() && c.HasClothingSimulation();
+                    }));
+            } else if (p.action == ClothSimActionSwapMesh) {
+                const SharedPtr<const SkinnedMeshShared>& shared =
+                    *static_cast<const SharedPtr<const SkinnedMeshShared>*>(p.context);
+                CHECK(world.With<SkeletalMeshComponent>(
+                    p.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                        return c.ApplyLoadedSkinnedMesh(HeroAsset, shared).IsOk() &&
+                               c.HasClothingSimulation();
+                    }));
+            } else if (p.action == ClothSimActionWait) {
+                CHECK(world.With<SkeletalMeshComponent>(
+                    p.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                        c.WaitForExistingParallelClothSimulation();
+                        p.found = ClothSimPeek(c, ClothSimFreeVertex, p.position);
+                        return true;
+                    }));
+            }
+
+            p.action = ClothSimActionNone;
+        };
+        REQUIRE(rig.AddObserver(probe));
+        rig.Frames(ClothSimFirstResultFrames);
+
+        // 늘어진 뒤 다시 만들면 새 solver가 skin pose에서 시작해 결과가 바뀐다.
+        rig.Frames(ClothSimHangFrames);
+        const int actions[] = {ClothSimActionRecreate, ClothSimActionSwapMesh};
+        for (const int action : actions) {
+            Vec3 before;
+            CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                CHECK(ClothSimPeek(c, ClothSimFreeVertex, before));
+            }));
+            probe.action = action;
+            rig.Frames(1);
+            CHECK(probe.action == ClothSimActionNone);
+            CHECK(rig.HasSimulation(probe.mesh));
+            rig.Frames(ClothSimFirstResultFrames);
+            Vec3 after;
+            CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                CHECK(ClothSimPeek(c, ClothSimFreeVertex, after));
+            }));
+            CHECK(ClothSimDistance(after, ClothSimFreeRest) <
+                  ClothSimDistance(before, ClothSimFreeRest));
+            rig.Frames(ClothSimHangFrames);
+        }
+
+        probe.action = ClothSimActionWait;
+        rig.Frames(1);
+        REQUIRE(probe.found);
+        Vec3 end;
+        CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+            CHECK(ClothSimPeek(c, ClothSimFreeVertex, end));
+        }));
+        CHECK(probe.position == end);
+    }
+
+    CHECK(scheduler.Shutdown());
+}
+
+// 시작 뒤 주 Tick을 끄면 합류 항목이 해제되어 작업이 프레임을 넘어 남는다(결과는 그대로). 다시
+// 켜면 다음 시작이 먼저 합류하고 진행을 잇는다(13.3.12절 등록).
+TEST(SkeletalMeshClothSim_PendingAcrossFrames) {
+    SystemAllocator schedulerAllocator;
+    WorkerScheduler scheduler(schedulerAllocator);
+    REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+    {
+        ClothSimRig rig(true, &scheduler);
+        REQUIRE(rig.ready);
+        ClothSimProbe probe;
+        probe.mesh = rig.AddMesh(ClothSimAllLods);
+        REQUIRE(!probe.mesh.IsNull());
+        REQUIRE(rig.AddObserver(probe));
+        rig.Frames(ClothSimFirstResultFrames);
+
+        probe.late = [](World& world, ClothSimProbe& p) noexcept {
+            ClothSimPeekFree(world, p);
+            CHECK(world.With<SkeletalMeshComponent>(p.mesh, [](SkeletalMeshComponent& c) noexcept {
+                return c.SetTickEnabled(false).IsOk();
+            }));
+            p.late = nullptr;
+        };
+        rig.Frames(1);
+        REQUIRE(probe.found);
+        for (int frame = 0; frame < ClothSimHeldFrames; ++frame) {
+            Vec3 held;
+            CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+                CHECK(ClothSimPeek(c, ClothSimFreeVertex, held));
+            }));
+            CHECK(held == probe.position);
+            rig.Frames(1);
+        }
+
+        CHECK(rig.With(probe.mesh,
+                       [](SkeletalMeshComponent& c) noexcept { CHECK(c.SetTickEnabled(true)); }));
+        rig.Frames(ClothSimFirstResultFrames);
+        Vec3 resumed;
+        CHECK(rig.With(probe.mesh, [&](SkeletalMeshComponent& c) noexcept {
+            CHECK(ClothSimPeek(c, ClothSimFreeVertex, resumed));
+        }));
+        CHECK(resumed.z < probe.position.z);
+    }
+
+    CHECK(scheduler.Shutdown());
+}
+
+// --- CX7c1 충돌 원천·다시 모으기(13.4절) ---
+
+namespace {
+
+constexpr StringView ClothSimTransformTeleportName = "physics.cloth.transform_teleport";
+// 원천 컴포넌트 위치(cm), 옮긴 위치, 천을 옮기는 거리, 원천 구 반경이다.
+constexpr double ClothSimSourceX = 100.0;
+constexpr double ClothSimSourceMovedX = 200.0;
+constexpr double ClothSimClothMovedX = 50.0;
+constexpr float ClothSimSourceRadius = 5.0f;
+// 시험 메시 arm 뼈의 기준 위치(루트 공간 x, cm)다.
+constexpr double ClothSimArmX = 10.0;
+// 자기 원천 구 중심과 자기 원천 시험의 천 위치(cm)다.
+const Vec3d ClothSimSelfCenter(0.0, 0.0, 1.0);
+constexpr double ClothSimSelfX = 30.0;
+constexpr double ClothSimSelfScale = 2.0;
+// 끝에서 끝 시험: 자유 정점이 늘어지는 자리 아래 구(원천 루트 공간 = 천 컴포넌트 공간)다.
+const Vec3d ClothSimPushCenter(10.0, 10.0, -8.0);
+constexpr float ClothSimPushRadius = 6.0f;
+// 알림 시험의 프레임 수다.
+constexpr int ClothSimNoticeFrames = 3;
+constexpr double ClothSimPositionTolerance = 1.0e-6;
+
+// bone 뼈에 center·radius 구 하나를 둔 원천 physics asset 사본이다(원천 몸만 채운다).
+SharedPtr<const PhysicsAssetShared> ClothSimSourceAsset(SkinnedAssets& assets, Allocator& allocator,
+                                                        StringView bone, const Vec3d& center,
+                                                        float radius) noexcept {
+    auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return {};
+    }
+
+    ClothCollisionSourceBodies& bodies = made.Value()->clothCollisionSource;
+    ClothCollisionSphere sphere;
+    sphere.bone = 0;
+    sphere.radius = radius;
+    sphere.localPosition = center;
+    if (!bodies.boneNames.TryPushBack(assets.Intern(bone)) ||
+        !bodies.shapes.spheres.TryPushBack(sphere)) {
+        return {};
+    }
+
+    return SharedPtr<const PhysicsAssetShared>(Move(made.Value()));
+}
+
+// 외부 목록 구 index 위치를 out에 쓰고 구 수를 돌려준다(인스턴스가 없으면 0).
+usize ClothSimExternalSphere(ClothSimRig& rig, ObjectHandle mesh, usize index,
+                             Vec3d& out) noexcept {
+    usize count = 0;
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        const ClothCollisionData* external = c.GetClothExternalCollisions();
+        if (external != nullptr) {
+            count = external->spheres.Size();
+            if (index < count) {
+                out = external->spheres[index].localPosition;
+            }
+        }
+    }));
+    return count;
+}
+
+// mesh를 (x, 0, 0)으로 옮긴다(회전 항등).
+void ClothSimPlace(ClothSimRig& rig, ObjectHandle mesh, double x) noexcept {
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetWorldLocationAndRotation(Vec3d(x, 0.0, 0.0), Quatd::Identity()));
+    }));
+}
+
+bool ClothSimFailsWith(const Result<void>& result, ErrorCode code) noexcept {
+    return !result && result.Error() == code;
+}
+
+// 천을 hang 프레임 늘어뜨린 뒤 자유 정점 위치다. withSource면 같은 자리의 천 없는 메시가 자유 정점
+// 아래 구로 원천이 된다.
+bool ClothSimHangOver(WorkerScheduler* scheduler, bool withSource, Vec3& out) noexcept {
+    ClothSimRig rig(true, scheduler);
+    if (!rig.ready) {
+        return false;
+    }
+
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    if (mesh.IsNull() || body.IsNull()) {
+        return false;
+    }
+
+    if (withSource) {
+        auto asset = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root",
+                                         ClothSimPushCenter, ClothSimPushRadius);
+        bool added = false;
+        CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            added = c.AddClothCollisionSource(body, asset).IsOk();
+        }));
+        if (!added) {
+            return false;
+        }
+    }
+
+    rig.Frames(ClothSimHangFrames);
+    return rig.Position(mesh, ClothSimFreeVertex, out);
+}
+
+} // namespace
+
+// 원천 구가 외부 목록에 원천 → 천 변환(13.4.5절)으로 들어간다: 같은 쌍은 항목 하나, 다른 asset은
+// 등록 차례로 덧붙인다. 천이 서 있어도 원천의 pose 확정 알림이 같은 프레임에 다시 모으고(선행),
+// 천이 움직이면 천 공간 값이 바뀐다.
+TEST(SkeletalMeshClothSim_SourceGathered) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    REQUIRE(!mesh.IsNull() && !body.IsNull());
+    ClothSimPlace(rig, body, ClothSimSourceX);
+    auto first = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root", Vec3d::Zero(),
+                                     ClothSimSourceRadius);
+    auto second = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "arm", Vec3d::Zero(),
+                                      ClothSimSourceRadius);
+    REQUIRE(first && second);
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, first));
+        CHECK(c.AddClothCollisionSource(body, first));
+        CHECK(c.ClothCollisionSourceCount() == 1);
+        CHECK(c.AddClothCollisionSource(body, second));
+        CHECK(c.ClothCollisionSourceCount() == 2);
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    Vec3d sphere;
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 2);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceX, 0.0, 0.0), ClothSimPositionTolerance));
+    CHECK(ClothSimExternalSphere(rig, mesh, 1, sphere) == 2);
+    CHECK(
+        sphere.Equals(Vec3d(ClothSimSourceX + ClothSimArmX, 0.0, 0.0), ClothSimPositionTolerance));
+
+    ClothSimPlace(rig, body, ClothSimSourceMovedX);
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 2);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceMovedX, 0.0, 0.0), ClothSimPositionTolerance));
+
+    ClothSimPlace(rig, mesh, ClothSimClothMovedX);
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 2);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceMovedX - ClothSimClothMovedX, 0.0, 0.0),
+                        ClothSimPositionTolerance));
+
+    // 원천 메시를 새 로드 사본으로 바꾸면 다음 모으기가 다시 묶는다(13.4.4절).
+    REQUIRE(rig.Apply(body, 0));
+    ClothSimPlace(rig, body, ClothSimSourceX);
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 1, sphere) == 2);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceX + ClothSimArmX - ClothSimClothMovedX, 0.0, 0.0),
+                        ClothSimPositionTolerance));
+}
+
+// API 오류(상태 그대로), 자기 원천의 항등 K, 선행(13.4.3절 — 원천 Tick → 천 시작 간선이 있으면
+// 반대 사용자 간선이 순환이다): RemoveClothCollisionSource는 남은 항목이 없을 때만 떼고 자기 원천은
+// 기본 선행을 남기며, Remove·Reset은 항목을 지운다.
+TEST(SkeletalMeshClothSim_SourceApiAndPrerequisite) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    auto actor = rig.fixture.world->SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(!mesh.IsNull() && !body.IsNull() && actor);
+    ClothSimPlace(rig, mesh, ClothSimSelfX);
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetRelativeScale(Vec3d(ClothSimSelfScale, ClothSimSelfScale, ClothSimSelfScale)));
+    }));
+    auto asset = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root", ClothSimSelfCenter,
+                                     ClothSimSourceRadius);
+    auto other = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "arm", Vec3d::Zero(),
+                                     ClothSimSourceRadius);
+    REQUIRE(asset && other);
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(ClothSimFailsWith(c.AddClothCollisionSource(ObjectHandle{}, asset),
+                                ErrorCode::InvalidArgument));
+        CHECK(ClothSimFailsWith(c.AddClothCollisionSource(body, {}), ErrorCode::InvalidArgument));
+        CHECK(ClothSimFailsWith(c.AddClothCollisionSource(actor.Value(), asset),
+                                ErrorCode::InvalidArgument));
+        CHECK(c.ClothCollisionSourceCount() == 0);
+        CHECK(c.AddClothCollisionSource(c.Handle(), asset));
+        CHECK(c.AddClothCollisionSource(body, asset));
+        CHECK(c.AddClothCollisionSource(body, other));
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    // 자기 원천은 항등 K라 천 위치·scale과 무관하다(11.7.6절 같은 컴포넌트 갈래). 다른 원천은 천
+    // 외부 충돌 공간 값이다(천 scale을 뺀다 — UE RemoveScaling).
+    Vec3d sphere;
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 3);
+    CHECK(sphere.Equals(ClothSimSelfCenter, ClothSimPositionTolerance));
+    CHECK(ClothSimExternalSphere(rig, mesh, 1, sphere) == 3);
+    CHECK(sphere.Equals(ClothSimSelfCenter - Vec3d(ClothSimSelfX, 0.0, 0.0),
+                        ClothSimPositionTolerance));
+
+    World& world = *rig.fixture.world;
+    const TickPoint clothStart{mesh,
+                               TickFunctionHook(SkeletalMeshComponent::ClothStartTickFunction)};
+    const TickPoint bodyTick{body, TickHook::Update};
+    const TickPoint meshTick{mesh, TickHook::Update};
+    auto reversed = [&]() noexcept {
+        auto added = world.AddTickPrerequisite(bodyTick, clothStart);
+        if (added) {
+            CHECK(world.RemoveTickPrerequisite(bodyTick, clothStart));
+            return false;
+        }
+
+        return added.Error() == ErrorCode::CycleDetected;
+    };
+    auto selfOrdered = [&]() noexcept {
+        auto added = world.AddTickPrerequisite(meshTick, clothStart);
+        return !added && added.Error() == ErrorCode::CycleDetected;
+    };
+    CHECK(reversed());
+    CHECK(selfOrdered());
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        c.RemoveClothCollisionSource(c.Handle(), asset);
+        c.RemoveClothCollisionSource(body, {});
+        c.RemoveClothCollisionSource(body, asset);
+        CHECK(c.ClothCollisionSourceCount() == 1);
+    }));
+    CHECK(reversed());
+    CHECK(selfOrdered());
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        c.RemoveClothCollisionSource(body, other);
+        CHECK(c.ClothCollisionSourceCount() == 0);
+    }));
+    CHECK(!reversed());
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, asset));
+        CHECK(c.AddClothCollisionSource(body, other));
+    }));
+    CHECK(reversed());
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        c.RemoveClothCollisionSources(body);
+        CHECK(c.ClothCollisionSourceCount() == 0);
+    }));
+    CHECK(!reversed());
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, asset));
+        CHECK(c.AddClothCollisionSource(c.Handle(), asset));
+    }));
+    CHECK(reversed());
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        c.ResetClothCollisionSources();
+        CHECK(c.ClothCollisionSourceCount() == 0);
+    }));
+    CHECK(!reversed());
+    CHECK(selfOrdered());
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 0);
+}
+
+// 사라진 원천은 건너뛰고 다음 Remove가 정리한다. 천이 먼저 사라져도 원천은 계속 돈다(약한 칸 —
+// CXD40).
+TEST(SkeletalMeshClothSim_SourceLifetime) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    const ObjectHandle orphanCloth = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle survivor = rig.AddMesh(0);
+    REQUIRE(!mesh.IsNull() && !body.IsNull() && !orphanCloth.IsNull() && !survivor.IsNull());
+    auto asset = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root", Vec3d::Zero(),
+                                     ClothSimSourceRadius);
+    REQUIRE(asset);
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, asset));
+    }));
+    CHECK(rig.With(orphanCloth, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(survivor, asset));
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    Vec3d sphere;
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 1);
+
+    CHECK(rig.fixture.world->DestroyComponent(body));
+    CHECK(rig.fixture.world->DestroyComponent(orphanCloth));
+    // 파괴는 요청이라 프레임 뒤 처리된다. 사라진 원천은 알리지 않으므로 천을 옮겨 다시 모은다.
+    rig.Frames(1);
+    ClothSimPlace(rig, mesh, ClothSimClothMovedX);
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 0);
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.ClothCollisionSourceCount() == 1);
+        c.RemoveClothCollisionSources(survivor);
+        CHECK(c.ClothCollisionSourceCount() == 0);
+    }));
+}
+
+// follower 원천은 알리지 않아 서 있는 천은 다시 모으지 않는다(UE와 같은 한계 — 13.4.2절).
+// 다시 만든 인스턴스는 다음 진행 전에 모으고(CXD42), forceCollisionUpdate는 매 프레임 모은다.
+TEST(SkeletalMeshClothSim_SourceFollowerAndForce) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    const ObjectHandle leader = rig.AddMesh(0);
+    REQUIRE(!mesh.IsNull() && !body.IsNull() && !leader.IsNull());
+    auto asset = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root", Vec3d::Zero(),
+                                     ClothSimSourceRadius);
+    REQUIRE(asset);
+    CHECK(rig.With(
+        body, [&](SkeletalMeshComponent& c) noexcept { CHECK(c.SetLeaderPoseComponent(leader)); }));
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, asset));
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    Vec3d sphere;
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 1);
+    CHECK(sphere.Equals(Vec3d::Zero(), ClothSimPositionTolerance));
+
+    ClothSimPlace(rig, body, ClothSimSourceX);
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 1);
+    CHECK(sphere.Equals(Vec3d::Zero(), ClothSimPositionTolerance));
+
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.RecreateClothingActors());
+        REQUIRE(c.GetClothExternalCollisions() != nullptr);
+        CHECK(c.GetClothExternalCollisions()->spheres.IsEmpty());
+    }));
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 1);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceX, 0.0, 0.0), ClothSimPositionTolerance));
+
+    CHECK(
+        rig.With(mesh, [](SkeletalMeshComponent& c) noexcept { c.SetForceCollisionUpdate(true); }));
+    ClothSimPlace(rig, body, ClothSimSourceMovedX);
+    rig.Frames(1);
+    CHECK(ClothSimExternalSphere(rig, mesh, 0, sphere) == 1);
+    CHECK(sphere.Equals(Vec3d(ClothSimSourceMovedX, 0.0, 0.0), ClothSimPositionTolerance));
+}
+
+// ResetPhysics 이동은 표지 teleport로 다음 진행을 TeleportAndReset으로 올려 자유 정점이 기준
+// 근처로 돌아가고, TeleportPhysics 이동은 Teleport로 올려 늘어지던 움직임만 이어 간다(이동만큼
+// 뒤처지지 않는다). CVar physics.cloth.transform_teleport 0이면 올리지 않아 뒤처진다(13.4.1절).
+// 거리 문턱은 모두 끈다.
+TEST(SkeletalMeshClothSim_TransformTeleport) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle teleported = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle shifted = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle dragged = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!teleported.IsNull() && !shifted.IsNull() && !dragged.IsNull());
+    const ObjectHandle meshes[] = {teleported, shifted, dragged};
+    for (const ObjectHandle mesh : meshes) {
+        CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+            CHECK(c.SetTeleportDistanceThreshold(0.0f));
+        }));
+    }
+
+    rig.Frames(2);
+    auto move = [&](ObjectHandle mesh, TeleportMode mode) noexcept {
+        MoveOptions options;
+        options.teleport = mode;
+        CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+            CHECK(c.MoveComponent(Vec3d(ClothSimJump, 0.0, 0.0), Quatd::Identity(), false, nullptr,
+                                  options));
+        }));
+    };
+    move(teleported, TeleportMode::ResetPhysics);
+    move(shifted, TeleportMode::TeleportPhysics);
+    REQUIRE(rig.settings.Assign(ClothSimTransformTeleportName, "false"));
+    move(dragged, TeleportMode::ResetPhysics);
+    rig.Frames(1);
+    Vec3 near;
+    Vec3 kept;
+    Vec3 far;
+    REQUIRE(rig.Position(teleported, ClothSimFreeVertex, near));
+    REQUIRE(rig.Position(shifted, ClothSimFreeVertex, kept));
+    REQUIRE(rig.Position(dragged, ClothSimFreeVertex, far));
+    CHECK(ClothSimDistance(near, ClothSimFreeRest) < ClothSimNear);
+    CHECK(ClothSimDistance(kept, ClothSimFreeRest) < ClothSimFar);
+    // Teleport는 reset하지 않으므로 기준 위치로 돌아가지 않는다(TeleportAndReset과 다르다).
+    CHECK(ClothSimDistance(kept, ClothSimFreeRest) > ClothSimNear);
+    CHECK(ClothSimDistance(far, ClothSimFreeRest) > ClothSimFar);
+}
+
+// pose 확정 알림(13.4.2절): Tick마다 한 번, follower는 내지 않고, 빈 delegate는 InvalidArgument,
+// Unregister 뒤에는 부르지 않는다.
+TEST(SkeletalMeshClothSim_BoneTransformsFinalized) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle body = rig.AddMesh(0);
+    const ObjectHandle leader = rig.AddMesh(0);
+    REQUIRE(!body.IsNull() && !leader.IsNull());
+    int calls = 0;
+    DelegateHandle handle;
+    CHECK(rig.With(body, [&](SkeletalMeshComponent& c) noexcept {
+        auto empty = c.RegisterOnBoneTransformsFinalized(Delegate<void()>());
+        CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+        auto added = c.RegisterOnBoneTransformsFinalized(
+            Delegate<void()>::CreateLambda([&calls]() noexcept { ++calls; }));
+        REQUIRE(added);
+        handle = added.Value();
+    }));
+    rig.Frames(1);
+    int before = calls;
+    rig.Frames(ClothSimNoticeFrames);
+    CHECK(calls - before == ClothSimNoticeFrames);
+
+    CHECK(rig.With(
+        body, [&](SkeletalMeshComponent& c) noexcept { CHECK(c.SetLeaderPoseComponent(leader)); }));
+    before = calls;
+    rig.Frames(ClothSimNoticeFrames);
+    CHECK(calls == before);
+
+    CHECK(rig.With(body, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetLeaderPoseComponent(ObjectHandle{}));
+        CHECK(c.UnregisterOnBoneTransformsFinalized(handle));
+        CHECK(!c.UnregisterOnBoneTransformsFinalized(handle));
+    }));
+    before = calls;
+    rig.Frames(ClothSimNoticeFrames);
+    CHECK(calls == before);
+}
+
+// 끝에서 끝: 원천 구가 늘어지는 자유 정점을 받쳐 원천 없음과 위치가 다르고(위에 머문다), worker
+// 갈래와 scheduler 없는 갈래가 bit 같다.
+TEST(SkeletalMeshClothSim_SourcePushesCloth) {
+    Vec3 free;
+    REQUIRE(ClothSimHangOver(nullptr, false, free));
+    Vec3 held;
+    REQUIRE(ClothSimHangOver(nullptr, true, held));
+    CHECK(held.z > free.z + ClothSimFar);
+
+    SystemAllocator schedulerAllocator;
+    Vec3 worker;
+    {
+        WorkerScheduler scheduler(schedulerAllocator);
+        REQUIRE(scheduler.Start(ClothSimSchedulerConfig(ClothSimInFlight)));
+        CHECK(ClothSimHangOver(&scheduler, true, worker));
+        CHECK(scheduler.Shutdown());
+    }
+
+    CHECK(worker.x == held.x && worker.y == held.y && worker.z == held.z);
 }
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file
