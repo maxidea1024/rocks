@@ -1073,6 +1073,34 @@ Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uint32 height, uint32 
     return slice(z0) * (1.0 - fz) + slice(z0 + 1.0) * fz;
 }
 
+SkyAtmospherePixel EvaluateSkyAtmosphereRayMarch(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
+    const Vec3d& direction, const SkyCloudShadowSampler* cloudShadow) noexcept {
+    SkyAtmospherePixel pixel;
+    Vec3d position = PlanetCameraKm(view);
+    if (!MoveToTopAtmosphere(position, direction, atmosphere.topRadiusKm)) {
+        return pixel;
+    }
+
+    const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
+    SkyIntegration input;
+    input.sampling.variable = true;
+    input.sampling.minCount = SkySampleCountMin;
+    input.sampling.maxCount = counts.sampleCountMax;
+    input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
+    input.mieRayPhase = true;
+    SetSkyIntegrationLights(atmosphere, lights, input);
+    input.transmittance = luts.transmittance.View();
+    input.multiScattering = luts.multiScattering.View();
+    input.cloudShadow = cloudShadow;
+    input.cloudShadowView = &view;
+    const SkyIntegrationResult result = Integrate(atmosphere, position, direction, input);
+    pixel.luminance = Multiply(result.luminance, atmosphere.skyLuminanceFactor);
+    pixel.transmittance = GreyScale(result.transmittance);
+    return pixel;
+}
+
 SkyAtmospherePixel EvaluateSkyAtmospherePixel(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
@@ -1102,27 +1130,10 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
         }
 
         // 대기 밖 카메라(:1081 이후 일반 경로 — 하늘 픽셀).
-        if (!MoveToTopAtmosphere(position, direction, atmosphere.topRadiusKm)) {
-            pixel.luminance = MinScalar(luminance, SkyMaxOutputLuminance);
-            return pixel;
-        }
-
-        const SkySampleCounts counts = ResolveSkySampleCounts(atmosphere);
-        SkyIntegration input;
-        input.sampling.variable = true;
-        input.sampling.minCount = SkySampleCountMin;
-        input.sampling.maxCount = counts.sampleCountMax;
-        input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
-        input.mieRayPhase = true;
-        SetSkyIntegrationLights(atmosphere, lights, input);
-        input.transmittance = luts.transmittance.View();
-        input.multiScattering = luts.multiScattering.View();
-        input.cloudShadow = cloudShadow;
-        input.cloudShadowView = &view;
-        const SkyIntegrationResult result = Integrate(atmosphere, position, direction, input);
-        luminance = luminance + Multiply(result.luminance, atmosphere.skyLuminanceFactor);
-        pixel.luminance = MinScalar(luminance, SkyMaxOutputLuminance);
-        pixel.transmittance = GreyScale(result.transmittance);
+        const SkyAtmospherePixel marched =
+            EvaluateSkyAtmosphereRayMarch(atmosphere, view, lights, luts, direction, cloudShadow);
+        pixel.luminance = MinScalar(luminance + marched.luminance, SkyMaxOutputLuminance);
+        pixel.transmittance = marched.transmittance;
         return pixel;
     }
 

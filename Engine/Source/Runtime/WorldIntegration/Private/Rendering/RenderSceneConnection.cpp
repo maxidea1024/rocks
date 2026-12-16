@@ -791,8 +791,11 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
             for (render::ViewDesc& slot : slots.Value()) {
                 slot.time = static_cast<float>(clock.GameTimeSeconds());
                 slot.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
-                slot.deltaTime =
-                    static_cast<float>(host->LastStep().unscaledDeltaSeconds * clock.TimeScale());
+                // 프레임 시간 범위로 자른 값이다(UE DeltaTimeSeconds는 FixupDeltaSeconds를 거친다 —
+                // WorldSettings 3.4.5절).
+                slot.deltaTime = static_cast<float>(
+                    clock.ClampGameFrameSeconds(host->LastStep().unscaledDeltaSeconds) *
+                    clock.TimeScale());
             }
 
             const uint32 filled =

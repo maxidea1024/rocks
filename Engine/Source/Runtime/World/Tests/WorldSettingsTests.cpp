@@ -1290,7 +1290,124 @@ TEST(WorldSettingsValues_InvalidValues) {
     });
     CHECK(values.maxUndilatedFrameTime == 0.0);
     CHECK(capture.Warnings() == warnings + 8);
+    // 최소 프레임 시간이 게임 시계 상한(60초)을 넘으면 60이고 Warning 한 번이다(3.4.2절).
+    write([](WorldSettings& settings) noexcept { settings.minUndilatedFrameTime = 100.0; });
+    CHECK(values.minUndilatedFrameTime == GameClock::MaxGameFrameMinSeconds);
+    CHECK(world.Clock().MinGameFrameSeconds() == GameClock::MaxGameFrameMinSeconds);
+    CHECK(capture.Warnings() == warnings + 9);
+    world.RefreshWorldSettingsValues();
+    CHECK(capture.Warnings() == warnings + 9);
+    write([](WorldSettings& settings) noexcept {
+        settings.minUndilatedFrameTime = GameClock::MaxGameFrameMinSeconds;
+    });
+    CHECK(values.minUndilatedFrameTime == GameClock::MaxGameFrameMinSeconds);
+    CHECK(capture.Warnings() == warnings + 9);
     REQUIRE(world.Shutdown());
+}
+
+// 3.4.5절 배율 setter: 유효 [minGlobalTimeDilation, maxGlobalTimeDilation]로 자르고(min > max는 UE
+// Clamp 규칙) MaxTimeScale로 자른다. NaN은 거부하고 배율을 그대로 둔다. 유효 설정이 바뀌어도 지금
+// 배율은 다시 자르지 않는다.
+TEST(WorldTime_SetTimeDilationClamps) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto dilate = [&world](double dilation) noexcept {
+        auto applied = world.SetTimeDilation(dilation);
+        return applied ? applied.Value() : -1.0;
+    };
+    CHECK(dilate(0.5) == 0.5 && world.Clock().TimeScale() == 0.5);
+    CHECK(dilate(50.0) == DefaultMaxGlobalTimeDilation);
+    CHECK(dilate(0.0) == DefaultMinGlobalTimeDilation);
+    CHECK(world.Clock().TimeScale() == DefaultMinGlobalTimeDilation);
+    CHECK(world.SetTimeDilation(NAN).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.Clock().TimeScale() == DefaultMinGlobalTimeDilation);
+    auto write = [&](auto&& change) noexcept {
+        CHECK(WriteSettings(world, change));
+        world.RefreshWorldSettingsValues();
+    };
+
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 0.0;
+        settings.maxGlobalTimeDilation = 5000.0;
+    });
+    CHECK(dilate(1500.0) == GameClock::MaxTimeScale);
+    CHECK(dilate(0.0) == 0.0);
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 5.0;
+        settings.maxGlobalTimeDilation = 2.0;
+    });
+    // min > max: UE 5.8 FMath::Clamp = Max(Min(x, max), min)이라 늘 min이다.
+    for (const double dilation : {1.0, 3.0, 5.0, 10.0}) {
+        CHECK(dilate(dilation) == 5.0);
+    }
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 0.1;
+        settings.maxGlobalTimeDilation = 1.0;
+    });
+    CHECK(world.Clock().TimeScale() == 5.0);
+    // Tick(프레임 시작 다시 읽기)도 지금 배율을 다시 자르지 않는다.
+    REQUIRE(world.BeginPlay());
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(world.Clock().TimeScale() == 5.0);
+    REQUIRE(world.Shutdown());
+}
+
+// 3.4.5절 프레임 시간 범위: World는 다시 읽을 때마다 유효 min/maxUndilatedFrameTime을 시계에 넣는다
+// (기본 0.0005·0.4 — 만든 때부터). Tick은 프레임 시작에 다시 읽은 범위로 자른 게임 delta를 쓴다(0
+// delta도 min × 배율). 전체 정리(EndPlay·Shutdown) 뒤에는 기본 범위다.
+TEST(WorldTime_FrameTimeRangeFollowsSettings) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    const GameClock& clock = world.Clock();
+    // 만든 때부터 맡은 기본값과 시계 범위가 같다.
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.Initialize());
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.BeginPlay());
+    // 게임 시간 증가가 expected인지 본다(합의 반올림만 허용).
+    auto advanced = [&clock](double before, double expected) noexcept {
+        return fabs(clock.GameTimeSeconds() - before - expected) < 1.0e-12;
+    };
+    double before = clock.GameTimeSeconds();
+    REQUIRE(world.Tick(0.0));
+    CHECK(advanced(before, DefaultMinUndilatedFrameTime));
+
+    // Tick 밖에서 쓴 범위는 다음 Tick 시작에 들어온다.
+    REQUIRE(WriteSettings(world, [](WorldSettings& settings) noexcept {
+        settings.minUndilatedFrameTime = 0.1;
+        settings.maxUndilatedFrameTime = 0.2;
+    }));
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    REQUIRE(world.Clock().SetTimeScale(2.0));
+    before = clock.GameTimeSeconds();
+    REQUIRE(world.Tick(0.0));
+    CHECK(clock.MinGameFrameSeconds() == 0.1 && clock.MaxGameFrameSeconds() == 0.2);
+    CHECK(advanced(before, 0.2));
+    before = clock.GameTimeSeconds();
+    const double unscaledBefore = clock.UnscaledTimeSeconds();
+    // unscaled delta는 정책 상한 0.25로 잘리고, 범위 max 0.2로 다시 잘린 뒤 배율 2다.
+    REQUIRE(world.Tick(1.0));
+    CHECK(advanced(before, 0.4));
+    CHECK(fabs(clock.UnscaledTimeSeconds() - unscaledBefore - 0.25) < 1.0e-12);
+
+    // 명시 다시 읽기는 바로 넣는다. 전체 정리 뒤에는 기본 범위다.
+    REQUIRE(WriteSettings(world, [](WorldSettings& settings) noexcept {
+        settings.maxUndilatedFrameTime = HUGE_VAL;
+    }));
+    world.RefreshWorldSettingsValues();
+    CHECK(clock.MaxGameFrameSeconds() == HUGE_VAL);
+    // EndPlay의 전체 정리 뒤에도 기본 범위다.
+    REQUIRE(world.EndPlay(EndPlayReason::LevelTransition));
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.Shutdown());
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
 }
 
 } // namespace world_settings_tests_file

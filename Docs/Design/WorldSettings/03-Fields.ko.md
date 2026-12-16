@@ -246,7 +246,8 @@ UE와의 차이(6.2절):
   - 배율 범위 둘·`minUndilatedFrameTime`도 비유한 값이면 기본이다.
   - `maxUndilatedFrameTime`은 NaN만 해당한다(+∞는 정상 — "자르지 않음").
 - 음수 시간 값(배율 범위 둘·delta 범위 둘)은 0으로 쓴다(UE `PostLoad`가 0으로 자른다).
-- 순서: 비유한 판정이 먼저, 그다음 음수 판정이다. 그래서 `maxUndilatedFrameTime`의 −∞는 음수라 0이다.
+- `minUndilatedFrameTime`이 게임 시계 상한 `TimeStepPolicy::MaxFrameDeltaSeconds`(60초)보다 크면 60으로 쓴다(UE에는 상한이 없다 — 6.2절. 이보다 큰 최소 프레임 시간은 배율과 곱해 게임 시간을 넘치게 할 수 있다).
+- 순서: 비유한 판정이 먼저, 그다음 음수 판정, 그다음 상한 판정이다. 그래서 `maxUndilatedFrameTime`의 −∞는 음수라 0이다.
 - 편집기는 `ClampMin = 0`으로 막는다. 이 규칙은 코드의 쓰기를 위한 것이다(스크립트는 ScriptReadOnly).
 
 ### 3.4.3 중력(WT5b, ERD82 개정)
@@ -356,18 +357,21 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 ### 3.4.5 시간(WT5d)
 
-**`World::SetTimeDilation(double dilation) → Result<double>`**(UE `AWorldSettings::SetTimeDilation`, `ScriptCallable`):
+**`World::SetTimeDilation(double dilation) → Result<double>`**(UE `AWorldSettings::SetTimeDilation`):
 1. NaN이면 `InvalidArgument`이고 시계는 그대로다(UE `FMath::Clamp(NaN)`은 최댓값 — 6.2절).
-2. 유효 `[minGlobalTimeDilation, maxGlobalTimeDilation]`로 UE `FMath::Clamp` 규칙으로 자른다. min > max면 min보다 작을 때 min, 아니면 max다.
+2. 유효 `[minGlobalTimeDilation, maxGlobalTimeDilation]`로 UE 5.8 `FMath::Clamp` 규칙으로 자른다(`Max(Min(x, max), min)` — `UnrealMathUtility.h:592–595`). min > max면 늘 min이다.
+   - 범위는 World가 맡은 값이다(UE는 부를 때 읽는다 — 6.2절). 이번 프레임에 쓴 범위는 다시 읽은 뒤부터 쓴다.
 3. 그 값을 `GameClock::MaxTimeScale`(1000) 이하로 자른다.
 4. `Clock().SetTimeScale`로 적용하고 실제 배율을 돌려준다.
 
-게임 코드·스크립트는 이 함수를 쓴다. `Clock().SetTimeScale`은 그대로 낮은 층이다(엔진·시험 — 배율 0 멈춤 포함). 유효 WorldSettings가 바뀌어도 지금 배율을 다시 자르지 않는다(UE와 같다).
+게임 코드는 이 함수를 쓴다. `Clock().SetTimeScale`은 그대로 낮은 층이다(엔진·시험 — 배율 0 멈춤 포함). 유효 WorldSettings가 바뀌어도 지금 배율을 다시 자르지 않는다(UE와 같다).
+
+스크립트 경로: World는 반사 클래스가 아니라 `ScriptCallable`을 달 수 없다. UE 블루프린트 경로도 정적 함수 `UGameplayStatics::SetGlobalTimeDilation`(→ `SetTimeDilation`)이다. Rocks의 대응은 Sparks 내장 시간 함수(ScriptRuntime 26.2절 `Time.*`)라서, 그 문서에 `Time.SetDilation(f64) → f64`(이 함수를 부르고 실제 배율을 돌려줌 — NaN은 스크립트 오류)와 `Time.Dilation() → f64`를 요청한다(6.5절 WTR6).
 
 **프레임 delta 자르기**(UE `FixupDeltaSeconds`): `GameClock::SetGameFrameTimeRange(minSeconds, maxSeconds) → Result<void>`를 더한다.
 - 인자:
-  - `minSeconds`는 유한하고 0 이상, `maxSeconds`는 NaN이 아니고 0 이상이다(+∞ 허용). 어기면 `InvalidArgument`이고 범위는 그대로다.
-  - min > max도 받는다. 자르기는 UE `FMath::Clamp` 규칙이다.
+  - `minSeconds`는 유한하고 [0, `TimeStepPolicy::MaxFrameDeltaSeconds`(60)], `maxSeconds`는 NaN이 아니고 0 이상이다(+∞ 허용). 어기면 `InvalidArgument`이고 범위는 그대로다. min 상한 때문에 게임 delta는 늘 60 × `MaxTimeScale` 이하다(자른 값은 min, unscaled delta(≤ 60), 그보다 작은 max 중 하나다).
+  - min > max도 받는다. 자르기는 UE 5.8 `FMath::Clamp` 규칙(`Max(Min(d, max), min)` — min > max면 늘 min)이고 `GameClock::ClampGameFrameSeconds`가 공개한다(렌더 view delta도 쓴다 — UE `DeltaTimeSeconds`는 자른 값).
   - 기본 범위는 [0, +∞), 곧 자르지 않음이다(World 밖 시계). `SetGameFrameTimeRange(0, +∞)`가 기본으로 되돌린다.
 - 게임 delta:
   - Clamp(unscaled delta, min, max) × scale이다(pause면 0).
@@ -441,11 +445,12 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - `PlayerController::FellOutOfWorld`는 파괴하지 않음.
 
 **WT5d**(`WorldTime_`, Core `GameClock_`):
-- `SetTimeDilation`: 범위 자르기, min > max(UE Clamp 규칙), 1000 위 자르기, NaN 거부, 유효 설정이 바뀌어도 지금 배율 유지.
+- `SetTimeDilation`: 범위 자르기, min > max(늘 min), 1000 위 자르기, NaN 거부, 유효 설정이 바뀌고 Tick이 돌아도 지금 배율 유지.
 - `SetGameFrameTimeRange`:
-  - 인자 검사(음수·NaN 거부, max +∞ 허용, min > max 받음).
+  - 인자 검사(음수·NaN 거부, min 60 초과 거부, max +∞ 허용, min > max 받음 — 늘 min).
+  - 배율 0이면 `Advance(0)`도 게임 delta 0·고정 스텝 0.
   - 자르기 × scale, pause 0, 고정 스텝 수가 자른 delta를 따름.
   - `Advance(0)`이 min × scale.
   - 단일 스텝·unscaled delta를 자르지 않음.
   - `maxFrameDeltaSeconds`가 `maxUndilatedFrameTime`보다 작을 때 작은 쪽.
-- World Tick이 유효 범위를 씀(기본 0.0005·0.4).
+- World Tick이 유효 범위를 씀(기본 0.0005·0.4), 다시 읽기·전체 정리(EndPlay·Shutdown) 때 범위를 넣음, `minUndilatedFrameTime` 60 초과는 60 + Warning.

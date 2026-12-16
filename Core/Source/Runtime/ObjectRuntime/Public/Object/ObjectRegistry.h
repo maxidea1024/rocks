@@ -33,6 +33,9 @@ class PathCursor;
 // 시험 전용 내부 계수 통로다(정의는 ObjectRuntime/Private/ObjectRegistryAccess.h).
 struct ObjectRegistryAccess;
 
+// 스크립트 재정의 dispatch의 슬롯 조회 통로다(정의는 ObjectRuntime/Private/ScriptProxy.cpp).
+struct ScriptObjectAccess;
+
 // 경로 접근의 참조 멤버 쓰기 단일 지점이다(정의는 Object/GeneratedPathAccess.h).
 template <class T>
 Result<void> SetPathMemberReference(PathCursor& cursor, ObjectRef<T>& field,
@@ -1067,6 +1070,7 @@ private:
     friend Result<void> detail::SetPathMemberReference(detail::PathCursor&, ObjectRef<T>&,
                                                        ObjectHandle) noexcept;
     friend struct detail::ObjectRegistryAccess;
+    friend struct detail::ScriptObjectAccess;
     friend class ObjectBatchPublish;
     friend class PreparedStructElements;
     friend class FieldWriteOperation;

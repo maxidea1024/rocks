@@ -343,6 +343,12 @@ internal static partial class CppEmitter
             Line("#include <Object/Interface.h>");
         }
 
+        // 재정의 가능 함수의 호출 helper 선언(ScriptCallOutcome — ScriptRuntime 40장 a-D3)이다.
+        if (own.Any(type => type.Functions.Any(function => function.Spec.ScriptOverridable)))
+        {
+            Line("#include <Object/ScriptProxy.h>");
+        }
+
         // bitfield bool 필드(리플렉션 B9m)의 접근자 판 함수표 템플릿이다.
         if (own.Any(type => type.Fields.Any(field => field.Bitfield)))
         {
@@ -383,6 +389,8 @@ internal static partial class CppEmitter
             // 물려받은 이벤트의 연산표(MakeEventOps<&Owner::field>)는 선언한 클래스의 NativeTypeKey를 쓴다(ResolveForWrite<Owner>):
             // 바로 위 base가 아닌 조상이 선언했어도 그 생성 헤더가 필요하다(Docs/Design/PhysicsModule 7.1.14절 — PointLight ← Light ← Actor).
             .Concat(own.SelectMany(type => type.Fields).Where(field => field.IsEvent).Select(field => field.Owner))
+            // 대리 클래스는 재정의 함수를 선언한 클래스의 호출 helper(GeneratedType<Owner>::RocksScriptCall_F)를 부른다(ScriptRuntime 40장 a-D3).
+            .Concat(own.Where(type => SparksBinding.HasProxy(schema, type)).SelectMany(type => SparksBinding.ProxyFunctions(schema, type)).Select(entry => entry.Function.Owner))
             .Where(name => name is not null && (schema.Classes.ContainsKey(name) || schema.Imported.ContainsKey(name)))
             .Select(name => schema.Find(name!).Header)
             .Concat(ownFields.SelectMany(field => new[] { field.ReferenceId, field.KeyReferenceId })
@@ -406,6 +414,14 @@ internal static partial class CppEmitter
         {
             Body("#include <Object/FunctionCall.h>");
             Body("#include <stddef.h>");
+        }
+
+        // 대리 클래스(ScriptRuntime 40장 a-D5)의 dispatch 진입점·시그니처 대조(SameMemberSignatureV)와 재정의 helper의 인자 복사(TryCopyValue)다.
+        if (own.Any(type => SparksBinding.HasProxy(schema, type) || type.Functions.Any(function => function.Spec.ScriptOverridable)))
+        {
+            Body("#include <Object/Interface.h>");
+            Body("#include <Object/ScriptProxy.h>");
+            Body("#include <Object/ValueCopy.h>");
         }
 
         Line("namespace rocks {");
@@ -616,11 +632,13 @@ internal static partial class CppEmitter
 
         Line($"static constexpr TypeId Id() noexcept {{ return {GuidValue(type.Id)}; }}");
         Line("static const TypeSchema& Schema() noexcept;");
-        // 리플렉션 함수의 thunk 선언·frame·정의다(Docs/Design/FunctionReflection.ko.md FD7).
+        // 리플렉션 함수의 thunk 선언·frame·정의다(Docs/Design/FunctionReflection.ko.md FD7). 재정의 가능 함수의 helper가 뒤따른다(ScriptRuntime 40장 a-D3).
         EmitFunctionDeclarations(type, Line);
+        EmitScriptCallDeclarations(type, Line);
         EmitNativeKey(module, self, Line, Body);
         EmitVerifyGenerated(self, checks, Line, Body);
         EmitFunctionDefinitions(schema, type, native, self, Body);
+        EmitScriptCallDefinitions(type, self, Body);
         Body($"const TypeSchema& {self}::Schema() noexcept {{");
         EmitFieldSchemas(schema, type, Body);
         string fieldSpan = FieldSpan("FieldSchema", "fields", type.Fields);
@@ -742,9 +760,16 @@ internal static partial class CppEmitter
         EmitApplyOf(type, native, Line);
         EmitEditHooks(native, Line);
         EmitCookedLevelDataHook(native, Line);
+        // Sparks 재정의 대리 클래스(ScriptRuntime 40장 a-D5)는 Ops()가 그 연산을 싣기 전에 정의한다.
+        bool proxied = EmitScriptProxy(schema, type, native, Body);
         Line("static RuntimeTypeOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeTypeOps {self}::Ops(ModuleLease module) noexcept {{");
         Body($"auto ops = MakeRuntimeTypeOps<{native}, {(type.Abstract ? "true" : "false")}>(Move(module));");
+        if (proxied)
+        {
+            EmitScriptProxyOps(native, Body);
+        }
+
         // 이벤트 필드에는 값 연산표가 없고 RuntimeEventOps가 schema의 이벤트 필드와 같은 순서로 있다(EventReflection ED15·ED16).
         FieldModel[] valueFields = [.. type.Fields.Where(field => !field.IsEvent)];
         FieldModel[] eventFields = [.. type.Fields.Where(field => field.IsEvent)];

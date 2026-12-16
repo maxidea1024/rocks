@@ -1,4 +1,6 @@
+#include <Base/InitializerList.h>
 #include <Core/Time/GameClock.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 
 using namespace rocks;
@@ -342,5 +344,101 @@ TEST(GameClock_ChangingFixedStepResetsAccumulator) {
     REQUIRE(plan);
     CHECK(plan.Value().fixedSteps == 0);
     CHECK(Near(plan.Value().interpolationAlpha, 0.5));
+}
+
+// WorldSettings 3.4.5절: 게임 프레임 시간 범위 인자 검사. 음수·비유한 min, 60초 넘는 min, NaN·음수
+// max는 거부하고 범위를 그대로 둔다. max +∞와 min > max는 받는다. 기본은 [0, +∞)다.
+TEST(GameClock_FrameTimeRangeValidatesArguments) {
+    const double infinity = platform::PlatformMath::Infinity<double>();
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    GameClock clock;
+    CHECK(clock.MinGameFrameSeconds() == 0.0);
+    CHECK(clock.MaxGameFrameSeconds() == infinity);
+    REQUIRE(clock.SetGameFrameTimeRange(0.01, 0.2));
+    const double rejected[][2] = {
+        {-0.001, 0.2},    {nan, 0.2},
+        {infinity, 0.2},  {GameClock::MaxGameFrameMinSeconds + 0.001, infinity},
+        {0.01, nan},      {0.01, -0.001},
+        {0.01, -infinity}};
+    for (const auto& range : rejected) {
+        CHECK(clock.SetGameFrameTimeRange(range[0], range[1]).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(clock.MinGameFrameSeconds() == 0.01 && clock.MaxGameFrameSeconds() == 0.2);
+    }
+
+    CHECK(clock.SetGameFrameTimeRange(GameClock::MaxGameFrameMinSeconds, infinity));
+    CHECK(clock.SetGameFrameTimeRange(0.3, 0.1));
+    CHECK(clock.MinGameFrameSeconds() == 0.3 && clock.MaxGameFrameSeconds() == 0.1);
+    CHECK(clock.SetGameFrameTimeRange(0.0, infinity));
+    CHECK(clock.MinGameFrameSeconds() == 0.0 && clock.MaxGameFrameSeconds() == infinity);
+}
+
+// 3.4.5절: 게임 delta는 Clamp(unscaled, min, max) × scale이고 pause면 0이다. 고정 스텝은 자른
+// delta를 따른다. 0 delta도 min으로 올라간다. unscaled·실제 delta는 자르지 않는다.
+TEST(GameClock_FrameTimeRangeClampsGameDelta) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy(
+        {.fixedStepSeconds = 0.01, .maxFrameDeltaSeconds = 0.25, .maxSubsteps = 64}));
+    REQUIRE(clock.SetGameFrameTimeRange(0.02, 0.1));
+    REQUIRE(clock.SetTimeScale(2.0));
+    auto low = clock.Advance(0.005);
+    REQUIRE(low);
+    CHECK(Near(low.Value().unscaledDeltaSeconds, 0.005));
+    CHECK(Near(low.Value().deltaSeconds, 0.04));
+    CHECK(low.Value().fixedSteps == 4);
+    auto high = clock.Advance(0.2);
+    REQUIRE(high);
+    CHECK(Near(high.Value().realDeltaSeconds, 0.2) && Near(high.Value().unscaledDeltaSeconds, 0.2));
+    CHECK(Near(high.Value().deltaSeconds, 0.2));
+    CHECK(high.Value().fixedSteps == 20);
+    auto inside = clock.Advance(0.05);
+    REQUIRE(inside);
+    CHECK(Near(inside.Value().deltaSeconds, 0.1));
+    auto zero = clock.Advance(0.0);
+    REQUIRE(zero);
+    CHECK(Near(zero.Value().deltaSeconds, 0.04));
+    CHECK(Near(clock.GameTimeSeconds(), 0.04 + 0.2 + 0.1 + 0.04));
+    CHECK(Near(clock.UnscaledTimeSeconds(), 0.005 + 0.2 + 0.05));
+    clock.SetPaused(true);
+    auto paused = clock.Advance(0.0);
+    REQUIRE(paused);
+    CHECK(paused.Value().deltaSeconds == 0.0 && paused.Value().fixedSteps == 0);
+    // min > max는 UE 5.8 FMath::Clamp = Max(Min(x, max), min)이라 늘 min이다.
+    clock.SetPaused(false);
+    REQUIRE(clock.SetTimeScale(1.0));
+    REQUIRE(clock.SetGameFrameTimeRange(0.1, 0.05));
+    for (const double delta : {0.0, 0.03, 0.07, 0.2}) {
+        auto plan = clock.Advance(delta);
+        REQUIRE(plan);
+        CHECK(Near(plan.Value().deltaSeconds, 0.1));
+        CHECK(Near(clock.ClampGameFrameSeconds(delta), 0.1));
+    }
+
+    // 배율 0이면 0 delta가 min으로 올라가도 게임 delta와 고정 스텝은 0이다(시간을 멈추는 길).
+    REQUIRE(clock.SetTimeScale(0.0));
+    REQUIRE(clock.SetGameFrameTimeRange(0.02, 0.1));
+    auto stopped = clock.Advance(0.0);
+    REQUIRE(stopped);
+    CHECK(stopped.Value().deltaSeconds == 0.0 && stopped.Value().fixedSteps == 0);
+}
+
+// 3.4.5절: 디버그 단일 스텝 delta는 자르지 않는다. maxFrameDeltaSeconds가 범위 max보다 작으면 작은
+// 쪽이 게임 delta 상한이다.
+TEST(GameClock_FrameTimeRangeSkipsSingleStepAndMeetsFrameLimit) {
+    GameClock clock;
+    REQUIRE(clock.SetPolicy(
+        {.fixedStepSeconds = 0.01, .maxFrameDeltaSeconds = 0.05, .maxSubsteps = 64}));
+    REQUIRE(clock.SetGameFrameTimeRange(0.02, 0.4));
+    auto limited = clock.Advance(1.0);
+    REQUIRE(limited);
+    CHECK(Near(limited.Value().unscaledDeltaSeconds, 0.05));
+    CHECK(Near(limited.Value().deltaSeconds, 0.05));
+    clock.SetPaused(true);
+    REQUIRE(clock.RequestSingleStep(0.001));
+    auto step = clock.Advance(0.0);
+    REQUIRE(step);
+    CHECK(step.Value().singleStep);
+    CHECK(Near(step.Value().deltaSeconds, 0.001));
+    CHECK(Near(step.Value().unscaledDeltaSeconds, 0.0));
 }
 } // namespace game_clock_tests_file

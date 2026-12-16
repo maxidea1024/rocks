@@ -17,6 +17,14 @@ constexpr double ClothGridFlatRatio = 1.0e-3;
 constexpr uint32 ClothGridMaxCellsPerAxis = 1024;
 // 최근접 멈춤의 상대 여유다(float 반올림 상대 6e-8보다 크다 — 8.12절).
 constexpr double ClothGridStopSlack = 1.0e-5;
+// 먼 삼각형 건너뛰기의 여유 배수다(넓힌 AABB의 대각 여유 √3ε보다 크다 — 8.12절 CX2c2).
+constexpr double ClothGridSkipMarginFactor = 2.0;
+// 원천 좌표 크기의 이 배수보다 먼 점은 거리 하한으로 거르지 않는다(최근접점 반올림 u × |점|이
+// ε를 넘는다 — 8.12절).
+constexpr double ClothGridFarPointScale = 1.0e6;
+// 외적 길이가 (최장 변 × 좌표 크기)의 이 배수보다 작은 sliver는 늘 본다(변 평면 판정이 반올림으로
+// 모두 바깥 — 코드 7 — 이 될 수 있다, 8.12절).
+constexpr double ClothGridSliverRatio = 1.0e-8;
 
 double ClothGridComponent(const Vec3d& value, usize axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
@@ -32,6 +40,18 @@ double ClothGridMax(double a, double b) noexcept {
 
 double ClothGridAbs(double value) noexcept {
     return value < 0.0 ? -value : value;
+}
+
+// 점에서 상자 [minimum, maximum]까지 double 거리²다(안이면 0).
+double ClothGridBoxDistanceSquared(const Vec3d& point, const Vec3d& minimum,
+                                   const Vec3d& maximum) noexcept {
+    const double dx = point.x < minimum.x ? minimum.x - point.x
+                                          : (point.x > maximum.x ? point.x - maximum.x : 0.0);
+    const double dy = point.y < minimum.y ? minimum.y - point.y
+                                          : (point.y > maximum.y ? point.y - maximum.y : 0.0);
+    const double dz = point.z < minimum.z ? minimum.z - point.z
+                                          : (point.z > maximum.z ? point.z - maximum.z : 0.0);
+    return dx * dx + dy * dy + dz * dz;
 }
 
 // Chaos TAABB::Intersects와 같은 경계 포함 판정이다(매핑의 전수 판정과 같은 식).
@@ -52,7 +72,8 @@ bool ClothGridBoxesOverlap(const Vec3d& minA, const Vec3d& maxA, const Vec3d& mi
 
 ClothTriangleGrid::ClothTriangleGrid(Allocator& allocator) noexcept
     : allocator_(&allocator), bounds_(allocator), cellStarts_(allocator), cellTriangles_(allocator),
-      unbounded_(allocator), stamps_(allocator) {
+      unbounded_(allocator), unboundedFlags_(allocator), blockBounds_(allocator),
+      blockUnbounded_(allocator), stamps_(allocator) {
 }
 
 Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
@@ -64,6 +85,9 @@ Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
     cellStarts_.Clear();
     cellTriangles_.Clear();
     unbounded_.Clear();
+    unboundedFlags_.Clear();
+    blockBounds_.Clear();
+    blockUnbounded_.Clear();
     stamps_.Clear();
     stamp_ = 0;
     const usize triangleCount = indices.Size() / 3;
@@ -78,8 +102,22 @@ Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
         largest = ClothGridMax(largest, ClothGridAbs(position.z));
     }
 
-    margin_ = ClothGridMarginScale * (1.0 + largest);
+    coordinateScale_ = 1.0 + largest;
+    margin_ = ClothGridMarginScale * coordinateScale_;
     if (auto resized = bounds_.TryResize(triangleCount * 2); !resized) {
+        return resized;
+    }
+
+    if (auto resized = unboundedFlags_.TryResize(triangleCount); !resized) {
+        return resized;
+    }
+
+    const usize blockCount = (triangleCount + TrianglesPerBlock - 1) / TrianglesPerBlock;
+    if (auto resized = blockBounds_.TryResize(blockCount * 2); !resized) {
+        return resized;
+    }
+
+    if (auto resized = blockUnbounded_.TryResize(blockCount); !resized) {
         return resized;
     }
 
@@ -99,18 +137,29 @@ Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
                             ClothGridMax(ClothGridMax(a.z, b.z), c.z));
         bounds_[triangle * 2] = minimum;
         bounds_[triangle * 2 + 1] = maximum;
+        unboundedFlags_[triangle] = 0;
         // 최근접점 함수의 면 평면 법선(TPlane(A, B, C))이나 변 평면을 만드는 triNormal(Cross(A − B,
         // B − C))이 0(제곱합 < UE_SMALL_NUMBER)이면 거리가 AABB와 상관없을 수 있다 — 둘 중 하나면
         // 늘 본다(8.12절, 상위집합이라 결과는 같다).
-        const Vec3d normal =
-            cloth_math::GetSafeNormal(Cross(cloth_math::Sub(b, a), cloth_math::Sub(c, a)));
+        const Vec3d faceCross = Cross(cloth_math::Sub(b, a), cloth_math::Sub(c, a));
+        const Vec3d normal = cloth_math::GetSafeNormal(faceCross);
         const double edgeNormal =
             cloth_math::SizeSquared(Cross(cloth_math::Sub(a, b), cloth_math::Sub(b, c)));
+        // 상대 sliver: 외적 길이 < 비율 × 최장 변 × 좌표 크기(제곱으로 비교)다.
+        const double longestEdge =
+            ClothGridMax(ClothGridMax(cloth_math::SizeSquared(cloth_math::Sub(b, a)),
+                                      cloth_math::SizeSquared(cloth_math::Sub(c, b))),
+                         cloth_math::SizeSquared(cloth_math::Sub(a, c)));
+        const double sliverLimit = ClothGridSliverRatio * ClothGridSliverRatio * longestEdge *
+                                   coordinateScale_ * coordinateScale_;
         if ((normal.x == 0.0 && normal.y == 0.0 && normal.z == 0.0) ||
-            edgeNormal < static_cast<double>(cloth_math::SmallNumber)) {
+            edgeNormal < static_cast<double>(cloth_math::SmallNumber) || edgeNormal < sliverLimit ||
+            cloth_math::SizeSquared(faceCross) < sliverLimit) {
             if (auto pushed = unbounded_.TryPushBack(static_cast<uint32>(triangle)); !pushed) {
                 return pushed;
             }
+
+            unboundedFlags_[triangle] = 1;
         }
 
         low = Vec3d(ClothGridMin(low.x, minimum.x - margin_),
@@ -119,6 +168,31 @@ Result<void> ClothTriangleGrid::Build(Span<const Vec3> positions,
         high = Vec3d(ClothGridMax(high.x, maximum.x + margin_),
                      ClothGridMax(high.y, maximum.y + margin_),
                      ClothGridMax(high.z, maximum.z + margin_));
+    }
+
+    // 묶음마다 AABB 합과 늘 보는 삼각형 표지다(먼 삼각형 건너뛰기 — 8.12절 CX2c2).
+    for (usize block = 0; block < blockCount; ++block) {
+        const usize first = block * TrianglesPerBlock;
+        const usize last =
+            first + TrianglesPerBlock < triangleCount ? first + TrianglesPerBlock : triangleCount;
+        Vec3d blockMin = bounds_[first * 2];
+        Vec3d blockMax = bounds_[first * 2 + 1];
+        uint8 hasUnbounded = 0;
+        for (usize triangle = first; triangle < last; ++triangle) {
+            const Vec3d& minimum = bounds_[triangle * 2];
+            const Vec3d& maximum = bounds_[triangle * 2 + 1];
+            blockMin =
+                Vec3d(ClothGridMin(blockMin.x, minimum.x), ClothGridMin(blockMin.y, minimum.y),
+                      ClothGridMin(blockMin.z, minimum.z));
+            blockMax =
+                Vec3d(ClothGridMax(blockMax.x, maximum.x), ClothGridMax(blockMax.y, maximum.y),
+                      ClothGridMax(blockMax.z, maximum.z));
+            hasUnbounded |= unboundedFlags_[triangle];
+        }
+
+        blockBounds_[block * 2] = blockMin;
+        blockBounds_[block * 2 + 1] = blockMax;
+        blockUnbounded_[block] = hasUnbounded;
     }
 
     // 칸 한 변 = (평면이 아닌 축 길이 곱 / 삼각형 수)^(1/축 수) — 칸 수가 삼각형 수쯤 된다. 가장 긴
@@ -239,6 +313,44 @@ float ClothTriangleGrid::DistanceSquared(const Vec3d& point, usize triangle) con
     return static_cast<float>(cloth_math::SizeSquared(cloth_math::Sub(onTriangle, point)));
 }
 
+usize ClothTriangleGrid::NextPossiblyCloser(const Vec3d& point, usize from,
+                                            float bound) const noexcept {
+    if (!(bound > 0.0f)) {
+        return triangleCount_;
+    }
+
+    // 아주 먼 점은 거리 하한을 믿지 않고 하나씩 본다(8.12절).
+    if (IsFarPoint(point)) {
+        return from < triangleCount_ ? from : triangleCount_;
+    }
+
+    // 넓히지 않은 AABB까지 거리가 limit 이상이면 최근접점까지 double 거리 ≥ limit − √3ε라 float
+    // 거리 ≥ bound다(8.12절 CX2c2).
+    const double limit = static_cast<double>(bound) * (1.0 + ClothGridStopSlack) +
+                         ClothGridSkipMarginFactor * margin_;
+    const double limitSquared = limit * limit;
+    usize triangle = from;
+    while (triangle < triangleCount_) {
+        const usize block = triangle / TrianglesPerBlock;
+        if (triangle % TrianglesPerBlock == 0 && blockUnbounded_[block] == 0 &&
+            ClothGridBoxDistanceSquared(point, blockBounds_[block * 2],
+                                        blockBounds_[block * 2 + 1]) >= limitSquared) {
+            triangle += TrianglesPerBlock;
+            continue;
+        }
+
+        if (unboundedFlags_[triangle] != 0 ||
+            ClothGridBoxDistanceSquared(point, bounds_[triangle * 2], bounds_[triangle * 2 + 1]) <
+                limitSquared) {
+            return triangle;
+        }
+
+        ++triangle;
+    }
+
+    return triangleCount_;
+}
+
 usize ClothTriangleGrid::ClosestTriangle(const Vec3d& point) noexcept {
     if (triangleCount_ == 0) {
         return 0;
@@ -254,6 +366,15 @@ usize ClothTriangleGrid::ClosestTriangle(const Vec3d& point) noexcept {
     bool found = false;
     for (const uint32 triangle : unbounded_) {
         VisitTriangle(triangle, point, stamp, best, bestTriangle, found);
+    }
+
+    // 아주 먼 점은 고리 멈춤의 하한을 믿지 않고 모두 본다(8.12절).
+    if (IsFarPoint(point)) {
+        for (usize triangle = 0; triangle < triangleCount_; ++triangle) {
+            VisitTriangle(static_cast<uint32>(triangle), point, stamp, best, bestTriangle, found);
+        }
+
+        return found ? bestTriangle * 3 : 0;
     }
 
     for (uint32 ring = 0; ring <= rings; ++ring) {
@@ -444,6 +565,12 @@ void ClothTriangleGrid::VisitClosest(usize cell, const Vec3d& point, uint32 stam
     for (uint32 at = cellStarts_[cell]; at < cellStarts_[cell + 1]; ++at) {
         VisitTriangle(cellTriangles_[at], point, stamp, best, bestTriangle, found);
     }
+}
+
+bool ClothTriangleGrid::IsFarPoint(const Vec3d& point) const noexcept {
+    const double largest = ClothGridMax(ClothGridMax(ClothGridAbs(point.x), ClothGridAbs(point.y)),
+                                        ClothGridAbs(point.z));
+    return !(largest <= ClothGridFarPointScale * coordinateScale_);
 }
 
 void ClothTriangleGrid::VisitTriangle(uint32 triangle, const Vec3d& point, uint32 stamp,

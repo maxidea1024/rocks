@@ -1,5 +1,6 @@
-// World가 맡는 유효 WorldSettings 값이다(Docs/Design/WorldSettings 3.4.2·3.4.3절): 다시 읽기,
-// 비정상 값 고치기와 Warning, 물리 장면에 중력 넘기기.
+// World가 맡는 유효 WorldSettings 값이다(Docs/Design/WorldSettings 3.4.2·3.4.3·3.4.5절): 다시
+// 읽기, 비정상 값 고치기와 Warning, 물리 장면에 중력·게임 시계에 프레임 시간 범위 넘기기, 배율
+// setter.
 #include "WorldInternal.h"
 
 #include <Base/Compiler.h>
@@ -136,27 +137,36 @@ void World::RefreshSettingsValues(bool sceneAttached) noexcept {
         next.gravityZ = projectGravityZ;
     }
 
-    // 시간 값은 비유한 판정이 먼저(필드 기본), 그다음 음수 판정(0 — UE PostLoad)이다. max 프레임
-    // 시간은 NaN만 기본이고 무한은 부호를 따른다: +∞는 자르지 않음, −∞는 음수라 0.
-    auto time = [this](usize field, double value, double fallback, bool infinityAllowed) noexcept {
+    // 시간 값은 비유한 판정이 먼저(필드 기본), 그다음 음수 판정(0 — UE PostLoad), 그다음 상한
+    // 판정(upper — 최소 프레임 시간만, 게임 시계 상한)이다. max 프레임 시간은 NaN만 기본이고 무한은
+    // 부호를 따른다: +∞는 자르지 않음, −∞는 음수라 0. 판정마다 Warning 칸 하나를 쓴다.
+    auto time = [this](usize field, double value, double fallback, bool infinityAllowed,
+                       double upper) noexcept {
         const bool unusable = infinityAllowed ? math::IsNaN(value) : !math::IsFinite(value);
         if (unusable) {
             return CheckSettingValue(field, value, true, fallback);
         }
 
-        return CheckSettingValue(field, value, value < 0.0, 0.0);
+        if (value < 0.0) {
+            return CheckSettingValue(field, value, true, 0.0);
+        }
+
+        return CheckSettingValue(field, value, value > upper, upper);
     };
+    const double noUpper = platform::PlatformMath::Infinity<double>();
     next.minGlobalTimeDilation = time(NoteMinGlobalTimeDilation, next.minGlobalTimeDilation,
-                                      DefaultMinGlobalTimeDilation, false);
+                                      DefaultMinGlobalTimeDilation, false, noUpper);
     next.maxGlobalTimeDilation = time(NoteMaxGlobalTimeDilation, next.maxGlobalTimeDilation,
-                                      DefaultMaxGlobalTimeDilation, false);
-    next.minUndilatedFrameTime = time(NoteMinUndilatedFrameTime, next.minUndilatedFrameTime,
-                                      DefaultMinUndilatedFrameTime, false);
+                                      DefaultMaxGlobalTimeDilation, false, noUpper);
+    next.minUndilatedFrameTime =
+        time(NoteMinUndilatedFrameTime, next.minUndilatedFrameTime, DefaultMinUndilatedFrameTime,
+             false, GameClock::MaxGameFrameMinSeconds);
     next.maxUndilatedFrameTime = time(NoteMaxUndilatedFrameTime, next.maxUndilatedFrameTime,
-                                      DefaultMaxUndilatedFrameTime, true);
+                                      DefaultMaxUndilatedFrameTime, true, noUpper);
 
     const double previousGravityZ = settingsValues_.gravityZ;
     settingsValues_ = next;
+    ApplyFrameTimeRange();
     // 장면은 다음 step부터 쓴다. 값이 바뀔 때와 접점을 꽂을 때만 넘긴다(3.4.3절).
     if (physicsScene_ != nullptr && (sceneAttached || next.gravityZ != previousGravityZ)) {
         physicsScene_->SetGravityZ(next.gravityZ);
@@ -188,6 +198,43 @@ void World::ResetSettingsValues() noexcept {
     for (SettingsNote& note : settingsNotes_) {
         note = SettingsNote{};
     }
+
+    ApplyFrameTimeRange();
+}
+
+void World::ApplyFrameTimeRange() noexcept {
+    // 다시 읽은 값은 이미 시계가 받는 범위다(비유한·음수·상한 정리 — 3.4.2절).
+    const WorldSettingsValues& values = settingsValues_;
+    if (auto applied = clock_.SetGameFrameTimeRange(values.minUndilatedFrameTime,
+                                                    values.maxUndilatedFrameTime);
+        !applied) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld, "The game frame time range [{Min}, {Max}] was rejected: {Error}",
+                   values.minUndilatedFrameTime, values.maxUndilatedFrameTime,
+                   ErrorCodeName(applied.Error()));
+    }
+}
+
+Result<double> World::SetTimeDilation(double dilation) noexcept {
+    // UE AWorldSettings::SetTimeDilation(WorldSettings.cpp:345–349) — NaN은 거부한다(6.2절).
+    if (math::IsNaN(dilation)) {
+        return Result<double>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const double low = settingsValues_.minGlobalTimeDilation;
+    const double high = settingsValues_.maxGlobalTimeDilation;
+    // UE 5.8 FMath::Clamp = Max(Min(x, max), min) — min > max면 늘 min.
+    const double capped = dilation < high ? dilation : high;
+    double scale = low < capped ? capped : low;
+    if (scale > GameClock::MaxTimeScale) {
+        scale = GameClock::MaxTimeScale;
+    }
+
+    if (auto set = clock_.SetTimeScale(scale); !set) {
+        return Result<double>::Failure(set.Error());
+    }
+
+    return Result<double>::Success(scale);
 }
 
 } // namespace rocks

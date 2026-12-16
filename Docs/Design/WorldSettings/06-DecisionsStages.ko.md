@@ -37,6 +37,11 @@
 | WorldSettings 값이 들어오는 때 | 권한 쪽은 부를 때마다 WorldSettings를 읽는다(`bWorldGravitySet`은 복제 클라이언트만) | World가 맡아 두고 유효 바뀜·접점 바뀜·프레임 시작(편집 flush 뒤)·명시 호출에 다시 읽는다 | 필드가 공개 멤버라 쓰기를 알림으로 받을 수 없다. 한 규칙으로 모든 쓰기 길을 같은 때에 반영한다(3.4.2절) |
 | WorldSettings 없는 World의 중력 | `UWorld::GetGravityZ`가 0(`World.cpp:6998–7002`) | 프로젝트 기본(Initialize 뒤엔 늘 유효 설정이 있다) | Initialize 전 값을 0으로 두면 이동 컴포넌트가 잘못 뜬다 |
 | root 없는 Actor의 KillZ | 원점을 위치로 보고 판정 | 판정하지 않음(참) | 위치 없는 Actor(Controller·관리자)가 KillZ > 0 맵에서 죽지 않게 |
+| `minUndilatedFrameTime` 상한 | 없음 | 게임 시계 상한 60초(넘는 WorldSettings 값은 60 + Warning, 시계 setter는 거부) | 최소 프레임 시간 × 배율이 게임 시간을 넘치게 하지 않는다 |
+| 배율 setter의 스크립트 경로 | `UGameplayStatics::SetGlobalTimeDilation`(블루프린트 정적 함수) | Sparks 내장 `Time.SetDilation`(WTR6 — World는 반사 클래스가 아니다) | 같은 자리(정적 함수 묶음)다 |
+| pause 중 `tickWhenPaused` delta | 배율을 곱하고 자른 `DeltaSeconds` | unscaled delta(자르지도 곱하지도 않음 — 엔진 런타임 5.1절) | pause 중 Tick은 실제 시간을 따른다(엔진 런타임 결정) |
+| 디버그 단일 스텝 delta | 보통 Tick이라 `FixupDeltaSeconds`를 거침 | 요청한 delta 그대로 | 디버거가 정한 길이를 지킨다 |
+| `SetTimeDilation`이 보는 범위 | 부를 때 `Min/MaxGlobalTimeDilation`을 읽음 | World가 맡은 값(다시 읽은 뒤부터) | 3.4.2절 한 규칙(같은 프레임 반영은 `RefreshWorldSettingsValues`) |
 | `SetTimeDilation(NaN)` | `FMath::Clamp`가 최댓값 | `InvalidArgument`, 시계 그대로 | 잘못된 값을 조용히 바꾸지 않는다 |
 | Actor 충돌 표지와 body | body를 만들 때 owner 표지를 봄 — 꺼진 채 등록된 컴포넌트는 body가 없고, 표지를 켜도 필터만 갱신해 body가 생기지 않는다 | body 구조(만들기·weld)는 컴포넌트 자기 값으로 정하고 Actor 표지는 필터만 바꾼다 | 꺼진 동안 결과는 같고, 켰을 때 충돌이 돌아온다. UE는 꺼진 채 등록하면 weld도 하지 않는다(3.4.1절) |
 | 비정상 WorldSettings 값 | `PostLoad`가 음수 시간 값을 0으로 자르고 그 밖은 그대로 쓴다 | 음수 시간 값은 0(같다), 비유한 값은 그 필드 기본 + Warning | 코드가 쓴 NaN이 시계·판정을 망가뜨리지 않게(3.4.2절) |
@@ -102,6 +107,7 @@
 | Rocks Strata 40장 | World Settings 패널·여는 길·아웃라이너(맨 위 World 줄 새로 만들기 — 24장에 없음)·선택·삭제·World Override(5장 — WT3 뒤), 새 레벨 명령의 WorldSettings | WTR1 | WT4 |
 | Rocks Strata 35장(Tryout) | `TryoutSession` populate를 prepare·populate로 나눔(4.4절 7) | WTR2 | WT3 |
 | 물리 모듈 | 물리 장면 중력 = `World::GravityZ`(유효 WorldSettings override 또는 프로젝트 `DefaultGravityZ` — 물리 장면은 이 값을 받기만 한다. 바뀌면 다음 step부터 — UE는 프레임마다 World 중력을 장면에 넘긴다) | WTR3 | WT5 |
+| ScriptRuntime 26.2절(Sparks 내장 시간 함수) | `Time.SetDilation(f64) → f64`(`World::SetTimeDilation` — 실제 배율, NaN은 스크립트 오류)·`Time.Dilation() → f64`(게임 시계 배율) — UE `UGameplayStatics::Set/GetGlobalTimeDilation` | WTR6 | WT5d 뒤 Sparks 세션 |
 | Networking | WorldSettings Actor 복제·짝 맞추기, 상태 필드 복제 자리(4.7절) | WTR4 | Networking 단계 |
 | 오디오 3.15·3.43절 | 필드 `defaultReverb`·`defaultAmbientZone`·`defaultBaseSoundMix`의 자리·형(3.2절), 유효 바뀜·필드 알림으로 다시 걸기 | WTR5 | AU 해당 단계 |
 | 렌더러·Polyte·AiRuntime·내비게이션 | 3.2절 필드 자리 알림(요청 아님 — 그 기능 단계가 더한다) | — | 알림만 |
@@ -141,3 +147,4 @@
 - 개정 10(2026-12-17): WT5a 구현·리뷰 반영. overlap 갱신은 맨 위 SceneComponent(부모가 없거나 다른 Actor)마다 한 번(root 없는 Actor도 갱신), body 구조 판단의 자기 값을 skeletal `WantsSystemState`·`WeldToImplementation`·`ApplyWeldOnChildren`까지, World에 들기 전 `SetLifeSpan`은 필드만 씀(생성자 클래스 기본값), 통지 실패 때도 쓰인 값의 타이머를 맞춤, 시험 이름을 실제 시험에 맞춤.
 - 개정 11(2026-12-17): WT5b 구현·리뷰 반영 — 접근자 이름 `World::SettingsValues()`(형 `WorldSettingsValues`를 가리지 않게), 시계 범위 넣기는 WT5d부터(WT5b는 값만 맡음), 다시 읽는 때 5항(전체 정리 끝 — EndPlay·Shutdown·초기화 실패 뒤 기본값, listener에 알리지 않음), 시간 값은 비유한 판정 먼저·음수 판정 다음(`maxUndilatedFrameTime` −∞는 0), 정리·초기화 실패 순서 정정, 시험 항목(Tick 안 쓰기 N+1, override 설정 클래스의 실제 Initialize 순서, 발사체 낙하).
 - 개정 12(2026-12-17): WT5c 착수 정정 — CVar 이름 `world.bounds.disable_checks`(CVar 이름은 소문자 점 경로 규칙 — `disableChecks`는 정의 검사에 걸린다), 물리 body 판정 자리는 PhysicsResults 단계 끝 하나(ragdoll도 end physics 콜백에서 결과를 받는다 — `SkeletalPhysicsFinalize` 단계는 쓰는 곳이 없다), 공개 이름 `World::AreWorldBoundsChecksEnabled`·`HalfWorldMax`·`IsOutsideWorldBounds`, 설정 문맥을 받은 `World::Initialize`가 경계 CVar를 멱등 등록(직접 만든 문맥의 미등록 CVar Fatal 방지). 구현 리뷰 반영: 발사체·경로 이동 `CheckStillInWorld`는 virtual(UE와 같다), 6.2절에 Actor 판정 비virtual·KillZ 볼륨 없음을 적음, 시험 위치(Actor 판정도 Physics `KillZ_`).
+- 개정 13(2026-12-17): WT5d 착수 정정 — `World::SetTimeDilation`은 `ScriptCallable`이 아니다(World는 반사 클래스가 아니다. 스크립트 경로는 Sparks 내장 `Time.SetDilation`·`Time.Dilation` 요청 — WTR6, UE 블루프린트도 `UGameplayStatics` 정적 함수), `GameClock::SetGameFrameTimeRange`의 min 상한 60초(`TimeStepPolicy::MaxFrameDeltaSeconds` — 게임 delta가 넘치지 않게), WorldSettings `minUndilatedFrameTime` 60 초과는 60 + Warning. 구현 리뷰 반영: min > max 자르기는 UE 5.8 `FMath::Clamp`(`Max(Min(x, max), min)` — 늘 min, 개정 9의 "min보다 작을 때 min, 아니면 max"는 UE4 식이라 정정), `GameClock::ClampGameFrameSeconds` 공개(렌더 view delta도 자른 값 — UE `DeltaTimeSeconds`), 6.2절에 pause 중 delta·단일 스텝·배율 범위 읽는 때 세 줄.
