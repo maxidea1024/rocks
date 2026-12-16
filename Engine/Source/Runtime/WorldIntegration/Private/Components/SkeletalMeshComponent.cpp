@@ -36,6 +36,8 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       perPolyMatrices_(allocator), perPolyVertices_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
+    // 천 시작 항목(UE ClothTickFunction bCanEverTick — 13.3.3절).
+    DeclareTickFunction(ClothStartTickFunction);
 }
 
 Result<void>
@@ -234,6 +236,8 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
 
     poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
     SkinnedMeshComponent::OnTick(context);
+    // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
+    UpdateClothTickRegistration();
     RefreshMorphTargets();
 }
 
