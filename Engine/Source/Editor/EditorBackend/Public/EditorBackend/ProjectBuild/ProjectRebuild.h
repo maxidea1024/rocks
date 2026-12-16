@@ -27,8 +27,10 @@ namespace rocks::editor {
 //   // 매 Tick: rebuild.Pump(listener);
 class ROCKS_EDITORBACKEND_API ProjectRebuild final {
 public:
-    // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다)과 결과에 남기는 마지막 줄 수다.
+    // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다 — 구조 출력은 MaxStructuredLineBytes, 32.120절
+    // S1)과 결과에 남기는 마지막 줄 수다. 마지막 줄 고리는 줄마다 앞 MaxLineBytes만 담는다.
     static constexpr usize MaxLineBytes = 4096;
+    static constexpr usize MaxStructuredLineBytes = 64 * 1024;
     static constexpr usize LastLineCapacity = 8;
     // 명령이 늘 넘기는 인자 수와, 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을
     // 더한 인자 칸 수다(32.119절 c1-D1).
@@ -111,6 +113,8 @@ private:
     ProjectToolCommand command_ = ProjectToolCommand::Game;
     const LogCategory* log_ = nullptr;
     bool structured_ = false;
+    // 이번 실행의 줄 상한이다(MaxLineBytes 또는 MaxStructuredLineBytes).
+    usize lineLimit_ = MaxLineBytes;
     bool cancelRequested_ = false;
     bool readFailed_ = false;
     ProjectBuildExit exit_{};
@@ -121,7 +125,7 @@ private:
     usize argumentBytes_[ArgumentCapacity]{};
     usize argumentCount_ = 0;
     // 줄 조각(끝 LF를 아직 못 본 것)과 잘림 표시다.
-    char line_[MaxLineBytes]{};
+    char line_[MaxStructuredLineBytes]{};
     usize lineBytes_ = 0;
     bool lineTruncated_ = false;
     bool pendingCarriageReturn_ = false;

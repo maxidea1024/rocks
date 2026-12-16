@@ -159,7 +159,7 @@ struct SolverTestDirect {
         lod.Value()->count = count;
         // 압력 배열은 AddCloth처럼 잡는다(삼각형이 없어 요소 힘은 0개, 입자 가속도는 count개).
         const ClothSimMesh mesh(allocator);
-        return static_cast<bool>(cloth_solver::BuildLodPressure(*lod.Value(), mesh));
+        return static_cast<bool>(cloth_solver::BuildLodVelocityField(*lod.Value(), mesh));
     }
 
     ClothSolverState state;
@@ -422,6 +422,9 @@ TEST(ClothSolver_FreeFallAndDamping) {
                                  Span<const uint32>(SolverTestTriangleIndices, 3),
                                  Span<const float>(SolverTestTriangleFree, 3)));
         data.config.dampingCoefficient = damping;
+        // 자유 낙하 식에는 공기 힘이 없다(12.2절 공기역학을 끈다).
+        data.config.drag = ClothWeightedValue{0.0f, 0.0f};
+        data.config.lift = ClothWeightedValue{0.0f, 0.0f};
         ClothSolver solver(allocator);
         auto cloth = solver.AddCloth(data, frame);
         REQUIRE(cloth);

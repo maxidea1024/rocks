@@ -80,6 +80,27 @@ bool JudgeBudgetCounts(const BudgetCaseResult& result, uint32 frames) noexcept {
     return passed;
 }
 
+// 끝에 덧붙이는 목록(Editor Output Log)의 횟수다(50.6절 UB3a): 프레임마다 새 줄이 RefreshItems로
+// 들어오고(Refresh 0), 끝을 따라가며 맨 위 행을 반납해 다시 쓴다(새로 만든 행 0).
+bool JudgeBudgetAppendCounts(const BudgetCaseResult& result, uint32 frames) noexcept {
+    const ListViewStats& stats = result.listStats;
+    if (stats.refreshes == 0 && stats.rowsCreated == 0 && stats.itemRefreshes >= frames) {
+        return true;
+    }
+
+    Log::Error(LogUiDemo,
+               "Budget case {Case}: appended lines rebuilt the list (Refresh {Refreshes}, rows "
+               "created {Created}, RefreshItems {ItemRefreshes} for {Frames} frames)",
+               result.name, stats.refreshes, stats.rowsCreated, stats.itemRefreshes, frames);
+    return false;
+}
+
+// 크기끼리 견줄 할당 수다. 잰 높이 표 성장은 잰 키 수(스크롤 거리)에 비례하고 항목 수와 무관해
+// 뺀다(50.6절 UB3b — 항목 100은 데움 동안 모든 키를 재어 측정 중에 표가 자라지 않는다).
+uint64 BudgetComparableAllocations(const BudgetCaseResult& result) noexcept {
+    return result.allocations - result.listStats.heightCacheGrowths;
+}
+
 // 묶음(같은 보기, 크기 오름차순)의 횟수가 크기마다 같고 시간이 크기에 비례하지 않는지 본다.
 bool JudgeBudgetGroup(Span<const BudgetCaseResult> group, uint32 frames) noexcept {
     bool passed = true;
@@ -89,14 +110,15 @@ bool JudgeBudgetGroup(Span<const BudgetCaseResult> group, uint32 frames) noexcep
         passed = JudgeBudgetCounts(result, frames) && passed;
         if (result.listStats.rowsCreated != smallest.listStats.rowsCreated ||
             result.listStats.rowsReused != smallest.listStats.rowsReused ||
-            result.allocations != smallest.allocations) {
+            BudgetComparableAllocations(result) != BudgetComparableAllocations(smallest)) {
             Log::Error(LogUiDemo,
                        "Budget case {Case}: rows created {Created}, reused {Reused}, allocations "
-                       "{Allocations} differ from {Smallest} ({SmallCreated}, {SmallReused}, "
-                       "{SmallAllocations})",
+                       "{Allocations} (without height cache growth) differ from {Smallest} "
+                       "({SmallCreated}, {SmallReused}, {SmallAllocations})",
                        result.name, result.listStats.rowsCreated, result.listStats.rowsReused,
-                       result.allocations, smallest.name, smallest.listStats.rowsCreated,
-                       smallest.listStats.rowsReused, smallest.allocations);
+                       BudgetComparableAllocations(result), smallest.name,
+                       smallest.listStats.rowsCreated, smallest.listStats.rowsReused,
+                       BudgetComparableAllocations(smallest));
             passed = false;
         }
     }
@@ -134,6 +156,21 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
     (void)writer.UInt64(result.paintingElements);
     (void)writer.Key("expectedPaintingElements");
     (void)writer.UInt64(result.expectedPaintingElements);
+    // 다른 프로세스 부하는 읽지 못한 플랫폼이면 null이다(50.6절 UB3c).
+    (void)writer.Key("otherCpuLoad");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoad);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadPeak");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoadPeak);
+    } else {
+        (void)writer.Null();
+    }
+
     WriteBudgetPercentiles(writer, "gameUi", result.gameUi);
     WriteBudgetPercentiles(writer, "modelUpdate", result.modelUpdate);
     (void)writer.Key("stages");
@@ -192,6 +229,8 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
         (void)writer.UInt64(stats.topRebuilds);
         (void)writer.Key("hierarchyRebuilds");
         (void)writer.UInt64(stats.hierarchyRebuilds);
+        (void)writer.Key("heightCacheGrowths");
+        (void)writer.UInt64(stats.heightCacheGrowths);
         (void)writer.Key("allocations");
         (void)writer.UInt64(result.allocations);
         (void)writer.EndObject();
@@ -215,7 +254,7 @@ bool JudgeBudget(const BudgetRunInfo& info, const BudgetTargets& targets,
         // 묶음이 없는 장면의 센 보기(Editor Output Log)도 항목 수 비례 일을 하지 않아야
         // 한다(50.6절).
         if (result.counted && group == 0) {
-            passed = JudgeBudgetCounts(result, info.frames) && passed;
+            passed = JudgeBudgetAppendCounts(result, info.frames) && passed;
         }
     }
 
@@ -249,6 +288,13 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
                   result.laneResidual.p95, result.gpuBusy.p50, result.gpuBusy.p95,
                   result.gpuBusy.maximum, result.gpuSpan.p95, result.recordingsPerFrame,
                   result.timestampInvalid);
+        if (result.cpuLoadKnown) {
+            Log::Info(LogUiDemo,
+                      "Budget {Scene}/{Case}: other processes used {Load:.3f} of the machine CPU "
+                      "time (peak interval {Peak:.3f})",
+                      info.scene, result.name, result.otherCpuLoad, result.otherCpuLoadPeak);
+        }
+
         for (usize index = 0; index < result.gpuPassCount; ++index) {
             Log::Info(LogUiDemo, "Budget {Scene}/{Case}: GPU pass {Pass} p95 {P95:.3f} ms",
                       info.scene, result.name, result.gpuPasses[index].name,
@@ -261,10 +307,11 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
                 LogUiDemo,
                 "Budget {Scene}/{Case}: rows created {Created}, reused {Reused}, kept {Kept}, "
                 "Refresh {Refreshes}, RefreshItems {ItemRefreshes}, RebuildTops {Tops}, "
-                "RebuildHierarchy {Hierarchy}, allocations {Allocations}",
+                "RebuildHierarchy {Hierarchy}, height cache growths {Growths}, allocations "
+                "{Allocations}",
                 info.scene, result.name, stats.rowsCreated, stats.rowsReused, stats.rowsKept,
                 stats.refreshes, stats.itemRefreshes, stats.topRebuilds, stats.hierarchyRebuilds,
-                result.allocations);
+                stats.heightCacheGrowths, result.allocations);
         }
     }
 }

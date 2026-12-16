@@ -93,8 +93,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     // 편집 Wireframe 엔진 VS·PS와 WPO 머티리얼 VS·PS(42.5c절 RN6c)가 더해졌다. 광선 축 PS
     // 다섯(40.5g절 LS1b)·광선 축 TAA CS(40.5h절 LS1c)가 더해졌다.
     // 볼륨 머티리얼 voxel화 VS·PS(40.5i절 VF5)가 더해졌다. 볼륨 구름 추적(머티리얼)·1/2 깊이·합성
-    // PS(44.5b절 VC2)가 더해졌다.
-    REQUIRE(types.Size() == 128);
+    // PS(44.5b절 VC2)가 더해졌다. 볼륨 구름 재구성 PS(44.5c절 VC3)가 더해졌다.
+    REQUIRE(types.Size() == 129);
     // StaticMesh·SkinnedMesh(38.5a절 RS12a)·SkinnedMeshMorph(38.5c절 RS12c)다.
     REQUIRE(inputs.Size() == 3);
 
@@ -392,8 +392,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // 볼륨 머티리얼 voxel화 엔진 VS 하나(40.5i절 VF5 — PS는 머티리얼 타입이라 엔진 열거에
         // 없다)다.
         constexpr usize VolumetricFogVoxelizeTypeCount = 1;
-        // 볼륨 구름 1/2 깊이·합성 PS 둘(44.5b절 VC2 — 추적 PS는 머티리얼 타입)이다.
-        constexpr usize VolumetricCloudTypeCount = 2;
+        // 볼륨 구름 1/2 깊이·합성 PS 둘(44.5b절 VC2 — 추적 PS는 머티리얼 타입)과 재구성 PS(44.5c절
+        // VC3)다.
+        constexpr usize VolumetricCloudTypeCount = 3;
         REQUIRE(combinations.Size() ==
                 EngineMeshTypeCount * MeshVertexInputCount + MorphGatherTypeCount +
                     VolumetricFogTypeCount + SimpleElementTypeCount + ShadowCacheCopyTypeCount +
@@ -440,7 +441,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("LightShaftApplyPixel") ||
                        combination.type == FindType("VolumetricFogVoxelizeVertex") ||
                        combination.type == FindType("VolumetricCloudDepthDownsamplePixel") ||
-                       combination.type == FindType("VolumetricCloudComposePixel")) {
+                       combination.type == FindType("VolumetricCloudComposePixel") ||
+                       combination.type == FindType("VolumetricCloudReconstructPixel")) {
                 CHECK(combination.vertexInputType == shader::NoVertexInputType);
             } else {
                 CHECK(combination.vertexInputType == render::StaticMeshVertexInputName.hash ||

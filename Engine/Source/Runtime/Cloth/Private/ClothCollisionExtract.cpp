@@ -1,14 +1,11 @@
 #include <Cloth/ClothCollisionExtract.h>
 
 #include <Core/Assert.h>
-#include <Core/Diagnostics/Log.h>
-#include <Mesh/StaticMesh/StaticMeshCollisionSource.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 #include <PhysicsAssets/SimpleCollision.h>
 
 #include "ClothCollisionAxis.h"
-#include "ClothConvexBuilder.h"
-#include "ClothLog.h"
+#include "ClothCollisionConvexSource.h"
 
 // physics asset → 천 충돌 원천이다(Docs/Design/ClothSimulation 11.2.2절 — UE
 // FClothingSimulationCollider::ExtractPhysicsAssetCollision,
@@ -68,31 +65,8 @@ Result<void> ClothExtractConvex(const CollisionConvex& source, const Package& pa
         return loaded;
     }
 
-    Array<Vec3d> baked(allocator);
-    bool identity = false;
-    if (auto made = BakeConvexPoints(source, geometry, baked, identity); !made) {
-        return made;
-    }
-
-    if (identity) {
-        Log::Warning(cloth_solver::LogCloth,
-                     "Invalid convex collision transform: baking with identity.");
-    }
-
-    Array<Vec3> points(allocator);
-    if (auto reserved = points.TryReserve(baked.Size()); !reserved) {
-        return reserved;
-    }
-
-    for (const Vec3d& point : baked) {
-        (void)points.TryPushBack(Vec3(static_cast<float>(point.x), static_cast<float>(point.y),
-                                      static_cast<float>(point.z)));
-    }
-
     cloth_convex::ClothConvexFaces faces(allocator);
-    if (auto made = cloth_convex::MakeClothConvexFaces(
-            Span<const Vec3>(points.Data(), points.Size()), faces);
-        !made) {
+    if (auto made = cloth_convex::MakeClothConvexFromElement(source, geometry, faces); !made) {
         return made;
     }
 

@@ -33,7 +33,8 @@ uint32 BudgetCategoryIndex(uint64 key) noexcept {
 
 BudgetPropertySource::BudgetPropertySource(Allocator& allocator,
                                            SharedPtr<TextShaper> shaper) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), names_(allocator), spins_(allocator) {
+    : allocator_(allocator), shaper_(Move(shaper)), names_(allocator), nameTexts_(allocator),
+      spins_(allocator) {
 }
 
 Result<void> BudgetPropertySource::Initialize() noexcept {
@@ -76,6 +77,18 @@ Result<void> BudgetPropertySource::Initialize() noexcept {
             if (!written) {
                 return written;
             }
+        }
+    }
+
+    // 격자에 넘길 이름 Text는 여기서 한 번 만든다(Describe마다 만들지 않는다 — 측정 장면).
+    nameTexts_.Clear();
+    if (auto reserved = nameTexts_.TryReserve(names_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const String& name : names_) {
+        if (auto pushed = nameTexts_.TryPushBack(Text::FromValue(name.View())); !pushed) {
+            return pushed;
         }
     }
 
@@ -126,8 +139,8 @@ bool BudgetPropertySource::Describe(uint64 key, PropertyGridItem& out) const noe
     out.key = key;
     if (key >= 1 && key <= BudgetPropertyCategories) {
         out.kind = PropertyGridItemKind::Category;
-        out.displayName = names_[static_cast<usize>(key - 1)].View();
-        out.persistId = out.displayName;
+        out.displayName = nameTexts_[static_cast<usize>(key - 1)].Clone();
+        out.persistId = names_[static_cast<usize>(key - 1)].View();
         return true;
     }
 
@@ -140,9 +153,9 @@ bool BudgetPropertySource::Describe(uint64 key, PropertyGridItem& out) const noe
     const usize name = BudgetPropertyCategories +
                        static_cast<usize>(category) * BudgetPropertiesPerCategory + index;
     out.kind = PropertyGridItemKind::Property;
-    out.displayName = names_[name].View();
-    out.internalName = out.displayName;
-    out.persistId = out.displayName;
+    out.displayName = nameTexts_[name].Clone();
+    out.internalName = names_[name].View();
+    out.persistId = names_[name].View();
     return true;
 }
 

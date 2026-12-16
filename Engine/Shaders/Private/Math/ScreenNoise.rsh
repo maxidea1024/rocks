@@ -35,3 +35,15 @@ uint2 BlueNoiseTexel(uint2 pixel, uint frame, uint log2Size) {
     const uint mask = (1u << log2Size) - 1u;
     return (pixel + offset) & mask;
 }
+
+// 파란 잡음 시스템 텍스처(Docs/Design/RenderBase 11.6절 — 128 × 128 R8Unorm, 내장 팩
+// BlueNoise2D)의 한 변 log2와 byte 중심 보정(0.5 / 256)이다.
+static const uint BlueNoiseSystemLog2Extent = 7u;
+static const float BlueNoiseSystemHalfStep = 0.5 / 256.0;
+
+// 이 픽셀·프레임의 파란 잡음 값 (0, 1)이다(UE BlueNoiseScalar 자리 — Rocks는 공간 파란 잡음 표를
+// 프레임마다 R2로 옮긴다). noiseTexture는 파란 잡음 시스템 텍스처다.
+float BlueNoiseScalar(Texture2D<float> noiseTexture, uint2 pixel, uint frame) {
+    const uint2 texel = BlueNoiseTexel(pixel, frame, BlueNoiseSystemLog2Extent);
+    return noiseTexture.Load(int3(int2(texel), 0)) + BlueNoiseSystemHalfStep;
+}

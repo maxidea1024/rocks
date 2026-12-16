@@ -167,8 +167,10 @@ bool EmitProgress(CommandContext& context, StringView stage, uint32 done, uint32
 // 실패, 잘못된 UTF-8(InvalidArgument).
 Result<void> AppendJsonDiagnostics(StringBuilderBase& out, const CommandContext& context) noexcept;
 
-// result 객체 한 줄을 붙인다. 실패: 할당 실패.
-Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& context) noexcept;
+// result 객체 한 줄을 붙인다(exit는 그 실행의 종료 코드 — ScriptRuntime 36장 32.120절 M1). 실패:
+// 할당 실패.
+Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& context,
+                              int32 exit) noexcept;
 
 // 진단 경로가 path인 ID manifest의 작업 공간 패키지 번호다. 없으면 NoPackage.
 uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept;

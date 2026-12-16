@@ -55,7 +55,7 @@ public:
     ROCKS_PROPERTY(DisplayOnly, Category = "Rendering") int32 drawCount = 0;
     ROCKS_PROPERTY(Edit, Category = "Rendering", FlattenStruct) InspectorProbeTint tint;
     ROCKS_PROPERTY(Edit, Category = "Behavior", DisplayAfter = "speed") int32 acceleration = 2;
-    ROCKS_PROPERTY(Edit, Category = "Behavior") int32 speed = 3;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Help = "Units per second.") int32 speed = 3;
     ROCKS_PROPERTY(Edit, Category = "Behavior", Advanced) bool verbose = false;
     ROCKS_PROPERTY(ReadOnly, Edit, Category = "Behavior") int32 fixedLimit = 4;
     ROCKS_PROPERTY(Edit, Category = "Behavior|Limits") InspectorProbeRange range;

@@ -789,7 +789,8 @@ struct LevelOpenComponentRead {
 
 // 편입 전 콜백이다: 행마다 노드를 찾아 native 편집 데이터를 읽는다(등록 hook이 읽은 편집 원천을
 // 본다). 대조 자체가 실패하면 모든 행을 실패로 센다(읽기 전용 — 저장이 데이터를 지우지 않게).
-void ApplyLevelOpenComponentData(void* user, ObjectHandle level) noexcept {
+// 열기를 막지 않으므로 늘 성공을 돌려준다.
+Result<void> ApplyLevelOpenComponentData(void* user, ObjectHandle level) noexcept {
     LevelOpenComponentRead& read = *static_cast<LevelOpenComponentRead*>(user);
     ObjectAccessScope scope(read.world.Access());
     if (auto matched = level_detail::MatchLevelComponentRows(
@@ -802,6 +803,8 @@ void ApplyLevelOpenComponentData(void* user, ObjectHandle level) noexcept {
                      read.asset.value, ErrorCodeName(matched.Error()));
         read.match.failed = static_cast<uint32>(read.rows.Size());
     }
+
+    return Result<void>::Success();
 }
 
 } // namespace

@@ -202,9 +202,24 @@ ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noe
     return force;
 }
 
+ClothPointWind MakeClothPointWind(const ClothSolverState& state,
+                                  bool usePointBasedWindModel) noexcept {
+    ClothPointWind wind;
+    wind.enabled = usePointBasedWindModel;
+    // UE WindVelocity * (FReal)25.는 float 벡터의 operator*(FRealSingle)라 float으로 곱한 뒤
+    // 넓힌다.
+    const Vec3 scaled = state.windVelocity * ClothLegacyWindMultiplier;
+    wind.velocity = Vec3d(static_cast<double>(scaled.x), static_cast<double>(scaled.y),
+                          static_cast<double>(scaled.z));
+    wind.adaptation = state.windAdaptation;
+    return wind;
+}
+
 Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
-                           const ClothFictitiousForce& fictitious) noexcept {
-    // UE 힘 함수(ChaosClothingSimulationSolver.cpp:1645–1689): Forces는 0에서 시작해 원심력을 뺀다.
+                           const ClothFictitiousForce& fictitious,
+                           const ClothPointWind& wind) noexcept {
+    // UE 힘 함수(ChaosClothingSimulationSolver.cpp:1645–1690): Forces는 0에서 시작해 원심력을 빼고
+    // 점 기반 바람을 더한다.
     Vec3d force(0.0, 0.0, 0.0);
     if (fictitious.enabled) {
         // UE FSolverVec3 − FVec3는 왼쪽 float 형으로 뺀 뒤 넓힌다(Chaos/Vector.h:502–505).
@@ -213,6 +228,28 @@ Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const
                         static_cast<double>(offset.z));
         const Vec3d& omega = fictitious.angularVelocity;
         force = force - Cross(omega, Cross(omega, arm)) * static_cast<double>(state.m[particle]);
+    }
+
+    if (wind.enabled) {
+        // 12.2.5절: Δ = W_L − v(double), UE TVector::Normalize(UE_SMALL_NUMBER)가 참일 때만 더한다.
+        const Vec3& velocity = state.v[particle];
+        const Vec3d delta =
+            wind.velocity - Vec3d(static_cast<double>(velocity.x), static_cast<double>(velocity.y),
+                                  static_cast<double>(velocity.z));
+        const double squareSum = (delta.x * delta.x + delta.y * delta.y) + delta.z * delta.z;
+        if (squareSum > static_cast<double>(ClothPointWindNormalizeTolerance)) {
+            // UE InvSqrt(double)는 sqrt 뒤 1을 나눈다(UnrealPlatformMathSSE.h:35–44).
+            const double scale = 1.0 / math::Sqrt(squareSum);
+            const Vec3& normal = state.normals[particle];
+            const double dot = ((delta.x * scale) * static_cast<double>(normal.x) +
+                                (delta.y * scale) * static_cast<double>(normal.y)) +
+                               (delta.z * scale) * static_cast<double>(normal.z);
+            const double absolute = dot < 0.0 ? -dot : dot;
+            const double product = absolute * static_cast<double>(wind.adaptation);
+            // UE FMath::Min(1.f, x) = (1 < x) ? 1 : x다(NaN이면 x).
+            const double factor = 1.0 < product ? 1.0 : product;
+            force = force + (delta * factor) * static_cast<double>(state.m[particle]);
+        }
     }
 
     const Vec3 narrowed(static_cast<float>(force.x), static_cast<float>(force.y),
@@ -247,20 +284,29 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
-    // 9.7.4절·10.4.2절: 동적 입자 가속도는 중력 → 외력(UE legacy가 Update마다 설치하는 힘 함수 —
-    // 원심력 × invM, 꺼져 있으면 +0이라 중력 성분 −0이 +0이 된다) → 압력 차례다.
+    // 9.7.4절·10.4.2절·12.2.5절: 동적 입자 가속도는 중력 → 외력(UE legacy가 Update마다 설치하는 힘
+    // 함수 — 원심력과 점 기반 바람 × invM, 꺼져 있으면 +0이라 중력 성분 −0이 +0이 된다) → 속도장
+    // 차례다.
     const ClothFictitiousForce fictitious = MakeClothFictitiousForce(cloth);
-    // 9.7절: 압력 힘은 적분 전에 substep 시작 x·v로 모두 계산한다(UE UpdateForces —
+    const ClothPointWind wind = MakeClothPointWind(state, config.usePointBasedWindModel);
+    ClothAirInput air;
+    air.fluidDensity = cloth.fluidDensity;
+    air.clothWind = cloth.windVelocity;
+    air.solverWind = state.windVelocity;
+    air.pointBasedWindDisablesAerodynamics = state.pointBasedWindDisablesAerodynamics;
+    // 9.7절·12.2절: 속도장 힘은 적분 전에 substep 시작 x·v로 모두 계산한다(UE UpdateForces —
     // PreIterationUpdate 맨 앞). 고정 입자의 v는 지난 substep 끝 (p − x) / dt다.
-    const bool pressureEnabled =
-        UpdatePressureAccelerations(state, lod, config.pressure, cloth.gravity, fictitious);
-    const Array<Vec3>& pressureAccelerations = lod.pressure.accelerations;
+    const ClothVelocityFieldValues fieldValues =
+        MakeClothVelocityFieldValues(lod.velocityField, config, air);
+    const bool fieldEnabled =
+        UpdateVelocityFieldAccelerations(state, lod, fieldValues, cloth.gravity, fictitious, wind);
+    const Array<Vec3>& fieldAccelerations = lod.velocityField.accelerations;
 
     for (uint32 i = begin; i < end; ++i) {
         if (state.invM[i] != 0.0f) {
             const Vec3 acceleration =
-                pressureEnabled ? pressureAccelerations[i - begin]
-                                : ClothBaseAcceleration(state, i, cloth.gravity, fictitious);
+                fieldEnabled ? fieldAccelerations[i - begin]
+                             : ClothBaseAcceleration(state, i, cloth.gravity, fictitious, wind);
             state.v[i] += acceleration * dt;
             if (localDampingEnabled) {
                 const Vec3 r = state.x[i] - center;

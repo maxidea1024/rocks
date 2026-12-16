@@ -5,6 +5,7 @@
 #include <PhysicsAssets/SimpleCollision.h>
 
 #include "ClothCollisionAxis.h"
+#include "ClothExternalSpace.h"
 
 // 충돌 원천 캐시·덧붙이기다(Docs/Design/ClothSimulation 11.7.6절 — UE FClothCollisionSource::
 // ExtractCollisions, SkeletalMeshComponentPhysics.cpp:173–292).
@@ -128,14 +129,7 @@ Result<void> ExtractClothCollisionSource(const PhysicsAsset& asset,
 Transform ClothCollisionSourceToCloth(const Transform& sourceComponentToWorld,
                                       const Transform& clothComponentToWorld) noexcept {
     ROCKS_ASSERT(sourceComponentToWorld.IsValid());
-    ROCKS_ASSERT(clothComponentToWorld.IsValid());
-    // UE RemoveScaling: scale 1과 NormalizeRotation이다.
-    const Result<Quatd> unit = clothComponentToWorld.rotation.TryNormalize();
-    ROCKS_ASSERT(unit);
-    // UE InverseFast(scale 1): 회전 켤레, 이동 −(R⁻¹(1 × T)) — 돌린 뒤 부호다.
-    const Quatd inverseRotation = unit.Value().Conjugate();
-    const Vec3d rotated = inverseRotation.RotateVector(clothComponentToWorld.translation);
-    const Transform3d inverse(inverseRotation, -rotated, Vec3d(1.0, 1.0, 1.0));
+    const Transform3d inverse = cloth_solver::ClothExternalSpaceInverse(clothComponentToWorld);
     const Transform3d composed =
         Transform3d::MultiplyDiscardShear(sourceComponentToWorld.ToTransform3d(), inverse);
     return Transform(composed.rotation, composed.translation, composed.scale);

@@ -7,18 +7,22 @@
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
 #include <Config/Tests/ConfigTestSupport.h>
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Object/NativeEditData.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <WorldTestFixtures/CookedComponentFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -50,6 +54,8 @@ struct LevelFields {
     ObjectHandle reference{};
     // navigationData bulk다(비면 데이터 없음).
     BulkDataRef navigation{};
+    // componentData 행이다(키 순 — 07-ComponentData.ko.md 7.2절).
+    Span<const LevelComponentData> componentData{};
 };
 
 Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -79,6 +85,22 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
     level.navigationData = fields.navigation;
     level.navigationCodec = WorldBodyCodec::None;
     level.navigationRawBytes = 0;
+    level.componentData.Clear();
+    for (const LevelComponentData& row : fields.componentData) {
+        LevelComponentData copy(level.componentData.GetAllocator());
+        copy.entity = row.entity;
+        copy.type = row.type;
+        copy.data = row.data;
+        copy.hash = row.hash;
+        if (auto assigned = copy.subPath.TryAssign(row.subPath.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto pushed = level.componentData.TryPushBack(Move(copy)); !pushed) {
+            return pushed;
+        }
+    }
+
     if (auto cleared = registry.ClearReferences(access, asset, level.assetReferences); !cleared) {
         return cleared;
     }
@@ -87,6 +109,35 @@ Result<void> WriteFields(ObjectRegistry& registry, const ObjectAccessContext& ac
                ? Result<void>::Success()
                : registry.AddReference(access, asset, level.assetReferences, fields.reference);
 }
+
+// componentData 행 쿠커다(07-ComponentData.ko.md 7.4절): 쿠킹 byte = 에디터 byte에서 판 byte를 뺀
+// payload다(로드 hook이 그대로 받는다).
+class PayloadCooker final : public LevelComponentDataCooker {
+public:
+    Result<void> WriteLevelKey(NuggetKeyWriter& writer, const AssetIndexEntry&,
+                               const AssetIndex&) const noexcept override {
+        writer.WriteU32(1);
+        return Result<void>::Success();
+    }
+
+    Result<void> WriteComponentKey(NuggetKeyWriter& writer,
+                                   const LevelComponentCookInput& input) const noexcept override {
+        writer.WriteU32(static_cast<uint32>(input.row->bytes.Size()));
+        return Result<void>::Success();
+    }
+
+    Result<void> CookComponent(CookContext&, const LevelComponentCookInput& input,
+                               Array<uint8>& out) const noexcept override {
+        const Span<const uint8> bytes = input.row->bytes;
+        return bytes.Size() <= 1 ? Result<void>::Success()
+                                 : out.TryAppend(bytes.Slice(1, bytes.Size() - 1));
+    }
+};
+
+// componentData 시험 payload다(첫 Actor의 CookedPayloadComponent, 둘째 Actor의 파생 Component).
+constexpr uint8 BasePayload[] = {0x5a, 0x5b};
+constexpr uint8 ChildPayload[] = {0x6c};
+constexpr uint8 PoisonPayload[] = {world_fixture::CookedPayloadPoison};
 
 // 쿠킹 설정이다.
 struct CookSetup {
@@ -117,7 +168,48 @@ struct CookSetup {
     // 쿠킹 뒤 에디터 LevelAsset navigation 필드가 쿠킹 전 값으로 돌아왔는지 담는다(null이면 보지
     // 않는다).
     bool* navigationRestored = nullptr;
+    // 있으면 첫 Actor에 CookedPayloadComponent(BasePayload)·둘째 Actor에
+    // CookedPayloadChildComponent (ChildPayload)를 더해 그 native 편집 데이터를 componentData
+    // 행으로 두고, 이 쿠커를 CookedPayloadComponent에 걸어
+    // 쿠킹한다(07-ComponentData.ko.md 7.4절·7.6절).
+    const LevelComponentDataCooker* componentCooker = nullptr;
+    // 참이면 기반 Component payload가 PoisonPayload다(로드 hook이 거부한다).
+    bool poisonComponentData = false;
+    // 있으면 두 Component의 같은 레벨 EntityRef를 (기반, 파생) 순으로 담는다.
+    Array<EntityRef>* componentRefs = nullptr;
 };
+
+// 편집 World의 node(CookedPayloadComponent 계열)에 payload를 두고 그 행(키·형·native 편집 byte)을
+// rows·bytes 끝에 둔다. refs가 있으면 키를 더한다.
+bool AddComponentRow(Allocator& allocator, World& world, ObjectHandle level, ObjectHandle node,
+                     TypeId type, Span<const uint8> payload, Array<LevelComponentData>& rows,
+                     Array<Array<uint8>>& bytes, Array<EntityRef>* refs) noexcept {
+    auto set = world.With<world_fixture::CookedPayloadComponent>(
+        node, [&](world_fixture::CookedPayloadComponent& value) noexcept {
+            return value.payload.TryAppend(payload);
+        });
+    auto ref = world.MakeEntityRef(allocator, node, level);
+    if (!set || !ref) {
+        return false;
+    }
+
+    Array<uint8> written(allocator);
+    LevelComponentData row(allocator);
+    row.entity = ref.Value().entity;
+    row.type = type;
+    if (!WriteNodeNativeEditData(world.Objects(), world.Access(), node,
+                                 NativeEditDataPurpose::LevelSave, written) ||
+        !row.subPath.TryAssign(ref.Value().subPath.View())) {
+        return false;
+    }
+
+    row.hash = ContentHasher::Hash(written.View());
+    if (refs != nullptr && !refs->TryPushBack(Move(ref.Value()))) {
+        return false;
+    }
+
+    return rows.TryPushBack(Move(row)).IsOk() && bytes.TryPushBack(Move(written)).IsOk();
+}
 
 constexpr int32 PlacementValue = 17;
 
@@ -131,6 +223,8 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     }
 
     LevelBodyEncodeResult editor(env.allocator);
+    Array<LevelComponentData> componentRows(env.allocator);
+    Array<Array<uint8>> componentBytes(env.allocator);
     {
         WorldDesc desc;
         desc.name = "LevelLoaderSource";
@@ -210,6 +304,45 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             }
         }
 
+        if (setup.componentCooker != nullptr) {
+            ObjectHandle actors[2] = {};
+            usize found = 0;
+            world.ForEachActor([&](ObjectHandle actor) noexcept {
+                if (found < 2) {
+                    actors[found++] = actor;
+                }
+            });
+            if (found != 2) {
+                return false;
+            }
+
+            auto base = world.AddComponent<world_fixture::CookedPayloadComponent>(actors[0]);
+            auto child = world.AddComponent<world_fixture::CookedPayloadChildComponent>(actors[1]);
+            const Span<const uint8> basePayload = setup.poisonComponentData
+                                                      ? Span<const uint8>(PoisonPayload)
+                                                      : Span<const uint8>(BasePayload);
+            if (!base || !child ||
+                !AddComponentRow(env.allocator, world, level.Value(), base.Value(),
+                                 GeneratedType<world_fixture::CookedPayloadComponent>::Id(),
+                                 basePayload, componentRows, componentBytes, setup.componentRefs) ||
+                !AddComponentRow(env.allocator, world, level.Value(), child.Value(),
+                                 GeneratedType<world_fixture::CookedPayloadChildComponent>::Id(),
+                                 Span<const uint8>(ChildPayload), componentRows, componentBytes,
+                                 setup.componentRefs)) {
+                return false;
+            }
+
+            // 행은 키 순이다(07-ComponentData.ko.md 7.2절).
+            if (LevelComponentDataLess(componentRows[1], componentRows[0])) {
+                LevelComponentData held = Move(componentRows[0]);
+                componentRows[0] = Move(componentRows[1]);
+                componentRows[1] = Move(held);
+                Array<uint8> heldBytes = Move(componentBytes[0]);
+                componentBytes[0] = Move(componentBytes[1]);
+                componentBytes[1] = Move(heldBytes);
+            }
+        }
+
         if (!EncodeLevelBody(env.allocator, world.Objects(), env.types, world.Access(),
                              level.Value(), LevelSaveConfig::Editor, editor) ||
             !world.Shutdown()) {
@@ -279,6 +412,16 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
         fields.navigation = navigationRef.Value();
     }
 
+    for (usize index = 0; index < componentRows.Size(); ++index) {
+        auto rowRef = set.StageBulk(FixedId(LevelId), Move(componentBytes[index]));
+        if (!rowRef) {
+            return false;
+        }
+
+        componentRows[index].data = rowRef.Value();
+    }
+
+    fields.componentData = componentRows.View();
     if (!staged || !set.WriteSaveFields(FixedId(LevelId), &WriteFields, &fields) ||
         !set.Save(FixedId(LevelId), lock, EditorSaveOptions{})) {
         return false;
@@ -328,6 +471,12 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     }
 
     if (!RegisterLevelCookProcessor(&processor, table)) {
+        return false;
+    }
+
+    if (setup.componentCooker != nullptr &&
+        !processor.AddComponentDataCooker(
+            GeneratedType<world_fixture::CookedPayloadComponent>::Id(), *setup.componentCooker)) {
         return false;
     }
 
@@ -1198,6 +1347,213 @@ TEST(LevelCook_ConfiguresNavigationFingerprints) {
     REQUIRE(settings.Context().RegisterSettings<NavigationSettings>());
     REQUIRE(settings.Context().Sync());
     CHECK(ConfigureLevelCookNavigation(processor, &settings.Context()));
+}
+
+namespace {
+
+// level 안 ref 노드(CookedPayloadComponent 계열)의 쿠킹 hook 기록이 payload·한 번·등록 전인지다.
+bool CookedOnce(World& world, const EntityRef& ref, ObjectHandle level,
+                Span<const uint8> payload) noexcept {
+    const ObjectHandle node = world.Resolve(ref, level);
+    auto read = world.With<world_fixture::CookedPayloadComponent>(
+        node, [&](world_fixture::CookedPayloadComponent& value) noexcept {
+            return SameBytes(value.cooked.View(), payload) && value.cookedReads == 1 &&
+                   !value.cookedWhileRegistered;
+        });
+    return read && read.Value();
+}
+
+} // namespace
+
+// 쿠킹 componentData 행 로드 왕복(07-ComponentData.ko.md 7.6절 — TNR13b3): sidecar Zstd(검증
+// inline)· 서버 프로필(패키지 안 — worker 검증)·sidecar None(worker 검증)에서 두 Component가 편입
+// 전(등록 전)에 쿠킹 byte를 한 번 받고(파생은 기반 hook), 레벨 인스턴스로 다시 읽으면 그 인스턴스의
+// Component도 받는다. 버린 행은 없다.
+TEST(LevelLoader_AppliesCookedComponentData) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    PayloadCooker cooker;
+    const struct {
+        CookBulkCodec codec;
+        bool sidecar;
+        bool worker;
+    } cases[] = {{CookBulkCodec::Zstd, true, false},
+                 {CookBulkCodec::Zstd, false, true},
+                 {CookBulkCodec::None, true, true}};
+    for (const auto& shape : cases) {
+        Array<EntityRef> refs(env.allocator);
+        CookSetup setup{shape.codec, shape.sidecar};
+        setup.componentCooker = &cooker;
+        setup.componentRefs = &refs;
+        LoadRecord record;
+        LoadRecord instance;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup, false, shape.worker));
+        REQUIRE(refs.Size() == 2);
+        auto ticket = scene.Request(record);
+        auto second = scene.Request(instance, InstanceGuid);
+        REQUIRE(ticket && second);
+        REQUIRE(scene.Run());
+        if (shape.worker) {
+            // 검증·풀기는 worker에 걸려 있다 — scheduler를 비운 뒤 다음 단계가 편입한다.
+            REQUIRE(scene.scheduler.Shutdown());
+            scene.schedulerStarted = false;
+            scene.loader->Advance();
+        }
+
+        REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+        REQUIRE(instance.calls == 1 && instance.error == ErrorCode::None);
+        CHECK(record.level.SkippedComponentData() == 0);
+        const LoadedLevel* loadedLevels[] = {&record.level, &instance.level};
+        for (const LoadedLevel* loaded : loadedLevels) {
+            CHECK(
+                CookedOnce(*scene.world, refs[0], loaded->Level(), Span<const uint8>(BasePayload)));
+            CHECK(CookedOnce(*scene.world, refs[1], loaded->Level(),
+                             Span<const uint8>(ChildPayload)));
+        }
+
+        CHECK(scene.loader->Stats().skippedComponentData == 0);
+        CHECK(scene.loader->UnloadLevel(Move(record.level)));
+        CHECK(scene.loader->UnloadLevel(Move(instance.level)));
+    }
+}
+
+// hook 오류(쿠킹 byte를 거부)는 로드 실패 그 오류이고 Level은 편입되지 않는다(navigation 편입·장부
+// 없음 — 만든 객체는 GC가 회수한다).
+TEST(LevelLoader_CookedComponentDataHookFailure) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    PayloadCooker cooker;
+    Array<EntityRef> refs(env.allocator);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.componentCooker = &cooker;
+    setup.poisonComponentData = true;
+    setup.componentRefs = &refs;
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1 && record.error == ErrorCode::CorruptData);
+    CHECK(!record.level.IsValid());
+    CHECK(scene.navigation.adoptions == 0u);
+    CHECK(scene.loader->Stats().failed == 1 && scene.loader->Stats().live == 0);
+}
+
+// 본문·행 sidecar 읽기를 함께 기다리고(행 읽기 하나라도 걸려 있으면 편입하지 않는다), 걸린 동안
+// 취소하면 모든 읽기를 취소하고 callback이 없으며, 걸린 동안 World를 끝내면 걸린 읽기를 모두
+// 취소하고 완료를 기다린 뒤 ShuttingDown callback이 한 번이다.
+TEST(LevelLoader_CookedComponentDataReadsCancelAndShutdown) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    PayloadCooker cooker;
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.componentCooker = &cooker;
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup));
+        scene.io.hold = true;
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        // 본문 하나와 행 둘이다.
+        REQUIRE(scene.io.held.Size() == 3u);
+        scene.io.CompleteFirst();
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 0u);
+        scene.io.Complete();
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 1u && record.error == ErrorCode::None);
+        CHECK(scene.loader->UnloadLevel(Move(record.level)));
+    }
+
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup));
+        scene.io.hold = true;
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        REQUIRE(scene.io.held.Size() == 3u);
+        ticket.Value().Release();
+        for (usize index = 0; index < scene.io.held.Size(); ++index) {
+            CHECK(scene.io.held[index].cancelled);
+        }
+
+        scene.io.Complete();
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 0u && scene.loader->Stats().live == 0u);
+    }
+
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup));
+        scene.io.hold = true;
+        scene.io.completeOnCancel = true;
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        REQUIRE(scene.io.held.Size() == 3u);
+        // 종료는 걸린 세 읽기를 취소하고 완료 callback(gate의 별도 스레드)까지 기다린다.
+        REQUIRE(scene.world->Shutdown());
+        scene.io.JoinCancelled();
+        CHECK(scene.io.held.IsEmpty());
+        CHECK(record.calls == 1u && record.error == ErrorCode::ShuttingDown);
+        scene.world.Reset();
+    }
+}
+
+// 행 sidecar 읽기 오류는 로드 실패 그 오류이고 편입하지 않는다. 다른 읽기가 끝날 때까지 기다린다.
+TEST(LevelLoader_CookedComponentDataReadError) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    PayloadCooker cooker;
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.componentCooker = &cooker;
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(setup));
+    scene.io.hold = true;
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(scene.io.held.Size() == 3u);
+    // 행 읽기가 먼저 걸린다(첫 행).
+    scene.io.FailFirst(ErrorCode::IoError);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 0u);
+    scene.io.Complete();
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 1u && record.error == ErrorCode::IoError);
+    CHECK(scene.navigation.adoptions == 0u);
+    CHECK(scene.loader->Stats().live == 0u);
+}
+
+// worker 검증·행 풀기가 걸린 동안 취소하면 callback이 없고, 검증이 끝난 뒤 요청이 거둬진다.
+TEST(LevelLoader_CookedComponentDataCancelWhileValidating) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    PayloadCooker cooker;
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.componentCooker = &cooker;
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(setup, false, true));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 0u);
+    ticket.Value().Release();
+    REQUIRE(scene.scheduler.Shutdown());
+    scene.schedulerStarted = false;
+    scene.loader->Advance();
+    CHECK(record.calls == 0u);
+    CHECK(scene.loader->Stats().cancelled == 1u && scene.loader->Stats().live == 0u);
+    CHECK(scene.navigation.adoptions == 0u);
 }
 
 } // namespace level_loader_tests_file

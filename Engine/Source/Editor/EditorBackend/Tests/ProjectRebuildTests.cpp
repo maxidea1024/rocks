@@ -263,7 +263,8 @@ TEST(ProjectRebuild_RetireIdsAreChecked) {
     CHECK(rebuild.Start(request).Error() == ErrorCode::CapacityExceeded);
     CHECK(rebuild.State() == ProjectRebuildState::Succeeded);
 
-    const StringView wrong[] = {"", "field:A,field:B", "fieldGameHero"};
+    const StringView wrong[] = {"",       "field:A,field:B", "fieldGameHero", "thing:Game/X",
+                                "field:", ":Game/X"};
     for (const StringView entry : wrong) {
         const StringView one[] = {entry};
         request.retireIds = one;
@@ -275,11 +276,10 @@ TEST(ProjectRebuild_RetireIdsAreChecked) {
     game.retireIds = good;
     CHECK(rebuild.Start(game).Error() == ErrorCode::InvalidArgument);
 
-    char longText[MaxRetireIdBytes + 2];
-    longText[0] = 'f';
-    longText[1] = ':';
-    for (usize index = 2; index < sizeof(longText); ++index) {
-        longText[index] = 'x';
+    constexpr StringView LongPrefix = "field:";
+    char longText[MaxRetireIdBytes + 1];
+    for (usize index = 0; index < sizeof(longText); ++index) {
+        longText[index] = index < LongPrefix.ByteCount() ? LongPrefix.Data()[index] : 'x';
     }
 
     const StringView longEntry[] = {StringView(longText, sizeof(longText))};
@@ -287,6 +287,55 @@ TEST(ProjectRebuild_RetireIdsAreChecked) {
     CHECK(rebuild.Start(request).Error() == ErrorCode::CapacityExceeded);
     CHECK(rebuild.State() == ProjectRebuildState::Succeeded);
     CHECK(process.starts == 1);
+}
+
+// 구조 출력의 줄 한도는 MaxStructuredLineBytes다(32.120절 S1): 4 KiB를 넘는 줄도 잘리지 않고
+// listener에 온다. 마지막 줄 고리는 앞 MaxLineBytes만 담는다. 글 모드는 4 KiB에서 자른다.
+TEST(ProjectRebuild_StructuredLinesAreLonger) {
+    class LengthListener final : public ProjectRebuildListener {
+    public:
+        void OnOutputLine(StringView line, bool truncated) noexcept override {
+            bytes = line.ByteCount();
+            cut = truncated;
+        }
+
+        void OnFinished(const ProjectRebuild&) noexcept override {
+        }
+
+        usize bytes = 0;
+        bool cut = false;
+    };
+
+    constexpr usize LongLineBytes = ProjectRebuild::MaxLineBytes + 1000;
+    static char longLine[LongLineBytes + 1];
+    for (usize index = 0; index < LongLineBytes; ++index) {
+        longLine[index] = 'x';
+    }
+
+    longLine[LongLineBytes] = '\n';
+    FakeBuildProcess process;
+    process.resetOnStart = true;
+    ProjectRebuild rebuild(process);
+    LengthListener listener;
+    ProjectRebuildRequest request = TestRequest;
+    request.command = ProjectToolCommand::Sparks;
+    request.structuredOutput = true;
+    REQUIRE(rebuild.Start(request));
+    process.Push(StringView(longLine, LongLineBytes + 1));
+    process.Exit(0);
+    rebuild.Pump(listener);
+    CHECK(listener.bytes == LongLineBytes);
+    CHECK(!listener.cut);
+    REQUIRE(rebuild.LastLineCount() == 1);
+    CHECK(rebuild.LastLine(0).ByteCount() == ProjectRebuild::MaxLineBytes);
+
+    request.structuredOutput = false;
+    REQUIRE(rebuild.Start(request));
+    process.Push(StringView(longLine, LongLineBytes + 1));
+    process.Exit(0);
+    rebuild.Pump(listener);
+    CHECK(listener.bytes == ProjectRebuild::MaxLineBytes);
+    CHECK(listener.cut);
 }
 
 TEST(ProjectRebuild_SplitsLinesAcrossReadsAndStripsCarriageReturn) {

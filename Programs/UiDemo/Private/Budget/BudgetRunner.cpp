@@ -22,6 +22,7 @@
 #include <TraceAnalysis/TraceModel.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceSession.h>
+#include <UiBudgetAnalysis/BudgetCpuLoad.h>
 #include <UiBudgetAnalysis/BudgetGpuFrames.h>
 #include <UiBudgetAnalysis/BudgetLaneFrames.h>
 #include <UiCore/PaintList.h>
@@ -47,6 +48,9 @@ constexpr float BudgetRequiredScale = 1.0f;
 constexpr double BudgetMillisecondsPerNanosecond = 1.0e-6;
 // trace 파일 읽기 상한이다(600프레임 × 경우 9의 CPU 구간은 수십 MB 아래다).
 constexpr uint64 BudgetTraceFileLimit = 1024ull * 1024 * 1024;
+// 다른 프로세스 부하의 구간 최댓값을 내는 표본 간격이다(50.6절 UB3c — 프레임 경계에서 이 시간이
+// 지났으면 읽는다). OS 값의 갱신 단위(보통 15.6 ms)보다 충분히 길다.
+constexpr uint64 BudgetCpuSampleNanoseconds = 250'000'000;
 // 측정 프레임을 감싸는 게임 lane 구간이다(BudgetMeasureScope와 같은 이름).
 TraceScopeName BudgetMeasureName("UiBudgetMeasure");
 
@@ -144,6 +148,18 @@ Result<void> DrainBudgetLane(render::RenderLane& lane) noexcept {
     return lane.WaitMarker(marker.Value());
 }
 
+// 다른 프로세스 부하 표본이다(50.6절 UB3c). known이 거짓이면 읽지 않는다(이 플랫폼에서 읽지
+// 못하거나 표본을 끝냈다).
+struct BudgetCpuWatch {
+    bool known = false;
+    platform::CpuTimes start{};
+    platform::CpuTimes last{};
+    uint64 lastNanoseconds = 0;
+    // 표본 간격을 채운 구간 수와 그 가운데 최대 부하다.
+    uint32 intervals = 0;
+    double peak = 0.0;
+};
+
 // 실행 하나가 경우마다 쓰는 것이다.
 struct BudgetRun {
     const BudgetRunDesc& desc;
@@ -158,7 +174,104 @@ struct BudgetRun {
     Array<render::RenderNotice>& notices;
     Array<double>& modelTimes;
     Array<double>& gameTimes;
+    // 다른 프로세스 부하 표본과, 이 플랫폼에서 읽지 못한다는 경고를 실행에 한 번 남겼는지다.
+    BudgetCpuWatch cpu{};
+    bool cpuUnsupportedReported = false;
 };
+
+// 다른 프로세스 부하 표본을 새로 시작한다(50.6절 UB3c). 이 플랫폼에서 읽지 못하면 경고를 실행에 한
+// 번 남기고 진행한다(잠금 확인과 같다 — UT3 판정은 Win64). OS 조회 실패는 Error다.
+Result<void> StartBudgetCpuWatch(BudgetRun& run) noexcept {
+    run.cpu = {};
+    platform::CpuTimes times;
+    const platform::CpuTimesQuery query = platform::QueryCpuTimes(times);
+    if (query == platform::CpuTimesQuery::Unsupported) {
+        if (!run.cpuUnsupportedReported) {
+            run.cpuUnsupportedReported = true;
+            Log::Warning(LogUiDemo, "The machine CPU times are not known on this platform; the "
+                                    "budget does not check the load of other processes");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (query != platform::CpuTimesQuery::Ok) {
+        Log::Error(LogUiDemo, "The machine CPU times could not be read before the budget frames");
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    run.cpu.known = true;
+    run.cpu.start = times;
+    run.cpu.last = times;
+    run.cpu.lastNanoseconds = platform::MonotonicNanoseconds();
+    return Result<void>::Success();
+}
+
+// 표본 간격이 지났거나 closing이면 지난 표본부터의 부하를 읽는다(프레임 경계에서 — sleep 없음).
+// 간격을 채운 구간만 최댓값에 넣는다(짧은 끝 구간은 OS 값의 갱신 단위에 흔들린다).
+Result<void> SampleBudgetCpuWatch(BudgetRun& run, bool closing) noexcept {
+    BudgetCpuWatch& watch = run.cpu;
+    if (!watch.known) {
+        return Result<void>::Success();
+    }
+
+    const uint64 now = platform::MonotonicNanoseconds();
+    const bool full = now - watch.lastNanoseconds >= BudgetCpuSampleNanoseconds;
+    if (!full && !closing) {
+        return Result<void>::Success();
+    }
+
+    platform::CpuTimes times;
+    if (platform::QueryCpuTimes(times) != platform::CpuTimesQuery::Ok) {
+        Log::Error(LogUiDemo, "The machine CPU times could not be read during the budget frames");
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    if (full) {
+        const double load = BudgetOtherCpuLoad(watch.last, times);
+        watch.peak = load > watch.peak ? load : watch.peak;
+        ++watch.intervals;
+    }
+
+    watch.last = times;
+    watch.lastNanoseconds = now;
+    return Result<void>::Success();
+}
+
+// 표본을 끝내 평균·구간 최댓값을 내고 한도를 넘으면 그 경우를 거절한다(Busy와 Error — 50.6절
+// UB3c). 간격을 채운 구간이 없으면(짧은 묶음) 최댓값은 평균이다. record면 값을 결과에 적는다(측정
+// 프레임). phase는 로그의 영어 낱말(warm-up·measured)이다.
+Result<void> FinishBudgetCpuWatch(BudgetRun& run, BudgetCaseResult& result, StringView phase,
+                                  bool record) noexcept {
+    if (auto sampled = SampleBudgetCpuWatch(run, true); !sampled) {
+        return sampled;
+    }
+
+    BudgetCpuWatch& watch = run.cpu;
+    if (!watch.known) {
+        return Result<void>::Success();
+    }
+
+    watch.known = false;
+    const double average = BudgetOtherCpuLoad(watch.start, watch.last);
+    const double peak = watch.intervals > 0 && watch.peak > average ? watch.peak : average;
+    if (record) {
+        result.cpuLoadKnown = true;
+        result.otherCpuLoad = average;
+        result.otherCpuLoadPeak = peak;
+    }
+
+    if (average > BudgetOtherCpuLoadLimit || peak > BudgetOtherCpuLoadLimit) {
+        Log::Error(LogUiDemo,
+                   "Other processes used {Load:.3f} of the machine CPU time during the {Phase} "
+                   "frames of the budget case {Case} (peak interval {Peak:.3f}, limit "
+                   "{Limit:.2f}); pause the other builds and tests and measure again",
+                   average, phase, result.name, peak, BudgetOtherCpuLoadLimit);
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
 
 // lane 통지를 모두 가져가 GPU 장부에 넘긴다(timestamp 통지가 GPU 구간이 된다). 이 실행기가 유일한
 // 소비자다.
@@ -231,6 +344,10 @@ Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool m
         if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
             return consumed;
         }
+
+        if (auto sampled = SampleBudgetCpuWatch(run, false); !sampled) {
+            return sampled;
+        }
     }
 
     return Result<void>::Success();
@@ -281,8 +398,18 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     ROCKS_ON_SCOPE_EXIT {
         (void)run.host.RemoveChild(*content.Value());
     };
+    // 데움 프레임 동안 다른 프로세스 부하가 한도를 넘으면 측정 전에 거절한다(50.6절 UB3c — 시간으로
+    // 기다리지 않고 데움 프레임으로 잰다).
+    if (auto started = StartBudgetCpuWatch(run); !started) {
+        return started;
+    }
+
     if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames, false); !warmed) {
         return warmed;
+    }
+
+    if (auto quiet = FinishBudgetCpuWatch(run, result, "warm-up", false); !quiet) {
+        return quiet;
     }
 
     if (!CheckBudgetClientSize(run)) {
@@ -334,6 +461,10 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         view->ResetStats();
     }
 
+    if (auto started = StartBudgetCpuWatch(run); !started) {
+        return started;
+    }
+
     const uint64 allocationsBefore = run.counted.Allocations();
     {
         CpuScope measure(BudgetMeasureName);
@@ -346,6 +477,10 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         if (auto drained = DrainBudgetLane(run.desc.lane); !drained) {
             return drained;
         }
+    }
+
+    if (auto quiet = FinishBudgetCpuWatch(run, result, "measured", true); !quiet) {
+        return quiet;
     }
 
     if (auto finished = FinishBudgetGpu(run, result, "measured"); !finished) {
