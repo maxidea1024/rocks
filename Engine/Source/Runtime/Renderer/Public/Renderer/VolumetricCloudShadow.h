@@ -91,6 +91,12 @@ ROCKS_RENDERER_API Mat4d VolumetricCloudShadowTranslatedToClip(const VolumetricC
 ROCKS_RENDERER_API Mat4d VolumetricCloudShadowClipToTranslated(const VolumetricCloudShadowMap& map,
                                                                const Vec3d& viewCameraCm) noexcept;
 
+// 추적 pass 상수다(셰이더 VolumetricCloudShadowConstants — 행렬·층 중심은 viewCameraCm 기준
+// translated, 층 기하는 구름 상수와 같은 값).
+ROCKS_RENDERER_API VolumetricCloudShadowConstants ComputeVolumetricCloudShadowConstants(
+    const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
+    const Vec3d& viewCameraCm) noexcept;
+
 // 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).
 // extinction은 표본 world 위치의 회색 소멸이다(null이면 매질 없음).
 ROCKS_RENDERER_API VolumetricCloudShadowTexel EvaluateVolumetricCloudShadowTexel(

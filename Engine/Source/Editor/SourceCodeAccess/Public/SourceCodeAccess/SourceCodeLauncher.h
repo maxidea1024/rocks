@@ -17,11 +17,13 @@ struct SourceLaunch {
 
 // 실행 중인 Visual Studio에 열기를 맡긴 결과다(실패가 아닌 인스턴스 상태 — 32.125절 d2-D4).
 enum class VisualStudioOpen : uint8 {
-    // 파일을 열었다(줄 이동은 두 방법 모두 실패해도 이 값이다 — 파일은 열렸다).
+    // 파일을 열고 줄·열로 옮겼다.
     Opened,
+    // 파일은 열었지만 줄 이동이 두 방법(MoveToLineAndOffset·GotoLine) 모두 실패했다.
+    OpenedWithoutLine,
     // 실행 중 객체 표(ROT)에 Visual Studio가 없다(띄운 직후 등록 전 포함).
     NoInstance,
-    // 인스턴스가 바쁘거나 아직 준비되지 않았다(호출 거절, 창·문서·선택이 아직 없음).
+    // 인스턴스가 바쁘거나 아직 준비되지 않았다(호출 거절, 주 창·연 창의 문서·선택이 아직 없음).
     Busy,
 };
 
@@ -52,14 +54,16 @@ public:
     virtual Result<void> FindVisualStudioCode(String& executable) noexcept = 0;
 
     // 설치된 최신 Visual Studio의 devenv 전체 경로를 devenv에 담는다(vswhere `-latest -property
-    // productPath`). 오류: vswhere 없음·출력 없음·파일 없음 NotFound, 10 s 안에 끝나지
+    // productPath` — 정식판만, Preview는 찾지 않는다). vswhere를 최대 10 s 동기로 기다리므로 이
+    // 스레드가 멈춘다. 오류: vswhere 없음·출력 없음·파일 없음 NotFound, 10 s 안에 끝나지
     // 않음(끝낸다)· 실패 종료 DependencyFailed, 지원하지 않는 플랫폼 Unsupported, 담기 실패
     // OutOfMemory.
     virtual Result<void> FindVisualStudio(String& devenv) noexcept = 0;
 
     // 실행 중인 Visual Studio에서 path를 열고 line·column(1부터)으로 옮긴다(UE
     // OpenVisualStudioFilesInternalViaDTE). 열린 솔루션 폴더가 path를 담는 인스턴스를 먼저 쓰고,
-    // 없으면 첫 인스턴스다. 인스턴스 상태는 값(VisualStudioOpen)이다. 오류: 빈 경로·폴더
+    // 없으면 첫 인스턴스다. 줄 이동은 OpenFile이 돌려준 창의 문서에서 한다(그 사이 다른 탭이
+    // 활성이 되어도 요청한 파일). 인스턴스 상태는 값(VisualStudioOpen)이다. 오류: 빈 경로·폴더
     // InvalidArgument, 없는 파일 NotFound(둘은 COM 전에 본다), 그 밖의 COM 실패 DependencyFailed,
     // 지원하지 않는 플랫폼 Unsupported. 다른 프로세스를 부르므로 Visual Studio가 응답할 때까지
     // 이 스레드가 멈춘다(바쁜 Visual Studio는 호출을 거절해 Busy로 돌아온다).

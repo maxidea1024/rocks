@@ -150,8 +150,8 @@ TEST(PropertyBag_DescriptorValidation) {
     check(Move(unknown), ErrorCode::InvalidArgument, PropertyBagError::UnknownType);
     PropertyBagPropertyDesc listed =
         MakeDesc(allocator, SpeedId, "Speeds", PropertyBagPropertyType::Float32);
-    listed.container = PropertyBagContainerType::Array;
-    check(Move(listed), ErrorCode::Unsupported, PropertyBagError::ContainerPending);
+    listed.container = PropertyBagContainerType::Set;
+    check(Move(listed), ErrorCode::InvalidArgument, PropertyBagError::KeyTypeNotHashable);
 
     // 겹침: 대소문자만 다른 이름, 같은 id.
     {

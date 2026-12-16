@@ -1,4 +1,6 @@
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 
@@ -65,7 +67,9 @@ EditorWorldServices::Add(const EditorWorldService& service) noexcept {
         // 예약했으니 오지 않는다 — 와도 시작한 서비스를 끝내고 실패를 돌려준다.
         if (world_ != nullptr) {
             calling_ = true;
+            ending_ = true;
             service.ended(service.context, *world_);
+            ending_ = false;
             calling_ = false;
         }
 
@@ -75,13 +79,15 @@ EditorWorldServices::Add(const EditorWorldService& service) noexcept {
     return Result<EditorWorldServiceToken>::Success(EditorWorldServiceToken(*this, handle));
 }
 
-Result<void> EditorWorldServices::StartWorld(World& world, TransactionHistory& history) noexcept {
+Result<void> EditorWorldServices::StartWorld(World& world, TransactionHistory& history,
+                                             EditorAssetSession& assets) noexcept {
     if (world_ != nullptr || calling_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     world_ = &world;
     history_ = &history;
+    assets_ = &assets;
     for (usize at = 0; at < entries_.Size(); ++at) {
         Entry& entry = entries_[at];
         calling_ = true;
@@ -121,6 +127,7 @@ void EditorWorldServices::EndWorld() noexcept {
 
     world_ = nullptr;
     history_ = nullptr;
+    assets_ = nullptr;
 }
 
 void EditorWorldServices::Release(uint64 handle) noexcept {
@@ -169,8 +176,39 @@ void EditorWorldServices::NotifySaving(AssetId level, bool copy) noexcept {
 void EditorWorldServices::EndEntry(Entry& entry) noexcept {
     entry.running = false;
     calling_ = true;
+    ending_ = true;
     entry.ended(entry.context, *world_);
+    ending_ = false;
     calling_ = false;
+}
+
+ErrorCode EditorWorldServices::OpenAssetBlock() const noexcept {
+    if (world_ == nullptr || assets_ == nullptr) {
+        return ErrorCode::NotReady;
+    }
+
+    // ended는 에셋 조작(삭제 등의 package closer → 세션 ClosePackage)이 집합의 표를 바꾸는
+    // 중에 불릴 수 있다(40.18절 3).
+    return ending_ ? ErrorCode::Busy : ErrorCode::None;
+}
+
+Result<ObjectHandle> EditorWorldServices::OpenAsset(AssetId id, Array<EditorWarning>* warnings,
+                                                    AssetDiagnostic* failure) noexcept {
+    if (const ErrorCode blocked = OpenAssetBlock(); blocked != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(blocked);
+    }
+
+    return assets_->Packages().Open(id, warnings, failure);
+}
+
+Result<ObjectHandle> EditorWorldServices::OpenAsset(const LogicalPath& path,
+                                                    Array<EditorWarning>* warnings,
+                                                    AssetDiagnostic* failure) noexcept {
+    if (const ErrorCode blocked = OpenAssetBlock(); blocked != ErrorCode::None) {
+        return Result<ObjectHandle>::Failure(blocked);
+    }
+
+    return assets_->Packages().Open(path, warnings, failure);
 }
 
 } // namespace rocks::editor

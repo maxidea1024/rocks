@@ -25,6 +25,14 @@ const Vec3 HullCube[] = {Vec3(-1.0f, -1.0f, -1.0f),  Vec3(1.0f, -1.0f, -1.0f),
                          Vec3(-1.0f, 1.0f, 1.0f),    Vec3(1.0f, 1.0f, 1.0f),
                          Vec3(0.25f, -0.5f, 0.125f), Vec3(1.0f, 0.25f, 0.5f)};
 constexpr usize HullCubeCorners = 8;
+// 사면체(0, 1, 4, 2)와 그 밖의 점 3이다. 기대 값은 UE TConvexHull3::Solve를 손으로 따라간 것이다
+// (ConvexHull3.cpp — 극점 0·1·4·2, 첫 삼각형 넷, 점 3은 삼각형 1이 갖고 지평선은 삼각형 1·3,
+// 새 삼각형 넷, DeleteTriangles가 끝 삼각형 7·6을 1·3 칸으로 옮긴다).
+const Vec3 HullGoldenPoints[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(4.0f, 0.0f, 0.0f),
+                                 Vec3(0.0f, 3.0f, 0.0f), Vec3(0.0f, 0.0f, 2.0f),
+                                 Vec3(3.0f, 3.0f, 3.0f)};
+const int32 HullGoldenTriangles[] = {1, 4, 2, 3, 1, 0, 0, 1, 2, 3, 4, 1, 3, 0, 2, 3, 2, 4};
+const int32 HullGoldenNeighbors[] = {3, 5, 2, 3, 2, 4, 1, 0, 4, 5, 0, 1, 1, 2, 5, 4, 0, 3};
 constexpr usize HullCloudCount = 200;
 constexpr uint32 HullCloudSeed = 12345u;
 
@@ -263,6 +271,36 @@ TEST(ClothConvexHull_Cube) {
     for (usize face = 0; face < faces.Size(); ++face) {
         CHECK(faces[face].Size() == 4);
         CHECK(!faces[face].Contains(static_cast<int32>(HullCubeCorners + 1)));
+    }
+}
+
+// UE 차례 대조: 삼각형·이웃 차례가 UE 손 추적과 같고, 면은 삼각형마다 (v1, v2, v0)이다.
+TEST(ClothConvexHull_Golden) {
+    SystemAllocator allocator;
+    const Span<const Vec3> points(HullGoldenPoints);
+    cloth_convex::ClothConvexHull hull(allocator);
+    auto solved = cloth_convex::SolveClothConvexHull(points, hull);
+    REQUIRE(solved);
+    REQUIRE(solved.Value());
+    CHECK(hull.dimension == 3);
+    const usize valueCount = sizeof(HullGoldenTriangles) / sizeof(HullGoldenTriangles[0]);
+    REQUIRE(hull.triangles.Size() == valueCount);
+    REQUIRE(hull.neighbors.Size() == valueCount);
+    for (usize index = 0; index < valueCount; ++index) {
+        CHECK(hull.triangles[index] == HullGoldenTriangles[index]);
+        CHECK(hull.neighbors[index] == HullGoldenNeighbors[index]);
+    }
+
+    CHECK(HullClosed(hull, points));
+    Array<Array<int32>> faces(allocator);
+    Array<Vec3> normals(allocator);
+    REQUIRE(cloth_convex::GetClothConvexHullFaces(hull, points, faces, normals));
+    REQUIRE(faces.Size() == valueCount / 3);
+    for (usize face = 0; face < faces.Size(); ++face) {
+        REQUIRE(faces[face].Size() == 3);
+        CHECK(faces[face][0] == HullGoldenTriangles[face * 3 + 1]);
+        CHECK(faces[face][1] == HullGoldenTriangles[face * 3 + 2]);
+        CHECK(faces[face][2] == HullGoldenTriangles[face * 3]);
     }
 }
 

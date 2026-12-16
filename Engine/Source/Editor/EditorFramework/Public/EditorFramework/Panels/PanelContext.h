@@ -38,6 +38,7 @@ class ShellAssetEvents;
 class ShellContentSaving;
 class ShellTryoutState;
 class SourceCodeAccess;
+class MessageLogRegistry;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
 // 만들어 넘긴다 — 참조·포인터는 그 호출 동안 유효하고, 패널이 쥐려면 아래 수명을 따른다.
@@ -93,6 +94,9 @@ struct PanelContext {
     // 셸 원천 열기 서비스다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 d1-D2 — Message Log
     // 행이 원천을 연다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
     SourceCodeAccess* sourceCode = nullptr;
+    // 셸 Message Log 등록부다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절 d3-D2 — Message
+    // Log 패널이 listing을 보인다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    MessageLogRegistry* messageLogs = nullptr;
     // 이 내용이 든 자리와 그 자리의 패널 id다(Docs/Design/RocksStrata 20.10절 STD162 — 독 탭이면
     // 패널 등록부, 서랍이면 셸 서랍). 셸 수명 동안 산다(id 문자열도). 없을 수 있다(셸 밖 시험
     // 패널).

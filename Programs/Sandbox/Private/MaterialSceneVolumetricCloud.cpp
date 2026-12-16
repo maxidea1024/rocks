@@ -317,8 +317,18 @@ SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d&
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;
-    const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted;
+    const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted ||
+                        mode == VolumetricCloudSceneMode::CloudShadow ||
+                        mode == VolumetricCloudSceneMode::CloudShadowBoundary;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
+    // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a). 강도 0 run은 맵을 만들지 않는다.
+    light.castCloudShadows = mode == VolumetricCloudSceneMode::CloudShadow ||
+                             mode == VolumetricCloudSceneMode::CloudShadowHalf ||
+                             mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
+                             mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
+                             mode == VolumetricCloudSceneMode::CloudShadowDisabled;
+    light.cloudShadowStrength =
+        mode == VolumetricCloudSceneMode::CloudShadowNoStrength ? 0.0f : 1.0f;
     light.tangent =
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);
@@ -339,8 +349,16 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 }
 
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept {
+    if (mode == VolumetricCloudSceneMode::CloudShadowHalf) {
+        return VolumetricCloudShadowSceneHalfFrames;
+    }
+
     return mode == VolumetricCloudSceneMode::CloudTemporal ? VolumetricCloudSceneTemporalFrames
                                                            : 1u;
+}
+
+float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudShadowHalf ? 0.5f : 1.0f;
 }
 
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {

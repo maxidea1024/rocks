@@ -1,0 +1,444 @@
+#include "MaterialSceneVolumetricCloud.h"
+
+#include <Core/Math/Float16.h>
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <Renderer/VolumetricCloud.h>
+#include <Renderer/VolumetricCloudShadow.h>
+#include <stdio.h>
+#include <string.h>
+
+// 장면 CS(구름 그림자 맵 — Docs/Design/Renderer 44.5d절 VC4a) 대조다. 렌더러가 export한 추적·최종
+// 맵을 렌더러와 따로 계산한 CPU 맵 공간·texel 참조·복제·2×2 축소와 견준다.
+namespace sandbox {
+
+namespace {
+
+// 원본 M_VolumeConstant·M_VolumeHalfSpace의 소멸(1/m — 장면 CL과 같다)과 층 두께(m)다.
+constexpr double SceneCsExtinction = 0.002;
+constexpr double SceneCsLayerMeters = 1000.0;
+// 대조 간격(추적 texel), RGBA16Float 앞 깊이 허용(상대 2⁻¹⁰ — 반올림 두 번), 소멸·광학 깊이
+// 허용(상대 1%·절대 1e−4), 스침 판정 층 반지름 흔들기(km — ± 1 m)와 허용 비율(2%)이다.
+constexpr rocks::int32 SceneCsStride = 4;
+constexpr double SceneCsDepthRelative = 1.0 / 1024.0;
+constexpr double SceneCsRelative = 0.01;
+constexpr double SceneCsAbsolute = 1.0e-4;
+constexpr double SceneCsGrazeKm = 0.001;
+constexpr double SceneCsGrazeFraction = 0.02;
+// 반공간 경계(world X = 0)를 흔드는 거리(cm — ± 1 m, GPU float 표본 위치 오차보다 훨씬 크다)다.
+constexpr double SceneCsBoundaryShiftCm = 100.0;
+// 경계 열 판정: 매질 그림자 texel은 최대 광학 깊이가 층을 다 지나는 값의 절반보다 큰 texel이고, CPU
+// 값이 그 문턱의 ± 2% 안이면 그 행은 애매해 건너뛴다(건너뛴 행은 대조 행의 2% 이하).
+constexpr double SceneCsBoundaryFraction = 0.5;
+constexpr double SceneCsBoundaryAmbiguity = 0.02;
+
+double SceneCsHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
+    rocks::uint16 half = 0;
+    memcpy(&half, bytes.Data() + index * 2, sizeof(half));
+    return rocks::Float16{half}.ToFloat();
+}
+
+rocks::render::VolumetricCloudShadowTexel SceneCsTexel(const rocks::Array<rocks::uint8>& bytes,
+                                                       const rocks::IntVec2& size, rocks::int32 x,
+                                                       rocks::int32 y) noexcept {
+    const rocks::usize texel = static_cast<rocks::usize>(y) * size.x + x;
+    rocks::render::VolumetricCloudShadowTexel value;
+    value.frontDepthKm = SceneCsHalf(bytes, texel * 4);
+    value.meanExtinction = SceneCsHalf(bytes, texel * 4 + 1);
+    value.maxOpticalDepth = SceneCsHalf(bytes, texel * 4 + 2);
+    return value;
+}
+
+double SceneCsConstantExtinction(const rocks::Vec3d&, const void*) noexcept {
+    return SceneCsExtinction;
+}
+
+// M_VolumeHalfSpace다: world X ≥ 0(UE If — AEqualsB 없으면 A ≥ B가 AGreaterThanB)에서만 소멸이
+// 있다. context는 경계를 옮길 거리(cm, double)다.
+double SceneCsHalfSpaceExtinction(const rocks::Vec3d& position, const void* context) noexcept {
+    const double shift = *static_cast<const double*>(context);
+    return position.x + shift >= 0.0 ? SceneCsExtinction : 0.0;
+}
+
+bool SceneCsNear(double actual, double expected, double relative, double absolute) noexcept {
+    return rocks::math::Abs(actual - expected) <= relative * rocks::math::Abs(expected) + absolute;
+}
+
+bool SceneCsTexelNear(const rocks::render::VolumetricCloudShadowTexel& actual,
+                      const rocks::render::VolumetricCloudShadowTexel& expected) noexcept {
+    return SceneCsNear(actual.frontDepthKm, expected.frontDepthKm, SceneCsDepthRelative,
+                       SceneCsAbsolute) &&
+           SceneCsNear(actual.meanExtinction, expected.meanExtinction, SceneCsRelative,
+                       SceneCsAbsolute) &&
+           SceneCsNear(actual.maxOpticalDepth, expected.maxOpticalDepth, SceneCsRelative,
+                       SceneCsAbsolute);
+}
+
+bool SceneCsSameBytes(const rocks::Array<rocks::uint8>& left,
+                      const rocks::Array<rocks::uint8>& right) noexcept {
+    return left.Size() == right.Size() &&
+           (left.Size() == 0 || memcmp(left.Data(), right.Data(), left.Size()) == 0);
+}
+
+rocks::render::VolumetricCloudLayer SceneCsLayer(double radiusDeltaKm) noexcept {
+    rocks::render::VolumetricCloudLayer layer = rocks::render::VolumetricCloudLayerOf(
+        VolumetricCloudSceneCloud(), rocks::render::RenderSkyAtmosphereDesc{});
+    layer.bottomRadiusKm += radiusDeltaKm;
+    layer.topRadiusKm += radiusDeltaKm;
+    return layer;
+}
+
+// 렌더러와 따로 정한 맵 공간이다(카메라 원점, 주어진 렌더러 frame).
+rocks::render::VolumetricCloudShadowMap SceneCsSpace(VolumetricCloudSceneMode mode,
+                                                     rocks::uint64 frame) noexcept {
+    rocks::render::VolumetricCloudSettings settings;
+    settings.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
+    return rocks::render::VolumetricCloudShadowMapOf(
+        SceneCsLayer(0.0), VolumetricCloudSceneSun(mode), settings, rocks::Vec3d(), frame);
+}
+
+// run 머티리얼의 CPU 매질이다(반공간 run은 경계 이동 거리를 context로 받는다).
+struct SceneCsMedium {
+    rocks::render::VolumetricCloudShadowExtinction extinction = nullptr;
+    const void* context = nullptr;
+};
+
+// 층 반지름(± 1 m)·반공간 경계(± 1 m)를 흔든 참조다: [0]은 그대로, 나머지는 흔든 값이다.
+constexpr rocks::uint32 SceneCsVariantCount = 5;
+const double SceneCsShifts[] = {0.0, SceneCsBoundaryShiftCm, -SceneCsBoundaryShiftCm};
+
+struct SceneCsVariants {
+    rocks::render::VolumetricCloudShadowTexel texels[SceneCsVariantCount];
+    bool stable = true;
+};
+
+SceneCsVariants SceneCsEvaluate(VolumetricCloudSceneMode mode,
+                                const rocks::render::VolumetricCloudShadowMap& space,
+                                const rocks::IntVec2& texel) noexcept {
+    const bool halfSpace = mode == VolumetricCloudSceneMode::CloudShadowBoundary;
+    const auto medium = [&](rocks::uint32 shift) noexcept {
+        SceneCsMedium value;
+        value.extinction = halfSpace ? &SceneCsHalfSpaceExtinction : &SceneCsConstantExtinction;
+        value.context = &SceneCsShifts[shift];
+        return value;
+    };
+    const rocks::render::VolumetricCloudLayer layers[] = {
+        SceneCsLayer(0.0), SceneCsLayer(SceneCsGrazeKm), SceneCsLayer(-SceneCsGrazeKm)};
+    const rocks::uint32 layerOf[SceneCsVariantCount] = {0, 1, 2, 0, 0};
+    const rocks::uint32 shiftOf[SceneCsVariantCount] = {0, 0, 0, 1, 2};
+    SceneCsVariants result;
+    for (rocks::uint32 index = 0; index < SceneCsVariantCount; ++index) {
+        const SceneCsMedium chosen = medium(shiftOf[index]);
+        result.texels[index] = rocks::render::EvaluateVolumetricCloudShadowTexel(
+            layers[layerOf[index]], space, texel, chosen.extinction, chosen.context);
+        result.stable = result.stable && SceneCsTexelNear(result.texels[index], result.texels[0]);
+    }
+
+    return result;
+}
+
+struct SceneCsTraceResult {
+    bool matches = true;
+    rocks::uint32 compared = 0;
+    rocks::uint32 grazing = 0;
+    double centerOpticalDepth = 0.0;
+};
+
+// (2) 추적 맵 texel을 CPU 참조와 견준다. 흔든 참조가 서로 다르면 스침으로 센다.
+SceneCsTraceResult
+SceneCsCompareTraced(const VolumetricCloudSceneReadback& run,
+                     const rocks::render::VolumetricCloudShadowMap& space) noexcept {
+    SceneCsTraceResult result;
+    for (rocks::int32 y = SceneCsStride / 2; y < run.shadowTracedSize.y; y += SceneCsStride) {
+        for (rocks::int32 x = SceneCsStride / 2; x < run.shadowTracedSize.x; x += SceneCsStride) {
+            const rocks::render::VolumetricCloudShadowTexel actual =
+                SceneCsTexel(run.shadowTraced, run.shadowTracedSize, x, y);
+            const SceneCsVariants expected = SceneCsEvaluate(run.mode, space, rocks::IntVec2(x, y));
+            if (!expected.stable) {
+                ++result.grazing;
+                continue;
+            }
+
+            ++result.compared;
+            if (!SceneCsTexelNear(actual, expected.texels[0])) {
+                if (result.matches) {
+                    printf("    scene CS texel (%d, %d): GPU (%.4f, %.6f, %.4f) CPU (%.4f, %.6f, "
+                           "%.4f)\n",
+                           x, y, actual.frontDepthKm, actual.meanExtinction, actual.maxOpticalDepth,
+                           expected.texels[0].frontDepthKm, expected.texels[0].meanExtinction,
+                           expected.texels[0].maxOpticalDepth);
+                }
+
+                result.matches = false;
+            }
+        }
+    }
+
+    const rocks::int32 center = run.shadowTracedSize.x / 2;
+    result.centerOpticalDepth =
+        SceneCsTexel(run.shadowTraced, run.shadowTracedSize, center, center).maxOpticalDepth;
+    return result;
+}
+
+bool SceneCsGrazingWithin(const SceneCsTraceResult& traced) noexcept {
+    return traced.grazing <=
+           static_cast<rocks::uint32>(SceneCsGrazeFraction * (traced.compared + traced.grazing));
+}
+
+// 층을 다 지나는 광선의 평면 해석 광학 깊이다: σ × 두께 ÷ cosθ × (표본 수 ÷ N) — 행렬 코드와
+// 따로다.
+double SceneCsAnalyticOpticalDepth(const VolumetricCloudSceneReadback& run,
+                                   const rocks::render::VolumetricCloudShadowMap& space) noexcept {
+    const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
+    const double cosine = sun.direction.z / sun.direction.Length();
+    const double samples =
+        rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
+    return SceneCsExtinction * SceneCsLayerMeters / cosine * samples;
+}
+
+struct SceneCsBoundaryResult {
+    bool matches = true;
+    rocks::uint32 rows = 0;
+    rocks::uint32 skipped = 0;
+    rocks::uint32 interiorRows = 0;
+    rocks::int32 centerColumn = -1;
+};
+
+// (6) 반공간 run: 대조 행마다 매질 그림자 texel 수(문턱 = 해석 광학 깊이 × 0.5)가 GPU와 CPU에서
+// 같다(경계가 행 안에 있는 행이 하나 이상). 가운데 행의 경계 열(첫 texel과 상태가 다른 첫 열)도
+// 돌려준다.
+SceneCsBoundaryResult SceneCsCompareBoundary(const VolumetricCloudSceneReadback& run,
+                                             const rocks::render::VolumetricCloudShadowMap& space,
+                                             double analytic) noexcept {
+    SceneCsBoundaryResult result;
+    const double threshold = analytic * SceneCsBoundaryFraction;
+    const rocks::int32 centerRow = run.shadowTracedSize.y / 2;
+    for (rocks::int32 y = SceneCsStride / 2; y < run.shadowTracedSize.y; y += SceneCsStride) {
+        rocks::int32 gpuCount = 0;
+        rocks::int32 cpuCount = 0;
+        bool ambiguous = false;
+        for (rocks::int32 x = 0; x < run.shadowTracedSize.x; ++x) {
+            const double gpu =
+                SceneCsTexel(run.shadowTraced, run.shadowTracedSize, x, y).maxOpticalDepth;
+            const SceneCsMedium medium{&SceneCsHalfSpaceExtinction, &SceneCsShifts[0]};
+            const double cpu = rocks::render::EvaluateVolumetricCloudShadowTexel(
+                                   SceneCsLayer(0.0), space, rocks::IntVec2(x, y),
+                                   medium.extinction, medium.context)
+                                   .maxOpticalDepth;
+            gpuCount += gpu > threshold ? 1 : 0;
+            cpuCount += cpu > threshold ? 1 : 0;
+            ambiguous = ambiguous ||
+                        rocks::math::Abs(cpu - threshold) <= SceneCsBoundaryAmbiguity * threshold;
+        }
+
+        if (y == centerRow - centerRow % SceneCsStride + SceneCsStride / 2) {
+            const bool first =
+                SceneCsTexel(run.shadowTraced, run.shadowTracedSize, 0, y).maxOpticalDepth >
+                threshold;
+            for (rocks::int32 x = 1; x < run.shadowTracedSize.x && result.centerColumn < 0; ++x) {
+                const bool state =
+                    SceneCsTexel(run.shadowTraced, run.shadowTracedSize, x, y).maxOpticalDepth >
+                    threshold;
+                result.centerColumn = state != first ? x : -1;
+            }
+        }
+
+        if (ambiguous) {
+            ++result.skipped;
+            continue;
+        }
+
+        ++result.rows;
+        // 경계선은 맵에서 기울어 위·아래 행에서는 맵 밖으로 나간다 — 행 안에 경계가 있는 행을 센다.
+        result.interiorRows += cpuCount > 0 && cpuCount < run.shadowTracedSize.x ? 1u : 0u;
+        if (gpuCount != cpuCount) {
+            if (result.matches) {
+                printf("    scene CS boundary row %d: GPU %d shadowed texels, CPU %d\n", y,
+                       gpuCount, cpuCount);
+            }
+
+            result.matches = false;
+        }
+    }
+
+    return result;
+}
+
+// (7) 맵을 만들지 않는 run이 맵 없이 장면 CL 구름 run과 byte 같은가다.
+void SceneCsCheckNoMap(
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    const VolumetricCloudSceneReadback& run, VolumetricCloudSceneCheck check) noexcept {
+    const VolumetricCloudSceneReadback* reference = nullptr;
+    for (const VolumetricCloudSceneReadback& cloud : cloudRuns) {
+        reference = cloud.mode == VolumetricCloudSceneMode::Cloud ? &cloud : reference;
+    }
+
+    const bool same = reference != nullptr && reference->present && run.present &&
+                      SceneCsSameBytes(run.color, reference->color) &&
+                      SceneCsSameBytes(run.cloudColor, reference->cloudColor) &&
+                      SceneCsSameBytes(run.cloudDepth, reference->cloudDepth);
+    const bool strength = run.mode == VolumetricCloudSceneMode::CloudShadowNoStrength;
+    check(!run.shadowPresent, strength ? "scene CS zero-strength run makes no cloud shadow map"
+                                       : "scene CS run with the shadow map CVar off makes no map");
+    check(same, strength ? "scene CS zero-strength run matches the scene CL cloud run byte for byte"
+                         : "scene CS run with the shadow map CVar off matches the scene CL cloud "
+                           "run byte for byte");
+    printf("    scene CS %s: no map, same bytes as scene CL cloud run %s\n",
+           strength ? "strength 0" : "CVar off", same ? "yes" : "no");
+}
+
+// (5) 1/2 추적 run: 프레임마다 렌더러 오프셋이 그 frame의 CPU 값이고 넷이 모두 다르며, 프레임마다
+// 최종 맵이 CPU 복제·축소다.
+bool SceneCsCheckHalfFrames(const VolumetricCloudSceneReadback& run) noexcept {
+    bool matches = run.shadowFrameCount == VolumetricCloudShadowSceneHalfFrames;
+    for (rocks::uint32 index = 0; matches && index < run.shadowFrameCount; ++index) {
+        const rocks::render::VolumetricCloudShadowMap space =
+            SceneCsSpace(run.mode, run.firstFrame + index);
+        matches =
+            run.shadowFrameOffsets[index] == space.tracingOffset && run.shadowFrameFiltered[index];
+        for (rocks::uint32 other = 0; other < index; ++other) {
+            matches = matches && run.shadowFrameOffsets[other] != run.shadowFrameOffsets[index];
+        }
+    }
+
+    return matches;
+}
+
+} // namespace
+
+bool VolumetricCloudShadowSceneFilteredMatches(
+    const rocks::Array<rocks::uint8>& traced, const rocks::IntVec2& tracedSize,
+    const rocks::Array<rocks::uint8>& map, const rocks::IntVec2& mapSize,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept {
+    const rocks::int32 resolution = static_cast<rocks::int32>(space.resolution);
+    const rocks::IntVec2 fullSize(resolution, resolution);
+    const rocks::IntVec2 expectedSize = rocks::render::VolumetricCloudShadowFilteredSize(fullSize);
+    const rocks::int32 scale = static_cast<rocks::int32>(space.tracingScale);
+    if (mapSize != expectedSize || tracedSize.x * scale != resolution ||
+        tracedSize.y * scale != resolution ||
+        traced.Size() != static_cast<rocks::usize>(tracedSize.x) * tracedSize.y * 8 ||
+        map.Size() != static_cast<rocks::usize>(mapSize.x) * mapSize.y * 8) {
+        return false;
+    }
+
+    // 2×2 축소 원천 순서(UE (0,0)·(1,0)·(1,1)·(0,1))다.
+    const rocks::IntVec2 corners[] = {rocks::IntVec2(0, 0), rocks::IntVec2(1, 0),
+                                      rocks::IntVec2(1, 1), rocks::IntVec2(0, 1)};
+    bool matches = true;
+    for (rocks::int32 y = 0; y < expectedSize.y; ++y) {
+        for (rocks::int32 x = 0; x < expectedSize.x; ++x) {
+            rocks::render::VolumetricCloudShadowTexel quad[4];
+            for (rocks::uint32 index = 0; index < 4; ++index) {
+                const rocks::IntVec2 full(x * 2 + corners[index].x, y * 2 + corners[index].y);
+                const rocks::IntVec2 source =
+                    rocks::render::VolumetricCloudShadowTracingSource(full, space.tracingScale);
+                quad[index] = SceneCsTexel(traced, tracedSize, source.x, source.y);
+            }
+
+            const rocks::render::VolumetricCloudShadowTexel expected =
+                rocks::render::FilterVolumetricCloudShadowQuad(quad);
+            const rocks::render::VolumetricCloudShadowTexel actual =
+                SceneCsTexel(map, mapSize, x, y);
+            if (!SceneCsTexelNear(actual, expected)) {
+                if (matches) {
+                    printf("    scene CS filtered (%d, %d): GPU (%.4f, %.6f, %.4f) CPU (%.4f, "
+                           "%.6f, %.4f)\n",
+                           x, y, actual.frontDepthKm, actual.meanExtinction, actual.maxOpticalDepth,
+                           expected.frontDepthKm, expected.meanExtinction,
+                           expected.maxOpticalDepth);
+                }
+
+                matches = false;
+            }
+        }
+    }
+
+    return matches;
+}
+
+void CheckVolumetricCloudShadowScene(
+    const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
+    const VolumetricCloudSceneReadback (&shadowRuns)[VolumetricCloudShadowSceneRunCount],
+    VolumetricCloudSceneCheck check) noexcept {
+    // (1) 장면 CL run의 해는 구름 그림자를 드리우지 않는다.
+    bool noMaps = true;
+    for (const VolumetricCloudSceneReadback& run : cloudRuns) {
+        noMaps = noMaps && !run.shadowPresent;
+    }
+
+    check(noMaps, "scene CL runs have no cloud shadow map");
+    for (const VolumetricCloudSceneReadback& run : shadowRuns) {
+        if (run.mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
+            run.mode == VolumetricCloudSceneMode::CloudShadowDisabled) {
+            SceneCsCheckNoMap(cloudRuns, run, check);
+            continue;
+        }
+
+        const rocks::render::VolumetricCloudShadowMap space = SceneCsSpace(run.mode, run.lastFrame);
+        const bool readable =
+            run.present && run.shadowPresent &&
+            run.shadowTracedSize ==
+                rocks::IntVec2(static_cast<rocks::int32>(space.tracingResolution),
+                               static_cast<rocks::int32>(space.tracingResolution));
+        check(readable, "scene CS run reads back its traced cloud shadow map");
+        if (!readable) {
+            continue;
+        }
+
+        // 렌더러 맵 공간이 따로 계산한 것과 같다(1/2 추적 오프셋은 마지막 frame mod 4).
+        const bool sameSpace =
+            run.shadowSpace.resolution == space.resolution &&
+            run.shadowSpace.tracingScale == space.tracingScale &&
+            run.shadowSpace.tracingOffset == space.tracingOffset &&
+            rocks::math::Abs(run.shadowSpace.sampleCount - space.sampleCount) < 1.0e-6;
+        check(sameSpace, "scene CS renderer map space matches the CPU map space and offset");
+
+        const SceneCsTraceResult traced = SceneCsCompareTraced(run, space);
+        check(traced.matches && traced.compared > 0 && SceneCsGrazingWithin(traced),
+              "scene CS traced cloud shadow texels match the CPU reference");
+
+        const double analytic = SceneCsAnalyticOpticalDepth(run, space);
+        const bool filtered = VolumetricCloudShadowSceneFilteredMatches(
+            run.shadowTraced, run.shadowTracedSize, run.shadowMap, run.shadowMapSize, space);
+        check(filtered, "scene CS final cloud shadow map is the CPU expansion and 2x2 filter of "
+                        "the traced map");
+        const rocks::uint32 filteredCount = static_cast<rocks::uint32>(run.shadowMapSize.x) *
+                                            static_cast<rocks::uint32>(run.shadowMapSize.y);
+        if (run.mode == VolumetricCloudSceneMode::CloudShadowBoundary) {
+            const SceneCsBoundaryResult boundary = SceneCsCompareBoundary(run, space, analytic);
+            const rocks::uint32 rowsSeen = boundary.rows + boundary.skipped;
+            check(boundary.matches && boundary.interiorRows > 0 && boundary.rows > 0 &&
+                      boundary.skipped <=
+                          static_cast<rocks::uint32>(SceneCsBoundaryAmbiguity * rowsSeen),
+                  "scene CS half-space shadow boundary columns match the CPU prediction");
+            printf("    scene CS boundary: traced %u texels (grazing %u), rows %u (interior %u, "
+                   "skipped %u), center row boundary column %d of %d, filtered %u texels\n",
+                   traced.compared, traced.grazing, boundary.rows, boundary.interiorRows,
+                   boundary.skipped, boundary.centerColumn, run.shadowTracedSize.x, filteredCount);
+            continue;
+        }
+
+        check(SceneCsNear(traced.centerOpticalDepth, analytic, SceneCsRelative, SceneCsAbsolute),
+              "scene CS center optical depth matches the planar analytic value");
+        const bool half = run.mode == VolumetricCloudSceneMode::CloudShadowHalf;
+        if (half) {
+            check(SceneCsCheckHalfFrames(run),
+                  "scene CS half tracing offsets cycle per frame and every frame's final map is "
+                  "the CPU expansion and filter");
+        }
+
+        printf("    scene CS %s: traced %u texels (grazing %u), center optical depth %.4f "
+               "(analytic %.4f), filtered %u texels, offset (%d, %d)",
+               half ? "half" : "tilted", traced.compared, traced.grazing, traced.centerOpticalDepth,
+               analytic, filteredCount, run.shadowSpace.tracingOffset.x,
+               run.shadowSpace.tracingOffset.y);
+        for (rocks::uint32 index = 0; half && index < run.shadowFrameCount; ++index) {
+            printf("%s(%d, %d)", index == 0 ? ", frames " : " ", run.shadowFrameOffsets[index].x,
+                   run.shadowFrameOffsets[index].y);
+        }
+
+        printf("\n");
+    }
+}
+
+} // namespace sandbox

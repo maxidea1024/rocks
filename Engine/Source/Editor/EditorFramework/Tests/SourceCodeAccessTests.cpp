@@ -42,6 +42,8 @@ namespace {
 // 시험 원천 경로·프로젝트 폴더·VS Code와 Visual Studio 실행 파일이다.
 constexpr StringView AccessTestSource = "C:/Game/Scripts/Main.spark";
 constexpr StringView AccessTestOtherSource = "C:/Game/Scripts/Other.spark";
+// `/Edit`로 넘기는 Windows 구분자 경로다.
+constexpr StringView AccessTestWindowsSource = "C:\\Game\\Scripts\\Main.spark";
 constexpr StringView AccessTestProject = "C:/Game";
 constexpr StringView AccessTestCode = "C:/Tools/Code/Code.exe";
 constexpr StringView AccessTestDevenv = "C:/Tools/VS/devenv.exe";
@@ -78,6 +80,8 @@ constexpr StringView AccessStudioTimeoutWarning =
     "Visual Studio did not become ready to move to line 12 of C:/Game/Scripts/Main.spark";
 constexpr StringView AccessStudioRetryWarning =
     "Could not move to line 12 of C:/Game/Scripts/Main.spark in Visual Studio (DependencyFailed)";
+constexpr StringView AccessStudioWithoutLineWarning =
+    "Visual Studio opened C:/Game/Scripts/Main.spark but could not move to line 12";
 constexpr StringView AccessJobWarning =
     "Visual Studio Code was started inside the editor's job and closes when that job ends";
 // 실제 열기 시험의 환경 변수와 줄·열, Visual Studio를 기다리는 상한·간격이다.
@@ -456,7 +460,7 @@ TEST(SourceCodeAccess_VisualStudioRunningAndLaunched) {
     REQUIRE(studio.access.OpenFileAtLine(AccessTestSource, AccessTestLine, AccessTestColumn));
     CHECK(launcher.runningOpens == 2);
     CHECK(launcher.studioFinds == 1);
-    const StringView edit[] = {"/Edit", AccessTestSource};
+    const StringView edit[] = {"/Edit", AccessTestWindowsSource};
     CHECK(launcher.LaunchedWith(AccessTestDevenv, edit));
     CHECK(studio.access.HasPendingOpen());
     CHECK(launcher.finds == 0);
@@ -518,6 +522,33 @@ TEST(SourceCodeAccess_VisualStudioPendingTimesOut) {
     CHECK(logs.sink.failures == 1);
     CHECK(logs.sink.droppedNotices == 0);
     CHECK(logs.sink.warnings == 1);
+}
+
+// 파일은 열렸지만 줄 이동이 실패하면 바로 열기와 재시도 모두 Warning 한 번을 남기고 끝낸다(알림·
+// 대기 없음 — d2 리뷰 S1).
+TEST(SourceCodeAccess_VisualStudioOpenedWithoutLine) {
+    SystemAllocator allocator;
+    AccessLogs logs(AccessStudioWithoutLineWarning, AccessStudioDroppedNotice);
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    StudioAccess studio(allocator);
+    FakeSourceLauncher& launcher = studio.launcher;
+    launcher.running = source_code::VisualStudioOpen::OpenedWithoutLine;
+    REQUIRE(studio.access.OpenFileAtLine(AccessTestSource, AccessTestLine, AccessTestColumn));
+    CHECK(!studio.access.HasPendingOpen());
+    CHECK(launcher.studioFinds == 0);
+
+    launcher.running = source_code::VisualStudioOpen::Busy;
+    REQUIRE(studio.access.OpenFileAtLine(AccessTestSource, AccessTestLine, AccessTestColumn));
+    studio.access.Tick(AccessTickStart);
+    launcher.running = source_code::VisualStudioOpen::OpenedWithoutLine;
+    studio.access.Tick(AccessTickRetry);
+    CHECK(!studio.access.HasPendingOpen());
+    CHECK(launcher.runningOpens == 3);
+    (void)logs.logs.Pump();
+    CHECK(logs.sink.failures == 2);
+    CHECK(logs.sink.droppedNotices == 0);
+    CHECK(logs.sink.warnings == 2);
 }
 
 // 새 열기가 앞의 대기 열기를 바꾼다: 다음 재시도는 새 경로·줄·열이다.
@@ -656,6 +687,10 @@ TEST(SourceCodeAccess_RealVisualStudioOpen) {
         return;
     }
 
+    // 줄 이동 실패(OpenedWithoutLine)·재시도 실패·시간 초과는 모두 Warning이다. 하나도 없어야 한다.
+    AccessLogs logs{StringView(), StringView()};
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
     AccessConfig settings(allocator);
     settings.SetEditor("VisualStudio");
     source_code::PlatformSourceCodeLauncher launcher(allocator);
@@ -672,9 +707,12 @@ TEST(SourceCodeAccess_RealVisualStudioOpen) {
         platform::SleepFor(RealVisualStudioPollMilliseconds);
     }
 
-    printf("NOTE SourceCodeAccess_RealVisualStudioOpen: %s after %.1f s\n",
-           access.HasPendingOpen() ? "still pending" : "settled", seconds() - start);
+    (void)logs.logs.Pump();
+    printf("NOTE SourceCodeAccess_RealVisualStudioOpen: %s after %.1f s, %u warnings\n",
+           access.HasPendingOpen() ? "still pending" : "settled", seconds() - start,
+           logs.sink.warnings);
     CHECK(!access.HasPendingOpen());
+    CHECK(logs.sink.warnings == 0);
 }
 
 } // namespace source_code_access_tests_file

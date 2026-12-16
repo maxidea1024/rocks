@@ -78,6 +78,7 @@ private:
     Result<void> OpenInVisualStudio(StringView path, uint32 line, uint32 column) noexcept;
     Result<void> SetPendingOpen(StringView path, uint32 line, uint32 column) noexcept;
     void ClearPendingOpen() noexcept;
+    void NoteOpenedWithoutLine(StringView path, uint32 line) noexcept;
     void NoteLaunch(const source_code::SourceLaunch& launched, StringView editor) noexcept;
 
     Allocator& allocator_;

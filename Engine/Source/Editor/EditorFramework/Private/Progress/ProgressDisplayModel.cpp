@@ -122,7 +122,8 @@ Result<void> ProgressDisplayModel::ApplyEvent(const ProgressEvent& event) noexce
     Result<void> result = Result<void>::Success();
     if (IsFailureOutcome(event.outcome)) {
         result = failures_.TryPushBack(
-            ProgressFailureNotice{.title = Move(tracked_[index].title),
+            ProgressFailureNotice{.task = event.id,
+                                  .title = Move(tracked_[index].title),
                                   .detail = event.detail.IsValid() ? event.detail.Clone() : Text{},
                                   .outcome = event.outcome});
         if (!result) {
