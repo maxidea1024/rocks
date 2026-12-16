@@ -396,8 +396,9 @@ public abstract class TestsModule : ModuleRules
         // The widget event binding tests bind widget events to a reflected function of the reflection fixture (Docs/Design/UiToolkit section 21.5a).
         ["UiWidget"] = ["ReflectionTestFixtures"],
         // The asset brush resolver tests load cooked texture and material packages through the AssetRuntime loader test rig (Docs/Design/
-        // UiToolkit section 41.16, AB3).
-        ["UiWorld"] = ["AssetTestFixtures"],
+        // UiToolkit section 41.16, AB3). The input icon tests build InputIconSettings from a Config test fixture context (Docs/Design/UiToolkit
+        // section 51.7 UG3a).
+        ["UiWorld"] = ["AssetTestFixtures", "ConfigTestFixtures"],
         ["UnrealExchange"] = ["Animation", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],

@@ -11,6 +11,9 @@
 #include <UiScreens/Screen.generated.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/InputIconSettings.generated.h>
+#include <UiWorld/InputIconSettings.h>
+#include <Config/ConfigContext.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PlayerScreenUi)
 
@@ -19,6 +22,32 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogPlayerScreenUi{"UiWorld"};
+
+// 설정의 지원 장치 마스크다(51.7절 UG3a 2·3항).
+uint8 PlayerScreenSupportedDevices(const InputIconSettings& settings) noexcept {
+    uint8 mask = 0;
+    mask |= settings.supportsKeyboardMouse
+                ? ui::ScreenInputDeviceBit(ui::ScreenInputDevice::KeyboardMouse)
+                : 0;
+    mask |= settings.supportsGamepad ? ui::ScreenInputDeviceBit(ui::ScreenInputDevice::Gamepad) : 0;
+    mask |= settings.supportsTouch ? ui::ScreenInputDeviceBit(ui::ScreenInputDevice::Touch) : 0;
+    return mask;
+}
+
+// 설정의 지원 장치를 장치 상태에 넣는다. 기본 장치가 지원 밖이면(설정 모순) Warning 뒤 모든 장치를
+// 지원으로 둔다.
+void PlayerScreenApplySupportedDevices(ui::ScreenDeviceState& device,
+                                       const InputIconSettings& settings) noexcept {
+    if (auto applied = device.SetSupportedDevices(PlayerScreenSupportedDevices(settings),
+                                                  settings.defaultDevice);
+        !applied) {
+        Log::Warning(LogPlayerScreenUi,
+                     "InputIcons.defaultDevice {Device} is not one of the supported devices; "
+                     "every input device stays supported",
+                     static_cast<uint32>(settings.defaultDevice));
+        (void)device.SetSupportedDevices(ui::AllScreenInputDevices, settings.defaultDevice);
+    }
+}
 
 // PC 평가기 바인딩 하나의 사본이다.
 struct PlayerScreenBoundKey {
@@ -186,6 +215,12 @@ struct PlayerScreenUi::State {
     ObjectHandle cursorController{};
     // 이 플레이어의 라우터들이 나누는 입력 장치다(UE LocalPlayer마다 UCommonInputSubsystem 하나).
     SharedPtr<ui::ScreenDeviceState> device;
+    // 장치 설정(InputIconSettings — 51.7절 UG3a 2·3항)을 따르는 설정 문맥과 구독이다. 바뀌면 다음
+    // Sync가 지원 장치를 다시 넣는다.
+    config::ConfigContext* settings = nullptr;
+    DelegateHandle settingsSynced{};
+    bool deviceSettingsChanged = false;
+    bool canChangeGamepadType = true;
 
     ObjectHandle controller{};
     // 마지막 Sync에서 PC를 풀었는지다(viewport의 PC 있음 — UE GetFirstLocalPlayerController).
@@ -227,10 +262,27 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
         return Result<void>::Failure(state.Error());
     }
 
+    // 장치 상태는 설정의 기본 장치·지원 장치·기본 패드 이름으로 시작한다(51.7절 UG3a 3항 — 설정
+    // 문맥이 없는 엔진은 KeyboardMouse·모든 장치·Generic).
+    config::ConfigContext* settings = engine.Settings();
+    const InputIconSettings* icons =
+        settings != nullptr ? &settings->Get<InputIconSettings>() : nullptr;
     auto device = SharedPtr<ui::ScreenDeviceState>::TryMake(
-        engine.GetAllocator(), engine.GetAllocator(), ui::ScreenInputDevice::KeyboardMouse);
+        engine.GetAllocator(), engine.GetAllocator(),
+        icons != nullptr ? icons->defaultDevice : ui::ScreenInputDevice::KeyboardMouse);
     if (!device) {
         return Result<void>::Failure(device.Error());
+    }
+
+    if (icons != nullptr) {
+        PlayerScreenApplySupportedDevices(*device.Value(), *icons);
+        state.Value()->canChangeGamepadType = icons->canChangeGamepadType;
+    }
+
+    if (auto named = device.Value()->SetGamepadName(
+            icons != nullptr ? icons->StartGamepadName() : InputIconSettings::GenericGamepad);
+        !named) {
+        return named;
     }
 
     state.Value()->device = Move(device.Value());
@@ -244,10 +296,53 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
     engine_ = &engine;
     viewports_ = viewports;
     player_ = player.Handle();
+
+    // 설정 다시 읽기는 프레임 시작 sync 안에서 온다 — 표시만 하고 다음 Sync가 지원 장치를 넣는다.
+    if (settings != nullptr) {
+        auto subscribed = settings->OnSynced().TryAddLambda(
+            [state = state_.Get()](const config::SyncChanges& changes) noexcept {
+                for (const TypeId& type : changes.settings) {
+                    if (type == GeneratedType<InputIconSettings>::Id()) {
+                        state->deviceSettingsChanged = true;
+                    }
+                }
+            });
+        if (subscribed) {
+            state_->settings = settings;
+            state_->settingsSynced = subscribed.Value();
+        } else {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not follow InputIcons settings changes: {Error}; supported "
+                         "devices stay as they started",
+                         subscribed.Error());
+        }
+    }
+
     return Result<void>::Success();
 }
 
+SharedPtr<ui::ScreenDeviceState> PlayerScreenUi::DeviceState() const noexcept {
+    return state_ ? state_->device : SharedPtr<ui::ScreenDeviceState>{};
+}
+
+Result<void> PlayerScreenUi::SetGamepadName(StringView name) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!state_->canChangeGamepadType) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return state_->device->SetGamepadName(name);
+}
+
 void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
+    if (state_ && state_->settings != nullptr) {
+        (void)state_->settings->OnSynced().Remove(state_->settingsSynced);
+        state_->settings = nullptr;
+    }
+
     if (state_) {
         if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
             (void)viewport->SetPlayerRouter(player_, nullptr);
@@ -551,6 +646,15 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     ROCKS_ON_SCOPE_EXIT {
         keep->syncing = false;
     };
+
+    // 설정 다시 읽기(InputIcons 절)의 지원 장치·패드 종류 바꾸기 허용을 넣는다. 지금 패드 이름은
+    // 그대로다(UE PostReloadConfig도 지금 패드 종류를 바꾸지 않는다).
+    if (state.deviceSettingsChanged && state.settings != nullptr) {
+        state.deviceSettingsChanged = false;
+        const InputIconSettings& icons = state.settings->Get<InputIconSettings>();
+        state.canChangeGamepadType = icons.canChangeGamepadType;
+        PlayerScreenApplySupportedDevices(*state.device, icons);
+    }
 
     const bool controllerChanged = controllerHandle != state.controller;
     if (controllerChanged) {
