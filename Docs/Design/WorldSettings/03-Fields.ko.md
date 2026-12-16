@@ -207,7 +207,7 @@ UE의 `SetReplicates(true)`는 네트워크 단계다.
 
 World는 유효 WorldSettings의 WT5 값(`WorldSettingsValues`)을 맡아 둔다.
 - 값: `gravityZ`(계산 값)·`enableWorldBoundsChecks`·`killZ`·배율 범위 둘·delta 범위 둘.
-- 접근: `World::WorldSettingsValues() const`.
+- 접근: `World::SettingsValues() const`(값 형은 `WorldSettingsValues` — 접근자를 형과 같은 이름으로 두면 World 안에서 형 이름이 가려져 접근자 이름을 달리한다).
 - 소비자는 이 값을 읽고, 매번 WorldSettings Actor를 빌리지 않는다(KillZ 판정은 이동 컴포넌트마다 프레임마다 돈다).
 
 다시 읽는 때:
@@ -217,9 +217,10 @@ World는 유효 WorldSettings의 WT5 값(`WorldSettingsValues`)을 맡아 둔다
 2. 물리 장면 접점을 꽂거나 뺄 때(`SetPhysicsScene`): 중력 기본값의 출처가 바뀐다(3.4.3절).
 3. 프레임마다 World Tick에서 `FlushDeferredEditEffects` 뒤, `clock_.Advance` 전.
 4. `World::RefreshWorldSettingsValues()`를 명시로 부를 때(도구·시험, 같은 프레임 안에 반영해야 할 때).
+5. 전체 정리(EndPlay·Shutdown·초기화 실패 되돌림의 모든 Actor 정리) 끝: 설정까지 모두 정리돼 기본값이 된다. 전체 정리는 listener에 알리지 않는다(2.7절).
 
 어느 때든 다시 읽은 뒤 바로:
-- 시계 범위를 넣는다(`SetGameFrameTimeRange` — 3.4.5절).
+- 시계 범위를 넣는다(`SetGameFrameTimeRange` — 3.4.5절, WT5d부터. WT5b는 범위 값을 맡아 두기만 한다).
 - 중력이 바뀌었으면 장면에 넘긴다(3.4.3절).
 
 필드 쓰기를 알림으로 받지 않는 까닭:
@@ -236,7 +237,7 @@ UE와의 차이(6.2절):
 - UE KillZ 판정·`FixupDeltaSeconds`는 부를 때 WorldSettings를 읽는다.
 - 그래서 UE는 같은 프레임 안 쓰기가 바로 들어온다. Rocks는 다음 Tick부터다(같은 프레임 반영이 필요하면 4항).
 
-유효 WorldSettings가 없으면 3.2절 표의 기본값이다. 이런 때는 Initialize 안의 설정 spawn 전과 Shutdown 뒤뿐이다. 중력은 3.4.3절의 프로젝트 기본이다.
+유효 WorldSettings가 없으면 3.2절 표의 기본값이다. 이런 때는 Initialize 안의 설정 spawn 전과 전체 정리(EndPlay·Shutdown·초기화 실패 되돌림) 뒤뿐이다. 중력은 3.4.3절의 프로젝트 기본이다.
 
 비정상 값 처리(Warning은 `WorldSettings {Field} value {Value} is invalid; using {Used}`, 같은 필드가 같은 비정상 값으로 이어지는 동안 한 번):
 - 비유한 값은 그 필드만 3.2절 표 기본으로 쓴다:
@@ -245,6 +246,7 @@ UE와의 차이(6.2절):
   - 배율 범위 둘·`minUndilatedFrameTime`도 비유한 값이면 기본이다.
   - `maxUndilatedFrameTime`은 NaN만 해당한다(+∞는 정상 — "자르지 않음").
 - 음수 시간 값(배율 범위 둘·delta 범위 둘)은 0으로 쓴다(UE `PostLoad`가 0으로 자른다).
+- 순서: 비유한 판정이 먼저, 그다음 음수 판정이다. 그래서 `maxUndilatedFrameTime`의 −∞는 음수라 0이다.
 - 편집기는 `ClampMin = 0`으로 막는다. 이 규칙은 코드의 쓰기를 위한 것이다(스크립트는 ScriptReadOnly).
 
 ### 3.4.3 중력(WT5b, ERD82 개정)
@@ -264,8 +266,8 @@ World는 물리 장면이 적용 중인 값을 읽지 않으므로 순환이 없
   1. `SetPhysicsScene`은 Created 상태를 거부한다.
   2. Initialize는 persistent 설정을 spawn한 뒤(다시 읽기 — 장면 없음, −980 또는 override) Subsystem을 초기화한다.
   3. 물리 World Subsystem이 접점을 꽂는다(다시 읽기 — `DefaultGravityZ` 또는 override, `SetGravityZ` 한 번).
-  4. 정리(TearingDown) 때 접점을 빼면 다시 읽어 −980(또는 override)이 된다.
-  5. 초기화 실패 되돌림은 접점을 직접 지운다(World가 곧 사라져 다시 읽지 않는다).
+  4. 정리(TearingDown)는 설정 Actor를 먼저 지운다(3.4.2절 5항 — 기본값, 중력은 장면 `DefaultGravityZ`). 그 뒤 접점을 빼면 다시 읽어 −980이 된다.
+  5. 초기화 실패 되돌림은 모든 Actor를 정리하고(5항 다시 읽기) 접점을 직접 지운 뒤 값을 기본으로 되돌린다(Shutdown 뒤와 같다).
 - 장면은 다음 step부터 그 값을 쓴다.
 - 잠든 body를 깨우지 않는다(UE Chaos는 solver 중력 가속도만 바꾸고, Jolt `PhysicsSystem::SetGravity`도 같다). 깨워야 하는 게임은 body를 직접 깨운다.
 - UE는 프레임마다 World 중력을 장면에 넘긴다(`SetUpForFrame`). 값은 같고 넘기는 때만 다르다(6.2절).
@@ -281,10 +283,11 @@ Jolt 장면 구현도 WT5b 커밋이 함께 한다. 작은 접점이라 이 단�
 
 ### 3.4.4 KillZ·월드 경계(WT5c)
 
-`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다.
+`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다. 상수와 판정 함수 `IsOutsideWorldBounds(bounds)`는 `World/WorldSettingsValues.h`에 둔다.
 
-**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disableChecks`:
-- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다.
+**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = `World::AreWorldBoundsChecksEnabled() const` = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disable_checks`:
+- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다. 이름은 CVar 이름 규칙(소문자 점 경로 — CVarSystem 4절)을 따른다.
+- 공개 함수 `RegisterWorldBoundsSettings(context)`(`World/WorldBoundsSettings.h`)가 콘솔 영역 `world`와 함께 등록한다. World 모듈 설정 등록(`RegisterSettings`)이 부르고, 설정 문맥을 받은 `World::Initialize`도 CVar 범위를 만든 뒤 그 문맥에 부른다(같은 핸들 재등록은 멱등 — 호스트 없이 직접 만든 문맥(시험·도구)도 판정이 미등록 CVar 읽기 Fatal에 걸리지 않는다. GameInstance가 `input.*`를 다시 등록하는 것과 같은 방식). 영역이 이미 있으면 성공이다.
 - World의 CVar 범위로 읽는다(`CVarScope`). 설정 문맥 없는 World는 기본값이다.
 - 아래 "경계 검사가 꺼짐"은 모두 이 값이다.
 
@@ -322,7 +325,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 **컴포넌트 판정**(UE와 같이 이동 컴포넌트가 자기 판정을 가진다):
 
-`ProjectileMovementComponent::CheckStillInWorld()`·`PathMoverComponent::CheckStillInWorld()`:
+`virtual ProjectileMovementComponent::CheckStillInWorld()`·`virtual PathMoverComponent::CheckStillInWorld()`(UE와 같이 파생이 바꿀 수 있다):
 1. 대상(`UpdatedComponent`)이 없거나 World 밖이면 거짓.
 2. 경계 검사가 꺼졌으면 참.
 3. 대상의 소유 Actor가 없거나 파괴 대기면 거짓.
@@ -345,9 +348,9 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - 지역 Controller 분기 안, 입력을 속도에 적용한 뒤·이동 전에 `LimitWorldBounds()`(UE `FPM:52`).
   - 경계 검사가 켜져 있고 대상 위치 Z < `killZ`면 속도 Z = min(최대 속도, killZ − Z + 2)이고 참, 아니면 거짓.
 - 물리 body(요청 WTR3):
-  - 대상: Physics의 PhysicsResults 단계(시뮬레이션 body 결과)와 skeletal 물리 마무리 단계(ragdoll 결과 — `SkeletalPhysicsFinalize`)다.
+  - 자리: Physics의 PhysicsResults 엔진 단계(`PhysicsWorldSubsystem::ApplyResults`) 끝이다. 시뮬레이션 body 결과 반영과 end physics 콜백 뒤다. skeletal ragdoll은 end physics 콜백(`SkeletalMeshComponent::OnEndPhysics` — 루트 body 따라가기, UE `SyncComponentToRBPhysics` 자리)에서 결과를 받으므로 같은 단계다. 엔진 단계 `SkeletalPhysicsFinalize`는 쓰는 곳이 없다.
   - 결과를 컴포넌트에 쓰는 루프가 끝난 뒤(컴포넌트를 빌린 루프 밖) 부른다.
-  - 그 프레임에 결과를 받은 body의 소유 Actor를 중복 없이 모은다.
+  - 모으는 Actor: 그 프레임에 결과를 받은 body의 컴포넌트 소유 Actor, end physics 콜백을 받은 컴포넌트 중 물리 시뮬레이션 중인 것의 소유 Actor. handle 순으로 정렬해 중복을 없앤다(호출 순서도 handle 순이다).
   - 파괴 대기 Actor는 건너뛰고 나머지에 `Actor::CheckStillInWorld`를 부른다.
   - UE는 장면 동기화 뒤(`PhysScene_Chaos.cpp:2708`)와 컴포넌트 동기화(`SyncComponentToRBPhysics`)에서 body·컴포넌트마다 부른다. Rocks는 Actor마다 한 번이다(6.2절). 파괴는 안전 지점까지 미뤄지므로, 첫 판정이 파괴를 요청하면 같은 Actor의 다음 판정은 1항에서 거짓이 되어 결과가 같다.
 
@@ -376,7 +379,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - unscaled delta·실제 시간(UE `RealDeltaSeconds`).
   - 디버그 단일 스텝 delta(요청 값).
 - `StepPlan`에 칸을 더하지 않는다. `clampedSeconds`는 지금처럼 실제 − unscaled(호스트 상한)다. 범위 자르기 양은 `deltaSeconds`와 `unscaledDeltaSeconds × timeScale`의 차이로 보인다.
-- World는 3.4.2절의 다시 읽기마다(네 때 모두) 유효 `min/maxUndilatedFrameTime`으로 이 범위를 정한다.
+- World는 3.4.2절의 다시 읽기마다(다섯 때 모두) 유효 `min/maxUndilatedFrameTime`으로 이 범위를 정한다.
 
 ### 3.4.6 WT5 시험
 
@@ -403,23 +406,25 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 **WT5b**(`WorldSettingsValues_`):
 - 다시 읽는 때마다(주 편입·예약·해제·주 Level 내림) 새 값, listener가 새 값을 봄.
-- 필드 쓰기는 다음 Tick에 들어오고 같은 Tick의 판정은 옛 값, `RefreshWorldSettingsValues`는 바로(시계 범위 포함).
+- 필드 쓰기는 다음 Tick에 들어오고 같은 Tick의 판정은 옛 값(Tick N 안의 쓰기는 N+1), `RefreshWorldSettingsValues`는 바로(시계 범위 넣기는 WT5d 시험).
+- EndPlay·Shutdown 뒤와 초기화 실패 뒤는 기본값(override 설정 클래스로 확인), EndPlay는 listener에 알리지 않음.
 - 비정상 값:
   - 비유한 값 각각 Warning 한 번과 기본 사용.
   - 음수 시간 값은 0.
   - `globalGravityZ` NaN은 override가 꺼져 있으면 Warning 없음.
-  - `maxUndilatedFrameTime` +∞는 정상.
+  - `maxUndilatedFrameTime` +∞는 정상, NaN은 기본, −∞는 0.
 - 중력:
   - override 켬·끔, 물리 장면 없음(−980)·있음(`DefaultGravityZ`).
   - Initialize 순서(설정 spawn 뒤 접점 꽂기, 같은 값도 `SetGravityZ` 한 번), 정리 때 떼면 −980.
+  - 실제 Initialize 순서: override 설정 클래스 World에서 물리 Subsystem이 꽂은 Jolt 장면이 Initialize 직후 override 중력.
   - `SetGravityZ`가 값이 바뀔 때만 감.
   - `MovementComponent::GravityZ`와 발사체 낙하.
   - Jolt 장면: 다음 step부터 새 중력, 잠든 body는 그대로.
 
-**WT5c**(`KillZ_`, Gameplay `KillZPawn_`):
+**WT5c**(Physics `KillZ_` — World 공개 API만 쓰는 Actor·이동 컴포넌트·물리 body 판정, Gameplay `KillZPawn_`, WorldIntegration `SkeletalPhysics_KillZ…`):
 - Actor 판정:
   - KillZ 아래 → `FellOutOfWorld`(시뮬레이션·충돌 끔, 숨김, 파괴).
-  - 경계 검사 끔(필드·CVar 각각)이면 참, root 없음 참, 파괴 대기 거짓.
+  - 경계 검사 끔(필드·CVar `world.bounds.disable_checks` 각각)이면 참, root 없음 참, 파괴 대기 거짓.
   - 경계 밖 → Warning·`OutsideWorldBounds`·충돌·시뮬레이션 끔.
 - 컴포넌트 판정:
   - 발사체·경로 이동 각각 Tick 시작과 막는 hit에서.

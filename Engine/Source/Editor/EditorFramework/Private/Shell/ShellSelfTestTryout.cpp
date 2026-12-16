@@ -18,15 +18,23 @@
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/WorldCommands.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Engine/Engine.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <Gameplay/GameState.generated.h>
+#include <Gameplay/GameState.h>
+#include <Gameplay/GameplayWorldSubsystem.h>
 #include <Input/InputEvent.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
 #include <UiFramework/Application/Application.h>
 #include <UiWindowHost/Window/UiWindow.h>
 #include <UiWindowHost/Window/UiWindowSet.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks::editor {
 
@@ -46,6 +54,9 @@ constexpr StringView TryoutSelfTestShellTag = "tryout-self-test";
 constexpr double TryoutSelfTestFrameSeconds = 1.0 / 60.0;
 // 한 검사 단계에서 돌릴 셸 프레임 수다(Tick 한 번이면 되지만 RunFrame도 몇 번 돌린다).
 constexpr uint32 TryoutSelfTestFrames = 3;
+// World Override 메뉴가 쓰는 Transaction 제목이다(LevelEditor DirectorOverrideTitle — 41장 41.6절
+// 1, UE "Set Override Game Mode Class").
+constexpr StringView TryoutDirectorOverrideTitle = "Set Override Director Class";
 
 // 주 창에 키를 누르고 뗀다(alt면 왼쪽 Alt를 함께 — 초점 경로·창 단위 명령을 거치는 실제 단축키
 // 경로다). 키 누름이 처리됐으면 참이다.
@@ -136,6 +147,48 @@ void CheckTryoutPause(ui::UiWindowSet& windows, ui::Application& app,
            "the resumed Tryout world advances its game time");
 }
 
+// Tryout World의 Director가 고른 override 형인지 본다(41장 41.6절 1 — Ignis 요청: 유효 override가
+// Tryout의 실제 Director가 된다). Director handle과 GameState가 적은 Director 형을 함께 본다.
+void CheckTryoutDirector(TryoutSession& session, TypeId director, const auto& expect) noexcept {
+    World* world = session.GetEngine() != nullptr && session.GetEngine()->WorldCount() > 0
+                       ? session.GetEngine()->WorldAt(0)
+                       : nullptr;
+    GameplayWorldSubsystem* gameplay =
+        world != nullptr ? world->GetSubsystem<GameplayWorldSubsystem>() : nullptr;
+    if (!expect(gameplay != nullptr && !gameplay->Director().IsNull() &&
+                    !gameplay->GameStateHandle().IsNull(),
+                "the Tryout world has a Director and a GameState")) {
+        return;
+    }
+
+    auto spawned = world->Objects().AcquireType(world->Access(), gameplay->Director());
+    auto recorded =
+        world->With<GameState>(gameplay->GameStateHandle(),
+                               [](GameState& state) noexcept { return state.DirectorType(); });
+    expect(spawned && spawned.Value().Schema().id == director && recorded &&
+               recorded.Value() == director,
+           "the Tryout Director is the World Override class chosen in the Sparks menu");
+}
+
+// Stop 뒤 undo 하나가 고른 override를 비우는지 본다(Transaction 하나 — 41.6절 1).
+void UndoTryoutDirector(EditorLevelSession& level, const auto& expect) noexcept {
+    WorldDocument* document = level.Document();
+    World* world = level.GetWorld();
+    if (!expect(document != nullptr && world != nullptr, "the Tryout level is still open")) {
+        return;
+    }
+
+    expect(document->History().NextUndoTitle() == TryoutDirectorOverrideTitle,
+           "the last edit is the Director override transaction");
+    CommandHeader header;
+    header.document = document->Id();
+    const bool undone = level.Commands().Undo(header).IsSuccess();
+    auto current = world->WithWorldSettings<WorldSettings>(
+        [](WorldSettings& settings) noexcept { return settings.directorOverride.Id(); });
+    expect(undone && current && current.Value() == TypeId{},
+           "one undo clears the Director override chosen in the Sparks menu");
+}
+
 // 레벨에 루트가 있는 빈 Actor 하나를 Spawn한다(Outliner self-test와 같은 명령 경로).
 bool SpawnTryoutActor(EditorLevelSession& level, uint64& requestId) noexcept {
     const auto header = [&level, &requestId]() noexcept {
@@ -216,7 +269,8 @@ void CheckTryoutSettings(Allocator& allocator, ShellTryout& tryout, TryoutSessio
 
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout,
-                       config::ConfigContext* settings) noexcept {
+                       config::ConfigContext* settings,
+                       const TryoutDirectorPick& pickDirector) noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView what) noexcept {
         if (!condition) {
@@ -258,6 +312,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     }
 
     expect(spawned, "the Tryout self-test actors are spawned");
+    // Sparks 콤보로 World override Director를 고른다(41장 41.6절 1 — 빈 TypeId면 건너뜀).
+    const TypeId director = pickDirector.IsBound() ? pickDirector.Execute() : TypeId{};
 
     // Play(Alt+P)는 표시만 하고 다음 셸 프레임이 시작한다(STD179).
     expect(tryout.CanPlay() && PressTryoutKey(app, PlayWorldPlayChord.key, true) &&
@@ -287,6 +343,10 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(levels.IsTryoutRunning() && !levels.CanNewLevel() && !levels.CanOpenLevelDialog(),
            "New Level and Open Level are disabled during Tryout");
     if (session != nullptr) {
+        if (director != TypeId{}) {
+            CheckTryoutDirector(*session, director, expect);
+        }
+
         CheckTryoutSettings(allocator, tryout, *session, settings, expect);
         CheckTryoutPause(windows, app, *commands, tryout, expect);
     }
@@ -297,6 +357,10 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     expect(stopped && tryout.Session() == nullptr && tryout.CanPlay() && !tryout.CanStop() &&
                !tryout.IsTryoutInProgress(),
            "the Tryout session ends after Stop and Play is enabled again");
+    // 고른 것은 undo 하나로 되돌아간다(Transaction "Set Override Director Class" 하나).
+    if (director != TypeId{}) {
+        UndoTryoutDirector(level, expect);
+    }
 
     // 레벨을 닫으면 세션이 끝난다(35.5절 6).
     tryout.RequestPlay();

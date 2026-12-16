@@ -18,6 +18,7 @@
 #include <World/Physics/WorldGravity.h>
 #include <World/World.h>
 #include <World/World.module.generated.h>
+#include <World/WorldBoundsSettings.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldLog.h>
 #include <World/WorldSettings.generated.h>
@@ -171,10 +172,6 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     (void)named;
 }
 
-double World::GravityZ() const noexcept {
-    return physicsScene_ != nullptr ? physicsScene_->GravityZ() : DefaultGravityZ;
-}
-
 Result<void> World::AddPhysicsVolume(ObjectHandle volume) noexcept {
     if (volume.IsNull() || physicsVolumes_.Contains(volume)) {
         return Result<void>::Success();
@@ -202,6 +199,9 @@ Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     }
 
     physicsScene_ = scene;
+    // 중력 기본값의 출처가 바뀐다(Docs/Design/WorldSettings 3.4.2절 2항). 꽂으면 같은 값이어도
+    // 장면에 넘긴다(3.4.3절).
+    RefreshSettingsValues(scene != nullptr);
     return Result<void>::Success();
 }
 
@@ -402,6 +402,12 @@ Result<void> World::Initialize() noexcept {
         }
 
         cvarScope_ = created.Value();
+        // 경계 판정 CVar를 이 문맥에 등록한다(WorldSettings 3.4.4절 — 호스트는 모듈
+        // RegisterSettings가 이미 했다. 멱등이라 직접 만든 문맥도 판정이 읽을 수 있다).
+        if (auto registered = RegisterWorldBoundsSettings(*settings_); !registered) {
+            ReleaseCVarScope();
+            return registered;
+        }
     }
 
     // 충돌 profile 표다(CollisionData 9절 CD2). 설정 struct가 등록되지 않은 문맥은 빈 표로 둔다.
@@ -449,6 +455,8 @@ Result<void> World::Initialize() noexcept {
     }
 
     notifiedWorldSettings_ = WorldSettingsActor();
+    // 설정 spawn 뒤 값을 읽는다(장면은 아직 없다 — 물리 Subsystem이 꽂을 때 다시 읽는다).
+    RefreshWorldSettingsValues();
     Result<void> initialized = Result<void>::Success();
     outerOpen_ = true;
     {
@@ -479,7 +487,9 @@ Result<void> World::Initialize() noexcept {
 
         persistentLevel_ = {};
         ReleaseCVarScope();
+        // 되돌림은 접점을 직접 지운다(곧 Created — 다시 읽지 않고 기본값).
         physicsScene_ = nullptr;
+        ResetSettingsValues();
         navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
@@ -864,6 +874,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
         reservedLevel_ = {};
         reservedWorldSettings_ = {};
         notifiedWorldSettings_ = {};
+        ResetSettingsValues();
         ReleaseCVarScope();
     }
 

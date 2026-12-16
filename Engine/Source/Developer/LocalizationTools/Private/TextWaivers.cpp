@@ -101,16 +101,17 @@ public:
           items_(TextAllocator()) {
     }
 
-    // 루트마다 언어 폴더의 Waivers 다음 그 Meta 하위 폴더의 Waivers를 읽는다(7.7절 "LZ5a2c1 구현
-    // 규칙" — 키 공간이 겹치지 않아 한 집합으로 합친다).
+    // 루트마다 언어 폴더의 Waivers, 그 Meta 하위 폴더의 Waivers, 그 Assets 하위 폴더의 Waivers를
+    // 읽는다(7.7절 "LZ5a2c1 구현 규칙"·"LZ5c3b2 구현 규칙" — 한 집합으로 합친다. 같은 (키, 종류)가
+    // 두 자리면 두 자리 규칙이 막는다).
     Result<void> Read(Span<const StringView> folders, const CultureTag& culture) noexcept {
+        constexpr TextCatalogScope Scopes[] = {TextCatalogScope::Code, TextCatalogScope::Metadata,
+                                               TextCatalogScope::Assets};
         for (const StringView folder : folders) {
-            if (auto read = ReadOne(folder, culture, false); !read) {
-                return read;
-            }
-
-            if (auto read = ReadOne(folder, culture, true); !read) {
-                return read;
+            for (const TextCatalogScope scope : Scopes) {
+                if (auto read = ReadOne(folder, culture, scope); !read) {
+                    return read;
+                }
             }
         }
 
@@ -118,10 +119,12 @@ public:
     }
 
 private:
-    // folder의 언어 폴더(metadata면 그 Meta 하위 폴더) Waivers 파일 하나를 읽는다. 없으면 건너뛴다.
-    Result<void> ReadOne(StringView folder, const CultureTag& culture, bool metadata) noexcept {
+    // folder의 언어 폴더(scope가 Metadata·Assets면 그 하위 폴더) Waivers 파일 하나를 읽는다. 없으면
+    // 건너뛴다.
+    Result<void> ReadOne(StringView folder, const CultureTag& culture,
+                         TextCatalogScope scope) noexcept {
         String path(TextAllocator());
-        if (auto built = BuildPath(folder, culture.View(), metadata, path); !built) {
+        if (auto built = BuildPath(folder, culture.View(), scope, path); !built) {
             return built;
         }
 
@@ -152,19 +155,19 @@ private:
                             "the file is larger than {} bytes", MaxTextCatalogFileBytes);
         }
 
-        metadata_ = metadata;
+        scope_ = scope;
         return ReadFile(file, culture);
     }
 
-    static Result<void> BuildPath(StringView folder, StringView culture, bool metadata,
+    static Result<void> BuildPath(StringView folder, StringView culture, TextCatalogScope scope,
                                   String& path) noexcept {
-        const StringView meta = metadata ? StringView("/") : StringView();
-        const StringView metaFolder = metadata ? TextCatalogMetadataFolder : StringView();
+        const StringView subfolder = TextCatalogScopeFolder(scope);
+        const StringView separator = subfolder.IsEmpty() ? StringView() : StringView("/");
         const StringView parts[] = {folder,
                                     "/",
                                     culture,
-                                    meta,
-                                    metaFolder,
+                                    separator,
+                                    subfolder,
                                     "/",
                                     TextCatalogWaiversStem,
                                     TextCatalogFileExtension};
@@ -339,14 +342,20 @@ private:
 
     // 키 하나의 승인들을 읽는다.
     Result<void> ReadKey(usize file, StringView key, const JsonValue& kinds) noexcept {
-        // 키 규칙은 폴더를 따른다(Meta는 메타데이터 TextId 표준형, 언어 폴더는 코드 문구 키).
-        if (metadata_ && !TryParseMetadataTextKey(key)) {
+        // 키 규칙은 폴더를 따른다(Meta·Assets는 TextId 표준형, 언어 폴더는 코드 문구 키).
+        if (scope_ == TextCatalogScope::Metadata && !TryParseMetadataTextKey(key)) {
             return DiagnoseAt(file, kinds.Position(),
                               "the waiver key '{}' is not a metadata text id in the standard form",
                               key);
         }
 
-        if (!metadata_ && !IsValidTextKey(key)) {
+        if (scope_ == TextCatalogScope::Assets && !TryParseMetadataTextKey(key)) {
+            return DiagnoseAt(file, kinds.Position(),
+                              "the waiver key '{}' is not an asset text id in the standard form",
+                              key);
+        }
+
+        if (scope_ == TextCatalogScope::Code && !IsValidTextKey(key)) {
             return DiagnoseAt(file, kinds.Position(), "the waiver key '{}' is not a text key", key);
         }
 
@@ -388,6 +397,7 @@ private:
         }
 
         waiver.issue = issue;
+        waiver.scope = scope_;
         waiver.file = file;
         waiver.line = position.line;
         waiver.column = position.column;
@@ -534,8 +544,8 @@ private:
     JsonDocument document_;
     Array<uint8> bytes_;
     Array<WaiverItem> items_;
-    // 지금 읽는 파일이 Meta 하위 폴더의 것이다(키 규칙).
-    bool metadata_ = false;
+    // 지금 읽는 파일의 범위다(키 규칙).
+    TextCatalogScope scope_ = TextCatalogScope::Code;
 };
 
 } // namespace

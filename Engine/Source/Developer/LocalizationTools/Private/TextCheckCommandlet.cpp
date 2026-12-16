@@ -45,6 +45,8 @@ constexpr usize TextCheckEngineRoot = 0;
 
 // ASCII 대문자를 소문자로 바꾸는 거리다.
 constexpr char TextCheckUpperToLower = 'a' - 'A';
+// 개수 줄의 범위 이름(` Assets` 등) 버퍼 크기다.
+constexpr usize TextCheckLabelBytes = 32;
 
 // --invariants 줄에서 그대로 적는 ASCII 범위의 처음과 그 밖의 DEL이다(나머지 제어 문자는 \xNN).
 constexpr unsigned char TextCheckFirstPrintable = 0x20;
@@ -64,13 +66,28 @@ struct TextCheckUse {
 struct TextCheckWaived {
     usize code = 0;
     usize metadata = 0;
+    usize assets = 0;
+
+    usize& Of(TextCatalogScope scope) noexcept {
+        if (scope == TextCatalogScope::Metadata) {
+            return metadata;
+        }
+
+        return scope == TextCatalogScope::Assets ? assets : code;
+    }
 };
 
-// 개수 줄 하나가 세는 범위다(코드 문구 또는 메타데이터).
-enum class TextCheckScope : uint8 {
-    Code,
-    Metadata
-};
+// 출시 문(--strict)의 언어 몫 규칙을 받는 범위인지다(메타데이터는 게임에 쿠킹되지 않아 뺀다 —
+// 7.7절 "LZ5a2c1 구현 규칙"·"LZ5c3b2 구현 규칙").
+bool TextCheckShips(TextCatalogScope scope) noexcept {
+    return scope != TextCatalogScope::Metadata;
+}
+
+// 범위의 하위 폴더 이름(TextCatalogScopeFolder) 앞에 붙일 구분 글자다(개수 줄은 공백, Waivers
+// 경로는 `/`). 코드 문구는 하위 폴더가 없어 빈 값이다.
+StringView TextCheckFolderSeparator(TextCatalogScope scope, StringView separator) noexcept {
+    return TextCatalogScopeFolder(scope).IsEmpty() ? StringView() : separator;
+}
 
 char TextCheckFoldAscii(char c) noexcept {
     return c >= 'A' && c <= 'Z' ? char(c + TextCheckUpperToLower) : c;
@@ -715,15 +732,13 @@ private:
             return Result<bool>::Failure(unused.Error());
         }
 
-        if (auto counted = PrintCounts(culture, inspection, waived.code, TextCheckScope::Code);
-            !counted) {
-            return Result<bool>::Failure(counted.Error());
-        }
-
-        if (auto counted =
-                PrintCounts(culture, inspection, waived.metadata, TextCheckScope::Metadata);
-            !counted) {
-            return Result<bool>::Failure(counted.Error());
+        constexpr TextCatalogScope Scopes[] = {TextCatalogScope::Code, TextCatalogScope::Metadata,
+                                               TextCatalogScope::Assets};
+        for (const TextCatalogScope scope : Scopes) {
+            if (auto counted = PrintCounts(culture, inspection, waived.Of(scope), scope);
+                !counted) {
+                return Result<bool>::Failure(counted.Error());
+            }
         }
 
         return Result<bool>::Success(true);
@@ -766,7 +781,8 @@ private:
         }
 
         const TextWaiver& found = waivers.waivers[waiver];
-        if (found.sourceRevision !=
+        if (found.scope != entry.scope ||
+            found.sourceRevision !=
                 CodeTextSourceRevision(inspection.sources[entry.source].source) ||
             found.translation.View() != TextAcceptanceHash(entry.text).View()) {
             return IndexNone;
@@ -869,6 +885,10 @@ private:
                 why.AppendFormat("the source entry was rejected");
             } else if (!known) {
                 why.AppendFormat("the key is not in the source language files");
+            } else if (waiver.scope != inspection.sources[source].scope) {
+                why.AppendFormat(
+                    "the text belongs in the {} folder, so its waiver belongs there too",
+                    TextCatalogScopeFolder(inspection.sources[source].scope));
             } else if (waiver.sourceRevision !=
                        CodeTextSourceRevision(inspection.sources[source].source)) {
                 why.AppendFormat("the source text has changed since it was waived");
@@ -951,14 +971,14 @@ private:
 
             if (const usize waiver = WaiverOf(inspection, waivers, finding); waiver != IndexNone) {
                 used[waiver] = true;
-                usize& scope = entry.metadata ? waived.metadata : waived.code;
-                scope += finding.entry == lastWaived ? 0 : 1;
+                waived.Of(entry.scope) += finding.entry == lastWaived ? 0 : 1;
                 lastWaived = finding.entry;
                 continue;
             }
 
             const StringView file = inspection.files[entry.file].View();
-            if (finding.severity == TextCatalogSeverity::Error || !strict_ || entry.metadata) {
+            if (finding.severity == TextCatalogSeverity::Error || !strict_ ||
+                !TextCheckShips(entry.scope)) {
                 if (auto reported =
                         Report(finding.severity == TextCatalogSeverity::Error, file, entry.textLine,
                                entry.textColumn, "{}", finding.message.View());
@@ -972,10 +992,11 @@ private:
             // 출시 문: 승인하지 않은 경고는 오류이고, 승인하는 법을 함께 적는다.
             if (auto reported = Report(
                     true, file, entry.textLine, entry.textColumn,
-                    "{}; waive it in {}/Waivers.json5: \"{}\": {{ \"{}\": {{ sourceRevision: "
+                    "{}; waive it in {}{}{}/Waivers.json5: \"{}\": {{ \"{}\": {{ sourceRevision: "
                     "\"{}\", translation: \"{}\", reason: \"...\" }} }}",
-                    finding.message.View(), culture.View(), entry.key,
-                    TranslatedTextIssueName(finding.issue),
+                    finding.message.View(), culture.View(),
+                    TextCheckFolderSeparator(entry.scope, "/"), TextCatalogScopeFolder(entry.scope),
+                    entry.key, TranslatedTextIssueName(finding.issue),
                     FormatTextWaiverRevision(
                         CodeTextSourceRevision(inspection.sources[entry.source].source))
                         .View(),
@@ -987,7 +1008,7 @@ private:
 
         for (const TextEntryInspection& entry : inspection.entries) {
             const StringView file = inspection.files[entry.file].View();
-            const bool strict = strict_ && !entry.metadata;
+            const bool strict = strict_ && TextCheckShips(entry.scope);
             // 출시 문의 "needs-review 0": text-sync가 붙인 확인 요청은 확정 항목이어도 오류다.
             if (strict && entry.status == TextEntryStatus::Current &&
                 entry.state == TextCatalogStateNeedsReview) {
@@ -1030,12 +1051,11 @@ private:
         return Result<void>::Success();
     }
 
-    // 범위 하나(scope)의 개수 줄을 낸다(7.7절 text-check 개수 줄, "LZ5a2c1 구현 규칙").
-    // 메타데이터 줄은 메타데이터 원문이나 항목이 있을 때만이다. --strict면 코드 문구의 new·stale이
-    // 있을 때 언어마다 오류 한 줄씩이다(메타데이터는 출시 문 밖).
+    // 범위 하나(scope)의 개수 줄을 낸다(7.7절 text-check 개수 줄, "LZ5a2c1 구현 규칙"·"LZ5c3b2 구현
+    // 규칙"). 메타데이터·에셋 줄은 그 범위의 원문이나 항목이 있을 때만이다. --strict면 코드·에셋
+    // 문구의 new·stale이 있을 때 범위마다 오류 한 줄씩이다(메타데이터는 출시 문 밖).
     Result<void> PrintCounts(const CultureTag& culture, const TextCatalogInspection& inspection,
-                             usize waived, TextCheckScope scope) noexcept {
-        const bool metadata = scope == TextCheckScope::Metadata;
+                             usize waived, TextCatalogScope scope) noexcept {
         Array<bool> translated(tool_.TextMemory());
         if (auto sized = translated.TryResize(inspection.sources.Size()); !sized) {
             return sized;
@@ -1044,7 +1064,7 @@ private:
         usize texts = 0;
         for (usize index = 0; index < translated.Size(); ++index) {
             // 다른 범위의 원문은 번역된 것으로 두어 new에 세지 않는다.
-            const bool inScope = inspection.sources[index].metadata == metadata;
+            const bool inScope = inspection.sources[index].scope == scope;
             translated[index] = !inScope;
             texts += inScope ? 1 : 0;
         }
@@ -1054,8 +1074,8 @@ private:
         usize scopeEntries = 0;
         Array<StringView> duplicates(tool_.TextMemory());
         for (const TextEntryInspection& entry : entries) {
-            scopeEntries += entry.metadata == metadata ? 1 : 0;
-            if (entry.metadata == metadata && entry.status == TextEntryStatus::Duplicate) {
+            scopeEntries += entry.scope == scope ? 1 : 0;
+            if (entry.scope == scope && entry.status == TextEntryStatus::Duplicate) {
                 if (auto pushed = duplicates.TryPushBack(entry.key); !pushed) {
                     return pushed;
                 }
@@ -1084,7 +1104,7 @@ private:
         usize unaccepted = 0;
         usize rejected = duplicateKeys;
         for (const TextEntryInspection& entry : entries) {
-            if (entry.metadata != metadata) {
+            if (entry.scope != scope) {
                 continue;
             }
 
@@ -1120,43 +1140,45 @@ private:
             fresh += done ? 0 : 1;
         }
 
-        if (metadata) {
-            if (texts == 0 && scopeEntries == 0) {
-                return Result<void>::Success();
-            }
-
-            return tool_.Print(CommandletStream::Output,
-                               "text-check {} Meta: {} texts, current {}, stale {}, new {}, "
-                               "unaccepted {}, rejected {}, waived {}\n",
-                               culture.View(), texts, current, stale, fresh, unaccepted, rejected,
-                               waived);
+        if (scope != TextCatalogScope::Code && texts == 0 && scopeEntries == 0) {
+            return Result<void>::Success();
         }
 
+        // 개수 줄 머리의 언어 뒤 범위 이름이다(` Meta`·` Assets`, 코드 문구는 없다).
+        StringBuilder<TextCheckLabelBytes> labelText(tool_.TextMemory());
+        labelText.Append(TextCheckFolderSeparator(scope, " "))
+            .Append(TextCatalogScopeFolder(scope));
+        if (auto built = labelText.Status(); !built) {
+            return built;
+        }
+
+        const StringView label = labelText.View();
         if (auto printed = tool_.Print(
                 CommandletStream::Output,
-                "text-check {}: {} texts, current {}, stale {}, new {}, unaccepted {}, "
+                "text-check {}{}: {} texts, current {}, stale {}, new {}, unaccepted {}, "
                 "rejected {}, waived {}\n",
-                culture.View(), texts, current, stale, fresh, unaccepted, rejected, waived);
+                culture.View(), label, texts, current, stale, fresh, unaccepted, rejected, waived);
             !printed) {
             return printed;
         }
 
-        if (strict_ && fresh != 0) {
+        const bool strict = strict_ && TextCheckShips(scope);
+        if (strict && fresh != 0) {
             ++errors_;
             if (auto printed =
                     tool_.Print(CommandletStream::Error,
-                                "text-check {}: error: {} texts have no {} translation\n",
-                                culture.View(), fresh, culture.View());
+                                "text-check {}{}: error: {} texts have no {} translation\n",
+                                culture.View(), label, fresh, culture.View());
                 !printed) {
                 return printed;
             }
         }
 
-        if (strict_ && stale != 0) {
+        if (strict && stale != 0) {
             ++errors_;
             if (auto printed = tool_.Print(CommandletStream::Error,
-                                           "text-check {}: error: {} {} translations are stale\n",
-                                           culture.View(), stale, culture.View());
+                                           "text-check {}{}: error: {} {} translations are stale\n",
+                                           culture.View(), label, stale, culture.View());
                 !printed) {
                 return printed;
             }

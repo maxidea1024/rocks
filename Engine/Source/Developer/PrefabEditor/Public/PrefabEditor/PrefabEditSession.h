@@ -91,6 +91,13 @@ public:
         return base_;
     }
 
+    // 마지막 열기가 클래스 기본값으로 둔 형이 바뀐 저장 필드 값 수다(Docs/Design/Prefab 16.41절
+    // H2·H6 — 열기 정책이 SkipAndReport일 때만 0이 아닐 수 있다. variant 세션은 늘 0). 0이 아니면
+    // SaveInput이 실어 SavePrefab이 저장을 거부한다(H8).
+    uint32 RetypedFields() const noexcept {
+        return retypedFields_;
+    }
+
     // 이 세션의 저장 입력이다(15.29.10절): roots = Actors(), guids = Guids(), prefabs, nested =
     // Nested(), variant = Variant(), aliases = Aliases(), pathAliases = PathAliases(). inputs는
     // 빈다(세션에서 더한 최상위 Actor·명시 override는 호출자가 채운다). 돌려준 값은 세션과
@@ -124,7 +131,7 @@ private:
     // friend 선언이 첫 선언이라 export 속성을 같이 둔다(DLL 빌드의 재선언 속성 오류 방지).
     friend ROCKS_PREFABEDITOR_API Result<void>
     OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&, ObjectHandle,
-                         PrefabEditSession&, AssetDiagnostic*) noexcept;
+                         RetypedFieldPolicy, PrefabEditSession&, AssetDiagnostic*) noexcept;
     friend struct PrefabEditOpenAccess;
     // 추가 중첩 편집이 세션 인스턴스 id를 바꾼다(PrefabNestedEdit.h).
     friend struct PrefabNestedEditAccess;
@@ -141,6 +148,7 @@ private:
     Array<PrefabPathAlias> pathAliases_;
     PrefabInstanceId variant_;
     AssetId base_{};
+    uint32 retypedFields_ = 0;
 };
 
 // archetype(편집기 구성으로 해석한 원형)을 편집 World의 level에 열고 out을 채운다(12.7절):
@@ -150,11 +158,17 @@ private:
 // 빈 채고 World에 아무것도 남지 않는다(할당은 편입 전에 끝낸다). failure는 들어올 때 비운다. 구성
 // 칸 있는 prefab(펼친 원형)은 놓기가 거부한다 — OpenPrefabAssetForEditing으로 연다.
 //
+// retypedField는 본문의 형이 바뀐 저장 필드 정책이다(Docs/Design/Prefab 16.41절 H1·H6):
+// Reject면 그런 필드로 놓기가 TypeMismatch로 실패하고, SkipAndReport면 값을 클래스 기본값으로 두고
+// out.RetypedFields()에 센다. 이 함수는 패키지 집합이 없어 읽기 전용을 걸지 않는다 — 그 세션의
+// SaveInput이 수를 실어 SavePrefab이 거부한다(H8).
+//
 // 오류: 용량 확보 실패 OutOfMemory, PlacePrefabArchetype의 오류(편집 World·편집기 구성 아님
-// Unsupported, 펼친 원형 Unsupported, 같은 Entity ID가 이미 있음 AlreadyExists 등).
+// Unsupported, 펼친 원형 Unsupported, 같은 Entity ID가 이미 있음 AlreadyExists, Reject에서 형이
+// 바뀐 필드 TypeMismatch 등).
 ROCKS_PREFABEDITOR_API Result<void>
 OpenPrefabForEditing(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
-                     ObjectHandle level, PrefabEditSession& out,
+                     ObjectHandle level, RetypedFieldPolicy retypedField, PrefabEditSession& out,
                      AssetDiagnostic* failure = nullptr) noexcept;
 
 // 프리팹 에셋 편집 열기 입력이다(Docs/Design/Prefab 15.29.4·15.29.10절). 포인터는 열기가 돌아올
@@ -182,6 +196,12 @@ struct PrefabEditOpenInput {
     // 기준으로 한 빈 variant로 연다. 그 뒤 세션 저장(SavePrefab variant 저장)이 asset에 기준과
     // overrides를 쓴다. asset 자신일 수 없다.
     AssetId variantBase{};
+    // 자기 본문의 형이 바뀐 저장 필드 정책이다(Docs/Design/Prefab 16.41절 H1·H2). Reject(기본)면
+    // 그런 필드로 열기가 TypeMismatch로 실패한다 — Apply to source·Make variant는 이 값을 쓴다.
+    // 사용자 편집 열기만 SkipAndReport를 준다: 그 값을 클래스 기본값으로 두고, 수가 0보다 크면
+    // 패키지를 읽기 전용(EditorPackageSet::MarkReadOnly)으로 두고 Warning 한 줄을 남긴다(수는
+    // RetypedFields()). variant 기준·중첩 본문은 남의 본문이라 이 값과 무관하게 Reject다(H5).
+    RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
 };
 
 // input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 편집 World·편집기
@@ -203,6 +223,11 @@ struct PrefabEditOpenInput {
 // 배치의 원형 공급, 본문 원형 해석, 본문 칸 검사, 행 목록(본문 집합이 덮는 저장 행을 거르고 교차
 // 고침을 행으로)을 끝낸다. 그다음 저장 중첩(R_i), 새 중첩 배치(head 순 — Nested()에 더한다), 본문
 // (본문 층 집합 적용 — 본문 byte가 없어도 집합이 Actor를 더하면 놓는다) 순으로 spawn한다.
+//
+// input.retypedField가 SkipAndReport면 자기 본문의 형이 바뀐 저장 필드 값을 클래스 기본값으로 두고,
+// 수가 0보다 크면 패키지를 읽기 전용으로 두고 Warning 한 줄을 남긴다(16.41절 H2 — 다시 열기 전에
+// 호출자가 set.Close(asset)로 닫아야 풀린다). 중첩·variant 기준 spawn이 실패하면 어느 prefab인지
+// Error 한 줄을 남긴다(H5).
 //
 // 사용 예: 파일 머리 주석.
 //

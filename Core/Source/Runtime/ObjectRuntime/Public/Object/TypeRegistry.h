@@ -129,8 +129,9 @@ public:
     // 뒤에 등록한 의존 레코드를 먼저 놓는다 — 의존자부터 역순으로 되돌린다).
     //
     // 오류: 소유 스레드 WrongThread, current가 그 ID 현재 token이 아님 StaleHandle, previous가 같은
-    // ID의 retired 레코드가 아님 InvalidArgument, 현재 레코드에 lease·의존 Busy, 옛 도구 이름·
-    // native 키를 그사이 다른 레코드가 차지함 AlreadyExists, 색인 공간 할당 실패 OutOfMemory.
+    // ID의 retired 레코드가 아님 InvalidArgument, 현재 레코드에 lease·의존 Busy(lease 0인 묶음
+    // 배치는 거두고 한 번 다시 한다 — Unregister와 같다), 옛 도구 이름·native 키를 그사이 다른
+    // 레코드가 차지함 AlreadyExists, 색인 공간 할당 실패 OutOfMemory.
     //
     // 사용 예(묶음의 두 번째 등록이 거부되어 첫 revision을 되돌린다):
     //   auto old = types.Acquire(id);                      // 되돌릴 대상
@@ -307,6 +308,10 @@ public:
     Result<FunctionHandle> FindFunctionByName(TypeId type, StringView name) noexcept;
 
     Result<bool> IsA(TypeId actual, TypeId expected) noexcept;
+    // 등록을 푼다(소유 스레드 — 다른 스레드 WrongThread). lease·의존이 남으면 Busy, 옛 token은
+    // StaleHandle이다. Busy면 lease 0인 매개변수 묶음 배치를 거두고 한 번 다시 한다(PropertyBags()
+    // .Collect — 배치가 멤버 타입을 의존으로 붙잡으므로 묶음을 모두 놓은 모듈의 해제가 Busy가 되지
+    // 않는다).
     Result<void> Unregister(TypeRegistrationToken) noexcept;
     // 신규 Acquire/Clone을 닫는다. lease가 남으면 Busy이며, 반환 후 다시 호출한다.
     // Busy를 무시한 Registry 파괴는 강제 해제 대신 즉시 종료한다. 닫기 전에 매개변수 묶음 배치를
@@ -336,6 +341,13 @@ public:
     }
 
 private:
+    // Unregister·RevertRevision의 한 번 시도다(Busy면 바깥이 묶음 배치를 거두고 다시 부른다).
+    Result<void> UnregisterOnce(TypeRegistrationToken token) noexcept;
+    Result<TypeRegistrationToken> RevertRevisionOnce(TypeRegistrationToken current,
+                                                     const TypeLease& previous) noexcept;
+    // lease 0인 묶음 배치를 거둔다(거둔 것이 있으면 참 — 소유 스레드).
+    Result<bool> CollectIdleBagLayouts() noexcept;
+
     friend class TypeLease;
     friend class StructView;
     friend class PropertyBagLayouts;
@@ -423,6 +435,10 @@ private:
     void Release(void*) noexcept;
     // TypeLease::IsCurrent의 본문이다(retired 표지는 잠금 안에서 바뀐다).
     bool IsCurrentRecord(const void*) const noexcept;
+    // token이 가리킨 레코드(generation으로 가린다)가 현재이거나 retired로 아직 목록에 있는지다
+    // (PropertyBagLayouts가 옛 revision 배치를 뺄 때를 정한다 — 리플렉션 B9n4c. 같은
+    // TypeId·revision 번호의 다른 레코드와 섞지 않는다).
+    bool HoldsRecord(TypeRegistrationToken token) const noexcept;
     void DestroyRecord(Record*) noexcept;
     // gate_를 쥔 채 부른다. fields의 대상 형식(FieldTargetType — 배열이면 원소)이 Enum·Struct인
     // 필드가 가리키는 레코드를 찾아 종류·native 키(thunkType)·의존 계수 여유를 확인하고, targets가

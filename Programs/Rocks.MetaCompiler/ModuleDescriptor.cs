@@ -1227,7 +1227,8 @@ internal static class ModuleDescriptor
 
                 // bundle 목록은 정규 텍스트(""이거나 같은 목록으로 되돌아오는 텍스트)이고 원본 선언의 RMC2202와 같이 종류·EditorOnly를 본다.
                 string assetBundles = field.GetProperty("assetBundles").GetString() ?? throw Invalid("assetBundles");
-                bool bundleCarrier = targetKind is "SoftObjectReference" or "Struct" or "InstancedStruct" || keyKind == "SoftObjectReference";
+                bool bundleCarrier = targetKind is "SoftObjectReference" or "Struct" or "InstancedStruct" or "PropertyBag" ||
+                    keyKind == "SoftObjectReference";
                 if (assetBundles.Length != 0 && (Specifiers.CanonicalAssetBundles(assetBundles) != assetBundles || !bundleCarrier ||
                         fieldFlags.Contains("EditorOnly", StringComparer.Ordinal)))
                 {

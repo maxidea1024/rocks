@@ -503,6 +503,8 @@ TEST(ClothPressure_SharedGolden) {
     data.config.localDampingCoefficient = 0.0f;
     ClothSolverCloth cloth(allocator);
     cloth.data = &data;
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    cloth.config = data.config;
     cloth.gravity = Vec3(0.25f, -0.5f, -980.0f);
     REQUIRE(
         cloth_solver::AdvanceOneTimeStep(direct.state, cloth, direct.lod, PressureTestDelta, 1));
@@ -560,7 +562,9 @@ TEST(ClothPressure_Progress) {
     const float startVolume = PressureTestVolume(Span<const Vec3>(PressureTestTetra, 4));
     CHECK(startVolume > 0.0f);
 
-    data.config.pressure = ClothWeightedValue{PressureTestInflate, PressureTestInflate};
+    ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
+    runtime.pressure = ClothWeightedValue{PressureTestInflate, PressureTestInflate};
+    REQUIRE(solver.SetRuntimeSettings(0, runtime));
     REQUIRE(solver.Step(frame));
     CHECK(PressureTestVolume(solver.Positions(0)) > startVolume);
     for (uint32 step = 1; step < PressureTestStepCount; ++step) {
@@ -619,7 +623,9 @@ TEST(ClothPressure_ActiveLodSwitch) {
     }
 
     CHECK(PressureTestSame(solver.Positions(0), Span<const Vec3>(PressureTestTetra, 4)));
-    data.config.pressure = switched;
+    ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
+    runtime.pressure = switched;
+    REQUIRE(solver.SetRuntimeSettings(0, runtime));
     REQUIRE(solver.SetActiveLod(0, 1));
     REQUIRE(solver.Step(frame));
 

@@ -733,16 +733,19 @@ TEST(ClothAttach_TetherScaleRuntime) {
         REQUIRE(solver.SetActiveLod(0, 0));
         REQUIRE(solver.Step(frame));
         ClothSolverFrame later = frame;
+        ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
         if (variant == 1) {
             later = doubled;
         } else if (variant == 2) {
-            data.config.tetherScale = ClothWeightedValue{0.5f, 0.5f};
+            runtime.tetherScale = ClothWeightedValue{0.5f, 0.5f};
             later = doubled;
         } else if (variant == 3) {
-            data.config.tetherScale = ClothWeightedValue{0.5f, 0.5f};
+            runtime.tetherScale = ClothWeightedValue{0.5f, 0.5f};
         } else if (variant == 4) {
-            data.config.tetherStiffness = ClothWeightedValue{0.2f, 0.2f};
+            runtime.tetherStiffness = ClothWeightedValue{0.2f, 0.2f};
         }
+
+        REQUIRE(solver.SetRuntimeSettings(0, runtime));
 
         for (uint32 step = 1; step < AttachTestStepCount; ++step) {
             REQUIRE(solver.Step(later));
@@ -848,7 +851,9 @@ TEST(ClothAttach_MaxDistanceRuntime) {
 
     REQUIRE(solver.Step(frame));
     CHECK(!AttachTestNearVec(solver.Positions(0)[1], skin, AttachTestTolerance));
-    data.config.animDriveStiffness = ClothWeightedValue{1.0f, 1.0f};
+    ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
+    runtime.animDriveStiffness = ClothWeightedValue{1.0f, 1.0f};
+    REQUIRE(solver.SetRuntimeSettings(0, runtime));
     REQUIRE(solver.Step(frame));
     CHECK(AttachTestNearVec(solver.Positions(0)[1], skin, AttachTestTolerance));
 }
@@ -874,7 +879,9 @@ TEST(ClothAttach_AnimDriveDampingRuntime) {
     REQUIRE(solver.Step(frame));
     CHECK(!AttachTestNearVec(solver.Positions(0)[1], before.positions[1], AttachTestTolerance));
     before.Take(solver);
-    data.config.animDriveDamping = ClothWeightedValue{1.0f, 1.0f};
+    ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
+    runtime.animDriveDamping = ClothWeightedValue{1.0f, 1.0f};
+    REQUIRE(solver.SetRuntimeSettings(0, runtime));
     REQUIRE(solver.Step(frame));
     CHECK(AttachTestNearVec(solver.Positions(0)[1], before.positions[1], AttachTestTolerance));
 }

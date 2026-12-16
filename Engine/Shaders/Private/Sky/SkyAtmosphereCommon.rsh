@@ -1,7 +1,9 @@
 // sky atmosphere 공용 식이다(Docs/Design/Renderer 28.5절 RS5d2 — UE SkyAtmosphere.usf·SkyAtmosphereCommon.ush
 // 기본 경로의 옮김). CPU 참조 Renderer/SkyAtmosphere.cpp와 같은 식·같은 LUT 표본(Load bilinear)이고 self-test가
 // 둘을 비교한다. 상수는 공유 slot SkyAtmosphere(SkyAtmosphereConstants)다. include하는 쪽이 앞에 Texture2D
-// transmittanceLut·multiScatteringLut를 선언한다(파라미터 구조체 생성 원문). 거리는 km다.
+// transmittanceLut·multiScatteringLut를 선언한다(파라미터 구조체 생성 원문). 거리는 km다. 구름 그림자(Renderer 44.5d절
+// VC4b5)를 읽는 셰이더는 SKY_CLOUD_SHADOW를 정의하고 /Engine/Private/Fog/VolumetricCloudShadowSample.rsh를 먼저
+// include한다.
 #ifndef ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 #define ROCKS_SKY_ATMOSPHERE_COMMON_RSH
 
@@ -62,6 +64,9 @@ struct SkyIntegration {
     float3 light1Illuminance;
     float viewDistanceScale;
     float maxTraceKm;
+    // 구름 그림자를 곱하는가와 표본 위치가 sky view 기준 축 local인가다(44.5d절 VC4b5).
+    bool cloudShadow;
+    bool cloudShadowLocal;
 };
 
 struct SkyIntegrationResult {
@@ -89,14 +94,45 @@ SkyIntegration SkyDefaultIntegration() {
     input.light1Illuminance = float3(0.0, 0.0, 0.0);
     input.viewDistanceScale = 1.0;
     input.maxTraceKm = SkyDefaultMaxTraceKm;
+    input.cloudShadow = false;
+    input.cloudShadowLocal = false;
     return input;
 }
 
+// km → cm다.
+static const float SkyKilometersToCentimeters = 100000.0;
+
+// sky view 기준 축 local 위치를 world 축으로 돌린다(SkyToReferential의 역 — 기준 축은 정규 직교).
+float3 SkyFromReferential(float3 local) {
+    return atmosphereReferentialForward.xyz * local.x + atmosphereReferentialLeft.xyz * local.y +
+           atmosphereReferentialUp.xyz * local.z;
+}
+
+// 표본 한 점(행성 중심 기준 km)에서 대기 광원 light의 행성 그림자 항에 곱할 구름 그림자다(44.5d절 VC4b5 — UE
+// SkyAtmosphere.usf:739–742·770–773 saturate(lerp(1, T, 대기 강도))). local 위치는 두 광원 모두 world로 돌린다(UE는
+// 광원 1을 SAMPLE_OPAQUE_SHADOW 갈래에서만 돌린다 — 따르지 않음). SKY_CLOUD_SHADOW가 없는 셰이더와 대기 강도 0(맵이
+// 없는 광원 포함)은 1이다.
+float SkyCloudShadow(SkyIntegration input, uint light, float3 planetPosition) {
+    float shadow = 1.0;
+#if defined(SKY_CLOUD_SHADOW)
+    const float strength = CloudShadowSamplingOf(light).z;
+    if (input.cloudShadow && strength > 0.0) {
+        const float3 world = input.cloudShadowLocal ? SkyFromReferential(planetPosition) : planetPosition;
+        // 하늘 카메라 translated + (world − 카메라 행성 위치) × 1e5(UE 행성 translated 중심 + P × 1e5와 같은 값).
+        const float3 translated =
+            atmosphereSkyCameraTranslated.xyz + (world - atmosphereCameraPlanetKm.xyz) * SkyKilometersToCentimeters;
+        shadow = saturate(lerp(1.0, SampleCloudShadowTransmittance(light, translated), strength));
+    }
+#endif
+    return shadow;
+}
+
 // 표본 한 점에서 광원 하나의 source 항이다(UE IntegrateSingleScatteredLuminance :776 — transmittance·위상·
-// 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다.
+// 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다. cloudShadow는 행성 그림자
+// 항에만 곱한다(다중 산란은 단일 산란 뒤 확산광 — UE 주석).
 float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
                             float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
-                            float rayleighPhase) {
+                            float rayleighPhase, float cloudShadow) {
     const float lightZenithCos = dot(lightDirection, up);
     // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
     float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
@@ -116,7 +152,7 @@ float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 sampl
 
     const float planetT =
         SkyRaySphereIntersectNearest(samplePosition, lightDirection, up * SkyPlanetRadiusOffsetKm, SkyBottomRadiusKm());
-    const float planetShadow = planetT >= 0.0 ? 0.0 : 1.0;
+    const float planetShadow = (planetT >= 0.0 ? 0.0 : 1.0) * cloudShadow;
     return lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
                                multiScattered * medium.scattering);
 }
@@ -203,10 +239,12 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         opticalDepth += sampleOpticalDepth;
         const float3 up = samplePosition / height;
         float3 source = SkyLightSampleSource(input, medium, samplePosition, height, up, input.lightDirection,
-                                             input.lightIlluminance, miePhase, rayleighPhase);
+                                             input.lightIlluminance, miePhase, rayleighPhase,
+                                             SkyCloudShadow(input, 0u, samplePosition));
         if (input.useLight1) {
             source += SkyLightSampleSource(input, medium, samplePosition, height, up, input.light1Direction,
-                                           input.light1Illuminance, miePhase1, rayleighPhase1);
+                                           input.light1Illuminance, miePhase1, rayleighPhase1,
+                                           SkyCloudShadow(input, 1u, samplePosition));
         }
 
         const float3 safeExtinction = max(medium.extinction, SkyMinExtinction);

@@ -5,8 +5,8 @@
 
 // 에셋 bundle·EditorOnly 클래스의 리플렉션 스키마 시험이다(Docs/Design/AssetSystem 10.2절
 // "A4e 구현 세부" — A4e2a): 생성 스키마의 bundle 정규 텍스트(공백 뗌·struct 사슬·Map 키·
-// InstancedStruct·지정 없음)와 EditorOnly 클래스 비트, Registry의 깊은 복사, 수동 등록 거부
-// (EditorOnly 필드의 목록·정규 목록이 아닌 텍스트).
+// InstancedStruct·PropertyBag·지정 없음)와 EditorOnly 클래스 비트, Registry의 깊은 복사, 수동 등록
+// 거부 (EditorOnly 필드의 목록·정규 목록이 아닌 텍스트).
 using namespace rocks;
 namespace asset_bundle_schema_tests_file {
 
@@ -43,6 +43,7 @@ TEST(AssetBundleSchema_GeneratedListsAndFlags) {
     CHECK(Bundles(asset, "plain").IsEmpty());
     CHECK(Bundles(asset, "weights") == "Audio");
     CHECK(Bundles(asset, "extra") == "Game");
+    CHECK(Bundles(asset, "bagged") == "Game");
     CHECK(Bundles(asset, "editorExtra").IsEmpty() && Bundles(asset, "editorSoft").IsEmpty());
     const TypeSchema& slot = GeneratedType<BundleSlot>::Schema();
     CHECK(Bundles(slot, "icon") == "UI,Game" && Bundles(slot, "any").IsEmpty());
@@ -90,6 +91,7 @@ TEST(AssetBundleSchema_ManualRegistrationRejects) {
 
     const usize portrait = find("portrait");
     const usize weights = find("weights");
+    const usize bagged = find("bagged");
 
     constexpr char CopyName[] = "BundleCopy";
     const auto registers = [&](uint32 extraFlags, const char* bundles,
@@ -133,6 +135,8 @@ TEST(AssetBundleSchema_ManualRegistrationRejects) {
     CHECK(registers(0, "UI,UI") == ErrorCode::InvalidArgument);
     CHECK(registers(0, " UI") == ErrorCode::InvalidArgument);
     CHECK(registers(0, "Audio", weights, true) == ErrorCode::InvalidArgument);
+    // PropertyBag 필드는 목록을 받는다(리플렉션 B9n4a — 배치 struct 멤버가 bundle 대상일 수 있다).
+    CHECK(registers(0, "UI", bagged) == ErrorCode::None);
 }
 
 } // namespace asset_bundle_schema_tests_file

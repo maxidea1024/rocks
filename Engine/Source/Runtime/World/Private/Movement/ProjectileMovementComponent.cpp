@@ -229,12 +229,28 @@ void ProjectileMovementComponent::StopSimulating(const HitResult& hit) noexcept 
     }
 }
 
+bool ProjectileMovementComponent::CheckStillInWorld() noexcept {
+    // UE CheckStillInWorld(:636–680).
+    switch (UpdatedInWorld(true)) {
+    case UpdatedWorldPresence::Inside:
+        return true;
+    case UpdatedWorldPresence::OutsideBounds:
+        StopSimulating(HitResult{});
+        return false;
+    case UpdatedWorldPresence::Gone:
+    case UpdatedWorldPresence::FellOut:
+        break;
+    }
+
+    return false;
+}
+
 ProjectileHitHandling
 ProjectileMovementComponent::HandleBlockingHit(const HitResult& hit, double timeTick,
                                                const Vec3d& moveDelta,
                                                double& subTickRemaining) noexcept {
     // UE HandleBlockingHit(:551).
-    if (UpdatedOwner().IsNull()) {
+    if (!CheckStillInWorld() || UpdatedOwner().IsNull()) {
         return ProjectileHitHandling::Abort;
     }
 
@@ -443,8 +459,9 @@ void ProjectileMovementComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
-    // 소유 Actor가 없거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·IsSimulatingPhysics).
-    if (UpdatedOwner().IsNull() || IsUpdatedSimulatingPhysics()) {
+    // 소유 Actor가 없거나 월드 밖이거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·
+    // CheckStillInWorld·IsSimulatingPhysics — :177).
+    if (UpdatedOwner().IsNull() || !CheckStillInWorld() || IsUpdatedSimulatingPhysics()) {
         return;
     }
 

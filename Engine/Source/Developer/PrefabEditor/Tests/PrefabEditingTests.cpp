@@ -54,6 +54,8 @@ constexpr usize ActorSubobjects = 3;
 constexpr Guid PartNode{0x5041525447554944ull, 1};
 constexpr Guid ProbeNode{0x50524f4245000000ull, 1};
 constexpr uint64 ReaderContextKind = 0x50524652ull;
+// PrefabSoftActor::lazyBag 멤버 서술 id의 앞 절반이다.
+constexpr uint64 LazyBagDescIdHigh = 0x4c415a5942414700ull;
 // 등록되지 않은 TypeId다(어느 byte 순서로 정렬해도 마지막이라 표 정렬을 깨지 않는다).
 constexpr Guid UnknownType{~0ull, ~0ull};
 // 의존 표에 없는 대상의 종류 표지다(PackageDependencyKind 값은 1부터).
@@ -514,6 +516,45 @@ TEST(PrefabAsset_SaveDependencies) {
     CHECK(failure.code == AssetDiagnosticCode::MissingDependency);
     CHECK(scene.Asset()->contentRevision == revision);
     CHECK(SameBytes(scene.project.files.Bytes("Content/Prefabs/Crate.rasset"), before.View()));
+}
+
+// LazyLoad PropertyBag 필드의 SoftObject 멤버는 필드 플래그를 물려받아 Soft 의존이다(리플렉션
+// B9n4a — 물려받지 않으면 Hard로 모인다).
+TEST(PrefabAsset_LazyBagMembersAreSoft) {
+    PrefabScene scene("prefab-lazy-bag");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.NewPrefab(PrefabId, PrefabPath));
+    const ObjectHandle soft = scene.Spawn<PrefabSoftActor>();
+    Allocator& allocator = scene.env.allocator;
+    REQUIRE(scene.world->With<PrefabSoftActor>(soft, [&](PrefabSoftActor& value) noexcept {
+        Array<PropertyBagPropertyDesc> descs(allocator);
+        PropertyBagPropertyDesc desc(allocator);
+        desc.id = Guid{LazyBagDescIdHigh, 1};
+        desc.valueType = PropertyBagPropertyType::SoftObject;
+        desc.valueTypeId = GeneratedType<Asset>::Id();
+        if (!desc.name.TryAssign("Art") || !descs.TryPushBack(Move(desc))) {
+            return false;
+        }
+
+        FieldValue art(allocator);
+        art.kind = ValueKind::SoftObjectReference;
+        art.guid = FixedId(DerivedId).value;
+        return value.lazyBag.AddProperties(scene.env.types, allocator, descs.View()).IsOk() &&
+               value.lazyBag.SetValue("Art", art).IsOk() &&
+               value.required.TryAssign(FixedId(BaseId), "").IsOk();
+    }));
+    const ObjectHandle roots[] = {soft};
+    REQUIRE(scene.Save(roots, {}));
+
+    const PrefabAsset* asset = scene.Asset();
+    REQUIRE(asset != nullptr);
+    REQUIRE(asset->softReferences.Size() == 1);
+    CHECK(asset->softReferences[0].asset == FixedId(DerivedId));
+    CHECK(asset->assetReferences.Size() == 1);
+    auto entry = scene.project.index.FindById(FixedId(PrefabId));
+    REQUIRE(entry);
+    CHECK(DependencyOf(*entry.Value(), DerivedId) == PackageDependencyKind::Soft);
+    CHECK(DependencyOf(*entry.Value(), BaseId) == PackageDependencyKind::Hard);
 }
 
 // 거부(패키지 객체를 바꾸기 전): asset 0 InvalidArgument, 대표 타입이 PrefabAsset이 아님(Base)
@@ -1400,7 +1441,8 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     EditWorld edit(scene, cache, 1);
     REQUIRE(edit.Ready());
     PrefabEditSession session(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, session));
     CHECK(session.Asset() == FixedId(PrefabId));
     REQUIRE(session.Actors().Size() == 1);
     const ObjectHandle opened = session.Actors()[0];
@@ -1456,7 +1498,8 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     REQUIRE(reread);
     CHECK(reread.Value()->ResolvedRevision() != archetype.Value()->ResolvedRevision());
     PrefabEditSession again(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, reread.Value(), edit.level, again));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, reread.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, again));
     REQUIRE(again.Actors().Size() == 1);
     CHECK(again.NodeCount() == 2);
     usize matched = 0;
@@ -1493,9 +1536,11 @@ TEST(PrefabEditSession_NoGameHooks) {
     usize awakened = 0;
     PrefabHookActor::SetAwakeHook(&CountAwake, &awakened);
     PrefabEditSession session(scene.env.allocator);
-    auto opened = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session);
+    auto opened = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                       RetypedFieldPolicy::Reject, session);
     PrefabEditSession twice(scene.env.allocator);
-    auto again = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, twice);
+    auto again = OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                      RetypedFieldPolicy::Reject, twice);
     PrefabHookActor::SetAwakeHook(nullptr, nullptr);
     REQUIRE(opened);
     CHECK(awakened == 0);
@@ -1506,8 +1551,9 @@ TEST(PrefabEditSession_NoGameHooks) {
     EditWorld game(scene, cache, 3, WorldKind::Game);
     REQUIRE(game.Ready());
     PrefabEditSession rejected(scene.env.allocator);
-    CHECK(OpenPrefabForEditing(*game.prefabs, archetype.Value(), game.level, rejected).Error() ==
-          ErrorCode::Unsupported);
+    CHECK(OpenPrefabForEditing(*game.prefabs, archetype.Value(), game.level,
+                               RetypedFieldPolicy::Reject, rejected)
+              .Error() == ErrorCode::Unsupported);
     CHECK(rejected.Actors().IsEmpty());
     CHECK(game.prefabs->UsageCount() == 0);
 
@@ -1515,9 +1561,9 @@ TEST(PrefabEditSession_NoGameHooks) {
     EditWorld cooked(scene, cache, 5, WorldKind::Editor, ClassDefaultsConfiguration::Cooked);
     REQUIRE(cooked.Ready());
     PrefabEditSession stripped(scene.env.allocator);
-    CHECK(
-        OpenPrefabForEditing(*cooked.prefabs, archetype.Value(), cooked.level, stripped).Error() ==
-        ErrorCode::Unsupported);
+    CHECK(OpenPrefabForEditing(*cooked.prefabs, archetype.Value(), cooked.level,
+                               RetypedFieldPolicy::Reject, stripped)
+              .Error() == ErrorCode::Unsupported);
     CHECK(stripped.Actors().IsEmpty());
 }
 
@@ -1540,7 +1586,8 @@ TEST(PrefabEditSession_KeepsDuplicateTransientValues) {
     EditWorld edit(scene, cache, 4);
     REQUIRE(edit.Ready());
     PrefabEditSession session(scene.env.allocator);
-    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level, session));
+    REQUIRE(OpenPrefabForEditing(*edit.prefabs, archetype.Value(), edit.level,
+                                 RetypedFieldPolicy::Reject, session));
     REQUIRE(session.Actors().Size() == 1);
     auto values = edit.world->With<PrefabCacheActor>(
         session.Actors()[0], [](PrefabCacheActor& value) noexcept {

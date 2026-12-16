@@ -11,7 +11,8 @@
 #include <UiFramework/Lists/TreeView.h>
 
 // Outliner 본체의 끌어 부모 바꾸기 부분이다(24.5절 세부 11 — UE FActorMode::ValidateDrop·
-// OnDrop): 행 끌기 시작, 행 놓기(Attach)·트리 빈 자리 놓기(Detach) 판정과 놓기.
+// OnDrop): 행 끌기 시작, 행 놓기(Attach)·트리 빈 자리와 World 줄 놓기(Detach — 41장 41.4절 6)
+// 판정과 놓기.
 namespace rocks::editor {
 
 namespace {
@@ -98,6 +99,11 @@ ui::DragOverReply OutlinerView::DragOverRow(uint64 key, const ui::DragEvent& eve
     // 행이 받으면 bubble이 여기서 멈춰 빈 자리 표시는 Leave를 받지 못한다 — 지운다(활성 강조는
     // 하나).
     areaHint_.Reset(*this);
+    // World 줄은 뿌리다 — 빈 자리와 같은 떼기다(UE World 줄 drop = 뿌리 폴더, 41장 41.4절 6).
+    if (key == OutlinerWorldItemKey) {
+        return DetachVerdict(*operation);
+    }
+
     World* world = session_.GetWorld();
     const uint32 index = model_.FindByKey(key);
     if (world == nullptr || index == OutlinerNoItem) {
@@ -136,6 +142,13 @@ bool OutlinerView::DropOnRow(uint64 key, const ui::DragEvent& event) noexcept {
         return true;
     }
 
+    if (key == OutlinerWorldItemKey) {
+        WarnOutlinerCommand(
+            OutlinerActions::Detach(Target(), document->Revision(), operation->Actors()),
+            "detach the actors");
+        return true;
+    }
+
     const uint32 index = model_.FindByKey(key);
     WarnOutlinerCommand(OutlinerActions::Attach(Target(), document->Revision(), operation->Actors(),
                                                 model_.Item(index).actor),
@@ -165,23 +178,27 @@ ui::DragOverReply OutlinerView::DragOverArea(const ui::DragEvent& event) noexcep
         return ui::DragOverReply::Unhandled;
     }
 
+    return DetachVerdict(*operation);
+}
+
+ui::DragOverReply OutlinerView::DetachVerdict(OutlinerDragOperation& operation) noexcept {
     World* world = session_.GetWorld();
     const ActorAttachCheck check = world != nullptr
-                                       ? OutlinerActions::CheckDetach(*world, operation->Actors())
+                                       ? OutlinerActions::CheckDetach(*world, operation.Actors())
                                        : ActorAttachCheck::NotActor;
     if (check == ActorAttachCheck::Allowed) {
-        operation->SetVerdict(ui::DragOverReply::Accept, Text(DropRootText));
+        operation.SetVerdict(ui::DragOverReply::Accept, Text(DropRootText));
         return ui::DragOverReply::Accept;
     }
 
     Optional<Text> reason;
-    const uint32 first = model_.FindByActor(operation->Actors()[0]);
+    const uint32 first = model_.FindByActor(operation.Actors()[0]);
     if (check == ActorAttachCheck::NotAttached && first != OutlinerNoItem) {
         reason = Text::Format(DropAtRootText,
                               {{"Name", Text::FromValue(model_.Item(first).label.View())}});
     }
 
-    operation->SetVerdict(ui::DragOverReply::Reject, Move(reason));
+    operation.SetVerdict(ui::DragOverReply::Reject, Move(reason));
     return ui::DragOverReply::Reject;
 }
 

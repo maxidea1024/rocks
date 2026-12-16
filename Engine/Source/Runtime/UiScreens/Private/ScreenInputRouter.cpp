@@ -1,9 +1,12 @@
+#include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <UiScreens/ScreenInputRouter.h>
 
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogScreenInputRouter{"UiScreens"};
 
 uint32 Mask(input::GamepadButton button) noexcept {
     return button < input::GamepadButton::Count ? uint32{1} << static_cast<uint32>(button) : 0;
@@ -12,7 +15,8 @@ uint32 Mask(input::GamepadButton button) noexcept {
 
 ScreenInputRouter::ScreenInputRouter(Allocator& allocator, Application& application,
                                      ScreenContainer& screens) noexcept
-    : app_(application), screens_(screens), adapter_(application), mappings_(allocator) {
+    : app_(application), screens_(screens), adapter_(application), mappings_(allocator),
+      keyScratch_(allocator), keylessLogged_(allocator) {
 }
 
 Result<void> ScreenInputRouter::AddMapping(ScreenActionMapping mapping) noexcept {
@@ -20,9 +24,7 @@ Result<void> ScreenInputRouter::AddMapping(ScreenActionMapping mapping) noexcept
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (mapping.action == Guid{} || mapping.key >= input::Key::Count ||
-        mapping.button > input::GamepadButton::Count ||
-        (mapping.key == input::Key::None && mapping.button == input::GamepadButton::Count)) {
+    if (mapping.action == Guid{}) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -57,6 +59,14 @@ Result<void> ScreenInputRouter::RemoveMapping(Guid domain, Guid action) noexcept
 
 Span<const ScreenActionMapping> ScreenInputRouter::Mappings() const noexcept {
     return mappings_.View();
+}
+
+void ScreenInputRouter::SetActionKeys(const ScreenActionKeys* keys) noexcept {
+    actionKeys_ = keys;
+}
+
+void ScreenInputRouter::Abandon() noexcept {
+    abandoned_ = true;
 }
 
 void ScreenInputRouter::SetInputHost(ScreenInputHost* host,
@@ -187,17 +197,77 @@ void ScreenInputRouter::Observe(ScreenInputDevice device) noexcept {
     }
 }
 
-Result<bool> ScreenInputRouter::Dispatch(input::Key key, uint32 pressed) noexcept {
+Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) noexcept {
+    // 앞 단계의 처리기가 플레이어를 지웠으면 지운 플레이어의 화면 동작을 부르지 않는다.
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
+    // 처리기가 원천을 바꿔도 이 사건은 처음 원천으로 맞춘다(다음 사건부터 — SetActionKeys).
+    const ScreenActionKeys* source = actionKeys_;
+    if (source == nullptr || pressed.IsEmpty()) {
+        return Result<bool>::Success(false);
+    }
+
     for (const auto& mapping : mappings_) {
-        if ((key != input::Key::None && mapping.key == key) || (pressed & Mask(mapping.button))) {
-            auto result = screens_.DispatchAction(mapping.domain, mapping.action);
-            if (!result || result.Value()) {
-                return result;
+        keyScratch_.Clear();
+        if (auto keys = source->KeysFor(mapping.action, keyScratch_); !keys) {
+            return Result<bool>::Failure(keys.Error());
+        }
+
+        if (keyScratch_.IsEmpty()) {
+            // context가 아직 들지 않았으면 정상일 수 있다 — action마다 한 번만 남긴다.
+            bool logged = false;
+            for (const Guid& action : keylessLogged_) {
+                logged = logged || action == mapping.action;
             }
+
+            if (!logged && keylessLogged_.TryPushBack(mapping.action)) {
+                Log::Debug(LogScreenInputRouter,
+                           "Screen action {High}:{Low} has no key in the current input "
+                           "bindings; it matches no press",
+                           mapping.action.high, mapping.action.low);
+            }
+
+            continue;
+        }
+
+        bool matched = false;
+        for (const input::InputKey& key : keyScratch_) {
+            for (const input::InputKey& press : pressed) {
+                matched = matched || key == press;
+            }
+        }
+
+        if (!matched) {
+            continue;
+        }
+
+        auto result = screens_.DispatchAction(mapping.domain, mapping.action);
+        // 처리기가 이 라우터의 플레이어를 지웠으면 막은 것으로 끝난다.
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
+        if (!result || result.Value()) {
+            return result;
         }
     }
 
     return Result<bool>::Success(false);
+}
+
+Result<bool> ScreenInputRouter::DispatchGamepad(uint32 pressed) noexcept {
+    input::InputKey keys[input::GamepadButtonCount];
+    usize count = 0;
+    for (uint32 button = 0; button < input::GamepadButtonCount; ++button) {
+        if (pressed & (uint32{1} << button)) {
+            keys[count++] =
+                input::InputKey::FromGamepadButton(static_cast<input::GamepadButton>(button));
+        }
+    }
+
+    return Dispatch(Span<const input::InputKey>(keys, count));
 }
 
 uint32 ScreenInputRouter::TrackGamepad(const input::InputEvent& event) noexcept {
@@ -232,7 +302,7 @@ void ScreenInputRouter::ObservePointerOrKey(const input::InputEvent& event) noex
 }
 
 void ScreenInputRouter::NoteHandled(const input::InputEvent& event) noexcept {
-    if (routing_) {
+    if (routing_ || abandoned_) {
         return;
     }
 
@@ -284,20 +354,15 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
         return Result<bool>::Success(true);
     }
 
-    // 화면 action 매핑이 먼저다(키보드와 같은 순서). 받으면 패드 상태만 맞춘다.
-    if (pressed) {
-        auto mapped = Dispatch(input::Key::None, pressed);
-        if (!mapped || mapped.Value()) {
-            app_.SyncGamepadState(user, index, pad);
-            return mapped;
-        }
-    }
-
     // 버튼·스틱은 키 경로로 간다(D-pad navigation, South 확인, East 뒤로 — 20.8절). 게임
     // viewport(RouteUnhandled)에서는 UI가 이미 받았으므로 다시 보내지 않는다.
     const auto root = screens_.ActiveRoot();
     if (routeUi && root) {
         auto routed = app_.RouteGamepadState(user, index, pad, root);
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
         if (!routed || routed.Value()) {
             return routed;
         }
@@ -305,6 +370,17 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
 
     if (!pressed) {
         return Result<bool>::Success(false);
+    }
+
+    // UI가 처리하지 않은 새 누름을 화면 동작에 맞춘다(51.6절 "UG2c 세부"). 받으면 패드 상태만
+    // 맞춘다.
+    auto mapped = DispatchGamepad(pressed);
+    if (!mapped || mapped.Value()) {
+        if (!abandoned_) {
+            app_.SyncGamepadState(user, index, pad);
+        }
+
+        return mapped;
     }
 
     // 아무도 받지 않은 뒤로는 화면 뒤로 가기다.
@@ -328,11 +404,20 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         return Result<bool>::Failure(ErrorCode::Busy);
     }
 
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     routing_ = true;
     ROCKS_ON_SCOPE_EXIT {
         routing_ = false;
     };
+    // 설정 적용의 focus 비우기가 focus 잃음 처리기를 부르고 그 처리기가 플레이어를 지울 수 있다.
     (void)ApplyInputConfig();
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     using input::InputEventType;
     const auto mode = screens_.InputConfig().mode;
     const bool allowUi = mode != ScreenInputMode::Game;
@@ -361,19 +446,29 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         return Result<bool>::Success(false);
     }
 
-    if (event.type == InputEventType::KeyDown && !event.repeat) {
-        auto mapped = Dispatch(event.key, 0);
-        if (!mapped || mapped.Value()) {
-            return mapped;
-        }
-    }
-
     auto local = event;
     local.userId = screens_.UserId();
     if (routeUi) {
         auto handled = adapter_.RouteWithin(local, screens_.ActiveRoot());
+        if (abandoned_) {
+            return Result<bool>::Success(true);
+        }
+
         if (!handled || handled.Value()) {
             return handled;
+        }
+    }
+
+    // UI가 처리하지 않은 누름을 화면 동작에 맞춘다(UE Slate가 처리하지 않은 키만 viewport
+    // InputKey로 와서 라우터가 본다 — 51.6절 "UG2c 세부").
+    if ((event.type == InputEventType::KeyDown && !event.repeat) ||
+        event.type == InputEventType::MouseDown) {
+        const input::InputKey press = event.type == InputEventType::KeyDown
+                                          ? input::InputKey::FromKey(event.key)
+                                          : input::InputKey::FromMouseButton(event.mouseButton);
+        auto mapped = Dispatch(Span<const input::InputKey>(&press, 1));
+        if (!mapped || mapped.Value()) {
+            return mapped;
         }
     }
 
@@ -387,6 +482,10 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
         if ((config.DirectionFromKey(event, chord) ||
              config.ActionFromKey(event) == NavigationAction::Accept) &&
             screens_.FocusDesiredTarget()) {
+            return Result<bool>::Success(true);
+        }
+
+        if (abandoned_) {
             return Result<bool>::Success(true);
         }
     }

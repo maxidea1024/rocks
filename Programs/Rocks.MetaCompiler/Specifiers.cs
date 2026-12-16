@@ -97,7 +97,7 @@ internal sealed record PropertySpec(bool Transient, bool ReadOnly, string Catego
     // JSON import가 이 Map을 키별로 병합한다(TextMapMergeByKey — Map 필드만, SchemaValidator RMC2202, Docs/Design/AssetSystem 10.3.1절).
     public bool TextMapMergeByKey { get; init; }
 
-    // World 데이터의 Soft 참조를 레벨·prefab과 함께 읽지 않고 필요할 때 읽는다(LazyLoad — 소프트 참조·struct·InstancedStruct 값과 그
+    // World 데이터의 Soft 참조를 레벨·prefab과 함께 읽지 않고 필요할 때 읽는다(LazyLoad — 소프트 참조·struct·InstancedStruct·PropertyBag 값과 그
     // 컨테이너만, SchemaValidator RMC2202, Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절 — UE TSoftObjectPtr의 지연 의미).
     public bool LazyLoad { get; init; }
 

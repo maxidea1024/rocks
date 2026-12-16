@@ -4,7 +4,7 @@
 
 Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 5장(WT4)의 Strata 몫이다. 40장 단계 표의 WSP1·WSP1b를 이 장이 자세히 정한다. 40장이 500줄 한도에 가까워 장을 따로 둔다. 배치·문구·조작 흐름은 UE 5.8 그대로다.
 
-상태: 개정 2(2026-12-17 — WSP1a 구현에 맞춘 이름·범주 숨김·캡처 알림 숨김).
+상태: 개정 6(2026-12-17 — WSP1d1 구현·리뷰 반영: 레벨 없으면 꺼진 행, 메뉴 등록부 암묵 묶음 순서). 개정 5(2026-12-17 — WSP1d 세부: Sparks 콤보·World Override 절, 단계 WSP1d1–d3). 개정 4(2026-12-17 — WSP1c 세부와 리뷰 반영: 판정 함수 IsWorldSettingsActor(Borrow 없음·오류 그대로), 거르기는 SelectionSet 넣는 관문·unselectable 칸, SpawnActor·AddComponent 거부, 시험).
 
 ### 41.1 확인한 사실
 
@@ -56,25 +56,73 @@ Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 
 
 ### 41.4 WSP1b — 아웃라이너 World 줄
 
-1. **모델.** `OutlinerModel`에 World 항목 하나를 둔다(레벨이 열려 있을 때). Actor 뿌리 항목은 그 자식이다. 키는 Actor 키와 겹치지 않는 고정 값(`OutlinerWorldItemKey` — entityGuid 해시가 낼 수 없는 0)이고 `actor`는 null, label은 레벨 이름이다. 정렬·거르기는 자식에만 걸고 World 항목은 늘 맨 위·늘 보인다(UE 검색 중에도 World 줄이 남는다). 처음 펼쳐 있다.
-2. **행.** 아이콘 `Engine/Content/Editor/Icons/ClassIcons/World.svg`(새 SVG — 지구, 16×16), 글자 "{레벨 이름} (Editor)"(UE `GetWorldDescription`), 툴팁 "The {Level} level. Double-click to edit World Settings."(Loc). Type 열은 "World"다. 이름 바꾸기·끌기 원본·고르기 대상이 아니다(누르면 선택을 비우지 않고 초점만 — UE World 줄은 선택 항목이 아니다).
-3. **동작.**
-   - 두 번 누르기: World Settings 패널 열기(셸 `OpenPanel` — 아웃라이너는 Inspector를 모르므로 패널 id 상수 `ShellWorldSettingsPanelId`를 `ShellPanelIds.h`에 둔다).
-   - 문맥 메뉴(아웃라이너 메뉴 등록부 새 메뉴 `LevelEditor.OutlinerWorldContextMenu`): "Browse to Asset"(아이콘 `FindInContentBrowser` 대응 — 기존 Browse 아이콘, 레벨 에셋을 Asset Browser에서 찾기 — 새 레벨처럼 저장 전이면 비활성), "World Settings"(아이콘 `WorldSettings.svg`).
-   - World 줄 위에 Actor를 끌어 놓으면 Detach(뿌리로 — UE World 줄 drop과 같음).
-   - 키보드: 위·아래 이동은 World 줄도 지난다. Delete·F2는 World 줄에서 아무것도 하지 않는다.
-4. **시험.** LevelEditor 시험(EngineTests): `OutlinerModel_WorldItem`(맨 위·자식·거르기 중에도 보임·키 겹침 없음). self-test(아웃라이너 검사): World 줄이 첫 줄, 두 번 누르기로 World Settings 패널 열림, 문맥 메뉴 두 항목, Actor를 World 줄에 놓으면 Detach. 캡처로 줄 모양 확인.
+UE `FWorldTreeItem`·`SWorldTreeLabel`(`WorldTreeItem.cpp`)·`FActorBrowsingMode`(`ActorBrowsingMode.cpp`)를 따른다.
+
+1. **모델 — World 항목은 Actor 항목 밖의 표지다.**
+   - `OutlinerModel::Rebuild(World&, ObjectHandle level, StringView levelName)`가 성공하면 `HasWorldItem()` 참, `WorldLabel()`은 levelName이다(`Clear`·실패·레벨 handle이 null이면 거짓·빈 글). Actor 항목 번호·`actor` 칸·`FindByKey`·뿌리·자식 API는 그대로다 — World 항목에는 Actor가 없으므로 Actor를 다루는 경로(선택·이름·지우기·끌기)는 World 키를 모른다(`FindByKey`가 `OutlinerNoItem`).
+   - 키는 `OutlinerWorldItemKey = NumericLimits<uint64>::Max()`(OutlinerItem.h)다. Actor 키는 0과 이 값을 비킨다.
+   - 트리(행 원본)는 뿌리 하나 = World 키이고 World 키의 자식이 모델의 Actor 뿌리다. 정렬·거르기는 Actor에만 걸린다 — World 줄은 늘 맨 위이고 검색 중에도 보인다(UE `GetTypeSortPriority` World 먼저, 텍스트 필터는 World 줄을 거르지 않는다).
+   - 레벨을 열면 World 줄을 펼친다 — 모두 펼치기는 자식이 있는 줄만 펼치므로(빈 레벨에서 접힌 채 남는다) 따로 펼친다. 검색 전 펼침 기억에 World 키도 든다(검색을 지우면 접은 World 줄은 접힌 채 돌아온다).
+   - 바닥 줄 Actor 수·고른 수는 World 줄을 세지 않는다.
+   - 레벨 이름은 보기가 `EditorLevelSession::LevelPath`의 마지막 이름으로 넘긴다(셸 `ShellLevels::LevelName`과 같은 규칙 — 경로를 못 읽으면 Warning 뒤 경로 전체).
+2. **행 — 모든 행에 아이콘 칸.**
+   - 이름 앞에 16×16 아이콘 칸, 오른쪽 6(UE `FSceneOutlinerDefaultTreeItemMetrics::IconSize`·`IconPadding`). 색은 글자색(UE `UseForeground`).
+   - Actor 행은 클래스 아이콘이다 — 배치 목록·Attach To와 같은 표(`PlacementCatalog::ClassIconName`, 부모 사슬, 없으면 Actor). 보기가 TypeId마다 기억한다(다시 만들 때마다 사슬을 오르지 않는다). 모델 항목은 `typeId`를 쥔다. 찾지 못하면(타입 등록부 없음·모르는 타입·조회 실패) Actor 아이콘을 쓰고 이유를 담은 Warning을 한 번 남긴다 — 실패는 기억하지 않는다(등록부가 나중에 채워지면 다음 행에서 찾는다).
+   - World 행은 새 `Engine/Content/Editor/Icons/ClassIcons/World.svg`(지구 — 16×16, 다른 클래스 아이콘과 같은 꼴, UE `ClassIcon.World`).
+   - World 행 글자는 `Loc("Outliner.World.Label", "{Level} (Editor)")`(UE `GetWorldDescription` 편집 World), Type 열은 `Loc("Outliner.World.Type", "World")`, 이름 칸 툴팁은 `Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.")`(UE `SWorldTreeLabel` — 이름 칸에 단다). 행이 Actor 항목에 다시 묶이면 툴팁을 뗀다.
+   - 글자 칸(이름·World 이름·Type)은 넘치면 칸 경계에서 자른다(`ElementClipping::OnDemand` — UE `SMultiColumnTableRow` 칸·`STextBlock` 기본). 긴 레벨 이름이 Type 열을 덮지 않는다(WSP1c 병합 뒤 캡처에서 발견).
+   - World 행은 이름 편집이 없다(다시 누름·F2·Rename 명령 모두 — Rename 켜짐은 "고른 것이 Actor 하나"). 끌기 원본이 아니다.
+3. **선택.** World 줄은 트리에서 고를 수 있다(UE `CanInteract` — 편집 World). 트리 선택을 문서 선택으로 보낼 때 World 키는 Actor가 없어 빠진다: World 줄만 고르면 Actor 선택이 비워진다(UE `OnItemSelectionChanged`가 고른 Actor 집합으로 맞추는 것과 같다). World 줄 고름은 트리에만 있다 — 트리를 문서 선택에 맞출 때 Outliner가 보낸 선택이거나, 트리에 고른 Actor 줄이 문서 선택 전부와 같으면(숨은 선택 없음) 남고, 그 밖(밖에서 Actor를 고르거나 비움)이면 풀린다(UE 레벨 선택 동기가 Actor 집합으로 바꾼다). Self-check의 선택 비교는 World 키를 빼고 한다. Delete는 고른 Actor만 지운다(World 줄만이면 꺼짐).
+4. **두 번 누르기.** World 줄 → World Settings 패널 열기(UE `SWorldTreeLabel::HandleDoubleClick` → `OpenWorldSettings`). 아웃라이너는 Inspector를 모르므로 패널 id 상수 `ShellWorldSettingsPanelId`(셸 `ShellPanelIds.h`)와 셸 확장(`ShellExtensions::OpenPanel`)을 쓴다 — LevelEditor 모듈이 패널을 만들 때 넘긴다. 실패는 Warning. Actor 줄 두 번 누르기(UE 뷰포트 카메라 이동)는 뷰포트 단계 몫이다.
+5. **문맥 메뉴.** 같은 메뉴 `LevelEditor.Outliner.ContextMenu`에 동적 묶음 `World`(머리 `Loc("LevelEditor.Outliner.Hierarchy", "Hierarchy")`, 맨 앞)를 더한다. 트리 선택이 World 줄 하나일 때만 채운다(UE `FillDefaultContextBaseMenu` — 고른 항목 하나면 그 항목의 `GenerateContextMenu`).
+   - "Browse to Asset"(아이콘 Asset Options의 Browse와 같은 `BrowseContent`): 셸 브라우징 `ShowAssets({levelId})`. 켜짐은 브라우징이 있고 레벨이 에셋 색인에 있을 때(UE `CanBrowseToAsset` — 저장된 패키지).
+   - "World Settings"(아이콘 `Toolbar/WorldSettings.svg`): 4번과 같다.
+   - 둘 다 툴팁이 없다(UE `FText()`). UE Create Folder·Cleanup Folders는 폴더 단계 몫이다(D5).
+   - 고르지 않은 World 줄을 오른쪽 누르면 그것만 고른다(Actor 행과 같은 규칙 — Actor 선택이 비워진다).
+6. **놓기.** World 줄 위에 Actor를 끌어 놓으면 떼기다(UE World 줄 drop = 뿌리 폴더): 판정·글은 트리 빈 자리와 같다("Move to root", 이미 뿌리면 "{Name} is already assigned to root").
+7. **셸 확장 `ClosePanel(id)`(새 공개 함수).** `OpenPanel`의 짝이다(패널 등록부 `Close` — 오류: 셸에 붙기 전 NotReady, 등록부의 오류). self-test가 연 패널을 닫는다.
+8. **시험.**
+   - EditorTests(LevelEditor): `OutlinerModel_WorldItem`(Rebuild 뒤 World 항목·label, Actor 키가 World 키와 다름, 거르기 중 World 표지 남음·Actor 뿌리만 줄어듦, Clear·레벨 없음이면 없음, 항목 typeId).
+   - self-test(아웃라이너 레벨 흐름 — `OutlinerViewWorldSelfTest.cpp`): 첫 줄이 World 키·글자 "SelfTestLevel (Editor)"·Type "World"·툴팁·아이콘, 검색(맞는 것 없음) 중에도 World 줄, 지우면 펼침 그대로, World 줄 고르기 → 문서 선택 비움·Rename·Delete 꺼짐, 문맥 메뉴 Hierarchy 두 항목(Browse to Asset 켜짐 — 저장 뒤)과 캡처 `OutlinerWorldMenu.ppm`, "World Settings" 실행 → 패널 열림 → 닫기, 두 번 누르기 → 열림 → 닫기, 자식 Actor를 World 줄에 놓기 → 뿌리 → Undo. 행 모양 캡처 `OutlinerWorldRow.ppm`, 두 번 누르기 직전 고른 모양 `OutlinerWorldSelected.ppm`(직접 화면 확인). 패널이 등록되지 않았거나 캡처가 없어 건너뛰면 Info를 남긴다.
 
 ### 41.5 WSP1c — 선택·삭제·후보에서 빼기
 
-1. **선택(D6).** `EditDocument::IsSelectable(ObjectHandle) const`(기본 참). `WorldDocument`는 `World::IsWorldSettingsActor`(없으면 형 검사) 참이면 거짓. `EditCommands::Select`는 edit의 handle 가운데 고를 수 없는 것을 빼고 Warning "{Count} objects cannot be selected (a level's world settings)"를 한 번 남긴다. 남은 것으로 평소대로 한다(바뀜이 없으면 Transaction 없음).
-2. **삭제·교체.** 선택에 들 수 없으므로 편집기 삭제 명령은 닿지 않는다. 경로·스크립트의 `WorldCommands::DestroyObjects`는 대상에 WorldSettings가 있으면 아무것도 지우지 않고 InvalidArgument, Warning "Can't delete or replace a level's world settings."(UE `CanDeleteSelectedActor` 문구 — 런타임 거부보다 먼저 전체를 본다: 일부만 지워지지 않게). Replace Selected Actors 명령은 아직 없다(생기면 같은 검사).
-3. **Inspector 후보.** `ObjectChoiceCollector`가 WorldSettings 형 Actor와 그 Component를 건너뛴다(UE 액터 선택기는 `IsActorDisplayable`로 거른다).
-4. **시험.** EditorTests: `EditCommands_SelectSkipsUnselectable`(WorldSettings만 → 바뀜 없음·Warning, 섞이면 나머지만), `WorldCommands_DestroyRefusesWorldSettings`(섞인 대상 → 하나도 안 지움), `InspectorSource_ObjectChoicesSkipWorldSettings`.
+0. **판정 — `IsWorldSettingsActor(World&, ObjectHandle) -> Result<bool>`**(EditorBackend 공개 헤더 `EditorBackend/WorldEditing/WorldSettingsActorCheck.h`). 객체 형을 `ObjectRegistry::AcquireType`으로 읽고 `TypeRegistry::IsA(형, WorldSettings)`로 본다(Borrow 없음 — 다른 Borrow가 있어도 Busy로 새지 않는다). 프로젝트 WorldSettings 파생도 참이다. Actor가 아니면 거짓, 조회 오류는 그대로 돌려준다(StaleHandle 등 — 아래 쓰는 곳이 각자 처리, "아님"으로 바꾸지 않는다).
+1. **선택(D6).** `EditDocument::IsSelectable(ObjectHandle) const`(기본 참). `WorldDocument`는 0항이 참이면 거짓이다. 조회 오류면 Warning "The selection could not check whether an object is a level's world settings ({Error})" 뒤 거짓(고르지 않는다).
+   - 거르는 자리는 `SelectionSet::BuildNext`의 넣는 관문(admit)이다 — 넣는 쪽 전부(Replace·Add·Toggle의 새 원소)와 명령을 거치지 않는 `Apply`(구조 명령의 `select` 등)가 같은 관문을 지난다. Clear·Remove·Toggle의 빼는 쪽은 거르지 않는다(이미 든 것을 뺄 수 있다).
+   - 뺀 수는 새 칸 `SelectionOutcome::unselectable`이다(같은 handle은 한 번 — `skipped`는 지금처럼 문서 객체가 아닌 handle 수).
+   - Replace가 넣을 것이 하나도 없고 고를 수 없는 것이 있으면 선택을 그대로 둔다(WorldSettings만 누른 Replace가 선택을 비우지 않게 — 바뀜 없음, Transaction 없음).
+   - `EditCommands::Select`는 결과의 `unselectable`이 0이 아니면 Warning "{Count} objects cannot be selected (a level's world settings)"를 한 번 남긴다.
+2. **삭제·교체·만들기.** 선택에 들 수 없으므로 편집기 삭제 명령은 닿지 않는다.
+   - `WorldCommands::DestroyObjects`는 대상 Actor에 WorldSettings가 있으면 아무것도 지우지 않고 거부(`CommandIssue::InvalidTarget`, 그 대상 번호, InvalidArgument), Warning "Can't delete or replace a level's world settings."(UE `CanDeleteSelectedActor` 문구 — 쓰기 전에 전체를 본다: 일부만 지워지지 않게). 판정 오류는 Failed(그 오류)다. Replace Selected Actors 명령은 아직 없다(생기면 같은 검사).
+   - `WorldCommands::SpawnActor`는 WorldSettings 파생 형을 거부한다(`CommandIssue::InvalidValue`, InvalidArgument, Warning "A level's world settings are created with the level and can't be spawned."). Level마다 하나는 World가 만든다 — 떠도는 WorldSettings는 고를 수도 지울 수도 없게 되기 때문이다(UE WorldSettings는 배치 불가 클래스).
+   - `WorldCommands::AddComponent`는 대상이 WorldSettings면 거부한다(`InvalidTarget`, 0, InvalidArgument, Warning "Can't add components to a level's world settings."). WorldSettings에는 Component가 없다(UE Details에도 컴포넌트 추가가 없다) — 그래서 1항·3항은 Actor만 본다.
+3. **Inspector 후보.** `ObjectChoiceCollector`가 WorldSettings 형 Actor(와 그 Component)를 건너뛴다(UE 액터 선택기는 `IsActorDisplayable`로 거른다). 판정 오류는 후보 읽기 오류로 돌려준다(StaleHandle — 순회 사이에 사라진 Actor는 지금처럼 건너뛴다).
+4. **시험.** EditorTests(`WorldSettingsCommandTests.cpp`·Inspector): `WorldSettingsActorCheck_Judges`(기본·파생 WorldSettings 참, 보통 Actor·Component 거짓, 빈 handle 오류), `EditCommands_SelectSkipsUnselectable`(WorldSettings만 → Replace·Add·Toggle 바뀜 없음·`unselectable` 1·Warning, 중복은 한 번, 섞이면 나머지만, Clear·Remove는 거르지 않음, 이미 든 WorldSettings는 Toggle로 빠짐, 만들며 고르기도 관문을 지남), `WorldCommands_DestroyRefusesWorldSettings`(섞인 대상·혼자 → 하나도 안 지움·기록 없음·이유·오류), `WorldCommands_SpawnAndAddComponentRefuseWorldSettings`, `InspectorObjectRef_ChoicesSkipWorldSettings`(Actor 참조 후보, World API로 붙인 Component도 Component 참조 후보에 없음).
 
-### 41.6 WSP1d — World Override(뒤)
+### 41.6 WSP1d — Sparks 콤보·World Override
 
-UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" 절에 해당한다. 툴바에 그 콤보가 없으므로 콤보를 만드는 일과 함께 한다: 콤보 이름·자리(Content 묶음 Add 뒤)·"World Override" 절의 Director 하위 메뉴(`GameDirector` 파생 목록·None·지금 값 체크, Transaction "Set Override Director Class")·"Project Settings" 절. 그리고 Ignis 요청대로 Strata self-test가 유효 override가 Tryout의 실제 Director가 되는지 본다. 세부는 착수 때 이 절에 먼저 적는다.
+UE Blueprints 콤보(`LevelEditorToolBar.cpp:1485–1494` 등록, `:1867–2000` 메뉴)의 "World Override"·"Project Settings" 절이다([WorldSettings](../WorldSettings/05-Editor.ko.md) 5.4절). 툴바에 그 콤보가 없으므로 콤보를 만드는 일과 함께 한다.
+
+**UE 구조(확인).** 콤보 `OpenBlueprint`(글 "Blueprints", 툴팁 "List of world Blueprints available to the user for editing or creation.", Content 묶음 Add 다음)의 메뉴 `LevelEditor.LevelEditorToolBar.OpenBlueprint`는 절 넷이다 — Blueprint Class·Level Blueprints·Project Settings(`ProjectSettingsClasses`)·World Override(`WorldSettingsClasses`). 두 설정 절은 같은 동적 항목(`CreateGameModeSubMenu` `:624–668`)이다: 라디오 하위 메뉴 행 "GameMode: {Class}"(없으면 World는 "GameMode: Not overridden!", Project는 "GameMode: New..." — `:900–918`), 체크는 World 행이 override가 있을 때·Project 행이 없을 때(어느 값이 실제로 쓰이는지), 툴팁 "Select, edit, or create a new {Class} blueprint for the {world|project}". 그 하위 메뉴(`GetBlueprintSettingsSubMenu` `:815–870`)는 Edit 절(지금 클래스 열기)·"Create..."·"Select {RootClass} Class"(하위 메뉴 — 머리 "Select {RootClass} class"의 클래스 선택기, None 포함, 뿌리 클래스 포함 — `:400–425`)·"Game Mode Classes" 절(GameState·Pawn·HUD·PlayerController)이다. 고르면 World는 Transaction "Set Override Game Mode Class"로 `DefaultGameMode`, Project는 Maps 절 `GlobalDefaultGameMode`를 쓰고 저장한다(`:955–975`).
+
+**단계.** WSP1d1 콤보·World Override → WSP1d2 Inspector 행 후보 거름 → WSP1d3 Project Settings 절. Blueprint Class·Level Blueprints 절, "Create..."·Edit 항목, Director Classes 절(UE Game Mode Classes)은 Sparks 클래스 만들기·LevelScript 단계 몫이다(지금 GameDirector가 고를 하위 클래스 칸이 Sparks 쪽에 없다).
+
+1. **WSP1d1 — 콤보와 World Override 절.**
+   - **UiFramework `MenuBuilder::AddSubMenu(label, fill, MenuAction action)`(새 overload — UE `AddSubMenu(…, FUIAction, EUserInterfaceActionType)`).** 행이 action의 `check`·`isChecked`·`canExecute`·`icon`·`toolTip`을 쓴다. `execute`는 쓰지 않는다(누르면 하위 메뉴가 열린다 — UE 같다). 기존 두 인자 overload는 빈 action이다.
+   - **셸 이름.** Add 콤보 항목 이름을 공개 상수 `ShellToolBarAddContentEntry = "AddContent"`(ShellMenuNames.h)로 옮기고, 콤보 자리 이름 `ShellToolBarSparksEntry = "OpenSparks"`를 둔다(셸 self-test가 LevelEditor를 모른 채 찾는다 — `ShellWorldSettingsPanelId`와 같은 방식).
+   - **콤보(LevelEditor `WorldOverrideMenu` — 새 파일 `Private/WorldOverride/`).** 메뉴 `LevelEditor.MainToolBar.Sparks`를 등록하고 `Shell.MainToolBar`·Content 묶음에 SubMenu 항목 `OpenSparks`를 `AddContent` 뒤에 단다: 글 `Loc("LevelEditor.ToolBar.Sparks", "Sparks")`, 툴팁 `Loc("LevelEditor.ToolBar.SparksToolTip", "List of world Sparks classes available to the user for editing or creation.")`, 아이콘 `Engine/Content/Editor/Icons/Toolbar/Sparks.svg`(새 SVG — 불꽃 둘, 16×16, 흰 선 1.3, 다른 툴바 아이콘과 같은 꼴). LevelEditor는 `Gameplay`를 비공개 의존에 더한다(`GameDirector` 형).
+   - **"World Override" 절.** 동적 묶음 `WorldSettingsClasses`, 머리 `Loc("LevelEditor.Sparks.WorldOverride", "World Override")`. 행은 늘 하나다(UE는 World가 늘 있어 행이 늘 보인다 — 빈 팝업을 열지 않는다). 채우기 문맥에 `LevelEditorMenuContext`·열린 레벨·유효 WorldSettings가 없으면 같은 행이 꺼진 채 "Director: Not overridden!"이다(꺼진 하위 메뉴 행은 열리지 않는다). 문맥 없음과 NotFound가 아닌 읽기 오류는 Warning 한 번이다(여닫을 때마다 되풀이하지 않는다 — 레벨 없음·WorldSettings 없음은 정상이라 남기지 않는다). 행:
+     - 글 `Loc("LevelEditor.Sparks.DirectorLabel", "Director: {Class}")`(`{Class}`는 지금 override의 표시 이름 — `TypeDisplayName`), override가 비면 `Loc("LevelEditor.Sparks.DirectorNotOverridden", "Director: Not overridden!")`. 형을 못 읽으면(등록부에 없음) 표시 이름 대신 TypeId 글이고 Warning 한 번이다(메뉴를 열 때마다 되풀이하지 않는다).
+     - 체크(Radio)는 override가 있을 때 참이다(UE `IsGameModeActive`). 툴팁 `Loc("LevelEditor.Sparks.DirectorToolTip", "Select the GameDirector class for the world")`(UE 문구에서 지금 없는 edit·create를 뺐다 — 생기면 UE 문구로).
+     - 하위 메뉴: 하위 메뉴 행 `Loc("LevelEditor.Sparks.SelectDirectorClass", "Select GameDirector Class")`(툴팁 `Loc("LevelEditor.Sparks.SelectDirectorClassToolTip", "Select a GameDirector class and assign it to the world")`). 그 하위 메뉴는 머리 `Loc("LevelEditor.Sparks.SelectDirectorClassHeading", "Select GameDirector class")`의 라디오 항목 목록이다 — 맨 앞 `Loc("LevelEditor.Sparks.None", "None")`, 뒤로 후보. 지금 값(비면 None)이 체크다.
+   - **후보(`CollectDirectorClasses(TypeRegistry&, Array<DirectorClassChoice>&)`).** 등록된 클래스 중 `GameDirector`이거나 파생이고(UE `bShowObjectRootClass`) Abstract·Deprecated·HiddenInPicker가 아닌 것, 원문 표시 이름 byte 순(같으면 TypeId 순 — Inspector 클래스 후보와 같은 규칙). 오류는 등록부 것(목록 읽기·형 빌리기)이고, 그때 하위 메뉴는 None만 보이고 Warning이다.
+   - **쓰기(`SetDirectorOverride(const OutlinerEditTarget&, TypeId type)`).** 유효 WorldSettings(`World::WorldSettingsActor`)의 `directorOverride`에 `FieldValue{ClassReference, guid = type}`을 `EditCommands::SetProperty`(제목 `"Set Override Director Class"` — Transaction 하나·undo 하나)로 쓴다. 지금 값과 같으면 아무것도 하지 않는다(기록 없음 — 성공). 레벨·WorldSettings 없음은 Rejected(UnknownDocument·InvalidTarget), 명령 결과는 그대로 돌려준다. 메뉴 동작은 실패면 Warning "The Director override could not be set ({Status}, {Issue}, {Error})"이다(Select 메뉴와 같은 꼴).
+   - **켜짐.** 목록 항목은 레벨이 열렸고 읽기 전용이 아닐 때 켜진다(`EditorLevelSession::IsReadOnly`). Tryout 중에도 켜진다(World Settings 패널과 같다 — 편집 World를 고친다, 다음 Play부터 쓰인다).
+   - **시험(EditorTests LevelEditor `WorldOverrideMenuTests.cpp`).** `WorldOverrideMenu_CollectsDirectorClasses`(뿌리·파생 포함, C++ 추상·GameDirector 아닌 Actor 제외, 원문 이름 순, 앞서 든 값 비움), `WorldOverrideMenu_SetsOverride`(쓰기 → 값·기록 하나·제목, 같은 값은 기록 없음, 다른 값·None도 기록 하나, undo마다 하나씩 되돌림, GameDirector 아닌 Actor 형도 필드는 받음 — 거름은 목록·값 검사는 맵 열기), `WorldOverrideMenu_RejectsWithoutTarget`(문서·명령 없음 UnknownDocument, 문맥 없으면 꺼짐). 시험 Director 형은 시험 파일의 native 형이다(Gameplay 쪽 reflected 시험 형이 없어 HiddenInPicker·Deprecated 제외는 같은 판정을 쓰는 Inspector 클래스 후보 시험이 본다). 행 글·체크는 self-test가 본다. ToolElements `ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections`가 action overload(라디오·툴팁·누르면 열기만)를 본다.
+   - **self-test(셸 검사 — 툴바 블록은 `CheckToolBar`, 고르기는 `PickSparksDirector`(ShellSelfTest.cpp — Tryout 검사가 Play 전에 부르는 delegate), 확인은 `ShellSelfTestTryout.cpp`).** 콤보 `OpenSparks`가 등록돼 있으면: Add 다음 블록이고 아이콘이 Sparks인지(뒤 블록이 한 칸 밀림), 레벨이 없을 때(`CheckToolBar`) 열면 꺼진 "Director: Not overridden!" 행 하나인지, 콤보를 열어 World Override 행 → "Select GameDirector Class" → 대상 행까지 하위 메뉴를 실제로 연 모양을 캡처(`ToolBarSparksMenu.ppm`)하고 대상 행을 누른다. 대상은 후보 중 `GameDirector`가 아닌 첫 클래스, 없으면 `GameDirector`다(Strata 기본 모듈에는 파생 Director가 없다 — 다른 형으로 갈리는 경우는 EditorBackend `TryoutSession_MainLevelOverrideDecidesDirector`가 본다). 그 뒤 레벨 WorldSettings의 `directorOverride`가 대상이고 다시 연 행 글이 "Director: {대상}"·체크인지, Play 뒤 Tryout World의 Director(`GameplayWorldSubsystem::Director`)의 형이 대상인지(Ignis 요청), Stop 뒤 Undo가 override를 비우는지 본다. 콤보가 없으면 Info를 남기고 건너뛴다.
+2. **WSP1d2 — Inspector Director Override 행 후보.** WorldSettings 3장(`directorOverride` 기반 거름)이 이 행의 후보 거름을 Strata에 맡겼다(World는 Gameplay를 몰라 메타데이터 `AllowedTypes`로 `GameDirector`를 적지 못한다). 세부는 착수 때 여기에 적는다(Inspector 배치의 필드 형 거름 API와 Inspector 모듈의 Gameplay 의존).
+3. **WSP1d3 — "Project Settings" 절.** UE처럼 World Override 앞에 둔다: 행 "Director: {Class}"(비면 "Director: New..." 대신 Rocks에는 만들기가 없으므로 "Director: GameDirector" — 실제로 쓰이는 기본), 체크는 World override가 없을 때, 고르면 `MapsSettings::globalDefaultDirector`(Maps 절, 프로젝트 층)를 쓰고 저장한다. 설정 쓰기는 지금 SettingsEditor 비공개(`SettingsTarget`)라 공개 쓰기 API가 먼저다. 세부는 착수 때 여기에 적는다.
 
 ### 41.7 개정 이력
 
@@ -82,3 +130,7 @@ UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" �
 | --- | --- | --- |
 | 1 | 2026-12-17 | 초판: 확인한 사실, 결정 D1–D6, 단계 WSP1a(패널·여는 길·프로젝트 클래스)·WSP1b(World 줄)·WSP1c(선택·삭제·후보)·WSP1d(World Override — 뒤) |
 | 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험, WorldSettings 클래스 배치가 Actor `hidden`을 숨김(WT5a 뒤 — UE FWorldSettingsDetails) |
+| 3 | 2026-12-17 | WSP1b 세부(41.4절): World 항목은 Actor 항목 밖의 표지(키 `OutlinerWorldItemKey`)·트리 뿌리 하나, 모든 행 아이콘 칸(클래스 아이콘 — UE IconSize·IconPadding), World 줄 고르기(UE CanInteract — Actor 선택 비움), 같은 문맥 메뉴의 Hierarchy 동적 묶음(별도 메뉴 아님 — UE FillDefaultContextBaseMenu), 놓기는 빈 자리 떼기와 같은 판정, 셸 확장 `ClosePanel`. 리뷰 반영: World 줄 고름 유지 규칙(트리 Actor 줄 = 문서 선택 전부), null 레벨은 표지 없음, World 줄 따로 펼침, 클래스 아이콘 실패 Warning 한 번·기억 안 함, 툴팁 떼기, self-test 건너뜀 Info·두 번째 캡처 |
+| 4 | 2026-12-17 | WSP1c 세부(41.5절)와 리뷰 반영, 41.4절 2 행 글자 칸 OnDemand 자르기: 판정 `IsWorldSettingsActor`(형 질의 — Borrow 실패를 "아님"으로 바꾸지 않음), 거르기는 `SelectionSet::BuildNext` 넣는 관문(명령 밖 Apply·Toggle 빼기·Clear 정합)·`SelectionOutcome::unselectable`, Replace에 넣을 것이 없으면 그대로, DestroyObjects 거부 InvalidTarget·대상 번호, SpawnActor·AddComponent의 WorldSettings 거부, Inspector 시험 `InspectorObjectRef_ChoicesSkipWorldSettings` |
+| 5 | 2026-12-17 | WSP1d 세부(41.6절): UE Blueprints 콤보 구조 확인, 단계 WSP1d1(Sparks 콤보·World Override 절·`MenuBuilder::AddSubMenu` action overload·후보·쓰기·self-test Tryout Director)·WSP1d2(Inspector 행 후보 — WorldSettings 3장이 맡긴 것)·WSP1d3(Project Settings 절) |
+| 6 | 2026-12-17 | WSP1d1 구현·리뷰 반영(41.6절 1): 문맥·레벨·WorldSettings가 없으면 꺼진 Director 행(빈 팝업 없음 — UE 행이 늘 있음), 문맥 없음·NotFound 아닌 읽기 오류 Warning 한 번. LevelEditor가 셸보다 먼저 툴바 Content 묶음에 콤보를 더해 Content가 File 앞에 서던 것은 메뉴 등록부 쪽 고침(25장 STD75 개정 7 — 암묵 묶음은 처음 선언 때 선언 순서 자리). self-test Sparks 블록은 아이콘까지 본다 |

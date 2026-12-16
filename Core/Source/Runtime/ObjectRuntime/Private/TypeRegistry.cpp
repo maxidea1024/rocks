@@ -294,6 +294,21 @@ bool TypeRegistry::IsCurrentRecord(const void* pointer) const noexcept {
     return !static_cast<const Record*>(pointer)->retired;
 }
 
+bool TypeRegistry::HoldsRecord(TypeRegistrationToken token) const noexcept {
+    platform::LockGuard lock(gate_);
+    if (token.registry != domain_) {
+        return false;
+    }
+
+    for (const Record* record = records_; record; record = record->next) {
+        if (record->generation == token.generation && record->schema.id == token.type) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 void TypeRegistry::Release(void* pointer) noexcept {
     platform::LockGuard lock(gate_);
     auto* record = static_cast<Record*>(pointer);
@@ -388,8 +403,53 @@ void TypeRegistry::DestroyRecord(Record* record) noexcept {
     }
 }
 
+// Busy로 끝난 해제·되돌리기는 lease 0인 묶음 배치를 거둔 뒤 한 번 다시 한다(리플렉션 B9n4a —
+// 배치는 멤버 타입을 의존으로 붙잡는다). 거둔 것이 없으면 처음 결과 그대로다. Collect 안의 배치
+// 해제가 여기로 다시 들어오면 Collect는 재진입 표지로 0이라 다시 하지 않는다.
+Result<bool> TypeRegistry::CollectIdleBagLayouts() noexcept {
+    if (propertyBags_.Count() == 0) {
+        return Result<bool>::Success(false);
+    }
+
+    auto collected = propertyBags_.Collect();
+    if (!collected) {
+        return Result<bool>::Failure(collected.Error());
+    }
+
+    return Result<bool>::Success(collected.Value() != 0);
+}
+
 Result<TypeRegistrationToken> TypeRegistry::RevertRevision(TypeRegistrationToken current,
                                                            const TypeLease& previous) noexcept {
+    auto reverted = RevertRevisionOnce(current, previous);
+    if (reverted || reverted.Error() != ErrorCode::Busy) {
+        return Move(reverted);
+    }
+
+    auto collected = CollectIdleBagLayouts();
+    if (!collected) {
+        return Result<TypeRegistrationToken>::Failure(collected.Error());
+    }
+
+    return collected.Value() ? RevertRevisionOnce(current, previous) : Move(reverted);
+}
+
+Result<void> TypeRegistry::Unregister(TypeRegistrationToken token) noexcept {
+    auto removed = UnregisterOnce(token);
+    if (removed || removed.Error() != ErrorCode::Busy) {
+        return Move(removed);
+    }
+
+    auto collected = CollectIdleBagLayouts();
+    if (!collected) {
+        return Result<void>::Failure(collected.Error());
+    }
+
+    return collected.Value() ? UnregisterOnce(token) : Move(removed);
+}
+
+Result<TypeRegistrationToken> TypeRegistry::RevertRevisionOnce(TypeRegistrationToken current,
+                                                               const TypeLease& previous) noexcept {
     using Out = Result<TypeRegistrationToken>;
     if (platform::CurrentThreadId() != ownerThread_) {
         return Out::Failure(ErrorCode::WrongThread);
@@ -506,7 +566,7 @@ Result<TypeRegistrationToken> TypeRegistry::RevertRevision(TypeRegistrationToken
     return Out::Success({domain_, restored->generation, restored->schema.id});
 }
 
-Result<void> TypeRegistry::Unregister(TypeRegistrationToken token) noexcept {
+Result<void> TypeRegistry::UnregisterOnce(TypeRegistrationToken token) noexcept {
     if (platform::CurrentThreadId() != ownerThread_) {
         return Result<void>::Failure(ErrorCode::WrongThread);
     }

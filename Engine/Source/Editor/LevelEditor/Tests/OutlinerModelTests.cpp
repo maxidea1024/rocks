@@ -14,7 +14,8 @@
 // Outliner 모델 시험이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a3): 루트 부착
 // 계층(다른 레벨·부모 없음은 뿌리), Item Label 정렬(대소문자 무시·오름·내림·같은 값은 Spawn 순)과
 // Type 정렬, 거르기(맞는 항목의 조상이 든다·수), 다시 만들기 뒤 키 안정(0 아님·유일·파괴 대기
-// 빠짐), 빈 label은 타입 이름, 레벨 없음.
+// 빠짐), 빈 label은 타입 이름, 레벨 없음, World 줄 표지(41장 41.4절 1 — 키 겹침 없음·거르기 중
+// 남음·항목 타입).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -29,6 +30,8 @@ using editor::OutlinerSortColumn;
 namespace {
 
 constexpr double FrameSeconds = 1.0 / 60.0;
+// World 줄 이름으로 넘기는 레벨 이름이다(41장 41.4절 1).
+constexpr StringView OutlinerTestLevelName = "Main";
 
 // Type 열 정렬을 보는 두 번째 Actor 타입이다.
 class OutlinerLampActor final : public Actor {
@@ -160,7 +163,7 @@ TEST(OutlinerModel_HierarchyFollowsRootAttachment) {
     REQUIRE(fixture.Attach(grandchild, child));
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.ItemCount() == 4u);
     // 0번 WorldSettings는 행이 없다(Docs/Design/WorldSettings 5.3절 — UE IsActorDisplayable).
     const ObjectHandle settings = fixture.world->LevelWorldSettings(fixture.Level());
@@ -196,7 +199,7 @@ TEST(OutlinerModel_HierarchyFollowsRootAttachment) {
     auto detached = fixture.world->With<SceneComponent>(
         fixture.RootOf(child), [](SceneComponent& scene) noexcept { return scene.Detach(); });
     REQUIRE(detached.IsOk());
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.RootCount() == 3u);
     CHECK(model.Item(model.FindByActor(child)).parent == OutlinerNoItem);
 }
@@ -213,7 +216,7 @@ TEST(OutlinerModel_SortsByLabelAndType) {
     REQUIRE(!firstSame.IsNull() && !secondSame.IsNull());
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     REQUIRE(model.RootCount() == 5u);
     // 처음은 Item Label 오름(대소문자 무시)이고 같은 값은 Spawn 순이다.
     CHECK(model.SortColumn() == OutlinerSortColumn::Label);
@@ -259,7 +262,7 @@ TEST(OutlinerModel_FilterKeepsAncestors) {
     REQUIRE(fixture.Attach(child, parent));
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(!model.IsFiltering());
     CHECK(model.CountActors().total == 3u);
     CHECK(model.CountActors().shown == 3u);
@@ -288,7 +291,7 @@ TEST(OutlinerModel_FilterKeepsAncestors) {
     CHECK(model.RootCount() == 0u);
     CHECK(model.CountActors().shown == 0u);
     REQUIRE(model.SetFilter("lamp").IsOk());
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.IsFiltering());
     CHECK(model.CountActors().shown == 2u);
 
@@ -308,7 +311,7 @@ TEST(OutlinerModel_KeysStayStableAcrossRebuilds) {
     REQUIRE(!first.IsNull() && !second.IsNull() && !third.IsNull());
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     const uint64 firstKey = model.Item(model.FindByActor(first)).key;
     const uint64 secondKey = model.Item(model.FindByActor(second)).key;
     const uint64 thirdKey = model.Item(model.FindByActor(third)).key;
@@ -325,7 +328,7 @@ TEST(OutlinerModel_KeysStayStableAcrossRebuilds) {
         first, [](Actor& value) noexcept { return value.SetLabel("Renamed"); });
     REQUIRE(renamed.IsOk());
     REQUIRE(fixture.world->DestroyActor(second).IsOk());
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.ItemCount() == 2u);
     CHECK(model.FindByActor(second) == OutlinerNoItem);
     CHECK(model.FindByKey(secondKey) == OutlinerNoItem);
@@ -344,7 +347,7 @@ TEST(OutlinerModel_EmptyLabelShowsTypeName) {
     REQUIRE(!unnamed.IsNull() && !named.IsNull());
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     const OutlinerItem& empty = model.Item(model.FindByActor(unnamed));
     CHECK(empty.labelEmpty);
     CHECK(!empty.type.IsEmpty());
@@ -363,15 +366,68 @@ TEST(OutlinerModel_OtherLevelListsNothing) {
     REQUIRE(!fixture.Spawn("Actor").IsNull());
 
     OutlinerModel model(fixture.allocator);
-    REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
     CHECK(model.ItemCount() == 1u);
     // 레벨이 다르면(여기서는 null) 아무것도 들지 않는다.
-    REQUIRE(model.Rebuild(*fixture.world, ObjectHandle{}).IsOk());
+    REQUIRE(model.Rebuild(*fixture.world, ObjectHandle{}, OutlinerTestLevelName).IsOk());
     CHECK(model.ItemCount() == 0u);
     CHECK(model.RootCount() == 0u);
     CHECK(model.CountActors().total == 0u);
     model.Clear();
     CHECK(model.ItemCount() == 0u);
+}
+
+// World 줄(41장 41.4절 1 — UE FWorldTreeItem): Rebuild가 표지와 이름을 세우고, Actor 키는 World
+// 키와 겹치지 않으며 FindByKey가 World 키를 찾지 않는다. 거르기는 Actor 뿌리만 줄이고 표지는
+// 남는다. 항목은 타입을 쥔다(행 클래스 아이콘). Clear면 표지가 없다.
+TEST(OutlinerModel_WorldItem) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle lamp = fixture.Spawn<OutlinerLampActor>("Lamp");
+    const ObjectHandle plain = fixture.Spawn("Plain");
+    REQUIRE(!lamp.IsNull() && !plain.IsNull());
+
+    OutlinerModel model(fixture.allocator);
+    CHECK(!model.HasWorldItem());
+    CHECK(model.WorldLabel().IsEmpty());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(model.HasWorldItem());
+    CHECK(model.WorldLabel() == OutlinerTestLevelName);
+    CHECK(model.FindByKey(editor::OutlinerWorldItemKey) == OutlinerNoItem);
+    for (uint32 i = 0; i < model.ItemCount(); ++i) {
+        CHECK(model.Item(i).key != editor::OutlinerWorldItemKey);
+        CHECK(model.Item(i).key != 0u);
+    }
+
+    const uint32 lampIndex = model.FindByActor(lamp);
+    const uint32 plainIndex = model.FindByActor(plain);
+    REQUIRE(lampIndex != OutlinerNoItem);
+    REQUIRE(plainIndex != OutlinerNoItem);
+    CHECK(model.Item(lampIndex).typeId == ObjectTypeIdOf<OutlinerLampActor>());
+    CHECK(model.Item(plainIndex).typeId == ObjectTypeIdOf<Actor>());
+    CHECK(model.RootCount() == 2u);
+
+    // 맞는 것이 없는 검색: Actor 뿌리는 비지만 World 표지는 남는다(UE 검색 중에도 World 줄).
+    REQUIRE(model.SetFilter("NoSuchActor").IsOk());
+    CHECK(model.RootCount() == 0u);
+    CHECK(model.HasWorldItem());
+    CHECK(model.CountActors().shown == 0u);
+    CHECK(model.CountActors().total == 2u);
+    REQUIRE(model.SetFilter("").IsOk());
+    CHECK(model.RootCount() == 2u);
+
+    // 다시 만들면 새 이름이고, Clear면 표지·이름이 없다.
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), "Other").IsOk());
+    CHECK(model.WorldLabel() == StringView("Other"));
+    // 레벨이 없으면(null) World 표지도 없다.
+    REQUIRE(model.Rebuild(*fixture.world, ObjectHandle{}, OutlinerTestLevelName).IsOk());
+    CHECK(!model.HasWorldItem());
+    CHECK(model.WorldLabel().IsEmpty());
+    REQUIRE(model.Rebuild(*fixture.world, fixture.Level(), OutlinerTestLevelName).IsOk());
+    CHECK(model.HasWorldItem());
+    model.Clear();
+    CHECK(!model.HasWorldItem());
+    CHECK(model.WorldLabel().IsEmpty());
 }
 
 } // namespace outliner_model_tests_file

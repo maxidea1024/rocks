@@ -13,6 +13,7 @@
 #include <EditorFramework/Menus/LevelEditorMenuContext.h>
 #include <Localization/Loc.h>
 #include <UiCore/Element.h>
+#include <UiCore/VectorImageKey.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
@@ -41,8 +42,10 @@ class EditorAssetSession;
 class EditorCommands;
 class EditorLevelSession;
 class MenuRegistry;
+class OutlinerDragOperation;
 class OutlinerRow;
 class OutlinerRowSource;
+class ShellExtensions;
 struct PanelSelfCheckContext;
 enum class OutlinerMenuSection : uint8;
 
@@ -52,6 +55,21 @@ inline constexpr TextLiteral OutlinerSearchHintText = Loc("Outliner.SearchHint",
 // 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
 inline constexpr usize OutlinerLabelColumn = 0;
 inline constexpr usize OutlinerTypeColumn = 1;
+
+// World 줄 글·아이콘이다(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 2 — UE
+// FWorldTreeItem GetWorldDescription·SWorldTreeLabel 툴팁·ClassIcon.World).
+inline constexpr TextLiteral OutlinerWorldLabelText =
+    Loc("Outliner.World.Label", "{Level} (Editor)");
+inline constexpr TextLiteral OutlinerWorldTypeText = Loc("Outliner.World.Type", "World");
+inline constexpr TextLiteral OutlinerWorldToolTipText =
+    Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.");
+inline constexpr ui::VectorImageKey OutlinerWorldIcon =
+    ui::VectorImageKey::FromPath("ClassIcons/World");
+// World 줄 문맥 메뉴 항목이다(41.4절 5 — UE FWorldTreeItem::GenerateContextMenu, 툴팁 없음).
+inline constexpr TextLiteral OutlinerBrowseToWorldText =
+    Loc("Outliner.World.BrowseToAsset", "Browse to Asset");
+inline constexpr TextLiteral OutlinerOpenWorldSettingsText =
+    Loc("Outliner.World.WorldSettings", "World Settings");
 
 // Outliner 본체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·STD64·세부 11 — 견본
 // OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(Item Label·Type),
@@ -116,6 +134,12 @@ public:
         menuContext_ = context;
     }
 
+    // 셸 확장이다(World 줄이 World Settings 패널을 연다 — 41장 41.4절 4, 셸 모듈 수명). null이면
+    // 그 동작이 Warning 뒤 아무것도 하지 않는다(셸 밖 시험).
+    void SetExtensions(ShellExtensions* extensions) noexcept {
+        extensions_ = extensions;
+    }
+
     // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
     const ui::CommandList* Commands() const noexcept {
         return commands_.Get();
@@ -144,6 +168,10 @@ public:
 
     // 검색 상자·이름 편집 상자의 클립보드다(플랫폼 창 모듈).
     static ui::Platform ClipboardPlatform() noexcept;
+
+    // type의 클래스 아이콘이다(41장 41.4절 2 — 배치 목록과 같은 표, TypeId마다 기억한다). 타입
+    // 등록부가 없거나 찾지 못하면 Actor 아이콘이다(Warning 한 번 — 실패는 기억하지 않는다).
+    ui::VectorImageKey ClassIcon(TypeId type) noexcept;
 
     // 지금 바닥 줄의 수다(self-test — 거르기에 든 Actor·고른 수).
     OutlinerActorCounts FooterCounts() const noexcept {
@@ -224,6 +252,8 @@ private:
     void OnTreeSelectionChanged(ui::SelectionCause cause) noexcept;
     // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
     void SyncTreeSelection() noexcept;
+    // 트리의 Actor 고름(World 줄 뺌)이 문서 선택 전부이고 wanted(보이는 문서 선택 키)와 같은지다.
+    bool TreeShowsDocumentSelection(Span<const uint64> wanted) const noexcept;
     // 트리에서 key 행만 고르고 문서 선택 명령을 한 번 보낸다(오른쪽 누름 — Select 기록 하나).
     void SelectOnlyRow(uint64 key) noexcept;
     void RevealKey(uint64 key) noexcept;
@@ -290,6 +320,27 @@ private:
     // 열린 확인 대화상자를 닫는다(대답 없이 — 소멸자·새 물음).
     void CloseEditConfirm() noexcept;
 
+    // World 줄이다(41장 41.4절 — OutlinerViewWorld.cpp). 트리 선택이 World 줄 하나인지다(문맥
+    // 메뉴 Hierarchy 묶음).
+    bool IsOnlyWorldSelected() const noexcept;
+    // World 묶음을 채운다(World 줄 하나를 골랐을 때만 — Browse to Asset·World Settings).
+    void FillWorldSection(ui::MenuBuilder& menu) noexcept;
+    // 레벨 에셋을 브라우저에서 보인다(브라우징이 있고 레벨이 색인에 있을 때 켜짐 — 실패는 Warning).
+    bool CanBrowseToWorld() const noexcept;
+    void BrowseToWorld() noexcept;
+    // World Settings 패널을 연다(셸 확장 — 실패는 Warning).
+    void OpenWorldSettings() noexcept;
+    // 트리 행 두 번 누르기다(World 줄이면 World Settings — Actor 줄은 뷰포트 단계 몫).
+    void OnItemDoubleClicked(uint64 key) noexcept;
+    // 떼기 판정이다(트리 빈 자리·World 줄 — 장식 글을 정한다).
+    ui::DragOverReply DetachVerdict(OutlinerDragOperation& operation) noexcept;
+    // 지금 레벨 경로의 마지막 이름이다(World 줄 이름 — 경로를 못 읽으면 Warning 뒤 경로 전체).
+    void LevelName(String& out) const noexcept;
+    // World 줄 self-test다(41.4절 8 — OutlinerViewWorldSelfTest.cpp). parent에 child가 붙은 열린
+    // 레벨(저장됨)에서 부르고 끝나면 같은 부착이다.
+    bool CheckWorldRow(ObjectHandle parent, ObjectHandle child,
+                       const PanelSelfCheckContext& context) noexcept;
+
     // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp). context의
     // capture로 메뉴 화면을 남긴다.
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
@@ -334,6 +385,11 @@ private:
     SharedPtr<EditConfirmToken> editConfirmToken_;
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
+    ShellExtensions* extensions_ = nullptr;
+    // TypeId별 클래스 아이콘 이름이다(PlacementCatalog 표의 정적 글 — ClassIcon).
+    HashMap<TypeId, StringView> classIcons_;
+    // 클래스 아이콘을 찾지 못한 Warning을 남겼다(행마다 되풀이하지 않는다).
+    bool classIconWarned_ = false;
     SharedPtr<ui::CommandList> commands_;
     // LevelEditor 셋 목록이다(선택 단축키 — 없을 수 있다).
     SharedPtr<ui::CommandList> levelCommands_;

@@ -111,6 +111,17 @@ usize StatusDigits(usize value) noexcept {
     return digits;
 }
 
+// 표 칸 폭으로 셀 글자 수(code point 수)다. 영역 이름은 검사한 UTF-8(키·파일 이름)이라 실패하면
+// 내부 오류다.
+usize StatusWidth(StringView text) noexcept {
+    auto counted = text.TryCountCodePoints();
+    if (!counted) {
+        platform::Fatal("text-status got an area name that is not valid UTF-8");
+    }
+
+    return counted.Value();
+}
+
 void StatusPad(StringBuilderBase& line, usize count) noexcept {
     for (usize index = 0; index < count; ++index) {
         line.Append(StatusPadding);
@@ -123,7 +134,7 @@ public:
     explicit TextStatusCommandRun(CommandletOutput& output) noexcept
         : tool_(StatusName, StatusUsageText, output), cultures_(tool_.TextMemory()),
           states_(tool_.TextMemory()), textEntries_(tool_.TextMemory()), words_(tool_.TextMemory()),
-          rows_(tool_.TextMemory()), metadataAreas_(tool_.TextMemory()),
+          rows_(tool_.TextMemory()), fileAreaNames_(tool_.TextMemory()),
           fileAreas_(tool_.TextMemory()), literals_(tool_.TextMemory()),
           markup_(tool_.TextMemory()) {
     }
@@ -369,7 +380,8 @@ private:
 
         for (const TextSourceInspection& source : inspection.sources) {
             // 메타데이터 원문은 서식이 아니다(글자 그대로 센다 — 원문 읽기가 UTF-8을 보장한다).
-            if (source.metadata) {
+            // 에셋 원문은 코드 문구처럼 서식이다.
+            if (source.scope == TextCatalogScope::Metadata) {
                 if (auto collected = CollectPlainLiterals(source.source, markup_, literals_);
                     !collected) {
                     return collected;
@@ -410,21 +422,22 @@ private:
         return Result<void>::Success();
     }
 
-    // 원문의 영역이다: 코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`(그 원문을 처음
-    // 정의한 Meta 파일 이름 — 이름은 파일마다 한 번 만들어 metadataAreas_에 둔다).
+    // 원문의 영역이다: 코드 문구는 키의 첫 segment, 메타데이터는 `Meta.<모듈>`, 에셋은
+    // `Assets.<폴더>`(그 원문을 처음 정의한 파일 이름 — 이름은 파일마다 한 번 만들어
+    // fileAreaNames_에 둔다, 7.7절 "LZ5a2c1 구현 규칙"·"LZ5c3b2 구현 규칙").
     Result<StringView> AreaOf(const TextCatalogInspection& inspection,
                               const TextSourceInspection& source) noexcept {
-        if (!source.metadata) {
+        if (source.scope == TextCatalogScope::Code) {
             return Result<StringView>::Success(TextKeyArea(source.key));
         }
 
         if (fileAreas_[source.file] != IndexNone) {
-            return Result<StringView>::Success(metadataAreas_[fileAreas_[source.file]].View());
+            return Result<StringView>::Success(fileAreaNames_[fileAreas_[source.file]].View());
         }
 
         String name(tool_.TextMemory());
         // 영역 이름에 `.`가 들어 있어 코드 문구 영역(키의 첫 segment)과 겹치지 않는다.
-        if (auto assigned = name.TryAssign(TextMetadataAreaPrefix); !assigned) {
+        if (auto assigned = name.TryAssign(TextAreaPrefixOf(source.scope)); !assigned) {
             return Result<StringView>::Failure(assigned.Error());
         }
 
@@ -434,23 +447,23 @@ private:
         }
 
         // 파일 수만큼 자리를 먼저 잡았으므로 원소는 옮겨지지 않는다(뷰가 rows_ 동안 유효하다).
-        if (metadataAreas_.Size() == metadataAreas_.Capacity()) {
-            platform::Fatal("text-status made more metadata areas than files");
+        if (fileAreaNames_.Size() == fileAreaNames_.Capacity()) {
+            platform::Fatal("text-status made more file areas than files");
         }
 
-        if (auto pushed = metadataAreas_.TryPushBack(Move(name)); !pushed) {
+        if (auto pushed = fileAreaNames_.TryPushBack(Move(name)); !pushed) {
             return Result<StringView>::Failure(pushed.Error());
         }
 
-        fileAreas_[source.file] = metadataAreas_.Size() - 1;
-        return Result<StringView>::Success(metadataAreas_[metadataAreas_.Size() - 1].View());
+        fileAreas_[source.file] = fileAreaNames_.Size() - 1;
+        return Result<StringView>::Success(fileAreaNames_[fileAreaNames_.Size() - 1].View());
     }
 
     // 영역 줄(영역 byte 순)과 끝의 합계 줄을 만든다.
     Result<void> BuildRows(const TextCatalogInspection& inspection) noexcept {
         rows_.Clear();
-        metadataAreas_.Clear();
-        if (auto reserved = metadataAreas_.TryReserve(inspection.files.Size()); !reserved) {
+        fileAreaNames_.Clear();
+        if (auto reserved = fileAreaNames_.TryReserve(inspection.files.Size()); !reserved) {
             return reserved;
         }
 
@@ -535,7 +548,8 @@ private:
         }
 
         for (const StatusRow& row : rows_) {
-            areaWidth = row.area.ByteCount() > areaWidth ? row.area.ByteCount() : areaWidth;
+            const usize width = StatusWidth(row.area);
+            areaWidth = width > areaWidth ? width : areaWidth;
             for (usize column = 0; column < StatusNumberColumnCount; ++column) {
                 const usize digits = StatusDigits(row.values[column]);
                 widths[column] = digits > widths[column] ? digits : widths[column];
@@ -559,7 +573,7 @@ private:
         line.Append(StatusLineEnd);
         for (const StatusRow& row : rows_) {
             line.Append(row.area);
-            StatusPad(line, areaWidth - row.area.ByteCount());
+            StatusPad(line, areaWidth - StatusWidth(row.area));
             for (usize column = 0; column < StatusNumberColumnCount; ++column) {
                 line.Append(StatusColumnGap);
                 StatusPad(line, widths[column] - StatusDigits(row.values[column]));
@@ -586,12 +600,12 @@ private:
     Array<usize> words_;
     // 지금 언어의 검사 결과다(다음 언어가 바꾼다).
     TextCatalogInspection inspection_;
-    // 지금 언어의 영역 줄과 끝의 합계 줄이다(코드 문구 영역은 inspection_의 키를, 메타데이터
-    // 영역은 metadataAreas_를 가리킨다 — 둘과 함께 다음 언어가 바꾼다).
+    // 지금 언어의 영역 줄과 끝의 합계 줄이다(코드 문구 영역은 inspection_의 키를, 메타데이터·에셋
+    // 영역은 fileAreaNames_를 가리킨다 — 둘과 함께 다음 언어가 바꾼다).
     Array<StatusRow> rows_;
-    // 메타데이터 영역 이름(Meta 파일마다 하나)과 파일(inspection_.files 색인)마다 그 이름의 색인
-    // (없으면 IndexNone)이다. BuildRows가 다시 채운다.
-    Array<String> metadataAreas_;
+    // 메타데이터·에셋 영역 이름(Meta·Assets 파일마다 하나)과 파일(inspection_.files 색인)마다 그
+    // 이름의 색인(없으면 IndexNone)이다. BuildRows가 다시 채운다.
+    Array<String> fileAreaNames_;
     Array<usize> fileAreas_;
     Array<char32_t> literals_;
     RichTextMarkup markup_;

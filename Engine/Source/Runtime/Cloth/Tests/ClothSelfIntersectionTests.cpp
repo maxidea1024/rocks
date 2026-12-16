@@ -2306,6 +2306,8 @@ TEST(ClothSelfIntersection_Placement) {
     IntersectionTestDirect reversed(allocator, reversedData);
     REQUIRE(prepare(reversedData, reversed));
 
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    advanced.cloth.config = advanced.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth, advanced.cloth.lods[0],
                                              IntersectionTestDelta, 1));
     REQUIRE(manual.InitSprings());

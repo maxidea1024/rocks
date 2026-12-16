@@ -8,12 +8,14 @@
 #include <Object/DetachedPath.h>
 #include <Object/FieldValueParse.h>
 #include <Object/NameField.h>
+#include <Object/PropertyBagTypes.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Memory.h>
 #include <Serialization/OptionalWire.h>
+#include <Serialization/PropertyBagWire.h>
 #include <Serialization/Record.h>
 #include <Serialization/ValueArray.h>
 
@@ -215,12 +217,13 @@ Result<RevertSteps> ChildRevertSteps(const RevertSteps& path, Guid field) noexce
     return Result<RevertSteps>::Success(child);
 }
 
-// 컨테이너 재생이 받는 원소·값 종류인지다(단일 값 — struct·InstancedStruct·Optional·참조는 아니다,
-// Docs/Design/Prefab 13.8.2절).
+// 컨테이너 재생이 받는 원소·값 종류인지다(단일 값 — struct·InstancedStruct·PropertyBag·Optional·
+// 참조는 아니다, Docs/Design/Prefab 13.8.2절).
 bool IsRevertibleElement(ValueKind kind) noexcept {
     switch (kind) {
     case ValueKind::Struct:
     case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
     case ValueKind::Optional:
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
@@ -379,6 +382,32 @@ Result<void> RevertEmitter::Value(const RevertSteps& path, const RevertPosition&
         }
 
         return Append(RevertOperation::Kind::ClearInstanced, path, nullptr);
+    case ValueKind::PropertyBag: {
+        // 클래스 기본값 기준 묶음은 늘 비어 있다(생성자는 TypeRegistry 없이 배치를 만들 수 없다 —
+        // 리플렉션 B9n4). 다른 객체 기준(PlanRevertTo)의 비지 않은 묶음은 Unsupported다(28.6절
+        // 후속 — 서술 재생). 빈 묶음도 형식 버전·서술 수 byte가 있으므로 형식을 읽어 서술 수를
+        // 본다.
+        if (wire != static_cast<uint32>(WireType::PropertyBag)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        auto archive = ArchiveReader::Create(payload);
+        if (!archive) {
+            return Result<void>::Failure(archive.Error());
+        }
+
+        auto bag = ReadPropertyBagField(archive.Value(),
+                                        static_cast<uint32>(MaxPropertyBagProperties), nullptr);
+        if (!bag) {
+            return Result<void>::Failure(bag.Error());
+        }
+
+        if (!inspect_ && !bag.Value().IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return Append(RevertOperation::Kind::ClearPropertyBag, path, nullptr);
+    }
     case ValueKind::Array:
         if (!containers_) {
             // 1차 범위 밖이다(RuntimeClassMetadata 'A5b2 1차 구현 범위'). 검사
@@ -826,6 +855,11 @@ Result<void> ApplyRevertOperation(ObjectRegistry& registry, const ObjectAccessCo
     case RevertOperation::Kind::ClearInstanced:
         step = PathClearInstanced(registry, access, target, path, failure);
         break;
+    case RevertOperation::Kind::ClearPropertyBag:
+        // 빈 서술 목록은 비우기다(새 배치가 필요 없어 생성 스레드 밖에서도 된다).
+        step = PathSetPropertyBagDescs(registry, access, target, path,
+                                       Span<const PropertyBagPropertyDesc>(), nullptr, failure);
+        break;
     case RevertOperation::Kind::Clear:
         step = PathClear(registry, access, target, path, failure);
         break;
@@ -1103,7 +1137,9 @@ bool RevertWouldChange(ObjectRegistry& registry, const ObjectAccessContext& acce
 
             break;
         }
-        case RevertOperation::Kind::ClearInstanced: {
+        case RevertOperation::Kind::ClearInstanced:
+        case RevertOperation::Kind::ClearPropertyBag: {
+            // 묶음의 담긴 타입은 배치 struct다(비었으면 빈 lease — 리플렉션 B9n3a).
             auto contained = PathReadInstancedType(registry, access, object, path);
             if (!contained || contained.Value().IsValid()) {
                 return true;

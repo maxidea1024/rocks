@@ -466,7 +466,10 @@ public:
         // 이번 프레임 이벤트를 모으는 동안 큐가 버렸으면 손실 복구를
         // 한다(Docs/Design/TouchInput.ko.md 3.3절).
         const uint64 dropped = queue_.DroppedCount();
-        input_.BeginFrame(FilterGameInput(queue_.Events()), dropped != droppedSeen_);
+        bool filterLost = false;
+        const Span<const input::InputEvent> gameEvents =
+            FilterGameInput(queue_.Events(), filterLost);
+        input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
         droppedSeen_ = dropped;
         queue_.Clear();
 #if SANDBOX_EDITOR_SOURCE
@@ -599,16 +602,20 @@ public:
 private:
     // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
     // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
-    // 알림 → 거르기). 붙지 않았으면 그대로다.
-    Span<const input::InputEvent> FilterGameInput(Span<const input::InputEvent> events) noexcept {
+    // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
+    // 켠다 — 호출자가 손실 복구로 눌린 것을 모두 놓고, 누름 주인 기록도 비운다.
+    Span<const input::InputEvent> FilterGameInput(Span<const input::InputEvent> events,
+                                                  bool& lost) noexcept {
         GameViewportUi* viewport = hud_ != nullptr ? hud_->Viewport() : nullptr;
         if (viewport == nullptr || options_.client == nullptr) {
             return events;
         }
 
         // Sandbox는 viewport가 곧 창이라 되찾음 capture를 허락한다(UE OnFocusReceived).
+        // --ignore-input 실행은 창 focus를 알리지 않는다 — 시험이 영구 capture로 사람의 커서를
+        // 가두지 않게(키 라우팅은 창 focus와 상관없다).
         if (options_.window != nullptr) {
-            const bool focused = options_.window->HasFocus();
+            const bool focused = !options_.ignoreInput && options_.window->HasFocus();
             if (focused != viewportFocused_) {
                 viewport->SetWindowFocused(focused, true);
                 viewportFocused_ = focused;
@@ -625,11 +632,14 @@ private:
         toGame_.Clear();
         if (auto filtered = filter_.Filter(*options_.client, *viewport, events, toGame_);
             !filtered) {
+            // 거르지 않고 주면 UI가 막아야 할 입력(메뉴 중 이동)이 게임에 간다.
             Log::Warning(LogSandboxHost,
-                         "The game input filter failed: {Error}; this frame's input goes to the "
-                         "game unfiltered",
+                         "The game input filter failed: {Error}; this frame's input is dropped "
+                         "and held keys are released",
                          ErrorCodeName(filtered.Error()));
-            return events;
+            filter_.Reset();
+            lost = true;
+            return {};
         }
 
         return Span<const input::InputEvent>(toGame_.Data(), toGame_.Size());

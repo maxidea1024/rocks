@@ -146,6 +146,21 @@ struct SkyAtmosphereLuts {
 // 범위 밖이면 +Z다.
 ROCKS_RENDERER_API Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept;
 
+// 구름 그림자 표본 콜백이다(44.5d절 VC4b5 — 셰이더 SkyCloudShadow): 대기 광원 번호(0·1)와 적분
+// 표본의 translated 위치(cm — view의 행성 translated 중심 + world 행성 위치(km) × 1e5, sky view
+// LUT 표본은 기준 축 local을 world로 돌린 뒤)를 받아 그 광원의 행성 그림자 항(transmittance × 위상
+// × 산란 — 다중 산란 항은 아니다)에 곱할 값을 돌려준다. 보통 saturate(lerp(1, T, 대기 강도))이고
+// T는 Renderer/VolumetricCloudShadow.h SampleVolumetricCloudShadow다. context는
+// SkyCloudShadowSampler::context다.
+using SkyCloudShadowFunction = double (*)(uint32 light, const Vec3d& translatedCm,
+                                          const void* context);
+
+// 구름 그림자 표본 함수와 문맥이다(function이 null이면 곱하지 않는다 — 없음과 byte 같다).
+struct SkyCloudShadowSampler {
+    SkyCloudShadowFunction function = nullptr;
+    const void* context = nullptr;
+};
+
 // 하늘 pass 한 픽셀의 결과다: 섞기는 dst = luminance + dst × transmittance다(UE 블렌드
 // One·SrcAlpha).
 struct SkyAtmospherePixel {
@@ -205,16 +220,19 @@ ROCKS_RENDERER_API Result<void>
 BuildSkyMultiScatteringLut(const RenderSkyAtmosphereDesc& atmosphere,
                            Span<const float> transmittance, Array<float>& out) noexcept;
 // sky view LUT다(luts의 transmittance·multiScattering을 읽는다). lights는 대기 광원 둘이다(광원 1은
-// 있을 때만 산란한다 — 28.9절 RS5g2, 이 함수들 모두 같다).
+// 있을 때만 산란한다 — 28.9절 RS5g2, 이 함수들 모두 같다). cloudShadow는 선택 구름 그림자 표본이다
+// (44.5d절 VC4b5 — null이면 곱하지 않는다, 이 함수들 모두 같다).
 ROCKS_RENDERER_API Result<void>
 BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
                 const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
-                const SkyAtmosphereLuts& luts, Array<float>& out) noexcept;
+                const SkyAtmosphereLuts& luts, Array<float>& out,
+                const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 // 카메라 AP 볼륨이다. clipToTranslatedWorld는 view 행렬(화면 방향 — 직교 투영은 후속)이다.
 ROCKS_RENDERER_API Result<void> BuildSkyAerialPerspectiveVolume(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
-    const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out) noexcept;
+    const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out,
+    const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 
 // 먼 하늘빛 LUT 값(1×1의 rgb — 노출 전)이다(28.8절 RS5g): (0, 0, 바닥 + 6 km)에서 방향 64개의
 // 단일 산란 휘도(균일 위상, 지면 끔, 표본 10, 다중 산란 LUT 포함 — UE
@@ -234,11 +252,12 @@ ROCKS_RENDERER_API Vec4d SampleSkyLut3D(Span<const float> lut, uint32 width, uin
 
 // 하늘 pass 한 픽셀이다. direction은 world 단위 시선 방향, deviceDepth가 0이면 하늘(원반·sky view
 // LUT), 아니면 translatedPosition(cm)의 AP 볼륨 조회다. ndc는 그 픽셀의 (x, y)다. lights는 대기
-// 광원 둘(원반)이다.
+// 광원 둘(원반)이다. cloudShadow는 대기 밖 카메라의 직접 ray march가 곱하는 선택 구름 그림자
+// 표본이다(44.5d절 VC4b5 — LUT 경로는 LUT에 이미 들어 있다).
 ROCKS_RENDERER_API SkyAtmospherePixel EvaluateSkyAtmospherePixel(
     const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
     const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount], const SkyAtmosphereLuts& luts,
     const Vec3d& direction, double deviceDepth, const Vec3d& translatedPosition, double ndcX,
-    double ndcY) noexcept;
+    double ndcY, const SkyCloudShadowSampler* cloudShadow = nullptr) noexcept;
 
 } // namespace rocks::render

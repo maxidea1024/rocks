@@ -8,9 +8,11 @@
 #include <UiCore/PaintList.h>
 #include <UiCore/Style.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -20,6 +22,13 @@ namespace {
 
 // 칸 사이 간격이다(들여쓰기·화살표는 ExpanderArrow — UE 10·16).
 constexpr float OutlinerCellGap = 4.0f;
+// 아이콘 칸 크기와 그 오른쪽 간격이다(UE FSceneOutlinerDefaultTreeItemMetrics IconSize 16·
+// IconPadding 오른쪽 6 — 41장 41.4절 2).
+constexpr Vec2 OutlinerIconSize{16.0f, 16.0f};
+constexpr float OutlinerIconGap = 6.0f;
+// 아이콘 색은 행 글자색이다(UE UseForeground — 표 행 글자 TableRowStyle text·selectedText와 같은
+// White).
+constexpr ui::ThemeSlot OutlinerIconColor = ui::ThemeSlot::White;
 // 올린 행·번갈이 행 바탕의 불투명도다(견본·Asset Browser 목록과 같다).
 constexpr float OutlinerHoveredRowOpacity = 0.45f;
 constexpr float OutlinerAlternateRowOpacity = 0.65f;
@@ -48,10 +57,12 @@ Result<void> OutlinerRow::Initialize() noexcept {
     }
 
     auto expander = SharedPtr<ui::ExpanderArrow>::TryMake(allocator_, allocator_);
+    auto icon = SharedPtr<ui::Frame>::TryMake(allocator_, allocator_);
     auto label = SharedPtr<ui::InlineEditableText>::TryMake(allocator_, allocator_, view_.Shaper(),
                                                             OutlinerView::ClipboardPlatform());
+    auto worldLabel = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
     auto type = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
-    if (!expander || !label || !type) {
+    if (!expander || !icon || !label || !worldLabel || !type) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -74,7 +85,15 @@ Result<void> OutlinerRow::Initialize() noexcept {
     }
 
     if (ready) {
+        ready = TryAddChild(icon.Value());
+    }
+
+    if (ready) {
         ready = TryAddChild(label.Value());
+    }
+
+    if (ready) {
+        ready = TryAddChild(worldLabel.Value());
     }
 
     if (ready) {
@@ -88,18 +107,30 @@ Result<void> OutlinerRow::Initialize() noexcept {
     expander_ = expander.Value();
     // 계층 선을 그린다(UE SSceneOutliner — SExpanderArrow ShouldDrawWires).
     expander_->SetDrawWires(true);
+    icon_ = icon.Value();
+    icon_->SetDesiredSize(OutlinerIconSize);
+    icon_->SetVisibility(ui::Visibility::HitTestInvisible);
     label_ = label.Value();
+    // World 줄 이름은 툴팁을 받으므로 맞음 대상이다(누름은 처리하지 않아 행 선택으로 간다).
+    worldLabel_ = worldLabel.Value();
+    worldLabel_->SetVisibility(ui::Visibility::Collapsed);
     type_ = type.Value();
     type_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     type_->SetVisibility(ui::Visibility::HitTestInvisible);
+    // 열 칸은 넘치면 칸 경계에서 자른다(UE SMultiColumnTableRow 칸 OnDemand — 긴 이름이 Type 열을
+    // 덮지 않게).
+    label_->SetClipping(ui::ElementClipping::OnDemand);
+    worldLabel_->SetClipping(ui::ElementClipping::OnDemand);
+    type_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();
 }
 
 Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
     const OutlinerModel& model = view_.Model();
-    const uint32 index = model.FindByKey(item.key);
-    if (!initialized_ || index == OutlinerNoItem) {
+    const bool world = item.key == OutlinerWorldItemKey;
+    const uint32 index = world ? OutlinerNoItem : model.FindByKey(item.key);
+    if (!initialized_ || (world ? !model.HasWorldItem() : index == OutlinerNoItem)) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
@@ -110,18 +141,42 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
         hint_.Reset(*this);
     }
 
-    const OutlinerItem& entry = model.Item(index);
     item_ = item;
     bound_ = true;
     expander_->Bind(item);
     Result<void> bound = Result<void>::Success();
-    if (!label_->IsInEditMode()) {
-        bound = label_->SetText(entry.label.View());
-    }
+    if (world) {
+        label_->SetVisibility(ui::Visibility::Collapsed);
+        worldLabel_->SetVisibility(ui::Visibility::Visible);
+        bound = icon_->SetStyleBrush(
+            ui::StyleBrush::Svg(OutlinerWorldIcon, OutlinerIconSize, OutlinerIconColor));
+        if (bound) {
+            bound = BindWorld();
+        }
 
-    if (bound) {
-        bound = ui::BindPlainLabel(*type_, view_.Shaper(), Text::FromValue(entry.type.View()),
-                                   ui::NormalFontSize);
+        if (bound) {
+            bound = ui::BindPlainLabel(*type_, view_.Shaper(), Text(OutlinerWorldTypeText),
+                                       ui::NormalFontSize);
+        }
+    } else {
+        const OutlinerItem& entry = model.Item(index);
+        worldLabel_->SetVisibility(ui::Visibility::Collapsed);
+        label_->SetVisibility(ui::Visibility::Visible);
+        // Actor 행으로 다시 쓰이면 World 툴팁을 뗀다(41장 41.4절 2 — 빈 factory는 뗀다).
+        bound = worldLabel_->SetToolTipFactory(ui::Element::ToolTipFactory{});
+        if (bound) {
+            bound = icon_->SetStyleBrush(ui::StyleBrush::Svg(view_.ClassIcon(entry.typeId),
+                                                             OutlinerIconSize, OutlinerIconColor));
+        }
+
+        if (bound && !label_->IsInEditMode()) {
+            bound = label_->SetText(entry.label.View());
+        }
+
+        if (bound) {
+            bound = ui::BindPlainLabel(*type_, view_.Shaper(), Text::FromValue(entry.type.View()),
+                                       ui::NormalFontSize);
+        }
     }
 
     if (!bound) {
@@ -131,6 +186,20 @@ Result<void> OutlinerRow::Bind(ui::TableItem item) noexcept {
 
     InvalidateLayout();
     return bound;
+}
+
+Result<void> OutlinerRow::BindWorld() noexcept {
+    const Text level = Text::FromValue(view_.Model().WorldLabel());
+    auto bound = ui::BindPlainLabel(
+        *worldLabel_, view_.Shaper(),
+        Text::Format(OutlinerWorldLabelText, {{"Level", level.Clone()}}), ui::NormalFontSize);
+    if (!bound) {
+        return bound;
+    }
+
+    // 툴팁은 이름 글에 단다(UE SWorldTreeLabel의 STextBlock ToolTip).
+    return ui::SetTextToolTip(*worldLabel_, allocator_, view_.Shaper(),
+                              Text::Format(OutlinerWorldToolTipText, {{"Level", level.Clone()}}));
 }
 
 void OutlinerRow::SetSelected(bool selected) noexcept {
@@ -153,8 +222,16 @@ ui::InlineEditableText* OutlinerRow::Label() const noexcept {
     return label_.Get();
 }
 
+ui::TextLabel* OutlinerRow::WorldLabel() const noexcept {
+    return worldLabel_.Get();
+}
+
 ui::TextLabel* OutlinerRow::Type() const noexcept {
     return type_.Get();
+}
+
+ui::Frame* OutlinerRow::Icon() const noexcept {
+    return icon_.Get();
 }
 
 Vec2 OutlinerRow::ComputeDesiredSize(float) const noexcept {
@@ -175,11 +252,22 @@ Result<void> OutlinerRow::Arrange(const ui::Geometry& geometry) noexcept {
     const Vec2 expanderSize = expander_->ComputeDesiredSize(1);
     auto arranged = PlaceOutlinerCell(*expander_, geometry, x, {expanderSize.x, geometry.size.y});
     x += expanderSize.x + OutlinerCellGap;
-    const float labelRight = labelColumn.x + labelColumn.width - OutlinerCellGap;
     if (arranged) {
+        arranged = PlaceOutlinerCell(*icon_, geometry, x, OutlinerIconSize);
+    }
+
+    x += OutlinerIconSize.x + OutlinerIconGap;
+    const float labelRight = labelColumn.x + labelColumn.width - OutlinerCellGap;
+    const float labelWidth = labelRight > x ? labelRight - x : 0.0f;
+    if (arranged && label_->GetVisibility() != ui::Visibility::Collapsed) {
         // 편집 상자가 행 높이를 다 쓴다(견본과 같다).
-        arranged = label_->ArrangeIfNeeded(geometry.MakeChild(
-            {labelRight > x ? labelRight - x : 0.0f, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
+        arranged = label_->ArrangeIfNeeded(
+            geometry.MakeChild({labelWidth, geometry.size.y}, {1, 0, 0, 1, x, 0}, {}, {}));
+    }
+
+    if (arranged) {
+        arranged = PlaceOutlinerCell(*worldLabel_, geometry, x,
+                                     {labelWidth, worldLabel_->GetDesiredSize().y});
     }
 
     type_->SetVisibility(typeColumn.visible ? ui::Visibility::HitTestInvisible

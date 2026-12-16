@@ -1,6 +1,8 @@
 #include <Renderer/VolumetricCloudShadow.h>
 
+#include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector4.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/RenderView.h>
@@ -417,26 +419,24 @@ IntVec2 VolumetricCloudShadowTracingSource(const IntVec2& pixel, uint32 tracingS
     return IntVec2(pixel.x / scale, pixel.y / scale);
 }
 
-double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,
-                                   const IntVec2& size, const Mat4d& worldToLightClip,
-                                   double farDepthKm, const Vec3d& position,
-                                   double* opticalDepth) noexcept {
-    if (opticalDepth != nullptr) {
-        *opticalDepth = 0.0;
-    }
+namespace {
 
-    if (size.x <= 0 || size.y <= 0 ||
-        texels.Size() < static_cast<usize>(size.x) * static_cast<usize>(size.y)) {
-        return 1.0;
-    }
+bool ShadowSampleSizeValid(Span<const VolumetricCloudShadowTexel> texels,
+                           const IntVec2& size) noexcept {
+    return size.x > 0 && size.y > 0 &&
+           texels.Size() >= static_cast<usize>(size.x) * static_cast<usize>(size.y);
+}
 
-    double z = 0.0;
-    const Vec3d clip = ShadowProject(worldToLightClip, position, z);
+// clip 위치의 맵 texel 좌표(texel 중심이 정수)다.
+Vec2d ShadowTexelCoordinate(const Vec3d& clip, const IntVec2& size) noexcept {
     const double u = 0.5 + 0.5 * clip.x;
     const double v = 0.5 - 0.5 * clip.y;
-    // bilinear·clamp 주소(texel 중심 (i + 0.5) ÷ 크기)다.
-    const double x = u * static_cast<double>(size.x) - 0.5;
-    const double y = v * static_cast<double>(size.y) - 0.5;
+    return Vec2d(u * static_cast<double>(size.x) - 0.5, v * static_cast<double>(size.y) - 0.5);
+}
+
+// texel 좌표(x, y)의 bilinear·clamp 보간이다(texel 중심 (i + 0.5) ÷ 크기).
+VolumetricCloudShadowTexel ShadowFilterAt(Span<const VolumetricCloudShadowTexel> texels,
+                                          const IntVec2& size, double x, double y) noexcept {
     const double x0 = platform::PlatformMath::Floor(x);
     const double y0 = platform::PlatformMath::Floor(y);
     const double fx = x - x0;
@@ -450,18 +450,96 @@ double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels
     const VolumetricCloudShadowTexel top = ShadowLerpTexel(at(x0, y0), at(x0 + 1.0, y0), fx);
     const VolumetricCloudShadowTexel bottom =
         ShadowLerpTexel(at(x0, y0 + 1.0), at(x0 + 1.0, y0 + 1.0), fx);
-    const VolumetricCloudShadowTexel data = ShadowLerpTexel(top, bottom, fy);
+    return ShadowLerpTexel(top, bottom, fy);
+}
 
-    // UE GetCloudVolumetricShadow(VolumetricCloudCommon.ush:54–68)다.
+// 보간한 texel과 clip z의 광학 깊이다(UE GetCloudVolumetricShadow —
+// VolumetricCloudCommon.ush:54–68).
+double ShadowOpticalDepthOf(const VolumetricCloudShadowTexel& data, double z,
+                            double farDepthKm) noexcept {
     const double sampleDepthKm = math::Clamp(1.0 - z, 0.0, 1.0) * farDepthKm;
-    double depth = data.meanExtinction * math::Max(0.0, sampleDepthKm - data.frontDepthKm) *
-                   ShadowKilometersToMeters;
-    depth = math::Min(data.maxOpticalDepth, depth);
+    const double depth = data.meanExtinction * math::Max(0.0, sampleDepthKm - data.frontDepthKm) *
+                         ShadowKilometersToMeters;
+    return math::Min(data.maxOpticalDepth, depth);
+}
+
+// value 쪽 fp16 이웃이다: up이면 value 이상인 가장 작은 fp16, 아니면 value 이하인 가장 큰 fp16이다.
+double ShadowHalfToward(double value, bool up) noexcept {
+    constexpr uint16 SignBit = 0x8000u;
+    constexpr uint16 MagnitudeMask = 0x7fffu;
+    Float16 half = Float16::FromFloat(static_cast<float>(value));
+    const double rounded = half.ToFloat();
+    if (up ? rounded < value : rounded > value) {
+        const bool negative = (half.bits & SignBit) != 0;
+        if ((half.bits & MagnitudeMask) == 0) {
+            half = Float16::FromBits(up ? uint16{1} : static_cast<uint16>(SignBit | 1u));
+        } else if (up != negative) {
+            half = Float16::FromBits(static_cast<uint16>(half.bits + 1u));
+        } else {
+            half = Float16::FromBits(static_cast<uint16>(half.bits - 1u));
+        }
+    }
+
+    return half.ToFloat();
+}
+
+} // namespace
+
+double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,
+                                   const IntVec2& size, const Mat4d& worldToLightClip,
+                                   double farDepthKm, const Vec3d& position,
+                                   double* opticalDepth) noexcept {
+    if (opticalDepth != nullptr) {
+        *opticalDepth = 0.0;
+    }
+
+    if (!ShadowSampleSizeValid(texels, size)) {
+        return 1.0;
+    }
+
+    double z = 0.0;
+    const Vec2d coordinate =
+        ShadowTexelCoordinate(ShadowProject(worldToLightClip, position, z), size);
+    const double depth = ShadowOpticalDepthOf(
+        ShadowFilterAt(texels, size, coordinate.x, coordinate.y), z, farDepthKm);
     if (opticalDepth != nullptr) {
         *opticalDepth = depth;
     }
 
     return math::Clamp(platform::PlatformMath::Exp(-depth), 0.0, 1.0);
+}
+
+double SampleVolumetricCloudShadowBound(Span<const VolumetricCloudShadowTexel> texels,
+                                        const IntVec2& size, const Mat4d& worldToLightClip,
+                                        double farDepthKm, const Vec3d& position,
+                                        VolumetricCloudShadowBound bound) noexcept {
+    double result = 1.0;
+    if (ShadowSampleSizeValid(texels, size)) {
+        double z = 0.0;
+        const Vec2d coordinate =
+            ShadowTexelCoordinate(ShadowProject(worldToLightClip, position, z), size);
+        const bool upper = bound == VolumetricCloudShadowBound::Upper;
+        constexpr double Shift = VolumetricCloudShadowFilterSubtexel;
+        const Vec2d offsets[] = {Vec2d(0.0, 0.0), Vec2d(-Shift, -Shift), Vec2d(Shift, -Shift),
+                                 Vec2d(-Shift, Shift), Vec2d(Shift, Shift)};
+        bool first = true;
+        for (const Vec2d& offset : offsets) {
+            VolumetricCloudShadowTexel data =
+                ShadowFilterAt(texels, size, coordinate.x + offset.x, coordinate.y + offset.y);
+            // 앞 깊이가 크면 광학 깊이가 작고, 평균 소멸·최대 광학 깊이가 크면 크다.
+            data.frontDepthKm = ShadowHalfToward(data.frontDepthKm, upper);
+            data.meanExtinction = ShadowHalfToward(data.meanExtinction, !upper);
+            data.maxOpticalDepth = ShadowHalfToward(data.maxOpticalDepth, !upper);
+            const double transmittance = math::Clamp(
+                platform::PlatformMath::Exp(-ShadowOpticalDepthOf(data, z, farDepthKm)), 0.0, 1.0);
+            result = first ? transmittance
+                           : (upper ? math::Max(result, transmittance)
+                                    : math::Min(result, transmittance));
+            first = false;
+        }
+    }
+
+    return result;
 }
 
 } // namespace rocks::render

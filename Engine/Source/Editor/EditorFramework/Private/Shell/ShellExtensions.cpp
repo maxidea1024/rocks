@@ -67,6 +67,14 @@ Result<void> ShellExtensions::OpenPanel(StringView id) noexcept {
     return panels_->Open(id);
 }
 
+Result<void> ShellExtensions::ClosePanel(StringView id) noexcept {
+    if (panels_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return panels_->Close(id);
+}
+
 Result<void> ShellExtensions::RequestRestart() noexcept {
     if (!restart_.IsBound()) {
         return Result<void>::Failure(ErrorCode::NotReady);

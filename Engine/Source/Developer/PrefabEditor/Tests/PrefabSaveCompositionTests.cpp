@@ -92,8 +92,8 @@ TEST(PrefabEditing_SaveNestedOnlyPrefab) {
     PrefabEditSession session(save.scene.env.allocator);
     AssetDiagnostic failure;
     CHECK(ErrorOf(OpenPrefabForEditing(*save.side.prefabs, archetype.Value().archetype,
-                                       save.side.level, session, &failure)) ==
-          ErrorCode::Unsupported);
+                                       save.side.level, RetypedFieldPolicy::Reject, session,
+                                       &failure)) == ErrorCode::Unsupported);
     CHECK(session.Actors().IsEmpty());
 
     // 항등 transform 중첩 하나도 펼친 원형이라 놓지 않는다(본문처럼 놓으면 저장이 굳힌다).
@@ -107,8 +107,8 @@ TEST(PrefabEditing_SaveNestedOnlyPrefab) {
     REQUIRE(identityArchetype.Value().archetype->Paths().Size() == 2);
     PrefabEditSession identitySession(save.scene.env.allocator);
     CHECK(ErrorOf(OpenPrefabForEditing(*save.side.prefabs, identityArchetype.Value().archetype,
-                                       save.side.level, identitySession, &failure)) ==
-          ErrorCode::Unsupported);
+                                       save.side.level, RetypedFieldPolicy::Reject, identitySession,
+                                       &failure)) == ErrorCode::Unsupported);
     CHECK(identitySession.Actors().IsEmpty());
 }
 

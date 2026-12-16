@@ -8,7 +8,8 @@ Result<void> RegisterScreenTypes(ModuleRegistration& registration) noexcept {
     return generated::UiScreens::RegisterModuleTypes(registration);
 }
 
-Screen::Screen(Allocator& allocator) noexcept : UserWidget(allocator), bindings_(allocator) {
+Screen::Screen(Allocator& allocator) noexcept
+    : UserWidget(allocator), bindings_(allocator), inputMapping_(allocator) {
 }
 
 Result<void> Screen::BindAction(Guid action, Delegate<bool()>&& callback) noexcept {
@@ -90,6 +91,23 @@ ObjectHandle Screen::FocusTarget() const noexcept {
 Result<void> Screen::Dismiss() noexcept {
     return container_ ? container_->RemoveScreen(Handle())
                       : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+Result<void> Screen::SetInputMapping(AssetId context, int32 priority) noexcept {
+    if (auto assigned = inputMapping_.TryAssign(context, StringView{}); !assigned) {
+        return assigned;
+    }
+
+    inputMappingPriority_ = priority;
+    return Result<void>::Success();
+}
+
+AssetId Screen::InputMapping() const noexcept {
+    return inputMapping_.asset;
+}
+
+int32 Screen::InputMappingPriority() const noexcept {
+    return inputMappingPriority_;
 }
 
 Guid Screen::ActionDomain() const noexcept {

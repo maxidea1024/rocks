@@ -85,6 +85,9 @@
     "LevelEditor.Outliner.EditAssociatedAsset": {
       "source": "Edit {Name}"
     },
+    "LevelEditor.Outliner.Hierarchy": {
+      "source": "Hierarchy"
+    },
     "LevelEditor.Outliner.OpenAllAssetEditors": {
       "source": "There is more than one referenced asset in the selection. Do you want to open them all for editing?"
     },
@@ -123,6 +126,36 @@
     },
     "LevelEditor.Placement.Volumes": {
       "source": "Volumes"
+    },
+    "LevelEditor.Sparks.DirectorLabel": {
+      "source": "Director: {Class}"
+    },
+    "LevelEditor.Sparks.DirectorNotOverridden": {
+      "source": "Director: Not overridden!"
+    },
+    "LevelEditor.Sparks.DirectorToolTip": {
+      "source": "Select the GameDirector class for the world"
+    },
+    "LevelEditor.Sparks.None": {
+      "source": "None"
+    },
+    "LevelEditor.Sparks.SelectDirectorClass": {
+      "source": "Select GameDirector Class"
+    },
+    "LevelEditor.Sparks.SelectDirectorClassHeading": {
+      "source": "Select GameDirector class"
+    },
+    "LevelEditor.Sparks.SelectDirectorClassToolTip": {
+      "source": "Select a GameDirector class and assign it to the world"
+    },
+    "LevelEditor.Sparks.WorldOverride": {
+      "source": "World Override"
+    },
+    "LevelEditor.ToolBar.Sparks": {
+      "source": "Sparks"
+    },
+    "LevelEditor.ToolBar.SparksToolTip": {
+      "source": "List of world Sparks classes available to the user for editing or creation."
     },
     "Outliner.Column.Label": {
       "source": "Item Label"
@@ -204,6 +237,21 @@
     },
     "Outliner.SearchHint": {
       "source": "Search..."
+    },
+    "Outliner.World.BrowseToAsset": {
+      "source": "Browse to Asset"
+    },
+    "Outliner.World.Label": {
+      "source": "{Level} (Editor)"
+    },
+    "Outliner.World.ToolTip": {
+      "source": "The {Level} level. Double-click to edit World Settings."
+    },
+    "Outliner.World.Type": {
+      "source": "World"
+    },
+    "Outliner.World.WorldSettings": {
+      "source": "World Settings"
     }
   }
 }

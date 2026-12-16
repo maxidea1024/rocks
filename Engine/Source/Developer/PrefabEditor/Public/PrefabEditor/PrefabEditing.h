@@ -50,6 +50,12 @@ struct PrefabSaveInput {
     // 배치에 없는 별칭은 버린다. 형식 위반(from 길이·빈 Guid·빈 to), 같은 from에 다른 to, variant
     // 저장의 별칭은 InvalidArgument, MaxPrefabPathAliases를 넘으면 CapacityExceeded다.
     Span<const PrefabPathAlias> pathAliases{};
+    // 이 입력을 만든 편집 세션이 클래스 기본값으로 읽은 형이 바뀐 저장 필드 값 수다(Docs/Design/
+    // Prefab 16.41절 H8 — PrefabEditSession::SaveInput이 채운다). 0이 아니면 SavePrefab이 어느
+    // asset에도 쓰지 않는다(기본값이 옛 값을 덮지 않게). 세션 SaveInput으로 만든 입력에만 걸린다 —
+    // 세션 Actor로 입력을 직접 조립하는 호출자는 이 칸을 옮겨야 한다(레벨 쪽 채우기는 ScriptRuntime
+    // 32.131절 c2-D11 후속).
+    uint32 retypedFields = 0;
 };
 
 // 본문만 있는 저장 입력이다(중첩·variant 없음 — 평범한 prefab 저장).

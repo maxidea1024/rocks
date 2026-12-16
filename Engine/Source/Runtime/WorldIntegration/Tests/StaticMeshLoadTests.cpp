@@ -1739,7 +1739,7 @@ TEST(MeshCollision_ConvexFromPackageBulk) {
     // 천 환경 몫(ClothSimulation 13.4.7절 CXD43): convex 캐시가 원소 차례로 있고(정육면체 면 6),
     // 복잡 충돌이 없어 삼각형 메시 수는 0이다.
     CHECK(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
-        const SharedPtr<const StaticMeshClothEnvironment>& environment =
+        const SharedPtr<const ClothEnvironmentGeometry>& environment =
             target.LoadedMeshInfo().clothEnvironment;
         REQUIRE(environment);
         CHECK(environment->geometry.taperedCapsules.Size() == 1 &&

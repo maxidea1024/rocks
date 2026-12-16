@@ -2,6 +2,8 @@
 
 #include <UiWidget/Core/Widget.h>
 #include <UiWidget/Core/UserWidget.h>
+#include <InputActions/InputContext.h>
+#include <Object/SoftObjectRef.h>
 #include <UiScreens/ScreenInputConfig.h>
 
 namespace rocks::ui {
@@ -27,6 +29,20 @@ public:
     ScreenInputConfig InputConfig() const noexcept;
     ObjectHandle FocusTarget() const noexcept;
     Result<void> Dismiss() noexcept;
+
+    // 활성인 동안 소유 플레이어 PC에 넣는 InputActions 컨텍스트 에셋과 우선순위다(UE
+    // UCommonActivatableWidget::InputMapping·InputMappingPriority — CommonActivatableWidget.h
+    // 230행). 넣고 빼기는 게임 viewport의 PlayerScreenUi(UiWorld)가 하며 로드하지 않는다 — 화면을
+    // 만드는 쪽이 그 에셋을 상주시켜 둔다(Docs/Design/UiToolkit 51.6절 "UG2c 세부"). 값은 다음 Sync
+    // 부터 따른다. null id는 뗀다.
+    //
+    // 사용 예(메뉴 화면 생성자나 화면을 올리는 코드):
+    //   (void)screen->SetInputMapping(menuContextAsset, 1);
+    //
+    // 오류: 할당 실패는 OutOfMemory다(값은 그대로다).
+    Result<void> SetInputMapping(AssetId context, int32 priority) noexcept;
+    AssetId InputMapping() const noexcept;
+    int32 InputMappingPriority() const noexcept;
 
     Guid ActionDomain() const noexcept;
     virtual bool HandleAction(Guid action) noexcept;
@@ -57,6 +73,15 @@ private:
         DisplayName = "Desired Focus Target",
         Help = "Widget that takes focus when the screen activates; empty focuses the screen.")
     ObjectRef<Widget> focusTarget_;
+    // Screen은 엔진 Registry 객체라 에셋을 Hard ObjectRef로 걸 수 없다(AssetSystem 6장) — Soft로
+    // 저장하고 PlayerScreenUi가 상주 lease로 쥔다.
+    ROCKS_PROPERTY(Name = "inputMapping", Edit, Category = "Input", DisplayName = "Input Mapping",
+                   Help = "Input context the owning player gets while the screen is active; the "
+                          "creator keeps it loaded.")
+    SoftObjectRef<input::InputContext> inputMapping_;
+    ROCKS_PROPERTY(Name = "inputMappingPriority", Edit, Category = "Input",
+                   DisplayName = "Input Mapping Priority")
+    int32 inputMappingPriority_ = 0;
     ROCKS_NATIVE() ScreenContainer* container_ = nullptr;
     ROCKS_NATIVE() bool active_ = false;
 };

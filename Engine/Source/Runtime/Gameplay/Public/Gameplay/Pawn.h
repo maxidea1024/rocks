@@ -166,6 +166,12 @@ public:
     //   pawn.TurnOff();   // 죽은 Pawn을 그 자리에 남긴다
     virtual void TurnOff() noexcept;
 
+    // 월드 경계 밖 처리다(UE APawn::OutsideWorldBounds — Docs/Design/WorldSettings 3.4.4절). 처리
+    // 중 다시 들어오면 아무것도 하지 않는다. Controller가 PlayerController가 아니면(없음 포함)
+    // 파괴한다. 아니면 Controller에서 떼고(조종 중이면 PawnPendingDestroy) TurnOff → 게임 숨김 →
+    // LifeSpan Clamp(initialLifeSpan, 0.1, 1)이다.
+    void OutsideWorldBounds() noexcept override;
+
     // 이 Pawn이 navmesh 생성에 관여하는지다(UE bCanAffectNavigationGeneration — 기본 거짓,
     // Docs/Design/Navigation 4.6절 NV2a). 값은 UpdateNavigationRelevance가 컴포넌트에 전한다.
     bool CanAffectNavigationGeneration() const noexcept {
@@ -270,6 +276,10 @@ protected:
     // Controller에 알린다(UE DetachFromControllerPendingDestroy).
     void OnFrameworkEndPlay(EndPlayReason reason) noexcept final;
 
+    // Controller가 있으면 PawnPendingDestroy로 알린다(UE DetachFromControllerPendingDestroy —
+    // Controller가 이 Pawn을 조종 중일 때만 연결을 푼다).
+    void DetachFromControllerPendingDestroy() noexcept;
+
     ROCKS_NATIVE() AutoPossessAi autoPossessAi = AutoPossessAi::PlacedInWorld;
     // 자동으로 만들 AiController 타입이다(비면 GameDirector의 aiControllerType → AiController).
     ROCKS_NATIVE() TypeId aiControllerType;
@@ -284,6 +294,8 @@ private:
     Vec3d InternalConsumeMovementInputVector() noexcept;
 
     ROCKS_NATIVE() ObjectHandle controller_;
+    // 월드 경계 밖 처리 중 표지다(UE bProcessingOutsideWorldBounds — 영속하지 않음).
+    ROCKS_NATIVE() bool processingOutsideWorldBounds_ = false;
     ROCKS_NATIVE() ObjectHandle playerInputComponent_;
     ROCKS_NATIVE() bool inputEnabled_ = true;
     ROCKS_NATIVE() ObjectHandle playerState_;

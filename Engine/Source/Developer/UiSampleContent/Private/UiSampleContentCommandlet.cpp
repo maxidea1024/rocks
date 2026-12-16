@@ -9,8 +9,9 @@
 #include <UiSampleContent/SandboxHud.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 
-// ui-sample-content 구현이다(Docs/Design/UiToolkit/51-Ut5Completion.ko.md 51.5절 "Sandbox HUD").
-// 패키지 만들기·저장은 에셋 서비스가 맡고 여기서는 인수·잠금·트리 짓기·출력만 다룬다.
+// ui-sample-content 구현이다(Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md 51.5절
+// "Sandbox HUD"). 패키지 만들기·저장은 에셋 서비스가 맡고 여기서는 인수·잠금·트리 짓기·출력만
+// 다룬다.
 namespace rocks::commandlet_host {
 
 namespace {

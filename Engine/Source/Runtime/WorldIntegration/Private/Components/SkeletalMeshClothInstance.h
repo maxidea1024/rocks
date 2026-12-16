@@ -19,6 +19,7 @@
 #include <Task/WorkerScheduler.h>
 #include <World/Physics/OverlapResult.h>
 #include <World/Physics/PhysicsBodyHandle.h>
+#include <WorldIntegration/Components/ClothSimulationInteractor.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 #include "SkeletalMeshClothContext.h"
@@ -42,7 +43,7 @@
 //       instance.BeginCompletion(joinsInTick);
 //   }
 //   if (instance.Join().writeback) {
-//       instance.Writeback(component.ComponentSpaceTransforms(), results.View());
+//       instance.Writeback(component.ComponentSpaceTransforms(), {}, results.View());
 //   }
 //
 // 수명: 로드 사본을 들고 있어 solver가 가리키는 천 데이터가 인스턴스보다 오래 산다. 소멸자는 남은
@@ -78,7 +79,8 @@ public:
 
     // 쓰이는 천을 천 데이터 번호 순으로 더하고 LOD 매핑 표를 만든다(13.3.5절 5–7). 문맥은 초기화
     // 갈래로 채워져 있어야 한다(본 행렬 항등, delta 0). 첫 천의 solver 공간은 L = 문맥 컴포넌트
-    // 위치, s = 1 / max(geometryScale, 1e-8f)다.
+    // 위치, s = 1 / max(geometryScale, 1e-8f)다. 처음 만들 때 interactor를 만들고 통계를 복사한다
+    // (UE 생성자의 이른 sync — 13.6.7절). 통계는 다시 센다(UE ResetStats·UpdateStats).
     //
     // 오류: solver 할당 실패(OutOfMemory), AddCloth 오류(InvalidArgument·OutOfMemory — CXD31).
     // 실패하면 인스턴스를 버려야 한다.
@@ -190,15 +192,44 @@ public:
     void SetStartDeferred(bool deferred) noexcept {
         startDeferred_ = deferred;
     }
-    // 결과를 results(메시 천 데이터 번호 순)에 쓴다(13.3.8절 — UE AppendSimulationData). 모두
-    // 비운 뒤, 문맥 LOD를 진행하면 천마다 출력 공간 결과를 쓴다. componentSpace는 지금 컴포넌트
-    // 공간 transform이다. GetResult 오류는 그 천을 비우고 Error다. 그 뒤 bounds를 잰다.
-    void Writeback(Span<const Transform3f> componentSpace, Span<ClothSimResult> results) noexcept;
+    // 결과를 results(메시 천 데이터 번호 순)에 쓴다(13.3.8절·13.5.2절 — UE AppendSimulationData).
+    // ClearResults 뒤, 문맥 LOD를 진행하면 천마다 출력 공간 결과를 쓴다. componentSpace는 지금
+    // 컴포넌트 공간 transform(leader pose면 leader 것)이고 leaderBoneMap은 leader 본 표(아니면
+    // 빈다)다. 기준 본이 범위 밖이면(ReferenceBoneInRange 거짓) UE처럼 그 천과 남은 천을 건너뛰고
+    // 참을 돌려준다(Warning은 호출자 — 인스턴스마다 한 번, HardReset이 다시 켠다). GetResult
+    // 오류는 그 천을 비우고 Error다.
+    bool Writeback(Span<const Transform3f> componentSpace, Span<const int32> leaderBoneMap,
+                   Span<ClothSimResult> results) noexcept;
+    // 결과를 모두 비우고 bounds를 잰다(leader 본 표가 빈 되돌림 — 13.5.2절).
+    void ClearResults(Span<ClothSimResult> results) noexcept;
+    // 기준 본 범위 밖 Warning을 처음 낼 차례면 참이다(UE bHasInvalidReferenceBoneTransforms).
+    bool MarkInvalidReferenceBoneReported() noexcept {
+        const bool first = !invalidReferenceBoneReported_;
+        invalidReferenceBoneReported_ = true;
+        return first;
+    }
 
     // solver를 새로 만들어 같은 천을 지금 문맥으로 다시 더한다(UE HardResetSimulation → Chaos
     // RefreshClothConfig — 13.3.5절). L은 문맥 컴포넌트 위치, s는 문맥 geometryScale로 다시
     // 계산한다. 오류는 Create와 같다(실패하면 인스턴스를 버려야 한다).
     Result<void> HardReset() noexcept;
+
+    // solver를 읽는다(진단·시험 — 작업이 없을 때만, 13.3.12절 진행 중 규칙). Create 뒤에만 있다.
+    const ClothSolver& Solver() const noexcept {
+        ROCKS_ASSERT(solver_ && !task_.IsValid());
+        return *solver_;
+    }
+
+    // 컴포넌트 interactor다(13.6.4절). 인스턴스와 수명이 같다(HardReset은 그대로 둔다).
+    ClothSimulationInteractor& Interactor() noexcept {
+        return interactor_;
+    }
+
+    // interactor에 쌓인 명령을 한다(UE SyncClothingInteractor — 13.6.7절 차례: 시뮬레이션 명령 →
+    // 반복 설정 → 통계 복사 → 천 명령·설정). 작업이 없을 때 게임 스레드에서 부른다. 오류는
+    // HardReset·RebuildCloths·천 설정 오류다(실패하면 인스턴스를 버려야 한다 — CXD31). 표지는
+    // 실패해도 비운다.
+    Result<void> SyncInteractor() noexcept;
 
     // 컴포넌트 공간 천 bounds다(UE 인스턴스 GetBounds — 13.3.10절). 마지막 되돌림 때 잰 값이다
     // (진행 중 solver를 읽지 않는다 — CXD37). 되돌림 전이면 빈 bounds(원점 0, 크기 0)다.
@@ -213,8 +244,22 @@ private:
     // 지금 solver로 bounds를 잰다. 문맥 LOD를 진행하지 않으면 빈 bounds다. 아니면 solver 월드
     // bounds를 (solver 회전, L)⁻¹로 옮긴다(LocalSpaceScale은 걸지 않는다 — UE 주석).
     BoxSphereBounds<double> MeasureBounds() const noexcept;
+    // 천 데이터 dataIndex의 기준 본(leaderBoneMap이 있으면 그 표를 거친 번호)이 componentSpace
+    // 안인지다(UE ComponentSpaceTransforms.IsValidIndex — 13.5.2절 4).
+    bool ReferenceBoneInRange(uint32 dataIndex, Span<const Transform3f> componentSpace,
+                              Span<const int32> leaderBoneMap) const noexcept;
     // 천 cloth의 메시 LOD lod 천 LOD다(UE GetLODIndexFromOwnerLODIndex — 범위 밖은 ClothNoLod).
     int32 ClothLodFor(uint32 cloth, int32 lod) const noexcept;
+    // 같은 천을 같은 설정으로 다시 더한다(UE RefreshPhysicsAsset → RefreshCloths — 13.6.3절).
+    // 충돌은 로드 사본의 천 충돌이다.
+    Result<void> RebuildCloths() noexcept;
+    // 통계를 다시 센다(13.6.7절 표 — 만들기·HardReset). first면 반복·substep 수는 1이다(UE
+    // Initialize의 ResetStats는 solver 설정 전).
+    void ResetStats(bool first) noexcept;
+    // 통계를 interactor에 복사한다.
+    void CopyStats() noexcept;
+    // 쌓인 반복·천 명령 표지를 모두 비운다(동기화 실패 — 13.6.7절 5).
+    void DiscardInteractorCommands() noexcept;
 
     // 게임 스레드 전용 배열(문맥·표)의 allocator다. solver와 작업 body는 worker에서도
     // 할당·해제하므로 스레드 안전한 SkeletalMeshClothWorkerAllocator를 쓴다(CXD38).
@@ -252,8 +297,24 @@ private:
     bool joinsInTick_ = false;
     bool startDeferred_ = false;
     bool submitFailureReported_ = false;
+    bool invalidReferenceBoneReported_ = false;
     // 마지막 되돌림 때 잰 bounds다.
     BoxSphereBounds<double> bounds_;
+    // interactor와 만들었는지 표지다(처음 Create에서 천 interactor를 만든다).
+    ClothSimulationInteractor interactor_;
+    bool interactorCreated_ = false;
+    // 컴포넌트 중력 override다(UE FClothingSimulation bUseGravityOverride·GravityOverride —
+    // HardReset·RebuildCloths가 건드리지 않는다).
+    bool gravityOverridden_ = false;
+    Vec3 gravityOverride_{0.0f, 0.0f, 0.0f};
+    // 통계다(UE FClothingSimulation 통계 칸). 진행 값(반복 수·시간)은 RunStep이 쓰고 동기화가
+    // 합류 뒤 읽는다(13.3.12절 진행 중 규칙).
+    int32 statClothCount_ = 0;
+    int32 statKinematicParticleCount_ = 0;
+    int32 statDynamicParticleCount_ = 0;
+    int32 statIterationCount_ = 0;
+    int32 statSubstepCount_ = 0;
+    float statSimulationTime_ = 0.0f;
 };
 
 } // namespace rocks

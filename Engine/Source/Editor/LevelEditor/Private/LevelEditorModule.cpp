@@ -4,6 +4,7 @@
 #include "Placement/PlacementMenus.h"
 #include "Selection/LevelEditorCommands.h"
 #include "Selection/LevelSelectMenu.h"
+#include "WorldOverride/WorldOverrideMenu.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -34,7 +35,8 @@ constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner
 // LevelEditor_Layout_v1.8의 오른쪽 기둥, 몫 1 : 0.25).
 constexpr float OutlinerShare = 0.2f;
 
-Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) noexcept {
+Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
+                                                 ShellExtensions* extensions) noexcept {
     if (context.levels == nullptr || !context.shaper) {
         Log::Error(LogLevelEditor,
                    "The Outliner panel needs the shell level session and text shaper");
@@ -49,6 +51,8 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
 
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    // World 줄이 World Settings 패널을 연다(41장 41.4절 4).
+    panel.Value()->SetExtensions(extensions);
     // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
     if (!context.mainFrameCommands) {
         Log::Warning(LogLevelEditor,
@@ -104,11 +108,15 @@ public:
             return commands;
         }
 
+        ShellExtensions* extensions = &shell->Extensions();
         auto token = shell->Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
-                       .makeContent = PanelContentFactory::CreateStatic(&MakeOutlinerPanel)},
+                       .makeContent = PanelContentFactory::CreateLambda(
+                           [extensions](const PanelContext& panelContext) noexcept {
+                               return MakeOutlinerPanel(panelContext, extensions);
+                           })},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckOutlinerPanel)});
@@ -142,6 +150,16 @@ public:
             added = selectMenu_.Register(shell->Menus(), menus.Value(), shell->Commands());
             if (!added) {
                 Log::Error(LogLevelEditor, "The Select menu could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
+        // 주 툴바 Sparks 콤보와 World Override 절(41장 41.6절 1)도 같은 소유자다.
+        if (added) {
+            added = worldOverride_.Register(shell->Menus(), menus.Value());
+            if (!added) {
+                Log::Error(LogLevelEditor,
+                           "The Sparks tool bar menu could not be registered ({Error})",
                            ErrorCodeName(added.Error()));
             }
         }
@@ -202,9 +220,11 @@ private:
     SystemAllocator allocator_;
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
-    // 배치 메뉴·Select 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
+    // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
+    // 부서진다).
     PlacementMenus placement_{allocator_};
     LevelSelectMenu selectMenu_{allocator_};
+    WorldOverrideMenu worldOverride_{allocator_};
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;

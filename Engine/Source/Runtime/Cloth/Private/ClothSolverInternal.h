@@ -35,6 +35,11 @@ inline float ClothAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
 }
 
+// 켜진 제한 값, 아니면 FLT_MAX다(UE 제한 속성 — 10.3.1절·13.6.1절).
+inline float ClothLimitValue(bool enabled, float value) noexcept {
+    return enabled ? value : NumericLimits<float>::Max();
+}
+
 // legacy 설정 변환의 켜짐 규칙이다: low > 0 또는 high > 0.
 inline bool ClothWeightedEnabled(const ClothWeightedValue& value) noexcept {
     return value.low > 0.0f || value.high > 0.0f;
@@ -268,6 +273,18 @@ Result<void> ColorConstraints(const ClothSolverState& state, const ClothSolverLo
 Result<void> BuildStiffnessIndices(const ClothSolverLod& lod, const Array<float>* weightMap,
                                    const Array<uint32>& particles, uint32 valence,
                                    ClothStiffness& stiffness, Array<uint8>& outIndices) noexcept;
+
+// AddCloth 검사다(LOD 없음·본 행렬 길이·컴포넌트·solver 공간·기준 본 — InvalidArgument).
+Result<void> ValidateClothAdd(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+
+// AddCloth 몸통이다(검사 뒤 — 13.6.3절). previous가 있으면(RebuildCloths) 그 천의 실행 중 설정을
+// 잇고 backstop 켜기는 참이다. 첫 천이면 반복 설정을 그 천의 공유 설정으로 정한다. 실패하면
+// state는 그대로다. 천이 이미 있으면 frame의 solverOrigin·solverScale은 state 값과 같아야 한다
+// (호출자 보장 — AddCloth는 검사하고 RebuildCloths는 지금 값을 넣는다).
+Result<uint32> AddClothToState(ClothSolverState& state, Allocator& allocator,
+                               const ClothingData& data, const ClothSolverFrame& frame,
+                               const ClothCollisionData* collision,
+                               const ClothSolverCloth* previous) noexcept;
 
 // 9.4절–9.7절: LOD 하나의 가장자리·굽힘 spring·굽힘 요소·면적·tether·최대 거리·backstop·anim drive
 // 구속과 압력 속도장을 만든다(켜짐·weight map 번호 포함). 실패는 할당 오류다.

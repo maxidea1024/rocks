@@ -327,8 +327,8 @@ TEST(ClothSolver_MassModesAndKinematicParticles) {
             CHECK(inverseMasses[i] == (i == 0 ? 0.0f : 1.0f / expected));
         }
 
-        CHECK(solver.KinematicParticleCount(0) == 1);
-        CHECK(solver.DynamicParticleCount(0) == 4);
+        CHECK(solver.KinematicParticleCount(0, 0) == 1);
+        CHECK(solver.DynamicParticleCount(0, 0) == 4);
     }
 
     ClothingData unpainted(allocator);
@@ -339,8 +339,8 @@ TEST(ClothSolver_MassModesAndKinematicParticles) {
     auto cloth = solver.AddCloth(unpainted, frame);
     REQUIRE(cloth);
     REQUIRE(solver.SetActiveLod(cloth.Value(), 0));
-    CHECK(solver.KinematicParticleCount(0) == 5);
-    CHECK(solver.DynamicParticleCount(0) == 0);
+    CHECK(solver.KinematicParticleCount(0, 0) == 5);
+    CHECK(solver.DynamicParticleCount(0, 0) == 0);
     for (const float inverseMass : solver.InverseMasses(0)) {
         CHECK(inverseMass == 0.0f);
     }
@@ -391,7 +391,7 @@ TEST(ClothSolver_ActivationResetsToFrameSkin) {
 
     REQUIRE(solver.SetActiveLod(cloth.Value(), ClothNoLod));
     CHECK(solver.Positions(0).IsEmpty());
-    CHECK(solver.KinematicParticleCount(0) == 0);
+    CHECK(solver.KinematicParticleCount(0, solver.ActiveLod(0)) == 0);
     REQUIRE(solver.Step(frame));
 
     bones[0] = Mat4::Translation(Vec3(0.0f, 0.0f, 20.0f));
@@ -406,7 +406,7 @@ TEST(ClothSolver_ActivationResetsToFrameSkin) {
     moved(SolverTestTriangle, 3, 30.0f, expected);
     CHECK(SolverTestSame(solver.Positions(0), Span<const Vec3>(expected, 3)));
     CHECK(solver.ActiveLod(0) == 1);
-    CHECK(solver.DynamicParticleCount(0) == 3);
+    CHECK(solver.DynamicParticleCount(0, solver.ActiveLod(0)) == 3);
 }
 
 // bounds(13.3.10절): 천이 없거나 진행 전이면 (L, 0, 0), 진행한 LOD 입자의 상자·구를 L·s로 옮긴다.
@@ -586,14 +586,17 @@ TEST(ClothSolver_IterationAndSubstepCounts) {
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 2 && solver.LastSubstepCount() == 1);
 
-    data.sharedConfig.iterationCount = 6;
-    data.sharedConfig.maxIterationCount = 30;
+    ClothSolverIterations iterations = solver.Iterations();
+    iterations.iterationCount = 6;
+    iterations.maxIterationCount = 30;
+    solver.SetIterations(iterations);
     frame.deltaTime = 0.0625f;
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 23);
 
-    data.sharedConfig.iterationCount = 5;
-    data.sharedConfig.maxIterationCount = 10;
+    iterations.iterationCount = 5;
+    iterations.maxIterationCount = 10;
+    solver.SetIterations(iterations);
     frame.deltaTime = 1.0f;
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 10);
@@ -602,20 +605,23 @@ TEST(ClothSolver_IterationAndSubstepCounts) {
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 1);
 
-    data.sharedConfig.iterationCount = 3;
+    iterations.iterationCount = 3;
+    solver.SetIterations(iterations);
     frame.deltaTime = 1.0f / 30.0f;
     frame.timeDependentIterations = false;
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 3);
 
-    data.sharedConfig.iterationCount = 40;
-    data.sharedConfig.maxIterationCount = 0;
+    iterations.iterationCount = 40;
+    iterations.maxIterationCount = 0;
+    solver.SetIterations(iterations);
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastIterationCount() == 1);
 
-    data.sharedConfig.iterationCount = 1;
-    data.sharedConfig.maxIterationCount = 10;
-    data.sharedConfig.subdivisionCount = 4;
+    iterations.iterationCount = 1;
+    iterations.maxIterationCount = 10;
+    iterations.subdivisionCount = 4;
+    solver.SetIterations(iterations);
     frame.timeDependentIterations = true;
     REQUIRE(solver.Step(frame));
     CHECK(solver.LastSubstepCount() == 4 && solver.LastIterationCount() == 2);
@@ -644,11 +650,15 @@ TEST(ClothSolver_KinematicFollowsInterpolatedSkin) {
     state.animVelocities[0] = (state.animPositions[0] - state.oldAnimPositions[0]) / delta;
     const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) / delta;
     cloth_solver::InterpolateAnimation(state, lod, 0.5f);
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 5.0f));
     CHECK(SolverTestNear(state.v[0].z, skinVelocity.z, SolverTestTolerance * skinVelocity.z));
 
     cloth_solver::InterpolateAnimation(state, lod, 1.0f);
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 10.0f));
 }
@@ -672,6 +682,8 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
         translating.state.v[i] = Vec3(3.0f, 0.0f, 0.0f);
     }
 
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    translating.cloth.config = translating.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(translating.state, translating.cloth,
                                              translating.cloth.lods[0], dt, 1));
     for (usize i = 0; i < 4; ++i) {
@@ -685,6 +697,8 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
         rotating.state.v[i] = Cross(spin, points[i]);
     }
 
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    rotating.cloth.config = rotating.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0],
                                              dt, 1));
     // v = (0, 1, 0) + Dv(0, −0.5, 0) = (0, 0.5, 0) — 회전 성분이 (1 − 2c)배다.

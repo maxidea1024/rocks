@@ -174,7 +174,7 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 
 - 기록은 배치 표가 소유한다. 묶음 값(InstancedStruct)이 쥔 TypeLease가 등록을 붙잡는다.
 - 마지막 lease가 놓여도 그 자리에서 해제하지 않는다. lease 반환은 어느 스레드에서든 일어나기 때문이다.
-- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
+- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 멤버 형식 revision 뒤 옛 묶음이 쥔 retired 배치는 레코드가 회수된 뒤에 뺀다(리플렉션 B9n4c — Docs/Design/ReflectionExtensions.ko.md 28.6절). 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
 - `Collect`를 부르는 곳:
   - `Acquire`의 끝(생성 스레드일 때);
   - 엔진 프레임 끝(Engine Tick 끝 단계 — 객체 Registry의 TypeRegistry)과 에셋 회수 뒤. 다른 스레드에서만 묶음을 놓는 경우에도 기록이 쌓이지 않게 하는 주기 자리다. 엔진 자리는 묶음을 처음 쓰는 단계(StateTree SR2)가 단다;
@@ -324,7 +324,7 @@ ObjectSerialization(SR0b):
 
 - **파일**: ObjectRuntime `Object/PropertyBagTypes.h`(종류·컨테이너·사유 enum, 서술, 이름 검사·정리), `Object/PropertyBagLayout.h`(배치 하나 — 서술·필드 스키마·멤버·값 연산·상자 함수표·`ErasedStructLayout`·token, `PropertyBagLayoutOf`), `Object/PropertyBagLayouts.h`(표 — `Acquire`·`Collect`·`TypeIdOf`), `Object/PropertyBag.h`(값). ObjectRuntime private 의존에 ContentHashing을 더했다(배치 ID BLAKE3).
 - **숨김 표지**: `TypeFlags::PropertyBag = 128`(struct 전용 — 등록은 도구 이름이 있으면 InvalidArgument). `AcquireValueType`은 NotFound, `ListTypeVersions`는 세지 않는다. 표 전용 조회는 TypeRegistry private `AcquirePropertyBagStruct`(PropertyBagLayouts가 friend)다. 함수표 `nativeType`이 배치 주소라 `PropertyBagLayoutOf(lease)`가 배치를 읽는다.
-- **TypeRegistry 소유**: TypeRegistry가 `PropertyBagLayouts` 멤버를 갖는다(`PropertyBags()`). `Shutdown`이 먼저 `Collect`하고 남은 배치가 있으면 Busy다. `CollectRetired`에는 걸지 않는다 — `Unregister`가 끝에 `CollectRetired`를 부르므로 거기서 `Collect`를 부르면 재진입이 된다(`Collect`는 재진입하면 0을 돌려주는 표지도 둔다).
+- **TypeRegistry 소유**: TypeRegistry가 `PropertyBagLayouts` 멤버를 갖는다(`PropertyBags()`). `Shutdown`이 먼저 `Collect`하고 남은 배치가 있으면 Busy다. `CollectRetired`에는 걸지 않는다 — `Unregister`가 끝에 `CollectRetired`를 부르므로 거기서 `Collect`를 부르면 재진입이 된다(`Collect`는 재진입하면 0을 돌려주는 표지도 둔다). `Unregister`·`RevertRevision`은 Busy이고 배치 표가 비지 않았으면 `Collect`로 거둔 뒤 한 번 다시 한다(리플렉션 B9n4a — lease 0 배치가 멤버 타입을 붙잡아 모듈 해제가 Busy가 되지 않게, Docs/Design/ReflectionExtensions.ko.md 28.6절).
 - **배치 만들기**: 멤버마다 값 형식의 lease를 배치가 쥔다(`MemberTypeLease` — enum·struct, Object·SoftObject 대상 클래스·interface, Class Base). 묶음 struct 등록의 의존은 enum·struct만 붙잡으므로 클래스는 이 lease가 붙잡는다. 멤버 struct는 `CheckInstancedStructContent`·깊이(멤버 깊이 + 1 ≤ 16)를 본다(값 연산이 그 레코드를 가리킨다). type id가 없으면 `NotFound`(`TypeNotFound`), 종류가 다른 레코드면 `InvalidArgument`(`TypeKindMismatch`)다. Name·Text는 `MakeExternalFieldOps<Name·Text>` 상자 멤버다.
 - **enum 기본 값**: 미선언 값의 대체 규칙 `EnumReplacementValue(schema, 0)`이다 — 0이 선언됐으면 0, 아니면 첫 열거자, Flags는 0. UE는 0 메모리인데, 0이 열거자가 아닌 enum이면 Rocks 저장 decode가 그 값을 CorruptData로 거부하기 때문이다.
 - **수 쓰기**: `SetInt64`·`SetUInt64`·`SetFloat64`·`SetBool`은 멤버 종류로 변환하되 좁은 정수 범위 밖·음수의 부호 없는 종류·실수의 정수 범위 밖·Float32 범위 밖 유한 값·NaN의 Bool·정수 변환은 Overflow다(UE `SetPropertyFromInt64` 등은 자르고, NaN을 참으로 본다 — 2.8절 5와 같은 뜻). 무한대와 NaN의 실수 대입은 그대로다. 옮기기의 같은 경우는 건너뛴 id다. enum 멤버는 수 쓰기를 받지 않는다(TypeMismatch — `SetEnum`).

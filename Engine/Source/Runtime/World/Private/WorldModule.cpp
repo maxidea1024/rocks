@@ -14,6 +14,7 @@
 #include <World/Navigation/AvoidanceManager.h>
 #include <World/Navigation/AvoidanceSettings.generated.h>
 #include <World/SubsystemCatalogOffer.h>
+#include <World/WorldBoundsSettings.h>
 #include <World/WorldClassesSettings.generated.h>
 #include <World/WorldClassesSettings.h>
 #include <World/WorldSubsystemCatalog.h>
@@ -39,6 +40,11 @@ public:
 
         if (Result<void> classes = context.RegisterSettings<WorldClassesSettings>(); !classes) {
             return classes;
+        }
+
+        // 월드 경계 판정 CVar(Docs/Design/WorldSettings 3.4.4절).
+        if (Result<void> bounds = RegisterWorldBoundsSettings(context); !bounds) {
+            return bounds;
         }
 
         // RVO 회피 설정·CVar(Docs/Design/AiRuntime 10.7절).

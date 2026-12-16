@@ -24,7 +24,8 @@ public sealed class WorldIntegration : EngineModuleRules
     // PhysicsAssets: PhysicalMaterial, read by the body material resolver (BodyMaterialResolverSubsystem) and the mesh load copy
     // (Docs/Design/PhysicsModule section 7.1.31, PH7a2). Animation and AnimationRuntime: the skeleton, the PoseSkeleton binding and the
     // skinning outputs of the skinned mesh components (Docs/Design/EngineRuntime chapter 38). Cloth: the cloth collision data the skinned
-    // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14).
+    // mesh load copy carries (Docs/Design/ClothSimulation section 13.3.14) and the runtime settings and solver iteration types the
+    // public cloth interactors expose (section 13.6).
     protected override string[] PublicDependencies => ["World", "Mesh", "Material", "Texture", "RenderBase", "RenderData", "CurveAssets", "EngineAssets", "PhysicsAssets", "Animation", "AnimationRuntime", "Cloth"];
 
     // MaterialRuntime: the shared material artifact selection the render scene connection uses to find the engine default material bundle
