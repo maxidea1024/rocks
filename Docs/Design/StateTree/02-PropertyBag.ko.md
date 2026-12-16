@@ -63,7 +63,7 @@ UE 5.8 `CoreUObject/Public/StructUtils/PropertyBag.h`(1,476줄)와 `Private/Stru
 |---|---|
 | `PropertyNotFound`·`SourcePropertyNotFound`·`TargetPropertyNotFound` | `NotFound` |
 | `TypeMismatch` | `TypeMismatch` |
-| `OutOfBounds` | `OutOfRange` |
+| `OutOfBounds` | `InvalidArgument`(Core에 범위 오류 코드가 없다 — `Array::TryRemoveAt`과 같다) |
 | `DuplicatedValue`·`TargetPropertyAlreadyExists` | `AlreadyExists` |
 | `PropertyNameEmpty`·`PropertyNameInvalidCharacters`·`PropertyKeyTypeNotHashable` | `InvalidArgument`. 사유는 반환 사유 enum `PropertyBagError`에 담아, 도구가 진단을 가를 수 있게 한다 |
 | `InternalError` | 그 원인 오류(할당 실패면 `OutOfMemory`, 등록 실패면 그 코드) |
@@ -234,12 +234,17 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
    - UE에서 Object 매개변수로 두던 에셋(montage·data asset 등)은 SoftObject로 둔다. UE에서 가져올 때(교환)도 대상 클래스가 에셋 클래스인 Object는 SoftObject로 옮긴다. 그래야 쿠킹 의존과 로드에 보인다.
 2. **SoftClass가 없다.** Rocks 클래스는 에셋이 아니라 등록된 형식(TypeId)이다. 그래서 클래스는 `Class`(ClassRef) 하나로 가리킨다.
 3. **컨테이너는 한 겹이다.** UE의 두 겹 중첩(`MaxNestedTypes` 2 — Array of Array)은 XF10b 원소 규칙이 막는다. 필요해지면 형식 버전을 올리고 XF 확장과 함께 연다.
-4. **키 종류가 좁다.** UE가 받는 Object 키와 hash 가능한 struct 키를 받지 않는다(Rocks 생성 키 규칙). Name 키·값 Map도 지금은 받지 않는다(2.3절 상자 표 — 형식 지움 Map 확장 뒤).
+4. **키 종류가 다르다**(Set 원소·Map 키 — UE `IsTypeHashable` 대비).
+   - UE가 받는 Object 키와 hash 가능한 struct 키를 받지 않는다(Rocks 생성 키 규칙).
+   - UE가 받는 Float·Double 키를 받지 않는다(실수 같음은 NaN·±0 때문에 키로 쓰기 어렵다 — Rocks 생성 키 규칙).
+   - UE가 거부하는 Bool 키는 받는다(칸 정규형이 0·1이라 hash·같음이 정해진다). Text 키는 UE와 같이 거부한다.
+   - Name 키·값 Map도 지금은 받지 않는다(2.3절 상자 표 — 형식 지움 Map 확장 뒤).
 5. **옮기기 규칙이 다르다**(2.1절 대비).
    - Bool과 수 사이 변환은 UE와 같다.
    - weak Object와 SoftObject 사이는 변환하지 않는다. 뜻이 달라서다(실행 중 handle과 에셋 경로).
    - Class 값은 호환 판정에서 cast 가능 여부까지 본다. UE `CompatibleType`은 Class cast를 보지 않는데, 이것은 UE의 허술한 점이다.
    - Object·SoftObject 호환은 원천 대상이 대상 대상을 만족하는지(클래스 파생·interface 구현 — `TypeLease::SatisfiesReference`)로 본다. 판정은 두 배치가 쥔 lease로 한다.
+   - 컨테이너 호환도 같은 판정이다: 원소·Map 값의 Class·SoftObject·Object 대상은 파생을 보고, Map 키는 `keyTypeId`가 정확히 같아야 한다. UE `CompatibleType`은 Class·Soft 대상과 Object 키 클래스를 보지 않는다.
    - 맞지 않아 건너뛴 값은 조용히 넘기지 않는다. 옮기기 함수(`MigrateTo`·`CopyMatchingValuesById`·`CopyMatchingValuesByName`)는 건너뛴 서술 id 목록을 선택 인자로 돌려주고, 호출자가 진단을 낸다(StateTree 컴파일은 Warning). UE는 아무것도 알리지 않는다.
 6. **배치 회수는 lease 계수와 생성 스레드 회수다.** UE는 GC다.
 7. **편집 메타데이터와 속성 플래그가 없다**(2.7절).
@@ -291,7 +296,7 @@ ObjectRuntime(SR0a1·SR0a2 — 컨테이너 항목은 SR0a2):
   - Soft·Class·weak;
   - enum(다른 형식이면 TypeMismatch);
   - struct(엔진 struct 멤버 Descend).
-- Array·Set·Map 접근: 범위 밖은 `OutOfRange`, Set 중복은 `AlreadyExists`, Name 키.
+- Array·Set·Map 접근: 범위 밖은 `InvalidArgument`, Set 중복은 `AlreadyExists`, Name 키.
 - 변경: 더하기(덮어쓰기 참·거짓)·지우기·이름 바꾸기·순서 바꾸기·복제(UE 이름 규칙 — 숫자 꼬리). 각 변경 뒤 값이 남는다.
 - 옮기기:
   - id 짝과 이름 짝;
@@ -329,3 +334,41 @@ ObjectSerialization(SR0b):
 - **`Identical`은 SR0b로 옮긴다**: struct 멤버 같음은 ObjectSerialization의 Record(`SaveStructRecord`)로만 가를 수 있다(ObjectRuntime에는 struct 값 같음 연산이 없다). 값 같음은 codec과 함께 둔다.
 - **`DuplicateProperty`**: 끝에 더한다(UE `AddProperties`). 이름 번호는 UE FName 규칙(`_N` — 0으로 시작하지 않는 숫자, 없으면 `_2`부터).
 - **시험**(ObjectRuntime `PropertyBagTests.cpp`): `PropertyBag_DescriptorValidation`·`LayoutSharingHidingAndCollect`(숨김 조회·등록 참조 거부·Shutdown Busy)·`OffThreadAcquireAndCollect`(gate 넷)·`SingleValues`(실수 경계·enum 선언 값·0 없는 enum·Flags·Class Base)·`Alterations`·`MigrationAndCopy`·`BoxedAndStructMembersSurviveChanges`·`InterfaceTargetMigration`·`NameRules`.
+
+### 2.13 SR0a2 컨테이너 설계
+
+**서술 검사**(2.3절 상자 표·키 규칙 — `ValidateBagDescs`)
+
+| 컨테이너 | 값 종류(`valueType`) | 키(`keyType`·`keyTypeId`) | 거부 |
+|---|---|---|---|
+| Array | 모든 종류(원소) | 없음 | — |
+| Set | Bool·정수·enum·Name·String·SoftObject·Class(원소) | 없음 | 실수·Text·struct·Object 원소는 `KeyTypeNotHashable` |
+| Map | Name을 뺀 모든 종류(값) | Bool·정수·enum·String·SoftObject·Class. enum·SoftObject·Class 키는 `keyTypeId`가 있어야 한다 | 키 없음은 `KeyTypeMissing`, Name 키·값은 `NameInErasedMap`, 실수·Text·struct·Object 키는 `KeyTypeNotHashable` |
+
+- 키·원소 enum·struct·참조 대상은 단일 값과 같은 검사(등록·종류·담기 조건·깊이)를 거치고, 배치가 lease로 붙잡는다(값 형식은 `MemberTypeLease`, Map 키는 `MemberKeyLease`).
+- 원소 수 상한은 `MaxArrayElements`(Sparks 컨테이너 필드와 같다)다. 넘는 더하기는 `CapacityExceeded`다.
+
+**상자**(멤버 `box` — XF10b)
+
+- 생성 상자: Array의 Bool·정수·실수·String·Name·Text·SoftObject·Class·Object 원소는 `MakeExternalFieldOps<Array<T>, Kind>`다. 참조 원소의 C++ 형식은 `SoftObjectRef<Object>`·`ClassRef<Object>`·`WeakObjectRef<Object>`(대상 형식은 필드 스키마 element.type — ScriptRuntime과 같다). Name 원소 Set은 `MakeExternalFieldOps<OrderedSet<Name>, ValueKind::Name>`이다.
+- 형식 지움 상자: enum·struct 원소 Array는 `ErasedArray`(XF8), 그 밖의 Set과 모든 Map은 `ErasedMap`(XF9)이다. 상자 함수표 문맥은 배치가 쥔 그 멤버의 필드 스키마이고, `shapeBox`가 그 스키마로 원소 형식(`SetEnumElements`·`SetStructElements`)과 Set·Map 형식(`ErasedMapShapeOf`)을 채운다. native 표지는 ExternalFieldOps 계약대로 둔다(enum 원소·키·값은 `ErasedValueNativeType`, struct 원소·값은 그 레코드 native 키).
+
+**접근**(UE `FPropertyBagArrayRef`·`FPropertyBagSetRef`·`FPropertyBagMapRef` 대응)
+
+- 읽기 View와 쓰기 Ref를 나눈다: `PropertyBagArrayView`·`PropertyBagArrayRef`(View를 잇는다), Set·Map도 같다. `PropertyBag::GetArray(name) const`가 View를, `GetMutableArray(name)`이 Ref를 준다(Set·Map도 같다). 이름이 없으면 `NotFound`, 그 컨테이너가 아니면 `TypeMismatch`다. View·Ref는 배치를 lease 없이 가리키므로 묶음의 서술 변경·대입·`Reset`·이동(원천 쪽)·소멸 전까지만 유효하다.
+- 원소·키·값은 `FieldValue`로 읽고 쓴다(단일 값 `GetValue`·`SetValue`와 같은 검사 — 종류, enum 선언 값, Class Base 파생, 좁은 정수 범위). struct 원소·값은 주소로 읽고(`GetStruct`), 깊은 복사로 쓴다(`SetStruct`·`AddStruct`).
+- 찾기(Set `Contains`·`Remove`, Map `Contains`·`Find`·`FindStruct`·`Remove`)는 종류·enum ID만 검사한다(다르면 `TypeMismatch`). 범위 밖 정수·선언되지 않은 enum·파생이 아닌 Class는 들어 있을 수 없으므로 오류가 아니라 없음(`Contains` 거짓, 그 밖 `NotFound`)이다(UE와 같다).
+- 사본 함수(`GetValues`·`GetKeys`)는 out 끝에 덧붙이고, 실패하면 out을 부르기 전 크기로 되돌린다.
+- Array: `Num`·`GetValue`·`GetStruct`(View), `SetValue`·`SetStruct`·`GetMutableStruct`·`AddValue`·`AddStruct`·`AddDefault`·`InsertDefault`·`RemoveAt`·`Empty`(Ref). 범위 밖 순번은 `InvalidArgument`다(Core `Array::TryRemoveAt`·경로 `IndexOutOfRange`와 같다). 기본 원소는 단일 값 기본과 같다(enum은 `EnumReplacementValue`).
+- Set: `Num`·`Contains`·`GetValues`(넣은 순서의 사본 — View), `Add`(있으면 `AlreadyExists`)·`Remove`(없으면 `NotFound`)·`Empty`(Ref).
+- Map: `Num`·`Contains`·`Find`(없으면 `NotFound`)·`FindStruct`·`GetKeys`(넣은 순서의 사본 — View), `Add(key)`(기본 값 — 있으면 `AlreadyExists`, UE `Add(Key)`), `Set(key, value)`·`SetStruct`(있으면 값 교체 — UE `Add(Key, Value)`)·`Remove`(없으면 `NotFound`)·`Empty`(Ref).
+- Set·Map은 순번 접근을 두지 않는다. Core 순서 Map은 지운 칸을 남겨 순번이 안정되지 않으므로, 순회는 키·원소 사본(`GetKeys`·`GetValues`)으로 한다. UE는 sparse 순번으로 돈다.
+- 단일 값 API(`GetValue`·`SetValue`·`GetInt64`…)는 컨테이너 멤버에 `TypeMismatch`다.
+
+**옮기기**: 컨테이너는 호환일 때만 통째로 복사한다(2.1절 — 컨테이너·원소·키 같음, Object·Class 원소는 단일 값과 같은 만족 판정). 원소 수 변환은 하지 않고 건너뛴 id에 넣는다(UE와 같다 — UE도 컨테이너는 `CompatibleType`일 때만 옮긴다).
+
+- 형식 지움 상자(ErasedArray·ErasedMap)는 상자 값 연산 copy로 옮기지 않는다. 그 copy는 원천 상자의 형식(원천 배치가 소유한 struct 값 연산 주소, Set·Map 키·값 type)을 옮기므로, 원천 배치가 거둬지면 매달리고 파생 대상으로 옮긴 Set·Map은 대상 필드 스키마와 형식이 어긋난다.
+- 그래서 대상 상자(대상 배치의 `shapeBox`가 채운 형식)를 그대로 두고 원소·칸마다 깊은 복사한다(struct는 대상 배치의 `StructOps`로 만든다). 새 상자에 만든 뒤 교환하므로 실패하면 대상이 그대로다.
+- 접근(Ref)도 struct 원소·값을 상자의 연산이 아니라 배치의 `StructOps`로 만든다. 그래서 상자 안 형식은 늘 그 묶음 배치의 것이다(불변식).
+
+**시험**(ObjectRuntime `PropertyBagContainerTests.cpp`): `PropertyBag_ContainerDescriptors`·`ContainerArrays`(상한 `MaxArrayElements` 포함)·`ContainerSets`·`ContainerMaps`(찾기의 없음 규칙 포함)·`ContainerMigration`·`ContainerLayoutChanges`(사본 없이 변경 두 번과 `Collect` 뒤 상자 형식 = 지금 배치, 파생 대상 Set·Map)·`ContainerAllocationFailures`(실패 allocator — 더하기·Map 넣기·바꾸기·사본이 실패하면 그대로).

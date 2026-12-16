@@ -44,12 +44,18 @@ public:
     usize FindById(Guid id) const noexcept;
     usize FindByName(StringView name) const noexcept;
 
-    // index 멤버의 값 형식이다(enum·struct는 type이 그 ID, Object·SoftObject·Class는 대상 클래스).
+    // index 멤버의 값 형식이다(enum·struct는 type이 그 ID, Object·SoftObject·Class는 대상 클래스.
+    // 컨테이너는 Array·Set·Map — 원소·키 형식은 MemberField의 element·key).
     const ValueType& MemberType(usize index) const noexcept {
         return fields_[index].value;
     }
 
-    // index 멤버가 상자 멤버(Name·Text — 칸 structure가 상자 값)인지다.
+    // index 멤버의 필드 스키마다(컨테이너는 element가 원소·Map 값 형식, key가 Map 키 형식).
+    const FieldSchema& MemberField(usize index) const noexcept {
+        return fields_[index];
+    }
+
+    // index 멤버가 상자 멤버(Name·Text·컨테이너 — 칸 structure가 상자 값)인지다.
     bool IsBoxed(usize index) const noexcept {
         return members_[index].box != nullptr;
     }
@@ -59,11 +65,24 @@ public:
         return members_[index].inner;
     }
 
+    // index 멤버의 struct 값 연산이다(단일 struct·struct 원소 Array·struct 값 Map — 아니면
+    // nullptr). 배치가 소유하므로 배치가 등록된 동안 유효하다. 컨테이너 상자의 struct 원소는 늘 이
+    // 연산으로 만든다(옮겨 온 상자도 대상 배치의 연산을 쓴다 — 2.13절).
+    const RuntimeValueOps* StructOps(usize index) const noexcept {
+        return descs_[index].valueType == PropertyBagPropertyType::Struct ? &inners_[index]
+                                                                          : nullptr;
+    }
+
     // index 멤버 값 형식(enum·struct·Object·SoftObject 대상 클래스·interface, Class Base)의
     // lease다(그 밖은 빈 lease). 배치가 쥐므로 배치가 등록된 동안 그 형식의 Unregister는 Busy다
     // (2.5절).
     const TypeLease& MemberTypeLease(usize index) const noexcept {
         return typeLeases_[index];
+    }
+
+    // index Map 멤버 키 형식(enum·SoftObject 대상·Class Base)의 lease다(그 밖은 빈 lease).
+    const TypeLease& MemberKeyLease(usize index) const noexcept {
+        return keyLeases_[index];
     }
 
     // 배치를 만든 TypeRegistry다(Class 값 쓰기의 파생 판정 — 배치보다 오래 산다).
@@ -85,9 +104,12 @@ private:
     Array<RuntimeStructFieldOps> fieldOps_;
     // struct 멤버의 값 연산이다(값 연산이 typeLeases_ 레코드를 가리킨다).
     Array<RuntimeValueOps> inners_;
-    // 멤버마다 값 형식 lease다(MemberTypeLease).
+    // 멤버마다 값 형식·Map 키 형식 lease다(MemberTypeLease·MemberKeyLease).
     Array<TypeLease> typeLeases_;
-    // 상자 멤버(Name·Text)의 상자 함수표다(멤버가 가리킨다 — 배치보다 오래 산다).
+    Array<TypeLease> keyLeases_;
+    // 형식 지움 컨테이너 상자의 칸 연산이다(상자 함수표가 가리킨다).
+    Array<RuntimeParameterOps> slots_;
+    // 상자 멤버(Name·Text·컨테이너)의 상자 함수표다(멤버가 가리킨다 — 배치보다 오래 산다).
     Array<RuntimeExternalFieldOps> boxes_;
     detail::ErasedStructLayout layout_;
     TypeRegistry* types_ = nullptr;
