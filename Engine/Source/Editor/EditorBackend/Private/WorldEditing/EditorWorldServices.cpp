@@ -2,39 +2,8 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 
-// 편집 World 서비스 목록과 그 토큰이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 4).
+// 편집 World 서비스 목록이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 4).
 namespace rocks::editor {
-
-EditorWorldServiceToken::EditorWorldServiceToken(EditorWorldServiceToken&& other) noexcept
-    : services_(other.services_), handle_(other.handle_) {
-    other.services_ = nullptr;
-    other.handle_ = 0;
-}
-
-EditorWorldServiceToken&
-EditorWorldServiceToken::operator=(EditorWorldServiceToken&& other) noexcept {
-    if (this != &other) {
-        Reset();
-        services_ = other.services_;
-        handle_ = other.handle_;
-        other.services_ = nullptr;
-        other.handle_ = 0;
-    }
-
-    return *this;
-}
-
-EditorWorldServiceToken::~EditorWorldServiceToken() noexcept {
-    Reset();
-}
-
-void EditorWorldServiceToken::Reset() noexcept {
-    if (services_ != nullptr) {
-        EditorWorldServices* services = services_;
-        services_ = nullptr;
-        services->Release(handle_);
-    }
-}
 
 EditorWorldServices::EditorWorldServices(Allocator& allocator) noexcept
     : allocator_(&allocator), entries_(allocator) {
@@ -46,10 +15,11 @@ EditorWorldServices::~EditorWorldServices() noexcept {
                    "The editor World service list ended while an editor World is still open");
     }
 
+    // 남은 토큰이 나중에 놓이면 부서진 목록에 닿는다 — 모듈 계약 위반이다(40.16절 4, 개정 34).
     if (!entries_.IsEmpty()) {
-        Log::Error(LogEditorBackend,
+        Log::Fatal(LogEditorBackend,
                    "{Count} editor World services were still registered when the service list "
-                   "ended; they are released without ending",
+                   "ended; a module did not release its token",
                    entries_.Size());
     }
 }

@@ -102,8 +102,9 @@ struct EditorLevelSessionConfig {
     EditorWorldEndHook worldEnded{};
     // 선택 — 편집 World 서비스 목록이다(Docs/Design/RocksStrata 40.16절 4 — 셸
     // EditorShell::WorldServices). Open이 문서 등록 뒤 StartWorld(실패하면 Open 실패 — 정리)를,
-    // 닫기·세션 소멸·다른 레벨 열기 앞의 닫기가 정리 맨 앞에서 EndWorld를 부른다. 서비스 콜백 안의
-    // Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
+    // 닫기·ClosePackage·세션 소멸·다른 레벨 열기 앞의 닫기가 정리 맨 앞에서 EndWorld를 부른다(그
+    // 뒤에 worldEnded). started 동안 세션은 열리는 중이다(LevelId·dirty·세대는 열기 전 값). 서비스
+    // 콜백 안의 Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
     EditorWorldServices* worldServices = nullptr;
 };
 

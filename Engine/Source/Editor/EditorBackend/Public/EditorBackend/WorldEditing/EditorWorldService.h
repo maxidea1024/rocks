@@ -20,10 +20,12 @@ class TransactionHistory;
 // 살아 있을 때 불린다(기록부 구독을 여기서 뗀다). 둘 다 필수다.
 //
 // 콜백 안에서 EditorWorldServices::Add는 Busy, 토큰 놓기는 Fatal이고, 레벨 세션의 Open·Close·
-// ClosePackage도 Fatal이다(목록을 도는 중이다).
+// ClosePackage도 Fatal이다(목록을 도는 중이다). started가 불리는 동안 레벨 세션은 열리는 중이다
+// (IsOpen은 참이지만 LevelId·dirty·세대는 아직 열기 전 값) — 세션을 조회하지 말고 인자인 World와
+// 기록부만 쓴다.
 //
 // 사용 예(기능 모듈 Startup):
-//   token_ = shell->WorldServices().Add(
+//   auto added = shell->WorldServices().Add(
 //       {.name = "TerrainMerge",
 //        .started = [](void* context, World& world, TransactionHistory& history) noexcept {
 //            return static_cast<MergeProcessor*>(context)->Attach(world, history);
@@ -32,7 +34,13 @@ class TransactionHistory;
 //            static_cast<MergeProcessor*>(context)->Detach(world);
 //        },
 //        .context = &processor_,
-//        .lease = context.Lease()}).Value();   // Shutdown: token_.Reset();
+//        .lease = context.Lease()});
+//   if (!added) {
+//       return added.Error();   // 등록 실패(편집 World가 열려 있으면 started 실패도) — Startup
+//       실패
+//   }
+//
+//   token_ = Move(added.Value());   // Shutdown: token_.Reset();
 struct EditorWorldService {
     // 로그용 이름이다(Add가 복사한다).
     StringView name{};

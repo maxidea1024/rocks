@@ -8,6 +8,7 @@
 #include <Core/Text/NamePool.h>
 #include <EditorBackend/AssetEditing/AssetOperationRecord.h>
 #include <EditorBackend/Documents/AutosaveService.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
@@ -53,6 +54,7 @@ using editor::EditorWorldEndHook;
 using editor::EditorWorldService;
 using editor::EditorWorldServices;
 using editor::EditorWorldServiceToken;
+using editor::TransactionClosingListener;
 using editor::TransactionHistory;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
@@ -961,6 +963,8 @@ constexpr usize MaxServiceEvents = 32;
 constexpr ErrorCode ServiceStartError = ErrorCode::Unsupported;
 // 서비스 시작 실패 Error 로그의 머리말이다(EditorWorldServices.cpp).
 constexpr StringView ServiceStartFailedPrefix = "The editor World service 'Second' could not start";
+// 편집 World 끝 hook 기록의 표지다(서비스 +id·-id와 겹치지 않는다).
+constexpr int32 WorldEndedEvent = 1000;
 
 // 서비스 시험의 기록이다: 시작은 +id, 끝은 -id 순서로 쌓는다. ended가 올 때 문서·기록부·World가
 // 살아 있었는지도 본다.
@@ -1001,6 +1005,18 @@ struct ServiceLog {
     bool endedWhileAlive = true;
 };
 
+// 서비스가 기록부에 다는 닫기 직전 구독이다(지형 병합 처리기 자리 — 불린 수를 센다).
+class ServiceClosingCounter final : public TransactionClosingListener {
+public:
+    void OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept override {
+        (void)history;
+        (void)id;
+        ++calls;
+    }
+
+    uint32 calls = 0;
+};
+
 // 서비스 하나다(context).
 struct ServiceProbe {
     ServiceLog* log = nullptr;
@@ -1011,6 +1027,13 @@ struct ServiceProbe {
     ErrorCode insideAdd = ErrorCode::None;
     World* world = nullptr;
     TransactionHistory* history = nullptr;
+    // 참이면 started에서 기록부에 closing을 달고 ended에서 뗀다.
+    bool listen = false;
+    bool listening = false;
+    ServiceClosingCounter closing{};
+    // 있으면 ended 안에서 Add해 본다(Busy여야 한다).
+    const EditorWorldService* addInsideEnded = nullptr;
+    ErrorCode endedAdd = ErrorCode::None;
 };
 
 Result<void> ProbeStarted(void* context, World& world, TransactionHistory& history) noexcept {
@@ -1021,6 +1044,14 @@ Result<void> ProbeStarted(void* context, World& world, TransactionHistory& histo
     if (probe.addInside != nullptr) {
         auto added = probe.log->services->Add(*probe.addInside);
         probe.insideAdd = added ? ErrorCode::None : added.Error();
+    }
+
+    if (probe.listen) {
+        if (auto listened = history.AddClosingListener(probe.closing); !listened) {
+            return listened;
+        }
+
+        probe.listening = true;
     }
 
     return probe.fail ? Result<void>::Failure(ServiceStartError) : Result<void>::Success();
@@ -1035,6 +1066,21 @@ void ProbeEnded(void* context, World& world) noexcept {
                        &log.levels->Document()->History() == probe.history &&
                        world.State() == WorldState::Initialized;
     log.endedWhileAlive = log.endedWhileAlive && alive;
+    if (probe.listening) {
+        probe.history->RemoveClosingListener(probe.closing);
+        probe.listening = false;
+    }
+
+    if (probe.addInsideEnded != nullptr) {
+        auto added = log.services->Add(*probe.addInsideEnded);
+        probe.endedAdd = added ? ErrorCode::None : added.Error();
+    }
+}
+
+// 편집 World 끝 hook이 기록에 WorldEndedEvent를 남긴다(context는 ServiceLog).
+void ServiceWorldEnded(void* context, World& world) noexcept {
+    (void)world;
+    static_cast<ServiceLog*>(context)->Push(WorldEndedEvent);
 }
 
 EditorWorldService MakeService(StringView name, ServiceProbe& probe) noexcept {
@@ -1074,8 +1120,8 @@ struct ServiceScene {
         log.services = &services;
     }
 
-    bool Start(AssetEnv& env) noexcept {
-        if (!scene.Start(env, nullptr, nullptr, {}, {}, nullptr, &services)) {
+    bool Start(AssetEnv& env, EditorWorldEndHook worldEnded = {}) noexcept {
+        if (!scene.Start(env, nullptr, nullptr, {}, worldEnded, nullptr, &services)) {
             return false;
         }
 
@@ -1153,6 +1199,7 @@ TEST(EditorWorldServices_LateAddAndRelease) {
     auto lateToken = setup.services.Add(MakeService("Late", late));
     REQUIRE(lateToken);
     CHECK(setup.log.Is({1, 3}) && late.world == levels.GetWorld());
+    CHECK(late.history == &levels.Document()->History());
     EditorWorldServiceToken moved = Move(lateToken.Value());
     CHECK(moved.IsActive() && !lateToken.Value().IsActive());
     REQUIRE(levels.Close());
@@ -1217,8 +1264,8 @@ TEST(EditorWorldServices_StartFailureFailsOpen) {
     CHECK(setup.log.Is({1, 2, 3, 4, -3, -2, -1}));
 }
 
-// 40.16절 4: started·ended가 비면 InvalidArgument, 서비스 콜백 안의 Add는 Busy다(바깥 등록은 그대로
-// 시작한다).
+// 40.16절 4·5: started·ended가 비면 InvalidArgument, 서비스 콜백 안의 Add는 Busy다 — 세션 열기의
+// started, 열린 World에 늦게 단 서비스의 started, ended 모두(바깥 등록은 그대로 시작·끝난다).
 TEST(EditorWorldServices_AddChecks) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1244,8 +1291,90 @@ TEST(EditorWorldServices_AddChecks) {
     CHECK(probe.insideAdd == ErrorCode::Busy);
     CHECK(setup.log.Is({1}) && setup.services.Count() == 1);
     CHECK(!setup.services.IsCalling());
+
+    ServiceProbe late{.log = &setup.log, .id = 3, .addInside = &innerService};
+    auto lateToken = setup.services.Add(MakeService("Late", late));
+    REQUIRE(lateToken);
+    CHECK(late.insideAdd == ErrorCode::Busy);
+    CHECK(setup.log.Is({1, 3}) && setup.services.Count() == 2);
+
+    probe.addInsideEnded = &innerService;
     REQUIRE(setup.scene.levels->Close());
-    CHECK(setup.log.Is({1, -1}));
+    CHECK(probe.endedAdd == ErrorCode::Busy);
+    CHECK(setup.log.Is({1, 3, -3, -1}) && setup.services.Count() == 2);
+    CHECK(!setup.services.IsCalling());
+}
+
+// 40.16절 4·5(개정 34): started에서 단 닫기 직전 구독은 그 World의 Transaction마다 불리고,
+// ended에서 떼면 같은 기록부의 다음 Transaction에 불리지 않는다(토큰을 놓아 World가 열린 채
+// 끝낸다). 뗐으므로 같은 기록부에 다시 달 수 있다(남았으면 AddClosingListener가 InvalidArgument라
+// Add가 실패한다).
+TEST(EditorWorldServices_ClosingListenerLifetime) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe merge{.log = &setup.log, .id = 1, .listen = true};
+    auto token = setup.services.Add(MakeService("Merge", merge));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(merge.listening);
+    TransactionHistory& history = levels.Document()->History();
+
+    auto first = history.Begin("First");
+    REQUIRE(first);
+    REQUIRE(history.End(first.Value()));
+    CHECK(merge.closing.calls == 1);
+
+    token.Value().Reset();
+    CHECK(setup.log.Is({1, -1}) && !merge.listening);
+    auto second = history.Begin("Second");
+    REQUIRE(second);
+    REQUIRE(history.End(second.Value()));
+    CHECK(merge.closing.calls == 1);
+
+    auto again = setup.services.Add(MakeService("Merge", merge));
+    REQUIRE(again);
+    CHECK(merge.listening && merge.history == &history);
+    auto third = history.Begin("Third");
+    REQUIRE(third);
+    REQUIRE(history.End(third.Value()));
+    CHECK(merge.closing.calls == 2);
+
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, -1, 1, -1}) && !merge.listening);
+    CHECK(setup.log.endedWhileAlive);
+}
+
+// 40.16절 4·5(개정 34): 놓는 길마다 서비스 끝(EndWorld)이 편집 World 끝 hook(worldEnded)보다
+// 먼저다.
+TEST(EditorWorldServices_EndBeforeWorldEndHook) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe probe{.log = &setup.log, .id = 1};
+    auto token = setup.services.Add(MakeService("Probe", probe));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env, {.ended = &ServiceWorldEnded, .context = &setup.log}));
+    EditorLevelSession& levels = *setup.scene.levels;
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(setup.log.Is({1, -1, WorldEndedEvent, 1}));
+    REQUIRE(levels.ClosePackage(FixedId(OtherLevelId), false));
+    CHECK(setup.log.Is({1, -1, WorldEndedEvent, 1, -1, WorldEndedEvent}));
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, -1, WorldEndedEvent}));
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    setup.scene.base.session.SetPackageCloser(nullptr);
+    setup.scene.levels.Reset();
+    CHECK(setup.log.Is({1, -1, WorldEndedEvent}));
 }
 
 } // namespace editor_level_session_tests_file

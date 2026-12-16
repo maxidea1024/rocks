@@ -16,15 +16,20 @@
 //   EditorWorldServices services(allocator);
 //   config.worldServices = &services;            // EditorLevelSessionConfig
 //   auto token = services.Add(service);          // EditorWorldService — 기능 모듈 Startup
+//   if (!token) {
+//       return token.Error();                    // 등록 실패 — Startup 실패
+//   }
 //   ...
 //   token.Value().Reset();                       // 기능 모듈 Shutdown
 //
 // 수명: 이 목록을 쓰는 세션보다 오래 산다(세션이 World를 연 채 목록이 끝나면 Fatal). 토큰은
-// 목록보다 먼저 놓는다 — 남은 등록이 있으면 소멸자가 Error를 남기고 ended 없이 버린다.
+// 목록보다 먼저 놓는다 — 남은 등록이 있으면 소멸자가 Fatal이다(남은 토큰이 나중에 부서진 목록에
+// 닿는다).
 namespace rocks::editor {
 
 class ROCKS_EDITORBACKEND_API EditorWorldServices {
 public:
+    // allocator는 등록 목록과 서비스 이름 사본에 쓴다(이 목록보다 오래 산다).
     explicit EditorWorldServices(Allocator& allocator) noexcept;
     ~EditorWorldServices() noexcept;
 
@@ -69,7 +74,7 @@ private:
         explicit Entry(Allocator& allocator) noexcept : name(allocator) {
         }
 
-        uint64 handle = 0;
+        uint64 handle = EditorWorldServiceToken::NoHandle;
         String name;
         Result<void> (*started)(void* context, World& world,
                                 TransactionHistory& history) noexcept = nullptr;
@@ -90,7 +95,7 @@ private:
     Array<Entry> entries_;
     World* world_ = nullptr;
     TransactionHistory* history_ = nullptr;
-    uint64 nextHandle_ = 1;
+    uint64 nextHandle_ = EditorWorldServiceToken::NoHandle + 1;
     bool calling_ = false;
 };
 
