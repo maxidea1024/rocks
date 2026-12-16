@@ -31,6 +31,8 @@
 | IGD21 | 진행 중 미리보기는 두 백엔드 모두 tile 스냅샷(파일 + 진행 JSONL)으로 내고, 굽기 중 편집은 새 revision으로 처음부터 다시 쌓는다(12.7절) | 에디터 프로세스 안 GPU 굽기로 미리보기(GPU Lightmass): IGD3과 충돌. 편집을 무시하고 끝난 뒤 stale 표시(CPU Lightmass): 대화형 조명 작업이 안 되고 계획 14.10절 progressive preview 요구에 못 미친다 |
 | IGD23 | 조명 시나리오는 여러 벌 가운데 한 벌을 고르는 것만 한다(UE Lighting Scenario와 같다). 라이트맵·볼륨 라이트맵 여러 벌을 시간대에 따라 섞는 혼합은 하지 않는다(사용자 결정 2026-12-16 — "라이트맵 블렌딩은 고려하지마. 현실적으로 무리가 따르는듯") | 낮·밤 혼합: 벌 수만큼 메모리·스트리밍 예산, 두 벌 표본 셰이더, Stationary 그림자 마스크·반사 capture 밝기까지 섞어야 해 비용이 크다. 계획 14.10절 LT04의 "혼합" 사례는 이 결정으로 뺀다 |
 | IGD22 | LOD는 UE와 같이 LOD 원본이 있으면 LOD마다 굽고, 자동 생성 LOD만 있으면 LOD 0을 공유한다(4.1절) | 늘 LOD 0만 굽고 공유(개정 1): 가져온 LOD는 UV·형상이 달라 조명이 틀린다 |
+| IGD24 | 라이트맵 atlas 텍스처는 `LevelLightingData` 옆 별도 `Texture2D` 패키지이고 ImportRecord 소유자가 `LevelLightingData`다(14.6.4절, Font FD18과 같다) | UE처럼 `_BuiltData` 패키지 안 하위 텍스처: Rocks 에셋 규칙(Asset의 Outer는 Package, 패키지당 대표 에셋 하나 — 에셋 시스템 6.1절)과 맞지 않고, 쿠킹 처리기·스트리밍·컴포넌트 로더가 대표 에셋 단위다 |
+| IGD25 | `LevelAsset.lightingData`는 Soft 참조이고 게임 레벨 로더가 레벨과 함께 읽는다(14.6.7절). World에는 AssetId만 넘기고 등록부가 lease를 얻어 표를 복사한다(14.6.6·14.6.8절) | Hard 참조: 자료 실패가 레벨 적재 실패가 되어 미구움 규칙(13.8절)과 맞지 않는다. World에 에셋 객체 handle: Registry가 달라 수명이 맞지 않는다(에셋 시스템 6.1절) |
 
 ### 15.2 UE와 다른 점
 
@@ -58,6 +60,7 @@
 
 ### 15.3 개정 기록
 
+- 개정 4(2026-12-17): 14.6절 IG1 세부 — IG1a(굽기 키·자료 타입·`LevelLightingData`·CPU 디코딩·인코딩)·IG1b(World 레벨 조명 자료 통로·레벨 listener·`LevelAsset.lightingData`·`StaticLightingWorld` 등록부·유효성 hook)·IG1c(TargetProfile 두 칸·폐포 걸러내기·쿠킹 처리기). 리뷰 2 반영(15.4절): atlas 텍스처 별도 패키지(IGD24), `lightingData` Soft·AssetId 통로(IGD25), persistent Level → 주 Level(9.5.2·9.6·12·13장), 모듈 `StaticLightingWorld`·`StaticLightingCook`(3.2절), 볼륨 인스턴스별, 정적 그림자 깊이 맵.
 - 개정 3(2026-12-16): 선행 단계 코드 WS → WT와 WorldSettings 스펙 링크(14.1절), 소비자 목록 정정(28·37장 빼기), `lightBakeSettings` 형 이름. 조명 시나리오는 선택만, 혼합 제외(IGD23 — 사용자 결정, 1.3·13.1·14.5절).
 - 개정 2(2026-12-16): 리뷰 반영(15.4절)과 진행 중 미리보기(12.7절, IGD21 — 사용자 질문 "프로그레시브 방식도 지원하는거지?"에 따라 GPU Lightmass 대화형 굽기 수준으로 넓힘). LOD 규칙(IGD22), Static 광원 편집 무효 규칙(IGD20), seam 값 맞춤 철회(IGD15), 진단 IGN015–IGN025.
 - 개정 1(2026-12-16): 초안. IG0 범위 전부(1–15장). 사용자 결정 반영: 이름 Ignis·서술형 이름 유지(1.4절), WorldSettings 정식 구현 선행(IGD14), 없는 기반을 임시안으로 메우지 않음(하늘 capture 전부 계산 — 4.3절, 볼륨 라이트맵 레벨 나누기 — 9.5.2절).
@@ -91,3 +94,21 @@
 | white furnace 정답 | 잘린 급수(13.3절) |
 | 15.2절 빠진 항목 | ddx·ddy, `StaticLightingLevelScale`, 반사 capture, Static 광원 편집, 미리보기 전달, `BakeWhatYouSee` |
 | `GMaxLightmapRadius` 뜻, `MeshOverlappingCorners` 이름 | 9.2절 경계 구 반경, 5.3절 `FindOverlappingWedges` |
+
+리뷰 2(2026-12-17, 14.6절 IG1 세부, 서브에이전트 하나, 읽기 전용). 지적 13건, 모두 반영했다.
+
+| 지적 | 반영 |
+| --- | --- |
+| 하위 텍스처가 에셋 규칙(패키지당 대표 에셋 하나)과 맞지 않음 | 별도 텍스처 패키지 + ImportOwner(IGD24, 14.6.4절) |
+| Hard 참조면 자료 실패가 레벨 실패 | Soft + 로더가 함께 읽음, 실패는 Warning(IGD25, 14.6.7절) |
+| World에 다른 Registry의 객체 handle | AssetId 통로, 등록부가 lease·사본(14.6.6·14.6.8절) |
+| 편입·저장 경로가 실제와 다름(편집 열기·Tryout은 navigationData를 채우지 않음, 사본 저장) | 경로별 규칙(14.6.7절) |
+| persistent Level은 패키지가 없음 | 주 Level(9.5.2·9.6·12·13장, 14.6.8절) |
+| 볼륨 자료가 하나뿐 | `VolumeLightmapEntry` 인스턴스별, 빈 층 허용(14.6.3절) |
+| `FStaticShadowDepthMapData`를 UE 런타임이 씀 | `StaticShadowDepthMap` 형식(채우기 IG6, 14.6.3절) |
+| 쿠킹: 하늘 가림·AO도 HQ와 함께 뺌, LQ scale ≥ 0, 설정 키, 둘 다 거짓 | 14.6.5·14.6.9절 |
+| 디코딩에 뒷면 조명이 없음 | 14.6.5절 |
+| 컴포넌트 → 키 함수가 Developer에 있으면 런타임이 못 씀 | `StaticLightingWorld`(14.6.2절) |
+| listener·조회 오류 규칙이 World 관례와 다름 | 14.6.6절 |
+| `IgnisCore` → `StaticLighting` → World | 모듈 나눔(14.6.1절, 3.2절) |
+| 이름·압축 표기·seed·`Removing` 알림·hook 범위 | 14.6.3–14.6.8절 |
