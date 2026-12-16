@@ -44,6 +44,7 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/Physics/PhysicsAssetShared.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 #include <WorldIntegration/WorldIntegrationTypes.h>
 #include <math.h>
@@ -280,7 +281,9 @@ struct SkinnedAssets {
     rocks::SharedPtr<const rocks::SkinnedMeshShared>
     ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
                  rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false,
-                 uint32 clothLodMask = 0) noexcept {
+                 uint32 clothLodMask = 0,
+                 rocks::SharedPtr<const rocks::PhysicsAssetShared> physics = {},
+                 uint16 clothBone = 0) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
         if (!made) {
             return {};
@@ -324,14 +327,21 @@ struct SkinnedAssets {
             }
         }
 
+        // 본마다 항등 inverse bind다(본 수와 같아야 천 문맥이 skinning 행렬을 채운다).
         const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
-        if (!shared.inverseBindMatrices.TryResize(2 * sizeof(identity))) {
+        const usize boneCount = shared.bones.RawBoneCount();
+        if (!shared.inverseBindMatrices.TryResize(boneCount * sizeof(identity))) {
             return {};
         }
 
-        memcpy(shared.inverseBindMatrices.Data(), identity, sizeof(identity));
-        memcpy(shared.inverseBindMatrices.Data() + sizeof(identity), identity, sizeof(identity));
-        if (clothLodMask != 0 && !AddTestCloth(allocator, lodCount, clothLodMask, shared)) {
+        for (usize bone = 0; bone < boneCount; ++bone) {
+            memcpy(shared.inverseBindMatrices.Data() + bone * sizeof(identity), identity,
+                   sizeof(identity));
+        }
+
+        shared.physicsAsset = rocks::Move(physics);
+        if (clothLodMask != 0 &&
+            !AddTestCloth(allocator, lodCount, clothLodMask, shared, clothBone)) {
             return {};
         }
 
@@ -341,8 +351,9 @@ struct SkinnedAssets {
     // 천 시험용 천 데이터 하나를 shared.cloth에 더한다: 한 변 TestClothSide cm 정사각형 두
     // 삼각형(감김 +z, 정점마다 루트 본 weight 1), 앞 두 정점은 최대 거리 0(고정), 나머지는
     // TestClothFree다. clothLodMask 비트 메시 LOD는 천 LOD 0, 나머지는 ClothNoLod다. 충돌 없음.
+    // clothBone이 0이 아니면 정점 weight를 그 메시 본에 둔다(기준 본은 그대로 루트).
     static bool AddTestCloth(rocks::Allocator& allocator, uint32 lodCount, uint32 clothLodMask,
-                             rocks::SkinnedMeshShared& shared) noexcept {
+                             rocks::SkinnedMeshShared& shared, uint16 clothBone = 0) noexcept {
         constexpr float TestClothSide = 10.0f;
         constexpr float TestClothFree = 1000.0f;
         auto made = rocks::UniquePtr<rocks::ClothingData>::TryMake(allocator, allocator);
@@ -371,7 +382,8 @@ struct SkinnedAssets {
         for (usize vertex = 0; vertex < 4; ++vertex) {
             rocks::ClothVertexBones bones;
             bones.influenceCount = 1;
-            bones.boneIndices[0] = 0;
+            // 천 본 번호다(usedBoneIndices 칸 — clothBone이면 1번 칸).
+            bones.boneIndices[0] = clothBone != 0 ? 1 : 0;
             bones.boneWeights[0] = 1.0f;
             if (!mesh.normals.TryPushBack(rocks::Vec3(0.0f, 0.0f, 1.0f)) ||
                 !mesh.boneData.TryPushBack(bones)) {
@@ -399,6 +411,11 @@ struct SkinnedAssets {
 
         if (!data.usedBoneNames.TryPushBack(rocks::Name{}) ||
             !data.usedBoneIndices.TryPushBack(0)) {
+            return false;
+        }
+
+        if (clothBone != 0 && (!data.usedBoneNames.TryPushBack(rocks::Name{}) ||
+                               !data.usedBoneIndices.TryPushBack(clothBone))) {
             return false;
         }
 
