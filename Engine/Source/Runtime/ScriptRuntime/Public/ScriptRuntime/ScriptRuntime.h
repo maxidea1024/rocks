@@ -446,6 +446,13 @@ public:
         return classes_.Size();
     }
 
+    // 붙은 Sparks instance 수다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 b-D8 — 만들기의
+    // attach가 더하고 끝내기·Detach가 뺀다). 편집기가 session을 다시 세워도 되는지(0) 보고 진단에
+    // 쓴다.
+    usize AttachedInstanceCount() const noexcept {
+        return instances_.Count();
+    }
+
     // 등록한 service 클래스(패키지 manifest `services` — 형식 17 BytecodeClassService)를 runtime
     // 모듈 순 → 모듈 안 클래스 순으로 out 끝에 더한다(15-EI3f 19.5절 f2b-D1). 등록하지 못한
     // 클래스(등록이 실패한 모듈 — 그 실패는 등록 결과가 이미 알렸다)는 없다. 실패: 할당

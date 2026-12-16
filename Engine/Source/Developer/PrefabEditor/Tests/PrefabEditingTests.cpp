@@ -1405,9 +1405,11 @@ TEST(PrefabEditSession_OpenSaveRoundTripKeepsNodeGuids) {
     REQUIRE(session.Actors().Size() == 1);
     const ObjectHandle opened = session.Actors()[0];
     CHECK(edit.world->GetEntityId(opened) == actorNode);
+    // 0번은 편집 Level의 WorldSettings다.
+    const ObjectHandle settings = edit.world->LevelWorldSettings(edit.level);
     auto placed = edit.world->With<Level>(edit.level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 1 && value.Actors()[0] == opened &&
-               value.SpawnedActors().IsEmpty();
+        return value.Actors().Size() == 2 && value.Actors()[0] == settings &&
+               value.Actors()[1] == opened && value.SpawnedActors().IsEmpty();
     });
     REQUIRE(placed);
     CHECK(placed.Value());

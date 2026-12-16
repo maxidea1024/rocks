@@ -51,6 +51,8 @@
 #include <World/PostProcess/PostProcessTypes.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -1260,7 +1262,9 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
         const auto access = loaded.OwnerAccess();
         auto root = LoadObjectGraph(fixture.allocator, loaded, fixture.types, access, saved.View());
         REQUIRE(root);
-        // Level actors 순서는 보장하지 않는다(7.2절) — 타입으로 고른다.
+        // Level actors 순서는 보장하지 않는다(7.2절) — 타입으로 고른다. 편집 World Level이라
+        // WorldSettings가 함께 온다.
+        ObjectHandle loadedSettings;
         ObjectHandle loadedSky;
         ObjectHandle loadedFog;
         ObjectHandle loadedDecal;
@@ -1269,10 +1273,12 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
             auto borrowed = loaded.Resolve<Level>(access, root.Value().Handle());
             REQUIRE(borrowed);
             Level* pointer = EnvironmentGet(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 4);
-            for (usize index = 0; index < 4; ++index) {
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 5);
+            for (usize index = 0; index < 5; ++index) {
                 const ObjectHandle actor = pointer->Actors()[index];
-                if (loaded.Resolve<SkyAtmosphere>(access, actor)) {
+                if (loaded.Resolve<WorldSettings>(access, actor)) {
+                    loadedSettings = actor;
+                } else if (loaded.Resolve<SkyAtmosphere>(access, actor)) {
                     loadedSky = actor;
                 } else if (loaded.Resolve<HeightFog>(access, actor)) {
                     loadedFog = actor;
@@ -1284,8 +1290,8 @@ TEST(Environment_ReflectionAndSaveRoundTrip) {
             }
         }
 
-        REQUIRE(!loadedSky.IsNull() && !loadedFog.IsNull() && !loadedDecal.IsNull() &&
-                !loadedBox.IsNull());
+        REQUIRE(!loadedSettings.IsNull() && !loadedSky.IsNull() && !loadedFog.IsNull() &&
+                !loadedDecal.IsNull() && !loadedBox.IsNull());
         const auto rootOf = [&](ObjectHandle actor) noexcept {
             auto borrowed = loaded.Resolve<Actor>(access, actor);
             Actor* pointer = borrowed ? EnvironmentGet(borrowed.Value()) : nullptr;

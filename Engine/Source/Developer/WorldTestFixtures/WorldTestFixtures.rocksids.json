@@ -3,6 +3,20 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ArenaNightWorldSettings::moonlight",
+      "id": "8f29a30313ea4cc9811ae2b854270448",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ArenaWorldSettings::rounds",
+      "id": "a65f93c0dd354a7693fedf4120fe9130",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::AssetReferenceComponent::icon",
       "id": "d0efbdc6d260462db41e21586433df4b",
       "aliases": [],
@@ -1727,6 +1741,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::AbstractWorldSettings",
+      "id": "f9c9642850dc435abd95b38f3056ed6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ArenaNightWorldSettings",
+      "id": "07a2e61362eb4ec6825fd21ef860de99",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ArenaWorldSettings",
+      "id": "3d5936e5f1c040b4a61dd16afccf7b32",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::AssetReferenceComponent",
       "id": "93c5722e6455456dae6971f78c3e13fa",
       "aliases": [],
@@ -2266,6 +2301,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeActor",
+      "id": "531ddc6e6ff445d18faa1cc53cd59718",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeEditor",
       "id": "d4b915f5d14149969ce1d1a2ed424df6",
       "aliases": [],
@@ -2289,6 +2331,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeRules",
       "id": "3043b388e3ae47938dd7e1fa4776102c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeWorldSettings",
+      "id": "4d2497505f704da59233f9ed8e847d3d",
       "aliases": [],
       "retired": false
     },

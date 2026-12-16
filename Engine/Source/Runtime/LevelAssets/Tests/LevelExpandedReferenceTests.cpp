@@ -165,11 +165,14 @@ Result<LevelAdoption> Adopt(SystemAllocator& allocator, TypeRegistry& types, Wor
     return AdoptLevelBody(allocator, world, *stage.Value());
 }
 
-// 편입한 Level의 첫 Actor(holder)의 첫 Component(probe)다.
+// 편입한 Level의 첫 Actor(holder)의 첫 Component(probe)다. 0번은 편입이 만든 그 Level의
+// WorldSettings라 holder는 그 다음이다.
 ObjectHandle LoadedProbe(World& world, ObjectHandle level) noexcept {
     ObjectHandle probe;
     auto found = world.With<Level>(level, [&](Level& value) noexcept {
-        const ObjectHandle holder = value.Actors()[0];
+        Must(value.Actors().Size() >= 2 && value.Actors()[0] == world.LevelWorldSettings(level),
+             "settings first");
+        const ObjectHandle holder = value.Actors()[1];
         Must(
             world.With<Actor>(holder, [&](Actor& actor) noexcept { probe = actor.Components()[0]; })
                 .IsOk(),
@@ -257,7 +260,9 @@ TEST(LevelExpandedReference_EncodeSwapsRowsAndRestoresLevel) {
                 REQUIRE(value.Value()->ExpandedReferences().Size() == 1);
                 referrer = value.Value()->ExpandedReferences()[0].referrer.Handle();
                 CHECK(value.Value()->ExpandedReferences()[0].target.entity == ExpandedEntity);
-                holder = value.Value()->Actors()[0];
+                // persistent Level 본문: [0] WorldSettings, [1] holder, [2] pointer.
+                REQUIRE(value.Value()->Actors().Size() == 3);
+                holder = value.Value()->Actors()[1];
             }
 
             {

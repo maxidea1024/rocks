@@ -119,6 +119,11 @@ public:
         return programs_.Size();
     }
 
+    // 에셋 bridge가 AssetManager 없이(bridges.assets null) 링크를 거부한 적이 있는지다
+    // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 S1 — 편집기가 묶기 실패 알림 글을
+    // 고른다). Open 전이면 거짓이다.
+    bool RefusedAssetsWithoutManager() const noexcept;
+
 private:
     // 세대 하나를 programs_에 넣고 그 포인터를 돌려준다.
     Result<const ScriptProgram*> Keep(UniquePtr<ScriptProgram> program) noexcept;

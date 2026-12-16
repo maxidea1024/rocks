@@ -306,6 +306,8 @@ private:
     EditorNotifications* notifications_ = nullptr;
     // 알림 서비스 없이 은퇴 결과를 버린 Warning을 남겼다(한 번).
     bool noticeWarned_ = false;
+    // 소멸 중인지다(종료 때 끝난 은퇴는 알림 대신 Info로 남긴다 — d4 리뷰 N1).
+    bool closing_ = false;
     // Poll 실패를 알렸는지다(성공하면 풀린다 — 실패가 이어지는 동안 Warning 한 번).
     bool pollFailureNoted_ = false;
 };

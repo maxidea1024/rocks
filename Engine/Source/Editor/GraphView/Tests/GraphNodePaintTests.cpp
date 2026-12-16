@@ -1,4 +1,6 @@
+#include "../Private/GraphViewIcons.h"
 #include "GraphCanvasTestBench.h"
+#include "GraphViewTestIconProbe.h"
 
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -12,9 +14,9 @@
 // 노드 평면 그리기 시험이다(Docs/Design/NodeGraph 11.4절 NG5b4 GD-V31–35, 11.4.10절 ME0):
 // 그라데이션·흐린 그림자 없음(선택 노드·노드 층 포함, 그림자 크기를 주면 노드 층이 그린다), 테두리
 // 상자(비활성은 테두리 알파 × disabledBodyAlpha), 제목 칸 단색 바탕과 도메인 색 띠, 데이터 핀만
-// 있는 노드는 삼각형 기록 없음(원 옆 화살표 없음), 고리는 연결선 끝점 쪽 가장자리·연결 핀만 점, 두
-// 열 바탕과 구분선, 맨 아래 오류 줄·비활성 띠의 아래 모서리 반경, 경고 줄 색·글자색·앞 아이콘,
-// 말풍선 테두리.
+// 있는 노드는 삼각형 기록 없음(원 옆 화살표 없음), 핀 그림 아이콘(연결 여부 키·그림 상자·핀 색 —
+// ME0b), 두 열 바탕과 구분선, 맨 아래 오류 줄·비활성 띠의 아래 모서리 반경, 경고 줄 색·글자색·앞
+// 아이콘, 말풍선 테두리.
 
 using namespace rocks;
 
@@ -25,6 +27,7 @@ using namespace rocks::nodegraph_test;
 using editor::GraphNodeElement;
 using editor::GraphNodeStyle;
 using editor::test::CanvasBench;
+using IconProbe = editor::test::GraphViewTestIconProbe;
 
 namespace {
 
@@ -65,27 +68,6 @@ const ui::TextLabel* FindLabel(const GraphNodeElement& element, StringView text)
 
     return nullptr;
 }
-
-// 받은 키를 적고 키마다 다른 자리를 돌려주는 벡터 그림 resolver다(창·GPU 없는 시험에서 아이콘
-// 기록을 남긴다).
-class IssueIconProbe final : public ui::VectorImageResolver {
-public:
-    Result<ui::ResolvedVectorImage> Resolve(ui::VectorImageKey key, uint32 width,
-                                            uint32 height) noexcept override {
-        (void)width;
-        (void)height;
-        lastKey = key;
-        ui::ResolvedVectorImage image;
-        image.resource = SlotHandle{static_cast<uint32>(key.hash >> 48) + 1, 1};
-        return Result<ui::ResolvedVectorImage>::Success(image);
-    }
-
-    uint64 Revision() const noexcept override {
-        return 0;
-    }
-
-    ui::VectorImageKey lastKey{};
-};
 
 // 노드 전체 모양(네 모서리 radius)에서 잘라 칠한 영역 기록이 있는지다(본문 영역 칠하기 — 기록
 // 상자는 region 자리·크기이고 둥근 모양 크기는 노드 크기다).
@@ -242,85 +224,92 @@ TEST(GraphView_NodePaintDisabled) {
     CHECK(banner);
 }
 
-// 데이터 핀 고리는 연결선 끝점 쪽 가장자리에 붙는다(입력은 그림 상자 왼쪽, 출력은 오른쪽).
-// 연결된 핀만 고리 가운데에 점을 채우고 열린 핀은 고리뿐이다(MEG4). 주 그래프 모든 노드의 데이터
-// 핀을 본다(연결된 핀과 열린 핀이 다 있다).
-TEST(GraphView_NodePaintPinRing) {
+// 핀 그림은 핀마다 아이콘 하나다(11.4.10절 ME0b): 연결 여부에 맞는 키(데이터 고리·고리 + 점, 흐름
+// 외곽선·채움), 그림 상자와 같은 자리·크기(데이터 고리가 상자에 꼭 맞아 연결선 끝점이 고리
+// 가장자리다), 핀 색(비활성 노드는 disabledPinIconAlpha). 주 그래프 모든 노드를 본다(연결된 핀·열린
+// 핀·비활성 노드가 다 있다).
+TEST(GraphView_NodePaintPinIcons) {
     CanvasBench bench;
     REQUIRE(bench.Make());
     editor::GraphCanvas& canvas = *bench.canvas;
     const GraphNodeStyle& style = canvas.NodeStyle();
-    const float diameter = style.dataPinDiameter;
-    const float dot = style.connectedDotDiameter;
     ui::PaintList list(bench.env.allocator);
-    Array<Vec2> rings(bench.env.allocator);
-    Array<Vec2> dots(bench.env.allocator);
+    IconProbe probe;
+    list.SetVectorImageResolver(&probe);
     bool sawConnected = false;
     bool sawOpen = false;
+    bool sawFlowConnected = false;
+    bool sawFlowOpen = false;
+    bool sawDisabled = false;
     for (usize node = 0; node < canvas.NodeElementCount(); ++node) {
         const GraphNodeElement* element = canvas.NodeElementAt(node);
         REQUIRE(element != nullptr);
         REQUIRE(Paint(*element, list));
-
-        // 원(가로세로 같은 둥근 상자, 반경 = 지름 / 2)의 노드 로컬 왼쪽 위 목록이다. 고리는
-        // 외곽선만, 점은 채움만이다.
-        rings.Clear();
-        dots.Clear();
-        for (const ui::PaintBox& box : list.Boxes()) {
-            const Vec2 size = box.roundedSize;
-            if (!box.roundedBox || !(size.x > 0.0f) || !Near(size.x, size.y) ||
-                !Near(box.cornerRadius.x, size.x * 0.5f)) {
-                continue;
+        const editor::GraphNodeContent& content = element->Content();
+        sawDisabled = sawDisabled || content.disabled;
+        const auto check = [&](const editor::GraphPinRowLayout& row,
+                               const editor::GraphNodePinContent& pin) noexcept {
+            const bool flow = pin.kind == PinKind::Flow;
+            sawConnected = sawConnected || (!flow && pin.connected);
+            sawOpen = sawOpen || (!flow && !pin.connected);
+            sawFlowConnected = sawFlowConnected || (flow && pin.connected);
+            sawFlowOpen = sawFlowOpen || (flow && !pin.connected);
+            // 연결선 끝점은 그림 상자의 바깥 가장자리(입력 왼쪽·출력 오른쪽) 세로 가운데다.
+            const bool input = pin.direction == PinDirection::Input;
+            CHECK(Near(row.endpoint.x, input ? row.icon.min.x : row.icon.max.x));
+            CHECK(Near(row.endpoint.y, row.icon.Center().y));
+            const ui::VectorImageKey key =
+                flow ? (pin.connected ? editor::graph_icons::PinFlowConnected
+                                      : editor::graph_icons::PinFlow)
+                     : (pin.connected ? editor::graph_icons::PinDataConnected
+                                      : editor::graph_icons::PinData);
+            const Vec2 expectedSize = flow ? style.flowPinIconSize : style.dataPinIconSize;
+            CHECK(Near(row.icon.Size().x, expectedSize.x));
+            CHECK(Near(row.icon.Size().y, expectedSize.y));
+            LinearColor color = pin.color;
+            if (content.disabled) {
+                color.a *= style.disabledPinIconAlpha;
             }
 
-            Vec2 origin;
-            REQUIRE(LocalOrigin(*element, box, origin));
-            if (Near(size.x, diameter) && box.outlineWidth > 0.0f) {
-                REQUIRE(rings.TryPushBack(origin));
-            } else if (Near(size.x, dot) && !(box.outlineWidth > 0.0f)) {
-                REQUIRE(dots.TryPushBack(origin));
-            }
-        }
+            // 그 자리의 그림 기록은 아이콘 하나뿐이다(도형 고리·점이 함께 남지 않는다).
+            usize icons = 0;
+            usize others = 0;
+            for (const ui::PaintBox& box : list.Boxes()) {
+                Vec2 origin;
+                REQUIRE(LocalOrigin(*element, box, origin));
+                if (!Near(origin.x, row.icon.min.x) || !Near(origin.y, row.icon.min.y) ||
+                    !Near(box.geometry.size.x, row.icon.Size().x) ||
+                    !Near(box.geometry.size.y, row.icon.Size().y)) {
+                    continue;
+                }
 
-        const auto found = [](const Array<Vec2>& circles, float left, float middle,
-                              float size) noexcept {
-            for (const Vec2& circle : circles) {
-                if (Near(circle.x, left) && Near(circle.y + size * 0.5f, middle)) {
-                    return true;
+                if (box.resource == IconProbe::ResourceOf(key) && SameColor(box.color, color)) {
+                    ++icons;
+                } else {
+                    ++others;
                 }
             }
 
-            return false;
-        };
-        const auto check = [&](const editor::GraphPinRowLayout& row,
-                               const editor::GraphNodePinContent& pin, float ringLeft) noexcept {
-            if (pin.kind != PinKind::Data) {
-                return;
-            }
-
-            sawConnected = sawConnected || pin.connected;
-            sawOpen = sawOpen || !pin.connected;
-            const float middle = row.icon.Center().y;
-            CHECK(found(rings, ringLeft, middle, diameter));
-            const float dotLeft = ringLeft + (diameter - dot) * 0.5f;
-            CHECK(found(dots, dotLeft, middle, dot) == pin.connected);
+            CHECK(icons == 1);
+            CHECK(others == 0);
         };
         const editor::GraphNodeLayout& layout = element->Layout();
-        const editor::GraphNodeContent& content = element->Content();
         for (usize index = 0; index < layout.inputs.Size() && index < content.inputs.Size();
              ++index) {
-            check(layout.inputs[index], content.inputs[index], layout.inputs[index].icon.min.x);
+            check(layout.inputs[index], content.inputs[index]);
         }
 
         for (usize index = 0; index < layout.outputs.Size() && index < content.outputs.Size();
              ++index) {
-            check(layout.outputs[index], content.outputs[index],
-                  layout.outputs[index].icon.max.x - diameter);
+            check(layout.outputs[index], content.outputs[index]);
         }
     }
 
     CHECK(sawConnected);
     CHECK(sawOpen);
+    CHECK(sawFlowConnected);
+    CHECK(sawFlowOpen);
+    CHECK(sawDisabled);
 }
 
 // 두 열 바탕(MEG2): 노드 모양을 겹치지 않는 영역으로 잘라 칠한다 — 핀 영역의 입력 열(bodyColor,
@@ -537,7 +526,7 @@ TEST(GraphView_NodePaintIssueIcon) {
     const GraphNodeElement* failed = canvas.FindNodeElement(SampleAdd);
     REQUIRE(warned != nullptr && failed != nullptr);
     ui::PaintList list(bench.env.allocator);
-    IssueIconProbe probe;
+    IconProbe probe;
     list.SetVectorImageResolver(&probe);
     const float icon = style.issueIconSize;
     const auto check = [&](const GraphNodeElement& element, StringView text, ui::VectorImageKey key,

@@ -1,5 +1,6 @@
 #include "../Private/Outliner/OutlinerModel.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Object/ModuleRegistration.h>
@@ -161,6 +162,10 @@ TEST(OutlinerModel_HierarchyFollowsRootAttachment) {
     OutlinerModel model(fixture.allocator);
     REQUIRE(model.Rebuild(*fixture.world, fixture.Level()).IsOk());
     CHECK(model.ItemCount() == 4u);
+    // 0번 WorldSettings는 행이 없다(Docs/Design/WorldSettings 5.3절 — UE IsActorDisplayable).
+    const ObjectHandle settings = fixture.world->LevelWorldSettings(fixture.Level());
+    REQUIRE(!settings.IsNull());
+    CHECK(model.FindByActor(settings) == OutlinerNoItem);
     // 뿌리는 부착 부모가 없는 둘이다(루트 없음도 뿌리 — Item Label 오름).
     REQUIRE(model.RootCount() == 2u);
     CHECK(RootLabel(model, 0) == "Loose");

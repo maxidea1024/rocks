@@ -77,6 +77,7 @@ public:
 private:
     void ConfirmMenuEntries() noexcept;
     void HandleClosed(int32 result) noexcept;
+    void NotifyRefused(Text&& reason) noexcept;
     Result<void> CopyEntries(Span<const StringView> entries, Array<String>& out) noexcept;
     Result<void> MakeMessage(Text& out) const noexcept;
 

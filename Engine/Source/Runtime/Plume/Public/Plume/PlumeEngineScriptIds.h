@@ -23,6 +23,13 @@ inline constexpr AssetId PlumeEngineScriptGravityForceId{
 inline constexpr Guid PlumeEngineScriptGravityForceVersionId{0x0468830d387f426eull,
                                                              0xa316ec160e524088ull};
 
+// Add Velocity(Modules/Spawn/Velocity/AddVelocity — 06.12.16절 PU4f2c3): Particles.Velocity에
+// 선형·한 점에서·원뿔 안 속도(선택 회전)를 더한다.
+inline constexpr AssetId PlumeEngineScriptAddVelocityId{
+    Guid{0xd4ba70ad6037423dull, 0xa696b73f35d5f3a8ull}};
+inline constexpr Guid PlumeEngineScriptAddVelocityVersionId{0x548d0527518942caull,
+                                                            0x87b7678c2f6f9ca7ull};
+
 // 공간 라이브러리 함수(Functions/Localspace/·Functions/ — 06.12.15절 PU4f2b1)다.
 // Direction And Length Safe: 방향과 길이(문턱보다 짧으면 대체 벡터와 그 길이).
 inline constexpr AssetId PlumeEngineScriptDirectionAndLengthSafeId{
@@ -253,6 +260,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptDistanceBasedFalloffId, PlumeEngineScriptDistanceBasedFalloffVersionId,
      "/Engine/Plume/Functions/V2/DistanceBasedFalloff",
      "SourceArt/Plume/Functions/V2/DistanceBasedFalloff.rplumescript"},
+    {PlumeEngineScriptAddVelocityId, PlumeEngineScriptAddVelocityVersionId,
+     "/Engine/Plume/Modules/Spawn/Velocity/AddVelocity",
+     "SourceArt/Plume/Modules/Spawn/Velocity/AddVelocity.rplumescript"},
     {PlumeEngineScriptGravityForceId, PlumeEngineScriptGravityForceVersionId,
      "/Engine/Plume/Modules/Update/Forces/GravityForce",
      "SourceArt/Plume/Modules/Update/Forces/GravityForce.rplumescript"},

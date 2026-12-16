@@ -488,5 +488,6 @@
     {symbol: "ValueOrBlackboardKeyString", name: "defaultValue", reason: "constant a behavior tree node uses when no blackboard key is bound: game data written to or compared with String keys, not display text"},
     {symbol: "VectorInputBoxWidget", name: "displayUnit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
     {symbol: "VectorInputBoxWidget", name: "unit_", reason: "baseline (LZ2d6): existing property before LP2; reclassify or move to Text when the type changes"},
+    {symbol: "WorldClassesSettings", name: "worldSettingsClass", reason: "class reference (type tool name or TypeId text), identifier, not translated"},
   ],
 }

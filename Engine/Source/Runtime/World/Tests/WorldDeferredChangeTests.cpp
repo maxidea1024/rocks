@@ -775,7 +775,8 @@ TEST(WorldDeferredChange_UnloadHookRequests) {
     REQUIRE(!spawnedOnDestroy.IsNull());
     CHECK(!IsGone(world, spawnedOnDestroy));
     CHECK(!EnabledOf(world, spawnedOnDestroy));
-    CHECK(world.Stats().actors == 2);
+    // q·새 Actor와 persistent Level의 WorldSettings다.
+    CHECK(world.Stats().actors == 3);
     (void)capture.logs.Pump();
     CHECK(capture.counter.failed == 0);
     REQUIRE(world.Shutdown());
@@ -813,7 +814,8 @@ TEST(WorldDeferredChange_SpawnDuringApply) {
     // Enable마다 SpawnsEach개를 Spawn하므로 이 수가 네 Actor 모두 Enable을 받았다는 뜻이다(기록은
     // 새 Actor의 Enable로 넘친다).
     CHECK(spawnedOnEnable == Count * SpawnsEach);
-    CHECK(world.Stats().actors == Count + Count * SpawnsEach);
+    // persistent Level의 WorldSettings 하나를 더 센다.
+    CHECK(world.Stats().actors == 1 + Count + Count * SpawnsEach);
     REQUIRE(world.Shutdown());
 }
 

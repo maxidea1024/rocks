@@ -24,6 +24,7 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellOuterSubsystems.h"
+#include "Shell/ShellSparksEditScripts.h"
 #include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
@@ -372,13 +373,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥, 셸 바깥 subsystem 표의 창으로 연다(40장
     // STD219·STD221·40.10절 — 엔진 묶음은 Main이 셸 앞에서 세웠다). 표는 레벨 재료보다 먼저 만들어
     // 나중에 부순다(넣는 쪽 — Render 장면 연결·Sparks 편집 session — 은 첫 레벨 열기 전에 넣는다).
-    // 편집 World 끝 hook(40.10절 5)은 아직 받는 쪽이 없다 — Sparks EI6f3b가 편집 session 소유자를
-    // 표 뒤·레벨 재료 앞에 만들어 넘긴다.
+    // 편집 World의 Sparks session 소유자는 표 뒤·레벨 재료 앞에 만들어 편집 World 끝 hook을 받는다
+    // (40.10절 5, ScriptRuntime 38-EI6f3b.ko.md 32.128절 b-D1 — 레벨 세션보다 오래 산다). 레벨
+    // 재료가 부서지기 전에 종료 중으로 둔다(마지막 레벨 끝 hook에서 다시 세우지 않는다).
     ShellOuterSubsystems outerSubsystems(allocator);
+    ShellSparksEditScripts sparksEditScripts(allocator, outerSubsystems, notifications);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
-                       outerSubsystems.Lookup(), EditorWorldEndHook{}, &worldServices,
+                       outerSubsystems.Lookup(), sparksEditScripts.WorldEndHook(), &worldServices,
                        shellTags.Dictionary());
+    ROCKS_ON_SCOPE_EXIT {
+        sparksEditScripts.BeginShutdown();
+    };
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {
@@ -403,6 +409,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             : ShellTryoutScripts{.projectDirectory = projectDirectory,
                                  .projectName = args.projectName,
                                  .configuration = args.buildConfiguration};
+    // 편집 World의 Sparks 프로그램은 Tryout과 같은 목록이다(32.128절 b-D1). 첫 레벨은 프레임
+    // 루프에서 열린다(시작 레벨·자동 저장 복구). 셸에는 아직 AssetManager가 없다(Strata ST9b4 —
+    // 그때까지 에셋 리터럴을 쓰는 프로그램은 편집 World에 묶이지 않는다, b-D2·EI6f3b3).
+    sparksEditScripts.Start(tryoutScripts, assets.Session().Layout(), nullptr);
     ShellTryout tryout(allocator, *args.modules, levels, notifications, args.settings,
                        assets.Session().Layout(), &assetSource,
                        {args.bootTryoutSettings, args.bootTryoutState}, tryoutScripts,
@@ -835,6 +845,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ui::UiWindowSet* windows;
         ShellSparksDictionary* sparks;
         ShellSparksSave* sparksSave;
+        ShellSparksEditScripts* sparksEdit;
+        ShellLevels* levels;
         ShellSparksCommands* sparksCommands;
         SourceCodeAccess* sourceCode;
         EditorWorldServices* worldServices;
@@ -852,6 +864,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .windows = &windows,
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
+                              .sparksEdit = &sparksEditScripts,
+                              .levels = &levels,
                               .sparksCommands = &sparksCommands,
                               .sourceCode = &sourceCode,
                               .worldServices = &worldServices};
@@ -871,6 +885,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        // 끝난 저장 compile의 편집 World reload와 적용 구간이다(32.128절 b-D5·b-D6 — 저장 compile
+        // 바로 뒤, 같은 프레임에 반영한다).
+        frame->sparksEdit->Tick(&frame->levels->Session(), frame->sparksSave);
         // Visual Studio 대기 열기다(ScriptRuntime 36장 32.125절 d2-D2 — 같은 단조 초).
         frame->sourceCode->Tick(seconds);
         // 저장 compile이 꺼지면(프로젝트 폴더가 지워짐) 명령 항목 툴팁이 사유로 바뀐다(c2-D4).

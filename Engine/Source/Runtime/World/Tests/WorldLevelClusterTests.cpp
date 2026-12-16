@@ -153,7 +153,8 @@ TEST(LevelCluster_JoinsCompleteActorsAndTheirInners) {
         auto adopted = target.AdoptLevel(Move(root.Value()), Move(options));
         REQUIRE(adopted);
         permit.Value().Release();
-        REQUIRE(adopted.Value().actors == 2);
+        // 원본 persistent Level의 WorldSettings(0번)가 함께 온다.
+        REQUIRE(adopted.Value().actors == 3);
         CHECK(adopted.Value().failedActors == 0);
 
         // 편입한 Actor를 타입으로 가른다(Level 배열 순서 = 원본 순서).
@@ -161,9 +162,10 @@ TEST(LevelCluster_JoinsCompleteActorsAndTheirInners) {
         Array<ObjectHandle> actors(fixture.allocator);
         REQUIRE(target.With<Level>(
             level, [&](Level& value) noexcept { return actors.TryAppend(value.Actors()); }));
-        REQUIRE(actors.Size() == 2);
-        const ObjectHandle adoptedPlain = actors[0];
-        const ObjectHandle adoptedNative = actors[1];
+        REQUIRE(actors.Size() == 3);
+        CHECK(actors[0] == target.LevelWorldSettings(level));
+        const ObjectHandle adoptedPlain = actors[1];
+        const ObjectHandle adoptedNative = actors[2];
         CHECK(target.Resolve<NativeClusterActor>(adoptedNative));
         const ObjectHandle plainScene = ComponentAt(target, adoptedPlain, 0);
         const ObjectHandle nativeScene = ComponentAt(target, adoptedNative, 0);
