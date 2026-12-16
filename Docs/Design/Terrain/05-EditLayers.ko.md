@@ -77,7 +77,7 @@
   - undo·redo 적용 뒤(`TransactionListener`). 다시 병합해 나온 배치는 되돌린 필드 값과 같으므로 `EditObjects`의 값 비교에서 빠져 쓰지 않는다(시험한다).
   - 저장 전(아래).
   - 진행 중인 `InteractiveEdit`(alpha 끌기) 동안에는 다른 `EditObjects`가 `Busy`다. `updateEditLayersDuringInteractiveChanges`가 켜져 있으면 끄는 동안의 병합은 높이·weight 결과만 바꾸고 배치 필드는 놓을 때 한 번 쓴다. 속성을 끌어 바꾸는 동안(alpha 슬라이더 등)은 `TerrainSettings::updateEditLayersDuringInteractiveChanges`(기본 끔, UE와 같음)가 켜져 있을 때만 병합하고, 꺼져 있으면 놓을 때 한 번 병합한다.
-- 저장 전에 남은 병합을 끝낸다(UE `OnPreSave`).
+- 저장 전에 남은 병합을 끝낸다(UE `ALandscapeProxy::PreSave` — 5.7절 TN2d5).
 
 ### 5.5 편집 데이터 접점 `TerrainEditData`
 
@@ -338,3 +338,23 @@ UE `FLandscapeEditDataInterface::SetAlphaData`의 칠 동작을 따른다(TN8에
   - 저장 전은 TN2d5다.
 - **TN2d4d — sink `SpawnActor`**(TNR22 뒤): `SpawnActorRecorded(history, world, type, params, SpawnPrepare{함수, user})`로 `TerrainSpawnPrepare`를 감싼다. prepare 안에서 Recorded 함수를 부르지 않는다(Busy — 8.5절 TN2d3 prepare는 기본 Registry 생성만 쓴다).
 - **시험**(12.2절 "undo"): 맞바꾸기(평면 만들기·빼기·둘 다 없음, 가운데 weight 평면 자리 되살리기 포함)와 항목 적용의 멱등, 단계 고르기(이어 붙이기·사이에 낀 단계 뒤 새 단계·다른 기준 Actor 새 단계와 그 패키지 dirty), 맞바꾸기 불변식 거부(`CorruptData`), 단계 undo·redo 뒤 편집 원천 byte와 병합 결과 일치, 배치 필드 다시 쓰지 않음(기록부 Warning 0), 범위 밖·Transaction 없는·바뀐 기록 거부, 없는 component 건너뛰기와 Warning, Create·Delete·Collapse·Clear의 Transaction undo·redo(단계 순서), `BoxCount`·`SnapshotBytes`, remap, 패키지 기준, 관찰자 예약(보임·alpha는 예약, 이름·잠그기는 아님, 취소·undo는 늘).
+
+**TN2d5 세부 — 저장 쪽**(개정 58, 리뷰 반영 개정 59). 근거: UE `ALandscapeProxy::PreSave`(`L/Private/Landscape.cpp:4276` — 절차 저장(`IsProceduralSave`)이 아니면 `FlushLayerContentThisFrame`로 남은 병합을 끝내고 잔디 맵을 만든다(자동 저장도 한다 — `:4281`), 자동 저장이 아니면 Nanite(`:4312`). 병합 결과는 Transaction에 기록하지 않는다), `ULandscapeInfo::MarkObjectDirty`(`:5888` — 강제 재저장인데 dirty로 둘 수 없으면(적재 중) `ModifiedPackages`에 넣는다, `bDirtyOnlyInMode`면 편집 모드 밖 변경도), `MarkModifiedPackagesAsDirty`(`:5806` — 메뉴 "Save Modified Landscapes"가 목록을 dirty로 두고 비운다).
+
+- **저장 전 병합.** Strata 레벨 저장(`WorldDocument::SaveLevel`과 자동 저장 사본 `WorldDocument::WriteLevelCopy` — LevelAssetsEditor `SaveLevelCopy`를 부른다) 직전에 병합 처리기(TN2d4c)가 그 World의 남은 예약을 처리한다(TNR18). 저장은 기록부가 쉴 때만 되므로(`CheckIdle`·끌기 없음 — `WorldDocument.cpp:42`, 자동 저장 `AutosaveBlocked`) 이때 열린 Transaction은 없다. 예약은 조작 끝·Transaction 닫기(끌기를 놓을 때 포함)·undo 때 처리하므로, 남는 것은 앞 처리가 실패해 남은 예약뿐이다.
+  - **기록하지 않는 쓰기.** 남은 예약 처리는 Transaction을 열지 않는다. 처리기가 Strata의 기록 없는 편집 구간(TNR18 2 — `UnrecordedEditScope`) 안에서 처리한다. 그 구간의 Transaction 밖 값 편집은 기록부 Warning 없이 패키지만 dirty로 두고, 구간이 닫힐 때 `NoteUnrecorded`가 한 번 문서 revision을 올린다. UE도 병합 결과를 기록하지 않는다.
+  - **Transaction을 열지 않는 까닭.** 독립 Transaction을 열면 두 가지가 틀어진다. 닫힐 때 redo 목록이 버려진다(`TransactionHistory.h:148` — 자동 저장만으로 사용자의 redo가 사라진다). 또 그것만 undo하면 배치·경계·mip 차이가 옛 값으로 돌아가는데, 원천과 병합 결과는 그대로라 서로 어긋난다(component 필드 undo는 병합을 예약하지 않는다).
+  - **undo 뒤 처리도 같은 구간.** undo·redo·Cancel 적용 뒤의 처리(TN2d4c)도 Transaction 밖이라 같은 구간 안에서 한다. 보통은 되돌린 값과 같아 쓰지 않는다. 앞 처리가 실패해 남은 예약이 있을 때만 쓴다.
+  - **실패.** 처리가 실패하면 Error를 남기고 저장은 막지 않는다. UE `PreSave`도 저장을 막지 않는다. 남은 예약은 다음 처리 때 다시 한다.
+  - **나머지.** 잔디 맵·Nanite는 TN11·렌더 단계다. 레벨을 다시 저장하는 commandlet(TN2e)은 `WorldDocument`를 거치지 않아 TNR18 hook이 닿지 않으므로, 저장 전에 `TerrainWorldMerge::Process`를 직접 부른다.
+- **재저장 목록.** 등록 맞추기(2.7절 TN2c1 — region에 공유 속성 복사·transform 맞춤)가 적재 중 바꾼 proxy는 그때 dirty로 둘 수 없어 `TerrainInfo` 재저장 목록(`ModifiedProxyCount`·`ModifiedProxyAt`)에 든다. 병합 처리기는 목록 proxy의 패키지를 dirty로 두고 목록을 비운다(UE `MarkModifiedPackagesAsDirty`). 쓰는 함수는 셋이다: `TransactionHistory::MarkPackages`(기록 없이 dirty), `NoteUnrecorded`(문서 revision 통지), 새 함수 `TerrainWorldSubsystem::ClearModifiedProxies(guid)`(에디터 데이터 빌드만 — `#if ROCKS_WITH_EDITOR_DATA`, `RequestFullMerge`·`PruneGone`과 같은 자리). 비운 뒤 저장이 그 패키지를 쓴다.
+  - **열린 Transaction이 없을 때만.** 열린 Transaction 안의 `MarkPackages`는 그 Transaction에 기록 밖 변경 표지를 켜고(`TransactionHistory.cpp:408` — 버려도 dirty를 되돌리지 않는다), `NoteUnrecorded`는 열린 Transaction이 없을 때의 함수다. 그래서 비우는 때는 넷이다: 편집 World 시작(EW1 `started`) 뒤, `TransactionListener`의 `Finalized`·`UndoApplied`·`RedoApplied`·`Canceled` 통지 뒤, 저장 전 처리 안. 모두 기록 없는 편집 구간 안에서 한다.
+  - **추적기가 없으면 비우지 않는다.** 패키지 dirty 추적기가 없으면(`WorldDocument`가 `TrackLevels`를 하지 않은 기록부) `MarkPackages`가 아무것도 하지 않는다. 그때는 목록을 비우지 않는다. 추적기가 있는지는 `TransactionHistory::HasPackageTracker()`로 본다(TNR18 3). Rocks에는 편집 모드에서만 dirty로 두는 설정(UE `bDirtyOnlyInMode`)이 없다: 바뀐 것은 늘 dirty이고 메뉴 "Save Modified Landscapes"도 두지 않는다(목록이 늘 바로 비므로 할 일이 없다).
+- **시험**(12.2절):
+  - 실패로 남은 예약이 저장 전 처리되고, 그 쓰기가 Transaction을 만들지 않음: undo 수 그대로, redo 목록 유지, 기록부 Warning 0, 패키지 dirty, revision 한 번.
+  - 처리 실패 때 Error를 남기고 저장은 계속.
+  - undo 뒤 처리가 같은 구간에서 됨: 보통은 쓰기 0, 남은 예약이 있으면 Warning 없이 씀.
+  - 적재 맞추기로 바뀐 region 패키지가 시작 뒤 dirty가 되고 목록이 빔.
+  - 열린 Transaction 동안에는 목록을 비우지 않고 `Finalized` 뒤에 비움.
+  - 추적기가 없으면 목록을 비우지 않음.
+  - 그 뒤 등록(undo로 되살린 region)도 다음 통지 때 dirty.
