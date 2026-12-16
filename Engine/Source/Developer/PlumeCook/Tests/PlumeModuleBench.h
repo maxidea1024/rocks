@@ -1,0 +1,423 @@
+#pragma once
+
+#include "PlumeScriptSourceTestSupport.h"
+
+#include <PlumeTestFixtures/PlumeDataRunTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
+
+#include <Base/InitializerList.h>
+#include <Core/FileRead.h>
+#include <Core/Text/String.h>
+#include <Platform/File.h>
+#include <Plume/PlumeCompiledFormat.h>
+#include <Plume/PlumeEngineScriptIds.h>
+#include <Plume/PlumeModule.h>
+#include <PlumeCompiler/PlumeCompiledSystemWriter.h>
+#include <PlumeCompiler/PlumeLiveConstantValues.h>
+#include <PlumeCompiler/PlumeScriptResolver.h>
+#include <PlumeCook/PlumeScriptSourceImporter.h>
+#include <TestSupport/Test.h>
+
+// 엔진 Plume 스크립트 golden 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
+// 06.12.13-BasicModules.ko.md "golden 틀 PlumeModuleBench"): 엔진 원본(고정 id 표의 sourcePath)을
+// 읽어 가져오기로 시험 Registry에 PlumeScript를 만들고, 고정 id → 노출 버전 그래프 표를 해석기로
+// 시스템을 합성한 뒤 결과 형식을 쓰고(즉시 상수 값 입히기) 다시 읽어 PlumeVm으로 돌린다. 가져오기
+// 문맥과 컴파일 등록표는 같은 이름 pool(ScriptEnv)을 쓴다.
+//
+// 사용 예:
+//   ModuleBench bench;
+//   REQUIRE(bench.ready && bench.ImportAll());
+//   BenchEmitter emitter(bench);
+//   ...
+//   BenchCompile compiled(bench, system, emitters);
+//   BenchExecution run(compiled.data);
+namespace rocks::plume_cook_test {
+
+// 엔진 원본 크기 상한이다(원본 하나 — 1 MiB).
+inline constexpr uint64 BenchMaxSourceBytes = 1024u * 1024u;
+// 시험 소스에서 저장소 Engine 폴더까지 걷어 낼 경로 조각
+// 수다(파일·Tests·PlumeCook·Developer·Source).
+inline constexpr uint32 BenchLevelsBelowEngine = 5;
+// 엔진 폴더 훑기가 방문하는 폴더 수 상한이다(폴더 link 순환을 끊는다).
+inline constexpr usize BenchMaxFolders = 4096;
+// golden 시스템의 입자 수다.
+inline constexpr usize BenchRows = 3;
+// golden 시스템의 시스템 인스턴스 수다.
+inline constexpr usize BenchInstanceRows = 1;
+// 시험 엔진 값 Engine.DeltaTime이다.
+inline constexpr float BenchDeltaTime = 0.25f;
+
+// 저장소 Engine 폴더 아래 relative 파일 경로다(시험 소스 위치 기준). __FILE__가 뿌리 기준 상대
+// 경로면(-fmacro-prefix-map) 앞부분이 "Engine/"이 된다(작업 디렉터리 = 저장소 뿌리).
+inline bool BenchEnginePath(StringView relative, String& out) noexcept {
+    const StringView source(__FILE__);
+    usize cut = source.ByteCount();
+    for (uint32 level = 0; level < BenchLevelsBelowEngine && cut > 0; ++level) {
+        --cut;
+        while (cut > 0 && source.Data()[cut - 1] != '/' && source.Data()[cut - 1] != '\\') {
+            --cut;
+        }
+    }
+
+    return out.TryAssign(StringView(source.Data(), cut)).IsOk() && out.TryAppend(relative).IsOk();
+}
+
+// 저장소 Engine 폴더 아래 파일을 읽는다. 없거나 읽지 못하면 거짓이다(시험은 실패로 다룬다 —
+// 건너뛰지 않는다).
+inline bool BenchReadEngineFile(StringView relative, Allocator& allocator,
+                                Array<uint8>& out) noexcept {
+    String path(allocator);
+    bool existed = false;
+    return BenchEnginePath(relative, path) &&
+           ReadWholeFile(platform::PhysicalFileSystem(), path.View(), BenchMaxSourceBytes, out,
+                         existed)
+               .IsOk() &&
+           existed;
+}
+
+// 저장소 Engine 폴더 아래 relative 폴더(하위 폴더 포함)에서 이름이 extension으로 끝나는(대소문자
+// 구분 — Core ListDirectoryFiles 규칙) 파일의 Engine 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더
+// 하나씩 Core ListDirectoryFiles·ListDirectoryFolders로 훑는다 — 폴더 link·junction도 따라간다
+// (Core 규칙). 자기 위를 가리키는 link가 끝없이 돌지 않게 방문 폴더 수가 BenchMaxFolders를 넘으면
+// 실패한다. 시작 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로 다룬다). 차례는 정하지 않는다.
+inline bool BenchListEngineFiles(StringView relative, StringView extension, Allocator& allocator,
+                                 Array<String>& out) noexcept {
+    Array<String> folders(allocator);
+    String start(allocator);
+    if (!start.TryAssign(relative).IsOk() || !folders.TryPushBack(Move(start)).IsOk()) {
+        return false;
+    }
+
+    usize visited = 0;
+    while (!folders.IsEmpty()) {
+        if (++visited > BenchMaxFolders) {
+            return false;
+        }
+
+        auto popped = folders.TryPopBack();
+        if (!popped) {
+            return false;
+        }
+
+        const String folder = Move(popped.Value());
+        String path(allocator);
+        Array<String> files(allocator);
+        Array<String> names(allocator);
+        bool exists = false;
+        if (!BenchEnginePath(folder.View(), path) ||
+            !ListDirectoryFiles(platform::PhysicalFileSystem(), path.View(), extension, files,
+                                exists) ||
+            !exists ||
+            !ListDirectoryFolders(platform::PhysicalFileSystem(), path.View(), names, exists) ||
+            !exists) {
+            return false;
+        }
+
+        // ListDirectoryFiles 경로는 path와 이름을 '/'로 잇는다 — 이름만 떼어 Engine 기준으로 다시 잇는다.
+        for (const String& file : files) {
+            const StringView full = file.View();
+            const usize skip = path.ByteCount() + 1;
+            String joined(allocator);
+            if (full.ByteCount() <= skip || !joined.TryAssign(folder.View()).IsOk() ||
+                !joined.TryAppend("/").IsOk() ||
+                !joined.TryAppend(StringView(full.Data() + skip, full.ByteCount() - skip))
+                     .IsOk() ||
+                !out.TryPushBack(Move(joined)).IsOk()) {
+                return false;
+            }
+        }
+
+        for (const String& name : names) {
+            String child(allocator);
+            if (!child.TryAssign(folder.View()).IsOk() || !child.TryAppend("/").IsOk() ||
+                !child.TryAppend(name.View()).IsOk() || !folders.TryPushBack(Move(child)).IsOk()) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
+// 노출 버전).
+class ModuleBench final : public PlumeScriptResolver {
+public:
+    ModuleBench() noexcept
+        : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
+          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator) {
+    }
+
+    // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
+    // 실패하거나 노출 버전이 표의 버전 id와 다르면 거짓이다.
+    bool Import(const PlumeEngineScriptEntry& entry) noexcept {
+        Array<uint8> bytes(env.allocator);
+        if (!ready || !BenchReadEngineFile(entry.sourcePath, env.allocator, bytes)) {
+            return false;
+        }
+
+        const StringView text(reinterpret_cast<const char*>(bytes.Data()), bytes.Size());
+        SourceImportContext context(env.objects, roots, text, entry.id, {}, entry.sourcePath);
+        PlumeScriptSourceImporter importer;
+        if (!importer.Import(context)) {
+            return false;
+        }
+
+        ObjectHandle version{};
+        Guid exposed{};
+        auto script = env.objects.Resolve<PlumeScript>(env.objects.OwnerAccess(), context.output);
+        if (!script) {
+            return false;
+        }
+
+        {
+            auto value = script.Value().Get();
+            if (!value || value.Value()->versions.Size() != 1) {
+                return false;
+            }
+
+            version = value.Value()->versions[0];
+            exposed = value.Value()->exposedVersion;
+        }
+
+        auto borrowed = env.objects.Resolve<PlumeScriptVersion>(env.objects.OwnerAccess(), version);
+        if (!borrowed || exposed != entry.versionId) {
+            return false;
+        }
+
+        auto value = borrowed.Value().Get();
+        if (!value || value.Value()->version.id != entry.versionId) {
+            return false;
+        }
+
+        return ids_.TryPushBack(entry.id).IsOk() &&
+               versionIds_.TryPushBack(entry.versionId).IsOk() &&
+               scripts_.TryPushBack(Move(script.Value())).IsOk() &&
+               versions_.TryPushBack(Move(borrowed.Value())).IsOk();
+    }
+
+    // 고정 id 표의 모든 엔진 스크립트를 가져온다.
+    bool ImportAll() noexcept {
+        for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+            if (!Import(entry)) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    // 가져온 스크립트 수다.
+    usize Count() const noexcept {
+        return versions_.Size();
+    }
+
+    // index번째 가져온 스크립트다(역할·버전 목록 칸).
+    const PlumeScript& Script(usize index) const noexcept {
+        auto value = scripts_[index].Get();
+        plume_compiler_test::Need(static_cast<bool>(value), "bench script borrow failed");
+        return *value.Value();
+    }
+
+    // index번째 가져온 스크립트의 노출 버전이다(그래프·배치·버전 칸).
+    const PlumeScriptVersion& Version(usize index) const noexcept {
+        auto value = versions_[index].Get();
+        plume_compiler_test::Need(static_cast<bool>(value), "bench version borrow failed");
+        return *value.Value();
+    }
+
+    // index번째 가져온 스크립트의 노출 버전 그래프다.
+    const nodegraph::GraphDocument& Graph(usize index) const noexcept {
+        return Version(index).graph;
+    }
+
+    Result<const nodegraph::GraphDocument*> ResolveScript(AssetId script,
+                                                          Guid version) const noexcept override {
+        for (usize index = 0; index < ids_.Size(); ++index) {
+            if (ids_[index] == script && (version == Guid{} || version == versionIds_[index])) {
+                return Result<const nodegraph::GraphDocument*>::Success(&Graph(index));
+            }
+        }
+
+        return Result<const nodegraph::GraphDocument*>::Failure(ErrorCode::NotFound);
+    }
+
+    plume_compiler_test::ScriptEnv env;
+    bool ready = false;
+    Array<RootRef<Asset>> roots;
+
+private:
+    Array<AssetId> ids_;
+    Array<Guid> versionIds_;
+    Array<Borrow<PlumeScript>> scripts_;
+    Array<Borrow<PlumeScriptVersion>> versions_;
+};
+
+// 엔진 모듈 호출 노드다(Source 맵 입력·Dest 맵 출력, 값 입력 핀 없음 — 연결하지 않은 모듈 입력은
+// 즉시 상수 Constants.<이미터>.<name>.<입력>이다).
+inline Guid BenchModuleCall(plume_compiler_test::ScriptDoc& doc, StringView name,
+                            const PlumeEngineScriptEntry& entry) noexcept {
+    PlumeCallNodeProperties properties(doc.env.allocator);
+    properties.name = doc.env.Intern(name);
+    properties.script = entry.id;
+    properties.scriptVersion = entry.versionId;
+    doc.env.Pins(properties.inputs, {{"Source", "parameterMap"}});
+    doc.env.Pins(properties.outputs, {{"Dest", "parameterMap"}});
+    return doc.Add(PlumeNodeKind::Call, properties);
+}
+
+// 단계 맵 사슬이다: 노드를 차례로 잇고 마지막 맵을 출력 노드에 넣는다.
+struct BenchChain {
+    BenchChain(plume_compiler_test::ScriptDoc& docIn, Guid map) noexcept
+        : doc(docIn), node(map), pin("Output") {
+    }
+
+    // next의 Source에 지금 맵을 넣고 next의 Dest를 다음 맵으로 둔다.
+    void Then(Guid next) noexcept {
+        doc.Connect(node, pin, next, "Source");
+        node = next;
+        pin = "Dest";
+    }
+
+    // name(타입 type)에 저장 값 bytes를 쓴다.
+    void Write(StringView name, StringView type, const Array<uint8>& bytes) noexcept {
+        const Guid set = doc.MapSet({{name, type}});
+        doc.SetValue(set, name, bytes);
+        Then(set);
+    }
+
+    // 지금 맵에서 from을 읽어 to(같은 타입)에 쓴다.
+    void Copy(StringView from, StringView to, StringView type) noexcept {
+        const Guid get = doc.MapGet({{from, type}});
+        const Guid set = doc.MapSet({{to, type}});
+        doc.Connect(node, pin, get, "Source");
+        doc.Connect(get, from, set, to);
+        Then(set);
+    }
+
+    void End(Guid output) noexcept {
+        doc.Connect(node, pin, output, "Source");
+    }
+
+    plume_compiler_test::ScriptDoc& doc;
+    Guid node;
+    StringView pin;
+};
+
+// 엔진 값 함수다: Engine.DeltaTime만 BenchDeltaTime, 나머지 엔진·User 값은 0이다.
+inline uint32 BenchValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
+    if (kind == PlumeUniformSourceKind::Engine && name == "Engine.DeltaTime" && component == 0) {
+        return plume_compiler_test::FloatBits(BenchDeltaTime);
+    }
+
+    return 0;
+}
+
+// 시스템을 합성하고 결과 형식을 쓴 뒤(values가 있으면 즉시 상수 값을 입힘) 다시 읽는다. 메시지는
+// 컴파일 다음 값 입히기 차례의 code다.
+struct BenchCompile {
+    BenchCompile(ModuleBench& bench, plume_compiler_test::SystemDoc& system,
+                 Span<const PlumeSystemCompileEmitter> emitters,
+                 Span<const PlumeCompileConstant> values = {}) noexcept
+        : bytes(bench.env.allocator), messages(bench.env.allocator) {
+        // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
+        // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
+        system.scripts = &bench;
+        auto compiled = CompilePlumeSystem(system.Request(bench.env, emitters));
+        CHECK(static_cast<bool>(compiled));
+        if (!compiled) {
+            return;
+        }
+
+        succeeded = compiled.Value().succeeded;
+        for (const PlumeCompileMessage& message : compiled.Value().messages) {
+            plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
+                                      "bench messages failed");
+        }
+
+        if (!succeeded) {
+            return;
+        }
+
+        succeeded = false;
+        const bool written = static_cast<bool>(WritePlumeCompiledSystemData(compiled.Value(), bytes));
+        CHECK(written);
+        if (!written) {
+            return;
+        }
+
+        Array<PlumeCompileMessage> applied(bench.env.allocator);
+        const bool appliedOk =
+            static_cast<bool>(ApplyPlumeLiveConstantValues(bytes.View(), values, applied));
+        CHECK(appliedOk);
+        if (!appliedOk) {
+            return;
+        }
+
+        for (const PlumeCompileMessage& message : applied) {
+            plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
+                                      "bench messages failed");
+        }
+
+        const bool read = static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data));
+        CHECK(read);
+        CHECK(!read || data.emitters.Size() > 0);
+        succeeded = read && data.emitters.Size() > 0;
+    }
+
+    // 메시지에 code가 있는가.
+    bool Has(PlumeCompileMessageCode code) const noexcept {
+        for (const PlumeCompileMessageCode message : messages) {
+            if (message == code) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    bool succeeded = false;
+    Array<uint8> bytes;
+    Array<PlumeCompileMessageCode> messages;
+    PlumeCompiledSystemData data;
+};
+
+// 읽은 시스템의 첫 이미터다(BenchCompile이 이미터가 있는지 판정한 뒤에만 부른다 — 없으면 준비
+// 실패).
+inline const PlumeCompiledEmitterData&
+BenchFirstEmitter(const PlumeCompiledSystemData& data) noexcept {
+    plume_compiler_test::Need(data.emitters.Size() > 0, "bench system has no emitter");
+    return data.emitters[0];
+}
+
+// 읽은 시스템의 시스템 생성 → 갱신 → 첫 이미터의 입자 생성 → 갱신을 돌린다(생성은 BenchRows행).
+struct BenchExecution {
+    explicit BenchExecution(const PlumeCompiledSystemData& data) noexcept
+        : systemSpawn(data.systemSpawn, data.instanceLayout, BenchInstanceRows),
+          systemUpdate(data.systemUpdate, data.instanceLayout, BenchInstanceRows),
+          particleSpawn(BenchFirstEmitter(data).particleSpawn,
+                        BenchFirstEmitter(data).particleLayout, BenchRows),
+          particleUpdate(BenchFirstEmitter(data).particleUpdate,
+                         BenchFirstEmitter(data).particleLayout, BenchRows) {
+        const PlumeDataSetLayout& particles = BenchFirstEmitter(data).particleLayout;
+        plume_compiler_test::DataRunFill(systemSpawn, data, nullptr, BenchValues);
+        systemSpawn.Execute();
+        plume_compiler_test::VmRunCarry(systemSpawn, systemUpdate, data.instanceLayout,
+                                        BenchInstanceRows);
+        plume_compiler_test::DataRunFill(systemUpdate, data, nullptr, BenchValues);
+        systemUpdate.Execute();
+        plume_compiler_test::DataRunFill(particleSpawn, data, &systemUpdate, BenchValues);
+        particleSpawn.Execute();
+        plume_compiler_test::VmRunCarry(particleSpawn, particleUpdate, particles, BenchRows);
+        plume_compiler_test::DataRunFill(particleUpdate, data, &systemUpdate, BenchValues);
+        particleUpdate.Execute();
+    }
+
+    plume_compiler_test::DataRun systemSpawn;
+    plume_compiler_test::DataRun systemUpdate;
+    plume_compiler_test::DataRun particleSpawn;
+    plume_compiler_test::DataRun particleUpdate;
+};
+
+} // namespace rocks::plume_cook_test

@@ -1,7 +1,8 @@
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Math/Float16.h>
+#include <TestSupport/Test.h>
 
 // PU4e2b2 속성 압축
 // 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md PU4e2 압축, 시험

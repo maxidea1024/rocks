@@ -52,6 +52,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::componentData",
+      "id": "0203f27d5a114428831fd7db60e8c254",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::editorAssetReferences",
       "id": "8a75666ba95c4fcf958a1a3e38784767",
       "aliases": [],
@@ -103,6 +110,55 @@
       "kind": "field",
       "name": "rocks::LevelAsset::softReferences",
       "id": "a2103ba4938345a9b6124ec2500d0969",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::codec",
+      "id": "9cf808038ff84fb9b80d87b93962e8e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::data",
+      "id": "6483ab2a894441ad8a1912183ff235dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::entity",
+      "id": "e9c93222a22d489d9687a53ae473bf4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::hash",
+      "id": "ab1218bc554d464aafe8f68925329796",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::rawBytes",
+      "id": "124addcadf5d4e94af602d6357dbf39d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::subPath",
+      "id": "43553a88a1904360a311b4c68e7969dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelComponentData::type",
+      "id": "6608d0abd76848c5b2ab657ff9d8b225",
       "aliases": [],
       "retired": false
     },
@@ -166,6 +222,13 @@
       "kind": "type",
       "name": "rocks::LevelAsset",
       "id": "2d9c713bc0a244c8a3baf000b265b768",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LevelComponentData",
+      "id": "7fb9a1ccd5c64535ad0245d78cd1ba7f",
       "aliases": [],
       "retired": false
     },

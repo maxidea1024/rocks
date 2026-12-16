@@ -3,6 +3,7 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetDatabase/EditorPackageSet.h>
 #include <LevelAssets/LevelBody.h>
+#include <World/EntityRef.h>
 #include <World/World.h>
 
 // 편집기 레벨 저장·열기다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.2절 LP3, UE
@@ -23,6 +24,11 @@
 // World에 편입한다(레벨 패키지 AssetId를 Level 레코드에 둔다 — World::GetLevelAsset). 읽기 전용
 // 스키마, 건너뛴 객체, 편입이 정리한 원소·실패한 Actor·펼치지 못한 배치가 있으면 패키지를 읽기
 // 전용으로 둔다(저장이 그것을 조용히 지우지 않게 — 6.6절 LP-W9).
+//
+// Actor·Component의 리플렉션 밖 편집 데이터(native 편집 데이터 — 용도 LevelSave)는
+// LevelAsset::componentData 행으로 함께 저장하고 연다(LevelPackage 7.3절 —
+// Docs/Design/LevelPackage/07-ComponentData.ko.md). 저장은 바뀌지 않은 행의 bulk를 이어 쓰고,
+// 열기는 편입 전에 행을 노드에 읽는다(대조 실패는 Warning과 읽기 전용).
 //
 // 사용 예(편집기):
 //   auto opened = OpenLevel(allocator, set, world, levelId);
@@ -48,8 +54,11 @@ struct LevelSaveResult {
 // 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, 배치 동기화 오류(World::SyncLevelPlacements — 그
 // 오류), 저장 검증 위반 InvalidArgument(진단 = 첫 위반의 CrossLevelReference·EditorOnlyRoot 등,
 // detail = 위반 수), 인코딩 오류(외부 참조 InvalidArgument·한도 CapacityExceeded 등), Required Soft
-// 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch, 저장
-// 오류(읽기 전용 NewerVersion 등), 할당 실패.
+// 대상 없음 MissingDependency, 대상 패키지 열기 오류, 패키지가 LevelAsset이 아님 TypeMismatch,
+// componentData 행 오류(07-ComponentData.ko.md 7.3절 — native 편집 데이터 hook이 있는 객체가 Actor
+// 아래가 아님·같은 키 둘 InvalidArgument, 행 byte 상한 CapacityExceeded, hook 쓰기 오류 — 모두
+// Error 로그, 저장하지 않고 dirty도 켜지 않는다), 저장 오류(읽기 전용 NewerVersion 등), 할당 실패.
+// 배치가 펼친 객체의 native 편집 데이터는 저장되지 않는다(객체마다 Warning — 저장은 막지 않는다).
 ROCKS_LEVELASSETSEDITOR_API Result<LevelSaveResult>
 SaveLevel(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock, World& world,
           ObjectHandle level, AssetId asset, AssetDiagnostic* failure = nullptr) noexcept;
@@ -57,10 +66,10 @@ SaveLevel(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& 
 // level을 asset 레벨 패키지의 사본으로 absolutePath(절대 경로)에 쓴다(Docs/Design/RocksStrata/
 // 19-EditDocuments.ko.md 19.5절 ST4e5b — 자동 저장의 레벨 사본 모드). SaveLevel과 같은 안전 지점·
 // 검증·본문·의존 표를 만들고 EditorPackageSet::WriteCopy로 쓴다(저장 필드는 사본 쓰기 동안만 쓰고
-// 되돌린다, 본문 bulk는 뒤에 뗀다). 그 패키지의 집합 정보(세대·dirty·저장 수·지문)는 바뀌지
-// 않는다 — 의존 분류가 열리지 않은 Hard·EditorOnly 대상 패키지를 여는 것은 SaveLevel과 같다.
-// 오류(진단은 failure): asset이 열려 있지 않음 NotFound, 그 밖은 SaveLevel의 1–5단계 오류와
-// WriteCopy의 오류.
+// 되돌린다, 본문과 새로 둔 componentData 행 bulk는 뒤에 뗀다). 그 패키지의 집합
+// 정보(세대·dirty·저장 수·지문)는 바뀌지 않는다 — 의존 분류가 열리지 않은 Hard·EditorOnly 대상
+// 패키지를 여는 것은 SaveLevel과 같다. 오류(진단은 failure): asset이 열려 있지 않음 NotFound, 그
+// 밖은 SaveLevel의 1–5단계 오류와 WriteCopy의 오류.
 //
 // 사용 예(자동 저장 참여자):
 //   auto copied = SaveLevelCopy(allocator, set, world, level, levelId, path, &failure);
@@ -85,8 +94,12 @@ struct LevelOpenResult {
     // sync가 묶인 배치 hook이 통째로 실패해 보관을 장담할 수 없는 원소 수다(World::
     // GetUnkeptLevelPlacements — Prefab 16.6a절). 0이 아니면 저장 sync가 거부되므로 읽기 전용이다.
     uint32 unkeptPlacements = 0;
-    // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나
-    // skippedObjects·droppedEntries·failedActors· unkeptPlacements 가운데 하나가 0이 아니거나,
+    // 노드에 읽지 못한 componentData 행 수다(07-ComponentData.ko.md 7.3절 열기 3 — 노드 없음·타입
+    // 다름·read hook 없음·bulk 읽기 실패·hook 실패, 행마다 Warning). 0이 아니면 읽기 전용이다
+    // (DropLevelComponentData로 그 행을 버리면 풀린다).
+    uint32 failedComponentData = 0;
+    // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·droppedEntries·
+    // failedActors·unkeptPlacements·failedComponentData 가운데 하나가 0이 아니거나,
     // failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한 배치의 노드를
     // 가리켰을 수 있다 — Prefab 16.6a절).
     bool readOnly = false;
@@ -114,5 +127,44 @@ OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId ass
 // Busy 등), Level sync의 첫 오류(Error 로그 — 앞 Level의 sync는 남는다: sync는 추적 상태에서
 // 기록을 다시 만들 뿐이라 되돌릴 것이 없다).
 ROCKS_LEVELASSETSEDITOR_API Result<void> SyncLevelsForTryout(World& edit) noexcept;
+
+// asset 레벨 패키지의 componentData 행 가운데 열기 대조에 실패하는 행의 키를 out에 키 순으로
+// 둔다(07-ComponentData.ko.md 7.3절 열기 5 — 노드 없음·타입 다름·read hook 없음·bulk 읽기 실패·hook
+// 실패, 실패마다 Warning). 본문은 정책 없는 임시 Registry에 set의 타입 Registry로 해석한다.
+// 건너뛴 노드가 있을 때 등록되지 않은 형의 행·소유 Actor가 없는 행은 대조하지 않고(LP9 — Info)
+// 그 수를 unchecked에 둔다: 이 프로세스에 그 형의 모듈이 없으면 편집기에서는 대조에 실패하는 행도
+// 여기서는 보이지 않는다. World를 바꾸지 않는다.
+//
+// 오류(진단은 failure — out은 비고 unchecked는 0): 패키지 열기 오류, LevelAsset이 아님
+// TypeMismatch, 행 표 형식·본문 읽기·해석 오류(CorruptPackage), 할당 실패.
+//
+// 사용 예(level-data-drop --mismatched):
+//   Array<EntityRef> keys(allocator);
+//   uint32 unchecked = 0;
+//   auto found = FindMismatchedLevelComponentData(allocator, set, levelId, keys, unchecked,
+//                                                 &failure);
+//   if (found && !keys.IsEmpty()) {
+//       auto dropped = DropLevelComponentData(allocator, set, lock, levelId, keys.View(),
+//                                             &failure);
+//   }
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+FindMismatchedLevelComponentData(Allocator& allocator, EditorPackageSet& set, AssetId asset,
+                                 Array<EntityRef>& out, uint32& unchecked,
+                                 AssetDiagnostic* failure) noexcept;
+
+// asset 레벨 패키지에서 keys의 componentData 행을 버리고 패키지를 저장한다(07-ComponentData.ko.md
+// 7.3절 열기 5 — 형이 바뀐 행의 복구). 버린 행마다 Warning이고 버린 수를 돌려준다. 행은 저장
+// 산출물이라 편집 기록을 만들지 않는다. OpenLevel이 대조 실패로 읽기 전용을 건 패키지는 그 집합에서
+// 거부되므로, 편집기는 레벨을 World에서 닫고 패키지도 집합에서 닫은 뒤(EditorPackageSet::Close —
+// 디스크에서 다시 연다) 부르고 레벨을 다시 연다.
+//
+// 오류(진단은 failure — 아무것도 바꾸지 않는다): 빈 keys·같은 키 둘 InvalidArgument, 패키지 열기
+// 오류, 읽기 전용 NewerVersion / Unsupported, LevelAsset이 아님 TypeMismatch, 없는 키
+// NotFound(Error 로그), 할당 실패. 저장 오류는 그 오류이고 메모리 행을 버리기 전으로 되돌리며
+// dirty도 되돌린다(Warning — 되돌리지 못하면 Error 로그, 그 레벨을 다시 열어야 한다).
+ROCKS_LEVELASSETSEDITOR_API Result<uint32>
+DropLevelComponentData(Allocator& allocator, EditorPackageSet& set, const AssetDatabaseLock& lock,
+                       AssetId asset, Span<const EntityRef> keys,
+                       AssetDiagnostic* failure) noexcept;
 
 } // namespace rocks

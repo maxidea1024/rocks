@@ -1,5 +1,5 @@
-#include "PlumeCompilerTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/NumericLimits.h>
 #include <Core/Text/StringBuilder.h>
@@ -7,6 +7,7 @@
 #include <PlumeCompiler/PlumeIrSignature.h>
 #include <PlumeCompiler/PlumeIrText.h>
 #include <PlumeVm/PlumeVmProgramBuilder.h>
+#include <TestSupport/Test.h>
 
 // IR 최적화 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.10-Pu4dTests.ko.md PU4d1):
 // 조립기 합치기, 접기 IR 글, 상수 조건 select, 접은 bit = 실행 bit, 나눠 실행, 거부.

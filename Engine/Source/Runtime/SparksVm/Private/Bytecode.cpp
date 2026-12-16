@@ -21,6 +21,21 @@ const char* BytecodeCVarKindName(BytecodeCVarKind kind) noexcept {
     return "?";
 }
 
+const char* BytecodeEditNumberKindName(BytecodeEditNumberKind kind) noexcept {
+    switch (kind) {
+    case BytecodeEditNumberKind::Int:
+        return "int";
+    case BytecodeEditNumberKind::UInt:
+        return "uint";
+    case BytecodeEditNumberKind::Float:
+        return "float";
+    case BytecodeEditNumberKind::Count:
+        break;
+    }
+
+    return "?";
+}
+
 const char* BytecodeTickPhaseName(BytecodeTickPhase phase) noexcept {
     switch (phase) {
     case BytecodeTickPhase::PrePhysics:

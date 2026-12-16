@@ -1,7 +1,8 @@
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Localization/TextContext.h>
 #include <PlumeCompiler/PlumeCompileMessageFormat.h>
+#include <TestSupport/Test.h>
 
 // PU4e5b 메시지 문구 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e5 구현 결정, 시험 목록 06.12.12절): code마다 Loc 문구가 있고 {Name} 자리에 subject가 글자

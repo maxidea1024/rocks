@@ -14,4 +14,7 @@ public sealed class Cloth : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     protected override string[] PublicDependencies => ["Core", "Mesh", "DeterministicMath"];
+
+    // PhysicsAssets: CX5a collision extraction reads physics asset body shapes (section 11.2.2).
+    protected override string[] PrivateDependencies => ["PhysicsAssets"];
 }

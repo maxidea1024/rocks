@@ -1,0 +1,141 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 9b50fd8908c9e7e0a3b3f5fabc81c8f947d4419d1ba3eb1fcdf457bf8edae25d
+interface 68c172d022961f892c21bd08416681ec0c860da766b0cc85f527c4b957196ce0
+k0 = 0x3ff0000000000000
+k1 = 0x3fe0000000000000
+k2 = 0x0000000000000000
+t0 = "Ranged.$init"
+t1 = ">i8"
+t2 = "Ranged.Small"
+t3 = ">i64"
+t4 = "Ranged.Plain"
+t5 = ">u8"
+t6 = "Ranged.Count"
+t7 = "Ranged.Wide"
+t8 = ">u64"
+t9 = "Ranged.Huge"
+t10 = ">f64"
+t11 = "Ranged.Speed"
+t12 = ">f32"
+t13 = "Ranged.Narrow"
+t14 = "Ranged.Zero"
+t15 = "Ranged.Mixed"
+t16 = "Ranged.Edge"
+t17 = "Tint"
+t18 = "Level"
+t19 = "uint8"
+t20 = "Plain"
+t21 = "int"
+t22 = "Alpha"
+t23 = "float32"
+t24 = "Tint.Level"
+t25 = "Tint.Plain"
+t26 = "Tint.Alpha"
+t27 = ">st"
+t28 = "Ranged.Paint"
+t29 = "Tint.$default"
+t30 = "Ranged"
+t31 = "WorldService"
+t32 = "Small"
+t33 = "int8"
+t34 = "Count"
+t35 = "Wide"
+t36 = "Huge"
+t37 = "uint64"
+t38 = "Speed"
+t39 = "float"
+t40 = "Narrow"
+t41 = "Zero"
+t42 = "Mixed"
+t43 = "Edge"
+t44 = "Paint"
+t45 = "Tint{Level:uint8,Plain:int,Alpha:float32}"
+t46 = "sparks 0.4.0"
+t47 = "Main"
+ref0 = field Ranged.Small args ">i8"
+ref1 = field Ranged.Plain args ">i64"
+ref2 = field Ranged.Count args ">u8"
+ref3 = field Ranged.Wide args ">i64"
+ref4 = field Ranged.Huge args ">u64"
+ref5 = field Ranged.Speed args ">f64"
+ref6 = field Ranged.Narrow args ">f32"
+ref7 = field Ranged.Zero args ">u8"
+ref8 = field Ranged.Mixed args ">f64"
+ref9 = field Ranged.Edge args ">f32"
+ref10 = type Tint type0
+ref11 = struct-field Tint.Level field0
+ref12 = struct-field Tint.Plain field1
+ref13 = struct-field Tint.Alpha field2
+ref14 = field Ranged.Paint args ">st"
+type0 = struct Tint s3 r0 b0 declared default Tint.$default
+  field0 Level s0 x1 : uint8 edit
+  field1 Plain s1 x1 : int
+  field2 Alpha s2 x1 : float32 edit
+class0 = Ranged : WorldService s10 r0 b1 init Ranged.$init base 5a7e000000000000000000000000000a
+  field Small s0 x1 int8 edit
+  field Plain s1 x1 int edit
+  field Count s2 x1 uint8 edit
+  field Wide s3 x1 int edit
+  field Huge s4 x1 uint64 edit
+  field Speed s5 x1 float edit
+  field Narrow s6 x1 float32 edit
+  field Zero s7 x1 uint8 edit
+  field Mixed s8 x1 float edit
+  field Edge s9 x1 float32 edit
+  field Paint b0 x1 Tint shape Tint{Level:uint8,Plain:int,Alpha:float32}
+edit0 = Ranged.Small int min=-128 max=127
+edit1 = Ranged.Count uint min=0 max=200
+edit2 = Ranged.Wide int min=-9223372036854775808 max=9223372036854775807
+edit3 = Ranged.Huge uint max=18446744073709551615
+edit4 = Ranged.Speed float min=-0.5 max=2
+edit5 = Ranged.Narrow float min=0.1
+edit6 = Ranged.Zero uint min=0 max=3
+edit7 = Ranged.Mixed float min=-1 max=0.5
+edit8 = Ranged.Edge float min=-3.4028235e+38 max=3.4028235e+38
+edit9 = Tint.Level uint min=0 max=255
+edit10 = Tint.Alpha float max=1
+
+function Ranged.$init  scalar=3/3 ref=1/1 buf=1/1 params=0/1/0 returns sx0
+  body a78cc062be5739e0c7471f685b3bd452276c7535abf55b1065429c126737d233
+  0000  LOADI  s0, 0    ; 10:5
+  0001  SETF.S  r0, s0, ref0    ; 10:5
+  0003  LOADI  s0, 0    ; 11:5
+  0004  SETF.S  r0, s0, ref1    ; 11:5
+  0006  LOADI  s0, 0    ; 12:5
+  0007  SETF.S  r0, s0, ref2    ; 12:5
+  0009  LOADI  s0, 0    ; 13:5
+  0010  SETF.S  r0, s0, ref3    ; 13:5
+  0012  LOADI  s0, 0    ; 14:5
+  0013  SETF.S  r0, s0, ref4    ; 14:5
+  0015  LOADK  s0, k0    ; 15:5
+  0016  SETF.S  r0, s0, ref5    ; 15:5
+  0018  LOADK  s0, k1    ; 16:5
+  0019  SETF.S  r0, s0, ref6    ; 16:5
+  0021  LOADI  s0, 0    ; 17:5
+  0022  SETF.S  r0, s0, ref7    ; 17:5
+  0024  LOADK  s0, k2    ; 18:5
+  0025  SETF.S  r0, s0, ref8    ; 18:5
+  0027  LOADK  s0, k2    ; 19:5
+  0028  SETF.S  r0, s0, ref9    ; 19:5
+  0030  LOADI  s0, 0    ; 20:5
+  0031  LOADI  s1, 0    ; 20:5
+  0032  LOADK  s2, k0    ; 20:5
+  0033  NEWS  b0, ref10    ; 20:5
+  0034  SETSF.S  b0, s0, ref11    ; 20:5
+  0036  SETSF.S  b0, s1, ref12    ; 20:5
+  0038  SETSF.S  b0, s2, ref13    ; 20:5
+  0040  SETF.B  r0, b0, ref14    ; 20:5
+  0042  RET  -    ; 21:1
+
+function Tint.$default  scalar=3/3 ref=0/0 buf=1/1 params=0/0/0 returns bx1
+  body 338c290d1d0b0c8245a86fe86bef5efd3ff04a0c6a6a4cdaf86d8a9a60d52166
+  0000  LOADI  s0, 0    ; 3:1
+  0001  LOADI  s1, 0    ; 3:1
+  0002  LOADK  s2, k0    ; 3:1
+  0003  NEWS  b0, ref10    ; 3:1
+  0004  SETSF.S  b0, s0, ref11    ; 3:1
+  0006  SETSF.S  b0, s1, ref12    ; 3:1
+  0008  SETSF.S  b0, s2, ref13    ; 3:1
+  0010  RET  b0 x1    ; 3:1

@@ -1,4 +1,4 @@
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
@@ -7,6 +7,7 @@
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // Plume 코드 노드 낮추기 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.9-OptimizeAndCode.ko.md PU4d4a, 06.12.10절 PU4d4 목록): HLSL 뜻 golden(산술·변환·비교·
@@ -141,9 +142,8 @@ constexpr StringView LowerEnumName = "PlumeCompilerTestCodeEnum";
 constexpr int32 LowerEnumMiddle = 5;
 constexpr int32 LowerEnumHigh = 9;
 constexpr int32 LowerStaticInput = 7;
-// Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation,
-// InvalidWriteNamespace, DuplicateOutputNode, 결합 넷, AttributeDefaultNotConstant — PU4f1b).
-constexpr uint32 LowerWarningCodes = 18;
+// Warning code 수다(StaticSwitchOutOfRange, 위치 검사 아홉, CodeImplicitTruncation).
+constexpr uint32 LowerWarningCodes = 17;
 constexpr usize LowerVectorComponents = 3;
 constexpr uint32 LowerMatrixComponents = 16;
 constexpr uint32 LowerVec4Components = 4;

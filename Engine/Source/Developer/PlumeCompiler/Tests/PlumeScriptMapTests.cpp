@@ -1,6 +1,7 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
 
 // 매개변수 맵 이력 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.4절 맵 규칙, UE
 // FNiagaraParameterMapHistory·HandleParameterRead·ParameterMapSet): 읽기 규칙 1–7, 쓰기 이름공간,

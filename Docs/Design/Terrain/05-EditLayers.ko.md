@@ -25,7 +25,7 @@
 5. **법선**(`GenerateNormalsPS` — `…Heightmaps.usf:165–238`): 정점 주변 삼각형 여섯(N0–N5 배치 주석)의 법선을 더해 정규화. 높이는 world scale을 곱한 위치로 계산한다.
 6. **mip**(`GenerateMipsPS` — `:244–311`): 아래 mip 2×2 texel을 평균하되, subsection 경계 texel은 경계 줄에 놓인 표본만 쓴다(이웃 subsection이 같은 값을 얻게). 마지막 mip(1 texel)은 넷 모두 쓴다. 높이와 법선 B·A를 같이 평균한다. CPU 함수 `GenerateHeightmapMips`(`L/Private/LandscapeEdit.cpp:2300`)는 비례 위치 bilinear 방식으로 다르다 — 5.7 이후 병합 결과는 GPU 함수 쪽이고, Rocks는 이 규칙 하나를 쓴다(2.1절 8).
 7. **병합 경로.** 5.7부터 batched merge(GPU) 하나다(`Landscape.h:215` 폐기 enum). 결과는 다시 CPU로 읽어(readback) 충돌·grass·내비를 갱신한다(`UpdateAfterReadbackResolves` — `LandscapeEditLayers.cpp:7569`, `UpdateCollisionAndClients` — `:7450`). 일부 CPU 경로도 남아 있다(`PerformSelectiveRenderEditLayersHeightmapsCPU` — `:4752`).
-8. **조작**(`LandscapeEditLayers.cpp`): `CreateLayer`(8871 — 상한 `MaxNumberOfLayers` 8, `LandscapeSettings.h:98`, `IsMaxLayersReached` 8816), `DeleteLayer`(8244 — 마지막 layer·잠긴 layer는 못 지움), `CollapseLayer`(8318 — 바로 아래 layer로 합침), `CollapseAllEditLayers`(8212), `ReorderLayer`(8954), `ClearLayer`·`ClearEditLayer`·`ClearPaintLayer`(8437–8490), `ShowOnlySelectedLayer`·`ShowAllLayers`(8593·8609), `DuplicateLayerAndMoveBrushes`(8834), 이름 유일성(8970·7984). spline layer가 필요할 때 없으면 자동으로 만들지 묻는다(`bShowDialogForAutomaticLayerCreation` 기본 참 — `LandscapeSettings.h:102`).
+8. **조작**(`LandscapeEditLayers.cpp`): `CreateLayer`(8871 — 상한 `MaxNumberOfLayers` 8, `LandscapeSettings.h:98`, `IsMaxLayersReached` 8816), `DeleteLayer`(8244 — 마지막 layer·잠긴 layer는 못 지움), `CollapseLayer`(8318 — 바로 아래 layer로 합침), `CollapseAllEditLayers`(8212), `ReorderLayer`(8954), `ClearLayer`·`ClearEditLayer`·`ClearPaintLayer`(8437–8490), `ShowOnlySelectedLayer`·`ShowAllLayers`(8593·8609), `DuplicateLayerAndMoveBrushes`(8834), 이름 유일성(8970·7984). spline layer가 필요할 때 없으면 늘 만들고, `bShowDialogForAutomaticLayerCreation`(기본 참 — `LandscapeSettings.h:102`)이 참이면 넣을 자리를 고르는 대화상자를 띄운다(`LE/Private/LandscapeEditorModule.cpp:680–695`).
 9. **갱신 시점.** `TickLayers`(7639) → `UpdateLayersContent`(7182). 도구 적용은 적용마다 바뀐 영역을 병합한다. `bShouldUpdateEditLayersDuringInteractiveChanges`(기본 끔 — `LandscapeSettings.h:141`)는 **속성을 끌어 바꾸는 동안**(`EPropertyChangeType::Interactive` — edit layer alpha 슬라이더, layer info 속성)의 병합 여부다(`LandscapeEditLayers.cpp:7989–7994` `OnEditLayerDataChanged`, `L/Private/Landscape.cpp:7617·7627`). 붓 획과는 상관없다.
 10. **합성 읽기**(`bCombinedLayersOperation`, 기본 참 — `LE/Private/LandscapeEditorObject.cpp:45`). 높이 대상의 Smooth·Flatten·Erosion·Hydro Erosion·Ramp는 고른 layer만이 아니라 **아래 layer까지 합성한 높이**를 읽어 계산하고, 그 결과와 합성 높이의 차이만 고른 layer에 쓴다(`FLandscapeEditLayerStackDataCache` — `LE/Private/LandscapeEdModeTools.h:783–`, 쓰는 곳 `LandscapeEdModePaintTools.cpp:929·1116`, `LandscapeEdModeErosionTools.cpp:92·355`, `LandscapeEdModeRampTool.cpp:559`).
 
@@ -40,7 +40,7 @@
   - 능력 질의 일곱(virtual, 이름은 UE 그대로, BP brush는 Rocks 스크립트 brush): `SupportsTargetType(type)`·`NeedsPersistentTextures()`·`SupportsEditingTools()`·`SupportsMultiple()`·`SupportsBeingCollapsedAway()`·`SupportsCollapsingTo()`·`SupportsScriptBrushes()`. 값은 UE와 같다 — 표준: 셋 모두·참·참·참·참·참·참. spline: 셋 모두·참·거짓·거짓·거짓·참·거짓. 절차(추상 기반): 대상 종류는 하위가 정함·하위가 정함·거짓·하위가 정함·거짓·거짓·거짓.
   - 그 밖의 질의: `DefaultName()`("Layer"·"Splines"), `SupportsAlphaForTargetType(type)`(기반: Heightmap·Weightmap 참, spline은 늘 거짓 — UE 재정의), `AlphaRange(type)`(높이 [−1, 1], 그 밖 [0, 1] — `LandscapeEditLayer.cpp:87–104`), `AlphaForTargetType(type)`(높이·weight는 그 필드, Visibility는 1 — `:48–66`, spline은 늘 1 — UE 재정의), `HeightBlendMode()`(기반 Additive, spline LegacyAlphaBlend — UE `GetBlendMode`, 절차 alpha 섞기 layer는 TN15가 AlphaBlend로 재정의).
   - 그래서 높이 섞기 방식 enum `TerrainHeightBlendMode`는 런타임 모듈 `Terrain`(`Terrain/EditLayers/`)으로 옮긴다(edit layer 클래스가 돌려주므로). TN1e 입력 변환 `MakeTerrainEditLayerState(layer, out)`은 `TerrainTools`에 둔다: `layerGuid` = `guid`, `heightBlendMode` = `HeightBlendMode()`, `heightAlpha` = `AlphaForTargetType(Heightmap)`, `visible`·`locked`, `supportsEditingTools` = `SupportsEditingTools()`. `guid`가 null이면 `InvalidArgument`다(편집 원천과 이을 수 없다 — 만드는 조작 전의 layer).
-  - `guid` 기본은 0이다(UE는 생성자에서 `NewGuid` — Rocks는 로드 객체도 같은 생성자를 거치므로 만드는 조작 `TerrainEditLayerOps`(TN2d)가 새 GUID를 넣는다). `name` 기본은 빈 이름이고 만드는 조작이 `DefaultName()`에서 유일한 이름을 고른다(UE `CreateLayer` — `LandscapeEditLayers.cpp:8871`).
+  - `guid` 기본은 0이다(UE는 생성자에서 `NewGuid` — Rocks는 로드 객체도 같은 생성자를 거치므로 만드는 조작 `TerrainEditLayerOps`(TN2d)가 새 GUID를 넣는다). `name` 기본은 빈 이름이고 만드는 조작이 UE `GenerateUniqueLayerName` 규칙으로 정한다. 메뉴는 종류의 `DefaultName()`을 넘긴다(UE `CreateLayer(DefaultName, Class)` — `LE/Private/LandscapeEditorDetailCustomization_EditLayersStack.cpp:598`, 5.5절 TN2d2 세부).
   - 값 경계 검사 `Validate`: `heightAlpha` 유한한 [−1, 1], `weightAlpha` 유한한 [0, 1], `subtractiveLayers`는 null 없음·정렬·중복 없음. 어기면 `InvalidArgument`.
 - 데이터는 component의 편집 원천(2.3절 `TerrainComponentEditData::layers`)에 layer GUID로 붙는다. 표준·spline layer는 높이가 상대값이다(32768 = 0). spline layer는 높이 alpha 평면에 UE LegacyAlphaBlend 값(올림·내림 표지 + alpha)을 갖는다.
 - 새 지형은 표준 layer 하나("Layer")로 시작하고 가져온 높이를 그 layer에 둔다(UE와 같다).
@@ -69,7 +69,7 @@
 ### 5.4 갱신 시점
 
 - 에디터에서 도구가 적용될 때마다 바뀐 영역을 병합한다(UE와 같다 — 획 중에도 화면이 최종 결과다).
-- 붓 적용은 바뀐 쪽만 병합한다. 높이를 바꾸는 도구(조각·평탄·침식 등)는 heightmap 병합과 법선만, weight를 바꾸는 도구(칠)는 weightmap 병합만 예약한다(UE `ULandscapeComponent::RequestHeightmapUpdate`·`RequestWeightmapUpdate` — `LandscapeEditLayers.cpp:6868`·`:6895`가 `Update_Heightmap_Editing`·`Update_Weightmap_Editing`을 따로 건다). layer 속성 변경·layer 더하기·빼기는 둘 다 예약한다.
+- 붓 적용은 바뀐 쪽만 병합한다. 높이를 바꾸는 도구(조각·평탄·침식 등)는 heightmap 병합과 법선만, weight를 바꾸는 도구(칠)는 weightmap 병합만 예약한다(UE `ULandscapeComponent::RequestHeightmapUpdate`·`RequestWeightmapUpdate` — `LandscapeEditLayers.cpp:6868`·`:6895`가 `Update_Heightmap_Editing`·`Update_Weightmap_Editing`을 따로 건다). layer 속성 변경·순서 바꾸기·layer 빼기는 둘 다 예약한다. layer 더하기는 결과를 바꾸지 않아 예약하지 않는다(UE는 `RequestLayersInitialization` — Rocks 최적화, 5.5절 TN2d2 세부).
 - layer 속성 변경(보임·alpha·순서·빼기 표지)은 지형 전체 병합을 예약한다. `Terrain`·`TerrainEditLayer`의 타입 hook이 예약한다: 보통 편집은 `AfterEdit`, undo·redo는 `AfterUndo`(`EditChange.h:101` — UE `PostEditUndo`의 전체 갱신). 그래서 Inspector 직접 편집과 undo도 덮는다.
 - **예약과 처리.** 예약은 `TerrainWorldSubsystem`의 병합 예약 표(component·heightmap/weightmap 표지 — `#if ROCKS_WITH_EDITOR_DATA`)에 둔다. 처리(비우기)는 `TerrainEditor`가 정해진 시점에 동기로 한다(UE `TickLayers` 대응이지만 Tick이 아니다 — 편집 World 시계는 흐르지 않고, 시간 의존 없이 결정적이다):
   - 도구 적용 한 번과 `TerrainEditLayerOps` 조작 직후.
@@ -94,7 +94,7 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
 | `ChangeGridSize(gridSizeInComponents)` | region을 다시 만들고 component를 옮긴다(9.2절) |
 
 - **변경 기록 sink.** `TerrainEditData`는 쓰기마다 변경 기록 sink interface(`TerrainChangeSink` — 쓰기 전 사각형 값을 받는다)를 부른다. 에디터는 Transaction에 사각형 차이 단계를 쌓는 sink(5.7절)를, commandlet·쿠커는 기록하지 않는 sink를 넘긴다. 그래서 Developer 모듈이 Editor 모듈(EditorBackend Transaction)에 의존하지 않는다. 에디터 sink는 열린 Transaction이 없으면 `NotFound`(`TransactionHistory::RecordStructural`과 같은 오류)를 돌려 쓰기를 막는다(조용히 기록 없이 쓰지 않는다). 기록 시점: 획(열린 Transaction 하나)의 첫 기록에서 `ReserveStructural` 뒤 `RecordStructural`로 단계를 넣고 그 Transaction id를 쥔다. 다음 기록마다 열린 Transaction이 있고 id가 같은지 보고, 아니면(그 사이 닫힘·취소) `NotFound`다. 같으면 이미 넣은 단계에 덧붙인다. 예약을 첫 기록에서 하므로 획을 배타 상호작용으로 감싸도 `CheckStructuralEntry`의 `Busy`와 부딪히지 않는다.
-- **기록 종류.** 사각형 기록(평면 값 — 아래 쓰기) 말고 layer 항목 기록이 있다: component의 `layers` 항목(`layerGuid`) 더하기와 빼기(빼기는 그 항목 전체 — 높이·height alpha·weight 평면 — 를 담는다). edit layer Create·Delete·Duplicate·Collapse가 쓰고, `TerrainRectChangeStep`이 같은 단계 안에서 되돌린다.
+- **기록 종류.** 사각형 기록(평면 값 — 아래 쓰기) 말고 layer 항목 기록이 있다: component의 `layers` 항목(`layerGuid`) 더하기와 빼기(빼기는 그 항목 전체 — 높이·height alpha·weight 평면 — 를 담는다). edit layer Create·Delete·Collapse가 쓰고, `TerrainRectChangeStep`이 같은 단계 안에서 멱등 규칙으로 되돌린다(5.5절 TN2d2 세부).
 - 사각형이 없는 component(지형 밖·빈 칸)에 걸치면 그 부분은 건너뛰고 결과에 건너뛴 칸 수를 돌려준다.
 - 잠긴 layer, `SupportsEditingTools`가 거짓인 layer에는 쓰지 못한다(`InvalidArgument`).
 
@@ -146,21 +146,99 @@ UE `FLandscapeEditDataInterface`(`L/Public/LandscapeEdit.h`) 대응. `TerrainToo
   - alpha 평면이 있는 edit layer weight 평면은 남긴다(쓰기의 빼기 규칙과 같은 까닭).
   - sink는 부르지 않는다. 읽는 값과 병합 결과가 바뀌지 않기 때문이다. 배치 필드(`weightmapLayerAllocations`)의 변경은 TN2의 Transaction 필드 단계가 기록한다.
 
-**edit layer 조작**(UE 5.1절 8 대응). `TerrainTools`의 `TerrainEditLayerOps`가 한다(에디터 데이터 빌드만). Collapse·Duplicate·Clear가 병합과 편집 원천을 쓰므로 런타임 모듈이 아니라 Developer 모듈이다. 리플렉션 필드(`editLayers`·layer 속성·배치 필드)는 `EditObjects`(`Object/EditObjects.h` — 호출자가 `ObjectAccessContext`를 준다)로 바꿔 Transaction 기록기가 상자로 남기고, 편집 원천은 sink로 기록한다(layer 항목 더하기·빼기 포함). 에디터는 조작마다 Transaction 하나로 감싼다:
+**edit layer 조작**(UE 5.1절 8 대응). `TerrainTools`의 `TerrainEditLayerOps`가 한다(에디터 데이터 빌드만). Collapse·Duplicate·Clear가 병합과 편집 원천을 쓰므로 런타임 모듈이 아니라 Developer 모듈이다. 리플렉션 필드(`editLayers`·layer 속성·배치 필드)는 `EditObjects`(`Object/EditObjects.h` — 호출자가 `ObjectAccessContext`를 준다)로 바꿔 Transaction 기록기가 값 기록으로 남기고, 편집 원천은 sink로 기록한다(layer 항목 더하기·빼기 포함). 에디터는 조작마다 Transaction 하나로 감싼다:
 
 | 조작 | 규칙 |
 | --- | --- |
-| Create(이름, 종류) | 상한 8을 넘으면 `InvalidArgument`. 이름은 유일하게(겹치면 번호를 붙임) |
+| Create(이름, 종류) | 상한(`maxNumberOfLayers` — 기본 8)에 이르면 거부. 이름은 유일하게(겹치면 번호를 붙임) |
 | Delete | 마지막 layer·잠긴 layer는 못 지움(UE 이유 글 그대로) |
 | Collapse | 고른 layer를 바로 아래 layer로 합침. 첫 layer·잠긴 layer·`SupportsBeingCollapsedAway`/`SupportsCollapsingTo`가 거짓인 쪽은 못 함 |
 | Collapse All Layers | 보이는 layer를 모두 첫 layer로 합치고 숨은 layer 데이터는 버림 |
-| Reorder | 끌어 순서 바꾸기 |
-| Duplicate | 같은 종류·데이터로 새 layer(UE `DuplicateLayerAndMoveBrushes`) |
+| Reorder | 끌어 순서 바꾸기(잠긴 layer는 끌지 못함) |
+| Duplicate | UE 메뉴에 없다 — 8.5절 Resize 도구의 `DuplicateLayerAndMoveBrushes` 몫(아래 TN2d2 세부) |
 | Clear | 대상별(높이·칠 layer 전부·칠 layer 하나) 지우기 |
 | Rename·보이기·잠그기·alpha·빼기 표지 | 속성 변경(alpha 끌기는 5.4절) |
 | Show Only Selected·Show All Layers | 보임 일괄 변경 |
 
-spline이 필요한데 spline layer가 없으면 `TerrainSettings::showDialogForAutomaticLayerCreation`(기본 참)에 따라 만들지 묻고 만든다(UE와 같다).
+spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings::showDialogForAutomaticLayerCreation`(기본 참)이 참이면 넣을 자리를 고르는 끌기 대화상자를 띄운다(UE `GetOrCreateEditLayer` — `LE/Private/LandscapeEditorModule.cpp:680–695`, `SLandscapeLayerListDialog`가 `ReorderLayer`로 옮긴다).
+
+**TN2d2 세부**(개정 42·43 — UE 5.8 근거: 조작 `ALandscape::CreateLayer`·`DeleteLayer`·`CollapseLayer`·`CollapseAllEditLayers`·`ReorderLayer`·`GenerateUniqueLayerName`·`IsLayerNameUnique`·`ShowOnlySelectedLayer`·`ShowAllLayers`·`ClearEditLayer`(`L/Private/LandscapeEditLayers.cpp:8871·8244·8318·8212·8954·8970·7984·8593·8609·8437–8490`), 메뉴 거부 규칙 `FLandscapeEditLayerCustomizationCommon`(`LE/Private/LandscapeEditorDetailCustomization_EditLayers.cpp:22–400`)·`FLandscapeEditorCustomNodeBuilder_Layers`(`…_EditLayersStack.cpp` — Create 591·626, Rename 432·513, 끌기 726–745), layer 잠금 `ULandscapeEditLayerBase::CanEditChange`(`L/Private/LandscapeEditLayer.cpp:295`)). 단계는 TN2d2a1(기반 — 끝, 3bc974b3a), TN2d2a2(Reorder·속성·Show Only·Show All·질의 함수·hook 출처 — 끝, f88c5a927), TN2d2a3(Create·Delete — TNR20 뒤), TN2d2b1(Clear — 개정 46), TN2d2b2(Collapse·Collapse All — 끝이 Delete라 TNR20 뒤)다.
+
+- **자리.** `TerrainTools/World/TerrainEditLayerOps.h`(에디터 데이터 빌드). 함수는 `World&`와 주인 `Terrain` handle을 받는다. 편집 원천을 쓰는 조작(Create·Delete·Collapse·Collapse All·Clear)은 `TerrainChangeSink&`도 받고, Create는 `TerrainSettings`(상한 — 호출자가 등록 설정에서 읽어 넘긴다)도 받는다(개정 45·46). 쓰기 출처는 늘 `Tool`이다(UE `ALandscape`·`ULandscapeEditLayerBase` API 대응 — 출처 인자는 없다, 개정 43). layer는 GUID로 가리킨다(UE는 번호 — Rocks는 Transaction 사이에도 바뀌지 않는 GUID, 번호는 `editLayers`에서 찾는다. 없는 GUID는 `NotFound`).
+- **layer 잠금 hook.** `TerrainEditLayer::CanEdit`(UE `ULandscapeEditLayerBase::CanEditChange`)은 출처 `User`만 본다(개정 43). `locked`는 늘 참, 잠긴 layer의 다른 필드는 거짓, `heightAlpha`·`weightAlpha`는 `SupportsAlphaForTargetType`. UE `CanEditChange`는 속성 편집기만 부르고, API(`SetVisible`·`SetAlpha`·`ShowOnlySelectedLayer`·`ShowAllLayers`)와 스크립트 쓰기는 잠금을 보지 않는다. 메뉴만 아래 거부 규칙으로 막는다. 그래서 Inspector 편집만 hook이 막고, 조작 함수는 `Tool`로 써서 hook에 걸리지 않고 메뉴 거부 규칙을 스스로 본다. TN2b2b2 region 잠금이 `Tool`도 막는 것과 다르다: region 잠금은 주인과 값이 같아야 하는 데이터 일관성이고, layer 잠금은 사용자 의도 표시다.
+- **기록.** 리플렉션 필드(`editLayers`·layer 속성)는 `EditObjects`로 바꾼다. 기록기가 값 기록으로 남긴다. `editLayers`는 `ObjectRefArray`라 `CaptureUndoValue`가 `Unsupported`이고, 기록기가 `CaptureUndoReferences`와 A2 참조 기록 고정으로 남긴다(Strata 17장 ST4c3b). `editLayers` 원소 더하기·빼기는 `PathInsertElement`·`PathRemoveElement`(`EditObjects` 쓰기 콜백 안 — `EditField`의 경로 쓰기와 같은 자리)다. 자리 바꾸기는 원소 쓰기 연쇄(`PathWrite` → `SetReferenceAt` — 할당 없음)다. layer 객체의 생성·삭제는 sink의 구조 함수로 한다(아래 "layer 객체 수명"). 편집 원천은 sink로 기록한다. 에디터는 조작마다 Transaction 하나로 감싼다(TN6 — 함수는 열린 Transaction 안이라고 본다).
+- **바꾸기 전 확인과 실패.** 조작은 무엇이든 바꾸기 전에 거부 검사, 입력 검사, 대상 객체의 `CanEditTargets`(origin `Tool` — 다른 형 hook의 거부는 `Unsupported`), 편집 진입(`ObjectRegistry::CheckEditEntry` — 진행 중 `InteractiveEdit`·열린 편집이면 `Busy`)을 본다. 그래서 흔한 실패는 아무것도 바꾸기 전에 난다. 그 뒤의 실패(할당·sink·`EditObjects`)는 함수가 자기가 바꾼 것을 거꾸로 되돌리고 그 오류를 돌려준다. 이미 sink에 들어간 기록은 Transaction에 남으므로 **호출자(TN6)는 조작이 실패하면 그 Transaction을 Cancel한다**(`StructuralEdits.h` 사용 예와 같은 명령 계층 규칙). 항목 기록은 멱등이라 Cancel이 되돌려도 결과가 같다.
+  - 이미 그 값이라 쓰지 않는 조작(빼기 표지가 이미 그 상태, layer가 없는 Show All)도 편집 진입은 본다. `EditObjects`가 같은 값을 거르기 전에 진입을 보는 것과 같게 한다(개정 45).
+  - 되돌리기(개정 45). Reorder 원소 쓰기 연쇄가 중간에 실패하면 쓴 자리를 원래 handle로 거꾸로 다시 쓰고 `NotWritten`으로 알린다. Show Only·Show All이 일부 layer만 쓰고 실패하면, 쓴 layer의 보임을 원래 값으로 돌리는 `EditObjects`를 한 번 더 부른다. 되돌리기도 실패하면 Error를 남기고 첫 오류를 돌려준다. 남은 것은 호출자 Cancel이 되돌린다.
+  - 불변식 위반은 Error와 그 오류다(개정 45). `editLayers`의 null 항목은 `InvalidArgument`, 사라진 handle·다른 형 항목은 읽기 오류(`StaleHandle`·`TypeMismatch`)다. 생성 스키마에서 필드 id를 못 찾으면 `InvalidArgument`다. 병합 예약 실패는 원인(subsystem 없음, 예약 오류)을 적은 Error다.
+- **거부.** UE 메뉴의 거부 규칙을 함수 안에서 다시 본다. 메뉴 상태는 질의 함수로 미리 묻는다: `CanCreateTerrainEditLayer`·`CanDeleteTerrainEditLayer`·`CanReorderTerrainEditLayer`·`CanRenameTerrainEditLayer`(새 이름 포함 — UE 입력 중 검사 `CanRenameLayerTo`)·`CanSetTerrainEditLayerVisibility`·`CanSetTerrainEditLayerAlpha`(대상 종류)·`CanCollapseTerrainEditLayer`·`CanCollapseAllTerrainEditLayers`. 질의 함수는 `TerrainEditLayerRefusal` 값만 낸다(로그 없음). 조작 함수는 거부면 `InvalidArgument`와 Warning 하나(이유 글 — 포맷 인자를 채운 영어)다. UI 글은 TN6에서 Loc 키로 만든다. 이유 글은 UE 원문이되 UE 이름은 Rocks 이름으로 바꾼다(landscape → terrain, Blueprint Brush → script brush, "landscape project settings : MaxNumberOfLayers" → "terrain settings : maxNumberOfLayers"). UE에 글이 없는 Rocks 거부는 (Rocks)로 적는다. 검사 순서는 표의 순서다.
+
+| 조작 | 거부 값 | 이유 글 |
+| --- | --- | --- |
+| Create | `MaxLayersReached`(`editLayers` 수 ≥ `maxNumberOfLayers` — UE `IsMaxLayersReached`) | "Currently disabled as the max number of layers has been reached. This can be adjusted in the terrain settings : maxNumberOfLayers" |
+| Create | `SingleLayerKindExists`(종류의 `SupportsMultiple` 거짓이고 그 종류 layer가 있음 — IsA, UE `GetLayersOfTypeConst`는 `IsChildOf`) | "Cannot create layer of type {0} : {1} layer(s) of this type already exist(s) and only 1 is allowed"(UE 복수 형식 그대로 — 1이면 "1 layer of this type already exists") |
+| Delete | `LastLayer` | "The last layer cannot be deleted" |
+| Delete | `Locked` | "Cannot delete a locked edit layer" |
+| Reorder | `Locked`(옮기는 layer — UE 끌기는 잠긴 layer에서 시작하지 않는다, 내려놓는 자리는 보지 않는다) | (Rocks) "Cannot reorder a locked edit layer" |
+| Rename | `Locked` | "Cannot rename a locked edit layer" |
+| Rename | `NameExists`(UE `IsLayerNameUnique` — 자기 자신도 센다, Name 비교라 대소문자 무시) | "This edit layer name already exists" |
+| 보이기 | `Locked` | "Cannot change the visibility of a locked edit layer" |
+| alpha | `AlphaUnsupported`(그 대상 종류의 `SupportsAlphaForTargetType` 거짓 — UE는 잠금보다 먼저 본다) | "Cannot change alpha : the type of layer {0} ({1}) doesn't support alpha"(이름, 종류 — 종류는 리플렉션 형 이름. UE는 클래스 표시 이름이고, UI 글은 TN6 Loc가 표시 이름으로 만든다. Rocks 로그 결정, 개정 45) |
+| alpha | `Locked` | "Cannot change the alpha of a locked edit layer" |
+| Collapse(i → i−1) | `NotEnoughLayers`(layer 하나 이하) | "Not enough layers to do collapse" |
+| Collapse | `FirstLayer`(i = 0) | "Cannot collapse the first layer" |
+| Collapse | `CannotCollapseTo`(i의 `SupportsCollapsingTo` 거짓) | "Cannot collapse layer '{0}' onto layer '{1}'. The type of layer '{0}' ({2}) doesn't support collapsing to another one" |
+| Collapse | `CannotBeCollapsedAway`(i−1의 `SupportsBeingCollapsedAway` 거짓) | "Cannot collapse layer '{0}' onto layer '{1}'. The type of layer '{1}' ({2}) doesn't support being collapsed away" |
+| Collapse | `TopLocked`(i 잠김) | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' will be deleted in the operation but it is currently locked" |
+| Collapse | `BottomLocked`(i−1 잠김) | "Cannot collapse layer '{0}' onto layer '{1}'. Destination layer '{1}' is currently locked" |
+| Collapse | brush 검사(UE `Brushes.Num() > 0` — 두 글)는 TN15 brush가 생길 때 더한다 | "Cannot collapse layer '{0}' onto layer '{1}'. Layer '{0}' contains brush(es)" |
+| Collapse All | `NotEnoughLayers` | "Not enough layers to do collapse" |
+| Collapse All | `CannotBeCollapsedAway`(0번) | "Cannot collapse all layers onto layer '{0}'. The type of layer '{1}' doesn't support being collapsed away"(이름, 종류) |
+| Collapse All | `Locked`(잠긴 layer가 있음) | "Cannot collapse all layers. '{NameList}' is(are) included in the collapse but is(are) locked."(이름 목록은 ", "로 잇는다) |
+
+  - 잠그기·빼기 표지·Show Only Selected·Show All은 거부가 없다(UE와 같다 — 빼기 표지 체크 칸 `OnLayersSubstractiveBlendChanged`(`LE/Private/LandscapeEditorDetailCustomization_TargetLayers.cpp:2463`)도 잠금을 보지 않는다). Reorder의 도구 조건(UE `DoesCurrentToolAffectEditLayers`)은 메뉴(TN6) 몫이다.
+  - 거부 값이 없는 입력 오류는 `InvalidArgument`와 Error 로그다(계약 위반): 종류가 구체 `TerrainEditLayer` 하위가 아님, alpha가 범위 밖·유한하지 않음(`Validate`와 같다 — UE API는 자르지만 Rocks는 자르지 않는다, Rocks 결정), Reorder의 같은 자리·범위 밖 자리(UE `ReorderLayer`는 거짓). Rename의 None 이름은 UE처럼 받는다(UE `SetName`이 막지 않는다).
+- **layer 객체 수명**(개정 43 — TNR20). 레벨 저장은 Actor 아래 Inner를 모두 모은다(`World/Private/LevelSaveChecks.cpp:148` `CollectInners`). 그래서 `editLayers`에서 떼어 기록 고정으로만 사는 layer(Delete 뒤, Create를 undo한 뒤)가 저장되어 다시 열면 고아로 돌아온다. UE는 참조로 닿는 객체만 export로 모아 저장하지 않는다. 그래서 Create·Delete는 layer 객체를 Strata의 기록되는 하위 객체 생성·삭제(TNR20 — `NewSubobjectRecorded`·`DestroySubobjectsRecorded` 모양으로 요청, Component의 `AddComponentRecorded`·`DestroyComponentsRecorded`와 같은 같은-handle 되살리기)로 만들고 없앤다(Strata SO1로 접수 — 40장 개정 19, ea6d9dc1b). `TerrainTools`는 EditorBackend에 의존하지 않으므로 sink에 구조 함수 둘(만들기·없애기)을 둔다. 에디터 sink(TN2d4)는 TNR20 진입점을 부르고, 기록하지 않는 sink는 `NewObject`·파괴를 직접 한다. 함수 이름과 세부는 TNR20 회신 뒤 TN2d2a3 착수 때 적는다.
+- **layer 항목 기록.** `TerrainChangeSink::RecordLayerEntry(const TerrainLayerEntryRecord&)`(TN2d2a1). 기록: component handle, `layerGuid`, 종류(`Added`·`Removed`), 자리(`layers` 번호 — 되돌릴 때 같은 자리), `Removed`면 뺀 항목 전체(`removed`), `Added`면 넣은 항목 전체 또는 null(`added` — null은 중립 항목, 개정 46). 둘 다 `const TerrainEditLayerData*`이고 호출 동안만 유효하다(sink가 복사). 바꾸기 전에 component마다 부르고 모두 성공해야 바꾼다(사각형 기록과 같은 규칙 — 실패하면 그 오류이고 아무 component도 바꾸지 않는다). 적용은 멱등이다(TN2d4 `TerrainRectChangeStep`):
+  - `Added`: undo는 그 항목이 있으면 뺀다. redo는 없으면 기록한 자리에 넣을 항목을 넣는다: 기록의 `added`(넣은 항목 전체 — Clear·Collapse의 바꿔 넣기, 개정 46)의 사본, `added`가 null이면 중립 항목(높이 32768·평면 없음 — Create).
+  - `Removed`: undo는 없으면 기록한 자리에 담은 항목을 넣는다. redo는 있으면 뺀다.
+  - 한 단계 안의 기록(사각형 기록과 섞인 것 포함 — TN2d2b Collapse = 쓰기 + Delete)은 undo가 뒤에서부터, redo가 앞에서부터 적용한다.
+  - 기록하지 않는 sink(`TerrainDiscardChangeSink`)는 Success다. component 편집 원천 항목 빼기 `TryRemoveLayer`·자리 넣기 `TryInsertLayer`·자리 찾기 `FindLayerIndex`는 TN2d2a1에 있다.
+- **component 순회.** Create·Delete는 TN2d1처럼 `PruneGone` → `TerrainInfo::ComponentsInRowMajorOrder` → Borrow로 주인·region component를 모두 돈다. 바꾸기 전에 모두 검사한다: 편집 원천이 없는 component는 `InvalidArgument`와 Error(2.7절 TN2d1 규칙), Delete할 GUID 항목이 없거나 Create할 GUID 항목이 이미 있는 component(모든 component가 모든 layer를 가진다는 불변식 위반)도 `InvalidArgument`와 Error다.
+- **Create(종류, 이름)** → 새 GUID(TN2d2a3):
+  1. 거부·입력·진입 검사.
+  2. 이름은 UE `GenerateUniqueLayerName`: 이름이 None이 아니고 같은 이름이 없으면 그대로, 아니면 base(None이면 "Layer")에 1부터 번호를 구분자 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…, Name 비교라 대소문자 무시). 메뉴(TN6)는 종류의 `DefaultName()`을 넘긴다(spline은 "Splines").
+  3. 주인 아래에 sink 구조 함수로 객체를 만든다. 객체 이름은 `<타입 이름>_<n>`(n은 0부터 `IsNameTaken`이 거짓인 첫 수 — UE `MakeUniqueObjectName`의 클래스 이름·번호). `guid`는 새 GUID, `name`은 2의 이름이다. 새 객체의 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다 — UE도 생성 뒤 `SetName`).
+  4. component마다 sink 기록(`Added`) 뒤 항목을 넣는다(중립 — 높이 32768·평면 없음). 중간 실패(sink·`OutOfMemory`)면 이번에 넣은 항목을 빼고 그 오류다(5.5절 평면 만들기 규칙과 같다).
+  5. `EditObjects`(주인, 항목 `editLayers`)로 끝에 넣는다(맨 위 — UE `Emplace`).
+  6. 실패 되돌림은 거꾸로(항목 빼기 → 객체 없애기)다.
+  7. 병합 예약은 없다(새 layer는 결과를 바꾸지 않는다 — Rocks 최적화, UE는 `RequestLayersInitialization`). spline layer를 만들면 spline layer 갱신을 요청한다(UE `RequestSplineLayerUpdate` — `OnLayerCreatedInternal` `LandscapeEditLayers.cpp:8929–8930`, 이미 spline이 있을 때 래스터한다). 요청 함수는 TN10(6.2절 "갱신")이 만들고 그때 Create에 건다.
+- **Delete(guid)**(TN2d2a3): 거부·입력·진입 검사 → 기록 크기 셈(component 수 × 항목 byte가 sink 예산 `TerrainChangeSink::SnapshotBudgetBytes()`(에디터 sink는 `TransactionLimits::maxSnapshotBytes`)를 넘으면 Warning — 5.7절, 큰 Clear·가져오기와 같다) → component마다 sink 기록(`Removed` — 항목 전체) 뒤 항목 빼기 → `EditObjects`로 `editLayers`에서 뺀다 → sink 구조 함수로 layer 객체를 없앤다 → 전체 병합 예약(높이·weight). 실패 되돌림은 거꾸로다. 선택 layer 번호는 편집 모드(TN6) 몫이다.
+- **Reorder(guid, 새 자리)**(TN2d2a2): 거부(`Locked`)·입력·진입 검사 → `EditObjects` 한 번(옛 자리와 새 자리 사이 원소를 한 칸씩 밀고 새 자리에 그 layer를 쓰는 원소 쓰기 연쇄) → 전체 병합 예약. 편집 원천은 그대로다(GUID로 잇는다).
+- **속성**(TN2d2a2): Rename·보이기·잠그기·alpha(대상 종류)·빼기 표지(칠 layer info 하나 — 정렬 자리에 넣기·빼기)는 그 layer의 `EditObjects` 한 번이다. 이미 그 값이면 쓰지 않고 변화 없는 Success다(differs). Show Only Selected(고른 layer만 보이고 나머지 숨김)·Show All은 모든 layer를 대상으로 한 `EditObjects` 한 번이고 바뀌는 layer만 쓴다. **잠긴 layer도 바꾼다**(UE `ShowOnlySelectedLayer`·`ShowAllLayers`는 잠금을 보지 않는다 — 개정 43). alpha 끌기(Interactive)는 5.4절이고 함수는 Committed만 한다. Visibility 대상 alpha는 쓸 필드가 없다(UE 기반 클래스도 Heightmap·Weightmap만 지원). 그 대상을 지원한다고 답하는 형이 생기면 Error와 `Unsupported`다(조용히 weight alpha에 쓰지 않는다 — 개정 45).
+- **병합 예약.** 주인 `terrainGuid`로 `TerrainWorldSubsystem::RequestFullMerge`(Heightmap·Weightmap)다. 보이기·alpha·빼기 표지·Show Only·Show All·Reorder·Delete가 예약하고, 쓴 값이 없으면 예약하지 않는다. Rename·잠그기는 예약하지 않는다(UE는 `OnEditLayerDataChanged`로 전체 갱신을 요청하지만 결과가 같다 — Rocks 최적화). TN2d4가 타입 hook(`AfterEdit`·`AfterUndo`) 예약을 더해도 조작 함수의 직접 예약은 둔다(예약 표는 표지 OR라 두 번은 무해하고, hook을 걸지 않는 commandlet 경로도 덮는다).
+- **TN2d2b1 Clear**(개정 46 — UE `ALandscape::ClearEditLayer`·`ClearPaintLayer`(`L/Private/LandscapeEditLayers.cpp:8445–8592`), `ULandscapeComponent::DeleteLayerInternal`(`L/Private/LandscapeEditInterface.cpp:1482`), 메뉴 `ClearEditLayerData`·`CanClearEditLayerData`(`LE/Private/LandscapeEditorDetailCustomization_EditLayers.cpp:610–664`), 칠 layer 목록 메뉴 `OnClearLayer`·`CanClearLayer`(`…_TargetLayers.cpp:2136·2170`), 편집 가능 판정 `FEdModeLandscape::CanEditLayer`·`CanEditTargetLayer`(`LE/Private/LandscapeEdMode.cpp:4264·4327`)):
+  - 함수. `ClearTerrainEditLayer(World&, terrain, guid, TerrainEditLayerClearTargets, TerrainChangeSink&)`(UE `ClearEditLayer` — 대상 표지 `Heightmap`·`Weightmap`·`Visibility`의 조합, 지형 전체 component). UE의 `InComponents` 부분 지우기는 부르는 곳(TN8 도구)이 생길 때 더한다. `ClearTerrainEditLayerPaintLayer(World&, terrain, guid, const AssetId& layerInfo, TerrainChangeSink&)`(UE `ClearPaintLayer`). 질의는 `CanClearTerrainEditLayer(World&, terrain, guid)`(UE `CanEditLayer` — 대상 표지와 무관)와 `CanClearTerrainEditLayerPaintLayer(…, layerInfo)`(UE `CanEditTargetLayer`)다. `TerrainEditLayerClearTargets`는 표지 형이다(`TerrainTools/World` — 한 형 한 헤더, `|`·`HasTerrainEditLayerClearTarget`).
+  - 거부(이 순서, UE `CanEditLayer`·`CanEditTargetLayer` 글 — Rocks 이름):
+
+    | 거부 값 | 조건 | 이유 글 |
+    |---|---|---|
+    | `Hidden` | layer가 숨김 | "Painting or sculpting in a hidden layer is not allowed." |
+    | `Locked` | layer가 잠김 | "This layer is locked. You must unlock it before you can work on this layer." |
+    | `ReservedForSplines` | spline layer(`TerrainSplineLayer` — UE는 현재 도구가 spline 도구가 아닐 때 본다. Clear 메뉴는 edit layer를 다루는 도구에서만 보이므로 늘 본다) | "This layer is reserved for terrain splines." |
+    | `EditingUnsupported` | `SupportsEditingTools` 거짓 | "This layer's type ({0}) doesn't support direct editing."(종류 — 리플렉션 형 이름, 개정 45 결정과 같다) |
+    | `NoLayerInfo`(칠 layer 하나만) | null `layerInfo` | "This layer has no layer info assigned yet. You must create or assign a layer info before you can paint this layer." |
+
+    빈 대상 표지는 입력 오류(Error·`InvalidArgument`)다. UE의 `Invalid` 글("No target layer data to clear for this edit layer.")은 메뉴에 고를 대상이 없을 때라 함수 입력이 아니다. 거부는 TN2d2a2와 같이 Warning 하나와 `InvalidArgument`다.
+  - 지운 항목. component마다 그 layer 항목을 `TryClone`한 뒤 고친다. Heightmap은 높이를 모두 32768(UE `GetTexHeight(0)`)로 한다. height alpha 평면은 그대로다(Additive layer는 평면이 없다. UE가 alpha 최대·표지 없음으로 채우는 비Additive layer는 spline·절차 layer뿐이라 거부에 걸린다. TN10 spline 래스터가 spline layer를 지울 때 그 경로를 정한다). Weightmap은 구멍 layer(`EngineTerrainHoleLayerId`)가 아닌 weight 평면을 alpha 평면과 함께 뺀다(UE `DeleteLayerAllocation` — 다른 layer 보정 없음, 병합이 정규화한다). Visibility는 구멍 layer 평면만 뺀다. 칠 layer 하나는 그 `layerInfo` 평면만 뺀다(구멍 layer도 받는다). layer 객체의 빼기 표지(`subtractiveLayers`)는 그대로다(UE `WeightmapLayerAllocationBlend`도 남는다).
+  - 바꿔 넣기. 지운 항목이 원래와 같은 component(이미 지워짐)는 건너뛴다. 모두 같으면 변화 없는 `Success(false)`이고 예약이 없다(편집 진입은 본다 — 개정 45). 지운 항목은 기록 전에 모두 만들어 둔다(할당 실패면 아무것도 바꾸지 않는다). 바뀌는 component마다 두 항목 byte를 더한 값이 sink 예산을 넘으면 Warning이다(Delete와 같다). 예산은 sink가 알려 준다: `TerrainChangeSink::SnapshotBudgetBytes()`(개정 46 — `TerrainTools`는 EditorBackend의 `TransactionLimits`를 볼 수 없다. 에디터 sink(TN2d4)는 `TransactionLimits::maxSnapshotBytes`를 돌려주고, 기록하지 않는 sink의 기본값은 한없음이다). 그다음 바뀌는 component마다 sink에 `Removed`(원래 항목)와 `Added`(`added` = 지운 항목)를 같은 자리로 기록한다. 기록이 모두 성공해야 바꾼다(중간 실패는 그 오류이고 아무 component도 바꾸지 않는다). 바꾸기는 항목 내용 맞바꾸기라 할당이 없다. undo는 뒤에서부터(`Added` 빼기 → `Removed` 넣기), redo는 앞에서부터(`Removed` 빼기 → `Added` 넣기)라 한 쌍이 원래 항목과 지운 항목을 오간다.
+  - 병합 예약. Clear는 전체(높이·weight — UE `Update_All`), 칠 layer 하나는 weight만(UE `Update_Weightmap_All`)이다. 칠 layer 사용 표 갱신(UE `RequestUpdateLayerUsageInformation`)과 확인 대화상자는 메뉴(TN6) 몫이다.
+  - component 순회와 불변식 검사는 Create·Delete와 같다(위 "component 순회").
+- **TN2d2b2(Collapse·Collapse All)**는 끝이 Delete라 TN2d2a3 뒤다. 결과 layer(i−1 또는 0번)의 항목을 Clear와 같은 바꿔 넣기(`added`)로 쓴 뒤 Delete한다. 착수 때 UE와 줄 번호로 대조해 세부를 적는다:
+  - `CollapseLayer`(두 layer만 enable override — 숨김이어도 켬, 0부터 합성한 높이·모든 칠 layer weight를 i−1에 `SetHeightData`·`SetAlphaData`, 그 뒤 `DeleteLayer(i)`), 결과 layer의 alpha·섞기·빼기 표지·weight 조정.
+  - `CollapseAllEditLayers`(마지막 병합 결과를 0번에 — `CopyOldDataToDefaultLayer`, 1번부터 삭제, 안 쓰는 칠 layer 빼기).
+- **Duplicate는 여기서 하지 않는다**(개정 43 — 개정 42 정정). UE 메뉴에 없고, `DuplicateLayerAndMoveBrushes`(8834)는 component·subsection 크기를 바꿔 새 지형을 만드는 경로(`L/Private/LandscapeConfigHelper.cpp:547–551`)와 Resize 도구(`FEdModeLandscape::ChangeComponentSetting` — `LE/Private/LandscapeEdMode.cpp:3702`·`:3902` → `ALandscapeProxy::Import` — `LandscapeEdit.cpp:3768`)만 부른다. 격자 크기만 바꾸기(`ChangeGridSize` — `LandscapeConfigHelper.cpp:478–493`)는 layer를 복제하지 않는다. 그래서 8.5절 Resize 도구 몫이다. Resize는 새 지형을 만드는 구조 생성이라 layer 항목 기록을 쓰지 않는다.
+- **메뉴(TN6) 목록**(12장 화면 행 "메뉴 항목이 UE와 같다"가 볼 것): Inspect 단추, Hide/Show Selected, Toggle Splines Tool(spline 범주 — 두 번 누르기), Assign Existing Brush(TN15), Clear 글 세 변형(현재 도구 대상에 따라 — edit layer를 다루는 도구일 때만), Delete·Collapse·Collapse All·Clear 확인 대화상자, 조작 뒤 선택 바뀜(Create → 새 layer, Collapse → i−1, 보이게 하면 그 layer, Reorder → 도착 자리).
 
 ### 5.6 칠 쓰기 규칙
 
@@ -174,7 +252,7 @@ UE `FLandscapeEditDataInterface::SetAlphaData`의 칠 동작을 따른다(TN8에
 - 기록 단위는 (component, edit layer, 평면, 바뀐 사각형)의 이전·이후 값이다. 필드 상자는 쓰지 않는다: 편집 원천은 리플렉션 밖 메모리 객체라(2.3절) 필드 상자로 되돌릴 수 없고, 큰 배열이다(255 quad × 2 subsection component 하나의 높이 평면이 511² × 2 = 522,242 B ≈ 510 KiB).
 - Strata Transaction에는 이미 사용자 단계 interface가 있다: `StructuralStep`(`EditorBackend/Transactions/StructuralStep.h:44–144`)과 `TransactionHistory::ReserveStructural`·`RecordStructural`(`TransactionHistory.h:266–283`)이 UE `FChange`(`Engine/Source/Runtime/Core/Public/Misc/Change.h`)와 같은 몫이다. `TerrainEditor`가 `TerrainRectChangeStep`(StructuralStep 구현)을 두고, 에디터 sink(5.5절)가 획 하나의 사각형 차이를 모아 Transaction에 한 단계로 넣는다.
   - `CheckApply`: World Tick·hook 안이면 `Busy`만 본다(`World::CheckSettle()`처럼). 하나라도 실패하면 그 Transaction 아래 undo가 모두 막히므로(Strata 17.11절), 기록 밖에서 사라진 component(region 내림 — TN12b)로 거부하지 않는다.
-  - `Apply(toRedoSide)`: 사각형 값과 layer 항목을 맞바꾸고(평면 있음·없음 포함) 그 영역 병합을 예약한다. 이미 그 쪽인 기록은 건드리지 않는다. 없는 component의 기록은 Warning을 남기고 건너뛰며 첫 오류(`NotFound`)를 돌려준다(`SubtreeRecord`가 잃은 루트를 건너뛰는 것과 같다).
+  - `Apply(toRedoSide)`: 사각형 값을 맞바꾸고(평면 있음·없음 포함) layer 항목 기록을 멱등 규칙으로 적용한 뒤(5.5절 TN2d2 세부 — undo는 뒤 기록부터, redo는 앞 기록부터) 그 영역 병합을 예약한다. 이미 그 쪽인 기록은 건드리지 않는다. 없는 component의 기록은 Warning을 남기고 건너뛰며 첫 오류(`NotFound`)를 돌려준다(`SubtreeRecord`가 잃은 루트를 건너뛰는 것과 같다).
   - 객체를 만들거나 없애지 않고 hold·고정도 없으므로 `TouchesObjects` 거짓·`Covers` 거짓·`Objects` 비움이다. `ChangesContent` 참.
   - `VisitPackageAnchors`: 기록한 component의 소유 Actor(`Terrain`·`TerrainRegion`)를 준다(패키지 dirty — Strata 19.3절).
   - 예산: `BoxCount` 1, `SnapshotBytes` = 쥔 값 byte(맞바꾸기라 한 벌 — 스냅샷 예산 `TransactionLimits::maxSnapshotBytes`, 기본 64 MiB, Strata 17.8절). 255 quad × 2 subsection component 하나의 높이 평면 전체는 약 510 KiB다. 예산을 넘는 Transaction(큰 Clear·가져오기)은 다음 `Begin` 때 그 자신까지 기록부에서 버려진다(`TransactionHistory.cpp:1500–1510` — undo할 수 없게 된다). 그런 조작은 시작 전에 크기를 셈해 넘으면 Warning을 남긴다(UE도 버퍼 한도를 넘는 Transaction을 버린다).

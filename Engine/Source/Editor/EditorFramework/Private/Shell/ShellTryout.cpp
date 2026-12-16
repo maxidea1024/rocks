@@ -530,6 +530,10 @@ void ShellTryout::StartSession() noexcept {
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
     args.mapName = mapName.View();
+    // Tryout Engine은 셸 이름 pool을 빌린다(40.12절 SN1a).
+    args.names = &levels_.Names();
+    // 편집 World와 같은 셸 태그 사전이다(40.12절 SN1b — 없으면 Engine이 C++ 선언만으로 빌드).
+    args.tags = levels_.Tags();
     // Engine 초기화는 Tryout 설정 묶음 안이다(STD218).
     Result<void> started = Result<void>::Success();
     tryoutSettings_.Run([this, &args, &body, &started]() noexcept {

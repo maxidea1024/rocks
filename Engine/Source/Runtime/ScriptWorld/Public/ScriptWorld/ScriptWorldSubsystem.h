@@ -44,8 +44,9 @@ class ScriptSession;
 // 않는다). runtime의 해제는 소유 계층이 World::Shutdown 뒤 ScriptSession::EndWorld로 한다
 // (Deinitialize는 자리와 관찰자만 정리한다).
 //
-// 편집 모드(Editor World — 32.104절 f3-D10·f3-D11): runtime을 편집 모드로 두어(ScriptRuntime::
-// SetEditMode — 생성 초기화만, 수명 hook 없음) 등록·배치·저장만 한다. 문맥 객체와 revision 관찰자만
+// 편집 모드(Editor World — 32.104절 f3-D10·f3-D11): session이 묶을 때 runtime을 편집 모드로
+// 둔다(ScriptRuntime::SetEditMode — 생성 초기화만, 수명 hook 없음, 32.106절). 등록·배치·저장만
+// 한다. 문맥 객체와 revision 관찰자만
 // 두고 WorldService·스크립트 단계·Start/Tick/물리 관찰자는 두지 않는다. 묶기가 실패해도 Error 한
 // 줄과 함께 초기화를 성공한다(묶이지 않은 채 — Session()이 nullptr, 레벨은 Sparks 없이 열린다).
 //

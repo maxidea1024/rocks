@@ -1,6 +1,7 @@
-#include "PlumeScriptTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
 
 // PU4e2a 영속 ID·UniqueID 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md 영속 ID, UE NiagaraHlslTranslator — UniqueID =

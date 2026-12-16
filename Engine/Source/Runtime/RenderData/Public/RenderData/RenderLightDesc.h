@@ -272,6 +272,49 @@ struct RenderSkyAtmosphereDesc {
     bool renderInMainPass = true;
 };
 
+// 볼륨 구름 추적 최대 거리 방식이다(UE EVolumetricCloudTracingMaxDistanceMode).
+enum class RenderVolumetricCloudTracingMaxDistanceMode : uint8 {
+    // 층 진입점부터 잰다.
+    DistanceFromCloudLayerEntryPoint = 0,
+    // 카메라부터 잰다.
+    DistanceFromPointOfView = 1
+};
+
+// 장면 볼륨 구름 값이다(Renderer 44.5a절 VC1 — UE FVolumetricCloudSceneProxy, 장면에 하나). 거리는
+// km(컴포넌트 값 그대로)다. 범위는 컴포넌트 setter가 지키고 렌더러가 다시 검사한다.
+struct RenderVolumetricCloudDesc {
+    bool present = false;
+    float layerBottomAltitudeKm = 5.0f;
+    float layerHeightKm = 10.0f;
+    float tracingStartMaxDistanceKm = 350.0f;
+    float tracingStartDistanceFromCameraKm = 0.0f;
+    RenderVolumetricCloudTracingMaxDistanceMode tracingMaxDistanceMode =
+        RenderVolumetricCloudTracingMaxDistanceMode::DistanceFromCloudLayerEntryPoint;
+    float tracingMaxDistanceKm = 50.0f;
+    // 장면에 대기가 있으면 대기 행성 반지름·중심을 쓴다(UE와 같다 — VolumetricCloudLayerOf).
+    float planetRadiusKm = 6360.0f;
+    // 선형 지면 albedo(sRGB 8비트 색을 바꾼 값)다.
+    Vec3d groundAlbedo;
+    // 구름 머티리얼(Volume 영역 — 없으면 null)이다. 게임 lane이 Ready이고 렌더러에 추가가 간
+    // 뒤에만 싣는다.
+    RenderMaterialId material;
+    bool usePerSampleAtmosphericLightTransmittance = false;
+    float skyLightCloudBottomOcclusion = 0.5f;
+    float viewSampleCountScale = 1.0f;
+    float reflectionViewSampleCountScale = 1.0f;
+    float shadowViewSampleCountScale = 1.0f;
+    float shadowReflectionViewSampleCountScale = 1.0f;
+    float shadowTracingDistanceKm = 15.0f;
+    float stopTracingTransmittanceThreshold = 0.005f;
+    float aerialPerspectiveRayleighScatteringStartDistanceKm = 0.0f;
+    float aerialPerspectiveRayleighScatteringFadeDistanceKm = 0.0f;
+    float aerialPerspectiveMieScatteringStartDistanceKm = 0.0f;
+    float aerialPerspectiveMieScatteringFadeDistanceKm = 0.0f;
+    bool holdout = false;
+    bool renderInMainPass = true;
+    bool visibleInRealTimeSkyCaptures = true;
+};
+
 // sky light 광원 출처다(UE ESkyLightSourceType).
 enum class RenderSkyLightSource : uint8 {
     // 먼 장면(RS7a는 하늘·안개·아래 반구 — 장면 메시 몫은 RS7b)을 capture한다.

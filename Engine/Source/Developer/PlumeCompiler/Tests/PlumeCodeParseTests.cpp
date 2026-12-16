@@ -1,4 +1,4 @@
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Text/StringBuilder.h>
@@ -6,6 +6,7 @@
 #include <PlumeCompiler/PlumeCodeTreeText.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // Plume 코드 구문 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.9-OptimizeAndCode.ko.md
 // PU4d3, 06.12.10절 PU4d3 목록): 어휘(수 꼴·접미사·주석·기호), 문법 우선순위·결합 golden(나무 글),

@@ -46,16 +46,18 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // 설정 문맥 settings(없으면 설정 기본값), 바깥 subsystem 창 outerSubsystems(셸 표
 // ShellOuterSubsystems — 40.10절, 비면 바깥 조회 없음)로 열고, 편집 World를 놓을 때마다
 // worldEnded(40.10절 5 — 비면 부르지 않음)를 부른다(Docs/Design/RocksStrata 40장
-// STD219·STD221).
+// STD219·STD221). 편집 World의 태그 사전은 셸 사전 tags다(40.12절 SN1b — ShellTags, 없으면 사전
+// 없는 World).
 //
 // 수명: assets·opener 등록부·subsystemCatalog·settings·outerSubsystems 창의 표·worldEnded의
-// context는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽 등록 해제 → 창 명령 떼기 →
-// 레벨 닫기(버리기) → closer 떼기 순서다.
+// context·tags는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽 등록 해제 → 창 명령
+// 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
 class ShellLevels {
 public:
     ShellLevels(Allocator& allocator, ShellAssets& assets, SharedPtr<ui::TextShaper> shaper,
                 const WorldSubsystemCatalog* subsystemCatalog, config::ConfigContext* settings,
-                OuterSubsystemLookup outerSubsystems, EditorWorldEndHook worldEnded) noexcept;
+                OuterSubsystemLookup outerSubsystems, EditorWorldEndHook worldEnded,
+                const tags::TagDictionary* tags) noexcept;
     ~ShellLevels() noexcept;
 
     ShellLevels(const ShellLevels&) = delete;
@@ -192,6 +194,18 @@ public:
         return session_;
     }
 
+    // 셸 이름 pool이다(에셋 타입 세션 pool — 편집 World와 같다, 40.12절 SN1a). Tryout Engine이
+    // 빌린다.
+    NamePool& Names() noexcept {
+        return assets_.Names();
+    }
+
+    // 셸 태그 사전이다(편집 World와 같다 — 40.12절 SN1b, 없으면 nullptr). Tryout Engine이
+    // 빌린다.
+    const tags::TagDictionary* Tags() const noexcept {
+        return tags_;
+    }
+
     // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
     Result<void> LevelName(String& out) const noexcept;
 
@@ -214,6 +228,8 @@ private:
     Allocator& allocator_;
     ShellAssets& assets_;
     SharedPtr<ui::TextShaper> shaper_;
+    // 셸 태그 사전이다(빌림 — 세션 설정에도 같은 포인터).
+    const tags::TagDictionary* tags_ = nullptr;
     EditorLevelSession session_;
     SharedPtr<ui::CommandList> mainFrameCommands_;
     SharedPtr<ui::CommandList> genericCommands_;

@@ -348,7 +348,7 @@ void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelo
                                          ? maxRelativeVelocity * maxRelativeVelocity
                                          : NumericLimits<float>::Max();
     const float deltaTime = state.deltaTime;
-    for (const ClothSolverCloth& cloth : state.cloths) {
+    for (ClothSolverCloth& cloth : state.cloths) {
         if (cloth.activeLod == ClothNoLod) {
             continue;
         }
@@ -377,6 +377,9 @@ void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelo
                              relative * math::Sqrt(maxVelocitySquared / relativeSquared);
             }
         }
+
+        // 11.3.5절: 입자 다음에 충돌 입자를 옮긴다(UE :1897–1916 — 서로의 값을 읽지 않는다).
+        ApplyCollisionPreSimulationTransforms(cloth, deltaLocation);
     }
 }
 

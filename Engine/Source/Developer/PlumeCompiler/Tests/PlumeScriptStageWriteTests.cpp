@@ -1,6 +1,7 @@
-#include "PlumeScriptStageTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptStageTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
 
 // PU4e1 쓰기 규칙·검사 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md 쓰기 규칙·이미터 이름 검사, 시험 목록 06.12.12절): 막힌 이름공간 쓰기

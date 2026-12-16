@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-[Terrain](../Terrain/10-StagesRequests.ko.md) TNR13 요청(방식 (가) — `LevelAsset` 옆 표)이다. 2026-12-16에 설계했고 결정은 권장안이다(LP-D17–LP-D25, 5.1절). 설계 교차 검증 1회(필수 5·권장 12·사소 5)를 반영했다.
+[Terrain](../Terrain/10-StagesRequests.ko.md) TNR13 요청(방식 (가) — `LevelAsset` 옆 표)이다. 2026-12-16에 설계했고 결정은 권장안이다(LP-D17–LP-D25, 5.1절). 설계 교차 검증 1회(필수 5·권장 12·사소 5)를 반영했다. TNR13a(형식과 에디터 저장·열기)는 구현 끝이다(7.8절).
 
 ## 7.1 문제
 
@@ -32,9 +32,10 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
 
 - **식별**은 (같은 레벨 값 entityGuid, 객체 경로)다. 레벨 본문 노드의 영속 식별과 같다(6.1절 LP-W1·WE-D6). 노드 번호는 쓰지 않는다. 쿠킹 Strip이 EditorOnly 객체를 빼면 번호가 바뀐다.
   - 저장 키는 `World::MakeEntityRef(allocator, node, level)`이다. referrerLevel을 그 Level로 주므로 원래 `entityGuid`가 나온다. 구분자 `.`, 깊이 상한 `MaxEntityRefDepth`(16)다.
-  - 찾기는 장부 없이 Registry만 본다. 열기(편입 전)·쿠킹(임시 Registry)·로드(편입 전) 세 곳이 같은 함수를 쓴다. 지금 Developer private인 `BuildLevelEntityTable`·`FindLevelEntityNode`(`LevelRecode.h`)를 `LevelAssets` 공개 헤더 `LevelAssets/LevelEntityLookup.h`로 옮긴다(TNR13a).
+  - 찾기는 장부 없이 Registry만 본다. 열기(편입 전)·쿠킹(임시 Registry)·로드(편입 전) 세 곳이 같은 함수를 쓴다. `BuildLevelEntityTable`·`FindLevelEntityNode`는 `LevelAssets` 공개 헤더 `LevelAssets/LevelEntityLookup.h`에 있다(TNR13a — Developer private `LevelRecode.h`에서 옮김).
   - 찾기는 Level `actors`의 본문 `entityGuid` 값으로 한다. 레벨 인스턴스(`levelInstanceGuid`)로 편입하면 World Entity ID는 바뀌지만, 편입 전 Registry의 필드 값은 본문 값 그대로다.
-- **정렬**은 (entity 16 byte, subPath byte) 순이다. 같은 키가 둘이면 저장은 `InvalidArgument`, 열기·로드는 `CorruptPackage`다.
+- **정렬**은 (entity (high, low) — `GuidLess`, subPath byte) 순이다. 같은 키가 둘이면 저장은 `InvalidArgument`, 열기·로드는 `CorruptPackage`다.
+  - 순서·찾기·형식 검사는 `LevelAssets/LevelComponentTable.h` 한 벌이다(`CompareLevelComponentKey`·`LevelComponentDataLess`·`FindLevelComponentData` 이분 탐색·`CheckLevelComponentDataTable`). 검사는 키 순·중복, 행 수 ≤ `MaxLevelObjects`, 알려진 codec, None codec의 `rawBytes` 0, 빈 `data`의 크기 0, 행 raw byte ≤ `MaxLevelBodyBytes`를 보고 첫 위반을 Error 로그와 `CorruptData`로 알린다(열기 진단 `CorruptPackage`).
 - **패키지 종류**: 에디터 패키지와 쿠킹 패키지가 같은 필드를 쓰고, 뜻은 패키지 종류가 정한다(본문 `body`가 Editor·Cooked 구성을 패키지 종류로 가르는 것과 같다). 에디터 패키지 행은 native 편집 데이터(7.3절), 쿠킹 패키지 행은 쿠킹 데이터(7.4절)다.
 - **배치·codec**은 본문과 같다(2.6절·3.4절).
   - 에디터 패키지는 패키지 안 bulk(Zstd, `codec` None)다.
@@ -76,6 +77,8 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
    - 다르거나 새 키면 `StageBulk`로 새 bulk를 둔다.
    - 이전 행 가운데 이번에 없는 키는 버린다.
 4. 행 표는 `WriteSaveFields`가 다른 저장 필드와 함께 쓴다. 저장 산출물이라 Transaction에 기록하지 않는다.
+   - 행 staging·`WriteSaveFields`가 실패하면 이번에 둔 본문·행·navigation bulk를 모두 `UnstageBulk`한다(필드는 그대로라 아무것도 그 bulk를 가리키지 않는다 — 실패한 저장마다 저장소가 쌓이지 않게).
+   - 그 뒤 `Save`가 실패하면 필드가 이번 bulk를 가리키므로 그대로 둔다. 다음 저장이 3의 규칙으로 같은 byte의 행을 이어 쓰고, 가리키지 않게 된 bulk는 저장이 뺀다.
 
 **배치 prefab이 펼친 객체**(Level `spawnedActors`의 Actor와 그 아래)는 본문 노드가 아니라 행이 없다. 그 객체의 native 편집 데이터는 레벨에 저장되지 않는다. 원형이 prefab 패키지에 있기 때문이다. 이것은 범위 밖이다(prefab 패키지의 같은 표는 Prefab 문서가 정할 때 — 지형은 prefab에 넣지 않는다).
 - 저장은 hook 있는 펼친 객체마다 Warning 한 줄(Actor·노드 타입 — "편집 데이터는 저장되지 않는다")을 남기고 저장을 막지 않는다.
@@ -99,9 +102,17 @@ ROCKS_PROPERTY(ReadOnly) Array<LevelComponentData> componentData;
    - bulk 읽기·풀기 실패
    - hook 실패(형이 빈 상태로 둔다 — 지형의 빠진·잘린 bulk `CorruptData`는 여기서 Warning과 읽기 전용으로 보이고, 원인 오류는 로그에 남는다)
 4. 대조에서 빠지는 경우가 둘 있다.
-   - **건너뛴 노드(LP9)**: 행 `type`이 등록되지 않았으면 그 노드는 건너뛰었다. 소유 Actor가 없는데 Stage가 건너뛴 노드가 있으면(`SkippedNodes()` > 0) 소유 Actor가 건너뛰어졌을 수 있다. 이런 행은 `failedComponentData`에 세지 않는다. 행을 버리지 않고 대조도 하지 않으며 Info 로그만 남긴다. 건너뛰기가 이미 읽기 전용을 고른다(`skippedObjects`).
+   - **건너뛴 노드(LP9)**: Stage가 건너뛴 노드가 있을 때(`SkippedNodes()` > 0) 행 `type`이 등록되지 않았으면 그 노드는 건너뛰었다. 소유 Actor가 없으면 소유 Actor가 건너뛰어졌을 수 있다. 이런 행은 `failedComponentData`에 세지 않는다. 행을 버리지 않고 대조도 하지 않으며 Info 로그만 남긴다. 건너뛰기가 이미 읽기 전용을 고른다(`skippedObjects`).
+     - 건너뛴 노드가 없는데 행 `type`이 등록되지 않았으면 그 행은 노드와 맞지 않는다. 3의 대조 실패다(Warning·읽기 전용 — 저장이 그 행을 조용히 지우지 않게).
    - **hook 있는 노드인데 행 없음**: Info 로그만 남긴다(읽기 전용 아님). hook을 부르지 않으므로 형의 생성 상태다. 기존 타입에 native hook을 새로 더하면 옛 레벨에는 행이 없다. 잃을 데이터가 없으니, 이것을 읽기 전용으로 두면 풀 길이 없는 함정이 된다.
-5. **타입이 달라진 행의 복구**(PF1f 형 교체 등): 읽기 전용을 풀려면 그 행을 버려야 한다. `DropLevelComponentData(set, lock, level, keys)`(LevelAssetsEditor)와 명령 `level-data-drop <level> --mismatched`(AssetCommandlets — 대조 실패 행을 모두 버리고 다시 저장한다. `--entity=<Guid> --path=<subPath>`로 하나만)를 둔다. 둘 다 버린 행을 Warning으로 적는다. Strata 화면 메뉴는 Strata 몫이다.
+5. **타입이 달라진 행의 복구**(PF1f 형 교체 등): 읽기 전용을 풀려면 그 행을 버려야 한다. Strata 화면 메뉴는 Strata 몫이다.
+   - `FindMismatchedLevelComponentData(allocator, set, level, out, unchecked, failure)`(LevelAssetsEditor)는 본문을 정책 없는 임시 Registry에 해석해(모르는 타입 건너뜀) 3의 대조에 실패하는 행 키를 키 순으로 준다(실패마다 Warning). World를 바꾸지 않는다.
+     - `unchecked`는 4의 건너뛴 노드 때문에 대조하지 못한 행 수다. 이 프로세스가 그 형을 등록하지 않았다는 뜻이다(형을 등록하는 호스트에서 다시 본다). 오류면 0이다.
+   - `DropLevelComponentData(allocator, set, lock, level, keys, failure)`는 그 행을 버리고 패키지를 저장한다(버린 행마다 Warning, 버린 수를 돌려준다). 빈 keys·같은 키 둘 `InvalidArgument`, 읽기 전용으로 연 패키지 `Unsupported`(진단 `NewerVersion`), 없는 키 `NotFound`(Error 로그)는 아무것도 바꾸지 않는다. 행은 저장 산출물이라 편집 기록이 없다.
+     - `OpenLevel`이 읽기 전용으로 둔 패키지는 같은 집합에서 레벨을 닫고 `EditorPackageSet::Close`한 뒤 부른다(찾기·버리기가 다시 연다). 그 뒤 레벨을 다시 연다.
+     - 저장이 실패하면(외부 변경 등) 메모리 행과 dirty를 버리기 전으로 되돌리고(Warning) 저장 오류를 돌려준다. 되돌리지 못하면 Error 로그다(레벨을 다시 열어야 한다). 되돌리지 않으면 같은 집합의 다음 열기가 버린 행의 노드를 "행 없음"으로 보고 다음 저장이 그 데이터를 조용히 지운다.
+   - 명령 `level-data-drop <level path|AssetId> (--mismatched | --entity=<Guid> --path=<subPath>)`(AssetCommandlets — 쓰기 잠금): `--mismatched`는 대조 실패 행을 모두 버리고 저장한다(없으면 저장하지 않는다). 버린 행마다 `<entity> '<path>'` 한 줄과 끝 줄 `dropped <수> rows`를 낸다.
+     - `unchecked`가 0이 아니면 표준 오류에 `level-data-drop: <level>: warning UncheckedRows: <수> rows ...` 한 줄을 낸다(종료 코드는 그대로). 명령 호스트가 등록하지 않은 형의 행은 남는다.
 - 키 정렬·중복·상한 위반은 `CorruptPackage`로 열기 실패다(형식 손상 — 다른 표 필드와 같다).
 
 ## 7.4 쿠킹 — component 데이터 쿠커
@@ -144,6 +155,7 @@ public:
   - 레벨 cookKey는 Hard 의존 전파로 그 에셋의 변경을 담는다. 그래서 의존 에셋만 바뀌어도 레벨이 다시 쿠킹된다.
   - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 그 id로 에셋을 열지 않고 리플렉션 참조 쪽 값을 쓴다.
 - 처리기 판(`LevelCookProcessorId` 버전 Guid 3 → 4)을 올린다. 쿠킹 출력 의미가 바뀌기 때문이다.
+- **TNR13a 동안**(쿠커 등록 전): 처리기는 모든 행을 4의 규칙으로 뺀다. 쿠킹 패키지의 `componentData`는 빈 표이고, 에디터 행 형마다 Info가 하나이며, 에디터 객체의 행은 그대로다. 처리기 판은 TNR13b에서 올린다.
 
 ## 7.5 component 단위 증분 쿠킹
 
@@ -166,9 +178,15 @@ public:
 ## 7.6 런타임 로드 — 쿠킹 데이터 hook
 
 - 타입 hook `Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept`를 둔다(ObjectRuntime `<Object/CookedLevelData.h>` — 모든 빌드).
-  - MetaCompiler가 `NativeEditData` hook과 같은 방식으로 함수표 칸(`RuntimeTypeOps` — 모든 빌드의 칸)에 싣고, base에서 물려받는다. 서명이 틀리면 새 RMC 코드다.
-  - reader는 byte(hook 동안만 유효)를 준다.
-  - 노드 하나용 `ReadNodeCookedLevelData(registry, access, node, bytes)`(hook 없음 `NotFound`, hook 오류 그대로)와 hook 유무 `HasCookedLevelData`를 둔다.
+  - MetaCompiler가 `NativeEditData` hook과 같은 방식(이름 찾기가 기반 체인의 가장 가까운 선언, `GeneratedType` 안이라 private hook도 본다)으로 함수표 칸 `RuntimeTypeOps::readCookedLevelData`(모든 빌드의 칸 — `editHooks` 밖)에 싣는다. 파생의 생성 코드도 기반 hook(private 포함)을 찾아 자기 칸을 채운다(같은 hook을 부르는 thunk). 빈 칸(손 함수표·오버로드 묶음)은 등록이 기반 레코드에서 물려받는다.
+  - 이름이 같은데 모양(반환·매개변수 참조·noexcept)이 계약과 다르면 `RMC2907` 문구의 생성 `static_assert`다(메타 컴파일러의 생성 코드 검증 `RMC3000` 안에 나온다 — `RMC2906`과 같은 방식).
+    - 감지는 둘 중 하나다. 그 이름의 보이는 선언이 하나뿐이거나(주소를 얻을 수 있다), reader를 참조로 넘기는 호출이 된다. reader는 복사·이동이 없어서 값 매개변수 hook은 호출로 잡히지 않는다. 그래서 선언 하나는 주소로 본다.
+    - 그래서 값 매개변수·다른 매개변수 형식 하나·static 선언도 `RMC2907`이다. 파생이 다른 모양 선언 하나로 기반 hook 이름을 가려도 `RMC2907`이다(기반 hook이 파생 객체에서 조용히 돌지 않게).
+    - 계약 형식이 없는 오버로드 묶음(이름만 같은 함수 여럿)은 hook이 아니다. 칸은 비고, 등록이 기반 hook을 물려준다.
+  - reader `CookedLevelDataReader`는 byte(`Bytes()` — hook 동안만 유효)를 준다. 쿠킹 byte의 판 번호는 쿠커와 hook이 함께 정한다(쿠커 판이 바뀌면 처리기 판·행 너겟 키가 바뀌어 옛 쿠킹 byte가 남지 않는다).
+  - 노드 하나용 `ReadNodeCookedLevelData(registry, access, node, bytes)`(hook 없음 `NotFound`, 타입 조회·Resolve 오류, hook 오류 그대로와 Error 로그)를 둔다.
+  - hook 유무는 둘이다. 노드 handle로 보는 `HasCookedLevelData(registry, access, node)`(로더·대조)와 타입으로 보는 `TypeHasCookedLevelData(types, type)`(쿠커가 실리지 않을 형을 거르는 7.4절 순서 3 — 등록되지 않은 형 `NotFound`).
+  - 로그: hook 없음 `NotFound`와 타입 조회 오류(낡은 handle 등)는 로그 없이 돌려준다. 호출자가 행 키와 함께 알리고 바꾼다(쿠킹: 등록되지 않은 형은 "hook 없음"이 아니라 쿠킹 실패, 로드: `CorruptPackage`). Resolve 오류와 hook 오류는 형 이름·handle과 Error 로그다. hook은 노드 함수가 연 접근 범위 안에서 불린다.
 - **편입 콜백 변경**(LevelAssets — TNR13b): `LevelBodyLoaded::function`이 `Result<void>`를 돌려주게 바꾼다.
   - 실패하면 `AdoptLevelBody`가 `World::AdoptLevel`을 부르지 않고 그 오류로 멈춘다. 만든 객체는 쿠킹 본문 검사 위반 때처럼 장부 밖에 남아 GC가 회수한다(root를 놓는다).
   - 기존 사용처(Tryout 복제 `TryoutLevelCopy`)는 지금처럼 자기 실패를 기록하고 성공을 돌려준다(동작 그대로).
@@ -195,7 +213,7 @@ public:
 
 모든 단계는 시험 fixture 타입으로 본다(지형 없이 — NativeEditData fixture `WorldTestFixtures/NativeEditDataFixture.h`, LevelAssetsEditor·LevelAssets 시험 그룹). 지형 TN2e는 TNR13a 뒤, TN12는 TNR13b·c 뒤다.
 
-### TNR13a — 형식과 에디터 저장·열기
+### TNR13a — 형식과 에디터 저장·열기(끝)
 
 **내용**:
 - `LevelComponentData`·`componentData`(ids add)
@@ -215,20 +233,45 @@ public:
   - 지운 Component 행 제거
 - 저장 재사용과 거부
   - 바뀌지 않은 행의 bulk 재사용(StageBulk 호출 수·writer 저장 byte 복사)
+  - 저장(Save) 실패 뒤 다음 저장이 둔 행을 이어 씀(쓰기 실패면 둔 본문·행·navigation bulk를 뗀다)
   - Actor 밖 hook 노드 저장 거부
   - 펼친 객체 Warning
   - hook 쓰기 실패 때 저장 거부·dirty 아님
-- 사본·자동 저장: 새 행이 실리고 `LevelAsset`은 그대로이며 unstage됨
+- 사본·자동 저장: 새 행이 실리고 `LevelAsset`은 그대로이며 unstage됨(사본 쓰기 실패도)
 - 열기 대조
   - 실패마다 Warning·`failedComponentData`·읽기 전용(노드 없음·타입 다름·hook 없음·잘린 bulk·hook 실패)
   - 행 없음은 Info만
   - LP9 건너뛴 노드 행
   - 편입 전 적용(등록 hook이 데이터를 봄)
 - 형식 오류: 키 중복·정렬 위반·상한(행 수·행 byte) `CorruptPackage`·`CapacityExceeded`
-- 타입 다른 행 버리기(API·명령) 뒤 저장 가능
+- 타입 다른 행 버리기(API·명령) 뒤 저장 가능, 읽기 전용 집합은 Close 뒤, 저장 실패는 메모리 되돌림
 - 복제·그룹 복제의 entity 변환
 
+**구현한 시험**(LevelAssetsEditor `LevelComponentDataTests.cpp`·`LevelCookTests.cpp`, AssetCommandlets `LevelDataCommandletTests.cpp`, ObjectRuntime `NativeEditDataTests.cpp`):
+- `LevelEditing_ComponentDataSaveOpen`: 행 넷(AddComponent·0 byte Component·Actor 자신·Component 아래 Inner)의 키·형·크기·빈 ref, 새 집합으로 열면 같은 byte·read hook 한 번·등록 전·용도 `LevelSave`. 다시 저장하면 바뀌지 않은 행은 같은 `data` ref(다시 staging하지 않음 — writer가 저장 byte를 옮긴다), 바뀐 행은 새 ref·hash, 지운 Component 행과 그 bulk가 빠진다(저장소 수 = 본문 + 행).
+- `LevelEditing_ComponentDataSaveRefusals`: hook 쓰기 오류 그대로, Level 아래 Inner를 가리키는 hook 노드 `InvalidArgument`(Error 로그), 둘 다 saves·세대·dirty·행 그대로. 펼친 목록 Actor는 Warning 하나·행 없음.
+- `LevelEditing_ComponentDataLevelCopy`: 사본에 바뀐 byte, 레벨 에셋 행·저장소 수·saves·세대 그대로(사본 쓰기 실패 `InvalidArgument`도), 사본을 연 집합이 바뀐 byte를 읽는다.
+- `LevelEditing_ComponentDataSaveFailureReuse`: 잡지 않은 잠금으로 저장 실패 뒤 다시 저장하면 바뀐 행이 실패 때 둔 같은 ref, 저장소 수 = 본문 + 0 byte 아닌 행.
+- `LevelEditing_ComponentDataDeclaredSubobject`: 선언 subobject Component 행(경로 `part`) 저장·새 집합 열기에서 같은 byte·등록 전.
+- `LevelEditing_ComponentDataOpenMismatch`: 노드 없음(경로·Actor)·타입 다름·read hook 없음·bulk 없음·건너뛴 노드 없이 등록되지 않은 형·hook 거부는 행마다 Warning·`failedComponentData` 1·읽기 전용, 행 없음은 Info만.
+- `LevelEditing_ComponentDataSkippedNodes`: fixture 형 없는 World로 열면 건너뛰기로 읽기 전용, 행은 대조하지 않음(등록되지 않은 형 Info, 소유 Actor가 건너뛰어졌을 수 있는 행 Info), 실패 0. fixture 형 없는 집합의 찾기는 버릴 행 없음·`unchecked` = 행 수.
+- `LevelEditing_ComponentDataFormat`: 표 검사(순서·같은 키·codec·크기 기록·행 byte 상한 경계·행 수 상한), 깨진 표 패키지의 열기·대조 `CorruptData`/`CorruptPackage`(편입 없음).
+- `LevelEditing_ComponentDataDropMismatched`: 찾기(키 순·`unchecked` 0), 읽기 전용 집합 거부, 빈 키·같은 키 둘·없는 키 거부와 무변경, 버린 뒤 다시 열면 읽기 전용 아님·Info, 저장하면 행이 다시 생긴다.
+- `LevelEditing_ComponentDataDropAfterClose`: 읽기 전용으로 연 집합에서 거부, World를 닫고 `Close`한 뒤 찾기·버리기, 다시 열면 읽기 전용 아님.
+- `LevelEditing_ComponentDataDropSaveFailure`: 다른 집합이 먼저 저장해 버리기 저장이 `StaleHandle`(`ExternalModification`)이면 메모리 행 수·dirty·saves가 그대로이고 찾기가 같은 행을 다시 준다.
+- `LevelEditing_ComponentDataDuplicate`: 복제·묶음 복제 사본 행 entity = `DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값)`·키 순·같은 내용, 사본을 열면 같은 byte.
+- `LevelCook_ComponentDataNotCooked`: 쿠킹 패키지 bulk는 본문 하나, 형마다 Info, 에디터 행 그대로.
+- `LevelDataDropCommand_UsageAndTargets`: 사용법 위반 2·도움말 0·대상 해석 실패·레벨 아닌 패키지 1.
+- `LevelDataDropCommand_DropsRows`: 등록되지 않은 형의 행 둘을 가진 레벨에서 `--entity=`·`--path=`가 하나를, `--mismatched`가 남은 하나를 버린다(행 줄·끝 줄·0), 버린 행 다시 지정 `NotFound` 1, 버릴 행이 없으면 그 줄과 0.
+- `NativeEditData_NodeFunctions*`: 노드 함수 왕복·hook 없음 `NotFound`·실패 때 out 되돌림.
+- 시험하지 않은 것: 저장 쪽 `CapacityExceeded`(행 byte 1 GiB·행 100만 — 시험 크기 밖). 같은 상한의 형식 검사는 `LevelEditing_ComponentDataFormat`이 본다.
+
 ### TNR13b — 쿠킹·로드
+
+세 묶음으로 나눠 커밋한다(각각 빌드·시험·리뷰).
+- **TNR13b1** — `ReadCookedLevelData` hook: ObjectRuntime 형식·칸·물려받기·노드 함수, MetaCompiler 감지·`RMC2907`, 시험 fixture.
+- **TNR13b2** — 쿠커·처리기: `LevelComponentDataCooker`·등록·`RecodeLevelBodyCooked` 콜백·행 쿠킹·sidecar·처리기 판 4.
+- **TNR13b3** — 로드: `LevelBodyLoaded`가 `Result`, `LevelLoader` 행 읽기·풀기·적용·오류·LP9.
 
 **내용**:
 - `LevelComponentDataCooker`·`AddComponentDataCooker`(base 사슬 찾기)

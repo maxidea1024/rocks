@@ -7,6 +7,7 @@
 #include "GameBudgetScene.h"
 #include "VirtualListBudgetScene.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/UniquePtr.h>
@@ -153,9 +154,10 @@ struct BudgetRun {
     FrameSamples& samples;
     BudgetCountingAllocator& counted;
     SharedPtr<TextShaper> shaper;
-    // 프레임마다 가져가는 lane 통지와 측정 프레임의 장면 갱신 시간(ms)이다.
+    // 프레임마다 가져가는 lane 통지, 측정 프레임의 장면 갱신 시간(ms)과 게임 lane UI CPU(ms)다.
     Array<render::RenderNotice>& notices;
     Array<double>& modelTimes;
+    Array<double>& gameTimes;
 };
 
 // lane 통지를 모두 가져가 GPU 장부에 넘긴다(timestamp 통지가 GPU 구간이 된다). 이 실행기가 유일한
@@ -172,8 +174,10 @@ Result<void> ConsumeBudgetNotices(BudgetRun& run) noexcept {
 
 // 측정 프레임의 GPU 완료를 기다려 timestamp 통지를 모두 장부에 넘긴다(50.2절 "완료 통지" —
 // 시간으로 기다리지 않는다). slot은 fence 통지 때 비지만 timestamp 통지는 lane이 inbox의 완료를
-// 처리할 때 나오므로 marker를 한 번 더 기다린다(marker 작업이 inbox를 먼저 처리한다).
-Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result) noexcept {
+// 처리할 때 나오므로 marker를 한 번 더 기다린다(marker 작업이 inbox를 먼저 처리한다). phase는
+// 실패 로그에 어느 프레임 묶음(데움·측정) 뒤였는지 남기는 영어 낱말이다.
+Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result,
+                             StringView phase) noexcept {
     if (auto idle = run.desc.lane.WaitFramesIdle(); !idle) {
         return idle;
     }
@@ -190,8 +194,8 @@ Result<void> FinishBudgetGpu(BudgetRun& run, const BudgetCaseResult& result) noe
     if (pending != 0) {
         Log::Error(LogUiDemo,
                    "The budget case {Case} still waits for {Pending} GPU timestamp scopes after "
-                   "the frames went idle",
-                   result.name, pending);
+                   "the {Phase} frames went idle",
+                   result.name, pending, phase);
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
 
@@ -298,8 +302,10 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         return reserved;
     }
 
-    if (auto drained = DrainBudgetLane(run.desc.lane); !drained) {
-        return drained;
+    // 데움 프레임의 GPU 완료까지 기다려 통지를 모두 넘긴다. 측정은 GPU가 빈 상태에서 시작하고,
+    // 데움의 무효 구간이 이 경우의 기준값 뒤로 넘어오지 않는다(50.2절 "완료 통지").
+    if (auto settled = FinishBudgetGpu(run, result, "warm-up"); !settled) {
+        return settled;
     }
 
     // 데움 프레임이 장부를 거쳤으므로 GPU 시간을 잴 수 있는지 안다(채널·설정·장치 지원).
@@ -312,7 +318,12 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     }
 
     run.modelTimes.Clear();
+    run.gameTimes.Clear();
     if (auto reserved = run.modelTimes.TryReserve(run.desc.frames); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = run.gameTimes.TryReserve(run.desc.frames); !reserved) {
         return reserved;
     }
 
@@ -339,7 +350,7 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         }
     }
 
-    if (auto finished = FinishBudgetGpu(run, result); !finished) {
+    if (auto finished = FinishBudgetGpu(run, result, "measured"); !finished) {
         return finished;
     }
 
@@ -388,14 +399,18 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         result.stages[stage] = run.samples.Stage(static_cast<FrameStage>(stage));
     }
 
-    result.modelUpdate = ComputeFramePercentiles(run.modelTimes.View());
-    // 게임 lane UI CPU = 단계 합(SlotWait 제외) + 장면 갱신이다(50.2절 "모델 갱신"). 표본 배열을
-    // 갱신 시간 칸에 덮어 쓴다(백분위를 낸 뒤라 더 쓰지 않는다).
+    // 게임 lane UI CPU = 프레임마다 단계 합(SlotWait 제외) + 그 프레임의 장면 갱신이다(50.2절 "모델
+    // 갱신"). ComputeFramePercentiles는 배열을 제자리에서 정렬하므로 프레임 짝을 맞춘 합을 먼저
+    // 만들고 백분위는 그 뒤에 낸다.
     for (usize index = 0; index < run.modelTimes.Size(); ++index) {
-        run.modelTimes[index] += FrameSamples::UiCpuOf(run.samples.Row(index));
+        const double frame = run.modelTimes[index] + FrameSamples::UiCpuOf(run.samples.Row(index));
+        if (auto added = run.gameTimes.TryPushBack(frame); !added) {
+            return added;
+        }
     }
 
-    result.gameUi = ComputeFramePercentiles(run.modelTimes.View());
+    result.gameUi = ComputeFramePercentiles(run.gameTimes.View());
+    result.modelUpdate = ComputeFramePercentiles(run.modelTimes.View());
     if (view) {
         result.counted = true;
         result.listStats = view->Stats();
@@ -614,8 +629,9 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
 
     Array<render::RenderNotice> notices(desc.allocator);
     Array<double> modelTimes(desc.allocator);
-    BudgetRun run{desc,    scene,   windows,        *added.Value(), *host.Value(),
-                  samples, counted, shaper.Value(), notices,        modelTimes};
+    Array<double> gameTimes(desc.allocator);
+    BudgetRun run{desc,    scene,          windows, *added.Value(), *host.Value(), samples,
+                  counted, shaper.Value(), notices, modelTimes,     gameTimes};
     for (uint32 caseIndex = 0; caseIndex < scene.CaseCount(); ++caseIndex) {
         if (!results.TryPushBack(BudgetCaseResult{})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -642,6 +658,9 @@ render::GpuTraceSettings BudgetGpuTraceSettings() noexcept {
     render::GpuTraceSettings settings;
     settings.markers = false;
     settings.timestamps = true;
+    // calibration은 세션 첫 프레임에서 한 번만 한다. D3D11 CalibrateClocks는 GPU idle을 기다리므로
+    // 측정 중에 돌면 그 프레임의 렌더 lane UI가 커진다(50.2절 "완료 통지").
+    settings.calibrationIntervalFrames = NumericLimits<uint32>::Max();
     settings.queueId = BudgetGpuQueueId;
     return settings;
 }

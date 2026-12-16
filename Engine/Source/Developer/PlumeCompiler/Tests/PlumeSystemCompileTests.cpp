@@ -1,6 +1,7 @@
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
+#include <TestSupport/Test.h>
 
 // PU4e2a 시스템 합성 골격 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e2, 시험 목록 06.12.12절): 속성 모으기(생성만·갱신만 쓰는 속성이

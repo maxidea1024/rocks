@@ -1,6 +1,7 @@
 #include "ScriptClasses.h"
 
 #include <CoreTypeBindings/CoreValueTypes.generated.h>
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
@@ -5373,6 +5374,13 @@ struct ScriptClassOps {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
+#if ROCKS_WITH_EDITOR_DATA
+        if (!record.fieldEditors.TryReserve(type.fieldCount) ||
+            !record.editorOrder.TryReserve(type.fieldCount)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+#endif
+
         for (uint32 at = type.firstField; at < type.firstField + type.fieldCount; ++at) {
             const sparks::BytecodeTypeField& field = bytecode.typeFields[at];
             owner.member = bytecode.String(field.name);
@@ -5535,6 +5543,22 @@ struct ScriptClassOps {
                 schema.maxElements = MaxArrayElements;
             }
 
+#if ROCKS_WITH_EDITOR_DATA
+            // 편집 블록(35장 32.109절 f3b2-D2): `@edit` 멤버만.
+            if ((field.attributes & sparks::BytecodeFieldEdit) != 0) {
+                FieldEditorMeta editor;
+                if (!MakeScriptFieldEditor(bytecode, sparks::BytecodeEditOwner::StructMember, at,
+                                           value.kind, editor)) {
+                    return owner.Refuse(ErrorCode::InvalidArgument,
+                                        "its '@edit' range does not match the member value kind");
+                }
+
+                static_cast<void>(record.fieldEditors.TryPushBack(editor));   // 예약했다
+                static_cast<void>(record.editorOrder.TryPushBack(schema.id)); // 예약했다
+                schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
+            }
+#endif
+
             ScriptHost::StructMember slot;
             slot.field = schema.id;
             slot.value = value;
@@ -5670,6 +5694,12 @@ struct ScriptClassOps {
         schema.name = Span<const char>(name.Data(), name.ByteCount());
         schema.toolName =
             Span<const char>(record.toolName.View().Data(), record.toolName.View().ByteCount());
+#if ROCKS_WITH_EDITOR_DATA
+        // 타입 블록(35장 32.109절 f3b2-D3 — struct는 표시 이름과 fieldOrder만).
+        record.typeEditor.displayName = schema.name;
+        record.typeEditor.fieldOrder = record.editorOrder.View();
+        schema.editor = &record.typeEditor;
+#endif
         RuntimeStructOps ops = MakeErasedStructOps(record.layout, &record.layout, fieldOps.View());
         for (UniquePtr<ScriptFieldRecord>& box : record.boxes) {
             if (IsSelfBox(record, *box)) {
@@ -5955,6 +5985,13 @@ struct ScriptClassOps {
             !record.scriptFields.TryReserve(entry.fieldCount)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
+
+#if ROCKS_WITH_EDITOR_DATA
+        if (!record.fieldEditors.TryReserve(entry.fieldCount) ||
+            !record.editorOrder.TryReserve(entry.fieldCount)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+#endif
 
         // 기반 필드 표와 함수표를 앞부분으로 싣는다(파생은 상속 필드의 함수표를 가져야 한다).
         for (const FieldSchema& inherited : baseSchema.fields) {
@@ -6493,6 +6530,25 @@ struct ScriptClassOps {
                 value.kind == ValueKind::Map) {
                 schema.maxElements = MaxArrayElements;
             }
+
+#if ROCKS_WITH_EDITOR_DATA
+            // 편집 블록(35장 32.109절 f3b2-D2): `@edit` 값 필드만.
+            if ((field.attributes & sparks::BytecodeFieldEdit) != 0) {
+                FieldEditorMeta editor;
+                if (!MakeScriptFieldEditor(bytecode, sparks::BytecodeEditOwner::ClassField, at,
+                                           value.kind, editor)) {
+                    reason.AppendFormat("Sparks class '{}' field '{}': its '@edit' range does not "
+                                        "match the field value kind",
+                                        className, name);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                static_cast<void>(record.fieldEditors.TryPushBack(editor));   // 예약했다
+                static_cast<void>(record.editorOrder.TryPushBack(schema.id)); // 예약했다
+                schema.editor = &record.fieldEditors[record.fieldEditors.Size() - 1];
+            }
+#endif
+
             RuntimeFieldOps ops;
             ops.fieldId = script.id;
             ops.external = &script.ops;
@@ -6560,6 +6616,12 @@ struct ScriptClassOps {
         schema.subobjectRootField = baseSchema.subobjectRootField;
         schema.subobjectAttachField = baseSchema.subobjectAttachField;
         schema.interfaces = baseSchema.interfaces;
+#if ROCKS_WITH_EDITOR_DATA
+        // 타입 블록(35장 32.109절 f3b2-D3): 선언 이름과 자기 블록 필드의 선언 순서.
+        record.typeEditor.displayName = schema.name;
+        record.typeEditor.fieldOrder = record.editorOrder.View();
+        schema.editor = &record.typeEditor;
+#endif
 
         // RuntimeTypeOps(10절): 기반 것을 그대로 두되 native 기반은 기반 native(같은 C++ 객체),
         // 함수표는 비우고, 필드 함수표와 instance hook을 바꾼다. module(ModuleLease)은 비운다 —

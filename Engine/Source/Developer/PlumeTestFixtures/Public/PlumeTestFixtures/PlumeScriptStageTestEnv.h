@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlumeScriptCallTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeStageEmitter.h>

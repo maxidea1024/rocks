@@ -1,11 +1,12 @@
-#include "PlumeCompileCacheTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompileCacheTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeCompiler/PlumeCompileMessageBytes.h>
 #include <PlumeCompiler/PlumeLiveConstantValues.h>
 #include <Platform/Thread.h>
 #include <PlumeCompiler/PlumeMemoryCompileCache.h>
+#include <TestSupport/Test.h>
 
 // PU4e4b byte 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e4b, 시험 목록 06.12.12절): 메시지 byte 왕복·손상, ApplyPlumeLiveConstantValues(값 찾기·

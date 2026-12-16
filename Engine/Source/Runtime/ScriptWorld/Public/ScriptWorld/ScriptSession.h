@@ -150,8 +150,10 @@ public:
 
     // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
     // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
-    // 되돌린다. 실패: 이미 묶임 InvalidArgument(원인 로그 — 여러 World는 EI3g), 등록 실패는 그
-    // 오류와 reason, 할당 실패 OutOfMemory.
+    // 되돌린다. 레벨 편집 World(WorldKind::Editor)면 runtime을 편집 모드로, 아니면 일반 모드로
+    // 둔다(ScriptRuntime::SetEditMode — 35장 32.106절, 다시 묶기도 같다). 실패: 이미 묶임
+    // InvalidArgument(원인 로그 — 여러 World는 EI3g), 등록 실패는 그 오류와 reason, 할당 실패
+    // OutOfMemory.
     Result<void> BindWorld(World& world, StringBuilderBase& reason) noexcept;
 
     // // 묶음을 푼다: runtime의 VM session을 닫고(남은 instance가 있으면 Error 로그 뒤 hook 없이
