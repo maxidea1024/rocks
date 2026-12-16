@@ -124,7 +124,7 @@ PBD 강성은 Chaos 방식(반복 수에 덜 매이도록 0–1 값을 반복 �
 ### 3.10 자기 충돌
 
 - `useSelfCollisions`: 입자–삼각형 반발(두께 `selfCollisionThickness`, 마찰). `useSelfIntersections`: 엉킴 풀기. `useSelfCollisionSpheres`: 쿠킹한 부분 집합 입자끼리 구 반발(반경·강성·cull 배수).
-- 공간 해시·BVH는 자체 구현(결정적 순서 — 3.11절).
+- 공간 해시·BVH는 자체 구현(결정적 순서 — 3.11절). 원본 식·순서는 12.3절(CX6b1 구)부터다.
 
 ### 3.11 스레드·결정성
 
