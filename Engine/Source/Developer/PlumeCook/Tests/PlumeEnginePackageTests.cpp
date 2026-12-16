@@ -378,7 +378,7 @@ TEST(PlumeCook_EnginePackageFileRejectsOtherMount) {
     SystemAllocator allocator;
     String file(allocator);
     CHECK(!EnginePackageFile("/Game/Plume/Modules/Update/Forces/GravityForce", file));
-    CHECK(EnginePackageFile(PlumeEngineScripts[0].packagePath, file));
+    CHECK(EnginePackageFile(BenchEntry(PlumeEngineScriptGravityForceId).packagePath, file));
     CHECK(file.View() == "Content/Plume/Modules/Update/Forces/GravityForce.rasset");
 }
 

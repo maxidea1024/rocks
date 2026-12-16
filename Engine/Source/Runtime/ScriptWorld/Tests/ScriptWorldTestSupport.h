@@ -24,6 +24,8 @@ public:
             return Result<void>::Success();
         }
 
+        errors += event.level >= LogLevel::Error ? 1 : 0;
+
         char (&out)[TextBytes] = messages[count++];
         const usize bytes =
             event.message.ByteCount() < TextBytes - 1 ? event.message.ByteCount() : TextBytes - 1;
@@ -44,7 +46,10 @@ public:
     }
 
     char messages[MaxRecords][TextBytes]{};
+    // Warning 이상 기록 수다(Error 포함).
     uint32 count = 0;
+    // 그 가운데 Error 이상 기록 수다.
+    uint32 errors = 0;
 };
 
 inline WarningCapture CapturedWarnings;
@@ -60,6 +65,7 @@ struct StartedLogs {
         }
 
         CapturedWarnings.count = 0;
+        CapturedWarnings.errors = 0;
         if (!logs.Start() || !logs.AddSink(CapturedWarnings)) {
             platform::Fatal("Manual log system did not start");
         }
@@ -81,9 +87,16 @@ struct Logs : StartedLogs {
     Logs() noexcept : installed(logs) {
     }
 
+    // Warning 이상 기록 수다(Error 포함).
     uint32 Warnings() noexcept {
         (void)logs.Pump();
         return CapturedWarnings.count;
+    }
+
+    // Error 이상 기록 수다.
+    uint32 Errors() noexcept {
+        (void)logs.Pump();
+        return CapturedWarnings.errors;
     }
 
     bool Contains(StringView fragment) noexcept {
