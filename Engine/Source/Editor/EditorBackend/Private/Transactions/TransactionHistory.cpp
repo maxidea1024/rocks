@@ -138,7 +138,8 @@ TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& reg
       limits_(limits), recorder_(*this), transactions_(allocator), removedRedo_(allocator),
       removedOld_(allocator), savedBarriers_(allocator), barriers_(allocator),
       canceledIds_(allocator), reservedSteps_(allocator), revived_(allocator), removed_(allocator),
-      appliedResults_(allocator), unrecordedPackages_(allocator), listeners_(allocator) {
+      appliedResults_(allocator), unrecordedPackages_(allocator), listeners_(allocator),
+      closingListeners_(allocator) {
 }
 
 TransactionHistory::~TransactionHistory() noexcept {
@@ -188,7 +189,7 @@ Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
     // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
     if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || exclusive_ ||
-        replacing_) {
+        replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -211,7 +212,7 @@ Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive,
     }
 
     if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
-        (exclusive_ && !allowExclusive)) {
+        preparing_ || (exclusive_ && !allowExclusive)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -290,7 +291,8 @@ Result<void> TransactionHistory::RecordStructural(UniquePtr<StructuralStep>& ste
         if (auto entered = CheckStructuralEntry(); !entered) {
             return entered;
         }
-    } else if (Reentered() || recordNotifying_ > 0) {
+    } else if (Reentered() || recordNotifying_ > 0 || preparing_) {
+        // 준비 구간 안이면 확보한 자리는 바깥 Spawn의 것이다(40장 40.15절 3).
         return Result<void>::Failure(ErrorCode::Busy);
     } else if (depth_ == 0) {
         return Result<void>::Failure(ErrorCode::NotFound);
@@ -1444,7 +1446,8 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
+        preparing_) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -1590,7 +1593,8 @@ void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
 }
 
 Result<void> TransactionHistory::End(uint64 id) noexcept {
-    if (Reentered() || recordNotifying_ > 0) {
+    // 준비 구간 안에서 닫을 것은 바깥 Spawn의 Transaction뿐이다(40장 40.15절 3·40.16절 1).
+    if (Reentered() || recordNotifying_ > 0 || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1598,6 +1602,19 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
         // 안쪽 범위가 Cancel한 Transaction을 바깥 범위가 닫는 정상 경로다.
         return HasId(canceledIds_, id) ? Result<void>::Success()
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (depth_ == 1) {
+        // 닫기 직전 통지 안에서 같은 Transaction을 다시 닫지 않는다(40.16절 1).
+        if (closing_) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        // 확보한 자리는 통지 전에 비운다 — 닫는 End는 확보한 진입점 밖이고, 남은 자리가 있으면 통지
+        // 안 RecordStructural이 진입 검사를 건너뛴다(40.16절 1).
+        reservedSteps_.Clear();
+        // 확정 전에 알린다 — 그 안의 기록은 이 Transaction에 든다(UE PreTransactionFinalized).
+        NotifyClosing(id);
     }
 
     if (--depth_ > 0) {
@@ -1655,6 +1672,12 @@ Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
         return HasId(canceledIds_, id)
                    ? Result<TransactionOutcome>::Success(TransactionOutcome{})
                    : Result<TransactionOutcome>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1 — 이미 취소된 id는
+    // 위에서 성공 무동작이다).
+    if (closing_ || preparing_) {
+        return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 
     // 진행 중 drag가 있으면 먼저 InteractiveEdit::Cancel로 되돌리게 한다(Transaction 유지). 편집
@@ -2161,6 +2184,10 @@ TransactionAvailability TransactionHistory::Availability(bool undo) const noexce
         return {false, ErrorCode::Busy, "Reloaded objects are being replaced"};
     }
 
+    if (preparing_) {
+        return {false, ErrorCode::Busy, "A spawned actor is being prepared"};
+    }
+
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return {false, entered.Error(), "An edit is in progress"};
     }
@@ -2235,7 +2262,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
 
 Result<void> TransactionHistory::Reset() noexcept {
     // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
-    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2267,7 +2294,8 @@ void TransactionHistory::ResetIfRequested() noexcept {
 }
 
 Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {
-    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_) {
+    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_ ||
+        preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2323,7 +2351,7 @@ usize TransactionHistory::DropNoEffect() noexcept {
 
 Result<void> TransactionHistory::CheckIdle() const noexcept {
     if (Reentered() || depth_ > 0 || applying_ || registry_.IsApplyingUndo() || emitting_ > 0 ||
-        recordNotifying_ > 0 || replacing_) {
+        recordNotifying_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2331,7 +2359,7 @@ Result<void> TransactionHistory::CheckIdle() const noexcept {
 }
 
 Result<void> TransactionHistory::PushUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2339,7 +2367,7 @@ Result<void> TransactionHistory::PushUndoBarrier() noexcept {
 }
 
 Result<void> TransactionHistory::PopUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0 || replacing_) {
+    if (Reentered() || depth_ > 0 || replacing_ || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2374,7 +2402,22 @@ Span<const EditCompanion> TransactionCompanionsOf(Span<const EditCompanion> comp
 void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     // 열린 편집은 기록 여부와 관계없이 센다(구조 진입 Busy — 17.11절 ST4c3b).
     TrackEdit(batch.serial, batch.kind == EditChangeKind::Interactive);
-    if (applying_ || batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
+    if (applying_) {
+        return;
+    }
+
+    // Spawn 준비 구간의 값 편집은 기록하지 않는다(40장 40.15절 3 — 관찰자는 편집을 거부할 수
+    // 없다). 기록부의 Undo·Redo는 Busy라 출처가 Undo인 편집(기록부 밖 코어 적용)도 위반이다. 바뀐
+    // 패키지는 기록 없는 변경으로 모으고 위반을 표시한다(닫기가 Busy, 진입점이 정리·알린다).
+    if (preparing_) {
+        prepareViolated_ = true;
+        Log::Error(LogEditorBackend, "A recorded edit ran inside a spawn prepare; prepare writes "
+                                     "the new actor's fields directly");
+        MarkPackages(batch.objects);
+        return;
+    }
+
+    if (batch.origin == EditOrigin::Undo || registry_.IsApplyingUndo()) {
         return;
     }
 

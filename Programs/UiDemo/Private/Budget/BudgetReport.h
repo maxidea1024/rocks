@@ -17,6 +17,7 @@ struct BudgetRunInfo {
     // 참이면 렌더 lane Thread 방식(판정함), 거짓이면 inline(참고 — 판정하지 않음)이다.
     bool threadLane = true;
     uint32 warmupFrames = 0;
+    uint32 minimumWarmupMilliseconds = 0;
     uint32 frames = 0;
     uint32 width = 0;
     uint32 height = 0;

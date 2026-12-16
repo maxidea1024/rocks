@@ -16,7 +16,8 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    int exit = await BuildCommand.RunAsync(args, cancellation.Token);
+    // 편집기의 정상 취소 신호(입력 pipe의 끝 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 M1)를 떼고 명령을 돈다.
+    int exit = await CancelSignal.RunAsync(args, cancellation, BuildCommand.RunAsync);
     // 파일 해시 기억을 다음 빌드에 남긴다(FileHashCache — BuildCommand가 붙였을 때만).
     FileHashCache.BuildInputs.Save();
     FileHashCache.SourceSnapshots.Save();
@@ -24,8 +25,7 @@ try
 }
 catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("ROCKS-BUILD-CANCELLED: Build cancelled before successful completion.");
-    return 130;
+    return CancelSignal.ReportCancelled();
 }
 catch (Exception error)
 {

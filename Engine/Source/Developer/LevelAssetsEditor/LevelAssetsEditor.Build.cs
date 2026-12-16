@@ -21,6 +21,7 @@ public sealed class LevelAssetsEditor : EngineModuleRules
 
     // ContentHashing for the deterministic entity IDs of level duplicates (DeriveGuid — Docs/Design/LevelPackage section 4.2). Navigation
     // (public — the cook processor holds the project agent fingerprints) and Config: the cook warns about level navigation data the
-    // project settings would drop at runtime (Docs/Design/Navigation section 5.6 NV5b2).
-    protected override string[] PrivateDependencies => ["ContentHashing", "Config"];
+    // project settings would drop at runtime (Docs/Design/Navigation section 5.6 NV5b2). AssetNugget: the per-row component data
+    // nuggets of the level cook (Docs/Design/LevelPackage section 7.5).
+    protected override string[] PrivateDependencies => ["ContentHashing", "Config", "AssetNugget"];
 }

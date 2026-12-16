@@ -52,7 +52,7 @@
 
 이미 있는 `indirectLightingIntensity`·`castStaticShadows`·`lightSourceAngle`(광원 — directional 굽기 원뿔도 이 런타임 값을 쓴다. GPU Lightmass와 같다 — `GL/Scene/Lights.cpp:121`. CPU Lightmass의 굽기 전용 각도 1°는 두지 않는다), `castStaticShadow`·`castShadowAsTwoSided`(primitive), `overrideLightMapRes`·`overriddenLightMapRes`(Static 메시)는 그대로 쓴다.
 
-**WorldSettings `lightBakeSettings`**(UE `FLightmassWorldInfoSettings` — `AWorldSettings::LightmassSettings`, `EN/Classes/GameFramework/WorldSettings.h:55–239, 672`). Rocks에는 아직 UE `AWorldSettings`(레벨마다 하나, persistent 레벨 것이 World 설정 — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`)에 해당하는 것이 없다. 다른 자리에 끼워 넣지 않고 **WorldSettings를 정식으로 먼저 구현**하고(선행 단계 WS — 14.1절, 결정 IGD14), Ignis는 그 위에 아래 필드 묶음 하나를 더한다:
+**WorldSettings `lightBakeSettings`**(UE `FLightmassWorldInfoSettings` — `AWorldSettings::LightmassSettings`, `EN/Classes/GameFramework/WorldSettings.h:55–239, 672`). Rocks에는 아직 UE `AWorldSettings`(레벨마다 하나, persistent 레벨 것이 World 설정 — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`)에 해당하는 것이 없다. 다른 자리에 끼워 넣지 않고 **WorldSettings를 정식으로 먼저 구현**하고(선행 단계 WT — 14.1절, [WorldSettings](../WorldSettings/README.ko.md) 개정 1, 결정 IGD14), Ignis는 그 위에 아래 필드 묶음 하나(형 `LightBakeWorldSettings`, EditorOnly — WorldSettings 3.2절)를 더한다:
 
 | 필드 | 기본 | 뜻 |
 | --- | --- | --- |

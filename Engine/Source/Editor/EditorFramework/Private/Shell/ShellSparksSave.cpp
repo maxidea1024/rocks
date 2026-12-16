@@ -8,9 +8,11 @@
 #include <EditorBackend/ProjectBuild/ProjectBuildProcess.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuildRequest.h>
 #include <EditorBackend/ProjectBuild/SparksTryoutPlan.h>
+#include <Localization/Loc.h>
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
+#include <Progress/ProgressHub.h>
 
 namespace rocks::editor {
 
@@ -56,6 +58,25 @@ SparksSaveMark ClassifySparksSavePath(StringView path, platform::DirectoryChange
 
 // 훑기 시간 로그의 단위 환산이다.
 constexpr double SparksSaveMillisecondsPerSecond = 1000.0;
+// 셸이 닫힐 때 취소한 compile이 끝나기를 기다리는 상한이다(32.122절 M1 — 도구가 잠금을 남기지
+// 않게).
+constexpr uint32 SparksSaveCloseWaitMilliseconds = 10000;
+constexpr uint32 SparksSaveMillisecondsPerSecondCount = 1000;
+// Output Log 진단 글의 inline 칸이다(넘으면 allocator로 자란다).
+constexpr usize SparksSaveDiagnosticTextBytes = 512;
+
+// 진행 작업 글자다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.112절 f4-D6·32.121절 c2-D2).
+constexpr TextLiteral SparksCompileProgressTitle =
+    Loc("Shell.Sparks.CompileProgress", "Compiling Sparks scripts");
+constexpr TextLiteral SparksCompileLoadingText = Loc("Shell.Sparks.CompileLoading", "Loading");
+constexpr TextLiteral SparksCompileCompilingText =
+    Loc("Shell.Sparks.CompileCompiling", "Compiling");
+constexpr TextLiteral SparksCompileIssuingText = Loc("Shell.Sparks.CompileIssuing", "Issuing IDs");
+constexpr TextLiteral SparksCompileWritingText = Loc("Shell.Sparks.CompileWriting", "Writing");
+constexpr TextLiteral SparksCompileWritingCountText =
+    Loc("Shell.Sparks.CompileWritingCount", "Writing {Done}/{Total}");
+constexpr TextLiteral SparksCompileErrorsText =
+    Loc("Shell.Sparks.CompileErrors", "Errors: {Count}");
 
 SparksSaveMark StrongerSparksSaveMark(SparksSaveMark left, SparksSaveMark right) noexcept {
     return static_cast<uint8>(left) >= static_cast<uint8>(right) ? left : right;
@@ -73,14 +94,29 @@ ShellSparksSave::ShellSparksSave(Allocator& allocator, ProjectBuildProcess& proc
                                  ShellTryoutScripts scripts, StringView tool, StringView sdkRoot,
                                  ErrorCode toolProblem) noexcept
     : allocator_(allocator), scripts_(scripts), tool_(tool), sdkRoot_(sdkRoot),
-      toolProblem_(toolProblem), compile_(process), sourceFolders_(allocator),
-      scanFolders_(allocator) {
+      toolProblem_(toolProblem), compile_(process), output_(allocator), diagnostics_(allocator),
+      sourceFolders_(allocator), scanFolders_(allocator) {
 }
 
 ShellSparksSave::~ShellSparksSave() noexcept {
-    // 자식은 process 소멸이 끝낸다(자손 포함 — PlatformProjectBuildProcess).
+    // 도는 compile은 정상 취소로 멈추고 끝을 기다린다(32.122절 M1 — 도구를 죽이면 잠금 파일이
+    // 남는다). 상한 안에 끝나지 않으면 process 소멸이 자손까지 끝낸다.
     if (compile_.State() == ProjectRebuildState::Running) {
-        Log::Warning(LogSparksSave, "The Sparks compile is stopped because the shell closes");
+        Log::Info(LogSparksSave, "Waiting for the Sparks compile to stop before the shell closes");
+        compile_.Cancel();
+        compile_.WaitToFinish(*this, SparksSaveCloseWaitMilliseconds);
+        if (compile_.State() == ProjectRebuildState::Running) {
+            Log::Warning(LogSparksSave,
+                         "The Sparks compile did not stop within {Seconds} s and is ended; if the "
+                         "next compile reports a held lock, delete the lock file it names",
+                         SparksSaveCloseWaitMilliseconds / SparksSaveMillisecondsPerSecondCount);
+        }
+    }
+
+    // 도는 compile의 진행 작업은 취소로 끝낸다(handle 소멸의 Abandoned Warning을 겹쳐 남기지
+    // 않는다).
+    if (task_.IsValid()) {
+        (void)task_.Finish(ProgressOutcome::Cancelled);
     }
 
     watcher_.Close();
@@ -93,12 +129,18 @@ Result<void> ShellSparksSave::Start(SparksSaveMode mode) noexcept {
 
     started_ = true;
     mode_ = mode;
-    if (mode == SparksSaveMode::Off || scripts_.projectDirectory.IsEmpty() ||
-        scripts_.projectName.IsEmpty() || scripts_.configuration.IsEmpty()) {
+    if (mode == SparksSaveMode::Off) {
+        return Result<void>::Success();
+    }
+
+    if (scripts_.projectDirectory.IsEmpty() || scripts_.projectName.IsEmpty() ||
+        scripts_.configuration.IsEmpty()) {
+        offReason_ = SparksSaveOffReason::NoProject;
         return Result<void>::Success();
     }
 
     if (tool_.IsEmpty()) {
+        offReason_ = SparksSaveOffReason::NoTool;
         Log::Info(LogSparksSave,
                   "Sparks scripts are not compiled on save: no SDK build tool was found ({Error})",
                   ErrorCodeName(toolProblem_));
@@ -106,6 +148,7 @@ Result<void> ShellSparksSave::Start(SparksSaveMode mode) noexcept {
     }
 
     enabled_ = true;
+    offReason_ = SparksSaveOffReason::None;
     // 감시를 먼저 연다(기준 훑기와 감시 사이의 바뀜을 놓치지 않게).
     if (mode == SparksSaveMode::Watched) {
         if (const platform::FileStatus opened = watcher_.Open(
@@ -115,7 +158,7 @@ Result<void> ShellSparksSave::Start(SparksSaveMode mode) noexcept {
                          "Sparks sources under {Directory} are not watched ({Error}); save compile "
                          "is off",
                          scripts_.projectDirectory, ErrorCodeName(FileErrorCode(opened)));
-            enabled_ = false;
+            Disable(SparksSaveOffReason::NotWatched);
             return Result<void>::Success();
         }
     }
@@ -167,7 +210,7 @@ SparksSaveMark ShellSparksSave::NoteChange(const platform::DirectoryChange& chan
         Log::Warning(LogSparksSave,
                      "The project folder {Directory} was removed; save compile is off",
                      scripts_.projectDirectory);
-        Disable();
+        Disable(SparksSaveOffReason::FolderRemoved);
         return SparksSaveMark::None;
     default:
         mark = StrongerSparksSaveMark(
@@ -195,10 +238,26 @@ void ShellSparksSave::Mark(SparksSaveMark mark, double nowSeconds) noexcept {
 
     mark_ = StrongerSparksSaveMark(mark_, mark);
     markedAt_ = nowSeconds;
+    // 새 변경 표시(저장 사건·명령)는 사용자 취소의 멈춤을 푼다(c2-D3). 확인 표시(감시 넘침·Poll
+    // 실패·종류 모르는 지우기)는 풀지 않는다(32.122절 S1).
+    if (mark == SparksSaveMark::Change) {
+        suspended_ = false;
+    }
 }
 
 void ShellSparksSave::Tick(double nowSeconds) noexcept {
     lastNow_ = nowSeconds;
+    // 진행 작업의 Cancel이다(c2-D3 — HoldForRebuild와 같은 취소). 원천은 compile되지 않았으므로
+    // 변경 표시를 남기고, 새 표시나 CompileNow까지 자동 compile을 멈춘다.
+    if (task_.IsValid() && !cancelHandled_ && compile_.State() == ProjectRebuildState::Running &&
+        task_.Token().IsCancellationRequested()) {
+        cancelHandled_ = true;
+        Log::Info(LogSparksSave, "The Sparks compile was cancelled");
+        compile_.Cancel();
+        Mark(SparksSaveMark::Change, nowSeconds);
+        suspended_ = true;
+    }
+
     // 취소한 compile도 끝까지 거둔다(꺼진 뒤에도 — 자식 종료를 본다).
     if (compile_.State() == ProjectRebuildState::Running) {
         compile_.Pump(*this);
@@ -222,7 +281,7 @@ void ShellSparksSave::Tick(double nowSeconds) noexcept {
         Mark(SparksSaveMark::Change, nowSeconds);
     }
 
-    if (held_ || !IsToolIdle() || mark_ == SparksSaveMark::None ||
+    if (held_ || suspended_ || !IsToolIdle() || mark_ == SparksSaveMark::None ||
         nowSeconds - markedAt_ < SparksSaveQuietSeconds) {
         return;
     }
@@ -231,7 +290,13 @@ void ShellSparksSave::Tick(double nowSeconds) noexcept {
 }
 
 void ShellSparksSave::CompileNow() noexcept {
-    if (!enabled_ || held_ || !IsToolIdle()) {
+    if (!enabled_) {
+        return;
+    }
+
+    // Play·명령은 사용자 취소의 멈춤을 푼다(c2-D3 — 남은 표시는 지금이나 끝난 뒤 돈다).
+    suspended_ = false;
+    if (held_ || !IsToolIdle()) {
         return;
     }
 
@@ -243,6 +308,15 @@ void ShellSparksSave::CompileNow() noexcept {
     if (mark_ != SparksSaveMark::None) {
         Settle();
     }
+}
+
+void ShellSparksSave::CompileScripts() noexcept {
+    if (!enabled_) {
+        return;
+    }
+
+    Mark(SparksSaveMark::Change, lastNow_);
+    CompileNow();
 }
 
 void ShellSparksSave::HoldForRebuild() noexcept {
@@ -259,13 +333,200 @@ void ShellSparksSave::ReleaseRebuild() noexcept {
     held_ = false;
 }
 
-void ShellSparksSave::OnOutputLine(StringView, bool) noexcept {
-    // 줄은 ProjectRebuild가 LogSparksSave로 Output Log에 보낸다.
+void ShellSparksSave::OnOutputLine(StringView line, bool truncated) noexcept {
+    // 구조 모드라 ProjectRebuild는 줄을 로그에 쓰지 않는다(32.119절 c1-D2) — 여기서 사건별로
+    // 남긴다.
+    if (truncated) {
+        Log::Error(LogSparksSave, "A Sparks compile output line was cut at {Bytes} bytes: {Line}",
+                   line.ByteCount(), line);
+        diagnostics_.MarkIncomplete();
+        return;
+    }
+
+    const uint32 outOfMemoryBefore = output_.OutOfMemoryCount();
+    switch (output_.Parse(line)) {
+    case SparksCompileLineKind::Diagnostic:
+        HandleDiagnosticLine();
+        break;
+    case SparksCompileLineKind::Progress:
+        SetProgressStage(output_.Progress());
+        break;
+    case SparksCompileLineKind::Result:
+        // 판정은 끝에 파서 요약으로 한다.
+        break;
+    case SparksCompileLineKind::Log: {
+        const SparksCompileLogView& event = output_.LogEvent();
+        switch (event.level) {
+        case SparksCompileLogLevel::Info:
+            Log::Info(LogSparksSave, "{Message}", event.message);
+            break;
+        case SparksCompileLogLevel::Warning:
+            Log::Warning(LogSparksSave, "{Message}", event.message);
+            break;
+        case SparksCompileLogLevel::Error:
+            Log::Error(LogSparksSave, "{Message}", event.message);
+            break;
+        }
+
+        break;
+    }
+    case SparksCompileLineKind::Unparsed:
+        HandleUnparsedLine(line, outOfMemoryBefore);
+        break;
+    }
+}
+
+void ShellSparksSave::HandleDiagnosticLine() noexcept {
+    const SparksCompileDiagnosticView& diagnostic = output_.Diagnostic();
+    ++diagnosticLines_;
+    if (auto added = diagnostics_.Add(diagnostic); !added) {
+        Log::Error(LogSparksSave, "A Sparks diagnostic could not be kept ({Error})",
+                   ErrorCodeName(added.Error()));
+    }
+
+    StringBuilder<SparksSaveDiagnosticTextBytes> text(allocator_);
+    if (auto written = AppendSparksDiagnosticText(text, diagnostic); !written) {
+        Log::Error(LogSparksSave,
+                   "A Sparks diagnostic {Code} could not be written to the log ({Error})",
+                   diagnostic.code, ErrorCodeName(written.Error()));
+        return;
+    }
+
+    Log::Error(LogSparksSave, "{Diagnostic}", text.View());
+}
+
+void ShellSparksSave::HandleUnparsedLine(StringView line, uint32 outOfMemoryBefore) noexcept {
+    // 취소한 compile의 글 줄(러너의 `ROCKS-BUILD-CANCELLED` 등)은 오류가 아니다. 목록은 버리므로
+    // incomplete 표시도 하지 않는다(32.122절 M1).
+    if (compile_.CancelRequested()) {
+        Log::Info(LogSparksSave, "Output of the cancelled Sparks compile: {Line}", line);
+        return;
+    }
+
+    if (output_.OutOfMemoryCount() != outOfMemoryBefore) {
+        Log::Error(LogSparksSave,
+                   "A Sparks compile output line could not be read ({Error}): {Line}",
+                   ErrorCodeName(ErrorCode::OutOfMemory), line);
+    } else {
+        Log::Error(LogSparksSave, "Unreadable Sparks compile output: {Line}", line);
+    }
+
+    diagnostics_.MarkIncomplete();
 }
 
 void ShellSparksSave::OnFinished(const ProjectRebuild& rebuild) noexcept {
     ++compileCount_;
     lastResult_ = rebuild.State();
+    const bool cancelled = lastResult_ == ProjectRebuildState::Cancelled;
+    const bool succeeded = lastResult_ == ProjectRebuildState::Succeeded;
+    if (!cancelled && output_.SawBuildResult() && output_.BuildDiagnostics() != diagnosticLines_) {
+        Log::Warning(LogSparksSave,
+                     "The Sparks compile reported {Reported} diagnostics but {Received} arrived; "
+                     "the diagnostic list is incomplete",
+                     output_.BuildDiagnostics(), diagnosticLines_);
+        diagnostics_.MarkIncomplete();
+    }
+
+    // 취소했거나 build result 없이 실패한 끝(인자 오류·러너 예외·도구 충돌)은 앞 목록을 둔다.
+    // 성공했는데 result가 없으면(패키지 없음 — 도구를 돌지 않았다) 빈 목록을 확정한다(32.121절 N1).
+    if (cancelled || (!output_.SawBuildResult() && !succeeded)) {
+        diagnostics_.Abandon();
+    } else {
+        diagnostics_.Commit();
+    }
+
+    FinishProgress(rebuild);
+}
+
+void ShellSparksSave::BeginProgress() noexcept {
+    const Text title(SparksCompileProgressTitle);
+    ProgressTaskDesc desc;
+    desc.title = &title;
+    desc.presentation = ProgressPresentation::Background;
+    desc.cancel = ProgressCancel::UserCancellable;
+    auto begun = ProgressHub::Get().Begin(desc);
+    if (!begun) {
+        // hub를 켜지 않은 호스트(시험·도구)는 정상 구성이다.
+        if (begun.Error() == ErrorCode::NotReady) {
+            Log::Debug(LogSparksSave, "The progress hub is off; the Sparks compile runs without "
+                                      "progress");
+        } else if (!progressWarned_) {
+            progressWarned_ = true;
+            Log::Warning(LogSparksSave,
+                         "The Sparks compile progress could not start ({Error}); compiles run "
+                         "without progress",
+                         ErrorCodeName(begun.Error()));
+        }
+
+        return;
+    }
+
+    task_ = Move(begun.Value());
+}
+
+void ShellSparksSave::SetProgressStage(const SparksCompileProgress& progress) noexcept {
+    if (!task_.IsValid()) {
+        return;
+    }
+
+    Text message;
+    switch (progress.stage) {
+    case SparksCompileStage::Load:
+        message = Text(SparksCompileLoadingText);
+        break;
+    case SparksCompileStage::Compile:
+        message = Text(SparksCompileCompilingText);
+        break;
+    case SparksCompileStage::Issue:
+        message = Text(SparksCompileIssuingText);
+        break;
+    case SparksCompileStage::Write:
+        message = progress.total == 0
+                      ? Text(SparksCompileWritingText)
+                      : Text::Format(SparksCompileWritingCountText,
+                                     {{"Done", progress.done}, {"Total", progress.total}});
+        break;
+    }
+
+    if (auto set = task_.SetMessage(message); !set) {
+        Log::Warning(LogSparksSave,
+                     "The Sparks compile progress message could not change ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
+}
+
+void ShellSparksSave::FinishProgress(const ProjectRebuild& rebuild) noexcept {
+    if (!task_.IsValid()) {
+        return;
+    }
+
+    Result<void> finished = Result<void>::Success();
+    switch (rebuild.State()) {
+    case ProjectRebuildState::Succeeded:
+        finished = task_.Finish(ProgressOutcome::Succeeded);
+        break;
+    case ProjectRebuildState::Cancelled:
+        finished = task_.Finish(ProgressOutcome::Cancelled);
+        break;
+    default: {
+        // 사유: build result의 진단 수, 마지막 error log, 마지막 해석하지 못한 줄, 실행 실패 글 순.
+        const Text detail =
+            output_.SawBuildResult() && output_.BuildDiagnostics() > 0
+                ? Text::Format(SparksCompileErrorsText, {{"Count", output_.BuildDiagnostics()}})
+                : Text::FromValue(!output_.LastErrorLog().IsEmpty()  ? output_.LastErrorLog()
+                                  : !output_.LastProblem().IsEmpty() ? output_.LastProblem()
+                                                                     : rebuild.FailureText());
+        finished = task_.Finish(ProgressOutcome::Failed, detail);
+        break;
+    }
+    }
+
+    if (!finished) {
+        Log::Warning(LogSparksSave, "The Sparks compile progress could not finish ({Error})",
+                     ErrorCodeName(finished.Error()));
+    }
+
+    task_ = ProgressTaskHandle();
 }
 
 void ShellSparksSave::PollWatch(double nowSeconds) noexcept {
@@ -385,7 +646,8 @@ void ShellSparksSave::StartCompile() noexcept {
                                         .projectName = scripts_.projectName,
                                         .configuration = scripts_.configuration,
                                         .command = ProjectToolCommand::Sparks,
-                                        .log = &LogSparksSave};
+                                        .log = &LogSparksSave,
+                                        .structuredOutput = true};
     if (auto started = compile_.Start(request); !started) {
         // 도구를 시작하지 못한 까닭(Failed)은 ProjectRebuild가 남겼다. 입력이 칸을 넘는 등 그 앞의
         // 거부는 여기서 남긴다. 다음 저장이 다시 돈다.
@@ -402,11 +664,20 @@ void ShellSparksSave::StartCompile() noexcept {
 
         ++compileCount_;
         lastResult_ = ProjectRebuildState::Failed;
+        return;
     }
+
+    output_.BeginCompile();
+    diagnostics_.BeginCompile();
+    diagnosticLines_ = 0;
+    cancelHandled_ = false;
+    BeginProgress();
 }
 
-void ShellSparksSave::Disable() noexcept {
+void ShellSparksSave::Disable(SparksSaveOffReason reason) noexcept {
     enabled_ = false;
+    offReason_ = reason;
+    suspended_ = false;
     mark_ = SparksSaveMark::None;
     startupMark_ = false;
 }

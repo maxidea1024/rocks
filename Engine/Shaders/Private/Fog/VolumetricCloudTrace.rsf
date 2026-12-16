@@ -188,7 +188,8 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     const float2 viewUv = scenePixel * invRenderSize;
     const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
     // reversed-Z 근평면(장치 깊이 1) 점이다 — 먼 평면(0)은 무한 원평면에서 w가 0이다. 카메라가 translated 원점이다.
-    const float4 nearPoint = mul(float4(ndc, VolumetricCloudNearDeviceDepth, 1.0), clipToTranslatedWorld);
+    // TAA jitter를 뺀 행렬이다(UE 추적 view — 44.5c절).
+    const float4 nearPoint = mul(float4(ndc, VolumetricCloudNearDeviceDepth, 1.0), cloudClipToTranslatedWorld);
     const float3 direction = normalize(nearPoint.xyz / nearPoint.w);
 
     VolumetricCloudInputs = (MaterialInputs)0;
@@ -210,9 +211,11 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
     VolumetricCloudUpdate(direction, 0.0);
 
     // 1/2 깊이의 깊이 버퍼 거리(UE :612–617 — device Z ≥ 1e-12, km는 65504에서 자름)다.
-    const int2 depthPixel = int2(tracePixel * cloudTraceDepthMap.x + cloudTraceDepthMap.yz);
+    // 1/2 깊이 크기 안으로 자른다(UE SceneDepthTextureMinMaxCoord — 1/2 크기가 홀수면 마지막 texel의 오프셋 1 자리가 밖이다).
+    const int2 depthPixel = min(int2(tracePixel * cloudTraceDepthMap.x + cloudTraceDepthMap.yz),
+                                int2(cloudReconstructSize.xy) - int2(1, 1));
     const float deviceZ = max(sceneDepth.Load(int3(depthPixel, 0)), 0.000000000001);
-    const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    const float4 depthPoint = mul(float4(ndc, deviceZ, 1.0), cloudClipToTranslatedWorld);
     const float depthKm = min(length(depthPoint.xyz / depthPoint.w) * VolumetricCloudCentimetersToKilometers, VolumetricCloudMaxHalfFloat);
     const float depthCm = depthKm * VolumetricCloudKilometersToCentimeters;
 

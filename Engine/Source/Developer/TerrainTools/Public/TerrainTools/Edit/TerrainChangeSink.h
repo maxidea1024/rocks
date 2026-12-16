@@ -35,8 +35,9 @@ public:
     virtual ~TerrainChangeSink() = default;
 
     // 쓰기가 component 하나의 평면을 바꾸기 전에 부른다. 실패를 돌려주면 쓰기는 그 오류로 끝나고
-    // 아무 평면도 바꾸지 않는다(에디터 sink는 열린 Transaction이 없으면 InvalidState — 조용히
-    // 기록 없이 쓰지 않는다). change의 span은 이 호출 동안만 유효하다.
+    // 아무 평면도 바꾸지 않는다(에디터 sink는 열린 Transaction이 없으면 NotFound,
+    // change.component가 null이면 InvalidArgument — 조용히 기록 없이 쓰지 않는다). change의 span은
+    // 이 호출 동안만 유효하다.
     virtual Result<void> RecordChange(const TerrainChangeRecord& change) noexcept = 0;
 
     // edit layer 조작이 component의 layer 항목을 넣거나 빼기 전에 부른다(5.5절 TN2d2). 실패를

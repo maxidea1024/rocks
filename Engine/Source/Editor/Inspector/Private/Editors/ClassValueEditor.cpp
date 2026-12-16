@@ -21,7 +21,8 @@ struct ClassEdit {
 
     FieldHandle handle;
     Array<InspectorTypeChoice> choices;
-    // 콤보 선택지다(["None"] + 후보 표시 이름 — choices의 글자를 가리킨다).
+    // 콤보 선택지 값이다(["None"] + 후보 표시 이름 원문 — choices Text의 SourcePattern을
+    // 가리킨다).
     Array<StringView> views;
     // "None" 선택지가 있는지다(0번).
     bool clearable = true;
@@ -99,8 +100,9 @@ Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexce
         (void)state.views.TryPushBack(NoneClassOption);
     }
 
+    // 선택지 값은 원문 표시 이름이고 보이는 문구는 그 Text다(labelFor — LZ5a3b2).
     for (const InspectorTypeChoice& choice : state.choices) {
-        (void)state.views.TryPushBack(choice.displayName.View());
+        (void)state.views.TryPushBack(choice.displayName.SourcePattern());
     }
 
     auto combo =
@@ -119,7 +121,7 @@ Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexce
                  shared->Selected(index, cause);
              }),
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
-             return InspectorComboOptionText(shared->views.View(), index, shared->clearable);
+             return InspectorTypeComboText(shared->choices.View(), index, shared->clearable);
          })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());

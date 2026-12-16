@@ -28,6 +28,17 @@ public:
     //                     .makeHeader = ComboBox::MakeHeader::CreateRaw(this,
     //                     &Owner::MakeSearch)});
     using MakeHeader = Delegate<Result<SharedPtr<Element>>()>;
+    // 펼침 목록 행을 꾸민다(Docs/Design/UiToolkit 31.7절 개정 3): 행을 만들어 내용을 넣은 뒤 목록에
+    // 붙이기 전에 (선택지 번호, 행)으로 부른다. 행에 거는 것(툴팁 등)을 위한 자리다 — 내용은
+    // HitTestInvisible이라 hover·누름은 행이 받는다. 실패를 돌려주면 목록을 열지 못한다(그 오류).
+    // 행은 목록이 닫히면 버려지므로 행을 붙잡지 않는다. 캡처한 대상은 콤보보다 오래 살아야 한다.
+    //
+    // 사용 예:
+    //   .decorateRow = ComboBox::DecorateRow::CreateLambda(
+    //       [this](usize index, Element& row) noexcept {
+    //           return SetTextToolTip(row, allocator_, shaper_, tips_[index]);
+    //       })
+    using DecorateRow = Delegate<Result<void>(usize, Element&)>;
     struct Args {
         usize count = 0;
         int32 selected = -1;
@@ -37,6 +48,8 @@ public:
         Delegate<void(int32, SelectionCause)> onSelectionChanged{};
         Delegate<void()> onOpening{};
         float maxListHeight = 450;
+        // 비우면 행을 꾸미지 않는다.
+        DecorateRow decorateRow{};
         ElementArgs common{};
     };
 
@@ -97,6 +110,7 @@ private:
     WeakPtr<ScrollView> scroll_;
     MakeOption makeOption_;
     MakeHeader makeHeader_;
+    DecorateRow decorateRow_;
     Delegate<bool(usize)> filter_;
     Delegate<void(int32, SelectionCause)> selectionChanged_;
     usize count_ = 0;

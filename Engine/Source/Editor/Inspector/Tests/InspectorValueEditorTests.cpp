@@ -2,6 +2,7 @@
 
 #include "../Private/Editors/ValueEditorSupport.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Platform/PlatformMath.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -171,9 +172,10 @@ TEST(InspectorValueEditors_DefaultElementsShowValues) {
     auto mode = setup.Make(fixture, ModeRow);
     const auto* combo = ui::ElementCast<ui::TextComboBox>(mode.Get());
     REQUIRE(combo != nullptr);
-    CHECK(combo->OptionCount() == 2u);
+    CHECK(combo->OptionCount() == 3u);
     CHECK(combo->OptionAt(0) == StringView("Idle"));
     CHECK(combo->OptionAt(1) == StringView("Running"));
+    CHECK(combo->OptionAt(2) == StringView("Paused"));
     CHECK(combo->SelectedIndex() == 1);
     // struct 머리는 빈 칸이다.
     auto range = setup.Make(fixture, RangeRow);

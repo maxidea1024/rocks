@@ -25,7 +25,9 @@
 #include "ShellExitPrompts.h"
 #include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
+#include "ShellSparksCommands.h"
 #include "ShellSparksDictionary.h"
+#include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
@@ -516,7 +518,7 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
     }
 }
 
-// 메뉴 등록부 검사다(25장 STD83). 막대 메뉴에 등록부 `Shell.MainMenu`의 셸 메뉴 넷이 같은
+// 메뉴 등록부 검사다(25장 STD83). 막대 메뉴에 등록부 `Shell.MainMenu`의 셸 메뉴 다섯이 같은
 // 순서로 있고 Help가 맨 끝이다. 기능 모듈 막대 메뉴(LevelEditor Select — 36장 36.3절 18)는 그
 // 사이에 오며, 열어 `MainMenu<이름 끝 마디>.ppm`으로 캡처한다. 시험 소유자가 File에 묶음을 Before
 // `Exit`로 더하면 그 항목이 Exit 묶음 앞에 놓이고, File을 실제로 열 수 있으며(동적 묶음·동작 항목
@@ -525,7 +527,7 @@ void CheckModuleBarMenus(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
 void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMenuBar& menuBar,
                        MenuRegistry& menus, Allocator& allocator, const auto& expect) noexcept {
     const StringView shellBar[] = {ShellFileMenuName, ShellEditMenuName, ShellWindowMenuName,
-                                   ShellHelpMenuName};
+                                   ShellToolsMenuName, ShellHelpMenuName};
     constexpr usize shellCount = sizeof(shellBar) / sizeof(shellBar[0]);
     Array<MenuBarItem> items(allocator);
     const bool collected = static_cast<bool>(menus.CollectBarMenus(ShellMainMenuName, items));
@@ -538,7 +540,7 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellMen
 
     expect(collected && matched == shellCount && !items.IsEmpty() &&
                items[items.Size() - 1].menu == ShellHelpMenuName,
-           "the registry main menu has File, Edit, Window and Help in order, Help last");
+           "the registry main menu has File, Edit, Window, Tools and Help in order, Help last");
     const usize barCount = items.Size();
     ui::MenuBar* bar = menuBar.Current();
     expect(bar != nullptr && bar->MenuCount() == barCount,
@@ -654,11 +656,14 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
     const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
     const ui::CommandSet* playWorld = commands.FindSet(PlayWorldCommandSetName);
+    const ui::CommandSet* sparks = commands.FindSet(SparksCommandSetName);
     // 셸 셋이 먼저 오르고 기능 모듈 셋(Strata.AssetBrowser 등 — 셸은 이름을 모른다)이 뒤따른다.
     expect(commands.SetCount() >= ShellCommandSetCount && commands.SetAt(0).set == generic &&
                commands.SetAt(1).set == mainFrame && commands.SetAt(2).set == assetEditor &&
-               commands.SetAt(3).set == playWorld && generic != nullptr && mainFrame != nullptr &&
-               assetEditor != nullptr && playWorld != nullptr &&
+               commands.SetAt(3).set == playWorld && commands.SetAt(4).set == sparks &&
+               generic != nullptr && mainFrame != nullptr && assetEditor != nullptr &&
+               playWorld != nullptr && sparks != nullptr &&
+               sparks->Find(SparksCompileScriptsCommand) != nullptr &&
                assetEditor->Find(AssetEditorSaveCommand) != nullptr &&
                playWorld->Find(PlayWorldPlayCommand) != nullptr &&
                playWorld->Find(PlayWorldStopCommand) != nullptr &&
@@ -666,8 +671,8 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
                playWorld->Find(PlayWorldPauseCommand) != nullptr &&
                playWorld->Find(PlayWorldResumeCommand) != nullptr &&
                playWorld->Find(PlayWorldSkipCommand) != nullptr,
-           "the command registry starts with the Generic, MainFrame, AssetEditor and "
-           "PlayWorld sets");
+           "the command registry starts with the Generic, MainFrame, AssetEditor, PlayWorld "
+           "and Sparks sets");
     // Generic 편집 명령과 UE 기본 단축키다(Docs/Design/NodeGraph 11.4.8절 GD-V61 — Delete 보조
     // BackSpace).
     const auto defaults = [generic](Guid id) noexcept {
@@ -2204,6 +2209,38 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
     (void)DrawShellFrames(windows);
 }
 
+// 메뉴 outline에 이름 붙은 항목이 있는지다.
+bool OutlineHasSelfTestEntry(MenuRegistry& menus, Allocator& allocator, StringView menu,
+                             StringView entry) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!menus.Outline(menu, outline)) {
+        return false;
+    }
+
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind == MenuOutlineKind::Entry && item.name == entry) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 상태 표시줄 도구 막대 검사다(ScriptRuntime 32.121절 c2-D5·c2-D6): 막대가 지어졌고(다시 짓기 대기
+// 없음) Compile Sparks Scripts 단추가 블록으로 있으며, Tools › Programming과 상태 표시줄 Compile
+// 묶음에 같은 항목이 있다.
+void CheckStatusBarToolBar(const ShellStatusBarToolBar& statusToolBar, MenuRegistry& menus,
+                           Allocator& allocator, const auto& expect) noexcept {
+    const ui::ToolBar* bar = statusToolBar.Current();
+    expect(bar != nullptr && !statusToolBar.IsRebuildPending() && bar->BlockCount() >= 1,
+           "the status bar tool bar is built with the Compile Sparks Scripts button");
+    expect(
+        OutlineHasSelfTestEntry(menus, allocator, ShellToolsMenuName, ShellCompileScriptsEntry) &&
+            OutlineHasSelfTestEntry(menus, allocator, ShellStatusBarToolBarName,
+                                    ShellCompileScriptsEntry),
+        "Tools and the status bar tool bar have the Compile Sparks Scripts entry");
+}
+
 // 주 툴바 검사다(20.11절 STD164–STD166): 툴바 줄이 독 영역 위에 있고, 왼쪽 툴바 블록이 Save
 // Current Level 명령·Browse Level·구분선·Play·Resume·Pause·Skip·Stop 명령(레벨이 없어 모두 꺼지고
 // Play·Skip·Stop만 보임 — 35.14절 4) 순이며, 오른쪽 툴바에 Settings 콤보가 있다.
@@ -2499,8 +2536,9 @@ int32 RunShellSelfTest(
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
     ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
-    ShellExitPrompts& exits, ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary,
-    ShellTryout& tryout, const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
+    const ShellStatusBarToolBar& statusToolBar, ShellExitPrompts& exits,
+    ShellSaveContent* saveContent, ShellSparksDictionary& sparksDictionary, ShellTryout& tryout,
+    const ShellAssetSource& assetSource, ModuleLoader& modules) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -2530,6 +2568,7 @@ int32 RunShellSelfTest(
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
+    CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetWindows,
