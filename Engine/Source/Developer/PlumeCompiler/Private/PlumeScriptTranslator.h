@@ -213,6 +213,10 @@ private:
     // (이미 보고했다).
     uint32 ReadBindingName(uint32 frame, Name binding, PlumeTypeId type, uint32 head, Guid id,
                            Name pin) noexcept;
+    // MapGet 출력 key의 기본값 핀이 숨는가(UE SynchronizeDefaultInputPin): `Engine.` 이름이거나
+    // variable(노드 틀 표 항목)의 원래 모드가 Binding·FailIfPreviouslyNotSet이다. 빈 binding 등으로
+    // Value처럼 읽어도 숨는다(MapGetMode의 실효 모드가 아니다). variable이 없으면 표 항목이 없다.
+    bool DefaultPinHidden(Name key, const PlumeCompileVariable* variable) const noexcept;
 
     // 매개변수 맵(PlumeScriptTranslatorMap.cpp).
     uint32 ReadParameter(Name name, PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
@@ -221,7 +225,9 @@ private:
     // 읽는가.
     bool ReadsAttribute(StringView text) const noexcept;
     // 읽기 규칙 1·2(사슬의 쓰기, 떨어진 값 기록)다. 찾으면 true이고 타입이 다르면 TypeMismatch를
-    // 남기고 value는 오류 값이다.
+    // 남기고 value는 오류 값이다. 보이는 기본값 핀 노드 맵 읽기(recordHidden_ 거짓, 코드 읽기
+    // 아님)가 떨어진 값 기록을 읽으면 그 이름 기록의 숨은 표지를 내린다(UE 7896 — 읽기마다 기록,
+    // bDefaultExplicit |=).
     bool ReadWritten(Name name, PlumeTypeId type, uint32 head, Guid node, Name pin,
                      uint32& value) noexcept;
     // 기본값으로 정한 읽기 값을 암시 쓰기 표에 남기고 그 값을 돌려준다(오류 값은 남기지 않음).
@@ -720,8 +726,9 @@ private:
     // readDefaultNode_가 FrontNone, 6.12.13절 PU4f1b).
     uint32 readDefaultNode_ = FrontNone;
     Name readDefaultPin_;
-    // 참이면 RecordImplicit이 남기는 기록이 숨은 기본값 핀 읽기다(FrontMapEntry::hidden —
-    // LowerMapGet이 Value가 아닌 모드 읽기 동안 둔다, 06.12.16 PU4f2c1).
+    // 참이면 지금 읽기가 숨은 기본값 핀 읽기다: RecordImplicit이 남기는 기록이 숨은 기록이고
+    // ReadWritten이 기록 표지를 내리지 않는다(FrontMapEntry::hidden — LowerMapGet이
+    // DefaultPinHidden으로 둔다, 06.12.16 PU4f2c1).
     bool recordHidden_ = false;
     Array<FrontAttribute> attributes_;
     // 번역 틀(0번은 단계 틀 — 6.12.7절).
