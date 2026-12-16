@@ -13,7 +13,8 @@
 // 쿠킹 레벨 데이터 hook 시험이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절 — TNR13b1):
 // 생성 코드가 모든 빌드의 칸을 채우고(파생은 기반 hook), hook 유무(노드·타입 — 등록되지 않은 형
 // NotFound), 노드 함수가 byte를 넘기고 hook 없음 NotFound(로그 없음)·hook 오류(Error 로그와 그
-// 오류)·무효 handle 오류다. 손 함수표의 빈 칸은 등록이 기반에서 물려받는다.
+// 오류)·무효·낡은 handle 오류(로그 없음)이고, hook은 노드 함수가 연 접근 범위 안에서 불린다. 손
+// 함수표의 빈 칸은 등록이 기반 사슬에서 물려받는다(3단).
 using namespace rocks;
 namespace cooked_level_data_tests_file {
 
@@ -21,6 +22,7 @@ namespace {
 
 using reflection_fixture::CookedLevelHolder;
 using reflection_fixture::CookedLevelHolderChild;
+using reflection_fixture::CookedLevelHolderGrandchild;
 using reflection_fixture::CookedLevelPlain;
 using reflection_fixture::CookedLevelPoison;
 
@@ -65,6 +67,7 @@ struct CookedLevelFixture {
 
         return GeneratedType<CookedLevelHolder>::Register(types) &&
                GeneratedType<CookedLevelHolderChild>::Register(types) &&
+               GeneratedType<CookedLevelHolderGrandchild>::Register(types) &&
                GeneratedType<CookedLevelPlain>::Register(types);
     }
 
@@ -114,6 +117,13 @@ TEST(CookedLevelData_HookPresence) {
     REQUIRE(fixture.Start());
     CHECK(GeneratedType<CookedLevelHolder>::Ops().readCookedLevelData != nullptr);
     CHECK(GeneratedType<CookedLevelPlain>::Ops().readCookedLevelData == nullptr);
+    // 파생의 생성 코드도 기반 private hook을 본다(GeneratedType은 모든 리플렉션 형의 friend다).
+    CHECK(GeneratedType<CookedLevelHolderChild>::Ops().readCookedLevelData != nullptr);
+    CHECK(GeneratedType<CookedLevelHolderGrandchild>::Ops().readCookedLevelData != nullptr);
+    auto grandchildType =
+        TypeHasCookedLevelData(fixture.types, TypeIdOf<CookedLevelHolderGrandchild>());
+    REQUIRE(grandchildType);
+    CHECK(grandchildType.Value());
     RootRef<CookedLevelHolder> holder = fixture.Make<CookedLevelHolder>();
     RootRef<CookedLevelHolderChild> child = fixture.Make<CookedLevelHolderChild>();
     RootRef<CookedLevelPlain> plain = fixture.Make<CookedLevelPlain>();
@@ -152,6 +162,9 @@ TEST(CookedLevelData_ReadNode) {
     CookedLevelHolder* read = fixture.Holder(holder.Handle());
     REQUIRE(read != nullptr);
     CHECK(read->reads == 1 && SameBytes(read->cooked.View(), Span<const uint8>(bytes, 3)));
+    // 시험은 접근 범위를 열지 않는다 — hook이 본 문맥은 노드 함수가 연 범위다.
+    CHECK(read->scope == fixture.access.context);
+    CHECK(!ObjectAccessScope::Current());
     REQUIRE(ReadNodeCookedLevelData(fixture.registry, fixture.access, holder.Handle(),
                                     Span<const uint8>()));
     CHECK(read->reads == 2 && read->cooked.IsEmpty());
@@ -162,6 +175,15 @@ TEST(CookedLevelData_ReadNode) {
     REQUIRE(childRead != nullptr);
     CHECK(childRead->reads == 1 &&
           SameBytes(childRead->cooked.View(), Span<const uint8>(bytes, 1)));
+
+    RootRef<CookedLevelHolderGrandchild> grandchild = fixture.Make<CookedLevelHolderGrandchild>();
+    REQUIRE(!grandchild.Handle().IsNull());
+    REQUIRE(ReadNodeCookedLevelData(fixture.registry, fixture.access, grandchild.Handle(),
+                                    Span<const uint8>(bytes, 2)));
+    CookedLevelHolder* grandchildRead = fixture.Holder(grandchild.Handle());
+    REQUIRE(grandchildRead != nullptr);
+    CHECK(grandchildRead->reads == 1 &&
+          SameBytes(grandchildRead->cooked.View(), Span<const uint8>(bytes, 2)));
 
     CHECK(ReadNodeCookedLevelData(fixture.registry, fixture.access, plain.Handle(),
                                   Span<const uint8>(bytes, sizeof(bytes)))
@@ -179,7 +201,28 @@ TEST(CookedLevelData_ReadNode) {
                                    Span<const uint8>(bytes, sizeof(bytes))));
 }
 
-// 등록: 손 함수표의 빈 칸은 기반에서 물려받고, 기반도 비면 비어 있다.
+// 회수된 노드(낡은 handle)는 유무·읽기 모두 같은 조회 오류이고 로그가 없다(호출자가 알린다).
+TEST(CookedLevelData_StaleNode) {
+    SystemAllocator allocator;
+    CookedLevelFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    RootRef<CookedLevelHolder> holder = fixture.Make<CookedLevelHolder>();
+    REQUIRE(!holder.Handle().IsNull());
+    const ObjectHandle stale = holder.Handle();
+    holder.Reset();
+    REQUIRE(fixture.registry.Collect(fixture.access));
+
+    auto hooked = HasCookedLevelData(fixture.registry, fixture.access, stale);
+    const uint8 bytes[] = {0x11};
+    auto read = ReadNodeCookedLevelData(fixture.registry, fixture.access, stale,
+                                        Span<const uint8>(bytes, sizeof(bytes)));
+    REQUIRE(!hooked && !read);
+    CHECK(hooked.Error() == read.Error());
+    CHECK(fixture.Errors() == 0);
+}
+
+// 등록: 손 함수표의 빈 칸은 기반에서 물려받고(사슬을 따라 — 중간 형이 물려받은 칸을 손자가
+// 받는다), 기반도 비면 비어 있다. 생성 칸은 파생도 채우므로 칸을 비운 함수표로 본다.
 TEST(CookedLevelData_HookInheritance) {
     SystemAllocator allocator;
     TypeRegistry fresh(allocator);
@@ -193,6 +236,12 @@ TEST(CookedLevelData_HookInheritance) {
     REQUIRE(base && derived);
     CHECK(base.Value().Ops().readCookedLevelData != nullptr);
     CHECK(derived.Value().Ops().readCookedLevelData == base.Value().Ops().readCookedLevelData);
+    RuntimeTypeOps bareGrandchild = GeneratedType<CookedLevelHolderGrandchild>::Ops();
+    bareGrandchild.readCookedLevelData = nullptr;
+    REQUIRE(fresh.Register(GeneratedType<CookedLevelHolderGrandchild>::Schema(), bareGrandchild));
+    auto grandchild = fresh.Acquire(TypeIdOf<CookedLevelHolderGrandchild>());
+    REQUIRE(grandchild);
+    CHECK(grandchild.Value().Ops().readCookedLevelData == base.Value().Ops().readCookedLevelData);
 
     TypeRegistry empty(allocator);
     RuntimeTypeOps bareBase = GeneratedType<CookedLevelHolder>::Ops();

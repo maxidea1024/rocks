@@ -178,11 +178,15 @@ public:
 ## 7.6 런타임 로드 — 쿠킹 데이터 hook
 
 - 타입 hook `Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept`를 둔다(ObjectRuntime `<Object/CookedLevelData.h>` — 모든 빌드).
-  - MetaCompiler가 `NativeEditData` hook과 같은 방식(이름 찾기가 기반 체인의 가장 가까운 선언, `GeneratedType` 안이라 private hook도 본다)으로 함수표 칸 `RuntimeTypeOps::readCookedLevelData`(모든 빌드의 칸 — `editHooks` 밖)에 싣는다. 빈 칸은 등록이 기반 레코드에서 물려받는다.
+  - MetaCompiler가 `NativeEditData` hook과 같은 방식(이름 찾기가 기반 체인의 가장 가까운 선언, `GeneratedType` 안이라 private hook도 본다)으로 함수표 칸 `RuntimeTypeOps::readCookedLevelData`(모든 빌드의 칸 — `editHooks` 밖)에 싣는다. 파생의 생성 코드도 기반 hook(private 포함)을 찾아 자기 칸을 채운다(같은 hook을 부르는 thunk). 빈 칸(손 함수표·오버로드 묶음)은 등록이 기반 레코드에서 물려받는다.
   - 이름이 같은데 모양(반환·매개변수 참조·noexcept)이 계약과 다르면 `RMC2907` 문구의 생성 `static_assert`다(메타 컴파일러의 생성 코드 검증 `RMC3000` 안에 나온다 — `RMC2906`과 같은 방식).
+    - 감지는 둘 중 하나다. 그 이름의 보이는 선언이 하나뿐이거나(주소를 얻을 수 있다), reader를 참조로 넘기는 호출이 된다. reader는 복사·이동이 없어서 값 매개변수 hook은 호출로 잡히지 않는다. 그래서 선언 하나는 주소로 본다.
+    - 그래서 값 매개변수·다른 매개변수 형식 하나·static 선언도 `RMC2907`이다. 파생이 다른 모양 선언 하나로 기반 hook 이름을 가려도 `RMC2907`이다(기반 hook이 파생 객체에서 조용히 돌지 않게).
+    - 계약 형식이 없는 오버로드 묶음(이름만 같은 함수 여럿)은 hook이 아니다. 칸은 비고, 등록이 기반 hook을 물려준다.
   - reader `CookedLevelDataReader`는 byte(`Bytes()` — hook 동안만 유효)를 준다. 쿠킹 byte의 판 번호는 쿠커와 hook이 함께 정한다(쿠커 판이 바뀌면 처리기 판·행 너겟 키가 바뀌어 옛 쿠킹 byte가 남지 않는다).
   - 노드 하나용 `ReadNodeCookedLevelData(registry, access, node, bytes)`(hook 없음 `NotFound`, 타입 조회·Resolve 오류, hook 오류 그대로와 Error 로그)를 둔다.
   - hook 유무는 둘이다. 노드 handle로 보는 `HasCookedLevelData(registry, access, node)`(로더·대조)와 타입으로 보는 `TypeHasCookedLevelData(types, type)`(쿠커가 실리지 않을 형을 거르는 7.4절 순서 3 — 등록되지 않은 형 `NotFound`).
+  - 로그: hook 없음 `NotFound`와 타입 조회 오류(낡은 handle 등)는 로그 없이 돌려준다. 호출자가 행 키와 함께 알리고 바꾼다(쿠킹: 등록되지 않은 형은 "hook 없음"이 아니라 쿠킹 실패, 로드: `CorruptPackage`). Resolve 오류와 hook 오류는 형 이름·handle과 Error 로그다. hook은 노드 함수가 연 접근 범위 안에서 불린다.
 - **편입 콜백 변경**(LevelAssets — TNR13b): `LevelBodyLoaded::function`이 `Result<void>`를 돌려주게 바꾼다.
   - 실패하면 `AdoptLevelBody`가 `World::AdoptLevel`을 부르지 않고 그 오류로 멈춘다. 만든 객체는 쿠킹 본문 검사 위반 때처럼 장부 밖에 남아 GC가 회수한다(root를 놓는다).
   - 기존 사용처(Tryout 복제 `TryoutLevelCopy`)는 지금처럼 자기 실패를 기록하고 성공을 돌려준다(동작 그대로).

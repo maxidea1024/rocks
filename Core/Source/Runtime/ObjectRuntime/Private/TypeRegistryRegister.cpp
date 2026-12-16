@@ -1325,6 +1325,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         if (record->ops.readCookedLevelData == nullptr) {
             record->ops.readCookedLevelData = base->ops.readCookedLevelData;
         }
+
         // 조상 배치 타입은 스키마 버전이 조상 것이라 기반 마이그레이션을 물려받는다(Prefab
         // 27장 G3 — 기반이 native 파생이면 그 기반이 이미 물려받았다).
         if (record->ops.ancestorFieldLayout && record->ops.migrate == nullptr) {

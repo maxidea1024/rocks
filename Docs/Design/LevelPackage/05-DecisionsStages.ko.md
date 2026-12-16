@@ -95,13 +95,14 @@
 | [WorldEditing](../WorldEditing.ko.md) 4장·2.5절 | 막힌 이유 (a)–(d)의 답(1.2절), WE4 = 이 문서. 4장의 "레벨 에셋 복제의 `ReissueEntityGuids`"를 WE-D17(쓰기 시점 결정적 변환)로, 2.5절의 "PackageWriter 진단"을 4.3절 자리로, "대상 레벨 힌트"를 `entityLevels`로 | 끝(WorldEditing 개정 6) |
 | [Rocks Strata](../RocksStrata/08-Prerequisites.ko.md) 8.5절 | SP-AS2 = 이 문서 | 끝 |
 | [LevelScript](../LevelScript.ko.md) 544행 표 | 레벨 패키지 단계 = 이 문서 | LP3 |
-| [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | 끝(TNR13a — ChangeNotification 개정 23, Strata 40장 개정 19) |
+| [ChangeNotification](../ChangeNotification.ko.md) CN-D30, [Strata](../RocksStrata/40-PeerRequests.ko.md) 40.8절 1 | `NativeEditDataPurpose::LevelSave`(레벨 저장·열기 — 7.3절) | 끝(TNR13a — ChangeNotification 개정 23, Strata 40장 개정 22) |
 | [Terrain](../Terrain/10-StagesRequests.ko.md) 10.2절 TNR13 행·2.3절 | 표 필드 이름 `componentData`, 편집 원천 저장 = `WriteNativeEditData`(용도 `LevelSave`), 쿠커 `LevelComponentDataCooker`, 런타임 hook `ReadCookedLevelData` — Terrain 담당에 알림 | TNR13a 착수 전 |
 
 ## 5.5 개정 기록
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-16 | TNR13b1 구현과 리뷰 반영(7.6절): `ReadCookedLevelData` hook 감지는 선언 하나(주소)나 참조 호출 — 값 매개변수·다른 형식·static·이름 가림은 `RMC2907`, 계약 없는 오버로드 묶음은 hook 아님, 노드 함수 로그 규칙(hook 없음·조회 오류는 호출자가 알림), 접근 범위 |
 | 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |
 | 6 | 2026-12-16 | TNR13a 구현 끝(7장): 키 순 (entity (high, low), subPath byte)과 표 규칙 헤더 `LevelComponentTable.h`, 행 찾기·버리기 API 서명, TNR13a 동안 쿠킹은 행을 모두 뺌(Info), 구현한 시험 목록(7.8절) |
 | 5 | 2026-12-16 | 7장 Actor·Component 데이터(Terrain TNR13 — 방식 (가)): `LevelAsset.componentData` 표, 에디터 byte = native 편집 데이터 hook(용도 `LevelSave`·노드 하나용 함수), 저장 hash 재사용·사본 저장, 열기 대조 실패는 읽기 전용·행 버리기 명령, 쿠커(base 사슬·Cooked 노드만)·행 너겟(이웃 가장자리 키), 런타임 hook `ReadCookedLevelData`·`LevelBodyLoaded` Result·LP9 행 버림. 결정 LP-D17–LP-D25, 단계 TNR13a–c. 설계 교차 검증 1회(필수 5·권장 12·사소 5) 반영 |

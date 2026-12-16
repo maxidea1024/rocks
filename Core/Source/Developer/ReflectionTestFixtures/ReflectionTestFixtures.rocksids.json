@@ -6840,6 +6840,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::CookedLevelHolderGrandchild",
+      "id": "2a1a26e59b194c01abf08534bd87d47b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::CookedLevelPlain",
       "id": "8675db5b20b240918b57c3fd641ff3de",
       "aliases": [],
