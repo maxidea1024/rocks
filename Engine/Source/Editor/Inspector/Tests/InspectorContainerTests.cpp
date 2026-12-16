@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Localization/CodeTextId.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 
 // Inspector 컨테이너 행 시험이다(Docs/Design/RocksStrata 29장 ST6b3b 세부 3·4): 머리·원소 행
@@ -267,9 +268,38 @@ TEST(InspectorContainer_MoreElementsRow) {
     const ui::PropertyGridItem row = Describe(source, more);
     CHECK(row.kind == ui::PropertyGridItemKind::Property);
     CHECK(row.readOnly);
-    CHECK(row.displayName.text.SourcePattern() == StringView("2 more elements"));
+    // 이름은 복수 서식 Loc다(Docs/Design/Localization 6.2절 LZ5a3b1 — 하나면 단수).
+    const TextContextSnapshot sourceContext = TextContextSnapshot::Source();
+    CHECK(ShownText(row.displayName.text, sourceContext, fixture.allocator).View() ==
+          StringView("2 more elements"));
     CHECK(row.persistId == StringView("CommandContainerProbeComponent/Containers/modes/more"));
     CHECK(source.Handle(source.ChildKey(modes, 0)).Type().kind == ValueKind::Enum);
+
+    REQUIRE(fixture.world
+                ->With<CommandContainerProbeComponent>(
+                    probe,
+                    [&](CommandContainerProbeComponent& value) noexcept {
+                        auto popped = value.modes.TryPopBack();
+                        return popped ? Result<void>::Success()
+                                      : Result<void>::Failure(popped.Error());
+                    })
+                .IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 fewer = source.FindKey(ModesRow);
+    REQUIRE(source.ChildCount(fewer) == InspectorMaxElementRows + 1);
+    const ui::PropertyGridItem single =
+        Describe(source, source.ChildKey(fewer, InspectorMaxElementRows));
+    CHECK(ShownText(single.displayName.text, sourceContext, fixture.allocator).View() ==
+          StringView("1 more element"));
+    const CatalogEntry entries[] = {
+        {CodeKeyTextId("Inspector.Rows.MoreElements"),
+         CodeTextSourceRevision("{Count, plural, one {# more element} other {# more elements}}"),
+         "{Count, plural, one {# weiteres Element} other {# weitere Elemente}}"}};
+    const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+    CHECK(ShownText(single.displayName.text, german, fixture.allocator).View() ==
+          StringView("1 weiteres Element"));
+    CHECK(ShownText(row.displayName.text, german, fixture.allocator).View() ==
+          StringView("2 weitere Elemente"));
 }
 
 // Set·Map 행(29장 ST6b3b 세부 4): 머리는 Set·Map 종류, Map 원소 이름은 키 글자(None Name은

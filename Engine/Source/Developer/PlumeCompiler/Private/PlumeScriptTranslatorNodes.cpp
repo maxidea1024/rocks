@@ -5,6 +5,8 @@
 #include <Core/Text/StringBuilder.h>
 #include <Meta/GeneratedType.h>
 #include <NodeGraph/NodePropertyReader.h>
+#include <Plume/PlumeCommonAttributes.h>
+#include <Plume/PlumeEngineConstants.h>
 #include <Plume/PlumeTypeClass.h>
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
@@ -219,10 +221,14 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
         return true;
     }
 
-    // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절).
+    // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절). 이름이
+    // 아는 변수(엔진 상수·흔한 입자 속성 표)면 호출 핀을 보지 않고 매개변수 읽기 규칙으로 읽는다(UE
+    // GetKnownConstant — 06.12.11절 PUD103).
     const uint32 caller = CallerOf(node);
-    const bool parameter =
-        caller != FrontNone && exposed.Value() && inputUsage == PlumeInputUsage::Parameter;
+    const bool known = FindPlumeEngineConstant(nameText.Value()) != nullptr ||
+                       IsPlumeCommonParticleAttribute(nameText.Value());
+    const bool parameter = caller != FrontNone && exposed.Value() &&
+                           inputUsage == PlumeInputUsage::Parameter && !known;
     if (type.type == PlumeTypes::ParameterMap) {
         // 이미터 틀의 맵 뿌리는 EmitterRef InputMap 값(입구 가리기 뒤)이다(06.12.11 PU4e1).
         const FrontFrame& frame = frames_[nodes_[node].frame];

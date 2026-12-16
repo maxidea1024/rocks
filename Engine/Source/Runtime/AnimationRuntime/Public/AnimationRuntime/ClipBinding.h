@@ -105,11 +105,10 @@ public:
     }
 
 private:
-    friend Result<void> BuildClipBinding(const PoseSkeleton& bones,
-                                         Span<const Transform> skeletonReference,
-                                         Span<const NamedReferencePose> retargetSources,
-                                         const ClipPlayback& playback, Name retargetSource,
-                                         ClipBinding& out, ClipBindingReport& report) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void>
+    BuildClipBinding(const PoseSkeleton& bones, Span<const Transform> skeletonReference,
+                     Span<const NamedReferencePose> retargetSources, const ClipPlayback& playback,
+                     Name retargetSource, ClipBinding& out, ClipBindingReport& report) noexcept;
 
     Array<ClipTrackBinding> tracks_;
     Array<float> scaledTranslationRatios_;

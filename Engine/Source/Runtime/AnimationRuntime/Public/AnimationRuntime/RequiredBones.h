@@ -56,9 +56,9 @@ public:
     bool Contains(uint32 bone) const noexcept;
 
 private:
-    friend Result<void> BuildRequiredBones(const PoseSkeleton& skeleton,
-                                           const RequiredBonesInput& input,
-                                           RequiredBones& out) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void>
+    BuildRequiredBones(const PoseSkeleton& skeleton, const RequiredBonesInput& input,
+                       RequiredBones& out) noexcept;
 
     Array<uint16> evaluate_;
     Array<uint16> component_;

@@ -1,0 +1,136 @@
+# Ignis — 4. 입력 고정(`BakeScene`)
+
+[목차](README.ko.md)
+
+## 4. 입력 고정(`BakeScene`)
+
+`BakeScene`은 굽기 입력의 불변 snapshot이다(계획 14.10절 "geometry revision·light/material/sky 값·UV/chart·transform·sampling seed·settings의 immutable snapshot"). 추출은 게임 스레드에서 편집 World를 한 번 훑어 값만 복사한다. 그 뒤의 단계(배치·머티리얼 굽기·worker)는 World를 보지 않는다.
+
+### 4.1 포함 규칙
+
+| 대상 | 포함 조건 | 역할 | 근거 |
+| --- | --- | --- | --- |
+| Static 메시 컴포넌트 | Mobility Static, 보임, 메시 있음 | 가림·반사. 라이트맵 조건(아래)을 만족하면 라이트맵도 받음 | GPU Lightmass `HasValidSettingsForStaticLighting`(`GL/GPULightmassSettings.cpp:262–270`) |
+| 라이트맵 조건 | 라이트맵 UV 채널(`lightMapCoordinateIndex`)이 있음, 해상도(`overriddenLightMapRes` 또는 메시 `lightMapResolution`) > 0 | 굽기 인스턴스(1–3이면 IGN015 — 5.4절) | UE `HasValidSettingsForStaticLighting`·`UsesTextureLightmaps`(`EN/Private/Components/StaticMeshComponent.cpp:2752–2758`) |
+| 라이트맵 조건 미달 Static 메시 | — | 가림·반사만, Warning(객체 링크) | Rocks 차이: UE GPU Lightmass는 장면에서 뺀다. 가림이 사라지는 쪽이 더 놀랍다고 본다(결정 IGD13) |
+| `castStaticShadow` 거짓 | — | 어떤 광선도 막지 않음(그림자·간접·하늘·볼륨 광선 모두 지나감). 라이트맵은 받음 | UE Embree filter의 CastShadow(`LM/Lighting/Embree.cpp:526–530`) |
+| Stationary·Movable primitive | 넣지 않음 | 볼륨 라이트맵을 받음 | GPU Lightmass와 같다 |
+| 광원 | Static 또는 Stationary, 보임(`affectsWorld`), 세기 > 0 | 7.1절 항 | GPU Lightmass(`:272–280`) |
+| Sky light | Static 또는 Stationary | 하늘(4.3절) | |
+| `LightBakeImportanceVolume` | 있으면 | 볼륨 라이트맵 범위, 장면 경계 | UE `ALightmassImportanceVolume`(brush volume). 형상은 ComponentCatalog CD1의 `VolumeShape`(상자·구·캡슐·볼록체)로, PostProcess 볼륨과 같은 구조(형상 컴포넌트 + 역할 컴포넌트)다 |
+| `VolumeLightmapDensityVolume` | 있으면 | 그 안의 볼륨 라이트맵 세분 단계 상한·하한 | UE `AVolumetricLightmapDensityVolume`. 형상은 위와 같다 |
+| `LightBakePortal` | 있으면 | 하늘 표본(7.4.2절) | |
+| Terrain·인스턴스 메시·Polyte 메시 | IG10 전까지는 가림·반사만(Polyte는 대체 메시), Info | | 1.3절 |
+
+**LOD**는 UE와 같다(결정 IGD22).
+
+- 메시의 LOD 1 이상 가운데 자체 원본(가져온 LOD — UE `IsMeshDescriptionValid`)이 하나라도 있으면 LOD마다 굽기 인스턴스를 따로 만든다. LOD k(> 0)의 해상도는 max(res / 2^k, 32)다(UE `EN/Private/StaticMeshLight.cpp:344–386`).
+- LOD 1 이상이 모두 LOD 0에서 자동 생성(축소)되면 LOD 0만 굽고 다른 LOD는 같은 라이트맵을 같은 UV로 쓴다(UE `UStaticMesh::CanLODsShareStaticLighting` — `EN/Private/StaticMesh.cpp:10277–10292`). 이때 라이트맵 UV가 LOD 사이에 맞지 않으면 IGN009다.
+- LOD끼리는 서로 가리지 않는다: 광선 규칙의 LOD 거르기(8.1.1절)가 정한다.
+
+### 4.2 설정 필드
+
+새 필드는 UE 대응 필드 가운데 Ignis가 실제로 쓰는 것만 둔다. 쓰지 않는 UE 필드(`ShadowExponent`·`EmissiveLightFalloffExponent` 등)는 만들지 않는다(조용히 무시될 필드를 두지 않음).
+
+**primitive `lightBakeSettings`**(`PrimitiveComponent`, UE `FLightmassPrimitiveSettings` — `EN/Classes/Engine/EngineTypes.h:2401–2459`):
+
+| 필드 | 기본 | 뜻 |
+| --- | --- | --- |
+| `useTwoSidedLighting` | 거짓 | 양면 모두 조명을 받는다(7.7절 유효성) |
+| `shadowIndirectOnly` | 거짓 | 간접광만 가린다(직접 그림자 광선은 지나감) |
+| `useEmissiveForStaticLighting` | 거짓 | emissive를 광원으로 쓴다(7.1절) |
+| `diffuseBoost`·`emissiveBoost` | 1·1 | 머티리얼 값과 곱한다(6.2절) |
+
+**primitive `lightmapType`**(`PrimitiveComponent` 필드, UE `UPrimitiveComponent::LightmapType`·`ELightmapType` — `EN/Classes/Engine/EngineTypes.h:210–222`): `Default`(Static은 라이트맵, Movable은 볼륨 라이트맵)·`ForceSurface`·`ForceVolumetric`. `ForceVolumetric`은 굽기에서는 라이트맵 UV로 간접광 반사에 참여하고(UE 주석과 같다) 런타임에는 볼륨 라이트맵 정책을 받는다(11.3·11.4절).
+
+**광원 `lightBakeSettings`**(`LightComponentBase`, UE `FLightmassLightSettings`·`FLightmassDirectionalLightSettings` — `:2350–2397`):
+
+| 필드 | 기본 | 뜻 |
+| --- | --- | --- |
+| `indirectLightingSaturation` | 1 | 간접광 채도(0 = 회색) |
+| `useAreaShadowsForStationaryLight` | 거짓 | 7.5절 면적 그림자 |
+
+이미 있는 `indirectLightingIntensity`·`castStaticShadows`·`lightSourceAngle`(광원 — directional 굽기 원뿔도 이 런타임 값을 쓴다. GPU Lightmass와 같다 — `GL/Scene/Lights.cpp:121`. CPU Lightmass의 굽기 전용 각도 1°는 두지 않는다), `castStaticShadow`·`castShadowAsTwoSided`(primitive), `overrideLightMapRes`·`overriddenLightMapRes`(Static 메시)는 그대로 쓴다.
+
+**WorldSettings `lightBakeSettings`**(UE `FLightmassWorldInfoSettings` — `AWorldSettings::LightmassSettings`, `EN/Classes/GameFramework/WorldSettings.h:55–239, 672`). Rocks에는 아직 UE `AWorldSettings`(레벨마다 하나, persistent 레벨 것이 World 설정 — `EN/Classes/Engine/Level.h:1159`, `World.h:2938`)에 해당하는 것이 없다. 다른 자리에 끼워 넣지 않고 **WorldSettings를 정식으로 먼저 구현**하고(선행 단계 WS — 14.1절, 결정 IGD14), Ignis는 그 위에 아래 필드 묶음 하나를 더한다:
+
+| 필드 | 기본 | 뜻 |
+| --- | --- | --- |
+| `backend` | `Auto` | 3.3절 |
+| `quality` | `Medium` | 7.7절 |
+| `giSamples`·`stationaryLightShadowSamples`·`volumeLightmapQualityMultiplier` | 0(= 등급 값) | 등급 덮어쓰기 |
+| `maxBounces` | 32 | 경로 최대 반사 수(GPU Lightmass `MaxBounces`), 1–32 |
+| `environmentColor`·`environmentIntensity` | 검정·1 | 하늘이 없을 때 탈출 광선 색 |
+| `volumeLightmapDetailCellSize` | 200 cm | 9.5절 |
+| `volumeLightmapMaximumBrickMemoryMiB` | 30 | 넘으면 기하에서 먼 벽돌부터 거둠(10.5절) |
+| `packedLightAndShadowMapTextureSize` | 1024 | 9.2절 |
+| `compressLightmaps` | 참 | 10.4절 |
+| `denoise` | `OnCompletion` | `None`·`OnCompletion`·`DuringInteractivePreview`(10.3절) |
+| `denoiser` | `Oidn` | `Oidn`·`FireflyRemover`(10.3절) |
+| `seed` | 0 | 표본열 seed(7.3절) |
+| `maxRayDistance` | 0(= 장면 경계 대각선) | 광선 길이 상한(8.1.1절) |
+| `showProgressBars` | 참 | 미리보기 tile 진행 막대(12.7절, UE `bShowProgressBars`) |
+| `realtimeWorkloadFactor`·`nonRealtimeWorkloadFactor` | 1·8 | viewport Realtime 여부별 GPU tile pass 수(12.7절, UE `TilePassesInSlowMode`·`TilePassesInFullSpeedMode`) |
+| `cpuMemoryBudgetMiB`·`gpuMemoryBudgetMiB`·`gpuDispatchBudgetMs` | 0·0·50 | 3.7·8.3절 |
+
+### 4.3 하늘
+
+`BakeScene`의 하늘은 RGBA32F cube 하나(한 변 = sky light `cubemapResolution`)와 Static·Stationary 구분이다.
+
+- **SpecifiedCubemap**: 텍스처 원본을 CPU로 풀어 그대로 쓴다.
+- **CapturedScene**: 런타임 capture(렌더러 RS7a)가 sky light 위치에서 보는 것 전부를 Ignis가 CPU로 계산한다. CPU-only 굽기는 GPU 래스터에 기대면 안 되기 때문이다(계획 14.10절). UE도 capture에 대기·안개·구름·`SkyDistanceThreshold` 밖의 모든 기하를 넣는다.
+  1. **대기·안개**: 렌더러의 CPU 참조 함수(`Renderer/SkyAtmosphere.h` — LUT·투과율·`EvaluateSkyAtmospherePixel`, `Renderer/HeightFog.h`)로 cube texel마다 계산한다.
+  2. **볼륨 구름**: 구름 머티리얼(볼륨 도메인)을 `BakeMaterialEvaluator`로 3D 점에서 평가하고(6.4절), 렌더러 CPU 참조식(`Renderer/VolumetricCloud.h` — 층 범위·표본 수·위상 함수·octave)으로 ray march한다. 런타임 capture와 같은 식이다.
+  3. **먼 기하**: Mobility와 관계없이 보이는 primitive 가운데 sky light에서 `skyDistanceThreshold`보다 먼 것을 "하늘 전용 기하"로 `BakeScene`에 넣는다. worker가 하늘 capture 커널(8.3.2절 `IgnisSkyCapture`, CPU도 같은 식)로 cube 방향마다 광선을 쏘아 닿은 표면의 나가는 휘도를 7.4절 경로 추적으로 계산한다(emissive + 직접광 + 간접광, diffuse). 하늘 전용 기하는 라이트맵을 받지 않고 장면 경로 추적의 가림에도 들지 않는다(capture에만 쓴다).
+  4. 런타임 capture와 다른 점은 먼 표면의 specular를 넣지 않는 것 하나다(굽기는 diffuse만 계산 — 6.2절). 이 차이는 15.2절 UE 차이 표에 적는다.
+- 하늘 cube에서 중요도 표본용 CDF(면마다 휘도 × 입체각)를 만든다. 두 백엔드가 같은 표를 쓴다.
+
+### 4.4 기하
+
+- 메시마다 굽기에 쓰는 LOD(4.1절 LOD 규칙)의 위치·정점 법선·접선·UV0·라이트맵 UV·정점 색과 section(삼각형 범위·머티리얼 조합 번호)을 한 번 담고, 인스턴스는 변환(3 × 4, double에서 float로 — 장면 원점은 Static 기하 경계 중심으로 옮겨 정밀도를 지킨다)·플래그·라이트맵 할당 번호를 가진다.
+- 음수 행렬식 변환은 감김을 뒤집어 앞·뒷면 판정이 맞게 한다.
+- CPU는 Embree instancing, GPU는 BLAS(메시) + TLAS(인스턴스)다. 두 쪽 모두 같은 지역 좌표 + 같은 변환이라 hit 위치 계산 순서가 같다.
+
+### 4.5 파일 형식
+
+```
+BakeScene 파일 = 머리 + chunk 목록
+머리: 매직 "RIGB", 형식 판, revision(BLAKE3 256 bit), chunk 표(종류·offset·크기·해시)
+chunk: Settings | Meshes | Instances | Allocations | MaterialSurfaces | Lights | Sky | Volumes | Portals | StationaryChannels
+```
+
+- chunk는 zstd로 압축한다(Core 압축 모듈). 각 chunk 해시와 revision을 읽을 때 대조해 다르면 `CorruptData`다.
+- 표본점(7.2절)은 파일에 넣지 않는다. worker가 `IgnisCore` 함수로 파일 내용에서 만든다. 같은 코드이므로 두 백엔드가 같은 배열을 받는다.
+- **revision** = 정규화한 chunk 내용 전체의 BLAKE3. 파생 값(표본점)과 실행 환경(스레드 수)은 넣지 않는다.
+
+### 4.6 검사
+
+굽기 전에 한 번 돌고, 진단은 메시지 로그에 객체 링크와 함께 남는다. 오류가 하나라도 있으면 굽지 않는다.
+
+| 진단 | 수준 | 조건 |
+| --- | --- | --- |
+| `IGN001` 굽을 것 없음 | Warning | Static·Stationary 광원·하늘·발광 표면이 모두 없음 |
+| `IGN002` 라이트맵 UV 없음 | Warning | 4.1절 라이트맵 조건 미달(5.4절) |
+| `IGN003` 라이트맵 UV 겹침·padding 부족 | Warning | 5.6절 검사기 |
+| `IGN004` 해상도 범위 밖 | Error | 라이트맵 해상도가 음수이거나 4096 초과(UE `ClampMax` 4096, 5.4절) |
+| `IGN005` 머티리얼 미지원 연산 | Error | 6.5절 |
+| `IGN006` 중요도 볼륨 없음 | Warning | 볼륨 라이트맵 범위를 Static 기하 경계로 대신함 |
+| `IGN007` Stationary 채널 넘침 | Warning | 9.3절 |
+| `IGN008` 하늘 capture 자원 없음 | Error | CapturedScene인데 구름 머티리얼·대기 설정을 읽지 못함(원인 포함) |
+| `IGN009` LOD 사이 라이트맵 UV 불일치 | Warning | LOD가 라이트맵을 공유하는데(4.1절) UV가 맞지 않음 |
+| `IGN010` 아직 굽지 않는 대상 | Info | Terrain·인스턴스 메시·Polyte(IG10 전) |
+| `IGN011` 광원 함수 무시 | Warning | 7.4.1절 |
+| `IGN012` 장면이 GPU 예산 초과 | Info(`Auto`)·Error(`Gpu`) | 8.4절 |
+| `IGN013` 무효 texel 많음 | Warning | 할당의 10% 넘는 texel이 벽 안(10.1절) |
+| `IGN014` denoiser 없음 | Error | `denoise`가 켜졌는데 이 빌드에 OIDN이 없음(10.3절) |
+| `IGN015` 해상도가 너무 작음 | Warning | 해상도 1–3: 여백 뒤 안쪽이 1 texel 이하라 결과가 거의 상수(5.4절). 굽기는 한다(UE와 같다) |
+| `IGN016` GPU 백엔드 조건 미달 | Info(`Auto`)·Error(`Gpu`) | 8.4절 조건 1·3(장치·`rayQuery`·시작 자기 시험) |
+| `IGN017` worker 비정상 종료·시간 초과 | Error | 3.6절. 게시하지 않음 |
+| `IGN018` 결과 checksum 불일치 | Error | 3.6·12.4절. 게시하지 않음 |
+| `IGN019` CPU 메모리 예산 초과 | Error | 3.7절 |
+| `IGN020` 버린 표본 | Info·Warning | 7.4절 6단계. 할당별 수는 Info, 할당 표본의 1%를 넘으면 Warning |
+| `IGN021` 머티리얼 근사 연산 | Info | 6.5절. 머티리얼마다 한 번(연산·노드 위치) |
+| `IGN022` 투과 층 초과 | Info | 8.1.1절. 8층을 넘어 막힘으로 친 광선 수 |
+| `IGN023` 텍스처 원본 없음 | Warning | 6.4절. 쿠킹 데이터(손실 압축)를 풀어 평가함(텍스처 경로) |
+| `IGN024` 볼륨 벽돌 거둠 | Warning | 10.5절. 메모리 상한으로 거둔 벽돌 수 |
+| `IGN025` 재개 불가 | Info | 12.3절. manifest와 다른 항목 이름과 함께 처음부터 굽는다 |

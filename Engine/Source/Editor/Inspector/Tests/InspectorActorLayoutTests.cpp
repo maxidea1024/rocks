@@ -4,6 +4,7 @@
 
 #include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Localization/CodeTextId.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -27,7 +28,9 @@ using editor::InspectorSectionRow;
 using editor::InspectorSource;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
+using inspector_test_fixture::GermanTextContext;
 using inspector_test_fixture::InspectorActor;
+using inspector_test_fixture::ShownText;
 
 namespace {
 
@@ -167,6 +170,16 @@ TEST(InspectorActorLayout_TransformRowsWriteRootComponent) {
           StringView("Rotation"));
     CHECK(Describe(source, source.ChildKey(transform, 2)).displayName.text.SourcePattern() ==
           StringView("Scale"));
+    // 구획 행 이름은 레이아웃 Loc Text다(Docs/Design/Localization 6.2절 LZ5a3b1 — 번역 문맥이면
+    // 번역 글자).
+    {
+        const CatalogEntry entries[] = {{CodeKeyTextId("Inspector.Transform.Location"),
+                                         CodeTextSourceRevision("Location"), "Position"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(ShownText(Describe(source, source.ChildKey(transform, 0)).displayName.text, german,
+                        fixture.allocator)
+                  .View() == StringView("Position"));
+    }
 
     // Location X 쓰기는 루트 구성 요소에 가고 제목 "Set Location"·undo 하나다.
     const uint64 location = source.ChildKey(transform, 0);
