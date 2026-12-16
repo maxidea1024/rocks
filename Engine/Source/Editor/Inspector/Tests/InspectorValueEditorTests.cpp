@@ -6,6 +6,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Platform/PlatformMath.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -16,7 +17,8 @@
 // Inspector 값 칸 시험이다(Docs/Design/RocksStrata 29.5절 ST6b2b — 창 없이): 등록부
 // 규칙(중복·잘못된 인자·struct 공장·주인 지우기), 기본 공장이 만드는 칸과 처음
 // 값(숫자·체크·글자·Name·enum·struct 빈 칸), 대상 값이 다를 때의 모양(값 없음·미정·빈 글자 +
-// 힌트·고름 없음), 값 칸 오류(등록부 없음· 범주·없는 행), enum 콤보 고르기의 쓰기, 숫자 끌기
+// 힌트·고름 없음), enum 머리 툴팁(열거자 도움말 — LZ5a3b3), 값 칸 오류(등록부 없음· 범주·없는
+// 행), enum 콤보 고르기의 쓰기, 숫자 끌기
 // 묶음(시작 값이면 취소·확정은 Transaction 하나· 같은 값은 쓰지 않음), 숫자 변환.
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -170,13 +172,23 @@ TEST(InspectorValueEditors_DefaultElementsShowValues) {
     CHECK(tagBox->Editor().GetText() == StringView("Hero"));
     // enum은 숨김 열거자(Debug)를 빼고 표시 이름(Running)으로 보인다.
     auto mode = setup.Make(fixture, ModeRow);
-    const auto* combo = ui::ElementCast<ui::TextComboBox>(mode.Get());
+    auto* combo = ui::ElementCast<ui::TextComboBox>(mode.Get());
     REQUIRE(combo != nullptr);
     CHECK(combo->OptionCount() == 3u);
     CHECK(combo->OptionAt(0) == StringView("Idle"));
     CHECK(combo->OptionAt(1) == StringView("Running"));
     CHECK(combo->OptionAt(2) == StringView("Paused"));
     CHECK(combo->SelectedIndex() == 1);
+    // 머리 툴팁은 고른 열거자의 도움말이다(LZ5a3b3 — Running만 도움말이 있다). 도움말 없는 선택지로
+    // 바꾸면 툴팁이 없다(표시 이름이 아니라 도움말을 단다). 코드 고름(Direct)은 쓰지 않는다.
+    REQUIRE(combo->Combo() != nullptr);
+    CHECK(combo->Combo()->HasToolTip());
+    REQUIRE(combo->Select(0, ui::SelectionCause::Direct).IsOk());
+    CHECK(!combo->Combo()->HasToolTip());
+    REQUIRE(combo->Select(2, ui::SelectionCause::Direct).IsOk());
+    CHECK(!combo->Combo()->HasToolTip());
+    REQUIRE(combo->Select(1, ui::SelectionCause::Direct).IsOk());
+    CHECK(combo->Combo()->HasToolTip());
     // struct 머리는 빈 칸이다.
     auto range = setup.Make(fixture, RangeRow);
     CHECK(ui::ElementCast<ui::Frame>(range.Get()) != nullptr);

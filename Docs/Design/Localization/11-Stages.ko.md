@@ -110,9 +110,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a3a | PropertyGrid 이름·툴팁 Text(6.2절 "LZ5a3 구현 규칙"): `PropertyGridItem::displayName`·`toolTip`을 Text로, 행 label·툴팁이 그대로 씀, 검색·복사·접근성 이름은 지금 언어 글자(내부 이름도 검색) |
 | LZ5a3b1 | Inspector 짓기 행 Text(6.2절 "LZ5a3 구현 규칙"): 필드 이름·도움말은 메타데이터 Text(선언 타입 기준), 범주·묶음 행은 `CategoryText`(범주 없는 필드의 범주는 `TypeDisplayName`), 객체 구획 행은 레이아웃 `Loc`, 원소·키 행은 값 Text, 남은 원소 수 행은 `Loc` 복수 서식 |
 | LZ5a3b2 | Inspector 값 편집기·머리 Text: enum 콤보 항목(`EnumeratorDisplayName`), 형 고르기 후보 `InspectorTypeChoice::displayName` Text(정렬은 원문), 이름 칸의 대상 이름 `TargetName` Text |
-| LZ5a3b3 | enum 콤보 항목 툴팁(`EnumeratorHelp`): `TextComboBox` 항목 툴팁 콜백(UI 세션 — UE `SEnumComboBox`) 뒤 |
-| LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text, 배치 목록 검색 |
-| LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
+| LZ5a3b3 | enum 콤보 항목 툴팁(`EnumeratorHelp`): `TextComboBox::Args::toolTipFor`(UI 세션 e9a0e9a2a — UE `SEnumComboBox`)로 선택지 도움말 Text(`InspectorEnumOptions::helps`) |
+| LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text(`PlacementItem`·`SettingsCatalogSection`·`SettingsSectionDesc`), 표시 이름 없던 엔진 설정 struct에 `DisplayName`, 배치 목록 검색 규칙(PA5가 만들 때) |
+| LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, 레이아웃 범주 표시 이름(`EditCategory` displayName — Actor Transform `Loc`), pseudo 확인(시험 — 스냅샷은 셸 한 장) |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
 | LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절): 원문 편집(번역은 옆에 읽기 전용), 코드 문구 고르기·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id |

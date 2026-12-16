@@ -358,6 +358,16 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
         PrepareStiffness(animDrive.damping, config.animDriveDamping, dt, iterationCount);
     }
 
+    // 12.4.2절·12.5.2절: collision spring init은 anim drive 뒤·구 init 앞이다(x로 해시를 만들고
+    // 엉킴 풀기 교차를 분석한 뒤 제약을 찾는다). 교차 수 버퍼 늘리기가 실패하면 이 substep은 엉킴
+    // 풀기 없이 진행한다(CXD29).
+    ClothCollisionSprings& springs = lod.collisionSprings;
+    ClothSelfIntersections& intersections = lod.selfIntersections;
+    Result<void> springResult = Result<void>::Success();
+    if (springs.enabled) {
+        springResult = InitCollisionSprings(state, springs, intersections, lod.offset, lod.count);
+    }
+
     // 12.3.2절: 자기 충돌 구 init은 anim drive 뒤·tether 앞이다(x로 쌍을 찾는다). 강성은 Step마다
     // 설정을 읽는다(UE Animatable). 쌍 목록을 늘리지 못하면 이 substep은 구 규칙 없이 진행한다
     // (CXD26).
@@ -369,6 +379,11 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
         if (!sphereResult) {
             spheres.pairs.Clear();
         }
+    }
+
+    // 12.5.9절: 엉킴 풀기 적용은 구 init 뒤·tether 앞이다(윤곽 최소화 목록으로 p를 한 번 민다).
+    if (intersections.contourCount != 0) {
+        ApplySelfIntersections(state, intersections, state.triangleIntersectionMaxDelta);
     }
 
     // 9.6.4절: tether는 init 마지막에 강성 표(반복 1)·배율 표를 준비하고 한 번 적용한다.
@@ -384,7 +399,8 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
     const bool collides = cloth.collisionShapes.Size() != 0 || state.externalShapes.Size() != 0;
     const float thickness = config.collisionThickness * cloth.meshScale;
 
-    // 반복마다 구속 규칙 → 충돌 규칙 → 충돌 뒤 규칙(자기 충돌 구 — 12.3.2절)이다(9.3절 순서).
+    // 반복마다 구속 규칙 → 충돌 규칙 → 충돌 뒤 규칙(collision spring — 12.4.2절, 자기 충돌 구 —
+    // 12.3.2절)이다(9.3절 순서).
     for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
         if (edgeSprings.enabled) {
             ApplySprings(state, edgeSprings);
@@ -423,6 +439,10 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
             }
         }
 
+        if (springs.constraintCount != 0) {
+            ApplyCollisionSprings(state, springs);
+        }
+
         if (spheres.pairs.Size() != 0) {
             ApplySelfCollisionSpheres(state, spheres, sphereStiffness);
         }
@@ -431,6 +451,10 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
     for (uint32 i = begin; i < end; ++i) {
         state.v[i] = (state.p[i] - state.x[i]) / dt;
         state.x[i] = state.p[i];
+    }
+
+    if (!springResult) {
+        return springResult;
     }
 
     return sphereResult;

@@ -166,6 +166,13 @@ uint32 PlumeScriptTranslator::ReadParameter(Name name, PlumeTypeId type, uint32 
     return RecordImplicit(name, ZeroValue(PlumePinTypeRef{type, false}, node, pin));
 }
 
+bool PlumeScriptTranslator::ReadsAttribute(StringView text) const noexcept {
+    // ReadParameter의 속성 길과 같은 조건이다(수식 속성도 입자 이름공간이다).
+    return MapIsAttribute(text) ||
+           (instance_ && (IsInstanceName(text) ||
+                          text.StartsWith(MapEmitterPrefix, StringComparison::CaseSensitive)));
+}
+
 bool PlumeScriptTranslator::FindImplicit(Name name, uint32& value) const noexcept {
     for (const FrontMapEntry& entry : implicit_) {
         if (entry.name == name) {
@@ -187,6 +194,7 @@ uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
     FrontMapEntry entry;
     entry.name = name;
     entry.value = value;
+    entry.hidden = recordHidden_;
     if (!implicit_.TryPushBack(entry)) {
         outOfMemory_ = true;
         return ErrorValue();

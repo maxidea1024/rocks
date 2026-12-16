@@ -383,7 +383,27 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         // 기본값 핀 연결 없음(타입 조건은 static이 아닌 읽기만). 맵 입력이 오류여도 이름은 모은다
         // (앞 코드 노드가 모르는 이름으로 실패해도 이 타입으로 모으기를 다시 한다).
         const Name name = AliasName(node, pin.key, id, pin.key);
-        const bool candidate = IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
+        // 스크립트 변수 기본값 모드(06.12.16 PU4f2c1): Binding 읽기는 즉시 상수 후보가 아니다(UE
+        // bIsCandidateForRapidIteration 거짓).
+        const uint32 defaultsFrame = DefaultsFrame(node, pin.key);
+        const PlumeCompileVariable* variable = FindVariable(defaultsFrame, pin.key, type.type);
+        NameLease aliasedLease;
+        const StringView aliasedText = name.IsNone() ? StringView() : NameText(name, aliasedLease);
+        PlumeDefaultMode mode = MapGetMode(variable, type, name, aliasedText);
+        // 노드 틀 표의 모드다(숨은 기본값 핀·FailIfPreviouslyNotSet 진단은 MapGet 그래프의 표 — UE
+        // 7351). 입구가 푸는 FailIfPreviouslyNotSet은 진단하지 않는다(UE bIgnoreDefaultSetFirst).
+        const bool entryDefaults = defaultsFrame != nodes_[node].frame;
+        const PlumeDefaultMode ownMode =
+            entryDefaults ? MapGetMode(FindVariable(nodes_[node].frame, pin.key, type.type), type,
+                                       name, aliasedText)
+                          : mode;
+        if (entryDefaults && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
+            mode = PlumeDefaultMode::Value;
+        }
+
+        const bool bound = mode == PlumeDefaultMode::Binding;
+        const bool candidate =
+            !bound && IsModuleInputName(pin.key) && DepthOf(node) <= 1 && !defaultLinked;
         const bool rapidPath = candidate && !type.isStatic && IsRapidIterationType(type.type);
         if (storedValid && !rapidPath) {
             defaultValue = BytesValue(type, stored, id, defaultPin);
@@ -401,8 +421,16 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
+        // 노드 틀 표가 Value가 아닌 읽기의 기록은 숨은 기본값 핀 기록이다(FrontMapEntry::hidden).
+        recordHidden_ = ownMode != PlumeDefaultMode::Value;
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
+        } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, pin.key, name, aliasedText,
+                                  type, rapidPath, values_[map].map, id)) {
+            value = ErrorValue();
+        } else if (bound) {
+            value = ReadBound(node, defaultsFrame, *variable, name, type.type, values_[map].map, id,
+                              pin.key);
         } else if (type.isStatic) {
             NameLease lease;
             StringBuilder<> rapid(allocator_);
@@ -429,6 +457,7 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
             readDefaultPin_ = Name();
         }
 
+        recordHidden_ = false;
         AddOutput(node, pin.key, value);
     }
 

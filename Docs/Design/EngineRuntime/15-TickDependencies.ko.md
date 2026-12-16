@@ -84,3 +84,84 @@ Result<TickPhase> GetTickEffectivePhase(TickPoint point) const noexcept;
 - 엔진 단계: 자리 순서, 중복 등록 거부, 실패 집계, pause 중 동작(Camera 생략, 단일 스텝 프레임은 실행). 고정 스텝마다 자리: 스텝 문맥(고정 스텝 길이·스텝 번호 = 그 스텝 Fixed hook과 같음), 0번 스텝 프레임·pause 중 없음, 단일 스텝 한 번, 스텝마다 실패 집계(첫 오류가 프레임 결과), 진단 시간 0(돌지 않은 프레임).
 - 무작위 연산(등록·해제·의존 추가·제거·단계·priority 변경)의 매 프레임 실행 순서가 처음부터 계산한 기준 모형과 같다(증분 경로 대조), hook 안 변경·고정 스텝 사이 재계산 없음·할당 실패 뒤 재시도·해제된 선행이 쌓이지 않음.
 - 8절의 기존 TickScheduler 시험은 그대로 통과한다(자동 Actor→Component 간선을 쓰던 시험은 ERD1에 맞게 고친다).
+
+### 15.6 보조 Tick 항목(ERD148 — 천 시뮬레이션 CXR9)
+
+설계일 2026-12-16. [천 시뮬레이션](../ClothSimulation/13-CX7Component/13.02-CX7aTickFunctions.ko.md) 13.2절(CX7a)이 요청했다. 천 시작·합류 항목(4.2절)을 Component 주 Tick과 다른 단계에 두려면 Component 하나가 hook 셋 밖의 Tick 항목을 더 가져야 한다.
+
+**UE 5.8.** Component는 `PrimaryComponentTick` 밖에도 `FTickFunction` 멤버를 더 가질 수 있다.
+
+- 쓰임: SkeletalMeshComponent `ClothTickFunction`(`TG_PrePhysics` 시작, `TG_PostPhysics` 끝)·`ClothEndTickFunction`(`TG_LastDemotable`)·`EndPhysicsTickFunction`(`TG_EndPhysics`)(`E/Private/Components/SkeletalMeshComponent.cpp:452–465`). CharacterMovementComponent Pre·PostPhysics tick(`CharacterMovementComponent.cpp:607–640`).
+- 등록·해제: `SetupActorComponentTickFunction`(`E/Private/Components/ActorComponent.cpp:1739–1753` — `bCanEverTick`이고 템플릿이 아니면 소유 Level에 등록)과 `UnRegisterTickFunction`.
+- 하위 클래스의 끼어드는 자리:
+  - 가상 함수 `RegisterComponentTickFunctions(bool)`(`:1800–1818` — BeginPlay 등록과 해제 때 불린다). SkeletalMeshComponent는 이것을 재정의해 천 항목을 등록한다.
+  - 가상 함수 `SetComponentTickEnabled`(`:1755–1761` — 주 Tick만 켜고 끈다). SkeletalMeshComponent는 이것을 재정의해, 주 Tick을 끌 때 천 항목 둘을 해제한다(`SkeletalMeshComponent.cpp:748–758`).
+- 의존: `AddPrerequisite(object, tickFunction)`는 주 Tick과 같은 규칙이다(15.2절).
+- pause: `bTickEvenWhenPaused` 기본은 거짓이다.
+
+**Rocks 계약(ERD148).**
+
+- **자리.** Component 하나에 보조 항목 최대 `ComponentTickFunctionCount`(4)개를 둔다. 번호는 0–3이다.
+  - 클래스가 생성자에서 쓸 번호를 선언한다: `DeclareTickFunction(function)`. UE `bCanEverTick`과 같다. 저장하지 않는 코드 값이다.
+  - 의존 선언의 판정(15.3절 — 켜지 않은 hook은 `InvalidArgument`)은 이 선언으로 한다.
+  - Actor에는 보조 항목이 없다(필요해지면 같은 방식으로 더한다).
+- **의존 지점.** `TickHook`에 `Function0`–`Function3`을 더한다. 도우미 `TickFunctionHook(function)`이 번호를 hook으로 바꾼다.
+  - `TickPoint{component, TickFunctionHook(n)}`는 15.3절 API 전부(`AddTickPrerequisite`·`RemoveTickPrerequisite`·`GetTickEffectivePhase`)에 그대로 쓴다.
+  - 시작 전 선언(ERD5)·순환 거부(ERD2)·늦춤(ERD3)도 hook과 같다.
+  - 보조 항목은 가변 단계 항목이라 Fixed hook과의 의존은 `InvalidArgument`다.
+- **설정.** `TickFunctionSettings{phase, priority, intervalSeconds, tickWhenPaused}`. 기본은 PrePhysics·0·0·거짓이다(UE `FTickFunction` 기본과 같다 — pause 중 멈춤).
+  - phase는 PrePhysics·PostPhysics·LateUpdate·PreRender 중 하나다. Physics는 안 된다: 고정 스텝 보조 항목은 UE에도 없다.
+  - interval은 0 이상 유한이다.
+  - 설정은 등록할 때 정한다. 바꾸려면 해제한 뒤 다시 등록한다. 선언한 의존은 남아 다시 걸린다(ERD5).
+- **World API.**
+
+```cpp
+// 보조 항목 하나를 등록한다. component는 이 World의 Playing Component(소유 Actor도 Playing)다.
+Result<void> RegisterTickFunction(ObjectHandle component, uint8 function,
+                                  const TickFunctionSettings& settings) noexcept;
+// 등록을 푼다. 등록돼 있지 않으면 NotFound다.
+Result<void> UnregisterTickFunction(ObjectHandle component, uint8 function) noexcept;
+bool IsTickFunctionRegistered(ObjectHandle component, uint8 function) const noexcept;
+```
+
+- **오류.** `RegisterTickFunction`의 오류는 다음과 같다. 실패하면 아무것도 바꾸지 않는다.
+
+| 경우 | 오류 |
+|---|---|
+| 이 World의 Component가 아님 | `StaleHandle` |
+| Component나 소유 Actor가 파괴 대기 | `Destroyed` |
+| 번호 ≥ 4, 선언하지 않은 번호, 잘못된 설정 | `InvalidArgument` |
+| Component나 소유 Actor가 아직 Playing이 아님(시작 전) | `NotReady` |
+| 이미 등록됨 | `AlreadyExists` |
+| 할당 실패 | `OutOfMemory` |
+
+Tick·hook 안에서도 부를 수 있다. 반영 시점은 8절 새 등록과 같다: 다음 단계 경계부터이고, 지금 단계가 이미 지났으면 다음 프레임이다. 실행 중 해제는 즉시다(남은 실행에서 빠진다).
+- **실행.** 가상 함수 `Component::OnTickFunction(uint8 function, const TickContext& context)`를 부른다(기본은 아무것도 하지 않는다).
+  - 건너뛰는 조건은 OnTick과 같다: Component가 Playing·활성이 아니거나 소유 Actor가 Playing·활성이 아니면 건너뛴다.
+  - 스크립트 통로 Tick은 없다(C++ 전용).
+- **켜짐.** 보조 항목은 Component 활성(Enable·Disable)과 Start 보류(EI3b1a)를 따른다.
+  - 주 Tick 켜짐(`SetTickEnabled`)과 스크립트 Tick 중지(`StopExternalTicks`)는 보조 항목에 영향이 없다. UE `SetComponentTickEnabled`도 주 Tick만 바꾼다.
+  - 주 Tick과 함께 끄려면 아래 hook에서 하위 클래스가 해제한다.
+- **hook 둘.**
+  - `virtual void OnRegisterTickFunctions() noexcept`: Component가 Tick에 들어갈 때 한 번 부른다. 시작 처리가 주 Tick을 등록한 직후이고, 이때 Component와 소유 Actor는 Playing이다. UE `RegisterComponentTickFunctions(true)` 재정의 자리다. 여기서 등록한 항목은 그 프레임의 다음 단계 경계부터 돈다. 시작 처리는 PrePhysics 앞이라 첫 프레임의 PrePhysics부터다.
+  - `virtual void OnTickEnabledChanged(bool enabled) noexcept`: `Component::SetTickEnabled`가 값을 바꾼 뒤 부른다(World 밖 포함, 같은 값이면 부르지 않는다). UE `SetComponentTickEnabled` 재정의 자리다.
+- **수명.** 등록은 실행 상태다. 저장·복제·재생성(41장)이 옮기지 않는다.
+  - Component의 Tick 등록이 풀리는 모든 경로(파괴·EndPlay·GC 정리·우회 파괴 복구)가 보조 항목도 함께 푼다.
+  - 보조 지점에 선언한 의존도 hook처럼 파괴 때 지운다.
+- **진단.** `DumpTickGraph`는 보조 항목을 `Function<n>` hook 이름으로 적는다. `TickStats`는 주 Tick과 함께 센다.
+
+**시험(완료 조건).**
+
+- 등록·해제·`IsTickFunctionRegistered`와 오류 표 전부.
+- 단계별 실행: PrePhysics·PostPhysics·LateUpdate·PreRender에 넣은 보조 항목이 그 단계에서 실행되고 `OnTickFunction`이 번호와 문맥을 받는다.
+- 의존:
+  - 주 Tick ↔ 보조 항목, 보조 항목끼리, 다른 Component의 hook ↔ 보조 항목의 같은 단계 순서.
+  - 시작 전 선언이 등록 때 걸린다.
+  - 늦춤(PostPhysics 선행을 가진 PrePhysics 보조 항목은 다음 프레임부터 PostPhysics).
+  - 순환 거부, 선언하지 않은 번호·Actor 보조 지점·Fixed 의존 `InvalidArgument`.
+- 시점: hook·Tick 안 등록은 다음 단계 경계부터, 실행 중 해제는 즉시.
+- `OnRegisterTickFunctions`에서 등록한 PrePhysics 항목이 첫 프레임에 돈다. 소유 Actor보다 먼저 시작한 Component도 한 번만 불린다.
+- 켜짐: Disable·Enable, 소유 Actor Disable, Start 보류 동안 멈춤. `SetTickEnabled(false)`는 영향이 없고 `OnTickEnabledChanged`가 불린다.
+- pause: `tickWhenPaused` 거짓이면 멈추고, 참이면 unscaled delta로 돈다. interval 누적.
+- 수명: 파괴·EndPlay·World 종료 뒤 등록이 남지 않고, 같은 slot을 다시 쓴 Component가 옛 선언을 물려받지 않는다.
+- 진단: `DumpTickGraph` 줄.

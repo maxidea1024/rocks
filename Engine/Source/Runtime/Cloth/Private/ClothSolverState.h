@@ -73,6 +73,8 @@ struct ClothSolverState {
     Vec3 windVelocity{0.0f, 0.0f, 0.0f};
     float windAdaptation = ClothDefaultWindAdaptation;
     bool pointBasedWindDisablesAerodynamics = true;
+    // 이번 진행 Step의 엉킴 풀기 최대 이동이다(12.5.1절 — frame 값). delta > 0 Step만 바꾼다.
+    float triangleIntersectionMaxDelta = ClothDefaultTriangleIntersectionMaxDelta;
     // 충돌 substep 보간의 float 누적 시간이다(UE FPBDEvolution::MTime과 solver Time — 11.3.1절).
     // substep마다 evolutionTime에 substep delta를 더하고, 진행 Step 끝에 time = evolutionTime이다.
     // 되돌리지 않는다.

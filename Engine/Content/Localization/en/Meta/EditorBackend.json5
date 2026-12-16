@@ -12,6 +12,10 @@
       "source": "None",
       "context": "rocks::editor::LevelLoadAtStartup::None DisplayName"
     },
+    "0befc83b-21b8-b9c0-f4db-82c08e29159c": {
+      "source": "Accessor",
+      "context": "Category Accessor"
+    },
     "150da7f4-2d2a-407d-78e0-8e7264d81c09": {
       "source": "Whether to automatically save maps during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::levels Help"
@@ -24,6 +28,10 @@
       "source": "Auto Save",
       "context": "Category Auto Save"
     },
+    "23d3dba3-5824-617c-8b52-4da9da347b04": {
+      "source": "The application that opens source files. Visual Studio Code and Visual Studio move to the line; System Default opens the file only.",
+      "context": "rocks::editor::SourceCodeAccessSettings::editor Help"
+    },
     "338d00ae-b152-f15b-7dcd-67d87f4e9884": {
       "source": "Warning in seconds",
       "context": "rocks::editor::LoadingSavingSettings::warningSeconds DisplayName"
@@ -32,6 +40,10 @@
       "source": "Level Load at Startup",
       "context": "rocks::editor::LevelLoadAtStartup DisplayName"
     },
+    "41ff4a21-2345-8e45-3b9b-8725e8d76dbe": {
+      "source": "Visual Studio Code",
+      "context": "rocks::editor::SourceCodeEditor::VisualStudioCode DisplayName"
+    },
     "4a14acea-ae2f-c4d5-7e54-956aa1719dec": {
       "source": "The time interval after which to auto save.",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes Help"
@@ -39,6 +51,10 @@
     "4dcb5def-f0cf-9078-f38a-f05956278385": {
       "source": "Save Maps",
       "context": "rocks::editor::LoadingSavingSettings::levels DisplayName"
+    },
+    "50a1c30a-d1f1-cefd-18f3-98ed935b8370": {
+      "source": "Source Code Editor",
+      "context": "rocks::editor::SourceCodeEditor DisplayName"
     },
     "525eeccd-b5a5-c6f9-80b4-551635a743a7": {
       "source": "Startup",
@@ -60,6 +76,10 @@
       "source": "Project Default",
       "context": "rocks::editor::LevelLoadAtStartup::ProjectDefault DisplayName"
     },
+    "95875de0-6324-7dfb-aa60-71696f11b7dc": {
+      "source": "How the editor opens source files.",
+      "context": "rocks::editor::SourceCodeAccessSettings Help"
+    },
     "a50f513a-e1e8-2ea8-e4d8-9c7bcef9e303": {
       "source": "Last Opened",
       "context": "rocks::editor::LevelLoadAtStartup::LastOpened DisplayName"
@@ -67,6 +87,10 @@
     "ac30e173-c1f3-e05d-9eeb-e4493afd983b": {
       "source": "Whether to automatically save content packages during an autosave.",
       "context": "rocks::editor::LoadingSavingSettings::assets Help"
+    },
+    "b194e19d-512b-3308-d649-0572df9e646c": {
+      "source": "Source Code",
+      "context": "rocks::editor::SourceCodeAccessSettings DisplayName"
     },
     "b511c5a3-1f06-0d02-56a7-f2ee76e8e297": {
       "source": "Which level to load when the editor starts.",
@@ -80,6 +104,10 @@
       "source": "Frequency in Minutes",
       "context": "rocks::editor::LoadingSavingSettings::intervalMinutes DisplayName"
     },
+    "bdedbe78-912e-9db8-2948-0ba9251372ec": {
+      "source": "Visual Studio",
+      "context": "rocks::editor::SourceCodeEditor::VisualStudio DisplayName"
+    },
     "cc9d3330-e2df-cd75-6dfe-551975661732": {
       "source": "Loading & Saving",
       "context": "rocks::editor::LoadingSavingSettings DisplayName"
@@ -91,6 +119,14 @@
     "e9c82193-9115-2907-464b-bf4d6f6c1070": {
       "source": "Last Level",
       "context": "rocks::editor::EditorStartupSettings::lastLevel DisplayName"
+    },
+    "ec55f4a8-f75e-ede5-d551-768092510d40": {
+      "source": "System Default",
+      "context": "rocks::editor::SourceCodeEditor::SystemDefault DisplayName"
+    },
+    "ed17721b-2f08-d043-614e-c1b62c979992": {
+      "source": "Source Code Editor",
+      "context": "rocks::editor::SourceCodeAccessSettings::editor DisplayName"
     },
     "fd0ba228-6f1e-d171-b385-c27d5a50c935": {
       "source": "The minimum number of seconds to wait after the last user interaction before an autosave can start.",

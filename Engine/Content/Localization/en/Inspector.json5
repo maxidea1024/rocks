@@ -40,6 +40,9 @@
     "Inspector.Asset.PasteToolTip": {
       "source": "Pastes an asset from the clipboard to this field"
     },
+    "Inspector.Category.Transform": {
+      "source": "Transform"
+    },
     "Inspector.Combo.None": {
       "source": "None"
     },

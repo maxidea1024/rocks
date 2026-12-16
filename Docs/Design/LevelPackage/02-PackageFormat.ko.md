@@ -20,7 +20,7 @@
 | `body` | `BulkDataRef` | 레벨 본문 — graph v2 byte(2.3절). 에디터 패키지는 패키지 안 bulk(Zstd), 쿠킹 패키지는 프로필이 sidecar를 만들면 sidecar, 아니면(서버 프로필 — AS 20절) 패키지 안 bulk(3.4절) |
 | `bodyTypes` | `Array<WorldBodyType>` | 본문 노드 타입 지문 표(2.5절) |
 | `bodySubobjects` | `Array<WorldBodySubobject>` | 본문의 선언 subobject 노드가 기준으로 쓰는 subobject 기본값 지문 표(2.5절) |
-| `assetReferences` | `ObjectRefArray<Object>` | 본문 Soft 값 가운데 함께 읽을 대상과 본문 Sparks 클래스의 스크립트 에셋(2.4·3.7절) — 패키지 import라 Hard 의존 |
+| `assetReferences` | `ObjectRefArray<Object>` | 본문 Soft 값 가운데 함께 읽을 대상(2.4절) — 패키지 import라 Hard 의존(Sparks 클래스는 의존이 아니다 — 3.7절) |
 | `editorAssetReferences` | `ROCKS_PROPERTY(EditorOnly) ObjectRefArray<Object>` | EditorOnly에서만 쓰는 대상(2.4절) — EditorOnly 의존(쿠킹 폐포에 들어가지 않는다) |
 | `softReferences` | `Array<SoftObjectRef<Object>>` | 함께 읽지 않는 대상(다른 레벨, `LazyLoad` 필드 값) — Soft 의존 |
 | `entityLevels` | `Array<LevelEntityLevel>` | 다른 Level을 가리키는 `SoftEntityId` 값의 대상 레벨 표(4.4절) — 안의 `SoftObjectRef`가 Soft 의존 |
@@ -74,7 +74,7 @@ AS 6.3절 "World 데이터의 하드 의미는 그 World 데이터를 담는 패
 
 - 대표 타입이 `LevelAsset`인 대상은 1행에 가지 않는다(늘 지연 — 레벨끼리 Hard로 묶지 않는다, 아래). 3행의 레벨 대상도 `editorAssetReferences`가 아니라 지연이므로 handle을 만들지 않고 행에서 뺀다(편집기 전용 레벨 참조는 의존을 남기지 않는다 — 편집기는 값 자체로 연다).
 - `LazyLoad`는 `SoftObjectRef` 필드 지정자이고 FieldFlags 비트다 — struct·배열 안 값도 `effectiveFlags`로 전해진다(MetaCompiler 새 지정자, World 타입 필드에서만 뜻이 있다. 에셋 객체의 Soft 필드는 원래 Soft다). LP2에서 더했다(`FieldFlags::LazyLoad` = 1024, `PropagateFieldFlags`가 안쪽으로 전파, 종류 위반은 RMC2202 — 2026-12-04).
-- 본문 Soft 값이 아닌 Hard 의존도 하나 있다: 본문 노드 타입이 Sparks 클래스면 그 클래스를 담은 스크립트 에셋을 `assetReferences`에 넣는다(3.7절).
+- 본문 노드 타입이 Sparks 클래스여도 의존을 더하지 않는다. Sparks 클래스는 에셋이 아니라 프로그램이 등록한다(3.7절).
 - 정렬은 (AssetId, 객체 경로) byte 순, 같은 대상은 한 목록에 하나다.
 - Hard 목록 덕분에 writer가 대상을 ObjectImports·Dependencies(Hard)로 쓰고(`PackageWriter.cpp:131-161`·`1570-1577`), 로더는 `LevelAsset`을 공개하기 전에 그 대상을 읽는다. 레벨이 상주하는 동안 대상도 상주한다(에셋 Registry GC 간선). 쿠킹 폐포도 Hard로 따라간다(EE1의 `/Engine/Editor` 규칙 포함 — AS 10.5절). EditorOnly 목록은 쿠킹 대상 계산이 따라가지 않으므로 편집기 전용 Actor가 `/Engine/Editor` 에셋을 써도 쿠킹 오류가 아니다.
 - 다른 레벨을 Hard로 두지 않는 까닭: Hard는 전이이고(AS 6.2절 표) 서로 가리키는 레벨이 한 SCC로 묶여 함께 상주·함께 다시 쿠킹된다. 레벨 사이 값은 "그 레벨을 연다"는 뜻이라 Soft다.

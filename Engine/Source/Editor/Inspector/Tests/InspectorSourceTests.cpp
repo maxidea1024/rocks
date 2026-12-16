@@ -6,6 +6,7 @@
 #include <Base/Compiler.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
+#include <Object/EditorDisplayText.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
@@ -176,7 +177,8 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
 // 열거자 선택지 표시 문구는 열거자 표시 이름 Text다(Docs/Design/Localization 6.2절 LZ5a3b2): 번역
 // 문맥이면 번역 글자, 번역 없는 열거자는 원문, Hidden 열거자는 선택지가 없다. 선택지 값 글자는 원문
 // 그대로다(검색·EnableIf 대조). Hidden 뒤의 열거자(Pause)도 제 열거자 id로 번역된다(선택지 번호가
-// 아니라 열거자 번호로 Text를 짓는다).
+// 아니라 열거자 번호로 Text를 짓는다). 선택지 도움말은 같은 열거자 번호의 EnumeratorHelp다(LZ5a3b3
+// — 없으면 빈 Text).
 TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -195,6 +197,19 @@ TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
     for (usize index = 0; index < options.texts.Size(); ++index) {
         CHECK(options.texts[index].SourcePattern() == options.views[index]);
     }
+
+    // 도움말은 열거자 번호의 EnumeratorHelp다(LZ5a3b3 — Hidden 뒤의 Pause는 열거자 3번).
+    REQUIRE(options.helps.Size() == 3u);
+    constexpr usize EnumeratorIndices[] = {0, 1, 3};
+    for (usize index = 0; index < options.helps.Size(); ++index) {
+        auto help = EnumeratorHelp(mode.Value().Enum(), EnumeratorIndices[index]);
+        REQUIRE(help.IsOk());
+        CHECK(options.helps[index].IsIdentical(help.Value()));
+    }
+
+    CHECK(options.helps[0].IsEmpty());
+    CHECK(options.helps[1].SourcePattern() == StringView("The probe runs."));
+    CHECK(options.helps[2].IsEmpty());
 
     const CatalogEntry entries[] = {
         {MetadataTextId(modeId, MetadataEnumeratorItem(1), MetadataTextKind::EnumeratorDisplayName),
