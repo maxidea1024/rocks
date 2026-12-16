@@ -137,6 +137,71 @@ Result<bool> ReadIdEntries(Allocator& allocator, StringView text,
     return Result<bool>::Success(true);
 }
 
+Result<bool> FindIdEntryAt(Allocator& allocator, StringView text, uint64 offset, String& kind,
+                           String& name) noexcept {
+    JsonDocument document(allocator);
+    const JsonError parsed = document.Parse(text);
+    if (parsed.code == JsonErrorCode::OutOfMemory) {
+        return Result<bool>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const JsonValue list = parsed.Succeeded() ? document.Root().Find("entries") : JsonValue();
+    if (!list.IsValid() || !list.IsArray()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (usize index = 0; index < list.Size(); ++index) {
+        const JsonValue item = list.At(index);
+        const JsonValue itemName = item.IsObject() ? item.Find("name") : JsonValue();
+        if (!itemName.IsValid() || itemName.Position().byteOffset != offset) {
+            continue;
+        }
+
+        auto takenKind = TakeString(item.Find("kind"), kind);
+        if (!takenKind) {
+            return takenKind;
+        }
+
+        auto takenName = TakeString(itemName, name);
+        if (!takenName) {
+            return takenName;
+        }
+
+        return Result<bool>::Success(takenKind.Value() && takenName.Value());
+    }
+
+    return Result<bool>::Success(false);
+}
+
+IdEntryState FindIdEntryState(const Array<IdEntry>& entries, StringView kind,
+                              StringView name) noexcept {
+    IdEntryState state = IdEntryState::Missing;
+    for (const IdEntry& entry : entries) {
+        if (entry.kind.View() != kind || entry.name.View() != name) {
+            continue;
+        }
+
+        if (!entry.retired) {
+            return IdEntryState::Active;
+        }
+
+        state = IdEntryState::Retired;
+    }
+
+    return state;
+}
+
+bool RetireIdEntry(Array<IdEntry>& entries, StringView kind, StringView name) noexcept {
+    for (IdEntry& entry : entries) {
+        if (!entry.retired && entry.kind.View() == kind && entry.name.View() == name) {
+            entry.retired = true;
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<bool> RenameIdEntry(Allocator& allocator, Array<IdEntry>& entries, StringView kind,
                            StringView from, StringView to) noexcept {
     usize found = entries.Size();

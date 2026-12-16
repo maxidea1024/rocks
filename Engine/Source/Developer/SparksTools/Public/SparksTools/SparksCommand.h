@@ -28,7 +28,10 @@ class CommandOutput {
 public:
     virtual ~CommandOutput() = default;
 
-    // 결과(진단·덤프·요약)를 쓴다. 실패는 입출력 오류다(명령은 ExitError로 끝난다).
+    // 결과(진단·덤프·요약)를 쓴다. 실패는 입출력 오류다(명령은 ExitError로 끝난다). 구현은 호출이
+    // 돌아오기 전에 내용을 대상에 넘긴다(버퍼에 쥐고 있지 않는다): `--json`의 progress 줄은 명령
+    // 중간에 이 호출로 나가고 읽는 쪽이 그 자리에서 본다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md
+    // 32.112절 f4-D1 — SparksCli는 CRT stdio 없이 표준 stream에 바로 쓴다).
     virtual Result<void> WriteOutput(StringView text) noexcept = 0;
 
     // 사용법·작업 공간 오류 문장을 쓴다.

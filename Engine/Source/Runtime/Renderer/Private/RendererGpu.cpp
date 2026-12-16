@@ -907,6 +907,7 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     volumetricCloud_ = Move(volumetricCloud);
     volumetricCloudMissingReported_ = false;
     volumetricCloudMsaaReported_ = false;
+    volumetricCloudOrthoReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -7672,96 +7673,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyDistantLight = black.Value();
         }
 
-        // 볼륨 구름(44.5b절 VC2 — 하늘 뒤·단순 요소·안개 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
-        // 합성이다. capture view는 그리지 않는다(VC6). MSAA view·옛 쿠킹은 그리지 않고 한 번
-        // 알린다.
-        if (drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
-            !view.reflectionCapture) {
-            if (viewSamples > 1) {
-                if (!volumetricCloudMsaaReported_) {
-                    volumetricCloudMsaaReported_ = true;
-                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in MSAA views "
-                                              "yet (Renderer 44.5b VC2)");
-                }
-            } else if (!volumetricCloud_.IsOpen()) {
-                if (!volumetricCloudMissingReported_) {
-                    volumetricCloudMissingReported_ = true;
-                    Log::Error(LogRenderer, "The engine shader set has no volumetric cloud "
-                                            "shaders (an old cook); volumetric clouds are not "
-                                            "drawn");
-                }
-            } else {
-                auto cloudBlock = VolumetricCloudConstantBlock(buffers, viewIndex);
-                if (!cloudBlock) {
-                    return Result<void>::Failure(cloudBlock.Error());
-                }
-
-                if (auto set = cloudBlock.Value()->SetStruct(view.volumetricCloudConstants); !set) {
-                    return set;
-                }
-
-                if (auto committed = cloudBlock.Value()->Commit(device); !committed) {
-                    return committed;
-                }
-
-                auto cloudBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
-                if (!cloudBindings) {
-                    return Result<void>::Failure(cloudBindings.Error());
-                }
-
-                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value())) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                GraphTexture cloudDistantLight = skyDistantLight;
-                if (cloudDistantLight.IsNull()) {
-                    auto black = CreateSkyAtmosphereBlackLut(graph, "SkyDistantLightBlackLut");
-                    if (!black) {
-                        return Result<void>::Failure(black.Error());
-                    }
-
-                    cloudDistantLight = black.Value();
-                }
-
-                VolumetricCloudPassInputs cloudInputs;
-                cloudInputs.sceneDepth = depth.Value();
-                cloudInputs.sceneColor = output.sceneColor;
-                cloudInputs.viewRectMin = view.view.viewRectMin;
-                cloudInputs.renderSize = view.view.renderSize;
-                cloudInputs.traceSize = view.volumetricCloudTraceSize;
-                cloudInputs.bindings = cloudBindings.Value();
-                auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
-                    graph, cache, *shaders_, volumetricCloud_, cloudInputs);
-                if (!halfDepth) {
-                    return Result<void>::Failure(halfDepth.Error());
-                }
-
-                VolumetricCloudTraceInputs traceInputs;
-                traceInputs.traceSize = view.volumetricCloudTraceSize;
-                traceInputs.halfDepth = halfDepth.Value();
-                traceInputs.distantSkyLightLut = cloudDistantLight;
-                traceInputs.skyIrradiance = sky.irradiance;
-                auto traced = AddVolumetricCloudTracePass(
-                    device, handles, graph, cache, importedTextures, *parameters,
-                    *cloudBindings.Value(), view.volumetricCloudMaterial, traceInputs);
-                if (!traced) {
-                    return Result<void>::Failure(traced.Error());
-                }
-
-                if (!traced.Value().color.IsNull()) {
-                    if (auto composed = AddVolumetricCloudComposePass(
-                            graph, cache, *shaders_, volumetricCloud_, cloudInputs,
-                            traced.Value().color, traced.Value().depth);
-                        !composed) {
-                        return composed;
-                    }
-
-                    output.volumetricCloudColor = traced.Value().color;
-                    output.volumetricCloudDepth = traced.Value().depth;
-                }
-            }
-        }
-
         // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순
         // 요소처럼 안개를 받는다)다. 셰이더가 없으면(옛 쿠킹) 그리지 않고 Error 한 번이다.
         if (!view.simpleElements.IsEmpty()) {
@@ -8131,6 +8042,102 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
+            }
+        }
+
+        // 볼륨 구름(44.5b절 VC2 — UE처럼 height fog 뒤·물 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
+        // 합성이다. capture view는 그리지 않는다(VC6). MSAA·직교 view·옛 쿠킹은 그리지 않고 한 번
+        // 알린다.
+        if (drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
+            !view.reflectionCapture) {
+            if (view.view.projection == ViewProjection::Orthographic) {
+                if (!volumetricCloudOrthoReported_) {
+                    volumetricCloudOrthoReported_ = true;
+                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in orthographic "
+                                              "views yet (Renderer 44.5b VC2)");
+                }
+            } else if (viewSamples > 1) {
+                if (!volumetricCloudMsaaReported_) {
+                    volumetricCloudMsaaReported_ = true;
+                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in MSAA views "
+                                              "yet (Renderer 44.5b VC2)");
+                }
+            } else if (!volumetricCloud_.IsOpen()) {
+                if (!volumetricCloudMissingReported_) {
+                    volumetricCloudMissingReported_ = true;
+                    Log::Error(LogRenderer, "The engine shader set has no volumetric cloud "
+                                            "shaders (an old cook); volumetric clouds are not "
+                                            "drawn");
+                }
+            } else {
+                auto cloudBlock = VolumetricCloudConstantBlock(buffers, viewIndex);
+                if (!cloudBlock) {
+                    return Result<void>::Failure(cloudBlock.Error());
+                }
+
+                if (auto set = cloudBlock.Value()->SetStruct(view.volumetricCloudConstants); !set) {
+                    return set;
+                }
+
+                if (auto committed = cloudBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                auto cloudBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+                if (!cloudBindings) {
+                    return Result<void>::Failure(cloudBindings.Error());
+                }
+
+                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                GraphTexture cloudDistantLight = skyDistantLight;
+                if (cloudDistantLight.IsNull()) {
+                    auto black = CreateSkyAtmosphereBlackLut(graph, "SkyDistantLightBlackLut");
+                    if (!black) {
+                        return Result<void>::Failure(black.Error());
+                    }
+
+                    cloudDistantLight = black.Value();
+                }
+
+                VolumetricCloudPassInputs cloudInputs;
+                cloudInputs.sceneDepth = depth.Value();
+                cloudInputs.sceneColor = output.sceneColor;
+                cloudInputs.viewRectMin = view.view.viewRectMin;
+                cloudInputs.renderSize = view.view.renderSize;
+                cloudInputs.traceSize = view.volumetricCloudTraceSize;
+                cloudInputs.bindings = cloudBindings.Value();
+                auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
+                    graph, cache, *shaders_, volumetricCloud_, cloudInputs);
+                if (!halfDepth) {
+                    return Result<void>::Failure(halfDepth.Error());
+                }
+
+                VolumetricCloudTraceInputs traceInputs;
+                traceInputs.traceSize = view.volumetricCloudTraceSize;
+                traceInputs.halfDepth = halfDepth.Value();
+                traceInputs.distantSkyLightLut = cloudDistantLight;
+                traceInputs.skyIrradiance = sky.irradiance;
+                auto traced = AddVolumetricCloudTracePass(
+                    device, handles, graph, cache, importedTextures, *parameters,
+                    *cloudBindings.Value(), view.volumetricCloudMaterial, traceInputs);
+                if (!traced) {
+                    return Result<void>::Failure(traced.Error());
+                }
+
+                if (!traced.Value().color.IsNull()) {
+                    if (auto composed = AddVolumetricCloudComposePass(
+                            graph, cache, *shaders_, volumetricCloud_, cloudInputs,
+                            traced.Value().color, traced.Value().depth);
+                        !composed) {
+                        return composed;
+                    }
+
+                    output.volumetricCloudColor = traced.Value().color;
+                    output.volumetricCloudDepth = traced.Value().depth;
+                }
             }
         }
 

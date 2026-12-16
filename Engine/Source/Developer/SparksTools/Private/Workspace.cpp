@@ -15,6 +15,7 @@ constexpr StringView DictionaryExtension = ".sparkdict.json";
 struct Entry {
     String name;
     bool directory = false;
+    bool link = false; // 링크(symlink·junction) 자체다(따라가지 않은 열거 정보)
 };
 
 struct ListContext {
@@ -25,7 +26,8 @@ struct ListContext {
 
 bool CollectEntry(const platform::DirectoryEntry& item, void* context) noexcept {
     auto& list = *static_cast<ListContext*>(context);
-    Entry entry{String(*list.allocator), item.info.type == platform::FileType::Directory};
+    Entry entry{String(*list.allocator), item.info.type == platform::FileType::Directory,
+                item.info.isLink};
     if (auto assigned = entry.name.TryAssign(StringView(item.name, item.nameBytes)); !assigned) {
         list.error = assigned.Error();
         return false;
@@ -117,7 +119,8 @@ Result<void> Join(StringView left, StringView right, String& out) noexcept {
 } // namespace
 
 Workspace::Workspace(Allocator& allocator) noexcept
-    : allocator_(&allocator), files_(allocator), roots_(allocator), rootDisplays_(allocator) {
+    : allocator_(&allocator), files_(allocator), roots_(allocator), rootDisplays_(allocator),
+      skippedLinks_(allocator) {
 }
 
 Result<bool> Workspace::ReadInto(platform::FileSystem& files, StringView full, WorkspaceFile& file,
@@ -216,6 +219,29 @@ Result<bool> Workspace::Walk(platform::FileSystem& files, StringView full, Strin
         if (!Join(full, entry.name.View(), childFull) ||
             !Join(display, entry.name.View(), childDisplay)) {
             return Result<bool>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 링크(숨은 이름 제외, 종류와 상관없이 — POSIX 폴더 symlink는 열거 종류가 Other라 종류로
+        // 가를 수 없다)는 따라가지 않는다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.112절 f4-D3,
+        // 32.115절). 패키지 안이면 작업 공간 오류이고, 패키지를 찾는 폴더면 건너뛴 링크로 남긴다
+        // (명령이 note 줄로 알린다 — 조용히 건너뛰지 않는다).
+        if (entry.link && !entry.name.View().StartsWith(".")) {
+            if (package == NoPackage) {
+                if (auto pushed = skippedLinks_.TryPushBack(Move(childDisplay)); !pushed) {
+                    return Result<bool>::Failure(pushed.Error());
+                }
+
+                continue;
+            }
+
+            if (auto appended = problem.TryAppendFormat(
+                    "{}: the Sparks tools do not follow links inside a Sparks package",
+                    childDisplay.View());
+                !appended) {
+                return Result<bool>::Failure(appended.Error());
+            }
+
+            return Result<bool>::Success(false);
         }
 
         if (entry.directory) {

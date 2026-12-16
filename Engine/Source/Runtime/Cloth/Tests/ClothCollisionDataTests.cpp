@@ -230,7 +230,8 @@ TEST(ClothCollisionData_Extract) {
     const Name bones[] = {rig.Intern("root"), rig.Intern("pelvis")};
     SystemAllocator allocator;
     ClothCollisionData collision(allocator);
-    REQUIRE(ExtractClothCollision(*rig.asset, Span<const Name>(bones, 2), 1.25, collision));
+    REQUIRE(
+        ExtractClothCollision(*rig.asset, nullptr, Span<const Name>(bones, 2), 1.25, collision));
     CHECK(collision.rootBoneScale == 1.25);
     REQUIRE(collision.usedBones.Size() == 2);
     CHECK(collision.usedBones[0] == 1);
@@ -256,7 +257,7 @@ TEST(ClothCollisionData_Extract) {
     CHECK(collision.boxes[0].halfExtents == Vec3d(1.0, 2.0, 3.0));
 
     // 다시 꺼내면 먼저 비운다.
-    REQUIRE(ExtractClothCollision(*rig.asset, Span<const Name>(bones, 2), 1.0, collision));
+    REQUIRE(ExtractClothCollision(*rig.asset, nullptr, Span<const Name>(bones, 2), 1.0, collision));
     CHECK(collision.spheres.Size() == 8);
     CHECK(collision.usedBones.Size() == 2);
 }
@@ -332,7 +333,9 @@ TEST(ClothCollisionData_Shapes) {
     REQUIRE(collision.boxes.TryPushBack(box));
 
     Array<ClothCollisionShape> shapes(allocator);
-    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.0, 2.0), 4.0, shapes));
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.0, 2.0), 4.0, shapes,
+                                                    convexes));
     REQUIRE(shapes.Size() == 6);
     CHECK(shapes[0].kind == ClothCollisionShapeKind::Sphere);
     CHECK(shapes[0].radius0 == 0.75);
@@ -377,8 +380,9 @@ TEST(ClothCollisionData_RadiusThreshold) {
             CollisionTestMakeSphere(0, Vec3d(0.0, 0.0, 10.0), radii[index])));
         REQUIRE(collision.connections.TryPushBack(CollisionTestMakeConnection(1, 0)));
         Array<ClothCollisionShape> shapes(allocator);
-        REQUIRE(
-            cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes));
+        Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+        REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0,
+                                                        shapes, convexes));
         REQUIRE(shapes.Size() == 1);
         CHECK(shapes[0].kind == kinds[index]);
         CHECK(shapes[0].point0 == Vec3d(0.0, 0.0, 10.0));
@@ -393,10 +397,12 @@ TEST(ClothCollisionData_NonUniformScaleWarning) {
     ClothCollisionData collision(allocator);
     REQUIRE(collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(1.0, 0.0, 0.0), 1.0f)));
     Array<ClothCollisionShape> shapes(allocator);
-    REQUIRE(
-        cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.00005, 2.0), 1.0, shapes));
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.00005, 2.0), 1.0,
+                                                    shapes, convexes));
     CHECK(logs.Count(LogLevel::Warning, CollisionTestScaleWarning) == 0);
-    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.0, 3.0), 1.0, shapes));
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(2.0, 2.0, 3.0), 1.0, shapes,
+                                                    convexes));
     CHECK(logs.Count(LogLevel::Warning, CollisionTestScaleWarning) == 1);
     REQUIRE(shapes.Size() == 1);
     CHECK(shapes[0].point0 == Vec3d(2.0, 0.0, 0.0));
@@ -463,7 +469,9 @@ TEST(ClothCollisionData_ScaleOrder) {
     collision.rootBoneScale = 1.3;
     REQUIRE(collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(1.0, 0.0, 0.0), 1.0f)));
     Array<ClothCollisionShape> shapes(allocator);
-    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.1, 1.1, 1.1), 3.0, shapes));
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.1, 1.1, 1.1), 3.0, shapes,
+                                                    convexes));
     REQUIRE(shapes.Size() == 1);
     CHECK(platform::BitCast<uint64>(shapes[0].point0.x) == 0x3FDE81B4E81B4E82ull);
     CHECK(platform::BitCast<uint64>(shapes[0].radius0) == 0x3FDE81B4E81B4E82ull);
@@ -486,8 +494,9 @@ TEST(ClothCollisionData_WidenedAxisThreshold) {
             CollisionTestMakeSphere(0, Vec3d(ends[index][1], 0.0, 0.0), 1.0f)));
         REQUIRE(collision.connections.TryPushBack(CollisionTestMakeConnection(0, 1)));
         Array<ClothCollisionShape> shapes(allocator);
-        REQUIRE(
-            cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes));
+        Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+        REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0,
+                                                        shapes, convexes));
         REQUIRE(shapes.Size() == 1);
         CHECK(shapes[0].kind == ClothCollisionShapeKind::Capsule);
         CHECK(shapes[0].point0.x == expected[index][0]);
@@ -507,7 +516,9 @@ TEST(ClothCollisionData_WidenedRadiusThreshold) {
         collision.spheres.TryPushBack(CollisionTestMakeSphere(0, Vec3d(0.0, 0.0, 1.0), 1.0e-4f)));
     REQUIRE(collision.connections.TryPushBack(CollisionTestMakeConnection(0, 1)));
     Array<ClothCollisionShape> shapes(allocator);
-    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes));
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    REQUIRE(cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes,
+                                                    convexes));
     REQUIRE(shapes.Size() == 1);
     CHECK(shapes[0].kind == ClothCollisionShapeKind::TaperedCapsule);
     CHECK(static_cast<double>(1.0e-4f) < 1.0e-4);
@@ -526,7 +537,7 @@ TEST(ClothCollisionData_BoxSizeFloat) {
     const Name bones[] = {rig.Intern("pelvis")};
     SystemAllocator allocator;
     ClothCollisionData collision(allocator);
-    REQUIRE(ExtractClothCollision(*rig.asset, Span<const Name>(bones, 1), 1.0, collision));
+    REQUIRE(ExtractClothCollision(*rig.asset, nullptr, Span<const Name>(bones, 1), 1.0, collision));
     REQUIRE(collision.boxes.Size() == 1);
     CHECK(collision.boxes[0].halfExtents.x == static_cast<double>(0.1f) * 0.5);
     CHECK(!(collision.boxes[0].halfExtents.x == 0.05));

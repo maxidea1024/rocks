@@ -4,6 +4,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Cloth/ClothCollisionBox.h>
 #include <Cloth/ClothCollisionConnection.h>
+#include <Cloth/ClothCollisionConvex.h>
 #include <Cloth/ClothCollisionSphere.h>
 
 namespace rocks {
@@ -15,11 +16,12 @@ namespace rocks {
 //
 // 사용 예:
 //   ClothCollisionData collision(allocator);
-//   (void)ExtractClothCollision(physicsAsset, meshBoneNames, rootBoneScale, collision);
+//   (void)ExtractClothCollision(physicsAsset, &package, meshBoneNames, rootBoneScale, collision);
 //   auto cloth = solver.AddCloth(clothingData, frame, &collision);
 struct ClothCollisionData {
     explicit ClothCollisionData(Allocator& allocator) noexcept
-        : spheres(allocator), connections(allocator), boxes(allocator), usedBones(allocator) {
+        : spheres(allocator), connections(allocator), boxes(allocator), convexes(allocator),
+          usedBones(allocator) {
     }
 
     // 구다. 연결 끝인 구는 캡슐에만 쓰인다.
@@ -28,6 +30,8 @@ struct ClothCollisionData {
     Array<ClothCollisionConnection> connections;
     // 상자다.
     Array<ClothCollisionBox> boxes;
+    // convex다(11.5.8절 — UE 쿠킹 Chaos convex의 면·점).
+    Array<ClothCollisionConvex> convexes;
     // body 번호마다 메시 뼈 번호다(frame boneTransforms 번호 — 메시에 없는 뼈면 −1).
     Array<int32> usedBones;
     // 메시 기준 pose 0번 뼈 scale의 X다(UE RootBoneScale). 형상 배율에 곱한다(11.2.3절).

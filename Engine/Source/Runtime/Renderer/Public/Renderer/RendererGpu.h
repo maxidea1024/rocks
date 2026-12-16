@@ -1607,10 +1607,11 @@ private:
     LightShaftShaders lightShafts_;
     bool volumetricFogMissingReported_ = false;
     // 볼륨 구름 엔진 PS 둘(44.5b절 VC2 — 옛 쿠킹이면 열리지 않고, 쓰려는 view에서 Error 한 번)과
-    // MSAA view에서 그리지 않음을 알렸는가(한 번)다.
+    // MSAA·직교 view에서 그리지 않음을 알렸는가(각각 한 번)다.
     VolumetricCloudShaders volumetricCloud_;
     bool volumetricCloudMissingReported_ = false;
     bool volumetricCloudMsaaReported_ = false;
+    bool volumetricCloudOrthoReported_ = false;
     // view 출력 대상(41.6a절 RS14a): (렌더러 프레임 번호, 그래프) 쌍마다 이번에 들인 대상과 그
     // import다. 그래프는 같은 handle의 import를 합치지 않으므로(두 import의 끝 상태 전이가 겹친다)
     // 대상마다 한 번만 들이고 재사용하며, 처음 들인 view가 지운다. 쌍이 바뀌면 비운다.

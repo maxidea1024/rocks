@@ -198,38 +198,49 @@
             }
           },
           {
-            "id": "21387a48-6303-4876-ac67-bf72b2515b57",
-            "type": "Plume.CustomCode",
+            "id": "6bf5e013-ad7c-4228-a1fd-d2028eabb7e7",
+            "type": "Plume.Op",
             "typeVersion": 1,
             "properties": {
-              "type": "PlumeCustomCodeNodeProperties",
+              "type": "PlumeOpNodeProperties",
               "value": {
-                "code": "Width = Max - Min + 1;",
-                "gpuOnly": false,
-                "expression": false,
-                "inputs": [
+                "addedInputs": [],
+                "op": "Numeric::Subtract"
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 40.0
+            }
+          },
+          {
+            "id": "21387a48-6303-4876-ac67-bf72b2515b57",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add",
+                "pinTypes": [
                   {
-                    "name": "Min",
-                    "type": "int",
-                    "isStatic": false
-                  },
-                  {
-                    "name": "Max",
-                    "type": "int",
-                    "isStatic": false
-                  }
-                ],
-                "outputs": [
-                  {
-                    "name": "Width",
+                    "name": "B",
                     "type": "int",
                     "isStatic": false
                   }
                 ]
               }
             },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              }
+            },
             "layout": {
-              "x": 300.0,
+              "x": 450.0,
               "y": 40.0
             }
           },
@@ -854,22 +865,32 @@
         "edges": [
           {
             "from": [
-              "49d65cb7-f4cd-47d3-8246-b8a36d8b16d9",
-              "Output"
-            ],
-            "to": [
-              "21387a48-6303-4876-ac67-bf72b2515b57",
-              "Min"
-            ]
-          },
-          {
-            "from": [
               "fb174f38-286a-4da3-bd07-cb62eb208ec8",
               "Output"
             ],
             "to": [
+              "6bf5e013-ad7c-4228-a1fd-d2028eabb7e7",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "49d65cb7-f4cd-47d3-8246-b8a36d8b16d9",
+              "Output"
+            ],
+            "to": [
+              "6bf5e013-ad7c-4228-a1fd-d2028eabb7e7",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6bf5e013-ad7c-4228-a1fd-d2028eabb7e7",
+              "Result"
+            ],
+            "to": [
               "21387a48-6303-4876-ac67-bf72b2515b57",
-              "Max"
+              "A"
             ]
           },
           {
@@ -1015,7 +1036,7 @@
           {
             "from": [
               "21387a48-6303-4876-ac67-bf72b2515b57",
-              "Width"
+              "Result"
             ],
             "to": [
               "2f929496-5aea-42be-86ea-67116c67397b",
@@ -1055,7 +1076,7 @@
           {
             "from": [
               "21387a48-6303-4876-ac67-bf72b2515b57",
-              "Width"
+              "Result"
             ],
             "to": [
               "85b182f0-0a1e-453b-b079-2e8262a206a0",
@@ -1065,7 +1086,7 @@
           {
             "from": [
               "21387a48-6303-4876-ac67-bf72b2515b57",
-              "Width"
+              "Result"
             ],
             "to": [
               "6cf0a45b-188e-4d05-ad6f-07f62ec0c77a",

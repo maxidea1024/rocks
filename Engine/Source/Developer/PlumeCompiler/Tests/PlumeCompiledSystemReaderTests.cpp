@@ -542,7 +542,7 @@ TEST(PlumeCompiler_CompiledReaderUniformChecks) {
                         "a uniform source index is out of range (unbound)"));
     CHECK(ReaderRejects(F::NameTableTwice, section, "a name table entry appears twice"));
     CHECK(ReaderRejects(F::NameTablePrefix, section,
-                        "a name table entry is neither an Engine nor a User name"));
+                        "a name table entry is neither an engine constant nor a User name"));
     CHECK(ReaderRejects(F::EngineNameMissing, section,
                         "an engine name is not in the engine constant table"));
     CHECK(ReaderRejects(F::NameIndexRange, section,
@@ -611,7 +611,7 @@ TEST(PlumeCompiler_CompiledReaderMoreChecks) {
                         "a uniform source kind does not match its name table entry"));
     CHECK(ReaderRejects(F::LiveUnknownType, "LiveConstants", "a type name is not registered"));
     CHECK(ReaderRejects(F::LowercaseUser, "ParameterLayouts",
-                        "a name table entry is neither an Engine nor a User name"));
+                        "a name table entry is neither an engine constant nor a User name"));
 }
 
 TEST(PlumeCompiler_CompiledReaderEmitterEngineNames) {
@@ -620,8 +620,8 @@ TEST(PlumeCompiler_CompiledReaderEmitterEngineNames) {
     // 이름(정규 꼴은 표 이름 그대로)은 엔진 표에 없는 이름이다.
     using F = ReaderFault;
     constexpr StringView section = "ParameterLayouts";
-    CHECK(ReaderRejects(F::EmitterValueNoEmitter, section,
-                        "an emitter engine value has no emitter"));
+    CHECK(
+        ReaderRejects(F::EmitterValueNoEmitter, section, "an emitter engine value has no emitter"));
     CHECK(ReaderRejects(F::EmitterNameMissing, section,
                         "an engine name is not in the engine constant table"));
     CHECK(ReaderRejects(F::EngineNameCase, section,
