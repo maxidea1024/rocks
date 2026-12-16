@@ -12,11 +12,11 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavigationModule.h>
-#include <Localization/CultureTag.h>
-#include <Localization/TextContext.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
