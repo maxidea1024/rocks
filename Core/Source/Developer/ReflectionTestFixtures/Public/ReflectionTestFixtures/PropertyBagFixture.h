@@ -43,6 +43,8 @@ struct PropertyBagHolder final : Object {
     ROCKS_PROPERTY() PropertyBag fixed[2];
     ROCKS_PROPERTY() OrderedMap<uint32, PropertyBag> table;
     ROCKS_PROPERTY() PropertyBagHost host;
+    // ReadOnly 자리다(경로 서술 바꾸기 거부 — PropertyBagPathTests).
+    ROCKS_PROPERTY(ReadOnly) PropertyBag locked;
 };
 
 } // namespace rocks::reflection_fixture

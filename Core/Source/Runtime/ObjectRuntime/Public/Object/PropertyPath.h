@@ -18,6 +18,8 @@
 // ValidateArrayEdit)을 지난다. Archive에 의존하지 않는다.
 namespace rocks {
 
+struct PropertyBagPropertyDesc;
+
 // 경로 연산이 실패한 사유다(PropertyPathFailure::reason). 같은 ErrorCode의 원인을 구별해 도구가
 // 모르는 속성·범위 오류·값 오류를 나눠 보고하게 한다. 괄호는 함께 돌아오는 ErrorCode다.
 //   None              — 사유가 없는 오류(문맥·수명·Busy·OutOfMemory·Overflow·Registry 대상
@@ -76,9 +78,10 @@ namespace rocks {
 //                       먼저 PathSetInstancedType으로 값을 만든다)
 //   StructValidation  — 바꾼 값을 담은 struct의 검증 hook(RuntimeStructOps::validate)이 거부했다
 //                       (InvalidArgument — Docs/Design/CurveData/README.ko.md 9.1절, 값은 그대로)
-//   InsideValidatedStruct — PathPrepareAttach의 자리가 검증 hook 있는 struct 안이다(Unsupported —
-//   그
-//                       struct를 감싼 자리로 분리·게시해야 검증할 수 있다)
+//   InsideValidatedStruct — PathPrepareAttach의 자리가 검증 hook 있는 struct 안이다(Unsupported
+//                       — 그 struct를 감싼 자리로 분리·게시해야 검증할 수 있다)
+//   NotPropertyBag    — PathReadPropertyBagDescs·PathSetPropertyBagDescs의 끝이 PropertyBag 값이
+//                       아님(TypeMismatch — 리플렉션 B9n)
 enum class PropertyPathError : uint8 {
     None,
     Syntax,
@@ -113,7 +116,9 @@ enum class PropertyPathError : uint8 {
     // struct 검증 hook이 바뀐 값을 거부했다(Docs/Design/CurveData/README.ko.md 9.1절).
     StructValidation,
     // 상자를 게시할 자리가 검증 hook 있는 struct 안이다(같은 절).
-    InsideValidatedStruct
+    InsideValidatedStruct,
+    // PropertyBag 서술 연산의 끝이 PropertyBag 값이 아니다(리플렉션 B9n).
+    NotPropertyBag
 };
 
 // 경로 연산·문자열 해석의 실패 위치와 사유다. step은 실패한 단계의 index다: 경로 연산에서 문맥·
@@ -820,8 +825,9 @@ PathClearInstanced(ObjectRegistry& registry, const ObjectAccessContext& access,
 
 // path(마지막 단계는 InstancedStruct 값)에 담긴 struct의 lease를 돌려준다(비어 있으면 빈 lease —
 // IsValid 거짓). 텍스트 출력(`_structType`·`row=<타입 도구 이름>`)과 Undo 기록이 쓴다. 읽기라
-// owner를 바꾸지 않는다. lease 복제 오류(ShuttingDown·Overflow)와 끝이 InstancedStruct가 아니면
-// TypeMismatch(NotInstanced), 그 밖은 PathRead와 같다.
+// owner를 바꾸지 않는다. 끝이 PropertyBag 값이면 그 묶음 struct(배치 — 리플렉션 B9n)의 lease다(묶음
+// 멤버 단계의 해석이 같은 조회를 쓴다). lease 복제 오류(ShuttingDown·Overflow)와 끝이
+// InstancedStruct·PropertyBag이 아니면 TypeMismatch(NotInstanced), 그 밖은 PathRead와 같다.
 //
 // 사용 예:
 //   auto type = PathReadInstancedType(registry, access, table, path.View());
@@ -830,5 +836,48 @@ ROCKS_OBJECTRUNTIME_API Result<TypeLease>
 PathReadInstancedType(ObjectRegistry& registry, const ObjectAccessContext& access,
                       const PathTarget& target, PropertyPath path,
                       PropertyPathFailure* failure = nullptr) noexcept;
+
+// ---- PropertyBag(리플렉션 B9n — Docs/Design/ReflectionExtensions.ko.md 28.5절) ----
+//
+// PropertyBag 값(필드·struct 멤버·Array·정적 배열 원소·Map 값)은 aggregate다: 통째 PathRead·
+// PathWrite는 Unsupported(AggregateValue)이고, 묶음 멤버는 경로 `f.member`(지금 서술의 id 단계 —
+// 문자열 경로는 서술 이름, 대소문자 무시)로 읽고 쓰며(weak Object 값의 대상 검사는 경로 쓰기와
+// 같다), 서술은 아래 연산으로 읽고 바꾼다. 비어 있는 묶음의 멤버 단계는 NotFound(InstancedEmpty)다.
+// Array<PropertyBag>의 PathInsertElement는 빈 묶음을 넣고(값을 주면 Unsupported(AggregateValue))
+// Map 값은 PathInsertKey가 빈 묶음을 넣는다.
+
+// path(마지막 단계는 PropertyBag 값)의 서술 목록을 out(out의 allocator로 복사 — 비어 있으면
+// 0개)으로 바꾼다. 읽기라 owner를 바꾸지 않는다. 끝이 PropertyBag이 아니면
+// TypeMismatch(NotPropertyBag), 할당 실패는 OutOfMemory(failure는 끝 단계·사유 None), 그 밖은
+// PathRead와 같다. 실패하면 out은 그대로다.
+//
+// 사용 예:
+//   Array<PropertyBagPropertyDesc> descs(allocator);
+//   auto read = PathReadPropertyBagDescs(registry, access, task, PropertyPath{steps}, descs);
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathReadPropertyBagDescs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         const PathTarget& target, PropertyPath path,
+                         Array<PropertyBagPropertyDesc>& out,
+                         PropertyPathFailure* failure = nullptr) noexcept;
+
+// path(마지막 단계는 PropertyBag 값)의 서술을 descs로 바꾸고 같은 id의 값을 옮긴다(UE
+// MigrateToNewBagStruct — PropertyBag::MigrateTo와 같은 옮기기 규칙). 성공하면 skipped(있으면)를
+// 옮기지 못한 옛 서술 id 목록으로 바꾼다(옛 내용은 버린다 — 할당 없이 넘긴다). descs가 비면
+// 비운다(skipped는 빈 목록). 새 값은 고정 아래 이 Registry의 TypeRegistry 배치
+// 표(PropertyBags().Acquire)로 만들고 owner를 다시 확인한 뒤 무할당 이동으로 게시하며 옛 값은 게시
+// 뒤 소멸한다. 끝이 PropertyBag이 아니면 TypeMismatch(NotPropertyBag), 유효 플래그가 ReadOnly면
+// Unsupported(ReadOnly), Acquire의 오류(서술 규칙 InvalidArgument·AlreadyExists·TypeMismatch, 대상
+// 타입 미등록 NotFound, 생성 스레드 밖의 새 배치 WrongThread)와 깊이 합 초과는 그 코드(사유
+// InvalidValue)다. 실패하면 대상과 skipped는 그대로다.
+//
+// 사용 예:
+//   Array<Guid> skipped(allocator);
+//   auto set = PathSetPropertyBagDescs(registry, access, task, PropertyPath{steps},
+//                                      descs.View(), &skipped);
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathSetPropertyBagDescs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                        const PathTarget& target, PropertyPath path,
+                        Span<const PropertyBagPropertyDesc> descs, Array<Guid>* skipped = nullptr,
+                        PropertyPathFailure* failure = nullptr) noexcept;
 
 } // namespace rocks
