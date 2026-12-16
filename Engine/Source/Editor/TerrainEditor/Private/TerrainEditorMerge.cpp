@@ -728,8 +728,11 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         ReserveRevived(event.revived);
     }
 
+    // 재저장 목록은 병합 처리 여부와 상관없이 비운다(처리 구간을 열었으면 닫기 전에 — 통지가
+    // 하나로 모인다).
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
     if (!newRequests_ || processing_ || !CanProcessNow(where)) {
+        MarkModifiedProxies();
         return;
     }
 
@@ -739,10 +742,12 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
                      "Terrain merge processing {Where} was left for later: an unrecorded edit "
                      "scope could not be opened: {Error}",
                      StringView(where), ErrorCodeName(scope.Error()));
+        MarkModifiedProxies();
         return;
     }
 
     ProcessAt(where);
+    MarkModifiedProxies();
 }
 
 void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& history,
@@ -814,6 +819,66 @@ void TerrainEditorMerge::Tick() noexcept {
     if (!ProcessAt(where)) {
         newRequests_ = false;
         deferredPending_ = false;
+    }
+}
+
+void TerrainEditorMerge::ProcessBeforeSave() noexcept {
+    if (observers_ == nullptr) {
+        return;
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge before saving could not run: an unrecorded edit scope could not "
+                   "be opened; the level is saved without it: {Error}",
+                   ErrorCodeName(scope.Error()));
+        return;
+    }
+
+    if (auto merged = ProcessPending(); !merged) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge before saving failed; the level is saved without it and the "
+                   "requests stay for the next processing point: {Error}",
+                   ErrorCodeName(merged.Error()));
+    }
+
+    MarkModifiedProxies();
+}
+
+void TerrainEditorMerge::MarkModifiedProxies() noexcept {
+    if (observers_ == nullptr || !history_.HasPackageTracker()) {
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    bool cleared = false;
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        if (info.ModifiedProxyCount() == 0) {
+            continue;
+        }
+
+        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 표지를 켠다.
+        if (history_.IsOpen()) {
+            Log::Debug(LogTerrainEditor,
+                       "Terrain proxies adjusted at registration are marked modified after the "
+                       "open transaction ends");
+            return;
+        }
+
+        history_.MarkPackages(info.ModifiedProxies());
+        // 방금 읽은 색인이라 지형이 있다.
+        (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
+        cleared = true;
+    }
+
+    if (cleared) {
+        history_.NoteUnrecorded();
     }
 }
 

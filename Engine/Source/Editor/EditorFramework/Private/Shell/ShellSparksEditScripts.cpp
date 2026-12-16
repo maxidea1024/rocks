@@ -18,7 +18,10 @@
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <InputActions/ActionNameDictionary.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <ScriptGame/ScriptProgramHost.h>
+#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <UiFramework/Notifications/NotificationItem.h>
@@ -86,7 +89,15 @@ ShellSparksEditScripts::ShellSparksEditScripts(Allocator& allocator,
 
 ShellSparksEditScripts::~ShellSparksEditScripts() noexcept {
     // 레벨 세션은 이미 끝났다(묶인 World 없음). 닫지 못하면 host 소멸이 Fatal로 원인을 남긴다
-    // (32.105절 nit 3 — 셸 종료 때 Sparks 객체가 남은 계약 위반).
+    // (32.105절 nit 3 — 셸 종료 때 Sparks 객체가 남은 계약 위반). binder는 host보다 먼저 뗀다(R5 —
+    // 묶인 합류가 남았으면 binder 소멸이 Fatal로 원인을 남긴다).
+    // 묶인 합류가 남아 떼지 못하면 SetHost가 Error를 남기고, 아래 binder 소멸이 Fatal로 끝낸다.
+    if (binder_) {
+        (void)binder_->SetHost(nullptr);
+    }
+
+    binderToken_.Release();
+    binder_.Reset();
     RemoveFromTable();
     CloseSparksEditHostAtShutdown(closingHost_);
     CloseSparksEditHostAtShutdown(host_);
@@ -97,7 +108,8 @@ EditorWorldEndHook ShellSparksEditScripts::WorldEndHook() noexcept {
 }
 
 void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const ProjectLayout& layout,
-                                   AssetManager* assets) noexcept {
+                                   AssetManager* assets,
+                                   const ShellSparksLevelContext& level) noexcept {
     if (started_) {
         Log::Warning(LogSparksEdit,
                      "The level editor Sparks scripts were started twice; the second start is "
@@ -111,6 +123,7 @@ void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const Proj
         Log::Info(LogSparksEdit,
                   "The level editor runs without Sparks scripts: the project has no Sparks "
                   "program");
+        StartLevelBinder(level);
         return;
     }
 
@@ -123,14 +136,16 @@ void ShellSparksEditScripts::Start(const ShellTryoutScripts& scripts, const Proj
                      "The level editor runs without Sparks scripts: the program path could not "
                      "be made ({Error})",
                      ErrorCodeName(made.Error()));
+        StartLevelBinder(level);
         return;
     }
 
-    StartProgram(path.View(), layout, assets);
+    StartProgram(path.View(), layout, assets, level);
 }
 
 void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectLayout& layout,
-                                          AssetManager* assets) noexcept {
+                                          AssetManager* assets,
+                                          const ShellSparksLevelContext& level) noexcept {
     if (started_) {
         Log::Warning(LogSparksEdit,
                      "The level editor Sparks scripts were started twice; the second start is "
@@ -146,10 +161,47 @@ void ShellSparksEditScripts::StartProgram(StringView programFile, const ProjectL
                      "The level editor runs without Sparks scripts: the program path could not "
                      "be kept ({Error})",
                      ErrorCodeName(assigned.Error()));
+        StartLevelBinder(level);
         return;
     }
 
     (void)OpenHost();
+    StartLevelBinder(level);
+}
+
+void ShellSparksEditScripts::StartLevelBinder(const ShellSparksLevelContext& level) noexcept {
+    if (level.hooks == nullptr || level.types == nullptr) {
+        return;
+    }
+
+    ScriptRegistryContext context;
+    context.tags = level.tags;
+    context.settings = level.settings;
+    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, host_.Get(),
+                                                                *level.types, context);
+    if (!binder) {
+        Log::Error(LogSparksEdit,
+                   "The level editor could not offer Sparks classes to level copies ({Error}); "
+                   "copying levels with Sparks actors fails",
+                   ErrorCodeName(binder.Error()));
+        return;
+    }
+
+    AssetTypeHooks extension;
+    // 객체 자체를 건다(Get()은 host가 없으면 null — 다시 세우기가 SetHost로 붙인다).
+    extension.extension = static_cast<const LevelScriptRegistryBinder*>(binder.Value().Get());
+    extension.extensionKind = LevelScriptRegistryBinderExtension;
+    auto registered = level.hooks->Register(GeneratedType<LevelAsset>::Id(), extension);
+    if (!registered) {
+        Log::Error(LogSparksEdit,
+                   "The level editor could not offer Sparks classes to level copies ({Error}); "
+                   "copying levels with Sparks actors fails",
+                   ErrorCodeName(registered.Error()));
+        return;
+    }
+
+    binder_ = Move(binder.Value());
+    binderToken_ = Move(registered.Value());
 }
 
 ScriptSession* ShellSparksEditScripts::Session() const noexcept {
@@ -162,7 +214,8 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
         OnCompileFinished(save->LastResult(), level);
     }
 
-    if (host_) {
+    // 레벨 사본 binder가 묶여 있으면(Release 실패로 남은 합류) 적용 구간 전체를 건너뛴다(R4).
+    if (host_ && (!binder_ || !binder_->IsBound())) {
         ApplyChanges(level);
     }
 
@@ -259,8 +312,14 @@ bool ShellSparksEditScripts::OpenHost() noexcept {
 
     // 액션 리터럴을 쓰는 모듈은 빈 사전이면 링크가 거부되고 그 사유가 로그에 남는다(b-D2).
     StringBuilder<SparksEditReportBytes> report(allocator_);
-    if (auto built = BuildShellActionDictionary(allocator_, *layout_, *actions.Value(), report);
-        !built) {
+    Array<String> configs(allocator_);
+    Result<void> built = CollectSparksConfigDirectories(allocator_, layout_->EngineDirectory(),
+                                                        layout_->ConfigDirectory(), configs);
+    if (built) {
+        built = BuildSparksActionDictionary(allocator_, configs.View(), *actions.Value(), report);
+    }
+
+    if (!built) {
         Log::Warning(LogSparksEdit,
                      "The level editor Sparks scripts run without input actions ({Error}):\n"
                      "{Report}",
@@ -326,13 +385,32 @@ void ShellSparksEditScripts::Rebuild() noexcept {
         }
     }
 
+    // binder를 옛 host에서 먼저 뗀다(R5). 묶인 합류가 남아 떼지 못하면 옛 host를 닫지 않는다.
+    if (binder_) {
+        if (auto detached = binder_->SetHost(nullptr); !detached) {
+            ReportRebuildBlocked();
+            return;
+        }
+    }
+
     if (!CloseHost()) {
+        // 옛 host가 열린 채 남았으면(앞서 닫지 못한 host가 먼저 막힘) binder를 다시 붙인다 — 편집
+        // World와 레벨 사본이 같은 프로그램을 쓴다. 닫는 중으로 옮겨졌으면 host 없음이 맞다.
+        if (binder_ && host_) {
+            (void)binder_->SetHost(host_.Get());
+        }
+
         ReportRebuildBlocked();
         return;
     }
 
     if (!OpenHost()) {
         return;
+    }
+
+    // 떼어 둔 binder라 실패하지 않는다.
+    if (binder_) {
+        (void)binder_->SetHost(host_.Get());
     }
 
     rebuild_ = false;
@@ -400,6 +478,8 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
         (void)session.DrainEditChanges();
         host_->Collect();
         // 끝낼 World가 없으니 그 자리에서 다시 세운다(32.128절 S2·리뷰 N2 — "다시 열기" 알림 없음).
+        // 묶이지 않은 session의 적용은 지금 Unsupported를 내지 않는다(모듈 더하기·빼기도 성공) —
+        // session 계약이 바뀌면 이 경로가 받는다(재리뷰 nit).
         if (unsupported && !closing_) {
             Rebuild();
         }

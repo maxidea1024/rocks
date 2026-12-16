@@ -36,6 +36,9 @@ namespace {
 constexpr StringView TryoutSelfTestLevelPath = "/Game/Maps/TryoutSelfTest";
 // 레벨에 둘 Actor 수다.
 constexpr uint32 TryoutSelfTestActors = 2;
+// 새 레벨이 처음부터 가진 Actor 수다(actors 0번의 WorldSettings — Docs/Design/WorldSettings 4.1절).
+// Tryout 편입 수는 둔 Actor에 이것을 더한 값이다.
+constexpr uint32 TryoutSelfTestLevelActors = 1;
 // 셸 문맥에만 넣는 미리보기 언어 값과 그 콘솔 쓰기 이름이다(Tryout 설정 문맥 검사 — 39장 ES4b).
 constexpr StringView TryoutSelfTestShellCulture = "ko";
 constexpr StringView TryoutSelfTestShellTag = "tryout-self-test";
@@ -275,7 +278,8 @@ bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                tryoutWorld->Tags() == editWorld->Tags() &&
                &tryoutEngine->Tags() == editWorld->Tags(),
            "the editor World and the Tryout World share the shell tag dictionary");
-    expect(session != nullptr && session->Adoption().adopted.actors == TryoutSelfTestActors,
+    expect(session != nullptr && session->Adoption().adopted.actors ==
+                                     TryoutSelfTestActors + TryoutSelfTestLevelActors,
            "the Tryout world adopted the level actors");
     expect(!tryout.CanPlay() && tryout.CanStop() && tryout.IsTryoutInProgress(),
            "Stop is enabled and Play is disabled in Tryout");

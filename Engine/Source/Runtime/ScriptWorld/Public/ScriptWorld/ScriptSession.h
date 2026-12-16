@@ -18,6 +18,14 @@ class ScriptWorldRegeneration;
 
 class World;
 
+namespace config {
+class ConfigContext;
+} // namespace config
+
+namespace tags {
+class TagDictionary;
+} // namespace tags
+
 // World를 끝낼 때 session을 어떻게 하는지다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.1절 g1-D4 —
 // SL 9.1절 종료 경로). CloseSession은 VM session을 닫고 클래스 등록을 풀고 runtime을 소멸한다
 // (Tryout Stop·process 종료). Travel은 runtime·VM session·모듈·클래스 등록을 남기고 다음
@@ -28,6 +36,20 @@ enum class ScriptWorldEnd : uint8 {
 };
 
 class ScriptSession;
+
+// ScriptSession::BindRegistry의 링크 문맥이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절
+// b2-D1): 임시 Registry에는 World가 없으므로 링크가 보는 태그 사전·설정 문맥을 여기서 받는다.
+// world를 주면 그 World에서 빌린다(묶지 않는다 — 태그 사전·설정 문맥·바깥 subsystem). world가
+// 없으면 tags·settings를 그대로 쓴다. 비어 있는 값을 쓰는 리터럴의 모듈은 링크가 거부된다(빈 값으로
+// 묶지 않는다). world와 tags·settings를 함께 주면 InvalidArgument다.
+//   ScriptRegistryContext context;
+//   context.tags = &shellTags;
+//   context.settings = editorSettings;
+struct ScriptRegistryContext {
+    World* world = nullptr;
+    const tags::TagDictionary* tags = nullptr;
+    config::ConfigContext* settings = nullptr;
+};
 
 // ScriptSession reload 적용 결과다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·a-D8).
 struct ScriptSessionReload {
@@ -197,10 +219,38 @@ public:
     //   (void)next->Initialize();                          // 서비스가 BindWorld(다시 묶음)
     Result<void> EndWorld(World& world, ScriptWorldEnd end = ScriptWorldEnd::CloseSession) noexcept;
 
+    // World 없는 임시 Registry(레벨 쿠킹·복제·Tryout 편입 — LevelPackage 3.7절 LP8)에 runtime을
+    // 세운다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D1): BindWorld와 같이 기다리는
+    // reload를 적용하고 runtime을 만들어 내장 지원·확장을 넣고 목록의 모듈을 등록한다. runtime은
+    // 언제나 편집 모드다(임시 Registry는 실행하지 않는다). CVar 변경 관찰과 World 콜백은 걸지
+    // 않는다. 링크가 보는 태그 사전·설정은 context다.
+    //   ScriptRegistryContext context{nullptr, &tags, settings};
+    //   if (!session.BindRegistry(temporary, temporary.OwnerAccess(), context, reason)) { ... }
+    //   ... 본문 작업 → temporary.Shutdown()
+    //   (void)session.ReleaseRegistry(temporary);
+    // 실패(원인 로그·reason): World·Registry에 이미 묶임, runtime이 남음(travel 뒤), world와
+    // tags·settings를 함께 줌, 공유 객체의 TypeRegistry가 다름, 그 Registry에 다른 runtime이 있음
+    // InvalidArgument, 등록 실패는 그 오류, 할당 실패 OutOfMemory. 실패하면 runtime을 남기지 않는다
+    // (등록 되돌리기마저 실패하면 Registry에 묶인 채 남고 ReleaseRegistry가 다시 해제한다).
+    Result<void> BindRegistry(ObjectRegistry& registry, const ObjectAccessContext& access,
+                              const ScriptRegistryContext& context,
+                              StringBuilderBase& reason) noexcept;
+
+    // BindRegistry의 묶음을 푼다(registry는 Shutdown 뒤 — 객체 없음): VM session 닫기(붙은
+    // instance가 남았으면 Error 로그 뒤 hook 없이 뗀다) → 클래스 해제 → runtime 소멸이다. 실패(원인
+    // 로그 — 묶인 채 남아 다시 부를 수 있다): 묶인 Registry가 아님 InvalidArgument, 수명 진입 안
+    // WrongContext, 등록 해제 Busy.
+    Result<void> ReleaseRegistry(ObjectRegistry& registry) noexcept;
+
+    // BindRegistry로 묶인 Registry다(없으면 nullptr).
+    ObjectRegistry* BoundRegistry() const noexcept {
+        return registry_;
+    }
+
     // 묶이지 않은 session을 닫는다(g1-D4 — travel 뒤 끝나는 게임 session, process 종료): VM session
     // 닫기 → 클래스 해제 → runtime 소멸. runtime이 없으면 할 일이 없다. 실패(원인 로그 — 상태는
     // 그대로라 다시 부를 수 있다): 묶인 World가 있음 InvalidArgument, 수명 진입 안 WrongContext,
-    // 등록 해제 Busy.
+    // 등록 해제 Busy. Registry에 묶여 있어도 InvalidArgument다(먼저 ReleaseRegistry).
     Result<void> Close() noexcept;
 
     // 묶인 runtime이다(묶이지 않았으면 nullptr).
@@ -216,8 +266,19 @@ public:
     // 설정(CVar)을 읽는 World다(21-EI5d 25절 d-D3): 묶인 World, 묶는 중이면(링크가 CVar 리터럴을
     // 확인할 때) 그 World, 아니면 nullptr이다. 내장 CVar 지원이 이 World의 Settings·CVarScope를
     // 쓴다.
+    // BindRegistry 동안에는 그 context의 world다(32.129절 b2-D1).
     World* SettingsWorld() const noexcept {
-        return world_ != nullptr ? world_ : binding_;
+        return world_ != nullptr ? world_ : binding_ != nullptr ? binding_ : registryContext_.world;
+    }
+
+    // 링크·CVar 지원이 읽는 설정 문맥이다: SettingsWorld의 설정 문맥, World가 없으면 BindRegistry
+    // context의 settings다(없으면 nullptr — CVar 리터럴 링크가 거부된다).
+    config::ConfigContext* LinkSettings() const noexcept;
+
+    // 클래스 등록 공유 객체다(32.129절 b2-D1 — 합류 session이 쓴다): 생성자에 준 객체, 없으면
+    // runtime의 객체, runtime도 없으면 nullptr이다.
+    ScriptTypeShare* TypeShare() noexcept {
+        return share_ != nullptr ? share_ : runtime_ ? &runtime_->TypeShare() : nullptr;
     }
 
     // 살아 있는 `on CVars.Changed()` 묶음 수다(구독 instance마다 하나 — 21-EI5d 25.6절 d3-D5, 시험·
@@ -337,6 +398,14 @@ private:
     void ResetGroupEnds() noexcept;
     // travel 뒤 남은 runtime을 world에 다시 묶고 아직 등록하지 않은 모듈을 등록한다(g1-D4·D5).
     Result<void> Rebind(World& world, StringBuilderBase& reason) noexcept;
+    // 새 runtime을 registry에 세운다(BindWorld·BindRegistry 공용 — 32.129절 b2-D1): 공유 객체 검사,
+    // 편집 모드·태그 사전, 내장 CVar·시간·생성 지원, watch가 있으면 CVar 변경 관찰, Actor 이벤트,
+    // 확장, 목록 모듈 등록이다. target은 로그의 대상 이름이다. 실패하면 runtime을 남기지 않는다.
+    // 등록 실패 뒤 클래스 해제마저 실패하면 runtime을 남기고 stuck이 참이다(호출자가 묶음으로
+    // 남긴다).
+    Result<void> MakeRuntime(ObjectRegistry& registry, const ObjectAccessContext& access,
+                             bool editMode, const tags::TagDictionary* tags, World* watch,
+                             StringView target, bool& stuck, StringBuilderBase& reason) noexcept;
     // runtime의 World 콜백(진입 경계·파괴 대기·수명 묶음·Start·Tick 관찰자)을 world로 두거나 푼다.
     void SetWorldCallbacks(World* world) noexcept;
     // 적용 결과를 기록하고 관찰자에 알린다(ScriptSessionReload.cpp). ranRuntime이면 runtime의
@@ -365,6 +434,9 @@ private:
     World* world_ = nullptr;
     // BindWorld가 묶는 동안의 World다(끝나면 nullptr — SettingsWorld).
     World* binding_ = nullptr;
+    // BindRegistry로 묶인 Registry와 그 링크 문맥이다(32.129절 b2-D1 — 묶는 동안부터 풀 때까지).
+    ObjectRegistry* registry_ = nullptr;
+    ScriptRegistryContext registryContext_{};
     // runtime에 등록한 모듈 수다(modules_ 앞부분 — g1-D5: 묶이지 않은 동안 더한 모듈은 다음
     // BindWorld가 등록한다).
     usize registered_ = 0;

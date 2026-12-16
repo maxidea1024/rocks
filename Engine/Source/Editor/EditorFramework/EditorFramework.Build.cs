@@ -18,9 +18,10 @@ public sealed class EditorFramework : EngineModuleRules
     // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets. ObjectRuntime: the
     // asset kind registry walks the base type chain to find the kind of an asset type (Docs/Design/RocksStrata section 33 STD147). UiFramework: the menu
     // registry entry descriptions carry menu actions and fills menu builders (section 25).
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework"];
+    // EditorBackend: ShellExtensions takes asset pre-save hooks (AssetPreSaveExtension) and owns their table (Docs/Design/MaterialEditor section 5.4).
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework", "EditorBackend"];
 
-    // EditorBackend, ProductAssetHooks and AssetRuntime: the shell opens the asset type session, product type hooks and the editor asset session
+    // ProductAssetHooks and AssetRuntime (with the public EditorBackend): the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
     // translator (section 23 STD50 and STD51). LevelAssets: the shell registers the level opener for the level asset type (section 24).
     // Progress: the shell reads task progress snapshots for the status bar and failure notifications (section 28).
@@ -34,11 +35,13 @@ public sealed class EditorFramework : EngineModuleRules
     // section 32.122 d1-D2).
     // ScriptGame and ScriptWorld: Tryout runs the project's Sparks program through the ScriptGame engine subsystem, and ScriptWorld offers the
     // script World service to the World catalog of the host closure (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.93 f-D1).
+    // ScriptLevelHooks: level copies (LP7 duplicate, new level, Tryout encoding) bind the Sparks classes of the level editor program through a
+    // registry binder in the shell asset hook table (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 c-D3).
     protected override string[] PrivateDependencies =>
         [
             "EditorAssetSourceHost", "EngineAssets", "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
-            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
-            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld",
+            "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
+            "Projects", "DesktopDialogs", "SparksDictionaryExport", "Tags", "InputActions", "TextCatalog", "Gameplay", "ScriptGame", "ScriptWorld", "ScriptLevelHooks",
             "SourceCodeAccess",
         ];
 }

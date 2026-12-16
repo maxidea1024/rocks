@@ -654,14 +654,26 @@ Result<void> Apply(Allocator& scratch, const EntityRemapAssets* assets, Instance
     placement->instanceGuid = fresh;
     placement->entityFrame.Clear();
 
-    // 복제면 payload 안 Soft 값도 사본 id로 고친다(16.39.2절 G5).
-    if (assets == nullptr || assets->softAsset == nullptr) {
+    if (assets == nullptr) {
         return Result<void>::Success();
     }
 
-    auto rewritten = RewritePrefabOverrideSoftValues(scratch, placement->overrides,
-                                                     assets->softAsset, assets->user);
-    return rewritten ? Result<void>::Success() : Result<void>::Failure(rewritten.Error());
+    // 복제면 payload 안 Soft 값도 사본 id로 고친다(16.39.2절 G5).
+    if (assets->softAsset != nullptr) {
+        auto rewritten = RewritePrefabOverrideSoftValues(scratch, placement->overrides,
+                                                         assets->softAsset, assets->user);
+        if (!rewritten) {
+            return Result<void>::Failure(rewritten.Error());
+        }
+    }
+
+    // payload 안 에셋 문구도 사본 id에서 파생한 id로 고친다(LevelPackage 4.2절 LZ5c2a2).
+    if (assets->textCopy.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    auto texts = RewritePrefabOverrideTextIds(scratch, placement->overrides, assets->textCopy);
+    return texts ? Result<void>::Success() : Result<void>::Failure(texts.Error());
 }
 
 constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};

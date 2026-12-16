@@ -23,7 +23,7 @@
 // 이동 경로·새 패키지), 복제 이름 규칙(별칭·새 패키지·missing 자리 건너뜀), 실행별 휴지통(옛 폴더
 // 정리·잠긴 폴더·잠금 파일 없는 폴더 보존·닫기 정리), 삭제 검사(닫기 전 거부 — 참조자·휴지통
 // 자리·/Engine Force, 닫는 쪽 계약 위반, missing 둘), 휴지통 준비 실패(엔진은 경고·게임은 열기
-// 실패), 닫은 뒤 다시 연 세션의 옛 쓰기 구간.
+// 실패), 닫은 뒤 다시 연 세션의 옛 쓰기 구간, 새 에셋 만들기(CreateAsset — init·복제 이름·되돌림).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -1214,6 +1214,123 @@ TEST(EditorAssetSession_DeleteFolderUndoRedo) {
           report.diagnostic.code == AssetDiagnosticCode::InvalidPath);
     session.Close();
     CHECK(ErrorOf(session.RemoveFolder("/Game/Notes", report)) == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+// 새 에셋 init이 대표 객체에 쓰는 값이다.
+constexpr int32 CreatedAssetLevel = 7;
+
+Result<void> WriteCreatedAssetLevel(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                    ObjectHandle asset, void*) noexcept {
+    auto borrowed = registry.ResolveForWrite<EditableAsset>(access, asset);
+    if (!borrowed) {
+        return Result<void>::Failure(borrowed.Error());
+    }
+
+    auto value = borrowed.Value().Get();
+    if (!value) {
+        return Result<void>::Failure(value.Error());
+    }
+
+    value.Value()->level = CreatedAssetLevel;
+    return Result<void>::Success();
+}
+
+// 닫힌 패키지 id를 열어 대표 EditableAsset의 level을 읽고 다시 닫는다(읽지 못하면 -1).
+int32 ReadCreatedAssetLevel(EditorPackageSet& set, AssetId id) noexcept {
+    constexpr int32 Unreadable = -1;
+    auto package = set.Open(id);
+    if (!package) {
+        return Unreadable;
+    }
+
+    int32 level = Unreadable;
+    {
+        ObjectRegistry& registry = set.Registry();
+        auto representative =
+            registry.FindChild(registry.OwnerAccess(), package.Value(), StringView());
+        if (representative) {
+            auto asset =
+                registry.Resolve<EditableAsset>(registry.OwnerAccess(), representative.Value());
+            if (asset) {
+                auto value = asset.Value().Get();
+                if (value) {
+                    level = value.Value()->level;
+                }
+            }
+        }
+    }
+
+    return set.Close(id) ? level : Unreadable;
+}
+
+} // namespace
+
+// CreateAsset(Docs/Design/MaterialEditor 5.8절 끝): init은 쓰기 구간 안에서 dirty 새 패키지의 대표
+// 객체를 채우고, 만든 에셋은 저장·닫힘·색인에 오르고 Create 단계 하나를 남긴다. 같은 이름은 복제
+// 이름 규칙의 다음 이름이다. init이 실패하면 그 오류이고 새 패키지는 닫혀 파일·색인·기록에 남지
+// 않는다. 빈 init은 타입 기본값이다. type 0·`/Engine` 대상은 InvalidArgument다(CreateLevel 회귀는
+// EditorAssetSession_CreateLevel).
+TEST(EditorAssetSession_CreateAsset) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "session-create-asset", "session-create-asset-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    AssetOperationReport report(env.allocator);
+    const TypeId type = GeneratedType<EditableAsset>::Id();
+
+    usize calls = 0;
+    bool sawDirty = false;
+    const auto init = editor::AssetCreateInitializer::CreateLambda(
+        [&calls, &sawDirty](const editor::AssetCreateInitArgs& args) noexcept {
+            ++calls;
+            const EditorPackageInfo* info = args.packages.Find(args.asset);
+            sawDirty = info != nullptr && info->dirty && !args.object.IsNull();
+            return args.packages.WriteSaveFields(args.asset, &WriteCreatedAssetLevel, nullptr);
+        });
+
+    REQUIRE(session.CreateAsset("/Game/Created/Thing", type, init, report));
+    CHECK(report.path.View() == "/Game/Created/Thing" && !report.id.IsNull());
+    CHECK(calls == 1 && sawDirty);
+    CHECK(report.recorded && set.Find(report.id) == nullptr);
+    CHECK(scene.Entry("/Game/Created/Thing") != nullptr);
+    CHECK(ReadCreatedAssetLevel(set, report.id) == CreatedAssetLevel);
+    const AssetId first = report.id;
+
+    // 같은 이름은 복제 이름 규칙의 다음 이름이다.
+    REQUIRE(session.CreateAsset("/Game/Created/Thing", type, init, report));
+    CHECK(report.path.View() == "/Game/Created/Thing1" && report.id != first);
+    const auto* top = session.History().PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 1);
+    CHECK(top->steps[0].kind == editor::AssetOperationKind::Create &&
+          top->steps[0].after.View() == "/Game/Created/Thing1");
+
+    // init 실패는 그 오류이고 아무것도 남지 않는다.
+    const usize openCount = set.Count();
+    const auto broken = editor::AssetCreateInitializer::CreateLambda(
+        [](const editor::AssetCreateInitArgs&) noexcept {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        });
+    CHECK(session.CreateAsset("/Game/Created/Broken", type, broken, report).Error() ==
+          ErrorCode::CorruptData);
+    CHECK(set.Count() == openCount && scene.Entry("/Game/Created/Broken") == nullptr);
+    CHECK(!FileExists(scene.ContentPath("Created/Broken.rasset").View()));
+    CHECK(session.History().PeekUndo() == top);
+
+    // 빈 init은 타입 기본값이다.
+    REQUIRE(
+        session.CreateAsset("/Game/Created/Plain", type, editor::AssetCreateInitializer{}, report));
+    CHECK(ReadCreatedAssetLevel(set, report.id) == 0);
+
+    CHECK(session.CreateAsset("/Game/Created/None", TypeId{}, init, report).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(session.CreateAsset("/Engine/Created/Thing", type, init, report).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(calls == 2);
 }
 
 } // namespace editor_asset_session_tests_file

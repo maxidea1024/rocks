@@ -9,6 +9,7 @@
 #include "ContentSignCommandlet.h"
 #include "LogCommandlet.h"
 #include "CommandletCookProcessors.h"
+#include "CommandletCookScripts.h"
 #include <ProductAssetHooks/ProductAssetHooks.h>
 #include <ProductAssetImporters/ProductImporterSet.h>
 #include <Config/ConfigDump.h>
@@ -328,6 +329,11 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     // 쿠킹 처리기다(텍스처 12.14절, 정적·스킨 메시·애니메이션 클립 — MeshAnimationAssets 13.1절 1).
     CommandletCookProcessors cookProcessors(allocator);
     assetContext.cookProcessors = {&RegisterCommandletCookProcessors, &cookProcessors};
+    // Sparks 레벨 쿠킹 준비다(`--sparks-program` — ScriptRuntime 38-EI6f3b.ko.md 32.129절
+    // b2-D10: 레벨 binder·클래스 키 공급).
+    CommandletCookScripts cookScripts(allocator, cookProcessors);
+    assetContext.cookScripts = {&BeginCommandletCookScripts, &EndCommandletCookScripts,
+                                &cookScripts};
     // 종류별 임포터다(Docs/Design/UnrealExchange 10.5절 7번 — 텍스처 10.6절·4.6절).
     ExchangeServiceKind exchangeServices;
     UnrealExchangeCommandContext unrealContext{&assetContext, {}};

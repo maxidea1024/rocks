@@ -32,6 +32,12 @@ ScriptSession::~ScriptSession() noexcept {
         platform::Fatal("Script session destroyed while bound to a World");
     }
 
+    if (registry_ != nullptr) {
+        Log::Error(LogScriptWorld, "Script session destroyed while bound to a temporary registry; "
+                                   "call ReleaseRegistry after the registry shut down first");
+        platform::Fatal("Script session destroyed while bound to a temporary registry");
+    }
+
     // travel 뒤 남은 runtime은 여기서 닫는다(g1-D4). 닫지 못하면 등록이 runtime을 가리킨 채 남는다.
     if (runtime_ && !Close()) {
         platform::Fatal("Script session could not close its script runtime");
@@ -221,35 +227,70 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return Rebind(world, reason);
     }
 
+    // CVar 변경 관찰은 묶지 못하고 끝나면 푼다(MakeRuntime이 걸었다).
+    ROCKS_ON_SCOPE_EXIT {
+        if (world_ != &world && cvars_) {
+            cvars_->Unwatch();
+        }
+    };
+
+    StringBuilder<128> target(*allocator_);
+    target.AppendFormat("World {}", world.Name());
+    bool stuck = false;
+    if (auto made = MakeRuntime(world.Objects(), world.Access(), world.Kind() == WorldKind::Editor,
+                                world.Tags(), &world, target.View(), stuck, reason);
+        !made) {
+        // 등록을 되돌리지 못한 runtime은 소멸할 수 없어 묶음으로 남긴다(EndWorld가 다시 해제한다).
+        if (stuck) {
+            world_ = &world;
+        }
+
+        return made;
+    }
+
+    registered_ = modules_.Size();
+    SetWorldCallbacks(&world);
+    world_ = &world;
+    return Result<void>::Success();
+}
+
+Result<void> ScriptSession::MakeRuntime(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                        bool editMode, const tags::TagDictionary* tags,
+                                        World* watch, StringView target, bool& stuck,
+                                        StringBuilderBase& reason) noexcept {
+    stuck = false;
     // 공유 객체(16장 20.3절 g2-D1·D2): 같은 TypeRegistry여야 하고 Registry 하나에 runtime 하나다.
     if (share_ != nullptr) {
-        const char* why = &share_->Types() != &world.Objects().Types()
-                              ? "the World uses another type registry than the shared one"
-                          : share_->RuntimeFor(&world.Objects()) != nullptr
-                              ? "another script session is bound to the World's registry"
-                              : nullptr;
+        const char* why =
+            &share_->Types() != &registry.Types()
+                ? (watch != nullptr ? "the World uses another type registry than the shared one"
+                                    : "the registry uses another type registry than the shared one")
+            : share_->RuntimeFor(&registry) != nullptr
+                ? (watch != nullptr ? "another script session is bound to the World's registry"
+                                    : "another script session is bound to the registry")
+                : nullptr;
         if (why != nullptr) {
-            Log::Error(LogScriptWorld, "Script session could not bind World {World}: {Reason}",
-                       world.Name(), why);
+            Log::Error(LogScriptWorld, "Script session could not bind {Target}: {Reason}", target,
+                       why);
             reason.Append(why);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    auto created = UniquePtr<ScriptRuntime>::TryMake(*allocator_, *allocator_, world.Objects(),
-                                                     world.Access(), share_);
+    auto created =
+        UniquePtr<ScriptRuntime>::TryMake(*allocator_, *allocator_, registry, access, share_);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }
 
     runtime_ = Move(created.Value());
-    // 레벨 편집 World면 편집 모드다(35장 32.106절 — 묶기가 어디서 실패해 World가 묶인 채 남아도
-    // 모드가 맞다).
-    runtime_->SetEditMode(world.Kind() == WorldKind::Editor);
+    // 레벨 편집 World·임시 Registry면 편집 모드다(35장 32.106절·32.129절 b2-D1 — 묶기가 어디서
+    // 실패해 묶인 채 남아도 모드가 맞다).
+    runtime_->SetEditMode(editMode);
     // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
-    if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
+    if (auto tagged = runtime_->SetTagDictionary(tags); !tagged) {
         runtime_.Reset();
-        reason.Append("the tag dictionary of the World could not be set");
+        reason.AppendFormat("the tag dictionary of {} could not be set", target);
         return tagged;
     }
 
@@ -266,9 +307,9 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
 
     if (auto installed = cvars_->Install(*runtime_); !installed) {
         Log::Error(LogScriptWorld,
-                   "Script session could not install the built-in CVar support for World "
-                   "{World} ({Error})",
-                   world.Name(), ErrorCodeName(installed.Error()));
+                   "Script session could not install the built-in CVar support for {Target} "
+                   "({Error})",
+                   target, ErrorCodeName(installed.Error()));
         runtime_.Reset();
         reason.Append("the built-in CVar support could not be installed");
         return installed;
@@ -277,9 +318,9 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     // 내장 시간 지원(22-EI5e 26.2절 e-D3)도 링크가 보는 언어 함수다 — 모듈 등록 전이다.
     if (auto timed = detail::InstallTimeSupport(*runtime_, *this); !timed) {
         Log::Error(LogScriptWorld,
-                   "Script session could not install the built-in time support for World "
-                   "{World} ({Error})",
-                   world.Name(), ErrorCodeName(timed.Error()));
+                   "Script session could not install the built-in time support for {Target} "
+                   "({Error})",
+                   target, ErrorCodeName(timed.Error()));
         runtime_.Reset();
         reason.Append("the built-in time support could not be installed");
         return timed;
@@ -288,26 +329,22 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     // 내장 Actor 생성(25장 29.23절 b4-D2)도 링크가 보는 host 정의 함수다 — 모듈 등록 전이다.
     if (auto spawning = detail::InstallSpawnSupport(*runtime_, *this); !spawning) {
         Log::Error(LogScriptWorld,
-                   "Script session could not install the built-in spawn support for World "
-                   "{World} ({Error})",
-                   world.Name(), ErrorCodeName(spawning.Error()));
+                   "Script session could not install the built-in spawn support for {Target} "
+                   "({Error})",
+                   target, ErrorCodeName(spawning.Error()));
         runtime_.Reset();
         reason.Append("the built-in spawn support could not be installed");
         return spawning;
     }
 
-    // `on CVars.Changed()`의 Sync 관찰(25.6절 d3-D4)이다. 묶지 못하고 끝나면 푼다.
-    if (auto watched = cvars_->Watch(world); !watched) {
-        runtime_.Reset();
-        reason.Append("the CVar change observation could not be started");
-        return watched;
-    }
-
-    ROCKS_ON_SCOPE_EXIT {
-        if (world_ != &world) {
-            cvars_->Unwatch();
+    // `on CVars.Changed()`의 Sync 관찰(25.6절 d3-D4)이다. 임시 Registry는 걸지 않는다(b2-D1).
+    if (watch != nullptr) {
+        if (auto watched = cvars_->Watch(*watch); !watched) {
+            runtime_.Reset();
+            reason.Append("the CVar change observation could not be started");
+            return watched;
         }
-    };
+    }
 
     // Actor 물리 이벤트는 링크가 보므로 모듈 등록보다 먼저 정의한다(15-EI3f 19.14절 f3e-D5).
     if (auto defined = DefineActorEvents(); !defined) {
@@ -324,8 +361,8 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
             !installed) {
             Log::Error(LogScriptWorld,
                        "Script session could not install the script extension '{Extension}' "
-                       "for World {World}: {Reason}",
-                       extension.name, world.Name(), why.View());
+                       "for {Target}: {Reason}",
+                       extension.name, target, why.View());
             reason.AppendFormat("the script extension '{}' could not be installed: {}",
                                 extension.name, why.View());
             runtime_.Reset();
@@ -339,13 +376,13 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
             modules_.IsEmpty() ? Result<void>::Success() : RegisterGroup(modules_.View(), reason);
         !registered) {
         // 아직 객체가 없으므로 해제는 성공해야 한다. 실패하면 runtime을 소멸할 수 없어 묶음으로
-        // 남긴다(EndWorld가 다시 해제한다).
+        // 남긴다(EndWorld·ReleaseRegistry가 다시 해제한다).
         if (auto unregistered = runtime_->UnregisterClasses(); !unregistered) {
             Log::Error(LogScriptWorld,
                        "Script session could not roll back the classes of a failed bind ({Error}); "
-                       "it stays bound to World {World} until EndWorld",
-                       ErrorCodeName(unregistered.Error()), world.Name());
-            world_ = &world;
+                       "it stays bound to {Target} until it is ended",
+                       ErrorCodeName(unregistered.Error()), target);
+            stuck = true;
             return registered;
         }
 
@@ -353,10 +390,96 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return registered;
     }
 
-    registered_ = modules_.Size();
-    SetWorldCallbacks(&world);
-    world_ = &world;
     return Result<void>::Success();
+}
+
+Result<void> ScriptSession::BindRegistry(ObjectRegistry& registry,
+                                         const ObjectAccessContext& access,
+                                         const ScriptRegistryContext& context,
+                                         StringBuilderBase& reason) noexcept {
+    const char* why =
+        world_ != nullptr      ? "the script session is bound to a World"
+        : registry_ != nullptr ? "the script session is bound to another registry"
+        : runtime_             ? "the script session keeps a runtime after a travel"
+        : context.world != nullptr && (context.tags != nullptr || context.settings != nullptr)
+            ? "the registry context gives both a World and its own tags or settings"
+            : nullptr;
+    if (why != nullptr) {
+        Log::Error(LogScriptWorld, "Script session could not bind a temporary registry: {Reason}",
+                   why);
+        reason.Append(why);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 링크가 CVar·태그 리터럴을 확인하는 동안에도 context가 보이도록 먼저 둔다(SettingsWorld·
+    // LinkSettings). 실패하면 지운다.
+    registry_ = &registry;
+    registryContext_ = context;
+    // 묶기 전에 기다리는 reload를 적용한다(BindWorld와 같다 — 실패는 LastReload·로그).
+    static_cast<void>(ApplyPendingReload());
+    const tags::TagDictionary* tags =
+        context.world != nullptr ? context.world->Tags() : context.tags;
+    bool stuck = false;
+    if (auto made = MakeRuntime(registry, access, true, tags, nullptr, "a temporary registry",
+                                stuck, reason);
+        !made) {
+        if (!stuck) {
+            registry_ = nullptr;
+            registryContext_ = ScriptRegistryContext{};
+        }
+
+        return made;
+    }
+
+    registered_ = modules_.Size();
+    return Result<void>::Success();
+}
+
+Result<void> ScriptSession::ReleaseRegistry(ObjectRegistry& registry) noexcept {
+    if (registry_ != &registry) {
+        Log::Error(LogScriptWorld, "Script session ReleaseRegistry got a registry it is not bound "
+                                   "to");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 붙은 instance가 남았으면 레벨 쪽 버그다(Shutdown이 회수했어야 한다): 알리고 hook 없이 뗀다
+    // (EndWorld와 같은 순서 — session 닫기 → 클래스 해제 → runtime 소멸).
+    auto closed = runtime_->CloseSession();
+    if (!closed) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not close the script runtime of a temporary registry "
+                   "({Error}); it stays bound",
+                   ErrorCodeName(closed.Error()));
+        return Result<void>::Failure(closed.Error());
+    }
+
+    if (closed.Value() != 0) {
+        Log::Error(LogScriptWorld,
+                   "Script session of a temporary registry still had {Count} script instances "
+                   "attached after the registry shut down; they were detached without hooks "
+                   "({Code})",
+                   closed.Value(), DiagScriptInstancesLeftAtEndWorld);
+    }
+
+    if (auto unregistered = runtime_->UnregisterClasses(); !unregistered) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not unregister the script classes of a temporary "
+                   "registry ({Error}); it stays bound",
+                   ErrorCodeName(unregistered.Error()));
+        return unregistered;
+    }
+
+    ClearReloadRegeneration();
+    runtime_.Reset();
+    registered_ = 0;
+    registry_ = nullptr;
+    registryContext_ = ScriptRegistryContext{};
+    return Result<void>::Success();
+}
+
+config::ConfigContext* ScriptSession::LinkSettings() const noexcept {
+    World* world = SettingsWorld();
+    return world != nullptr ? world->Settings() : registryContext_.settings;
 }
 
 void ScriptSession::SetWorldCallbacks(World* world) noexcept {
@@ -609,6 +732,12 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
 }
 
 Result<void> ScriptSession::Close() noexcept {
+    if (registry_ != nullptr) {
+        Log::Error(LogScriptWorld, "Script session Close called while bound to a temporary "
+                                   "registry; call ReleaseRegistry first");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (world_ != nullptr) {
         Log::Error(LogScriptWorld,
                    "Script session Close called while bound to World {World}; end the World first",

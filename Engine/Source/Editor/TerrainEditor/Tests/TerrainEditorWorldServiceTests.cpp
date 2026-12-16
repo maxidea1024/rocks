@@ -3,6 +3,8 @@
 // 에셋·World 없음·/Engine 구멍 layer), 서비스 수명(레벨 열기·닫기·같은 객체 두 번 등록·토큰 놓기·
 // 늦은 등록), tick이 관찰자 예약을 처리, packagesChanged가 그 layer info를 쓰는 지형만 weight
 // 병합을 예약, 에셋 편집 기록부로 layer info 섞기 방식을 바꾸면 알림 → tick 병합이 새 값을 읽음.
+// 저장 쪽(TN2d5): 저장 전 처리가 남은 예약을 기록 없이 처리, 실패해도 저장, 재저장 목록을 시작·
+// Transaction 끝에 dirty로 두고 비움, 추적기가 없으면 목록 그대로.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -18,14 +20,18 @@
 #include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Platform/File.h>
+#include <Terrain/Actors/TerrainProxy.h>
+#include <Terrain/Actors/TerrainRegion.h>
 #include <Terrain/Layers/TerrainLayerBlendMethod.generated.h>
 #include <Terrain/Layers/TerrainLayerInfo.generated.h>
 #include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainModule.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
@@ -75,6 +81,8 @@ constexpr uint64 ServiceMaxEngineFileBytes = 1024u * 1024u;
 constexpr StringView ServiceSubsystemOwner = "TerrainEditorTests";
 // FinalWeightBlending 칠 layer가 하나뿐일 때 정규화한 weight다.
 constexpr int32 ServiceNormalizedWeight = 255;
+// 저장 전 처리를 확인할 때 높이를 읽는 정점이다.
+constexpr IntVec2 ServiceSampleVertex{0, 0};
 // 지형 둘을 놓는 시험의 두 번째 지형 표지다.
 constexpr Guid ServiceOtherTerrainGuid{0x7365727669636532ull, 2};
 
@@ -230,12 +238,20 @@ struct ServiceTerrainScene {
         return static_cast<bool>(level.levels->Open(FixedId(MainLevelId)));
     }
 
-    // 열린 레벨 World에 지형을 놓는다(주인 targetLayers: Grass → OpsGrass, Rock → OpsRock).
+    // 열린 레벨에 지형을 놓는다(주인 targetLayers: Grass → OpsGrass, Rock → OpsRock — 레벨
+    // 패키지에 들어 저장된다).
     Result<void> SpawnTerrain(bool painted) noexcept {
         const OpsTargetLayer targets[] = {{.name = "Grass", .layerInfo = OpsGrass},
                                           {.name = "Rock", .layerInfo = OpsRock}};
         return OpsSpawnTerrain(GetWorld(), names, OpsLayerCount, painted,
-                               Span<const OpsTargetLayer>(targets), spawned);
+                               Span<const OpsTargetLayer>(targets), spawned, OpsTerrainGuid(),
+                               level.levels->Level());
+    }
+
+    // 열린 레벨에 지형의 region을 놓는다(등록 맞추기가 재저장 목록에 넣는다).
+    Result<void> SpawnRegion(ObjectHandle& region, ObjectHandle& component) noexcept {
+        return OpsSpawnRegion(GetWorld(), OpsLayerCount, false, region, component,
+                              level.levels->Level());
     }
 
     EditorPackageSet& Packages() noexcept {
@@ -252,6 +268,24 @@ struct ServiceTerrainScene {
 
     TerrainWorldSubsystem& Subsystem() noexcept {
         return *GetWorld().GetSubsystem<TerrainWorldSubsystem>();
+    }
+
+    // 지형의 재저장 목록 크기다(지형이 없으면 시험 실패와 0).
+    usize ModifiedProxies() noexcept {
+        const TerrainInfo* info = Subsystem().FindInfo(OpsTerrainGuid());
+        CHECK(info != nullptr);
+        return info == nullptr ? 0 : info->ModifiedProxyCount();
+    }
+
+    // 열린 레벨 패키지가 dirty인지다.
+    bool LevelDirty() noexcept {
+        const EditorPackageInfo* info = level.Info(MainLevelId);
+        CHECK(info != nullptr);
+        return info != nullptr && info->dirty;
+    }
+
+    uint64 Revision() noexcept {
+        return level.levels->Document()->Revision();
     }
 
     bool HasMerge() noexcept {
@@ -625,6 +659,221 @@ TEST(TerrainEditor_WorldServiceLayerInfoEdit) {
     CHECK(setup.logs.ToolErrors() == 0);
     CHECK(setup.EditorWarnings() == 0);
     CHECK(setup.EditorErrors() == 0);
+}
+
+// 저장 전 처리(5.7절 TN2d5 — UE ALandscapeProxy::PreSave): 앞 처리가 실패해 남은 예약(새 예약
+// 표지 없이 직접 예약)이 레벨 저장 직전 기록 없는 구간에서 처리된다. 저장 성공·레벨 깨끗·문서
+// revision 오름(쓰기 묶음마다와 구간 닫기 통지 — 문서 규칙)·undo와 redo 수 그대로·World 기록부
+// Warning 0. 서비스가 없을 때의 저장은 처리하지 않는다(병합 높이가 낡은 채).
+TEST(TerrainEditor_SaveProcessesLeftoverRequests) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TerrainWorldSubsystem& subsystem = setup.Subsystem();
+    const Optional<float> before = subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex);
+    REQUIRE(before);
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        TerrainDiscardChangeSink discard;
+        REQUIRE(ClearTerrainEditLayer(world, setup.spawned.owner, OpsLayerGuid(OpsUpper),
+                                      TerrainEditLayerClearTargets::Heightmap, discard));
+    }
+
+    REQUIRE(subsystem.RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Heightmap));
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(setup.HasMerge() && !setup.LevelDirty());
+    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(0.0f) == *before);
+
+    REQUIRE(setup.Register());
+    TerrainEditorMerge* merge = setup.service.Find(world);
+    REQUIRE(merge != nullptr);
+    CHECK(!merge->HasNewRequests() && !setup.LevelDirty());
+    TransactionHistory& history = setup.History();
+    const usize undo = history.UndoCount();
+    const usize redo = history.RedoCount();
+    const uint64 revision = setup.Revision();
+    const uint32 warningsBefore = setup.BackendWarnings();
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!setup.HasMerge() && !setup.LevelDirty());
+    CHECK(subsystem.SampleHeight(OpsTerrainGuid(), ServiceSampleVertex).ValueOr(*before) !=
+          *before);
+    CHECK(setup.Revision() > revision);
+    CHECK(history.UndoCount() == undo && history.RedoCount() == redo);
+    CHECK(setup.BackendWarnings() == warningsBefore);
+    CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 저장 전 처리가 실패하면(칠 원천에 없는 layer info — NotFound) Error를 남기고 저장은 그대로
+// 한다(UE PreSave도 막지 않는다). 예약은 다음 처리 지점에 남는다. 자동 저장 사본(copy)도 같은
+// 처리다.
+TEST(TerrainEditor_SaveMergeFailureKeepsSaving) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(true));
+    REQUIRE(setup.Subsystem().RequestFullMerge(OpsTerrainGuid(), TerrainMergeKind::Weightmap));
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(setup.HasMerge() && !setup.LevelDirty());
+    CHECK(setup.EditorErrors() == 1);
+
+    setup.services.NotifySaving(FixedId(MainLevelId), true);
+    CHECK(setup.HasMerge());
+    CHECK(setup.EditorErrors() == 2);
+    CHECK(setup.EditorWarnings() == 0);
+}
+
+// 재저장 목록(5.7절 TN2d5 — UE ULandscapeInfo::MarkModifiedPackagesAsDirty): 등록 맞추기가 원점에
+// 놓인 region을 옮겨 목록에 넣는다. 서비스가 없을 때 저장한 뒤에도 목록은 남고, 열린 World에
+// 등록하면 started가 region 패키지(레벨)를 dirty로 두고 목록을 비우며 문서 revision을 한 번
+// 올린다(World 기록부 Warning 0).
+TEST(TerrainEditor_ModifiedProxiesMarkedAtStart) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    ObjectHandle region;
+    ObjectHandle regionComponent;
+    REQUIRE(setup.SpawnRegion(region, regionComponent));
+    REQUIRE(setup.ModifiedProxies() == 1u);
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!setup.LevelDirty() && setup.ModifiedProxies() == 1u);
+
+    const uint64 revision = setup.Revision();
+    const uint32 warningsBefore = setup.BackendWarnings();
+    REQUIRE(setup.Register());
+    CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
+    CHECK(setup.Revision() == revision + 1);
+    CHECK(setup.BackendWarnings() == warningsBefore);
+    CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 열린 Transaction 동안에는 목록을 비우지 않고(그 Transaction에 기록 밖 표지를 켜지 않는다 —
+// World 기록부 Warning 0), Transaction 끝 통지(Finalized)가 비운다. 시작 뒤 목록에 든 region도
+// 다음 통지가 다룬다.
+TEST(TerrainEditor_ModifiedProxiesAfterTransaction) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TerrainEditorMerge* merge = setup.service.Find(world);
+    REQUIRE(merge != nullptr);
+    ObjectHandle region;
+    ObjectHandle regionComponent;
+    {
+        auto scope = setup.History().BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(setup.SpawnRegion(region, regionComponent));
+    }
+
+    CHECK(setup.ModifiedProxies() == 1u);
+    auto renamed = setup.names.TryIntern("Renamed");
+    REQUIRE(renamed);
+    const uint32 warningsBefore = setup.BackendWarnings();
+    TransactionHistory& history = setup.History();
+    auto id = history.Begin("Rename terrain edit layer");
+    REQUIRE(id);
+    REQUIRE(
+        RenameTerrainEditLayer(world, setup.spawned.owner, OpsLayerGuid(OpsBase), renamed.Value()));
+    merge->MarkModifiedProxies();
+    CHECK(setup.ModifiedProxies() == 1u);
+    REQUIRE(history.End(id.Value()));
+    CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
+    CHECK(history.UndoCount() == 1u);
+    CHECK(setup.BackendWarnings() == warningsBefore);
+    CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+namespace {
+
+// 기록 Spawn 준비 단계로 region을 채운다(user는 component handle을 받을 ObjectHandle).
+Result<void> ServicePrepareRegion(World& world, ObjectHandle actor, void* user) noexcept {
+    return OpsFillRegion(world, actor, OpsLayerCount, false, *static_cast<ObjectHandle*>(user));
+}
+
+} // namespace
+
+// 되살린 region(5.7절 TN2d5): 기록한 region Spawn을 undo한 뒤 주인의 공유 속성(castShadow)을 기록
+// 없이 바꾸고 redo하면, 되살린 region을 등록 맞추기가 주인 값으로 고쳐 목록에 넣고 RedoApplied 통지
+// 뒤 처리가 패키지를 dirty로 두고 목록을 비운다(World 기록부 Warning 0).
+TEST(TerrainEditor_ModifiedProxiesAfterRedo) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceTerrainScene setup(env);
+    REQUIRE(setup.Start(env, false));
+    REQUIRE(setup.Register());
+    REQUIRE(setup.OpenLevel());
+    REQUIRE(setup.SpawnTerrain(false));
+    World& world = setup.GetWorld();
+    TransactionHistory& history = setup.History();
+    ObjectHandle regionComponent;
+    ObjectHandle region;
+    {
+        auto id = history.Begin("Spawn terrain region");
+        REQUIRE(id);
+        SpawnParams params;
+        params.level = setup.level.levels->Level();
+        auto spawned = editor::SpawnActorRecorded<TerrainRegion>(
+            history, world, params, editor::SpawnPrepare{&ServicePrepareRegion, &regionComponent});
+        REQUIRE(spawned);
+        region = spawned.Value();
+        REQUIRE(history.End(id.Value()));
+    }
+
+    CHECK(setup.ModifiedProxies() == 0u);
+    REQUIRE(history.Undo());
+    {
+        auto scope = history.BeginUnrecorded();
+        REQUIRE(scope);
+        REQUIRE(world.With<TerrainProxy>(
+            setup.spawned.owner, [](TerrainProxy& proxy) noexcept { proxy.castShadow = false; }));
+    }
+
+    REQUIRE(setup.level.SaveSettled());
+    CHECK(!setup.LevelDirty());
+    const uint32 warningsBefore = setup.BackendWarnings();
+    REQUIRE(history.Redo());
+    CHECK(world.With<TerrainProxy>(region,
+                                   [](TerrainProxy& proxy) noexcept { CHECK(!proxy.castShadow); }));
+    CHECK(setup.ModifiedProxies() == 0u && setup.LevelDirty());
+    CHECK(setup.BackendWarnings() == warningsBefore);
+    CHECK(setup.EditorWarnings() == 0);
+    CHECK(setup.EditorErrors() == 0);
+}
+
+// 패키지 dirty 추적기가 없는 기록부(레벨 문서 없는 Registry 편집)에서는 MarkPackages가 아무것도
+// 하지 않으므로 목록을 비우지 않는다.
+TEST(TerrainEditor_ModifiedProxiesWithoutTracker) {
+    EditorScene editor(OpsLayerCount, false, true);
+    REQUIRE(editor.ready);
+    CHECK(!editor.History().HasPackageTracker());
+    OpsNoPaintLayers paint;
+    TerrainEditorMerge merge(editor.GetWorld(), editor.History(), paint);
+    REQUIRE(merge.Attach());
+    const TerrainInfo* info = editor.scene.Subsystem().FindInfo(OpsTerrainGuid());
+    REQUIRE(info != nullptr);
+    REQUIRE(info->ModifiedProxyCount() == 1u);
+    merge.MarkModifiedProxies();
+    merge.ProcessBeforeSave();
+    CHECK(info->ModifiedProxyCount() == 1u);
+    CHECK(editor.EditorWarnings() == 0);
+    CHECK(editor.EditorErrors() == 0);
 }
 
 } // namespace rocks::test::terrain_editor::world_service_tests_file
