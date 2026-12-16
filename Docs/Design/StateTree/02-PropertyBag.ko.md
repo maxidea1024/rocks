@@ -102,8 +102,20 @@ UE 5.8 `CoreUObject/Public/StructUtils/PropertyBag.h`(1,476줄)와 `Private/Stru
 XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66` `TextKind`·`KeyKind`). 하지만 Core 칸을 넓히지 않고 엔진 값 상자 멤버로 둔다.
 
 - 상자는 생성 템플릿 상자 `OpsOf<Name, ValueKind::Name>`·`OpsOf<Text, ValueKind::Text>`다. ScriptRuntime이 Sparks struct의 `Text`·`Text?` 멤버를 두는 길(ScriptRuntime 19-EI5b 23.12절, ExternalFieldStorage 28절 `:452`)과 같다.
-- `Set<Name>`·`Map<Name, V>`도 XF10b처럼 생성 템플릿 상자로 둔다.
 - 그래서 Name 값은 Rocks Name 규칙(pool 토큰, `NameTextEquals`)을 그대로 따른다.
+
+**컨테이너 상자 고르기**
+
+생성 템플릿 상자는 C++ 원소 형식이 정해진 것에만 쓸 수 있고, enum·struct 원소는 실행 중에 형식이 정해지므로 형식 지움 상자(XF8 배열·XF9 Set·Map)를 쓴다. 형식 지움 Set·Map 칸에는 Name이 없다(`ErasedExternalMap.cpp:55-65` `KeyKind`·`MapValueKind`).
+
+| 컨테이너 | 원소·키·값 | 상자 |
+|---|---|---|
+| Array | Bool·정수·실수·String·Name·Text·Soft·Class·weak | 생성 `Array<T>` 상자 |
+| Array | enum·struct | 형식 지움 배열(XF8) |
+| Set | Name | 생성 `Set<Name>` 상자 |
+| Set | 그 밖의 키 종류(2.3절) | 형식 지움 Set(XF9) |
+| Map | 키·값 모두 Name이 아님 | 형식 지움 Map(XF9 — 값 Text는 XF9b) |
+| Map | 키나 값이 Name | 거부 — `InvalidArgument`(사유 `NameInErasedMap`). 형식 지움 Map에 Name 키·값을 더하는 Core 확장은 쓰는 곳이 생길 때 한다(2.8절 차이 4) |
 
 **컨테이너**
 
@@ -144,15 +156,17 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 3. 표에서 해시로 찾는다. 있으면 그 기록 struct의 TypeLease를 돌려준다.
 4. 없으면 런타임 struct를 등록한다.
    - 도구 이름은 `PropertyBag_<해시 hex 32자>`이고, 멤버 FieldId는 서술 id다.
-   - 등록은 **배치 표 전용 표지**를 붙인다. 이 struct는 도구 이름 조회(`AcquireByToolName` — 텍스트 `f=PropertyBag_…`)와 InstancedStruct 형 바꾸기·decode의 대상 조회에서 보이지 않는다. 그래서 묶음 밖에서는 그 형식의 lease를 잡을 수 없다.
+   - 등록은 **배치 표 전용 표지**를 붙인다. 이 struct는 도구 이름 조회(`AcquireByToolName` — 텍스트 `f=PropertyBag_…`), InstancedStruct 형 바꾸기·decode의 대상 조회, 그리고 등록 형식 전체 나열(`TypeRegistry::ListTypeVersions` — 쿠커 타입 표 지문, `TypeRegistry.h:315-324`, 그 밖의 형식 열거)에서 보이지 않는다. 그래서 묶음 밖에서는 그 형식의 lease를 잡을 수 없고, 그때 로드된 데이터에 따라 생기고 사라지는 묶음 struct가 쿠커 지문을 흔들지 않는다.
 
 같은 TypeId에 다른 서술이 오면(해시 충돌) Fatal이다. BLAKE3 128 bit가 충돌한 것이므로 계약 위반으로 본다.
 
 **스레드**
 
 - 등록·해제는 TypeRegistry 규칙대로 생성 스레드 전용이다. 생성 스레드에서 `Acquire`를 부르면 등록까지 한다.
-- 생성 스레드 밖에서 부르면 이미 등록된 배치만 연다. 조회는 잠금 아래에서 한다.
-  - 없으면 `WrongThread`(사유 `LayoutNotRegistered`)다.
+- 생성 스레드 밖에서 부르면 이미 등록된 배치만 연다. 배치 표를 직접 보지 않는다:
+  1. 서술에서 계산한 TypeId로 TypeRegistry lease를 먼저 얻는다(Registry 잠금 — 숨김 표지 struct를 여는 배치 표 전용 조회).
+  2. 배치는 그 lease의 struct 함수표 `constructContext`(배치 주소)에서 읽는다. lease가 있는 동안 등록이 살아 있으므로 배치도 살아 있다.
+  3. lease를 얻지 못하면(등록 없음) `WrongThread`(사유 `LayoutNotRegistered`)다.
   - 생성 스레드 밖 decode가 묶음을 읽어야 하는 비동기 로드 경로가 생기면, 그 경로가 생성 스레드에서 서술 사전 등록 단계(`PropertyBagLayouts::Prepare(descs)`)를 먼저 부른다.
   - SR0b 착수 때 지금 graph decode가 도는 스레드를 대조해 시험으로 고정한다.
 
@@ -160,9 +174,10 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 
 - 기록은 배치 표가 소유한다. 묶음 값(InstancedStruct)이 쥔 TypeLease가 등록을 붙잡는다.
 - 마지막 lease가 놓여도 그 자리에서 해제하지 않는다. lease 반환은 어느 스레드에서든 일어나기 때문이다.
-- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 lease 0인 기록을 거둔다: 등록을 해제한 뒤 배치를 해제한다. retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
+- 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
 - `Collect`를 부르는 곳:
   - `Acquire`의 끝(생성 스레드일 때);
+  - 엔진 프레임 끝(Engine Tick 끝 단계 — 객체 Registry의 TypeRegistry)과 에셋 회수 뒤. 다른 스레드에서만 묶음을 놓는 경우에도 기록이 쌓이지 않게 하는 주기 자리다;
   - TypeRegistry `CollectRetired`(같이 거둔다);
   - TypeRegistry `Shutdown`(남은 lease가 있으면 Shutdown 규칙 그대로 Busy).
 - 서술이 담은 enum·struct·클래스 형식은 배치가 등록된 동안 의존으로 붙잡힌다(TypeRegistry 등록 규칙 그대로). 그래서 그 형식을 해제하려 하면 `Busy`다.
@@ -194,7 +209,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
 **버전과 차이**
 
 - 묶음 struct 자체에는 버전 마이그레이션이 없다. TypeId가 서술 해시라서 서술이 바뀌면 다른 struct가 된다. 담긴 enum·struct의 버전 마이그레이션은 중첩 struct 규칙 그대로다.
-- 차이 단위(A5)는 묶음 통째다(InstancedStruct와 같다). 같음은 서술 같음과 값 Record byte 같음으로 정한다(UE `Identical`).
+- 차이 단위(A5)는 묶음 통째다(InstancedStruct와 같다). 같음(`PropertyBag::Identical` — UE `Identical`)은 서술 같음 + 멤버별 값 같음이다: Set·Map은 순서와 무관하게 원소·항목을 대조하고, Name은 `NameTextEquals`(ASCII 대소문자 무시), Text는 Text 같음, struct는 멤버별이다. 저장 byte 같음으로 정하지 않는다 — Set·Map byte는 삽입 순서를 따르고 Name은 철자를 그대로 쓴다.
 - UE의 속성별 override(`MigrateToNewBagInstanceWithOverrides` — 상태 매개변수의 override id 목록)는 소비자(StateTree SR2)가 id 목록으로 따로 가진다.
 
 ### 2.7 경로·텍스트·편집
@@ -220,7 +235,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
    - UE에서 Object 매개변수로 두던 에셋(montage·data asset 등)은 SoftObject로 둔다. UE에서 가져올 때(교환)도 대상 클래스가 에셋 클래스인 Object는 SoftObject로 옮긴다. 그래야 쿠킹 의존과 로드에 보인다.
 2. **SoftClass가 없다.** Rocks 클래스는 에셋이 아니라 등록된 형식(TypeId)이다. 그래서 클래스는 `Class`(ClassRef) 하나로 가리킨다.
 3. **컨테이너는 한 겹이다.** UE의 두 겹 중첩(`MaxNestedTypes` 2 — Array of Array)은 XF10b 원소 규칙이 막는다. 필요해지면 형식 버전을 올리고 XF 확장과 함께 연다.
-4. **키 종류가 좁다.** UE가 받는 Object 키와 hash 가능한 struct 키를 받지 않는다(Rocks 생성 키 규칙).
+4. **키 종류가 좁다.** UE가 받는 Object 키와 hash 가능한 struct 키를 받지 않는다(Rocks 생성 키 규칙). Name 키·값 Map도 지금은 받지 않는다(2.3절 상자 표 — 형식 지움 Map 확장 뒤).
 5. **옮기기 규칙이 다르다**(2.1절 대비).
    - Bool과 수 사이 변환은 UE와 같다.
    - weak Object와 SoftObject 사이는 변환하지 않는다. 뜻이 달라서다(실행 중 handle과 에셋 경로).
@@ -246,7 +261,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
 |---|---|---|
 | SRD11 | `PropertyBag`은 새 값 종류(B9n)이고 wire 19다. 묶음 struct를 InstancedStruct로 저장하지 않는다. 값 Record 처리는 InstancedStruct codec 조각을 다시 쓴다 | InstancedStruct decode는 이미 등록된 struct를 ID로 연다. 묶음 struct는 저장된 서술로 만들어야 하므로 서술이 값보다 먼저 와야 하고, 그것은 다른 wire다 |
 | SRD12 | 배치 TypeId는 `rocks.propertybag.v1` 접두를 붙인 서술 정규 byte열의 BLAKE3 앞 128 bit다. wire 첫 자리는 형식 버전이고, decode는 TypeId를 서술에서 다시 계산한다 | 같은 서술이면 process·기계와 무관하게 같은 TypeId가 된다. 버전과 도메인 접두가 있어야 서술 형식을 넓힐 수 있다. 저장된 id를 믿으면 손상을 놓친다. UE는 64 bit 해시 이름과 custom version을 쓴다 |
-| SRD13 | 배치 표는 TypeRegistry가 소유한다. lease 0인 기록은 생성 스레드의 `Collect`가 거둔다(등록 해제 뒤 배치 해제). 묶음 struct는 숨김 표지로 묶음 밖 lease를 막는다 | 등록·해제는 생성 스레드 전용이고, lease가 있으면 해제가 Busy다. 등록된 동안 배치가 살아 있어야 한다(XF10 계약). retired 레코드 회수와 같은 모양이다 |
+| SRD13 | 배치 표는 TypeRegistry가 소유한다. lease 0인 기록은 생성 스레드의 `Collect`가 거둔다(`Unregister` 성공 뒤에만 표에서 빼고 배치 해제, Busy는 건너뜀). 생성 스레드 밖 열기는 TypeRegistry lease를 먼저 얻고 배치를 lease에서 읽는다. 묶음 struct는 숨김 표지로 묶음 밖 lease와 전체 나열(쿠커 지문)에서 빠진다 | 등록·해제는 생성 스레드 전용이고, lease가 있으면 해제가 Busy다. 등록된 동안 배치가 살아 있어야 한다(XF10 계약). retired 레코드 회수와 같은 모양이다 |
 | SRD14 | 맞지 않는 값 옮기기는 건너뛴 id를 돌려준다(2.8절 5) | 조용한 대체 금지 규칙. 변환 규칙은 UE와 같고, 다른 곳은 2.8절에 적었다 |
 | SRD15 | Name·Text 멤버는 엔진 값 상자 멤버다. Core 칸 정규형은 넓히지 않는다 | ScriptRuntime 23.12절이 같은 길을 쓴다. Name이 pool 토큰 규칙을 그대로 따르고, 경로 읽기에 pool 문맥이 따로 필요 없다 |
 
@@ -261,7 +276,9 @@ ObjectRuntime(SR0a):
   - 담긴 enum을 해제하려 하면 Busy다.
   - 다른 스레드에서 묶음을 소멸한 뒤 생성 스레드에서 `Collect`해 거둔다.
   - 생성 스레드 밖 `Acquire`: 등록된 배치는 열리고, 없는 배치는 `WrongThread`다.
-  - 숨김: 도구 이름 조회와 InstancedStruct 형 바꾸기가 묶음 struct를 찾지 못한다.
+  - 숨김: 도구 이름 조회와 InstancedStruct 형 바꾸기가 묶음 struct를 찾지 못하고, `ListTypeVersions` 결과가 묶음을 만들기 전·뒤로 같다.
+  - 경쟁: 다른 스레드 `Acquire`가 lease를 얻은 뒤 생성 스레드 `Collect` — 명시 gate(다른 스레드가 lease를 얻은 뒤 신호, Collect 뒤 신호)로 순서를 정해 Collect가 Busy로 건너뛰고 배치가 산 것을 본다(sleep·경쟁 운 없음).
+  - 상자 표: Map의 Name 키·값 거부 사유, `Set<Name>`·`Array<Name>`·`Array<Text>`·enum 원소 배열·enum 키 Map.
 - 종류마다 읽기·쓰기:
   - 정수 폭 범위(UE 변환 규칙);
   - Name(대소문자 무시 같음)·Text 상자 멤버;
@@ -289,5 +306,5 @@ ObjectSerialization(SR0b):
   - 서술에서 계산한 TypeId와 Record schema id가 다르면 `CorruptData`다.
   - 등록되지 않은 enum 서술은 decode 정책(Reject·ReportAndClear)을 따른다.
 - 깊이 합 규칙(InstancedStruct와 같다). InstancedStruct 안 묶음은 거부한다.
-- 같음 비교(A5 통째 차이)와 경로 멤버 읽기·쓰기, 서술 바꾸기 연산, 텍스트 대입.
+- 같음 비교(`Identical` — 삽입 순서만 다른 Set·Map, 대소문자만 다른 Name은 같음)와 경로 멤버 읽기·쓰기, 서술 바꾸기 연산, 텍스트 대입.
 - 소비자: 묶음 Soft 값이 쿠킹 참조 수집에 잡히고, 묶음 Text 값이 현지화 수집에 잡힌다.
