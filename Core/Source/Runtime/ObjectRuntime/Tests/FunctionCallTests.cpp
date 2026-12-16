@@ -529,6 +529,18 @@ TEST(FunctionCall_RegistrationRejectsBadTables) {
                 f.addParameters[0].value.kind = ValueKind::ObjectReference;
             },
             ErrorCode::InvalidArgument); // 강한 참조 칸
+        // 담긴 내용(InstancedStruct·PropertyBag)은 값·원소·Map 값 자리 모두 frame 칸이 아니다
+        // (리플렉션 B9j·B9n — MetaCompiler가 막아도 손 서술·Sparks 서술은 등록이 막는다).
+        const ValueKind contentKinds[] = {ValueKind::InstancedStruct, ValueKind::PropertyBag};
+        for (ValueKind content : contentKinds) {
+            expect([content](
+                       CounterFunctions& f) noexcept { f.addParameters[0].value.kind = content; },
+                   ErrorCode::InvalidArgument);
+            expect([content](
+                       CounterFunctions& f) noexcept { f.addParameters[0].element.kind = content; },
+                   ErrorCode::InvalidArgument);
+        }
+
         expect([](CounterFunctions& f) noexcept { f.schemas[0].frameAlignment = 3; },
                ErrorCode::InvalidArgument);
         expect([](CounterFunctions& f) noexcept { f.ops[0].errorOffset = sizeof(AddFrame); },

@@ -46,12 +46,24 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 거리 3 km·단 둘)를 만들고 층 위의 그림자 상자가 구름에 그림자를 드리우는 run과, 같은 장면에
     // CVar sample_atmospheric_light_shadowmap 0인 run이다(ray march 머티리얼, 구름 그림자 맵 없음).
     CloudOpaqueShadow,
-    CloudOpaqueShadowDisabled
+    CloudOpaqueShadowDisabled,
+    // 장면 CS 표면(44.5d절 VC4b3): 곧장 아래를 보는 카메라 아래 DefaultLit 바닥(M_LitOccluded —
+    // 발광 0.01)에 기운 해가 반공간 구름(M_VolumeHalfSpace)의 그림자 맵을 드리운다. Deferred view
+    // 표면 강도 1·0.5·0, 해를 끈(조도 0 — 바닥 발광만) Deferred run, Forward+ view 표면 강도
+    // 1·0이다.
+    CloudSurface,
+    CloudSurfaceHalf,
+    CloudSurfaceNone,
+    CloudSurfaceDark,
+    CloudSurfaceForward,
+    CloudSurfaceForwardNone
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 9;
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
+// 장면 CS 표면 run 수다(44.5d절 VC4b3).
+inline constexpr rocks::uint32 VolumetricCloudSurfaceSceneRunCount = 6;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -60,6 +72,16 @@ inline constexpr double VolumetricCloudSceneBoxHalf = 5000.0;
 // 가운데를 지난다)과 반 크기(cm — 한 변 400 m)다(44.5d절 VC4b2). 그리고 그림자를 드리운다.
 inline const rocks::Vec3d VolumetricCloudSceneCasterCenter(89200.0, -44600.0, 260000.0);
 inline constexpr double VolumetricCloudSceneCasterHalf = 20000.0;
+// 표면 run(44.5d절 VC4b3)의 카메라(cm — 바닥 위 500 m, 반공간 그림자의 부분 구간과 전체 구간이
+// 화면에 같이 들어오게 world X −1 km)와 바닥 상자(중심·반 크기 cm — 윗면이 world z 0, 한 변 6
+// km)다.
+inline const rocks::Vec3d VolumetricCloudSceneSurfaceCamera(-100000.0, 0.0, 50000.0);
+inline const rocks::Vec3d VolumetricCloudSceneFloorCenter(-100000.0, 0.0, -1000.0);
+inline const rocks::Vec3d VolumetricCloudSceneFloorHalf(300000.0, 300000.0, 1000.0);
+// run이 표면 run인가, Deferred view인가, 카메라 위치(cm)다.
+bool VolumetricCloudSceneSurface(VolumetricCloudSceneMode mode) noexcept;
+bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept;
+rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept;
 // run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // run의 해와 카메라 회전이다.
@@ -135,6 +157,9 @@ VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
     rocks::render::VolumetricCloudLightTransmittance transmittance,
     rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth, const void* context,
     const char* label) noexcept;
+// 픽셀 위치(픽셀 중심이면 x + 0.5)의 광선 방향이다(회전 기저·FOV — clip 행렬과 독립).
+rocks::Vec3d VolumetricCloudScenePixelRay(const VolumetricCloudSceneReadback& run, double pixelX,
+                                          double pixelY) noexcept;
 // 격자 대조가 통과인가다(대조 20 이상·모두 맞음·층 경계는 max(1, 대조 수의 2%) 이하).
 bool VolumetricCloudSceneGridPasses(const VolumetricCloudSceneGridResult& result) noexcept;
 
@@ -192,6 +217,17 @@ bool VolumetricCloudShadowSceneFilteredMatches(
 void CheckVolumetricCloudShadowScene(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     const VolumetricCloudSceneReadback (&shadowRuns)[VolumetricCloudShadowSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// 장면 CS 표면 run을 대조한다(44.5d절 VC4b3): (1) Deferred 강도 1 run이 그림자 맵을 만든다,
+// (2) 격자 픽셀(시작 4·간격 8)마다 바닥 직접광(초록 — 해를 끈 run의 발광을 뺀 값)의 강도 0 run
+// 대비 비율이 CPU 예측 lerp(1, T, s)와 맞다(s 1·0.5, T = readback 최종 맵에
+// SampleVolumetricCloudShadow — 위치는 픽셀 광선과 바닥 윗면의 교점), (3) 반공간 매질을 다 지나는
+// 픽셀의 T가 분석 해 exp(−σ × 층 두께 ÷ cosθ × 표본 수 비율)와 맞다, (4) 그림자가 분명한 픽셀(T <
+// 0.9)이 일정 수 이상이다, (5) Forward+ view 강도 1 run은 강도 0 run과 byte 같다. allocator는 맵
+// texel 변환에 쓴다.
+void CheckVolumetricCloudSurfaceScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSurfaceSceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

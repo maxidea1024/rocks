@@ -9,6 +9,7 @@
 #include <Object/PropertyBagSetRef.h>
 #include <Object/PropertyBagTypes.h>
 #include <Object/RuntimeTypeOps.h>
+#include <Object/ValueSame.h>
 
 // 매개변수 묶음 값이다(Docs/Design/StateTree/02-PropertyBag.ko.md — UE FInstancedPropertyBag 대응).
 // 서술 목록으로 실행 중 만든 struct(배치 표 PropertyBagLayouts가 등록한 숨김 struct) 값 하나를
@@ -73,6 +74,16 @@ public:
 
     // 깊은 사본을 allocator로 만든다(같은 배치를 공유한다). 실패해도 이 값은 그대로다.
     Result<PropertyBag> TryClone(Allocator& allocator) const noexcept;
+
+    // 배치 lease(PropertyBagLayouts::Acquire의 결과 — 묶음 struct)로 그 배치의 기본 값을 만들어 이
+    // 값을 바꾼다(옛 값은 옮기지 않는다 — 값 복원 codec·경로가 쓴다). lease가 묶음 struct가 아니면
+    // InvalidArgument, 할당 실패는 OutOfMemory다. 실패하면 이 값은 그대로다(lease는 소비한다).
+    //
+    // 사용 예:
+    //   auto lease = types.PropertyBags().Acquire(descs);
+    //   if (lease) { if (auto made = bag.EmplaceLayout(Move(lease.Value()), allocator); !made)
+    //   {...} }
+    Result<void> EmplaceLayout(TypeLease layout, Allocator& allocator) noexcept;
 
     // ---- 서술 변경(UE AddProperties·RemovePropertiesByName·RenameProperty·ReorderProperty·
     // DuplicateProperty·MigrateToNewBagStruct). 모두 새 서술 목록의 새 값(types의 배치 표·
@@ -197,5 +208,37 @@ private:
 
     InstancedStruct<> value_;
 };
+
+namespace detail {
+
+// PropertyBag 값 복사(리플렉션 B9n — Detach·대입 묶음 상자)는 TryClone이다(같은 배치, 깊은 사본).
+template <>
+struct ValueCopy<PropertyBag> {
+    static constexpr bool Supported = true;
+
+    static Result<void> Copy(PropertyBag& destination, const PropertyBag& source,
+                             Allocator& allocator) noexcept {
+        auto cloned = source.TryClone(allocator);
+        if (!cloned) {
+            return Result<void>::Failure(cloned.Error());
+        }
+
+        destination = Move(cloned.Value());
+        return Result<void>::Success();
+    }
+};
+
+// PropertyBag은 setter 같음으로 비교하지 않는다(InstancedStruct와 같다 — 늘 다르다, CN-D15). 묶음
+// 같음은 ObjectSerialization PropertyBagIdentical이다.
+template <>
+struct ValueSame<PropertyBag> {
+    static constexpr bool Supported = false;
+
+    static bool Same(const PropertyBag&, const PropertyBag&) noexcept {
+        return false;
+    }
+};
+
+} // namespace detail
 
 } // namespace rocks

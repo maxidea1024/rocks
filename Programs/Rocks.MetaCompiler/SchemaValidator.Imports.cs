@@ -291,7 +291,7 @@ internal static partial class SchemaValidator
     // 않는다. 값 멤버로는 순환이 생길 수 없지만(불완전 타입) 순환이면 RMC2302다.
     // struct가 InstancedStruct 값을 (중첩 struct까지) 담는지다(리플렉션 B9j·B9k — 런타임 형질 ContainsInstancedStruct와 같은 규칙).
     internal static bool ContainsInstancedStructTrait(ClassModel type, Func<string, ClassModel> find) =>
-        type.Fields.Any(field => field.TargetKind == "InstancedStruct" || (field.StructTarget && ContainsInstancedStructTrait(find(field.Reference!), find)));
+        type.Fields.Any(field => field.HoldsInstancedContent || (field.StructTarget && ContainsInstancedStructTrait(find(field.Reference!), find)));
 
     // struct가 Required 멤버를 (중첩 struct까지, Transient 아래 빼고) 담는지다(런타임 형질 ContainsRequired와 같은 규칙).
     internal static bool ContainsRequiredTrait(ClassModel type, Func<string, ClassModel> find) =>

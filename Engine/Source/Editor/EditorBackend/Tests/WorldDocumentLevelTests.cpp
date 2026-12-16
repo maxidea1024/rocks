@@ -36,8 +36,8 @@ using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using editor::AutosaveEntry;
 using editor::AutosaveService;
-using editor::LoadingSavingSettings;
 using editor::AutosaveTickState;
+using editor::LoadingSavingSettings;
 using editor::SpawnActorRecorded;
 using editor::TransactionScope;
 using editor::WorldDocument;
@@ -158,7 +158,7 @@ TEST(WorldDocument_TrackAndSaveLevel) {
     AssetDiagnostic failure;
     auto first = document.SaveLevel(FixedId(MainLevelId), scene.lock, &failure);
     REQUIRE(first);
-    CHECK(first.Value().actors == 0);
+    CHECK(first.Value().actors == 1);
     REQUIRE(scene.Main() != nullptr);
     CHECK(!scene.Main()->dirty && !scene.Main()->unsaved);
     const uint64 savesAfterFirst = scene.Main()->saves;
@@ -178,7 +178,7 @@ TEST(WorldDocument_TrackAndSaveLevel) {
 
     auto second = document.SaveLevel(FixedId(MainLevelId), scene.lock, &failure);
     REQUIRE(second);
-    CHECK(second.Value().actors == 1);
+    CHECK(second.Value().actors == 2);
     CHECK(!scene.Main()->dirty && scene.Main()->saves == savesAfterFirst + 1);
 
     // 저장 뒤 undo: 기록부는 그대로라 되돌리고, 저장 수가 바뀌었으므로 dirty다.
@@ -192,7 +192,7 @@ TEST(WorldDocument_TrackAndSaveLevel) {
 
     auto third = document.SaveLevel(FixedId(MainLevelId), scene.lock, &failure);
     REQUIRE(third);
-    CHECK(third.Value().actors == 0 && !scene.Main()->dirty);
+    CHECK(third.Value().actors == 1 && !scene.Main()->dirty);
 }
 
 // 자동 저장 참여(19.7절·19.5절 ST4e5b): World 문서를 참여자로 걸면 dirty 레벨 패키지의 사본을

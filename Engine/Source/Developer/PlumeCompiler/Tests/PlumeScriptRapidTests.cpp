@@ -495,9 +495,12 @@ TEST(PlumeCompiler_ScriptRapidNotCandidates) {
     }
 
     {
-        // 기본값 핀이 연결된 읽기는 즉시 상수가 아니다(연결 값이 기본값).
+        // 기본값 핀이 연결된 읽기(Custom 모드)는 즉시 상수가 아니다(연결 값이 기본값).
         ScriptDoc doc(env);
         doc.emitterName = RapidEmitter;
+        const PlumeCompileVariable custom[] = {
+            {env.Intern("Module.X"), PlumeTypes::Float, PlumeDefaultMode::Custom, Name()}};
+        doc.variables = custom;
         const Guid get = doc.MapGet({{"Module.X", "float"}});
         const Guid linked = doc.Input("User.Linked", "float", PlumeInputUsage::SystemConstant);
         doc.Connect(linked, "Output", get, "Module.X Default");
@@ -732,8 +735,8 @@ TEST(PlumeCompiler_ScriptTranslatorCallId) {
 }
 
 TEST(PlumeCompiler_ScriptTranslatorConstantErrors) {
-    // Begin Defaults·모르는 번역기 상수는 UnsupportedFeature, CallID가 int가 아니면
-    // ConstantTypeMismatch다.
+    // 기본값 핀 순회 밖 Begin Defaults는 BeginDefaultsOutsideDefault(06.12.17 PU4f2d1a), 모르는
+    // 번역기 상수는 UnsupportedFeature, CallID가 int가 아니면 ConstantTypeMismatch다.
     ScriptEnv env;
     {
         ScriptDoc doc(env);
@@ -743,8 +746,8 @@ TEST(PlumeCompiler_ScriptTranslatorConstantErrors) {
         const Guid output = doc.Output(PlumeScriptRole::ParticleUpdate);
         doc.Connect(begin, "Output", set, "Source");
         doc.Connect(set, "Dest", output, "Source");
-        CHECK(OnlyMessage(RapidCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
-                          "Begin Defaults"));
+        CHECK(OnlyMessage(RapidCompile(doc, output),
+                          PlumeCompileMessageCode::BeginDefaultsOutsideDefault, "Begin Defaults"));
     }
 
     {

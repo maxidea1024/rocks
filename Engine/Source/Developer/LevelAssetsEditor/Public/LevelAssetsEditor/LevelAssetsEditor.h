@@ -201,16 +201,23 @@ CollectLevelPlacementEntityValues(Allocator& allocator, const AssetTypeHookTable
 // 쓰지 않는다. 반환 값의 목록은 프로그램 수명 동안 산다.
 ROCKS_LEVELASSETSEDITOR_API WorldBodyReferenceRules LevelReferenceRules() noexcept;
 
-// set에 path의 새 레벨(LevelAsset)을 만든다(asset-new·편집기 "새 레벨" — 3.2절): 빈 Level 하나의
-// 본문을 정책 없는 임시 Registry에서 인코딩해 StageBulk·WriteSaveFields로 대표 에셋에 둔다(노드
-// 1개, Actor 0개). types는 set이 쓰는 TypeRegistry(World·LevelAssets 타입 등록)다. 파일은 첫 Save가
-// 만든다. 반환은 Package handle이다.
+// set에 path의 새 레벨(LevelAsset)을 만든다(asset-new·편집기 "새 레벨" — 3.2절): Level 하나와 그
+// actors 0번의 WorldSettings(Docs/Design/WorldSettings 4.1절 — 클래스는 worldSettingsType, 비면
+// WorldSettings. 기본값 그대로)의 본문을 정책 없는 임시 Registry에서 인코딩해 StageBulk·
+// WriteSaveFields로 대표 에셋에 둔다(Actor 1개). types는 set이 쓰는 TypeRegistry(World·
+// LevelAssets 타입 등록 — worldSettingsType도 여기 등록돼 있어야 한다)다. 파일은 첫 Save가 만든다.
+// 반환은 Package handle이다.
 //
-// 오류(failure 진단): EditorPackageSet::Create의 오류, 본문 인코딩 오류,
+// 오류(failure 진단): worldSettingsType이 Level에 둘 수 있는 WorldSettings 클래스가 아님
+// InvalidArgument(World::IsWorldSettingsClass), EditorPackageSet::Create의 오류, 본문 인코딩 오류,
 // StageBulk·WriteSaveFields의 오류, 할당 실패.
+//
+// 사용 예:
+//   auto made = NewLevelAsset(allocator, set, types, path.Value(), AssetId{}, &diagnostic,
+//                             projectWorldSettings);   // 프로젝트 설정 클래스
 ROCKS_LEVELASSETSEDITOR_API Result<ObjectHandle>
 NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
-              const LogicalPath& path, AssetId id = {},
-              AssetDiagnostic* failure = nullptr) noexcept;
+              const LogicalPath& path, AssetId id = {}, AssetDiagnostic* failure = nullptr,
+              TypeId worldSettingsType = {}) noexcept;
 
 } // namespace rocks

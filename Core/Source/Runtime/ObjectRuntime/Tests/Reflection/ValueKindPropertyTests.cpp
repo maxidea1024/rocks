@@ -88,10 +88,11 @@ constexpr ExpectedRow Expected[] = {{ValueKind::Opaque, "00000000000000"},
                                     {ValueKind::Set, "11000000000010"},
                                     {ValueKind::StaticArray, "11000000000010"},
                                     {ValueKind::InstancedStruct, "11110100001000"},
-                                    {ValueKind::Text, "11110100000001"}};
+                                    {ValueKind::Text, "11110100000001"},
+                                    {ValueKind::PropertyBag, "11110100000000"}};
 
 static_assert(sizeof(Expected) / sizeof(Expected[0]) == ValueKindCount);
-static_assert(ValueKindCount == 30);
+static_assert(ValueKindCount == 31);
 static_assert(ValueKindCanBeMapKey(ValueKind::Bool) && !ValueKindCanBeMapKey(ValueKind::Float32));
 
 usize CellCount(const char* cells) noexcept {
@@ -236,7 +237,8 @@ TEST(ValueKindProperties_OutOfRangeAggregateAndTarget) {
         const bool aggregate = row.kind == ValueKind::Struct || row.kind == ValueKind::Array ||
                                row.kind == ValueKind::Optional || row.kind == ValueKind::Map ||
                                row.kind == ValueKind::Set || row.kind == ValueKind::StaticArray ||
-                               row.kind == ValueKind::InstancedStruct;
+                               row.kind == ValueKind::InstancedStruct ||
+                               row.kind == ValueKind::PropertyBag;
         CHECK(ValueKindIsAggregate(row.kind) == aggregate);
     }
 
@@ -413,6 +415,32 @@ TEST(ValueKindProperties_TypeRegistryFollowsTable) {
     // Required는 InstancedStruct 자리(단일·원소)에 쓸 수 없다(성질 표 AcceptsRequired ×).
     instancedElements.flags = static_cast<uint32>(FieldFlags::Required);
     CHECK(!RegistersAsStructMember(types, instancedElements));
+
+    // PropertyBag(리플렉션 B9n)은 대상 타입이 없다: value.type ≠ 0은 거부, 원소·Map 값 자리는 받고
+    // 키·Set 원소·Optional 내부·Required는 거부한다.
+    FieldSchema bag;
+    bag.id = Guid{0x564b46, 11};
+    bag.name = Span<const char>("bag", 3);
+    bag.value = ValueType{ValueKind::PropertyBag, {}};
+    CHECK(RegistersAsClassField(types, bag, true));
+    CHECK(RegistersAsStructMember(types, bag));
+    bag.value.type = TypeId{0x564b53, 2};
+    CHECK(!RegistersAsClassField(types, bag, true));
+    bag.value.type = TypeId{};
+    bag.flags = static_cast<uint32>(FieldFlags::Required);
+    CHECK(!RegistersAsClassField(types, bag, true));
+    FieldSchema bags;
+    bags.id = Guid{0x564b46, 12};
+    bags.name = Span<const char>("bags", 4);
+    bags.value = ValueType{ValueKind::Array, {}};
+    bags.element = ValueType{ValueKind::PropertyBag, {}};
+    bags.maxElements = DefaultMaxElements;
+    CHECK(RegistersAsStructMember(types, bags));
+    bags.value = ValueType{ValueKind::Set, {}};
+    CHECK(!RegistersAsStructMember(types, bags));
+    bags.value = ValueType{ValueKind::Optional, {}};
+    bags.maxElements = 0;
+    CHECK(!RegistersAsStructMember(types, bags));
 
     CHECK(types.Shutdown());
 }

@@ -166,7 +166,8 @@ bool BuildRowLevels(PlacementScene& scene, EditorSide& side, RowEntities& out,
     SpawnParams keeperParams;
     keeperParams.level = side.level;
     auto keeper = world.SpawnActor<SaveActor>(keeperParams);
-    auto other = OpenLevel(scene.env.allocator, *scene.set, world, FixedId(RowOtherLevelId));
+    auto other =
+        OpenLevel(scene.env.allocator, *scene.set, world, FixedId(RowOtherLevelId), nullptr, false);
     if (!keeper || !other) {
         return false;
     }

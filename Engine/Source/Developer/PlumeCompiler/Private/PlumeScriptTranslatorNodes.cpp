@@ -210,7 +210,7 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
     const auto inputUsage = static_cast<PlumeInputUsage>(usage.Value());
     if (inputUsage == PlumeInputUsage::TranslatorConstant) {
         AddOutput(node, output->key,
-                  TranslatorConstantValue(nameText.Value(), type, graphNode.id, output->key));
+                  TranslatorConstantValue(node, nameText.Value(), type, graphNode.id, output->key));
         return true;
     }
 
@@ -326,7 +326,9 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
 }
 
 bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
-    if (!RequireInputs(node)) {
+    // 맵 입력이 먼저다. 기본값 핀 연결은 읽기가 쓰는 것만 낮춘다(06.12.17 PU4f2d1a — 쓰지 않는 연결
+    // 그래프는 컴파일하지 않는다).
+    if (!Require(node, sourcePin_)) {
         return false;
     }
 
@@ -345,6 +347,44 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
     }
 
+    if (!nodes_[node].defaultsPrepared && !PrepareDefaults(node, map)) {
+        return true;
+    }
+
+    // 쓰는 기본값 그래프를 낮춘다. 그동안 이 자리가 Begin Defaults 맵이다(호출 틀은 입구 맵 —
+    // Binding 읽는 자리와 같다, 단계·이미터 틀은 MapGet 자리 맵).
+    for (usize index = 0; index < nodes_[node].defaultUses.Size() && index < defaults.Size();
+         ++index) {
+        if (nodes_[node].defaultUses[index] != FrontDefaultUse::Needed) {
+            continue;
+        }
+
+        if (!nodes_[node].defaultSitePushed) {
+            FrontDefaultSite site;
+            site.node = node;
+            site.frame = nodes_[node].frame;
+            site.head = mapFailed ? FrontNone : values_[map].map;
+            const uint32 caller = frames_[site.frame].caller;
+            if (caller != FrontNone) {
+                const uint32 entry = InputValue(caller, sourcePin_,
+                                                PlumePinTypeRef{PlumeTypes::ParameterMap, false});
+                site.head = values_[entry].IsError() ? FrontNone : values_[entry].map;
+            }
+
+            if (!defaultSites_.TryPushBack(site)) {
+                outOfMemory_ = true;
+                return true;
+            }
+
+            nodes_[node].defaultSitePushed = true;
+        }
+
+        if (!Require(node, defaults[index])) {
+            return false;
+        }
+    }
+
+    PopDefaultSite(node);
     usize outputIndex = 0;
     for (const nodegraph::PinDescriptor& pin : pins) {
         if (pin.direction != nodegraph::PinDirection::Output) {
@@ -356,15 +396,19 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         Span<const uint8> stored;
         bool storedValid = false;
         bool defaultLinked = false;
+        FrontDefaultUse use = FrontDefaultUse::Unlinked;
         Name defaultPin;
         if (outputIndex < defaults.Size()) {
             defaultPin = defaults[outputIndex];
-            const FrontSource source = ResolveSource(node, defaultPin);
-            defaultLinked = source.kind != FrontSource::Kind::Default;
+            if (outputIndex < nodes_[node].defaultUses.Size()) {
+                use = nodes_[node].defaultUses[outputIndex];
+            }
+
+            defaultLinked = use != FrontDefaultUse::Unlinked;
             bool valid = true;
-            if (defaultLinked) {
+            if (use == FrontDefaultUse::Needed) {
                 defaultValue = InputValue(node, defaultPin, type);
-            } else if (FindStoredValue(node, defaultPin, stored, valid)) {
+            } else if (!defaultLinked && FindStoredValue(node, defaultPin, stored, valid)) {
                 // 저장 값은 즉시 상수 길이 아니면 아래에서 값으로 만든다(즉시 상수 길은 byte).
                 storedValid = valid;
                 defaultValue = valid ? FrontNone : ErrorValue();
@@ -395,10 +439,19 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         const bool entryDefaults = defaultsFrame != nodes_[node].frame;
         const PlumeCompileVariable* ownVariable =
             entryDefaults ? FindVariable(nodes_[node].frame, pin.key, type.type) : variable;
-        const PlumeDefaultMode ownMode =
+        PlumeDefaultMode ownMode =
             entryDefaults ? MapGetMode(ownVariable, type, name, aliasedText) : mode;
         if (entryDefaults && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
             mode = PlumeDefaultMode::Value;
+        }
+
+        // 연결 없는 Custom은 Value와 같다(06.12.17 규칙 1 — 즉시 상수 후보 포함).
+        if (!defaultLinked && mode == PlumeDefaultMode::Custom) {
+            mode = PlumeDefaultMode::Value;
+        }
+
+        if (!defaultLinked && ownMode == PlumeDefaultMode::Custom) {
+            ownMode = PlumeDefaultMode::Value;
         }
 
         const bool bound = mode == PlumeDefaultMode::Binding;
@@ -421,9 +474,10 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
-        // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래 모드).
+        // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래
+        // 모드).
         recordHidden_ = DefaultPinHidden(pin.key, ownVariable);
-        if (mapFailed || name.IsNone()) {
+        if (mapFailed || name.IsNone() || use == FrontDefaultUse::Failed) {
             value = ErrorValue();
         } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, pin.key, name, aliasedText,
                                   type, rapidPath, values_[map].map, id)) {
@@ -831,6 +885,83 @@ bool PlumeScriptTranslator::LowerIf(uint32 node) noexcept {
     return true;
 }
 
+bool PlumeScriptTranslator::CalleeStaticDefault(uint32 node, Name parameter, PlumeTypeId type,
+                                                int32& selector) noexcept {
+    selector = 0;
+    const FrontFrame& frame = frames_[nodes_[node].frame];
+    const usize count = frame.graph->nodes.Size();
+    for (usize index = 0; index < count; ++index) {
+        const uint32 input = frame.firstNode + static_cast<uint32>(index);
+        PlumeNodeKind kind = PlumeNodeKind::Op;
+        if (!KindOf(input, kind) || kind != PlumeNodeKind::Input) {
+            continue;
+        }
+
+        const nodegraph::PinDescriptor* output = FindPin(input, outputPin_);
+        if (output == nullptr) {
+            continue;
+        }
+
+        const PlumePinTypeRef outputType = PlumePinTypeOf(output->type);
+        if (!outputType.isStatic || outputType.type != type) {
+            continue;
+        }
+
+        const nodegraph::GraphNode& graphNode = GraphNodeOf(input);
+        auto reader =
+            nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
+                                                GeneratedType<PlumeInputNodeProperties>::Schema());
+        auto nameText =
+            reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
+        auto usage = reader ? reader.Value().ReadInteger(
+                                  "usage", static_cast<int64>(PlumeInputUsage::Parameter))
+                            : Result<int64>::Failure(reader.Error());
+        auto exposed = reader ? reader.Value().ReadBool("exposed", true)
+                              : Result<bool>::Failure(reader.Error());
+        auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
+                                   : Result<Span<const uint8>>::Failure(reader.Error());
+        if (!nameText || !usage || !exposed || !defaultBytes) {
+            outOfMemory_ =
+                outOfMemory_ || (!nameText && nameText.Error() == ErrorCode::OutOfMemory);
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
+                   StringView());
+            return false;
+        }
+
+        auto name = request_.registry.Names().TryFind(nameText.Value());
+        if (!name || name.Value() != parameter || !exposed.Value() ||
+            static_cast<PlumeInputUsage>(usage.Value()) != PlumeInputUsage::Parameter) {
+            continue;
+        }
+
+        // Default 핀 저장 값이 defaultValue보다 먼저다(6.12.7절 피호출 기본값).
+        Span<const uint8> bytes = defaultBytes.Value();
+        Span<const uint8> stored;
+        bool valid = true;
+        if (FindStoredValue(input, defaultPin_, stored, valid)) {
+            if (!valid) {
+                return false;
+            }
+
+            bytes = stored;
+        }
+
+        if (bytes.IsEmpty()) {
+            return true;
+        }
+
+        const uint32 value = BytesValue(outputType, bytes, graphNode.id, output->key);
+        if (values_[value].IsError()) {
+            return false;
+        }
+
+        StaticOf(value, selector);
+        return true;
+    }
+
+    return true;
+}
+
 bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
     const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     auto reader = nodegraph::NodePropertyReader::Open(
@@ -903,6 +1034,20 @@ bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
                 const PlumePinTypeRef pinType = PlumePinTypeOf(pin.type);
                 if (pin.direction != nodegraph::PinDirection::Input || pin.key != name.Value() ||
                     !pinType.isStatic || pinType.type != expected) {
+                    continue;
+                }
+
+                // 연결도 저장 값도 없으면 피호출 기본값이다(PUD65 — UE 호출 핀은
+                // StaticSwitchDefaultValue를 담는다).
+                Span<const uint8> stored;
+                bool valid = true;
+                const bool linked =
+                    ResolveSource(caller, pin.key).kind != FrontSource::Kind::Default;
+                if (!linked && !FindStoredValue(caller, pin.key, stored, valid)) {
+                    if (!CalleeStaticDefault(node, name.Value(), expected, selector)) {
+                        return FailOutputs(node);
+                    }
+
                     continue;
                 }
 

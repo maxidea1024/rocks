@@ -256,7 +256,9 @@ enum class ReferenceUnitSlot : uint8 {
 // 따라 찾아 map 결과로 제자리에서 바꾼다. 참조 wire는 U32라 wire만으로는 uint32 값과 가를 수 없어
 // 스키마로 걷는다: 강한·weak 참조 필드·멤버, 배열·정적 배열 원소(ValueArray U32·struct
 // RecordList), Optional 안 struct, Map 값(참조·struct·InstancedStruct — 키는 참조가 될 수 없다),
-// struct Record 멤버, InstancedStruct(wire 헤더의 타입), 이벤트 필드 바인딩 기록의 대상 번호.
+// struct Record 멤버, InstancedStruct(wire 헤더의 타입), PropertyBag(서술에서 다시 계산한 배치
+// struct — 배치 표 Acquire라 생성 스레드면 등록한다, Docs/Design/ReflectionExtensions.ko.md
+// 28.3절), 이벤트 필드 바인딩 기록의 대상 번호.
 // 길이가 바뀌지 않는 덮어쓰기라 Record 배치는 그대로다. 모든 자리를 걷은 뒤 한 번에 쓰므로 실패하면
 // 버퍼는 바뀌지 않는다. 프리팹 수집이 옮긴 override 항목의 노드 주소 번호를 다시 매길 때
 // 쓴다(Docs/Design/Prefab 16.6절). 바꾼 수, 풀 수 없는 자리 수, 버전이 다른 Record 수를 돌려준다.
@@ -360,7 +362,8 @@ struct WireNumberScan {
 // 스키마 없이 wireType 값 하나(필드 값 배치 — Record wire면 Record 하나 전체)의 0이 아닌 U32
 // 자리를 모두 찾아 visit에 넘긴다. 참조 wire는 U32뿐이라 U32가 없으면 참조 번호도 없다(정수 U32도
 // 함께 센다 — 가를 수 없다). 내려가는 곳: Record 필드, RecordList 항목, Optional 내부, Map 값(키는
-// 참조가 될 수 없어 보지 않는다), ValueArray 원소, InstancedStruct 내용. Set 원소는 키라 보지
+// 참조가 될 수 없어 보지 않는다), ValueArray 원소, InstancedStruct 내용, PropertyBag 묶음
+// Record. Set 원소는 키라 보지
 // 않는다. 프리팹 수집이 스키마로 풀 수 없는 옮긴 override payload(사라진 필드·형식 불일치·등록 해제
 // 타입)를 byte 그대로 옮겨도 되는지 판정할 때
 // 쓴다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.17절).

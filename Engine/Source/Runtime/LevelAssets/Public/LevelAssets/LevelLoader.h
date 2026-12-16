@@ -5,6 +5,7 @@
 #include <Core/Function.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelAsset.h>
 #include <World/World.h>
 
@@ -34,6 +35,11 @@
 // 단계에서 읽고, 검증 자리에서 풀고, 편입 전(등록 전)에 그 노드의 ReadCookedLevelData hook에 넘긴다
 // — 적용이 실패하면 편입하지 않는다. 틱 없는 도구는 Advance를 부른다.
 //
+// 동기 준비: PrepareLevelNow는 같은 단계(에셋 준비 → 본문 읽기 → 해석 → 검증 → componentData
+// 적용)를 호출 스레드에서 끝까지 돌려 편입 전 PreparedLevel을 준다(맵 열기 — UE LoadMap이 맵
+// 패키지를 동기로 읽는 것과 같다, Docs/Design/WorldSettings 4.4절). 편입은 호출자가
+// AdoptPreparedLevel로 한다.
+//
 // 스레드: World의 게임 스레드(AssetManager 소유 스레드와 같다) 전용이다. 읽기 완료 callback과 검증
 // task는 worker에서 돌고 완료 표지만 세운다(검증은 task 끝 상태). worker 검증이 Subsystem
 // allocator로 할당하므로 그 allocator(World allocator)는 동시 사용을 지원해야 한다. 본문
@@ -59,6 +65,8 @@ struct LevelLoadOptions {
     // 비면 단독 편입, 있으면 레벨 인스턴스 편입이다(WE-D15 — Entity ID를 이 값으로 다시 매긴다).
     Guid levelInstanceGuid{};
     LoadPriority priority = LoadPriority::Normal;
+    // 주 Level로 편입한다(LevelAdoptOptions::main — Docs/Design/WorldSettings 2.4절, 맵 열기).
+    bool main = false;
 };
 
 // 편입한 레벨이다(move-only — Level handle과 수). LevelAsset lease는 World Level 레코드의
@@ -166,21 +174,24 @@ private:
 
 // 관측 값이다(시험·진단).
 struct LevelLoaderStats {
+    // requests·loaded는 RequestLevel과 PrepareLevelNow를 함께 센다(PrepareLevelNow의 loaded는
+    // 준비 성공이다).
     uint64 requests = 0;
     uint64 loaded = 0;
     uint64 failed = 0;
     uint64 cancelled = 0;
-    // 편입한 레벨에서 모르는 타입이라 건너뛴 객체 누적 수다(2.5절 LP9).
+    // 준비한 레벨에서 모르는 타입이라 건너뛴 객체 누적 수다(2.5절 LP9).
     uint64 skippedObjects = 0;
-    // 편입한 레벨에서 건너뛴 객체의 것이라 버린 쿠킹 componentData 행 누적 수다(07-ComponentData
+    // 준비한 레벨에서 건너뛴 객체의 것이라 버린 쿠킹 componentData 행 누적 수다(07-ComponentData
     // 7.6절).
     uint64 skippedComponentData = 0;
-    // 편입한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
+    // 준비한 레벨 본문의 Soft 값 가운데 의존 목록(assetReferences·softReferences)에 없는 것의 누적
     // 수다(02 2.4절 — 레벨마다 Warning 한 줄).
     uint64 outsideSoftReferences = 0;
-    // 편입한 레벨에서 펼치지 못한 배치 기록 원소 누적 수다(Prefab 14.7절).
+    // RequestLevel로 편입한 레벨에서 펼치지 못한 배치 기록 원소 누적 수다(Prefab 14.7절 —
+    // PrepareLevelNow의 것은 호출자의 AdoptPreparedLevel 결과가 준다).
     uint64 failedPlacements = 0;
-    // 편입한 레벨에서 되살리지 못한 펼친 노드 참조 행 누적 수다(Prefab 14.8절).
+    // RequestLevel로 편입한 레벨에서 되살리지 못한 펼친 노드 참조 행 누적 수다(Prefab 14.8절).
     uint64 orphanedReferences = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
@@ -229,6 +240,27 @@ public:
                                          const LevelLoadOptions& options,
                                          LevelLoadCallback&& callback) noexcept;
 
+    // level을 호출 스레드에서 끝까지 준비한다(Docs/Design/WorldSettings 4.4절 1 — RequestLevel과
+    // 같은 단계를 동기로: AssetManager::LoadBlocking → 본문·navigation·componentData 행 읽기를
+    // 기다림 → 해석 → 검증(inline) → PrepareLevelBody(쿠킹 검사·componentData 적용)). 편입하지
+    // 않는다 — 돌려준 PreparedLevel을 AdoptPreparedLevel에 넘긴다(lease와 navigation byte는
+    // PreparedLevel이 쥔다). options.main이면 주 Level로 편입한다. World의 게임 스레드에서, 프레임
+    // 실행·AssetManager callback 밖에서 부른다(LoadBlocking 계약). 오류: null·객체 경로 있음
+    // InvalidArgument, 묶인 manager 없음 Unsupported, World 종료 뒤 ShuttingDown, LoadBlocking의
+    // 오류(프레임 실행 중 WrongContext, 에셋 로드 오류 — 타입이 LevelAsset이 아님 TypeMismatch
+    // 포함), 본문 읽기 오류, 본문 손상 CorruptData, 지문 다름 UnsupportedVersion·모르는 타입
+    // NotFound, 쿠킹 componentData 오류, PrepareLevelBody의 오류(쿠킹 검사 위반 CorruptData 등),
+    // 할당 실패. 실패는 Error 로그를 남긴다.
+    //
+    // 사용 예(맵 열기):
+    //   LevelLoadOptions options;
+    //   options.main = true;
+    //   auto prepared = loader->PrepareLevelNow(mapRef, options);
+    //   (void)world.ReserveMainLevel(prepared.Value().Level());
+    //   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+    Result<PreparedLevel> PrepareLevelNow(const SoftObjectRef<LevelAsset>& level,
+                                          const LevelLoadOptions& options) noexcept;
+
     // 편입한 레벨을 내린다(World::DestroyLevel — lease는 Level 레코드가 지워진 뒤 놓인다). 오류: 빈
     // 값 InvalidArgument, DestroyLevel의 오류.
     Result<void> UnloadLevel(LoadedLevel&& level) noexcept;
@@ -270,7 +302,16 @@ private:
     ErrorCode StartRowReads(Request& request, ObjectHandle package) noexcept;
     // 끝난 행 읽기의 결과를 받는다(읽기 오류는 Error 로그 뒤 그 오류).
     ErrorCode FinishRowReads(Request& request) noexcept;
+    // 끝난 읽기의 결과를 받아 본문 해석을 시작한다(실패면 Fail).
+    void FinishReads(Request& request) noexcept;
+    // 걸린 읽기(본문·navigation·행)를 취소하고 완료 callback까지, 검증 작업은 끝까지 기다린다
+    // (요청을 놓기 전 — 종료·동기 준비의 모든 반환 길).
+    void SettleRequest(Request& request) noexcept;
     void StartBody(Request& request) noexcept;
+    // 검증 끝난 요청을 편입 전까지 준비한다(PrepareLevelBody — 본문 버퍼를 놓는다). 건너뛴 객체·
+    // componentData 행 수를 돌려준다. 오류는 Fail 하지 않고 돌려준다.
+    Result<PreparedLevel> PrepareValidated(Request& request, uint32& skippedObjects,
+                                           uint32& skippedRows) noexcept;
     void FinishAdopt(Request& request) noexcept;
     void Fail(Request& request, ErrorCode error) noexcept;
     // 걸린 비동기 일이 없는지다.

@@ -242,7 +242,7 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
 
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(editTypes.allocator);
-    REQUIRE(EncodeLevelForTryout(editTypes.allocator, *edit, level, body));
+    REQUIRE(EncodeLevelForTryout(editTypes.allocator, *edit, level, nullptr, body));
     // native 노드는 편집 원천 hook이 있는 component 둘이다(Actor·edit layer는 hook이 없다).
     CHECK(body.nativeNodes.Size() == sizeof(TryoutBases) / sizeof(TryoutBases[0]));
     CHECK(!body.nativeData.IsEmpty());
@@ -250,7 +250,7 @@ TEST(TerrainTools_TryoutCopyCarriesEditData) {
     UniquePtr<World> tryout =
         TryoutMakeWorld(tryoutTypes, WorldKind::Tryout, TryoutCopySalt, tryoutSubsystem);
     REQUIRE(tryout.Get() != nullptr);
-    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body);
+    auto adopted = AdoptTryoutLevel(tryoutTypes.allocator, *tryout, body, nullptr, nullptr);
     REQUIRE(adopted);
     CHECK(adopted.Value().nativeDataError == ErrorCode::None);
     CHECK(adopted.Value().nativeDataNodes == sizeof(TryoutBases) / sizeof(TryoutBases[0]));

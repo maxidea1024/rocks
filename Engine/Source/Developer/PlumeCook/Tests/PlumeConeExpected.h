@@ -46,6 +46,9 @@ struct ConeCase {
     bool rotation = false;
     bool endcaps = false;
     bool random = false;
+    // 거짓이면 호출 노드에 Enable Random Position 값을 저장하지 않는다(피호출 Input 기본값 — UE
+    // StaticSwitchDefaultValue 1이라 random은 참이어야 기대값이 맞다).
+    bool randomStored = true;
     // 참이면 Override Seed·Fixed Random Seed 참과 이미터 결정성(무작위 값이 Seed와 호출 번호로
     // 정해진다 — golden), 거짓이면 Simulation Defaults(VM 난수 — 성질 시험).
     bool fixedSeed = true;

@@ -52,6 +52,9 @@
 | 49 | 2026-12-16 | PU4f2c3 Add Velocity 1.2 구현(6.12.16절 시험 꼴): 모듈 입력은 앞선 별칭 쓰기, 부품 함수 기대값 공용 헤더, In Cone seed 번호(Range 1 → 원뿔 2–4), probe 패스는 probe만 넣은 시스템(마지막 패스만 시험 호출과 함께)·가져오기는 패스들이 함께 |
 | 50 | 2026-12-16 | PU4f2c3 구현 리뷰 반영(24.42절): 마지막 패스의 probe bit 단언, Fixed·Override를 따로 주는 seed 셋 시험(행마다 비교), 낡은 probe 정리, 이미터는 가져온 bench만 받음, Add Velocity 호출 이름을 UE `FunctionDisplayName`으로 |
 | 51 | 2026-12-16 | PU4f2d Initialize Particle 설계(6.12.17절): 기본값 길(Custom 기본값 핀 연결·`Begin Defaults`·입구 평가 PUD107, 생성 단계 속성 Binding·Custom PUD108, 메시지 셋), 색 함수 셋(`RGBToHSV`·`HSVToRGB`는 모듈이 부르지 않음 — 라이브러리 함수), 모듈 맵 사슬·입력·variables, Mesh Renderer Info 분기 PU8 |
+| 52 | 2026-12-16 | PU4f2d 설계 리뷰 반영(24.43절): static 입력 기본값은 UE `StaticSwitchDefaultValue`(6.12.15절 규칙, 저장 값 없는 호출 static 핀은 피호출 기본값 — 6.12.7절·컴파일러 버전 7, `CalculateRandomPointInConeSphereIntersection` `Enable Random Position` 참·Gravity Force `Coordinate Space` World로 원본 고침·재가져오기, 저장하지 않은 핀 시험), Initialize Particle static 기본값 여섯, 입구 평가 규칙(대상·거르기·첫 접촉 핀·등록 차례 — PUD107), 자리 `V2` 유지, `DefaultPinLinkNotCustom` 근거·Custom 안내 문구, `DefaultPinLinkIgnored` 경고, `Engine.` 기본값 핀 연결 막음, Mesh 분기 원본 꼴(포트 함수 `Plume.Call`), 호출 이름 스물셋, Position Direct Set 식, 시험 더함, PU4f2d1을 d1a·d1b로 나눔 |
+| 53 | 2026-12-16 | PU4f2d 설계 2차 리뷰 반영(24.43절 2차 표): 입구 평가는 타입을 거르지 않음(`dataPort` 포함 — Mesh 분기 메시지 차례), 호출 노드 순회는 입력 핀 모두, d1b 컴파일러 버전 9, 호출 static 핀 방침·단계 틀 static, 첫 접촉 핀 경계 |
+| 54 | 2026-12-17 | PU4f2d1a 구현(24.44절): schema `Engine.` 기본값 핀만 막음, 읽는 자리 Custom 기본값 핀 연결(쓰임 분류 — 필요한 그래프만 낮춤), `Begin Defaults`(단계 틀 MapGet 자리 맵·호출 틀 입구 맵), 메시지 넷(code 79개), 컴파일러 버전 8. 자체: 갱신 단계 속성 Custom 연결은 데이터셋 값·미룬 속성만 연결 값(UE `HandleReadUnknownMissingDefault`), 시스템 단계 그래프 연결은 `DefaultPinLinkNotCustom`(6.12.17절) |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -99,3 +102,5 @@
 - [24.40 PU4f2c1 구현 리뷰](24-Revisions/24.40-Pu4f2c1ImplementationReview.ko.md)
 - [24.41 PU4f2c2 구현 리뷰](24-Revisions/24.41-Pu4f2c2ImplementationReview.ko.md)
 - [24.42 PU4f2c3 구현 리뷰](24-Revisions/24.42-Pu4f2c3ImplementationReview.ko.md)
+- [24.43 PU4f2d 설계 리뷰](24-Revisions/24.43-Pu4f2dDesignReview.ko.md)
+- [24.44 PU4f2d1a 구현](24-Revisions/24.44-Pu4f2d1aImplementation.ko.md)

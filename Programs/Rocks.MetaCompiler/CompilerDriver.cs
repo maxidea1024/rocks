@@ -1136,7 +1136,7 @@ internal static class CompilerDriver
             foreach (FieldModel field in type.OwnFields.Where(field => field.Spec.EditorOnly))
             {
                 ClassModel? target = field.StructTarget && field.Reference is not null ? schema.Find(field.Reference) : null;
-                bool adds = field.Spec.Required || field.IsInstancedStruct || field.TargetKind == "InstancedStruct" ||
+                bool adds = field.Spec.Required || field.HoldsInstancedContent ||
                     field.TargetKind == "ObjectReference" || field.KeyKind == "ObjectReference" ||
                     (target is not null && (target.ContainsStrongReference || target.ContainsReferenceArray || target.RequiresWorldOnlyOwner ||
                         CppEmitter.ContainsRequired(schema, target) || CppEmitter.ContainsInstancedStruct(schema, target)));
