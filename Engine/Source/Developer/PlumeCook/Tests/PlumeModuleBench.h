@@ -39,6 +39,8 @@ inline constexpr uint64 BenchMaxSourceBytes = 1024u * 1024u;
 // 시험 소스에서 저장소 Engine 폴더까지 걷어 낼 경로 조각
 // 수다(파일·Tests·PlumeCook·Developer·Source).
 inline constexpr uint32 BenchLevelsBelowEngine = 5;
+// 엔진 폴더 훑기가 방문하는 폴더 수 상한이다(폴더 link 순환을 끊는다).
+inline constexpr usize BenchMaxFolders = 4096;
 // golden 시스템의 입자 수다.
 inline constexpr usize BenchRows = 3;
 // golden 시스템의 시스템 인스턴스 수다.
@@ -74,38 +76,11 @@ inline bool BenchReadEngineFile(StringView relative, Allocator& allocator,
            existed;
 }
 
-// 폴더 훑기의 한 폴더 방문 상태다.
-struct BenchWalkVisit {
-    Allocator* allocator = nullptr;
-    StringView folder;
-    StringView extension;
-    Array<String>* folders = nullptr;
-    Array<String>* files = nullptr;
-    bool failed = false;
-};
-
-inline bool BenchWalkEntry(const platform::DirectoryEntry& entry, void* context) noexcept {
-    BenchWalkVisit& visit = *static_cast<BenchWalkVisit*>(context);
-    const StringView name(entry.name, entry.nameBytes);
-    const bool folder = entry.info.type == platform::FileType::Directory && !entry.info.isLink;
-    if (!folder && !name.EndsWith(visit.extension)) {
-        return true;
-    }
-
-    String path(*visit.allocator);
-    if (!path.TryAssign(visit.folder).IsOk() || !path.TryAppend("/").IsOk() ||
-        !path.TryAppend(name).IsOk() ||
-        !(folder ? visit.folders : visit.files)->TryPushBack(Move(path)).IsOk()) {
-        visit.failed = true;
-        return false;
-    }
-
-    return true;
-}
-
-// 저장소 Engine 폴더 아래 relative 폴더(하위 폴더 포함)에서 extension으로 끝나는 파일의 Engine
-// 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로
-// 다룬다). 차례는 정하지 않는다.
+// 저장소 Engine 폴더 아래 relative 폴더(하위 폴더 포함)에서 이름이 extension으로 끝나는(대소문자
+// 구분 — Core ListDirectoryFiles 규칙) 파일의 Engine 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더
+// 하나씩 Core ListDirectoryFiles·ListDirectoryFolders로 훑는다 — 폴더 link·junction도 따라간다
+// (Core 규칙). 자기 위를 가리키는 link가 끝없이 돌지 않게 방문 폴더 수가 BenchMaxFolders를 넘으면
+// 실패한다. 시작 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로 다룬다). 차례는 정하지 않는다.
 inline bool BenchListEngineFiles(StringView relative, StringView extension, Allocator& allocator,
                                  Array<String>& out) noexcept {
     Array<String> folders(allocator);
@@ -114,23 +89,51 @@ inline bool BenchListEngineFiles(StringView relative, StringView extension, Allo
         return false;
     }
 
+    usize visited = 0;
     while (!folders.IsEmpty()) {
+        if (++visited > BenchMaxFolders) {
+            return false;
+        }
+
         auto popped = folders.TryPopBack();
         if (!popped) {
             return false;
         }
 
-        String folder = Move(popped.Value());
+        const String folder = Move(popped.Value());
         String path(allocator);
-        if (!BenchEnginePath(folder.View(), path)) {
+        Array<String> files(allocator);
+        Array<String> names(allocator);
+        bool exists = false;
+        if (!BenchEnginePath(folder.View(), path) ||
+            !ListDirectoryFiles(platform::PhysicalFileSystem(), path.View(), extension, files,
+                                exists) ||
+            !exists ||
+            !ListDirectoryFolders(platform::PhysicalFileSystem(), path.View(), names, exists) ||
+            !exists) {
             return false;
         }
 
-        BenchWalkVisit visit{&allocator, folder.View(), extension, &folders, &out};
-        if (!platform::PhysicalFileSystem().EnumerateDirectory(path.Data(), path.ByteCount(),
-                                                               &BenchWalkEntry, &visit) ||
-            visit.failed) {
-            return false;
+        // ListDirectoryFiles 경로는 path와 이름을 '/'로 잇는다 — 이름만 떼어 Engine 기준으로 다시 잇는다.
+        for (const String& file : files) {
+            const StringView full = file.View();
+            const usize skip = path.ByteCount() + 1;
+            String joined(allocator);
+            if (full.ByteCount() <= skip || !joined.TryAssign(folder.View()).IsOk() ||
+                !joined.TryAppend("/").IsOk() ||
+                !joined.TryAppend(StringView(full.Data() + skip, full.ByteCount() - skip))
+                     .IsOk() ||
+                !out.TryPushBack(Move(joined)).IsOk()) {
+                return false;
+            }
+        }
+
+        for (const String& name : names) {
+            String child(allocator);
+            if (!child.TryAssign(folder.View()).IsOk() || !child.TryAppend("/").IsOk() ||
+                !child.TryAppend(name.View()).IsOk() || !folders.TryPushBack(Move(child)).IsOk()) {
+                return false;
+            }
         }
     }
 
@@ -143,7 +146,7 @@ class ModuleBench final : public PlumeScriptResolver {
 public:
     ModuleBench() noexcept
         : ready(RegisterPlumeTypes(env.modules).IsOk()), roots(env.allocator), ids_(env.allocator),
-          versionIds_(env.allocator), versions_(env.allocator) {
+          versionIds_(env.allocator), scripts_(env.allocator), versions_(env.allocator) {
     }
 
     // entry의 원본을 읽어 가져오고 노출 버전을 빌려 둔다. 원본을 읽지 못하거나 가져오기가
@@ -163,13 +166,12 @@ public:
 
         ObjectHandle version{};
         Guid exposed{};
-        {
-            auto script =
-                env.objects.Resolve<PlumeScript>(env.objects.OwnerAccess(), context.output);
-            if (!script) {
-                return false;
-            }
+        auto script = env.objects.Resolve<PlumeScript>(env.objects.OwnerAccess(), context.output);
+        if (!script) {
+            return false;
+        }
 
+        {
             auto value = script.Value().Get();
             if (!value || value.Value()->versions.Size() != 1) {
                 return false;
@@ -191,6 +193,7 @@ public:
 
         return ids_.TryPushBack(entry.id).IsOk() &&
                versionIds_.TryPushBack(entry.versionId).IsOk() &&
+               scripts_.TryPushBack(Move(script.Value())).IsOk() &&
                versions_.TryPushBack(Move(borrowed.Value())).IsOk();
     }
 
@@ -210,11 +213,23 @@ public:
         return versions_.Size();
     }
 
-    // index번째 가져온 스크립트의 노출 버전 그래프다.
-    const nodegraph::GraphDocument& Graph(usize index) const noexcept {
+    // index번째 가져온 스크립트다(역할·버전 목록 칸).
+    const PlumeScript& Script(usize index) const noexcept {
+        auto value = scripts_[index].Get();
+        plume_compiler_test::Need(static_cast<bool>(value), "bench script borrow failed");
+        return *value.Value();
+    }
+
+    // index번째 가져온 스크립트의 노출 버전이다(그래프·배치·버전 칸).
+    const PlumeScriptVersion& Version(usize index) const noexcept {
         auto value = versions_[index].Get();
         plume_compiler_test::Need(static_cast<bool>(value), "bench version borrow failed");
-        return value.Value()->graph;
+        return *value.Value();
+    }
+
+    // index번째 가져온 스크립트의 노출 버전 그래프다.
+    const nodegraph::GraphDocument& Graph(usize index) const noexcept {
+        return Version(index).graph;
     }
 
     Result<const nodegraph::GraphDocument*> ResolveScript(AssetId script,
@@ -235,6 +250,7 @@ public:
 private:
     Array<AssetId> ids_;
     Array<Guid> versionIds_;
+    Array<Borrow<PlumeScript>> scripts_;
     Array<Borrow<PlumeScriptVersion>> versions_;
 };
 
@@ -305,9 +321,15 @@ struct BenchCompile {
                  Span<const PlumeSystemCompileEmitter> emitters,
                  Span<const PlumeCompileConstant> values = {}) noexcept
         : bytes(bench.env.allocator), messages(bench.env.allocator) {
+        // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
+        // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         system.scripts = &bench;
         auto compiled = CompilePlumeSystem(system.Request(bench.env, emitters));
-        plume_compiler_test::Need(static_cast<bool>(compiled), "CompilePlumeSystem failed");
+        CHECK(static_cast<bool>(compiled));
+        if (!compiled) {
+            return;
+        }
+
         succeeded = compiled.Value().succeeded;
         for (const PlumeCompileMessage& message : compiled.Value().messages) {
             plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
@@ -318,21 +340,30 @@ struct BenchCompile {
             return;
         }
 
-        plume_compiler_test::Need(
-            static_cast<bool>(WritePlumeCompiledSystemData(compiled.Value(), bytes)),
-            "WritePlumeCompiledSystemData failed");
+        succeeded = false;
+        const bool written = static_cast<bool>(WritePlumeCompiledSystemData(compiled.Value(), bytes));
+        CHECK(written);
+        if (!written) {
+            return;
+        }
+
         Array<PlumeCompileMessage> applied(bench.env.allocator);
-        plume_compiler_test::Need(
-            static_cast<bool>(ApplyPlumeLiveConstantValues(bytes.View(), values, applied)),
-            "ApplyPlumeLiveConstantValues failed");
+        const bool appliedOk =
+            static_cast<bool>(ApplyPlumeLiveConstantValues(bytes.View(), values, applied));
+        CHECK(appliedOk);
+        if (!appliedOk) {
+            return;
+        }
+
         for (const PlumeCompileMessage& message : applied) {
             plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
                                       "bench messages failed");
         }
 
-        plume_compiler_test::Need(
-            static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data)),
-            "ReadPlumeCompiledSystemData failed");
+        const bool read = static_cast<bool>(ReadPlumeCompiledSystemData(bytes.View(), data));
+        CHECK(read);
+        CHECK(!read || data.emitters.Size() > 0);
+        succeeded = read && data.emitters.Size() > 0;
     }
 
     // 메시지에 code가 있는가.
@@ -352,7 +383,8 @@ struct BenchCompile {
     PlumeCompiledSystemData data;
 };
 
-// 읽은 시스템의 첫 이미터다(없으면 시험 준비 실패).
+// 읽은 시스템의 첫 이미터다(BenchCompile이 이미터가 있는지 판정한 뒤에만 부른다 — 없으면 준비
+// 실패).
 inline const PlumeCompiledEmitterData&
 BenchFirstEmitter(const PlumeCompiledSystemData& data) noexcept {
     plume_compiler_test::Need(data.emitters.Size() > 0, "bench system has no emitter");

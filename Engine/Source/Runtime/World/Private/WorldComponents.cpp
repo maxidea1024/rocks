@@ -316,6 +316,16 @@ Result<void> World::AdvanceComponent(ObjectHandle actor, ObjectHandle component,
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
+        // 새 Component의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2). Spawn
+        // 묶음에서 이미 등록된 Component는 ConstructExternalActor가 Actor 뒤에 한다.
+        if (!ConstructExternalComponent(component)) {
+            if (externalFault != nullptr) {
+                *externalFault = true;
+            }
+
+            return Result<void>::Failure(ErrorCode::DependencyFailed);
+        }
+
         return Result<void>::Success();
     }
 

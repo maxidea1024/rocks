@@ -3942,8 +3942,13 @@ struct ScriptClassOps {
             }
         }
 
+        // 묶음 밖 World(프리팹 편집기 장면 — 35장 32.103절 f3-D3·32.110절 f3c-D1)에서 사람이 만들려
+        // 한 결과라 Warning이다(필드 연산의 "runtime 없음"은 계약 위반 Error로 둔다).
         if (resolved == nullptr) {
-            NoRuntimeFor(context);
+            Log::Warning(LogScriptClass,
+                         "Sparks class {Class} objects can only be made in the World its script "
+                         "session is bound to",
+                         context.toolName.View());
             return Result<void>::Failure(ErrorCode::WrongContext);
         }
 
@@ -4146,7 +4151,8 @@ struct ScriptClassOps {
     }
 
     // 클래스의 수명 hook 비트다: 기반 Sparks 사슬의 비트(엔진 기반이면 늘 싣는 Awake·Enable·
-    // Disable·Destroy)에 자기가 선언한 Start·Tick 계열을 더한다. 물리 hook·Validate는 수명 칸이
+    // Disable·Destroy와 편집 World 생성 초기화 Construct — 35장 32.110절 f3c-D2)에 자기가 선언한
+    // Start·Tick 계열을 더한다. 물리 hook·Validate는 수명 칸이
     // 아니다(EI3f·EI6).
     static uint32 LifecycleHooks(const ScriptClassRecord& record,
                                  const sparks::BytecodeModule& bytecode,
@@ -4156,7 +4162,8 @@ struct ScriptClassOps {
                            : ExternalLifecycleHookBit(ExternalLifecycleHook::Awake) |
                                  ExternalLifecycleHookBit(ExternalLifecycleHook::Enable) |
                                  ExternalLifecycleHookBit(ExternalLifecycleHook::Disable) |
-                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Destroy);
+                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Destroy) |
+                                 ExternalLifecycleHookBit(ExternalLifecycleHook::Construct);
         for (uint32 hook = entry.firstHook; hook < entry.firstHook + entry.hookCount; ++hook) {
             switch (bytecode.hooks[hook].kind) {
             case sparks::BytecodeHookKind::Start:

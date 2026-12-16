@@ -556,6 +556,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::DirectionalLightComponent::cloudScatteredLuminanceScale_",
+      "id": "c2ace78b9b9140f790847951e8ed6a34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::DirectionalLightComponent::dynamicShadowCascades_",
       "id": "acb0abe79ec944d78eca2d5128918681",
       "aliases": [],
@@ -4293,13 +4300,6 @@
       "retired": false
     },
     {
-      "kind": "subobject",
-      "name": "rocks::VolumetricCloud::volumetricCloudComponent",
-      "id": "ed9cccac11c14fc6b81720aefe74ce9a",
-      "aliases": [],
-      "retired": false
-    },
-    {
       "kind": "field",
       "name": "rocks::VolumetricCloudComponent::aerialPerspectiveMieScatteringFadeDistance_",
       "id": "3b5b0acfa7aa481fb0c5a581500c4c20",
@@ -4646,6 +4646,13 @@
       "kind": "subobject",
       "name": "rocks::TriggerSphere::collisionComponent",
       "id": "b334ebda89564b92870d60ea92b4dde1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::VolumetricCloud::volumetricCloudComponent",
+      "id": "ed9cccac11c14fc6b81720aefe74ce9a",
       "aliases": [],
       "retired": false
     },

@@ -1319,6 +1319,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             hooks.writeNativeEditData = inherited.writeNativeEditData;
             hooks.readNativeEditData = inherited.readNativeEditData;
         }
+
+        // 쿠킹 레벨 데이터 hook도 물려받는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절
+        // — 파생 지형 component가 base 쿠커로 쿠킹한 행을 읽는다).
+        if (record->ops.readCookedLevelData == nullptr) {
+            record->ops.readCookedLevelData = base->ops.readCookedLevelData;
+        }
+
         // 조상 배치 타입은 스키마 버전이 조상 것이라 기반 마이그레이션을 물려받는다(Prefab
         // 27장 G3 — 기반이 native 파생이면 그 기반이 이미 물려받았다).
         if (record->ops.ancestorFieldLayout && record->ops.migrate == nullptr) {

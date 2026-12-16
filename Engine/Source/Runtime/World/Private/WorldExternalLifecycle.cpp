@@ -67,6 +67,8 @@ const char* ExternalHookName(ExternalLifecycleHook hook) noexcept {
         return "Disable";
     case ExternalLifecycleHook::Destroy:
         return "Destroy";
+    case ExternalLifecycleHook::Construct:
+        return "Construct";
     case ExternalLifecycleHook::Count:
         break;
     }
@@ -190,8 +192,9 @@ ExternalLifecycleOutcome World::RunExternalLifecycle(ObjectHandle object,
                                                      const RuntimeExternalInstanceOps& ops,
                                                      const ExternalLifecycleCall& call,
                                                      bool* failed) noexcept {
-    // 생성의 실패가 되는 hook이다(SL 5.1절 SD43 — Awake와 생성 중 Enable).
+    // 생성의 실패가 되는 hook이다(SL 5.1절 SD43 — Awake·Construct와 생성 중 Enable).
     const bool creation = call.hook == ExternalLifecycleHook::Awake ||
+                          call.hook == ExternalLifecycleHook::Construct ||
                           (call.hook == ExternalLifecycleHook::Enable && call.spawning);
     auto result = ops.lifecycle(ops, object, call);
     if (!result) {
@@ -221,13 +224,78 @@ ExternalLifecycleOutcome World::RunExternalLifecycle(ObjectHandle object,
                    "only {Allowed} may return; treating it as done ({Code})",
                    ExternalHookName(call.hook), object.slot,
                    outcome == ExternalLifecycleOutcome::Pending ? "Pending" : "Faulted",
-                   outcome == ExternalLifecycleOutcome::Pending ? "Start"
-                                                                : "Awake and spawning Enable",
+                   outcome == ExternalLifecycleOutcome::Pending
+                       ? "Start"
+                       : "Awake, Construct and spawning Enable",
                    DiagExternalLifecycleContract);
         return ExternalLifecycleOutcome::Done;
     }
 
     return outcome;
+}
+
+bool World::ConstructExternalActor(ObjectHandle actor) noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return true;
+    }
+
+    if (!record->decoded) {
+        const RuntimeExternalInstanceOps* constructOps = nullptr;
+        auto read = With<Actor>(actor, [&](Actor& value) noexcept {
+            constructOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Construct);
+        });
+        if (read && constructOps != nullptr) {
+            ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Construct);
+            call.fresh = true;
+            call.spawning = true;
+            if (RunExternalLifecycle(actor, *constructOps, call) ==
+                ExternalLifecycleOutcome::Faulted) {
+                return false;
+            }
+        }
+    }
+
+    // 초기화가 Component를 더하면 배열이 길어지므로 크기를 매번 다시 읽는다(더한 Component는
+    // AddComponent가 이미 했다 — 표지가 막는다).
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            return true;
+        }
+
+        if (!slot.component.IsNull() && !ConstructExternalComponent(slot.component)) {
+            return false;
+        }
+    }
+}
+
+bool World::ConstructExternalComponent(ObjectHandle component) noexcept {
+    const RuntimeExternalInstanceOps* constructOps = nullptr;
+    auto pending = With<Component>(component, [&](Component& value) noexcept {
+        if (value.externalConstructed_ || value.externalDecoded_ || !value.registered_ ||
+            value.state_ == ComponentState::PendingDestroy) {
+            return false;
+        }
+
+        value.externalConstructed_ = true;
+        constructOps = ExternalLifecycleOf(value, ExternalLifecycleHook::Construct);
+        return constructOps != nullptr;
+    });
+    if (!pending || !pending.Value()) {
+        return true;
+    }
+
+    ExternalLifecycleCall call = ExternalCall(ExternalLifecycleHook::Construct);
+    call.fresh = true;
+    call.spawning = true;
+    if (RunExternalLifecycle(component, *constructOps, call) != ExternalLifecycleOutcome::Faulted) {
+        return true;
+    }
+
+    auto destroyed = MarkComponentDestroy(component);
+    (void)destroyed;
+    return false;
 }
 
 TickSettings World::EffectiveTickSettings(uint16 hooks, const TickSettings& settings,

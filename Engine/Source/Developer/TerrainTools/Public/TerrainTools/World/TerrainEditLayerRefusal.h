@@ -27,7 +27,8 @@ enum class TerrainEditLayerRefusal : uint8 {
     SingleLayerKindExists,
     // 남은 layer가 하나뿐이다(Delete).
     LastLayer,
-    // 대상 layer가 잠겼다(Delete·Reorder·Rename·보이기·alpha), Collapse All은 잠긴 layer가 있다.
+    // 대상 layer가 잠겼다(Delete·Reorder·Rename·보이기·alpha·Clear), Collapse All은 잠긴 layer가
+    // 있다.
     Locked,
     // 같은 이름(대소문자 무시)의 layer가 있다 — 자기 자신도 센다(Rename).
     NameExists,
@@ -45,6 +46,14 @@ enum class TerrainEditLayerRefusal : uint8 {
     TopLocked,
     // 받는 layer가 잠겼다(Collapse).
     BottomLocked,
+    // 대상 layer가 숨겨졌다(Clear — UE CanEditLayer).
+    Hidden,
+    // spline layer다 — spline 도구만 쓴다(Clear).
+    ReservedForSplines,
+    // 종류가 편집 도구를 지원하지 않는다(SupportsEditingTools 거짓 — Clear).
+    EditingUnsupported,
+    // 칠 layer info가 없다(칠 layer 하나 Clear — UE CanEditTargetLayer).
+    NoLayerInfo,
 };
 
 } // namespace rocks

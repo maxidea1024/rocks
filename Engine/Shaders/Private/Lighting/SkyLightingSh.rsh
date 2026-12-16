@@ -20,4 +20,12 @@ float3 SkyLightingShDiffuse(float3 normal) {
     return max(float3(0.0, 0.0, 0.0), intermediate0 + intermediate1 + intermediate2);
 }
 
+// L0·L1 항만 평가한 값이다(UE GetSkySHDiffuseSimple — 볼륨 구름 먼 sky light가 방향 0으로 쓴다).
+float3 SkyLightingShDiffuseSimple(float3 normal) {
+    const float4 n = float4(normal, 1.0);
+    const float3 intermediate0 = float3(dot(SKY_LIGHTING_IRRADIANCE.Load(int3(0, 0, 0)), n), dot(SKY_LIGHTING_IRRADIANCE.Load(int3(1, 0, 0)), n),
+                                        dot(SKY_LIGHTING_IRRADIANCE.Load(int3(2, 0, 0)), n));
+    return max(float3(0.0, 0.0, 0.0), intermediate0);
+}
+
 #endif
