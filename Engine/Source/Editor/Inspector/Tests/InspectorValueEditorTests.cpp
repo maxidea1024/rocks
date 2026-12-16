@@ -6,6 +6,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Platform/PlatformMath.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -177,6 +178,9 @@ TEST(InspectorValueEditors_DefaultElementsShowValues) {
     CHECK(combo->OptionAt(1) == StringView("Running"));
     CHECK(combo->OptionAt(2) == StringView("Paused"));
     CHECK(combo->SelectedIndex() == 1);
+    // 머리 툴팁은 고른 열거자의 도움말이다(LZ5a3b3 — Running만 도움말이 있다).
+    REQUIRE(combo->Combo() != nullptr);
+    CHECK(combo->Combo()->HasToolTip());
     // struct 머리는 빈 칸이다.
     auto range = setup.Make(fixture, RangeRow);
     CHECK(ui::ElementCast<ui::Frame>(range.Get()) != nullptr);

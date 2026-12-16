@@ -156,9 +156,12 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 
 ## 3.7 Sparks 클래스 Actor
 
-LevelScript 파생과 게임 스크립트 Actor는 Sparks 클래스다(LevelScript 253행). 그 노드 타입은 스크립트 패키지가 등록한다.
+LevelScript 파생과 게임 스크립트 Actor는 Sparks 클래스다(LevelScript 253행). Sparks 클래스는 에셋이 아니다. 프로그램(`Program.sparkprogram.json`과 모듈 `.sparkc` — ScriptRuntime 33장 e-D4)을 session이 적재할 때 TypeRegistry에 등록된다(개정 12 — 처음 설계의 "스크립트 에셋 Hard 참조"는 스크립트 에셋 형이 없어 거둔다. Sparks 세션과 맞춤).
 
-- 해석 전 등록: 본문을 Validate하기 전에 그 Sparks 클래스가 host에 등록되어 있어야 한다(없으면 모르는 노드 타입 — 2.5절 `NotFound`). 그래서 레벨 패키지는 그 클래스를 담은 스크립트 패키지를 Hard로 가리킨다 — 저장이 본문 노드 타입 가운데 Sparks 클래스의 소속 스크립트 에셋을 `assetReferences`에 넣는다(`LevelAsset`이 공개되기 전에 스크립트 에셋이 읽혀 클래스가 등록된다).
-- 임시 Registry(쿠커·복제·새 레벨 팩토리)에는 그 Registry에 묶인 ScriptRuntime session이 있어야 한다(ScriptRuntime SR-D2·SR-D14).
-- 스크립트 에셋 → 클래스 등록의 정확한 길과 session 생성은 Sparks 세션(EI3)과 맞춘다. 맞추기 전에는 LP2·LP4가 Sparks 클래스 노드를 `Unsupported`로 진단한다(조용히 빼지 않는다).
-- 시험: Sparks LevelScript가 든 레벨 저장 → 쿠킹 → 로드(EI3 뒤).
+- **의존 없음**: 레벨 저장은 Sparks 클래스 때문에 의존을 더하지 않는다. 등록은 레벨을 열기 전에 session이 끝낸다 — 게임은 ScriptGame 초기화(e-D6), 편집기는 셸 session(32장 f3-D2 — 목록이 없어도 빈 프로그램으로 선다).
+- **등록이 없을 때**: 본문의 Sparks 클래스가 프로그램에 없으면(원천을 지움·목록 없음) 모르는 노드 타입이다 — LP9(2.5절): 게임 로더는 건너뛰고 Warning, 편집기 열기는 건너뛰고 읽기 전용(저장이 그 Actor를 조용히 지우지 않게 — 32장 f3-D7 정정·f3-D11과 같다).
+- **쿠킹 등록**: 쿠킹 프로세스의 TypeRegistry에도 프로그램의 클래스가 등록되어 있어야 한다. commandlet이 그 TypeRegistry에 `ScriptTypeShare`를 만들고 프로젝트 프로그램을 `ScriptProgramHost`로 읽어 등록한다(편집 World와 같은 "등록만, 실행 없음" — f3-D3, Sparks 몫). 프로그램 읽기·링크가 실패하면 Sparks 클래스가 든 레벨만 쿠킹 실패(Error)이고 나머지는 계속한다. 등록되지 않은 Sparks 클래스 노드는 모르는 노드 타입이라 그 레벨 쿠킹 실패다(조용히 빼지 않는다 — 쿠킹 패키지에서 Actor가 사라지면 게임이 다르게 돈다). 등록한 session은 쿠킹이 끝날 때까지 산다(기본값 비교 읽기가 그 runtime의 캡처를 쓴다 — g2-D3).
+- **임시 Registry**(쿠커·복제·새 레벨 팩토리): 본문을 임시 Registry에 실제로 만든다(`BeginLevelBody` → `CommitLevelBody`). Sparks 클래스 객체를 만들려면 그 Registry에 runtime이 묶여 있어야 한다(g2-D3 — 없으면 `WrongContext`, Registry 하나에 runtime 하나). 그래서 레벨 쪽에 interface `LevelScriptRegistryBinder`(`Bind(ObjectRegistry&)`·`Release(ObjectRegistry&)`)를 두고 Sparks 쪽이 구현해 건다(LevelAssets는 ScriptRuntime에 의존하지 않는다). 임시 Registry를 만든 직후·본문 해석 전에 Bind, 닫기 전에 Release(실패 경로 포함)이고, Bind·Release는 session 소유 스레드에서 부른다(쿠킹 실행기·편집기 게임 스레드). Release 전에 다음 Bind가 오면 `InvalidArgument`다. 구현은 Sparks 몫이다: 쿠커는 session runtime 하나를 레벨마다 옮기고(ReleaseWorld → BindRegistry), 편집기의 복제·팩토리는 셸 runtime이 편집 World에 묶여 있어 임시 Registry마다 같은 ScriptTypeShare에 합류한 짧은 runtime을 만들어 Release에서 놓는다(g2-D4 — 재등록 없음). binder가 없으면 Sparks 클래스 노드는 그 오류로 실패한다(조용히 빼지 않는다).
+- **쿠킹 무효화**: 의존이 없으므로 프로그램이 바뀌어도 레벨 cookKey가 그대로면 낡은 쿠킹(필드 배치·기본값)이 남는다. 그래서 interface `LevelScriptClassKeySource`(`Result<bool> WriteClassKey(NuggetKeyWriter&, TypeId)` — Sparks 클래스면 그 클래스를 정의한 모듈과 그 모듈이 import로 닿는 모든 모듈(닫힘 — 기반 사슬과 다른 모듈의 Sparks struct 필드 형이 든다)의 `(경로, contentHash)`를 경로 순으로 쓰고 true, 아니면 false — ScriptTypeShare 모듈 항목의 값)를 두고, `LevelCookProcessor::WriteDerivedKey`가 색인 태그의 본문 형(`Level.BodyType`)마다 부른다. 프로그램 전체 해시는 쓰지 않는다(관계없는 원천을 고쳐도 모든 레벨이 다시 쿠킹된다). 공개 API는 Sparks가 만든다.
+- 순서: Sparks EI6f3b 상세와 함께 쿠킹 등록·binder·키 공급 API를 Sparks가 정하고(구현은 EI6f3b 바로 뒤), 레벨 쪽 interface·연결은 그 뒤 LP8에서 한다.
+- 시험(LP8): 편집 World에서 Sparks 클래스 Actor가 든 레벨 저장(`@edit`·`@save` 필드만) → 쿠킹(등록·Bind) → 게임 World 로드, 등록 없는 쿠킹 실패·binder 없는 쿠킹 실패, 등록 없는 로드 LP9, 클래스 모듈만 바꾸면 그 레벨 cookKey가 바뀌고 관계없는 모듈 변경은 바뀌지 않음.

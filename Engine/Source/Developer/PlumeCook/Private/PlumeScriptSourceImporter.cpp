@@ -25,7 +25,9 @@
 #include <NodeGraph/NodePropertyReader.h>
 #include <NodeGraph/NodeTypeRegistry.h>
 #include <NodeGraphTools/GraphText.h>
+#include <Plume/PlumeDefaultMode.generated.h>
 #include <Plume/PlumeScriptVersion.generated.h>
+#include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeNodeKind.h>
 #include <PlumeSchema/PlumeOutputNodeProperties.generated.h>
 #include <PlumeSchema/PlumeSchemaCatalog.h>
@@ -48,15 +50,18 @@ constexpr StringView ScriptSourceExtensions[] = {"rplumescript"};
 
 constexpr StringView ScriptSourceTopKeys[] = {"format", "formatVersion", "properties", "version",
                                               "graph"};
-constexpr StringView ScriptSourceVersionKeys[] = {"id", "properties"};
+constexpr StringView ScriptSourceVersionKeys[] = {"id", "properties", "variables"};
+// version.variables 원소의 키다(06.12.16 PU4f2c1).
+constexpr StringView ScriptSourceVariableKeys[] = {"name", "type", "defaultMode", "defaultBinding"};
 // 속성 칸에서 쓸 수 없는 PlumeScript 칸이다(첫 경로 조각 — 대소문자 무시). 버전 목록·노출 버전은
 // 임포터가 정하고, 즉시 상수는 단계 스크립트 칸이다.
 constexpr StringView ScriptSourceReservedScript[] = {"versions", "exposedVersion",
                                                      "versioningEnabled", "liveConstants"};
-// 버전 속성 칸에서 쓸 수 없는 PlumeScriptVersion 칸이다. 그래프·배치는 "graph" 칸이 정한다(첫 경로
-// 조각). 버전 id는 "version.id" 칸과 version 칸 전체 대입(struct 기본값으로 되돌리면 id가 0이
-// 된다)을 막는다 — version.major·minor는 받는다.
-constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout"};
+// 버전 속성 칸에서 쓸 수 없는 PlumeScriptVersion 칸이다. 그래프·배치는 "graph" 칸이, 변수
+// 메타데이터는 "version.variables" 칸이 정한다(첫 경로 조각 — 그래프처럼 원본이 전부 정한다).
+// 버전 id는 "version.id" 칸과 version 칸 전체 대입(struct 기본값으로 되돌리면 id가 0이 된다)을
+// 막는다 — version.major·minor는 받는다.
+constexpr StringView ScriptSourceReservedVersion[] = {"graph", "graphLayout", "variables"};
 constexpr StringView ScriptSourceVersionPaths[] = {"version", "version.id"};
 // Text 칸이다(PlumeScriptVersion의 최상위 Text 필드 전부 — 결정적 id의 Localized로 둔다).
 constexpr StringView ScriptSourceTextFields[] = {"category", "description", "keywords",
@@ -187,6 +192,117 @@ Result<void> ScriptSourceWith(AssetImportContext& context, ObjectHandle handle, 
     }
 
     return fn(*pointer.Value());
+}
+
+// 원본 스크립트 변수 index번째의 형식 오류다(영어 Log와 InvalidSource).
+Result<void> ScriptSourceVariableFail(AssetImportContext& context, usize index,
+                                      StringView reason) noexcept {
+    Log::Error(LogPlumeCook, "Plume script source {Path} variable {Index} is invalid: {Reason}",
+               context.Sources()[0].path, index, reason);
+    return context.Fail(AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument, 0);
+}
+
+// version.variables(스크립트 변수 메타데이터 배열 — 06.12.16 PU4f2c1)를 out에 읽는다. 원소는
+// {"name", "type", "defaultMode"(생략하면 Value), "defaultBinding"} 객체다. 이름이 빔·모르는 타입·
+// (name, type) 겹침(이름은 byte 비교)·Binding인데 binding이 빔은 InvalidSource다. 빈 binding은
+// None이다.
+Result<void> ScriptSourceReadVariables(AssetImportContext& context, NamePool& names,
+                                       const JsonValue& variables,
+                                       Array<PlumeScriptVariable>& out) noexcept {
+    if (!variables.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    if (!variables.IsArray()) {
+        return ScriptSourceFail(context, "version.variables must be an array");
+    }
+
+    for (usize index = 0; index < variables.Size(); ++index) {
+        const JsonValue element = variables.At(index);
+        if (!element.IsObject() ||
+            !ScriptSourceKnownKeys(element, Span<const StringView>(ScriptSourceVariableKeys))) {
+            return ScriptSourceVariableFail(
+                context, index, "it must be an object of name, type, defaultMode, defaultBinding");
+        }
+
+        const JsonValue name = element.Find("name");
+        const JsonValue type = element.Find("type");
+        const JsonValue mode = element.Find("defaultMode");
+        const JsonValue binding = element.Find("defaultBinding");
+        if (!name.IsString() || name.GetString().IsEmpty()) {
+            return ScriptSourceVariableFail(context, index, "name must be a non-empty string");
+        }
+
+        const auto typeId = type.IsString() ? PlumeTypeRegistry::Find(type.GetString())
+                                            : Result<PlumeTypeId>::Failure(ErrorCode::NotFound);
+        if (!typeId) {
+            return ScriptSourceVariableFail(context, index, "type must be a registered type name");
+        }
+
+        if ((mode.IsValid() && !mode.IsString()) || (binding.IsValid() && !binding.IsString())) {
+            return ScriptSourceVariableFail(context, index,
+                                            "defaultMode and defaultBinding must be strings");
+        }
+
+        PlumeScriptVariable variable;
+        if (mode.IsValid()) {
+            const StringView modeName = mode.GetString();
+            const EnumeratorSchema* found =
+                FindEnumerator(GeneratedType<PlumeDefaultMode>::Schema(),
+                               Span<const char>(modeName.Data(), modeName.ByteCount()));
+            if (found == nullptr || HasFlag(found->flags, EnumeratorFlags::Hidden)) {
+                return ScriptSourceVariableFail(context, index,
+                                                "defaultMode is not a default mode name");
+            }
+
+            variable.defaultMode = static_cast<PlumeDefaultMode>(found->value);
+        }
+
+        const StringView bindingText = binding.IsValid() ? binding.GetString() : StringView();
+        if (variable.defaultMode == PlumeDefaultMode::Binding && bindingText.IsEmpty()) {
+            return ScriptSourceVariableFail(context, index,
+                                            "a Binding variable needs a defaultBinding");
+        }
+
+        // 같은 (name, type)이 앞에 있으면 겹침이다(UE 변수 표 열쇠가 유일하다). 앞 원소는 이미
+        // 검사를 지났다.
+        for (usize before = 0; before < index; ++before) {
+            const JsonValue earlier = variables.At(before);
+            const auto earlierType = PlumeTypeRegistry::Find(earlier.Find("type").GetString());
+            if (earlier.Find("name").GetString() == name.GetString() && earlierType &&
+                earlierType.Value() == typeId.Value()) {
+                return ScriptSourceVariableFail(context, index,
+                                                "another variable has the same name and type");
+            }
+        }
+
+        auto internedName = names.TryIntern(name.GetString());
+        if (!internedName) {
+            return Result<void>::Failure(internedName.Error());
+        }
+
+        auto internedType = names.TryIntern(type.GetString());
+        if (!internedType) {
+            return Result<void>::Failure(internedType.Error());
+        }
+
+        variable.name = internedName.Value();
+        variable.type = internedType.Value();
+        if (!bindingText.IsEmpty()) {
+            auto internedBinding = names.TryIntern(bindingText);
+            if (!internedBinding) {
+                return Result<void>::Failure(internedBinding.Error());
+            }
+
+            variable.defaultBinding = internedBinding.Value();
+        }
+
+        if (!out.TryPushBack(variable)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // 원본 Text 칸 하나다(정해진 철자의 필드 이름·원문·detail 번호).
@@ -814,6 +930,7 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
                                       Span<const reflection_text::TextAssignment> scriptAssignments,
                                       Span<const reflection_text::TextAssignment> assignments,
                                       Span<const ScriptSourceText> texts, uint64 dependencyDetail,
+                                      Array<PlumeScriptVariable>& variables,
                                       nodegraph::GraphDocument& document,
                                       nodegraph::GraphDocumentLayout& layout) noexcept {
     ScriptSourceVersionPlan plan(context.Registry().ObjectAllocator());
@@ -845,6 +962,7 @@ Result<void> ScriptSourceApplyVersion(AssetImportContext& context, ObjectHandle 
                     return written;
                 }
 
+                value.variables = Move(variables);
                 value.graph = Move(document);
                 value.graphLayout = Move(layout);
                 return Result<void>::Success();
@@ -1015,7 +1133,14 @@ Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
         }
     }
 
-    // 그래프를 임시 문서로 읽고 모든 검사를 마친 뒤에야 버전을 바꾼다.
+    // 그래프·변수를 임시 값으로 읽고 모든 검사를 마친 뒤에야 버전을 바꾼다.
+    Array<PlumeScriptVariable> variables(allocator);
+    if (auto read =
+            ScriptSourceReadVariables(context, *names, version.Find("variables"), variables);
+        !read) {
+        return read;
+    }
+
     nodegraph::GraphDocument document(allocator);
     nodegraph::GraphDocumentLayout layout(allocator);
     if (auto read = ScriptSourceGraph(context, *names, graph, role, document, layout); !read) {
@@ -1024,7 +1149,7 @@ Result<void> ScriptSourceImport(AssetImportContext& context) noexcept {
 
     return ScriptSourceApplyVersion(context, asset, id.Value(), assetId, role,
                                     scriptAssignments.View(), versionAssignments.View(),
-                                    texts.View(), dependencyDetail, document, layout);
+                                    texts.View(), dependencyDetail, variables, document, layout);
 }
 
 #endif

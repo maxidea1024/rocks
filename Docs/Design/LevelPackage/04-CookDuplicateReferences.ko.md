@@ -7,7 +7,7 @@
 `LevelAsset` 쿠킹 처리기가 본문을 **Cooked 구성으로 다시 인코딩**한다(LP-D11 — 프리팹 cooked 본문과 같은 목적, Prefab 3.6절).
 
 1. 에디터 패키지를 쿠커의 에셋 Registry로 읽는다(Hard 대상도 함께). 쿠킹 대상 걷기는 에디터 패키지의 Dependencies로 한다(10.2절) — Hard는 따라가고 EditorOnly는 따라가지 않는다(2.4절).
-2. 본문을 정책 없는 임시 Registry(names pool 있음, Sparks 클래스가 있으면 session — 3.7절)로 해석한다(`BeginLevelBody`(Editor) → `ValidateWorldBody` → `CommitLevelBody`, 편입하지 않는다). 임시 Registry는 처리 뒤 버린다.
+2. 본문을 정책 없는 임시 Registry(names pool 있음, Sparks 클래스가 있으면 `LevelScriptRegistryBinder`로 runtime을 묶는다 — 3.7절)로 해석한다(`BeginLevelBody`(Editor) → `ValidateWorldBody` → `CommitLevelBody`, 편입하지 않는다). 임시 Registry는 처리 뒤 버린다.
 3. 레벨 저장 검증을 Cooked로 한다(6장 규칙 — 실패는 쿠킹 오류, 진단 이름은 AS 4.6절).
 4. `StripEditorOnlyLevelObjects`(6.2절 — 임시 Registry 전처리)가 **EditorOnly 클래스** 객체(`ROCKS_CLASS(EditorOnly)` 상속 — UE `AActor::IsEditorOnly`. 판정은 클래스 플래그 하나 — LP-W5)와 그 부분 트리를 빼고, 그것을 담던 소유 배열(`actors`·`components`)을 원소를 뺀 값으로 고친다(null 원소를 남기지 않는다). 그 뒤 노드는 Include 발견(Cooked)이다.
    - 빠진 객체를 가리키던 weak 참조는 null이 된다. 레벨마다 그 수를 쿠킹 로그 한 줄(Display)로 남긴다.

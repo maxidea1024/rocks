@@ -810,7 +810,8 @@ TEST(PlumeCompiler_SystemMissingExternalBinding) {
 
 TEST(PlumeCompiler_CompilerVersionFollowsMissingDefaults) {
     // 합성 결과가 바뀌어 컴파일러 판을 올렸다(컴파일 키에 들어간다 — PlumeSystemCompileKeyTests).
-    CHECK(PlumeCompilerVersion == MissingCompilerVersion);
+    // 뒤 단계가 판을 더 올릴 수 있다(PU4f2c1 — PlumeScriptDefaultModeTests).
+    CHECK(PlumeCompilerVersion >= MissingCompilerVersion);
 }
 
 } // namespace rocks::plume_compiler_test

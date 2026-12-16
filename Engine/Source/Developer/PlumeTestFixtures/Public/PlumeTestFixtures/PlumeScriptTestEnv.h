@@ -304,6 +304,7 @@ struct ScriptDoc {
         request.optimize = optimize;
         request.deferMissingAttributes = deferMissingAttributes;
         request.missingDefaults = missingDefaults;
+        request.variables = variables;
         auto compiled = CompilePlumeScript(request);
         Need(static_cast<bool>(compiled), "CompilePlumeScript failed");
         if (optimize) {
@@ -332,6 +333,8 @@ struct ScriptDoc {
     // 갱신만 읽는 속성 미루기와 입자 생성 기본값이다(PU4f1b — 6.12.13절 요청 더함).
     bool deferMissingAttributes = false;
     Span<const PlumeMissingAttribute> missingDefaults;
+    // 이 그래프의 스크립트 변수 기본값 모드다(PU4f2c1 — 06.12.16절 요청 더함).
+    Span<const PlumeCompileVariable> variables;
 };
 
 // 메시지 수다(code가 같은 것).

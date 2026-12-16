@@ -23,7 +23,7 @@ inline constexpr usize NavMaxSupportedAgents = 32;
 // 내비게이션 설정이다(설정 branch Engine, 섹션 Navigation — UE UNavigationSystemV1 config,
 // Docs/Design/Navigation 4.6절 NV2e). supportedAgents가 비면 기본 agent 하나(이름 없음, 기본
 // NavAgentSettings·NavMeshGenerationSettings)로 짓는다(UE와 같다).
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Navigation"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Navigation"), DisplayName = "Navigation")
 struct NavigationSettings {
     ROCKS_GENERATED_BODY()
 
