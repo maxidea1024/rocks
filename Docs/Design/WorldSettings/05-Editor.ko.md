@@ -29,6 +29,7 @@ Strata 몫이다. 셸·패널은 Strata 세션이 구현하므로 이 장은 요
 - 뷰포트 hit·사각형 선택·Select All이 고르지 않는다(UE `IsSelectable` 거짓). 경로·스크립트 선택 API가 받으면 거부하고 Warning이다(선택 집합에 넣지 않는다).
 - 삭제·교체(Replace Selected Actors) 명령은 대상에 WorldSettings가 있으면 그 항목을 빼고 이유 "Can't delete or replace a level's world settings."를 알림으로 보인다(UE `CanDeleteSelectedActor` 문구). 런타임 거부는 2.5절이다.
 - 복사·붙여넣기·복제(Duplicate)는 선택에 들지 않으므로 대상이 아니다.
+- 단계: 아웃라이너 숨김과 레벨 선택 명령(Select All·Invert·같은 클래스·자식·자손)·아웃라이너 붙이기 후보·참조 에셋 모으기의 제외는 WT1이다(편집 Level 0번에 WorldSettings가 생기는 단계이므로 함께 — LevelEditor `OutlinerActions::IsLevelActor`·`OutlinerModel::Rebuild`가 WorldSettings 형을 거른다). 경로·스크립트 선택 API 거부 Warning, 삭제·교체 알림, Inspector 객체 후보 제외는 WT4다.
 
 ## 5.4 World Override 메뉴
 

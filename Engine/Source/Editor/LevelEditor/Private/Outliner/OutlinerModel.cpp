@@ -1,6 +1,7 @@
 #include "OutlinerModel.h"
 
 #include "../LevelEditorLog.h"
+#include "OutlinerActions.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
@@ -115,7 +116,8 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level) noexcept {
         }
 
         auto resolved = borrowed.Value().Get();
-        if (!resolved || resolved.Value()->GetLevel() != level) {
+        if (!resolved || resolved.Value()->GetLevel() != level ||
+            OutlinerActions::IsHiddenActor(world, actor)) {
             return;
         }
 

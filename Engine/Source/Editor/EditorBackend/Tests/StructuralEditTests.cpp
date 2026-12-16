@@ -194,12 +194,22 @@ struct Fixture {
     }
 
     // 영구 Level의 Actor 배열이다.
+    // persistent Level의 Actor 목록이다. 0번 WorldSettings(Docs/Design/WorldSettings 2.3절)는
+    // 뺀다.
     bool Actors(Array<ObjectHandle>& out) noexcept {
         out.Clear();
-        auto copied = world->With<Level>(world->PersistentLevel(), [&](Level& value) noexcept {
-            return out.TryAppend(value.Actors());
+        const ObjectHandle level = world->PersistentLevel();
+        const ObjectHandle settings = world->LevelWorldSettings(level);
+        auto copied = world->With<Level>(level, [&](Level& value) noexcept {
+            const Span<const ObjectHandle> actors = value.Actors();
+            if (actors.IsEmpty() || !(actors[0] == settings)) {
+                return false;
+            }
+
+            return out.TryAppend(Span<const ObjectHandle>(actors.Data() + 1, actors.Size() - 1))
+                .IsOk();
         });
-        return copied.IsOk();
+        return copied.IsOk() && copied.Value();
     }
 
     bool ActorsAre(std::initializer_list<ObjectHandle> expected) noexcept {
