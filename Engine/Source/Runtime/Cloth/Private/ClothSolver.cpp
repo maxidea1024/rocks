@@ -53,7 +53,8 @@ bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
            math::IsFinite(frame.globalMaxAngularAcceleration) &&
            frame.globalMaxAngularAcceleration >= 0.0f && math::IsFinite(frame.windVelocity.x) &&
            math::IsFinite(frame.windVelocity.y) && math::IsFinite(frame.windVelocity.z) &&
-           math::IsFinite(frame.windAdaptation);
+           math::IsFinite(frame.windAdaptation) &&
+           math::IsFinite(frame.triangleIntersectionMaxDelta);
 }
 
 void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
@@ -438,6 +439,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         state.windVelocity = frame.windVelocity * cloth_solver::ClothWorldScale;
         state.windAdaptation = frame.windAdaptation;
         state.pointBasedWindDisablesAerodynamics = frame.pointBasedWindDisablesAerodynamics;
+        state.triangleIntersectionMaxDelta = frame.triangleIntersectionMaxDelta;
         if (needsReset) {
             state.oldSolverOrigin = frame.solverOrigin;
         }
@@ -537,9 +539,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     // Update(0)).
     cloth_solver::ApplyPreSimulationTransforms(state, frame.maxRelativeVelocity);
 
-    // 12.3.6절(CXD26): 자기 충돌 구 쌍 목록을 늘리지 못한 substep이 있으면 Step을 끝까지 마친 뒤
-    // OutOfMemory다.
-    bool sphereFailure = false;
+    // 12.3.6절(CXD26)·12.5.12절(CXD29): 자기 충돌 구 쌍 목록이나 엉킴 풀기 교차 수 버퍼를 늘리지
+    // 못한 substep이 있으면 Step을 끝까지 마친 뒤 OutOfMemory다.
+    bool allocationFailure = false;
     if (solverDelta > 0.0f && state.cloths.Size() != 0) {
         // 반복·substep 수는 천 0의 공유 설정이다(모든 천에서 같다 — 7.4절). delta는 smoothing
         // 값이다.
@@ -565,7 +567,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                 if (auto advanced = cloth_solver::AdvanceOneTimeStep(state, cloth, lod,
                                                                      substepDelta, iterationCount);
                     !advanced) {
-                    sphereFailure = true;
+                    allocationFailure = true;
                 }
             }
         }
@@ -587,7 +589,7 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         state.simulated = true;
     }
 
-    if (sphereFailure) {
+    if (allocationFailure) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 

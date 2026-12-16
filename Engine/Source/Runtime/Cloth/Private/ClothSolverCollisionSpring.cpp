@@ -46,6 +46,9 @@ constexpr usize ClothSpringPreallocatedLodCount =
 constexpr float ClothSpringHalf = 0.5f;
 // UE FindClosestPointAndBaryOnTriangle의 영역 판정 허용치 (T)1e-4다.
 constexpr float ClothSpringRegionEpsilon = 1.0e-4f;
+// 제약 표지 bit다(12.5.8절): 면 방향 뒤집음, GIA 뒤집음(마찰 0).
+constexpr uint8 ClothSpringFlipNormal = 1;
+constexpr uint8 ClothSpringGiaFlipped = 2;
 // 방문 표지의 빈 값이다.
 constexpr uint32 ClothSpringUnvisited = NumericLimits<uint32>::Max();
 
@@ -308,13 +311,13 @@ void ClothSpringBuildHash(const ClothSolverState& state, ClothCollisionSprings& 
     }
 }
 
-// 12.4.5절 2: 질의 상자와 겹치고 이웃 끔이 아닌 동적 삼각형을 candidates에 붙인다(첫 자리 유지).
-// 붙인 수를 돌려준다.
-usize ClothSpringFindCandidates(ClothCollisionSprings& springs, uint32 lodOffset, uint32 particle,
-                                const Vec3& queryMin, const Vec3& queryMax) noexcept {
+// 12.4.5절 2: 질의 상자와 겹치고 넓은 시험(test)을 지난 동적 삼각형을 candidates에 붙인다(첫
+// 자리 유지 — UE FindAllIntersections). 붙인 수를 돌려준다.
+template <typename BroadphaseTest>
+usize ClothSpringFindCandidatesIf(ClothCollisionSprings& springs, const Vec3& queryMin,
+                                  const Vec3& queryMax, const BroadphaseTest& test) noexcept {
     usize candidateCount = 0;
     const usize mask = springs.heads.Size() - 1;
-    const uint32 localParticle = particle - lodOffset;
     for (uint32 u = 0; u < springs.usedLodCount; ++u) {
         const int32 lod = springs.usedLods[u];
         const float cellSize = springs.usedLodSizes[u];
@@ -344,19 +347,10 @@ usize ClothSpringFindCandidates(ClothCollisionSprings& springs, uint32 lodOffset
 
                         const uint32 triangle =
                             springs.elementTriangles[static_cast<usize>(element)];
-                        const usize corner =
-                            static_cast<usize>(triangle) * ClothSpringTriangleValence;
-                        // 넓은 시험: 꼭짓점 하나라도 이웃 끔이면 건너뛴다.
-                        bool disabled = false;
-                        for (usize k = 0; k < ClothSpringTriangleValence; ++k) {
-                            disabled = disabled || ClothSpringNeighborDisabled(
-                                                       springs, localParticle,
-                                                       springs.triangles[corner + k] - lodOffset);
-                        }
-
-                        if (disabled || !ClothSpringBoundsIntersect(springs.boundsMin[triangle],
-                                                                    springs.boundsMax[triangle],
-                                                                    queryMin, queryMax)) {
+                        if (!test(triangle) ||
+                            !ClothSpringBoundsIntersect(springs.boundsMin[triangle],
+                                                        springs.boundsMax[triangle], queryMin,
+                                                        queryMax)) {
                             continue;
                         }
 
@@ -377,7 +371,84 @@ usize ClothSpringFindCandidates(ClothCollisionSprings& springs, uint32 lodOffset
     return candidateCount;
 }
 
+// 12.4.5절 2·12.5.8절: 입자 particle의 넓은 시험이다. GIA가 켜졌으면 경계 색·고리 색 쌍을 빼고,
+// 꼭짓점 하나라도 이웃 끔이면 뺀다.
+usize ClothSpringFindCandidates(ClothCollisionSprings& springs,
+                                const ClothSelfIntersections& intersections, uint32 lodOffset,
+                                uint32 particle, const Vec3& queryMin,
+                                const Vec3& queryMax) noexcept {
+    const uint32 localParticle = particle - lodOffset;
+    const bool gia = intersections.enabled;
+    return ClothSpringFindCandidatesIf(springs, queryMin, queryMax, [&](uint32 triangle) noexcept {
+        const usize corner = static_cast<usize>(triangle) * ClothSpringTriangleValence;
+        if (gia) {
+            const Array<uint32>& contours = intersections.vertexContours;
+            const Array<uint32>& colors = intersections.vertexColors;
+            bool boundary = ClothGiaIsBoundary(contours[localParticle], colors[localParticle]);
+            bool loop = false;
+            for (usize k = 0; k < ClothSpringTriangleValence; ++k) {
+                const uint32 local = springs.triangles[corner + k] - lodOffset;
+                boundary = boundary || ClothGiaIsBoundary(contours[local], colors[local]);
+                loop = loop || ClothGiaIsLoop(contours[local], colors[local]);
+            }
+
+            if (boundary) {
+                return false;
+            }
+
+            loop = loop || ClothGiaIsLoop(intersections.triangleContours[triangle],
+                                          intersections.triangleColors[triangle]);
+            if (ClothGiaIsLoop(contours[localParticle], colors[localParticle]) && loop) {
+                return false;
+            }
+        }
+
+        for (usize k = 0; k < ClothSpringTriangleValence; ++k) {
+            if (ClothSpringNeighborDisabled(springs, localParticle,
+                                            springs.triangles[corner + k] - lodOffset)) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+}
+
+// 12.5.8절: 입자 i와 꼭짓점·삼각형 색이 갈리는가다(UE ShouldFlipNormal의 ANY).
+bool ClothSpringGiaShouldFlip(const ClothSelfIntersections& intersections, uint32 lodOffset,
+                              uint32 particle, const uint32 (&corners)[3],
+                              uint32 triangle) noexcept {
+    const uint32 local = particle - lodOffset;
+    const uint32 contours = intersections.vertexContours[local];
+    const uint32 colors = intersections.vertexColors[local];
+    for (const uint32 corner : corners) {
+        const uint32 other = corner - lodOffset;
+        if (ClothGiaShouldFlip(contours, colors, intersections.vertexContours[other],
+                               intersections.vertexColors[other])) {
+            return true;
+        }
+    }
+
+    return ClothGiaShouldFlip(contours, colors, intersections.triangleContours[triangle],
+                              intersections.triangleColors[triangle]);
+}
+
 } // namespace
+
+usize FindCollisionSpringEdgeCandidates(ClothCollisionSprings& springs, uint32 v0, uint32 v1,
+                                        const Vec3& queryMin, const Vec3& queryMax) noexcept {
+    return ClothSpringFindCandidatesIf(springs, queryMin, queryMax, [&](uint32 triangle) noexcept {
+        const usize corner = static_cast<usize>(triangle) * ClothSpringTriangleValence;
+        for (usize k = 0; k < ClothSpringTriangleValence; ++k) {
+            const uint32 vertex = springs.triangles[corner + k];
+            if (vertex == v0 || vertex == v1) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+}
 
 int32 ClothSseFloorToInt32(float value) noexcept {
     return ClothSseRoundToInt32(value + value - ClothSpringHalf) >> 1;
@@ -638,16 +709,23 @@ Result<void> BuildLodCollisionSprings(const ClothSolverState& state, ClothSolver
     return Result<void>::Success();
 }
 
-void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& springs,
-                          uint32 lodOffset) noexcept {
+Result<void> InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& springs,
+                                  ClothSelfIntersections& intersections, uint32 lodOffset,
+                                  uint32 lodCount) noexcept {
     springs.constraintCount = 0;
     springs.elementCount = 0;
     springs.usedLodCount = 0;
     if (springs.triangles.IsEmpty()) {
-        return;
+        return Result<void>::Success();
     }
 
     ClothSpringBuildHash(state, springs);
+    // 12.5.2절 1: 해시 뒤·제약 찾기 앞에 교차를 분석한다(색은 아래 넓은 시험·뒤집음이 쓴다).
+    Result<void> analyzed = Result<void>::Success();
+    if (intersections.enabled) {
+        analyzed = AnalyzeSelfIntersections(state, springs, intersections, lodOffset, lodCount);
+    }
+
     const float thickness = springs.thickness;
     const float queryThickness =
         (thickness * ClothSpringExtraThicknessMult) + (thickness * ClothSpringExtraThicknessMult);
@@ -660,8 +738,8 @@ void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& 
                             position.z - queryThickness);
         const Vec3 queryMax(position.x + queryThickness, position.y + queryThickness,
                             position.z + queryThickness);
-        const usize candidateCount =
-            ClothSpringFindCandidates(springs, lodOffset, particle, queryMin, queryMax);
+        const usize candidateCount = ClothSpringFindCandidates(springs, intersections, lodOffset,
+                                                               particle, queryMin, queryMax);
 
         // 12.4.5절 3: 좁은 시험이다.
         usize resultCount = 0;
@@ -712,7 +790,16 @@ void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& 
             // 12.4.5절 6: 입자가 지금 삼각형 뒤에 있으면 뒤집는다.
             const Vec3 normal =
                 cloth_math::GetSafeNormal(Cross(state.x[b] - state.x[a], state.x[c] - state.x[a]));
-            const bool flip = Dot(position - springs.resultPoints[result], normal) < 0.0f;
+            bool flip = Dot(position - springs.resultPoints[result], normal) < 0.0f;
+            uint8 flags = 0;
+            // 12.5.8절: 색이 갈리면 반대쪽으로 끌고(뒤집음 반대) 마찰을 끈다.
+            const uint32 corners[ClothSpringTriangleValence] = {a, b, c};
+            if (intersections.enabled &&
+                ClothSpringGiaShouldFlip(intersections, lodOffset, particle, corners, triangle)) {
+                flip = !flip;
+                flags = ClothSpringGiaFlipped;
+            }
+
             const usize index = springs.constraintCount;
             const usize base = index * ClothSpringConstraintValence;
             springs.constraints[base] = particle;
@@ -720,15 +807,16 @@ void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& 
             springs.constraints[base + 2] = b;
             springs.constraints[base + 3] = c;
             springs.barys[index] = bary;
-            springs.flips[index] = flip ? 1 : 0;
+            springs.flips[index] = static_cast<uint8>(flags | (flip ? ClothSpringFlipNormal : 0));
             ++springs.constraintCount;
         }
     }
+
+    return analyzed;
 }
 
 void ApplyCollisionSprings(ClothSolverState& state, const ClothCollisionSprings& springs) noexcept {
     const float height = 2.0f * springs.thickness;
-    const float friction = springs.friction;
     for (usize index = 0; index < springs.constraintCount; ++index) {
         const usize base = index * ClothSpringConstraintValence;
         const uint32 i = springs.constraints[base];
@@ -747,7 +835,10 @@ void ApplyCollisionSprings(ClothSolverState& state, const ClothCollisionSprings&
         const Vec3 pb = state.p[b];
         const Vec3 pc = state.p[c];
         const Vec3 triangleNormal = cloth_math::GetSafeNormal(Cross(pb - pa, pc - pa));
-        const Vec3 normal = springs.flips[index] != 0 ? -triangleNormal : triangleNormal;
+        const uint8 flags = springs.flips[index];
+        const Vec3 normal = (flags & ClothSpringFlipNormal) != 0 ? -triangleNormal : triangleNormal;
+        // UE GetConstraintFrictionCoefficient: GIA 뒤집음 제약은 마찰 0이다(12.5.8절).
+        const float friction = (flags & ClothSpringGiaFlipped) != 0 ? 0.0f : springs.friction;
         const Vec3 point = bary.x * pa + bary.y * pb + bary.z * pc;
         const float normalDifference = Dot(state.p[i] - point, normal);
         if (normalDifference > height) {
