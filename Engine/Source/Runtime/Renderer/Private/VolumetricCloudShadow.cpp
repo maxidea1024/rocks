@@ -214,7 +214,7 @@ ComputeVolumetricCloudShadowConstants(const VolumetricCloudLayer& layer,
 CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
     const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
-    const int32 (&directional)[VolumetricCloudShadowMaxLights],
+    const int32 (&directional)[VolumetricCloudShadowMaxLights], uint32 vertexPasses,
     const Vec3d& viewCameraCm) noexcept {
     shader::ShaderFloat4x4 matrices[VolumetricCloudShadowMaxLights];
     shader::ShaderFloat4 sampling[VolumetricCloudShadowMaxLights];
@@ -242,9 +242,23 @@ CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     constants.cloudShadowTranslatedToClip1 = matrices[1];
     constants.cloudShadowSampling0 = sampling[0];
     constants.cloudShadowSampling1 = sampling[1];
-    constants.cloudShadowLights =
-        ShadowFloat4(surfaceLight[0], surfaceLight[1], CloudShadowNoSurfaceLight, 0.0);
+    // 정점 경로 대표 맵은 view directional 번호 0 광원의 맵이다(UE GetCloudShadowmapLightIndex —
+    // 대기 광원 0을 먼저 본다).
+    double vertexMap = CloudShadowNoSurfaceLight;
+    if (surfaceLight[0] == 0.0) {
+        vertexMap = 0.0;
+    } else if (surfaceLight[1] == 0.0) {
+        vertexMap = 1.0;
+    }
+
+    constants.cloudShadowLights = ShadowFloat4(surfaceLight[0], surfaceLight[1], vertexMap,
+                                               static_cast<double>(vertexPasses));
     return constants;
+}
+
+uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept {
+    return (settings.cloudShadowOnForwardLitTranslucent ? CloudShadowVertexTranslucent : 0u) |
+           (settings.cloudShadowOnSingleLayerWater ? CloudShadowVertexWater : 0u);
 }
 
 VolumetricCloudShadowTexel
