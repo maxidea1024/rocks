@@ -135,6 +135,11 @@ UE 편집기는 Point·Spot·Rect Actor를 놓을 때 `r.DefaultFeature.LightUni
 | `skyDistanceThreshold` | 150000 cm | 이보다 먼 기하를 하늘로 본다 |
 | `captureEmissiveOnly` | 거짓 | |
 | `lowerHemisphereIsBlack`·`lowerHemisphereColor` | 참·`LinearColor` 검정 | 아래 반구 |
+| `cloudAmbientOcclusion` | 거짓 | 볼륨 구름 sky AO 맵을 만든다(Renderer 44.5e절 VC5 — UE `bCloudAmbientOcclusion`, 대기 다중 산란을 가린다) |
+| `cloudAmbientOcclusionStrength` | 1 | 0 이상, 가림 세기 |
+| `cloudAmbientOcclusionExtent` | 150 km | 1 이상, 맵이 덮는 카메라 둘레 반지름 |
+| `cloudAmbientOcclusionMapResolutionScale` | 1 | 0.25 이상, 맵 해상도 512 배율(CVar 상한으로 자른다) |
+| `cloudAmbientOcclusionApertureScale` | 0.05 | [0, 1], 가림을 모으는 원뿔 크기(1 반구 전체, 0 바로 위) |
 
 #### 24.2.3 setter와 Mobility
 

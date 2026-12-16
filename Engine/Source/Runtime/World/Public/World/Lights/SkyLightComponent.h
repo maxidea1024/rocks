@@ -37,6 +37,14 @@ public:
     // GetMaxCubeTextureDimension의 D3D12 값 16384).
     static constexpr int32 MinCubemapResolution = 8;
     static constexpr int32 MaxCubemapResolution = 16384;
+    // 구름 sky AO 기본값과 범위다(UE SkyLightComponent.cpp:332–336·SkyLightComponent.h:181–201
+    // ClampMin·ClampMax — Docs/Design/Renderer 44.5e절 VC5).
+    static constexpr float DefaultCloudAmbientOcclusionStrength = 1.0f;
+    static constexpr float DefaultCloudAmbientOcclusionExtent = 150.0f;
+    static constexpr float DefaultCloudAmbientOcclusionMapResolutionScale = 1.0f;
+    static constexpr float DefaultCloudAmbientOcclusionApertureScale = 0.05f;
+    static constexpr float MinCloudAmbientOcclusionExtent = 1.0f;
+    static constexpr float MinCloudAmbientOcclusionMapResolutionScale = 0.25f;
 
     explicit SkyLightComponent(Allocator& allocator) noexcept
         : LightComponentBase(allocator), cubemap_(allocator) {
@@ -119,6 +127,50 @@ public:
     // 오류: 비유한 성분, Mobility.
     Result<void> SetLowerHemisphereColor(const LinearColor& color) noexcept;
 
+    // 볼륨 구름이 위에서 가리는 정도를 맵으로 만들어 대기의 다중 산란 빛을 어둡게 하는가다
+    // (Docs/Design/Renderer 44.5e절 VC5 — UE bCloudAmbientOcclusion, 기본 끔). 나머지 넷은 맵
+    // 값이다: 세기(0 이상 — 1이면 구름 광학 깊이 그대로), 카메라 둘레 반지름(km, 1 이상), 해상도
+    // 배율(0.25 이상 — 기준 512, CVar render.volumetric_cloud.sky_ao.max_resolution로 자른다), 원뿔
+    // 크기([0, 1] — 1은 반구 전체를 모아 흐리고 0은 바로 위 한 방향이라 선명하다).
+    //
+    // 사용 예:
+    //   (void)light.SetCloudAmbientOcclusion(true);
+    //   (void)light.SetCloudAmbientOcclusionExtent(80.0f);
+    bool UsesCloudAmbientOcclusion() const noexcept {
+        return cloudAmbientOcclusion_;
+    }
+
+    // 오류: Mobility.
+    Result<void> SetCloudAmbientOcclusion(bool enabled) noexcept;
+
+    float CloudAmbientOcclusionStrength() const noexcept {
+        return cloudAmbientOcclusionStrength_;
+    }
+
+    // 오류: 음수·비유한, Mobility.
+    Result<void> SetCloudAmbientOcclusionStrength(float strength) noexcept;
+
+    float CloudAmbientOcclusionExtent() const noexcept {
+        return cloudAmbientOcclusionExtent_;
+    }
+
+    // 오류: MinCloudAmbientOcclusionExtent 미만·비유한, Mobility.
+    Result<void> SetCloudAmbientOcclusionExtent(float extentKm) noexcept;
+
+    float CloudAmbientOcclusionMapResolutionScale() const noexcept {
+        return cloudAmbientOcclusionMapResolutionScale_;
+    }
+
+    // 오류: MinCloudAmbientOcclusionMapResolutionScale 미만·비유한, Mobility.
+    Result<void> SetCloudAmbientOcclusionMapResolutionScale(float scale) noexcept;
+
+    float CloudAmbientOcclusionApertureScale() const noexcept {
+        return cloudAmbientOcclusionApertureScale_;
+    }
+
+    // 오류: [0, 1] 밖·비유한, Mobility.
+    Result<void> SetCloudAmbientOcclusionApertureScale(float scale) noexcept;
+
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "realTimeCapture", Edit, Category = "Light",
                    EnableIf = "mobility != ComponentMobility::Static",
@@ -153,6 +205,32 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "lowerHemisphereColor", Edit, Advanced, Category = "Light",
                    EnableIf = "lowerHemisphereIsBlack", Help = "Color of the lower hemisphere.")
     LinearColor lowerHemisphereColor_ = LinearColor::Black();
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusion", Edit,
+                   Category = "Atmosphere And Cloud",
+                   Help = "Occlude the sky lighting of the atmosphere with the volumetric clouds "
+                          "above.")
+    bool cloudAmbientOcclusion_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionStrength", Edit,
+                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 0,
+                   SliderMax = 1, Help = "Strength of the cloud ambient occlusion.")
+    float cloudAmbientOcclusionStrength_ = DefaultCloudAmbientOcclusionStrength;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionExtent", Edit,
+                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 1,
+                   Units = "Kilometers",
+                   Help = "Radius of the cloud ambient occlusion map around the camera.")
+    float cloudAmbientOcclusionExtent_ = DefaultCloudAmbientOcclusionExtent;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionMapResolutionScale", Edit,
+                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion",
+                   Min = 0.25, SliderMax = 8,
+                   Help = "Scales the cloud ambient occlusion map resolution. The base resolution "
+                          "is 512.")
+    float cloudAmbientOcclusionMapResolutionScale_ = DefaultCloudAmbientOcclusionMapResolutionScale;
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudAmbientOcclusionApertureScale", Edit,
+                   Category = "Atmosphere And Cloud", EnableIf = "cloudAmbientOcclusion", Min = 0,
+                   Max = 1, SliderMax = 0.1,
+                   Help = "Cone size over which the cloud occlusion is gathered: 1 is the whole "
+                          "hemisphere, 0 is straight up.")
+    float cloudAmbientOcclusionApertureScale_ = DefaultCloudAmbientOcclusionApertureScale;
 };
 
 } // namespace rocks

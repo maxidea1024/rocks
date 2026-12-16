@@ -565,6 +565,40 @@ constinit CVar<float> VolumetricCloudShadowMapTemporalNewFrameWeightVar =
               "offset (UE r.VolumetricCloud.ShadowMap.TemporalFiltering.NewFrameWeight).")
         .Range(0.0f, 1.0f);
 
+// 구름 sky AO 맵(Renderer 44.5e절 VC5 — UE r.VolumetricCloud.SkyAO.* 기본값,
+// VolumetricCloudRendering.cpp:138–166)이다. UE SkyAO.Debug(선 그리기)는 두지 않는다.
+constinit CVar<int32> VolumetricCloudSkyAoVar =
+    cvar::Var("render.volumetric_cloud.sky_ao", 1)
+        .Help("Render the cloud sky ambient occlusion map when the sky light enables cloud ambient "
+              "occlusion (UE r.VolumetricCloud.SkyAO).")
+        .Range(0, 1);
+
+constinit CVar<float> VolumetricCloudSkyAoSnapLengthVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.snap_length", VolumetricCloudSkyAoDefaultSnapLength)
+        .Help("Snapping size in kilometers of the cloud sky ambient occlusion map position (UE "
+              "r.VolumetricCloud.SkyAO.SnapLength).")
+        .Range(0.001f, 65504.0f);
+
+constinit CVar<int32> VolumetricCloudSkyAoMaxResolutionVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.max_resolution",
+              static_cast<int32>(VolumetricCloudSkyAoDefaultMaxResolution))
+        .Help("Largest resolution of the cloud sky ambient occlusion map (UE "
+              "r.VolumetricCloud.SkyAO.MaxResolution).")
+        .Range(1, static_cast<int32>(VolumetricCloudShadowMapMaxResolutionLimit));
+
+constinit CVar<int32> VolumetricCloudSkyAoTraceSampleCountVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.trace_sample_count",
+              static_cast<int32>(VolumetricCloudSkyAoDefaultTraceSampleCount))
+        .Help("Number of samples of each cloud sky ambient occlusion ray (UE "
+              "r.VolumetricCloud.SkyAO.TraceSampleCount).")
+        .Range(0, static_cast<int32>(VolumetricCloudSkyAoMaxTraceSampleCount));
+
+constinit CVar<int32> VolumetricCloudSkyAoFilteringVar =
+    cvar::Var("render.volumetric_cloud.sky_ao.filtering", 1)
+        .Help("Gather the cloud sky ambient occlusion over a cone above each texel (UE "
+              "r.VolumetricCloud.SkyAO.Filtering).")
+        .Range(0, 1);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -811,6 +845,11 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudShadowMapMaxResolutionVar,
         renderer_settings_detail::VolumetricCloudShadowMapSpatialFilteringVar,
         renderer_settings_detail::VolumetricCloudShadowMapTemporalNewFrameWeightVar,
+        renderer_settings_detail::VolumetricCloudSkyAoVar,
+        renderer_settings_detail::VolumetricCloudSkyAoSnapLengthVar,
+        renderer_settings_detail::VolumetricCloudSkyAoMaxResolutionVar,
+        renderer_settings_detail::VolumetricCloudSkyAoTraceSampleCountVar,
+        renderer_settings_detail::VolumetricCloudSkyAoFilteringVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -920,6 +959,12 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.cloudShadowOnForwardLitTranslucent =
         SupportCloudShadowOnForwardLitTranslucentVar.Get() != 0;
     settings.cloudShadowOnSingleLayerWater = SingleLayerWaterSupportCloudShadowVar.Get() != 0;
+    settings.skyAo = VolumetricCloudSkyAoVar.Get() != 0;
+    settings.skyAoSnapLength = VolumetricCloudSkyAoSnapLengthVar.Get();
+    settings.skyAoMaxResolution = static_cast<uint32>(VolumetricCloudSkyAoMaxResolutionVar.Get());
+    settings.skyAoTraceSampleCount =
+        static_cast<uint32>(VolumetricCloudSkyAoTraceSampleCountVar.Get());
+    settings.skyAoFiltering = VolumetricCloudSkyAoFilteringVar.Get() != 0;
     return settings;
 }
 

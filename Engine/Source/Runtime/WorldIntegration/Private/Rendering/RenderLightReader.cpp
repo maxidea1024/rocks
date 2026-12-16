@@ -360,6 +360,13 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.sky.lowerHemisphereIsBlack = sky.IsLowerHemisphereBlack();
             read.sky.lowerHemisphereColor = ToVector(sky.LowerHemisphereColor());
             read.sky.lowerHemisphereCoverage = sky.LowerHemisphereColor().a;
+            // 구름 sky AO(Renderer 44.5e절 VC5)다.
+            read.sky.cloudAmbientOcclusion = sky.UsesCloudAmbientOcclusion();
+            read.sky.cloudAmbientOcclusionStrength = sky.CloudAmbientOcclusionStrength();
+            read.sky.cloudAmbientOcclusionExtentKm = sky.CloudAmbientOcclusionExtent();
+            read.sky.cloudAmbientOcclusionMapResolutionScale =
+                sky.CloudAmbientOcclusionMapResolutionScale();
+            read.sky.cloudAmbientOcclusionApertureScale = sky.CloudAmbientOcclusionApertureScale();
             // capture 위치·방식(30.2절 RS7a — UE CapturePosition, real-time은 Static이 아닐
             // 때만)다.
             read.sky.capturePosition = sky.WorldLocation();

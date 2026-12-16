@@ -319,12 +319,35 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
             Violation("sky light", RenderLightId{},
                       "sky light capture position, lower hemisphere coverage or cubemap "
                       "resolution is invalid");
+        } else if (const char* reason = ValidateSkyLightCloudAo(sky)) {
+            Violation("sky light", RenderLightId{}, reason);
         } else {
             skyLight_ = sky;
         }
     }
 
     RefreshAtmosphereLights();
+}
+
+const char* RenderLightTable::ValidateSkyLightCloudAo(const RenderSkyLightDesc& sky) noexcept {
+    const char* reason = nullptr;
+    if (!math::IsFinite(sky.cloudAmbientOcclusionStrength) ||
+        sky.cloudAmbientOcclusionStrength < 0.0f) {
+        reason = "sky light cloud ambient occlusion strength is not finite or negative";
+    } else if (!math::IsFinite(sky.cloudAmbientOcclusionExtentKm) ||
+               sky.cloudAmbientOcclusionExtentKm < MinSkyLightCloudAoExtentKm) {
+        reason = "sky light cloud ambient occlusion extent is not finite or below 1 km";
+    } else if (!math::IsFinite(sky.cloudAmbientOcclusionMapResolutionScale) ||
+               sky.cloudAmbientOcclusionMapResolutionScale < MinSkyLightCloudAoMapResolutionScale) {
+        reason = "sky light cloud ambient occlusion map resolution scale is not finite or below "
+                 "0.25";
+    } else if (!math::IsFinite(sky.cloudAmbientOcclusionApertureScale) ||
+               sky.cloudAmbientOcclusionApertureScale < 0.0f ||
+               sky.cloudAmbientOcclusionApertureScale > 1.0f) {
+        reason = "sky light cloud ambient occlusion aperture scale is outside [0, 1]";
+    }
+
+    return reason;
 }
 
 const char*
