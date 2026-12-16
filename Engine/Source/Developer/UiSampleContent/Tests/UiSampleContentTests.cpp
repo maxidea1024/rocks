@@ -485,7 +485,7 @@ TEST(UiSampleContent_ReplaceKeepsTheOriginalWhenTheTrashIsTaken) {
     CHECK(run.captured.out.IsEmpty());
     const StringView error(run.captured.error.View());
     CHECK(error.StartsWith("ui-sample-content: "));
-    CHECK(error.Contains("AlreadyExists") || error.Contains("DuplicatePath"));
+    CHECK(error.Contains("AlreadyExists"));
     Array<uint8> after(allocator);
     REQUIRE(ReadSceneFile(scene, HudPackageFile, after));
     CHECK(before.Size() == after.Size() &&
@@ -518,7 +518,7 @@ TEST(UiSampleContent_ReplaceReportsWhereTheOriginalIsWhenRestoreFails) {
     hudBlockingScene = nullptr;
     const StringView error(run.captured.error.View());
     CHECK(error.Contains("InvalidArgument: /Game/Ui/W_SandboxHud: failed to build the HUD"));
-    CHECK(error.Contains("DuplicatePath") || error.Contains("AlreadyExists"));
+    CHECK(error.Contains("DuplicatePath"));
     char trash[256] = {};
     FixedStringBuilder trashFile{Span<char>(trash)};
     REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));

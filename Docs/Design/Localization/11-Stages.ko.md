@@ -129,7 +129,12 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c2b2 | 원형 질의 PrefabEditor `FindPrefabInheritedTextId`(Prefab 담당 세션)와 등록(편집 World에 PrefabWorld를 두는 Strata 레벨 편집 단계) |
 | LZ5c2b3 | Prefab 에셋 문서(변형 Prefab이 기반 원형에서 물려받은 Text)의 `InheritedTextId` — 에셋 문서가 Prefab 편집을 맡을 때(후속) |
 | LZ5c2c | 다른 에셋으로 붙여 넣기의 재발급(클립보드 출처 에셋 id) — Text를 옮기는 클립보드 경로가 생길 때 그 단계가 따른다(지금 경로 없음) |
-| LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) |
+| LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) — 나눔은 7.3절 "LZ5c3 나눔" |
+| LZ5c3a | 동기화 핵심의 에셋 범위(7.3절 "LZ5c3a 구현 규칙"): `assetDomains`·`TextSyncAssets`, `en/Assets/<폴더>.json5`(`source`·`args`·`asset`·`field`), 서로 다른 에셋의 같은 id Error, 요약 `TextSyncScope` |
+| LZ5c3b | 읽기의 `Assets` 폴더(`ReadCultureCatalog`·`InspectCultureFiles`, 쿠킹 범위) |
+| LZ5c3c | 열린 패키지에서 에셋 문구·CodeLiteral 키 모으기(리플렉션 값 순회) |
+| LZ5c3d | 호스트 연결: 루트마다 에셋 열거·열기·모으기, `text-sync` 에셋 범위 `Sync`(에셋·Strata 세션과 맞춤) |
+| LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |
 | LZ5d | 언어별 에셋 판(6.5절): `Content/Localized/<언어>/` 경로 해석기(언어 사슬 순, 언어를 바꾸면 해석 cache만 다시), 형식 불일치 쿠킹 오류, `text-check --assets`, 지정 언어 판만 쿠킹(에셋 세션과 맞춤) |
 | LZ5e | 에디터 미리보기 언어 메뉴(8.4절): 게임 미리보기 언어 고르기 UI, Tryout 창 subtree 연결(ST10e) |
 
