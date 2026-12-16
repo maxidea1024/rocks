@@ -198,6 +198,11 @@ void ScreenInputRouter::Observe(ScreenInputDevice device) noexcept {
 }
 
 Result<bool> ScreenInputRouter::Dispatch(Span<const input::InputKey> pressed) noexcept {
+    // 앞 단계의 처리기가 플레이어를 지웠으면 지운 플레이어의 화면 동작을 부르지 않는다.
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     // 처리기가 원천을 바꿔도 이 사건은 처음 원천으로 맞춘다(다음 사건부터 — SetActionKeys).
     const ScreenActionKeys* source = actionKeys_;
     if (source == nullptr || pressed.IsEmpty()) {
@@ -371,7 +376,10 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
     // 맞춘다.
     auto mapped = DispatchGamepad(pressed);
     if (!mapped || mapped.Value()) {
-        app_.SyncGamepadState(user, index, pad);
+        if (!abandoned_) {
+            app_.SyncGamepadState(user, index, pad);
+        }
+
         return mapped;
     }
 
@@ -404,7 +412,12 @@ Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool r
     ROCKS_ON_SCOPE_EXIT {
         routing_ = false;
     };
+    // 설정 적용의 focus 비우기가 focus 잃음 처리기를 부르고 그 처리기가 플레이어를 지울 수 있다.
     (void)ApplyInputConfig();
+    if (abandoned_) {
+        return Result<bool>::Success(true);
+    }
+
     using input::InputEventType;
     const auto mode = screens_.InputConfig().mode;
     const bool allowUi = mode != ScreenInputMode::Game;

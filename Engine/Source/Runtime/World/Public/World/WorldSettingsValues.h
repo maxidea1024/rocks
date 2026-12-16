@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Math/BoxSphereBounds.h>
 #include <World/Physics/WorldGravity.h>
 
 namespace rocks {
@@ -15,6 +16,21 @@ inline constexpr double DefaultMaxGlobalTimeDilation = 20.0;
 // 프레임 delta 자르기 범위(초 — UE BaseGame.ini:198–199)다.
 inline constexpr double DefaultMinUndilatedFrameTime = 0.0005;
 inline constexpr double DefaultMaxUndilatedFrameTime = 0.4;
+
+// 월드 경계 반폭(cm — UE HALF_WORLD_MAX = UE_LARGE_HALF_WORLD_MAX, EngineDefines.h:41–57)이다.
+inline constexpr double HalfWorldMax = 4398046511104.0;
+
+// 경계 상자(origin ± boxExtent)가 어느 축에서든 ±HalfWorldMax를 넘는지다(Docs/Design/WorldSettings
+// 3.4.4절 — UE CheckStillInWorld의 경계 판정). Actor·발사체·경로 이동 판정이 쓴다.
+//
+// 사용 예:
+//   if (IsOutsideWorldBounds(scene.Bounds())) { ... }   // 월드 밖으로 나갔다
+inline bool IsOutsideWorldBounds(const BoxSphereBounds<double>& bounds) noexcept {
+    const Vector3<double> low = bounds.origin - bounds.boxExtent;
+    const Vector3<double> high = bounds.origin + bounds.boxExtent;
+    return low.x < -HalfWorldMax || high.x > HalfWorldMax || low.y < -HalfWorldMax ||
+           high.y > HalfWorldMax || low.z < -HalfWorldMax || high.z > HalfWorldMax;
+}
 
 // World가 맡아 둔 유효 WorldSettings 값이다(Docs/Design/WorldSettings 3.4.2절 —
 // World::SettingsValues). KillZ 판정·게임 시계·중력 소비자는 WorldSettings Actor를 빌리지 않고 이

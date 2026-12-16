@@ -277,13 +277,14 @@ struct SkinnedAssets {
     // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
     // 없음, inverse bind는 항등이다. skeletonId는 메시 스켈레톤 id다(단일 클립 대조).
     // clothLodMask가 0이 아니면 천 데이터 하나(AddTestCloth)를 두고, 비트 LOD는 천 섹션 하나(천
-    // 데이터 0번)를 둔다.
-    rocks::SharedPtr<const rocks::SkinnedMeshShared>
-    ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
-                 rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false,
-                 uint32 clothLodMask = 0,
-                 rocks::SharedPtr<const rocks::PhysicsAssetShared> physics = {},
-                 uint16 clothBone = 0) noexcept {
+    // 데이터 0번)를 둔다. editCloth가 있으면 만든 천 데이터와 editContext로 부른다(이름·설정
+    // 바꾸기).
+    rocks::SharedPtr<const rocks::SkinnedMeshShared> ReadWithLods(
+        rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
+        rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false, uint32 clothLodMask = 0,
+        rocks::SharedPtr<const rocks::PhysicsAssetShared> physics = {}, uint16 clothBone = 0,
+        void (*editCloth)(rocks::ClothingData&, const void*) noexcept = nullptr,
+        const void* editContext = nullptr) noexcept {
         auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
         if (!made) {
             return {};
@@ -340,8 +341,8 @@ struct SkinnedAssets {
         }
 
         shared.physicsAsset = rocks::Move(physics);
-        if (clothLodMask != 0 &&
-            !AddTestCloth(allocator, lodCount, clothLodMask, shared, clothBone)) {
+        if (clothLodMask != 0 && !AddTestCloth(allocator, lodCount, clothLodMask, shared, clothBone,
+                                               editCloth, editContext)) {
             return {};
         }
 
@@ -351,9 +352,13 @@ struct SkinnedAssets {
     // 천 시험용 천 데이터 하나를 shared.cloth에 더한다: 한 변 TestClothSide cm 정사각형 두
     // 삼각형(감김 +z, 정점마다 루트 본 weight 1), 앞 두 정점은 최대 거리 0(고정), 나머지는
     // TestClothFree다. clothLodMask 비트 메시 LOD는 천 LOD 0, 나머지는 ClothNoLod다. 충돌 없음.
-    // clothBone이 0이 아니면 정점 weight를 그 메시 본에 둔다(기준 본은 그대로 루트).
+    // clothBone이 0이 아니면 정점 weight를 그 메시 본에 둔다(기준 본은 그대로 루트). editCloth가
+    // 있으면 다 만든 천 데이터와 editContext로 부른다.
     static bool AddTestCloth(rocks::Allocator& allocator, uint32 lodCount, uint32 clothLodMask,
-                             rocks::SkinnedMeshShared& shared, uint16 clothBone = 0) noexcept {
+                             rocks::SkinnedMeshShared& shared, uint16 clothBone = 0,
+                             void (*editCloth)(rocks::ClothingData&,
+                                               const void*) noexcept = nullptr,
+                             const void* editContext = nullptr) noexcept {
         constexpr float TestClothSide = 10.0f;
         constexpr float TestClothFree = 1000.0f;
         auto made = rocks::UniquePtr<rocks::ClothingData>::TryMake(allocator, allocator);
@@ -420,6 +425,10 @@ struct SkinnedAssets {
         }
 
         data.referenceBoneIndex = 0;
+        if (editCloth != nullptr) {
+            editCloth(data, editContext);
+        }
+
         auto cloth = shared.cloth.TryEmplaceBack(allocator);
         if (!cloth) {
             return false;

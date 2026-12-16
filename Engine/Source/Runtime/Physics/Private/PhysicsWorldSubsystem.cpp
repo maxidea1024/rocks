@@ -3,7 +3,10 @@
 #include "PhysicsLog.h"
 
 #include <Config/ConfigContext.h>
+#include <Core/Algorithms.h>
+#include <Core/Containers/Array.h>
 #include <Core/Math/MathUtility.h>
+#include <Object/ObjectHandle.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <World/Actor.generated.h>
@@ -160,11 +163,25 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noex
     ErrorCode failure = moved ? ErrorCode::None : moved.Error();
     const Span<const physics::MovedBody> bodies =
         moved ? moved.Value() : Span<const physics::MovedBody>();
+    // 결과를 받은 컴포넌트의 소유 Actor다(끝에 KillZ·월드 경계 판정 — WorldSettings 3.4.4절).
+    Array<ObjectHandle> owners(allocator_);
+    bool ownersComplete = true;
+    auto noteOwner = [&](ObjectHandle owner) noexcept {
+        if (!owner.IsNull() && ownersComplete && !owners.TryPushBack(owner)) {
+            ownersComplete = false;
+        }
+    };
     for (const physics::MovedBody& body : bodies) {
+        ObjectHandle owner;
         auto applied = world.With<PrimitiveComponent>(
             body.component, [&](PrimitiveComponent& primitive) noexcept {
+                owner = primitive.GetOwner();
                 return primitive.ApplyPhysicsTransform(body.location, body.rotation);
             });
+        if (applied) {
+            noteOwner(owner);
+        }
+
         // 반영 중 다른 컴포넌트가 파괴될 수 있다 — 사라진 handle은 건너뛴다(3.4절 재진입). 이동
         // 실패만 첫 오류로 남긴다.
         const bool gone = !applied && (applied.Error() == ErrorCode::StaleHandle ||
@@ -214,9 +231,19 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noex
         }
 
         for (const ObjectHandle component : callbacks) {
+            ObjectHandle owner;
             auto called = world.With<PrimitiveComponent>(
-                component,
-                [](PrimitiveComponent& primitive) noexcept { primitive.OnEndPhysics(); });
+                component, [&owner](PrimitiveComponent& primitive) noexcept {
+                    primitive.OnEndPhysics();
+                    // ragdoll은 여기서 루트 body를 따라간다(UE SyncComponentToRBPhysics 자리).
+                    if (primitive.IsSimulatingPhysics()) {
+                        owner = primitive.GetOwner();
+                    }
+                });
+            if (called) {
+                noteOwner(owner);
+            }
+
             // 사라진 컴포넌트는 목록에서 지운다(장면이 그대로일 때만).
             if (!called &&
                 (called.Error() == ErrorCode::StaleHandle ||
@@ -225,6 +252,28 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noex
                 (void)scene.SetEndPhysicsCallback(component, false);
             }
         }
+    }
+
+    // 결과 루프 밖에서 Actor마다 한 번 KillZ·월드 경계를 본다(UE PhysScene_Chaos.cpp:2708·
+    // SyncComponentToRBPhysics — body·컴포넌트마다 부르지만 첫 판정이 파괴를 요청하면 다음 판정은
+    // 거짓이라 결과가 같다). handle 순으로 정렬해 중복을 없앤다.
+    if (!ownersComplete) {
+        Log::Error(physics::LogPhysics,
+                   "Some physics bodies were not checked against KillZ and the world bounds "
+                   "this frame: the owner list could not grow");
+        if (failure == ErrorCode::None) {
+            failure = ErrorCode::OutOfMemory;
+        }
+    }
+
+    algo::Sort(owners.View(), &ObjectHandleLess);
+    for (usize index = 0; index < owners.Size(); ++index) {
+        if (index > 0 && owners[index] == owners[index - 1]) {
+            continue;
+        }
+
+        (void)world.With<Actor>(owners[index],
+                                [](Actor& actor) noexcept { (void)actor.CheckStillInWorld(); });
     }
 
     return failure == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failure);

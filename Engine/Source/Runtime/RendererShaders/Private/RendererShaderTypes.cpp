@@ -1298,7 +1298,8 @@ constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPix
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
 // sky atmosphere LUT CS 다섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
-// 없음, 모든 형식)다.
+// 없음, 모든 형식)다. 구름 그림자 표본 값(44.5d절 VC4b5)은 LUT CS가 buffer로(GLES compute uniform
+// 상한), 하늘 PS가 공유 slot CloudShadowSampling으로 읽는다.
 constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -1361,7 +1362,8 @@ constexpr shader::ShaderTypeDesc SkyCubemapCopyComputeDesc =
 constexpr shader::ShaderParameterLayout SkyAtmospherePassLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
-    shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>()};
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassParameters>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
@@ -1386,7 +1388,8 @@ constexpr shader::ShaderParameterLayout HeightFogMsaaLayouts[] = {
 constexpr shader::ShaderParameterLayout SkyAtmospherePassMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
-    shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>()};
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 constexpr shader::ShaderParameterLayout DistortionApplyMsaaLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};

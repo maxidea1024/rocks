@@ -15,6 +15,11 @@
 #else
 #include "/Engine/Generated/RendererShaders/SkyAtmospherePassParameters.rsh"
 #endif
+// 대기 밖 카메라의 직접 ray march는 대기 광원의 구름 그림자를 곱한다(Renderer 44.5d절 VC4b5 — 공유 slot
+// CloudShadowSampling).
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
+#define SKY_CLOUD_SHADOW 1
 #include "/Engine/Private/Sky/SkyAtmosphereCommon.rsh"
 
 // UE GetAtmosphereTransmittance — 행성에 막히면 0.
@@ -81,6 +86,7 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
             input.minSampleCount = SkySampleCountMin;
             input.maxSampleCount = atmosphereSampleCounts.x;
             input.distanceToMaxInv = SkyDistanceToSampleCountMaxInvKm;
+            input.cloudShadow = true;
             const SkyIntegrationResult result = SkyIntegrate(position, direction, input);
             luminance += result.luminance * atmosphereSkyLuminanceFactor.xyz;
             transmittance = SkyGreyScale(result.transmittance);

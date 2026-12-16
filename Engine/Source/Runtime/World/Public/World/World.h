@@ -1470,6 +1470,12 @@ public:
         return settingsValues_;
     }
 
+    // KillZ·월드 경계 판정을 하는지다(UE AreWorldBoundsChecksEnabled — Docs/Design/WorldSettings
+    // 3.4.4절): 맡은 값 enableWorldBoundsChecks이고 이 World 범위의 CVar
+    // world.bounds.disable_checks가 거짓이다(설정 문맥 없는 World는 CVar 기본 거짓). 예:
+    //   if (world.AreWorldBoundsChecksEnabled() && z < world.SettingsValues().killZ) { ... }
+    bool AreWorldBoundsChecksEnabled() const noexcept;
+
     // 유효 WorldSettings 값을 지금 다시 읽는다(같은 프레임 안에 반영해야 하는 도구·시험 — 보통은
     // 다음 Tick 시작이 읽는다). 비유한 값은 기본, 음수 시간 값은 0으로 쓰고 Warning을 한 번
     // 낸다(같은 필드가 같은 비정상 값인 동안). 중력이 바뀌었으면 물리 장면에 넘긴다. 예:

@@ -11,8 +11,10 @@
 
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothResultInput.h>
+#include <Cloth/ClothRuntimeSettings.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolverFrame.h>
+#include <Cloth/ClothSolverIterations.h>
 
 // 천 PBD solver다(Docs/Design/ClothSimulation 3장·9장 — UE 5.8 Chaos cloth legacy
 // FPBDEvolution과 같은 식·순서). 컴포넌트마다 하나이고, 메시의 천 데이터마다 AddCloth로 천을
@@ -129,10 +131,43 @@ public:
     Span<const float> Masses(uint32 cloth) const noexcept;
     Span<const float> InverseMasses(uint32 cloth) const noexcept;
 
-    // 활성 LOD의 고정(역질량 0)·동적 입자 수다(UE NumKinematicParticles·NumDynamicParticles —
-    // interactor 통계). 쿠킹 fixedVertexCount와는 문턱이 달라 다를 수 있다.
-    uint32 KinematicParticleCount(uint32 cloth) const noexcept;
-    uint32 DynamicParticleCount(uint32 cloth) const noexcept;
+    // 천 LOD lod의 고정(역질량 0)·동적 입자 수다(UE GetNumActiveKinematicParticles·
+    // GetNumActiveDynamicParticles — interactor 통계, 13.6.7절). 범위 밖 천·LOD나 ClothNoLod면
+    // 0이다. 쿠킹 fixedVertexCount와는 문턱이 달라 다를 수 있다.
+    uint32 KinematicParticleCount(uint32 cloth, int32 lod) const noexcept;
+    uint32 DynamicParticleCount(uint32 cloth, int32 lod) const noexcept;
+
+    // 천의 실행 중 설정이다(13.6.1절 — AddCloth 때 데이터 설정에서 만든다). 범위 밖 천이면
+    // InvalidArgument다.
+    Result<ClothRuntimeSettings> RuntimeSettings(uint32 cloth) const noexcept;
+
+    // 천의 실행 중 설정을 통째로 바꾼다(UE interactor가 쓰는 설정 속성). Step 자리 값은 다음
+    // Step부터, selfCollisionThickness는 다음 RebuildCloths부터 쓴다. 구속·힘의 있음은 바꾸지
+    // 않는다(데이터 설정). 오류: 범위 밖 천이거나 비유한 값이면 InvalidArgument이고 아무것도 바꾸지
+    // 않는다.
+    Result<void> SetRuntimeSettings(uint32 cloth, const ClothRuntimeSettings& settings) noexcept;
+
+    // 반복 설정이다(13.6.2절). 천이 없으면 기본값(1·10·1)이다. 쓰기는 다음 진행 Step부터이고, 천이
+    // 없는 solver에서는 아무것도 안 한다(첫 AddCloth가 데이터 공유 설정으로 정한다).
+    ClothSolverIterations Iterations() const noexcept;
+    void SetIterations(const ClothSolverIterations& iterations) noexcept;
+
+    // 다음 Step에서 천 하나를 시작 pose로 놓거나(reset) 기준 공간 변화를 모두 옮긴다(teleport — UE
+    // FClothingSimulationCloth::Reset·Teleport, 10.2.2절 5). 활성 LOD가 없는 천은 표지가 남는다.
+    // 오류: 범위 밖 천이면 InvalidArgument다.
+    Result<void> ResetCloth(uint32 cloth) noexcept;
+    Result<void> TeleportCloth(uint32 cloth) noexcept;
+
+    // 모든 천을 지우고 같은 데이터로 같은 차례에 다시 더한다(UE RefreshCloths — 13.6.3절).
+    // collisions[i]는 천 i의 충돌 원천이다(AddCloth와 같은 뜻, null이면 없음). 시작 pose는
+    // frame이고 frame의 solver 원점·배율은 읽지 않는다(지금 값). 실행 중 설정은 잇고 backstop
+    // 켜기만 참으로 돌아간다. 다시 더한 천은 활성 LOD가 없다. solver 단위 상태(공간·delta
+    // smoothing·시간·반복 설정·마지막 반복 수)는 그대로다.
+    //
+    // 오류: collisions 길이가 천 수와 다르면 InvalidArgument, 그 밖에는 AddCloth와 같다. 새 상태에
+    // 만든 뒤 바꿔 끼우므로 실패하면 solver는 그대로다.
+    Result<void> RebuildCloths(const ClothSolverFrame& frame,
+                               Span<const ClothCollisionData* const> collisions) noexcept;
 
     // 마지막으로 진행한 Step의 반복 수·substep 수다(진행하지 않았으면 0 — interactor 통계).
     uint32 LastIterationCount() const noexcept;

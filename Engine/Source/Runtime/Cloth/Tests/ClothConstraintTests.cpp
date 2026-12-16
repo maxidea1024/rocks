@@ -677,9 +677,11 @@ TEST(ClothConstraint_RuntimeStiffnessChange) {
     REQUIRE(second.AddCloth(unconstrained, frame));
     REQUIRE(first.SetActiveLod(0, 0));
     REQUIRE(second.SetActiveLod(0, 0));
-    changed.config.edgeStiffnessWeighted = off;
-    changed.config.bendingStiffnessWeighted = off;
-    changed.config.areaStiffnessWeighted = off;
+    ClothRuntimeSettings runtime = first.RuntimeSettings(0).Value();
+    runtime.edgeStiffness = off;
+    runtime.bendingStiffness = off;
+    runtime.areaStiffness = off;
+    REQUIRE(first.SetRuntimeSettings(0, runtime));
     constexpr uint32 StepCount = 5;
     for (uint32 step = 0; step < StepCount; ++step) {
         REQUIRE(first.Step(frame));
@@ -690,7 +692,8 @@ TEST(ClothConstraint_RuntimeStiffnessChange) {
         CHECK(first.Positions(0)[i] == second.Positions(0)[i]);
     }
 
-    changed.config.edgeStiffnessWeighted = ClothWeightedValue{1.0f, 1.0f};
+    runtime.edgeStiffness = ClothWeightedValue{1.0f, 1.0f};
+    REQUIRE(first.SetRuntimeSettings(0, runtime));
     REQUIRE(first.Step(frame));
     REQUIRE(second.Step(frame));
     CHECK(!(first.Positions(0)[3] == second.Positions(0)[3]));

@@ -64,7 +64,7 @@ public sealed class CommandletHost : ModuleRules
         // section 2.6); it registers no shader types.
         // TextCatalog comes from the Sandbox engine boot text service (Docs/Design/Localization section 8.3 "host wiring"); it registers no
         // shader types, and its module entry only registers the internationalization.culture user setting.
-        // UiWidget, UiScreens and UiWorld come from the Sandbox game HUD (Docs/Design/UiToolkit/51-Ut5Completion.ko.md section 51.5);
+        // UiWidget, UiScreens and UiWorld come from the Sandbox game HUD (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5);
         // UiWidget is also an asset type module (WidgetAsset). UiSampleContent (Developer): the ui-sample-content command that writes the
         // Sandbox HUD widget asset.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",

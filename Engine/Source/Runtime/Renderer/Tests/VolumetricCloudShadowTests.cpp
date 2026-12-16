@@ -339,6 +339,56 @@ TEST(Renderer_VolumetricCloudShadowSample) {
                                               map.farDepthKm, map.anchorCm, &depth) == 1.0);
 }
 
+// 하드웨어 정밀도 범위(44.5d절 VC4b5 — 행렬은 단위라 clip이 곧 위치, far 600 km): fp16로 정확한
+// 균일 맵은 두 끝이 정확한 값과 같다. 앞 깊이 290·600 km 두 texel 사이 fx 0.001(앞 290.31 km,
+// 표본 깊이 290.5 km)에서는 Lower가 −1/256 texel 흔들기의 앞 290 km 값(OD 2⁻⁹ × 500), Upper가
+// +1/256 흔들기 앞 291.52 km를 fp16 위 이웃 291.75로 올린 값(표본보다 광원 쪽 — 그림자 없음)이고
+// 정확한 값은 그 사이다. 맵 크기가 틀리면 두 끝 모두 1이다.
+TEST(Renderer_VolumetricCloudShadowSampleBound) {
+    constexpr double FarKm = 600.0;
+    constexpr double SampleDepthKm = 290.5;
+    constexpr double Extinction = 1.0 / 512.0;
+    const Mat4d identity = Mat4d::Identity();
+    render::VolumetricCloudShadowTexel texels[2];
+    for (render::VolumetricCloudShadowTexel& texel : texels) {
+        texel.frontDepthKm = 290.0;
+        texel.meanExtinction = Extinction;
+        texel.maxOpticalDepth = 100.0;
+    }
+
+    const Span<const render::VolumetricCloudShadowTexel> view(texels);
+    const IntVec2 size(2, 1);
+    const double z = 1.0 - SampleDepthKm / FarKm;
+    const Vec3d uniformPosition(0.0, 0.0, z);
+    const double uniform =
+        render::SampleVolumetricCloudShadow(view, size, identity, FarKm, uniformPosition, nullptr);
+    CHECK(ShadowNear(uniform, platform::PlatformMath::Exp(-Extinction * 500.0), 1e-12));
+    CHECK(render::SampleVolumetricCloudShadowBound(view, size, identity, FarKm, uniformPosition,
+                                                   render::VolumetricCloudShadowBound::Lower) ==
+          uniform);
+    CHECK(render::SampleVolumetricCloudShadowBound(view, size, identity, FarKm, uniformPosition,
+                                                   render::VolumetricCloudShadowBound::Upper) ==
+          uniform);
+
+    // texel 좌표 x = (u × 2 − 0.5) = 0.001 → u 0.2505 → clip x −0.499다.
+    texels[1].frontDepthKm = 600.0;
+    const Vec3d edgePosition(-0.499, 0.0, z);
+    const double exact =
+        render::SampleVolumetricCloudShadow(view, size, identity, FarKm, edgePosition, nullptr);
+    const double lower = render::SampleVolumetricCloudShadowBound(
+        view, size, identity, FarKm, edgePosition, render::VolumetricCloudShadowBound::Lower);
+    const double upper = render::SampleVolumetricCloudShadowBound(
+        view, size, identity, FarKm, edgePosition, render::VolumetricCloudShadowBound::Upper);
+    CHECK(ShadowNear(exact, platform::PlatformMath::Exp(-Extinction * 190.0), 1e-9));
+    CHECK(ShadowNear(lower, platform::PlatformMath::Exp(-Extinction * 500.0), 1e-12));
+    CHECK(upper == 1.0);
+    CHECK(lower < exact && exact < upper);
+
+    CHECK(
+        render::SampleVolumetricCloudShadowBound(view, IntVec2(3, 1), identity, FarKm, edgePosition,
+                                                 render::VolumetricCloudShadowBound::Lower) == 1.0);
+}
+
 // 맵을 읽는 쪽 상수(44.5d절 VC4b): 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이고, 있으면 그 view
 // 카메라 기준 translated → 광원 clip 행렬(기준점 → clip (0, 0)·z 0.5)과 (far km, 표면 강도, 대기
 // 강도, 1)이다. 표면 광원 칸(VC4b3)은 맵이 있는 광원 0의 directional 번호, 맵 없는 광원 1은 −1,

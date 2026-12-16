@@ -10,9 +10,9 @@ class ObjectRegistry;
 
 } // namespace rocks
 
-// Sandbox 게임 HUD 견본이다(Docs/Design/UiToolkit/51-Ut5Completion.ko.md 51.5절 "Sandbox HUD").
-// Designer 전이라 WidgetAsset 원본을 이 코드가 짓는다. 글꼴 에셋(Font FT3)이 없어 글자 없이 단색
-// brush와 진행 막대만 쓴다(UI flat 규칙 — 그라데이션 없음).
+// Sandbox 게임 HUD 견본이다(Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md 51.5절
+// "Sandbox HUD"). Designer 전이라 WidgetAsset 원본을 이 코드가 짓는다. 글꼴 에셋(Font FT3)이 없어
+// 글자 없이 단색 brush와 진행 막대만 쓴다(UI flat 규칙 — 그라데이션 없음).
 namespace rocks::ui {
 
 // HUD 에셋의 논리 경로다(Sandbox `TestContent` 프로젝트의 `/Game`).

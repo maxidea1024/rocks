@@ -283,10 +283,11 @@ Jolt 장면 구현도 WT5b 커밋이 함께 한다. 작은 접점이라 이 단�
 
 ### 3.4.4 KillZ·월드 경계(WT5c)
 
-`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다.
+`HalfWorldMax`는 UE `HALF_WORLD_MAX` = `UE_LARGE_HALF_WORLD_MAX`, 곧 4,398,046,511,104 cm다(`EN/Public/EngineDefines.h:41–57`). "경계 밖"은 경계 상자(`SceneComponent::Bounds`)가 어느 축에서든 ±`HalfWorldMax`를 넘는 것이다. 상수와 판정 함수 `IsOutsideWorldBounds(bounds)`는 `World/WorldSettingsValues.h`에 둔다.
 
-**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disableChecks`:
-- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다.
+**경계 검사 켬**(UE `AreWorldBoundsChecksEnabled`) = `World::AreWorldBoundsChecksEnabled() const` = World 값 `enableWorldBoundsChecks` && !CVar `world.bounds.disable_checks`:
+- CVar는 bool, 기본 거짓, 도움말 "Ignores all world bounds checks when true (UE WorldBounds.DisableChecks)."다. 이름은 CVar 이름 규칙(소문자 점 경로 — CVarSystem 4절)을 따른다.
+- 공개 함수 `RegisterWorldBoundsSettings(context)`(`World/WorldBoundsSettings.h`)가 콘솔 영역 `world`와 함께 등록한다. World 모듈 설정 등록(`RegisterSettings`)이 부르고, 설정 문맥을 받은 `World::Initialize`도 CVar 범위를 만든 뒤 그 문맥에 부른다(같은 핸들 재등록은 멱등 — 호스트 없이 직접 만든 문맥(시험·도구)도 판정이 미등록 CVar 읽기 Fatal에 걸리지 않는다. GameInstance가 `input.*`를 다시 등록하는 것과 같은 방식). 영역이 이미 있으면 성공이다.
 - World의 CVar 범위로 읽는다(`CVarScope`). 설정 문맥 없는 World는 기본값이다.
 - 아래 "경계 검사가 꺼짐"은 모두 이 값이다.
 
@@ -324,7 +325,7 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 **컴포넌트 판정**(UE와 같이 이동 컴포넌트가 자기 판정을 가진다):
 
-`ProjectileMovementComponent::CheckStillInWorld()`·`PathMoverComponent::CheckStillInWorld()`:
+`virtual ProjectileMovementComponent::CheckStillInWorld()`·`virtual PathMoverComponent::CheckStillInWorld()`(UE와 같이 파생이 바꿀 수 있다):
 1. 대상(`UpdatedComponent`)이 없거나 World 밖이면 거짓.
 2. 경계 검사가 꺼졌으면 참.
 3. 대상의 소유 Actor가 없거나 파괴 대기면 거짓.
@@ -347,9 +348,9 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - 지역 Controller 분기 안, 입력을 속도에 적용한 뒤·이동 전에 `LimitWorldBounds()`(UE `FPM:52`).
   - 경계 검사가 켜져 있고 대상 위치 Z < `killZ`면 속도 Z = min(최대 속도, killZ − Z + 2)이고 참, 아니면 거짓.
 - 물리 body(요청 WTR3):
-  - 대상: Physics의 PhysicsResults 단계(시뮬레이션 body 결과)와 skeletal 물리 마무리 단계(ragdoll 결과 — `SkeletalPhysicsFinalize`)다.
+  - 자리: Physics의 PhysicsResults 엔진 단계(`PhysicsWorldSubsystem::ApplyResults`) 끝이다. 시뮬레이션 body 결과 반영과 end physics 콜백 뒤다. skeletal ragdoll은 end physics 콜백(`SkeletalMeshComponent::OnEndPhysics` — 루트 body 따라가기, UE `SyncComponentToRBPhysics` 자리)에서 결과를 받으므로 같은 단계다. 엔진 단계 `SkeletalPhysicsFinalize`는 쓰는 곳이 없다.
   - 결과를 컴포넌트에 쓰는 루프가 끝난 뒤(컴포넌트를 빌린 루프 밖) 부른다.
-  - 그 프레임에 결과를 받은 body의 소유 Actor를 중복 없이 모은다.
+  - 모으는 Actor: 그 프레임에 결과를 받은 body의 컴포넌트 소유 Actor, end physics 콜백을 받은 컴포넌트 중 물리 시뮬레이션 중인 것의 소유 Actor. handle 순으로 정렬해 중복을 없앤다(호출 순서도 handle 순이다).
   - 파괴 대기 Actor는 건너뛰고 나머지에 `Actor::CheckStillInWorld`를 부른다.
   - UE는 장면 동기화 뒤(`PhysScene_Chaos.cpp:2708`)와 컴포넌트 동기화(`SyncComponentToRBPhysics`)에서 body·컴포넌트마다 부른다. Rocks는 Actor마다 한 번이다(6.2절). 파괴는 안전 지점까지 미뤄지므로, 첫 판정이 파괴를 요청하면 같은 Actor의 다음 판정은 1항에서 거짓이 되어 결과가 같다.
 
@@ -420,10 +421,10 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
   - `MovementComponent::GravityZ`와 발사체 낙하.
   - Jolt 장면: 다음 step부터 새 중력, 잠든 body는 그대로.
 
-**WT5c**(`KillZ_`, Gameplay `KillZPawn_`):
+**WT5c**(Physics `KillZ_` — World 공개 API만 쓰는 Actor·이동 컴포넌트·물리 body 판정, Gameplay `KillZPawn_`, WorldIntegration `SkeletalPhysics_KillZ…`):
 - Actor 판정:
   - KillZ 아래 → `FellOutOfWorld`(시뮬레이션·충돌 끔, 숨김, 파괴).
-  - 경계 검사 끔(필드·CVar 각각)이면 참, root 없음 참, 파괴 대기 거짓.
+  - 경계 검사 끔(필드·CVar `world.bounds.disable_checks` 각각)이면 참, root 없음 참, 파괴 대기 거짓.
   - 경계 밖 → Warning·`OutsideWorldBounds`·충돌·시뮬레이션 끔.
 - 컴포넌트 판정:
   - 발사체·경로 이동 각각 Tick 시작과 막는 hit에서.
