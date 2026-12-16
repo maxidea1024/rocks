@@ -156,6 +156,15 @@ EditWrite TerrainLayerOpsListWrite(void* user, ObjectHandle object, uint32 objec
     return result;
 }
 
+// Create·Delete가 객체 이름·layer 이름에 붙이는 번호의 최대 자릿수다(usize 10진수).
+constexpr usize TerrainLayerOpsMaxDigits = 20;
+
+// 10진수 기수다.
+constexpr usize TerrainLayerOpsDecimalBase = 10;
+
+// 객체 이름의 형 조각과 번호 사이 구분자다(`TerrainStandardLayer_0`).
+constexpr StringView TerrainLayerOpsObjectNameSeparator("_");
+
 } // namespace
 
 const TerrainLayerOpsFields& TerrainLayerOpsFieldIds() noexcept {
@@ -511,6 +520,64 @@ Result<void> TerrainLayerOpsChangeList(World& world, ObjectHandle terrain,
                "{Error}",
                stack.terrainGuid, operation, ErrorCodeName(error));
     return Result<void>::Failure(error);
+}
+
+// prefix 뒤에 number를 10진수로 붙인 글을 out에 쓴다(Create 이름 후보).
+Result<void> TerrainLayerOpsNumbered(StringView prefix, usize number, String& out) noexcept {
+    char digits[TerrainLayerOpsMaxDigits];
+    usize count = 0;
+    do {
+        digits[TerrainLayerOpsMaxDigits - 1 - count] =
+            static_cast<char>('0' + number % TerrainLayerOpsDecimalBase);
+        number /= TerrainLayerOpsDecimalBase;
+        ++count;
+    } while (number != 0);
+
+    if (auto assigned = out.TryAssign(prefix); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(StringView(digits + TerrainLayerOpsMaxDigits - count, count));
+}
+
+// 새 layer 객체 이름이다(`<형 조각>_<n>` — UE MakeUniqueObjectName의 클래스 이름·번호). n은
+// 0부터 주인 아래 IsNameTaken이 거짓인 첫 수이고, 이름이 MaxNameComponentBytes를 넘지 않게 형
+// 조각을 자른다(Component 이름과 같다).
+Result<void> TerrainLayerOpsUniqueObjectName(World& world, ObjectHandle outer,
+                                             const TypeLease& type, String& out) noexcept {
+    const StringView base = TerrainLayerOpsTypeBaseName(type);
+    String prefix(TerrainAllocator());
+    for (usize number = 0;; ++number) {
+        usize digits = 1;
+        for (usize rest = number / TerrainLayerOpsDecimalBase; rest != 0;
+             rest /= TerrainLayerOpsDecimalBase) {
+            ++digits;
+        }
+
+        // `_`와 번호 자리를 남긴다.
+        const usize room = MaxNameComponentBytes - 1 - digits;
+        const usize keep = base.ByteCount() < room ? base.ByteCount() : room;
+        if (auto assigned = prefix.TryAssign(base.SliceBytes(0, keep)); !assigned) {
+            return assigned;
+        }
+
+        if (auto appended = prefix.TryAppend(TerrainLayerOpsObjectNameSeparator); !appended) {
+            return appended;
+        }
+
+        if (auto made = TerrainLayerOpsNumbered(prefix.View(), number, out); !made) {
+            return made;
+        }
+
+        auto taken = world.Objects().IsNameTaken(world.Access(), outer, out.View());
+        if (!taken) {
+            return Result<void>::Failure(taken.Error());
+        }
+
+        if (!taken.Value()) {
+            return Result<void>::Success();
+        }
+    }
 }
 
 } // namespace rocks

@@ -9,10 +9,12 @@
 #include <Object/ObjectHandle.h>
 #include <TerrainTools/Edit/TerrainChangeRecord.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/Edit/TerrainSpawnPrepare.h>
 
 namespace rocks {
 
 class World;
+struct SpawnParams;
 
 // TerrainEditData 쓰기의 변경 기록 받는 쪽이다(Docs/Design/Terrain 5.5절, TND10). 에디터는
 // Transaction에 사각형 차이 단계를 쌓는 sink(TerrainEditor — 5.7절)를, commandlet·쿠커는
@@ -24,8 +26,8 @@ class World;
 //       Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override;
 //   };
 //
-// 구조 함수 둘(CreateSubobject·DestroySubobjects)은 기록하지 않는 기본 구현이 있다(5.5절
-// TN2d2a3). 실행 취소가 있는 sink만 바꾼다.
+// 구조 함수 셋(CreateSubobject·DestroySubobjects — 5.5절 TN2d2a3, SpawnActor — 8.5절 TN2d3)은
+// 기록하지 않는 기본 구현이 있다. 실행 취소가 있는 sink만 바꾼다.
 //
 // 수명: TerrainEditData가 사는 동안 빌린다. 같은 스레드에서만 불린다.
 class ROCKS_TERRAINTOOLS_API TerrainChangeSink {
@@ -71,6 +73,17 @@ public:
     //   const ObjectHandle doomed[] = {layer};
     //   auto destroyed = sink.DestroySubobjects(world, Span<const ObjectHandle>(doomed));
     virtual Result<void> DestroySubobjects(World& world, Span<const ObjectHandle> objects) noexcept;
+
+    // 새 지형 만들기가 Actor를 만든다(8.5절 TN2d3 — 구조 함수). type Actor를 params로 지연 생성하고
+    // prepare.Prepare(world, actor)로 채운 뒤 FinishSpawning한다. 기본 구현은 기록하지 않는다.
+    // 에디터 sink(TN2d4)는 Strata SpawnActorRecorded(준비 단계 — TNR22)로 만들어 undo가 Actor를
+    // 없애고 redo가 같은 handle·부분 트리(prepare가 만든 component·하위 객체 포함)로 되살리게 한다.
+    // 실패: Spawn의 오류(TypeMismatch·Destroyed 등), prepare나 FinishSpawning의 오류 — 둘 다
+    // Actor를 파괴 요청한 뒤 돌려준다(World에 남는 것이 없다). 조작이 원인을 적은 Error를 남긴다.
+    // prepare는 이 호출 동안만 쓴다. 예:
+    //   auto spawned = sink.SpawnActor(world, ObjectTypeIdOf<Terrain>(), params, prepare);
+    virtual Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
+                                            TerrainSpawnPrepare& prepare) noexcept;
 };
 
 } // namespace rocks
