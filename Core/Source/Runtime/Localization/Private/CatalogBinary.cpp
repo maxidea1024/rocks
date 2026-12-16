@@ -24,6 +24,8 @@ constexpr uint64 CatalogBinaryKeySlotBytes = 8;
 static_assert(sizeof(CatalogBinaryMagic) + CatalogBinaryHeaderWords * sizeof(uint32) ==
               CatalogBinaryHashOffset);
 static_assert(CatalogBinaryHashOffset + ContentHash::Bytes == CatalogBinaryHeaderBytes);
+static_assert(CatalogBinaryIdBytes + CatalogBinarySlotBytes + CatalogBinaryKeySlotBytes ==
+              CatalogBinaryMaxEntryTableBytes);
 
 // 머리·한도·해시·내용 검사를 모두 마친 파일의 구획이다. 할당하지 않고 모든 뷰가 파일을 빌린다
 // (FromBinary와 SetCodeTextRegistryFromCatalog가 같은 검사를 쓴다 — 7.6절 "LZ5b1b 구현 규칙").
@@ -441,14 +443,22 @@ Result<CatalogSnapshot> CatalogSnapshot::FromBinary(Span<const uint8> bytes, uin
     return Result<CatalogSnapshot>::Success(Move(owned));
 }
 
-Result<void> SetCodeTextRegistryFromCatalog(Span<const uint8> bytes,
+Result<void> SetCodeTextRegistryFromCatalog(Span<const uint8> bytes, StringView sourceCulture,
                                             CatalogLimits limits) noexcept {
+    if (!CatalogBinaryCultureCanonical(sourceCulture)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto parsed = ParseCatalogBinary(bytes, limits);
     if (!parsed) {
         return Result<void>::Failure(parsed.Error());
     }
 
     const CatalogBinaryLayout& layout = parsed.Value();
+    if (layout.culture != sourceCulture) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
     if (!layout.hasKeys) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

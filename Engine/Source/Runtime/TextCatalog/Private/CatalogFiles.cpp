@@ -1,5 +1,6 @@
 #include <TextCatalog/CatalogFiles.h>
 
+#include "CatalogReadRevision.h"
 #include "TextCatalogLog.h"
 
 #include <TextCatalog/CatalogInspection.h>
@@ -472,8 +473,7 @@ public:
             (void)entries.TryPushBack(entry);
         }
 
-        const uint64 revision =
-            platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&catalogReadRevision, 1) + 1;
+        const uint64 revision = textcatalog::NextCatalogReadRevision();
         auto catalog = CatalogSnapshot::Create(culture.View(), revision, entries.View());
         if (!catalog) {
             return Result<void>::Failure(catalog.Error());
@@ -1591,6 +1591,10 @@ private:
 };
 
 } // namespace
+
+uint64 textcatalog::NextCatalogReadRevision() noexcept {
+    return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&catalogReadRevision, 1) + 1;
+}
 
 TextCatalogFileMemory::TextCatalogFileMemory() noexcept
     : paths_(TextAllocator()), contents_(TextAllocator()) {
