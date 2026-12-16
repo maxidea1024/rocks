@@ -6,6 +6,7 @@
 #include <Core/Result.h>
 #include <EditorBackend/Selection/SelectionListener.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
+#include <EditorBackend/Transactions/ObjectRemap.h>
 
 namespace rocks::editor {
 
@@ -79,6 +80,17 @@ public:
     // 문서의 살아 있는 객체가 아닌 원소를 기록 없이 빼고 뺀 수를 낸다(뺐으면 cause Prune 통지).
     // 기록부 적용 중에도 돈다(같은 Transaction의 선택 단계가 적용 결과를 덮어쓴다).
     usize Prune() noexcept;
+
+    // Sparks reload 뒤 원소를 다시 잇는다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.4절
+    // reload remap, 15장 15.13절 2 — 기록부 교체 구간 안에서만). 원소가 pairs의 old면 새 handle로
+    // 바꾸고(순서 유지 — 새 handle이 이미 있으면 옛 자리를 뺀다) ended와 살아 있지 않은 원소를
+    // 뺀다. 기록하지 않는다. 바뀐 것이 있거나 남은 원소의 형이 revisedTypes에 들면 cause
+    // Reinstanced로 한 번 알리고 참이다. 할당 실패면 선택을 비우고 Warning 뒤 알린다(옛 handle을
+    // 남기지 않는다). 오류: 교체 구간 밖 InvalidArgument(바뀌지 않는다).
+    //
+    // 사용 예(셸 — 기록부 RemapObjects 다음):
+    //   (void)selection.Remap(input);
+    Result<bool> Remap(const ObjectRemapInput& input) noexcept;
 
     // 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지 살아야 한다.
     Result<void> AddListener(SelectionListener& listener) noexcept;

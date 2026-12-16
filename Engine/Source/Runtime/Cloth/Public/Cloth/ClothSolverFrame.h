@@ -24,6 +24,8 @@
 // 있으면 된다.
 namespace rocks {
 
+struct ClothCollisionData;
+
 struct ClothSolverFrame {
     // 진행 시간(초 — 문맥 delta)이다. solver가 smoothing한 값으로 진행한다(10.2.2절). 0이면
     // 진행하지 않는다(활성 LOD가 바뀐 천이 있을 때만 skin·reset한다 — 9.8.3절). 음수·비유한은
@@ -79,6 +81,13 @@ struct ClothSolverFrame {
     // 최대 거리 배율이다(UE 컴포넌트 ClothMaxDistanceScale). 0이면 천이 skin에 붙는다. 유한하고
     // ≥ 0이어야 한다.
     float maxDistanceScale = 1.0f;
+    // 외부 충돌 형상이다(UE ExternalCollisionData — 11.7.1절). 충돌 원천·환경을 외부 충돌
+    // 공간(scale을 뺀 컴포넌트 공간, cm)으로 모은 목록이고 컴포넌트의 모든 천이 같이 쓴다.
+    // 구·연결·상자·convex만 읽고 usedBones·rootBoneScale·원소 bone은 읽지 않는다(외부 형상은 늘 뼈
+    // 없음). null이면 없음이다. Update 자리 Step만 형상으로 넣고(그때마다 다시 넣는다), AddCloth는
+    // 읽지 않는다. 연결 번호가 범위 밖·같은 구이거나 값이 비유한이거나 상자 회전이 단위가 아니면
+    // Step이 InvalidArgument다. 가리키는 자료는 그 Step 호출이 끝날 때까지만 살아 있으면 된다.
+    const ClothCollisionData* externalCollisions = nullptr;
 };
 
 } // namespace rocks

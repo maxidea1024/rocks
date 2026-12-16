@@ -18,7 +18,7 @@ namespace rocks {
 struct ClothSolverCloth {
     explicit ClothSolverCloth(Allocator& allocator) noexcept
         : lods(allocator), collisionShapes(allocator), collisionConvexes(allocator),
-          collisionParticles(allocator) {
+          collisionParticles(allocator), externalParticles(allocator) {
     }
 
     // 천 데이터다(solver보다 오래 산다 — sim 메시·map을 복사하지 않는다).
@@ -31,6 +31,12 @@ struct ClothSolverCloth {
     Array<cloth_convex::ClothConvexFaces> collisionConvexes;
     // 형상마다 충돌 입자 상태다(11.3절 — 형상 목록과 길이가 같다).
     ClothCollisionParticles collisionParticles;
+    // 외부 형상마다 충돌 입자 상태다(11.7.3절 — 외부 형상 목록과 길이가 같아지는 것은 활성 천의
+    // Update 자리에서다).
+    ClothCollisionParticles externalParticles;
+    // 이 천 뒤에 AddCloth가 있어 다음 Update 자리에서 외부 입자 시작 pose를 둘지다(11.7.3절 — UE
+    // AddCloth가 외부 범위를 지워 범위 번호가 바뀐다).
+    bool externalRangeReset = false;
     // SetActiveLod가 정한 LOD와 지난 Step이 진행한 LOD다. 둘이 다르면 다음 Step이 reset한다.
     int32 activeLod = ClothNoLod;
     int32 steppedLod = ClothNoLod;

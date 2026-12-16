@@ -5,6 +5,7 @@
 #include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Documents/PackageDirtyTracker.h>
+#include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
@@ -205,13 +206,13 @@ public:
     // 객체 교체 구간을 연다·닫는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 2 — Sparks
     // reload가 옛 객체를 끝내고 새 객체를 만든 뒤 기록부가 그것을 다시 잇기까지, UE
     // OnObjectsReinstanced 처리 구간). 보통 ObjectReplaceScope로 쓴다. 열린 동안 CheckIdle·
-    // CheckCommandEntry·CheckStructuralEntry,
-    // Begin·BeginToken·Undo·Redo·Reset·장벽·DetachSelection이 Busy이고(아직 잇지 않은 기록을
-    // 적용하지 않게) RequestReset은 예약만 한다. 구간 안의 남의 undo 적용(코어 ReplaceReferences
-    // 등)은 세어 둔다 — 문서는 그동안 revision 올리기를 미룬다(EditDocument). 닫으면 예약된 비우기를
+    // CheckCommandEntry·CheckStructuralEntry, Begin·BeginToken·Undo·Redo·Reset·장벽·
+    // DetachSelection이 Busy이고(아직 잇지 않은 기록을 적용하지 않게) RequestReset은 예약만 한다.
+    // 구간 안의 남의 undo 적용(코어 ReplaceReferences 등)은 세어 둔다 — 문서는 그동안 revision
+    // 올리기를 미룬다(EditDocument). 기록부 변경은 RemapObjects가 표시한다. 닫으면 예약된 비우기를
     // 하고(그 통지가 나간다), 비우지 않았는데 기록부가 바뀌었거나 남의 적용을 보았으면
-    // HistoryChanged를 한 번 낸다(contentChanged 거짓). 오류(열기): 이미 열림 Busy, CheckIdle의
-    // 오류. 열지 않은 구간 닫기는 계약 위반이다(Fatal).
+    // HistoryChanged를 한 번 낸다(contentChanged 거짓). 오류(열기): 이미 열림·열린 편집(Before와
+    // After 사이) Busy, CheckIdle의 오류. 열지 않은 구간 닫기는 계약 위반이다(Fatal).
     //
     // 사용 예(셸 Tick — 15.13절 2 순서):
     //   if (auto opened = history.BeginObjectReplace(); opened) {
@@ -220,6 +221,28 @@ public:
     //   }
     Result<void> BeginObjectReplace() noexcept;
     void EndObjectReplace() noexcept;
+
+    // 기록을 reload가 바꾼 객체에 다시 잇는다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절
+    // 3 — UE UTransBuffer::OnObjectsReinstanced). 교체 구간 안에서만 부른다. 값 기록은 대상마다:
+    // ended 대상은 빼고, pairs 대상은 새 handle로 바꾸고, 살아 있는 대상이 바뀌었거나 그 형이
+    // revisedTypes에 들면 필드마다 지금 형에 다시 묶으며(코어 RebindUndoValue·RebindUndoReferences
+    // — 필드가 없거나 값 형이 다르면 그 필드 기록을 버린다), 참조 기록과 값 상자 안 weak의 handle을
+    // pairs면 새 handle로, ended면 null로 바꾼다. 구조 단계는 StructuralStep::RemapObjects로
+    // 바꾼다. 비어 효과가 없어진 Transaction은 뺀다(장벽 보정). 끝에 고정을 새 handle로 다시
+    // 잡는다(옛 객체 고정이 풀려 회수된다).
+    //
+    // 구조 단계가 Destroyed를 내면(되살리거나 다시 이을 객체가 끝났다 — Info) 또는 그 밖의
+    // 실패(할당· lease·handle 교체 — Warning)면 기록부 전체를 구간 끝에 비운다(outcome.reset 참,
+    // 결과는 Success — 빈 기록부는 일관된다). 빈 입력은 무동작 성공이다.
+    //
+    // 오류(아무것도 바꾸지 않는다): 구간 밖·pairs의 null·from 중복·to 중복·to가 from에 있음·from이
+    // ended에도 있음·ended의 null InvalidArgument.
+    //
+    // 사용 예(셸 — 15.13절 2 순서):
+    //   ObjectReplaceScope scope(history);
+    //   ... reload 적용 ...
+    //   auto remapped = history.RemapObjects(input);
+    Result<ObjectRemapOutcome> RemapObjects(const ObjectRemapInput& input) noexcept;
 
     bool IsReplacingObjects() const noexcept {
         return replacing_;
