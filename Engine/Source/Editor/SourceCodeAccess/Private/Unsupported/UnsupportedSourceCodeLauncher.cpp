@@ -19,9 +19,13 @@ Result<void> PlatformSourceCodeLauncher::FindVisualStudio(String& devenv) noexce
 Result<VisualStudioOpen>
 PlatformSourceCodeLauncher::OpenInRunningVisualStudio(StringView path, uint32 line,
                                                       uint32 column) noexcept {
-    (void)path;
     (void)line;
     (void)column;
+    // 경로 검사가 먼저다(헤더의 순서 — d2 리뷰 N3).
+    if (auto checked = CheckSourceFile(path); !checked) {
+        return Result<VisualStudioOpen>::Failure(checked.Error());
+    }
+
     return Result<VisualStudioOpen>::Failure(ErrorCode::Unsupported);
 }
 

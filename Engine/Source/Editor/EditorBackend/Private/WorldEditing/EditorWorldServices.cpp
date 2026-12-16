@@ -46,6 +46,7 @@ EditorWorldServices::Add(const EditorWorldService& service) noexcept {
     entry.handle = nextHandle_++;
     entry.started = service.started;
     entry.ended = service.ended;
+    entry.saving = service.saving;
     entry.context = service.context;
     entry.lease = service.lease;
     if (world_ != nullptr) {
@@ -139,6 +140,29 @@ void EditorWorldServices::Release(uint64 handle) noexcept {
 
         (void)entries_.TryRemoveAt(at);
         return;
+    }
+}
+
+void EditorWorldServices::NotifySaving(AssetId level, bool copy) noexcept {
+    if (world_ == nullptr) {
+        return;
+    }
+
+    // 콜백 안 Open·Close·ClosePackage와 같다(40.17절 1, 개정 36 — 저장 전 함수 안의 저장은 문서가
+    // 먼저 Busy로 막는다).
+    if (calling_) {
+        Log::Fatal(LogEditorBackend, "A level was saved from an editor World service callback");
+    }
+
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = entries_[at];
+        if (!entry.running || entry.saving == nullptr) {
+            continue;
+        }
+
+        calling_ = true;
+        entry.saving(entry.context, *world_, level, copy);
+        calling_ = false;
     }
 }
 
