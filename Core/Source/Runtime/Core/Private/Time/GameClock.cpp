@@ -47,7 +47,10 @@ Result<StepPlan> GameClock::Advance(double realDeltaSeconds) noexcept {
                                     : policy_.maxFrameDeltaSeconds;
     plan.clampedSeconds = realDeltaSeconds - plan.unscaledDeltaSeconds;
     const bool paused = IsPaused();
-    plan.deltaSeconds = paused ? 0.0 : plan.unscaledDeltaSeconds * timeScale_;
+    // 게임 프레임 시간 범위로 자른 뒤 배율을 곱한다(UE FixupDeltaSeconds는 배율을 곱한 delta를
+    // 배율을 곱한 범위로 자른다 — scale ≥ 0이면 값이 같다).
+    plan.deltaSeconds =
+        paused ? 0.0 : ClampGameFrameSeconds(plan.unscaledDeltaSeconds) * timeScale_;
     plan.fixedStepSeconds = policy_.fixedStepSeconds;
     plan.frameIndex = frameIndex_ + 1;
     plan.firstFixedStepIndex = fixedSteps_;
@@ -117,6 +120,17 @@ Result<void> GameClock::RequestSingleStep(double debugDeltaSeconds) noexcept {
 
     singleStepDelta_ = debugDeltaSeconds;
     singleStepPending_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> GameClock::SetGameFrameTimeRange(double minSeconds, double maxSeconds) noexcept {
+    if (!math::IsFinite(minSeconds) || minSeconds < 0.0 || minSeconds > MaxGameFrameMinSeconds ||
+        math::IsNaN(maxSeconds) || maxSeconds < 0.0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    minGameFrameSeconds_ = minSeconds;
+    maxGameFrameSeconds_ = maxSeconds;
     return Result<void>::Success();
 }
 
