@@ -100,7 +100,7 @@ void VolumetricCloudReconstructPixel(float4 svPosition : SV_Position, out float4
             // 픽셀 거리(km — 1/2 깊이)와 history 깊이 버퍼 거리가 크게 다르면 가장 가까운 이웃 추적 texel이다(UE :530–549).
             const float pixelDeviceZ = halfDepth.Load(int3(int2(pixel), 0));
             const float4 pixelPoint =
-                mul(float4(screenPosition, max(pixelDeviceZ, VolumetricCloudReconstructMinDeviceZ), 1.0), clipToTranslatedWorld);
+                mul(float4(screenPosition, max(pixelDeviceZ, VolumetricCloudReconstructMinDeviceZ), 1.0), cloudClipToTranslatedWorld);
             const float pixelKm = length(pixelPoint.xyz / pixelPoint.w) * VolumetricCloudReconstructCentimetersToKilometers;
             const bool searchNeighbors =
                 pixelDeviceZ > 0.0 && abs(pixelKm - depth.y) > pixelKm * VolumetricCloudReconstructDistanceThreshold;

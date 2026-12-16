@@ -18,6 +18,9 @@ namespace rocks::editor {
 //
 // 스레드: 한 스레드(셸 UI 스레드)에서만 쓴다. process는 이 객체보다 오래 산다.
 //
+// 크기: 고정 칸이라 약 120 KiB다(줄 칸 64 KiB·마지막 줄 고리 32 KiB·인자 글). 힙이나 셸 멤버로
+// 둔다 — 작은 스택의 worker 함수 지역으로 두지 않는다(ScriptRuntime 32.121절 N3).
+//
 // 사용 예(셸):
 //   PlatformProjectBuildProcess process;
 //   ProjectRebuild rebuild(process);
@@ -32,9 +35,10 @@ public:
     static constexpr usize MaxLineBytes = 4096;
     static constexpr usize MaxStructuredLineBytes = 64 * 1024;
     static constexpr usize LastLineCapacity = 8;
-    // 명령이 늘 넘기는 인자 수와, 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을
-    // 더한 인자 칸 수다(32.119절 c1-D1).
-    static constexpr usize CommandArgumentCount = 9;
+    // 명령이 늘 넘기는 인자 수(정상 취소 신호 `--cancel-signal stdin` 포함 — 32.122절 M1)와,
+    // 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을 더한 인자 칸 수다(32.119절
+    // c1-D1).
+    static constexpr usize CommandArgumentCount = 11;
     static constexpr usize OptionalArgumentCount = 4;
     static constexpr usize ArgumentCapacity = CommandArgumentCount + OptionalArgumentCount;
     // 인자 글 저장소 크기다(경로 넷과 은퇴 항목 상한만큼).
@@ -44,6 +48,8 @@ public:
     // Pump).
     static constexpr usize MaxReadBytesPerPump = 64 * 1024;
     static constexpr usize FailureTextBytes = 512;
+    // WaitToFinish가 한 번에 기다리는 시간이다(그 사이마다 출력을 읽는다).
+    static constexpr uint32 WaitSliceMilliseconds = 50;
 
     explicit ProjectRebuild(ProjectBuildProcess& process) noexcept;
 
@@ -64,8 +70,21 @@ public:
     // 오류) 도구를 끝내고 Failed로 간다. Running이 아니면 할 일이 없다.
     void Pump(ProjectRebuildListener& listener) noexcept;
 
-    // Running이면 도구를 끝내고 Cancelled로 둔다(다음 Pump가 남은 출력과 OnFinished를 보낸다).
+    // Running이면 러너에 정상 취소를 알린다(입력 닫기 — 32.122절 M1). 도구를 죽이지 않으므로 러너가
+    // 끝날 때까지 Running이고, 끝나면 Pump가 남은 출력과 OnFinished(Cancelled)를 보낸다. 두 번째
+    // 호출은 할 일이 없다.
     void Cancel() noexcept;
+
+    // Running인 동안 Pump와 WaitSliceMilliseconds 기다림을 되풀이한다(최대 maxMilliseconds —
+    // 조각 수로 센다, 시계를 보지 않는다). 조각마다 출력을 읽으므로 pipe가 차서 자식이 멈추지
+    // 않는다. 끝나면 OnFinished까지 보낸다. 그래도 돌면 Running 그대로 돌아온다. 셸이 닫힐 때
+    // 쓴다(UI 스레드를 막는다).
+    void WaitToFinish(ProjectRebuildListener& listener, uint32 maxMilliseconds) noexcept;
+
+    // Cancel을 받은 실행인지다(남은 줄을 취소한 실행의 것으로 다룬다).
+    bool CancelRequested() const noexcept {
+        return cancelRequested_;
+    }
 
     ProjectRebuildState State() const noexcept {
         return state_;

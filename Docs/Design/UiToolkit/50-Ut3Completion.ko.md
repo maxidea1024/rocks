@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 12(2026-12-16).
+- 상태: 개정 13(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -43,7 +43,8 @@
   - 개정 9(3c138d783 리뷰 반영 + UB3a 구현): `RefreshItems`가 번호로 쥔 상태를 키로 이어 가고 누름 기록·맨 위 항목 자리를 지킨다, 가상 함수·`TreeView` 재정의·배치 중 미룸, `ReadSince` 결과·빈 sink 정의, 줄 상한 경고는 새 항목만, UB3b 할당 수 출처·시험 격자, UB3c 바쁜 시간 식·구간 최대·시간 헤더, UE 근거 나눔.
   - 개정 10(f15471100 리뷰 반영 + UB3b 구현): `ReadSince` 덧붙이기는 두 배 성장(정확한 크기 재할당이 tick마다 전체를 옮겼다), 배치 전 입력도 붙은 행의 키로 번호를 낸다, `SelectRange` 범위 검사, 맨 위 항목 찾기 범위, `Editor` 장면 덧붙이기 판정, UB3b 위치 누적 트리·잰 높이 표 성장 수(`heightCacheGrowths`)를 뺀 할당 비교(결정).
   - 개정 11(924e5a053 리뷰 반영 + UB3c 구현): 잰 높이 배치의 높이는 키로 찾는다, 잰 높이 표 상한 없음·할당 근거 정정, UB3c 결과 enum·250 ms 구간·데움 프레임 사전 확인·Busy 거절, 시험(잰 높이 `RefreshItems`, 배치 중 원본 축소, `TreeView` `RefreshItems`, 끝 경계).
-  - 개정 12(9070974a9 리뷰 반영): 부하 표본 규칙을 UiBudgetAnalysis 누적기 `BudgetCpuLoadWatch`로 옮겨 주입 값으로 시험, 데움은 120프레임이면서 1초 이상, 결과에 구간 수·창 길이·실제 데움 프레임 수, 프로세서 그룹이 여럿이면 Unsupported.
+  - 개정 12(9070974a9·796ec309f 리뷰 반영): 부하 표본 규칙을 UiBudgetAnalysis 누적기 `BudgetCpuLoadWatch`로 옮겨 주입 값으로 시험, 데움은 장면 120프레임 뒤 1초가 될 때까지 장면 갱신 없는 빈 프레임(부하를 읽을 때만 — 측정 첫 프레임의 장면 상태는 시간과 무관), 결과에 구간 수·창 길이·빈 데움 프레임 수·최소 데움 길이, 프로세서 그룹이 여럿이면 Unsupported, UE 쪽 부하 창.
+  - 개정 13: 측정 창 화면 정정 — 예산 host `Frame`이 기본 brush(흰 사각형)로 창 전체를 칠해 UB1부터 밝은 글자·아이콘이 보이지 않았다. host는 칠하지 않는다(`StyleBrush::None()`). `Game` 칸의 아이콘은 단추 안에 두고 단추를 칸 왼쪽에 제 크기로 둔다(그리는 Element 수는 그대로 500). 앞선 측정 수치는 다시 잰다.
 - 근거:
   - 9장 UT3 행, 8장 UV9.
   - [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절: 500개 visible widget·초당 100번 model update에서 UI CPU p95 ≤1 ms·GPU p95 ≤0.75 ms. virtual list 비용은 전체 item 수가 아니라 visible 수에 비례한다.
@@ -113,7 +114,7 @@ Rocks는 같은 경계를 이렇게 잰다.
 `UiDemo --budget=<장면>`이 장면 하나를 주 창의 내용으로 두고 정한 프레임 수를 돈 뒤 결과를 남기고 끝난다.
 - 창을 띄우는 실제 경로다. `UiWindowSet` 프레임의 입력·배치·기록·paint cache·영역 지도·batch·제출을 그대로 탄다.
 - 장면 갱신은 프레임 번호로 정한다(60 Hz 기준 — 실제 시계를 기다리지 않는다).
-- 앞 120프레임은 데움으로 버린다(글리프·아이콘 atlas·표면 첫 생성). 다음 600프레임을 잰다. `--budget-frames=`로 바꿀 수 있다. 데움은 다른 프로세스 부하 확인(50.6절 UB3c) 때문에 1초 이상이 될 때까지 늘어날 수 있다.
+- 앞 120프레임은 데움으로 버린다(글리프·아이콘 atlas·표면 첫 생성). 다음 600프레임을 잰다. `--budget-frames=`로 바꿀 수 있다. 다른 프로세스 부하를 읽을 수 있으면(50.6절 UB3c) 데움이 1초가 될 때까지 장면 갱신 없는 빈 프레임을 더 돈다 — 장면 프레임 번호는 늘 데움 0–119, 측정 120부터다.
 
 **실행 조건.** 아래 조건을 시작 때 확인하고, 하나라도 어기면 측정하지 않고 Error로 끝난다(종료 코드 1). 조용히 다른 조건으로 재지 않는다.
 - 빌드 구성: Development다. 컴파일 정의로 확인하고, Debug·Release면 거절한다. Debug 숫자는 판정에 쓰지 않는다.
@@ -247,14 +248,14 @@ Rocks는 같은 경계를 이렇게 잰다.
 #### 결과
 
 - `Saved/UiDemo/Budget/<장면>.json`(도구가 쓰는 파일 — JSON)에 아래를 쓴다.
-  - 장치(backend·adapter)·빌드 구성·lane 방식·데움·측정 프레임 수·창 크기·배율
+  - 장치(backend·adapter)·빌드 구성·lane 방식·장면 데움(`warmupFrames`)·최소 데움 길이(`minimumWarmupMs`)·측정 프레임 수·창 크기·배율
   - 드라이버 버전은 `DeviceInfo`에 없어 JSON에 쓰지 않는다. 50.5절 기록에 손으로 적는다.
   - 보이는 Element 수(아래 정의)
   - 게임 lane 단계별·합계 p50·p95·최대, `SlotWait`
   - 렌더 lane UI CPU·짓기·실행 잔여의 p50·p95·최대
   - `ModelUpdate`의 p50·p95·최대
   - GPU 바쁜 시간 p50·p95·최대, 프레임 간격 p50·p95(참고), pass별 GPU p95, K, timestamp 무효 수
-  - 다른 프로세스 부하(평균·구간 최대·구간 수·창 길이)와 경우별 실제 데움 프레임 수(50.6절 UB3c)
+  - 다른 프로세스 부하(평균·구간 최대·구간 수·창 길이)와 경우별 빈 데움 프레임 수(`warmupIdleFrames` — 50.6절 UB3c)
   - 목표·판정
   - VirtualList 장면이면 아래 횟수
 - 요약은 Info로, 목표를 넘은 항목은 Error로 남긴다. 목표를 넘으면 종료 코드 1이다.
@@ -278,7 +279,7 @@ Rocks는 같은 경계를 이렇게 잰다.
     - 따로 그릴 때 창 clip이 없으므로 창 밖 Element도 센다. 그래서 정확히는 "그리기를 낸 Element 수"다. `Game`의 `UniformGrid`는 창을 채우므로 같다.
   - hook 시험(UB2): 패널 0, 자식 있는 `Button`은 배경과 자식이 각각 1, `ProgressBar`는 상자가 여럿이어도 1, `CachePanel` 아래 0.
 - **`Game`**(21.5절 고정 장면):
-  - 보이는 Element 500개다. 격자 칸 100개를 `UniformGrid`에 둔다. 칸마다 다섯 개다: 이름 `TextLabel`·값 `TextLabel`·`ProgressBar`·아이콘 `Image`·`Button`(배경만 — 글 없는 아이콘 단추).
+  - 보이는 Element 500개다. 격자 칸 100개를 `UniformGrid`에 둔다. 칸마다 다섯 개다: 이름 `TextLabel`·값 `TextLabel`·`ProgressBar`·`Button`(글 없는 아이콘 단추 — 배경)·그 안의 아이콘 `Image`. 단추는 칸 왼쪽에 제 크기로 둔다(세로 스택 Fill이면 칸 너비로 늘어난다).
   - 위 정의로 센 수가 500이 아니면 Error다.
   - 모델 갱신은 초당 100번이다. 프레임마다 칸 몇 개의 값 글과 진행률을 바꾼다. 60 Hz에서 프레임당 평균 100/60이고, 누적 분수로 정확히 초당 100이 되게 한다.
 - **`Editor`**(에디터 규모): Strata 배치를 본뜬 독 셋이다.
@@ -353,7 +354,7 @@ Rocks는 같은 경계를 이렇게 잰다.
 | UB2 | `UiLaneRenderer::SetGpuTrace`(그래프에 장부를 넘김)·`recordings`, `LaneUiRenderer::LastFrameNumber`, RenderGraph `GraphSubmit`·`GraphAcquire` 구간, Developer 모듈 `UiBudgetAnalysis`(lane·GPU 집계), budget 실행기의 통지 `Consume`·끝의 GPU 완료 대기, 경우마다 K·timestamp 무효 수, timestamp 미지원 거절, GPU 목표 대조. 39ab9dfea 리뷰 반영(잔여 정의·짓기·`ModelUpdate`·VirtualList 확인·고정 폭 행 글·경우마다 잠금 확인·`drawnWindows`) | UI 렌더러 GPU 구간 시험(가짜 timestamp 장치 → `TraceModel`에 UI pass GPU 구간), 집계 시험(주입 구간·프레임 — 측정 창·잔여·짓기·손실 Error, GPU 맞춤·pass 합·그래프 합·빠진 프레임 Error), 그리기 Element hook 시험. 세 장면 GPU 측정을 이 장에 적음 |
 | UB3a | Output Log 새 줄 증분(50.6절): `RingLogSink::ReadSince`, `OutputLog` 덧붙이기·앞 버림·거르기 변경 때만 전체, `ListView::RefreshItems`·`TableRowSource::UpdateRow` | sink·Output Log·목록 시험(새 줄만 묶음, 키가 같은 행은 유지, 거르기 변경은 전체). `Editor` 장면 측정 중 목록 `Refresh` 0·만든 행 0·`RefreshItems` 프레임 수 이상 |
 | UB3b | 잰 높이 목록 위치 누적 트리(50.6절) | 위치·시작 줄이 단순 합과 같다는 시험, 스크롤 중 `RebuildTops` 0. `VirtualList` 세 크기 할당(잰 높이 표 성장 제외) 같음 |
-| UB3c | 실행기 CPU 부하 확인(50.6절): 플랫폼 `QueryCpuTimes`, 경우마다 다른 프로세스 부하·거절, 결과 JSON | 부하 계산 시험(주입 시간), 넘으면 거절하는 실행기 경로 |
+| UB3c | 실행기 CPU 부하 확인(50.6절): 플랫폼 `QueryCpuTimes`, 경우마다 다른 프로세스 부하·거절, 결과 JSON | 부하 계산·표본 규칙·한도 판정 시험(`BudgetOtherCpuLoad`·`BudgetCpuLoadWatch`, 주입 값) — 실행기는 OS 값을 읽어 넘기고 Busy만 낸다 |
 | UB3d | 최종 측정(50.6절): 모든 세션 멈춤 공지, Rocks 세 장면과 UE 기준값을 이어서, 재개 공지 | 모든 장면이 목표 안, 50.5절에 확정 값·UE 기준값 |
 
 - 순서는 UB1 → UB2 → UB3a → UB3b → UB3c → UB3d다. 단계마다 리뷰어 하나가 확인한다.
@@ -481,9 +482,9 @@ Rocks는 같은 경계를 이렇게 잰다.
 - 다른 프로세스 부하 = (Δ전체 바쁨 − Δ이 프로세스) ÷ Δ전체다(`UiBudgetAnalysis/BudgetCpuLoad.h`의 `BudgetOtherCpuLoad` — Δ전체가 0이면 0, 0–1로 자름). 경우 평균은 잠깐 몰린 빌드를 가리므로 프레임 경계에서(sleep 없이) 250 ms가 지났으면 읽어 그 구간 부하의 최대도 낸다. 프레임 수가 아니라 시간으로 나눈 것은 프레임 빈도가 장면마다 달라 짧은 구간이 OS 갱신 단위(15.6 ms)에 흔들리기 때문이다. 간격을 채우지 못한 끝 구간은 평균에만 들어가고, 채운 구간이 없으면 최대는 평균이다.
 - 평균이나 구간 최대가 `BudgetOtherCpuLoadLimit`(0.10)를 넘으면 그 경우를 거절한다(Busy와 Error, 종료 코드 1). 측정 프레임의 값은 결과 JSON 경우마다 `otherCpuLoad`·`otherCpuLoadPeak`·`otherCpuLoadIntervals`(채운 구간 수 — 0이면 최대는 평균)·`otherCpuLoadWindowMs`(창 길이)로(읽지 못한 플랫폼은 null) 적고 로그에도 남긴다.
 - DWM(창 합성)과 백신 검사(trace 파일 쓰기 검사 등)도 "다른 프로세스"로 센다 — 결과 해석 때 그렇게 읽는다.
-- 측정 전 확인은 1초 sleep 대신 데움 프레임 동안 같은 값을 잰다(시간으로 기다리지 않는다). 데움은 120프레임이면서 시작부터 1초 이상이 될 때까지 프레임 경계에서 한 프레임씩 더 돈다(vsync가 꺼져 `Game`·`VirtualList`의 120프레임은 0.1–0.3 s라 250 ms 구간을 못 채운다). 측정 프레임 번호는 실제 데움 프레임 수에서 이어 가고, 결과 JSON 경우마다 `warmupFrames`로 적는다. 넘으면 측정 전에 거절한다.
+- 측정 전 확인은 1초 sleep 대신 데움 프레임 동안 같은 값을 잰다(sleep으로 기다리지 않고 프레임을 더 돈다). 장면 데움 120프레임이 1초보다 짧으면 1초가 될 때까지 장면 갱신 없는 빈 프레임(`windows.Step`·통지·표본만)을 더 돈다 — vsync가 꺼져 `Game`·`VirtualList`의 120프레임은 0.1–0.3 s라 250 ms 구간을 못 채운다. 빈 프레임은 장면 상태와 장면 프레임 번호를 바꾸지 않아 측정 첫 프레임의 장면 상태가 시간과 무관하다(크기끼리 같은 횟수 단언이 기대는 결정성). 부하를 읽지 못하는 플랫폼·기계는 늘리지 않는다(확인 창이 필요 없다). 빈 프레임 수는 결과 JSON 경우마다 `warmupIdleFrames`로 적는다. 넘으면 측정 전에 거절한다.
 - 표본 규칙(구간 경계·짧은 끝 구간·채운 구간 없음·한도 판정)은 UiBudgetAnalysis `BudgetCpuLoadWatch.h`의 누적기 `BudgetCpuLoadWatch`(`Start`·`Due`·`Sample`·`Finish` — 시간과 CPU 시간을 인자로 받는다)와 `BudgetCpuLoadExceedsLimit`에 두고 주입 값으로 시험한다(시간에 기대지 않음 — `UiBudgetAnalysis_CpuLoad*`). 실행기는 OS 값을 읽어 넘기고 거절(Busy·Error)만 한다.
-- UE 기준값 실행 스크립트도 같은 값을 PowerShell로 재서 기록한다(scratchpad 도구 — 저장소 밖).
+- UE 기준값 실행 스크립트도 같은 값을 PowerShell로 재서 기록한다(scratchpad 도구 — 저장소 밖). UE 쪽은 측정 전 확인이 없다: 창이 1920×1080이 된 때부터 측정 끝 표시까지(데움 120프레임과 측정 600프레임 전체)를 한 창으로 같은 250 ms 구간 최대와 평균을 내고 한도를 넘으면 그 기준값을 버리고 다시 잰다. UE 에디터 프로세스(UnrealEditor 전부)의 시간을 "이 프로세스"로 뺀다.
 
 #### UB3d 최종 측정
 

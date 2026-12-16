@@ -13,7 +13,8 @@ class TextLabel;
 
 namespace rocks::ui::budget {
 
-// 칸 수(10 × 10)와 칸마다 자기 그리기를 내는 Element 수(이름·값 글자, 진행 막대, 아이콘, 단추)다.
+// 칸 수(10 × 10)와 칸마다 자기 그리기를 내는 Element 수(이름·값 글자, 진행 막대, 단추 배경, 그 안
+// 아이콘)다.
 inline constexpr uint32 GameBudgetColumns = 10;
 inline constexpr uint32 GameBudgetRows = 10;
 inline constexpr usize GameBudgetElementsPerCell = 5;
@@ -25,9 +26,9 @@ inline constexpr double GameBudgetGpuTarget = 0.75;
 inline constexpr uint64 GameBudgetUpdatesPerSecond = 100;
 
 // Game 장면이다(Docs/Design/UiToolkit 50.2절 — 21.5절 고정 장면). UniformGrid 10 × 10 칸마다
-// 이름·값 TextLabel, ProgressBar, 아이콘 Image, 아이콘 단추 Button을 두어 보이는 Element 500개를
-// 만든다. 프레임마다 누적 분수로 초당 정확히 100번 칸 하나의 값 글과 진행률을 바꾼다(60 Hz 프레임
-// 기준).
+// 이름·값 TextLabel, ProgressBar, 아이콘 Image를 담은 아이콘 단추 Button(칸 왼쪽, 제 크기)을 두어
+// 보이는 Element 500개를 만든다. 프레임마다 누적 분수로 초당 정확히 100번 칸 하나의 값 글과
+// 진행률을 바꾼다(60 Hz 프레임 기준).
 class GameBudgetScene final : public BudgetScene {
 public:
     explicit GameBudgetScene(Allocator& allocator) noexcept;

@@ -39,6 +39,47 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
     return SpawnActorRecorded(history, world, ObjectTypeIdOf<T>(), params);
 }
 
+// 기록 Spawn의 준비 단계다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.15절 — UE
+// SpawnActorDeferred 뒤 FinishSpawning 전의 설정). function은 Constructed Actor(OnAwake 전 —
+// hook·Tick 없음)에 Component를 더하고(World::AddComponent), Actor를 Outer로 둔 일반 하위 객체를
+// 만들고(NewObject), 필드와 부가 데이터(40.6절)를 직접 쓴다. 그 안의 기록 진입점·명령·Transaction
+// 열기는 Busy로 돌아오고, 값 편집(EditObjects·EditField)은 기록되지 않고 Spawn을 Busy로 실패시킨다
+// (TransactionHistory::BeginSpawnPrepare). user는 function에 그대로 넘긴다. 실패를 돌려주면 Spawn이
+// 그 오류로 실패한다.
+struct SpawnPrepare {
+    Result<void> (*function)(World& world, ObjectHandle actor, void* user) noexcept = nullptr;
+    void* user = nullptr;
+};
+
+// 준비 단계가 있는 기록 Spawn이다(40.15절 — UE 새 지형 만들기처럼 FinishSpawning 전에 채워야 하는
+// Actor). 순서: 공통 검사 → 기록 자리 확보 → World::SpawnActorDeferred → 준비 구간에서 prepare →
+// FinishSpawning → 생성 기록 하나. 기록은 FinishSpawning 뒤 상태를 찍으므로 prepare가 만든
+// Component와 Actor 아래 일반 하위 객체가 모두 들어간다 — undo는 그 부분 트리째 없애고 redo는 같은
+// handle·이름·Outer·값·부가 byte로 되살린다(prepare를 다시 부르지 않는다, 기록은 prepare를 쥐지
+// 않는다). 열린 Transaction이 없으면 같은 순서로 기록 없이 만들고 Warning이다.
+//
+// 오류: prepare.function null InvalidArgument(아무것도 바꾸지 않는다), 공통 규칙의 오류, 기록 자리
+// 확보 실패(Spawn 전), SpawnActorDeferred의 오류, prepare의 오류, 준비 구간 값 편집 Busy,
+// FinishSpawning의 오류, 기록 할당 실패·hook이 Transaction을 닫음(prepare 없는 오버로드와 같다).
+// prepare·준비 구간·FinishSpawning이 실패하면 Actor를 파괴 요청하고(Component·일반 하위 객체가
+// 함께 끝난다) 기록 없이 바뀐 것으로 알린다(NoteUnrecorded — prepare가 바깥을 바꿨을 수 있다).
+//
+// 사용 예:
+//   Result<void> FillTerrain(World& world, ObjectHandle actor, void* user) noexcept;
+//   TransactionScope scope(editing.History(), "New Terrain");
+//   auto terrain = SpawnActorRecorded<Terrain>(editing.History(), world, {},
+//                                              SpawnPrepare{&FillTerrain, &desc});
+ROCKS_EDITORBACKEND_API Result<ObjectHandle>
+SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
+                   const SpawnParams& params, const SpawnPrepare& prepare) noexcept;
+
+template <class T>
+Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world,
+                                        const SpawnParams& params,
+                                        const SpawnPrepare& prepare) noexcept {
+    return SpawnActorRecorded(history, world, ObjectTypeIdOf<T>(), params, prepare);
+}
+
 // Actor들을 지우고 기록한다(17.3절 생명 주기 — undo는 같은 handle·이름·Level 순서로 되살린다).
 // 순서: 바깥에서 부분 트리를 가리키는 강한 참조와 서로 다른 삭제 루트 사이의 강한 참조를 null로
 // 끊어 기록하고(TransactionHistory::CutStrongReferences — World 장부 간선과 같은 루트 안 참조는

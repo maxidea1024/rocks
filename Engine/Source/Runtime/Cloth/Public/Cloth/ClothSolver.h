@@ -83,7 +83,11 @@ public:
     // 수명 동안 상수), teleportMode가 범위 밖이거나 velocityScale·maxRelativeVelocity가 음수·
     // 비유한이거나, externalCollisions가 잘못됐으면(연결 번호 범위 밖·같은 구, 비유한 값, 단위가
     // 아닌 상자 회전 — 11.7.1절) InvalidArgument. 외부 형상 목록을 만들 때의 할당 실패는
-    // OutOfMemory다. 오류면 아무것도 바꾸지 않는다.
+    // OutOfMemory다. 위 오류면 아무것도 바꾸지 않는다.
+    //
+    // 예외: 자기 충돌 구의 겹친 쌍 목록을 진행 중에 늘리지 못하면 그 substep은 구 반발 없이
+    // 진행하고, Step을 끝까지 마친 뒤 OutOfMemory를 돌려준다. 이때 상태와 결과는 이번 Step만큼
+    // 진행한 값이다(12.3.6절 — CXD26). 다음 Step은 다시 늘리기를 시도한다.
     //
     // 외부 충돌(frame.externalCollisions)은 Update 자리마다 다시 넣는다. 형상 수가 바뀌었거나 앞
     // Step 뒤에 AddCloth가 있었으면 그 천의 외부 충돌 시작 pose를 둔다(UE와 같다 — 수가 같고

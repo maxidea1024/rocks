@@ -39,14 +39,15 @@ struct SparksDiagnostic {
 
 // 마지막 Sparks compile의 진단 목록이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.119절 c1-D4 —
 // Message Log `Sparks` listing의 모델, 수명은 셸). compile 동안은 앞 목록을 보이고 새 목록을 따로
-// 모은다. 끝나면 Commit이 바꾼다. 취소했거나 build result 없이 끝난 compile(인자 오류·러너 예외·
-// 도구 충돌 — 32.115절 N4)은 Abandon으로 앞 목록을 둔다.
+// 모은다. 끝나면 Commit이 바꾼다. 취소했거나 build result 없이 실패한 compile(인자 오류·러너
+// 예외·도구 충돌 — 32.115절 N4)은 Abandon으로 앞 목록을 둔다. 성공했는데 build result가
+// 없으면(패키지 없음 — 러너가 도구를 돌지 않았다) 빈 목록을 Commit한다(32.121절 N1).
 //
 // 사용 예(셸 저장 compile):
 //   list.BeginCompile();
 //   ... 진단 줄마다: if (!list.Add(output.Diagnostic())) { /* 원인 로그 */ }
 //   ... Unparsed 줄·build result 수 불일치: list.MarkIncomplete();
-//   ... 끝: cancelled || !output.SawBuildResult() ? list.Abandon() : list.Commit();
+//   ... 끝: cancelled || (!output.SawBuildResult() && !succeeded) ? list.Abandon() : list.Commit();
 //   ... 패널: if (list.Version() != seen) { /* 다시 그림 */ }
 //
 // 스레드: 한 스레드(셸 UI 스레드)에서 쓴다.
