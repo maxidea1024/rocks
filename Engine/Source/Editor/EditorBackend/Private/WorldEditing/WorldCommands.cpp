@@ -7,12 +7,15 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
 #include <World/Component.generated.h>
 #include <World/Component.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 namespace rocks::editor {
 
@@ -108,6 +111,38 @@ bool FindComponentOwner(World& world, ObjectHandle component, uint32 index, Obje
     return true;
 }
 
+// WorldSettings 거부 Warning 원문이다(41장 41.5절 2 — 삭제는 UE CanDeleteSelectedActor 문구).
+constexpr char UndeletableWorldSettingsText[] = "Can't delete or replace a level's world settings.";
+constexpr char UnspawnableWorldSettingsText[] =
+    "A level's world settings are created with the level and can't be spawned.";
+constexpr char NoWorldSettingsComponentsText[] =
+    "Can't add components to a level's world settings.";
+
+// 명령 대상 Actor의 WorldSettings 판정이다.
+enum class SettingsTargetCheck : uint8 {
+    NotSettings,
+    // InvalidTarget 거부를 채웠다(부르는 쪽이 Warning을 남긴다).
+    Settings,
+    // 판정 오류로 Failed를 채웠다("아님"으로 바꾸지 않는다 — 41장 41.5절 0).
+    Failed
+};
+
+SettingsTargetCheck CheckSettingsTarget(World& world, ObjectHandle actor, uint32 index,
+                                        CommandResult& result) noexcept {
+    auto settings = IsWorldSettingsActor(world, actor);
+    if (!settings) {
+        Fail(result, settings.Error());
+        return SettingsTargetCheck::Failed;
+    }
+
+    if (settings.Value()) {
+        Reject(result, CommandIssue::InvalidTarget, index, ErrorCode::InvalidArgument);
+        return SettingsTargetCheck::Settings;
+    }
+
+    return SettingsTargetCheck::NotSettings;
+}
+
 // 소유 Actor를 지우지 않는 Component가 지울 수 있는 것인지다. 루트·선언 subobject면
 // InvalidTarget이다 (17장 삭제 규칙 — 선택을 바꾸기 전에 거른다).
 bool CheckDeletableComponent(World& world, ObjectHandle component, ObjectHandle owner, uint32 index,
@@ -143,12 +178,24 @@ CommandResult WorldCommands::SpawnActor(const CommandHeader& header, TypeId type
                                         const SpawnParams& params, bool select) noexcept {
     CommandResult result = StartResult(header);
     WorldDocument* document = nullptr;
-    if (!CheckWorldDocument(documents_, header, document, result) ||
-        !CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+    if (!CheckWorldDocument(documents_, header, document, result)) {
         return result;
     }
 
+    // Level의 WorldSettings는 World가 Level과 함께 만든다(41장 41.5절 2 — 떠도는 WorldSettings는
+    // 고를 수도 지울 수도 없다). 모르는 형은 아래 생성이 거부한다.
     TransactionHistory& history = document->History();
+    auto settingsType = history.Registry().Types().IsA(type, ObjectTypeIdOf<WorldSettings>());
+    if (settingsType && settingsType.Value()) {
+        Log::Warning(LogEditorBackend, UnspawnableWorldSettingsText);
+        Reject(result, CommandIssue::InvalidValue, NoTargetIndex, ErrorCode::InvalidArgument);
+        return result;
+    }
+
+    if (!CheckStructuralEntry(*document, result) || CheckRevision(header, *document, result)) {
+        return result;
+    }
+
     auto begun = history.Begin(SpawnActorTitle);
     if (!begun) {
         Fail(result, begun.Error());
@@ -188,6 +235,16 @@ CommandResult WorldCommands::AddComponent(const CommandHeader& header, ObjectHan
 
     if (!world.HasActor(actor)) {
         Reject(result, CommandIssue::InvalidTarget, 0);
+        return result;
+    }
+
+    // WorldSettings에는 Component를 붙이지 않는다(41장 41.5절 2 — UE Details에도 없다).
+    const SettingsTargetCheck check = CheckSettingsTarget(world, actor, 0, result);
+    if (check == SettingsTargetCheck::Settings) {
+        Log::Warning(LogEditorBackend, NoWorldSettingsComponentsText);
+    }
+
+    if (check != SettingsTargetCheck::NotSettings) {
         return result;
     }
 
@@ -254,6 +311,19 @@ CommandResult WorldCommands::DestroyObjects(const CommandHeader& header,
         }
 
         const bool actor = world.HasActor(object);
+        // Level의 WorldSettings는 지우지 않는다 — 일부만 지워지지 않게 쓰기 전에 전체를 본다(41장
+        // 41.5절 2, UE CanDeleteSelectedActor).
+        if (actor) {
+            const SettingsTargetCheck check = CheckSettingsTarget(world, object, index, result);
+            if (check == SettingsTargetCheck::Settings) {
+                Log::Warning(LogEditorBackend, UndeletableWorldSettingsText);
+            }
+
+            if (check != SettingsTargetCheck::NotSettings) {
+                return result;
+            }
+        }
+
         Result<void> pushed = actor ? actors.TryPushBack(object) : others.TryPushBack(index);
         if (pushed && actor) {
             auto inserted = actorSet.Add(object);
