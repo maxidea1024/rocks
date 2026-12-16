@@ -203,8 +203,9 @@ public abstract class TestsModule : ModuleRules
         // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
-        ["EditorFramework"] = ["AssetTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
-            "WorldTestFixtures"],
+        // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
+        ["EditorFramework"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld",
+            "SparksCompiler", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -226,7 +227,8 @@ public abstract class TestsModule : ModuleRules
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
-        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5).
+        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5). The World Settings panel tests
+        // (section 41.3) open levels with the EditorBackend level session test support.
         ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4).

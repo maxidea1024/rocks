@@ -20,14 +20,16 @@ namespace rocks {
 // 없다(2.5절). 프로젝트는 파생 클래스로 필드를 더하고 설정 WorldClassesSettings로 고른다(2.6절).
 // 유효 WorldSettings는 World::WorldSettingsActor로 얻는다(예약 → 주 Level → persistent Level).
 //
-// root Component가 없어 Transform이 없다. 배치 목록에 나오지 않는다(NotPlaceable).
+// root Component가 없어 Transform이 없다. 배치 목록에 나오지 않는다(NotPlaceable). Inspector는
+// Actor 일반 범주(Actor·Activation)를 보이지 않는다(UE hidecategories — 2.2절, 파생은
+// ShowCategories로 되살린다).
 //
 // 사용 예(유효 것 읽기):
 //   auto value = world.WithWorldSettings<MyWorldSettings>(
 //       [](MyWorldSettings& settings) noexcept { return settings.killZ; });
 //
 // 스레드: World의 게임 스레드 전용이다.
-ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable)
+ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Actor;Activation")
 class ROCKS_WORLD_API WorldSettings : public Actor {
     ROCKS_GENERATED_BODY()
 

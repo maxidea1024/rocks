@@ -4,7 +4,7 @@
 
 Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 5장(WT4)의 Strata 몫이다. 40장 단계 표의 WSP1·WSP1b를 이 장이 자세히 정한다. 40장이 500줄 한도에 가까워 장을 따로 둔다. 배치·문구·조작 흐름은 UE 5.8 그대로다.
 
-상태: 개정 1(2026-12-17 — 초판, 단계 WSP1a–WSP1d).
+상태: 개정 2(2026-12-17 — WSP1a 구현에 맞춘 이름·범주 숨김·캡처 알림 숨김).
 
 ### 41.1 확인한 사실
 
@@ -35,7 +35,8 @@ Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 
 1. **`WorldSettingsPanel`(Inspector 비공개, 새 파일).** `ui::Element` + `EditorLevelSessionListener`.
    - 내용은 `InspectorView` 하나다: `lockable = false`(이름 줄 없음 — UE `HideNameArea`), `valueColumnRatio = 0.5`(UE `ColumnWidth`), `viewId = "WorldSettings"`(펼침 기억 키), 보기 상태·배치·값 칸·사용자 설정은 모듈 것.
    - `Follow()`: 레벨이 없으면 `ShowMessage("No level is open")`(Details 패널과 같은 글). 있으면 `SetTargets({document, &session.Commands(), {world.WorldSettingsActor()}})`다. 유효 WorldSettings가 null이면(코드로 만든 비주 Level만 — 2.4절) 빈 보기다.
-   - 읽기 전용: `session.IsReadOnly()`면 `commands = nullptr`(모든 행 읽기 전용 — 29장 STD110).
+   - 읽기 전용: `session.IsReadOnly()`면 `commands = nullptr`(모든 행 읽기 전용 — 29장 STD110). 레벨을 연 뒤 읽기 전용이 되면 다음 다시 걸기까지 행은 편집 가능하게 보이지만 쓰기는 문서가 거부한다(Details와 같다).
+   - 범주: `WorldSettings` 클래스가 `HideCategories = "Actor;Activation"`을 단다(UE `AWorldSettings` hidecategories의 Actor·Advanced… 대응 — Rocks Actor 범주 `Actor`(Entity Guid·Label·Tags)와 Rocks 고유 `Activation`(enabled)). 파생 클래스는 상속하고 `ShowCategories`로 되살린다(EditorMetadata 2.9절).
    - 구독: 레벨이 열릴 때 그 World에 `AddWorldSettingsListener`. 레벨이 바뀌면 옛 World는 이미 사라졌으므로(세션이 닫은 뒤 알린다) 풀지 않고 잊는다. 부서질 때 같은 세대의 World가 살아 있으면 뗀다(`Generation()`과 `GetWorld()`가 같을 때). listener는 다음 프레임에 한 번 다시 건다(콜백 안에서 격자를 다시 짓지 않는다 — 보기 다시 읽기와 같은 규칙).
 2. **`InspectorViewArgs::valueColumnRatio`(공개, 기본 `ui::PropertyGridValueColumnRatio`).** 격자 `Args::valueRatio`로 넘긴다. 범위 밖(0 이하·1 이상·NaN)은 `Initialize`가 InvalidArgument다.
 3. **패널 등록(Inspector 모듈 Startup).**
@@ -44,14 +45,14 @@ Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 
    - Settings 콤보 메뉴 항목: `ShellToolBarSettingsMenuName`·`ShellToolBarSettingsMenuSection`에 name `WorldProperties`, label "World Settings", 툴팁 "Displays the world settings", 아이콘 `Engine/Content/Editor/Icons/Toolbar/WorldSettings.svg`(새 SVG — 지구 + 톱니, 16×16, 흰 선 1.3 — 다른 툴바 아이콘과 같은 꼴), `insert = First`(UE 첫 항목). 실행은 `OpenPanel("WorldSettings")`, 실패는 Warning.
    - 패널 탭 아이콘은 두지 않는다(셸 패널에 아이콘 칸이 아직 없다 — 다른 패널과 같음).
 4. **프로젝트 WorldSettings 클래스.**
-   - World 모듈 `WorldClassesSettings.h`: `struct WorldSettingsClassFailure { ClassReferenceTextFailure parse; bool uninspectable; bool abstract; }`와 `Result<TypeId> ResolveWorldSettingsClass(TypeRegistry& types, StringView className, WorldSettingsClassFailure* failure)`. 빈 이름·빈 TypeId 결과는 `WorldSettings`다. 오류: 형식·미등록·파생 아님은 파서 오류(이유 `parse`), 스키마를 못 얻음은 그 오류(`uninspectable`), 추상 InvalidArgument(`abstract`). 로그는 남기지 않는다.
+   - World 모듈 `WorldSettingsClassResolve.h`(새 파일): `struct WorldSettingsClassFailure { ClassReferenceTextFailure parse; bool uninspectable; bool abstract; }`와 `Result<TypeId> ResolveWorldSettingsClass(TypeRegistry& types, StringView className, WorldSettingsClassFailure* failure)`, 이유 글 `WorldSettingsClassFailureReason(failure)`. 빈 이름·빈 TypeId 결과는 `WorldSettings`다. 오류: 형식·미등록·파생 아님은 파서 오류(이유 `parse`), 스키마를 못 얻음은 그 오류(`uninspectable`), 추상 InvalidArgument(`abstract`). 로그는 남기지 않는다.
    - `Engine::ResolveWorldSettingsClass`는 설정을 찾고 이 함수를 불러 지금 문구로 로그를 남긴다(동작 같음).
-   - 셸(`EditorFrameworkModule` 시작 — 레벨·에셋 세션을 만들기 전, 게임 모듈 타입 등록 뒤): 설정 문맥의 `WorldClassesSettings`를 찾아 풀고 두 config의 `worldSettingsType`에 넣는다. 실패는 D3(Error "The WorldSettings class '{Name}' could not be resolved: {Reason} ({Error}); new and repaired levels use WorldSettings" + 오류 알림 "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings.").
+   - 셸(`ShellWorldSettingsClass` — `ShellAssets::Open`이 에셋·레벨 세션을 만들기 전, 게임 모듈 타입 등록 뒤): 설정 문맥의 `WorldClassesSettings`를 찾아 풀고 두 config(에셋 세션·`ShellLevels` 레벨 세션)의 `worldSettingsType`에 넣는다. 알림은 셸 알림이 붙은 뒤 `NotifyIfFailed` 한 번이다. 실패는 D3(Error "The WorldSettings class '{Name}' could not be resolved: {Reason} ({Error}); new and repaired levels use WorldSettings" + 오류 알림 "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings.").
 5. **시험.**
-   - EditorTests(Inspector): `WorldSettingsPanel_FollowsLevel`(레벨 없음 안내 → 열면 대상이 유효 WorldSettings, 이름 줄 없음, 값 열 0.5), `WorldSettingsPanel_EditsUndo`(행 값 바꾸기 → Transaction·undo·다시 보임), `WorldSettingsPanel_ReadOnly`(읽기 전용 레벨이면 쓰기 없음), `WorldSettingsPanel_ListenerRebinds`(listener 알림 → 다음 프레임에 새 handle), `InspectorView_ValueColumnRatio`(0.5 반영·범위 밖 InvalidArgument).
-   - WorldTests: `WorldClasses_ResolveSettingsClass`(빈 이름·도구 이름·TypeId 글·미등록·파생 아님·추상 — 이유 칸).
-   - EditorTests(EditorFramework): `ShellWorldSettingsClass_Resolves`(설정 값이 두 config에 들어감)·`ShellWorldSettingsClass_FallsBackWithNotice`(Error 로그·알림 하나·WorldSettings).
-   - self-test: Inspector 모듈 검사가 Settings 메뉴 첫 항목 `WorldProperties`를 보고, 패널이 처음 닫혀 있는지(셸 규칙), 항목 실행으로 열려 Inspector 묶음에 들어가는지, 대상이 유효 WorldSettings인지, 행 하나를 바꾸고 undo하는지 본다. 캡처 `WorldSettings.ppm`(사람 눈 대신 직접 화면 확인).
+   - EditorTests(Inspector): `WorldSettingsPanel_FollowsLevel`(레벨 없음 안내 → 열면 대상이 유효 WorldSettings, 이름 줄 없음, 값 열 0.5), `WorldSettingsPanel_EditsUndo`(행 값 바꾸기 → Transaction·undo·다시 보임), `WorldSettingsPanel_ReadOnly`(읽기 전용 레벨이면 쓰기 없음), `WorldSettingsPanel_ListenerRebinds`(listener 알림 → 다음 프레임에 새 handle), `WorldSettingsPanel_ListenerWaitsForFrame`(화면 트리 안이면 콜백 뒤 앞 handle, 다음 프레임에 새 handle), `InspectorView_ValueColumnRatio`(0.5 반영·범위 밖 InvalidArgument), `ShellExtensions_PanelToolTipReachesTheRegistry`(확장 등록부가 툴팁을 등록부로 넘김).
+   - WorldTests: `WorldSettings_ResolveClassText`(빈 이름·도구 이름·TypeId 글·미등록·파생 아님·추상 — 이유 칸).
+   - EditorTests(EditorFramework): `ShellWorldSettingsClass_ResolvesProjectValue`(설정 없음·빈 값·파생 클래스)·`ShellWorldSettingsClass_FallsBackWithError`(미등록·추상·파생 아님 → Error 로그 하나·WorldSettings).
+   - self-test: 셸 Settings 메뉴 검사가 콤보를 열어 캡처(`ToolBarSettingsMenu.ppm` — 첫 항목과 아이콘)하고, World Settings 패널이 등록돼 있으면 처음 닫혀 있다가 첫 행 실행으로 열리는지 본 뒤 다시 닫는다(확장 검사가 처음 상태를 본다). 패널 검사(Inspector 모듈)는 Settings 메뉴 첫 항목 `WorldProperties`, Inspector와 같은 탭 묶음(탭 머리의 부모가 같음), 이름 줄 없음·값 열 0.5, 레벨 없음 안내, 대상이 유효 WorldSettings인지, 행 하나를 바꾸고 undo하는지 본다. 캡처 `WorldSettings.ppm`(사람 눈 대신 직접 화면 확인). 셸 패널 캡처는 찍는 동안 주 창 알림 층을 숨긴다(앞 검사가 남긴 토스트가 오른쪽 패널을 덮었다 — 모든 패널 캡처에 같다).
 
 ### 41.4 WSP1b — 아웃라이너 World 줄
 
@@ -80,3 +81,4 @@ UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" �
 | 개정 | 날짜 | 내용 |
 | --- | --- | --- |
 | 1 | 2026-12-17 | 초판: 확인한 사실, 결정 D1–D6, 단계 WSP1a(패널·여는 길·프로젝트 클래스)·WSP1b(World 줄)·WSP1c(선택·삭제·후보)·WSP1d(World Override — 뒤) |
+| 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험 |

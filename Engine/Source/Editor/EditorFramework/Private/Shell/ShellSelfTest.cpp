@@ -44,6 +44,7 @@
 #include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 
 #include <Core/AtomicFileWrite.h>
 #include <Core/Math/MathUtility.h>
@@ -78,6 +79,7 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
@@ -144,6 +146,8 @@ constexpr StringView NewLevelDialogFileName = "NewLevelDialog.ppm";
 constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
 // Add 메뉴 열림 캡처다(36장 36.4절 — PA3b).
 constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
+// Settings 콤보 메뉴 열림 캡처다(41장 41.3절 5 — 첫 항목 World Settings와 그 아이콘).
+constexpr StringView ToolBarSettingsMenuFileName = "ToolBarSettingsMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // Message Log 패널 캡처와 검사 listing이다(ScriptRuntime 32.126절 d3-D6 EI6f4d3b).
@@ -1919,6 +1923,72 @@ void CheckNewLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiW
            "cancelling New Level closes the dialog without creating a level");
 }
 
+// root 아래 처음 그린 메뉴 행이다(없으면 null — 행 안으로는 들어가지 않는다).
+ui::MenuRow* FindFirstSettingsMenuRow(ui::Element* root) noexcept {
+    if (root == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* row = ui::ElementCast<ui::MenuRow>(root); row != nullptr) {
+        return row;
+    }
+
+    for (usize i = 0; i < root->ChildCount(); ++i) {
+        if (ui::MenuRow* found = FindFirstSettingsMenuRow(root->ChildAt(i)); found != nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// Settings 콤보 메뉴 검사다(41장 41.3절 5): 콤보를 열면 메뉴가 그려지고(캡처 ToolBarSettingsMenu
+// .ppm — 기능 모듈이 더한 첫 항목 World Settings와 아이콘을 눈으로 본다), World Settings 패널이
+// 등록돼 있으면 첫 행 실행이 그 패널을 연다(닫힌 탭 — 확인 뒤 다시 닫아 확장 검사가 처음 상태를
+// 본다).
+void CheckSettingsMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       PanelRegistry& panels, ShellToolBar& toolBar, const auto& expect) noexcept {
+    auto* combo = toolBar.Settings() != nullptr
+                      ? ui::ElementCast<ui::ToolBarComboButton>(toolBar.Settings()->BlockElement(0))
+                      : nullptr;
+    const bool opened =
+        combo != nullptr && combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the Settings menu opens");
+    ShellImage image(allocator);
+    if (menu != nullptr && Capture(windows, primary, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Settings menu is drawn");
+        expect(WriteCapture(allocator, image, ToolBarSettingsMenuFileName),
+               "the Settings menu capture is written");
+    } else {
+        expect(false, "the Settings menu is captured");
+    }
+
+    const bool worldSettings = panels.IsRegistered(ShellWorldSettingsPanelId);
+    if (menu != nullptr && worldSettings) {
+        ui::MenuRow* first = FindFirstSettingsMenuRow(menu);
+        expect(first != nullptr && !panels.IsOpen(ShellWorldSettingsPanelId),
+               "the World Settings panel starts closed under the Settings menu entry");
+        if (first != nullptr) {
+            first->Invoke();
+        }
+
+        expect(DrawShellFrames(windows) && panels.IsOpen(ShellWorldSettingsPanelId),
+               "the first Settings menu entry opens the World Settings panel");
+        expect(panels.Close(ShellWorldSettingsPanelId).IsOk() && DrawShellFrames(windows) &&
+                   !panels.IsOpen(ShellWorldSettingsPanelId),
+               "the World Settings panel closes again");
+    }
+
+    if (combo != nullptr) {
+        combo->Close();
+        expect(!combo->IsOpen() && DrawShellFrames(windows), "the Settings menu closes");
+    }
+}
+
 // Add 메뉴 검사다(36장 36.4절 — PA3a): Add 메뉴 첫 묶음이 Get Content이고 그 항목이 Import Content
 // 동작이며, 툴바 채우기 문맥의 LevelEditorMenuContext와 패널 셸 재료가 셸 레벨·타입·Tryout 상태를
 // 가리킨다(Tryout 중 참인지는 Tryout 검사가 본다 — 같은 객체).
@@ -2513,15 +2583,30 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
 
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
     // 캡처는 검사 중인 패널이 든 창을 찍는다(새 창에 열린 패널 — 20.12절 STD167, 그 밖에는 주 창).
+    // 앞 검사가 남긴 알림 토스트(주 창 알림 층)는 캡처 동안 숨긴다 — 오른쪽 패널을 덮는다(41.3절
+    // 5).
     const ui::Element* gallerySubject = nullptr;
-    const auto capture = [&allocator, &windows, &primary, &extensions,
-                          &gallerySubject](StringView fileName) noexcept {
+    const auto capture = [&allocator, &windows, &primary, &extensions, &gallerySubject,
+                          &content](StringView fileName) noexcept {
         ShellImage image(allocator);
         const ui::Element* subject =
             extensions.CheckSubject() != nullptr ? extensions.CheckSubject() : gallerySubject;
-        return DrawShellFrames(windows) &&
-               Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
-               WriteCapture(allocator, image, fileName);
+        ui::NotificationList* toasts = content.notifications.Get();
+        const ui::Visibility shown =
+            toasts != nullptr ? toasts->GetVisibility() : ui::Visibility::Visible;
+        if (toasts != nullptr) {
+            toasts->SetVisibility(ui::Visibility::Collapsed);
+        }
+
+        const bool captured =
+            DrawShellFrames(windows) &&
+            Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
+            WriteCapture(allocator, image, fileName);
+        if (toasts != nullptr) {
+            toasts->SetVisibility(shown);
+        }
+
+        return captured;
     };
     // 패널 검사가 연 대화상자는 활성 모달 창이다(36장 36.3절 23 — Advanced Copy 보고).
     const auto captureModal = [&allocator, &windows](StringView fileName) noexcept {
@@ -2695,6 +2780,7 @@ int32 RunShellSelfTest(
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);
     CheckAddMenu(allocator, windows, primary, panels, toolBar, menus, levels, tryout, expect);
+    CheckSettingsMenu(allocator, windows, primary, panels, toolBar, expect);
     CheckSparksDictionary(allocator, sparksDictionary, settings, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, assetWindows,
                 scratchProject, selfTestType, expect);

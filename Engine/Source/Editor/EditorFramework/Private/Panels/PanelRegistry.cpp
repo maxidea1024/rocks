@@ -61,6 +61,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     Entry& entry = *made.Value();
     Result<void> copied = entry.id.TryAssign(desc.id);
     entry.displayName = Move(desc.displayName);
+    entry.toolTip = Move(desc.toolTip);
     if (copied) {
         copied = entry.owner.TryAssign(desc.owner);
     }
@@ -349,6 +350,11 @@ StringView PanelRegistry::IdAt(usize index) const noexcept {
 const Text& PanelRegistry::DisplayNameAt(usize index) const noexcept {
     static const Text None;
     return index < entries_.Size() ? entries_[index]->displayName : None;
+}
+
+const Text& PanelRegistry::ToolTipAt(usize index) const noexcept {
+    static const Text None;
+    return index < entries_.Size() ? entries_[index]->toolTip : None;
 }
 
 } // namespace rocks::editor
