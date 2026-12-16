@@ -73,7 +73,10 @@ void ConeCall(BenchFunctionEmitter& function, const ConeCase& test,
     function.SetInt(call, "Angle Input", test.angleInput);
     function.SetBool(call, "Enable Cone Axis Rotation", test.rotation);
     function.SetBool(call, "Enable Flattened Endcaps", test.endcaps);
-    function.SetBool(call, "Enable Random Position", test.random);
+    if (test.randomStored) {
+        function.SetBool(call, "Enable Random Position", test.random);
+    }
+
     function.SetInt(call, "Evaluation Type", 0);
     function.SetBool(call, "Fixed Random Seed", test.fixedSeed);
     function.SetBool(call, "Override Seed", test.fixedSeed);
@@ -265,6 +268,20 @@ TEST(PlumeCook_ConeSphereStaticCombinations) {
                 }
             }
         }
+    }
+}
+
+// 값을 저장하지 않은 static 핀은 피호출 Input 기본값이다: Enable Random Position의 UE
+// StaticSwitchDefaultValue는 1이라(06.12.15절 static 기본값 규칙) 무작위 위치 golden과 같다.
+// 기본값이 0이면 무작위 호출이 없는 길이 되어 다르다.
+TEST(PlumeCook_ConeSphereStaticDefault) {
+    ConeBatch batch;
+    for (const bool endcaps : {false, true}) {
+        ConeCase test = ConeUnitCase(ConeDegrees);
+        test.random = true;
+        test.randomStored = false;
+        test.endcaps = endcaps;
+        batch.Add(test);
     }
 }
 
