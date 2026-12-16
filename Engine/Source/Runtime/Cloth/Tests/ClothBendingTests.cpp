@@ -724,12 +724,14 @@ TEST(ClothBending_RuntimeChanges) {
             CHECK(solver.Positions(0)[i] == BendingTestFolded[i]);
         }
 
+        ClothRuntimeSettings runtime = solver.RuntimeSettings(0).Value();
         if (variant == 0) {
-            data.config.bendingStiffnessWeighted = ClothWeightedValue{1.0f, 1.0f};
+            runtime.bendingStiffness = ClothWeightedValue{1.0f, 1.0f};
         } else {
-            data.config.bucklingRatio = 1.0f;
+            runtime.bucklingRatio = 1.0f;
         }
 
+        REQUIRE(solver.SetRuntimeSettings(0, runtime));
         REQUIRE(solver.Step(frame));
         CHECK(BendingTestSolverAngle(solver) < BendingTestHalfPi - MovedMargin);
     }

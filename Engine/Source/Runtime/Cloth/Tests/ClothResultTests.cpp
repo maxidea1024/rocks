@@ -337,6 +337,8 @@ TEST(ClothResult_TetherDirtyConfirm) {
     REQUIRE(ResultTestCloth(data, allocator, 1));
     ClothSolverCloth cloth(allocator);
     cloth.data = &data;
+    // tetherScale은 실행 중 설정 값이다(13.6.1절 — interactor가 바꾼다).
+    cloth.config = data.config;
     ClothSolverFrame frame;
     // 이 시험 값은 smoothing 없는 delta 기준이다(10.2.2절).
     frame.timeStepSmoothing = false;
@@ -356,7 +358,7 @@ TEST(ClothResult_TetherDirtyConfirm) {
     cloth_solver::UpdateClothScales(cloth, frame, true);
     CHECK(cloth.tetherMeshScale == 1.0f);
     // tetherScale을 바꾸면 delta 0 Update 자리가 적용하고, 확정 전이라 다음 진행도 적용한다.
-    data.config.tetherScale = ClothWeightedValue{2.0f, 2.0f};
+    cloth.config.tetherScale = ClothWeightedValue{2.0f, 2.0f};
     frame.meshScale = 4.0f;
     cloth_solver::UpdateClothScales(cloth, frame, false);
     CHECK(cloth.tetherMeshScale == 4.0f);
@@ -368,12 +370,12 @@ TEST(ClothResult_TetherDirtyConfirm) {
     CHECK(cloth.tetherMeshScale == 5.0f);
     // A → delta 0 자리에서 B 적용 → A로 되돌림 → 진행: UE dirty가 남아 진행 Step의 meshScale을 다시
     // 적용한다.
-    data.config.tetherScale = ClothWeightedValue{3.0f, 3.0f};
+    cloth.config.tetherScale = ClothWeightedValue{3.0f, 3.0f};
     frame.meshScale = 7.0f;
     cloth_solver::UpdateClothScales(cloth, frame, false);
     CHECK(cloth.tetherMeshScale == 7.0f);
     CHECK(!cloth.tetherScaleConfirmed);
-    data.config.tetherScale = ClothWeightedValue{2.0f, 2.0f};
+    cloth.config.tetherScale = ClothWeightedValue{2.0f, 2.0f};
     frame.meshScale = 8.0f;
     cloth_solver::UpdateClothScales(cloth, frame, true);
     CHECK(cloth.tetherMeshScale == 8.0f);
