@@ -400,6 +400,8 @@ void ShellSparksEditScripts::ApplyChanges(EditorLevelSession* level) noexcept {
         (void)session.DrainEditChanges();
         host_->Collect();
         // 끝낼 World가 없으니 그 자리에서 다시 세운다(32.128절 S2·리뷰 N2 — "다시 열기" 알림 없음).
+        // 묶이지 않은 session의 적용은 지금 Unsupported를 내지 않는다(모듈 더하기·빼기도 성공) —
+        // session 계약이 바뀌면 이 경로가 받는다(재리뷰 nit).
         if (unsupported && !closing_) {
             Rebuild();
         }
