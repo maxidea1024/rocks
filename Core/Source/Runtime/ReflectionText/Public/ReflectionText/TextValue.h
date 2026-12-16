@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Object/PropertyBagTypes.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ReflectionText/TextCodecOptions.h>
@@ -18,7 +19,12 @@
 //   도구 이름·TypeId(null `none`) / Array·StaticArray·Set 쉼표 목록(빈 값 = 빈 컨테이너) / Map
 //   `k:v` 쉼표 목록 / Optional 내부 표기(struct 내부는 `{}` — unset은 대입 종류 Unset) / struct
 //   `{}`(기본값) / InstancedStruct 타입 도구 이름(그 struct 기본 값으로 형 바꾸기 — 멤버는 경로
-//   `<f>.<m>=v`), 비우기 `none`(리플렉션 B9j).
+//   `<f>.<m>=v`), 비우기 `none`(리플렉션 B9j) / PropertyBag `bag(<이름>[#<id>]:<형식>[=<값>],…)`
+//   (서술을 통째로 바꾸고 단일 값을 대입 — 멤버는 경로 `<f>.<이름>=v`), 비우기 `bag()`(리플렉션
+//   B9n3b — 28.5절. id는 이름에서 만든 id와 다를 때만 쓴다. 형식 철자 `Bool`·`Int8`…`UInt64`·
+//   `Float32`·`Float64`·`Name`·`String`·`Text`·`Enum<T>`·`Struct<T>`·`Object<T>`·`SoftObject<T>`·
+//   `Class<T>`·`Array<…>`·`Set<…>`·`Map<K,V>`, T는 도구 이름 또는 36자·32자 TypeId — enum은
+//   TypeId만).
 //
 // 목록 escape 표(codec 전체에 하나 — TextListEscapeCharacters): 목록 원소 안의 `,`·`;`는 `\,`·`\;`,
 // Map 항목은 처음 나오는 escape되지 않은 `:`에서 나누고 키 안의 `:`만 `\:`로 쓴다(값 안의 `C:\x`는
@@ -87,7 +93,11 @@ enum class TextValueShape : uint8 {
     Entries,
     // InstancedStruct 자리의 형 바꾸기(리플렉션 B9j — 텍스트는 타입 도구 이름, single.guid = 그
     // struct ID로 그 struct 기본 값을 만든다) 또는 비우기(텍스트 `none`, single.guid = 0).
-    InstancedType
+    InstancedType,
+    // PropertyBag 자리의 서술 바꾸기(리플렉션 B9n3b — descs = 새 서술, values[i] = descs[i]의 값,
+    // 값을 주지 않은 항목은 present가 false). descs가 비면 비우기다. id가 0인 서술은 적용할 때
+    // 정한다(지금 묶음의 같은 이름 서술 id, 없으면 PropertyBagLayouts::IdFromName).
+    PropertyBag
 };
 
 // 값 텍스트 하나를 읽은 값, 또는 텍스트로 쓸 값이다. FieldValue는 allocator를 빌린다(값보다 오래
@@ -95,7 +105,7 @@ enum class TextValueShape : uint8 {
 class TextValue {
 public:
     explicit TextValue(Allocator& allocator) noexcept
-        : single(allocator), elements(allocator), values(allocator) {
+        : single(allocator), elements(allocator), values(allocator), descs(allocator) {
     }
 
     TextValue(TextValue&&) noexcept = default;
@@ -110,12 +120,15 @@ public:
         single.present = true;
         elements.Clear();
         values.Clear();
+        descs.Clear();
     }
 
     TextValueShape shape = TextValueShape::Empty;
     FieldValue single;
     Array<FieldValue> elements;
     Array<FieldValue> values;
+    // PropertyBag 모양의 서술 목록이다(그 밖의 모양에서는 비어 있다).
+    Array<PropertyBagPropertyDesc> descs;
 };
 
 // 텍스트 codec 호출 하나의 문맥이다: 옵션(용도·resolver·Name pool·한도), TypeRegistry(enum·ClassRef

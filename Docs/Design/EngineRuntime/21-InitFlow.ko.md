@@ -27,8 +27,9 @@
 | 3 | 첫 LocalPlayer 생성 → LocalPlayer Subsystem 초기화 | `LocalPlayer.Added`, `LpSubsystem.Initialize` |
 | 4 | Engine Running·PostEngineInit 모듈 시작 뒤 `OnEngineReady` → `StartGameInstance` → 기본 맵 `OpenWorld` | `OpenWorld(begin)` |
 | 5 | World 생성·`Initialize`: WorldSubsystem `Initialize` → `PostInitialize` | `WorldSubsystem.Initialize`, `.PostInitialize` |
-| 6 | GameDirector 선택·`SpawnActorDeferred` → `InitGame` → `FinishSpawning`(`OnFrameworkPreAwake`: GameState spawn — GameState는 자기 `OnFrameworkPostAwake`에서 등록 → Director `OnAwake`) | `Director.InitGame`, `GameState.Awake`, `Director.Awake` |
-| 7 | 배치 Actor `populate`(PlayerStart, 배치 Pawn — `autoPossessAi`면 AiController spawn·Possess) | `Actor.Awake`…, `AiController.Possess` |
+| 5a | 맵 `prepare`가 있으면 맵 Level 준비(편입 전 `PreparedLevel`) → `ReserveMainLevel`(유효 WorldSettings = 맵의 것 — 18.5절) | `Map.Prepare` |
+| 6 | GameDirector 선택(19.3절 — 여는 쪽 지정 → 맵 `directorOverride` → 프로젝트 기본)·`SpawnActorDeferred` → `InitGame` → `FinishSpawning`(`OnFrameworkPreAwake`: GameState spawn — GameState는 자기 `OnFrameworkPostAwake`에서 등록 → Director `OnAwake`) | `Director.InitGame`, `GameState.Awake`, `Director.Awake` |
+| 7 | 배치 Actor `populate`(prepared를 `AdoptPreparedLevel`로 주 Level 편입 — 예약이 풀린다, 손 Spawn: PlayerStart, 배치 Pawn — `autoPossessAi`면 AiController spawn·Possess) | `Actor.Awake`…, `AiController.Possess` |
 | 8 | LocalPlayer마다 `Login`: PlayerController 지연 spawn → FinishSpawning(PlayerState spawn·GameState 추가, CameraDirector spawn, Spectating) → `InitNewPlayer` | `PlayerController.Awake`, `PlayerState.Added`, `CameraDirector.Awake` |
 | 9 | `SetPlayer`(LocalPlayer↔PlayerController) → `PostLogin` → `HandleStartingNewPlayer` → `RestartPlayer`: `FindPlayerStart` → `SpawnDefaultPawnFor`(PlayerStart Transform) → `FinishRestartPlayer` → `Possess`(PossessedBy·SetPawn·ControlRotation·Restart) | `Director.PostLogin`, `Pawn.Possessed`, `Pawn.Restart` |
 | 10 | `World::BeginPlay`: WorldSubsystem `OnWorldBeginPlay` → `GameDirector::StartPlay` → `GameState::HandleBeginPlay` → `DispatchBeginPlay`(BeginPlay 전 Spawn한 모든 Actor·Component `OnStart`, hook 순서는 World.h) → `matchStarted` | `WorldSubsystem.OnWorldBeginPlay`, `Director.StartPlay`, `Actor.Start`… |

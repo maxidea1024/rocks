@@ -23,14 +23,14 @@ class TransactionHistory;
 
 // 에디터의 지형 변경 기록 sink다(Docs/Design/Terrain 5.7절 TN2d4a2). TerrainTools 쓰기·edit layer
 // 조작의 기록을 열린 Transaction의 TerrainRectChangeStep에 모아 undo·redo가 되돌리게 한다. 구조
-// 함수(CreateSubobject·DestroySubobjects)는 Strata의 기록 진입점(NewSubobjectRecorded·
-// DestroySubobjectsRecorded)으로 만들고 없앤다.
+// 함수(CreateSubobject·DestroySubobjects·SpawnActor·DestroyActor)는 Strata의 기록 진입점
+// (NewSubobjectRecorded·DestroySubobjectsRecorded·SpawnActorRecorded·DestroyActorsRecorded)으로
+// 만들고 없앤다.
 //
 // 조작 범위: BeginOperation이 열린 Transaction id를 묶고 EndOperation이 푼다. 획 하나(도구
 // Transaction 하나)나 edit layer 조작 하나가 범위 하나다. 범위 밖 기록·구조 함수는
 // InvalidArgument, 열린 Transaction이 묶은 id와 다르거나 없으면 NotFound다(둘 다 Error 로그 —
 // 조용히 기록 없이 쓰지 않는다). 구조 함수의 world가 sink의 World가 아니면 InvalidArgument다.
-// SpawnActor(새 지형 만들기)는 아직 기록하지 못해 Unsupported다(TN2d4d — Error 로그).
 //
 // 단계 고르기: 기록마다 이 sink가 마지막으로 넣은 단계가 아직 그 Transaction의 마지막 단계
 // (TransactionHistory::LastOpenStep)이고 그 기록 component의 소유 Actor가 그 단계 기준과 같으면
@@ -97,10 +97,17 @@ public:
     Result<void> DestroySubobjects(World& world,
                                    Span<const ObjectHandle> objects) noexcept override;
 
-    // 아직 기록하지 못한다(Strata SpawnActorRecorded — TN2d4d): Error 로그와 Unsupported이고
-    // Actor를 만들지 않는다(prepare도 부르지 않는다 — 기록 없이 만들지 않는다).
+    // 범위·World 검사 뒤 editor::SpawnActorRecorded(준비 단계 SpawnPrepare가 prepare.Prepare를
+    // 부른다 — 5.7절 TN2d4d)다. 생성 단계 하나가 기록되어 undo가 Actor·component·하위 객체를 없애고
+    // redo가 같은 handle로 되살린다. 그 뒤의 기록은 새 단계에 든다. 오류는 CreateSubobject와 같고
+    // 마지막은 SpawnActorRecorded의 오류다(prepare·FinishSpawning 실패면 Actor를 남기지 않고
+    // 기록하지 않는다). prepare는 이 호출 동안만 쓴다.
     Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
                                     TerrainSpawnPrepare& prepare) noexcept override;
+
+    // 범위·World 검사 뒤 editor::DestroyActorsRecorded다(undo가 같은 handle로 되살린다). 오류는
+    // CreateSubobject와 같고 마지막은 DestroyActorsRecorded의 오류다.
+    Result<void> DestroyActor(World& world, ObjectHandle actor) noexcept override;
 
 private:
     // 범위와 열린 Transaction을 본다(what은 로그에 쓰는 기록 이름).

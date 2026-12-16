@@ -11,6 +11,8 @@
 // BasePassPixelShader.usf:2259–2275), 아니면 회색 투과 α 하나를 낸다. 블렌드는 렌더러가 pass별로 고른다.
 // contact shadow를 켠 머티리얼(번역 정의 MATERIAL_CONTACT_SHADOWS — 34.2절 RS10f)은 Deferred view에서 직접광이 장면
 // 공급 깊이·GBuffer로 contact shadow를 추적한다(UE MATERIAL_CONTACT_SHADOWS ∧ !FORWARD_SHADING).
+// 정점 구름 그림자(44.5d절 VC4b3b — UE NEEDS_BASEPASS_CLOUD_SHADOW_INTERPOLATOR)는 VS가 대표 directional
+// 광원의 구름 그림자 맵을 표본해 tangentToWorld0.w로 넘기고 PS가 그 광원 직접광에 곱한다(상수 표지가 꺼져 있으면 1).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -28,6 +30,9 @@
 #define CONTACT_SHADOW_GBUFFER_B sceneGBufferB
 #define CONTACT_SHADOW_ORTHOGRAPHIC() MaterialPassIsOrthographicView()
 #endif
+#define DIRECT_LIGHTING_CLOUD_SHADOW 2
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 // 볼륨 안개 적분 볼륨(Renderer 40.5b절 VF2)이다.
@@ -52,7 +57,10 @@ ROCKS_PIXEL_OUTPUT_1(TranslucentPixelOutput, float4)
 #endif
 
 VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
-    return MeshPassMaterialVertex(input, instanceId);
+    VertexInputVaryings varyings = MeshPassMaterialVertex(input, instanceId);
+    varyings.tangentToWorld0.w =
+        SampleCloudShadowVertex(CloudShadowVertexTranslucentBit, varyings.translatedWorldPosition);
+    return varyings;
 }
 
 // 안개와 대기 원근(rgb 노출 전 배율 곱, a 투과율)이다.
@@ -80,6 +88,8 @@ float4 TranslucentFog(MaterialInputs inputs) {
 
 TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
     MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    // 대표 directional 광원의 정점 구름 그림자(보간 값)다.
+    const float cloudShadow = varyings.tangentToWorld0.w;
     SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
     // 보기 모드 거칠기 재정의(42.5b절 RN6b)다.
     ApplyViewModeSurface(surface);
@@ -96,7 +106,7 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
                                     : float3(0.0, 0.0, 0.0);
     TranslucentPixelOutput output;
 #if THIN_TRANSLUCENT_MATERIAL
-    const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
+    const LightingSplit direct = ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow);
     const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0));
     float3 transmittanceColor;
     float surfaceCoverage;
@@ -118,7 +128,8 @@ TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFro
     // Unlit 보기 모드(42.5a절 RN6a)는 조명 대신 확산 + 0.45·F0다(얇은 투명은 후속 — 주의).
     const float3 surfaceColor =
         ViewModeUnlit() ? surface.emissive + ViewModeUnlitColor(giShading)
-                        : surface.emissive + ForwardDirectLighting(inputs, surface) +
+                        : surface.emissive +
+                              ForwardDirectLightingWithCloudShadow(inputs, surface, cloudShadow) +
                               ForwardSkyLight(inputs, surface, 1.0, float4(0.0, 0.0, 0.0, 0.0)) + voxelDiffuse;
     const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE

@@ -4640,6 +4640,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::locked",
+      "id": "a82af717acab46b78c6707e69293921f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::PropertyBagHolder::spare",
       "id": "7c2275a820a146f5b6a8ed6c0297b99e",
       "aliases": [],
@@ -5643,6 +5650,13 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::ValidHolder::ranges",
       "id": "2cc7173ad0fc4bafa14a550c9b9b4820",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ValidHolder::wrapperByKey",
+      "id": "1e1cf97b4c0f425e8d0c2fcf1537e520",
       "aliases": [],
       "retired": false
     },

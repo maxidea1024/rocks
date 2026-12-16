@@ -199,7 +199,7 @@ public:
     static inline void* dictionaryAtDeinitialize = nullptr;
 };
 
-Result<void> PopulateRecord(World& world, void* context) noexcept {
+Result<void> PopulateRecord(World& world, PreparedLevel*, void* context) noexcept {
     Record(world.State() == WorldState::Initialized ? "populate" : "populate:late");
     const bool fail = context != nullptr && *static_cast<bool*>(context);
     return fail ? Result<void>::Failure(ErrorCode::DependencyFailed) : Result<void>::Success();
@@ -234,7 +234,7 @@ public:
     bool requested = false;
 };
 
-Result<void> PopulateRequesting(World& world, void*) noexcept {
+Result<void> PopulateRequesting(World& world, PreparedLevel*, void*) noexcept {
     auto spawned = world.SpawnActor<RequestingActor>();
     return spawned ? Result<void>::Success() : Result<void>::Failure(spawned.Error());
 }

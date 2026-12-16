@@ -77,7 +77,8 @@ struct LevelScene {
                EditorWorldEndHook worldEnded = {}, const tags::TagDictionary* tags = nullptr,
                EditorWorldServices* worldServices = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            !RegisterLevelSceneFixtures(env.modules) || !base.Prepare(env, nullptr) ||
+            !RegisterLevelSceneFixtures(env.modules) ||
+            (extraTypes != nullptr && !extraTypes(env.modules)) || !base.Prepare(env, nullptr) ||
             !RegisterLevelAssetHooks(base.hooks) || !base.Open(env) ||
             !MakeLevel(env, MainLevelPath, MainLevelId) ||
             !MakeLevel(env, OtherLevelPath, OtherLevelId)) {
@@ -186,6 +187,9 @@ struct LevelScene {
     Allocator& allocator;
     SessionScene base;
     UniquePtr<EditorLevelSession> levels;
+    // null이 아니면 Start가 World 타입 뒤·세션 열기 전에 부르는 추가 타입 등록이다(다른 모듈 시험의
+    // 타입 — 예: 지형 에디터 시험의 Terrain 타입, Docs/Design/Terrain 5.7절 TN2d4c3).
+    bool (*extraTypes)(ModuleRegistration& modules) noexcept = nullptr;
 };
 
 } // namespace rocks::editor_level_session_test

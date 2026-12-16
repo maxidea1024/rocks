@@ -35,8 +35,9 @@ class EditorAssetSession;
 //   ...
 //   token.Value().Reset();                       // 기능 모듈 Shutdown
 //   // 서비스 안(콜백·기록부 구독자)에서 에셋 열기 — 40.18절 WA1:
-//   auto layer = services.OpenAsset(layerInfoId);  // 열린 패키지면 그 handle
+//   auto package = services.OpenAsset(layerInfoId);  // 패키지 객체 handle(열린 패키지면 그것)
 //   EditorPackageSet* set = services.AssetPackages();  // 읽기 — 40.19절 1
+//   auto asset = set->Registry().FindChild(set->Access(), package.Value(), "");  // 대표 에셋
 //
 // 수명: 이 목록을 쓰는 세션보다 오래 산다(세션이 World를 연 채 목록이 끝나면 Fatal). 토큰은
 // 목록보다 먼저 놓는다 — 남은 등록이 있으면 소멸자가 Fatal이다(남은 토큰이 나중에 부서진 목록에

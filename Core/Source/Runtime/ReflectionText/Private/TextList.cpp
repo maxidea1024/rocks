@@ -369,6 +369,10 @@ Result<bool> ParseInstancedType(TextCodecContext& context, StringView text, Text
 
 namespace detail {
 
+Result<void> AppendListItem(StringView text, bool key, bool last, String& out) noexcept {
+    return AppendItem(text, key, last, out);
+}
+
 Result<bool> KeySet::Add(TextCodecContext& context, const TextScalarType& type,
                          const FieldValue& key) noexcept {
     if (key.kind == ValueKind::Name) {
@@ -545,6 +549,10 @@ Result<bool> ParseTextValue(TextCodecContext& context, const TextSlot& slot, Str
             return ParseInstancedType(context, text, source, pathText, out);
         }
 
+        if (detail::IsBagSlot(slot)) {
+            return detail::ParseBagText(context, text, source, pathText, out);
+        }
+
         return ParseSingle(context, SlotValueType(slot), text, source, pathText, out);
     case TextSlotPart::Field:
         break;
@@ -555,6 +563,8 @@ Result<bool> ParseTextValue(TextCodecContext& context, const TextSlot& slot, Str
         return ParseStructDefault(context, text, source, pathText, out);
     case ValueKind::InstancedStruct:
         return ParseInstancedType(context, text, source, pathText, out);
+    case ValueKind::PropertyBag:
+        return detail::ParseBagText(context, text, source, pathText, out);
     case ValueKind::Optional:
         if (field.element.kind == ValueKind::Struct) {
             return ParseStructDefault(context, text, source, pathText, out);
@@ -565,7 +575,8 @@ Result<bool> ParseTextValue(TextCodecContext& context, const TextSlot& slot, Str
     case ValueKind::StaticArray:
     case ValueKind::Set:
         if (field.element.kind == ValueKind::Struct ||
-            field.element.kind == ValueKind::InstancedStruct) {
+            field.element.kind == ValueKind::InstancedStruct ||
+            field.element.kind == ValueKind::PropertyBag) {
             if (field.value.kind == ValueKind::Array && text.IsEmpty()) {
                 out.shape = TextValueShape::List;
                 return Result<bool>::Success(true);
@@ -585,7 +596,8 @@ Result<bool> ParseTextValue(TextCodecContext& context, const TextSlot& slot, Str
         return ParseList(context, slot, text, source, pathText, out);
     case ValueKind::Map:
         if (field.element.kind == ValueKind::Struct ||
-            field.element.kind == ValueKind::InstancedStruct) {
+            field.element.kind == ValueKind::InstancedStruct ||
+            field.element.kind == ValueKind::PropertyBag) {
             if (text.IsEmpty()) {
                 out.shape = TextValueShape::Entries;
                 return Result<bool>::Success(true);
@@ -614,7 +626,14 @@ Result<void> FormatTextValue(TextCodecContext& context, const TextSlot& slot,
     const bool entries = whole && kind == ValueKind::Map;
     const bool structured = IsStructSlot(slot) && !list && !entries;
     const bool instanced = IsInstancedSlot(slot) && !list && !entries;
+    const bool bag = detail::IsBagSlot(slot) && !list && !entries;
     switch (value.shape) {
+    case TextValueShape::PropertyBag:
+        if (!bag) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return detail::FormatBagText(context, value.descs.View(), value.values.View(), out);
     case TextValueShape::InstancedType: {
         if (!instanced) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);

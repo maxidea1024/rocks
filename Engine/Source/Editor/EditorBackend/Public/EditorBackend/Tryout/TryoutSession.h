@@ -46,8 +46,8 @@ struct TryoutStartArgs {
     // 넘긴다).
     config::ConfigContext* settings = nullptr;
     // 게임 시작 설명이다(셸은 BuildGameStartConfig로 만든다 — Strata 35장 35.15절 ST10f).
-    // defaultMap의 kind·populate는 세션이 덮어쓴다(Tryout World, 복제 본문 편입). defaultMap.name이
-    // 비면 mapName을 쓴다.
+    // defaultMap의 kind·prepare·populate는 세션이 덮어쓴다(Tryout World, 복제 본문 준비·편입).
+    // defaultMap.name이 비면 mapName을 쓴다.
     GameInstanceConfig game;
     // 로더 밖 게임 리플렉션 모듈 등록 함수다(EngineConfig::registerModuleTypes — 선택).
     Result<void> (*registerModuleTypes)(ModuleRegistration&) noexcept = nullptr;
@@ -72,9 +72,11 @@ struct TryoutStartArgs {
 
 // Tryout 세션 하나다(Docs/Design/RocksStrata/35-Tryout.ko.md STD175 — 세션 = Engine 하나, UE
 // UEditorEngine::StartPlayInEditorSession·EndPlayMap 대응). Start가 Engine을 초기화하고
-// GameInstanceClient가 기본 맵을 Tryout World로 열며, populate가 복제 본문을 편입한다
-// (AdoptTryoutLevel). 셸 프레임마다 Step이 RunFrame 한 번을 돌리고, RequestStop 뒤 다음 Step이
-// Engine을 끝낸다.
+// GameInstanceClient가 기본 맵을 Tryout World로 열며, 본문이 편집 World의 주 Level이면 prepare가
+// 복제 본문을 준비해 Director 선택이 그 WorldSettings(directorOverride)를 보게 하고 populate가
+// 편입한다(PrepareTryoutLevel·AdoptPreparedTryoutLevel — Strata 40.20절 TRP1, WorldSettings 4.4절
+// 7). 주 Level이 아니면 populate가 바로 편입한다(AdoptTryoutLevel). 셸 프레임마다 Step이 RunFrame
+// 한 번을 돌리고, RequestStop 뒤 다음 Step이 Engine을 끝낸다.
 //
 // 사용 예(셸 프레임 경계 — RunFrame 밖에서만 부른다):
 //   TryoutSession session(allocator);
@@ -178,8 +180,14 @@ public:
     }
 
 private:
-    // GameInstanceClient가 기본 맵을 열 때 부른다(MapPopulate) — 복제 본문을 편입한다.
-    static Result<void> PopulateTryoutWorld(World& world, void* context) noexcept;
+    // GameInstanceClient가 기본 맵을 열 때 부른다(MapPrepare — 본문이 주 Level일 때만 단다). 복제
+    // 본문을 편입 전 PreparedLevel로 준비한다(adoption_의 제거 수를 채운다).
+    static Result<PreparedLevel> PrepareTryoutWorld(World& world, void* context) noexcept;
+
+    // GameInstanceClient가 기본 맵을 열 때 부른다(MapPopulate) — prepared가 있으면 그것을, 없으면
+    // 복제 본문을 바로 편입한다.
+    static Result<void> PopulateTryoutWorld(World& world, PreparedLevel* prepared,
+                                            void* context) noexcept;
 
     // Engine을 끝낸다(Busy면 Stopping에 남는다). 끝나면 시작 실패 정리면 Failed, 아니면 Stopped다.
     Result<void> FinishStop() noexcept;

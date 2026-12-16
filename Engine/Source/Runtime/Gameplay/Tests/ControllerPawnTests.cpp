@@ -204,7 +204,7 @@ public:
 ObjectHandle placedPawn;
 
 // 배치 Pawn 하나(AI 없음)를 둔다.
-Result<void> PopulatePlacedPawn(World& world, void*) noexcept {
+Result<void> PopulatePlacedPawn(World& world, PreparedLevel*, void*) noexcept {
     auto pawn = world.SpawnActor<RecordingPawn>();
     placedPawn = pawn ? pawn.Value() : ObjectHandle{};
     return pawn ? Result<void>::Success() : Result<void>::Failure(pawn.Error());
@@ -834,7 +834,8 @@ TEST(ControllerPawn_AutoPossessAiMatrix) {
     static ObjectHandle placedPawns[4];
     Fixture fixture;
     fixture.game.netMode = NetMode::DedicatedServer;
-    fixture.game.defaultMap.populate = [](World& world, void*) noexcept -> Result<void> {
+    fixture.game.defaultMap.populate = [](World& world, PreparedLevel*,
+                                          void*) noexcept -> Result<void> {
         for (uint32 index = 0; index < 4; ++index) {
             RecordingPawn::nextMode = rows[index].mode;
             placedPawns[index] = SpawnPawn(world);

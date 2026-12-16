@@ -25,6 +25,8 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainInfoLayer.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
@@ -147,6 +149,17 @@ Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object)
     return Result<EditorMergeObject>::Success(EditorMergeObject::Other);
 }
 
+// objects에 object가 있는지다(되살린 proxy 목록 — 짧다).
+bool EditorMergeContains(Span<const ObjectHandle> objects, ObjectHandle object) noexcept {
+    for (const ObjectHandle candidate : objects) {
+        if (candidate == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 객체를 읽지 못했을 때다. 없어진 객체는 조용히 넘기고(예약할 것이 없다) 그 밖은 Warning이다.
 void EditorMergeReadFailed(ObjectHandle object, ErrorCode error) noexcept {
     if (EditorMergeGone(error)) {
@@ -210,6 +223,29 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     }
 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
+}
+
+// info의 칠 layer 사용 표에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
+// 쓰는지 — "모름"). 이름만 있는 자리(null)는 보지 않는다.
+bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packages) noexcept {
+    for (usize index = 0; index < info.LayerCount(); ++index) {
+        const AssetId& layerInfo = info.LayerAt(index).layerInfo;
+        if (layerInfo.IsNull()) {
+            continue;
+        }
+
+        if (packages.IsEmpty()) {
+            return true;
+        }
+
+        for (const AssetId& package : packages) {
+            if (package == layerInfo) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -508,6 +544,54 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
     }
 }
 
+void TerrainEditorMerge::ReserveRevived(Span<const ObjectHandle> revived) noexcept {
+    // 객체마다 형을 한 번 읽는다. 지형 proxy는 지형 전체를 예약하고(proxy마다 — 같은 지형의
+    // 주인·region이 함께 되살면 두 번이지만 예약은 멱등이다), component는 모아 두었다가 그 proxy가
+    // 함께 되살지 않았을 때만 예약한다. 목록을 만들지 못하면(할당 실패) component를 모두 따로
+    // 예약한다(결과는 같고 처리만 늘어난다).
+    Array<ObjectHandle> proxies(TerrainAllocator());
+    Array<ObjectHandle> components(TerrainAllocator());
+    bool proxiesListed = true;
+    for (const ObjectHandle object : revived) {
+        bool proxy = false;
+        bool component = false;
+        {
+            auto lease = world_.Objects().AcquireType(world_.Access(), object);
+            if (!lease) {
+                EditorMergeReadFailed(object, lease.Error());
+                continue;
+            }
+
+            proxy = lease.Value().IsA(ObjectTypeIdOf<TerrainProxy>());
+            component = lease.Value().IsA(ObjectTypeIdOf<TerrainComponent>());
+        }
+
+        if (proxy) {
+            ReserveTerrain(object, EditorMergeAllKinds);
+            proxiesListed = proxiesListed && proxies.TryPushBack(object).IsOk();
+        } else if (component && !components.TryPushBack(object)) {
+            ReserveComponent(object);
+        }
+    }
+
+    for (const ObjectHandle component : components) {
+        if (proxiesListed) {
+            auto owner = world_.With<TerrainComponent>(
+                component, [](TerrainComponent& value) noexcept { return value.GetOwner(); });
+            if (!owner) {
+                EditorMergeReadFailed(component, owner.Error());
+                continue;
+            }
+
+            if (EditorMergeContains(proxies.View(), owner.Value())) {
+                continue;
+            }
+        }
+
+        ReserveComponent(component);
+    }
+}
+
 void TerrainEditorMerge::ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept {
     auto guid = world_.With<TerrainProxy>(
         terrain, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
@@ -568,6 +652,32 @@ void TerrainEditorMerge::ReserveComponent(ObjectHandle component) noexcept {
     newRequests_ = true;
 }
 
+void TerrainEditorMerge::ReservePaintLayersChanged(Span<const AssetId> packages) noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        if (!EditorMergeUsesLayerInfo(info, packages)) {
+            continue;
+        }
+
+        if (auto requested =
+                subsystem->RequestFullMerge(info.TerrainGuid(), TerrainMergeKind::Weightmap);
+            !requested) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} weight merge for changed layer infos could not be "
+                         "requested: {Error}",
+                         info.TerrainGuid(), ErrorCodeName(requested.Error()));
+            continue;
+        }
+
+        newRequests_ = true;
+    }
+}
+
 bool TerrainEditorMerge::AnyRequests() const noexcept {
     const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
     if (subsystem == nullptr) {
@@ -612,6 +722,10 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         break;
     default:
         return;
+    }
+
+    if (!event.revived.IsEmpty()) {
+        ReserveRevived(event.revived);
     }
 
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
