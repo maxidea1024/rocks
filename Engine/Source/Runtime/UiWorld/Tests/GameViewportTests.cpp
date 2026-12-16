@@ -3,6 +3,7 @@
 #include <Gameplay/GameInstance.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
@@ -31,6 +32,9 @@ constexpr float TargetSize = 20.0f;
 // 대상 안과 밖의 포인터 위치다.
 constexpr float InsideTarget = 5.0f;
 constexpr float OutsideTarget = 150.0f;
+// Tryout 흐름 시험의 누른 자리다(가운데·OutsideTarget과 다른 값).
+constexpr float TryoutPressX = 120.0f;
+constexpr float TryoutPressY = 60.0f;
 
 // 창 기능 호출을 기록한다.
 class RecordingViewportHost final : public GameViewportHost {
@@ -45,8 +49,9 @@ public:
         return Result<void>::Success();
     }
 
-    Result<void> LockPointer(float, float) noexcept override {
+    Result<void> LockPointer(float x, float y) noexcept override {
         pointerLocked = true;
+        lockAt = Vec2(x, y);
         return Result<void>::Success();
     }
 
@@ -57,7 +62,51 @@ public:
     bool cursorVisible = true;
     bool mouseLocked = false;
     bool pointerLocked = false;
+    Vec2 lockAt{};
 };
+
+// 해체 통지 hook이 다시 붙이려는 시도다(수명 시험 하나 동안만 쓴다).
+struct ViewportReentryAttempt {
+    GameViewportUiSubsystem* subsystem = nullptr;
+    ObjectHandle widget;
+    ErrorCode result = ErrorCode::None;
+    uint32 attempts = 0;
+};
+
+ViewportReentryAttempt viewportReentry;
+
+// World 없이 남는 slot이다(자동 제거 끔).
+GameViewportWidgetSlot WorldlessSlot() noexcept {
+    GameViewportWidgetSlot slot;
+    slot.autoRemoveOnWorldDestroyed = false;
+    return slot;
+}
+
+// 해체 통지(OnDestruct)에서 viewportReentry의 Widget을 다시 붙이려는 화면이다.
+class ReentryProbe final : public ui::UserWidget {
+    ROCKS_NATIVE_TYPE(ReentryProbe, rocks::ui::UserWidget, 0xa5a7f5e6119f241cull,
+                      0x9760027fce82a4bcull)
+
+public:
+    explicit ReentryProbe(Allocator& allocator) noexcept : ui::UserWidget(allocator) {
+    }
+
+    void OnDestruct() noexcept override {
+        if (viewportReentry.subsystem != nullptr) {
+            ++viewportReentry.attempts;
+            auto added =
+                viewportReentry.subsystem->AddWidget(viewportReentry.widget, WorldlessSlot());
+            viewportReentry.result = added ? ErrorCode::None : added.Error();
+        }
+
+        ui::UserWidget::OnDestruct();
+    }
+};
+
+Result<void> RegisterViewportTestTypes(TypeRegistry& types) noexcept {
+    auto registered = RegisterNativeClass<ReentryProbe>(types);
+    return registered ? Result<void>::Success() : Result<void>::Failure(registered.Error());
+}
 
 // focus를 받고 Enter와 누름을 처리하는 UI 대상이다.
 class InputTarget final : public ui::Element {
@@ -106,6 +155,7 @@ struct ViewportFixture {
         }
 
         config.fixedFrameDeltaSeconds = 1.0 / 60.0;
+        config.registerTypes = &RegisterViewportTestTypes;
     }
 
     Result<void> Start() noexcept {
@@ -134,16 +184,21 @@ struct ViewportFixture {
     }
 
     ~ViewportFixture() {
-        if (auto* subsystem = Subsystem()) {
+        if (auto* subsystem = Subsystem(); subsystem != nullptr && detachOnExit) {
             subsystem->Detach();
         }
 
+        ShutdownNow();
+        client.Reset();
+    }
+
+    // 엔진을 끄고 놓는다(Subsystem Deinitialize가 이때 돈다).
+    void ShutdownNow() noexcept {
         if (engine) {
             CHECK(engine->Shutdown().IsOk());
         }
 
         engine.Reset();
-        client.Reset();
     }
 
     GameViewportUiSubsystem* Subsystem() const noexcept {
@@ -200,8 +255,23 @@ struct ViewportFixture {
                       : Result<void>::Failure(screen.Error());
     }
 
-    // 플레이어 layer 왼쪽 위에 UI 대상을 놓고 배치한다.
-    Result<SharedPtr<InputTarget>> PlaceTarget(ObjectHandle player) noexcept {
+    // 엔진 Registry에 해체 통지 probe를 만든다.
+    Result<RootRef<ReentryProbe>> NewProbe() noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        ObjectAccessScope scope(objects.OwnerAccess());
+        return objects.NewObject<ReentryProbe>(objects.OwnerAccess(),
+                                               ObjectTypeIdOf<ReentryProbe>());
+    }
+
+    ui::ViewportWidgetOwner* ViewportOwnerOf(ObjectHandle widget) noexcept {
+        ObjectRegistry& objects = engine->Objects();
+        ObjectAccessScope scope(objects.OwnerAccess());
+        auto screen = objects.Resolve<ui::UserWidget>(objects.OwnerAccess(), widget);
+        return screen ? screen.Value().Get().Value()->ViewportOwner() : nullptr;
+    }
+
+    // 플레이어 layer 왼쪽 위(corner가 참이면 오른쪽 아래)에 UI 대상을 놓고 배치한다.
+    Result<SharedPtr<InputTarget>> PlaceTarget(ObjectHandle player, bool corner = false) noexcept {
         auto target = SharedPtr<InputTarget>::TryMake(allocator, allocator);
         if (!target) {
             return target;
@@ -209,13 +279,22 @@ struct ViewportFixture {
 
         ui::CanvasSlot slot;
         slot.offset = Vec4(0.0f, 0.0f, TargetSize, TargetSize);
+        if (corner) {
+            slot.anchorMin = Vec2(1.0f, 1.0f);
+            slot.anchorMax = Vec2(1.0f, 1.0f);
+            slot.alignment = Vec2(1.0f, 1.0f);
+        }
+
         if (auto added = viewport.PlayerLayer(player)->TryAddSlot(target.Value(), slot); !added) {
             return Result<SharedPtr<InputTarget>>::Failure(added.Error());
         }
 
+        // 실제 프레임처럼 그리기 캐시까지 갱신한다. 입력은 마지막 그리기의 hit grid로 찾는다(UE
+        // Slate hittest grid와 같다) — 배치만 하면 앞서 그린 grid가 남는다.
         const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
-        if (auto laid = viewport.App().PrepareLayout(ui::Geometry::Root(size, {}), 1.0f); !laid) {
-            return Result<SharedPtr<InputTarget>>::Failure(laid.Error());
+        if (auto painted = viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+            !painted) {
+            return Result<SharedPtr<InputTarget>>::Failure(painted.Error());
         }
 
         return target;
@@ -228,16 +307,29 @@ struct ViewportFixture {
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
     GameViewportUi viewport;
+    // 거짓이면 소멸 때 Detach하지 않는다(Subsystem Deinitialize가 떼는지 본다).
+    bool detachOnExit = true;
 };
 
-input::InputEvent MouseEvent(input::InputEventType type, float position,
-                             input::MouseButton button = input::MouseButton::Left) noexcept {
+input::InputEvent MouseEventAt(input::InputEventType type, Vec2 position,
+                               input::MouseButton button = input::MouseButton::Left) noexcept {
     input::InputEvent event;
     event.type = type;
     event.hasPointerPosition = true;
     event.mouseButton = button;
-    event.x = position;
-    event.y = position;
+    event.x = position.x;
+    event.y = position.y;
+    return event;
+}
+
+input::InputEvent MouseEvent(input::InputEventType type, float position,
+                             input::MouseButton button = input::MouseButton::Left) noexcept {
+    return MouseEventAt(type, Vec2(position, position), button);
+}
+
+input::InputEvent WindowEvent(input::InputEventType type) noexcept {
+    input::InputEvent event;
+    event.type = type;
     return event;
 }
 
@@ -456,17 +548,253 @@ TEST(UiWorld_GameViewportInputModesRouteAndCapture) {
     CHECK(!viewport.IsCaptured() && !host.pointerLocked && host.cursorVisible);
     CHECK(RouteOf(viewport, player, pressInside) == InputRoute::ToUi);
 
-    // 창 focus를 잃으면 영구 capture도 풀린다. 다시 누르면 첫 누름 소비(consumeCaptureMouseDown)다.
+    // 창 focus를 잃으면 영구 capture도 풀린다. capture 없이 되찾으면(captureAllowed 끔 — 에디터의
+    // 키보드 focus) 다시 누를 때 첫 누름 소비(consumeCaptureMouseDown)다.
     REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
-    viewport.SetWindowFocused(false);
+    viewport.SetWindowFocused(false, true);
     CHECK(!viewport.IsCaptured());
-    viewport.SetWindowFocused(true);
+    viewport.SetWindowFocused(true, false);
+    CHECK(!viewport.IsCaptured());
     CHECK(RouteOf(viewport, player, pressOutside) == InputRoute::Consumed);
     CHECK(viewport.IsCaptured());
     REQUIRE(fixture.SetMode(player, InputModeGameOnly{.consumeCaptureMouseDown = false}));
-    viewport.SetWindowFocused(false);
-    viewport.SetWindowFocused(true);
+    viewport.SetWindowFocused(false, true);
+    viewport.SetWindowFocused(true, false);
     CHECK(RouteOf(viewport, player, pressOutside) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    // 대상을 떼야 Detach가 layer를 지울 수 있다.
+    CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+}
+
+// capture 상태 기계 세부(개정 10): 위치를 모르면 가운데 기준점, 커서를 숨기는 GameAndUi capture의
+// 상대 이동, 단추 묶음 놓음, 오른쪽 누름 모드, focus 되찾음 capture, 창 사건, 전체 화면 잠금.
+TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    auto& host = fixture.host;
+    const ObjectHandle player = fixture.Player(0);
+    const Vec2 center(static_cast<float>(ViewportWidth) * 0.5f,
+                      static_cast<float>(ViewportHeight) * 0.5f);
+    const auto press = [](input::MouseButton button) noexcept {
+        return MouseEvent(input::InputEventType::MouseDown, OutsideTarget, button);
+    };
+    const auto release = [](input::MouseButton button) noexcept {
+        return MouseEvent(input::InputEventType::MouseUp, OutsideTarget, button);
+    };
+
+    // 포인터를 아직 모르면 GameOnly의 상대 이동 기준점은 viewport 가운데다.
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    CHECK(viewport.IsCaptured() && host.pointerLocked);
+    CHECK(host.lockAt == center);
+
+    // GameAndUi capture는 커서를 숨기면 상대 이동이고 기준점은 누른 자리다.
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    CHECK(!viewport.IsCaptured() && !host.pointerLocked);
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured() && host.pointerLocked && !host.cursorVisible);
+    CHECK(host.lockAt == Vec2(OutsideTarget, OutsideTarget));
+
+    // 왼쪽 → 오른쪽 누름 → 왼쪽 놓음은 capture가 남고, 오른쪽까지 놓아야 풀린다.
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured() && !host.pointerLocked && host.cursorVisible);
+
+    // 커서를 숨기지 않는 GameAndUi capture는 절대 이동이다.
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{.hideCursorDuringCapture = false}));
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured() && !host.pointerLocked && host.cursorVisible);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+
+    // 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 패널 밖이어도 넘긴다(개정 11). 그
+    // 놓음이 누른 단추 묶음을 비워 뒤의 누름 capture가 놓음에서 풀린다.
+    {
+        auto target = fixture.PlaceTarget(player);
+        REQUIRE(target);
+        CHECK(RouteOf(viewport, player,
+                      MouseEvent(input::InputEventType::MouseDown, InsideTarget,
+                                 input::MouseButton::Right)) == InputRoute::ToUi);
+        (void)RouteOf(viewport, player,
+                      MouseEventAt(input::InputEventType::MouseUp,
+                                   Vec2(static_cast<float>(ViewportWidth) * 2.0f, OutsideTarget),
+                                   input::MouseButton::Right));
+        CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+        CHECK(viewport.IsCaptured());
+        CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+        CHECK(!viewport.IsCaptured());
+        CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+    }
+
+    // 오른쪽 누름 동안: 왼쪽 누름은 capture하지 않고, 오른쪽 놓음만 푼다.
+    ViewportInputState rightOnly = viewport.InputState();
+    rightOnly.captureMode = MouseCaptureMode::CaptureDuringRightMouseDown;
+    viewport.SetInputState(rightOnly);
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+    CHECK(viewport.IsCaptured());
+    CHECK(RouteOf(viewport, player, press(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(RouteOf(viewport, player, release(input::MouseButton::Right)) == InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+
+    // 영구 모드는 focus를 되찾으면 가운데에서 바로 capture한다. FocusLost 사건도 창 focus를 끈다.
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    CHECK(RouteOf(viewport, player, WindowEvent(input::InputEventType::FocusLost)) ==
+          InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured() && !host.pointerLocked);
+    viewport.SetWindowFocused(true, true);
+    CHECK(viewport.IsCaptured() && host.pointerLocked);
+    CHECK(host.lockAt == center);
+    // PointerCaptureLost도 capture를 푼다(창 focus는 그대로라 되찾음 capture는 없다).
+    CHECK(RouteOf(viewport, player, WindowEvent(input::InputEventType::PointerCaptureLost)) ==
+          InputRoute::ToGame);
+    CHECK(!viewport.IsCaptured());
+    viewport.SetWindowFocused(true, true);
+    CHECK(!viewport.IsCaptured());
+    // 입력 무시면 되찾아도 capture하지 않는다.
+    REQUIRE(fixture.SetMode(player, InputModeUiOnly{}));
+    viewport.SetWindowFocused(false, true);
+    viewport.SetWindowFocused(true, true);
+    CHECK(!viewport.IsCaptured());
+
+    // Tryout 흐름(개정 11): captureAllowed 없이 focus를 되찾은 뒤 그 누름을 보내면 누른 자리에서
+    // capture하고 첫 누름을 소비한다.
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    viewport.SetWindowFocused(false, false);
+    viewport.SetWindowFocused(true, false);
+    CHECK(!viewport.IsCaptured());
+    const Vec2 pressedAt(TryoutPressX, TryoutPressY);
+    CHECK(RouteOf(viewport, player, MouseEventAt(input::InputEventType::MouseDown, pressedAt)) ==
+          InputRoute::Consumed);
+    CHECK(viewport.IsCaptured() && host.pointerLocked);
+    CHECK(host.lockAt == pressedAt);
+
+    // LockInFullscreen은 전체 화면일 때만 가둔다.
+    ViewportInputState fullscreenLock = viewport.InputState();
+    fullscreenLock.lockMode = MouseLockMode::LockInFullscreen;
+    viewport.SetInputState(fullscreenLock);
+    CHECK(!host.mouseLocked);
+    viewport.SetFullscreen(true);
+    CHECK(host.mouseLocked);
+    viewport.SetFullscreen(false);
+    CHECK(!host.mouseLocked);
+}
+
+// 수명(개정 10): 해체 통지 hook이 Detach 중 다시 붙이면 Busy이고 끝난 뒤 표와 owner가 빈다. 붙은 채
+// 지운 GameViewportUi는 스스로 떨어진다.
+TEST(UiWorld_GameViewportDetachBlocksReentryAndViewportSelfDetaches) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    {
+        auto probe = fixture.NewProbe();
+        auto other = fixture.NewScreen();
+        REQUIRE(probe && other);
+        const ObjectHandle probeHandle = probe.Value().Handle();
+        const ObjectHandle otherHandle = other.Value().Handle();
+        REQUIRE(subsystem->AddWidget(probeHandle, WorldlessSlot()));
+        CHECK(fixture.ViewportOwnerOf(probeHandle) == subsystem);
+
+        viewportReentry = ViewportReentryAttempt{subsystem, otherHandle};
+        subsystem->Detach();
+        const ViewportReentryAttempt attempt = viewportReentry;
+        viewportReentry = {};
+        CHECK(attempt.attempts == 1);
+        CHECK(attempt.result == ErrorCode::Busy);
+        CHECK(subsystem->WidgetCount() == 0);
+        CHECK(!subsystem->IsWidgetAdded(otherHandle));
+        CHECK(fixture.ViewportOwnerOf(probeHandle) == nullptr);
+        CHECK(fixture.ViewportOwnerOf(otherHandle) == nullptr);
+
+        // 떼기가 끝난 뒤에는 다시 붙일 수 있다.
+        auto extra =
+            UniquePtr<GameViewportUi>::TryMake(fixture.allocator, fixture.allocator, fixture.host);
+        REQUIRE(extra);
+        REQUIRE(extra.Value()->Create());
+        REQUIRE(extra.Value()->Resize(ViewportWidth, ViewportHeight, 1.0f));
+        REQUIRE(subsystem->Attach(*extra.Value()));
+        REQUIRE(subsystem->AddWidget(otherHandle, WorldlessSlot()));
+        CHECK(subsystem->Viewport() == extra.Value().Get());
+
+        // 붙은 채 지우면 Error를 남기고 스스로 Detach한다.
+        extra.Value().Reset();
+        CHECK(subsystem->Viewport() == nullptr);
+        CHECK(subsystem->WidgetCount() == 0);
+        CHECK(fixture.ViewportOwnerOf(otherHandle) == nullptr);
+    }
+}
+
+// fixture가 Detach 없이 끝나도 Subsystem Deinitialize가 Widget과 layer를 모두 뗀다.
+TEST(UiWorld_GameViewportDeinitializeDetachesWithoutExplicitDetach) {
+    ViewportFixture fixture;
+    fixture.detachOnExit = false;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    {
+        auto hud = fixture.NewScreen();
+        auto shared = fixture.NewScreen();
+        REQUIRE(hud && shared);
+        REQUIRE(subsystem->AddWidgetForPlayer(hud.Value().Handle(), fixture.Player(0),
+                                              WorldlessSlot()));
+        REQUIRE(subsystem->AddWidget(shared.Value().Handle(), WorldlessSlot()));
+    }
+
+    CHECK(fixture.viewport.PlayerLayerCount() == 1);
+    fixture.ShutdownNow();
+    CHECK(fixture.viewport.PlayerLayerCount() == 0);
+    CHECK(fixture.viewport.FullScreenLayer()->ChildCount() == 0);
+}
+
+// 그리기(개정 10): Record는 viewport 크기의 창 대상 하나를 쌓고, 두 플레이어 layer는 창 전체
+// 사각형이다(오른쪽 아래 모서리의 대상이 각 layer에서 포인터를 받는다).
+TEST(UiWorld_GameViewportRecordsWindowAndLayersCoverViewport) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto& viewport = fixture.viewport;
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+
+    // 먼저 그린 뒤에 놓은 대상도 다음 그리기부터 맞는다(PlaceTarget이 그린다).
+    ui::UiDrawBuffer buffer(fixture.allocator);
+    const ui::UiWindowSurfaceId window{.handle = {.index = 2, .generation = 1}};
+    REQUIRE(viewport.Record(window, buffer));
+    REQUIRE(buffer.Targets().Size() == 1);
+    CHECK(buffer.Targets()[0].window == window);
+    CHECK(buffer.Targets()[0].width == ViewportWidth);
+    CHECK(buffer.Targets()[0].height == ViewportHeight);
+
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    const Vec2 corner(static_cast<float>(ViewportWidth) - InsideTarget,
+                      static_cast<float>(ViewportHeight) - InsideTarget);
+    const auto pressCorner = MouseEventAt(input::InputEventType::MouseDown, corner);
+    {
+        auto target = fixture.PlaceTarget(first, true);
+        REQUIRE(target);
+        CHECK(RouteOf(viewport, first, pressCorner) == InputRoute::ToUi);
+        CHECK(viewport.PlayerLayer(first)->RemoveChild(*target.Value()));
+    }
+
+    {
+        auto target = fixture.PlaceTarget(second.Value(), true);
+        REQUIRE(target);
+        CHECK(RouteOf(viewport, second.Value(), pressCorner) == InputRoute::ToUi);
+        CHECK(viewport.PlayerLayer(second.Value())->RemoveChild(*target.Value()));
+    }
 }
 
 // focus 규칙: UiOnly{focus}로 Widget에 focus를 준 뒤 GameOnly면 키가 게임이고, UiOnly{없음}은 기존
@@ -554,7 +882,6 @@ TEST(UiWorld_GameViewportRemovedWidgetIsCollected) {
     }
 
     REQUIRE(subsystem->RemoveWidget(handle));
-    fixture.viewport.BeginFrame();
     {
         ObjectAccessScope scope(objects.OwnerAccess());
         REQUIRE(objects.Collect(objects.OwnerAccess()));
@@ -562,4 +889,35 @@ TEST(UiWorld_GameViewportRemovedWidgetIsCollected) {
     }
 
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
+// 창 안 viewport(51.5절): RecordToTexture는 viewport 크기·투명 바탕의 보관 pass 하나를 쌓는다.
+// 만들기 전은 NotReady, 빈 대상은 InvalidArgument다.
+TEST(UiWorld_GameViewportRecordsIntoTextureForEmbeddedViewport) {
+    SystemAllocator allocator;
+    RecordingViewportHost host;
+    ui::UiDrawBuffer buffer(allocator);
+    const ui::UiTextureId target{.index = 3, .generation = 1};
+    {
+        GameViewportUi unready(allocator, host);
+        auto recorded = unready.RecordToTexture(target, buffer);
+        REQUIRE(!recorded);
+        CHECK(recorded.Error() == ErrorCode::NotReady);
+    }
+
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto empty = fixture.viewport.RecordToTexture({}, buffer);
+    REQUIRE(!empty);
+    CHECK(empty.Error() == ErrorCode::InvalidArgument);
+    CHECK(buffer.PendingPassCount() == 0);
+
+    REQUIRE(fixture.viewport.RecordToTexture(target, buffer));
+    REQUIRE(buffer.PendingPassCount() == 1);
+    const ui::UiSurfacePass& pass = buffer.Passes()[0];
+    CHECK(pass.kind == ui::UiSurfacePassKind::Retained);
+    CHECK(pass.target == target);
+    CHECK(pass.width == ViewportWidth && pass.height == ViewportHeight);
+    CHECK(pass.clear.a == 0.0f);
+    CHECK(buffer.Targets().Size() == 0);
 }

@@ -63,6 +63,12 @@ public:
                                float zOrder = 0, ViewportWidgetOwner* owner = nullptr) noexcept;
     // 이 Widget을 붙인 viewport 소유자다. 붙지 않았거나 소유자 없이 붙었으면 null이다.
     ViewportWidgetOwner* ViewportOwner() const noexcept;
+    // 소유자가 owner일 때만 통지 없이 소유자 포인터를 지운다. 떼기가 실패해 통지가 오지 않은
+    // Widget을 소유자가 표에서 버릴 때 부른다(낡은 포인터가 남지 않게 — 51.5절 수명).
+    //
+    // 사용 예:
+    //   screen.ForgetViewportOwner(this);   // 표 항목을 지운 뒤
+    void ForgetViewportOwner(const ViewportWidgetOwner* owner) noexcept;
 
     // 이 화면의 소유 플레이어(LocalPlayer handle — UE SetPlayerContext·GetOwningLocalPlayer)다.
     // UiWidget은 Gameplay를 모르므로 handle만 든다(약한 참조 — 플레이어가 사라지면 Resolve가 실패).
@@ -76,6 +82,8 @@ public:
     ObjectHandle OwningPlayer() const noexcept;
     // widget(UserWidget이면 그 값)에서 outer 사슬을 올라가 처음 만나는 UserWidget의 소유 플레이어를
     // 돌려준다. 없으면 빈 handle이다. 목록 엔트리 풀처럼 outer가 없는 엔트리에 값을 줄 때 쓴다.
+    // 패널 자식은 모두 같은 WidgetTree가 outer라(PanelWidget::AddChild가 강제) slot 부모 사슬을
+    // 따로 보지 않는다.
     static ObjectHandle NearestOwningPlayer(ObjectRegistry& objects, ObjectHandle widget) noexcept;
     Result<void> SetViewportLayout(const CanvasSlot& placement) noexcept;
     CanvasSlot GetViewportLayout() const noexcept;

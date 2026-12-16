@@ -25,7 +25,9 @@ public:
 
     // 창 client 위 커서를 보이거나 숨긴다(Window::SetCursorVisible).
     virtual Result<void> SetCursorVisible(bool visible) noexcept = 0;
-    // 커서를 창 사각형 안에 가둔다(Window::SetMouseLocked — UE LockMouseToWidget).
+    // 커서를 viewport 사각형 안에 가둔다(UE LockMouseToWidget(viewport Widget)). 게임 창이면
+    // Window::SetMouseLocked, 창 안 viewport면 Window::SetMouseLockArea(패널 사각형) 뒤
+    // SetMouseLocked다(51.5절 "창 안 viewport").
     virtual Result<void> SetMouseLocked(bool locked) noexcept = 0;
     // 커서를 client (x, y)에 붙이고 상대 이동을 보낸다(Window::LockPointer — UE high precision).
     virtual Result<void> LockPointer(float x, float y) noexcept = 0;
