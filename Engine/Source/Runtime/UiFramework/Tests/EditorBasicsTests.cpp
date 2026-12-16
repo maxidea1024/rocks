@@ -22,6 +22,7 @@
 #include <UiFramework/Controls/SegmentedControl.h>
 #include <UiFramework/Controls/SuggestionTextBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
+#include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Layout/ExpandableArea.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -828,6 +829,22 @@ Element* ComboTipRows(ComboBox& combo) noexcept {
     return node;
 }
 
+constexpr float ComboTipHalf = 0.5f;
+
+// hover 시험 배치: 목록이 아래로 펼쳐질 자리가 있는 영역과 그 왼쪽 위의 콤보 칸이다.
+constexpr Vec2 ComboTipHoverArea{400, 400};
+constexpr Vec4 ComboTipHoverSlot{10, 10, 120, 24};
+
+// 창 좌표의 Element 가운데다. 팝업 층 행은 render 변환이 아니라 창 영역으로 가리킨다.
+Optional<Vec2> ComboTipWindowCenter(const Element& element) noexcept {
+    auto bounds = element.GetGeometry().WindowBounds();
+    if (!bounds) {
+        return {};
+    }
+
+    return (bounds.Value().min + bounds.Value().max) * ComboTipHalf;
+}
+
 // 0과 3은 문구, 1은 기본 생성 Text, 2는 빈 원문이다.
 Text ComboTipFor(usize index) noexcept {
     switch (index) {
@@ -903,6 +920,9 @@ TEST(UiFramework_TextComboBoxOptionToolTipsFollowRowsAndSelection) {
     const uint64 revision = inner->ToolTipRevision();
     REQUIRE(combo.Value()->Select(0));
     CHECK(inner->ToolTipRevision() == revision);
+    // 같은 목록으로 SetOptions해도 문구가 같으면 다시 달지 않는다(hover 중인 툴팁을 끊지 않는다).
+    REQUIRE(combo.Value()->SetOptions(options));
+    CHECK(inner->ToolTipRevision() == revision && ComboTipShows(*inner, "Tip 0"));
 
     // SetOptions가 고른 글자(Low)를 3번으로 옮기면 3번의 문구다(옮김은 사건이 없다).
     const StringView moved[] = {"Ultra", "High", "Medium", "Low"};
@@ -982,10 +1002,81 @@ TEST(UiFramework_ComboBoxDecorateRowRunsPerRowAndFailsTheOpen) {
     CHECK(calls.Size() == Count * 2);
     combo.Value()->Close();
 
-    // 실패는 목록 열기 실패다.
+    // 실패는 목록 열기 실패다. 실패 뒤에도 다시 열 수 있다.
     fail = true;
-    CHECK(combo.Value()->Open().Error() == ErrorCode::OutOfMemory);
+    auto failed = combo.Value()->Open();
+    CHECK(!failed && failed.Error() == ErrorCode::OutOfMemory);
     CHECK(!combo.Value()->IsOpen());
+    fail = false;
+    REQUIRE(combo.Value()->Open());
+    CHECK(combo.Value()->IsOpen());
+    bench.app.SetRoot({});
+}
+
+// 실제 hover 경로: 머리 위에서는 안쪽 콤보의 고른 값 문구가 열리고(바깥 호출자 툴팁이 아니다),
+// 펼친 목록의 툴팁 없는 행은 머리 툴팁을 물려받지 않는다(팝업 층은 콤보 아래가 아니다).
+// 목록이 창 안에 펼쳐지게 넓은 영역의 AnchorCanvas에 콤보를 제 크기로 둔다(100x100 시험대에서는
+// 콤보가 창을 채워 목록이 창 밖에 놓인다).
+TEST(UiFramework_TextComboBoxHoverShowsSelectedOptionToolTip) {
+    BasicsBench bench;
+    bench.shaper = MakeShaper(bench.allocator);
+    auto combo = SharedPtr<TextComboBox>::TryMake(bench.allocator, bench.allocator, bench.shaper);
+    auto host = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    auto canvas = SharedPtr<AnchorCanvas>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(bench.shaper && combo && host && canvas);
+    const StringView options[] = {"Low", "Medium", "High", "Ultra"};
+    REQUIRE(
+        combo.Value()->Initialize({.options = options,
+                                   .selected = 3,
+                                   .toolTipFor = TextComboBox::LabelFactory::CreateLambda(
+                                       [](usize index) noexcept { return ComboTipFor(index); })}));
+    REQUIRE(
+        SetTextToolTip(*combo.Value(), bench.allocator, bench.shaper, Text::FromValue("Outer")));
+    REQUIRE(host.Value()->TryAddChild(canvas.Value()));
+    REQUIRE(
+        canvas.Value()->TryAddSlot(combo.Value(), {.offset = ComboTipHoverSlot, .alignment = {}}));
+    bench.app.SetClock(bench.clock.Function());
+    bench.app.SetRoot(host.Value());
+    const auto frame = [&bench](double seconds = 0) noexcept {
+        bench.clock.Advance(seconds);
+        bench.app.BeginFrame();
+        return static_cast<bool>(
+            bench.app.UpdatePaintCache(Geometry::Root(ComboTipHoverArea, {}), 1));
+    };
+    REQUIRE(frame());
+    ComboBox* inner = combo.Value()->Combo();
+    REQUIRE(inner != nullptr);
+    const Optional<Vec2> header = ComboTipWindowCenter(*inner);
+    REQUIRE(header);
+    const double wait = bench.app.ToolTipDelay() + 1;
+    REQUIRE(bench.Pointer(PointerEventType::Move, header.Value()));
+    REQUIRE(frame(wait));
+    REQUIRE(frame());
+    CHECK(bench.app.IsToolTipOpen(0) && bench.shaper->last.View() == "Tip 3");
+    bench.app.CloseToolTip(0);
+
+    // 펼친 목록: 0번 행 위에서는 그 문구가 열리고, 툴팁 없는 1번 행 위에서는 열리지 않는다
+    // (0번을 먼저 봐서 행 hover가 실제로 닿는 것을 확인한다).
+    REQUIRE(inner->Open());
+    REQUIRE(frame());
+    Element* rows = ComboTipRows(*inner);
+    REQUIRE(rows != nullptr && rows->ChildCount() == 4);
+    const Optional<Vec2> first = ComboTipWindowCenter(*rows->ChildAt(0));
+    const Optional<Vec2> second = ComboTipWindowCenter(*rows->ChildAt(1));
+    REQUIRE(first && second);
+    Element* hitFirst = bench.app.HitTest(first.Value());
+    Element* hitSecond = bench.app.HitTest(second.Value());
+    REQUIRE(hitFirst != nullptr && hitFirst->IsWithin(*rows->ChildAt(0)));
+    REQUIRE(hitSecond != nullptr && hitSecond->IsWithin(*rows->ChildAt(1)));
+    REQUIRE(bench.Pointer(PointerEventType::Move, first.Value()));
+    REQUIRE(frame(wait));
+    REQUIRE(frame());
+    CHECK(bench.app.IsToolTipOpen(0) && bench.shaper->last.View() == "Tip 0");
+    bench.app.CloseToolTip(0);
+    REQUIRE(bench.Pointer(PointerEventType::Move, second.Value()));
+    REQUIRE(frame(wait));
+    REQUIRE(frame());
+    CHECK(!bench.app.IsToolTipOpen(0));
     bench.app.SetRoot({});
 }
 
