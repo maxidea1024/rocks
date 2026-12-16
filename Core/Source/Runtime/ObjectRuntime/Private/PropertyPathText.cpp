@@ -95,19 +95,23 @@ bool IsStructStep(const FieldSchema& field, PathSelector selector) noexcept {
     return false;
 }
 
-// 단계가 InstancedStruct 값으로 끝나 다음 단계(`.`)가 지금 담긴 struct의 멤버인지다(리플렉션 B9j —
-// InstancedStruct 필드·멤버, InstancedStruct 원소 배열·정적 배열의 index 단계, InstancedStruct 값
-// Map의 key 단계).
+// 값이 멤버 단계에서 담긴 struct로 내려가는 종류(InstancedStruct — 리플렉션 B9j, PropertyBag의 묶음
+// struct — B9n)인지다.
+bool IsContentValueKind(ValueKind kind) noexcept {
+    return kind == ValueKind::InstancedStruct || kind == ValueKind::PropertyBag;
+}
+
+// 단계가 InstancedStruct·PropertyBag 값으로 끝나 다음 단계(`.`)가 지금 담긴 struct(묶음은 배치
+// struct — 멤버 이름은 서술 이름)의 멤버인지다(리플렉션 B9j·B9n — 그 값의 필드·멤버, 그 원소 배열·
+// 정적 배열의 index 단계, 그 값 Map의 key 단계).
 bool IsInstancedStep(const FieldSchema& field, PathSelector selector) noexcept {
     switch (selector) {
     case PathSelector::Index:
-        return ValueKindTakesIndex(field.value.kind) &&
-               field.element.kind == ValueKind::InstancedStruct;
+        return ValueKindTakesIndex(field.value.kind) && IsContentValueKind(field.element.kind);
     case PathSelector::Key:
-        return field.value.kind == ValueKind::Map &&
-               field.element.kind == ValueKind::InstancedStruct;
+        return field.value.kind == ValueKind::Map && IsContentValueKind(field.element.kind);
     case PathSelector::None:
-        return field.value.kind == ValueKind::InstancedStruct;
+        return IsContentValueKind(field.value.kind);
     }
 
     return false;

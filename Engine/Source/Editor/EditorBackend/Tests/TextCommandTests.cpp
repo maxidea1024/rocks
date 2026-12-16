@@ -363,6 +363,111 @@ TEST(EditCommandsText_SharedIdsGetNewIds) {
     });
 }
 
+// 물려받은 Text(Docs/Design/Localization 6.4절 "LZ5c2b"): World 문서 hook이 지금 id를 물려받은
+// id로 답하면 혼자 쥔 id라도 새 id, 다른 id로 답하면 id 유지, hook 오류는 명령 실패(그 오류)·값
+// 그대로, hook을 떼면 LZ5c1 판정 그대로다. 새 id를 받을 대상(처음 확정·여러 대상 중 같은 id의 뒤
+// 대상·같은 패키지의 다른 자리가 같은 id를 쥔 대상)과 Invariant·Code 요청에는 hook을 부르지 않는다.
+TEST(EditCommandsText_InheritedIdsGetNewIds) {
+    struct Inherited {
+        static Result<Guid> Query(void* context, const World&, ObjectHandle target,
+                                  PropertyPath path) noexcept {
+            auto* self = static_cast<Inherited*>(context);
+            ++self->calls;
+            self->target = target;
+            self->steps = path.steps.Size();
+            if (self->failure != ErrorCode::None) {
+                return Result<Guid>::Failure(self->failure);
+            }
+
+            return Result<Guid>::Success(self->answer);
+        }
+
+        Guid answer{};
+        ErrorCode failure = ErrorCode::None;
+        uint32 calls = 0;
+        ObjectHandle target;
+        usize steps = 0;
+    };
+
+    // 물려받은 값과 무관한 id다(유지 판정의 음성).
+    constexpr Guid UnrelatedId{0x1d, 0x2c};
+    // hook 수명이 문서보다 길게 fixture 앞에 둔다.
+    Inherited inherited;
+    TextRegistryScope registryScope;
+    TextFixture fixture;
+    REQUIRE(fixture.Start());
+    const CodeTextSource entries[] = {{"TextCommand.Ok", "OK"}};
+    REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    fixture.document->SetInheritedTextHook({&Inherited::Query, &inherited});
+
+    // 처음 확정은 새 id라 묻지 않는다.
+    REQUIRE(fixture.Set(probe, "label", AssetRequest("Hello")).IsSuccess());
+    CHECK(inherited.calls == 0u);
+    const TextShape hello = fixture.Label(probe);
+    REQUIRE(hello.id != TextId{});
+
+    // 지금 id가 물려받은 id면 혼자 쥐어도 새 id다.
+    inherited.answer = hello.id;
+    CHECK(fixture.Set(probe, "label", AssetRequest("Hello again")).IsSuccess());
+    CHECK(inherited.calls == 1u && inherited.target == probe && inherited.steps == 1u);
+    const TextShape again = fixture.Label(probe);
+    CHECK(again.id != TextId{} && again.id != hello.id && again.source.View() == "Hello again");
+
+    // 다른 id로 답하면 둔다.
+    inherited.answer = UnrelatedId;
+    CHECK(fixture.Set(probe, "label", AssetRequest("Third")).IsSuccess());
+    CHECK(inherited.calls == 2u && fixture.Label(probe).id == again.id);
+
+    // 질의 오류는 명령 실패(hook의 오류 그대로)이고 값·기록은 그대로다.
+    inherited.failure = ErrorCode::NotFound;
+    const usize records = fixture.History().UndoCount();
+    auto failed = fixture.Set(probe, "label", AssetRequest("Fourth"));
+    CHECK(inherited.calls == 3u);
+    CHECK(failed.status == CommandStatus::Failed && failed.error == ErrorCode::NotFound);
+    CHECK(fixture.Label(probe).source.View() == "Third" && fixture.Label(probe).id == again.id);
+    CHECK(fixture.History().UndoCount() == records);
+    inherited.failure = ErrorCode::None;
+
+    // Invariant·Code 요청은 묻지 않는다(hook이 지금 id로 답하게 둬도).
+    inherited.answer = again.id;
+    const TextEditRequest plain{.form = TextEditForm::Invariant, .source = "Plain", .key = {}};
+    const TextEditRequest code{.form = TextEditForm::Code, .source = {}, .key = "TextCommand.Ok"};
+    CHECK(fixture.Set(probe, "caption", plain).IsSuccess());
+    CHECK(fixture.Set(probe, "caption", code).IsSuccess());
+    CHECK(inherited.calls == 3u);
+    inherited.answer = UnrelatedId;
+
+    // 여러 대상 중 같은 id의 뒤 대상은 묻지 않고 새 id다(앞 대상만 묻는다).
+    const ObjectHandle other = fixture.MakeProbe();
+    REQUIRE(!other.IsNull());
+    Text copy;
+    fixture.WithProbe(
+        probe, [&](CommandTextProbeComponent& value) noexcept { copy = value.label.Clone(); });
+    fixture.WithProbe(
+        other, [&](CommandTextProbeComponent& value) noexcept { value.label = copy.Clone(); });
+    const ObjectHandle both[] = {probe, other};
+    CHECK(fixture.Set(both, "label", AssetRequest("Both")).IsSuccess());
+    CHECK(inherited.calls == 4u && inherited.target == probe);
+    CHECK(fixture.Label(probe).id == again.id && fixture.Label(other).id != again.id);
+
+    // 같은 패키지(같은 객체의 caption)의 다른 자리가 같은 id를 쥐면 묻지 않고 새 id다.
+    fixture.WithProbe(probe, [](CommandTextProbeComponent& value) noexcept {
+        value.caption = value.label.Clone();
+    });
+    CHECK(fixture.Set(probe, "label", AssetRequest("Shared")).IsSuccess());
+    CHECK(inherited.calls == 4u);
+    CHECK(fixture.Label(probe).id != again.id && fixture.Caption(probe).id == again.id);
+    const TextShape shared = fixture.Label(probe);
+
+    // hook을 떼면 묻지 않는다(LZ5c1 판정 그대로 — 혼자 쥔 id는 둔다).
+    fixture.document->SetInheritedTextHook({});
+    inherited.answer = shared.id;
+    CHECK(fixture.Set(probe, "label", AssetRequest("Detached")).IsSuccess());
+    CHECK(inherited.calls == 4u && fixture.Label(probe).id == shared.id);
+}
+
 // Invariant·Code 형태와 거부: 서식 오류·없는 키·키 문법·Text가 아닌 자리·편집할 수 없는 자리는
 // 쓰지 않는다(기록 수 그대로).
 TEST(EditCommandsText_FormsAndRejections) {

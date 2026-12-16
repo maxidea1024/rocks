@@ -235,6 +235,9 @@ private:
                      uint32& value) noexcept;
     // 기본값으로 정한 읽기 값을 암시 쓰기 표에 남기고 그 값을 돌려준다(오류 값은 남기지 않음).
     uint32 RecordImplicit(Name name, uint32 value) noexcept;
+    // 연결 기본값 값을 떨어진 값 기록에 남긴다: 같은 이름 기록(기본값 그래프 안 읽기)이 있으면
+    // 덮는다 (06.12.17 규칙 2 — UE 7812·7830–7846).
+    uint32 RecordDefault(Name name, uint32 value) noexcept;
     // 떨어진 값 기록에서 name의 값을 찾는다(없으면 false).
     bool FindImplicit(Name name, uint32& value) const noexcept;
     // static 타입 맵 읽기다: 사슬의 static 쓰기, 없으면 즉시 상수 후보(rapidName이 빈 값이
@@ -457,12 +460,17 @@ private:
     // 정한다). 메모리가 모자라면 거짓이다(outOfMemory_).
     bool PrepareDefaults(uint32 node, uint32 map) noexcept;
     // 연결된 기본값 핀 하나의 쓰임이다(읽기 규칙 차례 그대로 — 사슬·떨어진 값 기록·실행 행 번호·
-    // 남김 mask는 Unused, 외부 상수는 Ignored, 그 밖은 Needed).
+    // 남김 mask·단계 static 값은 Unused, 외부 상수·uniform으로 읽는 인스턴스 이름은 Ignored, 그
+    // 밖은 Needed). Needed만 맵 근원을 검사한다(UE 7790–7810).
     FrontDefaultUse ClassifyDefault(uint32 node, Name key, PlumePinTypeRef type, Name defaultPin,
                                     uint32 head, bool mapFailed) noexcept;
+    // 속성 이름(ReadsAttribute) 읽기의 연결 기본값 쓰임이다(앞 규칙을 지난 뒤 — 생성 단계·입자 이름
+    // 막음은 Unused, uniform으로 읽는 인스턴스 이름은 Ignored, 미루는 갱신 속성만 Needed).
+    FrontDefaultUse AttributeDefaultUse(Name name, StringView text) const noexcept;
     // 기본값 핀 연결 사슬의 parameterMap 근원이 모두 Begin Defaults면 참이다(위로 같은 그래프
-    // 연결을 따라간다).
-    bool DefaultMapSourceValid(uint32 node, Name defaultPin) noexcept;
+    // 연결을 따라간다). 단계 틀에서 맵 머리(head)가 다른 자리가 이미 쓴 Begin Defaults를 만나면
+    // shared를 참으로 하고 거짓이다.
+    bool DefaultMapSourceValid(uint32 node, Name defaultPin, uint32 head, bool& shared) noexcept;
     // 기본값 그래프를 낮추는 동안 올린 기본값 자리를 내린다(node가 올렸으면).
     void PopDefaultSite(uint32 node) noexcept;
     bool LowerMapSet(uint32 node) noexcept;

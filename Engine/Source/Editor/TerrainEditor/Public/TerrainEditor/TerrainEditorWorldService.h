@@ -1,0 +1,106 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Lifetime/ModuleLease.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/WorldEditing/EditorWorldServiceToken.h>
+#include <Object/AssetId.h>
+#include <TerrainEditor/TerrainEditorPaintLayers.h>
+
+namespace rocks {
+
+class TerrainEditorMerge;
+class World;
+
+namespace editor {
+class EditorWorldServices;
+class TransactionHistory;
+} // namespace editor
+
+// 지형 병합 편집 World 서비스다(Docs/Design/Terrain 5.7절 TN2d4c3 — UE ULandscapeSubsystem이
+// 편집 World마다 TickLayers를 돌리고 layer info 변경을 구독하는 자리). 편집 World가 열리면
+// 처리기(TerrainEditorMerge)를 만들어 달고(달자마자 재저장 목록을 dirty로 둔다 — TN2d5), 셸
+// 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info 변경 예약을, 레벨 저장 직전마다 저장
+// 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
+// 원천(TerrainEditorPaintLayers)은 등록할 같은 서비스 목록으로 만든다.
+//
+// 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
+// 직접 등록한다.
+//
+// 사용 예(기능 모듈 Startup·Shutdown):
+//   auto made = UniquePtr<TerrainEditorWorldService>::TryMake(allocator, shell->WorldServices());
+//   if (!made) { return Result<void>::Failure(made.Error()); }
+//   service_ = Move(made.Value());
+//   auto token = service_->Register(context.Lease());
+//   if (!token) { return Result<void>::Failure(token.Error()); }   // 열린 World의 Attach 실패 포함
+//   token_ = Move(token.Value());
+//   ...
+//   token_.Reset();     // Shutdown — 열린 World의 처리기를 뗀다
+//   service_.Reset();
+//
+// 수명: 서비스 목록을 빌린다. 등록 토큰을 이 객체보다 먼저 놓는다(놓으면 열린 World의 ended가 불려
+// 처리기 표가 빈다) — 소멸 때 처리기가 남았으면 Fatal이다. 게임 스레드 전용이다.
+class ROCKS_TERRAINEDITOR_API TerrainEditorWorldService final {
+public:
+    // 서비스 목록에 등록하는 이름이다(로그용).
+    static constexpr StringView ServiceName = "TerrainMerge";
+
+    explicit TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept;
+    ~TerrainEditorWorldService();
+
+    TerrainEditorWorldService(const TerrainEditorWorldService&) = delete;
+    TerrainEditorWorldService& operator=(const TerrainEditorWorldService&) = delete;
+
+    // 생성자가 받은 목록에 이 객체를 서비스로 등록한다(lease는 등록한 모듈의 코드 lease — 시험은
+    // 빈 lease). 편집 World가 열려 있으면 그 자리에서 처리기를 만들어 단다. 오류는
+    // EditorWorldServices::Add의 오류다(같은 World의 처리기가 이미 있음 InvalidArgument — 같은
+    // 객체를 두 번 등록한 경우, 처리기 Attach의 오류, 서비스 콜백 안 Busy, 할당 실패).
+    Result<editor::EditorWorldServiceToken> Register(ModuleLease lease) noexcept;
+
+    // world의 처리기다(없으면 nullptr — 시험과 저장 전 처리가 쓴다). 포인터는 그 World의
+    // ended(레벨 닫기·토큰 놓기)까지 유효하다.
+    TerrainEditorMerge* Find(const World& world) noexcept;
+
+    // 처리기 수다(목록은 한 번에 World 하나만 열므로 0 또는 1이다).
+    usize Count() const noexcept {
+        return entries_.Size();
+    }
+
+    // 칠 layer 원천이다(처리기가 빌린다).
+    TerrainEditorPaintLayers& PaintLayers() noexcept {
+        return paintLayers_;
+    }
+
+private:
+    struct Entry {
+        World* world = nullptr;
+        UniquePtr<TerrainEditorMerge> merge;
+    };
+
+    // 서비스 콜백이다(context는 이 객체).
+    static Result<void> Started(void* context, World& world,
+                                editor::TransactionHistory& history) noexcept;
+    static void Ended(void* context, World& world) noexcept;
+    static void Saving(void* context, World& world, AssetId level, bool copy) noexcept;
+    static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
+    static void Ticked(void* context, World& world) noexcept;
+
+    // world 항목의 index다(없으면 Count()).
+    usize IndexOf(const World& world) const noexcept;
+
+    editor::EditorWorldServices& services_;
+    TerrainEditorPaintLayers paintLayers_;
+    Array<Entry> entries_;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

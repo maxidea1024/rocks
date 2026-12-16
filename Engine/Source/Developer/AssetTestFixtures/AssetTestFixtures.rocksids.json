@@ -2390,6 +2390,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::classLines",
+      "id": "e92ecc68f36f4a2a8cf271981b32af63",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::classTitle",
+      "id": "5d650be2ce8d47be8f0f70803bca5d6c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::DuplicableAsset::instance",
       "id": "fcae5687ff8144718be878afc60639c8",
       "aliases": [],
@@ -2404,8 +2418,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::lines",
+      "id": "818e8110518243799239a3588a05e58a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::asset_fixture::DuplicableAsset::other",
       "id": "6046f633d7944cec9d9c6c1f0bfd288b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::plain",
+      "id": "c187e67d3ef94bc4ba663ec7dfe354c5",
       "aliases": [],
       "retired": false
     },
@@ -2427,6 +2455,20 @@
       "kind": "field",
       "name": "rocks::asset_fixture::DuplicableAsset::slots",
       "id": "b6e096fda90244ce803855e055ae88cc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::title",
+      "id": "4633a44bafdf4d5d9245f40548d8cfb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::asset_fixture::DuplicableAsset::titleCopy",
+      "id": "dbdf614f7fa349c1915305c8d5d7ade4",
       "aliases": [],
       "retired": false
     },

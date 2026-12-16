@@ -475,6 +475,17 @@ CommandResult EditCommands::SetText(const CommandHeader& header, Span<const Obje
                        idSites[found].sites <= idSites[found].own;
             }
 
+            // 물려받은 id(Prefab 원형 값 — Docs/Design/Localization 6.4절 "LZ5c2b")면 둘 수 없다.
+            if (keep) {
+                auto inherited = document->InheritedTextId(targets[index], path);
+                if (!inherited) {
+                    Fail(result, inherited.Error());
+                    return result;
+                }
+
+                keep = inherited.Value() != id;
+            }
+
             if (!keep) {
                 auto issued = TryNewGuid();
                 if (!issued) {

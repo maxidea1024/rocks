@@ -46,8 +46,8 @@ struct GameStartSources {
 //   projectDir},
 //                                     start);
 //   if (!built) { return built; }
-//   start.Game().defaultMap.populate = &PopulateFromLevel;  // populate는 호출자 몫이다
-//   args.game = start.Game();                                // start는 세션보다 오래 산다
+//   args.game = start.Game();   // start는 세션보다 오래 산다. defaultMap의 kind·prepare·populate는
+//                               // TryoutSession이 덮어쓴다(게임 실행 파일은 호출자가 정한다)
 class ROCKS_GAMEPLAY_API GameStartConfig {
 public:
     // 소유 문자열·배열은 Gameplay 모듈의 기본 할당자를 쓴다(보통 이것).

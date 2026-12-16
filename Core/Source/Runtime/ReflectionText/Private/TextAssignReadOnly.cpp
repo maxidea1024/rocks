@@ -78,6 +78,7 @@ Result<bool> Comparer::SameField(const TextSlot& slot) noexcept {
         return left.Value() ? SameStruct(slot.structView, slot.flags) : Result<bool>::Success(true);
     }
     case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
         return SameInstanced(slot.flags);
     case ValueKind::Array:
     case ValueKind::StaticArray:
@@ -117,7 +118,7 @@ Result<bool> Comparer::SameStruct(StructView view, uint32 flags) noexcept {
 }
 
 // InstancedStruct 값 자리(리플렉션 B9j)는 담긴 타입이 같고(둘 다 비어 있음 포함) 멤버가 같아야
-// 한다.
+// 한다. PropertyBag(B9n3b)은 담긴 타입이 배치 struct라 서술(배치 ID)과 멤버를 같은 방법으로 본다.
 Result<bool> Comparer::SameInstanced(uint32 flags) noexcept {
     auto left = PathReadInstancedType(Registry(), Access(), live, LivePath());
     if (!left) {
@@ -166,11 +167,13 @@ Result<bool> Comparer::SameArray(const TextSlot& slot) noexcept {
     }
 
     const bool structElement = field.element.kind == ValueKind::Struct;
+    const bool contentElement = field.element.kind == ValueKind::InstancedStruct ||
+                                field.element.kind == ValueKind::PropertyBag;
     for (usize index = 0; index < count; ++index) {
         path.SetIndex(static_cast<uint32>(index));
-        auto same = structElement ? SameStruct(slot.structView, slot.flags)
-                    : field.element.kind == ValueKind::InstancedStruct ? SameInstanced(slot.flags)
-                                                                       : SameRead();
+        auto same = structElement    ? SameStruct(slot.structView, slot.flags)
+                    : contentElement ? SameInstanced(slot.flags)
+                                     : SameRead();
         if (!same || !same.Value()) {
             path.ClearSelector();
             return same;
@@ -209,15 +212,17 @@ Result<bool> Comparer::SameKeyed(const TextSlot& slot) noexcept {
     }
 
     const bool structValue = field.element.kind == ValueKind::Struct;
+    const bool contentValue = field.element.kind == ValueKind::InstancedStruct ||
+                              field.element.kind == ValueKind::PropertyBag;
     for (usize index = 0; index < left.Size(); ++index) {
         if (auto selected = path.SetKey(state.options.names, state.allocator, left[index]);
             !selected) {
             return Result<bool>::Failure(selected.Error());
         }
 
-        auto same = structValue ? SameStruct(slot.structView, slot.flags)
-                    : field.element.kind == ValueKind::InstancedStruct ? SameInstanced(slot.flags)
-                                                                       : SameRead();
+        auto same = structValue    ? SameStruct(slot.structView, slot.flags)
+                    : contentValue ? SameInstanced(slot.flags)
+                                   : SameRead();
         path.ClearSelector();
         if (!same || !same.Value()) {
             return same;

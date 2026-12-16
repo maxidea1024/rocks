@@ -8,6 +8,7 @@
 #include <UiWidget/Core/PropertyApplyReport.h>
 #include <UiWidget/Core/WidgetAccessibleBehavior.h>
 #include <UiWidget/Core/WidgetClipping.h>
+#include <UiWidget/Core/WidgetPixelSnapping.h>
 #include <UiWidget/Core/WidgetMouseCursor.h>
 #include <UiWidget/Core/WidgetTransform.h>
 #include <UiWidget/Core/WidgetVisibility.h>
@@ -45,6 +46,11 @@ public:
     WidgetClipping GetClipping() const noexcept;
     // SetClipping의 줄임이다. 참이면 ClipToBounds, 거짓이면 Inherit다.
     void SetClipToBounds(bool enabled) noexcept;
+    // 그리기 정점을 창 픽셀에 맞출지다(UE UWidget::SetPixelSnapping — Docs/Design/UiToolkit
+    // 52.2절 7항). 만든 Element가 있으면 바로 넘기고, 자손은 Inherit로 물려받는다.
+    //   movingMarker->SetPixelSnapping(WidgetPixelSnapping::Disabled);
+    void SetPixelSnapping(WidgetPixelSnapping snapping) noexcept;
+    WidgetPixelSnapping GetPixelSnapping() const noexcept;
     bool IsVisible() const noexcept;
     bool IsRendered() const noexcept;
     bool ClipsToBounds() const noexcept;
@@ -190,6 +196,9 @@ private:
     bool forceVolatile_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "clipping", Edit, Category = "Rendering")
     WidgetClipping clipping_ = WidgetClipping::Inherit;
+    ROCKS_PROPERTY(ReadOnly, Name = "pixelSnapping", Edit, Category = "Rendering",
+                   DisplayName = "Pixel Snapping")
+    WidgetPixelSnapping pixelSnapping_ = WidgetPixelSnapping::Inherit;
     ROCKS_PROPERTY(ReadOnly, Name = "overrideCursor", Edit, Category = "Behavior", InlineToggle)
     bool overrideCursor_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "cursor", Edit, Category = "Behavior", Advanced,

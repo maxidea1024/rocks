@@ -32,6 +32,10 @@ inline constexpr double VolumetricCloudShadowHorizonNumerator = 0.2;
 inline constexpr double VolumetricCloudShadowPixelGridFactor = 0.25;
 inline constexpr double VolumetricCloudShadowUpThreshold = 0.99;
 inline constexpr uint32 VolumetricCloudShadowMaxLights = 2;
+// 정점 경로 표지(44.5d절 VC4b3b — 상수 cloudShadowLights.w의 비트, 셰이더
+// Fog/VolumetricCloudShadowSample.rsh의 CloudShadowVertex…Bit와 같은 값)다.
+inline constexpr uint32 CloudShadowVertexTranslucent = 1u;
+inline constexpr uint32 CloudShadowVertexWater = 2u;
 // 1/2 추적의 배율과 오프셋 주기(UE :1797–1803 — frame mod 4)다.
 inline constexpr uint32 VolumetricCloudShadowHalfTracingScale = 2;
 inline constexpr uint32 VolumetricCloudShadowFrameCycle = 4;
@@ -103,12 +107,19 @@ ROCKS_RENDERER_API VolumetricCloudShadowConstants ComputeVolumetricCloudShadowCo
 // 곱해져 있으므로 그 강도는 싣지 않는다. 표면 광원 칸(44.5d절 VC4b3 — UE
 // SetupLightCloudTransmittanceParameters)의 x·y는 맵이 있고 lights[i] 표면 강도 > 0이고
 // directional[i] ≥ 0(view directional 목록 위치 —
-// RenderViewResult::volumetricCloudShadowDirectional)이면 그 위치, 아니면 −1이다. z·w(정점 경로 —
-// VC4b3b)는 −1·0이다.
+// RenderViewResult::volumetricCloudShadowDirectional)이면 그 위치, 아니면 −1이다. 정점 경로(44.5d절
+// VC4b3b — UE SelectedForwardDirectionalLightProxy) z는 view directional 목록 첫 광원(번호 0)이 x면
+// 0, 아니고 y면 1, 둘 다 아니면 −1이고, w는 vertexPasses(CloudShadowVertexTranslucent·
+// CloudShadowVertexWater 비트 합 — CloudShadowVertexPasses)다.
 ROCKS_RENDERER_API CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
     const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
-    const int32 (&directional)[VolumetricCloudShadowMaxLights], const Vec3d& viewCameraCm) noexcept;
+    const int32 (&directional)[VolumetricCloudShadowMaxLights], uint32 vertexPasses,
+    const Vec3d& viewCameraCm) noexcept;
+
+// 설정의 정점 경로 표지다(44.5d절 VC4b3b — 반투명 CloudShadowVertexTranslucent, 물
+// CloudShadowVertexWater).
+ROCKS_RENDERER_API uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept;
 
 // 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).
 // extinction은 표본 world 위치의 회색 소멸이다(null이면 매질 없음).

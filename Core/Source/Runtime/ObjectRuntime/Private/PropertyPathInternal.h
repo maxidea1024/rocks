@@ -6,6 +6,15 @@
 // 쓰는 내부 정의다. 연산 실행기(detail::PathRunner — PathCursor의 friend)를 둔다.
 namespace rocks::detail {
 
+// 담긴 값을 바꾸는 연산의 입력이다: PathSetInstancedType의 새 struct ID(리플렉션 B9j)와
+// PathSetPropertyBagDescs의 새 서술·건너뛴 id 출력(리플렉션 B9n). 상자 경로(hook·setter)도 같은
+// 입력을 다시 건다.
+struct ContentRequest {
+    TypeId type{};
+    Span<const PropertyBagPropertyDesc> descs;
+    Array<Guid>* skipped = nullptr;
+};
+
 // 경로 연산의 실행 순서다(Docs/Design/ReflectionFoundations.ko.md 7.1절 "오류 순서"):
 // 입력 형식 → 문맥과 수명 → 단계 순서의 해석(key 값 포함) → 끝 지점 분류(통째, thunk 없음) →
 // 참조 값 lease → 단일 검증 지점 → Borrow와 고정 → 생성 thunk 실행(정적 대조, index·key, 길이,
@@ -162,10 +171,13 @@ struct PathRunner {
         cursor.instancedOut_ = &out;
     }
 
-    // PathSetInstancedType의 새 타입 ID를 건다(리플렉션 B9j — 등록 struct 조회·담기 조건·깊이 합
-    // 검사는 Run의 검증 지점이 끝 단계 위치 깊이로 한다).
-    static void BindInstancedRequest(PathCursor& cursor, TypeId type) noexcept {
-        cursor.instancedRequest_ = type;
+    // PathSetInstancedType의 새 타입 ID·PathSetPropertyBagDescs의 새 서술과 건너뛴 id 출력을
+    // 건다(리플렉션 B9j·B9n — 등록 struct·배치 조회, 담기 조건, 깊이 합 검사는 Run의 검증 지점이 끝
+    // 단계 위치 깊이로 한다).
+    static void BindContentRequest(PathCursor& cursor, const ContentRequest& request) noexcept {
+        cursor.instancedRequest_ = request.type;
+        cursor.bagDescs_ = request.descs;
+        cursor.bagSkipped_ = request.skipped;
     }
 
     // InstancedStruct 단계 index의 담긴 타입을 같은 시작 위치에서 path 앞부분(그 단계까지)으로

@@ -221,6 +221,23 @@ Result<void> NumericEntryBox::SetLabelPadding(Optional<Vec4> padding) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> NumericEntryBox::SetFieldLeadingInset(float inset) noexcept {
+    if (!text_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!math::IsFinite(inset) || inset < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto set = text_->SetLeadingInset(inset);
+    if (set && spin_) {
+        set = spin_->SetLeadingInset(inset);
+    }
+
+    return set;
+}
+
 void NumericEntryBox::ApplyStyles(const UiHostServices& host) noexcept {
     Element::ApplyStyles(host);
     const Vec4 label = labelPaddingExplicit_ ? *labelPaddingExplicit_

@@ -482,6 +482,13 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, pin.key, name, aliasedText,
                                   type, rapidPath, values_[map].map, id)) {
             value = ErrorValue();
+        } else if (use == FrontDefaultUse::Needed && !type.isStatic &&
+                   !ReadsAttribute(aliasedText)) {
+            // 연결 기본값은 기본값 그래프 안 같은 이름 읽기가 남긴 기록보다 먼저다(06.12.17 규칙 2
+            // — UE LastSetChunkIdx = CompileInputPin 7812). 분류가 사슬 쓰기·앞 기록 없음을
+            // 확인했다.
+            value = RecordDefault(
+                name, Retype(defaultValue, PlumePinTypeRef{type.type, false}, id, pin.key));
         } else if (bound) {
             value = ReadBound(node, defaultsFrame, *variable, name, type.type, values_[map].map, id,
                               pin.key);

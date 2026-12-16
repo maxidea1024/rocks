@@ -2,8 +2,11 @@
 
 #include "GraphEvents.h"
 
+#include <Base/NumericLimits.h>
 #include <Object/OverrideSet.h>
 #include <ObjectSerialization/ClassDefaults.h>
+#include <Serialization/TextWire.h>
+#include <Serialization/ValueArray.h>
 
 namespace rocks::graph_detail {
 
@@ -473,6 +476,77 @@ Result<bool> GraphEncodeContext::OmitCurrent(uint32 wire, Span<const uint8> payl
     }
 
     return Result<bool>::Success(true);
+}
+
+// 기준 Text 배열을 열 때의 원소 수 상한이다(기준 레코드는 이 저장이 만든 byte다 — 원소 수는
+// 레코드 예산이 막는다).
+constexpr uint32 BaselineTextArrayMaxCount = NumericLimits<uint32>::Max();
+
+Result<bool> GraphEncodeContext::BaselineHoldsTextId(Guid id) noexcept {
+    const FieldCodecFrame* frame = Current();
+    if (baselines_.IsEmpty() || frame == nullptr || frame->field == nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    // 기준 비교가 일어나는 자리(바로 바깥이 기준 사슬 맨 위 — OmitCurrent와 같은 조건)만 본다.
+    BaselineLevel& top = baselines_[baselines_.Size() - 1];
+    if (top.frame != frame->parent) {
+        return Result<bool>::Success(false);
+    }
+
+    auto found = top.reader.Find(frame->field->id);
+    if (!found) {
+        return found.Error() == ErrorCode::NotFound ? Result<bool>::Success(false)
+                                                    : Result<bool>::Failure(found.Error());
+    }
+
+    // 단일 Text 값은 그 값, Text 배열 원소는 기준 배열의 같은 번째 원소와 견준다. Map 값 등 다른
+    // 자리는 기준을 보지 않는다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙").
+    const FieldView& base = found.Value();
+    if (frame->index == FieldCodecFrame::NoIndex) {
+        if (base.wireType != static_cast<uint32>(WireType::Text)) {
+            return Result<bool>::Success(false);
+        }
+
+        auto reader = top.reader.OpenValue(base);
+        if (!reader) {
+            return Result<bool>::Failure(reader.Error());
+        }
+
+        auto value = ReadTextWire(reader.Value());
+        if (!value) {
+            return Result<bool>::Failure(value.Error());
+        }
+
+        return Result<bool>::Success(value.Value().form == TextWireForm::Localized &&
+                                     value.Value().textId == id);
+    }
+
+    if (base.wireType != static_cast<uint32>(WireType::ValueArray)) {
+        return Result<bool>::Success(false);
+    }
+
+    auto array =
+        ValueArrayReader::OpenField(top.reader, base, WireType::Text, BaselineTextArrayMaxCount);
+    if (!array) {
+        return Result<bool>::Failure(array.Error());
+    }
+
+    if (frame->index >= array.Value().Count()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (uint32 index = 0;; ++index) {
+        auto value = ReadTextWire(array.Value().Elements());
+        if (!value) {
+            return Result<bool>::Failure(value.Error());
+        }
+
+        if (index == frame->index) {
+            return Result<bool>::Success(value.Value().form == TextWireForm::Localized &&
+                                         value.Value().textId == id);
+        }
+    }
 }
 
 // TLV 하나의 머리 byte다(id 16 + wire 4 + 길이 8 — Record.h).

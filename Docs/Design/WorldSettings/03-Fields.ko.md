@@ -19,7 +19,7 @@
 
 | Rocks 필드 | UE | 형 | 기본 | 소비자 | 단계 | 스크립트 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `directorOverride`(Director, 표시 "Director Override") | `DefaultGameMode` 634 | `ClassRef<Actor>`(기반 거름 `GameDirector`) | null | 맵 열기 Director 선택(엔진 런타임 19장 — 4.4절) | WT3 | R |
+| `directorOverride`(Director, 표시 "Director Override") | `DefaultGameMode` 634 | `ClassRef<Actor>`(기반 거름 `GameDirector` — 아래) | null | 맵 열기 Director 선택(엔진 런타임 19장 — 4.4절) | WT3 | R |
 | `enableWorldBoundsChecks`(World, 고급) | `bEnableWorldBoundsChecks` 406 | bool | 참 | KillZ·월드 경계(34.9절) | WT5 | R |
 | `killZ`(World, `EnableIf = "enableWorldBoundsChecks"`) | `KillZ` 599 | double(cm) | −1,048,575(UE `-UE_OLD_HALF_WORLD_MAX1` — `EN/Public/EngineDefines.h:37–39`) | 같음 | WT5 | R |
 | `killZDamageType`(World, 고급) | `KillZDamageType` 603 | `ClassRef<Object>`(기반 거름: 피해 형) | 피해 시스템의 환경 피해 형 | 피해 시스템(Rocks에 아직 없음) | 피해 시스템 단계 | R |
@@ -28,6 +28,8 @@
 | `defaultPhysicsVolumeClass`(Physics, 고급) | `DefaultPhysicsVolumeClass` 619 | `ClassRef<Actor>` | 기본 물리 볼륨 형 | 물리 볼륨(CM13) | CM13 | R |
 | `physicsCollisionHandlerClass`(Physics, 고급) | `PhysicsCollisionHandlerClass` 626 | `ClassRef<Object>` | null | 물리 충돌 처리기(물리 모듈) | 물리 모듈이 정함 | R |
 | `defaultColorScale`(World, 고급) | `DefaultColorScale` 649 | `Vector3`(double) | (1, 1, 1) | 카메라 색 배율(`PlayerCameraManager.cpp:724` — 37장 CameraDirector) | 37장 후속 | R |
+
+- `directorOverride`의 기반 거름(WT3): World는 Gameplay를 모르므로 형은 `ClassRef<Actor>`이고, 편집기 메타데이터의 기반 클래스 지정(MetaCompiler가 같은 모듈 의존 안에서 TypeId로 푼다 — 편집기 메타데이터 2.6절)으로는 `GameDirector`를 적을 수 없다. 그래서 값 검사는 소비자(Gameplay 맵 열기 — 파생 아님 Error 뒤 열기 실패 `InvalidArgument`)가 하고, 고르는 화면의 후보 거름은 World Override 메뉴(5장 — Strata가 `GameDirector` 파생 목록을 만든다)와 World Settings 패널의 이 행(WT4 — 요청 WTR1)이 맡는다. 아래쪽 모듈 타입 이름을 늦게 푸는 편집기 메타데이터 키가 필요해지면 그 단계에서 편집기 메타데이터에 더한다.
 
 **시간(Tick)**
 

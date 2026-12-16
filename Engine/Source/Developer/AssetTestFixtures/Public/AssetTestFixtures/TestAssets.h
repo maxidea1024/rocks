@@ -4,10 +4,12 @@
 #include <AssetRuntime/BulkData.h>
 #include <AssetRuntime/Package.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <Meta/Annotations.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Platform/Fatal.h>
 
 namespace rocks::asset_fixture {
 
@@ -54,13 +56,35 @@ struct DuplicableSlot {
 
 // 복제 제외 필드와 Soft 참조를 가진 에셋이다(writer 복제 옵션 시험 — AssetSystem 7.1절 17
 // A2e3b): cache·instance는 복제가 쓰지 않고(클래스 기본값), self는 자기 패키지를 가리켜 사본 id로
-// 바뀌고, other는 그대로다.
+// 바뀌고, other는 그대로다. Text 자리는 복제의 에셋 문구 재발급 시험이다(Docs/Design/Localization
+// 6.4절 "LZ5c2 구현 규칙"): title·titleCopy는 같은 id(같은 에셋 안 복사본), lines 원소, plain은
+// Invariant. classTitle·classLines는 클래스 기본값이 에셋 문구다(클래스 소유 — 복제해도 id가
+// 그대로다).
+inline constexpr Guid DuplicableClassTitleId{0xd7e2, 1};
+inline constexpr Guid DuplicableClassLineId{0xd7e2, 2};
+inline constexpr uint64 DuplicableClassRevision = 7;
+
+// 클래스 기본값 에셋 문구다(만들지 못하면 Fatal — 시험 fixture).
+inline Text DuplicableClassText(Guid id, StringView source) noexcept {
+    auto made = Text::Localized(id, DuplicableClassRevision, source);
+    if (!made) {
+        platform::Fatal("DuplicableAsset class text creation failed");
+    }
+
+    return Move(made.Value());
+}
+
 ROCKS_CLASS()
 struct DuplicableAsset final : Asset {
     ROCKS_GENERATED_BODY()
 
     explicit DuplicableAsset(Allocator& allocator) noexcept
-        : self(allocator), other(allocator), slots(allocator) {
+        : self(allocator), other(allocator), slots(allocator), lines(allocator),
+          classTitle(DuplicableClassText(DuplicableClassTitleId, "Class title")),
+          classLines(allocator) {
+        if (!classLines.TryPushBack(DuplicableClassText(DuplicableClassLineId, "Class line"))) {
+            platform::Fatal("DuplicableAsset class line allocation failed");
+        }
     }
 
     ROCKS_PROPERTY() int32 kept = 0;
@@ -70,6 +94,12 @@ struct DuplicableAsset final : Asset {
     ROCKS_PROPERTY() SoftObjectRef<Asset> other;
     ROCKS_PROPERTY() DuplicableSlot slot;
     ROCKS_PROPERTY() Array<DuplicableSlot> slots;
+    ROCKS_PROPERTY() Text title;
+    ROCKS_PROPERTY() Text titleCopy;
+    ROCKS_PROPERTY() Array<Text> lines;
+    ROCKS_PROPERTY() Text plain;
+    ROCKS_PROPERTY() Text classTitle;
+    ROCKS_PROPERTY() Array<Text> classLines;
 };
 
 // 하위 객체다(대표 에셋 아래 이름 있는 객체 — import 경로 "Body.Socket" 시험).

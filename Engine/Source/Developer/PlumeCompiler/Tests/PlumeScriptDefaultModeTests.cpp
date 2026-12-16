@@ -791,6 +791,38 @@ TEST(PlumeCompiler_DefaultModeHiddenByOriginalMode) {
     }
 }
 
+TEST(PlumeCompiler_DefaultModeDepthLinkedCustom) {
+    // 깊이 2 함수 자기 표의 별칭 없는 이름은 기본값 핀이 연결된 Custom이어도 PU17까지
+    // UnsupportedFeature다(입구가 깊이 1 표로 풀고, 연결 그래프는 컴파일하지 않는다 — 06.12.17
+    // PU4f2d1a 리뷰 반영).
+    ScriptEnv env;
+    ScriptDoc outer(env);
+    ModeOuterModule(outer);
+    ScriptDoc inner(env);
+    {
+        const ModuleShell shell = MakeModuleShell(inner);
+        const Guid get = inner.MapGet({{"Transient.Speed", "float"}});
+        const Guid set = inner.MapSet({{"Particles.Mass", "float"}});
+        inner.Connect(inner.Input("User.Linked", "float", PlumeInputUsage::SystemConstant),
+                      "Output", get, "Transient.Speed Default");
+        inner.Connect(shell.map, "Output", get, "Source");
+        inner.Connect(shell.map, "Output", set, "Source");
+        inner.Connect(get, "Transient.Speed", set, "Particles.Mass");
+        inner.Connect(set, "Dest", shell.output, "Source");
+    }
+
+    const PlumeCompileVariable custom[] = {
+        ModeVariable(env, "Transient.Speed", PlumeTypes::Float, PlumeDefaultMode::Custom)};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(ModeModuleScript), outer, Span<const PlumeCompileVariable>());
+    scripts.Add(CallScriptId(ModeInnerScript), inner, custom);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
+    CHECK(OnlyMessage(ModeCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
+                      "Transient.Speed"));
+}
+
 TEST(PlumeCompiler_DefaultModeEntryDefaultsOwnTable) {
     // 깊이 2의 별칭 없는 이름을 깊이 1 표로 푸는 입구는 FailIfPreviouslyNotSet을 진단하지 않는다(UE
     // bIgnoreDefaultSetFirst — 안쪽 저장 기본값을 읽는다, 24.40절 리뷰 3).

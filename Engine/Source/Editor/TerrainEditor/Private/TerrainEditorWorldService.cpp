@@ -1,0 +1,147 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "TerrainEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Move.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/EditorWorldService.h>
+#include <EditorBackend/WorldEditing/EditorWorldServices.h>
+#include <Platform/Fatal.h>
+#include <Terrain/TerrainAllocator.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainEditor/TerrainEditorWorldService.h>
+#include <World/World.h>
+
+namespace rocks {
+
+TerrainEditorWorldService::TerrainEditorWorldService(editor::EditorWorldServices& services) noexcept
+    : services_(services), paintLayers_(services), entries_(TerrainAllocator()) {
+}
+
+TerrainEditorWorldService::~TerrainEditorWorldService() {
+    if (!entries_.IsEmpty()) {
+        platform::Fatal("A terrain merge world service was destroyed with attached merge "
+                        "processors; release its registration token first");
+    }
+}
+
+Result<editor::EditorWorldServiceToken>
+TerrainEditorWorldService::Register(ModuleLease lease) noexcept {
+    return services_.Add({.name = ServiceName,
+                          .started = &TerrainEditorWorldService::Started,
+                          .ended = &TerrainEditorWorldService::Ended,
+                          .saving = &TerrainEditorWorldService::Saving,
+                          .packagesChanged = &TerrainEditorWorldService::PackagesChanged,
+                          .tick = &TerrainEditorWorldService::Ticked,
+                          .context = this,
+                          .lease = Move(lease)});
+}
+
+TerrainEditorMerge* TerrainEditorWorldService::Find(const World& world) noexcept {
+    const usize index = IndexOf(world);
+    return index < entries_.Size() ? entries_[index].merge.Get() : nullptr;
+}
+
+usize TerrainEditorWorldService::IndexOf(const World& world) const noexcept {
+    for (usize index = 0; index < entries_.Size(); ++index) {
+        if (entries_[index].world == &world) {
+            return index;
+        }
+    }
+
+    return entries_.Size();
+}
+
+Result<void> TerrainEditorWorldService::Started(void* context, World& world,
+                                                editor::TransactionHistory& history) noexcept {
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (self.IndexOf(world) < self.entries_.Size()) {
+        Log::Error(LogTerrainEditor,
+                   "The terrain merge service already has a merge processor for this world; it "
+                   "was registered twice");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 자리를 먼저 잡아 표에 넣기가 실패하지 않게 한다.
+    if (auto reserved = self.entries_.TryReserve(self.entries_.Size() + 1); !reserved) {
+        Log::Error(LogTerrainEditor, "The terrain merge processor could not be kept: {Error}",
+                   ErrorCodeName(reserved.Error()));
+        return reserved;
+    }
+
+    auto made = UniquePtr<TerrainEditorMerge>::TryMake(TerrainAllocator(), world, history,
+                                                       self.paintLayers_);
+    if (!made) {
+        Log::Error(LogTerrainEditor, "The terrain merge processor could not be made: {Error}",
+                   ErrorCodeName(made.Error()));
+        return Result<void>::Failure(made.Error());
+    }
+
+    Entry entry;
+    entry.world = &world;
+    entry.merge = Move(made.Value());
+    if (auto pushed = self.entries_.TryPushBack(Move(entry)); !pushed) {
+        platform::Fatal("A reserved terrain merge processor entry could not be added");
+    }
+
+    // Attach가 실패 원인을 Error로 남긴다. 표에서 빼고 그 오류를 돌려준다 — 병합 없이 여는
+    // 대체는 하지 않는다(그 레벨 열기가 실패한다).
+    if (auto attached = self.entries_[self.entries_.Size() - 1].merge->Attach(); !attached) {
+        if (auto removed = self.entries_.TryPopBack(); !removed) {
+            platform::Fatal("A terrain merge processor entry could not be removed");
+        }
+
+        return attached;
+    }
+
+    // 레벨 적재 때 등록 맞추기가 바꾼 region은 열자마자 수정됨이다(5.7절 TN2d5).
+    self.entries_[self.entries_.Size() - 1].merge->MarkModifiedProxies();
+    return Result<void>::Success();
+}
+
+void TerrainEditorWorldService::Ended(void* context, World& world) noexcept {
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    const usize index = self.IndexOf(world);
+    if (index == self.entries_.Size()) {
+        return;
+    }
+
+    self.entries_[index].merge->Detach();
+    if (auto removed = self.entries_.TryRemoveAtSwap(index); !removed) {
+        platform::Fatal("A terrain merge processor entry could not be removed");
+    }
+}
+
+void TerrainEditorWorldService::Saving(void* context, World& world, AssetId level,
+                                       bool copy) noexcept {
+    // 저장할 레벨·자동 저장 사본과 상관없이 남은 예약을 모두 처리한다(5.7절 TN2d5).
+    (void)level;
+    (void)copy;
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (TerrainEditorMerge* merge = self.Find(world)) {
+        merge->ProcessBeforeSave();
+    }
+}
+
+void TerrainEditorWorldService::PackagesChanged(void* context, World& world,
+                                                Span<const AssetId> packages) noexcept {
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (TerrainEditorMerge* merge = self.Find(world)) {
+        merge->ReservePaintLayersChanged(packages);
+    }
+}
+
+void TerrainEditorWorldService::Ticked(void* context, World& world) noexcept {
+    auto& self = *static_cast<TerrainEditorWorldService*>(context);
+    if (TerrainEditorMerge* merge = self.Find(world)) {
+        merge->Tick();
+    }
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

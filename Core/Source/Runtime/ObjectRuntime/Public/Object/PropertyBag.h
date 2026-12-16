@@ -228,6 +228,27 @@ struct ValueCopy<PropertyBag> {
     }
 };
 
+// PropertyBag 값 트리 검증(리플렉션 B9n — 상자 붙이기·setter 경유의 검증 hook,
+// Docs/Design/CurveData/README.ko.md 9.1절)은 InstancedStruct와 같이 묶음 struct의 등록
+// validateTree다(비어 있거나 트리에 hook이 없으면 통과 — 묶음 멤버 struct의 hook을 본다).
+template <>
+struct ValueValidate<PropertyBag> {
+    static constexpr bool HasHook = true;
+
+    static Result<void> Run(const PropertyBag& value) noexcept {
+        if (value.IsEmpty()) {
+            return Result<void>::Success();
+        }
+
+        const RuntimeStructOps& ops = value.StructType().StructOps();
+        if (!ops.validateTree) {
+            return Result<void>::Success();
+        }
+
+        return StructValidationResult(ops.validateTree(value.Data()));
+    }
+};
+
 // PropertyBag은 setter 같음으로 비교하지 않는다(InstancedStruct와 같다 — 늘 다르다, CN-D15). 묶음
 // 같음은 ObjectSerialization PropertyBagIdentical이다.
 template <>

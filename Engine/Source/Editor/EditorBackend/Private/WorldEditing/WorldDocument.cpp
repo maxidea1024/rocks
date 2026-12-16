@@ -226,6 +226,14 @@ Result<void> WorldDocument::CheckSelectionEntry() const noexcept {
     return world_.CheckSettle();
 }
 
+Result<Guid> WorldDocument::InheritedTextId(ObjectHandle target, PropertyPath path) const noexcept {
+    if (inheritedTextHook_.query == nullptr) {
+        return Result<Guid>::Success(Guid{});
+    }
+
+    return inheritedTextHook_.query(inheritedTextHook_.context, world_, target, path);
+}
+
 Result<void> WorldDocument::CheckEdit(Span<const ObjectHandle> targets, PropertyPath path,
                                       const FieldValue& value) const noexcept {
     (void)targets;

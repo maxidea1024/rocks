@@ -1584,10 +1584,10 @@ TEST(PlumeCompiler_CodeMessageTable) {
         CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Warning);
     }
 
-    for (const Code code :
-         {Code::ScriptTooLarge, Code::InternalError, Code::CodeSyntax, Code::CodeGpuOnly,
-          Code::CustomHlslDynamicInputMissingInputs, Code::InvalidDefaultPinMapSource,
-          Code::BeginDefaultsOutsideDefault, Code::DefaultPinLinkNotCustom}) {
+    for (const Code code : {Code::ScriptTooLarge, Code::InternalError, Code::CodeSyntax,
+                            Code::CodeGpuOnly, Code::CustomHlslDynamicInputMissingInputs,
+                            Code::InvalidDefaultPinMapSource, Code::BeginDefaultsOutsideDefault,
+                            Code::DefaultPinLinkNotCustom, Code::BeginDefaultsShared}) {
         CHECK(PlumeCompileMessageSeverity(code) == PlumeCompileSeverity::Error);
     }
 

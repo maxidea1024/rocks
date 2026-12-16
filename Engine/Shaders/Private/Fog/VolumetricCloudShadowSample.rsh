@@ -42,3 +42,25 @@ float SampleCloudShadowOpticalDepth(uint light, float3 translated) {
 float SampleCloudShadowTransmittance(uint light, float3 translated) {
     return saturate(exp(-SampleCloudShadowOpticalDepth(light, translated)));
 }
+
+// 정점 경로 표지(상수 cloudShadowLights.w의 비트 — C++ Renderer/VolumetricCloudShadow.h
+// CloudShadowVertexTranslucent·CloudShadowVertexWater와 같다)다.
+static const uint CloudShadowVertexTranslucentBit = 1u;
+static const uint CloudShadowVertexWaterBit = 2u;
+
+// 정점 구름 그림자다(Renderer 44.5d절 VC4b3b — UE BasePassVertexShader.usf:212–232). pass 표지 passBit가
+// 켜져 있고 대표 맵 번호(cloudShadowLights.z)가 0 이상이면 lerp(1, 투과율, 그 광원의 표면 강도), 아니면
+// 1이다. 위치는 정점 translated 위치(WPO 포함)다.
+float SampleCloudShadowVertex(uint passBit, float3 translated) {
+    float cloud = 1.0;
+    const uint passes = (uint)(cloudShadowLights.w + 0.5);
+    if ((passes & passBit) != 0u && cloudShadowLights.z >= 0.0) {
+        if (cloudShadowLights.z < 0.5) {
+            cloud = lerp(1.0, SampleCloudShadowTransmittance(0u, translated), cloudShadowSampling0.y);
+        } else {
+            cloud = lerp(1.0, SampleCloudShadowTransmittance(1u, translated), cloudShadowSampling1.y);
+        }
+    }
+
+    return cloud;
+}

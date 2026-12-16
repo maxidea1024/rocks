@@ -202,9 +202,35 @@ void ReleasePins(AssignmentState& state, const void* owner) noexcept {
     }
 }
 
+// 호출 오류(10.2절 경로 연산 실패의 진단 변환 — 사유와 무관하게 진단이 아니라 실패)인지다.
+// 경로 연산은 묶음 서술 바꾸기의 배치 Acquire 실패처럼 이런 코드에도 값 사유를 붙일 수 있다
+// (리플렉션 B9n3b 리뷰 I1).
+namespace {
+
+bool IsAssignmentCallError(ErrorCode code) noexcept {
+    switch (code) {
+    case ErrorCode::OutOfMemory:
+    case ErrorCode::Busy:
+    case ErrorCode::StaleHandle:
+    case ErrorCode::Destroyed:
+    case ErrorCode::WrongThread:
+    case ErrorCode::WrongContext:
+    case ErrorCode::ShuttingDown:
+        return true;
+    default:
+        return false;
+    }
+}
+
+} // namespace
+
 Result<void> ReportPathFailure(AssignmentState& state, ErrorCode code,
                                const PropertyPathFailure& failure, TextSource source,
                                StringView pathText) noexcept {
+    if (IsAssignmentCallError(code)) {
+        return Result<void>::Failure(code);
+    }
+
     TextDiagnosticCode diagnostic = TextDiagnosticCode::InvalidValue;
     StringView message = "value does not fit the property";
     switch (failure.reason) {
@@ -227,6 +253,7 @@ Result<void> ReportPathFailure(AssignmentState& state, ErrorCode code,
         message = "instanced struct is empty";
         break;
     case PropertyPathError::NotInstanced:
+    case PropertyPathError::NotPropertyBag:
         break;
     case PropertyPathError::InvalidValue:
     case PropertyPathError::InvalidKey:
@@ -420,8 +447,10 @@ Result<void> AddOverride(AssignmentState& state, PropertyPath path) noexcept {
         const bool atomic =
             field.value.kind == ValueKind::Struct && !slot.structView.IsEmpty() &&
             (slot.structView.Schema().flags & static_cast<uint32>(TypeFlags::Atomic)) != 0;
-        // InstancedStruct는 통째 단위다(리플렉션 B9j — 담긴 struct의 멤버로 내려가지 않는다).
-        const bool instanced = field.value.kind == ValueKind::InstancedStruct;
+        // InstancedStruct·PropertyBag은 통째 단위다(리플렉션 B9j·B9n3b — 담긴 struct의 멤버로
+        // 내려가지 않는다).
+        const bool instanced = field.value.kind == ValueKind::InstancedStruct ||
+                               field.value.kind == ValueKind::PropertyBag;
         if (ValueKindIsContainer(field.value.kind) || atomic || instanced) {
             count = index + 1;
             break;
