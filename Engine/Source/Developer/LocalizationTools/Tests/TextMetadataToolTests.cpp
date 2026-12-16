@@ -410,8 +410,9 @@ TEST(TextMetaTools_AcceptKeyUsage) {
         const StringView args[MetaUsageArgsCapacity] = {root.View(), "--culture=ko", key};
         CapturedOutput captured;
         CHECK(RunMetaAccept(Span<const StringView>(args), captured) == TextAcceptCommandUsage);
-        CHECK(captured.err.View().Contains("--key is not a text key or a metadata text id",
-                                           StringComparison::CaseSensitive));
+        CHECK(captured.err.View().Contains(
+            "--key is not a text key or a text id in the standard form",
+            StringComparison::CaseSensitive));
     }
 }
 

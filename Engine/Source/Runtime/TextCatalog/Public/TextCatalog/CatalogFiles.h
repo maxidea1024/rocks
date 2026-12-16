@@ -45,6 +45,36 @@ inline constexpr StringView TextCatalogAssetsFolder = "Assets";
 // 구성 요소는 `_`로 시작할 수 없어 이 이름과 겹치지 않는다.
 inline constexpr StringView TextCatalogAssetsRootStem = "_Root";
 
+// 번역 파일 범위다(7.2절). Code는 언어 폴더 바로 아래 코드 문구(키는 코드 문구 키), Metadata는
+// `Meta`의 리플렉션 메타데이터 문구(키는 TextId 표준형, 서식이 아니다), Assets는 `Assets`의 에셋
+// 문구(키는 TextId 표준형, 서식)다. 검사용 읽기의 원문·항목(TextSourceInspection·
+// TextEntryInspection)이 담고 도구가 범위별 규칙(출시 문·영역·내보내기 차례)을 고른다.
+enum class TextCatalogScope : uint8 {
+    Code,
+    Metadata,
+    Assets
+};
+
+// 범위의 하위 폴더 이름이다(Code는 빈 값 — 언어 폴더 바로 아래). 경로는
+// `<루트>/<언어>[/<하위 폴더>]/<이름>.json5`다.
+//
+// 사용 예:
+//   const StringView subfolder = TextCatalogScopeFolder(TextCatalogScope::Assets); // "Assets"
+//
+// 돌려준 값은 정적 문자열이라 수명 제한이 없다.
+inline constexpr StringView TextCatalogScopeFolder(TextCatalogScope scope) noexcept {
+    switch (scope) {
+    case TextCatalogScope::Metadata:
+        return TextCatalogMetadataFolder;
+    case TextCatalogScope::Assets:
+        return TextCatalogAssetsFolder;
+    case TextCatalogScope::Code:
+        break;
+    }
+
+    return StringView();
+}
+
 // 원문이 바뀌거나 이름이 바뀐 항목에 text-sync가 붙이는 확인 요청 state다(7.2절). 출시 문
 // (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
 inline constexpr StringView TextCatalogStateNeedsReview = "needs-review";
