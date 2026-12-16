@@ -1047,7 +1047,8 @@ Result<bool> JoltPhysicsScene::CollectOverlap(const JPH::Shape& joltShape, const
     return Result<bool>::Success(collector.found);
 }
 
-Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all) const noexcept {
+Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all,
+                                             bool perBody) const noexcept {
     // 같은 컴포넌트(같은 칸·부분)의 여러 hit는 하나로 합치고(막음은 OR — UE ConvertOverlapResults),
     // body handle·부분 순으로 둔다(PMD10, 7.1.22절).
     algo::Sort(queryHits_.View(), [](const QueryHitRecord& a, const QueryHitRecord& b) noexcept {
@@ -1074,16 +1075,19 @@ Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all) const no
 
     // articulated body(9.4절)는 multiBodyOverlap이면 (컴포넌트, body 번호)마다, 아니면 컴포넌트마다
     // 하나다(다른 칸의 같은 컴포넌트를 처음 나온 자리에 합친다). Rocks 결정이다: UE FOverlapKey는
-    // PhysicsObject를 키에 넣어 body마다 결과를 내고 컴포넌트 overlap 층이 합친다(9.8절).
+    // PhysicsObject를 키에 넣어 body마다 결과를 내고 컴포넌트 overlap 층이 합친다(9.8절). perBody면
+    // UE처럼 합치지 않는다(QueryParams::overlapPerBody).
     const usize firstNew = all.Size();
     for (usize index = 0; index < kept; ++index) {
-        const BodyPart& part = PartOf(slots_[queryHits_[index].slot], queryHits_[index].part);
+        const uint32 slot = queryHits_[index].slot;
+        const BodyPart& part = PartOf(slots_[slot], queryHits_[index].part);
         OverlapResult overlap;
         overlap.component = part.component;
         overlap.actor = part.actor;
         overlap.item = part.multiBodyOverlap ? part.bodyIndex : NoBodyIndex;
+        overlap.body = PhysicsBodyHandle{slot, slots_[slot].generation};
         overlap.blockingHit = queryHits_[index].reportBlocking;
-        if (part.bodyIndex != NoBodyIndex) {
+        if (part.bodyIndex != NoBodyIndex && !perBody) {
             OverlapResult* merged = nullptr;
             for (usize earlier = firstNew; earlier < all.Size(); ++earlier) {
                 if (all[earlier].component == overlap.component &&
@@ -1125,7 +1129,7 @@ Result<bool> JoltPhysicsScene::OverlapJoltShape(const JPH::Shape& joltShape, con
         return found;
     }
 
-    return FlushOverlaps(*all);
+    return FlushOverlaps(*all, params.overlapPerBody);
 }
 
 Result<bool> JoltPhysicsScene::OverlapShape(const Vec3d& position, const Quatd& rotation,
@@ -1192,7 +1196,7 @@ Result<bool> JoltPhysicsScene::OverlapBody(PhysicsBodyHandle body, ObjectHandle 
         }
     }
 
-    return FlushOverlaps(all);
+    return FlushOverlaps(all, params.overlapPerBody);
 }
 
 } // namespace rocks::physics

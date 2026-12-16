@@ -34,7 +34,8 @@ constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner
 // LevelEditor_Layout_v1.8의 오른쪽 기둥, 몫 1 : 0.25).
 constexpr float OutlinerShare = 0.2f;
 
-Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) noexcept {
+Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context,
+                                                 ShellExtensions* extensions) noexcept {
     if (context.levels == nullptr || !context.shaper) {
         Log::Error(LogLevelEditor,
                    "The Outliner panel needs the shell level session and text shaper");
@@ -49,6 +50,8 @@ Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) no
 
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
+    // World 줄이 World Settings 패널을 연다(41장 41.4절 4).
+    panel.Value()->SetExtensions(extensions);
     // 셸 안(Outliner는 레벨 세션이 있어야 선다)인데 창 명령 목록이 없으면 빈 화면 단추가 빠진다.
     if (!context.mainFrameCommands) {
         Log::Warning(LogLevelEditor,
@@ -104,11 +107,15 @@ public:
             return commands;
         }
 
+        ShellExtensions* extensions = &shell->Extensions();
         auto token = shell->Extensions().RegisterPanel(
             {.panel = {.id = OutlinerPanelId,
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
-                       .makeContent = PanelContentFactory::CreateStatic(&MakeOutlinerPanel)},
+                       .makeContent = PanelContentFactory::CreateLambda(
+                           [extensions](const PanelContext& panelContext) noexcept {
+                               return MakeOutlinerPanel(panelContext, extensions);
+                           })},
              .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckOutlinerPanel)});

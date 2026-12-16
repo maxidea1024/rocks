@@ -30,13 +30,14 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+#include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 
-// 천 환경 충돌 모으기다(Docs/Design/ClothSimulation 13.4.7절·13.4.8절 weld — UE
-// SkeletalMeshComponentPhysics.cpp:3301–3316, EnvironmentalCollisions.cpp:19–110). body 하나를
-// 외부 목록에 붙이는 일은 Cloth AppendClothEnvironmentCollision(11.7.7절)이 한다.
+// 천 환경 충돌 모으기다(Docs/Design/ClothSimulation 13.4.7절, 13.4.8절 weld, 13.4.9절 skeletal
+// body — UE SkeletalMeshComponentPhysics.cpp:3301–3316, EnvironmentalCollisions.cpp:19–110). body
+// 하나를 외부 목록에 붙이는 일은 Cloth AppendClothEnvironmentCollision(11.7.7절)이 한다.
 namespace rocks {
 
 namespace {
@@ -120,7 +121,7 @@ Result<bool> AppendClothEnvironmentPart(World& world, ObjectHandle component,
 
             // 사본은 컴포넌트가 들고 있다(이 모으기 동안 바뀌지 않는다).
             const StaticMeshLoadInfo& info = mesh.LoadedMeshInfo();
-            const StaticMeshClothEnvironment& environment = *info.clothEnvironment;
+            const ClothEnvironmentGeometry& environment = *info.clothEnvironment;
             part.geometry = &environment.geometry;
             part.convexes = environment.convexes.View();
             part.triangleMeshCount = environment.triangleMeshCount;
@@ -155,6 +156,35 @@ Result<bool> AppendClothEnvironmentPart(World& world, ObjectHandle component,
 
 } // namespace
 
+Result<bool> SkeletalMeshComponent::AppendClothEnvironmentBonePart(
+    PhysicsBodyHandle body, Array<ClothEnvironmentBody>& parts) const noexcept {
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    const Span<const PhysicsBodyHandle> bodies = PhysicsBodies();
+    usize index = 0;
+    while (index < bodies.Size() && bodies[index] != body) {
+        ++index;
+    }
+
+    if (asset == nullptr || index >= bodies.Size() || index >= asset->bodies.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 사본은 물리 상태를 만든 physics asset 사본이 들고 있다(이 모으기 동안 바뀌지 않는다).
+    // 기준은 뼈 body 장면 자세와 생성 scale이다(UE 뼈 body transform·Scale3D). 삼각형 메시는
+    // 없다.
+    const ClothEnvironmentGeometry& environment = asset->bodies[index].clothEnvironment;
+    ClothEnvironmentBody part;
+    part.geometry = &environment.geometry;
+    part.convexes = environment.convexes.View();
+    part.triangleMeshCount = environment.triangleMeshCount;
+    part.componentToWorld = WeldTargetWorldTransform(body);
+    if (auto pushed = parts.TryPushBack(part); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     // UE ProcessClothCollisionWithEnvironment: 편집 World에서는 하지 않는다(IsGameWorld).
     World& world = GetWorld();
@@ -170,6 +200,7 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     environment.maxShapes = settings::EnvironmentMaxShapesVar.Get();
 
     // 질의: 천 bounds를 padding만큼 키운 상자, WorldStatic object type, 단순 질의(UE :41–50).
+    // 결과는 UE FOverlapKey처럼 겹친 body마다다(13.4.9절 — overlapPerBody).
     const ComponentBounds& bounds = Bounds();
     const double padding = static_cast<double>(environment.padding);
     const Vec3d halfExtent = bounds.boxExtent + Vec3d(padding, padding, padding);
@@ -180,10 +211,12 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     }
 
     Array<OverlapResult>& overlaps = clothInstance_->EnvironmentOverlaps();
+    QueryParams params;
+    params.overlapPerBody = true;
     auto queried = OverlapAll(
         world, bounds.origin, Quatd::Identity(), CollisionShape::Box(halfExtent),
-        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)),
-        QueryParams{}, overlaps);
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)), params,
+        overlaps);
     if (!queried) {
         Log::Warning(LogSkeletalMeshClothEnvironment,
                      "Skeletal mesh component #{Slot} could not query cloth environment "
@@ -206,21 +239,19 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
                      Handle().slot, source.slot, ErrorCodeName(error));
     };
     for (const OverlapResult& overlap : overlaps) {
-        // 여러 body 컴포넌트의 body는 CX7c2b2다(13.4.9절).
-        if (overlap.item != NoBodyIndex) {
+        // 뿌리 정하기(13.4.8절·13.4.9절): body는 결과 body(UE PhysicsObject — weld 부분이면 weld
+        // body), 뿌리는 weld면 weld 뿌리, 아니면 결과 컴포넌트다(UE GetPhysicsActorWeldRoot).
+        const PhysicsBodyHandle body = overlap.body;
+        if (body.IsNull() || ClothEnvironmentHandledBody(handled, body)) {
             continue;
         }
 
-        // 뿌리 정하기(13.4.8절): weld면 뿌리·weld body, 아니면 자기·자기 body(UE
-        // GetPhysicsActorWeldRoot).
         ObjectHandle root;
-        PhysicsBodyHandle body;
         (void)world.With<PrimitiveComponent>(
             overlap.component, [&](PrimitiveComponent& primitive) noexcept {
                 root = primitive.IsWelded() ? primitive.WeldRoot() : overlap.component;
-                body = primitive.PhysicsBody();
             });
-        if (body.IsNull() || ClothEnvironmentHandledBody(handled, body)) {
+        if (root.IsNull()) {
             continue;
         }
 
@@ -229,16 +260,18 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
             continue;
         }
 
-        // 뿌리 object type이 WorldStatic(UE 뿌리 값)이고 뿌리 자기 body가 그 body다(뼈 body weld는
-        // CX7c2b2). 부분은 뿌리 → weld 부분 트리 차례다.
+        // 뿌리 object type이 WorldStatic(UE 뿌리 값 — skeletal은 컴포넌트 값)이어야 한다. 부분은
+        // 뿌리 → weld 부분 트리 차례다. 뿌리 부분은 뿌리 자기 body면 컴포넌트 종류, 아니면 뿌리
+        // skeletal의 뼈 body다(아래).
         bool eligible = false;
+        bool rootOwnBody = false;
         Result<void> collected = Result<void>::Success();
         partComponents.Clear();
         (void)world.With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
             auto resolved = primitive.TryResolveCollision();
-            eligible = resolved && resolved.Value().objectType == CollisionChannel::WorldStatic &&
-                       primitive.BodyHandle() == body;
+            eligible = resolved && resolved.Value().objectType == CollisionChannel::WorldStatic;
             if (eligible) {
+                rootOwnBody = primitive.BodyHandle() == body;
                 collected = partComponents.TryPushBack(root);
                 if (collected) {
                     collected = primitive.CollectWeldedParts(body, partComponents);
@@ -269,7 +302,29 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
         parts.Clear();
         usize shapeCount = 0;
         bool supported = true;
-        for (const ObjectHandle component : partComponents) {
+        for (usize index = 0; index < partComponents.Size(); ++index) {
+            const ObjectHandle component = partComponents[index];
+            if (index == 0 && !rootOwnBody) {
+                // 뼈 부분(13.4.9절): 뿌리 skeletal의 physics asset 천 몫과 뼈 body 자세다. 같은
+                // 클래스라 다른 컴포넌트의 값을 읽는다. skeletal이 아니거나 그 뼈 body가 아니면
+                // 지원하지 않는다.
+                Result<bool> bone = Result<bool>::Success(false);
+                (void)world.With<SkeletalMeshComponent>(
+                    component, [&](SkeletalMeshComponent& skeletal) noexcept {
+                        bone = skeletal.AppendClothEnvironmentBonePart(body, parts);
+                    });
+                if (!bone) {
+                    warn(overlap.component, bone.Error());
+                }
+
+                if (!bone || !bone.Value()) {
+                    supported = false;
+                    break;
+                }
+
+                continue;
+            }
+
             auto added = AppendClothEnvironmentPart(world, component, parts, shapes, shapeCount);
             if (!added) {
                 warn(overlap.component, added.Error());

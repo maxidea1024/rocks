@@ -40,6 +40,7 @@
 namespace rocks {
 
 class SkeletalMeshClothInstance;
+struct ClothEnvironmentBody;
 struct SkeletalMeshClothSources;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
@@ -1352,6 +1353,11 @@ private:
     void UpdateClothTransformImp() noexcept;
     // 환경 충돌을 외부 목록 끝에 붙인다(UE ProcessClothCollisionWithEnvironment — 13.4.7절).
     void AppendClothEnvironmentCollisions() noexcept;
+    // body가 자기 뼈 body면 그 physics asset 천 몫과 뼈 body 자세(WeldTargetWorldTransform)를
+    // parts 끝에 더하고 참이다(13.4.9절 뼈 부분). 뼈 body가 아니거나 physics asset 사본·그 body가
+    // 없으면 거짓이다. 오류: 할당 실패.
+    Result<bool> AppendClothEnvironmentBonePart(PhysicsBodyHandle body,
+                                                Array<ClothEnvironmentBody>& parts) const noexcept;
     // 원천 항목 entry를 source에서 외부 목록에 덧붙인다(UE FClothCollisionSource::
     // ExtractCollisions — 13.4.5절 2).
     void CopyClothCollisionSource(usize entry, const SkeletalMeshComponent& source) noexcept;
