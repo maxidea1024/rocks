@@ -331,6 +331,9 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderFloat4 cloudReconstructHistory;
     // 현재 clip → 직전 clip이다(RenderViewResult::clipToPrevClip — 행 벡터 p·M).
     shader::ShaderFloat4x4 cloudClipToPrevClip;
+    // TAA jitter를 뺀 clip → translated world다(추적 광선·깊이 복원·재구성 픽셀 거리 — UE 추적
+    // view, 44.5c절 개정 424).
+    shader::ShaderFloat4x4 cloudClipToTranslatedWorld;
 };
 
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
