@@ -8,6 +8,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Object/FieldCodecPolicy.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabInstance.h>
@@ -456,6 +457,10 @@ struct PrefabSpawnResult {
     // spawn이 overrides를 올린 집합으로 적용했다(16.36.2절 M7 — 추적 기록 overrides도 그
     // 집합이다). migratedOverrides가 있으면 그 집합을 받았다.
     bool overridesMigrated = false;
+    // 놓기(PlacePrefabArchetype)가 클래스 기본값으로 둔 형이 바뀐 저장 필드 값 수다
+    // (PrefabPlaceOptions::retypedField = SkipAndReport일 때만 — Docs/Design/Prefab 16.41절 H6).
+    // 놓기 전용이다: spawn·일괄 spawn은 Reject라 늘 0이다.
+    uint32 retypedFields = 0;
 };
 
 // lease(대표 PrefabAsset의 상주 lease — desc.assets의 것)의 원형을 params대로 spawn한다(12.5절).
@@ -582,6 +587,11 @@ struct PrefabPlaceOptions {
     Array<PrefabSpawnedNode>* added = nullptr;
     // 행 채우기 입력이다(null이면 행 없음).
     const PrefabPlaceReferences* references = nullptr;
+    // 본문의 형이 바뀐 저장 필드 정책이다(Docs/Design/Prefab 16.41절 H1·H6). Reject(기본)면 그런
+    // 필드가 있으면 놓기가 TypeMismatch로 실패한다. SkipAndReport면 그 값을 클래스 기본값으로 두고
+    // 수를 PrefabSpawnResult::retypedFields에 센다 — 사용자 편집 열기만 쓰고, 호출자가 그 세션의
+    // 저장을 막아야 한다(PrefabEditor 읽기 전용·PrefabSaveInput::retypedFields).
+    RetypedFieldPolicy retypedField = RetypedFieldPolicy::Reject;
 };
 
 // 편집 World로 열기 길이다(12.7절 — PrefabEditor OpenPrefabForEditing이 쓴다). archetype을 level에
@@ -609,6 +619,9 @@ struct PrefabPlaceOptions {
 // PrefabReferenceToRemovedNode, 없는 필드는 PrefabOverrideOrphaned, 모양·대상 타입 다름은
 // PrefabOverrideTypeMismatch 진단이고 놓기는 성공한다. 행은 집합 적용 뒤에 쓰므로 집합 값이 덮는
 // 자리의 옛 행은 호출자가 빼고 넘긴다.
+//
+// options->retypedField가 SkipAndReport면 본문의 형이 바뀐 저장 필드 값을 클래스 기본값으로 두고
+// 결과 retypedFields에 센다(Docs/Design/Prefab 16.41절 H6 — 기본 Reject는 TypeMismatch).
 //
 // 함수를 못 찾은 이벤트 바인딩은 버리지 않고 남긴다(다시 저장해도 잃지 않는다). 편집 World 하나에
 // 프리팹 하나를 연다는 전제다(Entity ID가 원형 NodeGuid라 같은 원형·NodeGuid를 복사한 원형을 함께

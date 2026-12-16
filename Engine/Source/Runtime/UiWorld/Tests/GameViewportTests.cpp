@@ -4,6 +4,7 @@
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Object/NativeClass.h>
+#include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/Screen.generated.h>
@@ -165,6 +166,62 @@ public:
     }
 
     uint32 presses = 0;
+};
+
+// UI 처리기가 다른 플레이어를 지우는 시도다(거르기 시험 하나 동안만 쓴다). 게임처럼 그 플레이어의
+// UI(layer의 Element)를 먼저 떼고 지운다.
+struct HandlerPlayerRemoval {
+    GameInstanceClient* client = nullptr;
+    ObjectHandle player;
+    SharedPtr<ui::AnchorCanvas> layer;
+    ui::Element* detachFirst = nullptr;
+    ui::Element* detachSecond = nullptr;
+    // 거짓이면 지운 뒤 누름을 처리했다고 답하지 않는다(51.6절 개정 22 — 그래도 UI 몫이다).
+    bool reportHandled = true;
+    ErrorCode result = ErrorCode::None;
+    uint32 calls = 0;
+};
+
+HandlerPlayerRemoval handlerRemoval;
+
+// 누름을 받으면 handlerRemoval의 플레이어를 지우는 UI 대상이다(UI 처리기의 GameInstance 빌림).
+class PlayerRemovingTarget final : public ui::Element {
+    ROCKS_UI_ELEMENT(PlayerRemovingTarget, ui::Element)
+
+public:
+    explicit PlayerRemovingTarget(Allocator& allocator) noexcept : ui::Element(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {TargetSize, TargetSize};
+    }
+
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override {
+        ui::PointerReply reply;
+        const bool down = event.type == ui::PointerEventType::Down;
+        reply.handled = down && handlerRemoval.reportHandled;
+        if (down && handlerRemoval.client != nullptr) {
+            ui::Element* const detaches[] = {handlerRemoval.detachFirst,
+                                             handlerRemoval.detachSecond};
+            for (ui::Element* detach : detaches) {
+                if (handlerRemoval.layer && detach != nullptr &&
+                    !handlerRemoval.layer->RemoveChild(*detach)) {
+                    handlerRemoval.result = ErrorCode::NotFound;
+                    return reply;
+                }
+            }
+
+            ++handlerRemoval.calls;
+            const ObjectHandle player = handlerRemoval.player;
+            auto removed =
+                handlerRemoval.client->WithInstance([player](GameInstance& instance) noexcept {
+                    return instance.RemoveLocalPlayer(player);
+                });
+            handlerRemoval.result = removed ? ErrorCode::None : removed.Error();
+        }
+
+        return reply;
+    }
 };
 
 // 플레이어 layer에 붙인 화면 스택이다(Widget root와 layer에 넣은 Element).
@@ -339,6 +396,49 @@ struct ViewportFixture {
         return target;
     }
 
+    // 그 플레이어 PC의 이동 무시다(PC를 풀지 못하면 거짓 — CHECK가 실패를 적는다).
+    bool ControllerIgnoresMove(ObjectHandle player) noexcept {
+        bool ignored = false;
+        bool read = false;
+        (void)client->WithInstance([&](GameInstance& instance) noexcept {
+            ObjectHandle controller;
+            (void)instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+                controller = local.PlayerControllerHandle();
+            });
+            World* world = instance.CurrentWorld();
+            if (world != nullptr && !controller.IsNull()) {
+                read = static_cast<bool>(
+                    world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
+                        ignored = pc.IsMoveInputIgnored();
+                    }));
+            }
+        });
+        CHECK(read);
+        return ignored;
+    }
+
+    // PlaceTarget과 같되 다른 플레이어를 지우는 대상이다.
+    Result<SharedPtr<PlayerRemovingTarget>> PlaceRemovingTarget(ObjectHandle player) noexcept {
+        auto target = SharedPtr<PlayerRemovingTarget>::TryMake(allocator, allocator);
+        if (!target) {
+            return target;
+        }
+
+        ui::CanvasSlot slot;
+        slot.offset = Vec4(0.0f, 0.0f, TargetSize, TargetSize);
+        if (auto added = viewport.PlayerLayer(player)->TryAddSlot(target.Value(), slot); !added) {
+            return Result<SharedPtr<PlayerRemovingTarget>>::Failure(added.Error());
+        }
+
+        const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+        if (auto painted = viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+            !painted) {
+            return Result<SharedPtr<PlayerRemovingTarget>>::Failure(painted.Error());
+        }
+
+        return target;
+    }
+
     // 그 플레이어의 PlayerScreenUi다(플레이어가 있는 동안 유효하다).
     PlayerScreenUi* ScreenUi(ObjectHandle player) noexcept {
         PlayerScreenUi* screens = nullptr;
@@ -476,10 +576,11 @@ struct ViewportFixture {
     // 스택 Element를 layer에서 떼고(Detach가 layer를 지울 수 있게) 화면을 비운 뒤 Element를 놓는다
     // (UserWidget 트리 제거가 하는 일 — 엔진 종료 때 화면 객체가 남지 않게).
     bool Unplace(ObjectHandle player, const PlacedScreenStack& stack) noexcept {
-        if (!viewport.PlayerLayer(player)->RemoveChild(*stack.element)) {
-            return false;
-        }
+        return viewport.PlayerLayer(player)->RemoveChild(*stack.element) && ReleaseStack(stack);
+    }
 
+    // 스택의 화면을 비우고 Element를 놓는다(layer에서 이미 떨어졌을 때 — 플레이어 제거).
+    bool ReleaseStack(const PlacedScreenStack& stack) noexcept {
         ObjectRegistry& objects = engine->Objects();
         const auto access = objects.OwnerAccess();
         ObjectAccessScope scope(access);
@@ -1402,8 +1503,10 @@ TEST(UiWorld_PlayerScreensSyncControllerInput) {
     CHECK(!first.IsMoveInputIgnored());
     first.SetIgnoreMoveInput(true);
 
-    // PC 교체: 새 PC에 무시를 다시 걸고 커서를 마지막 설정(메뉴 — 보임)에서 다시 정한다.
+    // PC 교체: 새 PC에 무시를 다시 걸고 커서를 마지막 설정(메뉴 — 보임)에서 다시 정한다. 숨김은
+    // 이 PC의 Sync를 한 번 거쳐 이 PC의 값이 된다(Sync 사이에 정한 값은 다음에 보는 PC의 것이다).
     screens->SetShowMouseCursor(false);
+    screens->Sync(FirstControllerHandle, &first);
     CHECK(!screens->ShowMouseCursor());
     screens->Sync(SecondControllerHandle, &second);
     CHECK(second.IsMoveInputIgnored() && second.IsLookInputIgnored());
@@ -1898,4 +2001,597 @@ TEST(UiWorld_PlayerScreensCursorFollowsFocusAndController) {
     }
 
     REQUIRE(fixture.engine->DestroyWorld(world.Value()));
+}
+
+// UG2b 리뷰: 거르기의 Sync는 실제 PC(엔진 World의 PlayerController)에 화면 무시를 건다 — 무시를
+// 켠 메뉴를 열면 걸리고, 메뉴를 Game으로 바꾸면 풀린다.
+TEST(UiWorld_GameInputFilterAppliesControllerIntent) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    auto menu = fixture.PushScreen(stack.Value(), MenuConfig(true));
+    REQUIRE(menu);
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    CHECK(fixture.ControllerIgnoresMove(player));
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), GameConfig()));
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    CHECK(!fixture.ControllerIgnoresMove(player));
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2b 리뷰 M2: PC handle은 그대로인데 한 프레임 풀지 못하면(Sync(handle, null)) PC 교체가
+// 아니다 — 무시 수가 두 번 걸리지 않아 메뉴를 닫으면 풀린다.
+TEST(UiWorld_PlayerScreensUnresolvedControllerIsNotAChange) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    PlayerController controller(fixture.allocator);
+    auto menu = fixture.PushScreen(stack.Value(), MenuConfig(true));
+    REQUIRE(menu);
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(controller.IsMoveInputIgnored());
+    screens->Sync(FirstControllerHandle, nullptr);
+    screens->Sync(FirstControllerHandle, &controller);
+    REQUIRE(fixture.SetScreenConfig(menu.Value(), GameConfig()));
+    screens->Sync(FirstControllerHandle, &controller);
+    CHECK(!controller.IsMoveInputIgnored() && !controller.IsLookInputIgnored());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2b 리뷰 L1: PC가 바뀐 직후(Sync 전) 새 PC 시작 코드가 정한 커서 값은 새 PC의 것이라 다음
+// Sync가 지우지 않는다. 그다음 PC 교체는 마지막 설정에서 다시 정한다.
+TEST(UiWorld_PlayerScreensCursorSetBeforeSyncBelongsToNextController) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    PlayerController first(fixture.allocator);
+    PlayerController second(fixture.allocator);
+    REQUIRE(fixture.PushScreen(stack.Value(), MenuConfig()));
+    screens->Sync(FirstControllerHandle, &first);
+    CHECK(screens->ShowMouseCursor());
+    screens->SetShowMouseCursor(false);
+    screens->Sync(SecondControllerHandle, &second);
+    CHECK(!screens->ShowMouseCursor());
+    screens->Sync(SecondControllerHandle, &second);
+    CHECK(!screens->ShowMouseCursor());
+    screens->Sync(FirstControllerHandle, &first);
+    CHECK(screens->ShowMouseCursor());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2b 리뷰 L4: CapturePermanently의 첫 누름(Consumed)은 UI가 주인이라 그 놓음도 게임에 가지
+// 않는다. capture 뒤 누름·놓음은 게임에 간다.
+TEST(UiWorld_GameInputFilterConsumedPressOwnsRelease) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const auto pass = [&](const input::InputEvent& event) noexcept {
+        toGame.Clear();
+        CHECK(filter.Filter(*fixture.client, fixture.viewport,
+                            Span<const input::InputEvent>(&event, 1), toGame));
+        return toGame.Size() == 1;
+    };
+
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    CHECK(fixture.viewport.IsCaptured());
+    CHECK(pass(WindowEvent(input::InputEventType::PointerCaptureLost)));
+    CHECK(!fixture.viewport.IsCaptured());
+    CHECK(!pass(MouseEvent(input::InputEventType::MouseDown, OutsideTarget)));
+    CHECK(fixture.viewport.IsCaptured());
+    CHECK(!pass(MouseEvent(input::InputEventType::MouseUp, OutsideTarget)));
+    CHECK(pass(MouseEvent(input::InputEventType::MouseDown, OutsideTarget)));
+    CHECK(pass(MouseEvent(input::InputEventType::MouseUp, OutsideTarget)));
+}
+
+// UG2b 리뷰 L4: 손가락도 누름 주인을 따른다 — UI 대상에서 시작한 손가락의 이동·끝은 게임에 가지
+// 않고, 대상 밖에서 시작한 손가락은 이동·끝까지 게임에 간다.
+TEST(UiWorld_GameInputFilterTouchFollowsOwner) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto target = fixture.PlaceTarget(player);
+    REQUIRE(target);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const auto pass = [&](const input::InputEvent& event) noexcept {
+        toGame.Clear();
+        CHECK(filter.Filter(*fixture.client, fixture.viewport,
+                            Span<const input::InputEvent>(&event, 1), toGame));
+        return toGame.Size() == 1;
+    };
+    using input::InputEvent;
+
+    CHECK(!pass(InputEvent::TouchBegan(0, InsideTarget, InsideTarget)));
+    CHECK(target.Value()->presses == 1);
+    CHECK(!pass(InputEvent::TouchMoved(0, OutsideTarget, OutsideTarget)));
+    CHECK(!pass(InputEvent::TouchEnded(0, OutsideTarget, OutsideTarget)));
+    CHECK(pass(InputEvent::TouchBegan(1, OutsideTarget, OutsideTarget)));
+    CHECK(pass(InputEvent::TouchMoved(1, InsideTarget, InsideTarget)));
+    CHECK(pass(InputEvent::TouchEnded(1, InsideTarget, InsideTarget)));
+    CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+}
+
+// UG2b 리뷰 M1: UI 처리기가 다른 플레이어를 지워도 거르기는 플레이어를 다시 모아 지운 플레이어의
+// 패드 사건을 게임에 그대로 주고, 남은 플레이어만 Sync한다.
+TEST(UiWorld_GameInputFilterHandlerRemovesAnotherPlayer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle first = fixture.Player(0);
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(second.Value(), 0);
+    REQUIRE(stack);
+    REQUIRE(fixture.PushScreen(stack.Value(), MenuConfig()));
+    auto target = fixture.PlaceRemovingTarget(first);
+    REQUIRE(target);
+
+    handlerRemoval = HandlerPlayerRemoval{fixture.client.Get(), second.Value(),
+                                          fixture.viewport.PlayerLayer(second.Value()),
+                                          stack.Value().element.Get()};
+    input::GamepadSnapshot pad;
+    pad.connected = true;
+    pad.buttons = 1u << static_cast<uint32>(input::GamepadButton::South);
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+                                        input::InputEvent::Gamepad(1, pad)};
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const bool filtered = static_cast<bool>(filter.Filter(
+        *fixture.client, fixture.viewport, Span<const input::InputEvent>(events, 2), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    // 누름은 UI가 받았고, 지운 플레이어의 패드 사건은 그대로 게임에 간다(단추가 남는다).
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::GamepadState);
+    CHECK(toGame[0].gamepad.buttons == pad.buttons);
+    CHECK(fixture.viewport.PlayerLayer(first)->RemoveChild(*target.Value()));
+    // 지운 플레이어의 layer는 이미 없다 — 스택만 비운다.
+    CHECK(fixture.ReleaseStack(stack.Value()));
+}
+
+// UG2b 2차 리뷰 M1: UI 처리기가 라우팅 중인 플레이어 자신을 지워도 Fatal 없이 그 사건은 UI 몫으로
+// 끝나고, 다음 사건부터 그 플레이어가 없어 게임에 그대로 간다.
+TEST(UiWorld_GameInputFilterHandlerRemovesItsOwnPlayer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    REQUIRE(fixture.SetMode(fixture.Player(0), InputModeGameAndUi{}));
+    REQUIRE(fixture.SetMode(second.Value(), InputModeGameAndUi{}));
+    const ObjectHandle first = fixture.Player(0);
+    auto target = fixture.PlaceRemovingTarget(first);
+    REQUIRE(target);
+
+    handlerRemoval = HandlerPlayerRemoval{
+        fixture.client.Get(), first, fixture.viewport.PlayerLayer(first), target.Value().Get()};
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const bool filtered = static_cast<bool>(filter.Filter(
+        *fixture.client, fixture.viewport, Span<const input::InputEvent>(events, 2), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    CHECK(!fixture.viewport.PlayerLayer(first));
+    // 누름은 UI가 받았다. 키보드는 이제 첫 LocalPlayer(둘째)의 것이고 그 UI가 받지 않아 게임에
+    // 간다.
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    CHECK(fixture.Player(0) == second.Value());
+}
+
+// UG2b 2차 리뷰 L3: MaxPlayers를 넘는 플레이어는 모으지 않는다 — 그 PlayerScreenUi는 Sync되지 않아
+// 원하는 이동 무시가 PC에 걸리지 않는다.
+TEST(UiWorld_GameInputFilterSkipsPlayersPastTheLimit) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    ObjectHandle last;
+    for (int32 id = 1; id <= static_cast<int32>(GameInputFilter::MaxPlayers); ++id) {
+        auto added = fixture.AddPlayer(id);
+        REQUIRE(added);
+        last = added.Value();
+    }
+
+    const ObjectHandle first = fixture.Player(0);
+    PlayerScreenUi* firstScreens = fixture.ScreenUi(first);
+    PlayerScreenUi* lastScreens = fixture.ScreenUi(last);
+    REQUIRE(firstScreens != nullptr && lastScreens != nullptr);
+    firstScreens->SetIgnoreMoveInput(true);
+    lastScreens->SetIgnoreMoveInput(true);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    CHECK(toGame.IsEmpty());
+    CHECK(fixture.ControllerIgnoresMove(first));
+    CHECK(!fixture.ControllerIgnoresMove(last));
+}
+
+namespace {
+
+constexpr Guid ScreenActionContextId{0x55473243, 0x10};
+
+// 화면에 동작 처리기를 묶는다(handled가 거짓이면 화면이 처리하지 않는다).
+bool ScreenActionBind(ViewportFixture& fixture, ObjectHandle screen, Guid action, uint32& calls,
+                      bool handled) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto resolved = objects.ResolveForWrite<ui::Screen>(access, screen);
+    return resolved && resolved.Value().Get().Value()->BindAction(
+                           action, Delegate<bool()>::CreateLambda([&calls, handled]() noexcept {
+                               ++calls;
+                               return handled;
+                           }));
+}
+
+// action마다 키 이름 하나를 묶은 컨텍스트 bundle이다.
+bool ScreenActionBundle(Allocator& allocator, Span<const Guid> actions,
+                        Span<const char* const> keys, input::InputContextBundle& bundle) noexcept {
+    bundle.id = ScreenActionContextId;
+    for (usize index = 0; index < actions.Size(); ++index) {
+        input::InputActionData data(allocator);
+        data.id = actions[index];
+        input::InputBinding binding(allocator);
+        binding.action = actions[index];
+        if (!bundle.actions.TryPushBack(Move(data)) || !binding.key.TryAssign(keys[index]) ||
+            !bundle.data.bindings.TryPushBack(Move(binding))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 그 플레이어 PC 평가기에 컨텍스트를 넣거나(처음) 바꾸고 바로 다시 만든다.
+bool ScreenActionSetContext(ViewportFixture& fixture, ObjectHandle player, Span<const Guid> actions,
+                            Span<const char* const> keys) noexcept {
+    input::InputContextBundle bundle(fixture.allocator);
+    if (!ScreenActionBundle(fixture.allocator, actions, keys, bundle)) {
+        return false;
+    }
+
+    bool applied = false;
+    (void)fixture.client->WithInstance([&](GameInstance& instance) noexcept {
+        ObjectHandle controller;
+        (void)instance.WithLocalPlayer(player, [&](LocalPlayer& local) noexcept {
+            controller = local.PlayerControllerHandle();
+        });
+        World* world = instance.CurrentWorld();
+        if (world == nullptr || controller.IsNull()) {
+            return;
+        }
+
+        (void)world->With<PlayerController>(controller, [&](PlayerController& pc) noexcept {
+            input::PlayerActionInput& input = pc.ActionInput();
+            auto changed = input.HasContext(ScreenActionContextId)
+                               ? input.UpdateContext(Move(bundle))
+                               : input.AddContext(Move(bundle), 0);
+            applied = changed && input.ApplyPendingChanges(input::InputState{}, 0);
+        });
+    });
+    return applied;
+}
+
+// 사건을 걸러 게임 몫을 돌려준다(실패하면 빈 배열 — CHECK가 실패를 적는다).
+Array<input::InputEvent> ScreenActionFilter(ViewportFixture& fixture, GameInputFilter& filter,
+                                            Span<const input::InputEvent> events) noexcept {
+    Array<input::InputEvent> toGame(fixture.allocator);
+    CHECK(filter.Filter(*fixture.client, fixture.viewport, events, toGame));
+    return toGame;
+}
+
+} // namespace
+
+// UG2c1: 게임 경로의 화면 동작 키는 그 PC 평가기의 바인딩이다. 화면이 처리한 동작의 키는 게임에
+// 가지 않고, 처리하지 않은 동작·mapping 없는 키는 게임에 간다. UI가 처리한 누름은 동작에 맞추지
+// 않는다. 리바인딩은 다음 Sync부터 따른다.
+TEST(UiWorld_ScreenActionKeysComeFromControllerBindings) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    auto target = fixture.PlaceTarget(player);
+    REQUIRE(target);
+
+    constexpr Guid confirm{0x55473243, 0x11};
+    constexpr Guid pass{0x55473243, 0x12};
+    constexpr Guid jump{0x55473243, 0x13};
+    constexpr Guid click{0x55473243, 0x14};
+    uint32 confirms = 0;
+    uint32 passes = 0;
+    uint32 clicks = 0;
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), confirm, confirms, true));
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), pass, passes, false));
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), click, clicks, true));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
+    REQUIRE(screens->AddActionMapping({Guid{}, pass, 0}));
+    REQUIRE(screens->AddActionMapping({Guid{}, click, 0}));
+    CHECK(screens->AddActionMapping({Guid{}, click, 1}).Error() == ErrorCode::AlreadyExists);
+    const Guid actions[] = {confirm, pass, jump, click};
+    const char* const keys[] = {"E", "Q", "SpaceBar", "LeftMouseButton"};
+    REQUIRE(ScreenActionSetContext(fixture, player, Span<const Guid>(actions, 4),
+                                   Span<const char* const>(keys, 4)));
+
+    GameInputFilter filter;
+    // 첫 프레임: Sync가 키 표를 복사하기 전이라 E는 아직 게임에 간다.
+    const input::InputEvent firstFrame[] = {input::InputEvent::KeyDown(input::Key::E),
+                                            input::InputEvent::KeyUp(input::Key::E)};
+    auto toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(firstFrame, 2));
+    CHECK(toGame.Size() == 2 && confirms == 0);
+
+    const input::InputEvent keysFrame[] = {
+        input::InputEvent::KeyDown(input::Key::E),     input::InputEvent::KeyUp(input::Key::E),
+        input::InputEvent::KeyDown(input::Key::Q),     input::InputEvent::KeyUp(input::Key::Q),
+        input::InputEvent::KeyDown(input::Key::Space), input::InputEvent::KeyUp(input::Key::Space)};
+    toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(keysFrame, 6));
+    CHECK(confirms == 1 && passes == 1);
+    // E 누름은 화면이 처리해 놓음까지 UI 몫이다. 처리하지 않은 Q와 mapping 없는 스페이스는 간다.
+    REQUIRE(toGame.Size() == 4);
+    CHECK(toGame[0].key == input::Key::Q && toGame[1].key == input::Key::Q);
+    CHECK(toGame[2].key == input::Key::Space && toGame[3].key == input::Key::Space);
+
+    // UI(대상)가 처리한 왼쪽 누름은 동작에 맞추지 않는다. 대상 밖 누름은 화면 동작이다.
+    const input::InputEvent mouseFrame[] = {
+        MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+        MouseEvent(input::InputEventType::MouseUp, InsideTarget),
+        MouseEvent(input::InputEventType::MouseDown, OutsideTarget),
+        MouseEvent(input::InputEventType::MouseUp, OutsideTarget)};
+    toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(mouseFrame, 4));
+    CHECK(clicks == 1 && target.Value()->presses == 1);
+    CHECK(toGame.IsEmpty());
+
+    // 리바인딩: confirm을 R로 바꾸면 Sync 뒤부터 R이 화면 동작이고 E는 게임에 간다.
+    const char* const rebound[] = {"R", "Q", "SpaceBar", "LeftMouseButton"};
+    REQUIRE(ScreenActionSetContext(fixture, player, Span<const Guid>(actions, 4),
+                                   Span<const char* const>(rebound, 4)));
+    (void)ScreenActionFilter(fixture, filter, {});
+    const input::InputEvent reboundFrame[] = {
+        input::InputEvent::KeyDown(input::Key::E), input::InputEvent::KeyUp(input::Key::E),
+        input::InputEvent::KeyDown(input::Key::R), input::InputEvent::KeyUp(input::Key::R)};
+    toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(reboundFrame, 4));
+    CHECK(confirms == 2);
+    REQUIRE(toGame.Size() == 2);
+    CHECK(toGame[0].key == input::Key::E && toGame[1].key == input::Key::E);
+
+    REQUIRE(screens->RemoveActionMapping(Guid{}, confirm));
+    CHECK(screens->RemoveActionMapping(Guid{}, confirm).Error() == ErrorCode::NotFound);
+    CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// UG2c1: 라우터가 나중에 만들어져도(컨테이너 Element가 늦게 생김) 앞서 더한 화면 동작을 받는다.
+TEST(UiWorld_ScreenActionMappingReachesLaterRouters) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    constexpr Guid confirm{0x55473243, 0x21};
+    REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
+    CHECK(screens->AddActionMapping({Guid{}, Guid{}, 0}).Error() == ErrorCode::InvalidArgument);
+    const Guid actions[] = {confirm};
+    const char* const keys[] = {"E"};
+    REQUIRE(ScreenActionSetContext(fixture, player, Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    uint32 confirms = 0;
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), confirm, confirms, true));
+    GameInputFilter filter;
+    (void)ScreenActionFilter(fixture, filter, {});
+    REQUIRE(screens->ActiveRouter() != nullptr);
+    CHECK(screens->ActiveRouter()->Mappings().Size() == 1);
+    const input::InputEvent frame[] = {input::InputEvent::KeyDown(input::Key::E)};
+    auto toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(frame, 1));
+    CHECK(confirms == 1 && toGame.IsEmpty());
+    CHECK(fixture.Unplace(player, stack.Value()));
+}
+
+// 727a45f2a 리뷰 M1: 처리기가 자기 플레이어를 지우고 누름을 처리했다고 답하지 않아도 그 누름은 UI
+// 몫으로 끝난다(capture·게임 몫 없음 — 다음 첫 플레이어의 게임 입력이 되지 않는다).
+TEST(UiWorld_GameInputFilterUnhandledSelfRemovalStaysWithUi) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto target = fixture.PlaceRemovingTarget(first);
+    REQUIRE(target);
+
+    handlerRemoval = HandlerPlayerRemoval{
+        fixture.client.Get(), first, fixture.viewport.PlayerLayer(first), target.Value().Get()};
+    handlerRemoval.reportHandled = false;
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+                                        MouseEvent(input::InputEventType::MouseUp, InsideTarget),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const bool filtered = static_cast<bool>(filter.Filter(
+        *fixture.client, fixture.viewport, Span<const input::InputEvent>(events, 3), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    CHECK(!fixture.viewport.IsCaptured());
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+}
+
+// 727a45f2a 리뷰 M2: 활성 화면이 있는(라우터·입력 호스트가 걸린) 플레이어를 UI 처리기가 지운다 —
+// 라우터는 라우팅이 끝날 때까지 살고, 다음 사건은 남은 플레이어의 것이다.
+TEST(UiWorld_GameInputFilterSelfRemovalWithActiveScreens) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    REQUIRE(fixture.PushScreen(stack.Value(), config));
+    auto target = fixture.PlaceRemovingTarget(first);
+    REQUIRE(target);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    // 한 프레임 돌려 라우터를 만들고 입력 호스트를 건다.
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    PlayerScreenUi* screens = fixture.ScreenUi(first);
+    REQUIRE(screens != nullptr && screens->ActiveRouter() != nullptr);
+
+    handlerRemoval =
+        HandlerPlayerRemoval{fixture.client.Get(), first, fixture.viewport.PlayerLayer(first),
+                             target.Value().Get(), stack.Value().element.Get()};
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    const bool filtered = static_cast<bool>(filter.Filter(
+        *fixture.client, fixture.viewport, Span<const input::InputEvent>(events, 2), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    CHECK(fixture.Player(0) == second.Value());
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    // 지운 플레이어의 layer는 이미 없다 — 스택만 비운다.
+    CHECK(fixture.ReleaseStack(stack.Value()));
+}
+
+// 727a45f2a 리뷰 M2: 화면 동작 처리기(라우터 Dispatch 안)가 자기 플레이어를 지운다 — 도는
+// 라우터와 컨테이너는 라우팅이 끝날 때까지 살고, 그 키는 게임에 가지 않는다.
+TEST(UiWorld_GameInputFilterScreenActionRemovesItsOwnPlayer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    constexpr Guid leave{0x55473243, 0x31};
+    PlayerScreenUi* screens = fixture.ScreenUi(first);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, leave, 0}));
+    const Guid actions[] = {leave};
+    const char* const keys[] = {"Escape"};
+    REQUIRE(ScreenActionSetContext(fixture, first, Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+
+    // "나가기" 동작: 자기 UI를 떼고 자기 플레이어를 지운다(Delegate 안 저장소에 맞게 상태는
+    // 구조체 하나로 가리킨다).
+    struct LeaveAction {
+        SharedPtr<ui::AnchorCanvas> layer;
+        ui::Element* element = nullptr;
+        GameInstanceClient* client = nullptr;
+        ObjectHandle player;
+        uint32 calls = 0;
+        ErrorCode removed = ErrorCode::Busy;
+    };
+
+    LeaveAction leaveAction{fixture.viewport.PlayerLayer(first), stack.Value().element.Get(),
+                            fixture.client.Get(), first};
+    {
+        ObjectRegistry& objects = fixture.engine->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto resolved = objects.ResolveForWrite<ui::Screen>(access, screen.Value());
+        REQUIRE(resolved);
+        LeaveAction* state = &leaveAction;
+        REQUIRE(resolved.Value().Get().Value()->BindAction(
+            leave, Delegate<bool()>::CreateLambda([state]() noexcept {
+                ++state->calls;
+                if (!state->layer->RemoveChild(*state->element)) {
+                    return true;
+                }
+
+                const ObjectHandle player = state->player;
+                auto result =
+                    state->client->WithInstance([player](GameInstance& instance) noexcept {
+                        return instance.RemoveLocalPlayer(player);
+                    });
+                state->removed = result ? ErrorCode::None : result.Error();
+                return true;
+            })));
+    }
+
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    // 한 프레임 돌려 키 표를 복사한다.
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    const input::InputEvent events[] = {input::InputEvent::KeyDown(input::Key::Escape),
+                                        input::InputEvent::KeyUp(input::Key::Escape),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
+                          Span<const input::InputEvent>(events, 3), toGame));
+    CHECK(leaveAction.calls == 1 && leaveAction.removed == ErrorCode::None);
+    CHECK(fixture.Player(0) == second.Value());
+    // Escape 누름은 화면 동작이 처리해 놓음까지 UI 몫이다. W는 남은 플레이어의 게임 입력이다.
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    CHECK(fixture.ReleaseStack(stack.Value()));
 }

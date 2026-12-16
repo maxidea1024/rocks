@@ -316,7 +316,12 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
             return Result<InputRoute>::Failure(ui.Error());
         }
 
-        // 라우터도 패드 추적을 비운다(FocusLost). 창 사건은 늘 게임에도 준다.
+        // 라우터도 패드 추적을 비운다(FocusLost — 처리기가 플레이어를 지웠으면 그 라우터는
+        // 부르지 않는다). 창 사건은 늘 게임에도 준다.
+        if (FindPlayer(player) == nullptr) {
+            return Result<InputRoute>::Success(InputRoute::ToGame);
+        }
+
         if (auto noted = RouteUnhandled(router, routed); !noted) {
             return Result<InputRoute>::Failure(noted.Error());
         }
@@ -324,7 +329,8 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
         return Result<InputRoute>::Success(InputRoute::ToGame);
     }
 
-    return IsPointerEvent(event.type) ? RoutePointer(routed, router) : RouteKey(routed, router);
+    return IsPointerEvent(event.type) ? RoutePointer(player, routed, router)
+                                      : RouteKey(player, routed, router);
 }
 
 Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
@@ -332,7 +338,7 @@ Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
     return router != nullptr ? router->RouteUnhandled(event) : Result<bool>::Success(false);
 }
 
-Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
+Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input::InputEvent& event,
                                                 ui::ScreenInputRouter* router) noexcept {
     if (event.type != input::InputEventType::MouseMove || !event.relative) {
         lastPointer_ = Vec2(event.x, event.y);
@@ -358,6 +364,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
     auto handled = adapter_.Route(event);
     if (!handled) {
         return Result<InputRoute>::Failure(handled.Error());
+    }
+
+    // UI 처리기가 이 플레이어를 지웠다 — 그 누름은 UI 몫으로 끝난다(capture·라우터 없음).
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
     if (state_.ignoreInput || handled.Value()) {
@@ -393,7 +404,7 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
 }
 
-Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
+Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::InputEvent& event,
                                             ui::ScreenInputRouter* router) noexcept {
     if (state_.ignoreInput) {
         auto handled = adapter_.Route(event);
@@ -408,6 +419,11 @@ Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
         auto handled = adapter_.Route(event);
         if (!handled) {
             return Result<InputRoute>::Failure(handled.Error());
+        }
+
+        // UI 처리기가 이 플레이어를 지웠다 — 그 키는 UI 몫으로 끝난다.
+        if (FindPlayer(player) == nullptr) {
+            return Result<InputRoute>::Success(InputRoute::ToUi);
         }
 
         if (handled.Value()) {

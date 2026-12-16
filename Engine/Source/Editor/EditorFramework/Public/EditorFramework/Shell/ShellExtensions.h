@@ -114,6 +114,9 @@ public:
     // 패널을 연다(이미 열렸으면 앞으로 — 메뉴 항목이 쓴다, 31장 세부 13). 오류: 셸에 붙기 전
     // NotReady, 그 밖은 패널 등록부 Open의 오류(모르는 id NotFound).
     Result<void> OpenPanel(StringView id) noexcept;
+    // 열린 패널을 닫는다(OpenPanel의 짝 — self-test가 연 패널을 되돌린다, Docs/Design/RocksStrata
+    // 41장 41.4절 7). 오류: 셸에 붙기 전 NotReady, 그 밖은 패널 등록부 Close의 오류.
+    Result<void> ClosePanel(StringView id) noexcept;
 
     // 셸 재시작 동작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로 다시 띄우고 닫는다).
     using RestartAction = Delegate<Result<void>()>;

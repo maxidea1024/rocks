@@ -67,7 +67,7 @@ ui::StackSlot OutlinerPaddedSlot() noexcept {
 OutlinerView::OutlinerView(Allocator& allocator, EditorLevelSession& session,
                            SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets) noexcept
     : Element(allocator), allocator_(allocator), session_(session), assets_(assets),
-      shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator),
+      shaper_(Move(shaper)), model_(allocator), emptyButtons_(allocator), classIcons_(allocator),
       expandedBeforeFilter_(allocator) {
 }
 
@@ -275,6 +275,8 @@ Result<void> OutlinerView::BuildTree() noexcept {
         [self](uint64 key, const ui::PointerEvent& event) noexcept {
             return self->BeginActorDrag(key, event);
         }));
+    view.SetOnItemDoubleClicked(Delegate<void(uint64)>::CreateLambda(
+        [self](uint64 key) noexcept { self->OnItemDoubleClicked(key); }));
     tree_ = tree.Value();
     // 막대 칸만큼 열 머리 오른쪽을 비워 머리와 행 칸을 맞춘다(UE SetAssociatedVerticalScrollBar).
     tree_->SetHeaderRow(header_);
@@ -448,7 +450,9 @@ void OutlinerView::Rebuild() noexcept {
     World* world = session_.GetWorld();
     const bool open = world != nullptr && session_.IsOpen();
     if (open) {
-        if (auto rebuilt = model_.Rebuild(*world, session_.Level()); !rebuilt) {
+        String levelName(allocator_);
+        LevelName(levelName);
+        if (auto rebuilt = model_.Rebuild(*world, session_.Level(), levelName.View()); !rebuilt) {
             Log::Warning(LogLevelEditor, "The Outliner could not list the level actors ({Error})",
                          ErrorCodeName(rebuilt.Error()));
         }
@@ -464,6 +468,9 @@ void OutlinerView::Rebuild() noexcept {
     }
 
     if (levelChanged) {
+        // World 줄은 자식이 없어도(빈 레벨) 펼쳐 둔다 — 놓는 Actor가 바로 보인다(UE World 줄
+        // 처음 펼침, 41장 41.4절 1). ExpandAll은 자식이 있는 마디만 펼친다.
+        WarnOutlinerFailure(tree_->SetExpanded(OutlinerWorldItemKey, true), "expand the World row");
         WarnOutlinerFailure(tree_->SetScrollOffset(0), "scroll to the top");
     }
 
@@ -494,6 +501,12 @@ void OutlinerView::ApplyFilter(StringView query) noexcept {
     if (!wasFiltering && !query.IsEmpty()) {
         // 검색 전 펼침을 기억한다(지우면 되돌린다 — UE와 같다).
         expandedBeforeFilter_.Clear();
+        // World 줄도 기억한다(접어 둔 World 줄은 검색 뒤에도 접혀 있다 — 41장 41.4절 1).
+        if (tree_->IsExpanded(OutlinerWorldItemKey) &&
+            !expandedBeforeFilter_.TryPushBack(OutlinerWorldItemKey)) {
+            Log::Warning(LogLevelEditor, "The Outliner expansion could not be remembered");
+        }
+
         for (uint32 i = 0; i < model_.ItemCount(); ++i) {
             const uint64 key = model_.Item(i).key;
             if (tree_->IsExpanded(key) && !expandedBeforeFilter_.TryPushBack(key)) {
@@ -597,7 +610,16 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
         fail("the Outliner lists no actors without a level");
     }
 
-    for (uint32 i = 0; i < model_.RootCount(); ++i) {
+    // 열린 레벨이면 World 줄이 첫 줄이다(41장 41.4절 1).
+    if (open != model_.HasWorldItem() ||
+        (open && !(tree_->FindIndex(OutlinerWorldItemKey).IsOk() &&
+                   tree_->FindIndex(OutlinerWorldItemKey).Value() == 0))) {
+        fail("the Outliner shows the World row first while a level is open");
+    }
+
+    // 뿌리 Actor는 World 줄의 자식이다(접혀 있으면 보일 행이 없다).
+    const bool worldExpanded = tree_->IsExpanded(OutlinerWorldItemKey);
+    for (uint32 i = 0; worldExpanded && i < model_.RootCount(); ++i) {
         if (!tree_->FindIndex(model_.Item(model_.RootAt(i)).key)) {
             fail("the Outliner tree lists every root actor");
             break;
@@ -608,8 +630,11 @@ bool OutlinerView::SelfCheck(const PanelSelfCheckContext& context) noexcept {
         fail("the Outliner footer counts every actor of the level");
     }
 
+    // World 줄 고름은 트리에만 있다(문서 선택과 비교하지 않는다 — 41장 41.4절 3).
     Array<uint64> wanted(allocator_);
-    bool same = DocumentSelectionKeys(wanted) && wanted.Size() == tree_->SelectedKeys().Size();
+    const usize treeActorKeys =
+        tree_->SelectedKeys().Size() - (tree_->IsSelected(OutlinerWorldItemKey) ? 1u : 0u);
+    bool same = DocumentSelectionKeys(wanted) && wanted.Size() == treeActorKeys;
     for (usize i = 0; same && i < wanted.Size(); ++i) {
         same = tree_->IsSelected(wanted[i]);
     }

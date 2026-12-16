@@ -32,7 +32,7 @@ uint64 KeySeed(const Actor& actor, ObjectHandle handle) noexcept {
 
 OutlinerModel::OutlinerModel(Allocator& allocator) noexcept
     : allocator_(allocator), items_(allocator), roots_(allocator), keyIndex_(allocator),
-      actorIndex_(allocator), query_(allocator) {
+      actorIndex_(allocator), query_(allocator), worldLabel_(allocator) {
 }
 
 void OutlinerModel::Clear() noexcept {
@@ -40,11 +40,21 @@ void OutlinerModel::Clear() noexcept {
     roots_.Clear();
     keyIndex_.Clear();
     actorIndex_.Clear();
+    worldLabel_.Clear();
+    hasWorld_ = false;
+}
+
+bool OutlinerModel::HasWorldItem() const noexcept {
+    return hasWorld_;
+}
+
+StringView OutlinerModel::WorldLabel() const noexcept {
+    return worldLabel_.View();
 }
 
 uint64 OutlinerModel::UniqueKey(uint64 seed) const noexcept {
     uint64 key = seed;
-    while (key == 0 || keyIndex_.Contains(key)) {
+    while (key == 0 || key == OutlinerWorldItemKey || keyIndex_.Contains(key)) {
         ++key;
     }
 
@@ -70,6 +80,7 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
     item.order = order ? order.Value() : 0;
     if (auto lease = world.Objects().AcquireType(world.Access(), actor)) {
         const auto& schema = lease.Value().Schema();
+        item.typeId = schema.id;
         if (auto named = item.type.TryAssign(schema.toolName.Size() != 0
                                                  ? OutlinerSchemaText(schema.toolName)
                                                  : OutlinerSchemaText(schema.name));
@@ -102,7 +113,8 @@ Result<void> OutlinerModel::AddActor(World& world, ObjectHandle actor) noexcept 
     return items_.TryPushBack(Move(item));
 }
 
-Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level) noexcept {
+Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level,
+                                    StringView levelName) noexcept {
     Clear();
     Result<void> failure = Result<void>::Success();
     world.ForEachActor([&](ObjectHandle actor) noexcept {
@@ -141,6 +153,17 @@ Result<void> OutlinerModel::Rebuild(World& world, ObjectHandle level) noexcept {
         return applied;
     }
 
+    // 레벨이 없으면 World 줄도 없다(41장 41.4절 1).
+    if (level.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto named = worldLabel_.TryAssign(levelName); !named) {
+        Clear();
+        return named;
+    }
+
+    hasWorld_ = true;
     return Result<void>::Success();
 }
 

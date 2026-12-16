@@ -13,6 +13,7 @@
 #include <Object/ObjectHandle.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 #include <World/Physics/BodyShapeElement.h>
+#include <WorldIntegration/Physics/ClothEnvironmentGeometry.h>
 
 // physics asset의 로드 사본이다(Docs/Design/PhysicsModule 9.3절 — 엔진 런타임 33.5절 공유 값). 에셋
 // 범위에서 한 번 읽어 같은 에셋을 쓰는 스킨 메시 컴포넌트들이 나눠 쓴다(UE 컴포넌트들이 같은
@@ -30,7 +31,8 @@ namespace rocks {
 // body 하나의 로드 사본이다(PhysicsAssetBody에서 장면 body를 만드는 데 쓰는 값).
 struct PhysicsAssetBodyShared {
     explicit PhysicsAssetBodyShared(Allocator& allocator) noexcept
-        : elements(allocator), settings(allocator), physicalAnimationProfiles(allocator) {
+        : elements(allocator), settings(allocator), physicalAnimationProfiles(allocator),
+          clothEnvironment(allocator) {
     }
 
     Name boneName;
@@ -50,6 +52,10 @@ struct PhysicsAssetBodyShared {
     // 없을 때는 읽을 때 Warning을 남긴다.
     BodyMaterial material;
     Array<PhysicalAnimationProfile> physicalAnimationProfiles;
+    // 천 환경 몫이다(Docs/Design/ClothSimulation 13.4.9절 — CXD45). 천 환경 충돌이 이 body를
+    // 외부 충돌로 바꿀 때 쓴다(geometry는 뼈 공간 geometry 사본, triangleMeshCount 0). Release에서
+    // 점을 못 읽은 convex는 present 거짓이다.
+    ClothEnvironmentGeometry clothEnvironment;
 };
 
 // physics asset 하나의 로드 사본이다. 값은 에셋을 검증(ValidatePhysicsAsset)한 뒤 옮긴 것이다.

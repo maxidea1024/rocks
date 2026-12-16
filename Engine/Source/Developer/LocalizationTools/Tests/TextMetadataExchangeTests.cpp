@@ -466,15 +466,15 @@ TEST(TextMetaExchange_ImportCsvAndXliff) {
         {"ko.csv", ExportCsvFormat, ",Meta.Lighting,Radius,,new,",
          ",Changed.Area,Radius,반지름,new,", StringView(),
          "10000000-0000-4000-8000-00000000000A,,x,a\r\n",
-         ": error: key '10000000-0000-4000-8000-00000000000A' is not a text key or a metadata "
-         "text id\n"},
+         ": error: key '10000000-0000-4000-8000-00000000000A' is not a text key or a text id in "
+         "the standard form\n"},
         {"ko.xlf", ExportXliffFormat, "<source>Radius</source>\n",
          "<source>Radius</source>\n        <target state=\"translated\">반지름</target>\n",
          "    </body>\n",
          "      <trans-unit id=\"10000000-0000-4000-8000-00000000000A\"><source>x</source>"
          "<target>a</target></trans-unit>\n    </body>\n",
-         ": error: id '10000000-0000-4000-8000-00000000000A' is not a text key or a metadata text "
-         "id\n"},
+         ": error: id '10000000-0000-4000-8000-00000000000A' is not a text key or a text id in "
+         "the standard form\n"},
     };
     for (const Case& test : cases) {
         CommandScratch scratch;
@@ -536,10 +536,10 @@ TEST(TextMetaExchange_ImportKeyAndRejectedScope) {
     const StringView args[] = {root.View(), po.View(), "--culture=ko", "--trust-unbased"};
 
     const StringView keyLines[] = {
-        ":5:1: error: msgctxt '10000000-0000-4000-8000-00000000000A' is not a text key or a "
-        "metadata text id\n",
-        ":9:1: error: msgctxt '{10000000-0000-4000-8000-000000000003}' is not a text key or a "
-        "metadata text id\n",
+        ":5:1: error: msgctxt '10000000-0000-4000-8000-00000000000A' is not a text key or a text "
+        "id in the standard form\n",
+        ":9:1: error: msgctxt '{10000000-0000-4000-8000-000000000003}' is not a text key or a text "
+        "id in the standard form\n",
     };
     const StringView end = "text-import ko: 2 imported, 0 cleared, 0 unchanged, 0 not reviewed, 0 "
                            "empty, 0 conflicts, 4 refused (preview; add --apply to write)\n";

@@ -4,7 +4,7 @@
 
 Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 5장(WT4)의 Strata 몫이다. 40장 단계 표의 WSP1·WSP1b를 이 장이 자세히 정한다. 40장이 500줄 한도에 가까워 장을 따로 둔다. 배치·문구·조작 흐름은 UE 5.8 그대로다.
 
-상태: 개정 2(2026-12-17 — WSP1a 구현에 맞춘 이름·범주 숨김·캡처 알림 숨김).
+상태: 개정 3(2026-12-17 — WSP1b 세부: World 항목 표현·행 아이콘 칸·선택·메뉴 묶음·놓기·시험).
 
 ### 41.1 확인한 사실
 
@@ -56,14 +56,33 @@ Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 
 
 ### 41.4 WSP1b — 아웃라이너 World 줄
 
-1. **모델.** `OutlinerModel`에 World 항목 하나를 둔다(레벨이 열려 있을 때). Actor 뿌리 항목은 그 자식이다. 키는 Actor 키와 겹치지 않는 고정 값(`OutlinerWorldItemKey` — entityGuid 해시가 낼 수 없는 0)이고 `actor`는 null, label은 레벨 이름이다. 정렬·거르기는 자식에만 걸고 World 항목은 늘 맨 위·늘 보인다(UE 검색 중에도 World 줄이 남는다). 처음 펼쳐 있다.
-2. **행.** 아이콘 `Engine/Content/Editor/Icons/ClassIcons/World.svg`(새 SVG — 지구, 16×16), 글자 "{레벨 이름} (Editor)"(UE `GetWorldDescription`), 툴팁 "The {Level} level. Double-click to edit World Settings."(Loc). Type 열은 "World"다. 이름 바꾸기·끌기 원본·고르기 대상이 아니다(누르면 선택을 비우지 않고 초점만 — UE World 줄은 선택 항목이 아니다).
-3. **동작.**
-   - 두 번 누르기: World Settings 패널 열기(셸 `OpenPanel` — 아웃라이너는 Inspector를 모르므로 패널 id 상수 `ShellWorldSettingsPanelId`를 `ShellPanelIds.h`에 둔다).
-   - 문맥 메뉴(아웃라이너 메뉴 등록부 새 메뉴 `LevelEditor.OutlinerWorldContextMenu`): "Browse to Asset"(아이콘 `FindInContentBrowser` 대응 — 기존 Browse 아이콘, 레벨 에셋을 Asset Browser에서 찾기 — 새 레벨처럼 저장 전이면 비활성), "World Settings"(아이콘 `WorldSettings.svg`).
-   - World 줄 위에 Actor를 끌어 놓으면 Detach(뿌리로 — UE World 줄 drop과 같음).
-   - 키보드: 위·아래 이동은 World 줄도 지난다. Delete·F2는 World 줄에서 아무것도 하지 않는다.
-4. **시험.** LevelEditor 시험(EngineTests): `OutlinerModel_WorldItem`(맨 위·자식·거르기 중에도 보임·키 겹침 없음). self-test(아웃라이너 검사): World 줄이 첫 줄, 두 번 누르기로 World Settings 패널 열림, 문맥 메뉴 두 항목, Actor를 World 줄에 놓으면 Detach. 캡처로 줄 모양 확인.
+UE `FWorldTreeItem`·`SWorldTreeLabel`(`WorldTreeItem.cpp`)·`FActorBrowsingMode`(`ActorBrowsingMode.cpp`)를 따른다.
+
+1. **모델 — World 항목은 Actor 항목 밖의 표지다.**
+   - `OutlinerModel::Rebuild(World&, ObjectHandle level, StringView levelName)`가 성공하면 `HasWorldItem()` 참, `WorldLabel()`은 levelName이다(`Clear`·실패·레벨 handle이 null이면 거짓·빈 글). Actor 항목 번호·`actor` 칸·`FindByKey`·뿌리·자식 API는 그대로다 — World 항목에는 Actor가 없으므로 Actor를 다루는 경로(선택·이름·지우기·끌기)는 World 키를 모른다(`FindByKey`가 `OutlinerNoItem`).
+   - 키는 `OutlinerWorldItemKey = NumericLimits<uint64>::Max()`(OutlinerItem.h)다. Actor 키는 0과 이 값을 비킨다.
+   - 트리(행 원본)는 뿌리 하나 = World 키이고 World 키의 자식이 모델의 Actor 뿌리다. 정렬·거르기는 Actor에만 걸린다 — World 줄은 늘 맨 위이고 검색 중에도 보인다(UE `GetTypeSortPriority` World 먼저, 텍스트 필터는 World 줄을 거르지 않는다).
+   - 레벨을 열면 World 줄을 펼친다 — 모두 펼치기는 자식이 있는 줄만 펼치므로(빈 레벨에서 접힌 채 남는다) 따로 펼친다. 검색 전 펼침 기억에 World 키도 든다(검색을 지우면 접은 World 줄은 접힌 채 돌아온다).
+   - 바닥 줄 Actor 수·고른 수는 World 줄을 세지 않는다.
+   - 레벨 이름은 보기가 `EditorLevelSession::LevelPath`의 마지막 이름으로 넘긴다(셸 `ShellLevels::LevelName`과 같은 규칙 — 경로를 못 읽으면 Warning 뒤 경로 전체).
+2. **행 — 모든 행에 아이콘 칸.**
+   - 이름 앞에 16×16 아이콘 칸, 오른쪽 6(UE `FSceneOutlinerDefaultTreeItemMetrics::IconSize`·`IconPadding`). 색은 글자색(UE `UseForeground`).
+   - Actor 행은 클래스 아이콘이다 — 배치 목록·Attach To와 같은 표(`PlacementCatalog::ClassIconName`, 부모 사슬, 없으면 Actor). 보기가 TypeId마다 기억한다(다시 만들 때마다 사슬을 오르지 않는다). 모델 항목은 `typeId`를 쥔다. 찾지 못하면(타입 등록부 없음·모르는 타입·조회 실패) Actor 아이콘을 쓰고 이유를 담은 Warning을 한 번 남긴다 — 실패는 기억하지 않는다(등록부가 나중에 채워지면 다음 행에서 찾는다).
+   - World 행은 새 `Engine/Content/Editor/Icons/ClassIcons/World.svg`(지구 — 16×16, 다른 클래스 아이콘과 같은 꼴, UE `ClassIcon.World`).
+   - World 행 글자는 `Loc("Outliner.World.Label", "{Level} (Editor)")`(UE `GetWorldDescription` 편집 World), Type 열은 `Loc("Outliner.World.Type", "World")`, 이름 칸 툴팁은 `Loc("Outliner.World.ToolTip", "The {Level} level. Double-click to edit World Settings.")`(UE `SWorldTreeLabel` — 이름 칸에 단다). 행이 Actor 항목에 다시 묶이면 툴팁을 뗀다.
+   - World 행은 이름 편집이 없다(다시 누름·F2·Rename 명령 모두 — Rename 켜짐은 "고른 것이 Actor 하나"). 끌기 원본이 아니다.
+3. **선택.** World 줄은 트리에서 고를 수 있다(UE `CanInteract` — 편집 World). 트리 선택을 문서 선택으로 보낼 때 World 키는 Actor가 없어 빠진다: World 줄만 고르면 Actor 선택이 비워진다(UE `OnItemSelectionChanged`가 고른 Actor 집합으로 맞추는 것과 같다). World 줄 고름은 트리에만 있다 — 트리를 문서 선택에 맞출 때 Outliner가 보낸 선택이거나, 트리에 고른 Actor 줄이 문서 선택 전부와 같으면(숨은 선택 없음) 남고, 그 밖(밖에서 Actor를 고르거나 비움)이면 풀린다(UE 레벨 선택 동기가 Actor 집합으로 바꾼다). Self-check의 선택 비교는 World 키를 빼고 한다. Delete는 고른 Actor만 지운다(World 줄만이면 꺼짐).
+4. **두 번 누르기.** World 줄 → World Settings 패널 열기(UE `SWorldTreeLabel::HandleDoubleClick` → `OpenWorldSettings`). 아웃라이너는 Inspector를 모르므로 패널 id 상수 `ShellWorldSettingsPanelId`(셸 `ShellPanelIds.h`)와 셸 확장(`ShellExtensions::OpenPanel`)을 쓴다 — LevelEditor 모듈이 패널을 만들 때 넘긴다. 실패는 Warning. Actor 줄 두 번 누르기(UE 뷰포트 카메라 이동)는 뷰포트 단계 몫이다.
+5. **문맥 메뉴.** 같은 메뉴 `LevelEditor.Outliner.ContextMenu`에 동적 묶음 `World`(머리 `Loc("LevelEditor.Outliner.Hierarchy", "Hierarchy")`, 맨 앞)를 더한다. 트리 선택이 World 줄 하나일 때만 채운다(UE `FillDefaultContextBaseMenu` — 고른 항목 하나면 그 항목의 `GenerateContextMenu`).
+   - "Browse to Asset"(아이콘 Asset Options의 Browse와 같은 `BrowseContent`): 셸 브라우징 `ShowAssets({levelId})`. 켜짐은 브라우징이 있고 레벨이 에셋 색인에 있을 때(UE `CanBrowseToAsset` — 저장된 패키지).
+   - "World Settings"(아이콘 `Toolbar/WorldSettings.svg`): 4번과 같다.
+   - 둘 다 툴팁이 없다(UE `FText()`). UE Create Folder·Cleanup Folders는 폴더 단계 몫이다(D5).
+   - 고르지 않은 World 줄을 오른쪽 누르면 그것만 고른다(Actor 행과 같은 규칙 — Actor 선택이 비워진다).
+6. **놓기.** World 줄 위에 Actor를 끌어 놓으면 떼기다(UE World 줄 drop = 뿌리 폴더): 판정·글은 트리 빈 자리와 같다("Move to root", 이미 뿌리면 "{Name} is already assigned to root").
+7. **셸 확장 `ClosePanel(id)`(새 공개 함수).** `OpenPanel`의 짝이다(패널 등록부 `Close` — 오류: 셸에 붙기 전 NotReady, 등록부의 오류). self-test가 연 패널을 닫는다.
+8. **시험.**
+   - EditorTests(LevelEditor): `OutlinerModel_WorldItem`(Rebuild 뒤 World 항목·label, Actor 키가 World 키와 다름, 거르기 중 World 표지 남음·Actor 뿌리만 줄어듦, Clear·레벨 없음이면 없음, 항목 typeId).
+   - self-test(아웃라이너 레벨 흐름 — `OutlinerViewWorldSelfTest.cpp`): 첫 줄이 World 키·글자 "SelfTestLevel (Editor)"·Type "World"·툴팁·아이콘, 검색(맞는 것 없음) 중에도 World 줄, 지우면 펼침 그대로, World 줄 고르기 → 문서 선택 비움·Rename·Delete 꺼짐, 문맥 메뉴 Hierarchy 두 항목(Browse to Asset 켜짐 — 저장 뒤)과 캡처 `OutlinerWorldMenu.ppm`, "World Settings" 실행 → 패널 열림 → 닫기, 두 번 누르기 → 열림 → 닫기, 자식 Actor를 World 줄에 놓기 → 뿌리 → Undo. 행 모양 캡처 `OutlinerWorldRow.ppm`, 두 번 누르기 직전 고른 모양 `OutlinerWorldSelected.ppm`(직접 화면 확인). 패널이 등록되지 않았거나 캡처가 없어 건너뛰면 Info를 남긴다.
 
 ### 41.5 WSP1c — 선택·삭제·후보에서 빼기
 
@@ -82,3 +101,4 @@ UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" �
 | --- | --- | --- |
 | 1 | 2026-12-17 | 초판: 확인한 사실, 결정 D1–D6, 단계 WSP1a(패널·여는 길·프로젝트 클래스)·WSP1b(World 줄)·WSP1c(선택·삭제·후보)·WSP1d(World Override — 뒤) |
 | 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험, WorldSettings 클래스 배치가 Actor `hidden`을 숨김(WT5a 뒤 — UE FWorldSettingsDetails) |
+| 3 | 2026-12-17 | WSP1b 세부(41.4절): World 항목은 Actor 항목 밖의 표지(키 `OutlinerWorldItemKey`)·트리 뿌리 하나, 모든 행 아이콘 칸(클래스 아이콘 — UE IconSize·IconPadding), World 줄 고르기(UE CanInteract — Actor 선택 비움), 같은 문맥 메뉴의 Hierarchy 동적 묶음(별도 메뉴 아님 — UE FillDefaultContextBaseMenu), 놓기는 빈 자리 떼기와 같은 판정, 셸 확장 `ClosePanel`. 리뷰 반영: World 줄 고름 유지 규칙(트리 Actor 줄 = 문서 선택 전부), null 레벨은 표지 없음, World 줄 따로 펼침, 클래스 아이콘 실패 Warning 한 번·기억 안 함, 툴팁 떼기, self-test 건너뜀 Info·두 번째 캡처 |

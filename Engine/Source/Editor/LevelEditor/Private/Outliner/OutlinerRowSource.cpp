@@ -9,24 +9,28 @@ OutlinerRowSource::OutlinerRowSource(OutlinerView& view) noexcept : view_(view) 
 }
 
 uint32 OutlinerRowSource::RootCount() const noexcept {
-    return view_.Model().RootCount();
+    return view_.Model().HasWorldItem() ? 1u : 0u;
 }
 
 uint64 OutlinerRowSource::RootKey(uint32 index) const noexcept {
-    const OutlinerModel& model = view_.Model();
-    const uint32 item = model.RootAt(index);
-    return item != OutlinerNoItem ? model.Item(item).key : 0;
+    return index == 0 && view_.Model().HasWorldItem() ? OutlinerWorldItemKey : 0;
 }
 
 uint32 OutlinerRowSource::ChildCount(uint64 parent) const noexcept {
     const OutlinerModel& model = view_.Model();
+    if (parent == OutlinerWorldItemKey) {
+        return model.HasWorldItem() ? model.RootCount() : 0;
+    }
+
     const uint32 item = model.FindByKey(parent);
     return item != OutlinerNoItem ? model.ChildCount(item) : 0;
 }
 
 uint64 OutlinerRowSource::ChildKey(uint64 parent, uint32 index) const noexcept {
     const OutlinerModel& model = view_.Model();
-    const uint32 child = model.ChildAt(model.FindByKey(parent), index);
+    const uint32 child = parent == OutlinerWorldItemKey
+                             ? model.RootAt(index)
+                             : model.ChildAt(model.FindByKey(parent), index);
     return child != OutlinerNoItem ? model.Item(child).key : 0;
 }
 

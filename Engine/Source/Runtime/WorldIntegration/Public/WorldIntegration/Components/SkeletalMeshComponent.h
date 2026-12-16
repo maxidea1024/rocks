@@ -40,6 +40,8 @@
 namespace rocks {
 
 class SkeletalMeshClothInstance;
+struct ClothEnvironmentBody;
+struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
@@ -512,6 +514,40 @@ public:
     //   Vec3 position;
     //   mesh.GetClothSimulatedPosition(0, vertex, position);
     void WaitForExistingParallelClothSimulation() noexcept;
+
+    // --- leader pose 천·렌더 값(Docs/Design/ClothSimulation 13.5절 — CX7d) ---
+
+    // 천을 leader pose 컴포넌트의 천에 묶는다(UE BindClothToLeaderPoseComponent). leader가
+    // SkeletalMeshComponent이고 메시 에셋이 같고 둘 다 천 인스턴스가 있을 때만 묶는다: 자기 천
+    // 진행을 끄고(SetDisableClothSimulation(true)) 렌더 값은 leader 결과를 쓴다. 조건이 안 맞으면
+    // 아무것도 하지 않는다(진단 없음 — UE와 같다).
+    //
+    // 사용 예(같은 천 옷을 입은 겹침 메시가 몸 메시의 천을 그대로 따라가게):
+    //   follower.SetLeaderPoseComponent(body);
+    //   follower.BindClothToLeaderPoseComponent();
+    void BindClothToLeaderPoseComponent() noexcept;
+    // 묶음을 푼다(UE UnbindClothFromLeaderPoseComponent). leader가 SkeletalMeshComponent이고 묶여
+    // 있을 때만 한다: 천 인스턴스가 있으면 천 진행을 다시 켜고 묶음을 지운다.
+    // restoreSimulationSpace는 UE 5.8처럼 받기만 한다(읽지 않는다).
+    void UnbindClothFromLeaderPoseComponent(bool restoreSimulationSpace = true) noexcept;
+    // 천이 leader에 묶여 있는지다(UE IsClothBoundToLeaderComponent). leader를 떼거나 바꿔도
+    // 그대로다.
+    bool IsClothBoundToLeaderComponent() const noexcept {
+        return bindClothToLeader_;
+    }
+
+    // 렌더에 넘길 천 값을 out에 채운다(UE GetUpdateClothSimulationData_AnyThread — 13.5.4절, 게임
+    // 스레드). 묶인 follower는 leader 결과·자기 섞기 무게, 묶이지 않고 진행이 켜진 컴포넌트는 자기
+    // 결과·섞기 무게다. 그 밖이거나 결과가 없으면 results가 비고 blendWeight는 0이다.
+    // componentToWorld는 늘 컴포넌트 → 월드(scale 포함)다. out의 이전 내용은 지운다.
+    // 오류: 할당 실패(OutOfMemory — results를 비우고 blendWeight 0).
+    //
+    // 사용 예:
+    //   ClothSimulationUpdate update(allocator);
+    //   if (auto filled = mesh.GetUpdateClothSimulationData(update); !filled) {
+    //       return filled.Error();
+    //   }
+    Result<void> GetUpdateClothSimulationData(ClothSimulationUpdate& out) noexcept;
 
     // --- 천 충돌 원천(Docs/Design/ClothSimulation 13.4.3절) ---
 
@@ -1352,6 +1388,11 @@ private:
     void UpdateClothTransformImp() noexcept;
     // 환경 충돌을 외부 목록 끝에 붙인다(UE ProcessClothCollisionWithEnvironment — 13.4.7절).
     void AppendClothEnvironmentCollisions() noexcept;
+    // body가 자기 뼈 body면 그 physics asset 천 몫과 뼈 body 자세(WeldTargetWorldTransform)를
+    // parts 끝에 더하고 참이다(13.4.9절 뼈 부분). 뼈 body가 아니거나 physics asset 사본·그 body가
+    // 없으면 거짓이다. 오류: 할당 실패.
+    Result<bool> AppendClothEnvironmentBonePart(PhysicsBodyHandle body,
+                                                Array<ClothEnvironmentBody>& parts) const noexcept;
     // 원천 항목 entry를 source에서 외부 목록에 덧붙인다(UE FClothCollisionSource::
     // ExtractCollisions — 13.4.5절 2).
     void CopyClothCollisionSource(usize entry, const SkeletalMeshComponent& source) noexcept;
@@ -1708,6 +1749,8 @@ private:
     ROCKS_NATIVE() ClothTeleportMode clothTeleportMode_ = ClothTeleportMode::None;
     ROCKS_NATIVE() Mat4d prevRootBoneMatrix_ = Mat4d::Identity();
     ROCKS_NATIVE() bool clothingSimulationSuspended_ = false;
+    // 천이 leader에 묶여 있는지다(UE bBindClothToLeaderComponent — 13.5.1절, 저장하지 않는다).
+    ROCKS_NATIVE() bool bindClothToLeader_ = false;
     // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
     ROCKS_NATIVE() Array<ClothSimResult> clothData_;

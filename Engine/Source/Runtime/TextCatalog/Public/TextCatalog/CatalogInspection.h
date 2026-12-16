@@ -35,9 +35,10 @@ struct TextArgumentInspection {
     TextArgumentKind kind = TextArgumentKind::Text;
 };
 
-// 합친 원문 항목 하나다. 뷰는 TextCatalogInspection::storage를 가리킨다. metadata면 Meta 폴더의
-// 메타데이터 원문이고(키는 TextId 표준형, 서식이 아니다 — 7.2절 "LZ5a2b 구현 규칙") context는 그
-// 문맥(없거나 코드 문구면 빈 값)이다. note는 메모(없으면 빈 값), maxChars는 글자 수 한도(0은 없음),
+// 합친 원문 항목 하나다. 뷰는 TextCatalogInspection::storage를 가리킨다. scope는 그 원문을 처음
+// 정의한 파일의 범위다(TextCatalogScope). context는 메타데이터 원문의 문맥, asset·field는 에셋
+// 원문의 에셋(`<논리 경로> <AssetId>`)과 에셋 안 자리다(다른 범위면 빈 값 — 7.7절 "LZ5c3b2 구현
+// 규칙"). note는 메모(없으면 빈 값), maxChars는 글자 수 한도(0은 없음),
 // args 선언은 TextCatalogInspection::arguments의 [firstArgument, firstArgument + argumentCount)
 // 구간(적힌 순)이다 — 내보내기(text-export)가 쓴다. file은 TextCatalogInspection::files 색인(그
 // 키를 처음 정의한 원문 파일), line·column은 항목 자리다.
@@ -46,7 +47,9 @@ struct TextSourceInspection {
     StringView source;
     StringView note;
     StringView context;
-    bool metadata = false;
+    StringView asset;
+    StringView field;
+    TextCatalogScope scope = TextCatalogScope::Code;
     uint64 maxChars = 0;
     usize firstArgument = 0;
     usize argumentCount = 0;
@@ -62,7 +65,7 @@ struct TextSourceInspection {
 // line·column은 항목 자리, textLine·textColumn은 text 필드 자리(text가 없으면 0)다. stale은 text가
 // 있고 translatedFrom이 지금 원문과 다른지다 (Unaccepted이면서 stale이면 낡은 원문 위에서 고친
 // 것이다). 발견은 findings의 [firstFinding, firstFinding + findingCount) 구간이고 findingErrors는
-// 그 가운데 Error 수다. metadata면 Meta 폴더의 항목이다(글자 그대로 검사했다).
+// 그 가운데 Error 수다. scope는 그 항목이 든 파일의 범위다(Metadata면 글자 그대로 검사했다).
 struct TextEntryInspection {
     StringView key;
     StringView text;
@@ -77,7 +80,7 @@ struct TextEntryInspection {
     uint32 textColumn = 0;
     bool hasText = false;
     bool stale = false;
-    bool metadata = false;
+    TextCatalogScope scope = TextCatalogScope::Code;
     usize firstFinding = 0;
     usize findingCount = 0;
     usize findingErrors = 0;
@@ -131,10 +134,13 @@ struct TextCatalogInspection {
 };
 
 // roots(ReadCultureCatalog와 같은 Localization 폴더 목록 — 앞이 먼저)에서 culture 언어 폴더를
-// ReadCultureCatalog와 같은 규칙으로 읽어 항목마다의 상태를 돌려준다(Meta 하위 폴더도 같은
-// 순서로 읽는다 — 범위가 틀린 키는 같은 Error 진단을 내고 entries에 없다, 7.7절 "LZ5a2c1 구현
-// 규칙"). files는 읽을 파일 시스템이다(도구는 platform::PhysicalFileSystem). 파일 기억은 쓰지
-// 않는다(디스크 내용 그대로 — 거부한 파일의 항목은 없다). 언어 폴더의 도구 파일
+// ReadCultureCatalog와 같은 규칙으로 읽어 항목마다의 상태를 돌려준다(Meta·Assets 하위 폴더도
+// 같은 순서로 읽는다 — 결과의 files는 원문 언어 폴더와 그 Meta·Assets를 루트 순으로, 다음
+// culture 언어 폴더와 그 Meta·Assets를 루트 순으로 담는다. 키 공간이 틀린 키는 같은 Error 진단을
+// 내고 entries에 없고, 원문과 범위가 다른 폴더의 언어 항목은 Rejected다, 7.7절 "LZ5a2c1 구현
+// 규칙"·"LZ5c3b2 구현 규칙"). 원문·항목의 범위는 scope, 에셋 원문의 asset·field는
+// TextSourceInspection에 담는다. files는 읽을 파일 시스템이다(도구는 platform::PhysicalFileSystem).
+// 파일 기억은 쓰지 않는다(디스크 내용 그대로 — 거부한 파일의 항목은 없다). 언어 폴더의 도구 파일
 // Retired.json5·Waivers.json5는 읽지 않으므로 결과의 files에도 없다. 결과의 뷰는 결과의 storage에
 // 묶인다(결과를 옮겨도 유효, 결과가 사라지면 무효).
 //

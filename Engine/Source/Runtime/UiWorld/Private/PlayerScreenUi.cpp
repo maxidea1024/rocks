@@ -2,8 +2,10 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <Engine/Engine.h>
 #include <Gameplay/PlayerController.h>
+#include <UiScreens/ScreenActionKeys.h>
 #include <UiScreens/ScreenContainerWidget.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWorld/GameViewportUi.h>
@@ -16,6 +18,72 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogPlayerScreenUi{"UiWorld"};
+
+// PC 평가기 바인딩 하나의 사본이다.
+struct PlayerScreenBoundKey {
+    Guid action;
+    input::InputKey key;
+};
+
+// 화면 라우터의 동작 키 원천이다. 라우팅은 World 빌림 밖이라 Sync가 그 PC 평가기의 바인딩을 복사해
+// 두고 다음 라우팅이 읽는다(51.6절 "UG2c 세부").
+class PlayerScreenBoundKeys final : public ui::ScreenActionKeys {
+public:
+    explicit PlayerScreenBoundKeys(Allocator& allocator) noexcept : entries(allocator) {
+    }
+
+    Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override {
+        for (const PlayerScreenBoundKey& entry : entries) {
+            if (entry.action != action) {
+                continue;
+            }
+
+            if (auto pushed = keys.TryPushBack(entry.key); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // PC의 지금 바인딩으로 바꾼다(PC가 없으면 비운다). 같은 action·key는 한 번이다. 자리를 잡지
+    // 못하면 Warning을 남기고 앞 표를 그대로 둔다.
+    void Refresh(const PlayerController* controller) noexcept {
+        if (controller == nullptr) {
+            entries.Clear();
+            return;
+        }
+
+        const input::PlayerActionInput& input = controller->ActionInput();
+        if (auto reserved = entries.TryReserve(input.BindingCount()); !reserved) {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not copy the input bindings for screen actions: {Error}; the "
+                         "previous keys stay",
+                         reserved.Error());
+            return;
+        }
+
+        entries.Clear();
+        for (usize index = 0; index < input.BindingCount(); ++index) {
+            const input::InputBindingView binding = input.Binding(index);
+            if (binding.action == Guid{} || !binding.key.IsValid()) {
+                continue;
+            }
+
+            bool known = false;
+            for (const PlayerScreenBoundKey& entry : entries) {
+                known = known || (entry.action == binding.action && entry.key == binding.key);
+            }
+
+            if (!known) {
+                // 자리는 위에서 잡았다.
+                (void)entries.TryPushBack(PlayerScreenBoundKey{binding.action, binding.key});
+            }
+        }
+    }
+
+    Array<PlayerScreenBoundKey> entries;
+};
 
 // 마지막으로 적용한 화면 설정에서 PC 커서 값을 정한다(UE ApplyUIInputConfig 1907–1925행 —
 // 영구 capture면 숨김의 반대, 아니면 보임).
@@ -36,16 +104,25 @@ struct PlayerScreenUi::State {
         UniquePtr<ui::ScreenInputRouter> router;
     };
 
-    explicit State(Allocator& allocator) noexcept : allocator(allocator), screens(allocator) {
+    explicit State(Allocator& allocator) noexcept
+        : allocator(allocator), boundKeys(allocator), mappings(allocator), screens(allocator) {
     }
 
     Allocator& allocator;
+    // 모든 라우터가 나누는 동작 키 원천과 동작 mapping이다(라우터보다 먼저 선언 — 늦게 파괴된다).
+    PlayerScreenBoundKeys boundKeys;
+    Array<ui::ScreenActionMapping> mappings;
     Array<Screens> screens;
     ui::ScreenInputRouter* active = nullptr;
     // 활성 라우터에 입력 호스트를 걸었는지다(활성 화면이 없으면 뗀다).
     bool hostAttached = false;
     uint64 generation = 0;
     bool routing = false;
+    // Sync 중이다(설정 적용이 UI 처리기를 부를 수 있다 — focus 잃음).
+    bool syncing = false;
+    // RouteInput·Sync 중 Deinitialize됐다(이 Subsystem은 이미 없다 — 돌아온 RouteInput·Sync는
+    // this를 쓰지 않는다).
+    bool removed = false;
 
     // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
     Optional<ui::ScreenInputConfig> lastConfig;
@@ -81,7 +158,7 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto state = UniquePtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
+    auto state = SharedPtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -112,7 +189,21 @@ void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
             (void)viewport->SetPlayerRouter(player_, nullptr);
         }
 
-        DropRouters();
+        if (state_->routing || state_->syncing) {
+            // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다. 라우팅·Sync 중(UI 처리기가 이
+            // 플레이어를 지움)이면 지금 도는 라우터가 이 객체를 입력 호스트로 부르지 않게 떼기만
+            // 하고, 라우터는 돌아온 RouteInput이 State 사본을 놓을 때 지운다(51.6절 "UG2b 세부"
+            // 빌림 순서 2).
+            if (state_->active != nullptr && state_->hostAttached) {
+                state_->active->SetInputHost(nullptr);
+            }
+
+            state_->active = nullptr;
+            state_->hostAttached = false;
+            state_->removed = true;
+        } else {
+            DropRouters();
+        }
     }
 
     if (viewports_ != nullptr) {
@@ -256,20 +347,111 @@ Result<void> PlayerScreenUi::RemoveScreens(ObjectHandle container) noexcept {
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> PlayerScreenUi::AddActionMapping(ui::ScreenActionMapping mapping) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    if (state.routing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (mapping.action == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const ui::ScreenActionMapping& other : state.mappings) {
+        if (other.domain == mapping.domain && other.action == mapping.action) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto reserved = state.mappings.TryReserve(state.mappings.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < state.screens.Size(); ++index) {
+        ui::ScreenInputRouter* router = state.screens[index].router.Get();
+        if (router == nullptr) {
+            continue;
+        }
+
+        if (auto added = router->AddMapping(mapping); !added) {
+            // 앞 라우터에 넣은 것을 되돌린다(실패하면 아무 라우터에도 남지 않는다).
+            for (usize undo = 0; undo < index; ++undo) {
+                if (state.screens[undo].router) {
+                    (void)state.screens[undo].router->RemoveMapping(mapping.domain, mapping.action);
+                }
+            }
+
+            return added;
+        }
+    }
+
+    // 자리는 위에서 잡았다.
+    (void)state.mappings.TryPushBack(mapping);
+    return Result<void>::Success();
+}
+
+Result<void> PlayerScreenUi::RemoveActionMapping(Guid domain, Guid action) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    if (state.routing) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize index = 0; index < state.mappings.Size(); ++index) {
+        if (state.mappings[index].domain != domain || state.mappings[index].action != action) {
+            continue;
+        }
+
+        for (auto& screens : state.screens) {
+            if (screens.router) {
+                (void)screens.router->RemoveMapping(domain, action);
+            }
+        }
+
+        return state.mappings.TryRemoveAt(index);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) noexcept {
     GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr || !state_) {
         return Result<InputRoute>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->routing) {
+    if (state_->routing || state_->syncing) {
         return Result<InputRoute>::Failure(ErrorCode::Busy);
     }
 
+    // 처리기가 이 플레이어를 지우면 this가 파괴된다 — 라우터 고르기(설정 적용이 focus 잃음
+    // 처리기를 부를 수 있다)부터 라우팅 끝까지 State(라우터 포함)를 사본으로 쥐고, 지워졌으면
+    // this를 쓰지 않는다. 지운 플레이어의 사건은 UI 몫으로 끝난다(다른 플레이어의 게임 입력이
+    // 되지 않는다).
+    const SharedPtr<State> keep = state_;
+    const ObjectHandle player = player_;
+    keep->routing = true;
     SelectRouter(*viewport);
-    state_->routing = true;
-    auto routed = viewport->RouteInput(player_, event);
-    state_->routing = false;
+    if (keep->removed) {
+        keep->routing = false;
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
+    auto routed = viewport->RouteInput(player, event);
+    keep->routing = false;
+    if (keep->removed) {
+        return routed && routed.Value() == InputRoute::ToGame
+                   ? Result<InputRoute>::Success(InputRoute::ToUi)
+                   : Move(routed);
+    }
+
     // 라우팅 중 창이 떨어졌으면 미룬 라우터 지우기를 지금 한다.
     (void)LiveViewport();
     return routed;
@@ -280,13 +462,22 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         return;
     }
 
-    State& state = *state_;
-    if (state.routing) {
+    if (state_->routing || state_->syncing) {
         // UI 처리기 안의 Sync는 라우팅 중인 라우터를 지울 수 있다 — 하지 않는다(호스트 순서 위반).
         Log::Warning(LogPlayerScreenUi,
-                     "PlayerScreenUi::Sync was called while routing input; it is skipped");
+                     "PlayerScreenUi::Sync was called while routing input or syncing; it is "
+                     "skipped");
         return;
     }
+
+    // 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 이 플레이어를 지울 수 있다 — State를
+    // 사본으로 쥐고, 지워졌으면 this를 쓰지 않는다.
+    const SharedPtr<State> keep = state_;
+    State& state = *keep;
+    state.syncing = true;
+    ROCKS_ON_SCOPE_EXIT {
+        keep->syncing = false;
+    };
 
     if (controllerHandle != state.controller) {
         // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
@@ -300,15 +491,19 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         state.cursorController = controllerHandle;
         state.appliedIgnoreMove = false;
         state.appliedIgnoreLook = false;
+    } else if (state.cursorController.IsNull()) {
+        // Sync 사이에 정한 커서 값은 이 PC의 것이 된다.
+        state.cursorController = controllerHandle;
     }
 
     state.hasController = controller != nullptr;
+    state.boundKeys.Refresh(controller);
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
     }
 
-    if (controller == nullptr) {
+    if (state.removed || controller == nullptr) {
         state.flushDue = false;
         state.flushRequested = false;
         return;
@@ -339,8 +534,10 @@ void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
         return;
     }
 
+    // 다음 Sync가 보는 PC의 값이다 — PC가 바뀐 직후(Sync 전) 새 PC 시작 코드가 켠 값이 남는다
+    // (UE BeginPlay의 bShowMouseCursor).
     state_->showCursor = show;
-    state_->cursorController = state_->controller;
+    state_->cursorController = {};
     ReportCursor();
 }
 
@@ -400,11 +597,17 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
         }
 
         viewport->SetInputState(input);
-        // UE 1921–1924행: 그 사용자의 Widget focus를 viewport로 옮긴다(UI focus를 비운다).
+        // UE 1921–1924행: 그 사용자의 Widget focus를 viewport로 옮긴다(UI focus를 비운다). focus
+        // 잃음 처리기가 이 플레이어를 지울 수 있다 — 그 뒤로는 this를 쓰지 않는다(state·viewport는
+        // RouteInput·Sync가 쥔 사본과 지역 포인터다).
         if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not move the player focus to the viewport: {Error}",
                          cleared.Error());
+        }
+
+        if (state.removed) {
+            return;
         }
 
         viewport->FocusViewport();
@@ -492,6 +695,23 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                                  "Could not share the player input device with a screen "
                                  "router: {Error}",
                                  shared.Error());
+                    continue;
+                }
+
+                router.Value()->SetActionKeys(&state.boundKeys);
+                bool mapped = true;
+                for (const ui::ScreenActionMapping& mapping : state.mappings) {
+                    if (auto added = router.Value()->AddMapping(mapping); !added) {
+                        Log::Warning(LogPlayerScreenUi,
+                                     "Could not add the screen actions to a screen router: "
+                                     "{Error}",
+                                     added.Error());
+                        mapped = false;
+                        break;
+                    }
+                }
+
+                if (!mapped) {
                     continue;
                 }
 

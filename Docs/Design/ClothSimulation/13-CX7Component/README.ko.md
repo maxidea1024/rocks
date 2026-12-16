@@ -20,3 +20,4 @@
 - [13.2 CX7a — 보조 Tick 항목 기반](13.02-CX7aTickFunctions.ko.md)
 - [13.3 CX7b — 천 인스턴스·tick·작업](13.03-CX7bInstance.ko.md)
 - [13.4 CX7c — 충돌 원천·다시 모으기·환경](13.04-CX7cCollisionSources.ko.md)
+- [13.5 CX7d — leader pose·렌더 값](13.05-CX7dLeaderRender.ko.md)

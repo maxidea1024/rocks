@@ -83,6 +83,9 @@ private:
     FocusCause lastCause_ = FocusCause::Direct;
     bool changing_ = false;
     bool backing_ = false;
+    // InputConfig가 읽지 못해 경고한 마지막 활성 화면이다(같은 화면은 사건마다 다시 경고하지
+    // 않는다).
+    mutable ObjectHandle warnedConfigScreen_{};
 };
 
 class ROCKS_UISCREENS_API ScreenStack final : public ScreenContainer {

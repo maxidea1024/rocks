@@ -24,7 +24,7 @@ namespace {
 
 constexpr StringView AcceptName = "text-accept";
 constexpr StringView AcceptUsageText =
-    "usage: text-accept --culture=<tag> (--key=<text key or metadata text id> | "
+    "usage: text-accept --culture=<tag> (--key=<text key or text id> | "
     "--all-unaccepted) "
     "[--root=<repository folder>] [--project=<project folder>]\n";
 constexpr StringView AcceptCultureOption = "--culture=";
@@ -148,9 +148,10 @@ private:
 
             if (key) {
                 keyGiven = true;
-                // 코드 문구 키나 메타데이터 키(TextId 표준형 — 7.7절 "LZ5a2c1 구현 규칙")다.
+                // 코드 문구 키나 TextId 표준형(메타데이터·에셋 키 — 7.7절 "LZ5a2c1 구현 규칙"·
+                // "LZ5c3b2 구현 규칙")이다.
                 if (!IsValidTextKey(value) && !TryParseMetadataTextKey(value)) {
-                    return tool_.Usage("--key is not a text key or a metadata text id");
+                    return tool_.Usage("--key is not a text key or a text id in the standard form");
                 }
 
                 if (auto assigned = key_.TryAssign(value); !assigned) {

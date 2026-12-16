@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Core/Memory/UniquePtr.h>
+#include <Core/Memory/SharedPtr.h>
 #include <Gameplay/LocalPlayer.h>
 #include <UiScreens/ScreenInputHost.h>
 #include <UiWorld/InputModeGameAndUi.h>
@@ -16,6 +16,7 @@ struct InputEvent;
 
 namespace ui {
 class ScreenInputRouter;
+struct ScreenActionMapping;
 } // namespace ui
 
 class GameViewportUi;
@@ -54,7 +55,9 @@ public:
     // 엔진의 GameViewportUiSubsystem에 이 플레이어를 알린다(창이 붙었으면 layer를 더한다). 그
     // Subsystem이 없으면 NotFound와 Error 로그로 실패한다(그러면 CreateLocalPlayer가 실패한다).
     Result<void> Initialize(LocalPlayer& player) noexcept override;
-    // 라우터를 모두 지우고 이 플레이어의 Widget을 떼고 표 항목과 layer를 지운다.
+    // 라우터를 모두 지우고 이 플레이어의 Widget을 떼고 표 항목과 layer를 지운다. RouteInput 안(UI
+    // 처리기가 이 플레이어를 지움)이면 라우터의 입력 호스트만 떼고, 라우터는 돌아온 RouteInput이
+    // 놓을 때 지운다(UE는 LocalPlayer가 GC까지 산다 — 51.6절 "UG2b 세부" 빌림 순서 2).
     void Deinitialize(LocalPlayer& player) noexcept override;
 
     // 입력 모드를 바꾼다. viewport 상태는 창 하나의 것이라 마지막 호출이 이긴다(UE ApplyInputMode).
@@ -76,6 +79,17 @@ public:
     // 등록을 지우고 그 라우터를 지운다. 오류: 등록이 없으면 NotFound, RouteInput 안(UI 처리기)에서
     // 부르면 Busy(라우팅 중인 라우터를 지울 수 없다).
     Result<void> RemoveScreens(ObjectHandle container) noexcept;
+
+    // 화면 동작을 이 플레이어의 모든 화면 라우터(지금 있는 것과 나중에 만드는 것)에 더한다(51.6절
+    // "UG2c 세부"). 키는 Sync가 복사한 그 PC 평가기의 바인딩이다(리바인딩을 따른다). 오류:
+    // Initialize 전 NotReady, RouteInput 안(UI 처리기)이면 Busy, 그 밖은
+    // ScreenInputRouter::AddMapping과 같다. 실패하면 아무 라우터에도 남지 않는다.
+    //
+    // 사용 예:
+    //   (void)screens->AddActionMapping({menuDomain, confirmAction, 0});
+    Result<void> AddActionMapping(ui::ScreenActionMapping mapping) noexcept;
+    // 오류: Initialize 전 NotReady, RouteInput 안이면 Busy, 없으면 NotFound.
+    Result<void> RemoveActionMapping(Guid domain, Guid action) noexcept;
 
     // 이 플레이어의 입력 사건 하나를 보낸다. 활성 라우터를 고른 뒤 GameViewportUi::RouteInput이다
     // (UI 먼저, 처리하지 않은 입력은 라우터 — 메뉴·modal이면 ToUi). World 빌림 밖에서 부른다(UI
@@ -121,7 +135,8 @@ private:
     void DropRouters() noexcept;
     void ReportCursor() noexcept;
 
-    UniquePtr<State> state_;
+    // RouteInput이 라우팅 동안 사본을 쥔다(처리기가 이 플레이어를 지워도 라우터가 산다).
+    SharedPtr<State> state_;
     Engine* engine_ = nullptr;
     GameViewportUiSubsystem* viewports_ = nullptr;
     ObjectHandle player_{};
