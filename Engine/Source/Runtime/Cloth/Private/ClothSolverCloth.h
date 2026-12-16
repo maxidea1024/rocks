@@ -70,6 +70,10 @@ struct ClothSolverCloth {
     // 쓴다.
     Vec3 fictitiousAngularVelocity{0.0f, 0.0f, 0.0f};
     Vec3 referenceLocation{0.0f, 0.0f, 0.0f};
+    // 천 공기 밀도(kg/m³)와 천 바람(m/s, solver 축)이다(UE property FluidDensity·WindVelocity —
+    // 12.2.2절). AddCloth 때 UE 설정 변환 값이고 interactor(CX7)가 바꾼다.
+    float fluidDensity = ClothDefaultFluidDensity;
+    Vec3 windVelocity{0.0f, 0.0f, 0.0f};
 };
 
 } // namespace rocks

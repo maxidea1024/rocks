@@ -63,4 +63,12 @@ inline constexpr Guid PlayWorldPauseCommand{PlayWorldCommandDomain, 4};
 inline constexpr Guid PlayWorldResumeCommand{PlayWorldCommandDomain, 5};
 inline constexpr Guid PlayWorldSkipCommand{PlayWorldCommandDomain, 6};
 
+// Sparks 명령 셋 이름이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.121절 c2-D4 — UE Live Coding
+// 명령 자리).
+inline constexpr StringView SparksCommandSetName = "Strata.Sparks";
+// Sparks 명령 id 영역이다("STRASPRK" — 사용자 단축키 파일이 id로 가리키므로 바꾸지 않는다).
+inline constexpr uint64 SparksCommandDomain = 0x535452415350524Bull;
+// 프로젝트의 Sparks 스크립트를 지금 compile한다("Compile Sparks Scripts", Ctrl+Alt+F11).
+inline constexpr Guid SparksCompileScriptsCommand{SparksCommandDomain, 1};
+
 } // namespace rocks::editor

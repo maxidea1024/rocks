@@ -14,9 +14,9 @@
 | RS7b | 반사 capture: Sphere·Box capture 컴포넌트, 장면 cube capture(정적 — 적재·변경 때), cube array, Forward+ grid 배정·Deferred 합성(UE `ReflectionEnvironmentComposite.ush`), sky light 남은 비율, CapturedScene sky light의 장면 몫(`skyDistanceThreshold`) | capture 영상 CPU 대조, 겹침 알파 합성 대조, 두 경로 같음 |
 | RS7c | SSAO(UE `PostProcessAmbientOcclusion.usf` 기본)·GTAO(`r.AmbientOcclusion.Method` 1), Forward+는 UE forward 방식(깊이 재구성 법선 — 개정 119로 보조 법선 대신), AO가 sky diffuse·specular occlusion에 곱해지는 자리 | AO CPU 참조 대조(경로마다), 두 경로 대조는 1 level·평면 법선 |
 | RS7d | decal: DecalComponent·decal 머티리얼(MRD12), Deferred GBuffer decal(F10)·Forward+ DBuffer(F8a), 정렬·블렌드 | 두 경로 decal 영상 대조, DBuffer 인코딩 왕복 |
-| RS7e | `StaticLighting::Baked` 표본·GBufferE(정적 그림자 mask) — bake 스펙(계획 14.10절) 뒤 | bake 스펙이 정한 대조 |
+| RS7e | `StaticLighting::Baked` 표본·GBufferE(정적 그림자 mask) — bake 스펙 [Ignis](../Ignis/README.ko.md) 9·11장(데이터 형식·런타임 계약) | Ignis 13.6절 런타임 대조 |
 
-- 순서는 a → b → c → d다. RS7e는 bake 스펙(계획 14.10절 — 아직 없음)이 선행이라 그 스펙이 나올 때까지 막힌 항목으로 둔다.
+- 순서는 a → b → c → d다. RS7e의 선행 bake 스펙은 [Ignis](../Ignis/README.ko.md)다(막힘 해제, Ignis RQ-IG1). Ignis IG1(`StaticLighting` 데이터 타입)이 끝나면 합성 데이터로 시작할 수 있고, 실제 굽기 결과 대조는 Ignis IG12다. 렌더러 개정 요청은 Ignis 14.3절 RQ-IG2–RQ-IG4다.
 - RS7b–RS7d의 구현 세부는 각 단계 착수 때 이 장에 절로 더한다(개정마다).
 
 ### 30.2 RS7a — sky light(개정 100–105)

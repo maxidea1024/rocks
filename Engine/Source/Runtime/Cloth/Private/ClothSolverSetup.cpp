@@ -12,8 +12,6 @@ namespace {
 // UE KinematicDistanceThreshold(ChaosClothingSimulationCloth.cpp:296)다. MaxDistance가 이보다 작은
 // 정점이 고정 입자다.
 constexpr float ClothKinematicDistanceThreshold = 0.1f;
-// UE ClothingSimulationSolverConstant::WorldScale(1 m = 100 cm)다. 밀도 kg/m² → kg/cm²에 쓴다.
-constexpr float ClothWorldScale = 100.0f;
 // UE MinPerParticleMassClampMin(UE_SMALL_NUMBER)이다.
 constexpr float ClothMinPerParticleMassClampMin = 1.0e-8f;
 // 질량을 정하는 동안 invM 칸에 두는 쓰인 정점 표시다(끝에서 역질량으로 덮는다).

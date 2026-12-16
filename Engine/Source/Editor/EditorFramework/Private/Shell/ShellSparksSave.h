@@ -8,8 +8,11 @@
 #include <Core/Text/StringView.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuildListener.h>
+#include <EditorBackend/ProjectBuild/SparksCompileOutput.h>
+#include <EditorBackend/ProjectBuild/SparksDiagnosticList.h>
 #include <EditorBackend/ProjectBuild/SparksSourceScan.h>
 #include <Platform/DirectoryWatch.h>
+#include <Progress/ProgressTaskHandle.h>
 
 namespace rocks::editor {
 
@@ -39,12 +42,32 @@ enum class SparksSaveMark : uint8 {
     Change,
 };
 
+// 저장 compile이 꺼진 까닭이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.121절 c2-D4 — 명령
+// 항목의 툴팁).
+enum class SparksSaveOffReason : uint8 {
+    // 켜졌다.
+    None,
+    // Start 전이거나 Off로 시작했다(사람 없는 실행).
+    Off,
+    // 프로젝트 재료(폴더·이름·구성)가 없다(임시 프로젝트·엔진 전용).
+    NoProject,
+    // SDK 빌드 도구를 찾지 못했다.
+    NoTool,
+    // 프로젝트 폴더 감시를 열지 못했다.
+    NotWatched,
+    // 프로젝트 폴더가 지워졌다(RootRemoved).
+    FolderRemoved,
+};
+
 // Sparks 저장 compile이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D2·f-D3, 32.97절
 // EI6f2b — UE가 Blueprint 저장·PIE 전에 컴파일하는 자리). 프로젝트 폴더를 감시해 `.spark`·
 // `SparksPackage.json5`가 바뀌면 조용한 시간 뒤 SDK 빌드 도구의 `sparks` 명령(Editor 타깃 —
 // ProjectRebuild, 로그 범주 LogSparksSave)을 돌린다. 한 번에 도구 하나다: compile 중 표시는 끝난 뒤
 // 다시 돌고, 다시 빌드 창이 붙잡으면(HoldForRebuild) 돌던 compile을 취소하고 놓을 때까지 기다린다.
-// 반영·알림은 EI6f2c다(지금은 CompileCount·LastResult만 남긴다).
+// 도구는 늘 구조 출력이다(36-EI6f4.ko.md 32.121절 c2-D1): 진단은 Diagnostics 목록과 Output Log
+// (`path:line:col: error CODE: message`)로, 러너 줄은 그 수준으로 간다. compile 하나가 진행 작업
+// 하나(`Compiling Sparks scripts` — Background, 사용자 취소 가능, c2-D2)이고, 사용자가 취소하면
+// 변경 표시를 남긴 채 새 표시나 CompileNow까지 자동 compile을 멈춘다(c2-D3).
 //
 // 사용 예(셸):
 //   PlatformProjectBuildProcess process;
@@ -87,6 +110,11 @@ public:
     // 중이면 할 일이 없다(끝나면 다음 Tick·CompileNow가 남은 표시를 본다).
     void CompileNow() noexcept;
 
+    // 수동 compile이다(Compile Sparks Scripts 명령 — 32.121절 c2-D4): 변경 표시를 세우고
+    // CompileNow다. 조용한 시간을 기다리지 않고, 훑기가 기준과 같아도 compile한다. compile 중이면
+    // 표시가 남아 끝난 뒤 조용한 시간을 지나 한 번 더 돈다. 꺼졌으면 할 일이 없다.
+    void CompileScripts() noexcept;
+
     // 다시 빌드가 도구를 쓴다(b-D7): 돌던 compile을 취소하고 변경 표시를 남긴다. 놓을 때까지
     // compile을 시작하지 않는다. 여러 번 불러도 된다.
     void HoldForRebuild() noexcept;
@@ -101,6 +129,21 @@ public:
     // 저장 compile이 켜졌는지다(재료·도구가 있고 Off가 아니며 감시를 잃지 않았다).
     bool IsEnabled() const noexcept {
         return enabled_;
+    }
+
+    // 꺼진 까닭이다(켜졌으면 None).
+    SparksSaveOffReason OffReason() const noexcept {
+        return offReason_;
+    }
+
+    // 사용자가 진행 작업을 취소해 자동 compile이 멈췄는지다(c2-D3 — 새 표시·CompileNow가 푼다).
+    bool IsAutoCompileSuspended() const noexcept {
+        return suspended_;
+    }
+
+    // 마지막 compile의 진단 목록이다(32.121절 c2-D1 — Message Log `Sparks` listing의 모델).
+    const SparksDiagnosticList& Diagnostics() const noexcept {
+        return diagnostics_;
     }
 
     // 감시기가 열렸는지다(Watched).
@@ -152,7 +195,14 @@ private:
     // 조용한 시간이 지난 표시를 판정해 compile을 시작한다(b-D5).
     void Settle() noexcept;
     void StartCompile() noexcept;
-    void Disable() noexcept;
+    void Disable(SparksSaveOffReason reason) noexcept;
+    // 구조 출력 줄 하나를 사건별로 처리한다(c2-D1).
+    void HandleDiagnosticLine() noexcept;
+    void HandleUnparsedLine(StringView line, uint32 outOfMemoryBefore) noexcept;
+    // 진행 작업이다(c2-D2 — hub가 꺼졌으면 작업 없이 돈다).
+    void BeginProgress() noexcept;
+    void SetProgressStage(const SparksCompileProgress& progress) noexcept;
+    void FinishProgress(const ProjectRebuild& rebuild) noexcept;
 
     Allocator& allocator_;
     ShellTryoutScripts scripts_;
@@ -160,6 +210,10 @@ private:
     StringView sdkRoot_;
     ErrorCode toolProblem_ = ErrorCode::None;
     ProjectRebuild compile_;
+    SparksCompileOutput output_;
+    SparksDiagnosticList diagnostics_;
+    // 도는 compile의 진행 작업이다(hub가 꺼졌거나 시작하지 못했으면 무효).
+    ProgressTaskHandle task_;
     platform::DirectoryWatcher watcher_;
     SparksSourceScan baseline_;
     // 기준 훑기에서 원천이 든 폴더다(상대 경로 — c-D8). 훑는 동안은 scanFolders_에 모은다.
@@ -167,11 +221,14 @@ private:
     Array<String> scanFolders_;
     SparksSaveMode mode_ = SparksSaveMode::Off;
     SparksSaveMark mark_ = SparksSaveMark::None;
+    SparksSaveOffReason offReason_ = SparksSaveOffReason::Off;
     ProjectRebuildState lastResult_ = ProjectRebuildState::Idle;
     // 마지막 표시 시각과 마지막 Tick 시각이다(단조 초).
     double markedAt_ = 0.0;
     double lastNow_ = 0.0;
     uint32 compileCount_ = 0;
+    // 이 compile에서 받은 진단 줄 수다(build result의 diagnostics와 맞춰 본다).
+    uint32 diagnosticLines_ = 0;
     bool started_ = false;
     bool enabled_ = false;
     bool baselineValid_ = false;
@@ -181,6 +238,12 @@ private:
     // 시작 판정이 NoProgram·Stale이었다 — 첫 Tick이 변경 표시를 한다(시각이 Tick에서 온다).
     bool startupMark_ = false;
     bool held_ = false;
+    // 사용자 취소 뒤 자동 compile을 멈췄다(c2-D3).
+    bool suspended_ = false;
+    // 이 compile의 사용자 취소를 처리했다(취소한 compile이 끝날 때까지 다시 보지 않는다).
+    bool cancelHandled_ = false;
+    // 진행 작업을 시작하지 못한 Warning을 남겼다(셸 수명 동안 한 번).
+    bool progressWarned_ = false;
     // Poll 실패를 알렸는지다(성공하면 풀린다 — 실패가 이어지는 동안 Warning 한 번).
     bool pollFailureNoted_ = false;
 };

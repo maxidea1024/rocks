@@ -700,36 +700,37 @@ Result<void> ChangeAttachment(TransactionHistory& history, World& world, ObjectH
     return Result<void>::Success();
 }
 
-} // namespace
-
-Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
-                                        const SpawnParams& params) noexcept {
-    auto entered = EnterStructural(history, world);
-    if (!entered) {
-        return Result<ObjectHandle>::Failure(entered.Error());
+// 기록하지 않을 만든 Actor를 파괴 요청한다(World::DestroyActor — Component와 Actor 아래 일반 하위
+// 객체가 함께 끝난다, 이미 요청됐으면 성공). 지우기 전에 패키지를 찾고(hook·prepare가 바꿨을 수
+// 있다 — dirty로 둔다), 지우기가 실패했거나 hook·prepare가 World를 바꿨을 수 있으므로 기록 없이
+// 바뀐 것으로 알린다(18.7절).
+void DeleteUnrecordedActor(TransactionHistory& history, World& world, ObjectHandle actor) noexcept {
+    const ObjectHandle spawnedActor[] = {actor};
+    history.MarkPackages(spawnedActor);
+    if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+        Log::Error(LogEditorBackend,
+                   "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
+                   "world and cannot be undone",
+                   actor.slot, ErrorCodeName(destroyed.Error()));
     }
 
-    ReservedRecord reservation(history);
-    if (entered.Value()) {
-        if (auto reserved = reservation.Reserve(); !reserved) {
-            return Result<ObjectHandle>::Failure(reserved.Error());
-        }
-    }
+    history.NoteUnrecorded();
+}
 
-    auto spawned = world.SpawnActor(type, params);
-    if (!spawned) {
-        return spawned;
-    }
-
-    const ObjectHandle actor = spawned.Value();
-    if (!entered.Value()) {
+// 만든(FinishSpawning까지 끝난) Actor의 생성을 기록한다(SpawnActorRecorded 두 오버로드 — 17.11절,
+// 40.15절 2). record가 거짓이면(열린 Transaction 없음) 기록 없이 알린다. 기록하지 못하면 Actor를
+// 파괴 요청하고 그 오류다.
+Result<ObjectHandle> RecordSpawnedActor(TransactionHistory& history, World& world,
+                                        ReservedRecord& reservation, bool record,
+                                        ObjectHandle actor) noexcept {
+    if (!record) {
         Log::Warning(LogEditorBackend,
                      "Actor #{Slot} was spawned outside a transaction; it cannot be undone",
                      actor.slot);
         const ObjectHandle spawnedActor[] = {actor};
         history.MarkPackages(spawnedActor);
         history.NoteUnrecorded();
-        return spawned;
+        return Result<ObjectHandle>::Success(actor);
     }
 
     Allocator& allocator = history.GetAllocator();
@@ -753,22 +754,100 @@ Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& worl
         Log::Warning(LogEditorBackend,
                      "Spawning actor #{Slot} could not be recorded ({Error}); the actor is deleted",
                      actor.slot, ErrorCodeName(recorded.Error()));
-        // 지우기 전에 패키지를 찾는다(hook이 바꿨을 수 있다 — dirty로 둔다).
-        const ObjectHandle spawnedActor[] = {actor};
-        history.MarkPackages(spawnedActor);
-        if (auto destroyed = world.DestroyActor(actor); !destroyed) {
-            Log::Error(LogEditorBackend,
-                       "Unrecorded actor #{Slot} could not be deleted ({Error}); it stays in the "
-                       "world and cannot be undone",
-                       actor.slot, ErrorCodeName(destroyed.Error()));
-        }
-
-        // 지우기가 실패했거나 hook이 World를 바꿨을 수 있다 — 기록 없이 바뀐 것으로 알린다(18.7절).
-        history.NoteUnrecorded();
+        DeleteUnrecordedActor(history, world, actor);
         return Result<ObjectHandle>::Failure(recorded.Error());
     }
 
-    return spawned;
+    return Result<ObjectHandle>::Success(actor);
+}
+
+} // namespace
+
+Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
+                                        const SpawnParams& params) noexcept {
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    ReservedRecord reservation(history);
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return Result<ObjectHandle>::Failure(reserved.Error());
+        }
+    }
+
+    auto spawned = world.SpawnActor(type, params);
+    if (!spawned) {
+        return spawned;
+    }
+
+    return RecordSpawnedActor(history, world, reservation, entered.Value(), spawned.Value());
+}
+
+Result<ObjectHandle> SpawnActorRecorded(TransactionHistory& history, World& world, TypeId type,
+                                        const SpawnParams& params,
+                                        const SpawnPrepare& prepare) noexcept {
+    // prepare 없는 Spawn은 다른 오버로드다(40.15절 1 — 아무것도 바꾸지 않는다).
+    if (prepare.function == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto entered = EnterStructural(history, world);
+    if (!entered) {
+        return Result<ObjectHandle>::Failure(entered.Error());
+    }
+
+    ReservedRecord reservation(history);
+    if (entered.Value()) {
+        if (auto reserved = reservation.Reserve(); !reserved) {
+            return Result<ObjectHandle>::Failure(reserved.Error());
+        }
+    }
+
+    auto spawned = world.SpawnActorDeferred(type, params);
+    if (!spawned) {
+        return spawned;
+    }
+
+    // 준비 구간 안의 기록 진입·명령은 Busy이고 값 편집은 위반으로 닫기가 Busy다(40.15절 3).
+    const ObjectHandle actor = spawned.Value();
+    Result<void> prepared = history.BeginSpawnPrepare();
+    if (prepared) {
+        prepared = prepare.function(world, actor, prepare.user);
+        auto closed = history.EndSpawnPrepare();
+        if (prepared && !closed) {
+            prepared = Result<void>::Failure(closed.Error());
+        }
+    }
+
+    if (!prepared) {
+        Log::Warning(LogEditorBackend,
+                     "Preparing spawned actor #{Slot} failed ({Error}); the actor is deleted",
+                     actor.slot, ErrorCodeName(prepared.Error()));
+    } else {
+        // FinishSpawning이 실패하면 World가 Actor를 정리 대기에 둔다 — 파괴 요청은 이미
+        // 요청됐으면 성공이라 같은 정리를 한다(40.15절 4).
+        prepared = world.FinishSpawning(actor);
+        if (!prepared) {
+            Log::Warning(LogEditorBackend,
+                         "Finishing prepared spawned actor #{Slot} failed ({Error}); the actor is "
+                         "deleted",
+                         actor.slot, ErrorCodeName(prepared.Error()));
+        }
+    }
+
+    Result<ObjectHandle> finished = Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    if (prepared) {
+        finished = RecordSpawnedActor(history, world, reservation, entered.Value(), actor);
+    } else {
+        DeleteUnrecordedActor(history, world, actor);
+        finished = Result<ObjectHandle>::Failure(prepared.Error());
+    }
+
+    // 준비 구간 동안 미룬 비우기를 기록·정리를 마친 뒤 한다(40.15절 3).
+    history.ResetIfRequested();
+    return finished;
 }
 
 Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,

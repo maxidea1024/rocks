@@ -29,7 +29,8 @@ class ShellExtensions;
 
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
 // STD164): 위 주 툴바 줄, 주 독 영역(그 위에 서랍 층을 겹친다), 아래 한 줄 상태 표시줄(서랍 단추
-// 줄 + 상태 글 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
+// 줄 + 상태 글 + 상태 표시줄 도구 막대 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친
+// 루트(Overlay).
 struct ShellContent {
     // 주 툴바 줄 자리다(비어 있다 — ShellToolBar::Build가 툴바 줄을 넣는다).
     SharedPtr<ui::Overlay> toolBar;
@@ -40,6 +41,9 @@ struct ShellContent {
     SharedPtr<ui::Frame> statusBar;
     // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;
+    // 상태 표시줄 도구 막대 자리다(비어 있다 — ShellStatusBarToolBar::Build가 툴바를 넣는다,
+    // ScriptRuntime 32.121절 c2-D6 — UE SStatusBar 메시지·도구 막대·진행 순).
+    SharedPtr<ui::Overlay> statusToolBar;
     // 상태 표시줄 진행 영역이다(28장 STD100 — ShellProgress가 갱신한다).
     SharedPtr<StatusBarProgressArea> progress;
     // 진행 창 모양이다(StrataStyle Strata.ProgressWindow.* — 28장 STD102, 셸 진행 소비자가 창을 열

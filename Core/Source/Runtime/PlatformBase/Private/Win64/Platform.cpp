@@ -52,6 +52,41 @@ uint64 MonotonicTickFrequency() noexcept {
     return static_cast<uint64>(frequency.QuadPart);
 }
 
+CpuTimesQuery QueryCpuTimes(CpuTimes& times) noexcept {
+    FILETIME idle{};
+    FILETIME kernel{};
+    FILETIME user{};
+    FILETIME created{};
+    FILETIME exited{};
+    FILETIME processKernel{};
+    FILETIME processUser{};
+    // 프로세서 그룹이 여럿(논리 코어 64개 초과)이면 기계 전체 값이 모든 그룹을 합하는지 확인하지
+    // 못했다 — 이 프로세스 값(모든 그룹 스레드의 합)과 기준이 다를 수 있어 읽지 않는다.
+    if (GetActiveProcessorGroupCount() > 1) {
+        return CpuTimesQuery::Unsupported;
+    }
+
+    if (!GetSystemTimes(&idle, &kernel, &user) ||
+        !GetProcessTimes(GetCurrentProcess(), &created, &exited, &processKernel, &processUser)) {
+        return CpuTimesQuery::Failed;
+    }
+
+    const auto value = [](const FILETIME& time) noexcept {
+        return (static_cast<uint64>(time.dwHighDateTime) << 32) | time.dwLowDateTime;
+    };
+    const uint64 kernelTime = value(kernel);
+    const uint64 idleTime = value(idle);
+    if (kernelTime < idleTime) {
+        return CpuTimesQuery::Failed;
+    }
+
+    // GetSystemTimes의 커널 시간은 idle을 포함한다.
+    times.systemBusy = kernelTime - idleTime + value(user);
+    times.systemTotal = kernelTime + value(user);
+    times.process = value(processKernel) + value(processUser);
+    return CpuTimesQuery::Ok;
+}
+
 bool TryUtcTicks(int64& ticks) noexcept {
     FILETIME time{};
     GetSystemTimePreciseAsFileTime(&time);

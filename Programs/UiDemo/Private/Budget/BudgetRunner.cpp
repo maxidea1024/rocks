@@ -22,6 +22,8 @@
 #include <TraceAnalysis/TraceModel.h>
 #include <TraceCapture/TraceCpuScope.h>
 #include <TraceCapture/TraceSession.h>
+#include <UiBudgetAnalysis/BudgetCpuLoad.h>
+#include <UiBudgetAnalysis/BudgetCpuLoadWatch.h>
 #include <UiBudgetAnalysis/BudgetGpuFrames.h>
 #include <UiBudgetAnalysis/BudgetLaneFrames.h>
 #include <UiCore/PaintList.h>
@@ -47,6 +49,10 @@ constexpr float BudgetRequiredScale = 1.0f;
 constexpr double BudgetMillisecondsPerNanosecond = 1.0e-6;
 // trace 파일 읽기 상한이다(600프레임 × 경우 9의 CPU 구간은 수십 MB 아래다).
 constexpr uint64 BudgetTraceFileLimit = 1024ull * 1024 * 1024;
+// 데움의 최소 길이(ns)다(50.6절 UB3c — 측정 전 부하 확인 창). vsync가 꺼져 빠른 장면의 120프레임은
+// 0.1–0.3 s다.
+constexpr uint64 BudgetWarmupMinimumNanoseconds =
+    uint64{BudgetWarmupMinimumMilliseconds} * 1'000'000;
 // 측정 프레임을 감싸는 게임 lane 구간이다(BudgetMeasureScope와 같은 이름).
 TraceScopeName BudgetMeasureName("UiBudgetMeasure");
 
@@ -158,7 +164,104 @@ struct BudgetRun {
     Array<render::RenderNotice>& notices;
     Array<double>& modelTimes;
     Array<double>& gameTimes;
+    // 다른 프로세스 부하 표본(이 플랫폼에서 읽지 못하면 시작하지 않는다)과, 읽지 못한다는 경고를
+    // 실행에 한 번 남겼는지다.
+    BudgetCpuLoadWatch cpu{};
+    bool cpuUnsupportedReported = false;
 };
+
+// 다른 프로세스 부하 표본을 새로 시작한다(50.6절 UB3c). 이 플랫폼에서 읽지 못하면 경고를 실행에 한
+// 번 남기고 진행한다(잠금 확인과 같다 — UT3 판정은 Win64). OS 조회 실패는 Error다.
+Result<void> StartBudgetCpuWatch(BudgetRun& run) noexcept {
+    platform::CpuTimes times;
+    const platform::CpuTimesQuery query = platform::QueryCpuTimes(times);
+    if (query == platform::CpuTimesQuery::Unsupported) {
+        if (!run.cpuUnsupportedReported) {
+            run.cpuUnsupportedReported = true;
+            Log::Warning(LogUiDemo,
+                         "The machine CPU times are not known on this platform or machine (more "
+                         "than one processor group); the budget does not check the load of "
+                         "other processes");
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (query != platform::CpuTimesQuery::Ok) {
+        Log::Error(LogUiDemo, "The machine CPU times could not be read before the budget frames");
+        return Result<void>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    run.cpu.Start(times, platform::MonotonicNanoseconds());
+    return Result<void>::Success();
+}
+
+// 시작한 표본이면 OS CPU 시간을 읽는다(실패는 Error). when은 로그의 영어 구절이다.
+Result<platform::CpuTimes> ReadBudgetCpuTimes(StringView when) noexcept {
+    platform::CpuTimes times;
+    if (platform::QueryCpuTimes(times) != platform::CpuTimesQuery::Ok) {
+        Log::Error(LogUiDemo, "The machine CPU times could not be read {When}", when);
+        return Result<platform::CpuTimes>::Failure(ErrorCode::DependencyFailed);
+    }
+
+    return Result<platform::CpuTimes>::Success(times);
+}
+
+// 표본 간격이 지났으면 지난 표본부터의 부하를 읽는다(프레임 경계에서 — sleep 없음, 규칙은
+// BudgetCpuLoadWatch).
+Result<void> SampleBudgetCpuWatch(BudgetRun& run) noexcept {
+    const uint64 now = platform::MonotonicNanoseconds();
+    if (!run.cpu.Due(now)) {
+        return Result<void>::Success();
+    }
+
+    auto times = ReadBudgetCpuTimes("during the budget frames");
+    if (!times) {
+        return Result<void>::Failure(times.Error());
+    }
+
+    run.cpu.Sample(times.Value(), now);
+    return Result<void>::Success();
+}
+
+// 표본을 끝내 평균·구간 최댓값을 내고 한도를 넘으면 그 경우를 거절한다(Busy와 Error — 50.6절
+// UB3c). record면 값을 결과에 적는다(측정 프레임). phase는 로그의 영어 낱말(warm-up·measured)이다.
+Result<void> FinishBudgetCpuWatch(BudgetRun& run, BudgetCaseResult& result, StringView phase,
+                                  bool record) noexcept {
+    if (!run.cpu.Started()) {
+        return Result<void>::Success();
+    }
+
+    const uint64 now = platform::MonotonicNanoseconds();
+    auto times = ReadBudgetCpuTimes("after the budget frames");
+    if (!times) {
+        return Result<void>::Failure(times.Error());
+    }
+
+    const BudgetCpuLoadSummary summary = run.cpu.Finish(times.Value(), now);
+    if (record) {
+        result.cpuLoadKnown = true;
+        result.otherCpuLoad = summary.average;
+        result.otherCpuLoadPeak = summary.peak;
+        result.otherCpuLoadIntervals = summary.intervals;
+        result.otherCpuLoadWindowMilliseconds =
+            static_cast<double>(summary.windowNanoseconds) * BudgetMillisecondsPerNanosecond;
+    }
+
+    if (BudgetCpuLoadExceedsLimit(summary)) {
+        Log::Error(LogUiDemo,
+                   "Other processes used {Load:.3f} of the machine CPU time during the {Phase} "
+                   "frames of the budget case {Case} (peak {Peak:.3f} over {Intervals} full "
+                   "intervals in {Window:.0f} ms, limit {Limit:.2f}); pause the other builds and "
+                   "tests and measure again",
+                   summary.average, phase, result.name, summary.peak, summary.intervals,
+                   static_cast<double>(summary.windowNanoseconds) * BudgetMillisecondsPerNanosecond,
+                   BudgetOtherCpuLoadLimit);
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
+}
 
 // lane 통지를 모두 가져가 GPU 장부에 넘긴다(timestamp 통지가 GPU 구간이 된다). 이 실행기가 유일한
 // 소비자다.
@@ -231,9 +334,30 @@ Result<void> StepBudgetFrames(BudgetRun& run, uint64 first, uint32 count, bool m
         if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
             return consumed;
         }
+
+        if (auto sampled = SampleBudgetCpuWatch(run); !sampled) {
+            return sampled;
+        }
     }
 
     return Result<void>::Success();
+}
+
+// 장면 갱신 없이 창 프레임 하나를 돈다(데움 연장 — 장면 상태와 장면 프레임 번호를 바꾸지 않아 측정
+// 첫 프레임의 장면 상태가 시간에 따라 달라지지 않는다, 50.6절 UB3c).
+Result<void> StepBudgetIdleFrame(BudgetRun& run) noexcept {
+    if (auto stepped = run.windows.Step(); !stepped) {
+        Log::Error(LogUiDemo,
+                   "The budget window frame failed during the warm-up extension ({Error})",
+                   ErrorCodeName(stepped.Error()));
+        return Result<void>::Failure(stepped.Error());
+    }
+
+    if (auto consumed = ConsumeBudgetNotices(run); !consumed) {
+        return consumed;
+    }
+
+    return SampleBudgetCpuWatch(run);
 }
 
 // 장면 부분 나무를 새 목록에 따로 기록해 자기 그리기를 낸 Element를 센다(창 목록은 paint cache가
@@ -281,8 +405,29 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
     ROCKS_ON_SCOPE_EXIT {
         (void)run.host.RemoveChild(*content.Value());
     };
+    // 데움 프레임 동안 다른 프로세스 부하가 한도를 넘으면 측정 전에 거절한다(50.6절 UB3c —
+    // sleep으로 기다리지 않고 데움 프레임으로 잰다). 부하를 읽을 수 있으면 데움은 장면 120프레임 뒤
+    // 1초가 될 때까지 장면 갱신 없는 빈 프레임을 더 돈다.
+    const uint64 warmupStart = platform::MonotonicNanoseconds();
+    if (auto started = StartBudgetCpuWatch(run); !started) {
+        return started;
+    }
+
     if (auto warmed = StepBudgetFrames(run, 0, BudgetWarmupFrames, false); !warmed) {
         return warmed;
+    }
+
+    while (run.cpu.Started() &&
+           platform::MonotonicNanoseconds() - warmupStart < BudgetWarmupMinimumNanoseconds) {
+        if (auto idled = StepBudgetIdleFrame(run); !idled) {
+            return idled;
+        }
+
+        ++result.warmupIdleFrames;
+    }
+
+    if (auto quiet = FinishBudgetCpuWatch(run, result, "warm-up", false); !quiet) {
+        return quiet;
     }
 
     if (!CheckBudgetClientSize(run)) {
@@ -334,6 +479,10 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         view->ResetStats();
     }
 
+    if (auto started = StartBudgetCpuWatch(run); !started) {
+        return started;
+    }
+
     const uint64 allocationsBefore = run.counted.Allocations();
     {
         CpuScope measure(BudgetMeasureName);
@@ -346,6 +495,10 @@ Result<void> MeasureBudgetCase(BudgetRun& run, uint32 caseIndex,
         if (auto drained = DrainBudgetLane(run.desc.lane); !drained) {
             return drained;
         }
+    }
+
+    if (auto quiet = FinishBudgetCpuWatch(run, result, "measured", true); !quiet) {
+        return quiet;
     }
 
     if (auto finished = FinishBudgetGpu(run, result, "measured"); !finished) {
@@ -741,6 +894,7 @@ int RunUiBudget(const BudgetRunDesc& desc) noexcept {
                              .configuration = "Development",
                              .threadLane = !desc.inlineLane,
                              .warmupFrames = BudgetWarmupFrames,
+                             .minimumWarmupMilliseconds = BudgetWarmupMinimumMilliseconds,
                              .frames = desc.frames,
                              .width = BudgetWindowWidth,
                              .height = BudgetWindowHeight,

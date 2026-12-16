@@ -18,6 +18,9 @@ namespace rocks::editor {
 //
 // 스레드: 한 스레드(셸 UI 스레드)에서만 쓴다. process는 이 객체보다 오래 산다.
 //
+// 크기: 고정 칸이라 약 120 KiB다(줄 칸 64 KiB·마지막 줄 고리 32 KiB·인자 글). 힙이나 셸 멤버로
+// 둔다 — 작은 스택의 worker 함수 지역으로 두지 않는다(ScriptRuntime 32.121절 N3).
+//
 // 사용 예(셸):
 //   PlatformProjectBuildProcess process;
 //   ProjectRebuild rebuild(process);
