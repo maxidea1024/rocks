@@ -67,6 +67,7 @@ UE 5.8 에디터의 아이콘은 거의 모두 SVG 벡터 이미지다(`FSlateVe
 | `Common/Use`·`SelectInViewport` | `Common/use-circle`("Icons.Use")·`Common/SelectInViewport` | Inspector 참조 칸 Use Selected·찾아가기(RocksStrata 29장 ST6b3d 세부 4) |
 | `Common/BrowseContent` | `Common/BrowseContent`("Icons.BrowseContent") | Inspector 에셋 참조 칸 찾아가기(RocksStrata 29장 ST6b3d 세부 5) — 폴더와 돋보기, 상태 표시줄 Content Drawer 단추(RocksStrata 20.10절) |
 | `Common/OutputLog` | `Common/Log`("Log.TabIcon") | 상태 표시줄 Output Log 서랍 단추(RocksStrata 20.10절 STD163) — 글 줄 셋이 든 판 |
+| `Docking/UnhideTabWell` | `Docking/show-tab-well`("Docking.UnhideTabwellButton", Icon8x8) | 숨긴 탭 줄을 다시 보이는 단추(33.20절) — 8×8 판 왼쪽 위를 채운 직각 삼각형 |
 
 ### 17.4 갤러리와 적용
 

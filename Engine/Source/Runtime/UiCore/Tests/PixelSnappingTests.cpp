@@ -22,20 +22,20 @@ namespace rocks::ui {
 
 namespace pixel_snapping_tests_file {
 
-constexpr LinearColor White{1, 1, 1, 1};
+constexpr LinearColor SnapWhite{1, 1, 1, 1};
 // 갤러리 그래프 배율이다(Strata 요청 — 11 UI 아이콘이 8 px).
 constexpr float GraphScale = 0.73f;
 constexpr Vec2 IconSize{11, 11};
 constexpr uint32 IconPixels = 8;
 constexpr usize QuadVertices = 4;
 
-Geometry At(Vec2 origin, Vec2 size) noexcept {
+Geometry SnapAt(Vec2 origin, Vec2 size) noexcept {
     return Geometry::Root(size, {1, 0, 0, 1, origin.x, origin.y});
 }
 
 // 목록을 batch로 만들어 첫 기록의 정점을 돌려준다.
-struct Built {
-    explicit Built(Allocator& allocator) noexcept : batch(allocator) {
+struct SnapBuilt {
+    explicit SnapBuilt(Allocator& allocator) noexcept : batch(allocator) {
     }
 
     bool From(const PaintList& list) noexcept {
@@ -49,13 +49,13 @@ struct Built {
     DrawBatch batch;
 };
 
-bool IsWhole(float value) noexcept {
+bool SnapIsWhole(float value) noexcept {
     return math::Floor(value) == value;
 }
 
-bool AllWhole(Span<const DrawVertex> vertices) noexcept {
+bool SnapAllWhole(Span<const DrawVertex> vertices) noexcept {
     for (const DrawVertex& vertex : vertices) {
-        if (!IsWhole(vertex.position.x) || !IsWhole(vertex.position.y)) {
+        if (!SnapIsWhole(vertex.position.x) || !SnapIsWhole(vertex.position.y)) {
             return false;
         }
     }
@@ -64,7 +64,7 @@ bool AllWhole(Span<const DrawVertex> vertices) noexcept {
 }
 
 // 정점들의 가로 폭(최대 x − 최소 x)이다.
-float WidthOf(Span<const DrawVertex> vertices) noexcept {
+float SnapWidthOf(Span<const DrawVertex> vertices) noexcept {
     float low = vertices[0].position.x;
     float high = low;
     for (const DrawVertex& vertex : vertices) {
@@ -73,6 +73,23 @@ float WidthOf(Span<const DrawVertex> vertices) noexcept {
     }
 
     return high - low;
+}
+
+// 정점들의 세로 폭(최대 y − 최소 y)이다.
+float SnapHeightOf(Span<const DrawVertex> vertices) noexcept {
+    float low = vertices[0].position.y;
+    float high = low;
+    for (const DrawVertex& vertex : vertices) {
+        low = math::Min(low, vertex.position.y);
+        high = math::Max(high, vertex.position.y);
+    }
+
+    return high - low;
+}
+
+// 배율 scale의 root geometry다.
+Geometry SnapScaledAt(Vec2 origin, float scale) noexcept {
+    return Geometry::Root({100, 100}, {scale, 0, 0, scale, origin.x, origin.y});
 }
 
 // 요청 크기를 적고 고정 자리를 돌려주는 resolver다.
@@ -104,7 +121,7 @@ public:
     Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
         const Geometry& geometry = GetGeometry();
         return list.TryAddBox(
-            {geometry.MakeChild(geometry.size, {1, 0, 0, 1, shift_, shift_}, {}, {}), White,
+            {geometry.MakeChild(geometry.size, {1, 0, 0, 1, shift_, shift_}, {}, {}), SnapWhite,
              layer});
     }
 
@@ -128,7 +145,7 @@ public:
 };
 
 template <typename T>
-SharedPtr<T> AddTo(Allocator& allocator, Element& parent, const Geometry& geometry) noexcept {
+SharedPtr<T> SnapAddTo(Allocator& allocator, Element& parent, const Geometry& geometry) noexcept {
     auto made = SharedPtr<T>::TryMake(allocator, allocator);
     if (!made || !parent.TryAddChild(made.Value())) {
         return {};
@@ -139,7 +156,7 @@ SharedPtr<T> AddTo(Allocator& allocator, Element& parent, const Geometry& geomet
 }
 
 // 목록에서 geometry 크기가 size인 상자다(없으면 nullptr).
-const PaintBox* BoxOfSize(const PaintList& list, Vec2 size) noexcept {
+const PaintBox* SnapBoxOfSize(const PaintList& list, Vec2 size) noexcept {
     for (const PaintBox& box : list.Boxes()) {
         if (box.geometry.size == size) {
             return &box;
@@ -159,28 +176,28 @@ TEST(UiCore_PixelSnapRoundsVerticesToTheNearestPixel) {
     SystemAllocator allocator;
     PaintList list(allocator);
     CHECK(list.IsPixelSnapping());
-    REQUIRE(list.TryAddBox({At({10.4f, 10.6f}, {2, 2}), White, 0}));
+    REQUIRE(list.TryAddBox({SnapAt({10.4f, 10.6f}, {2, 2}), SnapWhite, 0}));
     CHECK(list.Boxes()[0].pixelSnap);
-    Built built(allocator);
+    SnapBuilt built(allocator);
     REQUIRE(built.From(list));
     REQUIRE(built.Vertices().Size() == QuadVertices);
     CHECK(built.Vertices()[0].position == Vec2(10, 11));
     CHECK(built.Vertices()[2].position == Vec2(12, 13));
     // .5는 올린다(UE RoundToFloat).
     list.Clear();
-    REQUIRE(list.TryAddBox({At({10.5f, 0}, {2, 1}), White, 0}));
+    REQUIRE(list.TryAddBox({SnapAt({10.5f, 0}, {2, 1}), SnapWhite, 0}));
     REQUIRE(built.From(list));
-    CHECK(built.Vertices()[0].position.x == 11 && WidthOf(built.Vertices()) == 2);
+    CHECK(built.Vertices()[0].position.x == 11 && SnapWidthOf(built.Vertices()) == 2);
     // 폭 1.46: x 0이면 0..1(1 px), x 0.3이면 0..2(2 px).
     constexpr float NarrowWidth = 2 * GraphScale;
     list.Clear();
-    REQUIRE(list.TryAddBox({At({0, 0}, {NarrowWidth, 1}), White, 0}));
+    REQUIRE(list.TryAddBox({SnapAt({0, 0}, {NarrowWidth, 1}), SnapWhite, 0}));
     REQUIRE(built.From(list));
-    CHECK(WidthOf(built.Vertices()) == 1);
+    CHECK(SnapWidthOf(built.Vertices()) == 1);
     list.Clear();
-    REQUIRE(list.TryAddBox({At({0.3f, 0}, {NarrowWidth, 1}), White, 0}));
+    REQUIRE(list.TryAddBox({SnapAt({0.3f, 0}, {NarrowWidth, 1}), SnapWhite, 0}));
     REQUIRE(built.From(list));
-    CHECK(WidthOf(built.Vertices()) == 2);
+    CHECK(SnapWidthOf(built.Vertices()) == 2);
 }
 
 // Disabled 범위 안의 기록은 소수 위치 그대로이고, 범위가 끝나면 되돌아온다. Inherit 범위는 바꾸지
@@ -196,12 +213,12 @@ TEST(UiCore_PixelSnappingScopeTurnsSnappingOffForItsRecords) {
             CHECK(!list.IsPixelSnapping());
         }
 
-        REQUIRE(list.TryAddBox({At({10.4f, 10.6f}, {2, 2}), White, 0}));
+        REQUIRE(list.TryAddBox({SnapAt({10.4f, 10.6f}, {2, 2}), SnapWhite, 0}));
     }
 
     CHECK(list.IsPixelSnapping());
     CHECK(!list.Boxes()[0].pixelSnap);
-    Built built(allocator);
+    SnapBuilt built(allocator);
     REQUIRE(built.From(list));
     CHECK(built.Vertices()[0].position == Vec2(10.4f, 10.6f));
 
@@ -218,9 +235,9 @@ TEST(UiCore_PixelSnapSkipsDistanceFieldsMeshesBlurAndSmoothLines) {
     SystemAllocator allocator;
     PaintList list(allocator);
     PaintList::PixelSnappingScope snapped{list, PixelSnapping::SnapToPixel};
-    Built built(allocator);
+    SnapBuilt built(allocator);
 
-    PaintBox field{At({10.4f, 10.6f}, {6, 8}), White, 0};
+    PaintBox field{SnapAt({10.4f, 10.6f}, {6, 8}), SnapWhite, 0};
     field.resource = SlotHandle{3, 1};
     field.distanceField.mode = PaintDistanceFieldMode::Sdf;
     field.distanceField.pixelSpread = 4;
@@ -233,13 +250,13 @@ TEST(UiCore_PixelSnapSkipsDistanceFieldsMeshesBlurAndSmoothLines) {
 
     list.Clear();
     const Vec2 triangle[] = {{0.25f, 0.25f}, {10.5f, 0.25f}, {0.25f, 10.75f}};
-    REQUIRE(list.TryAddTriangles(At({0, 0}, {20, 20}), triangle, White, 0));
+    REQUIRE(list.TryAddTriangles(SnapAt({0, 0}, {20, 20}), triangle, SnapWhite, 0));
     REQUIRE(built.From(list));
     REQUIRE(built.Vertices().Size() == 3);
     CHECK(built.Vertices()[0].position == Vec2(0.25f, 0.25f));
 
     list.Clear();
-    PaintBox blur{At({10.4f, 10.6f}, {20, 20}), White, 0};
+    PaintBox blur{SnapAt({10.4f, 10.6f}, {20, 20}), SnapWhite, 0};
     blur.operation = PaintOperation::BlurToBuffer;
     blur.blurStrength = 2;
     REQUIRE(list.TryAddBox(blur));
@@ -248,28 +265,80 @@ TEST(UiCore_PixelSnapSkipsDistanceFieldsMeshesBlurAndSmoothLines) {
 
     list.Clear();
     const Vec2 line[] = {{0.3f, 0.3f}, {10.7f, 0.3f}};
-    REQUIRE(list.TryAddLines(At({0, 0}, {20, 20}), line, {.thickness = 2, .antialias = false}, 0));
+    REQUIRE(
+        list.TryAddLines(SnapAt({0, 0}, {20, 20}), line, {.thickness = 2, .antialias = false}, 0));
     CHECK(list.Boxes()[0].pixelSnap);
     REQUIRE(built.From(list));
     REQUIRE(!built.Vertices().IsEmpty());
-    CHECK(AllWhole(built.Vertices()));
+    CHECK(SnapAllWhole(built.Vertices()));
 
     // AA 선(LineStyle 기본)은 맞추지 않는다(UE MakeLines bAntialias).
     list.Clear();
-    REQUIRE(list.TryAddLines(At({0, 0}, {20, 20}), line, {.thickness = 2}, 0));
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {20, 20}), line, {.thickness = 2}, 0));
     CHECK(!list.Boxes()[0].pixelSnap);
     REQUIRE(built.From(list));
     REQUIRE(!built.Vertices().IsEmpty());
-    CHECK(!AllWhole(built.Vertices()));
+    CHECK(!SnapAllWhole(built.Vertices()));
 
     // 대시 선은 AA를 꺼도 맞추지 않는다(UE MakeDashedLines).
     list.Clear();
-    REQUIRE(list.TryAddLines(At({0, 0}, {20, 20}), line,
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {20, 20}), line,
                              {.thickness = 2, .antialias = false, .dashLength = 2}, 0));
     CHECK(!list.Boxes()[0].pixelSnap);
     REQUIRE(built.From(list));
     REQUIRE(!built.Vertices().IsEmpty());
-    CHECK(!AllWhole(built.Vertices()));
+    CHECK(!SnapAllWhole(built.Vertices()));
+}
+
+// 맞춘 비AA 실선의 폭은 두께 × 배율을 반올림한 정수 픽셀(최소 1)이고 가장자리는 정수다. 두께 1은
+// 배율 0.73·1·1.25 모두 1 px이다(배율이 1보다 작아도 사라지지 않고 1.25에서 2 px이 되지 않는다).
+// 1 px 선의 중심은 픽셀 가운데(k + 0.5)라 차트의 PixelCenter 오프셋 선이 제자리에 남는다.
+TEST(UiCore_PixelSnappedLinesKeepWholePixelWidths) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    SnapBuilt built(allocator);
+    constexpr float Scales[] = {GraphScale, 1.0f, 1.25f};
+    const Vec2 horizontal[] = {{1.3f, 4.2f}, {30.7f, 4.2f}};
+    const Vec2 vertical[] = {{4.2f, 1.3f}, {4.2f, 30.7f}};
+    for (const float scale : Scales) {
+        list.Clear();
+        REQUIRE(list.TryAddLines(SnapScaledAt({0.4f, 0.4f}, scale), horizontal,
+                                 {.thickness = 1, .antialias = false}, 0));
+        REQUIRE(built.From(list));
+        REQUIRE(!built.Vertices().IsEmpty());
+        CHECK(SnapHeightOf(built.Vertices()) == 1);
+        CHECK(SnapAllWhole(built.Vertices()));
+        list.Clear();
+        REQUIRE(list.TryAddLines(SnapScaledAt({0.4f, 0.4f}, scale), vertical,
+                                 {.thickness = 1, .antialias = false}, 0));
+        REQUIRE(built.From(list));
+        REQUIRE(!built.Vertices().IsEmpty());
+        CHECK(SnapWidthOf(built.Vertices()) == 1);
+        CHECK(SnapAllWhole(built.Vertices()));
+    }
+
+    // 두께 2: 배율 0.73이면 1.46 → 1 px, 1.25면 2.5 → 3 px(반올림 — 짝수 폭은 경계 중심).
+    list.Clear();
+    REQUIRE(list.TryAddLines(SnapScaledAt({0, 0}, GraphScale), horizontal,
+                             {.thickness = 2, .antialias = false}, 0));
+    REQUIRE(built.From(list));
+    CHECK(SnapHeightOf(built.Vertices()) == 1);
+    list.Clear();
+    REQUIRE(list.TryAddLines(SnapScaledAt({0, 0}, 1.25f), horizontal,
+                             {.thickness = 2, .antialias = false}, 0));
+    REQUIRE(built.From(list));
+    CHECK(SnapHeightOf(built.Vertices()) == 3);
+    CHECK(SnapAllWhole(built.Vertices()));
+
+    // 1 px 선의 중심이 이미 픽셀 가운데(0.5 오프셋)면 그 자리에 남는다.
+    const Vec2 centered[] = {{0, 7.5f}, {20, 7.5f}};
+    list.Clear();
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {20, 20}), centered,
+                             {.thickness = 1, .antialias = false}, 0));
+    REQUIRE(built.From(list));
+    for (const DrawVertex& vertex : built.Vertices()) {
+        CHECK(vertex.position.y == 7 || vertex.position.y == 8);
+    }
 }
 
 // 벡터 래스터 상자: 배율 0.73에서 11 UI 아이콘은 8 px로 래스터하고, 축 정렬이면 왼쪽 위만 맞춰
@@ -281,19 +350,19 @@ TEST(UiCore_PixelSnapPlacesVectorRastersOneToOne) {
     PaintList list(allocator);
     list.SetVectorImageResolver(&resolver);
     const Brush icon = Brush::Vector(VectorImageKey::FromPath("Common/Pin"), IconSize);
-    Built built(allocator);
+    SnapBuilt built(allocator);
     const float origins[] = {10.0f, 10.5f, 10.25f, 10.75f};
     for (const float x : origins) {
         list.Clear();
         const Geometry geometry =
             Geometry::Root(IconSize, {GraphScale, 0, 0, GraphScale, x, 20.5f});
-        REQUIRE(list.TryAddBrush(geometry, icon, White, 0));
+        REQUIRE(list.TryAddBrush(geometry, icon, SnapWhite, 0));
         CHECK(resolver.lastWidth == IconPixels && resolver.lastHeight == IconPixels);
         REQUIRE(list.Boxes().Size() == 1);
         CHECK(list.Boxes()[0].snapSize == Vec2(IconPixels, IconPixels));
         REQUIRE(built.From(list));
-        CHECK(AllWhole(built.Vertices()));
-        CHECK(WidthOf(built.Vertices()) == IconPixels);
+        CHECK(SnapAllWhole(built.Vertices()));
+        CHECK(SnapWidthOf(built.Vertices()) == IconPixels);
         CHECK(built.Vertices()[0].position == Vec2(math::Floor(x + 0.5f), 21));
         CHECK(built.Vertices()[2].position ==
               Vec2(math::Floor(x + 0.5f) + IconPixels, 21 + IconPixels));
@@ -302,13 +371,13 @@ TEST(UiCore_PixelSnapPlacesVectorRastersOneToOne) {
     // 90도 회전은 꼭짓점마다 맞춘다(정수가 되지만 래스터 크기로 고치지 않는다).
     list.Clear();
     REQUIRE(list.TryAddBrush(Geometry::Root(IconSize, {0, -GraphScale, GraphScale, 0, 10.5f, 30}),
-                             icon, White, 0));
+                             icon, SnapWhite, 0));
     REQUIRE(built.From(list));
-    CHECK(AllWhole(built.Vertices()));
+    CHECK(SnapAllWhole(built.Vertices()));
 
     list.Clear();
-    REQUIRE(
-        list.TryAddBrushRegion(Geometry::Root(IconSize, {}), icon, White, 0, {{0, 0}, {5, 11}}));
+    REQUIRE(list.TryAddBrushRegion(Geometry::Root(IconSize, {}), icon, SnapWhite, 0,
+                                   {{0, 0}, {5, 11}}));
     REQUIRE(!list.Boxes().IsEmpty());
     CHECK(list.Boxes()[0].snapSize == Vec2());
 }
@@ -317,7 +386,7 @@ TEST(UiCore_PixelSnapPlacesVectorRastersOneToOne) {
 TEST(UiCore_PixelSnapKeepsUvAndMaterialChannels) {
     SystemAllocator allocator;
     PaintList list(allocator);
-    PaintBox box{At({10.4f, 10.6f}, {20.3f, 7.7f}), {0.5f, 0.25f, 1, 1}, 0};
+    PaintBox box{SnapAt({10.4f, 10.6f}, {20.3f, 7.7f}), {0.5f, 0.25f, 1, 1}, 0};
     box.uvStart = {0.1f, 0.2f};
     box.uvEnd = {0.7f, 0.9f};
     REQUIRE(list.TryAddBox(box));
@@ -326,7 +395,7 @@ TEST(UiCore_PixelSnapKeepsUvAndMaterialChannels) {
         REQUIRE(list.TryAddBox(box));
     }
 
-    Built built(allocator);
+    SnapBuilt built(allocator);
     REQUIRE(built.From(list));
     REQUIRE(built.Vertices().Size() == 2 * QuadVertices);
     for (usize i = 0; i < QuadVertices; ++i) {
@@ -346,7 +415,7 @@ TEST(UiCore_PixelSnapUpdateMatchesBuild) {
     REQUIRE(made);
     SharedPtr<Element> root = made.Value();
     root->SetGeometry(Geometry::Root({100, 100}, {}));
-    auto probe = AddTo<SnapProbe>(allocator, *root, At({10, 10}, {20, 20}));
+    auto probe = SnapAddTo<SnapProbe>(allocator, *root, SnapAt({10, 10}, {20, 20}));
     REQUIRE(probe);
     CacheRoot cache(allocator);
     REQUIRE(cache.Update(*root, 0));
@@ -356,7 +425,7 @@ TEST(UiCore_PixelSnapUpdateMatchesBuild) {
     REQUIRE(cache.Update(*root, 0));
     REQUIRE(batch.Update(cache));
     CHECK(!batch.ChangedVertices().IsEmpty());
-    Built fresh(allocator);
+    SnapBuilt fresh(allocator);
     REQUIRE(fresh.From(cache.List()));
     REQUIRE(batch.Vertices().Size() == fresh.Vertices().Size());
     for (usize i = 0; i < fresh.Vertices().Size(); ++i) {
@@ -374,23 +443,23 @@ TEST(UiCore_ElementPixelSnappingIsInheritedByDescendants) {
     REQUIRE(made);
     SharedPtr<Element> root = made.Value();
     root->SetGeometry(Geometry::Root({200, 200}, {}));
-    auto plain = AddTo<SnapProbe>(allocator, *root, At({0, 0}, {10, 10}));
-    auto smooth = AddTo<Element>(allocator, *root, At({0, 0}, {200, 200}));
+    auto plain = SnapAddTo<SnapProbe>(allocator, *root, SnapAt({0, 0}, {10, 10}));
+    auto smooth = SnapAddTo<Element>(allocator, *root, SnapAt({0, 0}, {200, 200}));
     REQUIRE(plain && smooth);
     smooth->SetPixelSnapping(PixelSnapping::Disabled);
     CHECK(smooth->GetPixelSnapping() == PixelSnapping::Disabled);
-    auto inherits = AddTo<SnapProbe>(allocator, *smooth, At({0, 0}, {11, 11}));
-    auto snapped = AddTo<SnapProbe>(allocator, *smooth, At({0, 0}, {12, 12}));
-    auto deferred = AddTo<SnapDeferredProbe>(allocator, *smooth, At({0, 0}, {13, 13}));
+    auto inherits = SnapAddTo<SnapProbe>(allocator, *smooth, SnapAt({0, 0}, {11, 11}));
+    auto snapped = SnapAddTo<SnapProbe>(allocator, *smooth, SnapAt({0, 0}, {12, 12}));
+    auto deferred = SnapAddTo<SnapDeferredProbe>(allocator, *smooth, SnapAt({0, 0}, {13, 13}));
     REQUIRE(inherits && snapped && deferred);
     snapped->SetPixelSnapping(PixelSnapping::SnapToPixel);
 
     PaintList list(allocator);
     REQUIRE(root->Paint(list, 0));
-    const PaintBox* plainBox = BoxOfSize(list, {10, 10});
-    const PaintBox* inheritsBox = BoxOfSize(list, {11, 11});
-    const PaintBox* snappedBox = BoxOfSize(list, {12, 12});
-    const PaintBox* deferredBox = BoxOfSize(list, {13, 13});
+    const PaintBox* plainBox = SnapBoxOfSize(list, {10, 10});
+    const PaintBox* inheritsBox = SnapBoxOfSize(list, {11, 11});
+    const PaintBox* snappedBox = SnapBoxOfSize(list, {12, 12});
+    const PaintBox* deferredBox = SnapBoxOfSize(list, {13, 13});
     REQUIRE(plainBox && inheritsBox && snappedBox && deferredBox);
     CHECK(plainBox->pixelSnap);
     CHECK(!inheritsBox->pixelSnap);
@@ -407,7 +476,7 @@ TEST(UiCore_ElementPixelSnappingRebuildsTheCache) {
     REQUIRE(made);
     SharedPtr<Element> root = made.Value();
     root->SetGeometry(Geometry::Root({100, 100}, {}));
-    auto probe = AddTo<SnapProbe>(allocator, *root, At({0, 0}, {10, 10}));
+    auto probe = SnapAddTo<SnapProbe>(allocator, *root, SnapAt({0, 0}, {10, 10}));
     REQUIRE(probe);
     CacheRoot cache(allocator);
     REQUIRE(cache.Update(*root, 0));
@@ -427,7 +496,7 @@ TEST(UiCore_ElementPixelSnappingRebuildsTheCache) {
     root->SetPixelSnapping(PixelSnapping::Inherit);
     REQUIRE(cache.Update(*root, 0));
     CHECK(cache.List().Boxes()[0].pixelSnap);
-    REQUIRE(cache.Update(*root, 0, White, false, false));
+    REQUIRE(cache.Update(*root, 0, SnapWhite, false, false));
     CHECK(cache.LastUpdate().rebuilt);
     CHECK(!cache.List().Boxes()[0].pixelSnap);
 }

@@ -256,6 +256,58 @@ void GraphEditing::OnPackagesClosed(Span<const AssetId> ids) noexcept {
     }
 }
 
+Result<usize> GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) noexcept {
+    // 세션 통지·등록표 변경 반영 중에는 세션 표를 바꾸지 않는다.
+    if (dispatching_ > 0) {
+        return Result<usize>::Failure(ErrorCode::Busy);
+    }
+
+    bool any = false;
+    for (const UniquePtr<GraphEditSession>& session : sessions_) {
+        if (session->Binding().registry != &registry) {
+            continue;
+        }
+
+        if (session->notifying_ > 0) {
+            return Result<usize>::Failure(ErrorCode::Busy);
+        }
+
+        any = true;
+    }
+
+    if (!any) {
+        return Result<usize>::Success(0);
+    }
+
+    // 세션 이력 단계가 그 등록표를 가리킨다 — 기록부를 먼저 비운다(등록표 변경과 같은 정책).
+    // 비우지 못하면(열린 Transaction·적용·통지 중) 아무것도 닫지 않는다.
+    if (auto reset = History().Reset(); !reset) {
+        return Result<usize>::Failure(reset.Error());
+    }
+
+    usize closed = 0;
+    for (usize index = sessions_.Size(); index > 0; --index) {
+        GraphEditSession& session = *sessions_[index - 1];
+        if (session.Binding().registry != &registry) {
+            continue;
+        }
+
+        NotifySessionClosing(session);
+        (void)sessions_.TryRemoveAt(index - 1, 1);
+        ++closed;
+    }
+
+    for (usize index = 0; index < watches_.Size(); ++index) {
+        if (&watches_[index]->Registry() == &registry) {
+            watches_[index]->Registry().RemoveListener(*watches_[index]);
+            (void)watches_.TryRemoveAt(index, 1);
+            break;
+        }
+    }
+
+    return Result<usize>::Success(closed);
+}
+
 void GraphEditing::OnNodeTypesChanged(nodegraph::NodeTypeRegistry& registry,
                                       Span<const nodegraph::NodeTypeKey> keys) noexcept {
     // 반영 중 통지 콜백이 Open을 부르지 못하게 막고(Busy), 표는 번호로 돈다.
