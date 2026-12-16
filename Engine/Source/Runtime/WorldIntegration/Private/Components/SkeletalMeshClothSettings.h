@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Cloth/ClothEnvironmentSettings.h>
 #include <Config/CVar.h>
 
 // 스켈레탈 메시 천 CVar다(Docs/Design/ClothSimulation 4.5절·13.3.2절). 정의·등록은
@@ -66,5 +67,8 @@ extern CVar<float> GlobalMaxLinearVelocityVar;
 extern CVar<float> GlobalMaxLinearAccelerationVar;
 extern CVar<float> GlobalMaxAngularVelocityVar;
 extern CVar<float> GlobalMaxAngularAccelerationVar;
+extern CVar<float> EnvironmentPaddingVar;
+extern CVar<float> EnvironmentThicknessVar;
+extern CVar<int32> EnvironmentMaxShapesVar;
 
 } // namespace rocks::skeletal_mesh_cloth_settings
