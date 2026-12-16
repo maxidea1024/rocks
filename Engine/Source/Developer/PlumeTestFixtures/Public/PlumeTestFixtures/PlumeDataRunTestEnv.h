@@ -44,57 +44,85 @@ struct DataRun : VmRun {
     const PlumeCompiledScriptData& script;
 };
 
+// uniform 하나의 근원이 읽은 형식 안에 있고 크기가 칸 수와 맞는지 판정한다(근원마다 한 번 —
+// 06.12.13절 공용 fixture). 인스턴스 속성은 half 성분이 없고 float·int32 성분 수가 칸 수와 같아야
+// 하고(이 틀은 half 열을 읽지 않는다), 즉시 상수 값은 칸 수 × 4 byte다. Engine·User는 표 안
+// 번호, Unbound는 늘 맞다. 모르는 종류·어긋남은 판정 실패로 보고하고 거짓이다.
+inline bool DataRunSourceFits(const PlumeCompiledUniformData& uniform,
+                              const PlumeCompiledSystemData& data) noexcept {
+    const PlumeUniformSource& source = uniform.source;
+    const usize index = static_cast<usize>(source.index);
+    switch (source.kind) {
+    case PlumeUniformSourceKind::InstanceAttribute: {
+        if (!Expect(source.index >= 0 && source.index < data.instanceLayout.VariableCount(),
+                    "Plume data run instance source is out of range", __FILE__, __LINE__)) {
+            return false;
+        }
+
+        const PlumeDataSetVariable variable = data.instanceLayout.Variable(source.index);
+        return Expect(variable.halfCount == 0 &&
+                          variable.floatCount + variable.int32Count == uniform.slotCount,
+                      "Plume data run instance source size differs", __FILE__, __LINE__);
+    }
+    case PlumeUniformSourceKind::Engine:
+        return Expect(source.index >= 0 && index < PlumeEngineConstants().Size(),
+                      "Plume data run engine source is out of range", __FILE__, __LINE__);
+    case PlumeUniformSourceKind::User:
+        return Expect(source.index >= 0 && index < data.userNames.Size(),
+                      "Plume data run user source is out of range", __FILE__, __LINE__);
+    case PlumeUniformSourceKind::LiveConstant:
+        return Expect(source.index >= 0 && index < data.liveConstants.Size() &&
+                          data.liveConstants[index].value.Size() ==
+                              uniform.slotCount * DataRunComponentBytes,
+                      "Plume data run live constant size differs", __FILE__, __LINE__);
+    case PlumeUniformSourceKind::Unbound:
+        return true;
+    default:
+        return Expect(false, "Plume data run uniform source kind is unknown", __FILE__, __LINE__);
+    }
+}
+
 // run의 uniform을 근원으로 채운다. instance는 인스턴스 속성을 읽을 시스템 갱신 실행이다(없으면
 // 인스턴스 근원이 없어야 한다). values(kind, name, component)는 엔진 값(name = 엔진 상수 표 이름)과
-// User 값(name = userNames 원소)의 bit다. Unbound는 0이다. 근원 크기(인스턴스 변수 성분 수·즉시
-// 상수 값 byte)가 uniform 칸 수와 맞지 않거나 모르는 근원 종류는 판정 실패로 보고하고 그 칸을
-// 0으로 둔다(읽은 형식이 시험 대상이다).
+// User 값(name = userNames 원소)의 bit다. Unbound는 0이다. 근원이 맞지 않으면(DataRunSourceFits가
+// 판정 실패로 보고) 그 uniform 칸 전부를 0으로 둔다(읽은 형식이 시험 대상이다).
 template <class Values>
 void DataRunFill(DataRun& run, const PlumeCompiledSystemData& data, VmRun* instance,
                  Values&& values) noexcept {
     for (const PlumeCompiledUniformData& uniform : run.script.uniforms) {
         const PlumeUniformSource& source = uniform.source;
+        const bool fits = DataRunSourceFits(uniform, data);
         for (uint32 component = 0; component < uniform.slotCount; ++component) {
             uint32 bits = 0;
-            switch (source.kind) {
-            case PlumeUniformSourceKind::InstanceAttribute: {
-                Need(instance != nullptr, "instance source without an instance run");
-                const PlumeDataSetVariable variable = data.instanceLayout.Variable(source.index);
-                if (!Expect(variable.floatCount + variable.int32Count == uniform.slotCount,
-                            "Plume data run instance source size differs", __FILE__, __LINE__)) {
+            if (fits) {
+                switch (source.kind) {
+                case PlumeUniformSourceKind::InstanceAttribute: {
+                    Need(instance != nullptr, "instance source without an instance run");
+                    const PlumeDataSetVariable variable =
+                        data.instanceLayout.Variable(source.index);
+                    bits = variable.floatCount > 0
+                               ? FloatBits(instance->OutFloat(variable.name, component,
+                                                              DataRunInstanceRow))
+                               : static_cast<uint32>(instance->OutInt(variable.name, component,
+                                                                      DataRunInstanceRow));
                     break;
                 }
-
-                bits = variable.floatCount > 0
-                           ? FloatBits(
-                                 instance->OutFloat(variable.name, component, DataRunInstanceRow))
-                           : static_cast<uint32>(
-                                 instance->OutInt(variable.name, component, DataRunInstanceRow));
-                break;
-            }
-            case PlumeUniformSourceKind::Engine:
-                bits = values(source.kind, PlumeEngineConstants()[source.index].name, component);
-                break;
-            case PlumeUniformSourceKind::User:
-                bits = values(source.kind, data.userNames[source.index].View(), component);
-                break;
-            case PlumeUniformSourceKind::LiveConstant: {
-                const PlumeLiveConstant& constant = data.liveConstants[source.index];
-                if (!Expect(constant.value.Size() == uniform.slotCount * DataRunComponentBytes,
-                            "Plume data run live constant size differs", __FILE__, __LINE__)) {
+                case PlumeUniformSourceKind::Engine:
+                    bits = values(source.kind, PlumeEngineConstants()[source.index].name,
+                                  component);
+                    break;
+                case PlumeUniformSourceKind::User:
+                    bits = values(source.kind, data.userNames[source.index].View(), component);
+                    break;
+                case PlumeUniformSourceKind::LiveConstant:
+                    platform::MemoryCopy(&bits,
+                                         data.liveConstants[source.index].value.Data() +
+                                             component * DataRunComponentBytes,
+                                         DataRunComponentBytes);
+                    break;
+                default:
                     break;
                 }
-
-                platform::MemoryCopy(&bits,
-                                     constant.value.Data() + component * DataRunComponentBytes,
-                                     DataRunComponentBytes);
-                break;
-            }
-            case PlumeUniformSourceKind::Unbound:
-                break;
-            default:
-                Expect(false, "Plume data run uniform source kind is unknown", __FILE__, __LINE__);
-                break;
             }
 
             run.SetSlot(uniform.firstSlot + component, bits);
