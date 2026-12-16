@@ -6,6 +6,7 @@
 #include <Base/Compiler.h>
 #include <Localization/CodeTextId.h>
 #include <Localization/MetadataTextId.h>
+#include <Object/EditorDisplayText.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
@@ -195,6 +196,19 @@ TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
     for (usize index = 0; index < options.texts.Size(); ++index) {
         CHECK(options.texts[index].SourcePattern() == options.views[index]);
     }
+
+    // 도움말은 열거자 번호의 EnumeratorHelp다(LZ5a3b3 — Hidden 뒤의 Pause는 열거자 3번).
+    REQUIRE(options.helps.Size() == 3u);
+    constexpr usize EnumeratorIndices[] = {0, 1, 3};
+    for (usize index = 0; index < options.helps.Size(); ++index) {
+        auto help = EnumeratorHelp(mode.Value().Enum(), EnumeratorIndices[index]);
+        REQUIRE(help.IsOk());
+        CHECK(options.helps[index].IsIdentical(help.Value()));
+    }
+
+    CHECK(options.helps[0].IsEmpty());
+    CHECK(options.helps[1].SourcePattern() == StringView("The probe runs."));
+    CHECK(options.helps[2].IsEmpty());
 
     const CatalogEntry entries[] = {
         {MetadataTextId(modeId, MetadataEnumeratorItem(1), MetadataTextKind::EnumeratorDisplayName),
