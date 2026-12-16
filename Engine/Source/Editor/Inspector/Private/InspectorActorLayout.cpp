@@ -7,6 +7,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
+#include <World/WorldSettings.generated.h>
 
 namespace rocks::editor {
 
@@ -70,11 +71,27 @@ Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
                                                           .rows = ActorTransformRows});
 }
 
+// WorldSettings가 숨기는 Actor 필드다(UE FWorldSettingsDetails — Actor Hidden In Game).
+constexpr StringView WorldSettingsHiddenField = "hidden";
+
+// WorldSettings 배치다(Docs/Design/RocksStrata 41.3절 1 — UE
+// FWorldSettingsDetails::CustomizeDetails의 HideProperty(AActor::GetHiddenPropertyName())).
+// Rendering 범주는 WorldSettings 필드가 쓰므로 범주가 아니라 필드 하나를 숨긴다.
+Result<void> LayoutWorldSettings(InspectorLayoutBuilder& layout) noexcept {
+    return layout.HideField(WorldSettingsHiddenField);
+}
+
 } // namespace
 
 Result<void> RegisterDefaultClassLayouts(InspectorClassLayouts& layouts) noexcept {
-    return layouts.Register(GeneratedType<Actor>::Id(), InspectorDefaultLayoutsOwner,
-                            &LayoutActorTransform);
+    if (auto actor = layouts.Register(GeneratedType<Actor>::Id(), InspectorDefaultLayoutsOwner,
+                                      &LayoutActorTransform);
+        !actor) {
+        return actor;
+    }
+
+    return layouts.Register(GeneratedType<WorldSettings>::Id(), InspectorDefaultLayoutsOwner,
+                            &LayoutWorldSettings);
 }
 
 } // namespace rocks::editor

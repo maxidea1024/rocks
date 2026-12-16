@@ -83,6 +83,23 @@ TEST(Input_MouseDeltaWheelAndFirstPositionIgnored) {
     CHECK(state.MouseDeltaX() == 0.0f && state.MouseWheel() == 0.0f && state.MouseX() == 115.0f);
 }
 
+// 커서 잠금 중 상대 이동은 창이 잰 이동량을 더하고 위치는 잠금 자리다(Docs/Design/UiToolkit
+// 51.6절 — UE high precision 마우스). 잠금을 풀면 그 자리에서 위치 차이로 돌아간다.
+TEST(Input_RelativeMouseMoveAddsWindowDelta) {
+    InputState state;
+    Frame(state, {InputEvent::MouseMove(100.0f, 50.0f)});
+    Frame(state, {InputEvent::MouseMoveRelative(100.0f, 50.0f, 3.0f, -2.0f),
+                  InputEvent::MouseMoveRelative(100.0f, 50.0f, 4.0f, 1.0f)});
+    CHECK(Near(state.MouseDeltaX(), 7.0f) && Near(state.MouseDeltaY(), -1.0f));
+    CHECK(state.MouseX() == 100.0f && state.MouseY() == 50.0f);
+    // 잠금 전 위치를 모르는 첫 상대 이동도 이동량은 준다.
+    InputState fresh;
+    Frame(fresh, {InputEvent::MouseMoveRelative(10.0f, 10.0f, 2.0f, 5.0f)});
+    CHECK(Near(fresh.MouseDeltaX(), 2.0f) && Near(fresh.MouseDeltaY(), 5.0f));
+    Frame(state, {InputEvent::MouseMove(120.0f, 60.0f)});
+    CHECK(Near(state.MouseDeltaX(), 20.0f) && Near(state.MouseDeltaY(), 10.0f));
+}
+
 TEST(Input_FocusLostReleasesEverythingAndResetsMouseDelta) {
     InputState state;
     Frame(state, {InputEvent::KeyDown(Key::A), InputEvent::KeyDown(Key::LeftShift),

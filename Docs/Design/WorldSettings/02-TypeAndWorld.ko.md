@@ -6,7 +6,7 @@
 
 ```cpp
 // World/WorldSettings.h (World 모듈)
-ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable)
+ROCKS_CLASS(WorldOnly, ScriptExtensible, NotPlaceable, HideCategories = "Actor;Activation")
 class WorldSettings : public Actor { ... 3장 필드 ... };
 ```
 

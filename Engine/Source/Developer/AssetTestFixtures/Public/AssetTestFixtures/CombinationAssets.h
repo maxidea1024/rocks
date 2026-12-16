@@ -19,6 +19,7 @@
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefMap.h>
 #include <Object/ObjectRefs.h>
+#include <Object/PropertyBag.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/StructRefArray.h>
 
@@ -506,6 +507,21 @@ struct ComboText {
     ROCKS_PROPERTY() OrderedMap<int32, Text> mapped;
 };
 
+// PropertyBag(리플렉션 B9n)은 키·Set 원소·Optional 내부가 아니다(비어 있음·Int32 멤버 하나·String과
+// Struct<ComboPayload> 멤버 둘).
+ROCKS_STRUCT()
+struct ComboBag {
+    ROCKS_GENERATED_BODY()
+
+    explicit ComboBag(Allocator& allocator) noexcept : array(allocator), mapped(allocator) {
+    }
+
+    ROCKS_PROPERTY() PropertyBag value;
+    ROCKS_PROPERTY() Array<PropertyBag> array;
+    ROCKS_PROPERTY() PropertyBag fixed[2];
+    ROCKS_PROPERTY() OrderedMap<int32, PropertyBag> mapped;
+};
+
 // 검증 hook struct를 hook이 도는 모든 자리(멤버·Array·정적 배열·Map 값·Optional)에 둔다.
 // InstancedStruct 내용 자리는 ComboInstanced가 덮는다.
 ROCKS_STRUCT()
@@ -575,7 +591,7 @@ struct ComboValues {
           cString(allocator), cName(allocator), cAssetId(allocator), cDigest(allocator),
           cEnum(allocator), cFlags(allocator), cClassRef(allocator), cSoft(allocator),
           cWeak(allocator), cStruct(allocator), cInstanced(allocator), cText(allocator),
-          cChecked(allocator), top(allocator) {
+          cBag(allocator), cChecked(allocator), top(allocator) {
     }
 
     ROCKS_PROPERTY() ComboBool cBool;
@@ -602,6 +618,7 @@ struct ComboValues {
     ROCKS_PROPERTY() ComboStruct cStruct;
     ROCKS_PROPERTY() ComboInstanced cInstanced;
     ROCKS_PROPERTY() ComboText cText;
+    ROCKS_PROPERTY() ComboBag cBag;
     ROCKS_PROPERTY() ComboCheckedSlots cChecked;
     ROCKS_PROPERTY() ComboBits bits;
     ROCKS_PROPERTY() ComboTop top;
@@ -676,6 +693,7 @@ struct ComboAsset final : Asset {
     ROCKS_PROPERTY() ComboPoint fStruct;
     ROCKS_PROPERTY() InstancedStruct<> fInstanced;
     ROCKS_PROPERTY() Text fText;
+    ROCKS_PROPERTY() PropertyBag fBag;
     ROCKS_PROPERTY() ComboChecked fChecked;
     ROCKS_PROPERTY() BulkDataRef fBulk;
     ROCKS_PROPERTY() uint8 fBit : 1 = 0;
@@ -738,6 +756,7 @@ struct ComboEditorAsset final : Asset {
     ROCKS_PROPERTY(EditorOnly) ComboPoint fStruct;
     ROCKS_PROPERTY(EditorOnly) InstancedStruct<> fInstanced;
     ROCKS_PROPERTY(EditorOnly) Text fText;
+    ROCKS_PROPERTY(EditorOnly) PropertyBag fBag;
     ROCKS_PROPERTY(EditorOnly) ComboChecked fChecked;
     ROCKS_PROPERTY(EditorOnly) BulkDataRef fBulk;
     ROCKS_PROPERTY(EditorOnly) uint8 fBit : 1 = 0;

@@ -33,6 +33,8 @@ namespace {
 constexpr double FrameSeconds = 1.0 / 60.0;
 constexpr Guid OtherLevelEntity{0x0e7e0000ee110000ull, 0x99};
 constexpr Guid NewAsset{0x0a55e70000dd0000ull, 0x1};
+// 묶음 서술 id의 상위 값이다(하위는 자리 번호).
+constexpr uint64 RemapBagDescIdHigh = 0x52454d42ull;
 
 struct RemapFixture {
     RemapFixture() noexcept : types(allocator), modules(types, allocator) {
@@ -256,6 +258,29 @@ struct DetachedCopy {
     Array<ObjectHandle> nodes;
 };
 
+// bag에 Link(Struct<SoftEntityId> — entity를 가리킨다) 멤버 하나를 서술하고 채운다.
+bool FillEntityBag(RemapFixture& fixture, PropertyBag& bag, Guid entity) noexcept {
+    Array<PropertyBagPropertyDesc> descs(fixture.allocator);
+    PropertyBagPropertyDesc desc(fixture.allocator);
+    desc.id = Guid{RemapBagDescIdHigh, 1};
+    desc.valueType = PropertyBagPropertyType::Struct;
+    desc.valueTypeId = TypeIdOf<SoftEntityId>();
+    if (!desc.name.TryAssign("Link") || !descs.TryPushBack(Move(desc))) {
+        return false;
+    }
+
+    SoftEntityId link(fixture.allocator);
+    link.entity = entity;
+    return bag.AddProperties(fixture.types, fixture.allocator, descs.View()).IsOk() &&
+           bag.SetStruct("Link", TypeIdOf<SoftEntityId>(), &link).IsOk();
+}
+
+// bag의 Link 멤버가 가리키는 entity다(없으면 빈 Guid).
+Guid EntityBagLink(const PropertyBag& bag) noexcept {
+    auto link = bag.GetStruct("Link", TypeIdOf<SoftEntityId>());
+    return link ? static_cast<const SoftEntityId*>(link.Value())->entity : Guid{};
+}
+
 } // namespace
 
 TEST(WorldEntityRemap_RemapsActorsAndSameGraphReferences) {
@@ -410,8 +435,8 @@ TEST(WorldEntityRemap_ClearsValuesMappedToEmpty) {
     CHECK(copy.nodes[user.node] == user.object);
 }
 
-// 컨테이너 안 값(6.10절 — 배열·Map 값·Optional): Component의 SoftEntityId 값도 같은 그래프 값이면
-// 새 값, 다른 Level 값은 그대로다.
+// 컨테이너 안 값(6.10절 — 배열·Map 값·Optional, 리플렉션 B9n4a PropertyBag struct 멤버):
+// Component의 SoftEntityId 값도 같은 그래프 값이면 새 값, 다른 Level 값은 그대로다.
 TEST(WorldEntityRemap_RemapsValuesInsideContainers) {
     RemapFixture fixture;
     REQUIRE(fixture.registered && fixture.world);
@@ -428,8 +453,28 @@ TEST(WorldEntityRemap_RemapsValuesInsideContainers) {
     const Guid secondEntity = world.GetEntityId(second.Value());
     auto links = world.AddComponent<world_fixture::EntityLinksComponent>(first.Value());
     REQUIRE(links);
+    Array<PropertyBagPropertyDesc> descs(fixture.allocator);
+    const StringView bagNames[] = {"Link", "Other"};
+    for (usize index = 0; index < 2; ++index) {
+        PropertyBagPropertyDesc desc(fixture.allocator);
+        desc.id = Guid{RemapBagDescIdHigh, index + 1};
+        desc.valueType = PropertyBagPropertyType::Struct;
+        desc.valueTypeId = TypeIdOf<SoftEntityId>();
+        REQUIRE(desc.name.TryAssign(bagNames[index]) && descs.TryPushBack(Move(desc)));
+    }
+
     REQUIRE(world.With<world_fixture::EntityLinksComponent>(
         links.Value(), [&](world_fixture::EntityLinksComponent& value) noexcept {
+            SoftEntityId bagSame(fixture.allocator);
+            SoftEntityId bagOther(fixture.allocator);
+            bagSame.entity = secondEntity;
+            bagOther.entity = OtherLevelEntity;
+            if (!value.bag.AddProperties(fixture.types, fixture.allocator, descs.View()) ||
+                !value.bag.SetStruct("Link", TypeIdOf<SoftEntityId>(), &bagSame) ||
+                !value.bag.SetStruct("Other", TypeIdOf<SoftEntityId>(), &bagOther)) {
+                return false;
+            }
+
             SoftEntityId same(fixture.allocator);
             SoftEntityId other(fixture.allocator);
             SoftEntityId keyed(fixture.allocator);
@@ -476,6 +521,76 @@ TEST(WorldEntityRemap_RemapsValuesInsideContainers) {
         CHECK(keyed->entity == newSecond && otherKeyed->entity == OtherLevelEntity);
         REQUIRE(component.maybe.HasValue());
         CHECK(component.maybe.Value().entity == newFirst);
+        auto bagSame = component.bag.GetStruct("Link", TypeIdOf<SoftEntityId>());
+        auto bagOther = component.bag.GetStruct("Other", TypeIdOf<SoftEntityId>());
+        REQUIRE(bagSame && bagOther);
+        CHECK(static_cast<const SoftEntityId*>(bagSame.Value())->entity == newSecond);
+        CHECK(static_cast<const SoftEntityId*>(bagOther.Value())->entity == OtherLevelEntity);
+        checked = true;
+    }
+
+    CHECK(checked);
+}
+
+// 묶음 자리만 가진 Component(리플렉션 B9n4a): 필드 묶음·Array 원소 묶음·Map 값 묶음의
+// Struct<SoftEntityId> 멤버가 같은 그래프 값이면 새 값, 다른 Level 값은 그대로다.
+TEST(WorldEntityRemap_RemapsPropertyBagPositions) {
+    RemapFixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Bags");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto first = world.SpawnActor<SaveActor>(params);
+    auto second = world.SpawnActor<SaveActor>(params);
+    REQUIRE(first && second);
+    const Guid firstEntity = world.GetEntityId(first.Value());
+    const Guid secondEntity = world.GetEntityId(second.Value());
+    auto bags = world.AddComponent<world_fixture::EntityBagsComponent>(first.Value());
+    REQUIRE(bags);
+    REQUIRE(world.With<world_fixture::EntityBagsComponent>(
+        bags.Value(), [&](world_fixture::EntityBagsComponent& value) noexcept {
+            PropertyBag same;
+            PropertyBag other;
+            PropertyBag keyed;
+            return FillEntityBag(fixture, value.bag, secondEntity) &&
+                   FillEntityBag(fixture, same, firstEntity) &&
+                   FillEntityBag(fixture, other, OtherLevelEntity) &&
+                   FillEntityBag(fixture, keyed, secondEntity) &&
+                   value.list.TryPushBack(Move(same)).IsOk() &&
+                   value.list.TryPushBack(Move(other)).IsOk() &&
+                   value.byKey.Insert(1, Move(keyed)).IsOk();
+        }));
+
+    const Guid asset = NewAsset;
+    EntityRemapCallbacks callbacks;
+    callbacks.issue = &IssueDuplicated;
+    callbacks.user = const_cast<Guid*>(&asset);
+    DetachedCopy copy(fixture, 5);
+    REQUIRE(copy.Load(fixture, level.Value()));
+    Array<EntityRemap> issued(fixture.allocator);
+    REQUIRE(RemapEntities(copy.registry, fixture.types, copy.registry.OwnerAccess(),
+                          copy.nodes.View(), callbacks, issued));
+    const Guid newFirst = DeriveGuid(World::DuplicatedEntityDomain, asset, firstEntity);
+    const Guid newSecond = DeriveGuid(World::DuplicatedEntityDomain, asset, secondEntity);
+    bool checked = false;
+    for (const ObjectHandle node : copy.nodes) {
+        auto value = copy.registry.Resolve<world_fixture::EntityBagsComponent>(
+            copy.registry.OwnerAccess(), node);
+        if (!value) {
+            continue;
+        }
+
+        const world_fixture::EntityBagsComponent& component = *value.Value().Get().Value();
+        CHECK(EntityBagLink(component.bag) == newSecond);
+        REQUIRE(component.list.Size() == 2);
+        CHECK(EntityBagLink(component.list[0]) == newFirst);
+        CHECK(EntityBagLink(component.list[1]) == OtherLevelEntity);
+        const PropertyBag* keyed = component.byKey.Find(1);
+        REQUIRE(keyed != nullptr);
+        CHECK(EntityBagLink(*keyed) == newSecond);
         checked = true;
     }
 

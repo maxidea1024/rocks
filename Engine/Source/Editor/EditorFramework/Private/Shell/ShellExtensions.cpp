@@ -125,6 +125,7 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     const uint64 handle = entry.handle;
     PanelDesc desc{.id = panel.id,
                    .displayName = panel.displayName.Clone(),
+                   .toolTip = panel.toolTip.Clone(),
                    .owner = panel.owner,
                    .makeContent = PanelContentFactory::CreateLambda(
                        [extensions, handle](

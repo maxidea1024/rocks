@@ -86,13 +86,15 @@ public:
     // 없어도). controllerHandle은 LocalPlayer::PlayerControllerHandle()이고 controller는 그 World
     // 빌림 안에서 푼 PC다(없으면 null). 하는 일: PC가 바뀌면 무시 적용 값을 비우고 PC 커서를 마지막
     // 설정에서 다시 정함, PC 있음과 커서를 viewport에 알림, 활성 라우터 고르기와 설정 적용, 이동·
-    // 시선 무시 맞춤, 앞 프레임에 요청한 Flush(PC가 없으면 버림).
+    // 시선 무시 맞춤, 앞 프레임에 요청한 Flush(PC가 없으면 버림). RouteInput 안(UI 처리기)에서
+    // 부르면 Warning을 남기고 아무것도 하지 않는다(라우팅 중인 라우터를 지울 수 있다).
     void Sync(ObjectHandle controllerHandle, PlayerController* controller) noexcept;
 
     // 이 플레이어 PC의 커서 표시다(UE APlayerController::SetShowMouseCursor, 기본 거짓). viewport는
     // PC가 있는 첫 플레이어의 값을 쓴다(커서 보임·capture의 상대 이동·놓음 때 capture 해제 — 51.6절
-    // 3항). 화면 설정 적용도 이 값을 바꾼다. 값은 지금 PC의 것이라 Sync가 PC 교체를 보면 마지막
-    // 화면 설정에서 다시 정한다(설정이 없으면 거짓) — PC가 생긴 뒤 부른다.
+    // 3항). 화면 설정 적용도 이 값을 바꾼다. 값은 Sync가 마지막으로 본 PC의 것이고, PC를 보기 전에
+    // 정한 값은 처음 보는 PC의 것이다(UE는 BeginPlay에서 켠 값이 그 PC에 남는다). Sync가 PC 교체를
+    // 보면 마지막 화면 설정에서 다시 정한다(설정이 없으면 거짓).
     void SetShowMouseCursor(bool show) noexcept;
     bool ShowMouseCursor() const noexcept;
 

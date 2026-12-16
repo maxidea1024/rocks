@@ -452,6 +452,87 @@ inline bool Same(const ComboContext& context, const Text& value, uint32 seed) no
            view.sourceRevision == seed;
 }
 
+// PropertyBag 서술 id의 상위 값이다(하위는 멤버 번호).
+inline constexpr uint64 ComboBagDescIdHigh = 0x434f4d424147ull;
+
+// PropertyBag 서술 하나를 descs 끝에 붙인다(할당 실패는 거짓).
+inline bool PushComboBagDesc(Array<PropertyBagPropertyDesc>& descs, uint64 slot, StringView name,
+                             PropertyBagPropertyType type, TypeId typeId = TypeId{}) noexcept {
+    PropertyBagPropertyDesc desc(descs.GetAllocator());
+    desc.id = Guid{ComboBagDescIdHigh, slot};
+    desc.valueType = type;
+    desc.valueTypeId = typeId;
+    return desc.name.TryAssign(name) && descs.TryPushBack(Move(desc));
+}
+
+// PropertyBag(리플렉션 B9n): seed % 3 — 비어 있음, Count(Int32) 하나, Label(String)·
+// Payload(Struct<ComboPayload>) 둘.
+inline bool Put(ComboContext& context, PropertyBag& out, uint32 seed, ComboSlot) noexcept {
+    out.Reset();
+    if (seed % 3 == 0) {
+        return true;
+    }
+
+    Array<PropertyBagPropertyDesc> descs(ScratchAllocator());
+    if (seed % 3 == 1) {
+        if (!PushComboBagDesc(descs, 1, "Count", PropertyBagPropertyType::Int32) ||
+            !out.AddProperties(context.types, context.allocator, descs.View())) {
+            return false;
+        }
+
+        FieldValue count(ScratchAllocator());
+        count.kind = ValueKind::Int32;
+        count.signedInteger = IntegerOf<int32>(seed);
+        return out.SetValue("Count", count).IsOk();
+    }
+
+    if (!PushComboBagDesc(descs, 2, "Label", PropertyBagPropertyType::String) ||
+        !PushComboBagDesc(descs, 3, "Payload", PropertyBagPropertyType::Struct,
+                          TypeIdOf<ComboPayload>()) ||
+        !out.AddProperties(context.types, context.allocator, descs.View())) {
+        return false;
+    }
+
+    FieldValue label(ScratchAllocator());
+    label.kind = ValueKind::Utf8String;
+    ComboPayload payload;
+    payload.factor = RealOf<float>(seed);
+    payload.steps = IntegerOf<int64>(seed);
+    return Label(label.string, "bag", seed) && out.SetValue("Label", label).IsOk() &&
+           out.SetStruct("Payload", TypeIdOf<ComboPayload>(), &payload).IsOk();
+}
+
+inline bool Same(const ComboContext& context, const PropertyBag& value, uint32 seed) noexcept {
+    if (context.expectDefault || seed % 3 == 0) {
+        return value.IsEmpty();
+    }
+
+    // 서술 id·이름·순서도 왕복한다(StateTree 바인딩이 서술 id에 걸린다).
+    const auto descIs = [&](usize index, uint64 slot, StringView name) noexcept {
+        return value.Descs()[index].id == Guid{ComboBagDescIdHigh, slot} &&
+               value.Descs()[index].name.View() == name;
+    };
+    FieldValue read(ScratchAllocator());
+    if (seed % 3 == 1) {
+        return value.Descs().Size() == 1 && descIs(0, 1, "Count") &&
+               value.GetValue("Count", read).IsOk() && read.kind == ValueKind::Int32 &&
+               read.signedInteger == IntegerOf<int32>(seed);
+    }
+
+    if (value.Descs().Size() != 2 || !descIs(0, 2, "Label") || !descIs(1, 3, "Payload") ||
+        !value.GetValue("Label", read).IsOk() || !LabelIs(read.string.View(), "bag", seed)) {
+        return false;
+    }
+
+    auto payload = value.GetStruct("Payload", TypeIdOf<ComboPayload>());
+    if (!payload) {
+        return false;
+    }
+
+    const auto* typed = static_cast<const ComboPayload*>(payload.Value());
+    return typed->factor == RealOf<float>(seed) && typed->steps == IntegerOf<int64>(seed);
+}
+
 // ---- 값 하나의 비교 진입점(키 자리를 아는 종류는 slot을 쓴다) ----
 
 template <class T>
@@ -752,7 +833,8 @@ bool ForEachComboMember(Values& values, Fn&& fn) noexcept {
            fn(values.cDigest, 16) && fn(values.cEnum, 17) && fn(values.cFlags, 18) &&
            fn(values.cClassRef, 19) && fn(values.cSoft, 20) && fn(values.cWeak, 21) &&
            fn(values.cStruct, 22) && fn(values.cInstanced, 23) && fn(values.cText, 24) &&
-           fn(values.cChecked, 25) && fn(values.bits, 26) && fn(values.top, 27);
+           fn(values.cChecked, 25) && fn(values.bits, 26) && fn(values.top, 27) &&
+           fn(values.cBag, 28);
 }
 
 inline bool Put(ComboContext& context, ComboValues& out, uint32 seed, ComboSlot) noexcept {
@@ -973,7 +1055,8 @@ bool PutComboAsset(ComboContext& context, A& asset, uint32 seed) noexcept {
               PutLink(context, asset.fLinkFixed[0], seed + 38) &&
               PutLink(context, asset.fLinkFixed[1], seed + 39) &&
               Put(context, asset.values, seed + 40, ComboSlot::Value) &&
-              PutObjectRefs(context, asset.refs, seed + 41);
+              PutObjectRefs(context, asset.refs, seed + 41) &&
+              Put(context, asset.fBag, seed + 42, ComboSlot::Value);
     asset.fBit = static_cast<uint8>(seed & 1);
     asset.fOtherBit = static_cast<uint8>((seed >> 1) & 1);
     return ok;
@@ -1008,8 +1091,8 @@ bool SameComboAsset(const ComboContext& context, const A& asset, uint32 seed) no
            SameLink(context, asset.fLinkFixed[0], seed + 38) &&
            SameLink(context, asset.fLinkFixed[1], seed + 39) &&
            Same(context, asset.values, seed + 40) &&
-           SameObjectRefs(context, asset.refs, seed + 41) && asset.fBit == (bits & 1) &&
-           asset.fOtherBit == ((bits >> 1) & 1);
+           SameObjectRefs(context, asset.refs, seed + 41) && Same(context, asset.fBag, seed + 42) &&
+           asset.fBit == (bits & 1) && asset.fOtherBit == ((bits >> 1) & 1);
 }
 
 } // namespace rocks::asset_test

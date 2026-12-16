@@ -21,6 +21,7 @@
 #include <World/WorldClassesSettings.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <World/WorldSettingsClassResolve.h>
 #include <World/WorldLog.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -817,37 +818,26 @@ Result<TypeId> Engine::ResolveWorldSettingsClass() noexcept {
         return Result<TypeId>::Success(fallback);
     }
 
+    // 해석은 World 공용 함수다(Strata 셸도 같이 쓴다 — RocksStrata 41.3절 4).
     const StringView name = classes->worldSettingsClass.View();
-    ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
-    auto parsed = ParseClassReferenceText(*types_, name, fallback, &why);
-    if (!parsed) {
-        Log::Error(LogEngine,
-                   "The WorldSettings class '{Name}' could not be resolved: {Reason} ({Error})",
-                   name, ClassReferenceTextFailureReason(why), ErrorCodeName(parsed.Error()));
-        return parsed;
-    }
-
-    if (parsed.Value() == TypeId{}) {
-        return Result<TypeId>::Success(fallback);
-    }
-
-    // 추상 클래스는 Level에 둘 수 없다(UE도 추상 WorldSettings 클래스로 spawn하지 못한다).
-    auto lease = types_->Acquire(parsed.Value());
-    if (!lease) {
-        Log::Error(LogEngine, "The WorldSettings class '{Name}' could not be inspected: {Error}",
-                   name, ErrorCodeName(lease.Error()));
-        return Result<TypeId>::Failure(lease.Error());
-    }
-
-    if (HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract)) {
+    WorldSettingsClassFailure why{};
+    auto resolved = rocks::ResolveWorldSettingsClass(*types_, name, &why);
+    // 로그 문구는 공용 함수로 옮기기 전 그대로다(41.2절 D4).
+    if (!resolved && why.abstract) {
         Log::Error(LogEngine,
                    "The WorldSettings class '{Name}' is abstract; set a concrete class derived "
                    "from WorldSettings",
                    name);
-        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    } else if (!resolved && why.uninspectable) {
+        Log::Error(LogEngine, "The WorldSettings class '{Name}' could not be inspected: {Error}",
+                   name, ErrorCodeName(resolved.Error()));
+    } else if (!resolved) {
+        Log::Error(
+            LogEngine, "The WorldSettings class '{Name}' could not be resolved: {Reason} ({Error})",
+            name, ClassReferenceTextFailureReason(why.parse), ErrorCodeName(resolved.Error()));
     }
 
-    return parsed;
+    return resolved;
 }
 
 Result<void> Engine::CollectOuterObjectKeys() noexcept {

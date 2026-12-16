@@ -230,7 +230,8 @@ ForEachClassDefaults(TypeRegistry& types, Allocator& scratch, ClassDefaultsVisit
 // EmplaceOptional = PathEmplaceOptional(이어지는 멤버 Write가 값을 채운다), ClearInstanced =
 // PathClearInstanced, Clear = PathClear(컨테이너 비우기), InsertElement = PathInsertElement(마지막
 // 단계 Index — 단일 값 원소), InsertKey = PathInsertKey(마지막 단계 Key — Set 원소), EraseKey =
-// PathEraseKey(마지막 단계 Key — 이미 없으면 성공). key 단계의 key는 연산이 소유한다(keyWire —
+// PathEraseKey(마지막 단계 Key — 이미 없으면 성공), ClearPropertyBag = 빈 서술 목록의
+// PathSetPropertyBagDescs(묶음 비우기 — 리플렉션 B9n4). key 단계의 key는 연산이 소유한다(keyWire —
 // PathKey 정규형 byte). 이동 전용이다.
 struct RevertOperation {
     enum class Kind : uint8 {
@@ -241,7 +242,8 @@ struct RevertOperation {
         Clear,
         InsertElement,
         InsertKey,
-        EraseKey
+        EraseKey,
+        ClearPropertyBag
     };
 
     explicit RevertOperation(Allocator& allocator) noexcept : value(allocator), keyWire(allocator) {
@@ -295,9 +297,9 @@ struct RevertPlan {
 // 레코드)으로 되돌리는 계획을 만든다. 대상 값은 바꾸지 않는다: 레코드의 그 경로 payload를 binary로
 // 해석해(텍스트 왕복 없음) 경로 쓰기 연산으로 펼친다 — 단일 값·bitfield·Optional 단일 값은 Write,
 // 비Atomic·Atomic struct는 멤버마다(Transient 제외), Optional<struct>는 unset이면 ResetOptional,
-// set이면 EmplaceOptional + 멤버, InstancedStruct는 ClearInstanced(기준은 늘 비어 있다). 참조
-// 기준은 null, Name은 대상 Registry 풀로 intern, ClassRef는 지금 TypeRegistry에서 Base 파생을 다시
-// 본다.
+// set이면 EmplaceOptional + 멤버, InstancedStruct는 ClearInstanced·PropertyBag은
+// ClearPropertyBag(기준은 늘 비어 있다). 참조 기준은 null, Name은 대상 Registry 풀로 intern,
+// ClassRef는 지금 TypeRegistry에서 Base 파생을 다시 본다.
 //
 // 오류(실패하면 out.operations는 비어 있다): 빈 경로·단계 수 초과 InvalidArgument, 원소·key 단계와
 // 1차 범위 밖(배열·Set·Map·정적 배열과 그것을 품은 struct 경로) Unsupported, 경로 위 어디든
@@ -360,9 +362,9 @@ ApplyRevertCounted(ObjectRegistry& registry, const ObjectAccessContext& access, 
 #if ROCKS_WITH_EDITOR_DATA
 // plan을 object에 재생하면 값이 바뀌는지다(계획 연산과 지금 값 비교 — Write는
 // EditValueDiffers(getter 필드는 getter 값과 메모리 값 둘 다), ResetOptional은 지금 set,
-// EmplaceOptional은 지금 unset, ClearInstanced는 지금 비어 있지 않음). 읽기 실패와 컨테이너·key
-// 연산(Clear·InsertElement·InsertKey·EraseKey — 클래스 기본값 계획은 만들지 않는다)은 참이다(판정할
-// 수 없으면 바뀐다고 본다).
+// EmplaceOptional은 지금 unset, ClearInstanced·ClearPropertyBag은 지금 비어 있지 않음). 읽기
+// 실패와 컨테이너·key 연산(Clear·InsertElement·InsertKey·EraseKey — 클래스 기본값 계획은 만들지
+// 않는다)은 참이다(판정할 수 없으면 바뀐다고 본다).
 ROCKS_OBJECTSERIALIZATION_API bool RevertWouldChange(ObjectRegistry& registry,
                                                      const ObjectAccessContext& access,
                                                      ObjectHandle object,

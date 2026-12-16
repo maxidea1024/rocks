@@ -286,6 +286,14 @@ Result<void> GameViewportUi::RecordToTexture(ui::UiTextureId target,
 
 Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
                                               const input::InputEvent& event) noexcept {
+    auto routed = RouteEvent(player, event);
+    // 라우팅이 UI focus를 바꿨을 수 있다 — 커서 보임은 viewport focus를 본다(GetCursor).
+    SyncWindow();
+    return routed;
+}
+
+Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
+                                              const input::InputEvent& event) noexcept {
     const auto* entry = FindPlayer(player);
     if (entry == nullptr) {
         return Result<InputRoute>::Failure(ErrorCode::NotFound);
@@ -497,7 +505,9 @@ Result<void> GameViewportUi::ClearUserFocus(ObjectHandle player) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return app_.SetFocus(entry->user, SharedPtr<ui::Element>{});
+    auto cleared = app_.SetFocus(entry->user, SharedPtr<ui::Element>{});
+    SyncWindow();
+    return cleared;
 }
 
 const GameViewportUi::PlayerEntry* GameViewportUi::FindPlayer(ObjectHandle player) const noexcept {
@@ -536,8 +546,20 @@ bool GameViewportUi::CaptureSeesCursor() const noexcept {
     return first != nullptr && first->showCursor;
 }
 
+bool GameViewportUi::ViewportHasFocus() const noexcept {
+    // UE FSceneViewport::HasFocus(SceneViewport.cpp 111–114행): 첫 Slate 사용자의 focus가 viewport
+    // Widget이다. Rocks에서는 창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음이다.
+    if (!windowFocused_) {
+        return false;
+    }
+
+    return entries_.Size() == 0 || !app_.GetFocus(entries_[0].user);
+}
+
 bool GameViewportUi::CursorShown() const noexcept {
-    if (!windowFocused_ && !captured_) {
+    // UE GetCursor(GameViewportClient.cpp 1136–1139행): capture도 viewport focus도 없으면 기본
+    // 커서다(메뉴 버튼이 focus를 가지면 PC가 커서를 숨겨도 보인다).
+    if (!captured_ && !ViewportHasFocus()) {
         return true;
     }
 

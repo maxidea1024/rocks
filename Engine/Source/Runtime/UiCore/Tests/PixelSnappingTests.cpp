@@ -357,7 +357,11 @@ TEST(UiCore_PixelSnappedStaircaseCoversCornersOnce) {
     // 뒤 같은 세 사각형이다.
     const Vec2 duplicated[] = {{2, 3}, {10, 3}, {10.2f, 3.1f}, {10, 9}, {10, 9}, {18, 9}};
     const Vec2 duplicatedBackward[] = {{18, 9}, {10, 9}, {10.1f, 9.3f}, {10, 3}, {2, 3}};
-    const Span<const Vec2> lines[] = {forward, backward, duplicated, duplicatedBackward};
+    // 끝 선분이 맞춘 뒤 길이 0으로 접히는 경우(리뷰): 끝점 규칙은 지운 뒤 남은 끝 선분으로 정한다.
+    const Vec2 shortEnd[] = {{2, 3}, {2.2f, 3.1f}, {10, 3}, {10, 9}, {18, 9}};
+    const Vec2 shortEndBackward[] = {{18, 9}, {10, 9}, {10, 3}, {2.2f, 3.1f}, {2, 3}};
+    const Span<const Vec2> lines[] = {forward,  backward,        duplicated, duplicatedBackward,
+                                      shortEnd, shortEndBackward};
     for (const Span<const Vec2> points : lines) {
         list.Clear();
         REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), points,

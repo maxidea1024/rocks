@@ -6,6 +6,8 @@
 #include <Cloth/ClothEnvironmentSettings.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Physics/MoveOptions.h>
+#include <World/Physics/WorldCollision.h>
+#include <World/Physics/QueryFilter.h>
 #include <World/Primitives/BoxComponent.generated.h>
 #include <World/Primitives/BoxComponent.h>
 #include <World/Primitives/CapsuleComponent.generated.h>
@@ -1605,6 +1607,156 @@ TEST(SkeletalMeshClothSim_EnvironmentHoldsCloth) {
     Vec3 held;
     REQUIRE(ClothEnvHangOver(true, held));
     CHECK(held.z > free.z + ClothSimFar);
+}
+
+// --- CX7c2b1 weld 환경 충돌(13.4.8절) ---
+
+namespace {
+
+// weld 뿌리·자식 상자 반폭이다.
+const Vec3d ClothEnvWeldRootExtent(3.0, 3.0, 3.0);
+const Vec3d ClothEnvWeldChildExtent(2.0, 2.0, 2.0);
+// 질의 상자(천 bounds z ≥ 0 + padding 2) 안에 윗면이 들어오는 뿌리·자식 중심과 질의 상자 밖(아래
+// 100 cm)의 뿌리 중심이다.
+const Vec3d ClothEnvWeldRootCenter(-4.0, -4.0, -2.0);
+const Vec3d ClothEnvWeldChildCenter(4.0, 4.0, -2.0);
+const Vec3d ClothEnvWeldFarRootCenter(-4.0, -4.0, -100.0);
+// 천 기준 자세(z = 0) 둘레의 얇은 질의 상자다(뿌리·자식 윗면과 겹친다).
+const Vec3d ClothEnvWeldProbeExtent(10.0, 10.0, 1.0);
+
+// 한 Actor에 weld 뿌리 상자(rootCenter, 시뮬레이션·중력 끔, object type rootType)와 autoWeld 자식
+// 상자(childCenter, WorldStatic)를 만든다. 응답은 모두 Ignore다(접촉이 없다 — object type 질의는
+// 응답을 보지 않는다). 자식이 뿌리에 weld되지 않았으면 거짓이다.
+bool ClothEnvAddWeld(ClothSimRig& rig, const Vec3d& rootCenter, const Vec3d& childCenter,
+                     CollisionChannel rootType, ObjectHandle& root, ObjectHandle& child) noexcept {
+    World& world = *rig.fixture.world;
+    auto actor = world.SpawnActorDeferred<EmptyActor>();
+    if (!actor) {
+        return false;
+    }
+
+    auto rootComponent = world.AddComponent<BoxComponent>(actor.Value());
+    auto childComponent = world.AddComponent<BoxComponent>(actor.Value());
+    if (!rootComponent || !childComponent) {
+        return false;
+    }
+
+    root = rootComponent.Value();
+    child = childComponent.Value();
+    bool configured = false;
+    (void)world.With<BoxComponent>(root, [&](BoxComponent& box) noexcept {
+        configured = box.SetBoxExtent(ClothEnvWeldRootExtent).IsOk() &&
+                     box.SetCollisionObjectType(rootType).IsOk() &&
+                     box.SetCollisionResponseToAllChannels(CollisionResponse::Ignore).IsOk() &&
+                     box.SetRelativeLocation(rootCenter).IsOk();
+        box.SetSimulatePhysics(true);
+        box.SetEnableGravity(false);
+    });
+    (void)world.With<BoxComponent>(child, [&](BoxComponent& box) noexcept {
+        configured = configured && box.SetBoxExtent(ClothEnvWeldChildExtent).IsOk() &&
+                     box.SetCollisionObjectType(CollisionChannel::WorldStatic).IsOk() &&
+                     box.SetCollisionResponseToAllChannels(CollisionResponse::Ignore).IsOk() &&
+                     box.SetRelativeLocation(childCenter - rootCenter).IsOk();
+        box.SetAutoWeld(true);
+        configured = configured && box.AttachTo(root).IsOk();
+    });
+    if (!configured || !world.FinishSpawning(actor.Value()).IsOk()) {
+        return false;
+    }
+
+    bool welded = false;
+    (void)world.With<PrimitiveComponent>(child, [&](PrimitiveComponent& primitive) noexcept {
+        welded = primitive.WeldRoot() == root;
+    });
+    return welded;
+}
+
+// 뿌리·자식 weld를 만든 천에서 첫 결과까지 돈 뒤 외부 목록 수다(maxShapes가 비어 있지 않으면 그
+// 설정으로).
+bool ClothEnvWeldCounts(const Vec3d& rootCenter, CollisionChannel rootType, StringView maxShapes,
+                        ClothEnvCounts& counts) noexcept {
+    ClothSimRig rig;
+    if (!rig.ready) {
+        return false;
+    }
+
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    ObjectHandle root;
+    ObjectHandle child;
+    if (mesh.IsNull() ||
+        !ClothEnvAddWeld(rig, rootCenter, ClothEnvWeldChildCenter, rootType, root, child) ||
+        (!maxShapes.IsEmpty() && !rig.settings.Assign(ClothEnvMaxShapesName, maxShapes))) {
+        return false;
+    }
+
+    CHECK(rig.With(mesh,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetCollideWithEnvironment(true); }));
+    rig.Frames(ClothSimFirstResultFrames);
+    counts = ClothEnvCount(rig, mesh);
+    return true;
+}
+
+} // namespace
+
+// weld body는 뿌리 원소 뒤 weld 자식 원소를 한 번 붙인다(뿌리·자식이 둘 다 질의 결과로 나와도 —
+// CXD44). 값은 부분마다 자기 컴포넌트 transform이다.
+TEST(SkeletalMeshClothSim_EnvironmentWeld) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!mesh.IsNull());
+    ObjectHandle root;
+    ObjectHandle child;
+    REQUIRE(ClothEnvAddWeld(rig, ClothEnvWeldRootCenter, ClothEnvWeldChildCenter,
+                            CollisionChannel::WorldStatic, root, child));
+    // 뿌리와 자식이 따로 결과로 나온다(같은 weld body).
+    Array<OverlapResult> overlaps(rig.fixture.allocator);
+    REQUIRE(OverlapAll(
+        *rig.fixture.world, Vec3d::Zero(), Quatd::Identity(),
+        CollisionShape::Box(ClothEnvWeldProbeExtent),
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)),
+        QueryParams{}, overlaps));
+    bool rootFound = false;
+    bool childFound = false;
+    for (const OverlapResult& overlap : overlaps) {
+        rootFound = rootFound || overlap.component == root;
+        childFound = childFound || overlap.component == child;
+    }
+
+    REQUIRE(rootFound && childFound);
+    CHECK(rig.With(mesh,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetCollideWithEnvironment(true); }));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        const ClothCollisionData* external = c.GetClothExternalCollisions();
+        REQUIRE(external != nullptr);
+        REQUIRE(external->boxes.Size() == 2);
+        CHECK(external->spheres.IsEmpty() && external->connections.IsEmpty());
+        const double thickness = static_cast<double>(ClothEnvironmentDefaultThickness);
+        const Vec3d padding(thickness, thickness, thickness);
+        CHECK(external->boxes[0].localPosition.Equals(ClothEnvWeldRootCenter, ClothEnvTolerance));
+        CHECK(external->boxes[0].halfExtents.Equals(ClothEnvWeldRootExtent + padding,
+                                                    ClothEnvTolerance));
+        CHECK(external->boxes[1].localPosition.Equals(ClothEnvWeldChildCenter, ClothEnvTolerance));
+        CHECK(external->boxes[1].halfExtents.Equals(ClothEnvWeldChildExtent + padding,
+                                                    ClothEnvTolerance));
+    }));
+}
+
+// 자식만 질의 상자에 겹쳐도 뿌리 원소까지 붙는다(UE weld 뿌리 actor 형상 전체). 뿌리가
+// WorldDynamic이면 WorldStatic 자식 결과도 쓰지 않는다(UE 뿌리 object type). 형상 수는 부분 합이라
+// environment_max_shapes 1이면 붙지 않고 2면 붙는다.
+TEST(SkeletalMeshClothSim_EnvironmentWeldRootRules) {
+    ClothEnvCounts counts;
+    REQUIRE(
+        ClothEnvWeldCounts(ClothEnvWeldFarRootCenter, CollisionChannel::WorldStatic, {}, counts));
+    CHECK(counts.spheres == 0 && counts.boxes == 2);
+    REQUIRE(ClothEnvWeldCounts(ClothEnvWeldRootCenter, CollisionChannel::WorldDynamic, {}, counts));
+    CHECK(counts.spheres == 0 && counts.boxes == 0);
+    REQUIRE(ClothEnvWeldCounts(ClothEnvWeldRootCenter, CollisionChannel::WorldStatic, "1", counts));
+    CHECK(counts.spheres == 0 && counts.boxes == 0);
+    REQUIRE(ClothEnvWeldCounts(ClothEnvWeldRootCenter, CollisionChannel::WorldStatic, "2", counts));
+    CHECK(counts.spheres == 0 && counts.boxes == 2);
 }
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file

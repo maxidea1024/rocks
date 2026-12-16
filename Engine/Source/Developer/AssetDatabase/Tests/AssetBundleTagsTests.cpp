@@ -8,8 +8,9 @@
 
 // bundle 태그 수집 시험이다(Docs/Design/AssetSystem 10.2절 "A4e 구현 세부" — A4e2b): 지정자
 // AssetBundles의 실효 bundle(경로 목록의 교집합 — 단일·배열·struct 사슬·Map 키·InstancedStruct
-// 내용), 지정 없음·null·EditorOnly 경로(필드·InstancedStruct)는 태그 없음, bundle 대상이 없는
-// 타입은 순회하지 않음, 태그 형식(`Bundle.<이름>` = AssetId 표준 문자열, 같은 쌍 합침), 할당 실패.
+// 내용·PropertyBag 멤버), 지정 없음·null·EditorOnly 경로(필드·InstancedStruct)는 태그 없음, bundle
+// 대상이 없는 타입은 순회하지 않음, 태그 형식(`Bundle.<이름>` = AssetId 표준 문자열, 같은 쌍 합침),
+// 할당 실패.
 using namespace rocks;
 namespace asset_bundle_tags_tests_file {
 
@@ -31,9 +32,52 @@ constexpr uint64 ExtraIcon = 18;
 constexpr uint64 ExtraAny = 19;
 constexpr uint64 EditorIcon = 20;
 constexpr uint64 EditorSoft = 21;
+constexpr uint64 BagArt = 22;
+constexpr uint64 BagIcon = 23;
+constexpr uint64 BagAny = 24;
+constexpr uint64 ListArt = 25;
+constexpr uint64 ListIcon = 26;
+constexpr uint64 ListAny = 27;
+constexpr uint64 TailId = 28;
+constexpr uint64 EditorBagArt = 29;
+constexpr uint64 EditorBagIcon = 30;
+constexpr uint64 EditorBagAny = 31;
+// 묶음 서술 id의 상위 값이다(하위는 자리 번호).
+constexpr uint64 BagDescIdHigh = 0x42554e42;
 
 bool SetSoft(SoftObjectRef<Asset>& ref, uint64 id) noexcept {
     return static_cast<bool>(ref.TryAssign(FixedId(id), ""));
+}
+
+// bag에 Art(SoftObject = art)·Slot(Struct<BundleSlot> — icon, any) 멤버를 서술하고 채운다.
+bool FillBundleBag(AssetEnv& env, PropertyBag& bag, uint64 artId = BagArt, uint64 iconId = BagIcon,
+                   uint64 anyId = BagAny) noexcept {
+    Allocator& objects = env.source->ObjectAllocator();
+    Array<PropertyBagPropertyDesc> descs(env.allocator);
+    const StringView names[] = {"Art", "Slot"};
+    const PropertyBagPropertyType kinds[] = {PropertyBagPropertyType::SoftObject,
+                                             PropertyBagPropertyType::Struct};
+    const TypeId targets[] = {GeneratedType<Asset>::Id(), GeneratedType<BundleSlot>::Id()};
+    for (usize index = 0; index < 2; ++index) {
+        PropertyBagPropertyDesc desc(env.allocator);
+        desc.id = Guid{BagDescIdHigh, index + 1};
+        desc.valueType = kinds[index];
+        desc.valueTypeId = targets[index];
+        if (!desc.name.TryAssign(names[index]) || !descs.TryPushBack(Move(desc))) {
+            return false;
+        }
+    }
+
+    if (!bag.AddProperties(env.types, objects, descs.View())) {
+        return false;
+    }
+
+    FieldValue art(env.allocator);
+    art.kind = ValueKind::SoftObjectReference;
+    art.guid = FixedId(artId).value;
+    BundleSlot slot(objects);
+    return bag.SetValue("Art", art) && SetSoft(slot.icon, iconId) && SetSoft(slot.any, anyId) &&
+           bag.SetStruct("Slot", GeneratedType<BundleSlot>::Id(), &slot);
 }
 
 // 모든 칸을 채운 BundleAsset 장면이다.
@@ -65,7 +109,11 @@ struct BundleScene {
                 SetSoft(value->extra.Get<BundleSlot>()->icon, ExtraIcon) &&
                 SetSoft(value->extra.Get<BundleSlot>()->any, ExtraAny) &&
                 SetSoft(value->editorExtra.Get<BundleSlot>()->icon, EditorIcon) &&
-                SetSoft(value->editorSoft, EditorSoft);
+                SetSoft(value->editorSoft, EditorSoft) && FillBundleBag(env, value->bagged) &&
+                value->baggedList.TryEmplaceBack() &&
+                FillBundleBag(env, value->baggedList[0], ListArt, ListIcon, ListAny) &&
+                SetSoft(value->tail, TailId) &&
+                FillBundleBag(env, value->editorBag, EditorBagArt, EditorBagIcon, EditorBagAny);
     }
 
     Result<void> Collect(Allocator& allocator, AssetTagSink& sink) noexcept {
@@ -120,7 +168,9 @@ bool HasMember(const AssetTagSink& sink, uint64 id) noexcept {
 
 // 실효 bundle: portrait {UI, Game}, levels {Game}, slot.icon {UI,Game}∩{UI} = {UI}, slot.any {UI},
 // weights 키 {Audio}, extra 내용 icon {UI,Game}∩{Game} = {Game}·any {Game}. plain(지정 없음)·
-// editorExtra·editorSoft(EditorOnly 경로)는 태그가 없다. 태그는 9개다.
+// bagged 멤버 Art {Game}·Slot.icon {UI,Game}∩{Game} = {Game}·Slot.any {Game}(리플렉션 B9n4a).
+// baggedList 원소 묶음도 같은 {Game} 3개, 묶음 뒤 목록 필드 tail은 {UI}만이다(묶음 단계가 남으면
+// Game이 섞인다). editorExtra·editorSoft·editorBag(EditorOnly 경로)은 태그가 없다. 태그는 16개다.
 TEST(AssetBundleTags_EffectiveBundles) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -136,13 +186,32 @@ TEST(AssetBundleTags_EffectiveBundles) {
     CHECK(HasTag(sink, "Audio", WeightId));
     CHECK(HasTag(sink, "Game", ExtraIcon) && !HasTag(sink, "UI", ExtraIcon));
     CHECK(HasTag(sink, "Game", ExtraAny));
+    CHECK(HasTag(sink, "Game", BagArt) && !HasTag(sink, "UI", BagArt));
+    CHECK(HasTag(sink, "Game", BagIcon) && !HasTag(sink, "UI", BagIcon));
+    CHECK(HasTag(sink, "Game", BagAny));
+    CHECK(HasTag(sink, "Game", ListArt) && HasTag(sink, "Game", ListIcon) &&
+          HasTag(sink, "Game", ListAny) && !HasTag(sink, "UI", ListIcon));
+    CHECK(HasTag(sink, "UI", TailId) && !HasTag(sink, "Game", TailId));
+    CHECK(!HasMember(sink, EditorBagArt) && !HasMember(sink, EditorBagIcon) &&
+          !HasMember(sink, EditorBagAny));
     CHECK(!HasMember(sink, PlainId) && !HasMember(sink, EditorIcon) &&
           !HasMember(sink, EditorSoft));
-    CHECK(sink.Tags().Size() == 9);
+    CHECK(sink.Tags().Size() == 16);
 
     // 같은 쌍은 합친다(두 번 모아도 그대로).
     REQUIRE(scene.Collect(env.allocator, sink));
-    CHECK(sink.Tags().Size() == 9);
+    CHECK(sink.Tags().Size() == 16);
+
+    // 빈 묶음(멤버 0개)은 태그를 내지 않고, 뒤 필드 tail의 목록도 그대로다.
+    BundleAsset* value = Pointer<BundleAsset>(*env.source, scene.asset);
+    REQUIRE(value != nullptr);
+    value->bagged.Reset();
+    value->baggedList[0].Reset();
+    AssetTagSink emptied(env.allocator);
+    REQUIRE(scene.Collect(env.allocator, emptied));
+    CHECK(!HasMember(emptied, BagArt) && !HasMember(emptied, ListArt));
+    CHECK(HasTag(emptied, "UI", TailId) && !HasTag(emptied, "Game", TailId));
+    CHECK(emptied.Tags().Size() == 10);
 }
 
 // null 참조는 태그가 없고, 교집합이 비면 태그가 없다(icon을 비우고 바깥 slot 목록과 겹치지 않는
@@ -161,7 +230,7 @@ TEST(AssetBundleTags_NullAndSkippedTypes) {
     AssetTagSink sink(env.allocator);
     REQUIRE(scene.Collect(env.allocator, sink));
     CHECK(!HasMember(sink, PortraitId) && !HasMember(sink, ExtraAny) && HasTag(sink, "UI", IconId));
-    CHECK(sink.Tags().Size() == 6);
+    CHECK(sink.Tags().Size() == 13);
 
     auto other = NewPackage(registry, registry.OwnerAccess(), FixedId(2), PackageKind::Editor);
     REQUIRE(other);
@@ -172,6 +241,26 @@ TEST(AssetBundleTags_NullAndSkippedTypes) {
     AssetTagSink none(env.allocator);
     REQUIRE(CollectAssetBundleTags(registry, registry.OwnerAccess(), plain, env.allocator, none));
     CHECK(none.Tags().Size() == 0);
+}
+
+// 목록 없는 PropertyBag 필드(리플렉션 B9n4a)도 bundle 대상 타입이다: 배치 struct 멤버 Slot의
+// icon은 자기 목록 {UI, Game}이 실효 bundle이고, 목록 없는 any와 SoftObject 멤버 Art는 태그가 없다.
+TEST(AssetBundleTags_UnlistedBagMembers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ObjectRegistry& registry = *env.source;
+    auto package = NewPackage(registry, registry.OwnerAccess(), FixedId(3), PackageKind::Editor);
+    REQUIRE(package);
+    const ObjectHandle asset = Make<asset_fixture::BagBundleAsset>(
+        registry, GeneratedType<asset_fixture::BagBundleAsset>::Id(), package.Value().Handle(), "");
+    auto* value = Pointer<asset_fixture::BagBundleAsset>(registry, asset);
+    REQUIRE(value != nullptr);
+    REQUIRE(FillBundleBag(env, value->bag));
+    AssetTagSink sink(env.allocator);
+    REQUIRE(CollectAssetBundleTags(registry, registry.OwnerAccess(), asset, env.allocator, sink));
+    CHECK(HasTag(sink, "UI", BagIcon) && HasTag(sink, "Game", BagIcon));
+    CHECK(!HasMember(sink, BagAny) && !HasMember(sink, BagArt));
+    CHECK(sink.Tags().Size() == 2);
 }
 
 // 오류: 사라진 객체는 타입 조회 오류, 할당 실패는 모든 지점에서 OutOfMemory(다 지나면 기준과 같다).
@@ -195,7 +284,7 @@ TEST(AssetBundleTags_Failures) {
         auto collected = scene.Collect(failing, sink);
         if (collected) {
             succeeded = true;
-            CHECK(sink.Tags().Size() == 9);
+            CHECK(sink.Tags().Size() == 16);
         } else {
             CHECK(collected.Error() == ErrorCode::OutOfMemory);
         }

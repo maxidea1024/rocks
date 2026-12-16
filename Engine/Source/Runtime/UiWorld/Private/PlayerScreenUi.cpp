@@ -50,8 +50,15 @@ struct PlayerScreenUi::State {
     // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
     Optional<ui::ScreenInputConfig> lastConfig;
     bool showCursor = false;
+    // showCursor가 어느 PC의 값인지다. null이면 다음에 보는 PC의 값이다(첫 Sync 전에 정한 값 —
+    // UE는 BeginPlay에서 켠 bShowMouseCursor가 그 PC에 남는다).
+    ObjectHandle cursorController{};
+    // 이 플레이어의 라우터들이 나누는 입력 장치다(UE LocalPlayer마다 UCommonInputSubsystem 하나).
+    SharedPtr<ui::ScreenDeviceState> device;
 
     ObjectHandle controller{};
+    // 마지막 Sync에서 PC를 풀었는지다(viewport의 PC 있음 — UE GetFirstLocalPlayerController).
+    bool hasController = false;
     bool desiredIgnoreMove = false;
     bool desiredIgnoreLook = false;
     // controller에 적용한 무시다(Controller 무시는 수를 센다).
@@ -78,6 +85,14 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
+
+    auto device = SharedPtr<ui::ScreenDeviceState>::TryMake(
+        engine.GetAllocator(), engine.GetAllocator(), ui::ScreenInputDevice::KeyboardMouse);
+    if (!device) {
+        return Result<void>::Failure(device.Error());
+    }
+
+    state.Value()->device = Move(device.Value());
 
     if (auto added = viewports->AddPlayer(player.Handle()); !added) {
         return added;
@@ -255,6 +270,8 @@ Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) no
     state_->routing = true;
     auto routed = viewport->RouteInput(player_, event);
     state_->routing = false;
+    // 라우팅 중 창이 떨어졌으면 미룬 라우터 지우기를 지금 한다.
+    (void)LiveViewport();
     return routed;
 }
 
@@ -264,15 +281,28 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
     }
 
     State& state = *state_;
-    if (controllerHandle != state.controller) {
-        // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
-        // (UE는 다시 적용하지 않는다 — 51.6절 "UE와 다른 점").
-        state.controller = controllerHandle;
-        state.appliedIgnoreMove = false;
-        state.appliedIgnoreLook = false;
-        state.showCursor = state.lastConfig ? PlayerScreenCursorFor(*state.lastConfig) : false;
+    if (state.routing) {
+        // UI 처리기 안의 Sync는 라우팅 중인 라우터를 지울 수 있다 — 하지 않는다(호스트 순서 위반).
+        Log::Warning(LogPlayerScreenUi,
+                     "PlayerScreenUi::Sync was called while routing input; it is skipped");
+        return;
     }
 
+    if (controllerHandle != state.controller) {
+        // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
+        // (UE는 다시 적용하지 않는다 — 51.6절 "UE와 다른 점"). PC를 보기 전에 정한 커서 값은 이
+        // PC의 것이다.
+        if (!state.cursorController.IsNull()) {
+            state.showCursor = state.lastConfig ? PlayerScreenCursorFor(*state.lastConfig) : false;
+        }
+
+        state.controller = controllerHandle;
+        state.cursorController = controllerHandle;
+        state.appliedIgnoreMove = false;
+        state.appliedIgnoreLook = false;
+    }
+
+    state.hasController = controller != nullptr;
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
@@ -310,6 +340,7 @@ void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
     }
 
     state_->showCursor = show;
+    state_->cursorController = state_->controller;
     ReportCursor();
 }
 
@@ -348,6 +379,7 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
     const bool wasHidden = !state.showCursor;
     state.lastConfig = config;
     state.showCursor = PlayerScreenCursorFor(config);
+    state.cursorController = state.controller;
     GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr) {
         return;
@@ -368,6 +400,13 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
         }
 
         viewport->SetInputState(input);
+        // UE 1921–1924행: 그 사용자의 Widget focus를 viewport로 옮긴다(UI focus를 비운다).
+        if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not move the player focus to the viewport: {Error}",
+                         cleared.Error());
+        }
+
         viewport->FocusViewport();
         viewport->CaptureNow();
     } else {
@@ -400,6 +439,11 @@ GameViewportUi* PlayerScreenUi::LiveViewport() noexcept {
     // 지운다.
     if (const uint64 generation = viewports_->AttachGeneration();
         generation != state_->generation) {
+        if (state_->routing) {
+            // 라우팅 중인 라우터는 지우지 않는다 — RouteInput이 끝에서 다시 본다.
+            return nullptr;
+        }
+
         DropRouters();
         state_->generation = generation;
     }
@@ -410,49 +454,56 @@ GameViewportUi* PlayerScreenUi::LiveViewport() noexcept {
 void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
     State& state = *state_;
     State::Screens* best = nullptr;
-    {
-        ObjectRegistry& objects = engine_->Objects();
-        const auto access = objects.OwnerAccess();
-        ObjectAccessScope scope(access);
-        for (auto& screens : state.screens) {
-            SharedPtr<ui::ScreenContainer> native;
-            auto borrowed =
-                objects.ResolveForWrite<ui::ScreenContainerWidget>(access, screens.widget);
-            if (borrowed) {
-                native = borrowed.Value().Get().Value()->NativeContainer();
+    // 컨테이너와 라우터는 엔진 Registry의 화면을 읽는다(설정 적용 포함). Sync는 World 빌림 안에서
+    // 불리므로 엔진 Registry 범위를 끝까지 연다(범위는 Registry 사이에 겹칠 수 있다).
+    ObjectRegistry& objects = engine_->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    for (auto& screens : state.screens) {
+        SharedPtr<ui::ScreenContainer> native;
+        auto borrowed = objects.ResolveForWrite<ui::ScreenContainerWidget>(access, screens.widget);
+        if (borrowed) {
+            native = borrowed.Value().Get().Value()->NativeContainer();
+        }
+
+        if (native.Get() != screens.container.Get()) {
+            // Element가 새로 생겼거나 다시 만들어졌거나 사라졌다 — 라우터를 그 컨테이너에
+            // 맞춘다.
+            if (screens.router && screens.router.Get() == state.active) {
+                screens.router->SetInputHost(nullptr);
+                state.active = nullptr;
+                state.hostAttached = false;
             }
 
-            if (native.Get() != screens.container.Get()) {
-                // Element가 새로 생겼거나 다시 만들어졌거나 사라졌다 — 라우터를 그 컨테이너에
-                // 맞춘다.
-                if (screens.router && screens.router.Get() == state.active) {
-                    screens.router->SetInputHost(nullptr);
-                    state.active = nullptr;
-                    state.hostAttached = false;
+            screens.router.Reset();
+            screens.container = {};
+            if (native) {
+                auto router = UniquePtr<ui::ScreenInputRouter>::TryMake(
+                    state.allocator, state.allocator, viewport.App(), *native);
+                if (!router) {
+                    Log::Warning(LogPlayerScreenUi,
+                                 "Could not create the screen input router: {Error}",
+                                 router.Error());
+                    continue;
                 }
 
-                screens.router.Reset();
-                screens.container = {};
-                if (native) {
-                    auto router = UniquePtr<ui::ScreenInputRouter>::TryMake(
-                        state.allocator, state.allocator, viewport.App(), *native);
-                    if (!router) {
-                        Log::Warning(LogPlayerScreenUi,
-                                     "Could not create the screen input router: {Error}",
-                                     router.Error());
-                        continue;
-                    }
-
-                    screens.router = Move(router.Value());
-                    screens.container = Move(native);
+                if (auto shared = router.Value()->ShareDevice(state.device); !shared) {
+                    Log::Warning(LogPlayerScreenUi,
+                                 "Could not share the player input device with a screen "
+                                 "router: {Error}",
+                                 shared.Error());
+                    continue;
                 }
-            }
 
-            // 활성 화면이 있는 컨테이너 중 layer가 가장 큰 것, 같으면 나중에 더한 것이다.
-            if (screens.router && !screens.container->ActiveScreen().IsNull() &&
-                (best == nullptr || screens.layer >= best->layer)) {
-                best = &screens;
+                screens.router = Move(router.Value());
+                screens.container = Move(native);
             }
+        }
+
+        // 활성 화면이 있는 컨테이너 중 layer가 가장 큰 것, 같으면 나중에 더한 것이다.
+        if (screens.router && !screens.container->ActiveScreen().IsNull() &&
+            (best == nullptr || screens.layer >= best->layer)) {
+            best = &screens;
         }
     }
 
@@ -473,11 +524,10 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
             state.active->SetInputHost(nullptr);
         }
 
-        // 새 라우터는 처음부터(무시하지 않던 상태에서) 다시 적용한다 — 원하는 무시도 처음부터 든다.
-        state.desiredIgnoreMove = false;
-        state.desiredIgnoreLook = false;
+        // 새 라우터는 이 호스트에 마지막으로 적용한 설정에서 이어 간다(UE 라우터 하나 — 같은 모드면
+        // 키 풀기·패드 키 취소를 다시 하지 않고, 무시는 바뀐 것만 부른다).
         state.active = best->router.Get();
-        state.active->SetInputHost(this);
+        state.active->SetInputHost(this, state.lastConfig);
         state.hostAttached = true;
     }
 
@@ -499,7 +549,7 @@ void PlayerScreenUi::DropRouters() noexcept {
 void PlayerScreenUi::ReportCursor() noexcept {
     GameViewportUi* viewport = viewports_ != nullptr ? viewports_->Viewport() : nullptr;
     if (viewport != nullptr && state_) {
-        (void)viewport->SetPlayerCursor(player_, !state_->controller.IsNull(), state_->showCursor);
+        (void)viewport->SetPlayerCursor(player_, state_->hasController, state_->showCursor);
     }
 }
 
