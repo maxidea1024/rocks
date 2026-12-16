@@ -197,8 +197,10 @@ public:
     usize NodeCount() const noexcept;                      // 대응표 항목 수
     void Clear() noexcept;                                 // 비운다(열기 전 상태)
 };
+// retypedField: 16.41절 PF7h H6(형이 바뀐 저장 필드 정책 — 호출자가 고른다)
 Result<void> OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&,
-                                  ObjectHandle level, PrefabEditSession& out,
+                                  ObjectHandle level, RetypedFieldPolicy retypedField,
+                                  PrefabEditSession& out,
                                   AssetDiagnostic* failure = nullptr) noexcept;
 ```
 

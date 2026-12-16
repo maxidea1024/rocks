@@ -42,7 +42,7 @@
 //       instance.BeginCompletion(joinsInTick);
 //   }
 //   if (instance.Join().writeback) {
-//       instance.Writeback(component.ComponentSpaceTransforms(), results.View());
+//       instance.Writeback(component.ComponentSpaceTransforms(), {}, results.View());
 //   }
 //
 // 수명: 로드 사본을 들고 있어 solver가 가리키는 천 데이터가 인스턴스보다 오래 산다. 소멸자는 남은
@@ -190,10 +190,22 @@ public:
     void SetStartDeferred(bool deferred) noexcept {
         startDeferred_ = deferred;
     }
-    // 결과를 results(메시 천 데이터 번호 순)에 쓴다(13.3.8절 — UE AppendSimulationData). 모두
-    // 비운 뒤, 문맥 LOD를 진행하면 천마다 출력 공간 결과를 쓴다. componentSpace는 지금 컴포넌트
-    // 공간 transform이다. GetResult 오류는 그 천을 비우고 Error다. 그 뒤 bounds를 잰다.
-    void Writeback(Span<const Transform3f> componentSpace, Span<ClothSimResult> results) noexcept;
+    // 결과를 results(메시 천 데이터 번호 순)에 쓴다(13.3.8절·13.5.2절 — UE AppendSimulationData).
+    // ClearResults 뒤, 문맥 LOD를 진행하면 천마다 출력 공간 결과를 쓴다. componentSpace는 지금
+    // 컴포넌트 공간 transform(leader pose면 leader 것)이고 leaderBoneMap은 leader 본 표(아니면
+    // 빈다)다. 기준 본이 범위 밖이면(ReferenceBoneInRange 거짓) UE처럼 그 천과 남은 천을 건너뛰고
+    // 참을 돌려준다(Warning은 호출자 — 인스턴스마다 한 번, HardReset이 다시 켠다). GetResult
+    // 오류는 그 천을 비우고 Error다.
+    bool Writeback(Span<const Transform3f> componentSpace, Span<const int32> leaderBoneMap,
+                   Span<ClothSimResult> results) noexcept;
+    // 결과를 모두 비우고 bounds를 잰다(leader 본 표가 빈 되돌림 — 13.5.2절).
+    void ClearResults(Span<ClothSimResult> results) noexcept;
+    // 기준 본 범위 밖 Warning을 처음 낼 차례면 참이다(UE bHasInvalidReferenceBoneTransforms).
+    bool MarkInvalidReferenceBoneReported() noexcept {
+        const bool first = !invalidReferenceBoneReported_;
+        invalidReferenceBoneReported_ = true;
+        return first;
+    }
 
     // solver를 새로 만들어 같은 천을 지금 문맥으로 다시 더한다(UE HardResetSimulation → Chaos
     // RefreshClothConfig — 13.3.5절). L은 문맥 컴포넌트 위치, s는 문맥 geometryScale로 다시
@@ -213,6 +225,10 @@ private:
     // 지금 solver로 bounds를 잰다. 문맥 LOD를 진행하지 않으면 빈 bounds다. 아니면 solver 월드
     // bounds를 (solver 회전, L)⁻¹로 옮긴다(LocalSpaceScale은 걸지 않는다 — UE 주석).
     BoxSphereBounds<double> MeasureBounds() const noexcept;
+    // 천 데이터 dataIndex의 기준 본(leaderBoneMap이 있으면 그 표를 거친 번호)이 componentSpace
+    // 안인지다(UE ComponentSpaceTransforms.IsValidIndex — 13.5.2절 4).
+    bool ReferenceBoneInRange(uint32 dataIndex, Span<const Transform3f> componentSpace,
+                              Span<const int32> leaderBoneMap) const noexcept;
     // 천 cloth의 메시 LOD lod 천 LOD다(UE GetLODIndexFromOwnerLODIndex — 범위 밖은 ClothNoLod).
     int32 ClothLodFor(uint32 cloth, int32 lod) const noexcept;
 
@@ -252,6 +268,7 @@ private:
     bool joinsInTick_ = false;
     bool startDeferred_ = false;
     bool submitFailureReported_ = false;
+    bool invalidReferenceBoneReported_ = false;
     // 마지막 되돌림 때 잰 bounds다.
     BoxSphereBounds<double> bounds_;
 };

@@ -464,8 +464,9 @@ struct PrefabSpawnAccess {
                                    Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
                                    Array<PrefabSpawnedNode>* addedOut, bool failGroupIsError,
                                    bool placed, usize& chunkDone, AssetDiagnostic* failure,
-                                   const PrefabPlaceReferences* references = nullptr) noexcept {
+                                   const PrefabPlaceOptions* place) noexcept {
         chunkDone = 0;
+        const PrefabPlaceReferences* references = place != nullptr ? place->references : nullptr;
         // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
         struct SpawningScope {
             uint32& depth;
@@ -761,6 +762,8 @@ struct PrefabSpawnAccess {
         load.keepUnresolvedEventBindings = placed;
         load.label = "Prefab body";
         load.diagnostic = &code;
+        // 형이 바뀐 저장 필드는 놓기가 고른 정책이다(16.41절 H1 — 그 밖의 spawn은 Reject).
+        load.retypedField = place != nullptr ? place->retypedField : RetypedFieldPolicy::Reject;
         // Required 검사 진단을 실패로 바꾼다(13.6절 2 — hooks가 없으면 graph가 검사하지 않는다).
         prefab_override_apply::SpawnRequiredHooks requiredHooks;
         load.hooks = &requiredHooks;
@@ -1173,6 +1176,8 @@ struct PrefabSpawnAccess {
                     Span<const ObjectHandle>(roots.View().Slice(first, instanceRoots)));
                 results[instance].instance = instanceIds[instance];
                 results[instance].overridesMigrated = migratedOf(instance) != nullptr;
+                // 놓기는 인스턴스 하나라 hooks 수가 그 인스턴스의 수다(16.41절 H6).
+                results[instance].retypedFields = placed ? requiredHooks.retypedFields : 0;
                 if (!migratedOut.IsEmpty() && migratedOut[instance]) {
                     *param.migratedOverrides = Move(*migratedOut[instance]);
                 }
@@ -1527,7 +1532,7 @@ struct PrefabSpawnAccess {
             usize chunkDone = 0;
             auto made = SpawnChunk(prefabs, shared, lease, params.Slice(done, take),
                                    out.View().Slice(done, take), {}, nullptr, false, false,
-                                   chunkDone, failure);
+                                   chunkDone, failure, nullptr);
             if (!made) {
                 const usize kept = done + chunkDone;
                 (void)out.TryRemoveAt(kept, out.Size() - kept);
@@ -2022,7 +2027,7 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
     usize done = 0;
     if (auto made =
             PrefabSpawnAccess::SpawnChunk(prefabs, archetype.Value(), &lease, one, results.View(),
-                                          {}, nullptr, true, false, done, failure);
+                                          {}, nullptr, true, false, done, failure, nullptr);
         !made) {
         return Out::Failure(made.Error());
     }
@@ -2117,8 +2122,9 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
     }
 
     usize done = 0;
-    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(),
-                                                  nodes, added, true, false, done, failure);
+    if (auto made =
+            PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(), nodes,
+                                          added, true, false, done, failure, nullptr);
         !made) {
         return Out::Failure(made.Error());
     }
@@ -2195,7 +2201,7 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
     const Span<const SpawnPrefabParams> one(&params, 1);
     if (auto made =
             PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(), nodes,
-                                          given.added, true, true, done, failure, given.references);
+                                          given.added, true, true, done, failure, &given);
         !made) {
         return Out::Failure(made.Error());
     }
