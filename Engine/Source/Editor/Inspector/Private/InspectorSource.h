@@ -133,6 +133,7 @@ public:
     ValueType TypeOf(uint64 key) const noexcept;
     Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
+    Result<uint32> PropertyBagCountOf(uint64 key) const noexcept;
     Result<CommandResult> SetOptional(uint64 key, bool set) noexcept;
     Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
     Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
@@ -431,6 +432,9 @@ private:
     Result<void> AcceptTargets(const InspectorTargets& targets) noexcept;
     // 마디 하나를 대상마다 읽는다(첫 값은 out). 실패한 대상이 있으면 그 오류다.
     Result<InspectorValueState> ReadNode(const InspectorNode& node, FieldValue& out) const noexcept;
+    // PropertyBag 값 행을 대상마다 읽어(배치 TypeId·서술 수) bagCount·검색 글자를 채운다(리플렉션
+    // B9n4b — 묶음은 aggregate라 FieldValue로 읽지 않는다). 실패한 대상이 있으면 그 오류다.
+    Result<InspectorValueState> ReadBagNode(InspectorNode& node) noexcept;
     void WarnReadFailure(const InspectorNode& node, ErrorCode error, uint32 rows) noexcept;
     // 마디 하나만 다시 읽는다(끌기 중 갱신).
     void ReadOne(InspectorNode& node) noexcept;

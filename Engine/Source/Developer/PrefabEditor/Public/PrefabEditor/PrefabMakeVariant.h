@@ -29,7 +29,8 @@ struct PrefabMakeVariantInput {
     PrefabLevelPlacements* source = nullptr;
     // source의 편집기 sync다(I가 레벨 배치 인스턴스면 필수 — 그 fill로 I 상태를 모은다).
     PrefabPlacementSync* sync = nullptr;
-    // 원 World에 열린 편집 세션이다(I가 세션 중첩 인스턴스인지 판정, 열린 편집기 판정).
+    // 원 World에 열린 편집 세션이다(I가 세션 중첩 인스턴스인지 판정, 열린 편집기 판정, 형이 바뀐
+    // 값 수 — 16.41.5절 J2이므로 전부 준다).
     Span<PrefabEditSession* const> sessions{};
     // 세션 인스턴스의 fill이다(없으면 세션 guids만 — RebasePrefabWorldInstances와 같다).
     PrefabSessionInputs sessionInputs;
@@ -52,6 +53,11 @@ struct PrefabMakeVariantInput {
     PrefabExplicitOverrides* explicitOverrides = nullptr;
     // 다시 spawn 선택이다(before면 rebased.before가 undo 입력. respawnOnly는 늘 참으로 본다).
     PrefabRebaseOptions rebase;
+    // 원 World에 연 레벨들의 RetypedField 보고 수 합이다(LevelOpenResult::retypedFields — I가 세션
+    // 원소여도 같은 World의 레벨 수를 준다, 레벨이 없으면 0). sessions 각각의 RetypedFields()와
+    // 더해 0이 아니면 아무것도 바꾸기 전에 Unsupported·NewerVersion으로 거부한다(Docs/Design/Prefab
+    // 16.41.5절 PF7h2).
+    uint32 sourceRetypedFields = 0;
 };
 
 // Make variant 결과다. 실패해도 그때까지의 결과를 담는다.
@@ -76,7 +82,7 @@ struct PrefabMakeVariantResult {
 // input.instance(I)를 새 variant input.variant(V)의 인스턴스로 바꾼다(16.30.3절). 순서:
 //   1. 입력 검사(필수 칸, scratch ≠ source, 세 쪽 같은 Name pool, 두 World 편집 World·편집기 구성,
 //      sync가 source의 것, null 세션 없음, I 추적, 레벨 인스턴스면 sync 있음·세션 원소면 Nested(),
-//      V 0 아님·V ≠ I의 prefab P)
+//      원 World가 형이 바뀐 값을 읽었으면 거부(16.41.5절 PF7h2), V 0 아님·V ≠ I의 prefab P)
 //   2. V 열린 편집기 거부
 //   3. V가 빈 prefab인지(패키지를 열 수 있으면 연다)
 //   4. 낡은 I 거부(전파 키 판정 — 먼저 전파)
@@ -106,15 +112,16 @@ struct PrefabMakeVariantResult {
 //   auto made = MakePrefabVariant(allocator, make, result, &diagnostic);
 //
 // 오류(돌려준 오류 — failure 진단): 입력 검사 InvalidArgument(Error 로그), I 추적 항목 없음
-// StaleHandle, V 열린 편집기 Unsupported(Error 로그), V 패키지 열기 오류, V 대표 객체가
-// PrefabAsset 아님 TypeMismatch·빈 prefab 아님 InvalidArgument(Error 로그), 낡은 I
-// InvalidArgument(Error 로그)·키 판정 공급 오류, fill 오류, 표지가 fill의 것과 다름
-// InvalidArgument(Error 로그), PlanPrefabApply·ClosePrefabVariantSelection·SplitPrefabApplyLayers의
-// 오류, OpenPrefabAssetForEditing·SavePrefab의 오류, 다시 모은 S가 plan과 다름
-// InvalidArgument(Error 로그 — V는 남고 save.written이 참, rebased.rebased가 거짓이다. V 패키지를
-// save.previousRevision으로 되돌리는 것은 편집기 몫), 다시 spawn 오류(RebasePrefabInstance와 같은
-// 규칙 — 되돌림·잃음), 할당 실패. 메모리를 바꾼 저장의 디스크 실패면 그 저장 오류(다시 spawn은
-// 했다), 없으면 다시 spawn 오류, 없으면 세션 닫기 오류다.
+// StaleHandle, 원 World가 형이 바뀐 값을 읽음 Unsupported·NewerVersion(Error 로그), V 열린 편집기
+// Unsupported(Error 로그), V 패키지 열기 오류, V 대표 객체가 PrefabAsset 아님 TypeMismatch·빈
+// prefab 아님 InvalidArgument(Error 로그), 낡은 I InvalidArgument(Error 로그)·키 판정 공급 오류,
+// fill 오류, 표지가 fill의 것과 다름 InvalidArgument(Error 로그),
+// PlanPrefabApply·ClosePrefabVariantSelection·SplitPrefabApplyLayers의 오류,
+// OpenPrefabAssetForEditing·SavePrefab의 오류, 다시 모은 S가 plan과 다름 InvalidArgument(Error 로그
+// — V는 남고 save.written이 참, rebased.rebased가 거짓이다. V 패키지를 save.previousRevision으로
+// 되돌리는 것은 편집기 몫), 다시 spawn 오류(RebasePrefabInstance와 같은 규칙 — 되돌림·잃음), 할당
+// 실패. 메모리를 바꾼 저장의 디스크 실패면 그 저장 오류(다시 spawn은 했다), 없으면 다시 spawn 오류,
+// 없으면 세션 닫기 오류다.
 ROCKS_PREFABEDITOR_API Result<void> MakePrefabVariant(Allocator& allocator,
                                                       const PrefabMakeVariantInput& input,
                                                       PrefabMakeVariantResult& out,

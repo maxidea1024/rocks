@@ -122,6 +122,11 @@ public:
     // present 거짓이면 통과다. 어긋나면 이유(영어 정적 문구), 맞으면 nullptr다.
     static const char* ValidateVolumetricCloud(const RenderVolumetricCloudDesc& cloud) noexcept;
 
+    // sky light 구름 sky AO 값 검사다(44.5e절 VC5 — 유한, 세기 ≥ 0, 반지름 ≥ 1 km, 해상도 배율 ≥
+    // 0.25, 원뿔 크기 [0, 1]). 켬 여부와 상관없이 본다. 어긋나면 이유(영어 정적 문구), 맞으면
+    // nullptr다.
+    static const char* ValidateSkyLightCloudAo(const RenderSkyLightDesc& sky) noexcept;
+
 private:
     bool IsLive(RenderLightId id) const noexcept;
     // 대기 광원과 그 지면 transmittance를 다시 고른다(Apply 끝).

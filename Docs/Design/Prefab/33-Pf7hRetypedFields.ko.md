@@ -2,7 +2,7 @@
 
 [목차](README.ko.md)
 
-### 16.41 PF7h 상세(개정 177, 설계 리뷰 반영 개정 178, 구현 개정 179)
+### 16.41 PF7h 상세(개정 177, 설계 리뷰 반영 개정 178, 구현 개정 179, 원 World 거부 PF7h2 개정 180)
 
 클래스 필드의 형이 바뀌면(Sparks `var Score: int` → `float`, 같은 FieldId) 저장 본문의 그 값은 지금 형으로 읽을 수 없다. Sparks EI6f3c([ScriptRuntime 39장](../ScriptRuntime/39-EI6f3c.ko.md) 32.131절, 개정 384)가 Core decode 정책 `RetypedFieldPolicy`(`Reject` 기본·`SkipAndReport`)를 더했다. 그 단계는 레벨 편집 열기만 `SkipAndReport`로 바꿨다. 형이 바뀐 값은 클래스 기본값으로 두고, 레벨은 읽기 전용과 Warning 한 줄로 연다. prefab 편집 열기는 "같은 꼴 — 후속"(c2-D4·c2-D10)으로 남겼다. 이 절이 그 후속이다. 39장 c2-D10은 이 절을 가리키도록 고쳤다(Sparks 2dd8d5689).
 
@@ -63,3 +63,23 @@ Rocks는 레벨 열기(c2-D4)와 같이 읽기 전용과 저장 거부로 잃음
 - 배치 보관과 Retry, 그리고 override 부분 Record의 형 바꿈(H3·H4). 둘 다 바꾸지 않은 지금 동작이고, 16.6a절과 13.6.4절 시험이 덮는다.
 
 완료 조건: 위 다섯 시험과 EngineTests Prefab·Level·ScriptLevel 전부가 통과한다.
+
+#### 16.41.5 PF7h2 — 형이 바뀐 값을 읽은 원 World의 Apply·Make variant 거부(개정 180)
+
+Sparks c2-D11 (a)([ScriptRuntime 39장](../ScriptRuntime/39-EI6f3c.ko.md))의 prefab 쪽이다. 읽기 전용(H2, 레벨 c2-D4)은 패키지 단위 보호다. 그래서 형이 바뀐 값을 클래스 기본값으로 읽은 World에서 인스턴스 I의 값을 다른 asset에 쓰는 길은 막지 못한다. Apply to source는 I의 값을 P나 안쪽 목표 T에 저장하고, Make variant는 새 variant V에 저장한다. 둘 다 적용 전용 World에서 목표를 Reject로 열고 그 세션의 `SaveInput`으로 저장하므로 H8의 `retypedFields`는 늘 0이다. 원 World의 사정은 저장 입력에 실리지 않는다.
+
+| ID | 결정 | 근거 |
+|---|---|---|
+| J1 | API: `PrefabApplyInput::sourceRetypedFields`와 `PrefabMakeVariantInput::sourceRetypedFields`(`uint32`, 기본 0)를 더한다. 원 World에 연 레벨들의 RetypedField 보고 수 합이다(레벨마다 `LevelOpenResult::retypedFields` — World 단위로 센다, c2-D11의 "그 World"와 같은 단위). I가 세션 원소여도 같은 World의 레벨 수를 준다. 레벨이 없으면 0이다. 편집기(레벨 쪽 — Sparks c2-D11)가 채운다. | 원 World를 연 쪽만 그 수를 안다. prefab은 레벨 열기 결과를 보지 않는다. World 단위인 까닭은 J2와 같다(한 World의 Actor는 어느 인스턴스 아래에도 붙을 수 있다). |
+| J2 | 판정 수 = `sourceRetypedFields` + `input.sessions`(원 World에 열린 세션 전부 — Apply·Make variant 계약) 각각의 `RetypedFields()`다. I를 담았는지와 무관하게 센다. | I의 값은 I 원형 spawn(Reject — H3·H5), I의 override 부분 Record(늘 Reject — H4. 적용하지 못한 항목은 수집에서 carried로 남아 P에 굳지 않는다 — `PrefabApplyPlan.cpp:930-934`), 그리고 I 아래에 더한 Actor(추가 노드 — `capture.addedRoots`)에서 온다. 셋째는 같은 World의 어느 본문 Actor든 될 수 있다: 레벨 본문이든, I를 담지 않은 세션 본문이든(리뷰 S1 — 같은 Level에 연 세션 Actor를 I 아래에 붙이면 그 기본값이 P에 저장된다). 그래서 World 단위로 보수적으로 센다. 버린 대안: I를 담은 세션만 세고 addedRoots·부착 자손에 다른 세션 Actor가 없음을 검사(검사가 넓고 레벨 본문 Actor는 막지 못해 결국 World 단위가 필요하다). |
+| J3 | 판정 수가 0이 아니면 입력 검사(1단계)에서 거부한다. 다시 모으기·열기·저장 전이므로 아무것도 바뀌지 않는다. 오류는 H8과 같이 `Unsupported`·`NewerVersion` 진단이고, `failure.asset`은 Apply면 plan의 P(`plan.asset` — 목표가 안쪽 T여도 P), Make variant면 V다. Error 한 줄을 남긴다. Apply: "Prefab {Prefab} apply from instance {Instance} is refused: its world opened {Retyped} stored field values with a changed type; restore the old field types before applying". Make variant: "Prefab variant {Variant} cannot be made from instance {Instance}: its world opened {Retyped} stored field values with a changed type; restore the old field types before making it". | 저장 입력의 `retypedFields`에 더해 H8로 거부하면, 사이 층을 미리 뺀 뒤 첫 저장에서 멈춘다. 그때까지 적용 World 열기는 헛일이고, 문구도 "session"이라 원 World를 가리키지 못한다. 탈출로는 H9와 같다(옛 형으로 되돌리고 다시 열기, 또는 형 바뀐 세션을 닫기). |
+| J4 | 범위 밖: Unpack·Revert는 같은 World 안에서만 바꾸고, 그 패키지는 읽기 전용이다(c2-D4·H2). 전파(`RebasePrefabWorldInstances`)와 `DuplicatePrefabPlacement`(같은 Level)는 다른 asset에 쓰지 않는다. 고른 Actor로 prefab을 만드는 저장(`MakePrefabBodySaveInput`)은 호출자가 `PrefabSaveInput::retypedFields`에 그 World의 수를 채워 H8로 거부한다: 레벨 World면 레벨 수(레벨 쪽 — Sparks c2-D11), prefab 세션 World면 그 세션의 `RetypedFields()`(`PrefabEditing.h`의 `retypedFields` 주석과 같다). | 다른 asset에 쓰는 prefab 쪽 길은 Apply·Make variant·SavePrefab 셋뿐이다(`set.Save`는 `SavePrefabImpl` 한 곳, `SavePrefab`의 내부 호출자는 `SavePrefabApplyLayers` 하나 — 리뷰 확인). |
+
+UE 대응: UE는 형이 다른 값을 읽지 않고 기본값으로 둔 채 패키지를 쓸 수 있게 둔다(16.41.3절). 그래서 이런 거부가 없다. Rocks는 조용한 대체를 금지하므로 거부한다.
+
+시험(`PrefabRetypedTests.cpp`) — `PrefabRetyped_ApplyAndMakeVariantRefuseRetypedSource`(J1–J3, 리뷰 반영):
+- 장면: `AppliedScene`에 더해, 본문 SaveActor(score 7)와 P 중첩 하나를 가진 Holder를 저장한다. Holder 본문의 score wire를 바꾸고, 원 World에서 Holder를 SkipAndReport로 연다(수 1, 중첩 N 하나).
+- 레벨 I(J1): `sourceRetypedFields = 1`이면 Apply와 Make variant가 모두 `Unsupported`이고 진단은 `NewerVersion`이다. `failure.asset`은 Apply면 P, Make variant면 V다. Error는 하나씩이고, P·V·I는 그대로다.
+- 세션 N(J2): `sessions = {Holder}`이면 `sourceRetypedFields = 0`이어도 N에서의 Apply와 Make variant가 모두 `Unsupported`이고, P·V·N은 그대로다.
+- 레벨 I와 Holder(J2 — 리뷰 S1): `sessions = {Holder}`이고 `sourceRetypedFields = 0`이면 Holder가 I를 담지 않아도 I의 Make variant가 `Unsupported`다.
+- 대조: 세션도 수도 없으면 I의 Make variant는 성공하고 I는 V 인스턴스다(거부 원인은 Holder의 수뿐이다). Holder는 끝까지 읽기 전용이다.

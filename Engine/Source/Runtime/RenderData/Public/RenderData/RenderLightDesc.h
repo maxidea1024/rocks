@@ -348,6 +348,13 @@ enum class RenderSkyLightSource : uint8 {
 inline constexpr uint32 DefaultSkyLightCubemapResolution = 128;
 // sky light 기본 하늘 거리(cm — UE SkyDistanceThreshold 150000)다.
 inline constexpr double DefaultSkyLightDistanceThreshold = 150000.0;
+// 구름 sky AO 기본값과 하한(Renderer 44.5e절 VC5 — UE SkyLightComponent.cpp:332–336, ClampMin)이다.
+inline constexpr float DefaultSkyLightCloudAoStrength = 1.0f;
+inline constexpr float DefaultSkyLightCloudAoExtentKm = 150.0f;
+inline constexpr float DefaultSkyLightCloudAoMapResolutionScale = 1.0f;
+inline constexpr float DefaultSkyLightCloudAoApertureScale = 0.05f;
+inline constexpr float MinSkyLightCloudAoExtentKm = 1.0f;
+inline constexpr float MinSkyLightCloudAoMapResolutionScale = 0.25f;
 
 // 장면 sky light 값이다(24.2절, 30.2절 RS7a — capture·SH·셰이딩).
 struct RenderSkyLightDesc {
@@ -382,6 +389,13 @@ struct RenderSkyLightDesc {
     double sourceCubemapAngle = 0.0;
     // 볼륨 안개 sky 산란 배율(UE SkyLight VolumetricScatteringIntensity — ≥ 0, 40.5a절 VF1)이다.
     float volumetricScatteringIntensity = 1.0f;
+    // 구름 sky AO(44.5e절 VC5 — UE bCloudAmbientOcclusion·CloudAmbientOcclusion*)다: 켬, 세기(≥ 0),
+    // 맵 반지름(km, ≥ 1), 해상도 배율(≥ 0.25), 원뿔 크기([0, 1]). 장면 검사는 범위 밖을 거부한다.
+    bool cloudAmbientOcclusion = false;
+    float cloudAmbientOcclusionStrength = DefaultSkyLightCloudAoStrength;
+    float cloudAmbientOcclusionExtentKm = DefaultSkyLightCloudAoExtentKm;
+    float cloudAmbientOcclusionMapResolutionScale = DefaultSkyLightCloudAoMapResolutionScale;
+    float cloudAmbientOcclusionApertureScale = DefaultSkyLightCloudAoApertureScale;
 };
 
 } // namespace rocks::render

@@ -139,6 +139,15 @@
     "LevelEditor.Sparks.None": {
       "source": "None"
     },
+    "LevelEditor.Sparks.ProjectDirectorToolTip": {
+      "source": "Select the GameDirector class for the project"
+    },
+    "LevelEditor.Sparks.ProjectSettings": {
+      "source": "Project Settings"
+    },
+    "LevelEditor.Sparks.ProjectSettingsNotWritable": {
+      "source": "Cannot select classes when the project settings file is not writable!"
+    },
     "LevelEditor.Sparks.SelectDirectorClass": {
       "source": "Select GameDirector Class"
     },
@@ -147,6 +156,9 @@
     },
     "LevelEditor.Sparks.SelectDirectorClassToolTip": {
       "source": "Select a GameDirector class and assign it to the world"
+    },
+    "LevelEditor.Sparks.SelectProjectDirectorClassToolTip": {
+      "source": "Select a GameDirector class and assign it to the project"
     },
     "LevelEditor.Sparks.WorldOverride": {
       "source": "World Override"

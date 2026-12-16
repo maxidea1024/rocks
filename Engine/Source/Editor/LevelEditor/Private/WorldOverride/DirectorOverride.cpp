@@ -1,9 +1,14 @@
 #include "DirectorOverride.h"
 
+#include <Config/ConfigContext.h>
+#include <Core/Text/Json.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
+#include <LevelAssets/MapsSettings.generated.h>
+#include <LevelAssets/MapsSettings.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorDisplayText.h>
 #include <Object/PropertyPath.h>
@@ -103,6 +108,69 @@ Result<TypeId> ReadDirectorOverride(World& world) noexcept {
 
     return world.WithWorldSettings<WorldSettings>(
         [](WorldSettings& settings) noexcept { return settings.directorOverride.Id(); });
+}
+
+Result<TypeId> ReadProjectDirector(const config::ConfigContext& settings, TypeRegistry& types,
+                                   ClassReferenceTextFailure* failure) noexcept {
+    if (failure != nullptr) {
+        *failure = ClassReferenceTextFailure::None;
+    }
+
+    const auto* maps =
+        static_cast<const MapsSettings*>(settings.FindSettings(GeneratedType<MapsSettings>::Id()));
+    if (maps == nullptr) {
+        return Result<TypeId>::Failure(ErrorCode::NotFound);
+    }
+
+    // 빈 글자는 지정하지 않음이다(MapsSettings — 기본 GameDirector). none은 해석이 빈 값으로 준다.
+    const StringView text = maps->globalDefaultDirector.View();
+    if (text.IsEmpty()) {
+        return Result<TypeId>::Success(TypeId{});
+    }
+
+    return ParseClassReferenceText(types, text, ObjectTypeIdOf<GameDirector>(), failure);
+}
+
+Result<void> ProjectDirectorText(TypeRegistry& types, TypeId type, String& out) noexcept {
+    out.Clear();
+    if (type == TypeId{}) {
+        return Result<void>::Success();
+    }
+
+    auto lease = types.Acquire(type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const Span<const char> tool = lease.Value().Schema().toolName;
+    if (tool.Size() != 0) {
+        return out.TryAssign(StringView(tool.Data(), tool.Size()));
+    }
+
+    // 도구 이름이 없는 형(수동 등록)은 TypeId 텍스트다(ParseClassReferenceText가 받는 36자 표기).
+    char storage[DirectorIdTextBytes];
+    FixedStringBuilder guid{Span<char>(storage)};
+    if (auto formatted = guid.TryAppendFormat("{}", type); !formatted) {
+        return formatted;
+    }
+
+    return out.TryAssign(guid.View());
+}
+
+Result<void> ProjectDirectorValue(TypeRegistry& types, TypeId type, String& out) noexcept {
+    out.Clear();
+    String name(out.GetAllocator());
+    if (auto made = ProjectDirectorText(types, type, name); !made) {
+        return made;
+    }
+
+    StringBuilder<> json(out.GetAllocator());
+    JsonWriter writer(json);
+    if (auto written = writer.String(name.View()); !written) {
+        return written;
+    }
+
+    return out.TryAssign(json.View());
 }
 
 CommandResult SetDirectorOverride(const OutlinerEditTarget& target, TypeId type) noexcept {
