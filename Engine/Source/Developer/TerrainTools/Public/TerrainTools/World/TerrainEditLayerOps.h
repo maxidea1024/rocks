@@ -10,10 +10,12 @@
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
+#include <TerrainTools/World/TerrainEditLayerClearTargets.h>
 #include <TerrainTools/World/TerrainEditLayerRefusal.h>
 
 namespace rocks {
 
+class TerrainChangeSink;
 class World;
 
 // edit layer 목록·속성 조작이다(Docs/Design/Terrain 5.5절 TN2d2 세부 — UE ALandscape·
@@ -23,7 +25,8 @@ class World;
 // 공통 규칙:
 // - terrain은 World에 놓인 Terrain(지형 주인) handle이고, layer는 GUID로 가리킨다(번호는
 //   Transaction 사이에 바뀐다). 주인이 아니면 World::With의 오류(TypeMismatch·StaleHandle), 없는
-//   GUID는 NotFound, editLayers의 null 항목은 InvalidArgument와 Error 로그다.
+//   GUID는 NotFound다. editLayers의 null 항목(InvalidArgument)·읽을 수 없는 항목(그 읽기 오류)은
+//   불변식 위반이라 Error 로그다.
 // - 질의 함수(Can*)는 메뉴 규칙의 거부 값만 내고 로그를 남기지 않는다. 바꾸지 않는다.
 // - 조작 함수는 같은 거부 값이면 InvalidArgument와 Warning 하나(UE 이유 글 — 5.5절 표)를 남기고
 //   아무것도 바꾸지 않는다. 거부 값이 없는 입력 오류(범위 밖·유한하지 않은 alpha, Reorder의 같은
@@ -124,6 +127,39 @@ ROCKS_TERRAINTOOLS_API Result<bool> ShowOnlyTerrainEditLayer(World& world, Objec
 // 모든 layer를 보인다(UE ShowAllLayers — 잠긴 layer도 바꾼다, 거부 없음).
 ROCKS_TERRAINTOOLS_API Result<bool> ShowAllTerrainEditLayers(World& world,
                                                              ObjectHandle terrain) noexcept;
+
+// 지우기 메뉴 상태다(UE CanEditLayer — Hidden, Locked, ReservedForSplines, EditingUnsupported
+// 순. 대상 표지와 무관하다).
+ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
+CanClearTerrainEditLayer(World& world, ObjectHandle terrain, const Guid& layer) noexcept;
+
+// 칠 layer 하나 지우기 상태다(위 검사 뒤 null layerInfo면 NoLayerInfo — UE CanEditTargetLayer).
+ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
+CanClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                                   const AssetId& layerInfo) noexcept;
+
+// layer의 targets 데이터를 지형 전체 component에서 지운다(UE ClearEditLayer — 5.5절 TN2d2b1).
+// Heightmap은 높이를 모두 32768로, Weightmap은 구멍 layer가 아닌 weight 평면을, Visibility는 구멍
+// layer 평면을 뺀다(alpha 평면 포함, 다른 layer 보정 없음). 바뀌는 component마다 sink에 항목
+// 바꿔 넣기(Removed 원래 항목, Added 지운 항목)를 기록한 뒤 바꾸고, 기록 byte가
+// sink.SnapshotBudgetBytes()를 넘으면 Warning이다. 바뀌면 전체 병합(높이·weight)을 예약한다.
+// 오류: 빈·모르는 대상 표지는 InvalidArgument와 Error, 거부는 InvalidArgument와 Warning, 진행 중
+// 편집 Busy, 편집 원천 묶음 열기 오류, 할당 실패 OutOfMemory, sink 기록 실패는 그 오류(모두
+// 아무것도 바꾸지 않는다 — 호출자는 Transaction을 Cancel한다). 예:
+//   auto cleared = ClearTerrainEditLayer(world, terrain, layerGuid,
+//                                        TerrainEditLayerClearTargets::Heightmap, sink);
+ROCKS_TERRAINTOOLS_API Result<bool> ClearTerrainEditLayer(World& world, ObjectHandle terrain,
+                                                          const Guid& layer,
+                                                          TerrainEditLayerClearTargets targets,
+                                                          TerrainChangeSink& sink) noexcept;
+
+// layer에서 칠 layer 하나(layerInfo — 구멍 layer도 된다)의 weight 평면을 지형 전체 component에서
+// 뺀다(UE ClearPaintLayer). 기록·오류는 ClearTerrainEditLayer와 같고, 바뀌면 weight 병합만
+// 예약한다. null layerInfo는 NoLayerInfo 거부다. 예:
+//   auto cleared = ClearTerrainEditLayerPaintLayer(world, terrain, layerGuid, grass, sink);
+ROCKS_TERRAINTOOLS_API Result<bool>
+ClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Guid& layer,
+                                const AssetId& layerInfo, TerrainChangeSink& sink) noexcept;
 
 } // namespace rocks
 
