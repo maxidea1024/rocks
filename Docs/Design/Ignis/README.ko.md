@@ -1,6 +1,6 @@
 # Ignis — 정적 조명 베이커 상세 설계
 
-기준일: 2026-12-16 · 개정 2 · 상태: **설계(리뷰 반영)**
+기준일: 2026-12-16 · 개정 3 · 상태: **설계(리뷰 반영)**
 
 Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16). UE 5.8.4의 CPU Lightmass와 GPU Lightmass가 하는 일을 한 기능 안의 CPU·GPU 두 백엔드로 제공한다. 이 문서는 [전체 구현 계획](../EngineImplementationPlan.ko.md) 14.10절이 요구한 "bake 스펙"이다. 렌더러 RS7e(`StaticLighting::Baked` 표본 — [RS7 설계](../Renderer/30-RS7Design.ko.md))가 이 문서를 기다린다.
 
@@ -25,5 +25,5 @@ Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16
 | [11. 런타임 계약](11-RuntimeContract.ko.md) | 렌더러 RS7e 입력, 정책 선택, 상수, 이중 가산, invalidation |
 | [12. 작업 흐름](12-Workflow.ko.md) | 에디터, headless, 중단·재개, 원자 게시, stale·영향 범위, 시각화, 진행 중 미리보기 |
 | [13. 검증](13-Verification.ko.md) | LT 대응, 단위·해석 장면, CPU↔GPU 대조, 런타임 대조 |
-| [14. 단계·선행·다른 문서 개정](14-Stages.ko.md) | 선행 WS(WorldSettings)·IG-RT, 다른 문서 개정, 외부 라이브러리, 단계 IG1–IG12 |
+| [14. 단계·선행·다른 문서 개정](14-Stages.ko.md) | 선행 WT(WorldSettings)·IG-RT, 다른 문서 개정, 외부 라이브러리, 단계 IG1–IG12 |
 | [15. 결정·UE와 다른 점·개정 기록](15-Decisions.ko.md) | 결정 IGD1–, UE와 다른 점, 개정 이력, 리뷰 |

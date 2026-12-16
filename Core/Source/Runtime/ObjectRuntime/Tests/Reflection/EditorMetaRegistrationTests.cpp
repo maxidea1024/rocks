@@ -414,6 +414,9 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
         {"theCount", "The Count"}, // 첫 글자는 늘 대문자
         {"enable_shadow", "Enable Shadow"},
         {"value_2", "Value 2"},
+        {"id_", "Id"}, // 끝 밑줄(private 멤버 접미)은 뗀다(1.4절 개정 23)
+        {"assetId_", "Asset Id"},
+        {"_", ""},
         {"x", "X"},
         {"", ""},
     };

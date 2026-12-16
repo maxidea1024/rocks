@@ -233,12 +233,14 @@ ROCKS_RENDERER_API VolumetricCloudRenderTarget VolumetricCloudRenderTargetOf(
     const IntVec2& viewSize, uint32 mode, uint32 previousFrameId) noexcept;
 
 // 재구성 입력이다: history가 있는가, 노출 전 배율 보정(이번 ÷ 직전), 파란 잡음 jitter를 쓰는가(주
-// view — 반사·capture는 0.5), 현재 clip → 직전 clip이다.
+// view — 반사·capture는 0.5), 현재 clip → 직전 clip, TAA jitter를 뺀 clip → translated
+// world(RenderView clipToTranslatedWorldNoJitter)다.
 struct VolumetricCloudReconstructInputs {
     bool historyValid = false;
     float preExposureCorrection = 1.0f;
     bool jitter = true;
     Mat4d clipToPrevClip = Mat4d::Identity();
+    Mat4d clipToTranslatedWorld = Mat4d::Identity();
 };
 
 // 배치·재구성 값을 구름 상수에 싣는다(추적 크기·합성 크기·추적 좌표·1/2 깊이 좌표·재구성 칸).

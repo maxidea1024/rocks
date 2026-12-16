@@ -222,8 +222,9 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
     }
 
     // 피호출 틀의 노출된 매개변수 입력은 호출 핀 값이다(UE GetFunctionParameter — 6.12.7절). 이름이
-    // 아는 변수(엔진 상수·흔한 입자 속성 표)면 호출 핀을 보지 않고 매개변수 읽기 규칙으로 읽는다(UE
-    // GetKnownConstant — 06.12.11절 PUD103).
+    // 아는 변수(엔진 상수·흔한 입자 속성 표 — 매개변수 이름처럼 byte 비교)면 호출 핀을 보지 않는다
+    // (UE GetKnownConstant). 그 뒤 읽기는 Rocks Input 규칙(6.12.4절)이다 — UE와 다른 경우는
+    // 06.12.11절 PUD103.
     const uint32 caller = CallerOf(node);
     const bool known = FindPlumeEngineConstant(nameText.Value()) != nullptr ||
                        IsPlumeCommonParticleAttribute(nameText.Value());

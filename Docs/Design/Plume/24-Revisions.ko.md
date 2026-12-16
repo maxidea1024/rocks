@@ -41,6 +41,7 @@
 | 38 | 2026-12-16 | PU4f2b1 구현(`Functions/Localspace/TransformBase`·`SimulationPosition`·`TransformVector`·`TransformPosition`, `Functions/DirectionAndLengthSafe` 원본·패키지·고정 id, Gravity Force `Coordinate Space`)과 리뷰 반영(24.35절): 외부 상수 Input은 어느 틀이든 컴파일 상수를 먼저 봄(6.12.11절 — 함수 안 `Emitter.LocalSpace`), TransformBase 원값 조건을 같은 공간 셋으로, PUD99 차이 목록, `Plume.Call` 같은 이름 입력·출력(6.11.3절 핀 세부 — 출력 키 `<이름>#Out`, 짝은 목록 이름, PUD100), 시험 보강(연산 고정 핀은 Mul, 결정적 int는 Max가 나옴) |
 | 39 | 2026-12-16 | PU4f2b1 구현 리뷰 반영(24.36절): 호출 출력 키 규칙을 공개 `PlumeCallOutputPinKey` 하나로, 호출 새로 고침은 간선을 (방향, 목록 이름)으로 옮긴다는 불변식(6.11.3절 핀 세부·PUD100), 호출 출력 짝 실패 subject는 목록 이름, 컴파일 상수는 어느 틀이든 Parameter·SystemConstant Input에 먼저(노출 함수 매개변수도 — UE `GetParameter`, 6.12.11절), DLS 기본 문턱 경계 시험. PU4f2b2 상세(6.12.15절 — 회전 함수 아홉(`MatrixToQuaternion` 더함)·`TransformStack_Rotation` 표와 식, `FindQuatBetween` 1.0은 DLS 호출로, PUD101 값 StaticSwitch, PUD102 VM 판 `FastMatrixToQuaternion`) |
 | 40 | 2026-12-16 | PU4f2b2 구현(`Functions/Rotation/` 회전 함수 아홉·`TransformStack/TransformStack_Rotation` 원본·패키지·고정 id)과 설계 리뷰 반영(24.37절): 흔한 입자 속성 표(`PlumeCommonAttributes` — UE `GetCommonParticleAttributes` 38개), 노출 함수 매개변수가 엔진 상수·흔한 입자 속성 이름이면 호출 핀 대신 매개변수 읽기(PUD103 — UE `GetKnownConstant`), 삼각 함수 기대값은 VM probe bit(PUD104), 같은 틀 호출 이름 접미 001·002, `Source` 맵 핀, MVQ 연산 열둘, 시험 보강(FQB 동점·W 경계, MatrixToQuaternion 같은 값 대각·tr = 0, TransformStack 축 경계, UE 의미 고정) |
+| 41 | 2026-12-16 | PU4f2b2 구현 리뷰 반영(24.38절): PUD103은 호출 핀을 보지 않는 데까지 UE와 같고 그 뒤는 Rocks Input 규칙(UE와 다른 `DataInstance.Alive`·`Particles.*` 두 경우와 byte 비교를 6.12.11절·결정 표에 적음), 회전 시험 보강(행마다 다른 입력 셋 — 실행 가지 합치기, UE 의미 Pitch·Roll·Additional 곱 차례), `TransformStack_Rotation` 원본의 쓰지 않는 숨은 Input `Emitter.LocalSpace` 뺌, 호출 이름 접미 문구 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -83,3 +84,4 @@
 - [24.35 PU4f2b1 설계·구현 리뷰](24-Revisions/24.35-Pu4f2b1Review.ko.md)
 - [24.36 PU4f2b1 구현 리뷰](24-Revisions/24.36-Pu4f2b1ImplementationReview.ko.md)
 - [24.37 PU4f2b2 설계 리뷰·구현](24-Revisions/24.37-Pu4f2b2Review.ko.md)
+- [24.38 PU4f2b2 구현 리뷰](24-Revisions/24.38-Pu4f2b2ImplementationReview.ko.md)

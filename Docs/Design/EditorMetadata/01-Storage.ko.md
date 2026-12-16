@@ -115,7 +115,7 @@ struct EnumEditorMeta {
 
 ### 1.4 기본 표시 이름
 
-`DisplayName`이 없을 때 필드·타입·함수·열거자가 같이 쓰는 규칙 하나다(7.3 (c)). UE `FName::NameToDisplayString`(`Runtime/Core/Private/UObject/UnrealNames.cpp:2724-2890`)을 그대로 옮긴다(애매하면 UE 방식 — 사용자가 UE 편집기와 같은 이름을 보게). 다른 점은 하나다: bool 필드의 첫 `b` 떼기(UE 2752행 이후)는 하지 않는다(Rocks bool 이름은 `b` 접두를 쓰지 않는다).
+`DisplayName`이 없을 때 필드·타입·함수·열거자가 같이 쓰는 규칙 하나다(7.3 (c)). UE `FName::NameToDisplayString`(`Runtime/Core/Private/UObject/UnrealNames.cpp:2724-2890`)을 그대로 옮긴다(애매하면 UE 방식 — 사용자가 UE 편집기와 같은 이름을 보게). 다른 점은 둘이다: bool 필드의 첫 `b` 떼기(UE 2752행 이후)는 하지 않는다(Rocks bool 이름은 `b` 접두를 쓰지 않는다). 원천 끝의 밑줄은 떼고 시작한다(개정 23 — Rocks private 멤버 접미 `id_`. UE 멤버 이름에는 끝 밑줄이 없어 UE는 다루지 않고, 떼지 않으면 표시 이름이 공백으로 끝난다 — `id_` → `Id`, `assetId_` → `Asset Id`). 중간 밑줄은 지금처럼 공백이다.
 
 - 원천은 도구 이름(필드 `Name="…"`이 있으면 그것, 없으면 C++ 이름)이다. 열거자는 도구 이름에서 enum `ToolPrefix`를 뗀 것이다.
 - 대문자·숫자 연속은 한 낱말로 묶는다(UE 주석 "Draw Scale 3D"). 관사·전치사 소문자 목록(UE 2830-2847행)도 같다.
