@@ -89,7 +89,7 @@ Text PlacementItemToolTip(const LevelEditorMenuContext& context,
         return Text(PlacementTryoutToolTip);
     }
 
-    return Text::FromValue(item.help.IsEmpty() ? item.displayName.View() : item.help.View());
+    return item.help.IsEmpty() ? item.displayName.Clone() : item.help.Clone();
 }
 
 } // namespace
@@ -295,7 +295,7 @@ Result<void> PlacementMenus::AddItems(ui::MenuBuilder& menu, const LevelEditorMe
             return Result<void>::Failure(canExecute.Error());
         }
 
-        menu.AddEntry(Text::FromValue(item.displayName.View()),
+        menu.AddEntry(item.displayName.Clone(),
                       ui::MenuAction{.execute = Move(execute.Value()),
                                      .canExecute = Move(canExecute.Value()),
                                      .icon = item.icon,

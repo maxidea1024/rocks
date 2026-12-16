@@ -122,7 +122,7 @@ struct PhysicalSurfaceName {
 
 // 충돌 profile 설정 섹션이다(branch Engine, 섹션 Collision). 등록은 Collision 모듈 진입점의
 // RegisterSettings가 한다.
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Collision"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Collision"), DisplayName = "Collision")
 struct CollisionSettings {
     ROCKS_GENERATED_BODY()
 

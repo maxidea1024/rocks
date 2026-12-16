@@ -171,7 +171,7 @@ Result<void> SettingsView::BuildModel() noexcept {
         }
 
         ++categoryCount_[categoryCount_.Size() - 1];
-        sectionLabels_[index] = Text::FromValue(section.displayName.View());
+        sectionLabels_[index] = section.displayName.Clone();
     }
 
     return Result<void>::Success();
@@ -453,7 +453,7 @@ void SettingsView::ShowSectionBody(const SettingsCatalogSection& section) noexce
         description_->SetVisibility(ui::Visibility::Collapsed);
     } else {
         description_->SetVisibility(ui::Visibility::Visible);
-        BindLabel(*description_, Text::FromValue(section.description.View()), ui::NormalFontSize);
+        BindLabel(*description_, section.description.Clone(), ui::NormalFontSize);
     }
 
     if (!section.available) {

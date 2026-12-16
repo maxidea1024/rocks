@@ -23,7 +23,7 @@ struct SettingsProbeEditor {
     ROCKS_PROPERTY(Edit, Category = "Grid") bool locked = false;
 };
 
-// Project Settings 절이다(표시 이름 메타가 없다 — 섹션 이름을 낱말로 나눈다).
+// Project Settings 절이다(표시 이름 메타가 없다 — 타입 이름의 기본 표시 이름이 보인다).
 ROCKS_STRUCT(Settings(Branch = "Game", Section = "ProbeRules"))
 struct SettingsProbeRules {
     ROCKS_GENERATED_BODY()

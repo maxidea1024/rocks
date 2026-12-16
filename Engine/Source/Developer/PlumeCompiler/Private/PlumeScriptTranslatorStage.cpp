@@ -737,7 +737,9 @@ uint32 PlumeScriptTranslator::OpenEmitterFrame(uint32 node, uint32 slot,
     const uint32 masked = MaskBoundary(values_[input].map, false, 0);
     const uint32 root = MakeMap(PushEmitterId(masked, emitter.name, static_cast<int32>(slot), id));
     const uint32 parent = nodes_[node].frame;
-    const uint32 frame = OpenFrame(*emitter.document, *graph, parent, FrontNone, Name());
+    // 이미터 그래프에는 아직 변수 메타데이터가 없다(PU17 — 06.12.16 PU4f2c1).
+    const uint32 frame = OpenFrame(*emitter.document, Span<const PlumeCompileVariable>(), *graph,
+                                   parent, FrontNone, Name());
     if (frame == FrontNone) {
         return FrontNone;
     }

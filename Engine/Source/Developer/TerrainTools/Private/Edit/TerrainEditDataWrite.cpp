@@ -21,16 +21,6 @@ TerrainEditLayerData& WriteLayerData(const TerrainEditComponent& component,
     return *layer;
 }
 
-usize WriteFindWeightsIndex(const TerrainEditLayerData& layer, const AssetId& layerInfo) noexcept {
-    for (usize index = 0; index < layer.weights.Size(); ++index) {
-        if (layer.weights[index].layerInfo == layerInfo) {
-            return index;
-        }
-    }
-
-    return layer.weights.Size();
-}
-
 } // namespace
 
 Result<TerrainEditAccess> TerrainEditData::WriteHeights(const Guid& layerGuid,
@@ -115,13 +105,16 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
                             static_cast<usize>(local.maxY - local.minY + 1);
         Span<const uint16> source16;
         Span<const uint8> source8;
+        usize planeIndex = 0;
         if (plane == TerrainChangePlane::Heights) {
             source16 = layer.heights.View();
         } else if (plane == TerrainChangePlane::HeightAlpha) {
             source16 = layer.heightAlpha.View();
-        } else if (const TerrainEditLayerWeights* weights = layer.FindWeights(layerInfo);
-                   weights != nullptr) {
-            source8 = weights->weights.View();
+        } else {
+            planeIndex = layer.FindWeightsIndex(layerInfo);
+            if (planeIndex < layer.weights.Size()) {
+                source8 = layer.weights[planeIndex].weights.View();
+            }
         }
 
         const bool planeExisted = wide ? source16.Size() != 0 : source8.Size() != 0;
@@ -145,6 +138,7 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
 
         TerrainChangeRecord record;
         record.componentIndex = componentIndex;
+        record.component = components_[static_cast<usize>(componentIndex)].handle;
         record.layerGuid = layerGuid;
         record.plane = plane;
         record.layerInfo = plane == TerrainChangePlane::Weights ? layerInfo : AssetId{};
@@ -152,6 +146,7 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
         record.before16 = wide ? before16.View() : Span<const uint16>();
         record.before8 = wide ? Span<const uint8>() : before8.View();
         record.planeExisted = planeExisted;
+        record.planeIndex = planeIndex;
         if (auto recorded = sink_->RecordChange(record); !recorded) {
             return WriteResult::Failure(recorded.Error());
         }
@@ -174,7 +169,7 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
             if (plane == TerrainChangePlane::HeightAlpha) {
                 layer.heightAlpha.Reset();
             } else {
-                const usize index = WriteFindWeightsIndex(layer, layerInfo);
+                const usize index = layer.FindWeightsIndex(layerInfo);
                 const bool erased = static_cast<bool>(layer.weights.TryRemoveAt(index));
                 ROCKS_ASSERT(erased);
             }
@@ -243,7 +238,7 @@ TerrainEditData::WritePlane(const Guid& layerGuid, TerrainChangePlane plane,
             continue;
         }
 
-        const usize index = WriteFindWeightsIndex(layer, layerInfo);
+        const usize index = layer.FindWeightsIndex(layerInfo);
         if (index == layer.weights.Size()) {
             continue;
         }

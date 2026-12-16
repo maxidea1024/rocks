@@ -154,8 +154,10 @@ private:
     const nodegraph::GraphNode& GraphNodeOf(uint32 node) const noexcept;
     const nodegraph::Graph& GraphOf(uint32 node) const noexcept;
     nodegraph::GraphReadView ViewOf(uint32 node) const noexcept;
-    // 문서 그래프의 틀을 열고 노드 상태를 더한다. 오류: 할당 실패(outOfMemory_).
-    uint32 OpenFrame(const nodegraph::GraphDocument& document, const nodegraph::Graph& graph,
+    // 문서 그래프의 틀을 열고 노드 상태를 더한다. variables는 그 그래프의 변수 기본값 모드다.
+    // 오류: 할당 실패(outOfMemory_).
+    uint32 OpenFrame(const nodegraph::GraphDocument& document,
+                     Span<const PlumeCompileVariable> variables, const nodegraph::Graph& graph,
                      uint32 parent, uint32 caller, Name alias) noexcept;
     // 노드가 호출 틀 안이면 그 틀을 연 호출 노드다(아니면 FrontNone).
     uint32 CallerOf(uint32 node) const noexcept;
@@ -181,6 +183,30 @@ private:
     bool ComponentTypes(PlumeTypeId type, Array<PlumeIrType>& out) noexcept;
     bool AppendIntComponentTypes(PlumeTypeId type, Array<PlumeIrType>& out) noexcept;
     bool StaticOf(uint32 value, int32& out) const noexcept;
+
+    // 스크립트 변수 기본값 모드(PlumeScriptTranslatorDefaultModes.cpp — 06.12.16 PU4f2c1).
+    // 맵 읽기 출력 key의 기본값을 푸는 틀이다(UE 함수 호출 입구 처리): 깊이 2 이상 틀의 별칭 없는
+    // 이름(Module.가 아님)은 깊이 1 조상 틀, 그 밖은 노드 틀이다.
+    uint32 DefaultsFrame(uint32 node, Name key) const noexcept;
+    // frame 문서의 변수 가운데 이름(별칭 전 핀 이름 — byte 비교)과 타입이 같은 첫 항목이다.
+    const PlumeCompileVariable* FindVariable(uint32 frame, Name key, PlumeTypeId type) noexcept;
+    // 맵 읽기 출력의 실효 모드다: 항목 없음·빈 binding은 Value, static 읽기는 Binding·Custom을
+    // 보지 않고, 규칙 1–6이 정하는 이름(외부 상수·남김 mask — 별칭 뒤)은 Binding을 보지 않는다
+    // (UE 그 길이 binding보다 먼저다).
+    PlumeDefaultMode MapGetMode(const PlumeCompileVariable* variable, PlumePinTypeRef type,
+                                Name name, StringView aliased) const noexcept;
+    // Value가 아닌 모드를 지금 컴파일할 수 있으면 참, 아니면 UnsupportedFeature(subject = 변수
+    // 이름)를 남기고 거짓이다(속성 이름 변수·Custom·진단이 필요한 FailIfPreviouslyNotSet, 깊이 2
+    // 이상 함수 자기 표의 별칭 없는 이름 모드). rapid는 즉시 상수 후보 읽기, head는 MapGet 맵이다.
+    bool ModeSupported(uint32 node, uint32 frame, PlumeDefaultMode mode, Name key, Name name,
+                       StringView aliased, PlumePinTypeRef type, bool rapid, uint32 head,
+                       Guid id) noexcept;
+    // Binding 모드 맵 읽기다: 사슬 쓰기·떨어진 값 기록, 아니면 binding 이름(별칭을 푼다) 읽기를
+    // 떨어진 값 기록에 남긴다. 읽는 맵은 frame이 호출 틀이면 그 호출이 받은 맵(입구), 아니면 MapGet
+    // 맵 head다. 생성 단계에서 아무도 쓰지 않은 속성은 타입 0이다(UE GetConstant). 읽기가 오류면
+    // CannotFindBinding을 더한다.
+    uint32 ReadBound(uint32 node, uint32 frame, const PlumeCompileVariable& variable, Name name,
+                     PlumeTypeId type, uint32 head, Guid id, Name pin) noexcept;
 
     // 매개변수 맵(PlumeScriptTranslatorMap.cpp).
     uint32 ReadParameter(Name name, PlumeTypeId type, uint32 head, uint32 defaultValue, Guid node,
@@ -683,6 +709,9 @@ private:
     // readDefaultNode_가 FrontNone, 6.12.13절 PU4f1b).
     uint32 readDefaultNode_ = FrontNone;
     Name readDefaultPin_;
+    // 참이면 RecordImplicit이 남기는 기록이 숨은 기본값 핀 읽기다(FrontMapEntry::hidden —
+    // LowerMapGet이 Value가 아닌 모드 읽기 동안 둔다, 06.12.16 PU4f2c1).
+    bool recordHidden_ = false;
     Array<FrontAttribute> attributes_;
     // 번역 틀(0번은 단계 틀 — 6.12.7절).
     Array<FrontFrame> frames_;

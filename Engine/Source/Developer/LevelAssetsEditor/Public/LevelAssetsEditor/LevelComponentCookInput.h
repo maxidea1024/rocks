@@ -18,6 +18,7 @@
 //   if (east != nullptr) { ReadEdge(east->bytes); }
 namespace rocks {
 
+class AssetIndex;
 class ObjectRegistry;
 
 // 같은 레벨의 에디터 행 하나다(풀린 byte — 처리기가 쥔다, Cook 동안 유효).
@@ -52,6 +53,10 @@ struct ROCKS_LEVELASSETSEDITOR_API LevelComponentCookInput {
     ObjectHandle node{};
     // 같은 레벨의 에디터 행 전체다(키 순 — Cooked 본문에 실리지 않은 노드의 행도 있다).
     Span<const LevelComponentCookRow> rows{};
+    // 프로젝트 에셋 색인이다(CookContext::index — 쿠커가 의존 에셋 지문을 행 너겟 키에 쓴다: 7.5절
+    // — index->FindById(id)의 fingerprint). null이 아니다(색인 없는 Cook은 InvalidArgument로
+    // 시작하지 않는다). 쿠킹 동안 유효하다.
+    const AssetIndex* index = nullptr;
 
     // (entity, subPath) 행을 rows에서 찾는다(이분 탐색 — 없으면 null). 이웃 가장자리를 읽는
     // 쿠커용이다(다른 레벨의 행은 없다 — 7.5절 LP-D24).

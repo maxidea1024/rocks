@@ -7,6 +7,7 @@
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeSimTarget.h>
 #include <PlumeCompiler/PlumeCompileConstant.h>
+#include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeMissingAttribute.h>
 #include <PlumeCompiler/PlumeScriptAttribute.h>
 #include <PlumeCompiler/PlumeScriptResolver.h>
@@ -23,7 +24,7 @@
 //   auto compiled = CompilePlumeScript(request);
 //
 // 수명:
-// 문서·등록표·attributes·discardedAttributes·staticValues·scripts·emitterName·emitters·rapidIterationValues·
+// 문서·등록표·attributes·discardedAttributes·staticValues·variables·scripts·emitterName·emitters·rapidIterationValues·
 // missingDefaults는
 // CompilePlumeScript 호출 동안 살아 있고 바뀌지 않는다.
 namespace rocks {
@@ -61,6 +62,9 @@ struct PlumeScriptCompileRequest {
     // InvalidPinValue다. 다른 단계는 쓰지 않는다.
     Span<const PlumeMissingAttribute> missingDefaults;
     Span<const PlumeStaticValue> staticValues;
+    // 주 문서(단계 그래프)의 스크립트 변수 기본값 모드다(06.12.16 PU4f2c1 — 비면 모든 변수가
+    // Value). 호출 틀의 변수는 scripts가 준다.
+    Span<const PlumeCompileVariable> variables;
     // Plume.Call이 부르는 스크립트 문서를 찾는다(6.12.7절). null이면 호출은 ScriptNotFound다.
     const PlumeScriptResolver* scripts = nullptr;
     // 이미터 고유 이름이다(UE unique emitter name). 입자 단계·혼자 컴파일하는 이미터 단계의

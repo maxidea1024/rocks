@@ -18,6 +18,10 @@
     "Plume.Compile.CallInterfaceMismatch": {
       "source": "Function call is stale and needs to be refreshed."
     },
+    "Plume.Compile.CannotFindBinding": {
+      "source": "A module input is bound to {Name}, but {Name} is not yet defined. Make sure {Name} is defined prior to this module call.",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.ClampPositions": {
       "source": "The clamp operation can only clamp between positions, not between a position and another type."
     },

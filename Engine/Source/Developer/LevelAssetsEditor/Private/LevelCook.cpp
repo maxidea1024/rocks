@@ -759,7 +759,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         return Result<void>::Failure(writeError);
     }
 
-    return Result<void>::Success();
+    // 미적중 행 너겟은 쿠킹 패키지를 다 쓴 뒤 byte를 옮겨 넣는다(07-ComponentData.ko.md 7.5절).
+    return level_detail::StoreLevelComponentNuggets(components);
 }
 
 Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,

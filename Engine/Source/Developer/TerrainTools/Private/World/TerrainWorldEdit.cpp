@@ -201,7 +201,7 @@ Result<TerrainWorldEdit> TerrainWorldEdit::Open(World& world, const Guid& terrai
         (void)keys.TryPushBack(*key);
         (void)borrows.TryPushBack(Move(borrowed.Value()));
         (void)editData.TryPushBack(data);
-        (void)inputs.TryPushBack(TerrainEditComponent{sectionBase, data});
+        (void)inputs.TryPushBack(TerrainEditComponent{sectionBase, data, component});
     }
 
     for (const TerrainWorldEditLayer& layer : layers) {

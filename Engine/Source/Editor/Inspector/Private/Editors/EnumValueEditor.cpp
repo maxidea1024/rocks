@@ -88,6 +88,11 @@ Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcep
          .labelFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
              const Array<Text>& texts = shared->options.texts;
              return index < texts.Size() ? texts[index].Clone() : Text{};
+         }),
+         // 툴팁은 열거자 도움말 Text다(빈 Text면 툴팁 없음 — LZ5a3b3, UE SEnumComboBox).
+         .toolTipFor = ui::TextComboBox::LabelFactory::CreateLambda([shared](usize index) noexcept {
+             const Array<Text>& helps = shared->options.helps;
+             return index < helps.Size() ? helps[index].Clone() : Text{};
          })});
     if (!made) {
         return Result<InspectorValueCell>::Failure(made.Error());

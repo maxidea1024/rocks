@@ -187,6 +187,7 @@ uint32 PlumeScriptTranslator::RecordImplicit(Name name, uint32 value) noexcept {
     FrontMapEntry entry;
     entry.name = name;
     entry.value = value;
+    entry.hidden = recordHidden_;
     if (!implicit_.TryPushBack(entry)) {
         outOfMemory_ = true;
         return ErrorValue();
