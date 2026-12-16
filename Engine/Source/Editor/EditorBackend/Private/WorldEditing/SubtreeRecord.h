@@ -24,6 +24,12 @@ Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept;
 // object의 형이 World 장부 형인지다(형을 읽지 못하면 그 오류).
 Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept;
 
+// start(포함)부터 Outer 사슬이 파괴 대기 아닌 이 World Actor에 닿는지 본다(40장 40.13절 1 — 일반
+// 하위 객체의 자리, 기록의 있음 고정·되살리기도 쓴다). 사슬의 객체는 모두 살아 있어야 하고 사슬의
+// Component는 파괴 대기가 아니어야 한다. 조회 오류는 그 오류, 살아 있지 않은 객체·파괴 대기
+// Actor·Component·Actor에 닿지 않는 사슬은 InvalidArgument다.
+Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept;
+
 // 부분 트리 안 SceneComponent 하나의 자식 순서다(스냅샷 때 — 17.11절 c3 리뷰). 자식은
 // SubtreeEntry::orderedChildren[start, start + count)다.
 struct ChildOrder {
@@ -69,8 +75,8 @@ struct SubtreeEntry {
     RootRef<Object> presentPin;
     ObjectSlotHold hold;
     bool present = true;
-    // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). Warning
-    // 뒤 모든 적용에서 건너뛴다.
+    // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). 쓰기
+    // 직전·기록 때(Describe Final)만 정한다. Warning 뒤 모든 적용에서 건너뛴다.
     bool lost = false;
     // 마지막 Apply가 있음·없음을 바꿨다(통지 목록).
     bool changed = false;
@@ -161,9 +167,21 @@ public:
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;
 
 private:
-    // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 기록 밖에서 없어졌으면 lost로
-    // 표시하고(Warning) 성공이다.
-    Result<void> Describe(SubtreeEntry& entry) noexcept;
+    // Describe가 루트가 없는 항목을 어떻게 다루는지다. Prepare는 적용 앞 준비라 같은 Transaction의
+    // 앞 단계(같은 루트를 지운 삭제 기록 등)가 아직 되살리지 않았을 수 있다 — 노드 없이 두고 lost로
+    // 표시하지 않는다(쓰기 때 다시 구한다). Final은 쓰기 직전·기록 때라 그때 없으면 기록 밖에서
+    // 없어진 것이다.
+    enum class DescribeMode : uint8 {
+        Prepare,
+        Final
+    };
+
+    // 있는 항목을 mode로 다시 구하고 통지·덮개 목록을 새로 만든다.
+    Result<void> DescribeEntries(DescribeMode mode) noexcept;
+    // entry의 노드 목록·Level·위치를 지금 상태에서 구한다. 루트가 없으면 Final은 lost로 표시하고
+    // (Warning) Prepare는 노드를 비운 채 두며, 둘 다 성공이다. 일반 하위 객체는 자리(Outer 사슬의
+    // Actor)가 없어져도 없는 것으로 본다. 있음 고정을 쥐지 못하면 그 오류다.
+    Result<void> Describe(SubtreeEntry& entry, DescribeMode mode) noexcept;
     // entry를 17.5절 설정으로 찍는다(리플렉션 graph 뒤 부가 byte 블록 — 40.6절 3).
     Result<void> Snapshot(SubtreeEntry& entry) noexcept;
     // entry 노드의 자식 순서를 남긴다(스냅샷과 같은 때). 오류: 할당 실패.
@@ -177,14 +195,18 @@ private:
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
     // 둔다).
     Result<void> RebuildObjects() noexcept;
-    // 일반 하위 객체 항목의 있음 고정을 맞춘다: 있음 쪽이고 루트가 살아 있으면 쥐고(실패는
-    // Warning), 아니면 놓는다. 다른 루트 종류는 무동작이다.
-    void SyncPresentPin(SubtreeEntry& entry) noexcept;
+    // 일반 하위 객체 항목의 있음 고정을 맞춘다: 있음 쪽이고 lost가 아니며 루트의 자리가 살아
+    // 있으면(CheckSubobjectPlace) 쥐고, 아니면 놓는다. 쥐지 못하면 그 오류다(호출자가 정한다 —
+    // 기록·준비는 실패로, 고정 다시 잡기는 Warning으로). 다른 루트 종류는 무동작 성공이다.
+    Result<void> SyncPresentPin(SubtreeEntry& entry) noexcept;
+    // SyncPresentPin을 부르고 실패를 Warning으로 남긴다(고정 다시 잡기 — 반환값이 없는 경로).
+    void SyncPresentPinOrWarn(SubtreeEntry& entry) noexcept;
     // 일반 하위 객체 항목을 없앤다(HoldSlots(부분 트리) → Registry Discard → 있음 고정 놓기).
     Result<void> DiscardSubobject(SubtreeEntry& entry) noexcept;
-    // 일반 하위 객체 항목을 스냅샷에서 되살린다(LoadObjectGraph — owner 아래, hold 슬롯). 되살린
-    // 루트가 hold에 없거나 Outer가 owner가 아니거나 장부 형 노드가 끼면 로드한 것을 Discard하고
-    // InvalidArgument다. loaded는 검사 뒤 한 번 부른다.
+    // 일반 하위 객체 항목을 스냅샷에서 되살린다(LoadObjectGraph — owner 아래, hold 슬롯). owner의
+    // 자리가 없어졌으면(CheckSubobjectPlace) 로드하지 않고 그 오류다. 되살린 루트가 hold에 없거나
+    // Outer가 owner가 아니거나 장부 형 노드가 끼면 로드한 것을 Discard하고 InvalidArgument다.
+    // loaded는 검사 뒤 한 번 부른다.
     Result<RootRef<Object>> RestoreSubobject(SubtreeEntry& entry,
                                              const WorldRestoreLoaded& loaded) noexcept;
 

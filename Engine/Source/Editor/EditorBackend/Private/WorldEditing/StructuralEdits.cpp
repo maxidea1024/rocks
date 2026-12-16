@@ -8,6 +8,8 @@
 
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Meta/TypeSchema.h>
+#include <Object/ConstructionContext.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Fatal.h>
@@ -190,44 +192,6 @@ Result<void> CheckLiveScene(World& world, ObjectHandle component) noexcept {
     return world.With<SceneComponent>(component, [](SceneComponent&) noexcept {});
 }
 
-// start(포함)부터 Outer 사슬이 파괴 대기 아닌 이 World Actor에 닿는지 본다(40장 40.13절 1 — 일반
-// 하위 객체의 자리). 사슬의 객체는 모두 살아 있어야 한다(Discard된 객체도 Outer는 읽힌다). 조회
-// 오류는 그 오류, 살아 있지 않은 객체·파괴 대기 Actor·Actor에 닿지 않는 사슬은 InvalidArgument다.
-Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept {
-    ObjectRegistry& objects = world.Objects();
-    ObjectHandle current = start;
-    while (!current.IsNull()) {
-        auto state = objects.InspectLifecycle(world.Access(), current);
-        if (!state) {
-            return Result<void>::Failure(state.Error());
-        }
-
-        if (state.Value() != ObjectLifecycle::Alive) {
-            return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (world.HasActor(current)) {
-            auto actorState = world.GetActorState(current);
-            if (!actorState) {
-                return Result<void>::Failure(actorState.Error());
-            }
-
-            return actorState.Value() == ActorState::PendingDestroy
-                       ? Result<void>::Failure(ErrorCode::InvalidArgument)
-                       : Result<void>::Success();
-        }
-
-        auto outer = objects.GetOuter(world.Access(), current);
-        if (!outer) {
-            return Result<void>::Failure(outer.Error());
-        }
-
-        current = outer.Value();
-    }
-
-    return Result<void>::Failure(ErrorCode::InvalidArgument);
-}
-
 // 일반 하위 객체 삭제 루트 하나를 검사한다(40.13절 1): 부분 트리에 장부 형 노드가 없고 선언
 // subobject가 아니며 자리가 Actor 아래다. nodes는 고쳐 쓰는 목록이다.
 Result<void> CheckSubobjectRoot(World& world, ObjectHandle object,
@@ -265,7 +229,7 @@ Result<void> CheckSubobjectRoot(World& world, ObjectHandle object,
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    return CheckSubobjectPlace(world, object);
+    return detail::CheckSubobjectPlace(world, object);
 }
 
 // object의 Outer 사슬(자신 제외)에 sorted(handle 순) 원소가 있는지다 — 한 삭제 루트가 다른 루트의
@@ -281,6 +245,38 @@ bool IsNestedIn(World& world, ObjectHandle object, Span<const ObjectHandle> sort
     }
 
     return false;
+}
+
+// roots 부분 트리 밖에서 그 안을 강한 참조로 가리키는 객체가 없는지 본다(기록 없는 일반 하위 객체
+// 삭제 — 40.13절 1). 있으면 Warning과 Unsupported, 찾기·할당 오류는 그 오류다.
+Result<void> CheckNoOutsideReferrers(Allocator& allocator, World& world,
+                                     Span<const ObjectHandle> roots) noexcept {
+    Array<ObjectHandle> doomed(allocator);
+    for (const ObjectHandle root : roots) {
+        if (auto collected = world.CollectSubtree(root, doomed); !collected) {
+            return collected;
+        }
+    }
+
+    algo::Sort(doomed.View(), &ObjectHandleLess);
+    Array<StrongReferrer> referrers(allocator);
+    if (auto found = world.Objects().FindStrongReferrers(world.Access(), doomed.View(), referrers);
+        !found) {
+        return found;
+    }
+
+    for (const StrongReferrer& referrer : referrers) {
+        if (algo::BinarySearch(doomed.View(), referrer.owner, &ObjectHandleLess) ==
+            algo::NotFound) {
+            Log::Warning(LogEditorBackend,
+                         "Object #{Owner} still references a subobject to delete; delete "
+                         "referenced subobjects inside a transaction so the references are cut",
+                         referrer.owner.slot);
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 // Actor에 루트가 없는지다(17.11절 c3 개정 20). Actor를 빌리지 못하면 거짓이다 — 그 오류는 이어지는
@@ -826,10 +822,13 @@ Result<void> DestroyActorsRecorded(TransactionHistory& history, World& world,
         MarkAttachmentNeighbors(history, world, actors);
         for (const ObjectHandle actor : actors) {
             if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+                history.RefreshAllPins();
                 return destroyed;
             }
         }
 
+        // 지운 Actor 아래 일반 하위 객체의 있음 고정을 놓는다(40.13절 3 — 자리가 없어졌다).
+        history.RefreshAllPins();
         return Result<void>::Success();
     }
 
@@ -1047,10 +1046,13 @@ Result<void> DestroyComponentsRecorded(TransactionHistory& history, World& world
 
         for (const ObjectHandle component : components) {
             if (auto destroyed = world.DestroyComponent(component); !destroyed) {
+                history.RefreshAllPins();
                 return destroyed;
             }
         }
 
+        // 지운 Component 아래 일반 하위 객체의 있음 고정을 놓는다(40.13절 3).
+        history.RefreshAllPins();
         return Result<void>::Success();
     }
 
@@ -1082,7 +1084,7 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
         return Result<ObjectHandle>::Failure(ErrorCode::Unsupported);
     }
 
-    if (auto placed = CheckSubobjectPlace(world, outer); !placed) {
+    if (auto placed = detail::CheckSubobjectPlace(world, outer); !placed) {
         return Result<ObjectHandle>::Failure(placed.Error());
     }
 
@@ -1093,16 +1095,29 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
         }
     }
 
-    // 만든 객체는 기록이 있음 고정으로 쥘 때까지 이 RootRef가 살린다.
+    // 만든 객체는 기록이 있음 고정으로 쥘 때까지 이 RootRef가 살린다. 형이 선언한 subobject도 같은
+    // 생성 트랜잭션에서 만든다(UE NewObject가 생성자에서 CreateDefaultSubobject를 부르는 것과 같다
+    // — SpawnActor·graph 복원과 같은 경로).
     RootRef<Object> created;
     {
         ObjectAccessScope scope(world.Access());
-        auto made = world.Objects().NewObject<Object>(world.Access(), type, outer, name);
+        ConstructionContext construction(world.Objects(), world.Access());
+        auto made = construction.Create<Object>(type, outer, name);
         if (!made) {
             return Result<ObjectHandle>::Failure(made.Error());
         }
 
-        created = Move(made.Value());
+        ObjectHandle parts[MaxClassSubobjects];
+        if (auto declared = construction.CreateDeclaredSubobjects(made.Value(), parts); !declared) {
+            return Result<ObjectHandle>::Failure(declared.Error());
+        }
+
+        auto committed = construction.Commit();
+        if (!committed) {
+            return Result<ObjectHandle>::Failure(committed.Error());
+        }
+
+        created = Move(committed.Value());
     }
 
     const ObjectHandle object = created.Handle();
@@ -1195,6 +1210,12 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
     }
 
     if (!entered.Value()) {
+        // 기록 없는 삭제는 바깥 참조를 끊을 기록이 없다 — 남기면 Discard된 handle을 가리키게 되므로
+        // 받지 않는다(40.13절 1).
+        if (auto outside = CheckNoOutsideReferrers(allocator, world, sorted.View()); !outside) {
+            return outside;
+        }
+
         Log::Warning(LogEditorBackend,
                      "{Count} subobject(s) were deleted outside a transaction; they cannot be "
                      "undone",
@@ -1202,12 +1223,23 @@ Result<void> DestroySubobjectsRecorded(TransactionHistory& history, World& world
         UnrecordedChange note(history);
         note.changed = true;
         history.MarkPackages(objects);
+        usize discardedCount = 0;
         for (const ObjectHandle object : objects) {
             if (auto discarded = world.Objects().Discard(world.Access(), object); !discarded) {
+                Log::Error(LogEditorBackend,
+                           "Subobject #{Slot} could not be deleted ({Error}); {Count} of {Total} "
+                           "were deleted",
+                           object.slot, ErrorCodeName(discarded.Error()), discardedCount,
+                           objects.Size());
+                history.RefreshAllPins();
                 return discarded;
             }
+
+            ++discardedCount;
         }
 
+        // 생성 기록의 있음 고정이 지운 루트를 쥐고 있으면 놓는다(40.13절 3).
+        history.RefreshAllPins();
         return Result<void>::Success();
     }
 

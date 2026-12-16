@@ -63,11 +63,12 @@ void ExecuteVolumetricCloudTrace(GraphPassContext& pass,
     }
 
     if (failed != nullptr) {
-        // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 추적 텍스처는 정해지지 않는다).
+        // 틀린 값을 조용히 쓰지 않는다(그래프마다 Error 한 번 — 추적 텍스처는 지운 "구름 없음"
+        // 값이다).
         if (platform::AtomicFetchAdd(record.failures, 1u) == 0) {
             Log::Error(LogRenderer,
                        "Renderer volumetric cloud tracing could not bind its {What}; the cloud "
-                       "is undefined this frame",
+                       "is not drawn this frame",
                        failed);
         }
 
@@ -224,11 +225,18 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         return ResultType::Failure(!color ? color.Error() : depth.Error());
     }
 
+    // 두 대상을 "구름 없음"((0, 0, 0, 1)·(65504, 65504))으로 지운다 — 묶기가 실패해 그리지 않으면
+    // 합성이 장면을 그대로 둔다(44.5b절 개정 421).
+    const float noDepthKm = static_cast<float>(VolumetricCloudNoDepthKm);
     const GraphTexture outputs[VolumetricCloudTraceTargetCount] = {color.Value(), depth.Value()};
-    for (const GraphTexture output : outputs) {
+    const graphics::ClearColor clears[VolumetricCloudTraceTargetCount] = {
+        graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f},
+        graphics::ClearColor{noDepthKm, noDepthKm, 0.0f, 0.0f}};
+    for (uint32 index = 0; index < VolumetricCloudTraceTargetCount; ++index) {
         GraphColorTarget target;
-        target.texture = output;
-        target.load = GraphLoadAction::DontCare;
+        target.texture = outputs[index];
+        target.load = GraphLoadAction::Clear;
+        target.clear = clears[index];
         accesses.ColorTarget(target);
     }
 

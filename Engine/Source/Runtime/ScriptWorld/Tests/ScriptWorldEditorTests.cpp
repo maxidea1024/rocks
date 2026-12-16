@@ -81,6 +81,11 @@ constexpr StringView Program = R"(class Marker : Actor {
 
 class Gadget : ScriptableComponent {
     var Charge: int = 1;
+
+    fn Prime() {
+        Log.Info("gadget");
+        Charge = 4;
+    }
 }
 )";
 
@@ -198,6 +203,7 @@ constexpr Guid StartedId{0, 0xe13};
 constexpr Guid TickedId{0, 0xe14};
 constexpr Guid AddedId{0, 0xe15};
 constexpr Guid LevelId{0, 0xe16};
+constexpr Guid ChargeId{0, 0xe17};
 // 편집 World를 돌리는 프레임 수다(Tick을 돌려도 hook이 없음을 본다).
 constexpr int EditorFrames = 3;
 // revisedTypes 할당 실패 시도의 상한이다(실패가 닿지 않는 시도에 이르면 멈춘다).
@@ -270,8 +276,19 @@ struct Fixture {
         }
 
         if (!init.IsEmpty()) {
-            auto& classes = const_cast<sparks::BytecodeModule*>(module)->classes;
-            classes[ClassNamed(*module, "Marker")].initializer = FunctionNamed(*module, init);
+            // 이름의 클래스 부분(`Gadget.Prime`이면 Gadget)의 `$init`을 바꾼다.
+            const usize dot = init.Find(".", StringComparison::CaseSensitive);
+            if (dot == StringView::NotFound) {
+                return FailWith("initializer", init);
+            }
+
+            const uint32 owner = ClassNamed(*module, init.SliceBytes(0, dot));
+            const uint32 method = FunctionNamed(*module, init);
+            if (owner == sparks::NoBytecodeIndex || method == sparks::NoBytecodeIndex) {
+                return FailWith("initializer", init);
+            }
+
+            const_cast<sparks::BytecodeModule*>(module)->classes[owner].initializer = method;
         }
 
         return session.AddModule(*module, reason) ? true : FailWith("module", reason.View());
@@ -582,6 +599,8 @@ TEST(ScriptWorld_UnboundWorldRefusesSparksObjects) {
     CHECK(logs.Contains("Sparks class Main.Gadget objects can only be made in the World its "
                         "script session is bound to"));
     CHECK(logs.Warnings() == 2);
+    // 거부는 Warning만 남긴다(사람이 만들려 한 결과 — f3c-D1, 32.111절 리뷰 N3).
+    CHECK(logs.Errors() == 0);
     fixture.End();
 
     fixture.world = Move(level);
@@ -682,6 +701,25 @@ TEST(ScriptWorld_EditorWorldRunsDeferredInit) {
     CHECK(fixture.Read(spawned.Value(), WokeId) == 0);
     REQUIRE(fixture.Frames());
     CHECK(fixture.Faults() == 0);
+    fixture.End();
+}
+
+// 캡처할 수 없는 Sparks Component(32.111절 리뷰 S1)도 편집 World에서 엔진 Actor에 붙이면 `$init`
+// 값을 갖는다(Component 경로의 Construct).
+TEST(ScriptWorld_EditorWorldRunsDeferredComponentInit) {
+    Logs logs;
+    Fixture fixture("Gadget.Prime");
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    auto plain = fixture.world->SpawnActor(ObjectTypeIdOf<Actor>());
+    REQUIRE(plain);
+    auto gadget = fixture.world->AddComponent(plain.Value(), GadgetType);
+    REQUIRE(gadget);
+    CHECK(fixture.Read(gadget.Value(), ChargeId) == 4);
+    REQUIRE(fixture.Frames());
+    CHECK(fixture.Faults() == 0);
+    CHECK(logs.Warnings() == 0);
     fixture.End();
 }
 
