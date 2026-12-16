@@ -176,6 +176,19 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
     return supported;
 }
 
+bool PlumeScriptTranslator::DefaultPinHidden(Name key,
+                                             const PlumeCompileVariable* variable) const noexcept {
+    // UE SynchronizeDefaultInputPin: 엔진 이름은 늘 숨고(418–423), 그래프 표의 원래 모드가
+    // Binding·FailIfPreviouslyNotSet이면 숨는다(448–454).
+    NameLease keyLease;
+    if (ModeNamespaceIs(NameText(key, keyLease), TranslatorEngineNamespace)) {
+        return true;
+    }
+
+    return variable != nullptr && (variable->mode == PlumeDefaultMode::Binding ||
+                                   variable->mode == PlumeDefaultMode::FailIfPreviouslyNotSet);
+}
+
 uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
                                         const PlumeCompileVariable& variable, Name name,
                                         PlumeTypeId type, uint32 head, Guid id, Name pin) noexcept {

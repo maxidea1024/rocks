@@ -22,8 +22,9 @@ constexpr StringView EngineScriptMissingFolder = "SourceArt/Plume/Missing";
 constexpr StringView EngineScriptSourceExtension = ".rplumescript";
 constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 // 엔진 원본 전체의 호출 노드 수다(Bool 1 + Unit Vector 8 + Transform Vector·Position 각 1 + Gravity
-// 1 + Make Quaternion From 3 Basis Vectors 1 + Transform Stack Rotation 37).
-constexpr usize EngineScriptCallNodes = 50;
+// 1 + Make Quaternion From 3 Basis Vectors 1 + Transform Stack Rotation 37 + Normalize Distance
+// Range 2 + Distance Based Falloff 1 + Calculate Random Point In Cone Sphere Intersection 10).
+constexpr usize EngineScriptCallNodes = 63;
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
