@@ -1,6 +1,6 @@
 # Rocks 천 시뮬레이션(Cloth) 상세 설계
 
-기준일: 2026-12-17, 개정 74(CX7c2b2 리뷰 반영 — UE 뼈 body별 결과, `overlapPerBody`, 13.4.9절. 개정 73은 CX7c2b2 skeletal body 세부, 개정 72는 CX7c2b를 weld·skeletal body로 나눔과 weld 세부, 개정 71은 CX7c2a 구현 맞춤, 개정 70은 CX7c2 세부, 개정 69는 CX7c1 구현 맞춤, 개정 68은 CX7c 세부, 개정 67은 CX7b2 worker·합류, 개정 66은 CX7b1b2b `SetClothTeleportMode`·bounds 세부, 개정 65는 CX7b1b2를 인스턴스·HardReset·bounds로 나눔·최대 물리 delta는 물리 장면 접점으로, 개정 64는 CX7b1b를 판정·인스턴스로 나눔, 개정 63은 CX7b1을 기반·컴포넌트로 나눔·로드 사본의 천 몫, 개정 62는 CX5 리뷰 반영, 개정 61은 CX6b2 리뷰 반영, 개정 60은 CX7b 세부. 개정 이력은 6.7절).
+기준일: 2026-12-17, 개정 75(CX7d leader pose·렌더 값 세부, 13.5절. 개정 74는 CX7c2b2 리뷰 반영 — UE 뼈 body별 결과, `overlapPerBody`, 개정 73은 CX7c2b2 skeletal body 세부, 개정 72는 CX7c2b를 weld·skeletal body로 나눔과 weld 세부, 개정 71은 CX7c2a 구현 맞춤, 개정 70은 CX7c2 세부, 개정 69는 CX7c1 구현 맞춤, 개정 68은 CX7c 세부, 개정 67은 CX7b2 worker·합류, 개정 66은 CX7b1b2b `SetClothTeleportMode`·bounds 세부, 개정 65는 CX7b1b2를 인스턴스·HardReset·bounds로 나눔·최대 물리 delta는 물리 장면 접점으로, 개정 64는 CX7b1b를 판정·인스턴스로 나눔, 개정 63은 CX7b1을 기반·컴포넌트로 나눔·로드 사본의 천 몫, 개정 62는 CX5 리뷰 반영, 개정 61은 CX6b2 리뷰 반영, 개정 60은 CX7b 세부. 개정 이력은 6.7절).
 
 이 문서 묶음은 skeletal mesh에 붙는 천 시뮬레이션의 상세 설계다. UE 5.8.4의 skeletal mesh clothing(런타임 `ClothingSystemRuntimeInterface`·`ClothingSystemRuntimeCommon` 모듈과 기본 켜짐 플러그인 `ChaosCloth`)과 같은 기능을 들인다. 사용자 결정(2026-12-15 "cloth 스펙 써"): 스펙은 지금 쓰고, 구현 시작은 계획 순서(전체 구현 계획 15.1·33.2절 — M8/M9, 고급 cloth P3)를 따른다(6.1절).
 
