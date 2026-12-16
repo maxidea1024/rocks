@@ -369,6 +369,8 @@ void World::NotifyWorldSettingsIfChanged() noexcept {
 
     const ObjectHandle previous = notifiedWorldSettings_;
     notifiedWorldSettings_ = current;
+    // listener가 새 값을 보도록 알리기 전에 다시 읽는다(3.4.2절 1항 — 정리 중에도 읽는다).
+    RefreshWorldSettingsValues();
     // 전체 정리 중에는 알리지 않는다(2.7절 — 모든 Actor가 함께 정리된다).
     if (state_ == WorldState::EndingPlay || state_ == WorldState::TearingDown) {
         return;

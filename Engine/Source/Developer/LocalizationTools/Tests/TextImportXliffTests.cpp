@@ -265,7 +265,7 @@ TEST(TextImport_XliffUnitRefusals) {
     CHECK(ImportXliff(scratch, root, "--apply", captured) == TextImportCommandFailed);
     const StringView lines[] = {
         "ko.xlf:4:1: error: the trans-unit has no id (text key)\n",
-        "ko.xlf:5:1: error: id 'bad key' is not a text key or a metadata text id\n",
+        "ko.xlf:5:1: error: id 'bad key' is not a text key or a text id in the standard form\n",
         "ko.xlf:6:1: error: the trans-unit of text 'Alpha.None' needs one source and at most one "
         "target\n",
         "ko.xlf:7:1: error: the trans-unit of text 'Alpha.Twice' needs one source and at most one "

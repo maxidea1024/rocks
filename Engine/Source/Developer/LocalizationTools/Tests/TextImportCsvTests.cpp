@@ -279,7 +279,7 @@ TEST(TextImport_CsvRowRefusals) {
     CHECK(ImportCsv(scratch, root, "--apply", captured) == TextImportCommandFailed);
     const StringView lines[] = {
         "ko.csv:4:1: error: the row has no key\n",
-        "ko.csv:5:1: error: key 'bad key' is not a text key or a metadata text id\n",
+        "ko.csv:5:1: error: key 'bad key' is not a text key or a text id in the standard form\n",
         "ko.csv:6:1: error: the row of text 'Alpha.Hello' has more cells than the header row\n",
         "ko.csv:7:1: error: text 'Common.Ok' is in the file more than once\n",
         "ko.csv:8:1: error: text 'Common.Ok' is in the file more than once\n",

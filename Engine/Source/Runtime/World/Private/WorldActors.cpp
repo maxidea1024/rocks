@@ -1423,6 +1423,11 @@ void World::DestroyAllActors(EndPlayReason reason) noexcept {
     }
 
     worldSettingsTeardown_ = teardown;
+    // 설정이 모두 정리됐으므로 값을 다시 읽는다(Docs/Design/WorldSettings 3.4.2절 5항 — 유효 것이
+    // 없어 기본값). 전체 정리는 listener에 알리지 않는다(2.7절). 초기화 실패 되돌림은 Initialized
+    // 상태라 알림 함수를 거치지 않고 직접 맞춘다.
+    notifiedWorldSettings_ = WorldSettingsActor();
+    RefreshWorldSettingsValues();
 }
 
 bool World::JoinsCluster(ConstructionContext& transaction, ObjectHandle object) noexcept {
