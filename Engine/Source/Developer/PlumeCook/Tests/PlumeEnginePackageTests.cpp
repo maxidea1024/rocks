@@ -53,7 +53,8 @@ constexpr ContextId EnginePackageRegistryContext{0x504c554d4550414bull, 1};
 struct EnginePackageEnv {
     EnginePackageEnv() noexcept : types(allocator), modules(types, allocator), names(allocator) {
         registered = names.Initialize().IsOk() && RegisterAssetRuntimeTypes(modules).IsOk() &&
-                     nodegraph::RegisterNodeGraphTypes(modules).IsOk() && RegisterPlumeTypes(modules).IsOk();
+                     nodegraph::RegisterNodeGraphTypes(modules).IsOk() &&
+                     RegisterPlumeTypes(modules).IsOk();
         RegistryOptions options;
         options.names = &names;
         options.policy.packageNativeType = NativeTypeKey<Package>();
@@ -166,13 +167,27 @@ void EnginePackageFieldsCovered(TypeRegistry& types) noexcept {
 }
 
 // 패키지 Summary의 타입 판이 모두 지금 등록 판과 같고 커스텀 버전이 없다(엔진 Plume 패키지는
-// 커스텀 버전을 쓰지 않는다 — 판이 오르면 asset-import로 다시 만든다, 6.12.13절).
-void EnginePackageVersionsCurrent(TypeRegistry& types, const PackageContents& contents) noexcept {
+// 커스텀 버전을 쓰지 않는다 — 실린 타입(NodeGraph·AssetRuntime 포함)의 판이 오르면 asset-import로
+// 다시 만든다, 6.12.13절). 어긋나면 타입 이름·두 판·다시 만드는 명령을 실패 메시지로 남긴다.
+void EnginePackageVersionsCurrent(TypeRegistry& types, const PackageContents& contents,
+                                  const PlumeEngineScriptEntry& entry) noexcept {
     CHECK(!contents.summary.types.IsEmpty());
     for (const PackageTypeVersion& row : contents.summary.types) {
         auto lease = types.Acquire(row.type);
         CHECK(static_cast<bool>(lease));
-        CHECK(!lease || lease.Value().Schema().version == row.version);
+        if (!lease || lease.Value().Schema().version == row.version) {
+            continue;
+        }
+
+        const TypeSchema& schema = lease.Value().Schema();
+        SystemAllocator allocator;
+        StringBuilder<> message(allocator);
+        message.AppendFormat(
+            "Engine package {} stores type {} at schema version {} but the registered version is "
+            "{}; rebuild it from the repository root with: asset-import {} Engine/{} --asset-id={}",
+            entry.packagePath, StringView(schema.name.Data(), schema.name.Size()), row.version,
+            schema.version, entry.packagePath, entry.sourcePath, entry.id);
+        test::RecordFailure(message.CString(), __FILE__, __LINE__);
     }
 
     CHECK(contents.summary.customVersions.IsEmpty());
@@ -248,11 +263,10 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
     REQUIRE(static_cast<bool>(state.Prepare(Move(bytes), &failure)));
     CHECK(!state.IsReadOnly());
     CHECK(state.Id() == entry.id);
-    EnginePackageVersionsCurrent(env.types, state.Contents());
-    EnginePackageFieldsCovered(env.types);
+    EnginePackageVersionsCurrent(env.types, state.Contents(), entry);
 
-    // 가져오기 기록: 지금 임포터 이름·판, 원본 하나(Engine 루트 상대 경로 = 표), 그 크기·해시가 지금
-    // 원본과 같음.
+    // 가져오기 기록: 지금 임포터 이름·판, 원본 하나(Engine 루트 상대 경로 = 표), 그 크기·해시가
+    // 지금 원본과 같음.
     REQUIRE(!state.Contents().importRecord.IsEmpty());
     auto record = ReadImportRecord(env.allocator, entry.id, state.Contents().importRecord);
     REQUIRE(static_cast<bool>(record));
@@ -278,16 +292,16 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
     ConstructionContext transaction(*env.registry, env.registry->OwnerAccess());
     PackageLoadState* states[] = {&state};
     ObjectHandle packages[1];
-    REQUIRE(static_cast<bool>(InstantiatePackages(transaction, states, nullptr, packages, &failure)));
+    REQUIRE(
+        static_cast<bool>(InstantiatePackages(transaction, states, nullptr, packages, &failure)));
     RootRef<Object> roots[1];
     REQUIRE(static_cast<bool>(transaction.Commit(packages, roots)));
-    auto representative =
-        env.registry->FindChild(env.registry->OwnerAccess(), packages[0], "");
+    auto representative = env.registry->FindChild(env.registry->OwnerAccess(), packages[0], "");
     REQUIRE(static_cast<bool>(representative));
     ObjectHandle versionHandle{};
     {
-        auto script = env.registry->Resolve<PlumeScript>(env.registry->OwnerAccess(),
-                                                          representative.Value());
+        auto script =
+            env.registry->Resolve<PlumeScript>(env.registry->OwnerAccess(), representative.Value());
         REQUIRE(static_cast<bool>(script));
         auto value = script.Value().Get();
         REQUIRE(static_cast<bool>(value));
@@ -312,8 +326,8 @@ void EnginePackageCheck(const PlumeEngineScriptEntry& entry, ModuleBench& bench,
     EnginePackageVersionSame(*loaded.Value(), env.names, bench.Version(index), bench.env.names);
     String stored(env.allocator);
     String fresh(env.allocator);
-    REQUIRE(EnginePackageGraphText(env.allocator, env.names, *env.registry, *loaded.Value(),
-                                   stored));
+    REQUIRE(
+        EnginePackageGraphText(env.allocator, env.names, *env.registry, *loaded.Value(), stored));
     REQUIRE(EnginePackageGraphText(bench.env.allocator, bench.env.names, bench.env.objects,
                                    bench.Version(index), fresh));
     CHECK(stored.View() == fresh.View());
@@ -349,6 +363,14 @@ TEST(PlumeCook_EnginePackagesCurrent) {
     for (usize index = 0; index < bench.Count(); ++index) {
         EnginePackageCheck(PlumeEngineScripts[index], bench, index);
     }
+}
+
+// 패키지 대조가 비교하는 칸 수가 지금 스키마 자기 필드 수와 같다(칸을 더하면 비교도 더하게 —
+// 패키지와 무관해 한 번만 돈다).
+TEST(PlumeCook_EnginePackageFieldsCovered) {
+    EnginePackageEnv env;
+    REQUIRE(env.Ready());
+    EnginePackageFieldsCovered(env.types);
 }
 
 // 패키지 경로가 /Engine/ mount 밖이면 저장소 파일 경로를 만들지 않는다.
