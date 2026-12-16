@@ -89,6 +89,9 @@ constexpr int32 OpsMergedWeightFailed = -1;
 constexpr usize OpsCreateRecordsPerComponent = 1;
 // 진행 중 편집을 시작하지 않는다.
 constexpr usize OpsNeverBusy = NumericLimits<usize>::Max();
+// Create 이름 규칙 시험의 만들기 수와 대소문자만 다른 이름을 요청한 차례다.
+constexpr usize OpsCreateSteps = 5;
+constexpr usize OpsCaseOnlyStep = 2;
 
 constexpr Guid OpsTerrainGuid() noexcept {
     return Guid{OpsTerrainHigh, 1};
@@ -420,9 +423,10 @@ struct OpsRecordedEntry {
 };
 
 // layer 항목 기록을 사본으로 모으는 sink다. failAt번째 기록(0부터)에서 Cancelled를 내고, 예산은
-// budget이다. 구조 함수는 기본 구현(NewObject·Discard)을 부르고 수를 세며, failCreate·
-// failDestroy면 Cancelled다. busyAfter번째 기록을 받은 뒤 busyTarget 필드 busyField의
-// InteractiveEdit를 시작해 뒤 EditObjects가 Busy가 되게 한다(목록 쓰기 실패 주입).
+// budget이다. 구조 함수는 기본 구현(생성·Discard)을 부르고 수를 세며, failCreate·failDestroy면
+// Cancelled다. 없애기는 에디터 sink처럼 GC 안전 지점이 아니면 Busy다. busyAfter번째 기록을 받은 뒤
+// busyTarget 필드 busyField의 InteractiveEdit를 시작해 뒤 EditObjects가 Busy가 되게 한다(목록 쓰기
+// 실패 주입).
 class OpsRecordingSink final : public TerrainChangeSink {
 public:
     Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
@@ -483,6 +487,12 @@ public:
         destroys += objects.Size();
         if (failDestroy) {
             return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+
+        // 에디터 sink(Strata DestroySubobjectsRecorded)처럼 GC 안전 지점을 먼저 본다(component
+        // Borrow를 쥔 채 부르면 Busy).
+        if (auto safe = world.Objects().CheckCollectSafepoint(world.Access()); !safe) {
+            return safe;
         }
 
         return TerrainChangeSink::DestroySubobjects(world, objects);
@@ -1935,7 +1945,7 @@ TEST(Terrain_EditLayerOpsCreateRefusals) {
 
     refused(CreateTerrainEditLayer(world, scene.owner, ObjectTypeIdOf<TerrainSplineLayer>(), Name{},
                                    settings, sink),
-            "Cannot create layer of type ",
+            "Cannot create layer of type TerrainSplineLayer : ",
             " : 1 layer of this type already exists and only 1 is allowed (terrain ");
     settings.maxNumberOfLayers = static_cast<int32>(OpsLayerCount);
     refused(CreateTerrainEditLayer(world, scene.owner, ObjectTypeIdOf<TerrainStandardLayer>(),
@@ -1982,9 +1992,10 @@ TEST(Terrain_EditLayerOpsCreateRefusals) {
 }
 
 // Create는 맨 위에 layer를 붙이고 주인·region component 모두에 중립 항목을 넣는다. 이름은 UE
-// GenerateUniqueLayerName(None이면 "Layer1", 빈 이름은 그대로, 대소문자만 다른 이름은 번호),
-// 객체 이름은 `<형 이름>_<n>`이다. component마다 Added(자리 = 끝, added null)를 기록하고 병합은
-// 예약하지 않는다. 기록을 되돌리면 항목이 빠지고 다시 적용하면 중립 항목이 들어간다.
+// GenerateUniqueLayerName(None이면 "Layer1", 같은 이름이 없는 요청 이름은 그대로, 대소문자만 다른
+// 이름은 번호, 번호 붙은 이름 "Layer_3"은 글 뒤에 번호 "Layer_31"), 객체 이름은 `<형
+// 조각>_<n>`이다. component마다 Added(자리 = 끝, added null)를 기록하고 병합은 예약하지 않는다.
+// 기록을 되돌리면 항목이 빠지고 다시 적용하면 중립 항목이 들어간다.
 TEST(Terrain_EditLayerOpsCreate) {
     OpsScene scene(OpsLayerCount, false, true);
     REQUIRE(scene.ready);
@@ -2000,14 +2011,16 @@ TEST(Terrain_EditLayerOpsCreate) {
         const char* objectName;
     };
 
-    const Expected expected[] = {
+    const Expected expected[OpsCreateSteps] = {
         {Name{}, "Layer1", "TerrainStandardLayer_0"},
         {scene.fixture.Intern("Layer"), "Layer", "TerrainStandardLayer_1"},
         {scene.fixture.Intern("layer"), "layer2", "TerrainStandardLayer_2"},
+        {scene.fixture.Intern("Layer_3"), "Layer_3", "TerrainStandardLayer_3"},
+        {scene.fixture.Intern("Layer_3"), "Layer_31", "TerrainStandardLayer_4"},
     };
-    Guid created[sizeof(expected) / sizeof(expected[0])] = {};
+    Guid created[OpsCreateSteps] = {};
     usize layerCount = OpsLayerCount;
-    for (usize step = 0; step < sizeof(expected) / sizeof(expected[0]); ++step) {
+    for (usize step = 0; step < OpsCreateSteps; ++step) {
         const usize recorded = sink.entries.Size();
         auto made = CreateTerrainEditLayer(world, scene.owner, standard, expected[step].requested,
                                            settings, sink);
@@ -2048,10 +2061,12 @@ TEST(Terrain_EditLayerOpsCreate) {
         ++layerCount;
     }
 
-    // "Layer1"은 대소문자 무시로 "layer1"과 같아 세 번째가 "layer2"다(Name 비교).
-    CHECK(scene.fixture.Intern("LAYER2") ==
-          scene.fixture.Intern(expected[sizeof(expected) / sizeof(expected[0]) - 1].layerName));
-    CHECK(sink.creates == sizeof(expected) / sizeof(expected[0]));
+    // "Layer1"은 대소문자 무시로 "layer1"과 같아 "layer"는 "layer2"다(Name 비교 — "Layer2"와 같다).
+    const Name caseOnly = scene.fixture.Intern("Layer2");
+    CHECK(world.With<TerrainEditLayer>(
+        OpsFindLayer(world, scene.owner, created[OpsCaseOnlyStep]),
+        [&](TerrainEditLayer& value) noexcept { CHECK(value.name == caseOnly); }));
+    CHECK(sink.creates == OpsCreateSteps);
     CHECK(sink.destroys == 0);
     CHECK(sink.rectChanges == 0);
     CHECK(!scene.HasMerge());
@@ -2170,6 +2185,22 @@ TEST(Terrain_EditLayerOpsDelete) {
     OpsRecordingSink small;
     small.budget = 1;
     REQUIRE(DeleteTerrainEditLayer(world, scene.owner, base, small));
+    scene.Order(order);
+    REQUIRE(order.Size() == 1);
+    CHECK(order[0] == splines);
+    REQUIRE(small.entries.Size() == OpsClearComponents);
+    for (const OpsRecordedEntry& entry : small.entries) {
+        CHECK(entry.layerGuid == base);
+        CHECK(entry.change == TerrainLayerEntryChange::Removed);
+        CHECK(entry.position == OpsBase);
+    }
+
+    for (const ObjectHandle component : components) {
+        const OpsFoundEntry found = OpsEntryOf(world, component, splines);
+        REQUIRE(found.found);
+        CHECK(found.position == 0);
+    }
+
     CHECK(scene.logs.ToolWarnings() == 2);
     CHECK(scene.logs.LastToolWarning().Contains(StringView("more than the undo budget of 1 bytes"),
                                                 StringComparison::CaseSensitive));
@@ -2379,12 +2410,13 @@ TEST(Terrain_EditLayerOpsCreateDeleteBrokenSource) {
         auto created = CreateTerrainEditLayer(world, scene.owner, standard, Name{}, settings, sink);
         REQUIRE(!created);
         CHECK(created.Error() == ErrorCode::InvalidArgument);
-        CHECK(scene.logs.ToolErrors() >= 1);
+        // 묶음 열기의 component Error와 조작의 Error 둘이다.
+        CHECK(scene.logs.ToolErrors() == 2);
         const uint32 errors = scene.logs.ToolErrors();
         auto deleted = DeleteTerrainEditLayer(world, scene.owner, upper, sink);
         REQUIRE(!deleted);
         CHECK(deleted.Error() == ErrorCode::InvalidArgument);
-        CHECK(scene.logs.ToolErrors() > errors);
+        CHECK(scene.logs.ToolErrors() == errors + 2);
         CHECK(sink.entries.IsEmpty());
         CHECK(sink.creates == 0);
         CHECK(sink.destroys == 0);
@@ -2409,7 +2441,7 @@ TEST(Terrain_EditLayerOpsCreateDeleteBrokenSource) {
         OpsRecordingSink sink;
         auto deleted = DeleteTerrainEditLayer(world, scene.owner, upper, sink);
         REQUIRE(!deleted);
-        CHECK(scene.logs.ToolErrors() >= 1);
+        CHECK(scene.logs.ToolErrors() == 1);
         CHECK(sink.entries.IsEmpty());
         CHECK(sink.destroys == 0);
         OpsCheckUnchanged(scene, order, OpsLayerCount, OpsLayerCount - 1);
