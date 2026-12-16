@@ -3,6 +3,8 @@
 #include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/File.h>
+#include <Platform/Memory.h>
 #include <TestSupport/Test.h>
 #include <UiSampleContent/SandboxHud.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
@@ -17,7 +19,8 @@
 // ui-sample-content 명령 시험이다(Docs/Design/UiToolkit/51-Ut5Completion.ko.md 51.5절 "Sandbox
 // HUD"): 새 프로젝트에 HUD 패키지를 쓰고 `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리(Widget
 // 종류·이름· slot 배치·틀 색·진행 값·채움 색)가 메모리에서 BuildSandboxHud로 지은 것과 같다. 같은
-// 경로에 다시 부르면 DuplicatePath 1, --replace면 같은 id로 다시 쓴다. 사용법 위반은 2와
+// 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다. --replace는 원본을 휴지통으로 옮겨
+// 같은 id로 다시 쓰고(편집해 둔 값이 기준으로 돌아온다) 휴지통 파일을 지운다. 사용법 위반은 2와
 // 사용법이다.
 using namespace rocks;
 namespace ui_sample_content_tests_file {
@@ -39,6 +42,13 @@ constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
 // HUD Widget 수다(canvas 하나, 틀 둘, 막대 둘, 조준선 둘).
 constexpr usize HudWidgetCount = 7;
 // 기준 트리 Registry 문맥이다.
+// BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
+constexpr float HudHealthValue = 0.72f;
+constexpr float HudEnergyValue = 0.45f;
+// --replace 시험이 패키지에 미리 써 두는 체력 값이다.
+constexpr float HudEditedHealthValue = 0.1f;
+// --replace 휴지통 파일이다(Saved/UiSampleContent/Trash/<AssetId>.rasset).
+constexpr StringView HudTrashDirectory = "Saved/UiSampleContent/Trash";
 constexpr ContextId HudReferenceContext{0x5553433154535431ull, 1};
 
 struct SampleRun {
@@ -69,6 +79,9 @@ struct HudFacts {
     CanvasSlot slots[HudBorderCount]{};
     float values[HudBarCount]{};
     LinearColor fills[HudBarCount]{};
+    // 저장한 막대 모양이다(styled가 false면 정하지 않음).
+    bool styled[HudBarCount]{};
+    WidgetProgressBarStyle styles[HudBarCount]{};
     // 막대가 제 틀의 내용인지다.
     bool barInFrame[HudBarCount]{};
 };
@@ -135,11 +148,69 @@ bool ReadHudFacts(ObjectRegistry& objects, ObjectHandle asset, HudFacts& out) no
 
         out.values[index] = bar.Value().Get().Value()->Value();
         out.fills[index] = bar.Value().Get().Value()->FillColor();
+        const auto& style = bar.Value().Get().Value()->GetWidgetStyle();
+        out.styled[index] = style.HasValue();
+        if (style) {
+            out.styles[index] = *style;
+        }
+
         auto content = frame.Value().Get().Value()->GetContent(objects);
         out.barInFrame[index] = content && content.Value() == barHandle;
     }
 
     return true;
+}
+
+// 프로젝트 파일 byte를 읽는다(없거나 못 읽으면 false).
+bool ReadSceneFile(CommandScene& scene, StringView relative, Array<uint8>& out) noexcept {
+    char path[512] = {};
+    FixedStringBuilder builder{Span<char>(path)};
+    if (!builder.TryAppendFormat("{}/{}", scene.root.Root(), relative)) {
+        return false;
+    }
+
+    platform::File file;
+    uint64 bytes = 0;
+    if (!file.Open(platform::PhysicalFileSystem(), builder.View().Data(),
+                   builder.View().ByteCount(), platform::FileOpenMode::ReadExisting) ||
+        !file.Size(bytes) || !out.TryResize(static_cast<usize>(bytes))) {
+        return false;
+    }
+
+    return static_cast<bool>(file.ReadExact(out.Data(), out.Size()).status) &&
+           static_cast<bool>(file.Close());
+}
+
+// 저장된 HUD의 체력 막대 값을 value로 바꿔 저장한다(--replace가 다시 쓰는지 보려고).
+void EditSavedHealthValue(Allocator& allocator, SampleRun& run, StringView project,
+                          float value) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", project, {}, {}, true, session,
+                        failure));
+    EditorPackageSet& set = session.service->Packages();
+    auto package = set.Open(SandboxHudAssetId);
+    REQUIRE(package);
+    ObjectRegistry& objects = set.Registry();
+    {
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto asset = objects.FindChild(access, package.Value(), StringView());
+        REQUIRE(asset);
+        auto widgetAsset = objects.Resolve<WidgetAsset>(access, asset.Value());
+        REQUIRE(widgetAsset);
+        auto tree = objects.Resolve<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        const ObjectHandle barHandle =
+            FindHudWidget(objects, *tree.Value().Get().Value(), HudBarNames[0]);
+        auto bar = objects.ResolveForWrite<ProgressBarWidget>(access, barHandle);
+        REQUIRE(bar);
+        REQUIRE(bar.Value().Get().Value()->SetValue(value));
+    }
+
+    REQUIRE(set.MarkDirty(SandboxHudAssetId));
+    REQUIRE(set.Save(SandboxHudAssetId, session.lock, EditorSaveOptions{}, &session.warnings));
 }
 
 // 메모리에서 지은 기준 HUD와 다시 연 패키지를 비교한다(종류·이름·배치·색·값).
@@ -167,6 +238,17 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
     CHECK(expected.slots[0].offset.y < expected.slots[1].offset.y);
     CHECK(expected.slots[0].anchorMin == Vec2(0, 1) && expected.slots[1].anchorMin == Vec2(0, 1));
     CHECK(expected.barInFrame[0] && expected.barInFrame[1]);
+    // 기준 값이 상수와 같다: 체력 빨강 계열·기운 파랑 계열.
+    CHECK(expected.values[0] == HudHealthValue);
+    CHECK(expected.values[1] == HudEnergyValue);
+    CHECK(expected.fills[0].r > expected.fills[0].g && expected.fills[0].r > expected.fills[0].b);
+    CHECK(expected.fills[1].b > expected.fills[1].r && expected.fills[1].b > expected.fills[1].g);
+    // 채움은 흰 단색이라 채움 색이 그대로 나온다(51.5절 "Widget 스타일 저장").
+    for (usize index = 0; index < HudBarCount; ++index) {
+        CHECK(expected.styled[index]);
+        CHECK(expected.styles[index].fillImage.tint == LinearColor(1, 1, 1, 1));
+        CHECK(expected.styles[index].fillImage.drawAs == WidgetBrushDrawType::Image);
+    }
 
     EditSession session(run.context);
     Result<int32> failure = Result<int32>::Success(1);
@@ -191,6 +273,8 @@ void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noe
     for (usize index = 0; index < HudBarCount; ++index) {
         CHECK(actual.values[index] == expected.values[index]);
         CHECK(actual.fills[index] == expected.fills[index]);
+        CHECK(actual.styled[index]);
+        CHECK(actual.styles[index] == expected.styles[index]);
         CHECK(actual.barInFrame[index]);
     }
 }
@@ -217,17 +301,28 @@ TEST(UiSampleContent_WritesSandboxHud) {
     CHECK(run.captured.error.IsEmpty());
     CHECK(scene.Exists("Content/Ui/W_SandboxHud.rasset"));
     CheckSavedHud(allocator, run, scene.root.Root());
+    Array<uint8> before(allocator);
+    REQUIRE(ReadSceneFile(scene, "Content/Ui/W_SandboxHud.rasset", before));
 
     CHECK(run.Call(write) == 1);
     CHECK(StringView(run.captured.error.View())
               .StartsWith("ui-sample-content: DuplicatePath: /Game/Ui/W_SandboxHud: "));
     CHECK(run.captured.out.IsEmpty());
+    Array<uint8> after(allocator);
+    REQUIRE(ReadSceneFile(scene, "Content/Ui/W_SandboxHud.rasset", after));
+    CHECK(before.Size() == after.Size() &&
+          platform::MemoryCompare(before.Data(), after.Data(), before.Size()) == 0);
 
+    EditSavedHealthValue(allocator, run, scene.root.Root(), HudEditedHealthValue);
     const StringView replace[] = {"--replace", projectOption.View()};
     CHECK(run.Call(replace) == 0);
     CHECK(StringView(run.captured.out.View()) == line.View());
     CHECK(run.captured.error.IsEmpty());
     CheckSavedHud(allocator, run, scene.root.Root());
+    char trash[256] = {};
+    FixedStringBuilder trashFile{Span<char>(trash)};
+    REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
+    CHECK(!scene.Exists(trashFile.View()));
 }
 
 // --replace는 경로가 비어 있으면 그냥 쓴다.
