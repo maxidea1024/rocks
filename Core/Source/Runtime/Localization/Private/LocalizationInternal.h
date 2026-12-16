@@ -111,6 +111,14 @@ struct CatalogData {
     String translations;
 };
 
+// snapshot의 데이터를 모듈 안 코드(이진 catalog 쓰기 — CatalogBinary.cpp)가 읽는 통로다.
+struct CatalogAccess {
+    // invalid snapshot은 nullptr이다. 반환 pointer는 snapshot이 살아 있는 동안 유효하다.
+    static const CatalogData* Data(const CatalogSnapshot& snapshot) noexcept {
+        return snapshot.data_;
+    }
+};
+
 // 해석 문맥의 데이터다(TextContext.cpp). 만든 뒤 바뀌지 않는다. 원문 문맥(immortal)은 참조
 // 계수를 쓰지 않고 해제하지 않는다(프로세스 끝까지 산다).
 struct TextContextData {

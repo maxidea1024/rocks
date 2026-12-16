@@ -56,6 +56,12 @@ TypeRegistry::Record* TypeRegistry::FindLocked(TypeId type) const noexcept {
     return found != nullptr ? *found : nullptr;
 }
 
+TypeRegistry::Record* TypeRegistry::FindVisibleLocked(TypeId type) const noexcept {
+    Record* record = FindLocked(type);
+    return record != nullptr && HasFlag(record->schema.flags, TypeFlags::PropertyBag) ? nullptr
+                                                                                      : record;
+}
+
 TypeRegistry::Record* TypeRegistry::FindNativeLocked(const void* nativeType,
                                                      TypeKind kind) const noexcept {
     Record* const* found = byNative_.Find(NativeIndexKey{nativeType, kind});
@@ -183,7 +189,7 @@ Result<TypeLease> TypeRegistry::Acquire(TypeId type) noexcept {
         return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
     }
 
-    Record* record = FindLocked(type);
+    Record* record = FindVisibleLocked(type);
     if (record == nullptr) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
@@ -202,7 +208,7 @@ Result<TypeLease> TypeRegistry::AcquireReferenceTarget(TypeId type) noexcept {
         return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
     }
 
-    Record* record = FindLocked(type);
+    Record* record = FindVisibleLocked(type);
     if (record == nullptr) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
@@ -224,9 +230,9 @@ Result<TypeLease> TypeRegistry::AcquireValueType(TypeId type, TypeKind kind) noe
         return Result<TypeLease>::Failure(ErrorCode::ShuttingDown);
     }
 
-    Record* record = FindLocked(type);
     // 묶음 struct는 숨김이다(배치 표만 AcquirePropertyBagStruct로 연다 — SRD13).
-    if (record == nullptr || HasFlag(record->schema.flags, TypeFlags::PropertyBag)) {
+    Record* record = FindVisibleLocked(type);
+    if (record == nullptr) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
 
@@ -264,7 +270,8 @@ Result<TypeLease> TypeRegistry::AcquireStructByNative(const void* nativeType) no
 
     // 등록이 struct native 키를 유일하게 하므로 색인의 레코드가 답이다.
     Record* record = FindNativeLocked(nativeType, TypeKind::Struct);
-    if (record == nullptr) {
+    // 묶음 struct(native 키 = 배치 주소)는 숨김이다(SRD13).
+    if (record == nullptr || HasFlag(record->schema.flags, TypeFlags::PropertyBag)) {
         return Result<TypeLease>::Failure(ErrorCode::NotFound);
     }
 

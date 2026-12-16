@@ -90,6 +90,28 @@ Result<CatalogSnapshot> CatalogSnapshot::Clone() const noexcept {
     return Result<CatalogSnapshot>::Success(CatalogSnapshot(data_));
 }
 
+Result<CatalogSnapshot> CatalogSnapshot::Allocate(StringView culture, uint64 revision) noexcept {
+    Allocator& allocator = detail::CurrentTextAllocator();
+    auto memory = allocator.Allocate(sizeof(detail::CatalogData), alignof(detail::CatalogData));
+    if (!memory) {
+        return Result<CatalogSnapshot>::Failure(memory.Error());
+    }
+
+    if (!memory.Value()) {
+        platform::Fatal("Allocator returned null Catalog data");
+    }
+
+    detail::NoteTextObjectCreated(allocator);
+    CatalogSnapshot owned(InitializeAt<detail::CatalogData>(memory.Value(), allocator));
+    owned.data_->revision = revision;
+    auto copied = owned.data_->culture.TryAssign(culture);
+    if (!copied) {
+        return Result<CatalogSnapshot>::Failure(copied.Error());
+    }
+
+    return Result<CatalogSnapshot>::Success(Move(owned));
+}
+
 Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revision,
                                                 Span<const CatalogEntry> entries,
                                                 CatalogLimits limits) noexcept {
@@ -151,21 +173,12 @@ Result<CatalogSnapshot> CatalogSnapshot::Create(StringView culture, uint64 revis
         }
     }
 
-    auto memory = allocator.Allocate(sizeof(detail::CatalogData), alignof(detail::CatalogData));
-    if (!memory) {
-        return Result<CatalogSnapshot>::Failure(memory.Error());
-    }
-    if (!memory.Value()) {
-        platform::Fatal("Allocator returned null Catalog data");
-    }
-    detail::NoteTextObjectCreated(allocator);
-    CatalogSnapshot owned(InitializeAt<detail::CatalogData>(memory.Value(), allocator));
-    owned.data_->revision = revision;
-    auto copied = owned.data_->culture.TryAssign(culture);
-    if (!copied) {
-        return Result<CatalogSnapshot>::Failure(copied.Error());
+    auto allocated = Allocate(culture, revision);
+    if (!allocated) {
+        return allocated;
     }
 
+    CatalogSnapshot owned = Move(allocated.Value());
     detail::CatalogData& data = *owned.data_;
     const usize translationBytes = bytes - culture.ByteCount();
     auto idsReserved = data.ids.TryReserve(entries.Size());

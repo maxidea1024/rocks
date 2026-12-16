@@ -141,6 +141,8 @@ ObjectRegistry::BeginBatchPublish(const ObjectAccessContext& access, ObjectHandl
         processing_ = true;
         batchActive_ = true;
         batchPublished_ = false;
+        // 처리 표시가 이탈·해체를 막아 구간 동안 소속이 바뀌지 않는다(GC 설계 13.4절 묶음 게시).
+        batchLedger_ = IsClusterMemberLocked(*source);
         batchOwner_ = owner;
         batchDeclared_ = declared;
         batchApplied_ = 0;
@@ -198,6 +200,7 @@ ObjectRegistry::BeginBatchPublish(const ObjectAccessContext& access, ObjectHandl
 
             platform::LockGuard lock(gate_);
             batchActive_ = false;
+            batchLedger_ = false;
             batchOwner_ = {};
             processing_ = false;
             return Outcome::Failure(failure);
@@ -224,6 +227,13 @@ void ObjectRegistry::CheckBatchContainer(const void* storage, usize bytes) const
 
 void ObjectRegistry::NoteBatchRemoved(ObjectHandle removed) noexcept {
     batchApplied_ -= EdgeTerm(removed);
+    if (batchLedger_ && !removed.IsNull()) {
+        // 단일 간선 지점처럼 감소를 미룬다(GC 설계 13.4절 묶음 게시 — 대상 줄을 건드리지 않는다).
+        // 옛 값은 owner의 강한 간선이라 적용 때까지 Alive·DestroyRequested다(Discard도
+        // DestroyRequested로 둔다).
+        platform::LockGuard lock(gate_);
+        DeferLedgerRemovalLocked(batchOwner_.slot, removed);
+    }
 }
 
 void ObjectRegistry::PublishBatchTarget(ObjectHandle& value, const void* nativeType,
@@ -248,6 +258,11 @@ void ObjectRegistry::PublishBatchTarget(ObjectHandle& value, const void* nativeT
             platform::Fatal("Batch publish target was not revalidated by BeginBatchPublish");
         }
 
+        // 옛 내용에서 뺀 몫을 다시 넣는다(NoteBatchRemoved가 감소를 미뤄 기록했다).
+        if (batchLedger_) {
+            LedgerEdgeLocked(batchOwner_.slot, value.slot, true);
+        }
+
         batchApplied_ += EdgeTerm(value);
         batchPublished_ = true;
         return;
@@ -256,6 +271,10 @@ void ObjectRegistry::PublishBatchTarget(ObjectHandle& value, const void* nativeT
     // 삽입 장벽: Marking 중이면 미리 잡은 GC 작업 용량으로 shade한다(모자라면 불변식 위반).
     if (ShadeLocked(value) != ErrorCode::None) {
         platform::Fatal("Batch publish barrier exceeded the reserved GC work capacity");
+    }
+
+    if (batchLedger_) {
+        LedgerEdgeLocked(batchOwner_.slot, value.slot, true);
     }
 
     batchApplied_ += EdgeTerm(value);
@@ -379,6 +398,7 @@ void ObjectRegistry::EndBatchPublish(ObjectHandle owner) noexcept {
     platform::LockGuard lock(gate_);
     batchActive_ = false;
     batchPublished_ = false;
+    batchLedger_ = false;
     batchOwner_ = {};
     processing_ = false;
 }

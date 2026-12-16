@@ -18,10 +18,11 @@
 //   PropertyBag bag;
 //   PropertyBagPropertyDesc speed(allocator);
 //   speed.valueType = PropertyBagPropertyType::Float32;
-//   static_cast<void>(speed.name.TryAssign("Speed"));
-//   if (auto added = bag.AddProperties(types, allocator, Span<const
-//   PropertyBagPropertyDesc>(&speed, 1)); !added) { ... } if (auto set = bag.SetFloat64("Speed",
-//   600.0); !set) { ... } auto speedValue = bag.GetFloat64("Speed");   // 600
+//   if (auto named = speed.name.TryAssign("Speed"); !named) { return named; }
+//   const Span<const PropertyBagPropertyDesc> descs(&speed, 1);
+//   if (auto added = bag.AddProperties(types, allocator, descs); !added) { return added; }
+//   if (auto set = bag.SetFloat64("Speed", 600.0); !set) { return set; }
+//   auto speedValue = bag.GetFloat64("Speed");   // 600
 namespace rocks {
 
 class ROCKS_OBJECTRUNTIME_API PropertyBag {
@@ -112,15 +113,18 @@ public:
                            PropertyBagError* reason = nullptr) noexcept;
 
     // source의 값을 이 묶음의 같은 id(ById)·같은 이름(ByName) 속성으로 옮긴다(2.1절 옮기기 규칙 —
-    // 호환이면 복사, 수끼리·Object끼리·Class끼리는 변환, 그 밖은 skipped). types는 클래스 cast
-    // 판정에 쓴다. 할당 실패는 OutOfMemory다(그때 일부 값은 옮겨졌을 수 있다).
-    Result<void> CopyMatchingValuesById(TypeRegistry& types, const PropertyBag& source,
+    // 호환이면 복사(Object·SoftObject는 대상 클래스·interface를 만족, Class는 Base 파생), 수끼리는
+    // 변환, 그 밖은 skipped). 할당 실패는 OutOfMemory다(그때 일부 값은 옮겨졌을 수 있다).
+    Result<void> CopyMatchingValuesById(const PropertyBag& source,
                                         Array<Guid>* skipped = nullptr) noexcept;
-    Result<void> CopyMatchingValuesByName(TypeRegistry& types, const PropertyBag& source,
+    Result<void> CopyMatchingValuesByName(const PropertyBag& source,
                                           Array<Guid>* skipped = nullptr) noexcept;
 
-    // ---- 값 읽기·쓰기(UE GetValue*·SetValue*). 이름이 없으면 NotFound(PropertyNotFound), 종류가
-    // 맞지 않으면 TypeMismatch(PropertyTypeMismatch)다. ----
+    // ---- 값 읽기·쓰기(UE GetValue*·SetValue*). 이름이 없으면 NotFound, 종류가 맞지 않으면
+    // TypeMismatch다. enum 값은 선언된 값(Flags는 선언 비트의 OR)이어야 하고(InvalidArgument),
+    // Class 값은 Base의 파생이어야 한다(TypeMismatch — 미등록 NotFound, 0은 null). weak Object 값은
+    // handle을 그대로 둔다 — 대상 확인은 ObjectRegistry를 쥔 쓰기 경로(경로 연산 — SR0b)가
+    // 한다. ----
 
     // 그 멤버의 값을 out(그 종류 칸 — out의 allocator로 문자열 복사)에 담는다. struct 멤버는
     // Unsupported다(GetStruct를 쓴다).
@@ -137,8 +141,9 @@ public:
     Result<uint64> GetUInt64(StringView name) const noexcept;
     Result<double> GetFloat64(StringView name) const noexcept;
 
-    // 수 멤버에 쓴다(멤버 종류로 변환 — 좁은 정수 종류의 범위 밖·음수의 부호 없는 종류는
-    // Overflow, UE는 자른다). enum 멤버는 SetEnum을 쓴다(TypeMismatch).
+    // 수 멤버에 쓴다(멤버 종류로 변환 — 좁은 정수 종류의 범위 밖·음수의 부호 없는 종류·Float32
+    // 범위 밖 유한 값·NaN의 Bool·정수 변환은 Overflow, UE는 자른다). enum 멤버는 SetEnum을
+    // 쓴다(TypeMismatch).
     Result<void> SetBool(StringView name, bool value) noexcept;
     Result<void> SetInt64(StringView name, int64 value) noexcept;
     Result<void> SetUInt64(StringView name, uint64 value) noexcept;
@@ -152,7 +157,8 @@ public:
     Result<Text> GetText(StringView name) const noexcept;
     Result<void> SetText(StringView name, const Text& value) noexcept;
 
-    // enum 멤버다(enumType이 멤버의 enum ID가 아니면 TypeMismatch — UE SetValueEnum과 같다).
+    // enum 멤버다(enumType이 멤버의 enum ID가 아니면 TypeMismatch — UE SetValueEnum과 같다,
+    // 선언되지 않은 값은 InvalidArgument).
     Result<int64> GetEnum(StringView name, TypeId enumType) const noexcept;
     Result<void> SetEnum(StringView name, TypeId enumType, int64 value) noexcept;
 

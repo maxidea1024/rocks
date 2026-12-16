@@ -393,10 +393,10 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         // 노드 틀 표의 모드다(숨은 기본값 핀·FailIfPreviouslyNotSet 진단은 MapGet 그래프의 표 — UE
         // 7351). 입구가 푸는 FailIfPreviouslyNotSet은 진단하지 않는다(UE bIgnoreDefaultSetFirst).
         const bool entryDefaults = defaultsFrame != nodes_[node].frame;
+        const PlumeCompileVariable* ownVariable =
+            entryDefaults ? FindVariable(nodes_[node].frame, pin.key, type.type) : variable;
         const PlumeDefaultMode ownMode =
-            entryDefaults ? MapGetMode(FindVariable(nodes_[node].frame, pin.key, type.type), type,
-                                       name, aliasedText)
-                          : mode;
+            entryDefaults ? MapGetMode(ownVariable, type, name, aliasedText) : mode;
         if (entryDefaults && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
             mode = PlumeDefaultMode::Value;
         }
@@ -421,8 +421,8 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
-        // 노드 틀 표가 Value가 아닌 읽기의 기록은 숨은 기본값 핀 기록이다(FrontMapEntry::hidden).
-        recordHidden_ = ownMode != PlumeDefaultMode::Value;
+        // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래 모드).
+        recordHidden_ = DefaultPinHidden(pin.key, ownVariable);
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
         } else if (!ModeSupported(node, defaultsFrame, mode, ownMode, pin.key, name, aliasedText,

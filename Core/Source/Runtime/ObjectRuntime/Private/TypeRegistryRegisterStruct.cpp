@@ -66,7 +66,7 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
         // 키의 기대 타입은 값 자리처럼 붙잡지 않는다). 종류·native 키 대조는 값 대상과 같다.
         const ValueType& key = FieldKeyType(field);
         if (field.value.kind == ValueKind::Map && key.kind == ValueKind::Enum) {
-            Record* keyTarget = FindLocked(key.type);
+            Record* keyTarget = FindVisibleLocked(key.type);
             if (!keyTarget) {
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
@@ -101,7 +101,7 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
             // Base는 등록된 struct이고 담을 수 있는 struct여야 한다(detail::
             // CheckInstancedStructContent와 같은 조건 — 파생도 같은 형질을 상속한다). Base 레코드는
             // 의존으로 붙잡는다(실행 중 파생 판정이 그 레코드 사슬을 쓴다 — Unregister는 Busy).
-            Record* base = FindLocked(value.type);
+            Record* base = FindVisibleLocked(value.type);
             if (!base) {
                 return Result<void>::Failure(ErrorCode::NotFound);
             }
@@ -144,7 +144,7 @@ Result<void> TypeRegistry::ResolveValueTypes(Span<const FieldSchema> fields,
             continue;
         }
 
-        Record* target = FindLocked(value.type);
+        Record* target = FindVisibleLocked(value.type);
 
         if (!target) {
             return Result<void>::Failure(ErrorCode::NotFound);
@@ -378,7 +378,7 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
         // 같다 — 형질·깊이는 펼친 필드로 계산되므로 상속 필드까지 들어간다). Atomic은 base에서
         // 상속되고 끌 수 없다. base 레코드는 의존으로 붙잡는다(base Unregister는 Busy).
         if (schema.baseType != TypeId{}) {
-            base = FindLocked(schema.baseType);
+            base = FindVisibleLocked(schema.baseType);
             if (!base) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
             }
@@ -422,7 +422,7 @@ TypeRegistry::RegisterStructRecord(const TypeSchema& schema, RuntimeStructOps op
             }
 
             const bool array = field.value.kind == ValueKind::Array;
-            if (const Record* record = FindLocked(value.type)) {
+            if (const Record* record = FindVisibleLocked(value.type)) {
                 depth = record->depth + 1 > depth ? record->depth + 1 : depth;
                 strongReference = strongReference || record->containsStrongReference;
                 required = required || (record->containsRequired &&
