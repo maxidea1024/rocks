@@ -769,6 +769,13 @@ Result<void> MeasureBudgetScene(const BudgetRunDesc& desc, BudgetScene& scene,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // host는 칠하지 않는다 — 창 바탕(테마 Background, 창 clear 색)이 장면 틈에 보이게 한다. Frame
+    // 기본 brush는 흰 사각형이라 그대로 두면 창 전체가 흰색이 되고 밝은 글자·아이콘이 보이지
+    // 않는다.
+    if (auto cleared = host.Value()->SetStyleBrush(StyleBrush::None()); !cleared) {
+        return cleared;
+    }
+
     // 표본 칸은 창 집합에 달기 전에 잡는다. 데움 프레임도 측정과 같은 경로로 행을 쌓고, 측정
     // 직전에 Clear로 비운다(데움이 칸을 채우면 창 집합이 더 쌓지 않는다).
     FrameSamples samples(desc.allocator);

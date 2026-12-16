@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 12(2026-12-16).
+- 상태: 개정 13(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -44,6 +44,7 @@
   - 개정 10(f15471100 리뷰 반영 + UB3b 구현): `ReadSince` 덧붙이기는 두 배 성장(정확한 크기 재할당이 tick마다 전체를 옮겼다), 배치 전 입력도 붙은 행의 키로 번호를 낸다, `SelectRange` 범위 검사, 맨 위 항목 찾기 범위, `Editor` 장면 덧붙이기 판정, UB3b 위치 누적 트리·잰 높이 표 성장 수(`heightCacheGrowths`)를 뺀 할당 비교(결정).
   - 개정 11(924e5a053 리뷰 반영 + UB3c 구현): 잰 높이 배치의 높이는 키로 찾는다, 잰 높이 표 상한 없음·할당 근거 정정, UB3c 결과 enum·250 ms 구간·데움 프레임 사전 확인·Busy 거절, 시험(잰 높이 `RefreshItems`, 배치 중 원본 축소, `TreeView` `RefreshItems`, 끝 경계).
   - 개정 12(9070974a9·796ec309f 리뷰 반영): 부하 표본 규칙을 UiBudgetAnalysis 누적기 `BudgetCpuLoadWatch`로 옮겨 주입 값으로 시험, 데움은 장면 120프레임 뒤 1초가 될 때까지 장면 갱신 없는 빈 프레임(부하를 읽을 때만 — 측정 첫 프레임의 장면 상태는 시간과 무관), 결과에 구간 수·창 길이·빈 데움 프레임 수·최소 데움 길이, 프로세서 그룹이 여럿이면 Unsupported, UE 쪽 부하 창.
+  - 개정 13: 측정 창 화면 정정 — 예산 host `Frame`이 기본 brush(흰 사각형)로 창 전체를 칠해 UB1부터 밝은 글자·아이콘이 보이지 않았다. host는 칠하지 않는다(`StyleBrush::None()`). `Game` 칸의 아이콘은 단추 안에 두고 단추를 칸 왼쪽에 제 크기로 둔다(그리는 Element 수는 그대로 500). 앞선 측정 수치는 다시 잰다.
 - 근거:
   - 9장 UT3 행, 8장 UV9.
   - [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절: 500개 visible widget·초당 100번 model update에서 UI CPU p95 ≤1 ms·GPU p95 ≤0.75 ms. virtual list 비용은 전체 item 수가 아니라 visible 수에 비례한다.
@@ -278,7 +279,7 @@ Rocks는 같은 경계를 이렇게 잰다.
     - 따로 그릴 때 창 clip이 없으므로 창 밖 Element도 센다. 그래서 정확히는 "그리기를 낸 Element 수"다. `Game`의 `UniformGrid`는 창을 채우므로 같다.
   - hook 시험(UB2): 패널 0, 자식 있는 `Button`은 배경과 자식이 각각 1, `ProgressBar`는 상자가 여럿이어도 1, `CachePanel` 아래 0.
 - **`Game`**(21.5절 고정 장면):
-  - 보이는 Element 500개다. 격자 칸 100개를 `UniformGrid`에 둔다. 칸마다 다섯 개다: 이름 `TextLabel`·값 `TextLabel`·`ProgressBar`·아이콘 `Image`·`Button`(배경만 — 글 없는 아이콘 단추).
+  - 보이는 Element 500개다. 격자 칸 100개를 `UniformGrid`에 둔다. 칸마다 다섯 개다: 이름 `TextLabel`·값 `TextLabel`·`ProgressBar`·`Button`(글 없는 아이콘 단추 — 배경)·그 안의 아이콘 `Image`. 단추는 칸 왼쪽에 제 크기로 둔다(세로 스택 Fill이면 칸 너비로 늘어난다).
   - 위 정의로 센 수가 500이 아니면 Error다.
   - 모델 갱신은 초당 100번이다. 프레임마다 칸 몇 개의 값 글과 진행률을 바꾼다. 60 Hz에서 프레임당 평균 100/60이고, 누적 분수로 정확히 초당 100이 되게 한다.
 - **`Editor`**(에디터 규모): Strata 배치를 본뜬 독 셋이다.
