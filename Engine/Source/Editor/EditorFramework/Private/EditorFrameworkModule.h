@@ -10,6 +10,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <EditorShellApi/EditorShell.h>
 #include <ToolFontSet/ToolFontSet.h>
 
@@ -57,6 +58,10 @@ public:
         return notifications_;
     }
 
+    EditorWorldServices& WorldServices() noexcept override {
+        return worldServices_;
+    }
+
 private:
     // 셸 글꼴 묶음이다. ICU 데이터를 쥐므로 텍스트 라이브러리를 쓰는 동안 — 이 모듈이 내려갈 때까지
     // — 산다(InitializeTextLibraries 계약, 16.4절).
@@ -77,6 +82,9 @@ private:
     ShellCommandSets shellCommands_;
     // 셸 알림 서비스다(27장 STD93 — 셸 실행이 주 창 목록을 달고 끝날 때 뗀다).
     EditorNotifications notifications_;
+    // 편집 World 서비스 목록이다(40.16절 4 — 셸 실행이 레벨 세션 설정에 넣는다, 기능 모듈은
+    // Startup에서 등록하고 Shutdown에서 놓는다).
+    EditorWorldServices worldServices_;
 };
 
 } // namespace rocks::editor

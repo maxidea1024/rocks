@@ -42,6 +42,7 @@ namespace rocks::editor {
 
 class AutosaveService;
 class EditorAssetSession;
+class EditorWorldServices;
 
 // 편집 World의 문맥 id("EDLEVEL" 표지)와 진단 이름이다.
 inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
@@ -99,6 +100,11 @@ struct EditorLevelSessionConfig {
     OuterSubsystemLookup outerSubsystems{};
     // 선택 — 편집 World 끝 hook이다(EditorWorldEndHook). 비면 부르지 않는다.
     EditorWorldEndHook worldEnded{};
+    // 선택 — 편집 World 서비스 목록이다(Docs/Design/RocksStrata 40.16절 4 — 셸
+    // EditorShell::WorldServices). Open이 문서 등록 뒤 StartWorld(실패하면 Open 실패 — 정리)를,
+    // 닫기·세션 소멸·다른 레벨 열기 앞의 닫기가 정리 맨 앞에서 EndWorld를 부른다. 서비스 콜백 안의
+    // Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
+    EditorWorldServices* worldServices = nullptr;
 };
 
 class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
@@ -113,11 +119,11 @@ public:
     // 있으면 먼저 닫는다(dirty면 Busy — 물음은 셸 몫, Close(true) 뒤 다시 부른다). catalog 형
     // 모으기 → 편집 World 만들기(설정의 settings — 생략한 형은 Info 한 줄) → OpenLevel(편입 —
     // 읽기 전용이면 IsReadOnly) → WorldDocument + TrackLevels + Start →
-    // 문서 표 등록 → 세대 오름 → 관찰자 순이다. 실패하면 만든 것을 거꾸로 정리하고 이 호출이 연
-    // 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자 그대로). 오류(진단은 failure): 설정에 에셋
-    // 세션·Registry가 없거나 에셋 세션이 열리지 않음 NotReady, 앞 레벨 닫기의 오류(Busy 등), World
-    // Initialize· OpenLevel(없는 id NotFound, 레벨 아님 TypeMismatch 등)·문서 시작·등록의 오류,
-    // 할당 실패.
+    // 문서 표 등록 → World 서비스 시작(설정의 worldServices) → 세대 오름 → 관찰자 순이다. 실패하면
+    // 만든 것을 거꾸로 정리하고 이 호출이 연 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자 그대로).
+    // 오류(진단은 failure): 설정에 에셋 세션·Registry가 없거나 에셋 세션이 열리지 않음 NotReady, 앞
+    // 레벨 닫기의 오류(Busy 등), World Initialize· OpenLevel(없는 id NotFound, 레벨 아님
+    // TypeMismatch 등)·문서 시작·등록·World 서비스 시작의 오류, 할당 실패.
     Result<void> Open(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
 
     // 열린 레벨을 닫는다(열리지 않았으면 성공): dirty인데 discard가 거짓이면 Busy. 문서 끌기 취소 →
@@ -221,14 +227,16 @@ public:
     Result<void> ClosePackage(AssetId id, bool discard) noexcept override;
 
 private:
-    // 열린 레벨을 정리한다(문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서 레벨 패키지
-    // 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채 남는다).
+    // 열린 레벨을 정리한다(World 서비스 끝·문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서
+    // 레벨 패키지 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채
+    // 남는다).
     Result<void> Teardown() noexcept;
     // 편집 World를 Shutdown하고 끝 hook을 부른 뒤 소멸한다(World가 없으면 아무것도 하지 않는다).
     // Shutdown이 실패하면(외부 Borrow·RootRef·생성 허가·hook 안 호출, GC 오류) 원인과 함께
     // Fatal이다 — 세션은 World를 미뤄 다시 놓을 표가 없다(Engine CreateWorld 실패 정리와 같다).
     void ReleaseWorld() noexcept;
-    // 끝 hook 안에서 세션 상태를 바꾸는 호출(call)이면 Fatal이다(EditorWorldEndHook 계약).
+    // 끝 hook·World 서비스 콜백 안에서 세션 상태를 바꾸는 호출(call)이면 Fatal이다
+    // (EditorWorldEndHook·EditorWorldService 계약).
     void CheckNotInWorldEndHook(StringView call) const noexcept;
     // 닫았거나 저장한 패키지의 자동 저장 항목을 지운다(서비스가 없거나 멈췄으면 아무것도 않는다 —
     // 오류는 Warning).

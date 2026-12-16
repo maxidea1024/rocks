@@ -1,6 +1,7 @@
 #include "EditorAssetSessionTestSupport.h"
 
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
@@ -9,6 +10,7 @@
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
@@ -28,7 +30,7 @@
 // (세대·관찰자·문서 표), 다른 레벨 열기, dirty 닫기 Busy·버리기, 저장, AssetPackageCloser, 실패
 // 정리, Actor 부착 판정(CheckAttachActor·CheckDetachActor)과 저장 왕복, 에셋 세션
 // CreateLevel(Create 단계 undo·redo), 편집 World subsystem catalog·설정 문맥(Docs/Design/
-// RocksStrata 40.5절 6 — WS1).
+// RocksStrata 40.5절 6 — WS1), 편집 World 서비스(40.16절 4 — EW1).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -48,6 +50,10 @@ using editor::EditorLevelSession;
 using editor::EditorLevelSessionConfig;
 using editor::EditorLevelSessionListener;
 using editor::EditorWorldEndHook;
+using editor::EditorWorldService;
+using editor::EditorWorldServices;
+using editor::EditorWorldServiceToken;
+using editor::TransactionHistory;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 
@@ -238,8 +244,8 @@ struct LevelScene {
 
     bool Start(AssetEnv& env, const WorldSubsystemCatalog* catalog = nullptr,
                config::ConfigContext* settings = nullptr, OuterSubsystemLookup outerSubsystems = {},
-               EditorWorldEndHook worldEnded = {},
-               const tags::TagDictionary* tags = nullptr) noexcept {
+               EditorWorldEndHook worldEnded = {}, const tags::TagDictionary* tags = nullptr,
+               EditorWorldServices* worldServices = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
             !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
@@ -258,6 +264,7 @@ struct LevelScene {
         config.outerSubsystems = outerSubsystems;
         config.worldEnded = worldEnded;
         config.tags = tags;
+        config.worldServices = worldServices;
         auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
         if (!made) {
             return false;
@@ -945,6 +952,300 @@ TEST(EditorLevelSession_WorldEndHookAfterInitializeFailure) {
     CHECK(levels.Open(FixedId(MainLevelId)).Error() == ErrorCode::Unsupported);
     CHECK(record.calls == 1 && record.last != nullptr && record.AllDestroyed());
     CHECK(!levels.IsOpen() && levels.GetWorld() == nullptr && levels.Generation() == 0);
+}
+
+namespace {
+
+constexpr usize MaxServiceEvents = 32;
+// 서비스 시험의 실패 오류다(started가 돌려준다).
+constexpr ErrorCode ServiceStartError = ErrorCode::Unsupported;
+// 서비스 시작 실패 Error 로그의 머리말이다(EditorWorldServices.cpp).
+constexpr StringView ServiceStartFailedPrefix = "The editor World service 'Second' could not start";
+
+// 서비스 시험의 기록이다: 시작은 +id, 끝은 -id 순서로 쌓는다. ended가 올 때 문서·기록부·World가
+// 살아 있었는지도 본다.
+struct ServiceLog {
+    void Push(int32 event) noexcept {
+        if (count < MaxServiceEvents) {
+            events[count] = event;
+        }
+
+        ++count;
+    }
+
+    // 기록이 expected와 같은지다.
+    bool Is(std::initializer_list<int32> expected) const noexcept {
+        if (count != expected.size()) {
+            return false;
+        }
+
+        usize at = 0;
+        for (int32 event : expected) {
+            if (events[at++] != event) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    void Clear() noexcept {
+        count = 0;
+    }
+
+    int32 events[MaxServiceEvents] = {};
+    usize count = 0;
+    EditorLevelSession* levels = nullptr;
+    EditorWorldServices* services = nullptr;
+    // ended마다 문서·기록부·World가 살아 있었는지다(하나라도 아니면 거짓).
+    bool endedWhileAlive = true;
+};
+
+// 서비스 하나다(context).
+struct ServiceProbe {
+    ServiceLog* log = nullptr;
+    int32 id = 0;
+    bool fail = false;
+    // 있으면 started 안에서 Add해 본다(Busy여야 한다).
+    const EditorWorldService* addInside = nullptr;
+    ErrorCode insideAdd = ErrorCode::None;
+    World* world = nullptr;
+    TransactionHistory* history = nullptr;
+};
+
+Result<void> ProbeStarted(void* context, World& world, TransactionHistory& history) noexcept {
+    auto& probe = *static_cast<ServiceProbe*>(context);
+    probe.log->Push(probe.id);
+    probe.world = &world;
+    probe.history = &history;
+    if (probe.addInside != nullptr) {
+        auto added = probe.log->services->Add(*probe.addInside);
+        probe.insideAdd = added ? ErrorCode::None : added.Error();
+    }
+
+    return probe.fail ? Result<void>::Failure(ServiceStartError) : Result<void>::Success();
+}
+
+void ProbeEnded(void* context, World& world) noexcept {
+    auto& probe = *static_cast<ServiceProbe*>(context);
+    ServiceLog& log = *probe.log;
+    log.Push(-probe.id);
+    const bool alive = log.levels != nullptr && log.levels->Document() != nullptr &&
+                       log.levels->GetWorld() == &world && probe.world == &world &&
+                       &log.levels->Document()->History() == probe.history &&
+                       world.State() == WorldState::Initialized;
+    log.endedWhileAlive = log.endedWhileAlive && alive;
+}
+
+EditorWorldService MakeService(StringView name, ServiceProbe& probe) noexcept {
+    return {.name = name, .started = &ProbeStarted, .ended = &ProbeEnded, .context = &probe};
+}
+
+// 서비스 시작 실패 Error를 센다.
+class ServiceLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.category == "EditorBackend" && event.level == LogLevel::Error &&
+            event.message.StartsWith(ServiceStartFailedPrefix, StringComparison::CaseSensitive)) {
+            ++startFailed;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 startFailed = 0;
+};
+
+// 서비스 시작 실패 Error를 받는 수동 로그 시스템이다.
+struct ServiceErrorLogs {
+    ServiceErrorLogs() noexcept : logs(allocator, SessionLogs::MakeConfig()) {
+        started = logs.AddSink(sink) && logs.Start();
+    }
+
+    SystemAllocator allocator;
+    ServiceLogSink sink;
+    LogSystem logs;
+    bool started = false;
+};
+
+// 서비스 목록을 단 세션 장면이다(목록이 세션보다 오래 산다 — 세션을 먼저 부순다).
+struct ServiceScene {
+    explicit ServiceScene(AssetEnv& env) noexcept : services(env.allocator), scene(env) {
+        log.services = &services;
+    }
+
+    bool Start(AssetEnv& env) noexcept {
+        if (!scene.Start(env, nullptr, nullptr, {}, {}, nullptr, &services)) {
+            return false;
+        }
+
+        log.levels = scene.levels.Get();
+        return true;
+    }
+
+    EditorWorldServices services;
+    LevelScene scene;
+    ServiceLog log;
+};
+
+} // namespace
+
+// 40.16절 4·5(EW1): 열기마다 등록 순서대로 시작하고, 놓는 길마다(다른 레벨 열기 앞의 닫기·Close·
+// ClosePackage·세션 소멸) 정리 맨 앞에서 거꾸로 끝낸다 — 그때 문서·기록부·World가 살아 있다.
+// started가 받는 기록부는 그 World 문서의 것이다.
+TEST(EditorWorldServices_StartAndEndPerWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe first{.log = &setup.log, .id = 1};
+    ServiceProbe second{.log = &setup.log, .id = 2};
+    auto firstToken = setup.services.Add(MakeService("First", first));
+    auto secondToken = setup.services.Add(MakeService("Second", second));
+    REQUIRE(firstToken && secondToken);
+    CHECK(setup.log.count == 0 && setup.services.Count() == 2);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(setup.log.Is({1, 2}));
+    CHECK(first.world == levels.GetWorld() && second.world == levels.GetWorld());
+    CHECK(first.history == &levels.Document()->History());
+    CHECK(setup.services.OpenWorld() == levels.GetWorld());
+
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(setup.log.Is({1, 2, -2, -1, 1, 2}));
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, 2, -2, -1, 1, 2, -2, -1}));
+    CHECK(setup.services.OpenWorld() == nullptr);
+    // 열린 World가 없으면 닫아도 서비스가 불리지 않는다.
+    REQUIRE(levels.Close());
+    CHECK(setup.log.count == 8);
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    REQUIRE(levels.ClosePackage(FixedId(MainLevelId), false));
+    CHECK(setup.log.Is({1, 2, -2, -1}));
+
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    setup.scene.base.session.SetPackageCloser(nullptr);
+    setup.scene.levels.Reset();
+    CHECK(setup.log.Is({1, 2, -2, -1}));
+    CHECK(setup.log.endedWhileAlive);
+    CHECK(setup.services.OpenWorld() == nullptr);
+}
+
+// 40.16절 4·5: World가 열린 동안 Add하면 바로 시작하고(끝에 붙는다 — 닫을 때 맨 먼저 끝난다),
+// 토큰을 놓으면 바로 끝낸다. World가 없을 때 놓으면 ended 없이 빠진다. 옮긴 토큰도 같은 등록을
+// 쥔다.
+TEST(EditorWorldServices_LateAddAndRelease) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe first{.log = &setup.log, .id = 1};
+    ServiceProbe late{.log = &setup.log, .id = 3};
+    auto firstToken = setup.services.Add(MakeService("First", first));
+    REQUIRE(firstToken);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+
+    auto lateToken = setup.services.Add(MakeService("Late", late));
+    REQUIRE(lateToken);
+    CHECK(setup.log.Is({1, 3}) && late.world == levels.GetWorld());
+    EditorWorldServiceToken moved = Move(lateToken.Value());
+    CHECK(moved.IsActive() && !lateToken.Value().IsActive());
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, 3, -3, -1}));
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    moved.Reset();
+    CHECK(setup.log.Is({1, 3, -3, -1, 1, 3, -3}));
+    CHECK(!moved.IsActive() && setup.services.Count() == 1);
+    moved.Reset();
+    CHECK(setup.log.count == 7);
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, 3, -3, -1, 1, 3, -3, -1}));
+
+    // World 없이 놓기는 ended가 없다.
+    firstToken.Value().Reset();
+    CHECK(setup.log.count == 8 && setup.services.Count() == 0);
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(setup.log.count == 8);
+    CHECK(setup.log.endedWhileAlive);
+}
+
+// 40.16절 4·5: 시작 실패 — 앞서 시작한 것만 거꾸로 끝나고 뒤 것은 불리지 않으며, 서비스 이름과 함께
+// Error가 남고 Open은 그 오류로 실패해 정리된다(열린 레벨 없음·세대 그대로·이 호출이 연 패키지
+// 닫힘). 다음 열기는 처음부터 다시 시작한다. 열린 World에 늦게 Add한 서비스가 실패하면 그 오류이고
+// 등록되지 않는다.
+TEST(EditorWorldServices_StartFailureFailsOpen) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceErrorLogs capture;
+    REQUIRE(capture.started);
+    LogInstallScope installed(capture.logs);
+    ServiceScene setup(env);
+    ServiceProbe first{.log = &setup.log, .id = 1};
+    ServiceProbe second{.log = &setup.log, .id = 2, .fail = true};
+    ServiceProbe third{.log = &setup.log, .id = 3};
+    auto firstToken = setup.services.Add(MakeService("First", first));
+    auto secondToken = setup.services.Add(MakeService("Second", second));
+    auto thirdToken = setup.services.Add(MakeService("Third", third));
+    REQUIRE(firstToken && secondToken && thirdToken);
+    REQUIRE(setup.Start(env));
+    EditorLevelSession& levels = *setup.scene.levels;
+
+    CHECK(levels.Open(FixedId(MainLevelId)).Error() == ServiceStartError);
+    (void)capture.logs.Pump();
+    CHECK(setup.log.Is({1, 2, -1}));
+    CHECK(capture.sink.startFailed == 1);
+    CHECK(!levels.IsOpen() && levels.GetWorld() == nullptr && levels.Generation() == 0);
+    CHECK(setup.scene.Info(MainLevelId) == nullptr);
+    CHECK(setup.services.OpenWorld() == nullptr);
+
+    second.fail = false;
+    setup.log.Clear();
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(setup.log.Is({1, 2, 3}));
+
+    ServiceProbe failing{.log = &setup.log, .id = 4, .fail = true};
+    auto rejected = setup.services.Add(MakeService("Failing", failing));
+    CHECK(!rejected && rejected.Error() == ServiceStartError);
+    CHECK(setup.log.Is({1, 2, 3, 4}) && setup.services.Count() == 3);
+    REQUIRE(levels.Close());
+    CHECK(setup.log.Is({1, 2, 3, 4, -3, -2, -1}));
+}
+
+// 40.16절 4: started·ended가 비면 InvalidArgument, 서비스 콜백 안의 Add는 Busy다(바깥 등록은 그대로
+// 시작한다).
+TEST(EditorWorldServices_AddChecks) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    ServiceProbe probe{.log = &setup.log, .id = 1};
+    EditorWorldService noStart = MakeService("NoStart", probe);
+    noStart.started = nullptr;
+    EditorWorldService noEnd = MakeService("NoEnd", probe);
+    noEnd.ended = nullptr;
+    auto missingStart = setup.services.Add(noStart);
+    auto missingEnd = setup.services.Add(noEnd);
+    CHECK(!missingStart && missingStart.Error() == ErrorCode::InvalidArgument);
+    CHECK(!missingEnd && missingEnd.Error() == ErrorCode::InvalidArgument);
+    CHECK(setup.services.Count() == 0);
+
+    ServiceProbe inner{.log = &setup.log, .id = 2};
+    const EditorWorldService innerService = MakeService("Inner", inner);
+    probe.addInside = &innerService;
+    auto token = setup.services.Add(MakeService("Outer", probe));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    REQUIRE(setup.scene.levels->Open(FixedId(MainLevelId)));
+    CHECK(probe.insideAdd == ErrorCode::Busy);
+    CHECK(setup.log.Is({1}) && setup.services.Count() == 1);
+    CHECK(!setup.services.IsCalling());
+    REQUIRE(setup.scene.levels->Close());
+    CHECK(setup.log.Is({1, -1}));
 }
 
 } // namespace editor_level_session_tests_file
