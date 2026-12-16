@@ -667,6 +667,22 @@ TEST(ScriptWorld_EditorDrainReportsOverwrittenReload) {
     CHECK(dropped.revisedTypes[0] == MarkerType);
     CHECK(fixture.session.DrainEditChanges().IsEmpty());
     CHECK(logs.Errors() == 1);
+
+    // 성공 → runtime을 돌지 않은 거부(같은 모듈 두 번) → 성공: 거부가 덮으며 세운 표시가 다음
+    // 성공 적용 뒤에도 남는다(32.119절). Error는 덮을 때와 거부 원인 둘이다.
+    REQUIRE(fixture.Apply(fixture.module));
+    const sparks::BytecodeModule* const twice[] = {fixture.addedModule, fixture.addedModule};
+    REQUIRE(fixture.session.RequestReload(twice, sparks::VmReloadExecutions::Cancel));
+    static_cast<void>(fixture.session.ApplyPendingReload());
+    CHECK(fixture.session.LastReload().error == ErrorCode::InvalidArgument);
+    CHECK(logs.Errors() == 3);
+    REQUIRE(fixture.Apply(fixture.addedModule));
+    CHECK(logs.Errors() == 3);
+    const ScriptEditChanges carried = fixture.session.DrainEditChanges();
+    CHECK(carried.incomplete);
+    REQUIRE(carried.revisedTypes.Size() == 1);
+    CHECK(carried.revisedTypes[0] == MarkerType);
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
 }
 
 // World 끝의 재시도 목록(32.118절 N1): 프레임 끝 재시도를 drain하지 않고 편집 World를 끝내면
@@ -706,6 +722,7 @@ TEST(ScriptWorld_EditorEndWorldClearsRetriedTypes) {
 // 장면이다(목록 자리가 비어 있어야 첫 기록이 할당한다).
 TEST(ScriptWorld_EditorDrainAllocationFailures) {
     bool reached = false;
+    uint64 waited = 0;
     uint64 noted = 0;
     uint64 recorded = 0;
     for (uint64 attempt = 1; !reached && attempt < MaxReloadAllocations; ++attempt) {
@@ -730,6 +747,7 @@ TEST(ScriptWorld_EditorDrainAllocationFailures) {
         fixture.failing.DisableFailure();
         const ScriptEditChanges changes = fixture.session.DrainEditChanges();
         if (fixture.session.Runtime()->PendingReplacements() != 0) {
+            ++waited;
             CHECK(changes.IsEmpty());
         } else if (changes.incomplete) {
             ++noted;
@@ -746,6 +764,8 @@ TEST(ScriptWorld_EditorDrainAllocationFailures) {
     }
 
     CHECK(reached);
+    // 이 장면의 재시도 교체는 할당하지 않는다 — 실패는 클래스 기록에서만 난다(대기로 남지 않는다).
+    CHECK(waited == 0);
     CHECK(noted > 0);
     CHECK(recorded > 0);
 
