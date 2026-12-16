@@ -287,8 +287,7 @@ SkeletalMeshClothJoin SkeletalMeshClothInstance::Join() noexcept {
     return joined;
 }
 
-void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace,
-                                          Span<ClothSimResult> results) noexcept {
+void SkeletalMeshClothInstance::ClearResults(Span<ClothSimResult> results) noexcept {
     ROCKS_ASSERT(!task_.IsValid());
     for (ClothSimResult& result : results) {
         result.positions.Clear();
@@ -296,22 +295,41 @@ void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace
     }
 
     bounds_ = MeasureBounds();
+}
+
+bool SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace,
+                                          Span<const int32> leaderBoneMap,
+                                          Span<ClothSimResult> results) noexcept {
+    ClearResults(results);
     if (!ShouldSimulateLod(context_.lod)) {
-        return;
+        return false;
     }
 
     ClothResultInput input;
     input.componentToWorld = context_.componentToWorld;
     input.componentSpaceTransforms = componentSpace;
+    input.leaderBoneMap = leaderBoneMap;
     for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
         const uint32 index = dataIndices_[cloth];
         ROCKS_ASSERT(index < results.Size());
-        if (auto written = solver_->GetResult(cloth, input, results[index]); !written) {
-            Log::Error(LogSkeletalMeshClothInstance,
-                       "Cloth {Cloth} simulation result could not be read: {Error}", index,
-                       ErrorCodeName(written.Error()));
+        // 기준 본이 범위 밖이면 UE처럼 남은 천을 건너뛴다(ChaosClothingSimulation.cpp:734–741 —
+        // 앞 천 결과는 남는다, CXD25). GetResult의 다른 InvalidArgument(비유한 transform 등)와
+        // 섞이지 않게 여기서 먼저 본다.
+        if (!ReferenceBoneInRange(index, componentSpace, leaderBoneMap)) {
+            return true;
         }
+
+        auto written = solver_->GetResult(cloth, input, results[index]);
+        if (written) {
+            continue;
+        }
+
+        Log::Error(LogSkeletalMeshClothInstance,
+                   "Cloth {Cloth} simulation result could not be read: {Error}", index,
+                   ErrorCodeName(written.Error()));
     }
+
+    return false;
 }
 
 Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
@@ -320,7 +338,25 @@ Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
     ROCKS_ASSERT(!task_.IsValid());
     solver_.Reset();
     resetPending_ = false;
+    // 기준 본 Warning도 다시 낸다(UE ResetStats — ChaosClothingSimulation.cpp RefreshClothConfig).
+    invalidReferenceBoneReported_ = false;
     return Create();
+}
+
+bool SkeletalMeshClothInstance::ReferenceBoneInRange(
+    uint32 dataIndex, Span<const Transform3f> componentSpace,
+    Span<const int32> leaderBoneMap) const noexcept {
+    ROCKS_ASSERT(dataIndex < mesh_->cloth.Size() && mesh_->cloth[dataIndex].data);
+    int32 bone = mesh_->cloth[dataIndex].data->referenceBoneIndex;
+    if (!leaderBoneMap.IsEmpty()) {
+        if (bone < 0 || static_cast<usize>(bone) >= leaderBoneMap.Size()) {
+            return false;
+        }
+
+        bone = leaderBoneMap[static_cast<usize>(bone)];
+    }
+
+    return bone >= 0 && static_cast<usize>(bone) < componentSpace.Size();
 }
 
 BoxSphereBounds<double> SkeletalMeshClothInstance::MeasureBounds() const noexcept {
