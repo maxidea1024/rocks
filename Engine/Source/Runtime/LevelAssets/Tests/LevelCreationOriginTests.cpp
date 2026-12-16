@@ -163,9 +163,13 @@ TEST(CreationOrigin_RuntimeComponentsNotSaved) {
               .Error() == ErrorCode::InvalidArgument);
     Array<LevelDiagnostic> found(fixture.allocator);
     Array<LevelExpandedReference> rows(fixture.allocator);
-    REQUIRE(ValidateLevelForSave(world.Objects(), fixture.types, world.Access(), level.Value(),
-                                 LevelCheckPoint::EditorSave, found, &rows));
-    CHECK(found.IsEmpty() && rows.IsEmpty());
+    // 게임 World의 CreateLevel에는 WorldSettings가 없어(Docs/Design/WorldSettings 2.3절) 저장 검증
+    // 위반은 그 하나다(행은 그대로 만든다).
+    CHECK(ValidateLevelForSave(world.Objects(), fixture.types, world.Access(), level.Value(),
+                               LevelCheckPoint::EditorSave, found, &rows)
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(found.Size() == 1 && found[0].code == LevelDiagnosticCode::MissingWorldSettings &&
+          rows.IsEmpty());
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
                             level.Value(), LevelSaveConfig::Editor, body, {}, &rows));
     CHECK(body.actorCount == 2);

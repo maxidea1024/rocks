@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Object/FieldEncodeContext.h>
+#include <Object/PropertyBagTypes.h>
 
 // 필드 codec의 문맥·정책이다(Docs/Design/ReflectionFoundations.ko.md 6.1–6.4절 — hook 묶음과 진단·
 // 외부 참조 정보는 Object/FieldCodecHooks.h). 생성 codec
@@ -273,6 +274,20 @@ public:
     // Unsupported다(InstancedStruct 복원을 지원하지 않는 문맥).
     virtual Result<TypeLease> AcquireInstancedStructType(TypeId type) noexcept {
         (void)type;
+        return Result<TypeLease>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 복원 1단계가 PropertyBag 값(리플렉션 B9n — Docs/Design/ReflectionExtensions.ko.md 28.3절)의
+    // 서술 목록으로 배치 struct를 연다(대상 TypeRegistry의 PropertyBagLayouts::Acquire — 생성
+    // 스레드면 없을 때 등록하고, 밖이면 등록된 배치만 연다). 반환: 배치 struct lease. 실패는
+    // Acquire와 같다(reason에 사유 — 미등록 형식 NotFound(TypeNotFound), 생성 스레드 밖 미등록
+    // WrongThread(LayoutNotRegistered), 서술 규칙 위반 InvalidArgument·AlreadyExists). 판정은
+    // CollectInstancedStruct(stored = 배치 TypeId)로 기록하고 2단계는 TakeInstancedStruct로 받는다.
+    // 기본은 Unsupported다(PropertyBag 복원을 지원하지 않는 문맥).
+    virtual Result<TypeLease> AcquirePropertyBagLayout(Span<const PropertyBagPropertyDesc> descs,
+                                                       PropertyBagError* reason) noexcept {
+        (void)descs;
+        (void)reason;
         return Result<TypeLease>::Failure(ErrorCode::Unsupported);
     }
 

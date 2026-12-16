@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <LevelAssets/LevelBody.h>
 #include <World/World.h>
 
@@ -33,6 +34,11 @@ struct LevelBodyAdoptChecks {
     // 쿠킹 본문(LevelLoader)이면 참이다: Commit 뒤·편입 전에 ValidateLevelForSave(CookedLoad)를
     // 돌리고 위반이면 위반마다 Error 로그 뒤 CorruptData다(출시 빌드도 끄지 않는다 — 6.4절).
     bool cookedLoad = false;
+    // 편집 World의 레벨 열기면 참이다: 쿠킹 검사 뒤·편입 전에 World::RepairLevelWorldSettings로
+    // 본문 Level의 WorldSettings를 고친다(Docs/Design/WorldSettings 2.5·4.3절 — 수리 결과는
+    // PreparedLevel::WorldSettingsRepair, 고칠 때마다 Warning). 편집 World가 아니면 수리가
+    // InvalidArgument로 실패한다.
+    bool repairWorldSettings = false;
     // 로그에 쓰는 레벨 패키지 id다.
     AssetId level{};
 };
@@ -55,6 +61,40 @@ struct LevelBodyLoaded {
     void* user = nullptr;
 };
 
+class PreparedLevel;
+
+// 편입 전 본문 하나를 준비한다(Docs/Design/WorldSettings 4.4절 1 — AdoptLevelBody의 앞 절반):
+// 생성 허가 → World::JoinLevelCluster → CommitLevelBody → 쿠킹 본문 검사(checks.cookedLoad) →
+// WorldSettings 수리(checks.repairWorldSettings) → 허가 놓기 → loaded 콜백. 성공하면 options·
+// checks를 PreparedLevel로 옮긴다(실패하면 options는 그대로 호출자에게 남는다). stage는 이 호출
+// 뒤 필요 없다. 오류는 AdoptLevelBody의 편입 전 오류(허가·Commit·클러스터·쿠킹 검사 CorruptData·
+// loaded)와 수리의 오류다. 그때 만든 객체는 GC가 회수한다.
+//
+// 사용 예(맵 열기 — Director가 맵 WorldSettings를 보게 편입 전에 예약한다):
+//   auto prepared = PrepareLevelBody(allocator, world, *stage.Value(), Move(options));
+//   (void)world.ReserveMainLevel(prepared.Value().Level());
+//   ... Director spawn ...
+//   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+ROCKS_LEVELASSETS_API Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world,
+                                                             WorldBodyStage& stage,
+                                                             LevelAdoptOptions&& options = {},
+                                                             LevelBodyAdoptChecks checks = {},
+                                                             LevelBodyLoaded loaded = {}) noexcept;
+
+// 준비한 본문을 편입한다(AdoptLevelBody의 뒤 절반): World::AdoptLevel → 배치 기록 펼치기 → 펼친
+// 노드 참조 되살리기 → navigation 편입 끝 알림. 성공하면 Level·keepAlive는 World의 Level 레코드가
+// 쥐고 prepared는 비워진다. 오류: prepared가 비었거나 다른 World의 것이면
+// InvalidArgument(prepared는 그대로), AdoptLevel의 오류(같은 Entity ID AlreadyExists, 주 편입 규칙
+// — WorldSettings 2.4절 등. 그때 root·keepAlive는 prepared에 남아 prepared와 함께 놓인다 — 주
+// 예약은 AdoptLevel이 푼다).
+//
+// 사용 예:
+//   auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+//   if (!adopted) { return adopted.Error(); }   // 편입 전 객체는 prepared 소멸 뒤 GC가 회수
+//   ObjectHandle level = adopted.Value().level;
+ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptPreparedLevel(World& world,
+                                                               PreparedLevel&& prepared) noexcept;
+
 // stage(world.Objects()로 시작한 검증 끝난 본문)를 world에 편입한다. options는 World::AdoptLevel의
 // 편입 옵션이다(인스턴스 Guid — WE-D15, 레벨 패키지 AssetId, keepAlive — 편입이 성공하면 Level
 // 레코드로 옮기고 실패하면 options에 남는다). 오류: 생성 허가 발급의 오류(Created World
@@ -62,11 +102,86 @@ struct LevelBodyLoaded {
 // WrongContext 등), JoinLevelCluster의 오류, 쿠킹 본문 검사 위반 CorruptData, AdoptLevel의
 // 오류(같은 Entity ID AlreadyExists 등 — 그때 만든 객체는 장부 밖에 남아 GC가 회수한다), loaded의
 // 오류(편입하지 않는다 — 객체는 같은 꼴로 GC가 회수한다), 할당 실패. loaded가 있으면 Commit·검사
-// 뒤·편입 전에 한 번 부른다.
+// 뒤·편입 전에 한 번 부른다. PrepareLevelBody와 AdoptPreparedLevel을 잇달아 부르는 것과 같다(수리가
+// 켜져 있으면 그 결과는 버린다 — 수리 결과가 필요하면 두 함수를 직접 부른다).
 ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world,
                                                            WorldBodyStage& stage,
                                                            LevelAdoptOptions&& options = {},
                                                            LevelBodyAdoptChecks checks = {},
                                                            LevelBodyLoaded loaded = {}) noexcept;
+
+// Commit했고 검사를 마친 편입 전 본문 하나다(move-only — Docs/Design/WorldSettings 4.4절 1). Level
+// root와 편입 옵션(keepAlive lease 포함)·검사 구성·수리 결과를 쥔다. 편입하지 않고 소멸하면 자기
+// Level에 걸린 주 예약을 풀고(World::ReservedMainLevel이 그 Level일 때 — 회수될 Level의
+// WorldSettings가 유효 것으로 남지 않게) root·lease를 놓으며 객체는 GC가 회수한다. 이동 대입도
+// 먼저 쥔 것을 같은 꼴로 놓는다. World 생성 허가는 쥐지 않는다(World Shutdown이 Busy가 되지
+// 않는다).
+//
+// 수명: World의 게임 스레드에서만 만들고 놓으며, World를 파괴하기 전에 놓는다(Level root가 World
+// registry를 가리킨다). 빈 값(IsValid 거짓)은 언제 놓아도 된다.
+//
+// 사용 예:
+//   auto prepared = PrepareLevelBody(allocator, world, *stage.Value(), Move(options));
+//   if (!prepared) { return prepared.Error(); }
+//   (void)world.ReserveMainLevel(prepared.Value().Level());
+//   if (directorFailed) { return; }   // prepared 소멸이 예약을 풀고 객체는 GC가 회수한다
+class ROCKS_LEVELASSETS_API PreparedLevel {
+public:
+    explicit PreparedLevel(Allocator& allocator) noexcept : navigation_(allocator) {
+    }
+
+    PreparedLevel(PreparedLevel&&) noexcept = default;
+    PreparedLevel& operator=(PreparedLevel&& other) noexcept;
+    PreparedLevel(const PreparedLevel&) = delete;
+    PreparedLevel& operator=(const PreparedLevel&) = delete;
+    ~PreparedLevel();
+
+    // 편입할 본문을 쥐고 있는지다(편입·이동 뒤 거짓).
+    bool IsValid() const noexcept {
+        return world_ != nullptr && !root_.Handle().IsNull();
+    }
+
+    // 편입 전 Level handle이다(World::ReserveMainLevel에 넘긴다).
+    ObjectHandle Level() const noexcept {
+        return root_.Handle();
+    }
+
+    // 주 Level로 편입하는지다(LevelAdoptOptions::main).
+    bool IsMain() const noexcept {
+        return options_.main;
+    }
+
+    // 레벨 패키지 AssetId다(비면 패키지 없는 Level).
+    AssetId Asset() const noexcept {
+        return options_.levelAsset;
+    }
+
+    // prepare의 WorldSettings 수리 결과다(수리하지 않았으면 모두 거짓·0).
+    const LevelWorldSettingsRepair& WorldSettingsRepair() const noexcept {
+        return repair_;
+    }
+
+private:
+    friend Result<PreparedLevel> PrepareLevelBody(Allocator&, World&, WorldBodyStage&,
+                                                  LevelAdoptOptions&&, LevelBodyAdoptChecks,
+                                                  LevelBodyLoaded) noexcept;
+    friend Result<LevelAdoption> AdoptPreparedLevel(World&, PreparedLevel&&) noexcept;
+    friend Result<LevelAdoption> AdoptLevelBody(Allocator&, World&, WorldBodyStage&,
+                                                LevelAdoptOptions&&, LevelBodyAdoptChecks,
+                                                LevelBodyLoaded) noexcept;
+    friend class LevelLoader;
+
+    // 자기 Level이 World의 주 예약이면 푼다(편입하지 않고 놓을 때).
+    void ReleaseReservation() noexcept;
+
+    World* world_ = nullptr;
+    RootRef<Object> root_;
+    LevelAdoptOptions options_;
+    LevelBodyAdoptChecks checks_;
+    LevelWorldSettingsRepair repair_;
+    // options_.navigationData가 가리키는 사본이다(동기 준비 — LevelLoader::PrepareLevelNow가
+    // 채운다. 비면 options_.navigationData는 호출자 byte이고 편입까지 살아 있어야 한다).
+    Array<uint8> navigation_;
+};
 
 } // namespace rocks

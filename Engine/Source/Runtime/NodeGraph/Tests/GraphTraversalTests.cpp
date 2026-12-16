@@ -3,7 +3,7 @@
 #include <NodeGraph/GraphTraversal.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 연결 순회 시험이다(Docs/Design/NodeGraph 11.4.7절 NG5e2b): 한 걸음·전이적, 위·아래 방향, 순환은
 // 한 번, from 노드는 간선으로 닿을 때만(순환·다른 from), 없는 id·끝 없는 간선은 건너뜀.

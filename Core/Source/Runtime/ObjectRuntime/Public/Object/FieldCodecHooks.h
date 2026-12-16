@@ -53,8 +53,10 @@ enum class FieldDiagnosticKind : uint8 {
     // 복원 1단계가 읽은 InstancedStruct 값(ValueKind::InstancedStruct — 리플렉션 B9j)의 담긴
     // struct가 대상 TypeRegistry에 등록되어 있지 않아 decode 정책
     // UnknownStructTypePolicy::ReportAndClear대로 비웠다(valueType = 저장된 struct ID, path = 그
-    // 값의 위치 — 배열·Map 값이면 [f[i]], Docs/Design/ReflectionExtensions.ko.md 11절). Reject
-    // 정책(기본)은 진단 없이 NotFound다.
+    // 값의 위치 — 배열·Map 값이면 [f[i]], Docs/Design/ReflectionExtensions.ko.md 11절). PropertyBag
+    // 값(리플렉션 B9n)은 서술이 가리키는 enum·struct·클래스가 등록되어 있지 않을 때 같은 진단을
+    // 내고 비운다(valueType = 서술에서 계산한 묶음 배치 ID — 28.3절). Reject 정책(기본)은 진단
+    // 없이 NotFound다.
     UnknownStructType,
     // 복원이 Commit 뒤 이벤트 바인딩(Docs/Design/EventReflection.ko.md ED21·ED22)을 다시 만들지
     // 못해 버렸다(objectIndex = 발행자 노드, field = 이벤트 필드, valueType = 바인딩의 FunctionId,
@@ -243,8 +245,8 @@ public:
     // 복원 1단계에서 관찰할 struct ID다(로드 시작 때 한 번 읽는다 — 미등록 ID는 NotFound, 참조
     // (강한·weak)나 Name을 담는 struct는 InvalidArgument — 1단계 임시 값에는 참조 대상도 Name
     // 토큰도 만들 수 없다, StructView::ContainsStrongReference·ContainsWeakReference·ContainsName —
-    // 리플렉션 B9j부터 InstancedStruct를 담은 struct도 거부한다, ContainsInstancedStruct). 반환
-    // span은 그 로드 동안 유효해야 한다.
+    // 리플렉션 B9j부터 InstancedStruct·B9n부터 PropertyBag을 담은 struct도 거부한다,
+    // ContainsInstancedStruct). 반환 span은 그 로드 동안 유효해야 한다.
     virtual Span<const TypeId> ObservedStructs() noexcept {
         return {};
     }

@@ -280,6 +280,9 @@ struct RenderViewResult {
     VolumetricCloudLayer volumetricCloudLayer{};
     bool volumetricCloudShadowWanted[VolumetricCloudShadowMaxLights] = {};
     RenderLightDesc volumetricCloudShadowLights[VolumetricCloudShadowMaxLights]{};
+    // 대기 광원 번호마다 그 광원의 view directional 목록 위치(광원 데이터 번호 — lights.directional
+    // 순서, 목록에 없으면 −1)다(44.5d절 VC4b3 — 표면 구름 그림자를 받을 광원).
+    int32 volumetricCloudShadowDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
     SkyAtmosphereViewData skyAtmosphereView;
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.

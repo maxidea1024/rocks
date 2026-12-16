@@ -524,11 +524,13 @@ constexpr shader::ShaderTypeDesc MakeSimpleElementCompositePixel() noexcept {
 constexpr shader::ShaderTypeDesc SimpleElementCompositePixelDesc =
     MakeSimpleElementCompositePixel();
 
-// Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만).
+// Deferred 조명 PS다(25.4절 RS2b — 정점 입력 축 없음, 렌더 경로 Deferred일 때만). 구름 그림자
+// 표본(44.5d절 VC4b3)은 CloudShadowSampling을 읽는다.
 constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
-    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 
 // ClearCoat 아래 법선 차원이다(32.4절 RS9a2 — 엔진 라이브러리는 프로젝트 없이 쿠킹되므로 두 값을 다
 // 컴파일하고 렌더러가 프로젝트 설정으로 고른다).

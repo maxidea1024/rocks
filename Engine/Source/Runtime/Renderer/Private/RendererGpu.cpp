@@ -5739,6 +5739,31 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 맵을 읽는 pass(구름 추적·Deferred 조명 — 44.5d절 VC4b)가 묶는 이 view의 맵이다. 맵이
+        // 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
+        const auto sampledCloudShadowMaps =
+            [&](GraphTexture(&out)[VolumetricCloudShadowMaxLights]) noexcept -> Result<void> {
+            for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+                out[light] = cloudShadows.maps[light];
+                if (!out[light].IsNull()) {
+                    continue;
+                }
+
+                if (cloudShadowBlack.IsNull()) {
+                    auto black = CreateVolumetricCloudShadowBlackTexture(graph);
+                    if (!black) {
+                        return Result<void>::Failure(black.Error());
+                    }
+
+                    cloudShadowBlack = black.Value();
+                }
+
+                out[light] = cloudShadowBlack;
+            }
+
+            return Result<void>::Success();
+        };
+
         auto cloudShadowSamplingBlock = CloudShadowSamplingConstantBlock(buffers, viewIndex);
         if (!cloudShadowSamplingBlock) {
             return Result<void>::Failure(cloudShadowSamplingBlock.Error());
@@ -5747,7 +5772,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (auto set =
                 cloudShadowSamplingBlock.Value()->SetStruct(ComputeCloudShadowSamplingConstants(
                     cloudShadowMapSpaces, view.volumetricCloudShadowLights,
-                    view.view.cameraLocation));
+                    view.volumetricCloudShadowDirectional, view.view.cameraLocation));
             !set) {
             return set;
         }
@@ -7309,6 +7334,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.rectLightAtlas = rectLightAtlas;
             lighting.reflectionCubeArray = reflectionArray;
             lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+            // 대기 광원의 구름 그림자 맵(44.5d절 VC4b3 — 직접광 PS만 읽는다)이다.
+            if (auto sampled = sampledCloudShadowMaps(lighting.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -8337,22 +8367,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.blueNoise = blueNoise.Value();
                 traceInputs.lightData = lightGridOutput.lightDataView;
                 traceInputs.shadowAtlas = sampledAtlas;
-                for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
-                    traceInputs.cloudShadowMaps[light] = cloudShadows.maps[light];
-                    if (!traceInputs.cloudShadowMaps[light].IsNull()) {
-                        continue;
-                    }
-
-                    if (cloudShadowBlack.IsNull()) {
-                        auto black = CreateVolumetricCloudShadowBlackTexture(graph);
-                        if (!black) {
-                            return Result<void>::Failure(black.Error());
-                        }
-
-                        cloudShadowBlack = black.Value();
-                    }
-
-                    traceInputs.cloudShadowMaps[light] = cloudShadowBlack;
+                if (auto sampled = sampledCloudShadowMaps(traceInputs.cloudShadowMaps); !sampled) {
+                    return sampled;
                 }
 
                 auto traced = AddVolumetricCloudTracePass(

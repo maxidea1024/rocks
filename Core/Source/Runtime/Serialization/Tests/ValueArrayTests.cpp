@@ -235,6 +235,9 @@ TEST(ValueArray_RoundTripEveryElementWire) {
           !ValueArrayElementShape(WireType::InstancedStruct).Value().exact);
     CHECK(ValueArrayElementShape(WireType::Text).Value().minElementBytes == 1 &&
           !ValueArrayElementShape(WireType::Text).Value().exact);
+    // 리플렉션 B9n: PropertyBag(u64 길이 + 내용)도 가변 원소다.
+    CHECK(ValueArrayElementShape(WireType::PropertyBag).Value().minElementBytes == 8 &&
+          !ValueArrayElementShape(WireType::PropertyBag).Value().exact);
     CHECK(ValueArrayElementShape(WireType::Record).Error() == ErrorCode::InvalidArgument);
     CHECK(ValueArrayElementShape(WireType::RecordList).Error() == ErrorCode::InvalidArgument);
     CHECK(ValueArrayElementShape(WireType::ValueArray).Error() == ErrorCode::InvalidArgument);
@@ -242,7 +245,7 @@ TEST(ValueArray_RoundTripEveryElementWire) {
     CHECK(ValueArrayElementShape(WireType::Set).Error() == ErrorCode::InvalidArgument);
     CHECK(ValueArrayElementShape(WireType::Map).Error() == ErrorCode::InvalidArgument);
     CHECK(ValueArrayElementShape(0u).Error() == ErrorCode::InvalidArgument);
-    CHECK(ValueArrayElementShape(19u).Error() == ErrorCode::InvalidArgument);
+    CHECK(ValueArrayElementShape(20u).Error() == ErrorCode::InvalidArgument);
     CHECK(ValueArrayElementShape(99u).Error() == ErrorCode::InvalidArgument);
 }
 

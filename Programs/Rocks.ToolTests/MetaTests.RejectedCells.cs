@@ -68,7 +68,8 @@ internal static partial class MetaTests
         ["Set"] = "rocks::OrderedSet<rocks::int32>",
         ["StaticArray"] = "rocks::int32[2]",
         ["InstancedStruct"] = "rocks::InstancedStruct<>",
-        ["Text"] = "rocks::Text"
+        ["Text"] = "rocks::Text",
+        ["PropertyBag"] = "rocks::PropertyBag"
     };
 
     // 표가 ○인 원소 자리 가운데 Registry 컨테이너가 받는 칸(표 밖 규칙)의 대조 멤버다.
@@ -87,7 +88,7 @@ internal static partial class MetaTests
         "#include <Core/Containers/OrderedSet.h>\n#include <Core/Hash/ContentHash.h>\n#include <Core/Optional.h>\n#include <Core/Text/Name.h>\n" +
         "#include <Core/Text/String.h>\n#include <Localization/Text.h>\n#include <Object/AssetId.h>\n#include <Object/ClassRef.h>\n" +
         "#include <Object/InstancedStruct.h>\n#include <Object/Object.h>\n#include <Object/ObjectRefArray.h>\n#include <Object/ObjectRefMap.h>\n" +
-        "#include <Object/ObjectRefs.h>\n#include <Object/SoftObjectRef.h>\n" +
+        "#include <Object/ObjectRefs.h>\n#include <Object/PropertyBag.h>\n#include <Object/SoftObjectRef.h>\n" +
         "namespace probe {\ntemplate <class T>\nT Make(rocks::Allocator& allocator) noexcept {\n" +
         "    if constexpr (requires { T(allocator); }) {\n        return T(allocator);\n    } else {\n        return T();\n    }\n}\n" +
         "ROCKS_ENUM()\nenum class Tone : rocks::uint8 { Low = 1, High = 2 };\n" +

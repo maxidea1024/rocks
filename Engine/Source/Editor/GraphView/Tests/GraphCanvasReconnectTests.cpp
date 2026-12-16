@@ -8,7 +8,7 @@
 #include <TestSupport/Test.h>
 #include <UiCore/KeyChord.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 캔버스 Delete and Reconnect 시험이다(Docs/Design/NodeGraph 11.4.8절 NG5f2 GD-V71–GD-V75):
 // Shift+Delete·Shift+BackSpace가 지우고 다시 잇는 편집 하나(제목·undo), 그냥 Delete는 잇지 않음,

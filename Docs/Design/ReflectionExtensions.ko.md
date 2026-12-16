@@ -1831,8 +1831,8 @@ Serialization `Serialization/PropertyBagWire.h`가 형식만 다룬다(서술의
 
 - 필드 값 자리 payload: u8 형식 버전, u32 서술 수, 서술마다 {Guid id, String 이름, u8 값 종류, Guid 값 type id, u8 컨테이너, u8 키 종류, Guid 키 type id}, 그다음 서술 수가 0이 아니면 Record 하나(schema = 배치 TypeId, schema version 1). 서술 수 0이면 Record가 없다(빈 묶음).
 - 원소·Map 값 자리: u64 길이 + 같은 내용(InstancedStruct와 같은 prefix 규칙).
-- 읽기 `ReadPropertyBagField`·`ReadPropertyBagElement` → `PropertyBagWire{uint8 version; Span<const uint8> descs; uint32 descCount; Span<const uint8> record; Guid schema}`와 서술 하나씩 읽는 `PropertyBagWireDescReader`. 형식 검사: 버전 byte 없음·서술이 잘림·이름 길이 초과(String 상한)·서술 수가 남은 byte로 가능한 수를 넘음·서술 뒤 Record가 하나가 아님(ReadRecordHeader 오류)·서술 수 0인데 byte가 남음은 CorruptData다. 서술 수 상한은 호출자가 인자로 준다(Serialization은 ObjectRuntime을 모른다 — codec은 묶음 서술 상한 `MaxPropertyBagProperties` 4096을 준다). 넘으면 CapacityExceeded다.
-- 쓰기 `PropertyBagWireWriter::Begin(out, version, descCount)` → `AddDesc(...)` 서술 수만큼 → 서술 수가 0이 아니면 `RecordWriter`로 Record → `End`. 원소·Map 값 자리는 `PrefixedRecordWriter::Begin(out, PropertyBag)`·`End` 사이에 같은 내용을 쓴다. 실패하면 out은 호출 전 byte다.
+- 읽기 `ReadPropertyBagField(payload, maxDescs, Array<PropertyBagWireDesc>* descs)`·`ReadPropertyBagElement(elements, maxDescs, descs)` → `PropertyBagWire{uint8 version; uint32 descCount; Span<const uint8> record; Guid schema; uint32 schemaVersion}`. 서술은 descs 끝에 `PropertyBagWireDesc{id, name(원본 byte를 빌린다), valueType, valueTypeId, container, keyType, keyTypeId}`로 더한다(descs가 null이면 형식만 검사한다 — codec 2단계). 형식 검사: 버전·서술 수·서술 칸이 잘림, 서술 수에 비해 남은 byte가 모자람(서술 하나 최소 59 byte — 할당 전에 본다), 서술 수 0인데 byte가 남음, 원소 자리 내용이 길이 안에서 끝나지 않음은 CorruptData, 서술 뒤 내용이 Record 하나가 아니면 ReadRecordHeader의 오류, 원소 자리 길이가 maxValueBytes를 넘으면 CapacityExceeded다. 서술 수 상한은 호출자가 인자로 준다(Serialization은 ObjectRuntime을 모른다 — codec은 묶음 서술 상한 `MaxPropertyBagProperties` 4096을 준다). 넘으면 CapacityExceeded다. 실패하면 cursor는 호출 전 위치이고 descs는 부르기 전 길이다. 버전 byte의 뜻은 읽는 쪽(codec)이 본다.
+- 쓰기 `PropertyBagWireWriter::Begin(out, prefixed, version, descCount)` → `AddDesc(PropertyBagWireDesc)` 서술 수만큼 → 서술 수가 0이 아니면 호출자가 `RecordWriter`로 Record 하나 → `End`(서술 수·Record header 검사, prefixed면 u64 길이를 채운다). 원소·Map 값 자리는 prefixed = 참이다. 오용(Begin의 수보다 많거나 적은 서술, 서술 사이에 쓴 다른 byte, 서술 0개 뒤 byte, Record가 아닌 내용, 두 번 End)은 InvalidArgument다. 실패한 writer의 out 내용은 정해지지 않는다(호출자가 버린다 — 그래프 저장은 실패하면 out 전체를 버린다).
 - 1.2절 자리 표: PropertyBag(19)은 ValueArray 원소·Map 값 tag로 받고 Set 원소·Map 키·Optional 내부로는 받지 않는다(InstancedStruct와 같다).
 
 ### 28.3 codec 두 단계
@@ -1842,25 +1842,29 @@ codec 사슬 조각 `Object/PropertyBagFieldCodec.h`(InstancedStructFieldCodec �
 - **encode**: 비었으면 버전 + 서술 수 0. 아니면 배치 서술을 쓰고 Record를 쓴다. 깊이 합 위반은 InvalidArgument다.
 - **decode 1단계**(그래프 Validate):
   1. 버전이 1이 아니면 CorruptData.
-  2. 서술을 읽어 `PropertyBagPropertyDesc` 목록으로 만든다. 종류·컨테이너 번호 범위 밖, 같은 id·이름 두 번, 서술 검사 위반(StateTree 2.3·2.4절 — 이름 규칙·키 종류·Name Map)은 CorruptData다(저장된 것은 쓸 때 검사를 통과한 서술이므로 위반은 손상이다).
+  2. 서술을 읽어 `PropertyBagPropertyDesc` 목록으로 만든다(뜻 검사는 4의 Acquire가 한다).
   3. 서술에서 TypeId를 다시 계산하고 Record schema와 다르면 CorruptData다(저장된 id를 믿지 않는다 — SRD12).
-  4. 문맥의 새 가상 `AcquirePropertyBagLayout(descs)`로 배치 struct lease를 얻는다(그래프는 `TypeRegistry::PropertyBags().Acquire` — 조회 몫 1 청구). 서술이 가리키는 enum·struct·클래스가 등록되지 않았으면(NotFound — 사유 `TypeNotFound`) 정책 `unknownStructType`을 따른다: Reject면 실패, ReportAndClear면 진단 `UnknownStructType`(valueType = 찾지 못한 type id) 뒤 빈 묶음으로 둔다. 그 밖의 Acquire 오류(종류 불일치·담기 조건 위반)는 CorruptData가 아니라 그 오류다(등록 상태와 저장 데이터가 어긋난 것 — InstancedStruct의 담을 수 없는 struct와 같은 InvalidArgument).
-  5. 깊이 합을 본다. lease를 노드 기록에 보관한다(`CollectPropertyBag(TypeId, TypeLease)` — InstancedStruct와 같은 `LoadNode::instanced` 표를 같이 쓴다).
+  4. 문맥의 새 가상 `AcquirePropertyBagLayout(descs)`로 배치 struct lease를 얻는다(그래프·부분 Record는 `TypeRegistry::PropertyBags().Acquire` — 조회 몫 1 + 서술 수를 청구한다. 새 배치 등록 메모리는 TypeRegistry 몫이라 로드 예산 밖이고 묶음 서술 상한 4096이 크기를 막는다). 서술이 가리키는 enum·struct·클래스가 등록되지 않았으면(NotFound — 사유 `TypeNotFound`) 정책 `unknownStructType`을 따른다: Reject면 실패, ReportAndClear면 진단 `UnknownStructType`(valueType = 묶음 배치 TypeId — Acquire는 어느 type id가 없는지 돌려주지 않고, 배치 ID가 그 묶음을 가리킨다) 뒤 빈 묶음으로 둔다. 서술 규칙 위반으로 Acquire가 낸 오류 — InvalidArgument(이름 규칙·종류 번호 범위·종류와 다른 레코드 `TypeKindMismatch`·담을 수 없는 struct·깊이 초과·키 종류·Name Map), AlreadyExists(같은 id·이름), TypeMismatch — 는 정책과 무관하게 CorruptData다(저장된 서술은 쓸 때 검사를 통과했으므로 위반은 손상이거나 등록 형식이 바뀐 것이다 — InstancedStruct의 담을 수 없는 struct decode와 같은 CorruptData). WrongThread 등 그 밖의 오류는 그대로다. 서술 수 상한 초과는 wire 단계(28.2절)가 먼저 CapacityExceeded로 막는다(다른 wire 한도와 같다 — Acquire의 CapacityExceeded에는 닿지 않는다).
+  5. 깊이 합을 본다. lease를 노드 기록에 보관한다(InstancedStruct와 같은 `CollectInstancedStruct(TypeId, TypeLease)`·`LoadNode::instanced` 표를 배치 TypeId 열쇠로 같이 쓴다 — 따로 hook을 두지 않는다).
   6. Record를 배치 struct view로 검증한다(InstancedStruct 내용과 같은 길).
-- **decode 2단계**(ApplyFields): `TakePropertyBag(TypeId)`로 1단계 lease를 받아 묶음을 만든다(`PropertyBag` 내부 생성 `EmplaceLayout(TypeLease, Allocator&)` — 배치 기본 값) 뒤 Record를 적용한다. 자리에 같은 배치의 묶음이 있으면 그 값 위에 적용한다(누락 멤버 = 지금 값 — 묶음 struct는 버전이 하나라 누락은 손상 데이터에서만 생긴다).
+- **decode 2단계**(ApplyFields): `TakeInstancedStruct(배치 TypeId)`로 1단계 lease를 받아 묶음을 만든다(공개 `PropertyBag::EmplaceLayout(TypeLease, Allocator&)` — 배치 기본 값, 배치가 아닌 lease는 InvalidArgument) 뒤 Record를 적용한다. 자리에 같은 배치의 묶음이 있으면 그 값 위에 적용한다(누락 멤버 = 지금 값 — 묶음 struct는 버전이 하나라 누락은 손상 데이터에서만 생긴다).
 - **스레드**: 배치 등록은 TypeRegistry 생성 스레드 전용이다(SRD13). 1단계가 생성 스레드 밖에서 돌고 배치가 아직 없으면 `WrongThread`(사유 `LayoutNotRegistered`)로 실패한다. 지금 그래프 1단계를 부르는 곳(AssetRuntime PackageLoad·WorldBody·UiWidget WidgetTemplate)은 모두 생성 스레드에서 부른다 — 시험이 생성 스레드 1단계의 등록과 다른 스레드 1단계의 WrongThread·등록된 배치 열기를 고정한다. worker 1단계 로더가 생기면 그 로더가 생성 스레드에서 서술 선등록(StateTree 2.5절 `Prepare`)을 먼저 한다.
 - **진단 경로**: 묶음 멤버는 `[f, member]`(member = 서술 id — InstancedStruct 멤버와 같다), 원소는 `[f[i], member]`.
 - **Soft·외부 참조 수집**: 담긴 Record를 struct 경로로 decode하므로 Soft 수집 hook(`SoftReferenceInfo`)이 묶음 멤버에서도 그대로 온다(쿠킹 참조·로드 의존).
+- **decode 문맥**: 배치 hook(`AcquirePropertyBagLayout`)은 InstancedStruct 판정 hook을 구현한 두 문맥이 같이 구현한다 — 그래프 Validate(GraphLoad)와 부분 Record 적용(PartialRecord — 프리팹 override·추가 노드). 그 밖 문맥은 InstancedStruct처럼 기본 Unsupported다.
+- **ObjectRecord 걷기**: 참조 번호 다시 쓰기(`RewriteRecordReferences`·`RewriteUnitReferences` — 필드·원소·Map 값 자리)는 서술에서 배치 ID를 다시 계산해 Record schema와 맞춰 보고(다르면 CorruptData) 배치 struct로 내려간다 — 배치 struct는 일반 조회 `AcquireValueType`에서 숨김이므로 decode 1단계와 같은 배치 표 `Acquire`로 연다 — 결과가 그 배치를 쥔 값이 지금 살아 있는지에 달리지 않는다(프리팹 수집은 `unknownMembers`를 실패·폐기로 다룬다). 생성 스레드면 없을 때 등록하고, 서술 대상 미등록(`TypeNotFound`)과 생성 스레드 밖의 미등록 배치(`LayoutNotRegistered`)는 InstancedStruct처럼 풀 수 없는 자리 `unknownMembers`로 세며, 서술 규칙 위반은 codec과 같은 판정(`detail::PropertyBagDescriptorViolation`)으로 CorruptData다. 스키마 없는 걷기(Guid 다시 쓰기·`ScanWireNumbers`·`ScanWireSoftReferences`·`RewriteWireSoftReferences`)와 자리 자르기(`SliceSlotValue` — 원소·Map 값 u64 길이 + 내용)는 묶음 Record로 내려간다(InstancedStruct 내용과 같다). 서술을 읽는 도우미 `detail::CopyPropertyBagWireDescs`(PropertyBagFieldCodec.h)를 codec 1단계와 같이 쓴다.
+- **함수·이벤트 frame**: 등록의 frame 칸 검사(TypeRegistryFunctions `ValidSlot`)는 PropertyBag 값과 원소·Map 값 자리의 InstancedStruct·PropertyBag을 거부한다(MetaCompiler `HoldsInstancedContent`와 같은 규칙 — 손 서술·Sparks 서술도 막는다. 원소 자리 InstancedStruct는 처음부터 빠져 있던 구멍이다).
+- **경로 thunk(B9n3 전)**: fixture가 생성 경로 thunk를 인스턴스화하므로 thunk는 PropertyBag 자리를 InstancedStruct처럼 수명만 다룬다 — Array 원소 삽입·Map `PathInsertKey`는 빈 묶음을 넣고, 원소·Map 키 지우기는 된다. 묶음으로 내려가기와 끝 단계 연산(통째 읽기·쓰기 포함)은 B9n3까지 Unsupported(AggregateValue)다(`PathPropertyBag` — 다른 연산으로 흘리지 않는다).
 
 ### 28.4 같음 `Identical`
 
-ObjectSerialization `ObjectSerialization/PropertyBagIdentical.h`: `PropertyBagIdentical(const PropertyBag&, const PropertyBag&, Allocator& scratch) -> Result<bool>`(UE `FInstancedPropertyBag::Identical`). ObjectRuntime에는 struct 값 같음이 없어 struct 멤버 비교에 Record가 필요하므로 ObjectSerialization에 둔다(StateTree 2.12절).
+ObjectSerialization `ObjectSerialization/PropertyBagIdentical.h`: `PropertyBagIdentical(Allocator& scratch, ObjectRegistry& registry, const ObjectAccessContext& access, const PropertyBag& left, const PropertyBag& right) -> Result<bool>`(UE `FInstancedPropertyBag::Identical`). ObjectRuntime에는 struct 값 같음이 없어 struct 멤버 비교에 Record(`SaveStructRecord` — Name 값·ClassRef 판정에 Registry가 필요하다)가 필요하므로 ObjectSerialization에 둔다(StateTree 2.12절).
 
 - 둘 다 비었으면 참, 하나만 비었으면 거짓.
 - 서술 같음: 수·순서와 각 서술의 id·종류·type id·컨테이너·키가 같고 이름은 `NameTextEquals`(ASCII 대소문자 무시 — UE FName 같음).
 - 멤버 같음(서술마다): Bool·정수·enum은 값, 실수는 비트(`ValueSame`과 같다 — UE는 `==`라 NaN ≠ NaN, 0 = −0), String은 byte, Name은 `NameTextEquals`, Text는 `Text::IsIdentical`, Soft는 자산 ID와 경로, Class는 TypeId, weak는 handle, struct는 `SaveStructRecord` byte(struct 안 Set·Map은 저장 순서, Name은 철자를 본다 — Record 같음의 한계).
 - 컨테이너: Array는 길이와 원소별, Set은 수가 같고 한쪽 원소가 모두 다른 쪽에 있음, Map은 수가 같고 한쪽 키마다 다른 쪽에 있고 값이 같음(순서 무관 — UE `FSetProperty::Identical`은 순서까지 본다).
-- 오류는 scratch 할당 실패(OutOfMemory)뿐이다.
+- 오류: scratch 할당 실패 OutOfMemory, struct 멤버(단일·원소·Map 값)가 살아 있는 weak 대상을 담으면 Unsupported(Record는 그래프 밖 weak 값을 null로 쓰므로 비교할 수 없다 — 조용히 같다고 하지 않는다), 그 밖의 `SaveStructRecord` 오류(소유 스레드 밖 WrongThread 등)는 그대로다.
 
 ### 28.5 경로·텍스트·값 순회(B9n3)
 
@@ -1877,7 +1881,7 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 
 - weak 교체 `EditReplaceWeak`(ObjectRuntime)·World 엔티티 remap `WorldEntityRemap`(World — 레벨 배치 복제가 묶음 weak 값을 새 handle로 바꾼다).
 - 클래스 기본값 되돌리기(`ClassDefaultsRevert`)·그래프 저장 집합(`GraphSaveSet`): 차이 단위는 묶음 통째(InstancedStruct와 같다).
-- 에셋 bundle 태그(`AssetBundleTags`): 묶음 멤버 struct가 자기 bundle 목록을 가질 수 있으므로 InstancedStruct처럼 내려간다.
+- 에셋 bundle 태그(`AssetBundleTags`): 묶음 멤버 struct가 자기 bundle 목록을 가질 수 있으므로 InstancedStruct처럼 내려간다. bundle 메타 등록 검사(TypeRegistryEditorMeta의 담는 자리 `carries`)도 이때 PropertyBag을 더한다.
 - Inspector: 묶음 편집기는 StateTree 편집 단계가 만든다. 그때까지 Inspector는 묶음 필드를 읽기 전용 요약("PropertyBag (n)")으로 보이고 편집을 막는다(조용히 숨기지 않는다).
 - 그 밖에 `switch (ValueKind)`가 있는 곳은 새 열거자를 명시 갈래로 받는다(default로 흘려보내지 않는다).
 
@@ -1886,16 +1890,18 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | 단계 | 내용 | StateTree |
 |---|---|---|
 | B9n1 | 값 종류·성질 표(C++·C#·대조 헤더)·MetaCompiler 철자·descriptor·등록(형질 전파·깊이)·생성 코드(ValueCopy·ValueSame·Trace)·fixture. codec 조각이 생기기 전에는 encode·decode가 PropertyBag 필드를 Unsupported로 끝낸다(시험으로 고정) | SR0b1 |
-| B9n2 | Serialization wire 19(형식 시험 먼저)·codec 두 단계·그래프 hook(`AcquirePropertyBagLayout`·`CollectPropertyBag`·`TakePropertyBag`)·`PropertyBagIdentical`·그래프 왕복 시험 | SR0b2 |
+| B9n2 | Serialization wire 19(형식 시험 먼저)·codec 두 단계·문맥 hook(`AcquirePropertyBagLayout` — 판정 기록은 InstancedStruct의 `CollectInstancedStruct`·`TakeInstancedStruct`를 같이 쓴다)·`PropertyBagIdentical`·그래프 왕복 시험 | SR0b2 |
 | B9n3 | 경로 멤버 단계·서술 연산·문자열 resolver·ReflectionText 명령행·JSON·값 순회 | SR0b3 |
 | B9n4 | 소비자(28.6절) | SR0b4 |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.
 
+구현에서 정한 점(2026-12-16): B9n1과 B9n2를 한 단계(SR0b1+SR0b2)로 묶었다. 원소 codec 갈래(Array·StaticArray·Map 값)가 InstancedStruct와 같은 도우미(`InstancedContentField`·`EncodeContentElement`·`DecodeContentElement`)를 같이 쓰므로, codec 전 Unsupported 갈래를 따로 두면 바로 지울 코드가 생긴다. 같은 까닭으로 fixture가 부르는 생성 경로 thunk의 PropertyBag 갈래(28.3절 끝 — B9n3 전 Unsupported)도 이 단계에 넣었다.
+
 ### 28.8 시험
 
 - B9n1: ObjectRuntime `ValueKindProperties_*`의 새 행, Required·Optional 내부·키 거부, 등록 형질 전파(PropertyBag을 담은 struct의 InstancedStruct 내용·묶음 struct 멤버 거부), 깊이 합. ToolTests `Meta.PropertyBagFieldsReachDescriptorAndGeneratedCode`·`Meta.PropertyBagRejectsRequired`·`Meta.PropertyBagOptionalInnerIsRejected`·`Meta.PropertyBagKeyPositionsAreRejected`, `Meta.ValueKindTable*`의 PropertyBag 칸. fixture ReflectionTestFixtures/PropertyBagFixture.h.
-- B9n2: Serialization 형식 시험(필드·원소 자리, 잘림·버전 없음·서술 수 초과·Record 둘), ObjectSerialization `PropertyBagGraph_*` — 빈 묶음·모든 종류·컨테이너·struct 멤버·Array 원소·StaticArray 원소·Map 값 왕복, wire byte 대조(버전 byte), 모르는 버전·깨진 서술·TypeId 불일치 CorruptData, 미등록 enum Reject·ReportAndClear, 깊이 합, 다른 스레드 1단계 WrongThread·등록된 배치 열기, lease가 등록을 붙잡음, Soft 수집 경로, `PropertyBagIdentical`(삽입 순서만 다른 Set·Map, 대소문자만 다른 Name·서술 이름은 같음, NaN 비트).
+- B9n2: Serialization `PropertyBagWire_*`(필드·원소 자리 byte 대조와 읽기, 모든 잘림·서술 수 상한·모자란 byte·서술 0개 뒤 byte·Record 아님·maxValueBytes와 cursor·서술 목록 불변, writer 오용)와 1.2절 자리 표 시험(WireSlot·KeyedWire·OptionalWire·ValueArray)의 새 칸, ObjectSerialization `PropertyBagGraph_*` — 모든 종류·컨테이너·자리(필드·Array 원소·StaticArray 원소·Map 값·struct 멤버) 왕복과 다시 저장 byte 같음(같은 그래프 weak 값 포함), 필드 wire 손 조립 대조(버전 byte·빈 묶음), 모르는 버전·Record schema 불일치·깨진 서술(빈 이름·같은 id·모르는 종류·종류 불일치·담을 수 없는 struct·깊이 초과) CorruptData, 미등록 enum Reject·ReportAndClear(진단 경로), 깊이 합, 다른 스레드 1단계 WrongThread·등록된 배치 열기, lease가 등록을 붙잡음, Soft 수집 경로, `PropertyBagIdentical_*`(비어 있음·서술 이름 대소문자·id·종류·수, 값 하나씩의 차이, 삽입 순서만 다른 Set·Map, 대소문자만 다른 Name, NaN·−0 비트, weak handle과 struct Record의 weak 한계). fixture에 `PropertyBagWeakPoint`(weak 멤버 struct)를 더한다. 리뷰 반영: `PropertyBagGraph_ObjectRecordWalksBags`(다섯 자리 weak 번호 다시 쓰기 byte 대조, 배치 없는 TypeRegistry의 생성 스레드 등록·같은 결과와 다른 스레드의 풀 수 없는 자리, 미등록 enum 서술의 풀 수 없는 자리, 서술 이름을 바꾼 schema 불일치 CorruptData·버퍼 불변, 스키마 없는 번호 훑기)·`PropertyBagGraph_SchemaLessWalksReachBagRecords`(네 자리 Soft 값 훑기·바꾸기와 Guid 바꾸기)·`PropertyBagGraph_PartialRecordAppliesBags`(묶음 필드·묶음 배열 단위 적용과 weak resolve)·`PropertyBagGraph_HostStructIsNotInstancedContent`(B9n1의 내용 거부 — `CheckInstancedStructContent`·`Emplace`), `FunctionCall_RegistrationRejectsBadTables`의 frame 칸 InstancedStruct·PropertyBag(값·원소).
 - B9n3: `PropertyBagPath_*`(멤버 읽기·쓰기, weak 대상 검사, 서술 읽기·바꾸기·건너뛴 id, 원소·Map 값 자리, ReadOnly), ReflectionText `TextPropertyBag_*`(명령행 서술·값, 결정적 id, 거부 진단, JSON 왕복), 값 순회의 Text·Soft.
 - B9n4: weak 교체·remap이 묶음 weak 값을 바꿈, 차이 단위, bundle 태그, Inspector 읽기 전용 표시.
 

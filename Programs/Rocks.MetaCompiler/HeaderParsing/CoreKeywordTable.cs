@@ -30,7 +30,7 @@ internal static class CoreKeywordTable
     public static readonly IReadOnlySet<string> Values = new HashSet<string>(StringComparer.Ordinal)
     {
         "rocks::String", "rocks::Name", "rocks::Guid", "rocks::Text", "rocks::AssetId", "rocks::ContentHash", "rocks::Object", "rocks::ObjectHandle",
-        "rocks::StringView", "rocks::Allocator"
+        "rocks::StringView", "rocks::Allocator", "rocks::PropertyBag"
     };
 
     /// <summary>Core 템플릿 → 매개변수 기본 인자(없으면 null, 가변 인자 템플릿은 빈 배열이고 <see cref="Variadic"/>에 든다).</summary>

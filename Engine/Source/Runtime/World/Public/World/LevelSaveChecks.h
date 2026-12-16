@@ -44,6 +44,13 @@ enum class LevelDiagnosticCode : uint16 {
     // 가리킨다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — 담을 수 있는 자리는 펼친 노드 참조
     // 행으로 저장한다).
     ExpandedPrefabReference,
+    // Level의 actors에 WorldSettings 형(파생 포함) Actor가 없다(Docs/Design/WorldSettings 4.2절 —
+    // object는 Level, fieldPath는 "actors").
+    MissingWorldSettings,
+    // 둘째 이후 WorldSettings다(그 Actor마다 하나 — object는 그 Actor, fieldPath는 "actors[i]").
+    DuplicateWorldSettings,
+    // 첫 WorldSettings가 actors 0번이 아니다(object는 그 Actor, fieldPath는 "actors[i]").
+    WorldSettingsNotFirst,
 };
 
 // 위반 하나다.
@@ -74,6 +81,8 @@ struct LevelDiagnostic {
 //   EditorOnly 규칙을 본다(두 번 훑는다). 편집 구성 훑기가 펼친 노드 참조 행도 만든다(아래).
 // - Cook: 쿠킹 구성 한 번으로 LD6과 EditorOnly 규칙을 본다.
 // - CookedLoad: LD5만이다(levelScript 필드가 생길 때 넣는다 — 지금은 검사 없이 성공).
+// 세 지점 모두 WorldSettings 규칙(정확히 하나·actors 0번 — Docs/Design/WorldSettings 4.2절,
+// MissingWorldSettings·DuplicateWorldSettings·WorldSettingsNotFirst)을 본다.
 //
 // 펼친 노드 참조 행(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절): EditorSave이고 references가
 // 있으면 references를 비우고 편집 구성 훑기가 모은 집합 밖 weak 가운데 대상이 ExpandedPrefab 소속인

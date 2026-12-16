@@ -120,10 +120,18 @@ internal sealed class FieldModel
 
     // FieldValue로 통째 읽고 쓰지 않는 필드다(런타임 FieldIsAggregate와 같은 규칙): struct 값, 배열, 값 struct 내부의 Optional,
     // Map·Set. 생성 함수표는 read·write·writeStaged 없이 codec과(Map·Set 말고) 경로 thunk를 싣는다.
-    public bool IsAggregate => IsStruct || IsArray || IsStaticArray || (IsOptional && ElementKind == "Struct") || IsMap || IsSet || IsInstancedStruct;
+    public bool IsAggregate => IsStruct || IsArray || IsStaticArray || (IsOptional && ElementKind == "Struct") || IsMap || IsSet || IsInstancedStruct ||
+        IsPropertyBag;
 
     // InstancedStruct<> 필드다(리플렉션 B9j — Docs/Design/ReflectionExtensions.ko.md 11절). 원소·Map 값 자리는 TargetKind로 본다.
     public bool IsInstancedStruct => Kind == "InstancedStruct";
+
+    // PropertyBag 필드다(리플렉션 B9n — Docs/Design/ReflectionExtensions.ko.md 28절). 원소·Map 값 자리는 TargetKind로 본다.
+    public bool IsPropertyBag => Kind == "PropertyBag";
+
+    // 실행 중 정해지는 struct 내용을 담는 값(InstancedStruct·PropertyBag)이 필드 값이나 대상(원소·Map 값)인지다. 런타임 등록 형질
+    // ContainsInstancedStruct를 전파하고 호출·이벤트 frame에 둘 수 없다.
+    public bool HoldsInstancedContent => TargetKind is "InstancedStruct" or "PropertyBag";
 
     // 필드 값의 대상 종류다: 배열이면 원소 종류, Optional이면 내부 종류, Map이면 값 종류, Set이면 원소 종류, 아니면 값 종류(런타임
     // FieldTargetType과 같은 규칙). Map 키는 KeyKind다.

@@ -66,6 +66,11 @@ public:
     static constexpr uint32 MaxClipEventRounds = 8;
     // 천 시작 보조 Tick 항목 번호다(Docs/Design/ClothSimulation 13.2.3절 — UE ClothTickFunction).
     static constexpr uint8 ClothStartTickFunction = 0;
+    // 천 물리 섞기 시작·기다림 합류 항목(PostPhysics)과 끝 합류 항목(PreRender) 번호다(13.2.3절 —
+    // UE ClothTickFunction end physics 선행·DontCompleteUntil과 ClothEndTickFunction). 천 결과를
+    // 보려는 Tick 항목은 TickFunctionHook(ClothPhysicsTickFunction)에 선행을 건다(기다림 켬).
+    static constexpr uint8 ClothPhysicsTickFunction = 1;
+    static constexpr uint8 ClothEndTickFunction = 2;
     // 천 Geometry·최대 거리 배율 상한이다(UE ClampMax 10000).
     static constexpr float MaxClothScale = 10000.0f;
 
@@ -492,6 +497,17 @@ public:
     // GetClothSimulatedPosition_GameThread — UE는 asset GUID, Rocks는 천 데이터 번호).
     // GetCurrentClothingData 결과로 읽는다. 메시가 없거나 결과가 없거나 범위 밖이면 거짓이다.
     bool GetClothSimulatedPosition(uint32 dataIndex, uint32 vertex, Vec3& out) noexcept;
+
+    // 진행 중인 천 작업이 있으면 끝날 때까지 기다려 결과를 되돌린다(UE
+    // WaitForExistingParallelClothSimulation_GameThread — 13.3.12절). 게임 스레드에서 부른다. 천
+    // 작업은 0번(또는 물리 섞기면 1번) 항목이 시작하고 1번(기다림 켬)·2번 항목이 합류한다. 그
+    // 사이에 결과가 필요하면 이 함수를 먼저 부른다.
+    //
+    // 사용 예(LateUpdate에서 이번 프레임 천 결과 읽기):
+    //   mesh.WaitForExistingParallelClothSimulation();
+    //   Vec3 position;
+    //   mesh.GetClothSimulatedPosition(0, vertex, position);
+    void WaitForExistingParallelClothSimulation() noexcept;
 
     // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
     // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
@@ -1243,11 +1259,18 @@ private:
     void UpdateEndPhysicsRegistration() noexcept;
     // end physics 콜백 등록만 조건에 맞춘다.
     void UpdateEndPhysicsCallback() noexcept;
-    // 천 시작 항목 등록을 주 Tick 켜짐 ∧ ShouldRunClothTick에 맞춘다(UE
-    // UpdateClothTickRegisteredState — 13.3.3절). 시작 전(NotReady)이면 판정만 하고 끝난다.
+    // 천 항목 등록을 맞춘다(UE UpdateClothTickRegisteredState — 13.3.3절·13.3.12절): 0·1번은
+    // 주 Tick 켜짐 ∧ ShouldRunClothTick, 2번은 거기에 기다림 꺼짐까지. 시작 전(NotReady)이면 판정만
+    // 하고 끝난다.
     void UpdateClothTickRegistration() noexcept;
-    // 천 시작 항목 → 주 Tick 선행을 선언한다(UE SMC:807 — 이미 있으면 그대로). 실패는 Warning이다.
+    // 천 항목 function을 phase 단계로 wanted에 맞춰 등록·해제한다(설정은 주 Tick을 따른다).
+    void SetClothTickFunctionRegistered(uint8 function, TickPhase phase, bool wanted) noexcept;
+    // 천 항목 선행을 선언한다: 0번 → 주 Tick(UE SMC:807), 1번 → 0번, 2번 → 1번(이미 있으면
+    // 그대로). 실패는 Warning이다.
     void RegisterClothTickPrerequisite() noexcept;
+    // 1번 항목이 합류할지다(UE ShouldWaitForClothInTickFunction — waitForParallelClothTask ∨ CVar
+    // physics.cloth.wait_for_task).
+    bool ShouldWaitForClothInTickFunction() const noexcept;
     // 천 인스턴스를 만든다(RecreateClothingActors의 지우기 뒤 — 등록 hook 안에서도 부른다).
     Result<void> CreateClothingActors() noexcept;
     // 등록·메시 교체 자리의 다시 만들기다(실패는 Error — 13.3.5절 CXD31).
@@ -1262,8 +1285,18 @@ private:
     void CheckClothTeleport() noexcept;
     // 결과를 clothData_에 되돌린다(UE WritebackClothingSimulationData — 13.3.8절).
     void WritebackClothingSimulationData() noexcept;
-    // 천 시작 항목 본문이다(UE TickClothing·UpdateClothStateAndSimulate — 13.3.7절).
+    // 천 시작 항목 본문이다(UE TickClothing·UpdateClothStateAndSimulate — 13.3.7절). 0번 항목은
+    // end physics 등록 상태면 시작을 1번에 넘긴다(CXD14).
     void TickClothing(float delta) noexcept;
+    // 1번 항목 본문이다(13.3.12절): 넘겨받은 시작, 그다음 기다림 합류.
+    void TickClothPhysics(float delta) noexcept;
+    // 13.3.7절 1–7이다(보임·막기 판정, 합류, 문맥 채우기, 시작).
+    void RunClothTick(float delta) noexcept;
+    // 준비한 진행을 worker·바로·제출 실패 갈래로 시작한다(13.3.12절 시작).
+    void StartClothSimulation() noexcept;
+    // 진행 중 작업과 합류하고 결과를 되돌린다(UE HandleExistingParallelClothSimulation —
+    // 13.3.12절 합류).
+    void JoinClothTask() noexcept;
     // 주 Tick 뒤 천 항목이 등록돼 있지 않은 프레임의 일이다(UE SMC:2051–2075 — 13.3.3절).
     void UpdateClothWhenNotTicking(float delta) noexcept;
     // kinematic 갱신을 물리 진행 전으로 미뤄도 되는지다(UE EAllowKinematicDeferral — 9.9.6절).

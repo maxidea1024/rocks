@@ -190,6 +190,18 @@ Result<InspectorValueState> FieldHandle::Read(FieldValue& out) const noexcept {
     return source_->ReadField(key_, out);
 }
 
+Result<void> FieldHandle::ReadEach(Array<FieldValue>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadEachField(key_, out);
+}
+
+Result<CommandResult> FieldHandle::SetText(Span<const TextEditRequest> requests) const noexcept {
+    return source_ != nullptr ? source_->WriteText(key_, requests) : NoSource();
+}
+
 Result<CommandResult> FieldHandle::Set(const FieldValue& value) const noexcept {
     return source_ != nullptr ? source_->WriteField(key_, value) : NoSource();
 }

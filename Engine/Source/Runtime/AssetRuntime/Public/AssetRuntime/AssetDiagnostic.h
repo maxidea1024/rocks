@@ -330,7 +330,14 @@ enum class AssetDiagnosticCode : uint16 {
     // 붙는다).
     ClothFeatureUnsupported,
     ClothBoneMissing,
-    ClothMappingDegenerate
+    ClothMappingDegenerate,
+    // 레벨 저장 검증의 WorldSettings 규칙(Docs/Design/WorldSettings 4.2절 — World
+    // LevelDiagnosticCode의 같은 이름 값, 오류): WorldSettings 없음, 둘째 이후 WorldSettings, 첫
+    // WorldSettings가 actors 0번이 아님. 편집기 저장·쿠킹·Tryout 복제가 낸다(쿠킹 본문 로드 위반은
+    // CorruptData).
+    MissingWorldSettings,
+    DuplicateWorldSettings,
+    WorldSettingsNotFirst
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

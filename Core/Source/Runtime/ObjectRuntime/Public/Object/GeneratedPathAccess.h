@@ -201,6 +201,14 @@ Result<void> PathInstanced(PathCursor& cursor, InstancedStruct<Base>& value) noe
     }
 }
 
+// PropertyBag 값(필드·멤버·Array·정적 배열 원소·Map 값 — 리플렉션 B9n) 단계다. 묶음 멤버로
+// 내려가기와 서술 연산은 B9n3(Docs/Design/ReflectionExtensions.ko.md 28.5절)이 연다. 그때까지는
+// 내려가기와 끝 단계 모두 Unsupported(AggregateValue)다(통째 읽기·쓰기와 같은 사유 — 다른 연산으로
+// 흘리지 않는다).
+inline Result<void> PathPropertyBag(PathCursor& cursor, PropertyBag&) noexcept {
+    return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
+}
+
 // 고정 아래 만든 새 원소 element를 Array<E>의 index 자리에 넣어 게시한다(삽입·복제 공용 — 7.1절):
 // 용량이 충분하면 TryEmplaceAt의 용량 내 경로(무할당)로, 모자라면 같은 allocator의 임시 배열에 성장
 // 규칙(ArrayGrowthCapacity)대로 예약한 뒤 owner를 다시 확인하고 원소를 무할당으로 옮겨
@@ -294,8 +302,9 @@ Result<void> InsertArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
 
     Allocator& allocator = array.GetAllocator();
     E element = MakePathElement<E>(allocator);
-    // struct 원소는 기본 값, InstancedStruct 원소는 빈 값이다.
-    if constexpr (Target != ValueKind::Struct && Target != ValueKind::InstancedStruct) {
+    // struct 원소는 기본 값, InstancedStruct·PropertyBag 원소는 빈 값이다.
+    if constexpr (Target != ValueKind::Struct && Target != ValueKind::InstancedStruct &&
+                  Target != ValueKind::PropertyBag) {
         if (auto written = WriteTargetValue<Target>(element, *cursor.Input(), &allocator);
             !written) {
             return cursor.FailValue(written.Error());
@@ -356,7 +365,8 @@ Result<void> RemoveArrayElement(PathCursor& cursor, Array<E>& array) noexcept {
         return valid;
     }
 
-    if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct) {
+    if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct ||
+                  Target == ValueKind::PropertyBag) {
         // 소멸을 게시 뒤로 미루려고 붙잡는다(소멸자가 자명한 원소 — Binds Vec3 등 — 도
         // 경고 없이).
         [[maybe_unused]] E element(Move(array[index]));
@@ -451,6 +461,12 @@ Result<void> PathContainer(PathCursor& cursor, Array<E>& array) noexcept {
             }
 
             return PathInstanced(cursor, array[frame.index]);
+        } else if constexpr (Target == ValueKind::PropertyBag) {
+            if (auto valid = cursor.CheckIndex(array.Size()); !valid) {
+                return valid;
+            }
+
+            return PathPropertyBag(cursor, array[frame.index]);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotStruct);
         }
@@ -465,7 +481,8 @@ Result<void> PathContainer(PathCursor& cursor, Array<E>& array) noexcept {
         return RemoveArrayElement<Target>(cursor, array);
     case PathOperation::Read:
     case PathOperation::Write:
-        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct) {
+        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct ||
+                      Target == ValueKind::PropertyBag) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
         } else {
             if (auto valid = cursor.CheckIndex(array.Size()); !valid) {
@@ -702,6 +719,12 @@ Result<void> PathStaticArray(PathCursor& cursor, E (&array)[N]) noexcept {
             }
 
             return PathInstanced(cursor, array[frame.index]);
+        } else if constexpr (Target == ValueKind::PropertyBag) {
+            if (auto valid = cursor.CheckIndex(N); !valid) {
+                return valid;
+            }
+
+            return PathPropertyBag(cursor, array[frame.index]);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotStruct);
         }
@@ -714,7 +737,8 @@ Result<void> PathStaticArray(PathCursor& cursor, E (&array)[N]) noexcept {
         return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::FixedLength);
     case PathOperation::Read:
     case PathOperation::Write:
-        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct) {
+        if constexpr (Target == ValueKind::Struct || Target == ValueKind::InstancedStruct ||
+                      Target == ValueKind::PropertyBag) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
         } else {
             if (auto valid = cursor.CheckIndex(N); !valid) {
@@ -908,6 +932,7 @@ Result<void> PathMember(PathCursor& cursor, Member& member) noexcept {
     constexpr bool optional = OptionalField<Member>::Supported;
     constexpr bool keyed = MapField<Member>::Supported;
     constexpr bool instanced = InstancedStructField<Member>::Supported;
+    constexpr bool bag = PropertyBagField<Member>::Supported;
     constexpr ValueKind wrapper = fixed       ? ValueKind::StaticArray
                                   : container ? ValueKind::Array
                                   : optional  ? ValueKind::Optional
@@ -982,6 +1007,8 @@ Result<void> PathMember(PathCursor& cursor, Member& member) noexcept {
         }
     } else if constexpr (instanced) {
         return PathInstanced(cursor, member);
+    } else if constexpr (bag) {
+        return PathPropertyBag(cursor, member);
     } else if constexpr (Target == ValueKind::Struct) {
         if (cursor.IsLast()) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);

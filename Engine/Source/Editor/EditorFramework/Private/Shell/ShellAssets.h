@@ -48,6 +48,11 @@ public:
         return types_.Types();
     }
 
+    // 제품 hook 표다(에셋 세션 패키지 집합 설정의 표 — 이 객체와 같은 수명, 세션 열림과 무관).
+    const AssetTypeHookTable& Hooks() const noexcept {
+        return hooks_;
+    }
+
     // 타입 세션의 이름 pool이다(에디터 에셋 원천 — 39.3절 4).
     NamePool& Names() noexcept {
         return types_.Names();

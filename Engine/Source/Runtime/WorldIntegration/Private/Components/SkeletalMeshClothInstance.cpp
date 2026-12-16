@@ -3,11 +3,13 @@
 #include <Core/Assert.h>
 #include <Cloth/ClothResultInput.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 
 #include "SkeletalMeshClothSettings.h"
 
-// 천 시뮬레이션 인스턴스다(Docs/Design/ClothSimulation 13.3.5–13.3.8절 — CX7b1b2a).
+// 천 시뮬레이션 인스턴스다(Docs/Design/ClothSimulation 13.3.5–13.3.8절·13.3.12절 — CX7b1b2a·CX7b2).
 namespace rocks {
 
 namespace {
@@ -18,12 +20,30 @@ constexpr float ClothInstanceSmallScale = 1.0e-8f;
 
 } // namespace
 
+Allocator& SkeletalMeshClothWorkerAllocator() noexcept {
+    // 소멸하지 않는 정적 저장소다(프로세스 종료 때 남은 인스턴스가 있어도 할당기가 먼저 사라지지
+    // 않게 — Navigation 모듈 할당기와 같은 방식).
+    alignas(SystemAllocator) static unsigned char storage[sizeof(SystemAllocator)];
+    static SystemAllocator* allocator = ::new (static_cast<void*>(storage)) SystemAllocator();
+    return *allocator;
+}
+
 SkeletalMeshClothInstance::SkeletalMeshClothInstance(Allocator& allocator,
                                                      SharedPtr<const SkinnedMeshShared> mesh,
                                                      float maxPhysicsDelta) noexcept
     : allocator_(&allocator), mesh_(Move(mesh)), dataIndices_(allocator), lodHasCloth_(allocator),
       context_(allocator), maxPhysicsDelta_(maxPhysicsDelta) {
     ROCKS_ASSERT(mesh_);
+}
+
+SkeletalMeshClothInstance::~SkeletalMeshClothInstance() noexcept {
+    // 보호 장치다: 소유자가 먼저 합류하므로 보통 작업이 없다(13.3.12절). 남았으면 solver를 놓기
+    // 전에 끝날 때까지 기다린다(되돌리지 않는다).
+    if (task_.IsValid()) {
+        // 게임 스레드에서 지운다(worker에서 지우면 WrongThread — 계약 위반).
+        auto waited = task_.Wait();
+        ROCKS_ASSERT(waited);
+    }
 }
 
 bool SkeletalMeshClothInstance::UsesCloth(const SkinnedMeshShared& mesh) noexcept {
@@ -54,7 +74,8 @@ Result<void> SkeletalMeshClothInstance::Create() noexcept {
         }
     }
 
-    auto solver = UniquePtr<ClothSolver>::TryMake(*allocator_, *allocator_);
+    Allocator& workerAllocator = SkeletalMeshClothWorkerAllocator();
+    auto solver = UniquePtr<ClothSolver>::TryMake(workerAllocator, workerAllocator);
     if (!solver) {
         return Result<void>::Failure(solver.Error());
     }
@@ -145,11 +166,14 @@ ClothSolverFrame SkeletalMeshClothInstance::MakeFrame() const noexcept {
     return frame;
 }
 
-bool SkeletalMeshClothInstance::Simulate() noexcept {
+bool SkeletalMeshClothInstance::PrepareStep() noexcept {
+    ROCKS_ASSERT(!task_.IsValid());
+    stepPrepared_ = false;
+    stepError_ = ErrorCode::None;
     if (!ShouldSimulateLod(context_.lod)) {
         // UE ForceClothNextUpdateTeleportAndReset_AnyThread → Cloth->Reset()(CXD33).
         resetPending_ = true;
-        return true;
+        return false;
     }
 
     for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
@@ -159,46 +183,114 @@ bool SkeletalMeshClothInstance::Simulate() noexcept {
 
     // 본이 없는 문맥은 진행하지 않는다(UE zero bones — 13.3.6절 5). delta 0은 UE도 돌아간다.
     if (context_.boneTransforms.IsEmpty() || context_.deltaTime == 0.0f) {
-        return true;
+        return false;
     }
 
-    ClothSolverFrame frame = MakeFrame();
-    if (resetPending_ && frame.teleportMode < ClothTeleportMode::TeleportAndReset) {
-        frame.teleportMode = ClothTeleportMode::TeleportAndReset;
+    // CVar는 게임 스레드 snapshot에서 읽는다(worker에서는 기본값 — 13.3.12절 1).
+    frame_ = MakeFrame();
+    if (resetPending_ && frame_.teleportMode < ClothTeleportMode::TeleportAndReset) {
+        frame_.teleportMode = ClothTeleportMode::TeleportAndReset;
     }
 
     resetPending_ = false;
-    auto stepped = solver_->Step(frame);
-    if (stepped || stepped.Error() == ErrorCode::OutOfMemory) {
+    stepPrepared_ = true;
+    return true;
+}
+
+void SkeletalMeshClothInstance::RunStep() noexcept {
+    ROCKS_ASSERT(stepPrepared_);
+    auto stepped = solver_->Step(frame_);
+    stepError_ = stepped ? ErrorCode::None : stepped.Error();
+    if (stepped || stepError_ == ErrorCode::OutOfMemory) {
         // 진행한 frame의 L·회전이 solver 공간이 된다(UE SetLocalSpaceLocation·Rotation).
-        solverLocation_ = frame.solverOrigin;
-        solverRotation_ = context_.componentToWorld.rotation;
+        solverLocation_ = frame_.solverOrigin;
+        solverRotation_ = frame_.componentToWorld.rotation;
+    }
+}
+
+void SkeletalMeshClothInstance::BeginCompletion(bool joinsInTick) noexcept {
+    ROCKS_ASSERT(!completionPending_ && !task_.IsValid());
+    completionPending_ = true;
+    joinsInTick_ = joinsInTick;
+}
+
+Result<void> SkeletalMeshClothInstance::Submit(WorkerScheduler& scheduler) noexcept {
+    ROCKS_ASSERT(completionPending_ && stepPrepared_ && !task_.IsValid());
+    // body는 이 인스턴스의 RunStep만 부른다(컴포넌트·World는 만지지 않는다). 인스턴스는 합류나
+    // 소멸자 기다림까지 산다.
+    auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+        SkeletalMeshClothWorkerAllocator(), [this](WorkerTaskContext&) noexcept { RunStep(); });
+    if (!body) {
+        return Result<void>::Failure(body.Error());
     }
 
-    if (stepped) {
-        return true;
+    auto submitted = scheduler.Submit(Move(body.Value()));
+    if (!submitted) {
+        return Result<void>::Failure(submitted.Error());
     }
 
-    if (stepped.Error() == ErrorCode::OutOfMemory) {
+    task_ = Move(submitted.Value());
+    return Result<void>::Success();
+}
+
+SkeletalMeshClothJoin SkeletalMeshClothInstance::Join() noexcept {
+    SkeletalMeshClothJoin joined;
+    if (!completionPending_) {
+        return joined;
+    }
+
+    completionPending_ = false;
+    if (task_.IsValid()) {
+        // 게임 스레드라 WrongThread가 나지 않는다(계약 — 13.3.12절 합류).
+        auto waited = task_.Wait();
+        ROCKS_ASSERT(waited);
+        auto status = task_.Status();
+        ROCKS_ASSERT(status);
+        task_.Reset();
+        if (status.Value().state != WorkerTaskState::Succeeded) {
+            joined.notRun = status.Value().error != ErrorCode::None ? status.Value().error
+                                                                    : ErrorCode::Cancelled;
+            stepPrepared_ = false;
+            // 돌지 못한 frame의 reset 요청(컴포넌트 모드·CXD33)은 이미 지웠으므로 되살린다.
+            if (frame_.teleportMode >= ClothTeleportMode::TeleportAndReset) {
+                resetPending_ = true;
+            }
+
+            return joined;
+        }
+    }
+
+    // Step이 없었으면(LOD 진행 안 함·본 없음·delta 0) 되돌린다(UE도 그 프레임 결과를 다시 쓴다).
+    if (!stepPrepared_) {
+        joined.writeback = true;
+        return joined;
+    }
+
+    stepPrepared_ = false;
+    if (stepError_ == ErrorCode::None) {
+        joined.writeback = true;
+    } else if (stepError_ == ErrorCode::OutOfMemory) {
         // 자기 충돌 구 늘리기 실패도 진행한 결과다(12.3.6절 — CXD34).
         Log::Warning(LogSkeletalMeshClothInstance,
-                     "Cloth simulation step ran out of memory: {Error}",
-                     ErrorCodeName(stepped.Error()));
-        return true;
+                     "Cloth simulation step ran out of memory: {Error}", ErrorCodeName(stepError_));
+        joined.writeback = true;
+    } else {
+        Log::Error(LogSkeletalMeshClothInstance, "Cloth simulation step failed: {Error}",
+                   ErrorCodeName(stepError_));
     }
 
-    Log::Error(LogSkeletalMeshClothInstance, "Cloth simulation step failed: {Error}",
-               ErrorCodeName(stepped.Error()));
-    return false;
+    return joined;
 }
 
 void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace,
-                                          Span<ClothSimResult> results) const noexcept {
+                                          Span<ClothSimResult> results) noexcept {
+    ROCKS_ASSERT(!task_.IsValid());
     for (ClothSimResult& result : results) {
         result.positions.Clear();
         result.normals.Clear();
     }
 
+    bounds_ = MeasureBounds();
     if (!ShouldSimulateLod(context_.lod)) {
         return;
     }
@@ -220,12 +312,13 @@ void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace
 Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
     // 천을 모두 지우고 같은 쓰이는 천을 다시 더한다(UE RefreshClothConfig). 다음 진행은 새 천이라
     // 활성 LOD가 바뀌어 reset한다.
+    ROCKS_ASSERT(!task_.IsValid());
     solver_.Reset();
     resetPending_ = false;
     return Create();
 }
 
-BoxSphereBounds<double> SkeletalMeshClothInstance::Bounds() const noexcept {
+BoxSphereBounds<double> SkeletalMeshClothInstance::MeasureBounds() const noexcept {
     if (!ShouldSimulateLod(context_.lod)) {
         return {};
     }

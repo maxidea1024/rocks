@@ -39,6 +39,12 @@ AssetDiagnosticCode LevelDiagnosticAssetCode(LevelDiagnosticCode code) noexcept 
         return AssetDiagnosticCode::EditorOnlyStrongReference;
     case LevelDiagnosticCode::ExpandedPrefabReference:
         return AssetDiagnosticCode::ExpandedPrefabReference;
+    case LevelDiagnosticCode::MissingWorldSettings:
+        return AssetDiagnosticCode::MissingWorldSettings;
+    case LevelDiagnosticCode::DuplicateWorldSettings:
+        return AssetDiagnosticCode::DuplicateWorldSettings;
+    case LevelDiagnosticCode::WorldSettingsNotFirst:
+        return AssetDiagnosticCode::WorldSettingsNotFirst;
     }
 
     return AssetDiagnosticCode::None;

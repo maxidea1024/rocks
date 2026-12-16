@@ -16,6 +16,9 @@ constexpr double ShadowCentimetersToMeters = 0.01;
 constexpr double ShadowKilometersToMeters = 1000.0;
 // 셰이더 소멸 자르기(UE SampleExtinctionCoefficients — 44.5b절 [0, 65000])다.
 constexpr double ShadowMaxExtinction = 65000.0;
+// 표면 구름 그림자를 받는 광원이 없음을 뜻하는 광원 데이터 번호다(44.5d절 VC4b3 — 셰이더는 음수를
+// 없음으로 읽는다).
+constexpr double CloudShadowNoSurfaceLight = -1.0;
 
 // 구 교차 해 둘(가까운 것 먼저 — UE RayIntersectSphereSolution)이다. 판별식이 음이면 거짓이다.
 bool ShadowSphereRoots(const Vec3d& origin, const Vec3d& direction, const Vec3d& center,
@@ -211,9 +214,12 @@ ComputeVolumetricCloudShadowConstants(const VolumetricCloudLayer& layer,
 CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
     const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
+    const int32 (&directional)[VolumetricCloudShadowMaxLights],
     const Vec3d& viewCameraCm) noexcept {
     shader::ShaderFloat4x4 matrices[VolumetricCloudShadowMaxLights];
     shader::ShaderFloat4 sampling[VolumetricCloudShadowMaxLights];
+    double surfaceLight[VolumetricCloudShadowMaxLights] = {CloudShadowNoSurfaceLight,
+                                                           CloudShadowNoSurfaceLight};
     for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
         if (maps[light] == nullptr) {
             matrices[light] = ToShaderMatrix(Mat4d::Identity());
@@ -226,6 +232,9 @@ CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
         sampling[light] =
             ShadowFloat4(maps[light]->farDepthKm, lights[light].cloudShadowOnSurfaceStrength,
                          lights[light].cloudShadowOnAtmosphereStrength, 1.0);
+        if (lights[light].cloudShadowOnSurfaceStrength > 0.0f && directional[light] >= 0) {
+            surfaceLight[light] = static_cast<double>(directional[light]);
+        }
     }
 
     CloudShadowSamplingConstants constants;
@@ -233,6 +242,8 @@ CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     constants.cloudShadowTranslatedToClip1 = matrices[1];
     constants.cloudShadowSampling0 = sampling[0];
     constants.cloudShadowSampling1 = sampling[1];
+    constants.cloudShadowLights =
+        ShadowFloat4(surfaceLight[0], surfaceLight[1], CloudShadowNoSurfaceLight, 0.0);
     return constants;
 }
 

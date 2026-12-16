@@ -8,12 +8,13 @@
 #include <Object/ConstructionContext.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
 
 // 레벨 패키지 편집기 도구 시험이다(Docs/Design/LevelPackage 2.4·3.2절): LevelAsset hook 등록(값
 // 본문 표지·태그, 두 번 등록 AlreadyExists), 새 레벨 팩토리 → 저장 → 색인 태그·본문 해석(Level
-// 하나, Actor 0), 본문 Soft 쓰임 분류(다른 레벨은 Hard가 아니라 Soft — EditorOnly 쓰임만이면 None,
-// 일반 에셋은 plain Hard·lazy Soft·EditorOnly, 없는 대상 Missing·Required면 MissingDependency,
-// 자기 에셋 규칙 None).
+// 하나와 0번 WorldSettings — Docs/Design/WorldSettings 4.1절), 본문 Soft 쓰임 분류(다른 레벨은
+// Hard가 아니라 Soft — EditorOnly 쓰임만이면 None, 일반 에셋은 plain Hard·lazy Soft·EditorOnly,
+// 없는 대상 Missing·Required면 MissingDependency, 자기 에셋 규칙 None).
 using namespace rocks;
 using namespace rocks::editor_set_test;
 namespace level_assets_editor_tests_file {
@@ -87,10 +88,10 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
         auto entry = project.index.FindById(FixedId(LevelId));
         REQUIRE(entry);
         CHECK(entry.Value()->type == GeneratedType<LevelAsset>::Id());
-        CHECK(HasTag(*entry.Value(), LevelObjectsTagKey, "1"));
-        CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "0"));
+        CHECK(HasTag(*entry.Value(), LevelObjectsTagKey, "2"));
+        CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "1"));
 
-        // 본문을 다른 Registry로 해석하면 Actor 없는 Level 하나다.
+        // 본문을 다른 Registry로 해석하면 WorldSettings 하나만 가진 Level이다(0번).
         {
             auto representative = set.Registry().FindChild(set.Registry().OwnerAccess(),
                                                            package.Value(), StringView());
@@ -98,8 +99,8 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
             LevelAsset* asset = Pointer<LevelAsset>(set.Registry(), representative.Value());
             Package* owner = Pointer<Package>(set.Registry(), package.Value());
             REQUIRE(asset != nullptr && owner != nullptr);
-            CHECK(asset->objectCount == 1 && asset->actorCount == 0 &&
-                  asset->bodyTypes.Size() == 1);
+            CHECK(asset->objectCount == 2 && asset->actorCount == 1 &&
+                  asset->bodyTypes.Size() == 2);
             auto bytes = owner->BulkBytes(asset->body);
             REQUIRE(bytes);
             ObjectRegistry target(env.allocator, env.types, {0x4c4145ull, 7});
@@ -117,7 +118,10 @@ TEST(LevelAssetsEditor_NewLevelHooksAndClassification) {
                 REQUIRE(level);
                 auto loaded = target.Resolve<Level>(target.OwnerAccess(), level.Value().Handle());
                 REQUIRE(loaded);
-                CHECK(loaded.Value().Get().Value()->Actors().IsEmpty());
+                const Level& value = *loaded.Value().Get().Value();
+                REQUIRE(value.Actors().Size() == 1);
+                auto settings = target.AcquireType(target.OwnerAccess(), value.Actors()[0]);
+                CHECK(settings && settings.Value().IsA(ObjectTypeIdOf<WorldSettings>()));
             }
 
             CHECK(target.Shutdown(target.OwnerAccess()));
