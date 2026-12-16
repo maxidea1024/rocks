@@ -197,6 +197,21 @@ public:
     // 항목을 다시 읽도록 표시한다. 배치 중(행 묶기·행 배치 콜백 안)에 부르면 그 배치가 끝난 뒤로
     // 미룬다 — 배치 도중 항목 목록이 바뀌지 않는다(Docs/Design/UiToolkit 26.10절).
     virtual void Refresh() noexcept;
+    // 항목 목록이 바뀌었음을 알리되 붙은 행을 키로 유지한다(UE STableViewBase::RequestListRefresh —
+    // Refresh는 UE RebuildList다). 다음 배치가 보일 범위의 항목마다 같은 키의 붙은 행을 찾아 그대로
+    // 쓰고(찾기는 붙은 행 수만큼), 없는 항목만 새로 묶는다. 같은 키인데 TableItem(목록 번호·깊이·
+    // 펼침 등)이 다르면 TableRowSource::UpdateRow를 부른다. 같은 키의 내용이 바뀌어 다시 묶어야
+    // 하면 Refresh를 쓴다. 상태는 키로 이어 간다(UE는 항목 자체를 쥔다 — RangeSelectionStart·
+    // SelectorItem): 요청 항목·키보드 자리·범위 기준은 그 키의 새 번호로 옮기고(빠진 키면 지운다),
+    // 누르고 있는 행 기록은 남은 행의 것을 둔다. 고정 높이 목록은 보던 맨 위 남은 항목이 같은
+    // 자리에 오게 스크롤 위치를 옮긴다(요청 항목이 없을 때 — 앞 항목이 빠져도 글이 밀리지 않는다).
+    // 배치 중이면 배치 뒤로 미룬다(Refresh가 함께 걸리면 Refresh가 이긴다).
+    //
+    // 사용 예(로그 끝에 줄을 덧붙임):
+    //   AppendLines();
+    //   view.RefreshItems();
+    //   (void)view.ScrollToEnd();
+    virtual void RefreshItems() noexcept;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     PointerReply OnPointerEvent(const PointerEvent& event) noexcept override;
     PointerReply OnDragDetected(const PointerEvent& event) noexcept override;
@@ -227,6 +242,9 @@ protected:
     virtual Result<void> PrepareItems() noexcept;
     virtual uint32 ItemCount() const noexcept;
     virtual TableItem ItemAt(uint32 index) const noexcept;
+    // PrepareItems 뒤 항목 목록에서 key의 번호를 찾는다(없으면 빈 값). 기본은
+    // TableRowSource::FindRootIndex다 — 평탄화한 목록을 쓰는 파생 보기(TreeView)가 재정의한다.
+    virtual Optional<uint32> LocateItem(uint64 key) const noexcept;
     TableRowSource& source_;
     Allocator& allocator_;
 
@@ -251,6 +269,25 @@ private:
     bool IsControlDown(uint32 user) const noexcept;
     Result<void> SelectRange(uint32 first, uint32 last, SelectionCause cause) noexcept;
     Result<void> AttachRow(uint32 index, bool prepend) noexcept;
+    // 항목 index의 행을 자식 자리 position에 붙인다(first_는 바꾸지 않는다).
+    Result<void> AttachRowAt(uint32 index, usize position) noexcept;
+    // RefreshItems 뒤 첫 맞추기다: [start, end) 항목에 같은 키의 붙은 행을 순서대로 다시 쓰고
+    // 나머지는 반납·새로 붙인다.
+    Result<void> KeepRows(uint32 start, uint32 end) noexcept;
+    // 반납 행을 붙은 행 수만큼만 남긴다.
+    void TrimSpareRows() noexcept;
+    // [from, end)에서 key 항목을 찾는다(붙은 행 순서라 보통 바로 찾는다).
+    Optional<uint32> FindKeyFrom(uint64 key, uint32 from, uint32 end) const noexcept;
+    // 번호로 쥔 상태를 키와 함께 둔다(RefreshItems 뒤 ReanchorIndices가 키로 번호를 다시 찾는다).
+    void SetRangeAnchor(uint32 index, uint64 key) noexcept;
+    void SetNavigationIndex(uint32 index, uint64 key) noexcept;
+    void ResetIndexState() noexcept;
+    // RefreshItems가 걸렸으면 키로 쥔 상태의 번호를 새 항목 목록에서 다시 찾는다(빠진 키는 지운다).
+    // 항목 준비가 실패하면 다음 기회로 미룬다.
+    void ReanchorIndices() noexcept;
+    // 고정 높이 배치에서 RefreshItems 전 맨 위에 보이던 남은 항목이 같은 자리에 오게 offset_을
+    // 옮긴다(요청 항목이 있으면 하지 않는다).
+    void KeepTopItemInPlace(uint32 columns) noexcept;
     Result<void> ArrangeRows(const Geometry& geometry) noexcept;
     // 막대 위치(전체를 1로 둔 비율)로 스크롤한다(막대 끌기).
     void ScrollToFraction(float fraction) noexcept;
@@ -315,9 +352,14 @@ private:
     double offset_ = 0;
     double maxOffset_ = 0;
     bool refresh_ = true;
+    // RefreshItems가 걸렸다(다음 SyncRows가 KeepRows로 맞춘다 — refresh_가 참이면 무시).
+    bool refreshItems_ = false;
     ListViewStats stats_;
     bool arranging_ = false;
     bool refreshDeferred_ = false;
+    bool refreshItemsDeferred_ = false;
+    // KeepRows가 남긴 행의 새 항목 번호다(붙은 행 순서 — 칸은 다시 쓴다).
+    Array<uint32> keptIndices_;
     bool pointerScrolling_ = true;
     bool selectOnNavigation_ = true;
     bool selectOnSpace_ = false;
@@ -327,6 +369,7 @@ private:
     ListSelectionMode selectionMode_ = ListSelectionMode::Single;
     ScrollIntoViewAlignment scrollAlignment_ = ScrollIntoViewAlignment::Nearest;
     Optional<uint32> rangeAnchor_;
+    Optional<uint64> rangeAnchorKey_;
     struct PressedRow {
         uint32 user;
         uint32 pointer;
@@ -353,8 +396,12 @@ private:
     Delegate<void(SelectionCause)> selectionChanged_;
     Delegate<void(uint64)> itemScrolled_;
     Optional<uint32> requestedIndex_;
+    Optional<uint64> requestedKey_;
     Optional<uint32> focusUser_;
     Optional<uint32> navigationIndex_;
+    Optional<uint64> navigationKey_;
+    // RefreshItems 뒤 위 키들의 번호를 아직 다시 찾지 않았다.
+    bool reanchor_ = false;
 };
 
 } // namespace rocks::ui

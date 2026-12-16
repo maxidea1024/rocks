@@ -1,6 +1,7 @@
 #include "PlumeModuleBench.h"
 
 #include <Base/InitializerList.h>
+#include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeLibraryEnums.h>
@@ -337,10 +338,12 @@ float SpaceSqrt(float value) noexcept {
     return value > SpaceSafeEpsilon ? platform::PlatformMath::Sqrt(value) : 0.0f;
 }
 
-// Direction And Length Safe 한 경우다: stored면 세 입력을 저장 값으로 넘기고, 아니면 저장 값 없는
-// 핀으로 함수 기본값(0 벡터·(0, 0, 1)·1e−5)을 쓴다.
+// Direction And Length Safe 한 경우다: stored면 Vector를 저장 값으로 넘기고(아니면 함수 기본값 0
+// 벡터), storeRest면 Fallback·Threshold도 넘긴다(아니면 함수 기본값 (0, 0, 1)·1e−5 — 기대값 계산은
+// fallback·threshold에 그 값을 둔다).
 struct SpaceSafeCase {
     bool stored = true;
+    bool storeRest = true;
     float vector[SpaceVectorComponents] = {};
     float fallback[SpaceVectorComponents] = {};
     float threshold = 0.0f;
@@ -356,6 +359,9 @@ void SpaceSafeCheck(const SpaceSafeCase& test) noexcept {
                   {{"Direction", "vec3"}, {"Length", "float"}, {"Below Threshold", "bool"}});
     if (test.stored) {
         doc.SetValue(call, "Vector", SpaceFloatBytes(test.vector, SpaceVectorComponents));
+    }
+
+    if (test.stored && test.storeRest) {
         doc.SetValue(call, "Fallback Vector",
                      SpaceFloatBytes(test.fallback, SpaceVectorComponents));
         doc.SetValue(call, "Threshold", pct::FloatBytes({test.threshold}));
@@ -578,8 +584,14 @@ TEST(PlumeCook_SpaceSimulationPosition) {
     }
 }
 
+// float 하나 아래 값이다(양수 — bit 하나 뺌).
+float SpaceFloatBelow(float value) noexcept {
+    return platform::BitCast<float>(pct::FloatBits(value) - 1u);
+}
+
 // Direction And Length Safe: 0 벡터(대체 벡터·그 길이·참), 제곱 길이가 문턱² 바로 아래(참)와
-// 같음(거짓 — `<`), 보통 벡터(방향·길이 bit), 입력 핀 없이 기본값만.
+// 같음(거짓 — `<`), 보통 벡터(방향·길이 bit), 저장 값 없는 핀(기본값만), 기본 문턱 1e−5의 경계
+// 둘(Vector만 저장 — 문턱 기본값 bit가 틀리면 결과가 바뀐다).
 TEST(PlumeCook_SpaceDirectionAndLengthSafe) {
     SpaceSafeCase zero;
     zero.fallback[0] = 2.0f;
@@ -587,10 +599,9 @@ TEST(PlumeCook_SpaceDirectionAndLengthSafe) {
     zero.below = true;
     SpaceSafeCheck(zero);
 
+    // dot = x² 가 0.25 바로 아래가 되도록 0.5 바로 아래 x를 쓴다.
     SpaceSafeCase justBelow;
-    justBelow.vector[0] = 0.3f;
-    justBelow.vector[1] = 0.3f;
-    justBelow.vector[2] = 0.2f;
+    justBelow.vector[0] = SpaceFloatBelow(0.5f);
     justBelow.fallback[1] = 1.0f;
     justBelow.threshold = 0.5f;
     justBelow.below = true;
@@ -618,6 +629,23 @@ TEST(PlumeCook_SpaceDirectionAndLengthSafe) {
     defaults.threshold = 1.0e-5f;
     defaults.below = true;
     SpaceSafeCheck(defaults);
+
+    // 기본 문턱(1e−5)과 같은 길이는 거짓, 바로 아래 길이는 참이다.
+    SpaceSafeCase atDefault;
+    atDefault.storeRest = false;
+    atDefault.vector[0] = 1.0e-5f;
+    atDefault.fallback[2] = 1.0f;
+    atDefault.threshold = 1.0e-5f;
+    atDefault.below = false;
+    SpaceSafeCheck(atDefault);
+
+    SpaceSafeCase belowDefault;
+    belowDefault.storeRest = false;
+    belowDefault.vector[0] = SpaceFloatBelow(1.0e-5f);
+    belowDefault.fallback[2] = 1.0f;
+    belowDefault.threshold = 1.0e-5f;
+    belowDefault.below = true;
+    SpaceSafeCheck(belowDefault);
 }
 
 // Gravity Force Coordinate Space 셋 × 로컬 공간 둘(06.12.15절 표): Simulation은 그대로, World는

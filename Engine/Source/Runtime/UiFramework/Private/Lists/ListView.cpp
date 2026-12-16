@@ -24,7 +24,7 @@ constexpr uint32 MeasuredArrangePasses = 3;
 ListView::ListView(Allocator& allocator, TableRowSource& source) noexcept
     : Element(allocator), source_(source), allocator_(allocator), items_(allocator),
       rowKinds_(allocator), spare_(allocator), spareKinds_(allocator), measured_(allocator),
-      tops_(allocator), selected_(allocator), presses_(allocator) {
+      tops_(allocator), keptIndices_(allocator), selected_(allocator), presses_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -90,6 +90,7 @@ Result<void> ListView::SetScrollOffset(double offset) noexcept {
     }
 
     requestedIndex_.Reset();
+    requestedKey_.Reset();
     focusUser_.Reset();
     anchorKey_.Reset();
     if (offset_ != offset) {
@@ -175,14 +176,74 @@ Result<uint32> ListView::FindIndex(uint64 key) noexcept {
         return Result<uint32>::Failure(ready.Error());
     }
 
-    const uint32 count = ItemCount();
-    for (uint32 i = 0; i < count; ++i) {
-        if (ItemAt(i).key == key) {
-            return Result<uint32>::Success(i);
-        }
+    const Optional<uint32> index = LocateItem(key);
+    return index ? Result<uint32>::Success(*index) : Result<uint32>::Failure(ErrorCode::NotFound);
+}
+
+Optional<uint32> ListView::LocateItem(uint64 key) const noexcept {
+    return source_.FindRootIndex(key);
+}
+
+void ListView::SetRangeAnchor(uint32 index, uint64 key) noexcept {
+    rangeAnchor_ = index;
+    rangeAnchorKey_ = key;
+}
+
+void ListView::SetNavigationIndex(uint32 index, uint64 key) noexcept {
+    navigationIndex_ = index;
+    navigationKey_ = key;
+}
+
+void ListView::ResetIndexState() noexcept {
+    requestedIndex_.Reset();
+    requestedKey_.Reset();
+    focusUser_.Reset();
+    navigationIndex_.Reset();
+    navigationKey_.Reset();
+    rangeAnchor_.Reset();
+    rangeAnchorKey_.Reset();
+    reanchor_ = false;
+}
+
+void ListView::ReanchorIndices() noexcept {
+    if (!reanchor_ || !PrepareItems()) {
+        return;
     }
 
-    return Result<uint32>::Failure(ErrorCode::NotFound);
+    reanchor_ = false;
+    const auto relocate = [this](Optional<uint32>& index, Optional<uint64>& key) noexcept {
+        const Optional<uint32> found = index && key ? LocateItem(*key) : Optional<uint32>{};
+        if (found) {
+            index = found;
+        } else {
+            index.Reset();
+            key.Reset();
+        }
+    };
+
+    relocate(rangeAnchor_, rangeAnchorKey_);
+    relocate(navigationIndex_, navigationKey_);
+    relocate(requestedIndex_, requestedKey_);
+    if (!requestedIndex_) {
+        focusUser_.Reset();
+    }
+}
+
+void ListView::KeepTopItemInPlace(uint32 columns) noexcept {
+    if (requestedIndex_) {
+        return;
+    }
+
+    // 맨 위 행부터 남은 첫 항목을 찾아 그 줄이 옮긴 만큼 스크롤 위치를 옮긴다(넘침은 뒤에서
+    // 막는다).
+    for (usize row = 0; row < items_.Size(); ++row) {
+        if (const Optional<uint32> found = LocateItem(items_[row].key)) {
+            const uint32 before = (first_ + static_cast<uint32>(row)) / columns;
+            const uint32 after = *found / columns;
+            offset_ += (static_cast<double>(after) - static_cast<double>(before)) * rowHeight_;
+            return;
+        }
+    }
 }
 
 void ListView::SelectionChanged(SelectionCause cause) noexcept {
@@ -232,6 +293,7 @@ void ListView::SetOnItemScrolledIntoView(Delegate<void(uint64)>&& callback) noex
 
 void ListView::ClearSelection() noexcept {
     rangeAnchor_.Reset();
+    rangeAnchorKey_.Reset();
     if (!selected_.IsEmpty()) {
         selected_.Clear();
         SelectionChanged(SelectionCause::Direct);
@@ -305,11 +367,7 @@ Result<void> ListView::ChangeItemSelection(uint64 key, bool selected,
 }
 
 Optional<uint64> ListView::RangeAnchorKey() const noexcept {
-    if (!rangeAnchor_ || *rangeAnchor_ >= ItemCount()) {
-        return {};
-    }
-
-    return ItemAt(*rangeAnchor_).key;
+    return rangeAnchor_ ? rangeAnchorKey_ : Optional<uint64>{};
 }
 
 Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
@@ -318,7 +376,7 @@ Result<void> ListView::SetRangeAnchorKey(uint64 key) noexcept {
         return Result<void>::Failure(index.Error());
     }
 
-    rangeAnchor_ = index.Value();
+    SetRangeAnchor(index.Value(), key);
     return Result<void>::Success();
 }
 
@@ -362,17 +420,19 @@ Result<void> ListView::SelectIndex(uint32 index) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    rangeAnchor_ = index;
-    return ReplaceSelection(ItemAt(index).key, SelectionCause::Direct);
+    const uint64 key = ItemAt(index).key;
+    SetRangeAnchor(index, key);
+    return ReplaceSelection(key, SelectionCause::Direct);
 }
 
 void ListView::CancelScrollIntoView() noexcept {
     requestedIndex_.Reset();
+    requestedKey_.Reset();
     focusUser_.Reset();
 }
 
 bool ListView::IsRefreshPending() const noexcept {
-    return refresh_;
+    return refresh_ || refreshItems_;
 }
 
 void ListView::SetScrollIntoViewAlignment(ScrollIntoViewAlignment alignment) noexcept {
@@ -390,13 +450,15 @@ Result<void> ListView::RequestIndex(uint32 index, Optional<uint32> focusUser,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    const uint64 key = ItemAt(index).key;
     requestedIndex_ = index;
+    requestedKey_ = key;
     focusUser_ = focusUser;
     if (focusUser) {
-        navigationIndex_ = index;
+        SetNavigationIndex(index, key);
         if (updateSelection && selectOnNavigation_) {
             // 키 이동·NavigateToIndex가 옮기며 고른 것이다(UE NavigationSelect — OnNavigation).
-            auto changed = ReplaceSelection(ItemAt(index).key, SelectionCause::Navigation);
+            auto changed = ReplaceSelection(key, SelectionCause::Navigation);
             if (!changed) {
                 CancelScrollIntoView();
                 return changed;
@@ -433,11 +495,26 @@ void ListView::Refresh() noexcept {
     }
 
     presses_.Clear();
-    requestedIndex_.Reset();
-    focusUser_.Reset();
-    navigationIndex_.Reset();
-    rangeAnchor_.Reset();
+    ResetIndexState();
     refresh_ = true;
+    refreshItems_ = false;
+    InvalidateLayout();
+}
+
+void ListView::RefreshItems() noexcept {
+    ++stats_.itemRefreshes;
+    if (arranging_) {
+        refreshItemsDeferred_ = true;
+        return;
+    }
+
+    // 번호로 쥔 상태는 키로 다시 찾는다(ReanchorIndices — 누름 기록은 키라 그대로 두고, 반납하는
+    // 행의 것만 RecycleRow가 지운다).
+    if (!refresh_) {
+        refreshItems_ = true;
+        reanchor_ = true;
+    }
+
     InvalidateLayout();
 }
 
@@ -530,6 +607,15 @@ usize ListView::FindSpare(uint32 kind) const noexcept {
 }
 
 Result<void> ListView::AttachRow(uint32 index, bool prepend) noexcept {
+    auto attached = AttachRowAt(index, prepend ? 0 : items_.Size());
+    if (attached && (prepend || items_.Size() == 1)) {
+        first_ = index;
+    }
+
+    return attached;
+}
+
+Result<void> ListView::AttachRowAt(uint32 index, usize position) noexcept {
     auto item = ItemAt(index);
     const uint32 kind = source_.RowKind(item);
     SharedPtr<Element> row;
@@ -551,7 +637,6 @@ Result<void> ListView::AttachRow(uint32 index, bool prepend) noexcept {
         (void)spareKinds_.TryRemoveAt(spare);
     }
 
-    const usize position = prepend ? 0 : items_.Size();
     auto bound = source_.BindRow(*row, item);
     if (!bound) {
         source_.ReleaseRow(*row, item);
@@ -579,12 +664,83 @@ Result<void> ListView::AttachRow(uint32 index, bool prepend) noexcept {
         return attached;
     }
 
-    if (prepend || items_.Size() == 1) {
-        first_ = index;
-    }
-
     source_.SetRowSelected(*row, item, IsSelected(item.key));
     row->UpdateBoundAttributes();
+    return Result<void>::Success();
+}
+
+Optional<uint32> ListView::FindKeyFrom(uint64 key, uint32 from, uint32 end) const noexcept {
+    for (uint32 i = from; i < end; ++i) {
+        if (ItemAt(i).key == key) {
+            return i;
+        }
+    }
+
+    return {};
+}
+
+Result<void> ListView::KeepRows(uint32 start, uint32 end) noexcept {
+    // UE STableViewBase::ReGenerateItems처럼 보일 항목마다 붙은 행을 키로 찾는다. 남긴 행은 새
+    // 번호가 커지는 순서만 둔다(자식 순서를 바꾸지 않는다 — 입력·초점 상태가 행에 남는다).
+    keptIndices_.Clear();
+    if (auto reserved = keptIndices_.TryReserve(items_.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 앞 행보다 뒤 번호에서만 찾는다(순서를 거스르는 행은 반납 — 찾기는 보일 범위만큼이다).
+    Optional<uint32> last;
+    usize row = 0;
+    while (row < items_.Size()) {
+        const Optional<uint32> index = FindKeyFrom(items_[row].key, last ? *last + 1 : start, end);
+        const bool keep = index && source_.RowKind(ItemAt(*index)) == rowKinds_[row];
+        if (!keep) {
+            RecycleRow(row);
+            continue;
+        }
+
+        // 위에서 자리를 잡아 두어 실패하지 않는다.
+        (void)keptIndices_.TryPushBack(*index);
+        last = index;
+        ++row;
+    }
+
+    // 남긴 행 사이·앞뒤 빈 번호에 행을 붙이고, 남긴 행은 바뀐 항목 값만 알린다. 도중에 실패하면
+    // 행 자리가 번호와 어긋나므로 다음 배치가 모두 다시 묶게 한다.
+    first_ = start;
+    usize position = 0;
+    usize kept = 0;
+    for (uint32 i = start; i < end; ++i) {
+        Result<void> done = Result<void>::Success();
+        if (kept < keptIndices_.Size() && keptIndices_[kept] == i) {
+            const TableItem item = ItemAt(i);
+            Element& child = *ChildAt(position);
+            if (!(items_[position] == item)) {
+                const TableItem previous = items_[position];
+                items_[position] = item;
+                done = source_.UpdateRow(child, previous, item);
+                if (done) {
+                    child.UpdateBoundAttributes();
+                }
+            }
+
+            if (done) {
+                source_.SetRowSelected(child, item, IsSelected(item.key));
+                ++stats_.rowsKept;
+                ++kept;
+            }
+        } else {
+            done = AttachRowAt(i, position);
+        }
+
+        if (!done) {
+            refresh_ = true;
+            InvalidateLayout();
+            return done;
+        }
+
+        ++position;
+    }
+
     return Result<void>::Success();
 }
 
@@ -861,7 +1017,11 @@ Result<void> ListView::Arrange(const Geometry& geometry) noexcept {
     arranging_ = false;
     if (refreshDeferred_) {
         refreshDeferred_ = false;
+        refreshItemsDeferred_ = false;
         Refresh();
+    } else if (refreshItemsDeferred_) {
+        refreshItemsDeferred_ = false;
+        RefreshItems();
     }
 
     return arranged;
@@ -877,6 +1037,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
         return ready;
     }
 
+    ReanchorIndices();
     SetGeometry(geometry);
     // 행 영역 폭이다(막대 칸을 뺀다 — 38장).
     const float rowWidth = math::Max(0.0f, geometry.size.x - reservedWidth_);
@@ -886,7 +1047,7 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
     const uint32 lines = count / columns + (count % columns != 0);
     const double height = rowHeight_;
     maxOffset_ = math::Max(0.0, lines * height - geometry.size.y);
-    if (refresh_ && !selected_.IsEmpty()) {
+    if ((refresh_ || refreshItems_) && !selected_.IsEmpty()) {
         HashSet<uint64> missing(allocator_);
         for (uint64 key : selected_) {
             auto added = missing.Add(key);
@@ -917,6 +1078,10 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
         }
 
         return ArrangeMeasured(geometry, count);
+    }
+
+    if (refreshItems_ && !refresh_) {
+        KeepTopItemInPlace(columns);
     }
 
     if (requestedIndex_ && *requestedIndex_ < count && geometry.size.y > 0) {
@@ -959,6 +1124,17 @@ Result<void> ListView::ArrangeRows(const Geometry& geometry) noexcept {
 }
 
 Result<void> ListView::SyncRows(uint32 start, uint32 end) noexcept {
+    if (refreshItems_ && !refresh_) {
+        refreshItems_ = false;
+        if (auto kept = KeepRows(start, math::Min(end, ItemCount())); !kept) {
+            return kept;
+        }
+
+        TrimSpareRows();
+        return Result<void>::Success();
+    }
+
+    refreshItems_ = false;
     // 양 끝의 바깥 행만 빼므로 한 줄 스크롤할 때 가운데 행의 인스턴스와 입력 상태가 유지된다.
     while (!items_.IsEmpty() && (refresh_ || first_ + items_.Size() > end)) {
         RecycleRow(items_.Size() - 1);
@@ -988,6 +1164,11 @@ Result<void> ListView::SyncRows(uint32 start, uint32 end) noexcept {
         }
     }
 
+    TrimSpareRows();
+    return Result<void>::Success();
+}
+
+void ListView::TrimSpareRows() noexcept {
     // 반납 행은 다음 배치를 위해 남기되 보이는 행 수만큼만 둔다(종류가 섞여도 스크롤마다 새로
     // 만들지 않게 — 오래된 것부터 놓는다).
     if (spare_.Size() > items_.Size()) {
@@ -995,8 +1176,6 @@ Result<void> ListView::SyncRows(uint32 start, uint32 end) noexcept {
         (void)spare_.TryRemoveAt(0, excess);
         (void)spareKinds_.TryRemoveAt(0, excess);
     }
-
-    return Result<void>::Success();
 }
 
 Result<void> ListView::FinishArrangement() noexcept {
@@ -1010,6 +1189,7 @@ Result<void> ListView::FinishArrangement() noexcept {
         auto target = ChildRefAt(*requestedIndex_ - first_);
         const auto user = focusUser_;
         requestedIndex_.Reset();
+        requestedKey_.Reset();
         focusUser_.Reset();
         itemScrolled_.ExecuteIfBound(key);
         Application* app = user ? Application::Find(*this) : nullptr;
@@ -1267,10 +1447,11 @@ bool ListView::IsControlDown(uint32 user) const noexcept {
 }
 
 void ListView::SelectFromPointer(uint32 index, uint64 key, uint32 user) noexcept {
+    ReanchorIndices();
     if (selectionMode_ == ListSelectionMode::Multi && IsShiftDown(user) && rangeAnchor_) {
         (void)SelectRange(*rangeAnchor_, index, SelectionCause::Pointer);
     } else {
-        rangeAnchor_ = index;
+        SetRangeAnchor(index, key);
         if (selectionMode_ == ListSelectionMode::SingleToggle ||
             (selectionMode_ == ListSelectionMode::Multi && IsControlDown(user))) {
             (void)ChangeItemSelection(key, !IsSelected(key), SelectionCause::Pointer);
@@ -1334,6 +1515,7 @@ NavigationBoundary ListView::OnNavigation(uint32 user, FocusDirection direction)
 }
 
 Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noexcept {
+    ReanchorIndices();
     const uint32 columns = Columns(RowAreaWidth());
     const Optional<uint32> keyboard = KeyboardAnchor(user);
     int64 index = keyboard ? static_cast<int64>(*keyboard) : static_cast<int64>(first_);
@@ -1384,12 +1566,12 @@ Optional<bool> ListView::ApplyNavigationKey(uint32 user, input::Key pressed) noe
 
     const auto target = static_cast<uint32>(index);
     if (multi && selectOnNavigation_ && IsShiftDown(user)) {
-        rangeAnchor_ = anchor;
+        SetRangeAnchor(anchor, ItemAt(anchor).key);
         auto range = SelectRange(anchor, target, SelectionCause::Navigation);
         return Optional<bool>(range && RequestIndex(target, user, false));
     }
 
-    rangeAnchor_ = target;
+    SetRangeAnchor(target, ItemAt(target).key);
     return Optional<bool>(
         static_cast<bool>(RequestIndex(target, user, !multi || !IsControlDown(user))));
 }
@@ -1409,7 +1591,7 @@ bool ListView::ApplySpaceSelection(uint32 user, bool control) noexcept {
     const uint64 key = ItemAt(*selector).key;
     const bool toggle = control || selectionMode_ == ListSelectionMode::SingleToggle;
     const bool handled = toggle || !IsSelected(key);
-    rangeAnchor_ = *selector;
+    SetRangeAnchor(*selector, key);
     if (handled) {
         const auto changed =
             ChangeItemSelection(key, toggle ? !IsSelected(key) : true, SelectionCause::Key);
@@ -1479,9 +1661,9 @@ bool ListView::PressRow(const PointerEvent& event) noexcept {
             continue;
         }
 
-        navigationIndex_ = first_ + static_cast<uint32>(i);
-        const uint32 index = *navigationIndex_;
+        const uint32 index = first_ + static_cast<uint32>(i);
         const uint64 key = items_[i].key;
+        SetNavigationIndex(index, key);
         if (itemClicked_ || event.source == PointerSource::Touch) {
             for (usize j = 0; j < presses_.Size(); ++j) {
                 if (presses_[j].user == event.userId && presses_[j].pointer == event.pointerId &&
@@ -1526,6 +1708,7 @@ Result<void> ListView::FocusIndex(uint32 index, uint32 user) noexcept {
 }
 
 Optional<uint32> ListView::KeyboardAnchor(uint32 user) noexcept {
+    ReanchorIndices();
     if (!requestedIndex_) {
         const Application* app = Application::Find(*this);
         if (auto focus = app ? app->GetFocus(user) : SharedPtr<Element>{}) {

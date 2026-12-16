@@ -6,6 +6,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCallPinKey.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeEmitterRefNodeProperties.generated.h>
@@ -602,6 +603,17 @@ TEST(PlumeSchema_PinsCallSharedName) {
     CHECK(pins.View()[0].displayName == "Position");
     CHECK(pins.View()[2].displayName == "Position");
     CHECK(pins.View()[3].displayName == "Length");
+    // 공개 helper가 핀 수집과 같은 키를 낸다(도구·시험이 간선 키를 짐작하지 않는다).
+    for (usize index = 0; index < shared.outputs.Size(); ++index) {
+        auto key =
+            PlumeCallOutputPinKey(env.names, shared.inputs.View(), shared.outputs[index].name);
+        REQUIRE(key);
+        CHECK(key.Value() == pins.View()[2 + index].key);
+    }
+
+    auto none = PlumeCallOutputPinKey(env.names, shared.inputs.View(), Name());
+    REQUIRE(!none);
+    CHECK(none.Error() == ErrorCode::InvalidArgument);
     CheckRejected(doc, suffixClashNode);
     CheckRejected(doc, outputClashNode);
     CheckRejected(doc, codeNode);
