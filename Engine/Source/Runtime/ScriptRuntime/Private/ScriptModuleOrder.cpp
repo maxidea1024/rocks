@@ -1,5 +1,6 @@
 #include "ScriptModuleOrder.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Guid.h>
 #include <Core/Hash/TypeHash.h>
@@ -249,7 +250,7 @@ void AppendGroupCycle(Span<const sparks::BytecodeModule* const> modules,
                       const Array<ScriptModuleTypeEdge>& edges, const GroupAdjacency& adjacency,
                       const Array<uint8>& placed, StringBuilderBase& reason) noexcept {
     const usize count = modules.Size();
-    constexpr uint32 NotVisited = ~uint32(0);
+    constexpr uint32 NotVisited = NumericLimits<uint32>::Max();
     Array<uint32> visit(placed.GetAllocator());
     Array<uint32> path(placed.GetAllocator()); // 걸은 간선 번호
     reason.Append("Sparks modules depend on each other's types: ");

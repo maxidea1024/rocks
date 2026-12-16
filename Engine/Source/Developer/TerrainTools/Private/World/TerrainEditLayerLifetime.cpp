@@ -181,29 +181,6 @@ Result<Guid> TerrainLayerOpsRefuseCreate(const TerrainLayerOpsStack& stack, Stri
     return Result<Guid>::Failure(ErrorCode::InvalidArgument);
 }
 
-// 주인 editLayers를 출처 Tool로 바꿀 수 있는지 본다(타입 hook — 거부는 Unsupported와 Warning).
-Result<void> TerrainLayerOpsCheckOwnerEdit(World& world, ObjectHandle terrain,
-                                           const TerrainLayerOpsStack& stack,
-                                           StringView operation) noexcept {
-    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers}};
-    const ObjectHandle objects[] = {terrain};
-    auto refused =
-        CanEditTargets(world.Objects(), world.Access(), Span<const ObjectHandle>(objects),
-                       PropertyPath{Span<const PathStep>(steps)}, EditOrigin::Tool);
-    if (!refused) {
-        return Result<void>::Failure(refused.Error());
-    }
-
-    if (refused.Value() != NoTargetIndex) {
-        Log::Warning(LogTerrainTools,
-                     "Terrain {Terrain} refuses to change its edit layer list ({Operation})",
-                     stack.terrainGuid, operation);
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    return Result<void>::Success();
-}
-
 // name이 기존 layer 이름(Name 비교 — 대소문자 무시)과 겹치는지다.
 Result<bool> TerrainLayerOpsNameTaken(World& world, const TerrainLayerOpsStack& stack,
                                       Name name) noexcept {
@@ -331,123 +308,6 @@ Result<TerrainEditLayerData> TerrainLayerOpsNeutralEntry(const Guid& layer,
     }
 
     return Result<TerrainEditLayerData>::Success(Move(entry));
-}
-
-// sink 구조 함수로 객체 하나를 없앤다. 실패는 원인을 적은 Error와 그 오류다.
-Result<void> TerrainLayerOpsDestroy(World& world, TerrainChangeSink& sink,
-                                    const TerrainLayerOpsStack& stack, StringView operation,
-                                    ObjectHandle object) noexcept {
-    const ObjectHandle objects[] = {object};
-    auto destroyed = sink.DestroySubobjects(world, Span<const ObjectHandle>(objects));
-    if (!destroyed) {
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} edit layer {Operation} could not destroy the edit layer "
-                   "object: {Error}",
-                   stack.terrainGuid, operation, ErrorCodeName(destroyed.Error()));
-    }
-
-    return destroyed;
-}
-
-// component들에서 layer 항목을 뺀다(Create 되돌림·Delete — 할당 없음). 첫 실패를 돌려주고 남은
-// component도 계속 뺀다(실패마다 Error).
-Result<void> TerrainLayerOpsRemoveEntries(World& world, const TerrainLayerOpsStack& stack,
-                                          StringView operation, Span<const ObjectHandle> components,
-                                          const Guid& layer) noexcept {
-    ErrorCode first = ErrorCode::None;
-    for (const ObjectHandle component : components) {
-        auto removed = world.With<TerrainComponent>(
-            component, [&](TerrainComponent& value) noexcept -> Result<void> {
-                TerrainComponentEditData* data = value.EditData();
-                if (data == nullptr) {
-                    return Result<void>::Failure(ErrorCode::InvalidArgument);
-                }
-
-                auto taken = data->TryRemoveLayer(layer);
-                return taken ? Result<void>::Success() : Result<void>::Failure(taken.Error());
-            });
-        if (!removed) {
-            Log::Error(LogTerrainTools,
-                       "Terrain {Terrain} edit layer {Operation} could not remove the data of edit "
-                       "layer {Layer} from a component: {Error}",
-                       stack.terrainGuid, operation, layer, ErrorCodeName(removed.Error()));
-            if (first == ErrorCode::None) {
-                first = removed.Error();
-            }
-        }
-    }
-
-    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
-}
-
-// editLayers 넣기·빼기 쓰기 상태다(EditObjects 콜백이 받는다).
-struct TerrainLayerOpsListChange {
-    World* world = nullptr;
-    usize position = 0;
-    // insert면 이 layer를 position에 넣는다.
-    ObjectHandle inserted{};
-    bool insert = false;
-};
-
-EditWrite TerrainLayerOpsListWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
-    (void)objectIndex;
-    const auto& state = *static_cast<const TerrainLayerOpsListChange*>(user);
-    World& world = *state.world;
-    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers,
-                                                       static_cast<uint32>(state.position),
-                                                       PathSelector::Index}};
-    const PropertyPath path{Span<const PathStep>(steps)};
-    Result<void> written = Result<void>::Success();
-    if (state.insert) {
-        FieldValue value(TerrainAllocator());
-        value.kind = ValueKind::ObjectReference;
-        value.reference = state.inserted;
-        written = PathInsertElement(world.Objects(), world.Access(), object, path, &value);
-    } else {
-        written = PathRemoveElement(world.Objects(), world.Access(), object, path);
-    }
-
-    EditWrite result;
-    if (!written) {
-        result.error = written.Error();
-        return result;
-    }
-
-    result.state = EditWriteState::Written;
-    result.changed = true;
-    return result;
-}
-
-// editLayers를 바꾼다(EditObjects 한 번). 실패는 원인을 적은 Error와 그 오류다.
-Result<void> TerrainLayerOpsChangeList(World& world, ObjectHandle terrain,
-                                       const TerrainLayerOpsStack& stack, StringView operation,
-                                       TerrainLayerOpsListChange& change) noexcept {
-    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers}};
-    const EditItem items[] = {
-        {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Committed}};
-    const ObjectHandle objects[] = {terrain};
-    const EditRequest request{.objects = Span<const ObjectHandle>(objects),
-                              .items = Span<const EditItem>(items),
-                              .origin = EditOrigin::Tool};
-    auto edited =
-        EditObjects(world.Objects(), world.Access(), request, &TerrainLayerOpsListWrite, &change);
-    ErrorCode error = ErrorCode::None;
-    if (!edited) {
-        error = edited.Error();
-    } else if (edited.Value().written != 1) {
-        error = edited.Value().firstError == ErrorCode::None ? ErrorCode::InvalidArgument
-                                                             : edited.Value().firstError;
-    }
-
-    if (error == ErrorCode::None) {
-        return Result<void>::Success();
-    }
-
-    Log::Error(LogTerrainTools,
-               "Terrain {Terrain} edit layer {Operation} could not change the edit layer list: "
-               "{Error}",
-               stack.terrainGuid, operation, ErrorCodeName(error));
-    return Result<void>::Failure(error);
 }
 
 } // namespace
@@ -654,7 +514,8 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
     // 객체는 묶음(component Borrow)을 놓은 뒤 없앤다(에디터 sink의 DestroySubobjectsRecorded는
     // Borrow가 있으면 GC 안전 지점이 아니라 Busy다).
     if (failure != ErrorCode::None) {
-        (void)TerrainLayerOpsDestroy(world, sink, stack, operation, created);
+        (void)TerrainLayerOpsDestroy(world, sink, stack, operation,
+                                     Span<const ObjectHandle>(&created, 1));
         return Result<Guid>::Failure(failure);
     }
 
@@ -668,7 +529,8 @@ Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId k
         !listed) {
         // 되돌림 실패는 각각 Error를 남긴다(남은 것은 호출자 Cancel이 되돌린다).
         (void)TerrainLayerOpsRemoveEntries(world, stack, operation, components.View(), layer);
-        (void)TerrainLayerOpsDestroy(world, sink, stack, operation, created);
+        (void)TerrainLayerOpsDestroy(world, sink, stack, operation,
+                                     Span<const ObjectHandle>(&created, 1));
         return Result<Guid>::Failure(listed.Error());
     }
 
@@ -784,7 +646,8 @@ Result<void> DeleteTerrainEditLayer(World& world, ObjectHandle terrain, const Gu
     }
 
     if (auto destroyed =
-            TerrainLayerOpsDestroy(world, sink, stack, operation, stack.layers[stack.target]);
+            TerrainLayerOpsDestroy(world, sink, stack, operation,
+                                   Span<const ObjectHandle>(&stack.layers[stack.target], 1));
         !destroyed) {
         return destroyed;
     }

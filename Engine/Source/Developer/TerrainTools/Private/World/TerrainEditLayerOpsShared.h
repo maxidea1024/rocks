@@ -6,6 +6,7 @@
 
 #include <Base/Guid.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Error.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
@@ -26,7 +27,8 @@ namespace rocks {
 class TerrainChangeSink;
 class World;
 
-// edit layer 조작 파일들(TerrainEditLayerOps·TerrainEditLayerClear·TerrainEditLayerLifetime)이
+// edit layer 조작 파일들(TerrainEditLayerOps·TerrainEditLayerClear·TerrainEditLayerLifetime·
+// TerrainEditLayerCollapse)이
 // 함께 쓰는 helper다(Docs/Design/Terrain 5.5절 TN2d2 세부). 에디터 데이터 빌드에만 있다.
 
 // 경로 단계 수다(최상위 필드 하나 — 원소 index는 같은 단계에 둔다).
@@ -126,6 +128,41 @@ ErrorCode TerrainLayerOpsFailed(const Guid& terrain, StringView operation, Strin
 Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLayerOpsStack& stack,
                                                  StringView operation,
                                                  TerrainChangeSink& sink) noexcept;
+
+// 주인 editLayers를 출처 Tool로 바꿀 수 있는지 본다(타입 hook — 거부는 Unsupported와 Warning).
+Result<void> TerrainLayerOpsCheckOwnerEdit(World& world, ObjectHandle terrain,
+                                           const TerrainLayerOpsStack& stack,
+                                           StringView operation) noexcept;
+
+// sink 구조 함수로 객체들을 없앤다(DestroySubobjects 한 번). 실패는 원인을 적은 Error와 그
+// 오류다. component Borrow를 놓은 뒤에 부른다(Strata DestroySubobjectsRecorded는 GC 안전 지점이
+// 아니면 Busy).
+Result<void> TerrainLayerOpsDestroy(World& world, TerrainChangeSink& sink,
+                                    const TerrainLayerOpsStack& stack, StringView operation,
+                                    Span<const ObjectHandle> objects) noexcept;
+
+// component들에서 layer 항목을 뺀다(Create 되돌림·Delete·Collapse — 할당 없음). 첫 실패를
+// 돌려주고 남은 component도 계속 뺀다(실패마다 Error).
+Result<void> TerrainLayerOpsRemoveEntries(World& world, const TerrainLayerOpsStack& stack,
+                                          StringView operation, Span<const ObjectHandle> components,
+                                          const Guid& layer) noexcept;
+
+// editLayers 넣기·빼기 요청이다(TerrainLayerOpsChangeList가 EditObjects 콜백에 넘긴다).
+struct TerrainLayerOpsListChange {
+    World* world = nullptr;
+    usize position = 0;
+    // insert면 이 layer를 position에 넣는다.
+    ObjectHandle inserted{};
+    bool insert = false;
+    // 빼기면 position부터 count개를 끝에서부터 뺀다(Collapse All은 1번부터 끝까지).
+    usize count = 1;
+};
+
+// editLayers를 바꾼다(EditObjects 한 번 — 출처 Tool, 항목 editLayers Committed). 실패는 원인을
+// 적은 Error와 그 오류다.
+Result<void> TerrainLayerOpsChangeList(World& world, ObjectHandle terrain,
+                                       const TerrainLayerOpsStack& stack, StringView operation,
+                                       TerrainLayerOpsListChange& change) noexcept;
 
 } // namespace rocks
 

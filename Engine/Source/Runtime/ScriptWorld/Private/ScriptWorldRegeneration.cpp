@@ -1,6 +1,7 @@
 #include "ScriptWorldRegeneration.h"
 #include "ScriptWorldLog.h"
 
+#include <Base/Compiler.h>
 #include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Containers/HashMap.h>
