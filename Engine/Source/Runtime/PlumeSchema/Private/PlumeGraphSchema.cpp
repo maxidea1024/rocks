@@ -86,6 +86,25 @@ bool SchemaNodeIs(const nodegraph::Graph& graph, Guid node, Name type) noexcept 
     return false;
 }
 
+// UE 엔진 매개변수 이름공간이다(FNiagaraParameterUtilities::IsEngineParameter).
+constexpr StringView SchemaEngineNamespace = "Engine";
+constexpr StringView SchemaNameSeparator = ".";
+
+// MapGet 기본값 입력 핀 key("<이름> Default")의 이름이 엔진 매개변수인지다(첫 마디 Engine, 대소문자
+// 무시). 이름을 읽지 못하면 참(연결을 막는 쪽)이다.
+bool SchemaIsEngineDefaultPin(const nodegraph::GraphReadView& view, Name key) noexcept {
+    auto lease = view.Registry().Names().Acquire(key);
+    if (!lease) {
+        return true;
+    }
+
+    StringView first;
+    StringView rest;
+    return lease.Value().View().Split(SchemaNameSeparator, first, rest,
+                                      StringComparison::CaseSensitive) &&
+           EqualsIgnoringAsciiCase(first, SchemaEngineNamespace);
+}
+
 nodegraph::ConnectVerdict SchemaDeny(PlumeConnectReason reason) noexcept {
     nodegraph::ConnectVerdict verdict;
     verdict.reasonCode = static_cast<uint32>(reason);
@@ -173,9 +192,12 @@ PlumeGraphSchema::CanConnect(const nodegraph::GraphReadView& view,
         return SchemaDeny(PlumeConnectReason::None);
     }
 
-    // MapGet 기본값 입력(ReadOnly)은 연결을 받지 않는다(UE bNotConnectable).
+    // MapGet 기본값 입력(값 편집은 ReadOnly)은 연결을 받는다(Custom 기본값 모드 — 06.12.17
+    // PUD107, 모드에 맞지 않는 연결은 컴파일러가 막는다). 엔진 매개변수 기본값 핀만 막는다(UE
+    // SynchronizeDefaultInputPin — 숨김·연결 불가·값 무시).
     if (query.toPin->valuePolicy == nodegraph::PinValuePolicy::ReadOnly &&
-        SchemaNodeIs(*query.graph, query.to.node, catalog_.TypeName(PlumeNodeKind::MapGet))) {
+        SchemaNodeIs(*query.graph, query.to.node, catalog_.TypeName(PlumeNodeKind::MapGet)) &&
+        SchemaIsEngineDefaultPin(view, query.toPin->key)) {
         return SchemaDeny(PlumeConnectReason::NotConnectable);
     }
 

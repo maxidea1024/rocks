@@ -354,6 +354,29 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
                    "{Name} is defined prior to this module call.",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::InvalidDefaultPinMapSource:
+        return Loc("Plume.Compile.InvalidDefaultPinMapSource",
+                   "Default found for {Name}, but the parameter map source for default pins needs "
+                   "to be a Begin Defaults node, not a generic input node.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::BeginDefaultsOutsideDefault:
+        return Loc(
+            "Plume.Compile.BeginDefaultsOutsideDefault",
+            "Cannot have a Begin Defaults node if you are not tracing a default value from a "
+            "Get node.");
+    case PlumeCompileMessageCode::DefaultPinLinkNotCustom:
+        return Loc("Plume.Compile.DefaultPinLinkNotCustom",
+                   "The default pin of {Name} is linked, but its default mode is not Custom. Set "
+                   "the default mode to Custom to use the linked value.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
+    case PlumeCompileMessageCode::DefaultPinLinkIgnored:
+        return Loc("Plume.Compile.DefaultPinLinkIgnored",
+                   "The default pin of {Name} is linked, but {Name} is never read from its default "
+                   "here, so the link is not compiled.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();
@@ -398,6 +421,7 @@ PlumeCompileSeverity PlumeCompileMessageSeverity(PlumeCompileMessageCode code) n
     case PlumeCompileMessageCode::EmitterStateNotWritten:
     case PlumeCompileMessageCode::SystemStateNotWritten:
     case PlumeCompileMessageCode::LiveConstantTypeMismatch:
+    case PlumeCompileMessageCode::DefaultPinLinkIgnored:
         return PlumeCompileSeverity::Warning;
     default:
         break;
