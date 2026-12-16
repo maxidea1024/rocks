@@ -44,7 +44,10 @@ struct Received {
 
 // fixture의 World를 물리 장면이 있는 Game World로 바꾼다(SkinnedAssets는 fixture 형식을 그대로
 // 쓴다).
-inline bool UsePhysicsWorld(Fixture& fixture, WorldSubsystemType (&subsystems)[1]) noexcept {
+// scheduler가 있으면 World worker scheduler(WorldDesc::gcScheduler)로 넘긴다(물리 장면·천 작업이
+// 쓴다).
+inline bool UsePhysicsWorld(Fixture& fixture, WorldSubsystemType (&subsystems)[1],
+                            WorkerScheduler* scheduler = nullptr) noexcept {
     fixture.world.Reset();
     subsystems[0] = PhysicsWorldSubsystem::Type();
     WorldDesc desc;
@@ -53,6 +56,7 @@ inline bool UsePhysicsWorld(Fixture& fixture, WorldSubsystemType (&subsystems)[1
     desc.timeStep = {FrameSeconds, 0.25, 8};
     desc.kind = WorldKind::Game;
     desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+    desc.gcScheduler = scheduler;
     auto created =
         UniquePtr<World>::TryMake(fixture.allocator, fixture.allocator, fixture.types, desc);
     if (!created) {

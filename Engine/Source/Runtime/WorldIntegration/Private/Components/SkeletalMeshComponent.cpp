@@ -38,8 +38,10 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       perPolyMatrices_(allocator), perPolyVertices_(allocator), clothData_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
-    // 천 시작 항목(UE ClothTickFunction bCanEverTick — 13.3.3절).
+    // 천 항목 셋(UE ClothTickFunction·ClothEndTickFunction bCanEverTick — 13.3.3절·13.3.12절).
     DeclareTickFunction(ClothStartTickFunction);
+    DeclareTickFunction(ClothPhysicsTickFunction);
+    DeclareTickFunction(ClothEndTickFunction);
 }
 
 Result<void>

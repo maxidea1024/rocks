@@ -106,6 +106,10 @@ struct EditorLevelSessionConfig {
     // 뒤에 worldEnded). started 동안 세션은 열리는 중이다(LevelId·dirty·세대는 열기 전 값). 서비스
     // 콜백 안의 Open·Close·ClosePackage는 Fatal이다. 비면 서비스 없이 연다. 이 세션보다 오래 산다.
     EditorWorldServices* worldServices = nullptr;
+    // 선택 — 편집 World의 WorldSettings 클래스다(WorldDesc::worldSettingsType — 수리·편집
+    // CreateLevel의 클래스, Docs/Design/WorldSettings 2.6절). types에 등록된 것이어야 한다. 비면
+    // WorldSettings다.
+    TypeId worldSettingsType{};
 };
 
 class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {

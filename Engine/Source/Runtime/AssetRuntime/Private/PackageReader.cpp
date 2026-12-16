@@ -1291,6 +1291,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "EditorOnlyStrongReference";
     case AssetDiagnosticCode::ExpandedPrefabReference:
         return "ExpandedPrefabReference";
+    case AssetDiagnosticCode::MissingWorldSettings:
+        return "MissingWorldSettings";
+    case AssetDiagnosticCode::DuplicateWorldSettings:
+        return "DuplicateWorldSettings";
+    case AssetDiagnosticCode::WorldSettingsNotFirst:
+        return "WorldSettingsNotFirst";
     case AssetDiagnosticCode::SoundGraphCompileFailed:
         return "SoundGraphCompileFailed";
     case AssetDiagnosticCode::SoundGraphNoFinish:

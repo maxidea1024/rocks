@@ -12,6 +12,7 @@
 #include <RenderBase/SharedConstantSlotMap.h>
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/VolumetricCloudShadow.h>
 
 // Deferred 조명 pass의 그래프 쪽이다(Docs/Design/Renderer 7.3절·25.4절 RS2b). 엔진 셰이더
 // FullscreenTriangleVertex·DeferredLightingPixel로 SceneColor에 직접광을 가산한다(깊이 attachment
@@ -68,6 +69,10 @@ struct DeferredLightingInputs {
     GraphTexture reflectionCubeArray;
     // subsurface profile atlas(32.6.13절 RS9b2a — profile BxDF가 Load로 읽는다)다.
     GraphTexture subsurfaceProfileAtlas;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b3 — 직접광 pass만 읽는다, 없는 광원은
+    // CreateVolumetricCloudShadowBlackTexture의 1×1 검정). 직접광 pass는 null을 거부하고 반사
+    // 합성 pass는 읽지 않는다.
+    GraphTexture cloudShadowMaps[VolumetricCloudShadowMaxLights];
     // view 사각형(픽셀)이다.
     IntVec2 viewRectMin;
     IntVec2 renderSize;

@@ -120,6 +120,10 @@
       "source": "Inspector Gallery Pulse",
       "context": "rocks::inspector_gallery::InspectorGalleryPulse DisplayName"
     },
+    "738aaace-9599-f554-876c-77e95975cce7": {
+      "source": "Caption",
+      "context": "rocks::inspector_gallery::InspectorGalleryComponent::caption DisplayName"
+    },
     "77470061-f5ad-8b58-bf52-d1925240f348": {
       "source": "Precise",
       "context": "rocks::inspector_gallery::InspectorGalleryComponent::precise DisplayName"

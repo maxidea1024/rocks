@@ -2,6 +2,7 @@
 
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolver.h>
+#include <Core/Assert.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Math/BoxSphereBounds.h>
@@ -11,6 +12,7 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Task/WorkerScheduler.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 
 #include "SkeletalMeshClothContext.h"
@@ -23,20 +25,44 @@
 //   SkeletalMeshClothInstance instance(allocator, mesh, scene.MaxPhysicsDeltaTime());
 //   // 컴포넌트가 instance.Context()를 초기화 갈래로 채운다(본 행렬 항등).
 //   if (auto created = instance.Create(); !created) { ... }
-//   // 프레임마다: 문맥 채우기 → Simulate → 참이면 Writeback.
-//   if (instance.Simulate()) {
+//   // 프레임마다: 합류 → 문맥 채우기 → 시작(PrepareStep·BeginCompletion → Submit 또는 RunStep)
+//   // → 합류 자리에서 Join이 참이면 Writeback.
+//   if (instance.PrepareStep()) {
+//       instance.BeginCompletion(joinsInTick);
+//       if (!instance.Submit(scheduler)) {
+//           instance.RunStep();
+//       }
+//   } else {
+//       instance.BeginCompletion(joinsInTick);
+//   }
+//   if (instance.Join().writeback) {
 //       instance.Writeback(component.ComponentSpaceTransforms(), results.View());
 //   }
 //
-// 수명: 로드 사본을 들고 있어 solver가 가리키는 천 데이터가 인스턴스보다 오래 산다.
-// 스레드: 게임 스레드(CX7b1 — worker 진행은 CX7b2).
+// 수명: 로드 사본을 들고 있어 solver가 가리키는 천 데이터가 인스턴스보다 오래 산다. 소멸자는 남은
+// 작업을 기다린다(되돌리지 않는다 — 소유자가 먼저 합류한다).
+// 스레드: RunStep만 worker에서 돈다. 나머지는 게임 스레드다. 작업이 도는 동안 게임 스레드는
+// 문맥·solver를 쓰지 않고 solver를 읽지 않는다(13.3.12절 진행 중 규칙).
 namespace rocks {
+
+// worker에서 할당·해제하는 천 solver와 작업 body의 프로세스 수명 할당기다(CXD38 — 스레드 안전,
+// 소멸하지 않는 정적 저장소). World allocator는 게임 스레드 계약이라 worker에서 쓰지 않는다.
+Allocator& SkeletalMeshClothWorkerAllocator() noexcept;
+
+// 합류 결과다(13.3.12절).
+struct SkeletalMeshClothJoin {
+    // 되돌려야 하면 참이다(마무리 규칙 — CXD34).
+    bool writeback = false;
+    // 작업이 돌지 못했으면(Cancelled) 그 오류다(None이면 돌았거나 작업이 없었다).
+    ErrorCode notRun = ErrorCode::None;
+};
 
 class SkeletalMeshClothInstance {
 public:
     SkeletalMeshClothInstance(Allocator& allocator, SharedPtr<const SkinnedMeshShared> mesh,
                               float maxPhysicsDelta) noexcept;
 
+    ~SkeletalMeshClothInstance() noexcept;
     SkeletalMeshClothInstance(const SkeletalMeshClothInstance&) = delete;
     SkeletalMeshClothInstance& operator=(const SkeletalMeshClothInstance&) = delete;
 
@@ -52,7 +78,9 @@ public:
     // 실패하면 인스턴스를 버려야 한다.
     Result<void> Create() noexcept;
 
+    // 쓰기용 문맥은 작업이 없을 때만 준다(진행 중 규칙 — 13.3.12절).
     SkeletalMeshClothContext& Context() noexcept {
+        ROCKS_ASSERT(!task_.IsValid());
         return context_;
     }
 
@@ -83,35 +111,73 @@ public:
     // LOD가 범위 안이고 입자가 있는 천이 하나 이상.
     bool ShouldSimulateLod(int32 lod) const noexcept;
 
-    // 문맥으로 한 번 진행한다(13.3.7절 6 — UE 인스턴스 Simulate). 문맥 LOD를 진행하지 않으면
-    // 다음 진행 frame의 teleport 모드를 최소 TeleportAndReset로 올린다(CXD33). Step 오류가
-    // OutOfMemory면 Warning, 다른 오류면 Error다(CXD34). 되돌림을 해야 하면 참이다(다른 Step
-    // 오류만 거짓 — 앞 결과 유지).
-    bool Simulate() noexcept;
+    // 진행 준비다(게임 스레드 — 13.3.12절 1, UE 인스턴스 Simulate 앞부분). 문맥 LOD를 진행하지
+    // 않으면 다음 진행 frame의 teleport 모드를 최소 TeleportAndReset로 올리고(CXD33) 거짓이다.
+    // 아니면 천마다 활성 LOD를 두고, 본이 없거나 delta 0이면 거짓이다. 그 밖에는 frame(CVar 값
+    // 포함)을 만들어 두고 참이다(RunStep이 그 frame으로 진행한다).
+    bool PrepareStep() noexcept;
+    // 준비한 frame으로 Step한다(어느 스레드든 — 13.3.12절 2). solver 회전·L을 기록하고 오류를
+    // 둔다. 로그는 내지 않는다(Join이 낸다). PrepareStep이 참을 돌려준 뒤 한 번만 부른다.
+    void RunStep() noexcept;
+    // 마무리 대기를 켠다(13.3.12절 대기 상태). joinsInTick은 1번 항목이 합류할지다(시작 때
+    // 기다림 값). PrepareStep 뒤 Submit·RunStep 전에 부른다.
+    void BeginCompletion(bool joinsInTick) noexcept;
+    // RunStep을 worker 작업으로 보낸다. 실패하면(시작 전·종료 중 ShuttingDown,
+    // CapacityExceeded, 할당 실패) 작업이 없고 호출자가 RunStep을 바로 부른다.
+    Result<void> Submit(WorkerScheduler& scheduler) noexcept;
+    // 마무리 대기인지와 1번 항목이 합류할지다.
+    bool CompletionPending() const noexcept {
+        return completionPending_;
+    }
+    bool JoinsInTick() const noexcept {
+        return joinsInTick_;
+    }
+    // 마무리를 기다려 끝낸다(게임 스레드 — 13.3.12절 합류·3). 작업이 있으면 끝날 때까지
+    // 기다린다. Step 오류가 OutOfMemory면 Warning, 다른 오류면 Error다(CXD34). 마무리 대기가
+    // 아니면 아무것도 안 한다(되돌림 없음).
+    SkeletalMeshClothJoin Join() noexcept;
+    // 제출 실패를 이 인스턴스에서 처음 알리는지다(처음이면 참 — 다음부터 거짓, CXD38).
+    bool MarkSubmitFailureReported() noexcept {
+        const bool first = !submitFailureReported_;
+        submitFailureReported_ = true;
+        return first;
+    }
 
+    // 0번 항목이 시작을 1번 항목에 넘겼는지다(물리 섞기 — CXD14).
+    bool StartDeferred() const noexcept {
+        return startDeferred_;
+    }
+    void SetStartDeferred(bool deferred) noexcept {
+        startDeferred_ = deferred;
+    }
     // 결과를 results(메시 천 데이터 번호 순)에 쓴다(13.3.8절 — UE AppendSimulationData). 모두
     // 비운 뒤, 문맥 LOD를 진행하면 천마다 출력 공간 결과를 쓴다. componentSpace는 지금 컴포넌트
-    // 공간 transform이다. GetResult 오류는 그 천을 비우고 Error다.
-    void Writeback(Span<const Transform3f> componentSpace,
-                   Span<ClothSimResult> results) const noexcept;
+    // 공간 transform이다. GetResult 오류는 그 천을 비우고 Error다. 그 뒤 bounds를 잰다.
+    void Writeback(Span<const Transform3f> componentSpace, Span<ClothSimResult> results) noexcept;
 
     // solver를 새로 만들어 같은 천을 지금 문맥으로 다시 더한다(UE HardResetSimulation → Chaos
     // RefreshClothConfig — 13.3.5절). L은 문맥 컴포넌트 위치, s는 문맥 geometryScale로 다시
     // 계산한다. 오류는 Create와 같다(실패하면 인스턴스를 버려야 한다).
     Result<void> HardReset() noexcept;
 
-    // 컴포넌트 공간 천 bounds다(UE 인스턴스 GetBounds — 13.3.10절). 문맥 LOD를 진행하지 않으면 빈
-    // bounds(원점 0, 크기 0)다. 아니면 solver 월드 bounds를 (solver 회전, L)⁻¹로
-    // 옮긴다(LocalSpaceScale은 걸지 않는다 — UE 주석).
-    BoxSphereBounds<double> Bounds() const noexcept;
+    // 컴포넌트 공간 천 bounds다(UE 인스턴스 GetBounds — 13.3.10절). 마지막 되돌림 때 잰 값이다
+    // (진행 중 solver를 읽지 않는다 — CXD37). 되돌림 전이면 빈 bounds(원점 0, 크기 0)다.
+    const BoxSphereBounds<double>& Bounds() const noexcept {
+        return bounds_;
+    }
 
 private:
     // 문맥과 CVar로 solver frame을 채운다(9.2.1절 표). boneMatrices·boneTransforms는 문맥 배열을
     // 가리킨다.
     ClothSolverFrame MakeFrame() const noexcept;
+    // 지금 solver로 bounds를 잰다. 문맥 LOD를 진행하지 않으면 빈 bounds다. 아니면 solver 월드
+    // bounds를 (solver 회전, L)⁻¹로 옮긴다(LocalSpaceScale은 걸지 않는다 — UE 주석).
+    BoxSphereBounds<double> MeasureBounds() const noexcept;
     // 천 cloth의 메시 LOD lod 천 LOD다(UE GetLODIndexFromOwnerLODIndex — 범위 밖은 ClothNoLod).
     int32 ClothLodFor(uint32 cloth, int32 lod) const noexcept;
 
+    // 게임 스레드 전용 배열(문맥·표)의 allocator다. solver와 작업 body는 worker에서도
+    // 할당·해제하므로 스레드 안전한 SkeletalMeshClothWorkerAllocator를 쓴다(CXD38).
     Allocator* allocator_;
     SharedPtr<const SkinnedMeshShared> mesh_;
     UniquePtr<ClothSolver> solver_;
@@ -129,6 +195,18 @@ private:
     Quatd solverRotation_ = Quatd::Identity();
     // 다음 진행 frame을 reset으로 올린다(CXD33).
     bool resetPending_ = false;
+    // 준비한 frame과 진행 결과다(13.3.12절). stepPrepared_는 이번 대기에 Step이 있는지다.
+    ClothSolverFrame frame_;
+    ErrorCode stepError_ = ErrorCode::None;
+    bool stepPrepared_ = false;
+    // 진행 작업 handle(바로 진행이면 빈다)과 대기 표지다.
+    WorkerTaskHandle task_;
+    bool completionPending_ = false;
+    bool joinsInTick_ = false;
+    bool startDeferred_ = false;
+    bool submitFailureReported_ = false;
+    // 마지막 되돌림 때 잰 bounds다.
+    BoxSphereBounds<double> bounds_;
 };
 
 } // namespace rocks

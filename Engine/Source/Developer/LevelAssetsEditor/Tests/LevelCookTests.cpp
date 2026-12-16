@@ -186,6 +186,9 @@ TEST(LevelCook_CooksLevelPackage) {
         WorldDesc desc;
         desc.name = "LevelCookSource";
         desc.context = {0x4c434bull, 1};
+        // 편집 World Level이라 0번 WorldSettings가 있다(쿠킹 검증 —
+        // Docs/Design/WorldSettings 4.2절).
+        desc.kind = WorldKind::Editor;
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         REQUIRE(made);
@@ -329,7 +332,7 @@ TEST(LevelCook_CooksLevelPackage) {
     CHECK(asset->body == editorBody && asset->bodyTypes.Size() == editorTypes &&
           asset->entityLevels.Size() == 2 && asset->assetReferences.Size() == 1 &&
           asset->assetReferences[0] == baseAsset.Value() && asset->softReferences.IsEmpty() &&
-          asset->actorCount == 2);
+          asset->actorCount == 3);
 
     // 쓰기 실패: 오류를 돌려주고 에디터 객체는 되돌린다.
     {

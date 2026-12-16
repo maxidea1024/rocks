@@ -681,7 +681,7 @@ TEST(EditorWorldServices_SavingSkipsAndUnsettled) {
     CHECK(first.calls == 3 && !levels.IsDirty());
     REQUIRE(levels.Close());
     REQUIRE(levels.Open(FixedId(MainLevelId)));
-    CHECK(levels.OpenResult().actors == 2);
+    CHECK(levels.OpenResult().actors == 3);
     REQUIRE(levels.Close());
 }
 

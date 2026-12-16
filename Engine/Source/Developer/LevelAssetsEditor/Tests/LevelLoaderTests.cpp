@@ -6,12 +6,14 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
+#include <Base/Compiler.h>
 #include <Config/Tests/ConfigTestSupport.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelComponentTable.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
@@ -25,6 +27,7 @@
 #include <WorldTestFixtures/CookedComponentFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/WorldSettingsFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 #include <string.h>
 
@@ -43,6 +46,9 @@ namespace {
 
 constexpr uint64 LevelId = 5301;
 constexpr uint32 LevelActors = 3;
+// 편입한 Level의 Actor 수다(원본이 편집 World Level이라 0번 WorldSettings가 더 있다 — Docs/Design/
+// WorldSettings 2.3절).
+constexpr uint32 LoadedActors = LevelActors + 1;
 // 쿠킹 색인에 없는 에셋이다(저장 때 없던 대상 — 의존 목록 밖 Soft 값).
 constexpr uint64 MissingAssetId = 5399;
 constexpr Guid InstanceGuid{0x1e5e1000aa000000ull, 0x77};
@@ -177,7 +183,13 @@ struct CookSetup {
     bool poisonComponentData = false;
     // 있으면 두 Component의 같은 레벨 EntityRef를 (기반, 파생) 순으로 담는다.
     Array<EntityRef>* componentRefs = nullptr;
+    // 참이면 편집 World 설정 클래스가 EditorNoteWorldSettings이고 Level의 것에 editorNote =
+    // EditorNoteValue·gameValue = GameNoteValue를 둔다(쿠킹이 EditorOnly 필드를 빼는지 — WT2).
+    bool editorNoteSettings = false;
 };
+
+constexpr int32 EditorNoteValue = 7;
+constexpr int32 GameNoteValue = 9;
 
 // 편집 World의 node(CookedPayloadComponent 계열)에 payload를 두고 그 행(키·형·native 편집 byte)을
 // rows·bytes 끝에 둔다. refs가 있으면 키를 더한다.
@@ -228,9 +240,14 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     {
         WorldDesc desc;
         desc.name = "LevelLoaderSource";
-        desc.kind = setup.withEditorOnly ? WorldKind::Editor : WorldKind::Game;
+        // 편집 World Level이라 0번 WorldSettings가 있다(저장·쿠킹 검증 — WorldSettings 4.2절).
+        desc.kind = WorldKind::Editor;
         desc.context = {0x4c4c53ull, 1};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        if (setup.editorNoteSettings) {
+            desc.worldSettingsType = ObjectTypeIdOf<world_fixture::EditorNoteWorldSettings>();
+        }
+
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!made || !made.Value()->Initialize()) {
             return false;
@@ -239,6 +256,18 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
         World& world = *made.Value();
         auto level = world.CreateLevel("Loaded");
         if (!level) {
+            return false;
+        }
+
+        if (setup.editorNoteSettings &&
+            !world.With<world_fixture::EditorNoteWorldSettings>(
+                world.LevelWorldSettings(level.Value()),
+                [](world_fixture::EditorNoteWorldSettings& value) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+                    value.editorNote = EditorNoteValue;
+#endif
+                    value.gameValue = GameNoteValue;
+                })) {
             return false;
         }
 
@@ -722,7 +751,7 @@ TEST(LevelLoader_LoadsCookedSidecarLevel) {
         REQUIRE(scene.Run());
         REQUIRE(first.calls == 1);
         REQUIRE(first.error == ErrorCode::None);
-        CHECK(first.level.Actors() == LevelActors && first.level.FailedActors() == 0 &&
+        CHECK(first.level.Actors() == LoadedActors && first.level.FailedActors() == 0 &&
               first.level.SkippedObjects() == 0 && first.level.Asset() == FixedId(LevelId) &&
               scene.world->HasLevel(first.level.Level()));
 
@@ -732,7 +761,7 @@ TEST(LevelLoader_LoadsCookedSidecarLevel) {
         REQUIRE(scene.Run());
         CHECK(again.calls == 1 && again.error == ErrorCode::AlreadyExists);
         CHECK(instance.calls == 1 && instance.error == ErrorCode::None &&
-              instance.level.Actors() == LevelActors);
+              instance.level.Actors() == LoadedActors);
         const LevelLoaderStats stats = scene.loader->Stats();
         CHECK(stats.requests == 3 && stats.loaded == 2 && stats.failed == 1 && stats.live == 0 &&
               stats.outsideSoftReferences == 0);
@@ -757,7 +786,7 @@ TEST(LevelLoader_PackageBodyAndWorkerValidation) {
         REQUIRE(ticket);
         REQUIRE(scene.Run());
         CHECK(record.calls == 1 && record.error == ErrorCode::None &&
-              record.level.Actors() == LevelActors);
+              record.level.Actors() == LoadedActors);
         CHECK(scene.loader->UnloadLevel(Move(record.level)));
     }
 
@@ -773,7 +802,7 @@ TEST(LevelLoader_PackageBodyAndWorkerValidation) {
         scene.schedulerStarted = false;
         scene.loader->Advance();
         CHECK(record.calls == 1 && record.error == ErrorCode::None &&
-              record.level.Actors() == LevelActors);
+              record.level.Actors() == LoadedActors);
         CHECK(scene.loader->UnloadLevel(Move(record.level)));
     }
 }
@@ -807,7 +836,7 @@ TEST(LevelLoader_HardTargetsResidentBeforeAdopt) {
     REQUIRE(ticket);
     REQUIRE(scene.Run());
     CHECK(record.calls == 1 && record.error == ErrorCode::None &&
-          record.level.Actors() == LevelActors);
+          record.level.Actors() == LoadedActors);
     CHECK(baseResidentAtCallback);
     // lease는 World Level 레코드가 쥔다(6.8절): 레벨이 있는 동안 상주하고, 내리고 정리된 뒤 놓인다.
     auto levelAsset = scene.world->GetLevelAsset(record.level.Level());
@@ -841,8 +870,8 @@ TEST(LevelLoader_CookStripsEditorOnlyObjects) {
     REQUIRE(ticket);
     REQUIRE(scene.Run());
     REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
-    // 편집 World에서 만든 Level이라 WorldSettings 하나를 더 편입한다.
-    CHECK(record.level.Actors() == LevelActors + 1 && record.level.SkippedObjects() == 0);
+    // EditorOnly Actor는 빠지고 0번 WorldSettings는 남는다.
+    CHECK(record.level.Actors() == LoadedActors && record.level.SkippedObjects() == 0);
     usize editorOnly = 0;
     scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
         editorOnly += scene.world->With<world_fixture::EditorMarkerActor>(
@@ -898,7 +927,7 @@ TEST(LevelLoader_JoinsLevelCluster) {
         auto member = scene.world->Objects().InspectClusterMembership(scene.world->Access(), actor);
         members += member && member.Value() ? 1 : 0;
     });
-    CHECK(actors == LevelActors && members == LevelActors);
+    CHECK(actors == LoadedActors && members == LoadedActors);
     CHECK(scene.loader->UnloadLevel(Move(record.level)));
 }
 
@@ -1561,6 +1590,184 @@ TEST(LevelLoader_CookedComponentDataCancelWhileValidating) {
     CHECK(record.calls == 0u);
     CHECK(scene.loader->Stats().cancelled == 1u && scene.loader->Stats().live == 0u);
     CHECK(scene.navigation.adoptions == 0u);
+}
+
+namespace {
+
+// level actors의 index번째다(없으면 null).
+ObjectHandle LoadedActorAt(World& world, ObjectHandle level, usize index) noexcept {
+    auto found = world.With<Level>(level, [index](Level& value) noexcept {
+        return index < value.Actors().Size() ? value.Actors()[index] : ObjectHandle{};
+    });
+    return found ? found.Value() : ObjectHandle{};
+}
+
+usize LevelCountOf(World& world) noexcept {
+    usize count = 0;
+    world.ForEachLevel([&](ObjectHandle) noexcept { ++count; });
+    return count;
+}
+
+uint32 LiveLeases(LevelLoadScene& scene) noexcept {
+    AssetManagerSnapshot snapshot(scene.env.allocator);
+    return scene.rig.manager->Describe(snapshot) ? snapshot.liveLeases : ~uint32{0};
+}
+
+SoftObjectRef<LevelAsset> MapRef(AssetEnv& env, uint64 id, StringView path = {}) noexcept {
+    SoftObjectRef<LevelAsset> map(env.allocator);
+    (void)map.TryAssign(FixedId(id), path);
+    return map;
+}
+
+} // namespace
+
+// 쿠킹 본문의 WorldSettings(Docs/Design/WorldSettings 4.2절 — WT2): 편집 레벨 0번의 설정 클래스
+// WorldSettings는 쿠킹 본문에 남아 로드 뒤에도 0번이고 그 Level의 것으로 기록된다. EditorOnly
+// 필드는 쿠킹이 빼 기본값으로 읽히고 게임 필드는 그대로다.
+TEST(LevelPackage_WorldSettingsCookDropsEditorOnlyFields) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.editorNoteSettings = true;
+    REQUIRE(scene.Start(setup));
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
+    CHECK(record.level.Actors() == LoadedActors);
+    const ObjectHandle level = record.level.Level();
+    const ObjectHandle settings = scene.world->LevelWorldSettings(level);
+    REQUIRE(!settings.IsNull());
+    CHECK(LoadedActorAt(*scene.world, level, 0) == settings);
+    auto values = scene.world->With<world_fixture::EditorNoteWorldSettings>(
+        settings, [](world_fixture::EditorNoteWorldSettings& value) noexcept {
+#if ROCKS_WITH_EDITOR_DATA
+            return value.gameValue == GameNoteValue && value.editorNote == 0;
+#else
+            return value.gameValue == GameNoteValue;
+#endif
+        });
+    CHECK(values && values.Value());
+    CHECK(scene.loader->UnloadLevel(Move(record.level)));
+}
+
+// 동기 준비(LevelLoader::PrepareLevelNow — Docs/Design/WorldSettings 4.4절 1, WT2): Advance 없이 한
+// 호출로 쿠킹 맵을 준비한다(sidecar·패키지 안 본문, World에 worker가 있어도 inline 검증, navigation
+// 읽기·componentData 적용 포함). 준비한 Level은 장부 밖이고 허가는 놓였다. 예약하면 그
+// WorldSettings가 유효 것이고, AdoptPreparedLevel이 주 Level로 편입한다(navigation byte는 편입까지
+// PreparedLevel이 쥔다). 통계는 요청·준비 성공을 센다.
+TEST(LevelPackage_WorldSettingsPrepareLevelNow) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    uint8 bytes[NavigationBytes];
+    FillNavigation(bytes);
+    PayloadCooker cooker;
+    const struct {
+        CookBulkCodec codec;
+        bool sidecar;
+        bool worker;
+    } cases[] = {{CookBulkCodec::Zstd, true, false},
+                 {CookBulkCodec::Zstd, false, true},
+                 {CookBulkCodec::None, true, true}};
+    for (const auto& shape : cases) {
+        Array<EntityRef> refs(env.allocator);
+        CookSetup setup{shape.codec, shape.sidecar};
+        setup.navigation = Span<const uint8>(bytes);
+        setup.componentCooker = &cooker;
+        setup.componentRefs = &refs;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup, false, shape.worker));
+        REQUIRE(refs.Size() == 2);
+        const usize levels = LevelCountOf(*scene.world);
+        const ObjectHandle persistentSettings = scene.world->WorldSettingsActor();
+        LevelLoadOptions options;
+        options.main = true;
+        auto prepared = scene.loader->PrepareLevelNow(MapRef(env, LevelId), options);
+        REQUIRE(prepared);
+        PreparedLevel& value = prepared.Value();
+        CHECK(value.IsValid() && value.IsMain() && value.Asset() == FixedId(LevelId));
+        const ObjectHandle level = value.Level();
+        CHECK(!scene.world->HasLevel(level) && LevelCountOf(*scene.world) == levels);
+        CHECK(scene.world->ExternalCreationPermits() == 0);
+        CHECK(scene.navigation.adoptions == 0u);
+        LevelLoaderStats stats = scene.loader->Stats();
+        CHECK(stats.requests == 1 && stats.loaded == 1 && stats.failed == 0 && stats.live == 0);
+        const ObjectHandle settings = LoadedActorAt(*scene.world, level, 0);
+        REQUIRE(!settings.IsNull());
+        CHECK(scene.world->WorldSettingsActor() == persistentSettings);
+        REQUIRE(scene.world->ReserveMainLevel(level));
+        CHECK(scene.world->WorldSettingsActor() == settings);
+
+        auto adopted = AdoptPreparedLevel(*scene.world, Move(value));
+        REQUIRE(adopted);
+        CHECK(adopted.Value().actors == LoadedActors && adopted.Value().failedActors == 0);
+        CHECK(scene.world->MainLevel() == level && scene.world->WorldSettingsActor() == settings);
+        CHECK(scene.navigation.adoptions == 1u);
+        CHECK(SameBytes(scene.navigation.adopted.View(), Span<const uint8>(bytes)));
+        CHECK(CookedOnce(*scene.world, refs[0], level, Span<const uint8>(BasePayload)));
+        CHECK(CookedOnce(*scene.world, refs[1], level, Span<const uint8>(ChildPayload)));
+        CHECK(scene.world->DestroyLevel(level));
+    }
+}
+
+// PrepareLevelNow 결과를 편입하지 않고 놓으면 lease가 놓이고 World는 그대로다. 실패: null·객체 경로
+// InvalidArgument, 매니페스트에 없는 id NotFound, 손상 sidecar CorruptData(장부·허가 불변, 실패를
+// 센다), 묶인 manager 없음 Unsupported.
+TEST(LevelPackage_WorldSettingsPrepareLevelNowFailures) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    {
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::Zstd, true}));
+        const uint32 before = LiveLeases(scene);
+        const usize levels = LevelCountOf(*scene.world);
+        {
+            auto prepared = scene.loader->PrepareLevelNow(MapRef(env, LevelId), {});
+            REQUIRE(prepared);
+            CHECK(!prepared.Value().IsMain());
+            CHECK(LiveLeases(scene) == before + 1);
+        }
+
+        // lease 소멸은 해제 큐에 넣고 다음 Pump가 반영한다.
+        REQUIRE(scene.rig.manager->Pump());
+        CHECK(LiveLeases(scene) == before);
+        CHECK(LevelCountOf(*scene.world) == levels);
+        CHECK(scene.loader->PrepareLevelNow(MapRef(env, LevelId, "Inner"), {}).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.loader->PrepareLevelNow(SoftObjectRef<LevelAsset>(env.allocator), {}).Error() ==
+              ErrorCode::InvalidArgument);
+        CHECK(scene.loader->PrepareLevelNow(MapRef(env, MissingAssetId), {}).Error() ==
+              ErrorCode::NotFound);
+    }
+
+    {
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(CookSetup{CookBulkCodec::None, true}, true));
+        const usize levels = LevelCountOf(*scene.world);
+        CHECK(scene.loader->PrepareLevelNow(MapRef(env, LevelId), {}).Error() ==
+              ErrorCode::CorruptData);
+        CHECK(LevelCountOf(*scene.world) == levels);
+        CHECK(scene.world->ExternalCreationPermits() == 0);
+        const LevelLoaderStats stats = scene.loader->Stats();
+        CHECK(stats.requests == 1 && stats.failed == 1 && stats.loaded == 0 && stats.live == 0);
+    }
+
+    {
+        WorldSubsystemType subsystems[1] = {LevelLoader::Type()};
+        WorldDesc desc;
+        desc.name = "LevelLoaderUnbound";
+        desc.context = {0x4c4c55ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.subsystems = Span<const WorldSubsystemType>(subsystems, 1);
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        REQUIRE(made && made.Value()->Initialize());
+        LevelLoader* loader = made.Value()->GetSubsystem<LevelLoader>();
+        REQUIRE(loader != nullptr && loader->Manager() == nullptr);
+        CHECK(loader->PrepareLevelNow(MapRef(env, LevelId), {}).Error() == ErrorCode::Unsupported);
+        REQUIRE(made.Value()->Shutdown());
+    }
 }
 
 } // namespace level_loader_tests_file

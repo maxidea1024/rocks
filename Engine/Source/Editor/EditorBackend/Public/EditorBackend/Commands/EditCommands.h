@@ -54,6 +54,35 @@ public:
                               Array<FieldValue>* conflictValues = nullptr,
                               StringView title = {}) noexcept;
 
+    // targets의 Text 자리 path(필드·struct 멤버·배열 원소·Map 값)를 requests로 정한 Text로
+    // 쓴다(Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙" — 인스펙터 Text 편집기, UE
+    // STextPropertyEditableTextBox 확정). requests는 하나(모든 대상에 같은 요청)거나 대상마다
+    // 하나(대상 순서 — 형태가 섞인 선택에서 대상마다 형태를 두거나 바꿀 때)다. 값은 대상마다
+    // 정한다:
+    // - Asset: 지금 값이 에셋 문구이고 같은 패키지(대상의 outermost 객체와 그 안 객체)에서 그 id를
+    //   쓰는 Text 자리가 모두 이번 명령이 고쳐 쓰는(Keep이 아닌) 대상 자리이며 같은 패키지의 앞
+    //   대상이 그 id를 두지 않았으면 그 id를 둔다(원문만 바뀐다 — 번역은 낡음). 아니면 새 무작위
+    //   Guid다. sourceRevision은 CodeTextSourceRevision(source)다. 패키지는 한 번씩만 훑는다.
+    // - Invariant: Text::FromValue(source). Code: Text::FindCodeText(key).
+    // - Keep: 그 대상은 지금 값 그대로다(대상마다 요청일 때 — 형태가 섞인 선택의 나머지).
+    // 빈 source는 빈 Text다(Asset·Invariant). 이미 그 값(IsIdentical)인 대상은 쓰지 않고, 모두
+    // 그렇다면 기록 없이 Success다. 18.6절 1–8단계(필드 몫과 대상마다 경로 쓰기 검사·문서 고유
+    // 검증 포함)를 본 뒤 범위 하나(title, 비면 "Set Text")에서 쓴다. 거부: 경로 끝 값이 Text가 아님
+    // TypeMismatch, Asset 원문의 서식 문법 오류(Localization ValidateTextPattern)·원문 한도·UTF-8
+    // 오류 InvalidValue(원인 InvalidArgument·CapacityExceeded·그 검사 오류), 키 문법
+    // InvalidValue(InvalidArgument), 없는 코드 문구 키 InvalidValue(NotFound), 정의되지 않은
+    // form InvalidValue(InvalidArgument), requests 수가 1도 대상 수도 아님
+    // InvalidValue(InvalidArgument). 요청마다의 거부는 그 대상 색인(요청이 하나면 NoTargetIndex)을
+    // 싣는다. 패키지 순회·id 발급 실패는 쓰기 전이라 기록 없이 Failed(그 오류)다.
+    //
+    // 사용 예(Inspector Text 칸 확정):
+    //   const TextEditRequest request{.form = TextEditForm::Asset, .source = typed};
+    //   auto result = commands.SetText(header, selected, path,
+    //                                  Span<const TextEditRequest>(&request, 1), "Edit Label");
+    CommandResult SetText(const CommandHeader& header, Span<const ObjectHandle> targets,
+                          PropertyPath path, Span<const TextEditRequest> requests,
+                          StringView title = {}) noexcept;
+
     // targets의 컨테이너를 op로 바꾼다(18.6절 명령 표, Docs/Design/RocksStrata 29장 ST6b3b
     // 세부 2). path는 Add·Clear면 컨테이너 필드 경로(끝 선택자 없음), Insert·Delete·Duplicate면
     // 원소 경로(배열 Index, Set·Map Delete Key)다. 1–6단계의 필드 몫(컨테이너 필드로)과 8단계를
