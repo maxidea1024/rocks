@@ -52,7 +52,7 @@
 | TNR13c | 행 너겟 — component 단위 증분 쿠킹(7.5절) | 에셋 | TNR13b |
 | LP7w | World: `RemapEntities`(6.10절 — WE1b `ReissueEntityGuids`와 공용) | World | LP3w |
 | LP7 | 복제 hook 칸과 `LevelAsset` 복제 hook | 에셋 | LP3·LP7w |
-| LP8 | Sparks 클래스 Actor(의존 없음 — 프로그램 등록, 쿠킹 등록, 임시 Registry binder, 클래스 모듈 cookKey). LP8a 레벨 쪽 interface·연결, LP8b 끝단 시험 | 에셋 + Sparks(EI6f3b) | LP5·EI3(LP8a), EI6f3b(LP8b) |
+| LP8 | Sparks 클래스 Actor(의존 없음 — 프로그램 등록, 쿠킹 등록, 임시 Registry binder, 클래스 모듈 cookKey). LP8a 레벨 쪽 interface·연결, LP8b1 Tryout 복사 binder 인자, LP8b2 끝단 시험 | 에셋 + Sparks(EI6f3b) | LP5·EI3(LP8a), EI6f3b1(LP8b1), EI6f3b2(LP8b2) |
 | LP9 | 모르는 노드 타입 건너뛰기(graph 부분 트리 건너뛰기) | 에셋 | LP5 |
 
 순서: LP1 → LP1w → LP2w → LP2 → LP3w → LP3 → LP4 → LP5 → LP6 → LP7w → LP7 → LP8 → LP9. 프리팹 배치 참조 형식(LP-W12)은 PF5 전에 Prefab과 함께 고친다. Strata ST4e·ST9a는 LP3 뒤 풀린다.
@@ -108,6 +108,8 @@
 | 13 | 2026-12-16 | LP8을 LP8a(레벨 쪽 interface·연결 — 시험 구현)·LP8b(실제 Sparks 클래스 끝단 — EI6f3b 뒤)로 나눔. LP8a 세부(3.7절): `LevelScriptHooks.h`, binder는 LevelAsset hook 표 확장(쿠커·버리기 검사·복제가 같은 표 — Tryout 복사는 LP8b에서 Strata와), Bind는 임시 Registry 생성 직후·Release는 Shutdown 뒤, 키 공급은 처리기 등록·`WriteDerivedKey` 끝 |
 | 14 | 2026-12-16 | LP8b Tryout 복사 binder 경로(3.7절 — Sparks와 맞춤): `EncodeLevelForTryout`·`AdoptTryoutLevel`에 binder 인자(null이면 묶지 않음), 편집 쪽은 `ShellTryout`이 편집기 hook 표에서, Tryout 쪽은 `PopulateTryoutWorld`가 그 World의 Sparks session에서(찾기 함수는 EI6f3b 상세). LP8a 계약(Shutdown 실패면 Release 없음, scope는 binder가 엶)은 ScriptRuntime 32.124절 lp8-D3에 기록됨 |
 | 15 | 2026-12-16 | WorldSettings WT2(Docs/Design/WorldSettings 4장): 새 레벨 본문에 WorldSettings(3.2절), 저장 검증 규칙과 진단 셋(6.4절), 5단계의 편집 수리·`main`·`PrepareLevelBody`·`AdoptPreparedLevel` 나눔(3.3절) |
+| 16 | 2026-12-16 | LP8b를 LP8b1·LP8b2로 나눔(3.7절 — ScriptRuntime 32.128절 EI6f3b 상세를 따름): Tryout 쪽 binder는 값 객체 `ScriptWorldRegistryBinder`(Developer `ScriptLevelHooks` — EI6f3b2). LP8b1은 두 복사 함수의 binder 인자(기본 인자 없음)·`ShellTryout`의 셸 hook 표 binder·`TryoutSession`은 null(EI6f3b2가 바꿈)·시험 binder 시험, LP8b2는 실제 Sparks 클래스 끝단 |
+| 17 | 2026-12-17 | Tryout 편입 나눔(3.7절 — RocksStrata 40.20절 TRP1a): `PrepareTryoutLevel`이 binder를 받고 `AdoptPreparedTryoutLevel`은 binder 없음, `AdoptTryoutLevel`은 둘을 잇는 것과 같다 |
 | 9 | 2026-12-16 | TNR13b2 세부(7.4절): 헤더 둘(입력·쿠커), 입력의 행 표·`Find`·임시 Registry 노드·접근 범위, 콜백 자리·인자, Cook 시작 표 검사·행 읽기 실패 `CorruptPackage`, 행 처리 순서와 진단 detail, 빈 `out`은 행 없음·byte 상한, 배치·codec, `WriteDerivedKey` 입력. 리뷰 반영: 쿠커 0이면 행을 읽지 않음, 행 읽기는 본문 읽기 전, 노드 찾기는 Strip 전(`locate` — 고아 행 `CorruptPackage`), 진단 규칙(쿠커 진단 인식·성공 뒤 비움·행 무관 detail `LevelComponentDataNoRow`·Error 로그), 입력 수명(쿠커 호출 동안·노드 읽기 전용 — TNR13c 영향) |
 | 8 | 2026-12-16 | TNR13b1 구현과 리뷰 반영(7.6절): `ReadCookedLevelData` hook 감지는 선언 하나(주소)나 참조 호출 — 값 매개변수·다른 형식·static·이름 가림은 `RMC2907`, 계약 없는 오버로드 묶음은 hook 아님, 노드 함수 로그 규칙(hook 없음·조회 오류는 호출자가 알림), 접근 범위 |
 | 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |

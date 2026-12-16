@@ -1,6 +1,8 @@
 #include "../../AssetCommandlets/Tests/AssetCommandletTestSupport.h"
 
+#include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <Core/Commandlet/Commandlet.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/File.h>
@@ -8,6 +10,7 @@
 #include <TestSupport/Test.h>
 #include <UiSampleContent/SandboxHud.h>
 #include <UiSampleContent/UiSampleContentCommandlet.h>
+#include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/Controls/ProgressBarWidget.generated.h>
 #include <UiWidget/Core/Widget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
@@ -41,7 +44,6 @@ constexpr usize HudBorderCount = sizeof(HudBorderNames) / sizeof(HudBorderNames[
 constexpr usize HudBarCount = sizeof(HudBarNames) / sizeof(HudBarNames[0]);
 // HUD Widget 수다(canvas 하나, 틀 둘, 막대 둘, 조준선 둘).
 constexpr usize HudWidgetCount = 7;
-// 기준 트리 Registry 문맥이다.
 // BuildSandboxHud의 진행 값이다(SandboxHud.cpp 상수 — setter가 값을 버리는 회귀를 잡는다).
 constexpr float HudHealthValue = 0.72f;
 constexpr float HudEnergyValue = 0.45f;
@@ -49,7 +51,19 @@ constexpr float HudEnergyValue = 0.45f;
 constexpr float HudEditedHealthValue = 0.1f;
 // --replace 휴지통 파일이다(Saved/UiSampleContent/Trash/<AssetId>.rasset).
 constexpr StringView HudTrashDirectory = "Saved/UiSampleContent/Trash";
+// 기준 트리 Registry 문맥이다.
 constexpr ContextId HudReferenceContext{0x5553433154535431ull, 1};
+// HUD를 참조하는 메뉴 패키지다(ImageWidget resource soft 참조 — --replace 뒤에도 같은 id로
+// 이어지는지 본다).
+constexpr StringView HudMenuPath = "/Game/Ui/W_Menu";
+constexpr StringView HudMenuFile = "Content/Ui/W_Menu.rasset";
+constexpr AssetId HudMenuAssetId{Guid{0x4d454e5530303031ull, 0x5553433154455354ull}};
+constexpr StringView HudPackageFile = "Content/Ui/W_SandboxHud.rasset";
+
+// 실패하는 트리 짓기다(다시 쓰기 실패 → 원본 되돌리기 경로).
+Result<void> FailingHudBuild(ObjectRegistry&, ObjectHandle) noexcept {
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
 
 struct SampleRun {
     explicit SampleRun(Allocator& allocator) noexcept : captured(allocator) {
@@ -58,11 +72,12 @@ struct SampleRun {
         context.typeModule = "UiWidget";
     }
 
-    int32 Call(Span<const StringView> args) noexcept {
+    int32 Call(Span<const StringView> args,
+               SandboxHudBuildFunction build = &BuildSandboxHud) noexcept {
         captured.out.Clear();
         captured.error.Clear();
         CommandletOutput output = captured.Output();
-        auto ran = RunUiSampleContentCommand(&context, args, output);
+        auto ran = RunUiSampleContentCommandWith(&context, args, output, build);
         return ran ? ran.Value() : -1;
     }
 
@@ -213,6 +228,61 @@ void EditSavedHealthValue(Allocator& allocator, SampleRun& run, StringView proje
     REQUIRE(set.Save(SandboxHudAssetId, session.lock, EditorSaveOptions{}, &session.warnings));
 }
 
+// HUD를 resource로 참조하는 메뉴 패키지(HudMenuPath — Image 하나)를 저장한다.
+void WriteReferencingMenu(Allocator& allocator, SampleRun& run, StringView project) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    REQUIRE(OpenSession(output, allocator, "ui-sample-content-test", project, {}, {}, true, session,
+                        failure));
+    auto menuPath = ParseLogicalPath(allocator, HudMenuPath);
+    REQUIRE(menuPath);
+    EditorPackageSet& set = session.service->Packages();
+    auto package = set.Create(menuPath.Value(), GeneratedType<WidgetAsset>::Id(), HudMenuAssetId);
+    REQUIRE(package);
+    ObjectRegistry& objects = set.Registry();
+    {
+        const ObjectAccessContext access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        auto asset = objects.FindChild(access, package.Value(), StringView());
+        REQUIRE(asset);
+        auto widgetAsset = objects.ResolveForWrite<WidgetAsset>(access, asset.Value());
+        REQUIRE(widgetAsset);
+        REQUIRE(widgetAsset.Value().Get().Value()->Initialize(objects));
+        auto tree =
+            objects.ResolveForWrite<WidgetTree>(access, widgetAsset.Value().Get().Value()->Tree());
+        REQUIRE(tree);
+        auto image = tree.Value().Get().Value()->ConstructWidget(
+            objects, GeneratedType<ImageWidget>::Id(), "Preview");
+        REQUIRE(image);
+        REQUIRE(tree.Value().Get().Value()->SetRoot(objects, image.Value().Handle()));
+        auto imageBorrow = objects.ResolveForWrite<ImageWidget>(access, image.Value().Handle());
+        REQUIRE(imageBorrow);
+        REQUIRE(imageBorrow.Value().Get().Value()->SetResource(SandboxHudAssetId));
+    }
+
+    REQUIRE(set.Save(HudMenuAssetId, session.lock, EditorSaveOptions{}, &session.warnings));
+}
+
+// 색인에서 HUD를 참조하는 패키지에 메뉴가 있는지다(읽기 세션).
+bool MenuReferencesHud(Allocator& allocator, SampleRun& run, StringView project) noexcept {
+    EditSession session(run.context);
+    Result<int32> failure = Result<int32>::Success(1);
+    CommandletOutput output = run.captured.Output();
+    if (!OpenSession(output, allocator, "ui-sample-content-test", project, {}, {}, false, session,
+                     failure)) {
+        return false;
+    }
+
+    Array<const AssetIndexEntry*> referencers(allocator);
+    if (!session.service->Index().Referencers(SandboxHudAssetId, AllDependencyKinds, referencers)) {
+        return false;
+    }
+
+    auto hud = session.service->Index().FindById(SandboxHudAssetId);
+    return hud && referencers.Size() == 1 && referencers[0]->id == HudMenuAssetId;
+}
+
 // 메모리에서 지은 기준 HUD와 다시 연 패키지를 비교한다(종류·이름·배치·색·값).
 void CheckSavedHud(Allocator& allocator, SampleRun& run, StringView project) noexcept {
     TypeRegistry types(allocator);
@@ -323,6 +393,101 @@ TEST(UiSampleContent_WritesSandboxHud) {
     FixedStringBuilder trashFile{Span<char>(trash)};
     REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
     CHECK(!scene.Exists(trashFile.View()));
+}
+
+// --replace 다시 쓰기가 실패하면 원본(편집해 둔 값 그대로)을 되돌리고 원래 실패 코드를 낸다.
+// 휴지통 파일은 남지 않는다.
+TEST(UiSampleContent_ReplaceRestoresTheOriginalWhenWritingFails) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-restore");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    REQUIRE(run.Call(write) == 0);
+    EditSavedHealthValue(allocator, run, scene.root.Root(), HudEditedHealthValue);
+    Array<uint8> before(allocator);
+    REQUIRE(ReadSceneFile(scene, HudPackageFile, before));
+
+    const StringView replace[] = {"--replace", projectOption.View()};
+    CHECK(run.Call(replace, &FailingHudBuild) == 1);
+    CHECK(run.captured.out.IsEmpty());
+    const StringView error(run.captured.error.View());
+    CHECK(error.Contains("InvalidArgument: /Game/Ui/W_SandboxHud: failed to build the HUD"));
+    CHECK(error.Contains("/Game/Ui/W_SandboxHud: restored the original package\n"));
+    Array<uint8> after(allocator);
+    REQUIRE(ReadSceneFile(scene, HudPackageFile, after));
+    CHECK(before.Size() == after.Size() &&
+          platform::MemoryCompare(before.Data(), after.Data(), before.Size()) == 0);
+    char trash[256] = {};
+    FixedStringBuilder trashFile{Span<char>(trash)};
+    REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
+    CHECK(!scene.Exists(trashFile.View()));
+
+    // 되돌린 패키지는 다시 --replace할 수 있다.
+    CHECK(run.Call(replace) == 0);
+    CheckSavedHud(allocator, run, scene.root.Root());
+}
+
+// 휴지통에 같은 이름이 있으면 옮기기 전에 실패하고 원본은 그대로다.
+TEST(UiSampleContent_ReplaceKeepsTheOriginalWhenTheTrashIsTaken) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-trash");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    REQUIRE(run.Call(write) == 0);
+    Array<uint8> before(allocator);
+    REQUIRE(ReadSceneFile(scene, HudPackageFile, before));
+    REQUIRE(scene.MakeDirectory("Saved"));
+    REQUIRE(scene.MakeDirectory("Saved/UiSampleContent"));
+    REQUIRE(scene.MakeDirectory(HudTrashDirectory));
+    char trash[256] = {};
+    FixedStringBuilder trashFile{Span<char>(trash)};
+    REQUIRE(trashFile.TryAppendFormat("{}/{}.rasset", HudTrashDirectory, SandboxHudAssetId));
+    REQUIRE(scene.WriteFile(trashFile.View(), "taken\n"));
+
+    const StringView replace[] = {"--replace", projectOption.View()};
+    CHECK(run.Call(replace) == 1);
+    CHECK(run.captured.out.IsEmpty());
+    CHECK(StringView(run.captured.error.View()).StartsWith("ui-sample-content: "));
+    Array<uint8> after(allocator);
+    REQUIRE(ReadSceneFile(scene, HudPackageFile, after));
+    CHECK(before.Size() == after.Size() &&
+          platform::MemoryCompare(before.Data(), after.Data(), before.Size()) == 0);
+    CheckSavedHud(allocator, run, scene.root.Root());
+}
+
+// 참조자가 있어도 --replace하고, 참조는 같은 id로 이어진다(참조자 파일은 그대로).
+TEST(UiSampleContent_ReplaceKeepsReferencersPointingAtTheHud) {
+    SystemAllocator allocator;
+    SampleRun run(allocator);
+    CommandScene scene("ui-sample-content-referencer");
+    REQUIRE(scene.ready);
+    char project[512] = {};
+    FixedStringBuilder projectOption{Span<char>(project)};
+    REQUIRE(projectOption.TryAppendFormat("--project={}", scene.root.Root()));
+    const StringView write[] = {projectOption.View()};
+    REQUIRE(run.Call(write) == 0);
+    WriteReferencingMenu(allocator, run, scene.root.Root());
+    CHECK(MenuReferencesHud(allocator, run, scene.root.Root()));
+    Array<uint8> menuBefore(allocator);
+    REQUIRE(ReadSceneFile(scene, HudMenuFile, menuBefore));
+
+    const StringView replace[] = {"--replace", projectOption.View()};
+    CHECK(run.Call(replace) == 0);
+    CHECK(StringView(run.captured.out.View()).StartsWith(SandboxHudPath));
+    CHECK(MenuReferencesHud(allocator, run, scene.root.Root()));
+    Array<uint8> menuAfter(allocator);
+    REQUIRE(ReadSceneFile(scene, HudMenuFile, menuAfter));
+    CHECK(menuBefore.Size() == menuAfter.Size() &&
+          platform::MemoryCompare(menuBefore.Data(), menuAfter.Data(), menuBefore.Size()) == 0);
+    CheckSavedHud(allocator, run, scene.root.Root());
 }
 
 // --replace는 경로가 비어 있으면 그냥 쓴다.

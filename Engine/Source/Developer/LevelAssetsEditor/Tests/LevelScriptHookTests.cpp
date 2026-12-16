@@ -1,5 +1,6 @@
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "RecordingLevelScriptBinder.h"
 
 #include <AssetCooker/EditorDependencyOpener.h>
 #include <AssetDatabase/AssetDatabaseLock.h>
@@ -23,9 +24,11 @@
 // Registry를 만든 직후 Bind하고 Shutdown 뒤(객체 0) Release한다. Bind 실패는 그 작업의 실패이고
 // Release가 없다. binder가 없으면 부르지 않는다. 시험 키 공급은 레벨 cookKey에 Sparks 클래스 입력을
 // 넣는다: 참인 형이 없으면 공급이 없을 때와 같은 키, 공급 byte가 바뀌면 다른 키, 공급 오류는 키
-// 유도 실패다. 실제 Sparks 클래스 끝단(LP8b)은 Sparks EI6f3b 뒤다.
+// 유도 실패다. Tryout 복사 묶기(LP8b1)는 TryoutLevelCopyTests.cpp, 실제 Sparks 클래스 끝단(LP8b2)은
+// Sparks EI6f3b2 뒤다.
 using namespace rocks;
 using namespace rocks::editor_set_test;
+using level_script_test::RecordingLevelScriptBinder;
 using world_fixture::NativePayloadComponent;
 using world_fixture::SaveActor;
 
@@ -40,41 +43,6 @@ constexpr ErrorCode BindError = ErrorCode::Busy;
 // 키 공급이 돌려줄 오류다.
 constexpr ErrorCode KeyError = ErrorCode::IoError;
 constexpr uint8 Payload[] = {0x31, 0x32};
-
-// 임시 Registry 묶기를 기록하는 시험 binder다.
-class RecordingBinder final : public LevelScriptRegistryBinder {
-public:
-    Result<void> Bind(ObjectRegistry& registry) const noexcept override {
-        ++binds;
-        bindRegistry = &registry;
-        bindLiveObjects = registry.Stats().liveObjects;
-        // 앞 묶음을 풀지 않은 채 다시 묶으면 계약 위반이다.
-        nested = nested || bound;
-        if (bindError != ErrorCode::None) {
-            return Result<void>::Failure(bindError);
-        }
-
-        bound = true;
-        return Result<void>::Success();
-    }
-
-    void Release(ObjectRegistry& registry) const noexcept override {
-        ++releases;
-        releaseMatches = releaseMatches && &registry == bindRegistry;
-        releaseLiveObjects = registry.Stats().liveObjects;
-        bound = false;
-    }
-
-    ErrorCode bindError = ErrorCode::None;
-    mutable uint32 binds = 0;
-    mutable uint32 releases = 0;
-    mutable const ObjectRegistry* bindRegistry = nullptr;
-    mutable uint32 bindLiveObjects = 0;
-    mutable uint32 releaseLiveObjects = 0;
-    mutable bool releaseMatches = true;
-    mutable bool bound = false;
-    mutable bool nested = false;
-};
 
 // SaveActor 형을 Sparks 클래스로 보는 시험 키 공급이다(salt를 쓴다).
 class SaltKeySource final : public LevelScriptClassKeySource {
@@ -239,7 +207,7 @@ struct ScriptHookScene {
     }
 
     // 시험 binder를 LevelAsset hook 표 확장으로 건다.
-    bool Attach(const RecordingBinder& binder) noexcept {
+    bool Attach(const RecordingLevelScriptBinder& binder) noexcept {
         AssetTypeHooks extension;
         extension.extension = &binder;
         extension.extensionKind = LevelScriptRegistryBinderExtension;
@@ -361,7 +329,7 @@ TEST(LevelScriptHooks_BindsTemporaryRegistries) {
     REQUIRE(cook.ready);
     REQUIRE(FindLevelScriptRegistryBinder(&scene.hooks) == nullptr);
     REQUIRE(FindLevelScriptRegistryBinder(nullptr) == nullptr);
-    RecordingBinder binder;
+    RecordingLevelScriptBinder binder;
     REQUIRE(scene.Attach(binder));
 
     REQUIRE(scene.Cook(cook.processor));
@@ -390,7 +358,7 @@ TEST(LevelScriptHooks_BindFailureFailsTheWork) {
     REQUIRE(scene.Start());
     ScriptHookCook cook(scene);
     REQUIRE(cook.ready);
-    RecordingBinder binder;
+    RecordingLevelScriptBinder binder;
     binder.bindError = BindError;
     REQUIRE(scene.Attach(binder));
 
@@ -418,7 +386,7 @@ TEST(LevelScriptHooks_ReleasesAfterFailedWork) {
     UnusedComponentCooker cooker;
     REQUIRE(
         cook.processor.AddComponentDataCooker(GeneratedType<NativePayloadComponent>::Id(), cooker));
-    RecordingBinder binder;
+    RecordingLevelScriptBinder binder;
     REQUIRE(scene.Attach(binder));
 
     CHECK(scene.Cook(cook.processor).Error() == ErrorCode::Unsupported);

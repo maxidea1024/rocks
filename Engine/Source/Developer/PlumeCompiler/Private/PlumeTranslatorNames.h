@@ -21,6 +21,9 @@ inline constexpr StringView TranslatorEmitterNamespace = "Emitter";
 inline constexpr StringView TranslatorEngineNamespace = "Engine";
 // 이미터 시뮬레이션 위치 엔진 이름이다(입자 위치 기본값 근원·컴파일 상수).
 inline constexpr StringView TranslatorSimulationPositionName = "Engine.Emitter.SimulationPosition";
+// 기본값 핀 연결 사슬의 맵 뿌리인 번역기 상수 Input 이름이다(UE TRANSLATOR_PARAM_BEGIN_DEFAULTS
+// — 06.12.17 PU4f2d1a).
+inline constexpr StringView TranslatorBeginDefaultsName = "Begin Defaults";
 // 즉시 상수 이름 첫 마디다(UE CreateRapidIterationConstantName).
 inline constexpr StringView TranslatorConstantsNamespace = "Constants";
 // 엔진이 배정하는 입자 id 속성이다(UE AcquireID·UniqueID 계수기 — 생성 단계 배정은 06.12.11

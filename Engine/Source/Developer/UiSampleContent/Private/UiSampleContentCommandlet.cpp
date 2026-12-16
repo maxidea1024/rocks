@@ -24,7 +24,8 @@ constexpr StringView UiSampleContentUsage =
     "  '<path> <AssetId>'. An existing package at the path fails with AlreadyExists;\n"
     "  --replace moves it to Saved/UiSampleContent/Trash (also while other packages\n"
     "  reference it - the id stays the same), writes it again and deletes the trash file.\n"
-    "  If writing fails the original package is restored. A file with the fixed id at\n"
+    "  If writing fails the original package is restored. Aliases that point to the\n"
+    "  path are removed by the move and are not restored. A file with the fixed id at\n"
     "  another path fails with DuplicateAssetId; move or delete it first.\n";
 
 // --replace가 원본을 옮기는 휴지통 디렉터리다(프로젝트 Saved 아래 — 같은 볼륨이어야 옮길 수 있다).
@@ -93,10 +94,11 @@ bool ParseUiSampleContent(Span<const StringView> args, UiSampleContentArgs& out)
 }
 
 // --replace: 경로에 패키지가 있으면 휴지통으로 옮긴다(없으면 trashFile이 빈 채 성공). 참조자가
-// 있어도 옮긴다(force) — 같은 고정 id로 다시 쓰므로 참조가 그대로 이어진다. 실패하면 줄을 쓰고
-// failure에 종료 코드를 둔다.
+// 있어도 옮긴다(force) — 같은 고정 id로 다시 쓰므로 참조가 그대로 이어진다. 이 경로를 가리키는
+// 별칭은 지워지고 그 수를 aliases에 둔다(경고 줄은 여기서 쓴다). 실패하면 줄을 쓰고 failure에
+// 종료 코드를 둔다.
 bool MoveExistingHudToTrash(CommandletOutput& output, Allocator& allocator, EditSession& session,
-                            const LogicalPath& path, String& trashFile,
+                            const LogicalPath& path, String& trashFile, usize& aliases,
                             Result<int32>& failure) noexcept {
     if (!session.service->Index().FindByPath(path)) {
         return true;
@@ -133,13 +135,14 @@ bool MoveExistingHudToTrash(CommandletOutput& output, Allocator& allocator, Edit
     }
 
     trashFile = Move(result.trashFile);
+    aliases = result.aliases;
     return true;
 }
 
 // 새 패키지를 만들고 트리를 지어 저장한다. 실패하면 줄을 쓰고 종료 코드(1)를 돌려준다. 저장 전에
 // 실패하면 파일은 생기지 않는다(파일은 첫 Save가 만든다) — 저장하지 않은 새 패키지만 집합에 남는다.
 Result<int32> WriteHudPackage(CommandletOutput& output, Allocator& allocator, EditSession& session,
-                              const LogicalPath& path) noexcept {
+                              const LogicalPath& path, SandboxHudBuildFunction build) noexcept {
     EditorPackageSet& set = session.service->Packages();
     AssetDiagnostic diagnostic;
     auto package =
@@ -156,7 +159,7 @@ Result<int32> WriteHudPackage(CommandletOutput& output, Allocator& allocator, Ed
                     ErrorCodeName(asset.Error()), ui::SandboxHudPath);
     }
 
-    if (auto built = ui::BuildSandboxHud(set.Registry(), asset.Value()); !built) {
+    if (auto built = build(set.Registry(), asset.Value()); !built) {
         if (built.Error() == ErrorCode::OutOfMemory) {
             return Result<int32>::Failure(built.Error());
         }
@@ -182,9 +185,10 @@ Result<int32> WriteHudPackage(CommandletOutput& output, Allocator& allocator, Ed
 
 // 다시 쓰기에 실패한 뒤 휴지통의 원본을 제자리로 되돌린다. 저장하지 않은 새 패키지가 남았으면 먼저
 // 닫는다(Delete는 그런 패키지를 닫기만 한다 — 없으면 NotFound). 되돌리면 written(실패 코드·오류)을
-// 그대로 돌려주고, 되돌리지 못하면 휴지통 파일 경로를 알리고 1이다.
+// 그대로 돌려주고, 되돌리지 못하면 진단 줄과 휴지통 파일 경로를 알리고 1이다. 옮길 때 지운 별칭
+// (aliases개)은 되살리지 않는다(AssetService::Restore 규칙) — 되돌림 줄에 그 수를 적는다.
 Result<int32> RestoreHud(CommandletOutput& output, Allocator& allocator, EditSession& session,
-                         StringView trashFile, Result<int32> written) noexcept {
+                         StringView trashFile, usize aliases, Result<int32> written) noexcept {
     AssetDeleteResult closed(allocator);
     auto close =
         session.service->Delete(session.lock, ui::SandboxHudPath, true, closed, nullptr, nullptr);
@@ -195,14 +199,24 @@ Result<int32> RestoreHud(CommandletOutput& output, Allocator& allocator, EditSes
                                                   restored, &diagnostic)
                        : Result<void>::Failure(close.Error());
     if (!restore) {
+        if (auto reported = WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
+                                         session.diagnostics, diagnostic, restore.Error());
+            !reported) {
+            return reported;
+        }
+
         return Fail(output, allocator, UiSampleContentName, 1,
-                    "{}: {}: the original package could not be restored; it is at {}",
-                    ErrorCodeName(restore.Error()), ui::SandboxHudPath, trashFile);
+                    "{}: the original package could not be restored; it is at {}",
+                    ui::SandboxHudPath, trashFile);
     }
 
-    if (auto line = Fail(output, allocator, UiSampleContentName, 0,
-                         "{}: restored the original package", ui::SandboxHudPath);
-        !line) {
+    auto line = aliases == 0 ? Fail(output, allocator, UiSampleContentName, 0,
+                                    "{}: restored the original package", ui::SandboxHudPath)
+                             : Fail(output, allocator, UiSampleContentName, 0,
+                                    "{}: restored the original package ({} removed aliases are not "
+                                    "restored)",
+                                    ui::SandboxHudPath, aliases);
+    if (!line) {
         return line;
     }
 
@@ -213,6 +227,16 @@ Result<int32> RestoreHud(CommandletOutput& output, Allocator& allocator, EditSes
 
 Result<int32> RunUiSampleContentCommand(void* context, Span<const StringView> args,
                                         CommandletOutput& output) noexcept {
+    return RunUiSampleContentCommandWith(context, args, output, &ui::BuildSandboxHud);
+}
+
+Result<int32> RunUiSampleContentCommandWith(void* context, Span<const StringView> args,
+                                            CommandletOutput& output,
+                                            SandboxHudBuildFunction build) noexcept {
+    if (build == nullptr) {
+        return Result<int32>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const AssetCommandContext& command = *static_cast<const AssetCommandContext*>(context);
     Allocator& allocator = *command.allocator;
     UiSampleContentArgs parsed;
@@ -237,16 +261,17 @@ Result<int32> RunUiSampleContentCommand(void* context, Span<const StringView> ar
     }
 
     String trashFile(allocator);
-    if (parsed.replace &&
-        !MoveExistingHudToTrash(output, allocator, session, path.Value(), trashFile, failure)) {
+    usize aliases = 0;
+    if (parsed.replace && !MoveExistingHudToTrash(output, allocator, session, path.Value(),
+                                                  trashFile, aliases, failure)) {
         return failure;
     }
 
-    auto written = WriteHudPackage(output, allocator, session, path.Value());
+    auto written = WriteHudPackage(output, allocator, session, path.Value(), build);
     if (!written || written.Value() != 0) {
-        return trashFile.IsEmpty()
-                   ? Move(written)
-                   : RestoreHud(output, allocator, session, trashFile.View(), Move(written));
+        return trashFile.IsEmpty() ? Move(written)
+                                   : RestoreHud(output, allocator, session, trashFile.View(),
+                                                aliases, Move(written));
     }
 
     // 다시 쓰기가 끝났으니 휴지통 원본을 지운다. 남으면 다음 --replace가 같은 이름 때문에
