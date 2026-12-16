@@ -1506,6 +1506,8 @@ RT/cache 재질의 근사·동적 입력 갱신은 AAA03, 대기·reflection·pr
 
 LT01–03·LT05–06의 static/basic probe·CPU bake 사례는 M4 필수다. LT04는 M4에 미지원 runtime 갱신의 명시 상태를 검사하고 scenario 선택/혼합·adaptive volume 사례를 M5/M6의 필수 owner gate로 남긴다. report는 required_cases와 deferred_cases/owner_gate를 분리하며 후속 사례를 먼저 PASS로 합산하지 않는다.
 
+bake 스펙은 [Ignis](Ignis/README.ko.md)다(CPU·GPU 두 백엔드, UE 5.8 런타임 형식). LT01–LT06과 Ignis 시험의 대응은 Ignis 13.1절, 단계는 Ignis 14.5절이다.
+
 ## 15. Skeletal Mesh와 Animation
 
 SkeletonAsset은 stable bone ID, parent index, bind/inverse-bind pose, retarget profile을 보관한다. SkeletalMesh는 section별 bone palette·influence 제한·LOD·morph target을 보관하고 같은 skeleton의 공유를 허용한다. import 시 누락 bone·비정규 weight·좌표/scale·음수 determinant를 검사한다. cook 시 skin weight precision과 bone pruning을 LOD별로 결정한다. 본 계층·스켈레톤·스킨 메시·AnimationClip의 자료구조 상세는 [메시·스켈레톤·애니메이션 에셋](MeshAnimationAssets/06-SkeletonSkinned.ko.md) 6–7절이다.
