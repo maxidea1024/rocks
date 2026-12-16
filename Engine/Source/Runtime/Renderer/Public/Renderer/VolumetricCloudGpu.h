@@ -3,10 +3,12 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Memory/Allocator.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <GraphicsTypes/Sampler.h>
 #include <RenderBase/PipelineCache.h>
+#include <RenderBase/ShaderResourceMap.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/SharedConstantSlotTable.h>
@@ -32,6 +34,18 @@ inline constexpr graphics::PixelFormat VolumetricCloudDepthFormat =
     graphics::PixelFormat::RG16Float;
 inline constexpr graphics::PixelFormat VolumetricCloudHalfDepthFormat =
     graphics::PixelFormat::R32Float;
+// 구름 그림자 맵 형식이다(44.5d절 VC4 — (앞 깊이 km, 평균 소멸, 최대 광학 깊이, 0) RGBA16Float, UE
+// R11G11B10F 대신: GLES 렌더 타깃 보장·앞 깊이 정밀도).
+inline constexpr graphics::PixelFormat VolumetricCloudShadowFormat =
+    graphics::PixelFormat::RGBA16Float;
+
+// 그림자 맵 CS 종류다(2×2 축소 — UE MainShadowFilterCS, 1/2 추적 복제 — UE
+// MainShadowTemporalProcessCS의 history 무효 갈래).
+enum class VolumetricCloudShadowCompute : uint8 {
+    Filter,
+    Expand,
+};
+inline constexpr uint32 VolumetricCloudShadowComputeCount = 2;
 
 // 열린 구름 엔진 셰이더다.
 struct VolumetricCloudShaders {
@@ -39,9 +53,13 @@ struct VolumetricCloudShaders {
     FullscreenPixelShader depthDownsample;
     FullscreenPixelShader compose;
     FullscreenPixelShader reconstruct;
+    // 그림자 맵 CS 둘(44.5d절 VC4 — 공유 상수 없음)이다.
+    uint32 shadowEntries[VolumetricCloudShadowComputeCount] = {NoShaderSetEntry, NoShaderSetEntry};
+    UniquePtr<ShaderResourceMap> shadowMaps[VolumetricCloudShadowComputeCount];
 
     bool IsOpen() const noexcept {
-        return compose.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen();
+        return compose.IsOpen() && depthDownsample.IsOpen() && reconstruct.IsOpen() &&
+               shadowMaps[VolumetricCloudShadowComputeCount - 1] != nullptr;
     }
 };
 
@@ -108,6 +126,15 @@ AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, Shad
                                   const VolumetricCloudShaders& opened,
                                   const VolumetricCloudPassInputs& inputs,
                                   const VolumetricCloudReconstructSources& sources) noexcept;
+
+// 그림자 맵 CS pass를 넣고 결과(VolumetricCloudShadowFormat, 저장소 — 다음 pass가 읽는다)를
+// 돌려준다(44.5d절 VC4). Filter는 출력 크기 = floor(원본 ÷ 2), Expand는 출력 크기(전체 해상도)를
+// 받는다. 실패: 열리지 않음·크기 0(InvalidArgument), 그래프·파이프라인 오류.
+ROCKS_RENDERER_API Result<GraphTexture>
+AddVolumetricCloudShadowComputePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                    const VolumetricCloudShaders& opened,
+                                    VolumetricCloudShadowCompute kind, GraphTexture source,
+                                    const IntVec2& outputSize) noexcept;
 
 // 합성 pass를 넣는다: 장면 색 = 장면 색 × 투과율 + 휘도(One·SrcAlpha, rgb만). 원본은 1/2 크기다.
 ROCKS_RENDERER_API Result<void>

@@ -6301,6 +6301,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     WorkerScheduler scheduler(allocator);
     render::RendererDesc desc;
     desc.volumetricCloud.renderTargetMode = VolumetricCloudSceneRenderTargetMode(mode);
+    desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6410,6 +6411,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
         if (ok && last) {
             out.view = renderer.Views()[0].view;
+            out.lastFrame = frame;
             auto handle = graph.ExportTexture(outputs[0].sceneColor);
             ok = handle.IsOk();
             exported[0] = handle ? handle.Value() : render::RenderHandle{};
@@ -6460,6 +6462,23 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         }
 
         Check(out.present, "scene CL output reads back");
+        // 구름 그림자 맵(44.5d절 VC4a): 렌더러가 export한 대기 광원 0의 추적·최종 맵을 읽는다.
+        const render::RendererGpu::VolumetricCloudShadowHandles shadow =
+            gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, view.id, 0);
+        out.shadowPresent = !shadow.traced.IsNull() && !shadow.map.IsNull();
+        if (out.shadowPresent) {
+            out.shadowTracedSize = shadow.tracedSize;
+            out.shadowMapSize = shadow.mapSize;
+            out.shadowSpace = shadow.space;
+            const usize tracedBytes =
+                static_cast<usize>(shadow.tracedSize.x) * shadow.tracedSize.y * 8;
+            const usize mapBytes = static_cast<usize>(shadow.mapSize.x) * shadow.mapSize.y * 8;
+            const bool shadowRead =
+                ReadExported(device, handles, shadow.traced, tracedBytes, out.shadowTraced) &&
+                ReadExported(device, handles, shadow.map, mapBytes, out.shadowMap);
+            Check(shadowRead, "scene CS cloud shadow maps read back");
+            out.shadowPresent = shadowRead;
+        }
     }
 
     for (const render::RenderHandle handle : exported) {
@@ -16419,6 +16438,23 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckVolumetricCloudScene(cloudRuns, &Check);
+                // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적.
+                VolumetricCloudSceneReadback shadowRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator)};
+                const VolumetricCloudSceneMode shadowModes[] = {
+                    VolumetricCloudSceneMode::CloudShadow,
+                    VolumetricCloudSceneMode::CloudShadowHalf};
+                static_assert(sizeof(shadowModes) / sizeof(shadowModes[0]) ==
+                              VolumetricCloudShadowSceneRunCount);
+                for (uint32 index = 0; index < VolumetricCloudShadowSceneRunCount; ++index) {
+                    RunVolumetricCloudScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            shadowModes[index], removals, shadowRuns[index]);
+                }
+
+                CheckVolumetricCloudShadowScene(cloudRuns, shadowRuns, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.
