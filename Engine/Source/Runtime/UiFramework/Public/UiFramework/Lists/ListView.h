@@ -315,8 +315,9 @@ private:
     void AlignRequested(double top, double bottom, float viewHeight) noexcept;
     // Measured 배치다(보이는 행을 재고 앞 행 기준으로 스크롤 위치를 지킨다).
     Result<void> ArrangeMeasured(const Geometry& geometry, uint32 count) noexcept;
-    // Measured에서 항목 index의 높이(잰 값 또는 추정)다.
-    float MeasuredHeight(uint32 index, float estimate) const noexcept;
+    // Measured에서 키 key 항목의 높이(잰 값 또는 추정)다. 번호 대신 키로 찾아 배치 중 원본이 줄어도
+    // 원본을 읽지 않는다.
+    float MeasuredHeight(uint64 key, float estimate) const noexcept;
     // 위치 누적 트리 둘을 항목 count개로 다시 만든다(O(N) — 잰 높이 표에서 항목마다 찾는다).
     Result<void> RebuildTops(uint32 count) noexcept;
     // 항목 index의 잰 높이가 heightDelta만큼 바뀌었다(newlyMeasured면 처음 잰 것 — 잰 수도 늘린다).
