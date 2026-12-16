@@ -1,0 +1,230 @@
+#include <ScriptLevelHooks/ScriptCookScripts.h>
+
+#include <Config/ConfigContext.h>
+#include <Core/Containers/Array.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Move.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
+#include <InputActions/ActionNameDictionary.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <Object/ObjectRegistry.h>
+#include <SparksDictionaryExport/SparksConfigSources.h>
+#include <Tags/TagDictionary.h>
+#include "ScriptLevelHooksLog.h"
+
+// asset-cook의 Sparks 재료(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D7·R1).
+namespace rocks {
+
+namespace {
+
+// anchor Registry의 문맥 id다(쿠킹 하나 — 다른 Registry와 겹치지 않는 상위 값).
+constexpr ContextId CookAnchorContext{0x53434f4f4b414e43ull, 1};
+// 사전 원천 오류 보고의 처음 크기다.
+constexpr usize CookReportBytes = 1024;
+// 실패 사유 한 줄의 inline 크기다.
+constexpr usize CookReasonBytes = 256;
+
+} // namespace
+
+ScriptCookScripts::ScriptCookScripts(Allocator& allocator) noexcept : allocator_(allocator) {
+}
+
+ScriptCookScripts::~ScriptCookScripts() {
+    Stop();
+}
+
+const LevelScriptClassKeySource* ScriptCookScripts::KeySource() const noexcept {
+    return keys_.Get();
+}
+
+Result<void> ScriptCookScripts::BuildDictionaries(StringView engineDirectory,
+                                                  StringView projectConfigDirectory) noexcept {
+    Array<String> configs(allocator_);
+    if (auto collected = CollectSparksConfigDirectories(allocator_, engineDirectory,
+                                                        projectConfigDirectory, configs);
+        !collected) {
+        return collected;
+    }
+
+    auto tagDictionary = UniquePtr<tags::TagDictionary>::TryMake(allocator_, allocator_);
+    auto actionDictionary = UniquePtr<input::ActionNameDictionary>::TryMake(allocator_, allocator_);
+    if (!tagDictionary || !actionDictionary) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    StringBuilder<CookReportBytes> report(allocator_);
+    if (auto built =
+            BuildSparksTagDictionary(allocator_, configs.View(), *tagDictionary.Value(), report);
+        built) {
+        tags_ = Move(tagDictionary.Value());
+    } else if (built.Error() == ErrorCode::OutOfMemory) {
+        return built;
+    } else {
+        Log::Error(LogScriptLevelHooks,
+                   "The Sparks tag dictionary for cooking could not be built ({Error}); Sparks "
+                   "modules with tag literals do not link:\n{Report}",
+                   ErrorCodeName(built.Error()), report.View());
+    }
+
+    report.Clear();
+    if (auto built = BuildSparksActionDictionary(allocator_, configs.View(),
+                                                 *actionDictionary.Value(), report);
+        built) {
+        actions_ = Move(actionDictionary.Value());
+    } else if (built.Error() == ErrorCode::OutOfMemory) {
+        return built;
+    } else {
+        Log::Error(LogScriptLevelHooks,
+                   "The Sparks input action dictionary for cooking could not be built ({Error}); "
+                   "Sparks modules with action literals do not link:\n{Report}",
+                   ErrorCodeName(built.Error()), report.View());
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptCookScripts::OpenProgram(StringView programFile, TypeRegistry& types,
+                                            config::ConfigContext* settings) noexcept {
+    auto host = UniquePtr<ScriptProgramHost>::TryMake(allocator_, allocator_);
+    auto anchor =
+        UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, types, CookAnchorContext);
+    if (!host || !anchor) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    ScriptProgramBridges bridges;
+    bridges.actions = actions_.Get();
+    if (auto opened = host.Value()->Open(programFile, bridges, ScriptProgramMissing::Fail);
+        !opened) {
+        // 원인은 host가 Error로 이미 보고했다(R3 — 한 번). 여기서는 쿠킹 결과만 덧붙인다.
+        Log::Warning(LogScriptLevelHooks,
+                     "Sparks program {Path} could not be opened for cooking ({Error}); levels "
+                     "with Sparks classes fail to cook with an unknown type",
+                     programFile, ErrorCodeName(opened.Error()));
+        static_cast<void>(host.Value()->Close());
+        return opened.Error() == ErrorCode::OutOfMemory ? Move(opened) : Result<void>::Success();
+    }
+
+    // 클래스 등록은 anchor 묶기 한 번이다(R1 — 레벨마다의 합류는 등록하지 않는다).
+    ObjectRegistry& registry = *anchor.Value();
+    ScriptRegistryContext context;
+    context.tags = tags_.Get();
+    context.settings = settings;
+    StringBuilder<CookReasonBytes> reason(allocator_);
+    if (auto bound =
+            host.Value()->Session().BindRegistry(registry, registry.OwnerAccess(), context, reason);
+        !bound) {
+        const StringView assets = host.Value()->RefusedAssetsWithoutManager()
+                                      ? StringView(" (asset literals are not supported when "
+                                                   "cooking yet — EI6f3b4)")
+                                      : StringView();
+        Log::Error(LogScriptLevelHooks,
+                   "Sparks program {Path} could not be linked for cooking{Assets}: {Reason}; "
+                   "levels with Sparks classes fail to cook with an unknown type",
+                   programFile, assets, reason.View());
+        static_cast<void>(registry.Shutdown(registry.OwnerAccess()));
+        static_cast<void>(host.Value()->Close());
+        return bound.Error() == ErrorCode::OutOfMemory ? Move(bound) : Result<void>::Success();
+    }
+
+    anchor_ = Move(anchor.Value());
+    host_ = Move(host.Value());
+    return Result<void>::Success();
+}
+
+Result<void> ScriptCookScripts::Start(StringView programFile, StringView engineDirectory,
+                                      StringView projectConfigDirectory, TypeRegistry& types,
+                                      config::ConfigContext* settings,
+                                      AssetTypeHookTable& hooks) noexcept {
+    if (started_) {
+        Log::Error(LogScriptLevelHooks, "ScriptCookScripts::Start was called twice");
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    started_ = true;
+    auto fail = [this](Result<void> failure) noexcept {
+        Stop();
+        return failure;
+    };
+
+    if (auto built = BuildDictionaries(engineDirectory, projectConfigDirectory); !built) {
+        return fail(Move(built));
+    }
+
+    if (auto opened = OpenProgram(programFile, types, settings); !opened) {
+        return fail(Move(opened));
+    }
+
+    ScriptRegistryContext context;
+    context.tags = tags_.Get();
+    context.settings = settings;
+    auto binder = UniquePtr<ScriptWorldRegistryBinder>::TryMake(allocator_, allocator_, host_.Get(),
+                                                                types, context);
+    if (!binder) {
+        return fail(Result<void>::Failure(binder.Error()));
+    }
+
+    binder_ = Move(binder.Value());
+    AssetTypeHooks extension;
+    extension.extension = binder_.Get();
+    extension.extensionKind = LevelScriptRegistryBinderExtension;
+    auto registered = hooks.Register(GeneratedType<LevelAsset>::Id(), extension);
+    if (!registered) {
+        Log::Error(LogScriptLevelHooks,
+                   "The Sparks level registry binder could not be registered for cooking "
+                   "({Error})",
+                   ErrorCodeName(registered.Error()));
+        return fail(Result<void>::Failure(registered.Error()));
+    }
+
+    token_ = Move(registered.Value());
+    if (host_) {
+        auto keys = UniquePtr<ScriptClassKeys>::TryMake(allocator_, allocator_);
+        if (!keys) {
+            return fail(Result<void>::Failure(keys.Error()));
+        }
+
+        if (auto keyed = keys.Value()->Build(*host_->CurrentProgram()); !keyed) {
+            return fail(Move(keyed));
+        }
+
+        keys_ = Move(keys.Value());
+    }
+
+    return Result<void>::Success();
+}
+
+void ScriptCookScripts::Stop() noexcept {
+    token_ = AssetTypeHookRegistration();
+    binder_.Reset();
+    keys_.Reset();
+    if (host_) {
+        ObjectRegistry& registry = *anchor_;
+        if (auto shut = registry.Shutdown(registry.OwnerAccess()); !shut) {
+            Log::Error(LogScriptLevelHooks,
+                       "The Sparks cook anchor registry could not shut down ({Error})",
+                       ErrorCodeName(shut.Error()));
+        }
+
+        if (auto released = host_->Session().ReleaseRegistry(registry); !released) {
+            Log::Error(LogScriptLevelHooks,
+                       "The Sparks cook program could not release its anchor registry ({Error})",
+                       ErrorCodeName(released.Error()));
+        }
+
+        if (auto closed = host_->Close(); !closed) {
+            Log::Error(LogScriptLevelHooks, "The Sparks cook program could not close ({Error})",
+                       ErrorCodeName(closed.Error()));
+        }
+
+        host_.Reset();
+    }
+
+    anchor_.Reset();
+    actions_.Reset();
+    tags_.Reset();
+}
+
+} // namespace rocks

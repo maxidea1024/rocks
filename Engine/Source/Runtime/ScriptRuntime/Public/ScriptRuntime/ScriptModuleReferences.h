@@ -11,9 +11,9 @@ namespace sparks {
 class BytecodeModule;
 } // namespace sparks
 
-// module이 경로 path 모듈의 선언(함수·타입·필드·이벤트)을 참조하는지다. 다른 모듈 선언 참조의 표시
-// 이름은 `<경로>:<이름>`이므로 그 접두를 본다(접두만 같은 다른 경로 — `A/B`와 `A/BC` — 는 아니다).
-// 자기 경로는 참조로 보지 않는다(자기 선언은 접두가 없다).
+// module이 경로 path 모듈의 선언(함수·타입·필드·이벤트·기반 클래스)을 참조하는지다. 다른 모듈 선언
+// 참조의 표시 이름은 `<경로>:<이름>`이므로 그 접두를 본다(접두만 같은 다른 경로 — `A/B`와 `A/BC` —
+// 는 아니다). 자기 경로는 참조로 보지 않는다(자기 선언은 접두가 없다).
 //
 // 사용 예:
 //   if (ScriptModuleReferencesPath(derived, base.String(base.path))) { /* derived가 base를 import
