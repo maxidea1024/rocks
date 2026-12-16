@@ -128,6 +128,58 @@ Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept {
                                  lease.Value().IsA(ObjectTypeIdOf<Level>()));
 }
 
+Result<void> CheckSubobjectPlace(World& world, ObjectHandle start) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    ObjectHandle current = start;
+    while (!current.IsNull()) {
+        auto state = objects.InspectLifecycle(world.Access(), current);
+        if (!state) {
+            return Result<void>::Failure(state.Error());
+        }
+
+        if (state.Value() != ObjectLifecycle::Alive) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (world.HasActor(current)) {
+            auto actorState = world.GetActorState(current);
+            if (!actorState) {
+                return Result<void>::Failure(actorState.Error());
+            }
+
+            return actorState.Value() == ActorState::PendingDestroy
+                       ? Result<void>::Failure(ErrorCode::InvalidArgument)
+                       : Result<void>::Success();
+        }
+
+        auto lease = objects.AcquireType(world.Access(), current);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        // 파괴 대기 Component는 lifecycle이 아직 Alive다 — World 상태로 본다.
+        if (lease.Value().IsA(ObjectTypeIdOf<Component>())) {
+            auto componentState = world.GetComponentState(current);
+            if (!componentState) {
+                return Result<void>::Failure(componentState.Error());
+            }
+
+            if (componentState.Value() == ComponentState::PendingDestroy) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        auto outer = objects.GetOuter(world.Access(), current);
+        if (!outer) {
+            return Result<void>::Failure(outer.Error());
+        }
+
+        current = outer.Value();
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 SubtreeRecord::SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept
     : allocator_(allocator), world_(world), kind_(kind), roots_(roots), attach_(allocator, world),
       entries_(allocator), objects_(allocator), covered_(allocator) {
@@ -157,6 +209,10 @@ Result<void> SubtreeRecord::AddRoot(ObjectHandle root) noexcept {
 }
 
 Result<void> SubtreeRecord::DescribePresent() noexcept {
+    return DescribeEntries(DescribeMode::Final);
+}
+
+Result<void> SubtreeRecord::DescribeEntries(DescribeMode mode) noexcept {
     if (!AnyPresent()) {
         return Result<void>::Success();
     }
@@ -166,7 +222,7 @@ Result<void> SubtreeRecord::DescribePresent() noexcept {
             continue;
         }
 
-        if (auto described = Describe(*entry); !described) {
+        if (auto described = Describe(*entry, mode); !described) {
             return described;
         }
     }
@@ -174,31 +230,43 @@ Result<void> SubtreeRecord::DescribePresent() noexcept {
     return RebuildObjects();
 }
 
-Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
+Result<void> SubtreeRecord::Describe(SubtreeEntry& entry, DescribeMode mode) noexcept {
     entry.nodes.Clear();
     // 기록 밖(관찰자·스크립트의 직접 파괴)에서 없어진 루트는 이 기록이 다룰 수 없다 — 그 항목만
     // 건너뛴다(나머지 항목의 적용을 막지 않는다).
     // 파괴 요청만 되고 아직 정리되지 않은 루트는 lifecycle이 Alive라 World 상태도 본다(c2 재검토
     // 하 4).
-    // 일반 하위 객체는 장부가 없다 — Registry 생존(Discard되지 않음)만 본다(40.13절 2).
+    // 일반 하위 객체는 장부가 없다 — 루트부터 Actor까지의 자리를 본다(40.13절 2).
     auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
     bool pending = false;
-    if (roots_ == Roots::Actor) {
+    switch (roots_) {
+    case Roots::Actor: {
         auto actorState = world_.GetActorState(entry.root);
         pending = !actorState || actorState.Value() == ActorState::PendingDestroy;
-    } else if (roots_ == Roots::Component) {
+        break;
+    }
+    case Roots::Component: {
         auto componentState = world_.GetComponentState(entry.root);
         pending = !componentState || componentState.Value() == ComponentState::PendingDestroy;
+        break;
+    }
+    case Roots::Subobject:
+        pending = !CheckSubobjectPlace(world_, entry.root);
+        break;
     }
 
     if (!state || state.Value() != ObjectLifecycle::Alive || pending) {
-        Log::Warning(LogEditorBackend,
-                     "{Kind} #{Slot} was destroyed outside the transaction history; its recorded "
-                     "change is skipped",
-                     RootNoun(), entry.root.slot);
-        entry.lost = true;
-        SyncPresentPin(entry);
-        return Result<void>::Success();
+        // 준비 때는 같은 Transaction의 앞 단계가 아직 되살리지 않았을 수 있다(만들고 지운 한
+        // Transaction의 undo — 삭제 기록이 먼저 되살린다). 쓰기 직전에 다시 본다.
+        if (mode == DescribeMode::Final) {
+            Log::Warning(LogEditorBackend,
+                         "{Kind} #{Slot} was destroyed outside the transaction history; its "
+                         "recorded change is skipped",
+                         RootNoun(), entry.root.slot);
+            entry.lost = true;
+        }
+
+        return SyncPresentPin(entry);
     }
 
     if (auto collected = world_.CollectSubtree(entry.root, entry.nodes); !collected) {
@@ -214,8 +282,7 @@ Result<void> SubtreeRecord::Describe(SubtreeEntry& entry) noexcept {
 
         entry.owner = outer.Value();
         entry.position = 0;
-        SyncPresentPin(entry);
-        return Result<void>::Success();
+        return SyncPresentPin(entry);
     }
 
     bool listed = false;
@@ -410,9 +477,9 @@ void SubtreeRecord::PinImports(SubtreeEntry& entry, Span<const GraphExternal> ex
 
     if (failed != 0) {
         Log::Warning(LogEditorBackend,
-                     "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                     "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
                      "alive ({Error}); restoring it may fail",
-                     failed, entry.root.slot, ErrorCodeName(firstError));
+                     failed, RootNoun(), entry.root.slot, ErrorCodeName(firstError));
     }
 }
 
@@ -710,7 +777,7 @@ Result<void> SubtreeRecord::CheckApply() const noexcept {
 }
 
 Result<void> SubtreeRecord::Prepare() noexcept {
-    return DescribePresent();
+    return DescribeEntries(DescribeMode::Prepare);
 }
 
 Result<void> SubtreeRecord::Apply(bool toRedoSide) noexcept {
@@ -774,7 +841,7 @@ void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept 
 
         // covering이 이 루트를 없앴으면 놓고 되살렸으면 다시 쥔다(40.13절 3).
         if (roots_ == Roots::Subobject && covering.Covers(entry->root)) {
-            SyncPresentPin(*entry);
+            SyncPresentPinOrWarn(*entry);
         }
     }
 }
@@ -782,7 +849,7 @@ void SubtreeRecord::ReleaseCoveredPins(const StructuralStep& covering) noexcept 
 void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
     for (UniquePtr<SubtreeEntry>& entry : entries_) {
         if (entry->present) {
-            SyncPresentPin(*entry);
+            SyncPresentPinOrWarn(*entry);
             continue;
         }
 
@@ -812,40 +879,46 @@ void SubtreeRecord::RefreshPins(const TransactionHistory& history) noexcept {
 
         if (failed != 0) {
             Log::Warning(LogEditorBackend,
-                         "{Count} object(s) referenced by deleted actor #{Slot} could not be kept "
+                         "{Count} object(s) referenced by deleted {Kind} #{Slot} could not be kept "
                          "alive again ({Error}); restoring it may fail",
-                         failed, entry->root.slot, ErrorCodeName(firstError));
+                         failed, RootNoun(), entry->root.slot, ErrorCodeName(firstError));
         }
     }
 }
 
-void SubtreeRecord::SyncPresentPin(SubtreeEntry& entry) noexcept {
+Result<void> SubtreeRecord::SyncPresentPin(SubtreeEntry& entry) noexcept {
     if (roots_ != Roots::Subobject) {
-        return;
+        return Result<void>::Success();
     }
 
-    auto state = world_.Objects().InspectLifecycle(world_.Access(), entry.root);
-    const bool keep =
-        entry.present && !entry.lost && state && state.Value() == ObjectLifecycle::Alive;
+    // 자리(Outer 사슬의 Actor)가 없어진 루트는 쥐지 않는다 — 기록 없이 지운 Actor의 저장소를 이
+    // 고정이 붙잡지 않게(40.13절 3).
+    const bool keep = entry.present && !entry.lost && CheckSubobjectPlace(world_, entry.root);
     if (!keep) {
         entry.presentPin.Reset();
-        return;
+        return Result<void>::Success();
     }
 
     if (entry.presentPin.IsValid()) {
-        return;
+        return Result<void>::Success();
     }
 
     auto pin = world_.Objects().TryPin<Object>(world_.Access(), entry.root);
     if (!pin) {
-        Log::Warning(LogEditorBackend,
-                     "Subobject #{Slot} of a structural record could not be kept alive ({Error}); "
-                     "it is reclaimed unless something else references it",
-                     entry.root.slot, ErrorCodeName(pin.Error()));
-        return;
+        return Result<void>::Failure(pin.Error());
     }
 
     entry.presentPin = Move(pin.Value());
+    return Result<void>::Success();
+}
+
+void SubtreeRecord::SyncPresentPinOrWarn(SubtreeEntry& entry) noexcept {
+    if (auto synced = SyncPresentPin(entry); !synced) {
+        Log::Warning(LogEditorBackend,
+                     "Subobject #{Slot} of a structural record could not be kept alive ({Error}); "
+                     "it is reclaimed unless something else references it",
+                     entry.root.slot, ErrorCodeName(synced.Error()));
+    }
 }
 
 Result<void> SubtreeRecord::DiscardSubobject(SubtreeEntry& entry) noexcept {
@@ -870,6 +943,11 @@ Result<void> SubtreeRecord::DiscardSubobject(SubtreeEntry& entry) noexcept {
 
 Result<RootRef<Object>> SubtreeRecord::RestoreSubobject(SubtreeEntry& entry,
                                                         const WorldRestoreLoaded& loaded) noexcept {
+    // owner 자리가 없어졌으면(기록 밖에서 지운 Actor 아래 등) 되살리지 않는다(40.13절 2).
+    if (auto placed = CheckSubobjectPlace(world_, entry.owner); !placed) {
+        return Result<RootRef<Object>>::Failure(placed.Error());
+    }
+
     ObjectRegistry& objects = world_.Objects();
     ObjectAccessScope scope(world_.Access());
     // WorldOnly 생성 키를 주지 않는다 — 장부 형 노드는 로드가 거부한다(40.13절 2).
