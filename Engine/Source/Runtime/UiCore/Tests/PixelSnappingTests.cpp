@@ -341,6 +341,55 @@ TEST(UiCore_PixelSnappedLinesKeepWholePixelWidths) {
     }
 }
 
+// 계단선(가로·세로로 꺾이는 1 px 선)은 정사각 이음으로 모서리 픽셀을 한 번만 덮는다: 선분 사각형이
+// 모두 정수 경계이고 서로 겹치지 않으며 넓이 합이 덮을 픽셀 수와 같다(래스터 규칙에 기대지 않음).
+// 거꾸로 그린 같은 선도 같다.
+TEST(UiCore_PixelSnappedStaircaseCoversCornersOnce) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    SnapBuilt built(allocator);
+    constexpr usize QuadVertices = 4;
+    // 가로 2..11(9 px) → 세로 4..10(6 px) → 가로 11..18(7 px).
+    constexpr float CoveredPixels = 22;
+    const Vec2 forward[] = {{2, 3}, {10, 3}, {10, 9}, {18, 9}};
+    const Vec2 backward[] = {{18, 9}, {10, 9}, {10, 3}, {2, 3}};
+    const Span<const Vec2> lines[] = {forward, backward};
+    for (const Span<const Vec2> points : lines) {
+        list.Clear();
+        REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), points,
+                                 {.thickness = 1, .antialias = false}, 0));
+        REQUIRE(built.From(list));
+        const Span<const DrawVertex> vertices = built.Vertices();
+        REQUIRE(vertices.Size() == 3 * QuadVertices);
+        CHECK(SnapAllWhole(vertices));
+        Box2<float> quads[3];
+        float area = 0;
+        for (usize quad = 0; quad < 3; ++quad) {
+            Box2<float> box{vertices[quad * QuadVertices].position,
+                            vertices[quad * QuadVertices].position};
+            for (usize corner = 1; corner < QuadVertices; ++corner) {
+                const Vec2 p = vertices[quad * QuadVertices + corner].position;
+                box.min = {math::Min(box.min.x, p.x), math::Min(box.min.y, p.y)};
+                box.max = {math::Max(box.max.x, p.x), math::Max(box.max.y, p.y)};
+            }
+
+            quads[quad] = box;
+            area += (box.max.x - box.min.x) * (box.max.y - box.min.y);
+        }
+
+        CHECK(area == CoveredPixels);
+        for (usize a = 0; a < 3; ++a) {
+            for (usize b = a + 1; b < 3; ++b) {
+                const float overlapX = math::Min(quads[a].max.x, quads[b].max.x) -
+                                       math::Max(quads[a].min.x, quads[b].min.x);
+                const float overlapY = math::Min(quads[a].max.y, quads[b].max.y) -
+                                       math::Max(quads[a].min.y, quads[b].min.y);
+                CHECK((overlapX <= 0 || overlapY <= 0));
+            }
+        }
+    }
+}
+
 // 벡터 래스터 상자: 배율 0.73에서 11 UI 아이콘은 8 px로 래스터하고, 축 정렬이면 왼쪽 위만 맞춰
 // 위치 x.5에서도 정확히 8 px다(꼭짓점마다 맞추면 7·9 px가 될 수 있다). 회전이면 꼭짓점마다
 // 맞춘다. 조각(region) 기록은 래스터 크기를 싣지 않는다.
