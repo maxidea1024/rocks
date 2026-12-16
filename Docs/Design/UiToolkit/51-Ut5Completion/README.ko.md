@@ -1,0 +1,144 @@
+## 51. UT5 판정과 게임 연결(UG)
+
+- 상태: 개정 25(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25).
+  - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
+  - 개정 2(82fcfe1c7 리뷰 반영):
+    - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
+    - 소유 LocalPlayer 문맥 전파를 UG1에, Widget navigation 규칙의 Widget 층 시험과 파생 사슬 명시 대상을 UG4에 넣었다. 확장 객체는 UT6이다(51.4절).
+    - UV7에 구독 없는 통지 비용·결합 표 오류를, UV9에 입력 모드를 더했다. UG2는 이미 있는 차단 계산을 게임 입력에 잇는 일로 좁혔다.
+    - 쿠킹된 WidgetAsset을 게임에서 읽고 픽셀을 비교하는 일을 UG1·UG6 완료 판정에 넣었다.
+    - 다른 세션에 낼 선행 요청을 UG1·UG2 행에 적었다. UE 인용 범위를 바로잡았다.
+  - 개정 3(UG1 세부 설계 — 51.5절): 게임 viewport UI는 호스트가 가진 `GameViewportUi`와 엔진 Subsystem `GameViewportUiSubsystem`(UE `UGameViewportSubsystem`), LocalPlayer Subsystem `PlayerScreenUi`로 나눈다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`이고, 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 UG1의 선행 요청은 없다. Sandbox 입력 연결은 UG2로 둔다.
+  - 개정 4(ecb7ed19e 리뷰 반영 — 51.5절을 다시 씀):
+    - `RemoveFromParent`로 직접 떼도 Subsystem 표가 맞도록 UiWidget에 viewport 소유자 interface를 둔다(UE `bIsManagedByGameViewportSubsystem`).
+    - 입력 무시·마우스 잠금·capture는 UE처럼 viewport 하나의 상태이고 마지막 `SetInputMode`가 이긴다. focus만 플레이어별이다.
+    - capture·잠금은 모드가 바뀔 때 한 번이 아니라 누름·놓음 사건의 상태 기계다(UE capture 모드 다섯·잠금 모드 넷). 창 기능은 호스트 interface `GameViewportHost`로 받는다.
+    - 쿠킹 모듈 묶음(Commandlet)·컨트롤러 없는 HUD·견본 생성 명령(Developer `UiSampleContent`)을 적었다. Commandlet·Sandbox 공용 파일은 알림이다.
+    - World는 `World*`, 플레이어는 LocalPlayer handle로 정하고, Attach 순서·등록 위치·소유 플레이어 충돌 규칙을 적었다.
+    - 구독 없는 통지 비용 시험은 게임 연결과 무관해 UG4로 옮겼다.
+  - 개정 5(97564b4d4 리뷰 반영 — 51.5절):
+    - 엔진 Subsystem catalog는 없다. `GameViewportUiSubsystem`은 호스트가 `EngineConfig::subsystems`에, `PlayerScreenUi`는 `GameInstanceConfig::localPlayerSubsystems`에 넣는다. Sandbox 등록은 공용 파일 알림이다.
+    - `GameViewportHost`는 `platform::Window`에 실제로 있는 넷만 둔다. capture는 `GameViewportUi`의 논리 상태다.
+    - `GameOnly`는 그 플레이어의 UI focus를 비운다(개정 6에서 바로잡음). capture 중 포인터는 UI를 거치지 않는다.
+    - viewport 소유자 통지 길은 `RemoveFromParent`·`ReleaseElements` 둘이다. layer는 그 위 Widget을 뗀 뒤에만 지운다. 표를 돌며 뗄 때는 대상을 먼저 모은다. Subsystem `Deinitialize`가 모두 뗀다.
+    - 하위 UserWidget은 자기 Element를 만들 때 소유 플레이어가 없으면 가장 가까운 조상 값을 받는다.
+    - UG2의 `ScreenInputHost`는 `PlayerScreenUi`가 구현하고 viewport 부분만 `GameViewportUi`로 넘긴다.
+  - 개정 6(11112d24e 리뷰 반영 — 51.5절):
+    - focus 대상이 null인 `UiOnly`·`GameAndUi`는 focus를 바꾸지 않는다(UE `SetFocusAndLocking`). viewport로 focus를 옮기는 것은 `GameOnly`뿐이다.
+    - `UiOnly`·`GameAndUi` 적용은 걸린 capture·상대 이동·커서 숨김을 푼다. `RouteInput` 판정 순서를 적었다.
+    - `GameViewportUiSubsystem`이 없으면 `PlayerScreenUi::Initialize`가 `NotFound`로 실패한다. 창이 없는 것은 정상이다.
+    - 조상 소유 플레이어를 끌어오는 전파가 UE보다 넓다는 점을 적었다.
+  - 개정 7(4dd773100 리뷰 반영과 구현 중 발견 — 51.5절):
+    - UiWorld 모듈 Startup은 `PlayerScreenUi`를 catalog에 등록하지 않는다. `moduleSubsystems`로 시작하는 Strata Tryout이 Engine Subsystem 없이 `PlayerScreenUi`만 받아 시작에 실패하기 때문이다. 두 Subsystem 모두 호스트가 넣는다.
+    - 입력 무시를 켜는 모든 적용(UG2 라우터 포함)이 capture를 푼다.
+    - 조상은 outer 사슬로 찾는다. 목록 엔트리 풀은 outer가 없어 풀이 소유 Widget을 받는다(UE `FUserWidgetPool`).
+  - 개정 8(구현 중 발견): LocalPlayer Subsystem은 Registry 없이 `OwnerHandle`로 GameInstance를 읽을 수 없다. LocalPlayer에 `GetEngine()`을 더한다(Gameplay 공용 파일 — 알림).
+  - 개정 9(Strata Tryout 연결 점검 — 51.5절 "창 안 viewport"):
+    - Tryout은 레벨 편집 viewport 패널 안에서 돈다(Strata 35장 ST10e — UE Selected Viewport). `GameViewportUi`는 창 전체만이 아니라 창 안 영역에도 놓인다. 좌표는 모두 viewport 지역 좌표이고 호스트가 바꾼다.
+    - 창 안 영역은 텍스처에 그려 호스트가 합성한다(`RecordToTexture` — `WorldWidgetPresenter`와 같은 보관 pass).
+    - `GameViewportHost::SetMouseLocked`는 viewport 영역에 가둔다. 창 안 영역을 가두려고 `platform::Window`에 영역 잠금(`SetMouseLockArea`)을 더한다(UE `LockMouseToWidget`이 viewport Widget 사각형에 가둔다).
+    - `RouteInput` 결과에 `Consumed`(capture를 건 누름을 게임에도 UI에도 주지 않음)를 적는다. `GameOnly` 적용은 바로 capture한다(UE `UseHighPrecisionMouseMovement`는 viewport가 포인터를 잡는다 — `PlayerController.cpp` 6445행).
+  - 개정 10(a496a70bd 리뷰 반영 — 51.5절):
+    - capture 중 커서를 숨기면 상대 이동이다(UE `AcquireFocusAndCapture` — `SceneViewport.cpp` 756–783행). `GameAndUi` 끌기가 화면 끝에서 멈추지 않는다.
+    - 떼는 길이 실패해도 Widget의 owner 포인터를 지운다(`UserWidget::ForgetViewportOwner`). `Detach`·`Deinitialize`·플레이어 제거 동안 `AddWidget`은 `Busy`다(떼는 통지 hook이 다시 붙여 낡은 owner가 남지 않게).
+    - 창 focus를 되찾으면 영구 capture 모드는 바로 capture한다(UE `OnFocusReceived` 1418–1440행 — 에디터는 포인터 원인일 때만). `FocusLost` 사건도 창 focus를 끈다.
+    - `누름 동안` capture는 왼쪽·가운데·오른쪽 단추가 모두 올라가야 푼다(UE 851행). 포인터 위치를 모르면 상대 이동 기준점은 viewport 가운데다(UE 1435행).
+    - `GameViewportUi`가 붙은 채 지워지면 Error를 남기고 스스로 `Detach`한다. outer 없는 Widget의 slot 부모 사슬 제안은 받지 않았다(Rocks 패널은 outer 없는 자식을 `WrongContext`로 거절해 그런 Widget이 생기지 않는다). "해체 통지는 다음 프레임" 문장을 바로잡았다.
+  - 개정 11(44acc147a 리뷰 반영 — 51.5절):
+    - Tryout은 `captureAllowed`를 늘 끈다. 포인터로 viewport focus를 얻으면 호스트는 `SetWindowFocused(true, false)` 뒤 그 누름을 `RouteInput`에 보낸다. 그래야 누른 자리에서 capture하고 첫 누름 소비 규칙을 지킨다(UE `OnMouseButtonDown`이 `OnFocusReceived`보다 먼저 capture한다 — `SceneViewport.cpp` 700–723행). 개정 10의 "포인터 원인이면 켠다"는 틀렸다.
+    - focus 되찾음은 사건이 아니라 호스트가 `SetWindowFocused(true, …)`로 알린다(입력 사건에 FocusGained가 없다). Tryout은 패널이 focus 없이 시작하면 `Attach` 전에 `SetWindowFocused(false, false)`를 부른다. viewport focus 요청(`GameViewportHost::FocusViewport` — UE `SetUserFocus(viewport)`)은 UG2에서 ST10e 전에 더한다.
+    - 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 위치와 상관없이 넘긴다(누른 단추 묶음이 남지 않게). PlayerController 커서 표시(`bShowMouseCursor`)가 없는 차이 둘을 적었다. Win64 영역 잠금 경고는 겹침이 없어질 때 한 번이다.
+    - capture 기준점은 크기가 정해진 뒤만 쓴다(크기 없이 focus를 되찾으면 capture하지 않는다).
+  - 개정 12(UiSampleContent 세부 — 51.5절 "Sandbox HUD"):
+    - 에셋 명령·에디터 셸이 시작하는 타입 모듈 목록(`AssetTypeModules`)에 UiWidget을 더한다. 빠지면 패키지 열기·`asset-cook`이 `WidgetAsset`을 모른다(Commandlet 링크만으로는 부족).
+    - `ui-sample-content`는 `WritePackage`를 직접 부르지 않고 에셋 서비스(`EditorPackageSet::Create` → 트리 구성 → `Save`)로 쓴다. 인자는 `--out <폴더>` 대신 다른 에셋 명령과 같은 `--project`다. 고정 AssetId·`--replace`·HUD 구성을 적었다.
+    - 에셋 명령 공용 출력(`WriteWarnings`·`WriteFailure`·`FlushCache`)을 `AssetCommandlets/AssetCommandletSupport.h`로 공개했다(다른 모듈의 명령이 같은 진단 줄을 쓰도록 — 복제하지 않는다). Sandbox는 이번에 UiWidget만 링크한다(SandboxSource 세션이 목록 전부를 시작한다). UiScreens·UiWorld는 HUD 연결 때 링크한다. 시험이 저장 값을 비교하도록 `ProgressBarWidget::FillColor`를 더했다.
+  - 개정 13(811a8028c 리뷰 반영과 Sandbox HUD 연결 세부 — 51.5절 "Sandbox HUD"):
+    - `--replace`는 원본을 지우지 않고 휴지통(`Saved/UiSampleContent/Trash`)으로 옮긴 뒤 다시 쓴다(`AssetService::DeleteToTrash` — 참조자가 있어도 옮긴다, 같은 고정 id라 참조가 이어진다). 다시 쓰기가 실패하면 `Restore`로 원본을 되돌리고, 성공하면 휴지통 파일을 지운다. 개정 12의 "참조가 있으면 거부"는 고정 id의 목적과 맞지 않았다. 제자리에서 트리만 다시 짓는 길은 에디터 패키지에 하위 객체 삭제가 없어 옛 Widget이 함께 저장되므로 쓰지 않는다.
+    - 새 패키지는 이미 dirty라 `MarkDirty`를 부르지 않는다. 트리는 공개 뒤에 짓는다(`EditorAssetInitializer`는 공개 전 트랜잭션인데 WidgetTree API는 공개된 객체에만 동작한다). 저장 전 실패는 파일을 남기지 않는다(파일은 첫 Save가 만든다).
+    - Sandbox HUD 연결 세부를 정했다: 표시 규칙(창 실행 켬, capture 실행 끔, `--hud`로 강제), 초기화 때 동기 로드·Compile·Instantiate, UE 기본 DPI 규칙(`GameViewportDpiScale`), 같은 draw buffer에 상태 패널 아래로 그리기, self-test 캡처 검사. 캡처는 Sandbox `--capture`가 쓰는 PNG다(개정 4의 ppm을 바로잡음).
+    - 에셋 명령 문서(AssetSystem 13장)에 `ui-sample-content`를 더했다.
+  - 개정 14(Sandbox HUD 첫 캡처 — 51.5절 "Widget 스타일 저장"):
+    - 첫 캡처에서 체력 막대가 빨강 대신 남색이었다. 진행 막대 채움 색은 스타일 채움 brush tint와 곱한다(UE `SProgressBar::OnPaint` — `FillColorAndOpacity × FillImage tint`, SProgressBar.cpp 206행). 기본 채움은 코어 "ProgressBar"(Primary 파랑)라 빨강 × 파랑이 남색이 된다. 렌더 결함이 아니다.
+    - UE 게임 HUD는 `UProgressBar::WidgetStyle`(저장 속성)의 FillImage tint를 바꿔 이 곱을 정한다. Rocks Widget은 스타일을 `ROCKS_NATIVE`로 들어 에셋에 남길 수 없다(46.3절 3항이 UWS로 미뤘고 아직 없다). 그래서 UG1에 Widget 스타일 저장 기반(`WidgetBrush`)과 첫 소비자 `ProgressBarWidget.widgetStyle`을 넣는다. 다른 Widget 스타일(Button·CheckBox·Slider·ScrollBar·Border·Image brush)은 같은 기반 위 후속이다.
+    - TestContent 쿠킹 설정 `alwaysCook`에 `/Game/Ui/`를 더했다(맵에서 닿지 않는 HUD 패키지).
+    - 6b9b797b1 리뷰 반영: `--replace`가 옮길 때 지운 별칭은 되살리지 않는다(`AssetService::Restore` 규칙 — 사용법·되돌림 줄에 적음). 되돌리지 못하면 진단 줄을 함께 낸다. 트리 짓기 함수를 받는 진입점(`RunUiSampleContentCommandWith`)으로 되돌리기 경로를 시험하고, 휴지통 이름 충돌·참조자 유지 시험을 더했다. HUD가 Show 때 World에 묶이는 한계를 수명 항목에 적었다. self-test 조준선 표본을 가운데 3×3의 가장 밝은 화소로, HUD 기록 실패 경고는 그린 프레임 뒤 다시 켜지게 했다.
+  - 개정 15(UG2 세부 설계 — 51.6절):
+    - UG2를 UG2a(입력 설정·PC 커서·viewport focus·라우터 연결)·UG2b(게임 입력 거르기·Sandbox)·UG2c(화면 동작을 InputActions로)로 나눈다.
+    - 화면 입력 설정을 UE `FUIInputConfig` 여섯 값으로 넓힌다. `ScreenInputHost::SetMouseCapture`는 `ApplyViewportInput`이 된다(21.3절 개정).
+    - PC 커서 표시(`bShowMouseCursor`)를 `PlayerScreenUi`에 두고 첫 플레이어 값을 viewport가 쓴다. 51.5절 "UE와 다른 점"(커서 표시 없음)이 없어진다.
+    - `GameViewportHost::FocusViewport`를 더한다(Tryout ST10e 전).
+    - UI가 받은 사건은 UiWorld `GameInputFilter`가 게임 `InputState` 앞에서 거른다. 게임에 준 누름의 놓음은 늘 게임에 준다. Sandbox 입력 다리는 이것을 부르기만 하므로 UG2 선행 요청은 알림으로 바뀐다.
+    - 화면 동작의 키는 그 플레이어 PC 평가기 바인딩에서 읽는다(UE `QueryKeysMappedToAction`). 화면 mapping context는 활성 화면 사슬대로 PC에 들고 난다. InputActions·Gameplay API는 바꾸지 않는다.
+  - 개정 16(c54961791·51.6절 리뷰 반영):
+    - viewport 라우팅은 UI가 먼저다. 라우터는 UI가 처리하지 않은 사건만 새 `ScreenInputRouter::RouteUnhandled`로 본다(UE `InputKey` → `ProcessInput`). 개정 15대로 라우터 `Route`를 쓰면 Game 모드에서 화면·HUD 위젯이 포인터 입력을 못 받는다.
+    - UI 라우팅은 World 빌림 밖에서 하고, PC 쪽(무시·Flush·커서·context)은 `PlayerScreenUi::Sync(controller)`가 한 번의 World 빌림에서 적용한다. Flush는 UE처럼 한 프레임 늦춘다.
+    - 누름의 반복·놓음은 그 누름을 받은 쪽을 따른다(UI가 받은 키 반복·패드 단추가 게임 새 누름이 되지 않음 — UE `HeldKeys`).
+    - 컨테이너 여럿을 `AddScreens(container, layer)`로 받고 활성 라우터를 고른다. 영구 capture 잠금 규칙·`WithCapture` 도우미·다시 보일 때 커서 가운데 옮김(`GameViewportHost::SetCursorPosition`)을 더했다. PC 커서 값은 PC가 있는 첫 LocalPlayer의 것이고 PC가 바뀌면 거짓으로 돌아간다.
+    - 화면 `inputMapping`은 WidgetAsset hard 의존으로 정했다(UE hard `TObjectPtr`). PC 교체 뒤 다시 맞춤의 UE 인용을 바로잡고, UE와 다른 점을 한곳에 모았다.
+  - 개정 17(6887bbd0d 리뷰 반영):
+    - 활성 화면이 있는 컨테이너가 없으면 설정을 적용하지 않는다(차단만 풀림). 첫 활성 화면 전에는 아무것도 적용하지 않는다. 개정 16대로 빈 컨테이너의 Game 기본값을 적용하면 `SetInputMode(GameOnly)`의 capture가 풀렸다.
+    - capture를 거는 누름의 순서를 UE `OnMouseButtonDown`(703–722행)대로 고쳤다: `CapturePermanently`의 첫 누름은 라우터·게임 어디에도 가지 않고, 그 밖의 모드는 라우팅 뒤 바뀐 상태로 capture한다.
+    - 잠금 규칙은 `DoNotLock`이 아니면 capture 중 잠금이다(UE `LockDuringCapture`). `LockInFullscreen`도 capture 중이면 잠근다.
+    - 가운데 옮김의 "첫 적용"은 호스트의 첫 적용이다. PC가 바뀌면 PC 부분(무시·커서)을 마지막 설정에서 다시 적용한다. PC 없음 규칙 문구를 좁히고, 정사각 이음은 길이 0 선분을 건너뛴다(52장 개정 6).
+  - 개정 18(UG2a 구현에서 정한 세부 — 51.6절 5항):
+    - 라우터는 등록 때가 아니라 컨테이너 Element가 생긴 뒤 첫 고르기(`RouteInput`·`Sync`)에서 만든다. `BindPlayer`는 Element를 만들기 전에만 부를 수 있어 등록이 먼저이기 때문이다. Element가 다시 만들어지거나 사라지면 그 라우터를 다시 만들거나 지운다.
+    - 창을 떼면(붙임 세대가 바뀌면) 라우터와 함께 등록도 모두 지운다. 다시 붙인 창의 플레이어 layer·UI 사용자는 새것이므로 다시 `AddScreens`한다.
+    - 오류를 더했다: 다른 사용자로 이미 Element를 만든 컨테이너는 `BindPlayer`의 Busy, `RouteInput` 안(UI 처리기)의 `RemoveScreens`·`RouteInput`은 Busy(라우팅 중인 라우터를 지우지 않는다).
+    - 활성 라우터가 바뀌면(같은 라우터에 호스트를 다시 걸 때도) 호스트의 원하는 무시 값을 거짓으로 되돌린 뒤 새 라우터가 처음부터 적용한다. 그래서 라우터의 "true를 부른 적 없이 false를 부르지 않는다" 규칙과 호스트 값이 어긋나지 않는다.
+  - 개정 19(UG2b 구현 세부 — 51.6절 "UG2b 세부"):
+    - `GameInputFilter`는 allocator 인자가 없다(쓰는 쪽 API에 allocator를 넘기지 않는다). 주인 기록은 고정 크기이고, 한 프레임에 다루는 플레이어는 `MaxPlayers`(8)까지다.
+    - UI 라우팅 오류는 Warning 뒤 게임에 준다. 주인이 있는 누름이 다시 오면(놓음 없는 `KeyDown`) 주인을 따른다. focus 상실은 모든 주인 기록을 비운다.
+    - 커서 잠금 중 상대 `MouseMove`의 이동량을 `InputState` 마우스 이동량에 더한다(Input 보강). 지금은 잠금 자리 좌표만 보아 이동량이 0이다. UE high precision 마우스도 이동량을 게임에 준다.
+    - Sandbox: 창 focus를 viewport에 알리고, HUD는 첫 플레이어에 `InputModeGameAndUi{}`를 건다. 시험 인자 `--hud-ui-only-until-frame`을 두고, `--inject-key-at-frame`은 두 번까지 받으며 다음 프레임에 놓음을 넣는다.
+  - 개정 19(UG2a 구현 리뷰 반영 — 51.6절 3·4·5·7항):
+    - 창 커서 보임은 창 focus가 아니라 viewport focus(창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음 — UE `FSceneViewport::HasFocus`)를 본다. 라우팅·focus 주기 뒤 다시 맞춘다.
+    - 첫 `Sync` 전에 정한 PC 커서 값은 처음 보는 PC의 것이다(첫 PC에서 다시 정하지 않는다). PC 있음은 `Sync`가 받은 PC 포인터로 정한다.
+    - 영구 capture 설정 적용은 viewport focus 요청 전에 그 플레이어 UI focus를 비운다(UE 1921–1924행).
+    - 한 플레이어의 라우터들은 입력 장치 상태 하나를 나눈다. 새 라우터는 `SetInputHost(this, 마지막 적용 설정)`으로 이어 받는다 — 같은 모드면 키 풀기·패드 키 취소를 다시 하지 않는다. 개정 18의 "원하는 무시 값을 거짓으로 되돌림"은 지운다(이어 받으므로 필요 없다).
+    - 라우팅 중 `Sync`는 Warning 뒤 건너뛰고, 라우팅 중 창이 떨어지면 라우터 지우기를 라우팅 뒤로 미룬다.
+    - 라우터 고르기와 설정 적용은 엔진 Registry 접근 범위를 끝까지 연다. `Sync`는 World 빌림 안에서 불리고, 화면 컨테이너는 엔진 Registry의 화면 설정을 읽기 때문이다(UG2b 거르기 시험에서 찾음).
+    - 선 꺾은선 끝점 규칙은 중복 점을 지운 뒤 남은 처음·끝 선분으로 정한다(52장 정사각 이음 보완).
+  - 개정 20(UG2b 구현 리뷰 반영 — 51.6절 3항·"UG2b 세부"):
+    - 거르기는 UI로 보낸 사건마다 플레이어·World를 다시 모은다(처리기가 다른 플레이어를 지우거나 World를 바꿀 수 있다). 라우팅 중인 플레이어 자신을 처리기에서 지우면 Fatal이다(그 Subsystem이 그 자리에서 파괴된다 — 다음 프레임에 지운다). 개정 21에서 받아들이도록 바꾸었다.
+    - PC handle은 있는데 풀지 못한 프레임은 `Sync(handle, nullptr)`다(PC 교체로 보지 않는다 — 무시 수가 두 번 걸리지 않게).
+    - `Sync` 사이에 `SetShowMouseCursor`로 정한 값은 다음 `Sync`가 보는 PC의 것이다(PC 교체 직후 새 PC 시작 코드가 켠 값이 남는다).
+    - 거르기는 라우팅 전에 `toGame` 자리를 잡아 할당 실패가 UI 부작용 앞에서만 난다. Sandbox는 거르기가 실패한 프레임의 사건을 게임에 주지 않는다(Warning — UI가 막을 입력이 게임에 가지 않게).
+    - 화면 컨테이너는 라우터가 부르는 엔진 Registry 읽기(`InputConfig`·`IsModal`·`DispatchAction`·`FocusDesiredTarget`·`Back`)에서 자기 접근 범위를 연다. 활성 화면을 풀지 못하면 Warning이다.
+    - 선: 꺾은선 끝에서 접힌 점 묶음은 마지막 원래 점을 남긴다(끝 경계 규칙이 끝 좌표를 쓴다).
+    - Sandbox `--ignore-input` 실행은 창 focus를 viewport에 알리지 않는다(거짓 — 시험이 사람의 커서를 가두지 않게).
+  - 개정 21(2b4f4c5ef 리뷰 반영·UG2c 나눔 — 51.6절 "UG2b 세부"·"UG2c 세부"):
+    - 라우팅 중인 플레이어 자신의 제거를 받아들인다(개정 20의 Fatal을 뺀다). `PlayerScreenUi`의 상태(라우터 포함)를 공유 소유로 두고 `RouteInput`이 라우팅 동안 사본을 쥔다. 그 동안의 `Deinitialize`는 라우터의 입력 호스트만 떼고, 라우터는 사본을 놓을 때 지운다. UE에서 분할 화면 "나가기" 버튼처럼 UI 처리기가 자기 LocalPlayer를 지우는 흐름이 평범하기 때문이다.
+    - Sandbox는 거르기가 실패한 프레임을 버릴 때 손실 복구(`InputState::BeginFrame`의 `eventsLost` — 눌린 것을 모두 놓음)를 켜고 누름 주인 기록을 비운다. 버린 프레임의 놓음 때문에 게임 키가 눌린 채 남지 않게 한다.
+    - 화면 컨테이너의 활성 화면 읽기 실패 Warning은 같은 화면에 한 번이다(사건마다 불린다).
+    - UG2c를 UG2c1·UG2c2로 나눈다(9항 표·"UG2c 세부"). 화면 동작 맞춤은 UI가 처리하지 않은 누름에만 한다. 단독 입구 `Route`도 UI 라우팅 뒤에 맞춘다(UE `CommonGameViewportClient::InputKey` 133행 — Slate가 처리하지 않은 키만 viewport로 온다).
+  - 개정 22(727a45f2a 리뷰 반영·UG2c1 구현 — 51.6절 "UG2b 세부"·"UG2c 세부"):
+    - UI 처리기가 사건의 플레이어를 지웠으면 그 사건은 처리했다는 답과 상관없이 UI 몫이다. viewport는 UI 라우팅 뒤 그 플레이어가 없으면 capture·라우터·게임 몫을 하지 않고, `PlayerScreenUi::RouteInput`도 지워진 플레이어의 ToGame을 ToUi로 바꾼다. 지우는 플레이어의 누름이 다음 첫 플레이어의 게임 입력이 되지 않는다(UE는 그 사건이 지우는 LocalPlayer의 `InputKey` 경로에서 끝난다).
+    - `RouteInput`은 라우터 고르기(설정 적용이 focus 잃음 처리기를 부를 수 있다)부터 상태 사본을 쥔다. `Sync`도 사본을 쥐고 그 동안의 제거를 라우팅 중 제거와 같이 다룬다.
+    - UG2c1 구현에서 정함: 키가 없는 동작은 Debug 로그(Rocks Log에 Verbose가 없다), 동작 mapping은 `PlayerScreenUi::AddActionMapping`이 모든 라우터에 넣는다.
+  - 개정 23(UG2c2 세부 — 51.6절 "UG2c 세부" 화면 mapping context):
+    - `inputMapping`은 Soft 필드와 런타임 lease다(Screen은 엔진 Registry 객체라 Hard `ObjectRef`를 걸 수 없다 — AssetSystem 6장). 함께 읽힘은 화면을 만드는 쪽이 상주시켜 보장하고, `PlayerScreenUi`는 `AcquireResidentLease`로만 쥔다(상주가 아니면 Warning·다음 Sync 재시도).
+    - AssetManager는 `GameViewportUiSubsystem::InputAssets()`(호스트 지정, 없으면 `EngineAssetsSubsystem`)다.
+    - 원하는 집합(컨테이너마다 활성 화면의 context)으로 PC 적용 표를 맞춘다.
+  - 개정 24(f8ba8e0d6 리뷰 반영 — 51.6절 "UG2c 세부"):
+    - 화면 동작 처리기(라우터 `Dispatch` 안)가 자기 플레이어를 지우면 도는 라우터를 버린다(`ScreenInputRouter::Abandon`). 버린 라우터는 남은 단계(뒤로·focus 복구·패드 navigation·처리 기록)를 하지 않고 처리한 것으로 끝난다. viewport도 `RouteUnhandled` 뒤 그 플레이어가 없으면 누름 capture를 시작하지 않는다.
+    - 키 표: PC handle이 같은데 이 프레임에 PC를 풀지 못했으면 앞 표를 둔다(PC 교체가 아니다). handle이 없거나 바뀌었는데 풀지 못했으면 비운다.
+    - `RemoveScreens`·`Add/RemoveActionMapping`·창 떨어짐의 라우터 지우기는 RouteInput뿐 아니라 `Sync` 안에서도 미루거나 Busy다(`Sync`의 설정 적용도 UI 처리기를 부른다). `Sync`는 시작할 때 창 떨어짐을 먼저 처리한다.
+    - 거르기 3단계는 둘째 플레이어부터 플레이어를 다시 모은다. 앞 플레이어 `Sync`의 처리기가 뒤 플레이어를 지울 수 있다.
+    - 키가 없는 동작의 Debug 로그에 action을 적는다. "UE와 다른 점"에 처리기 답과 동작의 입력 모드 두 줄을 더한다.
+  - 개정 25(8d05c40a2 리뷰·UG2c2 설계 리뷰 반영과 UG2c2 구현 — 51.6절 "UG2c 세부"):
+    - 라우터는 사건 첫 설정 적용 뒤와 화면 동작 맞춤 시작에서도 버려졌는지 본다(설정 적용의 focus 잃음 처리기가 플레이어를 지울 수 있다). 버린 뒤에는 패드 상태를 UI에 맞추지 않는다.
+    - 화면 context 우선순위 바꿈은 빼고 다시 넣는다. 같은 에셋을 다시 넣으면 등록 횟수를 세는 context는 횟수만 늘고 우선순위는 그대로라, 화면을 다 닫아도 context가 남는다(InputActions 4.1절 — UE `EnhancedInputSubsystemInterface.cpp` 273–285행도 같다).
+    - 필드는 `SoftObjectRef<InputContext>`다(저장 때 형식 검사).
+    - 실패: 상주 아님(NotReady)과 할당 실패만 Warning 한 번 뒤 다음 `Sync`에 다시 한다. 고정된 실패(매니페스트에 없음·형식·다른 원천의 같은 id)는 Error 한 번 뒤 그 에셋이 원하는 집합에서 빠질 때까지 다시 하지 않는다. 빼기 실패(NotFound 밖)는 Error 뒤 표에서 지운다.
+    - UE 비교를 Untracked로 좁히고, 같은 layer는 나중에 더한 컨테이너, 창 떨어짐은 context도 뺌, PC 교체 때 다시 넣음(UE와 다른 점), 기본 `ContextOptions`를 적는다.
+- 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
+
+## 절 목차
+
+- [51.1 판정(2026-12-16)](51.01-Verdict.ko.md)
+- [51.2 단계](51.02-Stages.ko.md)
+- [51.3 결정](51.03-Decisions.ko.md)
+- [51.4 UT5 밖으로 남기는 것](51.04-OutOfScope.ko.md)
+- [51.5 UG1 세부 설계(게임 viewport UI)](51.05-Ug1Design.ko.md)
+- [51.6 UG2 세부 설계(화면 입력과 게임 입력)](51.06-Ug2Design.ko.md)

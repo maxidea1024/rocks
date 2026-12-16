@@ -19,12 +19,12 @@
 #include <UiWidget/Layout/AnchorCanvasWidgetSlot.generated.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 
-// ui-sample-content 명령 시험이다(Docs/Design/UiToolkit/51-Ut5Completion.ko.md 51.5절 "Sandbox
-// HUD"): 새 프로젝트에 HUD 패키지를 쓰고 `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리(Widget
-// 종류·이름· slot 배치·틀 색·진행 값·채움 색)가 메모리에서 BuildSandboxHud로 지은 것과 같다. 같은
-// 경로에 다시 부르면 DuplicatePath 1이고 파일 byte가 그대로다. --replace는 원본을 휴지통으로 옮겨
-// 같은 id로 다시 쓰고(편집해 둔 값이 기준으로 돌아온다) 휴지통 파일을 지운다. 사용법 위반은 2와
-// 사용법이다.
+// ui-sample-content 명령 시험이다(UiToolkit 51.5절 "Sandbox HUD" —
+// Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md): 새 프로젝트에 HUD 패키지를 쓰고
+// `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리(Widget 종류·이름· slot 배치·틀 색·진행 값·채움 색)가
+// 메모리에서 BuildSandboxHud로 지은 것과 같다. 같은 경로에 다시 부르면 DuplicatePath 1이고 파일
+// byte가 그대로다. --replace는 원본을 휴지통으로 옮겨 같은 id로 다시 쓰고(편집해 둔 값이 기준으로
+// 돌아온다) 휴지통 파일을 지운다. 사용법 위반은 2와 사용법이다.
 using namespace rocks;
 namespace ui_sample_content_tests_file {
 

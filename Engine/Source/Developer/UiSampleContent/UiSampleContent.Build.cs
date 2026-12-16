@@ -1,7 +1,7 @@
 using Rocks.Build;
 using Rocks.Build.Rules;
 
-// UI sample content tools (Docs/Design/UiToolkit/51-Ut5Completion.ko.md section 51.5 "Sandbox HUD"): the ui-sample-content command of
+// UI sample content tools (Docs/Design/UiToolkit/51-Ut5Completion/51.05-Ug1Design.ko.md section 51.5 "Sandbox HUD"): the ui-sample-content command of
 // RocksCommandlet writes the Sandbox HUD widget asset through the asset service, and BuildSandboxHud builds its widget tree.
 // Developer module: the commandlet program and EngineTests link it, shipping runtime targets do not (UiWidget stays free of tools).
 public sealed class UiSampleContent : EngineModuleRules
