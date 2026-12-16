@@ -47,4 +47,21 @@ ROCKS_RENDERBASE_API graphics::TextureDesc PerlinGradient2DDesc() noexcept;
 // 3D 표의 장치 desc다: Texture3D 16 × 16 × 16, RGBA8Unorm, mip 1, Sampled, 샘플러 bilinear·wrap.
 ROCKS_RENDERBASE_API graphics::TextureDesc PerlinGradient3DDesc() noexcept;
 
+// 파란 잡음 시스템 텍스처(11.6절 — BuiltinTexture::BlueNoise2D)의 한 변 texel 수(128 × 128)와 전체
+// byte(R8Unorm, 행 우선)다. 값은 void-and-cluster 순위 r을 floor(r · 256 / 16384)로 둔 byte라
+// 값마다 texel 64개다. 셰이더는 (byte + 0.5) / 256으로 읽는다(Math/ScreenNoise.rsh
+// BlueNoiseScalar).
+//
+// 사용 예(CPU 참조 — 셰이더 jitter와 같은 값):
+//   const uint8 byte = render::BlueNoise2DTexels()[y * render::BlueNoise2DExtent + x];
+//   const double noise = (byte + 0.5) / 256.0;
+inline constexpr uint32 BlueNoise2DExtent = 128;
+inline constexpr usize BlueNoise2DBytes = static_cast<usize>(BlueNoise2DExtent) * BlueNoise2DExtent;
+
+// 파란 잡음 표 byte다(정적 수명 — Tools/BlueNoise/generate.py가 만든 표). 팩의 업로드 원본이다.
+ROCKS_RENDERBASE_API Span<const uint8> BlueNoise2DTexels() noexcept;
+
+// 파란 잡음 표의 장치 desc다: Texture2D 128 × 128, R8Unorm, mip 1, Sampled, 샘플러 point·wrap.
+ROCKS_RENDERBASE_API graphics::TextureDesc BlueNoise2DDesc() noexcept;
+
 } // namespace rocks::render

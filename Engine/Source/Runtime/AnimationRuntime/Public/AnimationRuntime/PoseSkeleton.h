@@ -133,9 +133,9 @@ public:
     }
 
 private:
-    friend Result<void> BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton,
-                                          PoseSkeleton& out, PoseSkeletonReport& report,
-                                          SkeletonDiagnostic* failure) noexcept;
+    friend ROCKS_ANIMATIONRUNTIME_API Result<void>
+    BuildPoseSkeleton(const SkeletalMesh& mesh, const Skeleton& skeleton, PoseSkeleton& out,
+                      PoseSkeletonReport& report, SkeletonDiagnostic* failure) noexcept;
 
     Array<Name> names_;
     Array<int32> parents_;

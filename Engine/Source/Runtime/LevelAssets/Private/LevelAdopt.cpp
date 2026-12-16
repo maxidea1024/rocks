@@ -94,9 +94,12 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
         }
     }
 
-    // 편입(등록) 전 콜백이다(40.8절 5 — 리플렉션 밖 데이터를 등록 전에 읽는다).
+    // 편입(등록) 전 콜백이다(40.8절 5 — 리플렉션 밖 데이터를 등록 전에 읽는다). 실패하면 편입하지
+    // 않는다(07-ComponentData.ko.md 7.6절 — root를 놓으면 GC가 회수한다).
     if (loaded.function != nullptr) {
-        loaded.function(loaded.user, root.Handle());
+        if (auto applied = loaded.function(loaded.user, root.Handle()); !applied) {
+            return Result<LevelAdoption>::Failure(applied.Error());
+        }
     }
 
     auto adopted = world.AdoptLevel(Move(root), Move(options));

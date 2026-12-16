@@ -223,7 +223,7 @@ public:
         if (key >= FirstTagKey && key < FirstTagKey + tagCount) {
             out.kind = PropertyGridItemKind::ArrayElement;
             out.arrayIndex = static_cast<uint32>(key - FirstTagKey);
-            out.displayName = "Tag";
+            out.displayName = Loc("Test.PropertyGrid.Tag", "Tag");
             out.readOnly = tagsReadOnly;
             out.fixedCount = tagsFixed;
             out.containerKind = tagsContainer;
@@ -233,73 +233,80 @@ public:
         switch (key) {
         case TransformKey:
             out.kind = PropertyGridItemKind::Category;
-            out.displayName = "Transform";
+            out.displayName = Loc("Test.PropertyGrid.Transform", "Transform");
             return true;
         case RenderingKey:
             out.kind = PropertyGridItemKind::Category;
-            out.displayName = "Rendering";
+            out.displayName = Loc("Test.PropertyGrid.Rendering", "Rendering");
             return true;
         case PhysicsKey:
             out.kind = PropertyGridItemKind::Category;
-            out.displayName = "Physics";
+            out.displayName = Loc("Test.PropertyGrid.Physics", "Physics");
             return true;
         case LightingKey:
             out.kind = PropertyGridItemKind::Category;
-            out.displayName = "Lighting";
+            if (!unnamedRows) {
+                out.displayName = Loc("Test.PropertyGrid.Lighting", "Lighting");
+            }
+
             return true;
         case StrayCategoryKey:
             out.kind = PropertyGridItemKind::Category;
-            out.displayName = "Stray";
+            out.displayName = Loc("Test.PropertyGrid.Stray", "Stray");
             return true;
         case ShadowsGroupKey:
             out.kind = PropertyGridItemKind::Group;
-            out.displayName = "Shadows";
+            out.displayName = Loc("Test.PropertyGrid.Shadows", "Shadows");
             return true;
         case BiasKey:
-            out.displayName = "Bias";
+            out.displayName = Loc("Test.PropertyGrid.Bias", "Bias");
             return true;
         case SoftnessKey:
-            out.displayName = "Softness";
+            out.displayName = Loc("Test.PropertyGrid.Softness", "Softness");
             return true;
         case LocationKey:
-            out.displayName = "Location";
+            out.displayName = Loc("Test.PropertyGrid.Location", "Location");
             out.internalName = "RelativeLocation";
+            out.toolTip = Loc("Test.PropertyGrid.LocationToolTip", "Where the component sits");
             out.valueText = "0 0 0";
             out.valueWidth = locationWidth;
             return true;
         case RotationKey:
-            out.displayName = "Rotation";
+            out.displayName = Loc("Test.PropertyGrid.Rotation", "Rotation");
             out.valueText = "0 90 0";
             out.differsFromDefault = rotationDiffers;
             return true;
         case MobilityKey:
-            out.displayName = "Mobility";
+            out.displayName = Loc("Test.PropertyGrid.Mobility", "Mobility");
             out.advanced = true;
             return true;
         case NotesKey:
-            out.displayName = "Notes";
+            if (!unnamedRows) {
+                out.displayName = Loc("Test.PropertyGrid.Notes", "Notes");
+            }
+
             out.editConditionToggle =
                 notesMixed ? CheckState::Indeterminate : ToCheckState(notesEnabled);
             return true;
         case VisibleKey:
-            out.displayName = "Visible";
+            out.displayName = Loc("Test.PropertyGrid.Visible", "Visible");
             out.readOnly = true;
             return true;
         case TagsKey:
             out.kind = PropertyGridItemKind::ArrayHeader;
             out.containerKind = tagsContainer;
             out.arrayCount = tagCount;
-            out.displayName = "Tags";
+            out.displayName = Loc("Test.PropertyGrid.Tags", "Tags");
             out.readOnly = tagsReadOnly;
             out.fixedCount = tagsFixed;
             out.valueWidth = tagsWidth;
             return true;
         case CastShadowKey:
-            out.displayName = "Cast Shadow";
+            out.displayName = Loc("Test.PropertyGrid.CastShadow", "Cast Shadow");
             out.filterText = "shadow lighting";
             return true;
         case MassKey:
-            out.displayName = "Mass";
+            out.displayName = Loc("Test.PropertyGrid.Mass", "Mass");
             out.advanced = true;
             return true;
         default:
@@ -510,6 +517,8 @@ public:
     bool restoreSaved = false;
     // Lighting 범주를 처음엔 비운다(나중에 자식이 생겨도 처음 펼침을 따르는지 본다).
     bool emptyLighting = false;
+    // Notes 행과 Lighting 범주의 표시 이름을 비워 둔다(기본 PropertyGridText — 빈 이름 행).
+    bool unnamedRows = false;
 
 private:
     void Record(Array<uint64>& list, uint64 key) noexcept {
@@ -527,6 +536,32 @@ MenuRow* FindGridMenuRow(Element& root, StringView label) noexcept {
 
     for (usize i = 0; i < root.ChildCount(); ++i) {
         if (MenuRow* found = FindGridMenuRow(*root.ChildAt(i), label)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// label의 클러스터 가운데 검색 강조 바탕을 가진 것이 있는지다.
+bool GridLabelHighlighted(const TextLabel& label) noexcept {
+    for (const LabelDecoration& mark : label.Decorations()) {
+        if (mark.highlight) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// root 아래에서 툴팁을 가진 첫 요소다.
+Element* FindGridToolTipOwner(Element& root) noexcept {
+    if (root.HasToolTip()) {
+        return &root;
+    }
+
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (Element* found = FindGridToolTipOwner(*root.ChildAt(i))) {
             return found;
         }
     }
@@ -1632,7 +1667,7 @@ TEST(ToolElements_PropertyGridValueWidthRejects) {
 }
 
 // 창 언어(Docs/Design/Localization 9.2c절 LZ2c3c2): 고정 문구(고급 행·행 메뉴)와 배열 머리의
-// 원소 수(plural 서식)가 언어 전환을 따른다. 행 이름은 모델 글자라 그대로다.
+// 원소 수(plural 서식)가 언어 전환을 따른다. 번역이 없는 행 이름은 원문 그대로다.
 TEST(ToolElements_PropertyGridFollowsTheHostLanguage) {
     // 공급자는 Application보다 오래 산다(먼저 선언).
     SystemAllocator providerAllocator;
@@ -1677,6 +1712,147 @@ TEST(ToolElements_PropertyGridFollowsTheHostLanguage) {
     REQUIRE(grid.OpenRowMenu(TransformKey));
     bench.Frame(0);
     CHECK(bench.MenuEntry("Alle einklappen") && !bench.MenuEntry("Collapse All"));
+    bench.app.Shutdown();
+}
+
+// 행 이름·툴팁은 Text라 창 언어를 따른다(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙"):
+// 범주·속성 행 레이블과 접근성 이름이 번역 글자가 되고, 검색은 번역된 이름과 내부 이름으로
+// 찾으며(원문 이름은 더 맞지 않는다), 이름 복사는 지금 언어로 푼 글자를 넣는다(내부 이름이 없으면
+// 표시 이름). 툴팁 글도 그 언어다.
+TEST(ToolElements_PropertyGridNamesFollowTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    Element* transform = grid.RowElement(TransformKey);
+    REQUIRE(transform);
+    CHECK(FindGridLabel(*transform, "Transform"));
+
+    const CatalogEntry entries[] = {{CodeKeyTextId("Test.PropertyGrid.Transform"),
+                                     CodeTextSourceRevision("Transform"), "Transformation"},
+                                    {CodeKeyTextId("Test.PropertyGrid.Location"),
+                                     CodeTextSourceRevision("Location"), "Position"},
+                                    {CodeKeyTextId("Test.PropertyGrid.Rotation"),
+                                     CodeTextSourceRevision("Rotation"), "Drehung"},
+                                    {CodeKeyTextId("Test.PropertyGrid.LocationToolTip"),
+                                     CodeTextSourceRevision("Where the component sits"),
+                                     "Wo die Komponente sitzt"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    bench.Frame(0);
+    transform = grid.RowElement(TransformKey);
+    Element* location = grid.RowElement(LocationKey);
+    REQUIRE(transform && location);
+    CHECK(FindGridLabel(*transform, "Transformation") && !FindGridLabel(*transform, "Transform"));
+    CHECK(FindGridLabel(*location, "Position"));
+    String accessible(allocator);
+    REQUIRE(location->GetAccessibleText(accessible));
+    CHECK(accessible.View() == "Position");
+
+    // 툴팁은 열 때 그 창의 언어로 풀린다.
+    Element* tipped = FindGridToolTipOwner(*location);
+    REQUIRE(tipped);
+    auto tip = tipped->MakeToolTip();
+    REQUIRE(tip);
+    REQUIRE(bench.root->TryAddChild(tip.Value()));
+    bench.Frame(0);
+    CHECK(FindGridLabel(*tip.Value(), "Wo die Komponente sitzt"));
+    REQUIRE(bench.root->RemoveChild(*tip.Value()));
+    bench.Frame(0);
+
+    REQUIRE(grid.SetSearchText("dreh"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(RotationKey) && !grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetSearchText("rotation"));
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(RotationKey));
+    REQUIRE(grid.SetSearchText("RelativeLocation"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey));
+    REQUIRE(grid.SetSearchText(""));
+    bench.Frame(0);
+
+    REQUIRE(grid.OpenRowMenu(LocationKey));
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Copy Display Name"));
+    bench.MenuEntry("Copy Display Name")->Invoke();
+    CHECK(GridClipboard() == "Position");
+    REQUIRE(grid.OpenRowMenu(RotationKey));
+    bench.Frame(0);
+    REQUIRE(bench.MenuEntry("Copy Internal Name"));
+    bench.MenuEntry("Copy Internal Name")->Invoke();
+    CHECK(GridClipboard() == "Drehung");
+    bench.app.Shutdown();
+}
+
+// 검색 중 언어 전환(Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3a): 프레임 시작에 새
+// 언어 이름으로 다시 걸러 옛 언어로 맞은 행이 남지 않고, 다시 바꾸면 돌아온다. 번역된 범주 이름은
+// 강조를 지닌다(다시 셰이핑돼도 남는다).
+TEST(ToolElements_PropertyGridSearchFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    const CatalogEntry entries[] = {{CodeKeyTextId("Test.PropertyGrid.Transform"),
+                                     CodeTextSourceRevision("Transform"), "Transformation"},
+                                    {CodeKeyTextId("Test.PropertyGrid.Location"),
+                                     CodeTextSourceRevision("Location"), "Position"}};
+    const TextContextSnapshot german = MakeTestTextContext("de", Span<const CatalogEntry>(entries));
+    provider.Set(german);
+    bench.Frame(0);
+    REQUIRE(grid.SetSearchText("posi"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey));
+
+    // 바뀐 언어는 배치 중에 알게 되고, 다시 거르기는 다음 프레임 시작이다.
+    provider.Set(TextContextSnapshot::Source());
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(!grid.IsItemVisible(LocationKey));
+    provider.Set(german);
+    bench.Frame(0);
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey));
+
+    REQUIRE(grid.SetViewOptions({.showChildOnCategoryMatch = true}));
+    REQUIRE(grid.SetSearchText("transf"));
+    bench.Frame(0);
+    Element* transform = grid.RowElement(TransformKey);
+    REQUIRE(transform);
+    const TextLabel* name = FindGridLabel(*transform, "Transformation");
+    REQUIRE(name);
+    CHECK(GridLabelHighlighted(*name));
+    bench.app.Shutdown();
+}
+
+// 원본이 이름을 비운 행(기본 PropertyGridText — 무효 Text)도 빈 이름 label로 지어진다(Docs/Design/
+// Localization 6.2절 "LZ5a3 구현 규칙"): 속성 행과 범주 행, 검색은 나머지 글자로 찾는다.
+TEST(ToolElements_PropertyGridBuildsRowsWithoutNames) {
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.source.unnamedRows = true;
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    REQUIRE(grid.SetExpanded(LightingKey, true));
+    bench.Frame(0);
+    Element* notes = grid.RowElement(NotesKey);
+    Element* lighting = grid.RowElement(LightingKey);
+    REQUIRE(notes && lighting);
+    CHECK(FindGridLabel(*notes, "") && FindGridLabel(*lighting, ""));
+    // 접근성 이름이 없으면 자식 글자를 잇는다(Element 기본 — 질의는 실패하지 않는다).
+    String accessible(allocator);
+    CHECK(notes->GetAccessibleText(accessible));
+
+    REQUIRE(grid.SetSearchText("loc"));
+    bench.Frame(0);
+    CHECK(grid.IsItemVisible(LocationKey) && !grid.IsItemVisible(NotesKey));
     bench.app.Shutdown();
 }
 

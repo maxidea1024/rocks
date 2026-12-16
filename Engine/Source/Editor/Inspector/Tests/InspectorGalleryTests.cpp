@@ -1,6 +1,7 @@
 #include "../Private/InspectorGalleryScene.h"
 #include "../Private/InspectorSource.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <InspectorGallery/InspectorGalleryComponent.generated.h>
@@ -33,7 +34,7 @@ ui::PropertyGridItem DescribeRow(const InspectorSource& source, uint64 key) noex
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (DescribeRow(source, source.RootKey(index)).displayName == name) {
+        if (DescribeRow(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }

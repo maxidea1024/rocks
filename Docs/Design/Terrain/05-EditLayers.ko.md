@@ -263,12 +263,14 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
   - **Collapse 결과 항목**(component마다 — UE 선택 렌더 뒤 `SetHeightData`·`SetAlphaData`):
     - 섞는 layer는 i−1과 i 둘뿐이고 둘 다 보이게 켠다(UE `ActiveEditLayers` — 숨긴 layer도 켜고 다른 layer는 끈다). 나머지는 병합과 같다: 각 layer의 alpha·높이 섞기 방식·빼기 표지·weight alpha를 그대로 쓰고 alpha 0 layer는 섞지 않는다(5.3절). 첫 값은 높이 32768·weight 0이다.
     - 높이. 두 layer `TerrainMerge::MergeHeights` 결과를 i−1 높이로 쓴다. i−1의 height alpha 평면은 그대로다(UE `SetHeightData`는 높이만 쓴다).
-    - weight 값. 칠 layer 목록은 두 항목 weight 평면 `layerInfo`의 합집합이고 순서는 병합 처리와 같다(info 칠 layer 표 순, 표에 없으면 AssetId 순). UE는 지형의 모든 대상 layer(`GetTargetLayerNames(true)` — 구멍 포함)를 렌더한다. 두 layer에 평면이 없는 칠 layer는 값이 0이라 쓰지 않으므로 결과가 같다. 각 값은 edit layer 병합까지만 한 16 bit 값이다(최종 정규화 `FinalWeightBlending` 없음 — UE 선택 렌더는 섞기 render target을 바로 읽는다). 이것을 UE `BlitWeightChannelsToUint8`처럼 `w · 255 / 65535`(내림)로 8 bit로 바꾼다. 함수는 새 `TerrainMerge::MergeIntermediateWeights`다(아래).
+    - weight 값. 칠 layer 목록은 두 항목 weight 평면 `layerInfo`의 합집합이고 순서는 병합 처리와 같다(info 칠 layer 표 순, 표에 없으면 AssetId 순). UE는 지형의 모든 대상 layer(`GetTargetLayerNames(true)` — 구멍 포함)를 렌더한다. 두 layer에 평면이 없는 칠 layer는 값이 0이라 쓰지 않으므로 결과가 같다. 각 값은 최종 정규화(`FinalWeightBlending` 칠 layer끼리 합으로 나누기 — 5.3절 3)까지 한 뒤 16 bit로 묶은 값이다(개정 53 정정 — UE 선택 렌더 `PerformSelectiveRenderEditLayersWeightmapsCPU`(`L/Private/LandscapeEditLayers.cpp:6207–6231`)도 `PrepareEditLayersMergeRenderContext`(`:3707–3729`)가 FinalWeightBlending 칠 layer가 있으면 `ULandscapeWeightmapWeightBlendedLayersRenderer`를 붙이고, 이 렌더러는 enable override를 받지 않는다. 읽기는 묶음이 끝난 뒤 `SignalBatchMergeGroupDone` — `LandscapeEditLayerMergeRenderContext.cpp:1168–1177`). 이것을 UE `BlitWeightChannelsToUint8`처럼 `w · 255 / 65535`(내림)로 8 bit로 바꾼다. 병합 처리와 다른 점은 이 마지막 8 bit 변환(반올림 대신 내림)뿐이다. 함수는 새 `TerrainMerge::MergeIntermediateWeights`다(아래).
     - weight 쓰기는 `SetAlphaData` 규칙이다(다른 칠 layer 보정 없음 — `bWeightAdjust`를 받는 오버로드는 비권장이고 그 인자를 버린다). i−1에 있던 평면은 그 자리에서 값만 바꾸고 alpha 평면은 그대로 둔다. 없던 칠 layer는 값에 0이 아닌 것이 있을 때만 평면을 목록 끝에 더한다(칠 목록 순). 그 뒤 값이 모두 0인 평면을 뺀다(alpha 평면이 있는 것은 두다 — 5.5절 쓰기 규칙).
     - i−1의 alpha·높이 섞기 방식·빼기 표지는 바꾸지 않는다(UE와 같다). 그래서 i−1 alpha가 1이 아니면 합친 값에 그 alpha가 한 번 더 곱해지고, 빼기 표지인 칠 layer는 합친 값을 뺀다. 합치기 전과 결과가 달라지는 UE 동작 그대로다(주의만 적는다).
     - 구멍 layer. UE는 구멍 머티리얼이 visibility mask를 쓰지 않는 component에는 구멍 weight를 쓰지 않는다(`IsLandscapeHoleMaterialValid` — `L/Private/Landscape.cpp:1221`). 이 머티리얼 판정은 TN8 칠 쓰기(5.6절)와 함께 더하고, 지금은 늘 쓴다.
   - **Collapse 순서.** 목록 읽기 → 거부(표 순서) → 편집 진입 → 주인 `CanEditTargets` → 묶음 열기 → component마다 i−1·i 항목 찾기(없으면 불변식 위반 Error·`InvalidArgument`) → 결과 항목 만들기 → 기록 byte 셈 → 기록 → 예산 Warning(기록이 모두 성공한 뒤) → `editLayers`에서 i 빼기 → 결과 항목 맞바꾸기와 i 항목 빼기 → i 객체 없애기 → 전체 병합 예약(높이·weight — UE `RequestLayersContentUpdateForceAll`).
     - 결과 항목은 기록 전에 모두 만든다. 할당 실패·섞기 값 없음·병합 입력 오류면 원인 Error와 그 오류이고 아무것도 바꾸지 않는다.
+    - 묶음을 열 때 묶음의 layer 순서가 목록 읽기의 순서(`editLayers`)와 같은지 본다(layer 번호를 두 쪽에 같이 쓴다). 다르면 불변식 위반 Error와 `InvalidArgument`이고 아무것도 바꾸지 않는다(개정 53 — 모든 layer 조작의 묶음 열기에 둔다).
+    - 항목 자리는 `editLayers` 순서와 다를 수 있다(Reorder는 항목을 옮기지 않는다). 기록 자리는 항목 자리다.
     - 결과가 원래 i−1 항목과 같은 component도 바꿔 넣는다(UE도 늘 쓴다. 기록이 component마다 같은 모양이다).
     - 기록 순서: component마다 i−1 `Removed`·`Added`(`added` = 결과 — Clear와 같은 바꿔 넣기), 그다음 component마다 i `Removed`(항목 전체)다. byte 셈은 i−1 두 항목과 i 항목이다.
     - 맞바꾸기는 `editLayers` 빼기 뒤에 한다. 그래서 목록 빼기가 실패하면 아무것도 바뀌지 않았다(받은 기록은 항목이 그대로라 되돌려도 같다 — Delete와 같다). 맞바꾸기와 항목 빼기는 할당이 없다. 묶음을 닫은 뒤 component를 다시 빌려(`World::With`) 하고, 그 자리의 GUID가 다르면 불변식 위반 Error다(호출자 Cancel이 되돌린다).
@@ -279,13 +281,14 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
     - 0번의 보임·alpha·빼기 표지는 바꾸지 않는다(UE와 같다). 그래서 0번이 숨김이면 합친 결과도 숨은 채로 남는다(주의만 적는다).
   - **Collapse All 순서.** 목록 읽기 → 거부 → 편집 진입 → 주인 `CanEditTargets` → 묶음 열기 → component마다 모든 layer 항목 찾기 → 결과 항목 만들기 → 기록 byte 셈 → 기록 → 예산 Warning → `editLayers` 빼기 → 맞바꾸기·항목 빼기 → 객체 없애기 → 전체 병합 예약.
     - 기록 순서: component마다 0번 `Removed`·`Added`, 그다음 위 layer부터(N−1 … 1 — UE 지우기 순) layer마다 component마다 `Removed`다. 자리는 그때 자리다(앞에서 뺀 항목을 셈한다).
-    - `editLayers` 빼기는 `EditObjects` 한 번이다(끝에서부터 1번까지 `PathRemoveElement`). 객체 없애기는 `DestroySubobjects` 한 번이다(위 layer부터).
+    - `editLayers` 빼기는 `EditObjects` 한 번이다(끝에서부터 1번까지 `PathRemoveElement`). 중간 빼기가 실패하면 이미 뺀 handle을 앞에서부터 제자리에 다시 넣고(`PathInsertElement`) 쓰기 결과는 `NotWritten`이다. 그래서 목록 실패면 아무것도 바뀌지 않았다(Collapse와 같다). 다시 넣기도 실패하면 `Partial`과 원인 Error다(호출자 Cancel이 되돌린다 — Reorder 되돌리기와 같은 규칙, 개정 53). 객체 없애기는 `DestroySubobjects` 한 번이다(위 layer부터).
     - 선택 번호 0(UE `SetSelectedEditLayerIndex(0)`)·brush 떼기는 TN6·TN15 몫이다.
-  - **새 병합 함수.** `TerrainMerge::MergeIntermediateWeights(paintLayers, editLayers, vertexCount, output)`(UE `SelectiveRenderEditLayersWeightmaps`). 입력·검사·오류·보이는 layer만 섞기는 `MergeWeights`와 같다. 다른 점은 edit layer 병합까지만 하고, 그 16 bit 값을 `w · 255 / 65535`(내림)로 8 bit에 쓰는 것이다. Collapse는 두 layer를 보이게 넘긴다.
+  - **새 병합 함수.** `TerrainMerge::MergeIntermediateWeights(paintLayers, editLayers, vertexCount, output)`(UE `SelectiveRenderEditLayersWeightmaps`). 입력·검사·오류·보이는 layer만 섞기는 `MergeWeights`와 같다. 최종 정규화까지 같고, 다른 점은 16 bit로 묶은 값을 `w · 255 / 65535`(내림)로 8 bit에 쓰는 것뿐이다(개정 53 정정). Collapse는 두 layer를 보이게 넘긴다.
   - **병합 처리와 나눠 쓰기.** 칠 layer 목록 순서, 섞기 값 찾기(구멍 표지 확인과 Error 포함), component 높이 병합 입력 만들기는 병합 처리(`TerrainWorldMerge`)와 같은 내부 함수다(같은 입력이면 같은 결과).
   - **시험**(12장 — TN2d2a3과 같은 장면):
     - 거부 순서·이유 글(질의는 로그 없음).
-    - Collapse: 숨긴 layer도 켜서 합침, 다른 layer는 섞지 않음, 높이 = 두 layer 직접 병합, weight = 정규화 없는 값의 내림, 구멍 layer, i−1 alpha·빼기 표지 그대로, 0이 된 평면 빼기와 새 평면 끝에 더하기.
+    - Collapse: 숨긴 layer도 켜서 합침, 다른 layer는 섞지 않음, 높이 = 두 layer 직접 병합, weight = 최종 정규화 뒤 값의 내림(FinalWeightBlending 칠 layer 포함 — 정규화 없는 값·반올림과 갈리는 값), 구멍 layer, i−1 alpha·빼기 표지 그대로, 0이 된 평면 빼기와 새 평면 끝에 더하기(병합 순서와 다른 결과 순서).
+    - 항목 자리가 `editLayers` 순서와 다를 때(Reorder 뒤) Collapse·Collapse All 기록 자리와 되돌리기.
     - 기록 순서(바꿔 넣기 뒤 `Removed`)와 되돌리기·다시 적용, 예산 Warning, sink 기록·구조 함수 실패와 목록 쓰기 실패 뒤 바뀐 것 없음, Busy.
     - Collapse All: 결과 = 직접 최종 병합(숨긴 layer 버림), 1번부터 끝까지 빼기·객체 없애기, 합친 뒤 병합 처리 높이 = 합치기 전 병합 높이(정규화 대상이 아닌 칠 layer는 weight도 같다).
 - **Duplicate는 여기서 하지 않는다**(개정 43 — 개정 42 정정). UE 메뉴에 없고, `DuplicateLayerAndMoveBrushes`(8834)는 component·subsection 크기를 바꿔 새 지형을 만드는 경로(`L/Private/LandscapeConfigHelper.cpp:547–551`)와 Resize 도구(`FEdModeLandscape::ChangeComponentSetting` — `LE/Private/LandscapeEdMode.cpp:3702`·`:3902` → `ALandscapeProxy::Import` — `LandscapeEdit.cpp:3768`)만 부른다. 격자 크기만 바꾸기(`ChangeGridSize` — `LandscapeConfigHelper.cpp:478–493`)는 layer를 복제하지 않는다. 그래서 8.5절 Resize 도구 몫이다. Resize는 새 지형을 만드는 구조 생성이라 layer 항목 기록을 쓰지 않는다.

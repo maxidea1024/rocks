@@ -8,19 +8,19 @@
 #include "ClothBackstopConstraint.h"
 #include "ClothBendingElements.h"
 #include "ClothMaxDistanceConstraint.h"
-#include "ClothPressureField.h"
+#include "ClothVelocityField.h"
 #include "ClothSpringConstraints.h"
 #include "ClothTetherConstraints.h"
 
 // solver 안 천 LOD 하나다(Docs/Design/ClothSimulation 9.2.1절 — UE FLODData). 입자 구간과 sim
-// 삼각형 목록(9.2.2절), 구속(9.4절–9.6절), 압력 속도장(9.7절)을 가진다.
+// 삼각형 목록(9.2.2절), 구속(9.4절–9.6절), 속도장(9.7절·12.2절)을 가진다.
 namespace rocks {
 
 struct ClothSolverLod {
     explicit ClothSolverLod(Allocator& allocator) noexcept
         : triangles(allocator), edgeSprings(allocator), bendingSprings(allocator),
           bendingElements(allocator), areas(allocator), animDrive(allocator), tethers(allocator),
-          pressure(allocator) {
+          velocityField(allocator) {
     }
 
     // solver 입자 배열 안 첫 입자 번호와 입자 수(sim 정점 수)다.
@@ -40,8 +40,8 @@ struct ClothSolverLod {
     ClothBackstopConstraint backstop;
     ClothAnimDriveConstraint animDrive;
     ClothTetherConstraints tethers;
-    // 9.7절 압력 속도장이다(구속이 아니라 적분의 힘 — 요소는 triangles 전체).
-    ClothPressureField pressure;
+    // 9.7절·12.2절 속도장(압력·공기역학)이다(구속이 아니라 적분의 힘 — 요소는 triangles 전체).
+    ClothVelocityField velocityField;
 };
 
 } // namespace rocks

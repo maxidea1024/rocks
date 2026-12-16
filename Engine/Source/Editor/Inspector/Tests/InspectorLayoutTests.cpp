@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorClassLayout.h>
 
 // Inspector 클래스 배치 시험이다(Docs/Design/RocksStrata 29장 ST6d 세부 2 — 창 없이): 범주
@@ -62,13 +63,15 @@ void RootNames(const InspectorSource& source, String& out) noexcept {
             CHECK(out.TryAppend(",").IsOk());
         }
 
-        CHECK(out.TryAppend(Describe(source, source.RootKey(index)).displayName).IsOk());
+        CHECK(
+            out.TryAppend(Describe(source, source.RootKey(index)).displayName.text.SourcePattern())
+                .IsOk());
     }
 }
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (Describe(source, source.RootKey(index)).displayName == name) {
+        if (Describe(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }
@@ -157,8 +160,10 @@ TEST(InspectorLayout_PriorityAndHiddenFields) {
     String defaults(fixture.allocator);
     RootNames(source, defaults);
     REQUIRE(source.RootCount() > 2u);
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Behavior"));
-    CHECK(Describe(source, source.RootKey(1)).displayName != StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Behavior"));
+    CHECK(Describe(source, source.RootKey(1)).displayName.text.SourcePattern() !=
+          StringView("Rendering"));
 
     InspectorClassLayouts layouts(fixture.allocator);
     REQUIRE(
@@ -222,18 +227,21 @@ TEST(InspectorLayout_DerivedAppliesAfterParent) {
     REQUIRE(source.SetTargets(fixture.Targets(children)).IsOk());
     CHECK(RootNamed(source, "Child") == 0);
     REQUIRE(source.RootCount() > 0u);
-    CHECK(Describe(source, source.RootKey(source.RootCount() - 1)).displayName ==
-          StringView("Rendering"));
+    CHECK(
+        Describe(source, source.RootKey(source.RootCount() - 1)).displayName.text.SourcePattern() ==
+        StringView("Rendering"));
 
     // 부모 대상에는 파생 배치가 불리지 않는다(Rendering 맨 앞).
     const ObjectHandle parents[] = {probe};
     REQUIRE(source.SetTargets(fixture.Targets(parents)).IsOk());
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Rendering"));
 
     // 섞인 대상의 기준 타입은 공통 조상이라 부모 배치만 불린다.
     const ObjectHandle mixed[] = {child, probe};
     REQUIRE(source.SetTargets(fixture.Targets(mixed)).IsOk());
-    CHECK(Describe(source, source.RootKey(0)).displayName == StringView("Rendering"));
+    CHECK(Describe(source, source.RootKey(0)).displayName.text.SourcePattern() ==
+          StringView("Rendering"));
 }
 
 TEST(InspectorLayout_FailingLayoutIsDiscarded) {

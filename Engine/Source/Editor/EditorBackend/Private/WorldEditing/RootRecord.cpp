@@ -66,15 +66,19 @@ bool RootRecord::Covers(ObjectHandle) const noexcept {
     return false;
 }
 
-Result<void> RootRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
+Result<bool> RootRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
     if (table.IsEnded(actor_)) {
-        return Result<void>::Failure(ErrorCode::Destroyed);
+        return Result<bool>::Failure(ErrorCode::Destroyed);
     }
 
-    actor_ = table.Map(actor_);
-    before_ = table.Map(before_);
-    after_ = table.Map(after_);
-    return Result<void>::Success();
+    const ObjectHandle actor = table.Map(actor_);
+    const ObjectHandle before = table.Map(before_);
+    const ObjectHandle after = table.Map(after_);
+    const bool changed = actor != actor_ || before != before_ || after != after_;
+    actor_ = actor;
+    before_ = before;
+    after_ = after;
+    return Result<bool>::Success(changed);
 }
 
 usize RootRecord::BoxCount() const noexcept {

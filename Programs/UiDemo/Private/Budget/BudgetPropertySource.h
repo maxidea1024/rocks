@@ -50,6 +50,8 @@ private:
     SharedPtr<TextShaper> shaper_;
     // 범주 이름 다음에 속성 이름이 범주 순서로 놓인다.
     Array<String> names_;
+    // names_와 같은 순서의 격자 이름 Text다(Initialize가 한 번 만든다).
+    Array<Text> nameTexts_;
     Array<SpinEntry> spins_;
 };
 

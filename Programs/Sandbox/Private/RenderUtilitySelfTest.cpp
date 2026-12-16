@@ -309,6 +309,9 @@ void CheckPackValues(Device& device, const render::BuiltinResources& pack,
     Check(TextureHolds(device, pack.Texture(BuiltinTexture::PerlinGradient3D),
                        render::PerlinGradient3DTexels(), 1, scratch, "noise gradient 3D"),
           "the builtin noise gradient 3D texture matches the CPU table byte for byte");
+    Check(TextureHolds(device, pack.Texture(BuiltinTexture::BlueNoise2D),
+                       render::BlueNoise2DTexels(), 1, scratch, "blue noise"),
+          "the builtin blue noise texture matches the CPU table byte for byte");
     const float zero[4] = {0, 0, 0, 0};
     const float one[4] = {1, 1, 1, 1};
     const uint32 zeroUint[1] = {0};

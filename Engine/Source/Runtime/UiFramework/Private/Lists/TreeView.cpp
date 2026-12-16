@@ -71,12 +71,32 @@ void TreeView::Refresh() noexcept {
     ListView::Refresh();
 }
 
+void TreeView::RefreshItems() noexcept {
+    // Refresh와 같다 — 배치 중이면 ListView가 미루고 그때 다시 부른다.
+    if (!IsArranging()) {
+        hierarchyDirty_ = true;
+    }
+
+    ListView::RefreshItems();
+}
+
 uint32 TreeView::ItemCount() const noexcept {
     return static_cast<uint32>(visible_.Size());
 }
 
 TableItem TreeView::ItemAt(uint32 index) const noexcept {
     return visible_[index];
+}
+
+Optional<uint32> TreeView::LocateItem(uint64 key) const noexcept {
+    // 펼친 행 목록을 훑는다(원본의 뿌리 번호가 아니다).
+    for (usize i = 0; i < visible_.Size(); ++i) {
+        if (visible_[i].key == key) {
+            return static_cast<uint32>(i);
+        }
+    }
+
+    return {};
 }
 
 Result<void> TreeView::PrepareItems() noexcept {

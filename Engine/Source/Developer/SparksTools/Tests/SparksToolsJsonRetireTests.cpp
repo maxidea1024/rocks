@@ -304,6 +304,7 @@ TEST(SparksTools_JsonCheckWritesDiagnosticLines) {
     CHECK(result.Text("command") == "check");
     CHECK(result.Number("diagnostics") == 2);
     CHECK(result.Number("modules") == 2);
+    CHECK(result.Number("exit") == ExitFailure);
     CHECK(!result.Has("written"));
     CHECK(!result.Has("issued"));
 
@@ -314,6 +315,32 @@ TEST(SparksTools_JsonCheckWritesDiagnosticLines) {
     CHECK(scene.Run(textArguments, text) == ExitFailure);
     CHECK(text.output.View().StartsWith(scene.shown.View()));
     CHECK(text.output.View().EndsWith("2 errors in 2 modules\n", StringComparison::CaseSensitive));
+}
+
+// 진단 없이 본문에서 끝난 실패(출력 폴더 잠금)도 result를 쓰고, 그 exit가 1이다(ScriptRuntime
+// 36장 32.120절 M1 — 진단 수로는 성공과 가를 수 없다).
+TEST(SparksTools_JsonBuildResultCarriesTheExitCode) {
+    SystemAllocator allocator;
+    RetireScene scene(allocator);
+    REQUIRE(scene.Prepare());
+    REQUIRE(scene.temp.Write("Out/Modules/.lock", ""));
+    // 잠금은 관리 출력(`--program`)일 때만 잡는다.
+    const String out = scene.temp.PathOf("Out/Modules");
+    const String program = scene.temp.PathOf("Out/Program.sparkprogram.json");
+    const StringView arguments[] = {
+        "build",    "--json",    "--schema",     scene.schema.View(), "--out",
+        out.View(), "--program", program.View(), scene.folder.View()};
+    BufferOutput output(allocator);
+    CHECK(scene.Run(arguments, output) == ExitFailure);
+    CHECK(output.error.View().Contains("another Sparks compile is using the folder"));
+    const Array<StringView> lines = SplitLines(allocator, output.output.View());
+    REQUIRE(!lines.IsEmpty());
+    const JsonLine result(allocator, lines[lines.Size() - 1]);
+    REQUIRE(result.Parsed());
+    CHECK(result.Text("kind") == "result");
+    CHECK(result.Text("command") == "build");
+    CHECK(result.Number("diagnostics") == 0);
+    CHECK(result.Number("exit") == ExitFailure);
 }
 
 TEST(SparksTools_JsonBuildReportsWritesAndProgram) {
@@ -343,6 +370,7 @@ TEST(SparksTools_JsonBuildReportsWritesAndProgram) {
         CHECK(result.Text("command") == "build");
         CHECK(result.Number("diagnostics") == 0);
         CHECK(result.Number("modules") == 1);
+        CHECK(result.Number("exit") == ExitSuccess);
         CHECK(result.Number("written") == (round == 0 ? 1 : 0));
         CHECK(result.Text("program") ==
               (round == 0 ? StringView("changed") : StringView("unchanged")));
@@ -484,6 +512,7 @@ TEST(SparksTools_IdsRetireJsonResult) {
     const JsonLine result(allocator, lines[5]);
     CHECK(result.Text("command") == "ids");
     CHECK(result.Number("diagnostics") == 0);
+    CHECK(result.Number("exit") == ExitSuccess);
     CHECK(result.Number("issued") == 0);
     CHECK(result.Number("renamed") == 0);
     CHECK(result.Number("retired") == 1);

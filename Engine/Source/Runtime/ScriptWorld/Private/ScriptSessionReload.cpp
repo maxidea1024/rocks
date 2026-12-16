@@ -56,11 +56,13 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
     // 공유 reload가 비우거나 다시 할당한다). 편집 World에서 아직 drain하지 않은 앞 묶음을 덮으면
     // 원인을 남기고 다음 drain을 incomplete로 둔다(32.118절 S1 — 두 묶음의 사슬은 한 대응표로 풀
     // 수 없다).
-    const bool dropped =
+    // 앞 표시는 이어받는다(runtime을 돌지 않은 거부가 묶음을 비운 뒤 다음 적용이 와도 — 32.119절).
+    const bool overwrites =
         reloadUndrained_ && world_ != nullptr && world_->Kind() == WorldKind::Editor;
+    const bool dropped = editDropped_ || overwrites;
     ClearReloadRegeneration();
-    if (dropped) {
-        editDropped_ = true;
+    editDropped_ = dropped;
+    if (overwrites) {
         Log::Error(LogScriptSessionReload,
                    "A Sparks reload replaced the edit changes of an earlier reload before the "
                    "editor drained them; the next drain is incomplete");

@@ -539,7 +539,7 @@ int32 RunCommand(Allocator& allocator, platform::FileSystem& files,
     if (parsed.json) {
         StringBuilder<OutputInlineBytes> json(allocator);
         if (!detail::AppendJsonDiagnostics(json, context) ||
-            !detail::AppendJsonResult(json, context) || !output.WriteOutput(json.View())) {
+            !detail::AppendJsonResult(json, context, code) || !output.WriteOutput(json.View())) {
             return ExitError;
         }
 

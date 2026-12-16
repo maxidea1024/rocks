@@ -2,6 +2,8 @@
 
 #include <RenderBase/LcgFractionStream.h>
 
+#include "BlueNoiseTable.h"
+
 // noise 시스템 텍스처 표다(Docs/Design/RenderBase 11.5절 4–6항). 두 표는 컴파일 때 만든다.
 namespace rocks::render {
 
@@ -159,6 +161,18 @@ graphics::TextureDesc PerlinGradient2DDesc() noexcept {
 graphics::TextureDesc PerlinGradient3DDesc() noexcept {
     return NoiseDesc(graphics::TextureDimension::Texture3D, PerlinGradient3DExtent,
                      graphics::Filter::Bilinear);
+}
+
+Span<const uint8> BlueNoise2DTexels() noexcept {
+    static_assert(sizeof(detail::BlueNoise2DTable) == BlueNoise2DBytes);
+    return Span<const uint8>(detail::BlueNoise2DTable, BlueNoise2DBytes);
+}
+
+graphics::TextureDesc BlueNoise2DDesc() noexcept {
+    graphics::TextureDesc desc = NoiseDesc(graphics::TextureDimension::Texture2D, BlueNoise2DExtent,
+                                           graphics::Filter::Point);
+    desc.format = graphics::PixelFormat::R8Unorm;
+    return desc;
 }
 
 } // namespace rocks::render

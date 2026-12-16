@@ -956,15 +956,24 @@ TEST(LevelCook_ComponentDataRefusals) {
         editor->componentData[row].data = saved;
     }
 
-    // 표 위반: 두 행이 같은 키다(detail NoRow, Error 로그 하나).
+    // 표 위반: 두 행이 같은 키다(detail NoRow, Error 로그 하나). entity Guid는 실행마다 달라 Actor
+    // 둘의 행 순서가 바뀌므로 같은 entity의 이웃 행 둘을 찾는다.
     {
         LevelAsset* editor = scene.Editor();
         REQUIRE(editor != nullptr && editor->componentData.Size() > 1);
+        usize pair = editor->componentData.Size();
+        for (usize index = 0; index + 1 < editor->componentData.Size(); ++index) {
+            if (pair == editor->componentData.Size() &&
+                editor->componentData[index].entity == editor->componentData[index + 1].entity) {
+                pair = index;
+            }
+        }
+
+        REQUIRE(pair + 1 < editor->componentData.Size());
         String saved(scene.env.allocator);
-        REQUIRE(saved.TryAssign(editor->componentData[1].subPath.View()));
-        REQUIRE(editor->componentData[0].entity == editor->componentData[1].entity);
-        REQUIRE(
-            editor->componentData[1].subPath.TryAssign(editor->componentData[0].subPath.View()));
+        REQUIRE(saved.TryAssign(editor->componentData[pair + 1].subPath.View()));
+        REQUIRE(editor->componentData[pair + 1].subPath.TryAssign(
+            editor->componentData[pair].subPath.View()));
         logs.Reset();
         ComponentCookOut out(scene.env.allocator);
         CHECK(!scene.Cook(processor, out, true, CookBulkCodec::Zstd, nullptr));
@@ -974,7 +983,7 @@ TEST(LevelCook_ComponentDataRefusals) {
         CHECK(logs.errors.count == 1);
         editor = scene.Editor();
         REQUIRE(editor != nullptr);
-        REQUIRE(editor->componentData[1].subPath.TryAssign(saved.View()));
+        REQUIRE(editor->componentData[pair + 1].subPath.TryAssign(saved.View()));
     }
 
     // 고친 값을 되돌리면 다시 쿠킹된다.

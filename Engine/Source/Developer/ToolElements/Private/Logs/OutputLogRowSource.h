@@ -27,8 +27,12 @@ public:
 
     uint32 RootCount() const noexcept override;
     uint64 RootKey(uint32 index) const noexcept override;
+    Optional<uint32> FindRootIndex(uint64 key) const noexcept override;
     Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override;
     Result<void> BindRow(Element& row, TableItem item) noexcept override;
+    // 행 글자·색은 줄 키로 정해진다 — 같은 키면 목록 번호만 바뀐 것이라 다시 묶지 않는다(앞 줄이
+    // 빠질 때 남은 행이 셰이핑을 다시 하지 않는다, 50.6절).
+    Result<void> UpdateRow(Element& row, TableItem previous, TableItem item) noexcept override;
 
 private:
     OutputLog& owner_;

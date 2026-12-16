@@ -6,6 +6,7 @@
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/StringBuilder.h>
 #include <Inspector/InspectorClassLayout.h>
+#include <Localization/Loc.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorCategories.h>
 #include <Object/EditorDisplayText.h>
@@ -32,7 +33,9 @@ constexpr StringView SectionMemberSeparator = ".";
 // (29.4절 2 — "{Count} more elements").
 constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
 constexpr StringView MorePersistName = "more";
-constexpr StringView MoreElementsSuffix = " more elements";
+// 남은 원소 수 행의 표시 문구다(Docs/Design/Localization 6.2절 LZ5a3b1).
+constexpr TextLiteral MoreElementsText = Loc(
+    "Inspector.Rows.MoreElements", "{Count, plural, one {# more element} other {# more elements}}");
 
 StringView BuilderTextView(Span<const char> text) noexcept {
     return StringView(text.Data(), text.Size());
@@ -374,6 +377,8 @@ struct InspectorBuilder::Entry {
     StructView fieldStruct{};
     Frame frame{};
     String category;
+    // category가 선언 타입 표시 이름 범주이면 그 타입이다(범주 행 Text — TypeDisplayName).
+    const TypeSchema* categoryType = nullptr;
 };
 
 Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
@@ -383,6 +388,18 @@ Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
     ancestors_.Clear();
     if (!built) {
         table_.Clear();
+        return built;
+    }
+
+    // 모든 마디는 만들 때 이름 Text를 받는다(LZ5a3b1). 빠진 마디는 짓기 코드의 잘못이다 — 원문
+    // 글자로 대신하지 않고 짓기를 실패시킨다.
+    for (const InspectorNode& node : table_.nodes) {
+        if (!node.nameText.IsValid()) {
+            Log::Error(LogInspector, "The Inspector built a row without a name text ({Name})",
+                       node.displayName.View());
+            table_.Clear();
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
 
     return built;
@@ -417,14 +434,15 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
             continue;
         }
 
-        if (auto named = CategoryOf(field, category); !named) {
-            return named;
+        auto named = CategoryOf(field, category);
+        if (!named) {
+            return Result<void>::Failure(named.Error());
         }
 
         const RuntimeFieldOps* ops = base.FieldOps(index);
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
         if (auto collected = CollectEntry(field, schema, base.FieldStruct(index), frame,
-                                          category.View(), entries);
+                                          category.View(), named.Value(), entries);
             !collected) {
             return collected;
         }
@@ -533,23 +551,83 @@ Result<void> InspectorBuilder::CollectAncestors(const TypeLease& base) noexcept 
     return Result<void>::Success();
 }
 
-Result<void> InspectorBuilder::CategoryOf(const FieldSchema& field, String& out) noexcept {
+Result<const TypeSchema*> InspectorBuilder::CategoryOf(const FieldSchema& field,
+                                                       String& out) noexcept {
     const StringView text = FieldCategorySource(field);
     if (!text.IsEmpty()) {
-        return out.TryAssign(text);
+        if (auto assigned = out.TryAssign(text); !assigned) {
+            return Result<const TypeSchema*>::Failure(assigned.Error());
+        }
+
+        return Result<const TypeSchema*>::Success(nullptr);
     }
 
     // 범주가 없으면 선언한 타입(그 필드를 가진 가장 먼 조상)의 표시 이름이다.
-    const TypeLease* declaring = &ancestors_[0];
-    for (usize index = 1; index < ancestors_.Size(); ++index) {
+    const TypeSchema& declaring = DeclaringAncestor(field, 0);
+    if (auto named = TypeDisplayNameSource(declaring, out); !named) {
+        return Result<const TypeSchema*>::Failure(named.Error());
+    }
+
+    return Result<const TypeSchema*>::Success(&declaring);
+}
+
+const TypeSchema& InspectorBuilder::DeclaringAncestor(const FieldSchema& field,
+                                                      usize from) const noexcept {
+    const TypeSchema* declaring = &ancestors_[from].Schema();
+    for (usize index = from + 1; index < ancestors_.Size(); ++index) {
         if (ancestors_[index].FieldIndex(field.id) == TypeLease::NoField) {
             break;
         }
 
-        declaring = &ancestors_[index];
+        declaring = &ancestors_[index].Schema();
     }
 
-    return TypeDisplayNameSource(declaring->Schema(), out);
+    return *declaring;
+}
+
+Result<void> InspectorBuilder::FillFieldTexts(InspectorNode& node, const FieldSchema& field,
+                                              const TypeSchema& owner) noexcept {
+    // 상속 필드는 그 필드를 가진 가장 먼 조상이 선언 타입이다(파생마다 id가 달라지지 않게 —
+    // 수집기 GatherMetadataTexts와 같은 타입). 기준 클래스 사슬은 쥔 조상 lease로 찾는다.
+    const TypeSchema* declaring = &owner;
+    TypeLease held;
+    usize ancestor = 0;
+    while (ancestor < ancestors_.Size() && &ancestors_[ancestor].Schema() != &owner) {
+        ++ancestor;
+    }
+
+    if (ancestor < ancestors_.Size()) {
+        declaring = &DeclaringAncestor(field, ancestor);
+    } else {
+        // struct 멤버(펼침·FlattenStruct·객체 구획·InstancedStruct)는 기반 struct 사슬을 연다.
+        while (declaring->baseType != TypeId{}) {
+            auto base = types_.AcquireValueType(declaring->baseType, TypeKind::Struct);
+            if (!base) {
+                return Result<void>::Failure(base.Error());
+            }
+
+            if (base.Value().FieldIndex(field.id) == TypeLease::NoField) {
+                break;
+            }
+
+            held = Move(base.Value());
+            declaring = &held.Schema();
+        }
+    }
+
+    auto name = FieldDisplayName(*declaring, field);
+    if (!name) {
+        return Result<void>::Failure(name.Error());
+    }
+
+    auto help = FieldHelp(*declaring, field);
+    if (!help) {
+        return Result<void>::Failure(help.Error());
+    }
+
+    node.nameText = Move(name.Value());
+    node.toolTipText = Move(help.Value());
+    return Result<void>::Success();
 }
 
 Result<void> InspectorBuilder::ClassOrder(const TypeLease& base,
@@ -587,7 +665,8 @@ bool InspectorBuilder::Shown(const FieldSchema& field, const Frame& frame) const
 
 Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const TypeSchema& owner,
                                             StructView fieldStruct, Frame frame,
-                                            StringView category, Array<Entry>& entries) noexcept {
+                                            StringView category, const TypeSchema* categoryType,
+                                            Array<Entry>& entries) noexcept {
     const bool instanced = field.value.kind == ValueKind::InstancedStruct;
     const bool flatten = (field.value.kind == ValueKind::Struct || instanced) &&
                          HasFlag(field.editor->flags, FieldEditFlags::FlattenStruct);
@@ -600,7 +679,8 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
                     .owner = &owner,
                     .fieldStruct = fieldStruct,
                     .frame = frame,
-                    .category = String(allocator_)};
+                    .category = String(allocator_),
+                    .categoryType = categoryType};
         if (auto named = entry.category.TryAssign(category); !named) {
             return named;
         }
@@ -681,10 +761,11 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
         }
 
         const StringView own = FieldCategorySource(member);
-        const StringView memberCategory =
-            own.IsEmpty() || own == structName.View() ? category : own;
-        if (auto collected = CollectEntry(member, schema, fieldStruct.FieldStruct(index), frame,
-                                          memberCategory, entries);
+        const bool inherits = own.IsEmpty() || own == structName.View();
+        const StringView memberCategory = inherits ? category : own;
+        if (auto collected =
+                CollectEntry(member, schema, fieldStruct.FieldStruct(index), frame, memberCategory,
+                             inherits ? categoryType : nullptr, entries);
             !collected) {
             return collected;
         }
@@ -750,7 +831,20 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
     }
 
     {
+        // 범주 행 Text: 범주 없는 필드의 범주(선언 타입 표시 이름)는 TypeDisplayName, 그 밖은
+        // CategoryText(맨 위 조각)다. 같은 맨 위 범주의 첫 항목이 정한다(LZ5a3b1).
+        const TypeSchema* categoryType = nullptr;
+        if (!order.IsEmpty()) {
+            categoryType = entries[order[0]].categoryType;
+        }
+
+        auto heading = categoryType != nullptr ? TypeDisplayName(*categoryType) : CategoryText(top);
+        if (!heading) {
+            return Result<void>::Failure(heading.Error());
+        }
+
         InspectorNode& node = table_.nodes[category.Value()];
+        node.nameText = Move(heading.Value());
         if (auto named = node.displayName.TryAssign(top); !named) {
             return named;
         }
@@ -831,6 +925,7 @@ Result<void> InspectorBuilder::AddSections(StringView top, uint32 category) noex
             InspectorNode& node = table_.nodes[first];
             node.sectionRow = true;
             node.keepsRatio = row.keepsRatio;
+            node.nameText = row.text.Clone();
             auto named = node.displayName.TryAssign(row.name);
             if (named) {
                 // "{기준 타입}/{범주}/{field}.{member}"다(대상 필드 행과 겹치지 않는다).
@@ -888,8 +983,15 @@ Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView pat
                 return added;
             }
 
+            // 묶음 행 Text는 그 묶음까지의 경로 Text다(LZ5a3b1 — "Behavior|Limits").
+            auto heading = CategoryText(prefix);
+            if (!heading) {
+                return Result<uint32>::Failure(heading.Error());
+            }
+
             found = added.Value();
             InspectorNode& node = table_.nodes[found];
+            node.nameText = Move(heading.Value());
             if (auto named = node.displayName.TryAssign(segment); !named) {
                 return Result<uint32>::Failure(named.Error());
             }
@@ -1004,11 +1106,14 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
     node.internalName = BuilderTextView(EffectiveToolName(field));
-    node.toolTip = FieldHelpSource(field);
     node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
     node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter);
     if (auto named = FieldDisplayNameSource(field, node.displayName); !named) {
         return named;
+    }
+
+    if (auto texts = FillFieldTexts(node, field, owner); !texts) {
+        return texts;
     }
 
     // persistId는 "타입 도구 이름/범주 경로/필드/멤버…"다(29.4절 2).
@@ -1173,6 +1278,15 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
             done = KeyText(keyType, frame.keys[savedKeys], text);
         }
 
+        // 원소 행 이름은 값 글자다(번호·Map 키 — 번역하지 않는다, LZ5a3b1).
+        if (done) {
+            InspectorNode& node = table_.nodes[added.Value()];
+            node.nameText = Text::FromValue(node.displayName.View());
+            if (!node.nameText.IsValid()) {
+                done = Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+        }
+
         if (done && structElement) {
             done = AddMembers(elementStruct, added.Value(), frame);
         } else if (done && instancedElement) {
@@ -1202,12 +1316,9 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
     more.value = head.field->element;
     more.count = count - shown;
     more.readOnly = true;
-    if (auto named = AppendIndex(more.displayName, more.count); !named) {
-        return named;
-    }
-
-    if (auto named = more.displayName.TryAppend(MoreElementsSuffix); !named) {
-        return named;
+    more.nameText = MoreElementsText.Format({{"Count", static_cast<int64>(more.count)}});
+    if (!more.nameText.IsValid()) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     return AssignJoined(more.persistId, head.persistId.View(), PersistSeparator, MorePersistName);
@@ -1226,7 +1337,7 @@ Result<void> InspectorBuilder::FillElementNode(uint32 index, uint32 container, u
     node.value = head.field->element;
     node.element = element;
     node.internalName = head.internalName;
-    node.toolTip = head.toolTip;
+    node.toolTipText = head.toolTipText.Clone();
     node.readOnly = head.readOnly;
     if (auto named = AppendIndex(node.displayName, element); !named) {
         return named;

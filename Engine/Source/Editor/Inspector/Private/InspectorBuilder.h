@@ -49,10 +49,12 @@ struct InspectorQueries {
     void* user = nullptr;
 };
 
-// 원본이 확인한 객체 구획 행이다: 구획 struct의 멤버 번호와 행 이름, 비율 행(29장 ST6d2c2).
+// 원본이 확인한 객체 구획 행이다: 구획 struct의 멤버 번호와 행 이름(원문 name — 정적 저장소,
+// 표시 text — 레이아웃 Loc의 Text), 비율 행(29장 ST6d2c2).
 struct InspectorBuildSectionRow {
     uint32 member = 0;
     StringView name{};
+    Text text{};
     bool keepsRatio = false;
 };
 
@@ -94,7 +96,8 @@ public:
     }
 
     // base(클래스 lease)로 표를 다시 짓는다. 마디가 InspectorMaxNodes에 이르면 그 뒤 마디를 만들지
-    // 않고 Truncated()가 참이다. 오류: 조상 타입 조회 오류, 할당 실패(OutOfMemory — 표는 비워진다).
+    // 않고 Truncated()가 참이다. 오류(표는 비워진다): 조상 타입 조회 오류, 행 이름·도움말 Text 오류
+    // (메타데이터 Text·CategoryText), 할당 실패(OutOfMemory).
     Result<void> Build(const TypeLease& base) noexcept;
 
     bool Truncated() const noexcept {
@@ -140,10 +143,21 @@ private:
     Result<void> ClassOrder(const TypeLease& base, Array<uint32>& order) const noexcept;
     // field(노출 규칙과 보임 질의 — 29장 ST6c1 세부 3)를 frame 자리에 보이는지다.
     bool Shown(const FieldSchema& field, const Frame& frame) const noexcept;
+    // categoryType은 category가 선언 타입 표시 이름 범주(범주 없는 필드)일 때 그 타입이고(그때 범주
+    // 행 Text가 TypeDisplayName이다) 아니면 null이다.
     Result<void> CollectEntry(const FieldSchema& field, const TypeSchema& owner,
                               StructView fieldStruct, Frame frame, StringView category,
-                              Array<Entry>& entries) noexcept;
-    Result<void> CategoryOf(const FieldSchema& field, String& out) noexcept;
+                              const TypeSchema* categoryType, Array<Entry>& entries) noexcept;
+    // field의 범주 경로를 out에 둔다. 범주가 없으면 선언 타입 표시 이름이고 그 타입을 돌려준다
+    // (있으면 null).
+    Result<const TypeSchema*> CategoryOf(const FieldSchema& field, String& out) noexcept;
+    // field를 가진 가장 먼 조상(owner가 기준 클래스 사슬이면 조상 lease, struct면 기반 struct
+    // 사슬)의 표시 이름·도움말 Text를 node에 둔다(수집기와 같은 선언 타입 id).
+    Result<void> FillFieldTexts(InspectorNode& node, const FieldSchema& field,
+                                const TypeSchema& owner) noexcept;
+    // 조상 lease ancestors_[from]부터 위로 field를 가진 가장 먼 조상 스키마다(from은 field를
+    // 가진다).
+    const TypeSchema& DeclaringAncestor(const FieldSchema& field, usize from) const noexcept;
     bool CategoryHidden(StringView category) const noexcept;
     Result<void> AddCategoryFields(StringView top, Span<const Entry> entries) noexcept;
     // 범주 마디 category 맨 위에 top 범주의 객체 구획 행을 짓는다.

@@ -245,11 +245,21 @@ uint8 UeBlitWeightToUint8(uint16 packed) noexcept {
     return static_cast<uint8>(static_cast<uint32>(packed) * 255u / 65535u);
 }
 
-// 참조 구동: UE C++가 정하는 표지·섞기 방식(5.3절 3)과 셰이더 세 단계를 정점 하나에 돌린다.
-// final이 거짓이면 edit layer 병합까지만 하고 선택 렌더 읽기(UeBlitWeightToUint8)로 쓴다.
+// 참조 구동이 8 bit를 쓰는 방식이다.
+enum class ReferenceWeightOutput : uint8 {
+    // PackWeightmapPS(반올림 — 병합 처리).
+    Packed,
+    // 선택 렌더 읽기 BlitWeightChannelsToUint8(내림 — Collapse).
+    Blit,
+};
+
+// 참조 구동: UE C++가 정하는 표지·섞기 방식(5.3절 3)과 셰이더 세 단계를 정점 하나에 돌린다. 최종
+// 정규화(PerformFinalWeightBlendingPS)는 두 방식 모두 한다(UE 선택 렌더도 weight-blended 렌더러를
+// 붙인다 — LandscapeEditLayers.cpp:3707–3729). 8 bit 쓰기만 output을 따른다.
 void ReferenceMergeVertex(Span<const TerrainPaintLayerBlend> paintLayers,
                           Span<const TerrainWeightMergeLayer> editLayers, usize vertex,
-                          uint8* outBytes, bool final = true) noexcept {
+                          uint8* outBytes,
+                          ReferenceWeightOutput output = ReferenceWeightOutput::Packed) noexcept {
     REQUIRE(paintLayers.Size() <= MaxReferenceLayers);
     const uint32 count = static_cast<uint32>(paintLayers.Size());
     UeTargetLayerInfo infos[MaxReferenceLayers];
@@ -320,20 +330,14 @@ void ReferenceMergeVertex(Span<const TerrainPaintLayerBlend> paintLayers,
         }
     }
 
-    if (!final) {
-        for (uint32 index = 0; index < count; ++index) {
-            outBytes[index] = UeBlitWeightToUint8(previous[index]);
-        }
-
-        return;
-    }
-
     for (uint32 index = 0; index < count; ++index) {
         next[index] = UeFinalWeightBlending(index, count, infos, previous);
     }
 
     for (uint32 index = 0; index < count; ++index) {
-        outBytes[index] = UePackWeightmapChannel(next[index]);
+        outBytes[index] = output == ReferenceWeightOutput::Packed
+                              ? UePackWeightmapChannel(next[index])
+                              : UeBlitWeightToUint8(next[index]);
     }
 }
 
@@ -666,7 +670,7 @@ TEST(TerrainTools_WeightAlphaBlendFlags) {
 // 무작위 칠 layer(섞기 방식·묶음·구멍)와 edit layer(방식·alpha 평면·alpha·보임)를 UE 식 참조
 // 계산과 정점마다 비교한다. 둘째 단계(묶음 안 특이 섞기)도 지난다. 정점 수는 병합의 정점
 // 덩이(256개) 셋에 걸치고 마지막 덩이가 덜 차게 잡는다(덩이 경계·평면 위치).
-void CheckWeightsMatchReference(bool final) noexcept {
+void CheckWeightsMatchReference(ReferenceWeightOutput kind) noexcept {
     constexpr usize VertexCount = 600;
     constexpr usize PaintCount = 6;
     constexpr usize LayerCount = 4;
@@ -720,12 +724,13 @@ void CheckWeightsMatchReference(bool final) noexcept {
 
         const Span<const TerrainPaintLayerBlend> blendView(blends);
         const Span<const TerrainWeightMergeLayer> layerView(layers);
-        REQUIRE(final ? TerrainMerge::MergeWeights(blendView, layerView, VertexCount, output.View())
-                      : TerrainMerge::MergeIntermediateWeights(blendView, layerView, VertexCount,
-                                                               output.View()));
+        REQUIRE(kind == ReferenceWeightOutput::Packed
+                    ? TerrainMerge::MergeWeights(blendView, layerView, VertexCount, output.View())
+                    : TerrainMerge::MergeIntermediateWeights(blendView, layerView, VertexCount,
+                                                             output.View()));
         for (usize vertex = 0; vertex < VertexCount; ++vertex) {
             uint8 expected[PaintCount] = {};
-            ReferenceMergeVertex(blendView, layerView, vertex, expected, final);
+            ReferenceMergeVertex(blendView, layerView, vertex, expected, kind);
             for (usize paint = 0; paint < PaintCount; ++paint) {
                 if (output[paint * VertexCount + vertex] != expected[paint]) {
                     CHECK(output[paint * VertexCount + vertex] == expected[paint]);
@@ -737,36 +742,44 @@ void CheckWeightsMatchReference(bool final) noexcept {
 }
 
 TEST(TerrainTools_WeightsMatchReference) {
-    CheckWeightsMatchReference(true);
+    CheckWeightsMatchReference(ReferenceWeightOutput::Packed);
 }
 
-// 중간 병합(Collapse — 5.5절 TN2d2b2)은 edit layer 병합까지만 한 16 bit 값의 내림이다: UE 선택
-// 렌더와 같고, 최종 정규화가 없으며 반올림하지 않는다.
+// 중간 병합(Collapse — 5.5절 TN2d2b2)은 UE 선택 렌더와 같다: 최종 정규화까지 한 16 bit 값을
+// 반올림 대신 내림으로 8 bit에 쓴다.
 TEST(TerrainTools_IntermediateWeightsMatchReference) {
-    CheckWeightsMatchReference(false);
+    CheckWeightsMatchReference(ReferenceWeightOutput::Blit);
 
-    const TerrainPaintLayerBlend blends[2] = {
+    // grass·rock은 FinalWeightBlending, sand는 섞기 없음이다.
+    const TerrainPaintLayerBlend blends[3] = {
         MakeBlend(TerrainLayerBlendMethod::FinalWeightBlending),
-        MakeBlend(TerrainLayerBlendMethod::FinalWeightBlending)};
+        MakeBlend(TerrainLayerBlendMethod::FinalWeightBlending),
+        MakeBlend(TerrainLayerBlendMethod::None)};
     const uint8 grass[1] = {200};
-    const uint8 rock[1] = {100};
-    TerrainWeightMergePlane planes[2];
+    const uint8 rock[1] = {50};
+    const uint8 sand[1] = {100};
+    TerrainWeightMergePlane planes[3];
     planes[0].weights = Span<const uint8>(grass);
     planes[1].weights = Span<const uint8>(rock);
+    planes[2].weights = Span<const uint8>(sand);
     TerrainWeightMergeLayer layers[1];
     layers[0].planes = Span<const TerrainWeightMergePlane>(planes);
-    // 100 · 257 · 0.316 = 8121.2 → 8121 → 31.6: 내림 31(최종 쓰기의 반올림이면 32).
+    // edit layer 병합: grass 200 · 257 · 0.316 → 16242, rock 50 → 4061, sand 100 → 8121.
     layers[0].alpha = 0.316f;
-    uint8 out[2] = {};
+    uint8 out[3] = {};
     REQUIRE(TerrainMerge::MergeIntermediateWeights(Span<const TerrainPaintLayerBlend>(blends),
                                                    Span<const TerrainWeightMergeLayer>(layers), 1,
                                                    Span<uint8>(out)));
-    // 200 · 257 · 0.316 = 16242.4 → 16242 → 63.2: 정규화(합 1)하지 않는다.
-    CHECK(out[0] == 63);
-    CHECK(out[1] == 31);
+    // 정규화: grass·rock을 합으로 나눠 52427·13108 → 내림 203·51(정규화 없으면 63·15). sand는
+    // 정규화하지 않아 8121 → 내림 31.
+    CHECK(out[0] == 203);
+    CHECK(out[1] == 51);
+    CHECK(out[2] == 31);
+    // 최종 쓰기는 같은 16 bit 값의 반올림이다.
     REQUIRE(MergeSingleVertex(blends, layers, out));
-    CHECK(out[0] == 170);
-    CHECK(out[1] == 85);
+    CHECK(out[0] == 204);
+    CHECK(out[1] == 51);
+    CHECK(out[2] == 32);
 }
 
 TEST(TerrainTools_WeightsRejectInvalidArguments) {
