@@ -10,6 +10,9 @@ namespace Rocks.Build.Cli;
 /// <item><c>Tool</c>: SparksCli 실행 파일. <c>EngineSchema</c>: 그 빌드 변형의 엔진 binding schema 폴더.</item>
 /// <item><c>EditorSave</c>: 편집기 저장 경로(<c>sparks</c> 명령)면 참이다. 게임 schema 폴더가 없으면 오류이고 리터럴 사전을 쓴다.</item>
 /// <item><c>IssueIds</c>: 발급 대기 ID를 발급하는가(Release가 아닌 구성 — e2-D6).</item>
+/// <item><c>Json</c>: 표준 출력을 JSON Lines로 쓰는가(<c>--format json</c> — 36-EI6f4.ko.md 32.114절 b-D3).</item>
+/// <item><c>RetireIds</c>: compile 앞에 은퇴할 <c>&lt;kind&gt;:&lt;키&gt;</c> 항목(b-D4). 비었거나 null이면 은퇴하지 않는다.</item>
 /// </list>
 /// </summary>
-internal sealed record SparksCompileRequest(string Project, string Output, string Sdk, string Tool, string EngineSchema, bool EditorSave, bool IssueIds);
+internal sealed record SparksCompileRequest(string Project, string Output, string Sdk, string Tool, string EngineSchema, bool EditorSave, bool IssueIds,
+    bool Json = false, IReadOnlyList<string>? RetireIds = null);

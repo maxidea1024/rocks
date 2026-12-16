@@ -7,6 +7,15 @@ namespace {
 // marquee 막대가 한 번 지나가는 시간(초)이다. Rocks 값이다(UE SProgressBar는 marquee 이미지를
 // 흘린다).
 constexpr double MarqueePeriodSeconds = 1.2;
+// 원하는 크기의 바닥이다. UE SProgressBar::ComputeDesiredSize는 marquee 이미지 크기를 돌려주고,
+// Starship 기본 "ProgressBar"의 marquee 이미지는 20×12다(StarshipCoreStyle.cpp 564행). Rocks
+// 스타일 brush는 단색이라 이미지 크기가 없어 같은 값을 둔다.
+constexpr Vec2 ProgressBarMarqueeImageSize{20, 12};
+
+Vec2 ProgressBarAtLeastMarquee(Vec2 size) noexcept {
+    return {math::Max(size.x, ProgressBarMarqueeImageSize.x),
+            math::Max(size.y, ProgressBarMarqueeImageSize.y)};
+}
 
 } // namespace
 
@@ -167,6 +176,14 @@ Result<void> ProgressBar::ApplyStyle(const ProgressBarStyle& style) noexcept {
 
 const ProgressBarStyle& ProgressBar::GetStyle() const noexcept {
     return style_;
+}
+
+Vec2 ProgressBar::ComputeDesiredSize(float scale) const noexcept {
+    return ProgressBarAtLeastMarquee(Frame::ComputeDesiredSize(scale));
+}
+
+Vec2 ProgressBar::MeasureForWidth(float width) noexcept {
+    return ProgressBarAtLeastMarquee(Frame::MeasureForWidth(width));
 }
 
 Result<void> ProgressBar::OnPaint(PaintList& list, int32 layer) const noexcept {
