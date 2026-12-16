@@ -20,6 +20,8 @@ constexpr StringView EngineScriptSourceFolder = "SourceArt/Plume";
 constexpr StringView EngineScriptMissingFolder = "SourceArt/Plume/Missing";
 constexpr StringView EngineScriptSourceExtension = ".rplumescript";
 constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
+// 엔진 원본 전체의 호출 노드 수다(Bool 1 + Unit Vector 8).
+constexpr usize EngineScriptCallNodes = 9;
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
@@ -118,8 +120,9 @@ TEST(PlumeCook_EngineScriptSources) {
 
     CHECK(!graphs.IsEmpty());
     CHECK(nodes.Size() >= graphs.Size());
-    // 지금 표(Gravity Force)는 다른 스크립트를 부르지 않는다 — 부르는 모듈이 들어오면 이 수가 는다.
-    CHECK(calls == 0);
+    // 호출 노드는 Calculate Random Bool의 Integer 호출 하나와 Calculate Random Unit Vector의 여덟
+    // 개(Range·Float 각 넷 — 06.12.15절 PU4f2a)다. 부르는 스크립트가 들어오면 이 수가 는다.
+    CHECK(calls == EngineScriptCallNodes);
 }
 
 // 원본을 읽지 못하거나 표의 버전 id가 원본과 다르면 가져오기 틀이 실패한다(건너뛰지 않는다).
@@ -149,7 +152,7 @@ TEST(PlumeCook_ModuleBenchUnknownScript) {
         emitter.Pass(emitter.emitterSpawn);
         emitter.Pass(emitter.emitterUpdate);
         emitter.Pass(emitter.particleSpawn);
-        PlumeEngineScriptEntry target = PlumeEngineScripts[0];
+        PlumeEngineScriptEntry target = BenchEntry(PlumeEngineScriptGravityForceId);
         if (wrongVersion) {
             target.versionId = Guid{0x504c434f4f4b5652ull, 2};
         } else {

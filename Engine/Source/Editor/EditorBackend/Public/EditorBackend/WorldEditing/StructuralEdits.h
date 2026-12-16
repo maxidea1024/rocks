@@ -108,6 +108,8 @@ DestroyComponentsRecorded(TransactionHistory& history, World& world,
 // 40-PeerRequests.ko.md 40.13절 SO1 — UE ALandscape::CreateLayer의 NewObject(this, …,
 // RF_Transactional)). undo는 없애고(Discard — 이름이 풀리고 레벨 저장에 없다) redo는 같은 handle·
 // 이름·Outer로 되살린다. 일반 하위 객체는 World 장부 밖 Inner다(Actor·Component·Level이 아닌 형).
+// 형이 선언한 subobject도 같은 생성에서 만든다(ConstructionContext::CreateDeclaredSubobjects — UE
+// 생성자의 CreateDefaultSubobject).
 //
 // 수명: World Registry에서 Outer는 Inner를 살리지 않는다. 기록은 "있음" 동안 객체를 쥐므로 같은
 // Transaction에서 주인 필드(예: ObjectRefArray 목록)에 넣기 전 회수에도 산다. 열린 Transaction이
@@ -120,8 +122,9 @@ DestroyComponentsRecorded(TransactionHistory& history, World& world,
 // 오류: 공통 규칙의 오류, 빈 name InvalidArgument, type이 Actor·Component·Level(또는 파생)이면
 // Unsupported(Warning — SpawnActorRecorded·AddComponentRecorded를 쓴다), 등록되지 않은 type은 그
 // 조회 오류, outer 조회 오류(StaleHandle 등)·Actor에 닿지 않는 outer InvalidArgument, 기록 자리
-// 확보 실패(만들기 전), NewObject의 오류(이미 쓰는 이름 AlreadyExists 등), 기록 할당 실패·만들기
-// 사이 hook이 Transaction을 닫음(그때 객체는 Discard된다). 실패하면 Registry는 그대로다.
+// 확보 실패(만들기 전), 생성 오류(이미 쓰는 이름 AlreadyExists, 선언 subobject 만들기 오류 등 —
+// 생성 트랜잭션이 되돌린다), 기록 할당 실패·있음 고정 실패·만들기 사이 hook이 Transaction을
+// 닫음(그때 객체는 Discard된다). 실패하면 Registry는 그대로다.
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Create Layer");
@@ -149,7 +152,9 @@ Result<ObjectHandle> NewSubobjectRecorded(TransactionHistory& history, World& wo
 // 수 없는 때 Busy(ObjectRegistry::CheckCollectSafepoint), 객체 조회 오류(StaleHandle 등), 부분
 // 트리에 Actor·Component·Level 노드가 있거나 선언 subobject(ObjectOrigin::ClassSubobject — 형
 // 생성자가 만든 것)면 Unsupported(Warning), Actor에 닿지 않는 Outer InvalidArgument, 그 밖은
-// DestroyActorsRecorded와 같다. 검사 실패면 아무것도 바꾸지 않는다.
+// DestroyActorsRecorded와 같다. 열린 Transaction이 없으면 끊기를 기록할 수 없으므로 부분 트리
+// 밖에서 그 안을 강한 참조로 가리키는 객체가 있으면 Unsupported(Warning)다. 검사 실패면 아무것도
+// 바꾸지 않는다.
 //
 // 사용 예:
 //   TransactionScope scope(editing.History(), "Delete Layer");

@@ -6280,8 +6280,6 @@ void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
 // 장면 CL(볼륨 구름 — 44.5b절 VC2)이다: 위를 보는 카메라로 구름 층과 가림 상자를 Forward+ view
 // 하나로 그리고 장면 색과 추적 결과 둘을 읽는다. mode가 구름 유무를 정한다.
 constexpr render::RenderSceneId VolumetricCloudSceneId{27, 1, 0};
-// 위를 보는 pitch(도)다.
-constexpr double VolumetricCloudScenePitch = 90.0;
 
 void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                              render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
@@ -6340,11 +6338,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
     const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
-                                       VolumetricCloudSceneSun()};
+                                       VolumetricCloudSceneSun(mode)};
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
     view.cameraLocation = Vec3d(0.0, 0.0, 0.0);
-    view.cameraRotation = Rotator<double>(VolumetricCloudScenePitch, 0.0, 0.0);
+    view.cameraRotation = VolumetricCloudSceneRotation(mode);
     view.renderSize = out.size;
     view.bufferSize = out.size;
     view.post.antiAliasing = render::AntiAliasingMethod::None;
@@ -6360,7 +6358,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
     packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
     packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
-    if (mode == VolumetricCloudSceneMode::Cloud) {
+    const bool withCloud = mode != VolumetricCloudSceneMode::NoCloud;
+    if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
         packet.changes.volumetricCloud.material = MaterialIdOf(TestMaterial::VolumeConstant);
@@ -6394,7 +6393,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
             Check(ok, "scene CL output exports");
             cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
                             !outputs[0].volumetricCloudDepth.IsNull();
-            Check(cloudExported == (mode == VolumetricCloudSceneMode::Cloud),
+            Check(cloudExported == withCloud,
                   "scene CL traces the volumetric cloud exactly when the scene has one");
             if (ok && cloudExported) {
                 auto color = graph.ExportTexture(outputs[0].volumetricCloudColor);
@@ -16367,13 +16366,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumeMaterialScene(volumeRuns, &Check);
             }
 
-            // 장면 CL(볼륨 구름 — 44.5b절 VC2): 구름 없음·구름.
+            // 장면 CL(볼륨 구름 — 44.5b절 VC2): 구름 없음·구름·기운 구름.
             if (meshes && testContent) {
                 VolumetricCloudSceneReadback cloudRuns[] = {
                     VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator)};
-                const VolumetricCloudSceneMode cloudModes[] = {VolumetricCloudSceneMode::NoCloud,
-                                                               VolumetricCloudSceneMode::Cloud};
+                const VolumetricCloudSceneMode cloudModes[] = {
+                    VolumetricCloudSceneMode::NoCloud, VolumetricCloudSceneMode::Cloud,
+                    VolumetricCloudSceneMode::CloudTilted};
                 static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) ==
                               VolumetricCloudSceneRunCount);
                 for (uint32 index = 0; index < VolumetricCloudSceneRunCount; ++index) {

@@ -144,6 +144,8 @@ struct RunData {
     Span<const uint32> uniforms;
     Span<const PlumeVmBoundExternal> externals;
     PlumeVmIdTable* ids = nullptr;
+    // VM 난수(random·randomi)의 실행 seed다(기본 0 — 실행마다 다른 난수를 보려면 바꾼다).
+    uint32 randomSeed = 0;
     // 실행 폭이다(기본 Auto).
     PlumeVmWidth width = PlumeVmWidth::Auto;
 };
@@ -199,6 +201,7 @@ inline Result<PlumeVmExecutionReport> Run(const PlumeVmProgram& program, RunData
     args.dataSets = Span<const PlumeVmDataSetBinding>(&binding, 1);
     args.externals = data.externals;
     args.options.width = data.width;
+    args.randomSeed = data.randomSeed;
     return ExecutePlumeVm(program, args);
 }
 
