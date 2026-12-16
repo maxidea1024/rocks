@@ -16,7 +16,7 @@
 #include <NodeGraphTools/GraphAutoLayout.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 노드 정리 명령이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V81–GD-V87 — 정렬·분배·쌓기·곧게
 // 펴기·자동 배치·상하류 선택, 명령 매핑과 노드·핀 메뉴 항목).
