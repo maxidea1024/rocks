@@ -12,6 +12,7 @@
 #include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSolverFrame.h>
 
+#include "ClothConvexBuilder.h"
 #include "ClothSolverCloth.h"
 #include "ClothSolverLod.h"
 #include "ClothSolverState.h"
@@ -172,9 +173,10 @@ void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float delta
 // 11.4.2절: 형상 생성 인자에서 거리 식이 읽는 float 저장 값을 채운다.
 void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept;
 
-// 11.4.3절: 형상 공간 점 point의 거리와 법선이다(UE PhiWithNormal).
-double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point,
-                         Vec3d& normal) noexcept;
+// 11.4.3절·11.5.10절: 형상 공간 점 point의 거리와 법선이다(UE PhiWithNormal). convex는 convex
+// 형상의 자료(천 convex 목록의 shape.convex번)이고 다른 형상은 null이다.
+double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point, Vec3d& normal,
+                         const cloth_convex::ClothConvexFaces* convex = nullptr) noexcept;
 
 // 11.4.4절: 천 하나의 활성 LOD 입자에 그 천의 충돌 형상을 차례로 건다(반복 한 번 몫). dt는
 // substep delta, thickness는 collisionThickness × meshScale, friction은 마찰 계수다.
@@ -308,9 +310,10 @@ bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& 
 
 // 11.2.3절: 충돌 원천으로 천 형상 목록을 만든다(UE FLODData::Add). scale3D는 AddCloth frame
 // componentToWorld의 scale, solverScale은 solver 공간 배율이다. 비균등 scale이면 Warning 한 번.
-// 연결 번호가 범위 밖이거나 같은 구이거나 두 구의 body가 다르면 InvalidArgument다.
+// convex 형상의 자료는 convexes에 둔다(11.5.9절 — 형상의 convex 번호). 연결 번호가 범위 밖이거나
+// 같은 구이거나 두 구의 body가 다르면 InvalidArgument다.
 Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
-                                       double solverScale,
-                                       Array<ClothCollisionShape>& out) noexcept;
+                                       double solverScale, Array<ClothCollisionShape>& out,
+                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept;
 
 } // namespace rocks::cloth_solver

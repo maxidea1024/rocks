@@ -14,6 +14,8 @@ struct ClothCollisionShape {
     // 메시 뼈 번호다(frame boneTransforms 번호). 없으면 −1이고 뼈 없이 놓인다(UE IsValidIndex
     // 거짓).
     int32 bone = -1;
+    // convex 형상이면 천 convex 목록(ClothSolverCloth::collisionConvexes) 번호다(다른 형상은 −1).
+    int32 convex = -1;
     // 기준 변환이다(UE BaseTransforms — float rigid). 상자만 단위가 아니다.
     Vec3 baseTranslation{0.0f, 0.0f, 0.0f};
     Quat baseRotation = Quat::Identity();

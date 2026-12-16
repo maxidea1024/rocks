@@ -35,6 +35,13 @@ double CloudSaturate(double value) noexcept {
     return math::Clamp(value, 0.0, 1.0);
 }
 
+// 머티리얼 소멸·발광을 셰이더처럼 [0, 65000]으로 자른다.
+Vec3d CloudClampCoefficient(const Vec3d& value) noexcept {
+    return Vec3d(math::Clamp(value.x, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.y, 0.0, VolumetricCloudMaxCoefficient),
+                 math::Clamp(value.z, 0.0, VolumetricCloudMaxCoefficient));
+}
+
 shader::ShaderFloat4 CloudFloat4(double x, double y, double z, double w) noexcept {
     return {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z),
             static_cast<float>(w)};
@@ -54,7 +61,7 @@ double CloudFloat(double value) noexcept {
 constexpr float CloudShadowEnd = 1.00001f;
 constexpr double CloudShadowJitter = 0.5;
 constexpr double CloudNoCloudTransmittance = 0.99;
-constexpr double CloudMaxHalfFloat = 65504.0;
+constexpr double CloudMaxHalfFloat = VolumetricCloudNoDepthKm;
 constexpr double CloudCentimetersToKilometers = 0.00001;
 
 // 층 안 정규 고도(0–1 밖이면 층 밖 — UE CloudSampleNormAltitudeInLayer)다.
@@ -296,6 +303,8 @@ VolumetricCloudConstants ComputeVolumetricCloudConstants(
 
 VolumetricCloudLayerReferenceResult
 EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept {
+    const Vec3d extinction = CloudClampCoefficient(input.extinction);
+    const Vec3d emissive = CloudClampCoefficient(input.emissive);
     VolumetricCloudLayerReferenceResult result;
     result.depthKm = Vec2d(CloudMaxHalfFloat, CloudMaxHalfFloat);
     const double depthKm =
@@ -336,15 +345,14 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
                                                               input.phaseBlend)
                                        : VolumetricCloudPhase(0.0, 0.0, 0.0, 0.0);
         media[light] =
-            ComputeVolumetricCloudOctaves(input.albedo, input.extinction, scatteringFactor,
+            ComputeVolumetricCloudOctaves(input.albedo, extinction, scatteringFactor,
                                           extinctionFactor, phaseFactor, octaves, phases[light]);
     }
 
-    const bool scatters = input.albedo.x * input.extinction.x > 0.0 ||
-                          input.albedo.y * input.extinction.y > 0.0 ||
-                          input.albedo.z * input.extinction.z > 0.0;
-    const bool extinguishes =
-        input.extinction.x > 0.0 || input.extinction.y > 0.0 || input.extinction.z > 0.0;
+    const bool scatters = input.albedo.x * extinction.x > 0.0 ||
+                          input.albedo.y * extinction.y > 0.0 ||
+                          input.albedo.z * extinction.z > 0.0;
+    const bool extinguishes = extinction.x > 0.0 || extinction.y > 0.0 || extinction.z > 0.0;
     const float invShadowCount = 1.0f / static_cast<float>(input.shadowSampleCount);
     const double shadowMeters = input.shadowTracingDistanceCm * VolumetricCloudCentimetersToMeters;
     Vec3d luminance;
@@ -418,7 +426,7 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
             }
 
             const VolumetricCloudOctave& octave = media[0].octaves[index];
-            const Vec3d scattered = sunSky * octave.scattering + input.emissive;
+            const Vec3d scattered = sunSky * octave.scattering + emissive;
             const Vec3d safe(math::Max(VolumetricCloudSafeExtinction, octave.extinction.x),
                              math::Max(VolumetricCloudSafeExtinction, octave.extinction.y),
                              math::Max(VolumetricCloudSafeExtinction, octave.extinction.z));

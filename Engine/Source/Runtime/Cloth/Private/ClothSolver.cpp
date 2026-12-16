@@ -109,7 +109,8 @@ Result<uint32> ClothSolver::AddCloth(const ClothingData& data, const ClothSolver
     // 11.2.3절: 충돌 형상 목록(배율은 이 frame의 컴포넌트 scale·solver 배율)이다.
     if (collision != nullptr) {
         if (auto built = cloth_solver::BuildClothCollisionShapes(
-                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes);
+                *collision, frame.componentToWorld.scale, frame.solverScale, cloth.collisionShapes,
+                cloth.collisionConvexes);
             !built) {
             return Result<uint32>::Failure(built.Error());
         }

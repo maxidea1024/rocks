@@ -195,15 +195,19 @@ void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth
         }
 
         for (usize j = 0; j < cloth.collisionShapes.Size(); ++j) {
+            const ClothCollisionShape& shape = cloth.collisionShapes[j];
+            const cloth_convex::ClothConvexFaces* convex =
+                shape.convex >= 0 ? &cloth.collisionConvexes[static_cast<usize>(shape.convex)]
+                                  : nullptr;
             const Quat& rotation = particles.r[j];
             const Vec3& origin = particles.x[j];
             const Vec3 local = rotation.UnrotateVector(state.p[i] - origin);
             Vec3d normal;
             const float phi = static_cast<float>(
-                ClothCollisionPhi(cloth.collisionShapes[j],
+                ClothCollisionPhi(shape,
                                   Vec3d(static_cast<double>(local.x), static_cast<double>(local.y),
                                         static_cast<double>(local.z)),
-                                  normal));
+                                  normal, convex));
             const float penetration = thickness - phi;
             if (!(penetration > 0.0f)) {
                 continue;
