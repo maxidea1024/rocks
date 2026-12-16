@@ -85,6 +85,8 @@ private:
         int32 choice = 0;
         double number = 0;
         Array<String> elements;
+        // 격자 이름 Text다(Initialize가 한 번 만든다 — 표본 설정 이름).
+        Text nameText;
     };
     // 섹션 안 묶음이다(parent는 안 묶음의 바깥 묶음 번호 — 없으면 -1). children은 화면 순서
     // 키(속성·안 묶음)다.
@@ -93,6 +95,8 @@ private:
         }
 
         StringView name;
+        // 격자 이름 Text다(name에서 한 번 만든다).
+        Text nameText;
         usize section = 0;
         int32 parent = -1;
         Array<uint64> children;
@@ -134,6 +138,8 @@ private:
     Array<FieldValue> values_;
     // 모든 설정 보기의 섹션 범주 이름("Project - Maps & Modes")이다.
     Array<String> sectionTitles_;
+    // sectionTitles_와 같은 순서의 격자 이름 Text다.
+    Array<Text> sectionTitleTexts_;
     Array<GroupInfo> groups_;
     // 섹션마다 첫 묶음 번호·속성 시작 번호(values_)다.
     Array<usize> sectionGroupStart_;
