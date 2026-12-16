@@ -49,6 +49,9 @@ Localization은 Core만 의존한다(지금과 같다). 파일·설정·명령�
 struct TextServiceDesc {
     // Localization 폴더 목록(엔진·프로젝트·플러그인 순으로 앞이 먼저). Create가 복사한다.
     Span<const StringView> roots;
+    // 쿠킹한 이진 catalog 폴더(7.6절 "LZ5b1c 구현 규칙"). 비어 있지 않으면 쿠킹 방식이다(roots는
+    // 비어야 하고 mode는 보지 않으며 감시하지 않는다). Create가 복사한다.
+    StringView cookedFolder;
     // nullptr이면 platform::PhysicalFileSystem(). 서비스보다 오래 살아야 한다.
     platform::FileSystem* files = nullptr;
     TextCatalogReadMode mode = TextCatalogReadMode::Preview;
@@ -57,7 +60,7 @@ struct TextServiceDesc {
 class TextService final : public TextContextProvider {
 public:
     // 원문 언어(en)로 시작하는 서비스를 만든다(문구 allocator — 쓰는 쪽이 allocator를 넘기지
-    // 않는다). 오류: 빈 root InvalidArgument, root가 MaxTextCatalogRoots보다 많음
+    // 않는다). 오류: 빈 root, roots와 cookedFolder를 함께 줌 InvalidArgument, root가 MaxTextCatalogRoots보다 많음
     // CapacityExceeded, 할당 실패(기본 문구 allocator면 Fatal).
     static Result<UniquePtr<TextService>> Create(const TextServiceDesc& desc) noexcept;
     // 언어를 바꾼다. 사슬의 catalog를 읽어 게시하고 알린다. 같은 언어로 다시 불러도 다시 읽어 새
@@ -79,9 +82,9 @@ public:
   3. `SelectCultureFolders`로 사슬 순서의 폴더를 고르고 폴더마다 `ReadCultureCatalog`로 읽는다. 읽기 진단은 그 무게(Warning·Error)로 `파일:행:열: 메시지` 꼴의 로그를 남기고, 담지 못한 진단 수는 Warning 하나로 남긴다.
   4. 고른 폴더가 없으면 확장형의 언어가 원문 언어(`en`)일 때만 원문 문맥이다(`en-GB`에 폴더가 없으면 원문 그대로가 맞는 표시다. `und`도 확장형이 `en-Latn-US`라 원문이다). 다른 언어는 NotFound다.
   5. 사슬 순서의 catalog로 `TextContextSnapshot::Create`(새 revision)를 만들어 게시하고 `OnTextRevisionChanged`를 부른다.
-- **SetCulture 오류**: 빈 값·태그 문법·대소문자만 다른 폴더 InvalidArgument, 태그가 `MaxCultureTagBytes`를 넘음 CapacityExceeded, CLDR 표에 없는 언어 Unsupported, 그 언어의 catalog 폴더가 없음 NotFound, 루트 하나의 폴더가 `MaxTextCatalogRootFolders`를 넘음 CapacityExceeded, 출처가 다른 같은 키(4.3절) AlreadyExists, 폴더 열거·파일 읽기 IO 오류는 그 오류, catalog 한도 CapacityExceeded. JSON5 파일·항목 거부는 오류가 아니라 진단이다(7.2절). 이진 catalog(7.6절)의 손상은 CorruptData다.
+- **SetCulture 오류**: 빈 값·태그 문법·대소문자만 다른 폴더 InvalidArgument, 태그가 `MaxCultureTagBytes`를 넘음 CapacityExceeded, CLDR 표에 없는 언어 Unsupported, 그 언어의 catalog 폴더가 없음 NotFound, 루트 하나의 폴더가 `MaxTextCatalogRootFolders`를 넘음 CapacityExceeded, 출처가 다른 같은 키(4.3절) AlreadyExists, 폴더 열거·파일 읽기 IO 오류는 그 오류, catalog 한도 CapacityExceeded. JSON5 파일·항목 거부는 오류가 아니라 진단이다(7.2절). 쿠킹 방식(7.6절 "LZ5b1c 구현 규칙")은 `.textcat` 파일 수가 `MaxCookedTextCatalogFiles`를 넘음 CapacityExceeded, 파일 손상·파일 culture가 이름과 다름 CorruptData, 판 Unsupported, 목록 뒤 사라진 파일 IoError다.
 - **한도**: `TextServiceDesc::roots`는 `MaxTextCatalogRoots`(64)까지다(넘으면 `Create`가 CapacityExceeded).
-- **APK 파일 시스템**: Android APK 안 파일 시스템(`ApkFile.h`)은 열거가 하위 폴더를 돌려주지 않는다. JSON5 읽기는 개발 빌드의 실제 파일 시스템용이고, APK 안의 언어는 이진 catalog(7.6절)를 언어 목록과 함께 읽는 경로가 맡는다(그 단계에서 정한다).
+- **APK 파일 시스템**: Android APK 안 파일 시스템(`ApkFile.h`)은 열거가 하위 폴더를 돌려주지 않는다. JSON5 읽기는 개발 빌드의 실제 파일 시스템용이고, APK 안의 언어는 이진 catalog(7.6절)를 읽는 쿠킹 방식이 맡는다(`TextServiceDesc::cookedFolder` — 폴더 하나 바로 아래 `<언어>.textcat` 파일이라 파일 열거로 찾는다, 7.6절 "LZ5b1c 구현 규칙").
 
 - **revision 하나**: 게시할 때마다 **프로세스 전역** 원자 계수에서 새 값을 받는다(언어 전환과 같은 언어 재게시 모두, TextService가 여럿이어도 겹치지 않음). 그래서 레이블이 다른 TextService를 쓰는 창으로 옮겨 가도 값이 우연히 같아 다시 풀지 않는 일이 없다. UI는 이 값만 기준으로 다시 풀지 정한다(9.2절).
 - `SetCulture`와 재게시는 게임 스레드에서 한다. 게시는 gate(mutex) 아래에서 현재 `TextContextSnapshot`을 바꾸는 것이고, 이전 문맥은 gate 밖에서 놓는다(마지막 참조의 반환이 gate를 잡지 않게). `Acquire`는 gate 아래에서 참조 계수만 올려 복사한다. 해석 중인 다른 스레드는 이전 snapshot을 끝까지 쓴다.
