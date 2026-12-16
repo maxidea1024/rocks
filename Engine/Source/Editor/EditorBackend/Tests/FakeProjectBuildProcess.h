@@ -14,6 +14,8 @@ inline constexpr usize MaxChunks = 32;
 inline constexpr usize FakeArgumentCapacity = 32;
 inline constexpr usize ArgumentTextBytes = 8192;
 inline constexpr uint32 FakeNativeError = 5;
+// 정상 취소로 끝난 러너의 종료 코드다(ROCKS-BUILD-CANCELLED — Rocks.Build.Cli).
+inline constexpr uint32 StopExitCode = 130;
 
 // 출력 조각을 차례로 돌려주는 가짜 빌드 프로세스다. 한 번 읽기는 조각 하나를 넘지 않는다.
 class FakeBuildProcess final : public editor::ProjectBuildProcess {
@@ -83,6 +85,24 @@ public:
         return true;
     }
 
+    void RequestStop() noexcept override {
+        ++stopRequests;
+        if (exitOnStop) {
+            Exit(StopExitCode);
+        }
+    }
+
+    // 조각마다 waits를 센다. exitAfterWaits번째 기다림에서 끝난다(0이면 끝나지 않는다).
+    bool WaitForExit(uint32 milliseconds) noexcept override {
+        ++waits;
+        waitedMilliseconds += milliseconds;
+        if (exitAfterWaits != 0 && waits >= exitAfterWaits) {
+            Exit(StopExitCode);
+        }
+
+        return hasExit;
+    }
+
     void Terminate() noexcept override {
         ++terminates;
         hasExit = true;
@@ -101,6 +121,8 @@ public:
         ended = false;
         hasExit = false;
         exitValue = {};
+        waits = 0;
+        exitAfterWaits = 0;
         chunkCount = 0;
         cursor = 0;
         offset = 0;
@@ -125,6 +147,12 @@ public:
     editor::ProjectBuildExit exitValue{};
     usize starts = 0;
     usize terminates = 0;
+    usize stopRequests = 0;
+    usize waits = 0;
+    uint64 waitedMilliseconds = 0;
+    usize exitAfterWaits = 0;
+    // 참이면 RequestStop이 바로 끝낸다(러너가 곧바로 취소한 경우).
+    bool exitOnStop = false;
     StringView chunks[MaxChunks];
     usize chunkCount = 0;
     usize cursor = 0;

@@ -16,7 +16,14 @@ Console.CancelKeyPress += (_, e) =>
 
 try
 {
-    int exit = await BuildCommand.RunAsync(args, cancellation.Token);
+    // 편집기의 정상 취소 신호다(입력 pipe의 끝 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.122절 M1).
+    string[] commandArgs = CancelSignal.Take(args, out bool cancelOnInputEnd);
+    if (cancelOnInputEnd)
+    {
+        _ = CancelSignal.WatchAsync(Console.OpenStandardInput(), cancellation);
+    }
+
+    int exit = await BuildCommand.RunAsync(commandArgs, cancellation.Token);
     // 파일 해시 기억을 다음 빌드에 남긴다(FileHashCache — BuildCommand가 붙였을 때만).
     FileHashCache.BuildInputs.Save();
     FileHashCache.SourceSnapshots.Save();
