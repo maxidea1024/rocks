@@ -25,6 +25,8 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
 #include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/World/TerrainInfo.h>
+#include <Terrain/World/TerrainInfoLayer.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainEditor/TerrainEditorMerge.h>
@@ -210,6 +212,29 @@ ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept 
     }
 
     return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
+}
+
+// info의 칠 layer 사용 표에 packages 중 하나가 있는지다(packages가 비면 layer info를 하나라도
+// 쓰는지 — "모름"). 이름만 있는 자리(null)는 보지 않는다.
+bool EditorMergeUsesLayerInfo(const TerrainInfo& info, Span<const AssetId> packages) noexcept {
+    for (usize index = 0; index < info.LayerCount(); ++index) {
+        const AssetId& layerInfo = info.LayerAt(index).layerInfo;
+        if (layerInfo.IsNull()) {
+            continue;
+        }
+
+        if (packages.IsEmpty()) {
+            return true;
+        }
+
+        for (const AssetId& package : packages) {
+            if (package == layerInfo) {
+                return true;
+            }
+        }
+    }
+
+    return false;
 }
 
 } // namespace
@@ -566,6 +591,32 @@ void TerrainEditorMerge::ReserveComponent(ObjectHandle component) noexcept {
     }
 
     newRequests_ = true;
+}
+
+void TerrainEditorMerge::ReservePaintLayersChanged(Span<const AssetId> packages) noexcept {
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        if (!EditorMergeUsesLayerInfo(info, packages)) {
+            continue;
+        }
+
+        if (auto requested =
+                subsystem->RequestFullMerge(info.TerrainGuid(), TerrainMergeKind::Weightmap);
+            !requested) {
+            Log::Warning(LogTerrainEditor,
+                         "Terrain {Terrain} weight merge for changed layer infos could not be "
+                         "requested: {Error}",
+                         info.TerrainGuid(), ErrorCodeName(requested.Error()));
+            continue;
+        }
+
+        newRequests_ = true;
+    }
 }
 
 bool TerrainEditorMerge::AnyRequests() const noexcept {

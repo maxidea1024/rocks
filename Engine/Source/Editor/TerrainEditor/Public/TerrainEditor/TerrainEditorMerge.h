@@ -10,6 +10,7 @@
 #include <Core/Result.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
+#include <Object/AssetId.h>
 #include <Object/EditChange.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
@@ -56,6 +57,8 @@ class TransactionHistory;
 //   구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과 함께
 //   예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
+// - layer info 변경(ReservePaintLayersChanged — 셸 서비스 packagesChanged): 예약만 하고 다음
+//   Tick이 처리한다.
 // - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning을 남긴다(예약은 남아 다음 처리 지점이 다시
 //   한다).
 //
@@ -115,7 +118,19 @@ public:
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
     void Tick() noexcept;
 
-    // 관찰자가 마지막 처리 뒤 새로 예약했는지다(undo·redo·Cancel·프레임 처리의 조건).
+    // 칠 layer info 에셋이 바뀌었다(5.7절 TN2d4c3 — UE ALandscapeProxy::
+    // OnLayerInfoObjectDataChanged): 칠 layer 사용 표(TerrainInfo::LayerAt — 구멍 자리는 엔진 구멍
+    // layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체를 예약하고 새 예약 표지를
+    // 켠다(다음 Tick이 처리한다). packages가 비면 "모름"이라 layer info를 하나라도 쓰는 지형
+    // 모두다. 지형 색인이 없으면 아무것도 하지 않는다. 예약 실패는 Warning이다. 처리하지
+    // 않는다(알림 안에서는 예약만 — 서비스 계약).
+    //
+    // 사용 예(서비스 packagesChanged):
+    //   merge.ReservePaintLayersChanged(packages);
+    void ReservePaintLayersChanged(Span<const AssetId> packages) noexcept;
+
+    // 관찰자나 layer info 변경 예약(ReservePaintLayersChanged)이 마지막 처리 뒤 새로 예약했는지다
+    // (undo·redo·Cancel·프레임 처리의 조건).
     bool HasNewRequests() const noexcept {
         return newRequests_;
     }

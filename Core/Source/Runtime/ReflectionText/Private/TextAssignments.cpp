@@ -227,6 +227,7 @@ Result<void> ReportPathFailure(AssignmentState& state, ErrorCode code,
         message = "instanced struct is empty";
         break;
     case PropertyPathError::NotInstanced:
+    case PropertyPathError::NotPropertyBag:
         break;
     case PropertyPathError::InvalidValue:
     case PropertyPathError::InvalidKey:

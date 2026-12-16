@@ -186,6 +186,23 @@ bool PlumeScriptTranslator::ReadsAttribute(StringView text) const noexcept {
                           text.StartsWith(MapEmitterPrefix, StringComparison::CaseSensitive)));
 }
 
+uint32 PlumeScriptTranslator::RecordDefault(Name name, uint32 value) noexcept {
+    if (values_[value].IsError() || codeRead_) {
+        return value;
+    }
+
+    bool found = false;
+    for (FrontMapEntry& entry : implicit_) {
+        if (entry.name == name) {
+            entry.value = value;
+            entry.hidden = recordHidden_;
+            found = true;
+        }
+    }
+
+    return found ? value : RecordImplicit(name, value);
+}
+
 bool PlumeScriptTranslator::FindImplicit(Name name, uint32& value) const noexcept {
     for (const FrontMapEntry& entry : implicit_) {
         if (entry.name == name) {

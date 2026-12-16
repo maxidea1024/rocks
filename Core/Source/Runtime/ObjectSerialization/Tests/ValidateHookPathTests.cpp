@@ -356,6 +356,44 @@ TEST(ValidateHookPath_CreatedDefaultsAreValidated) {
                                  TypeIdOf<ValidRange>()));
 }
 
+// hook 없는 struct 원소·Map 값·InstancedStruct 내용 안의 hook 멤버 쓰기(리플렉션 B9n3a — 상자 단위
+// 당기기): hook 단계가 owner 저장소 밖(값 Array 원소·Map 값·InstancedStruct 내용 뒤)이면 실행기는
+// 그 첫 경계(wrappers 통째·wrapperByKey 통째·any)를 상자로 분리하고 상자 트리 검증으로 hook을 본다.
+// 거부는 InvalidArgument(StructValidation)이고 값은 그대로다.
+TEST(ValidateHookPath_HookBehindStorageBoundary) {
+    Objects fixture;
+    auto holder = fixture.Make();
+    const ObjectHandle handle = holder.Handle();
+    fixture.With(handle, [&fixture](ValidHolder& value) noexcept {
+        reflection_fixture::ValidWrapper wrapper;
+        wrapper.item.count = 1;
+        REQUIRE(value.wrappers.TryPushBack(wrapper));
+        REQUIRE(value.any.Emplace<reflection_fixture::ValidWrapper>(fixture.types, fixture.system));
+        value.any.Get<reflection_fixture::ValidWrapper>()->item.count = 1;
+        REQUIRE(value.wrapperByKey.Insert(int32{2}, wrapper));
+    });
+
+    const char* const paths[] = {"wrappers[0].item.count", "any.item.count",
+                                 "wrapperByKey[2].item.count"};
+    for (const char* path : paths) {
+        PropertyPathFailure failure;
+        CurrentValidateLog().Clear();
+        CHECK(ErrorOf(fixture.Write(handle, handle, path, 0, &failure)) ==
+              ErrorCode::InvalidArgument);
+        CHECK(failure.reason == PropertyPathError::StructValidation);
+        CHECK(CurrentValidateLog().count > 0);
+        CHECK(fixture.Write(handle, handle, path, 4));
+    }
+
+    fixture.With(handle, [](ValidHolder& value) noexcept {
+        CHECK(value.wrappers[0].item.count == 4);
+        CHECK(value.any.Get<reflection_fixture::ValidWrapper>()->item.count == 4);
+        const reflection_fixture::ValidWrapper* mapped = value.wrapperByKey.Find(2);
+        REQUIRE(mapped != nullptr);
+        CHECK(mapped->item.count == 4);
+    });
+}
+
 // hook struct 안의 모든 변경 연산이 상자 경로를 거친다(CV3 리뷰 12): 원소 넣기·지우기·비우기, 키
 // 넣기·지우기, Optional 만들기·비우기, 형 바꾸기·비우기. 바뀐 것이 없는 키 넣기는 게시하지
 // 않고(변경 표지 그대로 — 리뷰 7), 상자 위 실패 단계는 원래 경로 단계로 옮기며, 거부된 쓰기의 출력

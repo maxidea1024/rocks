@@ -19,7 +19,8 @@ namespace rocks::ui {
 //     둥근 상자 — drawAs = RoundedBox, rounding = FixedRadius, cornerRadii = {4, 4, 4, 4}.
 //
 // 아직 없는 것: 이미지 resource(UE ResourceObject — resource 없는 Image·Box·Border는 tint 단색),
-// 테마 색 tint(UE FSlateColor 색 표 규칙 — tint는 고정 선형 색).
+// 테마 색 tint(UE FSlateColor 색 표 규칙 — tint는 고정 선형 색), Tiling·Mirroring·UVRegion·
+// ImageType, 외곽선 bUseBrushTransparency.
 ROCKS_STRUCT()
 struct ROCKS_UIWIDGET_API WidgetBrush {
     ROCKS_GENERATED_BODY()

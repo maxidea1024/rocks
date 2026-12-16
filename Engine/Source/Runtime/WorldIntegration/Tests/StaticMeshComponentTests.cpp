@@ -790,6 +790,7 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
         REQUIRE(component.SetStaticMesh(chair));
         const void* sourceConvex = nullptr;
         const void* sourceTriangles = nullptr;
+        const void* sourceEnvironment = nullptr;
         {
             SystemAllocator local;
             StaticMeshLoadInfo info(local);
@@ -804,6 +805,19 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
             REQUIRE(info.collisionElements.TryPushBack(
                 BodyShapeElement::CookedConvex(Move(convex.Value()))));
             info.cookedTriangles = Move(triangles.Value());
+            // 천 환경 몫도 컴포넌트 할당기로 깊게 복사한다(ClothSimulation 13.4.7절).
+            auto environment = SharedPtr<StaticMeshClothEnvironment>::TryMake(local, local);
+            REQUIRE(environment);
+            CollisionBox box;
+            box.size = Vec3d(2.0, 4.0, 6.0);
+            REQUIRE(environment.Value()->geometry.boxes.TryPushBack(box));
+            REQUIRE(environment.Value()->convexes.TryPushBack(ClothEnvironmentConvex(local)));
+            REQUIRE(environment.Value()->convexes[0].points.TryPushBack(Vec3(1.0f, 2.0f, 3.0f)));
+            environment.Value()->convexes[0].present = true;
+            environment.Value()->triangleMeshCount = 1;
+            sourceEnvironment = environment.Value().Get();
+            info.clothEnvironment =
+                SharedPtr<const StaticMeshClothEnvironment>(Move(environment.Value()));
             REQUIRE(component.ApplyLoadedMeshInfo(chair.asset, info));
         }
 
@@ -815,6 +829,15 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
         CHECK(convexCopy.bytes.Size() == 4 && convexCopy.bytes[3] == 4 &&
               convexCopy.format.libraryPatch == CopiedPatch);
         CHECK(copied.cookedTriangles->bytes.Size() == 3);
+        REQUIRE(copied.clothEnvironment);
+        const StaticMeshClothEnvironment& environmentCopy = *copied.clothEnvironment;
+        CHECK(&environmentCopy != sourceEnvironment && environmentCopy.triangleMeshCount == 1);
+        CHECK(environmentCopy.geometry.boxes.Size() == 1 &&
+              environmentCopy.geometry.boxes[0].size == Vec3d(2.0, 4.0, 6.0));
+        REQUIRE(environmentCopy.convexes.Size() == 1);
+        CHECK(environmentCopy.convexes[0].present &&
+              environmentCopy.convexes[0].points.Size() == 1 &&
+              environmentCopy.convexes[0].points[0] == Vec3(1.0f, 2.0f, 3.0f));
     }));
 }
 

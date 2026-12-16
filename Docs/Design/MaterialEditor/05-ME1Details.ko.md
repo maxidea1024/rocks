@@ -1,0 +1,258 @@
+# 머티리얼 에디터(MaterialEditor) 설계
+
+## 5. ME1 세부
+
+ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나를 거쳐 push한다. 결정은 모두 권장안이다. 2장의 MED 결정을 구현할 이름과 경계로 내린다. 코드 사실은 2026-12-17 `feature/rocks-strata` 기준이다(개정 3은 2026-12-16 a061552ec 기준 초안을 리뷰로 고친 것이다).
+
+### 5.1 지금 상태(사실)
+
+- 셸의 일반 에셋 창은 `ShellAssetWindows`(EditorFramework private)다.
+  - 종류 등록부의 대체 여는 쪽이다. 창 크기는 480×640 고정이고, 내용은 `RegisterAssetDetails` 공장(Inspector) 하나다.
+  - 창에는 메뉴 막대·툴바·상태 표시줄이 없다. 명령은 창마다 Undo·Redo(`Strata.Generic`)와 Save(`Strata.AssetEditor`의 `AssetEditorSaveCommand`)다.
+- 머티리얼 종류는 셸 기본 종류 표 `ShellAssetKinds`의 "Material" 줄이다(Loc 키 `AssetKind.Material`). `open`·`create`가 없어 일반 에셋 창으로 열리고, 새로 만들기 항목이 없다.
+- 그래프 편집 기반(EditorBackend)은 셸에 소유자가 없다.
+  - `GraphEditing`(세션 표)은 `(Allocator&, AssetEditing&, EditDocuments&)`로 만들고 `Start`한다. `Open(document, object, binding)`은 Name pool이 다르면 InvalidArgument다.
+  - 세션은 창을 닫아도 남는다. `OnDocumentClosing`은 아무것도 하지 않고, 세션은 패키지가 닫힐 때만 지운다. `GraphBinding` 계약은 "registry·ids는 세션보다 오래 산다"다.
+  - `GraphSessionModel::TryMake`는 `GraphCommands&`를 받는다. `GraphCommands`는 graphs보다 먼저 부수고, 열린 bracket이 남은 채 부수면 Fatal이며, 셸은 문서를 닫기 전에 `CancelDocumentInteractions(document)`를 부른다.
+- 저장은 `AssetEditing::Save(id, lock, options, warnings, failure)`가 Save·Save Content·Save All·에셋 창 Save의 공통 길이다. `warnings`·`failure`는 null일 수 있다(`ShellAssetEditing`은 `warnings`에 nullptr을 넘긴다). 저장 전에 타입별로 끼어드는 자리가 없다.
+  - 이 길을 지나지 않는 쓰기가 둘 있다: 레벨 만들기(`EditorAssetSession::CreateLevel` — 만든 직후 `Packages().Save`를 직접 부른다)와 자동 저장(`WriteCopy`).
+  - `AssetEditing::OnClosed`는 패키지가 닫힐 때마다 기록부 전체를 `Reset`한다(닫힌 객체를 가리키는 기록을 남기지 않는다).
+- `AssetEditing`은 RunShell 안의 `ShellAssetEditing` 인스턴스다. 프로젝트 바꾸기는 프로세스를 다시 띄운다(`ShellProjectSwitch`). 그래서 셸 쪽 편집 기반의 수명은 RunShell 수명이다.
+- `ui::DockManager`(ToolElements)에는 탭 줄 숨김(UE `FTabManager::FStack::SetHideTabWell`)과 탭 문맥 메뉴가 없다. 배치 JSON은 판 `DockLayoutJsonFormat` = 1이고, 판이 다르면 `Unsupported`(셸 주 창을 포함한 모든 `LayoutFile`이 기본 배치로 돌아간다)이며, 모르는 키는 무시한다.
+- Inspector는 노출(Edit·DisplayOnly)이 있는 필드만 행을 만든다(`InspectorBuilder.cpp` `IsShownField`). `Material::graph`·`layout`은 `ROCKS_PROPERTY(EditorOnly)`이고 Edit가 없어 이미 행이 없다. 명시적 숨김은 클래스 배치 등록(`InspectorModuleApi::ClassLayouts().Register` + `InspectorLayoutBuilder::HideField` — UE `RegisterCustomClassLayout`·`HideProperty`)으로 한다.
+- 메뉴 막대는 주 창 전용이다: `UiWindowSet::SetMainMenu`는 주 창(첫 창)만 받고, `ShellMenuBar`는 `Shell.MainMenu`를 하드코드하며 `AddMenuContext`는 `LevelEditorMenuContext`만 받는다. `ui::MenuAction`에는 문맥 인자가 없다(25.5절 7).
+- 서랍은 주 창 하나다: `ShellExtensions`는 서랍 자리(`drawers_` — `PanelDrawerHost*`) 하나만 받고, `ShellDrawers`는 에셋 찾아가기 대체(`revealsAssets` 서랍)와 주 창 명령 둘(`MainFrameContentDrawerCommand` Ctrl+Space·`MainFrameOutputLogDrawerCommand` Alt+~)을 맡는다.
+- 배치 파일 이름은 `LayoutFile::IsValidName`(영문자·숫자·`_`·`-`)을 따른다.
+- 셸에 Save As 기능이 없다.
+- 참조 맞춤은 `SyncMaterialReferences(MaterialCookGatherContext, material, changed)`(MaterialCook)다. 에디터용 의존 열기는 `EditorDependencyOpener`(AssetCooker)다.
+- 엔진 노드 등록은 `MaterialCookCatalog`(MaterialCook)가 Name pool 위에 등록부·catalog·schema 둘(머티리얼·함수)을 만든다. `Registry()`는 const 접근만 있다. 모듈 Startup에는 에셋 Registry Name pool이 없다(셸은 RunShell에서 `args.settings->Names()`로 만든다).
+- `/Engine` 콘텐츠: 머티리얼은 `Engine/Content/Materials/M_DefaultSurface.rasset`(원본 `Engine/SourceArt/Materials/*.rmaterial`) 하나이고 텍스처는 없다. 목록은 `Engine/Config/EngineContent.json5`다. `Content/Editor`는 게임 쿠킹 제외다(SP-AS4).
+- self-test 셋이 `/Engine/Materials/M_DefaultSurface`를 일반 에셋 창으로 연다: `ShellSelfTest::CheckAssetWindows`(`AssetProperties.ppm`), `CheckAssetFieldMenu`(`AssetFieldMenu.ppm` — Preview Mesh 묶음 아래 에셋 칸), Outliner AssetOptions("Edit M_DefaultSurface").
+
+### 5.2 하위 단계
+
+| 단계 | 내용 | 완료 기준 |
+|---|---|---|
+| ME1a | 기반: DockManager 탭 줄 숨김(5.3절), 저장 전 hook 표(5.4절), 그래프 세션 닫기와 셸 소유(5.5·5.6절), 일반 에셋 만들기(5.8절 끝) | 각 기반의 시험(5.10절 ME1a) |
+| ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
+| ME1c | `EditorMaterial` 모듈(5.8절): 종류·편집기·저장 전 hook 등록, 탭 셋, 툴바, Graph·Details·Viewport 글, 열기 실패, self-test 대상 옮김(5.10절) | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
+| ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
+
+### 5.3 DockManager 탭 줄 숨김(ME1a)
+
+UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·560행).
+
+- `DockManager::SetHideTabWell(StringView id, bool hide)`: 탭 `id`가 든 묶음(stack)의 탭 줄을 숨긴다. 묶음 단위 상태다. 묶음이 합쳐지면 받는 쪽 묶음 값을 따른다.
+- 숨김이 켜지는 조건(UE `CanHideTabWell`): 묶음의 탭이 하나다. 떠 있는 창의 왼쪽 위 묶음은 숨기지 않는다(창을 끌 손잡이가 사라지므로 — UE 예외 그대로).
+- 숨긴 묶음에 탭이 더해지면 숨김을 끈다(UE `AddTabWidget` 323행 — 상태 자체를 끈다, 보기만 바꾸지 않는다).
+- 숨긴 묶음은 탭 줄 높이를 내용에 준다. 왼쪽 위에 작은 삼각형 단추가 있고 툴팁은 "Show Tabs"(UE `Docking.UnhideTabwellButton`)다. 누르면 다시 보인다.
+- 탭 문맥 메뉴를 새로 만든다(지금 DockManager에 없다). ME1 항목은 "Hide Tabs"(UE `LOCTEXT("CollapseTabWell")`) 하나이고, 숨김이 켜지는 조건에서만 켜진다. UE의 나머지 탭 메뉴 항목(닫기·다른 탭 닫기 등)은 UiToolkit 15장 부족 목록에 남긴다.
+- 애니메이션: UE의 0.15초 접힘 애니메이션은 두지 않는다(ME1 — 바로 바뀐다). `IsTabWellHidden`은 UE에서 애니메이션 상태일 뿐이라 동작 차이가 없다. 2.3절에 기록한다.
+- 배치 저장: 판을 올리지 않고 묶음에 선택 키 `hideTabWell`(bool)을 더한다(UE JSON 키와 같은 뜻). 키가 없으면 false다. 옛 배치 파일은 그대로 읽힌다(모르는 키 무시 규칙과 같은 방향).
+
+### 5.4 저장 전 hook 표(ME1a — MED11)
+
+**표.** EditorBackend 공개 클래스 `AssetPreSaveHooks`(모듈 수명의 표 — 인스턴스 함수).
+- `Register(TypeId type, AssetPreSaveHook&& hook) → Result<AssetPreSaveToken>`. 같은 타입 두 번이면 AlreadyExists다. 토큰을 놓으면 뗀다. 대응은 정확한 타입이다(base 사슬을 따르지 않음 — 함수·인스턴스는 ME9에서 따로 등록).
+- `Find(TypeId) → const AssetPreSaveHook*`.
+
+**소유와 노출.** 셸 모듈(EditorFramework)이 표 하나를 모듈 수명으로 쥔다(`ShellExtensions`와 같은 수명). 편집기 모듈은 `ShellExtensions::RegisterAssetPreSave(TypeId, AssetPreSaveHook&&) → Result<ShellExtensionToken>`로 건다(셸 확장 등록과 같은 토큰·lease 규칙 — 모듈을 내리면 풀린다). `AssetEditing`은 생성 때 `const AssetPreSaveHooks*`(null이면 hook 없음)를 받는다. RunShell의 `ShellAssetEditing`이 셸의 표를 넘긴다.
+
+**hook 인자 `AssetPreSaveArgs`.**
+- `asset`: 저장할 에셋 id.
+- `object`: 대표 객체(`ObjectHandle`).
+- `packages`: 패키지 집합(`EditorPackageSet&`). 의존 열기(`EditorDependencyOpener`)를 hook이 이 집합 위에 만든다.
+- `warnings`: 진단 sink(`Array<EditorWarning>*` — 저장 경고와 같은 목록). null일 수 있다. null이면 hook은 경고를 Warning 로그로만 남긴다.
+
+**순서.** 앞검사(Busy) → 대표 객체 타입의 hook → `EditorPackageSet::Save`다. hook은 기록하지 않는 편집(`BeginUnrecorded`)으로 대표 객체에 쓴다(파생 값이라 undo 대상이 아님).
+
+**실패.** hook이 실패하면 그 저장이 그 오류로 실패한다. 아무것도 쓰지 않고 Error 로그 한 줄(에셋 id·타입·오류)이다. `failure`가 있으면 진단 코드는 `AssetDiagnosticCode::None`이고 메시지 인자는 hook 오류 이름이다(대화상자 글은 기존 저장 실패 글을 쓴다). 조용히 낡은 값으로 저장하지 않는다.
+
+**바뀜.** hook이 값을 바꾸면 패키지는 이미 dirty다(저장하려는 중이다). 바꾸지 않으면 쓰지 않는다.
+
+**의존 패키지는 열어 둔다.** hook이 의존 열기로 연 패키지를 닫지 않는다(`CloseOpened`를 부르지 않는다). 닫으면 `AssetEditing::OnClosed`가 기록부를 비워 저장할 때마다 에셋 undo가 모두 사라진다. UE도 PreSave에서 읽은 패키지가 메모리에 남는다.
+
+**hook을 지나지 않는 쓰기(사실로 둔다).**
+- 새 에셋 만들기의 첫 저장(5.8절 끝): hook을 부르지 않는다. 만든 직후라 참조할 것이 없고(결과 노드 하나), 다음 Save가 맞춘다.
+- 자동 저장 `WriteCopy`: hook을 부르지 않는다(원본이 아닌 복구용 사본이고, 복구 뒤 Save가 맞춘다). 쿠킹은 원본 패키지만 읽는다.
+
+### 5.5 그래프 세션 닫기(ME1a — MED1b)
+
+- EditorBackend `GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) → Result<usize>`: 그 등록부를 쓰는 세션을 모두 닫는다. 각 세션에 `OnSessionClosing`을 보내고, 등록부 구독을 떼고(`Unwatch`), 세션을 부순다. 닫힌 세션이 있으면 기록부를 비운다(세션 이력이 그 등록부를 가리키므로 — 등록표 변경과 같은 정책). 돌려주는 값은 닫은 세션 수다.
+- 오류: 기록부를 비울 수 없음(열린 Transaction·적용·통지 중) Busy — 아무것도 닫지 않는다. 세션 통지 중 Busy다.
+- 편집기 모듈은 Shutdown에서 자기 등록부를 부수기 전에 부른다. 세션이 쓰는 패키지는 열린 채(dirty 그대로) 남는다. 다시 열면 새 등록부로 세션을 만든다.
+- 모듈 Shutdown은 창을 먼저 닫으므로(host가 lease로 닫는다 — 5.7절) 열린 bracket·끌기는 남지 않는다. Busy면 Error 로그(모듈 이름·오류)이고 등록부를 부수지 않고 누수로 둔다(해제된 등록부를 가리키는 것보다 낫다). 이 경우는 버그라 시험이 막는다.
+
+### 5.6 셸 그래프 기반 소유(ME1a — MED1b)
+
+- `ShellAssetEditing`이 `GraphCommands` 하나와 `GraphEditing` 하나를 가진다. 수명은 RunShell 수명이다(프로젝트 바꾸기는 프로세스를 다시 띄운다).
+- 시작 순서: AssetEditing `Start` → GraphEditing `Start` → GraphCommands.
+- 부수는 순서: host(창) → GraphCommands → GraphEditing → AssetEditing.
+- 닫기 경로: host가 문서를 닫기 전에 `GraphCommands::CancelDocumentInteractions(document)`를 부른 뒤 `AssetEditing::CloseDocument`를 부른다.
+- AssetEditing 시작이 실패하면 GraphEditing·GraphCommands는 만들지 않는다(null). 공장 인자의 둘도 null이고, 그래프가 필요한 편집기는 공장에서 NotReady를 돌려준다(열기 실패 — 5.8절 MED12 경로).
+
+### 5.7 공개 에셋 편집기 host(ME1b — MED1a·MED2·MED2a·MED4·4.4절)
+
+**등록.** EditorFramework 공개 헤더 `EditorFramework/Shell/AssetEditorExtension.h`.
+
+```cpp
+struct AssetEditorDesc {
+    String name;                // 편집기 이름(예 "MaterialEditor") — 메뉴·툴바·배치 파일 이름
+    AssetEditorFactory make;    // 창 내용 공장
+    uint32 windowWidth = 1000;  // 첫 창 크기(논리 픽셀 — UE FallbackWindowSize)
+    uint32 windowHeight = 600;
+    uint32 layoutVersion = 1;   // 배치 판(기본 배치를 바꾸면 올린다)
+    ModuleLease lease;
+};
+Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, AssetEditorDesc&& desc);
+```
+
+- 같은 타입 두 번이면 AlreadyExists, 이름이 비거나 공장이 없으면 InvalidArgument다. 이름은 영문자·숫자만이다(배치 파일 이름 규칙 안에 들게).
+- 여는 순서는 MED1a 그대로다: 종류 `open` → 정확한 타입의 등록 편집기 → 기본 공장.
+- 기본 공장은 이름 `GenericAssetEditor`, 480×640, 내용은 `RegisterAssetDetails` Details 하나다(독 영역 없음 — Window 메뉴에 탭 묶음이 없고 Window 메뉴는 Tools와 같은 주 창 항목만 남는다).
+- host 클래스는 `ShellAssetEditors`(EditorFramework private — `ShellAssetWindows`를 이름을 바꿔 옮김)다.
+
+**공장 인자 `AssetEditorArgs`.** 지금 `AssetDetailsArgs`(문서·편집 명령·대표 객체·에셋 세션·탐색·종류 등록부·셰이퍼)에 다음을 더한다.
+- `GraphEditing*`·`GraphCommands*`(5.6절 — null일 수 있다)
+- 창 명령 목록 `ui::CommandList&`(공장이 편집기 명령을 이 목록에 Map한다 — 창에만 걸린다)
+- 메뉴 이름 둘(`AssetEditor.<name>.MainMenu`·`AssetEditor.<name>.ToolBar`)
+- 창 서비스 `AssetEditorWindow&`: 에셋 id, 창 닫기 요청
+
+**공장 결과 `AssetEditorContent`.** `element`(내용 — 툴바 줄과 상태 표시줄 사이), `docks`(내용 안 독 영역 — 없으면 null), `release`, `lease`. `lease`는 host가 desc의 lease로 채운다(`MakeAssetDetails`와 같다). `docks`가 있으면 host가 Window 메뉴 탭 목록을 채우고 배치를 저장·복원한다.
+
+**창 틀.** 위에서 아래로 다음과 같다.
+1. 제목 막대 왼쪽 메뉴 막대(주 창 `ShellMenuBar`와 같은 부품 — 메뉴 `AssetEditor.<name>.MainMenu`).
+2. 툴바 한 줄(`AssetEditor.<name>.ToolBar`, 부모 `AssetEditor.DefaultToolBar`).
+3. 내용.
+4. 상태 표시줄 한 줄. 주 창과 같은 구성이다(UE 에셋 편집기 상태 표시줄도 주 창과 같은 `SStatusBar` — `StatusBarSubsystem::MakeStatusBarWidget`, `SStatusBar.cpp` 607–632행).
+   - 서랍 줄(Content Drawer·Output Log — 창마다 자기 서랍).
+   - 상태 글(Ready).
+   - 진행 영역(`StatusBarProgressArea` — 같은 진행 hub를 본다).
+   - 상태 툴바(`Shell.StatusBar.ToolBar` — 주 창과 같은 메뉴).
+   - UE의 소스 관리 칸은 주 창에도 없으므로 없다.
+
+**메뉴 막대 기반(UI 툴킷 요청 — 5.9절).** `UiWindowSet::Add`가 창마다 주 메뉴 공장을 받는다(`SetMainMenu`는 주 창 전용 그대로). `ShellMenuBar`는 메뉴 이름과 일반 문맥(`MenuContext` — 레벨 편집기 문맥만이 아니라)을 인자로 받는다.
+
+**메뉴 공통 항목(부모 메뉴).** 셸이 등록한다.
+- 메뉴 등록부는 하위 메뉴를 저절로 물려받지 않는다. 그래서 host가 창마다 `AssetEditor.<name>.MainMenu`와 그 하위 메뉴 `AssetEditor.<name>.MainMenu.File`·`.Edit`·`.Asset`·`.Window`·`.Tools`·`.Help`를 각각 부모 `AssetEditor.MainMenu.File` 등으로 등록한다. 편집기 모듈은 자기 이름 메뉴에 묶음을 더한다.
+- 공통 항목은 모두 명령 항목이다(`ui::MenuAction`에 문맥 인자가 없어 창을 알 수 없으므로 창 명령 목록의 명령으로 건다).
+  - File: Save(`AssetEditorSaveCommand`).
+  - Edit: Undo·Redo(Generic).
+  - Asset: Find in Asset Browser(새 명령 `AssetEditorFindInAssetBrowserCommand`, Ctrl+B — UE `FindInContentBrowser`). 주 창 Asset Browser에서 그 에셋을 고른다.
+  - Window: 이 창 탭 목록(동적 묶음 — `docks`의 탭 생성기, 닫힌 탭을 다시 연다).
+  - Tools·Help: 주 창 채우기를 다시 쓴다.
+- 메뉴 문맥 객체는 창마다 하나다: `AssetEditorMenuContext`(에셋 id·창 명령 목록·`docks`, `MenuContextName` = "AssetEditor" — UE `UAssetEditorToolkitMenuContext`).
+- Save As는 ME1에 넣지 않는다(셸에 기능이 없다 — MED4 "기능 없는 항목은 넣지 않는다"). 셸에 생기는 단계에서 공통 항목으로 더한다.
+- 결정: UE는 에셋 편집기 메뉴의 부모가 `MainFrame.MainMenu`이고 `AssetEditor.MainMenu`가 없다(`SStandaloneAssetEditorToolkitHost.cpp` 64행). Rocks는 공통 부모 `AssetEditor.MainMenu`를 둔다(주 창 메뉴의 레벨 전용 항목이 에셋 창에 오지 않게). 2.3절에 기록한다.
+
+**툴바 공통 항목.** `AssetEditor.DefaultToolBar`: 묶음 `Asset`에 Save(`AssetEditorSaveCommand`)·Browse(`AssetEditorFindInAssetBrowserCommand`).
+
+**창마다 서랍.**
+- 에셋 편집기 창마다 `ShellDrawers` 인스턴스 하나다. 대체 보이기(`revealsAssets` 서랍)는 걸지 않는다(주 창 몫).
+- `ShellExtensions`의 서랍 자리를 목록으로 넓힌다: `AttachDrawerHost(PanelDrawerHost&)`·`DetachDrawerHost(PanelDrawerHost&)`. 확장 서랍(Content Drawer·Output Log)은 붙은 모든 자리에 달린다. 확장을 풀면 모든 자리에서 뗀다.
+- 그 창 명령 목록에 Ctrl+Space(`MainFrameContentDrawerCommand`)·Alt+~(`MainFrameOutputLogDrawerCommand`)를 묶는다. 서랍은 그 창 것이 열린다.
+- 창을 닫거나 모듈을 내리기 전에 서랍 내용을 놓는다(`ReleaseContents`).
+- 서랍의 "Dock in Layout"은 주 창 패널 등록부로 패널을 연다(에셋 창 독 영역에 넣지 않는다).
+
+**배치.**
+- `docks`가 있으면 배치 파일 `AssetEditor-<name>`(예 `AssetEditor-MaterialEditor` — `LayoutFile::IsValidName`)으로 저장·복원한다. 편집기 이름마다 `LayoutFile` 하나이고 폴더는 셸 배치와 같다.
+- 복원은 창을 열 때, 저장은 창을 닫을 때와 셸이 끝날 때다.
+- 판은 `layoutVersion`이고, 판이 다르면 Info·기본 배치다(MED3). 읽지 못한 파일은 `Unreadable` 상태를 유지한다(덮어쓰지 않는다 — `LayoutFile` 규칙).
+- 창 크기·위치는 저장하지 않는다(ME1 — UE는 창 크기를 배치와 함께 저장한다, 후속).
+
+**옮김.** 지금 `ShellAssetWindows`의 열기·제목 dirty 표시·명령·닫기·lease 처리는 host가 그대로 맡는다. 시험(`ShellAssetWindows` self-check·EditorTests)은 새 이름으로 옮긴다.
+
+### 5.8 EditorMaterial 모듈(ME1c — MED1·MED3·MED4·MED5·MED6·MED10·MED11·MED12)
+
+**모듈.** `Engine/Source/Editor/EditorMaterial`(Editor, Strata 동적 모듈). 의존은 MED1 목록과 MaterialCook(`MaterialCookCatalog`·`SyncMaterialReferences`)·AssetCooker(`EditorDependencyOpener`)다. Strata 타깃의 동적 모듈 목록과 호스트 모듈 목록(`StrataFeatureModules`)에 더한다. 로드 순서는 Inspector·GraphView 뒤다.
+
+**Startup 등록.**
+1. 셸 종류 표 `ShellAssetKinds`에서 "Material" 줄을 빼고, 같은 표시 이름(Loc 키 `AssetKind.Material` 그대로)·아이콘·색·분류로 `AssetKinds().Register`한다(`open` 비움, `create` = 5.8절 끝 MED13).
+2. `RegisterAssetEditor(Material, {"MaterialEditor", make, 1000, 600, 1, lease})`.
+3. `RegisterAssetPreSave(Material, SyncReferences)` — `EditorDependencyOpener`로 `SyncMaterialReferences`를 부른다(의존 패키지는 열어 둔다 — 5.4절).
+4. 명령 셋 `MaterialEditor`(단축키 표 범주 "Material Editor"): Home(`MaterialEditorHomeCommand` — `RecenterEditor`, 결과 노드로, 없으면 원점·배율 유지. 기본 단축키 없음 — UE도 없다). Auto Arrange·연결선 모양은 GraphEditor 셋 명령을 툴바에 놓는다.
+
+**노드 등록부.** 새로 짜지 않고 `MaterialCookCatalog`를 다시 쓴다(공용 유틸 중복 금지).
+- MaterialCook에 non-const 등록부 접근(`MutableRegistry()`)을 더한다(그래프 세션 결합이 `NodeTypeRegistry&`를 받는다). MaterialCook 소유 세션에 알린다.
+- 생성 시점: 첫 공장 호출 때 `args.assets`(에셋 세션)의 Registry Name pool로 지연 생성하고 `Initialize`한다(schema 둘 등록이 catalog보다 먼저 — `Initialize`가 그 순서로 한다). 모듈 수명으로 쥔다. pool은 RunShell 수명이라 모듈보다 오래 산다.
+- `GraphVisualRegistry`(노드 제목색 — MaterialSchema 분류별 UE 색, 연결선 Fixed 흰색)도 같은 시점에 만든다.
+- Shutdown: 창이 닫힌 뒤(lease) `GraphEditing::CloseSessions(registry)`(5.5절)를 부르고 등록부를 부순다.
+
+**창 내용.** 세로로 독 영역 하나다.
+- 탭 셋(ME1): `MaterialEditor.Viewport`("Viewport"), `MaterialEditor.Details`("Details"), `MaterialEditor.Graph`("Graph").
+- 기본 배치: 왼쪽 기둥 0.2(위 Viewport 0.5 — 탭 줄 숨김, 아래 Details 0.5), 가운데 0.8(Graph — 탭 줄 숨김). 왼쪽 기둥 안은 1:1이다(UE v17 두 stack에 계수가 없다 — 1.1절).
+- Graph: `GraphCanvas` + `GraphSessionModel`(`GraphEditing::Open(document, material, binding)` — 결합은 `graph`·`layout` 필드, 등록부는 위 catalog의 것). 캔버스 명령 목록은 Generic·GraphEditor 셋이다.
+- Details: Inspector, 대상은 머티리얼 객체다. `graph`·`layout`은 Edit 노출이 없어 행이 없다(5.1절 — 따로 숨기지 않는다). ME1 동안은 무엇을 골라도 머티리얼 객체다(MED6).
+- Viewport: 가운데 글 "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."(Loc). 탭을 처음 만들 때 Info 로그 한 줄이다(창마다 한 번).
+
+**툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 순서대로 더한다(부모 `Asset` 묶음 뒤).
+- `Material`: Home
+- `Graph`: Auto Arrange, 연결선 모양 콤보(Curve·Line)
+- 아이콘은 `Engine/Content/Editor/Icons/MaterialEditor/`의 새 SVG(Home·AutoArrange·WireStyle)다.
+
+**열기 실패(MED12).** 그래프 기반이 없거나(5.6절 null — NotReady) 그래프 세션·모델·캔버스를 만들지 못하면 공장이 오류를 돌려준다. host가 창을 만들지 않고 Error 로그와 오류 대화상자를 띄운다(여는 쪽 몫). 결과 노드가 없는 그래프는 그대로 열고 Warning 한 줄이다("The material {Asset} has no result node").
+
+**새 머티리얼(ME1d — MED13).**
+- 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
+- 바로 저장하고 닫는 이유: Asset Browser `FinishCreateAsset`이 색인에서 새 에셋을 찾는다.
+- 머티리얼 `init`: 그래프는 `MaterialGraphSchema::CreateDefaultNodes`(결과 노드 하나)로 만든다. 결과 노드 자리는 (0, 0)이다. UE에서는 `UMaterialFactoryNew`가 노드를 만들지 않고, 결과 노드는 편집기 그래프(`UMaterialGraph`)의 root 노드이며 자리는 `Material::EditorX·EditorY`(기본 0)다.
+- 이 첫 저장은 저장 전 hook을 지나지 않는다(5.4절).
+- 만든 뒤 바로 이 편집기로 연다. 실패 알림은 만드는 쪽 몫이다(AssetCreator 계약).
+
+### 5.9 다른 세션·문서 요청
+
+- **UI 툴킷(UI 세션):** `UiWindowSet::Add`의 창마다 주 메뉴 공장(5.7절 메뉴 막대 기반). ME1b 착수 전에 협의한다.
+- **EditorBackend(Ignis에 먼저 알림):** `AssetPreSaveHooks`·`AssetEditing` 생성 인자(5.4절), `GraphEditing::CloseSessions`(5.5절), `EditorAssetSession::CreateAsset`(5.8절).
+- **MaterialCook:** `MaterialCookCatalog::MutableRegistry()`(5.8절).
+- **Strata 문서(스펙 먼저 — ME1b):** 20장 20.10절 10("에셋 편집기 창은 서랍 줄이 있다(MaterialEditor 5.7절). 띄운 패널 창은 지금처럼 없다"), 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바·상태 표시줄 생김), 25장(AssetEditor 메뉴 이름과 하위 메뉴 등록), 26장(`AssetEditorFindInAssetBrowserCommand` Ctrl+B).
+
+### 5.10 시험
+
+**ME1a.**
+- `DockManager_HideTabWell`: 숨김·보임, 단추로 다시 보임, 탭이 더해지면 숨김이 꺼짐, 탭 둘 묶음·떠 있는 창 왼쪽 위 묶음은 숨기지 못함(메뉴 꺼짐), 문맥 메뉴 "Hide Tabs", 배치 왕복(`hideTabWell` 키), 키 없는 옛 배치는 false.
+- `AssetEditing_PreSave`: hook 순서(앞검사 뒤), 실패면 쓰지 않음·Error·`failure` 진단, `warnings` null이면 로그, 기록하지 않는 편집이라 undo 없음, 저장 뒤 undo가 남음(의존 패키지를 열어 둠), Save Content 경로에서도 hook이 돎, 두 번 등록 AlreadyExists, 토큰 놓기.
+- `GraphEditing_CloseSessions`: 그 등록부 세션만 닫힘·`OnSessionClosing`·기록부 비움, 다른 등록부 세션은 남음, Busy면 아무것도 닫지 않음, 닫은 뒤 다시 열기.
+- `ShellAssetEditing_GraphEditing`: 시작·부수기 순서, AssetEditing 시작 실패면 둘이 null.
+- `EditorAssetSession_CreateAsset`: 만들기·저장·닫기·색인, 같은 이름 복제 규칙, `init` 실패 되돌림, `CreateLevel` 회귀.
+
+**ME1b(EditorTests `AssetEditorHost_*`).**
+- 등록·거부(두 번 AlreadyExists, 빈 이름·공장 없음 InvalidArgument)
+- 여는 순서 셋
+- 같은 에셋 다시 열기
+- 제목 dirty
+- 메뉴 막대 묶음과 하위 메뉴 부모
+- 툴바 공통 묶음, Find in Asset Browser(Ctrl+B)
+- Window 메뉴로 닫은 탭 다시 열기
+- 배치 저장·복원(닫기·셸 끝), 판 다름 Info, Unreadable 유지
+- 창마다 서랍: Ctrl+Space가 그 창 서랍을 엶, 대체 보이기 없음, 닫을 때 내용 놓음
+- 상태 표시줄 구성(서랍 줄·상태 글·진행 영역·상태 툴바)
+- 모듈 내릴 때 창 닫힘, 창을 닫았지만 dirty 패키지가 열린 채 모듈을 내림(세션 닫힘·패키지 dirty 유지)
+- 닫기 경로의 `CancelDocumentInteractions`
+- 기본 공장 창
+
+**ME1c·ME1d(EditorTests `MaterialEditor_*` — 2.2절 목록).**
+- 등록: 셸 표에 Material 줄 없음, 종류 두 번 등록 AlreadyExists(2.2절)
+- 열기: 두 번 누르기와 Asset Browser 문맥 메뉴 Edit
+- 기본 배치 탭과 자리(왼쪽 기둥 1:1), 툴바 순서
+- Details에 `graph`·`layout` 행 없음
+- Save로 패키지 깨끗해짐, 저장 전 참조 맞춤
+- 그래프 편집 undo 하나
+- 새 머티리얼(결과 노드 하나, (0, 0))
+- Home(결과 노드·원점)
+- 열기 실패(로그·창 없음), 그래프 기반 null이면 NotReady
+- 결과 노드 없음 Warning
+- Viewport Info 로그가 창마다 한 번
+
+**self-test 대상 옮김(ME1c).** ME1c 뒤에는 `M_DefaultSurface`를 열면 머티리얼 창이 열린다.
+- `CheckAssetWindows`(`AssetProperties.ppm`): 일반 창(기본 공장) 검사 대상을 `/Engine/Terrain/HoleLayer`(편집기 없는 형식)로 바꾼다. 그 형식에 편집기가 생기면 그 단계가 대상을 다시 고른다.
+- `CheckAssetFieldMenu`(`AssetFieldMenu.ppm`): 머티리얼 창 Details 탭에서 같은 검사를 한다(Preview Mesh 묶음 아래 에셋 칸 — 대상이 같은 머티리얼 객체다).
+- Outliner AssetOptions("Edit M_DefaultSurface"): 열리는 창이 머티리얼 창인지로 기대를 바꾼다.
+
+**Strata self-test(ME1d).**
+- `/Engine` 시험 콘텐츠(편집기 전용 — `Content/Editor`는 게임 쿠킹 제외 SP-AS4):
+  - 텍스처 원본 `Engine/SourceArt/Editor/Tests/T_MaterialEditorTest.png`(8×8 체커, sRGB)를 더한다 — 엔진 콘텐츠에 텍스처가 없다.
+  - 머티리얼 원본 `Engine/SourceArt/Editor/Tests/M_MaterialEditorTest.rmaterial` — 결과 노드·상수·텍스처 샘플·곱하기.
+  - 둘을 `Engine/Config/EngineContent.json5`에 등록하고 임포트해 `Engine/Content/Editor/Tests/*.rasset`을 커밋한다. 하는 일은 임포트(원본 → 에셋)뿐이다. 게임 쿠킹에는 들어가지 않는다.
+- 시험 머티리얼을 열어 `MaterialEditor.ppm` 캡처를 남긴다.
+- `/Game` 저장 왕복: 새로 만들기(`create` — MED13 검증 겸함)로 `/Game` 머티리얼을 만들고 노드 하나를 옮겨 Save → 닫기 → 다시 열기에서 자리가 같다.
+- 캡처는 PNG로 바꿔 직접 본다(4.3절). 픽셀 표본은 `ShellPixelChecks`다.

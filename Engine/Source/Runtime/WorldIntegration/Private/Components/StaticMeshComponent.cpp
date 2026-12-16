@@ -1,5 +1,6 @@
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
+#include <Cloth/ClothEnvironmentCollision.h>
 #include <Collision/BodySettings.generated.h>
 #include <Core/Diagnostics/Log.h>
 #include <EngineAssets/ComponentAssetLoader.h>
@@ -436,6 +437,148 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
                                        "Static mesh", out.collisionElements, out.deferredConvexes);
 }
 
+// 천 환경 몫의 단순 충돌 사본이다(원소 값만 — convex 점 bulk 참조도 값이다).
+Result<void> CopyStaticMeshClothGeometry(const SimpleCollision& source,
+                                         SimpleCollision& target) noexcept {
+    if (auto copied = target.spheres.TryAppend(source.spheres.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.boxes.TryAppend(source.boxes.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.capsules.TryAppend(source.capsules.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.taperedCapsules.TryAppend(source.taperedCapsules.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = target.cylinders.TryAppend(source.cylinders.View()); !copied) {
+        return copied;
+    }
+
+    return target.convexes.TryAppend(source.convexes.View());
+}
+
+// 천 환경 몫을 만든다(Docs/Design/ClothSimulation 13.4.7절 — CXD43). package가 있으면 구성과
+// 상관없이 convex 점을 읽어 캐시를 만들고, 없으면 present 거짓 캐시다.
+// 오류: convex bulk 손상(LoadConvexGeometry의 오류), 캐시 만들기 오류, 할당 실패.
+Result<void> ReadStaticMeshClothEnvironment(const StaticMesh& mesh, const Package* package,
+                                            StaticMeshLoadInfo& out) noexcept {
+    Allocator& allocator = out.collisionElements.GetAllocator();
+    auto made = SharedPtr<StaticMeshClothEnvironment>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    StaticMeshClothEnvironment& environment = *made.Value();
+    if (auto copied = CopyStaticMeshClothGeometry(mesh.simpleCollision, environment.geometry);
+        !copied) {
+        return copied;
+    }
+
+    const Span<const CollisionConvex> convexes = environment.geometry.convexes.View();
+    if (auto reserved = environment.convexes.TryReserve(convexes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < convexes.Size(); ++index) {
+        if (auto pushed = environment.convexes.TryPushBack(ClothEnvironmentConvex(allocator));
+            !pushed) {
+            return pushed;
+        }
+
+        // package가 없으면(Release의 package 없는 읽기 — 물리도 convex를 미룬다) present 거짓
+        // 캐시다. 개발 구성은 물리 몫이 이미 package를 요구했다.
+        if (package == nullptr) {
+            continue;
+        }
+
+        // 구성과 상관없이 점을 읽는다(Release 물리는 쿠킹 형상만 쓰지만 천은 점이 필요하다).
+        // Release에서 점을 못 읽으면 물리는 그 convex를 쓰므로 로드를 실패시키지 않고 Warning
+        // 뒤 present 거짓이다. 개발 구성은 물리 몫과 같은 손상이라 실패다.
+        ConvexGeometry geometry(allocator);
+        if (auto loaded = LoadConvexGeometry(convexes[index], *package, geometry); !loaded) {
+            if constexpr (RuntimeConvexHulls) {
+                return loaded;
+            } else {
+                Log::Warning(LogStaticMeshLoad,
+                             "Static mesh convex element {Index} is not used for cloth: {Error}",
+                             static_cast<uint64>(index), ErrorCodeName(loaded.Error()));
+                continue;
+            }
+        }
+
+        if (auto built =
+                BuildClothEnvironmentConvex(convexes[index], geometry, environment.convexes[index]);
+            !built) {
+            return built;
+        }
+    }
+
+    environment.triangleMeshCount =
+        static_cast<bool>(out.triangles) || static_cast<bool>(out.cookedTriangles) ? 1u : 0u;
+    out.clothEnvironment = SharedPtr<const StaticMeshClothEnvironment>(Move(made.Value()));
+    return Result<void>::Success();
+}
+
+// 천 환경 몫을 컴포넌트 할당기 것이면 나누고, 아니면 깊게 복사한다(삼각형 원천과 같은 규칙).
+Result<void>
+ShareOrCopyClothEnvironment(const SharedPtr<const StaticMeshClothEnvironment>& source,
+                            Allocator& allocator,
+                            SharedPtr<const StaticMeshClothEnvironment>& target) noexcept {
+    target.Reset();
+    if (!source) {
+        return Result<void>::Success();
+    }
+
+    if (&source->convexes.GetAllocator() == &allocator) {
+        target = source;
+        return Result<void>::Success();
+    }
+
+    auto made = SharedPtr<StaticMeshClothEnvironment>::TryMake(allocator, allocator);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    StaticMeshClothEnvironment& copy = *made.Value();
+    if (auto copied = CopyStaticMeshClothGeometry(source->geometry, copy.geometry); !copied) {
+        return copied;
+    }
+
+    if (auto reserved = copy.convexes.TryReserve(source->convexes.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const ClothEnvironmentConvex& convex : source->convexes) {
+        ClothEnvironmentConvex cache(allocator);
+        cache.present = convex.present;
+        if (auto copied = cache.faces.TryAppend(convex.faces.View()); !copied) {
+            return copied;
+        }
+
+        if (auto copied = cache.faceIndices.TryAppend(convex.faceIndices.View()); !copied) {
+            return copied;
+        }
+
+        if (auto copied = cache.points.TryAppend(convex.points.View()); !copied) {
+            return copied;
+        }
+
+        if (auto pushed = copy.convexes.TryPushBack(Move(cache)); !pushed) {
+            return pushed;
+        }
+    }
+
+    copy.triangleMeshCount = source->triangleMeshCount;
+    target = SharedPtr<const StaticMeshClothEnvironment>(Move(made.Value()));
+    return Result<void>::Success();
+}
+
 } // namespace
 
 static_assert(MeshComponent::MaxMaterialSlots == static_cast<int32>(StaticMeshMaxMaterialSlots),
@@ -461,7 +604,11 @@ Result<void> ReadStaticMeshLoadInfo(const StaticMesh& mesh, const Package* packa
         return read;
     }
 
-    return ReadTriangleMesh(mesh, package, out);
+    if (auto read = ReadTriangleMesh(mesh, package, out); !read) {
+        return read;
+    }
+
+    return ReadStaticMeshClothEnvironment(mesh, package, out);
 }
 
 Result<void> StaticMeshComponent::SetStaticMesh(const SoftObjectRef<StaticMesh>& mesh) noexcept {
@@ -525,6 +672,15 @@ Result<void> StaticMeshComponent::ApplyLoadedMeshInfo(AssetId requested,
     if (auto copied =
             ShareOrCopyCooked(info.cookedTriangles, loadedMesh_.collisionElements.GetAllocator(),
                               loadedMesh_.cookedTriangles);
+        !copied) {
+        loadedMesh_.Reset();
+        ClearLoadedMeshInfo();
+        return copied;
+    }
+
+    if (auto copied = ShareOrCopyClothEnvironment(info.clothEnvironment,
+                                                  loadedMesh_.collisionElements.GetAllocator(),
+                                                  loadedMesh_.clothEnvironment);
         !copied) {
         loadedMesh_.Reset();
         ClearLoadedMeshInfo();

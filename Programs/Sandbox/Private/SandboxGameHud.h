@@ -42,6 +42,9 @@ inline constexpr StringView SandboxGameHudPath = "/Game/Ui/W_SandboxHud";
 //   hud.Reset();          // 엔진 Shutdown 전 — 붙었던 Widget의 Registry가 살아 있을 때
 //
 // 수명: window·engine·screen은 이 객체보다 오래 산다. 엔진 Shutdown 전에 Hide하고 지운다.
+// HUD는 Show 때의 World에 묶인다(자동 제거) — World를 바꾸면 HUD가 떨어지고 다시 붙지 않는다
+// (Show는 한 번뿐). 지금 Sandbox에는 실행 중 World 교체가 없다. 레벨 전환 때 다시 띄우는 일은
+// UG2 이후 게임 흐름 단계 몫이다(Docs/Design/UiToolkit 51.5절 "수명").
 // 스레드: 게임 lane(창 스레드)이다.
 class SandboxGameHud {
 public:

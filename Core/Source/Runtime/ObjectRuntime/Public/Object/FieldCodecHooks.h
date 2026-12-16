@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Guid.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
@@ -240,6 +241,34 @@ public:
     //   }
     virtual Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept {
         return Result<AssetId>::Success(info.asset);
+    }
+
+    // 저장할 에셋 문구(Text의 Localized 형태) id 대신 쓸 id를 돌려준다(기본은 id 그대로 — 저장은
+    // 객체를 바꾸지 않는다, Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"). 저장 문맥이 Required
+    // 검사 모드가 아닐 때 Localized 값에만 부른다: 단일 값 필드·배열·정적 배열 원소·Map 값·struct
+    // 멤버. 빈 Text·Invariant·코드 문구(CodeLiteral — 키가 정체다)와 차이 쓰기 기준의 같은 자리가
+    // 같은 id인 값(클래스 소유 문구 — FieldEncodeContext::BaselineHoldsTextId)은 부르지 않는다.
+    // 원문과 sourceRevision은 그대로 쓴다. null id를 돌려주면 InvalidArgument, 실패를 돌려주면 그
+    // 저장이 그 오류로 실패한다. 한 쓰기 안에서 같은 id에 같은 값을 돌려주는 것(같은 에셋 안
+    // 복사본이 공유하던 id를 사본에서도 공유)은 hook의 책임이다.
+    //
+    // 사용 예(패키지 복제 — 사본의 에셋 문구가 원본의 번역과 엮이지 않게 새 id를 준다; issued_는
+    // HashMap<Guid, Guid>):
+    //   Result<Guid> SubstituteTextId(Guid id) noexcept override {
+    //       if (const Guid* known = issued_.Find(id)) {
+    //           return Result<Guid>::Success(*known);
+    //       }
+    //       auto fresh = TryNewGuid();
+    //       if (!fresh) {
+    //           return fresh;
+    //       }
+    //       if (auto inserted = issued_.Insert(id, fresh.Value()); !inserted) {
+    //           return Result<Guid>::Failure(inserted.Error());
+    //       }
+    //       return fresh;
+    //   }
+    virtual Result<Guid> SubstituteTextId(Guid id) noexcept {
+        return Result<Guid>::Success(id);
     }
 
     // 복원 1단계에서 관찰할 struct ID다(로드 시작 때 한 번 읽는다 — 미등록 ID는 NotFound, 참조

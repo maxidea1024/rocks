@@ -6,12 +6,15 @@
 #include <Object/InstancedStruct.h>
 #include <Object/NameField.h>
 #include <Object/ObjectBatchPublish.h>
+#include <Object/PropertyBagLayout.h>
+#include <Object/PropertyBagLayouts.h>
 #include <Object/ValueCopy.h>
 
 // 경로 연산의 실행(detail::PathRunner — 입력 형식·문맥·단계 해석·key 해석·끝 지점 분류·참조
 // lease·검증 지점·Borrow·생성 thunk 실행, thunk가 부르는 넣기 준비)과 공개 연산 진입점이다:
 // PathRead·PathWrite·PathCount·PathInsertElement·PathRemoveElement·PathClear·PathContains·
-// PathInsertKey·PathEraseKey·PathEmplaceOptional·PathResetOptional·PathIsOptionalSet.
+// PathInsertKey·PathEraseKey·PathEmplaceOptional·PathResetOptional·PathIsOptionalSet·
+// InstancedStruct·PropertyBag 연산.
 namespace rocks {
 
 namespace detail {
@@ -60,30 +63,59 @@ bool IsMutation(PathOperation operation) noexcept {
     case PathOperation::EraseKey:
     case PathOperation::SetInstancedType:
     case PathOperation::ClearInstanced:
+    case PathOperation::SetPropertyBagDescs:
         return true;
     default:
         return false;
     }
 }
 
+// 단계 값이 멤버 단계에서 담긴 struct로 내려가는 값(InstancedStruct — 리플렉션 B9j, PropertyBag의
+// 묶음 struct — B9n)인지다.
+bool IsContentKind(ValueKind kind) noexcept {
+    return kind == ValueKind::InstancedStruct || kind == ValueKind::PropertyBag;
+}
+
 // 해석한 단계 0..limit 중 위치 값이 검증 hook 있는 struct인 가장 바깥 단계다(없으면 IndexNone).
-// struct 위치는 struct 필드·멤버·원소·Map 값과 멤버 단계로 들어가는 InstancedStruct(담긴 struct를
-// 이미 풀었다 — total은 경로의 전체 단계 수라 그 뒤 단계가 있는지로 본다)다.
+// struct 위치는 struct 필드·멤버·원소·Map 값과 멤버 단계로 들어가는
+// InstancedStruct·PropertyBag(담긴 struct를 이미 풀었다 — total은 경로의 전체 단계 수라 그 뒤
+// 단계가 있는지로 본다)다.
 usize FindHookStep(const PathFrame* frames, usize limit, usize total) noexcept {
     for (usize index = 0; index < limit; ++index) {
         const PathFrame& frame = frames[index];
         const ValueKind kind = StepValueType(*frame.field, frame.selector).kind;
         const bool setElement =
             frame.selector == PathSelector::Key && frame.field->value.kind == ValueKind::Set;
-        const bool structure = !setElement && !frame.target.IsEmpty() &&
-                               (kind == ValueKind::Struct ||
-                                (kind == ValueKind::InstancedStruct && index + 1 < total));
+        const bool structure =
+            !setElement && !frame.target.IsEmpty() &&
+            (kind == ValueKind::Struct || (IsContentKind(kind) && index + 1 < total));
         if (structure && frame.target.StructOps().validate) {
             return index;
         }
     }
 
     return IndexNone;
+}
+
+// hook 상자로 분리할 단위 단계다. 상자 게시(묶음 게시 구간)는 자리가 owner 저장소 안이어야 하므로,
+// hook 단계 앞에 저장소 밖으로 나가는 단계 — 값 Array 원소(index 단계 — 정적 배열은 안이다)·Map 값
+// (key 단계)·InstancedStruct·PropertyBag 내용(그 뒤 멤버 단계) — 가 있으면 그 첫 단계를 단위로
+// 삼는다(선택자를 뗀 그 컨테이너·값 통째 — 상자 값 트리 검증이 안쪽 hook을 본다). StructRefArray
+// 원소(참조를 담은 struct 원소)는 원소 블록 위치로 게시하므로 경계가 아니다.
+usize HookUnitStep(const PathFrame* frames, usize hook) noexcept {
+    for (usize index = 0; index < hook; ++index) {
+        const PathFrame& frame = frames[index];
+        const ValueKind kind = StepValueType(*frame.field, frame.selector).kind;
+        const bool valueElement = frame.selector == PathSelector::Index &&
+                                  frame.field->value.kind == ValueKind::Array &&
+                                  !(kind == ValueKind::Struct && !frame.target.IsEmpty() &&
+                                    frame.target.ContainsStrongReference());
+        if (valueElement || frame.selector == PathSelector::Key || IsContentKind(kind)) {
+            return index;
+        }
+    }
+
+    return hook;
 }
 
 PropertyPathError WriteReason(ErrorCode code, uint32 effectiveFlags) noexcept {
@@ -109,6 +141,7 @@ bool ReadsThroughGetter(PathOperation operation, usize steps) noexcept {
     case PathOperation::Contains:
     case PathOperation::ReadKeys:
     case PathOperation::QueryInstanced:
+    case PathOperation::QueryPropertyBag:
         return true;
     case PathOperation::Detach:
         return steps > 1;
@@ -641,9 +674,10 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             const ValueKind kind = StepValueType(*field, step.selector).kind;
             const bool setElement =
                 step.selector == PathSelector::Key && field->value.kind == ValueKind::Set;
-            // InstancedStruct 뒤 멤버 단계는 지금 담긴 struct로 해석한다(리플렉션 B9j — 같은
-            // 시작 위치에서 이 단계까지 담긴 타입을 먼저 조회한다).
-            if (kind == ValueKind::InstancedStruct && !setElement) {
+            // InstancedStruct·PropertyBag 뒤 멤버 단계는 지금 담긴 struct(묶음은 배치 struct)로
+            // 해석한다(리플렉션 B9j·B9n — 같은 시작 위치에서 이 단계까지 담긴 타입을 먼저
+            // 조회한다).
+            if (IsContentKind(kind) && !setElement) {
                 // getter 필드 아래의 읽기는 담긴 타입을 getter 상자 위에서 해석한다(CN-D25 —
                 // 여기서 조회하면 getter가 한 번 더 불린다). 상자 위 실행이 검증을 다시 한다.
                 if (cursor.root_ == PathTarget::Kind::Object && !cursor.reference_ &&
@@ -722,17 +756,27 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     const bool setElement =
         end.selector == PathSelector::Key && end.field->value.kind == ValueKind::Set;
     cursor.setElement_ = setElement;
-    // InstancedStruct 형 바꾸기·비우기·타입 조회(리플렉션 B9j)의 끝은 InstancedStruct 값(필드·멤버·
-    // 원소·Map 값)이다.
+    // InstancedStruct 형 바꾸기·비우기(리플렉션 B9j)의 끝은 InstancedStruct 값(필드·멤버·원소·Map
+    // 값)이고, 담긴 타입 조회는 PropertyBag 값(묶음 struct — B9n)도 받는다.
     const bool instancedEdit =
         operation == PathOperation::SetInstancedType || operation == PathOperation::ClearInstanced;
-    if ((instancedEdit || operation == PathOperation::QueryInstanced) &&
-        (kind != ValueKind::InstancedStruct || setElement)) {
+    if (instancedEdit && (kind != ValueKind::InstancedStruct || setElement)) {
         return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
     }
 
-    // 원소·Map 값으로 FieldValue 없이 다루는 값(struct·InstancedStruct)이다.
-    const bool valueless = kind == ValueKind::Struct || kind == ValueKind::InstancedStruct;
+    if (operation == PathOperation::QueryInstanced && (!IsContentKind(kind) || setElement)) {
+        return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
+    }
+
+    // PropertyBag 서술 조회·바꾸기(리플렉션 B9n)의 끝은 PropertyBag 값이다.
+    const bool bagEdit = operation == PathOperation::SetPropertyBagDescs;
+    if ((bagEdit || operation == PathOperation::QueryPropertyBag) &&
+        (kind != ValueKind::PropertyBag || setElement)) {
+        return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotPropertyBag);
+    }
+
+    // 원소·Map 값으로 FieldValue 없이 다루는 값(struct·InstancedStruct·PropertyBag)이다.
+    const bool valueless = kind == ValueKind::Struct || IsContentKind(kind);
     // 최상위 단일 값의 등록된 read·write 경로는 게시된 객체의 값 연산만 쓴다(staged·분리된 값과
     // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0). 로드 복원 쓰기(PathRestoreWeakReference)도
     // 경로 thunk로 쓴다 — 등록된 write는 ReadOnly 필드를 거부하고 setter·통지로 간다.
@@ -901,9 +945,10 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             (!end.target.IsEmpty() &&
              (end.target.ContainsStrongReference() || end.target.ContainsWeakReference()));
         const bool writes = IsMutation(operation) || operation == PathOperation::Attach;
-        // InstancedStruct 통째 상자는 담긴 타입을 경로가 모른다(참조를 담았는지 볼 수 없다).
-        const bool opaque = operation == PathOperation::Attach &&
-                            target == ValueKind::InstancedStruct && end.target.IsEmpty();
+        // InstancedStruct·PropertyBag 통째 상자는 담긴 타입을 경로가 모른다(참조를 담았는지 볼 수
+        // 없다).
+        const bool opaque =
+            operation == PathOperation::Attach && IsContentKind(target) && end.target.IsEmpty();
         if (external || (writes && reference) || opaque) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }
@@ -1059,12 +1104,35 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     // 아닌 레코드 InvalidArgument)이고 담기 조건과 깊이 합(끝 단계의 위치 깊이 + 그 struct 깊이 ≤
     // MaxStructDepth — 위치 깊이는 끝 단계 앞의 struct 단계 수, struct 값 시작 위치는 1을 더한다)을
     // 지켜야 한다(InvalidArgument). 사유는 InvalidValue다. lease는 thunk가 넘겨받는다.
-    if (instancedEdit) {
+    // PropertyBag 서술 바꾸기(리플렉션 B9n)도 같은 판정이다(그 밖의 거부는 NotPropertyBag).
+    if (instancedEdit || bagEdit) {
         if (auto valid = ValidateInstancedEdit(target); !valid) {
             return cursor.Fail(valid.Error(), valid.Error() == ErrorCode::Unsupported
                                                   ? PropertyPathError::ReadOnly
-                                                  : PropertyPathError::NotInstanced);
+                                              : bagEdit ? PropertyPathError::NotPropertyBag
+                                                        : PropertyPathError::NotInstanced);
         }
+    }
+
+    // 상자(분리된 값) 위 경로는 상자가 기록한 원래 자리의 깊이에서 시작한다.
+    const uint32 contentPosition =
+        static_cast<uint32>(last) + (cursor.root_ == PathTarget::Kind::Struct ? 1u : 0u) +
+        (cursor.root_ == PathTarget::Kind::Detached ? cursor.rootBox_->position_ : 0u);
+    // PropertyBag 서술 바꾸기(리플렉션 B9n): 서술이 있으면 이 Registry의 TypeRegistry 배치 표로 새
+    // 배치를 얻고(없으면 등록 — 생성 스레드 밖이면 WrongThread, 서술 규칙·대상 미등록은 Acquire의
+    // 오류 그대로) 깊이 합(끝 단계 위치 깊이 + 묶음 struct 깊이 ≤ MaxStructDepth)을 본다. 사유는
+    // InvalidValue다. 서술 0개는 비우기라 lease가 없다. lease는 thunk가 넘겨받는다.
+    if (bagEdit && !cursor.bagDescs_.IsEmpty()) {
+        auto lease = cursor.registry_.Types().PropertyBags().Acquire(cursor.bagDescs_);
+        if (!lease) {
+            return cursor.Fail(lease.Error(), PropertyPathError::InvalidValue);
+        }
+
+        if (auto fits = CheckInstancedStructDepth(contentPosition, lease.Value().Struct()); !fits) {
+            return cursor.Fail(fits.Error(), PropertyPathError::InvalidValue);
+        }
+
+        cursor.instancedInput_ = Move(lease.Value());
     }
 
     if (operation == PathOperation::SetInstancedType) {
@@ -1076,10 +1144,6 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
                                PropertyPathError::InvalidValue);
         }
 
-        // 상자(분리된 값) 위 경로는 상자가 기록한 원래 자리의 깊이에서 시작한다.
-        const uint32 position =
-            static_cast<uint32>(last) + (cursor.root_ == PathTarget::Kind::Struct ? 1u : 0u) +
-            (cursor.root_ == PathTarget::Kind::Detached ? cursor.rootBox_->position_ : 0u);
         if (auto allowed = CheckInstancedStructContent(lease.Value().Struct()); !allowed) {
             return cursor.Fail(allowed.Error(), PropertyPathError::InvalidValue);
         }
@@ -1089,7 +1153,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             return cursor.Fail(ErrorCode::InvalidArgument, PropertyPathError::InvalidValue);
         }
 
-        if (auto fits = CheckInstancedStructDepth(position, lease.Value().Struct()); !fits) {
+        if (auto fits = CheckInstancedStructDepth(contentPosition, lease.Value().Struct()); !fits) {
             return cursor.Fail(fits.Error(), PropertyPathError::InvalidValue);
         }
 
@@ -1165,12 +1229,14 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
                   (operation == PathOperation::InsertKey && !setElement) ||
                   operation == PathOperation::EmplaceOptional) &&
                  structEnd) ||
-                (operation == PathOperation::SetInstancedType && cursor.instancedInput_.IsValid() &&
+                ((operation == PathOperation::SetInstancedType || bagEdit) &&
+                 cursor.instancedInput_.IsValid() &&
                  cursor.instancedInput_.StructOps().validateTree != nullptr);
             hook = creates ? last : IndexNone;
         }
 
         if (hook != IndexNone) {
+            hook = HookUnitStep(cursor.frames_, hook);
             // staged는 쓰기 접근 판정(Required 검사 중 Busy 등)을 먼저 본다. 게시된 객체는 쓰기
             // Borrow가 변경 표지를 올리므로 먼저 얻지 않는다 — encode 고정 Busy는 묶음 게시 구간이,
             // 파괴·무효 handle은 분리(읽기 Borrow)가 같은 코드로 낸다.
@@ -1281,8 +1347,8 @@ using detail::PathRunner;
 Result<void> RunThroughHookBox(ObjectRegistry& registry, const ObjectAccessContext& access,
                                const PathTarget& target, PropertyPath path, usize hook,
                                PathOperation operation, const FieldValue* input, FieldValue* output,
-                               PropertyPathFailure* failure, usize* length, TypeId instancedRequest,
-                               bool* published) noexcept {
+                               PropertyPathFailure* failure, usize* length,
+                               const detail::ContentRequest& request, bool* published) noexcept {
     PathStep unitSteps[MaxPropertyPathSteps];
     for (usize index = 0; index <= hook; ++index) {
         unitSteps[index] = path.steps[index];
@@ -1325,9 +1391,7 @@ Result<void> RunThroughHookBox(ObjectRegistry& registry, const ObjectAccessConte
         detail::PathCursor cursor =
             PathRunner::Make(registry, access, PathTarget::Value(box), operation, input,
                              result.HasValue() ? &result.Value() : nullptr, failure);
-        if (operation == PathOperation::SetInstancedType) {
-            PathRunner::BindInstancedRequest(cursor, instancedRequest);
-        }
+        PathRunner::BindContentRequest(cursor, request);
 
         if (auto ran = PathRunner::Run(cursor, inner); !ran) {
             if (failure) {
@@ -1454,8 +1518,9 @@ Result<void> CommitBoxThroughSetter(ObjectRegistry& registry, const ObjectAccess
 Result<void> RunThroughSetter(ObjectRegistry& registry, const ObjectAccessContext& access,
                               ObjectHandle object, PropertyPath path, PathOperation operation,
                               const FieldValue* input, FieldValue* output,
-                              PropertyPathFailure* failure, usize* length, TypeId instancedRequest,
-                              FieldSetterFunction setter, bool* changed) noexcept {
+                              PropertyPathFailure* failure, usize* length,
+                              const detail::ContentRequest& request, FieldSetterFunction setter,
+                              bool* changed) noexcept {
     PathStep unitStep = path.steps[0];
     unitStep.selector = PathSelector::None;
     unitStep.index = 0;
@@ -1500,9 +1565,7 @@ Result<void> RunThroughSetter(ObjectRegistry& registry, const ObjectAccessContex
         detail::PathCursor cursor =
             PathRunner::Make(registry, access, PathTarget::Value(box), operation, input,
                              result.HasValue() ? &result.Value() : nullptr, failure);
-        if (operation == PathOperation::SetInstancedType) {
-            PathRunner::BindInstancedRequest(cursor, instancedRequest);
-        }
+        PathRunner::BindContentRequest(cursor, request);
 
         if (auto ran = PathRunner::Run(cursor, path); !ran) {
             return ran;
@@ -1543,7 +1606,7 @@ void NotifyPathField(ObjectRegistry& registry, const ObjectAccessContext& access
 Result<void> RunOperation(ObjectRegistry& registry, const ObjectAccessContext& access,
                           const PathTarget& target, PropertyPath path, PathOperation operation,
                           const FieldValue* input, FieldValue* output, PropertyPathFailure* failure,
-                          usize* length, TypeId instancedRequest = {}) noexcept {
+                          usize* length, const detail::ContentRequest& request = {}) noexcept {
     // 게시된 객체의 변경은 통지 묶음 안에서 한다(CN-D10): 안에서 부르는 Registry 참조·컨테이너
     // API와 등록된 write의 통지와 이 진입점의 최상위 필드 통지를 (객체, 대상)마다 한 번으로 합친다.
     // 묶음을 열지 못하는 경우(접근·종료)는 아래 변경이 같은 오류로 실패한다.
@@ -1561,9 +1624,7 @@ Result<void> RunOperation(ObjectRegistry& registry, const ObjectAccessContext& a
         detail::PathCursor cursor =
             PathRunner::Make(registry, access, target, operation, input, output, failure);
         PathRunner::RedirectHooks(cursor);
-        if (operation == PathOperation::SetInstancedType) {
-            PathRunner::BindInstancedRequest(cursor, instancedRequest);
-        }
+        PathRunner::BindContentRequest(cursor, request);
 
         Result<void> result = PathRunner::Run(cursor, path);
         if (!result) {
@@ -1574,7 +1635,7 @@ Result<void> RunOperation(ObjectRegistry& registry, const ObjectAccessContext& a
         if (const FieldSetterFunction setter = PathRunner::SetterRedirect(cursor)) {
             bool changed = false;
             return RunThroughSetter(registry, access, target.Object(), path, operation, input,
-                                    output, failure, length, instancedRequest, setter, &changed);
+                                    output, failure, length, request, setter, &changed);
         }
 
         hook = PathRunner::HookStep(cursor);
@@ -1595,7 +1656,7 @@ Result<void> RunOperation(ObjectRegistry& registry, const ObjectAccessContext& a
     // 연산 — 이미 있는 Set 원소의 InsertKey — 은 알리지 않는다).
     bool published = false;
     auto boxed = RunThroughHookBox(registry, access, target, path, hook, operation, input, output,
-                                   failure, length, instancedRequest, &published);
+                                   failure, length, request, &published);
     if (boxed && notifies && published) {
         NotifyPathField(registry, access, target, path);
     }
@@ -1614,7 +1675,7 @@ Result<void> WriteFieldThroughSetter(ObjectRegistry& registry, const ObjectAcces
     const PropertyPath path{Span<const PathStep>(&step, 1), {}};
     bool changed = false;
     return RunThroughSetter(registry, access, object, path, PathOperation::Write, &value, nullptr,
-                            nullptr, nullptr, TypeId{}, setter, &changed);
+                            nullptr, nullptr, ContentRequest{}, setter, &changed);
 }
 
 } // namespace detail
@@ -1951,7 +2012,7 @@ Result<void> PathSetInstancedType(ObjectRegistry& registry, const ObjectAccessCo
                                   const PathTarget& target, PropertyPath path, TypeId type,
                                   PropertyPathFailure* failure) noexcept {
     return RunOperation(registry, access, target, path, PathOperation::SetInstancedType, nullptr,
-                        nullptr, failure, nullptr, type);
+                        nullptr, failure, nullptr, detail::ContentRequest{type, {}, nullptr});
 }
 
 Result<void> PathClearInstanced(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -1973,6 +2034,80 @@ Result<TypeLease> PathReadInstancedType(ObjectRegistry& registry, const ObjectAc
     }
 
     return Result<TypeLease>::Success(Move(type));
+}
+
+Result<void> PathReadPropertyBagDescs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      const PathTarget& target, PropertyPath path,
+                                      Array<PropertyBagPropertyDesc>& out,
+                                      PropertyPathFailure* failure) noexcept {
+    TypeLease layout;
+    {
+        detail::PathCursor cursor = PathRunner::Make(
+            registry, access, target, PathOperation::QueryPropertyBag, nullptr, nullptr, failure);
+        PathRunner::BindInstancedType(cursor, layout);
+        if (auto queried = PathRunner::Run(cursor, path); !queried) {
+            return queried;
+        }
+    }
+
+    // 조회 뒤의 실패(배치가 아닌 lease·할당)는 끝 단계의 사유 없는 오류다(조회가 성공했으므로
+    // 단계가 있다).
+    const auto failAtEnd = [failure, &path](ErrorCode error) noexcept {
+        if (failure) {
+            failure->reason = PropertyPathError::None;
+            failure->step = path.steps.Size() - 1;
+            failure->offset = 0;
+        }
+
+        return Result<void>::Failure(error);
+    };
+
+    // 배치는 lease가 있는 동안 바뀌지 않는다(lease를 쥔 채 복사한다).
+    Array<PropertyBagPropertyDesc> copied(out.GetAllocator());
+    if (layout.IsValid()) {
+        const PropertyBagLayout* bag = PropertyBagLayoutOf(layout);
+        if (!bag) {
+            return failAtEnd(ErrorCode::InvalidArgument);
+        }
+
+        const Span<const PropertyBagPropertyDesc> descs = bag->Descs();
+        if (auto reserved = copied.TryReserve(descs.Size()); !reserved) {
+            return failAtEnd(reserved.Error());
+        }
+
+        for (const PropertyBagPropertyDesc& desc : descs) {
+            PropertyBagPropertyDesc copy(out.GetAllocator());
+            if (auto made = copy.TryCopyFrom(desc); !made) {
+                return failAtEnd(made.Error());
+            }
+
+            static_cast<void>(copied.TryPushBack(Move(copy))); // 예약했다
+        }
+    }
+
+    out = Move(copied);
+    return Result<void>::Success();
+}
+
+Result<void> PathSetPropertyBagDescs(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     const PathTarget& target, PropertyPath path,
+                                     Span<const PropertyBagPropertyDesc> descs,
+                                     Array<Guid>* skipped, PropertyPathFailure* failure) noexcept {
+    // 실패하면 skipped는 그대로다: 건너뛴 id는 skipped의 allocator로 만든 지역 목록에 받고(상자
+    // 경로의 게시 실패도 지역에 남는다) 성공한 뒤에 무할당 이동으로 넘긴다.
+    Array<Guid> moved(skipped ? skipped->GetAllocator() : registry.ObjectAllocator());
+    if (auto result = RunOperation(registry, access, target, path,
+                                   PathOperation::SetPropertyBagDescs, nullptr, nullptr, failure,
+                                   nullptr, detail::ContentRequest{{}, descs, &moved});
+        !result) {
+        return result;
+    }
+
+    if (skipped) {
+        *skipped = Move(moved);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

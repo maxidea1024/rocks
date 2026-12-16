@@ -3,12 +3,16 @@
 #include <AssetRuntime/PackageReader.h>
 #include <AssetRuntime/PackageWriter.h>
 #include <AssetTestFixtures/TestAssets.h>
+#include <Localization/Text.h>
+#include <Platform/Fatal.h>
+#include <TestSupport/NFailAllocator.h>
 
 // writer 복제 옵션 시험이다(Docs/Design/AssetSystem 7.1절 17 A2e3b — PackageWriteOptions::
 // duplicateId): 헤더 id는 사본 id, DuplicateTransient·NonTryoutDuplicateTransient 필드는(struct
 // 필드·원소 배열 안의 멤버도) 쓰지 않아 로드가 클래스 기본값, 자기 패키지를 가리키는 Soft 참조는
-// 사본 id(자기 의존이 아니다), 다른 Soft 참조는 그대로. 복제가 아닌 쓰기는 모두 그대로다. 쿠킹·지금
-// id와 같은 사본 id는 InvalidArgument.
+// 사본 id(자기 의존이 아니다), 다른 Soft 참조는 그대로, 에셋 문구(Localized Text)는 새 id(같은 옛
+// id는 같은 새 id — Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"). 복제가 아닌 쓰기는 모두
+// 그대로다. 쿠킹·지금 id와 같은 사본 id는 InvalidArgument.
 using namespace rocks;
 namespace package_duplicate_tests_file {
 
@@ -23,6 +27,37 @@ constexpr uint64 OtherId = 0xd02;
 constexpr int32 Kept = 11;
 constexpr int32 Cache = 22;
 constexpr int32 Instance = 33;
+constexpr TextId TitleId{0xd7e1, 1};
+constexpr TextId LineId{0xd7e1, 2};
+constexpr uint64 TitleRevision = 3;
+constexpr uint64 LineRevision = 5;
+
+Text MakeLocalized(TextId id, uint64 revision, StringView source) noexcept {
+    auto made = Text::Localized(id, revision, source);
+    if (!made) {
+        platform::Fatal("test text creation failed");
+    }
+
+    return Move(made.Value());
+}
+
+// 시험 데이터 Invariant Text다(원문은 데이터 값이다).
+Text MakeInvariant(StringView source) noexcept {
+    return Text::FromValue(source);
+}
+
+// text의 영속 형태가 기대와 같은지다.
+bool HasForm(const Text& text, TextPersistentForm form, StringView source, TextId id = {},
+             uint64 revision = 0) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) && view.form == form && view.source == source &&
+           view.id == id && view.sourceRevision == revision;
+}
+
+TextId IdOf(const Text& text) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) ? view.id : TextId{};
+}
 
 // bytes를 env.target에 로드해 대표 에셋 값을 준다(실패하면 null).
 const DuplicableAsset* LoadAsset(AssetEnv& env, const Array<uint8>& bytes, RootRef<Object>& root,
@@ -61,17 +96,44 @@ TEST(AssetPackage_DuplicateWrite) {
     value->slot.cache = Cache;
     const asset_fixture::DuplicableSlot element{Kept, Cache};
     REQUIRE(value->slots.TryPushBack(element) && value->slots.TryPushBack(element));
+    // 에셋 문구: title·titleCopy는 같은 id(에셋 안 복사본), lines는 다른 id 하나와 Invariant.
+    value->title = MakeLocalized(TitleId, TitleRevision, "Title");
+    value->titleCopy = MakeLocalized(TitleId, TitleRevision, "Title");
+    REQUIRE(value->lines.TryPushBack(MakeLocalized(LineId, LineRevision, "Line")));
+    REQUIRE(value->lines.TryPushBack(MakeInvariant("fixed")));
+    value->plain = MakeInvariant("plain");
+    // 클래스 소유 문구: classTitle은 기본값 그대로, classLines는 기본 원소(클래스 id) 뒤에 에셋
+    // 문구.
+    REQUIRE(value->classLines.TryPushBack(MakeLocalized(TitleId, TitleRevision, "Title")));
 
     // 복제가 아닌 쓰기: 자기 Soft 참조는 의존이 아니고 값은 모두 그대로다.
-    const Array<uint8> plain = Write(env.allocator, registry, package.Handle(), EditorOptions());
-    REQUIRE(!plain.IsEmpty());
+    const Array<uint8> plainBytes =
+        Write(env.allocator, registry, package.Handle(), EditorOptions());
+    REQUIRE(!plainBytes.IsEmpty());
     auto plainRead =
-        ReadPackage(env.allocator, plain.View(), LoadOptions(PackageKind::Editor).read);
+        ReadPackage(env.allocator, plainBytes.View(), LoadOptions(PackageKind::Editor).read);
     REQUIRE(plainRead);
     CHECK(plainRead.Value().header.assetId == FixedId(SourceId));
     REQUIRE(plainRead.Value().dependencies.Size() == 1);
     CHECK(plainRead.Value().dependencies[0].asset == FixedId(OtherId) &&
           plainRead.Value().dependencies[0].kind == PackageDependencyKind::Soft);
+    // 복제가 아닌 쓰기는 문구 id를 그대로 쓴다.
+    {
+        RootRef<Object> plainRoot;
+        ObjectHandle plainHandle;
+        const DuplicableAsset* kept = LoadAsset(env, plainBytes, plainRoot, plainHandle);
+        REQUIRE(kept != nullptr);
+        CHECK(HasForm(kept->title, TextPersistentForm::Localized, "Title", TitleId, TitleRevision));
+        CHECK(HasForm(kept->titleCopy, TextPersistentForm::Localized, "Title", TitleId,
+                      TitleRevision));
+        REQUIRE(kept->lines.Size() == 2);
+        CHECK(HasForm(kept->lines[0], TextPersistentForm::Localized, "Line", LineId, LineRevision));
+        CHECK(HasForm(kept->lines[1], TextPersistentForm::Invariant, "fixed"));
+        CHECK(HasForm(kept->plain, TextPersistentForm::Invariant, "plain"));
+        CHECK(IdOf(kept->classTitle) == asset_fixture::DuplicableClassTitleId);
+        REQUIRE(kept->classLines.Size() == 2);
+        CHECK(IdOf(kept->classLines[1]) == TitleId);
+    }
 
     // 복제 쓰기.
     PackageWriteOptions duplicate = EditorOptions();
@@ -98,6 +160,53 @@ TEST(AssetPackage_DuplicateWrite) {
     REQUIRE(loaded->slots.Size() == 2);
     CHECK(loaded->slots[0].kept == Kept && loaded->slots[0].cache == 0 &&
           loaded->slots[1].kept == Kept && loaded->slots[1].cache == 0);
+    // 에셋 문구는 새 id를 받는다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"): 같은 옛 id는
+    // 같은 새 id, 다른 옛 id는 다른 새 id, 원문·revision은 그대로, Invariant는 그대로다.
+    const TextId newTitle = IdOf(loaded->title);
+    CHECK(newTitle != TextId{} && newTitle != TitleId && newTitle != LineId);
+    CHECK(HasForm(loaded->title, TextPersistentForm::Localized, "Title", newTitle, TitleRevision));
+    CHECK(HasForm(loaded->titleCopy, TextPersistentForm::Localized, "Title", newTitle,
+                  TitleRevision));
+    REQUIRE(loaded->lines.Size() == 2);
+    const TextId newLine = IdOf(loaded->lines[0]);
+    CHECK(newLine != TextId{} && newLine != LineId && newLine != TitleId && newLine != newTitle);
+    CHECK(HasForm(loaded->lines[0], TextPersistentForm::Localized, "Line", newLine, LineRevision));
+    CHECK(HasForm(loaded->lines[1], TextPersistentForm::Invariant, "fixed"));
+    CHECK(HasForm(loaded->plain, TextPersistentForm::Invariant, "plain"));
+    // 클래스 소유 문구(기준 레코드의 같은 자리가 같은 id)는 그대로다: 기본값과 같은 classTitle은
+    // 생략되어 클래스 기본값을 따르고, 바뀐 배열의 기본 원소도 클래스 id, 더한 원소는 title과 같은
+    // 새 id다.
+    CHECK(HasForm(loaded->classTitle, TextPersistentForm::Localized, "Class title",
+                  asset_fixture::DuplicableClassTitleId, asset_fixture::DuplicableClassRevision));
+    REQUIRE(loaded->classLines.Size() == 2);
+    CHECK(HasForm(loaded->classLines[0], TextPersistentForm::Localized, "Class line",
+                  asset_fixture::DuplicableClassLineId, asset_fixture::DuplicableClassRevision));
+    CHECK(HasForm(loaded->classLines[1], TextPersistentForm::Localized, "Title", newTitle,
+                  TitleRevision));
+    // 원본 객체의 문구 id는 바뀌지 않는다.
+    CHECK(IdOf(value->title) == TitleId && IdOf(value->lines[0]) == LineId);
+
+    // 할당 실패(재발급 표 포함 — 쓰기의 모든 할당 지점)는 OutOfMemory로 쓰기 실패다.
+    {
+        test::NFailAllocator failing(env.allocator);
+        uint32 writeFailures = 0;
+        for (uint64 attempt = 1;; ++attempt) {
+            failing.FailOnAttempt(attempt);
+            MemoryPackageSink attemptSink(env.allocator);
+            AssetDiagnostic attemptFailure;
+            auto result = WritePackage(failing, registry, registry.OwnerAccess(), package.Handle(),
+                                       duplicate, attemptSink, &attemptFailure);
+            if (failing.Attempts() < attempt) {
+                REQUIRE(result);
+                break;
+            }
+
+            CHECK(!result && result.Error() == ErrorCode::OutOfMemory);
+            ++writeFailures;
+        }
+
+        CHECK(writeFailures > 0u);
+    }
 
     // 거부: 지금 id와 같은 사본 id, 쿠킹 패키지의 복제.
     AssetDiagnostic failure;

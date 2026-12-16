@@ -833,7 +833,8 @@ Result<void> RewritePropertyBagReferences(ReferenceRewrite& state, Span<const ui
             detail::PropertyBagDescriptorViolation(error) ? ErrorCode::CorruptData : error);
     }
 
-    // 묶음 안 자리는 필드 경로로 다시 찾을 수 없다(배치가 값마다 다르다 — 경로 단계는 B9n3).
+    // 묶음 안 자리는 필드 경로로 다시 찾을 수 없다(배치가 값마다 다르다 — InstancedStruct 내용과
+    // 같다. 경로의 묶음 멤버 단계는 FieldId가 서술 id라 필드·Index 단계만으로 이어지지 않는다).
     ++state.unaddressableDepth;
     auto walked = RewriteSchemaRecord(state, WalkSchema{nullptr, lease.Value().Struct()},
                                       wire.Value().record, depth);

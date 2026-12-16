@@ -255,12 +255,13 @@ ROCKS_OBJECTRUNTIME_API Result<void> ValidateArrayEdit(const FieldWriteTarget& t
 //   if (auto valid = detail::ValidateOptionalEdit(target); !valid) { ... }
 Result<void> ValidateOptionalEdit(const FieldWriteTarget& target) noexcept;
 
-// InstancedStruct 값의 형 바꾸기(SetInstancedType)·비우기(ClearInstanced)의 검증 한 곳이다(리플렉션
-// B9j — Docs/Design/ReflectionExtensions.ko.md 11절). target.actual이 없거나 그 자리(원소 모드면
-// element — Array·정적 배열 원소·Map 값, 아니면 value)가 InstancedStruct가 아니면 TypeMismatch,
-// 유효 플래그(target.effectiveFlags — 바깥 struct·배열 필드에서 전파된다)가 ReadOnly면
-// Unsupported다. lease를 얻지 않는 순수 검사다(새 타입의 등록·담기 조건·깊이 합은 경로 실행기가
-// 본다).
+// InstancedStruct 값의 형 바꾸기(SetInstancedType)·비우기(ClearInstanced)와 PropertyBag 값의 서술
+// 바꾸기(SetPropertyBagDescs — 리플렉션 B9n)의 검증 한 곳이다(리플렉션 B9j —
+// Docs/Design/ReflectionExtensions.ko.md 11절·28.5절). target.actual이 없거나 그 자리(원소 모드면
+// element — Array·정적 배열 원소·Map 값, 아니면 value)가 InstancedStruct·PropertyBag이 아니면
+// TypeMismatch, 유효 플래그(target.effectiveFlags — 바깥 struct·배열 필드에서 전파된다)가
+// ReadOnly면 Unsupported다. lease를 얻지 않는 순수 검사다(새 타입의 등록·담기 조건·깊이 합은 경로
+// 실행기가 본다).
 //
 // 사용 예:
 //   detail::FieldWriteTarget target;

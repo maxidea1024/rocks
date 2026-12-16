@@ -91,6 +91,15 @@ public:
         return Result<bool>::Success(false);
     }
 
+    // 지금 위치(기준 비교가 일어나는 필드·멤버의 단일 Text 값, 또는 그 자리 Text 배열의 원소)의
+    // 기준 값이 id를 가진 에셋 문구인지다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙" — 클래스
+    // 소유 문구는 SubstituteTextId가 hook을 부르지 않는다). 기본은 거짓이다. 기준 레코드를 읽다 난
+    // 오류는 그 오류다.
+    virtual Result<bool> BaselineHoldsTextId(Guid id) noexcept {
+        (void)id;
+        return Result<bool>::Success(false);
+    }
+
     // 외부 참조 위치·weak 지연 항목의 누계다(생략 판정 — 그 값을 쓰는 동안 늘었으면 생략하지
     // 않는다).
     virtual usize ReferenceMark() const noexcept {
@@ -196,6 +205,33 @@ public:
         auto substituted = hooks->SubstituteSoftReference(info);
         if (substituted && substituted.Value().IsNull()) {
             return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return substituted;
+    }
+
+    // 에셋 문구(Text Localized) id 대신 저장할 id다(hook이 없거나 검사 모드이거나 기준 값이 같은
+    // id — 클래스 소유 문구, BaselineHoldsTextId — 면 id, 그 밖은
+    // FieldCodecHooks::SubstituteTextId). hook이 null id를 돌려주면 InvalidArgument, 기준 읽기
+    // 오류는 그 오류다.
+    Result<Guid> SubstituteTextId(Guid id) noexcept {
+        FieldCodecHooks* hooks = Hooks();
+        if (!hooks || IsRequiredCheck()) {
+            return Result<Guid>::Success(id);
+        }
+
+        auto owned = BaselineHoldsTextId(id);
+        if (!owned) {
+            return Result<Guid>::Failure(owned.Error());
+        }
+
+        if (owned.Value()) {
+            return Result<Guid>::Success(id);
+        }
+
+        auto substituted = hooks->SubstituteTextId(id);
+        if (substituted && substituted.Value() == Guid{}) {
+            return Result<Guid>::Failure(ErrorCode::InvalidArgument);
         }
 
         return substituted;

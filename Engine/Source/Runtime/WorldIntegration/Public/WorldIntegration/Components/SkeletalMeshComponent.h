@@ -8,8 +8,10 @@
 #include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
+#include <Core/Delegate.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
 #include <Object/Event.h>
@@ -32,11 +34,13 @@
 #include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
+#include <World/Physics/TeleportMode.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
 
 class SkeletalMeshClothInstance;
+struct SkeletalMeshClothSources;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -508,6 +512,63 @@ public:
     //   Vec3 position;
     //   mesh.GetClothSimulatedPosition(0, vertex, position);
     void WaitForExistingParallelClothSimulation() noexcept;
+
+    // --- 천 충돌 원천(Docs/Design/ClothSimulation 13.4.3절) ---
+
+    // source 컴포넌트 physics asset의 구·캡슐·테이퍼드 캡슐을 이 천의 외부 충돌로 쓴다(UE
+    // AddClothCollisionSource). physicsAsset은 로드 사본이다: source 자기 것은
+    // source.PhysicsAssetSource(), 다른 physics asset은 에셋 범위에서 AcquirePhysicsAssetShared로
+    // 얻는다. 천 시작 항목이 source 주 Tick 뒤에 돌고(자기 자신이면 이미 그렇다), source의 pose
+    // 확정마다 다음 천 진행 전에 형상을 다시 모은다. 같은 (source, physicsAsset)이 이미 있으면
+    // 아무것도 하지 않는다. 원천이 사라지면 그 항목은 건너뛰고 다음 Remove가 정리한다.
+    //
+    // 오류: World 밖, source가 이 World의 SkeletalMeshComponent가 아님, physicsAsset null
+    // (InvalidArgument — 상태 그대로), 할당 실패.
+    //
+    // 사용 예(몸 메시를 옷 천의 충돌 원천으로):
+    //   SharedPtr<const PhysicsAssetShared> bodyPhysics = ...;   // 몸의 PhysicsAssetSource()
+    //   world.With<SkeletalMeshComponent>(coat, [&](SkeletalMeshComponent& c) noexcept {
+    //       return c.AddClothCollisionSource(body, bodyPhysics);
+    //   });
+    Result<void> AddClothCollisionSource(ObjectHandle source,
+                                         SharedPtr<const PhysicsAssetShared> physicsAsset) noexcept;
+
+    // source의 모든 원천 항목과 원천이 사라진 항목을 지운다(UE RemoveClothCollisionSources).
+    // source 항목을 지웠으면 선행을 뗀다. null이면 아무것도 하지 않는다.
+    void RemoveClothCollisionSources(ObjectHandle source) noexcept;
+
+    // (source, physicsAsset) 항목과 원천이 사라진 항목을 지운다(UE RemoveClothCollisionSource).
+    // source를 쓰는 항목이 남지 않으면 선행을 뗀다. 둘 중 하나가 null이면 아무것도 하지 않는다.
+    void
+    RemoveClothCollisionSource(ObjectHandle source,
+                               const SharedPtr<const PhysicsAssetShared>& physicsAsset) noexcept;
+
+    // 모든 원천 항목과 그 선행을 지운다(UE ResetClothCollisionSources).
+    void ResetClothCollisionSources() noexcept;
+
+    // 원천 항목 수다(원천이 사라진 항목 포함 — 다음 Remove까지, Rocks 조회).
+    usize ClothCollisionSourceCount() const noexcept;
+
+    // 지금 천 외부 충돌 목록이다(외부 충돌 공간 — 13.4.5절, Rocks 진단 조회). 천 인스턴스가
+    // 없으면 null이다. 다음 천 진행 전 다시 모으기·RecreateClothingActors까지 유효하다.
+    const ClothCollisionData* GetClothExternalCollisions() const noexcept;
+
+    // --- pose 확정 알림(13.4.2절 — UE OnBoneTransformsFinalized) ---
+
+    // pose가 확정될 때마다 delegate를 부른다: 마무리를 미루지 않은 Tick의 pose·skinning 뒤, 물리
+    // 섞기면 미룬 마무리(end physics)의 skinning 뒤. leader pose follower는 부르지 않는다(UE
+    // follower는 FinalizeBoneTransform을 부르지 않는다). 게임 스레드, 이 컴포넌트를 빌린 채로
+    // 부르므로 delegate 안에서 이 컴포넌트를 빌리거나 파괴하지 않는다.
+    //
+    // 오류: 빈 delegate(InvalidArgument), 할당 실패.
+    //
+    // 사용 예:
+    //   auto handle = mesh.RegisterOnBoneTransformsFinalized(
+    //       Delegate<void()>::CreateWeakLambda(state, [raw]() noexcept { raw->dirty = true; }));
+    Result<DelegateHandle> RegisterOnBoneTransformsFinalized(Delegate<void()>&& delegate) noexcept;
+
+    // Register가 준 handle을 지운다. 없으면 거짓이다.
+    bool UnregisterOnBoneTransformsFinalized(DelegateHandle handle) noexcept;
 
     // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
     // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
@@ -1283,6 +1344,25 @@ private:
     void UpdateClothSimulationContext(float delta) noexcept;
     // 루트 본 이동·회전으로 teleport 모드를 고른다(UE CheckClothTeleport — 13.3.4절).
     void CheckClothTeleport() noexcept;
+    // 다시 모으기 표지를 세우고 대기 teleport를 올린다(UE UpdateClothTransform — 13.4.1절).
+    void UpdateClothTransform(TeleportMode teleport) noexcept;
+    // 원천 항목의 알림 칸이 선 것이 있으면 모두 내리고 참이다(13.4.1절 소비 4).
+    bool TakeClothCollisionSourceNotices() noexcept;
+    // 외부 충돌을 다시 모은다(UE UpdateClothTransformImp — 13.4.5절).
+    void UpdateClothTransformImp() noexcept;
+    // 환경 충돌을 외부 목록 끝에 붙인다(UE ProcessClothCollisionWithEnvironment — 13.4.7절).
+    void AppendClothEnvironmentCollisions() noexcept;
+    // 원천 항목 entry를 source에서 외부 목록에 덧붙인다(UE FClothCollisionSource::
+    // ExtractCollisions — 13.4.5절 2).
+    void CopyClothCollisionSource(usize entry, const SkeletalMeshComponent& source) noexcept;
+    // 원천 항목 entry를 지운다(원천이 살아 있으면 알림 구독을 뗀다 — 선행은 호출자가 뗀다).
+    void EraseClothCollisionSource(usize entry) noexcept;
+    // 원천 항목의 원천을 풀 수 있는지다(자기 자신은 늘 참 — UE SourceComponent.IsValid()).
+    bool IsClothCollisionSourceAlive(ObjectHandle source) noexcept;
+    // 천 시작 항목 → source 주 Tick 선행을 뗀다(Framework 출처 — 없으면 무시).
+    void RemoveClothCollisionSourcePrerequisite(ObjectHandle source) noexcept;
+    // pose 확정 알림을 낸다(13.4.2절).
+    void BroadcastBoneTransformsFinalized() noexcept;
     // 결과를 clothData_에 되돌린다(UE WritebackClothingSimulationData — 13.3.8절).
     void WritebackClothingSimulationData() noexcept;
     // 천 시작 항목 본문이다(UE TickClothing·UpdateClothStateAndSimulate — 13.3.7절). 0번 항목은
@@ -1631,6 +1711,13 @@ private:
     // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
     ROCKS_NATIVE() Array<ClothSimResult> clothData_;
+    // 외부 충돌 다시 모으기 표지와 대기 teleport다(UE bPendingClothTransformUpdate·
+    // PendingTeleportType — 13.4.1절).
+    ROCKS_NATIVE() bool pendingClothTransformUpdate_ = false;
+    ROCKS_NATIVE() TeleportMode pendingClothTeleport_ = TeleportMode::None;
+    // 천 충돌 원천 목록(처음 추가 때 만든다 — 13.4.3절)과 pose 확정 알림(13.4.2절)이다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshClothSources> clothSources_;
+    ROCKS_NATIVE() MulticastDelegate<void()> boneTransformsFinalized_;
 };
 
 } // namespace rocks

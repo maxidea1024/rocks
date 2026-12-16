@@ -75,6 +75,7 @@
 | CXD40 | 원천 알림 구독은 항목마다 둔 약한 칸(`SharedPtr`)에 묶고, 소비는 다음 문맥 채우기에서 칸을 읽어 한다 | 천이 먼저 사라지거나 원천을 빌릴 수 없어 구독을 떼지 못해도 매달린 호출이 없다. 알림 안에서 다른 컴포넌트를 빌리지 않는다(자기 원천이면 빌린 자기 자신). 버린 대안: 천 handle을 잡고 알림 안에서 World로 표지 쓰기 — 자기 원천에서 다시 빌림, 생 포인터 — 수명 추적 없음 |
 | CXD41 | 자기 자신을 원천으로 더할 때는 선행을 걸지 않고, `RemoveClothCollisionSources`는 그 원천 항목을 지웠을 때만 선행을 뗀다 | 0번 → 주 Tick은 기본 선행이라 UE처럼 걸고 떼면 자기 원천을 지울 때 기본 선행까지 사라진다(UE 버그). 사라진 항목만 지운 호출이 사용자 간선을 떼지 않게 한다 |
 | CXD42 | 천 인스턴스를 만든 직후 다시 모으기 표지를 건다 | UE `RecreateClothingActors`는 걸지 않아 서 있는 천이 다음 이동·알림까지 환경 충돌을 잃는다. 버린 대안: UE 그대로 — 결과가 다시 만들기 시점에 달린다 |
+| CXD43 | 정적 메시 로드 사본에 천 환경 몫(단순 충돌 사본·convex 캐시·삼각형 메시 수)을 에셋 범위에서 만든다 | UE는 body 형상(쿠킹 implicit)을 그때 읽는다. Rocks 게임 스레드는 에셋 객체를 읽지 않고 body 원소에는 단순 충돌 원본 값이 없다 — CXD39와 같은 까닭, 공유 사본이라 메시마다 한 번 |
 | CXD34 | 진행(`Step`) 오류: `OutOfMemory`면 Warning 뒤 되돌림, 다른 오류면 Error 뒤 앞 결과 유지 | `OutOfMemory`는 진행한 결과(CXD26·CXD29)이거나 아무것도 안 바꾼 경우라 되돌려도 맞다. 다른 오류는 입력이 잘못된 프레임이라 결과를 쓰지 않는다(13.3.7절) |
 
 ### 6.3 UE와 다른 점
@@ -153,6 +154,9 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 71(2026-12-17): CX7c2a 구현 맞춤(13.4.7절) — convex 점은 package가 있으면 구성과 상관없이 읽음(Release 실패는 Warning), 음수·비유한 padding은 질의 안 함, 시험 목록(정적 메시는 로드 사본 시험).
+- 개정 70(2026-12-17): CX7c2 세부(13.4.7·13.4.8절) — CX7c2a(설정 CVar·질의·거르기·정적 메시 천 몫·형상 컴포넌트)와 CX7c2b(weld·여러 body·ISM — 개요)로 나눔. CXD43.
+- 개정 69(2026-12-17): CX7c1 구현 맞춤(13.4절) — 원천 선행 간선 출처는 Framework, 외부 목록 할당기는 인스턴스 게임 할당기, 조회 `ClothCollisionSourceCount`·`GetClothExternalCollisions`, transform teleport CVar는 teleport 이동·인스턴스가 있을 때만 읽음, 천 없는 메시는 천 CVar를 읽지 않음(13.3.3절 진행 가능 계산 순서), 시험은 `SkeletalMeshClothSimulationTests.cpp`.
 - 개정 68(2026-12-17): CX7c 세부(13.4절) — CX7c1(표지·transform teleport·pose 확정 알림·충돌 원천 API·선행·캐시·모으기)과 CX7c2(환경 — 개요)로 나눔. 원천 꺼내기를 몸 꺼내기·묶기로 나눔(11.7.6절), `PhysicsAssetShared::clothCollisionSource`. CXD39–CXD42.
 - 개정 67(2026-12-16): CX7b2 세부(13.3.12절) — 준비·진행·마무리 나눔(CVar는 게임 스레드), 대기 상태·합류 자리, 제출 실패 Warning 뒤 바로 진행, 물리 섞기 넘김 표지, 1·2번 등록, `UseEndTickWait` 미도입, 시험. CXD36(되돌림은 합류 자리), CXD37(돌지 않는 프레임 합류·bounds 저장). 리뷰 반영: CXD38(worker 할당기·제출 실패 Warning 한 번), Cancelled 갈래 reset 되살림, 마무리는 `Join` 안, 시험 설명 정정.
 - 개정 66(2026-12-16): CX7b1b2b — `SetClothTeleportMode`(UE 공개 칸 쓰기 대응, `HardReset`에 닿는 길 — 13.3.9절), 인스턴스 bounds의 solver 회전·L 기록 자리와 빈 bounds 합치기·bounds 무효 자리(13.3.10절).

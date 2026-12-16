@@ -112,14 +112,16 @@ enum class PlumeCompileMessageCode : uint16 {
     CannotFindBinding,
     // 기본값 핀 연결(06.12.17 PU4f2d1a — subject는 변수 이름): 사슬의 맵 근원이 Begin Defaults가
     // 아님, 기본값 핀 순회 밖 Begin Defaults, Custom이 아닌 모드의 연결, 기본값을 보지 않는 읽기의
-    // 연결(Warning).
+    // 연결(Warning), 단계 틀에서 맵 머리가 다른 두 MapGet 자리가 함께 쓰는 Begin Defaults(24.44
+    // 리뷰 반영).
     InvalidDefaultPinMapSource,
     BeginDefaultsOutsideDefault,
     DefaultPinLinkNotCustom,
-    DefaultPinLinkIgnored
+    DefaultPinLinkIgnored,
+    BeginDefaultsShared
 };
 
-inline constexpr uint32 PlumeCompileMessageCodeCount = 79;
+inline constexpr uint32 PlumeCompileMessageCodeCount = 80;
 
 // code의 영어 문구 틀(Loc 원문 — ICU 서식이라 따옴표로 싼 '{Name}'은 ''{Name}''로 쓰여 있다)이다.
 // 표시용이 아니다(화면 문구는 FormatPlumeCompileMessage). 모르는 값이면 빈 문자열이다.
