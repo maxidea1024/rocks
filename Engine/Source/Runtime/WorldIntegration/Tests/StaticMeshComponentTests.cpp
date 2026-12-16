@@ -18,6 +18,8 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
@@ -729,8 +731,10 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
             auto borrowed = restored.Resolve<Level>(access, root.Value().Handle());
             REQUIRE(borrowed);
             Level* pointer = Get(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 1);
-            auto actor = restored.Resolve<StaticMeshActor>(access, pointer->Actors()[0]);
+            // 0번은 편집 World Level의 WorldSettings다.
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 2);
+            CHECK(restored.Resolve<WorldSettings>(access, pointer->Actors()[0]));
+            auto actor = restored.Resolve<StaticMeshActor>(access, pointer->Actors()[1]);
             REQUIRE(actor);
             StaticMeshActor* actorPointer = Get(actor.Value());
             REQUIRE(actorPointer != nullptr);

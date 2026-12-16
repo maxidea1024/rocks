@@ -37,7 +37,12 @@ TEST(UiWidget_ViewportsOwnIndependentWorldsAndRetainCameraAcrossRebuilds) {
             ++count;
         }
     });
-    right.Value()->ForEachActor([&](ObjectHandle) noexcept { ++count; });
+    // 다른 World에는 그 persistent Level의 WorldSettings만 있다.
+    right.Value()->ForEachActor([&](ObjectHandle h) noexcept {
+        if (h != right.Value()->WorldSettingsActor()) {
+            ++count;
+        }
+    });
     CHECK(count == 1);
     REQUIRE(view.SetCamera({-4, 0, 0}, Quat::Identity(), 75));
     CHECK(!view.SetCamera({}, Quat::Identity(), 180));

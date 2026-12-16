@@ -233,6 +233,10 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
             return 0.0;
         }
 
+        float MaxPhysicsDeltaTime() const noexcept override {
+            return 0.0f;
+        }
+
         Result<bool> TraceLine(const Vec3d&, const Vec3d&, const QueryFilter&, const QueryParams&,
                                TraceMode, HitResult*, Array<HitResult>*) const noexcept override {
             return Result<bool>::Success(false);

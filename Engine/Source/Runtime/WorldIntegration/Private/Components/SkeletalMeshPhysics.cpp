@@ -172,6 +172,8 @@ Result<void> SkeletalMeshComponent::ReserveArticulated(usize bodies, usize const
 
 Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
                                                       const PhysicsAssetShared& asset) noexcept {
+    // UE InitArticulated가 앞 루트 본 행렬을 지금 값으로 둔다(SMCP:908 — 천 teleport 판정).
+    prevRootBoneMatrix_ = RootBoneWorldMatrix();
     const int32 root = FindRootBodyIndex(asset);
     if (root == NoPhysicsBody) {
         // UE와 같이 Log 뒤 성공이다(물리 상태는 있고 body는 없다).

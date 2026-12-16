@@ -172,16 +172,20 @@ struct ListWorld {
     }
 
     // level의 영속 목록(placed)과 실행 중 생성 목록(spawned)이 기대와 같은지 본다.
+    // placed는 영속 목록의 0번 WorldSettings(그 Level에 있으면) 뒤 순서다.
     bool ListsAre(ObjectHandle level, Span<const ObjectHandle> placed,
                   Span<const ObjectHandle> spawned) noexcept {
+        const ObjectHandle settings = world->LevelWorldSettings(level);
+        const usize skip = settings.IsNull() ? 0 : 1;
         auto same = world->With<Level>(level, [&](Level& value) noexcept {
-            if (value.Actors().Size() != placed.Size() ||
-                value.SpawnedActors().Size() != spawned.Size()) {
+            if (value.Actors().Size() != skip + placed.Size() ||
+                value.SpawnedActors().Size() != spawned.Size() ||
+                (skip != 0 && value.Actors()[0] != settings)) {
                 return false;
             }
 
             for (usize index = 0; index < placed.Size(); ++index) {
-                if (value.Actors()[index] != placed[index]) {
+                if (value.Actors()[skip + index] != placed[index]) {
                     return false;
                 }
             }
@@ -287,8 +291,8 @@ TEST(World_MoveActorsToListPlacedAndBack) {
         CHECK(world
                   .With<Level>(level,
                                [&](Level& value) noexcept {
-                                   return value.Actors().Size() == 1 &&
-                                          value.Actors()[0] == placed[0];
+                                   return value.Actors().Size() == 2 &&
+                                          value.Actors()[1] == placed[0];
                                })
                   .Value());
     }
@@ -307,8 +311,8 @@ TEST(World_MoveActorsToListPlacedAndBack) {
         CHECK(world
                   .With<Level>(level,
                                [&](Level& value) noexcept {
-                                   return value.Actors().Size() == 1 &&
-                                          value.Actors()[0] == placed[0];
+                                   return value.Actors().Size() == 2 &&
+                                          value.Actors()[1] == placed[0];
                                })
                   .Value());
     }

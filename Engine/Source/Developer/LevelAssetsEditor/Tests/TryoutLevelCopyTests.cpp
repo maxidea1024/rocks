@@ -7,6 +7,8 @@
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/NativeEditDataFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
@@ -72,9 +74,12 @@ UniquePtr<World> MakeCopyWorld(Allocator& allocator, TypeRegistry& types, WorldK
     return Move(made.Value());
 }
 
+// WorldSettings(Level마다 하나)를 뺀 Actor 수다.
 uint32 CountActors(World& world) noexcept {
     uint32 count = 0;
-    world.ForEachActor([&](ObjectHandle) noexcept { ++count; });
+    world.ForEachActor([&](ObjectHandle actor) noexcept {
+        count += world.With<WorldSettings>(actor, [](WorldSettings&) noexcept {}) ? 0u : 1u;
+    });
     return count;
 }
 
@@ -394,7 +399,8 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     REQUIRE(SyncLevelsForTryout(*edit));
     TryoutLevelBody body(env.allocator);
     REQUIRE(EncodeLevelForTryout(env.allocator, *edit, level, body));
-    CHECK(body.actorCount == CopyActors + 2);
+    // 본문은 편집 Level의 WorldSettings도 담는다.
+    CHECK(body.actorCount == CopyActors + 3);
     CHECK(!body.bytes.IsEmpty());
 
     UniquePtr<World> tryout =
@@ -407,7 +413,7 @@ TEST(TryoutLevelCopy_CopiesAcrossTypeRegistries) {
     CHECK(code == AssetDiagnosticCode::None);
     CHECK(adopted.Value().removedActors == 1);
     CHECK(adopted.Value().removedComponents == 1);
-    CHECK(adopted.Value().adopted.actors == CopyActors + 1);
+    CHECK(adopted.Value().adopted.actors == CopyActors + 2);
     CHECK(adopted.Value().adopted.failedActors == 0);
     CHECK(CountActors(*tryout) == CopyActors + 1);
     CHECK(CountLevels(*tryout) == tryoutLevels + 1);

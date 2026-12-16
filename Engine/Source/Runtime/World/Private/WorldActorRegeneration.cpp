@@ -1,9 +1,12 @@
+#include <Base/Compiler.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
 #include <Platform/Fatal.h>
@@ -333,6 +336,25 @@ bool RegenerationChildEnded(ErrorCode error) noexcept {
 
 } // namespace
 
+#if ROCKS_WITH_EDITOR_DATA
+namespace detail {
+
+Result<void> CaptureCarriedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle object, Array<ActorRegenerationFields>& out,
+                                  uint32& unrecorded, StringView world) noexcept {
+    return RegenerationCaptureObject(registry, access, object, out, unrecorded, world);
+}
+
+void AssignCarriedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Array<ActorRegenerationFields>& fields, ActorRegenerationRemap remap,
+                         void* user, ActorRegenerationFieldOutcome& outcome,
+                         StringView world) noexcept {
+    RegenerationAssignFields(registry, access, fields, remap, user, outcome, world);
+}
+
+} // namespace detail
+#endif
+
 Result<void> World::CaptureActorRegeneration(ObjectHandle actor,
                                              ActorRegenerationRecord& record) noexcept {
     record.Clear();
@@ -544,6 +566,9 @@ Result<uint32> World::RemapRegeneratedHandles(ActorRegenerationRemap remap, void
     // 끝낸 객체 표는 이 참조 교체가 유일한 소비자다(32.79절 c6b-D1).
     regenerationEnded_.Clear();
     remappingHandles_ = false;
+    // 유효 WorldSettings가 재생성으로 바뀌었으면 끝에 한 번 알린다(Level 레코드 handle은 새 Actor가
+    // 자리를 채울 때 바꿨다 — 사이 상태는 알리지 않는다, Docs/Design/WorldSettings 2.5절).
+    NotifyWorldSettingsIfChanged();
     return Result<uint32>::Success(changed);
 }
 
@@ -770,6 +795,8 @@ Result<void> World::PrepareRegenerationSlots(Span<const ObjectHandle> actors) no
         slot.origin = origin.Value();
         slot.ledgerEntry = entry->ledgerEntry;
         slot.ledgerInstance = entry->ledgerInstance;
+        const LevelRecord* levelEntry = FindLevelRecord(entry->level);
+        slot.worldSettings = levelEntry != nullptr && levelEntry->worldSettings == actor;
         static_cast<void>(regenerationSlots_.TryPushBack(slot)); // 예약했다
     }
 
@@ -856,6 +883,11 @@ void World::ReleaseRegenerationSlotAt(usize index) noexcept {
     if (ledgerEntry != 0 && ledgerRelease_ != nullptr) {
         ledgerRelease_(actor, ledgerEntry, ledgerInstance, ledgerUser_);
     }
+
+    // 새 WorldSettings를 만들지 못했으면 그 Level은 WorldSettings 없이 남는다(Docs/Design/
+    // WorldSettings 2.5절 — 유효 것이 다음 순위로 바뀐 것을 알린다). 채운 자리는 바뀐 것이 있으면
+    // 알린다(RemapRegeneratedHandles가 먼저 알렸으면 바뀐 것이 없다).
+    NotifyWorldSettingsIfChanged();
 }
 
 void World::ReleaseOpenRegenerationSlots() noexcept {
@@ -1007,7 +1039,13 @@ Result<void> World::EndActorsNow(Span<const ObjectHandle> actors) noexcept {
             }
         }
 
-        if (auto requested = DestroyActorFor(actor, EndPlayReason::Destroyed); !requested) {
+        // Level의 WorldSettings도 끝낸다(재생성 자리가 새 Actor로 잇는다 — Docs/Design/
+        // WorldSettings 2.5절).
+        const bool teardown = worldSettingsTeardown_;
+        worldSettingsTeardown_ = true;
+        auto requested = DestroyActorFor(actor, EndPlayReason::Destroyed);
+        worldSettingsTeardown_ = teardown;
+        if (!requested) {
             // 용량은 Spawn에서 확보했으므로 실패하지 않는다.
             platform::Fatal("World could not request a regeneration destroy");
         }
@@ -1038,11 +1076,28 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     // 옛 목록·출처로 만들고, 편집 World의 actors면 원래 순서 자리에 끼운다: 끝내기 전 자리에서 같은
     // Level의 아직 채우지 않은 앞 자리(잃었거나 아직 만들지 않은 Actor) 수를 뺀다(c6a-D2).
     const RegenerationSlot& slot = regenerationSlots_[at];
+    // WorldSettings 자리는 WorldSettings 파생만 채운다(Level 0번·레코드 handle — Docs/Design/
+    // WorldSettings 2.5절).
+    if (slot.worldSettings) {
+        auto derived = objects_.Types().IsA(type, ObjectTypeIdOf<WorldSettings>());
+        if (!derived || !derived.Value()) {
+            LogContextScope context("World", Name());
+            Log::Error(LogWorld,
+                       "Regeneration cannot replace the WorldSettings of a Level with a class "
+                       "that does not derive from WorldSettings");
+            return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     ActorPlacement placement;
     placement.spawnedList = slot.spawnedList;
     placement.origin = slot.origin;
     placement.insert = Kind() == WorldKind::Editor && !slot.spawnedList;
-    if (placement.insert) {
+    if (slot.worldSettings) {
+        // 게임 World에서도 0번이다(WorldSettings 자리는 저장 순서와 상관없이 Level 규칙이다).
+        placement.insert = true;
+        placement.insertAt = 0;
+    } else if (placement.insert) {
         uint32 before = 0;
         for (const RegenerationSlot& other : regenerationSlots_) {
             if (!other.filled && !other.spawnedList && other.level == slot.level &&
@@ -1073,6 +1128,12 @@ World::SpawnActorForRegeneration(TypeId type, const ActorRegenerationRecord& rec
     filled.ledgerInstance = 0;
     filled.filled = true;
     filled.fresh = spawned.Value();
+    if (filled.worldSettings) {
+        if (LevelRecord* level = FindLevelRecord(filled.level); level != nullptr) {
+            level->worldSettings = spawned.Value();
+        }
+    }
+
     return spawned;
 }
 

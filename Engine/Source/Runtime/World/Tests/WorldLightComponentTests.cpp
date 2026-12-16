@@ -1138,8 +1138,9 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
             auto borrowed = loaded.Resolve<Level>(access, root.Value().Handle());
             REQUIRE(borrowed);
             Level* pointer = Get(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 3);
-            for (usize index = 0; index < 3; ++index) {
+            // 편집 World Level이라 WorldSettings가 함께 온다(어느 갈래에도 맞지 않는다).
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 4);
+            for (usize index = 0; index < 4; ++index) {
                 const ObjectHandle actor = pointer->Actors()[index];
                 if (loaded.Resolve<SpotLight>(access, actor)) {
                     loadedLamp = actor;

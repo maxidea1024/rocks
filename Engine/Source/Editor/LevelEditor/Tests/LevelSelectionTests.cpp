@@ -2,6 +2,7 @@
 #include "../Private/Selection/LevelSelectMenu.h"
 #include "../Private/Selection/LevelSelection.h"
 
+#include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -174,6 +175,10 @@ TEST(LevelSelection_AllNoneInvertStayInLevel) {
     const ObjectHandle elsewhere = fixture.Spawn<Actor>(sub.Value());
     REQUIRE(!first.IsNull() && !second.IsNull() && !doomed.IsNull() && !elsewhere.IsNull());
     REQUIRE(fixture.world->DestroyActor(doomed).IsOk());
+    // 두 Level 모두 0번에 WorldSettings가 있지만 선택 명령은 고르지 않는다(Docs/Design/
+    // WorldSettings 5.3절 — UE IsSelectable 거짓).
+    REQUIRE(!fixture.world->LevelWorldSettings(fixture.world->PersistentLevel()).IsNull());
+    REQUIRE(!fixture.world->LevelWorldSettings(sub.Value()).IsNull());
 
     Array<ObjectHandle> out(fixture.allocator);
     REQUIRE(fixture.Collect(LevelSelectionKind::All, {}, out));
