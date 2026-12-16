@@ -13,7 +13,7 @@ class World;
 //
 // 사용 예(Engine.json5):
 //   { "Avoidance": { "deltaTimeToPredict": 0.5 } }
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Avoidance"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Avoidance"), DisplayName = "Avoidance")
 struct AvoidanceSettings {
     ROCKS_GENERATED_BODY()
 

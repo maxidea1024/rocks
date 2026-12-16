@@ -19,19 +19,11 @@ Result<void> SettingsSections::Register(const SettingsSectionDesc& desc,
     Entry entry{.type = desc.type,
                 .owner = String(allocator_),
                 .category = String(allocator_),
-                .displayName = String(allocator_),
-                .description = String(allocator_)};
+                .displayName = desc.displayName.Clone(),
+                .description = desc.description.Clone()};
     auto copied = entry.owner.TryAssign(owner);
     if (copied) {
         copied = entry.category.TryAssign(desc.category);
-    }
-
-    if (copied) {
-        copied = entry.displayName.TryAssign(desc.displayName);
-    }
-
-    if (copied) {
-        copied = entry.description.TryAssign(desc.description);
     }
 
     if (!copied) {

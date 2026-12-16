@@ -19,7 +19,7 @@ namespace rocks::trace_control {
 //   "TracePresets": { "default": ["cpu", "task", "gpu", "frame", "log", "mark", "counter"] }
 // 예(프로젝트 Engine.json5):
 //   "TracePresets": { "default": { "$append": ["stats"], "$remove": ["log"] } }
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "TracePresets"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "TracePresets"), DisplayName = "Trace Presets")
 struct TracePresetSettings {
     ROCKS_GENERATED_BODY()
 

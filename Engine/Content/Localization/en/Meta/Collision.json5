@@ -201,7 +201,7 @@
       "context": "rocks::ConstraintLimits::swingSoft Help"
     },
     "286dbacd-b31f-9a61-fad9-4a041fe595a7": {
-      "source": "Collision Settings",
+      "source": "Collision",
       "context": "rocks::CollisionSettings DisplayName"
     },
     "298f8f9e-6be8-7ed2-1a78-300232c49b09": {

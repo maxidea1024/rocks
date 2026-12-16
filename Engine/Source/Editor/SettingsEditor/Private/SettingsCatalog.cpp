@@ -15,7 +15,8 @@ namespace {
 constexpr StringView CatalogEditorBranch = "Editor";
 constexpr StringView CatalogGameBranch = "Game";
 
-// 두 절의 순서다: 컨테이너 → 범주 → 표시 이름 → 섹션 이름(모두 byte 순).
+// 두 절의 순서다: 컨테이너 → 범주 열쇠 → 표시 이름 원문(SourcePattern) → 섹션 이름(모두 byte 순 —
+// 언어마다 순서가 바뀌지 않는다).
 bool CatalogSectionBefore(const SettingsCatalogSection& left,
                           const SettingsCatalogSection& right) noexcept {
     if (left.container != right.container) {
@@ -27,8 +28,8 @@ bool CatalogSectionBefore(const SettingsCatalogSection& left,
         return category < 0;
     }
 
-    if (const int name =
-            StringView::CompareBytes(left.displayName.View(), right.displayName.View());
+    if (const int name = StringView::CompareBytes(left.displayName.SourcePattern(),
+                                                  right.displayName.SourcePattern());
         name != 0) {
         return name < 0;
     }
@@ -110,9 +111,7 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
                                    .container = info.branch == CatalogEditorBranch
                                                     ? SettingsContainer::EditorPreferences
                                                     : SettingsContainer::ProjectSettings,
-                                   .category = String(allocator_),
-                                   .displayName = String(allocator_),
-                                   .description = String(allocator_)};
+                                   .category = String(allocator_)};
     const SettingsSections::Entry* custom = overrides.Find(info.type);
     const bool customCategory = custom != nullptr && !custom->category.IsEmpty();
     auto filled = section.category.TryAssign(customCategory ? custom->category.View()
@@ -137,25 +136,39 @@ Result<void> SettingsCatalog::AddSection(const config::SettingsTypeInfo& info, T
         return Result<void>::Success();
     }
 
+    // 이름·설명은 UE GetSectionText·GetSectionDescription(클래스 표시 이름·툴팁 Text)과 같다
+    // (Docs/Design/Localization 6.2절 LZ5a3c).
     if (custom != nullptr && !custom->displayName.IsEmpty()) {
-        filled = section.displayName.TryAssign(custom->displayName.View());
-    } else if (schema != nullptr && schema->editor != nullptr &&
-               schema->editor->displayName.Size() != 0) {
-        filled = TypeDisplayNameSource(*schema, section.displayName);
-    } else {
-        filled = DefaultDisplayName(info.section, section.displayName);
-    }
+        section.displayName = custom->displayName.Clone();
+    } else if (schema != nullptr) {
+        auto shown = TypeDisplayName(*schema);
+        if (!shown) {
+            return Result<void>::Failure(shown.Error());
+        }
 
-    if (filled) {
-        if (custom != nullptr && !custom->description.IsEmpty()) {
-            filled = section.description.TryAssign(custom->description.View());
-        } else if (schema != nullptr) {
-            filled = section.description.TryAssign(TypeHelpSource(*schema));
+        section.displayName = Move(shown.Value());
+    } else {
+        // 형식 등록부에 없는 절은 타입 메타데이터가 없다 — 섹션 이름 낱말 나눔을 값으로 보인다.
+        String words(allocator_);
+        if (auto split = DefaultDisplayName(info.section, words); !split) {
+            return split;
+        }
+
+        section.displayName = Text::FromValue(words.View());
+        if (!section.displayName.IsValid()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    if (!filled) {
-        return filled;
+    if (custom != nullptr && !custom->description.IsEmpty()) {
+        section.description = custom->description.Clone();
+    } else if (schema != nullptr) {
+        auto helped = TypeHelp(*schema);
+        if (!helped) {
+            return Result<void>::Failure(helped.Error());
+        }
+
+        section.description = Move(helped.Value());
     }
 
     return sections_.TryPushBack(Move(section));

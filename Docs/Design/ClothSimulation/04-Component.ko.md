@@ -88,6 +88,8 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `physics.cloth.disableTimeDependentIterations` | `p.ChaosCloth.Solver.DisableTimeDependentNumIterations`(`ChaosClothingSimulationSolver.cpp:65, 83`) | 0 |
 | `physics.cloth.gravityMultiplier` | `p.ChaosCloth.GravityMultiplier`(`ChaosClothingSimulationCloth.cpp:59–62` — 천 중력에 곱함, 9.2.6절) | 1 |
 | `physics.cloth.maxVelocity` | `p.ChaosCloth.Solver.MaxVelocity`(`ChaosClothingSimulationSolver.cpp:67, 85` — skin 대비 상대 속도 상한, 0 = 끔, CX4a — 10.2절) | 0 |
+| `physics.cloth.legacyDisablesAccurateWind` | `p.ChaosCloth.LegacyDisablesAccurateWind`(`ChaosClothingSimulationCloth.cpp:54–56` — 점 기반 바람 천의 속도장 공기역학 끔, frame `pointBasedWindDisablesAerodynamics`, CX6a — 12.2절) | 1 |
+| `physics.cloth.triangleIntersectionMaxDelta` | `p.Chaos.TriangleIntersections.MaxDelta`(`PBDTriangleMeshIntersections.cpp:6–7` — 엉킴 풀기 한 번 최대 이동, frame `triangleIntersectionMaxDelta`, CX6b3 — 12.5절) | 0.01 |
 | `physics.cloth.timeStepSmoothing` | `p.ChaosCloth.UseTimeStepSmoothing`(`ChaosClothingSimulation.cpp:66–67` — solver delta smoothing, CX4a) | 1 |
 | `physics.cloth.globalMaxLinearVelocity`·`globalMaxLinearAcceleration`·`globalMaxAngularVelocity`·`globalMaxAngularAcceleration` | `p.ChaosCloth.MaxLinearVelocity` 외 셋(`ChaosClothingSimulationCloth.cpp:64–94` — 천 자르기 값의 전역 상한, 0 = 끔, CX4b — 10.3절) | 0 |
 

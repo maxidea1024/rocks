@@ -5,7 +5,7 @@
   "domain": "TraceControl",
   "texts": {
     "62e770a4-a76c-8ac7-6c5d-0e96d27fa748": {
-      "source": "Trace Preset Settings",
+      "source": "Trace Presets",
       "context": "rocks::trace_control::TracePresetSettings DisplayName"
     },
     "a955cd6e-0f51-7d52-fa94-4ce457855fb6": {
