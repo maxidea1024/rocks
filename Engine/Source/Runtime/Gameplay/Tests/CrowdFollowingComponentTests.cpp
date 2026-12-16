@@ -1716,9 +1716,11 @@ TEST(CrowdFollowing_PausedMoveSurvivesRebuild) {
 }
 
 // 42.16절 M-1: 가운데 Obstacle volume을 빼는 filter로 찾은 경로를 filter와 함께 넘기면 crowd가 그
-// 영역을 지나지 않고 끝에 닿는다. 이 장면은 crowd 통로 다듬기가 질러가지 않아 filter를 넘기지
-// 않아도 통과한다 — filter 전달 자체는 Navigation crowd filter 칸 시험이 본다(42.21절).
+// 영역을 지나지 않고 끝에 닿는다. crowd 가시 최적화는 기본으로 통로 시작 poly의 area 안에서만
+// 질러가므로(UE bSingleAreaVisibilityOptimization) 그 옵션을 꺼야 agent filter가 질러가기를
+// 가른다(42.21절). 대조로 filter 없이 넘긴 agent는 기본 filter(Obstacle 통과)로 영역을 질러간다.
 TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
+    FinishRecord controlRecord;
     FinishRecord record;
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -1737,44 +1739,56 @@ TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
     NavigationWorldSubsystem* const navigation = BuildNavmesh(world, VolumeScale);
     REQUIRE(navigation != nullptr);
     fixture.Frames(SettleFrames);
-    const Vec3d start(-600.0, LineY, 0.0);
-    const Vec3d goal(600.0, LineY, 0.0);
-    const Walker walker = SpawnWalker(world, start);
-    REQUIRE(!walker.crowd.IsNull());
-    Initialize(world, walker);
-    Record(world, walker, record);
-    fixture.Frames(1);
+    NavCrowd* const crowd = navigation->Crowd();
+    REQUIRE(crowd != nullptr);
+    crowd->SetSingleAreaVisibilityOptimization(false);
     NavQueryFilter filter(fixture.allocator);
     NavFilterArea excluded;
     excluded.area = obstacle.Value();
     excluded.excluded = true;
     REQUIRE(filter.areas.TryPushBack(excluded));
-    NavPathQuery query;
-    query.start = start;
-    query.end = goal;
-    query.filter = &filter;
-    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-        value.OnPathfindingQuery(query);
-    }));
-    NavPathResult found = navigation->FindPath(query);
-    REQUIRE(found.result == NavQueryResult::Success);
-    AiMoveRequest request = AiMoveRequest::ToLocation(goal);
-    request.filter = &filter;
-    REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-                return value.RequestMove(request, Move(found.path)).IsValid();
-            }).Value());
-    bool entered = false;
-    for (int frame = 0; frame < MaxMoveFrames && record.count == 0; ++frame) {
+    // start에서 goal로 걷는 동안 발이 영역 안쪽(둘레 여유를 뺀)에 들어갔는지를 entered에 둔다.
+    auto walkAcross = [&](const Vec3d& start, const Vec3d& goal, const NavQueryFilter* used,
+                          FinishRecord& finish, bool& entered) noexcept {
+        const Walker walker = SpawnWalker(world, start);
+        REQUIRE(!walker.crowd.IsNull());
+        Initialize(world, walker);
+        Record(world, walker, finish);
         fixture.Frames(1);
-        const Vec3d feet = FeetOf(world, walker);
-        entered = entered || (math::Abs(feet.x) < ExcludedHalfX - ExcludedMargin &&
-                              math::Abs(feet.y) < ExcludedHalfY - ExcludedMargin);
-    }
+        NavPathQuery query;
+        query.start = start;
+        query.end = goal;
+        query.filter = used;
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnPathfindingQuery(query);
+        }));
+        NavPathResult found = navigation->FindPath(query);
+        REQUIRE(found.result == NavQueryResult::Success);
+        AiMoveRequest request = AiMoveRequest::ToLocation(goal);
+        request.filter = used;
+        REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+                    return value.RequestMove(request, Move(found.path)).IsValid();
+                }).Value());
+        entered = false;
+        for (int frame = 0; frame < MaxMoveFrames && finish.count == 0; ++frame) {
+            fixture.Frames(1);
+            const Vec3d feet = FeetOf(world, walker);
+            entered = entered || (math::Abs(feet.x) < ExcludedHalfX - ExcludedMargin &&
+                                  math::Abs(feet.y) < ExcludedHalfY - ExcludedMargin);
+        }
 
-    REQUIRE(record.count == 1);
-    CHECK(record.last.code == PathFollowingResultCode::Success);
+        REQUIRE(finish.count == 1);
+        CHECK(finish.last.code == PathFollowingResultCode::Success);
+        CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+    };
+    // 대조는 영역 반대쪽 줄을 걸어 먼저 끝난 agent가 뒤 agent의 길에 남지 않는다.
+    bool controlEntered = false;
+    walkAcross(Vec3d(-600.0, -LineY, 0.0), Vec3d(600.0, -LineY, 0.0), nullptr, controlRecord,
+               controlEntered);
+    CHECK(controlEntered);
+    bool entered = true;
+    walkAcross(Vec3d(-600.0, LineY, 0.0), Vec3d(600.0, LineY, 0.0), &filter, record, entered);
     CHECK(!entered);
-    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
 }
 
 // 42.23절: crowd AI 컨트롤러의 경로 추종은 생성 형이 CrowdFollowingComponent다. 빙의하면 crowd에
