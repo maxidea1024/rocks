@@ -306,8 +306,10 @@ struct Fixture {
         return world->Initialize() || FailWith("world", "initialize");
     }
 
-    // next로 reload를 요청하고 셸 적용 구간처럼 바로 적용한다(f3-D5).
+    // next로 reload를 요청하고 셸 적용 구간처럼 바로 적용한다(f3-D5). 셸 Tick처럼 앞 적용의 편집
+    // 변경을 먼저 가져간다(32.118절 S1 — 가져가지 않은 묶음을 덮으면 Error다).
     bool Apply(const sparks::BytecodeModule* next) noexcept {
+        static_cast<void>(session.DrainEditChanges());
         const sparks::BytecodeModule* const program[] = {next};
         if (!session.RequestReload(program, sparks::VmReloadExecutions::Cancel)) {
             return FailWith("reload", "request");

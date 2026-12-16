@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Correlation.h>
@@ -44,7 +45,7 @@ public:
 private:
     // 함수 번호 표 칸이다(Unassigned면 아직 번호 없음, 0이면 상한을 넘어 이름 없음).
     struct FunctionEntry {
-        static constexpr uint32 Unassigned = 0xffffffffu;
+        static constexpr uint32 Unassigned = NumericLimits<uint32>::Max();
 
         uint32 id = Unassigned;
         uint64 serial = 0; // 정의를 쓴 trace 세션 serial(0이면 아직)

@@ -642,6 +642,132 @@ TEST(ScriptWorld_EditorDrainCollectsFrameEndRetries) {
     CHECK(logs.Contains("keeps its old type revision until a later frame end"));
 }
 
+// drain하지 않은 묶음을 덮는 적용(32.118절 S1): 편집 World에서 앞 reload 묶음을 drain하기 전에
+// 다음 적용이 오면 Error 하나를 남기고 다음 drain이 incomplete다(덮은 뒤 묶음은 그대로 온다).
+// 그다음 drain은 깨끗하다. 적용마다 drain하면 표시가 없다.
+TEST(ScriptWorld_EditorDrainReportsOverwrittenReload) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    auto marker = fixture.world->SpawnActor(MarkerType);
+    REQUIRE(marker);
+    REQUIRE(fixture.Apply(fixture.addedModule));
+    CHECK(!fixture.session.DrainEditChanges().incomplete);
+    CHECK(logs.Errors() == 0);
+
+    REQUIRE(fixture.Apply(fixture.module));
+    REQUIRE(fixture.Apply(fixture.addedModule));
+    CHECK(logs.Errors() == 1);
+    CHECK(logs.Contains("before the editor drained them"));
+    const ScriptEditChanges dropped = fixture.session.DrainEditChanges();
+    CHECK(dropped.incomplete);
+    REQUIRE(dropped.revisedTypes.Size() == 1);
+    CHECK(dropped.revisedTypes[0] == MarkerType);
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    CHECK(logs.Errors() == 1);
+}
+
+// World 끝의 재시도 목록(32.118절 N1): 프레임 끝 재시도를 drain하지 않고 편집 World를 끝내면
+// runtime을 남기는 travel 끝도 그 클래스를 비운다 — 다음 편집 World의 첫 drain이 빈다.
+TEST(ScriptWorld_EditorEndWorldClearsRetriedTypes) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    World& world = *fixture.world;
+    auto marker = world.SpawnActor(MarkerType);
+    REQUIRE(marker);
+    {
+        auto held = world.Objects().Resolve<Actor>(world.Access(), marker.Value());
+        REQUIRE(held);
+        REQUIRE(fixture.Apply(fixture.addedModule));
+    }
+
+    CHECK(!fixture.session.DrainEditChanges().IsEmpty());
+    fixture.session.Runtime()->NotifyFrameEnd();
+    CHECK(fixture.session.Runtime()->PendingReplacements() == 0);
+    REQUIRE(fixture.session.Runtime()->RetriedTypes().Size() == 1);
+    fixture.End();
+    REQUIRE(fixture.session.Runtime());
+    CHECK(fixture.session.Runtime()->RetriedTypes().IsEmpty());
+
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    CHECK(logs.Errors() == 0);
+}
+
+// 편집 변경 모으기의 할당 실패(32.117·32.118절 N2): 프레임 끝 재시도 클래스를 적지 못하면
+// Error와 다음 drain incomplete, drain 복사가 실패하면 빈 묶음·incomplete·Error다. 재시도
+// 실패 자체(교체가 다른 할당에서 실패해 대기로 남음)는 다음 프레임 끝이 다시 한다. 시도마다 새
+// 장면이다(목록 자리가 비어 있어야 첫 기록이 할당한다).
+TEST(ScriptWorld_EditorDrainAllocationFailures) {
+    bool reached = false;
+    uint64 noted = 0;
+    uint64 recorded = 0;
+    for (uint64 attempt = 1; !reached && attempt < MaxReloadAllocations; ++attempt) {
+        Logs logs;
+        Fixture fixture;
+        REQUIRE(fixture.prepared);
+        REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+        REQUIRE(fixture.world->Initialize());
+        World& world = *fixture.world;
+        auto marker = world.SpawnActor(MarkerType);
+        REQUIRE(marker);
+        {
+            auto held = world.Objects().Resolve<Actor>(world.Access(), marker.Value());
+            REQUIRE(held);
+            REQUIRE(fixture.Apply(fixture.addedModule));
+        }
+
+        static_cast<void>(fixture.session.DrainEditChanges());
+        fixture.failing.FailOnAttempt(attempt);
+        fixture.session.Runtime()->NotifyFrameEnd();
+        reached = fixture.failing.Attempts() < attempt;
+        fixture.failing.DisableFailure();
+        const ScriptEditChanges changes = fixture.session.DrainEditChanges();
+        if (fixture.session.Runtime()->PendingReplacements() != 0) {
+            CHECK(changes.IsEmpty());
+        } else if (changes.incomplete) {
+            ++noted;
+            CHECK(changes.revisedTypes.IsEmpty());
+            CHECK(logs.Contains("could not be recorded for the editor"));
+        } else {
+            ++recorded;
+            REQUIRE(changes.revisedTypes.Size() == 1);
+            CHECK(changes.revisedTypes[0] == MarkerType);
+        }
+
+        fixture.session.Runtime()->NotifyFrameEnd();
+        CHECK(fixture.session.Runtime()->PendingReplacements() == 0);
+    }
+
+    CHECK(reached);
+    CHECK(noted > 0);
+    CHECK(recorded > 0);
+
+    // drain 복사 실패: 새 장면의 첫 drain은 자리를 할당한다.
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    REQUIRE(fixture.world->SpawnActor(MarkerType));
+    REQUIRE(fixture.Apply(fixture.addedModule));
+    fixture.failing.FailFromAttempt(1);
+    const ScriptEditChanges failed = fixture.session.DrainEditChanges();
+    fixture.failing.DisableFailure();
+    CHECK(failed.incomplete);
+    CHECK(failed.pairs.IsEmpty());
+    CHECK(failed.ended.IsEmpty());
+    CHECK(failed.revisedTypes.IsEmpty());
+    CHECK(logs.Contains("could not be collected"));
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
+}
+
 // 묶음 밖 World(32.110절 f3c-D1 — 프리팹 편집기 장면): 레벨 편집 World가 묶인 동안 session 없는
 // 다른 Editor World(같은 TypeRegistry)에서 Sparks Actor 만들기와 엔진 Actor에 Sparks Component
 // 붙이기는 WrongContext와 Warning이다. 엔진 Actor 만들기는 되고, 묶인 World의 Sparks Actor 만들기도
