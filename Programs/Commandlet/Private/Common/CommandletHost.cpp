@@ -28,6 +28,7 @@
 #include <TextureTools/TextureCook.h>
 #include <TextureTools/TextureImport.h>
 #include <TraceAnalysis/TraceReport.h>
+#include <UiSampleContent/UiSampleContentCommandlet.h>
 #include <GltfImporter/GltfMeshImporter.h>
 #include <UsdImporter/UsdMeshImporter.h>
 #include <UnrealExchange/ExchangeCommand.h>
@@ -411,6 +412,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered = registry.Register({"level-data-drop",
                                     "Drop component data rows of a level package and save it.",
                                     &RunLevelDataDropCommand, &assetContext});
+    if (!registered) {
+        return 1;
+    }
+    registered =
+        registry.Register({"ui-sample-content", "Write the Sandbox HUD widget asset and save it.",
+                           &RunUiSampleContentCommand, &assetContext});
     if (!registered) {
         return 1;
     }
