@@ -1,10 +1,11 @@
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeScriptOpTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeScriptOpTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 
 #include <stdio.h>
+#include <TestSupport/Test.h>
 
 // Plume 코드 노드 맵 읽기 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.9-OptimizeAndCode.ko.md PU4d4c1, 06.12.10절 PU4d4 목록): 이름공간 낱말·M. 꼴, 가장 긴

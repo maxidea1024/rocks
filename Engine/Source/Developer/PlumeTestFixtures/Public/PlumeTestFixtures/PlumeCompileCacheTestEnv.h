@@ -1,8 +1,8 @@
 #pragma once
 
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Plume/PlumeCompiledFormat.h>
 #include <PlumeCompiler/PlumeCachedCompile.h>

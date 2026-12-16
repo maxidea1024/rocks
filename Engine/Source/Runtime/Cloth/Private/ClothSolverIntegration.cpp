@@ -319,7 +319,11 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         ApplyTethers(state, lod);
     }
 
-    // 반복마다 구속 규칙이다(9.3절 순서). 충돌·충돌 뒤 규칙·후처리는 CX5·CX6b가 끼운다.
+    // 11.4.1절: 충돌은 useCcd가 거짓인 천만이다(CCD 규칙은 CX5e). 두께는 메시 배율을 곱한다.
+    const bool collides = !config.useCcd && cloth.collisionShapes.Size() != 0;
+    const float thickness = config.collisionThickness * cloth.meshScale;
+
+    // 반복마다 구속 규칙이다(9.3절 순서). 충돌 뒤 규칙·후처리는 CX6b가 끼운다.
     for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
         if (edgeSprings.enabled) {
             ApplySprings(state, edgeSprings);
@@ -347,6 +351,10 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
 
         if (animDrive.enabled) {
             ApplyAnimDrive(state, lod, dt);
+        }
+
+        if (collides) {
+            ApplyClothCollisions(state, cloth, lod, dt, thickness, config.frictionCoefficient);
         }
     }
 

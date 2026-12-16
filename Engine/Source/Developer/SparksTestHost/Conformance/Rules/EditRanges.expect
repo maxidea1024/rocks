@@ -17,7 +17,8 @@ error S0623 32:24
 error S0623 42:20
 error S0623 43:19
 error S0623 44:16
-error S0623 48:16
+error S0623 45:16
 error S0623 49:16
 error S0623 50:16
-error S0623 51:19
+error S0623 51:16
+error S0623 52:19

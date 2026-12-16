@@ -156,7 +156,8 @@ double SecondsOf(const ConstantValue& value) noexcept {
 }
 
 // `@edit` 범위 값이 숫자 필드 타입에 들어가는지다(32.107절 f3b-D2 — 정수는 비트 폭, float32는
-// 언어의 float32 상수 변환처럼 반올림해도 유한한 크기). 정수 0은 부호 없이 넘어온다.
+// 언어의 float32 상수 변환처럼 반올림해도 유한한 크기). 정수 0은 부호 없이 넘어온다(리터럴 읽기와
+// 상수 접기가 0의 부호를 지운다).
 bool EditRangeFits(const ConstantValue& value, NumericInfo numeric) noexcept {
     if (numeric.kind == NumericKind::Float) {
         if (numeric.bits != 32) {
@@ -569,11 +570,7 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
             }
 
             const uint32 value = tree.Child(argument, 1);
-            ConstantValue bound = AttributeNumber(context.module, value, integer, false);
-            if (bound.kind == ConstantValue::Kind::Integer && bound.magnitude == 0) {
-                bound.negative = false; // `-0`은 0이다(부호 없는 필드·Min ≤ Max 비교)
-            }
-
+            const ConstantValue bound = AttributeNumber(context.module, value, integer, false);
             if (bound.kind == ConstantValue::Kind::None) {
                 bad(value == NoNode ? argument : value,
                     integer ? StringView("A range bound of an integer field is an integer or an "

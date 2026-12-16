@@ -1,8 +1,9 @@
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeDataSetLayout.h>
 #include <PlumeCompiler/PlumeIrAttributeDependencies.h>
+#include <TestSupport/Test.h>
 
 // 속성 다듬기 판정 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e2b, 시험 목록 06.12.12절): 남길 출력에서 거꾸로 닿은 Input, 스크립트 사이 되풀이,

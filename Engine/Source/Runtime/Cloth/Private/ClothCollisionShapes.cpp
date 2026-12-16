@@ -88,6 +88,7 @@ ClothCollisionShape ClothShapeConnection(const ClothCollisionData& collision,
         shape.radius1 = radius1;
     }
 
+    StoreClothCollisionShape(shape);
     return shape;
 }
 
@@ -141,6 +142,7 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
         shape.bone = ClothShapeBone(collision, sphere.bone);
         shape.point0 = sphere.localPosition * scale;
         shape.radius0 = static_cast<double>(sphere.radius) * scale;
+        StoreClothCollisionShape(shape);
         if (auto pushed = out.TryPushBack(shape); !pushed) {
             return pushed;
         }
@@ -160,6 +162,7 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
         const Vec3d half = box.halfExtents * scale;
         shape.point0 = Vec3d(-half.x, -half.y, -half.z);
         shape.point1 = half;
+        StoreClothCollisionShape(shape);
         if (auto pushed = out.TryPushBack(shape); !pushed) {
             return pushed;
         }

@@ -10,16 +10,35 @@
 #include <PlumeCompiler/PlumeVmBackend.h>
 #include <PlumeVm/PlumeVmExecution.h>
 #include <PlumeVm/PlumeVmProgram.h>
-#include <TestSupport/Test.h>
 
 // PlumeCompiler 시험 공용 도움 함수다(Docs/Design/Plume/06-ScriptGraphAndCompile.ko.md 6.12.3절).
-// 준비 실패(할당·조립·로드)는 platform::Fatal로 알린다(시험 대상 단언은 TEST가 한다).
+// 준비 실패(할당·조립·로드)는 platform::Fatal로 알린다(Need). 시험 대상의 결과를 보는 fixture 안
+// 판정은 Expect로 보고한다(06.12.13절 공용 fixture — 그 시험만 실패하고 남은 시험은 계속 돈다).
 namespace rocks::plume_compiler_test {
 
-inline Allocator& TestAllocator() noexcept {
-    static SystemAllocator allocator;
-    return allocator;
-}
+// 시험 공용 시스템 allocator다. 모듈 원본 하나에 둔다(헤더 inline 함수의 static은 공유
+// 라이브러리마다 따로 생긴다).
+ROCKS_PLUMETESTFIXTURES_API Allocator& TestAllocator() noexcept;
+
+// fixture 안 판정 실패를 받는 함수다(test::RecordFailure와 같은 꼴 — 메시지, 파일, 줄).
+using FixtureFailureReporter = void (*)(const char* message, const char* file, int line) noexcept;
+
+// fixture 안 판정 실패 보고 함수를 꽂고 앞 값을 돌려준다(null이면 뺀다). 시험 실행 파일이 시작할
+// 때(정적 초기화) TestSupport 실패 기록을 꽂는다. 시험 스레드에서만 바꾼다.
+//
+// 사용 예(시험 실행 파일 원본 하나):
+//   const FixtureFailureReporter previous = SetFixtureFailureReporter(&test::RecordFailure);
+ROCKS_PLUMETESTFIXTURES_API FixtureFailureReporter
+SetFixtureFailureReporter(FixtureFailureReporter reporter) noexcept;
+
+// 시험 대상의 결과를 보는 fixture 안 판정이다(최적화 전후 비교·환경 해제·읽은 형식 근원 검사).
+// condition이 거짓이면 꽂힌 보고 함수에 message·file·line을 넘기고 거짓을 돌려준다(호출자는 그
+// 뒤 읽기를 건너뛴다). 꽂힌 함수가 없으면 message로 Fatal이다(조용히 넘어가지 않는다).
+//
+// 사용 예:
+//   if (!Expect(size >= needed, "live constant value is short", __FILE__, __LINE__)) { return; }
+ROCKS_PLUMETESTFIXTURES_API bool Expect(bool condition, const char* message, const char* file,
+                                        int line) noexcept;
 
 inline void Need(bool condition, const char* message) noexcept {
     if (!condition) {

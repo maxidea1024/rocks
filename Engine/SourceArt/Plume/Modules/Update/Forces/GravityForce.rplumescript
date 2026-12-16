@@ -1,0 +1,259 @@
+// Gravity Force: adds Gravity (cm/s^2) times Particles.Mass to Transient.PhysicsForce
+// (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
+// Asset id 2a26f9cd-4989-4bf1-b547-b66a46e5272a (PlumeEngineScriptGravityForceId).
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Module"
+  },
+  "version": {
+    "id": "0468830d-387f-426e-a316-ec160e524088",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Forces",
+      "description": "Applies a gravity force to particles in cm/s^2. This acceleration is the same regardless of mass."
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "8a84864c-eac7-42e6-85d6-047eccf2cf3b",
+    "graphs": [
+      {
+        "id": "8a84864c-eac7-42e6-85d6-047eccf2cf3b",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "4575e336-c834-48cd-8dcf-e323dc9d92c6",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Map",
+                "type": "parameterMap",
+                "defaultValue": "",
+                "callSortPriority": 0,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "de61b84d-6e0e-49d7-aa20-6dc1203bc393",
+            "type": "Plume.MapGet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [],
+                "outputs": [
+                  {
+                    "name": "Module.Gravity",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Particles.Mass",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Transient.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Module.Gravity Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAAAAAAAAAHXE"
+                }
+              },
+              "Particles.Mass Default": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 200.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul"
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Add"
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "44656abd-68b9-4bfa-975f-e0c7c95ded84",
+            "type": "Plume.MapSet",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumePinListProperties",
+              "value": {
+                "inputs": [
+                  {
+                    "name": "Transient.PhysicsForce",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": []
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "e91926bd-a870-4bff-a196-ef1179588b96",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [],
+                "role": "Module",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 1000.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "4575e336-c834-48cd-8dcf-e323dc9d92c6",
+              "Output"
+            ],
+            "to": [
+              "de61b84d-6e0e-49d7-aa20-6dc1203bc393",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "4575e336-c834-48cd-8dcf-e323dc9d92c6",
+              "Output"
+            ],
+            "to": [
+              "44656abd-68b9-4bfa-975f-e0c7c95ded84",
+              "Source"
+            ]
+          },
+          {
+            "from": [
+              "de61b84d-6e0e-49d7-aa20-6dc1203bc393",
+              "Module.Gravity"
+            ],
+            "to": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "de61b84d-6e0e-49d7-aa20-6dc1203bc393",
+              "Particles.Mass"
+            ],
+            "to": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "de61b84d-6e0e-49d7-aa20-6dc1203bc393",
+              "Transient.PhysicsForce"
+            ],
+            "to": [
+              "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "Result"
+            ],
+            "to": [
+              "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
+              "Result"
+            ],
+            "to": [
+              "44656abd-68b9-4bfa-975f-e0c7c95ded84",
+              "Transient.PhysicsForce"
+            ]
+          },
+          {
+            "from": [
+              "44656abd-68b9-4bfa-975f-e0c7c95ded84",
+              "Dest"
+            ],
+            "to": [
+              "e91926bd-a870-4bff-a196-ef1179588b96",
+              "Source"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
