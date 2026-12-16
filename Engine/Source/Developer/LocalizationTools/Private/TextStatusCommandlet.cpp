@@ -33,9 +33,6 @@ constexpr StringView StatusFormatCsv = "csv";
 
 // 합계 줄의 영역 이름이다(괄호는 키 문법 밖이라 영역 이름과 겹치지 않는다).
 constexpr StringView StatusTotalArea = "(total)";
-// 메타데이터 원문 영역 이름의 앞이다(`Meta.<모듈>` — `.`가 들어 있어 코드 문구 영역(키의 첫
-// segment)과 겹치지 않는다, 7.7절 "LZ5a2c1 구현 규칙").
-constexpr StringView StatusMetadataAreaPrefix = "Meta.";
 constexpr StringView StatusAreaHeader = "area";
 constexpr StringView StatusColumnGap = "  ";
 constexpr StringView StatusPadding = " ";
@@ -426,7 +423,8 @@ private:
         }
 
         String name(tool_.TextMemory());
-        if (auto assigned = name.TryAssign(StatusMetadataAreaPrefix); !assigned) {
+        // 영역 이름에 `.`가 들어 있어 코드 문구 영역(키의 첫 segment)과 겹치지 않는다.
+        if (auto assigned = name.TryAssign(TextMetadataAreaPrefix); !assigned) {
             return Result<StringView>::Failure(assigned.Error());
         }
 

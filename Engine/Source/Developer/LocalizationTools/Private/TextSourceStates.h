@@ -24,6 +24,10 @@ enum class TextSourceState : uint8 {
 
 inline constexpr usize TextSourceStateCount = 7;
 
+// 메타데이터 원문 영역 이름의 머리다(`Meta.<모듈>` — 모듈은 그 원문을 처음 정의한 Meta 파일
+// 이름이다, 7.7절 "LZ5a2c1 구현 규칙"). text-status 영역과 text-export CSV `area` 열이 쓴다.
+inline constexpr StringView TextMetadataAreaPrefix = "Meta.";
+
 // 상태 이름(`translated`·`reviewed`·`needs-review`·`stale`·`unaccepted`·`new`·`rejected`)이다.
 // 열거 밖 값은 계약 위반(Fatal)이다.
 StringView TextSourceStateName(TextSourceState state) noexcept;
