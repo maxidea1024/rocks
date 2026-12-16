@@ -40,7 +40,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - 여는 중 실패하면 그때까지 연 것을 닫고 그 오류다(report.path는 그 원본).
 - 쓰기 차례는 요청 차례 그대로다(기록이 필요할 때 만들어지므로 차례가 필요 없다). `report.copied`·기록 단계도 요청 차례다.
 
-**G3 — Soft 다시 쓰기 표(WorldBody).** `WorldBodySoftRewrite { Span<const PackageAssetRemap> table; }`(`from` 정렬, 하위호환 없음)이다.
+**G3 — Soft 다시 쓰기 표(WorldBody).** `WorldBodySoftRewrite { Span<const PackageAssetRemap> table; }`(`from` 정렬, 하위호환 없음)이다. 개정 175(LZ5c2a2)에서 `WorldBodyRewrite { table; AssetId textCopy; }`로 바뀌었다(textCopy는 사본 에셋 문구 재발급 — [D10](26-Pf7fDuplicate.ko.md)).
 - 인코딩은 Soft 값의 id가 표의 `from`이면 `to`로 쓴다. 객체 경로는 그대로다.
 - 평범한 복제는 원소 하나인 표(원본 → 사본), prefab revision은 self → `PrefabSelfReference`이고, 묶음 복제 hook은 묶음 표 전체를 넘긴다.
 - 표 조회는 공용 `RemapPackageAssetId`(AssetRuntime `PackageAssetRemap.h`)다. writer도 같은 함수를 쓴다.

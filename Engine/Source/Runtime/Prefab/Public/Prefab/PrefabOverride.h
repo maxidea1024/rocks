@@ -303,4 +303,23 @@ ROCKS_PREFAB_API Result<usize> RewritePrefabOverrideSoftValues(Allocator& scratc
                                                                WireSoftRemap remap,
                                                                void* user) noexcept;
 
+// set의 payload byte 안 에셋 문구(Localized Text) id를 DeriveDuplicatedTextId(copy, 옛 id)로
+// 제자리에서 바꾼다(Docs/Design/LevelPackage/04-CookDuplicateReferences.ko.md 4.2절 LZ5c2a2 —
+// 리플렉션 인코딩·writer는 payload 안을 보지 못한다). values payload, keys의 값 payload, added
+// record를 걷는다(key byte는 PathKey 정규형이라 Text가 없다 — 차례는 그대로다). 비어 있음·
+// Invariant·코드 문구는 그대로다. payload에는 기준 비교가 없으므로 클래스 기본값과 같은 id여도
+// 바꾼다. 걷지 못한 자리가 있으면 Debug 로그를 남긴다. 복제 hook이 사본 칸의 집합(Prefab 자기
+// 집합·중첩 배치)과 레벨 배치 hook이 사본 본문의 배치 집합에 부른다. 어느 스레드에서나 부른다(set만
+// 바꾼다).
+//
+// 사용 예(복제 hook — 사본 칸의 집합):
+//   auto done = RewritePrefabOverrideTextIds(allocator, copyFields.overrides, copy);
+//   if (!done) { return Result<void>::Failure(done.Error()); }
+//
+// 반환: 바꾼 Text 값 수. 오류: copy null InvalidArgument, payload·record·Text 손상 CorruptData,
+// 중첩 깊이 한도 CapacityExceeded, 할당 실패 OutOfMemory. 실패하면 set은 앞에서 바꾼 값까지 바뀐
+// 채다(부르는 쪽이 사본에 부른다).
+ROCKS_PREFAB_API Result<usize>
+RewritePrefabOverrideTextIds(Allocator& scratch, PrefabOverrideSet& set, AssetId copy) noexcept;
+
 } // namespace rocks

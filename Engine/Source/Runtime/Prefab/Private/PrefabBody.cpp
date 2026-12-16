@@ -730,7 +730,7 @@ Result<void> BuildNestedRows(Allocator& allocator, ObjectRegistry& objects,
 Result<void> EncodeNodesCore(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                              const ObjectAccessContext& access,
                              ClassDefaultsConfiguration configuration,
-                             Span<const ObjectHandle> nodes, WorldBodySoftRewrite rewrite,
+                             Span<const ObjectHandle> nodes, WorldBodyRewrite rewrite,
                              const PrefabNestedTargets* nested, EncodedNodes& out,
                              AssetDiagnostic* failure, const PrefabOmittedNodes* omitted = nullptr,
                              const PrefabGraphPeers* peers = nullptr) noexcept {
@@ -880,7 +880,7 @@ Result<void> EncodePrefabBodyImpl(Allocator& allocator, ObjectRegistry& objects,
                                   TypeRegistry& types, const ObjectAccessContext& access,
                                   Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
                                   PrefabBodyEncodeResult& out, AssetDiagnostic* failure,
-                                  WorldBodySoftRewrite rewrite,
+                                  WorldBodyRewrite rewrite,
                                   const PrefabNestedTargets* nested) noexcept {
     Array<PrefabRoot> sorted(allocator);
     if (auto checked = CheckRoots(allocator, objects, types, access, roots, sorted, failure);
@@ -1393,7 +1393,7 @@ ObjectGraphLimits MakePrefabGraphLimits() noexcept {
 Result<void> EncodePrefabBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                               const ObjectAccessContext& access, Span<const ObjectHandle> roots,
                               const PrefabNodeGuids& guids, PrefabBodyEncodeResult& out,
-                              AssetDiagnostic* failure, WorldBodySoftRewrite rewrite,
+                              AssetDiagnostic* failure, WorldBodyRewrite rewrite,
                               const PrefabNestedTargets* nested) noexcept {
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
@@ -1522,8 +1522,9 @@ Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
     const ObjectAccessContext& access, Span<const ObjectHandle> roots, const PrefabNodeGuids& guids,
     AssetId self, Span<const PrefabNodeInfo> expectedNodeInfo,
     const PrefabCompositionView& composition, AssetDiagnostic* failure,
-    const PrefabNestedTargets* nested, Span<const PackageAssetRemap> group) noexcept {
+    const PrefabNestedTargets* nested, WorldBodyRewrite duplicate) noexcept {
     using Out = PrefabNormalizedRevision;
+    const Span<const PackageAssetRemap> group = duplicate.table;
     PrefabBodyEncodeResult normalized(allocator);
     const PackageAssetRemap selfRewrite[] = {{self, PrefabSelfReference}};
     Span<const PackageAssetRemap> rewrite(selfRewrite);
@@ -1554,8 +1555,9 @@ Result<PrefabNormalizedRevision> ComputePrefabNormalizedRevision(
         rewrite = merged.View();
     }
 
-    if (auto made = EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized,
-                                     failure, WorldBodySoftRewrite{rewrite}, nested);
+    if (auto made =
+            EncodePrefabBody(allocator, objects, types, access, roots, guids, normalized, failure,
+                             WorldBodyRewrite{rewrite, duplicate.textCopy}, nested);
         !made) {
         return Result<Out>::Failure(made.Error());
     }
