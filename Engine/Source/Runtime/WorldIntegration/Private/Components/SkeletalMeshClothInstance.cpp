@@ -32,7 +32,7 @@ SkeletalMeshClothInstance::SkeletalMeshClothInstance(Allocator& allocator,
                                                      SharedPtr<const SkinnedMeshShared> mesh,
                                                      float maxPhysicsDelta) noexcept
     : allocator_(&allocator), mesh_(Move(mesh)), dataIndices_(allocator), lodHasCloth_(allocator),
-      context_(allocator), maxPhysicsDelta_(maxPhysicsDelta) {
+      context_(allocator), external_(allocator), maxPhysicsDelta_(maxPhysicsDelta) {
     ROCKS_ASSERT(mesh_);
 }
 
@@ -150,6 +150,8 @@ ClothSolverFrame SkeletalMeshClothInstance::MakeFrame() const noexcept {
     frame.globalMaxAngularAcceleration = settings::GlobalMaxAngularAccelerationVar.Get();
     frame.boneMatrices = context_.boneMatrices.View();
     frame.boneTransforms = context_.boneTransforms.View();
+    // 외부 충돌(13.4.5절 — 원천·환경). 빈 목록은 null과 같다(11.7.1절).
+    frame.externalCollisions = &external_;
     frame.componentToWorld = context_.componentToWorld;
     frame.solverOrigin = context_.componentToWorld.translation;
     frame.solverScale = solverScale_;

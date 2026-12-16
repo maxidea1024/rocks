@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Cloth/ClothCollisionSourceBodies.h>
 #include <Collision/BodyMaterial.h>
 #include <Collision/BodySettings.h>
 #include <Core/Containers/Array.h>
@@ -55,7 +56,7 @@ struct PhysicsAssetBodyShared {
 struct PhysicsAssetShared final : ComponentAssetShared {
     explicit PhysicsAssetShared(Allocator& allocator) noexcept
         : bodies(allocator), constraints(allocator), collisionDisabledPairs(allocator),
-          bodyIndices(allocator), constraintIndices(allocator) {
+          bodyIndices(allocator), constraintIndices(allocator), clothCollisionSource(allocator) {
     }
 
     // boneName이 bone인 body 번호다(없으면 -1 — 이름 표, UE BodySetupIndexMap).
@@ -79,6 +80,10 @@ struct PhysicsAssetShared final : ComponentAssetShared {
     // 이름 → 번호 표다.
     HashMap<Name, int32> bodyIndices;
     HashMap<Name, int32> constraintIndices;
+    // 천 충돌 원천 몸이다(Docs/Design/ClothSimulation 13.4.4절 —
+    // SkeletalMeshComponent::AddClothCollisionSource가 원천 메시 뼈에 묶는다). body 차례의
+    // 구·캡슐·테이퍼드 캡슐 원본 값이다.
+    ClothCollisionSourceBodies clothCollisionSource;
 };
 
 // registry의 object(PhysicsAsset)를 검증하고 out에 옮긴다. 형상은 정적 메시와 같은 변환(공용

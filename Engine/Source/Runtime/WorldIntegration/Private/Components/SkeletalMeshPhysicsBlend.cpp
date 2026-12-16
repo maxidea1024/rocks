@@ -18,6 +18,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+#include "SkeletalMeshClothSettings.h"
+
 // SkeletalMeshComponent 래그돌의 시뮬레이션 전환·섞기 무게·애니메이션 → body·end physics(루트 이동·
 // 섞기·마무리)·순간이동 통지다(Docs/Design/PhysicsModule 9.5절 3·4·5·6·10 PH9d2 — UE
 // SkeletalMeshComponentPhysics.cpp SetSimulatePhysics·SetAllBodies*·EndPhysicsTickComponent,
@@ -603,6 +605,18 @@ void SkeletalMeshComponent::OnTransformUpdated() noexcept {
                                    parentBeyondPhysics ? KinematicDeferral::Disallow
                                                        : KinematicDeferral::Allow);
     }
+
+    // 천 외부 충돌 다시 모으기 표지다(UE OnUpdateTransform → UpdateClothTransform, 모든 이동 —
+    // ClothSimulation 13.4.1절 1).
+    // CVar는 teleport 이동이고 천 인스턴스가 있을 때만 읽는다. 모드는 인스턴스 진행만 쓰고(만들기는
+    // 기준 pose에서 시작한다), 설정 snapshot이 없는 World도 컴포넌트를 옮긴다.
+    TeleportMode teleport = CurrentMoveTeleport();
+    if (teleport != TeleportMode::None &&
+        (!clothInstance_ || !skeletal_mesh_cloth_settings::TransformTeleportVar.Get())) {
+        teleport = TeleportMode::None;
+    }
+
+    UpdateClothTransform(teleport);
 }
 
 void SkeletalMeshComponent::OnMoveCompleted(TeleportMode teleport) noexcept {
@@ -636,6 +650,8 @@ void SkeletalMeshComponent::FinalizeDeferredPose() noexcept {
     // frame은 이번 World Tick 번호다(Tick이 돌지 않은 프레임에도 같은 번호를 다시 쓰지 않는다).
     const uint64 frame = GetWorld().LastStep().frameIndex;
     RefreshPendingSkinning(frame);
+    // pose 확정 알림(UE FinalizeBoneTransform — 버퍼 뒤집기 뒤, ClothSimulation 13.4.2절 2).
+    BroadcastBoneTransformsFinalized();
     NotifyChildSocketsChanged();
     if (updateOverlapsOnAnimationFinalize_) {
         UpdateOverlaps();

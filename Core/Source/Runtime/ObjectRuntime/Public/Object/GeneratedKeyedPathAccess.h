@@ -625,8 +625,7 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
     constexpr bool structValue = !set && Target == ValueKind::Struct;
     // InstancedStruct 값 Map(리플렉션 B9j)은 값 struct Map처럼 넣고 지우며 값으로 내려간다.
     constexpr bool instancedValue = !set && Target == ValueKind::InstancedStruct;
-    // PropertyBag 값 Map(리플렉션 B9n)은 빈 묶음을 넣고 지운다. 값으로 내려가기는 B9n3이 연다
-    // (PathPropertyBag).
+    // PropertyBag 값 Map(리플렉션 B9n)은 빈 묶음을 넣고 지우며 값(묶음 struct)으로 내려간다.
     constexpr bool bagValue = !set && Target == ValueKind::PropertyBag;
     const PathFrame& frame = cursor.Frame();
     const PathOperation operation = cursor.Operation();
@@ -716,6 +715,8 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
     case PathOperation::SetInstancedType:
     case PathOperation::ClearInstanced:
     case PathOperation::QueryInstanced:
+    case PathOperation::QueryPropertyBag:
+    case PathOperation::SetPropertyBagDescs:
         if constexpr (instancedValue) {
             Value* value = known ? container.Find(lookup) : nullptr;
             if (!value) {
@@ -723,6 +724,13 @@ Result<void> PathKeyedValueContainer(PathCursor& cursor, Container& container) n
             }
 
             return PathInstanced(cursor, *value);
+        } else if constexpr (bagValue) {
+            Value* value = known ? container.Find(lookup) : nullptr;
+            if (!value) {
+                return cursor.FailMissingKey();
+            }
+
+            return PathPropertyBag(cursor, *value);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
         }

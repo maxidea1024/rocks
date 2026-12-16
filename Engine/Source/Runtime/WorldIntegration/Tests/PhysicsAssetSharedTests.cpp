@@ -310,6 +310,15 @@ TEST(PhysicsAssetShared_ReadCopiesValues) {
     CHECK(!shared.IsCollisionEnabled(1, 2) && !shared.IsCollisionEnabled(2, 1));
     CHECK(shared.IsCollisionEnabled(0, 1) && !shared.IsCollisionEnabled(1, 1));
     CHECK(shared.IsCollisionEnabled(-1, 0) && shared.IsCollisionEnabled(0, 3));
+    // 천 충돌 원천 몸(ClothSimulation 13.4.4절): 모든 body 이름, pelvis 캡슐의 구 둘·연결 하나
+    // (구 bone = body 번호). convex는 꺼내지 않는다.
+    REQUIRE(shared.clothCollisionSource.boneNames.Size() == 3);
+    CHECK(shared.clothCollisionSource.boneNames[1] == rig.Intern("spine"));
+    REQUIRE(shared.clothCollisionSource.shapes.spheres.Size() == 2);
+    CHECK(shared.clothCollisionSource.shapes.spheres[0].bone == 0 &&
+          shared.clothCollisionSource.shapes.spheres[1].bone == 0);
+    CHECK(shared.clothCollisionSource.shapes.spheres[0].radius == CapsuleRadius);
+    REQUIRE(shared.clothCollisionSource.shapes.connections.Size() == 1);
     CHECK(logs.Pumped().count == 0);
 }
 

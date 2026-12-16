@@ -48,10 +48,15 @@ enum class PathOperation : uint8 {
     ReadKeys,
     // InstancedStruct 값의 형 바꾸기(그 struct 기본 값)·비우기·담긴 타입 조회다(리플렉션 B9j —
     // PathSetInstancedType·PathClearInstanced·PathReadInstancedType). 조회는 경로 실행기가
-    // InstancedStruct 뒤 멤버 단계를 해석할 때도 앞 경로로 먼저 돌린다.
+    // InstancedStruct 뒤 멤버 단계를 해석할 때도 앞 경로로 먼저 돌린다. 조회는 PropertyBag 끝에서
+    // 묶음 struct(배치)를 돌려준다(리플렉션 B9n — 묶음 멤버 단계도 같은 조회로 해석한다).
     SetInstancedType,
     ClearInstanced,
-    QueryInstanced
+    QueryInstanced,
+    // PropertyBag 값의 배치 조회(PathReadPropertyBagDescs — 결과는 QueryInstanced와 같은 출력
+    // lease)와 서술 바꾸기(PathSetPropertyBagDescs)다(리플렉션 B9n).
+    QueryPropertyBag,
+    SetPropertyBagDescs
 };
 
 // 해석한 경로 단계 하나다: 필드(스키마 안 위치), 바깥 필드에서 누적한 유효 플래그, 대상
@@ -165,28 +170,36 @@ public:
     Result<void> RequireLive() noexcept;
 
     // 지금 연산이 대상을 바꾸지 않는 읽기(Read·Length·QueryOptional·Contains·ReadKeys·
-    // QueryInstanced)인지다.
+    // QueryInstanced·QueryPropertyBag)인지다.
     bool IsReading() const noexcept {
         return operation_ == PathOperation::Read || operation_ == PathOperation::Length ||
                operation_ == PathOperation::QueryOptional ||
                operation_ == PathOperation::Contains || operation_ == PathOperation::ReadKeys ||
-               operation_ == PathOperation::QueryInstanced;
+               operation_ == PathOperation::QueryInstanced ||
+               operation_ == PathOperation::QueryPropertyBag;
     }
 
-    // 지금 단계(InstancedStruct 값 — 리플렉션 B9j)의 담긴 값 value(type struct)로 내려간다. 경로
-    // 실행기는 이 단계 뒤 멤버를 같은 연산 안에서 먼저 조회한 담긴 타입으로 해석했으므로 type이 그
-    // 해석과 같아야 한다(아니면 TypeMismatch(StaticTypeMismatch)). 비어 있으면(type이 빈 lease)
-    // NotFound(InstancedEmpty)다. 그 밖은 Descend와 같다.
+    // 지금 단계(InstancedStruct 값 — 리플렉션 B9j, PropertyBag 값이면 그 묶음 struct — B9n)의 담긴
+    // 값 value(type struct)로 내려간다. 경로 실행기는 이 단계 뒤 멤버를 같은 연산 안에서 먼저
+    // 조회한 담긴 타입으로 해석했으므로 type이 그 해석과 같아야 한다(아니면
+    // TypeMismatch(StaticTypeMismatch)). 비어 있으면(type이 빈 lease) NotFound(InstancedEmpty)다.
+    // 그 밖은 Descend와 같다.
     Result<void> DescendInstanced(const TypeLease& type, void* value) noexcept;
 
-    // PathSetInstancedType의 새 타입 lease를 넘겨받는다(경로 실행기가 등록·담기 조건·깊이 합을
-    // 검사해 쥐었다 — 한 번만 부른다, 두 번째는 빈 lease).
+    // PathSetInstancedType의 새 타입 lease·PathSetPropertyBagDescs의 새 배치 lease(서술 0개면 빈
+    // lease)를 넘겨받는다(경로 실행기가 등록·담기 조건·깊이 합을 검사해 쥐었다 — 한 번만 부른다,
+    // 두 번째는 빈 lease).
     TypeLease TakeInstancedInput() noexcept {
         return Move(instancedInput_);
     }
 
-    // QueryInstanced의 결과로 type(빈 lease면 비어 있음)을 복제해 출력에 둔다(lease 복제의 오류 —
-    // ShuttingDown·Overflow는 그대로 실패로 기록한다).
+    // PathSetPropertyBagDescs가 옮기지 못한 옛 서술 id를 더할 목록이다(없으면 nullptr).
+    Array<Guid>* PropertyBagSkipped() const noexcept {
+        return bagSkipped_;
+    }
+
+    // QueryInstanced·QueryPropertyBag의 결과로 type(빈 lease면 비어 있음)을 복제해 출력에
+    // 둔다(lease 복제의 오류 — ShuttingDown·Overflow는 그대로 실패로 기록한다).
     Result<void> PublishInstancedType(const TypeLease& type) noexcept;
 
     // Detach 끝 지점이다: value(ops 형식의 지금 값)를 출력 상자에 깊게 복사하고 상자를
@@ -495,6 +508,9 @@ private:
     usize instancedStep_ = IndexNone;
     TypeLease instancedInput_;
     TypeId instancedRequest_{};
+    // PathSetPropertyBagDescs의 새 서술과 건너뛴 id 출력이다(리플렉션 B9n).
+    Span<const PropertyBagPropertyDesc> bagDescs_;
+    Array<Guid>* bagSkipped_ = nullptr;
     // 시작 위치의 사본이다(InstancedStruct 단계의 담긴 타입 조회가 같은 시작 위치로 하위 연산을
     // 돌린다). 호출자의 PathTarget 객체를 가리키지 않고 값으로 쥔다 — PathTarget은 값 타입이라
     // 임시 값(PathTarget::Value(box))으로 넘어올 수 있고, 연산 끝까지 살아야 하는 것은 그것이
