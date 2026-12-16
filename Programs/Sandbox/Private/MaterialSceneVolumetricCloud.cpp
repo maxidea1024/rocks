@@ -30,6 +30,18 @@ constexpr double SceneClDegreesToRadians = 3.14159265358979323846 / 180.0;
 constexpr double SceneClLightLevel = 3.0;
 // 장면 CS 적용 run의 cloudShadowStrength다(44.5d절 VC4b — 맵 값이 절반이라 자기 그림자도 약해진다).
 constexpr float SceneClAppliedShadowStrength = 0.5f;
+// 장면 CS 대기 run(44.5d절 VC4b5): 대기 안 카메라 pitch·yaw(도 — 기준 축 Forward가 world +Y라
+// local과 world가 다르다), 대기 안·밖 카메라(cm — 장면 E 대기 지면 world z −1 km의 위 0.5 km·70
+// km), 대기 광원 1 run의 대기 강도다.
+constexpr double SceneClSkyPitch = 20.0;
+constexpr double SceneClSkyYaw = 90.0;
+const rocks::Vec3d SceneClSkyCamera(0.0, 0.0, -50000.0);
+// sky light capture run(44.5d절 VC4b5b)의 프레임 수(구름 없는 첫 프레임 + 구름 프레임)와 cube
+// 크기다.
+constexpr rocks::uint32 SceneClSkyCaptureFrames = 2;
+constexpr rocks::uint32 SceneClSkyCaptureResolution = 32;
+const rocks::Vec3d SceneClSpaceCamera(0.0, 0.0, 6900000.0);
+constexpr float SceneClSkyLight1AtmosphereStrength = 0.5f;
 // 구름 층(km)이다.
 constexpr float SceneClBottomKm = 1.0f;
 constexpr float SceneClHeightKm = 1.0f;
@@ -398,11 +410,13 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
     light.kind = rocks::render::RenderLightKind::Directional;
     const bool opaque = VolumetricCloudSceneOpaqueCaster(mode);
     const bool surface = VolumetricCloudSceneSurface(mode);
+    const bool sky = VolumetricCloudSceneSky(mode);
     const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted ||
                         mode == VolumetricCloudSceneMode::CloudShadow ||
                         mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
                         mode == VolumetricCloudSceneMode::CloudShadowApplied ||
-                        mode == VolumetricCloudSceneMode::CloudShadowNone || opaque || surface;
+                        mode == VolumetricCloudSceneMode::CloudShadowNone || opaque || surface ||
+                        sky;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
     // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a — 맵 없음 run 제외). 강도 0 run은 맵을
     // 만들지 않고, 적용 run은 강도 0.5다.
@@ -411,7 +425,7 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
                              mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
                              mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
                              mode == VolumetricCloudSceneMode::CloudShadowDisabled ||
-                             mode == VolumetricCloudSceneMode::CloudShadowApplied || surface;
+                             mode == VolumetricCloudSceneMode::CloudShadowApplied || surface || sky;
     light.cloudShadowStrength = 1.0f;
     if (mode == VolumetricCloudSceneMode::CloudShadowNoStrength) {
         light.cloudShadowStrength = 0.0f;
@@ -449,8 +463,37 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         light.dynamicShadowCascades = SceneClOpaqueShadowCascades;
     }
 
-    light.atmosphereSunLightIndex = 0;
+    // 대기 광원 1 run(44.5d절 VC4b5)은 대기 강도 0.5다(UE 기본 1).
+    if (mode == VolumetricCloudSceneMode::CloudSkyLight1) {
+        light.cloudShadowOnAtmosphereStrength = SceneClSkyLight1AtmosphereStrength;
+    }
+
+    light.atmosphereSunLightIndex = static_cast<rocks::int32>(VolumetricCloudSceneSunIndex(mode));
     return light;
+}
+
+bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSky ||
+           mode == VolumetricCloudSceneMode::CloudSkyLight1 ||
+           mode == VolumetricCloudSceneMode::CloudSkySpace;
+}
+
+bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSky;
+}
+
+rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept {
+    rocks::render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.realTimeCapture = true;
+    sky.capturePosition = SceneClSkyCamera;
+    sky.cubemapResolution = SceneClSkyCaptureResolution;
+    sky.lowerHemisphereIsBlack = false;
+    return sky;
+}
+
+rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSkyLight1 ? 1u : 0u;
 }
 
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept {
@@ -459,8 +502,12 @@ bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept {
 }
 
 rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mode) noexcept {
-    if (VolumetricCloudSceneSurface(mode)) {
+    if (VolumetricCloudSceneSurface(mode) || mode == VolumetricCloudSceneMode::CloudSkySpace) {
         return rocks::Rotator<double>(SceneClDownPitch, 0.0, 0.0);
+    }
+
+    if (VolumetricCloudSceneSky(mode)) {
+        return rocks::Rotator<double>(SceneClSkyPitch, SceneClSkyYaw, 0.0);
     }
 
     return mode == VolumetricCloudSceneMode::CloudTilted
@@ -511,6 +558,14 @@ bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept {
 }
 
 rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept {
+    if (mode == VolumetricCloudSceneMode::CloudSkySpace) {
+        return SceneClSpaceCamera;
+    }
+
+    if (VolumetricCloudSceneSky(mode)) {
+        return SceneClSkyCamera;
+    }
+
     return VolumetricCloudSceneSurface(mode) ? VolumetricCloudSceneSurfaceCamera
                                              : rocks::Vec3d(0.0, 0.0, 0.0);
 }
@@ -529,6 +584,10 @@ rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept
         return VolumetricCloudShadowSceneHalfFrames;
     }
 
+    if (VolumetricCloudSceneSkyCapture(mode)) {
+        return SceneClSkyCaptureFrames;
+    }
+
     return mode == VolumetricCloudSceneMode::CloudTemporal ? VolumetricCloudSceneTemporalFrames
                                                            : 1u;
 }
@@ -542,7 +601,8 @@ bool VolumetricCloudSceneRayMarchShadow(VolumetricCloudSceneMode mode) noexcept 
            mode != VolumetricCloudSceneMode::CloudShadowHalf &&
            mode != VolumetricCloudSceneMode::CloudShadowBoundary &&
            mode != VolumetricCloudSceneMode::CloudShadowApplied &&
-           mode != VolumetricCloudSceneMode::CloudShadowNone && !VolumetricCloudSceneSurface(mode);
+           mode != VolumetricCloudSceneMode::CloudShadowNone &&
+           !VolumetricCloudSceneSurface(mode) && !VolumetricCloudSceneSky(mode);
 }
 
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {

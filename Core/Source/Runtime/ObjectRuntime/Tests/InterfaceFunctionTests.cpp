@@ -11,7 +11,7 @@
 // (클래스 override가 interface 함수를 가림·구현 표·interface 타입 직접), interface FunctionId
 // 호출이 C++ 구현·기반 클래스 구현·파생 override·기본 본문에 닿음, Result 실패 코드, 미구현
 // TypeMismatch, 파괴 요청 뒤 오류. 수동 스키마로 interface 함수 등록 거부(금지
-// flag·EditorOnly·invokeBase·사슬 겹침)와 slot 거부를 본다.
+// flag·EditorOnly·ScriptOverridable·사슬 겹침)와 slot 거부를 본다.
 using namespace rocks;
 using reflection_fixture::IFixtureRanked;
 using reflection_fixture::IFixtureScored;
@@ -309,8 +309,9 @@ RuntimeInterfaceOps ManualInterfaceOps(Span<const RuntimeFunctionOps> functions,
 
 } // namespace
 
-// 수동 interface 함수 등록의 거부: Static·Notify flag, EditorOnly가 아닌 interface의 EditorOnly
-// 함수, invokeBase, 연산 수 불일치는 InvalidArgument, base interface 사슬과 ID·이름이 겹치면
+// 수동 interface 함수 등록의 거부: Static·Notify·ScriptOverridable·ScriptAbstract flag(스크립트
+// 구현은 IF3 slot 표 — ScriptRuntime 40-EI10-Plan e10-D1), EditorOnly가 아닌 interface의 EditorOnly
+// 함수, 연산 수 불일치는 InvalidArgument, base interface 사슬과 ID·이름이 겹치면
 // AlreadyExists. 구현 항목의 slot이 interface 함수 ID가 아니면 InvalidArgument다.
 TEST(InterfaceFunction_RegistrationRejections) {
     SystemAllocator allocator;
@@ -333,9 +334,11 @@ TEST(InterfaceFunction_RegistrationRejections) {
               ErrorCode::InvalidArgument);
         CHECK(reject(ManualFunction(ActId, static_cast<uint32>(FunctionFlags::EditorOnly)),
                      ops[0]) == ErrorCode::InvalidArgument);
-        RuntimeFunctionOps withBase = ManualOps(ActId);
-        withBase.invokeBase = &InvokeNothing;
-        CHECK(reject(ManualFunction(ActId), withBase) == ErrorCode::InvalidArgument);
+        CHECK(reject(ManualFunction(ActId, static_cast<uint32>(FunctionFlags::ScriptOverridable)),
+                     ops[0]) == ErrorCode::InvalidArgument);
+        CHECK(reject(ManualFunction(ActId, static_cast<uint32>(FunctionFlags::ScriptOverridable) |
+                                               static_cast<uint32>(FunctionFlags::ScriptAbstract)),
+                     ops[0]) == ErrorCode::InvalidArgument);
         {
             const FunctionSchema functions[] = {ManualFunction(ActId)};
             CHECK(types

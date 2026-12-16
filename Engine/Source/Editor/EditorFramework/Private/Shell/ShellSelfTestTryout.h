@@ -1,6 +1,8 @@
 #pragma once
 
+#include <Core/Delegate.h>
 #include <Core/Memory/Allocator.h>
+#include <Meta/TypeSchema.h>
 
 namespace rocks::ui {
 
@@ -31,8 +33,14 @@ class ShellTryout;
 // 다른 Tryout 문맥이고, EngineAssets가 에디터 에셋 원천으로 읽으며, 셸에만 바꾼 값을 Tryout 프레임
 // 뒤 셸 스레드가 그대로 읽는다. 실패한 검사마다 Error 로그를 남기고 거짓이다. 끝나면 레벨이 닫혀
 // 있다.
+//
+// pickDirector가 묶여 있으면 Actor를 둔 뒤 Play 전에 부른다(41장 41.6절 1 — 셸 검사가 Sparks
+// 콤보로 World override Director를 고르고 그 형을 돌려준다. 빈 TypeId면 건너뜀). 고른 형이 있으면
+// Play 뒤 Tryout World의 Director가 그 형이고, Stop 뒤 undo 하나가 override를 비우는지 본다.
+using TryoutDirectorPick = Delegate<TypeId()>;
 bool RunTryoutSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
                        ShellAssets& assets, ShellLevels& levels, ShellTryout& tryout,
-                       config::ConfigContext* settings) noexcept;
+                       config::ConfigContext* settings,
+                       const TryoutDirectorPick& pickDirector) noexcept;
 
 } // namespace rocks::editor

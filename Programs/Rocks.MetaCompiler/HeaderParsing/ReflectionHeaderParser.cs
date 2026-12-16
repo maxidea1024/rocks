@@ -660,7 +660,8 @@ internal sealed partial class ReflectionHeaderParser
         bool pure = trailing.Count >= 2 && trailing[^2].IsPunctuator("=") && trailing[^1].Kind == CppTokenKind.Number && trailing[^1].Text == "0";
         bool destructor = declaration.FunctionNameIndex > 0 && tokens[declaration.FunctionNameIndex - 1].IsPunctuator("~");
         owner.OtherFunctions.Add(new(name.Text, name.Line, prefix.Any(token => token.IsIdentifier("static")), template,
-            prefix.Any(token => token.IsIdentifier("consteval")), deleted, access, tokens, prefix.Any(token => token.IsIdentifier("virtual")), pure, destructor));
+            prefix.Any(token => token.IsIdentifier("consteval")), deleted, access, tokens, prefix.Any(token => token.IsIdentifier("virtual")), pure, destructor,
+            trailing.Any(token => token.IsIdentifier("override")), trailing.Any(token => token.IsIdentifier("final")), prefix.Any(token => token.IsIdentifier("operator"))));
     }
 
     // 리플렉션 본문의 멤버 템플릿: template<…> 뒤 선언이 함수면 이름을 모은다(오버로드·hook 검사 — 함수 템플릿 Validate는 RMC2309).

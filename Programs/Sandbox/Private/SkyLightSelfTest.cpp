@@ -16,10 +16,14 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/InstanceCullingGpu.h>
 #include <Renderer/SkyAtmosphere.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/VolumetricCloud.h>
+#include <Renderer/VolumetricCloudGpu.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <stdio.h>
@@ -113,6 +117,17 @@ constexpr float SkySourceFaceColors[6][3] = {{1.0f, 0.1f, 0.1f}, {-1.0f, -0.5f, 
 constexpr float SkySourceMipColor = 5.0f;
 // slot 시험(h)의 배열 cube 수다(slot 0 지우기·slot 1 쓰기).
 constexpr uint32 SkySlotTestCubes = 2;
+// 대기 ray march capture 대조(j·k — 44.5d절 VC4b5b)의 허용이다: 노출 전 값의 상대 2%와 절대
+// 1e-4(fp16 LUT·float 적분 대 double — 먼 하늘빛 LUT·장면 E 대기 대조와 같은 크기).
+constexpr double SkyRayMarchRelativeTolerance = 0.02;
+constexpr double SkyRayMarchAbsoluteTolerance = 1.0e-4;
+// 합성 구름 그림자 맵(k): 한 변 texel 수, u ≥ 0.5 반쪽 texel의 평균 소멸(1/m)·최대 광학 깊이다. 앞
+// 깊이는 capture 위치의 맵 깊이라 capture 위치를 지나는 광원 수직 평면 뒤가 그림자다.
+constexpr uint32 SkyCloudMapSize = 64;
+constexpr float SkyCloudMapExtinction = 1.0e-3f;
+constexpr float SkyCloudMapMaxOpticalDepth = 4.0f;
+// 대조 실패를 찍는 texel 수 상한이다.
+constexpr uint32 SkyRayMarchReportLimit = 4;
 
 // cube 한 벌(mip마다 6면 × size² × RGBA float — readback 순서)이다.
 struct SkyCube {
@@ -148,6 +163,18 @@ enum class SkyTestLights : uint8 {
     MoonAsSecond,
 };
 
+// 합성 구름 그림자 맵이다(44.5d절 VC4b5b): 대기 광원 0(시험 태양)의 맵 공간과 texel(행 우선 — CPU
+// double, GPU는 같은 값의 RGBA16Float), 태양의 대기 강도다.
+struct SkyCloudMap {
+    explicit SkyCloudMap(Allocator& allocator) noexcept : texels(allocator), halves(allocator) {
+    }
+
+    render::VolumetricCloudShadowMap space;
+    Array<render::VolumetricCloudShadowTexel> texels;
+    Array<uint16> halves;
+    float atmosphereStrength = 1.0f;
+};
+
 struct SkyRunDesc {
     SkyTestLights lights = SkyTestLights::Sun;
     uint32 size = SkyTestSize;
@@ -164,6 +191,9 @@ struct SkyRunDesc {
     render::RenderHandle specifiedCubemap;
     uint32 specifiedMips = 0;
     float sourceCubemapAngle = 0.0f;
+    // capture CS가 곱할 구름 그림자 맵(44.5d절 VC4b5b)이다. null이면 맵 없음(검정 1×1·표본 값 있음
+    // 0 — 렌더러의 구름 없는 장면과 같다).
+    const SkyCloudMap* cloud = nullptr;
 };
 
 struct SkyRunResult {
@@ -334,6 +364,107 @@ void SkyTestAtmosphereLights(
                                                                                      : nullptr);
 }
 
+// 시험 태양(대기 광원 0)의 구름 그림자 맵 기술이다(맵 공간은 기본 구름 층·설정과 capture 위치).
+render::RenderLightDesc SkyCloudSun(float atmosphereStrength) noexcept {
+    render::RenderLightDesc sun = SkyTestSun();
+    sun.atmosphereSunLightIndex = 0;
+    sun.castCloudShadows = true;
+    sun.cloudShadowOnAtmosphereStrength = atmosphereStrength;
+    return sun;
+}
+
+// 합성 맵(k)을 만든다: u ≥ 0.5 반쪽 texel은 앞 깊이 = capture 위치의 맵 깊이(fp16 반올림)·
+// SkyCloudMapExtinction·SkyCloudMapMaxOpticalDepth, 나머지는 앞 깊이 = far(그림자 없음)·0·0이다.
+bool BuildSkyCloudMap(const Vec3d& capturePosition, float atmosphereStrength,
+                      SkyCloudMap& out) noexcept {
+    const render::RenderLightDesc sun = SkyCloudSun(atmosphereStrength);
+    const render::VolumetricCloudLayer layer =
+        render::VolumetricCloudLayerOf(render::RenderVolumetricCloudDesc{}, SkyTestAtmosphere());
+    out.space = render::VolumetricCloudShadowMapOf(layer, sun, render::VolumetricCloudSettings{},
+                                                   capturePosition, 0);
+    out.atmosphereStrength = atmosphereStrength;
+    const Mat4d toClip = render::VolumetricCloudShadowTranslatedToClip(out.space, capturePosition);
+    const Vec4d clip = toClip.TransformVector4(Vec4d(0.0, 0.0, 0.0, 1.0));
+    const double captureDepthKm = math::Clamp(1.0 - clip.z, 0.0, 1.0) * out.space.farDepthKm;
+    const auto halfOf = [](double value) noexcept {
+        return platform::PlatformMath::FloatToHalf(static_cast<float>(value));
+    };
+    const uint16 shadowed[4] = {halfOf(captureDepthKm), halfOf(SkyCloudMapExtinction),
+                                halfOf(SkyCloudMapMaxOpticalDepth), halfOf(0.0)};
+    const uint16 clear[4] = {halfOf(out.space.farDepthKm), halfOf(0.0), halfOf(0.0), halfOf(0.0)};
+    const usize count = usize{SkyCloudMapSize} * SkyCloudMapSize;
+    if (!out.texels.TryResize(count) || !out.halves.TryResize(count * 4)) {
+        return false;
+    }
+
+    for (uint32 y = 0; y < SkyCloudMapSize; ++y) {
+        for (uint32 x = 0; x < SkyCloudMapSize; ++x) {
+            const usize index = usize{y} * SkyCloudMapSize + x;
+            const uint16* value = x >= SkyCloudMapSize / 2 ? shadowed : clear;
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                out.halves[index * 4 + channel] = value[channel];
+            }
+
+            out.texels[index].frontDepthKm = platform::PlatformMath::HalfToFloat(value[0]);
+            out.texels[index].meanExtinction = platform::PlatformMath::HalfToFloat(value[1]);
+            out.texels[index].maxOpticalDepth = platform::PlatformMath::HalfToFloat(value[2]);
+        }
+    }
+
+    return true;
+}
+
+// capture CS의 구름 그림자 입력을 그래프에 넣는다(44.5d절 VC4b5b — 렌더러와 같은 모양: 맵 없는
+// 광원은 검정 1×1, 표본 값은 capture 위치 기준 상수를 올린 buffer).
+bool AddSkyTestCloudShadow(render::RenderGraph& graph, const SkyRunDesc& desc,
+                           const Vec3d& capturePosition,
+                           render::SkyAtmosphereCloudShadow& out) noexcept {
+    const render::VolumetricCloudShadowMap* spaces[render::VolumetricCloudShadowMaxLights] = {};
+    render::RenderLightDesc lights[render::VolumetricCloudShadowMaxLights] = {};
+    const int32 directional[render::VolumetricCloudShadowMaxLights] = {-1, -1};
+    auto black = render::CreateVolumetricCloudShadowBlackTexture(graph);
+    if (!black) {
+        return false;
+    }
+
+    out.maps[0] = black.Value();
+    out.maps[1] = black.Value();
+    if (desc.cloud != nullptr) {
+        graphics::TextureDesc mapDesc;
+        mapDesc.width = SkyCloudMapSize;
+        mapDesc.height = SkyCloudMapSize;
+        mapDesc.format = render::VolumetricCloudShadowFormat;
+        mapDesc.usage = graphics::TextureUsage::Sampled;
+        auto map = graph.CreateTexture(mapDesc, "SkyTestCloudShadowMap");
+        if (!map ||
+            !graph
+                 .UploadTexture(
+                     map.Value(), 0,
+                     Span<const uint8>(reinterpret_cast<const uint8*>(desc.cloud->halves.Data()),
+                                       desc.cloud->halves.Size() * sizeof(uint16)))
+                 .IsOk()) {
+            return false;
+        }
+
+        out.maps[0] = map.Value();
+        spaces[0] = &desc.cloud->space;
+        lights[0] = SkyCloudSun(desc.cloud->atmosphereStrength);
+    }
+
+    shader::ShaderFloat4 rows[render::CloudShadowSamplingBufferFloat4Count];
+    render::PackCloudShadowSamplingBuffer(render::ComputeCloudShadowSamplingConstants(
+                                              spaces, lights, directional, 0u, capturePosition),
+                                          rows);
+    auto sampling = render::UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
+                                               "SkyTestCloudShadowSampling");
+    if (!sampling) {
+        return false;
+    }
+
+    out.sampling = sampling.Value();
+    return true;
+}
+
 // 한 capture를 돌리고 readback한다.
 bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                    SkyRunResult& out) noexcept {
@@ -402,6 +533,11 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
                 inputs.specifiedCubemap = imported.Value();
                 inputs.sourceCubemapAngle = desc.sourceCubemapAngle;
             }
+        }
+
+        if (ok && desc.specifiedCubemap.IsNull()) {
+            ok = AddSkyTestCloudShadow(graph, desc, capturePosition, inputs.cloudShadow);
+            SkyCheck(ok, "the sky light capture cloud shadow inputs are added");
         }
 
         if (ok && desc.atmosphere) {
@@ -1196,6 +1332,109 @@ void CheckSpecifiedCopy(const SkyCube& capture, float angleDegrees, bool lower,
 
 } // namespace
 
+// CPU capture ray march의 구름 그림자 표본 문맥이다(44.5d절 VC4b5b — 대기 광원 0만, translated는
+// capture 위치 기준).
+struct SkyCloudSampleContext {
+    const SkyCloudMap* cloud = nullptr;
+    Mat4d toClip;
+    // 정확한 표본(false)인가, 하드웨어 정밀도 범위의 한 끝(bound)인가다.
+    bool bounded = false;
+    render::VolumetricCloudShadowBound bound = render::VolumetricCloudShadowBound::Lower;
+};
+
+double SkyCloudSample(uint32 light, const Vec3d& translatedCm, const void* context) noexcept {
+    const SkyCloudSampleContext& sample = *static_cast<const SkyCloudSampleContext*>(context);
+    if (light != 0) {
+        return 1.0;
+    }
+
+    const Span<const render::VolumetricCloudShadowTexel> texels = sample.cloud->texels.View();
+    const IntVec2 size(static_cast<int32>(SkyCloudMapSize), static_cast<int32>(SkyCloudMapSize));
+    const double transmittance =
+        sample.bounded ? render::SampleVolumetricCloudShadowBound(texels, size, sample.toClip,
+                                                                  sample.cloud->space.farDepthKm,
+                                                                  translatedCm, sample.bound)
+                       : render::SampleVolumetricCloudShadow(texels, size, sample.toClip,
+                                                             sample.cloud->space.farDepthKm,
+                                                             translatedCm, nullptr);
+    const double strength = sample.cloud->atmosphereStrength;
+    return math::Clamp(1.0 + (transmittance - 1.0) * strength, 0.0, 1.0);
+}
+
+// capture mip 0 rgb(노출 전)가 CPU ray march(CPU LUT — 구름이 있으면 정확·하한·상한 셋의 범위)와
+// 허용 안인지 본다(44.5d절 VC4b5b). 다른 texel 수를 돌려준다(처음 몇 개를 찍는다).
+uint32 CheckSkyRayMarchCapture(const SkyCube& capture, const SkyRunDesc& desc,
+                               const render::SkyAtmosphereLuts& luts, const char* what) noexcept {
+    const render::RenderSkyAtmosphereDesc atmosphere = SkyTestAtmosphere();
+    render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount];
+    SkyTestAtmosphereLights(desc.lights, lights);
+    const Vec3d capturePosition(0.0, 0.0, desc.altitude);
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        atmosphere, capturePosition, Vec3d(1.0, 0.0, 0.0), 5.0);
+    SkyCloudSampleContext contexts[3];
+    render::SkyCloudShadowSampler samplers[3];
+    uint32 samplerCount = 1;
+    if (desc.cloud != nullptr) {
+        samplerCount = 3;
+        for (uint32 index = 0; index < samplerCount; ++index) {
+            contexts[index].cloud = desc.cloud;
+            contexts[index].toClip =
+                render::VolumetricCloudShadowTranslatedToClip(desc.cloud->space, capturePosition);
+            contexts[index].bounded = index > 0;
+            contexts[index].bound = index == 1 ? render::VolumetricCloudShadowBound::Lower
+                                               : render::VolumetricCloudShadowBound::Upper;
+            samplers[index] = render::SkyCloudShadowSampler{&SkyCloudSample, &contexts[index]};
+        }
+    }
+
+    uint32 mismatches = 0;
+    const uint32 size = capture.size;
+    for (uint32 face = 0; face < render::CubeFaceCount; ++face) {
+        for (uint32 y = 0; y < size; ++y) {
+            for (uint32 x = 0; x < size; ++x) {
+                const Vec3d vector = render::CubemapVector(
+                    Vec2d((x + 0.5) / size * 2.0 - 1.0, (y + 0.5) / size * 2.0 - 1.0), face);
+                const Vec3d direction = vector * (1.0 / vector.Length());
+                double low[3] = {1.0e300, 1.0e300, 1.0e300};
+                double high[3] = {-1.0e300, -1.0e300, -1.0e300};
+                for (uint32 index = 0; index < samplerCount; ++index) {
+                    const render::SkyAtmospherePixel cpu = render::EvaluateSkyAtmosphereRayMarch(
+                        atmosphere, view, lights, luts, direction,
+                        desc.cloud != nullptr ? &samplers[index] : nullptr);
+                    const double values[3] = {cpu.luminance.x, cpu.luminance.y, cpu.luminance.z};
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        low[channel] = math::Min(low[channel], values[channel]);
+                        high[channel] = math::Max(high[channel], values[channel]);
+                    }
+                }
+
+                bool near = true;
+                double gpu[3];
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    gpu[channel] = capture.At(0, face, x, y, channel) / desc.exposure;
+                    const double tolerance =
+                        high[channel] * SkyRayMarchRelativeTolerance + SkyRayMarchAbsoluteTolerance;
+                    near = near && gpu[channel] >= low[channel] - tolerance &&
+                           gpu[channel] <= high[channel] + tolerance;
+                }
+
+                if (!near) {
+                    if (mismatches < SkyRayMarchReportLimit) {
+                        printf("    %s face %u (%u, %u): GPU (%.6g, %.6g, %.6g) CPU [%.6g, %.6g] "
+                               "[%.6g, %.6g] [%.6g, %.6g]\n",
+                               what, face, x, y, gpu[0], gpu[1], gpu[2], low[0], high[0], low[1],
+                               high[1], low[2], high[2]);
+                    }
+
+                    ++mismatches;
+                }
+            }
+        }
+    }
+
+    return mismatches;
+}
+
 uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                          Allocator& allocator) noexcept {
     skyFailures = 0;
@@ -1393,6 +1632,63 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                              "CPU reference");
                     SkyCheck(distantChanged,
                              "(i) the second atmosphere light changes the distant sky light LUT");
+                }
+
+                // (j) 대기 capture mip 0이 CPU ray march(CPU LUT) × 노출과 같다(44.5d절 VC4b5b).
+                if (built) {
+                    const uint32 rayMarchMismatches =
+                        CheckSkyRayMarchCapture(reference.capture, base, cpuLuts, "(j)");
+                    SkyCheck(rayMarchMismatches == 0,
+                             "(j) the atmosphere capture matches the CPU ray march");
+                }
+
+                // (k) 합성 구름 그림자 맵(44.5d절 VC4b5b): capture가 CPU 하드웨어 정밀도 범위와
+                // 같고, 맵 없는 capture와 다르며, 대기 강도 0은 맵 없는 capture와 byte 같다.
+                SkyCloudMap cloud(allocator);
+                SkyCloudMap unshadowed(allocator);
+                const Vec3d capturePosition(0.0, 0.0, base.altitude);
+                const bool cloudBuilt = BuildSkyCloudMap(capturePosition, 1.0f, cloud) &&
+                                        BuildSkyCloudMap(capturePosition, 0.0f, unshadowed);
+                SkyCheck(cloudBuilt, "(k) the synthetic cloud shadow maps build");
+                SkyRunDesc clouded = base;
+                clouded.cloud = &cloud;
+                SkyRunResult shadowed(allocator);
+                if (built && cloudBuilt && RunSkyCapture(rig, *set, clouded, shadowed)) {
+                    const uint32 cloudMismatches =
+                        CheckSkyRayMarchCapture(shadowed.capture, clouded, cpuLuts, "(k)");
+                    SkyCheck(cloudMismatches == 0,
+                             "(k) the cloud shadowed capture matches the CPU ray march range");
+                    usize darkened = 0;
+                    for (usize index = 0; index < reference.capture.mips[0].Size(); ++index) {
+                        if (index % 4 == 3) {
+                            continue;
+                        }
+
+                        const double plain = reference.capture.mips[0][index] / base.exposure;
+                        const double dark = shadowed.capture.mips[0][index] / base.exposure;
+                        darkened += plain - dark > plain * SkyRayMarchRelativeTolerance +
+                                                       SkyRayMarchAbsoluteTolerance
+                                        ? 1u
+                                        : 0u;
+                    }
+
+                    printf("    (k) cloud shadow darkens %zu capture channels\n",
+                           static_cast<size_t>(darkened));
+                    SkyCheck(darkened > 0, "(k) the cloud shadow map darkens the capture");
+                }
+
+                SkyRunDesc zeroStrength = base;
+                zeroStrength.cloud = &unshadowed;
+                SkyRunResult unchanged(allocator);
+                if (cloudBuilt && RunSkyCapture(rig, *set, zeroStrength, unchanged)) {
+                    bool same =
+                        unchanged.capture.mips[0].Size() == reference.capture.mips[0].Size();
+                    for (usize index = 0; same && index < reference.capture.mips[0].Size();
+                         ++index) {
+                        same = unchanged.capture.mips[0][index] == reference.capture.mips[0][index];
+                    }
+
+                    SkyCheck(same, "(k) an atmosphere strength of 0 leaves the capture unchanged");
                 }
 
                 // (b) 노출 2배 → cube 2배.

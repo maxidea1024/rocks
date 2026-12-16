@@ -371,9 +371,13 @@ private:
 };
 
 // graph Required 검사 진단(RequiredMissing)을 실패로 바꾸는 hooks다(13.6절 2 — spawn은 늘 준다).
+// 형이 바뀐 저장 필드 보고(RetypedField)는 센다(Docs/Design/Prefab 16.41절 H6 — Validate만 기록
+// 중이라 그래프 여럿의 합이 값 수다. Reject면 보고 뒤 해석이 실패한다).
 class SpawnRequiredHooks final : public FieldCodecHooks {
 public:
     Result<void> Report(const FieldDiagnostic& diagnostic) noexcept override;
+
+    uint32 retypedFields = 0;
 };
 
 } // namespace rocks::prefab_override_apply

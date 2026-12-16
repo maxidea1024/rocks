@@ -28,9 +28,10 @@ constexpr StringView TypeKeys[] = {
     "functions", "events", "cases", "held", "interfaces",       "scriptImplementable"};
 constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
-constexpr StringView FunctionKeys[] = {
-    "name",       "id",      "static",  "async", "overridable", "typeParameters",
-    "parameters", "returns", "effects", "pure",  "oneShot",     "deferred"};
+constexpr StringView FunctionKeys[] = {"name",           "id",         "static",  "async",
+                                       "overridable",    "abstract",   "const",   "interface",
+                                       "typeParameters", "parameters", "returns", "effects",
+                                       "pure",           "oneShot",    "deferred"};
 constexpr StringView FunctionParameterKeys[] = {"name", "type", "perSecond"};
 constexpr StringView EventParameterKeys[] = {"name", "type"};
 constexpr StringView TypeParameterKeys[] = {"name", "constraint"};
@@ -801,6 +802,27 @@ private:
                      "'overridable' is only for functions of object and asset types.");
         } else if (function.overridable && function.isStatic) {
             ReportAt(object.Find("overridable"), "A static function cannot be overridable.");
+        }
+
+        // 재정의 가능 C++ 함수의 표지는 overridable과 함께만 온다(ScriptRuntime 40장 a-D2).
+        function.isAbstract = ReadBool(object, "abstract", false);
+        function.isConst = ReadBool(object, "const", false);
+        if (ReadName(object, "interface", false, function.interfaceName) || function.isAbstract ||
+            function.isConst) {
+            if (!function.overridable) {
+                const StringView key = function.isAbstract ? StringView("abstract")
+                                       : function.isConst  ? StringView("const")
+                                                           : StringView("interface");
+                ReportAt(object.Find(key), "'abstract', 'const' and 'interface' are only for "
+                                           "overridable functions.");
+            }
+        }
+
+        // IR-D14 override의 id는 구현한 interface 함수의 ID다(dispatch 키 — ScriptRuntime 40장
+        // a-D2). 그 interface 항목이 같은 ID를 가지므로 이 자리는 ID 중복 대조에서 뺀다.
+        if (function.overridable && function.interfaceName.length != 0 && !ids_.IsEmpty() &&
+            ids_[ids_.Size() - 1].span.begin == function.idSpan.begin) {
+            (void)ids_.TryPopBack();
         }
 
         function.pure = ReadBool(object, "pure", false);

@@ -6,6 +6,7 @@
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/Clock.h>
 
 #include "SkeletalMeshClothSettings.h"
 
@@ -17,6 +18,9 @@ namespace {
 constexpr LogCategory LogSkeletalMeshClothInstance{"WorldIntegration.SkeletalMeshCloth"};
 // solver 배율 하한이다(UE UE_SMALL_NUMBER — float 1e-8f, 9.8.1절).
 constexpr float ClothInstanceSmallScale = 1.0e-8f;
+// 진행 시간 지수 평활 비율이다(UE SimulationTimeDecay — 13.6.7절).
+constexpr float ClothInstanceSimulationTimeDecay = 0.03f;
+constexpr double ClothInstanceNanosecondsPerMillisecond = 1.0e6;
 
 } // namespace
 
@@ -35,7 +39,7 @@ SkeletalMeshClothInstance::SkeletalMeshClothInstance(Allocator& allocator,
       context_(allocator), external_(allocator), environmentOverlaps_(allocator),
       environmentBodies_(allocator), environmentPartComponents_(allocator),
       environmentParts_(allocator), environmentShapes_(allocator),
-      maxPhysicsDelta_(maxPhysicsDelta) {
+      maxPhysicsDelta_(maxPhysicsDelta), interactor_(allocator) {
     ROCKS_ASSERT(mesh_);
 }
 
@@ -108,7 +112,125 @@ Result<void> SkeletalMeshClothInstance::Create() noexcept {
         }
     }
 
+    // 천 interactor는 처음 만들 때만 만든다(UE CreateClothingInteractor — HardReset은 그대로).
+    const bool first = !interactorCreated_;
+    if (first) {
+        Array<ClothInteractor>& cloths = interactor_.cloths_;
+        if (!cloths.TryResize(dataIndices_.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
+            cloths[cloth].name_ = mesh.cloth[dataIndices_[cloth]].data->name;
+            cloths[cloth].cloth_ = cloth;
+        }
+
+        interactorCreated_ = true;
+    }
+
+    ResetStats(first);
+    if (first) {
+        // UE 생성자의 이른 sync다(새 interactor라 명령은 없고 통계만 — 13.6.7절).
+        CopyStats();
+    }
+
     return Result<void>::Success();
+}
+
+void SkeletalMeshClothInstance::ResetStats(bool first) noexcept {
+    // UE ResetStats 뒤 천마다 UpdateStats(더한 직후의 문맥 LOD 천 LOD 입자 수)다.
+    statClothCount_ = static_cast<int32>(ClothCount());
+    statKinematicParticleCount_ = 0;
+    statDynamicParticleCount_ = 0;
+    for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
+        const int32 lod = ClothLodFor(cloth, context_.lod);
+        statKinematicParticleCount_ +=
+            static_cast<int32>(solver_->KinematicParticleCount(cloth, lod));
+        statDynamicParticleCount_ += static_cast<int32>(solver_->DynamicParticleCount(cloth, lod));
+    }
+
+    // 처음은 UE 통계 기본값(반복 설정 기본값과 같다), 그 뒤는 설정 값이다.
+    const ClothSolverIterations iterations =
+        first ? ClothSolverIterations{} : solver_->Iterations();
+    statIterationCount_ = iterations.iterationCount;
+    statSubstepCount_ = iterations.subdivisionCount;
+    statSimulationTime_ = 0.0f;
+}
+
+void SkeletalMeshClothInstance::CopyStats() noexcept {
+    interactor_.lastClothCount_ = statClothCount_;
+    interactor_.lastKinematicParticleCount_ = statKinematicParticleCount_;
+    interactor_.lastDynamicParticleCount_ = statDynamicParticleCount_;
+    interactor_.lastIterationCount_ = statIterationCount_;
+    interactor_.lastSubstepCount_ = statSubstepCount_;
+    interactor_.lastSimulationTime_ = statSimulationTime_;
+}
+
+Result<void> SkeletalMeshClothInstance::RebuildCloths() noexcept {
+    ROCKS_ASSERT(!task_.IsValid());
+    Array<const ClothCollisionData*> collisions(*allocator_);
+    if (!collisions.TryResize(ClothCount())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
+        const SkinnedMeshCloth& source = mesh_->cloth[dataIndices_[cloth]];
+        collisions[cloth] = source.hasCollision ? &source.collision : nullptr;
+    }
+
+    // frame의 solver 원점·배율은 읽지 않는다(RebuildCloths가 지금 값을 쓴다).
+    return solver_->RebuildCloths(MakeFrame(), collisions.View());
+}
+
+Result<void> SkeletalMeshClothInstance::SyncInteractor() noexcept {
+    ROCKS_ASSERT(!task_.IsValid());
+    ClothSimulationInteractor& interactor = interactor_;
+    // 1. 시뮬레이션 명령(CXD49 — ClothConfigUpdated가 있으면 HardReset만).
+    const bool hardReset = interactor.clothConfigUpdated_;
+    const bool rebuild = interactor.physicsAssetUpdated_ && !hardReset;
+    interactor.clothConfigUpdated_ = false;
+    interactor.physicsAssetUpdated_ = false;
+    if (interactor.gravityOverrideCommand_) {
+        interactor.gravityOverrideCommand_ = false;
+        gravityOverridden_ = interactor.gravityOverrideEnabled_;
+        gravityOverride_ = interactor.gravityOverride_;
+    }
+
+    if (hardReset) {
+        if (auto reset = HardReset(); !reset) {
+            DiscardInteractorCommands();
+            return reset;
+        }
+    } else if (rebuild) {
+        if (auto rebuilt = RebuildCloths(); !rebuilt) {
+            DiscardInteractorCommands();
+            return rebuilt;
+        }
+    }
+
+    // 2. 반복 설정, 3. 통계, 4. 천 명령·설정이다.
+    interactor.ApplyIterations(*solver_);
+    CopyStats();
+    ErrorCode failed = ErrorCode::None;
+    for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
+        const ClothConfig& config = mesh_->cloth[dataIndices_[cloth]].data->config;
+        // 실패해도 남은 천의 표지를 비운다(UE Commands.Reset). 첫 오류를 돌려준다.
+        if (auto applied = interactor.cloths_[cloth].Apply(*solver_, config);
+            !applied && failed == ErrorCode::None) {
+            failed = applied.Error();
+        }
+    }
+
+    return failed == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(failed);
+}
+
+void SkeletalMeshClothInstance::DiscardInteractorCommands() noexcept {
+    interactor_.pendingIterationFields_ = 0;
+    for (ClothInteractor& cloth : interactor_.cloths_) {
+        cloth.pendingFields_ = 0;
+        cloth.resetPending_ = false;
+        cloth.teleportPending_ = false;
+    }
 }
 
 int32 SkeletalMeshClothInstance::ClothLodFor(uint32 cloth, int32 lod) const noexcept {
@@ -158,7 +280,10 @@ ClothSolverFrame SkeletalMeshClothInstance::MakeFrame() const noexcept {
     frame.componentToWorld = context_.componentToWorld;
     frame.solverOrigin = context_.componentToWorld.translation;
     frame.solverScale = solverScale_;
-    frame.gravity = context_.gravity;
+    // 컴포넌트 중력 override는 천 설정 override를 모두 끈다(UE SetGravity(override)·
+    // EnableClothGravityOverride(false) — 13.6.6절).
+    frame.gravity = gravityOverridden_ ? gravityOverride_ : context_.gravity;
+    frame.clothGravityOverrideAllowed = !gravityOverridden_;
     frame.gravityMultiplier = settings::GravityMultiplierVar.Get();
     frame.timeDependentIterations = !settings::DisableTimeDependentIterationsVar.Get();
     // UE MeshScale = (float)world scale GetMax() × (1 / LocalSpaceScale)(9.6.2절 반올림 순서).
@@ -204,12 +329,22 @@ bool SkeletalMeshClothInstance::PrepareStep() noexcept {
 
 void SkeletalMeshClothInstance::RunStep() noexcept {
     ROCKS_ASSERT(stepPrepared_);
+    const uint64 started = platform::MonotonicNanoseconds();
     auto stepped = solver_->Step(frame_);
     stepError_ = stepped ? ErrorCode::None : stepped.Error();
     if (stepped || stepError_ == ErrorCode::OutOfMemory) {
         // 진행한 frame의 L·회전이 solver 공간이 된다(UE SetLocalSpaceLocation·Rotation).
         solverLocation_ = frame_.solverOrigin;
         solverRotation_ = frame_.componentToWorld.rotation;
+        // 통계(UE Simulate_AnyThread 끝): 쓴 반복 수와 지수 평활 진행 시간(ms)이다.
+        statIterationCount_ = static_cast<int32>(solver_->LastIterationCount());
+        const float current =
+            static_cast<float>(static_cast<double>(platform::MonotonicNanoseconds() - started) /
+                               ClothInstanceNanosecondsPerMillisecond);
+        const float previous = statSimulationTime_;
+        statSimulationTime_ =
+            previous != 0.0f ? previous + (current - previous) * ClothInstanceSimulationTimeDecay
+                             : current;
     }
 }
 
@@ -287,8 +422,7 @@ SkeletalMeshClothJoin SkeletalMeshClothInstance::Join() noexcept {
     return joined;
 }
 
-void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace,
-                                          Span<ClothSimResult> results) noexcept {
+void SkeletalMeshClothInstance::ClearResults(Span<ClothSimResult> results) noexcept {
     ROCKS_ASSERT(!task_.IsValid());
     for (ClothSimResult& result : results) {
         result.positions.Clear();
@@ -296,22 +430,41 @@ void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace
     }
 
     bounds_ = MeasureBounds();
+}
+
+bool SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace,
+                                          Span<const int32> leaderBoneMap,
+                                          Span<ClothSimResult> results) noexcept {
+    ClearResults(results);
     if (!ShouldSimulateLod(context_.lod)) {
-        return;
+        return false;
     }
 
     ClothResultInput input;
     input.componentToWorld = context_.componentToWorld;
     input.componentSpaceTransforms = componentSpace;
+    input.leaderBoneMap = leaderBoneMap;
     for (uint32 cloth = 0; cloth < ClothCount(); ++cloth) {
         const uint32 index = dataIndices_[cloth];
         ROCKS_ASSERT(index < results.Size());
-        if (auto written = solver_->GetResult(cloth, input, results[index]); !written) {
-            Log::Error(LogSkeletalMeshClothInstance,
-                       "Cloth {Cloth} simulation result could not be read: {Error}", index,
-                       ErrorCodeName(written.Error()));
+        // 기준 본이 범위 밖이면 UE처럼 남은 천을 건너뛴다(ChaosClothingSimulation.cpp:734–741 —
+        // 앞 천 결과는 남는다, CXD25). GetResult의 다른 InvalidArgument(비유한 transform 등)와
+        // 섞이지 않게 여기서 먼저 본다.
+        if (!ReferenceBoneInRange(index, componentSpace, leaderBoneMap)) {
+            return true;
         }
+
+        auto written = solver_->GetResult(cloth, input, results[index]);
+        if (written) {
+            continue;
+        }
+
+        Log::Error(LogSkeletalMeshClothInstance,
+                   "Cloth {Cloth} simulation result could not be read: {Error}", index,
+                   ErrorCodeName(written.Error()));
     }
+
+    return false;
 }
 
 Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
@@ -320,7 +473,25 @@ Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
     ROCKS_ASSERT(!task_.IsValid());
     solver_.Reset();
     resetPending_ = false;
+    // 기준 본 Warning도 다시 낸다(UE ResetStats — ChaosClothingSimulation.cpp RefreshClothConfig).
+    invalidReferenceBoneReported_ = false;
     return Create();
+}
+
+bool SkeletalMeshClothInstance::ReferenceBoneInRange(
+    uint32 dataIndex, Span<const Transform3f> componentSpace,
+    Span<const int32> leaderBoneMap) const noexcept {
+    ROCKS_ASSERT(dataIndex < mesh_->cloth.Size() && mesh_->cloth[dataIndex].data);
+    int32 bone = mesh_->cloth[dataIndex].data->referenceBoneIndex;
+    if (!leaderBoneMap.IsEmpty()) {
+        if (bone < 0 || static_cast<usize>(bone) >= leaderBoneMap.Size()) {
+            return false;
+        }
+
+        bone = leaderBoneMap[static_cast<usize>(bone)];
+    }
+
+    return bone >= 0 && static_cast<usize>(bone) < componentSpace.Size();
 }
 
 BoxSphereBounds<double> SkeletalMeshClothInstance::MeasureBounds() const noexcept {

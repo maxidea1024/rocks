@@ -19,6 +19,7 @@
 #include <WorldTestFixtures/WorldSettingsFixture.generated.h>
 #include <WorldTestFixtures/WorldSettingsFixture.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <math.h>
 #include <string.h>
 
 // WorldSettings 시험이다(Docs/Design/WorldSettings 6.4절 WT1): persistent Level의 것, 주
@@ -289,6 +290,50 @@ struct RegenerationPair {
     ObjectHandle from;
     ObjectHandle to;
 };
+
+// 알림 때 World가 맡은 killZ를 적는 listener다(listener가 새 값을 보는지).
+struct KillZEvents {
+    static void Record(void* owner, World& world, ObjectHandle, ObjectHandle) noexcept {
+        auto* events = static_cast<KillZEvents*>(owner);
+        ++events->count;
+        events->seen = world.SettingsValues().killZ;
+    }
+
+    uint32 count = 0;
+    double seen = 0.0;
+};
+
+// 유효 WorldSettings의 필드를 쓴다(쓰기만 — World가 다시 읽기 전에는 맡은 값이 그대로다).
+template <class Write>
+bool WriteSettings(World& world, Write&& write) noexcept {
+    return world
+        .WithWorldSettings<WorldSettings>(
+            [&](WorldSettings& settings) noexcept { write(settings); })
+        .IsOk();
+}
+
+// Tick 안(엔진 자리 ScriptInput)에서 killZ를 한 번 쓰고, 자리마다 맡은 killZ를 기록한다.
+struct TickWrite {
+    double killZ = 0.0;
+    double seen = 0.0;
+    bool wrote = false;
+};
+
+Result<void> WriteKillZInTick(World& world, const TickContext&, void* user) noexcept {
+    auto& state = *static_cast<TickWrite*>(user);
+    if (!state.wrote) {
+        state.wrote = true;
+        const double killZ = state.killZ;
+        auto written = world.WithWorldSettings<WorldSettings>(
+            [killZ](WorldSettings& settings) noexcept { settings.killZ = killZ; });
+        if (!written) {
+            return Result<void>::Failure(written.Error());
+        }
+    }
+
+    state.seen = world.SettingsValues().killZ;
+    return Result<void>::Success();
+}
 
 } // namespace
 
@@ -1057,6 +1102,312 @@ TEST(LevelPackage_WorldSettingsSaveRule) {
     CHECK(LevelDiagnosticCodeName(LevelDiagnosticCode::WorldSettingsNotFirst) ==
           StringView("WorldSettingsNotFirst"));
     REQUIRE(world.Shutdown());
+}
+
+// WorldSettings 3.4.2절: World가 맡는 값은 기본값에서 시작해 persistent 것을 읽고, 필드 쓰기는
+// RefreshWorldSettingsValues·다음 Tick 시작에 들어온다(Tick 안의 쓰기는 N+1). 주 편입·예약·해제·
+// 주 Level 파괴 요청마다 새 값이고 listener가 새 값을 본다. EndPlay·Shutdown 뒤 기본값이다.
+TEST(WorldSettingsValues_RefreshPoints) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    const WorldSettingsValues defaults;
+    CHECK(world.SettingsValues().killZ == DefaultKillZ);
+    CHECK(world.GravityZ() == DefaultGravityZ);
+    REQUIRE(world.Initialize());
+    const WorldSettingsValues& values = world.SettingsValues();
+    CHECK(values.enableWorldBoundsChecks == defaults.enableWorldBoundsChecks);
+    CHECK(values.killZ == DefaultKillZ);
+    CHECK(values.minGlobalTimeDilation == DefaultMinGlobalTimeDilation);
+    CHECK(values.maxGlobalTimeDilation == DefaultMaxGlobalTimeDilation);
+    CHECK(values.minUndilatedFrameTime == DefaultMinUndilatedFrameTime);
+    CHECK(values.maxUndilatedFrameTime == DefaultMaxUndilatedFrameTime);
+    // 물리 장면이 없으면 override 없이 −980, override면 그 값이다.
+    CHECK(values.gravityZ == DefaultGravityZ);
+
+    REQUIRE(WriteSettings(world, [](WorldSettings& settings) noexcept {
+        settings.killZ = -500.0;
+        settings.enableWorldBoundsChecks = false;
+        settings.overrideWorldGravity = true;
+        settings.globalGravityZ = -300.0;
+        settings.minGlobalTimeDilation = 0.5;
+        settings.maxGlobalTimeDilation = 4.0;
+        settings.minUndilatedFrameTime = 0.01;
+        settings.maxUndilatedFrameTime = 0.2;
+    }));
+    CHECK(values.killZ == DefaultKillZ);
+    world.RefreshWorldSettingsValues();
+    CHECK(values.killZ == -500.0 && !values.enableWorldBoundsChecks);
+    CHECK(values.gravityZ == -300.0 && world.GravityZ() == -300.0);
+    CHECK(values.minGlobalTimeDilation == 0.5 && values.maxGlobalTimeDilation == 4.0);
+    CHECK(values.minUndilatedFrameTime == 0.01 && values.maxUndilatedFrameTime == 0.2);
+
+    // Tick 중이 아닐 때 쓴 값은 다음 Tick 시작에 들어온다.
+    REQUIRE(world.BeginPlay());
+    REQUIRE(
+        WriteSettings(world, [](WorldSettings& settings) noexcept { settings.killZ = -600.0; }));
+    CHECK(values.killZ == -500.0);
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(values.killZ == -600.0);
+    // Tick N 안에서 쓴 값은 그 Tick 동안과 끝난 뒤에도 옛 값이고 N+1 시작에 들어온다.
+    TickWrite tickWrite;
+    tickWrite.killZ = -650.0;
+    REQUIRE(world.SetEngineStage(EngineStage::ScriptInput, &WriteKillZInTick, &tickWrite));
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(tickWrite.wrote && tickWrite.seen == -600.0 && values.killZ == -600.0);
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(tickWrite.seen == -650.0 && values.killZ == -650.0);
+    world.ClearEngineStage(EngineStage::ScriptInput);
+    REQUIRE(
+        WriteSettings(world, [](WorldSettings& settings) noexcept { settings.killZ = -600.0; }));
+    world.RefreshWorldSettingsValues();
+    CHECK(values.killZ == -600.0);
+
+    KillZEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&KillZEvents::Record, &events));
+    // author Level의 actors 0번이 WorldSettings다(Author가 앞 Actor 없이 짓는다).
+    auto setKillZ = [&](ObjectHandle level, double killZ) noexcept {
+        auto first = fixture.author->With<Level>(
+            level, [](Level& value) noexcept { return value.Actors()[0]; });
+        return first && fixture.author
+                            ->With<WorldSettings>(first.Value(),
+                                                  [killZ](WorldSettings& settings) noexcept {
+                                                      settings.killZ = killZ;
+                                                  })
+                            .IsOk();
+    };
+    const TypeId arena[] = {ObjectTypeIdOf<ArenaWorldSettings>()};
+    const ObjectHandle mapSource = fixture.Author(Span<const TypeId>(arena, 1));
+    const ObjectHandle otherSource = fixture.Author(Span<const TypeId>(arena, 1));
+    REQUIRE(!mapSource.IsNull() && !otherSource.IsNull());
+    REQUIRE(setKillZ(mapSource, -700.0));
+    REQUIRE(setKillZ(otherSource, -800.0));
+    auto map = fixture.Transfer(mapSource);
+    auto other = fixture.Transfer(otherSource);
+    REQUIRE(map && other);
+    const ObjectHandle mapLevel = map.Value().Handle();
+
+    // 예약 → 해제.
+    REQUIRE(world.ReserveMainLevel(other.Value().Handle()));
+    CHECK(events.count == 1 && events.seen == -800.0 && values.killZ == -800.0);
+    world.ReleaseMainLevelReservation();
+    CHECK(events.count == 2 && events.seen == -600.0 && values.killZ == -600.0);
+
+    // 주 편입 → 주 Level 파괴 요청.
+    REQUIRE(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()));
+    CHECK(events.count == 3 && events.seen == -700.0 && values.killZ == -700.0);
+    // 새 주 Level의 것에는 override가 없다(프로젝트 기본 −980).
+    CHECK(values.gravityZ == DefaultGravityZ);
+    REQUIRE(world.DestroyLevel(mapLevel));
+    CHECK(events.count == 4 && events.seen == -600.0 && values.killZ == -600.0);
+    CHECK(values.gravityZ == -300.0);
+
+    // EndPlay의 전체 정리 뒤에는 유효 것이 없어 기본값이다(listener에는 알리지 않는다 — 2.7절).
+    REQUIRE(world.EndPlay(EndPlayReason::Quit));
+    CHECK(world.WorldSettingsActor().IsNull());
+    CHECK(events.count == 4);
+    CHECK(values.killZ == DefaultKillZ && values.gravityZ == DefaultGravityZ);
+    CHECK(values.minUndilatedFrameTime == DefaultMinUndilatedFrameTime);
+    other.Value().Reset();
+    REQUIRE(world.RemoveWorldSettingsListener(&KillZEvents::Record, &events));
+    REQUIRE(world.Shutdown());
+    CHECK(values.killZ == DefaultKillZ && values.gravityZ == DefaultGravityZ);
+    CHECK(values.enableWorldBoundsChecks);
+}
+
+// WorldSettings 3.4.2절 비정상 값: 비유한 값은 필드 기본(Warning 한 번 — 같은 값이 이어지는 동안),
+// 음수 시간 값은 0, globalGravityZ는 override가 켜졌을 때만 보고, maxUndilatedFrameTime은 NaN만
+// 기본이고 +∞는 정상, −∞는 음수라 0이다.
+TEST(WorldSettingsValues_InvalidValues) {
+    SettingsLogCapture capture;
+    REQUIRE(capture.started);
+    LogInstallScope installed(capture.logs);
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const WorldSettingsValues& values = world.SettingsValues();
+    const double nan = NAN;
+    const double infinity = HUGE_VAL;
+    uint32 warnings = capture.Warnings();
+    auto write = [&](auto&& change) noexcept {
+        CHECK(WriteSettings(world, change));
+        world.RefreshWorldSettingsValues();
+    };
+
+    // killZ: NaN → 기본(한 번), 다시 읽어도 같은 값이면 없음, +∞는 다른 값이라 한 번 더.
+    write([nan](WorldSettings& settings) noexcept { settings.killZ = nan; });
+    CHECK(values.killZ == DefaultKillZ);
+    CHECK(capture.Warnings() == warnings + 1);
+    world.RefreshWorldSettingsValues();
+    CHECK(capture.Warnings() == warnings + 1);
+    write([infinity](WorldSettings& settings) noexcept { settings.killZ = infinity; });
+    CHECK(values.killZ == DefaultKillZ);
+    CHECK(capture.Warnings() == warnings + 2);
+    write([](WorldSettings& settings) noexcept { settings.killZ = -10.0; });
+    CHECK(values.killZ == -10.0);
+    write([nan](WorldSettings& settings) noexcept { settings.killZ = nan; });
+    CHECK(capture.Warnings() == warnings + 3);
+    write([](WorldSettings& settings) noexcept { settings.killZ = -10.0; });
+    warnings = capture.Warnings();
+
+    // globalGravityZ: override가 꺼져 있으면 읽지 않는다. 켜면 표 기본 0이다.
+    write([nan](WorldSettings& settings) noexcept { settings.globalGravityZ = nan; });
+    CHECK(capture.Warnings() == warnings);
+    CHECK(values.gravityZ == DefaultGravityZ);
+    write([](WorldSettings& settings) noexcept { settings.overrideWorldGravity = true; });
+    CHECK(capture.Warnings() == warnings + 1);
+    CHECK(values.gravityZ == 0.0);
+    write([](WorldSettings& settings) noexcept { settings.overrideWorldGravity = false; });
+    warnings = capture.Warnings();
+
+    // 시간 값: 음수 → 0, 비유한 → 기본, max 프레임 시간 +∞ 정상, NaN → 기본, −∞ → 0.
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = -1.0;
+        settings.maxGlobalTimeDilation = -2.0;
+        settings.minUndilatedFrameTime = -0.1;
+        settings.maxUndilatedFrameTime = -0.2;
+    });
+    CHECK(values.minGlobalTimeDilation == 0.0 && values.maxGlobalTimeDilation == 0.0);
+    CHECK(values.minUndilatedFrameTime == 0.0 && values.maxUndilatedFrameTime == 0.0);
+    CHECK(capture.Warnings() == warnings + 4);
+    write([infinity](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = infinity;
+        settings.maxGlobalTimeDilation = 2.0;
+        settings.minUndilatedFrameTime = infinity;
+        settings.maxUndilatedFrameTime = infinity;
+    });
+    CHECK(values.minGlobalTimeDilation == DefaultMinGlobalTimeDilation);
+    CHECK(values.maxGlobalTimeDilation == 2.0);
+    CHECK(values.minUndilatedFrameTime == DefaultMinUndilatedFrameTime);
+    CHECK(values.maxUndilatedFrameTime == infinity);
+    CHECK(capture.Warnings() == warnings + 6);
+    write([nan](WorldSettings& settings) noexcept { settings.maxUndilatedFrameTime = nan; });
+    CHECK(values.maxUndilatedFrameTime == DefaultMaxUndilatedFrameTime);
+    CHECK(capture.Warnings() == warnings + 7);
+    write([infinity](WorldSettings& settings) noexcept {
+        settings.maxUndilatedFrameTime = -infinity;
+    });
+    CHECK(values.maxUndilatedFrameTime == 0.0);
+    CHECK(capture.Warnings() == warnings + 8);
+    // 최소 프레임 시간이 게임 시계 상한(60초)을 넘으면 60이고 Warning 한 번이다(3.4.2절).
+    write([](WorldSettings& settings) noexcept { settings.minUndilatedFrameTime = 100.0; });
+    CHECK(values.minUndilatedFrameTime == GameClock::MaxGameFrameMinSeconds);
+    CHECK(world.Clock().MinGameFrameSeconds() == GameClock::MaxGameFrameMinSeconds);
+    CHECK(capture.Warnings() == warnings + 9);
+    world.RefreshWorldSettingsValues();
+    CHECK(capture.Warnings() == warnings + 9);
+    write([](WorldSettings& settings) noexcept {
+        settings.minUndilatedFrameTime = GameClock::MaxGameFrameMinSeconds;
+    });
+    CHECK(values.minUndilatedFrameTime == GameClock::MaxGameFrameMinSeconds);
+    CHECK(capture.Warnings() == warnings + 9);
+    REQUIRE(world.Shutdown());
+}
+
+// 3.4.5절 배율 setter: 유효 [minGlobalTimeDilation, maxGlobalTimeDilation]로 자르고(min > max는 UE
+// Clamp 규칙) MaxTimeScale로 자른다. NaN은 거부하고 배율을 그대로 둔다. 유효 설정이 바뀌어도 지금
+// 배율은 다시 자르지 않는다.
+TEST(WorldTime_SetTimeDilationClamps) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto dilate = [&world](double dilation) noexcept {
+        auto applied = world.SetTimeDilation(dilation);
+        return applied ? applied.Value() : -1.0;
+    };
+    CHECK(dilate(0.5) == 0.5 && world.Clock().TimeScale() == 0.5);
+    CHECK(dilate(50.0) == DefaultMaxGlobalTimeDilation);
+    CHECK(dilate(0.0) == DefaultMinGlobalTimeDilation);
+    CHECK(world.Clock().TimeScale() == DefaultMinGlobalTimeDilation);
+    CHECK(world.SetTimeDilation(NAN).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.Clock().TimeScale() == DefaultMinGlobalTimeDilation);
+    auto write = [&](auto&& change) noexcept {
+        CHECK(WriteSettings(world, change));
+        world.RefreshWorldSettingsValues();
+    };
+
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 0.0;
+        settings.maxGlobalTimeDilation = 5000.0;
+    });
+    CHECK(dilate(1500.0) == GameClock::MaxTimeScale);
+    CHECK(dilate(0.0) == 0.0);
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 5.0;
+        settings.maxGlobalTimeDilation = 2.0;
+    });
+    // min > max: UE 5.8 FMath::Clamp = Max(Min(x, max), min)이라 늘 min이다.
+    for (const double dilation : {1.0, 3.0, 5.0, 10.0}) {
+        CHECK(dilate(dilation) == 5.0);
+    }
+    write([](WorldSettings& settings) noexcept {
+        settings.minGlobalTimeDilation = 0.1;
+        settings.maxGlobalTimeDilation = 1.0;
+    });
+    CHECK(world.Clock().TimeScale() == 5.0);
+    // Tick(프레임 시작 다시 읽기)도 지금 배율을 다시 자르지 않는다.
+    REQUIRE(world.BeginPlay());
+    REQUIRE(world.Tick(FrameSeconds));
+    CHECK(world.Clock().TimeScale() == 5.0);
+    REQUIRE(world.Shutdown());
+}
+
+// 3.4.5절 프레임 시간 범위: World는 다시 읽을 때마다 유효 min/maxUndilatedFrameTime을 시계에 넣는다
+// (기본 0.0005·0.4 — 만든 때부터). Tick은 프레임 시작에 다시 읽은 범위로 자른 게임 delta를 쓴다(0
+// delta도 min × 배율). 전체 정리(EndPlay·Shutdown) 뒤에는 기본 범위다.
+TEST(WorldTime_FrameTimeRangeFollowsSettings) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    const GameClock& clock = world.Clock();
+    // 만든 때부터 맡은 기본값과 시계 범위가 같다.
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.Initialize());
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.BeginPlay());
+    // 게임 시간 증가가 expected인지 본다(합의 반올림만 허용).
+    auto advanced = [&clock](double before, double expected) noexcept {
+        return fabs(clock.GameTimeSeconds() - before - expected) < 1.0e-12;
+    };
+    double before = clock.GameTimeSeconds();
+    REQUIRE(world.Tick(0.0));
+    CHECK(advanced(before, DefaultMinUndilatedFrameTime));
+
+    // Tick 밖에서 쓴 범위는 다음 Tick 시작에 들어온다.
+    REQUIRE(WriteSettings(world, [](WorldSettings& settings) noexcept {
+        settings.minUndilatedFrameTime = 0.1;
+        settings.maxUndilatedFrameTime = 0.2;
+    }));
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    REQUIRE(world.Clock().SetTimeScale(2.0));
+    before = clock.GameTimeSeconds();
+    REQUIRE(world.Tick(0.0));
+    CHECK(clock.MinGameFrameSeconds() == 0.1 && clock.MaxGameFrameSeconds() == 0.2);
+    CHECK(advanced(before, 0.2));
+    before = clock.GameTimeSeconds();
+    const double unscaledBefore = clock.UnscaledTimeSeconds();
+    // unscaled delta는 정책 상한 0.25로 잘리고, 범위 max 0.2로 다시 잘린 뒤 배율 2다.
+    REQUIRE(world.Tick(1.0));
+    CHECK(advanced(before, 0.4));
+    CHECK(fabs(clock.UnscaledTimeSeconds() - unscaledBefore - 0.25) < 1.0e-12);
+
+    // 명시 다시 읽기는 바로 넣는다. 전체 정리 뒤에는 기본 범위다.
+    REQUIRE(WriteSettings(world, [](WorldSettings& settings) noexcept {
+        settings.maxUndilatedFrameTime = HUGE_VAL;
+    }));
+    world.RefreshWorldSettingsValues();
+    CHECK(clock.MaxGameFrameSeconds() == HUGE_VAL);
+    // EndPlay의 전체 정리 뒤에도 기본 범위다.
+    REQUIRE(world.EndPlay(EndPlayReason::LevelTransition));
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
+    REQUIRE(world.Shutdown());
+    CHECK(clock.MinGameFrameSeconds() == DefaultMinUndilatedFrameTime);
+    CHECK(clock.MaxGameFrameSeconds() == DefaultMaxUndilatedFrameTime);
 }
 
 } // namespace world_settings_tests_file

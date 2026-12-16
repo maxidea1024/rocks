@@ -49,6 +49,28 @@ detail::MenuSectionRecord* FindMenuSection(detail::MenuRecord& menu, StringView 
     return nullptr;
 }
 
+// 묶음 기록을 목록 끝으로 옮긴다. 크기가 그대로라 할당이 없고, 기록 주소도 그대로다.
+detail::MenuSectionRecord* MoveMenuSectionToEnd(detail::MenuRecord& menu,
+                                                detail::MenuSectionRecord& section) noexcept {
+    const usize count = menu.sections.Size();
+    usize index = 0;
+    while (index < count && menu.sections[index].Get() != &section) {
+        ++index;
+    }
+
+    if (index >= count) {
+        return &section;
+    }
+
+    UniquePtr<detail::MenuSectionRecord> moved = Move(menu.sections[index]);
+    for (; index + 1 < count; ++index) {
+        menu.sections[index] = Move(menu.sections[index + 1]);
+    }
+
+    menu.sections[count - 1] = Move(moved);
+    return menu.sections[count - 1].Get();
+}
+
 // 묶음을 찾거나 owner 몫으로 만든다. declared(AddSection·AddDynamicSection)면 이미 있는 묶음에도
 // UE UToolMenu::AddSection처럼 머리글(비지 않았으면)과 자리(Default가 아니면)를 덮어쓰고,
 // AddEntry가 암묵으로 만든 묶음이면 소유를 넘겨받는다(기능 모듈이 셸보다 먼저 항목을 더해도 셸의
@@ -70,6 +92,11 @@ Result<detail::MenuSectionRecord*> FindOrAddMenuSection(Allocator& allocator,
 
         if (!desc.heading.IsEmpty()) {
             found->heading = desc.heading.Clone();
+        }
+
+        if (!found->declared) {
+            // 암묵 묶음은 자리가 없다 — 처음 선언 때 선언 순서 자리(끝)로 옮긴다(25.5절 STD75).
+            found = MoveMenuSectionToEnd(menu, *found);
         }
 
         if (!found->declared || found->owner == 0) {

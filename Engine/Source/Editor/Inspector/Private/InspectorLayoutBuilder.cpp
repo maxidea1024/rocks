@@ -24,9 +24,17 @@ Result<void> InspectorLayoutBuilder::HideField(StringView toolName) noexcept {
     return Record(EditKind::HiddenField, toolName, InspectorCategoryPriority::Default, Text());
 }
 
+Result<void> InspectorLayoutBuilder::RestrictFieldClass(StringView toolName, TypeId base) noexcept {
+    if (base == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Record(EditKind::FieldClass, toolName, InspectorCategoryPriority::Default, Text(), base);
+}
+
 Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
-                                            InspectorCategoryPriority priority,
-                                            Text displayName) noexcept {
+                                            InspectorCategoryPriority priority, Text displayName,
+                                            TypeId type) noexcept {
     if (name.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -38,7 +46,8 @@ Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
     Edit edit{.kind = kind,
               .priority = priority,
               .name = String(allocator_),
-              .displayName = Move(displayName)};
+              .displayName = Move(displayName),
+              .type = type};
     if (auto named = edit.name.TryAssign(name); !named) {
         return named;
     }
@@ -90,6 +99,18 @@ bool InspectorLayoutBuilder::IsFieldHidden(StringView toolName) const noexcept {
     }
 
     return false;
+}
+
+TypeId InspectorLayoutBuilder::FieldClassOf(StringView toolName) const noexcept {
+    // 마지막 기록이 이긴다(파생 배치가 부모 뒤에 불린다).
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::FieldClass && edit.name.View() == toolName) {
+            return edit.type;
+        }
+    }
+
+    return TypeId{};
 }
 
 Result<void>

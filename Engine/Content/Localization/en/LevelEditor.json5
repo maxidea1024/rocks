@@ -127,6 +127,36 @@
     "LevelEditor.Placement.Volumes": {
       "source": "Volumes"
     },
+    "LevelEditor.Sparks.DirectorLabel": {
+      "source": "Director: {Class}"
+    },
+    "LevelEditor.Sparks.DirectorNotOverridden": {
+      "source": "Director: Not overridden!"
+    },
+    "LevelEditor.Sparks.DirectorToolTip": {
+      "source": "Select the GameDirector class for the world"
+    },
+    "LevelEditor.Sparks.None": {
+      "source": "None"
+    },
+    "LevelEditor.Sparks.SelectDirectorClass": {
+      "source": "Select GameDirector Class"
+    },
+    "LevelEditor.Sparks.SelectDirectorClassHeading": {
+      "source": "Select GameDirector class"
+    },
+    "LevelEditor.Sparks.SelectDirectorClassToolTip": {
+      "source": "Select a GameDirector class and assign it to the world"
+    },
+    "LevelEditor.Sparks.WorldOverride": {
+      "source": "World Override"
+    },
+    "LevelEditor.ToolBar.Sparks": {
+      "source": "Sparks"
+    },
+    "LevelEditor.ToolBar.SparksToolTip": {
+      "source": "List of world Sparks classes available to the user for editing or creation."
+    },
     "Outliner.Column.Label": {
       "source": "Item Label"
     },

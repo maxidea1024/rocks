@@ -268,9 +268,19 @@ public:
     // overrideMaxAngularVelocity가 아니면 쓰는 값).
     virtual double DefaultMaxAngularVelocityDegrees() const noexcept = 0;
 
-    // 장면 중력 Z(cm/s², 보통 음수)다(PhysicsSettings::defaultGravityZ — 시뮬레이션 body가 받는
-    // 값). World::GravityZ가 이동 컴포넌트에 넘긴다(Docs/Design/EngineRuntime 34.2절, UE
-    // UWorld::GetGravityZ).
+    // 프로젝트 물리 설정의 중력 Z(cm/s² — PhysicsSettings::defaultGravityZ, 장면을 만들 때
+    // 정해짐)다. 적용 중인 값(GravityZ)과 따로다. World가 WorldSettings override가 없을 때의
+    // 중력으로 읽는다(Docs/Design/WorldSettings 3.4.3절, UE UPhysicsSettings::DefaultGravityZ).
+    virtual double DefaultGravityZ() const noexcept = 0;
+
+    // 시뮬레이션 body가 받는 중력 Z(cm/s²)를 바꾼다(유한한 값 — World가 고쳐 넘긴다). 다음
+    // step부터 쓰고 잠든 body는 깨우지 않는다(UE Chaos solver 중력과 같다). World가 유효
+    // WorldSettings 중력이 바뀔 때와 접점을 꽂을 때 부른다(WorldSettings 3.4.3절). 예:
+    //   scene.SetGravityZ(-490.0);   // 다음 step부터 절반 중력
+    virtual void SetGravityZ(double gravityZ) noexcept = 0;
+
+    // 적용 중인 장면 중력 Z(cm/s², 보통 음수)다: 마지막 SetGravityZ, 처음에는 DefaultGravityZ다.
+    // 이동 컴포넌트는 World::GravityZ를 읽는다(같은 값 — Docs/Design/EngineRuntime 34.2절).
     virtual double GravityZ() const noexcept = 0;
 
     // 최대 물리 delta(초)다(PhysicsSettings::maxPhysicsDeltaTime — UE UPhysicsSettings::

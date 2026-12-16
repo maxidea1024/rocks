@@ -133,6 +133,30 @@ public:
     // 6항). 참이면(화면이 처리했거나 Menu·modal 차단) 게임에 주지 않는다(ToUi). capture 중 포인터도
     // 라우터가 차단을 정한다.
     Result<InputRoute> RouteInput(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // 패드 상태 사건 하나를 라우팅 결과와 상관없이 UI 패드 상태에 맞춘다(51.6절 개정 27). UI 패드
+    // 상태는 패드 번호마다 앱 전체 하나라, UI가 받지 못한 상태(맞는 플레이어·layer 없음, 라우팅
+    // 실패, 라우팅 중 플레이어 제거)를 맞추지 않으면 그동안 놓은 단추를 눌린 것으로 기억해 나중에
+    // 그 패드를 쓰는 플레이어의 첫 누름을 놓친다. 이미 같은 상태면 아무것도 바꾸지 않으므로
+    // 라우팅한 사건에 다시 불러도 된다. 누름 사건은 만들지 않는다. player가 아직 있으면 그 사용자의
+    // navigation 설정으로, 없으면(null 포함) focus 없는 별도 사용자와 기본 설정으로 맞춘다 — 그때
+    // 스틱 방향은 기본 설정 기준이라, 그 패드를 나중에 쓰는 플레이어 설정과 다르면 "민 채 넘어온
+    // 스틱" 판정이 한 번 어긋날 수 있다. 패드 상태가 아닌 사건은 무시한다.
+    //
+    // 사용 예(GameInputFilter — 사건마다 라우팅 뒤):
+    //   viewport.NoteGamepadState(target != nullptr ? target->handle : ObjectHandle{}, event);
+    void NoteGamepadState(ObjectHandle player, const input::InputEvent& event) noexcept;
+    // 창 사건(FocusLost·PointerCaptureLost·MouseLeave·NonClientPressed) 하나를 라우팅 결과와
+    // 상관없이 viewport 상태(focus·capture)와 UI에 알린다(51.6절 개정 28·29). 라우팅이 닿지 못한
+    // 경우(대상 플레이어·layer 없음, 라우팅 실패, 라우터 고르기 중 플레이어 제거, 거르기 실패로
+    // 버린 프레임)에도 capture·hover·팝업이 남지 않게 한다. RouteInput의 창 사건 처리와 같고 두 번
+    // 알려도 결과가 같으므로 라우팅한 사건에 다시 불러도 된다. player가 아직 있으면 그 사용자로,
+    // null이면 첫 플레이어 layer의 사용자로, 지정한 플레이어가 없거나 layer가 하나도 없으면 focus
+    // 없는 별도 사용자로 알린다(MouseLeave의 hover 지우기는 사용자별이다 — 51.6절 개정 31).
+    // 창 사건이 아니면 아무것도 하지 않는다. 오류: UI 라우팅 오류(viewport 상태는 이미 바꿨다).
+    //
+    // 사용 예(GameInputFilter — 사건마다 라우팅 뒤):
+    //   if (auto noted = viewport.NoteWindowEvent(targetHandle, event); !noted) { /* Warning */ }
+    Result<void> NoteWindowEvent(ObjectHandle player, const input::InputEvent& event) noexcept;
 
     // 플레이어의 화면 라우터를 건다(PlayerScreenUi가 활성 라우터를 고를 때마다 부른다). null이면
     // 뗀다. router는 걸려 있는 동안 살아 있어야 한다. 없는 플레이어는 NotFound다.
@@ -213,10 +237,14 @@ private:
     Result<void> UpdateBatch() noexcept;
     // RouteInput 본체다(끝에 창 상태를 맞추는 것은 RouteInput이 한다).
     Result<InputRoute> RouteEvent(ObjectHandle player, const input::InputEvent& event) noexcept;
-    Result<InputRoute> RoutePointer(const input::InputEvent& event,
+    // player는 사건의 플레이어다. UI 처리기가 그 플레이어를 지웠으면 사건은 UI 몫으로 끝난다
+    // (capture·라우터·게임 몫 없음 — UE는 지우는 LocalPlayer의 InputKey 경로에서 끝난다).
+    Result<InputRoute> RoutePointer(ObjectHandle player, const input::InputEvent& event,
                                     ui::ScreenInputRouter* router) noexcept;
-    Result<InputRoute> RouteKey(const input::InputEvent& event,
+    Result<InputRoute> RouteKey(ObjectHandle player, const input::InputEvent& event,
                                 ui::ScreenInputRouter* router) noexcept;
+    // 창 사건을 viewport 상태(focus·capture)와 UI에 알린다(routed.userId는 정해 둔 사용자).
+    Result<void> RouteWindow(const input::InputEvent& routed) noexcept;
 
     Allocator& allocator_;
     GameViewportHost& host_;

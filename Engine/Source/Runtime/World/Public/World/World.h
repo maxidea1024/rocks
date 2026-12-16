@@ -25,6 +25,7 @@
 #include <World/ActorPlayObserver.h>
 #include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
+#include <World/WorldSettingsValues.h>
 
 namespace rocks::config {
 
@@ -600,10 +601,14 @@ public:
     // 접점은 뗄 때까지 살아 있어야 한다.
     Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
 
-    // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
-    // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
-    // override는 아직 없다. 물리 볼륨의 중력(PhysicsVolume::GravityZ)도 이 값이다(UE와 같다).
-    double GravityZ() const noexcept;
+    // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/WorldSettings 3.4.3절): 유효
+    // WorldSettings overrideWorldGravity면 globalGravityZ, 아니면 프로젝트 기본(물리 장면의
+    // DefaultGravityZ, 장면이 없으면 DefaultGravityZ −980)이다. 맡아 둔 값이라 프레임 시작에
+    // 바뀐다(SettingsValues). 물리 장면도 이 값을 받고, 물리 볼륨의 중력(PhysicsVolume::GravityZ)도
+    // 이 값이다(UE와 같다).
+    double GravityZ() const noexcept {
+        return settingsValues_.gravityZ;
+    }
 
     // --- 물리 볼륨(Docs/Design/EngineRuntime 35.14절 — UE UWorld::AddPhysicsVolume·
     // RemovePhysicsVolume·GetNonDefaultPhysicsVolumeIterator) ---
@@ -1456,6 +1461,29 @@ public:
     Result<void> AddWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
     Result<void> RemoveWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
 
+    // 맡아 둔 유효 WorldSettings 값(중력·KillZ·시간 범위 — Docs/Design/WorldSettings 3.4.2절)이다.
+    // 유효 WorldSettings가 바뀔 때(listener보다 먼저)·물리 장면 접점을 바꿀 때·Tick 시작·
+    // RefreshWorldSettingsValues·전체 정리(EndPlay·Shutdown) 끝에서 다시 읽는다. 유효 것이 없으면
+    // 기본값이다. 예:
+    //   const double killZ = world.SettingsValues().killZ;
+    const WorldSettingsValues& SettingsValues() const noexcept {
+        return settingsValues_;
+    }
+
+    // KillZ·월드 경계 판정을 하는지다(UE AreWorldBoundsChecksEnabled — Docs/Design/WorldSettings
+    // 3.4.4절): 맡은 값 enableWorldBoundsChecks이고 이 World 범위의 CVar
+    // world.bounds.disable_checks가 거짓이다(설정 문맥 없는 World는 CVar 기본 거짓). 예:
+    //   if (world.AreWorldBoundsChecksEnabled() && z < world.SettingsValues().killZ) { ... }
+    bool AreWorldBoundsChecksEnabled() const noexcept;
+
+    // 유효 WorldSettings 값을 지금 다시 읽는다(같은 프레임 안에 반영해야 하는 도구·시험 — 보통은
+    // 다음 Tick 시작이 읽는다). 비유한 값은 기본, 음수 시간 값은 0으로 쓰고 Warning을 한 번
+    // 낸다(같은 필드가 같은 비정상 값인 동안). 중력이 바뀌었으면 물리 장면에 넘긴다. 예:
+    //   (void)world.WithWorldSettings<WorldSettings>(
+    //       [](WorldSettings& settings) noexcept { settings.killZ = -5000.0; });
+    //   world.RefreshWorldSettingsValues();
+    void RefreshWorldSettingsValues() noexcept;
+
     // 서브 Level을 만든다. Initialized·Playing에서만 가능하다(Created는 InvalidArgument, 종료
     // 이후는 ShuttingDown). name은 진단용이며 Level이 복사해 보관한다.
     Result<ObjectHandle> CreateLevel(StringView name) noexcept;
@@ -2057,6 +2085,20 @@ public:
     const GameClock& Clock() const noexcept {
         return clock_;
     }
+
+    // 게임 시간 배율을 정한다(UE AWorldSettings::SetTimeDilation — Docs/Design/WorldSettings
+    // 3.4.5절). 유효 WorldSettings의 [minGlobalTimeDilation, maxGlobalTimeDilation]로 자르고(UE 5.8
+    // FMath::Clamp = Max(Min(x, max), min) — min > max면 늘 min) GameClock::MaxTimeScale 이하로
+    // 자른 값을 다음 프레임부터 쓴다. 범위는 World가 맡은 값이다(UE는 부를 때 읽는다): 이번
+    // 프레임에 쓴 범위는 다시 읽은 뒤(다음 Tick 시작 또는 RefreshWorldSettingsValues)부터 쓴다.
+    // 게임 코드는 이 함수를 쓰고, Clock().SetTimeScale은 범위를 보지 않는 낮은 층이다(엔진·시험).
+    // 유효 설정이 나중에 바뀌어도 지금 배율을 다시 자르지 않는다.
+    //
+    // 사용 예:
+    //   auto applied = world.SetTimeDilation(0.25);   // 슬로 모션 — 실제 적용 배율을 돌려준다
+    //
+    // 오류: dilation이 NaN이면 InvalidArgument이고 배율은 그대로다.
+    Result<double> SetTimeDilation(double dilation) noexcept;
 
     // World 게임 pause다. 게임 코드·스크립트가 쓴다. pause 중에는 tickWhenPaused 등록만 unscaled
     // delta로 실행한다. 디버그 단일 스텝 프레임(Clock().RequestSingleStep())은 예외로 pause가 아닌
@@ -2857,6 +2899,16 @@ private:
     // level(장부에 있는 Level)에 설정 클래스의 WorldSettings를 spawn해 기록한다. front면 actors
     // 0번에 끼운다(편집 World).
     Result<ObjectHandle> SpawnLevelWorldSettings(ObjectHandle level, bool front) noexcept;
+    // WorldSettings 값을 다시 읽는다(3.4.2절). sceneAttached면 중력이 같아도 장면에 넘긴다(접점을
+    // 막 꽂았다 — 장면이 다른 World에서 왔을 수 있다).
+    void RefreshSettingsValues(bool sceneAttached) noexcept;
+    // value가 비정상이면(invalid) Warning을 한 번(같은 필드·같은 값이 이어지는 동안) 내고
+    // replacement를, 아니면 value를 돌려준다. field는 SettingsNoteField 번호다.
+    double CheckSettingValue(usize field, double value, bool invalid, double replacement) noexcept;
+    // 맡은 값을 기본으로 되돌리고 Warning 기억을 지운다(Shutdown·초기화 실패 뒤).
+    void ResetSettingsValues() noexcept;
+    // 맡은 프레임 시간 범위를 게임 시계에 넣는다(3.4.5절 — 다시 읽기·전체 정리 뒤).
+    void ApplyFrameTimeRange() noexcept;
     // 유효 WorldSettings가 마지막으로 알린 것과 다르면 listener를 hook 범위 안에서 부른다(정리
     // 중이면 기록만, 알리는 중이면 바깥 알림이 끝난 뒤 다시 본다).
     void NotifyWorldSettingsIfChanged() noexcept;
@@ -3013,6 +3065,15 @@ private:
     };
     Array<WorldSettingsListenerEntry> worldSettingsListeners_;
     bool notifyingWorldSettings_ = false;
+    // 맡아 둔 유효 WorldSettings 값(3.4.2절)과 비정상 값 Warning 기억(필드마다 마지막 값의
+    // bit — 같은 값이 이어지는 동안 한 번)이다.
+    WorldSettingsValues settingsValues_;
+    struct SettingsNote {
+        uint64 bits = 0;
+        bool active = false;
+    };
+    static constexpr usize SettingsNoteFields = 6;
+    SettingsNote settingsNotes_[SettingsNoteFields];
     // 전체 정리(EndPlay·Shutdown·초기화 실패)와 World API 밖 파괴 복구가 WorldSettings 파괴를
     // 허용하는 동안 참이다(2.5절 파괴 경로 표).
     bool worldSettingsTeardown_ = false;

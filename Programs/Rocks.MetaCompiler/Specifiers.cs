@@ -205,6 +205,13 @@ internal sealed record FunctionSpec(bool Pure, bool EditorOnly, string ToolName)
 
     public string ScriptSetter { get; init; } = "";
 
+    // Sparks class가 재정의할 수 있는 C++ 가상 함수다(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md e10-D1 — UE BlueprintNativeEvent·ImplementableEvent).
+    // 노출을 포함한다(ScriptCallable 없이도 schema functions에 나온다).
+    public bool ScriptOverridable { get; init; }
+
+    // Sparks에 보이는 함수인가(ScriptCallable 또는 ScriptOverridable)다.
+    public bool ScriptExposed => ScriptCallable || ScriptOverridable;
+
     // 계산 속성 접근자의 속성 이름이다(아니면 "").
     public string ScriptProperty => ScriptGetter.Length != 0 ? ScriptGetter : ScriptSetter;
 }
@@ -598,27 +605,39 @@ internal static class Specifiers
         Dictionary<string, Value?> values = Parse(text, symbol);
         foreach ((string key, Value? value) in values)
         {
-            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify";
+            bool flag = key is "Pure" or "EditorOnly" or "ScriptCallable" or "ScriptOverridable" or "ScriptOneShot" or "ScriptStageDeferred" or "ScriptNonNull" or "Notify";
             bool label = key is "Name" or "ScriptName" or "ScriptEffects" or "ScriptPerSecond" or "ScriptGetter" or "ScriptSetter";
             if ((!flag && !label) || (flag && value is not null) || (label && value?.Text is null))
             {
                 throw new MetadataException($"{symbol}: unsupported FUNCTION specifier/value {key}",
-                    hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\" and the Sparks specifiers ScriptCallable, ScriptName, ScriptEffects, " +
-                        "ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter (display metadata, script overrides and cheat " +
+                    hint: "ROCKS_FUNCTION takes Pure, EditorOnly, Notify, Name=\"<tool name>\" and the Sparks specifiers ScriptCallable, ScriptOverridable, ScriptName, " +
+                        "ScriptEffects, ScriptOneShot, ScriptStageDeferred, ScriptNonNull, ScriptPerSecond, ScriptGetter and ScriptSetter (display metadata and cheat " +
                         "specifiers come with later stages).");
             }
         }
 
-        // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable과 함께만, Pure와 효과·일회성은 함께 쓸 수 없다.
-        // ScriptNonNull은 ScriptGetter와도 쓴다(개정 14 — B32, null 아님 계산 속성).
+        // Sparks 노출 지정자(Docs/Design/SparksBinding.ko.md B11): 부속 지정자는 ScriptCallable(또는 노출을 포함하는 ScriptOverridable)과 함께만,
+        // Pure와 효과·일회성은 함께 쓸 수 없다. ScriptNonNull은 ScriptGetter와도 쓴다(개정 14 — B32, null 아님 계산 속성).
         bool scriptCallable = values.ContainsKey("ScriptCallable");
+        bool overridable = values.ContainsKey("ScriptOverridable");
         bool getterSpecified = values.ContainsKey("ScriptGetter");
         string? lone = new[] { "ScriptName", "ScriptEffects", "ScriptOneShot", "ScriptStageDeferred", "ScriptNonNull", "ScriptPerSecond" }
             .FirstOrDefault(key => values.ContainsKey(key) && !(key == "ScriptNonNull" && getterSpecified));
-        if (lone is not null && !scriptCallable)
+        if (lone is not null && !scriptCallable && !overridable)
         {
             throw new MetadataException($"{symbol}: {lone} needs ScriptCallable", "RMC2603",
                 $"{lone} describes a function that scripts can call; add ScriptCallable, or remove {lone}.");
+        }
+
+        // 재정의 가능 함수의 금지 조합(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md e10-D1·a-D1 RMC2713): EditorOnly(게임 빌드에 대리 칸이 없다),
+        // Pure(Sparks 본문이 상태 불변을 지킨다는 보장이 없다), Notify(Pure 전용), 계산 속성 접근자, ScriptCallable(노출을 이미 포함한다).
+        // static은 모델을 보고 SparksBinding이 거부한다.
+        string? conflict = new[] { "EditorOnly", "Pure", "Notify", "ScriptGetter", "ScriptSetter", "ScriptCallable" }.FirstOrDefault(values.ContainsKey);
+        if (overridable && conflict is not null)
+        {
+            throw new MetadataException($"{symbol}: ScriptOverridable cannot be combined with {conflict}", "RMC2713",
+                conflict == "ScriptCallable" ? "ScriptOverridable already lets scripts call the function; remove ScriptCallable."
+                    : $"A Sparks class overrides the function at run time in game builds; remove {conflict} or ScriptOverridable.");
         }
 
         // 계산 속성 접근자(B30·B32): getter·setter 중 하나, 함수 노출(ScriptCallable)과 함께 쓰지 않는다(부속 지정자는 위에서 ScriptCallable을
@@ -692,6 +711,7 @@ internal static class Specifiers
         return new(pure, values.ContainsKey("EditorOnly"), toolName == functionName ? "" : toolName)
         {
             ScriptCallable = scriptCallable,
+            ScriptOverridable = overridable,
             ScriptName = scriptName,
             ScriptEffects = [.. ScriptEffectNames.Where(name => effects.Contains(name, StringComparer.Ordinal))],
             ScriptOneShot = values.ContainsKey("ScriptOneShot"),

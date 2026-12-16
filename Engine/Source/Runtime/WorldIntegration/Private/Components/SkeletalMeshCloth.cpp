@@ -50,6 +50,27 @@ Mat4 ClothSkinningToMatrix(const SkinningMatrix& skinning) noexcept {
     return matrix;
 }
 
+// leader 본 표가 비었는지다(13.5.2절 — UE 빈 LeaderBoneMap). Rocks 표는 본 수 길이라 leader에
+// 로드 메시가 없음도 빈 표로 본다.
+bool ClothLeaderBonesMissing(const SkeletalMeshComponent& follower,
+                             const SkinnedMeshComponent& leader) noexcept {
+    return follower.LeaderBoneMap().IsEmpty() || leader.LoadedSkinnedMesh() == nullptr;
+}
+
+// follower에 leader가 있고 그 본 표가 비었는지다. leader가 없거나 빌리지 못하면 거짓이다.
+bool ClothLeaderBonesMissingFor(const SkeletalMeshComponent& follower) noexcept {
+    const ObjectHandle leader = follower.LeaderPoseComponent();
+    if (leader.IsNull() || !follower.HasWorld()) {
+        return false;
+    }
+
+    auto missing = follower.GetWorld().With<SkinnedMeshComponent>(
+        leader, [&follower](SkinnedMeshComponent& leaderMesh) noexcept {
+            return ClothLeaderBonesMissing(follower, leaderMesh);
+        });
+    return missing && missing.Value();
+}
+
 } // namespace
 
 SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
@@ -350,6 +371,22 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     return Result<void>::Success();
 }
 
+ClothSimulationInteractor*
+SkeletalMeshComponent::GetClothingSimulationInteractor(Name clothingDataName) noexcept {
+    if (!clothInstance_) {
+        return nullptr;
+    }
+
+    // Rocks는 인스턴스가 하나라 UE의 여러 시뮬레이션 종류 Warning은 없다(CXD2).
+    ClothSimulationInteractor& interactor = clothInstance_->Interactor();
+    if (!clothingDataName.IsNone() &&
+        interactor.GetClothingInteractor(clothingDataName) == nullptr) {
+        return nullptr;
+    }
+
+    return &interactor;
+}
+
 void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
     // 진행 중 작업과 합류한다(되돌림 포함 — UE SMCP:3226). 외부 충돌은 인스턴스와 함께
     // 사라진다(13.4.5절). 결과는 그대로 둔다(UE와 같다).
@@ -372,16 +409,26 @@ void SkeletalMeshComponent::FillClothContext(float delta, bool initialization) n
         }
     }
 
-    // 본 transform(leader는 CX7d)과 본 행렬(UE FillRefToLocals — CXD32).
+    // 본 transform과 본 행렬(UE FillBoneTransforms·FillRefToLocals — CXD32·CXD46). follower의
+    // 자기 pose는 leader pose 사본이라 그대로 쓴다. leader 본 표가 비면 UE처럼 메시 본 수만큼 단위
+    // transform이다(13.5.2절).
+    const SkinnedMeshShared& mesh = instance.Mesh();
     const Span<const Transform3f> bones = ComponentSpaceTransforms();
     context.boneTransforms.Clear();
     context.boneMatrices.Clear();
-    if (!context.boneTransforms.TryAppend(bones) || !context.boneMatrices.TryResize(bones.Size())) {
+    bool bonesFilled = false;
+    if (ClothLeaderBonesMissingFor(*this)) {
+        // 기본 생성이 단위 transform이다.
+        bonesFilled = static_cast<bool>(context.boneTransforms.TryResize(mesh.bones.BoneCount()));
+    } else {
+        bonesFilled = static_cast<bool>(context.boneTransforms.TryAppend(bones));
+    }
+
+    if (!bonesFilled || !context.boneMatrices.TryResize(bones.Size())) {
         context.boneTransforms.Clear();
         context.boneMatrices.Clear();
     }
 
-    const SkinnedMeshShared& mesh = instance.Mesh();
     const int32 lod = PredictedLod();
     const usize inverseBindBytes = bones.Size() * sizeof(Mat4);
     if (!initialization && !context.boneMatrices.IsEmpty() && lod >= 0 &&
@@ -462,7 +509,6 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
         UpdateClothTransformImp();
     }
 
-    // interactor 동기화는 CX7e에서 더한다.
     FillClothContext(delta, false);
     if (hardReset) {
         // solver를 지금 문맥으로 다시 만든다(UE HardResetSimulation — 13.3.5절). 실패는 만들기
@@ -476,6 +522,18 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
         }
     }
 
+    // interactor 명령을 한다(UE SyncClothingInteractor — SMC:2731–2739, 13.6.7절). 진행하지 않는
+    // LOD면 다음까지 남는다. 실패는 HardReset 실패와 같다(CXD31).
+    if (clothInstance_ && clothInstance_->ShouldSimulateLod(clothInstance_->Context().lod)) {
+        if (auto synced = clothInstance_->SyncInteractor(); !synced) {
+            Log::Error(LogSkeletalMeshCloth,
+                       "Skeletal mesh component #{Slot} could not apply its clothing interactor "
+                       "commands: {Error}",
+                       Handle().slot, ErrorCodeName(synced.Error()));
+            ReleaseAllClothingResources();
+        }
+    }
+
     pendingClothTeleport_ = TeleportMode::None;
     clothTeleportMode_ = ClothTeleportMode::None;
 }
@@ -485,8 +543,42 @@ void SkeletalMeshComponent::WritebackClothingSimulationData() noexcept {
         return;
     }
 
-    // leader pose(CX7d)는 그 단계에서 더한다. 결과가 바뀌면 bounds를 다시 잰다(13.3.10절).
-    clothInstance_->Writeback(ComponentSpaceTransforms(), clothData_.View());
+    // leader가 있으면 leader pose와 자기 leader 본 표로 되돌린다(UE override component — 13.5.2절).
+    // leader 본 표가 비면 결과를 모두 비운다. leader를 빌리지 못하면 leader가 없는 것으로 본다.
+    bool invalidReferenceBone = false;
+    bool writtenFromLeader = false;
+    const ObjectHandle leader = LeaderPoseComponent();
+    if (!leader.IsNull() && HasWorld()) {
+        auto written = GetWorld().With<SkinnedMeshComponent>(
+            leader, [this](SkinnedMeshComponent& leaderMesh) noexcept {
+                if (ClothLeaderBonesMissing(*this, leaderMesh)) {
+                    clothInstance_->ClearResults(clothData_.View());
+                    return false;
+                }
+
+                return clothInstance_->Writeback(leaderMesh.ComponentSpaceTransforms(),
+                                                 LeaderBoneMap(), clothData_.View());
+            });
+        if (written) {
+            writtenFromLeader = true;
+            invalidReferenceBone = written.Value();
+        }
+    }
+
+    if (!writtenFromLeader) {
+        invalidReferenceBone =
+            clothInstance_->Writeback(ComponentSpaceTransforms(), {}, clothData_.View());
+    }
+
+    // 기준 본이 범위 밖이면 인스턴스마다 처음 한 번 Warning이다(UE ChaosClothingSimulation.cpp:
+    // 736–741). 결과가 바뀌면 bounds를 다시 잰다(13.3.10절).
+    if (invalidReferenceBone && clothInstance_->MarkInvalidReferenceBoneReported()) {
+        Log::Warning(LogSkeletalMeshCloth,
+                     "Failed to write back clothing simulation data for component #{Slot} as bone "
+                     "transforms are invalid.",
+                     Handle().slot);
+    }
+
     InvalidateBounds();
 }
 
@@ -588,7 +680,14 @@ void SkeletalMeshComponent::StartClothSimulation() noexcept {
 }
 
 void SkeletalMeshComponent::JoinClothTask() noexcept {
-    // leader에 묶인 합류는 CX7d다.
+    // 묶인 follower는 leader 작업부터 합류한다(UE HandleExistingParallelClothSimulation 재귀 —
+    // 13.5.3절). leader pose는 고리를 막으므로 되불림은 없다.
+    if (bindClothToLeader_ && HasWorld()) {
+        (void)GetWorld().With<SkeletalMeshComponent>(
+            LeaderPoseComponent(),
+            [](SkeletalMeshComponent& leader) noexcept { leader.JoinClothTask(); });
+    }
+
     if (!clothInstance_ || !clothInstance_->CompletionPending()) {
         return;
     }

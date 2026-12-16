@@ -171,6 +171,22 @@ void PathMoverComponent::StopSimulating(const HitResult& hit) noexcept {
     NotifyPathStop(hit, currentTime_);
 }
 
+bool PathMoverComponent::CheckStillInWorld() noexcept {
+    // UE CheckStillInWorld(InterpToMovementComponent.cpp:366–413).
+    switch (UpdatedInWorld(checkIfStillInWorld_)) {
+    case UpdatedWorldPresence::Inside:
+        return true;
+    case UpdatedWorldPresence::OutsideBounds:
+        StopSimulating(HitResult{});
+        return false;
+    case UpdatedWorldPresence::Gone:
+    case UpdatedWorldPresence::FellOut:
+        break;
+    }
+
+    return false;
+}
+
 void PathMoverComponent::HandleImpact(const HitResult& hit, double, const Vec3d&) noexcept {
     // UE HandleImpact(:321). 이벤트 time은 경로 시간이고 OneShot 정지는 한 번 알린다(ERD84).
     if (pauseOnImpact_) {
@@ -389,9 +405,10 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
-    // 소유 Actor가 없거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·IsSimulatingPhysics).
-    if (UpdatedOwner().IsNull() || IsUpdatedSimulatingPhysics() || stopped_ ||
-        controlPoints_.IsEmpty()) {
+    // 소유 Actor가 없거나 월드 밖이거나 물리가 대상을 움직이면 끝이다(UE ActorOwner·
+    // CheckStillInWorld·IsSimulatingPhysics — :58).
+    if (UpdatedOwner().IsNull() || !CheckStillInWorld() || IsUpdatedSimulatingPhysics() ||
+        stopped_ || controlPoints_.IsEmpty()) {
         return;
     }
 
@@ -459,8 +476,9 @@ void PathMoverComponent::OnTick(const TickContext& context) noexcept {
                 subTickRemaining = static_cast<double>(alphaRemainder * duration_);
             }
         } else {
-            // UE HandleHitWall(:304): 소유가 사라졌거나 응답이 대상을 풀었으면 끝이다.
-            if (UpdatedOwner().IsNull()) {
+            // UE HandleHitWall(:304): 월드 밖이거나 소유가 사라졌거나 응답이 대상을 풀었으면
+            // 끝이다.
+            if (!CheckStillInWorld() || UpdatedOwner().IsNull()) {
                 break;
             }
 

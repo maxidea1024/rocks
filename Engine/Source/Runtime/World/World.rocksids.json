@@ -4566,6 +4566,69 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::WorldSettings::enableWorldBoundsChecks",
+      "id": "6d7abadedf7847e48ed9c5706ff826f8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::globalGravityZ",
+      "id": "96e4204a8c2446d386740acf60eca97f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::killZ",
+      "id": "0e89b9ed4354498a9a754d5bb2743f5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::maxGlobalTimeDilation",
+      "id": "d698e49a9f3a44a7a6e8417a7aac5a40",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::maxUndilatedFrameTime",
+      "id": "003ce03129924bb9bd1111a4148942d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::minGlobalTimeDilation",
+      "id": "e01572988f8f4bb0b052da6d2a5763e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::minUndilatedFrameTime",
+      "id": "08be73c554c146d3bd7cd878aa7e664c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::WorldSettings::overrideWorldGravity",
+      "id": "6f5a1d4951c64cc0bf32f030e5696c41",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::Actor::CheckStillInWorld",
+      "id": "e72f9494f6f8471d8a10718da37b2901",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "function",
       "name": "rocks::Actor::RequestDestroy",
       "id": "68359cc00eb444f6b73ebc0ff2c5e993",

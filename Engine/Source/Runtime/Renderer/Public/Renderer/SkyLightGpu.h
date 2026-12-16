@@ -13,6 +13,7 @@
 #include <RenderBase/SharedConstantSlotTable.h>
 #include <RenderData/RenderIds.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLight.h>
 
 // sky light capture의 그래프 쪽이다(Docs/Design/Renderer 30.2절 RS7a1 — UE 5.8
@@ -76,6 +77,10 @@ struct SkyLightCaptureInputs {
     GraphTexture transmittanceLut{};
     GraphTexture multiScatteringLut{};
     GraphTexture distantSkyLightLut{};
+    // 대기 ray march가 곱하는 대기 광원 0·1의 구름 그림자(44.5d절 VC4b5b — 맵 공간 주인 view의 맵
+    // 둘, 없는 광원은 검정 1×1, 표본 값은 capture 위치 기준 CloudShadowSamplingConstants를 올린
+    // buffer view)다. capture CS를 돌릴 때(지정 cube 아님) 셋 모두 있어야 한다.
+    SkyAtmosphereCloudShadow cloudShadow{};
     // cube 크기(ResolveSkyLightCubemapResolution 결과)와 capture 노출(30.2절 — real-time 2⁻⁴)이다.
     uint32 size = 0;
     float exposure = 1.0f;
@@ -108,8 +113,8 @@ ROCKS_RENDERER_API Result<void> OpenSkyLight(Allocator& allocator, ShaderSet& sh
                                              const SharedConstantSlotTable& slots,
                                              SkyLightShaders& out) noexcept;
 
-// capture CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다). 실패: bindings null·크기 범위 밖
-// InvalidArgument(Log Error), 그래프·파이프라인 오류.
+// capture CS 하나를 넣는다(capture cube를 만들고 mip 0을 쓴다). 실패: bindings null·크기 범위 밖·
+// 구름 그림자 맵 둘 또는 표본 buffer 없음 InvalidArgument(Log Error), 그래프·파이프라인 오류.
 ROCKS_RENDERER_API Result<GraphTexture>
 AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
                   const SkyLightShaders& opened, const SkyLightCaptureInputs& inputs) noexcept;

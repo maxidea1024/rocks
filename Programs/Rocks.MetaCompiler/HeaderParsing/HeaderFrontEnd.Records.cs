@@ -86,6 +86,7 @@ internal sealed partial class HeaderFrontEnd
             // 추상성은 지정자로만 정한다(HPD5 — 생성 static_assert가 실제 추상성과 대조한다).
             Abstract = classSpec?.Abstract ?? false,
             DeclaredAbstract = classSpec?.Abstract ?? false,
+            Final = !isStruct && type.Final,
             Exported = exported,
             WorldOnly = classSpec?.WorldOnly ?? false,
             Transient = classSpec?.Transient ?? false,
@@ -141,6 +142,15 @@ internal sealed partial class HeaderFrontEnd
         }
 
         CheckHooks(model, type, isStruct, generatedBody);
+        if (!isStruct)
+        {
+            // 표지 없는 멤버 함수(RMC2716·2717 — clang 앞단 ParseUnreflectedFunctions와 같은 범위: 생성자·소멸자·연산자·변환 함수 제외).
+            string shortName = qualified[(qualified.LastIndexOf(':') + 1)..];
+            foreach (ParsedMemberFunction function in type.OtherFunctions.Where(function => !function.Destructor && !function.Operator && function.Name != shortName))
+            {
+                model.UnreflectedFunctions.Add(new(function.Name, new(type.File, function.Line), function.Override, function.Final));
+            }
+        }
         List<string> memberScopes = Scopes(qualified, baseSpellings);
         foreach ((string name, int line) in type.UnannotatedDataMembers)
         {

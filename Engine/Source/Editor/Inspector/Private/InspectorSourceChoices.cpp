@@ -8,6 +8,7 @@
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/InstancedStruct.h>
 #include <Object/TypeRegistry.h>
@@ -63,7 +64,8 @@ bool PickableClass(const FieldEditorMeta* meta, const TypeLease& candidate) noex
     return allowAbstract || !HasFlag(schema.flags, TypeFlags::Abstract);
 }
 
-// 객체 후보를 모은다(World의 파괴 대기 아닌 Actor와 그 Component — 29장 ST6b3d 세부 4).
+// 객체 후보를 모은다(World의 파괴 대기 아닌 Actor와 그 Component — 29장 ST6b3d 세부 4,
+// WorldSettings 제외 — 41장 41.5절 3).
 class ObjectChoiceCollector {
 public:
     ObjectChoiceCollector(World& world, const FieldEditorMeta* meta, const TypeLease& expected,
@@ -89,6 +91,17 @@ public:
         for (const ObjectHandle actor : actors) {
             if (truncated_) {
                 break;
+            }
+
+            // Level의 WorldSettings와 그 Component는 후보가 아니다(41장 41.5절 3 — UE 액터 선택기
+            // IsActorDisplayable). 순회 사이에 사라진 Actor는 아래와 같이 건너뛴다.
+            auto settings = IsWorldSettingsActor(world_, actor);
+            if (!settings && settings.Error() != ErrorCode::StaleHandle) {
+                return Result<void>::Failure(settings.Error());
+            }
+
+            if (!settings || settings.Value()) {
+                continue;
             }
 
             if (auto read = ReadActor(actor, label, parts); !read) {
@@ -289,6 +302,11 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
             instanced ? rocks::detail::CheckInstancedStructContent(candidate.Struct()).IsOk()
                       : PickableClass(meta, candidate);
         if (!usable || !PassesTypeFilters(meta, candidate)) {
+            continue;
+        }
+
+        // 배치가 좁힌 기반이다(RestrictFieldClass — 29장 ST6d 세부 2).
+        if (!instanced && node->fieldClass != TypeId{} && !candidate.IsA(node->fieldClass)) {
             continue;
         }
 

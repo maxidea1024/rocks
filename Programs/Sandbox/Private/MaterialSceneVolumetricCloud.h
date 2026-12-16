@@ -7,6 +7,7 @@
 #include <Core/Memory/Allocator.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/SkyAtmosphere.h>
 #include <Renderer/VolumetricCloudShadow.h>
 
 // 장면 CL(볼륨 구름 — Docs/Design/Renderer 44.5b절 VC2·개정 421)이다. 카메라(지면 원점)가 위를
@@ -66,7 +67,16 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudTranslucentNone,
     CloudWater,
     CloudWaterOff,
-    CloudWaterNone
+    CloudWaterNone,
+    // 장면 CS 대기(44.5d절 VC4b5): 장면 E 대기(지면 world z −1 km)에 반공간 구름(M_VolumeHalfSpace,
+    // renderInMainPass 거짓 — 맵만)과 기운 해, 물체 없음(모든 픽셀 하늘)이다. 대기 안 카메라(지면
+    // 위 0.5 km, pitch 20°·yaw 90°)에 해가 대기 광원 0·대기 강도 1, 같은 카메라에 해가 대기 광원
+    // 1(광원 0 없음)·대기 강도 0.5, 대기 밖 카메라(지면 위 70 km, 곧장 아래 — 하늘 PS 직접 ray
+    // march)에 해가 대기 광원 0이다. 대기 광원 0 run은 sky light 실시간 capture(44.5d절 VC4b5b)도
+    // 둔다 — 구름은 둘째 프레임에 넣는다(첫 프레임 capture가 구름 없는 기준).
+    CloudSky,
+    CloudSkyLight1,
+    CloudSkySpace
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
@@ -76,6 +86,8 @@ inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
 inline constexpr rocks::uint32 VolumetricCloudSurfaceSceneRunCount = 6;
 // 장면 CS 정점 run 수다(44.5d절 VC4b3b).
 inline constexpr rocks::uint32 VolumetricCloudVertexSceneRunCount = 6;
+// 장면 CS 대기 run 수다(44.5d절 VC4b5).
+inline constexpr rocks::uint32 VolumetricCloudSkySceneRunCount = 3;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -105,6 +117,14 @@ bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept;
 rocks::Vec3d VolumetricCloudSceneCamera(VolumetricCloudSceneMode mode) noexcept;
 // run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
 bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
+// run이 대기 run인가(44.5d절 VC4b5 — 장면 E 대기, 물체 없음)와 해의 대기 광원 번호(구름 그림자 맵을
+// 읽는 번호 — 대기 광원 1 run만 1)다.
+bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept;
+// sky light 실시간 capture를 두는 run인가와 그 sky light다(44.5d절 VC4b5b — capture 위치 = 카메라,
+// cube 32, 아래 반구를 덮지 않음).
+bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept;
+rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept;
+rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
 // run의 해와 카메라 회전이다.
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept;
 rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mode) noexcept;
@@ -135,7 +155,8 @@ struct VolumetricCloudSceneReadback {
     explicit VolumetricCloudSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
-          shadowMap(allocator) {
+          shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
+          skyCaptureClear(allocator), skyCaptureClouded(allocator) {
     }
 
     bool present = false;
@@ -160,6 +181,20 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> shadowMap;
     rocks::render::VolumetricCloudShadowMap shadowSpace;
     rocks::uint64 lastFrame = 0;
+    // 그 맵의 대기 광원 번호(VolumetricCloudSceneSunIndex)다.
+    rocks::uint32 shadowLight = 0;
+    // 대기 run(44.5d절 VC4b5)의 GPU sky view LUT·AP 볼륨(RGBA16Float — 렌더러 출력)과 읽었는가,
+    // 장면 대기 값, 렌더러 view의 대기 값이다.
+    bool skyPresent = false;
+    rocks::Array<rocks::uint8> skyViewLut;
+    rocks::Array<rocks::uint8> skyAerialPerspective;
+    rocks::render::RenderSkyAtmosphereDesc skyAtmosphere;
+    rocks::render::SkyAtmosphereViewData skyView;
+    // sky light capture run(44.5d절 VC4b5b)의 convolved cube mip 0(RGBA16Float 6면 — 구름 없는 첫
+    // 프레임, 구름을 넣은 마지막 프레임)과 cube 크기다.
+    rocks::Array<rocks::uint8> skyCaptureClear;
+    rocks::Array<rocks::uint8> skyCaptureClouded;
+    rocks::uint32 skyCaptureSize = 0;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
@@ -268,6 +303,22 @@ void CheckVolumetricCloudSurfaceScene(
 // 속 물 픽셀이 끔 run보다 어둡고 더 밝은 픽셀이 없다. allocator는 맵 texel 변환에 쓴다.
 void CheckVolumetricCloudVertexScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudVertexSceneRunCount],
+    rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
+
+// run의 최종 맵(RGBA16Float readback)을 CPU texel로 바꾼다(행 우선 shadowMapSize). 맵이 없거나
+// 크기가 틀리거나 할당에 실패하면 거짓이다.
+bool VolumetricCloudSceneMapTexels(
+    const VolumetricCloudSceneReadback& run,
+    rocks::Array<rocks::render::VolumetricCloudShadowTexel>& texels) noexcept;
+
+// 장면 CS 대기 run을 대조한다(44.5d절 VC4b5): (1) 각 run이 해의 대기 광원 번호로 구름 그림자 맵을
+// 만들고 대기 LUT를 읽어 온다, (2) 대기 안 run 둘의 GPU sky view LUT·AP 볼륨이 readback 맵을
+// 표본하는 CPU 구름 그림자 콜백(saturate(lerp(1, T, 대기 강도)))으로 만든 CPU LUT와 같다(장면 E
+// 허용), (3) 모든 픽셀이 같은 콜백의 CPU 하늘 값 × preExposure와 같다(안개 허용 — 대기 밖 run은
+// 하늘 PS 직접 ray march), (4) 비공허: 콜백 없는 CPU 값과 허용보다 다른 채널이 있다(대기 안 run은
+// sky view LUT, 대기 밖 run은 픽셀). allocator는 CPU LUT·맵 texel에 쓴다.
+void CheckVolumetricCloudSkyScene(
+    const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSkySceneRunCount],
     rocks::Allocator& allocator, VolumetricCloudSceneCheck check) noexcept;
 
 } // namespace sandbox

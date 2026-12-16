@@ -163,4 +163,27 @@ ROCKS_RENDERER_API double SampleVolumetricCloudShadow(Span<const VolumetricCloud
                                                       double farDepthKm, const Vec3d& position,
                                                       double* opticalDepth) noexcept;
 
+// GPU 하드웨어 bilinear의 정밀도다(44.5d절 VC4b5): subtexel 가중 정밀도(texel — D3D 하한 8비트)다.
+// 그리고 RGBA16Float 맵을 보간한 결과는 fp16으로 돌아온다(D3D12 NVIDIA에서 확인 — 앞 깊이가 약
+// 300 km면 0.25 km 간격이라 층 안 표본의 광학 깊이가 0.25까지 흔들린다).
+inline constexpr double VolumetricCloudShadowFilterSubtexel = 1.0 / 256.0;
+
+// 하드웨어 정밀도 범위의 어느 끝인가다: Lower는 가장 작은 투과율, Upper는 가장 큰 투과율이다.
+enum class VolumetricCloudShadowBound : uint8 {
+    Lower,
+    Upper
+};
+
+// 맵 표본 투과율의 하드웨어 정밀도 범위 한 끝이다(44.5d절 VC4b5 — CPU 참조를 GPU 결과와 견줄 때
+// 쓴다). 표본 위치 그대로와 texel 좌표로 (±VolumetricCloudShadowFilterSubtexel, ±같은 값) 흔든 넷,
+// 모두 다섯 곳에서 보간한 세 칸을 fp16 이웃으로 반올림한다. Lower는 투과율이 낮아지는 쪽(앞 깊이
+// 내림, 평균 소멸·최대 광학 깊이 올림), Upper는 그 반대쪽으로 반올림하고 다섯 가운데 가장 작은
+// (Lower)·큰(Upper) 투과율을 돌려준다. 같은 인자의 SampleVolumetricCloudShadow 값은 두 끝 사이다.
+// 맵 크기가 틀리면 1이다. 예: lower = SampleVolumetricCloudShadowBound(texels, size, toClip, far,
+// position, VolumetricCloudShadowBound::Lower).
+ROCKS_RENDERER_API double
+SampleVolumetricCloudShadowBound(Span<const VolumetricCloudShadowTexel> texels, const IntVec2& size,
+                                 const Mat4d& worldToLightClip, double farDepthKm,
+                                 const Vec3d& position, VolumetricCloudShadowBound bound) noexcept;
+
 } // namespace rocks::render

@@ -86,6 +86,7 @@ struct MenuBench {
     SharedPtr<Button> editor;
     uint32 saved = 0;
     uint32 recent = 0;
+    uint32 subMenuExecuted = 0;
     bool enabled = false;
     bool checked = true;
     // 참이면 File 메뉴 끝에 위젯 칸(Find — 초점 받는 단추)을 더한다.
@@ -145,11 +146,18 @@ struct MenuBench {
                                                       [this]() noexcept { ++recent; })});
                                     return Result<void>::Success();
                                 }));
-                menu.AddSubMenu(Text::FromValue("Other"),
-                                MenuFill::CreateLambda([](MenuBuilder& sub) noexcept {
-                                    sub.AddEntry(Text::FromValue("Item"), {});
-                                    return Result<void>::Success();
-                                }));
+                // action을 받는 하위 메뉴 행이다(라디오·툴팁 — execute는 부르지 않는다).
+                menu.AddSubMenu(
+                    Text::FromValue("Other"), MenuFill::CreateLambda([](MenuBuilder& sub) noexcept {
+                        sub.AddEntry(Text::FromValue("Item"), {});
+                        return Result<void>::Success();
+                    }),
+                    {.execute =
+                         Delegate<void()>::CreateLambda([this]() noexcept { ++subMenuExecuted; }),
+                     .isChecked =
+                         Delegate<bool()>::CreateLambda([this]() noexcept { return checked; }),
+                     .check = MenuCheckKind::Radio,
+                     .toolTip = Text::FromValue("Other things")});
                 menu.BeginSection(Text::FromValue("Section"));
                 menu.AddEntry(Text::FromValue("Toggle"),
                               {.isChecked = Delegate<bool()>::CreateLambda(
@@ -301,6 +309,15 @@ TEST(ToolElements_MenuBuilderLaysOutEntriesSeparatorsAndSections) {
     // 아이콘과 설명 툴팁이 항목에 붙는다.
     CHECK(RowAt(*panel, 0)->Icon() == SaveIcon && RowAt(*panel, 0)->HasToolTip());
     CHECK(!RowAt(*panel, 3)->HasToolTip());
+    // action을 받은 하위 메뉴 행은 라디오 체크·툴팁을 보이고, 누르면 열기만 한다(UE AddSubMenu
+    // FUIAction — execute는 부르지 않는다).
+    MenuRow* other = RowAt(*panel, 4);
+    CHECK(other->HasSubMenu() && other->CheckKind() == MenuCheckKind::Radio && other->IsChecked() &&
+          other->HasToolTip());
+    CHECK(RowAt(*panel, 3)->CheckKind() == MenuCheckKind::None);
+    other->Invoke();
+    REQUIRE(bench.Frame());
+    CHECK(other->IsOpen() && bench.subMenuExecuted == 0);
     // 단축키 없는 항목은 단축키 칸이 없다("None"을 쓰지 않는다 — 빈 단축키 글자는
     // UiFramework_KeyChordTextEmptyAndInvalidChords).
     CHECK(RowAt(*panel, 3)->ChildCount() == 1);

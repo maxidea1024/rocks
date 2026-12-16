@@ -171,7 +171,7 @@ void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
                        bool advancing) noexcept {
     cloth.meshScale = frame.meshScale;
     cloth.maxDistanceScale = frame.maxDistanceScale;
-    const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
+    const ClothWeightedValue& tetherScale = cloth.config.tetherScale;
     const bool dirty = !cloth.tetherScaleConfirmed ||
                        !ClothSameScaleValue(cloth.confirmedTetherScale.low, tetherScale.low) ||
                        !ClothSameScaleValue(cloth.confirmedTetherScale.high, tetherScale.high);
@@ -259,7 +259,8 @@ Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const
 
 Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth,
                                 ClothSolverLod& lod, float dt, uint32 iterationCount) noexcept {
-    const ClothConfig& config = cloth.data->config;
+    // 13.6.1절: 값은 실행 중 설정이다. 구속·힘의 있음은 만들 때(데이터 설정) 정했다.
+    const ClothConfig& config = cloth.config;
     const uint32 begin = lod.offset;
     const uint32 end = lod.offset + lod.count;
 
@@ -422,7 +423,8 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
             ApplyMaxDistance(state, lod, cloth.meshScale * cloth.maxDistanceScale);
         }
 
-        if (lod.backstop.enabled) {
+        // 13.6.3절: backstop map이 있고 실행 중 켜기가 참일 때만 건다(UE SetEnabled).
+        if (lod.backstop.enabled && cloth.backstopEnabled) {
             ApplyBackstop(state, lod, cloth.meshScale);
         }
 

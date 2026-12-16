@@ -39,8 +39,10 @@
 
 namespace rocks {
 
+class ClothSimulationInteractor;
 class SkeletalMeshClothInstance;
 struct ClothEnvironmentBody;
+struct ClothSimulationUpdate;
 struct SkeletalMeshClothSources;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
@@ -491,6 +493,26 @@ public:
         return clothInstance_.Get() != nullptr;
     }
 
+    // 천 시뮬레이션 interactor다(UE GetClothingSimulationInteractor — Docs/Design/ClothSimulation
+    // 13.6.8절, 게임 스레드). 천 인스턴스가 없으면 null이다. clothingDataName이 있으면 그 이름
+    // 천(ClothingData::name)이 인스턴스에 있을 때만 interactor이고 아니면 null이다. 쌓은 명령은
+    // 다음 천 진행 전 동기화(진행하는 LOD일 때)에서 한다.
+    //
+    // 사용 예(망토 천만 바람을 세게 — capeName은 천 데이터 이름 Name이다):
+    //   if (ClothSimulationInteractor* simulation = mesh.GetClothingSimulationInteractor()) {
+    //       if (ClothInteractor* cape = simulation->GetClothingInteractor(capeName)) {
+    //           if (auto set = cape->SetAerodynamics(0.07f, 0.035f, Vec3d(800.0, 0.0, 0.0)); !set)
+    //           {
+    //               ...  // 유한하지 않은 값
+    //           }
+    //       }
+    //   }
+    //
+    // 수명: 포인터는 천 인스턴스를 지울 때(RecreateClothingActors·ReleaseAllClothingResources·메시
+    // 교체·등록 해제)까지 유효하다.
+    ClothSimulationInteractor*
+    GetClothingSimulationInteractor(Name clothingDataName = Name()) noexcept;
+
     // 지금 천 결과다(메시 천 데이터 번호 순 — UE GetCurrentClothingData_GameThread, 13.3.8절).
     // 결과가 없는 천은 positions가 빈다. waitForParallelClothTask와 CVar
     // physics.cloth.wait_for_task가 모두 꺼져 있으면 Warning을 내고 waitForParallelClothTask를
@@ -513,6 +535,40 @@ public:
     //   Vec3 position;
     //   mesh.GetClothSimulatedPosition(0, vertex, position);
     void WaitForExistingParallelClothSimulation() noexcept;
+
+    // --- leader pose 천·렌더 값(Docs/Design/ClothSimulation 13.5절 — CX7d) ---
+
+    // 천을 leader pose 컴포넌트의 천에 묶는다(UE BindClothToLeaderPoseComponent). leader가
+    // SkeletalMeshComponent이고 메시 에셋이 같고 둘 다 천 인스턴스가 있을 때만 묶는다: 자기 천
+    // 진행을 끄고(SetDisableClothSimulation(true)) 렌더 값은 leader 결과를 쓴다. 조건이 안 맞으면
+    // 아무것도 하지 않는다(진단 없음 — UE와 같다).
+    //
+    // 사용 예(같은 천 옷을 입은 겹침 메시가 몸 메시의 천을 그대로 따라가게):
+    //   follower.SetLeaderPoseComponent(body);
+    //   follower.BindClothToLeaderPoseComponent();
+    void BindClothToLeaderPoseComponent() noexcept;
+    // 묶음을 푼다(UE UnbindClothFromLeaderPoseComponent). leader가 SkeletalMeshComponent이고 묶여
+    // 있을 때만 한다: 천 인스턴스가 있으면 천 진행을 다시 켜고 묶음을 지운다.
+    // restoreSimulationSpace는 UE 5.8처럼 받기만 한다(읽지 않는다).
+    void UnbindClothFromLeaderPoseComponent(bool restoreSimulationSpace = true) noexcept;
+    // 천이 leader에 묶여 있는지다(UE IsClothBoundToLeaderComponent). leader를 떼거나 바꿔도
+    // 그대로다.
+    bool IsClothBoundToLeaderComponent() const noexcept {
+        return bindClothToLeader_;
+    }
+
+    // 렌더에 넘길 천 값을 out에 채운다(UE GetUpdateClothSimulationData_AnyThread — 13.5.4절, 게임
+    // 스레드). 묶인 follower는 leader 결과·자기 섞기 무게, 묶이지 않고 진행이 켜진 컴포넌트는 자기
+    // 결과·섞기 무게다. 그 밖이거나 결과가 없으면 results가 비고 blendWeight는 0이다.
+    // componentToWorld는 늘 컴포넌트 → 월드(scale 포함)다. out의 이전 내용은 지운다.
+    // 오류: 할당 실패(OutOfMemory — results를 비우고 blendWeight 0).
+    //
+    // 사용 예:
+    //   ClothSimulationUpdate update(allocator);
+    //   if (auto filled = mesh.GetUpdateClothSimulationData(update); !filled) {
+    //       return filled.Error();
+    //   }
+    Result<void> GetUpdateClothSimulationData(ClothSimulationUpdate& out) noexcept;
 
     // --- 천 충돌 원천(Docs/Design/ClothSimulation 13.4.3절) ---
 
@@ -1714,6 +1770,8 @@ private:
     ROCKS_NATIVE() ClothTeleportMode clothTeleportMode_ = ClothTeleportMode::None;
     ROCKS_NATIVE() Mat4d prevRootBoneMatrix_ = Mat4d::Identity();
     ROCKS_NATIVE() bool clothingSimulationSuspended_ = false;
+    // 천이 leader에 묶여 있는지다(UE bBindClothToLeaderComponent — 13.5.1절, 저장하지 않는다).
+    ROCKS_NATIVE() bool bindClothToLeader_ = false;
     // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
     ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
     ROCKS_NATIVE() Array<ClothSimResult> clothData_;

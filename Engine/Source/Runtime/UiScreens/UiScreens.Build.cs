@@ -5,5 +5,5 @@ public sealed class UiScreens : EngineModuleRules
 {
     protected override string ModuleName => "UiScreens";
 
-    protected override string[] PublicDependencies => ["UiWidget", "Input"];
+    protected override string[] PublicDependencies => ["UiWidget", "Input", "InputActions"];
 }

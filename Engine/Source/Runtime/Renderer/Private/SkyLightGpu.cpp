@@ -9,6 +9,7 @@
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/SkyLight.h>
+#include <Renderer/VolumetricCloudGpu.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -41,6 +42,9 @@ constexpr shader::ShaderTypeName SkyLightTypes[SkyLightShaders::Count] = {
     SkyIrradianceComputeType, ReflectionCaptureFaceComputeType, ReflectionCaptureCopyComputeType,
     SkyCubemapCopyComputeType};
 
+// capture CS가 읽는 구름 그림자 표본 buffer의 binding 자리(44.5d절 VC4b5b)다.
+constexpr uint32 SkyCaptureCloudShadowSamplingSlot = 0;
+
 // CS마다 쓰기 대상 이름이다.
 constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
     SkyCaptureTargetName, SkyCubeTargetName, SkyCubeTargetName,   SkyIrradianceTargetName,
@@ -49,6 +53,9 @@ constexpr const char* SkyLightTargets[SkyLightShaders::Count] = {
 graphics::PipelineBindingNames SkyLightBindingNames(uint32 index) noexcept {
     graphics::PipelineBindingNames names;
     names.writableTextures[0] = SkyLightTargets[index];
+    if (index == SkyCaptureIndex) {
+        names.bufferViews[SkyCaptureCloudShadowSamplingSlot] = "cloudShadowSamplingData";
+    }
 
     return names;
 }
@@ -329,6 +336,14 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
         return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.cloudShadow.maps[0].IsNull() || inputs.cloudShadow.maps[1].IsNull() ||
+        inputs.cloudShadow.sampling.IsNull()) {
+        Log::Error(LogRenderer, "Renderer sky light capture needs both cloud shadow maps (black "
+                                "when absent) and the cloud shadow sampling buffer; the sky light "
+                                "is not captured");
+        return Result<GraphTexture>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto pipeline = SkyLightPipeline(cache, shaders, opened, SkyCaptureIndex, "capture");
     if (!pipeline) {
         return Result<GraphTexture>::Failure(pipeline.Error());
@@ -365,7 +380,12 @@ Result<GraphTexture> AddSkyCapturePass(RenderGraph& graph, PipelineCache& cache,
     parameters->multiScatteringLut.texture = multiScattering;
     parameters->skyDistantLightLut.texture = distantSkyLight;
     parameters->captureTarget.view = write.Value();
+    FillCloudShadowMapResources(inputs.cloudShadow.maps, parameters->cloudShadowMaps);
+    parameters->cloudShadowSamplingData.view = inputs.cloudShadow.sampling;
     GraphPassAccesses accesses(graph);
+    AddCloudShadowMapAccesses(inputs.cloudShadow.maps, graphics::ResourceAccess::SrvCompute,
+                              accesses);
+    accesses.BufferView(inputs.cloudShadow.sampling, graphics::ResourceAccess::SrvCompute);
     accesses.Texture(transmittance, graphics::ResourceAccess::SrvCompute);
     if (!(multiScattering == transmittance)) {
         accesses.Texture(multiScattering, graphics::ResourceAccess::SrvCompute);

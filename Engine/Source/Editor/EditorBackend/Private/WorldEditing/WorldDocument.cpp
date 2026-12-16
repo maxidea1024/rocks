@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/WorldEditing/WorldSettingsActorCheck.h>
 #include <Meta/TypeSchema.h>
 #include <World/Actor.generated.h>
 
@@ -220,6 +221,20 @@ bool WorldDocument::Contains(ObjectHandle object) const noexcept {
 
     // Actor·Component가 아닌 World Registry 객체(하위 객체)다.
     return true;
+}
+
+bool WorldDocument::IsSelectable(ObjectHandle object) const noexcept {
+    // 판정 오류는 고르지 않는다(41장 41.5절 1 — "아님"으로 바꾸지 않는다).
+    auto settings = IsWorldSettingsActor(world_, object);
+    if (!settings) {
+        Log::Warning(LogEditorBackend,
+                     "The selection could not check whether an object is a level's world "
+                     "settings ({Error})",
+                     ErrorCodeName(settings.Error()));
+        return false;
+    }
+
+    return !settings.Value();
 }
 
 Result<void> WorldDocument::CheckSelectionEntry() const noexcept {
