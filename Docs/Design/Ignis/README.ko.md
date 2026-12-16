@@ -1,0 +1,29 @@
+# Ignis — 정적 조명 베이커 상세 설계
+
+기준일: 2026-12-16 · 개정 2 · 상태: **설계(리뷰 반영)**
+
+Ignis는 Rocks의 정적 조명 베이커다(이름: 사용자 결정 2026-12-16). UE 5.8.4의 CPU Lightmass와 GPU Lightmass가 하는 일을 한 기능 안의 CPU·GPU 두 백엔드로 제공한다. 이 문서는 [전체 구현 계획](../EngineImplementationPlan.ko.md) 14.10절이 요구한 "bake 스펙"이다. 렌더러 RS7e(`StaticLighting::Baked` 표본 — [RS7 설계](../Renderer/30-RS7Design.ko.md))가 이 문서를 기다린다.
+
+근거 문서:
+
+- 계획 14.3절(GI 두 축)·14.4절(`RayScene`)·14.10절(라이트맵·프로브, LT01–LT06).
+- [렌더러](../Renderer/12-GlobalIllumination.ko.md) 12.1절, [엔진 셰이더](../EngineShaders/04-Areas/04.14-StaticLighting.ko.md) A14, [머티리얼](../MaterialSystem/README.ko.md) 6장 IR·19.12절, [진행 보고](../ProgressReporting/README.ko.md), [레벨 패키지](../LevelPackage/README.ko.md).
+- UE 5.8.4 원본(로컬 클론, commit `f45729c0b6f0`). 경로 약어는 1.6절.
+
+| 장 | 내용 |
+| --- | --- |
+| [1. 범위·목표·이름](01-ScopeTerms.ko.md) | 완료 흐름, 들이는 것·미루는 것, 이름 대응, 용어, UE 경로 약어 |
+| [2. UE 5.8 조사](02-UnrealSurvey.ko.md) | CPU Lightmass, GPU Lightmass, 머티리얼 내보내기, 런타임 데이터·저장, 라이트맵 UV |
+| [3. 구조](03-Architecture.ko.md) | 흐름, 모듈 배치, 백엔드 interface, 작업 단위, 결정성, 프로세스 경계, 메모리 |
+| [4. 입력 고정(`BakeScene`)](04-BakeScene.ko.md) | 포함 규칙(Mobility), 광원·하늘·볼륨, 설정, 파일 형식, revision, 검사 |
+| [5. 라이트맵 배치](05-LightmapLayout.ko.md) | 라이트맵 UV 생성, 해상도, texel 밀도 표시, 검사기 |
+| [6. 머티리얼 굽기](06-BakeMaterial.ko.md) | 표면 데이터, 평가 공간, CPU 평가기, 연산별 상태, blend mode |
+| [7. 추정식](07-Integrator.ko.md) | 출력 항, 표본점, 표본열, 경로 추정, 정적 그림자, 누적, 품질 |
+| [8. CPU·GPU 백엔드](08-Backends.ko.md) | 공유 정의, 광선 규칙, Embree, Graphics RT 최소 API, 커널, 선택 조건 |
+| [9. 출력 데이터](09-OutputData.ko.md) | 방향성 라이트맵, 정적 그림자 mask, 하늘 가림, 볼륨 라이트맵, `LevelLightingData`, 쿠킹·스트리밍 |
+| [10. 후처리](10-PostProcess.ko.md) | 무효 texel, seam(맞추지 않음), denoise, 여백·인코딩·mip·dilation·압축, 볼륨 |
+| [11. 런타임 계약](11-RuntimeContract.ko.md) | 렌더러 RS7e 입력, 정책 선택, 상수, 이중 가산, invalidation |
+| [12. 작업 흐름](12-Workflow.ko.md) | 에디터, headless, 중단·재개, 원자 게시, stale·영향 범위, 시각화, 진행 중 미리보기 |
+| [13. 검증](13-Verification.ko.md) | LT 대응, 단위·해석 장면, CPU↔GPU 대조, 런타임 대조 |
+| [14. 단계·선행·다른 문서 개정](14-Stages.ko.md) | 선행 WS(WorldSettings)·IG-RT, 다른 문서 개정, 외부 라이브러리, 단계 IG1–IG12 |
+| [15. 결정·UE와 다른 점·개정 기록](15-Decisions.ko.md) | 결정 IGD1–, UE와 다른 점, 개정 이력, 리뷰 |

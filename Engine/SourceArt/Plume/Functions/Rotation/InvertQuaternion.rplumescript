@@ -1,0 +1,138 @@
+// InvertQuaternion: rotation library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b2).
+// Asset id 462f5660-0bac-4863-98f1-bb17db3922ff.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "7e955c6a-d343-4b73-a7f5-cc44ae8eb4c4",
+    "properties": {
+      "version.major": 1,
+      "libraryVisibility": "Library",
+      "category": "Rotations",
+      "keywords": "Reverse Quaternion Invserse Counter",
+      "description": "Returns the opposite rotation of a quaternion (its conjugate).",
+      "moduleUsageMask": 1,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "c57cc847-2bd1-4d4a-800a-86a46ae4e086",
+    "graphs": [
+      {
+        "id": "c57cc847-2bd1-4d4a-800a-86a46ae4e086",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "1a867116-6fe4-4dd1-865f-bbfd9771e043",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Quat A",
+                "type": "quat",
+                "defaultValue": "AAAAAAAAAAAAAAAAAACAPw==",
+                "callSortPriority": 1,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "6150ff5b-3dc2-4ec5-974b-ce720ba90120",
+            "type": "Plume.Op",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOpNodeProperties",
+              "value": {
+                "addedInputs": [],
+                "op": "Numeric::Mul",
+                "pinTypes": [
+                  {
+                    "name": "B",
+                    "type": "vec4",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "B": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AACAPwAAgD8AAIA/AACAvw=="
+                }
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "10bb598f-a095-4566-98c7-7856b7c9905a",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Quaternion",
+                    "type": "quat",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "1a867116-6fe4-4dd1-865f-bbfd9771e043",
+              "Output"
+            ],
+            "to": [
+              "6150ff5b-3dc2-4ec5-974b-ce720ba90120",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "6150ff5b-3dc2-4ec5-974b-ce720ba90120",
+              "Result"
+            ],
+            "to": [
+              "10bb598f-a095-4566-98c7-7856b7c9905a",
+              "Quaternion"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

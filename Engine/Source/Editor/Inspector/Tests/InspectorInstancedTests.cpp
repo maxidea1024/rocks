@@ -1,7 +1,10 @@
 #include "InspectorTestFixture.h"
+#include "../Private/InspectorFieldLookup.h"
 
 #include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/MetadataTextId.h>
 #include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
@@ -133,6 +136,32 @@ TEST(InspectorInstanced_FieldRows) {
     CHECK(Describe(source, range).persistId ==
           StringView("CommandShapeProbeComponent/Shapes/payload/range"));
     CHECK(source.MemberKey(payload, "range") == range);
+    // 담긴 파생 struct의 상속 멤버 이름은 기반 struct 선언 id다(Docs/Design/Localization 6.2절
+    // LZ5a3b1 — 수집기와 같은 id).
+    {
+        auto baseType =
+            fixture.types.AcquireValueType(GeneratedType<CommandShapeBase>::Id(), TypeKind::Struct);
+        auto derivedType = fixture.types.AcquireValueType(derived, TypeKind::Struct);
+        REQUIRE(baseType.IsOk() && derivedType.IsOk());
+        const usize powerIndex = editor::FindFieldByToolName(baseType.Value().Schema(), "power");
+        const usize rangeIndex = editor::FindFieldByToolName(derivedType.Value().Schema(), "range");
+        REQUIRE(powerIndex != TypeLease::NoField && rangeIndex != TypeLease::NoField);
+        const CatalogEntry entries[] = {
+            {MetadataTextId(GeneratedType<CommandShapeBase>::Id(),
+                            baseType.Value().Schema().fields[powerIndex].id,
+                            MetadataTextKind::FieldDisplayName),
+             CodeTextSourceRevision("Power"), "Kraft"},
+            {MetadataTextId(derived, derivedType.Value().Schema().fields[rangeIndex].id,
+                            MetadataTextKind::FieldDisplayName),
+             CodeTextSourceRevision("Range"), "Reichweite"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(
+            ShownText(Describe(source, power).displayName.text, german, fixture.allocator).View() ==
+            StringView("Kraft"));
+        CHECK(
+            ShownText(Describe(source, range).displayName.text, german, fixture.allocator).View() ==
+            StringView("Reichweite"));
+    }
     REQUIRE(source.Handle(power).Read(read).IsOk());
     CHECK(read.signedInteger == DefaultPower);
 

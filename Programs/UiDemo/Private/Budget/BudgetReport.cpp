@@ -156,6 +156,37 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
     (void)writer.UInt64(result.paintingElements);
     (void)writer.Key("expectedPaintingElements");
     (void)writer.UInt64(result.expectedPaintingElements);
+    (void)writer.Key("warmupFrames");
+    (void)writer.UInt64(result.warmupFrames);
+    // 다른 프로세스 부하는 읽지 못한 플랫폼이면 null이다(50.6절 UB3c).
+    (void)writer.Key("otherCpuLoad");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoad);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadPeak");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoadPeak);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadIntervals");
+    if (result.cpuLoadKnown) {
+        (void)writer.UInt64(result.otherCpuLoadIntervals);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadWindowMs");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoadWindowMilliseconds);
+    } else {
+        (void)writer.Null();
+    }
+
     WriteBudgetPercentiles(writer, "gameUi", result.gameUi);
     WriteBudgetPercentiles(writer, "modelUpdate", result.modelUpdate);
     (void)writer.Key("stages");
@@ -273,6 +304,16 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
                   result.laneResidual.p95, result.gpuBusy.p50, result.gpuBusy.p95,
                   result.gpuBusy.maximum, result.gpuSpan.p95, result.recordingsPerFrame,
                   result.timestampInvalid);
+        if (result.cpuLoadKnown) {
+            Log::Info(LogUiDemo,
+                      "Budget {Scene}/{Case}: other processes used {Load:.3f} of the machine CPU "
+                      "time (peak interval {Peak:.3f} of {Intervals} full intervals in "
+                      "{Window:.0f} ms, {Warmup} warm-up frames)",
+                      info.scene, result.name, result.otherCpuLoad, result.otherCpuLoadPeak,
+                      result.otherCpuLoadIntervals, result.otherCpuLoadWindowMilliseconds,
+                      result.warmupFrames);
+        }
+
         for (usize index = 0; index < result.gpuPassCount; ++index) {
             Log::Info(LogUiDemo, "Budget {Scene}/{Case}: GPU pass {Pass} p95 {P95:.3f} ms",
                       info.scene, result.name, result.gpuPasses[index].name,

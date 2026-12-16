@@ -16,11 +16,17 @@ public sealed class RocksStrataProgram : ModuleRules
             Kind = NativeModuleKind.Executable,
             Sources = context.Sources("Programs/RocksStrata/Private"),
             PublicDependencies = ["Launch", "Localization", "TextCatalog", "EditorShellApi", "UiWindowHost", "ModuleLoader", "Graphics", "SplashScreen", "HostConfig", "Progress",
-                .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
+                "LocalizationTools", "ObjectRuntime", .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>())],
             // Progress: the host starts the progress hub before the splash and stops it after the shell (section 28 STD98).
+            // LocalizationTools and ObjectRuntime: the command mode `--run=text-sync` starts every reflection module with a type registrar attached
+            // and runs the text-sync command (section 40.14 TS1).
             // Graphics backends are picked at run time through the backend registry (Docs/Design/RocksStrata section 16.12, --graphics=).
             // Feature modules register their panels as shell extensions (section 22, StrataFeatureModules in Main.cpp).
-            DynamicModules = ["EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics"]
+            // The engine runtime reflection modules after VulkanGraphics are carried like UE's editor carries the engine runtime modules: the host
+            // starts them after the shell and before the feature modules (StrataRuntimeModules in Main.cpp), and the command mode registers their
+            // types (section 40.14 item 7).
+            DynamicModules = ["EditorFramework", "AssetBrowser", "LevelEditor", "Inspector", "SettingsEditor", "GraphView", "D3D11Graphics", "D3D12Graphics", "VulkanGraphics",
+                "Ai", "EngineAudio", "Plume", "PlumeSchema", "ScriptRuntime", "ScriptWorld", "Terrain", "UiScreens", "UiWidget", "UiWorld", "WorldIntegration"]
         };
     }
 }

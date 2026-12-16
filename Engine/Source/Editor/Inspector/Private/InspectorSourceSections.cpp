@@ -127,11 +127,12 @@ Result<void> InspectorSource::ResolveSections(const InspectorLayoutBuilder& layo
                 continue;
             }
 
-            // 행 이름은 Loc 원문이다(행 표시 이름은 아직 글자 — 격자 행 이름 현지화 때 함께
-            // 바뀐다, Docs/Design/Localization LZ2d). 원문은 정적 저장소라 view가 남는다.
+            // 행 이름은 Loc Text이고(표시 — Docs/Design/Localization 6.2절 LZ5a3b1) 원문은 묶음
+            // 찾기·Transaction 제목이 쓴다(정적 저장소라 view가 남는다).
             if (auto pushed =
                     rows.TryPushBack(InspectorBuildSectionRow{.member = static_cast<uint32>(member),
                                                               .name = row.name.Source(),
+                                                              .text = Text(row.name),
                                                               .keepsRatio = row.keepsRatio});
                 !pushed) {
                 return pushed;
