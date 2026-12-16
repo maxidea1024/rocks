@@ -163,13 +163,14 @@ public:
     }
 
 private:
-    friend Result<PreparedLevel> PrepareLevelBody(Allocator&, World&, WorldBodyStage&,
-                                                  LevelAdoptOptions&&, LevelBodyAdoptChecks,
-                                                  LevelBodyLoaded) noexcept;
-    friend Result<LevelAdoption> AdoptPreparedLevel(World&, PreparedLevel&&) noexcept;
-    friend Result<LevelAdoption> AdoptLevelBody(Allocator&, World&, WorldBodyStage&,
-                                                LevelAdoptOptions&&, LevelBodyAdoptChecks,
-                                                LevelBodyLoaded) noexcept;
+    friend ROCKS_LEVELASSETS_API Result<PreparedLevel>
+    PrepareLevelBody(Allocator&, World&, WorldBodyStage&, LevelAdoptOptions&&, LevelBodyAdoptChecks,
+                     LevelBodyLoaded) noexcept;
+    friend ROCKS_LEVELASSETS_API Result<LevelAdoption> AdoptPreparedLevel(World&,
+                                                                          PreparedLevel&&) noexcept;
+    friend ROCKS_LEVELASSETS_API Result<LevelAdoption>
+    AdoptLevelBody(Allocator&, World&, WorldBodyStage&, LevelAdoptOptions&&, LevelBodyAdoptChecks,
+                   LevelBodyLoaded) noexcept;
     friend class LevelLoader;
 
     // 자기 Level이 World의 주 예약이면 푼다(편입하지 않고 놓을 때).
