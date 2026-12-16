@@ -89,6 +89,21 @@ internal static class ValueKindTableTests
                 !ValueKindTable.Has("InstancedStruct", ValueKindProperty.Container) &&
                 !ValueKindTable.Has("InstancedStruct", ValueKindProperty.WholeFieldValue),
                 "B9j InstancedStruct is a placed aggregate with an optional base and no Required");
+            Verify.That(ValueKindTable.Has("PropertyBag", ValueKindProperty.Field) &&
+                ValueKindTable.Has("PropertyBag", ValueKindProperty.StructMember) &&
+                ValueKindTable.Has("PropertyBag", ValueKindProperty.ArrayElement) &&
+                ValueKindTable.Has("PropertyBag", ValueKindProperty.StaticArrayElement) &&
+                ValueKindTable.Has("PropertyBag", ValueKindProperty.MapValue) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.HasTargetType) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.MapKey) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.SetElement) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.OptionalInner) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.InstancedStructContent) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.AcceptsRequired) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.RequiresTargetId) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.Container) &&
+                !ValueKindTable.Has("PropertyBag", ValueKindProperty.WholeFieldValue),
+                "B9n PropertyBag is a placed aggregate with no target type and no Required");
 
             Verify.That(ValueKindTable.Has("SoftObjectReference", ValueKindProperty.MapKey), "single property query");
             Verify.Throws<ArgumentException>(() => ValueKindTable.Has("SoftObjectReference", ValueKindProperty.MapKey | ValueKindProperty.AcceptsRequired));

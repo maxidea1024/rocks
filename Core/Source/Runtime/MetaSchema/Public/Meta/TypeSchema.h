@@ -217,7 +217,12 @@ enum class ValueKind : uint8 {
     // byte + 형태별 내용 — 비어 있음·Invariant·Localized만 저장한다). FieldValue로 통째 읽고 쓰며
     // (FieldValue::text — 읽기는 노드를 공유하는 Clone), 키·Set 원소·Optional 내부가 아니고
     // Required를 받지 않는다.
-    Text
+    Text,
+    // rocks::PropertyBag(Object/PropertyBag.h — 실행 중 서술 목록으로 모양이 정해지는 매개변수
+    // 묶음, 리플렉션 B9n — 같은 문서 28절, StateTree 2장), wire PropertyBag(형식 버전 + 서술 목록 +
+    // 값 Record, 원소·Map 값 자리는 u64 길이 + 같은 내용). value.type은 0이다(담긴 struct는 값마다
+    // 서술에서 정해진다). aggregate이고 자리는 InstancedStruct와 같다.
+    PropertyBag
 };
 
 // 정적 배열 필드(ValueKind::StaticArray)의 원소 수 N의 상한이다(리플렉션 B9g —
@@ -229,7 +234,7 @@ inline constexpr uint32 MaxStaticArrayElements = NumericLimits<uint16>::Max();
 // 붙이고, 이 식의 마지막 열거자와 성질 표의 행을 함께 고친다. 아래 static_assert가 성질 표와,
 // MetaCompiler 대조 헤더가 C# 표의 종류 수와 이 값을 비교한다. 근거는
 // Docs/Design/ReflectionExtensions.ko.md 1.3절이다.
-inline constexpr uint32 ValueKindCount = static_cast<uint32>(ValueKind::Text) + 1;
+inline constexpr uint32 ValueKindCount = static_cast<uint32>(ValueKind::PropertyBag) + 1;
 
 // 값 종류의 성질이다(종류 성질 표 — Docs/Design/ReflectionExtensions.ko.md 1.3절).
 // ValueKindProperties가 종류마다 이 비트의 OR를 돌려주고, 런타임의 등록 검증(TypeRegistry)·쓰기
@@ -264,7 +269,8 @@ inline constexpr uint32 ValueKindCount = static_cast<uint32>(ValueKind::Text) + 
 //   WholeFieldValue        — FieldValue로 통째 읽고 쓴다(아니면 aggregate — read·write가 없고 멤버·
 //                            원소 단위 경로 연산으로만 쓴다)
 // Optional 내부는 B9e, Map 키·값·Set 원소는 B9f2, Map 값의 ObjectReference(ObjectRefMap)는 B9f4,
-// 정적 배열 원소는 B9g, InstancedStruct 내용과 InstancedStruct의 자리는 B9j가 열었다.
+// 정적 배열 원소는 B9g, InstancedStruct 내용과 InstancedStruct의 자리는 B9j, PropertyBag의 자리는
+// B9n이 열었다.
 enum class ValueKindProperty : uint32 {
     None = 0,
     Field = 1u << 0,
@@ -398,6 +404,12 @@ constexpr ValueKindEntry ValueKindTableEntry(ValueKind kind) noexcept {
         // 아니고, 비어 있음이 이미 "없음"이라 Optional 내부도 Required도 아니다.
         return {true, placed | ValueKindBit(ValueKindProperty::MapValue) |
                           ValueKindBit(ValueKindProperty::WholeFieldValue)};
+    case ValueKind::PropertyBag:
+        // 서술 목록으로 모양이 정해지는 매개변수 묶음이다(리플렉션 B9n). 자리는 InstancedStruct와
+        // 같고(필드·멤버·Array·정적 배열 원소·Map 값) aggregate다(서술 바꾸기·멤버 경로). 대상
+        // 타입이 없다(value.type 0 — 담긴 struct는 서술 해시다). 키·Set 원소·Optional
+        // 내부·InstancedStruct 내용이 아니고 Required를 받지 않는다.
+        return {true, placed | ValueKindBit(ValueKindProperty::MapValue)};
     }
 
     return {};

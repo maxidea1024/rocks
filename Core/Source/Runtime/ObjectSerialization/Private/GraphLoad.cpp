@@ -258,6 +258,18 @@ public:
         return types_.AcquireValueType(type, TypeKind::Struct);
     }
 
+    // PropertyBag 값의 배치 struct다(리플렉션 B9n). TypeRegistry 배치 표가 생성 스레드면 없을 때
+    // 등록하고, 밖이면 등록된 배치만 연다(WrongThread — Docs/Design/ReflectionExtensions.ko.md
+    // 28.3절 스레드). 조회 몫 1 + 서술 수를 청구한다(서술마다 검사·해시 — 2단계는 조회하지 않는다).
+    Result<TypeLease> AcquirePropertyBagLayout(Span<const PropertyBagPropertyDesc> descs,
+                                               PropertyBagError* reason) noexcept override {
+        if (auto spent = Charge(1 + static_cast<uint64>(descs.Size())); !spent) {
+            return Result<TypeLease>::Failure(spent.Error());
+        }
+
+        return types_.PropertyBags().Acquire(descs, reason);
+    }
+
     // InstancedStruct 판정 하나를 노드의 기록에 더한다(리플렉션 B9j — 2단계가 같은 순서로 lease를
     // 값으로 옮긴다). 기록 메모리 몫(항목 byte)을 한 번 청구한다.
     Result<void> CollectInstancedStruct(TypeId stored, TypeLease type) noexcept override {

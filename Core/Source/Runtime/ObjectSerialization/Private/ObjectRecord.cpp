@@ -194,8 +194,32 @@ Result<RecordReader> OpenWalk(Allocator& allocator, Span<const uint8> record) no
                               {WalkLimits(record.Size()), WalkMaxFields});
 }
 
+// PropertyBag 값 내용(리플렉션 B9n — 버전 + 서술 + 배치 Record, 길이 prefix 없음)의 Record 범위다
+// (빈 묶음은 빈 범위). 형식이 맞지 않거나 버전이 다르면 CorruptData, 서술 수 상한을 넘으면
+// CapacityExceeded다. schema 없는 걷기가 InstancedStruct 내용처럼 그 Record로 내려간다.
+Result<Span<const uint8>> PropertyBagRecordOf(Span<const uint8> content) noexcept {
+    using Out = Result<Span<const uint8>>;
+    auto created = ArchiveReader::Create(content, WalkLimits(content.Size()));
+    if (!created) {
+        return Out::Failure(created.Error());
+    }
+
+    auto wire = ReadPropertyBagField(created.Value(), static_cast<uint32>(MaxPropertyBagProperties),
+                                     nullptr);
+    if (!wire) {
+        return Out::Failure(wire.Error() == ErrorCode::InvalidArgument ? ErrorCode::CorruptData
+                                                                       : wire.Error());
+    }
+
+    if (wire.Value().version != PropertyBagFormatVersion) {
+        return Out::Failure(ErrorCode::CorruptData);
+    }
+
+    return Out::Success(wire.Value().record);
+}
+
 // reader의 지금 위치부터 자리 값 하나를 읽고 그 byte 범위를 돌려준다(원본 안). Record·
-// InstancedStruct는 원소·Map 값 자리 배치(u64 길이 + 내용)이고 범위는 내용이다.
+// InstancedStruct·PropertyBag은 원소·Map 값 자리 배치(u64 길이 + 내용)이고 범위는 내용이다.
 Result<Span<const uint8>> SliceSlotValue(ArchiveReader& reader, Span<const uint8> source,
                                          uint32 wire) noexcept {
     using Out = Result<Span<const uint8>>;
@@ -247,7 +271,8 @@ Result<Span<const uint8>> SliceSlotValue(ArchiveReader& reader, Span<const uint8
         break;
     }
     case WireType::Record:
-    case WireType::InstancedStruct: {
+    case WireType::InstancedStruct:
+    case WireType::PropertyBag: {
         auto length = reader.ReadU64();
         if (!length) {
             return Out::Failure(length.Error());
@@ -328,6 +353,21 @@ Result<void> RewriteInstanced(GuidRewrite& state, Span<const uint8> content,
     return RewriteRecord(state, content, depth);
 }
 
+// 담긴 내용 하나다: PropertyBag(wire 19)은 묶음 Record, 그 밖은 InstancedStruct 내용이다.
+Result<void> RewriteContent(GuidRewrite& state, uint32 wire, Span<const uint8> content,
+                            uint32 depth) noexcept {
+    if (wire != Wire(WireType::PropertyBag)) {
+        return RewriteInstanced(state, content, depth);
+    }
+
+    auto record = PropertyBagRecordOf(content);
+    if (!record) {
+        return Result<void>::Failure(record.Error());
+    }
+
+    return RewriteInstanced(state, record.Value(), depth);
+}
+
 // 필드 값 하나 안의 Record를 찾아 내려간다(wire로 배치를 안다).
 Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> payload,
                           uint32 depth) noexcept {
@@ -335,7 +375,8 @@ Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> pay
     case WireType::Record:
         return RewriteRecord(state, payload, depth);
     case WireType::InstancedStruct:
-        return RewriteInstanced(state, payload, depth);
+    case WireType::PropertyBag:
+        return RewriteContent(state, wire, payload, depth);
     case WireType::RecordList:
     case WireType::Optional:
     case WireType::Map:
@@ -413,7 +454,8 @@ Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> pay
         }
 
         const bool record = valueWire.Value() == Wire(WireType::Record) ||
-                            valueWire.Value() == Wire(WireType::InstancedStruct);
+                            valueWire.Value() == Wire(WireType::InstancedStruct) ||
+                            valueWire.Value() == Wire(WireType::PropertyBag);
         if (!record) {
             return Result<void>::Success();
         }
@@ -429,7 +471,8 @@ Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> pay
                 return corrupt(value.Error());
             }
 
-            if (auto rewritten = RewriteInstanced(state, value.Value(), depth); !rewritten) {
+            if (auto rewritten = RewriteContent(state, valueWire.Value(), value.Value(), depth);
+                !rewritten) {
                 return rewritten;
             }
         }
@@ -443,7 +486,8 @@ Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> pay
             return corrupt(count.Error());
         }
 
-        if (elementWire.Value() != Wire(WireType::InstancedStruct)) {
+        if (elementWire.Value() != Wire(WireType::InstancedStruct) &&
+            elementWire.Value() != Wire(WireType::PropertyBag)) {
             return Result<void>::Success();
         }
 
@@ -453,7 +497,8 @@ Result<void> RewriteValue(GuidRewrite& state, uint32 wire, Span<const uint8> pay
                 return corrupt(element.Error());
             }
 
-            if (auto rewritten = RewriteInstanced(state, element.Value(), depth); !rewritten) {
+            if (auto rewritten = RewriteContent(state, elementWire.Value(), element.Value(), depth);
+                !rewritten) {
                 return rewritten;
             }
         }
@@ -736,6 +781,66 @@ Result<void> RewriteInstancedReferences(ReferenceRewrite& state, Span<const uint
     return walked;
 }
 
+// PropertyBag 값 내용(리플렉션 B9n — 버전 + 서술 + 배치 Record, 길이 prefix 없음)이다. 배치 ID는
+// 저장된 schema가 아니라 서술에서 다시 계산해 맞춰 보고(다르면 CorruptData), 배치는 decode
+// 1단계와 같이 배치 표 Acquire로 연다(생성 스레드면 없을 때 등록 — 결과가 그 배치를 쥔 값이 지금
+// 살아 있는지에 달리지 않는다). 서술 대상이 등록되지 않았거나 생성 스레드 밖에서 배치가 없으면
+// 풀 수 없는 자리로 세고, 서술 규칙 위반은 CorruptData다.
+Result<void> RewritePropertyBagReferences(ReferenceRewrite& state, Span<const uint8> content,
+                                          uint32 depth) noexcept {
+    auto created = ArchiveReader::Create(content, WalkLimits(content.Size()));
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    Array<PropertyBagWireDesc> stored(state.scratch);
+    auto wire = ReadPropertyBagField(created.Value(), static_cast<uint32>(MaxPropertyBagProperties),
+                                     &stored);
+    if (!wire) {
+        return Result<void>::Failure(WalkError(wire.Error()));
+    }
+
+    if (wire.Value().version != PropertyBagFormatVersion) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    if (wire.Value().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    Array<PropertyBagPropertyDesc> descs(state.scratch);
+    auto layoutId = detail::CopyPropertyBagWireDescs(state.scratch, stored.View(), descs);
+    if (!layoutId) {
+        return Result<void>::Failure(layoutId.Error());
+    }
+
+    if (!(layoutId.Value() == wire.Value().schema)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    // 배치 struct는 TypeRegistry 일반 조회에서 숨김이라 배치 표로 연다.
+    PropertyBagError reason = PropertyBagError::None;
+    auto lease = state.types.PropertyBags().Acquire(descs.View(), &reason);
+    if (!lease) {
+        const ErrorCode error = lease.Error();
+        if ((error == ErrorCode::NotFound && reason == PropertyBagError::TypeNotFound) ||
+            (error == ErrorCode::WrongThread && reason == PropertyBagError::LayoutNotRegistered)) {
+            ++state.result.unknownMembers;
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(
+            detail::PropertyBagDescriptorViolation(error) ? ErrorCode::CorruptData : error);
+    }
+
+    // 묶음 안 자리는 필드 경로로 다시 찾을 수 없다(배치가 값마다 다르다 — 경로 단계는 B9n3).
+    ++state.unaddressableDepth;
+    auto walked = RewriteSchemaRecord(state, WalkSchema{nullptr, lease.Value().Struct()},
+                                      wire.Value().record, depth);
+    --state.unaddressableDepth;
+    return walked;
+}
+
 // 이벤트 필드 바인딩 기록(RecordList — ReadRecordEventBindings 형식)의 대상 번호다.
 Result<void> RewriteBindingTargets(ReferenceRewrite& state, Span<const uint8> payload) noexcept {
     auto created = ArchiveReader::Create(payload, WalkLimits(payload.Size()));
@@ -787,7 +892,7 @@ Result<void> RewriteBindingTargets(ReferenceRewrite& state, Span<const uint8> pa
 }
 
 // 원소 kind(배열·정적 배열·Map 값 자리)의 값 하나다: 참조는 U32 자리, struct는 Record 내용,
-// InstancedStruct는 담긴 내용이다(그 밖은 참조가 없다).
+// InstancedStruct·PropertyBag은 담긴 내용이다(그 밖은 참조가 없다).
 Result<void> RewriteElement(ReferenceRewrite& state, ValueKind kind, StructView nested,
                             Span<const uint8> value, uint32 depth) noexcept {
     switch (kind) {
@@ -799,6 +904,8 @@ Result<void> RewriteElement(ReferenceRewrite& state, ValueKind kind, StructView 
         return RewriteStructRecord(state, nested, value, depth);
     case ValueKind::InstancedStruct:
         return RewriteInstancedReferences(state, value, depth);
+    case ValueKind::PropertyBag:
+        return RewritePropertyBagReferences(state, value, depth);
     default:
         return Result<void>::Success();
     }
@@ -807,7 +914,8 @@ Result<void> RewriteElement(ReferenceRewrite& state, ValueKind kind, StructView 
 // 원소 kind가 참조를 담을 수 있는지다.
 bool ElementMayReference(ValueKind kind) noexcept {
     return kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference ||
-           kind == ValueKind::Struct || kind == ValueKind::InstancedStruct;
+           kind == ValueKind::Struct || kind == ValueKind::InstancedStruct ||
+           kind == ValueKind::PropertyBag;
 }
 
 // 배열·정적 배열 필드 값이다(struct 원소는 RecordList, 그 밖은 ValueArray).
@@ -987,6 +1095,7 @@ Result<void> RewriteFieldReferences(ReferenceRewrite& state, const FieldSchema& 
     case ValueKind::WeakObjectReference:
     case ValueKind::Struct:
     case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
         return RewriteElement(state, field.value.kind, nested, payload, depth);
     case ValueKind::Array:
     case ValueKind::StaticArray:
@@ -1209,7 +1318,7 @@ Result<void> ScanWireSlots(WireScan& state, ArchiveReader& reader, Span<const ui
             return Result<void>::Failure(WalkError(value.Error()));
         }
 
-        // 자리 범위는 Record·InstancedStruct면 내용이라 필드 값 배치와 같다.
+        // 자리 범위는 Record·InstancedStruct·PropertyBag이면 내용이라 필드 값 배치와 같다.
         if (auto scanned = ScanWireValue(state, valueWire, value.Value(), depth); !scanned) {
             return scanned;
         }
@@ -1246,6 +1355,15 @@ Result<void> ScanWireValue(WireScan& state, uint32 wire, Span<const uint8> paylo
         return ScanWireRecord(state, payload, depth);
     case WireType::InstancedStruct:
         return payload.IsEmpty() ? Result<void>::Success() : ScanWireRecord(state, payload, depth);
+    case WireType::PropertyBag: {
+        auto record = PropertyBagRecordOf(payload);
+        if (!record) {
+            return Result<void>::Failure(record.Error());
+        }
+
+        return record.Value().IsEmpty() ? Result<void>::Success()
+                                        : ScanWireRecord(state, record.Value(), depth);
+    }
     case WireType::RecordList:
     case WireType::Optional:
     case WireType::Map:

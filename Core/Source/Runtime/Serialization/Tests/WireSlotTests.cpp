@@ -62,9 +62,9 @@ struct SlotRow {
 } // namespace
 
 TEST(WireSlot_ShapesFollowSlotTable) {
-    // 1.2절: ValueArray·Map 값은 단일 값 tag + InstancedStruct·Text(Map 값은 Record도), 키는 실수·
-    // InstancedStruct·Text를 빼고, Optional 내부는 참조·InstancedStruct·Text를 빼고 Record를
-    // 받는다.
+    // 1.2절: ValueArray·Map 값은 단일 값 tag + InstancedStruct·Text·PropertyBag(Map 값은 Record도),
+    // 키는 실수·InstancedStruct·Text·PropertyBag을 빼고, Optional 내부는 참조·InstancedStruct·Text·
+    // PropertyBag을 빼고 Record를 받는다.
     const SlotRow rows[] = {{Wire(WireType::Bool), 1, 1, 1, 1, true},
                             {Wire(WireType::U32), 4, 4, 4, 4, true},
                             {Wire(WireType::U64), 8, 8, 8, 8, true},
@@ -83,8 +83,9 @@ TEST(WireSlot_ShapesFollowSlotTable) {
                             {Wire(WireType::Map), 0, 0, 0, 0, false},
                             {Wire(WireType::InstancedStruct), 8, 0, 8, 0, false},
                             {Wire(WireType::Text), 1, 0, 1, 0, false},
+                            {Wire(WireType::PropertyBag), 8, 0, 8, 0, false},
                             {0u, 0, 0, 0, 0, false},
-                            {19u, 0, 0, 0, 0, false},
+                            {20u, 0, 0, 0, 0, false},
                             {0xF00Du, 0, 0, 0, 0, false}};
     for (const SlotRow& row : rows) {
         const WireSlot slots[] = {WireSlot::ArrayElement, WireSlot::Key, WireSlot::MapValue,
