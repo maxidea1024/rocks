@@ -181,6 +181,15 @@ inline Result<void> DecodeStructRecord(StructView view, ConstructionContext* con
             return Result<void>::Failure(ErrorCode::Unsupported);
         }
 
+        auto retyped = SkipRetypedField(context, member, field.Value());
+        if (!retyped) {
+            return Result<void>::Failure(retyped.Error());
+        }
+
+        if (retyped.Value()) {
+            continue;
+        }
+
         FieldScope scope(context, member, schema.id, view.FieldEnum(index), view.FieldStruct(index),
                          FieldCodecFrame::NoIndex, view.FieldKeyEnum(index));
         // 이 데이터에 없어야 하는 플래그(바깥에서 전파된 것 포함 — 쿠킹 로드의 EditorOnly)의

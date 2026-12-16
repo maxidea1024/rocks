@@ -600,7 +600,8 @@ Result<void> CheckPartialOptions(const PartialRecordOptions& options) noexcept {
 
     if (!options.hooks &&
         (options.policy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
-         options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown)) {
+         options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown ||
+         options.policy.retypedField == RetypedFieldPolicy::SkipAndReport)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -664,6 +665,16 @@ Result<void> ValidatePartialFields(const TypeLease& lease, RecordReader& record,
             (context.Policy().includeFlags != 0 &&
              (schemaField.flags & context.Policy().includeFlags) == 0)) {
             return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        // 형이 바뀐 저장 필드는 정책대로 건너뛴다(그래프 로드와 같다).
+        auto retyped = detail::SkipRetypedField(context, schemaField, field.Value());
+        if (!retyped) {
+            return Result<void>::Failure(retyped.Error());
+        }
+
+        if (retyped.Value()) {
+            continue;
         }
 
         auto accessor = FindOps(lease, field.Value().id, budget);

@@ -723,9 +723,11 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 namespace {
 
 // 건너뛰기면 graph 옵션의 hooks를 건너뛰기 hook으로 바꾼다(호출자 hook은 그 hook이 넘긴다).
+// 거부한 형이 바뀐 필드는 늘 note가 받는다(32.131절 c2-D9).
 ObjectGraphLoadOptions WithSkipHooks(const ObjectGraphLoadOptions& options, FieldCodecHooks& skip,
-                                     bool skipUnknownTypes) noexcept {
+                                     bool skipUnknownTypes, RetypedFieldNote& note) noexcept {
     ObjectGraphLoadOptions graph = options;
+    graph.policy.rejectedRetype = &note;
     if (skipUnknownTypes) {
         graph.hooks = &skip;
         graph.skipUnknownNodeTypes = true;
@@ -742,7 +744,7 @@ WorldBodyStage::WorldBodyStage(Allocator& allocator, ObjectRegistry& registry, T
                                StringView label) noexcept
     : allocator_(allocator), bytes_(bytes), label_(label),
       graph_(allocator, registry, types, access,
-             WithSkipHooks(options, skipHooks_, skipUnknownTypes)),
+             WithSkipHooks(options, skipHooks_, skipUnknownTypes, retypedNote_)),
       types_(allocator), subobjects_(allocator), changedDefaults_(allocator) {
     skipHooks_.user = options.hooks;
 }
@@ -796,6 +798,7 @@ struct WorldBodyAccess {
         graph.hooks = options.hooks;
         graph.policy.skippedFlags = options.skippedFlags;
         graph.policy.excludedFlags = excluded;
+        graph.policy.retypedField = options.retypedField;
         graph.skipNodes = options.skipNodes;
 
         if (judged.readOnly) {
@@ -861,6 +864,15 @@ struct WorldBodyAccess {
         input.bytes = stage.bytes_;
         input.importTypes = stage.importTypes_;
         if (auto valid = stage.graph_.Validate(input); !valid) {
+            // 형이 바뀐 저장 필드(Reject — 쿠킹·사본·게임 본문)는 원인을 남긴다(32.131절 c2-D9).
+            if (valid.Error() == ErrorCode::TypeMismatch && stage.retypedNote_.found) {
+                Log::Error(LogWorldBody,
+                           "{Label} stored field {Field} of type {Type} changed type (stored wire "
+                           "{Wire}); open it in the editor and save it to accept the reset",
+                           stage.label_, stage.retypedNote_.field, stage.retypedNote_.objectType,
+                           stage.retypedNote_.storedWire);
+            }
+
             const ErrorCode error = BodyError(valid.Error());
             if (error == ErrorCode::CorruptData) {
                 return corrupt();

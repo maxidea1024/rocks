@@ -70,12 +70,6 @@ bool IsMutation(PathOperation operation) noexcept {
     }
 }
 
-// 단계 값이 멤버 단계에서 담긴 struct로 내려가는 값(InstancedStruct — 리플렉션 B9j, PropertyBag의
-// 묶음 struct — B9n)인지다.
-bool IsContentKind(ValueKind kind) noexcept {
-    return kind == ValueKind::InstancedStruct || kind == ValueKind::PropertyBag;
-}
-
 // 해석한 단계 0..limit 중 위치 값이 검증 hook 있는 struct인 가장 바깥 단계다(없으면 IndexNone).
 // struct 위치는 struct 필드·멤버·원소·Map 값과 멤버 단계로 들어가는
 // InstancedStruct·PropertyBag(담긴 struct를 이미 풀었다 — total은 경로의 전체 단계 수라 그 뒤
@@ -88,7 +82,7 @@ usize FindHookStep(const PathFrame* frames, usize limit, usize total) noexcept {
             frame.selector == PathSelector::Key && frame.field->value.kind == ValueKind::Set;
         const bool structure =
             !setElement && !frame.target.IsEmpty() &&
-            (kind == ValueKind::Struct || (IsContentKind(kind) && index + 1 < total));
+            (kind == ValueKind::Struct || (ValueKindHoldsContent(kind) && index + 1 < total));
         if (structure && frame.target.StructOps().validate) {
             return index;
         }
@@ -110,7 +104,7 @@ usize HookUnitStep(const PathFrame* frames, usize hook) noexcept {
                                   frame.field->value.kind == ValueKind::Array &&
                                   !(kind == ValueKind::Struct && !frame.target.IsEmpty() &&
                                     frame.target.ContainsStrongReference());
-        if (valueElement || frame.selector == PathSelector::Key || IsContentKind(kind)) {
+        if (valueElement || frame.selector == PathSelector::Key || ValueKindHoldsContent(kind)) {
             return index;
         }
     }
@@ -677,7 +671,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
             // InstancedStruct·PropertyBag 뒤 멤버 단계는 지금 담긴 struct(묶음은 배치 struct)로
             // 해석한다(리플렉션 B9j·B9n — 같은 시작 위치에서 이 단계까지 담긴 타입을 먼저
             // 조회한다).
-            if (IsContentKind(kind) && !setElement) {
+            if (ValueKindHoldsContent(kind) && !setElement) {
                 // getter 필드 아래의 읽기는 담긴 타입을 getter 상자 위에서 해석한다(CN-D25 —
                 // 여기서 조회하면 getter가 한 번 더 불린다). 상자 위 실행이 검증을 다시 한다.
                 if (cursor.root_ == PathTarget::Kind::Object && !cursor.reference_ &&
@@ -764,7 +758,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
     }
 
-    if (operation == PathOperation::QueryInstanced && (!IsContentKind(kind) || setElement)) {
+    if (operation == PathOperation::QueryInstanced &&
+        (!ValueKindHoldsContent(kind) || setElement)) {
         return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
     }
 
@@ -776,7 +771,7 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
     }
 
     // 원소·Map 값으로 FieldValue 없이 다루는 값(struct·InstancedStruct·PropertyBag)이다.
-    const bool valueless = kind == ValueKind::Struct || IsContentKind(kind);
+    const bool valueless = kind == ValueKind::Struct || ValueKindHoldsContent(kind);
     // 최상위 단일 값의 등록된 read·write 경로는 게시된 객체의 값 연산만 쓴다(staged·분리된 값과
     // Detach·Attach는 경로 thunk — 리플렉션 B9i3c0). 로드 복원 쓰기(PathRestoreWeakReference)도
     // 경로 thunk로 쓴다 — 등록된 write는 ReadOnly 필드를 거부하고 setter·통지로 간다.
@@ -947,8 +942,8 @@ Result<void> PathRunner::RunSteps(PathCursor& cursor, PropertyPath path) noexcep
         const bool writes = IsMutation(operation) || operation == PathOperation::Attach;
         // InstancedStruct·PropertyBag 통째 상자는 담긴 타입을 경로가 모른다(참조를 담았는지 볼 수
         // 없다).
-        const bool opaque =
-            operation == PathOperation::Attach && IsContentKind(target) && end.target.IsEmpty();
+        const bool opaque = operation == PathOperation::Attach && ValueKindHoldsContent(target) &&
+                            end.target.IsEmpty();
         if (external || (writes && reference) || opaque) {
             return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NoPathAccess);
         }
