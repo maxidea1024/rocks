@@ -1023,4 +1023,32 @@ TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
     extensions.Detach();
 }
 
+// 저장 전 hook 확장(Docs/Design/MaterialEditor 5.4절): 등록하면 AssetPreSave() 표에 들고, 빈
+// 타입·hook 없음 InvalidArgument, 같은 타입 AlreadyExists다. 토큰을 놓으면 표에서 빠진다.
+TEST(ShellExtensions_AssetPreSaveHooks) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    const TypeId type{Guid{7, 9}};
+    const auto hook = []() noexcept {
+        return editor::AssetPreSaveHook::CreateLambda(
+            [](const editor::AssetPreSaveArgs&) noexcept { return Result<void>::Success(); });
+    };
+    CHECK(extensions.AssetPreSave().Count() == 0);
+    auto untyped = extensions.RegisterAssetPreSave({.type = {}, .hook = hook(), .lease = {}});
+    CHECK(!untyped && untyped.Error() == ErrorCode::InvalidArgument);
+    auto unbound = extensions.RegisterAssetPreSave({.type = type, .hook = {}, .lease = {}});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+    auto token = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    REQUIRE(token);
+    CHECK(extensions.AssetPreSave().Find(type) != nullptr);
+    auto second = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+    CHECK(extensions.AssetPreSave().Count() == 1);
+    token.Value().Reset();
+    CHECK(extensions.AssetPreSave().Count() == 0 &&
+          extensions.AssetPreSave().Find(type) == nullptr);
+    auto again = extensions.RegisterAssetPreSave({.type = type, .hook = hook(), .lease = {}});
+    CHECK(again && extensions.AssetPreSave().Count() == 1);
+}
+
 } // namespace shell_extensions_tests_file

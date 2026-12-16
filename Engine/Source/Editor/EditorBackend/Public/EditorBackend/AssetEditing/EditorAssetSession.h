@@ -5,8 +5,10 @@
 #include <AssetDatabase/AssetIndexWatch.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/ProjectLayout.h>
+#include <Base/NumericLimits.h>
 #include <Core/Build/EngineVersion.h>
 #include <Core/Memory/UniquePtr.h>
+#include <EditorBackend/AssetEditing/AssetCreateInitializer.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationHistory.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -259,15 +261,35 @@ public:
     //   if (free && !free.Value()) { /* 이미 쓰는 경로 */ }
     Result<bool> IsPathAvailable(StringView path, AssetOperationReport& report) noexcept;
 
-    // CreateLevel: path(`/Game` 아래 논리 경로)에 새 빈 레벨(LevelAsset — NewLevelAsset)을 만들어
-    // 저장하고 닫는다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New
-    // Level"). path가 차 있으면 복제 이름 규칙(DuplicateNameSequence — `NewLevel`, `NewLevel1`…)의
-    // 첫 빈 경로를 쓴다(IsPathFree — 색인·별칭·집합·디스크). 성공하면 report.path·id가 만든
-    // 레벨이고 Create 단계 하나를 남긴다(되돌리기 = 휴지통 삭제, 다시 하기 = 되살리기 — 복제와
-    // 같다). 세션 types에 World·LevelAssets 타입이 등록돼 있어야 한다. 오류: 열리지 않음·대상
-    // 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙 InvalidPath,
-    // MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite의 오류, NewLevelAsset·저장의
-    // 오류(진단은 report.diagnostic — 저장에 실패하면 만든 새 패키지를 집합에서 닫는다).
+    // CreateAsset: path(`/Game` 아래 논리 경로)에 대표 타입 type의 새 에셋을 만들어 init으로 채우고
+    // 바로 저장한 뒤 닫는다(Docs/Design/MaterialEditor 5.8절 끝 — Asset Browser 새로 만들기, UE
+    // UFactory::FactoryCreateNew 뒤 저장). path가 차 있으면 복제 이름 규칙(DuplicateNameSequence —
+    // `NewAsset`, `NewAsset1`…)의 첫 빈 경로를 쓴다(IsPathFree — 색인·별칭·집합·디스크). init은
+    // 쓰기 구간 안·저장 전에 한 번 불린다(비어 있으면 대표 객체는 타입 기본값 그대로). 이 첫 저장은
+    // 저장 전 hook을 지나지 않는다(AssetEditing 밖 — 5.4절). 성공하면 report.path·id가 만든
+    // 에셋이고 Create 단계 하나를 남긴다(되돌리기 = 휴지통 삭제, 다시 하기 = 되살리기 — 복제와
+    // 같다). init이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일·색인에 남지
+    // 않는다).
+    //
+    // 오류: 열리지 않음·type 0·대상 마운트가 `/Game`이 아님 InvalidArgument(진단 None), 경로 규칙
+    // InvalidPath, MaxDuplicateNameAttempts를 넘음 AlreadyExists, BeginWrite·EditorPackageSet::
+    // Create·init·저장의 오류(진단은 report.diagnostic — init은 args.failure에 남긴다).
+    //
+    // 사용 예:
+    //   const auto init = AssetCreateInitializer::CreateLambda(
+    //       [](const AssetCreateInitArgs& args) noexcept { return FillDefaults(args); });
+    //   AssetOperationReport report(allocator);
+    //   if (session.CreateAsset("/Game/Materials/M_New", materialType, init, report)) {
+    //       open(report.id);
+    //   }
+    Result<void> CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init,
+                             AssetOperationReport& report) noexcept;
+
+    // CreateLevel: path에 새 빈 레벨(LevelAsset)을
+    // 만든다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD68 — Asset Browser "New Level").
+    // CreateAsset(path, LevelAsset, init)이고 init은 FillNewLevelAsset(Level 하나와 세션 설정
+    // WorldSettings 클래스의 WorldSettings)이다. 세션 types에 World·LevelAssets 타입이 등록돼
+    // 있어야 한다. 오류는 CreateAsset과 같다(init 오류는 FillNewLevelAsset의 것).
     //
     // 사용 예:
     //   AssetOperationReport report(allocator);
@@ -524,7 +546,7 @@ private:
     // 열기마다 오르는 세대다(쓰기 구간이 쥔다).
     uint64 generation_ = 0;
     // 마지막으로 색인 캐시를 쓴 revision이다(아직 안 썼으면 NoFlushedRevision).
-    static constexpr uint64 NoFlushedRevision = ~uint64{0};
+    static constexpr uint64 NoFlushedRevision = NumericLimits<uint64>::Max();
     uint64 flushedRevision_ = NoFlushedRevision;
     bool open_ = false;
 };

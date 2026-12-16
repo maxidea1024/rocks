@@ -431,7 +431,7 @@ UE 기준값과 Rocks 결과가 다르면 다음 순서로 처리한다.
 
 장면으로 덤프하지 않는 의도한 차이(단계로 만들 수 없음):
 
-- **꼭짓점 픽셀 맞춤**(52장 — 그리기 정점이라 덤프 기하에 드러나지 않음): (1) 벡터 래스터 상자는 축 정렬이면 왼쪽 위만 맞추고 크기를 래스터 화소 크기(`PaintBox::snapSize`)로 둔다 — UE는 꼭짓점마다 맞춰 폭이 래스터와 1px 다를 수 있다(52.2절 4). (2) 흐림·유리 합성 상자는 맞추지 않는다 — UE에 없는 요소다. (3) 점별 색 AA 선도 맞추지 않는다 — UE는 점별 색 `MakeLines`만 AA여도 맞춘다(`DrawElementTypes.cpp` 712–714행). (4) 기록 일부의 맞춤은 RAII `PaintList::PixelSnappingScope`로 바꾼다 — UE `PushPixelSnappingMethod`·`Pop`과 같은 뜻이고 짝을 보장한다. (5) 벡터 입력 칸 축 막대와 글자 사이 5(UE 3 — 사용자 확인, 52.4절). (6) 비AA 실선은 두께와 관계없이 중심선 점을 맞춘 뒤 넓힌다 — UE는 두께 1이면 LineList 끝점을, 그 밖의 두께는 사각형 꼭짓점을 맞춰 얇은 대각선이 폭 0으로 접힐 수 있다(`ElementBatcher.cpp` `AddLineElements`, 52.2절 3).
+- **꼭짓점 픽셀 맞춤**(52장 — 그리기 정점이라 덤프 기하에 드러나지 않음): (1) 벡터 래스터 상자는 축 정렬이면 왼쪽 위만 맞추고 크기를 래스터 화소 크기(`PaintBox::snapSize`)로 둔다 — UE는 꼭짓점마다 맞춰 폭이 래스터와 1px 다를 수 있다(52.2절 4). (2) 흐림·유리·배경 복사(CopyBackdrop) 합성 상자는 맞추지 않는다 — UE에 없는 요소다. (3) 점별 색 AA 선도 맞추지 않는다 — UE는 점별 색 `MakeLines`만 AA여도 맞춘다(`DrawElementTypes.cpp` 712–714행). (4) 기록 일부의 맞춤은 RAII `PaintList::PixelSnappingScope`로 바꾼다 — UE `PushPixelSnappingMethod`·`Pop`과 같은 뜻이고 짝을 보장한다. (5) 벡터 입력 칸 축 막대와 글자 사이 5(UE 3 — 사용자 확인, 52.4절). (6) 비AA 실선은 두께와 관계없이 중심선 점을 맞춘 뒤 정수 픽셀 폭(두께 × 배율 반올림, 최소 1 — 홀수 폭은 픽셀 가운데 중심)으로 넓힌다 — UE는 두께 1이면 하드웨어 LineList(늘 1px), 그 밖의 두께는 사각형 꼭짓점을 맞춰 얇은 대각선이 폭 0으로 접힐 수 있고, UE 두께는 화면 픽셀이다(`ElementBatcher.cpp` `AddLineElements`, 52.2절 3). 두께 1 선은 배율과 관계없이 1px이라 UE LineList와 같은 결과다.
 
 - **Grid slot을 뺀 뒤의 칸 수**: UE `SGridPanel::RemoveSlot`은 칸 배열을 줄이지 않는다(`ClearChildren`만 비운다 — `SGridPanel.cpp` 77–87행). 그래서 맨 끝 칸의 자식을 빼도 그 칸이 남고, 비중이 있으면 공간을 계속 받는다. Rocks는 지금 slot들로 칸 수를 다시 센다. 지난 slot이 배치에 남는 것은 UE 구현의 부작용으로 보고 따르지 않는다.
 

@@ -29,18 +29,6 @@ bool IsUnderSparksSource(StringView path, StringView name) noexcept {
     return path.ByteCount() == name.ByteCount() || path.Data()[name.ByteCount()] == '/';
 }
 
-// 원천 폴더 config/name을 builder에 더한다(없는 폴더는 건너뛴다).
-template <class Builder>
-Result<void> AddSparksSourceDirectory(Allocator& allocator, Builder& builder, StringView config,
-                                      StringView name) noexcept {
-    auto directory = Path::Combine(allocator, config, name);
-    if (!directory) {
-        return Result<void>::Failure(directory.Error());
-    }
-
-    return builder.TryAddDirectory(platform::PhysicalFileSystem(), directory.Value().View());
-}
-
 // 빌더 결과를 알린다: 원천 오류는 보고와 함께 Warning이다(STD174).
 template <class Builder, class Dictionary>
 Result<void> BuildSparksSource(Allocator& allocator, const Builder& builder, Dictionary& out,
@@ -58,36 +46,6 @@ Result<void> BuildSparksSource(Allocator& allocator, const Builder& builder, Dic
 }
 
 } // namespace
-
-Result<void> AddShellActionSources(Allocator& allocator,
-                                   input::ActionNameDictionaryBuilder& builder,
-                                   Span<const String> configs) noexcept {
-    for (const String& config : configs) {
-        if (auto added = AddSparksSourceDirectory(allocator, builder, config.View(),
-                                                  SparksActionSourceDirectoryName);
-            !added) {
-            return added;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-Result<void> BuildShellActionDictionary(Allocator& allocator, const ProjectLayout& layout,
-                                        input::ActionNameDictionary& out,
-                                        StringBuilderBase& report) noexcept {
-    Array<String> configs(allocator);
-    if (auto collected = CollectShellConfigDirectories(allocator, layout, configs); !collected) {
-        return collected;
-    }
-
-    input::ActionNameDictionaryBuilder builder(allocator);
-    if (auto added = AddShellActionSources(allocator, builder, configs.View()); !added) {
-        return added;
-    }
-
-    return builder.TryBuild(out, report);
-}
 
 namespace {
 
@@ -130,7 +88,9 @@ Result<void> ShellSparksDictionary::Start(SparksDictionaryOutput output) noexcep
     }
 
     // 엔진 Config 다음 프로젝트 Config다(STD170 — 셸 태그 사전과 같은 목록, 40.12절 SN1b).
-    if (auto collected = CollectShellConfigDirectories(allocator_, layout_, configs_); !collected) {
+    if (auto collected = CollectSparksConfigDirectories(allocator_, layout_.EngineDirectory(),
+                                                        layout_.ConfigDirectory(), configs_);
+        !collected) {
         return collected;
     }
 
@@ -238,12 +198,12 @@ Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
                                                  input::ActionNameDictionary& actions) noexcept {
     // 태그 원천은 셸 태그 사전(ShellTags)과 같은 함수로 더한다(40.12절 SN1b — 같은 번호).
     tags::TagDictionaryBuilder tagBuilder(allocator_);
-    if (auto added = AddShellTagSources(allocator_, tagBuilder, configs_.View()); !added) {
+    if (auto added = AddSparksTagSources(allocator_, tagBuilder, configs_.View()); !added) {
         return added;
     }
 
     input::ActionNameDictionaryBuilder actionBuilder(allocator_);
-    if (auto added = AddShellActionSources(allocator_, actionBuilder, configs_.View()); !added) {
+    if (auto added = AddSparksActionSources(allocator_, actionBuilder, configs_.View()); !added) {
         return added;
     }
 

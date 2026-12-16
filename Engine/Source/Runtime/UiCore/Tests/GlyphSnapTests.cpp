@@ -92,6 +92,34 @@ TEST(UiCore_GlyphRunKeepsSubpixelPositionWhenSheared) {
     CHECK(math::Abs(list.Boxes()[0].geometry.render.tx - 10.75f) < 1e-4f);
 }
 
+// 픽셀 맞춤을 끈 범위(Disabled)의 비트맵 글리프는 소수 위치에 그대로 놓인다(UE는 글리프를 따로
+// 반올림하지 않고 정점 Rounding만 쓴다 — Docs/Design/UiToolkit 52.2절 3). 다시 래스터하는 배율의
+// 펜 위치도 맞추지 않는다.
+TEST(UiCore_GlyphRunKeepsSubpixelPositionWhenSnappingIsDisabled) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    PaintList::PixelSnappingScope disabled{list, PixelSnapping::Disabled};
+    const Geometry label = Geometry::Root({100, 20}, {1, 0, 0, 1, 10.5f, 20.25f});
+    const PaintGlyph glyph = MakeGlyph({0.25f, 0.5f});
+    REQUIRE(list.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+    const AffineTransform2D& at = list.Boxes()[0].geometry.render;
+    CHECK(math::Abs(at.tx - 10.75f) < 1e-4f && math::Abs(at.ty - 20.75f) < 1e-4f);
+
+    // 배율 2 래스터: 펜 (3.3, 12) → 창 (16.6, 25), 왼쪽 위 = 펜 + bearing (2, −16) / 2.
+    list.Clear();
+    ScaledGlyphs resolver;
+    const Geometry scaled = Geometry::Root({100, 20}, {2, 0, 0, 2, 10, 1});
+    const PaintGlyph source = MakeSourceGlyph(resolver, {3.3f, 12});
+    {
+        PaintList::PixelSnappingScope off{list, PixelSnapping::Disabled};
+        REQUIRE(list.TryAddGlyphRun(scaled, {&source, 1}, {1, 1, 1, 1}, 0));
+    }
+
+    REQUIRE(list.Boxes().Size() == 1);
+    const AffineTransform2D& raster = list.Boxes()[0].geometry.render;
+    CHECK(math::Abs(raster.tx - 18.6f) < 1e-4f && math::Abs(raster.ty - 9.0f) < 1e-4f);
+}
+
 TEST(UiCore_GlyphRunRerastersAtWindowScale) {
     SystemAllocator allocator;
     PaintList list(allocator);

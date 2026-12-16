@@ -144,11 +144,9 @@ struct GraphNodeStyle {
     float pinValueEnumWidth = 150.0f;
     Vec2 pinValueSwatchSize{14.0f, 14.0f};
     // 핀 값 글 칸 안쪽 여백이다(왼쪽·위·오른쪽·아래 — 테마 "NormalEditableTextBox"의 (8, 3, 8, 4)는
-    // 노드 안에서 넓어 줄인다).
+    // 노드 안에서 넓어 줄인다). 벡터 성분 칸 글자 시작은 테마 VectorInputBox 값(축 색 막대 뒤
+    // 간격 — 11.4.10절 ME0b)이 정한다.
     Vec4 pinValueTextPadding{3.0f, 1.0f, 3.0f, 1.0f};
-    // 벡터 성분 칸 글자 여백이다(11.4.10절 ME0b — 칸 안 왼쪽 축 색 막대(여백 3 + 폭 2) 뒤 5 간격,
-    // UE 간격 3은 그래프 배율에서 막대와 숫자가 붙어 보여 넓힌다).
-    Vec4 pinValueAxisTextPadding{10.0f, 1.0f, 3.0f, 1.0f};
     // 핀 값 칸 모양(MEG5): 바탕(sRGB #262626)·테두리(#1A1A1A — 두께 1)·반경과 글꼴이다. 테마
     // "NormalEditableTextBox"의 보통·올림·읽기 전용 바탕과 모든 상태의 반경을 바꾸고 초점 외곽선
     // 색은 테마 그대로 둔다.

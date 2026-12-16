@@ -26,6 +26,20 @@ bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
     return render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
 }
 
+// 그 배율로 래스터한 비트맵 글리프의 왼쪽 위다(지역 좌표). snap이면 펜 위치를 창 픽셀에 맞추고
+// 정수 bearing을 더한다(UE와 같다). 아니면 펜에 bearing만 더한다 — 픽셀 맞춤을 끈 범위(Disabled)의
+// 글자는 소수 위치에서 움직인다(UE는 글리프를 따로 반올림하지 않고 정점 Rounding만 쓴다 —
+// Docs/Design/UiToolkit 52.2절 3).
+Vec2 PlaceRasterGlyph(Vec2 pen, Vec2 bearing, const AffineTransform2D& render, bool snap) noexcept {
+    if (!snap) {
+        return {pen.x + bearing.x / render.m00, pen.y + bearing.y / render.m11};
+    }
+
+    const Vec2 window = render.Apply(pen);
+    return {pen.x + (math::Round(window.x) - window.x + bearing.x) / render.m00,
+            pen.y + (math::Round(window.y) - window.y + bearing.y) / render.m11};
+}
+
 // 글리프를 다시 래스터할 배율이다. 0이면 배율 1 래스터를 그대로(배율이 1이 아니면 늘려) 그린다.
 // 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가 cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
 // 채움 run과 외곽선 run이 함께 쓴다(규칙이 다르면 외곽선 고리가 채움과 어긋난다 — 45.2절 6항).
@@ -496,9 +510,10 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
     }
 
     // 축 정렬 변환(회전·기울임 없음)이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀 맞춤).
-    // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다.
+    // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다. 픽셀 맞춤을
+    // 끈 범위(PixelSnapping::Disabled)에서는 맞추지 않는다(52.2절 3).
     const AffineTransform2D& render = geometry.render;
-    const bool snap = IsGlyphSnapTransform(render);
+    const bool snap = pixelSnap_ && IsGlyphSnapTransform(render);
     const float rasterScale = GlyphRasterScale(render);
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
@@ -531,13 +546,7 @@ Result<void> PaintList::RecordGlyphRun(const Geometry& geometry, Span<const Pain
                     position = pen + raster.offset / rasterScale;
                     size = raster.size / rasterScale;
                 } else {
-                    // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와
-                    // 같다).
-                    const Vec2 window = render.Apply(pen);
-                    position.x =
-                        pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
-                    position.y =
-                        pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+                    position = PlaceRasterGlyph(pen, raster.offset, render, snap);
                     size = {raster.size.x / render.m00, raster.size.y / render.m11};
                 }
 
@@ -632,7 +641,7 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
     // 채움 run과 같은 배율 규칙이다. 다시 래스터하지 않는 경우(배율 1 포함)도 외곽선 글리프는
     // 셰이핑 때 만들어 두지 않으므로 배율 1로 resolve해 채움처럼 놓는다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = IsGlyphSnapTransform(render);
+    const bool snap = pixelSnap_ && IsGlyphSnapTransform(render);
     const float rasterScale = GlyphRasterScale(render);
 
     // 외곽선 글리프가 없는 글리프를 채움 실루엣으로 그린다.
@@ -730,9 +739,7 @@ Result<void> PaintList::RecordGlyphOutlineRun(const Geometry& geometry,
         Vec2 position;
         Vec2 size;
         if (rasterScale > 0) {
-            const Vec2 window = render.Apply(pen);
-            position.x = pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
-            position.y = pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+            position = PlaceRasterGlyph(pen, raster.offset, render, snap);
             size = {raster.size.x / render.m00, raster.size.y / render.m11};
         } else {
             position = pen + raster.offset;

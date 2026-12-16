@@ -1,5 +1,6 @@
 #include <ToolElements/Docking/DockManager.h>
 #include <Core/Diagnostics/Log.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 #include "DockTabHeader.h"
 
@@ -171,6 +172,10 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
     if (node.kind == Kind::Stack) {
         const Tab& tab = tabs_[node.tabs[node.selected]];
         const Vec2 content = tab.content->GetDesiredSize();
+        if (node.hideTabWell) {
+            return content;
+        }
+
         const float maxWidth = tabStyle_.maxTabSize.x;
         float width = TabGap() * static_cast<float>(node.tabs.Size() - 1);
         for (usize i : node.tabs) {
@@ -189,7 +194,9 @@ Vec2 DockManager::MeasureNode(SlotHandle handle) const noexcept {
 float DockManager::TabHeight() const noexcept {
     float height = 0;
     for (const auto& tab : tabs_) {
-        if (tab.header && !tab.stack.IsNull()) {
+        // 숨긴 묶음의 머리는 트리 밖이라 원하는 크기가 갱신되지 않는다 — 세지 않는다.
+        const Node* stack = nodes_.Find(tab.stack);
+        if (tab.header && stack && !stack->hideTabWell) {
             height = math::Max(height, tab.header->GetDesiredSize().y);
         }
     }
@@ -225,6 +232,14 @@ Result<void> DockManager::Arrange(const Geometry& geometry) noexcept {
     }
 
     SetGeometry(geometry);
+    // 문맥 메뉴 anchor는 원점에 크기 0으로 둔다(메뉴 자리는 OpenAt 지점이다).
+    if (contextAnchor_ && contextAnchor_->Parent() == this) {
+        auto placed = contextAnchor_->ArrangeIfNeeded(ChildGeometry(geometry, {}, {}));
+        if (!placed) {
+            return placed;
+        }
+    }
+
     return root_.IsNull() ? Result<void>::Success() : ArrangeNode(root_, {}, geometry.size);
 }
 
@@ -232,6 +247,25 @@ Result<void> DockManager::ArrangeNode(SlotHandle handle, Vec2 origin, Vec2 size)
     Node& node = nodes_[handle];
     node.bounds = {origin, origin + size};
     if (node.kind == Kind::Stack) {
+        if (node.hideTabWell) {
+            // 탭 줄 높이를 내용에 준다. 머리는 트리 밖이라 머리 자리를 비운다(누름·끌어 놓기 판정이
+            // 보지 않는다). "Show Tabs" 단추는 묶음 왼쪽 위에 원하는 크기로 둔다(33.20절).
+            for (usize i : node.tabs) {
+                tabs_[i].headerBounds = {};
+            }
+
+            if (const UnhideButton* unhide = FindUnhideButton(handle)) {
+                auto placed = unhide->button->ArrangeIfNeeded(
+                    ChildGeometry(GetGeometry(), origin, unhide->button->GetDesiredSize()));
+                if (!placed) {
+                    return placed;
+                }
+            }
+
+            return tabs_[node.tabs[node.selected]].content->ArrangeIfNeeded(
+                ChildGeometry(GetGeometry(), origin, size));
+        }
+
         const float height = math::Min(TabHeight(), size.y);
         // 한 탭 줄의 탭은 모두 같은 너비다: 줄 너비를 나누고 최대 너비로 자른다(UE
         // SDockingTabWell::ComputeChildSize — (W − Overlap)/N + Overlap, Overlap = −간격).
@@ -311,7 +345,8 @@ Result<void> DockManager::OnPaint(PaintList& list, int32 layer) const noexcept {
             continue;
         }
 
-        const float split = math::Min(node.bounds.min.y + tabHeight, node.bounds.max.y);
+        const float split =
+            math::Min(node.bounds.min.y + (node.hideTabWell ? 0.0f : tabHeight), node.bounds.max.y);
         auto painted = paint(style.tabWell, {node.bounds.min, {node.bounds.max.x, split}});
         if (painted) {
             painted = paint(style.contentArea, {{node.bounds.min.x, split}, node.bounds.max});
@@ -355,9 +390,9 @@ Result<void> DockManager::OnPaintOverlay(PaintList& list, int32 layer) const noe
 
         if (node->kind == Kind::Stack) {
             for (DockSide side : GuideSides) {
-                auto result =
-                    PaintGuide(list, GetGeometry(), GuideTile(node->bounds, side, TabHeight()),
-                               side, insertion_ == MaxSize && side_ == side, layer);
+                auto result = PaintGuide(list, GetGeometry(),
+                                         GuideTile(node->bounds, side, WellHeight(*node)), side,
+                                         insertion_ == MaxSize && side_ == side, layer);
                 if (!result) {
                     return result;
                 }
@@ -416,7 +451,7 @@ void DockManager::UpdateTarget(Vec2 local) noexcept {
             return;
         }
 
-        if (local.y < node.bounds.min.y + TabHeight()) {
+        if (local.y < node.bounds.min.y + WellHeight(node)) {
             insertion_ = node.tabs.Size();
             for (usize i = 0; i < node.tabs.Size(); ++i) {
                 const auto& box = tabs_[node.tabs[i]].headerBounds;
@@ -430,7 +465,7 @@ void DockManager::UpdateTarget(Vec2 local) noexcept {
         }
 
         for (DockSide side : GuideSides) {
-            if (Contains(GuideTile(node.bounds, side, TabHeight()), local)) {
+            if (Contains(GuideTile(node.bounds, side, WellHeight(node)), local)) {
                 side_ = side;
                 return;
             }
@@ -603,6 +638,22 @@ PointerReply DockManager::OnPreviewPointerDown(const PointerEvent& event) noexce
     if (previewOwner_ || dragTab_ != MaxSize || !dragSplit_.IsNull() ||
         !LocalPoint(event.position, local)) {
         return {};
+    }
+
+    // 탭 머리 오른쪽 누름은 탭 문맥 메뉴다(UE SDockTab::OnMouseButtonDown — 누를 때 연다). 셰이퍼가
+    // 없으면 메뉴 없이 넘긴다(33.20절).
+    if (event.source == PointerSource::Mouse && event.button == input::MouseButton::Right) {
+        const usize tab = textShaper_ ? TabAtHeader(local) : MaxSize;
+        if (tab == MaxSize) {
+            return {};
+        }
+
+        if (auto opened = OpenTabContextMenu(tabs_[tab].id.View(), local, event.userId); !opened) {
+            Log::Warning(LogDockArea, "The context menu of tab '{Tab}' could not open: {Error}",
+                         tabs_[tab].id.View(), ErrorCodeName(opened.Error()));
+        }
+
+        return {.handled = true};
     }
 
     const bool middle =

@@ -67,6 +67,7 @@ UD12 (2)는 UE 고유 합성어를 서술형 이름으로 바꾸라고 한다. (
   - 고정밀 상대 이동(UE `UseHighPrecisionMouseMovement` — raw input)은 이번 범위 밖이다. 10장 위험 목록에 남긴다.
 - **호출 시점.** `ScreenInputRouter::ApplyInputConfig`는 `Route` 맨 앞에서 돈다. 화면을 바꾼 프레임에는 호스트가 입력 전에 한 번 부른다. 마지막 적용 값과 같으면 아무것도 하지 않는다.
 - **시험.** `ScreenInputConfigTests`가 적용 횟수·순서를 단언한다. UiDemo 게임 HUD는 `ScreenInputRouter`를 쓰지 않으므로 표본 호스트는 Gameplay 연결 때 만든다. Win64 잠금·숨김은 사람 확인이다(창 초점이 필요하다).
+- **개정(UG2 — 51장 51.6절 UG2a).** 화면 입력 설정을 UE `FUIInputConfig` 여섯 값(입력 모드·capture 모드·잠금 모드·capture 중 커서 숨김·이동 무시·시선 무시)으로 넓힌다. `showCursor`·`captureMouse`와 위의 `SetMouseCapture(captured, cursorVisible)` 두 값 축약은 없어지고 `ScreenInputHost::ApplyViewportInput(config)`가 UE 1907–1955행 적용을 맡는다(영구 capture면 PC 커서 = 숨김의 반대·viewport focus·바로 capture, 아니면 PC 커서 켬·capture 해제). 구현은 UiWorld `PlayerScreenUi`이고 PC 커서 표시(`bShowMouseCursor`)도 거기 둔다. 위 "플랫폼"의 고정밀 상대 이동 범위 밖 항목은 51.5절 `LockPointer`로 해소되었다. 다시 보일 때 커서를 가운데로 옮기는 UE 동작은 계속 생략한다.
 
 ### 21.4 Element 소멸자의 사용자 코드
 

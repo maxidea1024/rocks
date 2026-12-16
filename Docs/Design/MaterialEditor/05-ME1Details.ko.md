@@ -56,7 +56,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - `Register(TypeId type, AssetPreSaveHook&& hook) → Result<AssetPreSaveToken>`. 같은 타입 두 번이면 AlreadyExists다. 토큰을 놓으면 뗀다. 대응은 정확한 타입이다(base 사슬을 따르지 않음 — 함수·인스턴스는 ME9에서 따로 등록).
 - `Find(TypeId) → const AssetPreSaveHook*`.
 
-**소유와 노출.** 셸 모듈(EditorFramework)이 표 하나를 모듈 수명으로 쥔다(`ShellExtensions`와 같은 수명). 편집기 모듈은 `ShellExtensions::RegisterAssetPreSave(TypeId, AssetPreSaveHook&&) → Result<ShellExtensionToken>`로 건다(셸 확장 등록과 같은 토큰·lease 규칙 — 모듈을 내리면 풀린다). `AssetEditing`은 생성 때 `const AssetPreSaveHooks*`(null이면 hook 없음)를 받는다. RunShell의 `ShellAssetEditing`이 셸의 표를 넘긴다.
+**소유와 노출.** 셸 확장 등록부(`ShellExtensions`)가 표 하나를 쥔다(같은 수명 — `ShellExtensions::AssetPreSave()`가 const 참조를 준다). 편집기 모듈은 `ShellExtensions::RegisterAssetPreSave(AssetPreSaveExtension&&) → Result<ShellExtensionToken>`로 건다. `AssetPreSaveExtension{type, hook, lease}`이고 다른 셸 확장과 같은 토큰·lease 규칙이다(lease는 등록이 남은 동안 hook 코드를 보존한다 — 모듈을 내리면 토큰을 놓아 풀린다). 오류: hook 없음·빈 타입 InvalidArgument, 같은 타입 AlreadyExists. hook 호출 안에서 등록을 바꾸지 않는다(소유 스레드·모듈 수명 등록이라 저장 중 모듈을 내리지 않는다). `AssetEditing`은 생성 때 `const AssetPreSaveHooks*`(null이면 hook 없음)를 받는다. RunShell의 `ShellAssetEditing`이 셸의 표를 넘긴다.
 
 **hook 인자 `AssetPreSaveArgs`.**
 - `asset`: 저장할 에셋 id.
@@ -64,7 +64,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - `packages`: 패키지 집합(`EditorPackageSet&`). 의존 열기(`EditorDependencyOpener`)를 hook이 이 집합 위에 만든다.
 - `warnings`: 진단 sink(`Array<EditorWarning>*` — 저장 경고와 같은 목록). null일 수 있다. null이면 hook은 경고를 Warning 로그로만 남긴다.
 
-**순서.** 앞검사(Busy) → 대표 객체 타입의 hook → `EditorPackageSet::Save`다. hook은 기록하지 않는 편집(`BeginUnrecorded`)으로 대표 객체에 쓴다(파생 값이라 undo 대상이 아님).
+**순서.** 앞검사(Busy) → 대표 객체 타입의 hook → `EditorPackageSet::Save`다. `AssetEditing`이 hook 호출 동안 기록하지 않는 편집 구간(`History().BeginUnrecorded()`)을 열어 두고 hook이 끝나면 닫는다 — hook은 그 안에서 대표 객체에 쓴다(파생 값이라 undo 대상이 아님. undo·redo 목록은 그대로다). 구간을 열지 못하면(열린 Transaction 등 Busy) hook을 부르지 않고 저장이 그 오류다.
 
 **실패.** hook이 실패하면 그 저장이 그 오류로 실패한다. 아무것도 쓰지 않고 Error 로그 한 줄(에셋 id·타입·오류)이다. `failure`가 있으면 진단 코드는 `AssetDiagnosticCode::None`이고 메시지 인자는 hook 오류 이름이다(대화상자 글은 기존 저장 실패 글을 쓴다). 조용히 낡은 값으로 저장하지 않는다.
 
@@ -78,7 +78,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 
 ### 5.5 그래프 세션 닫기(ME1a — MED1b)
 
-- EditorBackend `GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) → Result<usize>`: 그 등록부를 쓰는 세션을 모두 닫는다. 각 세션에 `OnSessionClosing`을 보내고, 등록부 구독을 떼고(`Unwatch`), 세션을 부순다. 닫힌 세션이 있으면 기록부를 비운다(세션 이력이 그 등록부를 가리키므로 — 등록표 변경과 같은 정책). 돌려주는 값은 닫은 세션 수다.
+- EditorBackend `GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) → Result<usize>`: 그 등록부를 쓰는 세션을 모두 닫는다. 각 세션에 `OnSessionClosing`을 보내 세션을 부수고, 마지막에 등록부 구독을 뗀다(`Unwatch`와 같은 일). 닫힌 세션이 있으면 기록부를 비운다(세션 이력이 그 등록부를 가리키므로 — 등록표 변경과 같은 정책). 돌려주는 값은 닫은 세션 수다.
 - 오류: 기록부를 비울 수 없음(열린 Transaction·적용·통지 중) Busy — 아무것도 닫지 않는다. 세션 통지 중 Busy다.
 - 편집기 모듈은 Shutdown에서 자기 등록부를 부수기 전에 부른다. 세션이 쓰는 패키지는 열린 채(dirty 그대로) 남는다. 다시 열면 새 등록부로 세션을 만든다.
 - 모듈 Shutdown은 창을 먼저 닫으므로(host가 lease로 닫는다 — 5.7절) 열린 bracket·끌기는 남지 않는다. Busy면 Error 로그(모듈 이름·오류)이고 등록부를 부수지 않고 누수로 둔다(해제된 등록부를 가리키는 것보다 낫다). 이 경우는 버그라 시험이 막는다.
@@ -90,6 +90,11 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - 부수는 순서: host(창) → GraphCommands → GraphEditing → AssetEditing.
 - 닫기 경로: host가 문서를 닫기 전에 `GraphCommands::CancelDocumentInteractions(document)`를 부른 뒤 `AssetEditing::CloseDocument`를 부른다.
 - AssetEditing 시작이 실패하면 GraphEditing·GraphCommands는 만들지 않는다(null). 공장 인자의 둘도 null이고, 그래프가 필요한 편집기는 공장에서 NotReady를 돌려준다(열기 실패 — 5.8절 MED12 경로).
+- AssetEditing은 시작했지만 GraphEditing·GraphCommands를 만들거나 시작하지 못하면(할당 실패) Error 로그 한 줄("Graph editing could not start ({Error}); graph editors cannot open")이고 둘 다 null이다. `Start`는 성공이다 — 일반 에셋 창은 그대로 쓴다.
+- 닫기 경로는 `ShellAssetEditing::CloseDocument` 하나다(일반 창·host가 모두 부른다). 취소가 실패하면 문서를 닫지 않고 그 오류를 돌려준다(bracket이 열린 문서를 닫으면 부술 때 Fatal이다).
+  - 일반 에셋 창(`ShellAssetWindows`)은 그래프 bracket을 열지 않으므로 취소 실패가 생기지 않는다. 그래도 닫기가 실패하면 Error 로그 한 줄이다(문서는 집합 쪽에 열린 채 남는다).
+  - host(ME1b — 5.7절)는 취소가 실패하면(그래프 세션 통지 중 `Hold` Busy·통지 할당 실패) 창을 닫지 않고 Error 로그 한 줄을 남긴 뒤 다음 프레임에 닫기를 다시 한다. 열린 bracket을 남긴 채 창만 사라지면 셸 끝에서 `GraphCommands` 소멸이 Fatal이기 때문이다.
+- 접근자: `Graphs()`·`GraphCommandsOf()`(`GraphEditing*`·`GraphCommands*` — 시작 전·실패면 null).
 
 ### 5.7 공개 에셋 편집기 host(ME1b — MED1a·MED2·MED2a·MED4·4.4절)
 
@@ -194,6 +199,10 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 **새 머티리얼(ME1d — MED13).**
 - 일반 만들기(ME1a): EditorBackend `EditorAssetSession::CreateAsset(StringView path, TypeId type, const AssetCreateInitializer& init, AssetOperationReport& report) → Result<void>`. `CreateLevel`의 단계를 일반화한다: 이름 규칙 검사(같은 이름이면 복제 이름 규칙) → 패키지 쓰기 시작 → 대표 객체 생성 → `init`이 내용을 채움 → 바로 저장 → 닫기. 실패하면 만들기를 되돌린다(파일·색인에 남지 않는다). `CreateLevel`은 이 함수 위에 다시 쓴다(동작 같음).
+- `init` 형식(EditorBackend 공개 헤더 `EditorBackend/AssetEditing/AssetCreateInitializer.h`): `struct AssetCreateInitArgs{AssetId asset; ObjectHandle object; EditorPackageSet& packages; AssetDiagnostic* failure;}`, `using AssetCreateInitializer = Delegate<Result<void>(const AssetCreateInitArgs&)>`. `object`는 새 대표 객체이고, `init`은 패키지 쓰기 구간 안·저장 전에 한 번 불린다(대표 객체에 직접 쓴다 — 편집 문서가 아니라 기록이 없다. bulk·저장 필드는 `StageBulk`·`WriteSaveFields`). 비어 있으면(unbound) 대표 객체는 타입 기본값 그대로다.
+- 대상 마운트는 `/Game`만이다(아니면 InvalidArgument — `CreateLevel`과 같다). `type` 0은 InvalidArgument다.
+- 오류: `CreateLevel`과 같고(열리지 않음·마운트 InvalidArgument, 경로 규칙 InvalidPath, 이름 시도 초과 AlreadyExists, BeginWrite·`EditorPackageSet::Create`·저장의 오류), `init`의 오류가 더해진다. `init`이나 저장이 실패하면 새 패키지를 집합에서 닫는다(저장 전이라 파일이 없다). 진단은 `report.diagnostic`이다(`init`은 `failure`에 남긴다).
+- `CreateLevel`은 `CreateAsset(path, LevelAsset, init)`이고 `init`은 LevelAssetsEditor `FillNewLevelAsset(allocator, set, types, id, failure, worldSettingsType)`이다 — `NewLevelAsset`의 본문 인코딩·`StageBulk`·`WriteSaveFields`를 이미 만든 레벨 패키지에 하는 부분이다(`NewLevelAsset` = 인코딩 → `Create` → 같은 채우기, 동작 같음).
 - 바로 저장하고 닫는 이유: Asset Browser `FinishCreateAsset`이 색인에서 새 에셋을 찾는다.
 - 머티리얼 `init`: 그래프는 `MaterialGraphSchema::CreateDefaultNodes`(결과 노드 하나)로 만든다. 결과 노드 자리는 (0, 0)이다. UE에서는 `UMaterialFactoryNew`가 노드를 만들지 않고, 결과 노드는 편집기 그래프(`UMaterialGraph`)의 root 노드이며 자리는 `Material::EditorX·EditorY`(기본 0)다.
 - 이 첫 저장은 저장 전 hook을 지나지 않는다(5.4절).
@@ -201,9 +210,12 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 
 ### 5.9 다른 세션·문서 요청
 
-- **UI 툴킷(UI 세션):** `UiWindowSet::Add`의 창마다 주 메뉴 공장(5.7절 메뉴 막대 기반). ME1b 착수 전에 협의한다.
+- **UI 툴킷(UI 세션 답 2026-12-17):** 창별 주 메뉴는 Strata가 UiToolkit 33.21절(개정 14)에 스펙을 쓰고 ME1b에서 구현한다. push 뒤 UI 세션이 리뷰한다. 탭 줄 숨김도 UiToolkit 33.20절에 같이 적는다(ME1a).
 - **EditorBackend(Ignis에 먼저 알림):** `AssetPreSaveHooks`·`AssetEditing` 생성 인자(5.4절), `GraphEditing::CloseSessions`(5.5절), `EditorAssetSession::CreateAsset`(5.8절).
-- **MaterialCook:** `MaterialCookCatalog::MutableRegistry()`(5.8절).
+- **MaterialCook(머티리얼 세션 동의 2026-12-17):** `MaterialCookCatalog::MutableRegistry()`(5.8절). 조건 둘:
+  - 주석에 스레드 규칙을 적는다: 구독 붙이기·떼기(`AddListener`·`RemoveListener` — `GraphEditing::Watch`)는 등록부를 바꾸므로 소유 스레드에서 다른 스레드가 읽지 않을 때만 부른다. 노드 종류 등록·해제는 하지 않는다(엔진 노드 묶음은 `Initialize`만 등록한다).
+  - 편집기용 `MaterialCookCatalog`는 따로 둔다(원천 구독자 `EditorSourceMaterialBundles`·쿠킹 처리기의 catalog와 같이 쓰지 않는다 — 둘 다 준비 스레드에서 읽는다). Name pool은 에셋 Registry 것을 같이 쓴다(스레드 안전).
+  - 시험: `MutableRegistry()`와 `Registry()`가 같은 객체이고, listener를 붙였다 뗀 뒤에도 `Catalog()` 번역 결과가 같다.
 - **Strata 문서(스펙 먼저 — ME1b):** 20장 20.10절 10("에셋 편집기 창은 서랍 줄이 있다(MaterialEditor 5.7절). 띄운 패널 창은 지금처럼 없다"), 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바·상태 표시줄 생김), 25장(AssetEditor 메뉴 이름과 하위 메뉴 등록), 26장(`AssetEditorFindInAssetBrowserCommand` Ctrl+B).
 
 ### 5.10 시험
