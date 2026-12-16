@@ -1,16 +1,20 @@
+#include "../Private/GraphViewIcons.h"
 #include "GraphCanvasTestBench.h"
 #include "GraphForwardingModel.h"
+#include "GraphViewTestIconProbe.h"
 
+#include <Core/Math/MathUtility.h>
 #include <GraphView/GraphNodeElement.h>
 #include <GraphView/GraphWireCurve.h>
 #include <TestSupport/Test.h>
+#include <UiCore/PaintList.h>
 
 // 캔버스 연결 drag 시험이다(Docs/Design/NodeGraph 11.4절 NG5d1 — 입력 시뮬레이션): 출력 → 입력·입력
 // → 출력 연결(Execute 하나·undo 하나), 찬 입력 핀 바꾸기, 종류가 다른 핀 Deny(문서 불변·피드백),
-// 흐림 (시작 핀 제외·끝나면 지움), 자기 핀에 놓기, 핀 밖 drop(처리기 인자·처리기 없으면 불변),
-// Esc·capture 상실, 읽기 전용, 끄는 동안 시작 노드가 밖에서 지워짐, 자동 pan, 미리보기 선 끝점.
-// NG5d2 수식키: Alt 끊기(핀·연결선), Ctrl 옮기기(핀·연결선 가까운 끝 — bracket, 되돌림 넷), Shift
-// 복사, 읽기 전용.
+// 흐림 (시작 핀 제외·흐린 핀 그림 색·끝나면 지움), 자기 핀에 놓기, 핀 밖 drop(처리기 인자·처리기
+// 없으면 불변), Esc·capture 상실, 읽기 전용, 끄는 동안 시작 노드가 밖에서 지워짐, 자동 pan,
+// 미리보기 선 끝점. NG5d2 수식키: Alt 끊기(핀·연결선), Ctrl 옮기기(핀·연결선 가까운 끝 — bracket,
+// 되돌림 넷), Shift 복사, 읽기 전용.
 
 using namespace rocks;
 
@@ -309,6 +313,54 @@ struct ConnectBench {
     bool ok = false;
 };
 
+// 노드의 한 출력 핀 그림 아이콘 색이 핀 색(dimmed면 GraphIncompatiblePinTint를 성분마다 곱한
+// 색)인지 본다(그림 상자와 같은 크기의 아이콘 기록 — 11.4.10절 ME0b).
+bool OutputPinIconTinted(const GraphNodeElement& element, Name pin, bool dimmed,
+                         Allocator& allocator) noexcept {
+    const editor::GraphNodeContent& content = element.Content();
+    const editor::GraphNodeLayout& layout = element.Layout();
+    for (usize index = 0; index < content.outputs.Size() && index < layout.outputs.Size();
+         ++index) {
+        if (content.outputs[index].key != pin) {
+            continue;
+        }
+
+        const GraphNodePinContent& found = content.outputs[index];
+        const LinearColor tint =
+            dimmed ? editor::GraphIncompatiblePinTint : LinearColor{1, 1, 1, 1};
+        const LinearColor expected{found.color.r * tint.r, found.color.g * tint.g,
+                                   found.color.b * tint.b, found.color.a * tint.a};
+        const ui::VectorImageKey key =
+            found.connected ? editor::graph_icons::PinDataConnected : editor::graph_icons::PinData;
+        const Vec2 size = layout.outputs[index].icon.Size();
+        ui::PaintList list(allocator);
+        editor::test::GraphViewTestIconProbe probe;
+        list.SetVectorImageResolver(&probe);
+        if (!element.OnPaint(list, 0)) {
+            return false;
+        }
+
+        for (const ui::PaintBox& box : list.Boxes()) {
+            if (box.resource != editor::test::GraphViewTestIconProbe::ResourceOf(key) ||
+                math::Abs(box.geometry.size.x - size.x) > Tolerance ||
+                math::Abs(box.geometry.size.y - size.y) > Tolerance) {
+                continue;
+            }
+
+            if (math::Abs(box.color.r - expected.r) <= Tolerance &&
+                math::Abs(box.color.g - expected.g) <= Tolerance &&
+                math::Abs(box.color.b - expected.b) <= Tolerance &&
+                math::Abs(box.color.a - expected.a) <= Tolerance) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    return false;
+}
+
 } // namespace
 
 TEST(GraphView_CanvasConnectOutputToInput) {
@@ -438,11 +490,18 @@ TEST(GraphView_CanvasConnectDimming) {
     CHECK(canvas.IsPinDimmed(otherOut));
     CHECK(!canvas.IsPinDimmed(dataIn));
     CHECK(!canvas.IsPinDimmed(start));
+    // 흐린 핀 그림은 핀 색에 GraphIncompatiblePinTint를 곱해 칠한다(GD-V29, 11.4.10절 ME0b).
+    const GraphNodeElement* other = canvas.FindNodeElement(SampleParamA);
+    REQUIRE(other != nullptr);
+    CHECK(OutputPinIconTinted(*other, env.pinValue, true, connect.bench.env.allocator));
 
     // 끝나면 지운다.
     REQUIRE(connect.Up(EmptyPoint));
     CHECK(!canvas.IsPinDimmed(flowIn));
     CHECK(!canvas.IsPinDimmed(otherOut));
+    other = canvas.FindNodeElement(SampleParamA);
+    REQUIRE(other != nullptr);
+    CHECK(OutputPinIconTinted(*other, env.pinValue, false, connect.bench.env.allocator));
 }
 
 TEST(GraphView_CanvasConnectDrops) {
