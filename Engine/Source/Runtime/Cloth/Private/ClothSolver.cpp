@@ -537,6 +537,9 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     // Update(0)).
     cloth_solver::ApplyPreSimulationTransforms(state, frame.maxRelativeVelocity);
 
+    // 12.3.6절(CXD26): 자기 충돌 구 쌍 목록을 늘리지 못한 substep이 있으면 Step을 끝까지 마친 뒤
+    // OutOfMemory다.
+    bool sphereFailure = false;
     if (solverDelta > 0.0f && state.cloths.Size() != 0) {
         // 반복·substep 수는 천 0의 공유 설정이다(모든 천에서 같다 — 7.4절). delta는 smoothing
         // 값이다.
@@ -559,7 +562,11 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
                 cloth_solver::UpdateCollisionKinematics(cloth, collisionAlpha, substepDelta);
                 ClothSolverLod& lod = cloth.lods[static_cast<usize>(cloth.activeLod)];
                 cloth_solver::InterpolateAnimation(state, lod, alpha);
-                cloth_solver::AdvanceOneTimeStep(state, cloth, lod, substepDelta, iterationCount);
+                if (auto advanced = cloth_solver::AdvanceOneTimeStep(state, cloth, lod,
+                                                                     substepDelta, iterationCount);
+                    !advanced) {
+                    sphereFailure = true;
+                }
             }
         }
 
@@ -578,6 +585,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
     state.oldSolverOrigin = state.solverOrigin;
     if (delta > 0.0f) {
         state.simulated = true;
+    }
+
+    if (sphereFailure) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     return Result<void>::Success();

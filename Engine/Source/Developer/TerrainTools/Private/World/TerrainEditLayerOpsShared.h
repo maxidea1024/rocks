@@ -11,6 +11,7 @@
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/NamePool.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Object/EditObjects.h>
 #include <Object/ObjectHandle.h>
@@ -147,6 +148,19 @@ Result<void> TerrainLayerOpsDestroy(World& world, TerrainChangeSink& sink,
 Result<void> TerrainLayerOpsRemoveEntries(World& world, const TerrainLayerOpsStack& stack,
                                           StringView operation, Span<const ObjectHandle> components,
                                           const Guid& layer) noexcept;
+
+// 요청 이름이 None일 때 새 layer 이름의 base다(UE GenerateUniqueLayerName의 "Layer" — 새 지형의
+// 기본 layer 이름도 같다, UE CreateDefaultLayer).
+inline constexpr StringView TerrainLayerOpsDefaultLayerName("Layer");
+
+// prefix 뒤에 number를 10진수로 붙인 글을 out에 쓴다(Create 이름 후보). 실패는 할당 오류다.
+Result<void> TerrainLayerOpsNumbered(StringView prefix, usize number, String& out) noexcept;
+
+// 새 layer 객체 이름이다(`<형 조각>_<n>` — UE MakeUniqueObjectName의 클래스 이름·번호). n은
+// 0부터 outer 아래 IsNameTaken이 거짓인 첫 수이고, 이름이 MaxNameComponentBytes를 넘지 않게 형
+// 조각을 자른다(Component 이름과 같다). Create와 새 지형(TN2d3)이 쓴다. 실패는 그 오류다.
+Result<void> TerrainLayerOpsUniqueObjectName(World& world, ObjectHandle outer,
+                                             const TypeLease& type, String& out) noexcept;
 
 // editLayers 넣기·빼기 요청이다(TerrainLayerOpsChangeList가 EditObjects 콜백에 넘긴다).
 struct TerrainLayerOpsListChange {

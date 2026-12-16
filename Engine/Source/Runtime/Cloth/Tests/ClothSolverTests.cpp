@@ -562,12 +562,12 @@ TEST(ClothSolver_KinematicFollowsInterpolatedSkin) {
     state.animVelocities[0] = (state.animPositions[0] - state.oldAnimPositions[0]) / delta;
     const Vec3 skinVelocity = Vec3(0.0f, 0.0f, 10.0f) / delta;
     cloth_solver::InterpolateAnimation(state, lod, 0.5f);
-    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 5.0f));
     CHECK(SolverTestNear(state.v[0].z, skinVelocity.z, SolverTestTolerance * skinVelocity.z));
 
     cloth_solver::InterpolateAnimation(state, lod, 1.0f);
-    cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(state, direct.cloth, lod, substepDelta, 1));
     CHECK(state.x[0] == Vec3(0.0f, 0.0f, 10.0f));
 }
 
@@ -590,8 +590,8 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
         translating.state.v[i] = Vec3(3.0f, 0.0f, 0.0f);
     }
 
-    cloth_solver::AdvanceOneTimeStep(translating.state, translating.cloth,
-                                     translating.cloth.lods[0], dt, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(translating.state, translating.cloth,
+                                             translating.cloth.lods[0], dt, 1));
     for (usize i = 0; i < 4; ++i) {
         CHECK(translating.state.x[i] == points[i] + Vec3(3.0f, 0.0f, 0.0f) * dt);
     }
@@ -603,7 +603,8 @@ TEST(ClothSolver_LocalDampingCentersOnMass) {
         rotating.state.v[i] = Cross(spin, points[i]);
     }
 
-    cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0], dt, 1);
+    REQUIRE(cloth_solver::AdvanceOneTimeStep(rotating.state, rotating.cloth, rotating.cloth.lods[0],
+                                             dt, 1));
     // v = (0, 1, 0) + Dv(0, −0.5, 0) = (0, 0.5, 0) — 회전 성분이 (1 − 2c)배다.
     CHECK(rotating.state.x[0] == Vec3(1.0f, 0.5f * dt, 0.0f));
     CHECK(rotating.state.x[1] == Vec3(-0.5f * dt, 1.0f, 0.0f));
