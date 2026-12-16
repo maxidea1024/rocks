@@ -52,11 +52,20 @@ public:
     // ScreenDeviceState::SetDevice로 정한 장치도 Device()·OnDeviceChanged에 따른다(UE
     // UCommonInputSubsystem의 장치 하나 — Docs/Design/UiToolkit 39.7절).
     Result<SharedPtr<ScreenDeviceState>> ObserveDevice() noexcept;
+    // 바깥 장치 상태를 따른다(한 플레이어의 라우터 여럿이 장치 하나를 나눔 — UE LocalPlayer마다
+    // UCommonInputSubsystem 하나, Docs/Design/UiToolkit 51.6절 5항). 라우터 장치는 그 상태 값이
+    // 되고(다르면 OnDeviceChanged), 이 라우터가 본 입력도 그 상태를 바꾼다. 앞서 따르던 상태의
+    // 구독은 끊는다. 오류: 빈 상태 InvalidArgument, 라우팅 중 Busy, 구독 할당 실패.
+    Result<void> ShareDevice(SharedPtr<ScreenDeviceState> state) noexcept;
     ScreenInputDevice Device() const noexcept;
     void SetOnDeviceChanged(Delegate<void(ScreenInputDevice)>&& callback) noexcept;
     // 활성 화면의 입력 설정을 적용할 호스트다(Docs/Design/UiToolkit 21.3절). host는 라우터보다 오래
-    // 살아야 한다. nullptr이면 적용하지 않는다. 바꾸면 다음 적용이 처음부터(이전 설정 없음) 한다.
-    void SetInputHost(ScreenInputHost* host) noexcept;
+    // 살아야 한다. nullptr이면 적용하지 않는다. applied는 그 호스트에 이미 적용된 설정이다(다른
+    // 라우터가 적용한 것 — 활성 라우터를 바꿀 때 넘기면 같은 모드의 키 풀기·패드 키 취소와 같은
+    // 무시를 다시 하지 않는다, UE 라우터 하나와 같다 — 51.6절 5항). 없으면 다음 적용이 처음부터
+    // 한다.
+    void SetInputHost(ScreenInputHost* host,
+                      const Optional<ScreenInputConfig>& applied = {}) noexcept;
     // 활성 화면의 설정이 마지막 적용과 다르면 호스트에 적용한다(UE ApplyUIInputConfig —
     // CommonUIActionRouterBase.cpp 1866행). Route가 맨 앞에서 부르고, 화면을 바꾼 프레임에는
     // 호스트가 입력 전에 한 번 부른다. 적용했으면 true다.

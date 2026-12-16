@@ -2,6 +2,7 @@
 
 #include <Object/ObjectHandle.h>
 #include <World/Physics/HitResult.h>
+#include <World/Physics/PhysicsBodyHandle.h>
 
 namespace rocks {
 
@@ -14,6 +15,11 @@ struct OverlapResult {
     ObjectHandle actor;
     // 겹친 body 번호다(multiBodyOverlap인 컴포넌트의 articulated body일 때만 — 아니면 NoBodyIndex).
     int32 item = NoBodyIndex;
+    // 겹친 장면 body다(UE FOverlapResult::PhysicsObject 자리 — Docs/Design/ClothSimulation
+    // 13.4.9절). weld된 부분이면 weld 루트 body다. 한 결과로 합친 articulated body면 처음 나온
+    // body다(장면 질의 하나 안에서는 가장 낮은 handle, 컴포넌트 overlap의 body별 합치기는 질의
+    // body 차례로 처음 것). 장면 body가 없는 결과는 null이다.
+    PhysicsBodyHandle body;
     // 막는 겹침인지다(질의 필터의 막음 — 4.4절).
     bool blockingHit = false;
 };

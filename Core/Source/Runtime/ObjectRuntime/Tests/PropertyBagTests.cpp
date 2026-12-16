@@ -63,11 +63,9 @@ struct BagFixture {
             generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
     }
 
-    // 끝: 모든 묶음이 놓인 뒤 부른다(Shutdown이 배치를 거둔다).
+    // 끝: 모든 묶음이 놓인 뒤 부른다(등록 해제가 lease 0인 배치를 먼저 거둔다 — B9n4a).
     bool Finish() noexcept {
-        // 배치가 담긴 enum·struct를 붙잡으므로 등록 해제 전에 거둔다.
-        return static_cast<bool>(types.PropertyBags().Collect()) &&
-               static_cast<bool>(registration.Unregister()) && static_cast<bool>(types.Shutdown());
+        return static_cast<bool>(registration.Unregister()) && static_cast<bool>(types.Shutdown());
     }
 };
 
@@ -273,6 +271,33 @@ TEST(PropertyBag_LayoutSharingHidingAndCollect) {
     }
 
     CHECK(fixture.Finish());
+}
+
+// 모듈 해제(리플렉션 B9n4a): 묶음을 모두 놓으면 lease 0인 배치가 남아 있어도 모듈 등록 해제는
+// 성공한다(TypeRegistry::Unregister가 먼저 거둔다). 묶음이 남은 동안은 Busy이고 배치도 그대로다.
+TEST(PropertyBag_ModuleUnregisterCollectsIdleLayouts) {
+    BagFixture fixture;
+    REQUIRE(fixture.Start());
+    Allocator& allocator = fixture.allocator;
+    TypeRegistry& types = fixture.types;
+    const TypeId quality = GeneratedType<TextQuality>::Id();
+    PropertyBagPropertyDesc descs[1] = {
+        MakeDesc(allocator, LabelId, "Grade", PropertyBagPropertyType::Enum, quality)};
+    {
+        PropertyBag kept;
+        REQUIRE(kept.MigrateTo(types, allocator, descs));
+        // 담긴 enum에서 멈춘다(남은 기록은 아래 해제가 이어서 푼다).
+        auto busy = fixture.registration.Unregister();
+        CHECK(!busy && busy.Error() == ErrorCode::Busy);
+        CHECK(types.PropertyBags().Count() == 1);
+    }
+
+    CHECK(types.PropertyBags().Count() == 1);
+    REQUIRE(fixture.registration.Unregister());
+    CHECK(types.PropertyBags().Count() == 0);
+    auto gone = types.AcquireValueType(quality, TypeKind::Enum);
+    CHECK(!gone && gone.Error() == ErrorCode::NotFound);
+    CHECK(types.Shutdown());
 }
 
 // 생성 스레드 밖 열기: 등록되지 않은 배치는 WrongThread, 등록된 배치는 lease를 얻고, 그 lease가

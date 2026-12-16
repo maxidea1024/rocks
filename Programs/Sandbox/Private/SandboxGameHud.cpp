@@ -13,7 +13,10 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetAsset.generated.h>
 #include <UiWidget/Core/WidgetAsset.h>
+#include <Gameplay/LocalPlayer.generated.h>
+#include <Gameplay/LocalPlayer.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/PlayerScreenUi.h>
 
 namespace sandbox {
 
@@ -155,6 +158,20 @@ Result<bool> SandboxGameHud::Show(Engine& engine, GameInstanceClient& client,
 
     hud_ = Move(instance.Value());
     subsystem_ = subsystem;
+    client_ = &client;
+    player_ = owner.player;
+    // UE AddToPlayerScreen만으로는 입력 모드가 바뀌지 않는다. Sandbox는 HUD와 게임을 같이 쓰므로
+    // GameAndUi다 — GameOnly의 영구 capture면 첫 클릭이 커서를 가둔다.
+    auto mode = WithPlayerScreens([](PlayerScreenUi& screens) noexcept {
+        return screens.SetInputMode(InputModeGameAndUi{});
+    });
+    if (!mode) {
+        Log::Error(LogSandboxHud, "The game HUD input mode could not be set: {Error}",
+                   ErrorCodeName(mode.Error()));
+        Hide();
+        return Result<bool>::Failure(mode.Error());
+    }
+
     screen_ = &screen;
     screen.AttachGameViewport(&viewport_);
     Log::Info(LogSandboxHud, "Game HUD {Path} is shown", SandboxGameHudPath);
@@ -166,11 +183,44 @@ void SandboxGameHud::Hide() noexcept {
         return;
     }
 
-    screen_->AttachGameViewport(nullptr);
+    if (screen_ != nullptr) {
+        screen_->AttachGameViewport(nullptr);
+    }
+
     subsystem_->Detach();
     hud_.Reset();
     screen_ = nullptr;
     subsystem_ = nullptr;
+    client_ = nullptr;
+    player_ = {};
+}
+
+GameViewportUi* SandboxGameHud::Viewport() noexcept {
+    return subsystem_ != nullptr ? &viewport_ : nullptr;
+}
+
+Result<void> SandboxGameHud::SetUiOnlyInput(bool uiOnly) noexcept {
+    return WithPlayerScreens([uiOnly](PlayerScreenUi& screens) noexcept {
+        return uiOnly ? screens.SetInputMode(InputModeUiOnly{})
+                      : screens.SetInputMode(InputModeGameOnly{});
+    });
+}
+
+template <class Fn>
+Result<void> SandboxGameHud::WithPlayerScreens(Fn&& fn) noexcept {
+    if (subsystem_ == nullptr || client_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Result<void> result = Result<void>::Failure(ErrorCode::NotFound);
+    auto borrowed = client_->WithInstance([&](GameInstance& game) noexcept {
+        return game.WithLocalPlayer(player_, [&](LocalPlayer& local) noexcept {
+            if (auto* screens = local.GetSubsystem<PlayerScreenUi>(); screens != nullptr) {
+                result = fn(*screens);
+            }
+        });
+    });
+    return borrowed ? Move(result) : Result<void>::Failure(borrowed.Error());
 }
 
 } // namespace sandbox

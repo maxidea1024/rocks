@@ -905,6 +905,20 @@ Result<void> DecodeNode(Allocator& allocator, TypeRegistry& types, LoadNode& nod
             return Result<void>::Failure(ErrorCode::CorruptData);
         }
 
+        // 형이 바뀐 저장 필드는 정책대로 건너뛴다(2단계 적용 목록에 넣지 않는다 — 모르는 필드와
+        // 같다). 이벤트 필드는 바인딩 기록이라 판정하지 않는다.
+        if (!event) {
+            auto retyped =
+                detail::SkipRetypedField(context, schema.fields[schemaIndex], field.Value());
+            if (!retyped) {
+                return Result<void>::Failure(retyped.Error());
+            }
+
+            if (retyped.Value()) {
+                continue;
+            }
+        }
+
         // 건너뛰는 필드(skippedFlags — 프리팹 11.3절)는 검증만 하고 2단계 적용 목록에 넣지 않는다
         // (기록·참조 token·수집도 남기지 않는다 — FieldSkipScope).
         const bool skipped = context.IsSkipped(schema.fields[schemaIndex].flags);
@@ -1004,7 +1018,8 @@ Result<void> CheckLoadOptions(const ObjectGraphLoadOptions& options) noexcept {
     // 수 상한은 local ID·외부 번호가 외부 참조 비트와 겹치지 않게 2^31 − 1 이하다(저장과 같다).
     if ((!options.hooks &&
          (options.policy.undeclaredEnum == UndeclaredEnumPolicy::ReportAndDefault ||
-          options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown)) ||
+          options.policy.newerVersion == NewerVersionPolicy::LoadNewerSkippingUnknown ||
+          options.policy.retypedField == RetypedFieldPolicy::SkipAndReport)) ||
         options.limits.maxObjects > MaxNodeCount ||
         options.limits.maxExternalReferences > MaxExternalCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

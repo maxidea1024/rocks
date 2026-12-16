@@ -681,9 +681,10 @@ private:
                                 const QueryFilter& filter, const QueryParams& params,
                                 OverlapMode mode, const QueryExclusion& exclusion) const noexcept;
 
-    // All overlap이 모은 queryHits_를 (칸, 부분)마다 합쳐 all 끝에 덧붙이고 비운다. 반환 값은 막는
-    // 겹침이 있는지다. 오류: all 할당 실패.
-    Result<bool> FlushOverlaps(Array<OverlapResult>& all) const noexcept;
+    // All overlap이 모은 queryHits_를 (칸, 부분)마다 합쳐 all 끝에 덧붙이고 비운다. perBody가
+    // 거짓이면 articulated body를 (컴포넌트, item)마다 하나로 합친다(QueryParams::overlapPerBody).
+    // 반환 값은 막는 겹침이 있는지다. 오류: all 할당 실패.
+    Result<bool> FlushOverlaps(Array<OverlapResult>& all, bool perBody) const noexcept;
 
     // Jolt 형상으로 하는 overlap이다(OverlapShape·OverlapBody의 공통 경로 — 7.1.9절).
     Result<bool> OverlapJoltShape(const JPH::Shape& shape, const Vec3d& position,

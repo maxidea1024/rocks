@@ -6,9 +6,9 @@ namespace Rocks.ToolTests;
 // AssetBundles(에셋 A4e2a — Docs/Design/AssetSystem 10.2절) 시험이다.
 internal static partial class MetaTests
 {
-    // AssetBundles 원본이 쓰는 헤더(소프트 참조·배열·Map·InstancedStruct·AssetId)다.
+    // AssetBundles 원본이 쓰는 헤더(소프트 참조·배열·Map·InstancedStruct·PropertyBag·AssetId)다.
     private const string BundlePreamble = "#include <Object/SoftObjectRef.h>\n#include <Core/Containers/Array.h>\n#include <Core/Containers/OrderedMap.h>\n" +
-        "#include <Object/InstancedStruct.h>\n#include <Object/AssetId.h>\n" + Preamble;
+        "#include <Object/InstancedStruct.h>\n#include <Object/PropertyBag.h>\n#include <Object/AssetId.h>\n" + Preamble;
 
     // 소프트 참조 필드 하나에 AssetBundles 값(따옴표 포함 원문)을 둔 원본이다.
     private static string BundleField(string value) =>
@@ -69,21 +69,24 @@ internal static partial class MetaTests
             Preamble + "ROCKS_STRUCT(EditorOnly)\nstruct Value {\nROCKS_GENERATED_BODY()\nROCKS_PROPERTY() rocks::int32 count = 0;\n};\n}\n",
             Preamble + "ROCKS_CLASS(EditorOnly = 1)\nstruct Value : public rocks::Object {};\n}\n"],
             "RMC2000", "unsupported");
-        // 필드 AssetBundles(에셋 A4e2a)는 소프트 참조·struct·InstancedStruct 값과 Map 소프트 키에 쓰고, 이름 앞뒤 공백을 뗀 정규 텍스트가
-        // descriptor(assetBundles)와 생성 편집 블록(FieldEditorMeta 마지막 칸 — Docs/Design/EditorMetadata 1.1절)에 닿는다. 지정하지 않은 필드는 빈 텍스트다.
+        // 필드 AssetBundles(에셋 A4e2a)는 소프트 참조·struct·InstancedStruct·PropertyBag(리플렉션 B9n4a) 값과 Map 소프트 키에 쓰고, 이름 앞뒤 공백을
+        // 뗀 정규 텍스트가 descriptor(assetBundles)와 생성 편집 블록(FieldEditorMeta 마지막 칸 — Docs/Design/EditorMetadata 1.1절)에 닿는다. 지정하지
+        // 않은 필드는 빈 텍스트다. LazyLoad도 같은 값 종류(PropertyBag·그 배열 포함)를 받는다.
         suite.Add("Meta.AssetBundlesReachDescriptorAndSchema", async () =>
         {
             using Probe probe = new(options, actualEnvironment, generator, compiler);
             await probe.GenerateAsync(BundlePreamble +
                 "ROCKS_STRUCT()\nstruct Slot {\nROCKS_GENERATED_BODY()\nexplicit Slot(rocks::Allocator& a) noexcept : icon(a) {}\n" +
                 "ROCKS_PROPERTY(AssetBundles = \"UI\") rocks::SoftObjectRef<rocks::Object> icon;\n};\n" +
-                "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : portrait(a), levels(a), slot(a), weights(a)\n" +
+                "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nexplicit Value(rocks::Allocator& a) noexcept : portrait(a), levels(a), slot(a), weights(a), lazyBags(a)\n" +
                 "#if ROCKS_WITH_EDITOR_DATA\n, editorSlot(a)\n#endif\n{}\n" +
                 "ROCKS_PROPERTY(AssetBundles = \" UI , Game \") rocks::SoftObjectRef<rocks::Object> portrait;\n" +
                 "ROCKS_PROPERTY(AssetBundles = \"Game\") rocks::Array<rocks::SoftObjectRef<rocks::Object>> levels;\n" +
                 "ROCKS_PROPERTY(AssetBundles = \"UI\") Slot slot;\n" +
                 "ROCKS_PROPERTY(AssetBundles = \"Audio\") rocks::OrderedMap<rocks::SoftObjectRef<>, rocks::int32> weights;\n" +
                 "ROCKS_PROPERTY(AssetBundles = \"Game\") rocks::InstancedStruct<> extra;\n" +
+                "ROCKS_PROPERTY(AssetBundles = \"UI\") rocks::PropertyBag bagged;\n" +
+                "ROCKS_PROPERTY(LazyLoad) rocks::Array<rocks::PropertyBag> lazyBags;\n" +
                 "ROCKS_PROPERTY() rocks::int32 count = 0;\n" +
                 // EditorOnly struct 필드 안 멤버 목록은 받는다(태그 수집이 EditorOnly 경로를 건너뛴다 — A4e2b).
                 "#if ROCKS_WITH_EDITOR_DATA\nROCKS_PROPERTY(EditorOnly) Slot editorSlot;\n#endif\n};\n}\n");
@@ -96,6 +99,7 @@ internal static partial class MetaTests
             Verify.Equal("UI", Bundles("probe::Value", "slot"), "struct list");
             Verify.Equal("Audio", Bundles("probe::Value", "weights"), "map key list");
             Verify.Equal("Game", Bundles("probe::Value", "extra"), "instanced struct list");
+            Verify.Equal("UI", Bundles("probe::Value", "bagged"), "property bag list");
             Verify.Equal("", Bundles("probe::Value", "count"), "no list");
             Verify.Equal("UI", Bundles("probe::Slot", "icon"), "struct member list");
             string generated = Compact(probe.GeneratedText());
@@ -139,7 +143,7 @@ internal static partial class MetaTests
             "#include <Core/Containers/OrderedSet.h>\n" + BundlePreamble + worldHolder + valueHead +
                 "ROCKS_PROPERTY() rocks::OrderedSet<rocks::SoftObjectRef<Holder>> soft;\n};\n}\n"],
             "RMC2213", "SoftObjectRef cannot target WorldOnly class");
-        // LazyLoad(LevelPackage 2.4절)는 소프트 참조·struct·InstancedStruct 값과 그 컨테이너에만 쓴다(RMC2202).
+        // LazyLoad(LevelPackage 2.4절)는 소프트 참조·struct·InstancedStruct·PropertyBag 값과 그 컨테이너에만 쓴다(RMC2202).
         AddRejectGroup(context, "Meta.LazyLoadNeedsSoftReference", [
             Preamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(LazyLoad) rocks::int32 count = 0;\n};\n}\n",
             Preamble + "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(LazyLoad) rocks::ObjectRef<rocks::Object> next;\n};\n}\n"],

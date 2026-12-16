@@ -8,6 +8,7 @@
 #include <PhysicsAssets/SimpleCollision.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <Cloth/ClothEnvironmentCollision.h>
 #include <Cloth/ClothSolver.h>
@@ -24,6 +25,8 @@ namespace {
 
 constexpr usize EnvCubeCorners = 8;
 constexpr usize EnvCubeFaces = 6;
+// 할당 실패 시험의 시도 상한이다.
+constexpr uint64 EnvMaxAllocationAttempts = 64;
 
 bool EnvNear(const Vec3d& a, const Vec3d& b, double tolerance) noexcept {
     return math::Abs(a.x - b.x) <= tolerance && math::Abs(a.y - b.y) <= tolerance &&
@@ -630,6 +633,110 @@ TEST(ClothEnvironmentCollision_Invalid) {
     cache.faceIndices[0] = 0;
     cache.faces[0].indexCount = 2;
     CHECK(invalid(badCache, Transform::Identity(), settings));
+}
+
+// 부분 목록(13.4.8절 weld body): 부분 둘의 결과는 body 하나 판을 차례로 부른 것과 bit가 같다(두
+// 번째 부분 캡슐 연결이 첫 부분 구 수만큼 밀린다). 형상 수는 부분 합이라 부분마다는 상한 안이어도
+// 합이 넘으면 없다. 두 번째 부분 검사 실패는 목록을 그대로 두고, 빈 목록은 성공이다.
+TEST(ClothEnvironmentCollision_Parts) {
+    SystemAllocator allocator;
+    SimpleCollision sphereGeometry(allocator);
+    CollisionSphere sphere;
+    sphere.center = Vec3d(1.0, 2.0, 3.0);
+    sphere.radius = 4.0f;
+    REQUIRE(sphereGeometry.spheres.TryPushBack(sphere));
+    SimpleCollision boxCapsuleGeometry(allocator);
+    CollisionBox box;
+    box.center = Vec3d(0.0, 0.0, 5.0);
+    box.size = Vec3d(4.0, 6.0, 8.0);
+    REQUIRE(boxCapsuleGeometry.boxes.TryPushBack(box));
+    CollisionCapsule capsule;
+    capsule.radius = 2.0f;
+    capsule.length = 10.0f;
+    REQUIRE(boxCapsuleGeometry.capsules.TryPushBack(capsule));
+    const ClothEnvironmentBody parts[] = {
+        EnvBody(sphereGeometry, EnvTransform(Vec3d(100.0, 0.0, 0.0), Vec3d(2.0, 2.0, 2.0))),
+        EnvBody(boxCapsuleGeometry, EnvTransform(Vec3d(0.0, 50.0, 0.0), Vec3d(1.0, 1.0, 3.0)))};
+    const Span<const ClothEnvironmentBody> both(parts, 2);
+    const Transform cloth = EnvTransform(Vec3d(10.0, 0.0, 0.0), Vec3d(3.0, 3.0, 3.0));
+    const ClothEnvironmentSettings settings;
+    ClothCollisionData expected(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(parts[0], cloth, settings, expected));
+    REQUIRE(AppendClothEnvironmentCollision(parts[1], cloth, settings, expected));
+    ClothCollisionData out(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(both, cloth, settings, out));
+    REQUIRE(out.spheres.Size() == 3 && expected.spheres.Size() == 3);
+    for (usize index = 0; index < out.spheres.Size(); ++index) {
+        CHECK(out.spheres[index].radius == expected.spheres[index].radius);
+        CHECK(EnvSame(out.spheres[index].localPosition, expected.spheres[index].localPosition));
+    }
+
+    REQUIRE(out.connections.Size() == 1 && expected.connections.Size() == 1);
+    CHECK(out.connections[0].sphere0 == 1 && out.connections[0].sphere1 == 2);
+    CHECK(expected.connections[0].sphere0 == 1 && expected.connections[0].sphere1 == 2);
+    REQUIRE(out.boxes.Size() == 1 && expected.boxes.Size() == 1);
+    CHECK(EnvSame(out.boxes[0].localPosition, expected.boxes[0].localPosition));
+    CHECK(EnvSame(out.boxes[0].halfExtents, expected.boxes[0].halfExtents));
+    CHECK(out.boxes[0].localRotation.x == expected.boxes[0].localRotation.x &&
+          out.boxes[0].localRotation.y == expected.boxes[0].localRotation.y &&
+          out.boxes[0].localRotation.z == expected.boxes[0].localRotation.z &&
+          out.boxes[0].localRotation.w == expected.boxes[0].localRotation.w);
+
+    // 형상 수 1 + 2 = 3 > 2: 부분마다는 2 이하지만 아무것도 붙이지 않는다.
+    ClothEnvironmentSettings tight;
+    tight.maxShapes = 2;
+    ClothCollisionData capped(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(both, cloth, tight, capped));
+    CHECK(capped.spheres.IsEmpty() && capped.connections.IsEmpty() && capped.boxes.IsEmpty());
+    ClothCollisionData single(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(parts[1], cloth, tight, single));
+    CHECK(single.boxes.Size() == 1);
+
+    // 두 번째 부분이 무효 transform이면 첫 부분 몫도 붙지 않는다.
+    ClothEnvironmentBody broken[] = {parts[0], parts[1]};
+    broken[1].componentToWorld =
+        Transform(Quatd(0.0, 0.0, 0.0, 2.0), Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0));
+    ClothCollisionData untouched(allocator);
+    const Result<void> rejected = AppendClothEnvironmentCollision(
+        Span<const ClothEnvironmentBody>(broken, 2), cloth, settings, untouched);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+    CHECK(untouched.spheres.IsEmpty() && untouched.boxes.IsEmpty());
+
+    // n번째 할당이 실패하면 OutOfMemory이고, 첫 부분 몫을 붙인 뒤의 실패도 모두 되돌려 앞 내용만
+    // 남는다.
+    test::NFailAllocator failing(allocator);
+    bool appendedAll = false;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; attempt < EnvMaxAllocationAttempts && !appendedAll; ++attempt) {
+        failing.DisableFailure();
+        ClothCollisionData prefilled(failing);
+        ClothCollisionSphere existing;
+        existing.radius = 7.0f;
+        REQUIRE(prefilled.spheres.TryPushBack(existing));
+        failing.FailOnAttempt(attempt);
+        const Result<void> result =
+            AppendClothEnvironmentCollision(both, cloth, settings, prefilled);
+        if (result) {
+            appendedAll = true;
+            CHECK(prefilled.spheres.Size() == 4 && prefilled.boxes.Size() == 1);
+            continue;
+        }
+
+        ++failures;
+        CHECK(result.Error() == ErrorCode::OutOfMemory);
+        CHECK(prefilled.spheres.Size() == 1 && prefilled.spheres[0].radius == 7.0f);
+        CHECK(prefilled.connections.IsEmpty() && prefilled.boxes.IsEmpty() &&
+              prefilled.convexes.IsEmpty());
+    }
+
+    CHECK(appendedAll);
+    // 구 목록 늘리기(첫 부분) 뒤에도 실패 자리(상자·캡슐 구·연결)가 있다.
+    CHECK(failures >= 2);
+
+    ClothCollisionData empty(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(Span<const ClothEnvironmentBody>(), cloth, settings,
+                                            empty));
+    CHECK(empty.spheres.IsEmpty() && empty.boxes.IsEmpty() && empty.convexes.IsEmpty());
 }
 
 // 끝에서 끝: 환경 상자(윗면 z = 2)를 외부 목록으로 넣어 천이 그 위에 멈춘다.

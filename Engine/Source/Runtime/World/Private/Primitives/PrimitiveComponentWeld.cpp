@@ -63,6 +63,32 @@ Result<void> CollectSubtree(World& world, ObjectHandle root, Array<ObjectHandle>
     return result;
 }
 
+// node와 그 아래(깊이 우선·자식 차례)에서 weld 루트가 root이고 weld body가 body인 primitive를
+// parts 끝에 더한다. 오류: 할당 실패(parts는 일부일 수 있다).
+Result<void> AppendWeldedPartsFrom(World& world, ObjectHandle node, ObjectHandle root,
+                                   PhysicsBodyHandle body, Array<ObjectHandle>& parts) noexcept {
+    bool part = false;
+    (void)world.With<PrimitiveComponent>(node, [&](PrimitiveComponent& primitive) noexcept {
+        part = primitive.WeldRoot() == root && primitive.PhysicsBody() == body;
+    });
+    if (part) {
+        if (auto pushed = parts.TryPushBack(node); !pushed) {
+            return pushed;
+        }
+    }
+
+    Result<void> result = Result<void>::Success();
+    (void)world.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
+        for (const ObjectHandle child : scene.Children()) {
+            result = AppendWeldedPartsFrom(world, child, root, body, parts);
+            if (!result) {
+                return;
+            }
+        }
+    });
+    return result;
+}
+
 bool Contains(const Array<ObjectHandle>& handles, ObjectHandle handle) noexcept {
     for (const ObjectHandle candidate : handles) {
         if (candidate == handle) {
@@ -374,6 +400,23 @@ void PrimitiveComponent::UnWeldChildren() noexcept {
             Children()[index],
             [](PrimitiveComponent& child) noexcept { child.UnWeldFromParent(); });
     }
+}
+
+Result<void> PrimitiveComponent::CollectWeldedParts(PhysicsBodyHandle body,
+                                                    Array<ObjectHandle>& parts) noexcept {
+    if (!HasWorld() || body.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const ObjectHandle child : Children()) {
+        if (auto appended = AppendWeldedPartsFrom(world, child, self, body, parts); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 void PrimitiveComponent::UnWeldFromThis() noexcept {

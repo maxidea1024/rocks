@@ -331,6 +331,32 @@ TEST(PhysicsWeld_ChildOverlapUsesItsPart) {
     }
 }
 
+// overlap 결과 body는 그 장면 body다: 루트 결과는 루트 body, weld 자식 결과도 루트 body다(UE
+// FOverlapResult::PhysicsObject — Docs/Design/ClothSimulation 13.4.9절).
+TEST(PhysicsWeld_OverlapBodyIsRootBody) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    ObjectHandle root;
+    ObjectHandle child;
+    REQUIRE(SpawnPair(fixture, root, child, true, true));
+    REQUIRE(IsWelded(fixture, child));
+    const PhysicsBodyHandle rootBody = fixture.Body(root);
+    REQUIRE(!rootBody.IsNull());
+    const CollisionShape probe = CollisionShape::Sphere(static_cast<float>(ChildHalf));
+    Array<OverlapResult> childOverlaps(fixture.allocator);
+    REQUIRE(OverlapAll(*fixture.world, Vec3d(0.0, 0.0, ChildOffset), Quatd::Identity(), probe,
+                       StaticObjects(), {}, childOverlaps));
+    REQUIRE(childOverlaps.Size() == 1u);
+    CHECK(childOverlaps[0].component == child);
+    CHECK(childOverlaps[0].body == rootBody);
+    Array<OverlapResult> rootOverlaps(fixture.allocator);
+    REQUIRE(OverlapAll(*fixture.world, Vec3d::Zero(), Quatd::Identity(), probe, StaticObjects(), {},
+                       rootOverlaps));
+    REQUIRE(rootOverlaps.Size() == 1u);
+    CHECK(rootOverlaps[0].component == root);
+    CHECK(rootOverlaps[0].body == rootBody);
+}
+
 // 루트가 잠들면 weld 자식에도 잠듦 이벤트가 간다(UE DispatchWakeEvents의 weld 자식 재귀 — 자식의
 // generateWakeEvents로 거른다).
 TEST(PhysicsWeld_WakeEventsReachWeldedChild) {
@@ -428,6 +454,73 @@ TEST(PhysicsWeld_BodylessIntermediate) {
         }));
     CHECK(!IsWelded(other, otherLeaf));
     CHECK(!other.Body(otherLeaf).IsNull());
+}
+
+// CollectWeldedParts는 루트 body에 합쳐진 자손을 트리 차례로 낸다(body 없는 가운데를 거친 자손
+// 포함, 루트 자신 없음, 앞 내용 유지 — 7.1.23절 weld 부분 나열). 풀린 자손과 다른 body는 빠진다.
+TEST(PhysicsWeld_CollectWeldedParts) {
+    BodyWorldFixture fixture;
+    REQUIRE(StartWorld(fixture));
+    ObjectHandle root;
+    ObjectHandle middle;
+    ObjectHandle leaf;
+    REQUIRE(SpawnChain(fixture, root, middle, leaf,
+                       [](BoxComponent& box) noexcept { box.SetAutoWeld(true); }));
+    REQUIRE(WeldRootOf(fixture, middle) == root);
+    REQUIRE(WeldRootOf(fixture, leaf) == root);
+    const PhysicsBodyHandle rootBody = fixture.Body(root);
+    REQUIRE(!rootBody.IsNull());
+    auto collect = [&](BodyWorldFixture& target, ObjectHandle component, PhysicsBodyHandle body,
+                       Array<ObjectHandle>& parts) noexcept {
+        bool collected = false;
+        (void)Apply<PrimitiveComponent>(
+            *target.world, component, [&](PrimitiveComponent& primitive) noexcept {
+                collected = primitive.CollectWeldedParts(body, parts).IsOk();
+            });
+        return collected;
+    };
+    Array<ObjectHandle> parts(fixture.allocator);
+    REQUIRE(parts.TryPushBack(root));
+    REQUIRE(collect(fixture, root, rootBody, parts));
+    REQUIRE(parts.Size() == 3);
+    CHECK(parts[0] == root);
+    CHECK(parts[1] == middle);
+    CHECK(parts[2] == leaf);
+
+    // 다른 body 값(weld가 살아 있을 때의 다른 컴포넌트 body, 빈 handle)은 아무것도 내지 않는다.
+    const ObjectHandle stranger = fixture.SpawnShape<BoxComponent>([](BoxComponent& box) noexcept {
+        (void)box.SetBoxExtent(Vec3d(ChildHalf, ChildHalf, ChildHalf));
+        (void)box.SetRelativeLocation(Vec3d(OtherRootX, 0.0, 0.0));
+    });
+    REQUIRE(!stranger.IsNull() && !fixture.Body(stranger).IsNull());
+    parts.Clear();
+    REQUIRE(collect(fixture, root, fixture.Body(stranger), parts));
+    CHECK(parts.IsEmpty());
+    REQUIRE(collect(fixture, root, PhysicsBodyHandle{}, parts));
+    CHECK(parts.IsEmpty());
+
+    // 가운데를 풀면 같은 루트의 아래 weld도 풀려 둘 다 빠진다.
+    REQUIRE(Apply<PrimitiveComponent>(
+        *fixture.world, middle, [](PrimitiveComponent& box) noexcept { box.UnWeldFromParent(); }));
+    REQUIRE(collect(fixture, root, rootBody, parts));
+    CHECK(parts.IsEmpty());
+    REQUIRE(collect(fixture, root, fixture.Body(middle), parts));
+    CHECK(parts.IsEmpty());
+
+    // body 없는 가운데(충돌 없음)를 거친 자손도 낸다.
+    BodyWorldFixture other;
+    REQUIRE(StartWorld(other));
+    ObjectHandle otherRoot;
+    ObjectHandle otherMiddle;
+    ObjectHandle otherLeaf;
+    REQUIRE(SpawnChain(other, otherRoot, otherMiddle, otherLeaf, [](BoxComponent& box) noexcept {
+        (void)box.SetCollisionEnabled(CollisionEnabled::NoCollision);
+    }));
+    REQUIRE(WeldRootOf(other, otherLeaf) == otherRoot);
+    Array<ObjectHandle> otherParts(other.allocator);
+    REQUIRE(collect(other, otherRoot, other.Body(otherRoot), otherParts));
+    REQUIRE(otherParts.Size() == 1);
+    CHECK(otherParts[0] == otherLeaf);
 }
 
 // 가운데 weld 컴포넌트를 풀면 그 아래의 같은 루트 weld도 풀려 둘 다 자기 body를 가진다.

@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/WeakObjectRefFixture.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -7,16 +8,18 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyBag.h>
 #include <Object/TypeRegistry.h>
 #include <TestSupport/Test.h>
 
 // weak 참조 교체 시험이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.36절 EI6c2c):
 // ObjectRegistry::CollectObjects의 순회와 ReplaceReferences가 weak 자리(최상위·배열 원소·Map 값·
-// struct 멤버·Optional<struct>·InstancedStruct 내용·struct 정적 배열·ReadOnly)를 강한 참조와 함께
-// 한 묶음으로 바꾸는 것, 기대 타입·기록할 수 없는 필드의 거부.
+// struct 멤버·Optional<struct>·InstancedStruct 내용·PropertyBag 멤버·struct 정적 배열·ReadOnly)를
+// 강한 참조와 함께 한 묶음으로 바꾸는 것, 기대 타입·기록할 수 없는 필드의 거부.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
+using reflection_fixture::PropertyBagHolder;
 using reflection_fixture::WeakHolder;
 using reflection_fixture::WeakLink;
 using reflection_fixture::WeakMixedHolder;
@@ -164,6 +167,45 @@ ErrorCode FillHolder(Fixture& fixture, ObjectHandle holder, ObjectHandle old,
     });
 }
 
+// 묶음 서술 id의 상위 값이다(하위는 자리 번호).
+constexpr uint64 WeakBagDescIdHigh = 0x57524250;
+
+// 묶음 서술 하나를 descs 끝에 붙인다(이름 할당·push 실패는 거짓).
+bool PushWeakBagDesc(Array<PropertyBagPropertyDesc>& descs, uint64 slot, StringView name,
+                     PropertyBagPropertyType type, TypeId typeId,
+                     PropertyBagContainerType container = PropertyBagContainerType::None,
+                     PropertyBagPropertyType keyType = PropertyBagPropertyType::None) noexcept {
+    PropertyBagPropertyDesc desc(descs.GetAllocator());
+    desc.id = Guid{WeakBagDescIdHigh, slot};
+    desc.valueType = type;
+    desc.valueTypeId = typeId;
+    desc.container = container;
+    desc.keyType = keyType;
+    return desc.name.TryAssign(name) && descs.TryPushBack(Move(desc));
+}
+
+// target을 가리키는 weak 값이다.
+FieldValue WeakBagValue(Allocator& allocator, ObjectHandle target) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::WeakObjectReference;
+    value.reference = target;
+    return value;
+}
+
+// Int32 Map 키다.
+FieldValue WeakBagKey(Allocator& allocator, int64 key) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::Int32;
+    value.signedInteger = key;
+    return value;
+}
+
+// 묶음 이름 자리의 weak 대상이다(읽지 못하면 null).
+ObjectHandle WeakBagTarget(const PropertyBag& bag, StringView name, Allocator& allocator) noexcept {
+    FieldValue out(allocator);
+    return bag.GetValue(name, out) ? out.reference : ObjectHandle{};
+}
+
 } // namespace
 
 // 살아 있는 객체 나열(c2c-D2): 만든 객체가 모두 슬롯 순서로 붙고(out 앞 내용은 그대로), 생성
@@ -302,6 +344,124 @@ TEST(WeakReplace_ReplacesEveryWeakPosition) {
     // 다시 부르면 바꿀 것이 없다.
     REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
     CHECK(outcome.owners == 0 && outcome.handles == 0 && outcome.weakHandles == 0);
+}
+
+// PropertyBag 자리(리플렉션 B9n4a — Docs/Design/ReflectionExtensions.ko.md 28.6절): 필드 묶음의
+// Object 멤버·Object 배열·weak struct 멤버·Object Map 값과 묶음 배열 원소 안의 Object 멤버가
+// 바뀌고 other는 그대로다. 필드 둘(value·list)이 한 owner에 묶인다.
+TEST(WeakReplace_ReplacesPropertyBagMembers) {
+    SystemAllocator allocator;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    const ObjectHandle old = fixture.Make<WeakTarget>();
+    const ObjectHandle fresh = fixture.Make<WeakTarget>();
+    const ObjectHandle other = fixture.Make<WeakTarget>();
+    const ObjectHandle holder = fixture.Make<PropertyBagHolder>();
+    REQUIRE(!old.IsNull() && !fresh.IsNull() && !other.IsNull() && !holder.IsNull());
+    using Type = PropertyBagPropertyType;
+    using Container = PropertyBagContainerType;
+    const TypeId target = TypeIdOf<WeakTarget>();
+    Array<PropertyBagPropertyDesc> descs(allocator);
+    REQUIRE(PushWeakBagDesc(descs, 1, "Target", Type::Object, target) &&
+            PushWeakBagDesc(descs, 2, "Targets", Type::Object, target, Container::Array) &&
+            PushWeakBagDesc(descs, 3, "Link", Type::Struct, TypeIdOf<WeakLink>()) &&
+            PushWeakBagDesc(descs, 4, "Lookup", Type::Object, target, Container::Map, Type::Int32));
+    Array<PropertyBagPropertyDesc> single(allocator);
+    REQUIRE(PushWeakBagDesc(single, 1, "Target", Type::Object, target));
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    REQUIRE(fixture.Edit<PropertyBagHolder>(holder, [&](PropertyBagHolder& object) noexcept {
+        PropertyBag& bag = object.value;
+        if (auto described = bag.AddProperties(fixture.types, objects, descs.View()); !described) {
+            return described;
+        }
+
+        if (auto set = bag.SetValue("Target", WeakBagValue(allocator, old)); !set) {
+            return set;
+        }
+
+        auto targets = bag.GetMutableArray("Targets");
+        if (!targets) {
+            return Result<void>::Failure(targets.Error());
+        }
+
+        const ObjectHandle listed[] = {old, other, old};
+        for (const ObjectHandle handle : listed) {
+            if (auto added = targets.Value().AddValue(WeakBagValue(allocator, handle)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+
+        const WeakLink link = LinkTo(old, 4);
+        if (auto set = bag.SetStruct("Link", TypeIdOf<WeakLink>(), &link); !set) {
+            return set;
+        }
+
+        auto lookup = bag.GetMutableMap("Lookup");
+        if (!lookup) {
+            return Result<void>::Failure(lookup.Error());
+        }
+
+        if (auto set = lookup.Value().Set(WeakBagKey(allocator, 1), WeakBagValue(allocator, old));
+            !set) {
+            return set;
+        }
+
+        if (auto set = lookup.Value().Set(WeakBagKey(allocator, 2), WeakBagValue(allocator, other));
+            !set) {
+            return set;
+        }
+
+        if (!object.list.TryEmplaceBack()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto described = object.list[0].AddProperties(fixture.types, objects, single.View());
+            !described) {
+            return described;
+        }
+
+        return object.list[0].SetValue("Target", WeakBagValue(allocator, old));
+    }) == ErrorCode::None);
+
+    const ObjectReplacement pairs[] = {{old, fresh}};
+    ReferenceReplaceOutcome outcome;
+    REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
+    // value: Target·Targets 둘·Link·Lookup 1 = 5, list[0] Target 1 — weak 6, 필드 value·list.
+    CHECK(outcome.owners == 1);
+    CHECK(outcome.weakHandles == 6 && outcome.handles == 6);
+    CHECK(outcome.fields == 2);
+    CHECK(outcome.externalFields == 0 && outcome.unreverted == 0);
+
+    PropertyBagHolder* held = fixture.Read<PropertyBagHolder>(holder);
+    REQUIRE(held != nullptr);
+    const PropertyBag& bag = held->value;
+    CHECK(WeakBagTarget(bag, "Target", allocator) == fresh);
+    auto targets = bag.GetArray("Targets");
+    REQUIRE(targets && targets.Value().Num() == 3);
+    const ObjectHandle expected[] = {fresh, other, fresh};
+    for (usize index = 0; index < 3; ++index) {
+        FieldValue element(allocator);
+        REQUIRE(targets.Value().GetValue(index, element));
+        CHECK(element.reference == expected[index]);
+    }
+
+    auto link = bag.GetStruct("Link", TypeIdOf<WeakLink>());
+    REQUIRE(link);
+    const WeakLink* linked = static_cast<const WeakLink*>(link.Value());
+    CHECK(linked->target.Handle() == fresh && linked->slot == 4);
+    auto lookup = bag.GetMap("Lookup");
+    REQUIRE(lookup);
+    FieldValue first(allocator);
+    FieldValue second(allocator);
+    REQUIRE(lookup.Value().Find(WeakBagKey(allocator, 1), first));
+    REQUIRE(lookup.Value().Find(WeakBagKey(allocator, 2), second));
+    CHECK(first.reference == fresh && second.reference == other);
+    REQUIRE(held->list.Size() == 1);
+    CHECK(WeakBagTarget(held->list[0], "Target", allocator) == fresh);
+
+    // 다시 부르면 바꿀 것이 없다.
+    REQUIRE(ReplaceReferences(fixture.registry, fixture.access, pairs, nullptr, nullptr, outcome));
+    CHECK(outcome.owners == 0 && outcome.weakHandles == 0);
 }
 
 // 기대 타입(c2c-D3): WeakTarget 자리에 WeakOther는 TypeMismatch이고 아무것도 쓰지 않는다(같은

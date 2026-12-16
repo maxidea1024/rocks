@@ -23,11 +23,11 @@ struct BundleFrame {
     uint32 open = 0;
 };
 
-// 필드가 스스로 bundle 대상인지다(목록이 있거나 InstancedStruct — 내용 struct가 자기 목록을 가질
-// 수 있다).
+// 필드가 스스로 bundle 대상인지다(목록이 있거나 내용 값 — InstancedStruct의 담긴 struct,
+// PropertyBag 배치 struct의 struct 멤버가 자기 목록을 가질 수 있다, 리플렉션 B9n4).
 bool FieldCarriesBundles(const FieldSchema& field) noexcept {
     return FieldAssetBundles(field).Size() != 0 ||
-           FieldTargetType(field).kind == ValueKind::InstancedStruct;
+           ValueKindHoldsContent(FieldTargetType(field).kind);
 }
 
 // view(struct)의 멤버가 bundle 대상을 담을 수 있는지다(대상 struct 멤버로 내려간다). knownFalse는

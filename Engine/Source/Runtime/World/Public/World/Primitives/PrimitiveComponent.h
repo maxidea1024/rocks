@@ -637,6 +637,21 @@ public:
         return IsWelded() ? weldBody_ : bodyHandle_;
     }
 
+    // 이 컴포넌트가 루트인 weld 부분 가운데 body에 합쳐진 것을 parts 끝에 더한다(UE
+    // ShapeToBodiesMap의 자식 body — PhysicsModule 7.1.23절). 부착 하위 트리를 깊이 우선·자식
+    // 차례로 훑고(body 없는 중간 컴포넌트를 거친 자손 포함) 자기는 넣지 않는다. 읽기만 한다.
+    //
+    // 사용 예:
+    //   Array<ObjectHandle> parts(allocator);
+    //   if (auto collected = root.CollectWeldedParts(root.BodyHandle(), parts); !collected) { ... }
+    //
+    // 인자:
+    // - body: 루트 body다(자기 body 또는 뼈마다 body를 가진 파생의 뼈 body).
+    // - parts: 결과를 더할 배열이다(이전 내용을 둔다).
+    //
+    // 오류: 할당 실패(OutOfMemory)뿐이다. 실패하면 parts는 일부만 더한 상태일 수 있다.
+    Result<void> CollectWeldedParts(PhysicsBodyHandle body, Array<ObjectHandle>& parts) noexcept;
+
     // 뼈 이름의 body handle이다(UE GetBodyInstance(BoneName) — PhysicsModule 9.5절 8). 기본은
     // 이름과 상관없이 PhysicsBody()다(UE UPrimitiveComponent는 BoneName을 보지 않는다). 여러 body를
     // 가진 파생(SkeletalMeshComponent)은 None이면 루트 body, 아니면 그 뼈의 body(없으면 빈
