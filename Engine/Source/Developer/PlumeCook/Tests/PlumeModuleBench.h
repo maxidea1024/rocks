@@ -74,6 +74,69 @@ inline bool BenchReadEngineFile(StringView relative, Allocator& allocator,
            existed;
 }
 
+// 폴더 훑기의 한 폴더 방문 상태다.
+struct BenchWalkVisit {
+    Allocator* allocator = nullptr;
+    StringView folder;
+    StringView extension;
+    Array<String>* folders = nullptr;
+    Array<String>* files = nullptr;
+    bool failed = false;
+};
+
+inline bool BenchWalkEntry(const platform::DirectoryEntry& entry, void* context) noexcept {
+    BenchWalkVisit& visit = *static_cast<BenchWalkVisit*>(context);
+    const StringView name(entry.name, entry.nameBytes);
+    const bool folder = entry.info.type == platform::FileType::Directory && !entry.info.isLink;
+    if (!folder && !name.EndsWith(visit.extension)) {
+        return true;
+    }
+
+    String path(*visit.allocator);
+    if (!path.TryAssign(visit.folder).IsOk() || !path.TryAppend("/").IsOk() ||
+        !path.TryAppend(name).IsOk() ||
+        !(folder ? visit.folders : visit.files)->TryPushBack(Move(path)).IsOk()) {
+        visit.failed = true;
+        return false;
+    }
+
+    return true;
+}
+
+// 저장소 Engine 폴더 아래 relative 폴더(하위 폴더 포함)에서 extension으로 끝나는 파일의 Engine
+// 기준 상대 경로(`/` 구분)를 out에 모은다. 폴더가 없거나 열거하지 못하면 거짓이다(시험은 실패로
+// 다룬다). 차례는 정하지 않는다.
+inline bool BenchListEngineFiles(StringView relative, StringView extension, Allocator& allocator,
+                                 Array<String>& out) noexcept {
+    Array<String> folders(allocator);
+    String start(allocator);
+    if (!start.TryAssign(relative).IsOk() || !folders.TryPushBack(Move(start)).IsOk()) {
+        return false;
+    }
+
+    while (!folders.IsEmpty()) {
+        auto popped = folders.TryPopBack();
+        if (!popped) {
+            return false;
+        }
+
+        String folder = Move(popped.Value());
+        String path(allocator);
+        if (!BenchEnginePath(folder.View(), path)) {
+            return false;
+        }
+
+        BenchWalkVisit visit{&allocator, folder.View(), extension, &folders, &out};
+        if (!platform::PhysicalFileSystem().EnumerateDirectory(path.Data(), path.ByteCount(),
+                                                               &BenchWalkEntry, &visit) ||
+            visit.failed) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 엔진 스크립트를 가져와 붙잡고 해석기로 내준다. 해석은 id와 버전이 모두 같아야 한다(빈 버전은
 // 노출 버전).
 class ModuleBench final : public PlumeScriptResolver {

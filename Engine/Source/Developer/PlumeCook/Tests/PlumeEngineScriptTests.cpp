@@ -9,13 +9,16 @@
 
 // PU4f1c 엔진 원본·golden 틀 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.14-Pu4fTests.ko.md PU4f1c): 고정 id 표의 모든 원본이 가져와지고 노출 버전이 표의 버전
-// id이며, 엔진 원본 전체에서 그래프·노드 id가 서로 다르고 모든 호출 노드의 대상이 표에 있다. golden
+// id이며, SourceArt/Plume 아래 원본 목록이 표와 같고, 엔진 원본 전체에서 그래프·노드 id가 서로 다르고 모든 호출 노드의 대상이 표에 있다. golden
 // 틀은 모르는 id를 ScriptNotFound로 알리고 원본을 읽지 못하면 실패한다(건너뛰지 않는다).
 namespace rocks::plume_cook_test {
 
 namespace {
 
 constexpr StringView EngineScriptMissingSource = "SourceArt/Plume/Missing.rplumescript";
+constexpr StringView EngineScriptSourceFolder = "SourceArt/Plume";
+constexpr StringView EngineScriptMissingFolder = "SourceArt/Plume/Missing";
+constexpr StringView EngineScriptSourceExtension = ".rplumescript";
 constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
 
 // ids에 id가 이미 있는가(없으면 더한다).
@@ -41,7 +44,44 @@ bool EngineScriptListed(AssetId script, Guid version) noexcept {
     return false;
 }
 
+// paths에 path가 있는가.
+bool EngineScriptPathListed(const Array<String>& paths, StringView path) noexcept {
+    for (const String& listed : paths) {
+        if (listed.View() == path) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
+
+// SourceArt/Plume 아래(하위 폴더 포함) 모든 .rplumescript가 표의 원본이고 표의 모든 원본이 그
+// 목록에 있다 — 표에 빠뜨린 원본이 아래 원본 검사를 피하지 못한다.
+TEST(PlumeCook_EngineScriptSourceList) {
+    plume_compiler_test::ScriptEnv env;
+    Array<String> sources(env.allocator);
+    REQUIRE(BenchListEngineFiles(EngineScriptSourceFolder, EngineScriptSourceExtension,
+                                 env.allocator, sources));
+    CHECK(sources.Size() == sizeof(PlumeEngineScripts) / sizeof(PlumeEngineScripts[0]));
+    for (const String& source : sources) {
+        bool listed = false;
+        for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+            listed = listed || entry.sourcePath == source.View();
+        }
+
+        CHECK(listed);
+    }
+
+    for (const PlumeEngineScriptEntry& entry : PlumeEngineScripts) {
+        CHECK(EngineScriptPathListed(sources, entry.sourcePath));
+    }
+
+    Array<String> missing(env.allocator);
+    CHECK(!BenchListEngineFiles(EngineScriptMissingFolder, EngineScriptSourceExtension,
+                                env.allocator, missing));
+}
 
 // 표의 모든 원본이 가져와지고(노출 버전 = 표의 버전 id — Import가 본다) 엔진 원본 전체에서
 // 그래프·노드 id가 서로 다르며 호출 노드(Plume.Call)의 script·scriptVersion이 표에 있다.

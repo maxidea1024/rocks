@@ -59,6 +59,24 @@ struct ROCKS_TERRAIN_API TerrainComponentEditData {
     TerrainEditLayerData* FindLayer(const Guid& layerGuid) noexcept;
     const TerrainEditLayerData* FindLayer(const Guid& layerGuid) const noexcept;
 
+    // layerGuid의 edit layer 데이터 자리(layers 번호)다. 없으면 NotFound다.
+    Result<usize> FindLayerIndex(const Guid& layerGuid) const noexcept;
+
+    // layerGuid의 edit layer 데이터를 빼서 돌려준다(Docs/Design/Terrain 5.5절 TN2d2 — edit layer
+    // Delete·Collapse, layer 항목 기록의 되돌림). 뒤 항목은 한 칸씩 당긴다. 실패: 없으면 NotFound
+    // (아무것도 바꾸지 않는다). 예:
+    //   auto removed = data.TryRemoveLayer(layerGuid);
+    Result<TerrainEditLayerData> TryRemoveLayer(const Guid& layerGuid) noexcept;
+
+    // layer를 position 자리에 넣는다(Docs/Design/Terrain 5.5절 TN2d2 — 뺀 항목을 같은 자리로
+    // 되돌리기). position이 layers 수보다 크면 끝에 넣지 않고 InvalidArgument다. 실패: null GUID·
+    // 평면 길이가 이 component의 정점 수와 다름(선택 평면은 0 또는 V)·weight 항목 규칙 위반은
+    // InvalidArgument, 같은 GUID가 있으면 AlreadyExists, 할당 실패는 OutOfMemory(모두 아무것도
+    // 바꾸지 않는다). 포인터는 layers를 바꾸기 전까지 유효하다. 예:
+    //   auto restored = data.TryInsertLayer(position, Move(removed.Value()));
+    Result<TerrainEditLayerData*> TryInsertLayer(usize position,
+                                                 TerrainEditLayerData&& layer) noexcept;
+
     // 구조 규칙을 검사한다: 허용 component 크기, 모든 평면 길이 V(선택 평면은 0 또는 V), null이
     // 아니고 겹치지 않는 layerGuid, layer 안·병합 결과 안에서 null이 아니고 겹치지 않는 layerInfo
     // (다른 layer끼리는 같아도 된다), 이웃 방향마다 0 또는 변 CSQ + 1·모서리 1. 어기면
