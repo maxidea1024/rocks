@@ -25,6 +25,7 @@
 #include <Collision/CollisionSettings.h>
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/NumberText.h>
@@ -2976,10 +2977,42 @@ constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
 constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
 constexpr double SandboxHudEnergyX = 36.0 + 312.0 * 0.2;
 constexpr double SandboxHudEnergyFromBottom = 32.0 + 14.0;
-// 막대 색은 그 채널이 다른 두 채널보다 이만큼(8비트) 커야 하고, 조준선 가운데 화소는 세 채널이
-// 모두 이 값 이상이어야 한다.
+// 막대 색은 그 채널이 다른 두 채널보다 이만큼(8비트) 커야 하고, 조준선은 가운데 둘레(반 폭
+// SandboxHudCrosshairRadius) 안 화소 하나가 세 채널 모두 이 값 이상이어야 한다(선 두께 2 UI가
+// 배율에 따라 1–2px이라 창 크기가 홀수이면 가운데 화소가 선 가장자리에 걸릴 수 있다).
 constexpr double SandboxHudChannelLead = 40.0;
 constexpr double SandboxHudCrosshairMin = 180.0;
+constexpr int32 SandboxHudCrosshairRadius = 1;
+
+// (x, y) 픽셀 둘레 정사각형(반 폭 radius)에서 세 채널 가운데 가장 작은 값이 가장 큰 화소의 채널
+// 값이다(가장 밝은 흰색 화소).
+void SandboxHudBrightest(const raster::RasterImage& image, int32 cx, int32 cy, int32 radius,
+                         double (&out)[3]) noexcept {
+    int32 best = -1;
+    for (int32 y = cy - radius; y <= cy + radius; ++y) {
+        for (int32 x = cx - radius; x <= cx + radius; ++x) {
+            if (x < 0 || y < 0 || x >= static_cast<int32>(image.width) ||
+                y >= static_cast<int32>(image.height)) {
+                continue;
+            }
+
+            const usize pixel =
+                usize{static_cast<uint32>(y)} * image.width + static_cast<uint32>(x);
+            const uint8* rgb = &image.pixels[pixel * 4];
+            const int32 low = math::Min(math::Min(int32{rgb[0]}, int32{rgb[1]}), int32{rgb[2]});
+            if (low > best) {
+                best = low;
+                for (usize channel = 0; channel < 3; ++channel) {
+                    out[channel] = rgb[channel];
+                }
+            }
+        }
+    }
+
+    if (best < 0) {
+        out[0] = out[1] = out[2] = 0;
+    }
+}
 
 // (x, y) 픽셀 둘레 정사각형(반 폭 radius)의 채널 평균이다.
 void SandboxHudChannels(const raster::RasterImage& image, int32 cx, int32 cy, int32 radius,
@@ -3092,8 +3125,8 @@ uint32 CheckSandboxHud() noexcept {
                        SandboxHudRegionRadius, health);
     SandboxHudChannels(image, pixelX(SandboxHudEnergyX), pixelY(SandboxHudEnergyFromBottom),
                        SandboxHudRegionRadius, energy);
-    SandboxHudChannels(image, static_cast<int32>(image.width / 2),
-                       static_cast<int32>(image.height / 2), 0, center);
+    SandboxHudBrightest(image, static_cast<int32>(image.width / 2),
+                        static_cast<int32>(image.height / 2), SandboxHudCrosshairRadius, center);
     const bool red = SandboxHudChannelLeads(health, 0);
     const bool blue = SandboxHudChannelLeads(energy, 2);
     const bool bright = center[0] >= SandboxHudCrosshairMin &&
