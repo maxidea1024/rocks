@@ -542,6 +542,9 @@ TEST(ShellSparksEndToEnd_RetypedFieldOpensReadOnly) {
     CHECK(scene.Read(reopened, AddedId) == 5);
     CHECK(scene.bench.scene.levels->OpenResult().retypedFields == 1);
     CHECK(logs.Contains("stored field values changed type"));
+    // 안내는 할 수 있는 동작까지다(c2-D11 b — 읽기 전용 풀기 명령은 아직 없다).
+    CHECK(logs.Contains("reset to the class defaults; restore the old field types to keep them"));
+    CHECK(!logs.Contains("clear read-only"));
     CHECK(!scene.bench.scene.SaveSettled());
     CHECK(logs.Errors() == 0);
     CHECK(WarningsAre(logs, RetypedOpenWarnings));

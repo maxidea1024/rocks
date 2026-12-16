@@ -26,12 +26,14 @@ namespace world_body_retyped_tests_file {
 
 namespace {
 
-// 형이 바뀐 필드 원인 Error를 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다).
+// 형이 바뀐 필드 원인 Error를 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다). 안내는 할 수
+// 있는 동작(옛 형으로 되돌림)이다(c2-D11 b).
 class RetypedLogCounter final : public RuntimeLogSink {
 public:
     Result<void> Write(const LogEvent& event) noexcept override {
         if (event.level == LogLevel::Error &&
-            Contains(event.message, "changed type (stored wire")) {
+            Contains(event.message, "changed type (stored wire") &&
+            Contains(event.message, "; restore the old field type to load it")) {
             ++causes;
         }
 
