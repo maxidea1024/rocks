@@ -72,7 +72,8 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // renderInMainPass 거짓 — 맵만)과 기운 해, 물체 없음(모든 픽셀 하늘)이다. 대기 안 카메라(지면
     // 위 0.5 km, pitch 20°·yaw 90°)에 해가 대기 광원 0·대기 강도 1, 같은 카메라에 해가 대기 광원
     // 1(광원 0 없음)·대기 강도 0.5, 대기 밖 카메라(지면 위 70 km, 곧장 아래 — 하늘 PS 직접 ray
-    // march)에 해가 대기 광원 0이다.
+    // march)에 해가 대기 광원 0이다. 대기 광원 0 run은 sky light 실시간 capture(44.5d절 VC4b5b)도
+    // 둔다 — 구름은 둘째 프레임에 넣는다(첫 프레임 capture가 구름 없는 기준).
     CloudSky,
     CloudSkyLight1,
     CloudSkySpace
@@ -119,6 +120,10 @@ bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // run이 대기 run인가(44.5d절 VC4b5 — 장면 E 대기, 물체 없음)와 해의 대기 광원 번호(구름 그림자 맵을
 // 읽는 번호 — 대기 광원 1 run만 1)다.
 bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept;
+// sky light 실시간 capture를 두는 run인가와 그 sky light다(44.5d절 VC4b5b — capture 위치 = 카메라,
+// cube 32, 아래 반구를 덮지 않음).
+bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept;
+rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept;
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept;
 // run의 해와 카메라 회전이다.
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept;
@@ -150,7 +155,8 @@ struct VolumetricCloudSceneReadback {
     explicit VolumetricCloudSceneReadback(rocks::Allocator& allocator) noexcept
         : color(allocator), cloudColor(allocator), cloudDepth(allocator),
           reconstructColor(allocator), reconstructDepth(allocator), shadowTraced(allocator),
-          shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator) {
+          shadowMap(allocator), skyViewLut(allocator), skyAerialPerspective(allocator),
+          skyCaptureClear(allocator), skyCaptureClouded(allocator) {
     }
 
     bool present = false;
@@ -184,6 +190,11 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> skyAerialPerspective;
     rocks::render::RenderSkyAtmosphereDesc skyAtmosphere;
     rocks::render::SkyAtmosphereViewData skyView;
+    // sky light capture run(44.5d절 VC4b5b)의 convolved cube mip 0(RGBA16Float 6면 — 구름 없는 첫
+    // 프레임, 구름을 넣은 마지막 프레임)과 cube 크기다.
+    rocks::Array<rocks::uint8> skyCaptureClear;
+    rocks::Array<rocks::uint8> skyCaptureClouded;
+    rocks::uint32 skyCaptureSize = 0;
     // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
     // 축소와 같았는가다.
     rocks::uint32 shadowFrameCount = 0;
