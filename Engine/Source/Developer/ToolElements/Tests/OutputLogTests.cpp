@@ -313,6 +313,71 @@ TEST(ToolElements_OutputLogClearsOnlyThisView) {
     CHECK(first.log->VisibleLineText(0) == "[Engine] after");
 }
 
+// 새 줄은 덧붙이기다(Docs/Design/UiToolkit 50.6절 — UE SubmitPendingMessages): 목록은 붙은 행을
+// 남기고(RefreshItems — Refresh 없음), sink가 덮어써 버린 앞 줄은 보이는 줄에서 빠진다. 앞 버림이
+// 쌓여 당긴 뒤에도 줄이 맞다. 검색 중 새 줄은 새 줄만 거른다. 거르기 변경·sink Clear는 모두
+// 다시 짓는다.
+TEST(ToolElements_OutputLogAppendsNewLinesAndDropsOverwrittenOnes) {
+    constexpr usize AppendCapacity = 8;
+    constexpr usize AppendExtraLines = 30;
+    SystemAllocator allocator;
+    auto made = RingLogSink::Create(allocator, AppendCapacity);
+    REQUIRE(made);
+    OutputLogBench bench;
+    REQUIRE(bench.Make(false, made.Value()));
+    String text(allocator);
+    const auto write = [&](usize index) noexcept {
+        StringBuilder<> line(allocator);
+        return line.TryAppendFormat("line {}", index) &&
+               bench.Write(LogLevel::Info, "Engine", line.View());
+    };
+
+    for (usize i = 0; i < AppendCapacity; ++i) {
+        REQUIRE(write(i));
+    }
+
+    ListView& list = *bench.log->List();
+    list.ResetStats();
+    REQUIRE(write(AppendCapacity));
+    REQUIRE(bench.log->VisibleLineCount() == AppendCapacity);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] line 1");
+    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "[Engine] line 8");
+    CHECK(list.Stats().refreshes == 0 && list.Stats().itemRefreshes == 1);
+    CHECK(list.Stats().rowsKept > 0 && list.Stats().rowsCreated == 0);
+
+    // 앞 버림이 남은 수만큼 쌓이면 배열을 당긴다 — 그 뒤에도 줄·키가 맞다.
+    for (usize i = AppendCapacity + 1; i <= AppendCapacity + AppendExtraLines; ++i) {
+        REQUIRE(write(i));
+    }
+
+    REQUIRE(bench.log->VisibleLineCount() == AppendCapacity);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] line 31");
+    CHECK(bench.log->VisibleLineText(AppendCapacity - 1) == "[Engine] line 38");
+    CHECK(list.Stats().refreshes == 0);
+    REQUIRE(bench.log->List()->SelectAll());
+    REQUIRE(bench.log->SelectedText(text));
+    CHECK(text.View().StartsWith("[Engine] line 31\n") && text.View().EndsWith("line 38"));
+
+    // 검색 변경은 모두 다시 거른다(Refresh). 그 뒤 새 줄은 새 줄만 거른다.
+    REQUIRE(bench.log->SetSearchText("line 3"));
+    REQUIRE(bench.bench.Frame());
+    CHECK(list.Stats().refreshes == 1);
+    const usize matching = bench.log->VisibleLineCount();
+    CHECK(matching == AppendCapacity);
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "other"));
+    CHECK(bench.log->VisibleLineCount() == matching - 1);
+    REQUIRE(write(39));
+    CHECK(bench.log->VisibleLineText(bench.log->VisibleLineCount() - 1) == "[Engine] line 39");
+    CHECK(list.Stats().refreshes == 1);
+
+    // sink Clear 뒤에는 모두 다시 짓는다(옛 줄이 남지 않는다).
+    REQUIRE(bench.log->SetSearchText(""));
+    made.Value()->Clear();
+    REQUIRE(bench.Write(LogLevel::Info, "Engine", "fresh"));
+    REQUIRE(bench.log->VisibleLineCount() == 1);
+    CHECK(bench.log->VisibleLineText(0) == "[Engine] fresh");
+}
+
 // 글자 복사가 실패해 잃은 항목은 고정 문구로 보인다(37.2절).
 TEST(ToolElements_OutputLogShowsLostEntries) {
     SystemAllocator allocator;

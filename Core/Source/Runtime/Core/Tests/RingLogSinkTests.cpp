@@ -106,4 +106,70 @@ TEST(RingLogSinkRejectsZeroCapacityAndReportsAllocationFailure) {
     CHECK(otherRevision == 0 && other.IsEmpty());
 }
 
+// ReadSince는 새 항목만 덧붙이고(Docs/Design/UiToolkit 50.6절), 덮어써 버린 앞을 가장 오래된
+// 번호로 알리며, Clear 뒤에는 reset으로 모두 준다. 실패하면 out·clearEpoch는 그대로다.
+TEST(RingLogSinkReadSinceAppendsOnlyNewEntries) {
+    SystemAllocator allocator;
+    test::NFailAllocator failing(allocator);
+    auto made = RingLogSink::Create(allocator, RingTestCapacity);
+    REQUIRE(made);
+    RingLogSink& sink = *made.Value();
+    Array<RingLogEntry> entries(failing);
+    uint64 epoch = 0;
+
+    // 처음 읽기는 reset이다(빈 sink — 가장 오래된 번호는 다음에 받을 번호).
+    auto read = sink.ReadSince(0, epoch, entries);
+    REQUIRE(read);
+    CHECK(read.Value().reset && read.Value().added == 0 && read.Value().oldestSequence == 1);
+    CHECK(epoch != 0 && entries.IsEmpty());
+
+    REQUIRE(sink.Write(MakeRingEvent(LogLevel::Info, "Test.Ring", "one")));
+    REQUIRE(sink.Write(MakeRingEvent(LogLevel::Info, "Test.Ring", "two")));
+    read = sink.ReadSince(0, epoch, entries);
+    REQUIRE(read && !read.Value().reset && read.Value().added == 2);
+    REQUIRE(entries.Size() == 2);
+    CHECK(entries[1].message.View() == "two" && entries[1].sequence == 2);
+
+    // 새 항목이 없으면 아무것도 덧붙이지 않는다.
+    read = sink.ReadSince(2, epoch, entries);
+    REQUIRE(read && read.Value().added == 0 && entries.Size() == 2);
+
+    // 가득 차 덮어쓰면 가장 오래된 번호가 올라간다(읽는 쪽이 앞을 뺀다). 새 것만 덧붙인다.
+    const StringView more[] = {"three", "four", "five"};
+    for (StringView message : more) {
+        REQUIRE(sink.Write(MakeRingEvent(LogLevel::Warning, "Test.Ring", message)));
+    }
+
+    read = sink.ReadSince(2, epoch, entries);
+    REQUIRE(read && read.Value().added == RingTestCapacity);
+    CHECK(read.Value().oldestSequence == 3);
+    REQUIRE(entries.Size() == 2 + RingTestCapacity);
+    CHECK(entries[2].sequence == 3 && entries[4].message.View() == "five");
+
+    // 기준 번호가 고리 가운데면 그 뒤만 준다(이분 탐색).
+    Array<RingLogEntry> tail(allocator);
+    read = sink.ReadSince(4, epoch, tail);
+    REQUIRE(read && read.Value().added == 1 && tail.Size() == 1 && tail[0].sequence == 5);
+
+    // 덧붙이다 실패하면 덧붙인 것을 되돌린다.
+    REQUIRE(sink.Write(MakeRingEvent(LogLevel::Info, "Test.Ring", "six")));
+    failing.FailOnAttempt(1);
+    CHECK(sink.ReadSince(5, epoch, entries).Error() == ErrorCode::OutOfMemory);
+    failing.DisableFailure();
+    CHECK(entries.Size() == 2 + RingTestCapacity);
+
+    // Clear 뒤에는 reset이고 out을 모든 항목으로 바꾼다. 실패하면 clearEpoch·out 그대로다.
+    sink.Clear();
+    REQUIRE(sink.Write(MakeRingEvent(LogLevel::Info, "Test.Ring", "after")));
+    const uint64 before = epoch;
+    failing.FailOnAttempt(1);
+    CHECK(sink.ReadSince(6, epoch, entries).Error() == ErrorCode::OutOfMemory);
+    failing.DisableFailure();
+    CHECK(epoch == before && entries.Size() == 2 + RingTestCapacity);
+    read = sink.ReadSince(6, epoch, entries);
+    REQUIRE(read && read.Value().reset && read.Value().added == 1);
+    CHECK(epoch != before && entries.Size() == 1 && entries[0].message.View() == "after");
+    CHECK(read.Value().oldestSequence == entries[0].sequence);
+}
+
 } // namespace rocks

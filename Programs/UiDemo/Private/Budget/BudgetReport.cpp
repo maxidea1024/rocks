@@ -184,6 +184,10 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
         (void)writer.UInt64(stats.rowsReused);
         (void)writer.Key("refreshes");
         (void)writer.UInt64(stats.refreshes);
+        (void)writer.Key("itemRefreshes");
+        (void)writer.UInt64(stats.itemRefreshes);
+        (void)writer.Key("rowsKept");
+        (void)writer.UInt64(stats.rowsKept);
         (void)writer.Key("topRebuilds");
         (void)writer.UInt64(stats.topRebuilds);
         (void)writer.Key("hierarchyRebuilds");
@@ -205,11 +209,16 @@ bool JudgeBudget(const BudgetRunInfo& info, const BudgetTargets& targets,
     }
 
     bool passed = true;
+    const usize group = info.comparisonGroup;
     for (const BudgetCaseResult& result : cases) {
         passed = JudgeBudgetCase(targets, result) && passed;
+        // 묶음이 없는 장면의 센 보기(Editor Output Log)도 항목 수 비례 일을 하지 않아야
+        // 한다(50.6절).
+        if (result.counted && group == 0) {
+            passed = JudgeBudgetCounts(result, info.frames) && passed;
+        }
     }
 
-    const usize group = info.comparisonGroup;
     if (group != 0) {
         for (usize first = 0; first + group <= cases.Size(); first += group) {
             passed = JudgeBudgetGroup(cases.Slice(first, group), info.frames) && passed;
@@ -248,12 +257,14 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
 
         if (result.counted) {
             const ListViewStats& stats = result.listStats;
-            Log::Info(LogUiDemo,
-                      "Budget {Scene}/{Case}: rows created {Created}, reused {Reused}, Refresh "
-                      "{Refreshes}, RebuildTops {Tops}, RebuildHierarchy {Hierarchy}, allocations "
-                      "{Allocations}",
-                      info.scene, result.name, stats.rowsCreated, stats.rowsReused, stats.refreshes,
-                      stats.topRebuilds, stats.hierarchyRebuilds, result.allocations);
+            Log::Info(
+                LogUiDemo,
+                "Budget {Scene}/{Case}: rows created {Created}, reused {Reused}, kept {Kept}, "
+                "Refresh {Refreshes}, RefreshItems {ItemRefreshes}, RebuildTops {Tops}, "
+                "RebuildHierarchy {Hierarchy}, allocations {Allocations}",
+                info.scene, result.name, stats.rowsCreated, stats.rowsReused, stats.rowsKept,
+                stats.refreshes, stats.itemRefreshes, stats.topRebuilds, stats.hierarchyRebuilds,
+                result.allocations);
         }
     }
 }
