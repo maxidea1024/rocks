@@ -688,7 +688,7 @@ TEST(SourceCodeAccess_RealVisualStudioOpen) {
     }
 
     // 줄 이동 실패(OpenedWithoutLine)·재시도 실패·시간 초과는 모두 Warning이다. 하나도 없어야 한다.
-    AccessLogs logs(StringView(), StringView());
+    AccessLogs logs{StringView(), StringView()};
     REQUIRE(logs.started);
     LogInstallScope installed(logs.logs);
     AccessConfig settings(allocator);
