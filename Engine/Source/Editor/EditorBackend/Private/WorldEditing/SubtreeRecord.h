@@ -158,6 +158,11 @@ public:
     // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정하고, 있는 일반 하위 객체 항목의
     // 있음 고정을 지금 상태에 맞춘다.
     void RefreshPins(const TransactionHistory& history) noexcept override;
+    // 항목의 root·owner·imports·strongImports·자식 순서, 있음 쪽 노드(ended는 뺀다), 안의 부착
+    // 기록을 바꾸고 덮개 목록을 다시 만든 뒤 고정(import·있음)을 놓는다(15장 15.13절 4 — 기록부가
+    // RefreshAllPins로 다시 잡는다). root·owner·import·부착 child·parent가 ended면 아무것도 바꾸지
+    // 않고 Destroyed다. 덮개 목록 할당 실패는 그 오류다(handle은 이미 바뀌었다 — 기록부가 비운다).
+    Result<void> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     usize SnapshotBytes() const noexcept override;

@@ -212,36 +212,6 @@ int32 ApplyPending(CommandContext& context, Array<PackageEdit>& edits, bool issu
     return ExitSuccess;
 }
 
-// 진단 경로가 path인 ID manifest의 작업 공간 패키지 번호다. 없으면 NoPackage.
-uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept {
-    const Span<const WorkspaceFile> files = context.workspace.Files();
-    for (uint32 package = 0; package < context.workspace.PackageCount(); ++package) {
-        const uint32 ids = context.workspace.IdsFile(package);
-        if (ids != NoPackage && files[ids].path.View() == path) {
-            return package;
-        }
-    }
-
-    return NoPackage;
-}
-
-// 패키지의 모듈 원문에 진단이 있는가다(CheckStableIds의 unstable과 같은 기준 — 그 모듈은 판정하지
-// 않는다).
-bool PackageHasModuleDiagnostics(const CommandContext& context, uint32 package) noexcept {
-    const Span<const WorkspaceFile> files = context.workspace.Files();
-    for (usize index = 0; index < context.diagnostics.Count(); ++index) {
-        const StringView path = context.sources.Get(context.diagnostics[index].Source()).Path();
-        for (const WorkspaceFile& file : files) {
-            if (file.kind == WorkspaceFileKind::Module && file.package == package &&
-                file.path.View() == path) {
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
 // 은퇴할 수 없는 항목의 사유를 표준 오류에 쓴다(f4-D2 — 종료 1, 아무것도 쓰지 않는다).
 int32 ReportUnretirable(CommandContext& context, StringView kind, StringView name) noexcept {
     StringView path;
@@ -392,6 +362,33 @@ int32 WriteManifest(CommandContext& context, const PackageEdit& edit, uint32 pac
 }
 
 } // namespace
+
+uint32 PackageOfIdsFile(const CommandContext& context, StringView path) noexcept {
+    const Span<const WorkspaceFile> files = context.workspace.Files();
+    for (uint32 package = 0; package < context.workspace.PackageCount(); ++package) {
+        const uint32 ids = context.workspace.IdsFile(package);
+        if (ids != NoPackage && files[ids].path.View() == path) {
+            return package;
+        }
+    }
+
+    return NoPackage;
+}
+
+bool PackageHasModuleDiagnostics(const CommandContext& context, uint32 package) noexcept {
+    const Span<const WorkspaceFile> files = context.workspace.Files();
+    for (usize index = 0; index < context.diagnostics.Count(); ++index) {
+        const StringView path = context.sources.Get(context.diagnostics[index].Source()).Path();
+        for (const WorkspaceFile& file : files) {
+            if (file.kind == WorkspaceFileKind::Module && file.package == package &&
+                file.path.View() == path) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
 
 int32 ResolveRetire(CommandContext& context) noexcept {
     const Span<const StringView> wanted = context.arguments.retire.View();

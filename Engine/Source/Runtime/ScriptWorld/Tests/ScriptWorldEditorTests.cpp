@@ -548,6 +548,18 @@ TEST(ScriptWorld_EditorWorldAppliesReloads) {
     CHECK(added.report.regenerated == 0);
     REQUIRE(added.revisedTypes.Size() == 1);
     CHECK(added.revisedTypes[0] == MarkerType);
+    // 셸 Tick의 변경 모으기(36-EI6f4.ko.md 32.113절 rm-D2): R2는 쌍 없이 revision 바꾼
+    // 클래스만이고, 한 번 가져가면 다음 drain은 비었다.
+    {
+        const ScriptEditChanges changes = fixture.session.DrainEditChanges();
+        CHECK(changes.pairs.IsEmpty());
+        CHECK(changes.ended.IsEmpty());
+        REQUIRE(changes.revisedTypes.Size() == 1);
+        CHECK(changes.revisedTypes[0] == MarkerType);
+        CHECK(!changes.incomplete);
+        CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    }
+
     CHECK(fixture.Read(marker.Value(), SeededId) == 11);
     CHECK(fixture.Read(marker.Value(), AddedId) == 5);
     CHECK(fixture.Read(marker.Value(), WokeId) == 0);
@@ -559,6 +571,17 @@ TEST(ScriptWorld_EditorWorldAppliesReloads) {
     const ObjectHandle fresh = world.FindActorByEntityId(entity);
     REQUIRE(!fresh.IsNull());
     CHECK(fresh != marker.Value());
+    // R3 재생성 쌍은 코어 ObjectReplacement(옛 from → 새 to)로 온다.
+    {
+        const ScriptEditChanges changes = fixture.session.DrainEditChanges();
+        REQUIRE(changes.pairs.Size() == 1);
+        CHECK(changes.pairs[0].from == marker.Value());
+        CHECK(changes.pairs[0].to == fresh);
+        CHECK(changes.ended.IsEmpty());
+        CHECK(!changes.revisedTypes.IsEmpty());
+        CHECK(!changes.incomplete);
+    }
+
     CHECK(fixture.Read(fresh, SeededId) == 11);
     CHECK(fixture.Read(fresh, AddedId) == 5);
     CHECK(fixture.Read(fresh, LevelId) == 3);
@@ -569,6 +592,54 @@ TEST(ScriptWorld_EditorWorldAppliesReloads) {
     REQUIRE(fixture.Frames());
     CHECK(fixture.Read(fresh, TickedId) == 0);
     CHECK(logs.Warnings() == 0);
+}
+
+// 프레임 끝 재시도(36-EI6f4.ko.md 32.113절 rm-D2): reload 때 빌려 쓰던 객체는 교체 대기가 되고,
+// 빌림이 끝난 뒤 NotifyFrameEnd가 revision을 바꾼다. 그 클래스는 reload 묶음과 따로 다음 drain에
+// 다시 온다(그 사이 기록이 옛 revision에 묶였다). 쌍은 없다(R2 제자리). EndWorld는 남은 묶음을
+// 비운다.
+TEST(ScriptWorld_EditorDrainCollectsFrameEndRetries) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Make(WorldKind::Editor, &fixture.dictionary));
+    REQUIRE(fixture.world->Initialize());
+    World& world = *fixture.world;
+    auto marker = world.SpawnActor(MarkerType);
+    REQUIRE(marker);
+    {
+        auto held = world.Objects().Resolve<Actor>(world.Access(), marker.Value());
+        REQUIRE(held);
+        REQUIRE(fixture.Apply(fixture.addedModule));
+        CHECK(fixture.session.LastReload().report.pendingReplacements == 1);
+        const ScriptEditChanges reloaded = fixture.session.DrainEditChanges();
+        REQUIRE(reloaded.revisedTypes.Size() == 1);
+        CHECK(reloaded.revisedTypes[0] == MarkerType);
+        // 빌린 동안의 프레임 끝은 바꾸지 못한다.
+        fixture.session.Runtime()->NotifyFrameEnd();
+        CHECK(fixture.session.Runtime()->PendingReplacements() == 1);
+        CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    }
+
+    fixture.session.Runtime()->NotifyFrameEnd();
+    CHECK(fixture.session.Runtime()->PendingReplacements() == 0);
+    const ScriptEditChanges retried = fixture.session.DrainEditChanges();
+    CHECK(retried.pairs.IsEmpty());
+    CHECK(retried.ended.IsEmpty());
+    REQUIRE(retried.revisedTypes.Size() == 1);
+    CHECK(retried.revisedTypes[0] == MarkerType);
+    CHECK(!retried.incomplete);
+    CHECK(fixture.session.Runtime()->RetriedTypes().IsEmpty());
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    CHECK(fixture.Read(marker.Value(), AddedId) == 5);
+
+    // drain하지 않은 reload 묶음은 EndWorld가 비운다.
+    REQUIRE(fixture.Apply(fixture.rebasedModule));
+    fixture.End();
+    CHECK(fixture.session.DrainEditChanges().IsEmpty());
+    // 빌린 동안의 reload가 교체 대기를 알린 Warning 하나뿐이다.
+    CHECK(logs.Warnings() == 1);
+    CHECK(logs.Contains("keeps its old type revision until a later frame end"));
 }
 
 // 묶음 밖 World(32.110절 f3c-D1 — 프리팹 편집기 장면): 레벨 편집 World가 묶인 동안 session 없는

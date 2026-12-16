@@ -19,9 +19,11 @@ public sealed record ProcessSpec(
     Encoding? StandardInputEncoding = null,
     // 끝난 프로세스의 CPU 시간과 최대 메모리를 읽어 ProcessResult.Usage에 싣는가. 측정이 필요한 호출자만 켠다(빌드의 묶음 크기 실측).
     bool MeasureUsage = false,
-    // 표준 출력·오류를 줄마다 받는 콜백이다(줄 끝 LF·CR 제외 — Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.114절 b-D2). 콜백이 있는 stream은
-    // 끝까지 모으지 않고 읽는 대로 넘기며 ProcessResult의 그 문자열은 빈 값이다. 두 stream의 콜백은 서로 다른 스레드에서 올 수 있다(받는 쪽이
-    // 직렬화한다). 콜백이 던진 예외는 실행 실패로 올라간다(자식은 정리 규칙대로 끝낸다).
+    // 표준 출력·오류를 줄마다 받는 콜백이다(Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.114절 b-D2 — StreamReader.ReadLineAsync 기준이라
+    // LF, CR LF, CR 하나가 모두 줄 끝이고 줄 끝은 빼고 넘긴다. 메시지 안의 CR 하나도 줄을 나눈다). 콜백이 있는 stream은 끝까지 모으지 않고
+    // 읽는 대로 넘기며 ProcessResult의 그 문자열은 빈 값이다. 두 stream의 콜백은 서로 다른 스레드에서 올 수 있다(받는 쪽이 직렬화한다).
+    // 콜백이 던지면 그 뒤 줄은 넘기지 않고 EOF까지 읽어 버린 뒤(자식이 가득 찬 pipe에 막히지 않는다 — 32.117절 S1) 첫 예외로 실행이
+    // 실패한다.
     Action<string>? OnOutputLine = null,
     Action<string>? OnErrorLine = null);
 
@@ -202,14 +204,29 @@ public static class ProcessRunner
         }
     }
 
-    // stream을 줄마다 읽어 콜백에 넘긴다(EOF까지). 결과 문자열은 빈 값이다(ProcessSpec.OnOutputLine).
+    // stream을 줄마다 읽어 콜백에 넘긴다(EOF까지). 결과 문자열은 빈 값이다(ProcessSpec.OnOutputLine). 콜백이 던지면 남은 줄을 읽어 버리고
+    // EOF 뒤 그 예외를 다시 던진다.
     private static async Task<string> PumpLinesAsync(StreamReader reader, Action<string> onLine, CancellationToken cancellationToken)
     {
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
         while (await reader.ReadLineAsync(cancellationToken) is { } line)
         {
-            onLine(line);
+            if (failure is not null)
+            {
+                continue;
+            }
+
+            try
+            {
+                onLine(line);
+            }
+            catch (Exception error)
+            {
+                failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
+            }
         }
 
+        failure?.Throw();
         return "";
     }
 

@@ -291,14 +291,13 @@ internal static class SparksCompileRunner
         CancellationToken cancellationToken)
     {
         (int exitCode, List<string> lines) = await StreamToolAsync(request, output, arguments, passOutput: false, cancellationToken);
-        long? retired = RetiredCountOrNull(lines);
-        if (retired != requested)
+        if (!RetireSucceeded(lines, requested))
         {
             output.Error($"Sparks: retiring the stable IDs failed (exit {exitCode})");
             return false;
         }
 
-        output.Info(string.Create(CultureInfo.InvariantCulture, $"Sparks: retired {retired} stable IDs"));
+        output.Info(string.Create(CultureInfo.InvariantCulture, $"Sparks: retired {requested} stable IDs"));
         return true;
     }
 
@@ -345,6 +344,12 @@ internal static class SparksCompileRunner
             $"Sparks: {WrotePrefix}{written.GetInt64()} of {modules.GetInt64()}{WroteSuffix}, {ProgramPrefix}{program.GetString()}, {milliseconds} ms " +
             $"(package discovery {discovery} ms)");
     }
+
+    /// <summary>
+    /// 은퇴가 성공했는가다(32.116절 M2): <c>ids --json</c> result가 있고 그 <c>retired</c>가 요청한 항목 수와 같아야 한다. 남은 진단으로 종료가
+    /// 1이어도 성공일 수 있고, result가 없거나(거부·입출력) 일부 패키지만 쓰였으면(retired가 모자람) 실패다.
+    /// </summary>
+    public static bool RetireSucceeded(IReadOnlyList<string> toolLines, int requested) => RetiredCountOrNull(toolLines) == requested;
 
     /// <summary>
     /// <c>ids --json</c> result 객체의 <c>retired</c>다. result 줄이 없으면(항목 거부·사용법·입출력 오류 — 32.116절 M2) null이다. result가 있는데

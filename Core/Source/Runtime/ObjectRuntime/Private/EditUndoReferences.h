@@ -16,6 +16,17 @@ namespace rocks::detail {
 // UndoReferenceValue의 내부 칸에 닿는 통로다(EditUndoReferences.cpp만 쓴다).
 struct UndoReferenceAccess;
 
+// 두 필드가 같은 FieldId·같은 모양(종류·값·원소·키 형식·원소 상한)인지다(AssignDetachedValues와
+// CN-D32 다시 묶기 — 값 기록·참조 기록이 함께 쓴다).
+inline bool SameFieldShape(const FieldSchema& left, const FieldSchema& right) noexcept {
+    const auto same = [](const ValueType& a, const ValueType& b) noexcept {
+        return a.kind == b.kind && a.type == b.type;
+    };
+    return left.id == right.id && left.kind == right.kind && same(left.value, right.value) &&
+           same(left.element, right.element) && same(left.key, right.key) &&
+           left.maxElements == right.maxElements;
+}
+
 // 대상 하나의 참조 필드 교환 준비다. 준비는 객체를 바꾸지 않는다: 단일 참조는 자리를 찾고(되쓰기 —
 // ReadOnly 허용), 컨테이너는 살아 있는 컨테이너에 준비 사본을 묶은 뒤 사본 내용을 기록과 맞바꾼다.
 // 간선 변경(옛·새 내용의 다중집합 차이)과 새 대상 재확인을 Targets()·Edges()로 내고, 구간 안

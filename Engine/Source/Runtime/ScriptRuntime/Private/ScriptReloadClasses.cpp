@@ -1250,6 +1250,22 @@ Result<void> ScriptRuntime::ReplaceObjectRevision(ObjectHandle object,
     return Result<void>::Success();
 }
 
+void ScriptRuntime::NoteRetriedType(TypeId type) noexcept {
+    for (const TypeId seen : retriedTypes_) {
+        if (seen == type) {
+            return;
+        }
+    }
+
+    if (!retriedTypes_.TryPushBack(type)) {
+        retriedTypesIncomplete_ = true;
+        Log::Error(
+            LogScriptReloadClasses,
+            "The class of a Sparks object whose revision was replaced at frame end could not "
+            "be recorded for the editor (OutOfMemory); its next edit changes are incomplete");
+    }
+}
+
 void ScriptRuntime::RetryReplacements() noexcept {
     if (!host_.Bound()) {
         pendingReplacements_.Clear();
@@ -1264,6 +1280,10 @@ void ScriptRuntime::RetryReplacements() noexcept {
             if (!replaced && (replaced.Error() == ErrorCode::Busy ||
                               replaced.Error() == ErrorCode::OutOfMemory)) {
                 continue;
+            }
+
+            if (replaced) {
+                NoteRetriedType(pending.type);
             }
 
             // 객체가 없어졌거나(StaleHandle·Destroyed) 이미 새 revision이면(InvalidArgument) 할

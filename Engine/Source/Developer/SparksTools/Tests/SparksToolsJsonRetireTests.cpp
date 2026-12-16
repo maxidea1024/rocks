@@ -218,10 +218,13 @@ TEST(SparksTools_JsonCheckWritesDiagnosticLines) {
     RetireScene scene(allocator);
     REQUIRE(scene.Prepare());
     REQUIRE(scene.WriteSource(DoorWithoutLost));
-    // 파일 전체 진단(모듈 경로가 소문자 — S1108)도 둔다.
-    REQUIRE(scene.temp.Write("Pkg/lower.spark", "fn F() {}\n"));
-    const StringView arguments[] = {"check", "--json", "--schema", scene.schema.View(),
-                                    scene.folder.View()};
+    // 파일 전체 진단(모듈 경로가 소문자 — S1108)도 둔다. 다른 패키지(Zed)에 두어 Pkg의
+    // S1005는 은퇴할 수 있다(같은 패키지 모듈에 진단이 있으면 action이 없다 — 32.117).
+    REQUIRE(scene.temp.Write("Zed/SparksPackage.json5", OtherManifest));
+    REQUIRE(scene.temp.Write("Zed/lower.spark", "fn F() {}\n"));
+    const String zed = scene.temp.PathOf("Zed");
+    const StringView arguments[] = {
+        "check", "--json", "--schema", scene.schema.View(), scene.folder.View(), zed.View()};
     BufferOutput output(allocator);
     CHECK(scene.Run(arguments, output) == ExitFailure);
     CHECK(output.error.IsEmpty());
@@ -243,7 +246,7 @@ TEST(SparksTools_JsonCheckWritesDiagnosticLines) {
     CHECK(compileEnd.Text("stage") == "compile");
     CHECK(compileEnd.Number("done") == 2);
 
-    // 진단은 경로 byte 순이다: Game.rocksids.json(S1005) < lower.spark(S1108).
+    // 진단은 경로 byte 순이다: Pkg/Game.rocksids.json(S1005) < Zed/lower.spark(S1108).
     const JsonLine lost(allocator, lines[3]);
     REQUIRE(lost.Parsed());
     CHECK(lost.Text("kind") == "diagnostic");
@@ -306,7 +309,7 @@ TEST(SparksTools_JsonCheckWritesDiagnosticLines) {
 
     // 같은 명령의 글 출력에는 JSON이 없다.
     const StringView textArguments[] = {"check", "--schema", scene.schema.View(),
-                                        scene.folder.View()};
+                                        scene.folder.View(), zed.View()};
     BufferOutput text(allocator);
     CHECK(scene.Run(textArguments, text) == ExitFailure);
     CHECK(text.output.View().StartsWith(scene.shown.View()));
@@ -752,6 +755,22 @@ TEST(SparksTools_IdsRetireRefusesWithErrorsInItsPackage) {
         scene.shown.View(), LostKey));
     CHECK(output.error.View() == expected.View());
     CHECK(scene.ManifestText().View() == before.View());
+
+    // 거부될 은퇴는 빠른 수정으로 내놓지 않는다(32.117절 S2): S1005에 actions가 없다.
+    const StringView check[] = {"check", "--json", "--schema", scene.schema.View(),
+                                scene.folder.View()};
+    BufferOutput json(allocator);
+    CHECK(scene.Run(check, json) == ExitFailure);
+    usize lost = 0;
+    for (const StringView line : SplitLines(allocator, json.output.View())) {
+        const JsonLine parsed(allocator, line);
+        if (parsed.Text("code") == "S1005") {
+            ++lost;
+            CHECK(!parsed.Has("actions"));
+        }
+    }
+
+    CHECK(lost == 1);
 }
 
 TEST(SparksTools_IdsRetirePartialWriteReopensUnwritten) {

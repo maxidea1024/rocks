@@ -151,8 +151,21 @@ internal static class SparksCompileRunnerTests
         Require(SparksCompileRunner.RetiredCountOrNull([Progress, IdsResult]) == 2, "retired count");
         Require(SparksCompileRunner.RetiredCountOrNull([Progress]) is null, "no ids result line is no count");
         Require(SparksCompileRunner.RetiredCountOrNull([BuildResult]) is null, "a build result is not an ids result");
+        Require(SparksCompileRunner.RetireSucceeded([IdsResult], 2) && !SparksCompileRunner.RetireSucceeded([IdsResult], 3) &&
+            !SparksCompileRunner.RetireSucceeded([Progress], 0), "retiring succeeds only when every requested entry is retired");
         Require(SparksRunOutput.LogLine("error", "a \"b\" 한글\n") == "{\"kind\":\"log\",\"level\":\"error\",\"message\":\"a \\\"b\\\" 한글\\n\"}",
             "log line " + SparksRunOutput.LogLine("error", "a \"b\" 한글\n"));
+
+        // JSON 모드 도구 stderr: note 줄은 info, 나머지는 error다(32.116절 N3). 글 모드는 표준 오류에 그대로다.
+        var json = new SparksRunOutput(json: true);
+        string noted = Capture(() =>
+        {
+            json.ToolErrorLine("sparks: note: C:/Game/Content: a link outside the Sparks packages is not followed");
+            json.ToolErrorLine("sparks: something failed");
+        });
+        Require(noted == SparksRunOutput.LogLine("info", "sparks: note: C:/Game/Content: a link outside the Sparks packages is not followed") +
+            Environment.NewLine + SparksRunOutput.LogLine("error", "sparks: something failed") + Environment.NewLine, "JSON tool error lines: " + noted);
+        Require(Capture(() => new SparksRunOutput(json: false).ToolErrorLine("sparks: note: x")).Length == 0, "text tool error lines go to stderr");
 
         // sparks 명령 옵션 검사다(b-D1).
         Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&
@@ -355,6 +368,23 @@ internal static class SparksCompileRunnerTests
     }
 
     private static string? Kind(JsonElement line) => line.GetProperty("kind").GetString();
+
+    private static string Capture(Action body)
+    {
+        TextWriter previous = Console.Out;
+        using var writer = new StringWriter();
+        Console.SetOut(writer);
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Console.SetOut(previous);
+        }
+
+        return writer.ToString();
+    }
 
     private static async Task<string> CaptureAsync(Func<Task> body)
     {
