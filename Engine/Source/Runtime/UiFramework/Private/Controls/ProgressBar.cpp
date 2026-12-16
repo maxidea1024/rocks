@@ -1,20 +1,22 @@
 #include <UiFramework/Controls/ProgressBar.h>
 
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks::ui {
 
 namespace {
 
+constexpr LogCategory LogProgressBar{"UiFramework.ProgressBar"};
+
 // marquee 막대가 한 번 지나가는 시간(초)이다. Rocks 값이다(UE SProgressBar는 marquee 이미지를
 // 흘린다).
 constexpr double MarqueePeriodSeconds = 1.2;
-// 원하는 크기의 바닥이다. UE SProgressBar::ComputeDesiredSize는 marquee 이미지 크기를 돌려주고,
-// Starship 기본 "ProgressBar"의 marquee 이미지는 20×12다(StarshipCoreStyle.cpp 564행). Rocks
-// 스타일 brush는 단색이라 이미지 크기가 없어 같은 값을 둔다.
-constexpr Vec2 ProgressBarMarqueeImageSize{20, 12};
-
-Vec2 ProgressBarAtLeastMarquee(Vec2 size) noexcept {
-    return {math::Max(size.x, ProgressBarMarqueeImageSize.x),
-            math::Max(size.y, ProgressBarMarqueeImageSize.y)};
+// 원하는 크기의 바닥이다. UE SProgressBar::ComputeDesiredSize(SProgressBar.cpp 518–521행)는
+// 스타일 marquee 이미지 크기를 돌려준다. 호출자가 desiredSize로 정한 축(0보다 큼)은 그 값을
+// 따른다 — 얇은 막대는 UE에서 작은 marquee 이미지 스타일·SBox 높이로 정하는 자리다.
+Vec2 ProgressBarAtLeastMarquee(Vec2 size, Vec2 requested, Vec2 marquee) noexcept {
+    return {requested.x > 0 ? size.x : math::Max(size.x, marquee.x),
+            requested.y > 0 ? size.y : math::Max(size.y, marquee.y)};
 }
 
 } // namespace
@@ -153,7 +155,11 @@ void ProgressBar::ApplyStyles(const UiHostServices& host) noexcept {
     if (!styleExplicit_) {
         // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값으로 돌린다.
         const ProgressBarStyle* style = host.FindStyle<ProgressBarStyle>("ProgressBar");
-        (void)ApplyStyle(style ? *style : DefaultProgressBarStyle());
+        if (auto applied = ApplyStyle(style ? *style : DefaultProgressBarStyle()); !applied) {
+            // 잘못 등록된 스타일이다 — 앞 스타일을 그대로 둔다.
+            Log::Warning(LogProgressBar, "The progress bar style could not be applied: {Error}",
+                         ErrorCodeName(applied.Error()));
+        }
     }
 }
 
@@ -166,9 +172,22 @@ Result<void> ProgressBar::ApplyStyle(const ProgressBarStyle& style) noexcept {
         }
     }
 
+    // 크기는 유한한 0 이상 값이다(!(x >= 0)이 NaN도 거른다).
+    const Vec2 marquee = style.marqueeImageSize;
+    if (!(marquee.x >= 0) || !(marquee.y >= 0) || !math::IsFinite(marquee.x) ||
+        !math::IsFinite(marquee.y)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (style_ != style) {
+        // marquee 이미지 크기는 원하는 크기의 바닥이라 바뀌면 배치까지 다시 한다.
+        const bool resized = style_.marqueeImageSize != style.marqueeImageSize;
         style_ = style;
-        InvalidatePaint();
+        if (resized) {
+            InvalidateLayout();
+        } else {
+            InvalidatePaint();
+        }
     }
 
     return Result<void>::Success();
@@ -179,11 +198,13 @@ const ProgressBarStyle& ProgressBar::GetStyle() const noexcept {
 }
 
 Vec2 ProgressBar::ComputeDesiredSize(float scale) const noexcept {
-    return ProgressBarAtLeastMarquee(Frame::ComputeDesiredSize(scale));
+    return ProgressBarAtLeastMarquee(Frame::ComputeDesiredSize(scale), GetDesiredSizeMinimum(),
+                                     style_.marqueeImageSize);
 }
 
 Vec2 ProgressBar::MeasureForWidth(float width) noexcept {
-    return ProgressBarAtLeastMarquee(Frame::MeasureForWidth(width));
+    return ProgressBarAtLeastMarquee(Frame::MeasureForWidth(width), GetDesiredSizeMinimum(),
+                                     style_.marqueeImageSize);
 }
 
 Result<void> ProgressBar::OnPaint(PaintList& list, int32 layer) const noexcept {

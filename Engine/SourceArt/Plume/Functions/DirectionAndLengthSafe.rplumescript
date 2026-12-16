@@ -1,0 +1,256 @@
+// DirectionAndLengthSafe: space library function (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md PU4f2b1).
+// Asset id 5b3c1e15-8e30-4d50-98c8-18f975b5dd57.
+{
+  "format": "rocks.plume-script-source",
+  "formatVersion": 1,
+  "properties": {
+    "role": "Function"
+  },
+  "version": {
+    "id": "fc250ee1-6d9f-469a-aee0-4d8ef4a55c1d",
+    "properties": {
+      "version.major": 1,
+      "version.minor": 1,
+      "libraryVisibility": "Library",
+      "keywords": "safe normalize direction length",
+      "description": "Returns the direction and the length of a vector. A vector shorter than the threshold returns the fallback vector and its length instead of dividing by zero.",
+      "moduleUsageMask": 248,
+      "numericOutputTypeSelection": "Largest"
+    }
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Plume",
+    "documentFormatVersion": 1,
+    "mainGraph": "09865fa6-10c6-4ac7-939a-db58c43d1d67",
+    "graphs": [
+      {
+        "id": "09865fa6-10c6-4ac7-939a-db58c43d1d67",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "5c55a37a-3192-4e13-9ee2-13ddb3b4aa3a",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAAAA",
+                "callSortPriority": 2,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "7711c563-ac29-40fa-8950-e240b86dffab",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Fallback Vector",
+                "type": "vec3",
+                "defaultValue": "AAAAAAAAAAAAAIA/",
+                "callSortPriority": 3,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 80.0
+            }
+          },
+          {
+            "id": "6b4bd6cd-90d6-4198-a3c1-a32002432519",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Threshold",
+                "type": "float",
+                "defaultValue": "rMUnNw==",
+                "callSortPriority": 4,
+                "isStatic": false,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 0.0,
+              "y": 160.0
+            }
+          },
+          {
+            "id": "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+            "type": "Plume.CustomCode",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCustomCodeNodeProperties",
+              "value": {
+                "code": "float squared = dot(Vector, Vector);\nbool below = squared < Threshold * Threshold;\nfloat inverse = rsqrt(squared);\nDirection = below ? FallbackVector : Vector * inverse;\nLength = below ? length(FallbackVector) : rcp(inverse);\nBelowThreshold = below;",
+                "gpuOnly": false,
+                "expression": false,
+                "inputs": [
+                  {
+                    "name": "Vector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "FallbackVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Threshold",
+                    "type": "float",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "BelowThreshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 300.0,
+              "y": 0.0
+            }
+          },
+          {
+            "id": "d811650b-2e57-4aa9-a3a0-8c415d22db9b",
+            "type": "Plume.Output",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeOutputNodeProperties",
+              "value": {
+                "outputs": [
+                  {
+                    "name": "Direction",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Length",
+                    "type": "float",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Below Threshold",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "role": "Function",
+                "stageId": "00000000-0000-0000-0000-000000000000"
+              }
+            },
+            "layout": {
+              "x": 700.0,
+              "y": 0.0
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "5c55a37a-3192-4e13-9ee2-13ddb3b4aa3a",
+              "Output"
+            ],
+            "to": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "Vector"
+            ]
+          },
+          {
+            "from": [
+              "7711c563-ac29-40fa-8950-e240b86dffab",
+              "Output"
+            ],
+            "to": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "FallbackVector"
+            ]
+          },
+          {
+            "from": [
+              "6b4bd6cd-90d6-4198-a3c1-a32002432519",
+              "Output"
+            ],
+            "to": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "Threshold"
+            ]
+          },
+          {
+            "from": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "Direction"
+            ],
+            "to": [
+              "d811650b-2e57-4aa9-a3a0-8c415d22db9b",
+              "Direction"
+            ]
+          },
+          {
+            "from": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "Length"
+            ],
+            "to": [
+              "d811650b-2e57-4aa9-a3a0-8c415d22db9b",
+              "Length"
+            ]
+          },
+          {
+            "from": [
+              "b2279e67-0bfd-4bbb-bdf8-0e66cd5bf007",
+              "BelowThreshold"
+            ],
+            "to": [
+              "d811650b-2e57-4aa9-a3a0-8c415d22db9b",
+              "Below Threshold"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -151,6 +151,10 @@ void ApplyPreSimulationTransforms(ClothSolverState& state, float maxRelativeVelo
 // 할당 오류다.
 Result<void> InitClothCollisionParticles(ClothSolverCloth& cloth) noexcept;
 
+// 11.7.4절: 외부 충돌 입자 일곱 배열의 용량을 count 이상으로 잡는다(값은 그대로). Step이 상태를
+// 바꾸기 전에 불러 UpdateExternalCollisions의 다시 채우기가 실패하지 않게 한다.
+Result<void> ReserveClothExternalParticles(ClothSolverCloth& cloth, usize count) noexcept;
+
 // 11.3.3절 검사: 형상이 읽는 frame boneTransforms 칸이 모두 IsValid인가다(범위 밖은 읽지 않는다).
 bool ValidCollisionBones(const ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept;
 
@@ -159,15 +163,24 @@ bool ValidCollisionBones(const ClothSolverCloth& cloth, const ClothSolverFrame& 
 void UpdateCollisionTransforms(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
                                const Transform3f& componentToSolver) noexcept;
 
-// 11.3.4절: 충돌 시작 pose다(지난 = 보간 앞 = 이번, X·R = 이번).
+// 11.7.3절·11.7.4절 1–3: 외부 충돌 입자다. 바뀜(이 천 뒤 AddCloth ∨ 외부 형상 수 ≠ 입자 수)이면
+// 입자를 외부 형상 수로 다시 채우고, 지난·이번 변환을 맞바꿔 이번 변환(기준 × C)을 만든 뒤 바뀜이면
+// 시작 pose를 둔다. 용량은 ReserveClothExternalParticles로 잡아 두어야 한다.
+void UpdateExternalCollisions(ClothSolverCloth& cloth,
+                              const Array<ClothCollisionShape>& externalShapes,
+                              const ClothSolverFrame& frame,
+                              const Transform3f& componentToSolver) noexcept;
+
+// 11.3.4절: physics asset·외부 충돌 시작 pose다(지난 = 보간 앞 = 이번, X·R = 이번).
 void ResetCollisionStartPose(ClothSolverCloth& cloth) noexcept;
 
-// 11.3.5절: 지난 충돌 변환에 천 그룹 변환을 걸고 ΔL을 뺀 뒤 X·R을 그 값으로 둔다.
+// 11.3.5절: physics asset·외부 지난 충돌 변환에 천 그룹 변환을 걸고 ΔL을 뺀 뒤 X·R을 그 값으로
+// 둔다.
 void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
                                            const Vec3& deltaLocation) noexcept;
 
-// 11.3.6절: substep 하나의 충돌 입자 보간이다. alpha = (evolutionTime − time) / solver delta,
-// deltaTime은 substep delta다.
+// 11.3.6절: substep 하나의 physics asset·외부 충돌 입자 보간이다. alpha = (evolutionTime − time) /
+// solver delta, deltaTime은 substep delta다.
 void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float deltaTime) noexcept;
 
 // 11.4.2절: 형상 생성 인자에서 거리 식이 읽는 float 저장 값을 채운다.
@@ -178,7 +191,8 @@ void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept;
 double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point, Vec3d& normal,
                          const cloth_convex::ClothConvexFaces* convex = nullptr) noexcept;
 
-// 11.4.4절: 천 하나의 활성 LOD 입자에 그 천의 충돌 형상을 차례로 건다(반복 한 번 몫). dt는
+// 11.4.4절: 천 하나의 활성 LOD 입자에 그 천의 충돌 형상, 그다음 외부 형상(11.7.5절)을 차례로
+// 건다(반복 한 번 몫). dt는
 // substep delta, thickness는 collisionThickness × meshScale, friction은 마찰 계수다.
 void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
                           const ClothSolverLod& lod, float dt, float thickness,
@@ -315,5 +329,15 @@ bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& 
 Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
                                        double solverScale, Array<ClothCollisionShape>& out,
                                        Array<cloth_convex::ClothConvexFaces>& convexes) noexcept;
+
+// 11.7.1절 검사: 외부 목록의 연결 번호가 범위 안이고 서로 다르며(body는 보지 않는다),
+// 구·상자·convex 값이 유한하고 상자 회전이 단위인가다.
+bool ValidExternalCollisions(const ClothCollisionData& external) noexcept;
+
+// 11.7.2절: 외부 목록으로 외부 형상 목록을 만든다(배율 1 × (1 / solverScale), 모든 본 번호 −1,
+// 비균등 scale Warning 없음). 연결 번호가 범위 밖이거나 같은 구면 InvalidArgument다.
+Result<void> BuildClothExternalShapes(const ClothCollisionData& external, double solverScale,
+                                      Array<ClothCollisionShape>& out,
+                                      Array<cloth_convex::ClothConvexFaces>& convexes) noexcept;
 
 } // namespace rocks::cloth_solver

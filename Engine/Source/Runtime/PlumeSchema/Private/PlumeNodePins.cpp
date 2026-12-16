@@ -9,6 +9,7 @@
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCallPinKey.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeEventNodeProperties.generated.h>
@@ -385,6 +386,66 @@ Result<void> PinListInputPins(const nodegraph::DynamicPinsInput& input,
     return AddListPins(input, reader.Value(), "inputs", nodegraph::PinDirection::Input, out);
 }
 
+namespace {
+
+// 호출 출력 핀을 더한다. 키는 `PlumeCallOutputPinKeyFor`(입력에 같은 이름이 있으면
+// "<이름>#Out")이고 표시 이름은 목록 이름이다(6.11.3절 핀 세부, PUD100). 입력 핀을 먼저 더한
+// `out`을 받는다.
+Result<void> CallOutputPinsAdd(const nodegraph::DynamicPinsInput& input,
+                               nodegraph::NodePropertyReader& reader,
+                               nodegraph::PinList& out) noexcept {
+    auto pins = reader.OpenStructArray("outputs", GeneratedType<PlumeGraphPin>::Schema());
+    if (!pins) {
+        return Result<void>::Failure(PinReadError(pins.Error()));
+    }
+
+    for (usize index = 0; index < pins.Value().Count(); ++index) {
+        auto element = pins.Value().Element(index);
+        if (!element) {
+            return Result<void>::Failure(PinReadError(element.Error()));
+        }
+
+        auto name = element.Value().ReadText("name");
+        auto typeName = element.Value().ReadText("type");
+        auto isStatic = element.Value().ReadBool("isStatic", false);
+        if (!name || !typeName || !isStatic || name.Value().IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto type = ResolvePinType(typeName.Value(), isStatic.Value());
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        auto interned = input.names.TryIntern(name.Value());
+        if (!interned) {
+            return Result<void>::Failure(interned.Error());
+        }
+
+        const nodegraph::PinDescriptor* same = out.Find(interned.Value());
+        const bool shared = same != nullptr && same->direction == nodegraph::PinDirection::Input;
+        auto key = PlumeCallOutputPinKeyFor(input.names, interned.Value(), shared);
+        if (!key) {
+            return Result<void>::Failure(key.Error());
+        }
+
+        auto keyText = input.names.Acquire(key.Value());
+        if (!keyText) {
+            return Result<void>::Failure(keyText.Error());
+        }
+
+        if (auto added = AddPin(input, out, nodegraph::PinDirection::Output, keyText.Value().View(),
+                                type.Value(), name.Value());
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> CallNodePins(const nodegraph::DynamicPinsInput& input,
                           nodegraph::PinList& out) noexcept {
     SystemAllocator scratch;
@@ -400,7 +461,7 @@ Result<void> CallNodePins(const nodegraph::DynamicPinsInput& input,
         return inputs;
     }
 
-    return AddListPins(input, reader.Value(), "outputs", nodegraph::PinDirection::Output, out);
+    return CallOutputPinsAdd(input, reader.Value(), out);
 }
 
 Result<void> AssignmentNodePins(const nodegraph::DynamicPinsInput& input,

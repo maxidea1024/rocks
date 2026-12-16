@@ -321,8 +321,8 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
     }
 
     // 11.4.1절·11.6.1절: useCcd 거짓 천은 입자 충돌 규칙, 참 천은 CCD 규칙이다. 두께는 메시 배율을
-    // 곱한다.
-    const bool collides = cloth.collisionShapes.Size() != 0;
+    // 곱한다. 형상은 physics asset 형상과 외부 형상이다(11.7.5절).
+    const bool collides = cloth.collisionShapes.Size() != 0 || state.externalShapes.Size() != 0;
     const float thickness = config.collisionThickness * cloth.meshScale;
 
     // 반복마다 구속 규칙이다(9.3절 순서). 충돌 뒤 규칙·후처리는 CX6b가 끼운다.

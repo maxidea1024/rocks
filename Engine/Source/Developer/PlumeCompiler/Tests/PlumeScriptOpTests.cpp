@@ -41,7 +41,7 @@ constexpr StringView OpMathFoldPins[OpMathFoldCases] = {"Value if 0", "Value if 
 constexpr StringView OpMathFoldInputs[] = {"SA", "SB", "SC"};
 constexpr StringView OpMathFoldEnum = "PlumeCompilerTestOpEnum";
 // pinTypes 시험의 저장 리터럴·입력 값이다.
-constexpr int32 OpPinTypesLiteral = 1;
+constexpr int32 OpPinTypesLiteral = 3;
 constexpr int32 OpPinTypesInput = 5;
 
 float OpMathAbs(float value) noexcept {
@@ -528,12 +528,13 @@ TEST(PlumeCompiler_OpAddedInputs) {
 
 TEST(PlumeCompiler_OpPinTypes) {
     // pinTypes로 고정한 핀은 고정 핀처럼 읽는다(6.12.5절 1단계, UE 저장 핀 타입): 잇지 않으면
-    // 저장 값, 저장 값이 없으면 그 타입의 0이다(표 기본 문자열은 쓰지 않는다).
+    // 저장 값, 저장 값이 없으면 그 타입의 0이다(표 기본 문자열은 쓰지 않는다). Mul은 표 기본값이
+    // "1.0"이라 기본 문자열을 쓰면 A가 그대로 나와 0과 구별된다.
     ScriptEnv env;
     for (const bool stored : {true, false}) {
         ScriptDoc doc(env);
         PlumeOpNodeProperties properties(env.allocator);
-        properties.op = env.Intern("Numeric::Add");
+        properties.op = env.Intern("Numeric::Mul");
         REQUIRE(properties.pinTypes.TryPushBack(env.Pin({"B", "int"})));
         const Guid op = doc.Add(PlumeNodeKind::Op, properties);
         if (stored) {
@@ -547,7 +548,7 @@ TEST(PlumeCompiler_OpPinTypes) {
         REQUIRE(compiled.succeeded && compiled.messages.IsEmpty());
         const OpTestArg args[] = {OpTestInt(OpPinTypesInput)};
         OpTestRun run(compiled, args);
-        CHECK(run.Int() == OpPinTypesInput + (stored ? OpPinTypesLiteral : 0));
+        CHECK(run.Int() == (stored ? OpPinTypesInput * OpPinTypesLiteral : 0));
     }
 
     {
