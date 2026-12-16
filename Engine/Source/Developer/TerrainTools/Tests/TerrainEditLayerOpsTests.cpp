@@ -2,10 +2,13 @@
 // 데이터 빌드): 메뉴 거부 질의(로그 없음)와 조작 거부(Warning 하나·바뀐 것 없음), 입력 오류(Error),
 // Reorder 원소 쓰기와 undo·redo(참조 기록), Rename 규칙(자기 이름·대소문자·None), alpha 경계, 빼기
 // 표지 정렬 자리, 잠긴 layer가 섞인 Show Only·Show All, 병합 예약 종류, 조작 뒤 묶음 열기와 처리
-// 결과 = 직접 병합, 진행 중 편집의 Busy, editLayers 불변식 위반(Error).
+// 결과 = 직접 병합, 진행 중 편집의 Busy, editLayers 불변식 위반(Error). Clear(TN2d2b1): 거부와
+// 이유 글, 대상 표지마다 지운 항목, 주인·region component, 항목 바꿔 넣기 기록과 되돌리기·다시
+// 적용, sink 실패, 예산 Warning, 병합 예약 종류, 처리한 병합 weight, 변화 없는 길의 Busy.
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Move.h>
 #include <Object/EditObjects.h>
@@ -13,17 +16,22 @@
 #include <Platform/PlatformMath.h>
 #include <Terrain/Actors/Terrain.generated.h>
 #include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Actors/TerrainRegion.generated.h>
 #include <Terrain/Components/TerrainComponent.generated.h>
 #include <Terrain/Edit/TerrainComponentEditData.h>
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainSplineLayer.generated.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainEngineAssetIds.h>
 #include <Terrain/TerrainHeightCodec.h>
 #include <Terrain/TerrainSizing.h>
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainTools/Edit/TerrainChangeSink.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
+#include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
+#include <TerrainTools/Merge/TerrainAlphaCodec.h>
 #include <TerrainTools/World/TerrainEditLayerOps.h>
 #include <TerrainTools/World/TerrainPaintLayerSource.h>
 #include <TerrainTools/World/TerrainWorldEdit.h>
@@ -53,6 +61,22 @@ constexpr float OpsHalfAlpha = 0.5f;
 constexpr float OpsOutsideAlpha = 1.5f;
 constexpr float OpsBelowHeightAlpha = -1.5f;
 constexpr float OpsNegativeWeightAlpha = -0.5f;
+// 칠한 장면의 weight 값이다(구멍은 칠한 곳 255).
+constexpr uint8 OpsGrassWeight = 200;
+constexpr uint8 OpsRockWeight = 100;
+constexpr uint8 OpsHoleWeight = 255;
+// 모르는 Clear 대상 표지 bit다.
+constexpr uint8 OpsUnknownClearTarget = 8;
+// 기록 sink가 실패를 내지 않는 자리다.
+constexpr usize OpsNeverFail = NumericLimits<usize>::Max();
+// Clear 바꿔 넣기의 component당 기록 수(Removed·Added)와 region 장면의 component 수(주인·
+// region)다.
+constexpr usize OpsRecordsPerComponent = 2;
+constexpr usize OpsClearComponents = 2;
+// Upper에 두는 height alpha 값이다(아무 값 — Clear가 건드리지 않는지 본다).
+constexpr uint16 OpsUpperHeightAlpha = 0x8002;
+// 병합 weight를 읽지 못했거나 지형 안에서 값이 고르지 않다.
+constexpr int32 OpsMergedWeightFailed = -1;
 
 constexpr Guid OpsTerrainGuid() noexcept {
     return Guid{OpsTerrainHigh, 1};
@@ -83,8 +107,32 @@ public:
     }
 };
 
-// component 편집 원천이다(layer마다 고른 높이 — spline layer는 중립).
-TerrainComponentEditData OpsEditData(usize layerCount) noexcept {
+// weight 평면 하나를 value로 더한다(withAlpha면 alpha 평면도 — alpha 1·섞기).
+void OpsAddWeights(TerrainEditLayerData& layer, const AssetId& layerInfo, uint8 value,
+                   usize vertexCount, bool withAlpha) noexcept {
+    auto weights = layer.TryAddWeights(layerInfo, vertexCount);
+    if (!weights) {
+        platform::Fatal("Terrain layer ops test weights could not be added");
+    }
+
+    for (uint8& weight : weights.Value()->weights) {
+        weight = value;
+    }
+
+    if (withAlpha) {
+        if (!weights.Value()->alpha.TryResize(vertexCount)) {
+            platform::Fatal("Terrain layer ops test weight alpha could not be added");
+        }
+
+        for (uint16& alpha : weights.Value()->alpha) {
+            alpha = TerrainAlphaCodec::Pack(1.0f, TerrainAlphaCodec::FlagAlphaBlend);
+        }
+    }
+}
+
+// component 편집 원천이다(layer마다 고른 높이 — spline layer는 중립). painted면 Base에 grass,
+// Upper에 grass·rock(alpha 평면)·구멍 weight를 둔다.
+TerrainComponentEditData OpsEditData(usize layerCount, bool painted = false) noexcept {
     auto created = TerrainComponentEditData::TryCreate(OpsQuads);
     if (!created) {
         platform::Fatal("Terrain layer ops test edit data could not be created");
@@ -107,23 +155,82 @@ TerrainComponentEditData OpsEditData(usize layerCount) noexcept {
         for (uint16& value : layer.Value()->heights) {
             value = height;
         }
+
+        if (painted && index == OpsBase) {
+            OpsAddWeights(*layer.Value(), OpsGrass, OpsGrassWeight, data.VertexCount(), false);
+        }
+
+        if (painted && index == OpsUpper) {
+            OpsAddWeights(*layer.Value(), OpsGrass, OpsGrassWeight, data.VertexCount(), false);
+            OpsAddWeights(*layer.Value(), OpsRock, OpsRockWeight, data.VertexCount(), true);
+            OpsAddWeights(*layer.Value(), EngineTerrainHoleLayerId, OpsHoleWeight,
+                          data.VertexCount(), false);
+        }
     }
 
     return data;
 }
 
 // 지형 장면이다: 주인 하나(component 하나)와 edit layer layerCount개(Base 표준·Splines
-// spline·Upper 표준 순).
+// spline·Upper 표준 순). painted면 칠 weight를 두고(OpsEditData), withRegion이면 오른쪽 칸(1, 0)에
+// component 하나를 가진 region을 둔다.
 struct OpsScene {
-    explicit OpsScene(usize layerCount = OpsLayerCount) noexcept {
+    explicit OpsScene(usize layerCount = OpsLayerCount, bool painted = false,
+                      bool withRegion = false) noexcept {
         if (!fixture.Ready()) {
             return;
         }
 
-        ready = Spawn(layerCount).IsOk();
+        ready = Spawn(layerCount, painted).IsOk() &&
+                (!withRegion || SpawnRegion(layerCount, painted).IsOk());
     }
 
-    Result<void> Spawn(usize layerCount) noexcept {
+    Result<void> SpawnRegion(usize layerCount, bool painted) noexcept {
+        World& world = *fixture.world;
+        auto spawned = world.SpawnActorDeferred<TerrainRegion>();
+        if (!spawned) {
+            return Result<void>::Failure(spawned.Error());
+        }
+
+        region = spawned.Value();
+        const IntVec2 base{OpsQuads, 0};
+        if (auto set = world.With<TerrainProxy>(region,
+                                                [&](TerrainProxy& proxy) noexcept {
+                                                    proxy.terrainGuid = OpsTerrainGuid();
+                                                    proxy.sectionBase = base;
+                                                    proxy.componentSizeQuads = OpsQuads;
+                                                    proxy.subsectionSizeQuads = OpsQuads;
+                                                    proxy.numSubsections = 1;
+                                                });
+            !set) {
+            return set;
+        }
+
+        auto added = world.AddComponent<TerrainComponent>(region);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        regionComponent = added.Value();
+        if (auto set = world.With<TerrainComponent>(
+                regionComponent,
+                [&](TerrainComponent& value) noexcept -> Result<void> {
+                    value.sectionBase = base;
+                    return value.SetEditData(OpsEditData(layerCount, painted));
+                });
+            !set) {
+            return set;
+        }
+
+        if (auto finished = world.FinishSpawning(region); !finished) {
+            return finished;
+        }
+
+        TerrainMergeBatch batch;
+        return Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch);
+    }
+
+    Result<void> Spawn(usize layerCount, bool painted) noexcept {
         World& world = *fixture.world;
         auto spawned = world.SpawnActorDeferred<Terrain>();
         if (!spawned) {
@@ -148,12 +255,12 @@ struct OpsScene {
         }
 
         component = added.Value();
-        if (auto set =
-                world.With<TerrainComponent>(component,
-                                             [&](TerrainComponent& value) noexcept -> Result<void> {
-                                                 value.sectionBase = IntVec2{0, 0};
-                                                 return value.SetEditData(OpsEditData(layerCount));
-                                             });
+        if (auto set = world.With<TerrainComponent>(
+                component,
+                [&](TerrainComponent& value) noexcept -> Result<void> {
+                    value.sectionBase = IntVec2{0, 0};
+                    return value.SetEditData(OpsEditData(layerCount, painted));
+                });
             !set) {
             return set;
         }
@@ -255,13 +362,273 @@ struct OpsScene {
         ChangeLayer(index, [&](TerrainEditLayer& layer) noexcept { layer.locked = locked; });
     }
 
+    // 지형 병합 예약 종류를 보고 예약을 비운다(없으면 None).
+    TerrainMergeKind TakeMergeKinds() noexcept {
+        TerrainMergeBatch batch;
+        if (!Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch)) {
+            return TerrainMergeKind::None;
+        }
+
+        return batch.full;
+    }
+
+    // component의 layer 항목 사본이다(시험 실패면 빈 항목).
+    TerrainEditLayerData Entry(ObjectHandle target, usize layer) noexcept {
+        TerrainEditLayerData copy;
+        CHECK(GetWorld().With<TerrainComponent>(target, [&](TerrainComponent& value) noexcept {
+            REQUIRE(value.EditData() != nullptr);
+            const TerrainEditLayerData* found = value.EditData()->FindLayer(OpsLayerGuid(layer));
+            REQUIRE(found != nullptr);
+            auto cloned = found->TryClone();
+            REQUIRE(cloned);
+            copy = Move(cloned.Value());
+        }));
+        return copy;
+    }
+
     TerrainTestLogs logs;
     TerrainTestWorld fixture;
     bool ready = false;
     ObjectHandle owner{};
     ObjectHandle component{};
+    ObjectHandle region{};
+    ObjectHandle regionComponent{};
     ObjectHandle layers[OpsLayerCount] = {};
 };
+
+// 기록한 layer 항목 하나다(data는 Removed의 뺀 항목·Added의 넣은 항목 사본).
+struct OpsRecordedEntry {
+    ObjectHandle component{};
+    Guid layerGuid;
+    TerrainLayerEntryChange change = TerrainLayerEntryChange::Added;
+    usize position = 0;
+    bool hasData = false;
+    TerrainEditLayerData data;
+};
+
+// layer 항목 기록을 사본으로 모으는 sink다. failAt번째 기록(0부터)에서 Cancelled를 내고, 예산은
+// budget이다.
+class OpsRecordingSink final : public TerrainChangeSink {
+public:
+    Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
+        (void)change;
+        ++rectChanges;
+        return Result<void>::Success();
+    }
+
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        if (calls++ == failAt) {
+            return Result<void>::Failure(ErrorCode::Cancelled);
+        }
+
+        OpsRecordedEntry recorded;
+        recorded.component = entry.component;
+        recorded.layerGuid = entry.layerGuid;
+        recorded.change = entry.change;
+        recorded.position = entry.position;
+        const TerrainEditLayerData* data =
+            entry.change == TerrainLayerEntryChange::Removed ? entry.removed : entry.added;
+        if (data != nullptr) {
+            auto cloned = data->TryClone();
+            if (!cloned) {
+                return Result<void>::Failure(cloned.Error());
+            }
+
+            recorded.hasData = true;
+            recorded.data = Move(cloned.Value());
+        }
+
+        return entries.TryPushBack(Move(recorded));
+    }
+
+    usize SnapshotBudgetBytes() const noexcept override {
+        return budget;
+    }
+
+    Array<OpsRecordedEntry> entries{TerrainAllocator()};
+    usize failAt = OpsNeverFail;
+    usize calls = 0;
+    usize budget = OpsNeverFail;
+    usize rectChanges = 0;
+};
+
+bool OpsSameEntry(const TerrainEditLayerData& left, const TerrainEditLayerData& right) noexcept {
+    if (left.layerGuid != right.layerGuid || left.heights.Size() != right.heights.Size() ||
+        left.heightAlpha.Size() != right.heightAlpha.Size() ||
+        left.weights.Size() != right.weights.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.heights.Size(); ++index) {
+        if (left.heights[index] != right.heights[index]) {
+            return false;
+        }
+    }
+
+    for (usize index = 0; index < left.heightAlpha.Size(); ++index) {
+        if (left.heightAlpha[index] != right.heightAlpha[index]) {
+            return false;
+        }
+    }
+
+    for (usize plane = 0; plane < left.weights.Size(); ++plane) {
+        const TerrainEditLayerWeights& a = left.weights[plane];
+        const TerrainEditLayerWeights& b = right.weights[plane];
+        if (a.layerInfo != b.layerInfo || a.weights.Size() != b.weights.Size() ||
+            a.alpha.Size() != b.alpha.Size()) {
+            return false;
+        }
+
+        for (usize index = 0; index < a.weights.Size(); ++index) {
+            if (a.weights[index] != b.weights[index]) {
+                return false;
+            }
+        }
+
+        for (usize index = 0; index < a.alpha.Size(); ++index) {
+            if (a.alpha[index] != b.alpha[index]) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+// 기록을 5.5절 멱등 규칙으로 적용한다(undo는 뒤에서부터 — Added 빼기·Removed 넣기, redo는
+// 앞에서부터 — Removed 빼기·Added 넣기). TN2d4 TerrainRectChangeStep이 할 일을 시험 쪽에서 한다.
+void OpsApplyEntries(World& world, const OpsRecordingSink& sink, bool undo) noexcept {
+    const usize count = sink.entries.Size();
+    for (usize step = 0; step < count; ++step) {
+        const OpsRecordedEntry& entry = sink.entries[undo ? count - 1 - step : step];
+        const bool insert = undo ? entry.change == TerrainLayerEntryChange::Removed
+                                 : entry.change == TerrainLayerEntryChange::Added;
+        CHECK(world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
+            TerrainComponentEditData* data = value.EditData();
+            REQUIRE(data != nullptr);
+            const bool present = data->FindLayerIndex(entry.layerGuid).IsOk();
+            if (insert && !present) {
+                REQUIRE(entry.hasData);
+                auto cloned = entry.data.TryClone();
+                REQUIRE(cloned);
+                CHECK(data->TryInsertLayer(entry.position, Move(cloned.Value())));
+            } else if (!insert && present) {
+                CHECK(data->TryRemoveLayer(entry.layerGuid));
+            }
+        }));
+    }
+}
+
+// 칠 layer 섞기 값 표다(grass·rock은 섞기 없음, 구멍 layer).
+class OpsPaintTable final : public TerrainPaintLayerSource {
+public:
+    Result<void> Find(const AssetId& layerInfo, TerrainPaintLayerBlend& out) noexcept override {
+        if (layerInfo != OpsGrass && layerInfo != OpsRock &&
+            layerInfo != EngineTerrainHoleLayerId) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        out = TerrainPaintLayerBlend{};
+        out.layerInfo = layerInfo;
+        out.hole = layerInfo == EngineTerrainHoleLayerId;
+        return Result<void>::Success();
+    }
+};
+
+// component의 layer 항목에 value로 채운 height alpha 평면을 둔다.
+void OpsSetHeightAlpha(World& world, ObjectHandle target, usize layer, uint16 value) noexcept {
+    CHECK(world.With<TerrainComponent>(target, [&](TerrainComponent& component) noexcept {
+        TerrainComponentEditData* data = component.EditData();
+        REQUIRE(data != nullptr);
+        auto position = data->FindLayerIndex(OpsLayerGuid(layer));
+        REQUIRE(position);
+        TerrainEditLayerData& entry = data->layers[position.Value()];
+        REQUIRE(entry.heightAlpha.TryResize(OpsVertices));
+        for (uint16& alpha : entry.heightAlpha) {
+            alpha = value;
+        }
+    }));
+}
+
+TerrainEditLayerData OpsCloneEntry(const TerrainEditLayerData& entry) noexcept {
+    auto cloned = entry.TryClone();
+    if (!cloned) {
+        platform::Fatal("Terrain layer ops test entry could not be cloned");
+    }
+
+    return Move(cloned.Value());
+}
+
+// 높이를 모두 height로 바꾼 사본이다(기대 항목).
+TerrainEditLayerData OpsWithHeights(const TerrainEditLayerData& entry, uint16 height) noexcept {
+    TerrainEditLayerData copy = OpsCloneEntry(entry);
+    for (uint16& value : copy.heights) {
+        value = height;
+    }
+
+    return copy;
+}
+
+// layerInfo 평면을 뺀 사본이다(기대 항목).
+TerrainEditLayerData OpsWithoutWeights(const TerrainEditLayerData& entry,
+                                       const AssetId& layerInfo) noexcept {
+    TerrainEditLayerData copy = OpsCloneEntry(entry);
+    for (usize plane = 0; plane < copy.weights.Size(); ++plane) {
+        if (copy.weights[plane].layerInfo == layerInfo) {
+            if (!copy.weights.TryRemoveAt(plane)) {
+                platform::Fatal("Terrain layer ops test weights could not be removed");
+            }
+
+            break;
+        }
+    }
+
+    return copy;
+}
+
+// 처리한 병합 weight다(지형 전체가 한 값이어야 한다 — 평면이 없으면 0, 읽지 못했거나 값이
+// 고르지 않으면 OpsMergedWeightFailed와 시험 실패).
+int32 OpsMergedWeight(World& world, const AssetId& layerInfo) noexcept {
+    TerrainDiscardChangeSink sink;
+    auto edit = TerrainWorldEdit::Open(world, OpsTerrainGuid(), sink);
+    CHECK(edit);
+    Array<uint8> merged(TerrainAllocator());
+    auto sized = merged.TryResize(OpsVertices);
+    CHECK(sized);
+    if (!edit || !sized) {
+        return OpsMergedWeightFailed;
+    }
+
+    const TerrainVertexRect whole{IntVec2{0, 0}, IntVec2{OpsQuads, OpsQuads}};
+    auto read = edit.Value().Data().ReadMergedWeights(layerInfo, whole, merged.View());
+    CHECK(read);
+    if (!read) {
+        return OpsMergedWeightFailed;
+    }
+
+    for (const uint8 value : merged) {
+        if (value != merged[0]) {
+            CHECK(value == merged[0]);
+            return OpsMergedWeightFailed;
+        }
+    }
+
+    return merged[0];
+}
+
+bool OpsHasWeights(const TerrainEditLayerData& entry, const AssetId& layerInfo) noexcept {
+    return entry.FindWeights(layerInfo) != nullptr;
+}
+
+bool OpsAllHeights(const TerrainEditLayerData& entry, uint16 height) noexcept {
+    for (const uint16 value : entry.heights) {
+        if (value != height) {
+            return false;
+        }
+    }
+
+    return !entry.heights.IsEmpty();
+}
 
 bool OpsSameOrder(const Array<Guid>& order, const Guid (&expected)[OpsLayerCount]) noexcept {
     if (order.Size() != OpsLayerCount) {
@@ -922,6 +1289,379 @@ TEST(Terrain_EditLayerOpsMergeMatchesDirect) {
     mergedMatchesDirect(reordered, OpsLayerGuid(OpsSplines));
     CHECK(!scene.HasMerge());
     CHECK(OpsSameHeights(shown, reordered));
+
+    // Clear(높이) 뒤도 처리 결과가 직접 병합과 같다(Upper 높이가 빠진다).
+    TerrainDiscardChangeSink discard;
+    REQUIRE(ClearTerrainEditLayer(world, scene.owner, OpsLayerGuid(OpsUpper),
+                                  TerrainEditLayerClearTargets::Heightmap, discard));
+    CHECK(scene.HasMerge());
+    Array<uint16> cleared(TerrainAllocator());
+    mergedMatchesDirect(cleared, OpsLayerGuid(OpsSplines));
+    REQUIRE(cleared.Size() == OpsVertices);
+    CHECK(cleared[0] == OpsBaseHeight);
+    CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// Clear 질의는 UE CanEditLayer 순서(숨김, 잠김, spline 전용, 편집 도구 미지원)이고, 칠 layer
+// 하나는 그 뒤 layer info를 본다. 로그가 없다.
+TEST(Terrain_EditLayerOpsClearQueries) {
+    OpsScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle terrain = scene.owner;
+    const Guid splines = OpsLayerGuid(OpsSplines);
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    const auto clear = [&](const Guid& layer) noexcept {
+        return OpsRefusal([&] { return CanClearTerrainEditLayer(world, terrain, layer); });
+    };
+    const auto clearPaint = [&](const Guid& layer, const AssetId& paint) noexcept {
+        return OpsRefusal(
+            [&] { return CanClearTerrainEditLayerPaintLayer(world, terrain, layer, paint); });
+    };
+
+    CHECK(clear(upper) == TerrainEditLayerRefusal::None);
+    CHECK(clearPaint(upper, OpsGrass) == TerrainEditLayerRefusal::None);
+    CHECK(clearPaint(upper, EngineTerrainHoleLayerId) == TerrainEditLayerRefusal::None);
+    CHECK(clearPaint(upper, AssetId{}) == TerrainEditLayerRefusal::NoLayerInfo);
+    CHECK(clear(splines) == TerrainEditLayerRefusal::ReservedForSplines);
+    // layer 쪽 거부가 layer info보다 먼저다.
+    CHECK(clearPaint(splines, AssetId{}) == TerrainEditLayerRefusal::ReservedForSplines);
+
+    scene.SetLocked(OpsUpper, true);
+    CHECK(clear(upper) == TerrainEditLayerRefusal::Locked);
+    // 숨김이 잠금보다 먼저다.
+    scene.ChangeLayer(OpsUpper, [](TerrainEditLayer& layer) noexcept { layer.visible = false; });
+    CHECK(clear(upper) == TerrainEditLayerRefusal::Hidden);
+    CHECK(clearPaint(upper, OpsGrass) == TerrainEditLayerRefusal::Hidden);
+    scene.SetLocked(OpsSplines, true);
+    CHECK(clear(splines) == TerrainEditLayerRefusal::Locked);
+
+    auto missing = CanClearTerrainEditLayer(world, terrain, OpsMissingGuid());
+    REQUIRE(!missing);
+    CHECK(missing.Error() == ErrorCode::NotFound);
+    CHECK(scene.logs.ToolWarnings() == 0);
+    CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// Clear 거부는 Warning 하나(UE 이유 글)와 InvalidArgument, 빈·모르는 대상 표지는 Error다. 아무것도
+// 바꾸지 않고 기록·예약도 없다.
+TEST(Terrain_EditLayerOpsClearRefusals) {
+    OpsScene scene(OpsLayerCount, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle terrain = scene.owner;
+    const Guid splines = OpsLayerGuid(OpsSplines);
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    const TerrainEditLayerData before = scene.Entry(scene.component, OpsUpper);
+    OpsRecordingSink sink;
+    uint32 warnings = 0;
+    uint32 errors = 0;
+    const auto refused = [&](const Result<bool>& result, const char* reason) noexcept {
+        REQUIRE(!result);
+        CHECK(result.Error() == ErrorCode::InvalidArgument);
+        const bool warning = reason != nullptr;
+        warnings += warning ? 1 : 0;
+        errors += warning ? 0 : 1;
+        CHECK(scene.logs.ToolWarnings() == warnings);
+        CHECK(scene.logs.ToolErrors() == errors);
+        if (warning) {
+            CHECK(OpsWarned(scene.logs, reason));
+        }
+    };
+
+    refused(ClearTerrainEditLayer(world, terrain, splines, TerrainEditLayerClearTargets::Heightmap,
+                                  sink),
+            "This layer is reserved for terrain splines. (terrain ");
+    refused(ClearTerrainEditLayerPaintLayer(world, terrain, upper, AssetId{}, sink),
+            "This layer has no layer info assigned yet. You must create or assign a layer info "
+            "before you can paint this layer. (terrain ");
+    refused(ClearTerrainEditLayer(world, terrain, upper, TerrainEditLayerClearTargets::None, sink),
+            nullptr);
+    refused(ClearTerrainEditLayer(world, terrain, upper,
+                                  static_cast<TerrainEditLayerClearTargets>(OpsUnknownClearTarget),
+                                  sink),
+            nullptr);
+
+    scene.SetLocked(OpsUpper, true);
+    refused(
+        ClearTerrainEditLayer(world, terrain, upper, TerrainEditLayerClearTargets::Weightmap, sink),
+        "This layer is locked. You must unlock it before you can work on this layer. (terrain ");
+    scene.ChangeLayer(OpsUpper, [](TerrainEditLayer& layer) noexcept { layer.visible = false; });
+    refused(ClearTerrainEditLayerPaintLayer(world, terrain, upper, OpsGrass, sink),
+            "Painting or sculpting in a hidden layer is not allowed. (terrain ");
+
+    CHECK(OpsSameEntry(scene.Entry(scene.component, OpsUpper), before));
+    CHECK(sink.entries.IsEmpty());
+    CHECK(!scene.HasMerge());
+}
+
+// 대상 표지마다 지운 항목: 칠 layer 하나는 그 평면만(alpha 평면 포함, 구멍 layer도), Weightmap은
+// 구멍 아닌 평면, Heightmap은 높이만 32768, Visibility는 구멍 평면만. 높이·height alpha·남은 평면은
+// byte 그대로고, 주인·region component 모두 바뀌며 다른 layer와 빼기 표지는 그대로다. 이미
+// 지워졌으면 변화·기록·예약이 없다.
+TEST(Terrain_EditLayerOpsClearTargets) {
+    OpsScene scene(OpsLayerCount, true, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle terrain = scene.owner;
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    const ObjectHandle components[OpsClearComponents] = {scene.component, scene.regionComponent};
+    for (const ObjectHandle target : components) {
+        OpsSetHeightAlpha(world, target, OpsUpper, OpsUpperHeightAlpha);
+    }
+
+    const TerrainEditLayerData baseBefore[OpsClearComponents] = {
+        scene.Entry(scene.component, OpsBase), scene.Entry(scene.regionComponent, OpsBase)};
+    TerrainEditLayerData expected[OpsClearComponents] = {
+        scene.Entry(scene.component, OpsUpper), scene.Entry(scene.regionComponent, OpsUpper)};
+    const auto matches = [&]() noexcept {
+        for (usize index = 0; index < OpsClearComponents; ++index) {
+            CHECK(OpsSameEntry(scene.Entry(components[index], OpsUpper), expected[index]));
+        }
+    };
+
+    REQUIRE(SetTerrainEditLayerSubtractive(world, terrain, upper, OpsRock, true));
+    CHECK(scene.TakeFullMerge());
+
+    // 칠 layer 하나(alpha 평면이 있는 rock): 그 평면만 빼고 weight 병합만 예약한다. 없는 평면이면
+    // 변화 없음.
+    OpsRecordingSink sink;
+    auto rock = ClearTerrainEditLayerPaintLayer(world, terrain, upper, OpsRock, sink);
+    REQUIRE(rock);
+    CHECK(rock.Value());
+    CHECK(scene.TakeMergeKinds() == TerrainMergeKind::Weightmap);
+    for (TerrainEditLayerData& entry : expected) {
+        entry = OpsWithoutWeights(entry, OpsRock);
+    }
+
+    matches();
+    auto absent = ClearTerrainEditLayerPaintLayer(world, terrain, upper, OpsSand, sink);
+    REQUIRE(absent);
+    CHECK(!absent.Value());
+    CHECK(!scene.HasMerge());
+
+    // Weightmap: 구멍이 아닌 평면(grass)을 뺀다. 높이·height alpha·구멍 평면은 그대로다.
+    auto weights =
+        ClearTerrainEditLayer(world, terrain, upper, TerrainEditLayerClearTargets::Weightmap, sink);
+    REQUIRE(weights);
+    CHECK(weights.Value());
+    CHECK(scene.TakeFullMerge());
+    for (TerrainEditLayerData& entry : expected) {
+        entry = OpsWithoutWeights(entry, OpsGrass);
+        CHECK(OpsHasWeights(entry, EngineTerrainHoleLayerId));
+        CHECK(OpsAllHeights(entry, OpsUpperHeight));
+    }
+
+    matches();
+
+    // Heightmap: 높이만 32768이다.
+    const usize recorded = sink.entries.Size();
+    auto heights =
+        ClearTerrainEditLayer(world, terrain, upper, TerrainEditLayerClearTargets::Heightmap, sink);
+    REQUIRE(heights);
+    CHECK(heights.Value());
+    CHECK(scene.TakeMergeKinds() == (TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap));
+    for (TerrainEditLayerData& entry : expected) {
+        entry = OpsWithHeights(entry, TerrainHeightCodec::DefaultHeight);
+    }
+
+    matches();
+
+    // 기록: component마다 Removed(원래)·Added(지운 항목), 같은 자리, 칸 순서(주인 (0, 0) 먼저).
+    const usize pairs = OpsClearComponents * OpsRecordsPerComponent;
+    REQUIRE(sink.entries.Size() == recorded + pairs);
+    for (usize index = 0; index < pairs; ++index) {
+        const OpsRecordedEntry& entry = sink.entries[recorded + index];
+        const usize component = index / OpsRecordsPerComponent;
+        CHECK(entry.component == components[component]);
+        CHECK(entry.layerGuid == upper);
+        CHECK(entry.position == OpsUpper);
+        REQUIRE(entry.hasData);
+        if (index % OpsRecordsPerComponent == 0) {
+            CHECK(entry.change == TerrainLayerEntryChange::Removed);
+            CHECK(OpsAllHeights(entry.data, OpsUpperHeight));
+        } else {
+            CHECK(entry.change == TerrainLayerEntryChange::Added);
+            CHECK(OpsSameEntry(entry.data, expected[component]));
+        }
+    }
+
+    CHECK(sink.rectChanges == 0);
+    auto again =
+        ClearTerrainEditLayer(world, terrain, upper, TerrainEditLayerClearTargets::Heightmap, sink);
+    REQUIRE(again);
+    CHECK(!again.Value());
+    CHECK(sink.entries.Size() == recorded + pairs);
+    CHECK(!scene.HasMerge());
+
+    // 칠 layer 하나로 구멍 layer를 뺀다(UE ClearPaintLayer는 visibility layer도 받는다). 그 뒤
+    // Visibility는 변화 없음이다.
+    auto hole =
+        ClearTerrainEditLayerPaintLayer(world, terrain, upper, EngineTerrainHoleLayerId, sink);
+    REQUIRE(hole);
+    CHECK(hole.Value());
+    CHECK(scene.TakeMergeKinds() == TerrainMergeKind::Weightmap);
+    for (TerrainEditLayerData& entry : expected) {
+        entry = OpsWithoutWeights(entry, EngineTerrainHoleLayerId);
+        CHECK(entry.weights.IsEmpty());
+        CHECK(entry.heightAlpha.Size() == OpsVertices);
+    }
+
+    matches();
+    auto visibility = ClearTerrainEditLayer(world, terrain, upper,
+                                            TerrainEditLayerClearTargets::Visibility, sink);
+    REQUIRE(visibility);
+    CHECK(!visibility.Value());
+    CHECK(!scene.HasMerge());
+
+    // 다른 layer(Base)는 주인·region 모두 byte 그대로다.
+    for (usize index = 0; index < OpsClearComponents; ++index) {
+        CHECK(OpsSameEntry(scene.Entry(components[index], OpsBase), baseBefore[index]));
+    }
+
+    // layer 객체의 빼기 표지는 그대로다(UE WeightmapLayerAllocationBlend도 남는다).
+    scene.ReadLayer(OpsUpper, [](TerrainEditLayer& layer) noexcept {
+        REQUIRE(layer.subtractiveLayers.Size() == 1);
+        CHECK(layer.subtractiveLayers[0].asset == OpsRock);
+    });
+    CHECK(scene.logs.ToolWarnings() == 0);
+    CHECK(scene.logs.ToolErrors() == 0);
+}
+
+// 바꿔 넣기 기록을 멱등 규칙으로 되돌리면 원래 항목, 다시 적용하면 지운 항목이다(두 대상 한 번에).
+TEST(Terrain_EditLayerOpsClearUndoRedo) {
+    OpsScene scene(OpsLayerCount, true, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const ObjectHandle components[OpsClearComponents] = {scene.component, scene.regionComponent};
+    const TerrainEditLayerData before[OpsClearComponents] = {
+        scene.Entry(scene.component, OpsUpper), scene.Entry(scene.regionComponent, OpsUpper)};
+
+    OpsRecordingSink sink;
+    REQUIRE(ClearTerrainEditLayer(
+        world, scene.owner, OpsLayerGuid(OpsUpper),
+        TerrainEditLayerClearTargets::Heightmap | TerrainEditLayerClearTargets::Visibility, sink));
+    const TerrainEditLayerData after[] = {scene.Entry(scene.component, OpsUpper),
+                                          scene.Entry(scene.regionComponent, OpsUpper)};
+    for (const TerrainEditLayerData& entry : after) {
+        CHECK(OpsAllHeights(entry, TerrainHeightCodec::DefaultHeight));
+        CHECK(!OpsHasWeights(entry, EngineTerrainHoleLayerId));
+        CHECK(OpsHasWeights(entry, OpsGrass));
+    }
+
+    OpsApplyEntries(world, sink, true);
+    for (usize index = 0; index < OpsClearComponents; ++index) {
+        CHECK(OpsSameEntry(scene.Entry(components[index], OpsUpper), before[index]));
+    }
+
+    OpsApplyEntries(world, sink, false);
+    for (usize index = 0; index < OpsClearComponents; ++index) {
+        CHECK(OpsSameEntry(scene.Entry(components[index], OpsUpper), after[index]));
+    }
+
+    // 자리도 그대로다(Upper는 맨 위).
+    CHECK(world.With<TerrainComponent>(scene.regionComponent, [](TerrainComponent& value) noexcept {
+        REQUIRE(value.EditData() != nullptr);
+        auto position = value.EditData()->FindLayerIndex(OpsLayerGuid(OpsUpper));
+        REQUIRE(position);
+        CHECK(position.Value() == OpsUpper);
+    }));
+}
+
+// 두 번째 component의 기록이 실패하면 그 오류이고 아무 component도 바뀌지 않는다(Error 하나, 예약
+// 없음). 예산을 넘는 기록은 Warning이다.
+TEST(Terrain_EditLayerOpsClearSinkFailureAndBudget) {
+    OpsScene scene(OpsLayerCount, true, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    const TerrainEditLayerData before[] = {scene.Entry(scene.component, OpsUpper),
+                                           scene.Entry(scene.regionComponent, OpsUpper)};
+
+    OpsRecordingSink failing;
+    failing.failAt = 2;
+    auto failed = ClearTerrainEditLayer(world, scene.owner, upper,
+                                        TerrainEditLayerClearTargets::Heightmap, failing);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::Cancelled);
+    // 주인 component의 한 쌍만 기록됐다.
+    CHECK(failing.entries.Size() == OpsRecordsPerComponent);
+    CHECK(OpsSameEntry(scene.Entry(scene.component, OpsUpper), before[0]));
+    CHECK(OpsSameEntry(scene.Entry(scene.regionComponent, OpsUpper), before[1]));
+    CHECK(scene.logs.ToolErrors() == 1);
+    CHECK(!scene.HasMerge());
+
+    OpsRecordingSink small;
+    small.budget = 1;
+    auto cleared = ClearTerrainEditLayer(world, scene.owner, upper,
+                                         TerrainEditLayerClearTargets::Heightmap, small);
+    REQUIRE(cleared);
+    CHECK(cleared.Value());
+    CHECK(scene.logs.ToolWarnings() == 1);
+    CHECK(scene.logs.LastToolWarning().Contains(StringView("more than the undo budget of 1 bytes"),
+                                                StringComparison::CaseSensitive));
+    CHECK(scene.logs.ToolErrors() == 1);
+}
+
+// 진행 중 InteractiveEdit가 있으면 Clear는 Busy이고 아무것도 기록하지 않는다. 이미 지운 대상(변화
+// 없는 길)도 Busy다(개정 45).
+TEST(Terrain_EditLayerOpsClearBusy) {
+    OpsScene scene(OpsLayerCount, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TerrainDiscardChangeSink discard;
+    REQUIRE(ClearTerrainEditLayer(world, scene.owner, OpsLayerGuid(OpsUpper),
+                                  TerrainEditLayerClearTargets::Heightmap, discard));
+    CHECK(scene.TakeFullMerge());
+    const Guid heightAlphaField = OpsLayerField("heightAlpha");
+    REQUIRE(heightAlphaField != Guid{});
+    const PathStep steps[] = {{heightAlphaField}};
+    const ObjectHandle targets[] = {scene.layers[OpsUpper]};
+    const EditItem items[] = {
+        {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Interactive}};
+    auto edit =
+        InteractiveEdit::Begin(world.Objects(), world.Access(), {targets, items, EditOrigin::Tool});
+    REQUIRE(edit);
+
+    OpsRecordingSink sink;
+    auto busy = ClearTerrainEditLayer(world, scene.owner, OpsLayerGuid(OpsUpper),
+                                      TerrainEditLayerClearTargets::Heightmap, sink);
+    REQUIRE(!busy);
+    CHECK(busy.Error() == ErrorCode::Busy);
+    auto busyPaint =
+        ClearTerrainEditLayerPaintLayer(world, scene.owner, OpsLayerGuid(OpsUpper), OpsGrass, sink);
+    REQUIRE(!busyPaint);
+    CHECK(busyPaint.Error() == ErrorCode::Busy);
+    REQUIRE(edit.Value().Cancel());
+    CHECK(sink.entries.IsEmpty());
+    CHECK(!scene.HasMerge());
+    const TerrainEditLayerData upper = scene.Entry(scene.component, OpsUpper);
+    CHECK(OpsAllHeights(upper, TerrainHeightCodec::DefaultHeight));
+    CHECK(OpsHasWeights(upper, OpsGrass));
+}
+
+// Weightmap·Visibility Clear 뒤 처리한 병합 weight는 남은 layer만의 값이다(처리 결과 = 직접
+// 병합 — weight 쪽: Base grass만 남고 Upper의 rock·구멍은 빠진다).
+TEST(Terrain_EditLayerOpsClearWeightsMerge) {
+    OpsScene scene(OpsLayerCount, true);
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    OpsPaintTable paintLayers;
+    const Guid upper = OpsLayerGuid(OpsUpper);
+    TerrainDiscardChangeSink discard;
+    REQUIRE(ClearTerrainEditLayer(world, scene.owner, upper,
+                                  TerrainEditLayerClearTargets::Weightmap, discard));
+    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+    CHECK(!scene.HasMerge());
+    CHECK(OpsMergedWeight(world, OpsGrass) == OpsGrassWeight);
+    CHECK(OpsMergedWeight(world, OpsRock) == 0);
+    CHECK(OpsMergedWeight(world, EngineTerrainHoleLayerId) == OpsHoleWeight);
+
+    REQUIRE(ClearTerrainEditLayer(world, scene.owner, upper,
+                                  TerrainEditLayerClearTargets::Visibility, discard));
+    REQUIRE(TerrainWorldMerge::Process(world, OpsTerrainGuid(), paintLayers, world.Access()));
+    CHECK(OpsMergedWeight(world, OpsGrass) == OpsGrassWeight);
+    CHECK(OpsMergedWeight(world, EngineTerrainHoleLayerId) == 0);
     CHECK(scene.logs.ToolErrors() == 0);
 }
 #endif

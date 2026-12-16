@@ -1,6 +1,6 @@
 # Rocks 천 시뮬레이션(Cloth) 상세 설계
 
-기준일: 2026-12-16, 개정 38(CX5c 리뷰 반영. 개정 이력은 6.7절).
+기준일: 2026-12-16, 개정 41(CX5d2 Chaos 면 만들기 구현. 개정 이력은 6.7절).
 
 이 문서 묶음은 skeletal mesh에 붙는 천 시뮬레이션의 상세 설계다. UE 5.8.4의 skeletal mesh clothing(런타임 `ClothingSystemRuntimeInterface`·`ClothingSystemRuntimeCommon` 모듈과 기본 켜짐 플러그인 `ChaosCloth`)과 같은 기능을 들인다. 사용자 결정(2026-12-15 "cloth 스펙 써"): 스펙은 지금 쓰고, 구현 시작은 계획 순서(전체 구현 계획 15.1·33.2절 — M8/M9, 고급 cloth P3)를 따른다(6.1절).
 

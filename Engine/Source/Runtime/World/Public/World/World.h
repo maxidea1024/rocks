@@ -2316,6 +2316,17 @@ private:
                                                   const RuntimeExternalInstanceOps& ops,
                                                   const ExternalLifecycleCall& call,
                                                   bool* failed = nullptr) noexcept;
+    // 편집 World 모드의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2)다. Actor는
+    // decode하지 않았으면 자기 Construct 뒤 Component마다 ConstructExternalComponent다(게임 경로
+    // Awake 순서). 예외: Spawn 중 C++ 등록
+    // hook(OnFrameworkComponentsRegistered·OnTransformUpdated)이 붙인 Component는 그
+    // AddComponent에서 바로 Construct되어 Actor보다 먼저다(게임 경로는 Actor Awake 뒤로 미룬다 —
+    // `$init`은 상수식·component 생성뿐이라 Sparks에서 보이는 차이가 없다, 32.111절 리뷰 N2).
+    // Component는 한 번만(externalConstructed_), decode했거나 파괴 대기면 하지 않는다. 거짓이면
+    // Faulted다: 실패한 Component는 이미 파괴 표시했고(MarkComponentDestroy), Actor와 나머지
+    // Component는 호출자가 DestroyActorFor로 정리한다(N4).
+    bool ConstructExternalActor(ObjectHandle actor) noexcept;
+    bool ConstructExternalComponent(ObjectHandle component) noexcept;
     // 선언한 Tick 계열 비트(hooks — Awake 직전 객체에 담은 값)를 더한 실효 Tick 설정이다.
     // externalOnly는 통로만 원한 hook 비트(1 << TickHook — 그 등록은 tickWhenPaused 거짓)다.
     static TickSettings EffectiveTickSettings(uint16 hooks, const TickSettings& settings,

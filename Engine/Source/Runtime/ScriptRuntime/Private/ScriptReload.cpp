@@ -51,8 +51,6 @@ Result<void> ReloadAppendString(Array<uint8>& out, const sparks::BytecodeModule&
     return ReloadAppendBytes(out, text.Data(), bytes);
 }
 
-// 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
-// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(29장 32.13절 b4).
 // struct 멤버 field(typeFields 번호)의 `@edit` 범위 항목(표지·종류·Min·Max — 없으면 표지 0)을 out
 // 끝에 더한다(35장 32.109절 f3b2-D4).
 Result<void> ReloadAppendEditRange(Array<uint8>& out, const sparks::BytecodeModule& module,
@@ -72,6 +70,9 @@ Result<void> ReloadAppendEditRange(Array<uint8>& out, const sparks::BytecodeModu
     return ReloadAppendBytes(out, &range->max, sizeof(range->max));
 }
 
+// 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
+// bank·slot·위치·타입 표기·ID·대상·attribute bit·`@edit` 범위 항목). 바뀌면 enum·struct revision이
+// 필요하다(29장 32.13절 b4·35장 32.109절 f3b2-D4).
 Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
                                        const sparks::BytecodeType& type) noexcept {
     const uint8 kind = static_cast<uint8>(type.kind);

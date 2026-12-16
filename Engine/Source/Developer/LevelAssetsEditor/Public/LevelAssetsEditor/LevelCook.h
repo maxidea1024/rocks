@@ -2,7 +2,9 @@
 
 #include <AssetCooker/CookProcessor.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssetsEditor/LevelComponentDataCooker.h>
 #include <LevelAssetsEditor/LevelPlacementCook.h>
+#include <Base/NumericLimits.h>
 #include <Core/Move.h>
 #include <Navigation/NavSettingsFingerprint.h>
 #include <WorldBodyEditor/WorldBodyCookKey.h>
@@ -27,6 +29,10 @@
 // - Strip 뒤·인코딩 전에 배치 원소를 그 타입의 배치 쿠커(AddPlacementCooker — Docs/Design/Prefab/
 //   29-Pf8Cook.ko.md 16.37.3절 B1·B2)로 고친다. 쿠커가 없는 원소 타입은 그대로 쓰고 타입마다
 //   Warning이다. 고친 원소 payload 안 Soft 값은 본문 Soft 쓰임과 함께 분류해 의존에 넣는다.
+// - componentData 행(native 편집 데이터 — Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절)은
+//   Cooked 인코딩 뒤 그 노드 형의 component 쿠커(AddComponentDataCooker — base 사슬로 찾는다)가
+//   쿠킹 byte로 바꿔 본문과 같은 배치·codec 규칙으로 싣는다. Cooked 본문에 실리지 않은 노드의
+//   행과 쿠커가 없는 형의 행(형마다 Info)은 싣지 않는다.
 // 해석과 인코딩 사이에 EditorOnly 클래스 객체를 뺀다(World StripEditorOnlyLevelObjects — LP-W6,
 // Level actors·Actor components에서 순서를 지키며). 쿠킹 저장 검증(6.4절 — 소유 배열 밖 강한 참조
 // 거부)은 World LP3w 나머지가 그 함수 안에 더한다.
@@ -42,21 +48,30 @@ class ConfigContext;
 
 // 처리기 id와 판이다. 판 2: EditorOnly Component를 Outer 사슬 규칙으로 뺀다(Docs/Design/Prefab/
 // 29-Pf8Cook.ko.md 16.37.2절 C5 3). 판 3: 배치 쿠커가 배치 원소를 고치고 payload Soft 값이 의존에
-// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다).
+// 든다(16.37.3절 B2 — 쿠킹 출력 의미가 바뀌면 판을 올린다). 판 4: componentData 행을 component
+// 쿠커로 쿠킹해 싣는다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절).
+// componentData 쿠킹 실패 진단의 detail 값 — 실패가 행 하나에 매이지 않을 때다(표 위반·Actor 표
+// 만들기·할당 실패 등 — Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). 행 실패의 detail은
+// 그 행의 에디터 표 색인이다.
+inline constexpr uint64 LevelComponentDataNoRow = NumericLimits<uint64>::Max();
+
 inline constexpr NuggetProcessorId LevelCookProcessorId{
     Guid{0x524f434b4c455643ull, 0x0000000000000001ull},
-    Guid{0x524f434b4c455656ull, 0x0000000000000003ull}};
+    Guid{0x524f434b4c455656ull, 0x0000000000000004ull}};
 
 // GeneratedType<LevelAsset>에 등록한다. 한 스레드에서 쓴다(쿠킹 실행기와 같다 — 지문 기억이
 // 바뀐다). 등록이 건 TypeRegistry는 처리기보다 오래 산다. Cook 오류(진단은 context.failure):
 // 색인·hook 표·의존 열기 없음 InvalidArgument, LevelAsset이 아님 TypeMismatch, 본문 해석 오류
 // (CorruptPackage·UnsupportedVersion), Required 대상 없음·낡은 의존 표 MissingDependency, 의존 열기
-// 오류, 배치 쿠커의 오류(그 진단), 배치 Soft 값 모으기 오류, 쓰기 오류, 되돌리기 오류, 할당 실패.
+// 오류, 배치 쿠커의 오류(그 진단), 배치 Soft 값 모으기 오류, componentData 오류(진단 detail = 행
+// 색인 — 표 위반·행 읽기 실패·노드 형 다름은 진단 CorruptPackage, 쿠커 형에 런타임 hook 없음
+// Unsupported, 쿠킹 byte 상한 초과 CapacityExceeded, 쿠커의 오류), 쓰기 오류, 되돌리기 오류, 할당
+// 실패.
 class ROCKS_LEVELASSETSEDITOR_API LevelCookProcessor final : public CookProcessor {
 public:
     explicit LevelCookProcessor(Allocator& allocator) noexcept
         : allocator_(&allocator), rows_(allocator), navigation_(allocator),
-          placementCookers_(allocator) {
+          placementCookers_(allocator), componentCookers_(allocator) {
     }
 
     LevelCookProcessor(const LevelCookProcessor&) = delete;
@@ -71,8 +86,9 @@ public:
     // 레코드 실패) 1·오류 코드다(키를 막지 않는다 — 쿠킹이 그 진단으로 실패한다 — 행은
     // WorldBodyCookKeyRows, prefab 처리기와 같다). 그다음 해석할 수 없는 태그 값 수, 배치 쿠커 수
     // (u32), 쿠커마다(원소 TypeId 순) TypeId 16 byte와 그 쿠커의 WritePlacementKey를 쓴다
-    // (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 언제나 참이다. 오류: 등록 전
-    // InvalidArgument, 쿠커의 오류, 할당 실패.
+    // (Docs/Design/Prefab/29-Pf8Cook.ko.md 16.37.3절 B5). 그다음 component 쿠커 수(u32)와 쿠커마다
+    // (TypeId 순) TypeId 16 byte와 WriteLevelKey다(Docs/Design/LevelPackage/07-ComponentData.ko.md
+    // 7.4절). 언제나 참이다. 오류: 등록 전 InvalidArgument, 쿠커의 오류, 할당 실패.
     Result<bool> WriteDerivedKey(NuggetKeyWriter& writer, const AssetIndexEntry& entry,
                                  const AssetIndex& index) const noexcept override;
 
@@ -82,6 +98,16 @@ public:
     // 타입 InvalidArgument, 이미 건 타입 AlreadyExists, 할당 실패.
     Result<void> AddPlacementCooker(TypeId elementType,
                                     const LevelPlacementCooker& cooker) noexcept;
+
+    // nodeType 노드의 componentData 행 쿠커를 건다(Docs/Design/LevelPackage/07-ComponentData.ko.md
+    // 7.4절 — 지형은 TerrainTools가 건다). 쿠킹은 노드 형부터 base 사슬로 올라가며 처음 걸린 쿠커를
+    // 쓴다. 쿠커는 처리기보다 오래 산다. 오류: 0 타입 InvalidArgument, 이미 건 타입 AlreadyExists,
+    // 할당 실패.
+    //
+    // 사용 예:
+    //   if (auto added = levelCook.AddComponentDataCooker(TypeIdOf<MyComponent>(), cooker); !added)
+    Result<void> AddComponentDataCooker(TypeId nodeType,
+                                        const LevelComponentDataCooker& cooker) noexcept;
 
     // 프로젝트 agent 지문 표를 둔다(Docs/Design/Navigation 5.6절 NV5b2 —
     // ConfigureLevelCookNavigation이 부른다). 표가 있으면 쿠킹이 옮기는 navigation 데이터를 열어
@@ -110,6 +136,8 @@ private:
 
     // 원소 타입별 배치 쿠커다(TypeId 순).
     Array<LevelPlacementCookerRow> placementCookers_;
+    // 노드 형별 componentData 쿠커다(TypeId 순).
+    Array<LevelComponentDataCookerRow> componentCookers_;
 };
 
 // 쿠킹 처리기 등록이다(state = LevelCookProcessor*, 명령 동안 산다). table의 TypeRegistry를

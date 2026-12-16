@@ -90,6 +90,7 @@ struct Control {
     char errorAwake = '\0';
     char faultEnable = '\0';
     char errorEnable = '\0';
+    char faultConstruct = '\0';
     char pendStart = '\0';
     char errorTick = '\0';
     char pendTick = '\0';
@@ -105,6 +106,8 @@ struct Control {
     bool lastAwakeFresh = false;
     bool lastAwakeSpawning = false;
     bool lastEnableSpawning = false;
+    bool lastConstructFresh = false;
+    bool lastConstructSpawning = false;
     ExternalEndReason lastEndReason = ExternalEndReason::Quit;
     double lastTickDelta = 0.0;
     // 마지막 Start·Tick 호출의 프레임 인자다.
@@ -304,6 +307,12 @@ Result<ExternalLifecycleOutcome> Lifecycle(const RuntimeExternalInstanceOps&, Ob
         Record(tag, 'D');
         control.lastEndReason = call.endReason;
         return Result<Outcome>::Success(Outcome::Done);
+    case ExternalLifecycleHook::Construct:
+        Record(tag, 'C');
+        control.lastConstructFresh = call.fresh;
+        control.lastConstructSpawning = call.spawning;
+        return Result<Outcome>::Success(control.faultConstruct == tag ? Outcome::Faulted
+                                                                      : Outcome::Done);
     case ExternalLifecycleHook::Count:
         break;
     }
@@ -323,15 +332,17 @@ constexpr uint32 SetupHooks =
 
 // 시험 파생 타입(통로 비트 조합마다 하나)의 ID다.
 enum class Kind : uint8 {
-    ActorSetup,        // 생성·정리 hook
-    ActorTick,         // + Tick
-    ActorLate,         // + LateTick
-    ActorAll,          // 모든 hook
-    ComponentSetup,    // 생성·정리 hook
-    ComponentTick,     // + Tick
-    ActorDefaults,     // + Tick, 클래스 Tick 기본값(PostPhysics·0.5초·7)
-    ActorPriority,     // + Tick, 클래스 Tick 기본값(Priority 4만)
-    ComponentDefaults, // + Tick, 클래스 Tick 기본값(PreRender·-2)
+    ActorSetup,         // 생성·정리 hook
+    ActorTick,          // + Tick
+    ActorLate,          // + LateTick
+    ActorAll,           // 모든 hook
+    ComponentSetup,     // 생성·정리 hook
+    ComponentTick,      // + Tick
+    ActorDefaults,      // + Tick, 클래스 Tick 기본값(PostPhysics·0.5초·7)
+    ActorPriority,      // + Tick, 클래스 Tick 기본값(Priority 4만)
+    ComponentDefaults,  // + Tick, 클래스 Tick 기본값(PreRender·-2)
+    ActorConstruct,     // + Construct(편집 World 생성 초기화)
+    ComponentConstruct, // + Construct
     Count
 };
 
@@ -406,7 +417,11 @@ struct Fixture {
             Derive(Kind::ActorPriority, ObjectTypeIdOf<LifeActor>(),
                    SetupHooks | Bit(ExternalLifecycleHook::Tick), PriorityTickDefaults) &&
             Derive(Kind::ComponentDefaults, ObjectTypeIdOf<LifeComponent>(),
-                   SetupHooks | Bit(ExternalLifecycleHook::Tick), ComponentTickDefaults);
+                   SetupHooks | Bit(ExternalLifecycleHook::Tick), ComponentTickDefaults) &&
+            Derive(Kind::ActorConstruct, ObjectTypeIdOf<LifeActor>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Construct)) &&
+            Derive(Kind::ComponentConstruct, ObjectTypeIdOf<LifeComponent>(),
+                   SetupHooks | Bit(ExternalLifecycleHook::Construct));
         WorldDesc desc;
         desc.name = "ExternalLifecycle";
         desc.context = {0x4558544cull, 1};
@@ -1094,6 +1109,126 @@ TEST(ExternalLifecycle_EditorWorldSkipsPath) {
     CHECK(!AnyPathLogged());
     REQUIRE(world.Shutdown());
     CHECK(!AnyPathLogged());
+}
+
+// 편집 World의 생성 초기화(ScriptRuntime 35장 32.110절 f3c-D2): 새 Actor·Component에 통로
+// Construct만 한 번(fresh·spawning) 부르고 게임 hook은 없다. Spawn 묶음은 Actor 뒤 Component다.
+// 게임 World는 Construct를 부르지 않는다.
+TEST(ExternalLifecycle_EditorWorldConstructs) {
+    {
+        Fixture fixture(WorldKind::Editor);
+        REQUIRE(fixture.registered && fixture.world);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        auto actor = fixture.Spawn(Kind::ActorConstruct, 'a');
+        REQUIRE(actor);
+        CHECK(LogIs("aC"));
+        CHECK(control.lastConstructFresh && control.lastConstructSpawning);
+        ResetLog();
+        REQUIRE(fixture.AddComponent(actor.Value(), Kind::ComponentConstruct, 'c'));
+        CHECK(LogIs("cC"));
+
+        // Spawn 묶음: FinishSpawning 전에 더한 Component는 Actor Construct 뒤에 한 번이다.
+        ResetLog();
+        nextTag = 'b';
+        auto deferred = world.SpawnActorDeferred(KindId(Kind::ActorConstruct), {});
+        REQUIRE(deferred);
+        REQUIRE(fixture.AddComponent(deferred.Value(), Kind::ComponentConstruct, 'd'));
+        REQUIRE(world.FinishSpawning(deferred.Value()));
+        CHECK(LogIs("bCdC"));
+
+        // 편입(decode)한 Actor에는 Construct가 없고, 편입 뒤 그 Actor에 붙인 Component는 한 번
+        // 받는다(32.111절 리뷰 S1 — 레벨 읽기의 편입 묶음).
+        ResetLog();
+        RootRef<Object> held[1];
+        {
+            auto permit = world.BeginExternalCreation();
+            REQUIRE(permit);
+            auto context = permit.Value().CreateContext(fixture.allocator);
+            REQUIRE(context);
+            nextTag = 'f';
+            auto made = context.Value()->Create<Actor>(KindId(Kind::ActorConstruct));
+            REQUIRE(made);
+            const ObjectHandle roots[] = {made.Value()};
+            REQUIRE(context.Value()->Commit(Span<const ObjectHandle>(roots, 1),
+                                            Span<RootRef<Object>>(held, 1)));
+        }
+
+        // 편입은 RootRef를 넘겨받아 비운다 — handle을 먼저 둔다.
+        const ObjectHandle adoptedActor = held[0].Handle();
+        const Guid ids[] = {Guid{0xE3, 1}};
+        ActorAdoptGroup group;
+        group.actorCount = 1;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options;
+        options.entityIds = ids;
+        options.groups = groups;
+        auto adopted = world.AdoptActors(held, options);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().failedGroups == 0);
+        CHECK(!AnyPathLogged());
+        REQUIRE(fixture.AddComponent(adoptedActor, Kind::ComponentConstruct, 'g'));
+        CHECK(LogIs("gC"));
+
+        // Construct 비트가 없는 타입은 부르지 않는다.
+        ResetLog();
+        REQUIRE(fixture.Spawn(Kind::ActorSetup, 'e'));
+        CHECK(!AnyPathLogged());
+        REQUIRE(world.DestroyActor(actor.Value()));
+        REQUIRE(world.DestroyActor(deferred.Value()));
+        REQUIRE(fixture.Tick());
+        REQUIRE(world.Shutdown());
+        CHECK(!AnyPathLogged());
+    }
+
+    Fixture game;
+    REQUIRE(game.registered && game.world);
+    REQUIRE(game.Start());
+    auto actor = game.Spawn(Kind::ActorConstruct, 'a');
+    REQUIRE(actor);
+    REQUIRE(game.AddComponent(actor.Value(), Kind::ComponentConstruct, 'c'));
+    CHECK(!Logged('a', 'C') && !Logged('c', 'C'));
+    CHECK(Logged('a', 'A') && Logged('c', 'A'));
+    REQUIRE(game.world->Shutdown());
+}
+
+// 편집 World Construct의 Faulted는 그 만들기의 실패다(DependencyFailed): Spawn은 Actor가 없어지고,
+// Spawn 묶음 Component의 Faulted도 Spawn 실패이며, 나중 AddComponent는 그 Component만 제거한다.
+TEST(ExternalLifecycle_EditorWorldConstructFaults) {
+    Fixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    control.faultConstruct = 'a';
+    auto failed = fixture.Spawn(Kind::ActorConstruct, 'a');
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::DependencyFailed);
+    CHECK(LogIs("aC"));
+
+    ResetLog();
+    control.faultConstruct = 'd';
+    nextTag = 'b';
+    auto deferred = world.SpawnActorDeferred(KindId(Kind::ActorConstruct), {});
+    REQUIRE(deferred);
+    REQUIRE(fixture.AddComponent(deferred.Value(), Kind::ComponentConstruct, 'd'));
+    auto bundle = world.FinishSpawning(deferred.Value());
+    REQUIRE(!bundle);
+    CHECK(bundle.Error() == ErrorCode::DependencyFailed);
+    CHECK(LogIs("bCdC"));
+    CHECK(!world.GetActorState(deferred.Value()) ||
+          world.GetActorState(deferred.Value()).Value() == ActorState::PendingDestroy);
+
+    ResetLog();
+    control.faultConstruct = 'c';
+    auto actor = fixture.Spawn(Kind::ActorConstruct, 'e');
+    REQUIRE(actor);
+    auto component = fixture.AddComponent(actor.Value(), Kind::ComponentConstruct, 'c');
+    REQUIRE(!component);
+    CHECK(component.Error() == ErrorCode::DependencyFailed);
+    CHECK(LogIs("eCcC"));
+    REQUIRE(fixture.Tick());
+    CHECK(world.GetActorState(actor.Value()).IsOk());
+    REQUIRE(world.Shutdown());
 }
 
 // Start 보류: 통로 Start가 Pending이면 Tick(C++·통로 모두 — 등록 하나)을 켜지 않는다. 활성 전환·

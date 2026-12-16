@@ -155,7 +155,20 @@ public:
   - 레벨 cookKey는 Hard 의존 전파로 그 에셋의 변경을 담는다. 그래서 의존 에셋만 바뀌어도 레벨이 다시 쿠킹된다.
   - native byte 안의 `AssetId`(지형 `layerInfo`)는 의존을 만들지 않는다. 쿠커는 그 id로 에셋을 열지 않고 리플렉션 참조 쪽 값을 쓴다.
 - 처리기 판(`LevelCookProcessorId` 버전 Guid 3 → 4)을 올린다. 쿠킹 출력 의미가 바뀌기 때문이다.
-- **TNR13a 동안**(쿠커 등록 전): 처리기는 모든 행을 4의 규칙으로 뺀다. 쿠킹 패키지의 `componentData`는 빈 표이고, 에디터 행 형마다 Info가 하나이며, 에디터 객체의 행은 그대로다. 처리기 판은 TNR13b에서 올린다.
+- **세부(TNR13b2)**:
+  - 헤더는 둘이다. `LevelAssetsEditor/LevelComponentCookInput.h`(행 `LevelComponentCookRow`·입력 `LevelComponentCookInput`)와 `LevelAssetsEditor/LevelComponentDataCooker.h`(쿠커·등록 행 `LevelComponentDataCookerRow`).
+  - `LevelComponentCookRow`는 에디터 행 하나다: `entity`·`subPath`(`StringView`)·`type`·풀린 `bytes`·에디터 `hash`. 같은 레벨 행 전체가 키 순으로 `rows`에 있고 `Find(entity, subPath)`가 이분 탐색한다(없으면 null). 본문에 실리지 않아 버린 행도 `rows`에 있다(이웃 byte는 원천 값이다).
+  - `LevelComponentCookInput`은 `row`(이 행)·`rowIndex`(에디터 표 색인 — 진단 detail)·`cookerType`(쿠커가 걸린 형 — 노드 형이거나 base)·`registry`·`access`·`node`(임시 Registry의 노드 — 쿠커가 노드의 리플렉션 값을 읽는다)·`rows`다. 쿠커는 임시 Registry 접근 범위 안에서 불린다. 편집기 Registry(`context.registry` — 의존 열기)를 쓰려면 `ObjectAccessScope(context.access)`를 연다(배치 쿠커와 같다). `rows`의 byte는 Cook 동안 유효하다. `registry`·`access`·`node`는 임시 Registry의 것이라 그 쿠커 호출 동안만 유효하고, 노드는 읽기 전용이다(본문은 이미 인코딩되었다 — 고쳐도 쿠킹 본문에 들지 않는다). 그래서 행 너겟 키(`WriteComponentKey` — 같은 입력)도 다시 쓰기 콜백 안에서만 만들 수 있다. TNR13c에서 너겟이 적중해도 본문 해석·Strip·인코딩은 돈다.
+  - 콜백 `level_detail::LevelRecodeComponentData`는 둘이다. `locate(registry, access, level, user)`는 Commit 뒤·Strip 전에 불리고, `cook(registry, access, level, nodes, user)`는 Strip·배치·인코딩이 모두 성공한 뒤 불린다(`nodes`는 `out.nodes` — Cooked 본문에 실린 노드). 실패하면 다시 쓰기가 그 오류로 실패한다(진단은 콜백이 둔다).
+  - **쿠커가 하나도 없으면**(등록 0) 행을 읽지 않는다. 표의 형마다 Info 한 줄로 모두 빼고(TNR13a 동작 그대로) 검사도 하지 않는다. 쿠커가 없는 프로젝트에 지형 크기의 행 읽기 비용을 내지 않기 위해서다.
+  - 쿠커가 있으면 에디터 행은 Cook 시작에서, 에디터 본문을 읽기 전에 표 검사(`CheckLevelComponentDataTable` — 위반 `CorruptPackage`)를 하고 모두 읽어 푼다(bulk 읽기의 span은 다음 읽기까지만 유효하므로 본문 span 앞에 끝낸다). 행 하나의 읽기·풀기 실패도 `CorruptPackage`다(detail = 행 색인, Error 로그). 쿠커가 걸리지 않은 형의 행도 읽는다(`Find`로 보는 이웃일 수 있다).
+  - 노드 찾기(`locate` — Strip 전, 키 순): 행마다 `FindLevelEntityNode`로 노드를 찾는다. 없으면(entity가 레벨에 없음·경로가 풀리지 않음) 고아 행이다. 에디터는 같은 상태를 열기 대조 실패로 읽기 전용으로 막으므로, 쿠킹도 `CorruptData`·진단 `CorruptPackage`(detail = 행 색인, Error 로그 — 고치는 길 `level-data-drop --mismatched`)로 막는다. Strip 뒤에는 "Strip이 뺐다"와 "원래 없다"를 가를 수 없어서 Strip 전에 찾는다.
+  - 행 처리(`cook` — 키 순): 찾은 노드가 `nodes`에 없으면 버림(Strip이 뺀 EditorOnly 클래스 객체·EditorOnly 필드로만 닿는 객체 — 형이 달라도 버린다) → 노드 형이 행 `type`과 다르면 `CorruptData`·진단 `CorruptPackage`(Error 로그) → 쿠커 찾기(노드 형부터 `TypeSchema::baseType` 사슬 — 형 조회 오류는 그 오류, 사슬이 256단을 넘으면 깨진 레코드로 `CorruptData`, 둘 다 Error 로그) → 없으면 버림(형마다 Info 한 줄 — TNR13a 문구 그대로) → `TypeHasCookedLevelData(노드 형)`이 거짓이면 `Unsupported`, 조회 오류면 그 오류 → `CookComponent`. 버린 행 수(본문에 실리지 않은 노드)는 0이 아니면 레벨마다 Info 한 줄이다.
+  - 쿠커 오류는 그대로 돌려준다(처리기 Error 로그 — 레벨·형·키·행). 쿠커가 진단(`code`나 `error`)을 두었으면 그것을 쓰고 `error`를 돌려준 오류로 맞춘다. 두지 않았으면 처리기가 둔다(code None). 어느 쪽이든 asset = 레벨, detail = 행 색인이다. 쿠커는 부르기 전과 성공한 뒤에 진단이 비워진다(성공한 쿠커가 쓴 진단이 뒤 실패에 섞이지 않는다). `Unsupported`·`CorruptPackage`도 detail = 행 색인이다. 행과 무관한 실패(표 위반·Actor 표 만들기·할당 실패)의 detail은 `LevelComponentDataNoRow`(u64 최대 — `LevelCook.h`)다. 할당 실패 말고는 모두 Error 로그다.
+  - 쿠커가 `out`을 비우면 그 행은 없다. 아니면 쿠킹 행 = (`entity`, `subPath`, `type` = 노드 형, `hash` = 쿠킹 byte의 BLAKE3)이고 byte는 `MaxLevelBodyBytes` 이하여야 한다(넘으면 `CapacityExceeded`). 쿠킹 행은 에디터 키 순 그대로다.
+  - 배치: 본문과 같은 `CookChainedBulkSource`에 `Sidecar`로 더한다. `packBulk`(sidecar 있음·프로필 Zstd)면 행마다 Zstd frame(`codec` Zstd·`rawBytes`)이고, 아니면 `codec` None·`rawBytes` 0이다. sidecar가 없으면(서버 프로필) 쓰기가 패키지 안으로 돌린다. 0 byte 쿠킹 행은 없다(빈 `out`이 행 없음이다).
+  - `WriteDerivedKey`는 배치 쿠커 다음에 component 쿠커 수(u32)와 쿠커마다(TypeId 순) TypeId 16 byte·`WriteLevelKey`를 쓴다. `WriteComponentKey`는 TNR13c에서 부른다.
+- **TNR13a 동안**(쿠커 등록 전): 처리기는 모든 행을 4의 규칙으로 뺐다. TNR13b2도 쿠커가 하나도 없으면 같다(세부 참고).
 
 ## 7.5 component 단위 증분 쿠킹
 
@@ -260,7 +273,7 @@ public:
 - `LevelEditing_ComponentDataDropAfterClose`: 읽기 전용으로 연 집합에서 거부, World를 닫고 `Close`한 뒤 찾기·버리기, 다시 열면 읽기 전용 아님.
 - `LevelEditing_ComponentDataDropSaveFailure`: 다른 집합이 먼저 저장해 버리기 저장이 `StaleHandle`(`ExternalModification`)이면 메모리 행 수·dirty·saves가 그대로이고 찾기가 같은 행을 다시 준다.
 - `LevelEditing_ComponentDataDuplicate`: 복제·묶음 복제 사본 행 entity = `DeriveGuid(DuplicatedEntityDomain, 사본 id, 옛 값)`·키 순·같은 내용, 사본을 열면 같은 byte.
-- `LevelCook_ComponentDataNotCooked`: 쿠킹 패키지 bulk는 본문 하나, 형마다 Info, 에디터 행 그대로.
+- `LevelCook_ComponentDataNotCooked`: 쿠커가 없으면 쿠킹 패키지 bulk는 본문 하나, 형마다 Info, 에디터 행 그대로(TNR13b2 뒤에도 같다).
 - `LevelDataDropCommand_UsageAndTargets`: 사용법 위반 2·도움말 0·대상 해석 실패·레벨 아닌 패키지 1.
 - `LevelDataDropCommand_DropsRows`: 등록되지 않은 형의 행 둘을 가진 레벨에서 `--entity=`·`--path=`가 하나를, `--mismatched`가 남은 하나를 버린다(행 줄·끝 줄·0), 버린 행 다시 지정 `NotFound` 1, 버릴 행이 없으면 그 줄과 0.
 - `NativeEditData_NodeFunctions*`: 노드 함수 왕복·hook 없음 `NotFound`·실패 때 out 되돌림.
@@ -301,6 +314,13 @@ public:
 - 행 여러 개 읽는 중 취소·종료
 - hook 서명 RMC
 - Tryout 콜백 동작 그대로
+
+**구현한 시험(TNR13b2 — LevelAssetsEditor `LevelComponentCookTests.cpp`, fixture `WorldTestFixtures/CookedComponentFixture.h`)**:
+- `LevelCook_ComponentDataCooked`: 쿠커 형 행과 그 파생 행이 쿠킹되고(파생은 base 쿠커 — 입력 `cookerType`), EditorOnly 클래스 행·EditorOnly Actor 아래 행·EditorOnly 필드로만 닿는 Inner 행(쿠커가 걸려 있어도)은 버림 Info 한 줄, 쿠커 없는 형(행 둘)은 Info 하나, 빈 쿠킹 byte는 행 없음, 입력(행 표·`Find`·임시 Registry 노드 형·비워진 진단). 쿠킹 패키지를 새 Registry로 다시 읽으면 행 키 순·형·hash(쿠킹 byte BLAKE3)·codec·`rawBytes`·배치·byte가 맞다(sidecar Zstd·sidecar None·서버 프로필 패키지 안). 다시 쿠킹하면 패키지·sidecar byte가 같고, 읽을 때마다 같은 버퍼를 다시 쓰는 bulk 원본으로도 같다(에디터 본문 span 수명). 에디터 행은 그대로다.
+- `LevelCook_ComponentDataCookerDiagnostics`: 쿠커가 둔 진단(error·related) 유지, 진단 없는 실패는 처리기 진단(code None·related 없음), code만 둔 실패는 그 code에 error를 맞춤 — 모두 asset = 레벨·detail = 행 색인·Error 로그 하나. 진단을 두고 성공한 쿠커 뒤에는 진단이 비워져 쿠킹이 성공한다.
+- `LevelCook_ComponentDataRefusals`: 쿠커 형에 런타임 hook 없음 `Unsupported`(detail — `Component`에 건 쿠커가 두 단 위에서 걸린 경우도), base와 파생 모두 쿠커면 파생 쿠커, 실린 노드의 형 다름과 고아 행(entity 없음·경로 없음)과 행 읽기 실패는 `CorruptData`·진단 `CorruptPackage`(detail 행 색인·Error 로그 하나), 표 위반은 진단 `CorruptPackage`(detail `LevelComponentDataNoRow`), Strip된 노드의 행은 형이 달라도 버림, 쿠커가 하나도 없으면 형 다름·읽기 실패가 있어도 쿠킹된다(행을 읽지 않음). 고친 값을 되돌리면 다시 쿠킹된다.
+- `LevelCook_ComponentDataCookerKey`: 등록(0 형 `InvalidArgument`·같은 형 `AlreadyExists`), cookKey가 쿠커 유무·`WriteLevelKey` 판에 반응하고 되돌리면 같으며 등록 순서와 무관하고(TypeId 순), `WriteLevelKey` 오류는 키 유도 오류다.
+- 시험하지 않은 것: 쿠킹 byte 상한 초과 `CapacityExceeded`(1 GiB — 시험 크기 밖).
 
 ### TNR13c — 행 너겟
 
