@@ -4,6 +4,7 @@
 
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/AssetDuplicateGroup.h>
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
@@ -13,7 +14,10 @@
 #include <LevelAssetsEditor/LevelEditing.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <Localization/Text.h>
+#include <Platform/Fatal.h>
 #include <World/World.h>
+#include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/PrefabFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -592,6 +596,182 @@ TEST(LevelEditing_DuplicateRemapsEntities) {
     for (const EditorWarning& warning : staleWarnings) {
         CHECK(warning.kind != EditorWarningKind::DuplicateWarning);
     }
+}
+
+namespace {
+
+constexpr uint64 TextMainId = 5406;
+constexpr uint64 TextCopyId = 5407;
+constexpr TextId TitleTextId{0x7e57, 1};
+constexpr TextId LineTextId{0x7e57, 2};
+constexpr TextId ClassOverrideTextId{0x7e57, 3};
+constexpr uint64 TextRevision = 2;
+
+Text MakeTestText(TextId id, StringView source) noexcept {
+    auto made = Text::Localized(id, TextRevision, source);
+    if (!made) {
+        platform::Fatal("level duplicate test text creation failed");
+    }
+
+    return Move(made.Value());
+}
+
+// text의 영속 형태가 기대와 같은지다.
+bool TextIs(const Text& text, TextPersistentForm form, StringView source, TextId id,
+            uint64 revision) noexcept {
+    TextPersistentView view;
+    return text.TryGetPersistentForm(view) && view.form == form && view.source == source &&
+           view.id == id && view.sourceRevision == revision;
+}
+
+} // namespace
+
+// 레벨 복제의 본문 에셋 문구 재발급(4.2절 LZ5c2a2): 사본 본문 Actor의 에셋 문구는
+// DeriveDuplicatedTextId(사본 id, 옛 id)이고(두 Actor가 나눠 쓰던 같은 옛 id는 같은 새 id), 원문·
+// revision은 그대로, Invariant는 그대로다. 클래스 기본값 그대로인 문구(classTitle)는 클래스 id로
+// 남고, 기본값과 다른 값은 새 id다. 같은 사본 id로 hook을 두 번 부르면 byte가 같다. 원본 레벨은
+// 옛 id 그대로다.
+TEST(LevelEditing_DuplicateReissuesTextIds) {
+    using world_fixture::DuplicateTextActor;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    TempProject root("level-duplicate-text");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/TextMain");
+    REQUIRE(mainPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(TextMainId)));
+
+    Guid firstEntity{};
+    Guid secondEntity{};
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 5);
+        REQUIRE(world.Get() != nullptr);
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(TextMainId));
+        REQUIRE(main);
+        SpawnParams inMain;
+        inMain.level = main.Value().level;
+        auto first = world->SpawnActor<DuplicateTextActor>(inMain);
+        auto second = world->SpawnActor<DuplicateTextActor>(inMain);
+        REQUIRE(first && second);
+        firstEntity = world->GetEntityId(first.Value());
+        secondEntity = world->GetEntityId(second.Value());
+        REQUIRE(
+            world->With<DuplicateTextActor>(first.Value(), [&](DuplicateTextActor& actor) noexcept {
+                actor.title = MakeTestText(TitleTextId, "Title");
+                return actor.lines.TryPushBack(MakeTestText(LineTextId, "Line")).IsOk() &&
+                       actor.lines.TryPushBack(Text::FromValue("fixed")).IsOk();
+            }));
+        REQUIRE(world->With<DuplicateTextActor>(
+            second.Value(), [&](DuplicateTextActor& actor) noexcept {
+                actor.title = MakeTestText(TitleTextId, "Title");
+                actor.classTitle = MakeTestText(ClassOverrideTextId, "Changed");
+                return true;
+            }));
+        REQUIRE(
+            SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(TextMainId)));
+        REQUIRE(world->Shutdown());
+    }
+
+    ObjectRegistry& registry = set.Registry();
+    const ObjectAccessContext access = set.Access();
+    BulkDataRef originalBody{};
+    {
+        auto package = set.Open(FixedId(TextMainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        originalBody = asset->body;
+
+        const EditorPackageInfo* info = set.Find(FixedId(TextMainId));
+        REQUIRE(info != nullptr && info->store != nullptr);
+        auto type = registry.AcquireType(access, representative.Value());
+        REQUIRE(type);
+        CaptureDuplicate once(env.allocator, *info->store);
+        CaptureDuplicate twice(env.allocator, *info->store);
+        REQUIRE(hooks.PrepareDuplicate(registry, access, representative.Value(), type.Value().Id(),
+                                       FixedId(TextCopyId), once));
+        REQUIRE(hooks.PrepareDuplicate(registry, access, representative.Value(), type.Value().Id(),
+                                       FixedId(TextCopyId), twice));
+        bool same = !once.bytes.IsEmpty() && once.bytes.Size() == twice.bytes.Size();
+        for (usize index = 0; same && index < once.bytes.Size(); ++index) {
+            same = once.bytes[index] == twice.bytes[index];
+        }
+
+        CHECK(same);
+    }
+
+    auto copyPath = ParseLogicalPath(env.allocator, "/Game/Maps/TextMainCopy");
+    REQUIRE(copyPath);
+    REQUIRE(set.Duplicate(FixedId(TextMainId), copyPath.Value(), FixedId(TextCopyId), lock));
+    {
+        auto package = set.Open(FixedId(TextMainId));
+        REQUIRE(package);
+        auto representative = registry.FindChild(access, package.Value(), StringView());
+        REQUIRE(representative);
+        const LevelAsset* asset = Pointer<LevelAsset>(registry, representative.Value());
+        REQUIRE(asset != nullptr);
+        CHECK(asset->body == originalBody);
+    }
+
+    const TextId newTitle = DeriveDuplicatedTextId(FixedId(TextCopyId), TitleTextId);
+    const TextId newLine = DeriveDuplicatedTextId(FixedId(TextCopyId), LineTextId);
+    const TextId newClass = DeriveDuplicatedTextId(FixedId(TextCopyId), ClassOverrideTextId);
+    CHECK(newTitle != TitleTextId && newTitle != newLine && newLine != newClass);
+    UniquePtr<World> world = MakeEditorWorld(env, 6);
+    REQUIRE(world.Get() != nullptr);
+    auto original = OpenLevel(env.allocator, set, *world, FixedId(TextMainId));
+    auto copy = OpenLevel(env.allocator, set, *world, FixedId(TextCopyId), nullptr, false);
+    REQUIRE(original && copy);
+    const ObjectHandle copiedFirst = world->FindActorByEntityId(
+        DeriveGuid(World::DuplicatedEntityDomain, FixedId(TextCopyId).value, firstEntity));
+    const ObjectHandle copiedSecond = world->FindActorByEntityId(
+        DeriveGuid(World::DuplicatedEntityDomain, FixedId(TextCopyId).value, secondEntity));
+    REQUIRE(!copiedFirst.IsNull() && !copiedSecond.IsNull());
+    CHECK(world->With<DuplicateTextActor>(copiedFirst, [&](DuplicateTextActor& actor) noexcept {
+        return TextIs(actor.title, TextPersistentForm::Localized, "Title", newTitle,
+                      TextRevision) &&
+               actor.lines.Size() == 2 &&
+               TextIs(actor.lines[0], TextPersistentForm::Localized, "Line", newLine,
+                      TextRevision) &&
+               TextIs(actor.lines[1], TextPersistentForm::Invariant, "fixed", TextId{}, 0) &&
+               TextIs(actor.classTitle, TextPersistentForm::Localized, "Class title",
+                      world_fixture::DuplicateTextClassId,
+                      world_fixture::DuplicateTextClassRevision);
+    }));
+    CHECK(world->With<DuplicateTextActor>(copiedSecond, [&](DuplicateTextActor& actor) noexcept {
+        return TextIs(actor.title, TextPersistentForm::Localized, "Title", newTitle,
+                      TextRevision) &&
+               TextIs(actor.classTitle, TextPersistentForm::Localized, "Changed", newClass,
+                      TextRevision);
+    }));
+    // 원본은 옛 id 그대로다.
+    CHECK(world->With<DuplicateTextActor>(
+        world->FindActorByEntityId(firstEntity), [&](DuplicateTextActor& actor) noexcept {
+            return TextIs(actor.title, TextPersistentForm::Localized, "Title", TitleTextId,
+                          TextRevision);
+        }));
+    CHECK(world->With<DuplicateTextActor>(
+        world->FindActorByEntityId(secondEntity), [&](DuplicateTextActor& actor) noexcept {
+            return TextIs(actor.classTitle, TextPersistentForm::Localized, "Changed",
+                          ClassOverrideTextId, TextRevision);
+        }));
+    REQUIRE(world->Shutdown());
 }
 
 namespace {

@@ -1,6 +1,7 @@
 #include "NumericColorBar.h"
 
 #include <UiCore/PaintList.h>
+#include <UiFramework/Controls/NumericEntryBox.h>
 #include <UiCore/Styles/StyleBrush.h>
 
 namespace rocks::ui {
@@ -8,7 +9,7 @@ namespace rocks::ui {
 namespace {
 
 // 막대 폭(UE NarrowDecorator 2×16의 폭)과 반경이다.
-constexpr float ColorBarWidth = 2.0f;
+constexpr float ColorBarWidth = NumericNarrowColorLabelWidth;
 constexpr float ColorBarRadius = 1.0f;
 
 } // namespace

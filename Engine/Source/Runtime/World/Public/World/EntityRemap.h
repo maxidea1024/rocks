@@ -50,6 +50,11 @@ struct EntityRemapAssets {
     // 보지 못한다 — Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G5).
     AssetId (*softAsset)(void* user, AssetId asset) noexcept = nullptr;
     void* user = nullptr;
+    // 복제 사본 id다(null이면 바꾸지 않는다). 배치 hook apply가 원소 안 wire payload의 에셋
+    // 문구(Localized Text) id를 이 id에서 파생한 값으로 바꾼다(Docs/Design/LevelPackage/
+    // 04-CookDuplicateReferences.ko.md 4.2절 LZ5c2a2 — 본문 인코딩의 WorldBodyRewrite::textCopy와
+    // 같은 값).
+    AssetId textCopy{};
     // 묶음 복제 문맥이다(불투명 — AssetRuntime AssetDuplicateGroup*, World는 그 형식을 모른다).
     // null이면 평범한 복제다. 배치 hook이 묶음 prefab 사본의 기록으로 배치 펼친 값·집합 값·주소·
     // baseRevision을 바꾼다(Docs/Design/Prefab/31-GroupDuplicate.ko.md 16.39.2절 G9 PA1f3c1).
@@ -70,7 +75,8 @@ struct EntityRemapPlacementHook {
                            Guid fresh, Array<EntityRemap>& out) noexcept = nullptr;
     // 인스턴스 Guid를 fresh로 쓰고, 원소 안에서 리플렉션 값이 아닌 Entity ID(wire payload 등)를
     // table(from 정렬 — Entity 대응표 전부)로 고친다. assets(null 가능)에 softAsset이 있으면 원소
-    // 안 wire payload의 Soft 값 asset도 그것으로 고친다. 모든 검사 뒤에 부른다(바꾸기 단계 — 손상
+    // 안 wire payload의 Soft 값 asset도 그것으로, textCopy가 있으면 payload의 에셋 문구 id도 그
+    // 사본 id에서 파생한 값으로 고친다. 모든 검사 뒤에 부른다(바꾸기 단계 — 손상
     // payload의 CorruptData는 그때까지 쓴 값을 남긴다, RemapEntities 오류 참고).
     Result<void> (*apply)(Allocator& scratch, const EntityRemapAssets* assets,
                           InstancedStruct<>& element, Guid fresh,

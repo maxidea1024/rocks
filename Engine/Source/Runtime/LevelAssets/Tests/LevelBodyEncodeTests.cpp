@@ -1,3 +1,4 @@
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <Base/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
@@ -5,11 +6,14 @@
 #include <LevelAssets/LevelBody.h>
 #include <Object/ConstructionContext.h>
 #include <TestSupport/Test.h>
+#include <Localization/Text.h>
 #include <World/World.h>
+#include <WorldBody/WorldBody.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/WorldTypes.generated.h>
+#include <WorldTestFixtures/DuplicateTextFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
@@ -19,6 +23,7 @@
 // 인코딩은 같은 byte, Editor·Cooked 본문 모두 세 단계 해석으로 다른 Registry에 다시 읽힌다. Level이
 // 아닌 handle은 TypeMismatch다.
 using namespace rocks;
+using world_fixture::DuplicateTextActor;
 using world_fixture::SaveActor;
 namespace level_body_encode_tests_file {
 
@@ -211,11 +216,11 @@ TEST(WorldBody_SoftRewriteTable) {
     LevelBodyEncodeResult rewritten(fixture.allocator);
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
                             level.Value(), LevelSaveConfig::Editor, rewritten,
-                            WorldBodySoftRewrite{table}));
+                            WorldBodyRewrite{table}));
     LevelBodyEncodeResult again(fixture.allocator);
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
                             level.Value(), LevelSaveConfig::Editor, again,
-                            WorldBodySoftRewrite{table}));
+                            WorldBodyRewrite{table}));
     CHECK(
         again.bytes.Size() == rewritten.bytes.Size() &&
         platform::MemoryEquals(again.bytes.Data(), rewritten.bytes.Data(), rewritten.bytes.Size()));
@@ -224,7 +229,7 @@ TEST(WorldBody_SoftRewriteTable) {
                             level.Value(), LevelSaveConfig::Editor, plain));
     LevelBodyEncodeResult empty(fixture.allocator);
     REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
-                            level.Value(), LevelSaveConfig::Editor, empty, WorldBodySoftRewrite{}));
+                            level.Value(), LevelSaveConfig::Editor, empty, WorldBodyRewrite{}));
     CHECK(empty.bytes.Size() == plain.bytes.Size() &&
           platform::MemoryEquals(empty.bytes.Data(), plain.bytes.Data(), plain.bytes.Size()));
 
@@ -378,6 +383,109 @@ TEST(LevelBody_LevelActorArrayCoversObjectLimit) {
     }
 
     CHECK(found);
+}
+
+namespace {
+
+// 본문 인코딩 Text id 바꾸기를 기록하는 호출자 hook이다: 부른 수를 세고 copy에서 파생한 id를
+// 돌려준다(rewrite.textCopy와 같은 값 — 결과 byte를 견준다).
+class RecordTextIds final : public FieldCodecHooks {
+public:
+    explicit RecordTextIds(AssetId copy) noexcept : copy_(copy) {
+    }
+
+    Result<Guid> SubstituteTextId(Guid id) noexcept override {
+        ++calls;
+        return Result<Guid>::Success(DeriveDuplicatedTextId(copy_, id));
+    }
+
+    usize calls = 0;
+
+private:
+    AssetId copy_;
+};
+
+// level 하나를 root로 Editor 구성 본문을 인코딩한다.
+bool EncodeLevelRoot(EncodeWorld& fixture, ObjectHandle level, WorldBodyRewrite rewrite,
+                     FieldCodecHooks* hooks, WorldBodyEncodeResult& out) noexcept {
+    WorldBodyEncodeOptions options;
+    options.limits = MakeLevelGraphLimits();
+    options.rewrite = rewrite;
+    options.hooks = hooks;
+    const ObjectHandle roots[] = {level};
+    return EncodeWorldBody(fixture.allocator, fixture.world->Objects(), fixture.types,
+                           fixture.world->Access(), roots, options, out)
+        .IsOk();
+}
+
+bool SameBytes(const WorldBodyEncodeResult& left, const WorldBodyEncodeResult& right) noexcept {
+    return left.bytes.Size() == right.bytes.Size() &&
+           platform::MemoryEquals(left.bytes.Data(), right.bytes.Data(), left.bytes.Size());
+}
+
+} // namespace
+
+// 본문 인코딩의 에셋 문구 바꾸기(LevelPackage 4.2절 LZ5c2a2 — WorldBodyRewrite::textCopy):
+// textCopy가 없으면 호출자 hook이 Localized 값마다(저장한 title·lines 원소 — Invariant와 클래스
+// 기본값 그대로인 classTitle은 아니다) 불리고, 있으면 호출자 hook을 부르지 않고 같은
+// DeriveDuplicatedTextId 값으로 쓴다(두 byte가 같다). hook도 textCopy도 없으면 바꾸지 않는다(다른
+// byte). 객체 값은 그대로다.
+TEST(WorldBody_TextCopyRewrite) {
+    constexpr AssetId Copy{Guid{0x0c0b1e000000cc01ull, 0x21}};
+    constexpr TextId Title{0x7e59, 1};
+    constexpr TextId Line{0x7e59, 2};
+    constexpr uint64 Revision = 3;
+    EncodeWorld fixture;
+    REQUIRE(fixture.registered && fixture.world.Get() != nullptr);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Texts");
+    REQUIRE(level);
+    SpawnParams params;
+    params.level = level.Value();
+    auto actor = world.SpawnActorDeferred<DuplicateTextActor>(params);
+    REQUIRE(actor);
+    REQUIRE(world.With<DuplicateTextActor>(actor.Value(), [&](DuplicateTextActor& value) noexcept {
+        auto title = Text::Localized(Title, Revision, "Title");
+        auto line = Text::Localized(Line, Revision, "Line");
+        if (!title || !line) {
+            return false;
+        }
+
+        value.title = Move(title.Value());
+        return value.lines.TryPushBack(Move(line.Value())).IsOk() &&
+               value.lines.TryPushBack(Text::FromValue("fixed")).IsOk();
+    }));
+
+    RecordTextIds recorded(Copy);
+    WorldBodyEncodeResult viaHook(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{}, &recorded, viaHook));
+    CHECK(recorded.calls == 2);
+
+    RecordTextIds unused(Copy);
+    WorldBodyEncodeResult viaCopy(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{{}, Copy}, &unused, viaCopy));
+    CHECK(unused.calls == 0);
+    CHECK(SameBytes(viaHook, viaCopy));
+
+    WorldBodyEncodeResult plain(fixture.allocator);
+    REQUIRE(EncodeLevelRoot(fixture, level.Value(), WorldBodyRewrite{}, nullptr, plain));
+    CHECK(plain.bytes.Size() == viaCopy.bytes.Size() && !SameBytes(plain, viaCopy));
+
+    // EncodeLevelBody도 같은 rewrite를 넘긴다.
+    LevelBodyEncodeResult levelCopy(fixture.allocator);
+    REQUIRE(EncodeLevelBody(fixture.allocator, world.Objects(), fixture.types, world.Access(),
+                            level.Value(), LevelSaveConfig::Editor, levelCopy,
+                            WorldBodyRewrite{{}, Copy}));
+    CHECK(
+        levelCopy.bytes.Size() == viaCopy.bytes.Size() &&
+        platform::MemoryEquals(levelCopy.bytes.Data(), viaCopy.bytes.Data(), viaCopy.bytes.Size()));
+
+    // 객체 값은 그대로다(인코딩만 바뀐다).
+    CHECK(world.With<DuplicateTextActor>(actor.Value(), [&](DuplicateTextActor& value) noexcept {
+        TextPersistentView view;
+        return value.title.TryGetPersistentForm(view) && view.id == Title;
+    }));
 }
 
 } // namespace level_body_encode_tests_file

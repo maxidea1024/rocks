@@ -2760,6 +2760,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::Widget::pixelSnapping_",
+      "id": "b9c63404ae0745f49b0e338c77414ce4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::Widget::renderOpacity_",
       "id": "43e489e153084b3e816129dea2b978d4",
       "aliases": [],
@@ -3986,6 +3993,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetOrientation",
       "id": "ae776cedd77542d3b580184a4b3bef78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetPixelSnapping",
+      "id": "72aaafe92f314bb4a4c67dd7f26b1052",
       "aliases": [],
       "retired": false
     },

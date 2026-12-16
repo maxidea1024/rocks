@@ -405,6 +405,9 @@ Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopy
     assets.find = &FindDuplicateAsset;
     assets.softAsset = &RemapDuplicateSoftAsset;
     assets.user = &remap;
+    // 배치 override payload의 에셋 문구를 사본 id에서 파생한 id로 바꾼다(4.2절 LZ5c2a2 — 기록
+    // hook도 같은 값이다).
+    assets.textCopy = context.asset;
     // 묶음 복제면 배치 hook이 묶음 prefab 사본의 기록을 따른다(Prefab 16.39.2절 G9 PA1f3c1).
     assets.group = context.group;
 
@@ -450,9 +453,10 @@ Result<void> RemapLevelCopy(const AssetTypeHookContext& context, const LevelCopy
                        !remapped) {
                 error = remapped.Error();
             } else if (encoded != nullptr) {
-                if (auto made = EncodeLevelBody(allocator, temporary, context.types, access,
-                                                root.Value().Handle(), LevelSaveConfig::Editor,
-                                                *encoded, WorldBodySoftRewrite{remap.soft});
+                if (auto made =
+                        EncodeLevelBody(allocator, temporary, context.types, access,
+                                        root.Value().Handle(), LevelSaveConfig::Editor, *encoded,
+                                        WorldBodyRewrite{remap.soft, context.asset});
                     !made) {
                     error = made.Error();
                 }
