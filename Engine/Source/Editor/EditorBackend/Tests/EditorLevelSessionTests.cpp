@@ -9,12 +9,15 @@
 #include <EditorBackend/AssetEditing/AssetOperationRecord.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Transactions/TransactionClosingListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/WorldEditing/ActorAttachCheck.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
 #include <EditorBackend/WorldEditing/EditorWorldServices.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Object/EditObjects.h>
+#include <Object/PropertyPath.h>
 #include <Core/Time/TimeSpan.h>
 #include <Platform/File.h>
 #include <Tags/TagDictionary.h>
@@ -1391,8 +1394,10 @@ struct SavingProbe {
     AssetId level{};
     bool copy = false;
     uint32 calls = 0;
-    // 있으면 저장 전 함수 안에서 기록 없는 편집 구간을 열고 이 Actor의 점수를 쓴다.
+    // 있으면 저장 전 함수 안에서 기록 없는 편집 구간을 열고 이 Actor의 점수를 편집 기반(EditField —
+    // origin Propagation)으로 쓴다. scorePath는 SaveActor의 score 경로다.
     ObjectHandle scoreActor{};
+    const PropertyPathBuffer* scorePath = nullptr;
     bool scoreWritten = false;
     // 있으면 저장 전 함수 안에서 기록 없는 편집 구간을 열고 이 Actor를 Settle 없이 없앤다(World가
     // 정착하지 않는다 — 저장은 Busy여야 한다).
@@ -1401,6 +1406,19 @@ struct SavingProbe {
     bool tryInside = false;
     ErrorCode insideAdd = ErrorCode::None;
     ErrorCode insideSave = ErrorCode::None;
+    ErrorCode insideCopy = ErrorCode::None;
+};
+
+// 기록부의 Unrecorded 통지를 센다.
+class SavingUnrecordedCounter final : public editor::TransactionListener {
+public:
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override {
+        if (event.kind == editor::TransactionEventKind::Unrecorded) {
+            ++count;
+        }
+    }
+
+    uint32 count = 0;
 };
 
 Result<void> SavingStarted(void* context, World& world, TransactionHistory& history) noexcept {
@@ -1418,13 +1436,23 @@ void SavingCalled(void* context, World& world, AssetId level, bool copy) noexcep
     ++probe.calls;
     probe.level = level;
     probe.copy = copy;
-    if (!probe.scoreActor.IsNull()) {
+    if (!probe.scoreActor.IsNull() && probe.scorePath != nullptr) {
         auto scope = probe.service.history->BeginUnrecorded();
         if (scope) {
-            auto set = world.With<SaveActor>(probe.scoreActor, [](SaveActor& value) noexcept {
-                value.score = SavedByHookScore;
-            });
-            probe.scoreWritten = set.IsOk();
+            SystemAllocator allocator;
+            FieldValue field(allocator);
+            field.kind = ValueKind::Int32;
+            field.signedInteger = SavedByHookScore;
+            const ObjectHandle objects[] = {probe.scoreActor};
+            auto edited =
+                EditField(world.Objects(), world.Access(), objects, probe.scorePath->View(), field,
+                          EditChangeKind::Committed, EditOrigin::Propagation);
+            probe.scoreWritten = edited && edited.Value().written == 1;
+        }
+
+        // 병합 처리처럼 바꾼 World를 스스로 정착시킨다(40.17절 1).
+        if (!world.IsSettled()) {
+            (void)world.Settle();
         }
     }
 
@@ -1441,6 +1469,9 @@ void SavingCalled(void* context, World& world, AssetId level, bool copy) noexcep
         probe.insideAdd = added ? ErrorCode::None : added.Error();
         auto saved = log.levels->Save();
         probe.insideSave = saved ? ErrorCode::None : saved.Error();
+        auto copied =
+            log.levels->Document()->Autosave().WriteLevelCopy(level, "inside-copy", nullptr);
+        probe.insideCopy = copied ? ErrorCode::None : copied.Error();
     }
 }
 
@@ -1455,8 +1486,9 @@ EditorWorldService MakeSavingService(StringView name, SavingProbe& probe) noexce
 } // namespace
 
 // 40.17절 1·4(PS1): 문서 저장과 자동 저장 사본 직전에 시작한 서비스의 저장 전 함수가 등록 순으로
-// 불리고(비운 함수는 건너뜀) level·copy가 맞다. 저장 전 함수가 기록 없는 편집 구간에서 쓴 값이
-// 저장된 패키지에 실린다. 그 안의 Add·같은 세션 저장은 Busy다.
+// 불리고(비운 함수는 건너뜀) level·copy가 맞다. 그 안의 Add·같은 세션 저장·같은 문서 사본 쓰기는
+// Busy다. 깨끗한 패키지에서 저장 전 함수가 기록 없는 편집 구간으로 쓴 값은 저장 중 Unrecorded 통지
+// 하나로 패키지를 dirty로 두고, 저장 뒤 깨끗하며, 다시 열면 남아 있다(개정 36).
 TEST(EditorWorldServices_SavingBeforeSave) {
     AssetEnv env;
     REQUIRE(env.Ready());
@@ -1492,12 +1524,27 @@ TEST(EditorWorldServices_SavingBeforeSave) {
     CHECK(setup.log.Is({1, 2, 3, 101, 103}));
     CHECK(first.copy && third.copy && first.level == FixedId(MainLevelId));
 
-    third.scoreActor = actor;
     first.tryInside = true;
     REQUIRE(scene.SaveSettled());
     CHECK(setup.log.Is({1, 2, 3, 101, 103, 101, 103}));
     CHECK(!first.copy && !third.copy && third.level == FixedId(MainLevelId));
     CHECK(first.insideAdd == ErrorCode::Busy && first.insideSave == ErrorCode::Busy);
+    CHECK(first.insideCopy == ErrorCode::Busy);
+    CHECK(!levels.IsDirty());
+
+    first.tryInside = false;
+    PropertyPathBuffer scorePath;
+    auto lease = env.types.Acquire(TypeIdOf<SaveActor>());
+    REQUIRE(lease && ParsePropertyPath(lease.Value(), StringView("score"), scorePath));
+    third.scoreActor = actor;
+    third.scorePath = &scorePath;
+    SavingUnrecordedCounter unrecorded;
+    TransactionHistory& history = levels.Document()->History();
+    REQUIRE(history.AddListener(unrecorded));
+    const bool saved = static_cast<bool>(levels.Save());
+    history.RemoveListener(unrecorded);
+    REQUIRE(saved);
+    CHECK(unrecorded.count == 1);
     CHECK(third.scoreWritten && !levels.IsDirty());
     CHECK(setup.services.Count() == 3);
 

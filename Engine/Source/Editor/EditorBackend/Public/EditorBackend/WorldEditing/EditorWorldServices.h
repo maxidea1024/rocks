@@ -54,8 +54,8 @@ public:
 
     // 열린 World의 레벨 패키지 level을 저장하기 직전이다(40.17절 1 — 세션이 문서 저장 전 hook으로
     // 부른다, copy는 자동 저장 사본): 시작한 서비스의 saving을 등록 순서대로 부른다(비운 것은
-    // 건너뛴다). 열린 World가 없으면 아무것도 하지 않는다. 서비스 콜백 안에서 저장해 불리면
-    // 서비스를 부르지 않고 Error를 남긴다.
+    // 건너뛴다). 열린 World가 없으면 아무것도 하지 않는다. 서비스 콜백(started·ended) 안에서
+    // 저장해 불리면 Fatal이다(개정 36 — 저장 전 단계를 건너뛴 저장은 병합 상태와 어긋난다).
     void NotifySaving(AssetId level, bool copy) noexcept;
 
     // 서비스 콜백(started·ended)을 부르는 중인지다(세션이 Open·Close·ClosePackage를 막는다).

@@ -148,11 +148,10 @@ void EditorWorldServices::NotifySaving(AssetId level, bool copy) noexcept {
         return;
     }
 
+    // 콜백 안 Open·Close·ClosePackage와 같다(40.17절 1, 개정 36 — 저장 전 함수 안의 저장은 문서가
+    // 먼저 Busy로 막는다).
     if (calling_) {
-        Log::Error(LogEditorBackend,
-                   "A level was saved from an editor World service callback; the services' "
-                   "pre-save step is skipped");
-        return;
+        Log::Fatal(LogEditorBackend, "A level was saved from an editor World service callback");
     }
 
     for (usize at = 0; at < entries_.Size(); ++at) {

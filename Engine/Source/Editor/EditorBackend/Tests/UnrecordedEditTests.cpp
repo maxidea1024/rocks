@@ -23,9 +23,9 @@
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 기록 없는 편집 구간 시험이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.17절 PS1 — 지형
-// TNR18): 여는 조건(Busy), 구간 안 Begin·Undo·Redo·Reset·CheckIdle Busy, Transaction 밖 값
-// 편집·구조 진입의 Warning 없음과 패키지 dirty, 닫을 때 Unrecorded 통지 하나, 빈 구간, redo 목록
-// 유지, 통지 구독자 안 열기, HasPackageTracker.
+// TNR18): 여는 조건(Busy — 적용 중·준비 구간 포함), 구간 안 Begin·Undo·Redo·Reset·CheckIdle Busy,
+// Transaction 밖 값 편집·구조 진입의 Warning 없음과 패키지 dirty, 닫을 때 Unrecorded 통지 하나, 빈
+// 구간, redo 목록 유지, 통지 구독자 안 열기, HasPackageTracker.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -198,6 +198,35 @@ public:
     bool wrote = false;
 };
 
+// undo 적용 중(편집 관찰자 OnUndoApplied 안) 구간을 열어 본다.
+class ApplyingOpenProbe final : public EditObserver {
+public:
+    explicit ApplyingOpenProbe(TransactionHistory& owner) noexcept : history(owner) {
+    }
+
+    void OnBeforeEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnAfterEdit(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnEditCancelled(const EditBatch& batch) noexcept override {
+        (void)batch;
+    }
+
+    void OnUndoApplied(const EditBatch& batch) noexcept override {
+        (void)batch;
+        attempted = true;
+        opened = UnrecordedErrorOf(history.BeginUnrecorded());
+    }
+
+    TransactionHistory& history;
+    bool attempted = false;
+    ErrorCode opened = ErrorCode::None;
+};
+
 // Transaction 밖 편집 Warning을 센다.
 class OutsideWarningSink final : public RuntimeLogSink {
 public:
@@ -272,6 +301,32 @@ TEST(UnrecordedEdit_OpenConditions) {
     moved.Reset();
     auto again = history.BeginUnrecorded();
     CHECK(again && history.IsUnrecordedOpen());
+}
+
+// 40.17절 2·4(개정 36): undo 적용 중(편집 관찰자 OnUndoApplied 안)과 준비 구간 안에서는 Busy다.
+// 준비 구간을 닫으면 다시 열린다.
+TEST(UnrecordedEdit_BusyWhileApplyingOrPreparing) {
+    UnrecordedFixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    {
+        TransactionScope scope(history, "Count");
+        REQUIRE(fixture.SetCount(FirstCount));
+    }
+
+    ApplyingOpenProbe probe(history);
+    REQUIRE(fixture.editing->Observers().Add(probe));
+    const bool undone = static_cast<bool>(history.Undo());
+    fixture.editing->Observers().Remove(probe);
+    REQUIRE(undone);
+    CHECK(probe.attempted && probe.opened == ErrorCode::Busy);
+    CHECK(!history.IsUnrecordedOpen());
+
+    REQUIRE(history.BeginSpawnPrepare());
+    CHECK(UnrecordedErrorOf(history.BeginUnrecorded()) == ErrorCode::Busy);
+    REQUIRE(history.EndSpawnPrepare());
+    auto scope = history.BeginUnrecorded();
+    CHECK(scope && history.IsUnrecordedOpen());
 }
 
 // 40.17절 2: 구간 안의 Begin·Undo·Redo·Reset·CheckIdle은 Busy이고, 닫으면 다시 된다.

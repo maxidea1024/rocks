@@ -143,6 +143,11 @@ TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& reg
 }
 
 TransactionHistory::~TransactionHistory() noexcept {
+    // 남은 구간 객체가 나중에 놓이면 부서진 기록부에 닿는다(40장 40.17절 2, 개정 36).
+    if (unrecorded_) {
+        platform::Fatal("Transaction history ended while an unrecorded edit scope was still open");
+    }
+
     if (started_) {
         observers_.Remove(recorder_);
     }

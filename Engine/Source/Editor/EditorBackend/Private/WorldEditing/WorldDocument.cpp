@@ -92,12 +92,24 @@ Result<void> WorldDocument::RunSaveHook(AssetId level, bool copy) noexcept {
         return Result<void>::Success();
     }
 
+    // hook이 남긴 것만 잡도록 hook 전 상태와 견준다(40장 40.17절 1, 개정 36 — CheckIdle은 열린
+    // 편집·배타 상호작용을 보지 않는다).
+    TransactionHistory& history = editing_.History();
+    const bool idleBefore = history.CheckIdle().IsOk();
+    const usize editsBefore = history.OpenEditCount();
+    const usize dragsBefore = OpenDrags();
+    const bool exclusiveBefore = history.ExclusiveInteractionOpen();
     saving_ = true;
     saveHook_.saving(saveHook_.context, world_, level, copy);
     saving_ = false;
-    // hook이 남긴 열린 기록·drag는 저장한 내용과 어긋난다(40장 40.17절 1 — 계약 위반).
-    if (!editing_.History().CheckIdle() || OpenDrags() != 0) {
-        Log::Fatal(LogEditorBackend, "A pre-save hook left the edit history busy or a drag open");
+    // hook이 남긴 열린 기록·편집·drag·배타 상호작용은 저장한 내용과 어긋난다(계약 위반).
+    const bool leftOpen = (idleBefore && !history.CheckIdle()) ||
+                          history.OpenEditCount() > editsBefore || OpenDrags() > dragsBefore ||
+                          (history.ExclusiveInteractionOpen() && !exclusiveBefore);
+    if (leftOpen) {
+        Log::Fatal(LogEditorBackend,
+                   "A pre-save hook left the edit history busy, an edit or a drag open, or an "
+                   "exclusive interaction raised");
     }
 
     if (!world_.IsSettled()) {

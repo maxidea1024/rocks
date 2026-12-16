@@ -349,6 +349,12 @@ public:
         return exclusive_;
     }
 
+    // 열린 Interactive 편집 수다(Before와 After 사이 — 저장 전 hook 재검사가 hook 전과 견준다,
+    // 40장 40.17절 1).
+    usize OpenEditCount() const noexcept {
+        return openEditCount_;
+    }
+
     // 구조 단계 steps개를 더할 자리(단계 칸·단계 목록 자리 — 구조 진입 사이 hook이 여는 값 단계
     // 하나 몫까지)를 미리 확보한다(17.11절 c2 리뷰). 진입점은 World를 바꾸기 전에 부른다 — 확보한
     // 칸이 남아 있는 동안 RecordStructural은 진입 검사를 다시 하지 않고(열린 Transaction만 본다)
@@ -483,8 +489,10 @@ public:
     // 기록 없는 편집 구간을 연다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.17절 2 —
     // UnrecordedEditScope). 열린 동안 Transaction 밖 편집은 Warning 없이 패키지만 dirty로 두고,
     // NoteUnrecorded는 닫을 때 한 번으로 모은다. 통지 구독자(UndoApplied·RedoApplied·Canceled·
-    // Finalized — 적용이 끝나고 Transaction이 닫힌 뒤) 안에서도 열 수 있다. 오류: 열린
-    // Transaction·적용 중·추적기 콜백 안·준비 구간·객체 교체 구간·이미 열린 구간 Busy.
+    // Finalized — 적용이 끝나고 Transaction이 닫힌 뒤) 안에서도 열 수 있다. 구간 안에서 연
+    // Interactive 편집은 닫기 전에 끝낸다(남으면 닫을 때 Fatal). 오류: 열린 Transaction·적용 중·
+    // 추적기 콜백 안·준비 구간·객체 교체 구간·열린 Interactive 편집(Before와 After 사이)·이미 열린
+    // 구간 Busy. 수명: 구간은 이 기록부보다 먼저 닫는다(열린 채 기록부가 끝나면 Fatal).
     Result<UnrecordedEditScope> BeginUnrecorded() noexcept;
 
     // 기록 없는 편집 구간이 열렸는지다.
