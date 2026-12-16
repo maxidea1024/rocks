@@ -184,6 +184,7 @@ UE 5.8 `ST/Private/StateTreeExecutionContext.cpp` 흐름이다. 세부 순서는
 
 ### 1.8 개정 이력
 
+- 개정 5(2026-12-16): 2장 재확인 반영 — 숨김 묶음 struct는 전체 나열(쿠커 지문)에서도 빠짐, 생성 스레드 밖 열기는 TypeRegistry lease 먼저·Collect는 Unregister 성공 때만, 컨테이너 상자 표(Name Map 거부), 같음은 값 단위, 주기 Collect 자리.
 - 개정 4(2026-12-16): 2장 리뷰 반영 — 배치 표 소유·생성 스레드 회수·숨김 표지, Name·Text 상자 멤버(SRD15 — XF 칸 확장 없음), 담기 규칙, Object는 실행 중 handle이고 에셋은 SoftObject, wire 형식 버전·도메인 접두·TypeId 재계산, 옮기기·키·이름 규칙 정정, SR2 선행 SR0b.
 - 개정 3(2026-12-16): 1장 리뷰 반영 — SRD2 컴파일 규칙(실행 스키마만·EditorOnly 경계·결정성·로드 준비 때 컴파일), 범위 보강(전환 대상 둘·전환 condition·식 연산자·상태·task 플래그·시작 인자·나눠 부르는 Tick·선택 규칙·CVar 고정), 연결 에셋 template 표(묶음 번호 대신), 태그 사전 문맥 인자와 `NotReady`, 1.4 Tick 흐름 정정(prelude·지연·계층 Tick·판정 순서·반복 5·postlude·Start 결과), 상한 표 정정, 모듈 나눔 문구, 대응표 보강.
 - 개정 2(2026-12-16): SR0 매개변수 묶음 설계(2장 — 결정 SRD11–SRD14).
