@@ -38,6 +38,9 @@ constexpr float MessageLogTestGlyphAdvance = 7.0f;
 constexpr double MessageLogTestTimerStep = 0.25;
 constexpr StringView FirstLogId = "Sparks";
 constexpr StringView SecondLogId = "Build";
+constexpr StringView ThirdLogId = "Third";
+// Ctrl+C가 쓰지 않았음을 보는 클립보드 처음 글이다.
+constexpr StringView MessageLogTestKeptClipboard = "kept";
 constexpr StringView MessageLogTestCode = "C:/Tools/Code/Code.exe";
 constexpr StringView MessageLogTestPath = "C:/Game/Scripts/Main.spark";
 constexpr StringView MessageLogTestOtherPath = "C:/Game/Scripts/Other.spark";
@@ -129,6 +132,12 @@ public:
     // 메시지를 더하고 Version을 올린다.
     void Add(MessageLogMessageView message) noexcept {
         REQUIRE(messages.TryPushBack(message));
+        ++version;
+    }
+
+    // 메시지를 모두 빼고 Version을 올린다(새 compile이 목록을 줄인 것과 같다).
+    void Clear() noexcept {
+        messages.Clear();
         ++version;
     }
 
@@ -523,6 +532,104 @@ TEST(MessageLogView_RefreshFollowsVersion) {
     CHECK(view.VisibleCount() == 3);
     REQUIRE(bench.Frame());
     CHECK(bench.Row(2) != nullptr);
+}
+
+// listing이 줄었는데 갱신 전이면(d3 리뷰 M1) 보이는 행 index가 범위를 넘거나 다른 메시지를
+// 가리킨다. 사용자 동작(Ctrl+C·Enter·Open Source)은 먼저 다시 짓고(선택이 지워진다) 아무것도 하지
+// 않는다. 읽기(고른 글·Open Source 활성)는 낡았으면 빈 값·거짓이다. 그리기는 옛 행을 둔다.
+TEST(MessageLogView_StaleListingRebuildsBeforeActions) {
+    SystemAllocator allocator;
+    ViewTestLauncher launcher(allocator);
+    EditorNotifications notifications;
+    SourceCodeAccess access(allocator, launcher, nullptr, notifications);
+    ViewBench bench(allocator, &access);
+    TestListing listing(allocator);
+    AddThreeMessages(listing);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), listing));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    CHECK(view.IsCurrent());
+
+    // Ctrl+C: 고른 index 2는 줄어든 listing 밖이다.
+    REQUIRE(view.Messages()->SetItemSelection(MessageLogView::KeyOf(0), true));
+    REQUIRE(view.Messages()->SetItemSelection(MessageLogView::KeyOf(2), true));
+    listing.Clear();
+    listing.Add({.severity = MessageLogSeverity::Error,
+                 .code = "SPK900",
+                 .text = "only",
+                 .location = {.path = MessageLogTestOtherPath, .line = 3, .column = 1}});
+    CHECK(!view.IsCurrent());
+    CHECK(!view.CanOpenSelectedSource());
+    String text(allocator);
+    REQUIRE(view.SelectedText(text));
+    CHECK(text.IsEmpty());
+    REQUIRE(bench.Frame());
+    CHECK(view.VisibleCount() == 3);
+
+    String clipboard(allocator);
+    REQUIRE(clipboard.TryAssign(MessageLogTestKeptClipboard));
+    gMessageLogClipboard = &clipboard;
+    CHECK(PressKey(view, input::Key::C, true).IsHandled());
+    gMessageLogClipboard = nullptr;
+    CHECK(clipboard.View() == MessageLogTestKeptClipboard);
+    CHECK(view.IsCurrent());
+    CHECK(view.VisibleCount() == 1);
+    CHECK(!view.Messages()->IsSelected(MessageLogView::KeyOf(0)));
+
+    // Enter: 고른 행 0이 다시 지은 뒤엔 다른 메시지다 — 열지 않는다.
+    REQUIRE(view.SelectRow(0));
+    listing.Clear();
+    listing.Add({.severity = MessageLogSeverity::Error,
+                 .code = "SPK901",
+                 .text = "replaced",
+                 .location = {.path = MessageLogTestPath, .line = 12, .column = 5}});
+    CHECK(!PressKey(view, input::Key::Enter, false).IsHandled());
+    CHECK(launcher.launches == 0);
+    CHECK(view.IsCurrent());
+    CHECK(!view.Messages()->IsSelected(MessageLogView::KeyOf(0)));
+
+    // Open Source(행 메뉴)도 다시 짓기만 한다. 다시 고르면 연다.
+    REQUIRE(view.SelectRow(0));
+    listing.Add({.severity = MessageLogSeverity::Info, .code = "SPK902", .text = "more"});
+    view.OpenSelectedSource();
+    CHECK(launcher.launches == 0);
+    CHECK(view.VisibleCount() == 2);
+    REQUIRE(view.SelectRow(0));
+    view.OpenSelectedSource();
+    CHECK(launcher.launches == 1);
+    CHECK(launcher.lastLocation.View() == MessageLogTestLocation);
+}
+
+// 앞 listing이 빠지면(d3 리뷰 S1) 고른 listing은 등록 번호로 이어진다 — index가 줄어도 같은
+// listing에 남는다.
+TEST(MessageLogView_KeepsListingWhenEarlierUnregisters) {
+    SystemAllocator allocator;
+    ViewBench bench(allocator);
+    TestListing first(allocator);
+    TestListing second(allocator);
+    TestListing third(allocator);
+    first.Add({.severity = MessageLogSeverity::Error, .code = "SPK100", .text = "first"});
+    AddThreeMessages(third);
+    REQUIRE(bench.registry.Register(FirstLogId, Text::FromValue("Sparks"), first));
+    REQUIRE(bench.registry.Register(SecondLogId, Text::FromValue("Build"), second));
+    REQUIRE(bench.registry.Register(ThirdLogId, Text::FromValue("Third"), third));
+    REQUIRE(bench.Make());
+    MessageLogView& view = *bench.view;
+    REQUIRE(view.SelectListing(2));
+    REQUIRE(view.VisibleCount() == 3);
+
+    REQUIRE(bench.registry.Unregister(FirstLogId));
+    view.Refresh();
+    CHECK(view.SelectedListing() == 1);
+    CHECK(bench.registry.IdAt(view.SelectedListing()) == ThirdLogId);
+    CHECK(view.VisibleCount() == 3);
+
+    // 고른 listing이 빠지면 첫 listing으로 간다.
+    REQUIRE(bench.registry.Unregister(ThirdLogId));
+    view.Refresh();
+    CHECK(view.SelectedListing() == 0);
+    CHECK(bench.registry.IdAt(0) == SecondLogId);
+    CHECK(view.VisibleCount() == 0);
 }
 
 } // namespace message_log_view_tests_file
