@@ -201,12 +201,59 @@ Result<void> PathInstanced(PathCursor& cursor, InstancedStruct<Base>& value) noe
     }
 }
 
-// PropertyBag 값(필드·멤버·Array·정적 배열 원소·Map 값 — 리플렉션 B9n) 단계다. 묶음 멤버로
-// 내려가기와 서술 연산은 B9n3(Docs/Design/ReflectionExtensions.ko.md 28.5절)이 연다. 그때까지는
-// 내려가기와 끝 단계 모두 Unsupported(AggregateValue)다(통째 읽기·쓰기와 같은 사유 — 다른 연산으로
-// 흘리지 않는다).
-inline Result<void> PathPropertyBag(PathCursor& cursor, PropertyBag&) noexcept {
-    return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
+// PropertyBag 값(필드·멤버·Array·정적 배열 원소·Map 값 — 리플렉션 B9n,
+// Docs/Design/ReflectionExtensions.ko.md 28.5절) 단계다. 끝이 아니면 지금 묶음 struct(배치)로
+// 내려가고(비어 있으면 NotFound(InstancedEmpty) — 경로 실행기가 같은 연산 안에서 먼저 조회한 배치와
+// 대조한다), 끝이면 배치 조회(QueryInstanced·QueryPropertyBag)와 서술 바꾸기(고정 아래 경로
+// 실행기가 얻어 쥔 새 배치의 기본 값을 값 allocator로 만들고 같은 id의 옛 값을 옮긴 뒤 — 못 옮긴
+// id는 PropertyBagSkipped — owner를 다시 확인하고 옛 값을 지역으로 옮겨 무할당 이동으로 게시, 옛
+// 값은 고정을 푼 뒤 소멸. 새 배치가 없으면 비우기)이고, 통째 읽기·쓰기는 AggregateValue다. Bag은
+// PropertyBag이다(템플릿 — 이 헤더는 PropertyBag 정의를 include하지 않고, 묶음 필드를 쓰는 생성
+// 코드가 정의를 본다).
+template <class Bag>
+Result<void> PathPropertyBag(PathCursor& cursor, Bag& value) noexcept {
+    static_assert(PropertyBagField<Bag>::Supported);
+    if (!cursor.IsLast()) {
+        return cursor.DescendInstanced(value.StructType(), value.Data());
+    }
+
+    switch (cursor.Operation()) {
+    case PathOperation::QueryInstanced:
+    case PathOperation::QueryPropertyBag:
+        return cursor.PublishInstancedType(value.StructType());
+    case PathOperation::SetPropertyBagDescs: {
+        TypeLease layout = cursor.TakeInstancedInput();
+        if (!layout.IsValid()) {
+            Bag previous(Move(value));
+            return Result<void>::Success();
+        }
+
+        if (auto pinned = cursor.Pin(); !pinned) {
+            return pinned;
+        }
+
+        Bag created;
+        if (auto made = created.EmplaceLayout(Move(layout), cursor.ValueAllocator()); !made) {
+            return cursor.Fail(made.Error());
+        }
+
+        if (auto copied = created.CopyMatchingValuesById(value, cursor.PropertyBagSkipped());
+            !copied) {
+            return cursor.Fail(copied.Error());
+        }
+
+        if (auto alive = cursor.CheckOwner(); !alive) {
+            return alive;
+        }
+
+        Bag previous(Move(value));
+        value = Move(created);
+        cursor.ReleasePin();
+        return Result<void>::Success();
+    }
+    default:
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::AggregateValue);
+    }
 }
 
 // 고정 아래 만든 새 원소 element를 Array<E>의 index 자리에 넣어 게시한다(삽입·복제 공용 — 7.1절):
@@ -494,12 +541,20 @@ Result<void> PathContainer(PathCursor& cursor, Array<E>& array) noexcept {
     case PathOperation::SetInstancedType:
     case PathOperation::ClearInstanced:
     case PathOperation::QueryInstanced:
+    case PathOperation::QueryPropertyBag:
+    case PathOperation::SetPropertyBagDescs:
         if constexpr (Target == ValueKind::InstancedStruct) {
             if (auto valid = cursor.CheckIndex(array.Size()); !valid) {
                 return valid;
             }
 
             return PathInstanced(cursor, array[frame.index]);
+        } else if constexpr (Target == ValueKind::PropertyBag) {
+            if (auto valid = cursor.CheckIndex(array.Size()); !valid) {
+                return valid;
+            }
+
+            return PathPropertyBag(cursor, array[frame.index]);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
         }
@@ -750,12 +805,20 @@ Result<void> PathStaticArray(PathCursor& cursor, E (&array)[N]) noexcept {
     case PathOperation::SetInstancedType:
     case PathOperation::ClearInstanced:
     case PathOperation::QueryInstanced:
+    case PathOperation::QueryPropertyBag:
+    case PathOperation::SetPropertyBagDescs:
         if constexpr (Target == ValueKind::InstancedStruct) {
             if (auto valid = cursor.CheckIndex(N); !valid) {
                 return valid;
             }
 
             return PathInstanced(cursor, array[frame.index]);
+        } else if constexpr (Target == ValueKind::PropertyBag) {
+            if (auto valid = cursor.CheckIndex(N); !valid) {
+                return valid;
+            }
+
+            return PathPropertyBag(cursor, array[frame.index]);
         } else {
             return cursor.Fail(ErrorCode::TypeMismatch, PropertyPathError::NotInstanced);
         }

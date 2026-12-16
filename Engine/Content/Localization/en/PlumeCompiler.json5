@@ -14,6 +14,10 @@
     "Plume.Compile.BeginDefaultsOutsideDefault": {
       "source": "Cannot have a Begin Defaults node if you are not tracing a default value from a Get node."
     },
+    "Plume.Compile.BeginDefaultsShared": {
+      "source": "The default of {Name} uses a Begin Defaults node that also serves another Get node at a different point of the parameter map. Use a separate Begin Defaults node for each Get node.",
+      "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."
+    },
     "Plume.Compile.CallCycle": {
       "source": "Function call {Name} calls a script that is already being called",
       "note": "Plume compile message. Name is the variable, type, node, emitter or operation name."

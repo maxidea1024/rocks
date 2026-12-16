@@ -120,6 +120,10 @@ public:
         return Result<AssetId>::Success(RemapPackageAssetId(rewrite_.table, info.asset));
     }
 
+    Result<Guid> SubstituteTextId(Guid id) noexcept override {
+        return user_ != nullptr ? user_->SubstituteTextId(id) : Result<Guid>::Success(id);
+    }
+
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
         WorldBodySoftUse use(allocator_);
         if (auto assigned = use.value.TryAssign(info.asset, info.objectPath); !assigned) {

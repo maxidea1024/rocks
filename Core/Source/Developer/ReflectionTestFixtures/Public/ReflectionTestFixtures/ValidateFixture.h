@@ -178,7 +178,7 @@ class ValidHolder : public Object {
 public:
     explicit ValidHolder(Allocator& allocator) noexcept
         : ranges(allocator), byKey(allocator), elements(allocator), outer(allocator),
-          wrappers(allocator), byKeyEmpty(allocator) {
+          wrappers(allocator), byKeyEmpty(allocator), wrapperByKey(allocator) {
     }
 
     ROCKS_PROPERTY() ValidBox box;
@@ -194,6 +194,7 @@ public:
     ROCKS_PROPERTY() Array<ValidWrapper> wrappers;
     ROCKS_PROPERTY() Optional<ValidNonEmpty> maybeEmpty;
     ROCKS_PROPERTY() OrderedMap<int32, ValidNonEmpty> byKeyEmpty;
+    ROCKS_PROPERTY() OrderedMap<int32, ValidWrapper> wrapperByKey;
 };
 
 } // namespace rocks::reflection_fixture
