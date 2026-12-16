@@ -263,9 +263,13 @@ TEST(Terrain_EditLayerCanEditMatchesUe) {
     const Guid visibleField = EditLayerFieldId("visible");
     const Guid heightAlphaField = EditLayerFieldId("heightAlpha");
     const Guid weightAlphaField = EditLayerFieldId("weightAlpha");
+    const Guid nameField = EditLayerFieldId("name");
+    const Guid subtractiveField = EditLayerFieldId("subtractiveLayers");
     REQUIRE(lockedField != Guid{} && visibleField != Guid{});
     REQUIRE(heightAlphaField != Guid{} && weightAlphaField != Guid{});
-    const Guid everyField[] = {lockedField, visibleField, heightAlphaField, weightAlphaField};
+    REQUIRE(nameField != Guid{} && subtractiveField != Guid{});
+    const Guid everyField[] = {lockedField,      visibleField, heightAlphaField,
+                               weightAlphaField, nameField,    subtractiveField};
 
     TerrainStandardLayer standard(allocator);
     for (const EditOrigin origin : EditLayerSourcedOrigins) {
@@ -280,6 +284,8 @@ TEST(Terrain_EditLayerCanEditMatchesUe) {
         CHECK(!EditLayerCanEdit(standard, visibleField, origin));
         CHECK(!EditLayerCanEdit(standard, heightAlphaField, origin));
         CHECK(!EditLayerCanEdit(standard, weightAlphaField, origin));
+        CHECK(!EditLayerCanEdit(standard, nameField, origin));
+        CHECK(!EditLayerCanEdit(standard, subtractiveField, origin));
     }
 
     for (const EditOrigin origin : EditLayerPassingOrigins) {
@@ -297,6 +303,7 @@ TEST(Terrain_EditLayerCanEditMatchesUe) {
 
     for (const EditOrigin origin : EditLayerPassingOrigins) {
         CHECK(EditLayerCanEdit(spline, heightAlphaField, origin));
+        CHECK(EditLayerCanEdit(spline, weightAlphaField, origin));
     }
 }
 #endif
