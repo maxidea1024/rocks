@@ -36,6 +36,10 @@ constexpr float SceneClAppliedShadowStrength = 0.5f;
 constexpr double SceneClSkyPitch = 20.0;
 constexpr double SceneClSkyYaw = 90.0;
 const rocks::Vec3d SceneClSkyCamera(0.0, 0.0, -50000.0);
+// sky light capture run(44.5d절 VC4b5b)의 프레임 수(구름 없는 첫 프레임 + 구름 프레임)와 cube
+// 크기다.
+constexpr rocks::uint32 SceneClSkyCaptureFrames = 2;
+constexpr rocks::uint32 SceneClSkyCaptureResolution = 32;
 const rocks::Vec3d SceneClSpaceCamera(0.0, 0.0, 6900000.0);
 constexpr float SceneClSkyLight1AtmosphereStrength = 0.5f;
 // 구름 층(km)이다.
@@ -474,6 +478,20 @@ bool VolumetricCloudSceneSky(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudSkySpace;
 }
 
+bool VolumetricCloudSceneSkyCapture(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudSky;
+}
+
+rocks::render::RenderSkyLightDesc VolumetricCloudSceneSkyLight() noexcept {
+    rocks::render::RenderSkyLightDesc sky;
+    sky.present = true;
+    sky.realTimeCapture = true;
+    sky.capturePosition = SceneClSkyCamera;
+    sky.cubemapResolution = SceneClSkyCaptureResolution;
+    sky.lowerHemisphereIsBlack = false;
+    return sky;
+}
+
 rocks::uint32 VolumetricCloudSceneSunIndex(VolumetricCloudSceneMode mode) noexcept {
     return mode == VolumetricCloudSceneMode::CloudSkyLight1 ? 1u : 0u;
 }
@@ -564,6 +582,10 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept {
     if (mode == VolumetricCloudSceneMode::CloudShadowHalf) {
         return VolumetricCloudShadowSceneHalfFrames;
+    }
+
+    if (VolumetricCloudSceneSkyCapture(mode)) {
+        return SceneClSkyCaptureFrames;
     }
 
     return mode == VolumetricCloudSceneMode::CloudTemporal ? VolumetricCloudSceneTemporalFrames

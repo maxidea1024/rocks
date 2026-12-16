@@ -865,10 +865,12 @@ struct WorldBodyAccess {
         input.importTypes = stage.importTypes_;
         if (auto valid = stage.graph_.Validate(input); !valid) {
             // 형이 바뀐 저장 필드(Reject — 쿠킹·사본·게임 본문)는 원인을 남긴다(32.131절 c2-D9).
+            // 안내는 지금 할 수 있는 동작(옛 형으로 되돌림)까지다(c2-D11 b — 읽기 전용 풀기는
+            // 후속).
             if (valid.Error() == ErrorCode::TypeMismatch && stage.retypedNote_.found) {
                 Log::Error(LogWorldBody,
                            "{Label} stored field {Field} of type {Type} changed type (stored wire "
-                           "{Wire}); open it in the editor and save it to accept the reset",
+                           "{Wire}); restore the old field type to load it",
                            stage.label_, stage.retypedNote_.field, stage.retypedNote_.objectType,
                            stage.retypedNote_.storedWire);
             }

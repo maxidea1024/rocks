@@ -2191,6 +2191,21 @@ Result<ConstantBlock*> RendererGpu::ViewConstantBlock(SceneBuffers& scene, usize
     return Result<ConstantBlock*>::Success(scene.viewConstants[index].Get());
 }
 
+Result<ConstantBlock*> RendererGpu::SkyLightConstantBlock(SceneBuffers& scene) noexcept {
+    if (!scene.skyLightConstants) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_, shader::ShaderParameterLayoutOf<render::SkyLightConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize()) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        scene.skyLightConstants = Move(block.Value());
+    }
+
+    return Result<ConstantBlock*>::Success(scene.skyLightConstants.Get());
+}
+
 Result<ConstantBlock*> RendererGpu::ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept {
     while (scene.shadowConstants.Size() <= index) {
         auto block = UniquePtr<ConstantBlock>::TryMake(
@@ -3340,6 +3355,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
                                           RenderSceneId scene, SceneBuffers& buffers,
                                           Array<RenderHandle>& retired,
                                           SkyAtmosphereSceneLuts& luts, bool& lutsReady,
+                                          const SkyCaptureCloudShadowSource& cloudShadow,
                                           SkyLightGraphResources& out) noexcept {
     const auto ensureBlock = [&](UniquePtr<ConstantBlock>& block,
                                  const shader::ShaderParameterLayout& layout) noexcept {
@@ -3356,9 +3372,8 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
         block = Move(made.Value());
         return true;
     };
-    if (!ensureBlock(buffers.skyLightConstants,
-                     shader::ShaderParameterLayoutOf<SkyLightConstants>())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto block = SkyLightConstantBlock(buffers); !block) {
+        return Result<void>::Failure(block.Error());
     }
 
     // PreintegratedGF(Deferred EnvBRDF — 16 KB 이하, 그래프 pool 텍스처)다. 형식은 장치 능력으로
@@ -3570,6 +3585,48 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             if (specified) {
                 inputs.specifiedCubemap = specifiedCube;
                 inputs.sourceCubemapAngle = static_cast<float>(frame.desc.sourceCubemapAngle);
+            } else {
+                // capture CS의 구름 그림자(44.5d절 VC4b5b): 맵 공간 주인 view의 맵(없는 광원은 검정
+                // 1×1)과 capture 위치 기준 표본 값(SkyAtmosphere 상수의 translated 원점이 capture
+                // 위치다)이다.
+                const VolumetricCloudShadowMap* spaces[VolumetricCloudShadowMaxLights] = {};
+                for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+                    inputs.cloudShadow.maps[light] = cloudShadow.maps[light];
+                    if (!cloudShadow.maps[light].IsNull()) {
+                        spaces[light] = &cloudShadow.spaces[light];
+                        continue;
+                    }
+
+                    if (cloudShadow.black->IsNull()) {
+                        auto black = CreateVolumetricCloudShadowBlackTexture(graph);
+                        if (!black) {
+                            return Result<void>::Failure(black.Error());
+                        }
+
+                        *cloudShadow.black = black.Value();
+                    }
+
+                    inputs.cloudShadow.maps[light] = *cloudShadow.black;
+                }
+
+                // 주인 view가 없으면 광원·directional 칸은 쓰이지 않는다(맵이 없어 표본 값 있음 0).
+                const RenderLightDesc noLights[VolumetricCloudShadowMaxLights] = {};
+                const int32 noDirectional[VolumetricCloudShadowMaxLights] = {-1, -1};
+                const RenderViewResult* owner = cloudShadow.owner;
+                const CloudShadowSamplingConstants sampling = ComputeCloudShadowSamplingConstants(
+                    spaces, owner != nullptr ? owner->volumetricCloudShadowLights : noLights,
+                    owner != nullptr ? owner->volumetricCloudShadowDirectional : noDirectional,
+                    owner != nullptr ? CloudShadowVertexPasses(owner->volumetricCloudSettings) : 0u,
+                    frame.desc.capturePosition);
+                shader::ShaderFloat4 rows[CloudShadowSamplingBufferFloat4Count];
+                PackCloudShadowSamplingBuffer(sampling, rows);
+                auto uploaded = UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(rows),
+                                                   "SkyCaptureCloudShadowSampling");
+                if (!uploaded) {
+                    return Result<void>::Failure(uploaded.Error());
+                }
+
+                inputs.cloudShadow.sampling = uploaded.Value();
             }
 
             if (frame.atmosphere) {
@@ -5246,6 +5303,96 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sampledAtlas = fallback.Value();
     }
 
+    // 구름 그림자 맵이 없는 광원의 표본 자리(1×1 검정 — 44.5d절 VC4b, 처음 쓰는 곳 — sky light
+    // capture 또는 view — 이 만든다)다.
+    GraphTexture cloudShadowBlack{};
+    // 구름 그림자 맵 공간(44.5d절 VC4 — UE :1830·1797: family 첫 view의 카메라·frame 번호)을
+    // 프레임에 한 번 정한다. 모든 view가 같은 맵 공간을 쓰고 맵은 view마다 만든다.
+    VolumetricCloudShadowMap cloudShadowSpaces[VolumetricCloudShadowMaxLights];
+    bool cloudShadowPresent[VolumetricCloudShadowMaxLights] = {};
+    // 맵 공간 주인 view 번호다(없으면 views.Size()).
+    usize cloudShadowOwner = views.Size();
+    for (usize candidateIndex = 0; candidateIndex < views.Size(); ++candidateIndex) {
+        const RenderViewResult& candidate = views[candidateIndex];
+        if (candidate.volumetricCloudShadow && !candidate.skyLightCapture &&
+            !candidate.reflectionCapture) {
+            cloudShadowOwner = candidateIndex;
+            for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+                cloudShadowPresent[light] = candidate.volumetricCloudShadowWanted[light];
+                if (cloudShadowPresent[light]) {
+                    cloudShadowSpaces[light] = VolumetricCloudShadowMapOf(
+                        candidate.volumetricCloudLayer,
+                        candidate.volumetricCloudShadowLights[light],
+                        candidate.volumetricCloudSettings, candidate.view.cameraLocation,
+                        candidate.constants.frameIndexMod8);
+                }
+            }
+
+            break;
+        }
+    }
+
+    // 구름 그림자 맵을 그리는 view인가다(44.5d절 VC4 — 머티리얼 pass를 그리는 non-capture view.
+    // 반사·sky capture view는 VC6까지 만들지 않는다).
+    const auto cloudShadowMapsDrawn = [&](const RenderViewResult& view) noexcept {
+        const ViewMaterialSupport support = viewMaterialSupport(view);
+        return materials && support.pathCooked && support.deferredSupported &&
+               !view.view.wireframe && view.volumetricCloudShadow && !view.skyLightCapture &&
+               !view.reflectionCapture && volumetricCloud_.IsOpen();
+    };
+    // 맵 공간 주인 view의 맵(44.5d절 VC4b5b — UE InitVolumetricCloudsForViews가 실시간 sky light
+    // capture 앞이다)은 sky light 준비 앞에 만들고 view 루프는 그 결과를 쓴다. 그 view의 View
+    // 블록도 여기서 채운다(view 0이면 그림자 pass가 이미 채웠을 수 있다).
+    VolumetricCloudShadowOutputs ownerCloudShadows;
+    bool ownerViewCommitted = false;
+    if (cloudShadowOwner < views.Size() && cloudShadowMapsDrawn(views[cloudShadowOwner])) {
+        const RenderViewResult& owner = views[cloudShadowOwner];
+        auto skyLightBlock = SkyLightConstantBlock(buffers);
+        auto ownerBlock = ViewConstantBlock(buffers, cloudShadowOwner);
+        if (!skyLightBlock || !ownerBlock) {
+            return Result<void>::Failure(!skyLightBlock ? skyLightBlock.Error()
+                                                        : ownerBlock.Error());
+        }
+
+        const bool committed = cloudShadowOwner == 0 && viewZeroCommitted;
+        if (!committed) {
+            ViewConstants constants = owner.constants;
+            constants.msaaSampleCount = viewSampleCount(owner);
+            if (auto set = ownerBlock.Value()->SetStruct(constants); !set) {
+                return set;
+            }
+
+            if (auto done = ownerBlock.Value()->Commit(device); !done) {
+                return done;
+            }
+
+            if (cloudShadowOwner == 0) {
+                viewZeroCommitted = true;
+                viewZeroSamples = constants.msaaSampleCount;
+            } else {
+                ownerViewCommitted = true;
+            }
+        }
+
+        // view 루프와 같은 묶음(View·Scene·SkyLight — SkyLight 블록 값은 아래 sky light 준비가
+        // 채우고 pass는 그래프 실행 때 묶는다)이다.
+        SharedConstantBindings ownerBindings(*slots_);
+        if (!ownerBindings.Bind("View", ownerBlock.Value()) ||
+            !ownerBindings.Bind("Scene", buffers.sceneConstants.Get()) ||
+            !ownerBindings.Bind("SkyLight", skyLightBlock.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto made = AddVolumetricCloudShadowPasses(
+            device, handles, graph, cache, importedTextures, *parameters, ownerBindings, buffers,
+            retired, owner, cloudShadowOwner, cloudShadowSpaces, cloudShadowPresent);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        ownerCloudShadows = made.Value();
+    }
+
     // 장면 sky atmosphere LUT(28.5절 RS5d2 — 대기가 있는 첫 머티리얼 view가 만든다, 장면 view들이
     // 같은 텍스처를 읽는다)다.
     bool skySceneLutsReady = false;
@@ -5253,8 +5400,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     // sky light(30.2절 RS7a2): 장면 capture(다시 찍을 때만 — 대기 LUT를 먼저 만든다)와 셰이딩 자원·
     // 상수다.
     SkyLightGraphResources sky;
+    SkyCaptureCloudShadowSource skyCloudShadow;
+    skyCloudShadow.owner = cloudShadowOwner < views.Size() ? &views[cloudShadowOwner] : nullptr;
+    skyCloudShadow.spaces = cloudShadowSpaces;
+    skyCloudShadow.black = &cloudShadowBlack;
+    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+        skyCloudShadow.maps[light] = ownerCloudShadows.maps[light];
+    }
+
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
-                                        skySceneLuts, skySceneLutsReady, sky);
+                                        skySceneLuts, skySceneLutsReady, skyCloudShadow, sky);
         !prepared) {
         return prepared;
     }
@@ -5599,31 +5754,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         sceneColorCopyBlack = black.Value();
         return Result<void>::Success();
     };
-    // 구름 그림자 맵이 없는 광원의 표본 자리(1×1 검정 — 44.5d절 VC4b, 구름을 추적하는 첫 view가
-    // 만든다)다.
-    GraphTexture cloudShadowBlack{};
-    // 구름 그림자 맵 공간(44.5d절 VC4 — UE :1830·1797: family 첫 view의 카메라·frame 번호)을
-    // 프레임에 한 번 정한다. 모든 view가 같은 맵 공간을 쓰고 맵은 view마다 만든다.
-    VolumetricCloudShadowMap cloudShadowSpaces[VolumetricCloudShadowMaxLights];
-    bool cloudShadowPresent[VolumetricCloudShadowMaxLights] = {};
-    for (const RenderViewResult& candidate : views) {
-        if (candidate.volumetricCloudShadow && !candidate.skyLightCapture &&
-            !candidate.reflectionCapture) {
-            for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
-                cloudShadowPresent[light] = candidate.volumetricCloudShadowWanted[light];
-                if (cloudShadowPresent[light]) {
-                    cloudShadowSpaces[light] = VolumetricCloudShadowMapOf(
-                        candidate.volumetricCloudLayer,
-                        candidate.volumetricCloudShadowLights[light],
-                        candidate.volumetricCloudSettings, candidate.view.cameraLocation,
-                        candidate.constants.frameIndexMod8);
-                }
-            }
-
-            break;
-        }
-    }
-
     for (usize order = 0; order < views.Size(); ++order) {
         const usize viewIndex = order < captureViews ? packetViews + order : order - captureViews;
         const RenderViewResult& view = views[viewIndex];
@@ -5656,6 +5786,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         if (viewIndex == 0 && viewZeroCommitted) {
             viewConstantSamples = viewZeroSamples;
+        } else if (viewIndex == cloudShadowOwner && ownerViewCommitted) {
+            // 구름 그림자 맵 주인 view(44.5d절 VC4b5b)의 블록은 sky light 준비 앞에서 채웠다.
+            viewConstantSamples = viewSampleCount(view);
         } else {
             ViewConstants constants = view.constants;
             constants.msaaSampleCount = viewSampleCount(view);
@@ -5716,10 +5849,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
         const bool drawMaterials = materials && pathCooked && deferredSupported;
         // 구름 그림자 맵(44.5d절 VC4 — UE InitVolumetricCloudsForViews: 불투명 조명·볼륨 안개·하늘
-        // LUT 앞)이다. 반사·sky capture view는 VC6까지 만들지 않는다. 결과는 VC4b가 쓴다.
+        // LUT 앞)이다. 반사·sky capture view는 VC6까지 만들지 않는다. 결과는 VC4b가 쓴다. 맵 공간
+        // 주인 view는 sky light 준비 앞에서 만들었다(VC4b5b).
         VolumetricCloudShadowOutputs cloudShadows;
-        if (drawMaterials && !wireframeView && view.volumetricCloudShadow &&
-            !view.skyLightCapture && !view.reflectionCapture && volumetricCloud_.IsOpen()) {
+        if (viewIndex == cloudShadowOwner) {
+            cloudShadows = ownerCloudShadows;
+        } else if (cloudShadowMapsDrawn(view)) {
             auto made = AddVolumetricCloudShadowPasses(
                 device, handles, graph, cache, importedTextures, *parameters, bindings, buffers,
                 retired, view, viewIndex, cloudShadowSpaces, cloudShadowPresent);

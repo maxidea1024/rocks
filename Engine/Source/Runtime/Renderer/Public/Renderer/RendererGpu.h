@@ -1118,10 +1118,21 @@ private:
                                                const RenderHandleTable& handles, RenderGraph& graph,
                                                SceneBuffers& buffers, Array<RenderHandle>& retired,
                                                GraphTexture& out) noexcept;
+    // sky light 실시간 capture가 대기 ray march에 곱할 구름 그림자의 원본이다(44.5d절 VC4b5b — UE
+    // 실시간 capture는 주 view 스냅숏의 맵을 읽는다): 맵 공간 주인 view(없으면 null — 맵 없음)와 그
+    // view가 이번 프레임 만든 맵(없는 광원 null), 맵 공간, 맵 없는 광원 자리의 검정 1×1(처음 쓸 때
+    // 만들어 view들과 함께 쓴다)이다.
+    struct SkyCaptureCloudShadowSource {
+        const RenderViewResult* owner = nullptr;
+        GraphTexture maps[VolumetricCloudShadowMaxLights];
+        const VolumetricCloudShadowMap* spaces = nullptr;
+        GraphTexture* black = nullptr;
+    };
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,
                                  SkyAtmosphereSceneLuts& luts, bool& lutsReady,
+                                 const SkyCaptureCloudShadowSource& cloudShadow,
                                  SkyLightGraphResources& out) noexcept;
     // 시간 분할 실시간 capture의 이번 프레임 일(Full 말고)을 넣고 셰이딩이 읽을 ready cube·
     // irradiance를 준다(43.5e절 BW4 — RendererSkyLightTimeSlice.cpp). 한 바퀴가 끝났으면 먼저
@@ -1485,6 +1496,8 @@ private:
     // 메시 상태 항목이다(없으면 만든다 — 할당 실패면 null).
     MeshState* MeshStateOf(RenderMeshId mesh) noexcept;
     Result<ConstantBlock*> ViewConstantBlock(SceneBuffers& scene, usize index) noexcept;
+    // 장면의 SkyLight 상수 블록(30.2절 RS7a2 — 없으면 만든다)이다. 값은 PrepareSkyLight가 채운다.
+    Result<ConstantBlock*> SkyLightConstantBlock(SceneBuffers& scene) noexcept;
     Result<ConstantBlock*> ShadowConstantBlock(SceneBuffers& scene, usize index) noexcept;
     Result<ConstantBlock*> VoxelMaterialConstantBlock(SceneBuffers& scene, usize index) noexcept;
     // view 상태의 이번 프레임 갱신 brick마다 겹친 행의 BasePass 묶음을 만든다(36.4b절 VC4a).
