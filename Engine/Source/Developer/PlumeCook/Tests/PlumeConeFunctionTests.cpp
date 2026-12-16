@@ -431,9 +431,10 @@ TEST(PlumeCook_ConeSphereAxis) {
 }
 
 // 결정성 모드: Seed가 다르면 무작위 호출 셋의 값이 바뀌고(golden), 기본 Seed 0도 golden이다.
+// Seed마다 따로 컴파일한다(호출 번호가 같고 Seed만 다르다 — 24.41절).
 TEST(PlumeCook_ConeSphereSeeds) {
-    ConeBatch batch;
     for (const int32 seed : {0, 7, -12345}) {
+        ConeBatch batch;
         ConeCase test = ConeUnitCase(ConeDegrees);
         test.random = true;
         test.seed = seed;
@@ -442,7 +443,9 @@ TEST(PlumeCook_ConeSphereSeeds) {
 }
 
 // 무작위 모드 성질(많은 행): 기본 입력(반각 7°, 길이 = Scale), InnerAngle(3° ≤ 각 ≤ 20°),
-// Cone Distribution 0.3(길이 범위), 축 돌리기(단위 축 (0, 0.6, 0.8) 둘레). Tangent ⟂ Normal.
+// Cone Distribution 0.3(길이 범위), 축 돌리기(단위 축 (0, 0.6, 0.8) 둘레), 축 0(Direction And
+// Length Safe fallback이라 (1, 0, 0) 둘레 — PUD99 분해를 golden과 다른 길로 본다). Tangent ⟂
+// Normal.
 TEST(PlumeCook_ConeSphereProperties) {
     ConeProperty basic;
     basic.call.random = true;
@@ -465,6 +468,12 @@ TEST(PlumeCook_ConeSphereProperties) {
     rotated.call.axis = VmVec3{{0.0f, 3.0f, 4.0f}};
     rotated.axis = VmVec3{{0.0f, 0.6f, 0.8f}};
     ConePropertyCheck(rotated);
+
+    ConeProperty fallback = basic;
+    fallback.call.rotation = true;
+    fallback.call.axis = VmVec3{{0.0f, 0.0f, 0.0f}};
+    fallback.axis = ConeUnitX;
+    ConePropertyCheck(fallback);
 }
 
 } // namespace rocks::plume_cook_test
