@@ -100,9 +100,15 @@ public:
                                 Span<const ObjectHandle> dragged) noexcept;
 
     // actor가 level(비면 영구 Level — OutlinerEditTarget::level과 같은 규칙)의 살아 있는
-    // Actor인지다 (Outliner 행과 같은 거름 — 빈 handle·파괴 대기·풀 수 없는 것·다른 레벨은 거짓).
-    // 게임 스레드 전용이다.
+    // Actor인지다 (Outliner 행과 같은 거름 — 빈 handle·파괴 대기·풀 수 없는 것·다른 레벨·
+    // IsHiddenActor는 거짓). 레벨 선택 명령(Select All·Invert 등)·붙이기 후보·참조 에셋도 이것으로
+    // 거른다. 게임 스레드 전용이다.
     static bool IsLevelActor(World& world, ObjectHandle level, ObjectHandle actor) noexcept;
+
+    // 아웃라이너에 보이지 않고 레벨 선택 명령이 고르지 않는 Actor인지다: WorldSettings 형(파생
+    // 포함 — UE ActorEditorUtils::IsActorDisplayable, Docs/Design/WorldSettings 5.3절). 풀 수
+    // 없는 handle은 거짓이다. 게임 스레드 전용이다.
+    static bool IsHiddenActor(World& world, ObjectHandle actor) noexcept;
 
     // Attach To 선택기 후보를 out에 쓴다(36.3절 19 — UE FillActorMenu의 IsAttachableActor).
     // level(비면 영구 Level)의 살아 있는 Actor 가운데 CheckAttach(world, selected, 그 Actor)가

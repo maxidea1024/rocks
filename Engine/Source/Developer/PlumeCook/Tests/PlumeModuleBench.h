@@ -365,7 +365,7 @@ struct BenchCompile {
     // 요청을 그대로 컴파일한다(해석기는 요청 scripts — 시험 시스템 문서가 SystemDoc이 아닐 때).
     BenchCompile(ModuleBench& bench, const PlumeSystemCompileRequest& request,
                  Span<const PlumeCompileConstant> values = {}) noexcept
-        : bytes(bench.env.allocator), messages(bench.env.allocator) {
+        : bytes(bench.env.allocator), messages(bench.env.allocator), subjects(bench.env.allocator) {
         // 컴파일·형식 쓰기·값 입히기·읽기는 시험 대상이다 — 실패는 CHECK로 그 시험의 실패가 되고
         // succeeded가 거짓으로 끝난다(시험은 REQUIRE(succeeded)로 멈춘다).
         auto compiled = CompilePlumeSystem(request);
@@ -375,12 +375,13 @@ struct BenchCompile {
         }
 
         succeeded = compiled.Value().succeeded;
-        // 메시지는 원인 진단을 위해 stderr에도 남긴다(시험은 code만 비교한다).
+        // 시험은 code만 비교하고, subject는 깨끗해야 할 컴파일이 깨끗하지 않을 때 원인 진단에 쓴다
+        // (PrintMessages).
         for (const PlumeCompileMessage& message : compiled.Value().messages) {
-            fprintf(stderr, "bench message %u \"%.*s\"\n", static_cast<uint32>(message.code),
-                    static_cast<int>(message.subject.View().ByteCount()),
-                    message.subject.View().Data());
-            plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
+            String subject(bench.env.allocator);
+            plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
+                                          messages.TryPushBack(message.code).IsOk() &&
+                                          subjects.TryPushBack(Move(subject)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -405,7 +406,10 @@ struct BenchCompile {
         }
 
         for (const PlumeCompileMessage& message : applied) {
-            plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
+            String subject(bench.env.allocator);
+            plume_compiler_test::Need(subject.TryAssign(message.subject.View()).IsOk() &&
+                                          messages.TryPushBack(message.code).IsOk() &&
+                                          subjects.TryPushBack(Move(subject)).IsOk(),
                                       "bench messages failed");
         }
 
@@ -434,9 +438,20 @@ struct BenchCompile {
         return false;
     }
 
+    // 메시지마다 code와 subject를 stderr에 찍는다(깨끗해야 할 컴파일이 실패한 원인 진단용).
+    void PrintMessages() const noexcept {
+        for (usize index = 0; index < messages.Size(); ++index) {
+            const StringView subject = subjects[index].View();
+            fprintf(stderr, "bench message %u \"%.*s\"\n", static_cast<uint32>(messages[index]),
+                    static_cast<int>(subject.ByteCount()), subject.Data());
+        }
+    }
+
     bool succeeded = false;
     Array<uint8> bytes;
     Array<PlumeCompileMessageCode> messages;
+    // messages와 같은 차례의 subject다.
+    Array<String> subjects;
     PlumeCompiledSystemData data;
 };
 

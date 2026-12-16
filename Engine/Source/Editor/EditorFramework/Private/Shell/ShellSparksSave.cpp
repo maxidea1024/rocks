@@ -1,6 +1,9 @@
 #include "ShellSparksSave.h"
 
+#include "ShellSparksMessageLog.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
@@ -13,6 +16,7 @@
 #include <Platform/Fatal.h>
 #include <Platform/File.h>
 #include <Progress/ProgressHub.h>
+#include <UiFramework/Notifications/NotificationInfo.h>
 
 namespace rocks::editor {
 
@@ -77,6 +81,22 @@ constexpr TextLiteral SparksCompileWritingCountText =
     Loc("Shell.Sparks.CompileWritingCount", "Writing {Done}/{Total}");
 constexpr TextLiteral SparksCompileErrorsText =
     Loc("Shell.Sparks.CompileErrors", "Errors: {Count}");
+// 은퇴 결과 글이다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.127절 d4-D4).
+constexpr TextLiteral SparksRetiredOneText = Loc("Shell.Sparks.RetiredOne", "Stable ID retired");
+constexpr TextLiteral SparksRetiredManyText =
+    Loc("Shell.Sparks.RetiredMany", "{Count} stable IDs retired");
+constexpr TextLiteral SparksRetiredCompileFailedText =
+    Loc("Shell.Sparks.RetiredCompileFailed", "Stable IDs retired — compile failed");
+constexpr TextLiteral SparksRetiredCompileCancelledText =
+    Loc("Shell.Sparks.RetiredCompileCancelled", "Stable IDs retired — the compile was cancelled");
+constexpr TextLiteral SparksNotRetiredText =
+    Loc("Shell.Sparks.NotRetired", "Stable IDs not retired: {Reason}");
+// 대기한 은퇴를 저장 compile이 꺼져 버릴 때의 사유다(d4 리뷰 S2).
+constexpr TextLiteral SparksRetireOffText =
+    Loc("Shell.Sparks.RetireDroppedOff", "Sparks compiles were turned off");
+// 도구가 사유 없이 은퇴를 보고하지 않았을 때의 사유다(출력 없이 0으로 끝남 등).
+constexpr TextLiteral SparksRetireUnreportedText =
+    Loc("Shell.Sparks.RetireUnreported", "the compile did not report the retired IDs");
 
 SparksSaveMark StrongerSparksSaveMark(SparksSaveMark left, SparksSaveMark right) noexcept {
     return static_cast<uint8>(left) >= static_cast<uint8>(right) ? left : right;
@@ -88,6 +108,21 @@ struct SparksSaveVisit {
     double nowSeconds = 0.0;
 };
 
+// 종료 때 끝난 은퇴 compile의 결과 이름이다(Output Log용).
+StringView SparksRetireShutdownName(bool retired, ProjectRebuildState state) noexcept {
+    if (!retired) {
+        return state == ProjectRebuildState::Cancelled ? "not retired, the compile was cancelled"
+                                                       : "not retired";
+    }
+
+    if (state == ProjectRebuildState::Succeeded) {
+        return "retired";
+    }
+
+    return state == ProjectRebuildState::Cancelled ? "retired, the compile was cancelled"
+                                                   : "retired, the compile failed";
+}
+
 } // namespace
 
 ShellSparksSave::ShellSparksSave(Allocator& allocator, ProjectBuildProcess& process,
@@ -95,10 +130,18 @@ ShellSparksSave::ShellSparksSave(Allocator& allocator, ProjectBuildProcess& proc
                                  ErrorCode toolProblem) noexcept
     : allocator_(allocator), scripts_(scripts), tool_(tool), sdkRoot_(sdkRoot),
       toolProblem_(toolProblem), compile_(process), output_(allocator), diagnostics_(allocator),
-      sourceFolders_(allocator), scanFolders_(allocator) {
+      sourceFolders_(allocator), scanFolders_(allocator), retirePending_(allocator),
+      retireRunning_(allocator), retireViews_(allocator) {
 }
 
 ShellSparksSave::~ShellSparksSave() noexcept {
+    closing_ = true;
+    if (!retirePending_.IsEmpty()) {
+        Log::Info(LogSparksSave,
+                  "The pending stable ID retirement is dropped because the shell is closing");
+        retirePending_.Clear();
+    }
+
     // 도는 compile은 정상 취소로 멈추고 끝을 기다린다(32.122절 M1 — 도구를 죽이면 잠금 파일이
     // 남는다). 상한 안에 끝나지 않으면 process 소멸이 자손까지 끝낸다.
     if (compile_.State() == ProjectRebuildState::Running) {
@@ -427,15 +470,29 @@ void ShellSparksSave::OnFinished(const ProjectRebuild& rebuild) noexcept {
         diagnostics_.MarkIncomplete();
     }
 
-    // 취소했거나 build result 없이 실패한 끝(인자 오류·러너 예외·도구 충돌)은 앞 목록을 둔다.
-    // 성공했는데 result가 없으면(패키지 없음 — 도구를 돌지 않았다) 빈 목록을 확정한다(32.121절 N1).
-    if (cancelled || (!output_.SawBuildResult() && !succeeded)) {
-        diagnostics_.Abandon();
-    } else {
-        diagnostics_.Commit();
+    RetireResult retire = RetireResult::None;
+    if (!retireRunning_.IsEmpty()) {
+        retire = output_.RetireSucceeded(retireRunning_.Size()) ? RetireResult::Retired
+                                                                : RetireResult::NotRetired;
     }
 
-    FinishProgress(rebuild);
+    // 취소했거나 build result 없이 실패한 끝(인자 오류·러너 예외·도구 충돌)은 앞 목록을 둔다.
+    // 성공했는데 result가 없으면(패키지 없음 — 도구를 돌지 않았다) 빈 목록을 확정한다(32.121절 N1).
+    // 은퇴하지 못한 compile은 성공으로 끝나도 실패라 앞 목록을 둔다(d4 리뷰 S1).
+    const bool failedEnd = !succeeded || retire == RetireResult::NotRetired;
+    if (cancelled || (!output_.SawBuildResult() && failedEnd)) {
+        diagnostics_.Abandon();
+        lastCommitted_ = false;
+    } else {
+        diagnostics_.Commit();
+        lastCommitted_ = true;
+    }
+
+    const bool tracked = task_.IsValid();
+    FinishProgress(rebuild, retire);
+    NotifyRetire(rebuild, retire, tracked);
+    retireViews_.Clear();
+    retireRunning_.Clear();
 }
 
 void ShellSparksSave::BeginProgress() noexcept {
@@ -497,30 +554,20 @@ void ShellSparksSave::SetProgressStage(const SparksCompileProgress& progress) no
     }
 }
 
-void ShellSparksSave::FinishProgress(const ProjectRebuild& rebuild) noexcept {
+void ShellSparksSave::FinishProgress(const ProjectRebuild& rebuild, RetireResult retire) noexcept {
     if (!task_.IsValid()) {
         return;
     }
 
+    // 은퇴하지 못한 compile은 도구가 성공으로 끝나도 실패다(d4-D4 — 요청한 일을 하지 못했다).
+    const ProjectRebuildState state = rebuild.State();
     Result<void> finished = Result<void>::Success();
-    switch (rebuild.State()) {
-    case ProjectRebuildState::Succeeded:
-        finished = task_.Finish(ProgressOutcome::Succeeded);
-        break;
-    case ProjectRebuildState::Cancelled:
+    if (state == ProjectRebuildState::Cancelled) {
         finished = task_.Finish(ProgressOutcome::Cancelled);
-        break;
-    default: {
-        // 사유: build result의 진단 수, 마지막 error log, 마지막 해석하지 못한 줄, 실행 실패 글 순.
-        const Text detail =
-            output_.SawBuildResult() && output_.BuildDiagnostics() > 0
-                ? Text::Format(SparksCompileErrorsText, {{"Count", output_.BuildDiagnostics()}})
-                : Text::FromValue(!output_.LastErrorLog().IsEmpty()  ? output_.LastErrorLog()
-                                  : !output_.LastProblem().IsEmpty() ? output_.LastProblem()
-                                                                     : rebuild.FailureText());
-        finished = task_.Finish(ProgressOutcome::Failed, detail);
-        break;
-    }
+    } else if (state == ProjectRebuildState::Succeeded && retire != RetireResult::NotRetired) {
+        finished = task_.Finish(ProgressOutcome::Succeeded);
+    } else {
+        finished = task_.Finish(ProgressOutcome::Failed, FailureDetail(rebuild, retire));
     }
 
     if (!finished) {
@@ -529,6 +576,145 @@ void ShellSparksSave::FinishProgress(const ProjectRebuild& rebuild) noexcept {
     }
 
     task_ = ProgressTaskHandle();
+}
+
+Text ShellSparksSave::FailureDetail(const ProjectRebuild& rebuild,
+                                    RetireResult retire) const noexcept {
+    if (retire == RetireResult::Retired) {
+        return Text(SparksRetiredCompileFailedText);
+    }
+
+    // 사유: build result의 진단 수, 마지막 error log, 마지막 해석하지 못한 줄, 실행 실패 글 순.
+    const StringView cause = !output_.LastErrorLog().IsEmpty()  ? output_.LastErrorLog()
+                             : !output_.LastProblem().IsEmpty() ? output_.LastProblem()
+                                                                : rebuild.FailureText();
+    if (retire == RetireResult::NotRetired) {
+        return Text::Format(SparksNotRetiredText,
+                            {{"Reason", cause.IsEmpty() ? Text(SparksRetireUnreportedText)
+                                                        : Text::FromValue(cause)}});
+    }
+
+    return output_.SawBuildResult() && output_.BuildDiagnostics() > 0
+               ? Text::Format(SparksCompileErrorsText, {{"Count", output_.BuildDiagnostics()}})
+               : Text::FromValue(cause);
+}
+
+void ShellSparksSave::NotifyRetire(const ProjectRebuild& rebuild, RetireResult retire,
+                                   bool tracked) noexcept {
+    const ProjectRebuildState state = rebuild.State();
+    if (retire == RetireResult::None) {
+        return;
+    }
+
+    // 종료 중에는 알림 서비스가 먼저 풀린다(결과만 남긴다 — d4 리뷰 N1).
+    if (closing_ && notifications_ == nullptr) {
+        Log::Info(LogSparksSave, "The stable ID retirement ended at shutdown: {Result}",
+                  SparksRetireShutdownName(retire == RetireResult::Retired, state));
+        return;
+    }
+
+    if (retire == RetireResult::Retired && state == ProjectRebuildState::Succeeded) {
+        const usize count = retireRunning_.Size();
+        PostRetireNotice(count == 1 ? Text(SparksRetiredOneText)
+                                    : Text::Format(SparksRetiredManyText,
+                                                   {{"Count", static_cast<uint32>(count)}}),
+                         Text(), false, false);
+        return;
+    }
+
+    if (state == ProjectRebuildState::Cancelled) {
+        if (retire == RetireResult::Retired) {
+            PostRetireNotice(Text(SparksRetiredCompileCancelledText), Text(), false, false);
+        } else {
+            Log::Info(LogSparksSave,
+                      "The stable ID retirement was cancelled before it was written");
+        }
+
+        return;
+    }
+
+    // 실패는 진행 실패 알림 하나다(d3-D3 링크 규칙). 진행 작업이 없을 때만 직접 알린다.
+    if (!tracked) {
+        PostRetireNotice(Text(SparksCompileProgressTitle), FailureDetail(rebuild, retire), true,
+                         lastCommitted_ && !diagnostics_.Diagnostics().IsEmpty());
+    }
+}
+
+void ShellSparksSave::PostRetireNotice(Text&& text, Text&& detail, bool failed,
+                                       bool messageLog) noexcept {
+    if (notifications_ == nullptr) {
+        if (!noticeWarned_) {
+            noticeWarned_ = true;
+            Log::Warning(LogSparksSave, "The stable ID retirement result has no notification "
+                                        "service; see the Output Log");
+        }
+
+        return;
+    }
+
+    ui::NotificationInfo info(allocator_);
+    info.text = Move(text);
+    info.subText = Move(detail);
+    if (failed) {
+        info.defaultState = ui::NotificationCompletionState::Fail;
+        // 진단 목록이 있는 실패는 Message Log를, 그 밖은 Output Log를 연다(링크는 하나 — d3-D3).
+        if (!messageLog || !notifications_->AddShowMessageLogLink(info, SparksMessageLogId)) {
+            (void)notifications_->AddShowLogLink(info);
+        }
+    } else {
+        info.defaultState = ui::NotificationCompletionState::Success;
+    }
+
+    // 원인은 Add가 Warning으로 남긴다(STD93).
+    (void)notifications_->Add(Move(info));
+}
+
+Result<void> ShellSparksSave::RequestRetire(Span<const StringView> entries) noexcept {
+    if (!enabled_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (IsRetiring()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (entries.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (entries.Size() > MaxRetireIdsPerCompile) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    for (const StringView entry : entries) {
+        if (entry.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (entry.ByteCount() > MaxRetireIdBytes) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+    }
+
+    for (const StringView entry : entries) {
+        String copy(allocator_);
+        auto kept = copy.TryAssign(entry);
+        if (kept) {
+            kept = retirePending_.TryPushBack(Move(copy));
+        }
+
+        if (!kept) {
+            retirePending_.Clear();
+            return kept;
+        }
+    }
+
+    Log::Info(LogSparksSave, "Retiring {Count} stable IDs with the next Sparks compile",
+              entries.Size());
+    // 명령과 같다(c2-D3): 변경 표시가 멈춤을 풀고, 쉬고 있으면 지금 돈다.
+    Mark(SparksSaveMark::Change, lastNow_);
+    CompileNow();
+    return Result<void>::Success();
 }
 
 void ShellSparksSave::PollWatch(double nowSeconds) noexcept {
@@ -642,6 +828,27 @@ void ShellSparksSave::Settle() noexcept {
 }
 
 void ShellSparksSave::StartCompile() noexcept {
+    // 대기한 은퇴는 이 compile이 가져간다(d4-D3). 칸은 항목 수만큼 미리 잡아 두었다.
+    retireViews_.Clear();
+    retireRunning_ = Move(retirePending_);
+    retirePending_ = Array<String>(allocator_);
+    if (auto reserved = retireViews_.TryReserve(retireRunning_.Size()); !reserved) {
+        Log::Warning(LogSparksSave, "The stable IDs could not be prepared for retiring ({Error})",
+                     ErrorCodeName(reserved.Error()));
+        // 이 compile은 보통 compile로 돈다. 사용자가 확인한 은퇴는 실패로 알린다(d4 리뷰 S2).
+        PostRetireNotice(
+            Text(SparksCompileProgressTitle),
+            Text::Format(
+                SparksNotRetiredText,
+                {{"Reason", Text::FromValue(StringView(ErrorCodeName(reserved.Error())))}}),
+            true, false);
+        retireRunning_.Clear();
+    }
+
+    for (const String& entry : retireRunning_) {
+        (void)retireViews_.TryPushBack(entry.View());
+    }
+
     const ProjectRebuildRequest request{.tool = tool_,
                                         .sdkRoot = sdkRoot_,
                                         .projectDirectory = scripts_.projectDirectory,
@@ -649,7 +856,8 @@ void ShellSparksSave::StartCompile() noexcept {
                                         .configuration = scripts_.configuration,
                                         .command = ProjectToolCommand::Sparks,
                                         .log = &LogSparksSave,
-                                        .structuredOutput = true};
+                                        .structuredOutput = true,
+                                        .retireIds = retireViews_.View()};
     if (auto started = compile_.Start(request); !started) {
         // 도구를 시작하지 못한 까닭(Failed)은 ProjectRebuild가 남겼다. 입력이 칸을 넘는 등 그 앞의
         // 거부는 여기서 남긴다. 다음 저장이 다시 돈다.
@@ -666,17 +874,41 @@ void ShellSparksSave::StartCompile() noexcept {
 
         ++compileCount_;
         lastResult_ = ProjectRebuildState::Failed;
+        lastCommitted_ = false;
+        // 시작하지 못한 은퇴는 버리고 알린다(진행 작업이 없다 — d4-D3).
+        if (!retireRunning_.IsEmpty()) {
+            PostRetireNotice(
+                Text(SparksCompileProgressTitle),
+                Text::Format(SparksNotRetiredText,
+                             {{"Reason", Text::FromValue(StringView(ErrorCodeName(error)))}}),
+                true, false);
+            retireViews_.Clear();
+            retireRunning_.Clear();
+        }
+
         return;
     }
 
     output_.BeginCompile();
     diagnostics_.BeginCompile();
+    lastCommitted_ = false;
     diagnosticLines_ = 0;
     cancelHandled_ = false;
     BeginProgress();
 }
 
 void ShellSparksSave::Disable(SparksSaveOffReason reason) noexcept {
+    if (!retirePending_.IsEmpty()) {
+        Log::Warning(LogSparksSave,
+                     "The pending stable ID retirement is dropped because Sparks compiles are off");
+        retirePending_.Clear();
+        // 사용자가 확인한 은퇴가 조용히 사라지지 않게 실패로 알린다(d4 리뷰 S2).
+        PostRetireNotice(
+            Text(SparksCompileProgressTitle),
+            Text::Format(SparksNotRetiredText, {{"Reason", Text(SparksRetireOffText)}}), true,
+            false);
+    }
+
     enabled_ = false;
     offReason_ = reason;
     suspended_ = false;

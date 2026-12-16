@@ -127,7 +127,7 @@ int Usage() noexcept {
                     "--audio-tone [--seconds N] | --microphone [--seconds N] | "
                     "--engine [--window] [--frames N] "
                     "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
-                    "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] "
+                    "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] [--hud] "
                     "[--preview-mesh <asset-id>] "
                     "[--preview-placement x y z pitch yaw roll scale] "
                     "[--capture <png> [--capture-frame N | --capture-after-supply K]] "
@@ -272,6 +272,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.noSplash = true;
         } else if (Is(argument, "--ignore-input")) {
             options.ignoreInput = true;
+        } else if (Is(argument, "--hud")) {
+            options.hud = true;
         } else if (Is(argument, "--fixed-frame-delta")) {
             options.fixedFrameDelta = true;
         } else if (Is(argument, "--showcase-tour")) {
@@ -421,6 +423,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
          options.showcase != sandbox::SandboxShowcase::Materials ||
          options.capturePath == nullptr || options.captureFrame != 0 || !options.window ||
          !framesGiven)) {
+        return Usage();
+    }
+
+    // 게임 HUD는 창 렌더 경로가 있는 엔진 실행에서만 쓴다(UiToolkit 51.5절).
+    if (options.hud && (!engine || !options.window || !options.render)) {
         return Usage();
     }
 

@@ -273,6 +273,11 @@ public:
     // UWorld::GetGravityZ).
     virtual double GravityZ() const noexcept = 0;
 
+    // 최대 물리 delta(초)다(PhysicsSettings::maxPhysicsDeltaTime — UE UPhysicsSettings::
+    // MaxPhysicsDeltaTime, 기본 1/30). 천 문맥이 delta를 자르고 hitch teleport를 판정할 때
+    // 읽는다(Docs/Design/ClothSimulation 13.3.2절).
+    virtual float MaxPhysicsDeltaTime() const noexcept = 0;
+
     // start → end line trace다(4.4·4.5절, 7.1.7절). 끝점은 유한하고 길이가 0이 아니어야
     // 한다(World가 거른다). filter.kind는 Channel·ObjectTypes다(Profile은 World가 풀어 넘긴다).
     // mode가 Test면 결과를 쓰지 않고, First면 가장 가까운 막는 hit를 first에, All이면 all

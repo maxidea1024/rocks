@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/SlotArray.h>
@@ -9,6 +10,7 @@
 #include <Core/Math/Transform.h>
 #include <Object/ObjectHandle.h>
 #include <Object/ObjectRegistryOptions.h>
+#include <World/ActorRegeneration.h>
 
 // World 구현 파일들이 함께 쓰는 내부 helper다(공개 API 아님). 시험은
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
@@ -119,5 +121,21 @@ struct ActorBatch {
     // RecordActorBatch가 만든 Actor 레코드 자리다(되돌리기).
     Array<SlotHandle> createdSlots;
 };
+
+#if ROCKS_WITH_EDITOR_DATA
+// object 하나의 옮길 엔진 필드(기본값과 다른 것)를 분리한다 — 재생성과 같은 규칙(ScriptRuntime
+// 32.52절 c5b-D3). WorldSettings 클래스 교체 수리도 쓴다(Docs/Design/WorldSettings 2.5절 4).
+// 분리할 수 없는 필드는 unrecorded로 센다.
+Result<void> CaptureCarriedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle object, Array<ActorRegenerationFields>& out,
+                                  uint32& unrecorded, StringView world) noexcept;
+
+// 분리한 필드를 remap한 새 객체의 같은 FieldId·같은 모양 필드에 쓴다(c5b-D2). 맞는 필드가 없으면
+// dropped, 쓰기 실패는 lost로 센다(Error 로그).
+void AssignCarriedFields(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         Array<ActorRegenerationFields>& fields, ActorRegenerationRemap remap,
+                         void* user, ActorRegenerationFieldOutcome& outcome,
+                         StringView world) noexcept;
+#endif
 
 } // namespace rocks::detail

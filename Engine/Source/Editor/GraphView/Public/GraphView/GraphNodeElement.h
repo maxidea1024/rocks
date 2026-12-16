@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <GraphView/GraphAdvancedArrowState.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -64,6 +65,28 @@ public:
 
     bool Selected() const noexcept {
         return selected_;
+    }
+
+    // hover 테두리를 켠다(Docs/Design/NodeGraph 11.4.10절 — 노드는 포인터를 받지 않으므로 캔버스가
+    // capture 없는 이동의 적중으로 정한다). 선택 테두리가 있으면 그것만 그린다. 같으면 아무것도
+    // 하지 않는다.
+    void SetHovered(bool hovered) noexcept;
+
+    // 캔버스가 건 hover 상태다(선택 중이어도 참일 수 있다 — 그때 테두리는 선택 테두리만).
+    bool Hovered() const noexcept {
+        return hovered_;
+    }
+
+    // 고급 화살표 줄 단추 바탕을 정한다(11.4.11절 ME0c — 캔버스가 hover·누름으로 정한다). 화살표
+    // 줄이 없으면 바탕을 그리지 않는다. 내용을 다시 채우면(SetContent) Normal로 돌아간다. 같으면
+    // 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   element->SetAdvancedArrowState(GraphAdvancedArrowState::Hovered);
+    void SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept;
+
+    GraphAdvancedArrowState AdvancedArrowState() const noexcept {
+        return arrowState_;
     }
 
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
@@ -133,9 +156,10 @@ private:
     // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
     bool IssueIsWarning() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
+    // 핀 그림 아이콘 하나를 그림 상자에 핀 색으로 그린다(dimmed는 연결 drag의 이을 수 없는 핀).
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
-                          nodegraph::PinDirection direction, bool dimmed) const noexcept;
+                          bool dimmed) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -145,6 +169,8 @@ private:
     GraphNodeStyle style_;
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
+    bool hovered_ = false;
+    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
     uint64 fillRevision_ = 0;

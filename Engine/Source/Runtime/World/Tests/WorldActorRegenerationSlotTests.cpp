@@ -145,12 +145,15 @@ struct SlotWorld {
     }
 
     // 영속 Level의 actors(spawned면 spawnedActors) 순서대로 Entity Guid를 out에 담는다(실패면 0).
+    // 영속 Level의 WorldSettings(Docs/Design/WorldSettings 2.4절 — 늘 0번)는 시험 Actor가 아니라
+    // 뺀다.
     usize ListEntities(bool spawned, Guid* out) noexcept {
         usize count = 0;
+        const ObjectHandle settings = world->LevelWorldSettings(world->PersistentLevel());
         auto read = world->With<Level>(world->PersistentLevel(), [&](Level& level) noexcept {
             const Span<const ObjectHandle> list = spawned ? level.SpawnedActors() : level.Actors();
             for (const ObjectHandle actor : list) {
-                if (count < MaxSlotActors) {
+                if (actor != settings && count < MaxSlotActors) {
                     out[count++] = world->GetEntityId(actor);
                 }
             }

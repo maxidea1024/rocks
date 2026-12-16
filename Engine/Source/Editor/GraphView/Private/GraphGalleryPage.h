@@ -36,9 +36,9 @@ public:
     GraphGalleryPage(const GraphGalleryPage&) = delete;
     GraphGalleryPage& operator=(const GraphGalleryPage&) = delete;
 
-    // 표본을 세우고 캔버스를 붙인다. 캔버스에 표본 조각 JSON 문맥(SetClipboard)과 commands의 Generic
-    // 셋 명령 목록(SetCommands — 11.4.8절 NG5f1)을 준다. commands가 null이거나 Generic 셋이 없으면
-    // Warning이고 편집 키 없이 돈다(셸 밖 시험). commands는 쪽보다 오래 산다. 한 번만
+    // 표본을 세우고 캔버스를 붙인다. 캔버스에 표본 조각 JSON 문맥(SetClipboard)과 commands의
+    // Generic 셋 명령 목록(SetCommands — 11.4.8절 NG5f1)을 준다. commands가 null이거나 Generic 셋이
+    // 없으면 Warning이고 편집 키 없이 돈다(셸 밖 시험). commands는 쪽보다 오래 산다. 한 번만
     // 부른다(AlreadyExists). 오류: 셰이퍼 없음 NotReady, 표본·캔버스·명령 목록 오류, 할당 실패.
     Result<void> Initialize(const EditorCommands* commands) noexcept;
 
@@ -78,6 +78,9 @@ private:
     float ToolbarHeight() const noexcept;
     // 표본 모델 문서의 노드 수다(모든 그래프 — 읽기 실패는 0).
     usize ModelNodeCount() const noexcept;
+    // 고급 핀 화살표 줄을 실제 포인터 사건으로 확인한다(11.4.11절 ME0c — 펼침·undo 하나·캡처·
+    // 되돌림). 창(Application)이 없으면 거짓이다.
+    bool CheckAdvancedArrow(const PanelSelfCheckContext& context) noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

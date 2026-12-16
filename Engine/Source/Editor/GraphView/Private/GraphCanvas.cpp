@@ -595,7 +595,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
     auto painted = list.TryAddBrush(geometry.MakeChild(geometry.size, {}, {}, {}), SolidBrush(),
-                                    list.Theme().Get(style_.background), layer);
+                                    style_.background, layer);
     if (!painted || !style_.showGrid) {
         return painted;
     }
@@ -674,13 +674,27 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             const GraphHit hit = HitTestGraph(*local);
             Optional<GraphPinRef> pin;
             Optional<nodegraph::GraphEdge> wire;
+            Optional<Guid> node;
             if (hit.kind == GraphHitKind::Pin) {
                 pin = GraphPinRef{hit.node, hit.pin, hit.direction};
+                node = hit.node;
+            } else if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::AdvancedArrow) {
+                node = hit.node;
             } else if (hit.kind == GraphHitKind::Wire) {
                 wire = hit.edge;
             }
 
             SetHover(pin, wire);
+            SetHoverNode(node);
+            // 화살표 줄 단추 바탕이다(11.4.11절 ME0c — 바꿀 수 있을 때만). 누르는 중의 바탕은
+            // 누른 포인터의 이동만 바꾼다(다른 포인터 hover가 지우지 않게).
+            if (leftGesture_ != LeftGesture::ArrowPress) {
+                const bool arrow = hit.kind == GraphHitKind::AdvancedArrow;
+                SetArrowLook(arrow ? Optional<Guid>(hit.node) : Optional<Guid>(),
+                             arrow ? GraphAdvancedArrowState::Hovered
+                                   : GraphAdvancedArrowState::Normal);
+            }
+
             break;
         }
 
@@ -712,7 +726,12 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             // 움직이지 않은 오른쪽 클릭은 문맥 메뉴다(UE SGraphPanel dead zone). 노드·핀이면 그
             // 노드가 선택에 없을 때 그 노드 하나로 바꾼다. 처리기가 있으면 그것, 없으면 핀 메뉴·
             // 노드 메뉴·노드 생성 메뉴다(11.4.7절 GD-V58–GD-V60).
-            const GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
+            GraphHit hit = HitTestGraph(view_.GraphToPanel(panGraphPoint_));
+            // 고급 핀 화살표 줄은 노드 메뉴다(11.4.11절 ME0c).
+            if (hit.kind == GraphHitKind::AdvancedArrow) {
+                hit.kind = GraphHitKind::Node;
+            }
+
             const GraphPinRef pin{hit.node, hit.pin, hit.direction};
             if (hit.kind == GraphHitKind::Node || hit.kind == GraphHitKind::Pin) {
                 SelectForContextMenu(hit.node);
@@ -779,6 +798,12 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
     SetHover({}, {});
+    SetHoverNode({});
+    // 누르는 중이 아니면 화살표 줄 바탕도 지운다(누르는 중은 capture가 사건을 받는다).
+    if (leftGesture_ != LeftGesture::ArrowPress) {
+        SetArrowLook({}, GraphAdvancedArrowState::Normal);
+    }
+
     Element::OnMouseLeave(user);
 }
 
@@ -1107,6 +1132,12 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
                     return hit;
                 }
             }
+
+            // 고급 핀 화살표 줄이다(11.4.11절 ME0c — 핀처럼 Medium 상세 이상).
+            if (layout.hasAdvancedArrow && BoxContains(layout.advancedArrow, local)) {
+                hit.kind = GraphHitKind::AdvancedArrow;
+                return hit;
+            }
         }
 
         hit.kind = GraphHitKind::Node;
@@ -1406,6 +1437,13 @@ void GraphCanvas::ClearNodes() noexcept {
     nodes_.Clear();
     nodesGraph_ = Guid{};
     SetHover({}, {});
+    hoveredNode_.Reset();
+    // 화살표 줄 바탕 기억도 지운다. 누르는 중이면 남겨 다시 만든 Element에
+    // 되건다(RestoreArrowLook).
+    if (leftGesture_ != LeftGesture::ArrowPress) {
+        arrowNode_.Reset();
+        arrowState_ = GraphAdvancedArrowState::Normal;
+    }
 }
 
 usize GraphCanvas::LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept {
@@ -1552,6 +1590,7 @@ Result<void> GraphCanvas::RebuildNodes(const GraphViewRead& read,
     }
 
     UpdateWireLooks();
+    RestoreArrowLook();
     return Result<void>::Success();
 }
 
@@ -1734,6 +1773,37 @@ void GraphCanvas::ValidateHover() noexcept {
 
     // 남은 핀의 연결 여부가 바뀌었을 수 있어 강조 대상도 다시 정한다.
     SetHover(pin, wire);
+    // 다시 만든 노드 Element에도 hover 테두리를 맞춘다(노드가 사라졌으면 지운다).
+    const Optional<Guid> node = hoveredNode_;
+    hoveredNode_.Reset();
+    SetHoverNode(node);
+    RestoreArrowLook();
+}
+
+void GraphCanvas::SetHoverNode(const Optional<Guid>& node) noexcept {
+    if (node == hoveredNode_) {
+        return;
+    }
+
+    if (hoveredNode_) {
+        if (NodeEntry* entry = nodes_.Find(*hoveredNode_);
+            entry != nullptr && entry->element.Get() != nullptr) {
+            entry->element->SetHovered(false);
+        }
+    }
+
+    hoveredNode_ = node;
+    if (!hoveredNode_) {
+        return;
+    }
+
+    NodeEntry* entry = nodes_.Find(*hoveredNode_);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        hoveredNode_.Reset();
+        return;
+    }
+
+    entry->element->SetHovered(true);
 }
 
 Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,

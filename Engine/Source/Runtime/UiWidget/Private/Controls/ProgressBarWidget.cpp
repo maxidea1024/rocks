@@ -19,6 +19,12 @@ Result<SharedPtr<Element>> ProgressBarWidget::BuildElement(ObjectRegistry& objec
         initialized = made.Value()->SetBorderPadding(borderPadding_);
     }
 
+    if (initialized && widgetStyle_) {
+        auto style = ToProgressBarStyle(*widgetStyle_);
+        initialized =
+            style ? made.Value()->SetStyle(style.Value()) : Result<void>::Failure(style.Error());
+    }
+
     if (initialized && customFill_) {
         initialized = made.Value()->SetFillBrush(fillBrush_);
     }
@@ -63,6 +69,26 @@ Result<void> ProgressBarWidget::SetFillBrush(const Brush& brush) noexcept {
     fillBrush_ = brush;
     customFill_ = true;
     return bar_ ? bar_->SetFillBrush(brush) : Result<void>::Success();
+}
+
+Result<void> ProgressBarWidget::SetWidgetStyle(const WidgetProgressBarStyle& style) noexcept {
+    auto converted = ToProgressBarStyle(style);
+    if (!converted) {
+        return Result<void>::Failure(converted.Error());
+    }
+
+    if (bar_) {
+        if (auto applied = bar_->SetStyle(converted.Value()); !applied) {
+            return applied;
+        }
+    }
+
+    widgetStyle_ = style;
+    return Result<void>::Success();
+}
+
+const Optional<WidgetProgressBarStyle>& ProgressBarWidget::GetWidgetStyle() const noexcept {
+    return widgetStyle_;
 }
 
 Result<void> ProgressBarWidget::SetFillColor(LinearColor color) noexcept {
@@ -120,6 +146,10 @@ bool ProgressBarWidget::IsMarquee() const noexcept {
 
 float ProgressBarWidget::Value() const noexcept {
     return value_;
+}
+
+LinearColor ProgressBarWidget::FillColor() const noexcept {
+    return fillColor_;
 }
 
 Result<void> ProgressBarWidget::SetValue(float value) noexcept {

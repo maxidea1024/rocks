@@ -15,7 +15,12 @@
 #include <Progress/ProgressScope.h>
 #include <Tags/NativeTag.h>
 #include <Tags/TagDictionaryBuilder.h>
+#include <Object/ClassRef.h>
 #include <World/DiagnosticText.h>
+#include <World/WorldClassesSettings.generated.h>
+#include <World/WorldClassesSettings.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <World/WorldLog.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
@@ -47,7 +52,8 @@ constexpr uint32 ShutdownWorkCompleted = 2;
 
 // 초기화 단계다(Docs/Design/LoggingSystem.ko.md 13절). 실패 로그의 {Stage}와 단계마다 거는 "Stage"
 // 로그 문맥이 이 표에서 온다. 단계를 더할 때는(예: GC 영구 창 닫기 PermanentRegion — Subsystems
-// 바로 뒤) 열거자와 InitStageNames의 같은 자리에 함께 넣는다.
+// 바로 뒤, 프로젝트 World 클래스 해석 WorldClasses — 그 뒤) 열거자와 InitStageNames의 같은 자리에
+// 함께 넣는다.
 enum class InitStage : uint8 {
     TypeRegistry,
     ModuleRegistration,
@@ -56,6 +62,7 @@ enum class InitStage : uint8 {
     GcScheduler,
     Subsystems,
     PermanentRegion,
+    WorldClasses,
     ClientStart,
     PostEngineInit,
     ClientReady,
@@ -63,8 +70,9 @@ enum class InitStage : uint8 {
 };
 
 constexpr const char* InitStageNames[] = {
-    "TypeRegistry", "ModuleRegistration", "RegisterTypes", "ObjectRegistry", "GcScheduler",
-    "Subsystems",   "PermanentRegion",    "ClientStart",   "PostEngineInit", "ClientReady",
+    "TypeRegistry", "ModuleRegistration", "RegisterTypes",   "ObjectRegistry",
+    "GcScheduler",  "Subsystems",         "PermanentRegion", "WorldClasses",
+    "ClientStart",  "PostEngineInit",     "ClientReady",
 };
 
 static_assert(sizeof(InitStageNames) / sizeof(InitStageNames[0]) ==
@@ -542,6 +550,18 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     }
 
     {
+        // 프로젝트 WorldSettings 클래스를 한 번 정한다(Docs/Design/WorldSettings 2.6절 — client가
+        // 기본 맵을 열기 전). 실패하면 Error 한 줄 뒤 초기화 실패다(기본 클래스로 대신하지 않는다).
+        InitStageContext stage(InitStage::WorldClasses);
+        auto resolved = ResolveWorldSettingsClass();
+        if (!resolved) {
+            return fail(InitStage::WorldClasses, resolved.Error());
+        }
+
+        worldSettingsType_ = resolved.Value();
+    }
+
+    {
         InitStageContext stage(InitStage::ClientStart);
         if (config_.client != nullptr) {
             Result<void> clientStarted = Result<void>::Success();
@@ -784,6 +804,52 @@ void* Engine::FindOuterObject(SubsystemKey key) const noexcept {
     return nullptr;
 }
 
+Result<TypeId> Engine::ResolveWorldSettingsClass() noexcept {
+    const TypeId fallback = ObjectTypeIdOf<WorldSettings>();
+    if (config_.settings == nullptr) {
+        return Result<TypeId>::Success(fallback);
+    }
+
+    // 절이 없으면 World 모듈 설정을 등록하지 않은 호스트다(값을 둘 자리가 없어 대신할 값도 없다).
+    const auto* classes = static_cast<const WorldClassesSettings*>(
+        config_.settings->FindSettings(GeneratedType<WorldClassesSettings>::Id()));
+    if (classes == nullptr || classes->worldSettingsClass.IsEmpty()) {
+        return Result<TypeId>::Success(fallback);
+    }
+
+    const StringView name = classes->worldSettingsClass.View();
+    ClassReferenceTextFailure why = ClassReferenceTextFailure::None;
+    auto parsed = ParseClassReferenceText(*types_, name, fallback, &why);
+    if (!parsed) {
+        Log::Error(LogEngine,
+                   "The WorldSettings class '{Name}' could not be resolved: {Reason} ({Error})",
+                   name, ClassReferenceTextFailureReason(why), ErrorCodeName(parsed.Error()));
+        return parsed;
+    }
+
+    if (parsed.Value() == TypeId{}) {
+        return Result<TypeId>::Success(fallback);
+    }
+
+    // 추상 클래스는 Level에 둘 수 없다(UE도 추상 WorldSettings 클래스로 spawn하지 못한다).
+    auto lease = types_->Acquire(parsed.Value());
+    if (!lease) {
+        Log::Error(LogEngine, "The WorldSettings class '{Name}' could not be inspected: {Error}",
+                   name, ErrorCodeName(lease.Error()));
+        return Result<TypeId>::Failure(lease.Error());
+    }
+
+    if (HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract)) {
+        Log::Error(LogEngine,
+                   "The WorldSettings class '{Name}' is abstract; set a concrete class derived "
+                   "from WorldSettings",
+                   name);
+        return Result<TypeId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return parsed;
+}
+
 Result<void> Engine::CollectOuterObjectKeys() noexcept {
     outerObjects_.Clear();
     auto refuse = [this](ErrorCode error) noexcept {
@@ -890,6 +956,10 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     worldDesc.subsystems = desc.subsystems;
     // 호출자가 사전을 주지 않으면 엔진 사전이다(Docs/Design/TagDictionary.ko.md 7절).
     worldDesc.tags = desc.tags != nullptr ? desc.tags : activeTags_;
+    // 호출자가 클래스를 주지 않으면 프로젝트 WorldSettings 클래스다(Docs/Design/WorldSettings
+    // 2.6절).
+    worldDesc.worldSettingsType =
+        desc.worldSettingsType != TypeId{} ? desc.worldSettingsType : worldSettingsType_;
     worldDesc.kind = desc.kind;
     worldDesc.outerSubsystems =
         desc.outerSubsystems.find != nullptr ? desc.outerSubsystems : SubsystemLookup();

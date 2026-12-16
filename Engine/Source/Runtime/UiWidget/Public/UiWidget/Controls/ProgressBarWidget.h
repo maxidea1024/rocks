@@ -3,7 +3,9 @@
 #include <UiWidget/Core/Widget.h>
 #include <UiFramework/Controls/ProgressBar.h>
 #include <UiWidget/Controls/WidgetProgressDirection.h>
+#include <UiWidget/Controls/WidgetProgressBarStyle.h>
 #include <UiWidget/Controls/WidgetProgressFillStyle.h>
+#include <Core/Optional.h>
 
 namespace rocks::ui {
 
@@ -19,7 +21,16 @@ public:
     ProgressDirection Direction() const noexcept;
     Result<void> SetFillBrush(const Brush& brush) noexcept;
     Result<void> SetFillColor(LinearColor color) noexcept;
+    // 저장된 채움 색이다(SetFillColor 값 — 기본 흰색).
+    LinearColor FillColor() const noexcept;
     Result<void> SetFillStyle(ProgressFillStyle style) noexcept;
+    // 저장하는 모양이다(UE UProgressBar::WidgetStyle — Docs/Design/UiToolkit 51.5절 "Widget 스타일
+    // 저장"). 정하지 않으면 활성 앱 스타일의 "ProgressBar"다. 값이 바꿀 수 없는 brush를 담으면
+    // InvalidArgument이고 아무것도 바꾸지 않는다. 실행 중 비우기는 없다(편집기가 비우면 Widget을
+    // 다시 만든다). SetFillBrush로 덮은 채움은 이 모양의 채움보다 앞선다.
+    // 예: 흰 채움 + SetFillColor(빨강) = 빨강 막대(UE FillImage tint 흰색 + FillColorAndOpacity).
+    Result<void> SetWidgetStyle(const WidgetProgressBarStyle& style) noexcept;
+    const Optional<WidgetProgressBarStyle>& GetWidgetStyle() const noexcept;
     Result<void> SetBorderPadding(Vec2 padding) noexcept;
     void SetMarquee(bool enabled) noexcept;
     bool IsMarquee() const noexcept;
@@ -48,6 +59,8 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "fillStyle", Edit, Category = "Progress",
                    DisplayName = "Bar Fill Style")
     WidgetProgressFillStyle fillStyle_ = WidgetProgressFillStyle::Scale;
+    ROCKS_PROPERTY(ReadOnly, Name = "widgetStyle", Edit, Category = "Style", DisplayName = "Style")
+    Optional<WidgetProgressBarStyle> widgetStyle_;
     ROCKS_NATIVE() Brush fillBrush_ {};
     // SetFillBrush를 불렀는지다. 부르지 않았으면 Element가 스타일 채움(UE "ProgressBar")을 쓴다.
     ROCKS_NATIVE() bool customFill_ = false;

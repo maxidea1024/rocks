@@ -339,6 +339,10 @@ struct WorldCreateDesc {
     // World가 빌릴 태그 사전이다(WorldDesc::tags). 없으면 엔진 사전(Engine::Tags)이다. 주면
     // World보다 오래 살아야 한다.
     const tags::TagDictionary* tags = nullptr;
+    // World Level마다 둘 WorldSettings 클래스다(WorldDesc::worldSettingsType — Docs/Design/
+    // WorldSettings 2.6절). 비우면 엔진이 시작 때 정한 프로젝트
+    // 클래스(Engine::WorldSettingsClass)를 쓴다.
+    TypeId worldSettingsType;
     // 만든 뒤 바로 BeginPlay한다. 에디터·미리보기 World는 false로 둔다.
     bool beginPlay = true;
 };
@@ -477,6 +481,14 @@ public:
     }
 
     // --- World ---
+
+    // 프로젝트 WorldSettings 클래스다(WorldClassesSettings::worldSettingsClass를 Initialize가 한 번
+    // 해석한 값 — Docs/Design/WorldSettings 2.6절). 설정 문맥이 없거나 그 절을 등록하지 않은
+    // 호스트면 WorldSettings다. CreateWorld 기본값이고 편집기 새 레벨도 이 값을 쓴다. Initialize
+    // 전에는 빈 TypeId다.
+    TypeId WorldSettingsClass() const noexcept {
+        return worldSettingsType_;
+    }
 
     // World를 만들어 초기화한다(desc.beginPlay면 BeginPlay까지). Running에서만 가능하다. 반환
     // 포인터는 DestroyWorld·Shutdown까지 유효하다.
@@ -636,6 +648,10 @@ private:
     // Subsystem의 계약 키(OuterObjectKeys)를 모은다. null 키 InvalidArgument, 중복·Subsystem 키와
     // 같음 AlreadyExists(원인 Error 로그), 할당 실패. 실패하면 표는 빈다.
     Result<void> CollectOuterObjectKeys() noexcept;
+    // 설정의 프로젝트 WorldSettings 클래스를 정한다(Docs/Design/WorldSettings 2.6절). 설정 문맥이
+    // 없거나 WorldClassesSettings 절이 없거나 이름이 비거나 `none`이면 WorldSettings다. 미등록
+    // NotFound, 이름 형식·클래스 아님·WorldSettings 파생 아님·추상 InvalidArgument(Error 한 줄).
+    Result<TypeId> ResolveWorldSettingsClass() noexcept;
     void ProcessDeferred() noexcept;
     // 미룬 파괴가 WorldDestroyWarnFrames를 넘도록 남으면 한 번 경고한다.
     void WarnLongDeferredDestroy(WorldContext& context) noexcept;
@@ -683,6 +699,8 @@ private:
     // GC 표식 scheduler다(17.4절). World보다 먼저 선언해 나중에 소멸시킨다 — Shutdown은 World를
     // 모두 파괴한 뒤 끝낸다.
     UniquePtr<WorkerScheduler> gcScheduler_;
+    // 프로젝트 WorldSettings 클래스다(WorldSettingsClass).
+    TypeId worldSettingsType_;
     // 대기 작업 등록소다(Docs/Design/ProgressReporting 8장 — 엔진 묶음의 Engine 모듈 소유, 빌림).
     // 엔진 묶음을 시작한 뒤 찾고 묶음을 놓기 전에 비운다.
     PendingWorkRegistry* pendingWork_ = nullptr;

@@ -108,6 +108,7 @@ enum class CatalogVerdict : uint8 {
     UnknownKey,     // 원문 파일에 없는 키다
     SourceRejected, // 원문 항목이 있었지만 필드 검사에서 거부했다
     NotAccepted,    // 확정 전이고 Accepted 방식이다
+    Stale,          // 확정했지만 낡은 번역이고 currentOnly 읽기다(진단 없음 — 7.6절 LZ5b2a)
     Included        // catalog에 넣는다
 };
 
@@ -218,6 +219,28 @@ public:
         readsMetadata_ = true;
     }
 
+    // 읽기 범위의 domain 고르기와 낡은 번역 빼기다(ReadRoots 전에 부른다 — domains는 검사를 마친
+    // 목록이고 읽는 동안 살아 있다). metadata는 부르는 쪽이 SetReadsMetadata로 정한다.
+    void SetScope(const TextCatalogReadScope& scope) noexcept {
+        currentOnly_ = scope.currentOnly;
+        domains_ = scope.domains;
+    }
+
+    // stem의 파일을 읽는 범위인지다(domains_가 비면 모두).
+    bool InScope(StringView stem) const noexcept {
+        if (domains_.IsEmpty()) {
+            return true;
+        }
+
+        for (const StringView domain : domains_) {
+            if (domain == stem) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // root/culture와 (SetReadsMetadata 뒤면) root/culture/Meta를 읽는다.
     Result<void> ReadCultureFolders(StringView root, StringView culture, bool source) noexcept {
         if (auto read = ReadFolder(root, CatalogFolder{culture, source, false}); !read) {
@@ -258,12 +281,17 @@ public:
             return listed;
         }
 
-        if (folder.source) {
-            sourceFiles_ += paths.Size();
-        }
-
         for (String& path : paths) {
             const StringView stem = CatalogFileStem(path.View());
+            // 범위 밖 파일은 열지 않는다(진단 없음 — 7.6절 "LZ5b2a 구현 규칙").
+            if (!InScope(stem)) {
+                continue;
+            }
+
+            if (folder.source) {
+                ++sourceFiles_;
+            }
+
             // 예약 파일은 대소문자를 가리지 않는다(그런 파일 시스템에서 같은 파일이다).
             if (!folder.source && (EqualsIgnoringAsciiCase(stem, TextCatalogRetiredStem) ||
                                    EqualsIgnoringAsciiCase(stem, TextCatalogWaiversStem))) {
@@ -613,6 +641,8 @@ private:
             return TextEntryStatus::SourceRejected;
         case CatalogVerdict::NotAccepted:
             return TextEntryStatus::Unaccepted;
+        case CatalogVerdict::Stale:
+            return TextEntryStatus::Stale;
         case CatalogVerdict::Included:
             break;
         }
@@ -1472,6 +1502,9 @@ private:
             record.revision = CodeTextSourceRevision(View(record.translatedFrom));
             record.verdict = CatalogVerdict::Included;
             record.current = View(record.translatedFrom) == View(source->source);
+            if (currentOnly_ && !record.current) {
+                record.verdict = CatalogVerdict::Stale;
+            }
         } else if (mode == TextCatalogReadMode::Preview) {
             record.revision = CodeTextSourceRevision(View(source->source));
             record.verdict = CatalogVerdict::Included;
@@ -1551,6 +1584,7 @@ private:
                             key);
         case CatalogVerdict::Rejected:
         case CatalogVerdict::NoText:
+        case CatalogVerdict::Stale:
         case CatalogVerdict::Included:
             break;
         }
@@ -1582,6 +1616,10 @@ private:
     bool inspecting_ = false;
     // Meta 하위 폴더도 읽는다(SetReadsMetadata).
     bool readsMetadata_ = false;
+    // 낡은 확정 번역을 넣지 않는다(SetScope — TextCatalogReadScope::currentOnly).
+    bool currentOnly_ = false;
+    // 비어 있지 않으면 이 domain의 파일만 연다(SetScope — 검사를 마친 byte 순 목록, 빌림).
+    Span<const StringView> domains_;
     Array<uint8> bytes_;
     JsonDocument document_;
     // 항목 검사의 원문 서식 검사·대조에 다시 쓴다.
@@ -1684,21 +1722,58 @@ bool CatalogHasValidReadArguments(Span<const StringView> roots,
     return true;
 }
 
+// 읽기 범위의 domains가 byte 순 엄격 증가이고 이름마다 domain 문법인지다.
+bool CatalogScopeValid(const TextCatalogReadScope& scope) noexcept {
+    for (usize index = 0; index < scope.domains.Size(); ++index) {
+        if (!IsValidTextCatalogDomain(scope.domains[index])) {
+            return false;
+        }
+
+        if (index > 0 &&
+            StringView::CompareBytes(scope.domains[index - 1], scope.domains[index]) >= 0) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
-Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
-                                                 Span<const StringView> roots,
-                                                 const CultureTag& culture,
-                                                 TextCatalogReadMode mode,
-                                                 TextCatalogFileMemory* memory) noexcept {
-    if (!CatalogHasValidReadArguments(roots, culture)) {
+bool IsValidTextCatalogDomain(StringView name) noexcept {
+    if (name.IsEmpty() || name.Data()[0] == '.') {
+        return false;
+    }
+
+    for (usize index = 0; index < name.ByteCount(); ++index) {
+        const char letter = name.Data()[index];
+        const bool alphanumeric = (letter >= 'a' && letter <= 'z') ||
+                                  (letter >= 'A' && letter <= 'Z') ||
+                                  (letter >= '0' && letter <= '9');
+        if (!alphanumeric && letter != '_' && letter != '-' && letter != '.') {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<TextCatalogReadResult>
+ReadCultureCatalog(platform::FileSystem& files, Span<const StringView> roots,
+                   const CultureTag& culture, TextCatalogReadMode mode,
+                   TextCatalogFileMemory* memory, const TextCatalogReadScope& scope) noexcept {
+    if (!CatalogHasValidReadArguments(roots, culture) || !CatalogScopeValid(scope)) {
         return Result<TextCatalogReadResult>::Failure(ErrorCode::InvalidArgument);
     }
 
     TextCatalogReadResult result;
     {
         CatalogFileReader reader(files, result, memory);
-        reader.SetReadsMetadata();
+        reader.SetScope(scope);
+        if (scope.metadata) {
+            reader.SetReadsMetadata();
+        }
+
         if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
             return Result<TextCatalogReadResult>::Failure(loaded.Error());
         }
@@ -1713,18 +1788,27 @@ Result<TextCatalogReadResult> ReadCultureCatalog(platform::FileSystem& files,
 
 Result<TextSourceReadResult> ReadSourceTexts(platform::FileSystem& files,
                                              Span<const StringView> roots,
-                                             TextCatalogFileMemory* memory) noexcept {
+                                             TextCatalogFileMemory* memory,
+                                             const TextCatalogReadScope& scope) noexcept {
     for (const StringView root : roots) {
         if (root.IsEmpty()) {
             return Result<TextSourceReadResult>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다).
+    if (!CatalogScopeValid(scope)) {
+        return Result<TextSourceReadResult>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 진단은 읽기 결과 꼴로 모은 뒤 옮긴다(catalog는 만들지 않는다). Meta는 읽지 않고 currentOnly는
+    // 뜻이 없다(domains만 쓴다).
     TextCatalogReadResult read;
     TextSourceReadResult result;
     {
         CatalogFileReader reader(files, read, memory);
+        TextCatalogReadScope domainsOnly;
+        domainsOnly.domains = scope.domains;
+        reader.SetScope(domainsOnly);
         if (auto loaded = reader.ReadRoots(roots, StringView()); !loaded) {
             return Result<TextSourceReadResult>::Failure(loaded.Error());
         }
