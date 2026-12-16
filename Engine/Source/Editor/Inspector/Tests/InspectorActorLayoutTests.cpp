@@ -213,11 +213,24 @@ TEST(InspectorActorLayout_TransformRowsWriteRootComponent) {
     CHECK(RootLocation(fixture, root).x == 1.0);
 }
 
-// pseudo 문맥으로 모든 행 이름이 pseudo 꼴이다(Docs/Design/Localization 6.2절 LZ5a3d — 원문
-// 그대로인 자리 찾기). 원소 행(번호·키)은 값이라 뺀다.
+namespace {
+
+// 종류마다 확인한 행 수다(그 종류를 실제로 거쳤는지 단언한다).
+struct PseudoRowCounts {
+    usize categories = 0;
+    usize groups = 0;
+    usize properties = 0;
+    usize containerHeaders = 0;
+    usize toolTips = 0;
+};
+
+// pseudo 문맥으로 모든 행 이름과 비지 않은 툴팁이 pseudo 꼴이다(Docs/Design/Localization 6.2절
+// LZ5a3d — 원문 그대로인 자리 찾기). 값 다리(`FromValue`)·문자열로 되돌리는 회귀를 잡는다.
+// 수집되지 않은 키의 Localized Text도 pseudo 꼴로 보이므로 그 회귀는 독일어 번역 시험이 막는다.
+// 원소 행(번호·키)은 값이라 뺀다.
 void CheckPseudoNames(const InspectorSource& source, uint64 parent,
                       const TextContextSnapshot& pseudo, Allocator& allocator,
-                      usize& checked) noexcept {
+                      PseudoRowCounts& counts) noexcept {
     const uint32 count = parent == 0 ? source.RootCount() : source.ChildCount(parent);
     for (uint32 index = 0; index < count; ++index) {
         const uint64 key = parent == 0 ? source.RootKey(index) : source.ChildKey(parent, index);
@@ -225,12 +238,35 @@ void CheckPseudoNames(const InspectorSource& source, uint64 parent,
         if (item.kind != ui::PropertyGridItemKind::ArrayElement) {
             const String shown = ShownText(item.displayName.text, pseudo, allocator);
             CHECK(shown.View().StartsWith("["));
-            ++checked;
+            if (!item.toolTip.text.IsEmpty()) {
+                const String tip = ShownText(item.toolTip.text, pseudo, allocator);
+                CHECK(tip.View().StartsWith("["));
+                ++counts.toolTips;
+            }
         }
 
-        CheckPseudoNames(source, key, pseudo, allocator, checked);
+        switch (item.kind) {
+        case ui::PropertyGridItemKind::Category:
+            ++counts.categories;
+            break;
+        case ui::PropertyGridItemKind::Group:
+            ++counts.groups;
+            break;
+        case ui::PropertyGridItemKind::Property:
+            ++counts.properties;
+            break;
+        case ui::PropertyGridItemKind::ArrayHeader:
+            ++counts.containerHeaders;
+            break;
+        case ui::PropertyGridItemKind::ArrayElement:
+            break;
+        }
+
+        CheckPseudoNames(source, key, pseudo, allocator, counts);
     }
 }
+
+} // namespace
 
 TEST(InspectorActorLayout_PseudoShowsEveryRowName) {
     Fixture fixture;
@@ -246,19 +282,25 @@ TEST(InspectorActorLayout_PseudoShowsEveryRowName) {
     const ObjectHandle targets[] = {actor};
     REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
     const TextContextSnapshot pseudo = PseudoTextContext();
-    usize checked = 0;
-    CheckPseudoNames(source, 0, pseudo, fixture.allocator, checked);
-    // Transform 범주·구획 행·struct 멤버와 Actor 필드 행이 있다.
-    CHECK(checked > 6u);
+    PseudoRowCounts actorRows;
+    CheckPseudoNames(source, 0, pseudo, fixture.allocator, actorRows);
+    // Transform 범주(레이아웃 표시 이름)·구획 행·struct 멤버와 Actor 필드 행이 있다.
+    CHECK(actorRows.categories > 0u);
+    CHECK(actorRows.properties > 3u);
 
-    // 컨테이너·struct·enum·범주 없는 필드가 있는 Component도 같다.
+    // 묶음(Behavior|Limits)·struct 멤버(range)·컨테이너 머리(values)·도움말 툴팁(speed)·enum이 있는
+    // Component도 같다.
     const ObjectHandle probe = fixture.MakeProbe<world_fixture::InspectorProbeChildComponent>();
     REQUIRE(!probe.IsNull());
     const ObjectHandle components[] = {probe};
     REQUIRE(source.SetTargets(fixture.Targets(components)).IsOk());
-    checked = 0;
-    CheckPseudoNames(source, 0, pseudo, fixture.allocator, checked);
-    CHECK(checked > 6u);
+    PseudoRowCounts probeRows;
+    CheckPseudoNames(source, 0, pseudo, fixture.allocator, probeRows);
+    CHECK(probeRows.categories > 0u);
+    CHECK(probeRows.groups > 0u);
+    CHECK(probeRows.properties > 6u);
+    CHECK(probeRows.containerHeaders > 0u);
+    CHECK(probeRows.toolTips > 0u);
 }
 
 TEST(InspectorActorLayout_MultipleActorsAndMissingRoot) {

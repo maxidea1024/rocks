@@ -134,6 +134,23 @@ Result<void> LayoutChildPriorityOnly(InspectorLayoutBuilder& layout) noexcept {
     return layout.EditCategory("Rendering", InspectorCategoryPriority::Uncommon);
 }
 
+// 파생 배치도 표시 이름을 준다(뒤에 불리므로 이긴다).
+Result<void> LayoutChildNamedRendering(InspectorLayoutBuilder& layout) noexcept {
+    return layout.EditCategory("Rendering", InspectorCategoryPriority::Uncommon,
+                               Text::FromValue("Feel"));
+}
+
+// 표시 이름을 주고 실패한다(그 기록은 버려진다 — 부모 이름이 남는다).
+Result<void> LayoutChildNamedFailing(InspectorLayoutBuilder& layout) noexcept {
+    if (auto named = layout.EditCategory("Rendering", InspectorCategoryPriority::Uncommon,
+                                         Text::FromValue("Broken"));
+        !named) {
+        return named;
+    }
+
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> LayoutRenderingFirst(InspectorLayoutBuilder& layout) noexcept {
     return layout.EditCategory("Rendering", InspectorCategoryPriority::Important);
 }
@@ -192,6 +209,36 @@ TEST(InspectorLayout_CategoryDisplayName) {
     CHECK(item.persistId == StringView("InspectorProbeChildComponent/Rendering"));
     // 우선순위는 파생 배치(Uncommon)다 — Rendering이 맨 뒤다.
     CHECK(source.RootKey(source.RootCount() - 1) == named);
+    CHECK(layouts.UnregisterOwner(LayoutOwner) == 2u);
+
+    // 두 배치가 모두 이름을 주면 뒤(파생) 배치가 이긴다.
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeComponent>::Id(), LayoutOwner,
+                          &LayoutNamedRendering)
+                .IsOk());
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeChildComponent>::Id(), LayoutOwner,
+                          &LayoutChildNamedRendering)
+                .IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 renamed = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(renamed != 0);
+    CHECK(Describe(source, renamed).displayName.text.SourcePattern() == StringView("Feel"));
+    CHECK(layouts.UnregisterOwner(LayoutOwner) == 2u);
+
+    // 실패한 배치가 준 이름은 기록과 함께 버려진다(Warning) — 부모 이름이 남는다.
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeComponent>::Id(), LayoutOwner,
+                          &LayoutNamedRendering)
+                .IsOk());
+    REQUIRE(layouts
+                .Register(GeneratedType<InspectorProbeChildComponent>::Id(), LayoutOwner,
+                          &LayoutChildNamedFailing)
+                .IsOk());
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const uint64 kept = source.FindKey("InspectorProbeChildComponent/Rendering");
+    REQUIRE(kept != 0);
+    CHECK(Describe(source, kept).displayName.text.SourcePattern() == StringView("Look"));
     CHECK(layouts.UnregisterOwner(LayoutOwner) == 2u);
 }
 

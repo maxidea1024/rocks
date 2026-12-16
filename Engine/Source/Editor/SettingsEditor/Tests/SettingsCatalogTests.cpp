@@ -10,8 +10,8 @@
 #include <Localization/CultureTag.h>
 #include <Localization/TextContext.h>
 #include <Object/EditorDisplayText.h>
-#include <Platform/Fatal.h>
 #include <Object/TypeLease.h>
+#include <Platform/Fatal.h>
 
 // 설정 화면 절 목록 시험이다(Docs/Design/RocksStrata 31장 STD128·31.4 세부 1·31.5): 컨테이너
 // 규칙(branch Editor → Editor Preferences), 범주 기본(Editor → General, Game → Game, 기본 branch →
@@ -124,6 +124,7 @@ TEST(SettingsCatalog_PseudoShowsEveryName) {
     REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
     REQUIRE(!catalog.Sections().IsEmpty());
     const TextContextSnapshot pseudo = SettingsPseudoContext();
+    usize checked = 0;
     for (const SettingsCatalogSection& section : catalog.Sections()) {
         if (!section.available) {
             continue;
@@ -131,7 +132,11 @@ TEST(SettingsCatalog_PseudoShowsEveryName) {
 
         CHECK(SettingsShowsPseudo(section.displayName, pseudo));
         CHECK(section.description.IsEmpty() || SettingsShowsPseudo(section.description, pseudo));
+        ++checked;
     }
+
+    // 모든 절이 unavailable이라 아무것도 보지 않고 통과하는 일이 없다.
+    CHECK(checked > 0u);
 }
 
 TEST(SettingsCatalog_SkipsSectionsWithoutShownFields) {
