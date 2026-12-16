@@ -43,7 +43,14 @@ public:
     // TextTransformPolicy::ToUpper라 언어가 바뀌어도 유지된다). 제목과 구분선은 묶음의 첫 항목이
     // 올 때 넣는다 — 항목 없이 끝난 묶음(예: 채울 것이 없는 동적 묶음)은 아무것도 남기지 않는다.
     void BeginSection(const Text& heading = Text()) noexcept;
-    void AddSubMenu(const Text& label, MenuFill fill) noexcept;
+    // 하위 메뉴 항목이다(UE FMenuBuilder::AddSubMenu). action은 행 모양만 정한다 — check·isChecked
+    // (라디오·체크 표시)·canExecute(꺼짐)·icon·toolTip을 쓰고, execute는 쓰지 않는다(누르면 하위
+    // 메뉴가 열린다 — UE AddSubMenu(…, FUIAction, EUserInterfaceActionType)와 같다).
+    //
+    // 사용 예(지금 값이 있으면 체크된 라디오 하위 메뉴):
+    //   menu.AddSubMenu(label, Move(fill), {.isChecked = isSet, .check = MenuCheckKind::Radio,
+    //                                       .toolTip = toolTip});
+    void AddSubMenu(const Text& label, MenuFill fill, MenuAction action = {}) noexcept;
     // 위젯 항목이다(UE FMenuBuilder::AddWidget — Docs/Design/UiToolkit 32.4절, 툴바 넘침 메뉴의
     // 위젯 칸). [라벨(Text::IsEmpty면 없음)][위젯(남은 폭)]을 항목 여백(rowPadding) 안에 둔다. 항목
     // 판정(글자 점프·끌어 놓기)에는 들지 않는다 — 위젯이 자기 입력을 받는다. widget이 null이면 빌더

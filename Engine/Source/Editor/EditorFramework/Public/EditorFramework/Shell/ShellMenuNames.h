@@ -65,6 +65,11 @@ inline constexpr StringView ShellToolBarContentSection = "Content";
 inline constexpr StringView ShellToolBarPlaySection = "Play";
 inline constexpr StringView ShellToolBarSettingsSection = "ProjectSettings";
 inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSection";
+// Content 묶음 항목 이름이다(UE "AddContent"·"OpenBlueprint"). Add 콤보는 셸이 달고, Sparks 콤보는
+// LevelEditor가 Add 뒤에 단다(Docs/Design/RocksStrata 41장 41.6절 1 — 셸 self-test가 이 이름으로
+// 찾는다).
+inline constexpr StringView ShellToolBarAddContentEntry = "AddContent";
+inline constexpr StringView ShellToolBarSparksEntry = "OpenSparks";
 
 // 주 툴바 Add 콤보가 여는 메뉴와 셸 묶음·항목 이름이다(Docs/Design/RocksStrata 36장 36.3절 16 — UE
 // LevelEditor.LevelEditorToolBar.AddQuickMenu·"Content"). 기능 모듈은 이 메뉴에 묶음을 더한다(배치
