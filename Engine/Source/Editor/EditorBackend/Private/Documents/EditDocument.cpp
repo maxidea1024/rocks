@@ -120,6 +120,13 @@ void EditDocument::OnEditCancelled(const EditBatch& batch) noexcept {
 void EditDocument::OnUndoApplied(const EditBatch& batch) noexcept {
     for (const EditObjectResult& result : batch.results) {
         if (result.write != EditWriteState::NotWritten && Contains(result.object)) {
+            // 객체 교체 구간 안(Sparks reload의 참조 교체 등)이면 구독자가 아직 잇지 않은 handle을
+            // 보지 않게 구간을 닫는 통지까지 미룬다(15장 15.13절 2).
+            if (editing_.History().IsReplacingObjects()) {
+                deferredBump_ = true;
+                return;
+            }
+
             Bump();
             return;
         }
@@ -128,7 +135,14 @@ void EditDocument::OnUndoApplied(const EditBatch& batch) noexcept {
 
 void EditDocument::OnTransactionEvent(const TransactionEvent& event) noexcept {
     // 기록부를 나눠 쓰는 문서는 자기 패키지의 변경만 센다(19.3절 — 빈 목록은 모름이라 센다).
-    if (event.contentChanged && ConcernsPackages(event.packages)) {
+    bool bump = event.contentChanged && ConcernsPackages(event.packages);
+    // 교체 구간에서 미룬 revision 올리기는 구간이 닫힌 뒤의 첫 통지에서 한 번 한다.
+    if (deferredBump_ && !editing_.History().IsReplacingObjects()) {
+        deferredBump_ = false;
+        bump = true;
+    }
+
+    if (bump) {
         Bump();
     }
 

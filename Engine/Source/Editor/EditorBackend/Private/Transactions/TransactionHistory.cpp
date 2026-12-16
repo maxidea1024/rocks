@@ -187,7 +187,8 @@ TransactionTarget* TransactionHistory::FindTarget(TransactionStep& step,
 Result<void> TransactionHistory::CheckStructuralEntry() const noexcept {
     // 적용 중이면 Transaction이 없어도 막는다(적용 도중 진입이 기록 없이 World를 바꾸지 않게 —
     // 18.7절). 기록 통지 중이면 진입점이 아직 돌아가지 않았다(18.7절 StepRecorded).
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || exclusive_) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || exclusive_ ||
+        replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -209,7 +210,7 @@ Result<void> TransactionHistory::CheckCommandEntry(bool allowInteractive,
         return entered;
     }
 
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 ||
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
         (exclusive_ && !allowExclusive)) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -1443,7 +1444,7 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 }
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
-    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0) {
+    if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -2156,6 +2157,10 @@ TransactionAvailability TransactionHistory::Availability(bool undo) const noexce
         return {false, ErrorCode::Busy, "A transaction is open"};
     }
 
+    if (replacing_) {
+        return {false, ErrorCode::Busy, "Reloaded objects are being replaced"};
+    }
+
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return {false, entered.Error(), "An edit is in progress"};
     }
@@ -2230,7 +2235,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
 
 Result<void> TransactionHistory::Reset() noexcept {
     // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
-    if (Reentered() || depth_ > 0 || emitting_ > 0) {
+    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2262,7 +2267,7 @@ void TransactionHistory::ResetIfRequested() noexcept {
 }
 
 Result<void> TransactionHistory::DetachSelection(const SelectionSet& selection) noexcept {
-    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0) {
+    if (Reentered() || applying_ || emitting_ > 0 || recordNotifying_ > 0 || replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2318,7 +2323,7 @@ usize TransactionHistory::DropNoEffect() noexcept {
 
 Result<void> TransactionHistory::CheckIdle() const noexcept {
     if (Reentered() || depth_ > 0 || applying_ || registry_.IsApplyingUndo() || emitting_ > 0 ||
-        recordNotifying_ > 0) {
+        recordNotifying_ > 0 || replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2326,7 +2331,7 @@ Result<void> TransactionHistory::CheckIdle() const noexcept {
 }
 
 Result<void> TransactionHistory::PushUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0) {
+    if (Reentered() || depth_ > 0 || replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2334,7 +2339,7 @@ Result<void> TransactionHistory::PushUndoBarrier() noexcept {
 }
 
 Result<void> TransactionHistory::PopUndoBarrier() noexcept {
-    if (Reentered() || depth_ > 0) {
+    if (Reentered() || depth_ > 0 || replacing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2590,6 +2595,11 @@ void TransactionHistory::WithdrawEdit(const EditBatch& batch) noexcept {
 }
 
 void TransactionHistory::CollectApplied(const EditBatch& batch) noexcept {
+    // 교체 구간 안의 남의 적용(코어 ReplaceReferences 등)은 닫을 때 알린다(15.13절 2).
+    if (replacing_ && !applying_) {
+        replaceSawApply_ = true;
+    }
+
     if (!applying_) {
         return;
     }

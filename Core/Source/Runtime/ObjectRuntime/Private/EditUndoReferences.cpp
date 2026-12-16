@@ -1,4 +1,5 @@
 #include "EditUndoReferences.h"
+#include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -290,6 +291,51 @@ Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessC
     UndoReferenceAccess::Lease(out) = Move(lease.Value());
     UndoReferenceAccess::Field(out) = field;
     UndoReferenceAccess::Shape(out) = shape;
+    return Result<void>::Success();
+}
+
+Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle object, UndoReferenceValue& record) noexcept {
+    if (record.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const usize position = lease.Value().FieldIndex(record.FieldId());
+    if (position == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    TypeLease& held = UndoReferenceAccess::Lease(record);
+    if (&held.Schema() == &lease.Value().Schema()) {
+        return Result<void>::Success();
+    }
+
+    if (ShapeOf(lease.Value().Schema().fields[position]) != record.Shape()) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (record.Shape() == UndoReferenceShape::Map) {
+        // 사본의 해제 함수·allocator가 지금 Map 형의 것과 같아야 교환이 사본을 게시할 수 있다.
+        UndoReferenceValue probe(record.GetAllocator());
+        if (auto captured =
+                CaptureUndoReferences(registry, access, object, record.FieldId(), probe);
+            !captured) {
+            return captured;
+        }
+
+        if (UndoReferenceAccess::Ops(probe) != UndoReferenceAccess::Ops(record) ||
+            UndoReferenceAccess::ContainerAllocator(probe) !=
+                UndoReferenceAccess::ContainerAllocator(record)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    held = Move(lease.Value());
     return Result<void>::Success();
 }
 
