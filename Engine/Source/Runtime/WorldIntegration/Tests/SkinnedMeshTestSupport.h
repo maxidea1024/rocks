@@ -7,6 +7,7 @@
 #include <Core/Text/NamePool.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
 #include <Mesh/SkeletalMesh/SkeletalMesh.h>
 #include <Mesh/SkeletalMesh/SkinnedAsset.generated.h>
@@ -272,7 +273,8 @@ struct SkinnedAssets {
     // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
     // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
     // 없음, inverse bind는 항등이다. skeletonId는 메시 스켈레톤 id다(단일 클립 대조).
-    // clothLodMask 비트 LOD는 천 섹션 하나(천 데이터 0번 — 천 판정 시험, 천 자료는 없다)를 둔다.
+    // clothLodMask가 0이 아니면 천 데이터 하나(AddTestCloth)를 두고, 비트 LOD는 천 섹션 하나(천
+    // 데이터 0번)를 둔다.
     rocks::SharedPtr<const rocks::SkinnedMeshShared>
     ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
                  rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false,
@@ -327,7 +329,85 @@ struct SkinnedAssets {
 
         memcpy(shared.inverseBindMatrices.Data(), identity, sizeof(identity));
         memcpy(shared.inverseBindMatrices.Data() + sizeof(identity), identity, sizeof(identity));
+        if (clothLodMask != 0 && !AddTestCloth(allocator, lodCount, clothLodMask, shared)) {
+            return {};
+        }
+
         return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
+    // 천 시험용 천 데이터 하나를 shared.cloth에 더한다: 한 변 TestClothSide cm 정사각형 두
+    // 삼각형(감김 +z, 정점마다 루트 본 weight 1), 앞 두 정점은 최대 거리 0(고정), 나머지는
+    // TestClothFree다. clothLodMask 비트 메시 LOD는 천 LOD 0, 나머지는 ClothNoLod다. 충돌 없음.
+    static bool AddTestCloth(rocks::Allocator& allocator, uint32 lodCount, uint32 clothLodMask,
+                             rocks::SkinnedMeshShared& shared) noexcept {
+        constexpr float TestClothSide = 10.0f;
+        constexpr float TestClothFree = 1000.0f;
+        auto made = rocks::UniquePtr<rocks::ClothingData>::TryMake(allocator, allocator);
+        if (!made) {
+            return false;
+        }
+
+        rocks::ClothingData& data = *made.Value();
+        auto lod = data.lods.TryEmplaceBack(allocator);
+        if (!lod) {
+            return false;
+        }
+
+        rocks::ClothSimMesh& mesh = lod.Value()->simMesh;
+        const rocks::Vec3 positions[] = {rocks::Vec3(0.0f, 0.0f, 0.0f),
+                                         rocks::Vec3(TestClothSide, 0.0f, 0.0f),
+                                         rocks::Vec3(0.0f, TestClothSide, 0.0f),
+                                         rocks::Vec3(TestClothSide, TestClothSide, 0.0f)};
+        const uint32 indices[] = {0, 1, 2, 2, 1, 3};
+        const float maxDistances[] = {0.0f, 0.0f, TestClothFree, TestClothFree};
+        if (!mesh.positions.TryAppend(rocks::Span<const rocks::Vec3>(positions, 4)) ||
+            !mesh.indices.TryAppend(rocks::Span<const uint32>(indices, 6))) {
+            return false;
+        }
+
+        for (usize vertex = 0; vertex < 4; ++vertex) {
+            rocks::ClothVertexBones bones;
+            bones.influenceCount = 1;
+            bones.boneIndices[0] = 0;
+            bones.boneWeights[0] = 1.0f;
+            if (!mesh.normals.TryPushBack(rocks::Vec3(0.0f, 0.0f, 1.0f)) ||
+                !mesh.boneData.TryPushBack(bones)) {
+                return false;
+            }
+        }
+
+        auto weights = mesh.weightMaps.TryEmplaceBack(allocator);
+        if (!weights) {
+            return false;
+        }
+
+        weights.Value()->target = rocks::ClothWeightTarget::MaxDistance;
+        if (!weights.Value()->values.TryAppend(rocks::Span<const float>(maxDistances, 4))) {
+            return false;
+        }
+
+        mesh.maxBoneWeights = 1;
+        for (uint32 meshLod = 0; meshLod < lodCount; ++meshLod) {
+            if (!data.lodMap.TryPushBack(
+                    ((clothLodMask >> meshLod) & 1u) != 0 ? 0 : rocks::ClothNoLod)) {
+                return false;
+            }
+        }
+
+        if (!data.usedBoneNames.TryPushBack(rocks::Name{}) ||
+            !data.usedBoneIndices.TryPushBack(0)) {
+            return false;
+        }
+
+        data.referenceBoneIndex = 0;
+        auto cloth = shared.cloth.TryEmplaceBack(allocator);
+        if (!cloth) {
+            return false;
+        }
+
+        cloth.Value()->data = rocks::Move(made.Value());
+        return true;
     }
 
     rocks::NamePool names;
