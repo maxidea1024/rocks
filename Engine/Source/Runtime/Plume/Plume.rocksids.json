@@ -787,6 +787,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PlumeScriptVariable::defaultBinding",
+      "id": "1272033bcf234f33937ed34e406defef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVariable::defaultMode",
+      "id": "c094167e195b4a869b1411f855829545",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVariable::name",
+      "id": "61a041d38fc643e79aad8436ae852793",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVariable::type",
+      "id": "4f74f8f9cd2846b199640461b0c94988",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PlumeScriptVersion::category",
       "id": "3ee7e2a6d9a2424cb7c86140a6883b58",
       "aliases": [],
@@ -894,6 +922,13 @@
       "kind": "field",
       "name": "rocks::PlumeScriptVersion::providedDependencies",
       "id": "113b09d7e1ce478aa7d6cc32dd59e79c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PlumeScriptVersion::variables",
+      "id": "e5b11d20643b4565bfdbc505fbcdd049",
       "aliases": [],
       "retired": false
     },
@@ -1186,6 +1221,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PlumeDefaultMode",
+      "id": "9657e7cbddd3428a9ad2eb3278da184c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PlumeEmitter",
       "id": "2ee268beeff9435dab4718c1b0cdb93a",
       "aliases": [],
@@ -1356,6 +1398,13 @@
       "kind": "type",
       "name": "rocks::PlumeScriptRole",
       "id": "fe194de668b0401bb0d68cbd6364a4b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PlumeScriptVariable",
+      "id": "cf2865797cba44c595ac5fb87badc606",
       "aliases": [],
       "retired": false
     },

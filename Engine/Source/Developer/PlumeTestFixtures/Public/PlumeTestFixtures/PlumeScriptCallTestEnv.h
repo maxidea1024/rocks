@@ -25,36 +25,42 @@ inline AssetId CallScriptId(uint64 index) noexcept {
 //   doc.scripts = &scripts;
 class ScriptLibrary final : public PlumeScriptResolver {
 public:
-    ScriptLibrary() noexcept : ids_(TestAllocator()), documents_(TestAllocator()) {
+    ScriptLibrary() noexcept
+        : ids_(TestAllocator()), documents_(TestAllocator()), variables_(TestAllocator()) {
     }
 
-    // doc을 정규 순서로 두고 id로 등록한다(doc은 해석기보다 오래 산다).
-    void Add(AssetId id, ScriptDoc& doc) noexcept {
+    // doc을 정규 순서로 두고 id로 등록한다(doc·variables는 해석기보다 오래 산다). variables는
+    // 피호출 그래프의 스크립트 변수 기본값 모드다(PU4f2c1).
+    void
+    Add(AssetId id, ScriptDoc& doc,
+        Span<const PlumeCompileVariable> variables = Span<const PlumeCompileVariable>()) noexcept {
         Need(static_cast<bool>(nodegraph::CanonicalizeGraphDocument(
                  doc.document, nullptr, doc.env.names, doc.env.allocator)),
              "callee document was not canonicalized");
-        Need(ids_.TryPushBack(id).IsOk() && documents_.TryPushBack(&doc.document).IsOk(),
+        Need(ids_.TryPushBack(id).IsOk() && documents_.TryPushBack(&doc.document).IsOk() &&
+                 variables_.TryPushBack(variables).IsOk(),
              "script library failed");
     }
 
-    Result<const nodegraph::GraphDocument*> ResolveScript(AssetId script,
-                                                          Guid version) const noexcept override {
+    Result<PlumeResolvedScript> ResolveScript(AssetId script,
+                                              Guid version) const noexcept override {
         (void)version;
         if (outOfMemory) {
-            return Result<const nodegraph::GraphDocument*>::Failure(ErrorCode::OutOfMemory);
+            return Result<PlumeResolvedScript>::Failure(ErrorCode::OutOfMemory);
         }
 
         if (nullDocument) {
-            return Result<const nodegraph::GraphDocument*>::Success(nullptr);
+            return Result<PlumeResolvedScript>::Success(PlumeResolvedScript{});
         }
 
         for (usize index = 0; index < ids_.Size(); ++index) {
             if (ids_[index] == script) {
-                return Result<const nodegraph::GraphDocument*>::Success(documents_[index]);
+                return Result<PlumeResolvedScript>::Success(
+                    PlumeResolvedScript{documents_[index], variables_[index]});
             }
         }
 
-        return Result<const nodegraph::GraphDocument*>::Failure(ErrorCode::NotFound);
+        return Result<PlumeResolvedScript>::Failure(ErrorCode::NotFound);
     }
 
     bool outOfMemory = false;
@@ -64,6 +70,7 @@ public:
 private:
     Array<AssetId> ids_;
     Array<const nodegraph::GraphDocument*> documents_;
+    Array<Span<const PlumeCompileVariable>> variables_;
 };
 
 // 호출 노드다(입력·출력 핀 목록은 대상 interface 사본).

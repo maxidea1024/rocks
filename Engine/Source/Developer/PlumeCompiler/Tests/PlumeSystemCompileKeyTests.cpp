@@ -5,6 +5,7 @@
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeTypeRegistry.h>
+#include <PlumeCompiler/PlumeCompileVariable.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemCompileKey.h>
 #include <TestSupport/Test.h>
@@ -414,6 +415,60 @@ TEST(PlumeCompiler_CompileKeyNameFailures) {
     key = ComputePlumeSystemCompileKey(system.Request(env, emitters));
     REQUIRE(!key);
     CHECK(key.Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(PlumeCompiler_CompileKeyCalledVariables) {
+    // 부른 스크립트의 변수 기본값 모드(06.12.16 PU4f2c1): 같은 목록은 같은 키, 모드·binding·차례가
+    // 바뀌면 다른 키, Binding이 아닌 모드에 남은 binding은 키에 없다(컴파일이 보지 않는다).
+    ScriptEnv env;
+    ScriptDoc outer(env);
+    KeyOuterModule(outer);
+    ScriptDoc inner(env);
+    SystemAccelModule(inner, "float", "Particles.Age");
+    ScriptDoc loose(env);
+    SystemAccelModule(loose, "float", "Particles.Age");
+    SystemEmitterDoc emitterA(env);
+    KeyCallingEmitter(emitterA);
+    SystemDoc system(env);
+    PlumeSystemCompileEmitter emitters[] = {emitterA.Entry(0, SystemEmitterA)};
+    const auto keyWith = [&](Span<const PlumeCompileVariable> variables) noexcept {
+        ScriptLibrary library;
+        library.Add(CallScriptId(KeyOuterScript), outer);
+        library.Add(CallScriptId(KeyInnerScript), inner, variables);
+        library.Add(CallScriptId(KeyLooseScript), loose);
+        system.scripts = &library;
+        const ContentHash key = KeyOf(env, system, emitters);
+        system.scripts = nullptr;
+        return key;
+    };
+
+    const Name accel = env.Intern("Module.Accel");
+    const Name deltaTime = env.Intern("Engine.DeltaTime");
+    const Name owner = env.Intern("Engine.Owner.Position");
+    const Name other = env.Intern("Transient.Other");
+    const PlumeCompileVariable bound[] = {
+        {accel, PlumeTypes::Float, PlumeDefaultMode::Binding, deltaTime}};
+    const PlumeCompileVariable reboundTo[] = {
+        {accel, PlumeTypes::Float, PlumeDefaultMode::Binding, owner}};
+    const PlumeCompileVariable failing[] = {
+        {accel, PlumeTypes::Float, PlumeDefaultMode::FailIfPreviouslyNotSet, Name()}};
+    const PlumeCompileVariable failingLeftover[] = {
+        {accel, PlumeTypes::Float, PlumeDefaultMode::FailIfPreviouslyNotSet, deltaTime}};
+    const PlumeCompileVariable pair[] = {
+        {accel, PlumeTypes::Float, PlumeDefaultMode::Binding, deltaTime},
+        {other, PlumeTypes::Float, PlumeDefaultMode::Value, Name()}};
+    const PlumeCompileVariable swapped[] = {
+        {other, PlumeTypes::Float, PlumeDefaultMode::Value, Name()},
+        {accel, PlumeTypes::Float, PlumeDefaultMode::Binding, deltaTime}};
+
+    const ContentHash none = keyWith(Span<const PlumeCompileVariable>());
+    const ContentHash boundKey = keyWith(bound);
+    CHECK(KeySame(boundKey, keyWith(bound)));
+    CHECK(!KeySame(none, boundKey));
+    CHECK(!KeySame(boundKey, keyWith(reboundTo)));
+    CHECK(!KeySame(boundKey, keyWith(failing)));
+    CHECK(KeySame(keyWith(failing), keyWith(failingLeftover)));
+    CHECK(!KeySame(keyWith(pair), keyWith(swapped)));
 }
 
 } // namespace rocks::plume_compiler_test

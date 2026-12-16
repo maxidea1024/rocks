@@ -348,6 +348,12 @@ Optional<TextLiteral> CompileMessageLiteral(PlumeCompileMessageCode code) noexce
         return Loc("Plume.Compile.DuplicateParameter", "Parameter {Name} is given more than once",
                    {.note = "Plume compile message. Name is the variable, type, node, emitter or "
                             "operation name."});
+    case PlumeCompileMessageCode::CannotFindBinding:
+        return Loc("Plume.Compile.CannotFindBinding",
+                   "A module input is bound to {Name}, but {Name} is not yet defined. Make sure "
+                   "{Name} is defined prior to this module call.",
+                   {.note = "Plume compile message. Name is the variable, type, node, emitter or "
+                            "operation name."});
     }
 
     return Optional<TextLiteral>();

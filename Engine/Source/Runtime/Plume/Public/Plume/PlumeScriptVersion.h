@@ -15,6 +15,7 @@
 #include <Plume/PlumeModuleDependency.h>
 #include <Plume/PlumeNumericOutputTypeSelection.h>
 #include <Plume/PlumeScriptRole.h>
+#include <Plume/PlumeScriptVariable.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <NodeGraph/GraphDocument.h>
@@ -48,7 +49,7 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
         : deprecationRecommendation(allocator), moduleDependencies(allocator),
           providedDependencies(allocator), inputRenames(allocator), inlineFormat(allocator),
-          graph(allocator), graphLayout(allocator)
+          variables(allocator), graph(allocator), graphLayout(allocator)
 #endif
     {
         (void)allocator;
@@ -77,6 +78,9 @@ public:
     ROCKS_PROPERTY(EditorOnly)
     PlumeNumericOutputTypeSelection numericOutputTypeSelection =
         PlumeNumericOutputTypeSelection::Largest;
+    // 그래프 변수의 기본값 모드·binding이다(06.12.16절 PU4f2c1 — 열쇠 (name, type), 없는 변수는
+    // Value).
+    ROCKS_PROPERTY(EditorOnly) Array<PlumeScriptVariable> variables;
     // 스크립트 그래프(PlumeSchema 도메인)와 배치다.
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocument graph;
     ROCKS_PROPERTY(EditorOnly) nodegraph::GraphDocumentLayout graphLayout;

@@ -85,7 +85,7 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     }
 
     auto document = request_.scripts->ResolveScript(script, version);
-    if (!document || document.Value() == nullptr) {
+    if (!document || document.Value().document == nullptr) {
         if (!document && document.Error() == ErrorCode::OutOfMemory) {
             outOfMemory_ = true;
             return FrontNone;
@@ -99,13 +99,13 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
     // 버전이 같은 문서면 같은 키다).
     const uint32 parent = nodes_[node].frame;
     for (uint32 frame = parent; frame != FrontNone; frame = frames_[frame].parent) {
-        if (frames_[frame].document == document.Value()) {
+        if (frames_[frame].document == document.Value().document) {
             Report(PlumeCompileMessageCode::CallCycle, id, Name(), callName);
             return FrontNone;
         }
     }
 
-    const nodegraph::GraphDocument& calleeDocument = *document.Value();
+    const nodegraph::GraphDocument& calleeDocument = *document.Value().document;
     const nodegraph::GraphReadView view(calleeDocument, request_.registry);
     const nodegraph::Graph* graph = view.FindGraph(calleeDocument.mainGraph);
     bool module = false;
@@ -152,7 +152,8 @@ uint32 PlumeScriptTranslator::OpenCallFrame(uint32 node, StringView callName, As
         return FrontNone;
     }
 
-    const uint32 frame = OpenFrame(calleeDocument, *graph, parent, node, alias.Value());
+    const uint32 frame =
+        OpenFrame(calleeDocument, document.Value().variables, *graph, parent, node, alias.Value());
     if (frame == FrontNone) {
         return FrontNone;
     }
