@@ -145,6 +145,7 @@ internal static partial class SparksBinding
         }
 
         CheckTypeNames(schema);
+        CheckOverridables(schema);
         foreach (ClassModel type in schema.Ordered.Where(type => !type.IsEnum))
         {
             foreach (FieldModel field in type.OwnFields.Where(field => field.Spec.ScriptVisible))
@@ -152,7 +153,7 @@ internal static partial class SparksBinding
                 CheckField(schema, type, field, names);
             }
 
-            foreach (FunctionModel function in type.Functions.Where(function => function.Spec.ScriptCallable))
+            foreach (FunctionModel function in type.Functions.Where(function => function.Spec.ScriptExposed))
             {
                 CheckFunction(schema, type, function, names);
             }
@@ -367,7 +368,7 @@ internal static partial class SparksBinding
         Dictionary<string, FunctionModel> functions = new(StringComparer.Ordinal);
         foreach (ClassModel owner in Enumerable.Reverse(chain).Select(schema.Find))
         {
-            foreach (FunctionModel function in owner.Functions.Where(function => function.Spec.ScriptCallable))
+            foreach (FunctionModel function in owner.Functions.Where(function => function.Spec.ScriptExposed))
             {
                 string? name = FunctionName(function);
                 if (name is null)

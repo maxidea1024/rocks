@@ -1043,6 +1043,15 @@ enum class ExternalLifecycleOutcome : uint8 {
     Faulted
 };
 
+// 스크립트 재정의 호출(RuntimeExternalInstanceOps::invoke)의 결과다(Docs/Design/ScriptRuntime/
+// 40-EI10-Plan.ko.md 33.3절 e10-D9). called면 host가 frame에 결과(결과 칸, ReturnsResult면 실패
+// 코드)를 썼다. 아니면 스크립트를 돌리지 않았거나 결과를 쓰지 못했고, reason이 그 원인이다(33.4절
+// 표 — WrongThread·WrongContext·NotReady·Busy·CapacityExceeded·DependencyFailed·변환 오류).
+struct ExternalInvokeOutcome {
+    bool called = false;
+    ErrorCode reason = ErrorCode::None;
+};
+
 // host instance(객체 밖 필드 저장소·VM instance) 수명
 // hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach는 native 생성자 직후(선언
 // subobject·기본값·decode보다 먼저) host 저장소를 만들고 초기값을 채운다 — 실패하면 그 생성이
@@ -1058,6 +1067,12 @@ enum class ExternalLifecycleOutcome : uint8 {
 // 통로 안에서 Registry·엔진 API를 부를 수 있다(엔진 hook과 같은 규칙). 결과 오류는 기반 오류(할당
 // 등)다. 비트가 있으면 lifecycle과 attach·release가 함께여야 하고, 범위 밖 비트·비트 없는
 // lifecycle은 등록이 InvalidArgument로 거부한다.
+//
+// 스크립트 재정의(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md e10-D9): overrides는 이 타입이 그
+// 함수 ID(재정의한 엔진 함수, IR-D14·interface 구현은 interface 함수 ID)를 스크립트로 구현했는지다
+// (할당 없음). invoke는 그 구현을 frame(그 함수의 FD7 호출 frame)의 인자로 부르고 결과를 frame에
+// 쓴다. 둘 다 소유 스레드에서 생성 대리·interface thunk가 부른다. 둘은 함께 두고, 두면 attach도
+// 있어야 한다(등록 InvalidArgument).
 struct RuntimeExternalInstanceOps {
     const void* context = nullptr;
     Result<void> (*attach)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
@@ -1069,6 +1084,10 @@ struct RuntimeExternalInstanceOps {
         const ExternalLifecycleCall& call) noexcept = nullptr;
     // 클래스 Tick 기본값이다(EI3b1d — 사슬을 모은 이 클래스의 값).
     ExternalTickDefaults tickDefaults{};
+    bool (*overrides)(const RuntimeExternalInstanceOps& self,
+                      const Guid& functionId) noexcept = nullptr;
+    ExternalInvokeOutcome (*invoke)(const RuntimeExternalInstanceOps& self, ObjectHandle handle,
+                                    const Guid& functionId, void* frame) noexcept = nullptr;
 };
 
 // 리플렉션 함수 하나의 생성 연산이다(UE 생성 exec thunk·Parms 대응 — Docs/Design/
@@ -1078,16 +1097,14 @@ struct RuntimeExternalInstanceOps {
 // VerifyAccess만) frame의 인자로 함수를 부르고 반환값·함수의 실패 코드를 frame에 쓴다. 대상 해석
 // 실패(WrongThread·WrongContext·StaleHandle·Destroyed·TypeMismatch·Busy·ShuttingDown)만 그
 // 오류이고, 함수 자신의 실패(ReturnsResult)는 성공으로 돌아와 errorOffset의 ErrorCode에 남는다.
-// invokeBase는 스크립트 재정의(FR3)의 비가상 호출 칸이다(지금은 null). parameters는 schema 매개변수
-// 순서다.
+// parameters는 schema 매개변수 순서다. 스크립트 재정의의 기반 구현 호출은 함수가 아니라 대상 타입의
+// 대리 연산(RuntimeScriptProxyOps::baseCalls)이 맡는다(40-EI10-Plan.ko.md e10-D4).
 struct RuntimeFunctionOps {
     Guid functionId{};
     Result<void> (*construct)(void* frame, Allocator& allocator) noexcept = nullptr;
     void (*destroy)(void* frame) noexcept = nullptr;
     Result<void> (*invoke)(ObjectRegistry& registry, const ObjectAccessContext& access,
                            ObjectHandle self, void* frame) noexcept = nullptr;
-    Result<void> (*invokeBase)(ObjectRegistry& registry, const ObjectAccessContext& access,
-                               ObjectHandle self, void* frame) noexcept = nullptr;
     Span<const RuntimeParameterOps> parameters{};
     RuntimeParameterOps result{};
     // frame 안 함수 실패 코드(ErrorCode)의 위치다(ReturnsResult 함수만 — 그 밖은 0이고 읽지
@@ -1100,8 +1117,8 @@ struct RuntimeFunctionOps {
 // nativeBaseType은 base interface의 키(base가 없으면 null)다. interface는 객체를 만들지 않으므로
 // 생성·소멸·trace가 없다. functions는 interface 자기 리플렉션 함수의 연산이다(TypeSchema::
 // functions와 같은 수·순서 — IF1c, 등록이 깊게 복사한다): invoke thunk가 대상 객체의 구현 표에서
-// interface 포인터를 찾아 가상 호출하고(미구현 TypeMismatch), invokeBase는 null이다. 동적 모듈이면
-// module로 코드 수명을 유지한다.
+// interface 포인터를 찾아 가상 호출한다(미구현 TypeMismatch). 동적 모듈이면 module로 코드 수명을
+// 유지한다.
 struct RuntimeInterfaceOps {
     const void* nativeType = nullptr;
     const void* nativeBaseType = nullptr;
@@ -1247,6 +1264,27 @@ struct RuntimeSubobjectOps {
     uint32 referenceSlot = NoReferenceSlot;
 };
 
+// 스크립트 재정의 함수 하나의 기반 구현 호출이다(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md
+// e10-D3·e10-D4). invoke는 RuntimeFunctionOps::invoke와 같은 계약(대상 해석 → frame 인자 → 결과·
+// 실패 코드)으로, 대리의 직접 기반 C++ 구현을 비가상으로 부른다(가장 가까운 C++ 구현).
+// functionId는 재정의 함수 ID다(IR-D14 interface 구현 override는 interface 함수 ID).
+struct RuntimeScriptBaseCall {
+    Guid functionId{};
+    Result<void> (*invoke)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           ObjectHandle self, void* frame) noexcept = nullptr;
+};
+
+// 생성 대리 클래스 ScriptProxy<X>의 연산이다(40-EI10-Plan.ko.md 33.6절 a-D5·a-D6). construct·
+// destroy는 클래스 construct·destroy와 같은 계약으로 대리 객체를 만들고 부순다(X가 추상이어도
+// 있다). 스크립트 클래스 등록은 기반의 이 칸을 물려받고 construct·destroy를 이것으로 쓴다.
+// baseCalls는 사슬의 본문 있는 ScriptOverridable 함수마다 하나다(등록이 완전성을 보고 깊게
+// 복사한다). 셋 다 비면 대리가 없다(재정의 함수가 없는 클래스, native 파생).
+struct RuntimeScriptProxyOps {
+    Object* (*construct)(void*, Allocator&) noexcept = nullptr;
+    void (*destroy)(Object*) noexcept = nullptr;
+    Span<const RuntimeScriptBaseCall> baseCalls{};
+};
+
 // 생성·추적·소멸 콜백은 noexcept이며 Registry 잠금 밖에서 실행된다.
 // Trace는 읽기만 수행한다. 콜백 중 생성·간선 변경·수집 재진입은 Busy로 거부한다.
 // lease 반환과 통계 조회는 허용한다. 활성 ConstructionContext의 롤백/소멸 재진입은 금지한다.
@@ -1372,6 +1410,8 @@ struct RuntimeTypeOps {
     // 파생)은 스키마 버전이 조상 것이므로 칸이 비었으면 등록이 기반 레코드의 칸을 물려준다.
     // 자기 Version을 가진 리플렉션 파생과 손 함수표는 물려받지 않는다.
     RecordMigration migrate = nullptr;
+    // 스크립트 재정의 대리 연산이다(RuntimeScriptProxyOps — 40-EI10-Plan.ko.md 33.6절 a-D6).
+    RuntimeScriptProxyOps scriptProxy{};
 };
 
 namespace detail {

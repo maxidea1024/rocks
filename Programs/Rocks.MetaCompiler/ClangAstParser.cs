@@ -958,6 +958,7 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                     Base = isStruct ? "" : TypeSpelling(bases[0]),
                     Abstract = abstractType || (classSpec?.Abstract ?? false),
                     DeclaredAbstract = classSpec?.Abstract ?? false,
+                    Final = !isStruct && HasAttribute(node, "FinalAttr"),
                     Exported = !isStruct && DeclaresClassExport(node, qualified),
                     WorldOnly = classSpec?.WorldOnly ?? false,
                     Transient = classSpec?.Transient ?? false,
@@ -1177,6 +1178,11 @@ internal sealed partial class ClangAstParser(IReadOnlyList<ModuleInput> inputs, 
                 ParseFunctions(model, members, qualified, isStruct, Text(node, "tagUsed") == "class" ? "private" : "public", generatedBody);
                 // 생성 setter·getter(ROCKS_SETTER·ROCKS_GETTER — Docs/Design/ChangeNotification.ko.md CN-D13)다.
                 ParseAccessors(model, members, qualified, isStruct);
+                if (!isStruct)
+                {
+                    ParseUnreflectedFunctions(model, members);
+                }
+
                 classes.Add(qualified, model);
             }
 

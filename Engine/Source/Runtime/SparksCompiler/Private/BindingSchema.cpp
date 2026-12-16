@@ -28,9 +28,10 @@ constexpr StringView TypeKeys[] = {
     "functions", "events", "cases", "held", "interfaces",       "scriptImplementable"};
 constexpr StringView FieldKeys[] = {"name",     "id",     "type",   "access",
                                     "computed", "getter", "setter", "changed"};
-constexpr StringView FunctionKeys[] = {
-    "name",       "id",      "static",  "async", "overridable", "typeParameters",
-    "parameters", "returns", "effects", "pure",  "oneShot",     "deferred"};
+constexpr StringView FunctionKeys[] = {"name",           "id",         "static",  "async",
+                                       "overridable",    "abstract",   "const",   "interface",
+                                       "typeParameters", "parameters", "returns", "effects",
+                                       "pure",           "oneShot",    "deferred"};
 constexpr StringView FunctionParameterKeys[] = {"name", "type", "perSecond"};
 constexpr StringView EventParameterKeys[] = {"name", "type"};
 constexpr StringView TypeParameterKeys[] = {"name", "constraint"};
@@ -801,6 +802,20 @@ private:
                      "'overridable' is only for functions of object and asset types.");
         } else if (function.overridable && function.isStatic) {
             ReportAt(object.Find("overridable"), "A static function cannot be overridable.");
+        }
+
+        // 재정의 가능 C++ 함수의 표지는 overridable과 함께만 온다(ScriptRuntime 40장 a-D2).
+        function.isAbstract = ReadBool(object, "abstract", false);
+        function.isConst = ReadBool(object, "const", false);
+        if (ReadName(object, "interface", false, function.interfaceName) || function.isAbstract ||
+            function.isConst) {
+            if (!function.overridable) {
+                const StringView key = function.isAbstract ? StringView("abstract")
+                                       : function.isConst  ? StringView("const")
+                                                           : StringView("interface");
+                ReportAt(object.Find(key), "'abstract', 'const' and 'interface' are only for "
+                                           "overridable functions.");
+            }
         }
 
         function.pure = ReadBool(object, "pure", false);

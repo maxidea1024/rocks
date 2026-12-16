@@ -121,7 +121,7 @@
   - 생성 대리와 interface thunk는 Core 함수 `detail::ScriptOverrides(const Object&, const Guid&) -> ScriptOverrideCheck`와 `detail::InvokeScript(Object&, const Guid&, void* frame) -> ExternalInvokeOutcome`을 부른다.
   - **스레드 판정이 먼저다.** `ScriptOverrides`는 먼저 `registry_`의 소유 스레드인지 본다. 아니면 타입 정보를 읽지 않고 `OffThread`를 돌려준다(reload의 revision 등록과 경쟁하지 않는다).
     - 그다음 슬롯의 타입 레코드를 읽는다. Registry 소유 스레드 상태라 잠금이 없다(`TypeRegistry::Acquire`를 쓰지 않는다).
-    - 결과는 `{NotOverridden, Overridden, OffThread}`다. Registry 없음(생성자 안)은 `NotOverridden`이다.
+    - 결과는 `{NotOverridden, Overridden, OffThread, NotReady}`다. Registry 밖 객체(기본값 레코드·직접 construct)는 `NotOverridden`이다. 생성자 안 가상 호출은 동적 타입이 아직 대리가 아니라 대리에 닿지 않고, 물리 소멸 중(Reclaiming)은 `NotReady`다(개정 390).
   - 함수 ID 상수는 생성 코드가 `static constexpr Guid`로 갖는다(대리가 schema를 찾지 않는다).
   - **수명 불변식:**
     - 대리를 부르는 C++ 호출자는 그 객체에 닿을 수 있는 문맥이다(Borrow, 또는 소유 스레드의 생존 보장 문맥 — Object 참조를 쥔 C++ 코드의 지금 규칙). Borrow는 공유 계수라 Sparks의 `this` 필드 접근을 막지 않는다.
@@ -210,7 +210,7 @@ Result<bool> ScriptProxy<BtDecoratorScriptBase>::Evaluate(const BtConditionConte
     }
 
     if (check == ScriptOverrideCheck::NotOverridden) {
-        return Result<bool>::Failure(ErrorCode::WrongContext);   // 생성자 안 — 아래 표
+        return Result<bool>::Failure(ErrorCode::WrongContext);   // Registry 밖 객체 — 아래 표
     }
 
     BtDecoratorScriptBase_EvaluateFrame frame(...);
@@ -226,7 +226,7 @@ Result<bool> ScriptProxy<BtDecoratorScriptBase>::Evaluate(const BtConditionConte
 | 상황 | `reason` | 진단 | 본문 있는 F | 순수 가상 `void` | 순수 가상 `Result<T>` |
 |---|---|---|---|---|---|
 | Registry 소유 스레드(Game lane)가 아님 — 대리는 Sparks 객체에만 있으므로 재정의 여부와 무관하게 계약 위반 | WrongThread | Error 한 번(대리 클래스·함수마다 — "A script overridable function {Class}.{Function} of a Sparks object was called off the game thread") | C++ 구현 | 아무것도 안 함 | WrongThread |
-| Registry 없음(생성자 안·물리 소멸 중) | — (`NotOverridden`) | 없음(C++ 생성자 안 가상 호출과 같은 뜻) | C++ 구현 | 아무것도 안 함 | WrongContext |
+| Registry 밖 객체(기본값 레코드·직접 construct — 개정 390) | — (`NotOverridden`) | 없음(스크립트 instance가 없다) | C++ 구현 | 아무것도 안 함 | WrongContext |
 | 공개 전 객체(생성 트랜잭션 staged — VM 해석이 StaleHandle) | NotReady | 없음 | C++ 구현 | 아무것도 안 함 | NotReady |
 | instance가 붙지 않음(Attach 전·Attach 실패) 또는 뗌(Detach 뒤 — 수명 끝의 C++ 가상 호출) | NotReady | 없음 | C++ 구현 | 아무것도 안 함 | NotReady |
 | runtime·session 없음(EndWorld 뒤, 묶이지 않음) | NotReady | 없음 | C++ 구현 | 아무것도 안 함 | NotReady |
@@ -411,10 +411,27 @@ Result<bool> ScriptProxy<BtDecoratorScriptBase>::Evaluate(const BtConditionConte
     - 인자 복사 OOM 주입 → `called` 거짓·OutOfMemory
     - `called` 거짓의 순수 가상 `void`·`Result` 원인 전달
     - 다른 스레드 → OffThread·Error 한 번·C++ 구현
-    - Registry 없음(생성자 안 호출)
+    - Registry 밖 객체(직접 construct)
     - staged 객체 → NotReady
     - Reclaiming 슬롯(회수 관찰자 안의 가상 호출) → NotReady
     - `InvokeBase`가 Y에서 `Y::F`
     - 추상 A(protected 생성자)의 대리 생성·소멸
     - 등록 거부마다(완전성 포함)
     - native 파생이 대리를 물려받지 않음
+
+### 33.7 EI10a 구현에서 정한 점(개정 389)
+
+- **대리 대상.** 대리는 실효 `ScriptExtensible`이고 `final`이 아니며 사슬(가져온 기반 포함)에 `ScriptOverridable` 함수가 있는 클래스에만 만든다. 재정의 함수가 없는 확장 클래스는 대리가 없다(`scriptProxy` 세 칸이 비고, Sparks 클래스는 지금처럼 기반 ops를 쓴다 — 재정의할 것이 없어 결과가 같다). 실효 확장 `final` 클래스가 재정의 가능 함수를 물려받으면 RMC2711이다(`NotScriptExtensible`이나 `final` 제거).
+- **대리 생성자.** a-D5의 명시 생성자 대신 `using X::X;`로 X의 생성자를 물려받는다. 메타는 X에 allocator 생성자가 있는지 모르고, 물려받은 생성자는 접근 수준이 그대로라 protected 생성자도 대리의 멤버 템플릿 `RocksConstruct<>`(requires 식으로 allocator 생성자를 먼저 고른다 — `MakeRuntimeTypeOps`와 같은 선택)가 부른다. 기본 생성자는 암시 생성자가 X()를 부른다.
+- **IR-D14 helper.** a-D3의 "interface I의 helper"를 쓰지 않는다. C::F 자기 frame·helper를 쓰고 dispatch 키만 interface 함수 ID다. 두 frame은 RMC3311 시그니처 `static_assert`로 같은 형식 목록이라 배치가 같다. 그래서 interface는 helper를 내지 않는다(모든 interface 함수에 helper를 내는 비용이 없다).
+- **RMC2713.** `Cheat`·`Authority` 지정자는 아직 없어(쓰면 "unsupported FUNCTION specifier") 시험하지 않는다 — 생기는 단계에서 같은 규칙에 더한다. `Notify`(Pure 전용)·`ScriptGetter`·`ScriptSetter`도 금지한다. `ScriptName`·`ScriptEffects` 등 부속 지정자는 `ScriptOverridable`과 함께 쓸 수 있다(노출 포함).
+- **RMC2716·2717 판정.** 같은 모듈 클래스 L(대리가 생기는 P부터 F 선언 클래스 직전까지)의 표지 없는 같은 이름 멤버 함수를 본다(두 앞단 같은 범위 — 암시 멤버·생성자·소멸자·연산자·변환 함수 제외, 함수 템플릿 포함). `final`이면 2716, `override`가 없으면 2717(시그니처가 같아도 `override`를 쓰게 한다 — 두 앞단이 시그니처를 대조하지 않고 같은 답을 낸다). 순수 재정의 가능 함수(`ScriptAbstract`)의 C++ 구현(`override`)도 2716이다(구현 없음 약속). 다른 모듈의 L은 대리 안의 `SameMemberSignatureV` `static_assert`(2717 문구)만 본다. 다른 모듈 L의 `ScriptAbstract` 함수 C++ 구현은 볼 수 없어 대리가 순수 규칙(33.4절)을 따른다 — descriptor에 표지 없는 함수를 싣지 않는 한계로 적어 둔다.
+- **schema.** binding schema 형식 번호는 올리지 않는다(`overridable`·`abstract`·`const`·`interface`는 선택 key라 옛 schema가 그대로 유효하다 — 번호를 올리면 손으로 쓴 시험 schema 101개가 바뀐다). Sparks schema 읽기(`BindingSchema.cpp`)는 이번 단계부터 새 key를 받아 `SchemaFunction.isAbstract`·`isConst`·`interfaceName`에 담는다(overridable 없이 쓰면 거부). 쓰는 규칙은 EI10b다. `const`는 재정의 가능 함수에만 싣는다.
+- **off-thread 진단 범주.** `Object.ScriptOverride`(ObjectRuntime 로그 범주 — `LogObject`는 이 모듈에 없다).
+- **구현 리뷰 반영(개정 390).**
+  - 등록 완전성의 IR-D14 키는 함수를 선언한 레코드가 구현한 interface(상속 포함 표)의 같은 C++ 이름 함수로만 바꾼다(RMC3311이 같은 C++ 이름을 보장한다). 등록하는 타입이 더한 interface(EI10e Sparks 구현)는 키를 바꾸지 않는다.
+  - IR-D14 override의 `baseCalls`는 두 항목이다: interface 함수 ID와 클래스 함수 자신의 ID(같은 thunk). 그래서 interface 함수 handle과 클래스 함수 handle 둘 다 `InvokeBase`할 수 있다. 등록은 둘 다 있어야 받는다.
+  - 다른 모듈 중간 클래스가 순수(ScriptAbstract) F를 C++로 구현하면 대리의 `static_assert(IsSameV<decltype(&Owner::F), decltype(&X::F)>)`가 RMC2716 문구로 거부한다(대리가 그 구현을 조용히 덮지 않는다). 같은 모듈은 메타가 먼저 거부한다.
+  - 표지 없는 함수의 두 앞단 범위: clang은 표지(`annotate`)가 붙은 멤버와 `rocksReflectedSelf`를 뺀다(헤더 앞단은 매크로를 펼치지 않는다). 생성 접근자(`ROCKS_SETTER`·`ROCKS_GETTER`) 이름은 SparksBinding이 두 앞단의 같은 `Accessors`에서 RMC2716·2717 대상에 더한다.
+  - 33.4 표의 Registry 없음 행은 "Registry 밖 객체(기본값 레코드·직접 construct)"다. 생성자 안 가상 호출은 대리에 닿지 않고, 물리 소멸 중은 Reclaiming이라 NotReady다.
+  - 남김: `InvokeScript`는 host `invoke` 동안 슬롯 type의 `externalInstance`를 쥔다(reload 적용은 실행 중 Busy — e10-D9 불변식). X에 protected `X(Allocator&)`와 public `X()`가 함께 있으면 기본값 레코드(public 문맥)와 대리(friend 문맥)의 생성자가 갈린다(드문 경우 — 주석으로 남김). binding schema가 `overridable`을 싣지만 Sparks 클래스 ops는 EI10d까지 대리를 쓰지 않아 Sparks `override fn`은 C++ 호출에서 불리지 않는다(지금 사용처는 fixture뿐). EI10b가 `base.F`와 함께 이 공백과 IR-D14 binding의 interface 멤버 중복 표시를 정한다.

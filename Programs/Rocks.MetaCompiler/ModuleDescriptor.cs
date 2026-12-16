@@ -41,7 +41,9 @@ internal static class ModuleDescriptor
     // 병합한다.
     // 20: 필드 editor에 enum 거름(allowedValues·excludedValues — 열거자 도구 이름, EditorMetadata 2.11절)과 클래스 editor에 병합한 필드 숨김·
     // 여러 줄 목록(hiddenFields·multiLineFields — 필드 ID, 2.12절). 파생 모듈이 상속 필드 블록과 부모 목록을 같은 값으로 잇는다.
-    internal const int DescriptorSchema = 20;
+    // 21: 함수 flags ScriptOverridable·ScriptAbstract와 함수 항목 interfaceFunction·interface(IR-D14 재정의의 interface 함수 ID·interface 정규 이름,
+    // 아니면 "" — Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D2). 파생 모듈이 상속 재정의 가능 함수의 대리 override와 dispatch 키를 낸다.
+    internal const int DescriptorSchema = 21;
 
     private static readonly string[] FieldEditorKeys =
         ["exposure", "scope", "help", "flags", "min", "max", "sliderMin", "sliderMax", "step", "sliderExponent", "units", "elementTitle", "displayAfter",
@@ -456,7 +458,7 @@ internal static class ModuleDescriptor
 
     // 클래스의 자기 리플렉션 함수 항목이다(상속 함수는 기반 클래스 항목에 있다). flags는 Static → Const → Pure → EditorOnly → ReturnsResult →
     // ScriptCallable 순서다.
-    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName"];
+    private static readonly string[] FunctionKeys = ["name", "id", "toolName", "flags", "parameters", "result", "scriptName", "interfaceFunction", "interface"];
 
     // 함수 매개변수 칸(name과 필드와 같은 형식 칸 넷)과 반환 칸(형식 칸 넷)이다.
     private static readonly string[] ParameterKeys = ["name", "value", "element", "key", "maxElements"];
@@ -825,7 +827,8 @@ internal static class ModuleDescriptor
             json.WriteStartArray("flags");
             foreach ((bool set, string flag) in new[] { (function.IsStatic, "Static"), (function.IsConst, "Const"), (function.Spec.Pure, "Pure"),
                 (function.Spec.EditorOnly, "EditorOnly"), (function.ReturnsResult, "ReturnsResult"), (function.Spec.ScriptCallable, "ScriptCallable"),
-                (function.Spec.Notify, "Notify"), (function.Spec.ScriptGetter.Length != 0, "ScriptGetter"), (function.Spec.ScriptSetter.Length != 0, "ScriptSetter") })
+                (function.Spec.Notify, "Notify"), (function.Spec.ScriptGetter.Length != 0, "ScriptGetter"), (function.Spec.ScriptSetter.Length != 0, "ScriptSetter"),
+                (function.Spec.ScriptOverridable, "ScriptOverridable"), (function.ScriptAbstract, "ScriptAbstract") })
             {
                 if (set)
                 {
@@ -859,6 +862,8 @@ internal static class ModuleDescriptor
 
             // 노출 함수의 최종 Sparks 이름이다(B15 — 파생 모듈이 기반 체인의 멤버 이름 겹침을 본다).
             json.WriteString("scriptName", SparksBinding.ScriptFunctionName(function));
+            json.WriteString("interfaceFunction", function.InterfaceFunction);
+            json.WriteString("interface", function.InterfaceType);
             json.WriteEndObject();
         }
 
@@ -1497,7 +1502,7 @@ internal static class ModuleDescriptor
 
             string[] flags = function.GetProperty("flags").EnumerateArray().Select(flag => flag.GetString() ?? "").ToArray();
             if (flags.Any(flag => flag is not ("Static" or "Const" or "Pure" or "EditorOnly" or "ReturnsResult" or "ScriptCallable" or "Notify" or "ScriptGetter" or
-                    "ScriptSetter")) ||
+                    "ScriptSetter" or "ScriptOverridable" or "ScriptAbstract")) ||
                 flags.Distinct(StringComparer.Ordinal).Count() != flags.Length || (flags.Contains("Static") && flags.Contains("Const")))
             {
                 throw Invalid($"unknown, duplicate or conflicting function flag in {owner}::{name}");
@@ -1516,10 +1521,22 @@ internal static class ModuleDescriptor
             bool callable = flags.Contains("ScriptCallable");
             bool getter = flags.Contains("ScriptGetter");
             bool setter = flags.Contains("ScriptSetter");
+            bool overridable = flags.Contains("ScriptOverridable");
+            // 재정의 가능 함수는 static·EditorOnly·Pure·Notify가 아니고 ScriptAbstract는 그와 함께만이다(원본 RMC2713 — a-D2). IR-D14 칸은 둘 다
+            // 있거나 둘 다 없고 재정의 가능 함수에만 있다.
+            string interfaceFunction = function.GetProperty("interfaceFunction").GetString() ?? "";
+            string interfaceType = function.GetProperty("interface").GetString() ?? "";
+            if ((overridable && (flags.Contains("Static") || flags.Contains("EditorOnly") || flags.Contains("Pure") || notify)) ||
+                (flags.Contains("ScriptAbstract") && !overridable) || (interfaceFunction.Length == 0) != (interfaceType.Length == 0) ||
+                (interfaceFunction.Length != 0 && !overridable))
+            {
+                throw Invalid($"script override flags of {owner}::{name}");
+            }
+
             // 생성기가 만들지 않는 조합(Try 접두 이름, 노출하지 않은 타입의 노출 함수, 접근자 둘·함수 노출과 접근자, 모양이 다른 접근자)도
             // 거부한다(원본 선언의 RMC2603·RMC2604·RMC2608·RMC2609 — B36).
-            bool exposed = callable || getter || setter;
-            if (exposed != (scriptName.Length != 0) || (callable ? 1 : 0) + (getter ? 1 : 0) + (setter ? 1 : 0) > 1 ||
+            bool exposed = callable || getter || setter || overridable;
+            if (exposed != (scriptName.Length != 0) || (callable ? 1 : 0) + (getter ? 1 : 0) + (setter ? 1 : 0) + (overridable ? 1 : 0) > 1 ||
                 (exposed && (!Specifiers.IsScriptName(scriptName) || SparksBinding.StartsWithTry(scriptName) || flags.Contains("EditorOnly") || !scriptType)) ||
                 (getter && (!flags.Contains("Pure") || !flags.Contains("Const") || flags.Contains("ReturnsResult"))) ||
                 (setter && (flags.Contains("Pure") || flags.Contains("Const") || flags.Contains("Static"))))
@@ -1563,7 +1580,8 @@ internal static class ModuleDescriptor
                 Spec = new(flags.Contains("Pure"), flags.Contains("EditorOnly"), toolName == name ? "" : toolName)
                 {
                     ScriptCallable = callable,
-                    ScriptName = callable ? scriptName : "",
+                    ScriptOverridable = overridable,
+                    ScriptName = callable || overridable ? scriptName : "",
                     Notify = notify,
                     ScriptGetter = getter ? scriptName : "",
                     ScriptSetter = setter ? scriptName : ""
@@ -1571,6 +1589,10 @@ internal static class ModuleDescriptor
                 IsStatic = flags.Contains("Static"),
                 IsConst = flags.Contains("Const"),
                 ReturnsResult = flags.Contains("ReturnsResult"),
+                IsVirtual = overridable,
+                IsPureVirtual = flags.Contains("ScriptAbstract"),
+                InterfaceFunction = interfaceFunction.Length != 0 ? Hex(function.GetProperty("interfaceFunction"), Invalid) : "",
+                InterfaceType = interfaceType,
                 Imported = true
             };
             JsonElement parameters = function.GetProperty("parameters");

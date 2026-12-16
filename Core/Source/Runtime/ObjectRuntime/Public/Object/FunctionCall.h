@@ -208,6 +208,14 @@ public:
     Result<void> Invoke(ObjectRegistry& registry, const ObjectAccessContext& access,
                         ObjectHandle self) noexcept;
 
+    // 스크립트 재정의 함수의 기반 C++ 구현을 비가상으로 부른다(Sparks `base.F(...)` — Docs/Design/
+    // ScriptRuntime/40-EI10-Plan.ko.md e10-D4·e10-D5). 대상 실제 타입의 대리 연산
+    // (RuntimeScriptProxyOps::baseCalls)에서 이 함수 ID의 항목을 찾아 부르므로 가장 가까운 C++
+    // 구현에 닿는다(대상 클래스의 C++ 기반이 다시 구현했으면 그것). 대상 해석 오류와 인자 규칙은
+    // Invoke와 같고, 항목이 없으면(순수 가상, 재정의 함수가 아님, 대리 없는 타입) Unsupported다.
+    Result<void> InvokeBase(ObjectRegistry& registry, const ObjectAccessContext& access,
+                            ObjectHandle self) noexcept;
+
     // 단일 값 반환을 value에 읽는다(반환이 없거나 struct·컨테이너면 InvalidArgument — ResultValue).
     Result<void> ReadResult(FieldValue& value) const noexcept;
 
