@@ -1,7 +1,6 @@
 #include "PlumeFunctionBench.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Hash/Fnv1a.h>
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeLibraryEnums.h>
@@ -54,19 +53,12 @@ constexpr int32 RandomIntegerMax = 4;
 constexpr usize RandomVectorWidth = 3;
 constexpr float RandomVectorMin[RandomVectorWidth] = {-1.0f, 0.0f, 5.0f};
 constexpr float RandomVectorMax[RandomVectorWidth] = {1.0f, 10.0f, 6.0f};
-// Unit Vector 함수의 각 범위·z 범위다(UE 호출 핀 저장 값 6.283185, −1·1).
-constexpr float RandomTwoPi = 6.283185f;
-constexpr float RandomZMin = -1.0f;
-constexpr float RandomZWidth = 2.0f;
 constexpr float RandomUnitTolerance = 1e-5f;
 // 일반 수치 시험의 범위다.
 constexpr int32 RandomGenericIntMin = -5;
 constexpr int32 RandomGenericIntMax = 5;
 constexpr float RandomGenericFloatMin = -1.0f;
 constexpr float RandomGenericFloatMax = 1.0f;
-
-// Translator.CallID 기준의 역할 간격이다(06.12.7절 PUD63).
-constexpr uint32 RandomCallIdRoleStride = 1024u;
 
 // 시험 이미터 이름이다(이미터 단계·입자 단계 CallID 기준).
 constexpr StringView RandomEmitter = pct::SystemEmitterA;
@@ -84,24 +76,9 @@ int32 RandomExpectedInteger(const RandomSeeds& seeds, int32 min, int32 max) noex
     return min + static_cast<int32>(product);
 }
 
-// Unit Vector 3D의 z 기대값이다: Range vec2 호출의 둘째 성분 −1 + r₁ × 2.
-float RandomExpectedZ(const RandomSeeds& seeds) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
-    const float product = lanes[1] * RandomZWidth;
-    return RandomZMin + product;
-}
-
 // 절대값이다(허용 오차 비교).
 float RandomAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
-}
-
-// Unit Vector 3D의 각 θ다: Range vec2 호출의 첫 성분 0 + r₀ × 2π.
-float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
-    return lanes[0] * RandomTwoPi;
 }
 
 // Unit Vector 3D가 seeds 기대값인가다: z는 bit, x·y는 cos θ·√(1 − z²)·sin θ·√(1 − z²)와 오차 안.
@@ -125,12 +102,6 @@ bool RandomUnit2Is(pct::DataRun& run, StringView name, usize row,
                RandomUnitTolerance &&
            RandomAbs(run.OutFloat(name, 1, row) - platform::PlatformMath::Sin(theta)) <=
                RandomUnitTolerance;
-}
-
-// Translator.CallID 절대값이다(기준 + 읽기 차례 n — uint32 감김).
-int32 RandomCallId(StringView emitter, PlumeScriptRole role, uint32 n) noexcept {
-    return static_cast<int32>(Fnv1a32(emitter) +
-                              static_cast<uint32>(role) * RandomCallIdRoleStride + n);
 }
 
 // 입자 id다(생성 묶음 batch의 행 row — UniqueID = TotalSpawnedParticles + ExecIndex).

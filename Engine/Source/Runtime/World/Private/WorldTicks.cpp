@@ -452,8 +452,7 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
             ++repairedBypasses_;
             auto removed = ticks_.Unregister(context.handle);
             (void)removed;
-            auto destroyed = DestroyActorFor(target.object, EndPlayReason::Destroyed);
-            (void)destroyed;
+            DestroyBypassedActor(target.object);
         }
 
         return;

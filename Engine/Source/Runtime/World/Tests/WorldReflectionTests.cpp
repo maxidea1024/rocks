@@ -28,6 +28,9 @@ using world_fixture::SaveComponent;
 
 namespace {
 
+// 빈 World가 늘 가진 객체 수: persistent Level과 그 WorldSettings(Docs/Design/WorldSettings 2.4절).
+constexpr usize WorldBaseObjects = 2;
+
 // 로드된 목록의 null 원소를 흉내 내는 탐침이다. World 필드는 ReadOnly라 경로로 null을 넣을 수 없고
 // World API는 null을 넣지 않으므로, ROCKS_GENERATED_BODY가 모든 GeneratedType 특수화를 friend로
 // 두는 점을 써 시험에서만 private 목록에 Registry 컨테이너 API로 null을 넣는다.
@@ -413,11 +416,11 @@ TEST(WorldReflection_GcKeepsSpawnedObjectsAndReclaimsDestroyedOnes) {
 
     REQUIRE(CollectAll(world));
     CHECK(world.Objects().Stats().roots == 1);
-    CHECK(world.Objects().Stats().liveObjects == 1 + ActorCount * 3);
+    CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + ActorCount * 3);
     REQUIRE(world.DestroyActor(actors[0]));
     REQUIRE(world.Tick(0.016));
     REQUIRE(CollectAll(world));
-    CHECK(world.Objects().Stats().liveObjects == 1 + (ActorCount - 1) * 3);
+    CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + (ActorCount - 1) * 3);
     CHECK(world.Resolve<Actor>(actors[0]).Error() == ErrorCode::StaleHandle);
     CHECK(world.Resolve<SceneComponent>(roots[0]).Error() == ErrorCode::StaleHandle);
     for (uint32 index = 1; index < ActorCount; ++index) {
@@ -473,13 +476,13 @@ TEST(WorldReflection_MarkingAddComponentSurvivesAsShadedNewborn) {
 
         REQUIRE(objects.CollectionPhase() == GcPhase::Idle);
         CHECK(world.Resolve<SceneComponent>(component.Value()).IsOk());
-        CHECK(objects.Stats().liveObjects == 1 + ActorCount + added);
+        CHECK(objects.Stats().liveObjects == WorldBaseObjects + ActorCount + added);
     }
 
     // Level·Actor 모두가 스캔된 뒤까지 넣어 봤다(스캔 순서와 무관하게 검은 Actor가 있었다).
     CHECK(added > ActorCount);
     REQUIRE(CollectAll(world));
-    CHECK(objects.Stats().liveObjects == 1 + ActorCount + added);
+    CHECK(objects.Stats().liveObjects == WorldBaseObjects + ActorCount + added);
     REQUIRE(world.Shutdown());
 }
 
@@ -549,8 +552,9 @@ TEST(WorldReflection_MarkingReferenceWriteIsShadedByBarrier) {
 
         REQUIRE(objects.CollectionPhase() == GcPhase::Idle);
         CHECK(world.Resolve<SaveComponent>(target).IsOk());
-        // Level·Actor 둘·Component 둘과 대상 하나만 산다(앞 cycle의 대상은 회수됐다).
-        CHECK(objects.Stats().liveObjects == 6);
+        // Level·WorldSettings·Actor 둘·Component 둘과 대상 하나만 산다(앞 cycle의 대상은
+        // 회수됐다).
+        CHECK(objects.Stats().liveObjects == WorldBaseObjects + 5);
     }
 
     // FIFO 스캔 순서(Level, 앞 Actor, 뒤 Actor, 앞 Component, 뒤 Component)의 모든 지점을 지났다.
@@ -559,7 +563,7 @@ TEST(WorldReflection_MarkingReferenceWriteIsShadedByBarrier) {
     REQUIRE(link(early.Value(), ObjectHandle{}));
     REQUIRE(link(late.Value(), ObjectHandle{}));
     REQUIRE(CollectAll(world));
-    CHECK(objects.Stats().liveObjects == 5);
+    CHECK(objects.Stats().liveObjects == WorldBaseObjects + 4);
     REQUIRE(world.Shutdown());
 }
 
@@ -603,7 +607,7 @@ TEST(WorldReflection_RootComponentIsTracedAndClearedWithItsComponent) {
     CHECK(RootOf(world, actor.Value()).IsNull());
     REQUIRE(CollectAll(world));
     CHECK(world.Resolve<SceneComponent>(root.Value()).Error() == ErrorCode::StaleHandle);
-    CHECK(world.Objects().Stats().liveObjects == 1 + 2 + 3);
+    CHECK(world.Objects().Stats().liveObjects == WorldBaseObjects + 2 + 3);
     REQUIRE(SetRoot(world, actor.Value(), other.Value()));
     REQUIRE(SetRoot(world, actor.Value(), ObjectHandle{}));
     CHECK(RootOf(world, actor.Value()).IsNull());

@@ -1,4 +1,4 @@
-#include "PlumeFunctionBench.h"
+#include "PlumeDistanceExpected.h"
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeEngineTypes.h>
@@ -16,10 +16,6 @@ namespace {
 
 namespace pct = plume_compiler_test;
 
-// Normalize Distance Range의 분모 하한(그래프 리터럴 0.0001)과 Direction And Length Safe 문턱
-// 1e−5의 bit다.
-constexpr float DistanceDenominatorFloor = 1.0e-4f;
-constexpr uint32 DistanceThresholdBits = 0x3727C5ACu;
 // Saturate Float 시험 입력과 기대값이다(범위 아래·안·위).
 constexpr usize DistanceSaturateCases = 3;
 constexpr float DistanceSaturateInputs[DistanceSaturateCases] = {-1.0f, 0.5f, 2.0f};
@@ -57,43 +53,6 @@ Guid DistanceSaturateCall(pct::ScriptDoc& doc, StringView name, float value) noe
     const Guid call = doc.Add(PlumeNodeKind::Call, properties);
     doc.SetValue(call, "Value", pct::FloatBytes({value}));
     return call;
-}
-
-// Normalize Distance Range 한 경우다(UE 기본값: 위치 0, Distance 100, Fallback (0, 0, 1)).
-struct DistanceRangeCase {
-    VmVec3 start;
-    VmVec3 end;
-    float distance = 100.0f;
-    VmVec3 fallback{{0.0f, 0.0f, 1.0f}};
-};
-
-// Normalize Distance Range 기대값이다(06.12.16절 식, 그래프 차례).
-struct DistanceRangeExpected {
-    float range = 0.0f;
-    float inverse = 0.0f;
-    VmVec3 vector;
-    bool within = false;
-};
-
-DistanceRangeExpected DistanceRangeOf(const DistanceRangeCase& test,
-                                      FunctionProbes& probes) noexcept {
-    VmVec3 difference;
-    for (usize axis = 0; axis < VmVector3; ++axis) {
-        difference.v[axis] = test.start.v[axis] - test.end.v[axis];
-    }
-
-    DistanceRangeExpected out;
-    float length = 0.0f;
-    bool below = false;
-    probes.SafeDirection(difference, test.fallback, platform::BitCast<float>(DistanceThresholdBits),
-                         out.vector, length, below);
-    const float chosen = below ? 0.0f : length;
-    const float nearest = VmMin(chosen, test.distance);
-    const float denominator = VmMax(test.distance, DistanceDenominatorFloor);
-    out.range = VmClamp(VmDiv(nearest, denominator), 0.0f, 1.0f);
-    out.inverse = 1.0f - out.range;
-    out.within = chosen <= test.distance;
-    return out;
 }
 
 // Normalize Distance Range 호출 노드다(입력은 모두 저장 값, endLinked면 End Position은 시험이
@@ -211,7 +170,9 @@ constexpr VmVec3 DistanceEnd{{4.0f, 6.0f, 3.0f}};
 // Saturate Float: −1·0.5·2 → 0·0.5·1. 입자 단계(Particle switch → CPUSim), 이미터 단계(Emitter
 // switch → CPUSim — 시스템 스크립트 안), 시스템 단계(System switch) 모두 CPU 길이다.
 TEST(PlumeCook_DistanceSaturateFloatStages) {
-    BenchFunctionEmitter function;
+    ModuleBench scripts;
+    REQUIRE(scripts.ImportAll());
+    BenchFunctionEmitter function(scripts);
     for (usize index = 0; index < DistanceSaturateCases; ++index) {
         function.spawn.Store(DistanceSaturateCall(function.emitter.doc,
                                                   DistanceSaturateCalls[index],

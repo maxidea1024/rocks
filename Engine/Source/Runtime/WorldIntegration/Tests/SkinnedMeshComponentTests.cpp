@@ -245,8 +245,10 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
             auto borrowed = restored.Resolve<rocks::Level>(access, root.Value().Handle());
             REQUIRE(borrowed);
             rocks::Level* pointer = Get(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 1);
-            auto actor = restored.Resolve<rocks::Actor>(access, pointer->Actors()[0]);
+            // 0번은 편집 World Level의 WorldSettings다.
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 2);
+            CHECK(restored.Resolve<rocks::WorldSettings>(access, pointer->Actors()[0]));
+            auto actor = restored.Resolve<rocks::Actor>(access, pointer->Actors()[1]);
             REQUIRE(actor);
             rocks::Actor* actorPointer = Get(actor.Value());
             REQUIRE(actorPointer != nullptr && actorPointer->Components().Size() == 1);

@@ -151,12 +151,25 @@ bool Snapshot(HoldFixture& fixture, ObjectHandle root, Array<uint8>& bytes,
     return true;
 }
 
-// level의 Actor 배열이다.
+// level의 Actor 배열에서 0번 WorldSettings를 뺀 것이다(그 자리가 WorldSettings인지도 본다).
 bool LevelActors(World& world, ObjectHandle level, Array<ObjectHandle>& out) noexcept {
     out.Clear();
-    auto copied = world.With<Level>(
-        level, [&](Level& value) noexcept { return out.TryAppend(value.Actors()); });
-    return copied.IsOk();
+    const ObjectHandle settings = world.LevelWorldSettings(level);
+    auto copied = world.With<Level>(level, [&](Level& value) noexcept {
+        const Span<const ObjectHandle> actors = value.Actors();
+        if (settings.IsNull() || actors.Size() == 0 || actors[0] != settings) {
+            return false;
+        }
+
+        for (usize index = 1; index < actors.Size(); ++index) {
+            if (!out.TryPushBack(actors[index])) {
+                return false;
+            }
+        }
+
+        return true;
+    });
+    return copied && copied.Value();
 }
 
 } // namespace
@@ -299,8 +312,9 @@ TEST(StructuralHold_RestoreActorRevivesTheSameHandles) {
     for (uint32 round = 0; round < 2; ++round) {
         REQUIRE(world.DestroyActor(middle.Value(), hold));
         REQUIRE(world.Settle());
+        // 위치는 Level 배열의 칸이다(0번은 WorldSettings라 middle은 2번이었다).
         if (round == 0) {
-            CHECK(world.RestoreActor(level, bytes.View(), imports.View(), hold, 1).Error() ==
+            CHECK(world.RestoreActor(level, bytes.View(), imports.View(), hold, 2).Error() ==
                   ErrorCode::InvalidArgument);
         }
 
@@ -308,7 +322,7 @@ TEST(StructuralHold_RestoreActorRevivesTheSameHandles) {
         CHECK(world.Objects().Stats().heldSlots == 3);
         CHECK(world.FindActorByEntityId(entity).IsNull());
 
-        auto restored = world.RestoreActor(level, bytes.View(), imports.View(), hold, 1);
+        auto restored = world.RestoreActor(level, bytes.View(), imports.View(), hold, 2);
         REQUIRE(restored);
         CHECK(restored.Value() == middle.Value());
         CHECK(world.Objects().Stats().heldSlots == 0);

@@ -619,6 +619,12 @@ protected:
     void DestroySystemState(SystemStateKind kind) noexcept override;
     void OnTransformUpdated() noexcept override;
 
+    // 로드 사본의 공유 값이다(없으면 null). 사본을 오래 들고 있어야 하는 쪽(천 인스턴스 — Docs/
+    // Design/ClothSimulation 13.3.5절)이 쓴다.
+    const SharedPtr<const SkinnedMeshShared>& LoadedSkinnedMeshShared() const noexcept {
+        return loaded_;
+    }
+
     // morph 가중치를 채우는 쪽(CM7e)이 쓴다. 길이는 MorphWeights와 같다.
     Span<float> MutableMorphWeights() noexcept {
         return morphWeights_.View();

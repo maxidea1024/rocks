@@ -21,6 +21,8 @@
 #include <World/Camera/SpringArmComponent.h>
 #include <World/Physics/HitResult.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -1088,8 +1090,10 @@ TEST(Movement_ReflectionAndSaveRoundTrip) {
             auto borrowed = loaded.Resolve<Level>(access, rootObject.Value().Handle());
             REQUIRE(borrowed);
             Level* pointer = Get(borrowed.Value());
-            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 1);
-            loadedActor = pointer->Actors()[0];
+            // 0번은 편집 World Level의 WorldSettings다.
+            REQUIRE(pointer != nullptr && pointer->Actors().Size() == 2);
+            CHECK(loaded.Resolve<WorldSettings>(access, pointer->Actors()[0]));
+            loadedActor = pointer->Actors()[1];
         }
 
         auto borrowedActor = loaded.Resolve<Actor>(access, loadedActor);

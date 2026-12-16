@@ -49,6 +49,9 @@
 | 46 | 2026-12-16 | PU4f2c1 2차 구현 리뷰 반영(24.40절 2차 표): 보이는 기본값 핀 노드 맵 읽기가 숨은 떨어진 값 기록을 다시 읽으면 명시 정의가 된다(UE 7896 — 개정 45의 리뷰 4 기각 철회), 숨은 기록 표지는 노드 틀 표 항목의 원래 모드(Binding·FailIfPreviouslyNotSet)와 `Engine.` 이름으로 정한다, `PlumeCompilerVersion` 6 |
 | 47 | 2026-12-16 | PU4f2c2 시험 틀(6.12.16절): 부품 라이브러리 함수 호출도 같은 시스템 probe bit, 새 probe가 없을 때까지 컴파일·실행 되풀이, golden 경우 8개씩 한 시스템(호출 번호는 앞 경우만큼 밀림 — PUD60), 틀 `PlumeFunctionBench.h`(seed 난수 기준 구현 공용) |
 | 48 | 2026-12-16 | PU4f2c2 구현 리뷰 반영(24.41절): 코드 노드 읽기가 숨은 기록을 내리지 않는 근거(기본값 핀 없음), 원뿔 성질 길이 d^(1/3)·축 0 성질 경우, Seed 경우 따로 컴파일, 원뿔 호출 이름을 UE `FunctionDisplayName`으로 |
+| 49 | 2026-12-16 | PU4f2c3 Add Velocity 1.2 구현(6.12.16절 시험 꼴): 모듈 입력은 앞선 별칭 쓰기, 부품 함수 기대값 공용 헤더, In Cone seed 번호(Range 1 → 원뿔 2–4), probe 패스는 probe만 넣은 시스템(마지막 패스만 시험 호출과 함께)·가져오기는 패스들이 함께 |
+| 50 | 2026-12-16 | PU4f2c3 구현 리뷰 반영(24.42절): 마지막 패스의 probe bit 단언, Fixed·Override를 따로 주는 seed 셋 시험(행마다 비교), 낡은 probe 정리, 이미터는 가져온 bench만 받음, Add Velocity 호출 이름을 UE `FunctionDisplayName`으로 |
+| 51 | 2026-12-16 | PU4f2d Initialize Particle 설계(6.12.17절): 기본값 길(Custom 기본값 핀 연결·`Begin Defaults`·입구 평가 PUD107, 생성 단계 속성 Binding·Custom PUD108, 메시지 셋), 색 함수 셋(`RGBToHSV`·`HSVToRGB`는 모듈이 부르지 않음 — 라이브러리 함수), 모듈 맵 사슬·입력·variables, Mesh Renderer Info 분기 PU8 |
 | 28 | 2026-12-16 | PU4f1b 2차 반영 재리뷰(24.30절 셋째 표): 의존 설명 키의 이름 조각에서 `\`·`#`·`]` 이스케이프(이름 `A#2`와 둘째 `A`가 같은 키), 확정 실패 주석을 스펙 표기에 맞춤, 닿지 않는 오류 길 두 곳은 주입 시험 없음으로 적음(6.12.13·6.12.14절) |
 | 27 | 2026-12-16 | PU4f1b 리뷰 반영 리뷰(24.30절 둘째 표): binding은 생성의 첫 읽기 기본값·외부 상수로만 풂(UE `UniqueVarToChunk`), 근원 기본값 속성은 Binding 모드처럼 핀을 보지 않음, 순회 깊이 한도 대신 노드 수 초과는 `GraphCycle`, 확정 실패는 새 버전을 지우고 남는 상태를 적음, 의존 이름 겹침·빈 이름 허용(`#n` 키), 역할 칸은 이름만 |
 
@@ -95,3 +98,4 @@
 - [24.39 PU4f2c 설계 리뷰](24-Revisions/24.39-Pu4f2cDesignReview.ko.md)
 - [24.40 PU4f2c1 구현 리뷰](24-Revisions/24.40-Pu4f2c1ImplementationReview.ko.md)
 - [24.41 PU4f2c2 구현 리뷰](24-Revisions/24.41-Pu4f2c2ImplementationReview.ko.md)
+- [24.42 PU4f2c3 구현 리뷰](24-Revisions/24.42-Pu4f2c3ImplementationReview.ko.md)

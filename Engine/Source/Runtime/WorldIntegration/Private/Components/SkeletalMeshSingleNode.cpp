@@ -241,6 +241,8 @@ Result<void> SkeletalMeshComponent::OnRegister() noexcept {
     // 천 시작 항목의 선행(같은 Component 주 Tick)과 앞 루트 본 행렬이다(13.3.3절·13.3.11절).
     RegisterClothTickPrerequisite();
     prevRootBoneMatrix_ = RootBoneWorldMatrix();
+    // 천 인스턴스를 만든다(UE SMC:1073–1074 — 13.3.11절).
+    RecreateClothingActorsForLifetime();
     return Result<void>::Success();
 }
 
@@ -254,6 +256,8 @@ void SkeletalMeshComponent::OnUnregister() noexcept {
     }
 
     ReleaseBodyOverrides();
+    // 천 인스턴스는 기반 해제 전에 지운다(UE SMC:1105–1106).
+    ReleaseAllClothingResources();
     SkinnedMeshComponent::OnUnregister();
 }
 
@@ -265,6 +269,13 @@ void SkeletalMeshComponent::OnSkinnedMeshChanged() noexcept {
     perPolyUnavailableReported_ = false;
     // 메시 physics asset이 바뀌었을 수 있다(body override 요청 — 9.9.12절 PH9e13b).
     SyncBodyOverrides();
+    // 천은 새 사본으로 다시 만든다(UE SetSkeletalMesh — 13.3.11절). 옛 인스턴스는 옛 사본을 들고
+    // 있어 사본 교체 뒤에 지워도 된다(13.3.5절). 등록 전이면 등록이 만든다.
+    if (IsRegistered()) {
+        RecreateClothingActorsForLifetime();
+    } else {
+        ReleaseAllClothingResources();
+    }
 }
 
 void SkeletalMeshComponent::OnClipReady(const ComponentAssetReady& ready) noexcept {

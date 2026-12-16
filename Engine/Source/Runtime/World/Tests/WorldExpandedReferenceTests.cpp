@@ -484,10 +484,11 @@ TEST(WorldExpandedReference_StripPrunesRows) {
     ObjectHandle keptProbe;
     ObjectHandle droppedProbe;
     REQUIRE(world.With<Level>(loadedLevel, [&](Level& value) noexcept {
-        REQUIRE(value.Actors().Size() == 2);
+        // 0번은 편집 World Level의 WorldSettings다.
+        REQUIRE(value.Actors().Size() == 3);
         REQUIRE(world.With<Actor>(
-            value.Actors()[0], [&](Actor& actor) noexcept { keptProbe = actor.Components()[0]; }));
-        REQUIRE(world.With<Actor>(value.Actors()[1], [&](Actor& actor) noexcept {
+            value.Actors()[1], [&](Actor& actor) noexcept { keptProbe = actor.Components()[0]; }));
+        REQUIRE(world.With<Actor>(value.Actors()[2], [&](Actor& actor) noexcept {
             droppedProbe = actor.Components()[0];
         }));
     }));

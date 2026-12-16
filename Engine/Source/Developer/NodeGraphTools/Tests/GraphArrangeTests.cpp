@@ -11,7 +11,7 @@
 
 using namespace rocks;
 
-namespace graph_arrange_tests_file {
+namespace rocks::nodegraph_tools_test::graph_arrange_tests_file {
 
 using namespace rocks::nodegraph;
 
@@ -62,9 +62,9 @@ Vec2 FinalPosition(Span<const ArrangeNode> nodes, const Array<ArrangedPosition>&
     return Vec2{};
 }
 
-} // namespace graph_arrange_tests_file
+} // namespace rocks::nodegraph_tools_test::graph_arrange_tests_file
 
-using namespace graph_arrange_tests_file;
+using namespace rocks::nodegraph_tools_test::graph_arrange_tests_file;
 using namespace rocks::nodegraph;
 
 TEST(GraphArrange_AlignTargets) {
