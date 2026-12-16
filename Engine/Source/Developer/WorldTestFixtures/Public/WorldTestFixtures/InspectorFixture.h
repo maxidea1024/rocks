@@ -35,7 +35,7 @@ struct InspectorProbeTint {
 ROCKS_ENUM()
 enum class InspectorProbeMode : uint8 {
     Idle = 0,
-    Run ROCKS_ENUMERATOR(DisplayName = "Running") = 1,
+    Run ROCKS_ENUMERATOR(DisplayName = "Running", Help = "The probe runs.") = 1,
     Debug ROCKS_ENUMERATOR(Hidden) = 2,
     Pause ROCKS_ENUMERATOR(DisplayName = "Paused") = 3,
 };

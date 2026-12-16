@@ -884,6 +884,10 @@
       "source": "Offset applied to the source texture coordinates.",
       "context": "rocks::RectLightComponent::sourceTextureOffset_ Help"
     },
+    "2777c970-8192-5f5c-4dda-0c29a9ec3bd9": {
+      "source": "Strength of the cloud shadow on the atmosphere. Zero disables it.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowOnAtmosphereStrength_ Help"
+    },
     "279b47d4-cbf8-0e40-504a-e7210c3b59b9": {
       "source": "Socket Offset",
       "context": "rocks::SpringArmComponent::socketOffset_ DisplayName"
@@ -1200,6 +1204,10 @@
       "source": "Treat the contact shadow length as world units instead of a fraction of the screen.",
       "context": "rocks::LightComponent::contactShadowLengthInWorldSpace_ Help"
     },
+    "37028dae-931f-9800-9e3f-554fe46762ab": {
+      "source": "Cloud Shadow on Atmosphere Strength",
+      "context": "rocks::DirectionalLightComponent::cloudShadowOnAtmosphereStrength_ DisplayName"
+    },
     "37135830-5993-90db-31bd-19658cf1feab": {
       "source": "Level",
       "context": "rocks::Level DisplayName"
@@ -1237,7 +1245,7 @@
       "context": "Category Radial Fog Distribution"
     },
     "38804cb6-8a4f-824e-2c23-8ba26ff13a22": {
-      "source": "Cinematic Camera Settings",
+      "source": "Cinematic Camera",
       "context": "rocks::CinematicCameraSettings DisplayName"
     },
     "3936591f-011d-9e07-1eed-60fd351fe5d9": {
@@ -1267,6 +1275,10 @@
     "3a7ba647-5636-2a74-b4fa-7ecb358922e9": {
       "source": "Camera Focus Method",
       "context": "rocks::CameraFocusMethod DisplayName"
+    },
+    "3aeac9bf-4366-4376-6dfb-3e593a369fbe": {
+      "source": "Cloud Shadow Map Resolution Scale",
+      "context": "rocks::DirectionalLightComponent::cloudShadowMapResolutionScale_ DisplayName"
     },
     "3af4b5c8-31c4-d6bc-187b-7e04abd57b0f": {
       "source": "Clouds whose layer entry is farther than this are not traced.",
@@ -1303,6 +1315,10 @@
     "3bb40613-b1be-5304-7144-52d81fb254ea": {
       "source": "Largest time step of one substep.",
       "context": "rocks::ProjectileMovementComponent::maxSimulationTimeStep_ Help"
+    },
+    "3bba98e2-df10-2b4c-cd1b-014f06ba2ad5": {
+      "source": "Radius of the cloud shadow map around the camera.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowExtent_ Help"
     },
     "3bdc55dc-cb31-f2f3-fb40-20bf19ac9e04": {
       "source": "Shadow Cascade Bias Distribution",
@@ -1380,6 +1396,10 @@
       "source": "Element Index",
       "context": "rocks::HitResult::elementIndex DisplayName"
     },
+    "3effa62d-2877-3a49-c3cf-1f88b2117b62": {
+      "source": "Cloud Shadow Depth Bias",
+      "context": "rocks::DirectionalLightComponent::cloudShadowDepthBias_ DisplayName"
+    },
     "3fa6eb5d-6f25-464d-5c86-f050299c0566": {
       "source": "Gaussian",
       "context": "Category Lens|Bloom|Gaussian"
@@ -1443,6 +1463,10 @@
     "4205d0cd-3bb8-4c57-6711-8b25e88f03fa": {
       "source": "Intensity",
       "context": "rocks::LightComponentBase::intensity_ DisplayName"
+    },
+    "426cdd71-574f-9f33-d049-9ae2876cb6ae": {
+      "source": "Scales the cloud shadow map tracing sample count.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowRaySampleCountScale_ Help"
     },
     "427944c0-2290-c4a2-fe2d-bd93a1b4e35a": {
       "source": "Horizontal field of view in perspective mode.",
@@ -1929,7 +1953,7 @@
       "context": "rocks::NavQueryFilter DisplayName"
     },
     "5a36eeef-553e-53ec-0df7-5b6b4c2bf337": {
-      "source": "Avoidance Settings",
+      "source": "Avoidance",
       "context": "rocks::AvoidanceSettings DisplayName"
     },
     "5a8f4894-364d-a301-7c1d-b055436ca67a": {
@@ -2219,6 +2243,10 @@
     "671c7dac-7cb1-262b-cf56-4a575cbb81b4": {
       "source": "Collision Component",
       "context": "rocks::TriggerCapsule::collisionComponent DisplayName"
+    },
+    "6744b18a-c0dc-2962-5a35-041f5f797de9": {
+      "source": "Cast shadows from opaque meshes onto the volumetric clouds.",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnClouds_ Help"
     },
     "675805cf-2f6e-8518-f1e8-6ef09d968b31": {
       "source": "Rotate to face the direction of travel.",
@@ -2752,6 +2780,10 @@
       "source": "Capsule Radius",
       "context": "rocks::CapsuleComponent::capsuleRadius_ DisplayName"
     },
+    "8258957f-18b2-a529-1600-11c928db00d2": {
+      "source": "Overall strength of the cloud shadow. Higher values block more light.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowStrength_ Help"
+    },
     "82689831-5ae6-027b-ac74-dfd123b012d8": {
       "source": "Planet Center at Component Transform",
       "context": "rocks::SkyAtmosphereTransformMode::PlanetCenterAtComponentTransform DisplayName"
@@ -2792,6 +2824,10 @@
       "source": "Affect the whole world instead of only the volume.",
       "context": "rocks::PostProcessComponent::unbound_ Help"
     },
+    "84830089-63cd-ee60-bc02-f1694a85abb5": {
+      "source": "Cast Shadows on Clouds",
+      "context": "rocks::DirectionalLightComponent::castShadowsOnClouds_ DisplayName"
+    },
     "849351bc-741c-9fe0-c141-ae8f97bf5882": {
       "source": "Shadow Reflection View Sample Count Scale",
       "context": "rocks::VolumetricCloudComponent::shadowReflectionViewSampleCountScale_ DisplayName"
@@ -2831,6 +2867,10 @@
     "8627dbc3-2a87-4501-37c9-00f973637a0f": {
       "source": "Where the tracing max distance is measured from.",
       "context": "rocks::VolumetricCloudComponent::tracingMaxDistanceMode_ Help"
+    },
+    "8672f766-8c8a-ed07-282a-4b649ec00437": {
+      "source": "Cloud Shadow Extent",
+      "context": "rocks::DirectionalLightComponent::cloudShadowExtent_ DisplayName"
     },
     "86d3d262-ed55-22ba-7e16-fa2d908cf1fe": {
       "source": "IES light profile that shapes the light (local lights only).",
@@ -3516,6 +3556,10 @@
       "source": "Color of light scattered toward the camera by the fog.",
       "context": "rocks::HeightFogSettings::fogInscatteringLuminance Help"
     },
+    "a4787845-9937-caf3-6f4c-2626f9e47ad4": {
+      "source": "Cast cloud shadows onto the atmosphere and other scene elements.",
+      "context": "rocks::DirectionalLightComponent::castCloudShadows_ Help"
+    },
     "a49f0701-a123-feb3-93e1-86adaabe78f7": {
       "source": "Camera Collision",
       "context": "Category Camera Collision"
@@ -3927,6 +3971,10 @@
     "b5c74ccd-44cc-6b46-6cfa-f49c22aa139b": {
       "source": "Light passing through thin materials such as subsurface profiles.",
       "context": "rocks::LightComponentBase::transmission_ Help"
+    },
+    "b5d29e68-8146-5b8c-f3e6-abbe40cc9bb8": {
+      "source": "Scales the cloud shadow map resolution. The base resolution is 512.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowMapResolutionScale_ Help"
     },
     "b5f25e9d-8c77-a177-0d2f-27b817ce8837": {
       "source": "Perspective",
@@ -4504,6 +4552,10 @@
       "source": "Distance Fadeout Fraction",
       "context": "rocks::DirectionalLightComponent::shadowDistanceFadeoutFraction_ DisplayName"
     },
+    "d134450a-b146-7016-ed39-0340388d853b": {
+      "source": "Bias applied to the front depth of the cloud shadow map.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowDepthBias_ Help"
+    },
     "d135266f-f08a-0d8e-9f43-d35141747645": {
       "source": "Finite Far Plane",
       "context": "rocks::ReflectionCaptureComponent::finiteFarPlane_ DisplayName"
@@ -4563,6 +4615,10 @@
     "d2d02231-c0d0-05af-a554-63a568cd887f": {
       "source": "Shadow Filter Sharpen",
       "context": "rocks::LightComponent::shadowSharpen_ DisplayName"
+    },
+    "d2f9d19a-dab6-bc80-b60c-b9c9ab265e1b": {
+      "source": "Cloud Shadow on Surface Strength",
+      "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ DisplayName"
     },
     "d3560d9e-8fb0-7ac7-4658-ae6558e57797": {
       "source": "Gain",
@@ -5004,6 +5060,10 @@
       "source": "Current aperture as an f-stop.",
       "context": "rocks::CinematicCameraComponent::currentAperture_ Help"
     },
+    "e8ecb6e7-8412-5e90-049e-09cfbce97d32": {
+      "source": "Strength of the cloud shadow on surfaces and volumetric fog. Zero disables it.",
+      "context": "rocks::DirectionalLightComponent::cloudShadowOnSurfaceStrength_ Help"
+    },
     "e9296dd5-1c63-9c3a-261e-59201a69bad5": {
       "source": "Sphere Reflection Capture Component",
       "context": "rocks::SphereReflectionCaptureComponent DisplayName"
@@ -5027,6 +5087,10 @@
     "ea27dc1a-e922-af7f-406c-ef74c28d8625": {
       "source": "Actor Hit",
       "context": "rocks::Actor::actorHit DisplayName"
+    },
+    "ea3a75b1-860c-f23e-3c82-b2fd2431345a": {
+      "source": "Cloud Shadow Ray Sample Count Scale",
+      "context": "rocks::DirectionalLightComponent::cloudShadowRaySampleCountScale_ DisplayName"
     },
     "ea43de0a-647d-47aa-e1ba-06658c8cf0d1": {
       "source": "Ignore bodies of the owning actor.",
@@ -5160,6 +5224,10 @@
       "source": "Brightness factor used where the light function is faded out.",
       "context": "rocks::LightComponent::disabledBrightness_ Help"
     },
+    "f0bf6616-c885-e7ac-ccd7-c90d11efb2df": {
+      "source": "Cast Cloud Shadows",
+      "context": "rocks::DirectionalLightComponent::castCloudShadows_ DisplayName"
+    },
     "f113a906-80d3-2cd9-74d6-91d07d23a0e9": {
       "source": "Group 8",
       "context": "rocks::NavAvoidanceMask::Group8 DisplayName"
@@ -5227,6 +5295,10 @@
     "f357245b-f509-6ff2-1ead-89abf6110916": {
       "source": "Volume material that defines the cloud medium.",
       "context": "rocks::VolumetricCloudComponent::material_ Help"
+    },
+    "f39315a6-5127-7d71-14c5-2004ea8c6de4": {
+      "source": "Cloud Shadow Strength",
+      "context": "rocks::DirectionalLightComponent::cloudShadowStrength_ DisplayName"
     },
     "f39725b2-a926-3290-df1d-44422ccb133e": {
       "source": "Rotation per second.",

@@ -70,6 +70,13 @@
       "retired": false
     },
     {
+      "kind": "field",
+      "name": "rocks::editor::SourceCodeAccessSettings::editor",
+      "id": "4fdffc114b874c88b84be8f7ac0024b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
       "kind": "type",
       "name": "rocks::editor::EditorStartupSettings",
       "id": "fae03e0951374d3c9cdc4d4668e404f8",
@@ -90,6 +97,20 @@
       "aliases": [
         "rocks::editor::AutosaveSettings"
       ],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SourceCodeAccessSettings",
+      "id": "8c6a9145bbc54e9b948c75c4e3be5b96",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::SourceCodeEditor",
+      "id": "ffa014dfd8cb4a3386e8980518ca29cf",
+      "aliases": [],
       "retired": false
     }
   ]

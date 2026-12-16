@@ -100,7 +100,7 @@ PlumeScriptTranslator::Translate(const PlumeDataSetLayout& layout,
     const nodegraph::Graph* graph = view.FindGraph(request_.document.mainGraph);
     ErrorValue();
     if (graph != nullptr) {
-        OpenFrame(request_.document, *graph, FrontNone, FrontNone, Name());
+        OpenFrame(request_.document, request_.variables, *graph, FrontNone, FrontNone, Name());
         if (outOfMemory_) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -362,11 +362,13 @@ nodegraph::GraphReadView PlumeScriptTranslator::ViewOf(uint32 node) const noexce
 }
 
 uint32 PlumeScriptTranslator::OpenFrame(const nodegraph::GraphDocument& document,
+                                        Span<const PlumeCompileVariable> variables,
                                         const nodegraph::Graph& graph, uint32 parent, uint32 caller,
                                         Name alias) noexcept {
     FrontFrame frame;
     frame.document = &document;
     frame.graph = &graph;
+    frame.variables = variables;
     frame.firstNode = static_cast<uint32>(nodes_.Size());
     frame.parent = parent;
     frame.caller = caller;

@@ -52,7 +52,7 @@
 | TNR13c | 행 너겟 — component 단위 증분 쿠킹(7.5절) | 에셋 | TNR13b |
 | LP7w | World: `RemapEntities`(6.10절 — WE1b `ReissueEntityGuids`와 공용) | World | LP3w |
 | LP7 | 복제 hook 칸과 `LevelAsset` 복제 hook | 에셋 | LP3·LP7w |
-| LP8 | Sparks 클래스 Actor(스크립트 에셋 Hard 의존, 임시 Registry session) | 에셋 + Sparks(EI3) | LP5·EI3 |
+| LP8 | Sparks 클래스 Actor(의존 없음 — 프로그램 등록, 쿠킹 등록, 임시 Registry binder, 클래스 모듈 cookKey). LP8a 레벨 쪽 interface·연결, LP8b 끝단 시험 | 에셋 + Sparks(EI6f3b) | LP5·EI3(LP8a), EI6f3b(LP8b) |
 | LP9 | 모르는 노드 타입 건너뛰기(graph 부분 트리 건너뛰기) | 에셋 | LP5 |
 
 순서: LP1 → LP1w → LP2w → LP2 → LP3w → LP3 → LP4 → LP5 → LP6 → LP7w → LP7 → LP8 → LP9. 프리팹 배치 참조 형식(LP-W12)은 PF5 전에 Prefab과 함께 고친다. Strata ST4e·ST9a는 LP3 뒤 풀린다.
@@ -77,7 +77,7 @@
 - LP7: 4.2절 시험.
   - 진행(2026-12-04, LevelEditing_DuplicateRemapsEntities — 4.2절 "LP7 구현"): 프리팹 배치 몫 말고 전부. 프리팹 배치·펼친 노드 참조는 PF5 뒤.
   - 진행(2026-12-09, Prefab PF5g1 — 14.9절): 프리팹 배치 몫 끝(instanceGuid·펼친 노드 파생 값·override payload·행 대상 다시 매기기, 원본과 사본을 한 편집 World에 열기).
-- LP8: Sparks LevelScript가 든 레벨 저장 → 쿠킹 → 로드.
+- LP8: Sparks 클래스 Actor가 든 레벨 저장 → 쿠킹 → 로드(3.7절 — LevelScript는 LevelScript 단계 뒤 같은 길).
 - LP9: 모르는 타입 Actor를 경고와 함께 빼고 연다(그 하위 Component·참조 정리).
 
 ## 5.4 다른 문서 개정
@@ -103,6 +103,9 @@
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 10 | 2026-12-16 | TNR13b3 세부(7.6절): `LevelBodyLoaded`가 `Result`를 돌려줌·실패면 편입 없음, 로더 행 표 검사·행마다 읽기 칸(sidecar·패키지 안)·취소·종료, 검증 자리 풀기, `ApplyLoadedLevelComponentData` 규칙(LP9 버림은 건너뛴 노드가 있을 때만, 나머지 `CorruptData`), `SkippedComponentData`. 리뷰 반영: LP9에서 노드를 못 찾는 행도 버림(경로 중간 객체가 빠진 경우 — 에디터는 읽기 전용), 로드 오류 이름 `CorruptData`, `Fail`이 걸린 읽기 취소, Zstd buffer 용량째 놓기, hook은 객체 밖 부작용 없음 |
+| 11 | 2026-12-16 | TNR13c 세부(7.5절): 쿠커 입력에 `index`(의존 지문), bucket `level_component`, 행 키 순서(머리·노드 형·쿠커 형·프로필 설정·`WriteComponentKey`), 값 하나(빈 byte 포함), 꼴이 다른 적중 `Reject`, 조회·Put 실패는 required만 실패, verify 대조 `NuggetMismatch`, 처리기 판 그대로. 7.8절 gate 취소 완료는 별도 스레드. 리뷰 반영: 행 키에 처리기가 쿠커의 `WriteLevelKey` 출력과 자기 에디터 byte hash를 직접 넣음(쿠커 설정 변경 때 낡은 byte 재사용 방지), 계약에 노드 리플렉션 값·간접 의존 지문, Put은 쿠킹 패키지를 다 쓴 뒤 byte를 옮김(사본 없음), verify 아닌 `Conflict`는 Warning, `index`는 null이 아님 |
+| 12 | 2026-12-16 | 3.7절 다시 씀(Sparks 세션과 맞춤): Sparks 클래스는 프로그램이 등록 — 스크립트 에셋 Hard 참조를 거둠(02장 표·2.4절도), 등록 없음은 LP9, 쿠킹 프로세스 등록(Sparks 몫 — 실패면 그 레벨만 실패), 임시 Registry는 `LevelScriptRegistryBinder`로 runtime을 묶음(객체를 만들므로 — g2-D3), cookKey에 클래스 모듈과 그 import 닫힘의 `(경로, contentHash)`(`LevelScriptClassKeySource`), Bind·Release는 session 소유 스레드. LP8은 EI6f3b 뒤 |
+| 13 | 2026-12-16 | LP8을 LP8a(레벨 쪽 interface·연결 — 시험 구현)·LP8b(실제 Sparks 클래스 끝단 — EI6f3b 뒤)로 나눔. LP8a 세부(3.7절): `LevelScriptHooks.h`, binder는 LevelAsset hook 표 확장(쿠커·버리기 검사·복제가 같은 표 — Tryout 복사는 LP8b에서 Strata와), Bind는 임시 Registry 생성 직후·Release는 Shutdown 뒤, 키 공급은 처리기 등록·`WriteDerivedKey` 끝 |
 | 9 | 2026-12-16 | TNR13b2 세부(7.4절): 헤더 둘(입력·쿠커), 입력의 행 표·`Find`·임시 Registry 노드·접근 범위, 콜백 자리·인자, Cook 시작 표 검사·행 읽기 실패 `CorruptPackage`, 행 처리 순서와 진단 detail, 빈 `out`은 행 없음·byte 상한, 배치·codec, `WriteDerivedKey` 입력. 리뷰 반영: 쿠커 0이면 행을 읽지 않음, 행 읽기는 본문 읽기 전, 노드 찾기는 Strip 전(`locate` — 고아 행 `CorruptPackage`), 진단 규칙(쿠커 진단 인식·성공 뒤 비움·행 무관 detail `LevelComponentDataNoRow`·Error 로그), 입력 수명(쿠커 호출 동안·노드 읽기 전용 — TNR13c 영향) |
 | 8 | 2026-12-16 | TNR13b1 구현과 리뷰 반영(7.6절): `ReadCookedLevelData` hook 감지는 선언 하나(주소)나 참조 호출 — 값 매개변수·다른 형식·static·이름 가림은 `RMC2907`, 계약 없는 오버로드 묶음은 hook 아님, 노드 함수 로그 규칙(hook 없음·조회 오류는 호출자가 알림), 접근 범위 |
 | 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |

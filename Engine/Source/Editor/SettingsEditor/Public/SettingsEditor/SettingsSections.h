@@ -19,13 +19,13 @@ namespace rocks::editor {
 //   sections.UnregisterOwner("PhysicsEditor");
 class ROCKS_SETTINGSEDITOR_API SettingsSections {
 public:
-    // 등록한 덮어쓰기 하나다(글자는 등록부가 복사해 갖는다).
+    // 등록한 덮어쓰기 하나다(글자는 등록부가 복사해 갖고 Text는 Clone해 쥔다).
     struct Entry {
         TypeId type{};
         String owner;
         String category;
-        String displayName;
-        String description;
+        Text displayName{};
+        Text description{};
     };
 
     explicit SettingsSections(Allocator& allocator) noexcept;

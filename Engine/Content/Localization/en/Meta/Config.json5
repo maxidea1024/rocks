@@ -33,7 +33,7 @@
       "context": "rocks::config::DeviceProfileSettings::platformDefaults DisplayName"
     },
     "7ea4ebeb-2d16-aa36-2302-4a0e57fd819d": {
-      "source": "Device Profile Settings",
+      "source": "Device Profiles",
       "context": "rocks::config::DeviceProfileSettings DisplayName"
     },
     "827c4325-0de9-7bcb-13e4-92ba5e165f0f": {

@@ -22,7 +22,8 @@ namespace rocks {
 //   {
 //       ...
 //   }
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "CinematicCamera"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "CinematicCamera"),
+             DisplayName = "Cinematic Camera")
 struct CinematicCameraSettings {
     ROCKS_GENERATED_BODY()
 

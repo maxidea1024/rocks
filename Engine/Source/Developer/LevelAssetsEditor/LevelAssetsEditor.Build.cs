@@ -17,7 +17,9 @@ public sealed class LevelAssetsEditor : EngineModuleRules
 
     // LevelAssets: LevelAsset and the body encode and decode. AssetDatabase: the editor package set, the index and the hook table.
     // AssetCooker: the LevelAsset cook processor. WorldBodyEditor: the shared dependency classification and reference array replacement.
-    protected override string[] PublicDependencies => ["Core", "LevelAssets", "AssetDatabase", "AssetRuntime", "AssetCooker", "World", "WorldBodyEditor", "Navigation"];
+    // AssetNugget: the nugget key writer of the Sparks class cook key source (Docs/Design/LevelPackage section 3.7) and the per-row
+    // component data nuggets (section 7.5).
+    protected override string[] PublicDependencies => ["Core", "LevelAssets", "AssetDatabase", "AssetRuntime", "AssetCooker", "World", "WorldBodyEditor", "Navigation", "AssetNugget"];
 
     // ContentHashing for the deterministic entity IDs of level duplicates (DeriveGuid — Docs/Design/LevelPackage section 4.2). Navigation
     // (public — the cook processor holds the project agent fingerprints) and Config: the cook warns about level navigation data the
