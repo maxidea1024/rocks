@@ -12,6 +12,10 @@
       "source": "Skip Kinematic Update when Interpolating",
       "context": "rocks::SkeletalMeshComponent::skipKinematicUpdateWhenInterpolating_ DisplayName"
     },
+    "008691cd-cdbc-0ed0-af49-0b27143b3c08": {
+      "source": "Force Collision Update",
+      "context": "rocks::SkeletalMeshComponent::forceCollisionUpdate_ DisplayName"
+    },
     "00fc52a5-d68f-fd65-df32-a16988c4ab3a": {
       "source": "Ul",
       "context": "rocks::BillboardComponent::ul_ DisplayName"
@@ -60,6 +64,10 @@
       "source": "Ignore Time Dilation",
       "context": "rocks::TimelineComponent::ignoreTimeDilation_ DisplayName"
     },
+    "06e1b4cd-cccf-3a99-f1f7-40d530d705d9": {
+      "source": "Wait for Parallel Cloth Task",
+      "context": "rocks::SkeletalMeshComponent::waitForParallelClothTask_ DisplayName"
+    },
     "072696ea-a4a8-e6d6-0339-d01568a73ff0": {
       "source": "Looping",
       "context": "rocks::TimelineComponent::looping_ DisplayName"
@@ -72,9 +80,21 @@
       "source": "Nanite Pixel Programmable Distance",
       "context": "rocks::StaticMeshComponent::nanitePixelProgrammableDistance_ DisplayName"
     },
+    "0b22002d-b86d-9778-8f2a-4ce4c4a7c353": {
+      "source": "Teleport Rotation Threshold",
+      "context": "rocks::SkeletalMeshComponent::teleportRotationThreshold_ DisplayName"
+    },
     "1150282e-522a-cb17-1c8d-f6684320c686": {
       "source": "Overridden Light Map Res",
       "context": "rocks::StaticMeshComponent::overriddenLightMapRes_ DisplayName"
+    },
+    "131c2ea4-8bb6-9673-a3cf-b30ea8f7c8c9": {
+      "source": "Keeps the cloth at its skinned pose without simulating.",
+      "context": "rocks::SkeletalMeshComponent::disableClothSimulation_ Help"
+    },
+    "13eca3b5-1ddc-f0df-bd11-15aefc4014d7": {
+      "source": "Cloth Geometry Scale",
+      "context": "rocks::SkeletalMeshComponent::clothGeometryScale_ DisplayName"
     },
     "14c21626-739a-dc6d-5940-b840a1f47723": {
       "source": "Use Default Collision",
@@ -144,9 +164,17 @@
       "source": "Type",
       "context": "rocks::SkeletalMeshClipEvent::type DisplayName"
     },
+    "1ec6df4c-633a-eec4-8de5-1e38ae0d8e6f": {
+      "source": "Scale applied to the cloth mesh and collision when the cloth is created.",
+      "context": "rocks::SkeletalMeshComponent::clothGeometryScale_ Help"
+    },
     "1f5a07ec-e523-06cb-163c-e996cd104464": {
       "source": "Should Do Anim Notifies",
       "context": "rocks::SkeletalMeshActor::shouldDoAnimNotifies_ DisplayName"
+    },
+    "1f779e35-58fe-7117-07bf-5eff6b548489": {
+      "source": "Share of the component velocity the cloth inherits.",
+      "context": "rocks::SkeletalMeshComponent::clothVelocityScale_ Help"
     },
     "1ff33c0c-a1f5-c581-eca6-3707c92282e5": {
       "source": "Is Screen Size Scaled",
@@ -179,6 +207,10 @@
     "272fef97-b703-0b11-8ead-181e3b0addaf": {
       "source": "Skeletal Mesh Actor",
       "context": "rocks::SkeletalMeshActor DisplayName"
+    },
+    "276781af-eb06-ffb4-9cc2-234bd8f4b55a": {
+      "source": "Resets the cloth when a teleport threshold is crossed.",
+      "context": "rocks::SkeletalMeshComponent::resetAfterTeleport_ Help"
     },
     "27ff4180-4e66-c21d-034c-40ab15c62a1c": {
       "source": "DrawFrustumComponent",
@@ -264,6 +296,10 @@
       "source": "Width of the texture rectangle in texels. Zero uses the texture width.",
       "context": "rocks::BillboardComponent::ul_ Help"
     },
+    "3d15f4ea-cc7d-07be-dbd2-ef4fc8307f99": {
+      "source": "Root bone move that counts as a cloth teleport. Zero or less disables it.",
+      "context": "rocks::SkeletalMeshComponent::teleportDistanceThreshold_ Help"
+    },
     "3d296e85-9177-3eb1-b5ea-0746e5ae2315": {
       "source": "Update Overlaps on Animation Finalize",
       "context": "rocks::SkeletalMeshComponent::updateOverlapsOnAnimationFinalize_ DisplayName"
@@ -299,6 +335,10 @@
     "43d70cb4-8bb9-f7d7-1a00-ca0825a590be": {
       "source": "Texture shown on the frustum by editor tools (not drawn by the renderer).",
       "context": "rocks::DrawFrustumComponent::texture_ Help"
+    },
+    "457cc27c-d607-bffe-3e1a-ae940da565ec": {
+      "source": "Cloth Velocity Scale",
+      "context": "rocks::SkeletalMeshComponent::clothVelocityScale_ DisplayName"
     },
     "46610987-05b3-d85e-1a53-12941c08c867": {
       "source": "Position",
@@ -344,6 +384,10 @@
       "source": "Track Name",
       "context": "rocks::TimelineColorTrack::trackName DisplayName"
     },
+    "55a15602-b684-3580-5b7c-2dfdf8e82127": {
+      "source": "Root bone rotation that counts as a cloth teleport. Zero or less disables it.",
+      "context": "rocks::SkeletalMeshComponent::teleportRotationThreshold_ Help"
+    },
     "5620b72b-8ef5-4898-59b8-7c2c2d93523c": {
       "source": "Skip All Bones",
       "context": "rocks::KinematicBonesUpdateToPhysics::SkipAllBones DisplayName"
@@ -384,6 +428,10 @@
       "source": "World Position Offset Disable Distance",
       "context": "rocks::StaticMeshComponent::worldPositionOffsetDisableDistance_ DisplayName"
     },
+    "60cbd486-6df4-742c-195a-e36e2cb5ab7c": {
+      "source": "Reset After Teleport",
+      "context": "rocks::SkeletalMeshComponent::resetAfterTeleport_ DisplayName"
+    },
     "60e42a04-1f51-5cad-624a-6665b8e671ed": {
       "source": "Only Tick Montages when Not Rendered",
       "context": "rocks::VisibilityBasedPoseTick::OnlyTickMontagesWhenNotRendered DisplayName"
@@ -403,6 +451,10 @@
     "6325eab4-7e1d-5864-55c8-70e19c2a5c00": {
       "source": "Sprite",
       "context": "rocks::BillboardComponent::sprite_ DisplayName"
+    },
+    "63780600-8a9a-277c-abd7-dfeb86e37115": {
+      "source": "Disable Cloth Simulation",
+      "context": "rocks::SkeletalMeshComponent::disableClothSimulation_ DisplayName"
     },
     "656cc812-55ac-a8a4-7997-f463f2a8a96d": {
       "source": "LOD to draw plus one. Zero picks the LOD by screen size.",
@@ -520,6 +572,10 @@
       "source": "Force Ref Pose",
       "context": "rocks::SkeletalMeshComponent::forceRefPose_ DisplayName"
     },
+    "7d5ed593-3ae0-316d-5ae1-94848c75e35e": {
+      "source": "Collides the cloth with nearby static geometry.",
+      "context": "rocks::SkeletalMeshComponent::collideWithEnvironment_ Help"
+    },
     "7dc9498a-f3c4-af5d-e6dd-2a2b3e7000f5": {
       "source": "Skinned Mesh Component",
       "context": "rocks::SkinnedMeshComponent DisplayName"
@@ -559,6 +615,10 @@
     "8611e2cf-b532-c696-eb02-1def9b3cc133": {
       "source": "Animation Custom Mode",
       "context": "rocks::AnimationMode::AnimationCustomMode DisplayName"
+    },
+    "88340790-3a82-36e3-b48f-eb30eb740aa5": {
+      "source": "Waits for the cloth task in PostPhysics so game code sees current cloth data.",
+      "context": "rocks::SkeletalMeshComponent::waitForParallelClothTask_ Help"
     },
     "898b8e83-0145-6711-cbb3-701deaec2e6e": {
       "source": "Skeletal Mesh",
@@ -664,6 +724,14 @@
       "source": "Propagate Curves to Followers",
       "context": "rocks::SkeletalMeshComponent::propagateCurvesToFollowers_ DisplayName"
     },
+    "a0555a74-0d02-97c4-ff7a-0f1583dd466d": {
+      "source": "Creates cloth simulation for the mesh clothing.",
+      "context": "rocks::SkeletalMeshComponent::allowClothActors_ Help"
+    },
+    "a07363bf-153b-ad55-f952-f5365e0f73ea": {
+      "source": "Render blend between simulated (1) and skinned (0) cloth.",
+      "context": "rocks::SkeletalMeshComponent::clothBlendWeight_ Help"
+    },
     "a1e3271b-05f6-0d16-af6e-fa2b101079de": {
       "source": "Duration",
       "context": "rocks::SkeletalMeshClipEvent::duration DisplayName"
@@ -707,6 +775,10 @@
     "b0ba4721-1066-ed4e-3f2d-773bd1383e43": {
       "source": "Curve Asset",
       "context": "rocks::TimelineColorTrack::curveAsset DisplayName"
+    },
+    "b0f6417e-7343-8e1e-7482-71c2402502e1": {
+      "source": "Gathers external cloth collision every frame.",
+      "context": "rocks::SkeletalMeshComponent::forceCollisionUpdate_ Help"
     },
     "b150b705-c322-6277-339a-52464f7cfae2": {
       "source": "Light map resolution. Must be a multiple of 4.",
@@ -780,6 +852,10 @@
       "source": "Track Name",
       "context": "rocks::TimelineVectorTrack::trackName DisplayName"
     },
+    "c02612c1-9cb3-699b-72e2-a30db7d8f9d6": {
+      "source": "Cloth Blend Weight",
+      "context": "rocks::SkeletalMeshComponent::clothBlendWeight_ DisplayName"
+    },
     "c14158d9-0dd5-8f12-77c6-1f309d86f5e2": {
       "source": "Updated",
       "context": "rocks::TimelineComponent::updated DisplayName"
@@ -820,6 +896,10 @@
       "source": "Curve",
       "context": "rocks::TimelineVectorTrack::curve DisplayName"
     },
+    "c97b1e41-0f1e-66c8-2cd5-e925eb5f38d7": {
+      "source": "Teleport Distance Threshold",
+      "context": "rocks::SkeletalMeshComponent::teleportDistanceThreshold_ DisplayName"
+    },
     "c994a04d-01fe-e177-9fbf-b4b756666c2e": {
       "source": "Component",
       "context": "rocks::LodSyncTarget::component DisplayName"
@@ -851,6 +931,10 @@
     "cd433c92-9409-616c-108b-824787f6a79d": {
       "source": "Force Disable Nanite",
       "context": "rocks::StaticMeshComponent::forceDisableNanite_ DisplayName"
+    },
+    "cd9deb99-fd4e-d606-97de-c3e1aa50eb75": {
+      "source": "Allow Cloth Actors",
+      "context": "rocks::SkeletalMeshComponent::allowClothActors_ DisplayName"
     },
     "cdd2b2f6-f3ac-23e9-0e6e-fe8f41937542": {
       "source": "Initial Position",
@@ -1035,6 +1119,10 @@
     "f8e88725-3c01-a244-db73-d9fe17a233e8": {
       "source": "Disable Rigid Body Anim Node",
       "context": "rocks::SkeletalMeshComponent::disableRigidBodyAnimNode_ DisplayName"
+    },
+    "fa2e7255-2620-513e-287f-0c302547ba02": {
+      "source": "Collide with Environment",
+      "context": "rocks::SkeletalMeshComponent::collideWithEnvironment_ DisplayName"
     },
     "fa78da11-9229-7abd-f161-2f3054478d52": {
       "source": "Sort Triangles",
