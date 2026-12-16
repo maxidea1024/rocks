@@ -11,9 +11,9 @@
 // - Android·Mac·그 밖(Posix): Unsupported(Mac 확인 단계 NSWorkspace openURL — LaunchUrl과 같다).
 //
 // 실패: 빈 경로와 제어 문자·큰따옴표가 든 경로는 InvalidArgument, 잘못된 UTF-8은
-// InvalidArgument(Win64), 없는 파일은 NotFound, 연결된 앱이 없으면 NotFound(Win64
-// ERROR_NO_ASSOCIATION — nativeError로 가른다), 그 밖의 셸 실패는 SystemError다(nativeError에
-// GetLastError).
+// InvalidArgument(Win64), 없는 파일은 NotFound, 폴더는 WrongType(Win64), 연결된 앱이 없으면
+// NotFound(Win64 ERROR_NO_ASSOCIATION — nativeError로 가른다), 그 밖의 셸 실패는
+// SystemError다(nativeError에 GetLastError).
 //
 // 사용 예:
 //   const platform::FileStatus status =
