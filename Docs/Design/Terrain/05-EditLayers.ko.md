@@ -183,7 +183,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 | Rename | `Locked` | "Cannot rename a locked edit layer" |
 | Rename | `NameExists`(UE `IsLayerNameUnique` — 자기 자신도 센다, Name 비교라 대소문자 무시) | "This edit layer name already exists" |
 | 보이기 | `Locked` | "Cannot change the visibility of a locked edit layer" |
-| alpha | `AlphaUnsupported`(그 대상 종류의 `SupportsAlphaForTargetType` 거짓 — UE는 잠금보다 먼저 본다) | "Cannot change alpha : the type of layer {0} ({1}) doesn't support alpha"(이름, 종류 — 종류는 리플렉션 형 이름. UE는 클래스 표시 이름이고, UI 글은 TN6 Loc가 표시 이름으로 만든다. Rocks 로그 결정, 개정 45) |
+| alpha | `AlphaUnsupported`(그 대상 종류의 `SupportsAlphaForTargetType` 거짓 — UE는 잠금보다 먼저 본다) | "Cannot change alpha : the type of layer {0} ({1}) doesn't support alpha"(이름, 종류 — 종류는 형 조각 — 도구 이름 또는 C++ 이름의 마지막 조각, 개정 50. UE는 클래스 표시 이름이고, UI 글은 TN6 Loc가 표시 이름으로 만든다. Rocks 로그 결정, 개정 45) |
 | alpha | `Locked` | "Cannot change the alpha of a locked edit layer" |
 | Collapse(i → i−1) | `NotEnoughLayers`(layer 하나 이하) | "Not enough layers to do collapse" |
 | Collapse | `FirstLayer`(i = 0) | "Cannot collapse the first layer" |
@@ -208,23 +208,25 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
 - **Create(종류, 이름)** → 새 GUID(TN2d2a3):
   1. 거부·입력·진입 검사.
   2. 이름은 UE `GenerateUniqueLayerName`: 이름이 None이 아니고 같은 이름이 없으면 그대로, 아니면 base(None이면 "Layer")에 1부터 번호를 구분자 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…, Name 비교라 대소문자 무시). 메뉴(TN6)는 종류의 `DefaultName()`을 넘긴다(spline은 "Splines").
-  3. 주인 아래에 sink 구조 함수로 객체를 만든다. 객체 이름은 `<타입 이름>_<n>`(n은 0부터 `IsNameTaken`이 거짓인 첫 수 — UE `MakeUniqueObjectName`의 클래스 이름·번호). `guid`는 새 GUID, `name`은 2의 이름이다. 새 객체의 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다 — UE도 생성 뒤 `SetName`).
-  4. component마다 sink 기록(`Added`) 뒤 항목을 넣는다(중립 — 높이 32768·평면 없음). 중간 실패(sink·`OutOfMemory`)면 이번에 넣은 항목을 빼고 그 오류다(5.5절 평면 만들기 규칙과 같다).
+  3. 주인 아래에 sink 구조 함수로 객체를 만든다. 객체 이름은 `<형 조각>_<n>`(n은 0부터 `IsNameTaken`이 거짓인 첫 수 — 아래 TN2d2a3 세부). `guid`는 새 GUID, `name`은 2의 이름이다. 새 객체의 첫 값은 편집 밖 직접 쓰기다(아직 어디에도 이어지지 않았다 — UE도 생성 뒤 `SetName`).
+  4. component마다 sink 기록(`Added`) 뒤 항목을 넣는다(중립 — 높이 32768·평면 없음). 중간 실패(sink·`OutOfMemory`)면 이번에 넣은 항목을 빼고 객체를 없앤 뒤 그 오류다(5.5절 평면 만들기 규칙과 같다).
   5. `EditObjects`(주인, 항목 `editLayers`)로 끝에 넣는다(맨 위 — UE `Emplace`).
   6. 실패 되돌림은 거꾸로(항목 빼기 → 객체 없애기)다.
   7. 병합 예약은 없다(새 layer는 결과를 바꾸지 않는다 — Rocks 최적화, UE는 `RequestLayersInitialization`). spline layer를 만들면 spline layer 갱신을 요청한다(UE `RequestSplineLayerUpdate` — `OnLayerCreatedInternal` `LandscapeEditLayers.cpp:8929–8930`, 이미 spline이 있을 때 래스터한다). 요청 함수는 TN10(6.2절 "갱신")이 만들고 그때 Create에 건다.
-- **Delete(guid)**(TN2d2a3): 거부·입력·진입 검사 → 기록 크기 셈(component 수 × 항목 byte) → component마다 sink 기록(`Removed` — 항목 전체) → 기록이 모두 성공하면 셈이 sink 예산 `TerrainChangeSink::SnapshotBudgetBytes()`(에디터 sink는 `TransactionLimits::maxSnapshotBytes`)를 넘을 때 Warning(5.7절, 큰 Clear·가져오기와 같다 — 개정 47) → 항목 빼기 → `EditObjects`로 `editLayers`에서 뺀다 → sink 구조 함수로 layer 객체를 없앤다 → 전체 병합 예약(높이·weight). 실패 되돌림은 거꾸로다. 선택 layer 번호는 편집 모드(TN6) 몫이다.
+- **Delete(guid)**(TN2d2a3): 거부·입력·진입 검사 → 기록 크기 셈(component 수 × 항목 byte) → component마다 sink 기록(`Removed` — 항목 전체) → 기록이 모두 성공하면 셈이 sink 예산 `TerrainChangeSink::SnapshotBudgetBytes()`(에디터 sink는 `TransactionLimits::maxSnapshotBytes`)를 넘을 때 Warning(5.7절, 큰 Clear·가져오기와 같다 — 개정 47) → `EditObjects`로 `editLayers`에서 뺀다 → 항목 빼기 → sink 구조 함수로 layer 객체를 없앤다 → 전체 병합 예약(높이·weight). 실패 되돌림은 거꾸로다. 선택 layer 번호는 편집 모드(TN6) 몫이다.
 - **TN2d2a3 세부**(개정 48 — UE `ALandscape::CreateLayer`·`OnLayerCreatedInternal`·`GenerateUniqueLayerName`·`DeleteLayer`(`L/Private/LandscapeEditLayers.cpp:8871·8899·8970·8244`), Strata SO1(ee0a994d4 — 40.13절)):
   - 함수. `CanCreateTerrainEditLayer(World&, terrain, TypeId kind, const TerrainSettings&)`(거부 값만 — 로그 없음), `CreateTerrainEditLayer(World&, terrain, TypeId kind, Name name, const TerrainSettings&, TerrainChangeSink&)` → 새 layer GUID, `DeleteTerrainEditLayer(World&, terrain, guid, TerrainChangeSink&)` → `Result<void>`(늘 바뀐다). Delete 질의(`CanDeleteTerrainEditLayer`)는 TN2d2a2에 있다.
   - **sink 구조 함수.** `TerrainChangeSink`의 가상 함수 둘이고 기본 구현은 기록하지 않는다(`TerrainTools` `Private/Edit/TerrainChangeSink.cpp`):
     - `CreateSubobject(World&, ObjectHandle outer, TypeId type, StringView name)` → `Result<ObjectHandle>`. 기본은 World Registry 생성(`ConstructionContext::Create` + `CreateDeclaredSubobjects` + `Commit` — 형이 선언한 subobject도 같은 생성에서 만든다. Strata SO1 리뷰 반영 bf1570e9b의 `NewSubobjectRecorded`와 같은 결과, 개정 49). 에디터 sink(TN2d4)는 `NewSubobjectRecorded`다. 돌려준 handle은 강한 참조로 쥐지 않는다(World Registry에서 Outer는 Inner를 살리지 않는다). 조작이 같은 게임 스레드 안에서 바로 `editLayers`에 잇거나 없앤다.
     - `DestroySubobjects(World&, Span<const ObjectHandle>)` → `Result<void>`. 기본은 객체마다 `ObjectRegistry::Discard`다(이름이 바로 풀리고 `CollectInners`·이름 찾기에서 빠진다 — SO1의 기록 삭제와 같은 결과). 에디터 sink는 `DestroySubobjectsRecorded`다.
     - 실패는 그 오류이고 조작이 원인을 적은 Error를 남긴다.
+    - 없애기는 component Borrow를 놓은 뒤에 부른다(Create 되돌림도 편집 원천 묶음을 닫은 뒤 — Strata `DestroySubobjectsRecorded`는 GC 안전 지점이 아니면 `Busy`다, 개정 50).
   - **종류 입력.** `kind`는 등록된 형이고 `TerrainEditLayer` 파생(IsA)이며 추상(`TypeFlags::Abstract`)이 아니어야 한다. 아니면 입력 오류(Error·`InvalidArgument` — 조작)이고, 질의는 같은 경우 로그 없이 `InvalidArgument`다. UE의 null 클래스 → 표준 layer 대체는 두지 않는다(호출자가 늘 종류를 준다 — 조용한 대체 금지).
-  - **`SingleLayerKindExists`.** UE는 종류의 기본 객체(CDO)에 `SupportsMultiple`을 묻는다. Rocks 형에는 기본 객체가 없으므로 그 종류(IsA)인 기존 layer 첫 개에 묻는다. 그런 layer가 없으면 거부할 일이 없다. 값은 형마다 고정이라 지금 종류(표준·spline — 끝 형)에서 UE와 결과가 같다. 종류를 더 파생해 값을 바꾸는 형이 생기면 그 파생 layer의 값이 된다(Rocks 한계 — 그런 형이 생길 때 형 정보로 옮긴다). 이유 글의 {0}은 리플렉션 형 이름, {1}은 그 종류 layer 수다.
+  - **`SingleLayerKindExists`.** UE는 종류의 기본 객체(CDO)에 `SupportsMultiple`을 묻는다. Rocks 형에는 기본 객체가 없으므로 그 종류(IsA)인 기존 layer 첫 개에 묻는다. 그런 layer가 없으면 거부할 일이 없다. 값은 형마다 고정이라 지금 종류(표준·spline — 끝 형)에서 UE와 결과가 같다. 종류를 더 파생해 값을 바꾸는 형이 생기면 그 파생 layer의 값이 된다(Rocks 한계 — 그런 형이 생길 때 형 정보로 옮긴다). 이유 글의 {0}은 형 조각(`TerrainSplineLayer` — 아래 객체 이름과 같은 조각, 개정 50), {1}은 그 종류 layer 수다.
   - **Create 순서.** 목록 읽기 → 종류 입력 → 거부(`MaxLayersReached` → `SingleLayerKindExists`) → 편집 진입(`CheckEditEntry` — `Busy`) → 주인 `CanEditTargets`(`editLayers`, 출처 `Tool` — 거부는 `Unsupported`) → 편집 원천 묶음 열기(`TerrainWorldEdit::Open` — 주인·region component 모두, 편집 원천 없음·불변식 위반은 Error) → 이름 → 객체 만들기 → 첫 값 → 항목 기록·넣기 → `editLayers` 끝에 넣기. 앞 넷의 실패는 아무것도 바꾸기 전이다.
     - 이름: UE `GenerateUniqueLayerName` 그대로다. `name`이 None이 아니고 같은 이름(Name 비교 — 대소문자 무시)인 layer가 없으면 그대로 쓴다. 아니면 base(None이면 "Layer", 아니면 `name`의 글)에 1부터 번호를 구분자 없이 붙여 처음 비는 이름이다("Layer"·"Layer1"이 있으면 "Layer2"). 새 이름은 World Registry 이름 pool에 넣는다. pool이 없는 Registry는 새 이름을 만들 수 없어 Error·`NotReady`다.
-    - 객체 이름: `<형 조각>_<n>`이다. 형 조각은 도구 이름, 없으면 C++ 이름이고 한정 이름(`rocks::TerrainSplineLayer`)·Sparks 이름(`A.B`)은 마지막 조각이다. 이름이 `MaxNameComponentBytes`(64)를 넘지 않게 형 조각을 자른다(`World::ComposeComponentName` — Component 이름과 같은 규칙, 개정 49). n은 0부터 주인 아래 `IsNameTaken`이 거짓인 첫 수다(UE `MakeUniqueObjectName`의 클래스 이름·번호).
+    - 객체 이름: `<형 조각>_<n>`이다. 형 조각은 도구 이름, 없으면 C++ 이름이고 한정 이름(`rocks::TerrainSplineLayer`)·Sparks 이름(`A.B`)은 마지막 조각이다. 이름이 `MaxNameComponentBytes`(64)를 넘지 않게 형 조각을 자른다(`World::ComposeComponentName` — Component 이름과 같은 규칙, 개정 49). n은 0부터 주인 아래 `IsNameTaken`이 거짓인 첫 수다(UE `MakeUniqueObjectName`의 클래스 이름·번호). UE와 `World::ComposeComponentName`은 클래스별로 올라가기만 하는 번호를 쓰지만, layer는 처음 비는 수를 쓴다(Rocks 결정, 개정 50 — 번호 칸 상태를 두지 않는다. `Discard`로 풀린 이름을 다시 써도 되돌리기는 거꾸로 순서라 되살릴 이름과 겹치지 않는다: 지운 뒤 같은 이름으로 만든 layer는 지우기를 되돌리기 전에 먼저 되돌려진다).
+    - 실패 로그: 묶음 열기 실패는 `TerrainWorldEdit::Open`이 component·layer 원인 Error를 남기고 조작이 무엇을 하다 실패했는지 Error를 하나 더 남긴다(둘 — Clear와 같다, 개정 50). 목록 확보·항목 준비·이름 짓기·종류 읽기 실패도 원인 Error다.
     - 이름 후보 찾기는 이름 pool `TryFind`로 한다. pool에 없는 글이면 어느 layer도 그 이름이 아니므로 고른 이름만 intern한다(후보마다 pool을 늘리지 않는다 — 개정 49).
     - 첫 값: `guid`는 새 GUID(`TryNewGuid`), `name`은 위 이름이다. 새 객체에는 편집 밖에서 직접 쓴다(아직 어디에도 이어지지 않았다 — UE도 `NewObject` 뒤 `SetName`). 에디터 sink의 기록 생성은 undo 때 스냅샷을 찍으므로 redo가 이 값으로 되살린다.
     - 항목: 중립 항목(높이 32768·평면 없음)을 component마다 먼저 만들고, 각 component `layers`의 자리 하나를 미리 잡는다(용량만 바뀐다 — 넣기가 할당하지 않는다, 개정 49). 그다음 component마다 sink에 `Added`(자리 = 그 component의 항목 수 — 끝, `added` null = 중립)를 기록하고, 모두 성공하면 항목을 끝에 넣는다. 넣기 중간 실패면 이번에 넣은 항목을 빼고 객체를 없앤 뒤 그 오류다(자리를 미리 잡아 나지 않지만 둔다).
@@ -248,7 +250,7 @@ spline이 필요한데 spline layer가 없으면 늘 만든다. `TerrainSettings
     | `Hidden` | layer가 숨김 | "Painting or sculpting in a hidden layer is not allowed." |
     | `Locked` | layer가 잠김 | "This layer is locked. You must unlock it before you can work on this layer." |
     | `ReservedForSplines` | spline layer(`TerrainSplineLayer` — UE는 현재 도구가 spline 도구가 아닐 때 본다. Clear 메뉴는 edit layer를 다루는 도구에서만 보이므로 늘 본다) | "This layer is reserved for terrain splines." |
-    | `EditingUnsupported` | `SupportsEditingTools` 거짓 | "This layer's type ({0}) doesn't support direct editing."(종류 — 리플렉션 형 이름, 개정 45 결정과 같다) |
+    | `EditingUnsupported` | `SupportsEditingTools` 거짓 | "This layer's type ({0}) doesn't support direct editing."(종류 — 형 조각, 개정 45·50 결정과 같다) |
     | `NoLayerInfo`(칠 layer 하나만) | null `layerInfo` | "This layer has no layer info assigned yet. You must create or assign a layer info before you can paint this layer." |
 
     빈 대상 표지는 입력 오류(Error·`InvalidArgument`)다. UE의 `Invalid` 글("No target layer data to clear for this edit layer.")은 메뉴에 고를 대상이 없을 때라 함수 입력이 아니다. 거부는 TN2d2a2와 같이 Warning 하나와 `InvalidArgument`다.
