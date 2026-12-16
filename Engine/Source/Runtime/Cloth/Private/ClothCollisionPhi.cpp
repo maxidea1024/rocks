@@ -99,8 +99,8 @@ double ClothPhiAxis(const Vec3d& value, int32 axis) noexcept {
     return axis == 0 ? value.x : (axis == 1 ? value.y : value.z);
 }
 
-Vec3d ClothPhiUnit(int32 axis, double sign) noexcept {
-    return Vec3d(axis == 0 ? sign : 0.0, axis == 1 ? sign : 0.0, axis == 2 ? sign : 0.0);
+Vec3d ClothPhiUnit(int32 axis) noexcept {
+    return Vec3d(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0);
 }
 
 double ClothPhiBoxComponent(double above, double below) noexcept {
@@ -146,8 +146,11 @@ double ClothPhiBox(const ClothCollisionShape& shape, const Vec3d& point, Vec3d& 
             axis = largest.y > largest.z ? 1 : 2;
         }
 
-        normal =
-            ClothPhiUnit(axis, ClothPhiAxis(above, axis) > ClothPhiAxis(below, axis) ? 1.0 : -1.0);
+        // UE -AxisVector(k)는 성분 셋을 모두 부호 반전한다(다른 두 성분은 −0).
+        const Vec3d unit = ClothPhiUnit(axis);
+        normal = ClothPhiAxis(above, axis) > ClothPhiAxis(below, axis)
+                     ? unit
+                     : Vec3d(-unit.x, -unit.y, -unit.z);
         return ClothPhiAxis(largest, axis);
     }
 
