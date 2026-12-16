@@ -68,6 +68,9 @@
 | CXD32 | 문맥 본 행렬은 예측 LOD `requiredBones`로 채운다 | UE는 `ActiveBoneIndices`(skin 본과 부모)로 채운다. Rocks 쿠킹 LOD에는 그 목록이 없고 `requiredBones`가 그 상위 집합이다. 천 `usedBoneIndices`는 skin 본이라 값이 같다(13.3.6절) |
 | CXD33 | LOD가 천 진행 대상이 아닌 프레임의 천 단위 reset(UE `Cloth->Reset()`)은 다음 진행 frame teleport 모드를 최소 `TeleportAndReset`로 올려 대신한다 | Rocks solver에는 천 단위 reset 표지가 없고, 한 인스턴스의 천은 모두 같은 frame으로 진행한다. UE도 그 프레임에 모든 천을 reset한다(13.3.7절) |
 | CXD35 | 로드 사본의 천 몫 읽기에서 physics asset을 풀 수 없거나 충돌 꺼내기가 실패하면 Warning 뒤 천 몫 전체를 비운다(메시는 skin으로 씀) | UE에는 이 실패가 없다(충돌을 actor 만들 때 꺼내고 bulk가 늘 상주). 충돌 일부만 빠진 천은 UE와 다른 결과를 조용히 내므로 천을 쓰지 않는다. 할당 실패는 다른 사본 칸처럼 로드 실패다(13.3.14절) |
+| CXD36 | 천 진행의 되돌림은 worker·게임 스레드 바로 진행·제출 실패 모두 합류 자리(시작 전·1번·2번 항목·지우기·`WaitForExistingParallelClothSimulation`)에서 한다. CVar는 게임 스레드 준비에서 읽는다 | UE `UseTaskThread` 0도 되돌림은 완료 작업·끝 tick이다. 결과가 바뀌는 때가 작업 끝나는 때와 무관해 결정적이다. 버린 대안: 바로 진행이면 그 자리에서 되돌림 — 갈래마다 관찰 시점이 달라진다 |
+| CXD37 | 진행 중 작업과 게임 스레드가 겹치지 않게 돌지 않는 프레임의 채우기 전에 합류하고, 인스턴스 bounds는 되돌림 때 잰 값을 쓴다 | UE는 두 자리에서 진행 중 solver·문맥을 읽고 쓴다(경합). 버린 대안: UE대로 두기 — 데이터 경합 |
+| CXD38 | worker에서 할당·해제하는 천 solver와 작업 body는 WorldIntegration 비공개 프로세스 수명 할당기(스레드 안전)를 쓰고, 제출 실패 Warning은 인스턴스마다 처음 한 번(그 뒤 Debug)이다 | World allocator는 게임 스레드 계약이다. 버린 대안: World allocator에 동시 호출 계약 더하기 — World 전체 계약을 바꾼다. 매 프레임 Warning — 넘친 scheduler에서 로그가 쏟아진다 |
 | CXD34 | 진행(`Step`) 오류: `OutOfMemory`면 Warning 뒤 되돌림, 다른 오류면 Error 뒤 앞 결과 유지 | `OutOfMemory`는 진행한 결과(CXD26·CXD29)이거나 아무것도 안 바꾼 경우라 되돌려도 맞다. 다른 오류는 입력이 잘못된 프레임이라 결과를 쓰지 않는다(13.3.7절) |
 
 ### 6.3 UE와 다른 점
@@ -146,6 +149,7 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 67(2026-12-16): CX7b2 세부(13.3.12절) — 준비·진행·마무리 나눔(CVar는 게임 스레드), 대기 상태·합류 자리, 제출 실패 Warning 뒤 바로 진행, 물리 섞기 넘김 표지, 1·2번 등록, `UseEndTickWait` 미도입, 시험. CXD36(되돌림은 합류 자리), CXD37(돌지 않는 프레임 합류·bounds 저장). 리뷰 반영: CXD38(worker 할당기·제출 실패 Warning 한 번), Cancelled 갈래 reset 되살림, 마무리는 `Join` 안, 시험 설명 정정.
 - 개정 66(2026-12-16): CX7b1b2b — `SetClothTeleportMode`(UE 공개 칸 쓰기 대응, `HardReset`에 닿는 길 — 13.3.9절), 인스턴스 bounds의 solver 회전·L 기록 자리와 빈 bounds 합치기·bounds 무효 자리(13.3.10절).
 - 개정 65(2026-12-16): CX7b1b2를 CX7b1b2a(인스턴스·0번 본문·API·수명)·CX7b1b2b(HardReset·bounds)로 나눔. 최대 물리 delta는 World `PhysicsScene::MaxPhysicsDeltaTime()`으로 읽음(WorldIntegration이 Physics에 의존하지 않게 — 13.3.2절), 인스턴스가 로드 사본을 든다, teleport·관성 식의 자르기 전 delta(13.3.6절), 만든 직후 문맥 LOD 없음이라 결과가 비어 있음(13.3.5절 8 — 시험 정정), 돌지 않는 프레임은 인스턴스 채우기만(13.3.3절), 로그 범주는 WorldIntegration.SkeletalMeshCloth.
 - 개정 64(2026-12-16): CX7b1b를 CX7b1b1(판정 — 칸·진행 조건·등록 판정·인스턴스 없는 API)·CX7b1b2(인스턴스)로 나눔. teleport 문턱 미리 계산 값을 두지 않고 판정 때 계산(13.3.1절), setter 범위 검사.

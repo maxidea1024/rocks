@@ -133,7 +133,7 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
 
         const ContentHash revision = side.Revision();
         auto shape = side.world->With<Level>(side.level, [&](Level& value) noexcept {
-            if (!value.Actors().IsEmpty() || value.Placements().Size() != 2) {
+            if (value.Actors().Size() != 1 || value.Placements().Size() != 2) {
                 return false;
             }
 
@@ -184,7 +184,7 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
         auto persistent = side.world->With<Level>(
             side.level, [](Level& value) noexcept { return value.Actors().Size(); });
         REQUIRE(persistent);
-        CHECK(persistent.Value() == 0);
+        CHECK(persistent.Value() == 1);
         // 다시 연 레벨을 그대로 저장하면 첫 본문과 같다(추가 노드 NodeGuid는 record.added에서
         // 온다).
         REQUIRE(side.Save());

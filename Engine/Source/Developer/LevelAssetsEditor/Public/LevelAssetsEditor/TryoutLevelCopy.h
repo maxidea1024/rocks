@@ -55,6 +55,9 @@ struct TryoutLevelBody {
     Array<WorldBodySubobject> subobjects;
     // 본문 Level의 Actor 수다(EditorOnly 포함).
     uint32 actorCount = 0;
+    // 편집 World의 주 Level이었는지다(World::MainLevel — Tryout에서도 주 Level로 편입한다,
+    // Docs/Design/WorldSettings 4.3절).
+    bool main = false;
     // native 편집 데이터 블록(용도 Tryout — 40.8절 3)과 그 노드 목록이다(레코드 색인이
     // nativeNodes를 가리킨다 — 같은 레벨 값 entityGuid와 Actor 아래 이름 경로). hook 있는 노드가
     // 없으면 둘 다 빈다.

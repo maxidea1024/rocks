@@ -53,6 +53,136 @@ ObjectHandle World::WorldSettingsActor() const noexcept {
     return {};
 }
 
+bool World::IsWorldSettingsClass(TypeRegistry& types, TypeId type) noexcept {
+    if (type == TypeId{}) {
+        return false;
+    }
+
+    auto derived = types.IsA(type, ObjectTypeIdOf<WorldSettings>());
+    auto lease = types.Acquire(type);
+    return derived && derived.Value() && lease &&
+           !HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract) &&
+           lease.Value().Ops().construct != nullptr;
+}
+
+Result<ObjectHandle> World::AddNewLevelWorldSettings(ObjectRegistry& registry,
+                                                     const ObjectAccessContext& access,
+                                                     ObjectHandle level,
+                                                     TypeId worldSettingsType) noexcept {
+    using Out = Result<ObjectHandle>;
+    const TypeId type =
+        worldSettingsType != TypeId{} ? worldSettingsType : ObjectTypeIdOf<WorldSettings>();
+    if (!IsWorldSettingsClass(registry.Types(), type)) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ObjectAccessScope scope(access);
+    // 편입 전 Level이어야 하고 WorldSettings 형 Actor가 없어야 한다.
+    Array<ObjectHandle> listed(registry.ObjectAllocator());
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Out::Failure(borrowed.Error() == ErrorCode::TypeMismatch
+                                    ? ErrorCode::InvalidArgument
+                                    : borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Out::Failure(owner.Error());
+        }
+
+        if (owner.Value()->world_ != nullptr) {
+            return Out::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto copied = listed.TryAppend(owner.Value()->Actors()); !copied) {
+            return Out::Failure(copied.Error());
+        }
+    }
+
+    for (const ObjectHandle actor : listed) {
+        if (actor.IsNull()) {
+            continue;
+        }
+
+        auto lease = registry.AcquireType(access, actor);
+        if (!lease) {
+            return Out::Failure(lease.Error());
+        }
+
+        if (lease.Value().IsA(ObjectTypeIdOf<WorldSettings>())) {
+            return Out::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    // Actor와 선언 subobject를 한 생성 문맥으로 만든다(수리·spawn과 같은 꼴).
+    RootRef<Object> fresh;
+    {
+        ConstructionContext transaction(registry, access);
+        auto pending = transaction.Create<Actor>(type);
+        if (!pending) {
+            return Out::Failure(pending.Error());
+        }
+
+        ObjectHandle subobjects[MaxClassSubobjects];
+        auto made = transaction.CreateDeclaredSubobjects(
+            pending.Value(), Span<ObjectHandle>(subobjects, MaxClassSubobjects));
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        auto committed = transaction.Commit();
+        if (!committed) {
+            return Out::Failure(committed.Error());
+        }
+
+        fresh = Move(committed.Value());
+    }
+
+    auto issued = TryNewGuid();
+    if (!issued) {
+        return Out::Failure(issued.Error());
+    }
+
+    {
+        auto borrowed = registry.Resolve<Actor>(access, fresh.Handle());
+        if (!borrowed) {
+            return Out::Failure(borrowed.Error());
+        }
+
+        auto actor = borrowed.Value().Get();
+        if (!actor) {
+            return Out::Failure(actor.Error());
+        }
+
+        actor.Value()->entityGuid_ = issued.Value();
+#if ROCKS_WITH_EDITOR_DATA
+        if (auto labeled = actor.Value()->SetLabel("WorldSettings"); !labeled) {
+            return Out::Failure(labeled.Error());
+        }
+#endif
+    }
+
+    auto borrowed = registry.Resolve<Level>(access, level);
+    if (!borrowed) {
+        return Out::Failure(borrowed.Error());
+    }
+
+    auto owner = borrowed.Value().Get();
+    if (!owner) {
+        return Out::Failure(owner.Error());
+    }
+
+    if (auto inserted =
+            registry.InsertReferenceAt(access, level, owner.Value()->actors_, 0, fresh.Handle());
+        !inserted) {
+        return Out::Failure(inserted.Error());
+    }
+
+    return Out::Success(fresh.Handle());
+}
+
 ObjectHandle World::LevelWorldSettings(ObjectHandle level) const noexcept {
     const LevelRecord* record = FindLevelRecord(level);
     return record != nullptr ? LiveWorldSettings(record->worldSettings) : ObjectHandle{};

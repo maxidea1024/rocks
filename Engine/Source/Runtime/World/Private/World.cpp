@@ -414,13 +414,7 @@ Result<void> World::Initialize() noexcept {
     // WorldSettings 2.6절 — 엔진은 시작 때 이미 검사했다. 직접 만든 World의 잘못된 값을 여기서
     // 막는다).
     {
-        TypeRegistry& types = objects_.Types();
-        auto derived = types.IsA(worldSettingsType_, ObjectTypeIdOf<WorldSettings>());
-        auto lease = types.Acquire(worldSettingsType_);
-        const bool constructible = lease &&
-                                   !HasFlag(lease.Value().Schema().flags, TypeFlags::Abstract) &&
-                                   lease.Value().Ops().construct != nullptr;
-        if (!derived || !derived.Value() || !constructible) {
+        if (!IsWorldSettingsClass(objects_.Types(), worldSettingsType_)) {
             LogContextScope context("World", Name());
             Log::Error(LogWorld, "WorldDesc::worldSettingsType is not a registered, constructible "
                                  "WorldSettings class");

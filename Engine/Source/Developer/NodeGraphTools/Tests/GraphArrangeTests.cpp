@@ -3,7 +3,7 @@
 #include <NodeGraphTools/GraphArrange.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 정렬·분배·쌓기·곧게 펴기 계산 시험이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V82·GD-V83):
 // 정렬 6종 목표값과 기준 노드, 분배(끝 고정·같은 간격·음수 간격·id 순), 쌓기(간격·다른 축),

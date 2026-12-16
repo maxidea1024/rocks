@@ -402,8 +402,57 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::caption",
+      "id": "c23adfe2945d42a3931148a863dd34d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::count",
+      "id": "f177e35d88f44da39e9a5124bba6e6b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::label",
+      "id": "90ff0a6591f54327ae6cb28223bd7421",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::lines",
+      "id": "a4273e42c6664439903a76c70f709caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::shownOnly",
+      "id": "dcb5d2a1bf26427ba856a0c75e9ab98f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CookedPayloadComponent::level",
       "id": "f277c3802e1548d4bf6b66b3e140e31b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
+      "id": "30649360a6134557a27ff2a0421cd000",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings::gameValue",
+      "id": "a9c069cd1c874fd39d0922ce62bbaaaf",
       "aliases": [],
       "retired": false
     },
@@ -1860,6 +1909,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::CommandTextProbeComponent",
+      "id": "0a2ced00316f4789b5e259ea94e59a72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::CookedEditorPayloadComponent",
       "id": "78288f5c70bb4eef96b21e899e5e592c",
       "aliases": [],
@@ -1904,6 +1960,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::EditorMarkerScene",
       "id": "4a7fd5b970114e2b9138abd4152bc10d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings",
+      "id": "8965dcf1207d4452aa38985bd4c45dbe",
       "aliases": [],
       "retired": false
     },
@@ -2296,6 +2359,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeWorldSettings",
       "id": "4d2497505f704da59233f9ed8e847d3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SignalWorldSettings",
+      "id": "5b9be5177eff49abbf36a859d7259d93",
       "aliases": [],
       "retired": false
     },

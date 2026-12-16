@@ -31,7 +31,7 @@ constexpr DefaultEditor DefaultEditors[] = {
     {ValueKind::Utf8String, &MakeTextBoxValue},
     {ValueKind::Name, &MakeTextBoxValue},
     {ValueKind::Enum, &MakeEnumValue},
-    {ValueKind::Text, &MakeReadOnlyValue},
+    {ValueKind::Text, &MakeTextValue},
     {ValueKind::Guid, &MakeReadOnlyValue},
     {ValueKind::AssetId, &MakeAssetValue},
     {ValueKind::Digest256, &MakeReadOnlyValue},

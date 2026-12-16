@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -52,7 +53,8 @@ struct GraphActionEntry {
 
 // 메뉴 거르기 판정에 쓰는 시험 노드 id다(문서에 넣지 않는다 — 무작위 v4·seed 발급 id와 겹치지
 // 않는 값).
-inline constexpr Guid GraphActionProbeNodeId{0xffffffffffffffffull, 0xffffffffffffffffull};
+inline constexpr Guid GraphActionProbeNodeId{NumericLimits<uint64>::Max(),
+                                             NumericLimits<uint64>::Max()};
 
 // 입력 핀에서 끈 메뉴의 새 노드를 그 노드 왼쪽으로 미는 거리다(UE FEdGraphSchemaAction_NewNode
 // NodeDistance 60).

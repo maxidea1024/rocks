@@ -292,6 +292,10 @@ struct LevelLoader::Request {
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
     bool validated = false;
     ErrorCode validateError = ErrorCode::None;
+    // PrepareLevelNow의 요청이다(검증은 inline, 결과는 반환값 — callback 없음, 목록 밖).
+    bool synchronous = false;
+    // Fail이 받은 오류다(동기 요청의 반환값).
+    ErrorCode failure = ErrorCode::None;
 };
 
 LevelLoadTicket::LevelLoadTicket(LevelLoadTicket&& other) noexcept
@@ -378,27 +382,7 @@ void LevelLoader::Deinitialize(World& world) noexcept {
 
     // 걸린 비동기 일을 끝낸다(읽기는 취소 뒤 callback 완료, 검증은 worker 완료).
     for (UniquePtr<Request>& owned : requests_) {
-        Request& request = *owned;
-        if (request.read.IsValid() && !request.readMark.IsDone()) {
-            request.read.Cancel();
-            request.readMark.WaitDone();
-        }
-
-        if (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) {
-            request.navigationRead.Cancel();
-            request.navigationMark.WaitDone();
-        }
-
-        for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
-            if (row->read.IsValid() && !row->mark.IsDone()) {
-                row->read.Cancel();
-                row->mark.WaitDone();
-            }
-        }
-
-        if (request.validation.IsValid()) {
-            (void)request.validation.Wait();
-        }
+        SettleRequest(*owned);
     }
 
     // 결과를 내지 않은 요청은 ShuttingDown이다(callback 안의 새 요청은 closed_로 거절된다).
@@ -492,6 +476,104 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(const SoftObjectRef<LevelAsset
     ++stats_.requests;
     ++stats_.live;
     return Out::Success(LevelLoadTicket(link_, serial));
+}
+
+Result<PreparedLevel> LevelLoader::PrepareLevelNow(const SoftObjectRef<LevelAsset>& level,
+                                                   const LevelLoadOptions& options) noexcept {
+    using Out = Result<PreparedLevel>;
+    if (level.asset.IsNull() || level.objectPath.ByteCount() != 0) {
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (closed_ || !link_ || world_ == nullptr) {
+        return Out::Failure(ErrorCode::ShuttingDown);
+    }
+
+    if (manager_ == nullptr) {
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.PrepareNow");
+    // 요청은 목록 밖에서 이 호출 안에만 산다(Advance·Cancel·Deinitialize가 보지 않는다 — 걸린 일은
+    // 여기서 모두 기다린다).
+    auto made = UniquePtr<Request>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Out::Failure(made.Error());
+    }
+
+    Request& request = *made.Value();
+    // 어느 길로 돌아가든 걸린 읽기를 거둔다: 요청은 이 호출과 함께 사라지므로, 읽기를 건 뒤의
+    // 실패(Fail은 취소만 요청한다)도 끝나지 않은 읽기 손잡이·표지를 놓으면 안 된다.
+    struct RequestSettle {
+        LevelLoader& loader;
+        Request& request;
+
+        ~RequestSettle() {
+            loader.SettleRequest(request);
+        }
+    } settle{*this, request};
+    request.serial = nextSerial_++;
+    request.asset = level.asset;
+    request.options = options;
+    request.synchronous = true;
+    request.requestedAt = platform::MonotonicNanoseconds();
+    ++stats_.requests;
+    AssetRequest asset;
+    asset.id = level.asset;
+    asset.expectedType = GeneratedType<LevelAsset>::Id();
+    asset.priority = options.priority;
+    auto lease = manager_->LoadBlocking(asset, "LevelLoader.PrepareLevelNow");
+    if (!lease) {
+        Fail(request, lease.Error());
+        return Out::Failure(request.failure);
+    }
+
+    request.lease = Move(lease.Value());
+    request.state = Request::State::AssetReady;
+    StartRead(request);
+    if (request.state == Request::State::Reading) {
+        // 읽기 완료 callback은 worker에서 표지만 세운다 — 모두 기다린다.
+        if (request.read.IsValid()) {
+            request.readMark.WaitDone();
+        }
+
+        if (request.navigationRead.IsValid()) {
+            request.navigationMark.WaitDone();
+        }
+
+        for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
+            if (row->read.IsValid()) {
+                row->mark.WaitDone();
+            }
+        }
+
+        FinishReads(request);
+    }
+
+    if (request.state != Request::State::Validating) {
+        return Out::Failure(request.failure);
+    }
+
+    // 동기 요청의 검증은 StartBody 안에서 끝났다(inline).
+    const ValidationResult validation = ValidationEnded(request);
+    if (validation.error != ErrorCode::None) {
+        Fail(request, validation.error);
+        return Out::Failure(request.failure);
+    }
+
+    uint32 skipped = 0;
+    uint32 skippedRows = 0;
+    auto prepared = PrepareValidated(request, skipped, skippedRows);
+    if (!prepared) {
+        Fail(request, prepared.Error());
+        return Out::Failure(request.failure);
+    }
+
+    ROCKS_TRACE_MARK("LevelLoad {} prepared total {} us", request.serial,
+                     MicrosecondsSince(request.requestedAt));
+    request.state = Request::State::Finished;
+    ++stats_.loaded;
+    return prepared;
 }
 
 Result<void> LevelLoader::UnloadLevel(LoadedLevel&& level) noexcept {
@@ -591,6 +673,29 @@ LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
     return nullptr;
 }
 
+void LevelLoader::SettleRequest(Request& request) noexcept {
+    if (request.read.IsValid() && !request.readMark.IsDone()) {
+        request.read.Cancel();
+        request.readMark.WaitDone();
+    }
+
+    if (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) {
+        request.navigationRead.Cancel();
+        request.navigationMark.WaitDone();
+    }
+
+    for (UniquePtr<LevelLoaderRow>& row : request.rowReads) {
+        if (row->read.IsValid() && !row->mark.IsDone()) {
+            row->read.Cancel();
+            row->mark.WaitDone();
+        }
+    }
+
+    if (request.validation.IsValid()) {
+        (void)request.validation.Wait();
+    }
+}
+
 bool LevelLoader::Quiet(const Request& request) noexcept {
     const bool reading = (request.read.IsValid() && !request.readMark.IsDone()) ||
                          (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) ||
@@ -635,35 +740,7 @@ bool LevelLoader::Step(Request& request) noexcept {
                 return false;
             }
 
-            if (ErrorCode rowError = FinishRowReads(request); rowError != ErrorCode::None) {
-                Fail(request, rowError);
-                break;
-            }
-
-            if (request.navigationRead.IsValid()) {
-                if (request.navigationMark.error != ErrorCode::None) {
-                    Log::Warning(LogLevelLoader,
-                                 "Level {Level} navigation data could not be read ({Error}); the "
-                                 "level is adopted without navigation data",
-                                 request.asset.value, ErrorCodeName(request.navigationMark.error));
-                } else {
-                    request.navigationStored = request.navigationBuffer.View();
-                }
-            }
-
-            if (request.read.IsValid() && request.readMark.error != ErrorCode::None) {
-                Fail(request, request.readMark.error);
-            } else {
-                if (request.read.IsValid()) {
-                    ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
-                                     static_cast<uint64>(request.buffer.Size()),
-                                     MicrosecondsSince(request.readStartedAt));
-                    request.stored = request.buffer.View();
-                }
-
-                StartBody(request);
-            }
-
+            FinishReads(request);
             break;
         case Request::State::Validating: {
             const ValidationResult result = ValidationEnded(request);
@@ -686,6 +763,37 @@ bool LevelLoader::Step(Request& request) noexcept {
         if (request.state == before) {
             return false;
         }
+    }
+}
+
+void LevelLoader::FinishReads(Request& request) noexcept {
+    if (ErrorCode rowError = FinishRowReads(request); rowError != ErrorCode::None) {
+        Fail(request, rowError);
+        return;
+    }
+
+    if (request.navigationRead.IsValid()) {
+        if (request.navigationMark.error != ErrorCode::None) {
+            Log::Warning(LogLevelLoader,
+                         "Level {Level} navigation data could not be read ({Error}); the "
+                         "level is adopted without navigation data",
+                         request.asset.value, ErrorCodeName(request.navigationMark.error));
+        } else {
+            request.navigationStored = request.navigationBuffer.View();
+        }
+    }
+
+    if (request.read.IsValid() && request.readMark.error != ErrorCode::None) {
+        Fail(request, request.readMark.error);
+    } else {
+        if (request.read.IsValid()) {
+            ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
+                             static_cast<uint64>(request.buffer.Size()),
+                             MicrosecondsSince(request.readStartedAt));
+            request.stored = request.buffer.View();
+        }
+
+        StartBody(request);
     }
 }
 
@@ -1089,8 +1197,9 @@ void LevelLoader::StartBody(Request& request) noexcept {
 
     request.stage = Move(stage.Value());
     request.state = Request::State::Validating;
-    // 검증은 World의 worker scheduler에서 한다(없으면 여기서 — 호스트 구성).
-    if (WorkerScheduler* scheduler = world_->GcScheduler()) {
+    // 검증은 World의 worker scheduler에서 한다(없거나 동기 요청이면 여기서 — 호스트 구성·
+    // PrepareLevelNow).
+    if (WorkerScheduler* scheduler = request.synchronous ? nullptr : world_->GcScheduler()) {
         Request* target = &request;
         auto body = Function<void(WorkerTaskContext&)>::TryCreate(
             allocator_, [target](WorkerTaskContext& context) noexcept {
@@ -1154,14 +1263,15 @@ LevelLoader::ValidationResult LevelLoader::ValidationEnded(const Request& reques
     }
 }
 
-void LevelLoader::FinishAdopt(Request& request) noexcept {
-    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
-    const uint32 skipped = request.stage->SkippedNodes();
+Result<PreparedLevel> LevelLoader::PrepareValidated(Request& request, uint32& skippedObjects,
+                                                    uint32& skippedRows) noexcept {
+    using Out = Result<PreparedLevel>;
+    skippedObjects = request.stage->SkippedNodes();
+    skippedRows = 0;
     auto keepAlive = UniquePtr<LevelLeaseKeepAlive>::TryMake(allocator_);
     if (!keepAlive) {
         request.stage.Reset();
-        Fail(request, keepAlive.Error());
-        return;
+        return Out::Failure(keepAlive.Error());
     }
 
     keepAlive.Value()->lease = Move(request.lease);
@@ -1170,7 +1280,8 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
     adopt.navigationData = request.navigationBytes;
-    // 편입이 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
+    adopt.main = request.options.main;
+    // 준비가 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;
     checks.level = request.asset;
@@ -1178,8 +1289,7 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     Array<Span<const uint8>> rowBytes(allocator_);
     if (auto reserved = rowBytes.TryReserve(request.rowReads.Size()); !reserved) {
         request.stage.Reset();
-        Fail(request, reserved.Error());
-        return;
+        return Out::Failure(reserved.Error());
     }
 
     for (const UniquePtr<LevelLoaderRow>& row : request.rowReads) {
@@ -1190,15 +1300,31 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     apply.asset = request.asset;
     apply.rows = request.componentRows.View();
     apply.bytes = rowBytes.View();
-    apply.skippedNodes = skipped;
+    apply.skippedNodes = skippedObjects;
     LevelBodyLoaded beforeAdopt;
     if (!request.componentRows.IsEmpty()) {
         beforeAdopt.function = &ApplyLoadedRows;
         beforeAdopt.user = &apply;
     }
 
-    auto adopted =
-        AdoptLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks, beforeAdopt);
+    auto prepared =
+        PrepareLevelBody(allocator_, *world_, *request.stage, Move(adopt), checks, beforeAdopt);
+    skippedRows = apply.skippedRows;
+    if (prepared) {
+        // navigation byte는 편입(World::AdoptLevel)까지 살아야 한다: 그 byte를 쥔 buffer를
+        // PreparedLevel로 옮긴다(Array 이동은 메모리를 옮기지 않아 span이 그대로 유효하다).
+        // 압축이면 푼 byte, sidecar면 읽은 byte, 패키지 안이면 Package bulk(PreparedLevel의
+        // keepAlive lease가 쥔다)다.
+        PreparedLevel& value = prepared.Value();
+        if (!request.navigationBytes.IsEmpty()) {
+            if (request.navigationCodec != WorldBodyCodec::None) {
+                value.navigation_ = Move(request.navigationDecoded);
+            } else if (request.navigationRead.IsValid()) {
+                value.navigation_ = Move(request.navigationBuffer);
+            }
+        }
+    }
+
     request.stage.Reset();
     request.rowReads.Clear();
     request.componentRows.Clear();
@@ -1209,6 +1335,34 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     request.navigationDecoded.Clear();
     request.navigationStored = {};
     request.navigationBytes = {};
+    if (!prepared) {
+        return prepared;
+    }
+
+    stats_.skippedComponentData += skippedRows;
+    stats_.skippedObjects += skippedObjects;
+    stats_.outsideSoftReferences += request.softCounter.outside;
+    if (request.softCounter.outside != 0) {
+        Log::Warning(LogLevelLoader,
+                     "Level {Level} body has {Count} soft references outside its dependency lists; "
+                     "they load on demand after the level is adopted",
+                     request.asset.value, request.softCounter.outside);
+    }
+
+    return prepared;
+}
+
+void LevelLoader::FinishAdopt(Request& request) noexcept {
+    ROCKS_TRACE_CPU_SCOPE("LevelLoad.Adopt");
+    uint32 skipped = 0;
+    uint32 skippedRows = 0;
+    auto prepared = PrepareValidated(request, skipped, skippedRows);
+    if (!prepared) {
+        Fail(request, prepared.Error());
+        return;
+    }
+
+    auto adopted = AdoptPreparedLevel(*world_, Move(prepared.Value()));
     if (!adopted) {
         Fail(request, adopted.Error());
         return;
@@ -1222,19 +1376,9 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     loaded.failedPlacements_ = adopted.Value().failedPlacements;
     loaded.orphanedReferences_ = adopted.Value().orphanedReferences;
     loaded.skippedObjects_ = skipped;
-    loaded.skippedComponentData_ = apply.skippedRows;
-    stats_.skippedComponentData += apply.skippedRows;
+    loaded.skippedComponentData_ = skippedRows;
     stats_.failedPlacements += adopted.Value().failedPlacements;
     stats_.orphanedReferences += adopted.Value().orphanedReferences;
-    stats_.skippedObjects += skipped;
-    stats_.outsideSoftReferences += request.softCounter.outside;
-    if (request.softCounter.outside != 0) {
-        Log::Warning(LogLevelLoader,
-                     "Level {Level} body has {Count} soft references outside its dependency lists; "
-                     "they load on demand after the level is adopted",
-                     request.asset.value, request.softCounter.outside);
-    }
-
     ROCKS_TRACE_MARK("LevelLoad {} adopted {} actors total {} us", request.serial,
                      static_cast<uint64>(loaded.actors_), MicrosecondsSince(request.requestedAt));
     request.state = Request::State::Finished;
@@ -1255,11 +1399,12 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
 
     CancelRowReads(request.rowReads.View());
     request.state = Request::State::Finished;
+    request.failure = error;
     request.stage.Reset();
     request.lease = AssetLease();
     request.ticket = LoadTicket();
     ++stats_.failed;
-    if (request.cancelled || !request.callback) {
+    if (request.cancelled || (!request.callback && !request.synchronous)) {
         return;
     }
 
@@ -1268,6 +1413,10 @@ void LevelLoader::Fail(Request& request, ErrorCode error) noexcept {
     if (error != ErrorCode::ShuttingDown) {
         Log::Error(LogLevelLoader, "Level {Level} could not be loaded ({Error})",
                    request.asset.value, ErrorCodeName(error));
+    }
+
+    if (request.synchronous) {
+        return;
     }
 
     LevelLoadCallback callback = Move(request.callback);

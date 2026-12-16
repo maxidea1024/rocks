@@ -87,6 +87,9 @@ struct EditorAssetSessionConfig {
     // 원본 하나의 임포터 선택 번역기다(제품은 TranslateTextureImportArguments — DDS 머리의 차원).
     // 없으면 확장자 기본 임포터만 쓴다.
     AssetImportTranslator importTranslator{};
+    // 새 레벨(CreateLevel — NewLevelAsset)에 둘 WorldSettings 클래스다(Docs/Design/WorldSettings
+    // 4.1절 — 프로젝트 설정 클래스, types에 등록된 것). 비면 WorldSettings다.
+    TypeId worldSettingsType{};
 };
 
 class ROCKS_EDITORBACKEND_API EditorAssetSession {
@@ -509,6 +512,8 @@ private:
     AssetPackageCloser* closer_ = nullptr;
     // 설정의 타입 Registry다(새 레벨 본문 인코딩 — CreateLevel).
     TypeRegistry* types_ = nullptr;
+    // 새 레벨의 WorldSettings 클래스다(EditorAssetSessionConfig::worldSettingsType).
+    TypeId worldSettingsType_{};
     AssetImporterTable* importers_ = nullptr;
     AssetImportTranslator translator_{};
     AssetOperationHistory history_;

@@ -19,7 +19,7 @@
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/TextLabel.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 캔버스 노드 정리 시험이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V81–GD-V87): 명령 정의(id·
 // 단축키·범주), 정렬 단축키와 undo, 노드 메뉴 Alignment 하위 메뉴(묶음 셋·기준 노드), 분배·쌓기

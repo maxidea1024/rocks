@@ -1,6 +1,6 @@
 # 레벨 패키지
 
-기준일: 2026-12-16 · 개정 15(3.7절 LP8b를 LP8b1(Tryout 복사 binder 인자)·LP8b2(끝단)로 나눔) · 개정 14(3.7절 LP8b Tryout 복사 binder 경로 — Sparks와 맞춤) · 개정 13(3.7절 LP8a 세부 — 레벨 쪽 binder·키 공급) · 개정 12(3.7절 Sparks 클래스 — 프로그램 등록·binder·클래스 모듈 cookKey) · 개정 11(7.5절 TNR13c 행 너겟 세부) · 개정 10(7.6절 TNR13b3 로드 세부) · 개정 9(7.4절 TNR13b2 쿠커 세부) · 개정 8(7.6절 TNR13b1 hook 감지·로그 규칙) · 개정 7(7장 TNR13a 리뷰 반영) · 개정 6(7장 TNR13a 구현 끝) · 개정 5(7장 Actor·Component 데이터 — Terrain TNR13) · 상태: **설계 확정**(에셋 몫 1–5장 rocks-73, World 몫 6장 rocks-e8. 결정 LP-D1–LP-D16·LP-W1–LP-W15 권장안, 설계 교차 검증 반영).
+기준일: 2026-12-16 · 개정 16(3.7절 LP8b를 LP8b1(Tryout 복사 binder 인자)·LP8b2(끝단)로 나눔) · 개정 15(WorldSettings WT2 — 새 레벨·저장 검증·편입 나눔) · 개정 14(3.7절 LP8b Tryout 복사 binder 경로 — Sparks와 맞춤) · 개정 13(3.7절 LP8a 세부 — 레벨 쪽 binder·키 공급) · 개정 12(3.7절 Sparks 클래스 — 프로그램 등록·binder·클래스 모듈 cookKey) · 개정 11(7.5절 TNR13c 행 너겟 세부) · 개정 10(7.6절 TNR13b3 로드 세부) · 개정 9(7.4절 TNR13b2 쿠커 세부) · 개정 8(7.6절 TNR13b1 hook 감지·로그 규칙) · 개정 7(7장 TNR13a 리뷰 반영) · 개정 6(7장 TNR13a 구현 끝) · 개정 5(7장 Actor·Component 데이터 — Terrain TNR13) · 상태: **설계 확정**(에셋 몫 1–5장 rocks-73, World 몫 6장 rocks-e8. 결정 LP-D1–LP-D16·LP-W1–LP-W15 권장안, 설계 교차 검증 반영).
 
 Rocks Strata SP-AS2([8.5절](../RocksStrata/08-Prerequisites.ko.md))이고 [WorldEditing](../WorldEditing.ko.md) WE4다. 편집 World의 Level을 에셋 패키지로 저장하고, 편집기·게임이 그 패키지를 World로 다시 읽는 길을 정한다. UE의 맵 에셋(`.umap` — `UWorld`와 `PersistentLevel`)에 해당한다.
 

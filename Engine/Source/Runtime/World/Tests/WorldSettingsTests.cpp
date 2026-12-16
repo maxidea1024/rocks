@@ -9,6 +9,7 @@
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
+#include <World/LevelSaveChecks.h>
 #include <World/World.h>
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
@@ -20,6 +21,8 @@
 
 // WorldSettings 시험이다(Docs/Design/WorldSettings 6.4절 WT1): persistent Level의 것, 주
 // Level·예약· 유효 접근자와 이벤트, 편입 규칙, 편집 수리, 파괴 경로, 재생성, 편집·게임 CreateLevel.
+// WT2: 새 레벨 본문의 WorldSettings(World::AddNewLevelWorldSettings·IsWorldSettingsClass)와 저장
+// 검증 규칙(ValidateLevelForSave — 세 지점).
 using namespace rocks;
 namespace world_settings_tests_file {
 
@@ -869,6 +872,148 @@ TEST(WorldSettings_RegenerationKeepsLevelHandle) {
     CHECK(world.LevelWorldSettings(mapLevel).IsNull());
     CHECK(world.WorldSettingsActor() == world.LevelWorldSettings(world.PersistentLevel()));
     CHECK(events.count == 1 && events.previous == lost);
+    REQUIRE(world.Shutdown());
+}
+
+// 새 레벨 본문의 WorldSettings(Docs/Design/WorldSettings 4.1절 — WT2): 편입 전 Level의 actors 0번에
+// 설정 클래스(비면 WorldSettings)의 것을 Entity Guid·label과 함께 둔다. 이미 있으면 AlreadyExists,
+// 설정 클래스가 아니면(파생 아님·추상) InvalidArgument, Level 아닌 handle·장부에 든 Level도
+// InvalidArgument다.
+TEST(LevelPackage_WorldSettingsAddToNewLevel) {
+    SettingsFixture fixture(WorldKind::Editor, ObjectTypeIdOf<ArenaWorldSettings>());
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    TypeRegistry& types = fixture.types;
+    CHECK(world.WorldSettingsType() == ObjectTypeIdOf<ArenaWorldSettings>());
+    CHECK(!World::IsWorldSettingsClass(types, TypeId{}));
+    CHECK(World::IsWorldSettingsClass(types, ObjectTypeIdOf<WorldSettings>()));
+    CHECK(World::IsWorldSettingsClass(types, ObjectTypeIdOf<ArenaNightWorldSettings>()));
+    CHECK(!World::IsWorldSettingsClass(types, ObjectTypeIdOf<AbstractWorldSettings>()));
+    CHECK(!World::IsWorldSettingsClass(types, ObjectTypeIdOf<Actor>()));
+    CHECK(!World::IsWorldSettingsClass(types, ObjectTypeIdOf<Level>()));
+
+    // 정책 없는 임시 Registry의 빈 Level이다(NewLevelAsset과 같은 자리).
+    ObjectRegistry temporary(fixture.allocator, types, {0x57534e4cull, 1});
+    {
+        const ObjectAccessContext access = temporary.OwnerAccess();
+        auto plain = temporary.NewObject<Level>(access, ObjectTypeIdOf<Level>());
+        auto arena = temporary.NewObject<Level>(access, ObjectTypeIdOf<Level>());
+        REQUIRE(plain && arena);
+        const ObjectHandle plainLevel = plain.Value().Handle();
+        const ObjectHandle arenaLevel = arena.Value().Handle();
+        for (const TypeId wrong : {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<AbstractWorldSettings>(),
+                                   ObjectTypeIdOf<Level>()}) {
+            CHECK(World::AddNewLevelWorldSettings(temporary, access, plainLevel, wrong).Error() ==
+                  ErrorCode::InvalidArgument);
+        }
+
+        auto made = World::AddNewLevelWorldSettings(temporary, access, plainLevel, TypeId{});
+        auto custom = World::AddNewLevelWorldSettings(temporary, access, arenaLevel,
+                                                      ObjectTypeIdOf<ArenaWorldSettings>());
+        REQUIRE(made && custom);
+        CHECK(World::AddNewLevelWorldSettings(temporary, access, plainLevel, TypeId{}).Error() ==
+              ErrorCode::AlreadyExists);
+        CHECK(World::AddNewLevelWorldSettings(temporary, access, made.Value(), TypeId{}).Error() ==
+              ErrorCode::InvalidArgument);
+        const auto onlyActor = [&](ObjectHandle level) noexcept {
+            auto borrowed = temporary.Resolve<Level>(access, level);
+            if (!borrowed) {
+                return ObjectHandle{};
+            }
+
+            auto owner = borrowed.Value().Get();
+            return owner && owner.Value()->Actors().Size() == 1 ? owner.Value()->Actors()[0]
+                                                                : ObjectHandle{};
+        };
+        CHECK(onlyActor(plainLevel) == made.Value());
+        CHECK(onlyActor(arenaLevel) == custom.Value());
+        auto plainType = temporary.AcquireType(access, made.Value());
+        auto arenaType = temporary.AcquireType(access, custom.Value());
+        REQUIRE(plainType && arenaType);
+        CHECK(plainType.Value().IsA(ObjectTypeIdOf<WorldSettings>()) &&
+              !plainType.Value().IsA(ObjectTypeIdOf<ArenaWorldSettings>()));
+        CHECK(arenaType.Value().IsA(ObjectTypeIdOf<ArenaWorldSettings>()));
+        auto actor = temporary.Resolve<ArenaWorldSettings>(access, custom.Value());
+        REQUIRE(actor);
+        auto value = actor.Value().Get();
+        REQUIRE(value);
+        CHECK(!(value.Value()->GetEntityGuid() == Guid{}));
+        CHECK(value.Value()->rounds == 3);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(value.Value()->Label() == StringView("WorldSettings"));
+#endif
+    }
+
+    CHECK(temporary.Shutdown(temporary.OwnerAccess()));
+    // 장부에 든 Level은 World가 지킨다(CreateLevel·편입·수리) — 거부한다.
+    CHECK(World::AddNewLevelWorldSettings(world.Objects(), world.Access(), world.PersistentLevel(),
+                                          TypeId{})
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.Shutdown());
+}
+
+// 저장 검증의 WorldSettings 규칙(레벨 패키지 6.4절 — WT2): 없으면 MissingWorldSettings(object =
+// Level, 경로 actors), 둘이면 둘째에 DuplicateWorldSettings, 0번이 아니면
+// WorldSettingsNotFirst(경로 actors[i]) — 편집기 저장·쿠킹·쿠킹 본문 로드 모두 InvalidArgument다.
+// 파생 클래스 하나가 0번이면 통과한다.
+TEST(LevelPackage_WorldSettingsSaveRule) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const TypeId one[] = {ObjectTypeIdOf<ArenaWorldSettings>()};
+    const TypeId two[] = {ObjectTypeIdOf<WorldSettings>(), ObjectTypeIdOf<ArenaWorldSettings>()};
+    struct Shape {
+        Span<const TypeId> settings;
+        uint32 leading;
+        bool valid;
+        LevelDiagnosticCode code;
+        usize index;
+        const char* path;
+    };
+    const Shape shapes[] = {
+        {Span<const TypeId>(), 0, false, LevelDiagnosticCode::MissingWorldSettings, 0, "actors"},
+        {Span<const TypeId>(two, 2), 0, false, LevelDiagnosticCode::DuplicateWorldSettings, 1,
+         "actors[1]"},
+        {Span<const TypeId>(one, 1), 1, false, LevelDiagnosticCode::WorldSettingsNotFirst, 1,
+         "actors[1]"},
+        {Span<const TypeId>(one, 1), 0, true, LevelDiagnosticCode::MissingWorldSettings, 0, ""},
+    };
+    for (const Shape& shape : shapes) {
+        const ObjectHandle source = fixture.Author(shape.settings, shape.leading);
+        REQUIRE(!source.IsNull());
+        auto loaded = fixture.Transfer(source);
+        REQUIRE(loaded);
+        const ObjectHandle level = loaded.Value().Handle();
+        for (const LevelCheckPoint point :
+             {LevelCheckPoint::EditorSave, LevelCheckPoint::Cook, LevelCheckPoint::CookedLoad}) {
+            Array<LevelDiagnostic> found(fixture.allocator);
+            auto checked = ValidateLevelForSave(world.Objects(), fixture.types, world.Access(),
+                                                level, point, found);
+            if (shape.valid) {
+                CHECK(checked);
+                CHECK(found.IsEmpty());
+                continue;
+            }
+
+            CHECK(checked.Error() == ErrorCode::InvalidArgument);
+            REQUIRE(found.Size() == 1);
+            CHECK(found[0].code == shape.code);
+            const ObjectHandle expected = shape.code == LevelDiagnosticCode::MissingWorldSettings
+                                              ? level
+                                              : fixture.ActorAt(level, shape.index);
+            CHECK(found[0].object == expected);
+            CHECK(found[0].fieldPath.View() == StringView(shape.path));
+        }
+    }
+
+    CHECK(LevelDiagnosticCodeName(LevelDiagnosticCode::MissingWorldSettings) ==
+          StringView("MissingWorldSettings"));
+    CHECK(LevelDiagnosticCodeName(LevelDiagnosticCode::DuplicateWorldSettings) ==
+          StringView("DuplicateWorldSettings"));
+    CHECK(LevelDiagnosticCodeName(LevelDiagnosticCode::WorldSettingsNotFirst) ==
+          StringView("WorldSettingsNotFirst"));
     REQUIRE(world.Shutdown());
 }
 

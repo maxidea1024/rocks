@@ -3,7 +3,7 @@
 #include <NodeGraphTools/GraphAutoLayout.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 자동 배치 계산 시험이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V85): 사슬 층과 곧은 연결, 결과
 // 노드로 모이는 나무의 핀 순서·겹침 풀기, 같은 자리를 바라는 두 노드, 긴 연결·가지·순환·한 노드 안
