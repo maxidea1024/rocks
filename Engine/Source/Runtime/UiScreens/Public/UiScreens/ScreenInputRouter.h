@@ -30,7 +30,24 @@ public:
     Result<void> AddMapping(ScreenActionMapping mapping) noexcept;
     Result<void> RemoveMapping(Guid domain, Guid action) noexcept;
     Span<const ScreenActionMapping> Mappings() const noexcept;
+    // 사건 하나를 화면에 보낸다(단독 입구 — UiDemo·시험). 화면 동작 mapping, 활성 화면 범위 안 UI
+    // 라우팅, focus 없는 navigation 복구, 뒤로 순서다. 참이면 처리했거나 Menu·modal이 막았다(게임에
+    // 주지 않는다). 오류: 라우팅 중 다시 부르면 Busy, UI 라우팅 오류.
     Result<bool> Route(const input::InputEvent& event) noexcept;
+    // 게임 viewport가 UI 라우팅(Slate 경로) 뒤 처리되지 않은 사건을 보낸다(UE viewport InputKey →
+    // HandleRerouteInput → ProcessInput — CommonGameViewportClient.cpp 26–61·122–150행,
+    // Docs/Design/ UiToolkit 51.6절 UG2a 6항). Route와 같되 UI 라우팅을 다시 하지 않는다: 설정
+    // 적용·장치 관찰·패드 추적, 동작 mapping, focus 없는 navigation 복구, 뒤로, Menu·modal 차단.
+    // 참이면 게임에 주지 않는다. 오류는 Route와 같다.
+    //
+    // 사용 예(GameViewportUi — UI가 처리하지 않은 키):
+    //   auto blocked = router->RouteUnhandled(event);
+    //   return blocked && blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame;
+    Result<bool> RouteUnhandled(const input::InputEvent& event) noexcept;
+    // 게임 viewport에서 UI가 처리한 사건을 알린다. 아무 동작도 하지 않고 설정 적용·장치 관찰·패드
+    // 상태 추적만 한다(다음 패드 사건의 새 누름 판정과 장치 알림이 UI가 받은 사건도 따르게).
+    // 라우팅 중이면 무시한다.
+    void NoteHandled(const input::InputEvent& event) noexcept;
     // 장치 상태를 만들어 준다(한 번 — 다시 부르면 같은 상태). 라우터는 그 상태를 구독해, 바깥에서
     // ScreenDeviceState::SetDevice로 정한 장치도 Device()·OnDeviceChanged에 따른다(UE
     // UCommonInputSubsystem의 장치 하나 — Docs/Design/UiToolkit 39.7절).
@@ -48,7 +65,14 @@ public:
 private:
     void Observe(ScreenInputDevice device) noexcept;
     Result<bool> Dispatch(input::Key key, uint32 pressed) noexcept;
-    Result<bool> Gamepad(const input::InputEvent& event, bool allowUi) noexcept;
+    // routeUi가 거짓이면 UI 라우팅(Slate 경로)을 건너뛴다(RouteUnhandled).
+    Result<bool> RouteImpl(const input::InputEvent& event, bool routeUi) noexcept;
+    Result<bool> Gamepad(const input::InputEvent& event, bool allowUi, bool routeUi) noexcept;
+    // 패드 상태를 기억하고 새로 눌린 단추 묶음을 돌려준다(움직임이 있으면 장치를 Gamepad로 본다).
+    // gamepadIndex는 MaxGamepads보다 작아야 한다.
+    uint32 TrackGamepad(const input::InputEvent& event) noexcept;
+    // 포인터·키 사건으로 장치(터치·키보드 마우스)를 본다.
+    void ObservePointerOrKey(const input::InputEvent& event) noexcept;
 
     Application& app_;
     ScreenContainer& screens_;

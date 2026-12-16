@@ -152,7 +152,10 @@ ScreenInputConfig ScreenContainer::InputConfig() const noexcept {
         }
     }
 
-    return {ScreenInputMode::Game, false, false, false, false};
+    // 활성 화면이 없으면 Game 모드이고 나머지는 UE 기본값(capture 없음·무시 없음)이다.
+    ScreenInputConfig idle;
+    idle.mode = ScreenInputMode::Game;
+    return idle;
 }
 
 SharedPtr<Element> ScreenContainer::ActiveRoot() const noexcept {

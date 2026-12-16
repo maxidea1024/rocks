@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Object/ObjectRegistry.h>
-#include <UiWorld/MouseLockMode.h>
+#include <UiScreens/MouseLockMode.h>
 
 namespace rocks {
 
@@ -10,7 +10,7 @@ namespace rocks {
 struct InputModeGameAndUi {
     // focus를 줄 Widget handle(엔진 Registry)이다. 비면 focus를 바꾸지 않는다.
     ObjectHandle focus{};
-    MouseLockMode lockMode = MouseLockMode::DoNotLock;
+    ui::MouseLockMode lockMode = ui::MouseLockMode::DoNotLock;
     bool hideCursorDuringCapture = true;
 };
 
