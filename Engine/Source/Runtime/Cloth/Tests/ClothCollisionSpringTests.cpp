@@ -123,6 +123,14 @@ struct SpringTestDirect {
         return cloth.lods[0].collisionSprings;
     }
 
+    // collision spring init을 직접 부른다(엉킴 풀기는 꺼져 있다 — 12.5절).
+    void InitSprings(ClothCollisionSprings& springs) noexcept {
+        ClothSolverLod& lod = cloth.lods[0];
+        CHECK(cloth_solver::InitCollisionSprings(state, springs, lod.selfIntersections, lod.offset,
+                                                 lod.count)
+                  .IsOk());
+    }
+
     // 원점 반경 radius 충돌 구 하나를 천 형상으로 둔다(충돌 입자는 원점·정지).
     bool AddCollisionSphere(Allocator& allocator, float radius) noexcept {
         ClothCollisionData collision(allocator);
@@ -569,7 +577,7 @@ TEST(ClothCollisionSpring_SubMesh) {
     CHECK(fixedCloth.Springs().enabled);
     CHECK(fixedCloth.Springs().triangles.IsEmpty());
     CHECK(fixedCloth.Springs().vertices.IsEmpty());
-    cloth_solver::InitCollisionSprings(fixedCloth.state, fixedCloth.Springs(), 0);
+    fixedCloth.InitSprings(fixedCloth.Springs());
     CHECK(fixedCloth.Springs().constraintCount == 0);
 }
 
@@ -683,7 +691,7 @@ TEST(ClothCollisionSpring_HashOrder) {
                             Span<const float>(inverseMasses, 21),
                             Span<const uint32>(triangles, 21)));
         ClothCollisionSprings& springs = direct.Springs();
-        cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+        direct.InitSprings(springs);
         REQUIRE(springs.elementCount == elementCounts[run]);
         for (usize e = 0; e < elementCounts[run]; ++e) {
             for (usize k = 0; k < 4; ++k) {
@@ -737,7 +745,7 @@ TEST(ClothCollisionSpring_FindGolden) {
     }
 
     ClothCollisionSprings& springs = direct.Springs();
-    cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+    direct.InitSprings(springs);
     const usize count = sizeof(SpringTestFindFlips) / sizeof(uint8);
     REQUIRE(springs.constraintCount == count);
     for (usize c = 0; c < count; ++c) {
@@ -750,7 +758,7 @@ TEST(ClothCollisionSpring_FindGolden) {
     }
 
     // 다시 부르면 같은 목록이다(이전 substep 자료를 비운다).
-    cloth_solver::InitCollisionSprings(direct.state, springs, 0);
+    direct.InitSprings(springs);
     CHECK(springs.constraintCount == count);
 }
 
@@ -815,8 +823,8 @@ TEST(ClothCollisionSpring_AfterCollision) {
         REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth,
                                                  advanced.cloth.lods[0], SpringTestDelta,
                                                  iterationCount));
-        cloth_solver::InitCollisionSprings(manual.state, manual.Springs(), 0);
-        cloth_solver::InitCollisionSprings(reversed.state, reversed.Springs(), 0);
+        manual.InitSprings(manual.Springs());
+        reversed.InitSprings(reversed.Springs());
         REQUIRE(manual.Springs().constraintCount > 0);
         for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
             cloth_solver::ApplyClothCollisions(manual.state, manual.cloth, manual.cloth.lods[0],
