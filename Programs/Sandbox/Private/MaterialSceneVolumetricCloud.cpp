@@ -318,11 +318,17 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;
     const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted ||
-                        mode == VolumetricCloudSceneMode::CloudShadow;
+                        mode == VolumetricCloudSceneMode::CloudShadow ||
+                        mode == VolumetricCloudSceneMode::CloudShadowBoundary;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
-    // 장면 CS run만 구름 그림자 맵을 만든다(44.5d절 VC4a).
+    // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a). 강도 0 run은 맵을 만들지 않는다.
     light.castCloudShadows = mode == VolumetricCloudSceneMode::CloudShadow ||
-                             mode == VolumetricCloudSceneMode::CloudShadowHalf;
+                             mode == VolumetricCloudSceneMode::CloudShadowHalf ||
+                             mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
+                             mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
+                             mode == VolumetricCloudSceneMode::CloudShadowDisabled;
+    light.cloudShadowStrength =
+        mode == VolumetricCloudSceneMode::CloudShadowNoStrength ? 0.0f : 1.0f;
     light.tangent =
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);

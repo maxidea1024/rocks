@@ -230,6 +230,9 @@ enum class TestMaterial : uint8 {
     // Volume 상수(40.5i절 VF5 — albedo (0.8, 0.6, 0.4), 소멸 0.002/cm, 발광 (0.002, 0, 0), 장면
     // VV만 쓴다).
     VolumeConstant,
+    // Volume 반공간(44.5d절 VC4a — 원본 M_VolumeConstant와 같은 albedo, world X ≥ 0에서만 소멸
+    // 0.002, 장면 CS 경계 run만 쓴다).
+    VolumeHalfSpace,
     Count
 };
 
@@ -313,30 +316,31 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_SsrMirror",
                                          "/Game/Materials/M_TranslucentContact",
                                          "/Game/Materials/M_TranslucentContactOff",
-                                         "/Game/Materials/M_VolumeConstant"};
+                                         "/Game/Materials/M_VolumeConstant",
+                                         "/Game/Materials/M_VolumeHalfSpace"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},  {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},  {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},  {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},   {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},   {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},   {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1411,9 +1415,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 70, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 71, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6302,6 +6307,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     render::RendererDesc desc;
     desc.volumetricCloud.renderTargetMode = VolumetricCloudSceneRenderTargetMode(mode);
     desc.volumetricCloud.shadowMapTemporalNewFrameWeight = VolumetricCloudSceneShadowWeight(mode);
+    // 맵을 만들지 않는 run 하나는 CVar render.volumetric_cloud.shadow_map을 끈다(44.5d절).
+    desc.volumetricCloud.shadowMap = mode != VolumetricCloudSceneMode::CloudShadowDisabled;
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6368,8 +6375,32 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     if (withCloud) {
         packet.changes.volumetricCloudChanged = true;
         packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
-        packet.changes.volumetricCloud.material = MaterialIdOf(TestMaterial::VolumeConstant);
+        packet.changes.volumetricCloud.material = MaterialIdOf(
+            mode == VolumetricCloudSceneMode::CloudShadowBoundary ? TestMaterial::VolumeHalfSpace
+                                                                  : TestMaterial::VolumeConstant);
     }
+
+    // 1/2 추적 run은 프레임마다 렌더러가 export한 맵 공간 오프셋을 기록하고 그 프레임의 최종 맵이
+    // 추적 맵의 CPU 복제·2×2 축소인지 본다(44.5d절 — 오프셋이 프레임마다 돈다).
+    const auto readShadowFrame = [&](uint32 frameIndex) noexcept {
+        const render::RendererGpu::VolumetricCloudShadowHandles shadow =
+            gpu.LatestVolumetricCloudShadow(VolumetricCloudSceneId, view.id, 0);
+        Array<uint8> traced(allocator);
+        Array<uint8> map(allocator);
+        const bool read =
+            !shadow.traced.IsNull() && !shadow.map.IsNull() &&
+            ReadExported(device, handles, shadow.traced,
+                         static_cast<usize>(shadow.tracedSize.x) * shadow.tracedSize.y * 8,
+                         traced) &&
+            ReadExported(device, handles, shadow.map,
+                         static_cast<usize>(shadow.mapSize.x) * shadow.mapSize.y * 8, map);
+        Check(read, "scene CS half tracing frame cloud shadow maps read back");
+        out.shadowFrameOffsets[frameIndex] = shadow.space.tracingOffset;
+        out.shadowFrameFiltered[frameIndex] =
+            read && VolumetricCloudShadowSceneFilteredMatches(traced, shadow.tracedSize, map,
+                                                              shadow.mapSize, shadow.space);
+        ++out.shadowFrameCount;
+    };
 
     const uint32 frames = VolumetricCloudSceneFrames(mode);
     Array<render::RenderHandle> frameRetired(allocator);
@@ -6435,6 +6466,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
 
         ok = executed.IsOk();
         Check(device.WaitIdle().IsOk(), "the device finishes the scene CL frame");
+        if (ok && mode == VolumetricCloudSceneMode::CloudShadowHalf) {
+            readShadowFrame(frameIndex);
+        }
     }
 
     if (ok) {
@@ -16438,13 +16472,20 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckVolumetricCloudScene(cloudRuns, &Check);
-                // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적.
+                // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 기운 해·1/2 추적·반공간 경계·맵 없음
+                // 둘(강도 0·CVar 끔).
                 VolumetricCloudSceneReadback shadowRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator),
                     VolumetricCloudSceneReadback(allocator)};
                 const VolumetricCloudSceneMode shadowModes[] = {
                     VolumetricCloudSceneMode::CloudShadow,
-                    VolumetricCloudSceneMode::CloudShadowHalf};
+                    VolumetricCloudSceneMode::CloudShadowHalf,
+                    VolumetricCloudSceneMode::CloudShadowBoundary,
+                    VolumetricCloudSceneMode::CloudShadowNoStrength,
+                    VolumetricCloudSceneMode::CloudShadowDisabled};
                 static_assert(sizeof(shadowModes) / sizeof(shadowModes[0]) ==
                               VolumetricCloudShadowSceneRunCount);
                 for (uint32 index = 0; index < VolumetricCloudShadowSceneRunCount; ++index) {

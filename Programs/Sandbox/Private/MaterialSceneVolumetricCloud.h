@@ -29,14 +29,19 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     CloudTilted,
     CloudTemporal,
     // 장면 CS(구름 그림자 맵 — 44.5d절 VC4a): 위를 보는 카메라에 해가 그림자 맵을 만든다. 기운 해
-    // (전체 해상도 추적)와 바로 위 해(1/2 추적 — 시간 필터 가중 0.5, 프레임 셋)다.
+    // (전체 해상도 추적), 바로 위 해(1/2 추적 — 시간 필터 가중 0.5, 프레임 넷), 기운 해와 반공간
+    // 머티리얼(M_VolumeHalfSpace — world X ≥ 0만 매질), 그리고 맵을 만들지 않는 두 run(바로 위 해가
+    // castCloudShadows를 켜지만 강도 0, 또는 CVar shadow_map 0 — 장면 CL 구름 run과 byte 같다)이다.
     CloudShadow,
-    CloudShadowHalf
+    CloudShadowHalf,
+    CloudShadowBoundary,
+    CloudShadowNoStrength,
+    CloudShadowDisabled
 };
 
-// 장면 CS run 수와 1/2 추적 run 프레임 수(마지막 렌더러 frame mod 4가 3 — 오프셋 (0, 1))다.
-inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 2;
-inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 3;
+// 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
+inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 5;
+inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
@@ -83,6 +88,11 @@ struct VolumetricCloudSceneReadback {
     rocks::Array<rocks::uint8> shadowMap;
     rocks::render::VolumetricCloudShadowMap shadowSpace;
     rocks::uint64 lastFrame = 0;
+    // 1/2 추적 run의 프레임별 렌더러 오프셋과 그 프레임의 최종 맵이 추적 맵의 CPU 복제·2×2
+    // 축소와 같았는가다.
+    rocks::uint32 shadowFrameCount = 0;
+    rocks::IntVec2 shadowFrameOffsets[VolumetricCloudShadowSceneHalfFrames];
+    bool shadowFrameFiltered[VolumetricCloudShadowSceneHalfFrames] = {};
 };
 
 using VolumetricCloudSceneCheck = void (*)(bool, const char*) noexcept;
@@ -99,11 +109,20 @@ void CheckVolumetricCloudScene(
     const VolumetricCloudSceneReadback (&runs)[VolumetricCloudSceneRunCount],
     VolumetricCloudSceneCheck check) noexcept;
 
+// 최종 맵(mapSize)이 추적 맵(tracedSize)에 CPU 복제(1/2 추적이면)·2×2 축소 한 번을 한 값과 같은가다
+// (두 맵은 RGBA16Float 행 우선 byte). 크기가 맵 공간과 맞지 않으면 거짓이다.
+bool VolumetricCloudShadowSceneFilteredMatches(
+    const rocks::Array<rocks::uint8>& traced, const rocks::IntVec2& tracedSize,
+    const rocks::Array<rocks::uint8>& map, const rocks::IntVec2& mapSize,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept;
+
 // 장면 CS를 대조한다(44.5d절 VC4a): (1) 장면 CL run에는 그림자 맵이 없다(광원 castCloudShadows
 // 끔), (2) 추적 맵 texel이 CPU 참조(EvaluateVolumetricCloudShadowTexel — 렌더러와 따로 계산한 맵
 // 공간)와 같다(스침 texel 제외 2% 이하), (3) 맵 가운데 texel의 최대 광학 깊이가 평면 해석 해 σ ×
 // 두께 ÷ cosθ × 표본 수 비율과 같다, (4) 최종 맵이 GPU 추적 맵에 CPU 복제·2×2 축소를 한 값과 같다,
-// (5) 1/2 추적 run의 오프셋이 마지막 frame mod 4의 값이다.
+// (5) 1/2 추적 run의 오프셋이 프레임마다 그 frame mod 4의 값으로 넷을 다 돌고 프레임마다 (4)가
+// 맞다, (6) 반공간 run에서 대조 행마다 매질 그림자 texel 수(경계 열)가 CPU 예측과 같고 경계가 맵
+// 안에 있다, (7) 강도 0·CVar 끔 run은 맵이 없고 장면 색·추적 결과가 장면 CL 구름 run과 byte 같다.
 void CheckVolumetricCloudShadowScene(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     const VolumetricCloudSceneReadback (&shadowRuns)[VolumetricCloudShadowSceneRunCount],
