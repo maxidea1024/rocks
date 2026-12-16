@@ -52,6 +52,7 @@ struct QueryFilter {
 | `returnFaceIndex` | 거짓 | complex hit의 삼각형 번호 |
 | `returnPhysicalMaterial` | 거짓 | hit의 물리 재질·표면 종류(7.1.32절 PH7b3 — 삼각형이면 슬롯 재질) |
 | `ignoreBlocks`·`ignoreTouches` | 거짓 | 막음·겹침 hit를 버린다 |
+| `overlapPerBody` | 거짓 | Rocks 선택. 참이면 overlap이 articulated body를 컴포넌트마다 합치지 않고 body마다 낸다(UE `FOverlapKey` 단위 — 9.8절, ClothSimulation 13.4.9절). `item`은 그대로 multiBodyOverlap일 때만 body 번호다 |
 | `mobility` | Any | Static·Dynamic 하나만 질의(UE `MobilityType`) |
 | `ignoreComponents`·`ignoreActors` | 빈 | 무시할 컴포넌트·Actor(약한 참조 → body handle 집합으로 바꿔 Jolt BodyFilter) |
 
@@ -101,7 +102,7 @@ UE와 같은 규칙이다(`CH/Private/Chaos/CollisionFilterData.cpp:434–513`, 
 | `component`·`actor` | 맞은 컴포넌트·Actor(약한 참조). weld 자식은 원래 자식 컴포넌트 |
 | `item`·`myItem`·`boneName`·`myBoneName`·`physicalMaterial` | instanced·skeletal·재질 단계에서 채운다 |
 
-`OverlapResult`: `component`·`actor`·`item`·`blockingHit`(UE `OverlapResult.h`), `body`(결과를 만든 장면 body — UE `PhysicsObject`. weld 부분이면 뿌리 body, 합친 결과는 처음 나온(가장 낮은 handle) body — 2026-12-17 천 환경 충돌 CX7c2b2, ClothSimulation 13.4.9절).
+`OverlapResult`: `component`·`actor`·`item`·`blockingHit`(UE `OverlapResult.h`), `body`(결과를 만든 장면 body — UE `PhysicsObject`. weld 부분이면 뿌리 body, 합친 결과는 처음 나온 body — 장면 질의 하나 안에서는 가장 낮은 handle, `ComponentOverlapAll` body별 합치기는 질의 body 차례로 처음 나온 것 — 2026-12-17 천 환경 충돌 CX7c2b2, ClothSimulation 13.4.9절).
 
 - **정렬**(`All`): `time` 오름차순, 같은 `time`이면 겹침이 막음보다 앞. 막는 hit가 있으면 가장 가까운 것 하나만 끝에 둔다(그 뒤 겹침은 버린다 — UE `World.h:2199–2201`, `CollisionConversions.cpp:526–527`·`929–939`). shape trace는 시작 겹침을 먼저 넣는다(UE `World.h:2313`).
 - 같은 time의 순서가 Jolt 결과 순서에 기대지 않도록, 같은 time·같은 막음 여부 안에서는 body handle 순으로 정렬한다(UE에 없는 결정성 규칙 — PMD10).

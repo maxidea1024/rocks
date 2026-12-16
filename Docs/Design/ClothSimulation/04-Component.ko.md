@@ -107,7 +107,7 @@ UE `p.ClothPhysics.UseEndTickWait`(끝 tick 대신 end-of-frame 기다림 끄기
 
 - bounds: 천 결과 bounds를 컴포넌트 bounds에 더한다(UE `AddClothingBounds` — `SMCP:3123–3130`). 쿠킹 렌더 bounds(정적 확장)와 합집합.
 - 렌더에 넘기는 값(UE `GetUpdateClothSimulationData_AnyThread` — `SMCP:3849–3875`): 컴포넌트 → 월드 행렬, 천 결과 맵, `clothBlendWeight`. leader pose에 묶였으면 leader의 결과와 자기 섞기 무게, `disableClothSimulation`이면 빈 결과. 5장 렌더 공급으로 간다.
-- `UnbindClothFromLeaderPoseComponent(restoreSimulationSpace)`: UE처럼 자기 시뮬레이션 공간으로 되돌리고 teleport reset을 건다(CX7 세부 절에서 원본 순서 확인).
+- `UnbindClothFromLeaderPoseComponent(restoreSimulationSpace)`: 묶음을 풀고 천 인스턴스가 있으면 `disableClothSimulation`을 끈다. `restoreSimulationSpace`는 UE 5.8도 읽지 않는다(13.5.1절 — 개정 75 정정).
 
 ### 4.8 수명
 

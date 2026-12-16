@@ -325,6 +325,7 @@
     {symbol: "SearchableComboBox::OptionAt", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellAssetBrowsing::AddProvider", name: "panel", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellAssetBrowsing::ImportInto", name: "folder", reason: "path or URL, not translated"},
+    {symbol: "ShellExtensions::ClosePanel", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "ShellExtensions::GalleryPageIdAt", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "ShellExtensions::MakeGalleryPage", name: "id", reason: "identifier (id or lookup key), not shown as text"},
     {symbol: "ShellExtensions::OpenPanel", name: "id", reason: "identifier (id or lookup key), not shown as text"},

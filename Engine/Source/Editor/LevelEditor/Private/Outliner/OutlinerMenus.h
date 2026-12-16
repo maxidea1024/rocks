@@ -18,6 +18,11 @@ inline constexpr TextLiteral OutlinerAssetOptionsHeading =
 inline constexpr StringView OutlinerActorOptionsSection = "ActorOptions";
 inline constexpr TextLiteral OutlinerActorOptionsHeading =
     Loc("LevelEditor.Outliner.ActorOptions", "Actor Options");
+// World 줄 동적 묶음 "Hierarchy"다(41장 41.4절 5 — 메뉴 맨 앞, UE FillDefaultContextBaseMenu
+// "Section" 머리 Hierarchy).
+inline constexpr StringView OutlinerWorldSection = "World";
+inline constexpr TextLiteral OutlinerHierarchyHeading =
+    Loc("LevelEditor.Outliner.Hierarchy", "Hierarchy");
 // ActorEdit 묶음의 명령 항목 이름이다(셸 Generic Rename·Delete — 26장 STD89).
 inline constexpr StringView OutlinerRenameEntry = "Rename";
 inline constexpr StringView OutlinerDeleteEntry = "Delete";
@@ -29,13 +34,15 @@ enum class OutlinerMenuSection : uint8 {
     // Select Immediate Children·Attach To·Detach(36장 36.3절 19 — 고른 레벨 Actor가 있을 때만).
     ActorOptions,
     // Browse to Asset(s)·Edit(36장 36.3절 20 — 고른 Actor가 색인에 있는 에셋을 참조할 때만).
-    ActorAsset
+    ActorAsset,
+    // Browse to Asset·World Settings(41장 41.4절 5 — World 줄 하나를 골랐을 때만).
+    World
 };
 
 // LevelEditor 소유자로 `LevelEditor.Outliner.ContextMenu`를 등록한다: ActorEdit는 Generic
 // Rename·Delete 명령 항목(채우기 문맥의 범위 목록에서 글·단축키·켜짐 — 26장 STD89),
-// ActorAsset(머리 "Asset Options" — ActorEdit 앞), ActorOptions(머리 "Actor Options" — ActorEdit
-// 뒤)와 History는 동적 묶음(문맥 객체 OutlinerView를
+// World(머리 "Hierarchy" — 맨 앞), ActorAsset(머리 "Asset Options" — ActorEdit 앞),
+// ActorOptions(머리 "Actor Options" — ActorEdit 뒤)와 History는 동적 묶음(문맥 객체 OutlinerView를
 // 찾아 FillMenuSection — 없으면 NotFound로 그 묶음만 빠진다). lease는 소유자가 남은 동안 이 모듈
 // 코드를 보존한다. 오류는 등록부의 것이다.
 Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease lease) noexcept;

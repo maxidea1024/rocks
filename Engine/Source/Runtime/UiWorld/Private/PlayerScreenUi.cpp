@@ -46,6 +46,9 @@ struct PlayerScreenUi::State {
     bool hostAttached = false;
     uint64 generation = 0;
     bool routing = false;
+    // 라우팅 중 Deinitialize됐다(이 Subsystem은 이미 없다 — 돌아온 RouteInput은 this를 쓰지
+    // 않는다).
+    bool removed = false;
 
     // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
     Optional<ui::ScreenInputConfig> lastConfig;
@@ -81,7 +84,7 @@ Result<void> PlayerScreenUi::Initialize(LocalPlayer& player) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    auto state = UniquePtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
+    auto state = SharedPtr<State>::TryMake(engine.GetAllocator(), engine.GetAllocator());
     if (!state) {
         return Result<void>::Failure(state.Error());
     }
@@ -112,7 +115,21 @@ void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
             (void)viewport->SetPlayerRouter(player_, nullptr);
         }
 
-        DropRouters();
+        if (state_->routing) {
+            // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다. 라우팅 중(UI 처리기가 이 플레이어를
+            // 지움)이면 지금 도는 라우터가 이 객체를 입력 호스트로 부르지 않게 떼기만 하고,
+            // 라우터는 돌아온 RouteInput이 State 사본을 놓을 때 지운다(51.6절 "UG2b 세부" 빌림 순서
+            // 2).
+            if (state_->active != nullptr && state_->hostAttached) {
+                state_->active->SetInputHost(nullptr);
+            }
+
+            state_->active = nullptr;
+            state_->hostAttached = false;
+            state_->removed = true;
+        } else {
+            DropRouters();
+        }
     }
 
     if (viewports_ != nullptr) {
@@ -267,9 +284,17 @@ Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) no
     }
 
     SelectRouter(*viewport);
-    state_->routing = true;
-    auto routed = viewport->RouteInput(player_, event);
-    state_->routing = false;
+    // 처리기가 이 플레이어를 지우면 this가 파괴된다 — 라우팅 동안 State(라우터 포함)를 사본으로
+    // 쥐고, 지워졌으면 돌아와서 this를 쓰지 않는다.
+    const SharedPtr<State> keep = state_;
+    const ObjectHandle player = player_;
+    keep->routing = true;
+    auto routed = viewport->RouteInput(player, event);
+    keep->routing = false;
+    if (keep->removed) {
+        return routed;
+    }
+
     // 라우팅 중 창이 떨어졌으면 미룬 라우터 지우기를 지금 한다.
     (void)LiveViewport();
     return routed;
@@ -300,6 +325,9 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         state.cursorController = controllerHandle;
         state.appliedIgnoreMove = false;
         state.appliedIgnoreLook = false;
+    } else if (state.cursorController.IsNull()) {
+        // Sync 사이에 정한 커서 값은 이 PC의 것이 된다.
+        state.cursorController = controllerHandle;
     }
 
     state.hasController = controller != nullptr;
@@ -339,8 +367,10 @@ void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
         return;
     }
 
+    // 다음 Sync가 보는 PC의 값이다 — PC가 바뀐 직후(Sync 전) 새 PC 시작 코드가 켠 값이 남는다
+    // (UE BeginPlay의 bShowMouseCursor).
     state_->showCursor = show;
-    state_->cursorController = state_->controller;
+    state_->cursorController = {};
     ReportCursor();
 }
 
