@@ -1,18 +1,60 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/NamePool.h>
+#include <Input/InputState.h>
+#include <InputActions/PlayerActionInput.h>
 #include <TestSupport/Test.h>
 #include <UiScreens/ScreenStackWidget.generated.h>
 #include <UiScreens/ScreenSwitcherWidget.generated.h>
 #include <UiScreens/ScreenTabListWidget.generated.h>
 #include <UiScreens/HardwareVisibilityWidget.generated.h>
 #include <UiScreens/Screen.generated.h>
+#include <UiScreens/PlayerActionInputKeys.h>
 #include <UiScreens/ScreenInputRouter.h>
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/WidgetSwitcherWidget.generated.h>
 
 namespace rocks::ui {
+
+namespace {
+
+constexpr Guid CommonScreenContextId{0x55473243, 1};
+
+// action을 keyNames(UE 키 이름)에 묶은 컨텍스트 bundle이다.
+bool CommonScreenBundle(Allocator& allocator, Guid action, Span<const char* const> keyNames,
+                        input::InputContextBundle& bundle) noexcept {
+    bundle.id = CommonScreenContextId;
+    input::InputActionData data(allocator);
+    data.id = action;
+    if (!bundle.actions.TryPushBack(Move(data))) {
+        return false;
+    }
+
+    for (const char* name : keyNames) {
+        input::InputBinding binding(allocator);
+        binding.action = action;
+        if (!binding.key.TryAssign(name) || !bundle.data.bindings.TryPushBack(Move(binding))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 컨텍스트를 넣고 바로 다시 만든다(바인딩이 생긴다).
+bool CommonScreenBindAction(Allocator& allocator, input::PlayerActionInput& actions, Guid action,
+                            Span<const char* const> keyNames) noexcept {
+    input::InputContextBundle bundle(allocator);
+    if (!CommonScreenBundle(allocator, action, keyNames, bundle) ||
+        !actions.AddContext(Move(bundle), 0)) {
+        return false;
+    }
+
+    return static_cast<bool>(actions.ApplyPendingChanges(input::InputState{}, 0));
+}
+
+} // namespace
 
 TEST(UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility) {
     SystemAllocator allocator;
@@ -61,7 +103,14 @@ TEST(UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility) 
             ++calls;
             return true;
         })));
-    REQUIRE(router.AddMapping({domain, action, input::Key::A, input::GamepadButton::North}));
+    // 동작 키는 InputActions 바인딩이다(51.6절 "UG2c 세부").
+    input::PlayerActionInput actions(allocator);
+    const char* const keyNames[] = {"A", "Gamepad_FaceButton_Top"};
+    REQUIRE(
+        CommonScreenBindAction(allocator, actions, action, Span<const char* const>(keyNames, 2)));
+    PlayerActionInputKeys keys(actions);
+    router.SetActionKeys(&keys);
+    REQUIRE(router.AddMapping({domain, action, 0}));
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
     CHECK(calls == 1);
     auto second = stack->PushScreen(type);
@@ -231,6 +280,104 @@ TEST(UiScreens_RouterFollowsExternalDeviceState) {
               router.Device() == ScreenInputDevice::KeyboardMouse && changes == 2);
     }
 
+    app.SetRoot({});
+}
+
+} // namespace rocks::ui
+
+namespace rocks::ui {
+
+// UG2c1: 화면 동작은 리바인딩한 키를 따르고, 키 원천이 없거나 키가 없는 동작은 맞지 않는다.
+TEST(UiScreens_ScreenActionFollowsRebindingAndKeylessActionsMatchNothing) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterScreenTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x534352, 16});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto stackRoot =
+        objects.NewObject<ScreenStackWidget>(access, GeneratedType<ScreenStackWidget>::Id());
+    REQUIRE(stackRoot);
+    auto stackRef = objects.ResolveForWrite<ScreenStackWidget>(access, stackRoot.Value().Handle());
+    REQUIRE(stackRef);
+    auto* stack = stackRef.Value().Get().Value();
+    Application app(allocator);
+    REQUIRE(stack->BindPlayer(0));
+    auto entry = stack->TakeElement(objects);
+    REQUIRE(entry);
+    app.SetRoot(entry.Value());
+    ScreenInputRouter router(allocator, app, *stack->NativeContainer());
+    auto pushed = stack->PushScreen(ClassRef<Screen>::Of<Screen>());
+    REQUIRE(pushed);
+    auto page = objects.ResolveForWrite<Screen>(access, pushed.Value());
+    REQUIRE(page);
+    // GameAndMenu라 맞지 않은 누름은 막지 않는다(결과로 맞춤을 본다).
+    ScreenInputConfig config;
+    config.mode = ScreenInputMode::GameAndMenu;
+    page.Value().Get().Value()->SetInputConfig(config);
+    constexpr Guid confirm{5, 6};
+    constexpr Guid keyless{7, 8};
+    uint32 confirms = 0;
+    uint32 keylessCalls = 0;
+    REQUIRE(page.Value().Get().Value()->BindAction(
+        confirm, Delegate<bool()>::CreateLambda([&confirms]() noexcept {
+            ++confirms;
+            return true;
+        })));
+    REQUIRE(page.Value().Get().Value()->BindAction(
+        keyless, Delegate<bool()>::CreateLambda([&keylessCalls]() noexcept {
+            ++keylessCalls;
+            return true;
+        })));
+    REQUIRE(router.AddMapping({Guid{}, keyless, 1}));
+    REQUIRE(router.AddMapping({Guid{}, confirm, 0}));
+    CHECK(router.AddMapping({Guid{}, confirm, 2}).Error() == ErrorCode::AlreadyExists);
+    CHECK(router.AddMapping({Guid{}, Guid{}, 0}).Error() == ErrorCode::InvalidArgument);
+
+    // 키 원천이 없으면 맞추지 않는다.
+    auto unmatched = router.Route(input::InputEvent::KeyDown(input::Key::E));
+    REQUIRE(unmatched);
+    CHECK(!unmatched.Value() && confirms == 0);
+
+    input::PlayerActionInput actions(allocator);
+    const char* const original[] = {"E"};
+    REQUIRE(
+        CommonScreenBindAction(allocator, actions, confirm, Span<const char* const>(original, 1)));
+    PlayerActionInputKeys keys(actions);
+    router.SetActionKeys(&keys);
+    auto matched = router.Route(input::InputEvent::KeyDown(input::Key::E));
+    REQUIRE(matched);
+    CHECK(matched.Value() && confirms == 1 && keylessCalls == 0);
+    // 반복은 새 누름이 아니다.
+    input::InputEvent repeat = input::InputEvent::KeyDown(input::Key::E);
+    repeat.repeat = true;
+    REQUIRE(router.Route(repeat));
+    CHECK(confirms == 1);
+
+    // 리바인딩: 같은 컨텍스트 데이터를 R·마우스 오른쪽으로 바꾸면 다음 다시 만들기부터 따른다.
+    input::InputContextBundle rebound(allocator);
+    const char* const rebind[] = {"R", "RightMouseButton"};
+    REQUIRE(CommonScreenBundle(allocator, confirm, Span<const char* const>(rebind, 2), rebound));
+    REQUIRE(actions.UpdateContext(Move(rebound)));
+    REQUIRE(actions.ApplyPendingChanges(input::InputState{}, 0));
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::E)));
+    CHECK(confirms == 1);
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::R)));
+    CHECK(confirms == 2);
+    input::InputEvent rightDown;
+    rightDown.type = input::InputEventType::MouseDown;
+    rightDown.mouseButton = input::MouseButton::Right;
+    auto mouse = router.Route(rightDown);
+    REQUIRE(mouse);
+    CHECK(mouse.Value() && confirms == 3 && keylessCalls == 0);
+
+    REQUIRE(router.RemoveMapping(Guid{}, confirm));
+    CHECK(router.RemoveMapping(Guid{}, confirm).Error() == ErrorCode::NotFound);
+    REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::R)));
+    CHECK(confirms == 3);
+    router.SetActionKeys(nullptr);
+    REQUIRE(stack->ClearScreens());
     app.SetRoot({});
 }
 

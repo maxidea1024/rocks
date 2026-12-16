@@ -4,6 +4,7 @@
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
+#include <Mesh/SkeletalMesh/Clothing/ClothSharedConfig.h>
 
 #include <Cloth/ClothSolverFrame.h>
 
@@ -82,6 +83,9 @@ struct ClothSolverState {
     float time = 0.0f;
     // delta > 0 Step을 한 번이라도 마쳤는가다(UE PrevSimulationTime ≠ 0 — 아니면 문맥 reset).
     bool simulated = false;
+    // 실행 중 반복 설정이다(13.6.2절 — 첫 AddCloth가 그 천의 공유 설정으로 정하고 interactor가
+    // 바꾼다. useLocalSpaceSimulation은 읽지 않는다).
+    ClothSharedConfig sharedConfig;
     // 마지막으로 진행한 Step의 반복·substep 수다(진행하지 않았으면 0).
     uint32 lastIterationCount = 0;
     uint32 lastSubstepCount = 0;

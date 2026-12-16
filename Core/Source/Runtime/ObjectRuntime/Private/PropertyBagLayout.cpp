@@ -14,6 +14,18 @@ PropertyBagLayout::PropertyBagLayout(Allocator& allocator) noexcept
 
 PropertyBagLayout::~PropertyBagLayout() = default;
 
+bool PropertyBagLayout::HoldsRetiredType() const noexcept {
+    for (usize index = 0; index < typeLeases_.Size(); ++index) {
+        const TypeLease& value = typeLeases_[index];
+        const TypeLease& key = keyLeases_[index];
+        if ((value.IsValid() && !value.IsCurrent()) || (key.IsValid() && !key.IsCurrent())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 usize PropertyBagLayout::FindById(Guid id) const noexcept {
     for (usize index = 0; index < descs_.Size(); ++index) {
         if (descs_[index].id == id) {

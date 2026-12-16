@@ -70,6 +70,10 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
             if (auto gathered = Gather(client, players); !gathered) {
                 return gathered;
             }
+        } else {
+            // UI를 거치지 않은 패드 상태도 UI 패드 상태에 맞춘다(패드 번호마다 앱 하나 — 나갔다
+            // 다시 들어온 플레이어의 첫 누름을 놓치지 않게, 51.6절 개정 27).
+            viewport.NoteUnroutedGamepad(event);
         }
 
         input::InputEvent forwarded = event;
@@ -81,12 +85,34 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
     // 3. 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
     // 이라 PC를 이 프레임에 풀지 못해도 handle은 그대로 넘긴다(51.6절 "UG2b 세부" 빌림 순서 3).
-    for (uint32 index = 0; index < players.count; ++index) {
-        const Player& player = players.items[index];
-        if (player.screens == nullptr) {
+    // Sync의 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 플레이어를 지울 수 있다 —
+    // 두 번째 플레이어부터는 다시 모아 지금 있는 플레이어만 Sync한다.
+    ObjectHandle pending[MaxPlayers];
+    const uint32 pendingCount = players.count;
+    for (uint32 index = 0; index < pendingCount; ++index) {
+        pending[index] = players.items[index].handle;
+    }
+
+    for (uint32 order = 0; order < pendingCount; ++order) {
+        if (order > 0) {
+            if (auto gathered = Gather(client, players); !gathered) {
+                return gathered;
+            }
+        }
+
+        const Player* found = nullptr;
+        for (uint32 index = 0; index < players.count; ++index) {
+            if (players.items[index].handle == pending[order]) {
+                found = &players.items[index];
+                break;
+            }
+        }
+
+        if (found == nullptr || found->screens == nullptr) {
             continue;
         }
 
+        const Player& player = *found;
         bool synced = false;
         if (players.world != nullptr && !player.controller.IsNull()) {
             auto applied = players.world->With<PlayerController>(

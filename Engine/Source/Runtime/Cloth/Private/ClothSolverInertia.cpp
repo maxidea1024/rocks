@@ -123,29 +123,24 @@ float ClothInertiaMin(float a, float b) noexcept {
     return a < b ? a : b;
 }
 
-// 10.3.1절: 켜진 설정 값, 아니면 FLT_MAX다.
-float ClothInertiaEnabled(bool enabled, float value) noexcept {
-    return enabled ? value : NumericLimits<float>::Max();
-}
-
 } // namespace
 
 void SetReferenceClamps(const ClothConfig& config, const ClothSolverFrame& frame,
                         ClothReferenceMotion& motion) noexcept {
-    const bool linearVelocity = config.enableLinearVelocityClamping;
-    const bool linearAcceleration = config.enableLinearAccelerationClamping;
+    const bool linearVelocityClamped = config.enableLinearVelocityClamping;
+    const bool linearAccelerationClamped = config.enableLinearAccelerationClamping;
     motion.maxLinearVelocity =
-        Vec3(ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.x),
-             ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.y),
-             ClothInertiaEnabled(linearVelocity, config.maxLinearVelocity.z));
+        Vec3(ClothLimitValue(linearVelocityClamped, config.maxLinearVelocity.x),
+             ClothLimitValue(linearVelocityClamped, config.maxLinearVelocity.y),
+             ClothLimitValue(linearVelocityClamped, config.maxLinearVelocity.z));
     motion.maxLinearAcceleration =
-        Vec3(ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.x),
-             ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.y),
-             ClothInertiaEnabled(linearAcceleration, config.maxLinearAcceleration.z));
+        Vec3(ClothLimitValue(linearAccelerationClamped, config.maxLinearAcceleration.x),
+             ClothLimitValue(linearAccelerationClamped, config.maxLinearAcceleration.y),
+             ClothLimitValue(linearAccelerationClamped, config.maxLinearAcceleration.z));
     motion.maxAngularVelocity =
-        ClothInertiaEnabled(config.enableAngularVelocityClamping, config.maxAngularVelocity);
-    motion.maxAngularAcceleration = ClothInertiaEnabled(config.enableAngularAccelerationClamping,
-                                                        config.maxAngularAcceleration);
+        ClothLimitValue(config.enableAngularVelocityClamping, config.maxAngularVelocity);
+    motion.maxAngularAcceleration =
+        ClothLimitValue(config.enableAngularAccelerationClamping, config.maxAngularAcceleration);
     // 전역 상한(> 0)은 성분마다 작은 쪽이다(UE ComponentwiseMin·FMath::Min — `:1145–1149`).
     const float globalLinearVelocity = frame.globalMaxLinearVelocity;
     if (globalLinearVelocity > 0.0f) {

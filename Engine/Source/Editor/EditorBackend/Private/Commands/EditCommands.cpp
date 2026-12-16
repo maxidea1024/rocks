@@ -430,6 +430,19 @@ CommandResult EditCommands::Redo(const CommandHeader& header) noexcept {
     return result;
 }
 
+namespace {
+
+// 고를 수 없어 넣지 않은 handle이 있으면 한 번 알린다(41장 41.5절 1 — 거르기는 SelectionSet 관문).
+void WarnUnselectable(const SelectionOutcome& outcome) noexcept {
+    if (outcome.unselectable != 0) {
+        Log::Warning(LogEditorBackend,
+                     "{Count} objects cannot be selected (a level's world settings)",
+                     outcome.unselectable);
+    }
+}
+
+} // namespace
+
 CommandResult EditCommands::Select(const CommandHeader& header,
                                    const SelectionEdit& edit) noexcept {
     CommandResult result = StartResult(header);
@@ -455,6 +468,7 @@ CommandResult EditCommands::Select(const CommandHeader& header,
 
     if (!changes.Value()) {
         result.selection = unchanged;
+        WarnUnselectable(unchanged);
         result.revision = document->Revision();
         return result;
     }
@@ -474,6 +488,7 @@ CommandResult EditCommands::Select(const CommandHeader& header,
         Fail(result, applied.Error());
     } else {
         result.selection = applied.Value();
+        WarnUnselectable(applied.Value());
     }
 
     // 거부면 선택이 그대로라 기록할 것이 없다(빈 범위는 End가 버린다).

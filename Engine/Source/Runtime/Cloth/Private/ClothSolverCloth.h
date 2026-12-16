@@ -6,6 +6,8 @@
 #include <Core/Memory/Allocator.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothRuntimeSettings.h>
+
 #include "ClothCollisionParticles.h"
 #include "ClothCollisionShape.h"
 #include "ClothConvexBuilder.h"
@@ -23,6 +25,10 @@ struct ClothSolverCloth {
 
     // 천 데이터다(solver보다 오래 산다 — sim 메시·map을 복사하지 않는다).
     const ClothingData* data = nullptr;
+    // 실행 중 설정이다(13.6.1절 — 데이터 설정 사본에 interactor 값을 쓴다). Step 자리는 모든 칸을
+    // 여기서 읽는다(interactor가 쓰지 않는 칸은 데이터 값 그대로다). 만들기 자리는 데이터 설정을
+    // 읽고 자기 충돌 두께만 여기 값이다(구속·힘의 있음은 데이터 설정).
+    ClothConfig config;
     // 천 LOD 순서의 LOD들이다.
     Array<ClothSolverLod> lods;
     // 천을 더할 때 만든 충돌 형상 목록이다(11.2.3절 — 모든 천 LOD에 같다).
@@ -70,10 +76,13 @@ struct ClothSolverCloth {
     // 쓴다.
     Vec3 fictitiousAngularVelocity{0.0f, 0.0f, 0.0f};
     Vec3 referenceLocation{0.0f, 0.0f, 0.0f};
-    // 천 공기 밀도(kg/m³)와 천 바람(m/s, solver 축)이다(UE property FluidDensity·WindVelocity —
-    // 12.2.2절). AddCloth 때 UE 설정 변환 값이고 interactor(CX7)가 바꾼다.
+    // 천 공기 밀도(kg/m³)와 천 바람(m/s, 월드 축 — solver 공간은 회전하지 않는다)이다(UE property
+    // FluidDensity·WindVelocity — 12.2.2절). AddCloth 때 UE 설정 변환 값이고 interactor가
+    // 바꾼다(13.6.1절).
     float fluidDensity = ClothDefaultFluidDensity;
     Vec3 windVelocity{0.0f, 0.0f, 0.0f};
+    // backstop을 거는가다(UE BackstopRadius의 Enabled — 13.6.3절). 더할 때 참이다.
+    bool backstopEnabled = true;
 };
 
 } // namespace rocks

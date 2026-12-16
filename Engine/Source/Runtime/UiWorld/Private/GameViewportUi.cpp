@@ -10,6 +10,9 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogGameViewportUi{"UiWorld"};
+// 어느 플레이어에게도 가지 않은 패드 상태를 UI에 맞출 때의 사용자 번호다(플레이어 번호는 0부터
+// 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
+constexpr uint32 GameViewportUnroutedPadUser = ~uint32{0};
 
 // 창 대상의 clear 색이다(장면 위 Load라 쓰이지 않는다 — 계약상 값만 둔다).
 constexpr LinearColor GameViewportUnusedClear{0.0f, 0.0f, 0.0f, 1.0f};
@@ -316,7 +319,12 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
             return Result<InputRoute>::Failure(ui.Error());
         }
 
-        // 라우터도 패드 추적을 비운다(FocusLost). 창 사건은 늘 게임에도 준다.
+        // 라우터도 패드 추적을 비운다(FocusLost — 처리기가 플레이어를 지웠으면 그 라우터는
+        // 부르지 않는다). 창 사건은 늘 게임에도 준다.
+        if (FindPlayer(player) == nullptr) {
+            return Result<InputRoute>::Success(InputRoute::ToGame);
+        }
+
         if (auto noted = RouteUnhandled(router, routed); !noted) {
             return Result<InputRoute>::Failure(noted.Error());
         }
@@ -324,7 +332,8 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
         return Result<InputRoute>::Success(InputRoute::ToGame);
     }
 
-    return IsPointerEvent(event.type) ? RoutePointer(routed, router) : RouteKey(routed, router);
+    return IsPointerEvent(event.type) ? RoutePointer(player, routed, router)
+                                      : RouteKey(player, routed, router);
 }
 
 Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
@@ -332,7 +341,7 @@ Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
     return router != nullptr ? router->RouteUnhandled(event) : Result<bool>::Success(false);
 }
 
-Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
+Result<InputRoute> GameViewportUi::RoutePointer(ObjectHandle player, const input::InputEvent& event,
                                                 ui::ScreenInputRouter* router) noexcept {
     if (event.type != input::InputEventType::MouseMove || !event.relative) {
         lastPointer_ = Vec2(event.x, event.y);
@@ -360,6 +369,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
         return Result<InputRoute>::Failure(handled.Error());
     }
 
+    // UI 처리기가 이 플레이어를 지웠다 — 그 누름은 UI 몫으로 끝난다(capture·라우터 없음).
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     if (state_.ignoreInput || handled.Value()) {
         if (router != nullptr && handled.Value()) {
             router->NoteHandled(event);
@@ -382,6 +396,11 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
         return Result<InputRoute>::Failure(blocked.Error());
     }
 
+    // 화면 동작 처리기가 이 플레이어를 지웠다 — capture 없이 UI 몫으로 끝난다.
+    if (FindPlayer(player) == nullptr) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     // 그 밖의 모드는 라우팅(게임 입력) 뒤에 capture한다. 라우팅이 설정을 바꿨으면(메뉴를 열어
     // capture 없음 — UE bNewMenuWasOpened) 바뀐 상태로 정하고, 이미 capture가 걸렸으면(영구 capture
     // 설정 적용) 다시 걸지 않는다.
@@ -393,7 +412,7 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
 }
 
-Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
+Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::InputEvent& event,
                                             ui::ScreenInputRouter* router) noexcept {
     if (state_.ignoreInput) {
         auto handled = adapter_.Route(event);
@@ -404,10 +423,16 @@ Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
     // UI focus가 있으면 focus 경로가 먼저다(UE Slate). 없으면 viewport focus라 키는 viewport
     // InputKey로 간다 — 라우터가 있으면 라우터가 먼저 보고(동작·focus 없는 navigation·뒤로·차단),
     // 없으면 게임이다.
-    if (app_.GetFocus(event.userId)) {
+    const bool focused = static_cast<bool>(app_.GetFocus(event.userId));
+    if (focused) {
         auto handled = adapter_.Route(event);
         if (!handled) {
             return Result<InputRoute>::Failure(handled.Error());
+        }
+
+        // UI 처리기가 이 플레이어를 지웠다 — 그 키는 UI 몫으로 끝난다.
+        if (FindPlayer(player) == nullptr) {
+            return Result<InputRoute>::Success(InputRoute::ToUi);
         }
 
         if (handled.Value()) {
@@ -424,7 +449,28 @@ Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
         return Result<InputRoute>::Failure(blocked.Error());
     }
 
+    // focus가 없어 UI가 이 패드 상태를 받지 않았다 — UI의 패드 상태를 맞춘다(같은 상태면 아무것도
+    // 바꾸지 않는다). 맞추지 않으면 그동안 놓은 단추를 UI가 눌린 것으로 기억해 다음에 focus를 얻은
+    // 뒤의 첫 누름을 새 누름으로 보지 않는다(51.6절 개정 26). 화면 동작 처리기가 이 플레이어를
+    // 지웠어도 맞춘다(개정 27 — UI 패드 상태는 패드 번호마다 하나다).
+    const bool removed = FindPlayer(player) == nullptr;
+    if (!focused && event.type == input::InputEventType::GamepadState) {
+        app_.SyncGamepadState(removed ? GameViewportUnroutedPadUser : event.userId,
+                              event.gamepadIndex, event.gamepad);
+    }
+
+    // 화면 동작 처리기가 이 플레이어를 지웠다 — UI 몫으로 끝난다.
+    if (removed) {
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
+}
+
+void GameViewportUi::NoteUnroutedGamepad(const input::InputEvent& event) noexcept {
+    if (event.type == input::InputEventType::GamepadState) {
+        app_.SyncGamepadState(GameViewportUnroutedPadUser, event.gamepadIndex, event.gamepad);
+    }
 }
 
 Result<void> GameViewportUi::SetPlayerRouter(ObjectHandle player,

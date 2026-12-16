@@ -111,6 +111,18 @@ public:
         return selection_;
     }
 
+    // object를 선택에 넣을 수 있는지다(UE AActor::IsSelectable — Docs/Design/RocksStrata 41장
+    // 41.5절 1). 선택의 넣는 관문(SelectionSet — Replace·Add·Toggle의 새 원소, 명령 밖 Apply
+    // 포함)이 거짓인 handle을 빼고 SelectionOutcome::unselectable로 센다(EditCommands::Select가
+    // Warning). 기본은 참이다. World 문서는 WorldSettings 형 Actor면 거짓이다.
+    //
+    // 사용 예:
+    //   if (!document.IsSelectable(actor)) { /* 고르지 않는다 */ }
+    virtual bool IsSelectable(ObjectHandle object) const noexcept {
+        (void)object;
+        return true;
+    }
+
     // 지금 선택을 바꿔도 되는지다(18.4절 기록 3항 — 구조 진입 도중이면 Busy). World 문서는 World
     // Tick·hook 안이면 Busy다. 기본은 통과다.
     virtual Result<void> CheckSelectionEntry() const noexcept {

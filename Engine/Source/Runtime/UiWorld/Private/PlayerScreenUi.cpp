@@ -2,10 +2,13 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/ScopeExit.h>
 #include <Engine/Engine.h>
 #include <Gameplay/PlayerController.h>
+#include <UiScreens/ScreenActionKeys.h>
 #include <UiScreens/ScreenContainerWidget.generated.h>
 #include <UiScreens/ScreenInputRouter.h>
+#include <UiScreens/Screen.generated.h>
 #include <UiWorld/GameViewportUi.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
@@ -16,6 +19,118 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogPlayerScreenUi{"UiWorld"};
+
+// PC 평가기 바인딩 하나의 사본이다.
+struct PlayerScreenBoundKey {
+    Guid action;
+    input::InputKey key;
+};
+
+// 화면 라우터의 동작 키 원천이다. 라우팅은 World 빌림 밖이라 Sync가 그 PC 평가기의 바인딩을 복사해
+// 두고 다음 라우팅이 읽는다(51.6절 "UG2c 세부").
+class PlayerScreenBoundKeys final : public ui::ScreenActionKeys {
+public:
+    explicit PlayerScreenBoundKeys(Allocator& allocator) noexcept : entries(allocator) {
+    }
+
+    Result<void> KeysFor(const Guid& action, Array<input::InputKey>& keys) const noexcept override {
+        for (const PlayerScreenBoundKey& entry : entries) {
+            if (entry.action != action) {
+                continue;
+            }
+
+            if (auto pushed = keys.TryPushBack(entry.key); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    // PC의 지금 바인딩으로 바꾼다. PC handle이 없거나 바뀌었는데 PC를 풀지 못했으면 비우고, 같은
+    // handle을 이 프레임에 풀지 못했으면 앞 표를 그대로 둔다(PC 교체가 아니다 — 51.6절 개정 20).
+    // 같은 action·key는 한 번이다. 자리를 잡지 못하면 Warning을 남기고 앞 표를 그대로 둔다.
+    void Refresh(const PlayerController* controller, bool controllerChanged,
+                 bool noController) noexcept {
+        if (controller == nullptr) {
+            if (controllerChanged || noController) {
+                entries.Clear();
+            }
+
+            return;
+        }
+
+        const input::PlayerActionInput& input = controller->ActionInput();
+        if (auto reserved = entries.TryReserve(input.BindingCount()); !reserved) {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not copy the input bindings for screen actions: {Error}; the "
+                         "previous keys stay",
+                         reserved.Error());
+            return;
+        }
+
+        entries.Clear();
+        for (usize index = 0; index < input.BindingCount(); ++index) {
+            const input::InputBindingView binding = input.Binding(index);
+            if (binding.action == Guid{} || !binding.key.IsValid()) {
+                continue;
+            }
+
+            bool known = false;
+            for (const PlayerScreenBoundKey& entry : entries) {
+                known = known || (entry.action == binding.action && entry.key == binding.key);
+            }
+
+            if (!known) {
+                // 자리는 위에서 잡았다.
+                (void)entries.TryPushBack(PlayerScreenBoundKey{binding.action, binding.key});
+            }
+        }
+    }
+
+    Array<PlayerScreenBoundKey> entries;
+};
+
+// 화면 mapping context 하나다(원하는 집합의 layer는 같은 에셋의 우선순위 고르기에만 쓴다).
+struct PlayerScreenContext {
+    AssetId asset{};
+    int32 priority = 0;
+    int32 layer = 0;
+};
+
+// 표에서 에셋의 자리다(없으면 Size).
+usize PlayerScreenFindContext(const Array<PlayerScreenContext>& contexts, AssetId asset) noexcept {
+    for (usize index = 0; index < contexts.Size(); ++index) {
+        if (contexts[index].asset == asset) {
+            return index;
+        }
+    }
+
+    return contexts.Size();
+}
+
+// 그 에셋의 첫 기록인지다(참이면 기록한다 — 자리를 못 잡으면 다음에 다시 기록한다).
+bool PlayerScreenFirstWarning(Array<AssetId>& warned, AssetId asset) noexcept {
+    for (const AssetId& entry : warned) {
+        if (entry == asset) {
+            return false;
+        }
+    }
+
+    // 기록하지 못하면 다음 실패도 경고한다.
+    (void)warned.TryPushBack(asset);
+    return true;
+}
+
+// 성공한 에셋의 경고 기록을 지운다(다시 실패하면 다시 경고한다).
+void PlayerScreenForgetWarning(Array<AssetId>& warned, AssetId asset) noexcept {
+    for (usize index = 0; index < warned.Size(); ++index) {
+        if (warned[index] == asset) {
+            (void)warned.TryRemoveAtSwap(index);
+            return;
+        }
+    }
+}
 
 // 마지막으로 적용한 화면 설정에서 PC 커서 값을 정한다(UE ApplyUIInputConfig 1907–1925행 —
 // 영구 capture면 숨김의 반대, 아니면 보임).
@@ -36,19 +151,32 @@ struct PlayerScreenUi::State {
         UniquePtr<ui::ScreenInputRouter> router;
     };
 
-    explicit State(Allocator& allocator) noexcept : allocator(allocator), screens(allocator) {
+    explicit State(Allocator& allocator) noexcept
+        : allocator(allocator), boundKeys(allocator), mappings(allocator), screens(allocator),
+          appliedContexts(allocator), desiredContexts(allocator), warnedContexts(allocator),
+          failedContexts(allocator) {
     }
 
     Allocator& allocator;
+    // 모든 라우터가 나누는 동작 키 원천과 동작 mapping이다(라우터보다 먼저 선언 — 늦게 파괴된다).
+    PlayerScreenBoundKeys boundKeys;
+    Array<ui::ScreenActionMapping> mappings;
     Array<Screens> screens;
     ui::ScreenInputRouter* active = nullptr;
     // 활성 라우터에 입력 호스트를 걸었는지다(활성 화면이 없으면 뗀다).
     bool hostAttached = false;
     uint64 generation = 0;
     bool routing = false;
-    // 라우팅 중 Deinitialize됐다(이 Subsystem은 이미 없다 — 돌아온 RouteInput은 this를 쓰지
-    // 않는다).
+    // Sync 중이다(설정 적용이 UI 처리기를 부를 수 있다 — focus 잃음).
+    bool syncing = false;
+    // RouteInput·Sync 중 Deinitialize됐다(이 Subsystem은 이미 없다 — 돌아온 RouteInput·Sync는
+    // this를 쓰지 않는다).
     bool removed = false;
+
+    // 라우팅이나 Sync 중이다(UI 처리기가 돌 수 있다 — 라우터를 지우거나 바꾸지 않는다).
+    bool Busy() const noexcept {
+        return routing || syncing;
+    }
 
     // 마지막으로 적용한 화면 설정이다(없으면 아직 적용 전 — 가운데로 옮기기·PC 교체 때 커서).
     Optional<ui::ScreenInputConfig> lastConfig;
@@ -69,6 +197,16 @@ struct PlayerScreenUi::State {
     bool appliedIgnoreLook = false;
     bool flushRequested = false;
     bool flushDue = false;
+
+    // controller에 넣은 화면 mapping context(에셋·우선순위)다. PC가 바뀌면 빈다.
+    Array<PlayerScreenContext> appliedContexts;
+    // Sync마다 다시 모으는 원하는 집합이다(자리를 다시 쓴다).
+    Array<PlayerScreenContext> desiredContexts;
+    // 다시 시도하는 실패(상주 아님)를 경고한 에셋이다(에셋마다 한 번).
+    Array<AssetId> warnedContexts;
+    // 고정된 실패로 멈춘 에셋이다(원하는 집합에서 빠지면 지운다).
+    Array<AssetId> failedContexts;
+    bool warnedNoInputAssets = false;
 };
 
 PlayerScreenUi::PlayerScreenUi() noexcept = default;
@@ -115,13 +253,20 @@ void PlayerScreenUi::Deinitialize(LocalPlayer&) noexcept {
             (void)viewport->SetPlayerRouter(player_, nullptr);
         }
 
-        if (state_->routing) {
-            // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다. 라우팅 중(UI 처리기가 이 플레이어를
-            // 지움)이면 지금 도는 라우터가 이 객체를 입력 호스트로 부르지 않게 떼기만 하고,
-            // 라우터는 돌아온 RouteInput이 State 사본을 놓을 때 지운다(51.6절 "UG2b 세부" 빌림 순서
-            // 2).
+        if (state_->Busy()) {
+            // 이 Subsystem은 Deinitialize 뒤 바로 파괴된다. 라우팅·Sync 중(UI 처리기가 이
+            // 플레이어를 지움)이면 지금 도는 라우터가 이 객체를 입력 호스트로 부르지 않게 떼기만
+            // 하고, 라우터는 돌아온 RouteInput이 State 사본을 놓을 때 지운다(51.6절 "UG2b 세부"
+            // 빌림 순서 2).
             if (state_->active != nullptr && state_->hostAttached) {
                 state_->active->SetInputHost(nullptr);
+            }
+
+            // 도는 라우터는 처리기 다음 단계에서 막은 것으로 끝난다(뒤로·focus 복구 없음).
+            for (auto& screens : state_->screens) {
+                if (screens.router) {
+                    screens.router->Abandon();
+                }
             }
 
             state_->active = nullptr;
@@ -247,7 +392,7 @@ Result<void> PlayerScreenUi::RemoveScreens(ObjectHandle container) noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->routing) {
+    if (state_->Busy()) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -273,26 +418,109 @@ Result<void> PlayerScreenUi::RemoveScreens(ObjectHandle container) noexcept {
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> PlayerScreenUi::AddActionMapping(ui::ScreenActionMapping mapping) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    if (state.Busy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (mapping.action == Guid{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const ui::ScreenActionMapping& other : state.mappings) {
+        if (other.domain == mapping.domain && other.action == mapping.action) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    if (auto reserved = state.mappings.TryReserve(state.mappings.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < state.screens.Size(); ++index) {
+        ui::ScreenInputRouter* router = state.screens[index].router.Get();
+        if (router == nullptr) {
+            continue;
+        }
+
+        if (auto added = router->AddMapping(mapping); !added) {
+            // 앞 라우터에 넣은 것을 되돌린다(실패하면 아무 라우터에도 남지 않는다).
+            for (usize undo = 0; undo < index; ++undo) {
+                if (state.screens[undo].router) {
+                    (void)state.screens[undo].router->RemoveMapping(mapping.domain, mapping.action);
+                }
+            }
+
+            return added;
+        }
+    }
+
+    // 자리는 위에서 잡았다.
+    (void)state.mappings.TryPushBack(mapping);
+    return Result<void>::Success();
+}
+
+Result<void> PlayerScreenUi::RemoveActionMapping(Guid domain, Guid action) noexcept {
+    if (!state_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    if (state.Busy()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    for (usize index = 0; index < state.mappings.Size(); ++index) {
+        if (state.mappings[index].domain != domain || state.mappings[index].action != action) {
+            continue;
+        }
+
+        for (auto& screens : state.screens) {
+            if (screens.router) {
+                (void)screens.router->RemoveMapping(domain, action);
+            }
+        }
+
+        return state.mappings.TryRemoveAt(index);
+    }
+
+    return Result<void>::Failure(ErrorCode::NotFound);
+}
+
 Result<InputRoute> PlayerScreenUi::RouteInput(const input::InputEvent& event) noexcept {
     GameViewportUi* viewport = LiveViewport();
     if (viewport == nullptr || !state_) {
         return Result<InputRoute>::Failure(ErrorCode::NotReady);
     }
 
-    if (state_->routing) {
+    if (state_->Busy()) {
         return Result<InputRoute>::Failure(ErrorCode::Busy);
     }
 
-    SelectRouter(*viewport);
-    // 처리기가 이 플레이어를 지우면 this가 파괴된다 — 라우팅 동안 State(라우터 포함)를 사본으로
-    // 쥐고, 지워졌으면 돌아와서 this를 쓰지 않는다.
+    // 처리기가 이 플레이어를 지우면 this가 파괴된다 — 라우터 고르기(설정 적용이 focus 잃음
+    // 처리기를 부를 수 있다)부터 라우팅 끝까지 State(라우터 포함)를 사본으로 쥐고, 지워졌으면
+    // this를 쓰지 않는다. 지운 플레이어의 사건은 UI 몫으로 끝난다(다른 플레이어의 게임 입력이
+    // 되지 않는다).
     const SharedPtr<State> keep = state_;
     const ObjectHandle player = player_;
     keep->routing = true;
+    SelectRouter(*viewport);
+    if (keep->removed) {
+        keep->routing = false;
+        return Result<InputRoute>::Success(InputRoute::ToUi);
+    }
+
     auto routed = viewport->RouteInput(player, event);
     keep->routing = false;
     if (keep->removed) {
-        return routed;
+        return routed && routed.Value() == InputRoute::ToGame
+                   ? Result<InputRoute>::Success(InputRoute::ToUi)
+                   : Move(routed);
     }
 
     // 라우팅 중 창이 떨어졌으면 미룬 라우터 지우기를 지금 한다.
@@ -305,15 +533,27 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         return;
     }
 
-    State& state = *state_;
-    if (state.routing) {
+    if (state_->Busy()) {
         // UI 처리기 안의 Sync는 라우팅 중인 라우터를 지울 수 있다 — 하지 않는다(호스트 순서 위반).
         Log::Warning(LogPlayerScreenUi,
-                     "PlayerScreenUi::Sync was called while routing input; it is skipped");
+                     "PlayerScreenUi::Sync was called while routing input or syncing; it is "
+                     "skipped");
         return;
     }
 
-    if (controllerHandle != state.controller) {
+    // 설정 적용이 UI 처리기(focus 잃음)를 부르고 그 처리기가 이 플레이어를 지울 수 있다 — State를
+    // 사본으로 쥐고, 지워졌으면 this를 쓰지 않는다. 창이 떨어졌으면 Sync 표시 전에 옛 라우터를
+    // 지운다(Sync 중의 LiveViewport는 라우터를 지우지 않는다).
+    (void)LiveViewport();
+    const SharedPtr<State> keep = state_;
+    State& state = *keep;
+    state.syncing = true;
+    ROCKS_ON_SCOPE_EXIT {
+        keep->syncing = false;
+    };
+
+    const bool controllerChanged = controllerHandle != state.controller;
+    if (controllerChanged) {
         // 새 PC의 무시 수는 0부터이고 커서는 그 PC 값이다 — 마지막 설정에서 PC 부분을 다시 적용한다
         // (UE는 다시 적용하지 않는다 — 51.6절 "UE와 다른 점"). PC를 보기 전에 정한 커서 값은 이
         // PC의 것이다.
@@ -325,18 +565,24 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         state.cursorController = controllerHandle;
         state.appliedIgnoreMove = false;
         state.appliedIgnoreLook = false;
+        // 새 PC에는 화면 context가 없다(옛 PC의 것은 옛 PC가 끝나며 놓는다). 실패 기록도 PC마다다
+        // (끝난 PC·그 PC의 다른 원천 같은 id).
+        state.appliedContexts.Clear();
+        state.failedContexts.Clear();
+        state.warnedContexts.Clear();
     } else if (state.cursorController.IsNull()) {
         // Sync 사이에 정한 커서 값은 이 PC의 것이 된다.
         state.cursorController = controllerHandle;
     }
 
     state.hasController = controller != nullptr;
+    state.boundKeys.Refresh(controller, controllerChanged, controllerHandle.IsNull());
     ReportCursor();
     if (GameViewportUi* viewport = LiveViewport(); viewport != nullptr) {
         SelectRouter(*viewport);
     }
 
-    if (controller == nullptr) {
+    if (state.removed || controller == nullptr) {
         state.flushDue = false;
         state.flushRequested = false;
         return;
@@ -360,6 +606,183 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
 
     state.flushDue = state.flushRequested;
     state.flushRequested = false;
+    SyncInputContexts(state, *controller);
+}
+
+void PlayerScreenUi::SyncInputContexts(State& state, PlayerController& controller) noexcept {
+    // 원하는 집합: 컨테이너마다 활성 화면의 mapping context다. 같은 에셋은 높은 layer(같으면
+    // 나중에 더한 컨테이너 — 활성 라우터 고르기와 같다)의 우선순위다.
+    state.desiredContexts.Clear();
+    {
+        ObjectRegistry& objects = engine_->Objects();
+        const auto access = objects.OwnerAccess();
+        ObjectAccessScope scope(access);
+        for (const auto& screens : state.screens) {
+            const ObjectHandle active =
+                screens.container ? screens.container->ActiveScreen() : ObjectHandle{};
+            if (active.IsNull()) {
+                continue;
+            }
+
+            // 읽지 못한 화면은 컨테이너의 설정 읽기가 이미 경고한다(화면마다 한 번).
+            auto screen = objects.Resolve<ui::Screen>(access, active);
+            if (!screen) {
+                continue;
+            }
+
+            const ui::Screen& resolved = *screen.Value().Get().Value();
+            const PlayerScreenContext wanted{resolved.InputMapping(),
+                                             resolved.InputMappingPriority(), screens.layer};
+            if (wanted.asset.IsNull()) {
+                continue;
+            }
+
+            const usize found = PlayerScreenFindContext(state.desiredContexts, wanted.asset);
+            if (found < state.desiredContexts.Size()) {
+                if (wanted.layer >= state.desiredContexts[found].layer) {
+                    state.desiredContexts[found] = wanted;
+                }
+
+                continue;
+            }
+
+            if (auto pushed = state.desiredContexts.TryPushBack(wanted); !pushed) {
+                Log::Warning(LogPlayerScreenUi,
+                             "Could not gather the screen input contexts: {Error}; the applied "
+                             "contexts stay as they are",
+                             pushed.Error());
+                return;
+            }
+        }
+    }
+
+    // 원하는 집합에서 빠진 에셋의 경고·실패 기록을 지운다(화면이 바뀌어 다시 원하면 다시 시도한다).
+    Array<AssetId>* const recordLists[] = {&state.warnedContexts, &state.failedContexts};
+    for (Array<AssetId>* records : recordLists) {
+        for (usize index = records->Size(); index > 0; --index) {
+            if (PlayerScreenFindContext(state.desiredContexts, (*records)[index - 1]) ==
+                state.desiredContexts.Size()) {
+                (void)records->TryRemoveAtSwap(index - 1);
+            }
+        }
+    }
+
+    // 빠진 것을 뺀다. NotFound는 다른 길로 이미 빠진 것이다. 그 밖의 실패는 다시 해도 같으므로
+    // Error를 남기고 표에서 지운다.
+    for (usize index = state.appliedContexts.Size(); index > 0; --index) {
+        const AssetId asset = state.appliedContexts[index - 1].asset;
+        if (PlayerScreenFindContext(state.desiredContexts, asset) < state.desiredContexts.Size()) {
+            continue;
+        }
+
+        if (auto removed = controller.RemoveInputContext(asset);
+            !removed && removed.Error() != ErrorCode::NotFound) {
+            Log::Error(LogPlayerScreenUi,
+                       "Could not remove the screen input context {High}:{Low}: {Error}",
+                       asset.value.high, asset.value.low, removed.Error());
+        }
+
+        (void)state.appliedContexts.TryRemoveAt(index - 1);
+    }
+
+    // 새것과 우선순위가 바뀐 것을 넣는다. 로드하지 않는다 — 상주가 아니면(NotReady) Warning 한
+    // 번 뒤 다음 Sync에 다시 본다. 고정된 실패(매니페스트에 없음·형식·다른 원천의 같은 id)는 Error
+    // 한 번 뒤 그 화면의 inputMapping이 바뀔 때까지 다시 하지 않는다.
+    AssetManager* assets = nullptr;
+    for (const PlayerScreenContext& wanted : state.desiredContexts) {
+        const usize found = PlayerScreenFindContext(state.appliedContexts, wanted.asset);
+        const bool known = found < state.appliedContexts.Size();
+        if (known && state.appliedContexts[found].priority == wanted.priority) {
+            continue;
+        }
+
+        bool failedBefore = false;
+        for (const AssetId& failed : state.failedContexts) {
+            failedBefore = failedBefore || failed == wanted.asset;
+        }
+
+        if (failedBefore) {
+            continue;
+        }
+
+        if (assets == nullptr) {
+            assets = viewports_->InputAssets();
+            if (assets == nullptr) {
+                if (!state.warnedNoInputAssets) {
+                    state.warnedNoInputAssets = true;
+                    Log::Warning(LogPlayerScreenUi,
+                                 "Screen input contexts need an AssetManager: set "
+                                 "GameViewportUiSubsystem::SetInputAssets or add "
+                                 "EngineAssetsSubsystem; they are not applied");
+                }
+
+                return;
+            }
+        }
+
+        // 넣은 뒤 표에 적지 못하면 다음 Sync가 다시 넣는다 — 자리를 먼저 잡는다.
+        if (auto reserved = state.appliedContexts.TryReserve(state.appliedContexts.Size() + 1);
+            !reserved) {
+            Log::Warning(LogPlayerScreenUi,
+                         "Could not record the screen input contexts: {Error}; they are retried",
+                         reserved.Error());
+            return;
+        }
+
+        auto lease = assets->AcquireResidentLease(wanted.asset);
+        if (!lease) {
+            if (lease.Error() != ErrorCode::NotReady && lease.Error() != ErrorCode::OutOfMemory) {
+                (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
+                Log::Error(LogPlayerScreenUi,
+                           "Could not hold the screen input context {High}:{Low}: {Error}",
+                           wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+            } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
+                Log::Warning(LogPlayerScreenUi,
+                             "The screen input context {High}:{Low} is not resident ({Error}); "
+                             "the screen creator keeps it loaded. It is retried",
+                             wanted.asset.value.high, wanted.asset.value.low, lease.Error());
+            }
+
+            continue;
+        }
+
+        if (known) {
+            // 우선순위 바꿈은 빼고 다시 넣는다. 같은 에셋을 다시 넣으면 등록 횟수를 세는
+            // 컨텍스트는 횟수만 늘고 우선순위는 그대로다(InputActions 4.1절).
+            if (auto removed = controller.RemoveInputContext(wanted.asset);
+                !removed && removed.Error() != ErrorCode::NotFound) {
+                (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
+                Log::Error(LogPlayerScreenUi,
+                           "Could not change the priority of the screen input context "
+                           "{High}:{Low}: {Error}",
+                           wanted.asset.value.high, wanted.asset.value.low, removed.Error());
+                continue;
+            }
+
+            (void)state.appliedContexts.TryRemoveAt(found);
+        }
+
+        if (auto added = controller.AddInputContext(*assets, Move(lease.Value()), wanted.priority);
+            !added) {
+            if (added.Error() != ErrorCode::OutOfMemory) {
+                (void)PlayerScreenFirstWarning(state.failedContexts, wanted.asset);
+                Log::Error(LogPlayerScreenUi,
+                           "Could not add the screen input context {High}:{Low}: {Error}",
+                           wanted.asset.value.high, wanted.asset.value.low, added.Error());
+            } else if (PlayerScreenFirstWarning(state.warnedContexts, wanted.asset)) {
+                Log::Warning(LogPlayerScreenUi,
+                             "Could not add the screen input context {High}:{Low}: {Error}; it "
+                             "is retried",
+                             wanted.asset.value.high, wanted.asset.value.low, added.Error());
+            }
+
+            continue;
+        }
+
+        // 자리는 위에서 잡았다.
+        (void)state.appliedContexts.TryPushBack(PlayerScreenContext{wanted.asset, wanted.priority});
+        PlayerScreenForgetWarning(state.warnedContexts, wanted.asset);
+    }
 }
 
 void PlayerScreenUi::SetShowMouseCursor(bool show) noexcept {
@@ -430,11 +853,17 @@ void PlayerScreenUi::ApplyViewportInput(const ui::ScreenInputConfig& config,
         }
 
         viewport->SetInputState(input);
-        // UE 1921–1924행: 그 사용자의 Widget focus를 viewport로 옮긴다(UI focus를 비운다).
+        // UE 1921–1924행: 그 사용자의 Widget focus를 viewport로 옮긴다(UI focus를 비운다). focus
+        // 잃음 처리기가 이 플레이어를 지울 수 있다 — 그 뒤로는 this를 쓰지 않는다(state·viewport는
+        // RouteInput·Sync가 쥔 사본과 지역 포인터다).
         if (auto cleared = viewport->ClearUserFocus(player_); !cleared) {
             Log::Warning(LogPlayerScreenUi,
                          "Could not move the player focus to the viewport: {Error}",
                          cleared.Error());
+        }
+
+        if (state.removed) {
+            return;
         }
 
         viewport->FocusViewport();
@@ -469,8 +898,9 @@ GameViewportUi* PlayerScreenUi::LiveViewport() noexcept {
     // 지운다.
     if (const uint64 generation = viewports_->AttachGeneration();
         generation != state_->generation) {
-        if (state_->routing) {
-            // 라우팅 중인 라우터는 지우지 않는다 — RouteInput이 끝에서 다시 본다.
+        if (state_->Busy()) {
+            // 라우팅·Sync 중인 라우터는 지우지 않는다 — RouteInput 끝과 다음 Sync 앞에서 다시
+            // 본다.
             return nullptr;
         }
 
@@ -522,6 +952,23 @@ void PlayerScreenUi::SelectRouter(GameViewportUi& viewport) noexcept {
                                  "Could not share the player input device with a screen "
                                  "router: {Error}",
                                  shared.Error());
+                    continue;
+                }
+
+                router.Value()->SetActionKeys(&state.boundKeys);
+                bool mapped = true;
+                for (const ui::ScreenActionMapping& mapping : state.mappings) {
+                    if (auto added = router.Value()->AddMapping(mapping); !added) {
+                        Log::Warning(LogPlayerScreenUi,
+                                     "Could not add the screen actions to a screen router: "
+                                     "{Error}",
+                                     added.Error());
+                        mapped = false;
+                        break;
+                    }
+                }
+
+                if (!mapped) {
                     continue;
                 }
 

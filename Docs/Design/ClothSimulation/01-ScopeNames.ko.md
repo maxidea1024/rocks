@@ -64,7 +64,10 @@ UE 이름은 이 표와 근거에만 쓴다. Rocks 이름은 일반 용어(cloth
 | `FMeshToMeshVertData` | `ClothRenderMapping` | |
 | `IClothingSimulationInterface`·`FClothingSimulationInstance`·`UClothingSimulationFactory` | `ClothSimulation`(Cloth 모듈 내부) | 인자 공장 체계는 두지 않는다(solver 하나 — CXD2) |
 | `FClothingSimulationSolver`·`FClothingSimulationCloth`·`FClothingSimulationCollider` | `ClothSolver`·`ClothInstance`·`ClothColliders` | |
-| `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor`·`UChaosClothingInteractor` | `ClothInteractor` | 4.6절 |
+| `UClothingSimulationInteractor`·`UChaosClothingSimulationInteractor` | `ClothSimulationInteractor` | 4.6절·13.6절 |
+| `UClothingInteractor`·`UChaosClothingInteractor` | `ClothInteractor` | 4.6절·13.6절 |
+| `FClothingSimulationConfig` 속성(interactor가 쓰는 값) | `ClothRuntimeSettings` | 13.6.1절 |
+| solver 설정 `NumIterations`·`MaxNumIterations`·`NumSubsteps` | `ClothSolverIterations` | 13.6.2절 |
 | `FClothSimulData` | `ClothSimResult` | |
 | `EClothingTeleportMode` | `ClothTeleportMode` | |
 | `FClothCollisionData`·`FClothCollisionPrim_*` | `ClothCollisionShapes`·`ClothSphere`·`ClothSphereConnection`·`ClothBox`·`ClothConvex` | |

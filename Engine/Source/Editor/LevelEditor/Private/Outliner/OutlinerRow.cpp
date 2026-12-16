@@ -117,6 +117,11 @@ Result<void> OutlinerRow::Initialize() noexcept {
     type_ = type.Value();
     type_->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::White25));
     type_->SetVisibility(ui::Visibility::HitTestInvisible);
+    // 열 칸은 넘치면 칸 경계에서 자른다(UE SMultiColumnTableRow 칸 OnDemand — 긴 이름이 Type 열을
+    // 덮지 않게).
+    label_->SetClipping(ui::ElementClipping::OnDemand);
+    worldLabel_->SetClipping(ui::ElementClipping::OnDemand);
+    type_->SetClipping(ui::ElementClipping::OnDemand);
     initialized_ = true;
     return Result<void>::Success();
 }
