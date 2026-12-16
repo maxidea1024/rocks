@@ -229,11 +229,9 @@ void World::ProcessStarts() noexcept {
             }
         }
 
-        // 시작 전에 건 LifeSpan을 지금부터 센다.
-        if (updated->pendingLifeSpan > 0.0) {
-            const double seconds = updated->pendingLifeSpan;
-            updated->pendingLifeSpan = 0.0;
-            auto armed = SetActorLifeSpan(actor, seconds);
+        // initialLifeSpan을 지금부터 센다(UE BeginPlay의 SetLifeSpan(InitialLifeSpan)).
+        if (updated->initialLifeSpan > 0.0) {
+            auto armed = ArmActorLifeSpan(actor, updated->initialLifeSpan);
             (void)armed;
             updated = FindActorRecord(actor);
         }

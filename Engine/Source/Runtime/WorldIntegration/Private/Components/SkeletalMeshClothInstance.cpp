@@ -33,6 +33,8 @@ SkeletalMeshClothInstance::SkeletalMeshClothInstance(Allocator& allocator,
                                                      float maxPhysicsDelta) noexcept
     : allocator_(&allocator), mesh_(Move(mesh)), dataIndices_(allocator), lodHasCloth_(allocator),
       context_(allocator), external_(allocator), environmentOverlaps_(allocator),
+      environmentBodies_(allocator), environmentPartComponents_(allocator),
+      environmentParts_(allocator), environmentShapes_(allocator),
       maxPhysicsDelta_(maxPhysicsDelta) {
     ROCKS_ASSERT(mesh_);
 }

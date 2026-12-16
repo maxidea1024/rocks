@@ -597,6 +597,49 @@ bool ClothEnvValidCache(const ClothEnvironmentConvex& cache) noexcept {
     return true;
 }
 
+// 부분 하나의 검사다(11.7.7절 6 — transform·convex 캐시 수·캐시 구간). geometry null은 계약
+// 위반이다.
+bool ClothEnvValidPart(const ClothEnvironmentBody& part) noexcept {
+    ROCKS_ASSERT(part.geometry != nullptr);
+    if (!part.componentToWorld.IsValid() ||
+        part.convexes.Size() != part.geometry->convexes.Size()) {
+        return false;
+    }
+
+    for (const ClothEnvironmentConvex& cache : part.convexes) {
+        if (!ClothEnvValidCache(cache)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 부분 하나의 형상 수와 단순을 만드는지다(11.7.7절 1).
+struct ClothEnvPartShapeCount {
+    usize count = 0;
+    bool makeSimple = false;
+};
+
+// UE NumSyncShapes 한 body setup 몫(ChaosInterfaceUtils.cpp:89–95).
+ClothEnvPartShapeCount ClothEnvPartShapes(const ClothEnvironmentBody& part) noexcept {
+    const SimpleCollision& geometry = *part.geometry;
+    const CollisionComplexity complexity = ResolveCollisionComplexity(part.complexity);
+    ClothEnvPartShapeCount shapes;
+    shapes.makeSimple =
+        complexity != CollisionComplexity::ComplexAsSimple || part.triangleMeshCount == 0;
+    const bool makeComplex = StaticMeshUsesComplexTriangles(complexity, geometry);
+    // UE 단순 수는 만든 shape 수다 — 점이 없는 convex 원소는 shape가 없다.
+    usize absentConvexes = 0;
+    for (const ClothEnvironmentConvex& cache : part.convexes) {
+        absentConvexes += cache.present ? 0 : 1;
+    }
+
+    shapes.count = (shapes.makeSimple ? geometry.ElementCount() - absentConvexes : 0) +
+                   (makeComplex ? static_cast<usize>(part.triangleMeshCount) : 0);
+    return shapes;
+}
+
 Result<void> ClothEnvAppend(const ClothEnvironmentBody& body, const ClothEnvBase& base,
                             double thickness, ClothCollisionData& out) noexcept {
     const SimpleCollision& geometry = *body.geometry;
@@ -708,56 +751,63 @@ Result<void> AppendClothEnvironmentCollision(const ClothEnvironmentBody& body,
                                              const Transform& clothComponentToWorld,
                                              const ClothEnvironmentSettings& settings,
                                              ClothCollisionData& out) noexcept {
-    ROCKS_ASSERT(body.geometry != nullptr);
-    const SimpleCollision& geometry = *body.geometry;
+    return AppendClothEnvironmentCollision(Span<const ClothEnvironmentBody>(&body, 1),
+                                           clothComponentToWorld, settings, out);
+}
+
+Result<void> AppendClothEnvironmentCollision(Span<const ClothEnvironmentBody> parts,
+                                             const Transform& clothComponentToWorld,
+                                             const ClothEnvironmentSettings& settings,
+                                             ClothCollisionData& out) noexcept {
     // 검사를 먼저 마쳐 실패해도 out이 그대로다.
-    if (!body.componentToWorld.IsValid() || !clothComponentToWorld.IsValid() ||
-        body.convexes.Size() != geometry.convexes.Size() || !math::IsFinite(settings.thickness) ||
+    if (!clothComponentToWorld.IsValid() || !math::IsFinite(settings.thickness) ||
         settings.maxShapes < 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (const ClothEnvironmentConvex& cache : body.convexes) {
-        if (!ClothEnvValidCache(cache)) {
+    for (const ClothEnvironmentBody& part : parts) {
+        if (!ClothEnvValidPart(part)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    // UE NumSyncShapes(EnvironmentalCollisions.cpp:104–111, ChaosInterfaceUtils.cpp:89–95).
-    const CollisionComplexity complexity = ResolveCollisionComplexity(body.complexity);
-    const bool makeSimple =
-        complexity != CollisionComplexity::ComplexAsSimple || body.triangleMeshCount == 0;
-    const bool makeComplex = StaticMeshUsesComplexTriangles(complexity, geometry);
-    // UE 단순 수는 만든 shape 수다 — 점이 없는 convex 원소는 shape가 없다.
-    usize absentConvexes = 0;
-    for (const ClothEnvironmentConvex& cache : body.convexes) {
-        absentConvexes += cache.present ? 0 : 1;
+    // UE NumSyncShapes는 weld 뿌리 actor의 모든 형상 수다(EnvironmentalCollisions.cpp:104–111).
+    usize shapeCount = 0;
+    for (const ClothEnvironmentBody& part : parts) {
+        shapeCount += ClothEnvPartShapes(part).count;
     }
 
-    const usize shapeCount = (makeSimple ? geometry.ElementCount() - absentConvexes : 0) +
-                             (makeComplex ? static_cast<usize>(body.triangleMeshCount) : 0);
-    if (shapeCount == 0 || shapeCount > static_cast<usize>(settings.maxShapes) || !makeSimple) {
+    if (shapeCount == 0 || shapeCount > static_cast<usize>(settings.maxShapes)) {
         return Result<void>::Success();
     }
 
     const Transform3d inverse = cloth_solver::ClothExternalSpaceInverse(clothComponentToWorld);
-    const Transform3d component = body.componentToWorld.ToTransform3d();
-    ClothEnvBase base;
-    base.unscaled = Transform3d::MultiplyDiscardShear(
-        Transform3d(component.rotation, component.translation, Vec3d(1.0, 1.0, 1.0)), inverse);
-    base.matrix = ClothEnvMatrixWithScale(Transform3d::MultiplyDiscardShear(component, inverse));
-    base.adjoint = ClothEnvTransposeAdjoint(base.matrix);
-    base.determinant = ClothEnvDeterminant(base.matrix);
-
     ClothEnvMark mark;
     mark.spheres = out.spheres.Size();
     mark.connections = out.connections.Size();
     mark.boxes = out.boxes.Size();
     mark.convexes = out.convexes.Size();
-    if (auto appended = ClothEnvAppend(body, base, static_cast<double>(settings.thickness), out);
-        !appended) {
-        ClothEnvRollback(out, mark);
-        return appended;
+    for (const ClothEnvironmentBody& part : parts) {
+        // 단순을 만들지 않는 부분은 붙일 형상이 없다(삼각형 메시는 쓰지 않는다 — UE TODO
+        // :350–358).
+        if (!ClothEnvPartShapes(part).makeSimple) {
+            continue;
+        }
+
+        const Transform3d component = part.componentToWorld.ToTransform3d();
+        ClothEnvBase base;
+        base.unscaled = Transform3d::MultiplyDiscardShear(
+            Transform3d(component.rotation, component.translation, Vec3d(1.0, 1.0, 1.0)), inverse);
+        base.matrix =
+            ClothEnvMatrixWithScale(Transform3d::MultiplyDiscardShear(component, inverse));
+        base.adjoint = ClothEnvTransposeAdjoint(base.matrix);
+        base.determinant = ClothEnvDeterminant(base.matrix);
+        if (auto appended =
+                ClothEnvAppend(part, base, static_cast<double>(settings.thickness), out);
+            !appended) {
+            ClothEnvRollback(out, mark);
+            return appended;
+        }
     }
 
     return Result<void>::Success();

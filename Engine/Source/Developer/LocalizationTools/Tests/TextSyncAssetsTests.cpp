@@ -717,18 +717,22 @@ TEST(TextSyncAssets_RenamedFolderLettersKeepTheFiles) {
     }
 }
 
+// 메타데이터 문구 text를 domain에 더한다.
+void AddMetadata(TextSyncDomain& domain, StringView key, StringView source) {
+    TextSyncText text;
+    CHECK(text.key.TryAssign(key));
+    CHECK(text.source.TryAssign(source));
+    CHECK(text.context.TryAssign("Game::Type DisplayName"));
+    CHECK(domain.texts.TryPushBack(Move(text)));
+}
+
 TEST(TextSyncAssets_MetadataAndAssetsSyncTogetherApart) {
-    // 같은 id가 메타데이터와 에셋 두 범위에 있어도 범위마다 자기 폴더에만 쓴다.
+    // 메타데이터·에셋을 함께 Sync하면 범위마다 자기 폴더에만 쓴다.
     AssetScratch scratch;
     scratch.MakeFolder("Loc/ko");
     TextSyncRoot root = MakeRoot(scratch);
-    TextSyncDomain& meta = AddDomainTo(root.metadataDomains, "Game");
-    TextSyncText text;
-    CHECK(text.key.TryAssign(IdA));
-    CHECK(text.source.TryAssign("Name"));
-    CHECK(text.context.TryAssign("Game::Type DisplayName"));
-    CHECK(meta.texts.TryPushBack(Move(text)));
-    AddAsset(AddDomainTo(root.assetDomains, "UI"), IdA, "Play", MenuAsset, "a");
+    AddMetadata(AddDomainTo(root.metadataDomains, "Game"), IdA, "Name");
+    AddAsset(AddDomainTo(root.assetDomains, "UI"), IdB, "Play", MenuAsset, "a");
     TextSyncResult result;
     CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(&root, 1), Today,
                         result, TextSyncMode::Write, TextSyncMetadata::Sync, TextSyncAssets::Sync));
@@ -737,15 +741,35 @@ TEST(TextSyncAssets_MetadataAndAssetsSyncTogetherApart) {
     CHECK(FindSummary(result, TextSyncScope::Metadata) != nullptr);
     CHECK(FindSummary(result, TextSyncScope::Assets) != nullptr);
     CHECK(scratch.Read("Loc/en/Meta/Game.json5").View().Contains("\"source\": \"Name\""));
-    CHECK(!scratch.Read("Loc/en/Meta/Game.json5").View().Contains("\"source\": \"Play\""));
+    CHECK(!scratch.Read("Loc/en/Meta/Game.json5").View().Contains(IdB));
     CHECK(scratch.Read("Loc/en/Assets/UI.json5").View().Contains("\"source\": \"Play\""));
-    CHECK(!scratch.Read("Loc/en/Assets/UI.json5").View().Contains("\"source\": \"Name\""));
+    CHECK(!scratch.Read("Loc/en/Assets/UI.json5").View().Contains(IdA));
     CHECK(scratch.Read("Loc/ko/Meta/Game.json5").View().Contains(IdA));
-    CHECK(scratch.Read("Loc/ko/Assets/UI.json5").View().Contains(IdA));
+    CHECK(scratch.Read("Loc/ko/Assets/UI.json5").View().Contains(IdB));
+
+    // 실행 중 catalog는 두 범위를 한 표에 넣으므로 메타데이터 문구와 같은 id의 에셋 문구는 모든
+    // 자리 Error이고 아무 파일도 쓰지 않는다(다른 루트의 메타데이터여도, 원문이 같아도 —
+    // 7.2절 "LZ5c3b1 구현 규칙").
+    AssetScratch shared;
+    TextSyncRoot both[2] = {MakeRoot(shared), MakeRoot(shared, "Game/Loc")};
+    AddMetadata(AddDomainTo(both[0].metadataDomains, "Engine"), IdC, "Play");
+    TextSyncDomain& ui = AddDomainTo(both[1].assetDomains, "UI");
+    AddAsset(ui, IdC, "Play", MenuAsset, "a");
+    AddAsset(ui, IdC, "Play", MenuAsset, "b");
+    TextSyncResult collided;
+    CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(both, 2), Today,
+                        collided, TextSyncMode::Write, TextSyncMetadata::Sync,
+                        TextSyncAssets::Sync));
+    CHECK(CountErrors(collided, "asset text id '0e000000-0000-0000-0000-00000000000c' of "
+                                "/Game/UI/Menu") == 2);
+    CHECK(CountErrors(collided, "is also a metadata text id; run text-fix-ids") == 2);
+    CHECK(collided.errorCount == 2);
+    CHECK(collided.changes.IsEmpty());
+    CHECK(shared.Read("Loc/en/Meta/Engine.json5").View() == "<missing>");
 
     // 한 범위를 비우면 그 범위 파일만 지운다.
     TextSyncRoot assetsOnly = MakeRoot(scratch);
-    AddAsset(AddDomainTo(assetsOnly.assetDomains, "UI"), IdA, "Play", MenuAsset, "a");
+    AddAsset(AddDomainTo(assetsOnly.assetDomains, "UI"), IdB, "Play", MenuAsset, "a");
     TextSyncResult removed;
     CHECK(SyncTextFiles(platform::PhysicalFileSystem(), Span<const TextSyncRoot>(&assetsOnly, 1),
                         Today, removed, TextSyncMode::Write, TextSyncMetadata::Sync,

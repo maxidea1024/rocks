@@ -253,9 +253,12 @@ private:
     float localCapLength_;
 };
 
-// 선분이 축 정렬인지다(가로 또는 세로).
+// 선분이 축 정렬인지다(가로 또는 세로). 길이 0 선분은 방향이 없어 축 정렬이 아니다.
 bool IsAxisAligned(Vec2 delta) noexcept {
-    return math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance;
+    const bool degenerate =
+        math::Abs(delta.x) < LineAxisTolerance && math::Abs(delta.y) < LineAxisTolerance;
+    return !degenerate &&
+           (math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance);
 }
 
 // 두 축 정렬 선분이 서로 수직인지다(가로 다음 세로, 세로 다음 가로).
@@ -384,25 +387,50 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
             position = box.geometry.render.Apply(position);
         }
 
+        const auto snapCenter = [center](Vec2 position) noexcept {
+            return Vec2(math::Floor(position.x + 0.5f - center) + center,
+                        math::Floor(position.y + 0.5f - center) + center);
+        };
+
+        // 중심 규칙으로 맞춰 같은 자리에 겹치는 연속 점은 하나로 줄인다(맞추기 전 값과 색은 첫 점
+        // 것). 길이 0 선분이 남으면 정사각 이음 판정에서 영 벡터가 가로로 보여 모서리를 두 번
+        // 칠하거나 비운다. 끝점 규칙은 줄인 뒤 남은 처음·끝 선분으로 정한다(접혀 지워진 짧은 끝
+        // 선분이 정하지 않게).
+        const usize count = positions.Size();
+        usize kept = count == 0 ? 0 : 1;
+        Vec2 lastSnapped = count == 0 ? Vec2{} : snapCenter(positions[0]);
+        for (usize i = 1; i < count; ++i) {
+            const Vec2 snapped = snapCenter(positions[i]);
+            if (snapped.x != lastSnapped.x || snapped.y != lastSnapped.y) {
+                positions[kept] = positions[i];
+                colors[kept] = colors[i];
+                lastSnapped = snapped;
+                ++kept;
+            }
+        }
+
+        (void)positions.TryResize(kept); // 줄이기는 실패하지 않는다.
+        (void)colors.TryResize(kept);
+
         // 축 정렬 선분의 끝점(꺾은선 처음·끝)은 길이 방향 좌표를 픽셀 경계에 맞춘다 — 끝이 픽셀
         // 가운데에 걸려 래스터 규칙에 기대지 않게(가로선이면 x, 세로선이면 y). 안쪽 점은 두 축 모두
-        // 중심 규칙이고, 수직으로 꺾이면 BuildSolidLine의 정사각 이음이 모서리를 덮는다.
-        const usize count = positions.Size();
+        // 중심 규칙이고, 수직으로 꺾이면 BuildSolidLine의 정사각 이음이 모서리를 덮는다. 끝점을
+        // 경계로 옮겨도 이웃 점과 겹치지 않는다(중심 규칙으로 한 픽셀 이상 떨어진 점이다).
         bool alongX[2] = {};
         bool alongY[2] = {};
-        if (count >= 2) {
+        if (kept >= 2) {
             const Vec2 ends[2][2] = {{positions[0], positions[1]},
-                                     {positions[count - 1], positions[count - 2]}};
+                                     {positions[kept - 1], positions[kept - 2]}};
             for (usize end = 0; end < 2; ++end) {
-                const Vec2 delta = ends[end][1] - ends[end][0];
+                const Vec2 delta = snapCenter(ends[end][1]) - snapCenter(ends[end][0]);
                 alongX[end] = math::Abs(delta.y) < LineAxisTolerance;
                 alongY[end] = math::Abs(delta.x) < LineAxisTolerance;
             }
         }
 
-        for (usize i = 0; i < count; ++i) {
+        for (usize i = 0; i < kept; ++i) {
             const usize end = i == 0 ? 0 : 1;
-            const bool isEnd = i == 0 || i + 1 == count;
+            const bool isEnd = i == 0 || i + 1 == kept;
             const float centerX = isEnd && alongX[end] ? 0.0f : center;
             const float centerY = isEnd && alongY[end] ? 0.0f : center;
             positions[i] = {math::Floor(positions[i].x + 0.5f - centerX) + centerX,

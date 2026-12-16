@@ -253,7 +253,9 @@ TEST(TextServiceWatch_RelevantChanges) {
         MakeChange(Kind::Modified, "ja/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Old/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Edit.json5.bak"),
-        MakeChange(Kind::Modified, "ko/Assets/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Assets/Old/Edit.json5"),
+        MakeChange(Kind::Modified, "ko/Assets/Edit.txt"),
+        MakeChange(Kind::Modified, "ja/Assets/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Meta/Old/Edit.json5"),
         MakeChange(Kind::Modified, "ko/Meta/Edit.txt"),
         MakeChange(Kind::Modified, "ko/Metadata/Edit.json5"),
@@ -285,6 +287,10 @@ TEST(TextServiceWatch_RelevantChanges) {
         MakeChange(Kind::Modified, "ko/Meta/Engine.json5"),
         MakeChange(Kind::Added, "en/meta/Engine.json5"),
         MakeChange(Kind::Removed, "ko/Meta"),
+        // Assets 하위 폴더 자체와 그 바로 아래 번역 파일(LZ5c3b1 — 대소문자 무시).
+        MakeChange(Kind::Modified, "ko/Assets/UI.json5"),
+        MakeChange(Kind::Added, "en/assets/_Root.json5"),
+        MakeChange(Kind::Removed, "ko/Assets"),
         MakeChange(Kind::Overflow, ""),
         MakeChange(Kind::RootRemoved, ""),
     };

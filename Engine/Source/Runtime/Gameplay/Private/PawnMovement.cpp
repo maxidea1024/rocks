@@ -97,6 +97,21 @@ ObjectHandle Pawn::MovementComponentHandle() const noexcept {
     return {};
 }
 
+void Pawn::TurnOff() noexcept {
+    // UE APawn::TurnOff(Pawn.cpp:408-426).
+    (void)SetActorEnableCollision(false);
+    const ObjectHandle movement = MovementComponentHandle();
+    if (!movement.IsNull()) {
+        (void)GetWorld().With<PawnMovementComponent>(movement,
+                                                     [](PawnMovementComponent& component) noexcept {
+                                                         component.StopMovementImmediately();
+                                                         (void)component.SetTickEnabled(false);
+                                                     });
+    }
+
+    DisableComponentsSimulatePhysics();
+}
+
 void Pawn::InternalAddMovementInput(const Vec3d& worldAccel, bool force) noexcept {
     // UE Internal_AddMovementInput(:859). 모든 입력 경로(Pawn·이동 컴포넌트·경로 추종)가 지나는
     // 곳이라 여기서 비유한 값을 버린다(UE는 그대로 더한다 — 34.10절).

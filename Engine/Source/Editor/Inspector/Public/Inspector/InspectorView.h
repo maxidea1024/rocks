@@ -13,6 +13,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Localization/Text.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -41,6 +42,8 @@ inline constexpr StringView InspectorDefaultViewId = "Inspector";
 // 줄(선택 이름·잠금 단추 — 29장 ST6d3a, UE bLockable)을 둔다. defaults는 다름·되돌리기 hook이다
 // (31장 STD132 — null이면 클래스 기본값·노드 기준, 있으면 보기보다 오래 산다). editGate는 행
 // 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만, 있으면 보기보다 오래 산다).
+// valueColumnRatio는 값 열의 처음 비율이다(UE FDetailsViewArgs::ColumnWidth — World Settings 패널은
+// 0.5, 41.3절 2). 0 초과 1 미만이 아니거나 NaN이면 Initialize가 InvalidArgument다.
 struct InspectorViewArgs {
     const InspectorValueEditors* editors = nullptr;
     StringView viewId = InspectorDefaultViewId;
@@ -50,6 +53,7 @@ struct InspectorViewArgs {
     bool lockable = false;
     InspectorDefaultsProvider* defaults = nullptr;
     InspectorEditGate* editGate = nullptr;
+    float valueColumnRatio = ui::PropertyGridValueColumnRatio;
 };
 
 // Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).

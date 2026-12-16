@@ -192,18 +192,20 @@ TEST(DebugDraw_ChoosesBatchersAndExpires) {
     REQUIRE(world.Tick(FrameSeconds));
     CHECK(transient.IsEmpty() && foreground.IsEmpty());
 
-    // 2초 수명은 pause 중 줄지 않고, 진행하면 빠진다.
+    // 2초 수명은 pause 중 줄지 않고, 진행하면 빠진다. 위 두 프레임은 pause가 아니라 이미 줄었다.
+    const float beforePause = persistent.Lines()[0].remainingLifeTime;
+    CHECK(beforePause < 2.0f);
     world.SetPaused(true);
     for (uint32 frame = 0; frame < 180; ++frame) {
         REQUIRE(world.Tick(FrameSeconds));
     }
 
     CHECK(persistent.Lines().Size() == 2);
-    CHECK(persistent.Lines()[0].remainingLifeTime == 2.0f);
+    CHECK(persistent.Lines()[0].remainingLifeTime == beforePause);
     // 디버그 단일 스텝 프레임은 pause가 아니므로 그 한 프레임만큼 수명이 준다.
     REQUIRE(world.Clock().RequestSingleStep());
     REQUIRE(world.Tick(FrameSeconds));
-    CHECK(persistent.Lines()[0].remainingLifeTime < 2.0f);
+    CHECK(persistent.Lines()[0].remainingLifeTime < beforePause);
     REQUIRE(world.Tick(FrameSeconds));
     const float afterStep = persistent.Lines()[0].remainingLifeTime;
     REQUIRE(world.Tick(FrameSeconds));

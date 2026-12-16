@@ -36,6 +36,9 @@ struct PanelDesc {
     // 탭 머리·Window 메뉴에 보이는 이름이다(보통 Loc — Docs/Design/RocksStrata 16.13절, 필수 —
     // 키는 등록하는 모듈의 영역 이름으로 시작한다). 레이블에 묶여 그 창의 언어로 보인다.
     Text displayName{};
+    // Window 메뉴 항목의 툴팁이다(UE FTabSpawnerEntry::SetTooltipText — 비면 없음, RocksStrata
+    // 41.3절 3).
+    Text toolTip{};
     // 등록한 모듈 이름이다(모듈이 내려가면 CloseOwner로 그 패널을 닫는다).
     StringView owner{};
     PanelContentFactory makeContent{};
@@ -169,6 +172,8 @@ public:
     // 등록·빼기까지 유효하다(메뉴 항목은 복제해 묶는다).
     StringView IdAt(usize index) const noexcept;
     const Text& DisplayNameAt(usize index) const noexcept;
+    // index번째 등록의 Window 메뉴 툴팁이다(없거나 넘으면 빈 Text — 유효 기간은 표시 이름과 같다).
+    const Text& ToolTipAt(usize index) const noexcept;
 
 private:
     struct Entry {
@@ -177,6 +182,7 @@ private:
 
         String id;
         Text displayName;
+        Text toolTip;
         String owner;
         PanelContentFactory makeContent;
         Vec2 windowSize = PanelDefaultWindowSize;

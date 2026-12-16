@@ -59,9 +59,10 @@ Span<const ScreenActionMapping> ScreenInputRouter::Mappings() const noexcept {
     return mappings_.View();
 }
 
-void ScreenInputRouter::SetInputHost(ScreenInputHost* host) noexcept {
+void ScreenInputRouter::SetInputHost(ScreenInputHost* host,
+                                     const Optional<ScreenInputConfig>& applied) noexcept {
     inputHost_ = host;
-    appliedConfig_ = {};
+    appliedConfig_ = host != nullptr ? applied : Optional<ScreenInputConfig>{};
 }
 
 bool ScreenInputRouter::ApplyInputConfig() noexcept {
@@ -101,8 +102,8 @@ bool ScreenInputRouter::ApplyInputConfig() noexcept {
         app_.CancelGamepadKeys(screens_.UserId());
     }
 
-    // 붙잡지 않으면 커서는 늘 보인다(1938–1949행), 붙잡으면 showCursor대로다(1918–1921행).
-    inputHost_->SetMouseCapture(next.captureMouse, next.captureMouse ? next.showCursor : true);
+    // viewport capture·잠금·커서와 PC 커서 표시다(1907–1985행).
+    inputHost_->ApplyViewportInput(next, device_ == ScreenInputDevice::Touch);
     return true;
 }
 
@@ -114,21 +115,48 @@ Result<SharedPtr<ScreenDeviceState>> ScreenInputRouter::ObserveDevice() noexcept
             return state;
         }
 
-        // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
-        auto subscribed =
-            state.Value()->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
-                device_ = device;
-                deviceChanged_.ExecuteIfBound(device);
-            });
-        if (!subscribed) {
-            return Result<SharedPtr<ScreenDeviceState>>::Failure(subscribed.Error());
+        if (auto shared = ShareDevice(Move(state.Value())); !shared) {
+            return Result<SharedPtr<ScreenDeviceState>>::Failure(shared.Error());
         }
-
-        deviceSubscription_ = subscribed.Value();
-        deviceState_ = Move(state.Value());
     }
 
     return Result<SharedPtr<ScreenDeviceState>>::Success(deviceState_);
+}
+
+Result<void> ScreenInputRouter::ShareDevice(SharedPtr<ScreenDeviceState> state) noexcept {
+    if (!state) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (routing_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state.Get() == deviceState_.Get()) {
+        return Result<void>::Success();
+    }
+
+    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
+    auto subscribed = state->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
+        device_ = device;
+        deviceChanged_.ExecuteIfBound(device);
+    });
+    if (!subscribed) {
+        return Result<void>::Failure(subscribed.Error());
+    }
+
+    if (deviceState_) {
+        deviceState_->OnChanged().Remove(deviceSubscription_);
+    }
+
+    deviceSubscription_ = subscribed.Value();
+    deviceState_ = Move(state);
+    if (device_ != deviceState_->Device()) {
+        device_ = deviceState_->Device();
+        deviceChanged_.ExecuteIfBound(device_);
+    }
+
+    return Result<void>::Success();
 }
 
 ScreenInputRouter::~ScreenInputRouter() noexcept {
@@ -172,12 +200,8 @@ Result<bool> ScreenInputRouter::Dispatch(input::Key key, uint32 pressed) noexcep
     return Result<bool>::Success(false);
 }
 
-Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool allowUi) noexcept {
+uint32 ScreenInputRouter::TrackGamepad(const input::InputEvent& event) noexcept {
     const auto index = event.gamepadIndex;
-    if (index >= input::MaxGamepads) {
-        return Result<bool>::Failure(ErrorCode::InvalidArgument);
-    }
-
     const auto old = pads_[index];
     const auto& pad = event.gamepad;
     pads_[index] = pad;
@@ -194,6 +218,49 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
         Observe(ScreenInputDevice::Gamepad);
     }
 
+    return pressed;
+}
+
+void ScreenInputRouter::ObservePointerOrKey(const input::InputEvent& event) noexcept {
+    using input::InputEventType;
+    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved) {
+        Observe(ScreenInputDevice::Touch);
+    } else if (event.type == InputEventType::MouseDown || event.type == InputEventType::MouseMove ||
+               event.type == InputEventType::MouseWheel || event.type == InputEventType::KeyDown) {
+        Observe(ScreenInputDevice::KeyboardMouse);
+    }
+}
+
+void ScreenInputRouter::NoteHandled(const input::InputEvent& event) noexcept {
+    if (routing_) {
+        return;
+    }
+
+    routing_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        routing_ = false;
+    };
+    (void)ApplyInputConfig();
+    if (event.type == input::InputEventType::GamepadState) {
+        if (event.gamepadIndex < input::MaxGamepads) {
+            (void)TrackGamepad(event);
+        }
+
+        return;
+    }
+
+    ObservePointerOrKey(event);
+}
+
+Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool allowUi,
+                                        bool routeUi) noexcept {
+    const auto index = event.gamepadIndex;
+    if (index >= input::MaxGamepads) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const auto& pad = event.gamepad;
+    const uint32 pressed = TrackGamepad(event);
     if (!allowUi) {
         // UI가 받지 않아도 패드 상태는 맞춘다(다음에 UI가 받을 때 누른 버튼을 새 누름으로 보지
         // 않게).
@@ -226,9 +293,10 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
         }
     }
 
-    // 버튼·스틱은 키 경로로 간다(D-pad navigation, South 확인, East 뒤로 — 20.8절).
+    // 버튼·스틱은 키 경로로 간다(D-pad navigation, South 확인, East 뒤로 — 20.8절). 게임
+    // viewport(RouteUnhandled)에서는 UI가 이미 받았으므로 다시 보내지 않는다.
     const auto root = screens_.ActiveRoot();
-    if (root) {
+    if (routeUi && root) {
         auto routed = app_.RouteGamepadState(user, index, pad, root);
         if (!routed || routed.Value()) {
             return routed;
@@ -248,6 +316,14 @@ Result<bool> ScreenInputRouter::Gamepad(const input::InputEvent& event, bool all
 }
 
 Result<bool> ScreenInputRouter::Route(const input::InputEvent& event) noexcept {
+    return RouteImpl(event, true);
+}
+
+Result<bool> ScreenInputRouter::RouteUnhandled(const input::InputEvent& event) noexcept {
+    return RouteImpl(event, false);
+}
+
+Result<bool> ScreenInputRouter::RouteImpl(const input::InputEvent& event, bool routeUi) noexcept {
     if (routing_) {
         return Result<bool>::Failure(ErrorCode::Busy);
     }
@@ -267,26 +343,20 @@ Result<bool> ScreenInputRouter::Route(const input::InputEvent& event) noexcept {
         }
 
         app_.ResetGamepads();
-
-        return adapter_.Route(event);
+        // 게임 viewport에서는 창 사건을 이미 UI에 알렸다(GameViewportUi::RouteInput).
+        return routeUi ? adapter_.Route(event) : Result<bool>::Success(false);
     }
 
     if (event.type == InputEventType::PointerCaptureLost) {
-        return adapter_.Route(event);
+        return routeUi ? adapter_.Route(event) : Result<bool>::Success(false);
     }
 
     if (event.type == InputEventType::GamepadState) {
-        auto handled = Gamepad(event, allowUi);
+        auto handled = Gamepad(event, allowUi, routeUi);
         return handled && block ? Result<bool>::Success(true) : Move(handled);
     }
 
-    if (event.type == InputEventType::TouchBegan || event.type == InputEventType::TouchMoved) {
-        Observe(ScreenInputDevice::Touch);
-    } else if (event.type == InputEventType::MouseDown || event.type == InputEventType::MouseMove ||
-               event.type == InputEventType::MouseWheel || event.type == InputEventType::KeyDown) {
-        Observe(ScreenInputDevice::KeyboardMouse);
-    }
-
+    ObservePointerOrKey(event);
     if (!allowUi) {
         return Result<bool>::Success(false);
     }
@@ -300,9 +370,11 @@ Result<bool> ScreenInputRouter::Route(const input::InputEvent& event) noexcept {
 
     auto local = event;
     local.userId = screens_.UserId();
-    auto handled = adapter_.RouteWithin(local, screens_.ActiveRoot());
-    if (!handled || handled.Value()) {
-        return handled;
+    if (routeUi) {
+        auto handled = adapter_.RouteWithin(local, screens_.ActiveRoot());
+        if (!handled || handled.Value()) {
+            return handled;
+        }
     }
 
     // 초점이 사라진 채 방향·Tab·확인 키가 오면 화면의 원하는 초점 대상에 초점을 준다(20.8절).

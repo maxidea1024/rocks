@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <UiScreens/ScreenInputRouter.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 
 namespace rocks {
@@ -135,15 +136,17 @@ void GameViewportUi::SetWindowFocused(bool focused, bool captureAllowed) noexcep
 
     const bool regained = !windowFocused_;
     windowFocused_ = true;
-    const bool permanent =
-        state_.captureMode == MouseCaptureMode::CapturePermanently ||
-        state_.captureMode == MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown;
+    const bool permanent = ui::IsPermanentCapture(state_.captureMode);
     // 크기가 정해지기 전이면 기준점이 없다(UE 마우스 경로도 GetSizeXY() != 0을 본다).
     const bool sized = width_ != 0 && height_ != 0;
     if (regained && captureAllowed && permanent && sized && !state_.ignoreInput && !captured_) {
         // UE OnFocusReceived는 viewport 가운데에서 capture한다(AcquireFocusAndCapture(Size / 2)).
-        BeginCapture(ViewportCenter());
+        BeginCapture(ViewportCenter(), PressCaptureIsRelative());
+        return;
     }
+
+    // focus가 있으면 커서는 PC 값을 따른다(GetCursor).
+    SyncWindow();
 }
 
 void GameViewportUi::LoseWindowFocus() noexcept {
@@ -283,6 +286,14 @@ Result<void> GameViewportUi::RecordToTexture(ui::UiTextureId target,
 
 Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
                                               const input::InputEvent& event) noexcept {
+    auto routed = RouteEvent(player, event);
+    // 라우팅이 UI focus를 바꿨을 수 있다 — 커서 보임은 viewport focus를 본다(GetCursor).
+    SyncWindow();
+    return routed;
+}
+
+Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
+                                              const input::InputEvent& event) noexcept {
     const auto* entry = FindPlayer(player);
     if (entry == nullptr) {
         return Result<InputRoute>::Failure(ErrorCode::NotFound);
@@ -290,6 +301,8 @@ Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
 
     input::InputEvent routed = event;
     routed.userId = entry->user;
+    // 라우팅 중 처리기가 표를 바꿀 수 있어(플레이어 제거 등) 포인터 값을 먼저 복사한다.
+    ui::ScreenInputRouter* router = entry->router;
     if (IsWindowEvent(event.type)) {
         if (event.type == input::InputEventType::FocusLost) {
             LoseWindowFocus();
@@ -303,26 +316,43 @@ Result<InputRoute> GameViewportUi::RouteInput(ObjectHandle player,
             return Result<InputRoute>::Failure(ui.Error());
         }
 
+        // 라우터도 패드 추적을 비운다(FocusLost). 창 사건은 늘 게임에도 준다.
+        if (auto noted = RouteUnhandled(router, routed); !noted) {
+            return Result<InputRoute>::Failure(noted.Error());
+        }
+
         return Result<InputRoute>::Success(InputRoute::ToGame);
     }
 
-    return IsPointerEvent(event.type) ? RoutePointer(routed) : RouteKey(routed);
+    return IsPointerEvent(event.type) ? RoutePointer(routed, router) : RouteKey(routed, router);
 }
 
-Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event) noexcept {
+Result<bool> GameViewportUi::RouteUnhandled(ui::ScreenInputRouter* router,
+                                            const input::InputEvent& event) noexcept {
+    return router != nullptr ? router->RouteUnhandled(event) : Result<bool>::Success(false);
+}
+
+Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event,
+                                                ui::ScreenInputRouter* router) noexcept {
     if (event.type != input::InputEventType::MouseMove || !event.relative) {
         lastPointer_ = Vec2(event.x, event.y);
         pointerKnown_ = true;
     }
 
     TrackButtons(event);
-    // capture 중 포인터는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다).
+    // capture 중 포인터는 UI를 거치지 않는다(UE에서 capture한 viewport가 바로 받는다). 그 단추
+    // 사건도 viewport InputKey로 라우터를 거치므로 Menu·modal이면 게임에 주지 않는다.
     if (captured_) {
         if (ReleasesCaptureOn(event)) {
             ReleaseCapture();
         }
 
-        return Result<InputRoute>::Success(InputRoute::ToGame);
+        auto blocked = RouteUnhandled(router, event);
+        if (!blocked) {
+            return Result<InputRoute>::Failure(blocked.Error());
+        }
+
+        return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
     }
 
     auto handled = adapter_.Route(event);
@@ -331,43 +361,116 @@ Result<InputRoute> GameViewportUi::RoutePointer(const input::InputEvent& event) 
     }
 
     if (state_.ignoreInput || handled.Value()) {
+        if (router != nullptr && handled.Value()) {
+            router->NoteHandled(event);
+        }
+
         return Result<InputRoute>::Success(InputRoute::ToUi);
     }
 
-    if (event.type == input::InputEventType::MouseDown && windowFocused_ &&
+    // capture를 거는 누름은 UE OnMouseButtonDown 순서다(SceneViewport.cpp 703–722행 — 51.6절 UG2a
+    // 6항): CapturePermanently의 첫 누름은 라우터·게임 어디에도 주지 않고 capture만 건다.
+    const bool press = event.type == input::InputEventType::MouseDown && windowFocused_;
+    if (press && state_.captureMode == ui::MouseCaptureMode::CapturePermanently &&
         CaptureStartsOn(event.mouseButton)) {
-        BeginCapture(PointerAnchor());
-        if (state_.captureMode == MouseCaptureMode::CapturePermanently) {
-            return Result<InputRoute>::Success(InputRoute::Consumed);
-        }
+        BeginCapture(PointerAnchor(), PressCaptureIsRelative());
+        return Result<InputRoute>::Success(InputRoute::Consumed);
     }
 
-    return Result<InputRoute>::Success(InputRoute::ToGame);
+    auto blocked = RouteUnhandled(router, event);
+    if (!blocked) {
+        return Result<InputRoute>::Failure(blocked.Error());
+    }
+
+    // 그 밖의 모드는 라우팅(게임 입력) 뒤에 capture한다. 라우팅이 설정을 바꿨으면(메뉴를 열어
+    // capture 없음 — UE bNewMenuWasOpened) 바뀐 상태로 정하고, 이미 capture가 걸렸으면(영구 capture
+    // 설정 적용) 다시 걸지 않는다.
+    if (press && !captured_ && windowFocused_ && !state_.ignoreInput &&
+        CaptureStartsOn(event.mouseButton)) {
+        BeginCapture(PointerAnchor(), PressCaptureIsRelative());
+    }
+
+    return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
 }
 
-Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event) noexcept {
+Result<InputRoute> GameViewportUi::RouteKey(const input::InputEvent& event,
+                                            ui::ScreenInputRouter* router) noexcept {
     if (state_.ignoreInput) {
         auto handled = adapter_.Route(event);
         return handled ? Result<InputRoute>::Success(InputRoute::ToUi)
                        : Result<InputRoute>::Failure(handled.Error());
     }
 
-    // UI focus가 없으면 viewport focus다 — 키는 게임으로 간다(UE focus 경로가 viewport).
-    if (!app_.GetFocus(event.userId)) {
-        return Result<InputRoute>::Success(InputRoute::ToGame);
+    // UI focus가 있으면 focus 경로가 먼저다(UE Slate). 없으면 viewport focus라 키는 viewport
+    // InputKey로 간다 — 라우터가 있으면 라우터가 먼저 보고(동작·focus 없는 navigation·뒤로·차단),
+    // 없으면 게임이다.
+    if (app_.GetFocus(event.userId)) {
+        auto handled = adapter_.Route(event);
+        if (!handled) {
+            return Result<InputRoute>::Failure(handled.Error());
+        }
+
+        if (handled.Value()) {
+            if (router != nullptr) {
+                router->NoteHandled(event);
+            }
+
+            return Result<InputRoute>::Success(InputRoute::ToUi);
+        }
     }
 
-    auto handled = adapter_.Route(event);
-    if (!handled) {
-        return Result<InputRoute>::Failure(handled.Error());
+    auto blocked = RouteUnhandled(router, event);
+    if (!blocked) {
+        return Result<InputRoute>::Failure(blocked.Error());
     }
 
-    return Result<InputRoute>::Success(handled.Value() ? InputRoute::ToUi : InputRoute::ToGame);
+    return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
+}
+
+Result<void> GameViewportUi::SetPlayerRouter(ObjectHandle player,
+                                             ui::ScreenInputRouter* router) noexcept {
+    auto* entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    entry->router = router;
+    return Result<void>::Success();
+}
+
+Result<void> GameViewportUi::SetPlayerCursor(ObjectHandle player, bool hasController,
+                                             bool showCursor) noexcept {
+    auto* entry = FindPlayerForWrite(player);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    entry->hasController = hasController;
+    entry->showCursor = showCursor;
+    SyncWindow();
+    return Result<void>::Success();
+}
+
+void GameViewportUi::FocusViewport() noexcept {
+    if (auto focused = host_.FocusViewport(); !focused) {
+        Log::Warning(LogGameViewportUi, "Could not give the game viewport keyboard focus: {Error}",
+                     focused.Error());
+    }
+}
+
+void GameViewportUi::CenterCursor() noexcept {
+    const Vec2 center = ViewportCenter();
+    if (auto moved = host_.SetCursorPosition(center.x, center.y); !moved) {
+        Log::Warning(LogGameViewportUi,
+                     "Could not move the cursor to the game viewport center: {Error}",
+                     moved.Error());
+    }
 }
 
 void GameViewportUi::SetInputState(const ViewportInputState& state, bool releaseCapture) noexcept {
     state_ = state;
-    if (releaseCapture || state_.ignoreInput || state_.captureMode == MouseCaptureMode::NoCapture) {
+    if (releaseCapture || state_.ignoreInput ||
+        state_.captureMode == ui::MouseCaptureMode::NoCapture) {
         captured_ = false;
     }
 
@@ -385,11 +488,11 @@ void GameViewportUi::ReleaseCapture() noexcept {
 
 void GameViewportUi::CaptureNow() noexcept {
     if (!windowFocused_ || state_.ignoreInput ||
-        state_.captureMode == MouseCaptureMode::NoCapture) {
+        state_.captureMode == ui::MouseCaptureMode::NoCapture) {
         return;
     }
 
-    BeginCapture(PointerAnchor());
+    BeginCapture(PointerAnchor(), true);
 }
 
 bool GameViewportUi::IsCaptured() const noexcept {
@@ -402,7 +505,9 @@ Result<void> GameViewportUi::ClearUserFocus(ObjectHandle player) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return app_.SetFocus(entry->user, SharedPtr<ui::Element>{});
+    auto cleared = app_.SetFocus(entry->user, SharedPtr<ui::Element>{});
+    SyncWindow();
+    return cleared;
 }
 
 const GameViewportUi::PlayerEntry* GameViewportUi::FindPlayer(ObjectHandle player) const noexcept {
@@ -413,6 +518,57 @@ const GameViewportUi::PlayerEntry* GameViewportUi::FindPlayer(ObjectHandle playe
     }
 
     return nullptr;
+}
+
+GameViewportUi::PlayerEntry* GameViewportUi::FindPlayerForWrite(ObjectHandle player) noexcept {
+    for (auto& entry : entries_) {
+        if (entry.player == player) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+const GameViewportUi::PlayerEntry* GameViewportUi::FirstControllerPlayer() const noexcept {
+    // 항목 순서는 AddPlayerLayer 순서이고 GameInstance의 LocalPlayer 순서와 같다(51.6절 UG2a 3항).
+    for (const auto& entry : entries_) {
+        if (entry.hasController) {
+            return &entry;
+        }
+    }
+
+    return nullptr;
+}
+
+bool GameViewportUi::CaptureSeesCursor() const noexcept {
+    const auto* first = FirstControllerPlayer();
+    return first != nullptr && first->showCursor;
+}
+
+bool GameViewportUi::ViewportHasFocus() const noexcept {
+    // UE FSceneViewport::HasFocus(SceneViewport.cpp 111–114행): 첫 Slate 사용자의 focus가 viewport
+    // Widget이다. Rocks에서는 창 focus가 있고 첫 플레이어 UI 사용자에게 UI focus가 없음이다.
+    if (!windowFocused_) {
+        return false;
+    }
+
+    return entries_.Size() == 0 || !app_.GetFocus(entries_[0].user);
+}
+
+bool GameViewportUi::CursorShown() const noexcept {
+    // UE GetCursor(GameViewportClient.cpp 1136–1139행): capture도 viewport focus도 없으면 기본
+    // 커서다(메뉴 버튼이 focus를 가지면 PC가 커서를 숨겨도 보인다).
+    if (!captured_ && !ViewportHasFocus()) {
+        return true;
+    }
+
+    const auto* first = FirstControllerPlayer();
+    return first == nullptr || first->showCursor;
+}
+
+bool GameViewportUi::PressCaptureIsRelative() const noexcept {
+    return state_.hideCursorDuringCapture || !CaptureSeesCursor();
 }
 
 uint32 GameViewportUi::FreeUser() const noexcept {
@@ -431,17 +587,18 @@ uint32 GameViewportUi::FreeUser() const noexcept {
 
 bool GameViewportUi::CaptureStartsOn(input::MouseButton button) const noexcept {
     switch (state_.captureMode) {
-    case MouseCaptureMode::NoCapture:
+    case ui::MouseCaptureMode::NoCapture:
         return false;
-    case MouseCaptureMode::CaptureDuringRightMouseDown:
+    case ui::MouseCaptureMode::CaptureDuringRightMouseDown:
         return button == input::MouseButton::Right;
     default:
         return true;
     }
 }
 
-void GameViewportUi::BeginCapture(Vec2 anchor) noexcept {
+void GameViewportUi::BeginCapture(Vec2 anchor, bool relative) noexcept {
     captured_ = true;
+    relativeCapture_ = relative;
     captureAnchor_ = anchor;
     // 이 뒤 포인터는 UI를 거치지 않으므로 UI의 누름·hover 상태를 지운다.
     app_.CancelPointers(ui::PointerSource::Mouse);
@@ -481,16 +638,21 @@ void GameViewportUi::TrackButtons(const input::InputEvent& event) noexcept {
 }
 
 bool GameViewportUi::ReleasesCaptureOn(const input::InputEvent& event) const noexcept {
-    // 왼쪽·가운데·오른쪽이 모두 올라간 놓음에서만 푼다(UE 851행). 오른쪽 모드는 그 놓음이
-    // 오른쪽일 때만이다. 영구 모드는 놓음으로 풀지 않는다(focus 상실·모드 바꿈).
+    // 왼쪽·가운데·오른쪽이 모두 올라간 놓음에서만 푼다(UE 851행). 커서가 보이면(GetCursor) 모드와
+    // 상관없이 푼다(UE 822–826행). 그 밖에는 누르는 동안 모드만 풀고, 오른쪽 모드는 그 놓음이
+    // 오른쪽일 때만이다. 숨은 커서의 영구 모드는 놓음으로 풀지 않는다(focus 상실·모드 바꿈).
     if (event.type != input::InputEventType::MouseUp || pressedButtons_ != 0) {
         return false;
     }
 
-    switch (state_.captureMode) {
-    case MouseCaptureMode::CaptureDuringMouseDown:
+    if (CursorShown()) {
         return true;
-    case MouseCaptureMode::CaptureDuringRightMouseDown:
+    }
+
+    switch (state_.captureMode) {
+    case ui::MouseCaptureMode::CaptureDuringMouseDown:
+        return true;
+    case ui::MouseCaptureMode::CaptureDuringRightMouseDown:
         return event.mouseButton == input::MouseButton::Right;
     default:
         return false;
@@ -500,16 +662,18 @@ bool GameViewportUi::ReleasesCaptureOn(const input::InputEvent& event) const noe
 void GameViewportUi::SyncWindow() noexcept {
     bool lock = false;
     switch (state_.lockMode) {
-    case MouseLockMode::DoNotLock:
+    case ui::MouseLockMode::DoNotLock:
         break;
-    case MouseLockMode::LockOnCapture:
+    case ui::MouseLockMode::LockOnCapture:
         lock = captured_;
         break;
-    case MouseLockMode::LockAlways:
+    case ui::MouseLockMode::LockAlways:
         lock = true;
         break;
-    case MouseLockMode::LockInFullscreen:
-        lock = fullscreen_;
+    case ui::MouseLockMode::LockInFullscreen:
+        // 전체 화면이면 늘, 창 모드여도 capture 중이면 가둔다(UE ShouldAlwaysLockMouse·
+        // LockDuringCapture — GameViewportClient.h 798–801행, 51.6절 UG2a 2항).
+        lock = fullscreen_ || captured_;
         break;
     }
 
@@ -522,9 +686,9 @@ void GameViewportUi::SyncWindow() noexcept {
         mouseLocked_ = lock;
     }
 
-    // 커서를 숨기는 capture는 늘 상대 이동이다(UE AcquireFocusAndCapture — SceneViewport.cpp
-    // 756–783행). 끌기가 화면 끝에서 멈추지 않는다.
-    const bool relative = captured_ && (state_.relativeMovement || state_.hideCursorDuringCapture);
+    // 상대 이동은 capture를 건 쪽이 정했다(BeginCapture — 커서를 숨기는 capture·PC가 숨긴 커서·
+    // GameOnly와 영구 capture 설정 적용). 끌기가 화면 끝에서 멈추지 않는다.
+    const bool relative = captured_ && relativeCapture_;
     if (relative != pointerLocked_) {
         if (relative) {
             if (auto locked = host_.LockPointer(captureAnchor_.x, captureAnchor_.y); !locked) {
@@ -540,7 +704,12 @@ void GameViewportUi::SyncWindow() noexcept {
         pointerLocked_ = relative;
     }
 
-    const bool hidden = captured_ && (state_.hideCursorDuringCapture || state_.relativeMovement);
+    // 숨김: 상대 이동 중(커서가 기준점에 붙어 움직이지 않는다), capture 중 숨김(PC 커서가 보일 때만
+    // 뜻이 있다 — UE bCursorHiddenDueToCapture), PC가 커서를 숨김(focus나 capture가 있을 때 —
+    // GetCursor).
+    const bool hidden = relative ||
+                        (captured_ && state_.hideCursorDuringCapture && CaptureSeesCursor()) ||
+                        !CursorShown();
     if (hidden != cursorHidden_) {
         if (auto set = host_.SetCursorVisible(!hidden); !set) {
             Log::Warning(LogGameViewportUi,

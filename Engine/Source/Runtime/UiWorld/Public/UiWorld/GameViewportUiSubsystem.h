@@ -44,6 +44,9 @@ public:
     // 것도 하지 않는다. 다시 Attach하면 빈 layer부터다. 떼는 동안 AddWidget은 Busy다.
     void Detach() noexcept;
     GameViewportUi* Viewport() const noexcept;
+    // Attach·Detach마다 1씩 느는 세대 번호다. 창 Application을 참조하는 쪽(PlayerScreenUi의 화면
+    // 라우터)이 붙은 창이 바뀐 것을 알아 그 참조를 버리는 데 쓴다(같은 주소의 새 창도 구분한다).
+    uint64 AttachGeneration() const noexcept;
 
     // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
     // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
@@ -84,6 +87,7 @@ private:
 
     Engine* engine_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
+    uint64 attachGeneration_ = 0;
     UniquePtr<State> state_;
     // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
     bool detaching_ = false;

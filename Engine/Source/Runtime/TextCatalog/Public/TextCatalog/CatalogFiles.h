@@ -37,8 +37,13 @@ inline constexpr StringView TextCatalogMetadataFolder = "Meta";
 
 // 에셋 문구의 하위 폴더 이름이다(7.1절 — `en/Assets/<Content 아래 첫 폴더>.json5`,
 // `<언어>/Assets/<폴더>.json5`). 키는 TextId 표준형이고 메타데이터와 꼴이 같지만 폴더로 나뉜다.
-// 그 안의 Retired·Waivers도 에셋 몫이다. 실행 중 읽기는 LZ5c3b부터다(7.3절 "LZ5c3 나눔").
+// 그 안의 Retired·Waivers도 에셋 몫이다. ReadCultureCatalog가 읽는다(7.2절 "LZ5c3b1 구현 규칙").
 inline constexpr StringView TextCatalogAssetsFolder = "Assets";
+
+// 마운트 바로 아래 에셋(Content 아래 폴더가 없는 에셋)의 문구 파일 이름이다
+// (`en/Assets/_Root.json5`). 다른 Assets 파일 이름은 논리 경로 구성 요소(ValidateNameComponent)다 —
+// 구성 요소는 `_`로 시작할 수 없어 이 이름과 겹치지 않는다.
+inline constexpr StringView TextCatalogAssetsRootStem = "_Root";
 
 // 원문이 바뀌거나 이름이 바뀐 항목에 text-sync가 붙이는 확인 요청 state다(7.2절). 출시 문
 // (`text-check --strict`)은 이 state의 확정 항목을 받지 않는다.
@@ -108,12 +113,15 @@ ROCKS_TEXTCATALOG_API bool IsValidTextCatalogDomain(StringView name) noexcept;
 struct TextCatalogReadScope {
     // 거짓이면 `Meta` 하위 폴더를 읽지 않는다(ReadSourceTexts는 원래 읽지 않는다).
     bool metadata = true;
+    // 거짓이면 `Assets` 하위 폴더(에셋 문구)를 읽지 않는다(ReadSourceTexts는 원래 읽지 않는다).
+    bool assets = true;
     // 참이면 확정한 번역 가운데 translatedFrom이 지금 원문과 다른 것(낡은 번역)을 catalog에 넣지
     // 않는다(진단 없음 — UE GenerateTextLocalizationResource의 AllowStaleTranslations 없음과 같다).
     // Preview 방식의 확정 전 항목은 늘 지금 원문이라 상관없다. ReadSourceTexts는 보지 않는다.
     bool currentOnly = false;
     // 비어 있지 않으면 파일 이름(확장자 뺀 것 — 파일 머리 domain)이 이 안에 있는 파일만 연다(원문
-    // 언어 파일·언어 파일·Meta 모두). byte 순 엄격 증가이고 이름마다 domain 문법(ASCII 글자·숫자·
+    // 언어 파일·언어 파일·Meta·Assets 모두 — 비ASCII Assets 파일 이름은 domain 문법이 아니므로
+    // 고르면 열리지 않는다). byte 순 엄격 증가이고 이름마다 domain 문법(ASCII 글자·숫자·
     // `_`·`-`·`.`, `.`로 시작하지 않음, 비어 있지 않음)이어야 한다 — 어기면 읽기가 InvalidArgument.
     Span<const StringView> domains;
 };
@@ -186,7 +194,7 @@ private:
 // 읽기 결과다. catalog의 culture는 언어 폴더 태그, revision은 이 프로세스에서 읽을 때마다 새
 // 값이다. 진단 순서: 원문 파일 읽기(루트 순, 루트 안은 이름 순) → 언어 파일 읽기(같은 순) → 키
 // 판정(원문에 없는 키·언어 파일 사이 중복·확정 전 — 언어 항목을 읽은 순). 루트마다 언어 폴더
-// 다음에 그 Meta 하위 폴더를 읽는다.
+// 다음에 그 Meta 하위 폴더, 그다음 Assets 하위 폴더를 읽는다.
 struct TextCatalogReadResult {
     TextCatalogReadResult() noexcept : diagnostics(TextAllocator()) {
     }
@@ -201,15 +209,19 @@ struct TextCatalogReadResult {
 
 // roots(Localization 폴더 목록 — `<루트>/Content/Localization`, 엔진·프로젝트·플러그인 순으로
 // 앞이 먼저)에서 culture 언어 폴더의 catalog를 읽는다. 모든 루트의 `<루트>/en/*.json5`(원문
-// 언어 파일)와 `<루트>/en/Meta/*.json5`(메타데이터 원문 — TextCatalogMetadataFolder)를 먼저 읽어
-// 키로 합치고, 모든 루트의 `<루트>/<culture>/*.json5`(언어 파일)와 `<루트>/<culture>/Meta/*.json5`
-// 를 읽는다(폴더 안은 이름 순, 다른 하위 폴더는 읽지 않는다). 폴더가 없는 루트는 그 몫이 빈
-// 것이다. Meta 밖의 키는 코드 문구 키이고(TextId = CodeKeyTextId(키)) Meta의 키는 TextId 표준형
-// (TryParseMetadataTextKey — TextId는 읽은 값)이다. 범위가 틀린 키(Meta 밖의 표준형, Meta 안의
-// 표준형이 아닌 키)는 그 항목을 거부한다. 메타데이터 원문 항목은 source·context만 갖고 번역은
-// 글자 그대로 검사한다(서식 아님 — 7.2절 "LZ5a2b 구현 규칙"). 파일의 culture 필드는 바깥 언어
-// 폴더 태그와 정규화해 같아야 한다. scope(TextCatalogReadScope)로 Meta를 빼거나 domain을 고르거나
-// 낡은 번역을 뺄 수 있다(쿠킹 — 7.6절 "LZ5b2a 구현 규칙").
+// 언어 파일), `<루트>/en/Meta/*.json5`(메타데이터 원문 — TextCatalogMetadataFolder),
+// `<루트>/en/Assets/*.json5`(에셋 문구 원문 — TextCatalogAssetsFolder)를 먼저 읽어 키로 합치고,
+// 모든 루트의 `<루트>/<culture>/*.json5`(언어 파일)와 그 Meta·Assets 하위 폴더를 읽는다(폴더 안은
+// 이름 순, 다른 하위 폴더는 읽지 않는다). 폴더가 없는 루트는 그 몫이 빈 것이다. 언어 폴더 바로
+// 아래의 키는 코드 문구 키이고(TextId = CodeKeyTextId(키)) Meta·Assets의 키는 TextId 표준형
+// (TryParseMetadataTextKey — TextId는 읽은 값)이다. 범위가 틀린 키(언어 폴더 바로 아래의 표준형,
+// Meta·Assets 안의 표준형이 아닌 키)는 그 항목을 거부한다. 메타데이터 원문 항목은 source·context만
+// 갖고 번역은 글자 그대로 검사한다(서식 아님 — 7.2절 "LZ5a2b 구현 규칙"). 에셋 원문 항목은
+// source·args·asset·field만 갖고 원문·번역은 서식이다(7.2절 "LZ5c3b1 구현 규칙" — Assets 파일
+// 이름은 TextCatalogAssetsRootStem이거나 논리 경로 구성 요소). 세 범위는 한 표라 같은 키는 루트
+// 사이 합치기 규칙을 따른다. 파일의 culture 필드는 바깥 언어 폴더 태그와 정규화해 같아야 한다.
+// scope(TextCatalogReadScope)로 Meta·Assets를 빼거나 domain을 고르거나 낡은 번역을 뺄 수 있다
+// (쿠킹 — 7.6절 "LZ5b2a 구현 규칙").
 //
 // 파일·항목 거부는 실패가 아니라 진단이다(7.2절 — 파일 머리, JSON5 문법, 항목 필드, 원문에 없는
 // 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이
@@ -272,7 +284,7 @@ struct TextSourceReadResult {
 // '<키>' cannot be a code text: …" 뒤 뺀다(그 항목 하나 때문에 SetCodeTextRegistry가 전체를
 // 거부하지 않게). memory는 ReadCultureCatalog와 같다(깨진 파일은 이전 내용으로 읽는다).
 //
-// scope는 domains만 본다(Meta는 원래 읽지 않고 currentOnly는 뜻이 없다).
+// scope는 domains만 본다(Meta·Assets는 원래 읽지 않고 currentOnly는 뜻이 없다).
 //
 // 오류: 빈 루트·scope.domains 규칙 위반 InvalidArgument, 같은 키의 다른 원문·args·maxChars
 // AlreadyExists(두 자리를 Error 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가

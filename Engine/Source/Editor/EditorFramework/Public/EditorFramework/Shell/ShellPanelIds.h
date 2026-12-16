@@ -18,6 +18,9 @@ inline constexpr StringView ShellViewportPanelId = "LevelViewport";
 inline constexpr StringView ShellOutputLogPanelId = "OutputLog";
 // Message Log 패널이다(UE MessageLog — Output Log와 같은 닫힌 자리, ScriptRuntime 32.126절 d3-D5).
 inline constexpr StringView ShellMessageLogPanelId = "MessageLog";
+// World Settings 패널이다(UE WorldSettingsTab — Inspector 모듈이 등록하고 아웃라이너 World 줄·
+// 주 툴바 Settings 메뉴가 연다, Docs/Design/RocksStrata 41.3절 3·41.4절 3).
+inline constexpr StringView ShellWorldSettingsPanelId = "WorldSettings";
 // 뷰포트 아래 묶음의 몫이다(UE SLevelEditor 기본 배치 위 0.75 : 아래 0.4 → 0.4 / 1.15).
 inline constexpr float ShellBottomPanelShare = 0.35f;
 

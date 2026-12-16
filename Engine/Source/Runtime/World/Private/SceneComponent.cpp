@@ -679,7 +679,8 @@ bool SceneComponent::IsVisible() const noexcept {
 
     const bool gameWorld = HasWorld() && (GetWorld().Kind() == WorldKind::Game ||
                                           GetWorld().Kind() == WorldKind::Tryout);
-    return !(gameWorld && hiddenInGame_);
+    // 게임 World는 소유 Actor의 숨김도 본다(UE ShouldRender — IsVisible && !Owner->IsHidden).
+    return !(gameWorld && (hiddenInGame_ || GetWorld().IsActorHiddenInGame(GetOwner())));
 }
 
 void SceneComponent::SetMobility(ComponentMobility mobility) noexcept {

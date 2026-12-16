@@ -5652,6 +5652,27 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
         out.lightFunctionScale = stored * stored;
     }
 
+    // 구름 그림자 run(44.5d절 VC4b4)은 해를 대기 광원 0으로 하고 구름 그림자를 켠다(표면 강도 0.5).
+    // 구름은 장면 CL 층의 균일 머티리얼이고 화면에 그리지 않는다(맵만 만든다). 볼륨 그림자 끔 run은
+    // 해의 castVolumetricShadow를 끈다(CPU 배율 1).
+    const bool cloudRun = mode == VolumetricFogSceneMode::CloudShadow ||
+                          mode == VolumetricFogSceneMode::CloudShadowNoVolumetric;
+    render::RenderVolumetricCloudDesc cloud;
+    if (cloudRun) {
+        light.desc.atmosphereSunLightIndex = 0;
+        light.desc.castCloudShadows = true;
+        light.desc.cloudShadowOnSurfaceStrength = VolumetricFogSceneCloudSurfaceStrength;
+        light.desc.castVolumetricShadow = mode == VolumetricFogSceneMode::CloudShadow;
+        cloud = VolumetricCloudSceneCloud();
+        cloud.material = MaterialIdOf(TestMaterial::VolumeConstant);
+        cloud.renderInMainPass = false;
+        const double transmittance = VolumetricCloudSceneUniformTransmittance(light.desc);
+        out.cloudShadowScale =
+            light.desc.castVolumetricShadow
+                ? 1.0 + (transmittance - 1.0) * VolumetricFogSceneCloudSurfaceStrength
+                : 1.0;
+    }
+
     render::ViewDesc views[VolumetricFogSceneViewCount];
     views[0].id = render::ViewId{SlotHandle{0, 1}};
     views[0].cameraLocation = Vec3d(CameraX, 0.0, 0.0);
@@ -5699,6 +5720,11 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
                 packet.changes.skyLightChanged = true;
                 packet.changes.skyLight = VolumetricFogSceneSkyLight();
                 packet.changes.skyLight.capturePosition = Vec3d(CameraX, 0.0, 0.0);
+            }
+
+            if (cloudRun) {
+                packet.changes.volumetricCloudChanged = true;
+                packet.changes.volumetricCloud = cloud;
             }
         }
 
@@ -5780,6 +5806,16 @@ void RunVolumetricFogScene(graphics::Device& device, Allocator& allocator,
 
         if (!ok) {
             break;
+        }
+    }
+
+    // 구름 그림자 run은 두 view 모두 대기 광원 0의 맵이 있는지 본다(44.5d절 VC4b4).
+    if (cloudRun && out.present) {
+        out.cloudShadowMap = true;
+        for (const render::ViewDesc& view : views) {
+            out.cloudShadowMap =
+                out.cloudShadowMap &&
+                !gpu.LatestVolumetricCloudShadow(VolumetricFogSceneId, view.id, 0).map.IsNull();
         }
     }
 
@@ -16389,9 +16425,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
             }
 
-            // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판.
+            // 장면 Y(볼륨 안개 — 40.5b절 VF2): 그림자 밖 열·그림자 속 열·끈 run·투명 판·구름
+            // 그림자.
             if (meshes && testContent) {
                 VolumetricFogSceneReadback fogRuns[] = {
+                    VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
                     VolumetricFogSceneReadback(allocator), VolumetricFogSceneReadback(allocator),
@@ -16406,7 +16444,9 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     VolumetricFogSceneMode::Bicubic,
                     VolumetricFogSceneMode::Tricubic,
                     VolumetricFogSceneMode::Sky,
-                    VolumetricFogSceneMode::SkyOverride};
+                    VolumetricFogSceneMode::SkyOverride,
+                    VolumetricFogSceneMode::CloudShadow,
+                    VolumetricFogSceneMode::CloudShadowNoVolumetric};
                 constexpr uint32 fogRunCount = sizeof(fogModes) / sizeof(fogModes[0]);
                 static_assert(fogRunCount == sizeof(fogRuns) / sizeof(fogRuns[0]),
                               "every scene Y mode has a readback");
@@ -16426,6 +16466,8 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckVolumetricFogFiltering(fogRuns[0], fogRuns[5], fogRuns[6], &Check);
                 // sky 항·덮어쓰기 색(40.5b절 VF2r).
                 CheckVolumetricFogSky(fogRuns[0], fogRuns[7], fogRuns[8], &Check);
+                // 구름 그림자(44.5d절 VC4b4).
+                CheckVolumetricFogCloudShadow(fogRuns[0], fogRuns[9], fogRuns[10], &Check);
             }
 
             // 장면 LF(지역 안개 볼륨 — 40.5e절 LFV1·40.5f절 LFV2): 볼륨 하나·겹침·우선순위·빈

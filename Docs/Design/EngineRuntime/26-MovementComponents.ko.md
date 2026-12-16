@@ -71,6 +71,7 @@ UE `PMC:18–64` 기본값: `initialSpeed` 0, `maxSpeed` 0(제한 없음), `rota
 - `ShouldUseSubStepping`: `forceSubStepping` 또는 중력 ≠ 0 또는 homing 대상이 있다.
 - `ComputeVelocity(v, t)` = `LimitVelocity(v + a·t)`, a = (0, 0, `GravityZ`) + 이번 갱신 힘 + homing(정규화(대상 위치 − 위치) × 크기). `LimitVelocity`: maxSpeed > 0이면 `ClampedToMaxSize`, 그다음 평면 제약. `GravityZ` = 기본 × scale(scale 0이면 0).
 - `AddForce`·`ClearPendingForce(immediate)`(UE와 같다), `StopSimulating()`(velocity·힘 0, `UpdateComponentVelocity`, 대상 해제 → Tick 꺼짐, hook `OnProjectileStop()`).
+- KillZ·월드 경계(WT5c): 자기 `CheckStillInWorld()`를 Tick 시작과 `HandleBlockingHit` 시작에서 부르고 거짓이면 끝낸다(hit는 `Abort`). KillZ는 소유 Actor `FellOutOfWorld`, 대상 경계 밖은 소유 Actor `OutsideWorldBounds`·충돌 끔·`StopSimulating`([WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.4절 — UE `ProjectileMovementComponent.cpp:177·554·636–680`).
 
 ### 26.6 PathMoverComponent
 
@@ -82,6 +83,7 @@ UE `UInterpToMovementComponent`(`IT:14–581`). 이름과 달리 점 사이를 *
 - Tick(`IT:47–188`, 충돌 분기 제외 — 충돌 시간은 늘 1): 남은 시간 = dt × (speedMultiplier > 0 ? speedMultiplier : 1). 반복마다 목표 시간 = clamp(지금 + 단계 × 배율 × 방향, 0, 1), Δ = `ComputeMoveDelta(목표)`, velocity = Δ/단계, 이동, `CalculateNewTime`(1 이상: OneShot 정지·hook `OnPathStop(1)`, LoopReset 0·hook `OnPathReset(0)`, 그 밖 1·방향 반전·hook `OnPathReverse(1)`; 0 미만: OneShotReverse 정지·`OnPathStop(0)`, PingPong 0·반전), 남은 비율이 있으면(반사 최대 2번) 그 시간을 더 돈다.
 - `ComputeMoveDelta(t)`: t가 속한 점 i, α = (t − 시작 i)/비율 i, 점 위치는 **지금 컴포넌트 월드 회전**으로 돌리고 상대면 시작 위치를 더한다(UE 그대로), 선형 보간 위치 − 지금 위치.
 - `RestartMovement(direction)`, `ResetControlPoints()`, `AddControlPoint(position, relative)`, `StopMovementImmediately()`(정지 + hook `OnPathStop(지금 시간)`).
+- KillZ·월드 경계(WT5c): 자기 `CheckStillInWorld()`를 Tick 시작과 벽 충돌 처리 시작에서 부른다. `checkIfStillInWorld`가 거짓이면 참이다(경계 검사 켬·소유 확인 뒤). 나머지는 발사체와 같다(정지 알림은 경로 이동 것 — UE `InterpToMovementComponent.cpp:58·307·366–413`).
 
 ### 26.7 SpringArmComponent
 

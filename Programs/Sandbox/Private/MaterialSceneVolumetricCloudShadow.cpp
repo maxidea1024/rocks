@@ -225,16 +225,10 @@ bool SceneCsGrazingWithin(const SceneCsTraceResult& traced) noexcept {
            static_cast<rocks::uint32>(SceneCsGrazeFraction * (traced.compared + traced.grazing));
 }
 
-// 층을 다 지나는 광선의 평면 해석 광학 깊이다: σ × 두께 ÷ cosθ × (표본 수 ÷ N) — 행렬 코드와
-// 따로다.
+// run 해의 층을 다 지나는 광선의 평면 해석 광학 깊이다(VolumetricCloudSceneUniformOpticalDepth).
 double SceneCsAnalyticOpticalDepth(const VolumetricCloudSceneReadback& run,
                                    const rocks::render::VolumetricCloudShadowMap& space) noexcept {
-    const rocks::render::RenderLightDesc sun = VolumetricCloudSceneSun(run.mode);
-    const double cosine = sun.direction.z / sun.direction.Length();
-    const double samples =
-        rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
-    return static_cast<double>(sun.cloudShadowStrength) * SceneCsExtinction * SceneCsLayerMeters /
-           cosine * samples;
+    return VolumetricCloudSceneUniformOpticalDepth(VolumetricCloudSceneSun(run.mode), space);
 }
 
 struct SceneCsBoundaryResult {
@@ -520,6 +514,23 @@ bool SceneCsBarycentric(const SceneCsTopTriangle& triangle, const rocks::Vec3d& 
 }
 
 } // namespace
+
+double VolumetricCloudSceneUniformOpticalDepth(
+    const rocks::render::RenderLightDesc& sun,
+    const rocks::render::VolumetricCloudShadowMap& space) noexcept {
+    const double cosine = sun.direction.z / sun.direction.Length();
+    const double samples =
+        rocks::platform::PlatformMath::Ceil(space.sampleCount - 0.5) / space.sampleCount;
+    return static_cast<double>(sun.cloudShadowStrength) * SceneCsExtinction * SceneCsLayerMeters /
+           cosine * samples;
+}
+
+double
+VolumetricCloudSceneUniformTransmittance(const rocks::render::RenderLightDesc& sun) noexcept {
+    const rocks::render::VolumetricCloudShadowMap space = rocks::render::VolumetricCloudShadowMapOf(
+        SceneCsLayer(0.0), sun, rocks::render::VolumetricCloudSettings{}, rocks::Vec3d(), 0);
+    return rocks::platform::PlatformMath::Exp(-VolumetricCloudSceneUniformOpticalDepth(sun, space));
+}
 
 bool VolumetricCloudShadowSceneFilteredMatches(
     const rocks::Array<rocks::uint8>& traced, const rocks::IntVec2& tracedSize,
