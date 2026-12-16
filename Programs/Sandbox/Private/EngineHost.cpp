@@ -9,6 +9,7 @@
 #include "MaterialShowcaseTrack.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
+#include "SandboxGameHud.h"
 #include "ScreenHost.h"
 
 #include <Platform/File.h>
@@ -34,6 +35,9 @@
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <UiWorld/GameViewportDpiScale.h>
+#include <UiWorld/GameViewportUiSubsystem.h>
+#include <UiWorld/PlayerScreenUi.h>
 #include <EngineAudio/AudioEngineSubsystem.h>
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstance.h>
@@ -969,10 +973,16 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     // 오디오는 늘 넣고(장치가 없으면 Null — 3.35.9절), EngineAssets는 엔진 쿠킹이 있을 때만 넣는다.
     // 렌더 장면 연결 자리(Docs/Design/Renderer 23.7절 RS0b4d)는 늘 넣는다(연결은 렌더 lane을 연 뒤
     // 붙인다 — 그 뒤 만드는 월드가 연결에 등록된다).
+    // 게임 viewport UI(Docs/Design/UiToolkit 51.5절 — 게임 HUD)는 늘 넣는다. 엔진 Subsystem
+    // catalog가 없어 호스트가 넣고, LocalPlayer의 PlayerScreenUi와 짝이다(아래).
     const EngineSubsystemType withAssets[] = {
-        EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType()};
-    const EngineSubsystemType audioOnly[] = {AudioEngineSubsystemType(),
-                                             RenderSceneEngineSubsystemType()};
+        EngineAssetsSubsystemType(), AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
+        MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
+    const EngineSubsystemType audioOnly[] = {
+        AudioEngineSubsystemType(), RenderSceneEngineSubsystemType(),
+        MakeSubsystemType<EngineSubsystem, GameViewportUiSubsystem>("GameViewportUi")};
+    const LocalPlayerSubsystemType playerSubsystems[] = {
+        MakeSubsystemType<LocalPlayerSubsystem, PlayerScreenUi>("PlayerScreenUi")};
     AudioHostRegistries audioRegistries(modules.Services());
     CookedShaderAttachment cooked(shaders::Host());
     UniquePtr<platform::Window> window;
@@ -1018,6 +1028,8 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
 #endif
+    // 플레이어 화면 layer(51.5절 — GameViewportUiSubsystem과 함께 넣는다).
+    game.config.localPlayerSubsystems = Span<const LocalPlayerSubsystemType>(playerSubsystems);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -1274,9 +1286,42 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return 1;
     }
 
+    // 게임 HUD(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"): 창 렌더 실행은 쿠킹에 있으면 띄우고
+    // capture 실행은 --hud일 때만 띄운다(기존 기준 영상이 그대로다). --hud면 못 띄울 때 실패다.
+    // 엔진 Shutdown 전에 Hide하고 지운다(붙은 Widget의 Registry가 살아 있을 때).
+    UniquePtr<SandboxGameHud> hud;
+    if (options.hud && !screenHost) {
+        Log::Error(LogSandboxHost, "--hud needs the window render path");
+        (void)engine.Shutdown();
+        return 1;
+    }
+
+    if (screenHost && (!capturing || options.hud)) {
+        auto made = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
+        auto shown = made ? made.Value()->Show(engine, client, *screenHost, options.hud)
+                          : Result<bool>::Failure(made.Error());
+        if (!shown) {
+            if (made) {
+                made.Value().Reset();
+            }
+
+            (void)engine.Shutdown();
+            return 1;
+        }
+
+        if (shown.Value()) {
+            hud = Move(made.Value());
+        }
+    }
+
     int exitCode = 0;
     if (!engine.Run()) {
         exitCode = 1;
+    }
+
+    if (hud) {
+        hud->Hide();
+        hud.Reset();
     }
 
     if (!engine.Shutdown()) {
@@ -2921,6 +2966,147 @@ uint32 CheckHdriSky() noexcept {
     return passed ? 0u : 1u;
 }
 
+// 게임 HUD 검사(Docs/Design/UiToolkit 51.5절 "Sandbox HUD")의 프레임 수와 표본이다. 배치는
+// UiSampleContent SandboxHud.cpp 상수(UI 단위 — 왼쪽 아래 기준 여백 32, 틀 320×28·안쪽 4, 줄 간격
+// 12, 체력 0.72·기운 0.45)를 GameViewportDpiScale 배율로 픽셀에 옮긴다. 표본은 채운 부분 안이다.
+constexpr uint32 SandboxHudFrames = 30;
+constexpr int32 SandboxHudRegionRadius = 2;
+// 막대 표본의 UI x(채운 길이 안)와 아래에서 잰 UI y(틀 가운데)다.
+constexpr double SandboxHudHealthX = 36.0 + 312.0 * 0.3;
+constexpr double SandboxHudHealthFromBottom = 32.0 + 40.0 + 14.0;
+constexpr double SandboxHudEnergyX = 36.0 + 312.0 * 0.2;
+constexpr double SandboxHudEnergyFromBottom = 32.0 + 14.0;
+// 막대 색은 그 채널이 다른 두 채널보다 이만큼(8비트) 커야 하고, 조준선 가운데 화소는 세 채널이
+// 모두 이 값 이상이어야 한다.
+constexpr double SandboxHudChannelLead = 40.0;
+constexpr double SandboxHudCrosshairMin = 180.0;
+
+// (x, y) 픽셀 둘레 정사각형(반 폭 radius)의 채널 평균이다.
+void SandboxHudChannels(const raster::RasterImage& image, int32 cx, int32 cy, int32 radius,
+                        double (&out)[3]) noexcept {
+    uint64 sums[3]{};
+    uint64 count = 0;
+    for (int32 y = cy - radius; y <= cy + radius; ++y) {
+        for (int32 x = cx - radius; x <= cx + radius; ++x) {
+            if (x < 0 || y < 0 || x >= static_cast<int32>(image.width) ||
+                y >= static_cast<int32>(image.height)) {
+                continue;
+            }
+
+            const usize pixel =
+                usize{static_cast<uint32>(y)} * image.width + static_cast<uint32>(x);
+            for (usize channel = 0; channel < 3; ++channel) {
+                sums[channel] += image.pixels[pixel * 4 + channel];
+            }
+
+            ++count;
+        }
+    }
+
+    for (usize channel = 0; channel < 3; ++channel) {
+        out[channel] =
+            count ? static_cast<double>(sums[channel]) / static_cast<double>(count) : 0.0;
+    }
+}
+
+// lead 채널이 다른 두 채널보다 SandboxHudChannelLead 이상 큰지다.
+bool SandboxHudChannelLeads(const double (&channels)[3], usize lead) noexcept {
+    for (usize channel = 0; channel < 3; ++channel) {
+        if (channel != lead && channels[lead] < channels[channel] + SandboxHudChannelLead) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 게임 HUD 검사다(51.5절): TestContent 쿠킹으로 D3D12 창 엔진을 `--hud --capture`로 자식 실행해
+// HUD를 띄웠다는 Info 줄이 있고 Error 줄이 없는지, 캡처의 체력 막대가 빨강·기운 막대가 파랑이고
+// 가운데 조준선이 밝은지 본다. 쿠킹이 없으면 NOT RUN(2), 쿠킹에 HUD가 없으면(낡은 쿠킹) 자식이
+// 실패해 FAIL이다. 실패 수(0·1)를 돌려준다.
+uint32 CheckSandboxHud() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: sandbox HUD (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    String assignment(allocator);
+    String capture(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View()) ||
+        !capture.TryAppend(root.View()) || !capture.TryAppend("/../../SandboxHud.png")) {
+        printf("  [FAIL] engine host: sandbox HUD (could not build the arguments)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", SandboxHudFrames);
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--window", 8},
+        {"--no-splash", 11},
+        {"--frames", 8},
+        {frames, framesText.ByteCount()},
+        {"--graphics=d3d12", 16},
+        {"--ignore-input", 14},
+        {"--fixed-frame-delta", 19},
+        {"--hud", 5},
+        {"--capture", 9},
+        {capture.CStr(), capture.View().ByteCount()},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: sandbox HUD (this platform cannot start processes)\n");
+        return 2;
+    }
+
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+    const bool shown = child.stderrText.Contains(StringView("[Info][Sandbox.Hud] Game HUD"),
+                                                 StringComparison::CaseSensitive);
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!captured || !shown || !clean) {
+        printf("  [FAIL] engine host: sandbox HUD run (exit %u, captured %d, HUD log %d, no error "
+               "lines %d — a cook without the HUD needs ui-sample-content and asset-cook)\n%.*s\n",
+               child.code, captured ? 1 : 0, shown ? 1 : 0, clean ? 1 : 0,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        return 1;
+    }
+
+    const raster::RasterImage& image = decoded.image;
+    const double scale = GameViewportDpiScale(image.width, image.height);
+    const auto pixelX = [&](double ui) noexcept { return static_cast<int32>(ui * scale); };
+    const auto pixelY = [&](double fromBottom) noexcept {
+        return static_cast<int32>(image.height) - static_cast<int32>(fromBottom * scale);
+    };
+    double health[3];
+    double energy[3];
+    double center[3];
+    SandboxHudChannels(image, pixelX(SandboxHudHealthX), pixelY(SandboxHudHealthFromBottom),
+                       SandboxHudRegionRadius, health);
+    SandboxHudChannels(image, pixelX(SandboxHudEnergyX), pixelY(SandboxHudEnergyFromBottom),
+                       SandboxHudRegionRadius, energy);
+    SandboxHudChannels(image, static_cast<int32>(image.width / 2),
+                       static_cast<int32>(image.height / 2), 0, center);
+    const bool red = SandboxHudChannelLeads(health, 0);
+    const bool blue = SandboxHudChannelLeads(energy, 2);
+    const bool bright = center[0] >= SandboxHudCrosshairMin &&
+                        center[1] >= SandboxHudCrosshairMin && center[2] >= SandboxHudCrosshairMin;
+    const bool passed = red && blue && bright;
+    printf("  [%s] engine host: sandbox HUD draws a red health bar (%.0f %.0f %.0f), a blue energy "
+           "bar (%.0f %.0f %.0f) and a bright crosshair (%.0f %.0f %.0f) at UI scale %.3f (%ux%u, "
+           "D3D12)\n",
+           passed ? "PASS" : "FAIL", health[0], health[1], health[2], energy[0], energy[1],
+           energy[2], center[0], center[1], center[2], scale, image.width, image.height);
+    return passed ? 0u : 1u;
+}
+
 uint32 RunMaterialShowcaseSelfTest() noexcept {
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
@@ -3007,10 +3193,12 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
-    return (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) +
-           (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
-           (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
+    const uint32 sandboxHud = CheckSandboxHud();
+    return (sandboxHud == 1 ? 1u : 0u) + (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) +
+           (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) + (configured ? 0u : 1u) +
+           (traced ? 0u : 1u) + (traits ? 0u : 1u) + (terminated ? 0u : 1u) + (input ? 0u : 1u) +
+           (shaderStep == 1 ? 1u : 0u) + (worldScreen == 1 ? 1u : 0u) +
+           (windowLifecycle == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

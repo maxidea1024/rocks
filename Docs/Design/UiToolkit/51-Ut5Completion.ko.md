@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 12(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
+- 상태: 개정 14(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -53,6 +53,15 @@
     - 에셋 명령·에디터 셸이 시작하는 타입 모듈 목록(`AssetTypeModules`)에 UiWidget을 더한다. 빠지면 패키지 열기·`asset-cook`이 `WidgetAsset`을 모른다(Commandlet 링크만으로는 부족).
     - `ui-sample-content`는 `WritePackage`를 직접 부르지 않고 에셋 서비스(`EditorPackageSet::Create` → 트리 구성 → `Save`)로 쓴다. 인자는 `--out <폴더>` 대신 다른 에셋 명령과 같은 `--project`다. 고정 AssetId·`--replace`·HUD 구성을 적었다.
     - 에셋 명령 공용 출력(`WriteWarnings`·`WriteFailure`·`FlushCache`)을 `AssetCommandlets/AssetCommandletSupport.h`로 공개했다(다른 모듈의 명령이 같은 진단 줄을 쓰도록 — 복제하지 않는다). Sandbox는 이번에 UiWidget만 링크한다(SandboxSource 세션이 목록 전부를 시작한다). UiScreens·UiWorld는 HUD 연결 때 링크한다. 시험이 저장 값을 비교하도록 `ProgressBarWidget::FillColor`를 더했다.
+  - 개정 13(811a8028c 리뷰 반영과 Sandbox HUD 연결 세부 — 51.5절 "Sandbox HUD"):
+    - `--replace`는 원본을 지우지 않고 휴지통(`Saved/UiSampleContent/Trash`)으로 옮긴 뒤 다시 쓴다(`AssetService::DeleteToTrash` — 참조자가 있어도 옮긴다, 같은 고정 id라 참조가 이어진다). 다시 쓰기가 실패하면 `Restore`로 원본을 되돌리고, 성공하면 휴지통 파일을 지운다. 개정 12의 "참조가 있으면 거부"는 고정 id의 목적과 맞지 않았다. 제자리에서 트리만 다시 짓는 길은 에디터 패키지에 하위 객체 삭제가 없어 옛 Widget이 함께 저장되므로 쓰지 않는다.
+    - 새 패키지는 이미 dirty라 `MarkDirty`를 부르지 않는다. 트리는 공개 뒤에 짓는다(`EditorAssetInitializer`는 공개 전 트랜잭션인데 WidgetTree API는 공개된 객체에만 동작한다). 저장 전 실패는 파일을 남기지 않는다(파일은 첫 Save가 만든다).
+    - Sandbox HUD 연결 세부를 정했다: 표시 규칙(창 실행 켬, capture 실행 끔, `--hud`로 강제), 초기화 때 동기 로드·Compile·Instantiate, UE 기본 DPI 규칙(`GameViewportDpiScale`), 같은 draw buffer에 상태 패널 아래로 그리기, self-test 캡처 검사. 캡처는 Sandbox `--capture`가 쓰는 PNG다(개정 4의 ppm을 바로잡음).
+    - 에셋 명령 문서(AssetSystem 13장)에 `ui-sample-content`를 더했다.
+  - 개정 14(Sandbox HUD 첫 캡처 — 51.5절 "Widget 스타일 저장"):
+    - 첫 캡처에서 체력 막대가 빨강 대신 남색이었다. 진행 막대 채움 색은 스타일 채움 brush tint와 곱한다(UE `SProgressBar::OnPaint` — `FillColorAndOpacity × FillImage tint`, SProgressBar.cpp 206행). 기본 채움은 코어 "ProgressBar"(Primary 파랑)라 빨강 × 파랑이 남색이 된다. 렌더 결함이 아니다.
+    - UE 게임 HUD는 `UProgressBar::WidgetStyle`(저장 속성)의 FillImage tint를 바꿔 이 곱을 정한다. Rocks Widget은 스타일을 `ROCKS_NATIVE`로 들어 에셋에 남길 수 없다(46.3절 3항이 UWS로 미뤘고 아직 없다). 그래서 UG1에 Widget 스타일 저장 기반(`WidgetBrush`)과 첫 소비자 `ProgressBarWidget.widgetStyle`을 넣는다. 다른 Widget 스타일(Button·CheckBox·Slider·ScrollBar·Border·Image brush)은 같은 기반 위 후속이다.
+    - TestContent 쿠킹 설정 `alwaysCook`에 `/Game/Ui/`를 더했다(맵에서 닿지 않는 HUD 패키지).
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -192,12 +201,30 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 - 견본 생성 명령: Designer 전이라 WidgetAsset 원본을 쓰는 도구가 없다(UiDemo `GameHud`는 메모리에서 만든다).
   - Developer 모듈 `UiSampleContent`가 Commandlet 명령 `ui-sample-content [--project=<프로젝트>] [--replace] [--wait=<초>]`를 준다. 엔진 Runtime에는 도구를 두지 않는다.
   - 쓰는 길은 다른 에셋 명령과 같다: `OpenSession`(쓰기 잠금) → `EditorPackageSet::Create("/Game/Ui/W_SandboxHud", WidgetAsset, 고정 AssetId)` → 열린 대표 에셋에 트리를 짓고 `MarkDirty` → `Save`. 색인·잠금·임시 파일 교체를 서비스가 맡는다. `WritePackage`를 직접 부르지 않는다.
-  - AssetId는 고정 값이라 다시 만들어도 참조가 바뀌지 않는다. 같은 경로가 있으면 `AlreadyExists`로 실패하고, `--replace`면 지운 뒤(`AssetService::Delete`) 같은 id로 다시 만든다. 성공하면 `<경로> <AssetId>` 한 줄을 쓴다.
-  - HUD 구성(글자 없음, 단색 — UI flat 규칙): root `AnchorCanvasWidget`. 왼쪽 아래에 어두운 반투명 `BorderWidget` 틀 둘과 그 안 `ProgressBarWidget` 둘(체력 — 빨강, 기운 — 파랑, 고정 값). 가운데에 가로·세로 `BorderWidget` 두 개로 조준선. 트리 짓기는 `BuildSandboxHud(objects, asset)`로 공개해 시험이 그대로 부른다.
+  - AssetId는 고정 값이라 다시 만들어도 참조가 바뀌지 않는다. 같은 경로가 있으면 `AlreadyExists`로 실패한다(파일은 그대로). 고정 id 파일이 다른 경로에 있으면 `DuplicateAssetId`로 실패한다(`asset-move`·`asset-delete`로 먼저 정리한다). 성공하면 `<경로> <AssetId>` 한 줄을 쓴다.
+  - `--replace`(개정 13): 경로에 패키지가 있으면 `AssetService::DeleteToTrash(force)`로 `<프로젝트>/Saved/UiSampleContent/Trash/<AssetId>.rasset`에 옮긴다. 참조자가 있어도 옮긴다(같은 id로 다시 쓰므로 참조가 이어진다). 그 뒤 같은 id로 만들고 짓고 저장한다. 실패하면 남은 저장하지 않은 새 패키지를 닫고(`Delete` — 닫기만 한다) `Restore`로 원본을 되돌린 뒤 "restored the original package" 줄과 원래 실패 코드를 낸다. 되돌리지 못하면 휴지통 파일 경로를 알리고 1이다. 성공하면 휴지통 파일을 지운다(못 지우면 경고 줄 — 남으면 다음 `--replace`가 휴지통 이름 충돌로 실패한다). 제자리에서 트리만 다시 짓지 않는 것은 에디터 패키지에 하위 객체 삭제가 없어 옛 Widget이 패키지에 남기 때문이다(Designer ST12가 하위 객체 삭제를 더하면 다시 본다).
+  - HUD 구성(글자 없음, 단색 — UI flat 규칙): root `AnchorCanvasWidget`. 왼쪽 아래에 어두운 반투명 `BorderWidget` 틀 둘과 그 안 `ProgressBarWidget` 둘(체력 — 빨강, 기운 — 파랑, 고정 값, 흰 채움 `widgetStyle` — 개정 14). 가운데에 가로·세로 `BorderWidget` 두 개로 조준선. 트리 짓기는 `BuildSandboxHud(objects, asset)`로 공개해 시험이 그대로 부른다.
   - UG1은 HUD 하나, UG6은 메뉴·설정 화면을 더한다.
-  - Sandbox `TestContent`에 쓰고 `asset-cook`으로 쿠킹해 커밋한다(TestContent 규칙).
+  - Sandbox `TestContent`에 쓰고 `asset-cook`으로 쿠킹해 커밋한다(TestContent 규칙). 쿠킹은 맵에서 닿는 것과 `alwaysCook` 폴더만 담으므로 `Config/CookSettings.json5`의 `alwaysCook`에 `/Game/Ui/`를 더한다(개정 13).
 - 글꼴 에셋(Font FT3)이 아직 없다. 그래서 HUD는 글자 없이 진행 막대와 단색 brush로 짓는다(텍스처 의존 없음). 글자는 FT3 뒤에 더한다.
-- Sandbox self-test가 HUD 캡처(ppm)를 남긴다.
+- 표시 규칙(개정 13): 창 렌더 경로가 있는 `--engine` 실행은 HUD를 띄운다. `--capture` 실행은 끈다 — 상태 패널과 같은 규칙이고 기존 기준 영상(WorldScene·쇼케이스)이 그대로다. `--hud`는 capture 실행에서도 켜고, 그때 HUD를 띄우지 못하면(쿠킹 없음·패키지 없음·로드·Instantiate·붙이기 실패) Error 로그와 실행 실패(1)다. `--hud` 없는 창 실행에서 `/Game` 쿠킹이 없거나(EngineAssets 없음) 매니페스트에 HUD 경로가 없으면 Info 한 줄을 남기고 HUD 없이 돈다(개발 트리 기본 실행은 `/Game` 쿠킹이 없다). 패키지는 있는데 로드·Instantiate·붙이기가 실패하면 `--hud`와 같이 실행 실패다.
+- 로드(개정 13): 엔진 `Initialize`와 화면 시작 뒤, 첫 프레임 전 게임 스레드에서 한다. `AssetManager::FindByPath(SandboxHudPath)` → `LoadBlocking(AssetRequest{id, WidgetAsset})`(초기화 전용 동기 로드 — AssetSystem 11.7절 8) → 에셋 Registry 범위에서 `WidgetAsset::Compile` → lease를 놓는다(template이 객체 그래프 byte를 복사해 쥔다) → `WidgetTemplate::Instantiate(engine.Objects())` → `GameViewportUiSubsystem::AddWidgetForPlayer(hud, 첫 LocalPlayer, slot{world = 지금 World})`(UE `AddToPlayerScreen` — 자동 제거 기본 켬). HUD 경로는 Sandbox가 자기 상수로 둔다(Sandbox shipping은 Developer 모듈 `UiSampleContent`를 링크하지 않는다). 두 상수가 어긋나면 self-test의 "쿠킹에 HUD 없음" FAIL로 드러난다.
+- 배율(개정 13): UI 배율은 UE 기본 DPI 규칙이다(`UserInterfaceSettings` `UIScaleRule=ShortestSide`, 곡선 (480, 0.444)·(720, 0.666)·(1080, 1.0)·(8640, 8.0) 선형, 양 끝 밖은 끝값 — `BaseEngine.ini` 1474–1475행). UiWorld에 `GameViewportDpiScale(width, height)`로 둔다(Strata Tryout도 쓴다). 상태 패널의 정수 배율(`OverlayScale`)은 그대로다.
+- 그리기(개정 13): `ScreenHost`가 붙은 `GameViewportUi`를 프레임마다 크기·배율이 바뀌면 `Resize`하고 `BeginFrame` 뒤 `Record(창, buffer)`로 상태 패널보다 먼저 같은 draw buffer에 더한다(같은 창 대상 둘 — 렌더러가 순서대로 Load로 겹쳐 그린다). 상태 패널이 꺼져도(F1·capture) HUD는 그린다.
+- 수명(개정 13): `GameViewportUi`와 `GameViewportHost` 구현(`SandboxViewportHost` — `platform::Window` 넷을 그대로 부른다)은 `RunEngine`이 엔진 뒤에 선언한다. `Run`이 끝나면 `ScreenHost`에서 떼고 Subsystem에서 `Detach`한 뒤 엔진 `Shutdown` 전에 지운다(붙은 Widget의 Registry가 살아 있을 때 해체 통지를 돈다).
+- Sandbox 입력은 바꾸지 않는다(UG2). `SetWindowFocused`·`RouteInput`을 부르지 않으므로 HUD가 커서·잠금을 건드리지 않는다.
+- Sandbox self-test(개정 13 — `engine host: sandbox HUD`): TestContent 쿠킹으로 D3D12 창 엔진을 `--hud --capture <TestContent 쿠킹>/../../SandboxHud.png`로 돌린다. 캡처에서 체력 막대 안 표본은 빨강이 가장 크고, 기운 막대 안 표본은 파랑이 가장 크며, 화면 가운데(조준선)는 세 채널이 모두 밝다. 표본 위치는 HUD 배치 상수와 `GameViewportDpiScale`로 계산한다. 쿠킹이 없으면 NOT RUN, 쿠킹에 HUD가 없으면(낡은 쿠킹) 다시 쿠킹하라는 FAIL이다.
+
+**Widget 스타일 저장(개정 14).**
+- 목적: Widget 에셋이 스타일(UE `WidgetStyle` — `FSlateBrush`를 담은 `FProgressBarStyle` 등)을 저장하게 한다. 지금 Widget은 Element 스타일을 `ROCKS_NATIVE`로 들거나(Button) 앱 스타일을 받아(ProgressBar) 에셋에 남지 않는다.
+- `WidgetBrush`(UiWidget `Core/WidgetBrush.h`, `ROCKS_STRUCT` — UE `FSlateBrush`의 저장 형식): `drawAs`(`WidgetBrushDrawType` — UE `ESlateBrushDrawType` NoDrawType·Box·Border·Image·RoundedBox, 기본 Image), `tint`(UE `TintColor` — 고정 선형 색, 기본 흰색), `imageSize`(기본 32×32 — UE `SlateBrushDefs::DefaultImageSize`), `margin`(9분할 비율), 둥근 상자 외곽선 `cornerRadii`·`outlineColor`·`outlineWidth`·`rounding`(`WidgetBrushRounding` — UE `ESlateBrushRoundingType` FixedRadius·HalfHeightRadius, 기본 HalfHeightRadius — UE `FSlateBrushOutlineSettings` 기본).
+  - 이미지 resource(UE `ResourceObject`)는 아직 없다. resource 없는 Image·Box·Border는 tint 단색이다(Rocks 코어 진행 막대와 같다). resource는 `ImageWidget.resource`의 lease 길을 같은 기반으로 옮기는 후속에서 더한다.
+  - tint는 고정 색이다. UE `FSlateColor`의 전경색·색 표 규칙(테마 색)은 아직 없다 — 게임 Widget 스타일(UMGCoreStyle)이 고정 색이라 HUD에는 충분하고, 테마 색 저장은 후속이다.
+  - `ToStyleBrush(brush)`가 UiCore `StyleBrush`(`ColorRef::Specified`)로 바꾼다. 유한하지 않은 값·음수 크기·음수 외곽선 두께·범위 밖 enum은 `InvalidArgument`다.
+- `WidgetProgressBarStyle`(`ROCKS_STRUCT` — UE `FProgressBarStyle`): `backgroundImage`·`fillImage`·`marqueeImage`. marquee 원하는 크기 바닥은 `marqueeImage.imageSize`다(UE와 같다). UE `EnableFillAnimation`은 Rocks 진행 막대에 채움 애니메이션이 없어 두지 않는다.
+- `ProgressBarWidget.widgetStyle`(`Optional<WidgetProgressBarStyle>`, 범주 Style, 표시 이름 "Style"): 비어 있으면 지금처럼 활성 앱 스타일의 "ProgressBar"다. 값이 있으면 Element `ProgressBar::SetStyle`로 넘긴다. UE는 늘 값이 있고 기본값을 스타일 캐시에서 받는데, Rocks 기본 스타일은 테마를 따르므로 빈 값을 "앱 스타일"로 둔다(UE와 다른 점이다. 테마 색 tint 저장이 들어오면 늘 값을 두는 UE 방식으로 다시 본다). `SetWidgetStyle(style)`·`GetWidgetStyle()`을 준다. 실행 중 비우기는 없다 — Element 스타일 명시를 되돌리는 길이 없어서이고, 편집기가 값을 비우면 Widget을 다시 만든다. 실행 중 `SetFillBrush`(저장하지 않는 Brush 덮기)는 그대로이고, 둘 다 있으면 Element 규칙대로 덮은 채움이 이긴다.
+- HUD: 두 막대에 `widgetStyle`을 넣는다 — 바탕 어두운 단색, 채움 흰색 단색(그래서 `fillColor` 빨강·파랑이 그대로 나온다), marquee 흰색 단색. UE HUD가 FillImage tint를 흰색으로 두고 `FillColorAndOpacity`로 색을 정하는 것과 같다.
+- 시험(`UiWidget_WidgetBrush*`·`UiWidget_ProgressBarWidgetStyle*`): 변환 값(모드·tint·크기·여백·외곽선), 거부 값, 저장·다시 읽기 왕복(빈 값과 있는 값), 값이 있으면 Element 스타일이 그것이고(만든 뒤 바꿔도) 빈 값이면 앱 스타일, 채움 색 곱(흰 채움 × 빨강 = 빨강). 견본 명령 시험은 두 막대의 채움 tint가 흰색인지 본다.
 
 **시험(EngineTests — `UiWorld_GameViewport*`·`UiWidget_ViewportOwner*`).**
 - 두 LocalPlayer layer가 창 전체에 있다. 플레이어 제거 때 그 플레이어의 Widget만 떨어지고 표에서도 지워진다.
@@ -229,7 +256,8 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 창 focus를 되찾으면 영구 모드는 바로 capture한다(`captureAllowed` 꺼짐이면 하지 않는다). `captureAllowed` 없이 되찾은 뒤 누르면 `Consumed`이고 기준점은 누른 자리다(Tryout 흐름). 패널 밖으로 넘긴 놓음이 누른 단추 묶음을 비워 뒤의 `누름 동안` capture가 놓음에서 풀린다. `FocusLost`·`PointerCaptureLost` 사건이 capture를 푼다. `LockInFullscreen`은 전체 화면일 때만 가둔다.
 - 수명(개정 10): 해체 통지 hook이 `Detach` 중 `AddWidget`하면 `Busy`이고, 끝난 뒤 표와 owner가 비어 있다. fixture가 `Detach` 없이 끝나도 Subsystem `Deinitialize`가 모두 뗀다. 직접 뗀 뒤 World 제거는 아무것도 하지 않는다. 붙은 채 지운 `GameViewportUi`는 Error와 함께 스스로 떨어진다.
 - 그리기: `Record`가 창 대상 하나를 viewport 크기로, `RecordToTexture`가 보관 pass 하나를 투명 바탕으로 쌓는다. 두 플레이어 layer는 창 전체 사각형이다.
-- 견본 명령(`UiSampleContent_*` — 명령 함수를 프로세스 안에서 부른다, 타입 모듈 UiWidget): 새 프로젝트에 HUD 패키지를 쓰고 `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리 구성(Widget 종류·이름·slot 배치·진행 값·색)이 같다. 같은 경로에 다시 부르면 `AlreadyExists`, `--replace`면 같은 id로 다시 쓴다. 모르는 인자는 사용법 오류다.
+- 견본 명령(`UiSampleContent_*` — 명령 함수를 프로세스 안에서 부른다, 타입 모듈 UiWidget): 새 프로젝트에 HUD 패키지를 쓰고 `<경로> <AssetId>` 줄을 낸다. 다시 열면 트리 구성(Widget 종류·이름·slot 배치·진행 값·색)이 같다. 같은 경로에 다시 부르면 `AlreadyExists`이고 파일 byte가 그대로다. 저장 패키지의 체력 값을 바꿔 둔 뒤 `--replace`하면 기준과 같아지고 휴지통 파일이 남지 않는다. 기준 트리의 진행 값은 상수(0.72·0.45)이고 채움 색은 빨강·파랑 계열이다(setter 회귀). 모르는 인자는 사용법 오류다.
+- DPI 배율(개정 13 — `UiWorld_GameViewportDpiScale`): 짧은 변 480·720·1080·2160·8640에서 0.444·0.666·1·2·8, 400은 0.444, 10000은 8, 가로·세로를 바꿔도 같다.
 
 **다른 세션.**
 - 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 렌더 쪽 새 hook이 없다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`다. 그래서 선행 요청은 없다.

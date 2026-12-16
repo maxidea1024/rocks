@@ -119,7 +119,10 @@ internal static class ValueKindTable
         new("InstancedStruct", 28, Placed | ValueKindProperty.MapValue | ValueKindProperty.HasTargetType),
         // rocks::Text(지역화 문구 — 리플렉션 B9l)는 필드·멤버·Array·정적 배열 원소·Map 값 자리의 통째 FieldValue다. 키·Set 원소·
         // Optional 내부가 아니고 Required를 받지 않는다.
-        new("Text", 29, Placed | ValueKindProperty.MapValue | ValueKindProperty.WholeFieldValue)
+        new("Text", 29, Placed | ValueKindProperty.MapValue | ValueKindProperty.WholeFieldValue),
+        // rocks::PropertyBag(서술 목록으로 모양이 정해지는 매개변수 묶음 — 리플렉션 B9n)은 InstancedStruct와 같은 자리의 aggregate다.
+        // 대상 타입이 없고(value.type 0) Required·키·Set 원소·Optional 내부가 아니다.
+        new("PropertyBag", 30, Placed | ValueKindProperty.MapValue)
     ];
 
     // 성질과 같은 뜻의 런타임 질의 함수(rocks:: 이름공간)다. 대조 헤더가 칸마다 이 함수를 부른다.

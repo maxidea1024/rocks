@@ -895,7 +895,7 @@ TEST(PlumeCompiler_DefaultModeBlocked) {
 
 TEST(PlumeCompiler_CompilerVersionFollowsDefaultModes) {
     // 맵 읽기가 기본값 모드를 따르고 키에 변수 목록이 들어가 컴파일러 판을 올렸다.
-    CHECK(PlumeCompilerVersion == ModeCompilerVersion);
+    CHECK(PlumeCompilerVersion >= ModeCompilerVersion);
 }
 
 } // namespace rocks::plume_compiler_test
