@@ -131,7 +131,8 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5c2c | 다른 에셋으로 붙여 넣기의 재발급(클립보드 출처 에셋 id) — Text를 옮기는 클립보드 경로가 생길 때 그 단계가 따른다(지금 경로 없음) |
 | LZ5c3 | 에셋 문구 수집(`en/Assets/`)·`text-check`의 에셋 간 같은 id 오류·CodeLiteral 키 없음 오류·`text-fix-ids`(미리보기·`--apply`·`--keep`) — 나눔은 7.3절 "LZ5c3 나눔" |
 | LZ5c3a | 동기화 핵심의 에셋 범위(7.3절 "LZ5c3a 구현 규칙"): `assetDomains`·`TextSyncAssets`, `en/Assets/<폴더>.json5`(`source`·`args`·`asset`·`field`), 서로 다른 에셋의 같은 id Error, 요약 `TextSyncScope` |
-| LZ5c3b | 읽기의 `Assets` 폴더(`ReadCultureCatalog`·`InspectCultureFiles`, 쿠킹 범위) |
+| LZ5c3b1 | 실행 중 읽기의 `Assets` 폴더(7.2절 "LZ5c3b1 구현 규칙"): `ReadCultureCatalog`·키 공간·에셋 원문 항목(`source`·`args`·`asset`·`field`)·코드 파일의 `asset`·`field` 거부·`TextCatalogReadScope::assets`·감시 |
+| LZ5c3b2 | 검사용 읽기 `InspectCultureFiles`의 `Assets`와 도구(text-check·text-status·text-export·text-import·text-accept)의 에셋 범위 |
 | LZ5c3c | 열린 패키지에서 에셋 문구·CodeLiteral 키 모으기(리플렉션 값 순회) |
 | LZ5c3d | 호스트 연결: 루트마다 에셋 열거·열기·모으기, `text-sync` 에셋 범위 `Sync`(에셋·Strata 세션과 맞춤) |
 | LZ5c3e | `text-check` 에셋 행(에셋 간 같은 id·CodeLiteral 키 없음)·`text-fix-ids` |

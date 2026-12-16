@@ -49,8 +49,15 @@ enum class VolumetricFogSceneMode : rocks::uint8 {
     // sky light(40.5b절 VF2r — 켬과 같은 2 프레임, 시간 재투영 끔)와 그 위에 안개 색 덮어쓰기
     // (overrideLightColorsWithFogInscatteringColors·방향성 inscattering 색)를 켠 run이다.
     Sky,
-    SkyOverride
+    SkyOverride,
+    // 구름 그림자(Renderer 44.5d절 VC4b4 — 켬과 같은 2 프레임): 바로 위 해가 대기 광원 0(구름
+    // 그림자, 표면 강도 0.5)이고 화면에 그리지 않는(renderInMainPass 거짓) 균일 구름 층(장면 CL 층
+    // — M_VolumeConstant)이 맵을 만드는 run과, 같은 장면에서 해의 볼륨 그림자를 끈 run이다.
+    CloudShadow,
+    CloudShadowNoVolumetric
 };
+// 구름 그림자 run 해의 표면 강도(UE CloudShadowOnSurfaceStrength — 볼륨 안개도 이 값을 쓴다)다.
+inline constexpr float VolumetricFogSceneCloudSurfaceStrength = 0.5f;
 // run 프레임 수 상한(cut run)이다.
 inline constexpr rocks::uint32 VolumetricFogSceneMaxFrames = 4;
 
@@ -80,6 +87,10 @@ struct VolumetricFogSceneReadback {
     double plateOpacity = 0.0;
     // directional 광원 함수 값(CPU 참조의 광원 색 배율 — 광원 함수 run만 1이 아니다)이다.
     double lightFunctionScale = 1.0;
+    // 구름 그림자 run(44.5d절 VC4b4)이다: 두 view 모두 대기 광원 0의 맵이 있는가, CPU 참조의 광원
+    // 색 배율 lerp(1, T, 표면 강도)(볼륨 그림자를 끈 run은 1).
+    bool cloudShadowMap = false;
+    double cloudShadowScale = 1.0;
     // sky run(40.5b절 VF2r)이다: 마지막 조도 SH(LatestSkyLight 읽기)를 읽었는가, 덮어쓰기 run인가,
     // 조도 SH, 셰이딩 sky 색(desc 색 × colorScale), sky volumetric 배율.
     bool sky = false;
@@ -129,6 +140,14 @@ void CheckVolumetricFogLightFunction(const VolumetricFogSceneReadback& on,
 // sky 색 × SkyShDiffuse(읽은 SH, −g·광선) × 배율) + 해석 안개(5%)이고 켬 run보다 밝다. 덮어쓰기
 // run은 주 directional = 방향성 inscattering 색 × Luminance(광원 색), sky = 안개 색 ÷ 2√π × 배율인
 // CPU 열과 같다(장면 Y는 대기가 없어 하늘 ambient 0 — 단언한다).
+// 구름 그림자(44.5d절 VC4b4)를 대조한다: 두 run 모두 대기 광원 0의 맵이 있고, 구름 run의 그림자 밖
+// 하늘 = CPU 열(광원 색 × lerp(1, T, 0.5) — T는 균일 층 해석 투과율) + 해석 안개 꼬리(5%)이며 켬
+// run과 볼륨 그림자 끈 run보다 어둡다. 볼륨 그림자 끈 run은 배율 1의 CPU 열과 맞다.
+void CheckVolumetricFogCloudShadow(const VolumetricFogSceneReadback& on,
+                                   const VolumetricFogSceneReadback& cloud,
+                                   const VolumetricFogSceneReadback& noVolumetric,
+                                   VolumetricFogSceneCheck check) noexcept;
+
 void CheckVolumetricFogSky(const VolumetricFogSceneReadback& on,
                            const VolumetricFogSceneReadback& sky,
                            const VolumetricFogSceneReadback& skyOverride,

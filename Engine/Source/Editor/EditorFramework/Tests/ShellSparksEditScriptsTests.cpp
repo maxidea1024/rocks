@@ -10,11 +10,14 @@
 #include <Base/Compiler.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <EditorBackend/Selection/SelectionSet.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <LevelAssetsEditor/LevelEditing.h>
 #include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <LevelAssetsEditor/TryoutLevelCopy.h>
 #include <Object/PropertyPath.h>
 #include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -30,6 +33,8 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <World/Actor.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
 
 // 레벨 편집 Sparks 소유자 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 EI6f3b1):
 // 실제 레벨 세션(EditorBackend 시험 장면)에 셸 바깥 subsystem 표와 World 끝 hook을 잇고, 임시
@@ -921,6 +926,66 @@ TEST(ShellSparksEditScripts_RegistersLevelBinder) {
     REQUIRE(bench.edit.Session() != nullptr);
     CHECK(bench.edit.Session()->ModuleCount() == 0);
     CHECK(bench.FoundBinder() == binder);
+}
+
+// 셸 hook 표 binder의 레벨 사본(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b2, 32.129절
+// c-D4): session이 레벨 World에 묶인 채 Marker와 native payload Actor를 둔 레벨을 저장하면, 셸 에셋
+// 세션 복제(복제 hook 임시 Registry)가 셸 binder로 묶여 성공한다. ShellTryout과 같은 Encode(셸 hook
+// 표에서 찾은 binder)는 성공하고 native 노드가 하나이며 binder가 풀려 있다. binder가 없으면 native
+// 노드 확인 다시 쓰기가 Marker를 만들지 못해 WrongContext다.
+TEST(ShellSparksEditScripts_LevelCopiesUseShellBinder) {
+    Logs logs;
+    EditBench bench("level-copies");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.edit.Session() != nullptr);
+    REQUIRE(bench.Open());
+    World& world = bench.LevelWorld();
+    REQUIRE(bench.edit.Session()->BoundWorld() == &world);
+    REQUIRE(!bench.SpawnMarker().IsNull());
+
+    SpawnParams params;
+    params.level = bench.scene.levels->Level();
+    auto holder = world.SpawnActorDeferred<world_fixture::SaveActor>(params);
+    REQUIRE(holder);
+    auto payload = world.AddComponent<world_fixture::NativePayloadComponent>(holder.Value());
+    REQUIRE(payload);
+    const uint8 bytes[] = {0x53, 0x42};
+    REQUIRE(world.With<world_fixture::NativePayloadComponent>(
+        payload.Value(), [&](world_fixture::NativePayloadComponent& value) noexcept {
+            return value.payload.TryAppend(Span<const uint8>(bytes, sizeof(bytes))).IsOk();
+        }));
+    REQUIRE(world.FinishSpawning(holder.Value()));
+    REQUIRE(bench.scene.SaveSettled());
+
+    const LevelScriptRegistryBinder* binder = bench.FoundBinder();
+    REQUIRE(binder != nullptr);
+    AssetOperationReport report(bench.env.allocator);
+    REQUIRE(bench.scene.base.session.Duplicate(MainLevelPath, report));
+    CHECK(!report.path.IsEmpty());
+    CHECK(!bench.edit.LevelBinder()->IsBound());
+    // 합류 host가 임시 Registry를 묶고 풀어도 레벨 World 묶음은 그대로다.
+    CHECK(bench.edit.Session()->BoundWorld() == &world);
+
+    REQUIRE(SyncLevelsForTryout(world));
+    TryoutLevelBody body(bench.env.allocator);
+    REQUIRE(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), binder,
+                                 body));
+    CHECK(body.nativeNodes.Size() == 1);
+    CHECK(!bench.edit.LevelBinder()->IsBound());
+    CHECK(bench.edit.Session()->BoundWorld() == &world);
+    CHECK(logs.Warnings() == 0);
+
+    TryoutLevelBody refused(bench.env.allocator);
+    CHECK(EncodeLevelForTryout(bench.env.allocator, world, bench.scene.levels->Level(), nullptr,
+                               refused)
+              .Error() == ErrorCode::WrongContext);
+    CHECK(refused.bytes.IsEmpty());
+    CHECK(logs.Contains("can only be made in the World its script session is bound to"));
+    // Warning: Sparks 객체 거절 하나. Error: native 노드 확인·native 복사 실패.
+    CHECK(logs.Warnings() == 3);
+    CHECK(logs.Errors() == 2);
 }
 
 } // namespace shell_sparks_edit_scripts_tests_file
