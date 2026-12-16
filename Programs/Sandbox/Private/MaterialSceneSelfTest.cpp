@@ -6349,7 +6349,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    // 표면 run(44.5d절 VC4b3)은 가림 상자 대신 DefaultLit 바닥(M_LitOccluded)이다.
+    const bool surface = VolumetricCloudSceneSurface(mode);
+    const render::RenderMaterialId boxMaterial =
+        MaterialIdOf(surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant);
     const double boxScale = VolumetricCloudSceneBoxHalf / SimpleSceneCubeHalf;
     render::RenderInstanceAdd instance;
     instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
@@ -6357,6 +6360,13 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
                                  Mat4d::Translation(VolumetricCloudSceneBoxCenter);
     instance.desc.actorWorldPosition = VolumetricCloudSceneBoxCenter;
+    if (surface) {
+        instance.desc.localToWorld =
+            Mat4d::Scale(VolumetricCloudSceneFloorHalf * (1.0 / SimpleSceneCubeHalf)) *
+            Mat4d::Translation(VolumetricCloudSceneFloorCenter);
+        instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
+    }
+
     instance.desc.flags = render::RenderInstanceVisible;
     instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
     // 불투명 그림자 run(44.5d절 VC4b2)은 층 위에 그림자를 드리우는 상자를 더 둔다.
@@ -6372,8 +6382,10 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                        VolumetricCloudSceneSun(mode)};
     render::ViewDesc view;
     view.id = render::ViewId{SlotHandle{0, 1}};
-    view.cameraLocation = Vec3d(0.0, 0.0, 0.0);
+    view.cameraLocation = VolumetricCloudSceneCamera(mode);
     view.cameraRotation = VolumetricCloudSceneRotation(mode);
+    view.renderPath = VolumetricCloudSceneDeferred(mode) ? render::RenderPath::Deferred
+                                                         : render::RenderPath::ForwardPlus;
     view.renderSize = out.size;
     view.bufferSize = out.size;
     view.post.antiAliasing = render::AntiAliasingMethod::None;
@@ -6398,7 +6410,7 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         TestMaterial cloudMaterial = TestMaterial::VolumeConstant;
         if (VolumetricCloudSceneRayMarchShadow(mode)) {
             cloudMaterial = TestMaterial::VolumeConstantRayMarch;
-        } else if (mode == VolumetricCloudSceneMode::CloudShadowBoundary) {
+        } else if (mode == VolumetricCloudSceneMode::CloudShadowBoundary || surface) {
             cloudMaterial = TestMaterial::VolumeHalfSpace;
         }
 
@@ -16529,6 +16541,31 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckVolumetricCloudShadowScene(cloudRuns, shadowRuns, allocator, &Check);
+                // 장면 CS 표면(44.5d절 VC4b3): Deferred 강도 1·0.5·0·해 끔, Forward+ 강도 1·0.
+                VolumetricCloudSceneReadback surfaceRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator)};
+                const VolumetricCloudSceneMode surfaceModes[] = {
+                    VolumetricCloudSceneMode::CloudSurface,
+                    VolumetricCloudSceneMode::CloudSurfaceHalf,
+                    VolumetricCloudSceneMode::CloudSurfaceNone,
+                    VolumetricCloudSceneMode::CloudSurfaceDark,
+                    VolumetricCloudSceneMode::CloudSurfaceForward,
+                    VolumetricCloudSceneMode::CloudSurfaceForwardNone};
+                static_assert(sizeof(surfaceModes) / sizeof(surfaceModes[0]) ==
+                              VolumetricCloudSurfaceSceneRunCount);
+                for (uint32 index = 0; index < VolumetricCloudSurfaceSceneRunCount; ++index) {
+                    RunVolumetricCloudScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            surfaceModes[index], removals, surfaceRuns[index]);
+                }
+
+                CheckVolumetricCloudSurfaceScene(surfaceRuns, allocator, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

@@ -67,7 +67,7 @@ Rocks에는 끝 단계(end tick group)·병렬 tick이 없다. 같은 순서를 
 | `GetClothingSimulationInteractor(name)` | 같음 | 4.6절 |
 | `GetCurrentClothingData`(게임 스레드) | `GetCurrentClothingData_GameThread` | `waitForParallelClothTask`가 거짓이면 Warning 한 번 + 빈 결과 + 다음 프레임부터 기다리게 켬(UE와 같은 동작 — 계약 위반을 크게 알림) |
 | `GetClothSimulatedPosition(dataIndex, vertex, out)` | `GetClothSimulatedPosition_GameThread(AssetGuid, …)` | 번호로(2.1절) |
-| `AddClothCollisionSource(component, physicsAsset)`·`RemoveClothCollisionSources(component)`·`RemoveClothCollisionSource(component, physicsAsset)`·`ResetClothCollisionSources` | 같음 | 원천 추가는 천 시작 항목에 원천 컴포넌트 주 tick 선행을 건다(UE — 원천 pose가 먼저). 원천이 더 늦은 단계면 엔진 런타임 15장 늦춤을 따른다(UE도 선행에 따라 group을 늦춘다). 늦춤은 다음 프레임부터라, 추가한 프레임에는 원천의 앞 프레임 pose로 모은다(문서화된 한 프레임 차이). 원천의 pose 확정 알림이 외부 충돌 다시 모으기 표지를 건다(3.8절 — 알림은 CX7에서 SkeletalMeshComponent에 더한다). 원천이 사라지면 그 원천은 건너뜀 |
+| `AddClothCollisionSource(component, physicsAsset)`·`RemoveClothCollisionSources(component)`·`RemoveClothCollisionSource(component, physicsAsset)`·`ResetClothCollisionSources` | 같음 | physics asset 인자는 로드 사본(`SharedPtr<const PhysicsAssetShared>` — 13.4.3절)이다. 원천 추가는 천 시작 항목에 원천 컴포넌트 주 tick 선행을 건다(UE — 원천 pose가 먼저). 원천이 더 늦은 단계면 엔진 런타임 15장 늦춤을 따른다(UE도 선행에 따라 group을 늦춘다). 늦춤은 다음 프레임부터라, 추가한 프레임에는 원천의 앞 프레임 pose로 모은다(문서화된 한 프레임 차이). 원천의 pose 확정 알림이 외부 충돌 다시 모으기 표지를 건다(3.8절 — 알림은 CX7에서 SkeletalMeshComponent에 더한다). 원천이 사라지면 그 원천은 건너뜀 |
 | `SetTeleportDistanceThreshold`·`SetTeleportRotationThreshold`와 getter | 같음 | |
 | `WaitForExistingParallelClothSimulation` | `WaitForExistingParallelClothSimulation_GameThread` | |
 

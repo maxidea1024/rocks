@@ -221,6 +221,30 @@ TEST(RendererShadows_FrameSelectsLightsAndPacks) {
     }
 }
 
+// 대기 광원의 view directional 목록 위치(44.5d절 VC4b3 — 표면 구름 그림자 광원 번호): priority가 더
+// 높은 대기 아닌 directional이 앞이면 대기 광원 0은 1번이고, 대기 광원 1이 없으면 −1이다. 목록
+// 순서는 광원 데이터 directional 칸 순서와 같다.
+TEST(RendererShadows_CloudShadowDirectionalPosition) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc{&scheduler, render::DefaultFrameSlots};
+    render::Renderer renderer(allocator, desc);
+    RenderLightDesc sun = Sun(0, false);
+    sun.atmosphereSunLightIndex = 0;
+    const RenderLightAdd adds[] = {{Light(0), sun}, {Light(1), Sun(5, false)}};
+    const render::ViewDesc views[] = {View(0, 0)};
+    render::RendererFramePacket packet;
+    packet.scene = render::RenderSceneId{21, 1, 0};
+    packet.views = views;
+    packet.changes.lightAdds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, renderer.FrameNumber() + 1));
+    const render::RenderViewResult& view = renderer.Views()[0];
+    REQUIRE(view.lights.directional.Size() == 2u);
+    CHECK(view.lights.directional[0] == 1u && view.lights.directional[1] == 0u);
+    CHECK(view.volumetricCloudShadowDirectional[0] == 1);
+    CHECK(view.volumetricCloudShadowDirectional[1] == -1);
+}
+
 // voxel 전용 태양 그림자 view(36.6e절 BW5e): VoxelConeTracing을 쓰는 view(0)만 clipmap 단계마다
 // VoxelSun view 하나(CSM 뒤, 그림자 directional 행), 광원 그림자 칸에는 들어가지 않는다(단 넷
 // 그대로). 설정을 끄면 VoxelSun view가 없다.
