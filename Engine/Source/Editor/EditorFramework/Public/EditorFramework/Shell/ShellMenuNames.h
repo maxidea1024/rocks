@@ -14,6 +14,9 @@ inline constexpr StringView ShellMainMenuName = "Shell.MainMenu";
 inline constexpr StringView ShellFileMenuName = "Shell.MainMenu.File";
 inline constexpr StringView ShellEditMenuName = "Shell.MainMenu.Edit";
 inline constexpr StringView ShellWindowMenuName = "Shell.MainMenu.Window";
+// Tools 막대 메뉴다(Window 뒤·Help 앞 — UE MainFrame.MainMenu.Tools, ScriptRuntime 32.121절
+// c2-D5).
+inline constexpr StringView ShellToolsMenuName = "Shell.MainMenu.Tools";
 inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
 // 막대의 Help 항목 이름이다(자리 대상 — 기능 모듈 막대 메뉴는 Before 이것으로 단다, UE
 // LevelEditor.MainMenu "Help").
@@ -31,6 +34,18 @@ inline constexpr StringView ShellEditConfigurationSection = "EditConfiguration";
 inline constexpr StringView ShellWindowPanelsSection = "WindowPanels";
 inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
 inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
+// Tools의 Programming 묶음이다(UE "Programming" — 셸이 머리글과 함께 미리 둔다).
+inline constexpr StringView ShellToolsProgrammingSection = "Programming";
+
+// 상태 표시줄 도구 막대 메뉴 이름이다(ScriptRuntime 32.121절 c2-D6 — UE
+// LevelEditor.StatusBar.ToolBar). 셸이 상태 글과 진행 영역 사이에 아이콘 툴바로 짓고, 등록부가
+// 바뀌면 다음 프레임에 다시 짓는다. 기능 모듈은 이 이름에 묶음·항목을 더한다.
+//
+// 사용 예(기능 모듈 — UE "Compile" 묶음):
+//   (void)shell->Menus().AddEntry(owner, ShellStatusBarToolBarName, ShellStatusBarCompileSection,
+//                                 {.kind = MenuEntryKind::Action, .name = "Compile", ...});
+inline constexpr StringView ShellStatusBarToolBarName = "Shell.StatusBar.ToolBar";
+inline constexpr StringView ShellStatusBarCompileSection = "Compile";
 
 // 주 툴바 메뉴 이름이다(Docs/Design/RocksStrata 20.11절 STD164 — UE
 // LevelEditor.LevelEditorToolBar.*). 왼쪽 툴바(File·Content·Play 묶음)와 오른쪽 설정 툴바, 설정
