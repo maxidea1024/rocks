@@ -114,6 +114,50 @@ bool UsesLocalBox(PaintOperation operation) noexcept {
            operation == PaintOperation::Glass;
 }
 
+// 가장 가까운 정수다(.5는 올림 — UE FMath::RoundToFloat).
+float SnapCoordinate(float value) noexcept {
+    return math::Floor(value + 0.5f);
+}
+
+// [first, 끝) 정점을 맞춘다(52.2절 2·4). 벡터 래스터 상자(snapSize)가 회전·기울기 없는 변환이면
+// 왼쪽 위만 맞추고 크기를 래스터 화소 크기로 둬 텍셀 1:1로 놓는다(반전 변환도 같은 사각형이다).
+// 아니면 꼭짓점마다 x·y를 맞춘다. 위치만 바꾸고 uv·색·머티리얼 칸은 그대로다. 맞추지 않는
+// 요소(거리장 글리프·삼각형·흐림·유리·AA·대시 선 — 52.2절 3)는 기록 때 pixelSnap이 거짓이다.
+void SnapVertices(const PaintBox& box, Array<DrawVertex>& vertices, usize first) noexcept {
+    if (!box.pixelSnap || first >= vertices.Size()) {
+        return;
+    }
+
+    const AffineTransform2D& render = box.geometry.render;
+    const bool raster = box.kind == PaintBoxKind::Box && box.snapSize.x > 0 && box.snapSize.y > 0 &&
+                        render.m01 == 0 && render.m10 == 0 &&
+                        vertices.Size() - first == QuadVertexCount;
+    if (raster) {
+        Vec2 low = vertices[first].position;
+        Vec2 high = low;
+        for (usize i = first + 1; i < vertices.Size(); ++i) {
+            const Vec2 position = vertices[i].position;
+            low = {math::Min(low.x, position.x), math::Min(low.y, position.y)};
+            high = {math::Max(high.x, position.x), math::Max(high.y, position.y)};
+        }
+
+        const Vec2 origin{SnapCoordinate(low.x), SnapCoordinate(low.y)};
+        const Vec2 middle{(low.x + high.x) * 0.5f, (low.y + high.y) * 0.5f};
+        for (usize i = first; i < vertices.Size(); ++i) {
+            Vec2& position = vertices[i].position;
+            position = {position.x < middle.x ? origin.x : origin.x + box.snapSize.x,
+                        position.y < middle.y ? origin.y : origin.y + box.snapSize.y};
+        }
+
+        return;
+    }
+
+    for (usize i = first; i < vertices.Size(); ++i) {
+        Vec2& position = vertices[i].position;
+        position = {SnapCoordinate(position.x), SnapCoordinate(position.y)};
+    }
+}
+
 Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) noexcept {
     const Vec2 size = box.geometry.size;
     if (!size.IsFinite() || size.x < 0 || size.y < 0 || !box.color.IsFinite() ||
@@ -179,6 +223,7 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
         }
     }
 
+    SnapVertices(box, vertices, vertices.Size() - QuadVertexCount);
     return Result<void>::Success();
 }
 
@@ -345,6 +390,8 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
                 return built;
             }
 
+            // 비AA 실선의 맞춤은 LineBuilder가 중심선 점에서 한다(UE LineList — 사각형 꼭짓점을
+            // 다시 맞추지 않는다). AA·대시 선과 삼각형은 맞추지 않는다.
             insideFilterU =
                 line ? detail::LineInsideFilterU(box.lineThickness,
                                                  detail::LineTransformScale(box.geometry.render))

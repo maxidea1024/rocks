@@ -199,10 +199,23 @@ Result<int32> RestoreHud(CommandletOutput& output, Allocator& allocator, EditSes
                                                   restored, &diagnostic)
                        : Result<void>::Failure(close.Error());
     if (!restore) {
-        if (auto reported = WriteFailure(output, allocator, UiSampleContentName, ui::SandboxHudPath,
-                                         session.diagnostics, diagnostic, restore.Error());
-            !reported) {
-            return reported;
+        // 새 패키지를 닫지 못했으면 그 원인을 따로 쓴다(되돌리기 진단은 비어 있다).
+        if (!close && close.Error() != ErrorCode::NotFound) {
+            auto line = Fail(output, allocator, UiSampleContentName, 1,
+                             "{}: {}: the replacement package could not be removed",
+                             ErrorCodeName(close.Error()), ui::SandboxHudPath);
+            if (!line) {
+                return line;
+            }
+        } else {
+            // 앞선 대입 진단(session.diagnostics)이 되돌리기 원인을 가리지 않게 빈 진단을
+            // 넘긴다(WriteFailure는 대입 진단이 있으면 그것만 쓴다).
+            const reflection_text::TextDiagnostics none(allocator);
+            if (auto reported = WriteFailure(output, allocator, UiSampleContentName,
+                                             ui::SandboxHudPath, none, diagnostic, restore.Error());
+                !reported) {
+                return reported;
+            }
         }
 
         return Fail(output, allocator, UiSampleContentName, 1,

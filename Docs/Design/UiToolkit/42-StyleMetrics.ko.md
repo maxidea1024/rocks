@@ -455,3 +455,10 @@
   - `--density=`는 대화형 창에도 적용(`ApplyGalleryDensity` — 실패는 종료 코드 9), 스냅샷은 `GalleryContext::density`도 그 값, self-test는 무시하고 Warning.
   - 불꽃 시험은 자른 글자 수도 단언한다(`FlameChart::DrawnTextClusterCount` — 진단): 기본 들여쓰기 2면 "Si", 4면 "S".
   - 남긴 것: 앱이 표준 집합에 직접 더한 항목은 다시 만들 때 사라진다(지금 저장소에 그런 비시험 코드 없음 — 생기면 "다시 만든 뒤 알림"을 더한다).
+
+#### PS2(2026-12-17 — 52.4절)
+
+- **키**: float "VectorInputBox.AxisBarTextGap"(CoreStyle, float 표 57번, `VectorInputAxisBarTextGapValue` 5 — 단계 밖 값). UE는 3이고(`SVectorInputBox` LabelPadding 3 + NarrowDecorator 2, `SSpinBox` Inset 1 + TextPadding 7) 사용자 확인으로 넓혔다(47.6절 목록).
+- **공식**: `colorAxisLabels` 성분 칸 글자 왼쪽 시작 = "VectorInputBox.LabelPadding".x + 막대 폭(`NumericNarrowColorLabelWidth` 2) + 간격. 음수 간격은 0으로 본다.
+- **부품이 읽는 법**: VectorInputBox가 레이블을 붙일 때 `FindMetric`, `ApplyStyles`에서 `host.Metric`으로 읽어 성분 칸마다 `NumericEntryBox::SetFieldLeadingInset`(새)을 넣는다. 칸은 스핀 `SpinBox::SetLeadingInset`(새 — 글자 칸 왼쪽 = max(contentPadding.x + textPadding.x, inset))과 글자 상자 `EditableTextBox::SetLeadingInset`(새 — 편집기 왼쪽 여백 = max(style.padding.x, inset))에 넘긴다. 셋 다 음수·비유한이면 InvalidArgument, 칸은 Initialize 전이면 NotReady다.
+- **함께 맞춰지는 곳**: Inspector Vector·Rotator·Scale·Quat 값 편집기, `TransformInputBox`(모두 VectorInputBox를 쓴다). GraphView 핀 값 칸의 직접 값(`pinValueAxisTextPadding`)은 Strata가 이 공식으로 바꾼다(52.6절).

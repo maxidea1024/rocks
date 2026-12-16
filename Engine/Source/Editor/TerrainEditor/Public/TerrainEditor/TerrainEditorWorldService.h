@@ -27,9 +27,10 @@ class TransactionHistory;
 
 // 지형 병합 편집 World 서비스다(Docs/Design/Terrain 5.7절 TN2d4c3 — UE ULandscapeSubsystem이
 // 편집 World마다 TickLayers를 돌리고 layer info 변경을 구독하는 자리). 편집 World가 열리면
-// 처리기(TerrainEditorMerge)를 만들어 달고, 셸 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다
-// layer info 변경 예약을 부르며, World를 놓기 전에 뗀다. 칠 layer 원천(TerrainEditorPaintLayers)은
-// 등록할 같은 서비스 목록으로 만든다.
+// 처리기(TerrainEditorMerge)를 만들어 달고(달자마자 재저장 목록을 dirty로 둔다 — TN2d5), 셸
+// 프레임마다 그 Tick을, 에셋 패키지 변경 알림마다 layer info 변경 예약을, 레벨 저장 직전마다 저장
+// 전 처리(ProcessBeforeSave — TN2d5)를 부르며, World를 놓기 전에 뗀다. 칠 layer
+// 원천(TerrainEditorPaintLayers)은 등록할 같은 서비스 목록으로 만든다.
 //
 // 모듈(TerrainEditorModule)은 이것 하나를 쥐고 셸의 목록에 등록만 한다 — 시험은 셸 없이 목록에
 // 직접 등록한다.
@@ -88,6 +89,7 @@ private:
     static Result<void> Started(void* context, World& world,
                                 editor::TransactionHistory& history) noexcept;
     static void Ended(void* context, World& world) noexcept;
+    static void Saving(void* context, World& world, AssetId level, bool copy) noexcept;
     static void PackagesChanged(void* context, World& world, Span<const AssetId> packages) noexcept;
     static void Ticked(void* context, World& world) noexcept;
 

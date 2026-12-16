@@ -21,6 +21,7 @@
 #include <UiCore/FlowDirection.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/PixelSnapping.h>
 #include <UiCore/SlotPlacement.h>
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/UiHostServices.h>
@@ -691,6 +692,16 @@ public:
     // GetEffectiveClipping()이 Inherit가 아니면 참이다.
     bool ClipsToBounds() const noexcept;
 
+    // 자기와 자손이 그린 꼭짓점을 픽셀에 맞추는지 정한다(Docs/Design/UiToolkit 52.2절 1 — UE
+    // SWidget::SetPixelSnapping). Inherit(기본)면 부모 값을 따르고 창 뿌리는 SnapToPixel이다.
+    // 바꾸면 그리기 계획을 다시 세운다(캐시가 기록을 다시 만든다). 배치·hit 판정·clip은 바뀌지
+    // 않는다.
+    //
+    // 사용 예(애니메이션으로 움직이는 표시가 픽셀마다 뛰지 않게):
+    //   marker->SetPixelSnapping(PixelSnapping::Disabled);
+    void SetPixelSnapping(PixelSnapping snapping) noexcept;
+    PixelSnapping GetPixelSnapping() const noexcept;
+
     // 이 요소와 자손 중 GetEffectiveClipping()이 ClipToBoundsWithoutIntersecting인 요소가 있으면
     // 참이다. hit 판정이 이 값이 거짓인 하위 트리만 조상 clip 밖에서 건너뛴다(48.2.4절 culling).
     // 자식 붙이기·떼기·SetClipping·SetClipBarrier 때 조상 사슬로 갱신된다.
@@ -839,7 +850,11 @@ private:
         LinearColor foreground{1, 1, 1, 1};
         bool disabled = false;
         bool everyFrame = false;
+        // 꼭짓점 픽셀 맞춤이다(52.2절 1 — 뿌리는 참).
+        bool pixelSnap = true;
     };
+    // 부모 맞춤 inherited 아래에서 이 요소와 자손이 쓰는 맞춤이다(Inherit면 그대로).
+    bool ResolvePixelSnap(bool inherited) const noexcept;
     // root 위에서 받은 base로 시작해 root부터 이 요소의 부모까지 쌓은, 이 요소가 받는 상태다. 이
     // 요소가 root의 하위 트리가 아니면(root 자신 포함 안 됨) InvalidArgument다.
     Result<InheritedPaint> InheritedPaintFrom(const Element& root, const InheritedPaint& base,
@@ -898,6 +913,7 @@ private:
     FlowDirection arrangedFlow_ = FlowDirection::LeftToRight;
     bool enabled_ = true;
     ElementClipping clipping_ = ElementClipping::Inherit;
+    PixelSnapping pixelSnapping_ = PixelSnapping::Inherit;
     // OnDemand의 지난 배치 넘침 판정이다(원하는 크기가 할당보다 1 넘게 큰 축이 있음).
     bool clipOverflow_ = false;
     // SetClipBarrier 값이다.
