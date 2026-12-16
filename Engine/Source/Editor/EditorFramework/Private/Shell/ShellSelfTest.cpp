@@ -207,9 +207,10 @@ struct ShellImage {
     uint32 height = 0;
 };
 
-// 셸을 몇 프레임 그린다. 한 번도 그리지 않았거나 프레임이 실패하면 Error 로그와 거짓이다.
+// 셸 프레임을 ShellCheckFrames번 돌려 미룬 일(창 빼기·다시 짓기·레이아웃)을 반영한다. 프레임이
+// 실패하면 Error 로그와 거짓이다. 바뀐 것이 없어 다시 그린 창이 없어도 참이다 — 한 번도 그리지
+// 않은 창은 Capture가 잡고, 조작 뒤 내용이 그려졌는지는 캡처의 픽셀 표본이 본다(16.14절).
 bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
-    bool painted = false;
     for (uint32 frame = 0; frame < ShellCheckFrames; ++frame) {
         auto stepped = windows.Step();
         if (!stepped) {
@@ -217,15 +218,9 @@ bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
                        ErrorCodeName(stepped.Error()));
             return false;
         }
-
-        painted = painted || stepped.Value();
     }
 
-    if (!painted) {
-        Log::Error(LogEditorFramework, "The shell drew no frame");
-    }
-
-    return painted;
+    return true;
 }
 
 // subject 요소가 든 창이다(새 창에 열린 패널 — 20.12절 STD167). subject가 없거나 창을 찾지
@@ -247,17 +242,17 @@ ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui
     return primary;
 }
 
-// 주 창을 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
-bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image) noexcept {
+// window를 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
+bool Capture(ui::UiWindowSet& windows, ui::UiWindow& window, ShellImage& image) noexcept {
     for (uint32 attempt = 1;; ++attempt) {
-        auto captured = windows.CaptureWindow(primary, image.rgba, image.width, image.height);
+        auto captured = windows.CaptureWindow(window, image.rgba, image.width, image.height);
         if (captured) {
             return true;
         }
 
         if (captured.Error() != ErrorCode::NotReady || attempt == MaxCaptureAttempts) {
             Log::Error(LogEditorFramework,
-                       "The main window could not be captured ({Error}, attempt {Attempt})",
+                       "The window could not be captured ({Error}, attempt {Attempt})",
                        ErrorCodeName(captured.Error()), attempt);
             return false;
         }
@@ -530,7 +525,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "a panel without a layout place opens in a new window");
     const SharedPtr<ui::Element> shortcuts = panels.Content(KeyboardShortcutsPanelId);
     ui::UiWindow& window = WindowOfSubject(allocator, windows, primary, shortcuts.Get());
-    expect(&window != &primary && DrawShellFrames(windows), "the new panel window is drawn");
+    expect(&window != &primary && DrawShellFrames(windows),
+           "the new panel window is a separate window");
     // 내용 크기는 독 영역(창 제목 막대·테두리 안)의 논리 크기다 — 탭 줄 아래 내용이라 조금 작다.
     const ui::Element* dock = shortcuts.Get();
     while (dock != nullptr && ui::ElementCast<ui::DockManager>(dock) == nullptr) {
