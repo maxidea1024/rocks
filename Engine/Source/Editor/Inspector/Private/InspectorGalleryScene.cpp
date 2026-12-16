@@ -3,6 +3,9 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Catalog.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Text.h>
 #include <InspectorGallery/InspectorGallery.module.generated.h>
 #include <InspectorGallery/InspectorGalleryActor.generated.h>
 #include <InspectorGallery/InspectorGalleryComponent.generated.h>
@@ -22,6 +25,10 @@ constexpr uint32 GalleryMaxSubsteps = 8;
 // 장면이 채우는 기본값이다.
 constexpr StringView GalleryLabel = "Gallery object";
 constexpr StringView GalleryTag = "Showcase";
+// 화면 문구 칸 값이다(첫 객체 에셋 문구 — 고정 id, 둘째 Invariant).
+constexpr StringView GalleryCaption = "Hello {Name}";
+constexpr StringView GallerySecondCaption = "Not translated";
+constexpr TextId GalleryCaptionId{0x4741434150544e31ull, 0x9c2e5b7a1d4f6083ull};
 constexpr StringView GallerySetNames[] = {"Alpha", "Beta"};
 constexpr int32 GalleryNumbers[] = {1, 2, 3};
 constexpr float GalleryRadius = 2.5f;
@@ -166,6 +173,18 @@ Result<void> InspectorGalleryScene::Fill(ObjectHandle component, bool second) no
             }
 
             value.tag = tag.Value();
+            if (second) {
+                value.caption = Text::FromValue(GallerySecondCaption);
+            } else {
+                auto caption = Text::Localized(
+                    GalleryCaptionId, CodeTextSourceRevision(GalleryCaption), GalleryCaption);
+                if (!caption) {
+                    return Result<void>::Failure(caption.Error());
+                }
+
+                value.caption = Move(caption.Value());
+            }
+
             for (const int32 number : GalleryNumbers) {
                 if (auto added = value.numbers.TryPushBack(number); !added) {
                     return added;

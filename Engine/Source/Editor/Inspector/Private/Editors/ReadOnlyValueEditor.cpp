@@ -43,10 +43,6 @@ Result<Text> ReadShown(const InspectorValueArgs& args) noexcept {
         return Result<Text>::Success(Text::FromValue(StringView()));
     }
 
-    if (args.handle.Type().kind == ValueKind::Text) {
-        return Result<Text>::Success(ui::BlankIfEmpty(value.text));
-    }
-
     return ScalarText(args.handle.Type(), value, args.allocator);
 }
 

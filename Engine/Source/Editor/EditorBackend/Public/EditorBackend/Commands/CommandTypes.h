@@ -129,4 +129,25 @@ constexpr EditOrigin ToEditOrigin(CommandOrigin origin) noexcept {
     return origin == CommandOrigin::User ? EditOrigin::User : EditOrigin::Tool;
 }
 
+// SetText가 만들 Text의 형태다(Docs/Design/Localization 6.4절 표 — 에셋 문구·번역 안 함·코드 문구).
+enum class TextEditForm : uint8 {
+    // 에셋 문구(Localized — 무작위 Guid id, 원문 파생 revision).
+    Asset,
+    // 번역 안 함(Invariant — Text::FromValue).
+    Invariant,
+    // 코드 문구 참조(CodeLiteral — 키로 지금 원문을 찾는다).
+    Code,
+    // 그 대상을 쓰지 않는다(대상별 요청에서 바꿀 것이 없는 대상 — Localize·Unlink처럼 형태가
+    // 맞는 대상만 바꾸는 동작). 지금 값이 Text가 아니면 거부는 다른 형태와 같다.
+    Keep
+};
+
+// SetText 요청이다. source는 Asset·Invariant의 원문(빈 글자면 빈 Text), key는 Code의 코드 문구
+// 키다(다른 형태에서는 보지 않는다). 둘 다 호출 동안만 빌린다.
+struct TextEditRequest {
+    TextEditForm form = TextEditForm::Asset;
+    StringView source;
+    StringView key;
+};
+
 } // namespace rocks::editor

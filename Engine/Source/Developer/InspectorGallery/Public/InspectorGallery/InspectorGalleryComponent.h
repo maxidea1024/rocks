@@ -16,6 +16,7 @@
 #include <Core/Optional.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <Object/InstancedStruct.h>
@@ -49,6 +50,9 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Basic") double precise = 0.125;
     ROCKS_PROPERTY(Edit, Category = "Basic") String label;
     ROCKS_PROPERTY(Edit, Category = "Basic") Name tag;
+    // 화면 문구 칸(원문 상자 + 고급 메뉴 — Docs/Design/Localization 6.4절 LZ5c1). 첫 객체는 에셋
+    // 문구, 둘째는 번역 안 함(Invariant)이다.
+    ROCKS_PROPERTY(Edit, Category = "Basic") Text caption;
     ROCKS_PROPERTY(Edit, Category = "Basic") InspectorGalleryMode mode = InspectorGalleryMode::Run;
     ROCKS_PROPERTY(Edit, Category = "Basic", Advanced) float tuning = 2.0f;
     ROCKS_PROPERTY(ReadOnly, Edit, Category = "Basic") int32 lockedCount = 42;

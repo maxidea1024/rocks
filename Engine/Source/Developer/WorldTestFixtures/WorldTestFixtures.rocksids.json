@@ -388,6 +388,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::caption",
+      "id": "c23adfe2945d42a3931148a863dd34d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::count",
+      "id": "f177e35d88f44da39e9a5124bba6e6b7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::label",
+      "id": "90ff0a6591f54327ae6cb28223bd7421",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::lines",
+      "id": "a4273e42c6664439903a76c70f709caf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandTextProbeComponent::shownOnly",
+      "id": "dcb5d2a1bf26427ba856a0c75e9ab98f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CookedPayloadComponent::level",
       "id": "f277c3802e1548d4bf6b66b3e140e31b",
       "aliases": [],
@@ -1820,6 +1855,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CommandShapeSettings",
       "id": "7027e08447484b45b9e9c23fa095907a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::CommandTextProbeComponent",
+      "id": "0a2ced00316f4789b5e259ea94e59a72",
       "aliases": [],
       "retired": false
     },

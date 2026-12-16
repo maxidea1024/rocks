@@ -691,6 +691,66 @@ Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& 
     return Result<CommandResult>::Success(result);
 }
 
+Result<void> InspectorSource::ReadEachField(uint64 key, Array<FieldValue>& out) const noexcept {
+    out.Clear();
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsValueNode(*node)) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    const Span<const ObjectHandle> targets = TargetsOf(*node);
+    if (auto reserved = out.TryReserve(targets.Size()); !reserved) {
+        return reserved;
+    }
+
+    const PropertyPath path = table_.PathOf(*node);
+    for (const ObjectHandle target : targets) {
+        FieldValue value(out.GetAllocator());
+        if (auto read = PathRead(Registry(), Access(), target, path, value); !read) {
+            out.Clear();
+            return read;
+        }
+
+        if (auto pushed = out.TryPushBack(Move(value)); !pushed) {
+            out.Clear();
+            return Result<void>::Failure(pushed.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<CommandResult> InspectorSource::WriteText(uint64 key,
+                                                 Span<const TextEditRequest> requests) noexcept {
+    auto node = WritableNode(key);
+    if (!node) {
+        return Result<CommandResult>::Failure(node.Error());
+    }
+
+    if (node.Value()->value.kind != ValueKind::Text) {
+        return Result<CommandResult>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(*node.Value(), title); !titled) {
+        return Result<CommandResult>::Failure(titled.Error());
+    }
+
+    const CommandResult result =
+        commands_->SetText(Header(readRevision_, 0), TargetsOf(*node.Value()),
+                           table_.PathOf(*node.Value()), requests, title.View());
+    AfterCommand(*node.Value(), result, "edit");
+    return Result<CommandResult>::Success(result);
+}
+
 Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
     auto node = WritableNode(key);
     if (!node) {
