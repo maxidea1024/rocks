@@ -272,6 +272,12 @@ public:
     // StopSimulating). hit는 멈춘 충돌이다(충돌 없이 멈추면 빈 HitResult).
     void StopSimulating(const HitResult& hit) noexcept;
 
+    // KillZ·월드 경계 판정이다(UE CheckStillInWorld — Docs/Design/WorldSettings 3.4.4절). 대상·소유
+    // 없음은 거짓, 경계 검사 끔은 참, 소유 Actor가 KillZ 아래면 그 FellOutOfWorld 뒤 거짓, 대상
+    // 경계 밖이면 소유 Actor OutsideWorldBounds·충돌 끔·StopSimulating(빈 hit) 뒤 거짓이다. Tick
+    // 시작과 막는 hit 처리 시작이 부른다. 파생이 판정을 바꿀 수 있다(UE virtual).
+    virtual bool CheckStillInWorld() noexcept;
+
     // 막는 hit 응답이다(UE HandleImpact — 34.3절): shouldBounce면 ComputeBounceResult →
     // OnProjectileBounce·projectileBounced → LimitVelocity, 임계 아래면 멈춘다. bounce가 아니면
     // 멈춘다.

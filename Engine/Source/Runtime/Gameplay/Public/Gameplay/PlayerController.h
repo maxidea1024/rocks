@@ -40,6 +40,11 @@ public:
         return true;
     }
 
+    // KillZ 아래로 떨어져도 아무것도 하지 않는다(UE APlayerController::FellOutOfWorld —
+    // Controller는 위치로 죽지 않는다, Docs/Design/WorldSettings 3.4.4절).
+    void FellOutOfWorld() noexcept override {
+    }
+
     // 연결된 LocalPlayer다(엔진 Registry handle, 없으면 null — 접속 끊김).
     ObjectHandle LocalPlayerHandle() const noexcept {
         return localPlayer_;

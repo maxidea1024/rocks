@@ -339,6 +339,25 @@ protected:
     // 갱신 대상이 물리 시뮬레이션 중인 Primitive인지다(UE UpdatedComponent->IsSimulatingPhysics()).
     bool IsUpdatedSimulatingPhysics() const noexcept;
 
+    // 발사체·경로 이동의 KillZ·월드 경계 판정 결과다(UpdatedInWorld).
+    enum class UpdatedWorldPresence : uint8 {
+        // 판정을 통과했다(참).
+        Inside,
+        // 대상·World·소유 Actor가 없거나 소유가 파괴 대기다(거짓).
+        Gone,
+        // 소유 Actor가 KillZ 아래라 FellOutOfWorld를 불렀다(거짓).
+        FellOut,
+        // 대상 경계가 월드 밖이라 소유 Actor OutsideWorldBounds·충돌 끔을 했다. 부른 쪽이 자기
+        // StopSimulating을 부르고 거짓을 돌려준다.
+        OutsideBounds,
+    };
+
+    // 발사체·경로 이동 CheckStillInWorld의 공통 판정이다(Docs/Design/WorldSettings 3.4.4절 컴포넌트
+    // 판정 1–6항): 대상·World 없음 → 경계 검사 끔(Inside) → 소유 Actor 없음·파괴 대기 →
+    // checkPosition이 거짓이면 Inside(경로 이동 checkIfStillInWorld) → 소유 Actor root Z < killZ
+    // (root가 없으면 건너뜀) → 대상 경계 밖.
+    UpdatedWorldPresence UpdatedInWorld(bool checkPosition) noexcept;
+
     // 비어 있고 autoRegisterUpdatedComponent면 소유 Actor root를 쓴다.
     void AutoRegisterUpdatedComponent() noexcept;
 

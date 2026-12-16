@@ -4623,6 +4623,13 @@
     },
     {
       "kind": "function",
+      "name": "rocks::Actor::CheckStillInWorld",
+      "id": "e72f9494f6f8471d8a10718da37b2901",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::Actor::RequestDestroy",
       "id": "68359cc00eb444f6b73ebc0ff2c5e993",
       "aliases": [],
