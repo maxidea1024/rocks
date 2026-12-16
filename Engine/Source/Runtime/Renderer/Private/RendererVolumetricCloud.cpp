@@ -136,6 +136,10 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         }
     }
 
+    if (inputs.lightData.IsNull() || inputs.shadowAtlas.IsNull()) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
     MaterialGpu* material = PrepareMaterial(device, cloudMaterial);
     if (material == nullptr || !material->hasVolumetricCloud) {
         // 준비 실패는 PrepareMaterial이 revision마다 알린다. PS가 없으면 여기서 한 번 알린다.
@@ -229,6 +233,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
         accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
     }
+
+    // 대기 광원 0 불투명 그림자(44.5d절 VC4b2)는 광원 데이터의 cascade 칸과 그림자 atlas를 읽는다.
+    parameters->forwardLight.lightData.view = inputs.lightData;
+    parameters->forwardLight.shadowAtlas.texture = inputs.shadowAtlas;
+    accesses.BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.shadowAtlas, graphics::ResourceAccess::SrvGraphics);
 
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses

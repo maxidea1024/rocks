@@ -38,6 +38,8 @@ inline constexpr float RenderLightDefaultShadowBias = 0.5f;
 inline constexpr float RenderLightMaxShadowBias = 10.0f;
 inline constexpr double RenderLightDefaultDynamicShadowDistance = 40000.0;
 inline constexpr uint32 RenderLightDefaultShadowCascades = 4;
+// CSM 거리 fade 비율 기본값(UE ShadowDistanceFadeoutFraction 0.1 — Renderer 44.5d절 VC4b2)이다.
+inline constexpr float RenderLightDefaultShadowDistanceFadeoutFraction = 0.1f;
 inline constexpr uint32 RenderLightMaxShadowCascades = 10;
 inline constexpr float RenderLightDefaultCascadeDistributionExponent = 3.0f;
 inline constexpr float RenderLightMinCascadeDistributionExponent = 0.1f;
@@ -144,6 +146,9 @@ struct RenderLightDesc {
     float cascadeDistributionExponent = RenderLightDefaultCascadeDistributionExponent;
     float cascadeTransitionFraction = RenderLightDefaultCascadeTransitionFraction;
     float shadowCascadeBiasDistribution = 1.0f;
+    // CSM 거리 fade 비율(UE ShadowDistanceFadeoutFraction — [0, 1])이다. 구름 불투명 그림자의 거리
+    // fade가 쓴다(Renderer 44.5d절 VC4b2).
+    float shadowDistanceFadeoutFraction = RenderLightDefaultShadowDistanceFadeoutFraction;
     // 대기 태양 번호(UE AtmosphereSunLightIndex — directional만, 0·1, 대기 태양이 아니면 −1)와
     // 원반 색 배율(UE AtmosphereSunDiskColorScale)이다(Renderer 28.5절 RS5d).
     int32 atmosphereSunLightIndex = RenderNoAtmosphereSunLight;

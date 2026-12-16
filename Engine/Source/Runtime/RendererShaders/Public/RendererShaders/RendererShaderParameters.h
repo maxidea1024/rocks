@@ -334,6 +334,10 @@ struct alignas(16) VolumetricCloudConstants {
     // TAA jitter를 뺀 clip → translated world다(추적 광선·깊이 복원·재구성 픽셀 거리 — UE 추적
     // view, 44.5c절 개정 424).
     shader::ShaderFloat4x4 cloudClipToTranslatedWorld;
+    // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE Light0Shadow): (고른 cascade 그림자 view
+    // 데이터의 광원 데이터 float4 위치, 거리 fade 배율, 거리 fade 오프셋, 켬 1·0)이다. 렌더러
+    // 그림자 frame이 채운다(끄면 0).
+    shader::ShaderFloat4 cloudOpaqueShadow;
 };
 
 // 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다

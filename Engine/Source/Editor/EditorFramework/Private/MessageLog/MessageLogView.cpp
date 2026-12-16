@@ -546,8 +546,9 @@ Result<SharedPtr<ui::Element>> MessageLogView::MakeRowMenu() noexcept {
     menu.AddEntry(
         Text(MessageLogCopyText),
         {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->CopySelected(); }),
-         .canExecute = Delegate<bool()>::CreateLambda(
-             [self]() noexcept { return !self->messages_->SelectedKeys().IsEmpty(); })});
+         .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+             return self->IsCurrent() && !self->messages_->SelectedKeys().IsEmpty();
+         })});
     menu.AddEntry(Text(MessageLogOpenSourceText),
                   {.execute = Delegate<void()>::CreateLambda(
                        [self]() noexcept { self->OpenSelectedSource(); }),

@@ -104,6 +104,10 @@ struct ShadowSettings {
     uint32 atlasMaxSize = 8192;
     // whole-scene 그림자 캐시(43.5c절 BW3a)다.
     ShadowCacheSettings cache;
+    // 대기 광원 그림자 표본(UE r.SkyAtmosphere.SampleLightShadowmap 기본 1 — Renderer 44.5d절
+    // VC4b2)이다. 켜져 있고 광원이 castShadowsOnClouds이면 마지막 CSM 단의 경계 구를 첫 단 near부터
+    // 잡는다. 호스트는 SkyAtmosphereSampleLightShadowmapSetting으로 채운다.
+    bool atmosphereSampleLightShadowmap = true;
 };
 
 // CSM 단 하나의 분할이다(view 깊이 cm — 26.3절).
@@ -236,10 +240,25 @@ ROCKS_RENDERER_API double CsmSplitDistance(double nearPlane, double distance, do
 // min(light.dynamicShadowCascades, settings.csmMaxCascades, MaxShadowCascades), 거리 =
 // dynamicShadowDistance × clamp(distanceScale, 0, 2), 마지막 단이 아니면 far를 전환 폭만큼 늘리고
 // 마지막 단은 fadePlane을 당긴다(UE GetShadowSplitBounds). 구는 UE
-// GetShadowSplitBoundsDepthRange다.
+// GetShadowSplitBoundsDepthRange다. 광원이 castShadowsOnClouds이고
+// settings.atmosphereSampleLightShadowmap이면 마지막 단의 구는 첫 단 near(view near)부터 잡는다
+// (UE DirectionalLightComponent.cpp:996–1008 — 44.5d절 VC4b2, split·fade 값은 그대로).
 ROCKS_RENDERER_API uint32 ComputeCsmCascades(const RenderView& view, const RenderLightDesc& light,
                                              const ShadowSettings& settings,
                                              CsmCascade (&out)[MaxShadowCascades]) noexcept;
+
+// directional 그림자 거리 fade의 MAD 값이다(UE GetDirectionalLightDistanceFadeParameters —
+// 44.5d절 VC4b2): fade = saturate(view 깊이 × scale + offset)이다.
+struct ShadowDistanceFade {
+    double scale = 0.0;
+    double offset = 0.0;
+};
+
+// far = dynamicShadowDistance × clamp(distanceScale, 0, 2)(settings.csmMaxCascades가 0이면 0 —
+// UE GetCSMMaxDistance, Rocks에는 far cascade가 없다), near = far − far ×
+// shadowDistanceFadeoutFraction, scale = 1 ÷ max(far − near, 1e-4), offset = −near × scale이다.
+ROCKS_RENDERER_API ShadowDistanceFade
+ComputeShadowDistanceFade(const RenderLightDesc& light, const ShadowSettings& settings) noexcept;
 
 // CSM 단의 그림자 view다(해상도 csmResolution − 2·border, subject 깊이 ±max(R, 5000), 4 texel snap,
 // bias UE 식). light.direction은 광원 쪽(빛이 나아가는 방향의 반대)이다.

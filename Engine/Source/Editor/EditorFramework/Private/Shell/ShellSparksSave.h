@@ -11,11 +11,13 @@
 #include <EditorBackend/ProjectBuild/SparksCompileOutput.h>
 #include <EditorBackend/ProjectBuild/SparksDiagnosticList.h>
 #include <EditorBackend/ProjectBuild/SparksSourceScan.h>
+#include <Localization/Text.h>
 #include <Platform/DirectoryWatch.h>
 #include <Progress/ProgressTaskHandle.h>
 
 namespace rocks::editor {
 
+class EditorNotifications;
 class ProjectBuildProcess;
 
 // 마지막 원천 표시 뒤 저장 compile을 시작하기까지 기다리는 시간(초)이다(Docs/Design/ScriptRuntime/
@@ -159,6 +161,28 @@ public:
                lastResult_ == ProjectRebuildState::Failed && !diagnostics_.Diagnostics().IsEmpty();
     }
 
+    // 은퇴 결과 알림(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.127절 d4-D4)을 낼 서비스를
+    // 단다(셸 — 저장 compile보다 오래 산다). nullptr은 뗀다(알림 대신 Warning 한 줄).
+    void SetNotifications(EditorNotifications* notifications) noexcept {
+        notifications_ = notifications;
+    }
+
+    // stable ID 은퇴를 다음 compile에 건다(d4-D3). entries는 `<kind>:<manifest 키>`이고 복사한다.
+    // 변경 표시를 세우고 멈춤을 푼 뒤 도구가 쉬면 그 자리에서, 아니면 도는 compile이 끝난 뒤
+    // 돈다(다시 빌드 창이 붙잡은 동안은 기다린다). 오류: 꺼짐 NotReady, 은퇴가 대기·도는 중
+    // Busy, 빈 목록·빈 항목 InvalidArgument, MaxRetireIdsPerCompile개·MaxRetireIdBytes byte를
+    // 넘음 CapacityExceeded, 복사 실패 OutOfMemory다(실패면 아무것도 걸지 않는다).
+    //
+    // 사용 예:
+    //   const StringView entries[] = {"field:Game/Hero.Hero.Health"};
+    //   if (auto requested = save.RequestRetire(entries); !requested) { /* 알린다 */ }
+    Result<void> RequestRetire(Span<const StringView> entries) noexcept;
+
+    // 은퇴가 대기 중이거나 도는 중인지다(행 메뉴 Retire ID 비활성 — d4-D1).
+    bool IsRetiring() const noexcept {
+        return !retirePending_.IsEmpty() || !retireRunning_.IsEmpty();
+    }
+
     // 감시기가 열렸는지다(Watched).
     bool IsWatching() const noexcept {
         return watcher_.IsOpen();
@@ -195,6 +219,16 @@ public:
     }
 
 private:
+    // 끝난 compile의 은퇴 결과다(d4-D4).
+    enum class RetireResult : uint8 {
+        // 은퇴를 걸지 않은 compile이다.
+        None,
+        // ids result의 retired가 요청 수와 같다.
+        Retired,
+        // 거부·쓰기 실패·러너 오류·취소로 은퇴하지 못했다.
+        NotRetired,
+    };
+
     void OnOutputLine(StringView line, bool truncated) noexcept override;
     void OnFinished(const ProjectRebuild& rebuild) noexcept override;
 
@@ -215,7 +249,12 @@ private:
     // 진행 작업이다(c2-D2 — hub가 꺼졌으면 작업 없이 돈다).
     void BeginProgress() noexcept;
     void SetProgressStage(const SparksCompileProgress& progress) noexcept;
-    void FinishProgress(const ProjectRebuild& rebuild) noexcept;
+    void FinishProgress(const ProjectRebuild& rebuild, RetireResult retire) noexcept;
+    // 실패한 compile의 진행 부제다(은퇴 compile이면 d4-D4 글).
+    Text FailureDetail(const ProjectRebuild& rebuild, RetireResult retire) const noexcept;
+    // 은퇴 결과 중 진행 실패 알림이 내지 않는 것을 직접 알린다(성공·취소, 진행 작업 없는 실패).
+    void NotifyRetire(const ProjectRebuild& rebuild, RetireResult retire, bool tracked) noexcept;
+    void PostRetireNotice(Text&& text, Text&& detail, bool failed, bool messageLog) noexcept;
 
     Allocator& allocator_;
     ShellTryoutScripts scripts_;
@@ -260,6 +299,13 @@ private:
     bool cancelHandled_ = false;
     // 진행 작업을 시작하지 못한 Warning을 남겼다(셸 수명 동안 한 번).
     bool progressWarned_ = false;
+    // 다음 compile이 가져갈 은퇴 항목과 도는 compile의 은퇴 항목(그 글을 가리키는 칸)이다(d4-D3).
+    Array<String> retirePending_;
+    Array<String> retireRunning_;
+    Array<StringView> retireViews_;
+    EditorNotifications* notifications_ = nullptr;
+    // 알림 서비스 없이 은퇴 결과를 버린 Warning을 남겼다(한 번).
+    bool noticeWarned_ = false;
     // Poll 실패를 알렸는지다(성공하면 풀린다 — 실패가 이어지는 동안 Warning 한 번).
     bool pollFailureNoted_ = false;
 };

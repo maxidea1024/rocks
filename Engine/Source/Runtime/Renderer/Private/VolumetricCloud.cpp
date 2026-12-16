@@ -509,6 +509,15 @@ EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& 
             }
         }
 
+        // 대기 광원 0의 불투명 그림자(44.5d절 VC4b2 — UE :1038–1058, 산란 있는 표본만)다.
+        if (scatters && input.opaqueShadow != nullptr) {
+            const double opaque =
+                input.opaqueShadow(input.direction * t, input.opaqueShadowContext);
+            for (uint32 octave = 0; octave < VolumetricCloudMaxOctaveCount; ++octave) {
+                shadow[0][octave] = shadow[0][octave] * opaque;
+            }
+        }
+
         const Vec3d sky = input.distantSkyLuminance *
                           CloudSaturate(input.skyLightBottomVisibility + CloudSaturate(inLayer));
         Vec3d segment0(1.0, 1.0, 1.0);

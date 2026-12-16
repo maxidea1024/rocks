@@ -157,10 +157,11 @@ TEST(SkinnedMesh_ReflectionAndSaveRoundTrip) {
     // CM16a2a·NV2a canEverAffectNavigation·PhysicsModule 9.9.10절 alwaysCreatePhysicsState·5.4.1절
     // 접촉 쌍 시작·끝 포함). SkinnedMeshComponent가 32(physicsAssetOverride 포함 —
     // PhysicsModule 9.5절, 에디터 데이터 빌드는 displayBones 하나 더), SkeletalMeshComponent가
-    // 30(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절)을 더한다.
+    // 41(38.9절, constraintBroken 이벤트 포함 — PhysicsModule 9.5절, 천 칸 11 — ClothSimulation
+    // 4.1절)을 더한다.
     constexpr usize SkinnedEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     constexpr usize SkinnedFields = 76 + 32 + SkinnedEditorFields;
-    constexpr usize SkeletalFields = SkinnedFields + 30;
+    constexpr usize SkeletalFields = SkinnedFields + 41;
     const Expected expected[] = {
         {rocks::ObjectTypeIdOf<rocks::SkinnedMeshComponent>(),
          rocks::ObjectTypeIdOf<rocks::MeshComponent>(), SkinnedFields, true},

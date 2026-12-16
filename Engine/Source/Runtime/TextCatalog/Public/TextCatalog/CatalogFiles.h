@@ -83,6 +83,36 @@ enum class TextCatalogReadMode : uint8 {
     Accepted
 };
 
+// name이 번역 파일 domain 이름 문법인지다(ASCII 글자·숫자·`_`·`-`·`.`, `.`로 시작하지 않음, 비어
+// 있지 않음 — text-sync가 만드는 domain 이름, 7.3절). 예: "UiCore" 참, ".hidden"·"Ui Core" 거짓.
+ROCKS_TEXTCATALOG_API bool IsValidTextCatalogDomain(StringView name) noexcept;
+
+// 읽을 범위다(Docs/Design/Localization 7.6절 "LZ5b2a 구현 규칙" — 쿠킹이 쓴다). 기본값은 모든
+// 파일·지금 동작 그대로다.
+//
+// 사용 예(쿠킹 — 메타데이터 없이, 고른 domain의 지금 원문 번역만):
+//   const StringView domains[] = {"Engine", "UiCore"};
+//   TextCatalogReadScope scope;
+//   scope.metadata = false;
+//   scope.currentOnly = true;
+//   scope.domains = Span<const StringView>(domains);
+//   auto read = ReadCultureCatalog(files, roots, culture, TextCatalogReadMode::Accepted, nullptr,
+//                                  scope);
+//
+// 수명: domains는 읽는 동안만 빌린다.
+struct TextCatalogReadScope {
+    // 거짓이면 `Meta` 하위 폴더를 읽지 않는다(ReadSourceTexts는 원래 읽지 않는다).
+    bool metadata = true;
+    // 참이면 확정한 번역 가운데 translatedFrom이 지금 원문과 다른 것(낡은 번역)을 catalog에 넣지
+    // 않는다(진단 없음 — UE GenerateTextLocalizationResource의 AllowStaleTranslations 없음과 같다).
+    // Preview 방식의 확정 전 항목은 늘 지금 원문이라 상관없다. ReadSourceTexts는 보지 않는다.
+    bool currentOnly = false;
+    // 비어 있지 않으면 파일 이름(확장자 뺀 것 — 파일 머리 domain)이 이 안에 있는 파일만 연다(원문
+    // 언어 파일·언어 파일·Meta 모두). byte 순 엄격 증가이고 이름마다 domain 문법(ASCII 글자·숫자·
+    // `_`·`-`·`.`, `.`로 시작하지 않음, 비어 있지 않음)이어야 한다 — 어기면 읽기가 InvalidArgument.
+    Span<const StringView> domains;
+};
+
 // 진단의 무게다. Error는 그 파일이나 항목을 catalog에 넣지 않았다는 뜻이고 읽기 자체는 성공이다.
 enum class TextCatalogSeverity : uint8 {
     Warning, // 읽었지만 알릴 것(확정 전 항목을 뺌 등)
@@ -173,8 +203,8 @@ struct TextCatalogReadResult {
 // (TryParseMetadataTextKey — TextId는 읽은 값)이다. 범위가 틀린 키(Meta 밖의 표준형, Meta 안의
 // 표준형이 아닌 키)는 그 항목을 거부한다. 메타데이터 원문 항목은 source·context만 갖고 번역은
 // 글자 그대로 검사한다(서식 아님 — 7.2절 "LZ5a2b 구현 규칙"). 파일의 culture 필드는 바깥 언어
-// 폴더 태그와 정규화해 같아야 한다. Meta를 늘 읽으므로 메타데이터를 넣지 않을 쿠킹(7.6절)은
-// LZ5b2에서 읽기 선택을 더한다.
+// 폴더 태그와 정규화해 같아야 한다. scope(TextCatalogReadScope)로 Meta를 빼거나 domain을 고르거나
+// 낡은 번역을 뺄 수 있다(쿠킹 — 7.6절 "LZ5b2a 구현 규칙").
 //
 // 파일·항목 거부는 실패가 아니라 진단이다(7.2절 — 파일 머리, JSON5 문법, 항목 필드, 원문에 없는
 // 키, 언어 파일 사이 중복 키). 확정 항목의 revision은 translatedFrom의 revision이라 원문이
@@ -187,7 +217,7 @@ struct TextCatalogReadResult {
 //
 // 오류:
 // - culture가 비었거나 원문 언어 폴더(SourceCultureFolder)이거나 pseudo 언어(`en-XA`·`pseudo` —
-//   번역 파일이 없다)면, 빈 루트가 있으면 InvalidArgument.
+//   번역 파일이 없다)면, 빈 루트가 있으면, scope.domains가 규칙을 어기면 InvalidArgument.
 // - 같은 키가 원문 파일 둘에서 다른 원문이면 AlreadyExists(두 파일을 Error 로그에 남긴다).
 // - 폴더 열거·파일 읽기 IO 오류(파일·폴더 없음은 오류가 아니다)는 그 오류다.
 // - 항목 수가 MaxCatalogEntries를 넘거나 번역 byte 합이 MaxCatalogBytes를 넘으면
@@ -206,7 +236,8 @@ struct TextCatalogReadResult {
 ROCKS_TEXTCATALOG_API Result<TextCatalogReadResult>
 ReadCultureCatalog(platform::FileSystem& files, Span<const StringView> roots,
                    const CultureTag& culture, TextCatalogReadMode mode,
-                   TextCatalogFileMemory* memory = nullptr) noexcept;
+                   TextCatalogFileMemory* memory = nullptr,
+                   const TextCatalogReadScope& scope = {}) noexcept;
 
 // 원문 언어 파일을 합친 결과다(ReadSourceTexts). 진단 필드는 TextCatalogReadResult와 같은 뜻이다.
 struct TextSourceReadResult {
@@ -236,16 +267,20 @@ struct TextSourceReadResult {
 // '<키>' cannot be a code text: …" 뒤 뺀다(그 항목 하나 때문에 SetCodeTextRegistry가 전체를
 // 거부하지 않게). memory는 ReadCultureCatalog와 같다(깨진 파일은 이전 내용으로 읽는다).
 //
-// 오류: 빈 루트 InvalidArgument, 같은 키의 다른 원문·args·maxChars AlreadyExists(두 자리를 Error
-// 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가 아니다), 할당 실패(기본 문구
-// allocator면 Fatal). 실패하면 그때까지의 진단은 돌려주지 않는다(ReadCultureCatalog와 같다).
-// 데이터는 문구 allocator에 둔다. 다른 스레드의 읽기와 동시에 불러도 된다.
+// scope는 domains만 본다(Meta는 원래 읽지 않고 currentOnly는 뜻이 없다).
+//
+// 오류: 빈 루트·scope.domains 규칙 위반 InvalidArgument, 같은 키의 다른 원문·args·maxChars
+// AlreadyExists(두 자리를 Error 로그에 남긴다), 폴더 열거·파일 읽기 IO 오류(폴더·파일 없음은 오류가
+// 아니다), 할당 실패(기본 문구 allocator면 Fatal). 실패하면 그때까지의 진단은 돌려주지
+// 않는다(ReadCultureCatalog와 같다). 데이터는 문구 allocator에 둔다. 다른 스레드의 읽기와 동시에
+// 불러도 된다.
 //
 // 사용 예:
 //   auto read = ReadSourceTexts(platform::PhysicalFileSystem(), Span<const StringView>(roots));
 //   if (read) { (void)SetCodeTextRegistry(read.Value().texts.View()); }
 ROCKS_TEXTCATALOG_API Result<TextSourceReadResult>
 ReadSourceTexts(platform::FileSystem& files, Span<const StringView> roots,
-                TextCatalogFileMemory* memory = nullptr) noexcept;
+                TextCatalogFileMemory* memory = nullptr,
+                const TextCatalogReadScope& scope = {}) noexcept;
 
 } // namespace rocks

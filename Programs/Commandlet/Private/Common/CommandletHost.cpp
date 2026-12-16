@@ -16,6 +16,7 @@
 #include <HostConfig/HostSettings.h>
 #include <LocalizationTools/TextAcceptCommandlet.h>
 #include <LocalizationTools/TextCheckCommandlet.h>
+#include <LocalizationTools/TextCookCommandlet.h>
 #include <LocalizationTools/TextExportCommandlet.h>
 #include <LocalizationTools/TextImportCommandlet.h>
 #include <LocalizationTools/TextStatusCommandlet.h>
@@ -542,6 +543,12 @@ int Run(Span<const StringView> rawArgs, CommandletOutput output, Allocator& allo
     registered =
         registry.Register({"text-status", "Report translation progress per culture and area.",
                            &RunTextStatusCommand, nullptr});
+    if (!registered) {
+        return 1;
+    }
+
+    registered = registry.Register({"text-cook", "Cook the translation files into binary catalogs.",
+                                    &RunTextCookCommand, nullptr});
     if (!registered) {
         return 1;
     }

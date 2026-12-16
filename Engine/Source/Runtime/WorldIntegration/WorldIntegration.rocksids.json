@@ -311,6 +311,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::allowClothActors_",
+      "id": "57648c82222f4a22b90dae4abd15694b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::animationMode_",
       "id": "b134d7f8d9bb45bc94e40e64f7c60763",
       "aliases": [],
@@ -332,6 +339,34 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::clothBlendWeight_",
+      "id": "74b8c38f4f2a4d97b7c0ebed1033a82c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::clothGeometryScale_",
+      "id": "cafabf6bc73a467d9697f16ad7644b97",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::clothVelocityScale_",
+      "id": "6e28b58532ea4e55b91ba52bcf758b38",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::collideWithEnvironment_",
+      "id": "fae0214629204d88b892950b9c047a45",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::constraintBroken",
       "id": "c4263df2287e452ea5d8771df610320f",
       "aliases": [],
@@ -348,6 +383,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::disableAnimDynamicsAnimNode_",
       "id": "569e82152d604c3d96296c39bf66f036",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::disableClothSimulation_",
+      "id": "597547376a0c43af9b9ca7f5a95a0cd0",
       "aliases": [],
       "retired": false
     },
@@ -376,6 +418,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::enablePhysicsOnDedicatedServer_",
       "id": "43dd929436334166970e9d22a54a6637",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::forceCollisionUpdate_",
+      "id": "7efc932f12e64b9db48b930837b654df",
       "aliases": [],
       "retired": false
     },
@@ -465,6 +514,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::resetAfterTeleport_",
+      "id": "194ff1f0833644a4b808e15b7ae9d5e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::skipBoundsUpdateWhenInterpolating_",
       "id": "3548bf274fa1477a9adf125e1fbc1e7c",
       "aliases": [],
@@ -481,6 +537,20 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::suppressNotifyEventDispatch_",
       "id": "a4eb4e9805474872b4875d2ac57ae592",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::teleportDistanceThreshold_",
+      "id": "d787c51753c14a1991899fa53299d1e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::teleportRotationThreshold_",
+      "id": "48acc59740ec474eabf8ce6ac2328263",
       "aliases": [],
       "retired": false
     },
@@ -509,6 +579,13 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::useRefPoseOnInitAnim_",
       "id": "bd77dc97058e4a2cbd56b1255d1a2b24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::waitForParallelClothTask_",
+      "id": "6dabbb7a039f4be789cf6595ea87b87c",
       "aliases": [],
       "retired": false
     },
