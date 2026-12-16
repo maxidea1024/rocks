@@ -7,6 +7,7 @@
 
 namespace rocks::ui {
 class ExpanderArrow;
+class Frame;
 class InlineEditableText;
 class TextLabel;
 } // namespace rocks::ui
@@ -20,10 +21,13 @@ inline constexpr float OutlinerRowHeight = 22.0f;
 
 // Outliner 트리 행이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·세부 11 — 견본
 // OutlinerRow 이전, UE SSceneOutlinerTreeRow). 칸은 열 머리의 열 배치(HeaderRow::ColumnLayout)를
-// 따른다: [들여쓰기 + 펼침 화살표 + 이름] [형식]. 화살표는 단추라 누름이 선택으로 가지 않는다.
-// 이름은 InlineEditableText다(고른 행 하나를 다시 누르거나 본체가 F2·메뉴로 연다 — 검사·확정은
-// 본체). 끄는 Actor를 놓을 곳이다(판정은 본체, 표시는 hint_). 목록이 행을 다시 쓰므로 Bind가
-// 항목마다 칸을 바꾸고, 다른 항목에 다시 묶이면 편집·다시 누름 예약·놓기 표시를 버린다.
+// 따른다: [들여쓰기 + 펼침 화살표 + 아이콘 + 이름] [형식]. 화살표는 단추라 누름이 선택으로 가지
+// 않는다. 아이콘은 Actor 클래스 아이콘이다(UE SActorTreeLabel — 41장 41.4절 2). 이름은
+// InlineEditableText다(고른 행 하나를 다시 누르거나 본체가 F2·메뉴로 연다 — 검사·확정은 본체).
+// World 줄(키 OutlinerWorldItemKey)은 World 아이콘과 편집 없는 글자 "{Level} (Editor)"·툴팁이다
+// (UE SWorldTreeLabel). 끄는 Actor를 놓을 곳이다(판정은 본체, 표시는 hint_). 목록이 행을 다시
+// 쓰므로 Bind가 항목마다 칸을 바꾸고, 다른 항목에 다시 묶이면 편집·다시 누름 예약·놓기 표시를
+// 버린다.
 class OutlinerRow final : public ui::Element {
     ROCKS_UI_ELEMENT(OutlinerRow, ui::Element)
 
@@ -38,9 +42,11 @@ public:
     Result<void> Bind(ui::TableItem item) noexcept;
     void SetSelected(bool selected) noexcept;
     uint64 Key() const noexcept;
-    // 이름 칸(편집 — 본체 F2·self-test)과 형식 글이다.
+    // 이름 칸(편집 — 본체 F2·self-test), World 줄 이름 글, 형식 글, 아이콘 칸이다.
     ui::InlineEditableText* Label() const noexcept;
+    ui::TextLabel* WorldLabel() const noexcept;
     ui::TextLabel* Type() const noexcept;
+    ui::Frame* Icon() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -57,11 +63,15 @@ private:
     // 다시 누름으로 편집을 열 수 있는지다(이 행만 골랐다 — UE SInlineEditableTextBlock
     // IsSelected).
     bool IsOnlySelected() const noexcept;
+    // World 줄 이름·툴팁을 묶는다(Bind의 World 갈래).
+    Result<void> BindWorld() noexcept;
 
     Allocator& allocator_;
     OutlinerView& view_;
     SharedPtr<ui::ExpanderArrow> expander_;
+    SharedPtr<ui::Frame> icon_;
     SharedPtr<ui::InlineEditableText> label_;
+    SharedPtr<ui::TextLabel> worldLabel_;
     SharedPtr<ui::TextLabel> type_;
     EditorDropHint hint_;
     ui::TableItem item_{};

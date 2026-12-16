@@ -174,6 +174,11 @@ bool OutlinerView::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept
                model_.RootCount() == 1 && listed(child),
            "the attached actor is a child row");
 
+    // World 줄(41장 41.4절 8) — 끝나면 같은 부착이다.
+    expect(CheckWorldRow(parent, child, context),
+           "the Outliner World row opens World Settings and detaches dropped actors");
+    FlushRebuild();
+
     // 이름 바꾸기 확정(행 편집 상자의 확정 경로) → label.
     CommitRename(keyOf(parent), SelfTestRenamedLabel, ui::TextCommitReason::Enter);
     FlushRebuild();

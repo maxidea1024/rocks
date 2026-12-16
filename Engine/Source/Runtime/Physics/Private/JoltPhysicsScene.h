@@ -170,6 +170,10 @@ public:
     double DefaultMaxAngularVelocityDegrees() const noexcept override {
         return maxAngularVelocityDegrees_;
     }
+    double DefaultGravityZ() const noexcept override {
+        return defaultGravityZ_;
+    }
+    void SetGravityZ(double gravityZ) noexcept override;
     double GravityZ() const noexcept override {
         return gravityZ_;
     }
@@ -978,7 +982,8 @@ private:
     BodyShapeOptions shapeOptions_;
     // 물리 설정 각속도 상한(도/s — DefaultMaxAngularVelocityDegrees가 그대로 돌려준다).
     double maxAngularVelocityDegrees_ = 0.0;
-    // 장면 중력 Z(cm/s² — 물리 설정, Jolt에 넣은 값과 같다)다.
+    // 물리 설정 중력 Z(cm/s²)와 적용 중인 중력 Z(Jolt에 넣은 값과 같다 — SetGravityZ)다.
+    double defaultGravityZ_ = 0.0;
     double gravityZ_ = 0.0;
     // 물리 설정 최대 물리 delta(초 — MaxPhysicsDeltaTime이 그대로 돌려준다)다.
     float maxPhysicsDeltaTime_ = 0.0f;

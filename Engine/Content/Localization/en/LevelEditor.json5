@@ -85,6 +85,9 @@
     "LevelEditor.Outliner.EditAssociatedAsset": {
       "source": "Edit {Name}"
     },
+    "LevelEditor.Outliner.Hierarchy": {
+      "source": "Hierarchy"
+    },
     "LevelEditor.Outliner.OpenAllAssetEditors": {
       "source": "There is more than one referenced asset in the selection. Do you want to open them all for editing?"
     },
@@ -204,6 +207,21 @@
     },
     "Outliner.SearchHint": {
       "source": "Search..."
+    },
+    "Outliner.World.BrowseToAsset": {
+      "source": "Browse to Asset"
+    },
+    "Outliner.World.Label": {
+      "source": "{Level} (Editor)"
+    },
+    "Outliner.World.ToolTip": {
+      "source": "The {Level} level. Double-click to edit World Settings."
+    },
+    "Outliner.World.Type": {
+      "source": "World"
+    },
+    "Outliner.World.WorldSettings": {
+      "source": "World Settings"
     }
   }
 }

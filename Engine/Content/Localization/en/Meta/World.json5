@@ -252,6 +252,10 @@
       "source": "Multi Body Overlap",
       "context": "rocks::PrimitiveComponent::multiBodyOverlap_ DisplayName"
     },
+    "0b5206c2-9d26-87bd-7e13-3281474ee8bd": {
+      "source": "Director",
+      "context": "Category Director"
+    },
     "0b5a4ece-516e-3725-62a3-273de11e45b1": {
       "source": "Lens",
       "context": "Category Lens"
@@ -951,6 +955,10 @@
     "2a03d5e5-d02c-6f19-b958-b796bb71eb6e": {
       "source": "Terminal velocity of falling characters inside this volume.",
       "context": "rocks::PhysicsVolume::terminalVelocity_ Help"
+    },
+    "2a531ab4-940e-80aa-81f0-22b949bcf1eb": {
+      "source": "Sets the class to use for the world settings of every level, which can be overridden to add project-specific level settings. Type tool name or TypeId.",
+      "context": "rocks::WorldClassesSettings::worldSettingsClass Help"
     },
     "2af57bb6-18b4-0849-1348-c5eb8d1c7878": {
       "source": "Components",
@@ -2256,6 +2264,10 @@
       "source": "Sky Light Source Type",
       "context": "rocks::SkyLightSourceType DisplayName"
     },
+    "67bff5c4-89a9-b4ce-dad5-27d7b4c71fb1": {
+      "source": "GameDirector class used when this map is opened. Empty uses the project default; a director type given by the caller opening the map wins.",
+      "context": "rocks::WorldSettings::directorOverride Help"
+    },
     "67d4aa93-2a37-ca8d-aa28-e37966b6d31d": {
       "source": "How the camera focuses.",
       "context": "rocks::CinematicCameraComponent::focusSettings_ Help"
@@ -2307,6 +2319,10 @@
     "6a30eaaa-3244-9a47-d745-81ac30273edd": {
       "source": "Second fog layer.",
       "context": "rocks::HeightFogSettings::secondFogData Help"
+    },
+    "6a5d5c89-3a62-cfb9-3c4b-740042f67711": {
+      "source": "World Classes",
+      "context": "rocks::WorldClassesSettings DisplayName"
     },
     "6a801b3b-2730-0797-d0ac-8339fa34a4c1": {
       "source": "Treat the position as relative to the start location.",
@@ -2367,6 +2383,10 @@
     "6d5e8fed-ceb1-7aaa-bd4f-53f251d0824c": {
       "source": "Fog Sort Priority",
       "context": "rocks::LocalFogVolumeComponent::fogSortPriority_ DisplayName"
+    },
+    "6d960b38-5d17-6387-fc99-71d90b7a3fc3": {
+      "source": "Default world classes of the project.",
+      "context": "rocks::WorldClassesSettings Help"
     },
     "6de71d53-e805-6a58-6482-d8d4070ac2eb": {
       "source": "Low Percent",
@@ -2491,6 +2511,10 @@
     "73127406-37e8-48de-9d6f-69205c51f674": {
       "source": "Radius of the affected sphere.",
       "context": "rocks::RadialForceComponent::radius_ Help"
+    },
+    "7334c201-cb1f-e4a1-dc53-b50b539ef280": {
+      "source": "Seconds the actor lives after it starts. Zero or less lives forever.",
+      "context": "rocks::Actor::initialLifeSpan_ Help"
     },
     "73a0e7bd-6aca-03fe-ec00-0b6d3c0e60cc": {
       "source": "Delta Time to Predict",
@@ -2907,6 +2931,10 @@
     "886a7581-2ab8-adb6-10fb-e3f05bac41d3": {
       "source": "Sharpness of the shadow filter.",
       "context": "rocks::LightComponent::shadowSharpen_ Help"
+    },
+    "88898570-1d46-5b76-1a4b-e3f80f127c94": {
+      "source": "World Settings Class",
+      "context": "rocks::WorldClassesSettings::worldSettingsClass DisplayName"
     },
     "88955f9f-8ce5-f8b6-a6e6-811728efdd20": {
       "source": "Group 5",
@@ -3359,6 +3387,10 @@
     "9b484a69-7a7c-33d7-5fec-0ffd1d2d6ba0": {
       "source": "Curve",
       "context": "rocks::SplinePointType::Curve DisplayName"
+    },
+    "9b5b2b62-0846-2d37-90c4-3766c0ed97ec": {
+      "source": "Initial Life Span",
+      "context": "rocks::Actor::initialLifeSpan_ DisplayName"
     },
     "9b5f6f10-d39b-3086-ded0-7ea70342d67d": {
       "source": "Velocity",
@@ -3936,6 +3968,10 @@
       "source": "Contrast",
       "context": "rocks::PostProcessSettings::colorContrast DisplayName"
     },
+    "b41bf10f-8d14-245a-a155-2f788cea6efb": {
+      "source": "Actor Enable Collision",
+      "context": "rocks::Actor::actorEnableCollision_ DisplayName"
+    },
     "b4a69a5e-53f7-fad9-b7b8-17604ad9a930": {
       "source": "Cast shadows only from lights that allow cinematic shadows.",
       "context": "rocks::PrimitiveComponent::castCinematicShadow_ Help"
@@ -4071,6 +4107,10 @@
     "baaae9fa-792a-6d8a-3a66-92288f0a0646": {
       "source": "Fade Screen Size",
       "context": "rocks::DecalComponent::fadeScreenSize_ DisplayName"
+    },
+    "baddbc34-bb82-7117-d542-bb049b1d4d0f": {
+      "source": "Director Override",
+      "context": "rocks::WorldSettings::directorOverride DisplayName"
     },
     "bae77b9c-d14c-0e40-9251-e4f1d0baf981": {
       "source": "Camera Component",
@@ -4291,6 +4331,10 @@
     "c5a62bf1-651a-8b8c-dde2-3591dd3ce359": {
       "source": "Generate overlap events with other primitives.",
       "context": "rocks::PrimitiveComponent::generateOverlapEvents_ Help"
+    },
+    "c5b76c9a-3659-353d-0a34-0d83f86bf951": {
+      "source": "World Settings",
+      "context": "rocks::WorldSettings DisplayName"
     },
     "c5dff63d-7547-4f02-71ce-559e0650d9e5": {
       "source": "Actor",
@@ -4820,6 +4864,10 @@
       "source": "Lowest scene brightness adapted to, in EV100.",
       "context": "rocks::PostProcessSettings::autoExposureMinBrightness Help"
     },
+    "dd6d5cfa-b78d-f483-e3ef-0be9c37cb35d": {
+      "source": "Hides the whole actor in game worlds. The editor still shows it.",
+      "context": "rocks::Actor::hidden_ Help"
+    },
     "dd8650c8-6c03-4914-23ba-6539fd37e997": {
       "source": "Image Effects",
       "context": "Category Lens|Image Effects"
@@ -5179,6 +5227,10 @@
     "edcdc45a-8c4d-4c96-5976-59a579a4ae3a": {
       "source": "Specified Cubemap",
       "context": "rocks::ReflectionSourceType::SpecifiedCubemap DisplayName"
+    },
+    "edfce8fc-92f1-e83f-a565-933a18435210": {
+      "source": "Actor Hidden In Game",
+      "context": "rocks::Actor::hidden_ DisplayName"
     },
     "ee33c6cb-c147-5eed-c88c-c541922d69d3": {
       "source": "Inherit Yaw",

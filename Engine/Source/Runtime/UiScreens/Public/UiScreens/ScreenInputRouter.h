@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <UiScreens/ScreenActionKeys.h>
 #include <UiScreens/ScreenDeviceState.h>
 #include <UiScreens/ScreenInputHost.h>
 #include <UiFramework/Application/InputAdapter.h>
@@ -9,11 +10,12 @@
 
 namespace rocks::ui {
 
+// 화면 동작 하나다(UE UI action binding — Docs/Design/UiToolkit 51.6절 "UG2c 세부"). action은
+// InputActions 액션 Guid이고 그 키는 라우터의 ScreenActionKeys가 내준다(리바인딩을 따른다). 맞으면
+// 활성 화면 domain의 action으로 보낸다. priority가 큰 mapping을 먼저 맞춘다.
 struct ScreenActionMapping {
     Guid domain{};
     Guid action{};
-    input::Key key = input::Key::None;
-    input::GamepadButton button = input::GamepadButton::Count;
     int32 priority = 0;
 };
 
@@ -27,17 +29,25 @@ public:
     ~ScreenInputRouter() noexcept;
     ScreenInputRouter(const ScreenInputRouter&) = delete;
     ScreenInputRouter& operator=(const ScreenInputRouter&) = delete;
+    // 화면 동작을 더한다(우선순위 순서 — 같으면 먼저 더한 것이 먼저). 오류: 라우팅 중 Busy, 빈
+    // action InvalidArgument, 같은 domain·action AlreadyExists, 할당 실패 OutOfMemory.
     Result<void> AddMapping(ScreenActionMapping mapping) noexcept;
+    // 오류: 라우팅 중 Busy, 없으면 NotFound.
     Result<void> RemoveMapping(Guid domain, Guid action) noexcept;
     Span<const ScreenActionMapping> Mappings() const noexcept;
-    // 사건 하나를 화면에 보낸다(단독 입구 — UiDemo·시험). 화면 동작 mapping, 활성 화면 범위 안 UI
-    // 라우팅, focus 없는 navigation 복구, 뒤로 순서다. 참이면 처리했거나 Menu·modal이 막았다(게임에
-    // 주지 않는다). 오류: 라우팅 중 다시 부르면 Busy, UI 라우팅 오류.
+    // 화면 동작의 키 원천이다(null이면 동작에 맞추지 않는다). keys는 라우터보다 오래 살거나 떼기
+    // 전까지 살아야 한다. 라우팅 중에 바꾸면 다음 사건부터다.
+    void SetActionKeys(const ScreenActionKeys* keys) noexcept;
+    // 사건 하나를 화면에 보낸다(단독 입구 — UiDemo·시험). 활성 화면 범위 안 UI 라우팅, 처리하지
+    // 않은 누름(키·마우스 단추·패드 새 누름)의 화면 동작 맞춤, focus 없는 navigation 복구, 뒤로
+    // 순서다(UE Slate가 처리하지 않은 키만 viewport InputKey로 와서 라우터가 본다). 참이면
+    // 처리했거나 Menu·modal이 막았다(게임에 주지 않는다). 오류: 라우팅 중 다시 부르면 Busy, UI
+    // 라우팅 오류, 동작 키 조회 오류.
     Result<bool> Route(const input::InputEvent& event) noexcept;
     // 게임 viewport가 UI 라우팅(Slate 경로) 뒤 처리되지 않은 사건을 보낸다(UE viewport InputKey →
     // HandleRerouteInput → ProcessInput — CommonGameViewportClient.cpp 26–61·122–150행,
     // Docs/Design/ UiToolkit 51.6절 UG2a 6항). Route와 같되 UI 라우팅을 다시 하지 않는다: 설정
-    // 적용·장치 관찰·패드 추적, 동작 mapping, focus 없는 navigation 복구, 뒤로, Menu·modal 차단.
+    // 적용·장치 관찰·패드 추적, 동작 맞춤, focus 없는 navigation 복구, 뒤로, Menu·modal 차단.
     // 참이면 게임에 주지 않는다. 오류는 Route와 같다.
     //
     // 사용 예(GameViewportUi — UI가 처리하지 않은 키):
@@ -73,7 +83,10 @@ public:
 
 private:
     void Observe(ScreenInputDevice device) noexcept;
-    Result<bool> Dispatch(input::Key key, uint32 pressed) noexcept;
+    // 누른 키들을 우선순위 순서의 mapping에 맞춘다. 맞은 동작을 화면이 처리하면 참이다.
+    Result<bool> Dispatch(Span<const input::InputKey> pressed) noexcept;
+    // 패드 새 누름 단추 묶음을 키로 바꿔 맞춘다.
+    Result<bool> DispatchGamepad(uint32 pressed) noexcept;
     // routeUi가 거짓이면 UI 라우팅(Slate 경로)을 건너뛴다(RouteUnhandled).
     Result<bool> RouteImpl(const input::InputEvent& event, bool routeUi) noexcept;
     Result<bool> Gamepad(const input::InputEvent& event, bool allowUi, bool routeUi) noexcept;
@@ -87,6 +100,11 @@ private:
     ScreenContainer& screens_;
     InputAdapter adapter_;
     Array<ScreenActionMapping> mappings_;
+    const ScreenActionKeys* actionKeys_ = nullptr;
+    // 한 mapping의 키 조회를 받는 배열이다(사건마다 할당하지 않게 다시 쓴다).
+    Array<input::InputKey> keyScratch_;
+    // 키가 없다고 Debug 로그를 남긴 action이다(action마다 한 번).
+    Array<Guid> keylessLogged_;
     input::GamepadSnapshot pads_[input::MaxGamepads]{};
     SharedPtr<ScreenDeviceState> deviceState_;
     DelegateHandle deviceSubscription_{};
