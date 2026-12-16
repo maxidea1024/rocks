@@ -338,6 +338,60 @@ TEST(ProjectRebuild_StructuredLinesAreLonger) {
     CHECK(listener.cut);
 }
 
+// 구조 모드도 줄 상한(MaxStructuredLineBytes)을 넘으면 잘라 잘림 표시와 함께 보낸다(ScriptRuntime
+// 32.121절 N2 — 셸이 목록을 incomplete로 두는 근거). 남은 byte는 다음 줄이 아니라 버려진다.
+TEST(ProjectRebuild_StructuredLinesAreCutAtTheLimit) {
+    class CutListener final : public ProjectRebuildListener {
+    public:
+        void OnOutputLine(StringView line, bool truncated) noexcept override {
+            ++lines;
+            bytes = line.ByteCount();
+            cut = truncated;
+        }
+
+        void OnFinished(const ProjectRebuild&) noexcept override {
+            ++finished;
+        }
+
+        usize lines = 0;
+        usize bytes = 0;
+        bool cut = false;
+        usize finished = 0;
+    };
+
+    constexpr usize TooLongBytes = ProjectRebuild::MaxStructuredLineBytes + 1000;
+    // 한 Pump는 MaxReadBytesPerPump까지 읽는다 — 끝날 때까지 몇 번 돈다.
+    constexpr usize MaxPumps = 8;
+    static char tooLong[TooLongBytes + 1];
+    for (usize index = 0; index < TooLongBytes; ++index) {
+        tooLong[index] = 'y';
+    }
+
+    tooLong[TooLongBytes] = '\n';
+    FakeBuildProcess process;
+    ProjectRebuild rebuild(process);
+    CutListener listener;
+    ProjectRebuildRequest request = TestRequest;
+    request.command = ProjectToolCommand::Sparks;
+    request.structuredOutput = true;
+    REQUIRE(rebuild.Start(request));
+    process.Push(StringView(tooLong, TooLongBytes + 1));
+    process.ended = true;
+    process.Exit(0);
+    for (usize pump = 0; pump < MaxPumps && rebuild.State() == ProjectRebuildState::Running;
+         ++pump) {
+        rebuild.Pump(listener);
+    }
+
+    CHECK(rebuild.State() == ProjectRebuildState::Succeeded);
+    CHECK(listener.finished == 1);
+    CHECK(listener.lines == 1);
+    CHECK(listener.bytes == ProjectRebuild::MaxStructuredLineBytes);
+    CHECK(listener.cut);
+    REQUIRE(rebuild.LastLineCount() == 1);
+    CHECK(rebuild.LastLine(0).ByteCount() == ProjectRebuild::MaxLineBytes);
+}
+
 TEST(ProjectRebuild_SplitsLinesAcrossReadsAndStripsCarriageReturn) {
     FakeBuildProcess process;
     ProjectRebuild rebuild(process);

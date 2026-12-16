@@ -106,5 +106,5 @@
 | PUD100 | `Plume.Call`은 입력과 출력이 같은 이름일 수 있다 — 출력 핀 키를 `<이름>#Out`으로(규칙은 공개 `PlumeCallOutputPinKey` 하나), 표시 이름과 짝 짓기는 목록 이름, 호출 새로 고침은 간선을 (방향, 목록 이름)으로 옮김 | NodeGraph 핀 키를 방향별로 나눔(노드 안 키 유일이 문서·편집기 불변식이라 영향이 넓다), 같은 이름 거부(UE 함수 TransformPosition 2.0을 못 부름) | 6.11.3절 핀 세부 |
 | PUD101 | `TransformStack_Rotation`은 맵 쓰기 묶음 대신 출력마다 `Rotation Mode` StaticSwitch로 값을 고른다(맵이 함수 밖으로 나가지 않아 값이 같다) | UE처럼 `Local.Module` 맵 묶음 | 6.12.15절 |
 | PUD102 | `MatrixToQuaternion`은 UE VM 판 `FastMatrixToQuaternion` 식(같은 값 대각은 앞 index 가지), GPU 판도 같은 규칙 | UE GPU HLSL 판 식 | 6.12.15절 |
-| PUD103 | 노출된 함수 매개변수라도 이름이 엔진 상수 표·흔한 입자 속성 표(UE `GetCommonParticleAttributes`)에 있으면 호출 핀 대신 매개변수 읽기 규칙(외부 상수·속성)으로 읽는다(UE `GetKnownConstant`) | 그런 이름을 컴파일 오류로 막음(UE 자산과 다르게 동작) | 6.12.11절 |
+| PUD103 | 노출된 함수 매개변수라도 이름이 엔진 상수 표·흔한 입자 속성 표(UE `GetCommonParticleAttributes`)에 있으면 호출 핀을 보지 않고(UE `GetKnownConstant`) Rocks `Plume.Input` 읽기 규칙으로 읽는다. 판정은 byte 비교다(Rocks 매개변수 이름 규칙). UE와 다른 점: `DataInstance.Alive`는 남김 mask(UE `Emitter.` uniform), `Particles.*`는 사슬 쓰기를 보지 않는 속성 읽기(UE는 HLSL 방출 차례의 맵 값), 대소문자가 다른 철자는 아는 이름이 아님 | 그런 이름을 컴파일 오류로 막음(UE 자산과 다르게 동작) | 6.12.11절 |
 | PUD104 | sin·cos가 든 시험 기대값은 같은 시스템 probe 연산으로 VM bit를 얻어 계산(bit 비교) | 절대 오차 4e−6, PlumeVm 스칼라 sin·cos 공개 | 6.12.15절 |

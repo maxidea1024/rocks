@@ -81,7 +81,7 @@ struct CpuTimes {
 // QueryCpuTimes 결과다.
 enum class CpuTimesQuery : uint8 {
     Ok,
-    // 이 플랫폼에서는 읽지 않는다(times는 그대로다).
+    // 이 플랫폼이나 기계(Windows 프로세서 그룹 여럿)에서는 읽지 않는다(times는 그대로다).
     Unsupported,
     // OS 조회가 실패했다(times는 그대로다).
     Failed,

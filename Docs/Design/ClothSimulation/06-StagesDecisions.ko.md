@@ -24,7 +24,7 @@
 | CX4d | LOD 전환 얹기(`WrapDeformLOD` — 입자·속도·지난 skin, 실패면 reset), 전환 자료 검사 정정(10.5절) | CX4c |
 | CX5 | 충돌: 천 데이터 physics asset 원소 다섯 종류·충돌 원천·환경(WorldStatic, 32개·padding·thickness, game World만, 정렬), 외부 충돌 공간 변환, 두께·마찰·CCD, substep 보간 | CX4 |
 | CX6a | 공기역학(drag·lift·바깥 면·점 기반), 바람·공기 밀도 | CX5 |
-| CX6b | 자기 충돌(반발·엉킴 풀기·구) | CX5 |
+| CX6b | 자기 충돌(구 CX6b1·반발 CX6b2·엉킴 풀기 CX6b3 — 12.1절) | CX5 |
 | CX7 | SkeletalMeshComponent 연결: 칸·API·tick(시작 항목 둘 — CXD14)·worker 작업·합류·되돌림·bounds·CVar·interactor·leader pose·수명, hitch 처리(delta 자르기·자동 teleport·관성 비율 — 물리 설정 `maxPhysicsDeltaTime`), pose 확정 알림과 다시 모으기 표지 | CX5 |
 | CX8 | 렌더 연결 — 렌더 세션 구현(요청 CXR1), 천 쪽은 장면 결과 공급 | CX7, 렌더 RS12d |
 | CX9 | 작성·가져오기: UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4), 공유 설정 편집 때 모든 천에 퍼뜨리기(UE `PropagateSharedConfigs` — 8.9절), `ClothConfig` 편집 메타데이터(UE `ClampMin`·`UIMin`·`EditCondition` — 질량·두께·반경 `Min = 0`, `massMode`별 질량 칸 조건 — CX1a 리뷰) | CX2 |
@@ -58,6 +58,8 @@
 | CXD22 | frame `meshScale`·`maxDistanceScale`을 `Step`이 검사(유한, > 0·≥ 0) | UE는 검사 없이 tether·최대 거리·backstop·충돌 두께에 곱한다. NaN·음수 배율은 구속을 조용히 망가뜨리므로 계약 위반으로 크게 알린다. `maxDistanceScale` 0은 천을 skin에 붙이는 정상 값이라 허용한다. 모든 축이 음수인 컴포넌트 scale(`meshScale` < 0)도 UE와 달리 거부한다 |
 | CXD24 | solver 공간 원점·배율은 첫 `AddCloth`가 정한다. CX4a(개정 30)부터 delta > 0 `Step`의 원점 변경을 받아 그 차이만큼 입자를 옮긴다(10.2.2·10.2.5절 — 그 전에는 `Unsupported`). 배율이 바뀌면 영구히 `InvalidArgument` | UE는 진행하는 프레임마다 원점을 컴포넌트 위치로 옮기고 그 차이만큼 입자를 옮긴다(CX4 `ApplyPreSimulationTransforms` — reset `Step`은 새 원점을 옮김 없이 받는다). 옮기기 없이 원점만 바꾸면 천이 조용히 틀린 자리에 놓이므로 CX4 전까지 막는다. 배율은 UE에서도 solver 수명 동안 상수다(진행 중 변경은 assert — `ChaosClothingSimulationSolver.cpp:1698`). 같은 solver의 천은 한 공간을 쓰므로 다른 원점·배율의 `AddCloth`는 `InvalidArgument`다 |
 | CXD25 | 결과의 기준 본·leader map 번호가 범위 밖이면 `GetResult`가 `InvalidArgument` | UE는 경고 한 번 뒤 그 호출의 남은 천 결과를 건너뛴다(return)(`ChaosClothingSimulation.cpp:735–741`). 잘못된 본 배열은 호출자 계약 위반이라 크게 알린다 |
+| CXD26 | 자기 충돌 구 쌍 목록 늘리기가 실패하면 그 substep은 구 규칙 없이 진행하고 `Step`을 마친 뒤 `OutOfMemory` | 쌍 수는 위치로 정해져 `AddCloth`가 다 잡을 수 없다(최악 N²). substep 중간에 멈추면 x·v·p가 어긋나므로 끝까지 진행하고, 쌍 일부만 적용하지 않고 그 substep 전체를 빼서 결과를 설명할 수 있게 한다. UE `TArray`는 할당 실패에서 멈춘다(12.3.6절) |
+| CXD27 | 자기 충돌 구 적용에서 거리 0 쌍은 건너뜀 | UE는 Δp = 0, d = 0이라 0 / 0으로 두 입자가 NaN이 된다. 겹친 두 입자는 방향이 없어 밀 수 없으므로 건너뛴다(12.3.4절) |
 | CXD23 | 압력(CX3e)이 속도장 힘 식 전체와 자료를 옮기고 공기역학 값은 CX6a까지 0 | UE는 압력과 공기역학을 한 속도장(`FVelocityAndPressureField`)·한 식으로 계산한다. 식을 나눠 옮기면 CX6a에서 압력 결과의 bit가 바뀔 수 있으므로 식은 처음부터 그대로 두고, CX6a는 drag·lift·밀도·바람·난류 값만 채운다. 그 전에는 UE 기본(drag·lift·밀도 1.225 켜짐)과 결과가 다르다(단계 차이). CX6a가 채운다(12.2절) |
 
 ### 6.3 UE와 다른 점
@@ -73,6 +75,7 @@
 - 충돌 원천을 더 늦은 단계에서 더한 첫 프레임은 원천의 앞 프레임 pose로 모은다(4.4절 — 늦춤은 다음 프레임부터).
 - 충돌 형상의 회전(캡슐 축·상자 회전)은 UE와 같은 식에 Core deterministic sin·cos를 쓴다. UE Windows 빌드는 SVML(`_mm_sincos_pd`)이라 마지막 비트가 다를 수 있다. 상자 회전은 UE 벡터 갈래와 곱 결합 순서도 다르다(11.2.4절).
 - 충돌 입자 보간의 float acos·sin은 double deterministic 값을 float로 좁힌다. UE는 CRT `acosf`·`sinf`라 마지막 비트가 다를 수 있다(11.3.7절).
+- 자기 충돌 구: 항목 256개 이상도 단일 스레드 차례(CXD10), 거리 0 쌍 건너뜀(CXD27), 쌍 목록 늘리기 실패는 `OutOfMemory`(CXD26), 칸 번호 변환은 모든 플랫폼에서 x86 규칙(12.3.7절).
 
 ### 6.4 시험
 
@@ -131,6 +134,8 @@
 - 개정 31(2026-12-16): 10장 리뷰 반영 — θ 접기는 float π(π_f), `GetRotationAxis` 제곱합 (x² + z²) + y²(UE 기본 SSE2)·작은 각 축 (1, 0, 0) 유지, reset·teleport 갈래 공간은 기준 본, Lrot는 상태 `componentRotation`(첫 `AddCloth`·delta > 0 `Step`만 갱신), reset G를 항등으로 특수 처리하지 않음, 상대 속도 비교는 꺼져도 FLT_MAX, dt 0의 UE NaN 설명 정정, α 문턱 (double)1e-4f·길이 차례, `Inverse` 이동은 돌린 뒤 부호, deterministic acos·sin·cos, 시험 보강.
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
+- 개정 54(2026-12-16): CX6b1 구현 — LOD 칸 `ClothSelfCollisionSpheres`, `BuildLodSelfCollisionSpheres`·`InitSelfCollisionSpheres`·`ApplySelfCollisionSpheres`·`ClothSelfCollisionCell`·`ClothSelfCollisionHash`(`ClothSolverSelfCollision.cpp`), `AdvanceOneTimeStep`이 `Result<void>`(늘리기 실패 알림 — CXD26). 시험 `ClothSelfCollisionSphereTests.cpp`(12.3.9절 — LOD 시험은 offset 번호로 정정). CX6b1 끝.
+- 개정 53(2026-12-16): CX6b를 CX6b1(자기 충돌 구)·CX6b2(collision spring·삼각형 메시 충돌)·CX6b3(엉킴 풀기)로 나눔(12.1절). CX6b1 세부(12.3절) — 켜짐 = `useSelfCollisionSpheres` ∧ ¬`useSelfCollisions`(`AddCloth` 때), R = Max(r, 0)(`AddCloth` 때), k = Clamp(·, 0, 1)(`Step`마다), 집합 = `selfCollisionVertices` + offset, init은 x로 점 공간 해시(칸 = 2R, (t + (t − 0.5f)) 짝수 반올림 >> 1, xor 해시 & (H − 1), 앞에 넣기 사슬, 같은 칸 뒤 원소·앞쪽 이웃 13칸 차례)·결합 역질량 < 1e-7f 버림, 적용 Δ = ((k(d − D))Δp) / (w d) 성분 나눗셈, 충돌 뒤 규칙. 늘 단일 스레드 차례(CXD10), 늘리기 실패 `OutOfMemory`(CXD26), 거리 0 건너뜀(CXD27).
 - 개정 52(2026-12-16): CX6a 구현 — frame 바람 칸 셋, 천 `fluidDensity`·천 바람 칸, CX3e 압력 자료를 속도장 자료로 넓힘(`ClothVelocityField` 대상 다섯 map, `MakeClothVelocityFieldValues`·`UpdateVelocityFieldAccelerations`), 점 기반 바람 `ClothPointWind`를 `ClothBaseAcceleration`에 넘김, `ClothWorldScale` 공용. 12.2.5절 정정: 원심력과 바람은 항이 둘이라 차례로 값이 갈리지 않음. 앞 단계 식 대조 시험 셋(자유 낙하·보간 위치·공유 꼭짓점 golden)은 drag·lift (0, 0). 시험 `ClothAerodynamicsTests.cpp`(12.2.8절 — 9.7.6절에서 넘긴 고정 입자 v 시점 포함). CX6a 끝.
 - 개정 51(2026-12-16): CX6 세부(12장) — CX6a·CX6b로 나눔. CX6a: frame `windVelocity`(m/s, × 100f)·`windAdaptation`·`pointBasedWindDisablesAerodynamics`(비유한이면 `InvalidArgument`), 천 칸 `fluidDensity`(1.225)·천 바람(0 — interactor는 CX7), qρ = max(ρ, 0) / 1e6f × 0.25f(점 기반 ∧ 끔 표지면 0), 속도장 바람 = 천 바람 × 100f + solver 바람, 계수 [0, 10] 자르기(NaN → 10)·바깥 꺼짐은 안쪽 값과 map, Drag·Lift·OuterDrag·OuterLift map, 켜짐에 공기 쪽 조건, Tr = 1, 점 기반 바람 외력(W_L = float(w_s × 25f), double 정규화·Min(1, |d| × α)·지난 Step 끝 법선, 원심력 뒤). CXD23 자리를 채움.
 - 개정 50(2026-12-16): CX5f3 구현 — 공개 `BuildClothEnvironmentConvex`(UE 쿠킹 FConvex 캐시 — physics asset 추출과 굽기·면 만들기를 나눔)·`AppendClothEnvironmentCollision`(형상 수 판정, `GetFinalScaled`·Chaos float 저장, B₀·B 기준 변환, UE `ToMatrixWithScale`·평면 변환·세 평면 교점, 실패하면 늘린 칸을 잘라 그대로), 형 `ClothEnvironmentBody`·`ClothEnvironmentConvex`·`ClothEnvironmentConvexFace`·`ClothEnvironmentSettings`, C⁻¹은 원천과 같은 함수. 시험 `ClothEnvironmentCollisionTests.cpp`. CX5f 끝(질의·모으기는 CX7).
