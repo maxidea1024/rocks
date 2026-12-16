@@ -20,11 +20,14 @@ constexpr StringView FullDiagnostic =
 constexpr StringView BareDiagnostic =
     R"({"kind":"diagnostic","code":"S1108","path":"C:/P/Pkg/lower.spark","message":"module path is lower case"})";
 constexpr StringView BuildResult =
-    R"({"kind":"result","command":"build","diagnostics":2,"written":0,"modules":3})";
+    R"({"kind":"result","command":"build","diagnostics":2,"modules":3,"exit":1,"written":0})";
 constexpr StringView CleanBuildResult =
-    R"({"kind":"result","command":"build","diagnostics":0,"written":3,"modules":3})";
+    R"({"kind":"result","command":"build","diagnostics":0,"modules":3,"exit":0,"written":3})";
+// 출력 폴더 잠금처럼 진단 없이 본문에서 끝난 build다(32.120절 M1).
+constexpr StringView LockedBuildResult =
+    R"({"kind":"result","command":"build","diagnostics":0,"modules":3,"exit":1,"written":0})";
 constexpr StringView IdsResult =
-    R"({"kind":"result","command":"ids","diagnostics":0,"issued":0,"renamed":0,"retired":2})";
+    R"({"kind":"result","command":"ids","diagnostics":0,"modules":3,"exit":0,"issued":0,"renamed":0,"retired":2})";
 // 해석 상한을 넘는 log 글 바이트 수다("가" 3 byte × 200).
 constexpr usize LongMessageRepeats = 200;
 constexpr usize HangulBytes = 3;
@@ -130,10 +133,16 @@ TEST(SparksCompileOutput_ResultsLogsAndVerdicts) {
     CHECK(!output.ResultEvent().hasRetired);
     CHECK(output.SawBuildResult());
     CHECK(output.BuildDiagnostics() == 2);
-    // build result가 있으면 종료 코드보다 그것이다.
+    CHECK(output.BuildExit() == 1);
+    // build result가 있으면 러너 종료 코드보다 그 exit다(은퇴만 실패한 러너는 1이다).
     CHECK(!output.CompileSucceeded(0));
     REQUIRE(output.Parse(CleanBuildResult) == SparksCompileLineKind::Result);
+    CHECK(output.ResultEvent().exit == 0);
     CHECK(output.CompileSucceeded(1));
+    // 진단 0이어도 exit 1이면 실패다(출력 폴더 잠금).
+    REQUIRE(output.Parse(LockedBuildResult) == SparksCompileLineKind::Result);
+    CHECK(output.BuildDiagnostics() == 0);
+    CHECK(!output.CompileSucceeded(0));
 
     const struct {
         StringView line;
@@ -184,8 +193,9 @@ TEST(SparksCompileOutput_UnparsedLinesKeepTheOriginal) {
         R"({"kind":"progress","stage":"load","done":-1,"total":0})",
         R"({"kind":"progress","stage":"load","done":0,"total":4294967296})",
         R"({"kind":"progress","stage":"load","done":1.5,"total":2})",
-        R"({"kind":"result","diagnostics":0})",
-        R"({"kind":"result","command":"ids","diagnostics":0,"retired":"two"})",
+        R"({"kind":"result","diagnostics":0,"exit":0})",
+        R"({"kind":"result","command":"build","diagnostics":0})",
+        R"({"kind":"result","command":"ids","diagnostics":0,"exit":0,"retired":"two"})",
         R"({"kind":"log","level":"fatal","message":"m"})",
         R"({"kind":"log","level":"info"})",
     };
@@ -204,6 +214,27 @@ TEST(SparksCompileOutput_UnparsedLinesKeepTheOriginal) {
     output.BeginCompile();
     CHECK(output.UnparsedCount() == 0);
     CHECK(output.LastProblem().IsEmpty());
+}
+
+// JSON 문서 할당 실패는 Unparsed이되 따로 센다(32.120절 N1).
+TEST(SparksCompileOutput_OutOfMemoryIsCountedApart) {
+    SystemAllocator system;
+    test::NFailAllocator failing{system};
+    SparksCompileOutput output(failing);
+    output.BeginCompile();
+    failing.FailFromAttempt(1);
+    const SparksCompileLineKind kind = output.Parse(CleanBuildResult);
+    failing.DisableFailure();
+    CHECK(kind == SparksCompileLineKind::Unparsed);
+    CHECK(output.OutOfMemoryCount() == 1);
+    CHECK(output.UnparsedCount() == 1);
+    CHECK(output.LastProblem() == CleanBuildResult);
+    REQUIRE(output.Parse(CleanBuildResult) == SparksCompileLineKind::Result);
+    CHECK(output.OutOfMemoryCount() == 1);
+    REQUIRE(output.Parse("not json") == SparksCompileLineKind::Unparsed);
+    CHECK(output.OutOfMemoryCount() == 1);
+    output.BeginCompile();
+    CHECK(output.OutOfMemoryCount() == 0);
 }
 
 TEST(SparksCompileOutput_LongTextIsCutAtCodePoint) {
@@ -302,6 +333,15 @@ TEST(SparksDiagnosticList_AllocationFailureMarksIncomplete) {
     list.BeginCompile();
     list.Commit();
     CHECK(!list.IsIncomplete());
+
+    // 해석하지 못한 줄·수 불일치는 MarkIncomplete로 표시한다(32.120절 S2). compile 밖은 할 일이
+    // 없다.
+    list.MarkIncomplete();
+    list.BeginCompile();
+    list.MarkIncomplete();
+    list.Commit();
+    CHECK(list.IsIncomplete());
+    CHECK(list.Diagnostics().IsEmpty());
 }
 
 } // namespace sparks_compile_output_tests_file

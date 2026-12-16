@@ -60,6 +60,33 @@ TEST(RingLogSinkKeepsNewestEntriesInOrder) {
     CHECK(entries[0].sequence == 5);
 }
 
+// 한 줄씩 덧붙여 읽어도 읽는 쪽 배열은 두 배로 자란다(정확한 크기로 매번 다시 잡지 않는다 —
+// Output Log가 tick마다 쥔 항목 전체를 옮기지 않게).
+TEST(RingLogSinkReadSinceGrowsTheOutputGeometrically) {
+    constexpr usize GrowthAppends = 1000;
+    constexpr usize GrowthReallocationLimit = 12;
+    SystemAllocator allocator;
+    auto made = RingLogSink::Create(allocator, RingTestCapacity);
+    REQUIRE(made);
+    RingLogSink& sink = *made.Value();
+    Array<RingLogEntry> entries(allocator);
+    uint64 epoch = 0;
+    uint64 last = 0;
+    usize reallocations = 0;
+    for (usize i = 0; i < GrowthAppends; ++i) {
+        REQUIRE(sink.Write(MakeRingEvent(LogLevel::Info, "Test.Ring", "line")));
+        const usize capacity = entries.Capacity();
+        auto read = sink.ReadSince(last, epoch, entries);
+        REQUIRE(read && entries.Size() == i + 1);
+        last = entries[entries.Size() - 1].sequence;
+        if (entries.Capacity() != capacity) {
+            ++reallocations;
+        }
+    }
+
+    CHECK(reallocations <= GrowthReallocationLimit);
+}
+
 TEST(RingLogSinkRejectsZeroCapacityAndReportsAllocationFailure) {
     SystemAllocator allocator;
     CHECK(RingLogSink::Create(allocator, 0).Error() == ErrorCode::InvalidArgument);

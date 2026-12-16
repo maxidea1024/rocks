@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 
 // Inspector 원본 시험이다(Docs/Design/RocksStrata 29.5절 ST6b1 — 창 없이 행·읽기): 노출만 행,
@@ -34,7 +35,7 @@ void ChildNames(const InspectorSource& source, uint64 parent, String& out) noexc
             CHECK(out.TryAppend(",").IsOk());
         }
 
-        CHECK(out.TryAppend(Describe(source, key).displayName).IsOk());
+        CHECK(out.TryAppend(Describe(source, key).displayName.text.SourcePattern()).IsOk());
     }
 }
 
@@ -56,7 +57,7 @@ void CheckKeys(const InspectorSource& source, uint64 parent, Array<uint64>& seen
 
 uint64 RootNamed(const InspectorSource& source, StringView name) noexcept {
     for (uint32 index = 0; index < source.RootCount(); ++index) {
-        if (Describe(source, source.RootKey(index)).displayName == name) {
+        if (Describe(source, source.RootKey(index)).displayName.text.SourcePattern() == name) {
             return source.RootKey(index);
         }
     }
@@ -83,7 +84,7 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     const uint64 behavior = source.RootKey(0);
     const ui::PropertyGridItem behaviorItem = Describe(source, behavior);
     CHECK(behaviorItem.kind == ui::PropertyGridItemKind::Category);
-    CHECK(behaviorItem.displayName == StringView("Behavior"));
+    CHECK(behaviorItem.displayName.text.SourcePattern() == StringView("Behavior"));
     CHECK(behaviorItem.persistId == StringView("InspectorProbeComponent/Behavior"));
     CHECK(RootNamed(source, "Internal") == 0);
     CHECK(RootNamed(source, "Child") == 0);
@@ -97,6 +98,13 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
     String names(fixture.allocator);
     ChildNames(source, behavior, names);
     CHECK(names.View() == StringView("Speed,Acceleration,Verbose,Fixed Limit,Limits,Values,Mode"));
+    // 격자에 넘기는 이름·툴팁은 짓기 때 만든 Text다(Docs/Design/Localization 6.2절 "LZ5a3 구현
+    // 규칙" LZ5a3a): 도움말이 툴팁이고, 도움말이 없으면 툴팁 없음(빈 Text)이다.
+    const ui::PropertyGridItem speedItem = Describe(source, source.ChildKey(behavior, 0));
+    CHECK(speedItem.displayName.text.SourcePattern() == StringView("Speed"));
+    CHECK(speedItem.toolTip.text.SourcePattern() == StringView("Units per second."));
+    CHECK(Describe(source, source.ChildKey(behavior, 1)).toolTip.text.IsEmpty());
+    CHECK(behaviorItem.toolTip.text.IsEmpty() && behaviorItem.displayName.text.IsValid());
     CHECK(Describe(source, source.ChildKey(behavior, 2)).advanced);
     CHECK(!Describe(source, source.ChildKey(behavior, 0)).advanced);
     CHECK(Describe(source, source.ChildKey(behavior, 3)).readOnly);

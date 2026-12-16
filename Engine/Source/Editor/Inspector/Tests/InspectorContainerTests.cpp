@@ -1,5 +1,6 @@
 #include "InspectorTestFixture.h"
 
+#include <Base/Compiler.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 
@@ -90,7 +91,7 @@ TEST(InspectorContainer_ArrayRowsAndOps) {
     const uint64 first = source.ChildKey(numbers, 0);
     const ui::PropertyGridItem element = Describe(source, first);
     CHECK(element.kind == ui::PropertyGridItemKind::ArrayElement);
-    CHECK(element.arrayIndex == 0u && element.displayName == StringView("0"));
+    CHECK(element.arrayIndex == 0u && element.displayName.text.SourcePattern() == StringView("0"));
     CHECK(element.persistId == StringView("CommandContainerProbeComponent/Containers/numbers/0"));
     const FieldHandle handle = source.Handle(first);
     CHECK(handle.Type().kind == ValueKind::Int32);
@@ -266,7 +267,7 @@ TEST(InspectorContainer_MoreElementsRow) {
     const ui::PropertyGridItem row = Describe(source, more);
     CHECK(row.kind == ui::PropertyGridItemKind::Property);
     CHECK(row.readOnly);
-    CHECK(row.displayName == StringView("2 more elements"));
+    CHECK(row.displayName.text.SourcePattern() == StringView("2 more elements"));
     CHECK(row.persistId == StringView("CommandContainerProbeComponent/Containers/modes/more"));
     CHECK(source.Handle(source.ChildKey(modes, 0)).Type().kind == ValueKind::Enum);
 }
@@ -319,7 +320,7 @@ TEST(InspectorContainer_SetMapRows) {
     const ui::PropertyGridItem label = Describe(source, secondLabel);
     CHECK(label.kind == ui::PropertyGridItemKind::ArrayElement);
     CHECK(label.containerKind == ui::PropertyGridContainerKind::Set);
-    CHECK(label.displayName == StringView("1") && !label.readOnly);
+    CHECK(label.displayName.text.SourcePattern() == StringView("1") && !label.readOnly);
     CHECK(label.persistId == StringView("CommandContainerProbeComponent/Containers/labels/1"));
     auto cell = source.MakeValueElement(label, fixture.allocator);
     REQUIRE(cell && cell.Value());
@@ -341,7 +342,7 @@ TEST(InspectorContainer_SetMapRows) {
     const uint64 alphaScore = source.ChildKey(scores, 1);
     const ui::PropertyGridItem score = Describe(source, alphaScore);
     CHECK(score.containerKind == ui::PropertyGridContainerKind::Map);
-    CHECK(score.displayName == StringView("Alpha") && score.arrayIndex == 1u);
+    CHECK(score.displayName.text.SourcePattern() == StringView("Alpha") && score.arrayIndex == 1u);
     CHECK(source.Handle(alphaScore).Type().kind == ValueKind::Int32);
     FieldValue read(fixture.allocator);
     CHECK(source.Handle(alphaScore).Read(read).IsOk() && read.signedInteger == 9);
@@ -357,7 +358,7 @@ TEST(InspectorContainer_SetMapRows) {
     const uint64 slots = source.FindKey(SlotsRow);
     REQUIRE(slots != 0 && source.ChildCount(slots) == 1u);
     const uint64 slot = source.ChildKey(slots, 0);
-    CHECK(Describe(source, slot).displayName == StringView("4"));
+    CHECK(Describe(source, slot).displayName.text.SourcePattern() == StringView("4"));
     CHECK(source.Handle(slot).Type().kind == ValueKind::Struct);
     const uint64 weight =
         source.FindKey("CommandContainerProbeComponent/Containers/slots/0/weight");
@@ -374,7 +375,8 @@ TEST(InspectorContainer_SetMapRows) {
     RebuildIfChanged(source);
     const uint64 scoresAfter = source.FindKey(ScoresRow);
     REQUIRE(source.ChildCount(scoresAfter) == 3u);
-    CHECK(Describe(source, source.ChildKey(scoresAfter, 2)).displayName == StringView("None"));
+    CHECK(Describe(source, source.ChildKey(scoresAfter, 2)).displayName.text.SourcePattern() ==
+          StringView("None"));
 
     // 같은 수에 다른 키(다른 쪽 편집): 다시 읽기가 구조 바뀜을 본다.
     REQUIRE(fixture.world

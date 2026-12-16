@@ -82,6 +82,11 @@ struct InspectorNode {
     String keyText;
     StringView internalName{};
     StringView toolTip{};
+    // 격자에 넘기는 이름·툴팁 Text다(짓기 끝에 displayName·toolTip에서 한 번 만든다 — Describe마다
+    // 만들지 않는다, Docs/Design/Localization 6.2절 "LZ5a3 구현 규칙" LZ5a3a. 메타데이터 Text로
+    // 바꾸는 것은 LZ5a3b).
+    Text nameText{};
+    Text toolTipText{};
     bool advanced = false;
     bool readOnly = false;
     // 행 hook 상태다(InspectorEditGate — ReadValues가 채운다, 31장 세부 14 c1): hook이 읽기

@@ -318,6 +318,87 @@
     "Gallery.Widgets.SaveCurrentLevel": {
       "source": "Save Current Level"
     },
+    "UiDemo.EditorParts.Details.Appearance": {
+      "source": "Appearance"
+    },
+    "UiDemo.EditorParts.Details.Arrays": {
+      "source": "Arrays"
+    },
+    "UiDemo.EditorParts.Details.BodySetup": {
+      "source": "Body Setup"
+    },
+    "UiDemo.EditorParts.Details.CastShadow": {
+      "source": "Cast Shadow"
+    },
+    "UiDemo.EditorParts.Details.Channels": {
+      "source": "Channels"
+    },
+    "UiDemo.EditorParts.Details.Collision": {
+      "source": "Collision"
+    },
+    "UiDemo.EditorParts.Details.GenerateOverlaps": {
+      "source": "Generate Overlaps"
+    },
+    "UiDemo.EditorParts.Details.GlowAmount": {
+      "source": "Glow Amount"
+    },
+    "UiDemo.EditorParts.Details.Label": {
+      "source": "Label"
+    },
+    "UiDemo.EditorParts.Details.Location": {
+      "source": "Location"
+    },
+    "UiDemo.EditorParts.Details.LocationToolTip": {
+      "source": "Location of the component relative to its parent"
+    },
+    "UiDemo.EditorParts.Details.LodScale": {
+      "source": "LOD Scale"
+    },
+    "UiDemo.EditorParts.Details.MassInKg": {
+      "source": "Mass in Kg"
+    },
+    "UiDemo.EditorParts.Details.Mobility": {
+      "source": "Mobility"
+    },
+    "UiDemo.EditorParts.Details.Notes": {
+      "source": "Notes"
+    },
+    "UiDemo.EditorParts.Details.NotifyHits": {
+      "source": "Notify Hits"
+    },
+    "UiDemo.EditorParts.Details.ObjectId": {
+      "source": "Object Id"
+    },
+    "UiDemo.EditorParts.Details.ProfileName": {
+      "source": "Profile Name"
+    },
+    "UiDemo.EditorParts.Details.Rendering": {
+      "source": "Rendering"
+    },
+    "UiDemo.EditorParts.Details.Response": {
+      "source": "Response"
+    },
+    "UiDemo.EditorParts.Details.Rotation": {
+      "source": "Rotation"
+    },
+    "UiDemo.EditorParts.Details.Scale": {
+      "source": "Scale"
+    },
+    "UiDemo.EditorParts.Details.ShadowBias": {
+      "source": "Shadow Bias"
+    },
+    "UiDemo.EditorParts.Details.Tags": {
+      "source": "Tags"
+    },
+    "UiDemo.EditorParts.Details.Tint": {
+      "source": "Tint"
+    },
+    "UiDemo.EditorParts.Details.Transform": {
+      "source": "Transform"
+    },
+    "UiDemo.EditorParts.Details.Visible": {
+      "source": "Visible"
+    },
     "UiDemo.EditorParts.EditBundle": {
       "source": "Edit"
     },

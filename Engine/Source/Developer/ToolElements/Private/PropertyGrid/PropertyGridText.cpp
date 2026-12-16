@@ -2,9 +2,11 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
+#include <Localization/TextContext.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/UiHostServices.h>
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -47,7 +49,16 @@ usize FindFolded(StringView text, StringView word, usize from) noexcept {
 Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator,
                                            const SharedPtr<TextShaper>& shaper, const Text& text,
                                            Typeface typeface, ColorRef color) noexcept {
-    auto label = MakeStyledLabel(allocator, shaper, text,
+    // 원본이 비워 둔 이름(무효 Text)은 빈 글자로 묶는다 — label은 무효 Text를 받지 않는다.
+    Text empty;
+    if (!text.IsValid()) {
+        empty = Text::FromValue(StringView());
+        if (!empty.IsValid()) {
+            return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    auto label = MakeStyledLabel(allocator, shaper, text.IsValid() ? text : empty,
                                  FontStyle{.typeface = typeface, .size = PropertyGridFontSize});
     if (!label) {
         return label;
@@ -77,6 +88,27 @@ Brush TransparentBrush() noexcept {
 
 bool ContainsWord(StringView text, StringView word) noexcept {
     return word.IsEmpty() || FindFolded(text, word, 0) < text.ByteCount();
+}
+
+Result<ResolvedText> ResolveGridText(const Element& owner, const Text& text) noexcept {
+    if (!text.IsValid() || text.IsEmpty()) {
+        return Result<ResolvedText>::Success(ResolvedText());
+    }
+
+    const UiHostServices* host = owner.FindUiHostServices();
+    const bool hostContext = host != nullptr && host->TextContext().IsValid();
+    return ResolveText(text, hostContext ? host->TextContext() : TextContextSnapshot::Source());
+}
+
+Result<void> HighlightNameLabel(TextLabel& label, const UiHostServices* host, Allocator& allocator,
+                                Span<const String> words) noexcept {
+    if (host && host->TextContext().IsValid() && label.IsTextBound()) {
+        if (auto refreshed = label.RefreshText(host->TextContext()); !refreshed) {
+            return refreshed;
+        }
+    }
+
+    return HighlightWords(label, allocator, words);
 }
 
 Result<void> HighlightWords(TextLabel& label, Allocator& allocator,

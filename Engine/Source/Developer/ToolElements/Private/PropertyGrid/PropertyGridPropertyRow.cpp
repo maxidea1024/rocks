@@ -49,15 +49,15 @@ SplitterStyle GridSplitterStyle() noexcept {
 // 도움말만, 도움말이 없으면 안내만이다.
 Text RowToolTipText(const PropertyGridItem& data) noexcept {
     if (data.toolTipNote == nullptr || data.toolTipNote->IsEmpty()) {
-        return Text::FromValue(data.toolTip);
+        return data.toolTip.text.Clone();
     }
 
-    if (data.toolTip.IsEmpty()) {
+    if (data.toolTip.text.IsEmpty()) {
         return data.toolTipNote->Clone();
     }
 
     return Text::Format(PropertyGridToolTipWithNote,
-                        {{"ToolTip", Text::FromValue(data.toolTip)}, {"Note", *data.toolTipNote}});
+                        {{"ToolTip", data.toolTip.text}, {"Note", *data.toolTipNote}});
 }
 
 // 컨테이너 종류마다의 원소 수 서식이다(UE SPropertyEditorArray).
@@ -115,7 +115,7 @@ void RefreshStructure(PropertyGrid& grid) noexcept {
 } // namespace
 
 PropertyGridPropertyRow::PropertyGridPropertyRow(Allocator& allocator) noexcept
-    : PropertyGridRow(allocator), accessibleName_(allocator) {
+    : PropertyGridRow(allocator) {
 }
 
 Splitter* PropertyGridPropertyRow::Columns() const noexcept {
@@ -237,8 +237,9 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
                      : Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
-    // 속성 이름은 모델 글자다(격자 행 이름 현지화는 LZ2d 검토 — FromValue로 묶는다).
-    auto label = MakeGridLabel(allocator, grid.SharedShaper(), Text::FromValue(item.displayName),
+    // 속성 이름은 원본의 Text다(메타데이터 표시 이름 — 언어를 바꾸면 다시 푼다, Docs/Design/
+    // Localization 6.2절 "LZ5a3 구현 규칙").
+    auto label = MakeGridLabel(allocator, grid.SharedShaper(), item.displayName.text,
                                Typeface::Regular, ColorRef::FromTheme(ThemeSlot::Foreground));
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
@@ -605,9 +606,7 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
     hasChildren_ = item.hasChildren;
     Allocator& allocator = grid.GridAllocator();
     const PropertyGridItem& data = node.item;
-    if (auto named = accessibleName_.TryAssign(data.displayName); !named) {
-        return named;
-    }
+    accessibleName_ = data.displayName.text.Clone();
 
     if (!stack_) {
         auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
@@ -817,15 +816,7 @@ Result<void> PropertyGridPropertyRow::ApplyNameHighlight(const UiHostServices* h
         return Result<void>::Success();
     }
 
-    // 묶인 이름은 보일 글자로 먼저 푼다(같은 글자면 셰이핑하지 않는다 — 레이블 자신의 훅도 같은
-    // 글자라 다시 셰이핑하지 않아 강조가 남는다).
-    if (host && host->TextContext().IsValid() && name_->IsTextBound()) {
-        if (auto refreshed = name_->RefreshText(host->TextContext()); !refreshed) {
-            return refreshed;
-        }
-    }
-
-    return HighlightWords(*name_, grid_->GridAllocator(), grid_->SearchWords());
+    return HighlightNameLabel(*name_, host, grid_->GridAllocator(), grid_->SearchWords());
 }
 
 void PropertyGridPropertyRow::ApplyTextContext(const UiHostServices& host) noexcept {
@@ -872,7 +863,7 @@ AccessibleState PropertyGridPropertyRow::GetAccessibleState() const noexcept {
 }
 
 Text PropertyGridPropertyRow::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(accessibleName_.View());
+    return accessibleName_.Clone();
 }
 
 } // namespace rocks::ui

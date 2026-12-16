@@ -383,6 +383,18 @@ Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
     ancestors_.Clear();
     if (!built) {
         table_.Clear();
+        return built;
+    }
+
+    // 격자에 넘길 이름·툴팁 Text를 한 번 만든다(LZ5a3a — Describe마다 만들지 않는다). 빈 이름도
+    // 유효한 빈 Text다(행 label에 묶인다). 빈 툴팁은 툴팁 없음(빈 Text)이다.
+    for (InspectorNode& node : table_.nodes) {
+        node.nameText = Text::FromValue(node.displayName.View());
+        node.toolTipText = node.toolTip.IsEmpty() ? Text() : Text::FromValue(node.toolTip);
+        if (!node.nameText.IsValid() || (!node.toolTip.IsEmpty() && !node.toolTipText.IsValid())) {
+            table_.Clear();
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
     }
 
     return built;

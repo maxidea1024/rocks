@@ -28,12 +28,22 @@ public:
 
 protected:
     ThemeSlot BackgroundSlot() const noexcept override;
+    // 언어가 바뀌면(또는 처음 측정되면) 범주 이름을 먼저 다시 풀고 검색 강조를 다시 건다 — 강조
+    // 구간은 보이는 글자의 byte 위치라 다시 셰이핑되면 사라진다(Docs/Design/Localization 6.2절
+    // "LZ5a3 구현 규칙").
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
 
 private:
+    // 검색 강조를 범주 이름에 건다(강조할 행일 때만 — host가 없으면 붙은 뒤 ApplyTextContext가
+    // 다시 건다).
+    Result<void> ApplyNameHighlight(const UiHostServices* host) noexcept;
+
     SharedPtr<HorizontalStack> stack_;
     SharedPtr<ExpanderArrow> arrow_;
     SharedPtr<TextLabel> name_;
     bool expanded_ = false;
+    // 검색에 맞아 이름을 강조할 행이다.
+    bool highlightName_ = false;
     // 행 아래 여백이다(묶을 때 격자 여백 묶음에서 — 측정·배치가 읽는다).
     float bottomPadding_ = 0;
 };

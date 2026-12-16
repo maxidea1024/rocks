@@ -256,6 +256,12 @@ TEST(RenderBase_BuiltinResourcesCreateFallbackAndResolve) {
     CHECK(noise3D.Value().dimension == graphics::TextureDimension::Texture3D &&
           noise3D.Value().format == graphics::PixelFormat::RGBA8Unorm && noise3D.Value().sampled &&
           !noise3D.Value().comparison);
+    // 파란 잡음(11.6절): 2D R8Unorm, SRV 있음.
+    auto blueNoise = device.GetTextureViewInfo(pack.Texture(BuiltinTexture::BlueNoise2D));
+    REQUIRE(blueNoise);
+    CHECK(blueNoise.Value().dimension == graphics::TextureDimension::Texture2D &&
+          blueNoise.Value().format == graphics::PixelFormat::R8Unorm && blueNoise.Value().sampled &&
+          !blueNoise.Value().comparison);
 
     using Shape = shader::ShaderResourceShape;
     using Component = shader::ShaderComponentType;
