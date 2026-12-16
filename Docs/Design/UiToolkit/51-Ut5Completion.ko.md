@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 5(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). 구현 전이다.
+- 상태: 개정 6(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). 구현 전이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -19,10 +19,15 @@
   - 개정 5(97564b4d4 리뷰 반영 — 51.5절):
     - 엔진 Subsystem catalog는 없다. `GameViewportUiSubsystem`은 호스트가 `EngineConfig::subsystems`에, `PlayerScreenUi`는 `GameInstanceConfig::localPlayerSubsystems`에 넣는다. Sandbox 등록은 공용 파일 알림이다.
     - `GameViewportHost`는 `platform::Window`에 실제로 있는 넷만 둔다. capture는 `GameViewportUi`의 논리 상태다.
-    - `GameOnly`나 null focus는 그 플레이어의 UI focus를 비운다. capture 중 포인터는 UI를 거치지 않는다.
+    - `GameOnly`는 그 플레이어의 UI focus를 비운다(개정 6에서 바로잡음). capture 중 포인터는 UI를 거치지 않는다.
     - viewport 소유자 통지 길은 `RemoveFromParent`·`ReleaseElements` 둘이다. layer는 그 위 Widget을 뗀 뒤에만 지운다. 표를 돌며 뗄 때는 대상을 먼저 모은다. Subsystem `Deinitialize`가 모두 뗀다.
     - 하위 UserWidget은 자기 Element를 만들 때 소유 플레이어가 없으면 가장 가까운 조상 값을 받는다.
     - UG2의 `ScreenInputHost`는 `PlayerScreenUi`가 구현하고 viewport 부분만 `GameViewportUi`로 넘긴다.
+  - 개정 6(11112d24e 리뷰 반영 — 51.5절):
+    - focus 대상이 null인 `UiOnly`·`GameAndUi`는 focus를 바꾸지 않는다(UE `SetFocusAndLocking`). viewport로 focus를 옮기는 것은 `GameOnly`뿐이다.
+    - `UiOnly`·`GameAndUi` 적용은 걸린 capture·상대 이동·커서 숨김을 푼다. `RouteInput` 판정 순서를 적었다.
+    - `GameViewportUiSubsystem`이 없으면 `PlayerScreenUi::Initialize`가 `NotFound`로 실패한다. 창이 없는 것은 정상이다.
+    - 조상 소유 플레이어를 끌어오는 전파가 UE보다 넓다는 점을 적었다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -97,14 +102,14 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 | `GameViewportUi` | `UGameViewportClient`의 viewport overlay·플레이어 layer·입력 상태 + `FSceneViewport` capture | 호스트가 게임 창마다 하나 만든다. 자기 `Application`(창 하나)에 root `Overlay`를 두고 아래에서부터 플레이어 layer 묶음, 전체 화면 canvas를 쌓는다(UE 전체 화면 canvas는 `ZOrder + 10` — `.cpp` 192행). `Resize(크기, DPI 배율)`, `AddPlayerLayer(localPlayer)`·`RemovePlayerLayer`·`PlayerLayer(localPlayer)`·`PlayerLayerAt(index)`, `FullScreenLayer()`. 플레이어 영역은 분할 화면이 없는 지금 모두 창 전체다. 그리기는 Sandbox 상태 패널과 같은 경로다: 게임 lane에서 `Record(frame, 창 대상, UiDrawBuffer&)`가 그리기 목록을 더하고 호스트가 `RecordWindows`로 넘긴다(`Programs/Sandbox/Private/ScreenOverlay.h` 사용 예). 입력 상태(아래 "입력 모드")와 `RouteInput(localPlayer, event)`를 가진다 |
 | `GameViewportHost`(UiWorld interface) | `FSceneViewport`가 쓰는 창 기능 | 호스트가 구현한다. `SetCursorVisible`·`SetMouseLocked`(창 사각형 가둠)·`LockPointer`·`UnlockPointer`(상대 이동 — UE high precision) 넷이다. 모두 `platform::Window`에 있는 기능이다(`Window.h` 279–298행). capture는 창 기능이 아니라 `GameViewportUi`의 논리 상태다(포인터를 UI hit test 없이 게임에 준다 — UE Slate 포인터 소유). OS capture는 Windows 창이 누르는 동안 스스로 건다(`Win64Window.cpp` 1929·1937행 — 창 밖 놓음을 받기 위함) |
 | `GameViewportUiSubsystem` | `UGameViewportSubsystem` | `EngineSubsystem`, `ViewportWidgetOwner` 구현. 호스트가 `Attach(GameViewportUi&)`·`Detach`로 창을 건다. 창 없는 헤드리스·서버는 붙이지 않는다(그때 `AddWidget`은 `NotReady`). `AddWidget(widget, slot)`은 전체 화면 canvas, `AddWidgetForPlayer(widget, localPlayer, slot)`은 그 플레이어 layer에 `AddToViewport(…, this)`로 붙인다. `RemoveWidget`·`IsWidgetAdded`. slot은 UE `FGameViewportWidgetSlot`(anchor·offset·정렬·z 순서·`autoRemoveOnWorldDestroyed` 기본 켬, `GameViewportSubsystem.h` 22–45행)에 `World* world`를 더한다(UE는 Widget의 `GetWorld()` — Rocks Widget은 World를 모르고, World는 Object가 아니다). 자동 제거가 켜졌는데 world가 null이면 `InvalidArgument`다(조용히 남기지 않는다). `OnWorldDestroyed(Engine&, World&)`(`Engine.h` 73행)가 그 World의 자동 제거 slot을 떼고, 끈 slot도 표의 World 포인터를 지운다(주소 재사용에 안전) |
-| `PlayerScreenUi` | `UGameViewportClient` 플레이어 추가·제거 + `APlayerController::SetInputMode` | LocalPlayer Subsystem. `Initialize(LocalPlayer&)`가 `OwnerHandle` → GameInstance → `GetEngine()` → `GameViewportUiSubsystem`을 찾아, 붙은 창이 있으면 플레이어 layer를 더한다. `Deinitialize`가 그 플레이어의 Widget을 떼고 표 항목도 지운 뒤 layer를 지운다(UE는 `GameViewportClient.cpp` 3364행 `NotifyPlayerRemoved` → `GameLayerManager`가 layer를 떼고, Subsystem 표는 약한 참조로 남긴다 — Rocks는 표도 지운다). `SetInputMode(mode)`(아래) |
-| `UserWidget` 소유 플레이어 | `UUserWidget::SetPlayerContext`(`UserWidget.h` 399행)·`GetOwningLocalPlayer`(408행) | UiWidget은 Gameplay에 기대지 않으므로 `SetOwningPlayer(ObjectHandle localPlayer)`·`OwningPlayer()`로 handle만 든다. 전파: 설정하면 자기 WidgetTree 안의 UserWidget을 덮어쓴다(UE 1426–1442행). 템플릿 생성 때 값이 없는 하위 UserWidget이 바깥 값을 받는다(UE 146·251·389행). 하위 UserWidget이 자기 Element를 만들 때 값이 없으면 가장 가까운 조상 UserWidget의 값을 받는다(UE 부모 `RebuildWidget` 1208행·`UpdatePlayerContextIfInvalid` 2853–2871행). 부모를 다시 만들지 않는 실행 중 하위(엔트리 상자·풀 재사용·`AddChild`)도 이 규칙으로 받는다 |
+| `PlayerScreenUi` | `UGameViewportClient` 플레이어 추가·제거 + `APlayerController::SetInputMode` | LocalPlayer Subsystem. `Initialize(LocalPlayer&)`가 `OwnerHandle` → GameInstance → `GetEngine()` → `GameViewportUiSubsystem`을 찾는다. Subsystem이 없으면 `NotFound`와 Error 로그로 실패한다 — 그러면 `CreateLocalPlayer`가 그 오류로 실패하고 만든 것을 되돌린다(`GameInstance.h` 190–194행). 붙은 창이 있으면 플레이어 layer를 더한다. 창이 없는 것은 정상이다(뒤의 `Attach`가 layer를 만든다). `Deinitialize`가 그 플레이어의 Widget을 떼고 표 항목도 지운 뒤 layer를 지운다(UE는 `GameViewportClient.cpp` 3364행 `NotifyPlayerRemoved` → `GameLayerManager`가 layer를 떼고, Subsystem 표는 약한 참조로 남긴다 — Rocks는 표도 지운다). `SetInputMode(mode)`(아래) |
+| `UserWidget` 소유 플레이어 | `UUserWidget::SetPlayerContext`(`UserWidget.h` 399행)·`GetOwningLocalPlayer`(408행) | UiWidget은 Gameplay에 기대지 않으므로 `SetOwningPlayer(ObjectHandle localPlayer)`·`OwningPlayer()`로 handle만 든다. 전파: 설정하면 자기 WidgetTree 안의 UserWidget을 덮어쓴다(UE 1426–1442행). 템플릿 생성 때 값이 없는 하위 UserWidget이 바깥 값을 받는다(UE 146·251·389행). 하위 UserWidget이 자기 Element를 만들 때 값이 없으면 가장 가까운 조상 UserWidget의 값을 받는다(UE 부모 `RebuildWidget` 1208행·`UpdatePlayerContextIfInvalid` 2853–2871행). 부모를 다시 만들지 않는 실행 중 하위(엔트리 상자·풀 재사용·`AddChild`)도 이 규칙으로 받는다. UE는 부모 `RebuildWidget`이 아래로 밀어 넣고 하위는 `Initialize` 때 outer 값만 끌어온다. 실행 중 하위까지 덮는 것은 UE와 다른 점이다 |
 
 **플레이어 식별.** `GameViewportUi`·Subsystem은 LocalPlayer handle로 플레이어를 가린다. `LocalPlayer::Index`는 앞 플레이어가 빠지면 당겨져 식별자가 아니다. `WorldWidgetComponent`의 `playerId`(화면 공간 투사 대상)는 지금처럼 index로 두고, 호스트가 프레임마다 `PlayerLayerAt(index)`로 canvas를 찾아 넘긴다(UE `UWidgetComponent`도 `OwnerPlayer`가 없으면 첫 LocalPlayer다).
 
 **등록과 순서.**
 - 엔진 Subsystem catalog는 없다(모듈 catalog는 World·GameInstance·LocalPlayer 셋 — `GameInstance.h` 101–102행). 호스트가 `GameViewportUiSubsystem`을 `EngineConfig::subsystems`(`Engine.h` 266행)에 넣는다. Sandbox는 `EngineHost.cpp` 1077행이다. 엔진 catalog를 새로 만들면 엔진 런타임 선행 요청이 되므로 만들지 않는다.
-- `PlayerScreenUi`는 호스트가 `GameInstanceConfig::localPlayerSubsystems`에 넣는다. UiWorld 모듈 Startup도 `LocalPlayerSubsystemCatalog`에 등록하지만 `moduleSubsystems`(기본 거짓 — `GameInstance.h` 108행)를 켠 호스트만 그 catalog를 쓴다. 호스트는 두 길 중 하나만 쓴다. Sandbox는 `moduleSubsystems`를 켜지 않으므로(`SandboxGame.cpp` 509행은 `worldSubsystems`만 넣는다) 설정 목록에 넣는다.
+- `PlayerScreenUi`는 호스트가 `GameInstanceConfig::localPlayerSubsystems`에 넣는다. UiWorld 모듈 Startup도 `LocalPlayerSubsystemCatalog`에 등록하지만 `moduleSubsystems`(기본 거짓 — `GameInstance.h` 108행)를 켠 호스트만 그 catalog를 쓴다. 호스트는 두 길 중 하나만 쓴다(두 길에 같은 키가 있으면 `InvalidArgument`와 Error 로그로 엔진 초기화가 실패한다 — `GameInstance.h` 101–107행). Sandbox는 `moduleSubsystems`를 켜지 않으므로(`SandboxGame.cpp` 509행은 `worldSubsystems`만 넣는다) 설정 목록에 넣는다.
 - `Attach`는 이미 있는 LocalPlayer마다 layer를 만든다(LocalPlayer가 먼저 생겨도 된다). 두 번째 `Attach`는 `AlreadyExists`다. `Detach`는 붙은 Widget을 모두 떼고(표도 비운다) layer를 지운다. 다시 `Attach`하면 빈 layer부터다.
 - `GameViewportUi`는 Subsystem보다 먼저 사라질 수 있다. 호스트가 `Detach`를 먼저 부른다.
 - 표를 돌며 떼는 곳(`Detach`·`OnWorldDestroyed`·`PlayerScreenUi::Deinitialize`)은 대상을 먼저 모은 뒤 뗀다. 떼는 동안 `OnViewportWidgetRemoved`가 표를 지우기 때문이다(UE `HandleRemoveWorld`도 모은 뒤 뗀다 — `.cpp` 303–322행).
@@ -119,9 +124,11 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - `InputModeGameAndUi{focus, lockMode, hideCursorDuringCapture}`: capture는 누름 동안.
   - `InputModeGameOnly{consumeCaptureMouseDown}`: 잠금은 capture 때, capture는 영구(첫 누름 소비 여부), 상대 이동.
   - 구조체가 viewport 상태를 바꾸고 그 플레이어의 focus만 정한다. 두 플레이어가 서로 다른 모드를 부르면 마지막이 이긴다(UE `ApplyInputMode`가 `GameViewportClient` 하나를 바꾼다 — `PlayerController.cpp` 6372–6451행).
-  - focus: `GameOnly`, 또는 focus 대상이 null인 `UiOnly`·`GameAndUi`는 그 플레이어의 UI focus를 비운다(viewport focus — UE `FInputModeGameOnly`의 `SetUserFocus(ViewportWidgetRef)` 6446행, `SetFocusAndLocking`). 앞서 UI focus를 받은 Widget이 `GameOnly` 뒤에 키를 가로채지 않는다.
+  - focus: `GameOnly`는 그 플레이어의 UI focus를 비운다(viewport focus — UE `FInputModeGameOnly`의 `SetUserFocus(ViewportWidgetRef)` 6446행). 앞서 UI focus를 받은 Widget이 `GameOnly` 뒤에 키를 가로채지 않는다. `UiOnly`·`GameAndUi`는 focus 대상이 있을 때만 그 Widget에 focus를 주고, null이면 focus를 바꾸지 않는다(UE `SetFocusAndLocking` — `PlayerController.cpp` 6315–6318행).
+  - `UiOnly`·`GameAndUi` 적용은 걸린 capture·`LockPointer`·커서 숨김을 풀고, 잠금은 새 모드의 잠금 모드대로 다시 건다(UE `ReleaseMouseCapture` — 6381·6407행). `GameOnly` 적용은 capture를 풀지 않는다.
 - 첫 상태는 UE `UInputSettings::DefaultViewportMouseCaptureMode`·`DefaultViewportMouseLockMode`(`InputSettings.h` 178·182행)처럼 엔진 입력 설정 값이다. 기본은 UE 기본값(첫 누름 포함 영구 capture·capture 때 잠금 — `InputSettings.cpp` 50–51행)이다. 설정 칸은 InputActions 설정 절에 둔다(UG1 구현 때 그 절 개정).
 - `RouteInput(localPlayer, event)` 결과는 `ToUi`(UI가 처리함 — 게임에 주지 않음)·`ToGame`이다.
+  - 판정 순서는 입력 무시 → capture 중 포인터 → UI 먼저다. 입력 무시 모드(`UiOnly`) 적용이 capture를 풀므로 앞의 두 조건은 겹치지 않는다.
   - 게임 입력 무시면 UI에 주고 게임에 주지 않는다.
   - capture 중 포인터 입력은 UI를 거치지 않고 게임에 준다(UE에서 capture한 viewport가 포인터를 바로 받는다).
   - 그 밖의 입력은 UI에 먼저 준다. UI가 처리하지 않은 입력은 게임에 준다(UE도 Slate가 먼저 받고 처리하지 않은 것이 viewport로 간다).
@@ -148,6 +155,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 
 **시험(EngineTests — `UiWorld_GameViewport*`·`UiWidget_ViewportOwner*`).**
 - 두 LocalPlayer layer가 창 전체에 있다. 플레이어 제거 때 그 플레이어의 Widget만 떨어지고 표에서도 지워진다.
+- `GameViewportUiSubsystem` 없이 `PlayerScreenUi`만 있으면 `CreateLocalPlayer`가 `NotFound`로 실패한다.
 - `Attach` 순서: 플레이어가 먼저 있어도 layer가 생긴다. 두 번째 `Attach`는 `AlreadyExists`다. `Detach` 뒤 다시 `Attach`하면 빈 layer다.
 - 소유 플레이어:
   - `AddWidgetForPlayer`가 소유 플레이어를 정하고 하위 UserWidget에 전파된다.
@@ -167,6 +175,8 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 두 플레이어가 서로 다른 모드를 부르면 마지막이 이기고, focus는 각 플레이어 것이다.
   - `UiOnly`로 Widget에 focus를 준 뒤 `GameOnly`로 바꾸면 키가 `ToGame`이다.
   - capture 중 포인터는 UI Widget 위에서도 `ToGame`이다.
+  - `UiOnly{focus 없음}`은 기존 UI focus를 유지하고 키가 `ToUi`다.
+  - `GameOnly` capture 중 `UiOnly`로 바꾸면 capture가 풀리고 포인터가 `ToUi`다.
 
 **다른 세션.**
 - 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 렌더 쪽 새 hook이 없다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`다. 그래서 선행 요청은 없다.
