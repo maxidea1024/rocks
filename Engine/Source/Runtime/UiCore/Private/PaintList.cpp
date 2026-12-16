@@ -39,6 +39,20 @@ float GlyphRasterScale(const AffineTransform2D& render) noexcept {
     return quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale ? quantized : 0;
 }
 
+// 목록의 맞춤 값과 관계없이 꼭짓점을 맞추지 않는 기록이다(Docs/Design/UiToolkit 52.2절 3 — UE처럼
+// 요소 단위라 바깥 SnapToPixel 범위가 다시 켜지 못한다, DrawElementTypes.cpp 178–182행).
+//   - 거리장 글리프: 반올림이 위치만 나쁘게 한다(UE ElementBatcher 3806–3810행).
+//   - 삼각형: 정점이 이미 최종 좌표다(UE custom verts).
+//   - 흐림·유리·배경 복사: 정점 색 칸의 지역 상자와 AA 여유가 덮음을 정한다(UE에 없는 요소).
+//   - AA 선·대시 선: UE MakeLines(AA — 648–653행)·MakeDashedLines(676·735행)는 NoPixelSnapping이다.
+//     점별 색 AA 선도 맞추지 않는다(UE는 712–714행에서 맞춤 — 47.6절 목록의 의도한 차이).
+bool NeverSnapsVertices(const PaintBox& box) noexcept {
+    const bool smoothLine = box.kind == PaintBoxKind::Lines &&
+                            (box.lineAntialias || box.dashLength >= LineMinDashLength);
+    return box.distanceField.mode != PaintDistanceFieldMode::None ||
+           box.kind == PaintBoxKind::Mesh || box.operation != PaintOperation::Draw || smoothLine;
+}
+
 // 그릴 수 있는 거리장 값이다(None은 나머지 칸을 보지 않는다 — 49.2절 UO1a).
 bool IsDrawableDistanceField(const PaintDistanceField& field) noexcept {
     switch (field.mode) {
@@ -396,6 +410,7 @@ Result<void> PaintList::RecordBox(const PaintBox& box, const ClipZone* directZon
     PaintBox clipped = box;
     clipped.clipZoneFirst = 0;
     clipped.clipZoneCount = 0;
+    clipped.pixelSnap = pixelSnap_ && !NeverSnapsVertices(box);
     if (box.operation == PaintOperation::Draw) {
         const float opacity =
             disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
@@ -1004,8 +1019,8 @@ Result<void> PaintList::RecordBrushRegion(const Geometry& geometry, const Brush&
         Box2<float> uv = brush.uv;
         if (!brush.vectorImage.IsNull() && brush.material.IsNull()) {
             // 벡터 brush: 그릴 화소 크기로 래스터화한 자리로 바꾼다(17.2절). 화소 크기는 로컬 크기
-            // x 누적 변환의 두 열 길이를 반올림한 것이다(UE FVectorCacheKey는 IntPoint로 버린다 —
-            // float 오차로 1 px 큰 래스터가 생기지 않게 반올림한다).
+            // x 누적 변환의 두 열 길이를 반올림한 것이다(UE FVectorCacheKey의 IntPoint()도
+            // RoundToInt32로 반올림한다 — float 오차로 1 px 큰 래스터가 생기지 않는다).
             if (vectorImages_ == nullptr) {
                 return Result<void>::Success();
             }
@@ -1032,6 +1047,12 @@ Result<void> PaintList::RecordBrushRegion(const Geometry& geometry, const Brush&
             const Box2<float>& slot = resolved.Value().uv;
             const Vec2 span = slot.max - slot.min;
             box.resource = resolved.Value().resource;
+            // 조각이 아닌 brush 전체면 래스터 화소 크기를 실어 DrawBatch가 텍셀 1:1로 놓게
+            // 한다(52.2절 4).
+            if (!crop) {
+                box.snapSize = {width, height};
+            }
+
             uv = {{slot.min.x + span.x * brush.uv.min.x, slot.min.y + span.y * brush.uv.min.y},
                   {slot.min.x + span.x * brush.uv.max.x, slot.min.y + span.y * brush.uv.max.y}};
         }
@@ -1317,6 +1338,10 @@ bool PaintList::IsDisabled() const noexcept {
 
 bool PaintList::IsDisabledEffect() const noexcept {
     return disabled_ && !disabledExempt_;
+}
+
+bool PaintList::IsPixelSnapping() const noexcept {
+    return pixelSnap_;
 }
 
 StyleColorContext PaintList::ColorContext() const noexcept {
@@ -1675,6 +1700,7 @@ void PaintList::Clear() noexcept {
     foreground_ = {1, 1, 1, 1};
     disabled_ = false;
     disabledExempt_ = false;
+    pixelSnap_ = true;
     boxes_.Clear();
     clips_.Clear();
     zones_.Clear();

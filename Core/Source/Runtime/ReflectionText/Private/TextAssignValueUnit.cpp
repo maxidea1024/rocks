@@ -1,6 +1,7 @@
 #include "TextAssignApplyInternal.h"
 
 #include <Object/PathKey.h>
+#include <Object/PropertyBagLayouts.h>
 
 // 값 단위(상자)와 Registry 컨테이너 단위(준비 사본)에 대입 하나를 적용한다(리플렉션 B9i3c1·c3).
 namespace rocks::reflection_text::detail {
@@ -216,43 +217,10 @@ Result<void> Apply::RunSet(TextValue& value) noexcept {
 
         return Changed();
     case TextValueShape::InstancedType: {
-        // InstancedStruct 형 바꾸기·비우기(리플렉션 B9j). Map 값 자리는 항목이 없으면 빈 값을 먼저
-        // 넣고, Array 원소 자리는 index가 길이면 끝에 빈 원소를 더한다.
-        if (slot.part == TextSlotPart::MapValue) {
-            auto present = PathContains(Registry(), Access(), Start(), relative, &failure);
-            if (!present) {
-                return Failed(present.Error());
-            }
-
-            if (!present.Value()) {
-                auto inserted = PathInsertKey(Registry(), Access(), Start(), relative, &failure);
-                if (!inserted) {
-                    return Failed(inserted.Error());
-                }
-            }
-        } else if (slot.part == TextSlotPart::Element && fieldKind == ValueKind::Array) {
-            PathStep arraySteps[MaxPropertyPathSteps];
-            const usize last = relative.steps.Size() - 1;
-            for (usize index = 0; index <= last; ++index) {
-                arraySteps[index] = relative.steps[index];
-            }
-
-            arraySteps[last].selector = PathSelector::None;
-            arraySteps[last].index = 0;
-            auto count = PathCount(
-                Registry(), Access(), Start(),
-                PropertyPath{Span<const PathStep>(arraySteps, last + 1), relative.keys}, &failure);
-            if (!count) {
-                return Failed(count.Error());
-            }
-
-            if (relative.steps[last].index == count.Value()) {
-                if (auto inserted = PathInsertElement(Registry(), Access(), Start(), relative,
-                                                      nullptr, &failure);
-                    !inserted) {
-                    return Failed(inserted.Error());
-                }
-            }
+        // InstancedStruct 형 바꾸기·비우기(리플렉션 B9j).
+        bool ready = false;
+        if (auto prepared = PrepareContentSlot(ready); !prepared || !ready) {
+            return prepared;
         }
 
         auto done = value.single.guid == Guid{}
@@ -261,6 +229,8 @@ Result<void> Apply::RunSet(TextValue& value) noexcept {
                                                value.single.guid, &failure);
         return done ? Changed() : Failed(done.Error());
     }
+    case TextValueShape::PropertyBag:
+        return SetPropertyBag(value);
     case TextValueShape::List:
     case TextValueShape::Entries:
     case TextValueShape::Empty:
@@ -277,6 +247,139 @@ Result<void> Apply::RunSet(TextValue& value) noexcept {
     }
 
     return Diagnostic(TextDiagnosticCode::InvalidValue, "value does not fit the property");
+}
+
+Result<void> Apply::PrepareContentSlot(bool& ready) noexcept {
+    // Map 값 자리는 항목이 없으면 빈 값을 먼저 넣고, Array 원소 자리는 index가 길이면 끝에 빈
+    // 원소를 더한다(리플렉션 B9j — PropertyBag도 같다, B9n3b).
+    ready = false;
+    if (slot.part == TextSlotPart::MapValue) {
+        auto present = PathContains(Registry(), Access(), Start(), relative, &failure);
+        if (!present) {
+            return Failed(present.Error());
+        }
+
+        if (!present.Value()) {
+            auto inserted = PathInsertKey(Registry(), Access(), Start(), relative, &failure);
+            if (!inserted) {
+                return Failed(inserted.Error());
+            }
+        }
+    } else if (slot.part == TextSlotPart::Element && slot.field->value.kind == ValueKind::Array) {
+        PathStep arraySteps[MaxPropertyPathSteps];
+        const usize last = relative.steps.Size() - 1;
+        for (usize index = 0; index <= last; ++index) {
+            arraySteps[index] = relative.steps[index];
+        }
+
+        arraySteps[last].selector = PathSelector::None;
+        arraySteps[last].index = 0;
+        auto count = PathCount(
+            Registry(), Access(), Start(),
+            PropertyPath{Span<const PathStep>(arraySteps, last + 1), relative.keys}, &failure);
+        if (!count) {
+            return Failed(count.Error());
+        }
+
+        if (relative.steps[last].index == count.Value()) {
+            if (auto inserted =
+                    PathInsertElement(Registry(), Access(), Start(), relative, nullptr, &failure);
+                !inserted) {
+                return Failed(inserted.Error());
+            }
+        }
+    }
+
+    ready = true;
+    return Result<void>::Success();
+}
+
+Result<void> Apply::SetPropertyBag(const TextValue& value) noexcept {
+    // PropertyBag 서술 바꾸기(리플렉션 B9n3b — Docs/Design/ReflectionExtensions.ko.md 28.5절):
+    // 자리를 만들고, id가 0인 서술은 지금 묶음의 같은 이름(ASCII 대소문자 무시) 서술 id·없으면
+    // 이름에서 만든 id로 정한 뒤 서술을 바꾸고, 값을 준 항목마다 멤버 경로(끝 단계 + 서술 id)로
+    // 쓴다.
+    bool ready = false;
+    if (auto prepared = PrepareContentSlot(ready); !prepared || !ready) {
+        return prepared;
+    }
+
+    const bool anyValue = [&value]() noexcept {
+        for (const FieldValue& item : value.values) {
+            if (item.present) {
+                return true;
+            }
+        }
+
+        return false;
+    }();
+    const usize depth = relative.steps.Size();
+    if (anyValue && depth >= MaxPropertyPathSteps) {
+        return Diagnostic(TextDiagnosticCode::InvalidValue,
+                          "property bag is too deep to assign member values");
+    }
+
+    Array<PropertyBagPropertyDesc> current(state.allocator);
+    if (auto read =
+            PathReadPropertyBagDescs(Registry(), Access(), Start(), relative, current, &failure);
+        !read) {
+        return Failed(read.Error());
+    }
+
+    // id는 지역 사본에 정한다 — 입력 값은 이 대상의 현재 서술에 묶이지 않는다(같은 값을 다른
+    // 자리·대상에 다시 적용할 수 있다).
+    Array<PropertyBagPropertyDesc> descs(state.allocator);
+    if (auto reserved = descs.TryReserve(value.descs.Size()); !reserved) {
+        return Failed(reserved.Error());
+    }
+
+    for (const PropertyBagPropertyDesc& given : value.descs) {
+        PropertyBagPropertyDesc desc(state.allocator);
+        if (auto copied = desc.TryCopyFrom(given); !copied) {
+            return Failed(copied.Error());
+        }
+
+        if (desc.id == Guid{}) {
+            desc.id = PropertyBagLayouts::IdFromName(desc.name.View());
+            for (const PropertyBagPropertyDesc& existing : current) {
+                if (TextEqualsIgnoringCase(existing.name.View(), desc.name.View())) {
+                    desc.id = existing.id;
+                    break;
+                }
+            }
+        }
+
+        (void)descs.TryPushBack(Move(desc)); // 예약했다
+    }
+
+    if (auto set = PathSetPropertyBagDescs(Registry(), Access(), Start(), relative, descs.View(),
+                                           nullptr, &failure);
+        !set) {
+        return Failed(set.Error());
+    }
+
+    if (anyValue) {
+        PathStep memberSteps[MaxPropertyPathSteps];
+        for (usize index = 0; index < depth; ++index) {
+            memberSteps[index] = relative.steps[index];
+        }
+
+        const PropertyPath member{Span<const PathStep>(memberSteps, depth + 1), relative.keys};
+        for (usize index = 0; index < value.descs.Size(); ++index) {
+            if (index >= value.values.Size() || !value.values[index].present) {
+                continue;
+            }
+
+            memberSteps[depth] = PathStep{descs[index].id};
+            if (auto written = PathWrite(Registry(), Access(), Start(), member, value.values[index],
+                                         nullptr, &failure);
+                !written) {
+                return Failed(written.Error());
+            }
+        }
+    }
+
+    return Changed();
 }
 
 Result<void> Apply::ResetStruct() noexcept {

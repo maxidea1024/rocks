@@ -341,6 +341,22 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
         (void)colors.TryPushBack(point.color * box.color);
     }
 
+    // 픽셀 맞춤 선(비AA 실선 — Docs/Design/UiToolkit 52.2절 3)은 UE LineList처럼 중심선 점을 창
+    // 픽셀에 맞춘 뒤 창 좌표에서 두께만큼 넓힌다. 사각형 꼭짓점을 따로 맞추면 얇은 대각선 조각이
+    // 폭 0으로 접힐 수 있다.
+    if (box.pixelSnap && !box.lineAntialias && box.dashLength < LineMinDashLength) {
+        for (Vec2& position : positions) {
+            const Vec2 window = box.geometry.render.Apply(position);
+            position = {math::Floor(window.x + 0.5f), math::Floor(window.y + 0.5f)};
+        }
+
+        // GeometrySink는 변환을 참조로 들므로 이름 있는 항등 변환을 넘긴다.
+        const AffineTransform2D identity{};
+        GeometrySink windowSink(identity, vertices, indices);
+        return BuildSolidLine(windowSink, positions.View(), colors.View(),
+                              box.lineThickness * scale);
+    }
+
     GeometrySink sink(box.geometry.render, vertices, indices);
     if (box.dashLength < LineMinDashLength) {
         return BuildPiece(sink, box, scale, positions.View(), colors.View());

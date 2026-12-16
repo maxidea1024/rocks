@@ -26,6 +26,9 @@
 //   #define DIRECT_LIGHTING_CLOUD_SHADOW 1    // Deferred 조명만(44.5d절 VC4b3 — 대기 광원 directional에 구름
 //                                             // 그림자 맵 표본을 곱한다, CloudShadowSampling 상수와
 //                                             // cloudShadowMaps 묶음·Fog/VolumetricCloudShadowSample.rsh를 먼저)
+//   #define DIRECT_LIGHTING_CLOUD_SHADOW 2    // 반투명·물만(44.5d절 VC4b3b — directional 번호 0 광원에
+//                                             // DirectLightingSurface::directionalCloudShadow(정점 보간
+//                                             // 값)를 곱한다)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -1476,9 +1479,14 @@ struct DirectLightingSurface {
     // GBuffer AO(UE GBufferAO — Deferred는 GBuffer C.a, Forward+는 같은 식 GBufferAmbientOcclusion)다. Subsurface
     // back scatter가 읽는다.
     float gbufferAmbientOcclusion;
+#if DIRECT_LIGHTING_CLOUD_SHADOW == 2
+    // directional 번호 0 광원(대표 광원 — UE forward directional)의 구름 그림자다(44.5d절 VC4b3b — VS가
+    // 표본한 값의 보간, 꺼져 있으면 1).
+    float directionalCloudShadow;
+#endif
 };
 
-#if DIRECT_LIGHTING_CLOUD_SHADOW
+#if DIRECT_LIGHTING_CLOUD_SHADOW == 1
 // 광원 데이터 번호 lightIndex인 directional의 표면 구름 그림자다(44.5d절 VC4b3 — UE
 // DeferredLightPixelShaders.usf:198–205). 상수 cloudShadowLights x·y가 대기 광원 0·1의 번호(없으면 음수)이고
 // lerp(1, T(P), 표면 강도)다. 다른 광원은 1이다.
@@ -1547,12 +1555,18 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
             ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V, viewDepth,
                                      surface.ambientOcclusion, surface.gbufferAmbientOcclusion, profileLobes,
                                      profileTransmission, surface.svPosition);
-#if DIRECT_LIGHTING_CLOUD_SHADOW
+#if DIRECT_LIGHTING_CLOUD_SHADOW == 1
         // 구름 그림자는 광원 감쇠 전체(확산·투과·반사)에 곱한다(UE AttenuationRGB).
         if (item < directionalCount) {
             const float cloud = DirectLightingCloudShadow(lightIndex, P);
             contribution.diffuse *= cloud;
             contribution.specular *= cloud;
+        }
+#elif DIRECT_LIGHTING_CLOUD_SHADOW == 2
+        // 대표 광원의 정점 구름 그림자는 확산·반사에 곱한다(UE ForwardLightingCommon.ush:250–252).
+        if (item == 0u && directionalCount > 0u) {
+            contribution.diffuse *= surface.directionalCloudShadow;
+            contribution.specular *= surface.directionalCloudShadow;
         }
 #endif
         AccumulateLightingSplit(lighting, contribution);

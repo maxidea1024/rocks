@@ -670,8 +670,8 @@ struct alignas(16) MeshPassParameters {
     // pass만 묶는다, 없으면 1×1). 설정을 켜고 컴파일한 머티리얼만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> forwardSsrHzb;
     GraphTextureParameter<shader::ShaderTexture2D<>> forwardSsrColor;
-    // 구름 그림자 맵(Renderer 44.5d절 VC4b — 공유 slot CloudShadowSampling과 짝, 지금은 볼륨 구름
-    // 추적 pass만 묶는다)이다.
+    // 구름 그림자 맵(Renderer 44.5d절 VC4b — 공유 slot CloudShadowSampling과 짝, 볼륨 구름 추적
+    // pass와 반투명·물 pass — VC4b3b 정점 표본 — 가 묶는다)이다.
     CloudShadowMapResources cloudShadowMaps;
 };
 

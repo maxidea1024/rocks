@@ -6318,6 +6318,11 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     // render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap을 끈다(44.5d절 VC4b2).
     desc.volumetricCloud.sampleAtmosphericLightShadowmap =
         mode != VolumetricCloudSceneMode::CloudOpaqueShadowDisabled;
+    // 정점 run(44.5d절 VC4b3b)은 BootCVar render.support_cloud_shadow_on_forward_lit_translucent·
+    // render.water.single_layer_water.support_cloud_shadow 값을 run마다 고른다.
+    desc.volumetricCloud.cloudShadowOnForwardLitTranslucent =
+        VolumetricCloudSceneTranslucentFlag(mode);
+    desc.volumetricCloud.cloudShadowOnSingleLayerWater = VolumetricCloudSceneWaterFlag(mode);
     desc.scheduler = &scheduler;
     desc.frameSlots = render::DefaultFrameSlots;
     desc.gpuSceneCapacity = 64;
@@ -6349,10 +6354,19 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
-    // 표면 run(44.5d절 VC4b3)은 가림 상자 대신 DefaultLit 바닥(M_LitOccluded)이다.
+    // 표면 run(44.5d절 VC4b3)은 가림 상자 대신 DefaultLit 바닥(M_LitOccluded)이고, 정점
+    // run(VC4b3b)은 반투명 DefaultLit 판(M_TranslucentContactOff) 또는 물 판(M_Water)이다.
     const bool surface = VolumetricCloudSceneSurface(mode);
-    const render::RenderMaterialId boxMaterial =
-        MaterialIdOf(surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant);
+    const bool vertex = VolumetricCloudSceneVertex(mode);
+    TestMaterial boxTestMaterial =
+        surface ? TestMaterial::LitOccluded : TestMaterial::UnlitConstant;
+    if (vertex) {
+        boxTestMaterial = VolumetricCloudSceneVertexWater(mode)
+                              ? TestMaterial::Water
+                              : TestMaterial::TranslucentContactOff;
+    }
+
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(boxTestMaterial);
     const double boxScale = VolumetricCloudSceneBoxHalf / SimpleSceneCubeHalf;
     render::RenderInstanceAdd instance;
     instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
@@ -6361,9 +6375,9 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
                                  Mat4d::Translation(VolumetricCloudSceneBoxCenter);
     instance.desc.actorWorldPosition = VolumetricCloudSceneBoxCenter;
     if (surface) {
-        instance.desc.localToWorld =
-            Mat4d::Scale(VolumetricCloudSceneFloorHalf * (1.0 / SimpleSceneCubeHalf)) *
-            Mat4d::Translation(VolumetricCloudSceneFloorCenter);
+        const Vec3d half = vertex ? VolumetricCloudScenePlateHalf : VolumetricCloudSceneFloorHalf;
+        instance.desc.localToWorld = Mat4d::Scale(half * (1.0 / SimpleSceneCubeHalf)) *
+                                     Mat4d::Translation(VolumetricCloudSceneFloorCenter);
         instance.desc.actorWorldPosition = VolumetricCloudSceneFloorCenter;
     }
 
@@ -16566,6 +16580,31 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckVolumetricCloudSurfaceScene(surfaceRuns, allocator, &Check);
+                // 장면 CS 정점(44.5d절 VC4b3b): 반투명·물 판마다 표지 켬·끔·켬 강도 0.
+                VolumetricCloudSceneReadback vertexRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator)};
+                const VolumetricCloudSceneMode vertexModes[] = {
+                    VolumetricCloudSceneMode::CloudTranslucent,
+                    VolumetricCloudSceneMode::CloudTranslucentOff,
+                    VolumetricCloudSceneMode::CloudTranslucentNone,
+                    VolumetricCloudSceneMode::CloudWater,
+                    VolumetricCloudSceneMode::CloudWaterOff,
+                    VolumetricCloudSceneMode::CloudWaterNone};
+                static_assert(sizeof(vertexModes) / sizeof(vertexModes[0]) ==
+                              VolumetricCloudVertexSceneRunCount);
+                for (uint32 index = 0; index < VolumetricCloudVertexSceneRunCount; ++index) {
+                    RunVolumetricCloudScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            vertexModes[index], removals, vertexRuns[index]);
+                }
+
+                CheckVolumetricCloudVertexScene(vertexRuns, allocator, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

@@ -572,6 +572,27 @@ TEST(RendererShaders_MaterialCapabilityTier) {
           MaterialCapabilityTier::Mobile);
 }
 
+// 반투명·물 pass 타입은 CloudShadowSampling을 읽는다(44.5d절 VC4b3b — 정점 구름 그림자): 반투명은
+// 메시 pass 넷·Fog·SkyAtmosphere·SkyLight 뒤, 물은 메시 pass 여섯 뒤 마지막 레이아웃이다.
+TEST(RendererShaders_TranslucentAndWaterReadCloudShadowSampling) {
+    const StringView translucentTypes[] = {"TranslucentVertex", "TranslucentPixel"};
+    const StringView waterTypes[] = {"SingleLayerWaterVertex", "SingleLayerWaterForwardPixel",
+                                     "SingleLayerWaterGBufferPixel"};
+    for (const StringView name : translucentTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        REQUIRE(type->parameterLayouts.Size() == 8);
+        CHECK(type->parameterLayouts[7].name == StringView("CloudShadowSampling"));
+    }
+
+    for (const StringView name : waterTypes) {
+        const shader::ShaderTypeDesc* type = FindType(name);
+        REQUIRE(type != nullptr);
+        REQUIRE(type->parameterLayouts.Size() == 7);
+        CHECK(type->parameterLayouts[6].name == StringView("CloudShadowSampling"));
+    }
+}
+
 // 거르기 표다(21.4절): traits 조합 × 형식 등급마다 네 타입의 컴파일 여부가 스펙 식과 같다.
 TEST(RendererShaders_MaterialFilterTable) {
     const shader::ShaderTypeDesc* depthVertex = FindType("DepthPassVertex");

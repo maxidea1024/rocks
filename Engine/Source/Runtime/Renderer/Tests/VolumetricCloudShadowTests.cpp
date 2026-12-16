@@ -357,7 +357,7 @@ TEST(Renderer_CloudShadowSamplingConstants) {
     const Vec3d camera(1000.0, -2000.0, 300.0);
     const int32 directional[render::VolumetricCloudShadowMaxLights] = {3, 1};
     const render::CloudShadowSamplingConstants constants =
-        render::ComputeCloudShadowSamplingConstants(maps, lights, directional, camera);
+        render::ComputeCloudShadowSamplingConstants(maps, lights, directional, 0u, camera);
     CHECK(constants.cloudShadowLights.x == 3.0f && constants.cloudShadowLights.y == -1.0f &&
           constants.cloudShadowLights.z == -1.0f && constants.cloudShadowLights.w == 0.0f);
     CHECK(ShadowNear(constants.cloudShadowSampling0.x, map.farDepthKm, 1e-3));
@@ -403,14 +403,58 @@ TEST(Renderer_CloudShadowSamplingSurfaceLights) {
     render::RenderLightDesc lights[render::VolumetricCloudShadowMaxLights] = {light, light};
     const int32 both[render::VolumetricCloudShadowMaxLights] = {1, 0};
     render::CloudShadowSamplingConstants constants =
-        render::ComputeCloudShadowSamplingConstants(maps, lights, both, camera);
+        render::ComputeCloudShadowSamplingConstants(maps, lights, both, 0u, camera);
     CHECK(constants.cloudShadowLights.x == 1.0f && constants.cloudShadowLights.y == 0.0f);
     lights[0].cloudShadowOnSurfaceStrength = 0.0f;
     const int32 missing[render::VolumetricCloudShadowMaxLights] = {1, -1};
-    constants = render::ComputeCloudShadowSamplingConstants(maps, lights, missing, camera);
+    constants = render::ComputeCloudShadowSamplingConstants(maps, lights, missing, 0u, camera);
     CHECK(constants.cloudShadowLights.x == -1.0f && constants.cloudShadowLights.y == -1.0f);
     // 강도 0이어도 맵 상수(표면 강도 칸 0)는 그대로 채운다.
     CHECK(constants.cloudShadowSampling0.w == 1.0f && constants.cloudShadowSampling0.y == 0.0f);
+}
+
+// 정점 경로 칸(44.5d절 VC4b3b — UE
+// GetCloudShadowmapLightIndex·SelectedForwardDirectionalLightProxy): z는 view directional 번호 0
+// 광원이 대기 광원 0(x)이면 0, 아니고 대기 광원 1(y)이면 1, 둘 다 아니면 −1이고(표면 조건을 못 채운
+// 광원도 −1), w는 설정의 정점 경로 표지(반투명 1·물 2)다.
+TEST(Renderer_CloudShadowSamplingVertexLight) {
+    const render::VolumetricCloudLayer layer = ShadowLayer(6360.0, 5.0, 15.0);
+    const render::VolumetricCloudSettings settings = ShadowSettingsNoSnap();
+    render::RenderLightDesc light = ShadowSun(Vec3d(0.0, 0.0, 1.0));
+    light.cloudShadowOnSurfaceStrength = 0.5f;
+    const render::VolumetricCloudShadowMap map =
+        render::VolumetricCloudShadowMapOf(layer, light, settings, Vec3d(0.0, 0.0, 100.0), 0);
+    const render::VolumetricCloudShadowMap* const maps[render::VolumetricCloudShadowMaxLights] = {
+        &map, &map};
+    const Vec3d camera(0.0, 0.0, 0.0);
+    render::RenderLightDesc lights[render::VolumetricCloudShadowMaxLights] = {light, light};
+    const int32 first[render::VolumetricCloudShadowMaxLights] = {0, 1};
+    render::CloudShadowSamplingConstants constants =
+        render::ComputeCloudShadowSamplingConstants(maps, lights, first, 0u, camera);
+    CHECK(constants.cloudShadowLights.z == 0.0f && constants.cloudShadowLights.w == 0.0f);
+    const int32 second[render::VolumetricCloudShadowMaxLights] = {1, 0};
+    constants = render::ComputeCloudShadowSamplingConstants(
+        maps, lights, second, render::CloudShadowVertexTranslucent, camera);
+    CHECK(constants.cloudShadowLights.z == 1.0f && constants.cloudShadowLights.w == 1.0f);
+    const int32 neither[render::VolumetricCloudShadowMaxLights] = {2, 1};
+    constants = render::ComputeCloudShadowSamplingConstants(
+        maps, lights, neither,
+        render::CloudShadowVertexTranslucent | render::CloudShadowVertexWater, camera);
+    CHECK(constants.cloudShadowLights.z == -1.0f && constants.cloudShadowLights.w == 3.0f);
+    // 번호 0 광원이어도 표면 강도 0이면 표면 칸이 −1이라 대표가 되지 못한다.
+    lights[0].cloudShadowOnSurfaceStrength = 0.0f;
+    constants = render::ComputeCloudShadowSamplingConstants(maps, lights, first,
+                                                            render::CloudShadowVertexWater, camera);
+    CHECK(constants.cloudShadowLights.x == -1.0f && constants.cloudShadowLights.z == -1.0f &&
+          constants.cloudShadowLights.w == 2.0f);
+    // 설정 표지다.
+    render::VolumetricCloudSettings vertex;
+    CHECK(render::CloudShadowVertexPasses(vertex) == 0u);
+    vertex.cloudShadowOnForwardLitTranslucent = true;
+    CHECK(render::CloudShadowVertexPasses(vertex) == render::CloudShadowVertexTranslucent);
+    vertex.cloudShadowOnForwardLitTranslucent = false;
+    vertex.cloudShadowOnSingleLayerWater = true;
+    CHECK(render::CloudShadowVertexPasses(vertex) == render::CloudShadowVertexWater);
 }
 
 } // namespace rocks::test

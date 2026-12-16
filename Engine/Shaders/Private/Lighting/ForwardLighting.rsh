@@ -60,15 +60,10 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
     return shading;
 }
 
-// 머티리얼 표면의 직접광(확산·반사 따로 — ThinTranslucent가 둘을 나눠 쓴다, 32.12절 RS9d2)이다. 법선은
-// 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치(MeshPassApplyPixelDepthOffset 뒤에
-// 부른다)다.
-LightingSplit ForwardDirectLightingSplit(MaterialInputs inputs, SurfaceAttributes surface) {
-    // Reflections 보기 모드는 직접광이 없다(42.5b절 RN6b).
-    if (!ViewModeDirectLighting()) {
-        return MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
-    }
-
+// 머티리얼 표면의 직접광 입력이다. 법선은 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩
+// 위치(MeshPassApplyPixelDepthOffset 뒤에 부른다)다. 정점 구름 그림자 칸(DIRECT_LIGHTING_CLOUD_SHADOW 2)은
+// 1이다.
+DirectLightingSurface ForwardDirectLightingSurface(MaterialInputs inputs, SurfaceAttributes surface) {
     DirectLightingSurface lit;
     lit.translatedWorldPosition = inputs.translatedWorldPosition;
     lit.normal = inputs.pixelNormal;
@@ -80,13 +75,47 @@ LightingSplit ForwardDirectLightingSplit(MaterialInputs inputs, SurfaceAttribute
     // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).
     lit.gbufferAmbientOcclusion =
         GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
-    return EvaluateDirectLighting(lit);
+#if DIRECT_LIGHTING_CLOUD_SHADOW == 2
+    lit.directionalCloudShadow = 1.0;
+#endif
+    return lit;
+}
+
+// 머티리얼 표면의 직접광(확산·반사 따로 — ThinTranslucent가 둘을 나눠 쓴다, 32.12절 RS9d2)이다.
+LightingSplit ForwardDirectLightingSplit(MaterialInputs inputs, SurfaceAttributes surface) {
+    // Reflections 보기 모드는 직접광이 없다(42.5b절 RN6b).
+    LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (ViewModeDirectLighting()) {
+        lighting = EvaluateDirectLighting(ForwardDirectLightingSurface(inputs, surface));
+    }
+
+    return lighting;
 }
 
 // 머티리얼 표면의 직접광 합이다.
 float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     return LightingSplitSum(ForwardDirectLightingSplit(inputs, surface));
 }
+
+#if DIRECT_LIGHTING_CLOUD_SHADOW == 2
+// 대표 directional 광원(번호 0)에 정점 구름 그림자 cloudShadow를 곱한 직접광이다(44.5d절 VC4b3b —
+// 반투명·물 PS가 VS 보간 값을 넘긴다).
+LightingSplit ForwardDirectLightingSplitWithCloudShadow(MaterialInputs inputs, SurfaceAttributes surface,
+                                                        float cloudShadow) {
+    LightingSplit lighting = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
+    if (ViewModeDirectLighting()) {
+        DirectLightingSurface lit = ForwardDirectLightingSurface(inputs, surface);
+        lit.directionalCloudShadow = cloudShadow;
+        lighting = EvaluateDirectLighting(lit);
+    }
+
+    return lighting;
+}
+
+float3 ForwardDirectLightingWithCloudShadow(MaterialInputs inputs, SurfaceAttributes surface, float cloudShadow) {
+    return LightingSplitSum(ForwardDirectLightingSplitWithCloudShadow(inputs, surface, cloudShadow));
+}
+#endif
 
 // Forward+ 화면 AO 값이다(UE GetIndirectOcclusion — ForwardLightingCommon.ush:121–134, 30.4절 RS7c2). texel은
 // trunc(svPosition.xy × invBufferSize × 텍스처 크기)라 1×1 흰 텍스처(AO 없음)도 같은 식으로 읽는다. capsule 자기 그림자

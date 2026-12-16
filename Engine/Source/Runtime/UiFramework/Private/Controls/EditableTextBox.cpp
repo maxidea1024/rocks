@@ -28,6 +28,11 @@ bool IsValidPadding(Vec4 padding) noexcept {
            padding.w >= 0;
 }
 
+// 편집기 여백이다 — 왼쪽은 스타일 여백과 앞쪽 inset 중 큰 값이다(52.4절).
+Vec4 EditorPadding(Vec4 padding, float leadingInset) noexcept {
+    return {math::Max(padding.x, leadingInset), padding.y, padding.z, padding.w};
+}
+
 // 표지 버튼 스타일이다 — 모든 상태가 오류 바탕이고 여백이 없다(UE SPopupErrorText의 콤보 버튼은
 // 내용 여백 0, 바탕은 SErrorText "Box.Error").
 ButtonStyle MarkerButtonStyle(const EditableTextBoxStyle& style) noexcept {
@@ -94,7 +99,7 @@ Result<void> EditableTextBox::Initialize(StringView text, float fontSize) noexce
     }
 
     EditableText& editor = *made.Value();
-    auto ready = editor.SetContentPadding(style_.padding);
+    auto ready = editor.SetContentPadding(EditorPadding(style_.padding, leadingInset_));
     if (ready) {
         ready = editor.SetStyle(style_.text);
     }
@@ -461,7 +466,7 @@ Result<void> EditableTextBox::ApplyStyle(const EditableTextBoxStyle& style) noex
     }
 
     if (editor_) {
-        auto ready = editor_->SetContentPadding(style.padding);
+        auto ready = editor_->SetContentPadding(EditorPadding(style.padding, leadingInset_));
         if (ready) {
             ready = editor_->SetStyle(style.text);
         }
@@ -488,6 +493,27 @@ Result<void> EditableTextBox::ApplyStyle(const EditableTextBoxStyle& style) noex
 
     InvalidateLayout();
     InvalidatePaint();
+    return Result<void>::Success();
+}
+
+Result<void> EditableTextBox::SetLeadingInset(float inset) noexcept {
+    if (!math::IsFinite(inset) || inset < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (leadingInset_ == inset) {
+        return Result<void>::Success();
+    }
+
+    if (editor_) {
+        auto ready = editor_->SetContentPadding(EditorPadding(style_.padding, inset));
+        if (!ready) {
+            return ready;
+        }
+    }
+
+    leadingInset_ = inset;
+    InvalidateLayout();
     return Result<void>::Success();
 }
 

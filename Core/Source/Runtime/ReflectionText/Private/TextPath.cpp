@@ -61,17 +61,21 @@ Result<bool> CheckKey(TextCodecContext& context, const EnumSchema* keyEnum, cons
     return Result<bool>::Success(true);
 }
 
-// 단계가 InstancedStruct 값으로 끝나 다음 단계가 지금 담긴 struct의 멤버인지다(리플렉션 B9j).
+// 담긴 struct가 실행 중 정해지는 내용 값(InstancedStruct — 리플렉션 B9j, PropertyBag — 그 배치
+// struct, B9n3b)인지다.
+bool IsContentValueKind(ValueKind kind) noexcept {
+    return kind == ValueKind::InstancedStruct || kind == ValueKind::PropertyBag;
+}
+
+// 단계가 내용 값으로 끝나 다음 단계가 지금 담긴 struct(묶음은 배치 struct)의 멤버인지다.
 bool IsInstancedStep(const FieldSchema& field, PathSelector selector) noexcept {
     switch (selector) {
     case PathSelector::Index:
-        return ValueKindTakesIndex(field.value.kind) &&
-               field.element.kind == ValueKind::InstancedStruct;
+        return ValueKindTakesIndex(field.value.kind) && IsContentValueKind(field.element.kind);
     case PathSelector::Key:
-        return field.value.kind == ValueKind::Map &&
-               field.element.kind == ValueKind::InstancedStruct;
+        return field.value.kind == ValueKind::Map && IsContentValueKind(field.element.kind);
     case PathSelector::None:
-        return field.value.kind == ValueKind::InstancedStruct;
+        return IsContentValueKind(field.value.kind);
     }
 
     return false;
