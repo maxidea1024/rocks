@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -114,7 +115,12 @@ struct ScriptEnumRecord {
 struct ScriptStructRecord {
     explicit ScriptStructRecord(Allocator& allocator) noexcept
         : toolName(allocator), leases(allocator), inners(allocator), boxes(allocator),
-          layout(allocator), fields(allocator) {
+          layout(allocator), fields(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          fieldEditors(allocator), editorOrder(allocator)
+#endif
+    {
     }
 
     TypeId id{};
@@ -131,6 +137,13 @@ struct ScriptStructRecord {
     Array<UniquePtr<ScriptFieldRecord>> boxes;
     ErasedStructLayout layout;
     Array<FieldSchema> fields;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 블록(35장 32.109절 f3b2-D1): fields의 editor가 가리킨다 — 멤버 수만큼 미리 잡아 주소가
+    // 바뀌지 않는다. editorOrder는 typeEditor.fieldOrder의 저장소다.
+    Array<FieldEditorMeta> fieldEditors;
+    Array<Guid> editorOrder;
+    TypeEditorMeta typeEditor{};
+#endif
     // host 배치 번호다(AddStructLayout — 옛 revision 기록을 놓을 때 그 배치만 은퇴시킨다, 28장
     // 32.15절 b4b-D5).
     usize hostLayout = ScriptHost::NoStructLayout;
@@ -184,7 +197,12 @@ struct ScriptClassRecord {
     explicit ScriptClassRecord(Allocator& allocator) noexcept
         : name(allocator), toolName(allocator), fields(allocator), fieldOps(allocator),
           scriptFields(allocator), owned(allocator), subobjects(allocator), subobjectOps(allocator),
-          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator) {
+          events(allocator), chainEvents(allocator), eventOps(allocator), initial(allocator)
+#if ROCKS_WITH_EDITOR_DATA
+          ,
+          fieldEditors(allocator), editorOrder(allocator)
+#endif
+    {
     }
 
     ScriptRuntime* runtime = nullptr;
@@ -233,6 +251,13 @@ struct ScriptClassRecord {
     Array<const ScriptEventRecord*> chainEvents;
     Array<RuntimeEventOps> eventOps;
     sparks::VmInitialValues initial;
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집 블록(35장 32.109절 f3b2-D1·D3): 자기 `@edit` 값 필드의 블록(fields의 editor가 가리킨다 —
+    // 자기 필드 수만큼 미리 잡는다), 그 선언 순서 ID(typeEditor.fieldOrder), 타입 블록이다.
+    Array<FieldEditorMeta> fieldEditors;
+    Array<Guid> editorOrder;
+    TypeEditorMeta typeEditor{};
+#endif
 };
 
 // 클래스 등록·instance hook·객체 밖 함수표의 구현이다(ScriptRuntime의 friend — ScriptClasses.cpp).
@@ -494,9 +519,28 @@ struct ScriptValueRevision {
 };
 
 // 모듈이 선언한 Sparks enum·struct 하나의 선언 서명(TypeId·종류·기본값 본문 hash·멤버 — 이름·
-// bank·slot·위치·타입 표기·ID·대상)을 out 끝에 더한다(32.13절 b4-D3 — ScriptReload.cpp).
+// bank·slot·위치·타입 표기·ID·대상·attribute bit·`@edit` 범위 항목)을 out 끝에 더한다(32.13절
+// b4-D3·35장 32.109절 f3b2-D4 — ScriptReload.cpp).
 Result<void> AppendDeclaredTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
                                          const sparks::BytecodeType& type) noexcept;
+
+// module의 `@edit` 범위 표에서 (owner, field 번호) 항목을 찾는다(35장 32.107절 f3b-D1 — 정렬된
+// 표의 이분 탐색). 범위 없는 필드면 null이다(ScriptEditorBlocks.cpp).
+const sparks::BytecodeEditRange* FindScriptEditRange(const sparks::BytecodeModule& module,
+                                                     sparks::BytecodeEditOwner owner,
+                                                     uint32 field) noexcept;
+
+#if ROCKS_WITH_EDITOR_DATA
+// `@edit` 값 필드 하나의 편집 블록을 out에 채운다(35장 32.109절 f3b2-D2): Edit·Any·"Default"와
+// 범위(kind는 필드 값 종류 — 정수는 Int·UInt, 실수는 Float, Float32는 float로 반올림). 범위가 값
+// 종류와 맞지 않으면 false다(verifier가 지키는 계약의 위반 — 부르는 쪽이 원인과 InvalidArgument).
+bool MakeScriptFieldEditor(const sparks::BytecodeModule& module, sparks::BytecodeEditOwner owner,
+                           uint32 field, ValueKind kind, FieldEditorMeta& out) noexcept;
+#endif
+
+// 두 필드 편집 블록이 같은지다(35장 32.109절 f3b2-D4 — 같은 포인터, 둘 다 null, 또는 Sparks가
+// 채우는 칸 exposure·scope·flags·category·help·min·max가 같다).
+bool SameScriptFieldEditor(const FieldEditorMeta* left, const FieldEditorMeta* right) noexcept;
 
 // runtime.valueRevision_이 가리키는 동안 linked 모듈의 바뀐·새 Sparks enum·struct를 revision 모드로
 // 등록해 그 준비 목록에 더한다(32.15절 b4b-D3). 실패: 등록 거부·기본값 실패(reason), 지금 기록이

@@ -42,10 +42,10 @@
 | 모드 | 등록·전환·Shift+숫자, 누르기 흐름(카메라 조작 중 무시·Ctrl 규칙 3값·잠긴 layer 이유 글), `,`·`.`, 단축키 |
 | 도구 | 도구마다 정상·Invert·경계(붓이 지형 밖으로 걸침)·선택 영역 mask·음수 mask, Sculpt를 멈춘 채 누르고 있으면 계속 쌓인다, Paint는 멈추면 적용하지 않는다(기본), Sculpt·Paint 붓 크기가 따로다 |
 | 붓 | 감쇠 4식 표 값, Alpha·Pattern(텍스처 channel·회전), Component |
-| undo | 누르기 하나 = Transaction 하나, undo·redo 뒤 편집 원천 byte와 병합 결과 일치(배치 필드는 다시 쓰지 않음), `TerrainRectChangeStep`의 `BoxCount`·`SnapshotBytes`, 열린 Transaction 없이 쓰기·획 중 Transaction이 바뀐 쓰기 거부(`NotFound`), 없는 component 기록은 건너뛰고 Warning, edit layer 조작(5.5절 표) 전부와 layer 항목 기록, layer 속성 undo 뒤 병합 결과 일치(`AfterUndo` 예약), 예산을 넘는 조작의 Warning, 삭제 → undo 뒤 편집 원천 byte 일치(TN2d4 — hook은 TN2f), commandlet 경로는 기록하지 않는다 |
+| undo | 누르기 하나 = Transaction 하나, undo·redo 뒤 편집 원천 byte와 병합 결과 일치(배치 필드는 다시 쓰지 않음), `TerrainRectChangeStep`의 `BoxCount`·`SnapshotBytes`, 열린 Transaction 없이 쓰기·획 중 Transaction이 바뀐 쓰기 거부(`NotFound`), 없는 component 기록은 건너뛰고 Warning, edit layer 조작(5.5절 표 — TN2d2a·TN2d2b) 전부와 layer 항목 기록(멱등 되돌림), layer 속성 undo 뒤 병합 결과 일치(`AfterUndo` 예약), 예산을 넘는 조작의 Warning, 삭제 → undo 뒤 편집 원천 byte 일치(TN2d4 — hook은 TN2f), commandlet 경로는 기록하지 않는다 |
 | 가져오기 | PNG 16·8 bit(`RasterCodec`), r16·r8·raw(+json), 타일 `<x>`·`<y>` 이름, alphamap Additive·Layered, 새 지형 크기 후보, 기존 지형 변환 Original·Expand·Resample·Subregion, 손상 파일 |
 | 내보내기 | 왕복 byte 일치(가져오기 → 내보내기), `exportEditLayer` 참·거짓, 한 파일·타일, `flipYAxis` |
-| 화면 | 셸 self-test: 실제 UI 경로로 새 지형 → Sculpt 한 번 → Undo → 저장·다시 열기 같음(1.1절 1–4). edit layer 메뉴 항목이 UE와 같다. snapshot은 push 전 직접 본다 |
+| 화면 | 셸 self-test: 실제 UI 경로로 새 지형 → Sculpt 한 번 → Undo → 저장·다시 열기 같음(1.1절 1–4). edit layer 메뉴 항목이 UE와 같다(5.5절 TN2d2 세부 "메뉴(TN6) 목록"). snapshot은 push 전 직접 본다 |
 | commandlet | `terrain-import`·`terrain-export`의 종료 코드 0·1·2 |
 
 ### 12.3 UE 식 대조

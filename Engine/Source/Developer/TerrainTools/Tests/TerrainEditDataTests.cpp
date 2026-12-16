@@ -71,6 +71,13 @@ public:
         return Result<void>::Success();
     }
 
+    // TerrainEditData는 layer 항목을 바꾸지 않는다(부르면 시험 실패).
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        (void)entry;
+        ++layerEntries;
+        return Result<void>::Success();
+    }
+
     struct Saved {
         TerrainChangeRecord record;
         usize valueCount = 0;
@@ -79,6 +86,7 @@ public:
 
     Saved records[MaxRecords];
     int32 count = 0;
+    int32 layerEntries = 0;
     int32 failAt = -1;
 };
 

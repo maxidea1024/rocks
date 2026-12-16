@@ -169,6 +169,19 @@ void ApplyCollisionPreSimulationTransforms(ClothSolverCloth& cloth,
 // deltaTime은 substep delta다.
 void UpdateCollisionKinematics(ClothSolverCloth& cloth, float alpha, float deltaTime) noexcept;
 
+// 11.4.2절: 형상 생성 인자에서 거리 식이 읽는 float 저장 값을 채운다.
+void StoreClothCollisionShape(ClothCollisionShape& shape) noexcept;
+
+// 11.4.3절: 형상 공간 점 point의 거리와 법선이다(UE PhiWithNormal).
+double ClothCollisionPhi(const ClothCollisionShape& shape, const Vec3d& point,
+                         Vec3d& normal) noexcept;
+
+// 11.4.4절: 천 하나의 활성 LOD 입자에 그 천의 충돌 형상을 차례로 건다(반복 한 번 몫). dt는
+// substep delta, thickness는 collisionThickness × meshScale, friction은 마찰 계수다.
+void ApplyClothCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                          const ClothSolverLod& lod, float dt, float thickness,
+                          float friction) noexcept;
+
 // 11.3.7절: UE FQuat4f::Slerp(Slerp_NotNormalized 뒤 GetNormalized)다.
 Quat ClothCollisionSlerp(const Quat& from, const Quat& to, float alpha) noexcept;
 
