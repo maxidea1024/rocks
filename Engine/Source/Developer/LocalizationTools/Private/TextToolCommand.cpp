@@ -1,5 +1,7 @@
 #include "TextToolCommand.h"
 
+#include "StableIdTypes.h"
+
 #include <Core/Algorithms.h>
 #include <Core/AtomicFileWrite.h>
 #include <Core/FileError.h>
@@ -22,6 +24,9 @@ constexpr StringView ToolProjectOption = "--project=";
 // 모듈 폴더 표시(`<폴더>.Build.cs`)와 플러그인 기술자 확장자다(7.3절 "루트와 모듈 찾기").
 constexpr StringView ToolBuildRulesSuffix = ".Build.cs";
 constexpr StringView ToolPluginExtension = ".rocksplugin";
+
+// 모듈 폴더의 안정 ID 등록 파일 이름 끝이다(`<폴더>.rocksids.json` — 7.3절 "LZ5a2d2a 구현 규칙").
+constexpr StringView ToolStableIdsSuffix = ".rocksids.json";
 
 // 읽는 소스 확장자다(대소문자 구분).
 constexpr StringView ToolSourceExtensions[] = {".h", ".cpp", ".inl", ".mm"};
@@ -135,8 +140,8 @@ TextToolCommand::TextToolCommand(StringView name, StringView usage, CommandletOu
                                  platform::FileSystem& files) noexcept
     : allocator_(TextAllocator()), files_(files), output_(output), name_(name), usage_(usage),
       repository_(allocator_), project_(allocator_), failedPath_(allocator_), roots_(allocator_),
-      pluginNames_(allocator_), invariants_(allocator_), shownDiagnostics_(allocator_),
-      bytes_(allocator_) {
+      metadataModules_(allocator_), pluginNames_(allocator_), invariants_(allocator_),
+      shownDiagnostics_(allocator_), bytes_(allocator_) {
 }
 
 Result<int32> TextToolCommand::Failed(ErrorCode error) noexcept {
@@ -343,6 +348,11 @@ Result<void> TextToolCommand::AddRoot(StringView localization, StringView plugin
         return pushed;
     }
 
+    if (auto pushed = metadataModules_.TryPushBack(Array<MetadataGatherModule>(allocator_));
+        !pushed) {
+        return pushed;
+    }
+
     return roots_.TryPushBack(Move(root));
 }
 
@@ -506,6 +516,25 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
         if (auto pushed = root.domains.TryPushBack(Move(added)); !pushed) {
             return pushed;
         }
+
+        for (const String& file : files) {
+            const StringView fileName = ToolLastName(file.View());
+            if (!collectMetadata_ ||
+                fileName.ByteCount() != name.ByteCount() + ToolStableIdsSuffix.ByteCount() ||
+                !fileName.StartsWith(name, StringComparison::CaseSensitive) ||
+                !fileName.EndsWith(ToolStableIdsSuffix, StringComparison::CaseSensitive)) {
+                continue;
+            }
+
+            String path(allocator_);
+            if (auto joined = JoinPath(relative, fileName, path); !joined) {
+                return joined;
+            }
+
+            if (auto read = ReadIdsFile(file.View(), path.View(), name); !read) {
+                return read;
+            }
+        }
     }
 
     if (domain != IndexNone) {
@@ -547,6 +576,56 @@ Result<void> TextToolCommand::Walk(StringView relative, bool programs, usize dom
     }
 
     return Result<void>::Success();
+}
+
+// 모듈 module의 귀속 파일 하나를 읽어 지금 루트의 메타데이터 모듈 목록에 더하고 꼴 오류를 알린다.
+// shown은 출력할 경로(모은 문구의 `file`)다.
+Result<void> TextToolCommand::ReadIdsFile(StringView path, StringView shown,
+                                          StringView module) noexcept {
+    bool existed = false;
+    if (auto read = ReadWholeFile(files_, path, ToolMaxSourceBytes, bytes_, existed); !read) {
+        if (read.Error() != ErrorCode::CapacityExceeded) {
+            return FailedAt(path, read.Error());
+        }
+
+        ++metadataErrors_;
+        return Print(CommandletStream::Error,
+                     "{}: error: the stable id file is larger than {} bytes and is not read\n",
+                     shown, ToolMaxSourceBytes);
+    }
+
+    // 목록과 읽기 사이에 지워졌으면 귀속 파일이 없는 모듈이다(리플렉션 타입이 없다).
+    if (!existed) {
+        return Result<void>::Success();
+    }
+
+    MetadataGatherModule added;
+    if (auto assigned = added.name.TryAssign(module); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = added.idsFile.TryAssign(shown); !assigned) {
+        return assigned;
+    }
+
+    Array<StableIdFileError> errors(allocator_);
+    if (auto read = ReadStableIdTypes(
+            StringView(reinterpret_cast<const char*>(bytes_.Data()), bytes_.Size()), added.types,
+            errors);
+        !read) {
+        return read;
+    }
+
+    for (const StableIdFileError& error : errors) {
+        ++metadataErrors_;
+        if (auto printed = Print(CommandletStream::Error, "{}:{}:{}: error: {}\n", shown,
+                                 error.line, error.column, error.message.View());
+            !printed) {
+            return printed;
+        }
+    }
+
+    return metadataModules_[metadataModules_.Size() - 1].TryPushBack(Move(added));
 }
 
 // 소스 파일 하나를 읽어 Loc 문구를 domain에 더하고 lexer 오류를 알린다. shown은 출력할 경로다.

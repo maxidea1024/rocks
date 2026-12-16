@@ -104,7 +104,8 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a2c1 | 검사용 읽기의 `Meta`(7.7절 "LZ5a2c1 구현 규칙"): `InspectCultureFiles`가 Meta를 읽고 원문·항목에 `metadata`·`context`, `text-check`(글자 그대로 검사, `Meta/Waivers.json5`, `--strict` 출시 문은 코드 문구만, Meta 개수 줄)·`text-status`(영역 `Meta.<모듈>`, 단어 수는 글자 그대로)·`text-accept`(`--key`가 메타데이터 키도 받음), `text-export`는 Meta를 아직 내보내지 않음(LZ5a2c2에서 바뀜) |
 | LZ5a2c2 | 내보내기·가져오기의 Meta 항목(7.7절 "LZ5a2c2 구현 규칙"): text-export가 메타데이터 원문도 내보냄(코드 문구 다음 모듈·키 순, 문맥 `context`는 PO `#.`·CSV `note`·XLIFF `<note from="developer">`, CSV `area`는 `Meta.<모듈>`, `--scope=code|metadata`), text-import가 메타데이터 키를 받음(글자 그대로 검사, 거부 파일은 범위별, 새 항목은 `<언어>/Meta/<모듈>.json5`) |
 | LZ5a2d1 | 리플렉션 등록부에서 모으기(7.3절 "LZ5a2d1 구현 규칙"): `GatherMetadataTexts`(모듈마다 귀속 타입의 표시 이름·도움말·범주 경로, 자기 필드만, 모든 필드·열거자, 문맥 `<한정 이름> DisplayName`), 등록부에 없는 타입은 problem |
-| LZ5a2d2 | 호스트와 명령 연결: `text-sync`가 모듈의 `<모듈>.rocksids.json` type 항목으로 귀속을 읽고, 모든 리플렉션 모듈을 가진 호스트가 `GatherMetadataTexts` 뒤 `Sync`로 부름(problem이 있으면 메타데이터 범위는 오류). 호스트는 이 단계에서 정한다(권장: 에디터 실행 파일의 명령 모드 — UE `UnrealEditor-Cmd -run=GatherText`, 프로젝트 모듈도 읽는다) |
+| LZ5a2d2a | 귀속 파일 읽기와 명령 연결(7.3절 "LZ5a2d2a 구현 규칙"): `text-sync` context(`TextSyncCommandContext` — 등록부)가 있으면 걷기에서 `<모듈>.rocksids.json`의 type 항목을 읽어 `GatherMetadataTexts` 뒤 `Sync`(귀속 파일 오류·problem은 진단 뒤 종료 1), 끝줄에 메타데이터 문구 수. context가 없으면(RocksCommandlet) 지금처럼 `Keep` |
+| LZ5a2d2b | 호스트: 모든 리플렉션 모듈과 프로젝트 모듈을 싣고 context를 주는 실행 파일(권장: Strata 명령 모드 — UE `UnrealEditor-Cmd -run=GatherText`, Strata가 리플렉션 모듈을 모두 싣게 한 뒤, Strata 세션과 맞춘다) |
 | LZ5a2d3 | 엔진 `en/Meta` 생성·커밋과 `--check` 시험 |
 | LZ5a3 | 메타데이터 표시 연결: PropertyGrid 항목의 이름·툴팁을 Text로, Inspector 이름·도움말·범주 행·enum 콤보, 배치 목록·설정 화면 절 이름, LP1·LP2 허용 목록의 해당 기준선 항목 정리, pseudo 언어 스냅샷 확인 |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
