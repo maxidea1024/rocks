@@ -353,10 +353,11 @@ public abstract class TestsModule : ModuleRules
             "ScriptAssets", "AssetTestFixtures", "ObjectSerialization", "InputActions"],
         // The level hook tests compile Sparks sources (test only, SR-D1), reuse the script runtime, script world and script program folder
         // test support, register the asset fixture, reflection fixture and LevelAsset types and read class cook keys
-        // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 EI6f3b2b).
+        // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 EI6f3b2b). The Sparks level end-to-end tests save, cook and load levels
+        // with world fixture actors and copy them into a Tryout world (Docs/Design/LevelPackage/03-SaveLoad.ko.md section 3.7 LP8b2).
         ["ScriptLevelHooks"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "ScriptGame", "SparksCompiler", "SparksTestHost",
             "ReflectionTestFixtures", "AssetTestFixtures", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "AssetNugget", "World",
-            "SparksVm"],
+            "SparksVm", "WorldTestFixtures"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
@@ -415,6 +416,7 @@ public abstract class TestsModule : ModuleRules
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],
         ["PrefabEditor"] = ["AssetRuntime"],
+        ["ScriptLevelHooks"] = ["AssetRuntime"],
         ["EngineAssets"] = ["AssetRuntime"],
         ["EngineAudio"] = ["AssetRuntime"],
         ["Gameplay"] = ["AssetRuntime"],
