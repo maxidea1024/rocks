@@ -8139,6 +8139,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         ? view.view.preExposure / cloudHistory->preExposure
                         : 1.0f;
                 reconstructInputs.clipToPrevClip = view.clipToPrevClip;
+                reconstructInputs.clipToTranslatedWorld = view.view.clipToTranslatedWorldNoJitter;
                 VolumetricCloudConstants cloudConstants = view.volumetricCloudConstants;
                 ApplyVolumetricCloudRenderTarget(cloudConstants, cloudTarget,
                                                  view.volumetricCloudSettings, reconstructInputs);
