@@ -18,6 +18,9 @@ namespace rocks::render {
 
 namespace {
 
+// 그림자 맵 검정 1×1 texel byte 수(RGBA16Float 넷)다.
+constexpr usize VolumetricCloudShadowBlackBytes = 8;
+
 TraceScopeName VolumetricCloudDepthPassName("Renderer.VolumetricCloudDepth");
 TraceScopeName VolumetricCloudComposePassName("Renderer.VolumetricCloudCompose");
 TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudReconstruct");
@@ -126,6 +129,27 @@ graphics::SamplerDesc VolumetricCloudSampler() noexcept {
     sampler.addressV = graphics::AddressMode::Clamp;
     sampler.addressW = graphics::AddressMode::Clamp;
     return sampler;
+}
+
+Result<GraphTexture> CreateVolumetricCloudShadowBlackTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = VolumetricCloudShadowFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "VolumetricCloudShadowBlack");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint8 black[VolumetricCloudShadowBlackBytes] = {};
+    if (auto uploaded = graph.UploadTexture(
+            texture.Value(), 0, Span<const uint8>(black, VolumetricCloudShadowBlackBytes));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
