@@ -114,6 +114,9 @@ LZ5도 하위 단계로 나눈다(2026-12-16). 메타데이터(LZ5a)는 현지�
 | LZ5a3c | 배치 목록·설정 화면 이름·도움말 Text(`PlacementItem`·`SettingsCatalogSection`·`SettingsSectionDesc`), 표시 이름 없던 엔진 설정 struct에 `DisplayName`, 배치 목록 검색 규칙(PA5가 만들 때) |
 | LZ5a3d | LP1·LP2 허용 목록의 해당 기준선 항목 정리, 레이아웃 범주 표시 이름(`EditCategory` displayName — Actor Transform `Loc`), pseudo 확인(시험 — 스냅샷은 셸 한 장) |
 | LZ5b1 | 이진 catalog(7.6절 `.textcat` "RTXC"): 쓰기·읽기(검사·한도), 원문 언어 catalog의 코드 문구 등록부, TextService가 쿠킹한 catalog를 읽음 |
+| LZ5b1a | 형식 판 1(머리·id·칸·번역 묶음, BLAKE3 내용 해시)과 `WriteCatalogBinary`·`CatalogSnapshot::FromBinary`(검사·한도, 결정적 쓰기) |
+| LZ5b1b | 코드 키 표(`HasCodeKeys`)와 원문 언어 catalog로 코드 문구 등록부 채우기(7.6절 "LZ5b1b 구현 규칙": 키 표 `WriteCatalogBinary` overload, 읽기 키 검사, `SetCodeTextRegistryFromCatalog`) |
+| LZ5b1c | TextService가 쿠킹한 catalog 폴더를 읽음(언어 사슬, 출시 빌드는 이진만, 감시 없음) |
 | LZ5b2 | 쿠킹: 대상 타깃 링크 폐포의 코드 문구·에셋 문구로 언어별 `.textcat`, 에디터 `<언어>.editor.textcat`, 쿠킹 결정성(쿠킹 세션과 맞춤) |
 | LZ5c1 | 인스펙터 Text 편집기(6.4절): 원문 편집(번역은 옆에 읽기 전용), 코드 문구 고르기·번역하지 않음, 확정 때 서식 검사와 무작위 id 발급, 같은 에셋 안 같은 id 원문 편집의 새 id |
 | LZ5c2 | 에셋 문구 재발급: 복제·Save As·다른 에셋 붙여 넣기(클립보드 출처 에셋 id), Prefab 덮어쓰기, 재발급하지 않는 경우 시험 |

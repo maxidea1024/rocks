@@ -329,6 +329,20 @@ UE `FLandscapeEditDataInterface::SetAlphaData`의 칠 동작을 따른다(TN8에
     - 조작 범위: `BeginOperation()`이 열린 Transaction id를 묶고(없으면 `NotFound`와 Error) `EndOperation()`이 푼다. 획 하나(도구 Transaction 하나)·`TerrainEditLayerOps` 조작 하나가 범위 하나다(`TerrainEditor`가 감싼다). 범위 밖 기록은 `InvalidArgument`와 Error, 열린 Transaction이 묶은 id와 다르거나 없으면 `NotFound`와 Error다(12.2절 "획 중 Transaction이 바뀐 쓰기 거부").
     - 단계 고르기: 기록마다 지금 단계(sink가 마지막으로 넣은 단계)가 같은 Transaction의 마지막 단계(`TransactionHistory::LastOpenStep()` — Strata `SelectionSet`의 선택 단계 합치기와 같은 방법)이고 그 기록의 기준 Actor가 이미 그 단계의 기준 Actor 중 하나면 붙인다. 아니면 `ReserveStructural` → 새 단계 → `RecordStructural`로 넣는다. 그래서 사이에 값 단계(목록 `EditObjects`·병합의 배치 쓰기)나 구조 단계(`NewSubobjectRecorded` 등)가 끼면 새 단계가 되어 Transaction 안 단계 순서가 조작 순서와 같고(5.5절 "기록 순서와 되돌리기"), 패키지 기록은 `RecordStructural`이 기록 때 한 번 `VisitPackageAnchors`로 하므로(`TransactionHistory.cpp:336–348`) 새 기준 Actor(다른 패키지의 `TerrainRegion`)는 늘 새 단계로 들어가 dirty·패키지 기록이 빠지지 않는다. 기록부의 스냅샷 byte 합은 단계에 그때그때 묻는 값이라(`Transaction.cpp:19–28`) 붙인 만큼 센다.
     - `CreateSubobject`는 `NewSubobjectRecorded`, `DestroySubobjects`는 `DestroySubobjectsRecorded`. `SnapshotBudgetBytes`는 기록부 예산 `maxSnapshotBytes`(TNR21 2). `SpawnActor`는 TN2d4d.
+  - **구현 규칙**(개정 60 — TN2d4a2 끝).
+    - 단계 하나는 기준 Actor 하나(`Owner()`)와 지형 GUID 하나를 쥔다. 기준이 다른 기록은 늘 새 단계로 가기 때문이다. 기록의 기준과 GUID는 sink가 component의 `GetOwner()`와 그 proxy의 `terrainGuid`로 읽는다. 읽기가 실패하면 그 오류와 Error다.
+    - 사라진 component와 적용 실패를 나눈다.
+      - component를 읽지 못하면(`World::With` 실패) Warning을 남기고 건너뛰며, 첫 오류로 `NotFound`를 돌려준다.
+      - 읽은 뒤 맞바꾸기나 항목 적용이 실패하면(없는 layer 항목의 `NotFound` 포함) Error를 남기고 거기서 멈춘다.
+      - 편집 원천이 없는 component는 `InvalidArgument`로, 적용 실패와 같이 다룬다.
+    - 구조 함수(`CreateSubobject`·`DestroySubobjects`)도 범위 검사를 한다. 범위 밖이면 `InvalidArgument`와 Error다. 넘어온 World가 sink의 World가 아니어도 `InvalidArgument`와 Error다.
+    - `SpawnActor`(새 지형 만들기)는 TN2d4d 전까지 Error와 `Unsupported`다. Actor를 만들지 않고 준비도 부르지 않는다(기록 없이 만들지 않는다).
+    - remap에서 기준 Actor가 끝났으면 `Destroyed`이고 아무것도 바꾸지 않는다(StructuralStep 계약 — 기록부가 구간 끝에 비운다).
+    - 기록 배열은 `TryEnsureCapacity`로 늘린다(긴 획의 기록 추가가 기하급수로 자란다).
+    - `CurrentStep()`은 이 범위에서 마지막으로 기록을 넣은 단계다. 확인용이다.
+    - `TerrainRectChangeStep::RecordComponent(index)`는 remap 확인용이다.
+    - 단계와 sink의 배열은 `TerrainAllocator()`를 쓴다.
+    - 시험은 EditorTests의 `TerrainEditor_`다. 공용 장면은 TerrainTools `OpsScene`에 `RegistryEditing`을 얹은 것이다.
 - **TN2d4c — 병합 처리기 `TerrainEditorMerge`**(편집 World마다 하나 — TNR21 3의 묶음 자리(Strata EW1 `EditorWorldServices`)로 셸이 만들고 푼다).
   - **관찰자 예약**(개정 57 — 지운 TN2d4b 대신). 처리기는 편집 World Registry의 편집 관찰자다. 편집 객체가 `TerrainEditLayer`(outer `Terrain`)면 병합 결과를 바꾸는 필드(보임·alpha·빼기 표지 — 이름·잠그기는 아니다, 5.5절 TN2d2와 같다)의 `OnAfterEdit`·`OnEditCancelled`(취소는 미리보기 값을 되돌렸다)와 모든 `OnUndoApplied`, `Terrain`이면 `editLayers` 필드 편집과 그 undo에서 주인 `terrainGuid`로 `RequestFullMerge(Heightmap | Weightmap)`를 건다(UE `PostEditChangeProperty`·`ULandscapeEditLayerBase::PostEditUndo`·`ALandscape::PostEditUndo` `Update_All`). outer는 `GetOuter`, 주인 GUID는 `Resolve<Terrain>`로 읽는다. Resolve가 Busy면 Warning을 남긴다(예약을 잃으면 화면이 낡는다). 관찰자가 편집 World에만 있어도 된다: commandlet·쿠커는 조작 함수의 직접 예약으로 덮는다. `Process()`가 그 World 지형 색인의 예약을 모두 처리한다(`TerrainWorldMerge::Process` — 칠 layer 섞기 값은 에디터 원천이 layer info 에셋을 불러 `TerrainLayerInfo::MakePaintLayerBlend`로, 2.7절 TN2d1 — 에셋 적재 모듈 의존은 이때 더한다). 병합은 배치(`weightmapLayerAllocations`) 말고도 `cachedLocalBox`·`mipToMipMaxDeltas`를 `EditObjects`로 쓴다(`TerrainWorldMerge.h:31–32`) — 아래 "다시 쓰지 않음"은 셋 모두다. 부르는 때(5.4절):
   - `TerrainEditor` 조작 범위 끝(`EndOperation` 뒤 — 그 Transaction 안).
