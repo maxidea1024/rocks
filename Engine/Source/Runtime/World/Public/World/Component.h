@@ -159,6 +159,15 @@ public:
     virtual void OnLateTick(const TickContext&) noexcept {
     }
 
+    // 보조 Tick 항목 function(0–3)이 실행될 때 부른다(Docs/Design/EngineRuntime 15.6절 ERD148 —
+    // UE 추가 FTickFunction의 ExecuteTick). 생성자에서 DeclareTickFunction으로 선언하고
+    // World::RegisterTickFunction으로 등록한 항목만 불린다. 건너뛰는 조건은 OnTick과 같다(Playing·
+    // 활성, 소유 Actor도).
+    virtual void OnTickFunction(uint8 function, const TickContext& context) noexcept {
+        static_cast<void>(function);
+        static_cast<void>(context);
+    }
+
     virtual void OnDisable() noexcept {
     }
 
@@ -269,6 +278,27 @@ protected:
         return tickSettings_;
     }
 
+    // 보조 Tick 항목 function(0–3)을 쓴다고 선언한다(15.6절 — UE bCanEverTick). 생성자에서
+    // 부른다(의존 선언의 판정이 이 값을 본다). 저장하지 않는 코드 값이다. 범위 밖 번호는 계약
+    // 위반이다.
+    //
+    // 사용 예(생성자에서):
+    //   DeclareTickFunction(ClothStartTickFunction);
+    void DeclareTickFunction(uint8 function) noexcept;
+
+    // 보조 항목을 등록할 자리다(15.6절 — UE RegisterComponentTickFunctions(true) 재정의). 시작
+    // 처리가 주 Tick을 등록한 직후 한 번 부른다(Component와 소유 Actor가 Playing). 여기서
+    // World::RegisterTickFunction을 부르면 그 프레임의 PrePhysics부터 돈다.
+    virtual void OnRegisterTickFunctions() noexcept {
+    }
+
+    // SetTickEnabled가 주 Tick 켜짐을 바꾼 뒤 부른다(15.6절 — UE SetComponentTickEnabled 재정의
+    // 자리, World 밖 포함, 같은 값이면 부르지 않는다). 보조 항목은 주 Tick 켜짐을 따르지 않으므로
+    // 함께 끄려면 여기서 해제한다.
+    virtual void OnTickEnabledChanged(bool enabled) noexcept {
+        static_cast<void>(enabled);
+    }
+
     // 미룬 편집 효과(Docs/Design/WorldEditing.ko.md 3.1절 3항)다. DeferEditEffect는 setter Apply가
     // 부른다: World에 붙은 객체이고 비트가 꺼져 있으면 켜고 World 대기열에 넣는다(같은 객체는 한
     // 번만). 실행 중 API는 setter 전에 HoldEditEffect로 비트를 켜 Apply가 대기열에 넣지 않게 하고,
@@ -357,6 +387,8 @@ private:
     // 단독 파괴(DestroyComponent)의 정리 이유다(먼저 정한 것을 유지한다).
     ROCKS_NATIVE() EndPlayReason endReason_ = EndPlayReason::Destroyed;
     ROCKS_NATIVE() TickHandle ticks_[detail::TickHookCount];
+    // 선언한 보조 Tick 항목 비트다(DeclareTickFunction — 등록 handle은 World 레코드에 있다).
+    ROCKS_NATIVE() uint8 declaredTickFunctions_ = 0;
 };
 
 } // namespace rocks

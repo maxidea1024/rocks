@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 
+#include <Core/Assert.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -104,12 +105,25 @@ void Component::RequestDestroy() noexcept {
 }
 
 Result<void> Component::SetTickEnabled(bool enabled) noexcept {
+    const bool changed = tickEnabled_ != enabled;
     tickEnabled_ = enabled;
-    if (world_ == nullptr) {
-        return Result<void>::Success();
+    Result<void> applied = Result<void>::Success();
+    if (world_ != nullptr) {
+        applied = world_->SetComponentTickEnabled(Handle(), enabled);
     }
 
-    return world_->SetComponentTickEnabled(Handle(), enabled);
+    // 하위 클래스가 보조 Tick 항목을 함께 켜고 끄는 자리다(15.6절 — UE SetComponentTickEnabled
+    // 재정의).
+    if (changed) {
+        OnTickEnabledChanged(enabled);
+    }
+
+    return applied;
+}
+
+void Component::DeclareTickFunction(uint8 function) noexcept {
+    ROCKS_ASSERT(function < ComponentTickFunctionCount);
+    declaredTickFunctions_ = static_cast<uint8>(declaredTickFunctions_ | (1u << function));
 }
 
 // 태그(Docs/Design/EngineRuntime 31.4절).

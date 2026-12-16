@@ -19,15 +19,27 @@ namespace {
 // Tick 순환 경고에 싣는 대상 표시("타입#slot")의 최대 byte 수다. 넘치면 잘린다.
 constexpr usize MaxTickLabelBytes = 128;
 
-// 선언 색인의 키는 slot × 이 값 + hook이다(hook 세 종류를 담는 2비트).
-constexpr uint64 TickHooksPerObject = 4;
+// 선언 색인의 키는 slot × 이 값 + hook이다(주 hook 셋과 보조 항목 넷을 담는 3비트 — 15.6절).
+constexpr uint64 TickHooksPerObject = 8;
 
+// 주 hook이다(설정 변경·부착 간선이 도는 것 — 보조 항목은 자기 설정을 가진다).
 constexpr TickHook AllTickHooks[] = {TickHook::Update, TickHook::Fixed, TickHook::Late};
+
+// 선언을 지울 때 도는 모든 hook이다(보조 항목 포함).
+constexpr TickHook EveryTickHook[] = {TickHook::Update,    TickHook::Fixed,     TickHook::Late,
+                                      TickHook::Function0, TickHook::Function1, TickHook::Function2,
+                                      TickHook::Function3};
+
+// 보조 항목 hook의 번호다(IsTickFunctionHook인 hook만).
+uint8 TickFunctionIndex(TickHook hook) noexcept {
+    return static_cast<uint8>(static_cast<uint8>(hook) - static_cast<uint8>(TickHook::Function0));
+}
 
 uint8 HookIndex(TickHook hook) noexcept {
     return static_cast<uint8>(hook);
 }
 
+// 주 hook을 그 설정이 받는지다. 보조 항목 hook은 설정이 아니라 선언 비트로 본다(거짓).
 bool HookWantedBy(TickHook hook, const TickSettings& settings) noexcept {
     switch (hook) {
     case TickHook::Fixed:
@@ -35,10 +47,15 @@ bool HookWantedBy(TickHook hook, const TickSettings& settings) noexcept {
     case TickHook::Late:
         return settings.lateTick;
     case TickHook::Update:
+        return settings.tick;
+    case TickHook::Function0:
+    case TickHook::Function1:
+    case TickHook::Function2:
+    case TickHook::Function3:
         break;
     }
 
-    return settings.tick;
+    return false;
 }
 
 bool HasSource(uint8 sources, TickEdgeSource source) noexcept {
@@ -108,16 +125,48 @@ bool World::IsTickPointAlive(const TickPoint& point) const noexcept {
 
 TickHandle World::RegisteredTick(const TickPoint& point) const noexcept {
     const uint8 hook = HookIndex(point.hook);
+    const bool function = IsTickFunctionHook(point.hook);
+    if (hook > static_cast<uint8>(TickHook::Function3)) {
+        return {};
+    }
+
     if (const ActorRecord* record = FindActorRecord(point.object); record != nullptr) {
-        return record->ticks[hook];
+        // Actor에는 보조 항목이 없다(15.6절).
+        return function ? TickHandle{} : record->ticks[hook];
     }
 
     const ComponentRecord* entry = componentRecords_.Find(point.object.slot);
     if (entry != nullptr && entry->component == point.object) {
-        return entry->ticks[hook];
+        return function ? entry->functions[TickFunctionIndex(point.hook)] : entry->ticks[hook];
     }
 
     return {};
+}
+
+Result<bool> World::IsTickPointDeclared(const TickPoint& point) noexcept {
+    if (!IsTickFunctionHook(point.hook)) {
+        auto settings = ReadTickSettings(point.object);
+        if (!settings) {
+            return Result<bool>::Failure(settings.Error());
+        }
+
+        return Result<bool>::Success(HookWantedBy(point.hook, settings.Value()));
+    }
+
+    // 보조 항목은 Component의 선언 비트다. Actor에는 보조 항목이 없다.
+    if (FindActorRecord(point.object) != nullptr) {
+        return Result<bool>::Success(false);
+    }
+
+    const ComponentRecord* entry = componentRecords_.Find(point.object.slot);
+    if (entry == nullptr || entry->component != point.object) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const uint8 bit = static_cast<uint8>(1u << TickFunctionIndex(point.hook));
+    return With<Component>(point.object, [bit](Component& component) noexcept {
+        return (component.declaredTickFunctions_ & bit) != 0;
+    });
 }
 
 bool World::IsTickTargetDestroying(ObjectHandle object) noexcept {
@@ -305,15 +354,15 @@ Result<void> World::AddTickPrerequisite(TickPoint dependent, TickPoint prerequis
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto afterSettings = ReadTickSettings(dependent.object);
-    auto beforeSettings = ReadTickSettings(prerequisite.object);
-    if (!afterSettings || !beforeSettings) {
-        return Result<void>::Failure(!afterSettings ? afterSettings.Error()
-                                                    : beforeSettings.Error());
+    // 판정은 선언 시점의 설정·선언 비트다(15.3절 — 받지 않는 hook은 InvalidArgument).
+    auto afterDeclared = IsTickPointDeclared(dependent);
+    auto beforeDeclared = IsTickPointDeclared(prerequisite);
+    if (!afterDeclared || !beforeDeclared) {
+        return Result<void>::Failure(!afterDeclared ? afterDeclared.Error()
+                                                    : beforeDeclared.Error());
     }
 
-    if (!HookWantedBy(dependent.hook, afterSettings.Value()) ||
-        !HookWantedBy(prerequisite.hook, beforeSettings.Value())) {
+    if (!afterDeclared.Value() || !beforeDeclared.Value()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -448,22 +497,25 @@ Result<void> World::RemoveTickPrerequisite(TickPoint dependent, TickPoint prereq
     return Result<void>::Failure(ErrorCode::NotFound);
 }
 
-void World::ApplyTickDeclarations(ObjectHandle object, uint8 hook,
-                                  const TickHandle (&handles)[detail::TickHookCount]) noexcept {
-    const TickPoint self{object, static_cast<TickHook>(hook)};
+void World::ApplyTickDeclarations(const TickPoint& self, TickHandle handle,
+                                  const TickHandle* primary) noexcept {
     TickDeclarations* node = tickDeclarations_.Find(TickPointKey(self));
     if (node == nullptr || !(node->self == self)) {
         return;
     }
 
-    // 같은 객체의 다른 hook은 아직 레코드 사본에 기록되지 않았을 수 있다(Component는 모든 hook을
-    // 등록한 뒤 사본을 맞춘다). 등록 중인 배열에서 찾는다.
+    // 같은 객체의 다른 주 hook은 아직 레코드 사본에 기록되지 않았을 수 있다(Component는 모든 hook을
+    // 등록한 뒤 사본을 맞춘다). 등록 중인 배열에서 찾는다. 보조 항목은 늘 레코드에 있다.
     auto lookup = [&](const TickPoint& point) noexcept {
-        return point.object == object ? handles[HookIndex(point.hook)] : RegisteredTick(point);
+        if (primary != nullptr && point.object == self.object &&
+            HookIndex(point.hook) < detail::TickHookCount) {
+            return primary[HookIndex(point.hook)];
+        }
+
+        return RegisteredTick(point);
     };
 
     PruneTickDeclarations(*node);
-    const TickHandle handle = handles[hook];
     // 실패(할당)는 순서 보장만 잃는다. 같은 의존을 다시 선언하면 다시 건다(AddTickPrerequisite).
     for (const TickDependency& dependency : node->prerequisites) {
         const TickHandle before = lookup(dependency.point);
@@ -483,7 +535,7 @@ void World::ApplyTickDeclarations(ObjectHandle object, uint8 hook,
 }
 
 void World::ForgetTickDeclarations(ObjectHandle object) noexcept {
-    for (TickHook hook : AllTickHooks) {
+    for (TickHook hook : EveryTickHook) {
         const TickPoint point{object, hook};
         TickDeclarations* node = tickDeclarations_.Find(TickPointKey(point));
         if (node == nullptr || !(node->self == point)) {
@@ -717,6 +769,14 @@ const char* TickHookName(uint8 hook) noexcept {
         return "OnFixedTick";
     case TickHook::Late:
         return "OnLateTick";
+    case TickHook::Function0:
+        return "OnTickFunction0";
+    case TickHook::Function1:
+        return "OnTickFunction1";
+    case TickHook::Function2:
+        return "OnTickFunction2";
+    case TickHook::Function3:
+        return "OnTickFunction3";
     }
 
     return "?";

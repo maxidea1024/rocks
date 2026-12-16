@@ -1,6 +1,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogContext.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
 #include <World/Actor.generated.h>
@@ -65,7 +66,7 @@ void World::RegisterTicks(ObjectHandle object, uint8 kind, const TickSettings& s
         if (registered) {
             handles[hook] = registered.Value();
             // 시작 전에 선언했거나 상대가 먼저 등록하며 남긴 의존을 건다(15.3절 ERD5).
-            ApplyTickDeclarations(object, hook, handles);
+            ApplyTickDeclarations({object, static_cast<TickHook>(hook)}, handles[hook], handles);
         }
     }
 }
@@ -145,6 +146,16 @@ void World::RefreshTicks(ObjectHandle object) noexcept {
     });
     if (!stored) {
         UnregisterTicks(handles);
+        return;
+    }
+
+    // Component 색인의 사본도 맞춘다. 다시 등록한 주 hook handle을 보조 항목 의존(RegisteredTick)과
+    // 우회 파괴 정리가 읽는다(15.6절).
+    ComponentRecord* entry = componentRecords_.Find(object.slot);
+    if (entry != nullptr && entry->component == object) {
+        for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
+            entry->ticks[hook] = handles[hook];
+        }
     }
 }
 
@@ -229,10 +240,156 @@ void World::RegisterComponentTicks(ObjectHandle component) noexcept {
     }
 
     // Component 색인의 사본도 맞춘다(우회 파괴된 Component의 등록을 정리 단계가 해제한다).
-    if (ComponentRecord* entry = componentRecords_.Find(component.slot);
-        entry != nullptr && entry->component == component) {
-        for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
-            entry->ticks[hook] = handles[hook];
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return;
+    }
+
+    for (uint32 hook = 0; hook < detail::TickHookCount; ++hook) {
+        entry->ticks[hook] = handles[hook];
+    }
+
+    // 보조 Tick 항목을 등록할 자리다(15.6절 — UE RegisterComponentTickFunctions(true)). 시작
+    // 처리의 두 길(StartComponent·소유 Actor 시작)이 모두 여기로 오므로 한 번만 부른다.
+    if (entry->tickFunctionsOffered) {
+        return;
+    }
+
+    entry->tickFunctionsOffered = true;
+    auto offered = With<Component>(
+        component, [](Component& value) noexcept { value.OnRegisterTickFunctions(); });
+    (void)offered;
+}
+
+// --- 보조 Tick 항목(15.6절 ERD148) ---
+
+Result<void> World::RegisterTickFunction(ObjectHandle component, uint8 function,
+                                         const TickFunctionSettings& settings) noexcept {
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    const ActorRecord* owner = FindActorRecord(entry->actor);
+    if (owner == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (entry->pendingDestroy || owner->state == ActorState::PendingDestroy ||
+        IsTickTargetDestroying(component)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    // 고정 스텝 보조 항목은 없다(UE에도 없다). 그 밖의 단계는 받는다.
+    const bool phaseValid = static_cast<uint32>(settings.phase) < TickPhaseCount &&
+                            settings.phase != TickPhase::Physics;
+    if (function >= ComponentTickFunctionCount || !phaseValid ||
+        !math::IsFinite(settings.intervalSeconds) || settings.intervalSeconds < 0.0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    bool declared = false;
+    bool playing = false;
+    bool active = false;
+    auto read = With<Component>(component, [&](Component& value) noexcept {
+        declared = (value.declaredTickFunctions_ & (1u << function)) != 0;
+        playing = value.state_ == ComponentState::Playing;
+        // 보조 항목은 Component 활성과 Start 보류만 따른다(주 Tick 켜짐과 따로 — 15.6절).
+        active = value.enabledApplied_ && !value.externalStartHeld_;
+    });
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    if (!declared) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    owner = FindActorRecord(entry->actor);
+    if (!playing || owner == nullptr || owner->state != ActorState::Playing) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    entry = componentRecords_.Find(component.slot);
+    if (ticks_.IsRegistered(entry->functions[function])) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    TickRegistration registration;
+    registration.target = {component, detail::TickKindComponent,
+                           static_cast<uint8>(detail::TickHookFunctionFirst + function)};
+    registration.phase = settings.phase;
+    registration.priority = settings.priority;
+    registration.intervalSeconds = settings.intervalSeconds;
+    registration.tickWhenPaused = settings.tickWhenPaused;
+    registration.enabled = active;
+    auto registered = ticks_.Register(registration);
+    if (!registered) {
+        return Result<void>::Failure(registered.Error());
+    }
+
+    entry->functions[function] = registered.Value();
+    // 시작 전에 선언했거나 상대가 먼저 등록하며 남긴 의존을 건다(ERD5와 같다).
+    ApplyTickDeclarations({component, TickFunctionHook(function)}, registered.Value(), nullptr);
+    return Result<void>::Success();
+}
+
+Result<void> World::UnregisterTickFunction(ObjectHandle component, uint8 function) noexcept {
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (function >= ComponentTickFunctionCount) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    TickHandle& handle = entry->functions[function];
+    if (!ticks_.IsRegistered(handle)) {
+        handle = {};
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto removed = ticks_.Unregister(handle);
+    handle = {};
+    return removed;
+}
+
+bool World::IsTickFunctionRegistered(ObjectHandle component, uint8 function) const noexcept {
+    const ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component ||
+        function >= ComponentTickFunctionCount) {
+        return false;
+    }
+
+    return ticks_.IsRegistered(entry->functions[function]);
+}
+
+void World::UnregisterTickFunctions(ObjectHandle component) noexcept {
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return;
+    }
+
+    for (TickHandle& handle : entry->functions) {
+        if (!handle.IsNull()) {
+            auto removed = ticks_.Unregister(handle);
+            (void)removed;
+            handle = {};
+        }
+    }
+}
+
+void World::SyncTickFunctionsEnabled(ObjectHandle component, bool active) noexcept {
+    ComponentRecord* entry = componentRecords_.Find(component.slot);
+    if (entry == nullptr || entry->component != component) {
+        return;
+    }
+
+    for (TickHandle handle : entry->functions) {
+        if (ticks_.IsRegistered(handle)) {
+            auto changed = ticks_.SetEnabled(handle, active);
+            (void)changed;
         }
     }
 }
@@ -309,6 +466,13 @@ void World::ExecuteTick(const TickTarget& target, const TickContext& context) no
         if (component.state_ != ComponentState::Playing || !component.enabledApplied_ ||
             owner == nullptr || owner->state != ActorState::Playing || !owner->enabledApplied) {
             return false;
+        }
+
+        // 보조 Tick 항목이다(15.6절 — 스크립트 통로가 없다).
+        if (target.hook >= detail::TickHookFunctionFirst) {
+            component.OnTickFunction(
+                static_cast<uint8>(target.hook - detail::TickHookFunctionFirst), context);
+            return true;
         }
 
         // 외부 통로 Tick은 C++ hook 뒤, Borrow 밖이다(EI3b1a). pause 중에는 없다.
