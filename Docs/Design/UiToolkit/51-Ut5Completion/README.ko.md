@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 30(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29).
+- 상태: 개정 32(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼다(개정 32).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -137,6 +137,15 @@
   - 개정 28(6a32846d6 리뷰 반영): 패드 상태 맞춤을 경우별이 아닌 규칙 하나로 닫는다 — `GameInputFilter`는 패드 상태 사건마다 라우팅 결과와 상관없이 `GameViewportUi::NoteGamepadState`(개정 27의 `NoteUnroutedGamepad`를 대신함)를 부른다(라우팅 실패, 라우터 고르기 중 플레이어 제거도 맞춘다). 플레이어가 남아 있으면 그 사용자로 맞추므로 라우팅이 이미 맞춘 상태와 navigation 설정이 같아 아무것도 바꾸지 않는다(스틱 반복 시각을 건드리지 않는다). 플레이어가 없으면 focus 없는 별도 사용자와 기본 navigation 설정이다. 대상 플레이어나 layer가 없는 창 사건도 `NoteUnroutedWindowEvent`로 viewport·UI에 알린다(HUD를 뗀 동안 창 focus 잃음에 capture를 푼다). 거르기가 실패해 호스트가 프레임을 버리거나 HUD를 뗀 동안의 사건은 UI가 보지 못하지만 패드 기억을 지우지 않는다 — 다음 패드 상태가 마지막으로 본 상태와 비교되어 긴 폴링 간격과 같고, 지우면 쥔 단추가 새 누름이 되어 두 번 처리된다.
   - 개정 29(848331c2e 리뷰 반영): 창 사건도 패드와 같은 규칙이다 — `GameInputFilter`는 사건마다 라우팅 결과와 상관없이 `GameViewportUi::NoteWindowEvent(player, event)`(개정 28의 `NoteUnroutedWindowEvent`를 대신함)를 부른다. 라우팅 실패나 라우터 고르기 중 플레이어 제거로 viewport에 닿지 않은 PointerCaptureLost·MouseLeave·NonClientPressed도 capture·hover·팝업을 남기지 않는다. 플레이어가 남아 있으면 그 사용자로(MouseLeave의 hover 지우기는 사용자별), 없으면 focus 없는 별도 사용자로 알리고, 두 번 알려도 결과가 같다. 거르기가 실패해 호스트가 프레임을 버릴 때도 그 프레임의 창 사건만은 알린다(할당 없는 반복). 패드 기억은 개정 28대로 지우지 않는다(FocusLost는 호스트의 `SetWindowFocused`도 덮는다).
   - 개정 30(UG3 세부 설계 — 51.7절): UG3를 UG3a(아이콘 자료 — `InputIconSet` 에셋·`InputIconSettings`·패드 이름·지원 장치·`InputIconSubsystem`), UG3b(동작 표시 자료 — 바인딩 표시 값·동작 metadata·활성 동작 모으기·바뀜 알림·generic 아닌 동작 주입), UG3c(`ActionIconWidget`·`BoundActionButtonWidget`·`BoundActionBarWidget`·Sandbox HUD 표시줄)로 나눴다. 아이콘 brush는 `WidgetBrush`에 resource가 없어 전용 `InputIconBrush`로 두고, 동작 metadata는 InputActions `PlayerMappingSettings::metadata`(InstancedStruct)로 둔다(InputActions 알림). 패드 하드웨어 정체는 Input 요청으로 남긴다(51.4절).
+  - 개정 31(7fabd86ce 리뷰 nit 반영): 거르기 실패 경로는 아직 알리지 않은 창 사건만 알린다 — 2단계 다시 모으기 실패면 그 사건부터, 3단계 실패면 2단계가 모두 알렸으므로 건너뛴다(앞 사건을 다시 알리면 뒤 누름이 건 capture를 푼다). `NoteWindowEvent`의 null 플레이어는 첫 플레이어 layer의 사용자다(MouseLeave hover가 실제 포인터 사용자에게서 지워진다). layer가 없을 때만 focus 없는 별도 사용자다.
+  - 개정 32(UG3 설계 사전 리뷰 반영 — 51.7절 다시 씀):
+    - 배치·문맥: 위젯과 `InputIconSubsystem`은 UiWorld로 옮기고 자료 형식만 UiScreens에 둔다. 위젯은 `NearestOwningPlayer` → LocalPlayer → `PlayerScreenUi::Info()`(SharedPtr `PlayerScreenInfo` — Sync가 PC 빌림 안에서 찍는 장치·활성 동작·동작 표시 자료 snapshot)로 플레이어 문맥을 얻는다.
+    - 표시줄 거르기: UE `InputTypesExemptFromValidKeyCheck`(기본 키보드·마우스·Touch)를 따라 key 없음은 면제 아닌 장치에서만 거른다. 같은 동작 거르기는 표시줄이 플레이어마다 한다. "(Hold)"는 붙이지 않는다.
+    - 다시 만들기: 붙을 때 바로 만들고, 그 뒤 바뀜은 표시만 해 다음 frame(`StartFrameTimer`)에 한 번 만든다. capture 중이면 미룬다. 플레이어 추가·제거 알림을 더하고, 바뀜 지문에 PC·domain·뒤로 표시·mapping revision을 넣는다.
+    - 아이콘 자료: subsystem은 지연 시작(`InputAssets()`)이고 로드 실패는 Error로 pending에서 뺀다. 그림은 강한 참조로 자료와 함께 상주한다. SVG 그림 에셋이 없어 견본은 생성 시점 rasterize다.
+    - 장치 상태: `ScreenDeviceState` 계약 변경을 적었다(패드 이름만 바뀌어도 알림, 라우터는 실제 장치 바뀜만, 지원 밖 장치 Unsupported·기본 장치로 옮김, release 아닌 빌드는 Touch 지원).
+    - 동작 실행: 라우터 뒤로 key에 `Android_Back`을 더하고, 화면 뒤로 표시 이름 대체를 넣는다. 주입은 hook·PC 수명·값 형식을 정했다. 단추 클릭은 주입 없이 살아 있는 바인딩 콜백만 부른다. 단추 하위 Widget 이름·필수 여부를 정했다. entry 생성·pool은 `DynamicEntryBoxBaseWidget`으로 올린다.
+    - 그 밖: UE metadata 요약을 바로잡았다(interface 객체 — Rocks는 액션별 인라인 struct로 단순화). Sandbox 견본 화면과 기대 항목 수를 정했다. CVar 둘과 시험 목록을 더했다. InputActions API 넷은 엔진 런타임 세션에 요청하고 UG3b가 그 push를 기다린다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차
