@@ -188,6 +188,7 @@ Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& ou
     out.views.Clear();
     out.values.Clear();
     out.texts.Clear();
+    out.helps.Clear();
     for (usize enumeratorIndex = 0; enumeratorIndex < schema.values.Size(); ++enumeratorIndex) {
         const EnumeratorSchema& enumerator = schema.values[enumeratorIndex];
         if ((enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
@@ -204,6 +205,15 @@ Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& ou
         }
 
         if (auto pushed = out.texts.TryPushBack(Move(shown.Value())); !pushed) {
+            return pushed;
+        }
+
+        auto help = EnumeratorHelp(schema, enumeratorIndex);
+        if (!help) {
+            return Result<void>::Failure(help.Error());
+        }
+
+        if (auto pushed = out.helps.TryPushBack(Move(help.Value())); !pushed) {
             return pushed;
         }
     }

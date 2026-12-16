@@ -123,7 +123,8 @@ Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHan
             allocator, edit.Objects(), out.level, encoded.bytes.View(),
             WorldBodyTables{encoded.description.types.View(),
                             encoded.description.subobjects.View()},
-            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check, nullptr);
+            TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check, nullptr,
+            nullptr);
         !recoded) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data nodes could not be checked against the tryout "
@@ -339,7 +340,7 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
             WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
-            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr);
+            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr, nullptr);
         !recoded) {
         if (diagnostic != nullptr) {
             *diagnostic = report.code;

@@ -11,20 +11,22 @@ InspectorLayoutBuilder::InspectorLayoutBuilder(Allocator& allocator, const TypeL
 }
 
 Result<void> InspectorLayoutBuilder::EditCategory(StringView name,
-                                                  InspectorCategoryPriority priority) noexcept {
-    return Record(EditKind::Category, name, priority);
+                                                  InspectorCategoryPriority priority,
+                                                  Text displayName) noexcept {
+    return Record(EditKind::Category, name, priority, Move(displayName));
 }
 
 Result<void> InspectorLayoutBuilder::HideCategory(StringView name) noexcept {
-    return Record(EditKind::HiddenCategory, name, InspectorCategoryPriority::Default);
+    return Record(EditKind::HiddenCategory, name, InspectorCategoryPriority::Default, Text());
 }
 
 Result<void> InspectorLayoutBuilder::HideField(StringView toolName) noexcept {
-    return Record(EditKind::HiddenField, toolName, InspectorCategoryPriority::Default);
+    return Record(EditKind::HiddenField, toolName, InspectorCategoryPriority::Default, Text());
 }
 
 Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
-                                            InspectorCategoryPriority priority) noexcept {
+                                            InspectorCategoryPriority priority,
+                                            Text displayName) noexcept {
     if (name.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -33,7 +35,10 @@ Result<void> InspectorLayoutBuilder::Record(EditKind kind, StringView name,
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
-    Edit edit{.kind = kind, .priority = priority, .name = String(allocator_)};
+    Edit edit{.kind = kind,
+              .priority = priority,
+              .name = String(allocator_),
+              .displayName = Move(displayName)};
     if (auto named = edit.name.TryAssign(name); !named) {
         return named;
     }
@@ -51,6 +56,20 @@ InspectorCategoryPriority InspectorLayoutBuilder::PriorityOf(StringView category
     }
 
     return InspectorCategoryPriority::Default;
+}
+
+const Text* InspectorLayoutBuilder::CategoryDisplayNameOf(StringView category) const noexcept {
+    // 비지 않은 표시 이름의 마지막 기록이 이긴다(우선순위만 바꾼 파생 배치가 부모 이름을 지우지
+    // 않는다).
+    for (usize index = edits_.Size(); index > 0; --index) {
+        const Edit& edit = edits_[index - 1];
+        if (edit.kind == EditKind::Category && edit.name.View() == category &&
+            !edit.displayName.IsEmpty()) {
+            return &edit.displayName;
+        }
+    }
+
+    return nullptr;
 }
 
 bool InspectorLayoutBuilder::IsCategoryHidden(StringView category) const noexcept {

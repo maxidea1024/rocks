@@ -86,7 +86,7 @@ ROCKS_OBJECTRUNTIME_API Result<Text> FieldHelp(const TypeSchema& declaring,
 // 빈 Text다. 오류: Text::Metadata·할당 오류.
 //
 // 사용 예:
-//   auto title = TypeDisplayName(GeneratedType<PhysicsSettings>::Schema()); // "Physics Settings"
+//   auto title = TypeDisplayName(GeneratedType<PhysicsSettings>::Schema()); // "Physics"
 ROCKS_OBJECTRUNTIME_API Result<Text> TypeDisplayName(const TypeSchema& schema) noexcept;
 ROCKS_OBJECTRUNTIME_API Result<Text> TypeHelp(const TypeSchema& schema) noexcept;
 

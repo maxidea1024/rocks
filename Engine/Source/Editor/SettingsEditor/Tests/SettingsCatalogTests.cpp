@@ -7,12 +7,17 @@
 #include <EditorBackend/EditorBackend.module.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/MapsSettings.generated.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
+#include <Object/EditorDisplayText.h>
 #include <Object/TypeLease.h>
+#include <Platform/Fatal.h>
 
 // 설정 화면 절 목록 시험이다(Docs/Design/RocksStrata 31장 STD128·31.4 세부 1·31.5): 컨테이너
 // 규칙(branch Editor → Editor Preferences), 범주 기본(Editor → General, Game → Game, 기본 branch →
-// Engine, 플러그인 branch → 그 이름), 표시 이름(DisplayName → 섹션 낱말 나누기)·설명(Help), 순서
-// (컨테이너 → 범주 → 표시 이름), 덮어쓰기 등록부, 형식 등록부에 없는 struct, 노출 필드 없는
+// Engine, 플러그인 branch → 그 이름), 표시 이름·설명(타입 메타데이터 Text — TypeDisplayName·
+// TypeHelp, Docs/Design/Localization 6.2절 LZ5a3c), 순서(컨테이너 → 범주 → 표시 이름 원문),
+// 덮어쓰기 등록부(이름·설명 Text), 형식 등록부에 없는 struct(섹션 낱말 나눔 값), 노출 필드 없는
 // struct는 절이 없음(개정 20), 시작 레벨 설정 셋의 자리(38장 STD205).
 namespace settings_catalog_tests_file {
 
@@ -31,6 +36,28 @@ usize IndexOf(Span<const SettingsCatalogSection> sections, TypeId type) noexcept
     return IndexNone;
 }
 
+// text를 pseudo 문맥으로 풀면 pseudo 꼴(`[`로 시작)인지다(Docs/Design/Localization 6.2절 LZ5a3d —
+// 원문 그대로 보이는 자리 찾기). 풀지 못하면 거짓이다.
+bool SettingsShowsPseudo(const Text& text, const TextContextSnapshot& pseudo) noexcept {
+    auto shown = ResolveText(text, pseudo);
+    return shown.IsOk() && shown.Value().value.View().StartsWith("[");
+}
+
+// pseudo 언어 문맥이다(만들지 못하면 Fatal).
+TextContextSnapshot SettingsPseudoContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The pseudo test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The pseudo test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
 TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
     SettingsFixture fixture;
     SettingsSections overrides(fixture.allocator);
@@ -46,20 +73,36 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
     const SettingsCatalogSection& probe = sections[editor];
     CHECK(probe.container == SettingsContainer::EditorPreferences);
     CHECK(probe.category.View() == "General");
-    CHECK(probe.displayName.View() == "Probe Editor");
-    CHECK(probe.description.View() == "Probe editor preferences");
+    CHECK(probe.displayName.SourcePattern() == "Probe Editor");
+    CHECK(probe.description.SourcePattern() == "Probe editor preferences");
+    {
+        const TypeSchema& schema = GeneratedType<world_fixture::SettingsProbeEditor>::Schema();
+        auto name = TypeDisplayName(schema);
+        auto help = TypeHelp(schema);
+        REQUIRE(name.IsOk() && help.IsOk());
+        CHECK(probe.displayName.IsIdentical(name.Value()));
+        CHECK(probe.description.IsIdentical(help.Value()));
+    }
+
     CHECK(probe.branch == "Editor" && probe.section == "SettingsProbe");
     CHECK(probe.schema == &GeneratedType<world_fixture::SettingsProbeEditor>::Settings());
     CHECK(probe.available);
 
-    // DisplayName이 없으면 섹션 이름을 낱말로 나눈다. Game → Game, Render → Engine이다.
+    // DisplayName이 없으면 타입 이름의 기본 표시 이름이다(UE GetSectionText — 클래스 표시 이름).
+    // Game → Game, Render → Engine이다.
     CHECK(sections[rules].container == SettingsContainer::ProjectSettings);
     CHECK(sections[rules].category.View() == "Game");
-    CHECK(sections[rules].displayName.View() == "Probe Rules");
+    CHECK(sections[rules].displayName.SourcePattern() == "Settings Probe Rules");
+    {
+        auto name = TypeDisplayName(GeneratedType<world_fixture::SettingsProbeRules>::Schema());
+        REQUIRE(name.IsOk());
+        CHECK(sections[rules].displayName.IsIdentical(name.Value()));
+    }
+
     CHECK(sections[rules].description.IsEmpty());
     CHECK(sections[render].container == SettingsContainer::ProjectSettings);
     CHECK(sections[render].category.View() == "Engine");
-    CHECK(sections[render].displayName.View() == "Probe Render");
+    CHECK(sections[render].displayName.SourcePattern() == "Settings Probe Render");
 
     // 순서: Editor Preferences가 먼저, 같은 컨테이너는 범주 byte 순(Engine → Game).
     CHECK(editor < render);
@@ -70,6 +113,30 @@ TEST(SettingsCatalog_ContainersCategoriesAndOrder) {
 
     CHECK(catalog.Find(GeneratedType<world_fixture::SettingsProbeRules>::Id()) == &sections[rules]);
     CHECK(catalog.Find(TypeId{}) == nullptr);
+}
+
+// pseudo 문맥으로 형식 등록부에 있는 절의 이름·설명이 모두 pseudo 꼴이다(LZ5a3d). 기본 범주 글은
+// 화면의 Loc이다(SettingsView — 이 카탈로그 밖).
+TEST(SettingsCatalog_PseudoShowsEveryName) {
+    SettingsFixture fixture;
+    SettingsSections overrides(fixture.allocator);
+    SettingsCatalog catalog(fixture.allocator);
+    REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+    REQUIRE(!catalog.Sections().IsEmpty());
+    const TextContextSnapshot pseudo = SettingsPseudoContext();
+    usize checked = 0;
+    for (const SettingsCatalogSection& section : catalog.Sections()) {
+        if (!section.available) {
+            continue;
+        }
+
+        CHECK(SettingsShowsPseudo(section.displayName, pseudo));
+        CHECK(section.description.IsEmpty() || SettingsShowsPseudo(section.description, pseudo));
+        ++checked;
+    }
+
+    // 모든 절이 unavailable이라 아무것도 보지 않고 통과하는 일이 없다.
+    CHECK(checked > 0u);
 }
 
 TEST(SettingsCatalog_SkipsSectionsWithoutShownFields) {
@@ -110,10 +177,13 @@ TEST(SettingsCatalog_OverridesReplaceNamesUntilUnregistered) {
     CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
     const auto ownerless = overrides.Register({.type = rules}, "");
     CHECK(!ownerless && ownerless.Error() == ErrorCode::InvalidArgument);
+    const Text overrideName = Text::FromValue("Rules Override");
+    const Text overrideHelp = Text::FromValue("Custom rules");
+    REQUIRE(overrideName.IsValid() && overrideHelp.IsValid());
     REQUIRE(overrides.Register({.type = rules,
                                 .category = "Custom",
-                                .displayName = "Rules Override",
-                                .description = "Custom rules"},
+                                .displayName = overrideName.Clone(),
+                                .description = overrideHelp.Clone()},
                                "Probe"));
     const auto twice = overrides.Register({.type = rules, .category = "Other"}, "Other");
     CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
@@ -124,8 +194,8 @@ TEST(SettingsCatalog_OverridesReplaceNamesUntilUnregistered) {
     const SettingsCatalogSection* custom = catalog.Find(rules);
     REQUIRE(custom != nullptr);
     CHECK(custom->category.View() == "Custom");
-    CHECK(custom->displayName.View() == "Rules Override");
-    CHECK(custom->description.View() == "Custom rules");
+    CHECK(custom->displayName.IsIdentical(overrideName));
+    CHECK(custom->description.IsIdentical(overrideHelp));
     CHECK(custom->container == SettingsContainer::ProjectSettings);
 
     // 비운 칸은 기본 규칙이다(범주만 덮어쓴 절은 표시 이름이 그대로다).
@@ -134,7 +204,7 @@ TEST(SettingsCatalog_OverridesReplaceNamesUntilUnregistered) {
     REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
     REQUIRE(catalog.Find(render) != nullptr);
     CHECK(catalog.Find(render)->category.View() == "Custom");
-    CHECK(catalog.Find(render)->displayName.View() == "Probe Render");
+    CHECK(catalog.Find(render)->displayName.SourcePattern() == "Settings Probe Render");
 
     // owner를 지우면 다음 카탈로그부터 기본 규칙이다.
     CHECK(overrides.UnregisterOwner("Probe") == 2);
@@ -142,7 +212,19 @@ TEST(SettingsCatalog_OverridesReplaceNamesUntilUnregistered) {
     REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
     REQUIRE(catalog.Find(rules) != nullptr);
     CHECK(catalog.Find(rules)->category.View() == "Game");
-    CHECK(catalog.Find(rules)->displayName.View() == "Probe Rules");
+    CHECK(catalog.Find(rules)->displayName.SourcePattern() == "Settings Probe Rules");
+
+    // 설명만 덮어쓰면 이름은 타입 표시 이름이다. 빈 Text 덮어쓰기는 기본 규칙이다.
+    const TypeId editor = GeneratedType<world_fixture::SettingsProbeEditor>::Id();
+    REQUIRE(overrides.Register({.type = rules, .description = overrideHelp.Clone()}, "Probe"));
+    REQUIRE(overrides.Register(
+        {.type = editor, .displayName = Text::FromValue(""), .description = Text()}, "Probe"));
+    REQUIRE(catalog.Build(*fixture.config, fixture.types, overrides));
+    REQUIRE(catalog.Find(rules) != nullptr && catalog.Find(editor) != nullptr);
+    CHECK(catalog.Find(rules)->description.IsIdentical(overrideHelp));
+    CHECK(catalog.Find(rules)->displayName.SourcePattern() == "Settings Probe Rules");
+    CHECK(catalog.Find(editor)->displayName.SourcePattern() == "Probe Editor");
+    CHECK(catalog.Find(editor)->description.SourcePattern() == "Probe editor preferences");
 }
 
 // 카탈로그 형식 등록부에 없는 설정 struct는 available이 거짓이고 섹션 이름으로 보인다(STD138).
@@ -156,7 +238,11 @@ TEST(SettingsCatalog_MissingTypeIsUnavailable) {
         catalog.Find(GeneratedType<world_fixture::SettingsProbeEditor>::Id());
     REQUIRE(probe != nullptr);
     CHECK(!probe->available);
-    CHECK(probe->displayName.View() == "Settings Probe");
+    CHECK(probe->displayName.SourcePattern() == "Settings Probe");
+    // 타입 메타데이터가 없으므로 값 Text다(번역되지 않는다 — 안내 글이 함께 뜨는 고장 상태).
+    const Text words = Text::FromValue("Settings Probe");
+    REQUIRE(words.IsValid());
+    CHECK(probe->displayName.IsIdentical(words));
     CHECK(probe->description.IsEmpty());
     CHECK(probe->category.View() == "General");
     CHECK(empty.Shutdown());
@@ -183,14 +269,14 @@ TEST(SettingsCatalog_StartupLevelSections) {
             catalog.Find(GeneratedType<LoadingSavingSettings>::Id());
         REQUIRE(loading != nullptr);
         CHECK(loading->container == SettingsContainer::EditorPreferences);
-        CHECK(loading->displayName.View() == "Loading & Saving");
+        CHECK(loading->displayName.SourcePattern() == "Loading & Saving");
         CHECK(loading->branch == "Editor" && loading->section == "LoadingSaving");
 
         const SettingsCatalogSection* maps = catalog.Find(GeneratedType<MapsSettings>::Id());
         REQUIRE(maps != nullptr);
         CHECK(maps->container == SettingsContainer::ProjectSettings);
         CHECK(maps->category.View() == "Engine");
-        CHECK(maps->displayName.View() == "Maps & Modes");
+        CHECK(maps->displayName.SourcePattern() == "Maps & Modes");
         CHECK(maps->branch == "Engine" && maps->section == "Maps");
 
         CHECK(catalog.Find(GeneratedType<EditorStartupSettings>::Id()) == nullptr);

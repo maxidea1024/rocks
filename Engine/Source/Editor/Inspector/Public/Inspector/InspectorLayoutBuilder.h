@@ -55,8 +55,9 @@ struct InspectorObjectSection {
 };
 
 // 배치 함수가 받는 작성기다(짓기 동안만 산다 — 함수 밖에 두지 않는다). 기준 타입·대상을 읽고 범주
-// 우선순위·숨김을 기록한다. 같은 범주에 우선순위를 여러 번 주면 마지막 것이다(파생 배치가 부모 뒤에
-// 불리므로 파생이 이긴다). 소유 스레드 전용이다.
+// 우선순위·숨김·표시 이름을 기록한다. 같은 범주에 우선순위를 여러 번 주면 마지막 것이고, 표시
+// 이름은 비지 않은 이름을 준 마지막 기록이다(파생 배치가 부모 뒤에 불리므로 파생이 이긴다). 실패한
+// 배치 함수의 기록은 모두 버린다. 소유 스레드 전용이다.
 //
 // 사용 예(배치 함수):
 //   Result<void> LayoutLamp(InspectorLayoutBuilder& layout) noexcept {
@@ -76,10 +77,18 @@ public:
     InspectorLayoutBuilder(const InspectorLayoutBuilder&) = delete;
     InspectorLayoutBuilder& operator=(const InspectorLayoutBuilder&) = delete;
 
-    // 맨 위 범주 name(범주 경로의 첫 이름 — "Behavior|Limits"면 "Behavior")의 우선순위를 정한다.
-    // 그 범주 행이 없으면 아무 일도 없다. 오류: 빈 이름 InvalidArgument, 기록 상한
-    // CapacityExceeded, 할당 실패.
-    Result<void> EditCategory(StringView name, InspectorCategoryPriority priority) noexcept;
+    // 맨 위 범주 name(범주 경로의 첫 이름 — "Behavior|Limits"면 "Behavior")의 우선순위를 정한다
+    // (UE IDetailLayoutBuilder::EditCategory). displayName이 비지 않으면 그 범주 행 이름이다(UE
+    // NewLocalizedDisplayName — 리플렉션 필드가 없는 레이아웃 범주는 CategoryText가 수집되지
+    // 않으므로 Loc을 준다, Docs/Design/Localization 6.2절 LZ5a3d). 비우면 범주 메타데이터 Text다.
+    // name은 식별자(범주 경로)다. 그 범주 행이 없으면 아무 일도 없다. 오류: 빈 이름
+    // InvalidArgument, 기록 상한 CapacityExceeded, 할당 실패.
+    //
+    // 사용 예:
+    //   layout.EditCategory("Transform", InspectorCategoryPriority::Transform,
+    //                       Loc("Inspector.Category.Transform", "Transform"));
+    Result<void> EditCategory(StringView name, InspectorCategoryPriority priority,
+                              Text displayName = Text()) noexcept;
     // 맨 위 범주 name을 숨긴다(그 아래 묶음·필드 모두). 오류는 EditCategory와 같다.
     Result<void> HideCategory(StringView name) noexcept;
     // 기준 타입의 최상위 필드 하나(도구 이름 — FlattenStruct 필드면 올린 멤버 모두)를 숨긴다. 없는
@@ -114,6 +123,9 @@ public:
 
     // 짓는 쪽 읽기다: 범주 우선순위(지정 없으면 Default), 숨긴 범주·필드인지.
     InspectorCategoryPriority PriorityOf(StringView category) const noexcept;
+    // 비지 않은 표시 이름을 준 마지막 EditCategory의 Text다(없으면 null). 다음 기록·Rollback까지
+    // 유효하다.
+    const Text* CategoryDisplayNameOf(StringView category) const noexcept;
     bool IsCategoryHidden(StringView category) const noexcept;
     bool IsFieldHidden(StringView toolName) const noexcept;
 
@@ -159,10 +171,12 @@ private:
         EditKind kind = EditKind::Category;
         InspectorCategoryPriority priority = InspectorCategoryPriority::Default;
         String name;
+        // 범주 표시 이름이다(EditCategory만 — 비면 범주 메타데이터 Text).
+        Text displayName{};
     };
 
-    Result<void> Record(EditKind kind, StringView name,
-                        InspectorCategoryPriority priority) noexcept;
+    Result<void> Record(EditKind kind, StringView name, InspectorCategoryPriority priority,
+                        Text displayName) noexcept;
 
     Allocator& allocator_;
     const TypeLease& base_;

@@ -12,9 +12,12 @@
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/PlayerController.generated.h>
+#include <Localization/CultureTag.h>
+#include <Localization/TextContext.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavigationModule.h>
+#include <Object/EditorDisplayText.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/Fatal.h>
@@ -164,6 +167,28 @@ const PlacementItem* FindPlacementItem(const Array<PlacementItem>& items, TypeId
     return nullptr;
 }
 
+// text를 pseudo 문맥으로 풀면 pseudo 꼴(`[`로 시작)인지다(Docs/Design/Localization 6.2절 LZ5a3d —
+// 원문 그대로 보이는 자리 찾기). 풀지 못하면 거짓이다.
+bool PlacementShowsPseudo(const Text& text, const TextContextSnapshot& pseudo) noexcept {
+    auto shown = ResolveText(text, pseudo);
+    return shown.IsOk() && shown.Value().value.View().StartsWith("[");
+}
+
+// pseudo 언어 문맥이다(만들지 못하면 Fatal).
+TextContextSnapshot PlacementPseudoContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The pseudo test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The pseudo test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
 } // namespace
 
 TEST(PlacementCatalog_TablesFollowUeOrder) {
@@ -177,7 +202,20 @@ TEST(PlacementCatalog_TablesFollowUeOrder) {
     const StringView basic[] = {"Actor",       "Character",  "Pawn",         "PointLight",
                                 "PlayerStart", "TriggerBox", "TriggerSphere"};
     CHECK(SameNames(items, basic));
-    CHECK(items[0].displayName.View() == "Actor" && items[3].displayName.View() == "Point Light");
+    CHECK(items[0].displayName.SourcePattern() == "Actor" &&
+          items[3].displayName.SourcePattern() == "Point Light");
+    // 이름·도움말은 타입 메타데이터 Text다(Docs/Design/Localization 6.2절 LZ5a3c — 창 언어로
+    // 풀린다).
+    {
+        const TypeSchema& pointLight = GeneratedType<PointLight>::Schema();
+        auto name = TypeDisplayName(pointLight);
+        auto help = TypeHelp(pointLight);
+        REQUIRE(name.IsOk() && help.IsOk());
+        CHECK(items[3].displayName.IsIdentical(name.Value()));
+        CHECK(items[3].help.IsIdentical(help.Value()));
+        // 도움말이 없는 타입은 빈 Text다(메뉴 툴팁이 이름으로 간다).
+        CHECK(items[3].help.IsEmpty());
+    }
 
     REQUIRE(catalog.Collect(PlacementCategory::Lights, {}, items));
     const StringView lights[] = {"DirectionalLight", "PointLight", "SpotLight", "RectLight",
@@ -262,16 +300,40 @@ TEST(PlacementCatalog_VolumesAndAllFilterTypes) {
     CHECK(FindPlacementItem(items, ObjectTypeIdOf<Pawn>()) != nullptr);
     bool ordered = true;
     for (usize index = 1; index < items.Size(); ++index) {
-        ordered = ordered && StringView::CompareBytes(items[index - 1].displayName.View(),
-                                                      items[index].displayName.View()) <= 0;
+        ordered =
+            ordered && StringView::CompareBytes(items[index - 1].displayName.SourcePattern(),
+                                                items[index].displayName.SourcePattern()) <= 0;
     }
 
     CHECK(ordered);
     const PlacementItem* plain =
         FindPlacementItem(items, ObjectTypeIdOf<PlacementFixturePlainActor>());
     REQUIRE(plain != nullptr);
-    CHECK(plain->displayName.View() == "Placement Plain");
+    CHECK(plain->displayName.SourcePattern() == "Placement Plain");
+    // 도움말이 있는 타입은 그 메타데이터 Text다.
+    {
+        auto help = TypeHelp(GeneratedType<PlacementFixturePlainActor>::Schema());
+        REQUIRE(help.IsOk());
+        CHECK(plain->help.SourcePattern() == "A plain actor to place.");
+        CHECK(plain->help.IsIdentical(help.Value()));
+    }
     CHECK(logs.Count(LogLevel::Info, PlacementLeftOutTemplate) == 0);
+}
+
+// pseudo 문맥으로 모든 항목 이름·도움말이 pseudo 꼴이다(LZ5a3d).
+TEST(PlacementCatalog_PseudoShowsEveryName) {
+    PlacementLogs logs;
+    PlacementTypes fixture;
+    REQUIRE(fixture.registered);
+    PlacementCatalog catalog(fixture.allocator, fixture.types);
+    Array<PlacementItem> items(fixture.allocator);
+    REQUIRE(catalog.Collect(PlacementCategory::All, {}, items));
+    REQUIRE(!items.IsEmpty());
+    const TextContextSnapshot pseudo = PlacementPseudoContext();
+    for (const PlacementItem& item : items) {
+        CHECK(PlacementShowsPseudo(item.displayName, pseudo));
+        CHECK(item.help.IsEmpty() || PlacementShowsPseudo(item.help, pseudo));
+    }
 }
 
 TEST(PlacementCatalog_RecentKeepsOrderAndDropsUnknown) {

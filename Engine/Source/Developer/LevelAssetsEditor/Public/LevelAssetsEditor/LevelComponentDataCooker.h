@@ -28,7 +28,9 @@
 //   };
 namespace rocks {
 
-// componentData 행 쿠커다. 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다.
+// componentData 행 쿠커다. 쿠킹 실행기 스레드(Registry 소유 스레드) 전용이다. 임시 Registry에
+// Sparks runtime이 묶인 구간에서 불리므로(03-SaveLoad.ko.md 3.7절) 쿠커 안에서 다른 임시 Registry
+// 본문 작업(레벨·prefab 본문 해석)을 열지 않는다.
 class LevelComponentDataCooker {
 public:
     virtual ~LevelComponentDataCooker() = default;

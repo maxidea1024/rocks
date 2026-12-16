@@ -58,7 +58,7 @@ Result<void> NumberToField(ValueKind kind, double number, FieldValue& out) noexc
 // 이름)과 값, 선언 순서.
 struct InspectorEnumOptions {
     explicit InspectorEnumOptions(Allocator& allocator) noexcept
-        : views(allocator), values(allocator), texts(allocator) {
+        : views(allocator), values(allocator), texts(allocator), helps(allocator) {
     }
 
     // 선택지 원문 표시 이름(선택지 값·EnableIf 대조)이다. texts[i].SourcePattern()을 가리킨다 —
@@ -68,13 +68,16 @@ struct InspectorEnumOptions {
     // 선택지 표시 문구다(EnumeratorDisplayName — 콤보 labelFor, Docs/Design/Localization 6.2절
     // LZ5a3b2).
     Array<Text> texts;
+    // 선택지 도움말 문구다(EnumeratorHelp — 없으면 빈 Text, 콤보 toolTipFor, Docs/Design/
+    // Localization 6.2절 LZ5a3b3). texts와 같은 색인이다.
+    Array<Text> helps;
 
     // value의 선택지 번호다(없으면 -1).
     int32 IndexOf(int64 value) const noexcept;
 };
 
-// schema의 선택지를 out에 채운다(Hidden 열거자는 뺀다). 오류: 할당 실패, 열거자 표시 이름 Text
-// 오류(EnumeratorDisplayName).
+// schema의 선택지를 out에 채운다(Hidden 열거자는 뺀다). 오류: 할당 실패, 열거자 표시 이름·도움말
+// Text 오류(EnumeratorDisplayName·EnumeratorHelp).
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
 
 // 형 콤보 선택지 index의 표시 문구다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면

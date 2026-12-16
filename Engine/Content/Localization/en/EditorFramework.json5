@@ -307,6 +307,12 @@
     "Shell.Commands.CommonCategory": {
       "source": "Common Commands"
     },
+    "Shell.Commands.CompileSparksScripts": {
+      "source": "Compile Sparks Scripts"
+    },
+    "Shell.Commands.CompileSparksScriptsToolTip": {
+      "source": "Compiles the project's Sparks scripts now"
+    },
     "Shell.Commands.ContentDrawer": {
       "source": "Open Content Drawer"
     },
@@ -400,6 +406,9 @@
     "Shell.Commands.SkipToolTip": {
       "source": "Advances a single frame"
     },
+    "Shell.Commands.SparksCategory": {
+      "source": "Sparks"
+    },
     "Shell.Commands.Stop": {
       "source": "Stop"
     },
@@ -468,6 +477,12 @@
     },
     "Shell.Menu.Help.About": {
       "source": "About Rocks Strata"
+    },
+    "Shell.Menu.Tools": {
+      "source": "Tools"
+    },
+    "Shell.Menu.Tools.Programming": {
+      "source": "Programming"
     },
     "Shell.Menu.Window": {
       "source": "Window"
@@ -683,6 +698,54 @@
     },
     "Shell.SaveContent.Title": {
       "source": "Save Content"
+    },
+    "Shell.SourceCode.Editor.SystemDefault": {
+      "source": "the default application"
+    },
+    "Shell.SourceCode.Editor.VisualStudio": {
+      "source": "Visual Studio"
+    },
+    "Shell.SourceCode.Editor.VisualStudioCode": {
+      "source": "Visual Studio Code"
+    },
+    "Shell.SourceCode.OpenFailed": {
+      "source": "Could not open {Path} in {Editor}"
+    },
+    "Shell.Sparks.CompileCompiling": {
+      "source": "Compiling"
+    },
+    "Shell.Sparks.CompileErrors": {
+      "source": "Errors: {Count}"
+    },
+    "Shell.Sparks.CompileFolderRemoved": {
+      "source": "The project folder was removed"
+    },
+    "Shell.Sparks.CompileIssuing": {
+      "source": "Issuing IDs"
+    },
+    "Shell.Sparks.CompileLoading": {
+      "source": "Loading"
+    },
+    "Shell.Sparks.CompileNoProject": {
+      "source": "Sparks scripts need a project folder"
+    },
+    "Shell.Sparks.CompileNoTool": {
+      "source": "The SDK build tool was not found, so Sparks scripts cannot be compiled"
+    },
+    "Shell.Sparks.CompileNotWatched": {
+      "source": "The project folder could not be watched; see the Output Log"
+    },
+    "Shell.Sparks.CompileOff": {
+      "source": "Sparks scripts are not compiled in this session"
+    },
+    "Shell.Sparks.CompileProgress": {
+      "source": "Compiling Sparks scripts"
+    },
+    "Shell.Sparks.CompileWriting": {
+      "source": "Writing"
+    },
+    "Shell.Sparks.CompileWritingCount": {
+      "source": "Writing {Done}/{Total}"
     },
     "Shell.Status.Ready": {
       "source": "Ready"

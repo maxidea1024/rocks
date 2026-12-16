@@ -96,9 +96,10 @@ bool IsPlaceableActorType(const TypeLease& lease, bool allowHidden) noexcept {
     return allowHidden || !HasFlag(schema.editor->flags, TypeEditFlags::HiddenInPicker);
 }
 
-// 항목 순서다(표시 이름 byte 순, 같으면 TypeId 순 — 결정적).
+// 항목 순서다(표시 이름 원문 byte 순, 같으면 TypeId 순 — 결정적, 언어마다 순서가 바뀌지 않는다).
 bool PlacementItemBefore(const PlacementItem& left, const PlacementItem& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.View(), right.displayName.View());
+    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
+                                               right.displayName.SourcePattern());
     if (order != 0) {
         return order < 0;
     }
@@ -255,13 +256,18 @@ Result<void> PlacementCatalog::Append(const TypeLease& lease, Array<PlacementIte
         return named;
     }
 
-    if (auto shown = TypeDisplayNameSource(schema, item.displayName); !shown) {
-        return shown;
+    auto shown = TypeDisplayName(schema);
+    if (!shown) {
+        return Result<void>::Failure(shown.Error());
     }
 
-    if (auto helped = item.help.TryAssign(TypeHelpSource(schema)); !helped) {
-        return helped;
+    item.displayName = Move(shown.Value());
+    auto helped = TypeHelp(schema);
+    if (!helped) {
+        return Result<void>::Failure(helped.Error());
     }
+
+    item.help = Move(helped.Value());
 
     auto icon = ClassIconName(schema.id);
     if (!icon) {

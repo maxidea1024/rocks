@@ -85,6 +85,9 @@ private:
     SelectionHandler onSelectionChanged_;
     LabelFactory labelFor_;
     LabelFactory toolTipFor_;
+    // 머리에 마지막으로 단 툴팁 문구다(같으면 다시 달지 않는다 — 다시 달면 revision이 올라 hover
+    // 중인 툴팁이 지연 전에 닫힌다).
+    Text headerToolTip_;
 };
 
 } // namespace rocks::ui

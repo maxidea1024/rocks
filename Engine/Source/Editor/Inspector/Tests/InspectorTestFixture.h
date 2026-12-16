@@ -231,6 +231,22 @@ inline TextContextSnapshot GermanTextContext(Span<const CatalogEntry> entries) n
     return Move(context.Value());
 }
 
+// pseudo 언어 문맥이다(Docs/Design/Localization 8.5절 — 원문 문구가 `[...]` 꼴로 보인다, LZ5a3d).
+// 만들지 못하면 Fatal이다.
+inline TextContextSnapshot PseudoTextContext() noexcept {
+    auto culture = CultureTag::Parse("pseudo");
+    if (!culture) {
+        platform::Fatal("The Inspector test pseudo culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(), Span<const CatalogSnapshot>());
+    if (!context) {
+        platform::Fatal("The Inspector test pseudo text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
 // text를 context로 푼 글자다(풀지 못하면 CHECK 실패와 빈 글자).
 inline String ShownText(const Text& text, const TextContextSnapshot& context,
                         Allocator& allocator) noexcept {

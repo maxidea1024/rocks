@@ -1,0 +1,475 @@
+#include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
+#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+
+#include <AssetCooker/EditorDependencyOpener.h>
+#include <AssetDatabase/AssetDatabaseLock.h>
+#include <AssetNugget/NuggetKey.h>
+#include <AssetRuntime/Package.generated.h>
+#include <Core/Memory/UniquePtr.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAssetsModule.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <LevelAssetsEditor/LevelCook.h>
+#include <LevelAssetsEditor/LevelEditing.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
+#include <World/Component.generated.h>
+#include <World/World.h>
+#include <WorldTestFixtures/NativeEditDataFixture.generated.h>
+#include <WorldTestFixtures/SaveFixture.generated.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+
+// 레벨 본문 Sparks 클래스 연결 칸 시험이다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8a).
+// 시험 binder를 LevelAsset hook 표 확장으로 걸면 쿠킹·복제 hook·데이터 버리기 검사가 임시
+// Registry를 만든 직후 Bind하고 Shutdown 뒤(객체 0) Release한다. Bind 실패는 그 작업의 실패이고
+// Release가 없다. binder가 없으면 부르지 않는다. 시험 키 공급은 레벨 cookKey에 Sparks 클래스 입력을
+// 넣는다: 참인 형이 없으면 공급이 없을 때와 같은 키, 공급 byte가 바뀌면 다른 키, 공급 오류는 키
+// 유도 실패다. 실제 Sparks 클래스 끝단(LP8b)은 Sparks EI6f3b 뒤다.
+using namespace rocks;
+using namespace rocks::editor_set_test;
+using world_fixture::NativePayloadComponent;
+using world_fixture::SaveActor;
+
+namespace level_script_hook_tests_file {
+
+namespace {
+
+constexpr uint64 ScriptLevelId = 5407;
+constexpr uint64 ScriptCopyId = 5408;
+// binder가 Bind에서 돌려줄 오류다.
+constexpr ErrorCode BindError = ErrorCode::Busy;
+// 키 공급이 돌려줄 오류다.
+constexpr ErrorCode KeyError = ErrorCode::IoError;
+constexpr uint8 Payload[] = {0x31, 0x32};
+
+// 임시 Registry 묶기를 기록하는 시험 binder다.
+class RecordingBinder final : public LevelScriptRegistryBinder {
+public:
+    Result<void> Bind(ObjectRegistry& registry) const noexcept override {
+        ++binds;
+        bindRegistry = &registry;
+        bindLiveObjects = registry.Stats().liveObjects;
+        // 앞 묶음을 풀지 않은 채 다시 묶으면 계약 위반이다.
+        nested = nested || bound;
+        if (bindError != ErrorCode::None) {
+            return Result<void>::Failure(bindError);
+        }
+
+        bound = true;
+        return Result<void>::Success();
+    }
+
+    void Release(ObjectRegistry& registry) const noexcept override {
+        ++releases;
+        releaseMatches = releaseMatches && &registry == bindRegistry;
+        releaseLiveObjects = registry.Stats().liveObjects;
+        bound = false;
+    }
+
+    ErrorCode bindError = ErrorCode::None;
+    mutable uint32 binds = 0;
+    mutable uint32 releases = 0;
+    mutable const ObjectRegistry* bindRegistry = nullptr;
+    mutable uint32 bindLiveObjects = 0;
+    mutable uint32 releaseLiveObjects = 0;
+    mutable bool releaseMatches = true;
+    mutable bool bound = false;
+    mutable bool nested = false;
+};
+
+// SaveActor 형을 Sparks 클래스로 보는 시험 키 공급이다(salt를 쓴다).
+class SaltKeySource final : public LevelScriptClassKeySource {
+public:
+    Result<bool> WriteClassKey(NuggetKeyWriter& writer, TypeId type) const noexcept override {
+        ++calls;
+        if (error != ErrorCode::None) {
+            return Result<bool>::Failure(error);
+        }
+
+        // 거짓을 돌려주기 전에 byte를 써도 키에 들지 않아야 한다(형마다 새 writer).
+        writer.WriteU32(salt);
+        if (!scripted || type != GeneratedType<SaveActor>::Id()) {
+            return Result<bool>::Success(false);
+        }
+
+        return Result<bool>::Success(true);
+    }
+
+    uint32 salt = 1;
+    bool scripted = true;
+    ErrorCode error = ErrorCode::None;
+    mutable uint32 calls = 0;
+};
+
+// 노드 형에 쿠커를 걸어 Bind 뒤 쿠킹이 실패하게 하는 시험 쿠커다(NativePayloadComponent에는 런타임
+// hook ReadCookedLevelData가 없어 쿠킹이 Unsupported다 — 07-ComponentData.ko.md 7.4절 순서 3).
+class UnusedComponentCooker final : public LevelComponentDataCooker {
+public:
+    Result<void> WriteLevelKey(NuggetKeyWriter&, const AssetIndexEntry&,
+                               const AssetIndex&) const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> WriteComponentKey(NuggetKeyWriter&,
+                                   const LevelComponentCookInput&) const noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> CookComponent(CookContext&, const LevelComponentCookInput&,
+                               Array<uint8>&) const noexcept override {
+        return Result<void>::Success();
+    }
+};
+
+// 복제 hook 결과를 버리는 sink다(원본 패키지 저장소에서 읽는다).
+class DiscardDuplicate final : public AssetDuplicateSink {
+public:
+    explicit DiscardDuplicate(PackageBulkSource& source) noexcept : source_(source) {
+    }
+
+    Result<Span<const uint8>> ReadBulk(const BulkDataRef& ref) noexcept override {
+        return source_.ReadBulk(ref);
+    }
+
+    Result<void> ReplaceBulk(const BulkDataRef&, Array<uint8>&&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> ReplaceFields(UniquePtr<AssetDuplicateFields>&&) noexcept override {
+        return Result<void>::Success();
+    }
+
+    Result<void> Warn(AssetDiagnosticCode, uint64) noexcept override {
+        return Result<void>::Success();
+    }
+
+private:
+    PackageBulkSource& source_;
+};
+
+// 레벨 패키지 하나(SaveActor 하나 — native 편집 데이터 Component 하나)를 가진 에디터 집합이다.
+struct ScriptHookScene {
+    explicit ScriptHookScene(const char* tag) noexcept
+        : root(tag), project(env.allocator, root.Root()), hooks(env.allocator, env.types),
+          profile(env.allocator) {
+    }
+
+    bool Start() noexcept {
+        if (!env.Ready() || !RegisterWorldTypes(env.modules) ||
+            !RegisterLevelAssetsTypes(env.modules) ||
+            !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) || !root.made ||
+            !project.ready || !project.Rebuild()) {
+            return false;
+        }
+
+        auto registered = RegisterLevelAssetHooks(hooks);
+        if (!registered) {
+            return false;
+        }
+
+        registration = Move(registered.Value());
+        EditorPackageSetConfig config = Config(env, project);
+        config.hooks = &hooks;
+        auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
+        if (!made || !made.Value()->Initialize() || !lock.Acquire(project.layout, 0) ||
+            !profile.id.TryAssign("Windows")) {
+            return false;
+        }
+
+        set = Move(made.Value());
+        auto path = ParseLogicalPath(env.allocator, "/Game/Maps/ScriptHooks");
+        if (!path ||
+            !NewLevelAsset(env.allocator, *set, env.types, path.Value(), FixedId(ScriptLevelId)) ||
+            !SaveShape()) {
+            return false;
+        }
+
+        const EditorPackageInfo* info = set->Find(FixedId(ScriptLevelId));
+        if (info == nullptr) {
+            return false;
+        }
+
+        package = info->package;
+        store = info->store;
+        auto representative = set->Registry().FindChild(set->Access(), package, StringView());
+        if (!representative) {
+            return false;
+        }
+
+        asset = representative.Value();
+        return true;
+    }
+
+    bool SaveShape() noexcept {
+        WorldDesc desc;
+        desc.name = "LevelScriptHooks";
+        desc.kind = WorldKind::Editor;
+        desc.context = {0x4c534843ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        World& world = *made.Value();
+        auto opened = OpenLevel(env.allocator, *set, world, FixedId(ScriptLevelId));
+        if (!opened) {
+            return false;
+        }
+
+        SpawnParams params;
+        params.level = opened.Value().level;
+        auto holder = world.SpawnActorDeferred<SaveActor>(params);
+        if (!holder) {
+            return false;
+        }
+
+        auto component = world.AddComponent<NativePayloadComponent>(holder.Value());
+        if (!component) {
+            return false;
+        }
+
+        auto written = world.With<NativePayloadComponent>(
+            component.Value(), [&](NativePayloadComponent& value) noexcept {
+                return value.payload.TryAppend(Span<const uint8>(Payload, sizeof(Payload)));
+            });
+        return written.IsOk() && world.FinishSpawning(holder.Value()) &&
+               SaveLevel(env.allocator, *set, lock, world, opened.Value().level,
+                         FixedId(ScriptLevelId))
+                   .IsOk();
+    }
+
+    // 시험 binder를 LevelAsset hook 표 확장으로 건다.
+    bool Attach(const RecordingBinder& binder) noexcept {
+        AssetTypeHooks extension;
+        extension.extension = &binder;
+        extension.extensionKind = LevelScriptRegistryBinderExtension;
+        auto added = hooks.Register(GeneratedType<LevelAsset>::Id(), extension);
+        if (!added) {
+            return false;
+        }
+
+        binderRegistration = Move(added.Value());
+        return FindLevelScriptRegistryBinder(&hooks) == &binder;
+    }
+
+    void Detach() noexcept {
+        binderRegistration = AssetTypeHookRegistration();
+    }
+
+    Result<void> Cook(const LevelCookProcessor& processor) noexcept {
+        auto entry = project.index.FindById(FixedId(ScriptLevelId));
+        if (!entry) {
+            return Result<void>::Failure(entry.Error());
+        }
+
+        MemoryPackageSink sink(env.allocator);
+        MemoryPackageSink sidecar(env.allocator);
+        Array<CookDiagnostic> warnings(env.allocator);
+        failure = AssetDiagnostic{};
+        uint64 opens = 0;
+        EditorDependencyOpener opener(*set, opens);
+        CookContext context;
+        context.allocator = &env.allocator;
+        context.registry = &set->Registry();
+        context.access = set->Registry().OwnerAccess();
+        context.package = package;
+        context.entry = entry.Value();
+        context.index = &project.index;
+        context.hooks = &hooks;
+        context.profile = &profile;
+        context.cookerVersion = 1;
+        context.bulkSource = store;
+        context.sink = &sink;
+        context.sidecar = &sidecar;
+        context.failure = &failure;
+        context.dependencies = &opener;
+        context.warnings = &warnings;
+        return processor.Cook(context);
+    }
+
+    Result<void> Duplicate() noexcept {
+        ObjectRegistry& registry = set->Registry();
+        auto type = registry.AcquireType(set->Access(), asset);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        DiscardDuplicate sink(*store);
+        return hooks.PrepareDuplicate(registry, set->Access(), asset, type.Value().Id(),
+                                      FixedId(ScriptCopyId), sink);
+    }
+
+    Result<void> CheckComponentData() noexcept {
+        Array<EntityRef> mismatched(env.allocator);
+        uint32 unchecked = 0;
+        return FindMismatchedLevelComponentData(env.allocator, *set, FixedId(ScriptLevelId),
+                                                mismatched, unchecked, &failure);
+    }
+
+    // 처리기의 cookKey 유도 입력 digest다.
+    Result<ContentHash> DerivedKey(const LevelCookProcessor& processor) noexcept {
+        auto entry = project.index.FindById(FixedId(ScriptLevelId));
+        if (!entry) {
+            return Result<ContentHash>::Failure(entry.Error());
+        }
+
+        NuggetKeyWriter writer;
+        auto wrote = processor.WriteDerivedKey(writer, *entry.Value(), project.index);
+        if (!wrote) {
+            return Result<ContentHash>::Failure(wrote.Error());
+        }
+
+        return writer.Finish();
+    }
+
+    AssetEnv env;
+    TempProject root;
+    Project project;
+    AssetTypeHookTable hooks;
+    AssetTypeHookRegistration registration;
+    AssetTypeHookRegistration binderRegistration;
+    TargetProfile profile;
+    AssetDatabaseLock lock;
+    UniquePtr<EditorPackageSet> set;
+    ObjectHandle package{};
+    ObjectHandle asset{};
+    PackageBulkSource* store = nullptr;
+    AssetDiagnostic failure;
+};
+
+// 처리기를 장면의 TypeRegistry에 등록한다(WriteDerivedKey가 그 등록소를 쓴다).
+struct ScriptHookCook {
+    explicit ScriptHookCook(ScriptHookScene& scene) noexcept
+        : processor(scene.env.allocator), table(scene.env.allocator, scene.env.types, fallback) {
+        ready = RegisterLevelCookProcessor(&processor, table).IsOk();
+    }
+
+    LevelCookProcessor processor;
+    DefaultCookProcessor fallback;
+    CookProcessorTable table;
+    bool ready = false;
+};
+
+} // namespace
+
+// 쿠킹·복제 hook·데이터 버리기 검사는 임시 Registry를 만든 직후(객체 0) Bind하고 Shutdown 뒤
+// (객체 0) 같은 Registry를 Release한다. binder가 없으면 부르지 않는다.
+TEST(LevelScriptHooks_BindsTemporaryRegistries) {
+    ScriptHookScene scene("level-script-hooks-bind");
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    REQUIRE(FindLevelScriptRegistryBinder(&scene.hooks) == nullptr);
+    REQUIRE(FindLevelScriptRegistryBinder(nullptr) == nullptr);
+    RecordingBinder binder;
+    REQUIRE(scene.Attach(binder));
+
+    REQUIRE(scene.Cook(cook.processor));
+    CHECK(binder.binds == 1u && binder.releases == 1u);
+    CHECK(binder.bindRegistry != &scene.set->Registry());
+
+    REQUIRE(scene.Duplicate());
+    CHECK(binder.binds == 2u && binder.releases == 2u);
+
+    REQUIRE(scene.CheckComponentData());
+    CHECK(binder.binds == 3u && binder.releases == 3u);
+    CHECK(binder.bindLiveObjects == 0u && binder.releaseLiveObjects == 0u);
+    CHECK(binder.releaseMatches && !binder.nested && !binder.bound);
+
+    scene.Detach();
+    REQUIRE(FindLevelScriptRegistryBinder(&scene.hooks) == nullptr);
+    REQUIRE(scene.Cook(cook.processor));
+    REQUIRE(scene.Duplicate());
+    REQUIRE(scene.CheckComponentData());
+    CHECK(binder.binds == 3u && binder.releases == 3u);
+}
+
+// Bind 실패는 그 작업의 실패(그 오류)이고 Release를 부르지 않는다.
+TEST(LevelScriptHooks_BindFailureFailsTheWork) {
+    ScriptHookScene scene("level-script-hooks-bind-failure");
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    RecordingBinder binder;
+    binder.bindError = BindError;
+    REQUIRE(scene.Attach(binder));
+
+    CHECK(scene.Cook(cook.processor).Error() == BindError);
+    CHECK(scene.failure.error == BindError);
+    CHECK(scene.failure.code == AssetDiagnosticCode::None);
+    CHECK(scene.Duplicate().Error() == BindError);
+    CHECK(scene.CheckComponentData().Error() == BindError);
+    CHECK(binder.binds == 3u && binder.releases == 0u);
+
+    // 실패한 Bind는 묶음을 남기지 않는다 — 다음 작업은 다시 묶고 푼다.
+    binder.bindError = ErrorCode::None;
+    REQUIRE(scene.Cook(cook.processor));
+    CHECK(binder.binds == 4u && binder.releases == 1u);
+    CHECK(!binder.nested && !binder.bound);
+}
+
+// Bind가 성공한 뒤 작업이 실패해도(쿠커가 걸린 형에 런타임 hook이 없어 Unsupported) Shutdown 뒤
+// 같은 Registry를 한 번 Release한다.
+TEST(LevelScriptHooks_ReleasesAfterFailedWork) {
+    ScriptHookScene scene("level-script-hooks-failed-work");
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    UnusedComponentCooker cooker;
+    REQUIRE(
+        cook.processor.AddComponentDataCooker(GeneratedType<NativePayloadComponent>::Id(), cooker));
+    RecordingBinder binder;
+    REQUIRE(scene.Attach(binder));
+
+    CHECK(scene.Cook(cook.processor).Error() == ErrorCode::Unsupported);
+    CHECK(binder.binds == 1u && binder.releases == 1u);
+    CHECK(binder.releaseMatches && binder.releaseLiveObjects == 0u && !binder.bound);
+}
+
+// 키 공급: 공급이 없을 때와 참인 형이 없을 때는 같은 키, 참인 형이 있으면 다른 키, 공급 byte가
+// 바뀌면 또 다른 키(같은 byte면 같은 키), 공급 오류는 키 유도 실패다.
+TEST(LevelScriptHooks_ClassKeySourceEntersCookKey) {
+    ScriptHookScene scene("level-script-hooks-key");
+    REQUIRE(scene.Start());
+    ScriptHookCook cook(scene);
+    REQUIRE(cook.ready);
+    auto plain = scene.DerivedKey(cook.processor);
+    REQUIRE(plain);
+
+    SaltKeySource source;
+    source.scripted = false;
+    cook.processor.SetScriptClassKeySource(&source);
+    auto none = scene.DerivedKey(cook.processor);
+    REQUIRE(none);
+    CHECK(none.Value() == plain.Value());
+    CHECK(source.calls > 0u);
+    // 거짓인 형이 쓴 byte는 버린다(salt가 달라도 같은 키).
+    source.salt = 7;
+    auto noneSalted = scene.DerivedKey(cook.processor);
+    REQUIRE(noneSalted);
+    CHECK(noneSalted.Value() == plain.Value());
+    source.salt = 1;
+
+    source.scripted = true;
+    auto scripted = scene.DerivedKey(cook.processor);
+    REQUIRE(scripted);
+    CHECK(!(scripted.Value() == plain.Value()));
+    auto again = scene.DerivedKey(cook.processor);
+    REQUIRE(again);
+    CHECK(again.Value() == scripted.Value());
+
+    source.salt = 2;
+    auto salted = scene.DerivedKey(cook.processor);
+    REQUIRE(salted);
+    CHECK(!(salted.Value() == scripted.Value()));
+
+    source.error = KeyError;
+    CHECK(scene.DerivedKey(cook.processor).Error() == KeyError);
+
+    cook.processor.SetScriptClassKeySource(nullptr);
+    auto detached = scene.DerivedKey(cook.processor);
+    REQUIRE(detached);
+    CHECK(detached.Value() == plain.Value());
+}
+
+} // namespace level_script_hook_tests_file
