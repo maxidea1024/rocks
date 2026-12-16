@@ -1,4 +1,5 @@
 #include <TestSupport/Test.h>
+#include <Base/Compiler.h>
 #include <Core/FileRead.h>
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
