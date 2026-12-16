@@ -34,7 +34,7 @@ ME1(4.1절)을 하위 단계 넷으로 나눈다. 단계마다 리뷰어 하나�
 | 단계 | 내용 | 완료 기준 |
 |---|---|---|
 | ME1a | 기반: DockManager 탭 줄 숨김(5.3절), 저장 전 hook 표(5.4절), 그래프 세션 닫기와 셸 소유(5.5·5.6절), 일반 에셋 만들기(5.8절 끝) | 각 기반의 시험(5.10절 ME1a) |
-| ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
+| ME1b | 공개 에셋 편집기 host(5.7절): `RegisterAssetEditor`, 창 틀(메뉴 막대·툴바·내용·상태 표시줄), 창마다 서랍, Window 메뉴 탭 목록, 배치 저장, 일반 에셋 창을 기본 공장으로 옮김. 하위 단계 ME1b1–ME1b3(5.7절 끝). 스펙 먼저: Strata 20장 20.10절 10, 33장 STD150·33.10절 4·6(일반 창이 host로 옮겨감, 메뉴·툴바 생김), 25장(AssetEditor 메뉴 이름), 26장(Find in Asset Browser 명령). UI 툴킷 요청(5.9절) | 일반 에셋 창이 새 host로 열리고 메뉴·툴바·상태 표시줄이 보임(캡처 직접 확인), 셸 시험 통과 |
 | ME1c | `EditorMaterial` 모듈(5.8절): 종류·편집기·저장 전 hook 등록, 탭 셋, 툴바, Graph·Details·Viewport 글, 열기 실패, self-test 대상 옮김(5.10절) | 머티리얼을 두 번 누르거나 Edit로 열면 머티리얼 창이 열림, 그래프 편집·undo 하나·Save |
 | ME1d | 새 머티리얼(MED13), `/Engine` 시험 머티리얼·텍스처 원본과 임포트, Strata self-test 캡처와 `/Game` 저장 왕복 | 4.1절 ME1 완료 기준 전부 |
 
@@ -143,14 +143,14 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - 공통 항목은 모두 명령 항목이다(`ui::MenuAction`에 문맥 인자가 없어 창을 알 수 없으므로 창 명령 목록의 명령으로 건다).
   - File: Save(`AssetEditorSaveCommand`).
   - Edit: Undo·Redo(Generic).
-  - Asset: Find in Asset Browser(새 명령 `AssetEditorFindInAssetBrowserCommand`, Ctrl+B — UE `FindInContentBrowser`). 주 창 Asset Browser에서 그 에셋을 고른다.
+  - Asset: "Find in Asset Browser..."(새 명령 `AssetEditorFindInAssetBrowserCommand` — 명령 글 "Browse to Asset", Ctrl+B. UE `FGlobalEditorCommonCommands::FindInContentBrowser` "Browse to Asset(s)"·메뉴 글 "Find in Content Browser..." — GlobalEditorCommonCommands.cpp 56행·AssetEditorToolkit.cpp 1252행). 주 창 Asset Browser에서 그 에셋을 고른다(`ShellAssetBrowsing` — Outliner Browse to Asset과 같은 길).
   - Window: 이 창 탭 목록(동적 묶음 — `docks`의 탭 생성기, 닫힌 탭을 다시 연다).
   - Tools·Help: 주 창 채우기를 다시 쓴다.
 - 메뉴 문맥 객체는 창마다 하나다: `AssetEditorMenuContext`(에셋 id·창 명령 목록·`docks`, `MenuContextName` = "AssetEditor" — UE `UAssetEditorToolkitMenuContext`).
 - Save As는 ME1에 넣지 않는다(셸에 기능이 없다 — MED4 "기능 없는 항목은 넣지 않는다"). 셸에 생기는 단계에서 공통 항목으로 더한다.
 - 결정: UE는 에셋 편집기 메뉴의 부모가 `MainFrame.MainMenu`이고 `AssetEditor.MainMenu`가 없다(`SStandaloneAssetEditorToolkitHost.cpp` 64행). Rocks는 공통 부모 `AssetEditor.MainMenu`를 둔다(주 창 메뉴의 레벨 전용 항목이 에셋 창에 오지 않게). 2.3절에 기록한다.
 
-**툴바 공통 항목.** `AssetEditor.DefaultToolBar`: 묶음 `Asset`에 Save(`AssetEditorSaveCommand`)·Browse(`AssetEditorFindInAssetBrowserCommand`).
+**툴바 공통 항목.** `AssetEditor.DefaultToolBar`: 묶음 `CommonActions`(UE 이름 — AssetEditorToolkit.cpp 1428행)에 Save(`AssetEditorSaveCommand`)·"Browse"(`AssetEditorFindInAssetBrowserCommand` — UE 툴바 글 "Browse", 1441행) 뒤 구분선.
 
 **창마다 서랍.**
 - 에셋 편집기 창마다 `ShellDrawers` 인스턴스 하나다. 대체 보이기(`revealsAssets` 서랍)는 걸지 않는다(주 창 몫).
@@ -166,6 +166,14 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - 창 크기·위치는 저장하지 않는다(ME1 — UE는 창 크기를 배치와 함께 저장한다, 후속).
 
 **옮김.** 지금 `ShellAssetWindows`의 열기·제목 dirty 표시·명령·닫기·lease 처리는 host가 그대로 맡는다. 시험(`ShellAssetWindows` self-check·EditorTests)은 새 이름으로 옮긴다.
+
+**하위 단계.** 단계마다 리뷰어 하나를 거쳐 push한다.
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| ME1b1 | 창별 주 메뉴 기반: UiToolkit 33.21절 `UiWindowSet::Add` 넷째 인자(창 메뉴 공장 — 자리·가속키·수명), `ShellMenuBar`가 메뉴 이름과 일반 채우기 문맥을 받음(주 창은 `Shell.MainMenu`·레벨 편집기 문맥 그대로) | EngineTests UiToolkit 33.21절 5 시험, EditorTests `ShellMenuBar_*` 회귀·다른 메뉴 이름 막대 |
+| ME1b2 | host: `RegisterAssetEditor`·`AssetEditorDesc`·`AssetEditorArgs`·`AssetEditorContent`, `ShellAssetWindows` → `ShellAssetEditors`(기본 공장 `GenericAssetEditor`), 창 틀(메뉴 막대·툴바·내용·상태 표시줄 — 상태 글·진행 영역·상태 툴바), 공통 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, 창마다 `AssetEditor.<name>.MainMenu…` 등록)·툴바(`AssetEditor.DefaultToolBar` `CommonActions`), `AssetEditorMenuContext`, 명령 `AssetEditorFindInAssetBrowserCommand`(Ctrl+B) | EditorTests `AssetEditorHost_*`(5.10절 ME1b2), self-test `AssetProperties.ppm`에 메뉴·툴바·상태 표시줄(직접 확인) |
+| ME1b3 | 창마다 서랍(`AttachDrawerHost`·`DetachDrawerHost`, 서랍 줄, Ctrl+Space·Alt+~, 내용 놓기), Window 메뉴 탭 목록, 배치 저장·복원(`AssetEditor-<name>`) | EditorTests `AssetEditorHost_*`(5.10절 ME1b3), self-test 캡처 서랍 줄 |
 
 ### 5.8 EditorMaterial 모듈(ME1c — MED1·MED3·MED4·MED5·MED6·MED10·MED11·MED12)
 
@@ -190,7 +198,7 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - Details: Inspector, 대상은 머티리얼 객체다. `graph`·`layout`은 Edit 노출이 없어 행이 없다(5.1절 — 따로 숨기지 않는다). ME1 동안은 무엇을 골라도 머티리얼 객체다(MED6).
 - Viewport: 가운데 글 "Preview needs the editor viewport (ST9b) and the material preview session (MS5)."(Loc). 탭을 처음 만들 때 Info 로그 한 줄이다(창마다 한 번).
 
-**툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 순서대로 더한다(부모 `Asset` 묶음 뒤).
+**툴바.** `AssetEditor.MaterialEditor.ToolBar`에 묶음 순서대로 더한다(부모 `CommonActions` 묶음 뒤).
 - `Material`: Home
 - `Graph`: Auto Arrange, 연결선 모양 콤보(Curve·Line)
 - 아이콘은 `Engine/Content/Editor/Icons/MaterialEditor/`의 새 SVG(Home·AutoArrange·WireStyle)다.
@@ -227,20 +235,27 @@ Result<ShellExtensionToken> ShellExtensions::RegisterAssetEditor(TypeId type, As
 - `ShellAssetEditing_GraphEditing`: 시작·부수기 순서, AssetEditing 시작 실패면 둘이 null.
 - `EditorAssetSession_CreateAsset`: 만들기·저장·닫기·색인, 같은 이름 복제 규칙, `init` 실패 되돌림, `CreateLevel` 회귀.
 
-**ME1b(EditorTests `AssetEditorHost_*`).**
-- 등록·거부(두 번 AlreadyExists, 빈 이름·공장 없음 InvalidArgument)
+**ME1b1.**
+- UiToolkit 33.21절 5(두 창 Alt+F가 자기 메뉴만, 창을 빼면 가속키 떨어짐, 메뉴 없는 창 제목 막대 그대로, 공장 실패면 창 없음)
+- `ShellMenuBar`: 주 창 막대 회귀, 다른 메뉴 이름·문맥으로 지은 막대가 그 메뉴 최상위를 보임
+
+**ME1b2(EditorTests `AssetEditorHost_*`).**
+- 등록·거부(두 번 AlreadyExists, 빈 이름·영문자 숫자 밖·공장 없음 InvalidArgument)
 - 여는 순서 셋
 - 같은 에셋 다시 열기
 - 제목 dirty
 - 메뉴 막대 묶음과 하위 메뉴 부모
 - 툴바 공통 묶음, Find in Asset Browser(Ctrl+B)
-- Window 메뉴로 닫은 탭 다시 열기
-- 배치 저장·복원(닫기·셸 끝), 판 다름 Info, Unreadable 유지
-- 창마다 서랍: Ctrl+Space가 그 창 서랍을 엶, 대체 보이기 없음, 닫을 때 내용 놓음
-- 상태 표시줄 구성(서랍 줄·상태 글·진행 영역·상태 툴바)
+- 상태 표시줄 구성(상태 글·진행 영역·상태 툴바)
 - 모듈 내릴 때 창 닫힘, 창을 닫았지만 dirty 패키지가 열린 채 모듈을 내림(세션 닫힘·패키지 dirty 유지)
 - 닫기 경로의 `CancelDocumentInteractions`
 - 기본 공장 창
+
+**ME1b3(EditorTests `AssetEditorHost_*`).**
+- Window 메뉴로 닫은 탭 다시 열기
+- 배치 저장·복원(닫기·셸 끝), 판 다름 Info, Unreadable 유지
+- 창마다 서랍: Ctrl+Space가 그 창 서랍을 엶, 대체 보이기 없음, 닫을 때 내용 놓음
+- 상태 표시줄 서랍 줄
 
 **ME1c·ME1d(EditorTests `MaterialEditor_*` — 2.2절 목록).**
 - 등록: 셸 표에 Material 줄 없음, 종류 두 번 등록 AlreadyExists(2.2절)

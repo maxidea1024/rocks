@@ -1,6 +1,6 @@
 ## 25. 메뉴 등록 `MenuRegistry`와 툴바(ST5c 상세 설계)
 
-ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 7(2026-12-17 — 암묵 묶음은 처음 선언 때 선언 순서 자리로 옮김). 개정 6(2026-12-13 — Asset Browser 메뉴 목록 갱신). 개정 5(2026-12-12 — 교차 검증 반영: 이미 있는 묶음에 AddSection은 UE처럼 머리글·자리를 덮어쓰고 암묵 묶음 소유를 넘겨받음, 주인 없는 묶음, 부모 사슬 같은 이름 항목은 자식이 대신, 없는 부모 Warning, 툴바 명령 항목은 빌더 목록으로 확인, 놓기 미룸 칸 예약, 알림 중 관찰자 빼기). 개정 4(2026-12-09 — ST5c3 구현: 패널 문맥 메뉴 동적 묶음·뷰 문맥 객체, self-check 범위 — ST5c 끝). 개정 3(ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차 검증은 받았다(개정 5).
+ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 이름 붙은 메뉴로 등록부에 올리고, 기능 모듈이 그 메뉴에 묶음(section)·항목을 더하며, 모듈이 내려가면 그 모듈이 더한 것이 사라지게 한다. UE 5.8 `UToolMenus`(`Developer/ToolMenus`)의 구조를 따르되 Object·Blueprint 스크립트 항목·사용자 메뉴 편집(customization·profile)은 두지 않는다. 단축키 재지정과 에디터 명령 집합은 ST5d다. 상태: 개정 8(2026-12-17 — 25.5절 9 에셋 편집기 메뉴 이름·공통 부모, MaterialEditor 5.7절 ME1b2). 개정 7(2026-12-17 — 암묵 묶음은 처음 선언 때 선언 순서 자리로 옮김). 개정 6(2026-12-13 — Asset Browser 메뉴 목록 갱신). 개정 5(2026-12-12 — 교차 검증 반영: 이미 있는 묶음에 AddSection은 UE처럼 머리글·자리를 덮어쓰고 암묵 묶음 소유를 넘겨받음, 주인 없는 묶음, 부모 사슬 같은 이름 항목은 자식이 대신, 없는 부모 Warning, 툴바 명령 항목은 빌더 목록으로 확인, 놓기 미룸 칸 예약, 알림 중 관찰자 빼기). 개정 4(2026-12-09 — ST5c3 구현: 패널 문맥 메뉴 동적 묶음·뷰 문맥 객체, self-check 범위 — ST5c 끝). 개정 3(ST5c2 구현: 셸 주 메뉴 등록 `ShellMenus`, 막대 host 바꿔 넣기 `ShellMenuBar`, self-test 범위). 개정 2(ST5c1 구현: `Outline`, 문맥 형식 표지 이름, 값으로 받는 항목 서술). 개정 1(설계). 교차 검증은 받았다(개정 5).
 
 ### 25.1 확인한 사실
 
@@ -69,6 +69,7 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
    - `AssetBrowser.FolderContextMenu`(폴더 트리 행과, 고른 것이 모두 폴더 카드일 때 — 36장 STD182): `AssetFolderNew`(New Folder), `AssetFolderOptions`(Add/Import Content 하위 메뉴·Show in Explorer·Copy Path·Rename), `AssetFolderBulk`(Reference Viewer — Save All·Delete는 PA1c).
    - 이름은 공개 `AssetBrowserIds.h`다.
 8. **로그 문구(영어).** "Menu '{Menu}' insert target '{Target}' for '{Name}' was not found; it is placed at the end", "Menu '{Menu}' entry '{Name}' names command {Id} that the fill context does not have; the entry is skipped", "Menu '{Menu}' dynamic section '{Name}' could not be filled ({Error})", "Menu '{Menu}' has a parent cycle at '{Parent}'".
+9. **에셋 편집기 메뉴(MaterialEditor 5.7절 — ME1b2).** 셸이 공통 부모를 등록한다: 주 메뉴 `AssetEditor.MainMenu`(하위 메뉴 `AssetEditor.MainMenu.File`·`.Edit`·`.Asset`·`.Window`·`.Tools`·`.Help`)와 툴바 `AssetEditor.DefaultToolBar`(묶음 `CommonActions`). 등록부는 하위 메뉴를 저절로 물려받지 않으므로 host가 편집기마다 `AssetEditor.<name>.MainMenu`와 그 하위 메뉴 여섯을 각각 공통 부모로 등록하고, 툴바 `AssetEditor.<name>.ToolBar`는 부모 `AssetEditor.DefaultToolBar`다. 채우기 문맥 형식은 `AssetEditorMenuContext`(`MenuContextName` = "AssetEditor" — UE `UAssetEditorToolkitMenuContext`)다. 이름은 공개 `EditorFramework/Shell/AssetEditorExtension.h`다. UE는 부모가 `MainFrame.MainMenu`다(`SStandaloneAssetEditorToolkitHost.cpp` 64행) — Rocks는 레벨 전용 항목이 에셋 창에 오지 않게 공통 부모를 따로 둔다.
 
 ### 25.6 시험
 
@@ -100,5 +101,6 @@ ST5c(09장)의 기준이다. 셸 주 메뉴와 패널 문맥 메뉴·툴바를 �
 | 5 | 2026-12-12 | 교차 검증 반영: STD72 주인 없는 묶음·놓기 미룸 칸 예약, STD75 이미 있는 묶음 AddSection(UE 덮어쓰기)·암묵 묶음 소유 넘김, 25.5절 1 부모 같은 이름 항목 대신·없는 부모 Warning, 25.5절 4 툴바 빌더 목록 확인, 25.5절 7 ActorEdit 명령 항목, 25.6절 시험 13개·Settings self-check, 25.7절 툴바 첫 사용 정정·주의 둘. 관찰자 알림은 알림 중 뗀 칸을 비웠다가 끝에 지운다 |
 | 6 | 2026-12-13 | 25.5절 7 Asset Browser 메뉴 목록을 지금 구성으로 맞춤(Add·빈 자리 메뉴, 폴더 메뉴 `AssetBrowser.FolderContextMenu` — 36장 STD182, 항목 메뉴의 `AssetFolder` 묶음 없앰) |
 | 7 | 2026-12-17 | STD75 암묵 묶음은 자리가 없어 처음 선언(`AddSection`·`AddDynamicSection`) 때 묶음 목록 끝으로 옮긴다 — LevelEditor Sparks 콤보(41.6절)가 셸 주 툴바보다 먼저 Content 묶음에 항목을 더해 Content가 File 앞에 섰다. 25.6절 `DeclaredSectionOverridesImplicit`에 Default 선언 순서 검사 |
+| 8 | 2026-12-17 | 25.5절 9: 에셋 편집기 메뉴(`AssetEditor.MainMenu`와 하위 메뉴, `AssetEditor.DefaultToolBar` `CommonActions`, 편집기마다 host가 등록하는 `AssetEditor.<name>.…`, 문맥 `AssetEditorMenuContext`) — MaterialEditor 5.7절 ME1b2 |
 | 4 | 2026-12-09 | ST5c3 구현: 25.5절 7 패널 문맥 메뉴(묶음 이름·뷰 문맥 객체·등록부 없으면 NotReady), 25.6절 self-check 범위(묶음 순서, Busy·놓기 미룸·명령 없음 — 명령 있음은 ST5d) |
 | 3 | 2026-12-09 | ST5c2 구현: 25.4절 셸(`ShellMenus`·`ShellMenuBar` host, `BuildShellMenu` 없앰), 25.5절 6 목록 비교·가속키 순서, 25.6절 위젯 채우기 검사 자리(ST5c2 File 열기, 명령 항목은 ST5c3) |
