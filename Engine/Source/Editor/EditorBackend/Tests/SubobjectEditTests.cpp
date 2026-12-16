@@ -11,6 +11,8 @@
 #include <Object/ObjectRegistry.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
+#include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ReflectionTestFixtures/SubobjectFixture.generated.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
@@ -34,11 +36,13 @@ using editor::DestroyActorsRecorded;
 using editor::DestroySubobjectsRecorded;
 using editor::NewSubobjectRecorded;
 using editor::RegistryEditing;
+using editor::SpawnActorRecorded;
 using editor::TransactionEvent;
 using editor::TransactionEventKind;
 using editor::TransactionHistory;
 using editor::TransactionListener;
 using editor::TransactionScope;
+using reflection_fixture::SubobjectOwner;
 using world_fixture::NativePayloadObject;
 using world_fixture::ReferenceProbeComponent;
 
@@ -64,7 +68,8 @@ ErrorCode SubobjectErrorOf(const Result<T>& result) noexcept {
 struct SubobjectFixture {
     SubobjectFixture() noexcept : types(allocator), modules(types, allocator) {
         registered = RegisterWorldTypes(modules).IsOk() &&
-                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk() &&
+                     generated::ReflectionTestFixtures::RegisterModuleTypes(modules).IsOk();
         auto token = RegisterNativeClass<SubobjectHostActor>(types);
         registered = registered && token.IsOk();
         if (token) {
@@ -545,7 +550,8 @@ TEST(SubobjectEdit_Refusals) {
     CHECK(fixture.Child(world.PersistentLevel(), "Loose").IsNull());
 }
 
-// 열린 Transaction이 없으면 기록 없이 만들고 지우며 기록 없는 변경을 알린다.
+// 열린 Transaction이 없으면 기록 없이 만들고 지우며 기록 없는 변경을 알린다. 바깥에서 강한 참조로
+// 가리키는 하위 객체는 끊을 기록이 없어 지우지 않는다(Unsupported — 그대로 산다).
 TEST(SubobjectEdit_WithoutTransaction) {
     SubobjectFixture fixture;
     REQUIRE(fixture.Start());
@@ -560,12 +566,189 @@ TEST(SubobjectEdit_WithoutTransaction) {
     CHECK(history.UndoCount() == 0);
     CHECK(probe.unrecorded == 1);
     const ObjectHandle layers[] = {created.Value()};
+    CHECK(SubobjectErrorOf(DestroySubobjectsRecorded(history, world, layers)) ==
+          ErrorCode::Unsupported);
+    CHECK(probe.unrecorded == 1);
+    CHECK(fixture.IsAlive(created.Value()));
+    REQUIRE(fixture.Point(fixture.probe, ObjectHandle{}));
     REQUIRE(DestroySubobjectsRecorded(history, world, layers));
     CHECK(history.UndoCount() == 0);
     CHECK(probe.unrecorded == 2);
     CHECK(!fixture.IsAlive(created.Value()));
     CHECK(fixture.Child(fixture.probe, "Layer").IsNull());
     history.RemoveListener(probe);
+}
+
+// 한 Transaction 안에서 만들고(목록 넣기·빼기 포함) 지우면 undo·redo 모두 그 하위 객체가 없다:
+// 준비 단계가 삭제 기록이 아직 되살리지 않은 루트를 기록 밖 파괴로 보지 않는다(생성 기록이 쓰기
+// 직전에 다시 본다).
+TEST(SubobjectEdit_CreateAndDeleteInOneTransaction) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle layer;
+    {
+        TransactionScope scope(history, "Create And Delete Layer");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        layer = created.Value();
+        REQUIRE(fixture.EditPoint(fixture.probe, layer));
+        REQUIRE(fixture.EditPoint(fixture.probe, ObjectHandle{}));
+        const ObjectHandle layers[] = {layer};
+        REQUIRE(DestroySubobjectsRecorded(history, world, layers));
+    }
+
+    CHECK(history.UndoCount() == 1);
+    CHECK(!fixture.IsAlive(layer));
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone);
+        CHECK(undone.Value().structuralFailed == 0);
+        REQUIRE(fixture.Collect());
+        CHECK(!fixture.IsAlive(layer));
+        CHECK(fixture.Child(fixture.probe, "Layer").IsNull());
+        CHECK(!fixture.InnersHave(fixture.probe, layer));
+        CHECK(fixture.Pointed(fixture.probe).IsNull());
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().structuralFailed == 0);
+        REQUIRE(fixture.Collect());
+        CHECK(!fixture.IsAlive(layer));
+        CHECK(fixture.Child(fixture.probe, "Layer").IsNull());
+    }
+}
+
+// Actor도 같다(같은 준비 규칙 — 17장 c2 기록): 한 Transaction에서 만들고 지운 Actor는 undo·redo 뒤
+// World에 없다.
+TEST(SubobjectEdit_SpawnAndDeleteActorInOneTransaction) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle spawned;
+    {
+        TransactionScope scope(history, "Spawn And Delete Actor");
+        auto made = SpawnActorRecorded<SubobjectHostActor>(history, world);
+        REQUIRE(made);
+        spawned = made.Value();
+        const ObjectHandle actors[] = {spawned};
+        REQUIRE(DestroyActorsRecorded(history, world, actors));
+    }
+
+    for (uint32 round = 0; round < 2; ++round) {
+        auto undone = history.Undo();
+        REQUIRE(undone);
+        CHECK(undone.Value().structuralFailed == 0);
+        REQUIRE(fixture.Collect());
+        CHECK(!fixture.IsAlive(spawned));
+        CHECK(!world.HasActor(spawned));
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().structuralFailed == 0);
+        REQUIRE(fixture.Collect());
+        CHECK(!fixture.IsAlive(spawned));
+        CHECK(!world.HasActor(spawned));
+    }
+}
+
+// 형이 선언한 subobject를 가진 하위 객체: 생성 undo·redo가 선언 subobject까지 같은 handle로
+// 되살리고, 선언 subobject 하나만 지우는 것은 받지 않는다(Unsupported).
+TEST(SubobjectEdit_DeclaredSubobjects) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle owner;
+    {
+        TransactionScope scope(history, "Create Owner");
+        auto created = NewSubobjectRecorded<SubobjectOwner>(history, world, fixture.probe, "Owner");
+        REQUIRE(created);
+        owner = created.Value();
+        REQUIRE(fixture.EditPoint(fixture.probe, owner));
+    }
+
+    auto plain = world.With<SubobjectOwner>(
+        owner, [](SubobjectOwner& value) noexcept { return value.Plain(); });
+    REQUIRE(plain);
+    REQUIRE(!plain.Value().IsNull());
+    {
+        TransactionScope scope(history, "Delete Declared");
+        const ObjectHandle declared[] = {plain.Value()};
+        CHECK(SubobjectErrorOf(DestroySubobjectsRecorded(history, world, declared)) ==
+              ErrorCode::Unsupported);
+    }
+
+    CHECK(history.UndoCount() == 1);
+    for (uint32 round = 0; round < 2; ++round) {
+        REQUIRE(history.Undo());
+        CHECK(!fixture.IsAlive(owner));
+        CHECK(!fixture.IsAlive(plain.Value()));
+        auto redone = history.Redo();
+        REQUIRE(redone);
+        CHECK(redone.Value().structuralFailed == 0);
+        CHECK(fixture.IsAlive(owner));
+        CHECK(fixture.IsAlive(plain.Value()));
+        CHECK(fixture.OuterOf(plain.Value()) == owner);
+        auto again = world.With<SubobjectOwner>(
+            owner, [](SubobjectOwner& value) noexcept { return value.Plain(); });
+        REQUIRE(again);
+        CHECK(again.Value() == plain.Value());
+    }
+}
+
+// 기록 없이 Actor를 지우면 그 아래 하위 객체의 있음 고정을 놓아 함께 회수되고, 기록을 비우면(Reset)
+// 잇지 않은 하위 객체도 회수된다. 지운 하위 객체의 이름은 같은 Outer에서 다시 쓸 수 있다.
+TEST(SubobjectEdit_PinReleaseAndNameReuse) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle first;
+    {
+        TransactionScope scope(history, "Create Layer");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        first = created.Value();
+    }
+
+    {
+        TransactionScope scope(history, "Delete Layer");
+        const ObjectHandle layers[] = {first};
+        REQUIRE(DestroySubobjectsRecorded(history, world, layers));
+    }
+
+    ObjectHandle second;
+    {
+        TransactionScope scope(history, "Create Layer Again");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        second = created.Value();
+    }
+
+    CHECK(!(second == first));
+    CHECK(fixture.Child(fixture.probe, "Layer") == second);
+    REQUIRE(history.Reset());
+    REQUIRE(fixture.Collect());
+    CHECK(!fixture.IsAlive(second));
+    ObjectHandle third;
+    {
+        TransactionScope scope(history, "Create Layer Under Actor");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        third = created.Value();
+    }
+
+    const ObjectHandle actors[] = {fixture.actor};
+    REQUIRE(DestroyActorsRecorded(history, world, actors));
+    REQUIRE(world.Settle());
+    REQUIRE(fixture.Collect());
+    CHECK(!fixture.IsAlive(third));
+    CHECK(!fixture.IsAlive(fixture.actor));
 }
 
 } // namespace subobject_edit_tests_file

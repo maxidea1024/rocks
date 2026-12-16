@@ -333,8 +333,10 @@ public abstract class TestsModule : ModuleRules
             "AssetTestFixtures", "ContentHashing", "WorldBody", "WorldTestFixtures"],
         // The script program tests hash fixture module files for the program list (Docs/Design/ScriptRuntime/34-EI6e.ko.md section 32.92
         // EI6e2); the script game subsystem tests compile Sparks sources (test only, SR-D1), reuse the script runtime and script world test
-        // support and set script.program_file through the config test support (EI6e3b).
-        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures"],
+        // support and set script.program_file through the config test support (EI6e3b). The edit bridge tests cook fixture asset packages
+        // with the script asset test scene and build an action name dictionary (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.111).
+        ["ScriptGame"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "SparksCompiler", "SparksTestHost", "ConfigTestFixtures",
+            "ScriptAssets", "AssetTestFixtures", "ObjectSerialization", "InputActions"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
@@ -401,6 +403,7 @@ public abstract class TestsModule : ModuleRules
         ["ScriptInput"] = ["AssetRuntime"],
         ["ScriptAudio"] = ["AssetRuntime"],
         ["ScriptPrefab"] = ["AssetRuntime"],
+        ["ScriptGame"] = ["AssetRuntime"],
         ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.

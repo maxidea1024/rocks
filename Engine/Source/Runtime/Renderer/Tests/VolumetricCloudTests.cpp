@@ -396,6 +396,15 @@ TEST(Renderer_VolumetricCloudLayerReference) {
     // 앞 깊이는 층 안(1–2 km), 깊이 버퍼 거리는 65504 km에서 자른다.
     CHECK(result.depthKm.x > 1.0 && result.depthKm.x < 2.0 && CloudNear(result.depthKm.y, 65504.0));
 
+    // 음수 소멸·발광은 0으로 자른다(UE [0, 65000]) — 휘도 0, 투과율은 안전 소멸(1e-6/m)만 1 km 지나
+    // 1보다 조금 작다(자르지 않으면 1을 넘는다).
+    input.extinction = Vec3d(-0.001, -0.001, -0.001);
+    input.emissive = Vec3d(-0.003, -0.003, -0.003);
+    result = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(result.color.x == 0.0 && result.color.y == 0.0 && result.color.z == 0.0);
+    CHECK(result.color.w > 0.99 && result.color.w < 1.0);
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+
     input.emissive = Vec3d();
     input.distantSkyLuminance = Vec3d(1.0, 1.0, 1.0);
     input.skyLightBottomVisibility = 1.0;

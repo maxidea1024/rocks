@@ -286,9 +286,17 @@ bool PlumeScriptTranslator::LowerInput(uint32 node) noexcept {
             value = ReadParameter(name.Value(), type.type, FrontNone, defaultValue, graphNode.id,
                                   output->key);
             break;
-        case PlumeInputUsage::SystemConstant:
-            value = ReadExternal(nameText.Value(), type.type, graphNode.id, output->key);
+        case PlumeInputUsage::SystemConstant: {
+            // 외부 상수 이름도 맵 읽기와 같이 별칭을 푼다(이미터 틀의 Emitter.X → <이미터>.X —
+            // 6.12.4절).
+            const Name aliased = AliasName(node, name.Value(), graphNode.id, output->key);
+            NameLease aliasedLease;
+            value = aliased.IsNone()
+                        ? ErrorValue()
+                        : ReadExternal(NameText(aliased, aliasedLease), type.type, graphNode.id,
+                                       output->key);
             break;
+        }
         case PlumeInputUsage::Attribute:
             value = InstanceReadsParticles(nameText.Value(), graphNode.id, output->key)
                         ? ErrorValue()

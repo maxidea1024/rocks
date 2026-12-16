@@ -121,7 +121,9 @@ bool RuleRun(ClothSolver& solver, const ClothSolverFrame& frame, int32 steps) no
 ClothCollisionShape RuleShape(const ClothCollisionData& collision) noexcept {
     SystemAllocator allocator;
     Array<ClothCollisionShape> shapes(allocator);
-    if (!cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes) ||
+    Array<cloth_convex::ClothConvexFaces> convexes(allocator);
+    if (!cloth_solver::BuildClothCollisionShapes(collision, Vec3d(1.0, 1.0, 1.0), 1.0, shapes,
+                                                 convexes) ||
         shapes.Size() != 1) {
         return ClothCollisionShape{};
     }

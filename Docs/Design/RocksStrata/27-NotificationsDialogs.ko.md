@@ -20,6 +20,7 @@ ST5e(09장)의 기준이다. 셸 주 창에 알림 목록을 달고 기능 모�
 | `FSlateNotificationManager::Get().AddNotification` | `EditorShell::Notifications().Add` | 전역 없이 셸 서비스 |
 | root 창 알림 목록 | 셸 주 창 루트 Overlay 맨 위 `NotificationList` | `ForWindow`는 후속 |
 | `FMessageLog` 알림 "Show Message Log" | `EditorNotifications::AddShowLogLink` — Output Log 패널 열기 | 메시지 로그 창 대신 Output Log |
+| `FMessageLog` listing 알림 "Show Message Log"(listing 지정) | `EditorNotifications::AddShowMessageLogLink(info, listing)` — 범용 Message Log 패널의 그 listing 열기 | listing을 등록한 기능(Sparks compile 진단 — ScriptRuntime 32.112절 f4-D8)만. 일반 실패 알림은 위 줄 그대로 |
 | `FMessageDialog::Open`(차단) | ToolElements `MessageDialog`(콜백) | 있는 것 — 새 API 없음 |
 | `IDesktopPlatform::SaveFileDialog` | DesktopDialogs `ShowSaveFileDialog` | ST5e3 |
 | `IDesktopPlatform::OpenDirectoryDialog` | DesktopDialogs `ShowOpenDirectoryDialog` | ST5e3 |

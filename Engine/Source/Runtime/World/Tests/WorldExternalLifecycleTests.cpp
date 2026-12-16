@@ -1137,6 +1137,39 @@ TEST(ExternalLifecycle_EditorWorldConstructs) {
         REQUIRE(world.FinishSpawning(deferred.Value()));
         CHECK(LogIs("bCdC"));
 
+        // 편입(decode)한 Actor에는 Construct가 없고, 편입 뒤 그 Actor에 붙인 Component는 한 번
+        // 받는다(32.111절 리뷰 S1 — 레벨 읽기의 편입 묶음).
+        ResetLog();
+        RootRef<Object> held[1];
+        {
+            auto permit = world.BeginExternalCreation();
+            REQUIRE(permit);
+            auto context = permit.Value().CreateContext(fixture.allocator);
+            REQUIRE(context);
+            nextTag = 'f';
+            auto made = context.Value()->Create<Actor>(KindId(Kind::ActorConstruct));
+            REQUIRE(made);
+            const ObjectHandle roots[] = {made.Value()};
+            REQUIRE(context.Value()->Commit(Span<const ObjectHandle>(roots, 1),
+                                            Span<RootRef<Object>>(held, 1)));
+        }
+
+        // 편입은 RootRef를 넘겨받아 비운다 — handle을 먼저 둔다.
+        const ObjectHandle adoptedActor = held[0].Handle();
+        const Guid ids[] = {Guid{0xE3, 1}};
+        ActorAdoptGroup group;
+        group.actorCount = 1;
+        const ActorAdoptGroup groups[] = {group};
+        ActorAdoptOptions options;
+        options.entityIds = ids;
+        options.groups = groups;
+        auto adopted = world.AdoptActors(held, options);
+        REQUIRE(adopted);
+        CHECK(adopted.Value().failedGroups == 0);
+        CHECK(!AnyPathLogged());
+        REQUIRE(fixture.AddComponent(adoptedActor, Kind::ComponentConstruct, 'g'));
+        CHECK(LogIs("gC"));
+
         // Construct 비트가 없는 타입은 부르지 않는다.
         ResetLog();
         REQUIRE(fixture.Spawn(Kind::ActorSetup, 'e'));

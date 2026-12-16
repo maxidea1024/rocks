@@ -23,8 +23,57 @@ inline constexpr AssetId PlumeEngineScriptGravityForceId{
 inline constexpr Guid PlumeEngineScriptGravityForceVersionId{0x0468830d387f426eull,
                                                              0xa316ec160e524088ull};
 
+// 무작위 라이브러리 함수(Functions/V2/ — 06.12.15절 PU4f2a)다.
+// Calculate Random Bool: 무작위 참·거짓(Integer 함수 [0, 1]을 bool로).
+inline constexpr AssetId PlumeEngineScriptCalculateRandomBoolId{
+    Guid{0x341dc1bead5c4e64ull, 0xa63579db574156b0ull}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomBoolVersionId{0x7af19bde68a0444full,
+                                                                    0x987877b74d305b2dull};
+
+// Calculate Random Range: 일반 수치 타입의 성분마다 [Min, Max) 무작위 값.
+inline constexpr AssetId PlumeEngineScriptCalculateRandomRangeId{
+    Guid{0x44b394d6d2c24373ull, 0x8d1a94349c9501c9ull}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomRangeVersionId{0x6eee0b1639f54cb4ull,
+                                                                     0xbf72d29dc946e4efull};
+
+// Calculate Random Range Float: [Min, Max) 무작위 float.
+inline constexpr AssetId PlumeEngineScriptCalculateRandomRangeFloatId{
+    Guid{0x9e0cfa7f888f4d6full, 0xb25301dd0650eaddull}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomRangeFloatVersionId{0x9e99f9a631cf4ed8ull,
+                                                                          0x85a7678dc427f2cbull};
+
+// Calculate Random Range Integer: [Min, Max](양 끝 포함) 무작위 int.
+inline constexpr AssetId PlumeEngineScriptCalculateRandomRangeIntegerId{
+    Guid{0x8d1425486e3447a2ull, 0xa623b1147f32040full}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomRangeIntegerVersionId{0xd5b14f40e6974f32ull,
+                                                                            0x96d56e9fe2be1f34ull};
+
+// Calculate Random Unit Vector: 길이 1인 무작위 3D·2D 방향.
+inline constexpr AssetId PlumeEngineScriptCalculateRandomUnitVectorId{
+    Guid{0xf3472b9b42974296ull, 0xb0521d9838e25917ull}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomUnitVectorVersionId{0x30844a2e5b3e4c03ull,
+                                                                          0xb121907fef40b643ull};
+
 // 모든 엔진 스크립트다(경로 순).
 inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
+    {PlumeEngineScriptCalculateRandomBoolId, PlumeEngineScriptCalculateRandomBoolVersionId,
+     "/Engine/Plume/Functions/V2/CalculateRandomBool",
+     "SourceArt/Plume/Functions/V2/CalculateRandomBool.rplumescript"},
+    {PlumeEngineScriptCalculateRandomRangeId, PlumeEngineScriptCalculateRandomRangeVersionId,
+     "/Engine/Plume/Functions/V2/CalculateRandomRange",
+     "SourceArt/Plume/Functions/V2/CalculateRandomRange.rplumescript"},
+    {PlumeEngineScriptCalculateRandomRangeFloatId,
+     PlumeEngineScriptCalculateRandomRangeFloatVersionId,
+     "/Engine/Plume/Functions/V2/CalculateRandomRangeFloat",
+     "SourceArt/Plume/Functions/V2/CalculateRandomRangeFloat.rplumescript"},
+    {PlumeEngineScriptCalculateRandomRangeIntegerId,
+     PlumeEngineScriptCalculateRandomRangeIntegerVersionId,
+     "/Engine/Plume/Functions/V2/CalculateRandomRangeInteger",
+     "SourceArt/Plume/Functions/V2/CalculateRandomRangeInteger.rplumescript"},
+    {PlumeEngineScriptCalculateRandomUnitVectorId,
+     PlumeEngineScriptCalculateRandomUnitVectorVersionId,
+     "/Engine/Plume/Functions/V2/CalculateRandomUnitVector",
+     "SourceArt/Plume/Functions/V2/CalculateRandomUnitVector.rplumescript"},
     {PlumeEngineScriptGravityForceId, PlumeEngineScriptGravityForceVersionId,
      "/Engine/Plume/Modules/Update/Forces/GravityForce",
      "SourceArt/Plume/Modules/Update/Forces/GravityForce.rplumescript"},
