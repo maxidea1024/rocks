@@ -143,7 +143,7 @@ UE `UTransBuffer`의 중첩 규칙을 따르고, Transaction마다 id(늘어나�
 | 5 | 15.5절 dirty 임시 규칙·15.6 (d)·15.12절 `SetRewriteHandler`를 19장 19.3절로 대신함(ST4e1) |
 | 6 | 편집 동반 필드(`EditBatch::companions` — CN-D31, 40장 40.9절 EF1)를 항목 필드와 같은 첫 기록 규칙으로 기록·확정, 15.6 (b) hook 쪽 해소 |
 | 7 | reload remap(15.13절 — 40장 RM1, Sparks EI6f3): 교체 구간, `RemapObjects`(handle 교체·FieldId 다시 묶기·ended면 비움), 구조 단계 `RemapObjects`, 저장 중 `HoldBusy`, 15.6 (f) 해소 |
-| 10 | RM1b 리뷰 반영(15.13절): `StructuralStep::RemapObjects`가 `Result<bool>`(바꿨는지), 바뀐 것이 있을 때만 닫을 때 `HistoryChanged`, `InspectLifecycle`의 StaleHandle 밖 오류는 실패(비움), to가 ended에도 있음 InvalidArgument, 비우기가 이미 예약됐으면 바로 reset, 대상이 다 빠진 값 단계는 남김(적용이 건너뛴다), outcome 수 정의 |
+| 10 | RM1b 리뷰 반영(15.13절): 없음 쪽 항목의 owner가 pairs면 Destroyed(새 Outer 아래로는 같은 handle로 되살릴 수 없다), `StructuralStep::RemapObjects`가 `Result<bool>`(바꿨는지), 바뀐 것이 있을 때만 닫을 때 `HistoryChanged`, `InspectLifecycle`의 StaleHandle 밖 오류는 실패(비움), to가 ended에도 있음 InvalidArgument, 비우기가 이미 예약됐으면 바로 reset, 대상이 다 빠진 값 단계는 남김(적용이 건너뛴다), outcome 수 정의 |
 | 9 | RM1a 리뷰 반영(15.13절): 열린 편집이 있으면 구간 열기 Busy, 지금 없는(hold) 대상은 다시 묶지 않음 |
 | 8 | RM1 설계 교차검증 반영(15.13절): 다시 묶기는 값 형 레코드가 같을 때만(배치가 바뀐 값은 버림 — 변환은 RM2), 값 상자 안 weak 교체, ended는 값 대상 빼기·참조 null·루트만 비우기, 있음 고정 놓고 다시 잡기, `StructuralStep::RemapObjects` 순수 가상, 셸 순서에 `NotifyFrameEnd`, 입력 검사(to 중복·to가 from에), `HoldBusy` 뺌(모달 프레임은 셸 일을 돌리지 않음), Prune 미루기 대신 문서 Bump 미루기, handle 자리 목록 |
 
@@ -195,7 +195,7 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
      - 대상 객체가 ended면 그 대상을 뺀다(droppedTargets — 되돌릴 객체가 없다).
      - 대상 객체가 pairs면 새 handle로 바꾼다.
      - 담은 handle: 참조 기록(`UndoReferenceValue::ReplaceTargets`)과 값 상자 안 weak(코어 `ReplaceUndoValueHandles`, CN-D32)를 pairs면 to로, ended면 null로 바꾼다(clearedReferences — UE collector가 끝난 객체를 지우는 것과 같다).
-     - 살아 있는지: `InspectLifecycle`이 Alive면 살아 있고, StaleHandle이거나 Alive가 아니면 지금 없다. 그 밖의 오류(WrongThread 등 계약 위반)는 실패다(아래 비우기 — 개정 10).
+     - 살아 있는지: `InspectLifecycle`이 Alive면 살아 있고, StaleHandle(회수된 handle)이거나 상태가 Alive가 아니면(Unreachable 등) 지금 없다. 그 밖의 오류(WrongThread 등 계약 위반)는 실패다(아래 비우기 — 개정 10).
      - 다시 묶기: 대상이 살아 있고(지금 없는 쪽 — 구조 단계 hold — 대상은 묶지 않는다. 되살린 뒤 적용 `ApplyUndo`가 필드마다 모양을 맞추고 맞지 않으면 그 대상의 적용 실패로 알린다) 대상이 바뀌었거나 그 형이 revisedTypes에 들면 필드마다 코어 `RebindUndoValue`·`RebindUndoReferences`(CN-D32)로 지금 형의 같은 FieldId 필드에 묶는다. 필드가 없거나(NotFound) 값 형 레코드가 다르면(TypeMismatch — 배치가 바뀐 Sparks struct·enum 포함) 그 필드 기록을 버린다(droppedFields).
      - 줄이기: 필드가 다 빠진 대상을 뺀다. 대상이 다 빠진 값 단계는 남긴다(적용이 대상 0을 건너뛴다 — 개정 10). 확정 기록이 하나도 남지 않은 Transaction은 목록에서 빼고(장벽은 15.7절 버리기처럼 보정한다) 센다(droppedTransactions).
      - 버리거나 지운 것이 있으면 Info `The Sparks reload dropped {Fields} recorded field value(s) and {Targets} recorded object(s) and cleared {References} reference(s) to ended objects; {Transactions} undo step(s) became empty and were removed`.
@@ -203,7 +203,7 @@ UE 근거: `UTransBuffer::OnObjectsReinstanced`(`Editor/UnrealEd/Private/EditorT
    - 고정: 단계 Remap이 덮개 목록을 다시 만들고 있음 고정을 놓은 뒤 끝에 `RefreshAllPins`로 새 handle에 다시 잡는다(옛 객체 고정이 풀려 회수된다 — f3-D9 "살아 있는 instance 0"을 막지 않는다).
    - 그 밖의 실패(할당·lease·handle 교체·구조 단계의 다른 오류)는 일부 교체가 남을 수 있으므로 기록부 전체를 비운다(Warning, reset 참). 결과는 Success다 — 빈 기록부는 일관된다.
 4. **구조 단계 계약 `virtual Result<bool> StructuralStep::RemapObjects(const ObjectRemapTable&) = 0`.** 참은 쥔 handle을 하나라도 바꿨거나 뺐다는 뜻이다(개정 10 — 닫을 때 통지 판단, 2). 17장 17.6절 인터페이스에 더한다(17장은 500줄 한도라 여기 적는다). 순수 가상이다 — `TouchesObjects()`로 가르지 않는다(`SelectionStep`은 거짓인데 handle을 쥔다). 단계는 쥔 handle을 모두 바꾼다. 구현:
-   - `SubtreeRecord`: 항목의 root·owner, 부착 기록의 child·parent, orders(부모·자식), `orderedChildren`, imports·strongImports를 바꾼다. 있음 쪽 nodes(Prepare가 다시 구한다)는 바꾸고 ended는 목록에서 뺀다. 루트·owner·부착 child·parent·import가 ended면 Destroyed다. hold(없음 쪽 슬롯)는 바꾸지 않는다 — 없음 쪽 루트는 살아 있지 않아 pairs에 없다. 덮개 목록(`objects_`·`covered_`)을 새 handle로 다시 만들고 `presentPin`·`pins`를 놓는다(`RefreshAllPins`가 다시 잡는다 — 유효한 고정은 다시 잡지 않으므로 놓아야 옛 객체가 풀린다). 스냅샷 byte 안 내부 참조는 graph 안 번호라 바꿀 것이 없다. 스냅샷 안 Sparks 형 노드는 되살릴 때 지금 revision으로 FieldId로 읽힌다(레벨 로드와 같다 — 기반이 바뀐 R3 형이면 그때 로드 실패로 알린다, 한계).
+   - `SubtreeRecord`: 항목의 root·owner, 부착 기록의 child·parent, orders(부모·자식), `orderedChildren`, imports·strongImports를 바꾼다. 있음 쪽 nodes(Prepare가 다시 구한다)는 바꾸고 ended는 목록에서 뺀다. 루트·owner·부착 child·parent·import가 ended면 Destroyed다. 없음 쪽 항목의 owner(되살릴 Outer)가 pairs여도 Destroyed다(개정 10 — 붙잡은 슬롯은 (Outer, 이름)으로 맞춰 되살리므로 새 Outer 아래에서는 같은 handle로 되살릴 수 없다. 있음 쪽 항목은 적용이 지울 때 새 Outer로 슬롯을 붙잡으므로 바꾼다). hold(없음 쪽 슬롯)는 바꾸지 않는다 — 없음 쪽 루트는 살아 있지 않아 pairs에 없다. 덮개 목록(`objects_`·`covered_`)을 새 handle로 다시 만들고 `presentPin`·`pins`를 놓는다(`RefreshAllPins`가 다시 잡는다 — 유효한 고정은 다시 잡지 않으므로 놓아야 옛 객체가 풀린다). 스냅샷 byte 안 내부 참조는 graph 안 번호라 바꿀 것이 없다. 스냅샷 안 Sparks 형 노드는 되살릴 때 지금 revision으로 FieldId로 읽힌다(레벨 로드와 같다 — 기반이 바뀐 R3 형이면 그때 로드 실패로 알린다, 한계).
    - `AttachRecord`: 항목의 child·parent(ended면 Destroyed). `RootRecord`: actor(ended면 Destroyed)·before·after(ended면 null — 루트 없음과 같다).
    - `SelectionStep`: 앞·뒤 목록의 handle을 바꾸고 ended는 목록에서 뺀다(선택은 내용이 아니다 — Destroyed를 내지 않는다).
    - `GraphPatchStep`·시험 단계: 명시적 무동작 성공(World 객체 handle을 쥐지 않는다).
