@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
@@ -39,7 +40,7 @@ inline constexpr uint32 MaxScriptTypeShareRuntimes = 64;
 inline constexpr uint16 NoScriptTypeShareSlot = 0xffff;
 
 // 공유 클래스 번호가 없음을 나타낸다.
-inline constexpr uint32 NoScriptSharedClass = ~uint32{0};
+inline constexpr uint32 NoScriptSharedClass = NumericLimits<uint32>::Max();
 
 // TypeRegistry 하나에 등록한 Sparks 클래스를 그 위의 runtime 여럿이 함께 쓰게 한다(g2-D1).
 //
