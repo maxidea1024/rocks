@@ -305,6 +305,11 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
             continue;
         }
 
+        // 배치가 좁힌 기반이다(RestrictFieldClass — 29장 ST6d 세부 2).
+        if (!instanced && node->fieldClass != TypeId{} && !candidate.IsA(node->fieldClass)) {
+            continue;
+        }
+
         auto named = TypeDisplayName(candidate.Schema());
         if (!named) {
             return Result<void>::Failure(named.Error());

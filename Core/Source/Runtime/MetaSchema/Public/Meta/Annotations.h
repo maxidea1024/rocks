@@ -228,10 +228,14 @@ using SetterParam = ConditionalT<IsArithmeticV<T> || IsEnumV<T>, T, const T&>;
 // 타입에 선언만으로 판정되는 표지(rocksReflectedSelf)를 남겨, 생성 헤더를 include하지 않은 번역
 // 단위에서 이 타입으로 리플렉션 템플릿을 쓰면 컴파일 오류가 난다(Meta/GeneratedType.h의
 // ReflectedDeclarationV, Docs/Design/ReflectionGeneratedSources.ko.md 8.1절). 표지는 정의하지 않는
-// 선언이라 타입의 크기·배치·aggregate 여부를 바꾸지 않는다.
+// 선언이라 타입의 크기·배치·aggregate 여부를 바꾸지 않는다. Sparks 재정의 대리(ScriptProxy —
+// Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D5)도 friend라 private 가상 함수를
+// 재정의하고 기반 구현을 부를 수 있다.
 #define ROCKS_GENERATED_BODY()                                                                     \
     template <class>                                                                               \
     friend struct ::rocks::GeneratedType;                                                          \
+    template <class>                                                                               \
+    friend class ::rocks::ScriptProxy;                                                             \
     friend struct ::rocks::detail::ReflectedDeclarationProbe;                                      \
     auto rocksReflectedSelf() noexcept -> decltype(this);                                          \
     [[clang::annotate("rocks", "rocks.generated")]] static void                                    \

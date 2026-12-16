@@ -130,10 +130,16 @@ struct SchemaFunction {
     bool isStatic = false;
     bool isAsync = false;
     bool overridable = false; // Sparks `override fn`의 대상이 될 수 있는지(LC2b, SD65)
-    bool pure = false;        // 관찰 가능한 상태를 바꾸지 않는다(LC3b)
-    bool oneShot = false;     // handle 없는 일회성 효과(LC3b)
-    bool deferred = false;    // 요청이 스크립트 단계 끝에 적용된다(SL 10.2절 — 표지, 검사 없음)
-    uint8 effects = 0;        // SchemaEffects 비트(LC3b)
+    // 재정의 가능 C++ 함수의 표지(ScriptRuntime 40장 33.6절 a-D2 — overridable과 함께만): 순수 가상
+    // (구현 강제), const 함수(const 재정의 문맥), IR-D14 재정의의 interface Sparks 이름(없으면 빈
+    // 값).
+    bool isAbstract = false;
+    bool isConst = false;
+    SchemaText interfaceName;
+    bool pure = false;     // 관찰 가능한 상태를 바꾸지 않는다(LC3b)
+    bool oneShot = false;  // handle 없는 일회성 효과(LC3b)
+    bool deferred = false; // 요청이 스크립트 단계 끝에 적용된다(SL 10.2절 — 표지, 검사 없음)
+    uint8 effects = 0;     // SchemaEffects 비트(LC3b)
     uint32 firstTypeParameter = 0;
     uint32 typeParameterCount = 0;
     uint32 firstParameter = 0;

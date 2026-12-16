@@ -4,6 +4,7 @@
 #include "Placement/PlacementMenus.h"
 #include "Selection/LevelEditorCommands.h"
 #include "Selection/LevelSelectMenu.h"
+#include "WorldOverride/WorldOverrideMenu.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
@@ -153,6 +154,16 @@ public:
             }
         }
 
+        // 주 툴바 Sparks 콤보와 World Override 절(41장 41.6절 1)도 같은 소유자다.
+        if (added) {
+            added = worldOverride_.Register(shell->Menus(), menus.Value());
+            if (!added) {
+                Log::Error(LogLevelEditor,
+                           "The Sparks tool bar menu could not be registered ({Error})",
+                           ErrorCodeName(added.Error()));
+            }
+        }
+
         if (!added) {
             menus.Value().Reset();
             token.Value().Reset();
@@ -209,9 +220,11 @@ private:
     SystemAllocator allocator_;
     // 명령 셋이다(등록 토큰보다 먼저 선언 — 토큰이 등록을 푼 뒤 부서진다).
     ui::CommandSet commandSet_{allocator_};
-    // 배치 메뉴·Select 메뉴다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤 부서진다).
+    // 배치 메뉴·Select 메뉴·Sparks 콤보다(메뉴 토큰보다 먼저 선언 — 토큰이 묶음을 뺀 뒤
+    // 부서진다).
     PlacementMenus placement_{allocator_};
     LevelSelectMenu selectMenu_{allocator_};
+    WorldOverrideMenu worldOverride_{allocator_};
     ShellExtensionToken token_;
     MenuOwnerToken menus_;
     CommandSetToken commandsToken_;

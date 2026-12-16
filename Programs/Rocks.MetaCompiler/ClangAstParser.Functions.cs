@@ -124,7 +124,10 @@ internal sealed partial class ClangAstParser
                 Owner = qualified,
                 Spec = spec,
                 IsStatic = isStatic,
-                IsConst = isConst
+                IsConst = isConst,
+                IsVirtual = Flag(member, "virtual") || HasAttribute(member, "OverrideAttr"),
+                IsPureVirtual = Flag(member, "pure"),
+                IsFinal = HasAttribute(member, "FinalAttr")
             };
             foreach (JsonElement parameter in Children(member).Where(child => Text(child, "kind") == "ParmVarDecl"))
             {
@@ -174,6 +177,40 @@ internal sealed partial class ClangAstParser
             }
         }
     }
+
+    // 표지 없는 멤버 함수를 model.UnreflectedFunctions에 더한다(ScriptRuntime 40장 RMC2716·2717 — 헤더 앞단과 같은 범위: 암시 멤버·생성자·소멸자·
+    // 연산자·변환 함수는 뺀다, 함수 템플릿은 넣는다). 매크로가 펼친 멤버(rocks 표지가 붙은 ROCKS_FUNCTION·ROCKS_SETTER·ROCKS_GETTER·생성 표지와
+    // ROCKS_GENERATED_BODY의 rocksReflectedSelf)는 헤더 앞단이 펼치지 않으므로 뺀다(접근자 이름은 SparksBinding이 Accessors에서 더한다).
+    private void ParseUnreflectedFunctions(ClassModel model, JsonElement[] members)
+    {
+        SourceSite saved = currentSite;
+        foreach (JsonElement member in members)
+        {
+            string kind = Text(member, "kind");
+            string name = Text(member, "name");
+            if (kind is not ("CXXMethodDecl" or "FunctionTemplateDecl") || Flag(member, "isImplicit") || !AsciiIdentifier.IsMatch(name) ||
+                name == GeneratedSelfMarker || Children(member).Any(child => Text(child, "kind") == "AnnotateAttr"))
+            {
+                continue;
+            }
+
+            if (kind == "FunctionTemplateDecl" && Children(member).Any(child => Text(child, "kind") is "CXXConstructorDecl" or "CXXConversionDecl"))
+            {
+                continue;
+            }
+
+            UpdateSite(member);
+            model.UnreflectedFunctions.Add(new(name, currentSite, HasAttribute(member, "OverrideAttr"), HasAttribute(member, "FinalAttr")));
+        }
+
+        currentSite = saved;
+    }
+
+    // ROCKS_GENERATED_BODY가 선언하는 표지 없는 멤버 함수 이름이다(Meta/Annotations.h).
+    private const string GeneratedSelfMarker = "rocksReflectedSelf";
+
+    // 선언의 속성 자식(OverrideAttr·FinalAttr …)이 있는가다.
+    private static bool HasAttribute(JsonElement node, string kind) => Children(node).Any(child => Text(child, "kind") == kind);
 
     // 매개변수·반환 칸의 합성 필드다(이름·소유자·쓴 철자 — 값 종류와 대상은 SchemaValidator가 채운다, ID는 쓰지 않는다).
     private static FieldModel Slot(FunctionModel function, string name, string spelling) => new()

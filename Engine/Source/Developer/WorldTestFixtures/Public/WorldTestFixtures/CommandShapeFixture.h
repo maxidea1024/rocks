@@ -79,8 +79,8 @@ class CommandShapeProbeComponent final : public Component {
 
 public:
     explicit CommandShapeProbeComponent(Allocator& allocator) noexcept
-        : Component(allocator), payloads(allocator), rows(allocator), anyAsset(allocator),
-          kindAsset(allocator) {
+        : Component(allocator), payloads(allocator), rows(allocator), kindList(allocator),
+          anyAsset(allocator), kindAsset(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Shapes") Optional<int32> maybeCount;
@@ -94,6 +94,8 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Kinds") ClassRef<CommandShapeKind> kind;
     ROCKS_PROPERTY(Edit, Category = "Kinds", AllowAbstract, NoClear)
     ClassRef<CommandShapeKind> anyKind;
+    // 클래스 원소 배열이다(Inspector 배치 RestrictFieldClass가 원소 행까지 좁히는지 — Strata 29장).
+    ROCKS_PROPERTY(Edit, Category = "Kinds") Array<ClassRef<CommandShapeKind>> kindList;
     ROCKS_PROPERTY(Edit, Category = "Kinds",
                    ExcludedTypes = "rocks::world_fixture::CommandShapeDerived")
     InstancedStruct<CommandShapeBase> baseOnly;

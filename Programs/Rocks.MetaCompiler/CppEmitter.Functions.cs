@@ -117,8 +117,7 @@ internal static partial class CppEmitter
                 Body(members.Count != 0 || function.ReturnsResult
                     ? $"auto& f = *static_cast<detail::generated_frames::{frame}*>(frame);"
                     : "static_cast<void>(frame);");
-                string arguments = string.Join(", ", function.Parameters.Select((slot, index) =>
-                    slot.NativeSpelling == FunctionRules.StringViewSpelling ? $"f.p{index}.Get().View()" : $"f.p{index}.Get()"));
+                string arguments = FrameArguments(function);
                 string call;
                 if (function.IsStatic)
                 {
@@ -177,32 +176,42 @@ internal static partial class CppEmitter
                     call = $"target.Value()->{function.Name}({arguments})";
                 }
 
-                if (function.ReturnsResult)
-                {
-                    Body($"auto done = {call};");
-                    Body("if (!done) {");
-                    Body("f.error = done.Error();");
-                    Body("return Result<void>::Success();");
-                    Body("}");
-                    if (function.Result is not null)
-                    {
-                        Body("f.result.Get() = Move(done.Value());");
-                    }
-                }
-                else if (function.Result is not null)
-                {
-                    Body($"f.result.Get() = {call};");
-                }
-                else
-                {
-                    Body($"{call};");
-                }
-
-                Body("return Result<void>::Success();");
+                EmitFrameCall(function, call, Body);
                 Body("}");
             });
         }
     }
+
+    // thunk의 호출과 결과 기록이다(frame `f`의 result·error 칸 — invoke thunk와 기반 호출 thunk가 같이 쓴다). 함수 본문의 끝 return까지 낸다.
+    private static void EmitFrameCall(FunctionModel function, string call, Action<string> Body)
+    {
+        if (function.ReturnsResult)
+        {
+            Body($"auto done = {call};");
+            Body("if (!done) {");
+            Body("f.error = done.Error();");
+            Body("return Result<void>::Success();");
+            Body("}");
+            if (function.Result is not null)
+            {
+                Body("f.result.Get() = Move(done.Value());");
+            }
+        }
+        else if (function.Result is not null)
+        {
+            Body($"f.result.Get() = {call};");
+        }
+        else
+        {
+            Body($"{call};");
+        }
+
+        Body("return Result<void>::Success();");
+    }
+
+    // frame에서 인자를 읽는 호출 인자 목록이다(문자열 view는 frame의 String에서 view를 꺼낸다).
+    private static string FrameArguments(FunctionModel function) => string.Join(", ", function.Parameters.Select((slot, index) =>
+        slot.NativeSpelling == FunctionRules.StringViewSpelling ? $"f.p{index}.Get().View()" : $"f.p{index}.Get()"));
 
     // 칸 하나의 ParameterSchema 초기화다({이름, 값, 원소, 키, flags, maxElements, offset}).
     private static string SlotSchema(FieldModel slot, string frame, string member) =>
@@ -279,7 +288,7 @@ internal static partial class CppEmitter
             string error = function.ReturnsResult ? $"static_cast<uint32>(offsetof({frame}, error))" : "0u";
             FunctionGuarded(function, Body, () => Body(
                 $"RuntimeFunctionOps{{{GuidValue(function.Id)}, &detail::ConstructFunctionFrame<{frame}>, &detail::DestroyFunctionFrame<{frame}>, " +
-                $"&{self}::{InvokeName(function)}, nullptr, {parameters}, {result}, {error}}},"));
+                $"&{self}::{InvokeName(function)}, {parameters}, {result}, {error}}},"));
         }
 
         Body("RuntimeFunctionOps{},");

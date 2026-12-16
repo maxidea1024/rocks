@@ -769,10 +769,17 @@ enum class FunctionFlags : uint32 {
     ScriptCallable = 1u << 6,
     ScriptGetter = 1u << 7,
     ScriptSetter = 1u << 8,
+    // Sparks가 재정의할 수 있는 C++ 가상 함수다(ROCKS_FUNCTION(ScriptOverridable) — Docs/Design/
+    // ScriptRuntime/40-EI10-Plan.ko.md 33절 e10-D1, UE BlueprintNativeEvent). 노출을
+    // 포함한다(Sparks가 부를 수 있다). Static·EditorOnly·Pure와 같이 쓸 수 없다.
+    ScriptOverridable = 1u << 9,
+    // ScriptOverridable 순수 가상 함수다(UE BlueprintImplementableEvent — 구체 Sparks 클래스가
+    // 반드시 재정의한다). ScriptOverridable과 함께만 쓴다.
+    ScriptAbstract = 1u << 10,
 };
 
 // FunctionFlags의 알려진 비트 전부다(등록 검사).
-inline constexpr uint32 KnownFunctionFlags = (1u << 9) - 1;
+inline constexpr uint32 KnownFunctionFlags = (1u << 11) - 1;
 
 // 타입 체인 하나의 변경 통지 대상(Notify 필드·함수) 수
 // 상한이다(Docs/Design/ChangeNotification.ko.md CN-D2 — 넘으면 등록 InvalidArgument). 통지 번호는

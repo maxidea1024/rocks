@@ -119,7 +119,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 | EI7 네트워크·저장·결정성·디버거 | `@net`·RPC·R4, `@save`, `@deterministic`, 디버거(DAP) | SE-G8·G9·G11, SE-B3·B10, SE-C6 | LC6·LC7 |
 | EI8 AOT 빌드 편입 | 생성 C++을 target 빌드에 넣는다 | SE-B2·B9 | LC9 |
 | EI9 출시 | 쿡·서명·eval 정책 | SE-A4, SE-B6·B9 | LC4 |
-| EI10 native 재정의·interface 구현 | C++ 가상 함수의 Sparks 재정의 dispatch(함수 리플렉션 [FR3](FunctionReflection.ko.md) `ScriptOverridable` — 동기 호출·반환, bool 반환은 FD13대로 `Result<bool>`)와 Sparks class의 엔진 interface 구현(인터페이스 리플렉션 [IF3](InterfaceReflection.ko.md) `ScriptImplemented`). World 밖(에셋 범위) 객체의 Sparks instance 경계도 이 단계가 정한다. 착수는 EI6(f까지) 다음, EI7 전이다(2026-12-15 — AI7 스크립트 노드 AiRuntime AID63가 기다린다) | FR1, IF1·IF2, SE-O3 | LC6 |
+| EI10 native 재정의·interface 구현 | C++ 가상 함수의 Sparks 재정의 dispatch(함수 리플렉션 [FR3](FunctionReflection.ko.md) `ScriptOverridable` — 동기 호출·반환, bool 반환은 FD13대로 `Result<bool>`)와 Sparks class의 엔진 interface 구현(인터페이스 리플렉션 [IF3](InterfaceReflection.ko.md) `ScriptImplemented`). World 밖(에셋 범위) 객체의 Sparks instance 경계도 이 단계가 정한다. 착수는 EI6(f까지) 다음, EI7 전이다(2026-12-15 — AI7 스크립트 노드 AiRuntime AID63가 기다린다). 계획 [ScriptRuntime](ScriptRuntime/40-EI10-Plan.ko.md) 33절(EI10a–f, 2026-12-17) | FR1, IF1·IF2, SE-O3 | LC6 |
 
 ## 4. 개정 기록
 

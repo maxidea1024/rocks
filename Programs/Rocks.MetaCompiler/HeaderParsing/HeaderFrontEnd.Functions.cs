@@ -176,7 +176,10 @@ internal sealed partial class HeaderFrontEnd
             Owner = model.Name,
             Spec = spec,
             IsStatic = parsed.Static,
-            IsConst = qualifiers.Take(noexceptAt).Any(token => token.IsIdentifier("const"))
+            IsConst = qualifiers.Take(noexceptAt).Any(token => token.IsIdentifier("const")),
+            IsVirtual = parsed.Virtual || trailing.Any(token => token.IsIdentifier("override")),
+            IsPureVirtual = trailing.Count >= 2 && trailing[^2].IsPunctuator("=") && trailing[^1].Kind == CppTokenKind.Number && trailing[^1].Text == "0",
+            IsFinal = trailing.Any(token => token.IsIdentifier("final"))
         };
         foreach (IReadOnlyList<CppToken> parameter in parsed.Parameters)
         {
