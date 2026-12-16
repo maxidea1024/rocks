@@ -103,4 +103,6 @@
 | PUD97 | 엔진 스크립트는 UE와 같은 인터페이스·동작을 Rocks 그래프로 짓는다 — 구조(모드·묶음·호출·맵)는 노드, 긴 산술은 코드 노드, UE 자산·기계 변환 그래프는 넣지 않음 | UE 그래프 변환기(Epic 콘텐츠를 옮김), 전부 코드 노드(static 분기·호출이 편집기에서 안 보임) | 6.12.15절 |
 | PUD98 | UE 콘텐츠 enum은 Plume 엔진 타입(`PlumeLibraryEnums`)으로 코드에 등록 — 값은 UE 차례, 이름 PascalCase, 표시 문자열은 PU16 | enum 자산 타입(PUO15 — 사용자 enum 자산과 함께) | 6.12.15절 |
 | PUD99 | 엔진 함수는 UE 노출 버전의 인터페이스·동작을 따르고 Rocks 모듈은 노출 버전 핀으로 부른다(옛 버전 호출은 식이 같음을 판독으로 확인하고, 핀 이름·타입·쓰지 않는 입력·엔진 값 읽기 방식의 차이는 그 단계 절에 모두 적는다 — `TransformPosition` 1.0 vec3 ↔ 2.0 position) | 옛 버전 판도 원본에 둠(여러 버전 원본은 PU16) | 6.12.15절 |
-| PUD100 | `Plume.Call`은 입력과 출력이 같은 이름일 수 있다 — 출력 핀 키를 `<이름>#Out`으로, 표시 이름과 짝 짓기는 목록 이름 | NodeGraph 핀 키를 방향별로 나눔(노드 안 키 유일이 문서·편집기 불변식이라 영향이 넓다), 같은 이름 거부(UE 함수 TransformPosition 2.0을 못 부름) | 6.11.3절 핀 세부 |
+| PUD100 | `Plume.Call`은 입력과 출력이 같은 이름일 수 있다 — 출력 핀 키를 `<이름>#Out`으로(규칙은 공개 `PlumeCallOutputPinKey` 하나), 표시 이름과 짝 짓기는 목록 이름, 호출 새로 고침은 간선을 (방향, 목록 이름)으로 옮김 | NodeGraph 핀 키를 방향별로 나눔(노드 안 키 유일이 문서·편집기 불변식이라 영향이 넓다), 같은 이름 거부(UE 함수 TransformPosition 2.0을 못 부름) | 6.11.3절 핀 세부 |
+| PUD101 | `TransformStack_Rotation`은 맵 쓰기 묶음 대신 출력마다 `Rotation Mode` StaticSwitch로 값을 고른다(맵이 함수 밖으로 나가지 않아 값이 같다) | UE처럼 `Local.Module` 맵 묶음 | 6.12.15절 |
+| PUD102 | `MatrixToQuaternion`은 UE VM 판 `FastMatrixToQuaternion` 식(같은 값 대각은 앞 index 가지), GPU 판도 같은 규칙 | UE GPU HLSL 판 식 | 6.12.15절 |

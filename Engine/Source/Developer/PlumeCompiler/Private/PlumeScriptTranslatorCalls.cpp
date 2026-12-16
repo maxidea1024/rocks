@@ -348,7 +348,8 @@ bool PlumeScriptTranslator::LowerCall(uint32 node) noexcept {
         }
 
         if (value == FrontNone) {
-            ReportName(PlumeCompileMessageCode::CallInterfaceMismatch, id, pin.key, pin.key);
+            // subject는 목록 이름(표시 이름)이다 — 키 "<이름>#Out"은 화면에 없다(PUD100).
+            Report(PlumeCompileMessageCode::CallInterfaceMismatch, id, pin.key, pin.displayName);
             value = ErrorValue();
         }
 
