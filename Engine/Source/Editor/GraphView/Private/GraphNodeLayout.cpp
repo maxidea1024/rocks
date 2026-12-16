@@ -63,9 +63,16 @@ float SlotWidth(const GraphNodeStyle& style, const GraphMargin& padding,
     return padding.left + style.pinWidgetInset * 2.0f + RowContent(style, row).x + padding.right;
 }
 
+// 줄 내용이 바라는 높이다(최소 높이 전).
+float NaturalSlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
+                        const GraphPinRowInput& row) noexcept {
+    return padding.top + style.pinWidgetInset * 2.0f + RowContent(style, row).y + padding.bottom;
+}
+
+// 줄 높이다(MEG4 — 최소 높이 pinRowMinHeight).
 float SlotHeight(const GraphNodeStyle& style, const GraphMargin& padding,
                  const GraphPinRowInput& row) noexcept {
-    return padding.top + style.pinWidgetInset * 2.0f + RowContent(style, row).y + padding.bottom;
+    return math::Max(style.pinRowMinHeight, NaturalSlotHeight(style, padding, row));
 }
 
 Box2<float> BoxAt(Vec2 origin, Vec2 size) noexcept {
@@ -85,10 +92,12 @@ Result<void> PlaceColumn(const GraphNodeStyle& style, Span<const GraphPinRowInpu
         const Vec2 content = RowContent(style, row);
         const Vec2 icon = IconSize(style, row.kind);
         const float slotHeight = SlotHeight(style, padding, row);
+        // 최소 높이로 늘어난 줄은 위젯을 세로 가운데에 둔다.
+        const float extra = slotHeight - NaturalSlotHeight(style, padding, row);
         const float widgetWidth = style.pinWidgetInset * 2.0f + content.x;
         const float widgetHeight = style.pinWidgetInset * 2.0f + content.y;
         const float widgetLeft = input ? padding.left : nodeWidth - padding.right - widgetWidth;
-        const float widgetTop = y + padding.top;
+        const float widgetTop = y + padding.top + extra * 0.5f;
         const float contentLeft = widgetLeft + style.pinWidgetInset;
         const float contentRight = widgetLeft + widgetWidth - style.pinWidgetInset;
         const bool wraps = RowWraps(style, row);
@@ -188,7 +197,7 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
         outputHeight += SlotHeight(style, style.outputPinPadding, row);
     }
 
-    width = math::Max(width, inputWidth + outputWidth);
+    width = math::Max(width, math::Max(style.minNodeWidth, inputWidth + outputWidth));
     const bool banner = HasSize(input.bannerSize);
     const bool error = HasSize(input.errorSize);
     if (banner) {
@@ -218,6 +227,15 @@ Result<void> ComputeGraphNodeLayout(const GraphNodeStyle& style, const GraphNode
     }
 
     float y = pinTop + math::Max(inputHeight, outputHeight) + style.pinAreaVerticalPadding;
+    out.pinArea = Box2<float>({0.0f, titleHeight}, {width, y});
+    if (input.outputs.IsEmpty()) {
+        out.columnSplit = width;
+    } else if (input.inputs.IsEmpty()) {
+        out.columnSplit = 0.0f;
+    } else {
+        out.columnSplit = width - outputWidth;
+    }
+
     if (banner) {
         out.hasBanner = true;
         out.banner = BoxAt({style.bannerHorizontalPadding, y},

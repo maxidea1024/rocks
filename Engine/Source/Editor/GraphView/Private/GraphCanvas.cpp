@@ -595,7 +595,7 @@ Result<void> GraphCanvas::Arrange(const ui::Geometry& geometry) noexcept {
 Result<void> GraphCanvas::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     const ui::Geometry& geometry = GetGeometry();
     auto painted = list.TryAddBrush(geometry.MakeChild(geometry.size, {}, {}, {}), SolidBrush(),
-                                    list.Theme().Get(style_.background), layer);
+                                    style_.background, layer);
     if (!painted || !style_.showGrid) {
         return painted;
     }
@@ -674,13 +674,18 @@ ui::PointerReply GraphCanvas::OnPointerEvent(const ui::PointerEvent& event) noex
             const GraphHit hit = HitTestGraph(*local);
             Optional<GraphPinRef> pin;
             Optional<nodegraph::GraphEdge> wire;
+            Optional<Guid> node;
             if (hit.kind == GraphHitKind::Pin) {
                 pin = GraphPinRef{hit.node, hit.pin, hit.direction};
+                node = hit.node;
+            } else if (hit.kind == GraphHitKind::Node) {
+                node = hit.node;
             } else if (hit.kind == GraphHitKind::Wire) {
                 wire = hit.edge;
             }
 
             SetHover(pin, wire);
+            SetHoverNode(node);
             break;
         }
 
@@ -779,6 +784,7 @@ void GraphCanvas::OnPointerCaptureLost(ui::PointerSource source, uint32 user,
 
 void GraphCanvas::OnMouseLeave(uint32 user) noexcept {
     SetHover({}, {});
+    SetHoverNode({});
     Element::OnMouseLeave(user);
 }
 
@@ -1406,6 +1412,7 @@ void GraphCanvas::ClearNodes() noexcept {
     nodes_.Clear();
     nodesGraph_ = Guid{};
     SetHover({}, {});
+    hoveredNode_.Reset();
 }
 
 usize GraphCanvas::LayerIndexFor(const nodegraph::Graph& graph, Guid node) const noexcept {
@@ -1734,6 +1741,36 @@ void GraphCanvas::ValidateHover() noexcept {
 
     // 남은 핀의 연결 여부가 바뀌었을 수 있어 강조 대상도 다시 정한다.
     SetHover(pin, wire);
+    // 다시 만든 노드 Element에도 hover 테두리를 맞춘다(노드가 사라졌으면 지운다).
+    const Optional<Guid> node = hoveredNode_;
+    hoveredNode_.Reset();
+    SetHoverNode(node);
+}
+
+void GraphCanvas::SetHoverNode(const Optional<Guid>& node) noexcept {
+    if (node == hoveredNode_) {
+        return;
+    }
+
+    if (hoveredNode_) {
+        if (NodeEntry* entry = nodes_.Find(*hoveredNode_);
+            entry != nullptr && entry->element.Get() != nullptr) {
+            entry->element->SetHovered(false);
+        }
+    }
+
+    hoveredNode_ = node;
+    if (!hoveredNode_) {
+        return;
+    }
+
+    NodeEntry* entry = nodes_.Find(*hoveredNode_);
+    if (entry == nullptr || entry->element.Get() == nullptr) {
+        hoveredNode_.Reset();
+        return;
+    }
+
+    entry->element->SetHovered(true);
 }
 
 Result<void> GraphCanvas::FillNode(const nodegraph::GraphReadView& view,

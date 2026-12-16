@@ -318,4 +318,132 @@ bool OpenSession(CommandletOutput& output, Allocator& allocator, StringView comm
     return true;
 }
 
+namespace {
+
+// 편집 경고 이름이다(EditorWarningKind 순서).
+const char* WarningName(EditorWarningKind kind) noexcept {
+    constexpr const char* Names[] = {"ExcludedDependency",
+                                     "UnresolvedImport",
+                                     "DroppedUnresolvedImport",
+                                     "NotDurable",
+                                     "OrphanNotDeleted",
+                                     "AliasResolved",
+                                     "AliasTableUnreadable",
+                                     "AliasNotRestored",
+                                     "AliasRemoved",
+                                     "ImportRecordDropped",
+                                     "ImportWarning",
+                                     "OrphanedOutput",
+                                     "ClassDefaultsChanged",
+                                     "ClassDefaultsUnavailable",
+                                     "SourceRebuildWarning",
+                                     "DroppedEventBindings",
+                                     "UnresolvedEventBindings",
+                                     "DuplicateWarning"};
+    static_assert(sizeof(Names) / sizeof(Names[0]) ==
+                      static_cast<usize>(EditorWarningKind::DuplicateWarning) + 1,
+                  "every editor warning needs a name");
+    return Names[static_cast<usize>(kind)];
+}
+
+// 진단 코드 이름이다(None이면 원본 오류 이름).
+const char* DiagnosticName(const AssetDiagnostic& diagnostic, ErrorCode error) noexcept {
+    return diagnostic.code != AssetDiagnosticCode::None ? AssetDiagnosticName(diagnostic.code)
+                                                        : ErrorCodeName(error);
+}
+
+} // namespace
+
+Result<int32> WriteWarnings(CommandletOutput& output, Allocator& allocator, StringView command,
+                            const Array<EditorWarning>& warnings) noexcept {
+    for (const EditorWarning& warning : warnings) {
+        const AssetDiagnostic& diagnostic = warning.diagnostic;
+        // 별칭으로 푼 경로는 옛 경로(경고에 담긴 텍스트)와 대상을 쓴다.
+        if (warning.kind == EditorWarningKind::AliasResolved) {
+            auto written = Fail(output, allocator, command, 0,
+                                "AliasResolved: {}: warning resolved through an alias to {}",
+                                warning.Text(), diagnostic.asset);
+            if (!written) {
+                return written;
+            }
+
+            continue;
+        }
+
+        // 삭제가 지운 별칭은 그 별칭 경로와 대상을 쓴다.
+        if (warning.kind == EditorWarningKind::AliasRemoved) {
+            auto written = Fail(output, allocator, command, 0,
+                                "AliasRemoved: {}: warning removed the alias to {}", warning.Text(),
+                                diagnostic.asset);
+            if (!written) {
+                return written;
+            }
+
+            continue;
+        }
+
+        auto written = Fail(output, allocator, command, 0, "{}: {}: warning {} (related {})",
+                            DiagnosticName(diagnostic, diagnostic.error), diagnostic.asset,
+                            WarningName(warning.kind), diagnostic.related);
+        if (!written) {
+            return written;
+        }
+    }
+
+    return Result<int32>::Success(0);
+}
+
+Result<int32> WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command,
+                           StringView target, const reflection_text::TextDiagnostics& diagnostics,
+                           const AssetDiagnostic& failure, ErrorCode error) noexcept {
+    if (error == ErrorCode::OutOfMemory) {
+        return Result<int32>::Failure(error);
+    }
+
+    for (usize index = 0; index < diagnostics.Count(); ++index) {
+        const auto entry = diagnostics.Get(index);
+        auto written = Fail(output, allocator, command, 1, "{}: {}: {}",
+                            AssetTextDiagnosticName(entry.code), entry.path, entry.message);
+        if (!written) {
+            return written;
+        }
+    }
+
+    if (diagnostics.Count() != 0) {
+        return Result<int32>::Success(1);
+    }
+
+    if (error == ErrorCode::Unsupported && failure.code == AssetDiagnosticCode::None) {
+        return Fail(output, allocator, command, 1,
+                    "Unsupported: {}: a value cannot be written as lines; use --json", target);
+    }
+
+    // 설명: 진단 코드가 있으면 원본 오류 이름, 없으면(코드 자리에 이미 원본 오류) "failed". 관련
+    // 대상이 있으면 붙인다(MissingDependency의 대상 등).
+    const char* description =
+        failure.code != AssetDiagnosticCode::None ? ErrorCodeName(error) : "failed";
+    if (!failure.related.IsNull()) {
+        return Fail(output, allocator, command, 1, "{}: {}: {} (related {})",
+                    DiagnosticName(failure, error), target, description, failure.related);
+    }
+
+    return Fail(output, allocator, command, 1, "{}: {}: {}", DiagnosticName(failure, error), target,
+                description);
+}
+
+Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator, StringView command,
+                         EditSession& session) noexcept {
+    auto flushed = session.service->FlushCache(session.lock);
+    if (flushed) {
+        return Result<int32>::Success(0);
+    }
+
+    if (flushed.Error() == ErrorCode::OutOfMemory) {
+        return Result<int32>::Failure(flushed.Error());
+    }
+
+    return Fail(output, allocator, command, 0, "{}: {}: warning CacheNotWritten",
+                ErrorCodeName(flushed.Error()), session.layout.IntermediateDirectory());
+}
+
 } // namespace rocks::commandlet_host

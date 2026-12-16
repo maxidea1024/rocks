@@ -19,6 +19,8 @@ public:
     ProgressDirection Direction() const noexcept;
     Result<void> SetFillBrush(const Brush& brush) noexcept;
     Result<void> SetFillColor(LinearColor color) noexcept;
+    // 저장된 채움 색이다(SetFillColor 값 — 기본 흰색).
+    LinearColor FillColor() const noexcept;
     Result<void> SetFillStyle(ProgressFillStyle style) noexcept;
     Result<void> SetBorderPadding(Vec2 padding) noexcept;
     void SetMarquee(bool enabled) noexcept;
