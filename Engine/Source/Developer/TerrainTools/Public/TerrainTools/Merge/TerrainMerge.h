@@ -70,6 +70,21 @@ struct ROCKS_TERRAINTOOLS_API TerrainMerge {
                                      Span<const TerrainWeightMergeLayer> editLayers,
                                      usize vertexCount, Span<uint8> output) noexcept;
 
+    // 칠 layer weight를 UE 선택 렌더처럼 병합해 8 bit로 쓴다(5.5절 TN2d2b2 — UE
+    // SelectiveRenderEditLayersWeightmaps: 최종 정규화 FinalWeightBlending까지는 MergeWeights와
+    // 같고, 16 bit로 묶은 값 w를 반올림 대신 w · 255 / 65535 내림으로 바꾼다 —
+    // BlitWeightChannelsToUint8). edit layer Collapse가 두 layer를 보이게 넘겨 합친 값을 얻는다.
+    // 입력·출력 배치·검사·오류·작업 공간은 MergeWeights와 같다(보이는 layer만 섞는다).
+    //
+    // 사용 예(아래 layer와 위 layer만 켜서 합치기):
+    //   layers[0].visible = true;
+    //   layers[1].visible = true;
+    //   auto merged = TerrainMerge::MergeIntermediateWeights(blends.View(), layers.View(),
+    //                                                        vertexCount, output.View());
+    static Result<void> MergeIntermediateWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                                 Span<const TerrainWeightMergeLayer> editLayers,
+                                                 usize vertexCount, Span<uint8> output) noexcept;
+
     // 정점 하나의 법선을 구한다(UE GenerateNormalsPS — LandscapeEditLayersHeightmaps.usf:165–238):
     // 둘레 여섯 삼각형(N0–N5) 가운데 세 표본이 모두 있는 것의 단위 법선을 N0부터 더해 정규화한다.
     // 위치는 지형 전체 정점 좌표의 texel 중심 X·Y((originX + x + 0.5) · scaleX, …)와

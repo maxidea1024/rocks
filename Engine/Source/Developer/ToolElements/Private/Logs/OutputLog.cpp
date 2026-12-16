@@ -402,34 +402,62 @@ void OutputLog::Refresh() noexcept {
         return;
     }
 
-    auto read = sink_->Read(revision_, entries_);
+    const usize before = entries_.Size();
+    auto read = sink_->ReadSince(lastSequence_, clearEpoch_, entries_);
     if (!read) {
-        // Read는 실패하면 entries_를 바꾸지 않는다 — 옛 줄 그대로 두고 다음에 다시 읽는다.
+        // ReadSince는 실패하면 entries_를 바꾸지 않는다 — 옛 줄 그대로 두고 다음에 다시 읽는다.
         Log::Warning(LogToolElements, "The output log could not read its sink: {Error}",
                      ErrorCodeName(read.Error()));
         return;
     }
 
-    if (!read.Value()) {
+    const RingLogReadSince& delta = read.Value();
+    if (!entries_.IsEmpty()) {
+        lastSequence_ = entries_[entries_.Size() - 1].sequence;
+    }
+
+    if (delta.reset) {
+        // sink가 Clear됐거나 처음 읽었다 — entries_는 sink의 모든 항목이다.
+        entryOrigin_ = 0;
+        entryFront_ = 0;
+        if (auto rebuilt = RebuildLines(); !rebuilt) {
+            // 줄 자리가 새 항목을 가리키지 않게 비우고 다음 읽기에서 다시 짓게 한다.
+            Log::Warning(LogToolElements, "The output log lines could not be rebuilt: {Error}",
+                         ErrorCodeName(rebuilt.Error()));
+            ResetLines();
+            clearEpoch_ = 0;
+            return;
+        }
+
+        Refilter(false);
         return;
     }
 
-    if (auto rebuilt = RebuildLines(); !rebuilt) {
-        // 줄 자리가 새 항목을 가리키지 않게 비우고 다음 판에서 다시 짓게 한다.
-        Log::Warning(LogToolElements, "The output log lines could not be rebuilt: {Error}",
-                     ErrorCodeName(rebuilt.Error()));
+    const usize dropped = entryFront_;
+    DropFront(delta.oldestSequence);
+    if (delta.added == 0 && entryFront_ == dropped) {
+        return;
+    }
+
+    if (auto appended = AppendLines(before); !appended) {
+        Log::Warning(LogToolElements, "The output log lines could not be appended: {Error}",
+                     ErrorCodeName(appended.Error()));
         ResetLines();
-        revision_ = 0;
+        clearEpoch_ = 0;
         return;
     }
 
-    Refilter(false);
+    CompactFront(false);
+    RefreshRows({}, true);
 }
 
 void OutputLog::ResetLines() noexcept {
     lines_.Clear();
+    lineOrigin_ = 0;
+    lineFront_ = 0;
     visible_.Clear();
     visibleText_.Clear();
+    visibleFront_ = 0;
     if (list_) {
         list_->Refresh();
     }
@@ -450,85 +478,183 @@ Result<void> OutputLog::AddCategory(StringView name) noexcept {
     return categories_.TryInsert(Move(category), at);
 }
 
-Result<void> OutputLog::RebuildLines() noexcept {
-    // 다 만든 뒤에만 바꾼다(실패하면 앞 줄 그대로).
-    Array<Line> lines(allocator_);
-    bool truncated = false;
-    for (usize e = 0; e < entries_.Size(); ++e) {
-        const RingLogEntry& entry = entries_[e];
-        if (entry.sequence <= clearedThrough_) {
-            continue;
+Result<void> OutputLog::SplitEntry(usize entryIndex, Array<Line>& out, uint64& truncated) noexcept {
+    const RingLogEntry& entry = entries_[entryIndex];
+    const uint64 number = entryOrigin_ + entryIndex;
+    if (!FindCategory(entry.category.View())) {
+        if (auto added = AddCategory(entry.category.View()); !added) {
+            return added;
+        }
+    }
+
+    // 잃은 항목은 고정 문구 한 줄이다(37.2절).
+    if (entry.lost) {
+        return out.TryPushBack({entry.sequence << OutputLogLineKeyBits, number, 0, 0, true});
+    }
+
+    // 줄마다 행이다. 빈 줄은 건너뛰고 첫 비지 않은 줄에 분류를 붙인다. CR·LF·CRLF가 줄바꿈이다
+    // (UE SOutputLog.cpp 1543–1575행 — CalculateLineRangesFromString).
+    const StringView message = entry.message.View();
+    const usize size = message.ByteCount();
+    usize begin = 0;
+    usize index = 0;
+    bool first = true;
+    while (begin <= size) {
+        usize end = begin;
+        while (end < size && message.Data()[end] != '\n' && message.Data()[end] != '\r') {
+            ++end;
         }
 
-        if (!FindCategory(entry.category.View())) {
-            if (auto added = AddCategory(entry.category.View()); !added) {
-                return added;
-            }
-        }
-
-        // 잃은 항목은 고정 문구 한 줄이다(37.2절).
-        if (entry.lost) {
-            if (auto added =
-                    lines.TryPushBack({entry.sequence << OutputLogLineKeyBits, e, 0, 0, true});
-                !added) {
-                return added;
-            }
-
-            continue;
-        }
-
-        // 줄마다 행이다. 빈 줄은 건너뛰고 첫 비지 않은 줄에 분류를 붙인다. CR·LF·CRLF가 줄바꿈이다
-        // (UE SOutputLog.cpp 1543–1575행 — CalculateLineRangesFromString).
-        const StringView message = entry.message.View();
-        const usize size = message.ByteCount();
-        usize begin = 0;
-        usize index = 0;
-        bool first = true;
-        while (begin <= size) {
-            usize end = begin;
-            while (end < size && message.Data()[end] != '\n' && message.Data()[end] != '\r') {
-                ++end;
-            }
-
-            if (end > begin) {
-                if (index == OutputLogMaxLinesPerMessage) {
-                    truncated = true;
-                    break;
-                }
-
-                const uint64 key = (entry.sequence << OutputLogLineKeyBits) | index;
-                if (auto added = lines.TryPushBack({key, e, begin, end - begin, first}); !added) {
-                    return added;
-                }
-
-                first = false;
-                ++index;
-            }
-
-            if (end >= size) {
+        if (end > begin) {
+            if (index == OutputLogMaxLinesPerMessage) {
+                truncated = entry.sequence > truncated ? entry.sequence : truncated;
                 break;
             }
 
-            // CRLF는 줄바꿈 하나다.
-            begin = message.Data()[end] == '\r' && end + 1 < size && message.Data()[end + 1] == '\n'
-                        ? end + 2
-                        : end + 1;
+            const uint64 key = (entry.sequence << OutputLogLineKeyBits) | index;
+            if (auto added = out.TryPushBack({key, number, begin, end - begin, first}); !added) {
+                return added;
+            }
+
+            first = false;
+            ++index;
         }
+
+        if (end >= size) {
+            break;
+        }
+
+        // CRLF는 줄바꿈 하나다.
+        begin = message.Data()[end] == '\r' && end + 1 < size && message.Data()[end + 1] == '\n'
+                    ? end + 2
+                    : end + 1;
     }
 
-    if (truncated) {
-        Log::Warning(LogToolElements,
-                     "An output log message has more than {Count} lines; the "
-                     "rest is not shown",
-                     OutputLogMaxLinesPerMessage);
-    }
-
-    lines_ = Move(lines);
     return Result<void>::Success();
 }
 
+Result<void> OutputLog::RebuildLines() noexcept {
+    // 앞 버림을 당겨 entries_가 모두 살아 있게 한 뒤 다 만들고서만 바꾼다(실패하면 앞 줄 그대로).
+    CompactFront(true);
+    Array<Line> lines(allocator_);
+    uint64 truncated = 0;
+    for (usize e = 0; e < entries_.Size(); ++e) {
+        if (entries_[e].sequence <= clearedThrough_) {
+            continue;
+        }
+
+        if (auto split = SplitEntry(e, lines, truncated); !split) {
+            return split;
+        }
+    }
+
+    ReportTruncation(truncated);
+
+    lines_ = Move(lines);
+    lineOrigin_ = 0;
+    lineFront_ = 0;
+    return Result<void>::Success();
+}
+
+Result<void> OutputLog::AppendLines(usize from) noexcept {
+    const usize linesBefore = lines_.Size();
+    uint64 truncated = 0;
+    for (usize e = from; e < entries_.Size(); ++e) {
+        if (entries_[e].sequence <= clearedThrough_) {
+            continue;
+        }
+
+        if (auto split = SplitEntry(e, lines_, truncated); !split) {
+            (void)lines_.TryResize(linesBefore);
+            return split;
+        }
+    }
+
+    ReportTruncation(truncated);
+
+    // 새 줄만 거른다(새 분류는 켜진 채라 앞 줄의 거르기는 그대로다 — UE SubmitPendingMessages).
+    String text(allocator_);
+    usize failures = 0;
+    ErrorCode lastFailure = ErrorCode::None;
+    for (usize i = linesBefore; i < lines_.Size(); ++i) {
+        AppendVisible(lineOrigin_ + i, text, failures, lastFailure);
+    }
+
+    if (failures > 0) {
+        Log::Warning(LogToolElements, "{Count} output log lines could not be shown: {Error}",
+                     failures, ErrorCodeName(lastFailure));
+    }
+
+    return Result<void>::Success();
+}
+
+void OutputLog::ReportTruncation(uint64 truncated) noexcept {
+    // 알린 항목은 다시 짓기에서 또 알리지 않는다(경고가 같은 sink로 돌아와 다시 짓기를 부르는
+    // 되먹임을 막는다 — Strata는 이 sink가 도구 로그에 붙어 있다).
+    if (truncated <= truncationReported_) {
+        return;
+    }
+
+    truncationReported_ = truncated;
+    Log::Warning(LogToolElements,
+                 "An output log message has more than {Count} lines; the rest is not shown",
+                 OutputLogMaxLinesPerMessage);
+}
+
+void OutputLog::DropFront(uint64 oldestSequence) noexcept {
+    // 뺀 항목의 글자는 바로 놓는다(당기기 전까지 자리만 남는다).
+    while (entryFront_ < entries_.Size() && entries_[entryFront_].sequence < oldestSequence) {
+        entries_[entryFront_] = RingLogEntry(allocator_);
+        ++entryFront_;
+    }
+
+    const uint64 firstEntry = entryOrigin_ + entryFront_;
+    while (lineFront_ < lines_.Size() && lines_[lineFront_].entry < firstEntry) {
+        ++lineFront_;
+    }
+
+    const uint64 firstLine = lineOrigin_ + lineFront_;
+    while (visibleFront_ < visible_.Size() && visible_[visibleFront_] < firstLine) {
+        visibleText_[visibleFront_] = String(allocator_);
+        ++visibleFront_;
+    }
+}
+
+void OutputLog::CompactFront(bool force) noexcept {
+    // 자리가 있는 배열에서 앞을 빼는 것이라 실패하지 않는다.
+    if (entryFront_ > 0 && (force || entryFront_ >= entries_.Size() - entryFront_)) {
+        (void)entries_.TryRemoveAt(0, entryFront_);
+        entryOrigin_ += entryFront_;
+        entryFront_ = 0;
+    }
+
+    if (lineFront_ > 0 && (force || lineFront_ >= lines_.Size() - lineFront_)) {
+        (void)lines_.TryRemoveAt(0, lineFront_);
+        lineOrigin_ += lineFront_;
+        lineFront_ = 0;
+    }
+
+    if (visibleFront_ > 0 && (force || visibleFront_ >= visible_.Size() - visibleFront_)) {
+        (void)visible_.TryRemoveAt(0, visibleFront_);
+        (void)visibleText_.TryRemoveAt(0, visibleFront_);
+        visibleFront_ = 0;
+    }
+}
+
+const RingLogEntry& OutputLog::EntryOf(const Line& line) const noexcept {
+    return entries_[static_cast<usize>(line.entry - entryOrigin_)];
+}
+
+const OutputLog::Line& OutputLog::LineAt(uint64 number) const noexcept {
+    return lines_[static_cast<usize>(number - lineOrigin_)];
+}
+
+uint64 OutputLog::VisibleLineKey(usize index) const noexcept {
+    return LineAt(visible_[visibleFront_ + index]).key;
+}
+
 bool OutputLog::Passes(const Line& line) const noexcept {
-    const RingLogEntry& entry = entries_[line.entry];
+    const RingLogEntry& entry = EntryOf(line);
     switch (levelFilters_[static_cast<usize>(VerbosityOf(entry.level))]) {
     case OutputLogLevelFilter::None:
         return false;
@@ -548,7 +674,7 @@ bool OutputLog::Passes(const Line& line) const noexcept {
 }
 
 Result<void> OutputLog::LineText(const Line& line, String& out) const noexcept {
-    const RingLogEntry& entry = entries_[line.entry];
+    const RingLogEntry& entry = EntryOf(line);
     out.Clear();
     StringBuilder<> builder(allocator_);
     if (line.first) {
@@ -579,6 +705,41 @@ Result<void> OutputLog::LineText(const Line& line, String& out) const noexcept {
     return out.TryAssign(builder.View());
 }
 
+void OutputLog::AppendVisible(uint64 lineNumber, String& scratch, usize& failures,
+                              ErrorCode& lastFailure) noexcept {
+    const Line& line = LineAt(lineNumber);
+    if (!Passes(line)) {
+        return;
+    }
+
+    auto made = LineText(line, scratch);
+    if (made && !ContainsFolded(scratch.View(), searchText_.View())) {
+        return;
+    }
+
+    String copy(allocator_);
+    if (made) {
+        made = copy.TryAssign(scratch.View());
+    }
+
+    if (made) {
+        made = visible_.TryPushBack(lineNumber);
+    }
+
+    if (made) {
+        made = visibleText_.TryPushBack(Move(copy));
+        if (!made) {
+            // 짝이 맞게 방금 넣은 자리를 되돌린다(자리가 있으니 실패하지 않는다).
+            (void)visible_.TryPopBack();
+        }
+    }
+
+    if (!made) {
+        ++failures;
+        lastFailure = made.Error();
+    }
+}
+
 void OutputLog::Refilter(bool forceTail) noexcept {
     if (!initialized_) {
         return;
@@ -586,43 +747,14 @@ void OutputLog::Refilter(bool forceTail) noexcept {
 
     // 범위 선택 기준은 다시 채운 뒤에도 같은 줄로 둔다(줄 키는 순서 번호라 안정적이다).
     const Optional<uint64> anchor = list_->RangeAnchorKey();
+    CompactFront(true);
     visible_.Clear();
     visibleText_.Clear();
     String text(allocator_);
     usize failures = 0;
     ErrorCode lastFailure = ErrorCode::None;
     for (usize i = 0; i < lines_.Size(); ++i) {
-        const Line& line = lines_[i];
-        if (!Passes(line)) {
-            continue;
-        }
-
-        auto made = LineText(line, text);
-        if (made && !ContainsFolded(text.View(), searchText_.View())) {
-            continue;
-        }
-
-        String copy(allocator_);
-        if (made) {
-            made = copy.TryAssign(text.View());
-        }
-
-        if (made) {
-            made = visible_.TryPushBack(static_cast<uint32>(i));
-        }
-
-        if (made) {
-            made = visibleText_.TryPushBack(Move(copy));
-            if (!made) {
-                // 짝이 맞게 방금 넣은 자리를 되돌린다(자리가 있으니 실패하지 않는다).
-                (void)visible_.TryPopBack();
-            }
-        }
-
-        if (!made) {
-            ++failures;
-            lastFailure = made.Error();
-        }
+        AppendVisible(lineOrigin_ + i, text, failures, lastFailure);
     }
 
     // 실패는 모아 한 번만 남긴다(같은 sink로 돌아와 다시 실패하는 되먹임을 줄인다).
@@ -640,9 +772,15 @@ void OutputLog::Refilter(bool forceTail) noexcept {
     RefreshRows(anchor);
 }
 
-void OutputLog::RefreshRows(Optional<uint64> anchor) noexcept {
-    list_->Refresh();
-    if (anchor) {
+void OutputLog::RefreshRows(Optional<uint64> anchor, bool keepRows) noexcept {
+    if (keepRows) {
+        list_->RefreshItems();
+    } else {
+        list_->Refresh();
+    }
+
+    // RefreshItems는 범위 기준을 키로 이어 간다 — 다시 채울 때만 되살린다.
+    if (anchor && !keepRows) {
         if (auto kept = list_->SetRangeAnchorKey(*anchor); !kept) {
             // 그 줄이 거르기로 빠졌다 — 다음 Shift+누름은 새 기준에서 시작한다(UE와 같다).
             Log::Debug(LogToolElements, "The output log range anchor was filtered out: {Error}",
@@ -776,8 +914,8 @@ Result<void> OutputLog::SelectedText(String& out) const noexcept {
     out.Clear();
     StringBuilder<> builder(allocator_);
     bool any = false;
-    for (usize i = 0; i < visible_.Size(); ++i) {
-        if (!list_->IsSelected(lines_[visible_[i]].key)) {
+    for (usize i = 0; i < VisibleLineCount(); ++i) {
+        if (!list_->IsSelected(VisibleLineKey(i))) {
             continue;
         }
 
@@ -787,7 +925,7 @@ Result<void> OutputLog::SelectedText(String& out) const noexcept {
             }
         }
 
-        if (auto added = builder.TryAppend(visibleText_[i].View()); !added) {
+        if (auto added = builder.TryAppend(VisibleLineText(i)); !added) {
             return added;
         }
 
@@ -821,15 +959,16 @@ void OutputLog::CopySelection() noexcept {
 }
 
 usize OutputLog::VisibleLineCount() const noexcept {
-    return visible_.Size();
+    return visible_.Size() - visibleFront_;
 }
 
 StringView OutputLog::VisibleLineText(usize index) const noexcept {
-    return index < visibleText_.Size() ? visibleText_[index].View() : StringView{};
+    return index < VisibleLineCount() ? visibleText_[visibleFront_ + index].View() : StringView{};
 }
 
 LogLevel OutputLog::VisibleLineLevel(usize index) const noexcept {
-    return index < visible_.Size() ? entries_[lines_[visible_[index]].entry].level : LogLevel::Info;
+    return index < VisibleLineCount() ? EntryOf(LineAt(visible_[visibleFront_ + index])).level
+                                      : LogLevel::Info;
 }
 
 bool OutputLog::IsFollowingTail() const noexcept {

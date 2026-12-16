@@ -76,6 +76,86 @@ TerrainLayerOpsFields TerrainLayerOpsMakeFields() noexcept {
     return fields;
 }
 
+// editLayers 넣기·빼기 쓰기 콜백이다(EditObjects).
+// 여러 layer 빼기가 중간에 실패했다(5.5절 "바꾸기 전 확인과 실패"): 뺀 끝 쪽 removed개 handle을
+// 앞에서부터 제자리에 다시 넣는다. 다 넣으면 NotWritten, 아니면 Partial과 Error다(error는 빼기
+// 실패 오류).
+EditWrite TerrainLayerOpsRestoreRemoved(const TerrainLayerOpsListChange& state, ObjectHandle object,
+                                        usize removed, ErrorCode error) noexcept {
+    World& world = *state.world;
+    bool restored = true;
+    for (usize slot = state.count - removed; slot < state.count && restored; ++slot) {
+        const usize position = state.position + slot;
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::ObjectReference;
+        value.reference = state.stack->layers[position];
+        const PathStep at[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers,
+                                                        static_cast<uint32>(position),
+                                                        PathSelector::Index}};
+        restored =
+            static_cast<bool>(PathInsertElement(world.Objects(), world.Access(), object,
+                                                PropertyPath{Span<const PathStep>(at)}, &value));
+    }
+
+    if (!restored) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} could not restore its edit layer list after a failed removal",
+                   state.stack->terrainGuid);
+    }
+
+    EditWrite result;
+    result.error = error;
+    result.changed = !restored;
+    result.state = restored ? EditWriteState::NotWritten : EditWriteState::Partial;
+    return result;
+}
+
+EditWrite TerrainLayerOpsListWrite(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    const auto& state = *static_cast<const TerrainLayerOpsListChange*>(user);
+    World& world = *state.world;
+    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers,
+                                                       static_cast<uint32>(state.position),
+                                                       PathSelector::Index}};
+    const PropertyPath path{Span<const PathStep>(steps)};
+    Result<void> written = Result<void>::Success();
+    if (state.insert) {
+        FieldValue value(TerrainAllocator());
+        value.kind = ValueKind::ObjectReference;
+        value.reference = state.inserted;
+        written = PathInsertElement(world.Objects(), world.Access(), object, path, &value);
+    } else {
+        // 끝에서부터 뺀다(앞 원소의 자리가 바뀌지 않는다).
+        usize removed = 0;
+        for (usize index = state.count; index > 0; --index) {
+            const PathStep at[TerrainLayerOpsPathSteps] = {
+                {TerrainLayerOpsFieldIds().editLayers,
+                 static_cast<uint32>(state.position + index - 1), PathSelector::Index}};
+            written = PathRemoveElement(world.Objects(), world.Access(), object,
+                                        PropertyPath{Span<const PathStep>(at)});
+            if (!written) {
+                break;
+            }
+
+            ++removed;
+        }
+
+        if (!written && removed > 0) {
+            return TerrainLayerOpsRestoreRemoved(state, object, removed, written.Error());
+        }
+    }
+
+    EditWrite result;
+    if (!written) {
+        result.error = written.Error();
+        return result;
+    }
+
+    result.state = EditWriteState::Written;
+    result.changed = true;
+    return result;
+}
+
 } // namespace
 
 const TerrainLayerOpsFields& TerrainLayerOpsFieldIds() noexcept {
@@ -316,10 +396,123 @@ Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLaye
                    "Terrain {Terrain} edit layer {Operation} could not open the terrain edit "
                    "data: {Error}",
                    stack.terrainGuid, operation, ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    const TerrainWorldEdit& edit = opened.Value();
+    bool matches = edit.LayerCount() == stack.guids.Size();
+    for (usize index = 0; matches && index < stack.guids.Size(); ++index) {
+        matches = edit.LayerAt(index).state.layerGuid == stack.guids[index];
+    }
+
+    if (!matches) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} found that the terrain edit data does "
+                   "not list the edit layers in the order the terrain does",
+                   stack.terrainGuid, operation);
+        return Result<TerrainWorldEdit>::Failure(ErrorCode::InvalidArgument);
     }
 
     return opened;
 }
+
+Result<void> TerrainLayerOpsCheckOwnerEdit(World& world, ObjectHandle terrain,
+                                           const TerrainLayerOpsStack& stack,
+                                           StringView operation) noexcept {
+    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers}};
+    const ObjectHandle objects[] = {terrain};
+    auto refused =
+        CanEditTargets(world.Objects(), world.Access(), Span<const ObjectHandle>(objects),
+                       PropertyPath{Span<const PathStep>(steps)}, EditOrigin::Tool);
+    if (!refused) {
+        return Result<void>::Failure(refused.Error());
+    }
+
+    if (refused.Value() != NoTargetIndex) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} refuses to change its edit layer list ({Operation})",
+                     stack.terrainGuid, operation);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TerrainLayerOpsDestroy(World& world, TerrainChangeSink& sink,
+                                    const TerrainLayerOpsStack& stack, StringView operation,
+                                    Span<const ObjectHandle> objects) noexcept {
+    auto destroyed = sink.DestroySubobjects(world, objects);
+    if (!destroyed) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not destroy the edit layer "
+                   "object(s): {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(destroyed.Error()));
+    }
+
+    return destroyed;
+}
+
+Result<void> TerrainLayerOpsRemoveEntries(World& world, const TerrainLayerOpsStack& stack,
+                                          StringView operation, Span<const ObjectHandle> components,
+                                          const Guid& layer) noexcept {
+    ErrorCode first = ErrorCode::None;
+    for (const ObjectHandle component : components) {
+        auto removed = world.With<TerrainComponent>(
+            component, [&](TerrainComponent& value) noexcept -> Result<void> {
+                TerrainComponentEditData* data = value.EditData();
+                if (data == nullptr) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                auto taken = data->TryRemoveLayer(layer);
+                return taken ? Result<void>::Success() : Result<void>::Failure(taken.Error());
+            });
+        if (!removed) {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} edit layer {Operation} could not remove the data of edit "
+                       "layer {Layer} from a component: {Error}",
+                       stack.terrainGuid, operation, layer, ErrorCodeName(removed.Error()));
+            if (first == ErrorCode::None) {
+                first = removed.Error();
+            }
+        }
+    }
+
+    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
+}
+
+Result<void> TerrainLayerOpsChangeList(World& world, ObjectHandle terrain,
+                                       const TerrainLayerOpsStack& stack, StringView operation,
+                                       TerrainLayerOpsListChange& change) noexcept {
+    const PathStep steps[TerrainLayerOpsPathSteps] = {{TerrainLayerOpsFieldIds().editLayers}};
+    const EditItem items[] = {
+        {PropertyPath{Span<const PathStep>(steps)}, EditChangeKind::Committed}};
+    const ObjectHandle objects[] = {terrain};
+    const EditRequest request{.objects = Span<const ObjectHandle>(objects),
+                              .items = Span<const EditItem>(items),
+                              .origin = EditOrigin::Tool};
+    change.stack = &stack;
+    auto edited =
+        EditObjects(world.Objects(), world.Access(), request, &TerrainLayerOpsListWrite, &change);
+    ErrorCode error = ErrorCode::None;
+    if (!edited) {
+        error = edited.Error();
+    } else if (edited.Value().written != 1) {
+        error = edited.Value().firstError == ErrorCode::None ? ErrorCode::InvalidArgument
+                                                             : edited.Value().firstError;
+    }
+
+    if (error == ErrorCode::None) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogTerrainTools,
+               "Terrain {Terrain} edit layer {Operation} could not change the edit layer list: "
+               "{Error}",
+               stack.terrainGuid, operation, ErrorCodeName(error));
+    return Result<void>::Failure(error);
+}
+
 } // namespace rocks
 
 #endif // ROCKS_WITH_EDITOR_DATA

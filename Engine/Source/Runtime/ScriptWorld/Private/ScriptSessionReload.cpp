@@ -5,6 +5,7 @@
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
+#include <World/World.h>
 
 // ScriptSession의 reload 요청·적용이다(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.4절 a-D6·
 // a-D8, 모듈 목록 변경 32.26절 b6-D6): 요청 한 칸을 프레임 끝(묶였으면)이나 BindWorld(묶이지
@@ -52,8 +53,21 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
     lastReload_.report = report;
     lastReload_.reason = error == ErrorCode::None ? StringView() : reloadReason_.View();
     // 재생성 결과는 session 사본으로 쥔다(32장 32.81절 c6c2-D5 — runtime 배열은 이 runtime에 닿는
-    // 공유 reload가 비우거나 다시 할당한다).
+    // 공유 reload가 비우거나 다시 할당한다). 편집 World에서 아직 drain하지 않은 앞 묶음을 덮으면
+    // 원인을 남기고 다음 drain을 incomplete로 둔다(32.118절 S1 — 두 묶음의 사슬은 한 대응표로 풀
+    // 수 없다).
+    // 앞 표시는 이어받는다(runtime을 돌지 않은 거부가 묶음을 비운 뒤 다음 적용이 와도 — 32.119절).
+    const bool overwrites =
+        reloadUndrained_ && world_ != nullptr && world_->Kind() == WorldKind::Editor;
+    const bool dropped = editDropped_ || overwrites;
     ClearReloadRegeneration();
+    editDropped_ = dropped;
+    if (overwrites) {
+        Log::Error(LogScriptSessionReload,
+                   "A Sparks reload replaced the edit changes of an earlier reload before the "
+                   "editor drained them; the next drain is incomplete");
+    }
+
     if (ranRuntime && runtime_) {
         const ScriptRegenerationOutcome outcome = runtime_->LastRegeneration();
         if (!reloadPairs_.TryAppend(outcome.pairs) || !reloadEnded_.TryAppend(outcome.ended) ||
@@ -88,6 +102,7 @@ void ScriptSession::ClearReloadRegeneration() noexcept {
     reloadEnded_.Clear();
     reloadRevised_.Clear();
     reloadUndrained_ = false;
+    editDropped_ = false;
     editPairs_.Clear();
     editEnded_.Clear();
     editRevised_.Clear();
@@ -99,15 +114,17 @@ ScriptEditChanges ScriptSession::DrainEditChanges() noexcept {
     editPairs_.Clear();
     editEnded_.Clear();
     editRevised_.Clear();
-    bool incomplete = false;
+    bool incomplete = editDropped_;
+    editDropped_ = false;
     bool copied = true;
     if (reloadUndrained_) {
         reloadUndrained_ = false;
-        incomplete = lastReload_.regeneration.incomplete;
+        incomplete = incomplete || lastReload_.regeneration.incomplete;
         copied = editPairs_.TryReserve(reloadPairs_.Size()) &&
                  editEnded_.TryAppend(reloadEnded_.View()) &&
                  editRevised_.TryAppend(reloadRevised_.View());
         if (copied) {
+            // 바로 앞 TryReserve가 자리를 잡아 두었으니 TryPushBack은 실패하지 않는다.
             for (const ScriptRegenerationPair& pair : reloadPairs_) {
                 static_cast<void>(editPairs_.TryPushBack(ObjectReplacement{pair.old, pair.fresh}));
             }

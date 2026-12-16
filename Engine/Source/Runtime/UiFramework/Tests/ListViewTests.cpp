@@ -235,6 +235,174 @@ TEST(UiFramework_ListStatsScrollWorkIsIndependentOfItemCount) {
     }
 }
 
+namespace {
+
+// 키가 base+1부터 roots개인 창 원본이다(끝에 덧붙이고 앞을 버리는 로그 — RefreshItems 시험).
+// UpdateRow는 키로 내용이 정해지는 원본처럼 같은 키면 다시 묶지 않고 센다.
+class WindowedSource final : public TableRowSource {
+public:
+    uint32 RootCount() const noexcept override {
+        return roots;
+    }
+
+    uint64 RootKey(uint32 index) const noexcept override {
+        return base + index + 1;
+    }
+
+    Result<SharedPtr<Element>> CreateRow(Allocator& allocator) noexcept override {
+        auto row = SharedPtr<ListTestRow>::TryMake(allocator, allocator);
+        if (!row) {
+            return Result<SharedPtr<Element>>::Failure(row.Error());
+        }
+
+        return Result<SharedPtr<Element>>::Success(Move(row.Value()));
+    }
+
+    Result<void> BindRow(Element&, TableItem) noexcept override {
+        ++bound;
+        return Result<void>::Success();
+    }
+
+    Result<void> UpdateRow(Element& row, TableItem previous, TableItem item) noexcept override {
+        ++updated;
+        return previous.key == item.key ? Result<void>::Success() : BindRow(row, item);
+    }
+
+    uint64 base = 0;
+    uint32 roots = 10;
+    uint32 bound = 0;
+    uint32 updated = 0;
+};
+
+} // namespace
+
+// RefreshItems는 같은 키의 붙은 행을 남기고 새 항목만 묶는다(Docs/Design/UiToolkit 50.6절 — UE
+// RequestListRefresh). 목록 번호만 바뀐 행은 UpdateRow, 없어진 키의 행은 반납이다. Refresh는
+// 모두 다시 묶는다(UE RebuildList).
+TEST(UiFramework_ListRefreshItemsKeepsRowsOfSurvivingKeys) {
+    constexpr float WindowRowHeight = 20;
+    SystemAllocator allocator;
+    WindowedSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(WindowRowHeight));
+    app.SetRoot(made.Value());
+    const auto viewport = Geometry::Root({100, WindowRowHeight * 3}, {});
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(view.RowCount() == 3);
+    CHECK(view.ItemAtRow(0).key == 8 && view.ItemAtRow(2).key == 10);
+
+    // 끝에 하나 덧붙임(앞 버림 없음): 남은 두 행은 번호도 같아 알리지 않고, 새 행 하나만 묶는다.
+    view.ResetStats();
+    uint32 bound = source.bound;
+    source.roots = 11;
+    view.RefreshItems();
+    CHECK(view.IsRefreshPending());
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(view.RowCount() == 3);
+    CHECK(view.ItemAtRow(0).key == 9 && view.ItemAtRow(2).key == 11);
+    CHECK(source.bound == bound + 1 && source.updated == 0);
+    CHECK(view.Stats().rowsKept == 2 && view.Stats().itemRefreshes == 1);
+    CHECK(view.Stats().refreshes == 0 && view.Stats().rowsCreated == 0);
+
+    // 앞 하나를 버리고 끝에 하나 덧붙임: 남은 두 행은 목록 번호만 바뀌어 UpdateRow(다시 묶지 않음).
+    bound = source.bound;
+    source.base = 1;
+    view.RefreshItems();
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(view.ItemAtRow(0).key == 10 && view.ItemAtRow(2).key == 12);
+    CHECK(view.ItemAtRow(0).listIndex == 8);
+    CHECK(source.bound == bound + 1 && source.updated == 2);
+    CHECK(view.Stats().rowsKept == 4 && view.Stats().refreshes == 0);
+
+    // Refresh는 같은 키도 모두 다시 묶는다.
+    bound = source.bound;
+    view.Refresh();
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    CHECK(source.bound == bound + 3 && view.Stats().rowsKept == 4);
+
+    // 보이던 키가 모두 사라지면 남길 행이 없다 — 모두 반납하고 새로 묶는다(키 101–111).
+    bound = source.bound;
+    source.base = 100;
+    view.RefreshItems();
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    REQUIRE(view.RowCount() == 3);
+    CHECK(view.ItemAtRow(0).key == 109 && view.ItemAtRow(2).key == 111);
+    CHECK(source.bound == bound + 3);
+    CHECK(view.Stats().rowsKept == 4 && view.Stats().rowsCreated == 0);
+    app.SetRoot({});
+}
+
+// RefreshItems는 번호로 쥔 상태를 키로 이어 간다(Docs/Design/UiToolkit 50.6절 — UE는 항목을
+// 쥔다): 앞 항목이 빠져도 범위 기준·키보드 자리는 같은 항목이고, 누르고 있던 행의 클릭은 놓을 때
+// 그대로 알린다. 보던 맨 위 항목은 같은 자리에 남는다(글이 밀리지 않는다).
+TEST(UiFramework_ListRefreshItemsKeepsKeyedStateAndScrollPlace) {
+    constexpr float KeyedRowHeight = 10;
+    SystemAllocator allocator;
+    WindowedSource source;
+    Application app(allocator);
+    auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+    REQUIRE(made);
+    ListView& view = *made.Value();
+    REQUIRE(view.SetRowHeight(KeyedRowHeight));
+    view.SetSelectionMode(ListSelectionMode::Multi);
+    uint64 clicked = 0;
+    view.SetOnItemClicked(
+        Delegate<void(uint64)>::CreateLambda([&clicked](uint64 key) noexcept { clicked = key; }));
+    app.SetRoot(made.Value());
+    const auto area = Geometry::Root({80, KeyedRowHeight * 3}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+
+    // 키 2를 눌러 고른다(범위 기준 키 2). 한 줄 내려 키 2–4를 보이고 키 2 행을 누른 채 둔다.
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 12}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 12}, 0}));
+    REQUIRE(view.SetScrollOffset(KeyedRowHeight));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(view.ItemAtRow(0).key == 2);
+    clicked = 0;
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 5}, 0}));
+
+    // 키 1이 빠진다: 키 2가 맨 위 자리에 남고(위치 0), 누름은 이어져 놓으면 키 2를 알린다.
+    source.base = 1;
+    view.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ScrollOffset() == 0 && view.ItemAtRow(0).key == 2);
+    CHECK(view.RangeAnchorKey() == Optional<uint64>(2));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 5}, 0}));
+    CHECK(clicked == 2 && view.Stats().refreshes == 0);
+
+    // Shift 누름(키 4)은 기준 키 2의 새 번호(0)부터 고른다 — 키 2–4.
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)));
+    REQUIRE(app.RoutePointer({PointerEventType::Down, {2, 25}, 0}));
+    REQUIRE(app.RoutePointer({PointerEventType::Up, {2, 25}, 0}));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)));
+    CHECK(view.SelectedKeys().Size() == 3 && view.IsSelected(2) && view.IsSelected(4));
+
+    // 키 2가 또 빠진다: 키보드 자리(키 4)는 새 번호 1이라 아래 이동은 키 5를 고른다.
+    REQUIRE(app.SetFocus(0, view));
+    source.base = 2;
+    view.RefreshItems();
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(view.ItemAtRow(0).key == 3);
+    CHECK(view.OnNavigation(0, FocusDirection::Down).handled);
+    CHECK(view.SelectedKeys().Size() == 1 && view.IsSelected(5));
+
+    // 기준 키가 빠지면 기준은 비고, 끝을 요청한 동안에는 위치를 옮기지 않는다.
+    REQUIRE(view.SetRangeAnchorKey(3));
+    source.base = 5;
+    view.RefreshItems();
+    REQUIRE(view.ScrollToEnd());
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(!view.RangeAnchorKey() && view.ItemAtRow(2).key == 15);
+    app.SetRoot({});
+}
+
 // 행 묶기 콜백이 배치 중에 모델을 줄이고 다시 채우기를 요청해도 그 배치는 지금 항목 수 안에서
 // 끝나고, 다시 채우기는 배치 뒤로 미뤄져 다음 배치에 적용된다(Docs/Design/UiToolkit 26.10절).
 // 트리의 ExpandAll도 배치 중이면 다음 다시 채우기로 미룬다.

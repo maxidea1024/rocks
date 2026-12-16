@@ -1,5 +1,6 @@
 // Gravity Force: adds Gravity (cm/s^2) times Particles.Mass to Transient.PhysicsForce
 // (Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.13-BasicModules.ko.md PU4f1c).
+// Coordinate Space (static) picks the space of Gravity; the force is added in simulation space.
 // Asset id 2a26f9cd-4989-4bf1-b547-b66a46e5272a (PlumeEngineScriptGravityForceId).
 {
   "format": "rocks.plume-script-source",
@@ -167,6 +168,221 @@
               "x": 1000.0,
               "y": 0.0
             }
+          },
+          {
+            "id": "f84b1af0-a586-44a8-9aca-396cf48b9031",
+            "type": "Plume.Input",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeInputNodeProperties",
+              "value": {
+                "exposed": true,
+                "canAutoBind": false,
+                "hidden": false,
+                "name": "Coordinate Space",
+                "type": "PlumeCoordinateSpace",
+                "defaultValue": "AAAAAA==",
+                "callSortPriority": 2,
+                "isStatic": true,
+                "usage": "Parameter",
+                "required": true
+              }
+            },
+            "layout": {
+              "x": 200.0,
+              "y": 200.0
+            }
+          },
+          {
+            "id": "bb3a7387-7012-4c3f-a065-96f351468d8f",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeCoordinateSpace",
+                "caseCount": 2,
+                "inputParameter": "Coordinate Space",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Space if Simulation": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Space if World": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AQAAAA=="
+                }
+              },
+              "Space if Local": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AgAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 400.0,
+              "y": 200.0
+            }
+          },
+          {
+            "id": "490f2d50-987f-4d89-908c-482b6a68548a",
+            "type": "Plume.Call",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeCallNodeProperties",
+              "value": {
+                "name": "TransformVector",
+                "script": "89cbc8bc-a519-4f44-a1a5-0d8ac6db47c3",
+                "scriptVersion": "9fee3880-21d4-4065-93f2-b87f7a8c91c7",
+                "function": "",
+                "portType": "",
+                "debugState": "NoDebug",
+                "inputs": [
+                  {
+                    "name": "InVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Source Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Destination Space",
+                    "type": "PlumeCoordinateSpace",
+                    "isStatic": false
+                  },
+                  {
+                    "name": "Apply Scale",
+                    "type": "bool",
+                    "isStatic": false
+                  }
+                ],
+                "outputs": [
+                  {
+                    "name": "OutVector",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "inputDefaults": {
+              "Destination Space": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              },
+              "Apply Scale": {
+                "type": "PlumePinValue",
+                "value": {
+                  "value": "AAAAAA=="
+                }
+              }
+            },
+            "layout": {
+              "x": 600.0,
+              "y": 200.0
+            }
+          },
+          {
+            "id": "a6dce20f-807f-4bbf-9ebb-9fcdf09de9b9",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.LocalSpace",
+                "outputs": [
+                  {
+                    "name": "Force",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 200.0
+            }
+          },
+          {
+            "id": "c179dfd8-caf2-4466-8cbc-2cbae4f48181",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Bool",
+                "enumType": "",
+                "caseCount": 2,
+                "inputParameter": "",
+                "exposeAsPin": false,
+                "switchConstant": "Emitter.LocalSpace",
+                "outputs": [
+                  {
+                    "name": "Force",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 800.0,
+              "y": 300.0
+            }
+          },
+          {
+            "id": "98e4534a-d6d1-416c-9891-888817dc4846",
+            "type": "Plume.StaticSwitch",
+            "typeVersion": 1,
+            "properties": {
+              "type": "PlumeStaticSwitchNodeProperties",
+              "value": {
+                "switchType": "Enum",
+                "enumType": "PlumeCoordinateSpace",
+                "caseCount": 2,
+                "inputParameter": "Coordinate Space",
+                "exposeAsPin": false,
+                "switchConstant": "",
+                "outputs": [
+                  {
+                    "name": "Force",
+                    "type": "vec3",
+                    "isStatic": false
+                  }
+                ]
+              }
+            },
+            "layout": {
+              "x": 1000.0,
+              "y": 200.0
+            }
           }
         ],
         "edges": [
@@ -222,16 +438,6 @@
           },
           {
             "from": [
-              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
-              "Result"
-            ],
-            "to": [
-              "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
-              "B"
-            ]
-          },
-          {
-            "from": [
               "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
               "Result"
             ],
@@ -248,6 +454,106 @@
             "to": [
               "e91926bd-a870-4bff-a196-ef1179588b96",
               "Source"
+            ]
+          },
+          {
+            "from": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "Result"
+            ],
+            "to": [
+              "490f2d50-987f-4d89-908c-482b6a68548a",
+              "InVector"
+            ]
+          },
+          {
+            "from": [
+              "bb3a7387-7012-4c3f-a065-96f351468d8f",
+              "Space"
+            ],
+            "to": [
+              "490f2d50-987f-4d89-908c-482b6a68548a",
+              "Source Space"
+            ]
+          },
+          {
+            "from": [
+              "490f2d50-987f-4d89-908c-482b6a68548a",
+              "OutVector"
+            ],
+            "to": [
+              "a6dce20f-807f-4bbf-9ebb-9fcdf09de9b9",
+              "Force if true"
+            ]
+          },
+          {
+            "from": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "Result"
+            ],
+            "to": [
+              "a6dce20f-807f-4bbf-9ebb-9fcdf09de9b9",
+              "Force if false"
+            ]
+          },
+          {
+            "from": [
+              "6b0a1542-7847-4ffa-88d5-95d49135a9e1",
+              "Result"
+            ],
+            "to": [
+              "c179dfd8-caf2-4466-8cbc-2cbae4f48181",
+              "Force if true"
+            ]
+          },
+          {
+            "from": [
+              "490f2d50-987f-4d89-908c-482b6a68548a",
+              "OutVector"
+            ],
+            "to": [
+              "c179dfd8-caf2-4466-8cbc-2cbae4f48181",
+              "Force if false"
+            ]
+          },
+          {
+            "from": [
+              "490f2d50-987f-4d89-908c-482b6a68548a",
+              "OutVector"
+            ],
+            "to": [
+              "98e4534a-d6d1-416c-9891-888817dc4846",
+              "Force if Simulation"
+            ]
+          },
+          {
+            "from": [
+              "a6dce20f-807f-4bbf-9ebb-9fcdf09de9b9",
+              "Force"
+            ],
+            "to": [
+              "98e4534a-d6d1-416c-9891-888817dc4846",
+              "Force if World"
+            ]
+          },
+          {
+            "from": [
+              "c179dfd8-caf2-4466-8cbc-2cbae4f48181",
+              "Force"
+            ],
+            "to": [
+              "98e4534a-d6d1-416c-9891-888817dc4846",
+              "Force if Local"
+            ]
+          },
+          {
+            "from": [
+              "98e4534a-d6d1-416c-9891-888817dc4846",
+              "Force"
+            ],
+            "to": [
+              "d5b93caa-ed37-4595-b6a3-68e75232e2ff",
+              "B"
             ]
           }
         ],

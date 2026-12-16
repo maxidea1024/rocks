@@ -85,8 +85,12 @@ public:
     // 한 번만 부른다(AlreadyExists). sink·shaper가 없으면 InvalidArgument, 셰이퍼가 Mono 글꼴의 줄
     // 높이를 주지 않으면 InvalidArgument, 할당·셰이핑 실패는 그 오류다.
     Result<void> Initialize(Args&& args) noexcept;
-    // sink를 지금 다시 읽는다(타이머가 부른다 — 시험은 직접). 판이 같으면 아무것도 하지 않는다.
-    // 읽기에 실패하면 경고하고 줄을 비운다(옛 줄로 남지 않는다).
+    // sink를 지금 다시 읽는다(타이머가 부른다 — 시험은 직접). 새 항목만 줄로 나눠 거른 뒤 끝에
+    // 덧붙이고, sink가 덮어써 버린 앞 항목은 뺀다(Docs/Design/UiToolkit 50.6절 — UE
+    // SubmitPendingMessages). 목록은 붙은 행을 남긴다(ListView::RefreshItems). 새 항목이 없으면
+    // 아무것도 하지 않는다. sink가 Clear됐으면 모두 다시 짓는다. 읽기에 실패하면 경고하고 옛 줄을
+    // 둔다(다음에 다시 읽는다). 줄을 만들다 실패하면 경고하고 줄을 비운 뒤 다음 읽기에서 모두 다시
+    // 짓는다.
     void Refresh() noexcept;
     // 거르기다(바뀌면 보이는 줄을 다시 고르고 끝으로 간다). Initialize 전에도 값은 둔다.
     void SetLevelFilter(OutputLogVerbosity verbosity, OutputLogLevelFilter filter) noexcept;
@@ -148,10 +152,11 @@ protected:
 private:
     friend class OutputLogRowSource;
 
-    // 메시지 한 줄이다(entry의 message 안 [offset, offset+length) — 탭은 행 글자에서 공백으로).
+    // 메시지 한 줄이다(entry 번호 항목의 message 안 [offset, offset+length) — 탭은 행 글자에서
+    // 공백으로). entry는 절대 번호다(entries_ 자리 = entry − entryOrigin_).
     struct Line {
         uint64 key = 0;
-        usize entry = 0;
+        uint64 entry = 0;
         usize offset = 0;
         usize length = 0;
         bool first = true;
@@ -174,15 +179,39 @@ private:
     void ApplyOutputStyle(const OutputLogStyle& style) noexcept;
     // 스타일 여백을 칸 앞 간격에 다시 넣는다(만든 뒤 — 바깥 여백은 배치가 읽는다).
     Result<void> ApplySpacing(const OutputLogStyle& style) noexcept;
-    // sink 항목을 줄로 나누고 새 분류를 더한다(다 만든 뒤에만 바꾼다).
+    // sink 항목을 줄로 나누고 새 분류를 더한다(다 만든 뒤에만 바꾼다 — 앞 버림을 먼저 당긴다).
     Result<void> RebuildLines() noexcept;
+    // entries_ 자리 entryIndex 항목을 줄로 나눠 out 끝에 붙이고 새 분류를 더한다. 한 메시지의 줄이
+    // 상한을 넘으면 truncated를 그 순서 번호 이상으로 올린다.
+    Result<void> SplitEntry(usize entryIndex, Array<Line>& out, uint64& truncated) noexcept;
+    // 줄 상한을 넘은 메시지 중 아직 알리지 않은 것(순서 번호 truncated까지)이 있으면 한 번
+    // 경고한다.
+    void ReportTruncation(uint64 truncated) noexcept;
+    // entries_ 자리 from부터의 새 항목을 줄로 나눠 거른 뒤 lines_·visible_ 끝에 붙인다(덧붙이기 —
+    // 실패하면 붙인 줄을 되돌린다).
+    Result<void> AppendLines(usize from) noexcept;
+    // sink가 버린 항목(oldestSequence보다 작은 순서 번호)과 그 줄·보이는 줄을 앞에서 뺀다(자리는
+    // 앞 버림 수로 — 뺀 수가 남은 수 이상이면 당긴다).
+    void DropFront(uint64 oldestSequence) noexcept;
+    // 앞 버림을 배열에서 실제로 당긴다(force가 아니면 뺀 수가 남은 수 이상일 때만 — 상환 O(1)).
+    void CompactFront(bool force) noexcept;
     // 줄·보이는 줄을 비운다(읽기 실패 — 옛 줄 자리가 새 항목을 가리키지 않게).
     void ResetLines() noexcept;
     // 거르기·검색으로 보이는 줄을 다시 고르고 목록을 갱신한다. forceTail이면 끝으로 간다.
     void Refilter(bool forceTail) noexcept;
-    // 목록 행을 다시 묶는다(보이는 줄·스타일·글꼴 언어가 바뀐 뒤). 목록 Refresh가 지운 범위
-    // 기준(anchor — 갱신 전에 읽은 값)을 되살리고, 끝을 따라가는 중이면 끝으로 간다.
-    void RefreshRows(Optional<uint64> anchor) noexcept;
+    // 줄이 거르기·검색을 지나면 그 행 글자를 보이는 줄 끝에 붙인다. 실패는 failures·lastFailure에
+    // 센다(한 번에 모아 경고).
+    void AppendVisible(uint64 lineNumber, String& scratch, usize& failures,
+                       ErrorCode& lastFailure) noexcept;
+    // 목록 행을 갱신한다(보이는 줄·스타일·글꼴 언어가 바뀐 뒤). keepRows면 붙은 행을 키로 남긴다
+    // (덧붙이기 — RefreshItems, 범위 기준은 목록이 키로 이어 간다), 아니면 모두 다시 묶고(Refresh)
+    // 목록이 지운 범위 기준(anchor — 갱신 전에 읽은 값)을 되살린다. 끝을 따라가는 중이면 끝으로
+    // 간다.
+    void RefreshRows(Optional<uint64> anchor, bool keepRows = false) noexcept;
+    const RingLogEntry& EntryOf(const Line& line) const noexcept;
+    const Line& LineAt(uint64 number) const noexcept;
+    // 보이는 줄 index의 줄 키다(목록 항목 키).
+    uint64 VisibleLineKey(usize index) const noexcept;
     bool Passes(const Line& line) const noexcept;
     // 줄의 행 글자를 out에 쓴다("[분류] " + 첫 줄, 이어지는 줄은 그대로, 탭은 공백 넷).
     Result<void> LineText(const Line& line, String& out) const noexcept;
@@ -211,11 +240,18 @@ private:
     SharedPtr<SuggestionTextBox> input_;
     SharedPtr<MenuAnchor> rowMenu_;
     SharedPtr<UiTimer> timer_;
+    // 받은 항목·줄·보이는 줄이다. 앞의 *Front_개는 뺀 것(아직 당기지 않음)이고, 항목·줄은 절대
+    // 번호로 가리킨다(자리 = 번호 − *Origin_).
     Array<RingLogEntry> entries_;
+    uint64 entryOrigin_ = 0;
+    usize entryFront_ = 0;
     Array<Line> lines_;
-    // 보이는 줄(lines_ 자리)과 그 행 글자다.
-    Array<uint32> visible_;
+    uint64 lineOrigin_ = 0;
+    usize lineFront_ = 0;
+    // 보이는 줄(줄 번호)과 그 행 글자다.
+    Array<uint64> visible_;
     Array<String> visibleText_;
+    usize visibleFront_ = 0;
     Array<Category> categories_;
     String searchText_;
     OutputLogLevelFilter levelFilters_[OutputLogVerbosityCount] = {OutputLogLevelFilter::Filtered,
@@ -223,9 +259,14 @@ private:
                                                                    OutputLogLevelFilter::Filtered};
     OutputLogStyle style_{};
     bool styleExplicit_ = false;
-    uint64 revision_ = 0;
+    // 마지막으로 받은 순서 번호와 sink Clear 기준이다(RingLogSink::ReadSince — 0이면 다음 읽기가
+    // 모두 다시 짓는다).
+    uint64 lastSequence_ = 0;
+    uint64 clearEpoch_ = 0;
     // 이 보기에서 지운 마지막 순서 번호다(ClearLog — 이하 항목은 보이지 않는다).
     uint64 clearedThrough_ = 0;
+    // 줄 상한 경고를 낸 마지막 순서 번호다(ReportTruncation).
+    uint64 truncationReported_ = 0;
     float rowHeight_ = 0;
     // 행 높이를 잰 셰이퍼 세대다(TextShaper::ShapingGeneration — 다르면 글꼴 언어가 바뀐 것이다).
     uint64 rowGeneration_ = 0;

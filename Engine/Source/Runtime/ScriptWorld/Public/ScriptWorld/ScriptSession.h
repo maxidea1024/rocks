@@ -56,8 +56,9 @@ struct ScriptSessionReload {
 // to)다(코어 ObjectReplacement — ReplaceReferences와 같은 형). ended는 짝 없이 끝난 객체다(의도한
 // 버림 포함). revisedTypes는 reload가 새 TypeSchema revision을 등록했거나(R2·R3) 프레임 끝 교체
 // 대기 재시도가 객체 revision을 바꾼(NotifyFrameEnd) Sparks 클래스다(중복 없음). incomplete면
-// 모으는 중 할당이 실패해 빠진 것이 있다(편집기는 기록부를 비우고 선택을 지운다 —
-// 35-EI6f.ko.md 32.102절 f3-D6 정정). view는 다음
+// 모으는 중 할당이 실패했거나 drain하기 전에 다음 reload 적용이 앞 묶음을 덮어(32.118절 S1 —
+// Error 로그) 빠진 것이 있다(편집기는 기록부를 비우고 선택을 지운다 — 35-EI6f.ko.md 32.102절
+// f3-D6 정정). view는 다음
 // DrainEditChanges·ApplyPendingReload·EndWorld·Close까지 유효하다.
 struct ScriptEditChanges {
     Span<const ObjectReplacement> pairs{};
@@ -279,8 +280,9 @@ public:
     // 그 뒤 NotifyFrameEnd 재시도가 revision을 바꾼 클래스(ScriptRuntime::RetriedTypes — 가져가며
     // 비운다)다. 셸 Tick이 NotifyFrameEnd 뒤에 부르고 Strata ObjectRemapInput으로 그대로
     // 넘긴다(형이 같아 복사하지 않는다). 재시도는 R2(제자리)뿐이라 pairs를 더하지 않는다.
-    // Tryout·Game 경로는 부르지 않는다(다음 reload 적용이 앞 묶음을 비운다). 변경이 없으면 빈
-    // 묶음이다.
+    // 편집 World는 reload 적용마다 drain한다 — 앞 묶음을 drain하기 전에 다음 적용이 오면 그 묶음은
+    // 버려지고 Error 로그 뒤 다음 drain이 incomplete다(32.118절 S1). Tryout·Game 경로는 부르지
+    // 않는다(다음 reload 적용이 조용히 앞 묶음을 비운다). 변경이 없으면 빈 묶음이다.
     //   const ScriptEditChanges changes = session.DrainEditChanges();
     //   const editor::ObjectRemapInput input{changes.pairs, changes.ended, changes.revisedTypes};
     //   if (changes.incomplete) { /* 기록부 RequestReset·선택 비우기 */ }
@@ -382,6 +384,9 @@ private:
     Array<TypeId> reloadRevised_;
     // 마지막 reload 적용 결과를 아직 DrainEditChanges가 가져가지 않았는지다(rm-D2).
     bool reloadUndrained_ = false;
+    // 편집 World에서 drain하지 않은 reload 묶음을 다음 적용이 덮었는지다(32.118절 S1 — 다음 drain이
+    // incomplete).
+    bool editDropped_ = false;
     // DrainEditChanges가 돌려준 묶음이다(rm-D2 — 다음 drain·reload 적용·EndWorld·Close까지).
     Array<ObjectReplacement> editPairs_;
     Array<ObjectHandle> editEnded_;

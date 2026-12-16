@@ -17,6 +17,11 @@ constexpr StringView SdkOption = "--sdk";
 constexpr StringView ProjectOption = "--project";
 constexpr StringView TargetOption = "--target";
 constexpr StringView ConfigurationOption = "--configuration";
+// 구조 출력·은퇴 선택지다(러너 b-D1).
+constexpr StringView FormatOption = "--format";
+constexpr StringView JsonFormat = "json";
+constexpr StringView RetireIdsOption = "--retire-ids";
+constexpr char RetireIdSeparator = ',';
 // 프로젝트 Editor 타깃 이름의 뒷말이다(STD121).
 constexpr StringView EditorTargetSuffix = "Editor";
 // 한 번 읽는 byte 수다.
@@ -47,6 +52,22 @@ StringView ProjectToolCommandName(ProjectToolCommand command) noexcept {
 StringView ProjectToolWorkName(ProjectToolCommand command) noexcept {
     return command == ProjectToolCommand::Sparks ? StringView("Sparks compile")
                                                  : StringView("project rebuild");
+}
+
+// 은퇴 항목 모양을 본다(32.119절 c1-D1): 비지 않고, 쉼표가 없고, `:`가 있어야 한다.
+bool IsRetireIdShape(StringView entry) noexcept {
+    if (entry.IsEmpty() ||
+        entry.Find(":", StringComparison::CaseSensitive) == StringView::NotFound) {
+        return false;
+    }
+
+    for (usize index = 0; index < entry.ByteCount(); ++index) {
+        if (entry.Data()[index] == RetireIdSeparator) {
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -82,13 +103,31 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 인자를 저장소에 잇는다. Editor 타깃 이름은 두 조각(이름 + Editor)을 한 인자로 잇는다.
+    if (request.retireIds.Size() > MaxRetireIdsPerCompile) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    usize retireBytes = 0;
+    for (const StringView entry : request.retireIds) {
+        if (request.command != ProjectToolCommand::Sparks || !IsRetireIdShape(entry)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (entry.ByteCount() > MaxRetireIdBytes) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        retireBytes += entry.ByteCount() + 1;
+    }
+
+    // 인자를 저장소에 잇는다. Editor 타깃 이름은 두 조각(이름 + Editor)을 한 인자로 잇는다. 은퇴
+    // 목록은 마지막 인자 하나로 따로 잇는다.
     struct Piece {
         StringView first;
         StringView second;
     };
 
-    const Piece pieces[CommandArgumentCount] = {
+    Piece pieces[ArgumentCapacity] = {
         {.first = ProjectToolCommandName(request.command), .second = {}},
         {.first = SdkOption, .second = {}},
         {.first = request.sdkRoot, .second = {}},
@@ -99,9 +138,20 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         {.first = ConfigurationOption, .second = {}},
         {.first = request.configuration, .second = {}},
     };
+    usize count = CommandArgumentCount;
+    if (request.structuredOutput) {
+        pieces[count++] = {.first = FormatOption, .second = {}};
+        pieces[count++] = {.first = JsonFormat, .second = {}};
+    }
 
-    usize used = 0;
-    for (const Piece& piece : pieces) {
+    const bool retires = !request.retireIds.IsEmpty();
+    if (retires) {
+        pieces[count++] = {.first = RetireIdsOption, .second = {}};
+    }
+
+    usize used = retireBytes;
+    for (usize index = 0; index < count; ++index) {
+        const Piece& piece = pieces[index];
         if (piece.first.ByteCount() + piece.second.ByteCount() > sizeof(argumentText_) - used) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
@@ -110,7 +160,7 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
     }
 
     used = 0;
-    for (usize index = 0; index < CommandArgumentCount; ++index) {
+    for (usize index = 0; index < count; ++index) {
         argumentStarts_[index] = used;
         for (const StringView part : {pieces[index].first, pieces[index].second}) {
             for (usize offset = 0; offset < part.ByteCount(); ++offset) {
@@ -121,8 +171,27 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         argumentBytes_[index] = used - argumentStarts_[index];
     }
 
-    argumentCount_ = CommandArgumentCount;
+    if (retires) {
+        // `<항목>,<항목>…` 한 인자다(앞에서 크기를 셌다).
+        argumentStarts_[count] = used;
+        for (usize entry = 0; entry < request.retireIds.Size(); ++entry) {
+            if (entry > 0) {
+                argumentText_[used++] = RetireIdSeparator;
+            }
+
+            const StringView text = request.retireIds[entry];
+            for (usize offset = 0; offset < text.ByteCount(); ++offset) {
+                argumentText_[used++] = text.Data()[offset];
+            }
+        }
+
+        argumentBytes_[count] = used - argumentStarts_[count];
+        ++count;
+    }
+
+    argumentCount_ = count;
     command_ = request.command;
+    structured_ = request.structuredOutput;
     log_ = request.log != nullptr ? request.log : &LogProjectBuild;
 
     cancelRequested_ = false;
@@ -272,9 +341,10 @@ void ProjectRebuild::EmitLine(ProjectRebuildListener& listener) noexcept {
         lastLineStart_ = (lastLineStart_ + 1) % LastLineCapacity;
     }
 
-    if (truncated) {
+    // 구조 출력의 줄은 listener가 해석해 남긴다(32.119절 c1-D2).
+    if (!structured_ && truncated) {
         Log::Info(*log_, "{Line} [truncated]", line);
-    } else {
+    } else if (!structured_) {
         Log::Info(*log_, "{Line}", line);
     }
 
