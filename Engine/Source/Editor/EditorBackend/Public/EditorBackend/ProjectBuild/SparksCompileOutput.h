@@ -69,10 +69,12 @@ struct SparksCompileProgress {
     uint32 total = 0;
 };
 
-// result 사건이다. retired는 `ids` result에만 있다(hasRetired).
+// result 사건이다. exit는 그 명령의 종료 코드다(32.120절 M1). retired는 `ids` result에만
+// 있다(hasRetired).
 struct SparksCompileResultView {
     StringView command;
     uint32 diagnostics = 0;
+    uint32 exit = 0;
     uint32 retired = 0;
     bool hasRetired = false;
 };
@@ -132,13 +134,17 @@ public:
         return log_;
     }
 
-    // build result를 보았는지와 그 진단 수다.
+    // build result를 보았는지와 그 진단 수·종료 코드다.
     bool SawBuildResult() const noexcept {
         return sawBuild_;
     }
 
     uint32 BuildDiagnostics() const noexcept {
         return buildDiagnostics_;
+    }
+
+    uint32 BuildExit() const noexcept {
+        return buildExit_;
     }
 
     // ids result를 보았는지와 그 retired다.
@@ -168,9 +174,15 @@ public:
         return StringView(lastProblem_, lastProblemBytes_);
     }
 
-    // compile 판정이다: build result가 있으면 그 진단 수가 0인지, 없으면 종료 코드가 0인지다.
+    // Unparsed 가운데 JSON 문서 할당 실패로 읽지 못한 줄 수다(32.120절 N1 — 형식 오류와 가른다).
+    uint32 OutOfMemoryCount() const noexcept {
+        return outOfMemory_;
+    }
+
+    // compile 판정이다: build result가 있으면 그 exit가 0인지(진단 없는 본문 실패 — 출력 폴더
+    // 잠금 — 를 가른다, 32.120절 M1), 없으면 러너 종료 코드가 0인지다.
     bool CompileSucceeded(uint32 exitCode) const noexcept {
-        return sawBuild_ ? buildDiagnostics_ == 0 : exitCode == 0;
+        return sawBuild_ ? buildExit_ == 0 : exitCode == 0;
     }
 
     // 은퇴 판정이다: ids result의 retired가 요청 수와 같은지다(러너 b-D4).
@@ -190,9 +202,11 @@ private:
     bool sawBuild_ = false;
     bool sawIds_ = false;
     uint32 buildDiagnostics_ = 0;
+    uint32 buildExit_ = 0;
     uint32 retired_ = 0;
     uint32 errorLogs_ = 0;
     uint32 unparsed_ = 0;
+    uint32 outOfMemory_ = 0;
     char lastError_[ProblemTextBytes]{};
     usize lastErrorBytes_ = 0;
     char lastProblem_[ProblemTextBytes]{};
@@ -201,6 +215,8 @@ private:
 
 // 진단 한 줄 글을 덧붙인다(SparksTools 글 출력과 같은 모양): `path:line:column: error CODE:
 // message`, 범위가 없으면 `path: error CODE: message`다. Output Log 줄과 Message Log Copy가 쓴다.
+// 등급은 `error` 고정이다 — 지금 Sparks 진단은 모두 오류이고 JSON에 severity가 없다(경고가 생기면
+// f4-D1과 이 함수가 함께 바뀐다, 32.120절 N2).
 // 실패는 builder 계약대로다(FixedStringBuilder는 잘라 담고 성공한다).
 ROCKS_EDITORBACKEND_API Result<void>
 AppendSparksDiagnosticText(StringBuilderBase& builder,

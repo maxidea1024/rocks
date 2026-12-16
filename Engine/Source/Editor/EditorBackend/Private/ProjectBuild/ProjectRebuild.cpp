@@ -54,10 +54,16 @@ StringView ProjectToolWorkName(ProjectToolCommand command) noexcept {
                                                  : StringView("project rebuild");
 }
 
-// 은퇴 항목 모양을 본다(32.119절 c1-D1): 비지 않고, 쉼표가 없고, `:`가 있어야 한다.
+// 은퇴 항목 모양을 본다(32.119절 c1-D1·32.120절 N3): `<kind>:<키>`이고 kind가 넷 중 하나이며
+// 키가 비지 않고 쉼표가 없어야 한다.
 bool IsRetireIdShape(StringView entry) noexcept {
-    if (entry.IsEmpty() ||
-        entry.Find(":", StringComparison::CaseSensitive) == StringView::NotFound) {
+    const usize colon = entry.Find(":", StringComparison::CaseSensitive);
+    if (colon == StringView::NotFound || colon + 1 == entry.ByteCount()) {
+        return false;
+    }
+
+    const StringView kind = entry.SliceBytes(0, colon);
+    if (kind != "type" && kind != "field" && kind != "subobject" && kind != "enumCase") {
         return false;
     }
 
@@ -192,6 +198,7 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
     argumentCount_ = count;
     command_ = request.command;
     structured_ = request.structuredOutput;
+    lineLimit_ = structured_ ? MaxStructuredLineBytes : MaxLineBytes;
     log_ = request.log != nullptr ? request.log : &LogProjectBuild;
 
     cancelRequested_ = false;
@@ -315,7 +322,7 @@ void ProjectRebuild::AppendByte(ProjectRebuildListener& listener, char value) no
         lineTruncated_ = true;
     }
 
-    if (lineBytes_ < MaxLineBytes) {
+    if (lineBytes_ < lineLimit_) {
         line_[lineBytes_++] = value;
     } else if (value == '\r' && !lineTruncated_) {
         pendingCarriageReturn_ = true;
@@ -329,12 +336,14 @@ void ProjectRebuild::EmitLine(ProjectRebuildListener& listener) noexcept {
     const StringView line(line_, lineBytes_);
     const bool truncated = lineTruncated_;
 
+    // 고리는 앞 MaxLineBytes만 담는다(구조 출력의 긴 줄 — code point 경계에서 자름).
+    const StringView kept = line.LeftBytesAtCodePoint(MaxLineBytes);
     const usize slot = (lastLineStart_ + lastLineCount_) % LastLineCapacity;
-    for (usize index = 0; index < lineBytes_; ++index) {
-        lastLines_[slot][index] = line_[index];
+    for (usize index = 0; index < kept.ByteCount(); ++index) {
+        lastLines_[slot][index] = kept.Data()[index];
     }
 
-    lastLineBytes_[slot] = lineBytes_;
+    lastLineBytes_[slot] = kept.ByteCount();
     if (lastLineCount_ < LastLineCapacity) {
         ++lastLineCount_;
     } else {
