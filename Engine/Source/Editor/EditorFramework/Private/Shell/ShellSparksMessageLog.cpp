@@ -1,5 +1,7 @@
 #include "ShellSparksMessageLog.h"
 
+#include "ShellSparksRetire.h"
+
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/ProjectBuild/SparksCompileOutput.h>
 #include <EditorBackend/ProjectBuild/SparksDiagnosticList.h>
@@ -56,6 +58,13 @@ Text ShellSparksMessageLog::StatusText() const noexcept {
     }
 
     return Text();
+}
+
+void ShellSparksMessageLog::AddRowMenuEntries(ui::MenuBuilder& menu,
+                                              Span<const usize> selected) noexcept {
+    if (retire_ != nullptr) {
+        retire_->AddMenuEntry(menu, selected);
+    }
 }
 
 } // namespace rocks::editor
