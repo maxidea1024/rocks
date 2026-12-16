@@ -1668,7 +1668,9 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
     ReleaseRemoved();
     // 열린 동안 뗀 앞의 닫힌 기록도 뺀다(ST4e2b2 리뷰 권장 1 — HistoryChanged는 아래에서 낸다).
     (void)DropNoEffect();
-    Emit(TransactionEventKind::Finalized, id, transaction.Title());
+    // 패키지 기록을 싣는다(40.19절 2 — 에셋 변경 알림, contentChanged는 거짓 그대로).
+    Emit(TransactionEventKind::Finalized, id, transaction.Title(), {}, {}, false, {},
+         transaction.packages_.View());
     Emit(TransactionEventKind::HistoryChanged, 0, {});
     ResetIfRequested();
     return Result<void>::Success();

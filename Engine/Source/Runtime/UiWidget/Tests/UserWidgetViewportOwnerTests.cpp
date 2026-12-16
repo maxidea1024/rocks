@@ -175,7 +175,48 @@ TEST(UiWidget_ViewportOwnerPlayerPropagatesToNestedScreens) {
     REQUIRE(ownScreen.Value().Get().Value()->TakeElement(objects));
     CHECK(ownScreen.Value().Get().Value()->OwningPlayer() == other);
 
+    // outer 없이 만든 Widget은 패널에 붙지 않는다(패널 자식은 모두 같은 WidgetTree가 outer). 그래서
+    // 조상 찾기는 outer 사슬만 본다(51.5절 — UE NewObject 뒤 AddChild와 다른 점).
+    auto strayObject = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+    REQUIRE(strayObject);
+    auto strayAdded =
+        overlay.Value().Get().Value()->AddChild(objects, strayObject.Value().Handle());
+    REQUIRE(!strayAdded);
+    CHECK(strayAdded.Error() == ErrorCode::WrongContext);
+
     REQUIRE(screen.RemoveFromParent(objects));
+}
+
+// 떼기가 실패한 Widget을 소유자가 표에서 버릴 때 ForgetViewportOwner는 그 소유자일 때만 포인터를
+// 지우고, 그 뒤 떼어도 통지가 없다.
+TEST(UiWidget_ViewportOwnerForgetClearsOnlyMatchingOwner) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(RegisterWidgetTypes(registration));
+    ObjectRegistry objects(allocator, types, {0x554957, 205});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto created = objects.NewObject<UserWidget>(access, GeneratedType<UserWidget>::Id());
+    REQUIRE(created);
+    auto borrow = objects.ResolveForWrite<UserWidget>(access, created.Value().Handle());
+    REQUIRE(borrow);
+    auto& screen = *borrow.Value().Get().Value();
+    REQUIRE(screen.Initialize(objects));
+    auto layer = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    REQUIRE(layer);
+    RecordingViewportOwner owner;
+    RecordingViewportOwner stranger;
+
+    REQUIRE(screen.AddToViewport(objects, layer.Value(), 0, &owner));
+    screen.ForgetViewportOwner(&stranger);
+    CHECK(screen.ViewportOwner() == &owner);
+    screen.ForgetViewportOwner(nullptr);
+    CHECK(screen.ViewportOwner() == &owner);
+    screen.ForgetViewportOwner(&owner);
+    CHECK(screen.ViewportOwner() == nullptr);
+    REQUIRE(screen.RemoveFromParent(objects));
+    CHECK(owner.count == 0 && stranger.count == 0);
 }
 
 TEST(UiWidget_ViewportOwnerPoolEntriesTakeOwningWidgetPlayer) {

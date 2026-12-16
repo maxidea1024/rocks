@@ -847,9 +847,10 @@ private:
               voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
               volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
-              latestVolumetricCloudShadow(allocator), latestHzb(allocator), previousHzb(allocator),
-              latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
-              latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
+              latestVolumetricCloudShadow(allocator), cloudShadowSamplingConstants(allocator),
+              latestHzb(allocator), previousHzb(allocator), latestExposure(allocator),
+              previousExposure(allocator), temporalExposure(allocator), latestTemporal(allocator),
+              previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
@@ -887,6 +888,8 @@ private:
         // 맵이다.
         Array<UniquePtr<ConstantBlock>> volumetricCloudShadowConstants;
         Array<VolumetricCloudShadowEntry> latestVolumetricCloudShadow;
+        // view 순번마다 CloudShadowSampling 상수 블록이다(44.5d절 VC4b — 모든 view가 채운다).
+        Array<UniquePtr<ConstantBlock>> cloudShadowSamplingConstants;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -1391,6 +1394,8 @@ private:
         const bool (&present)[VolumetricCloudShadowMaxLights]) noexcept;
     Result<ConstantBlock*> VolumetricCloudShadowConstantBlock(SceneBuffers& scene,
                                                               usize index) noexcept;
+    Result<ConstantBlock*> CloudShadowSamplingConstantBlock(SceneBuffers& scene,
+                                                            usize index) noexcept;
     // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
     // 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(

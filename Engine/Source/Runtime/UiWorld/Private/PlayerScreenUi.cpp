@@ -52,8 +52,7 @@ Result<void> PlayerScreenUi::SetInputMode(const InputModeUiOnly& mode) noexcept 
     state.captureMode = MouseCaptureMode::NoCapture;
     state.lockMode = mode.lockMode;
     state.relativeMovement = false;
-    viewport->ReleaseCapture();
-    viewport->SetInputState(state);
+    viewport->SetInputState(state, true);
     return mode.focus.IsNull() ? Result<void>::Success() : FocusWidget(mode.focus);
 }
 
@@ -70,8 +69,7 @@ Result<void> PlayerScreenUi::SetInputMode(const InputModeGameAndUi& mode) noexce
     state.lockMode = mode.lockMode;
     state.hideCursorDuringCapture = mode.hideCursorDuringCapture;
     state.relativeMovement = false;
-    viewport->ReleaseCapture();
-    viewport->SetInputState(state);
+    viewport->SetInputState(state, true);
     return mode.focus.IsNull() ? Result<void>::Success() : FocusWidget(mode.focus);
 }
 
