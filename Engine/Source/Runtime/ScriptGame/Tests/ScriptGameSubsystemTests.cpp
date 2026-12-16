@@ -656,6 +656,42 @@ TEST(ScriptProgramHost_ReloadKeepsGenerations) {
     REQUIRE(both.Close());
 }
 
+// 합류 host가 세대를 빌리는 동안 parent Collect는 세대를 놓지 않고 Close는 Busy다(Docs/Design/
+// ScriptRuntime/38-EI6f3b.ko.md 32.129절 R4). 합류 host를 닫으면 다음 Collect가 정리하고 Close도
+// 된다.
+TEST(ScriptProgramHost_JoinedHoldsParent) {
+    Logs logs;
+    ProgramFolder folder("hold");
+    REQUIRE(folder.Write(FirstProgram));
+    SystemAllocator allocator;
+    ScriptProgramHost parent(allocator);
+    const ScriptProgramBridges bridges;
+    REQUIRE(parent.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail));
+    REQUIRE(folder.Write(SecondProgram));
+    REQUIRE(parent.ReloadProgram());
+    REQUIRE(folder.Write(ThirdProgram));
+    REQUIRE(parent.ReloadProgram());
+    CHECK(parent.ProgramGenerationCount() == 3);
+
+    ScriptProgramHost joined(allocator);
+    REQUIRE(joined.OpenJoined(parent));
+    CHECK(parent.JoinedCount() == 1);
+    parent.Collect();
+    CHECK(parent.ProgramGenerationCount() == 3);
+    CHECK(parent.Close().Error() == ErrorCode::Busy);
+    CHECK(parent.IsOpen());
+    CHECK(logs.Contains("joined hosts still borrow its program"));
+    CHECK(logs.Errors() == 1);
+
+    REQUIRE(joined.Close());
+    CHECK(parent.JoinedCount() == 0);
+    parent.Collect();
+    CHECK(parent.ProgramGenerationCount() == 2);
+    REQUIRE(parent.Close());
+    CHECK(!parent.IsOpen());
+    CHECK(logs.Errors() == 1);
+}
+
 // 목록 없음(f3-D2 — 편집기는 빈 프로그램으로 session을 언제나 내놓는다): Empty는 빈 프로그램과
 // Info, Fail은 NotFound와 Error다.
 TEST(ScriptProgramHost_MissingProgram) {
