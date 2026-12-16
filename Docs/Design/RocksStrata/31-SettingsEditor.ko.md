@@ -218,13 +218,13 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - 세션 공개: `ExportConfigValue(type, JsonDocument&)` — 연 절(대리 객체가 있는 절)의 지금 config 값이다. 오류: 시작 전 NotReady, 열지 않은 절·config 값 없음 NotFound, 내보내기 오류.
 16. **공개 프로젝트 설정 쓰기(41장 41.6절 3 WSP1d3 — UE `UGameMapsSettings::SetGlobalDefaultGameMode` + `ISettingsSection::Save`).** 다른 편집기 모듈이 설정 화면 밖에서 프로젝트 설정 필드 하나를 쓴다(Sparks 콤보 Project Settings 절).
     - `SettingsEditorModuleApi::CanWriteProjectSettings(const config::ConfigContext&)` — 프로젝트 층이 있는지다(`SettingsTarget::CanWrite(ProjectSettings)`와 같은 판정 — 프로젝트 폴더). UE는 설정 파일이 읽기 전용·체크아웃 필요면 끈다(`CanSelectGameModeBlueprint`) — Rocks는 소스 관리 연동이 없어 층 유무만 보고, 파일 쓰기 실패는 쓰기 오류로 돌려준다.
-    - `SettingsEditorModuleApi::WriteProjectSetting(config::ConfigContext&, TypeId type, StringView field, StringView jsonValue)` → `Result<ProjectSettingWrite>`(`shadowed` — 더 강한 층에 가려 값이 바뀌지 않음). type의 branch·section은 `GetSettingsTypes`에서 찾고, 프로젝트 층 파일 `<Project>/Config/<Branch>.json5`에 `{"<Section>": {"<field>": <jsonValue>}}`를 쓰고 Sync한다(설정 화면 쓰기와 같은 `SettingsTarget::Write` 길 — Json5Edit·원자 교체). 열린 설정 세션은 이 Sync를 바깥 변경으로 받아 그 절을 다시 읽는다(STD135). 기록부 밖이다(UE도 Transaction이 없다).
-    - 오류: 등록되지 않은 type NotFound, Editor branch(사용자 층 — 설정 화면 길) InvalidArgument, 빈 field·jsonValue InvalidArgument, 프로젝트 층 없음 PermissionDenied, 층 입력 거부 InvalidArgument, 파일 읽기·쓰기 오류. 실패면 config 값은 그대로다. 로그는 부르는 쪽이 남긴다.
+    - `SettingsEditorModuleApi::WriteProjectSetting(config::ConfigContext&, TypeId type, StringView field, StringView jsonValue)` → `Result<ProjectSettingWrite>`(`shadowed` — 더 강한 층에 가려 값이 바뀌지 않음. 이 필드의 출처 스택 맨 위가 프로젝트 층보다 강한지로 본다 — 같은 값을 다시 써 파일이 그대로여도 본다). type의 branch·section은 `GetSettingsTypes`에서 찾고, 프로젝트 층 파일 `<Project>/Config/<Branch>.json5`에 `{"<Section>": {"<field>": <jsonValue>}}`를 쓰고 Sync한다(설정 화면 쓰기와 같은 `SettingsTarget::Write` 길 — Json5Edit·원자 교체). 열린 설정 세션은 이 Sync를 바깥 변경으로 받아 그 절을 다시 읽는다(STD135). 기록부 밖이다(UE도 Transaction이 없다).
+    - 오류: 등록되지 않은 type NotFound, Editor branch(사용자 층 — 설정 화면 길) InvalidArgument, 빈 field·jsonValue InvalidArgument, 프로젝트 층 없음 PermissionDenied, 층 입력 거부 InvalidArgument, 파일 읽기·쓰기 오류. 실패면 config 값은 그대로다. 파일·층 오류와 가려진 멤버는 SettingsEditor가 남긴다(`SettingsTarget` — LogSettingsEditor Error·Warning, 설정 화면 쓰기와 같다). 부르는 쪽은 자기 동작의 결과(쓰지 못함·가려짐)만 남긴다.
     - 공개 헤더 `SettingsEditor/ProjectSettingWrite.h`(결과 struct). 구현은 모듈이 부를 때마다 `SettingsTarget`을 만들어 `Prepare` 뒤 쓴다(층 폴더는 config 문맥의 지금 값).
 
 ### 31.5 시험
 
-- EditorTests `SettingsProjectWrite_*`(세부 16): 프로젝트 층 필드 쓰기(파일·config 값·다른 멤버 그대로), 미등록 NotFound·Editor branch InvalidArgument·층 없음 PermissionDenied, 빈 인자 InvalidArgument.
+- EditorTests `SettingsProjectWrite_*`(세부 16): 프로젝트 층 필드 쓰기(파일·config 값·다른 멤버 그대로, 파일이 없으면 만든다), 더 강한 층에 가려지면 shadowed(같은 값을 다시 써도, 가리지 않은 멤버는 아님), 미등록 NotFound·Editor branch InvalidArgument·층 없음 PermissionDenied, 빈 인자·모르는 필드 InvalidArgument.
 - Core(FoundationTests·CoreFoundationTests):
   - `GetSettingsTypes`의 등록 순서.
   - `ClearPath`(값 드러남·빈 섹션 지움·없는 경로 무동작·다른 층 무관·출처 스택 갱신).
