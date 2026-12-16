@@ -70,20 +70,12 @@ struct CatalogTextRange {
     usize length = 0;
 };
 
-// 번역 파일 범위다(코드 문구 — 언어 폴더 바로 아래, 메타데이터 — `Meta`, 에셋 문구 — `Assets`).
-// 메타데이터·에셋 키는 TextId 표준형이다(7.2절 "LZ5a2b 구현 규칙"·"LZ5c3b1 구현 규칙").
-enum class CatalogScope : uint8 {
-    Code,
-    Metadata,
-    Assets
-};
-
 // 읽는 폴더 하나다. culture는 파일 머리가 가리켜야 하는 바깥 언어 폴더 태그이고(하위 폴더도
 // 바깥 태그), scope가 Metadata면 root/culture/Meta, Assets면 root/culture/Assets를 읽는다.
 struct CatalogFolder {
     StringView culture;
     bool source = false;
-    CatalogScope scope = CatalogScope::Code;
+    TextCatalogScope scope = TextCatalogScope::Code;
 };
 
 // 원문 항목 args 선언 하나다.
@@ -99,12 +91,15 @@ struct CatalogSourceRecord {
     CatalogTextRange note;
     // 메타데이터 원문의 문맥이다(검사용 읽기만 담는다).
     CatalogTextRange context;
+    // 에셋 원문의 에셋·에셋 안 자리다(검사용 읽기만 담는다 — 내보내기 메모).
+    CatalogTextRange asset;
+    CatalogTextRange field;
     // args 선언(arguments_의 구간)과 글자 수 한도(0은 없음)다.
     usize firstArgument = 0;
     usize argumentCount = 0;
     uint64 maxChars = 0;
     // 범위다(Metadata는 서식이 아니다 — 항목 검사는 글자 규칙만 본다).
-    CatalogScope scope = CatalogScope::Code;
+    TextCatalogScope scope = TextCatalogScope::Code;
     usize file = 0;
     JsonPosition position;
 };
@@ -116,6 +111,7 @@ enum class CatalogVerdict : uint8 {
     Duplicate,      // 같은 키가 다른 언어 파일에도 있다
     UnknownKey,     // 원문 파일에 없는 키다
     SourceRejected, // 원문 항목이 있었지만 필드 검사에서 거부했다
+    WrongFolder,    // 원문이 다른 범위다(Meta 파일의 에셋 id나 Assets 파일의 메타데이터 id)
     NotAccepted,    // 확정 전이고 Accepted 방식이다
     Stale,          // 확정했지만 낡은 번역이고 currentOnly 읽기다(진단 없음 — 7.6절 LZ5b2a)
     Included        // catalog에 넣는다
@@ -140,7 +136,7 @@ struct CatalogLanguageRecord {
     CatalogVerdict verdict = CatalogVerdict::Rejected;
     uint64 revision = 0;
     // 범위다. Code가 아니면 keyId가 키를 읽은 TextId다(catalog의 id).
-    CatalogScope scope = CatalogScope::Code;
+    TextCatalogScope scope = TextCatalogScope::Code;
     TextId keyId;
     // Duplicate면 같은 키가 있는 다른 파일이다.
     usize otherFile = 0;
@@ -229,8 +225,8 @@ public:
         readsMetadata_ = true;
     }
 
-    // 실행 중 catalog 읽기가 쓴다(ReadRoots 전에 부른다): Assets 하위 폴더도 읽는다(7.2절
-    // "LZ5c3b1 구현 규칙" — 검사용 읽기는 LZ5c3b2).
+    // 실행 중 catalog 읽기와 검사용 읽기가 쓴다(ReadRoots 전에 부른다): Assets 하위 폴더도
+    // 읽는다(7.2절 "LZ5c3b1 구현 규칙", 7.7절 "LZ5c3b2 구현 규칙").
     void SetReadsAssets() noexcept {
         readsAssets_ = true;
     }
@@ -261,14 +257,14 @@ public:
     // root/culture와 (SetReadsMetadata 뒤면) root/culture/Meta, (SetReadsAssets 뒤면)
     // root/culture/Assets를 읽는다.
     Result<void> ReadCultureFolders(StringView root, StringView culture, bool source) noexcept {
-        if (auto read = ReadFolder(root, CatalogFolder{culture, source, CatalogScope::Code});
+        if (auto read = ReadFolder(root, CatalogFolder{culture, source, TextCatalogScope::Code});
             !read) {
             return read;
         }
 
         if (readsMetadata_) {
             if (auto read =
-                    ReadFolder(root, CatalogFolder{culture, source, CatalogScope::Metadata});
+                    ReadFolder(root, CatalogFolder{culture, source, TextCatalogScope::Metadata});
                 !read) {
                 return read;
             }
@@ -278,7 +274,7 @@ public:
             return Result<void>::Success();
         }
 
-        return ReadFolder(root, CatalogFolder{culture, source, CatalogScope::Assets});
+        return ReadFolder(root, CatalogFolder{culture, source, TextCatalogScope::Assets});
     }
 
     // root/folder의 번역 파일을 이름 순으로 읽는다. 폴더가 없으면 아무것도 하지 않는다.
@@ -291,12 +287,10 @@ public:
         }
 
         directory.Append(folder.culture);
-        if (folder.scope == CatalogScope::Metadata) {
+        if (const StringView subfolder = TextCatalogScopeFolder(folder.scope);
+            !subfolder.IsEmpty()) {
             directory.Append("/");
-            directory.Append(TextCatalogMetadataFolder);
-        } else if (folder.scope == CatalogScope::Assets) {
-            directory.Append("/");
-            directory.Append(TextCatalogAssetsFolder);
+            directory.Append(subfolder);
         }
 
         if (auto built = directory.Status(); !built) {
@@ -524,8 +518,8 @@ public:
             }
 
             CatalogEntry entry;
-            entry.id =
-                record.scope != CatalogScope::Code ? record.keyId : CodeKeyTextId(View(record.key));
+            entry.id = record.scope != TextCatalogScope::Code ? record.keyId
+                                                              : CodeKeyTextId(View(record.key));
             entry.sourceRevision = record.revision;
             entry.translation = View(record.text);
             entry.unaccepted = record.unaccepted;
@@ -564,7 +558,7 @@ public:
             entry.status = InspectedStatus(record);
             entry.source = FindSourcePosition(View(record.key));
             entry.file = record.file;
-            entry.metadata = record.scope == CatalogScope::Metadata;
+            entry.scope = record.scope;
             entry.line = record.position.line;
             entry.column = record.position.column;
             entry.hasText = record.hasText;
@@ -623,7 +617,9 @@ public:
             source.source = StoredView(out.storage, record.source);
             source.note = StoredView(out.storage, record.note);
             source.context = StoredView(out.storage, record.context);
-            source.metadata = record.scope == CatalogScope::Metadata;
+            source.asset = StoredView(out.storage, record.asset);
+            source.field = StoredView(out.storage, record.field);
+            source.scope = record.scope;
             source.maxChars = record.maxChars;
             source.firstArgument = out.arguments.Size();
             source.argumentCount = record.argumentCount;
@@ -661,6 +657,7 @@ private:
     static TextEntryStatus InspectedStatus(const CatalogLanguageRecord& record) noexcept {
         switch (record.verdict) {
         case CatalogVerdict::Rejected:
+        case CatalogVerdict::WrongFolder:
             return TextEntryStatus::Rejected;
         case CatalogVerdict::NoText:
             return TextEntryStatus::NoText;
@@ -992,7 +989,7 @@ private:
             }
         }
 
-        if (folder.scope == CatalogScope::Metadata && !CatalogIsModuleName(stem)) {
+        if (folder.scope == TextCatalogScope::Metadata && !CatalogIsModuleName(stem)) {
             usable = false;
             if (auto reported =
                     Diagnose(TextCatalogSeverity::Error, file, root.Position(),
@@ -1004,7 +1001,7 @@ private:
             }
         }
 
-        if (folder.scope == CatalogScope::Assets && stem != TextCatalogAssetsRootStem) {
+        if (folder.scope == TextCatalogScope::Assets && stem != TextCatalogAssetsRootStem) {
             auto valid = ValidateNameComponent(stem, allocator_);
             if (!valid && valid.Error() != ErrorCode::InvalidArgument) {
                 return valid;
@@ -1042,8 +1039,8 @@ private:
     // 키 — 7.2절 "LZ5a2b 구현 규칙"·"LZ5c3b1 구현 규칙"). 맞지 않으면 Error 진단을 내고 거짓이다.
     // 표준형 키이고 id가 있으면 읽은 TextId를 담는다.
     Result<bool> FitsKeySpace(usize file, StringView key, const JsonValue& entry,
-                              CatalogScope scope, TextId* id) noexcept {
-        const bool idKeyed = scope != CatalogScope::Code;
+                              TextCatalogScope scope, TextId* id) noexcept {
+        const bool idKeyed = scope != TextCatalogScope::Code;
         auto parsed = TryParseMetadataTextKey(key);
         if (idKeyed == static_cast<bool>(parsed)) {
             if (idKeyed && id != nullptr) {
@@ -1055,9 +1052,9 @@ private:
 
         StringView message = "text key '{}' is a metadata text id; metadata texts belong in the "
                              "Meta folder";
-        if (scope == CatalogScope::Metadata) {
+        if (scope == TextCatalogScope::Metadata) {
             message = "metadata text key '{}' is not a text id in the standard form";
-        } else if (scope == CatalogScope::Assets) {
+        } else if (scope == TextCatalogScope::Assets) {
             message = "asset text key '{}' is not a text id in the standard form";
         }
 
@@ -1072,9 +1069,9 @@ private:
 
     // 원문 항목 하나를 읽는다. 거부하면 진단만 내고 넣지 않는다. scope는 그 항목의 폴더 범위다.
     Result<void> ReadSourceEntry(usize file, StringView key, const JsonValue& entry,
-                                 CatalogScope scope) noexcept {
-        const bool metadata = scope == CatalogScope::Metadata;
-        const bool asset = scope == CatalogScope::Assets;
+                                 TextCatalogScope scope) noexcept {
+        const bool metadata = scope == TextCatalogScope::Metadata;
+        const bool asset = scope == TextCatalogScope::Assets;
         if (key.IsEmpty()) {
             return Diagnose(TextCatalogSeverity::Error, file, entry.Position(),
                             "a text key must not be empty");
@@ -1102,6 +1099,8 @@ private:
         JsonValue args;
         JsonValue note;
         JsonValue context;
+        JsonValue assetValue;
+        JsonValue fieldValue;
         uint64 maxChars = 0;
         bool usable = true;
         for (usize index = 0; index < entry.Size(); ++index) {
@@ -1146,7 +1145,11 @@ private:
             } else if (field == CatalogNoteField) {
                 note = value;
                 valid = value.IsString();
-            } else if (asset && (field == CatalogAssetField || field == CatalogFieldField)) {
+            } else if (asset && field == CatalogAssetField) {
+                assetValue = value;
+                valid = value.IsString();
+            } else if (asset && field == CatalogFieldField) {
+                fieldValue = value;
                 valid = value.IsString();
             } else if (field == CatalogArgsField) {
                 args = value;
@@ -1288,6 +1291,24 @@ private:
             record.context = storedContext.Value();
         }
 
+        if (inspecting_ && assetValue.IsValid()) {
+            auto storedAsset = Store(assetValue.GetString());
+            if (!storedAsset) {
+                return Result<void>::Failure(storedAsset.Error());
+            }
+
+            record.asset = storedAsset.Value();
+        }
+
+        if (inspecting_ && fieldValue.IsValid()) {
+            auto storedField = Store(fieldValue.GetString());
+            if (!storedField) {
+                return Result<void>::Failure(storedField.Error());
+            }
+
+            record.field = storedField.Value();
+        }
+
         record.key = storedKey.Value();
         record.source = storedSource.Value();
         return sources_.TryPushBack(record);
@@ -1297,14 +1318,14 @@ private:
     // MaxTextSourceBytes가 지킨다. 에셋 원문의 서식 문법은 코드 문구와 같은 검사가 따로 본다).
     // 비었으면 Error 진단을 내고 usable을 끈다.
     Result<void> CheckIdKeyedSource(usize file, StringView key, const JsonValue& source,
-                                    CatalogScope scope, bool& usable) noexcept {
+                                    TextCatalogScope scope, bool& usable) noexcept {
         if (!source.GetString().IsEmpty()) {
             return Result<void>::Success();
         }
 
         usable = false;
         return Diagnose(TextCatalogSeverity::Error, file, source.Position(),
-                        scope == CatalogScope::Metadata
+                        scope == TextCatalogScope::Metadata
                             ? StringView("metadata text '{}' has an empty 'source'")
                             : StringView("asset text '{}' has an empty 'source'"),
                         key);
@@ -1361,7 +1382,7 @@ private:
     // 틀린 항목은 남기지 않는다(다른 범위의 옳은 항목과 중복으로 묶지 않게). scope는 그 항목의
     // 폴더 범위다.
     Result<void> ReadLanguageEntry(usize file, StringView key, const JsonValue& entry,
-                                   CatalogScope scope) noexcept {
+                                   TextCatalogScope scope) noexcept {
         if (key.IsEmpty()) {
             return Diagnose(TextCatalogSeverity::Error, file, entry.Position(),
                             "a text key must not be empty");
@@ -1569,6 +1590,13 @@ private:
         }
 
         record.source = usize(source - sources_.Data());
+        // 메타데이터·에셋 id는 꼴이 같아 키 공간 검사를 지나므로 원문의 범위와 폴더를 견준다
+        // (7.2절 "LZ5c3b2 구현 규칙").
+        if (source->scope != record.scope) {
+            record.verdict = CatalogVerdict::WrongFolder;
+            return;
+        }
+
         if (!record.hasText) {
             return;
         }
@@ -1606,7 +1634,7 @@ private:
         }
 
         TranslatedTextSource original{View(source.source), declarations_.View(), source.maxChars};
-        original.pattern = source.scope != CatalogScope::Metadata;
+        original.pattern = source.scope != TextCatalogScope::Metadata;
         return checker_.Check(original, View(record.text), culture, record.reviewed);
     }
 
@@ -1645,6 +1673,11 @@ private:
             return Diagnose(TextCatalogSeverity::Error, record.file, record.position,
                             "text '{}' has no usable source entry (the source entry was rejected)",
                             key);
+        case CatalogVerdict::WrongFolder:
+            return Diagnose(TextCatalogSeverity::Error, record.file, record.position,
+                            "text '{}' belongs in the {} folder, not the {} folder", key,
+                            TextCatalogScopeFolder(sources_[record.source].scope),
+                            TextCatalogScopeFolder(record.scope));
         case CatalogVerdict::NotAccepted:
             // 검사용 읽기는 상태(Unaccepted)로 알린다 — 도구가 자기 말로 안내한다.
             if (inspecting_) {
@@ -1922,6 +1955,7 @@ Result<TextCatalogInspection> InspectCultureFiles(platform::FileSystem& files,
         CatalogFileReader reader(files, read, nullptr);
         reader.SetInspecting();
         reader.SetReadsMetadata();
+        reader.SetReadsAssets();
         if (auto loaded = reader.ReadRoots(roots, culture.View()); !loaded) {
             return Result<TextCatalogInspection>::Failure(loaded.Error());
         }
