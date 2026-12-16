@@ -2169,3 +2169,66 @@ TEST(UiWorld_GameInputFilterHandlerRemovesAnotherPlayer) {
     // 지운 플레이어의 layer는 이미 없다 — 스택만 비운다.
     CHECK(fixture.ReleaseStack(stack.Value()));
 }
+
+// UG2b 2차 리뷰 M1: UI 처리기가 라우팅 중인 플레이어 자신을 지워도 Fatal 없이 그 사건은 UI 몫으로
+// 끝나고, 다음 사건부터 그 플레이어가 없어 게임에 그대로 간다.
+TEST(UiWorld_GameInputFilterHandlerRemovesItsOwnPlayer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    REQUIRE(fixture.SetMode(fixture.Player(0), InputModeGameAndUi{}));
+    REQUIRE(fixture.SetMode(second.Value(), InputModeGameAndUi{}));
+    const ObjectHandle first = fixture.Player(0);
+    auto target = fixture.PlaceRemovingTarget(first);
+    REQUIRE(target);
+
+    handlerRemoval = HandlerPlayerRemoval{
+        fixture.client.Get(), first, fixture.viewport.PlayerLayer(first), target.Value().Get()};
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, InsideTarget),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const bool filtered = static_cast<bool>(filter.Filter(
+        *fixture.client, fixture.viewport, Span<const input::InputEvent>(events, 2), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    CHECK(!fixture.viewport.PlayerLayer(first));
+    // 누름은 UI가 받았다. 키보드는 이제 첫 LocalPlayer(둘째)의 것이고 그 UI가 받지 않아 게임에
+    // 간다.
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    CHECK(fixture.Player(0) == second.Value());
+}
+
+// UG2b 2차 리뷰 L3: MaxPlayers를 넘는 플레이어는 모으지 않는다 — 그 PlayerScreenUi는 Sync되지 않아
+// 원하는 이동 무시가 PC에 걸리지 않는다.
+TEST(UiWorld_GameInputFilterSkipsPlayersPastTheLimit) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    ObjectHandle last;
+    for (int32 id = 1; id <= static_cast<int32>(GameInputFilter::MaxPlayers); ++id) {
+        auto added = fixture.AddPlayer(id);
+        REQUIRE(added);
+        last = added.Value();
+    }
+
+    const ObjectHandle first = fixture.Player(0);
+    PlayerScreenUi* firstScreens = fixture.ScreenUi(first);
+    PlayerScreenUi* lastScreens = fixture.ScreenUi(last);
+    REQUIRE(firstScreens != nullptr && lastScreens != nullptr);
+    firstScreens->SetIgnoreMoveInput(true);
+    lastScreens->SetIgnoreMoveInput(true);
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    CHECK(toGame.IsEmpty());
+    CHECK(fixture.ControllerIgnoresMove(first));
+    CHECK(!fixture.ControllerIgnoresMove(last));
+}

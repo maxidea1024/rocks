@@ -156,10 +156,14 @@ ScreenInputConfig ScreenContainer::InputConfig() const noexcept {
             return value.Value()->InputConfig();
         }
 
-        Log::Warning(LogUiScreens,
-                     "The active screen could not be read for its input config: {Error}; the "
-                     "container uses the Game mode",
-                     value.Error());
+        // 사건마다 불리므로 같은 화면은 한 번만 경고한다.
+        if (ActiveScreen() != warnedConfigScreen_) {
+            warnedConfigScreen_ = ActiveScreen();
+            Log::Warning(LogUiScreens,
+                         "The active screen could not be read for its input config: {Error}; the "
+                         "container uses the Game mode",
+                         value.Error());
+        }
     }
 
     // 활성 화면이 없으면 Game 모드이고 나머지는 UE 기본값(capture 없음·무시 없음)이다.
