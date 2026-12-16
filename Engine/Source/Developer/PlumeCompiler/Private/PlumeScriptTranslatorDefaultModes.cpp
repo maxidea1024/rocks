@@ -10,7 +10,6 @@ namespace rocks::plume_compiler_detail {
 
 namespace {
 
-constexpr StringView ModeParticlesPrefix = "Particles.";
 constexpr StringView ModeUserNamespace = "User";
 constexpr StringView ModeNpcNamespace = "NPC";
 // 기본값을 입구에서 푸는 모듈 깊이다(UE top-level 함수 호출 — 별칭 없는 이름은 여기서 한 번 푼다).
@@ -148,9 +147,8 @@ bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaul
     // Custom은 기본값 핀이 연결된 읽기다(연결 없는 Custom은 LowerMapGet이 Value로 읽는다 — 06.12.17
     // 규칙 1·2). 갱신 단계 속성의 Custom은 연결 그래프를 컴파일하지 않고 미룬 속성 순회(PU4f1b)만
     // 쓴다(UE HandleReadUnknownMissingDefault의 Custom 길).
-    const bool attribute =
-        aliased.StartsWith(ModeParticlesPrefix, StringComparison::CaseSensitive) ||
-        (instance_ && IsInstanceName(aliased));
+    // 속성 판정은 읽기 길과 같다(ReadsAttribute — 시스템·이미터 단계 Emitter. 접두 포함).
+    const bool attribute = ReadsAttribute(aliased);
     const bool custom = mode == PlumeDefaultMode::Custom;
     bool supported = attribute ? custom && !spawn_ : mode == PlumeDefaultMode::Binding || custom;
     if (!attribute && mode == PlumeDefaultMode::FailIfPreviouslyNotSet) {
