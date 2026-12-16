@@ -256,21 +256,28 @@ bool AttachRecord::Covers(ObjectHandle) const noexcept {
     return false;
 }
 
-Result<void> AttachRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
+Result<bool> AttachRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
     for (const UniquePtr<AttachEntry>& entry : entries_) {
         if (table.IsEnded(entry->child) || table.IsEnded(entry->before.parent) ||
             table.IsEnded(entry->after.parent)) {
-            return Result<void>::Failure(ErrorCode::Destroyed);
+            return Result<bool>::Failure(ErrorCode::Destroyed);
         }
     }
 
+    bool changed = false;
+    const auto remap = [&table, &changed](ObjectHandle& handle) noexcept {
+        const ObjectHandle mapped = table.Map(handle);
+        changed = changed || mapped != handle;
+        handle = mapped;
+    };
+
     for (UniquePtr<AttachEntry>& entry : entries_) {
-        entry->child = table.Map(entry->child);
-        entry->before.parent = table.Map(entry->before.parent);
-        entry->after.parent = table.Map(entry->after.parent);
+        remap(entry->child);
+        remap(entry->before.parent);
+        remap(entry->after.parent);
     }
 
-    return Result<void>::Success();
+    return Result<bool>::Success(changed);
 }
 
 usize AttachRecord::BoxCount() const noexcept {

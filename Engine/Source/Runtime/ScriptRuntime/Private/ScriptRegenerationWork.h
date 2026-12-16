@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Object/ObjectHandle.h>
 #include <ScriptRuntime/ScriptRegeneration.h>
@@ -12,7 +13,7 @@ namespace rocks::detail {
 
 struct ScriptClassRecord;
 
-inline constexpr uint32 NoRegenerationParent = ~uint32{0};
+inline constexpr uint32 NoRegenerationParent = NumericLimits<uint32>::Max();
 
 // 재생성 뿌리의 선언 subobject 하나다(32.47절 c5-D3 — 펼친 표 순서, 엔진 component의 중첩 선언
 // subobject는 너비 우선): 부모 부분 번호(뿌리 바로 아래면 NoRegenerationParent), SubobjectGuid, 옛

@@ -14,6 +14,10 @@ struct ListViewStats {
     uint64 rowsReused = 0;
     // Refresh 호출 수다(배치 중이라 미룬 호출도 센다). 항목 수에 비례하는 다시 채우기다.
     uint64 refreshes = 0;
+    // RefreshItems 호출 수다(배치 중이라 미룬 호출도 센다). 붙은 행을 키로 남긴다.
+    uint64 itemRefreshes = 0;
+    // RefreshItems 뒤 같은 키라 다시 묶지 않고 남긴 행 수다.
+    uint64 rowsKept = 0;
     // 잰 높이 모드의 행 위치표 다시 만들기 수다(항목 수에 비례 — RebuildTops).
     uint64 topRebuilds = 0;
     // TreeView 펼친 행 목록 다시 만들기 수다(항목 수에 비례 — RebuildHierarchy).

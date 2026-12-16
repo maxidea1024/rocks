@@ -6,6 +6,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeAssignmentNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
+#include <PlumeSchema/PlumeCallPinKey.h>
 #include <PlumeSchema/PlumeConvertNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeEmitterRefNodeProperties.generated.h>
@@ -557,6 +558,65 @@ TEST(PlumeSchema_PinsListRules) {
               {{"Vec", In, PinOf(PlumeTypes::Vec3)},
                {"X", Out, PinOf(PlumeTypes::Float)},
                {"Y", Out, PinOf(PlumeTypes::Float)}});
+}
+
+// 호출 입력과 같은 이름의 출력은 키가 "<이름>#Out"이고 표시 이름은 목록 이름이다(UE 함수
+// TransformPosition 2.0 — 6.11.3절 핀 세부, PUD100). 다른 노드 종류의 같은 이름은 거부다.
+TEST(PlumeSchema_PinsCallSharedName) {
+    PlumeSchemaEnv env;
+    REQUIRE(env.ready);
+    PlumeSchemaDocument doc(env);
+    Allocator& objects = env.objects.ObjectAllocator();
+
+    PlumeCallNodeProperties shared(objects);
+    REQUIRE(shared.inputs.TryPushBack(env.Pin("Position", "position")));
+    REQUIRE(shared.inputs.TryPushBack(env.Pin("Scale", "float")));
+    REQUIRE(shared.outputs.TryPushBack(env.Pin("Position", "position")));
+    REQUIRE(shared.outputs.TryPushBack(env.Pin("Length", "float")));
+    const Guid sharedNode = doc.Add(PlumeNodeKind::Call, shared);
+    // 접미 붙인 키가 다시 입력 이름과 겹치면 거부한다.
+    PlumeCallNodeProperties suffixClash(objects);
+    REQUIRE(suffixClash.inputs.TryPushBack(env.Pin("A", "float")));
+    REQUIRE(suffixClash.inputs.TryPushBack(env.Pin("A#Out", "float")));
+    REQUIRE(suffixClash.outputs.TryPushBack(env.Pin("A", "float")));
+    const Guid suffixClashNode = doc.Add(PlumeNodeKind::Call, suffixClash);
+    // 출력끼리 같은 이름은 여전히 거부한다.
+    PlumeCallNodeProperties outputClash(objects);
+    REQUIRE(outputClash.outputs.TryPushBack(env.Pin("A", "float")));
+    REQUIRE(outputClash.outputs.TryPushBack(env.Pin("A", "float")));
+    const Guid outputClashNode = doc.Add(PlumeNodeKind::Call, outputClash);
+    // 사용자 코드는 입력·출력 같은 이름을 받지 않는다(호출만의 예외).
+    PlumeCustomCodeNodeProperties code(objects);
+    REQUIRE(code.inputs.TryPushBack(env.Pin("X", "float")));
+    REQUIRE(code.outputs.TryPushBack(env.Pin("X", "float")));
+    const Guid codeNode = doc.Add(PlumeNodeKind::CustomCode, code);
+    REQUIRE(doc.ready);
+
+    CheckPins(doc, sharedNode,
+              {{"Position", In, PinOf(PlumeTypes::Position)},
+               {"Scale", In, PinOf(PlumeTypes::Float)},
+               {"Position#Out", Out, PinOf(PlumeTypes::Position)},
+               {"Length", Out, PinOf(PlumeTypes::Float)}});
+    nodegraph::PinList pins(env.allocator);
+    REQUIRE(doc.Pins(sharedNode, pins));
+    REQUIRE(pins.Size() == 4);
+    CHECK(pins.View()[0].displayName == "Position");
+    CHECK(pins.View()[2].displayName == "Position");
+    CHECK(pins.View()[3].displayName == "Length");
+    // 공개 helper가 핀 수집과 같은 키를 낸다(도구·시험이 간선 키를 짐작하지 않는다).
+    for (usize index = 0; index < shared.outputs.Size(); ++index) {
+        auto key =
+            PlumeCallOutputPinKey(env.names, shared.inputs.View(), shared.outputs[index].name);
+        REQUIRE(key);
+        CHECK(key.Value() == pins.View()[2 + index].key);
+    }
+
+    auto none = PlumeCallOutputPinKey(env.names, shared.inputs.View(), Name());
+    REQUIRE(!none);
+    CHECK(none.Error() == ErrorCode::InvalidArgument);
+    CheckRejected(doc, suffixClashNode);
+    CheckRejected(doc, outputClashNode);
+    CheckRejected(doc, codeNode);
 }
 
 } // namespace plume_schema_pins_tests_file

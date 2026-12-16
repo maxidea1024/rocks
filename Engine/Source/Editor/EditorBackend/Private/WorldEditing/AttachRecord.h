@@ -91,7 +91,7 @@ public:
     bool Covers(ObjectHandle handle) const noexcept override;
     // 항목의 child·전·뒤 부모를 바꾼다(15장 15.13절 4). 하나라도 ended면 아무것도 바꾸지 않고
     // Destroyed다(다시 이을 객체가 없다).
-    Result<void> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
     // 항목마다 child와 전·뒤 부모다(19장 19.3절 — 부모 null은 건너뛴다).

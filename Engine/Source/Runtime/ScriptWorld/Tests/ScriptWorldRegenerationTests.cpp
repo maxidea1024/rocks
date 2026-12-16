@@ -14,7 +14,7 @@
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // R3 재생성(Docs/Design/ScriptRuntime/28-EI6-Plan.ko.md 32.42절 EI6c4b)의 끝까지 시험이다: World
 // 프레임 끝에 적용한 기반 변경 reload가 그 클래스(와 파생)의 Actor를 같은 Entity의 새 Actor로
