@@ -63,6 +63,32 @@ Result<void> CollectSubtree(World& world, ObjectHandle root, Array<ObjectHandle>
     return result;
 }
 
+// node와 그 아래(깊이 우선·자식 차례)에서 weld 루트가 root이고 weld body가 body인 primitive를
+// parts 끝에 더한다. 오류: 할당 실패(parts는 일부일 수 있다).
+Result<void> AppendWeldedPartsFrom(World& world, ObjectHandle node, ObjectHandle root,
+                                   PhysicsBodyHandle body, Array<ObjectHandle>& parts) noexcept {
+    bool part = false;
+    (void)world.With<PrimitiveComponent>(node, [&](PrimitiveComponent& primitive) noexcept {
+        part = primitive.WeldRoot() == root && primitive.PhysicsBody() == body;
+    });
+    if (part) {
+        if (auto pushed = parts.TryPushBack(node); !pushed) {
+            return pushed;
+        }
+    }
+
+    Result<void> result = Result<void>::Success();
+    (void)world.With<SceneComponent>(node, [&](SceneComponent& scene) noexcept {
+        for (const ObjectHandle child : scene.Children()) {
+            result = AppendWeldedPartsFrom(world, child, root, body, parts);
+            if (!result) {
+                return;
+            }
+        }
+    });
+    return result;
+}
+
 bool Contains(const Array<ObjectHandle>& handles, ObjectHandle handle) noexcept {
     for (const ObjectHandle candidate : handles) {
         if (candidate == handle) {
@@ -98,8 +124,9 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
         return false;
     }
 
-    // 시뮬레이션하지 않던 것이 weld로 시뮬레이션하지 않게 한다(UE — QueryOnly·NoCollision).
-    auto resolved = TryResolveCollision();
+    // 시뮬레이션하지 않던 것이 weld로 시뮬레이션하지 않게 한다(UE — QueryOnly·NoCollision). body
+    // 구조 판단이라 자기 값이다(Actor 충돌 표지는 필터만 바꾼다 — WorldSettings 3.4.1절).
+    auto resolved = ResolveOwnCollision();
     if (!resolved || !CanWeldCollision(resolved.Value().collisionEnabled)) {
         return false;
     }
@@ -375,6 +402,23 @@ void PrimitiveComponent::UnWeldChildren() noexcept {
     }
 }
 
+Result<void> PrimitiveComponent::CollectWeldedParts(PhysicsBodyHandle body,
+                                                    Array<ObjectHandle>& parts) noexcept {
+    if (!HasWorld() || body.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    World& world = GetWorld();
+    const ObjectHandle self = Handle();
+    for (const ObjectHandle child : Children()) {
+        if (auto appended = AppendWeldedPartsFrom(world, child, self, body, parts); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void PrimitiveComponent::UnWeldFromThis() noexcept {
     // 내 body에 weld된 자손을 모두 푼다(직접 자식만이 아니라 body 없는 중간 컴포넌트를 거친 자손도
     // — UE UnWeldChildren은 직접 자식만, 7.1.23절).
@@ -410,7 +454,8 @@ void PrimitiveComponent::ApplyWeldOnChildren() noexcept {
     const Transform rootWorld = BodyWorldTransform();
     for (const ObjectHandle target : targets) {
         (void)world.With<PrimitiveComponent>(target, [&](PrimitiveComponent& child) noexcept {
-            auto resolved = child.TryResolveCollision();
+            // body 구조 판단이라 자기 값이다(WorldSettings 3.4.1절).
+            auto resolved = child.ResolveOwnCollision();
             const bool physics =
                 resolved && CollisionEnabledHasPhysics(resolved.Value().collisionEnabled);
             if (!physics || !child.HasSystemState(SystemStateKind::Physics) ||

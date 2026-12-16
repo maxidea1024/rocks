@@ -158,6 +158,14 @@ public:
     // 컴포넌트 순서로 처음 PawnMovementComponent다(없으면 null — UE GetMovementComponent).
     ObjectHandle MovementComponentHandle() const noexcept;
 
+    // Pawn을 멈춘다(UE APawn::TurnOff — Docs/Design/WorldSettings 3.4.1절): Actor 충돌을 끄고,
+    // 이동 컴포넌트가 있으면 즉시 멈추고 Tick을 끄고, 모든 컴포넌트의 물리 시뮬레이션을 끈다. UE의
+    // 복제 켬은 네트워크 단계다. 월드 경계 밖 처리(OutsideWorldBounds)가 쓴다.
+    //
+    // 사용 예:
+    //   pawn.TurnOff();   // 죽은 Pawn을 그 자리에 남긴다
+    virtual void TurnOff() noexcept;
+
     // 이 Pawn이 navmesh 생성에 관여하는지다(UE bCanAffectNavigationGeneration — 기본 거짓,
     // Docs/Design/Navigation 4.6절 NV2a). 값은 UpdateNavigationRelevance가 컴포넌트에 전한다.
     bool CanAffectNavigationGeneration() const noexcept {

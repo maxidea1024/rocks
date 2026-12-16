@@ -7,7 +7,9 @@ namespace rocks::editor {
 class OutlinerView;
 
 // Outliner 트리의 행 원본이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD64). 키는 모델
-// 항목 키(entityGuid 해시)이고, 뿌리·자식은 모델이 거르기·정렬한 순서다. 행은 OutlinerRow다.
+// 항목 키(entityGuid 해시)이고, 자식은 모델이 거르기·정렬한 순서다. 뿌리는 World 줄 하나(키
+// OutlinerWorldItemKey — 41장 41.4절 1, 모델에 World 표지가 있을 때)이고 그 자식이 모델 뿌리
+// Actor다. 행은 OutlinerRow다.
 class OutlinerRowSource final : public ui::TableRowSource {
 public:
     explicit OutlinerRowSource(OutlinerView& view) noexcept;

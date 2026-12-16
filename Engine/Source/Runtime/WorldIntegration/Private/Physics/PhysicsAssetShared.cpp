@@ -1,3 +1,4 @@
+#include "ClothEnvironmentGeometryRead.h"
 #include "SimpleCollisionElements.h"
 
 #include <AssetRuntime/Package.generated.h>
@@ -49,6 +50,13 @@ Result<void> ReadBody(ObjectRegistry& registry, const ObjectAccessContext& acces
     if (auto read =
             ReadSimpleCollisionElements(body.geometry, cooked.View(), &package, LogPhysicsAssetLoad,
                                         "Physics asset", out.elements, out.deferredConvexes);
+        !read) {
+        return read;
+    }
+
+    // 천 환경 몫이다(Docs/Design/ClothSimulation 13.4.9절 — CXD45).
+    if (auto read = ReadClothEnvironmentGeometry(body.geometry, &package, LogPhysicsAssetLoad,
+                                                 "Physics asset", out.clothEnvironment);
         !read) {
         return read;
     }

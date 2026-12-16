@@ -61,6 +61,8 @@ constexpr uint64 PanelNameRevision = 1;
 constexpr const char* PanelNameSource = "Log";
 constexpr const char* PanelNameGerman = "Protokoll";
 constexpr TextLiteral TestPanelName = Loc("ShellExtensionsTests.Panel.Name", "Test Panel");
+constexpr TextLiteral PanelToolTipText =
+    Loc("ShellExtensionsTests.Panel.ToolTip", "Opens the test panel.");
 // 언어 시험의 화면 크기다(논리 픽셀).
 constexpr Vec2 PanelTestViewport{400, 300};
 
@@ -517,6 +519,29 @@ TEST(ShellExtensions_PanelNamesAreTextAndNeverEmpty) {
     REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
     const Text expected = TestPanelName;
     CHECK(panels.DisplayNameAt(1).IsIdentical(expected));
+    token.Value().Reset();
+    extensions.Detach();
+}
+
+// 패널 툴팁(RocksStrata 41.3절 3 — Window 메뉴 항목 툴팁)은 확장 등록부가 등록부로 복제해 올린다.
+// 주지 않으면 빈 값이고 넘는 번호도 빈 값이다.
+TEST(ShellExtensions_PanelToolTipReachesTheRegistry) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters counters;
+    ShellExtensions extensions(allocator);
+    PanelExtension described = MakeExtension(BrowserId, LogId, counters);
+    described.panel.toolTip = PanelToolTipText;
+    auto token = extensions.RegisterPanel(Move(described));
+    REQUIRE(token);
+    extensions.Attach(panels);
+    REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
+    const Text expected = PanelToolTipText;
+    CHECK(panels.ToolTipAt(1).IsIdentical(expected));
+    CHECK(panels.ToolTipAt(0).IsEmpty());
+    CHECK(panels.ToolTipAt(2).IsEmpty());
     token.Value().Reset();
     extensions.Detach();
 }

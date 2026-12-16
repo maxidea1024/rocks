@@ -193,8 +193,8 @@ private:
 };
 
 // 객체 하나의 SoftEntityId 값을 리플렉션 경로로 찾아 대응표로 고친다(struct 멤버·배열·StaticArray·
-// Map 값·Optional·InstancedStruct 안 — 경로 단계는 struct 깊이만큼, 원소 index·key는 단계를 늘리지
-// 않는다).
+// Map 값·Optional·InstancedStruct·PropertyBag 안 — 경로 단계는 struct 깊이만큼, 원소 index·key는
+// 단계를 늘리지 않는다).
 class SoftEntityRewriter {
 public:
     SoftEntityRewriter(Allocator& allocator, const RemapSite& site, Span<const EntityRemap> table,
@@ -230,11 +230,11 @@ private:
             const FieldSchema& field = schema.fields[index];
             const ValueKind kind = field.value.kind;
             const bool structValue = kind == ValueKind::Struct;
-            // 컨테이너 원소가 struct·InstancedStruct인지다(배치 기록 Array<InstancedStruct<>> 등 —
-            // Prefab 14.9절).
-            const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
+            // 컨테이너 원소가 struct·내용 값(InstancedStruct·PropertyBag)인지다(배치 기록
+            // Array<InstancedStruct<>> 등 — Prefab 14.9절, 묶음 — 리플렉션 B9n4).
+            const bool instancedElement = ValueKindHoldsContent(field.element.kind);
             const bool structElement = field.element.kind == ValueKind::Struct || instancedElement;
-            if (!structValue && kind != ValueKind::InstancedStruct &&
+            if (!structValue && !ValueKindHoldsContent(kind) &&
                 !((kind == ValueKind::Array || kind == ValueKind::StaticArray ||
                    kind == ValueKind::Map || kind == ValueKind::Optional) &&
                   structElement)) {
@@ -268,7 +268,7 @@ private:
                 continue;
             }
 
-            if (kind == ValueKind::InstancedStruct) {
+            if (ValueKindHoldsContent(kind)) {
                 if (auto visited = EnterInstanced(depth); !visited) {
                     return visited;
                 }
@@ -303,7 +303,7 @@ private:
     }
 
     // steps_[depth]가 가리키는 struct 값으로 들어간다(SoftEntityId면 고친다). instanced면 그 자리는
-    // InstancedStruct라 담긴 타입을 읽어 들어간다.
+    // 내용 값(InstancedStruct·PropertyBag)이라 담긴 타입을 읽어 들어간다.
     Result<void> Enter(const StructView& inner, TypeId innerType, uint32 depth,
                        bool instanced) noexcept {
         if (instanced) {
@@ -317,7 +317,8 @@ private:
         return inner.IsEmpty() ? Result<void>::Success() : Visit(inner, depth + 1);
     }
 
-    // steps_[0..depth]가 가리키는 InstancedStruct 값의 내용으로 들어간다(비어 있으면 건너뛴다).
+    // steps_[0..depth]가 가리키는 내용 값(InstancedStruct·PropertyBag — 묶음은 배치 struct)의
+    // 내용으로 들어간다(비어 있으면 건너뛴다).
     Result<void> EnterInstanced(uint32 depth) noexcept {
         auto content =
             PathReadInstancedType(registry_, access_, site_.Target(object_), Path(depth + 1));
@@ -385,8 +386,8 @@ private:
 
             steps_[depth] =
                 PathStep{field.id, static_cast<uint32>(keys_.Size() - 1), PathSelector::Key};
-            if (auto visited = Enter(inner, innerType, depth,
-                                     field.element.kind == ValueKind::InstancedStruct);
+            if (auto visited =
+                    Enter(inner, innerType, depth, ValueKindHoldsContent(field.element.kind));
                 !visited) {
                 return visited;
             }
@@ -466,8 +467,8 @@ bool MayHold(const Source& source, TypeId softEntityType, uint32 depth) noexcept
         const ValueKind kind = field.value.kind;
         const bool container = kind == ValueKind::Array || kind == ValueKind::StaticArray ||
                                kind == ValueKind::Map || kind == ValueKind::Optional;
-        if (kind == ValueKind::InstancedStruct ||
-            (container && field.element.kind == ValueKind::InstancedStruct)) {
+        if (ValueKindHoldsContent(kind) ||
+            (container && ValueKindHoldsContent(field.element.kind))) {
             return true;
         }
 

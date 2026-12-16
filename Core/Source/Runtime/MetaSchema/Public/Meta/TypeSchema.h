@@ -694,6 +694,17 @@ constexpr bool ValueKindTakesIndex(ValueKind kind) noexcept {
     return kind == ValueKind::Array || kind == ValueKind::StaticArray;
 }
 
+// 담긴 struct가 값마다 정해지는 내용 종류(InstancedStruct — 담긴 struct, PropertyBag — 서술의
+// 배치 struct)인지다. 둘 다 aggregate이고 내용 멤버는 경로 연산으로
+// 내려간다(PathReadInstancedType이 담긴 struct lease를 준다 —
+// Docs/Design/ReflectionExtensions.ko.md 28.6절 B9n4).
+//
+// 사용 예:
+//   if (ValueKindHoldsContent(FieldTargetType(field).kind)) { /* 담긴 struct의 멤버로 내려간다 */ }
+constexpr bool ValueKindHoldsContent(ValueKind kind) noexcept {
+    return kind == ValueKind::InstancedStruct || kind == ValueKind::PropertyBag;
+}
+
 // 필드 값의 대상 형식이다: 컨테이너 종류(ValueKindIsContainer — Array·Optional·Map·Set·StaticArray)
 // 필드면 원소·내부·값 형식(element), 아니면 값 형식(value). enum·struct·참조 대상
 // 해석(TypeRegistry의 의존·FieldEnum·FieldStruct, codec 검증, 그래프 기대 타입)이 같은 규칙을 쓴다.

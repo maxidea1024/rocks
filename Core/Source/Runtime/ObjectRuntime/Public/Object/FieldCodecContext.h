@@ -145,6 +145,24 @@ public:
         return hooks_->Report(diagnostic);
     }
 
+    // 형이 바뀐 저장 필드(field — 저장 wire tag storedWire)를 보고한다. 경로 규칙은
+    // ReportUnknownField와 같다(필드 scope를 열기 전에 부른다).
+    Result<void> ReportRetypedField(Guid field, uint32 storedWire) noexcept {
+        if (!recording_ || !hooks_) {
+            return Result<void>::Success();
+        }
+
+        PathStep steps[MaxPropertyPathSteps];
+        FieldDiagnostic diagnostic;
+        diagnostic.kind = FieldDiagnosticKind::RetypedField;
+        diagnostic.objectType = objectType_;
+        diagnostic.objectIndex = objectIndex_;
+        diagnostic.path = BuildPath(steps);
+        diagnostic.field = field;
+        diagnostic.value = static_cast<int64>(storedWire);
+        return hooks_->Report(diagnostic);
+    }
+
     // 지금 위치의 non-null 소프트 참조를 보고한다(플래그·위치는 문맥이 채운다).
     Result<void> CollectSoftReference(AssetId asset, StringView objectPath,
                                       TypeId expectedType) noexcept;

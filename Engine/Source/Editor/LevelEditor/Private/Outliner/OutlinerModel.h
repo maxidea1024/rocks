@@ -21,9 +21,13 @@ namespace rocks::editor {
 // 보일 이름 부분 일치(대소문자 무시)이고 맞는 항목의 조상도 든다(UE 텍스트 필터). 게임 스레드
 // 전용이다.
 //
+// World 줄(Docs/Design/RocksStrata/41-WorldSettingsPanel.ko.md 41.4절 1 — UE FWorldTreeItem)은
+// 항목이 아니라 표지다(HasWorldItem·WorldLabel): 트리는 그 줄 하나를 뿌리로 두고 이 모델의
+// 뿌리 Actor를 그 자식으로 보인다. 거르기·정렬은 Actor에만 걸린다.
+//
 // 사용 예:
 //   OutlinerModel model(allocator);
-//   (void)model.Rebuild(*session.GetWorld(), session.Level());
+//   (void)model.Rebuild(*session.GetWorld(), session.Level(), "Main");
 //   for (uint32 i = 0; i < model.RootCount(); ++i) {
 //       const OutlinerItem& item = model.Item(model.RootAt(i));
 //   }
@@ -33,10 +37,16 @@ class OutlinerModel final {
 public:
     explicit OutlinerModel(Allocator& allocator) noexcept;
 
-    // level에 든 파괴 대기 아닌 Actor로 다시 만든다(거르기·정렬은 유지한다). 실패(할당)하면 빈
-    // 모델이 되고 그 오류다.
-    Result<void> Rebuild(World& world, ObjectHandle level) noexcept;
+    // level에 든 파괴 대기 아닌 Actor로 다시 만든다(거르기·정렬은 유지한다). levelName은 World
+    // 줄 이름이다(레벨 경로의 마지막 이름). level이 있고 성공하면 World 표지가 선다(null이면
+    // 없다). 실패(할당)하면 빈 모델이 되고 그 오류다.
+    Result<void> Rebuild(World& world, ObjectHandle level, StringView levelName) noexcept;
     void Clear() noexcept;
+
+    // World 줄이 있는지(레벨이 있는 Rebuild 성공 뒤 — Clear·실패·레벨 없음이면 거짓)와 그 레벨
+    // 이름이다(없으면 빈 글).
+    bool HasWorldItem() const noexcept;
+    StringView WorldLabel() const noexcept;
 
     // 모든 항목 수와 index번째 항목이다(거르기와 무관 — 번호는 Rebuild 순서).
     uint32 ItemCount() const noexcept;
@@ -45,7 +55,8 @@ public:
     uint32 FindByKey(uint64 key) const noexcept;
     uint32 FindByActor(ObjectHandle actor) const noexcept;
 
-    // 거르기에 든 뿌리·자식 수와 정렬한 index번째 항목 번호다(범위 밖은 OutlinerNoItem).
+    // 거르기에 든 뿌리·자식 수와 정렬한 index번째 항목 번호다(범위 밖은 OutlinerNoItem). 뿌리는
+    // 트리에서 World 줄의 자식이다.
     uint32 RootCount() const noexcept;
     uint32 RootAt(uint32 index) const noexcept;
     uint32 ChildCount(uint32 parent) const noexcept;
@@ -63,7 +74,7 @@ public:
     OutlinerActorCounts CountActors() const noexcept;
 
 private:
-    // seed에서 시작해 0·이미 쓴 키를 비킨 키다.
+    // seed에서 시작해 0·World 줄 키·이미 쓴 키를 비킨 키다.
     uint64 UniqueKey(uint64 seed) const noexcept;
     Result<void> AddActor(World& world, ObjectHandle actor) noexcept;
     bool Precedes(uint32 a, uint32 b) const noexcept;
@@ -76,8 +87,10 @@ private:
     HashMap<uint64, uint32> keyIndex_;
     HashMap<ObjectHandle, uint32> actorIndex_;
     String query_;
+    String worldLabel_;
     OutlinerSortColumn sortColumn_ = OutlinerSortColumn::Label;
     bool ascending_ = true;
+    bool hasWorld_ = false;
 };
 
 } // namespace rocks::editor

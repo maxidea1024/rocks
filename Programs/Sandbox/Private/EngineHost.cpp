@@ -36,6 +36,7 @@
 #include <Engine/ModuleStartProgress.h>
 #include <Engine/SplashSettings.h>
 #include <EngineAssets/EngineAssetsSubsystem.h>
+#include <UiWorld/GameInputFilter.h>
 #include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
@@ -264,7 +265,8 @@ private:
 };
 
 // 호스트 엔진 루프 hook이다(Docs/Design/EngineRuntime 21.5절). 프레임 첫 단계(PumpEvents)에서
-// 종료 요청 다리 → 창 펌프 → 게임패드 폴링 → 시험 주입 → InputState::BeginFrame 순으로 돈다.
+// 종료 요청 다리 → 창 펌프 → 게임패드 폴링 → 시험 주입 → 게임 입력 거르기(HUD가 붙었으면 —
+// UiToolkit 51.6절 "UG2b 세부") → InputState::BeginFrame 순으로 돈다.
 //
 // 종료 요청 다리(설계 20절): Ctrl-C·Ctrl-Break·SIGINT·SIGTERM 처리기는 launch::RequestTermination
 // 원자 표시만 남긴다. 게임 스레드가 여기서 그 표시를 보고 Engine::RequestExit를 불러 정상 종료로
@@ -274,8 +276,11 @@ public:
     struct Options {
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 종료 요청 표시를 남긴다.
         uint64 requestTerminationAtFrame = 0;
-        // 시험용: 0이 아니면 이 번째 PumpEvents에서 큐에 KeyDown(W)를 넣는다.
-        uint64 injectKeyAtFrame = 0;
+        // 시험용: 0이 아닌 값마다 그 번째 PumpEvents에서 큐에 KeyDown(W)를, 다음에 KeyUp(W)를
+        // 넣는다.
+        uint64 injectKeyAtFrames[2] = {};
+        // 시험용: 0이 아니면 이 번째 PumpEvents에서 HUD 첫 플레이어를 GameOnly로 돌린다.
+        uint64 hudUiOnlyUntilFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
         // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
@@ -306,8 +311,8 @@ public:
 #endif
     };
 
-    HostLoopBridge(input::InputQueue& queue, const Options& options) noexcept
-        : queue_(queue), options_(options) {
+    HostLoopBridge(Allocator& allocator, input::InputQueue& queue, const Options& options) noexcept
+        : queue_(queue), options_(options), toGame_(allocator) {
     }
 
     // 엔진 LocalPlayer가 읽는 입력 원천이다(GameInstance::SetLocalPlayerInput).
@@ -330,6 +335,13 @@ public:
 
     void AttachTextures(CookedTextureLibrary* textures) noexcept {
         textures_ = textures;
+    }
+
+    // 게임 HUD를 붙인다(null이면 뗀다). 붙은 동안 프레임 입력을 HUD viewport의 화면 입력에 먼저
+    // 보내고 UI가 받지 않은 것만 게임에 준다(GameInputFilter). hud는 떼기 전까지 산다.
+    void AttachGameHud(SandboxGameHud* hud) noexcept {
+        hud_ = hud;
+        filter_.Reset();
     }
 
 #if SANDBOX_EDITOR_SOURCE
@@ -443,14 +455,21 @@ public:
             queue_.Clear();
         }
 
-        if (options_.injectKeyAtFrame != 0 && pumped_ == options_.injectKeyAtFrame) {
-            (void)queue_.Push(input::InputEvent::KeyDown(input::Key::W));
+        for (const uint64 frame : options_.injectKeyAtFrames) {
+            if (frame != 0 && pumped_ == frame) {
+                (void)queue_.Push(input::InputEvent::KeyDown(input::Key::W));
+            } else if (frame != 0 && pumped_ == frame + 1) {
+                (void)queue_.Push(input::InputEvent::KeyUp(input::Key::W));
+            }
         }
 
         // 이번 프레임 이벤트를 모으는 동안 큐가 버렸으면 손실 복구를
         // 한다(Docs/Design/TouchInput.ko.md 3.3절).
         const uint64 dropped = queue_.DroppedCount();
-        input_.BeginFrame(queue_.Events(), dropped != droppedSeen_);
+        bool filterLost = false;
+        const Span<const input::InputEvent> gameEvents =
+            FilterGameInput(queue_.Events(), filterLost);
+        input_.BeginFrame(gameEvents, dropped != droppedSeen_ || filterLost);
         droppedSeen_ = dropped;
         queue_.Clear();
 #if SANDBOX_EDITOR_SOURCE
@@ -581,6 +600,51 @@ public:
     }
 
 private:
+    // HUD가 붙었으면 창 focus를 viewport에 알리고 프레임 입력을 화면 입력에 먼저 보낸 뒤 게임에 줄
+    // 사건을 돌려준다(51.6절 "UG2b 세부" — 순서: --ignore-input 비우기 → 시험 주입 → 창 focus
+    // 알림 → 거르기). 붙지 않았으면 그대로다. 거르기가 실패하면 그 프레임 사건을 버리고 lost를
+    // 켠다 — 호출자가 손실 복구로 눌린 것을 모두 놓고, 누름 주인 기록도 비운다.
+    Span<const input::InputEvent> FilterGameInput(Span<const input::InputEvent> events,
+                                                  bool& lost) noexcept {
+        GameViewportUi* viewport = hud_ != nullptr ? hud_->Viewport() : nullptr;
+        if (viewport == nullptr || options_.client == nullptr) {
+            return events;
+        }
+
+        // Sandbox는 viewport가 곧 창이라 되찾음 capture를 허락한다(UE OnFocusReceived).
+        // --ignore-input 실행은 창 focus를 알리지 않는다 — 시험이 영구 capture로 사람의 커서를
+        // 가두지 않게(키 라우팅은 창 focus와 상관없다).
+        if (options_.window != nullptr) {
+            const bool focused = !options_.ignoreInput && options_.window->HasFocus();
+            if (focused != viewportFocused_) {
+                viewport->SetWindowFocused(focused, true);
+                viewportFocused_ = focused;
+            }
+        }
+
+        if (options_.hudUiOnlyUntilFrame != 0 && pumped_ == options_.hudUiOnlyUntilFrame) {
+            if (auto game = hud_->SetUiOnlyInput(false); !game) {
+                Log::Error(LogSandboxHost, "The HUD player could not return to GameOnly: {Error}",
+                           ErrorCodeName(game.Error()));
+            }
+        }
+
+        toGame_.Clear();
+        if (auto filtered = filter_.Filter(*options_.client, *viewport, events, toGame_);
+            !filtered) {
+            // 거르지 않고 주면 UI가 막아야 할 입력(메뉴 중 이동)이 게임에 간다.
+            Log::Warning(LogSandboxHost,
+                         "The game input filter failed: {Error}; this frame's input is dropped "
+                         "and held keys are released",
+                         ErrorCodeName(filtered.Error()));
+            filter_.Reset();
+            lost = true;
+            return {};
+        }
+
+        return Span<const input::InputEvent>(toGame_.Data(), toGame_.Size());
+    }
+
 #if SANDBOX_EDITOR_SOURCE
     // 공급을 판정한다(MDS-4). 처음 가라앉은 프레임 S에서 capture 프레임을 S + K, 종료 프레임을
     // S + K + 1로 정하고, 종료 프레임에 Engine 종료를 요청한다(capture pixel은 S + K 프레임의
@@ -623,6 +687,12 @@ private:
     CookedTextureLibrary* textures_ = nullptr;
     RenderSceneCaches* sceneCaches_ = nullptr;
     input::InputState input_;
+    // 게임 HUD(선택)와 게임 입력 거르기, 그 결과 버퍼다.
+    SandboxGameHud* hud_ = nullptr;
+    GameInputFilter filter_;
+    Array<input::InputEvent> toGame_;
+    // viewport에 마지막으로 알린 창 focus다(GameViewportUi 기본과 같이 참에서 시작한다).
+    bool viewportFocused_ = true;
     uint64 pumped_ = 0;
     // 지난 프레임까지 본 큐 손실 수다.
     uint64 droppedSeen_ = 0;
@@ -1034,7 +1104,9 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
-    hookOptions.injectKeyAtFrame = options.injectKeyAtFrame;
+    hookOptions.injectKeyAtFrames[0] = options.injectKeyAtFrames[0];
+    hookOptions.injectKeyAtFrames[1] = options.injectKeyAtFrames[1];
+    hookOptions.hudUiOnlyUntilFrame = options.hudUiOnlyUntilFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
     hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.window = window.Get();
@@ -1077,7 +1149,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 #endif
 
-    HostLoopBridge bridge(queue, hookOptions);
+    HostLoopBridge bridge(allocator, queue, hookOptions);
     EngineConfig config;
     config.hooks = &bridge;
     config.client = &client;
@@ -1315,12 +1387,28 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         }
     }
 
+    if (options.hudUiOnlyUntilFrame != 0) {
+        auto uiOnly = hud ? hud->SetUiOnlyInput(true) : Result<void>::Failure(ErrorCode::NotFound);
+        if (!uiOnly) {
+            Log::Error(LogSandboxHost, "--hud-ui-only-until-frame could not set UiOnly: {Error}",
+                       ErrorCodeName(uiOnly.Error()));
+            hud.Reset();
+            (void)engine.Shutdown();
+            return 1;
+        }
+    }
+
+    if (hud) {
+        bridge.AttachGameHud(hud.Get());
+    }
+
     int exitCode = 0;
     if (!engine.Run()) {
         exitCode = 1;
     }
 
     if (hud) {
+        bridge.AttachGameHud(nullptr);
         hud->Hide();
         hud.Reset();
     }
@@ -3140,6 +3228,94 @@ uint32 CheckSandboxHud() noexcept {
     return passed ? 0u : 1u;
 }
 
+// HUD 입력 모드 프레임이다(51.6절 "UG2b 세부"): UiOnly 동안 넣은 W(2번째 프레임, 놓음 3번째)는 UI가
+// 받고, 5번째 프레임에 GameOnly로 돌린 뒤 넣은 W(7번째, 놓음 8번째)만 pawn에 간다.
+constexpr uint32 HudInputFrames = 10;
+constexpr const char HudInputUiOnlyUntil[] = "5";
+constexpr const char HudInputUiKeyFrame[] = "2";
+constexpr const char HudInputGameKeyFrame[] = "7";
+
+// needle이 text에 몇 번 나오는지다(겹치지 않게 센다).
+uint32 CountSandboxHudLines(StringView text, StringView needle) noexcept {
+    uint32 count = 0;
+    usize from = 0;
+    while (from < text.ByteCount()) {
+        const usize found = text.Find(needle, StringComparison::CaseSensitive,
+                                      StringSearchDirection::FromStart, from);
+        if (found == StringView::NotFound) {
+            break;
+        }
+
+        ++count;
+        from = found + needle.ByteCount();
+    }
+
+    return count;
+}
+
+// HUD 입력 거르기 검사다(51.6절 "UG2b 세부"): TestContent 쿠킹으로 D3D12 창 엔진을 HUD UiOnly로
+// 띄워, UiOnly 동안 넣은 키는 pawn에 가지 않고 GameOnly로 돌린 뒤 넣은 키만 가는지 본다(로그 한
+// 줄). 쿠킹이 없으면 NOT RUN(2)이다.
+uint32 CheckHudUiOnlyInput() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: UI-only input keeps keys from the pawn (no TestContent "
+               "cook)\n");
+        return 2;
+    }
+
+    String assignment(allocator);
+    if (!assignment.TryAppend("--set=asset.cooked_root=") || !assignment.TryAppend(root.View())) {
+        printf("  [FAIL] engine host: UI-only input keeps keys from the pawn (could not build the "
+               "arguments)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", HudInputFrames);
+    const platform::ProcessArgument arguments[] = {
+        {"--engine", 8},
+        {"--window", 8},
+        {"--no-splash", 11},
+        {"--frames", 8},
+        {frames, framesText.ByteCount()},
+        {"--graphics=d3d12", 16},
+        {"--ignore-input", 14},
+        {"--fixed-frame-delta", 19},
+        {"--hud", 5},
+        {"--hud-ui-only-until-frame", 25},
+        {HudInputUiOnlyUntil, sizeof(HudInputUiOnlyUntil) - 1},
+        {"--inject-key-at-frame", 21},
+        {HudInputUiKeyFrame, sizeof(HudInputUiKeyFrame) - 1},
+        {"--inject-key-at-frame", 21},
+        {HudInputGameKeyFrame, sizeof(HudInputGameKeyFrame) - 1},
+        {assignment.CStr(), assignment.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: UI-only input keeps keys from the pawn (this platform "
+               "cannot start processes)\n");
+        return 2;
+    }
+
+    const uint32 received =
+        CountSandboxHudLines(child.stderrText, "[Info][Sandbox.Game] Pawn received key W");
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    const bool passed = child.exited && child.code == 0 && received == 1 && clean;
+    printf("  [%s] engine host: UI-only input keeps keys from the pawn and GameOnly passes them "
+           "(pawn key lines %u of 1, D3D12)\n",
+           passed ? "PASS" : "FAIL", received);
+    if (!passed) {
+        printf("    exit %u, no error lines %d, stderr:\n%.*s\n", child.code, clean ? 1 : 0,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+    }
+
+    return passed ? 0u : 1u;
+}
+
 uint32 RunMaterialShowcaseSelfTest() noexcept {
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
@@ -3227,11 +3403,12 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
     const uint32 hdri = CheckHdriSky();
     const uint32 sandboxHud = CheckSandboxHud();
-    return (sandboxHud == 1 ? 1u : 0u) + (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) +
-           (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) + (configured ? 0u : 1u) +
-           (traced ? 0u : 1u) + (traits ? 0u : 1u) + (terminated ? 0u : 1u) + (input ? 0u : 1u) +
-           (shaderStep == 1 ? 1u : 0u) + (worldScreen == 1 ? 1u : 0u) +
-           (windowLifecycle == 1 ? 1u : 0u);
+    const uint32 hudInput = CheckHudUiOnlyInput();
+    return (sandboxHud == 1 ? 1u : 0u) + (hudInput == 1 ? 1u : 0u) + (showcase == 1 ? 1u : 0u) +
+           (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + (passed ? 0u : 1u) +
+           (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
+           (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
+           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

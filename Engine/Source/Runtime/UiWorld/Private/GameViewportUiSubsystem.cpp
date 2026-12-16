@@ -113,6 +113,7 @@ Result<void> GameViewportUiSubsystem::Attach(GameViewportUi& viewport) noexcept 
 
     viewport_ = &viewport;
     viewport.attachedTo_ = this;
+    ++attachGeneration_;
     return Result<void>::Success();
 }
 
@@ -135,10 +136,15 @@ void GameViewportUiSubsystem::Detach() noexcept {
 
     viewport_->attachedTo_ = nullptr;
     viewport_ = nullptr;
+    ++attachGeneration_;
 }
 
 GameViewportUi* GameViewportUiSubsystem::Viewport() const noexcept {
     return viewport_;
+}
+
+uint64 GameViewportUiSubsystem::AttachGeneration() const noexcept {
+    return attachGeneration_;
 }
 
 Result<void> GameViewportUiSubsystem::AddWidget(ObjectHandle widget,
@@ -287,7 +293,10 @@ Result<void> GameViewportUiSubsystem::FocusWidget(ObjectHandle player,
         return Result<void>::Failure(borrowed.Error());
     }
 
-    return borrowed.Value().Get().Value()->SetUserFocus(viewport_->App(), user.Value());
+    auto focused = borrowed.Value().Get().Value()->SetUserFocus(viewport_->App(), user.Value());
+    // UI focus가 바뀌면 커서 보임이 바뀐다(viewport focus — GetCursor).
+    viewport_->SyncWindow();
+    return focused;
 }
 
 Result<void> GameViewportUiSubsystem::AddPlayer(ObjectHandle player) noexcept {

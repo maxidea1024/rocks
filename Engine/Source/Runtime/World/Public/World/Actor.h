@@ -212,10 +212,59 @@ public:
     Result<void> SetInstigator(ObjectHandle instigator) noexcept;
 
     // seconds 게임 시간 뒤 파괴한다(UE SetLifeSpan — 17.5절 ERD16, 사유 Destroyed). 0 이하는 해제,
-    // 다시 부르면 새 값으로 바꾼다. 만료는 LateUpdate 시작 엔진 단계 Timers에서 판정한다(pause
-    // 중에는 게임 시계가 멈춰 흐르지 않는다). 비유한 값은 InvalidArgument, World 장부 밖은
-    // InvalidArgument다.
+    // 다시 부르면 새 값으로 바꾼다. 받은 값은 initialLifeSpan에도 쓴다(UE가 InitialLifeSpan에
+    // 쓴다 — 0 이하 포함). 시작 전이면 타이머를 걸지 않고 시작이 initialLifeSpan으로 건다. 만료는
+    // LateUpdate 시작 엔진 단계 Timers에서 판정한다(pause 중에는 게임 시계가 멈춰 흐르지 않는다).
+    // 편집 World에서 부르면 영속 필드가 transaction 없이 바뀐다(실행 중 API 공통). 비유한 값은
+    // InvalidArgument(아무것도 바꾸지 않음)다. World에 들기 전(생성자 — 클래스 기본값)에는
+    // initialLifeSpan만 쓴다. setter 통지가 실패해도(Busy) 값이 쓰였으면 타이머를 맞춘다.
+    //
+    // 사용 예:
+    //   MyProjectile() noexcept { (void)SetLifeSpan(3.0); }   // 시작하고 3초 뒤 파괴
     Result<void> SetLifeSpan(double seconds) noexcept;
+
+    // 시작할 때 거는 LifeSpan(초 — UE InitialLifeSpan, 0 이하는 없음)이다.
+    double InitialLifeSpan() const noexcept {
+        return initialLifeSpan_;
+    }
+
+    // --- Actor 단위 숨김·충돌(Docs/Design/WorldSettings 3.4.1절) ---
+
+    // 게임 World에서 Actor 전체를 숨기거나 보인다(UE SetActorHiddenInGame). 값이 바뀌면 모든
+    // SceneComponent에 가시성 효과(Render 상태 dirty·OnVisibilityChanged)를 낸다. 편집 World의
+    // 표시는 바꾸지 않는다(SceneComponent::IsVisible). 같은 값이면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   (void)actor.SetActorHiddenInGame(true);   // 게임 화면에서 사라진다
+    //
+    // 오류: setter 통지 실패(Busy — 값이 쓰였으면 효과는 낸다).
+    ROCKS_FUNCTION(ScriptCallable) Result<void> SetActorHiddenInGame(bool hidden) noexcept;
+
+    // 게임 숨김 표지다(UE IsHidden).
+    bool IsHidden() const noexcept {
+        return hidden_;
+    }
+
+    // Actor 전체의 충돌을 켜거나 끈다(UE SetActorEnableCollision). 끄면 모든 PrimitiveComponent의
+    // 실효 충돌(TryResolveCollision)이 NoCollision이 되어 질의·overlap·body 필터에서 빠진다.
+    // body는 남는다(시뮬레이션 중이면 충돌 없이 계속 움직인다). 컴포넌트 자기 값
+    // (ResolveOwnCollision)은 그대로라 다시 켜면 원래대로다. overlap은 한 번 갱신한다(맨 위
+    // SceneComponent마다).
+    // 같은 값이면 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   (void)ghost.SetActorEnableCollision(false);   // 벽을 지나간다
+    //
+    // 오류: setter 통지 실패(Busy — 값이 쓰였으면 효과는 낸다).
+    ROCKS_FUNCTION(ScriptCallable) Result<void> SetActorEnableCollision(bool enable) noexcept;
+
+    // 충돌 켬 표지다(UE GetActorEnableCollision).
+    bool GetActorEnableCollision() const noexcept {
+        return actorEnableCollision_;
+    }
+
+    // 모든 PrimitiveComponent의 물리 시뮬레이션을 끈다(UE DisableComponentsSimulatePhysics).
+    void DisableComponentsSimulatePhysics() noexcept;
 
     // 소음을 낸다(UE AActor::MakeNoise — Docs/Design/AiRuntime 8.20절). World 소음 처리기(AI
     // perception hearing)에 ActorNoise를 넘긴다. 처리기가 없으면 아무도 듣지 않는다.
@@ -544,6 +593,11 @@ private:
     // enabled·tickSettings setter의 Apply다(활성 전환·Tick 다시 등록을 미룬다).
     void OnEnabledAssigned() noexcept;
     void OnTickSettingsAssigned() noexcept;
+    // hidden·actorEnableCollision setter의 Apply다(가시성·충돌 효과를 미룬다). initialLifeSpan은
+    // 장부 사본만 맞춘다.
+    void OnHiddenAssigned() noexcept;
+    void OnActorEnableCollisionAssigned() noexcept;
+    void OnInitialLifeSpanAssigned() noexcept;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 경로의 상태 검사다(Docs/Design/WorldEditing.ko.md 3.1절 5항): 파괴 요청된 Actor의 편집을
     // Destroyed로 거부한다(실행 중 API와 같다).
@@ -574,6 +628,25 @@ private:
         Help = "Whether the actor is enabled. A disabled actor and its components do not tick.")
     bool enabled_ = true;
     ROCKS_SETTER(AssignEnabled, enabled_)
+    // Actor 전체 게임 숨김이다(UE bHidden — Docs/Design/WorldSettings 3.4.1절). 편집·경로 쓰기는
+    // setter를 지나 가시성 효과를 미룬다(실행 중 API는 SetActorHiddenInGame).
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnHiddenAssigned", Name = "hidden", ScriptReadOnly,
+                   Edit, Category = "Rendering", DisplayName = "Actor Hidden In Game",
+                   Help = "Hides the whole actor in game worlds. The editor still shows it.")
+    bool hidden_ = false;
+    ROCKS_SETTER(AssignHidden, hidden_)
+    // Actor 전체 충돌 켬이다(UE bActorEnableCollision — 편집 칸은 없고 undo·prefab override가
+    // 경로로 쓴다). 실행 중 API는 SetActorEnableCollision.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnActorEnableCollisionAssigned",
+                   Name = "actorEnableCollision", ScriptReadOnly)
+    bool actorEnableCollision_ = true;
+    ROCKS_SETTER(AssignActorEnableCollision, actorEnableCollision_)
+    // 시작할 때 거는 LifeSpan(초 — UE InitialLifeSpan, 0 이하는 없음)이다. SetLifeSpan도 쓴다.
+    ROCKS_PROPERTY(ReadOnly, Notify, Apply = "OnInitialLifeSpanAssigned", Name = "initialLifeSpan",
+                   ScriptReadOnly, Edit, Category = "Actor", DisplayName = "Initial Life Span",
+                   Help = "Seconds the actor lives after it starts. Zero or less lives forever.")
+    double initialLifeSpan_ = 0.0;
+    ROCKS_SETTER(AssignInitialLifeSpan, initialLifeSpan_)
     // 영속 Entity ID의 저장 값이다(WorldEditing 2.1절 — ReadOnly·setter 없음, World가 Spawn 때
     // 쓴다).
     ROCKS_PROPERTY(ReadOnly, Name = "entityGuid", DisplayOnly, Category = "Actor",

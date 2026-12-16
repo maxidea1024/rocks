@@ -258,6 +258,18 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
 
         return c.SetRelativeLocation(Vec3d(0.0, 50.0, 0.0));
     }));
+    // Actor 표지 셋(WorldSettings 3.4.1절)은 편입 뒤 장부 사본과 맞는다.
+    REQUIRE(world.With<Actor>(holder.Value(), [](Actor& actor) noexcept {
+        if (auto hidden = actor.SetActorHiddenInGame(true); !hidden) {
+            return hidden;
+        }
+
+        if (auto collision = actor.SetActorEnableCollision(false); !collision) {
+            return collision;
+        }
+
+        return actor.SetLifeSpan(30.0);
+    }));
     auto zone = world.SpawnActor<TriggerBox>(params);
     REQUIRE(zone);
 
@@ -299,6 +311,12 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
         CHECK(state && state.Value() == ActorState::Initialized);
     }
 
+    CHECK(world.IsActorHiddenInGame(loadedHolder));
+    CHECK(!world.IsActorCollisionEnabled(loadedHolder));
+    CHECK(!world.IsActorHiddenInGame(loadedZone) && world.IsActorCollisionEnabled(loadedZone));
+    // 시작 전 initialLifeSpan을 가진 Actor는 원본과 편입본 둘이다.
+    CHECK(world.Stats().pendingLifeSpans == 2);
+
     ObjectHandle components[4];
     auto count = world.GetComponents(loadedHolder, Span<ObjectHandle>(components, 4));
     REQUIRE(count && count.Value() == 2);
@@ -338,6 +356,7 @@ TEST(LevelAdoption_RoundTripMatchesSpawnedLevel) {
     REQUIRE(world.BeginPlay());
     auto playing = world.GetActorState(loadedHolder);
     CHECK(playing && playing.Value() == ActorState::Playing);
+    CHECK(world.Stats().pendingLifeSpans == 2);
     REQUIRE(world.DestroyLevel(loadedLevel));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(!world.GetActorState(loadedHolder));

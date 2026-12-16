@@ -1,10 +1,12 @@
 #include <ReflectionTestFixtures/ClassDefaultsFixture.generated.h>
 #include <ReflectionTestFixtures/NotifyFixture.generated.h>
+#include <ReflectionTestFixtures/PropertyBagFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
+#include <Object/PropertyBag.h>
 #include <Object/PropertyPath.h>
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
@@ -23,7 +25,7 @@
 // ReadOnly 거부(아무것도 쓰지 않음), 1차 범위 밖(컨테이너·그것을 품은 struct)·원소 경로·Atomic
 // 멤버·Transient·빈 경로·레코드 없는 타입의 오류, 계획의 연산 목록, 계획 할당 실패. 다른 객체
 // Record를 기준으로 하는 PlanRevertTo(Docs/Design/Prefab 13.8.2절 — 컨테이너·key·참조 resolver)도
-// 여기서 본다.
+// 여기서 본다. PropertyBag 필드는 ClearPropertyBag으로 비운다(리플렉션 B9n4a).
 using namespace rocks;
 namespace class_defaults_revert_tests_file {
 
@@ -33,11 +35,14 @@ using reflection_fixture::DefaultsHolder;
 using reflection_fixture::DefaultsKindPick;
 using reflection_fixture::DefaultsMode;
 using reflection_fixture::DefaultsRevert;
+using reflection_fixture::PropertyBagHolder;
 
 namespace {
 
 // -0.0(double)의 비트다.
 constexpr uint64 NegativeZeroBits = uint64{1} << 63;
+// 되돌리기 시험 묶음의 Count 서술 id다.
+constexpr Guid RevertBagCountId{0x52564247, 1};
 
 struct RevertFixture {
     explicit RevertFixture(Allocator& allocator) noexcept
@@ -687,6 +692,79 @@ TEST(ClassDefaultsRevert_PlanOperations) {
         REQUIRE(plan.operations.Size() == 1);
         CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearInstanced);
         holder.Value().Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+}
+
+// PropertyBag 필드(리플렉션 B9n4a — Docs/Design/ReflectionExtensions.ko.md 28.6절): 기준(클래스
+// 기본값)은 빈 묶음이라 계획은 ClearPropertyBag 하나이고, 적용하면 서술까지 비며 다시 보면 바뀔
+// 것이 없다. 비어 있지 않은 묶음을 기준으로 삼는 PlanRevertTo는 Unsupported(되돌릴 배치를 만들지
+// 않는다), 다른 wire 기준은 TypeMismatch, ReadOnly 묶음은 Unsupported다.
+TEST(ClassDefaultsRevert_PropertyBagClears) {
+    SystemAllocator allocator;
+    RevertFixture fixture(allocator);
+    {
+        ObjectRegistry objects(allocator, fixture.types, {0x5256, 12});
+        const TypeId type = TypeIdOf<PropertyBagHolder>();
+        auto made = objects.NewObject<PropertyBagHolder>(objects.OwnerAccess(), type);
+        auto source = objects.NewObject<PropertyBagHolder>(objects.OwnerAccess(), type);
+        REQUIRE(made && source);
+        const ObjectHandle handle = made.Value().Handle();
+        PropertyBagPropertyDesc desc(allocator);
+        desc.id = RevertBagCountId;
+        desc.valueType = PropertyBagPropertyType::Int32;
+        REQUIRE(desc.name.TryAssign("Count"));
+        const auto describe = [&](ObjectHandle target) noexcept {
+            EditNative<PropertyBagHolder>(objects, target, [&](PropertyBagHolder& value) noexcept {
+                REQUIRE(value.value.AddProperties(fixture.types, objects.ObjectAllocator(),
+                                                  Span<const PropertyBagPropertyDesc>(&desc, 1)));
+            });
+        };
+        describe(handle);
+        describe(source.Value().Handle());
+
+        RevertPlan plan(allocator);
+        const PropertyPathBuffer path = fixture.Path(type, "value");
+        REQUIRE(PlanRevert(objects, objects.OwnerAccess(), handle, path, allocator, plan));
+        REQUIRE(plan.operations.Size() == 1);
+        CHECK(plan.operations[0].kind == RevertOperation::Kind::ClearPropertyBag);
+        CHECK(plan.operations[0].stepCount == 1);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(detail::RevertWouldChange(objects, objects.OwnerAccess(), handle, plan));
+#endif
+        REQUIRE(ApplyRevert(objects, objects.OwnerAccess(), plan));
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            CHECK(value.value.Layout() == nullptr);
+        });
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(!detail::RevertWouldChange(objects, objects.OwnerAccess(), handle, plan));
+#endif
+        CHECK(MatchesDefaults(allocator, fixture, objects, handle, type));
+
+        // 비어 있지 않은 묶음 기준은 거부하고 값은 그대로다.
+        const Array<uint8> graph = SaveAll(allocator, objects, source.Value().Handle());
+        const Guid fields[] = {path.steps[0].fieldId};
+        auto refused = RevertTo(allocator, objects, handle, NodeRecord(graph.View()), fields);
+        CHECK(!refused && refused.Error() == ErrorCode::Unsupported);
+        EditNative<PropertyBagHolder>(objects, handle, [](PropertyBagHolder& value) noexcept {
+            CHECK(value.value.Layout() == nullptr);
+        });
+
+        // 묶음 자리에 다른 wire 기준은 TypeMismatch다(계획은 비어 있다).
+        constexpr uint8 U32Payload[] = {7, 0, 0, 0};
+        const RevertBaseline mismatched{static_cast<uint32>(WireType::U32),
+                                        Span<const uint8>(U32Payload)};
+        auto mismatch = PlanRevertTo(objects, objects.OwnerAccess(), handle, path.View(),
+                                     mismatched, allocator, plan);
+        CHECK(!mismatch && mismatch.Error() == ErrorCode::TypeMismatch);
+        CHECK(plan.operations.IsEmpty());
+
+        // ReadOnly 묶음(locked)은 되돌리지 않는다(Unsupported — 다른 ReadOnly 필드와 같다).
+        const PropertyPathBuffer locked = fixture.Path(type, "locked");
+        auto readOnly = PlanRevert(objects, objects.OwnerAccess(), handle, locked, allocator, plan);
+        CHECK(!readOnly && readOnly.Error() == ErrorCode::Unsupported);
+        made.Value().Reset();
+        source.Value().Reset();
         CHECK(objects.Shutdown(objects.OwnerAccess()));
     }
 }

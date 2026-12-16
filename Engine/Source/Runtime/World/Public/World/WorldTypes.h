@@ -392,7 +392,11 @@ enum class EditEffect : uint8 {
     // 활성 전환이다(OnEnable·OnDisable — World::SetActorEnabled·SetComponentEnabled).
     Enabled = 1u << 3,
     // Tick 설정 변경이다(등록된 Tick을 풀고 지금 설정으로 다시 등록).
-    Ticks = 1u << 4
+    Ticks = 1u << 4,
+    // Actor 충돌 표지 변경이다(Component마다 OnActorEnableCollisionChanged, 그다음 root overlap 한
+    // 번 — Docs/Design/WorldSettings 3.4.1절). Actor의 Visibility는 모든 SceneComponent의 가시성
+    // 효과다.
+    ActorCollision = 1u << 5
 };
 
 constexpr uint8 EditEffectBit(EditEffect effect) noexcept {

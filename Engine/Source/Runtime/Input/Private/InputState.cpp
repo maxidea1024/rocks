@@ -290,7 +290,14 @@ void InputState::BeginFrame(Span<const InputEvent> events, bool eventsLost) noex
                 ApplyTouch(InputEvent::TouchMoved(EmulatedTouchIndex, event.x, event.y));
             }
 
-            if (mouseDeltaValid_) {
+            if (event.relative) {
+                // 커서 잠금 중이다(Window::LockPointer): 위치는 잠금 자리라 차이가 없고, 창이 잰
+                // 이동량을 그대로 쓴다(UE high precision 마우스 — Docs/Design/UiToolkit 51.6절).
+                if (math::IsFinite(event.deltaX) && math::IsFinite(event.deltaY)) {
+                    mouseDeltaX_ += event.deltaX;
+                    mouseDeltaY_ += event.deltaY;
+                }
+            } else if (mouseDeltaValid_) {
                 mouseDeltaX_ += event.x - mouseX_;
                 mouseDeltaY_ += event.y - mouseY_;
             }

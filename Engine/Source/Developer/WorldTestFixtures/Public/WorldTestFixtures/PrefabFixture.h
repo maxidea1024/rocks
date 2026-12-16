@@ -9,6 +9,7 @@
 #include <Object/InstancedStruct.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/ObjectRefs.h>
+#include <Object/PropertyBag.h>
 #include <Object/SoftObjectRef.h>
 #include <Object/StructRefArray.h>
 #include <World/Actor.h>
@@ -18,7 +19,8 @@
 // - PrefabTransientComponent·PrefabDeprecatedActor: 원형에 저장할 수 없는 노드(Transient·Deprecated
 //   클래스) — 인코딩이 조용히 빼지 않고 거부한다.
 // - PrefabCacheActor: 복제 제외(DuplicateTransient) 필드 — 원형 본문에는 남고 spawn이 건너뛴다.
-// - PrefabSoftActor: 쓰임마다 다른 Soft 필드(plain·LazyLoad·EditorOnly·Required) — 저장 의존 분류.
+// - PrefabSoftActor: 쓰임마다 다른 Soft 필드(plain·LazyLoad·LazyLoad 묶음·EditorOnly·Required) —
+//   저장 의존 분류.
 // - PrefabEventComponent: 이벤트 필드와 바인딩 대상 함수 — 원형 밖 이벤트 바인딩 거부.
 // - PrefabHookActor: 깨우기 hook을 시험이 조종한다(PF3 spawn — 건 함수를 깨울 때마다 먼저 부르고
 //   failAwake면 OnAwake 실패 — hook 안 spawn·인스턴스 하나만 실패,
@@ -72,6 +74,8 @@ public:
     ROCKS_PROPERTY() SoftObjectRef<> plain;
     // 함께 읽지 않는 대상(Soft 의존)이다.
     ROCKS_PROPERTY(LazyLoad) SoftObjectRef<> lazy;
+    // 묶음 멤버도 필드의 LazyLoad를 물려받는다(Soft 의존 — 리플렉션 B9n4a).
+    ROCKS_PROPERTY(LazyLoad) PropertyBag lazyBag;
 #if ROCKS_WITH_EDITOR_DATA
     // 편집기만 쓰는 대상(EditorOnly 의존)이다.
     ROCKS_PROPERTY(EditorOnly) SoftObjectRef<> editorOnly;

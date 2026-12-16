@@ -592,15 +592,15 @@ Result<EditorMetaBlockLayout> ValidateFieldEditorMetas(Span<const FieldSchema> f
                 field, "edit condition, type filter, options or DisplayAfter is invalid");
         }
 
-        // bundle 목록(에셋 A4e2a)은 정규 목록이고, 소프트 참조·struct·InstancedStruct 값(Map은 키
-        // 소프트 참조도)에만, EditorOnly가 아닌 필드에만 쓴다(쿠킹 패키지에서 빠지는 참조는 bundle
-        // 구성원이 될 수 없다 — MetaCompiler RMC2202·RMC2212와 같은 규칙). 이벤트 필드는 쓰지
-        // 않는다.
+        // bundle 목록(에셋 A4e2a)은 정규 목록이고, 소프트 참조·struct·내용 값(InstancedStruct·
+        // PropertyBag — 리플렉션 B9n4) 값(Map은 키 소프트 참조도)에만, EditorOnly가 아닌 필드에만
+        // 쓴다(쿠킹 패키지에서 빠지는 참조는 bundle 구성원이 될 수 없다 — MetaCompiler
+        // RMC2202·RMC2212와 같은 규칙). 이벤트 필드는 쓰지 않는다.
         if (meta->assetBundles.Size() != 0) {
             const ValueType key = FieldKeyType(field);
             const bool carries =
                 target.kind == ValueKind::SoftObjectReference || target.kind == ValueKind::Struct ||
-                target.kind == ValueKind::InstancedStruct ||
+                ValueKindHoldsContent(target.kind) ||
                 (field.value.kind == ValueKind::Map && key.kind == ValueKind::SoftObjectReference);
             if (!carries || IsEventField(field) || HasFlag(field.flags, FieldFlags::EditorOnly) ||
                 !IsAssetBundleList(meta->assetBundles)) {

@@ -83,7 +83,9 @@ Result<void> VmSession::CheckModuleRemoval(Span<const VmLinkedModule* const> rem
         }
     }
 
-    // 붙은 instance의 클래스 사슬이 removing에 닿으면 그 instance는 다시 만들어야 한다(R3).
+    // 붙은 instance의 클래스 사슬이 removing에 닿으면 그 instance는 다시 만들어야 한다(R3). 요청이
+    // 틀린 것이 아니라 제자리로 적용할 수 없는 것이므로 Unsupported다(Docs/Design/ScriptRuntime/
+    // 39-EI6f3c.ko.md 32.130절 c3-D9 — 셸은 다시 세움·Tryout 다시 시작으로 받는다).
     for (uint32 instance = 0; instance < instances_.Size(); ++instance) {
         if (!instances_[instance].attached) {
             continue;
@@ -95,9 +97,14 @@ Result<void> VmSession::CheckModuleRemoval(Span<const VmLinkedModule* const> rem
         for (uint32 at = 0; at < depth; ++at) {
             if (chainModules[at] != nullptr && isRemoved(chainModules[at])) {
                 const BytecodeModule& code = chainModules[at]->Module();
-                return VmModulesReject(
-                    reason, "class {} of removed module {} has instances (they need a respawn)",
-                    code.String(code.classes[chainClasses[at]].name), VmModulesPath(code));
+                if (auto noted = reason.TryAppendFormat(
+                        "class {} of removed module {} has instances (they need a respawn)",
+                        code.String(code.classes[chainClasses[at]].name), VmModulesPath(code));
+                    !noted) {
+                    return noted;
+                }
+
+                return Result<void>::Failure(ErrorCode::Unsupported);
             }
         }
     }

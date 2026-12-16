@@ -353,7 +353,15 @@ TEST(UiCore_PixelSnappedStaircaseCoversCornersOnce) {
     constexpr float CoveredPixels = 22;
     const Vec2 forward[] = {{2, 3}, {10, 3}, {10, 9}, {18, 9}};
     const Vec2 backward[] = {{18, 9}, {10, 9}, {10, 3}, {2, 3}};
-    const Span<const Vec2> lines[] = {forward, backward};
+    // 맞춘 뒤 같은 자리가 되는 점이 낀 경우(촘촘한 데이터·중복 점 — 개정 6): 길이 0 선분을 지운
+    // 뒤 같은 세 사각형이다.
+    const Vec2 duplicated[] = {{2, 3}, {10, 3}, {10.2f, 3.1f}, {10, 9}, {10, 9}, {18, 9}};
+    const Vec2 duplicatedBackward[] = {{18, 9}, {10, 9}, {10.1f, 9.3f}, {10, 3}, {2, 3}};
+    // 끝 선분이 맞춘 뒤 길이 0으로 접히는 경우(리뷰): 끝점 규칙은 지운 뒤 남은 끝 선분으로 정한다.
+    const Vec2 shortEnd[] = {{2, 3}, {2.2f, 3.1f}, {10, 3}, {10, 9}, {18, 9}};
+    const Vec2 shortEndBackward[] = {{18, 9}, {10, 9}, {10, 3}, {2.2f, 3.1f}, {2, 3}};
+    const Span<const Vec2> lines[] = {forward,  backward,        duplicated, duplicatedBackward,
+                                      shortEnd, shortEndBackward};
     for (const Span<const Vec2> points : lines) {
         list.Clear();
         REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), points,
@@ -388,6 +396,34 @@ TEST(UiCore_PixelSnappedStaircaseCoversCornersOnce) {
             }
         }
     }
+}
+
+// 꺾은선 끝에서 접힌 점 묶음은 마지막 원래 점을 남긴다(51장 개정 20): 끝 10.4 뒤의 10.6은 같은
+// 가운데 픽셀이지만 끝 경계는 10.6을 따라 11이다 — 10.6까지 곧게 그린 선과 같은 꼭짓점이다.
+TEST(UiCore_PixelSnappedCollapsedEndKeepsLastPoint) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    SnapBuilt collapsed(allocator);
+    SnapBuilt straight(allocator);
+    const Vec2 folded[] = {{2, 3}, {10.4f, 3}, {10.6f, 3.1f}};
+    const Vec2 direct[] = {{2, 3}, {10.6f, 3}};
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), folded, {.thickness = 1, .antialias = false},
+                             0));
+    REQUIRE(collapsed.From(list));
+    list.Clear();
+    REQUIRE(list.TryAddLines(SnapAt({0, 0}, {30, 30}), direct, {.thickness = 1, .antialias = false},
+                             0));
+    REQUIRE(straight.From(list));
+    const Span<const DrawVertex> a = collapsed.Vertices();
+    const Span<const DrawVertex> b = straight.Vertices();
+    REQUIRE(a.Size() == b.Size());
+    float maxX = 0;
+    for (usize i = 0; i < a.Size(); ++i) {
+        CHECK(a[i].position == b[i].position);
+        maxX = math::Max(maxX, a[i].position.x);
+    }
+
+    CHECK(maxX == 11.0f);
 }
 
 // 벡터 래스터 상자: 배율 0.73에서 11 UI 아이콘은 8 px로 래스터하고, 축 정렬이면 왼쪽 위만 맞춰

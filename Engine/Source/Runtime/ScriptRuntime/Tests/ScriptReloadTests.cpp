@@ -1431,7 +1431,7 @@ TEST(ScriptReload_AddAndRemoveClasses) {
     const ObjectHandle marker = bench.Spawn(MarkerType);
     REQUIRE(!marker.IsNull());
     CHECK(bench.Field(marker, MarkId) == 3);
-    CHECK(bench.Reload(first).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.Reload(first).Error() == ErrorCode::Unsupported);
     CHECK(bench.Field(marker, MarkId) == 3);
     REQUIRE(bench.Tick(counter));
     CHECK(bench.Score(counter) == 1);
@@ -2185,7 +2185,7 @@ TEST(ScriptReload_SharedRefusalKeepsAll) {
     REQUIRE(!counter.IsNull() && !marker.IsNull());
     const uint32 registered = scene.types.Stats().registeredTypes;
 
-    CHECK(ShareReload(share, owner, field).Error() == ErrorCode::InvalidArgument);
+    CHECK(ShareReload(share, owner, field).Error() == ErrorCode::Unsupported);
     CHECK(owner.CurrentRevision(counter) == 1);
     CHECK(joined.CurrentRevision(marker) == 1);
     CHECK(owner.Field(counter, ExtraId) == -1);
@@ -2452,7 +2452,7 @@ TEST(ScriptReload_RemovesModule) {
     REQUIRE(bench.Tick(shiny));
     CHECK(bench.Field(shiny, ShineId) == 7);
 
-    CHECK(bench.Reload(first).Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.Reload(first).Error() == ErrorCode::Unsupported);
     CHECK(bench.ReasonHas("class Gem of removed module Extra has instances (they need a "
                           "respawn)"));
     CHECK(scene.types.Stats().registeredTypes == types + 2);
@@ -2588,7 +2588,7 @@ TEST(ScriptReload_SharedModuleList) {
     CHECK(owner.Field(a, ShineId) == 7);
     CHECK(joined.Field(b, ShineId) == 7);
 
-    CHECK(ShareReload(share, owner, first).Error() == ErrorCode::InvalidArgument);
+    CHECK(ShareReload(share, owner, first).Error() == ErrorCode::Unsupported);
     CHECK(owner.ReasonHas("of removed module Extra has instances"));
     CHECK(scene.types.Stats().registeredTypes == types + 2);
     CHECK(owner.runtime.ClassCount() == 2);

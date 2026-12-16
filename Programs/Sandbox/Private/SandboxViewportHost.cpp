@@ -21,4 +21,12 @@ void SandboxViewportHost::UnlockPointer() noexcept {
     window_.UnlockPointer();
 }
 
+Result<void> SandboxViewportHost::FocusViewport() noexcept {
+    return Result<void>::Success();
+}
+
+Result<void> SandboxViewportHost::SetCursorPosition(float x, float y) noexcept {
+    return window_.SetCursorPosition(x, y);
+}
+
 } // namespace sandbox

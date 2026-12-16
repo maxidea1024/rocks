@@ -60,8 +60,13 @@ struct EngineHostOptions {
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 launch::RequestTermination()을 부른다(Ctrl-C
     // 처리기가 남기는 것과 같은 표시). 종료 요청 다리가 그 표시를 보고 정상 종료로 잇는지 확인한다.
     rocks::uint64 requestTerminationAtFrame = 0;
-    // 시험용: 0이 아니면 이 번째 PumpEvents에서 입력 큐에 KeyDown(W)를 넣는다(창 펌프와 같은 자리).
-    rocks::uint64 injectKeyAtFrame = 0;
+    // 시험용: 0이 아닌 값마다 그 번째 PumpEvents에서 입력 큐에 KeyDown(W)를, 다음 PumpEvents에서
+    // KeyUp(W)를 넣는다(창 펌프와 같은 자리 — `--inject-key-at-frame N`은 두 번까지).
+    rocks::uint64 injectKeyAtFrames[2] = {};
+    // 시험용: 0이 아니면 게임 HUD를 띄운 뒤 첫 플레이어를 UiOnly로 두고 이 번째 PumpEvents에서
+    // GameOnly로 돌린다(`--hud-ui-only-until-frame N` — Docs/Design/UiToolkit 51.6절 "UG2b 세부").
+    // --hud가 있어야 한다.
+    rocks::uint64 hudUiOnlyUntilFrame = 0;
     // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기(1000×600)로 바꾼다
     // (`--resize-at-frame N` — Docs/Design/Renderer 29.8절 RS6c resize 뒤 대조).
     rocks::uint64 resizeAtFrame = 0;

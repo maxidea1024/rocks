@@ -236,6 +236,8 @@ Result<ObjectHandle> World::SpawnActorPlaced(TypeId type, const SpawnParams& par
     created.Value().Reset();
     FindLevelRecord(level)->actorCount += 1;
     record.spawnOrder = ++spawnedTotal_;
+    // 숨김·충돌·initialLifeSpan 사본(클래스 기본값·템플릿 값)이다.
+    SyncActorFlags(handle);
     // 끼웠으면 뒤로 밀린 Actor들의 위치를 고친다(편집 World 재생성 — c6a-D2).
     if (inserted) {
         auto shifted = With<Level>(level, [&](Level& owner) noexcept {
@@ -398,17 +400,44 @@ Result<void> World::SetActorLifeSpan(ObjectHandle actor, double seconds) noexcep
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 0 이하는 해제다(힙의 옛 항목은 번호가 달라 무시된다).
-    if (seconds <= 0.0) {
-        record->lifeSpanSequence = 0;
-        record->pendingLifeSpan = 0.0;
-        return Result<void>::Success();
+    // 받은 값을 initialLifeSpan에 쓴다(UE SetLifeSpan — 0 이하도 쓴다). Apply가 장부 사본을
+    // 맞춘다. 통지가 실패해도 값이 쓰였으면 타이머를 맞추고 오류를 돌려준다(SetActorHiddenInGame과
+    // 같은 규칙).
+    auto written = With<Actor>(
+        actor, [seconds](Actor& value) noexcept { return value.AssignInitialLifeSpan(seconds); });
+    auto stored = With<Actor>(
+        actor, [seconds](Actor& value) noexcept { return value.InitialLifeSpan() == seconds; });
+    if (!stored || !stored.Value()) {
+        if (!written) {
+            return written;
+        }
+
+        return Result<void>::Failure(ErrorCode::StaleHandle);
     }
 
-    // 시작 전이면 시작할 때부터 센다(UE는 InitialLifeSpan을 BeginPlay에서 건다).
-    if (record->state != ActorState::Playing) {
+    record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    record->initialLifeSpan = seconds;
+    if (auto armed = ArmActorLifeSpan(actor, seconds); !armed) {
+        return armed;
+    }
+
+    return written;
+}
+
+Result<void> World::ArmActorLifeSpan(ObjectHandle actor, double seconds) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 0 이하는 해제이고, 시작 전이면 시작이 initialLifeSpan으로 건다(힙의 옛 항목은 번호가 달라
+    // 무시된다).
+    if (seconds <= 0.0 || record->state != ActorState::Playing) {
         record->lifeSpanSequence = 0;
-        record->pendingLifeSpan = seconds;
         return Result<void>::Success();
     }
 
@@ -1211,6 +1240,88 @@ void World::FlushEditEffects(ObjectHandle object) noexcept {
 
     if ((bits & EditEffectBit(EditEffect::Ticks)) != 0) {
         RefreshTicks(object);
+    }
+
+    // Actor의 숨김·충돌 표지 편집이다(Docs/Design/WorldSettings 3.4.1절 — 위 SceneComponent 분기는
+    // Actor handle에서 아무것도 하지 않는다).
+    if (actor && (bits & EditEffectBit(EditEffect::Visibility)) != 0) {
+        ApplyActorVisibility(object);
+    }
+
+    if (actor && (bits & EditEffectBit(EditEffect::ActorCollision)) != 0) {
+        ApplyActorCollision(object);
+    }
+}
+
+bool World::IsActorHiddenInGame(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record != nullptr && record->hidden;
+}
+
+bool World::IsActorCollisionEnabled(ObjectHandle actor) const noexcept {
+    const ActorRecord* record = FindActorRecord(actor);
+    return record == nullptr || record->collisionEnabled;
+}
+
+void World::SyncActorFlags(ObjectHandle actor) noexcept {
+    ActorRecord* record = FindActorRecord(actor);
+    if (record == nullptr) {
+        return;
+    }
+
+    (void)With<Actor>(actor, [record](Actor& value) noexcept {
+        record->hidden = value.hidden_;
+        record->collisionEnabled = value.actorEnableCollision_;
+        record->initialLifeSpan = value.initialLifeSpan_;
+    });
+}
+
+void World::ApplyActorVisibility(ObjectHandle actor) noexcept {
+    SyncActorFlags(actor);
+    // UE UpdateComponentVisibility → OnActorVisibilityChanged(Actor.cpp:6352). 통지가 목록을 바꿀
+    // 수 있어 자리마다 다시 읽는다.
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            break;
+        }
+
+        (void)With<SceneComponent>(slot.component, [](SceneComponent& scene) noexcept {
+            scene.NotifyVisibilityChanged();
+        });
+    }
+}
+
+void World::ApplyActorCollision(ObjectHandle actor) noexcept {
+    SyncActorFlags(actor);
+    // UE SetActorEnableCollision(Actor.cpp:5322-5340): 모든 Component에 알린 뒤 overlap을 한 번
+    // 갱신한다. UE는 루트에서 하지만 Rocks Actor는 루트를 자동으로 정하지 않으므로 시작 처리의 초기
+    // 겹침과 같이 이 Actor 안에서 맨 위인 SceneComponent(부모가 없거나 다른 Actor 것)마다 한다.
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            break;
+        }
+
+        (void)With<Component>(slot.component, [](Component& component) noexcept {
+            component.OnActorEnableCollisionChanged();
+        });
+    }
+
+    for (usize index = 0;; ++index) {
+        const ComponentSlot slot = ComponentSlotAt(actor, index);
+        if (index >= slot.count) {
+            break;
+        }
+
+        (void)With<SceneComponent>(slot.component, [this, actor](SceneComponent& scene) noexcept {
+            const ObjectHandle parent = scene.Parent();
+            auto parentOwner =
+                With<Component>(parent, [](Component& value) noexcept { return value.GetOwner(); });
+            if (parent.IsNull() || !parentOwner || parentOwner.Value() != actor) {
+                scene.UpdateOverlaps();
+            }
+        });
     }
 }
 

@@ -1,5 +1,6 @@
 #include <Cloth/ClothEnvironmentCollision.h>
 #include <Collision/CollisionShape.h>
+#include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Diagnostics/Log.h>
 #include <World/Component.generated.h>
@@ -11,6 +12,7 @@
 #include <World/Primitives/CapsuleComponent.generated.h>
 #include <World/Primitives/CapsuleComponent.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/Primitives/ShapeComponent.generated.h>
 #include <World/Primitives/SphereComponent.generated.h>
 #include <World/Primitives/SphereComponent.h>
@@ -28,13 +30,14 @@
 #include <WorldIntegration/Components/StaticMeshComponent.generated.h>
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+#include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 
-// 천 환경 충돌 모으기다(Docs/Design/ClothSimulation 13.4.7절 — UE
-// SkeletalMeshComponentPhysics.cpp:3301–3316, EnvironmentalCollisions.cpp:19–110). body 하나를
-// 외부 목록에 붙이는 일은 Cloth AppendClothEnvironmentCollision(11.7.7절)이 한다.
+// 천 환경 충돌 모으기다(Docs/Design/ClothSimulation 13.4.7절, 13.4.8절 weld, 13.4.9절 skeletal
+// body — UE SkeletalMeshComponentPhysics.cpp:3301–3316, EnvironmentalCollisions.cpp:19–110). body
+// 하나를 외부 목록에 붙이는 일은 Cloth AppendClothEnvironmentCollision(11.7.7절)이 한다.
 namespace rocks {
 
 namespace {
@@ -86,7 +89,101 @@ Result<bool> ClothEnvironmentShapeElement(World& world, ObjectHandle component,
     return Result<bool>::Success(false);
 }
 
+// 이번 모으기에서 이미 다룬 body인가(CXD44).
+bool ClothEnvironmentHandledBody(const Array<PhysicsBodyHandle>& handled,
+                                 PhysicsBodyHandle body) noexcept {
+    for (const PhysicsBodyHandle candidate : handled) {
+        if (candidate == body) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 부분 컴포넌트 하나의 형상 입력을 parts 끝에 더한다(13.4.7절 5 — 정적 메시 천 몫, 형상 컴포넌트
+// 원소 하나). shapes[shapeCount]를 형상 원소 사본으로 쓴다(호출자가 부분 수만큼 미리 채운다 —
+// parts가 그 주소를 든다). 지원하지 않는 종류·사본 없는 정적 메시면 거짓이다(body 전체를 건너뛴다
+// — 13.4.8절). 오류: 할당 실패.
+Result<bool> AppendClothEnvironmentPart(World& world, ObjectHandle component,
+                                        Array<ClothEnvironmentBody>& parts,
+                                        Array<SimpleCollision>& shapes,
+                                        usize& shapeCount) noexcept {
+    ClothEnvironmentBody part;
+    (void)world.With<SceneComponent>(component, [&](SceneComponent& scene) noexcept {
+        part.componentToWorld = ClothEnvironmentComponentToWorld(scene);
+    });
+    bool meshPart = false;
+    if (world.With<StaticMeshComponent>(component, [&](StaticMeshComponent& mesh) noexcept {
+            if (!mesh.HasLoadedMeshInfo() || !mesh.LoadedMeshInfo().clothEnvironment) {
+                return;
+            }
+
+            // 사본은 컴포넌트가 들고 있다(이 모으기 동안 바뀌지 않는다).
+            const StaticMeshLoadInfo& info = mesh.LoadedMeshInfo();
+            const ClothEnvironmentGeometry& environment = *info.clothEnvironment;
+            part.geometry = &environment.geometry;
+            part.convexes = environment.convexes.View();
+            part.triangleMeshCount = environment.triangleMeshCount;
+            part.complexity = info.complexity;
+            meshPart = true;
+        })) {
+        if (!meshPart) {
+            return Result<bool>::Success(false);
+        }
+    } else {
+        ROCKS_ASSERT(shapeCount < shapes.Size());
+        SimpleCollision& shape = shapes[shapeCount];
+        auto filled = ClothEnvironmentShapeElement(world, component, shape);
+        if (!filled) {
+            return Result<bool>::Failure(filled.Error());
+        }
+
+        if (!filled.Value()) {
+            return Result<bool>::Success(false);
+        }
+
+        ++shapeCount;
+        part.geometry = &shape;
+    }
+
+    if (auto pushed = parts.TryPushBack(part); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 } // namespace
+
+Result<bool> SkeletalMeshComponent::AppendClothEnvironmentBonePart(
+    PhysicsBodyHandle body, Array<ClothEnvironmentBody>& parts) const noexcept {
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    const Span<const PhysicsBodyHandle> bodies = PhysicsBodies();
+    usize index = 0;
+    while (index < bodies.Size() && bodies[index] != body) {
+        ++index;
+    }
+
+    if (asset == nullptr || index >= bodies.Size() || index >= asset->bodies.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    // 사본은 물리 상태를 만든 physics asset 사본이 들고 있다(이 모으기 동안 바뀌지 않는다).
+    // 기준은 뼈 body 장면 자세와 생성 scale이다(UE 뼈 body transform·Scale3D). 삼각형 메시는
+    // 없다.
+    const ClothEnvironmentGeometry& environment = asset->bodies[index].clothEnvironment;
+    ClothEnvironmentBody part;
+    part.geometry = &environment.geometry;
+    part.convexes = environment.convexes.View();
+    part.triangleMeshCount = environment.triangleMeshCount;
+    part.componentToWorld = WeldTargetWorldTransform(body);
+    if (auto pushed = parts.TryPushBack(part); !pushed) {
+        return Result<bool>::Failure(pushed.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
 
 void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     // UE ProcessClothCollisionWithEnvironment: 편집 World에서는 하지 않는다(IsGameWorld).
@@ -103,6 +200,7 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     environment.maxShapes = settings::EnvironmentMaxShapesVar.Get();
 
     // 질의: 천 bounds를 padding만큼 키운 상자, WorldStatic object type, 단순 질의(UE :41–50).
+    // 결과는 UE FOverlapKey처럼 겹친 body마다다(13.4.9절 — overlapPerBody).
     const ComponentBounds& bounds = Bounds();
     const double padding = static_cast<double>(environment.padding);
     const Vec3d halfExtent = bounds.boxExtent + Vec3d(padding, padding, padding);
@@ -113,10 +211,12 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
     }
 
     Array<OverlapResult>& overlaps = clothInstance_->EnvironmentOverlaps();
+    QueryParams params;
+    params.overlapPerBody = true;
     auto queried = OverlapAll(
         world, bounds.origin, Quatd::Identity(), CollisionShape::Box(halfExtent),
-        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)),
-        QueryParams{}, overlaps);
+        QueryFilter::ByObjectTypes(CollisionObjectTypeBit(CollisionChannel::WorldStatic)), params,
+        overlaps);
     if (!queried) {
         Log::Warning(LogSkeletalMeshClothEnvironment,
                      "Skeletal mesh component #{Slot} could not query cloth environment "
@@ -127,68 +227,123 @@ void SkeletalMeshComponent::AppendClothEnvironmentCollisions() noexcept {
 
     const Transform clothToWorld = ClothEnvironmentComponentToWorld(*this);
     ClothCollisionData& external = clothInstance_->ExternalCollisions();
-    SimpleCollision shape(clothData_.GetAllocator());
+    Array<PhysicsBodyHandle>& handled = clothInstance_->EnvironmentBodies();
+    Array<ObjectHandle>& partComponents = clothInstance_->EnvironmentPartComponents();
+    Array<ClothEnvironmentBody>& parts = clothInstance_->EnvironmentParts();
+    Array<SimpleCollision>& shapes = clothInstance_->EnvironmentShapes();
+    handled.Clear();
+    auto warn = [&](ObjectHandle source, ErrorCode error) noexcept {
+        Log::Warning(LogSkeletalMeshClothEnvironment,
+                     "Skeletal mesh component #{Slot} could not add cloth environment "
+                     "collision from component #{Source}: {Error}",
+                     Handle().slot, source.slot, ErrorCodeName(error));
+    };
     for (const OverlapResult& overlap : overlaps) {
-        // 여러 body 컴포넌트의 body는 CX7c2b다(13.4.8절).
-        if (overlap.item != NoBodyIndex) {
+        // 뿌리 정하기(13.4.8절·13.4.9절): body는 결과 body(UE PhysicsObject — weld 부분이면 weld
+        // body), 뿌리는 weld면 weld 뿌리, 아니면 결과 컴포넌트다(UE GetPhysicsActorWeldRoot).
+        const PhysicsBodyHandle body = overlap.body;
+        if (body.IsNull() || ClothEnvironmentHandledBody(handled, body)) {
             continue;
         }
 
-        // WorldStatic, 자기 body 있음(UE IsValidBodyInstance). weld는 CX7c2b다.
-        bool eligible = false;
-        ClothEnvironmentBody body;
+        ObjectHandle root;
         (void)world.With<PrimitiveComponent>(
             overlap.component, [&](PrimitiveComponent& primitive) noexcept {
-                auto resolved = primitive.TryResolveCollision();
-                eligible = resolved &&
-                           resolved.Value().objectType == CollisionChannel::WorldStatic &&
-                           !primitive.IsWelded() && !primitive.BodyHandle().IsNull();
-                body.componentToWorld = ClothEnvironmentComponentToWorld(primitive);
+                root = primitive.IsWelded() ? primitive.WeldRoot() : overlap.component;
             });
+        if (root.IsNull()) {
+            continue;
+        }
+
+        if (auto pushed = handled.TryPushBack(body); !pushed) {
+            warn(overlap.component, pushed.Error());
+            continue;
+        }
+
+        // 뿌리 object type이 WorldStatic(UE 뿌리 값 — skeletal은 컴포넌트 값)이어야 한다. 부분은
+        // 뿌리 → weld 부분 트리 차례다. 뿌리 부분은 뿌리 자기 body면 컴포넌트 종류, 아니면 뿌리
+        // skeletal의 뼈 body다(아래).
+        bool eligible = false;
+        bool rootOwnBody = false;
+        Result<void> collected = Result<void>::Success();
+        partComponents.Clear();
+        (void)world.With<PrimitiveComponent>(root, [&](PrimitiveComponent& primitive) noexcept {
+            auto resolved = primitive.TryResolveCollision();
+            eligible = resolved && resolved.Value().objectType == CollisionChannel::WorldStatic;
+            if (eligible) {
+                rootOwnBody = primitive.BodyHandle() == body;
+                collected = partComponents.TryPushBack(root);
+                if (collected) {
+                    collected = primitive.CollectWeldedParts(body, partComponents);
+                }
+            }
+        });
+        if (!collected) {
+            warn(overlap.component, collected.Error());
+            continue;
+        }
+
         if (!eligible) {
             continue;
         }
 
-        // 정적 메시는 로드 사본의 천 몫(CXD43), 형상 컴포넌트는 임시 원소 하나다.
-        SharedPtr<const StaticMeshClothEnvironment> meshEnvironment;
-        if (world.With<StaticMeshComponent>(
-                overlap.component, [&](StaticMeshComponent& mesh) noexcept {
-                    if (mesh.HasLoadedMeshInfo()) {
-                        meshEnvironment = mesh.LoadedMeshInfo().clothEnvironment;
-                        body.complexity = mesh.LoadedMeshInfo().complexity;
-                    }
-                })) {
-            if (!meshEnvironment) {
+        // 형상 원소 사본 칸을 부분 수만큼 먼저 채운다(부분 입력이 그 주소를 든다).
+        Result<void> prepared = shapes.TryReserve(partComponents.Size());
+        while (prepared && shapes.Size() < partComponents.Size()) {
+            auto emplaced = shapes.TryEmplaceBack(shapes.GetAllocator());
+            prepared = emplaced ? Result<void>::Success() : Result<void>::Failure(emplaced.Error());
+        }
+
+        if (!prepared) {
+            warn(overlap.component, prepared.Error());
+            continue;
+        }
+
+        parts.Clear();
+        usize shapeCount = 0;
+        bool supported = true;
+        for (usize index = 0; index < partComponents.Size(); ++index) {
+            const ObjectHandle component = partComponents[index];
+            if (index == 0 && !rootOwnBody) {
+                // 뼈 부분(13.4.9절): 뿌리 skeletal의 physics asset 천 몫과 뼈 body 자세다. 같은
+                // 클래스라 다른 컴포넌트의 값을 읽는다. skeletal이 아니거나 그 뼈 body가 아니면
+                // 지원하지 않는다.
+                Result<bool> bone = Result<bool>::Success(false);
+                (void)world.With<SkeletalMeshComponent>(
+                    component, [&](SkeletalMeshComponent& skeletal) noexcept {
+                        bone = skeletal.AppendClothEnvironmentBonePart(body, parts);
+                    });
+                if (!bone) {
+                    warn(overlap.component, bone.Error());
+                }
+
+                if (!bone || !bone.Value()) {
+                    supported = false;
+                    break;
+                }
+
                 continue;
             }
 
-            body.geometry = &meshEnvironment->geometry;
-            body.convexes = meshEnvironment->convexes.View();
-            body.triangleMeshCount = meshEnvironment->triangleMeshCount;
-        } else {
-            auto filled = ClothEnvironmentShapeElement(world, overlap.component, shape);
-            if (!filled) {
-                Log::Warning(LogSkeletalMeshClothEnvironment,
-                             "Skeletal mesh component #{Slot} could not add cloth environment "
-                             "collision from component #{Source}: {Error}",
-                             Handle().slot, overlap.component.slot, ErrorCodeName(filled.Error()));
-                continue;
+            auto added = AppendClothEnvironmentPart(world, component, parts, shapes, shapeCount);
+            if (!added) {
+                warn(overlap.component, added.Error());
             }
 
-            if (!filled.Value()) {
-                continue;
+            if (!added || !added.Value()) {
+                supported = false;
+                break;
             }
+        }
 
-            body.geometry = &shape;
+        if (!supported) {
+            continue;
         }
 
         if (auto appended =
-                AppendClothEnvironmentCollision(body, clothToWorld, environment, external);
+                AppendClothEnvironmentCollision(parts.View(), clothToWorld, environment, external);
             !appended) {
-            Log::Warning(LogSkeletalMeshClothEnvironment,
-                         "Skeletal mesh component #{Slot} could not add cloth environment "
-                         "collision from component #{Source}: {Error}",
-                         Handle().slot, overlap.component.slot, ErrorCodeName(appended.Error()));
+            warn(overlap.component, appended.Error());
         }
     }
 }

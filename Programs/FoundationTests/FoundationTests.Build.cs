@@ -203,8 +203,9 @@ public abstract class TestsModule : ModuleRules
         // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
         // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
         // test support.
-        ["EditorFramework"] = ["AssetTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
-            "WorldTestFixtures"],
+        // The shell WorldSettings class tests (Docs/Design/RocksStrata section 41.3) resolve the project class from a Config test fixture context.
+        ["EditorFramework"] = ["AssetTestFixtures", "ConfigTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld",
+            "SparksCompiler", "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -226,7 +227,8 @@ public abstract class TestsModule : ModuleRules
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
         // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
-        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5).
+        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5). The World Settings panel tests
+        // (section 41.3) open levels with the EditorBackend level session test support.
         ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // The placement catalog tests list the world, gameplay and navigation actor types and the world fixture placement actors
         // (Docs/Design/RocksStrata section 36.4).
@@ -353,10 +355,11 @@ public abstract class TestsModule : ModuleRules
             "ScriptAssets", "AssetTestFixtures", "ObjectSerialization", "InputActions"],
         // The level hook tests compile Sparks sources (test only, SR-D1), reuse the script runtime, script world and script program folder
         // test support, register the asset fixture, reflection fixture and LevelAsset types and read class cook keys
-        // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 EI6f3b2b).
+        // (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.129 EI6f3b2b). The Sparks level end-to-end tests save, cook and load levels
+        // with world fixture actors and copy them into a Tryout world (Docs/Design/LevelPackage/03-SaveLoad.ko.md section 3.7 LP8b2).
         ["ScriptLevelHooks"] = ["ContentHashing", "ScriptRuntime", "ScriptWorld", "ScriptGame", "SparksCompiler", "SparksTestHost",
             "ReflectionTestFixtures", "AssetTestFixtures", "ObjectSerialization", "LevelAssets", "LevelAssetsEditor", "AssetNugget", "World",
-            "SparksVm"],
+            "SparksVm", "WorldTestFixtures"],
         // The Plume VM tests measure the transcendental functions against the double reference (Docs/Design/Plume/07-PlumeVm.ko.md section 7.13)
         // and run the parallel chunk path on a worker scheduler (section 7.14).
         ["PlumeVm"] = ["DeterministicMath", "Task"],
@@ -415,6 +418,7 @@ public abstract class TestsModule : ModuleRules
         ["AssetDatabase"] = ["AssetRuntime"],
         ["LevelAssetsEditor"] = ["AssetRuntime"],
         ["PrefabEditor"] = ["AssetRuntime"],
+        ["ScriptLevelHooks"] = ["AssetRuntime"],
         ["EngineAssets"] = ["AssetRuntime"],
         ["EngineAudio"] = ["AssetRuntime"],
         ["Gameplay"] = ["AssetRuntime"],

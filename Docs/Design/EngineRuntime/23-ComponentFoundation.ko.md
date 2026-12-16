@@ -121,7 +121,7 @@ Result<void> Detach(AttachmentRule rule = AttachmentRule::KeepWorld) noexcept;  
 
 **가시성(UE `bVisible`·`bHiddenInGame`).**
 - `SetVisibility(bool visible, bool propagateToChildren = false)`·`SetHiddenInGame(bool hidden, bool propagateToChildren = false)`(UE와 같은 서명).
-- `IsVisible()` = visible이고 World가 Game·Tryout이면 hiddenInGame도 아님. 편집 World는 hiddenInGame을 보지 않는다(UE `ShouldRender`와 같다).
+- `IsVisible()` = visible이고 World가 Game·Tryout이면 hiddenInGame도 소유 Actor `hidden`도 아님(Actor 표지는 WT5a — [WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.1절). 편집 World는 둘 다 보지 않는다(UE `ShouldRender`와 같다).
 - 바뀌면 `OnVisibilityChanged()` hook을 부르고 Render 시스템 상태가 있으면 다시 보내기를 표시한다.
 
 **속도.** `ComponentVelocity()`·`SetComponentVelocity(Vec3d)`(cm/s, UE `ComponentVelocity`). 이동 컴포넌트가 쓴다. 엔진은 Transform에서 추정하지 않는다(UE도 이동 컴포넌트가 채운다).

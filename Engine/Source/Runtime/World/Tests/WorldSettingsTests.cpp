@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/ObjectSlotHold.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <TestSupport/Test.h>
@@ -14,6 +15,7 @@
 #include <World/WorldCreationPermit.h>
 #include <World/WorldSettings.generated.h>
 #include <World/WorldSettings.h>
+#include <World/WorldSettingsClassResolve.h>
 #include <WorldTestFixtures/WorldSettingsFixture.generated.h>
 #include <WorldTestFixtures/WorldSettingsFixture.h>
 #include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
@@ -342,6 +344,46 @@ TEST(WorldSettings_RejectsInvalidClass) {
         CHECK(fixture.world->Initialize().Error() == ErrorCode::InvalidArgument);
         CHECK(fixture.world->WorldSettingsActor().IsNull());
     }
+}
+
+// 프로젝트 클래스 이름 해석(Engine·Strata 셸 공용 — RocksStrata 41.3절 4): 빈 이름·none은
+// WorldSettings, 도구 이름은 그 클래스, 미등록 NotFound·파생 아님·클래스 아님·추상
+// InvalidArgument와 원인 칸이다.
+TEST(WorldSettings_ResolveClassText) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    TypeRegistry& types = fixture.types;
+    for (const StringView empty : {StringView{}, StringView("none")}) {
+        auto resolved = ResolveWorldSettingsClass(types, empty);
+        REQUIRE(resolved);
+        CHECK(resolved.Value() == ObjectTypeIdOf<WorldSettings>());
+    }
+
+    auto arena = ResolveWorldSettingsClass(types, "ArenaWorldSettings");
+    REQUIRE(arena);
+    CHECK(arena.Value() == ObjectTypeIdOf<ArenaWorldSettings>());
+    // TypeId 글(36자 Guid 표기)도 받는다.
+    StringBuilder<> typeText(fixture.allocator);
+    REQUIRE(typeText.TryAppendFormat("{}", ObjectTypeIdOf<ArenaWorldSettings>()));
+    auto byId = ResolveWorldSettingsClass(types, typeText.View());
+    REQUIRE(byId);
+    CHECK(byId.Value() == ObjectTypeIdOf<ArenaWorldSettings>());
+
+    WorldSettingsClassFailure why{};
+    CHECK(ResolveWorldSettingsClass(types, "NoSuchWorldSettings", &why).Error() ==
+          ErrorCode::NotFound);
+    CHECK(why.parse == ClassReferenceTextFailure::UnknownClass && !why.abstract);
+    why = {};
+    CHECK(ResolveWorldSettingsClass(types, "Actor", &why).Error() == ErrorCode::InvalidArgument);
+    CHECK(why.parse == ClassReferenceTextFailure::NotDerived);
+    why = {};
+    CHECK(ResolveWorldSettingsClass(types, "Level", &why).Error() == ErrorCode::InvalidArgument);
+    CHECK(why.parse == ClassReferenceTextFailure::NotDerived);
+    why = {};
+    CHECK(ResolveWorldSettingsClass(types, "AbstractWorldSettings", &why).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(why.abstract && why.parse == ClassReferenceTextFailure::None);
+    CHECK(StringView(WorldSettingsClassFailureReason(why)).Contains("abstract"));
 }
 
 // 주 편입은 유효 것을 맵의 것으로 바꾸고 이벤트를 한 번 낸다. 둘째 주 편입은 AlreadyExists, 하위

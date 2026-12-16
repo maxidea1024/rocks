@@ -33,6 +33,16 @@ public:
     virtual Result<void> LockPointer(float x, float y) noexcept = 0;
     // LockPointer를 푼다(Window::UnlockPointer).
     virtual void UnlockPointer() noexcept = 0;
+    // viewport에 키보드 focus를 준다(UE SetUserFocus(viewport Widget) —
+    // Docs/Design/UiToolkit 51.6절 UG2a 4항). GameOnly 적용과 영구 capture 화면 설정 적용이 부른다.
+    // 창 전체 viewport(Sandbox)는 할 일이 없어 성공이고(UE도 OS 창을 앞으로 내지 않는다), 창 안
+    // viewport(Strata Tryout)는 그 패널에 에디터 키보드 focus를 준다. 실패하면 GameViewportUi가
+    // Warning을 남기고 적용을 계속한다.
+    virtual Result<void> FocusViewport() noexcept = 0;
+    // 커서를 viewport 지역 client (x, y)로 옮긴다(Window::SetCursorPosition — 창 안 viewport면 패널
+    // 원점을 더한다). 숨었던 PC 커서가 화면 설정 적용으로 다시 보일 때 가운데로 옮기는 데 쓴다(UE
+    // ApplyUIInputConfig 1957–1985행).
+    virtual Result<void> SetCursorPosition(float x, float y) noexcept = 0;
 
 protected:
     GameViewportHost() noexcept = default;

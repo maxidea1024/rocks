@@ -192,17 +192,23 @@ TEST(Physics_ArticulatedQueryHitItems) {
 }
 
 // overlap: multiBodyOverlap가 아닌 컴포넌트의 body 여럿은 결과 하나(item NoBodyIndex)로 합치고,
-// multiBodyOverlap이면 body마다 하나(item = body 번호)다. 컴포넌트 body는 그대로 하나다.
+// multiBodyOverlap이면 body마다 하나(item = body 번호)다. 컴포넌트 body는 그대로 하나다. 결과
+// body는 그 장면 body이고 합친 결과는 가장 낮은 handle이다(Docs/Design/ClothSimulation 13.4.9절).
 TEST(Physics_ArticulatedOverlapMergesUnlessMultiBody) {
     ArticulatedScene world;
     REQUIRE(world.scene && world.named);
     const Name pelvis = world.Intern("pelvis");
     const Name spine = world.Intern("spine");
-    world.Sphere(Component(1), 0, world.floating, PelvisIndex, pelvis);
-    world.Sphere(Component(2), 1, world.floating);
-    world.Sphere(Component(3), 2, world.floating, PelvisIndex, pelvis, true);
-    world.Sphere(Component(1), 3, world.floating, SpineIndex, spine);
-    world.Sphere(Component(3), 4, world.floating, SpineIndex, spine, true);
+    const PhysicsBodyHandle mergedPelvis =
+        world.Sphere(Component(1), 0, world.floating, PelvisIndex, pelvis);
+    const PhysicsBodyHandle single = world.Sphere(Component(2), 1, world.floating);
+    const PhysicsBodyHandle multiPelvis =
+        world.Sphere(Component(3), 2, world.floating, PelvisIndex, pelvis, true);
+    const PhysicsBodyHandle mergedSpine =
+        world.Sphere(Component(1), 3, world.floating, SpineIndex, spine);
+    const PhysicsBodyHandle multiSpine =
+        world.Sphere(Component(3), 4, world.floating, SpineIndex, spine, true);
+    REQUIRE(mergedPelvis.index < mergedSpine.index);
     Array<OverlapResult> overlaps(world.allocator);
     REQUIRE(world.scene->OverlapShape(Vec3d::Zero(), Quatd::Identity(),
                                       CollisionShape::Sphere(OverlapRadius), StaticObjects(), {},
@@ -213,6 +219,35 @@ TEST(Physics_ArticulatedOverlapMergesUnlessMultiBody) {
     CHECK(overlaps[1].component == Component(2) && overlaps[1].item == NoBodyIndex);
     CHECK(overlaps[2].component == Component(3) && overlaps[2].item == PelvisIndex);
     CHECK(overlaps[3].component == Component(3) && overlaps[3].item == SpineIndex);
+    CHECK(overlaps[0].body == mergedPelvis);
+    CHECK(overlaps[1].body == single);
+    CHECK(overlaps[2].body == multiPelvis);
+    CHECK(overlaps[3].body == multiSpine);
+    // 낮은 handle body가 겹치지 않으면 합친 결과는 겹친 body다.
+    overlaps.Clear();
+    REQUIRE(world.scene->OverlapShape(ArticulatedScene::Location(3), Quatd::Identity(),
+                                      CollisionShape::Sphere(SphereRadius), StaticObjects(), {},
+                                      OverlapMode::All, &overlaps));
+    REQUIRE(overlaps.Size() == 1u);
+    CHECK(overlaps[0].component == Component(1) && overlaps[0].body == mergedSpine);
+    // overlapPerBody면 합치지 않고 body마다다(UE FOverlapKey). item은 multiBodyOverlap일 때만이다.
+    constexpr usize PerBodyResults = 5;
+    QueryParams perBody;
+    perBody.overlapPerBody = true;
+    overlaps.Clear();
+    REQUIRE(world.scene->OverlapShape(Vec3d::Zero(), Quatd::Identity(),
+                                      CollisionShape::Sphere(OverlapRadius), StaticObjects(),
+                                      perBody, OverlapMode::All, &overlaps));
+    REQUIRE(overlaps.Size() == PerBodyResults);
+    CHECK(overlaps[0].component == Component(1) && overlaps[0].item == NoBodyIndex &&
+          overlaps[0].body == mergedPelvis);
+    CHECK(overlaps[1].component == Component(2) && overlaps[1].body == single);
+    CHECK(overlaps[2].component == Component(3) && overlaps[2].item == PelvisIndex &&
+          overlaps[2].body == multiPelvis);
+    CHECK(overlaps[3].component == Component(1) && overlaps[3].item == NoBodyIndex &&
+          overlaps[3].body == mergedSpine);
+    CHECK(overlaps[4].component == Component(3) && overlaps[4].item == SpineIndex &&
+          overlaps[4].body == multiSpine);
 }
 
 // 결과 반영 목록은 articulated body를 내지 않는다(컴포넌트가 end physics에서 읽는다). 접촉 hit는
