@@ -771,15 +771,40 @@ internal sealed class FunctionModel
 
     public bool Imported { get; init; }
 
+    // C++ 가상성이다(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md 33.6절 a-D1). IsVirtual은 `virtual` 키워드나 `override`를 썼는가, IsPureVirtual은
+    // `= 0`, IsFinal은 `final`이다. import 함수는 descriptor flag(ScriptOverridable·ScriptAbstract)에서 채운다.
+    public bool IsVirtual { get; init; }
+
+    public bool IsPureVirtual { get; init; }
+
+    public bool IsFinal { get; init; }
+
+    // IR-D14 재정의(구현 interface 함수와 이름이 같은 클래스 함수)의 interface 함수 ID와 interface 정규 이름이다(아니면 ""). ScriptOverridable
+    // 함수만 채운다(SchemaValidator — import는 descriptor). 재정의 dispatch 키는 interface 함수 ID다(a-D1).
+    public string InterfaceFunction { get; set; } = "";
+
+    public string InterfaceType { get; set; } = "";
+
+    // 재정의 dispatch 키다(IR-D14면 interface 함수 ID, 아니면 자기 ID).
+    public string DispatchId => InterfaceFunction.Length != 0 ? InterfaceFunction : Id;
+
+    // 순수 가상 재정의 가능 함수(FunctionFlags::ScriptAbstract)다.
+    public bool ScriptAbstract => Spec.ScriptOverridable && IsPureVirtual;
+
     // 실효 도구 이름이다(Name="…", 없으면 C++ 이름 — FD2).
     public string EffectiveToolName => Spec.ToolName.Length != 0 ? Spec.ToolName : Name;
 
     // 실행 schema의 FunctionFlags 비트다(Static 1, Const 2, Pure 4, EditorOnly 8, ReturnsResult 16, Notify 32 — ChangeNotification CN-D1,
-    // Sparks 노출 ScriptCallable 64·ScriptGetter 128·ScriptSetter 256 — ScriptRuntime 10장 g-D1).
+    // Sparks 노출 ScriptCallable 64·ScriptGetter 128·ScriptSetter 256 — ScriptRuntime 10장 g-D1, ScriptOverridable 512·ScriptAbstract 1024 —
+    // ScriptRuntime 40장 a-D2).
     public uint Flags => (IsStatic ? 1u : 0u) | (IsConst ? 2u : 0u) | (Spec.Pure ? 4u : 0u) | (Spec.EditorOnly ? 8u : 0u) |
         (ReturnsResult ? 16u : 0u) | (Spec.Notify ? 32u : 0u) | (Spec.ScriptCallable ? 64u : 0u) |
-        (Spec.ScriptGetter.Length != 0 ? 128u : 0u) | (Spec.ScriptSetter.Length != 0 ? 256u : 0u);
+        (Spec.ScriptGetter.Length != 0 ? 128u : 0u) | (Spec.ScriptSetter.Length != 0 ? 256u : 0u) |
+        (Spec.ScriptOverridable ? 512u : 0u) | (ScriptAbstract ? 1024u : 0u);
 }
+
+// 리플렉션 클래스가 선언한 표지 없는 멤버 함수 하나다(이름·자리·`override`·`final` — ScriptRuntime 40장 a-D1 RMC2716·2717). 이 모듈 클래스만 채운다.
+internal sealed record UnreflectedFunctionModel(string Name, SourceSite Site, bool Override, bool Final);
 
 // 리플렉션 타입(ROCKS_CLASS 클래스, ROCKS_STRUCT struct, ROCKS_ENUM enum) 모델이다. enum은 IsEnum이고 Base는 "",
 // 필드는 없으며 Underlying·FlagsEnum·ToolPrefix·Enumerators를 쓴다. struct는 IsStruct이고 Base는 ""이며
@@ -904,6 +929,12 @@ internal sealed class ClassModel
 
     // 클래스만: ROCKS_CLASS(Abstract) 지정자를 썼다(clang의 isAbstract 추론과 따로 — 누락 구현 static_assert RMC3310의 예외, IR-D10).
     public bool DeclaredAbstract { get; init; }
+
+    // 클래스만: C++ `final` 클래스다(Sparks 대리 클래스가 상속할 수 없다 — ScriptRuntime 40장 RMC2711). 이 모듈 클래스만 채운다.
+    public bool Final { get; init; }
+
+    // 클래스만: 표지 없는 멤버 함수 목록이다(재정의 가능 함수의 가림·final 재구현 검사 — RMC2716·2717). 이 모듈 클래스만 채운다.
+    public List<UnreflectedFunctionModel> UnreflectedFunctions { get; } = [];
 
     // Name="…" 지정자의 타입 도구 이름이다(클래스·struct — 한정하지 않은 C++ 이름과 같거나 없으면 ""). import 타입은 descriptor의
     // toolName에서 온다(기본 이름과 같으면 "").

@@ -60,6 +60,7 @@ internal static class FrontEndModelDump
         ["version"] = type.Version,
         ["base"] = type.Base,
         ["abstract"] = type.Abstract,
+        ["final"] = type.Final,
         ["exported"] = type.Exported,
         ["worldOnly"] = type.WorldOnly,
         ["transient"] = type.Transient,
@@ -122,9 +123,19 @@ internal static class FrontEndModelDump
             ["spec"] = JsonSerializer.Serialize(function.Spec, SpecOptions),
             ["static"] = function.IsStatic,
             ["const"] = function.IsConst,
+            ["virtual"] = function.IsVirtual,
+            ["pureVirtual"] = function.IsPureVirtual,
+            ["finalFunction"] = function.IsFinal,
             ["parameters"] = new JsonArray([.. function.Parameters.Select(Field)]),
             ["result"] = function.Result is null ? null : Field(function.Result),
             ["returnsResult"] = function.ReturnsResult
+        })]),
+        ["unreflectedFunctions"] = new JsonArray([.. type.UnreflectedFunctions.Select(item => (JsonNode)new JsonObject
+        {
+            ["name"] = item.Name,
+            ["site"] = Site(item.Site),
+            ["override"] = item.Override,
+            ["final"] = item.Final
         })]),
         ["accessors"] = new JsonArray([.. type.Accessors.Select(item => (JsonNode)new JsonObject
         {

@@ -108,7 +108,7 @@ internal static partial class SparksBinding
 
     // 노출 함수의 최종 Sparks 이름이다(descriptor scriptName — B15). 계산 속성 접근자는 속성 이름(B36), 노출하지 않은 함수는 ""다.
     public static string ScriptFunctionName(FunctionModel function) =>
-        function.Spec.ScriptCallable ? FunctionName(function) ?? "" : function.Spec.ScriptProperty;
+        function.Spec.ScriptExposed ? FunctionName(function) ?? "" : function.Spec.ScriptProperty;
 
     public static bool StartsWithTry(string name) =>
         name.Length > TryPrefix.Length && name.StartsWith(TryPrefix, StringComparison.Ordinal) && char.IsAsciiLetterUpper(name[TryPrefix.Length]);
@@ -190,10 +190,11 @@ internal static partial class SparksBinding
         return "Result<" + type + ">";
     }
 
-    // 타입의 functions 배열이다(B16 — 노출 함수가 없으면 쓰지 않는다, 선언 순서, 기본값인 key는 생략).
+    // 타입의 functions 배열이다(B16 — 노출 함수가 없으면 쓰지 않는다, 선언 순서, 기본값인 key는 생략). 재정의 가능 함수(ScriptRuntime 40장 a-D2)는
+    // overridable·abstract(순수 가상)·const를 싣고, IR-D14 재정의는 id가 interface 함수 ID이고 interface가 그 interface의 Sparks 이름이다.
     private static void WriteFunctions(Utf8JsonWriter json, SchemaModel schema, ClassModel type)
     {
-        List<FunctionModel> functions = [.. type.Functions.Where(function => function.Spec.ScriptCallable)];
+        List<FunctionModel> functions = [.. type.Functions.Where(function => function.Spec.ScriptExposed)];
         if (functions.Count == 0)
         {
             return;
@@ -205,10 +206,29 @@ internal static partial class SparksBinding
             string symbol = type.Name + "::" + function.Name;
             json.WriteStartObject();
             json.WriteString("name", FunctionName(function));
-            json.WriteString("id", function.Id);
+            json.WriteString("id", function.Spec.ScriptOverridable ? function.DispatchId : function.Id);
             if (function.IsStatic)
             {
                 json.WriteBoolean("static", true);
+            }
+
+            if (function.Spec.ScriptOverridable)
+            {
+                json.WriteBoolean("overridable", true);
+                if (function.ScriptAbstract)
+                {
+                    json.WriteBoolean("abstract", true);
+                }
+
+                if (function.IsConst)
+                {
+                    json.WriteBoolean("const", true);
+                }
+
+                if (function.InterfaceType.Length != 0)
+                {
+                    json.WriteString("interface", TypeName(schema.Find(function.InterfaceType)));
+                }
             }
 
             string? constraint = Constraint(schema, function, symbol);
