@@ -164,6 +164,20 @@ Result<void> MakePrefabVariant(Allocator& allocator, const PrefabMakeVariantInpu
         return VariantFail(failure, ErrorCode::InvalidArgument, base);
     }
 
+    // 형이 바뀐 값을 클래스 기본값으로 읽은 원 World는 V에 쓰지 않는다(Docs/Design/Prefab 16.41.5절
+    // J2·J3).
+    if (const uint64 retyped = prefab_editor_detail::PrefabSourceRetypedFields(
+            input.sourceRetypedFields, input.sessions);
+        retyped != 0) {
+        Log::Error(
+            LogPrefabMakeVariant,
+            "Prefab variant {Variant} cannot be made from instance {Instance}: its world "
+            "opened {Retyped} stored field values with a changed type; restore the old field "
+            "types before making it",
+            variant.value, instanceGuid, retyped);
+        return prefab_editor_detail::PrefabRefuseRetypedSource(failure, variant);
+    }
+
     if (variant == base) {
         Log::Error(LogPrefabMakeVariant,
                    "Prefab {Prefab} instance {Instance} cannot become a variant of its own prefab "
