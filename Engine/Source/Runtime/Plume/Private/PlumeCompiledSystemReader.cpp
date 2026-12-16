@@ -626,9 +626,10 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
         CompiledReadName entry;
         if (name.StartsWith(CompiledReadEnginePrefix, StringComparison::CaseSensitive) ||
             name.StartsWith(CompiledReadEmitterPrefix, StringComparison::CaseSensitive)) {
-            // 정규 꼴은 표 이름 그대로다(대소문자 구분 — 쓰기가 표 이름을 쓴다).
+            // 정규 꼴은 표 이름 그대로다(FindPlumeEngineConstant는 대소문자를 구분한다 — 쓰기가 표
+            // 이름을 쓴다).
             const PlumeEngineConstant* constant = FindPlumeEngineConstant(name);
-            if (constant == nullptr || constant->name != name) {
+            if (constant == nullptr) {
                 return Result<bool>::Success(
                     cursor.Fail("an engine name is not in the engine constant table"));
             }
@@ -645,7 +646,7 @@ Result<bool> CompiledReadNameTable(CompiledReadCursor& cursor, PlumeCompiledSyst
                                      static_cast<int32>(data.userNames.Size() - 1)};
         } else {
             return Result<bool>::Success(
-                cursor.Fail("a name table entry is neither an Engine nor a User name"));
+                cursor.Fail("a name table entry is neither an engine constant nor a User name"));
         }
 
         if (!seen.TryPushBack(name) || !table.TryPushBack(entry)) {
@@ -733,10 +734,10 @@ Result<bool> CompiledReadParameters(CompiledReadCursor& cursor, PlumeCompiledSys
                     cursor.Fail("an engine constant type differs from its uniform"));
             }
 
-            const bool emitterValue =
-                constant.name.StartsWith(CompiledReadEmitterEnginePrefix,
-                                         StringComparison::CaseSensitive) ||
-                constant.name.StartsWith(CompiledReadEmitterPrefix, StringComparison::CaseSensitive);
+            const bool emitterValue = constant.name.StartsWith(CompiledReadEmitterEnginePrefix,
+                                                               StringComparison::CaseSensitive) ||
+                                      constant.name.StartsWith(CompiledReadEmitterPrefix,
+                                                               StringComparison::CaseSensitive);
             if (emitterValue && source.emitter == CompiledReadNone) {
                 return Result<bool>::Success(cursor.Fail("an emitter engine value has no emitter"));
             }

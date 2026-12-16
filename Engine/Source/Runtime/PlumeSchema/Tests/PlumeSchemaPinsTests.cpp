@@ -277,6 +277,66 @@ TEST(PlumeSchema_PinsOp) {
     }
 }
 
+TEST(PlumeSchema_PinsOpTypes) {
+    // pinTypes는 표의 genericNumeric 핀 하나를 구체 수치 타입으로 고정한다(6.11.3절, UE 핀 타입
+    // 저장). 이름·타입·static·중복이 틀리면 InvalidArgument다.
+    PlumeSchemaEnv env;
+    REQUIRE(env.ready);
+    PlumeSchemaDocument doc(env);
+    Allocator& objects = env.objects.ObjectAllocator();
+
+    // op 노드에 pinTypes 하나(또는 둘)를 두고 더한다.
+    const auto addOp = [&](StringView op, std::initializer_list<PlumeGraphPin> types,
+                           bool addInput) noexcept {
+        PlumeOpNodeProperties properties(objects);
+        properties.op = env.Intern(op);
+        if (addInput) {
+            CHECK(properties.addedInputs.TryPushBack(env.Pin("C", "genericNumeric")));
+        }
+
+        for (const PlumeGraphPin& pin : types) {
+            CHECK(properties.pinTypes.TryPushBack(pin));
+        }
+
+        return doc.Add(PlumeNodeKind::Op, properties);
+    };
+
+    const Guid intB = addOp("Numeric::Add", {env.Pin("B", "int")}, false);
+    const Guid floatResult = addOp("Numeric::Add", {env.Pin("Result", "float")}, false);
+    const Guid vecBoth = addOp("Numeric::Add", {env.Pin("A", "vec3"), env.Pin("B", "float")}, true);
+    const Guid notGeneric = addOp("Matrix::TransformVector", {env.Pin("M", "matrix")}, false);
+    const Guid unknownName = addOp("Numeric::Add", {env.Pin("Q", "int")}, false);
+    const Guid addedName = addOp("Numeric::Add", {env.Pin("C", "int")}, true);
+    const Guid duplicate =
+        addOp("Numeric::Add", {env.Pin("B", "int"), env.Pin("B", "float")}, false);
+    const Guid staticPin = addOp("Numeric::Add", {env.Pin("B", "int", true)}, false);
+    const Guid boolType = addOp("Numeric::Add", {env.Pin("B", "bool")}, false);
+    const Guid genericType = addOp("Numeric::Add", {env.Pin("B", "genericNumeric")}, false);
+    const Guid matrixType = addOp("Numeric::Add", {env.Pin("B", "matrix")}, false);
+    const Guid unknownType = addOp("Numeric::Add", {env.Pin("B", "NoSuchType")}, false);
+    REQUIRE(doc.ready);
+
+    const nodegraph::PinTypeId numeric = PinOf(PlumeTypes::GenericNumeric);
+    CheckPins(doc, intB,
+              {{"A", In, numeric}, {"B", In, PinOf(PlumeTypes::Int)}, {"Result", Out, numeric}});
+    CheckPins(doc, floatResult,
+              {{"A", In, numeric}, {"B", In, numeric}, {"Result", Out, PinOf(PlumeTypes::Float)}});
+    CheckPins(doc, vecBoth,
+              {{"A", In, PinOf(PlumeTypes::Vec3)},
+               {"B", In, PinOf(PlumeTypes::Float)},
+               {"C", In, numeric},
+               {"Result", Out, numeric}});
+    CheckRejected(doc, notGeneric);
+    CheckRejected(doc, unknownName);
+    CheckRejected(doc, addedName);
+    CheckRejected(doc, duplicate);
+    CheckRejected(doc, staticPin);
+    CheckRejected(doc, boolType);
+    CheckRejected(doc, genericType);
+    CheckRejected(doc, matrixType);
+    CheckRejected(doc, unknownType);
+}
+
 TEST(PlumeSchema_PinsSwitches) {
     PlumeSchemaEnv env;
     REQUIRE(env.ready);

@@ -295,7 +295,8 @@ bool PlumeScriptTranslator::LowerOp(uint32 node) noexcept {
     }
 
     // 입력 값: genericNumeric 핀은 연결된 값의 타입(연결이 없으면 UnresolvedNumeric — UE). 수치
-    // 제한은 연산 표의 genericNumeric 핀만 본다(UE: 더한 입력은 보지 않는다).
+    // 제한은 연산 표의 genericNumeric 핀만 본다(pinTypes로 타입을 정한 핀 포함 — UE는 숫자 구조체
+    // 핀을 본다. 더한 입력은 보지 않는다).
     Array<uint32> inputs(allocator_);
     Array<PlumeTypeId> types(allocator_);
     bool failed = false;
@@ -309,7 +310,8 @@ bool PlumeScriptTranslator::LowerOp(uint32 node) noexcept {
         const uint32 value = InputValue(node, pin.key, pinType);
         const bool error = values_[value].IsError();
         failed = failed || error;
-        if (!error && pinType.type == PlumeTypes::GenericNumeric && declared < op->inputs.Size()) {
+        if (!error && declared < op->inputs.Size() &&
+            op->inputs[declared].type == PlumeTypes::GenericNumeric) {
             const bool floatType = PlumeIsFloatPrimitive(values_[value].type);
             if (floatType && !op->numericsCanBeFloats) {
                 Report(PlumeCompileMessageCode::FloatNumericInput, graphNode.id, pin.key, op->name);
