@@ -2686,6 +2686,58 @@ public:
     }
 };
 
+// 패드 확인(Accept)을 처리하는 focus 대상이다.
+class PadAcceptTarget final : public ui::Element {
+    ROCKS_UI_ELEMENT(PadAcceptTarget, ui::Element)
+
+public:
+    explicit PadAcceptTarget(Allocator& allocator) noexcept : ui::Element(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {TargetSize, TargetSize};
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override {
+        if (key.input.type == input::InputEventType::KeyDown &&
+            key.action == ui::NavigationAction::Accept) {
+            ++accepts;
+            return ui::KeyReply::Handled();
+        }
+
+        return ui::Element::OnKeyEvent(key);
+    }
+
+    uint32 accepts = 0;
+};
+
+Result<SharedPtr<PadAcceptTarget>> PadAcceptPlace(ViewportFixture& fixture,
+                                                  ObjectHandle player) noexcept {
+    auto target = SharedPtr<PadAcceptTarget>::TryMake(fixture.allocator, fixture.allocator);
+    if (!target) {
+        return target;
+    }
+
+    ui::CanvasSlot slot;
+    slot.offset = Vec4(0.0f, 0.0f, TargetSize, TargetSize);
+    if (auto added = fixture.viewport.PlayerLayer(player)->TryAddSlot(target.Value(), slot);
+        !added) {
+        return Result<SharedPtr<PadAcceptTarget>>::Failure(added.Error());
+    }
+
+    const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+    if (auto painted = fixture.viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+        !painted) {
+        return Result<SharedPtr<PadAcceptTarget>>::Failure(painted.Error());
+    }
+
+    return target;
+}
+
 Result<SharedPtr<FocusLeavingTarget>> FocusLeavingPlace(ViewportFixture& fixture,
                                                         ObjectHandle player) noexcept {
     auto target = SharedPtr<FocusLeavingTarget>::TryMake(fixture.allocator, fixture.allocator);
@@ -2924,6 +2976,18 @@ TEST(UiWorld_ScreenActionMatchesGamepadButtonsOnTheGamePath) {
     // 복사 뒤: 새 South 누름은 화면 동작이고 게임에 가는 상태에서 가린다.
     CHECK(padFrame(south) == 0 && confirms == 1);
     CHECK(padFrame(0) == 0);
+
+    // focus 대상(UI)이 처리한 South는 화면 동작에 맞추지 않고 게임에서도 가린다.
+    auto accept = PadAcceptPlace(fixture, player);
+    REQUIRE(accept);
+    auto user = fixture.viewport.PlayerUser(player);
+    REQUIRE(user);
+    REQUIRE(fixture.viewport.App().SetFocus(user.Value(), accept.Value()));
+    CHECK(padFrame(south) == 0);
+    CHECK(confirms == 1);
+    CHECK(accept.Value()->accepts == 1);
+    CHECK(padFrame(0) == 0);
+    CHECK(fixture.viewport.PlayerLayer(player)->RemoveChild(*accept.Value()));
     CHECK(fixture.Unplace(player, stack.Value()));
 }
 
@@ -3168,8 +3232,18 @@ TEST(UiWorld_ScreenInputMappingMovesToANewController) {
         REQUIRE(ScreenMappingSet(fixture, menu.Value(), ScreenMappingMenuPackage, 1));
         const Guid menuId = input_asset_test::Id(ScreenMappingMenuLow);
 
+        PlayerController blocked(fixture.allocator);
         PlayerController first(fixture.allocator);
         PlayerController second(fixture.allocator);
+        // 다른 원천이 같은 id를 넣은 PC에서는 넣기가 고정 실패(InvalidArgument)다. 실패 기록은 PC
+        // 마다라 다음 PC에는 넣는다(1d4b2e82e 리뷰 L1).
+        input::InputContextBundle direct(fixture.allocator);
+        direct.id = menuId;
+        REQUIRE(blocked.ActionInput().AddContext(Move(direct), 0));
+        const uint64 directSerial = blocked.ActionInput().ContextSerial(menuId);
+        screens->Sync(SecondControllerHandle, &blocked);
+        screens->Sync(SecondControllerHandle, &blocked);
+        CHECK(blocked.ActionInput().ContextSerial(menuId) == directSerial);
         screens->Sync(FirstControllerHandle, nullptr);
         CHECK(!first.ActionInput().HasContext(menuId));
         screens->Sync(FirstControllerHandle, &first);
@@ -3178,12 +3252,13 @@ TEST(UiWorld_ScreenInputMappingMovesToANewController) {
         screens->Sync(FirstControllerHandle, &first);
         CHECK(first.ActionInput().ContextSerial(menuId) == firstSerial);
 
-        screens->Sync(SecondControllerHandle, &second);
+        const ObjectHandle thirdHandle{0x5043, 3, 1};
+        screens->Sync(thirdHandle, &second);
         CHECK(second.ActionInput().HasContext(menuId));
         // 옛 PC의 context는 옛 PC가 쥔다(끝나며 놓는다).
         CHECK(first.ActionInput().ContextSerial(menuId) == firstSerial);
         CHECK(fixture.Unplace(player, stack.Value()));
-        screens->Sync(SecondControllerHandle, &second);
+        screens->Sync(thirdHandle, &second);
         CHECK(!second.ActionInput().HasContext(menuId));
     }
 }

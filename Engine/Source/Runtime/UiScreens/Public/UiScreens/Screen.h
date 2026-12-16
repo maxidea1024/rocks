@@ -32,7 +32,7 @@ public:
 
     // 활성인 동안 소유 플레이어 PC에 넣는 InputActions 컨텍스트 에셋과 우선순위다(UE
     // UCommonActivatableWidget::InputMapping·InputMappingPriority — CommonActivatableWidget.h
-    // 231행). 넣고 빼기는 게임 viewport의 PlayerScreenUi(UiWorld)가 하며 로드하지 않는다 — 화면을
+    // 230행). 넣고 빼기는 게임 viewport의 PlayerScreenUi(UiWorld)가 하며 로드하지 않는다 — 화면을
     // 만드는 쪽이 그 에셋을 상주시켜 둔다(Docs/Design/UiToolkit 51.6절 "UG2c 세부"). 값은 다음 Sync
     // 부터 따른다. null id는 뗀다.
     //

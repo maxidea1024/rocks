@@ -565,8 +565,11 @@ void PlayerScreenUi::Sync(ObjectHandle controllerHandle, PlayerController* contr
         state.cursorController = controllerHandle;
         state.appliedIgnoreMove = false;
         state.appliedIgnoreLook = false;
-        // 새 PC에는 화면 context가 없다(옛 PC의 것은 옛 PC가 끝나며 놓는다).
+        // 새 PC에는 화면 context가 없다(옛 PC의 것은 옛 PC가 끝나며 놓는다). 실패 기록도 PC마다다
+        // (끝난 PC·그 PC의 다른 원천 같은 id).
         state.appliedContexts.Clear();
+        state.failedContexts.Clear();
+        state.warnedContexts.Clear();
     } else if (state.cursorController.IsNull()) {
         // Sync 사이에 정한 커서 값은 이 PC의 것이 된다.
         state.cursorController = controllerHandle;
