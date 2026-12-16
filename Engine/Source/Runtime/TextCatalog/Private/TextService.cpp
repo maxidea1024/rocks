@@ -1,4 +1,5 @@
 #include <TextCatalog/TextService.h>
+#include "CatalogReadRevision.h"
 #include "TextCatalogLog.h"
 #include "TextCatalogSettings.h"
 #include "TranslationMissLog.h"
@@ -107,6 +108,68 @@ Result<void> ReportServiceDiagnostics(Array<TextCatalogDiagnostic>& diagnostics,
     return Result<void>::Success();
 }
 
+// 언어 폴더·쿠킹한 catalog 이름 하나의 판정이다(두 방식이 같은 규칙을 쓴다 — Docs/Design/
+// Localization 7.6절 "LZ5b1c 구현 규칙"). 로그는 부르는 쪽이 제 문구로 남긴다.
+enum class CultureNameVerdict : uint8 {
+    Source,        // 원문 언어(사슬에 넣지 않는다)
+    NotTag,        // 태그가 아니다(Warning 뒤 건너뜀)
+    NotCanonical,  // 정규화 표기가 아니다(Warning 뒤 건너뜀)
+    CaseOnly,      // 정규화 표기와 대소문자만 다르다(Error 뒤 InvalidArgument)
+    OutsideTables, // CLDR 표에 없다(Warning 뒤 건너뜀)
+    Unmatched,     // 대조 형태를 만들 수 없다(Warning 뒤 건너뜀)
+    Culture        // 고를 수 있는 언어다
+};
+
+struct CultureNameCheck {
+    CultureNameVerdict verdict = CultureNameVerdict::NotTag;
+    // NotCanonical·CaseOnly·OutsideTables·Unmatched·Culture면 정규화 태그다.
+    CultureTag tag;
+    // NotTag·OutsideTables·Unmatched의 원인이다.
+    ErrorCode error = ErrorCode::None;
+};
+
+CultureNameCheck CheckCultureName(StringView name) noexcept {
+    CultureNameCheck check;
+    if (name == SourceCultureFolder) {
+        check.verdict = CultureNameVerdict::Source;
+        return check;
+    }
+
+    auto tag = CultureTag::Parse(name);
+    if (!tag) {
+        check.verdict = CultureNameVerdict::NotTag;
+        check.error = tag.Error();
+        return check;
+    }
+
+    check.tag = tag.Value();
+    if (tag.Value().View() != name) {
+        // 대소문자만 다르면 대소문자를 가리지 않는 파일 시스템(Windows·macOS)에서는 읽기가 그
+        // 이름을 정규화 표기로 연다. 건너뛰었다고 알리면 거짓이 되므로 실패시킨다.
+        check.verdict = DiffersOnlyInServiceCase(name, tag.Value().View())
+                            ? CultureNameVerdict::CaseOnly
+                            : CultureNameVerdict::NotCanonical;
+        return check;
+    }
+
+    if (auto match = CultureMatchForm(tag.Value()); !match) {
+        check.verdict = match.Error() == ErrorCode::Unsupported ? CultureNameVerdict::OutsideTables
+                                                                : CultureNameVerdict::Unmatched;
+        check.error = match.Error();
+        return check;
+    }
+
+    check.verdict = CultureNameVerdict::Culture;
+    return check;
+}
+
+// 쿠킹한 catalog 폴더가 구분자로 끝난다(ListDirectoryFiles와 CookedCatalogPath가 그 뒤에 '/'를
+// 붙이지 않는다).
+bool CookedFolderSeparated(StringView folder) noexcept {
+    return folder.EndsWith("/", StringComparison::CaseSensitive) ||
+           folder.EndsWith("\\", StringComparison::CaseSensitive);
+}
+
 // path의 첫 '/' 자리다(없으면 ByteCount — 감시 경로는 루트 기준이고 '/'로 나뉜다).
 usize WatchFirstSlash(StringView path) noexcept {
     for (usize index = 0; index < path.ByteCount(); ++index) {
@@ -131,6 +194,11 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
         }
     }
 
+    // 두 원천(JSON5 루트·쿠킹한 catalog)을 섞지 않는다.
+    if (!desc.cookedFolder.IsEmpty() && !desc.roots.IsEmpty()) {
+        return Result<UniquePtr<TextService>>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto source = CultureTag::Parse(SourceCultureFolder);
     if (!source) {
         return Result<UniquePtr<TextService>>::Failure(source.Error());
@@ -143,6 +211,10 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
 
     TextService& service = *created.Value();
     service.culture_ = source.Value();
+    if (auto assigned = service.cookedFolder_.TryAssign(desc.cookedFolder); !assigned) {
+        return Result<UniquePtr<TextService>>::Failure(assigned.Error());
+    }
+
     if (auto reserved = service.roots_.TryReserve(desc.roots.Size()); !reserved) {
         return Result<UniquePtr<TextService>>::Failure(reserved.Error());
     }
@@ -175,8 +247,9 @@ Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) 
 TextService::TextService(ConstructionKey, const TextServiceDesc& desc) noexcept
     : files_(desc.files != nullptr ? *desc.files : platform::PhysicalFileSystem()),
       mode_(desc.mode), roots_(TextAllocator()), rootViews_(TextAllocator()),
-      changed_(TextAllocator()), current_(TextContextSnapshot::Source()),
-      missLogs_(TextAllocator()), rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
+      cookedFolder_(TextAllocator()), changed_(TextAllocator()),
+      current_(TextContextSnapshot::Source()), missLogs_(TextAllocator()),
+      rootNumberCultures_(TextAllocator()), languages_(TextAllocator()),
       rejections_(TextAllocator()), rejected_(TextAllocator()), watchers_(TextAllocator()) {
 }
 
@@ -219,6 +292,10 @@ Result<void> TextService::FillCodeTextRegistry() noexcept {
     }
 
     codeTextsPending_ = false;
+    if (!cookedFolder_.IsEmpty()) {
+        return FillCookedCodeTexts();
+    }
+
     ErrorCode failure = ErrorCode::None;
     auto read = ReadSourceTexts(files_, rootViews_.View(), &memory_);
     if (!read) {
@@ -324,6 +401,16 @@ Result<void> TextService::SetCulture(StringView culture) noexcept {
     Array<TextCatalogDiagnostic> diagnostics(TextAllocator());
     for (usize step = 0; step < order.count; ++step) {
         const CultureTag& folder = folders[order.folders[step]];
+        if (!cookedFolder_.IsEmpty()) {
+            auto cooked = ReadCookedCatalog(folder);
+            if (!cooked) {
+                return Result<void>::Failure(cooked.Error());
+            }
+
+            chain[step] = Move(cooked.Value());
+            continue;
+        }
+
         auto read = ReadCultureCatalog(files_, rootViews_.View(), folder, mode_, &memory_);
         if (!read) {
             return Result<void>::Failure(read.Error());
@@ -485,7 +572,8 @@ MulticastDelegate<void(uint64)>& TextService::OnTextRevisionChanged() noexcept {
 
 Result<void> TextService::StartWatching() noexcept {
     // 출시 빌드는 이진 catalog만 읽으므로 감시할 파일이 없다.
-    if (IsReleaseBuild) {
+    // 쿠킹 결과는 바뀌지 않으므로 감시하지 않는다.
+    if (IsReleaseBuild || !cookedFolder_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
@@ -527,6 +615,10 @@ Result<void> TextService::StartWatching() noexcept {
 }
 
 void TextService::NoteFileChange(const platform::DirectoryChange& change) noexcept {
+    if (!cookedFolder_.IsEmpty()) {
+        return;
+    }
+
     if (change.kind == platform::DirectoryChangeKind::Overflow ||
         change.kind == platform::DirectoryChangeKind::RootRemoved) {
         reloadPending_ = true;
@@ -723,6 +815,10 @@ bool TextService::IsSourceTextPath(StringView path) noexcept {
 }
 
 Result<void> TextService::FindCultureFolders(Array<CultureTag>& folders) const noexcept {
+    if (!cookedFolder_.IsEmpty()) {
+        return FindCookedCultures(folders);
+    }
+
     for (const StringView root : rootViews_) {
         if (auto found = FindRootFolders(root, folders); !found) {
             return found;
@@ -766,56 +862,229 @@ Result<void> TextService::FindRootFolders(StringView root,
     }
 
     for (const String& name : names) {
-        if (name.View() == SourceCultureFolder) {
-            continue;
-        }
-
-        auto tag = CultureTag::Parse(name.View());
-        if (!tag) {
+        const CultureNameCheck check = CheckCultureName(name.View());
+        switch (check.verdict) {
+        case CultureNameVerdict::Source:
+            break;
+        case CultureNameVerdict::NotTag:
             Log::Warning(textcatalog::LogTextCatalog,
                          "Localization folder '{Folder}' in '{Root}' is not a culture tag "
                          "({Error}); it is skipped",
-                         name.View(), root, ErrorCodeName(tag.Error()));
-            continue;
-        }
-
-        if (tag.Value().View() != name.View()) {
-            // 대소문자만 다르면 대소문자를 가리지 않는 파일 시스템(Windows·macOS)에서는 읽기가 그
-            // 폴더를 정규화 표기 이름으로 연다. 건너뛰었다고 알리면 거짓이 되므로 실패시킨다.
-            if (DiffersOnlyInServiceCase(name.View(), tag.Value().View())) {
-                Log::Error(textcatalog::LogTextCatalog,
-                           "Localization folder '{Folder}' in '{Root}' differs from the culture "
-                           "tag '{Expected}' only in letter case; rename the folder to the tag",
-                           name.View(), root, tag.Value().View());
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
+                         name.View(), root, ErrorCodeName(check.error));
+            break;
+        case CultureNameVerdict::NotCanonical:
             Log::Warning(textcatalog::LogTextCatalog,
                          "Localization folder '{Folder}' in '{Root}' is not in canonical form "
                          "(expected '{Expected}'); it is skipped",
-                         name.View(), root, tag.Value().View());
-            continue;
-        }
-
-        if (auto match = CultureMatchForm(tag.Value()); !match) {
-            if (match.Error() == ErrorCode::Unsupported) {
-                Log::Warning(textcatalog::LogTextCatalog,
-                             "Localization folder '{Folder}' in '{Root}' names a culture outside "
-                             "the CLDR tables; it is skipped",
-                             name.View(), root);
-            } else {
-                Log::Warning(textcatalog::LogTextCatalog,
-                             "Localization folder '{Folder}' in '{Root}' could not be matched "
-                             "({Error}); it is skipped",
-                             name.View(), root, ErrorCodeName(match.Error()));
+                         name.View(), root, check.tag.View());
+            break;
+        case CultureNameVerdict::CaseOnly:
+            Log::Error(textcatalog::LogTextCatalog,
+                       "Localization folder '{Folder}' in '{Root}' differs from the culture "
+                       "tag '{Expected}' only in letter case; rename the folder to the tag",
+                       name.View(), root, check.tag.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        case CultureNameVerdict::OutsideTables:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Localization folder '{Folder}' in '{Root}' names a culture outside "
+                         "the CLDR tables; it is skipped",
+                         name.View(), root);
+            break;
+        case CultureNameVerdict::Unmatched:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Localization folder '{Folder}' in '{Root}' could not be matched "
+                         "({Error}); it is skipped",
+                         name.View(), root, ErrorCodeName(check.error));
+            break;
+        case CultureNameVerdict::Culture:
+            if (auto pushed = folders.TryPushBack(check.tag); !pushed) {
+                return pushed;
             }
 
-            continue;
+            break;
         }
+    }
 
-        if (auto pushed = folders.TryPushBack(tag.Value()); !pushed) {
-            return pushed;
+    return Result<void>::Success();
+}
+
+Result<void> TextService::FindCookedCultures(Array<CultureTag>& cultures) const noexcept {
+    const StringView folder = cookedFolder_.View();
+    Array<String> paths(TextAllocator());
+    bool exists = false;
+    if (auto listed = ListDirectoryFiles(files_, folder, CookedTextCatalogExtension, paths, exists);
+        !listed) {
+        return listed;
+    }
+
+    if (!exists) {
+        // 쿠킹 방식은 명시적으로 켠 것이므로 폴더가 빠진 패키지를 알아챌 수 있게 남긴다.
+        Log::Warning(textcatalog::LogTextCatalog,
+                     "Cooked catalog folder '{Folder}' was not found; only the source culture is "
+                     "available",
+                     folder);
+        return Result<void>::Success();
+    }
+
+    if (paths.Size() > MaxCookedTextCatalogFiles) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "Cooked catalog folder '{Folder}' has {Count} catalogs, more than the limit "
+                   "{Limit}",
+                   folder, paths.Size(), MaxCookedTextCatalogFiles);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 목록은 이름 byte 순이고 정규화 표기 이름만 넣으므로 같은 언어가 두 번 들지 않는다. 이름은
+    // 폴더 접두 뒤 전부다(ListDirectoryFiles의 경로 규칙 — POSIX에서 '\\'가 든 이름을 자르지
+    // 않는다).
+    const usize prefixBytes = folder.ByteCount() + (CookedFolderSeparated(folder) ? 0 : 1);
+    for (const String& path : paths) {
+        const StringView file =
+            path.View().SliceBytes(prefixBytes, path.View().ByteCount() - prefixBytes);
+        const StringView name =
+            file.SliceBytes(0, file.ByteCount() - CookedTextCatalogExtension.ByteCount());
+        const CultureNameCheck check = CheckCultureName(name);
+        switch (check.verdict) {
+        case CultureNameVerdict::Source:
+            break;
+        case CultureNameVerdict::NotTag:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Cooked catalog '{File}' in '{Folder}' is not named after a culture tag "
+                         "({Error}); it is skipped",
+                         file, folder, ErrorCodeName(check.error));
+            break;
+        case CultureNameVerdict::NotCanonical:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Cooked catalog '{File}' in '{Folder}' is not named in canonical form "
+                         "(expected '{Expected}'); it is skipped",
+                         file, folder, check.tag.View());
+            break;
+        case CultureNameVerdict::CaseOnly:
+            Log::Error(textcatalog::LogTextCatalog,
+                       "Cooked catalog '{File}' in '{Folder}' differs from the culture tag "
+                       "'{Expected}' only in letter case; rename the file to the tag",
+                       file, folder, check.tag.View());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        case CultureNameVerdict::OutsideTables:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Cooked catalog '{File}' in '{Folder}' names a culture outside the CLDR "
+                         "tables; it is skipped",
+                         file, folder);
+            break;
+        case CultureNameVerdict::Unmatched:
+            Log::Warning(textcatalog::LogTextCatalog,
+                         "Cooked catalog '{File}' in '{Folder}' could not be matched ({Error}); it "
+                         "is skipped",
+                         file, folder, ErrorCodeName(check.error));
+            break;
+        case CultureNameVerdict::Culture:
+            if (auto pushed = cultures.TryPushBack(check.tag); !pushed) {
+                return pushed;
+            }
+
+            break;
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<String> TextService::CookedCatalogPath(StringView culture) const noexcept {
+    const StringView folder = cookedFolder_.View();
+    String path(TextAllocator());
+    if (auto assigned = path.TryAssign(folder); !assigned) {
+        return Result<String>::Failure(assigned.Error());
+    }
+
+    if (!CookedFolderSeparated(folder)) {
+        if (auto appended = path.TryAppend("/"); !appended) {
+            return Result<String>::Failure(appended.Error());
+        }
+    }
+
+    if (auto appended = path.TryAppend(culture); !appended) {
+        return Result<String>::Failure(appended.Error());
+    }
+
+    if (auto appended = path.TryAppend(CookedTextCatalogExtension); !appended) {
+        return Result<String>::Failure(appended.Error());
+    }
+
+    return Result<String>::Success(Move(path));
+}
+
+Result<CatalogSnapshot> TextService::ReadCookedCatalog(const CultureTag& culture) const noexcept {
+    auto path = CookedCatalogPath(culture.View());
+    if (!path) {
+        return Result<CatalogSnapshot>::Failure(path.Error());
+    }
+
+    // 손상·사라진 파일을 이전 내용이나 원문으로 대신하지 않는다(쿠킹 결과 문제 — 7.6절).
+    ErrorCode failure = ErrorCode::None;
+    CatalogSnapshot catalog;
+    Array<uint8> bytes(TextAllocator());
+    bool existed = false;
+    if (auto read =
+            ReadWholeFile(files_, path.Value().View(), MaxCatalogBinaryBytes, bytes, existed);
+        !read) {
+        failure = read.Error();
+    } else if (!existed) {
+        // 목록에 있던 파일이 읽을 때 없다(목록과 읽기 사이 경쟁). NotFound("없는 언어")로 올리면
+        // 처음 언어 고르기가 다음 후보로 조용히 넘어가므로 IO 실패로 올린다.
+        failure = ErrorCode::IoError;
+    } else {
+        auto loaded =
+            CatalogSnapshot::FromBinary(bytes.View(), textcatalog::NextCatalogReadRevision());
+        if (!loaded) {
+            failure = loaded.Error();
+        } else if (loaded.Value().Culture() != culture.View()) {
+            failure = ErrorCode::CorruptData;
+        } else {
+            catalog = Move(loaded.Value());
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "Cooked catalog '{File}' could not be read ({Error})", path.Value().View(),
+                   ErrorCodeName(failure));
+        return Result<CatalogSnapshot>::Failure(failure);
+    }
+
+    return Result<CatalogSnapshot>::Success(Move(catalog));
+}
+
+Result<void> TextService::FillCookedCodeTexts() noexcept {
+    ErrorCode failure = ErrorCode::None;
+    auto path = CookedCatalogPath(SourceCultureFolder);
+    if (!path) {
+        failure = path.Error();
+    } else {
+        Array<uint8> bytes(TextAllocator());
+        bool existed = false;
+        if (auto read =
+                ReadWholeFile(files_, path.Value().View(), MaxCatalogBinaryBytes, bytes, existed);
+            !read) {
+            failure = read.Error();
+        } else if (!existed) {
+            // 원문 언어 catalog가 없다. 채운 등록부로 두면 저장된 CodeLiteral이 모두 "코드에서
+            // 지운 문구" Error가 되므로 채우지 않은 상태로 둔다(JSON5 방식과 같다).
+            ClearCodeTextRegistry();
+            Log::Info(textcatalog::LogTextCatalog,
+                      "No cooked source catalog was found; the code text registry stays empty");
+            return Result<void>::Success();
+        } else if (auto filled = SetCodeTextRegistryFromCatalog(bytes.View(), SourceCultureFolder);
+                   !filled) {
+            failure = filled.Error();
+        }
+    }
+
+    if (failure != ErrorCode::None) {
+        Log::Error(textcatalog::LogTextCatalog,
+                   "The code text registry could not be filled from the cooked source catalog "
+                   "({Error}); saved code texts show their stored source",
+                   ErrorCodeName(failure));
+        return Result<void>::Failure(failure);
     }
 
     return Result<void>::Success();

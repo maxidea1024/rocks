@@ -241,6 +241,25 @@ struct EditSession {
     reflection_text::TextDiagnostics diagnostics;
 };
 
+// 편집 경고마다 `<명령>: <코드>: <대상>: warning <종류> (related <id>)` 한 줄을 표준 오류에 쓴다
+// (AliasResolved·AliasRemoved는 경로 줄). 종료 코드는 0이다. 오류: 출력 쓰기 실패·할당 실패.
+ROCKS_ASSETCOMMANDLETS_API Result<int32>
+WriteWarnings(CommandletOutput& output, Allocator& allocator, StringView command,
+              const Array<EditorWarning>& warnings) noexcept;
+
+// 실패를 쓰고 1을 돌려준다: 대입 진단이 있으면 그 줄들, 없으면 에셋 진단 한 줄(`<명령>: <코드>:
+// <target>: <설명>`)이다. error가 OutOfMemory면 쓰지 않고 그 오류로 실패한다.
+ROCKS_ASSETCOMMANDLETS_API Result<int32>
+WriteFailure(CommandletOutput& output, Allocator& allocator, StringView command, StringView target,
+             const reflection_text::TextDiagnostics& diagnostics, const AssetDiagnostic& failure,
+             ErrorCode error) noexcept;
+
+// 쓰기 명령이 끝날 때 색인 캐시를 쓴다(Docs/Design/AssetSystem 7.1절 16). 실패는 경고
+// CacheNotWritten 한 줄과 0이다(캐시는 정확성에 필요 없다 — 할당 실패만 실행 오류).
+ROCKS_ASSETCOMMANDLETS_API Result<int32> FlushCache(CommandletOutput& output, Allocator& allocator,
+                                                    StringView command,
+                                                    EditSession& session) noexcept;
+
 // 프로젝트를 열고(write면 바로 잠그고 — 색인은 잠금 아래에서 만든다) 타입을 등록하고 서비스를
 // 만든다. engineDirectory는 OpenProject와 같다. 실패하면 `<명령>: <코드>: <대상>: <설명>` 줄을 쓰고
 // failure에 종료 코드를 둔다.

@@ -315,8 +315,15 @@ struct BenchFunctionCompile {
           compiled(function.Finish(false, determinism), system, function.Emitters()) {
     }
 
+    // 성공했고 메시지가 없는가. 아니면 메시지를 stderr에 찍는다(오류를 기대하는 시험은 이 함수를
+    // 부르지 않으므로 로그가 깨끗하다).
     bool Clean() const noexcept {
-        return compiled.succeeded && compiled.messages.IsEmpty();
+        const bool clean = compiled.succeeded && compiled.messages.IsEmpty();
+        if (!clean) {
+            compiled.PrintMessages();
+        }
+
+        return clean;
     }
 
     plume_compiler_test::SystemDoc system;
