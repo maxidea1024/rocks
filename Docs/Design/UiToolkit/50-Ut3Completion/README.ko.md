@@ -1,0 +1,63 @@
+## 50. UT3 판정과 예산 측정(UB)
+
+- 상태: 개정 14(2026-12-16) — UB3d 최종 측정 끝, UT3 완료.
+  - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
+  - 개정 2(26c3fffaf 리뷰 반영):
+    - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
+    - CPU 측정 경계: 게임 lane과 렌더 lane을 따로 판정한다. slot 대기는 뺀다. vsync는 끈다.
+    - 판정 표 근거를 고쳤다. UV9 명령 부분을 "부분"으로 내리고 시험 보강을 UB1에 넣었다.
+    - Element 층 부분집합이라고 적었다. 실행 조건을 강제한다.
+    - VirtualList는 결정적 횟수를 주 판정으로 삼는다.
+  - 개정 3(UB1 구현, e0106e951 리뷰 반영):
+    - GPU 판정 값은 pass 구간 합(바쁜 시간)이다. 프레임 시작~끝 간격은 pass 사이 빈틈이 들어가 참고로만 쓴다.
+    - 렌더 lane UI CPU에서 장치 제출·present를 뺀다. 뺀 값(실행 잔여)은 따로 보고한다(UE `PresentWindow_RenderThread`처럼).
+    - timestamp 칸 수(4)와 pass 수를 UB2가 장면마다 확인한다.
+    - 보이는 Element 정의를 "자기 그리기를 낸 Element"로 고치고, 세는 hook(`PaintList::PaintingElements`)과 따로 기록하는 셈을 적었다.
+    - `VirtualList`에 잰 높이 목록을 더했다. 구현에서 찾은 O(N) 경로를 UB3 후보로 적었다.
+    - 구현 결정: 잠금 확인은 PlatformWindow, vsync는 창 표면 기본값, 드라이버 버전은 기록에 손으로 적는다, UE 기준값은 Insights 내보내기로 잰다.
+  - 개정 4(UB2 설계 보강 — 구현 앞):
+    - trace 집계(렌더 lane CPU·GPU 프레임)를 Developer 모듈 `UiBudgetAnalysis`로 옮긴다. 입력이 TraceModel 배열이라 EngineTests가 배열을 지어 시험한다.
+    - 측정 프레임은 lane 프레임 번호 범위로 맞춘다(`LaneUiRenderer::LastFrameNumber`). GPU 완료는 `WaitFramesIdle`로 기다린다. 측정 실행의 장부는 debug marker를 끈다.
+  - 개정 5(39ab9dfea 리뷰 반영 — UB2와 함께):
+    - 실행 잔여를 장치 제출·획득 구간(RenderGraph `GraphSubmit`·`GraphAcquire`)의 합으로 바꾼다. 그래프 compile·업로드·자원 준비·정리는 렌더 lane UI CPU에 든다. `UiLaneBuild` 합을 따로 낸다(UE `Slate::DrawWindow_RenderThread` 대응).
+    - `Game`의 모델 갱신 시간(`ModelUpdate`)을 게임 lane UI CPU에 넣는다.
+    - 보이는 Element 정의에 빠지는 경우(지역 cache 아래·overlay 단계)를 적고, 이름을 "그리기를 낸 Element 수"로 맞춘다. hook 시험을 더한다.
+    - `VirtualList`는 경우마다 스크롤이 실제로 줄을 다시 썼는지 본다. 행 글은 고정 폭이다.
+    - timestamp 칸: K는 장치 기록 수다. 해결안(lane slot 1)을 지운다.
+    - GPU 완료 순서: `WaitFramesIdle` 뒤 marker를 한 번 더 기다린다(통지는 lane이 inbox를 처리할 때 나온다).
+    - 잠금 확인을 경우마다 한다. `drawnWindows`는 다시 그린 창만 센다.
+  - 개정 6(69530cf28 리뷰 반영):
+    - 게임 lane UI CPU는 프레임마다 단계 합과 갱신 시간을 먼저 더한 뒤 백분위를 낸다(백분위 계산이 배열을 정렬하므로 짝이 깨지지 않게).
+    - 측정 장부는 clock calibration을 세션 첫 프레임에서 한 번만 한다(측정 중 GPU idle 대기가 렌더 lane UI에 들지 않게).
+    - 측정 시작 전에도 GPU 완료를 기다려 통지를 넘긴 뒤 장부 기준값을 읽는다(데움 프레임의 무효가 측정 경우에 붙지 않게). 측정은 GPU가 빈 상태에서 시작한다.
+    - 병렬 기록 때의 UI 값, 통지 소비의 게임 스레드 일을 적었다. 시험: 한 lane 프레임 대상 둘, Thread lane의 완료 대기 순서.
+  - UB1 코드·시험이 들어갔다. 측정은 50.5절.
+  - 개정 7(첫 실측, 2026-12-16): 첫 실측에서 찾은 문제를 고치고 세 장면 측정을 50.5절에 적었다.
+    - 표본 칸: 실행기가 `FrameSamples`를 데움 전에 창 집합에 달고 칸은 데움 뒤에 잡아, 데움 프레임마다 CapacityExceeded Error가 났다. 장면 시작 때 칸을 잡고 측정 직전에 `FrameSamples::Clear`(행만 버림 — 할당 없음)로 데움 행을 비운다.
+    - 창 테두리: 직접 그린 테두리(`WindowFrame::Custom`)로 바꿨다(50.2절 "실행 조건" 창). 모니터 구성이 1920×1200 두 대와 세로 한 대로 바뀌어, OS 테두리 창은 client가 1904×1080이 되었다.
+    - `ProgressBar` 원하는 크기: Frame 기본(여백+내용)이라 내용 없는 막대가 세로 쌓기에서 높이 0을 받아 그리지 않았다. 그래서 `Game`의 그리기 Element가 500이 아니라 400이었다. UE `SProgressBar::ComputeDesiredSize`(`SProgressBar.cpp` 518–521행)처럼 스타일 marquee 이미지 크기(`ProgressBarStyle::marqueeImageSize`, 기본 20×12 — `StarshipCoreStyle.cpp` 566행)를 바닥으로 둔다. `desiredSize`로 정한 축은 바닥 없이 그 값이다(Sandbox 4 px·Strata 8·3 px 막대 — fb0618532 리뷰 H1). 시험 `UiFramework_ProgressBarDesiredSizeIsAtLeastMarqueeImage`.
+    - `Editor`·`MeasuredList`가 목표를 넘었다. UB3에서 원인을 고친다(50.5절).
+    - UE 5.8 기준값을 쟀다(50.5절). 실행 인자에 trace 채널 `region`을 더했다(영역 표시가 이 채널이다). 배경 절전은 끄지 않았다. 그래서 프레임 전체 시간은 쓰지 않고 Slate 구간만 프레임마다 합한다(50.2절 "UE 기준값").
+    - 첫 실측 동안 다른 세션의 빌드가 CPU를 거의 다 써서 시간 값은 잠정이다. 판정 측정은 모든 세션의 빌드를 멈추고 한다(50.2절 "기계 부하").
+  - 개정 8(UB3 설계 — 구현 앞): 50.6절. Output Log 새 줄 증분(sink `ReadSince`, 목록 `RefreshItems`), 잰 높이 목록 위치 누적 트리, 실행기 CPU 부하 확인, 최종 측정 절차. 50.3절 UB3 행을 UB3a–UB3d로 나눴다.
+  - 개정 9(3c138d783 리뷰 반영 + UB3a 구현): `RefreshItems`가 번호로 쥔 상태를 키로 이어 가고 누름 기록·맨 위 항목 자리를 지킨다, 가상 함수·`TreeView` 재정의·배치 중 미룸, `ReadSince` 결과·빈 sink 정의, 줄 상한 경고는 새 항목만, UB3b 할당 수 출처·시험 격자, UB3c 바쁜 시간 식·구간 최대·시간 헤더, UE 근거 나눔.
+  - 개정 10(f15471100 리뷰 반영 + UB3b 구현): `ReadSince` 덧붙이기는 두 배 성장(정확한 크기 재할당이 tick마다 전체를 옮겼다), 배치 전 입력도 붙은 행의 키로 번호를 낸다, `SelectRange` 범위 검사, 맨 위 항목 찾기 범위, `Editor` 장면 덧붙이기 판정, UB3b 위치 누적 트리·잰 높이 표 성장 수(`heightCacheGrowths`)를 뺀 할당 비교(결정).
+  - 개정 11(924e5a053 리뷰 반영 + UB3c 구현): 잰 높이 배치의 높이는 키로 찾는다, 잰 높이 표 상한 없음·할당 근거 정정, UB3c 결과 enum·250 ms 구간·데움 프레임 사전 확인·Busy 거절, 시험(잰 높이 `RefreshItems`, 배치 중 원본 축소, `TreeView` `RefreshItems`, 끝 경계).
+  - 개정 12(9070974a9·796ec309f 리뷰 반영): 부하 표본 규칙을 UiBudgetAnalysis 누적기 `BudgetCpuLoadWatch`로 옮겨 주입 값으로 시험, 데움은 장면 120프레임 뒤 1초가 될 때까지 장면 갱신 없는 빈 프레임(부하를 읽을 때만 — 측정 첫 프레임의 장면 상태는 시간과 무관), 결과에 구간 수·창 길이·빈 데움 프레임 수·최소 데움 길이, 프로세서 그룹이 여럿이면 Unsupported, UE 쪽 부하 창.
+  - 개정 13: 측정 창 화면 정정 — 예산 host `Frame`이 기본 brush(흰 사각형)로 창 전체를 칠해 UB1부터 밝은 글자·아이콘이 보이지 않았다. host는 칠하지 않는다(`StyleBrush::None()`). `Game` 칸의 아이콘은 단추 안에 두고 단추를 칸 왼쪽에 제 크기로 둔다(그리는 Element 수는 그대로 500). 앞선 측정 수치는 다시 잰다.
+  - 개정 14(UB3d 최종 측정): 모든 세션을 멈춘 구간에서 Rocks 세 장면과 UE 기준값을 다시 쟀다(50.5절). 모든 장면이 목표 안이다. `Editor` 목표를 확정하고 할당 수는 기록만 한다(결정). UE 쪽 부하 확인의 구간 최대는 프로세스별 합으로 본다(50.6절 UB3c — 어느 프로세스에도 속하지 않는 커널 시간). 50.1절 예산 측정 행을 "통과"로 고치고 9장 UT3를 완료로 적었다.
+- 근거:
+  - 9장 UT3 행, 8장 UV9.
+  - [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절: 500개 visible widget·초당 100번 model update에서 UI CPU p95 ≤1 ms·GPU p95 ≤0.75 ms. virtual list 비용은 전체 item 수가 아니라 visible 수에 비례한다.
+  - 19.5절 `--frame-stats`(`FrameStats` 단계).
+  - UE 기준은 5.8이다(`C:\github\UnrealEngine`, 읽기만).
+- 9장 UT3 행의 옛 표기 "UR3"은 10장 위험 표의 UR3(이중 작성 비용)이 아니다. 위 21.5절 예산을 가리켰다. 9장 행을 "21.5절 — 50장 UB"로 고쳤다.
+
+## 절 목차
+
+- [50.1 판정(2026-12-16)](50.01-Verdict.ko.md)
+- [50.2 예산 측정(UB)](50.02-BudgetMeasurement.ko.md)
+- [50.3 단계](50.03-Stages.ko.md)
+- [50.4 UT3 밖으로 남기는 것](50.04-OutOfScope.ko.md)
+- [50.5 측정 기록](50.05-MeasurementRecord.ko.md)
+- [50.6 UB3 설계(개정 8)](50.06-Ub3Design.ko.md)

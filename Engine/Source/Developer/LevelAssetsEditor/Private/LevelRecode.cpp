@@ -12,6 +12,8 @@
 #include <World/LevelStrip.h>
 #include <World/World.h>
 
+#include "LevelScriptBind.h"
+
 namespace rocks::level_detail {
 
 namespace {
@@ -138,7 +140,8 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    LevelRecodeReport& report,
                                    const LevelRecodePlacements* placements,
                                    const LevelRecodeNodeCheck* nodeCheck,
-                                   const LevelRecodeComponentData* componentData) noexcept {
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelScriptRegistryBinder* binder) noexcept {
     report = LevelRecodeReport{};
     RegistryOptions options;
     options.names = registry.Names();
@@ -149,7 +152,14 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
     // 임시 Registry의 객체 접근은 그 Registry 문맥으로 한다 — 바깥 scope가 남으면 WrongContext다.
     ObjectAccessScope scope(access);
     ErrorCode error = ErrorCode::None;
-    {
+    // Sparks 클래스 객체를 만들 수 있게 runtime을 묶는다(03-SaveLoad.ko.md 3.7절 LP8a).
+    bool bound = false;
+    if (auto bindResult = BindLevelScriptRegistry(binder, temporary, asset, use, bound);
+        !bindResult) {
+        error = bindResult.Error();
+    }
+
+    if (error == ErrorCode::None) {
         WorldBodyLoadOptions load;
         load.configuration = ClassDefaultsConfiguration::Editor;
         load.diagnostic = &report.code;
@@ -266,9 +276,12 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
         }
     }
 
-    if (auto closed = temporary.Shutdown(access); !closed && error == ErrorCode::None) {
+    auto closed = temporary.Shutdown(access);
+    if (!closed && error == ErrorCode::None) {
         error = closed.Error();
     }
+
+    ReleaseLevelScriptRegistry(binder, temporary, bound, closed.IsOk(), asset, use);
 
     return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
 }

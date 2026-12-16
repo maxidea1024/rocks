@@ -13,6 +13,10 @@ struct FrontMapEntry {
     Name name;
     // values_ 자리.
     uint32 value = 0;
+    // 떨어진 값 기록(PUD62)만 쓴다: 숨은 기본값 핀 읽기(Binding·FailIfPreviouslyNotSet 모드 읽기와
+    // 그 안의 bound 읽기)가 남긴 기록이다. FailIfPreviouslyNotSet의 "앞서 씀"으로 세지 않는다
+    // (UE RecordParamMapDefinedAttributeToNamespaceVar의 bDefaultExplicit — 06.12.16 PU4f2c1).
+    bool hidden = false;
 };
 
 } // namespace rocks::plume_compiler_detail

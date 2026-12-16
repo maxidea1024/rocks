@@ -115,10 +115,11 @@ bool EnginePackageGraphText(Allocator& allocator, NamePool& names, ObjectRegistr
 
 // 비교하는 칸 수다(스키마 필드 수 — 칸이 늘면 시험이 실패해 비교를 더하게 한다).
 constexpr usize EnginePackageScriptFields = 5;
-constexpr usize EnginePackageVersionFields = 17;
+constexpr usize EnginePackageVersionFields = 18;
 constexpr usize EnginePackageAssetVersionFields = 4;
 constexpr usize EnginePackageDependencyFields = 6;
 constexpr usize EnginePackageRenameFields = 2;
+constexpr usize EnginePackageVariableFields = 4;
 
 // 두 pool의 Name이 같은 글자인가(패키지 Registry와 가져오기 틀은 이름 pool이 다르다).
 bool EnginePackageNameSame(NamePool& leftNames, Name left, NamePool& rightNames,
@@ -164,6 +165,8 @@ void EnginePackageFieldsCovered(TypeRegistry& types) noexcept {
           EnginePackageDependencyFields);
     CHECK(EnginePackageFieldCount<PlumeInputRename>(types, TypeKind::Struct) ==
           EnginePackageRenameFields);
+    CHECK(EnginePackageFieldCount<PlumeScriptVariable>(types, TypeKind::Struct) ==
+          EnginePackageVariableFields);
 }
 
 // 패키지 Summary의 타입 판이 모두 지금 등록 판과 같고 커스텀 버전이 없다(엔진 Plume 패키지는
@@ -242,6 +245,16 @@ void EnginePackageVersionSame(const PlumeScriptVersion& stored, NamePool& stored
     }
 
     CHECK(stored.numericOutputTypeSelection == fresh.numericOutputTypeSelection);
+    REQUIRE(stored.variables.Size() == fresh.variables.Size());
+    for (usize index = 0; index < stored.variables.Size(); ++index) {
+        const PlumeScriptVariable& left = stored.variables[index];
+        const PlumeScriptVariable& right = fresh.variables[index];
+        CHECK(EnginePackageNameSame(storedNames, left.name, freshNames, right.name));
+        CHECK(EnginePackageNameSame(storedNames, left.type, freshNames, right.type));
+        CHECK(left.defaultMode == right.defaultMode);
+        CHECK(EnginePackageNameSame(storedNames, left.defaultBinding, freshNames,
+                                    right.defaultBinding));
+    }
 }
 
 // 커밋한 패키지 하나를 열어 표의 줄 entry·새로 가져온 버전 fresh와 대조한다.

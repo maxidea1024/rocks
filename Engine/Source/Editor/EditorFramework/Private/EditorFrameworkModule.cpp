@@ -57,6 +57,10 @@
 #include <EditorBackend/Documents/EditorStartupSettings.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
+#include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
+#include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
+#include <EditorFramework/SourceCode/SourceCodeAccess.h>
+#include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -497,6 +501,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         levels.SetAssetBrowsing(nullptr);
     };
+    // 원천 열기 서비스다(ScriptRuntime 32.122절 d1-D2 — 패널 재료라 등록부보다 먼저 만들어 나중에
+    // 부순다). VS Code 첫 인자는 연 프로젝트 폴더다.
+    source_code::PlatformSourceCodeLauncher sourceLauncher(allocator);
+    SourceCodeAccess sourceCode(allocator, sourceLauncher, args.settings, notifications);
+    if (auto set = sourceCode.SetProjectDirectory(projectDirectory); !set) {
+        Log::Warning(LogEditorFramework,
+                     "The project folder could not be kept for opening source files ({Error}); "
+                     "Visual Studio Code opens files without it",
+                     ErrorCodeName(set.Error()));
+    }
+
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
@@ -512,7 +527,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assetBrowsing = &assetBrowsing,
                                        .saving = &folderSaving,
                                        .settings = args.settings,
-                                       .modules = args.modules});
+                                       .modules = args.modules,
+                                       .sourceCode = &sourceCode});
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
     // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
@@ -1411,6 +1427,11 @@ Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& cont
     }
 
     if (auto registered = context.RegisterSettings<EditorStartupSettings>(); !registered) {
+        return registered;
+    }
+
+    // 원천 열기 편집기(ScriptRuntime 32.122절 d1-D1)다.
+    if (auto registered = context.RegisterSettings<SourceCodeAccessSettings>(); !registered) {
         return registered;
     }
 

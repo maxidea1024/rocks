@@ -352,6 +352,7 @@ private:
         }
 
         ContentHash hash;
+        Span<const PlumeCompileVariable> variables;
         if (request_.scripts != nullptr) {
             auto resolved =
                 request_.scripts->ResolveScript(AssetId{script.Value()}, version.Value());
@@ -359,13 +360,14 @@ private:
                 return Result<void>::Failure(ErrorCode::OutOfMemory);
             }
 
-            if (resolved && resolved.Value() != nullptr) {
-                auto called = DocumentHash(*resolved.Value());
+            if (resolved && resolved.Value().document != nullptr) {
+                auto called = DocumentHash(*resolved.Value().document);
                 if (!called) {
                     return Result<void>::Failure(called.Error());
                 }
 
                 hash = called.Value();
+                variables = resolved.Value().variables;
             }
         }
 
@@ -375,11 +377,49 @@ private:
         }
 
         CompileKeyWriter writer(*record);
-        if (!writer.Id(script.Value()) || !writer.Id(version.Value()) || !writer.Hash(hash)) {
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        if (!writer.Id(script.Value()) || !writer.Id(version.Value()) || !writer.Hash(hash) ||
+            !WriteVariables(writer, variables)) {
+            // 쓰기 실패는 할당 실패, 이름·타입 글을 얻지 못하면 NameText·TypeText가 정한 오류다.
+            return Result<void>::Failure(failure_);
         }
 
         return Result<void>::Success();
+    }
+
+    // 부른 스크립트의 변수 기본값 모드다(차례 그대로 — 이름·타입·모드, Binding이면 binding 이름,
+    // 06.12.16 PU4f2c1). 다른 모드의 binding은 컴파일이 보지 않으므로 넣지 않는다.
+    bool WriteVariables(CompileKeyWriter& writer,
+                        Span<const PlumeCompileVariable> variables) noexcept {
+        if (!writer.U32(static_cast<uint32>(variables.Size()))) {
+            return false;
+        }
+
+        for (const PlumeCompileVariable& variable : variables) {
+            NameLease nameLease;
+            StringView name;
+            StringView type;
+            if (!NameText(variable.name, nameLease, name) || !TypeText(variable.type, type) ||
+                !writer.Text(name) || !writer.Text(type) ||
+                !writer.U32(static_cast<uint32>(variable.mode)) || !AddType(variable.type)) {
+                return false;
+            }
+
+            const bool bound =
+                variable.mode == PlumeDefaultMode::Binding && !variable.binding.IsNone();
+            if (!writer.Bool(bound)) {
+                return false;
+            }
+
+            if (bound) {
+                NameLease bindingLease;
+                StringView binding;
+                if (!NameText(variable.binding, bindingLease, binding) || !writer.Text(binding)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     bool AddType(PlumeTypeId type) noexcept {
