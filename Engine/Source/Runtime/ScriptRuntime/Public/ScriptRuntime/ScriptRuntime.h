@@ -357,6 +357,27 @@ public:
         return revisedTypes_.View();
     }
 
+    // NotifyFrameEnd의 교체 대기 재시도(R2)가 TypeSchema revision을 바꾼 객체의 Sparks 클래스다
+    // (Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.113절 rm-D2 — 중복 없이 바꾼 순서). reload 확정
+    // 뒤 프레임 끝에 바뀐 객체의 거래 기록도 새 revision에 다시 묶도록 ScriptSession::
+    // DrainEditChanges가 가져가며 비운다(ClearRetriedTypes). reload는 비우지 않는다(클래스마다
+    // 하나라 drain하지 않는 Tryout·Game에서도 쌓이지 않는다). span은 다음 재시도·Clear까지
+    // 유효하다.
+    Span<const TypeId> RetriedTypes() const noexcept {
+        return retriedTypes_.View();
+    }
+
+    // 재시도 클래스를 모으다 할당이 실패했는지다(Error 로그 — 받는 쪽은 빠진 것이 있다고 본다).
+    bool RetriedTypesIncomplete() const noexcept {
+        return retriedTypesIncomplete_;
+    }
+
+    // 재시도 클래스 목록과 실패 표시를 비운다(DrainEditChanges가 가져간 뒤).
+    void ClearRetriedTypes() noexcept {
+        retriedTypes_.Clear();
+        retriedTypesIncomplete_ = false;
+    }
+
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
     // 타입으로 등록한다(10절 — TypeSchema·함수표 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처,
@@ -784,6 +805,8 @@ private:
     void ReleaseRetiredClasses() noexcept;
     // 교체 대기 객체의 revision 교체를 다시 한다(32.7절 b-D5 5 — NotifyFrameEnd).
     void RetryReplacements() noexcept;
+    // 재시도가 revision을 바꾼 객체의 클래스를 retriedTypes_에 (없으면) 더한다(rm-D2).
+    void NoteRetriedType(TypeId type) noexcept;
     // 값 타입 준비(32.15절 b4b-D3 — ScriptReloadValues.cpp): 바뀐·새·없어진 Sparks enum·struct
     // 선언과 그것을 쓰는 struct를 정하고, 바뀐·새 선언을 revision 모드로 등록한다(실패면 한 것을
     // 되돌린다). 바뀐 것이 없으면 아무것도 하지 않는다.
@@ -1006,6 +1029,9 @@ private:
     bool regenerationIncomplete_ = false;
     // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
     Array<TypeId> revisedTypes_;
+    // 프레임 끝 재시도가 revision을 바꾼 클래스다(rm-D2 — RetriedTypes).
+    Array<TypeId> retriedTypes_;
+    bool retriedTypesIncomplete_ = false;
     // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(30장 32.44절 c4c-D1 — End 동안만
     // 걸린다).
     Span<const detail::ScriptClassRecord* const> ending_;

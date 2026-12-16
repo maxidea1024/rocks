@@ -19,22 +19,42 @@
 //
 // 출력: 진단은 표준 오류에 `<경로>:<행>:<열>: error|warning: <메시지>`(경로는 저장소·프로젝트 폴더
 // 기준 상대), 표준 출력에 바꾼 파일(`wrote`·`removed`, check면 `would write`·`would remove`),
-// 언어별 바뀐 항목 수, 끝줄 요약이다.
+// 언어별 바뀐 항목 수, 끝줄 요약(`text-sync: N modules, N texts[, N metadata texts], N written,
+// N removed` — 메타데이터 수는 TextSyncCommandContext가 있을 때)이다.
 //
 // 사용 예(호스트):
 //   registry.Register({"text-sync", "Synchronize the translation files with the Loc calls.",
 //                      &RunTextSyncCommand, nullptr});
 namespace rocks {
 
-// 종료 코드다. Failed는 문구·번역 파일 오류, check의 바뀜, IO·할당 실패(`text-sync: failed (<오류
+// 종료 코드다. Failed는 문구·번역 파일 오류, 귀속 파일 오류·모으지 못한 메타데이터 항목
+// (TextSyncCommandContext가 있을 때), check의 바뀜, IO·할당 실패(`text-sync: failed (<오류
 // 이름>)` — IO 실패면 ` at <경로>`)다. Usage는 모르는 인자·같은 인자 두 번·빈 값·틀린 날짜·`Engine`
 // 폴더가 없는 저장소 폴더·없는 프로젝트 폴더·엔진 폴더를 찾지 못함이다.
 inline constexpr int32 TextSyncCommandSuccess = 0;
 inline constexpr int32 TextSyncCommandFailed = 1;
 inline constexpr int32 TextSyncCommandUsage = 2;
 
-// 명령 본체다. context는 쓰지 않는다(nullptr). 파일은 물리 파일 시스템에서 읽고 쓴다. Result 실패는
-// 출력 실패(그 오류)와 output.write가 없음(InvalidArgument)뿐이다.
+class TypeRegistry;
+
+// 메타데이터 범위도 맞추는 호스트가 명령에 주는 context다(7.3절 "LZ5a2d2a 구현 규칙"). types는
+// 호스트가 모든 리플렉션 모듈(엔진·엔진 플러그인, `--project`면 프로젝트·프로젝트 플러그인)을
+// 시작하고 타입 등록기를 붙인 등록부다. 빌림이고 명령 동안 살아 있으며 다른 스레드가 바꾸지 않는다.
+//
+// 사용 예(호스트):
+//   TextSyncCommandContext metadata{&registrations.Types()};
+//   auto ran = RunTextSyncCommand(&metadata, args, output);
+struct TextSyncCommandContext {
+    TypeRegistry* types = nullptr;
+};
+
+// 명령 본체다. context가 nullptr이면 메타데이터 범위(`Meta` 폴더)를 손대지 않는다(RocksCommandlet —
+// 에디터·프로젝트 모듈을 싣지 못한다). TextSyncCommandContext*이면 걷는 모듈의
+// `<모듈>.rocksids.json` type 항목으로 그 등록부에서 메타데이터 문구를 모아(GatherMetadataTexts)
+// 메타데이터 범위도 맞춘다(TextSyncMetadata::Sync). 귀속 파일 오류·모으지 못한 항목은 진단 뒤 종료
+// 코드 Failed(아무 파일도 쓰지 않는다)이고, 끝줄에 메타데이터 문구 수가 붙는다. 파일은 물리 파일
+// 시스템에서 읽고 쓴다. Result 실패는 출력 실패(그 오류)와 output.write가 없음·context의 types가
+// null(InvalidArgument) 뿐이다.
 ROCKS_LOCALIZATIONTOOLS_API Result<int32>
 RunTextSyncCommand(void* context, Span<const StringView> args, CommandletOutput& output) noexcept;
 

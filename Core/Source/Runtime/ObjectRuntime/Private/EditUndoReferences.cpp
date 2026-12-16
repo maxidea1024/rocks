@@ -1,4 +1,5 @@
 #include "EditUndoReferences.h"
+#include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 
@@ -290,6 +291,62 @@ Result<void> CaptureUndoReferences(ObjectRegistry& registry, const ObjectAccessC
     UndoReferenceAccess::Lease(out) = Move(lease.Value());
     UndoReferenceAccess::Field(out) = field;
     UndoReferenceAccess::Shape(out) = shape;
+    return Result<void>::Success();
+}
+
+Result<void> RebindUndoReferences(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                  ObjectHandle object, UndoReferenceValue& record) noexcept {
+    if (record.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto lease = registry.AcquireType(access, object);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const usize position = lease.Value().FieldIndex(record.FieldId());
+    if (position == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    TypeLease& held = UndoReferenceAccess::Lease(record);
+    if (&held.Schema() == &lease.Value().Schema()) {
+        return Result<void>::Success();
+    }
+
+    // 기록한 필드와 지금 필드가 같은 모양·형식이어야 한다(단일 참조의 기대 타입, 컨테이너 원소·키
+    // 형식 — 적용 때 경로가 대조하는 것을 미리 본다).
+    const usize recorded = held.FieldIndex(record.FieldId());
+    if (recorded == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const FieldSchema& current = lease.Value().Schema().fields[position];
+    if (ShapeOf(current) != record.Shape() ||
+        !detail::SameFieldShape(held.Schema().fields[recorded], current)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (record.Shape() == UndoReferenceShape::Array || record.Shape() == UndoReferenceShape::Map) {
+        // 사본 연산 표(Map은 컨테이너 allocator도)가 지금 컨테이너 형의 것과 같아야 적용
+        // (UndoReferencePlan::Prepare)이 사본을 맞바꿀 수 있다.
+        UndoReferenceValue probe(record.GetAllocator());
+        if (auto captured =
+                CaptureUndoReferences(registry, access, object, record.FieldId(), probe);
+            !captured) {
+            return captured;
+        }
+
+        if (UndoReferenceAccess::Ops(probe) != UndoReferenceAccess::Ops(record) ||
+            (record.Shape() == UndoReferenceShape::Map &&
+             UndoReferenceAccess::ContainerAllocator(probe) !=
+                 UndoReferenceAccess::ContainerAllocator(record))) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+    }
+
+    held = Move(lease.Value());
     return Result<void>::Success();
 }
 

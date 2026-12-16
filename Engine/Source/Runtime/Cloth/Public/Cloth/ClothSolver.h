@@ -53,7 +53,9 @@ public:
     //
     // collision은 천 충돌 원천이다(null이면 충돌 형상 없음 — 11.2.3절). 이 호출 안에서 형상 목록을
     // 만들어 복사하므로 호출이 끝나면 버려도 된다. 형상 배율은 frame componentToWorld scale의 X다
-    // (축이 다르면 LogCloth Warning).
+    // (축이 다르면 LogCloth Warning). frame.externalCollisions는 읽지 않는다(첫 Step이 넣는다).
+    // 이미 있는 천은 다음 Update 자리에서 외부 충돌 시작 pose를 둔다(UE AddCloth가 외부 범위를
+    // 지운다 — 11.7.3절).
     //
     // 오류: 천 LOD가 없거나, frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호이거나,
     // componentToWorld·solverOrigin·solverScale이 잘못됐거나(IsValid 아님·비유한, 배율 ≤ 1e-8f),
@@ -79,7 +81,13 @@ public:
     // 길지 않거나, componentToWorld나 boneTransforms 안의 기준 본이 IsValid가 아니거나, delta >
     // 0인데 solverOrigin·solverScale이 잘못됐거나 천이 있는 solver와 배율이 다르거나(배율은 solver
     // 수명 동안 상수), teleportMode가 범위 밖이거나 velocityScale·maxRelativeVelocity가 음수·
-    // 비유한이면 InvalidArgument. 오류면 아무것도 바꾸지 않는다.
+    // 비유한이거나, externalCollisions가 잘못됐으면(연결 번호 범위 밖·같은 구, 비유한 값, 단위가
+    // 아닌 상자 회전 — 11.7.1절) InvalidArgument. 외부 형상 목록을 만들 때의 할당 실패는
+    // OutOfMemory다. 오류면 아무것도 바꾸지 않는다.
+    //
+    // 외부 충돌(frame.externalCollisions)은 Update 자리마다 다시 넣는다. 형상 수가 바뀌었거나 앞
+    // Step 뒤에 AddCloth가 있었으면 그 천의 외부 충돌 시작 pose를 둔다(UE와 같다 — 수가 같고
+    // 형상만 다르면 두지 않는다).
     Result<void> Step(const ClothSolverFrame& frame) noexcept;
 
     // 천 하나의 출력 공간 결과를 out에 쓴다(9.8.4절 — UE AppendSimulationData). 위치는 시뮬레이션

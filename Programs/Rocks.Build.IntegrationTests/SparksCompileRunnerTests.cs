@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Rocks.Build;
 using Rocks.Build.Cli;
 
@@ -6,6 +7,7 @@ namespace Rocks.Build.IntegrationTests;
 // Sparks compile action 시험이다(Docs/Design/ScriptRuntime/33-EI6d.ko.md 32.86절 EI6d2). 패키지 뿌리 찾기(빼는 곳·출력·SDK 아래 제외, 뿌리 아래로
 // 내려가지 않음, 정렬, 프로젝트 뿌리 패키지·링크 오류), 도구 인자, 도구·SDK schema·게임 schema 없음 오류, 패키지가 없을 때 도구 없이 성공, sparks
 // 명령이 native 빌드 없이 게임 schema 검사에 닿는 것을 본다. SparksCli 경로를 주면 실제 도구로 발급·Release 거부·빈 프로그램도 본다.
+// JSON 모드·은퇴(36-EI6f4.ko.md 32.114·32.116절)는 인자·result 읽기·옵션 검사와, 실제 도구로 모든 줄이 JSON인지·은퇴 성공·거부를 본다.
 internal static class SparksCompileRunnerTests
 {
     // 발급 대기 ID가 있는 패키지(full profile — Door의 @save 필드와 클래스)와 그 엔진 schema다.
@@ -18,6 +20,9 @@ internal static class SparksCompileRunnerTests
         """;
     private const string PackageManifest = "{ name: \"Game\", sparks: 1, profile: \"full\" }\n";
     private const string DoorSource = "class Door : ScriptableComponent {\n    @save var Open = false;\n}\n";
+    // Open을 지운 Door다(manifest의 Open 항목이 S1005가 된다).
+    private const string DoorWithoutOpen = "class Door : ScriptableComponent {\n}\n";
+    private const string OpenEntry = "field:Game/Door.Door.Open";
     private const string ProjectDescriptor = "{\n  \"fileVersion\": 1,\n  \"engineVersion\": \"0.1\"\n}\n";
     private const string DictionaryNotice = "Sparks: no literal dictionary; Tag, Action, CVar and Asset literals are checked when the module links";
 
@@ -125,6 +130,59 @@ internal static class SparksCompileRunnerTests
             "Sparks: wrote 1 of 2 modules, program changed, 12 ms (package discovery 3 ms)", "step line");
         Throws<InvalidOperationException>(() => SparksCompileRunner.StepLine("0 errors in 2 modules\nwrote 1 of 2 modules\n", 0, 0),
             "The Sparks compiler did not report the written modules and the program.");
+
+        // JSON 모드 인자와 result 읽기다(32.114절 b-D3·b-D4, 32.116절 M2 — ids는 늘 --json).
+        Require(SparksCompileRunner.Arguments(output, schemas, true, roots, json: true).SequenceEqual(["build", "--json", .. expected[1..]]),
+            "JSON build arguments");
+        string[] entries = [OpenEntry, "type:Game/Door.Door"];
+        Require(SparksCompileRunner.RetireArguments(schemas, entries, roots).SequenceEqual(
+            ["ids", "--json", "--retire", entries[0], "--retire", entries[1], "--schema", schemas[0], "--schema", schemas[1], roots[0]]),
+            "retire arguments are " + string.Join(" ", SparksCompileRunner.RetireArguments(schemas, entries, roots)));
+        const string Progress = "{\"kind\":\"progress\",\"stage\":\"write\",\"done\":1,\"total\":1}";
+        const string BuildResult = "{\"kind\":\"result\",\"command\":\"build\",\"diagnostics\":0,\"modules\":2,\"written\":1,\"program\":\"unchanged\",\"removed\":0}";
+        Require(SparksCompileRunner.StepLineFromResult([Progress, BuildResult], 12, 3) ==
+            "Sparks: wrote 1 of 2 modules, program unchanged, 12 ms (package discovery 3 ms)", "JSON step line");
+        Throws<InvalidOperationException>(() => SparksCompileRunner.StepLineFromResult([Progress], 0, 0),
+            "The Sparks compiler did not write the build result line.");
+        Throws<InvalidOperationException>(() => SparksCompileRunner.StepLineFromResult(
+            ["{\"kind\":\"result\",\"command\":\"build\",\"diagnostics\":0,\"modules\":2,\"written\":1}"], 0, 0),
+            "The Sparks compiler did not report the written modules and the program.");
+        const string IdsResult = "{\"kind\":\"result\",\"command\":\"ids\",\"diagnostics\":1,\"modules\":2,\"issued\":0,\"renamed\":0,\"retired\":2}";
+        Require(SparksCompileRunner.RetiredCountOrNull([Progress, IdsResult]) == 2, "retired count");
+        Require(SparksCompileRunner.RetiredCountOrNull([Progress]) is null, "no ids result line is no count");
+        Require(SparksCompileRunner.RetiredCountOrNull([BuildResult]) is null, "a build result is not an ids result");
+        Require(SparksCompileRunner.RetireSucceeded([IdsResult], 2) && !SparksCompileRunner.RetireSucceeded([IdsResult], 3) &&
+            !SparksCompileRunner.RetireSucceeded([Progress], 0), "retiring succeeds only when every requested entry is retired");
+        Require(SparksRunOutput.LogLine("error", "a \"b\" 한글\n") == "{\"kind\":\"log\",\"level\":\"error\",\"message\":\"a \\\"b\\\" 한글\\n\"}",
+            "log line " + SparksRunOutput.LogLine("error", "a \"b\" 한글\n"));
+
+        // JSON 모드 도구 stderr: note 줄은 info, 나머지는 error다(32.116절 N3). 글 모드는 표준 오류에 그대로다.
+        var json = new SparksRunOutput(json: true);
+        string noted = Capture(() =>
+        {
+            json.ToolErrorLine("sparks: note: C:/Game/Content: a link outside the Sparks packages is not followed");
+            json.ToolErrorLine("sparks: something failed");
+        });
+        Require(noted == SparksRunOutput.LogLine("info", "sparks: note: C:/Game/Content: a link outside the Sparks packages is not followed") +
+            Environment.NewLine + SparksRunOutput.LogLine("error", "sparks: something failed") + Environment.NewLine, "JSON tool error lines: " + noted);
+        Require(Capture(() => new SparksRunOutput(json: false).ToolErrorLine("sparks: note: x")).Length == 0, "text tool error lines go to stderr");
+
+        // sparks 명령 옵션 검사다(b-D1).
+        Require(!SparksCommand.Format(new Dictionary<string, string>()) && SparksCommand.Format(new Dictionary<string, string> { ["format"] = "json" }) &&
+            !SparksCommand.Format(new Dictionary<string, string> { ["format"] = "text" }), "format values");
+        Throws<ArgumentException>(() => SparksCommand.Format(new Dictionary<string, string> { ["format"] = "xml" }),
+            "Option --format takes text or json, not 'xml'.");
+        Require(SparksCommand.RetireIds(new Dictionary<string, string>()).Count == 0, "no retire option is no entry");
+        Require(SparksCommand.RetireIds(new Dictionary<string, string> { ["retire-ids"] = OpenEntry + ",enumCase:Game/Door.Mode.On" })
+            .SequenceEqual([OpenEntry, "enumCase:Game/Door.Mode.On"]), "retire entries split on commas");
+        foreach (string bad in new[] { "", "field:", ":Game/Door.Door", "bogus:Game/Door.Door", OpenEntry + ",", "Game/Door.Door" })
+        {
+            Throws<ArgumentException>(() => SparksCommand.RetireIds(new Dictionary<string, string> { ["retire-ids"] = bad }),
+                "Option --retire-ids takes <kind>:<key> entries separated by commas, where the kind is type, field, subobject, enumCase; ");
+        }
+
+        Throws<ArgumentException>(() => SparksCommand.RetireIds(new Dictionary<string, string> { ["retire-ids"] = OpenEntry + "," + OpenEntry }),
+            $"Option --retire-ids names {OpenEntry} twice.");
         Console.WriteLine("PASS Sparks compiler arguments");
     }
 
@@ -142,6 +200,15 @@ internal static class SparksCompileRunnerTests
         string printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema,
             EditorSave: false, IssueIds: true), CancellationToken.None) == 0, "no packages and no program succeed without the tool"));
         Require(printed == $"Sparks: no packages in {project}{Environment.NewLine}", "no-package notice: " + printed);
+        printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema,
+            EditorSave: false, IssueIds: true, Json: true), CancellationToken.None) == 0, "JSON no packages"));
+        Require(printed == SparksRunOutput.LogLine("info", $"Sparks: no packages in {project}") + Environment.NewLine, "JSON no-package notice: " + printed);
+
+        // 은퇴는 발급하는 구성에서만, 패키지가 있을 때만이다(b-D4).
+        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false,
+            IssueIds: false, RetireIds: [OpenEntry]), CancellationToken.None), "Retiring stable IDs needs a configuration that issues IDs (not Release).");
+        await ThrowsAsync<InvalidOperationException>(() => SparksCompileRunner.RunAsync(new(project, output, sdk, missingTool, schema, false,
+            IssueIds: true, RetireIds: [OpenEntry]), CancellationToken.None), "There are no Sparks packages to retire IDs in.");
 
         // 목록이 있으면 비우려고 도구가 있어야 한다.
         Write(output, "Sparks/Program.sparkprogram.json", "{ \"format\": 1, \"modules\": [] }\n");
@@ -161,6 +228,18 @@ internal static class SparksCompileRunnerTests
         string[] save = ["sparks", "--project", project, "--sdk", sdk, "--configuration", "Development"];
         await ThrowsAsync<InvalidOperationException>(() => BuildCommand.RunAsync(save, CancellationToken.None),
             $"{metadata} does not exist; build the game target first (the sparks command reads the default game output, not one given with --output).");
+
+        // JSON 모드는 처리되지 않은 예외를 log error 한 줄과 종료 1로 쓴다(b-D3). 옵션 값 오류도 그렇다.
+        printed = await CaptureAsync(async () => Require(await BuildCommand.RunAsync([.. save, "--format", "json"], CancellationToken.None) == 1,
+            "a JSON sparks failure exits 1"));
+        Require(printed == SparksRunOutput.LogLine("error", $"{metadata} does not exist; build the game target first (the sparks command reads the " +
+            "default game output, not one given with --output).") + Environment.NewLine, "JSON failure line: " + printed);
+        printed = await CaptureAsync(async () => Require(await BuildCommand.RunAsync([.. save, "--format", "json", "--retire-ids", "bogus"],
+            CancellationToken.None) == 1, "a JSON retire option error exits 1"));
+        Require(JsonLines(printed) is [{ } only] && only.GetProperty("level").GetString() == "error" &&
+            only.GetProperty("message").GetString()!.StartsWith("Option --retire-ids takes", StringComparison.Ordinal), "JSON option error: " + printed);
+        await ThrowsAsync<ArgumentException>(() => BuildCommand.RunAsync([.. save, "--format", "xml"], CancellationToken.None),
+            "Option --format takes text or json, not 'xml'.");
 
         // 다른 호출이 출력 호출 잠금을 쥐고 있으면 기다리지 않고 실패한다(쥔 쪽이 놓으면 다음 저장이 돈다).
         Directory.CreateDirectory(metadata);
@@ -216,6 +295,7 @@ internal static class SparksCompileRunnerTests
         Require(File.Exists(program) && File.Exists(ids), "the program and the ID manifest are written");
         string[] modules = Directory.GetFiles(SparksCompileRunner.ModulesFolder(output), "*.sparkc", SearchOption.AllDirectories);
         Require(modules.Length == 1 && Path.GetFileName(modules[0]).StartsWith("Door.", StringComparison.Ordinal), "one content-addressed module");
+        await JsonAndRetireAsync(project, output, sdk, tool, schema, ids);
 
         // 패키지를 모두 지우면 빈 프로그램이 되고, 모듈은 한 세대 뒤에 지워진다.
         Directory.Delete(Path.Combine(project, "Scripts"), recursive: true);
@@ -227,6 +307,83 @@ internal static class SparksCompileRunnerTests
         Require(Directory.GetFiles(SparksCompileRunner.ModulesFolder(output), "*.sparkc", SearchOption.AllDirectories).Length == 0,
             "the modules are removed one generation later");
         Console.WriteLine("PASS Sparks compile with SparksCli");
+    }
+
+    // JSON 모드와 은퇴다(32.114·32.116절): 모든 줄이 JSON이고, S1005 진단에 은퇴 action이 있으며, 은퇴 뒤 compile이 깨끗하다. 이미 은퇴한 항목은
+    // ids가 거부하지만 compile은 돌아 새 결과를 낸다(종료 1).
+    private static async Task JsonAndRetireAsync(string project, string output, string sdk, string tool, string schema, string ids)
+    {
+        Write(project, "Scripts/Door.spark", DoorWithoutOpen);
+        string printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
+            EditorSave: true, IssueIds: true, Json: true), CancellationToken.None) == 1, "a lost ID fails the compile"));
+        List<JsonElement> lines = JsonLines(printed);
+        Require(lines.Any(line => Kind(line) == "diagnostic" && line.GetProperty("code").GetString() == "S1005" &&
+            line.GetProperty("actions")[0].GetProperty("entry").GetString() == OpenEntry), "S1005 with a retire action: " + printed);
+        Require(Kind(lines[^2]) == "result" && lines[^2].GetProperty("command").GetString() == "build", "the build result precedes the runner line");
+        Require(Kind(lines[^1]) == "log" && lines[^1].GetProperty("level").GetString() == "error" &&
+            lines[^1].GetProperty("message").GetString()!.StartsWith("Sparks: compile failed (exit 1), ", StringComparison.Ordinal), "failure line: " + printed);
+
+        // 은퇴는 compile 앞에 돈다. ids의 진단·result는 흘려보내지 않아 S1005가 두 번 나오지 않는다.
+        printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
+            EditorSave: true, IssueIds: true, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 0, "retiring the lost ID compiles"));
+        lines = JsonLines(printed);
+        Require(!lines.Any(line => Kind(line) == "diagnostic"), "no diagnostics after retiring: " + printed);
+        Require(lines.Count(line => Kind(line) == "result") == 1, "only the build result is passed: " + printed);
+        Require(lines.Any(line => Kind(line) == "log" && line.GetProperty("message").GetString() == "Sparks: retired 1 stable IDs"), "retired line: " + printed);
+        Require(lines[^1].GetProperty("message").GetString()!.StartsWith("Sparks: wrote 1 of 1 modules, program changed, ", StringComparison.Ordinal),
+            "step line after retiring: " + printed);
+        Require(File.ReadAllText(ids).Contains("\"retired\": true", StringComparison.Ordinal), "the manifest marks the entry retired");
+
+        // 다시 은퇴하면 ids가 거부한다(stderr → log error). compile은 돌고 종료는 1이다. 글 모드도 같은 판정이다.
+        printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
+            EditorSave: true, IssueIds: true, Json: true, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails"));
+        lines = JsonLines(printed);
+        Require(lines.Any(line => Kind(line) == "log" && line.GetProperty("level").GetString() == "error" &&
+            line.GetProperty("message").GetString()!.EndsWith("cannot retire field Game/Door.Door.Open: it is already retired", StringComparison.Ordinal)),
+            "refusal line: " + printed);
+        Require(lines.Any(line => Kind(line) == "log" && line.GetProperty("message").GetString() == "Sparks: retiring the stable IDs failed (exit 1)"),
+            "retire failure line: " + printed);
+        Require(lines[^1].GetProperty("message").GetString()!.StartsWith("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal),
+            "the compile still runs: " + printed);
+        printed = await CaptureAsync(async () => Require(await SparksCompileRunner.RunAsync(new(project, output, sdk, tool, schema,
+            EditorSave: true, IssueIds: true, RetireIds: [OpenEntry]), CancellationToken.None) == 1, "retiring twice fails in text mode"));
+        Require(printed.Contains("Sparks: retiring the stable IDs failed (exit 1)", StringComparison.Ordinal) &&
+            printed.Contains("Sparks: wrote 0 of 1 modules, program unchanged, ", StringComparison.Ordinal), "text retire failure: " + printed);
+        Console.WriteLine("PASS Sparks JSON output and retiring");
+    }
+
+    // 출력의 줄마다 JSON 객체여야 한다(편집기는 JSON 모드 표준 출력의 모든 줄을 읽는다).
+    private static List<JsonElement> JsonLines(string printed)
+    {
+        var lines = new List<JsonElement>();
+        foreach (string line in printed.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+        {
+            using JsonDocument document = JsonDocument.Parse(line);
+            Require(document.RootElement.ValueKind == JsonValueKind.Object && document.RootElement.TryGetProperty("kind", out _),
+                "a JSON line is an object with kind: " + line);
+            lines.Add(document.RootElement.Clone());
+        }
+
+        return lines;
+    }
+
+    private static string? Kind(JsonElement line) => line.GetProperty("kind").GetString();
+
+    private static string Capture(Action body)
+    {
+        TextWriter previous = Console.Out;
+        using var writer = new StringWriter();
+        Console.SetOut(writer);
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Console.SetOut(previous);
+        }
+
+        return writer.ToString();
     }
 
     private static async Task<string> CaptureAsync(Func<Task> body)

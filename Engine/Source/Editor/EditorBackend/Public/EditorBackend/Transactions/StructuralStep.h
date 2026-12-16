@@ -8,6 +8,7 @@
 
 namespace rocks::editor {
 
+class ObjectRemapTable;
 class SelectionSet;
 class TransactionHistory;
 
@@ -137,6 +138,15 @@ public:
     virtual bool HasEffect() const noexcept {
         return true;
     }
+
+    // reload remap이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 4 — 교체 구간 안에서
+    // TransactionHistory::RemapObjects가 부른다). 쥔 handle을 모두 table.Map으로 바꾼다(pairs의
+    // old는 새 handle로, ended는 빼거나 null로). 고정은 놓기만 한다 — 기록부가 끝에
+    // RefreshAllPins로 새 handle에 다시 잡는다. 오류: 되살리거나 다시 이을 객체(루트·owner·부착
+    // child·parent 등)가 ended면 Destroyed(기록부가 구간 끝에 비운다), 할당 실패 등 그 밖의
+    // 오류(기록부가 구간 끝에 비운다 — 일부만 바꿔도 된다). World 객체를 쥐지 않는 단계는 무동작
+    // 성공이다. 순수 가상이다 (handle을 쥐는 단계가 빠뜨리지 않게).
+    virtual Result<void> RemapObjects(const ObjectRemapTable& table) noexcept = 0;
 
     // 예산 계수다(15.5절 상자 수 — 스냅샷 byte는 따로 센다, 17.8절).
     virtual usize BoxCount() const noexcept = 0;

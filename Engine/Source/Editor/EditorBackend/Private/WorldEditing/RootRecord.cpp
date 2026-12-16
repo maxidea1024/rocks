@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/ObjectRemapTable.h>
 #include <Object/ObjectRegistry.h>
 #include <World/Actor.generated.h>
 #include <World/Actor.h>
@@ -63,6 +64,17 @@ usize RootRecord::AppendChanged(Array<ObjectHandle>&, Array<ObjectHandle>&) cons
 
 bool RootRecord::Covers(ObjectHandle) const noexcept {
     return false;
+}
+
+Result<void> RootRecord::RemapObjects(const ObjectRemapTable& table) noexcept {
+    if (table.IsEnded(actor_)) {
+        return Result<void>::Failure(ErrorCode::Destroyed);
+    }
+
+    actor_ = table.Map(actor_);
+    before_ = table.Map(before_);
+    after_ = table.Map(after_);
+    return Result<void>::Success();
 }
 
 usize RootRecord::BoxCount() const noexcept {
