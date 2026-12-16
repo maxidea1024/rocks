@@ -60,6 +60,18 @@ public:
     Result<void> AddListener(GraphEditingListener& listener) noexcept;
     void RemoveListener(GraphEditingListener& listener) noexcept;
 
+    // registry를 쓰는 세션을 모두 닫고 닫은 수를 돌려준다(Docs/Design/MaterialEditor 5.5절 —
+    // 편집기 모듈이 Shutdown에서 자기 등록부를 부수기 전에 부른다). 닫을 세션이 있으면 기록부를
+    // 먼저 비우고(세션 이력이 그 등록부를 가리킨다), 세션마다 OnSessionClosing을 보내고 부순 뒤
+    // 등록부 구독을 뗀다. 세션이 쓰던 패키지는 열린 채(dirty 그대로) 남는다 — 다시 열면 새 등록부로
+    // 세션을 만든다. 오류: 기록부를 비울 수 없음(열린 Transaction·적용·통지 중)·세션 통지·등록표
+    // 변경 반영 중 Busy(아무것도 닫지 않는다).
+    //
+    // 사용 예(편집기 모듈 Shutdown):
+    //   if (auto closed = graphs.CloseSessions(*registry_); !closed) { /* Error — 등록부를 남긴다
+    //   */ }
+    Result<usize> CloseSessions(const nodegraph::NodeTypeRegistry& registry) noexcept;
+
     // (패키지, 객체)의 세션이다(없으면 null).
     GraphEditSession* Find(AssetId package, ObjectHandle object) const noexcept;
 
