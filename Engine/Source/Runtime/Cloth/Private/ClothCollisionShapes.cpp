@@ -1,4 +1,5 @@
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 
 #include "ClothLog.h"
 #include "ClothSolverInternal.h"
@@ -13,6 +14,10 @@ namespace {
 constexpr double ClothShapeSphereAxisThreshold = static_cast<double>(1.0e-8f);
 constexpr double ClothShapeRadiusThreshold = static_cast<double>(1.0e-4f);
 constexpr double ClothShapeScaleTolerance = static_cast<double>(1.0e-4f);
+// UE FPlane::Normalize 문턱(UE_SMALL_NUMBER — double 비교)과 convex 최소 점·면 수다.
+constexpr double ClothShapePlaneNormalizeThreshold = static_cast<double>(1.0e-8f);
+constexpr usize ClothShapeConvexMinimum = 4;
+constexpr usize ClothShapeFaceIndexMinimum = 3;
 
 double ClothShapeAbs(double value) noexcept {
     return value < 0.0 ? -value : value;
@@ -92,12 +97,110 @@ ClothCollisionShape ClothShapeConnection(const ClothCollisionData& collision,
     return shape;
 }
 
+// 면 정점 번호 구간이 쓸 만한가(Rocks 보강 — 11.5.9절 2): 3개 이상이고 모두 표면 점 안이다.
+bool ClothShapeFaceIndicesValid(const ClothCollisionConvex& convex,
+                                const ClothCollisionConvexFace& face) noexcept {
+    const usize first = face.firstIndex;
+    const usize count = face.indexCount;
+    if (count < ClothShapeFaceIndexMinimum || first > convex.faceIndices.Size() ||
+        count > convex.faceIndices.Size() - first) {
+        return false;
+    }
+
+    for (usize index = first; index < first + count; ++index) {
+        const int32 vertex = convex.faceIndices[index];
+        if (vertex < 0 || static_cast<usize>(vertex) >= convex.surfacePoints.Size()) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 11.5.9절: convex 원천을 solver convex로 만든다(UE FLODData::Add :240–313). 평면 점은
+// (n_f × float(w)) × float(scale)이고 표면 점은 배율 없이 float다. 무효면 Warning을 남기고
+// 거짓이다.
+Result<bool> ClothShapeConvex(const ClothCollisionConvex& convex, double scale,
+                              cloth_convex::ClothConvexFaces& out) noexcept {
+    const usize pointCount = convex.surfacePoints.Size();
+    const usize faceCount = convex.faces.Size();
+    if (pointCount < ClothShapeConvexMinimum) {
+        Log::Warning(LogCloth, "Invalid convex collision: not enough surface points.");
+    } else if (faceCount < ClothShapeConvexMinimum) {
+        Log::Warning(LogCloth, "Invalid convex collision: not enough faces.");
+    } else {
+        const float scalef = static_cast<float>(scale);
+        for (const ClothCollisionConvexFace& face : convex.faces) {
+            // UE FPlane::Normalize: 제곱합 > 1e-8이면 법선과 w에 InvSqrt를 곱한다.
+            const double squareSum = face.normal.x * face.normal.x + face.normal.y * face.normal.y +
+                                     face.normal.z * face.normal.z;
+            if (!(squareSum > ClothShapePlaneNormalizeThreshold)) {
+                Log::Warning(LogCloth, "Invalid convex collision: bad plane normal.");
+                break;
+            }
+
+            if (face.indexCount == 0) {
+                Log::Warning(LogCloth,
+                             "Invalid convex collision: no face indices, this asset might "
+                             "be using a deprecated Apex collision shape.");
+                break;
+            }
+
+            if (!ClothShapeFaceIndicesValid(convex, face)) {
+                Log::Warning(LogCloth, "Invalid convex collision: bad face indices.");
+                break;
+            }
+
+            const double inverse = 1.0 / math::Sqrt(squareSum);
+            const Vec3 normal(static_cast<float>(face.normal.x * inverse),
+                              static_cast<float>(face.normal.y * inverse),
+                              static_cast<float>(face.normal.z * inverse));
+            const float w = static_cast<float>(face.w * inverse);
+            cloth_convex::ClothConvexPlane plane;
+            plane.normal = normal;
+            plane.point =
+                Vec3((normal.x * w) * scalef, (normal.y * w) * scalef, (normal.z * w) * scalef);
+            if (auto pushed = out.planes.TryPushBack(plane); !pushed) {
+                return Result<bool>::Failure(pushed.Error());
+            }
+
+            auto indices = out.faces.TryEmplaceBack(out.faces.GetAllocator());
+            if (!indices) {
+                return Result<bool>::Failure(indices.Error());
+            }
+
+            if (auto appended = indices.Value()->TryAppend(Span<const int32>(
+                    convex.faceIndices.Data() + face.firstIndex, face.indexCount));
+                !appended) {
+                return Result<bool>::Failure(appended.Error());
+            }
+        }
+    }
+
+    if (out.planes.Size() != faceCount) {
+        Log::Warning(LogCloth, "Replacing invalid convex collision by a default unit sphere.");
+        return Result<bool>::Success(false);
+    }
+
+    if (auto reserved = out.vertices.TryReserve(pointCount); !reserved) {
+        return Result<bool>::Failure(reserved.Error());
+    }
+
+    for (const Vec3d& point : convex.surfacePoints) {
+        (void)out.vertices.TryPushBack(Vec3(
+            static_cast<float>(point.x), static_cast<float>(point.y), static_cast<float>(point.z)));
+    }
+
+    return Result<bool>::Success(true);
+}
+
 } // namespace
 
 Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
-                                       double solverScale,
-                                       Array<ClothCollisionShape>& out) noexcept {
+                                       double solverScale, Array<ClothCollisionShape>& out,
+                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept {
     out.Clear();
+    convexes.Clear();
     for (const ClothCollisionConnection& connection : collision.connections) {
         if (!ClothShapeValidConnection(collision, connection)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -113,12 +216,12 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
 
     const double scale = (scale3D.x * collision.rootBoneScale) * (1.0 / solverScale);
     if (auto reserved = out.TryReserve(collision.connections.Size() + collision.spheres.Size() +
-                                       collision.boxes.Size());
+                                       collision.convexes.Size() + collision.boxes.Size());
         !reserved) {
         return reserved;
     }
 
-    // 순서: 캡슐(연결 차례) → 홀로 선 구 → 상자(convex는 CX5d가 상자 앞에 넣는다).
+    // 순서: 캡슐(연결 차례) → 홀로 선 구 → convex → 상자(UE :240).
     for (const ClothCollisionConnection& connection : collision.connections) {
         if (auto pushed = out.TryPushBack(ClothShapeConnection(collision, connection, scale));
             !pushed) {
@@ -142,6 +245,35 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
         shape.bone = ClothShapeBone(collision, sphere.bone);
         shape.point0 = sphere.localPosition * scale;
         shape.radius0 = static_cast<double>(sphere.radius) * scale;
+        StoreClothCollisionShape(shape);
+        if (auto pushed = out.TryPushBack(shape); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 11.5.9절: convex(기준 변환 단위). 무효면 Warning과 함께 중심 0·반경 1 구다(배율 없음 — UE
+    // 그대로).
+    for (const ClothCollisionConvex& convex : collision.convexes) {
+        ClothCollisionShape shape;
+        shape.bone = ClothShapeBone(collision, convex.bone);
+        cloth_convex::ClothConvexFaces faces(convexes.GetAllocator());
+        auto made = ClothShapeConvex(convex, scale, faces);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        if (made.Value()) {
+            shape.kind = ClothCollisionShapeKind::Convex;
+            shape.convex = static_cast<int32>(convexes.Size());
+            if (auto pushed = convexes.TryPushBack(Move(faces)); !pushed) {
+                return pushed;
+            }
+        } else {
+            shape.kind = ClothCollisionShapeKind::Sphere;
+            shape.point0 = Vec3d(0.0, 0.0, 0.0);
+            shape.radius0 = 1.0;
+        }
+
         StoreClothCollisionShape(shape);
         if (auto pushed = out.TryPushBack(shape); !pushed) {
             return pushed;

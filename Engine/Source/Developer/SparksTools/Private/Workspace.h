@@ -100,6 +100,12 @@ public:
     // 패키지의 ID manifest 파일 번호다(Files() 색인). 없으면 NoPackage.
     uint32 IdsFile(uint32 package) const noexcept;
 
+    // 패키지를 찾는 폴더(패키지 밖)에서 따라가지 않은 링크의 진단 경로다(Load 순서 —
+    // Docs/Design/ScriptRuntime/36-EI6f4.ko.md 32.115절). 패키지 안의 링크는 Load 오류다.
+    Span<const String> SkippedLinks() const noexcept {
+        return skippedLinks_.View();
+    }
+
 private:
     Result<bool> AddOverlayModule(uint32 package, StringView relative, StringView full,
                                   StringView text) noexcept;
@@ -115,6 +121,7 @@ private:
     Array<WorkspaceFile> files_;
     Array<String> roots_;        // 읽은 패키지 뿌리(입력 경로 그대로 — 중복 방지)
     Array<String> rootDisplays_; // 패키지마다 진단 경로 뿌리
+    Array<String> skippedLinks_; // 패키지 밖에서 따라가지 않은 링크
 };
 
 template <typename KeyOf>

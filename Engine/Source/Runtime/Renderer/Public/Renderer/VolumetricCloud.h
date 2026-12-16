@@ -53,6 +53,11 @@ inline constexpr double VolumetricCloudMaxPhaseG = 0.999;
 inline constexpr uint32 VolumetricCloudMaxOctaveCount = 3;
 // 안전 소멸 계수(1/m — UE SafeExtinctionThreshold)다.
 inline constexpr double VolumetricCloudSafeExtinction = 0.000001;
+// 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000]로
+// 자른다)이다.
+inline constexpr double VolumetricCloudMaxCoefficient = 65000.0;
+// 구름 없음 깊이(km — UE MaxHalfFloat, 추적 RT1과 CPU 참조의 "층 없음" 값)다.
+inline constexpr double VolumetricCloudNoDepthKm = 65504.0;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {

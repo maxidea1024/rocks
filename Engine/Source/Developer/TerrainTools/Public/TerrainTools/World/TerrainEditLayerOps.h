@@ -7,6 +7,7 @@
 #include <Base/Guid.h>
 #include <Core/Result.h>
 #include <Core/Text/Name.h>
+#include <Meta/TypeSchema.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <Terrain/EditLayers/TerrainToolTargetType.h>
@@ -17,6 +18,7 @@ namespace rocks {
 
 class TerrainChangeSink;
 class World;
+struct TerrainSettings;
 
 // edit layer 목록·속성 조작이다(Docs/Design/Terrain 5.5절 TN2d2 세부 — UE ALandscape·
 // ULandscapeEditLayerBase의 조작 API와 Landscape 편집 모드 메뉴 규칙). 지형 주인(Terrain)의
@@ -48,9 +50,56 @@ class World;
 //
 // 스레드: World 게임 스레드 전용이다. 에디터 데이터 빌드에만 있다.
 
+// 만들기 메뉴 상태다(MaxLayersReached — layer 수가 settings.maxNumberOfLayers 이상, 그다음
+// SingleLayerKindExists — 그 종류(IsA)인 첫 layer가 SupportsMultiple 거짓. UE CreateLayer·편집
+// layer 목록 만들기 단추). kind가 등록되지 않았거나 TerrainEditLayer 파생이 아니거나 추상이면 로그
+// 없이 InvalidArgument다.
+ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
+CanCreateTerrainEditLayer(World& world, ObjectHandle terrain, TypeId kind,
+                          const TerrainSettings& settings) noexcept;
+
+// kind 종류의 edit layer를 맨 위(editLayers 끝)에 만들고 새 layer GUID를 돌려준다(UE CreateLayer —
+// 5.5절 TN2d2a3). 이름은 UE GenerateUniqueLayerName이다: name이 None이 아니고 같은 이름(대소문자
+// 무시)이 없으면 그대로, 아니면 base(None이면 "Layer", 아니면 name의 글)에 1부터 번호를 구분자
+// 없이 붙인 첫 빈 이름("Layer1"·"Layer2"…). 메뉴는 종류의 DefaultName()을 넘긴다. 객체는
+// sink.CreateSubobject로 주인 아래 `<형 이름>_<n>`(n은 0부터 빈 첫 수)으로 만들고, component마다
+// 중립 항목(높이 32768·평면 없음)을 sink에 Added(자리 = 끝, added null)로 기록한 뒤 넣고, 주인
+// editLayers 끝에 EditObjects(출처 Tool)로 잇는다. 병합 예약은 없다(새 layer는 결과를 바꾸지
+// 않는다).
+// 오류: 종류 입력 오류는 InvalidArgument와 Error, 거부는 InvalidArgument와 Warning(UE 이유 글),
+// 진행 중 편집 Busy, 주인 타입 hook 거부 Unsupported와 Warning, 이름 pool 없음 NotReady와 Error,
+// 편집 원천 묶음 열기·이미 새 GUID 항목이 있는 component(불변식 위반)는 Error와 그 오류다(모두
+// 아무것도 바꾸지 않는다). 객체 만들기·sink 기록·항목 넣기·목록 넣기 실패는 원인을 적은 Error와
+// 그 오류이고 넣은 항목을 빼고 객체를 없앤 뒤 돌려준다(기록은 남을 수 있어 호출자가 Transaction을
+// Cancel한다). 예:
+//   auto created = CreateTerrainEditLayer(world, terrain,
+//                                         ObjectTypeIdOf<TerrainStandardLayer>(), Name{},
+//                                         settings, sink);   // "Layer1"…
+ROCKS_TERRAINTOOLS_API Result<Guid> CreateTerrainEditLayer(World& world, ObjectHandle terrain,
+                                                           TypeId kind, Name name,
+                                                           const TerrainSettings& settings,
+                                                           TerrainChangeSink& sink) noexcept;
+
 // 지우기 메뉴 상태다(LastLayer·Locked — UE CanDeleteLayer).
 ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>
 CanDeleteTerrainEditLayer(World& world, ObjectHandle terrain, const Guid& layer) noexcept;
+
+// layer를 지운다(UE DeleteLayer — 5.5절 TN2d2a3). component마다 그 항목 전체를 sink에
+// Removed로 기록하고(기록 byte가 sink.SnapshotBudgetBytes()를 넘으면 기록이 모두 성공한 뒤
+// Warning), 주인 editLayers에서 EditObjects(출처 Tool)로 뺀 뒤 항목을 빼고 sink.DestroySubobjects로
+// layer 객체를 없앤다. 그다음 전체 병합(높이·weight)을 예약한다. 선택 layer 번호는 편집 모드(TN6)
+// 몫이다.
+// 오류: 거부(LastLayer·Locked)는 InvalidArgument와 Warning, 진행 중 편집 Busy, 주인 타입 hook 거부
+// Unsupported와 Warning, 편집 원천 묶음 열기·그 GUID 항목이 없는 component는 Error와 그 오류, sink
+// 기록·목록 빼기 실패는 원인을 적은 Error와 그 오류다(여기까지 아무것도 바꾸지 않는다 — 받은
+// Removed 기록은 되돌려도 결과가 같다). 객체 없애기·병합 예약 실패는 Error와 그 오류이고 목록과
+// 항목은 이미 바뀌었다(호출자가 Transaction을 Cancel한다). 예:
+//   if (auto deleted = DeleteTerrainEditLayer(world, terrain, layerGuid, sink); !deleted) {
+//       (void)scope.Cancel();
+//   }
+ROCKS_TERRAINTOOLS_API Result<void> DeleteTerrainEditLayer(World& world, ObjectHandle terrain,
+                                                           const Guid& layer,
+                                                           TerrainChangeSink& sink) noexcept;
 
 // 끌어 순서 바꾸기 상태다(옮기는 layer가 잠기면 Locked — UE 끌기 시작 조건).
 ROCKS_TERRAINTOOLS_API Result<TerrainEditLayerRefusal>

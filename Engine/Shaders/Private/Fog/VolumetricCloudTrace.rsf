@@ -80,6 +80,8 @@ static float3 VolumetricCloudPassWorldPosition;
 
 // 그림자 구간 끝 허용(UE ShadowT ≤ 1.00001), jitter(UE ShadowJitterNorm 0.5), 앞 깊이 판정 투과율(UE 0.99)이다.
 static const float VolumetricCloudShadowEnd = 1.00001;
+// 머티리얼 소멸·발광 상한(UE SampleExtinctionCoefficients·SampleEmissive — [0, 65000])이다.
+static const float VolumetricCloudMaxCoefficient = 65000.0;
 static const float VolumetricCloudShadowJitter = 0.5;
 static const float VolumetricCloudNoCloudTransmittance = 0.99;
 // 추적 픽셀 → 장면 픽셀 배율(Mode 1 — 1/2 해상도)과 reversed-Z 근평면 장치 깊이다.
@@ -164,7 +166,7 @@ float3 VolumetricCloudShadowExtinction(float3 translated, float3 toLight, float 
                 inside = false;
             } else {
                 const SurfaceAttributes shadowSurface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = shadowSurface.subsurfaceColor;
+                const float3 extinction = clamp(shadowSurface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 octave0 += extinction * delta;
                 octave1 += extinction * extinctionFactor * delta;
                 octave2 += extinction * extinctionFactor * extinctionFactor * extinctionFactor * delta;
@@ -230,13 +232,14 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
         const float3 light0 = cloudLight0Direction.w > 0.0 ? cloudLight0Illuminance.rgb : float3(0.0, 0.0, 0.0);
         const float3 light1 = cloudLight1Direction.w > 0.0 ? cloudLight1Illuminance.rgb : float3(0.0, 0.0, 0.0);
 
-        // 먼 sky light(UE :723–740): 대기면 먼 하늘빛 LUT, 아니면 sky light SH(L0·L1)이다.
+        // 먼 sky light(UE :723–740): 대기면 먼 하늘빛 LUT, 아니면 sky light SH(L0·L1 — UE처럼 sky light 색을
+        // 곱하지 않는다)다.
         float3 distantSky = float3(0.0, 0.0, 0.0);
         if (cloudDistantSkyLuminance.w > 0.0) {
             if (cloudShadow.w > 0.0) {
                 distantSky = skyDistantLightLut.Load(int3(0, 0, 0)).rgb;
             } else if (skyLightColor.w > 0.0) {
-                distantSky = SkyLightingShDiffuseSimple(float3(0.0, 0.0, 0.0)) * skyLightColor.rgb;
+                distantSky = SkyLightingShDiffuseSimple(float3(0.0, 0.0, 0.0));
             }
         }
 
@@ -265,9 +268,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 advance = float(cloudControl.w) * stepCm;
             } else if (inLayer) {
                 const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudInputs);
-                const float3 extinction = surface.subsurfaceColor;
+                const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudMaxCoefficient);
                 const float3 albedo = saturate(surface.baseColor);
-                const float3 emissive = surface.emissive;
+                const float3 emissive = clamp(surface.emissive, 0.0, VolumetricCloudMaxCoefficient);
 #if VOLUMETRIC_CLOUD_PHASE_PER_SAMPLE
                 const float basePhase0 = VolumetricCloudLightPhase(phaseCos0);
                 const float basePhase1 = VolumetricCloudLightPhase(phaseCos1);
