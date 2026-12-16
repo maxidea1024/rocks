@@ -355,7 +355,8 @@ private:
                 return Result<StringView>::Failure(ErrorCode::CapacityExceeded);
             }
 
-            // 한 catalog 안에서 TextId는 하나다(Create가 정렬하고 중복을 거부한다).
+            // 한 catalog 안에서 TextId는 하나다(Create가 정렬하고 중복을 거부하며, FromBinary는
+            // 엄격 증가가 아닌 파일을 CorruptData로 거부한다).
             const usize index = algo::BinarySearch(catalog.ids.View(), node.id, GuidLess);
             if (index == algo::NotFound) {
                 continue;
