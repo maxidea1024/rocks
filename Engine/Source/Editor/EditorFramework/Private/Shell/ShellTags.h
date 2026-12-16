@@ -19,7 +19,7 @@ class EditorNotifications;
 
 // 셸 태그 사전 하나다(Docs/Design/RocksStrata 40.12절 SN1b — UE `UGameplayTagsManager`가 프로세스에
 // 하나인 것과 같은 결과). 셸 시작 때 한 번 Sparks 사전 내보내기와 같은 원천(등록된 C++ 선언, 엔진·
-// 프로젝트 `Config/Tags` — ShellTagSources)으로 빌드하고 C++ 선언에 결합한다. 모든 레벨 편집
+// 프로젝트 `Config/Tags` — SparksConfigSources)으로 빌드하고 C++ 선언에 결합한다. 모든 레벨 편집
 // World(EditorLevelSessionConfig::tags)와 Tryout Engine(TryoutStartArgs::tags →
 // EngineConfig::sharedTags)이 이것을 빌려 같은 번호를 쓴다(Sparks S2 — `ScriptSession::Rebind`
 // 전제).

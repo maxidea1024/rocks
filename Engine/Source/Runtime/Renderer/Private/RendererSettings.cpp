@@ -462,6 +462,24 @@ constinit CVar<int32> SkyAtmosphereSampleLightShadowmapVar =
               "r.SkyAtmosphere.SampleLightShadowmap).")
         .Range(0, 1);
 
+// 반투명·물 정점 구름 그림자(Renderer 44.5d절 VC4b3b — UE
+// r.SupportCloudShadowOnForwardLitTranslucent· r.Water.SingleLayerWater.SupportCloudShadow, 둘 다
+// 읽기 전용 기본 0)다. 프로젝트 셰이더 define 경로가 없어 시작 때 정하는 BootCVar로 두고 셰이더는
+// 상수 표지로 켜고 끈다.
+constinit cvar::BootCVar<int32> SupportCloudShadowOnForwardLitTranslucentVar =
+    cvar::Boot("render.support_cloud_shadow_on_forward_lit_translucent", 0)
+        .Help("Shadow forward lit translucent surfaces with the volumetric cloud shadow map of "
+              "the main directional light, sampled per vertex (UE "
+              "r.SupportCloudShadowOnForwardLitTranslucent).")
+        .Range(0, 1);
+
+constinit cvar::BootCVar<int32> SingleLayerWaterSupportCloudShadowVar =
+    cvar::Boot("render.water.single_layer_water.support_cloud_shadow", 0)
+        .Help("Shadow single layer water with the volumetric cloud shadow map of the main "
+              "directional light, sampled per vertex (UE "
+              "r.Water.SingleLayerWater.SupportCloudShadow).")
+        .Range(0, 1);
+
 // 볼륨 렌더 타깃(Renderer 44.5c절 VC3 — UE r.VolumetricRenderTarget.Mode·
 // MinimumDistanceKmToEnableReprojection·ReprojectionBoxConstraint 기본값)이다.
 constinit CVar<int32> VolumetricRenderTargetModeVar =
@@ -779,6 +797,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::VolumetricCloudSampleAtmosphericLightShadowmapVar,
         renderer_settings_detail::SkyAtmosphereSampleLightShadowmapVar,
+        renderer_settings_detail::SupportCloudShadowOnForwardLitTranslucentVar,
+        renderer_settings_detail::SingleLayerWaterSupportCloudShadowVar,
         renderer_settings_detail::VolumetricRenderTargetModeVar,
         renderer_settings_detail::VolumetricRenderTargetMinDistanceKmToEnableReprojectionVar,
         renderer_settings_detail::VolumetricRenderTargetReprojectionBoxConstraintVar,
@@ -897,6 +917,9 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
         VolumetricCloudShadowMapTemporalNewFrameWeightVar.Get();
     settings.sampleAtmosphericLightShadowmap =
         VolumetricCloudSampleAtmosphericLightShadowmapVar.Get() != 0;
+    settings.cloudShadowOnForwardLitTranslucent =
+        SupportCloudShadowOnForwardLitTranslucentVar.Get() != 0;
+    settings.cloudShadowOnSingleLayerWater = SingleLayerWaterSupportCloudShadowVar.Get() != 0;
     return settings;
 }
 

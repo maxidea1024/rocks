@@ -19,6 +19,8 @@ enum class NumericLabelLocation : uint8 {
 // 레이블 여백 기본값(UE LabelPadding (3, 0))과 토글 여백(UE TogglePadding (1, 0, 1, 0))이다.
 // 미정 값 글자다(UE DefaultUndeterminedString "---").
 inline constexpr TextLiteral NumericUndeterminedText = Invariant("---");
+// MakeNarrowColorLabel 막대 폭이다(UE NarrowDecorator 2×16의 폭).
+inline constexpr float NumericNarrowColorLabelWidth = 2.0f;
 
 // 숫자 입력 칸이다(UE SNumericEntryBox — Docs/Design/UiToolkit 24.6절). 값은 Optional이고, 비어
 // 있으면 편집 텍스트 상자에 미정 글자("---")를 보인다. AllowSpin이면 값이 있을 때 스핀
@@ -52,6 +54,11 @@ public:
                           Optional<Vec4> padding = {}) noexcept;
     // 레이블 여백만 바꾼다(빈 값이면 테마를 따른다). 음수·비유한이면 InvalidArgument다.
     Result<void> SetLabelPadding(Optional<Vec4> padding) noexcept;
+    // 스핀·글자 칸의 글자 왼쪽 시작 최소값이다(칸 왼쪽 끝에서 잰 값 — 기본 0). 안쪽 레이블 뒤로
+    // 글자를 띄울 때 쓴다(벡터 입력 칸 축 막대 — Docs/Design/UiToolkit 52.4절). Initialize
+    // 전이면 NotReady, 음수·비유한이면 InvalidArgument다.
+    //   (void)entry->SetFieldLeadingInset(padding.x + NumericNarrowColorLabelWidth + gap);
+    Result<void> SetFieldLeadingInset(float inset) noexcept;
     // 활성 토글을 보이거나 숨긴다(UE DisplayToggle·ToggleChecked). 끄면 칸이 비활성이다.
     Result<void> SetToggle(bool display, bool checked) noexcept;
     bool IsToggleChecked() const noexcept;

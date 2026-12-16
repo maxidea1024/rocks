@@ -41,6 +41,10 @@ enum class TextWireForm : uint8 {
 // 문법은 Localization이 본다(Text::CodeLiteral).
 inline constexpr usize TextWireMaxKeyBytes = 128;
 
+// Localized 값 안 textId의 byte 위치다(형태 byte 다음 — 제자리 id 바꾸기가 쓴다,
+// ObjectSerialization RewriteWireTextIds).
+inline constexpr usize TextWireIdOffset = 1;
+
 // Text 값 하나다. source는 빌린 문자열이다(쓰기는 호출 동안, 읽기는 reader 원본 수명 동안
 // 유효하다).
 struct TextWireValue {

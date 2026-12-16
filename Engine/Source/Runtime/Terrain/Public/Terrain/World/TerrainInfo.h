@@ -133,6 +133,12 @@ public:
         return modifiedProxies_[index];
     }
 
+    // 같은 목록 전체다(TransactionHistory::MarkPackages에 넘긴다). 목록이 바뀔 때(등록·해제·
+    // TerrainWorldSubsystem::ClearModifiedProxies)까지 유효하다.
+    Span<const ObjectHandle> ModifiedProxies() const noexcept {
+        return modifiedProxies_.View();
+    }
+
     // 칠 layer 사용 표다(2.7절 TN2c2a — UE ULandscapeInfo::Layers): 주인 targetLayers 순서의
     // 항목이고 주인이 없으면 비어 있다. index는 LayerCount()보다 작아야 한다(계약). 돌려준 참조는
     // 표를 다시 만들 때(주인 등록·편집·undo·해제)까지 유효하다.

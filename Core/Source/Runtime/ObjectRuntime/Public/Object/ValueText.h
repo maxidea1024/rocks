@@ -63,7 +63,7 @@ ROCKS_OBJECTRUNTIME_API Span<const char> FormatDecimalText(uint64 value, bool ne
 
 // Guid의 36자 소문자 표기(RFC 9562 — Core Guid "{}"·AssetId 표기와 같다)를 out(GuidTextBytes
 // 이상)에 쓴다.
-Span<const char> FormatGuidText(Guid value, char* out) noexcept;
+ROCKS_OBJECTRUNTIME_API Span<const char> FormatGuidText(Guid value, char* out) noexcept;
 
 // value와 같은 값의 열거자다(없으면 nullptr — 별칭은 등록이 막는다).
 ROCKS_OBJECTRUNTIME_API const EnumeratorSchema* FindEnumeratorByValue(const EnumSchema& schema,

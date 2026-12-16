@@ -14,6 +14,12 @@ constexpr TextLiteral ComponentToolTipFormat =
 constexpr LinearColor DefaultComponentColors[MaxVectorComponents] = {AxisColorX, AxisColorY,
                                                                      AxisColorZ, AxisColorW};
 
+// 축 막대 성분 칸 글자 왼쪽 시작이다 — 막대 여백 x + 막대 폭 + 간격(52.4절). 테마가 음수를
+// 주면 0으로 둔다(간격이 막대 안으로 들어가지 않는다).
+float AxisTextLeft(Vec4 labelPadding, float gap) noexcept {
+    return math::Max(0.0f, labelPadding.x + NumericNarrowColorLabelWidth + math::Max(0.0f, gap));
+}
+
 // swizzle이 성분 수 안의 순열인지다.
 bool IsPermutation(const VectorInputOptions& options) noexcept {
     bool seen[MaxVectorComponents] = {};
@@ -147,8 +153,14 @@ Result<void> VectorInputBox::RefreshLabel(uint32 component) noexcept {
         return Result<void>::Failure(bar.Error());
     }
 
-    return entry->SetLabel(bar.Value(), NumericLabelLocation::Inside,
-                           FindMetric(VectorInputLabelPaddingMetric));
+    const Vec4 padding = FindMetric(VectorInputLabelPaddingMetric);
+    auto labeled = entry->SetLabel(bar.Value(), NumericLabelLocation::Inside, padding);
+    if (!labeled) {
+        return labeled;
+    }
+
+    return entry->SetFieldLeadingInset(
+        AxisTextLeft(padding, FindMetric(VectorInputAxisBarTextGapMetric)));
 }
 
 void VectorInputBox::ApplyStyles(const UiHostServices& host) noexcept {
@@ -158,9 +170,11 @@ void VectorInputBox::ApplyStyles(const UiHostServices& host) noexcept {
     }
 
     const Vec4 padding = host.Metric(VectorInputLabelPaddingMetric);
+    const float textLeft = AxisTextLeft(padding, host.Metric(VectorInputAxisBarTextGapMetric));
     for (const auto& entry : entries_) {
         if (entry) {
             (void)entry->SetLabelPadding(padding);
+            (void)entry->SetFieldLeadingInset(textLeft);
         }
     }
 }

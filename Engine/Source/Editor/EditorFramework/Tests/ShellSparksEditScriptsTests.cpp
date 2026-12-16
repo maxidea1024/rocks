@@ -14,7 +14,9 @@
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <Object/PropertyPath.h>
+#include <ScriptLevelHooks/ScriptWorldRegistryBinder.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -27,6 +29,7 @@
 #include <UiFramework/Notifications/NotificationList.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <World/Actor.h>
 
 // 레벨 편집 Sparks 소유자 시험이다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 EI6f3b1):
 // 실제 레벨 세션(EditorBackend 시험 장면)에 셸 바깥 subsystem 표와 World 끝 hook을 잇고, 임시
@@ -127,6 +130,8 @@ constexpr TypeId EditMarkerType{0, 0xe01};
 constexpr Guid EditSeededId{0, 0xe11};
 constexpr Guid EditAddedId{0, 0xe15};
 constexpr Guid EditLevelId{0, 0xe16};
+// 레벨 사본 임시 Registry 문맥의 상위 값이다.
+constexpr uint64 EditBinderContext = 0x53424e44ull;
 
 // 알림 글이다(원문 — 시험 shaper가 원문을 그대로 쓴다).
 constexpr StringView EditLoadFailedText =
@@ -185,13 +190,14 @@ private:
 };
 
 // 레벨 세션·셸 바깥 표·알림 목록·프로그램 폴더와 소유자 한 벌이다. 소멸: 종료 시작 → 레벨 세션
-// (World 끝 hook) → 소유자(host 닫기) → 폴더·컴파일 결과 → 에셋 환경.
+// (World 끝 hook) → 소유자(binder 등록 해제·host 닫기) → 장면(hook 표) → 폴더·컴파일 결과 → 에셋
+// 환경.
 struct EditBench {
     explicit EditBench(const char* tag) noexcept
         : catalog(env.allocator), outer(env.allocator), app(env.allocator), schema(env.allocator),
           first(env.allocator), added(env.allocator), rebased(env.allocator),
-          special(env.allocator), folder("shell-sparks-edit", tag),
-          edit(env.allocator, outer, notifications), scene(env) {
+          special(env.allocator), folder("shell-sparks-edit", tag), scene(env),
+          edit(env.allocator, outer, notifications) {
     }
 
     ~EditBench() noexcept {
@@ -288,9 +294,19 @@ struct EditBench {
         return module != nullptr ? Write(module) : FailWith("compile", special.FirstDiagnostic());
     }
 
+    // 레벨 사본 binder 재료다(장면 hook 표·시험 타입 — 사전·설정 없음).
+    ShellSparksLevelContext Level() noexcept {
+        return {.hooks = &scene.base.hooks, .types = &env.types};
+    }
+
     // 폴더의 목록으로 session을 세운다(셸 Start와 같다 — 셸 AssetManager 없음).
     void Start() noexcept {
-        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), nullptr);
+        edit.StartProgram(folder.listPath.View(), scene.base.session.Layout(), nullptr, Level());
+    }
+
+    // 장면 hook 표에서 찾은 레벨 사본 binder다.
+    const LevelScriptRegistryBinder* FoundBinder() const noexcept {
+        return FindLevelScriptRegistryBinder(&scene.base.hooks);
     }
 
     // 저장 compile 성공 하나와 셸 Tick 하나다.
@@ -397,8 +413,8 @@ struct EditBench {
     const sparks::BytecodeModule* addedModule = nullptr;
     const sparks::BytecodeModule* rebasedModule = nullptr;
     ProgramFolderFiles folder;
-    ShellSparksEditScripts edit;
     LevelScene scene;
+    ShellSparksEditScripts edit;
 };
 
 } // namespace
@@ -409,7 +425,8 @@ TEST(ShellSparksEditScripts_NoMaterialNoSession) {
     Logs logs;
     EditBench bench("none");
     REQUIRE(bench.Make());
-    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), nullptr);
+    bench.edit.Start(ShellTryoutScripts{}, bench.scene.base.session.Layout(), nullptr,
+                     bench.Level());
     CHECK(bench.edit.Session() == nullptr);
     CHECK(!bench.edit.RebuildPending());
     CHECK(bench.outer.Lookup().find(bench.outer.Lookup().context,
@@ -813,6 +830,97 @@ TEST(ShellSparksEditScripts_ShutdownDoesNotRebuild) {
     CHECK(bench.edit.RebuildPending());
     CHECK(bench.edit.Session() == before);
     CHECK(before->BoundWorld() == nullptr);
+}
+
+// 레벨 사본 binder(32.129절 c-D2·c-D3·R4·R5): Start가 장면 hook 표에 binder를 건다(목록이 깨져
+// host가 없어도 — 묶지 않은 성공이라 Marker는 모르는 형). 다시 세우면 binder가 새 host를 쓴다.
+// 레벨 World가 묶여 있으면 합류만 한다(등록 수 그대로). binder가 묶인 동안 Tick은 적용 구간을
+// 건너뛰고(대기 reload 그대로), 레벨 없이 다시 세우기는 막힌다. 풀면 둘 다 진행한다.
+TEST(ShellSparksEditScripts_RegistersLevelBinder) {
+    Logs logs;
+    EditBench bench("binder");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.folder.WriteList(EditBrokenList));
+    bench.Start();
+    REQUIRE(bench.edit.LevelBinder() != nullptr);
+    const LevelScriptRegistryBinder* binder = bench.FoundBinder();
+    REQUIRE(binder != nullptr);
+    CHECK(binder == static_cast<const LevelScriptRegistryBinder*>(bench.edit.LevelBinder()));
+    uint64 round = 1;
+    {
+        ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
+        REQUIRE(binder->Bind(registry));
+        CHECK(bench.edit.LevelBinder()->IsBound());
+        CHECK(!registry.NewObject<Actor>(registry.OwnerAccess(), EditMarkerType));
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        binder->Release(registry);
+    }
+
+    // 다시 세운 host를 binder가 쓴다(레벨 없음 — 합류 host가 직접 등록한다).
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.SaveCompiled();
+    REQUIRE(bench.edit.Session() != nullptr);
+    CHECK(bench.FoundBinder() == binder);
+    {
+        ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
+        REQUIRE(binder->Bind(registry));
+        CHECK(bench.edit.LevelBinder()->IsBound());
+        {
+            auto marker = registry.NewObject<Actor>(registry.OwnerAccess(), EditMarkerType);
+            REQUIRE(marker);
+        }
+
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        binder->Release(registry);
+        CHECK(!bench.edit.LevelBinder()->IsBound());
+    }
+
+    // 레벨 World가 묶이면 합류만 한다. 묶인 동안 Tick은 대기 reload를 적용하지 않는다(R4).
+    REQUIRE(bench.Open());
+    ScriptSession* session = bench.edit.Session();
+    REQUIRE(session->BoundWorld() == &bench.LevelWorld());
+    {
+        const uint32 registered = bench.env.types.Stats().registeredTypes;
+        ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
+        REQUIRE(binder->Bind(registry));
+        CHECK(bench.env.types.Stats().registeredTypes == registered);
+        {
+            auto marker = registry.NewObject<Actor>(registry.OwnerAccess(), EditMarkerType);
+            REQUIRE(marker);
+        }
+
+        REQUIRE(bench.Write(bench.addedModule));
+        bench.edit.OnCompileFinished(ProjectRebuildState::Succeeded, bench.scene.levels.Get());
+        CHECK(session->ReloadPending());
+        bench.Tick();
+        CHECK(session->ReloadPending());
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        binder->Release(registry);
+    }
+
+    bench.Tick();
+    CHECK(!session->ReloadPending());
+    REQUIRE(bench.scene.levels->Close(true));
+
+    // 묶인 동안 레벨 없는 다시 세우기는 막힌다(R5 — 옛 host를 닫지 않는다). 풀면 다시 세운다.
+    {
+        ObjectRegistry registry(bench.env.allocator, bench.env.types, {EditBinderContext, round++});
+        REQUIRE(binder->Bind(registry));
+        REQUIRE(bench.folder.WriteList(EditEmptyList));
+        bench.SaveCompiled();
+        CHECK(bench.edit.RebuildPending());
+        CHECK(bench.edit.Session() == session);
+        CHECK(bench.HasOpenNotice(EditRebuildBlockedText));
+        CHECK(logs.Contains("a temporary registry is still bound"));
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+        binder->Release(registry);
+    }
+
+    bench.SaveCompiled();
+    CHECK(!bench.edit.RebuildPending());
+    REQUIRE(bench.edit.Session() != nullptr);
+    CHECK(bench.edit.Session()->ModuleCount() == 0);
+    CHECK(bench.FoundBinder() == binder);
 }
 
 } // namespace shell_sparks_edit_scripts_tests_file

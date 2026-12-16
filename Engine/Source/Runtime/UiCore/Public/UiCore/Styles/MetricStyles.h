@@ -406,6 +406,14 @@ inline constexpr MetricKey<float> PropertyGridIndexGapMetric{
 inline constexpr MetricKey<float> PropertyGridElementMenuGapMetric{
     "PropertyGrid.ElementMenuGap", 56, MetricOwner::EditorStyle,
     [](const StyleMetrics& m) noexcept { return m.spacing.xxSmall; }};
+
+// PS2 벡터 입력 칸 축 막대와 글자 사이다(Docs/Design/UiToolkit 52.4절). 성분 칸 글자는 막대 여백
+// x + 막대 폭 + 이 값에서 시작한다. UE는 3이고(SVectorInputBox LabelPadding 3 + NarrowDecorator
+// 2, SSpinBox Inset 1 + TextPadding 7) 사용자 확인으로 5로 넓힌 단계 밖 값이다.
+inline constexpr float VectorInputAxisBarTextGapValue = 5.0f;
+inline constexpr MetricKey<float> VectorInputAxisBarTextGapMetric{
+    "VectorInputBox.AxisBarTextGap", 57, MetricOwner::CoreStyle,
+    [](const StyleMetrics&) noexcept { return VectorInputAxisBarTextGapValue; }};
 inline constexpr MetricKey<Vec4> PropertyGridValuePaddingMetric{
     "PropertyGrid.ValuePadding", 26, MetricOwner::EditorStyle, [](const StyleMetrics& m) noexcept {
         return Vec4{m.spacing.large, 0.0f, m.spacing.xxSmall, 0.0f};
@@ -495,6 +503,8 @@ inline constexpr const MetricKey<float>* FloatMetricKeyTable[] = {
     &PropertyGridSearchPaddingMetric,
     &PropertyGridIndexGapMetric,
     &PropertyGridElementMenuGapMetric,
+    // PS2 벡터 입력 칸.
+    &VectorInputAxisBarTextGapMetric,
 };
 inline constexpr const MetricKey<Vec4>* MarginMetricKeyTable[] = {
     &MenuLabelPaddingMetric,

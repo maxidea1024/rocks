@@ -69,6 +69,63 @@ Result<bool> ParseByteList(TextCodecContext& context, const FieldSchema& field, 
 // bytes의 Base64 텍스트를 out 끝에 붙인다(빈 배열은 아무것도 붙이지 않는다).
 Result<void> AppendByteText(Allocator& allocator, Span<const uint8> bytes, String& out) noexcept;
 
+// 목록 원소 하나를 escape해 out 뒤에 붙인다(TextList — key면 `:`도 escape, last가 아니면 다음
+// 구분자와 escape 쌍이 되는 `\`로 끝나는 원소는 Unsupported).
+Result<void> AppendListItem(StringView text, bool key, bool last, String& out) noexcept;
+
+// ---- PropertyBag 텍스트(리플렉션 B9n3b — Docs/Design/ReflectionExtensions.ko.md 28.5절,
+// TextPropertyBag.cpp) ----
+
+// 자리의 값(필드·원소·Map 값)이 PropertyBag인지다.
+bool IsBagSlot(const TextSlot& slot) noexcept;
+
+// 종류가 대상 type id(`<>` 안 — enum·struct·클래스)를 요구하는지다.
+bool BagTypeNeedsObject(PropertyBagPropertyType type) noexcept;
+
+// 형식 철자의 종류 단어(`Int32`·`Enum` …)와 컨테이너 단어(`Array`·`Set`·`Map`)다(None이면 빈 view).
+StringView BagTypeWord(PropertyBagPropertyType type) noexcept;
+StringView BagContainerWord(PropertyBagContainerType container) noexcept;
+
+// 종류·컨테이너 단어를 읽는다(ASCII 대소문자 무시). 모르는 단어면 false다.
+bool ParseBagTypeWord(StringView word, PropertyBagPropertyType& out) noexcept;
+bool ParseBagContainerWord(StringView word, PropertyBagContainerType& out) noexcept;
+
+// 대상 텍스트(도구 이름 또는 36자·32자 TypeId — enum은 TypeId만)를 종류에 맞는 등록 레코드의 ID로
+// 읽는다. false면 failure에 진단 종류(등록 안 됨 UnknownType, 종류가 다름·enum 이름 InvalidValue)를
+// 쓴다. 오류: 조회 오류(ShuttingDown 등).
+Result<bool> ResolveBagObject(TextCodecContext& context, PropertyBagPropertyType type,
+                              StringView text, TypeId& out, ScalarFailure& failure) noexcept;
+
+// 대상 텍스트를 out 뒤에 붙인다(도구 이름이 있으면 그 이름, 없으면 — enum·수동 등록 — TypeId).
+// 오류: 대상 조회 오류, 붙이기 실패.
+Result<void> AppendBagObject(TextCodecContext& context, PropertyBagPropertyType type, TypeId id,
+                             String& out) noexcept;
+
+// 서술 하나의 형식 철자(`Map<Name,Enum<…>>` 꼴)를 out 뒤에 붙인다.
+Result<void> AppendBagSpelling(TextCodecContext& context, const PropertyBagPropertyDesc& desc,
+                               String& out) noexcept;
+
+// 단일 값 서술(컨테이너·Struct가 아님)의 단일 값 형식이다. enum이면 enum lease를 돌려주고
+// out.enumSchema가 그 lease를 가리킨다(lease를 쥔 동안만 쓴다). 오류: Struct·None은
+// InvalidArgument, enum 조회 오류.
+Result<TypeLease> BagScalarType(TextCodecContext& context, const PropertyBagPropertyDesc& desc,
+                                TextScalarType& out) noexcept;
+
+// 서술 이름 규칙(IsPropertyBagNameValid)과 같은 이름(ASCII 대소문자 무시) 중복을 본다. false면
+// failure에 InvalidValue를 쓴다.
+Result<bool> CheckBagDescNames(Span<const PropertyBagPropertyDesc> descs,
+                               ScalarFailure& failure) noexcept;
+
+// 명령행 값 텍스트 `bag(…)`를 out(모양 PropertyBag)으로 읽는다. 진단을 남기면 false이고 out은
+// Reset이다. 오류: 할당 실패, 조회 오류(그때도 out은 Reset이다).
+Result<bool> ParseBagText(TextCodecContext& context, StringView text, TextSource source,
+                          StringView pathText, TextValue& out) noexcept;
+
+// descs(와 values — 비어 있으면 값 없음, 아니면 descs와 같은 수)를 `bag(…)` 텍스트로 out 뒤에
+// 붙인다. 오류: 수 불일치 InvalidArgument, 형식 철자·값 텍스트를 쓰지 못함, 붙이기 실패.
+Result<void> FormatBagText(TextCodecContext& context, Span<const PropertyBagPropertyDesc> descs,
+                           Span<const FieldValue> values, String& out) noexcept;
+
 // 경로 단계 하나의 스키마 범위다: 클래스(lease)의 필드나 struct(view)의 멤버.
 struct SchemaScope {
     const TypeLease* lease = nullptr;

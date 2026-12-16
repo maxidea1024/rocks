@@ -444,6 +444,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::classTitle",
+      "id": "790ad244fd3145669a5660eccc170425",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::lines",
+      "id": "a249ef53b5da4a7ab114e1014d458c7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::title",
+      "id": "ff6d7586b3ff403f9887ea56649c371f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
       "id": "30649360a6134557a27ff2a0421cd000",
       "aliases": [],
@@ -1932,6 +1953,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::CookedPayloadComponent",
       "id": "82a6a8c3fc834a619c8d17bf4bf31672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::DuplicateTextActor",
+      "id": "85dab9d7fabf4f88a44a93b3b3b19c50",
       "aliases": [],
       "retired": false
     },

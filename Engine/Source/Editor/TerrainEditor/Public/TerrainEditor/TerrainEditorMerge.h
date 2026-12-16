@@ -43,6 +43,10 @@ class TransactionHistory;
 // - 취소(OnEditCancelled)는 취소된 객체에 같은 규칙이되 설정과 상관없이 전체다(되돌린 값).
 // - undo(OnUndoApplied)는 되쓴 객체를 필드와 상관없이 본다. edit layer·Terrain은 지형 전체,
 //   TerrainComponent는 그 component, 지형 root는 relativeTransform을 되썼을 때 지형 전체다.
+// - 되살림(TN2d4d): undo·redo·Cancel·Transaction 끝 통지의 revived에서 지형 proxy는 지형 전체의
+//   높이·weight, proxy가 함께 되살지 않은 TerrainComponent는 그 component를 예약한다(병합 결과
+//   merged는 기록되지 않아 스냅샷의 것이 낡을 수 있다 — UE ULandscapeComponent::PostEditUndo의
+//   RequestHeightmapUpdate·RequestWeightmapUpdate). 같은 통지 뒤 처리가 다시 만든다.
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
 //
@@ -52,15 +56,18 @@ class TransactionHistory;
 //   Transaction에 기록된다). Interactive 편집이 열려 있거나 Registry 편집 진입이 Busy면 처리하지
 //   않고 예약을 둔다(Debug 로그).
 // - undo·redo·Cancel·Transaction 끝 뒤(UndoApplied·RedoApplied·Canceled·Finalized 통지 —
-// Finalized는
-//   보통 커밋 End에서도 온다): 관찰자가 마지막 처리 뒤 새로 예약했을 때만 기록 없는 편집
-//   구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과 함께
-//   예약을 둔다.
+//   Finalized는 보통 커밋 End에서도 온다): 관찰자가 마지막 처리 뒤 새로 예약했을 때만 기록 없는
+//   편집 구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과
+//   함께 예약을 둔다.
 // - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
 // - layer info 변경(ReservePaintLayersChanged — 셸 서비스 packagesChanged): 예약만 하고 다음
 //   Tick이 처리한다.
-// - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning을 남긴다(예약은 남아 다음 처리 지점이 다시
-//   한다).
+// - 저장 전(ProcessBeforeSave — 셸 서비스 saving, TN2d5): 남은 예약을 모두 처리한다.
+// - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning, 저장 전 처리가 실패하면 Error를 남긴다
+//   (예약은 남아 다음 처리 지점이 다시 한다).
+//
+// 재저장 목록(등록 맞추기가 바꾼 proxy — TerrainInfo::ModifiedProxyCount)은 시작·통지 뒤·저장 전에
+// 패키지를 dirty로 두고 비운다(MarkModifiedProxies, TN2d5).
 //
 // 사용 예(편집 World 서비스 started·tick·ended):
 //   TerrainEditorMerge merge(world, history, paintLayers);
@@ -118,6 +125,30 @@ public:
     //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
     void Tick() noexcept;
 
+    // 저장 전 처리다(5.7절 TN2d5 — UE ALandscapeProxy::PreSave의 FlushLayerContentThisFrame, 셸
+    // 서비스 saving이 부른다 — 자동 저장 사본도 같다). 달려 있지 않으면 아무것도 하지 않는다. 기록
+    // 없는 편집 구간을 열어 새 예약 표지와 상관없이 지형 색인의 남은 예약을 모두 처리하고(레벨로
+    // 거르지 않는다), 같은 구간에서 재저장 목록을 dirty로 둔다(MarkModifiedProxies — 문서 revision
+    // 통지가 구간 닫기 한 번으로 모인다). 구간이 열리지 않거나 처리가 실패하면 Error이고 저장은
+    // 막지 않는다(남은 예약은 다음 처리 지점이 한다). 돌아올 때 구간은 닫혀 있다.
+    //
+    // 사용 예(서비스 saving):
+    //   merge->ProcessBeforeSave();
+    void ProcessBeforeSave() noexcept;
+
+    // 재저장 목록을 dirty로 두고 비운다(5.7절 TN2d5 — UE ULandscapeInfo::
+    // MarkModifiedPackagesAsDirty): 지형마다 목록 proxy의 패키지를 기록 없이 dirty로 두고
+    // (TransactionHistory::MarkPackages) 목록을 비운 뒤, 하나라도 비웠으면 문서 revision 통지를
+    // 한 번 낸다(NoteUnrecorded — 기록 없는 편집 구간 안이면 그 구간을 닫을 때). 스스로 구간을 열지
+    // 않는다. 달려 있지 않거나, 기록부에 패키지 추적기가 없거나(HasPackageTracker — 목록 그대로),
+    // 지형 색인이 없으면 아무것도 하지 않는다. 열린 Transaction이 있으면 목록을 두고 Debug 로그다
+    // (Transaction 끝 통지가 다시 한다). 셸 서비스 started(Attach 뒤)·Transaction 통지 뒤·저장 전
+    // 처리가 부른다.
+    //
+    // 사용 예(서비스 started):
+    //   merge->MarkModifiedProxies();
+    void MarkModifiedProxies() noexcept;
+
     // 칠 layer info 에셋이 바뀌었다(5.7절 TN2d4c3 — UE ALandscapeProxy::
     // OnLayerInfoObjectDataChanged): 칠 layer 사용 표(TerrainInfo::LayerAt — 구멍 자리는 엔진 구멍
     // layer)에 packages 중 하나가 있는 지형마다 weight 병합 전체를 예약하고 새 예약 표지를
@@ -164,6 +195,9 @@ private:
 
     // undo 규칙으로 되쓴 객체 하나를 본다.
     void ReserveUndone(const UndoEvent& undo) noexcept;
+
+    // 통지의 revived에서 되살린 지형 proxy·component를 예약한다(위 되살림 규칙).
+    void ReserveRevived(Span<const ObjectHandle> revived) noexcept;
 
     // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;

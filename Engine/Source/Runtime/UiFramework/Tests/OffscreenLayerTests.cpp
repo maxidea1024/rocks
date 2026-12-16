@@ -211,6 +211,34 @@ TEST(UiFramework_OffscreenLayerRecordsWithInheritedPaintState) {
     (void)layer.SetUiHostServices({});
 }
 
+// 꼭짓점 픽셀 맞춤(Docs/Design/UiToolkit 52.2절 5 — UE FWidgetRenderer): 표면 안 기록은 조상
+// 값을 물려받지 않고 뿌리 맞춤으로 시작한다. 합성 상자만 요소가 받은 값을 따르고, 값을 바꿔도
+// 다시 캡처하지 않는다.
+TEST(UiFramework_OffscreenLayerRecordsSnappedUnderDisabledSnapping) {
+    LayerBench bench;
+    REQUIRE(bench.Build());
+    OffscreenLayer& layer = *bench.layer;
+    REQUIRE(layer.SetPhase(0, 4));
+    REQUIRE(bench.Arrange(LayerSize, {}));
+    layer.SetRetainedTexture(LayerSurface);
+    PaintList recorded(bench.allocator);
+    REQUIRE(layer.RecordContent(recorded));
+    CHECK(!layer.NeedsCapture(1));
+
+    layer.SetPixelSnapping(PixelSnapping::Disabled);
+    PaintList window(bench.allocator);
+    REQUIRE(layer.Paint(window, 0));
+    REQUIRE(window.Boxes().Size() == 1);
+    CHECK(!window.Boxes()[0].pixelSnap);
+    CHECK(!layer.NeedsCapture(1));
+    recorded.Clear();
+    REQUIRE(layer.RecordContent(recorded));
+    REQUIRE(!recorded.Boxes().IsEmpty());
+    for (const PaintBox& box : recorded.Boxes()) {
+        CHECK(box.pixelSnap);
+    }
+}
+
 // 호스트는 Record를 OnPaint보다 먼저 부른다. 테마는 그때마다 창에서 찾으므로 첫 캡처 뒤 OnPaint가
 // 와도 위상을 무시하고 다시 캡처하지 않는다(45.7절 SH-F1 4·5항).
 TEST(UiFramework_OffscreenLayerFirstCaptureKeepsItsPhase) {

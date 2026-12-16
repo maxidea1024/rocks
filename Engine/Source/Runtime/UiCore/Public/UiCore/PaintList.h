@@ -15,6 +15,7 @@
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintPoint.h>
 #include <UiCore/PaintRecordPools.h>
+#include <UiCore/PixelSnapping.h>
 #include <UiCore/Styles/BoxShadow.h>
 
 namespace rocks::ui {
@@ -103,6 +104,13 @@ struct PaintBox {
     uint32 glassIndex = 0;
     // 거리장 글자 상자다(49.2절 UO1a — mode가 None이 아니면 resource는 거리장 페이지다).
     PaintDistanceField distanceField{};
+    // 꼭짓점을 픽셀에 맞추는지다(Docs/Design/UiToolkit 52.2절 — UE IsPixelSnapped). 기록할 때
+    // 목록의 현재 값(PaintList::IsPixelSnapping)으로 채운다. 거리장 글리프·삼각형·흐림·유리·AA
+    // 선·대시 선 기록은 목록 값과 관계없이 거짓이다(UE NoPixelSnapping처럼 요소 단위).
+    bool pixelSnap = false;
+    // 벡터 brush 래스터의 화소 크기다(52.2절 4 — 0이면 없음). 맞춤이 켜져 있고 렌더 변환이 축
+    // 정렬이면 DrawBatch가 왼쪽 위 꼭짓점만 맞추고 크기를 이 값으로 둔다(텍셀 1:1).
+    Vec2 snapSize{};
     bool operator==(const PaintBox&) const noexcept = default;
 };
 
@@ -371,6 +379,40 @@ public:
         bool previous_;
     };
 
+    // 지금 기록하는 상자가 꼭짓점 픽셀 맞춤을 받는지다(Docs/Design/UiToolkit 52.2절 1). 뿌리는
+    // 참이고, 요소의 PixelSnapping(Element::SetPixelSnapping)이 자기와 자손에 바꾼다. Clear가
+    // 참으로 되돌린다.
+    bool IsPixelSnapping() const noexcept;
+
+    // 범위 안에서 기록하는 상자의 픽셀 맞춤을 바꾸고 범위가 끝나면 되돌린다(UE
+    // FSlateWindowElementList::PushPixelSnappingMethod·Pop). Inherit면 지금 값을 그대로 둔다.
+    // 그리는 부품이 기록 일부만 끌 때 쓴다(AA를 끈 곡선 — AA·대시 선은 이미 맞추지 않는다, 52.2절
+    // 3). 요소별 예외(거리장·삼각형·흐림·AA 선)는 SnapToPixel 범위로 다시 켜지지 않는다.
+    //
+    // 사용 예(AA를 끈 곡선):
+    //   PaintList::PixelSnappingScope smooth{list, PixelSnapping::Disabled};
+    //   (void)list.TryAddLines(geometry, curve, style, layer);
+    class PixelSnappingScope {
+    public:
+        PixelSnappingScope(PaintList& list, PixelSnapping snapping) noexcept
+            : list_(list), previous_(list.pixelSnap_) {
+            if (snapping != PixelSnapping::Inherit) {
+                list_.pixelSnap_ = snapping == PixelSnapping::SnapToPixel;
+            }
+        }
+
+        ~PixelSnappingScope() noexcept {
+            list_.pixelSnap_ = previous_;
+        }
+
+        PixelSnappingScope(const PixelSnappingScope&) = delete;
+        PixelSnappingScope& operator=(const PixelSnappingScope&) = delete;
+
+    private:
+        PaintList& list_;
+        bool previous_;
+    };
+
     // 요소를 창 그리기 끝에 그리도록 넣는다(UE FSlateWindowElementList::QueueDeferredPainting —
     // Docs/Design/UiToolkit 48.3절). 지금 clip은 옮기지 않는다. 풀 때 요소는 자기 geometry로
     // 그리고, 상속 그리기 상태(불투명도·전경색·비활성)는 조상 사슬로 다시 구한다. 요소의 지연
@@ -404,6 +446,7 @@ private:
     LinearColor foreground_{1, 1, 1, 1};
     bool disabled_ = false;
     bool disabledExempt_ = false;
+    bool pixelSnap_ = true;
     // clip 상태 하나다. zoneCount가 0이면 scissor 사각형(bounds)이고, 아니면 zones_의 [zoneFirst,
     // zoneFirst + zoneCount) 목록과 그 경계 상자(bounds)다(45.7절 SH-F4 1항).
     //

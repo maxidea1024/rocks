@@ -1,6 +1,5 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../Private/Shell/ShellSparksDictionary.h"
-#include "../Private/Shell/ShellTagSources.h"
 #include "../Private/Shell/ShellTags.h"
 
 #include <AssetDatabase/ProjectLayout.h>
@@ -61,7 +60,7 @@ bool WriteShellTagSource(Allocator& allocator, const asset_database_test::TempPr
         return false;
     }
 
-    auto directory = Path::Combine(allocator, config.Value().View(), ShellTagSourceDirectoryName);
+    auto directory = Path::Combine(allocator, config.Value().View(), SparksTagSourceDirectoryName);
     if (!directory || !platform::MakeDirectoryTree(platform::PhysicalFileSystem(),
                                                    directory.Value().View().Data(),
                                                    directory.Value().View().ByteCount())) {
@@ -150,13 +149,12 @@ TEST(ShellTags_BuildsFromShellSourcesLikeSparks) {
     // Sparks 사전과 같은 원천 함수다: 같은 목록으로 따로 빌드한 사전이 같은 내용 해시(같은 이름·
     // 번호)이고, Sparks 사전 글자에도 원천 태그와 C++ 선언이 모두 있다.
     Array<String> configs(allocator);
-    REQUIRE(CollectShellConfigDirectories(allocator, layout, configs));
+    REQUIRE(CollectSparksConfigDirectories(allocator, layout.EngineDirectory(),
+                                           layout.ConfigDirectory(), configs));
     CHECK(configs.Size() == 2);
-    tags::TagDictionaryBuilder builder(allocator);
-    REQUIRE(AddShellTagSources(allocator, builder, configs.View()));
     tags::TagDictionary again(allocator);
     StringBuilder<256> report(allocator);
-    REQUIRE(builder.TryBuild(again, report));
+    REQUIRE(BuildSparksTagDictionary(allocator, configs.View(), again, report));
     CHECK(again.Hash() == dictionary->Hash());
 
     ShellSparksDictionary sparks(allocator, layout, nullptr);

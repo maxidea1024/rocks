@@ -149,6 +149,17 @@ Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object)
     return Result<EditorMergeObject>::Success(EditorMergeObject::Other);
 }
 
+// objects에 object가 있는지다(되살린 proxy 목록 — 짧다).
+bool EditorMergeContains(Span<const ObjectHandle> objects, ObjectHandle object) noexcept {
+    for (const ObjectHandle candidate : objects) {
+        if (candidate == object) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 // 객체를 읽지 못했을 때다. 없어진 객체는 조용히 넘기고(예약할 것이 없다) 그 밖은 Warning이다.
 void EditorMergeReadFailed(ObjectHandle object, ErrorCode error) noexcept {
     if (EditorMergeGone(error)) {
@@ -533,6 +544,54 @@ void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
     }
 }
 
+void TerrainEditorMerge::ReserveRevived(Span<const ObjectHandle> revived) noexcept {
+    // 객체마다 형을 한 번 읽는다. 지형 proxy는 지형 전체를 예약하고(proxy마다 — 같은 지형의
+    // 주인·region이 함께 되살면 두 번이지만 예약은 멱등이다), component는 모아 두었다가 그 proxy가
+    // 함께 되살지 않았을 때만 예약한다. 목록을 만들지 못하면(할당 실패) component를 모두 따로
+    // 예약한다(결과는 같고 처리만 늘어난다).
+    Array<ObjectHandle> proxies(TerrainAllocator());
+    Array<ObjectHandle> components(TerrainAllocator());
+    bool proxiesListed = true;
+    for (const ObjectHandle object : revived) {
+        bool proxy = false;
+        bool component = false;
+        {
+            auto lease = world_.Objects().AcquireType(world_.Access(), object);
+            if (!lease) {
+                EditorMergeReadFailed(object, lease.Error());
+                continue;
+            }
+
+            proxy = lease.Value().IsA(ObjectTypeIdOf<TerrainProxy>());
+            component = lease.Value().IsA(ObjectTypeIdOf<TerrainComponent>());
+        }
+
+        if (proxy) {
+            ReserveTerrain(object, EditorMergeAllKinds);
+            proxiesListed = proxiesListed && proxies.TryPushBack(object).IsOk();
+        } else if (component && !components.TryPushBack(object)) {
+            ReserveComponent(object);
+        }
+    }
+
+    for (const ObjectHandle component : components) {
+        if (proxiesListed) {
+            auto owner = world_.With<TerrainComponent>(
+                component, [](TerrainComponent& value) noexcept { return value.GetOwner(); });
+            if (!owner) {
+                EditorMergeReadFailed(component, owner.Error());
+                continue;
+            }
+
+            if (EditorMergeContains(proxies.View(), owner.Value())) {
+                continue;
+            }
+        }
+
+        ReserveComponent(component);
+    }
+}
+
 void TerrainEditorMerge::ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept {
     auto guid = world_.With<TerrainProxy>(
         terrain, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
@@ -665,8 +724,15 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
         return;
     }
 
+    if (!event.revived.IsEmpty()) {
+        ReserveRevived(event.revived);
+    }
+
+    // 재저장 목록은 병합 처리 여부와 상관없이 비운다(처리 구간을 열었으면 닫기 전에 — 통지가
+    // 하나로 모인다).
     constexpr const char* where = "after an undo, redo, cancel or transaction end";
     if (!newRequests_ || processing_ || !CanProcessNow(where)) {
+        MarkModifiedProxies();
         return;
     }
 
@@ -676,10 +742,12 @@ void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& even
                      "Terrain merge processing {Where} was left for later: an unrecorded edit "
                      "scope could not be opened: {Error}",
                      StringView(where), ErrorCodeName(scope.Error()));
+        MarkModifiedProxies();
         return;
     }
 
     ProcessAt(where);
+    MarkModifiedProxies();
 }
 
 void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& history,
@@ -751,6 +819,66 @@ void TerrainEditorMerge::Tick() noexcept {
     if (!ProcessAt(where)) {
         newRequests_ = false;
         deferredPending_ = false;
+    }
+}
+
+void TerrainEditorMerge::ProcessBeforeSave() noexcept {
+    if (observers_ == nullptr) {
+        return;
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge before saving could not run: an unrecorded edit scope could not "
+                   "be opened; the level is saved without it: {Error}",
+                   ErrorCodeName(scope.Error()));
+        return;
+    }
+
+    if (auto merged = ProcessPending(); !merged) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge before saving failed; the level is saved without it and the "
+                   "requests stay for the next processing point: {Error}",
+                   ErrorCodeName(merged.Error()));
+    }
+
+    MarkModifiedProxies();
+}
+
+void TerrainEditorMerge::MarkModifiedProxies() noexcept {
+    if (observers_ == nullptr || !history_.HasPackageTracker()) {
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return;
+    }
+
+    bool cleared = false;
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const TerrainInfo& info = subsystem->InfoAt(index);
+        if (info.ModifiedProxyCount() == 0) {
+            continue;
+        }
+
+        // 열린 Transaction 안의 MarkPackages는 그 Transaction에 기록 밖 변경 표지를 켠다.
+        if (history_.IsOpen()) {
+            Log::Debug(LogTerrainEditor,
+                       "Terrain proxies adjusted at registration are marked modified after the "
+                       "open transaction ends");
+            return;
+        }
+
+        history_.MarkPackages(info.ModifiedProxies());
+        // 방금 읽은 색인이라 지형이 있다.
+        (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
+        cleared = true;
+    }
+
+    if (cleared) {
+        history_.NoteUnrecorded();
     }
 }
 

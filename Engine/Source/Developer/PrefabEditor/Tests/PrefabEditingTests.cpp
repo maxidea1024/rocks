@@ -819,7 +819,7 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     const PackageAssetRemap selfRewrite[] = {{FixedId(CopyId), PrefabSelfReference}};
     REQUIRE(EncodePrefabBody(scene.env.allocator, committed.registry, scene.env.types, access,
                              handles.View(), probe.Guids(), normalized, nullptr,
-                             WorldBodySoftRewrite{selfRewrite}));
+                             WorldBodyRewrite{selfRewrite}));
     CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) ==
           copy->contentRevision);
 }

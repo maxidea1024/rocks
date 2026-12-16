@@ -104,6 +104,15 @@ public:
     // 스레드 전용이다(이 subsystem의 모든 함수와 같다).
     bool HasMergeRequests(const Guid& terrainGuid) const noexcept;
 
+    // 지형의 재저장 목록(TerrainInfo::ModifiedProxyCount)을 비운다(5.7절 TN2d5 — UE
+    // ULandscapeInfo::MarkModifiedPackagesAsDirty의 비우기). 에디터 병합 처리기가 목록 proxy의
+    // 패키지를 dirty로 둔 뒤 부른다. 지형이 없으면 NotFound다. 그 지형의 TerrainInfo::
+    // ModifiedProxies() span은 여기서 무효가 된다. 스레드: 게임 스레드 전용이다.
+    //
+    // 예: history.MarkPackages(info.ModifiedProxies());
+    //     (void)subsystem->ClearModifiedProxies(info.TerrainGuid());
+    Result<void> ClearModifiedProxies(const Guid& terrainGuid) noexcept;
+
     // World 질의다(2.7절 TN2c2b·4.4절 — UE ULandscapeInfo·ALandscapeProxy 질의). 지금 높이 원천은
     // component 편집 원천의 병합 높이라 에디터 데이터 빌드에만 있다(쿠킹 원천과 게임 빌드는 TN3).
     // "지형 정점 공간"은 x·y가 지형 정점 좌표(quad 단위), z가 로컬 높이(cm, Actor scale 전)다
