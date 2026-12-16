@@ -34,6 +34,12 @@ ViewportWidgetOwner* UserWidget::ViewportOwner() const noexcept {
     return viewportOwner_;
 }
 
+void UserWidget::ForgetViewportOwner(const ViewportWidgetOwner* owner) noexcept {
+    if (owner != nullptr && viewportOwner_ == owner) {
+        viewportOwner_ = nullptr;
+    }
+}
+
 void UserWidget::NotifyViewportOwnerRemoved() noexcept {
     auto* owner = viewportOwner_;
     viewportOwner_ = nullptr;

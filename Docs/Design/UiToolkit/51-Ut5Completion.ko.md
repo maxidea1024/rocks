@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 9(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
+- 상태: 개정 10(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -38,6 +38,12 @@
     - 창 안 영역은 텍스처에 그려 호스트가 합성한다(`RecordToTexture` — `WorldWidgetPresenter`와 같은 보관 pass).
     - `GameViewportHost::SetMouseLocked`는 viewport 영역에 가둔다. 창 안 영역을 가두려고 `platform::Window`에 영역 잠금(`SetMouseLockArea`)을 더한다(UE `LockMouseToWidget`이 viewport Widget 사각형에 가둔다).
     - `RouteInput` 결과에 `Consumed`(capture를 건 누름을 게임에도 UI에도 주지 않음)를 적는다. `GameOnly` 적용은 바로 capture한다(UE `UseHighPrecisionMouseMovement`는 viewport가 포인터를 잡는다 — `PlayerController.cpp` 6445행).
+  - 개정 10(a496a70bd 리뷰 반영 — 51.5절):
+    - capture 중 커서를 숨기면 상대 이동이다(UE `AcquireFocusAndCapture` — `SceneViewport.cpp` 756–783행). `GameAndUi` 끌기가 화면 끝에서 멈추지 않는다.
+    - 떼는 길이 실패해도 Widget의 owner 포인터를 지운다(`UserWidget::ForgetViewportOwner`). `Detach`·`Deinitialize`·플레이어 제거 동안 `AddWidget`은 `Busy`다(떼는 통지 hook이 다시 붙여 낡은 owner가 남지 않게).
+    - 창 focus를 되찾으면 영구 capture 모드는 바로 capture한다(UE `OnFocusReceived` 1418–1440행 — 에디터는 포인터 원인일 때만). `FocusLost` 사건도 창 focus를 끈다.
+    - `누름 동안` capture는 왼쪽·가운데·오른쪽 단추가 모두 올라가야 푼다(UE 851행). 포인터 위치를 모르면 상대 이동 기준점은 viewport 가운데다(UE 1435행).
+    - `GameViewportUi`가 붙은 채 지워지면 Error를 남기고 스스로 `Detach`한다. outer 없는 Widget의 slot 부모 사슬 제안은 받지 않았다(Rocks 패널은 outer 없는 자식을 `WrongContext`로 거절해 그런 Widget이 생기지 않는다). "해체 통지는 다음 프레임" 문장을 바로잡았다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -113,7 +119,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 | `GameViewportHost`(UiWorld interface) | `FSceneViewport`가 쓰는 창 기능 | 호스트가 구현한다. `SetCursorVisible`·`SetMouseLocked`(viewport 영역 가둠 — UE `LockMouseToWidget(viewport Widget)`)·`LockPointer(x, y)`(viewport 지역 좌표)·`UnlockPointer`(상대 이동 — UE high precision) 넷이다. 모두 `platform::Window`에 있는 기능이다(`Window.h` 279–298행). 창 안 영역이면 호스트가 좌표에 영역 원점을 더하고 영역 잠금을 쓴다(아래 "창 안 viewport"). capture는 창 기능이 아니라 `GameViewportUi`의 논리 상태다(포인터를 UI hit test 없이 게임에 준다 — UE Slate 포인터 소유). OS capture는 Windows 창이 누르는 동안 스스로 건다(`Win64Window.cpp` 1929·1937행 — 창 밖 놓음을 받기 위함) |
 | `GameViewportUiSubsystem` | `UGameViewportSubsystem` | `EngineSubsystem`, `ViewportWidgetOwner` 구현. 호스트가 `Attach(GameViewportUi&)`·`Detach`로 창을 건다. 창 없는 헤드리스·서버는 붙이지 않는다(그때 `AddWidget`은 `NotReady`). `AddWidget(widget, slot)`은 전체 화면 canvas, `AddWidgetForPlayer(widget, localPlayer, slot)`은 그 플레이어 layer에 `AddToViewport(…, this)`로 붙인다. `RemoveWidget`·`IsWidgetAdded`. slot은 UE `FGameViewportWidgetSlot`(anchor·offset·정렬·z 순서·`autoRemoveOnWorldDestroyed` 기본 켬, `GameViewportSubsystem.h` 22–45행)에 `World* world`를 더한다(UE는 Widget의 `GetWorld()` — Rocks Widget은 World를 모르고, World는 Object가 아니다). 자동 제거가 켜졌는데 world가 null이면 `InvalidArgument`다(조용히 남기지 않는다). `OnWorldDestroyed(Engine&, World&)`(`Engine.h` 73행)가 그 World의 자동 제거 slot을 떼고, 끈 slot도 표의 World 포인터를 지운다(주소 재사용에 안전) |
 | `PlayerScreenUi` | `UGameViewportClient` 플레이어 추가·제거 + `APlayerController::SetInputMode` | LocalPlayer Subsystem. `Initialize(LocalPlayer&)`가 `player.GetEngine()` → `GameViewportUiSubsystem`을 찾는다. `LocalPlayer::GetEngine()`은 이번에 더하는 Gameplay API다(UE `ULocalPlayer::GetGameInstance()->GetEngine()`). LocalPlayer Subsystem은 Registry를 받지 않아 `OwnerHandle`로 GameInstance를 읽을 수 없기 때문이다. LocalPlayer는 Registry 객체라 GameInstance 포인터 대신 자기보다 오래 사는 `Engine`의 포인터만 든다(`CreateLocalPlayer`가 `owner_`와 함께 넣는다). Subsystem이 없으면 `NotFound`와 Error 로그로 실패한다 — 그러면 `CreateLocalPlayer`가 그 오류로 실패하고 만든 것을 되돌린다(`GameInstance.h` 190–194행). 붙은 창이 있으면 플레이어 layer를 더한다. 창이 없는 것은 정상이다(뒤의 `Attach`가 layer를 만든다). `Deinitialize`가 그 플레이어의 Widget을 떼고 표 항목도 지운 뒤 layer를 지운다(UE는 `GameViewportClient.cpp` 3364행 `NotifyPlayerRemoved` → `GameLayerManager`가 layer를 떼고, Subsystem 표는 약한 참조로 남긴다 — Rocks는 표도 지운다). `SetInputMode(mode)`(아래) |
-| `UserWidget` 소유 플레이어 | `UUserWidget::SetPlayerContext`(`UserWidget.h` 399행)·`GetOwningLocalPlayer`(408행) | UiWidget은 Gameplay에 기대지 않으므로 `SetOwningPlayer(ObjectHandle localPlayer)`·`OwningPlayer()`로 handle만 든다. 전파: 설정하면 자기 WidgetTree 안의 UserWidget을 덮어쓴다(UE 1426–1442행). 템플릿 생성 때 값이 없는 하위 UserWidget이 바깥 값을 받는다(UE 146·251·389행). 하위 UserWidget이 자기 Element를 만들 때 값이 없으면 가장 가까운 조상 UserWidget의 값을 받는다. 조상은 outer 사슬(Widget → WidgetTree → 그 트리의 UserWidget)로 찾는다(UE 부모 `RebuildWidget` 1208행·`UpdatePlayerContextIfInvalid` 2853–2871행). 부모를 다시 만들지 않는 실행 중 하위(엔트리 상자·풀 재사용·`AddChild`)도 이 규칙으로 받는다. UE는 부모 `RebuildWidget`이 아래로 밀어 넣고 하위는 `Initialize` 때 outer 값만 끌어온다. 실행 중 하위까지 덮는 것은 UE와 다른 점이다. 목록 엔트리 풀(`WidgetPool`)이 만든 엔트리는 outer가 없다. 그래서 풀이 소유 Widget(목록을 가진 Widget handle)을 선택 인자로 받아, 대여할 때 값이 없는 엔트리에 그 Widget의 가장 가까운 UserWidget 값을 준다(UE `FUserWidgetPool`이 `OwningWidget`으로 `CreateWidget` — `UserWidgetPool.h` 119–124행) |
+| `UserWidget` 소유 플레이어 | `UUserWidget::SetPlayerContext`(`UserWidget.h` 399행)·`GetOwningLocalPlayer`(408행) | UiWidget은 Gameplay에 기대지 않으므로 `SetOwningPlayer(ObjectHandle localPlayer)`·`OwningPlayer()`로 handle만 든다. 전파: 설정하면 자기 WidgetTree 안의 UserWidget을 덮어쓴다(UE 1426–1442행). 템플릿 생성 때 값이 없는 하위 UserWidget이 바깥 값을 받는다(UE 146·251·389행). 하위 UserWidget이 자기 Element를 만들 때 값이 없으면 가장 가까운 조상 UserWidget의 값을 받는다. 조상은 outer 사슬(Widget → WidgetTree → 그 트리의 UserWidget)로 찾는다(UE 부모 `RebuildWidget` 1208행·`UpdatePlayerContextIfInvalid` 2853–2871행). 부모를 다시 만들지 않는 실행 중 하위(엔트리 상자·풀 재사용·`AddChild`)도 이 규칙으로 받는다. UE는 부모 `RebuildWidget`이 아래로 밀어 넣고 하위는 `Initialize` 때 outer 값만 끌어온다. 실행 중 하위까지 덮는 것은 UE와 다른 점이다. 목록 엔트리 풀(`WidgetPool`)이 만든 엔트리는 outer가 없다. 그래서 풀이 소유 Widget(목록을 가진 Widget handle)을 선택 인자로 받아, 대여할 때 값이 없는 엔트리에 그 Widget의 가장 가까운 UserWidget 값을 준다(UE `FUserWidgetPool`이 `OwningWidget`으로 `CreateWidget` — `UserWidgetPool.h` 119–124행). outer 사슬만 보면 된다: 패널 자식은 모두 같은 WidgetTree가 outer여야 하고(`PanelWidget::ValidateNewChild` — outer 없이 만든 Widget의 `AddChild`는 `WrongContext`), UE처럼 `NewObject` 뒤 `AddChild`한 outer 없는 Widget이 생기지 않는다. `SetOwningPlayer`는 대여 중인 풀 엔트리를 덮어쓰지 않는다(트리 밖이다 — UE `SetPlayerContext`도 풀을 돌지 않는다). 소유자를 바꾸면 목록을 다시 채운다 |
 
 **플레이어 식별.** `GameViewportUi`·Subsystem은 LocalPlayer handle로 플레이어를 가린다. `LocalPlayer::Index`는 앞 플레이어가 빠지면 당겨져 식별자가 아니다. `WorldWidgetComponent`의 `playerId`(화면 공간 투사 대상)는 지금처럼 index로 두고, 호스트가 프레임마다 `PlayerLayerAt(index)`로 canvas를 찾아 넘긴다(UE `UWidgetComponent`도 `OwnerPlayer`가 없으면 첫 LocalPlayer다).
 
@@ -132,7 +138,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 호스트가 바꾸는 것: `Resize`는 패널 크기, 포인터 사건 좌표는 패널 원점을 뺀 값, `LockPointer(x, y)`는 원점을 더해 창에 넘긴다. `SetWindowFocused`는 창 focus가 아니라 viewport 패널이 키보드 focus를 가졌는지다(Tryout 게임 입력은 viewport focus일 때만 — Strata SP-IN1). `SetFullscreen`은 끈다.
   - 패널 밖 포인터는 호스트가 넘기지 않는다. 다만 capture 중에는 놓음까지 넘긴다(UE도 capture한 viewport가 받는다).
 - 영역 잠금: `platform::Window::SetMouseLocked`는 client 영역 전체만 가둔다. `Window::SetMouseLockArea(IntRect clientArea)`를 더한다. 잠금이 켜져 있으면 그 사각형에 가두고, 빈 사각형이면 client 전체다(지금 동작). 이동·크기 바뀜·초점 재획득 때 다시 가두는 규칙은 그대로다. Win64는 `ClipCursor`에 그 사각형을 넣는다. 다른 플랫폼은 지금 잠금 구현과 같은 자리에서 사각형을 쓰고, 잠금이 없는 플랫폼은 지금처럼 `Unsupported`다. Strata 호스트의 `GameViewportHost::SetMouseLocked`가 패널 사각형으로 이것을 쓴다. PlatformWindow 커서 기능은 UiToolkit 21.3·23.5절 몫이라 UI 세션이 더한다.
-- 시험: `RecordToTexture`가 보관 pass 하나를 viewport 크기로 쌓는다. 원점을 뺀 지역 좌표의 클릭이 그 Widget에 닿는다. 영역 잠금은 PlatformWindow 시험(빈 사각형 = 전체, 사각형 지정 뒤 해제)으로 본다.
+- 시험: `RecordToTexture`가 보관 pass 하나를 viewport 크기로 쌓는다. 원점을 뺀 지역 좌표의 클릭이 그 Widget에 닿는다. 영역 잠금은 PlatformWindow `MouseLockClip` 시험(빈 사각형 = client 전체, client 밖은 잘림, 겹침이 없으면 빈 사각형 — 창 구현은 이때 Warning을 남기고 가둠을 푼다)으로 본다.
 - Strata가 할 일(알림): `ShellTryout`의 Engine Subsystem 칸에 `GameViewportUiSubsystem`, LocalPlayer 목록에 `PlayerScreenUi`를 넣고(`TryoutEngineSubsystemCapacity` 2 → 3), Tryout viewport마다 `GameViewportUi`·`GameViewportHost`를 만들어 `Attach`·`Detach`하고, 입력을 `RouteInput`에 보내 `ToGame`만 세션에 주며, 그리기에서 `RecordToTexture`를 부른다. ST10e(SP-RN1·SP-IN1) 때 한다.
 
 **소유 플레이어 규칙.** `AddWidgetForPlayer`는 Widget에 소유 플레이어가 없으면 그 플레이어로 정한다. 다른 플레이어가 소유한 Widget이면 `InvalidArgument`다. UE `AddToScreen`은 소유 플레이어를 정하지 않는다(`SlotInfo.LocalPlayer`만 기록 — 소유는 `CreateWidget` 때 정한다). Rocks는 WidgetAsset 인스턴스 생성에 소유 인자가 없어서 붙일 때 정한다 — UE와 다른 점이다.
@@ -152,13 +158,17 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - 게임 입력 무시면 UI에 주고 게임에 주지 않는다.
   - capture 중 포인터 입력은 UI를 거치지 않고 게임에 준다(UE에서 capture한 viewport가 포인터를 바로 받는다).
   - 그 밖의 입력은 UI에 먼저 준다. UI가 처리하지 않은 입력은 게임에 준다(UE도 Slate가 먼저 받고 처리하지 않은 것이 viewport로 간다).
-  - capture 상태 기계(UE `FSceneViewport`): 처리하지 않은 누름에서 capture 모드대로 capture를 걸고, 잠금 모드대로 `SetMouseLocked`를 건다. capture 중 커서 숨김이면 커서를 숨긴다. 상대 이동이면 `LockPointer`를 쓴다. 놓음에서 `누름 동안` 모드는 푼다. 영구 모드는 창 focus를 잃을 때 푼다. `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다.
+  - capture 상태 기계(UE `FSceneViewport`): 처리하지 않은 누름에서 capture 모드대로 capture를 걸고, 잠금 모드대로 `SetMouseLocked`를 건다. capture 중 커서 숨김이면 커서를 숨긴다. 상대 이동이거나 capture 중 커서를 숨기면 `LockPointer`를 쓴다(UE `AcquireFocusAndCapture`는 커서를 숨기면 늘 `UseHighPrecisionMouseMovement` — `SceneViewport.cpp` 756–783행). 잠금 자리는 누른 자리라 놓으면 커서가 그 자리에 다시 보인다(UE `MousePosBeforeHiddenDueToCapture`). 포인터 위치를 아직 모르면 viewport 가운데다(UE 1435행 `GetSizeXY()/2`). `누름 동안` 모드는 왼쪽·가운데·오른쪽 단추가 모두 올라간 놓음에서 풀고, `오른쪽 누름 동안`은 그 놓음이 오른쪽 단추일 때만 푼다(UE 832–860행). 영구 모드는 창 focus를 잃을 때 푼다. focus 상실은 `SetWindowFocused(false)`와 `FocusLost` 사건 둘 다로 안다.
+  - 창 focus를 되찾으면(`SetWindowFocused(true, captureAllowed)`) 영구 capture 모드이고 입력 무시가 아니면 viewport 가운데를 기준점으로 바로 capture한다(UE `OnFocusReceived` — 1418–1440행, `AcquireFocusAndCapture(GetSizeXY()/2)`). UE 에디터는 focus 원인이 마우스일 때만이므로 Tryout 호스트는 포인터 누름으로 viewport focus를 얻었을 때만 `captureAllowed`를 켠다. Sandbox는 늘 켠다. `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다.
 - UG2의 `ScreenInputRouter`도 활성 화면의 입력 설정을 같은 viewport 상태에 쓴다. `ScreenInputHost`(21.3절)는 `PlayerScreenUi`가 구현한다. 지금 메서드 중 `SetIgnoreMoveInput`·`SetIgnoreLookInput`·`FlushPressedKeys`는 UE에서 PlayerController 몫(플레이어별)이라 viewport 하나인 `GameViewportUi`가 구현할 수 없다. viewport 부분(capture·잠금·커서·입력 무시)만 `PlayerScreenUi`가 `GameViewportUi`로 넘긴다. 규칙은 UE CommonUI와 같다: 화면 활성 상태가 바뀔 때 적용하고, 마지막으로 쓴 쪽이 이긴다. 21.3절 `ScreenInputHost`를 viewport 상태 묶음으로 넓히는 일은 UG2에서 21.3절을 먼저 고쳐 한다.
 - Sandbox의 입력 다리는 지금 모든 입력을 `InputState`로 넣는다. UG1은 Sandbox 입력을 바꾸지 않는다. HUD는 입력을 받지 않는다. Sandbox 입력을 `RouteInput`에 잇는 일은 UG2의 선행 요청이다.
 
 **수명.**
 - 소유는 Element 쪽이다: `GameViewportUi` root → layer canvas → root 유지 Element → UserWidget(5.1·5.4절).
-- 떼면(`RemoveWidget`·직접 `RemoveFromParent`·World 제거·플레이어 제거·`Detach`) root 유지 Element가 사라진다. 해체 통지는 다음 프레임에 돈다(21.4절 미룬 해체). 그 뒤 수집에서 UserWidget이 거두어진다(UV7 GC 결과).
+- 떼면(`RemoveWidget`·직접 `RemoveFromParent`·World 제거·플레이어 제거·`Detach`) root 유지 Element가 사라진다. `RemoveFromParent` → `ReleaseElements`는 해체 통지(`OnDestruct`)까지 그 자리에서 돈다. 다음 프레임으로 미루는 것은 `ReleaseElements` 없이 Element를 놓은 경우뿐이다(21.4절 미룬 해체). 그 뒤 수집에서 UserWidget이 거두어진다(UV7 GC 결과).
+- 떼는 동안 붙이기: `Detach`·Subsystem `Deinitialize`·플레이어 제거가 Widget을 떼는 동안 `AddWidget`·`AddWidgetForPlayer`는 `Busy`다. 해체 통지 hook이 다시 붙이면 모으기가 끝난 뒤라 낡은 owner를 든 Widget이 남기 때문이다.
+- 떼기가 실패해도(layer 문맥 오류 등) Subsystem은 Warning을 남기고 표 항목과 Widget의 owner 포인터를 함께 지운다(`UserWidget::ForgetViewportOwner(owner)` — 그 owner일 때만 지운다).
+- `GameViewportUi`가 Subsystem에 붙은 채 지워지면 Error를 남기고 스스로 `Detach`한다(`Attach`가 역참조를 남긴다).
 - 시점: UE는 `OnWorldCleanup`·`OnWorldBeginTearDown`(EndPlay 전후, `.cpp` 38–40행)부터 뗀다. Rocks `OnWorldDestroyed`는 EndPlay 뒤 저장소를 놓기 직전이다. 그 사이에 HUD가 Actor를 보면 파괴된 것일 수 있다. Widget은 Actor를 handle로만 들고 읽을 때 확인한다(raw pointer 금지).
 
 **Sandbox HUD.**
@@ -198,6 +208,11 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - capture 중 포인터는 UI Widget 위에서도 `ToGame`이다.
   - `UiOnly{focus 없음}`은 기존 UI focus를 유지하고 키가 `ToUi`다.
   - `GameOnly` capture 중 `UiOnly`로 바꾸면 capture가 풀리고 포인터가 `ToUi`다.
+  - `GameAndUi` capture 중 상대 이동(`LockPointer`)이다. 위치를 모를 때 `GameOnly` 기준점은 가운데다.
+  - 왼쪽 누름 → 오른쪽 누름 → 왼쪽 놓음이면 capture가 남고, 오른쪽까지 놓으면 풀린다. `오른쪽 누름 동안`은 오른쪽 놓음만 푼다.
+  - 창 focus를 되찾으면 영구 모드는 바로 capture한다(`captureAllowed` 꺼짐이면 하지 않는다). `FocusLost`·`PointerCaptureLost` 사건이 capture를 푼다. `LockInFullscreen`은 전체 화면일 때만 가둔다.
+- 수명(개정 10): 해체 통지 hook이 `Detach` 중 `AddWidget`하면 `Busy`이고, 끝난 뒤 표와 owner가 비어 있다. fixture가 `Detach` 없이 끝나도 Subsystem `Deinitialize`가 모두 뗀다. 직접 뗀 뒤 World 제거는 아무것도 하지 않는다. 붙은 채 지운 `GameViewportUi`는 Error와 함께 스스로 떨어진다.
+- 그리기: `Record`가 창 대상 하나를 viewport 크기로, `RecordToTexture`가 보관 pass 하나를 투명 바탕으로 쌓는다. 두 플레이어 layer는 창 전체 사각형이다.
 
 **다른 세션.**
 - 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 렌더 쪽 새 hook이 없다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`다. 그래서 선행 요청은 없다.
