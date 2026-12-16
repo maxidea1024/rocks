@@ -1608,6 +1608,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::NativeSubobjectActor::part",
+      "id": "c835e482e2a44721a314afadd74260d5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::NeedyActor::needy",
       "id": "344791e63f6a43ca99f841a7c0cd36e7",
       "aliases": [],
@@ -1939,6 +1946,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::NativePayloadObject",
       "id": "c510995f78e34189939b868293c6da73",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::NativeSubobjectActor",
+      "id": "e959779299294c289da80acdcd14b93b",
       "aliases": [],
       "retired": false
     },

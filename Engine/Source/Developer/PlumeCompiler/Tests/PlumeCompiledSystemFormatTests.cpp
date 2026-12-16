@@ -1,7 +1,7 @@
-#include "PlumeCompilerTestLogs.h"
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Encoding/ByteReader.h>
@@ -10,6 +10,7 @@
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompiledSystemWriter.h>
 #include <PlumeVm/PlumeVmProgram.h>
+#include <TestSupport/Test.h>
 
 // PU4e3a 결과 형식 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e3, 시험 목록 06.12.12절): 컴파일 결과 → byte → PlumeCompiledSystemData 왕복(바이트 코드·

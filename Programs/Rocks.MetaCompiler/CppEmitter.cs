@@ -741,6 +741,7 @@ internal static partial class CppEmitter
         EmitGetterOf(type, native, Line);
         EmitApplyOf(type, native, Line);
         EmitEditHooks(native, Line);
+        EmitCookedLevelDataHook(native, Line);
         Line("static RuntimeTypeOps Ops(ModuleLease module = {}) noexcept;");
         Body($"RuntimeTypeOps {self}::Ops(ModuleLease module) noexcept {{");
         Body($"auto ops = MakeRuntimeTypeOps<{native}, {(type.Abstract ? "true" : "false")}>(Move(module));");
@@ -891,6 +892,8 @@ internal static partial class CppEmitter
         Body($"#if {EditorDataCondition}");
         Body($"ops.editHooks = GeneratedType<{native}>::template EditHooks<>();");
         Body("#endif");
+        // 쿠킹 레벨 데이터 hook(LevelPackage 7.6절)은 모든 빌드에 싣는다(쿠킹 레벨 로드가 부른다).
+        Body($"ops.readCookedLevelData = GeneratedType<{native}>::template CookedLevelDataHook<>();");
         Body("ops.completeFieldLayout = true;");
         // 모든 필드 encode thunk가 생성 코드다(클래스 기본값 레코드의 원본 모드 — Docs/Design/RuntimeClassMetadata.ko.md 'A5a 레코드').
         Body("ops.generatedFieldCodecs = true;");
@@ -1885,6 +1888,31 @@ internal static partial class CppEmitter
         Line("return hooks;");
         Line("}");
         Line("#endif");
+    }
+
+    // 쿠킹 레벨 데이터 hook 감지다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절 — 모든 빌드). 편집 hook과 같은 방식이다: 이름 찾기가
+    // 기반 체인의 가장 가까운 선언을 고르고 GeneratedType<C>(C의 friend) 안이라 private hook도 부른다. CookedLevelDataReader를 const 참조·참조·
+    // rvalue 참조로 받는 호출이 되면 hook이고, 계약 형식 `Result<void> (Self::*)(CookedLevelDataReader&) noexcept`로 바꿀 수 있어야 한다 — 아니면
+    // RMC2907 문구의 static_assert다. 보이지 않는 hook(기반의 private hook·이름 가림)은 null이고 등록이 기반 레코드에서 물려받는다.
+    private static void EmitCookedLevelDataHook(string native, Action<string> Line)
+    {
+        const string param = "::rocks::CookedLevelDataReader";
+        const string pointer = $"::rocks::Result<void> (Self::*)({param}&) noexcept";
+        string shape = $"requires {{ static_cast<{pointer}>(&Self::ReadCookedLevelData); }}";
+        Line($"template <class Self = {native}>");
+        Line($"static ::rocks::Result<void> (*CookedLevelDataHook() noexcept)(Object&, {param}&) noexcept {{");
+        Line($"if constexpr (requires(Self& self, const {param}& value) {{ self.ReadCookedLevelData(value); }} ||");
+        Line($"              requires(Self& self, {param}& value) {{ self.ReadCookedLevelData(value); }} ||");
+        Line($"              requires(Self& self, {param}&& value) {{ self.ReadCookedLevelData(static_cast<{param}&&>(value)); }}) {{");
+        Line($"static_assert({shape}, \"cooked level data hook ReadCookedLevelData must be 'Result<void> ReadCookedLevelData(CookedLevelDataReader&) noexcept' (RMC2907)\");");
+        Line($"if constexpr ({shape}) {{");
+        Line($"return +[](Object& object, {param}& value) noexcept -> ::rocks::Result<void> {{");
+        Line($"return (static_cast<Self&>(object).*static_cast<{pointer}>(&Self::ReadCookedLevelData))(value);");
+        Line("};");
+        Line("}");
+        Line("}");
+        Line("return nullptr;");
+        Line("}");
     }
 
     // 생성 setter 정의와 SetterOf thunk가 함께 쓰는 본문이다(두 쓰기 경로의 의미가 갈라지지 않게 한 곳에서 낸다 — CN-D13·CN-D14): object(이

@@ -37,13 +37,14 @@ bool R2SameValue(const ValueType& left, const ValueType& right) noexcept {
     return left.kind == right.kind && left.type == right.type;
 }
 
-// 두 엔진 필드 schema가 같은지다(이름·속성 byte·값 형식까지).
+// 두 엔진 필드 schema가 같은지다(이름·속성 byte·값 형식·편집 블록 내용까지 — 35장 32.109절
+// f3b2-D4).
 bool R2SameField(const FieldSchema& left, const FieldSchema& right) noexcept {
     return left.id == right.id && left.kind == right.kind && left.flags == right.flags &&
            R2SameSpan(left.name, right.name) && R2SameSpan(left.attributes, right.attributes) &&
            R2SameValue(left.value, right.value) && R2SameValue(left.element, right.element) &&
            R2SameValue(left.key, right.key) && left.maxElements == right.maxElements &&
-           (left.editor == nullptr) == (right.editor == nullptr) &&
+           detail::SameScriptFieldEditor(left.editor, right.editor) &&
            R2SameSpan(left.displayName, right.displayName) &&
            R2SameSpan(left.toolName, right.toolName) &&
            left.eventParameters.Size() == right.eventParameters.Size();

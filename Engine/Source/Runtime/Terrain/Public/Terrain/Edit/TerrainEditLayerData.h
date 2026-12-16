@@ -40,6 +40,11 @@ struct ROCKS_TERRAIN_API TerrainEditLayerData {
     // AlreadyExists, 할당 실패는 OutOfMemory. 포인터는 weights를 바꾸기 전까지 유효하다.
     Result<TerrainEditLayerWeights*> TryAddWeights(const AssetId& layerInfo,
                                                    usize vertexCount) noexcept;
+
+    // 모든 평면을 새 저장소로 깊게 복사한다(Docs/Design/Terrain 5.5절 TN2d2 — layer 항목 기록을
+    // 남기는 sink가 뺀 항목을 쥘 때). 실패: 할당 실패 OutOfMemory. 예:
+    //   auto kept = removed.TryClone();
+    Result<TerrainEditLayerData> TryClone() const noexcept;
 };
 
 } // namespace rocks

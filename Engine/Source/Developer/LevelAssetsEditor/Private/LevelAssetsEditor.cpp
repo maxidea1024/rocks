@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Guid.h>
 #include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelComponentTable.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelDuplicateRecord.h>
 #include <Core/Memory/UniquePtr.h>
@@ -15,6 +16,7 @@
 #include <World/Level.generated.h>
 #include <World/World.h>
 
+#include "LevelComponentRows.h"
 #include "LevelEntityOrder.h"
 
 // 레벨 패키지 편집기 도구다(Docs/Design/LevelPackage 2.4·3.2절).
@@ -278,7 +280,8 @@ Result<ObjectHandle> FindDuplicateAsset(void* user, AssetId asset) noexcept {
 // PA1f3c2).
 struct LevelCopySource {
     explicit LevelCopySource(Allocator& allocator) noexcept
-        : types(allocator), subobjects(allocator), rows(allocator), references(allocator) {
+        : types(allocator), subobjects(allocator), rows(allocator), componentData(allocator),
+          references(allocator) {
     }
 
     BulkDataRef body{};
@@ -288,6 +291,9 @@ struct LevelCopySource {
     Array<WorldBodySubobject> subobjects;
     // entityLevels 행 사본이다((high, low) 정렬 — 복제 hook이 묶음 레벨 행의 entity를 바꾼다).
     Array<LevelEntityLevel> rows;
+    // componentData 행 사본이다(복제 hook이 entity를 사본 값으로 바꾼다 — 07-ComponentData.ko.md
+    // 7.7절).
+    Array<LevelComponentData> componentData;
     Array<ObjectHandle> references;
 };
 
@@ -340,7 +346,7 @@ Result<void> ReadLevelCopySource(const AssetTypeHookContext& context, bool withR
     }
 
     out.rows = Move(rows);
-    return Result<void>::Success();
+    return level_detail::CopyLevelComponentRows(level.componentData.View(), out.componentData);
 }
 
 // 원본 본문 bytes를 정책 없는 임시 Registry로 해석해 Entity ID를 다시 매긴다(World RemapEntities —
@@ -576,7 +582,8 @@ Result<void> CollectCrossLevelRemaps(const AssetTypeHookContext& context, AssetI
 // Write·Restore가 원본 대표 칸과 맞바꾼다(할당 없음 — Restore가 실패하지 않게).
 class LevelDuplicateFields final : public AssetDuplicateFields {
 public:
-    explicit LevelDuplicateFields(Allocator& allocator) noexcept : entityLevels(allocator) {
+    explicit LevelDuplicateFields(Allocator& allocator) noexcept
+        : entityLevels(allocator), componentData(allocator) {
     }
 
     Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
@@ -597,6 +604,7 @@ public:
     }
 
     Array<LevelEntityLevel> entityLevels;
+    Array<LevelComponentData> componentData;
 
 private:
     // 칸을 asset과 맞바꾼다. asset을 쓰기로 얻지 못하면 아무것도 바꾸지 않는다.
@@ -615,6 +623,9 @@ private:
         Array<LevelEntityLevel> held = Move(pointer.Value()->entityLevels);
         pointer.Value()->entityLevels = Move(entityLevels);
         entityLevels = Move(held);
+        Array<LevelComponentData> heldData = Move(pointer.Value()->componentData);
+        pointer.Value()->componentData = Move(componentData);
+        componentData = Move(heldData);
         return Result<void>::Success();
     }
 };
@@ -709,14 +720,24 @@ Result<void> DuplicateLevel(const AssetTypeHookContext& context,
         return replaced;
     }
 
+    // componentData 행의 entity는 본문 Actor와 같은 변환으로 바꾸고 다시
+    // 정렬한다(07-ComponentData.ko.md 7.7절 — subPath·byte는 그대로, bulk는 writer가 원본에서
+    // 옮긴다).
+    for (LevelComponentData& row : source.componentData) {
+        row.entity = DeriveGuid(World::DuplicatedEntityDomain, context.asset.value, row.entity);
+    }
+
+    algo::Sort(source.componentData.View(), &LevelComponentDataLess);
+
     // 행 level은 원본 값이다 — writer가 묶음 표로 사본 id를 쓴다.
-    if (changedRows != 0) {
+    if (changedRows != 0 || !source.componentData.IsEmpty()) {
         auto fields = UniquePtr<LevelDuplicateFields>::TryMake(allocator, allocator);
         if (!fields) {
             return Result<void>::Failure(fields.Error());
         }
 
         fields.Value()->entityLevels = Move(source.rows);
+        fields.Value()->componentData = Move(source.componentData);
         if (auto given = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(fields.Value())));
             !given) {
             return given;

@@ -31,3 +31,23 @@ class Errors : ScriptableComponent {
     @edit(Min: 1.5, Max: -1.5) var BackwardFloat: float = 0.0;
     @edit(Min: 1, Max: Top) var Tiny: int8 = 0;
 }
+
+class MoreRanged : ScriptableComponent {
+    @edit(Min: -0, Max: 3) var Zero: uint8 = 0;
+    @edit(Min: -1, Max: 0.5) var Mixed: float = 0.0;
+    @edit(Min: -3.4028235e38, Max: 3.4028235e38) var Edge: float32 = 0.0;
+}
+
+class MoreErrors : ScriptableComponent {
+    @edit(Min: 10, Max: 1) var BackwardUnsigned: uint8 = 0;
+    @edit(Min: 3, Max: 2.5) var MixedBackward: float = 0.0;
+    @edit(Max: 3.4028236e38) var PastEdge: float32 = 0.0;
+    @edit(Min: -3.4028236e38) var PastLow: float32 = 0.0;
+}
+
+struct BadTint {
+    @edit(Min: -1) var Level: uint8 = 0;
+    @edit(Max: 300) var Shade: uint8 = 0;
+    @edit(Min: 0.5) var Count: int = 0;
+    @edit(Min: 2, Max: 1.5) var Alpha: float32 = 1.0;
+}

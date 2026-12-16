@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <SparksCompiler/Literal.h>
 #include <SparksCompiler/LanguageCatalog.h>
+#include <SparksVm/Bytecode.h>
 
 #include "CompilationChecker.h"
 #include "StringLiteralReader.h"
@@ -153,9 +154,10 @@ double SecondsOf(const ConstantValue& value) noexcept {
 
     return math::IsFinite(value.real) ? value.real : -1.0;
 }
-// attribute 범위 인자 값(정수 리터럴·const는 Integer)이다.
+
 // `@edit` 범위 값이 숫자 필드 타입에 들어가는지다(32.107절 f3b-D2 — 정수는 비트 폭, float32는
-// float 최댓값 이하의 크기).
+// 언어의 float32 상수 변환처럼 반올림해도 유한한 크기). 정수 0은 부호 없이 넘어온다(리터럴 읽기와
+// 상수 접기가 0의 부호를 지운다).
 bool EditRangeFits(const ConstantValue& value, NumericInfo numeric) noexcept {
     if (numeric.kind == NumericKind::Float) {
         if (numeric.bits != 32) {
@@ -165,7 +167,7 @@ bool EditRangeFits(const ConstantValue& value, NumericInfo numeric) noexcept {
         const double number = value.kind == ConstantValue::Kind::Integer
                                   ? static_cast<double>(value.magnitude)
                                   : (value.real < 0.0 ? -value.real : value.real);
-        return number <= static_cast<double>(NumericLimits<float>::Max());
+        return number < Float32RoundingLimit;
     }
 
     if (value.kind != ConstantValue::Kind::Integer || numeric.bits == 0 || numeric.bits > 64) {
@@ -210,6 +212,7 @@ StringView EditRangeTypeName(NumericInfo numeric) noexcept {
     }
 }
 
+// attribute 범위 인자 값(정수 리터럴·const는 Integer)이다.
 double BoundOf(const ConstantValue& value) noexcept {
     if (value.kind == ConstantValue::Kind::Integer) {
         const double magnitude = static_cast<double>(value.magnitude);

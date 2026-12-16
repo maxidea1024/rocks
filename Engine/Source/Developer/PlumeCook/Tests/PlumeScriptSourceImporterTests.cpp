@@ -59,7 +59,7 @@ Guid SourceGuid(StringView text) noexcept {
 // 원본 하나를 가져온다(importer·문맥·결과).
 struct SourceRun {
     SourceRun(SourceEnv& env, StringView text, AssetId asset, ObjectHandle existing = {}) noexcept
-        : context(env, text, asset, existing), result(importer.Import(context)) {
+        : context(env.objects, env.roots, text, asset, existing), result(importer.Import(context)) {
     }
 
     PlumeScriptSourceImporter importer;

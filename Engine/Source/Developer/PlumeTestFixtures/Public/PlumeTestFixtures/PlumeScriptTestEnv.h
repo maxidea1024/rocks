@@ -1,6 +1,6 @@
 #pragma once
 
-#include "PlumeCompilerTestEnv.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Containers/Array.h>
@@ -70,9 +70,13 @@ struct ScriptEnv {
     }
 
     ~ScriptEnv() {
-        CHECK(catalog.Unregister(registry).IsOk());
-        CHECK(objects.Shutdown(objects.OwnerAccess()));
-        CHECK(modules.Unregister().IsOk());
+        // 해제 결과는 시험 대상(남은 객체·등록)이라 판정으로 보고한다(06.12.13절 공용 fixture).
+        Expect(catalog.Unregister(registry).IsOk(), "Plume script test catalog did not unregister",
+               __FILE__, __LINE__);
+        Expect(static_cast<bool>(objects.Shutdown(objects.OwnerAccess())),
+               "Plume script test objects did not shut down", __FILE__, __LINE__);
+        Expect(modules.Unregister().IsOk(), "Plume script test types did not unregister", __FILE__,
+               __LINE__);
     }
 
     RegistryOptions Options() noexcept {
@@ -364,11 +368,13 @@ inline void IrText(const PlumeCompiledScript& compiled, StringBuilderBase& out) 
 // ScriptRun 기본 ID 표 크기다(영속 ID — free 목록 0..크기−1, 행 수보다 커야 한다).
 inline constexpr usize ScriptRunIdCapacity = 64;
 
-// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다. 영속 ID 표는 free
-// 목록이 0..ScriptRunIdCapacity−1(행 r은 Capacity−1−r을 받음)인 기본 표를 묶는다.
-struct ScriptRun {
-    ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
-        : compiled(compiledIn), data(rows), uniforms(TestAllocator()), idToIndex(TestAllocator()),
+// 바이트 코드를 layout 열로 rows행 실행하는 바탕이다. 입자 열은 이름으로 채우고 읽고 uniform은
+// slot으로 채운다. 영속 ID 표는 free 목록이 0..ScriptRunIdCapacity−1(행 r은 Capacity−1−r을 받음)인
+// 기본 표를 묶는다. 컴파일 결과(ScriptRun)와 읽은 결과 형식(DataRun — PlumeDataRunTestEnv.h)이
+// 쓴다.
+struct VmRun {
+    VmRun(Span<const uint8> bytecode, const PlumeDataSetLayout& layoutIn, usize rows) noexcept
+        : layout(layoutIn), data(rows), uniforms(TestAllocator()), idToIndex(TestAllocator()),
           freeIds(TestAllocator()), spawnedIds(TestAllocator()) {
         Need(rows <= ScriptRunIdCapacity &&
                  static_cast<bool>(idToIndex.TryResize(ScriptRunIdCapacity)) &&
@@ -386,36 +392,37 @@ struct ScriptRun {
         ids.freeCount = static_cast<int32>(ScriptRunIdCapacity);
         ids.spawnedIds = spawnedIds.View();
         data.ids = &ids;
-        Need(compiled.succeeded, "Plume script test compile failed");
         PlumeVmLoadRejection rejection;
-        Need(static_cast<bool>(
-                 PlumeVmProgram::Load(compiled.vm.bytecode.View(), program, rejection)),
+        Need(static_cast<bool>(PlumeVmProgram::Load(bytecode, program, rejection)),
              "Plume script test program was rejected");
-        for (uint32 index = 0; index < compiled.particleLayout.FloatComponentCount(); ++index) {
+        for (uint32 index = 0; index < layout.FloatComponentCount(); ++index) {
             data.AddFloatIn();
             data.AddFloatOut();
         }
 
-        for (uint32 index = 0; index < compiled.particleLayout.Int32ComponentCount(); ++index) {
+        for (uint32 index = 0; index < layout.Int32ComponentCount(); ++index) {
             data.AddIntIn();
             data.AddIntOut();
         }
 
-        for (uint32 index = 0; index < compiled.particleLayout.HalfComponentCount(); ++index) {
+        for (uint32 index = 0; index < layout.HalfComponentCount(); ++index) {
             data.AddHalfIn();
             data.AddHalfOut();
         }
 
-        Need(static_cast<bool>(uniforms.TryResize(compiled.vm.uniformCount)), "uniforms failed");
+        Need(static_cast<bool>(uniforms.TryResize(program.UniformCount())), "uniforms failed");
         for (uint32& slot : uniforms) {
             slot = 0;
         }
     }
 
+    VmRun(const VmRun&) = delete;
+    VmRun& operator=(const VmRun&) = delete;
+
     PlumeDataSetVariable Variable(StringView name) const noexcept {
-        auto index = compiled.particleLayout.FindVariable(name);
+        auto index = layout.FindVariable(name);
         Need(static_cast<bool>(index), "Plume script test attribute is missing");
-        return compiled.particleLayout.Variable(index.Value());
+        return layout.Variable(index.Value());
     }
 
     void SetFloat(StringView name, uint32 component, usize row, float value) noexcept {
@@ -435,15 +442,10 @@ struct ScriptRun {
         data.intIn[Variable(name).int32Start + component][row] = static_cast<uint32>(value);
     }
 
-    void SetUniform(StringView name, uint32 component, uint32 bits) noexcept {
-        for (const PlumeCompiledUniform& uniform : compiled.uniforms) {
-            if (uniform.name.View() == name) {
-                uniforms[uniform.firstSlot + component] = bits;
-                return;
-            }
-        }
-
-        platform::Fatal("Plume script test uniform is missing");
+    // uniform slot 하나를 채운다.
+    void SetSlot(uint32 slot, uint32 bits) noexcept {
+        Need(slot < uniforms.Size(), "Plume script test uniform slot is out of range");
+        uniforms[slot] = bits;
     }
 
     PlumeVmExecutionReport Execute() noexcept {
@@ -464,7 +466,7 @@ struct ScriptRun {
         return static_cast<int32>(data.intOut[Variable(name).int32Start + component][row]);
     }
 
-    const PlumeCompiledScript& compiled;
+    const PlumeDataSetLayout& layout;
     PlumeVmProgram program;
     RunData data;
     Array<uint32> uniforms;
@@ -472,6 +474,52 @@ struct ScriptRun {
     Array<int32> freeIds;
     Array<int32> spawnedIds;
     PlumeVmIdTable ids;
+};
+
+// from 실행의 출력 열을 to 실행의 입력 열로 옮긴다(layout 변수마다, rows행 — 단계 사이 데이터셋).
+inline void VmRunCarry(VmRun& from, VmRun& to, const PlumeDataSetLayout& layout,
+                       usize rows) noexcept {
+    for (int32 index = 0; index < layout.VariableCount(); ++index) {
+        const PlumeDataSetVariable variable = layout.Variable(index);
+        for (usize row = 0; row < rows; ++row) {
+            for (uint32 component = 0; component < variable.floatCount; ++component) {
+                to.SetFloat(variable.name, component, row,
+                            from.OutFloat(variable.name, component, row));
+            }
+
+            for (uint32 component = 0; component < variable.int32Count; ++component) {
+                to.SetInt(variable.name, component, row,
+                          from.OutInt(variable.name, component, row));
+            }
+        }
+    }
+}
+
+// 성공한 컴파일 결과의 바이트 코드다(실패한 결과는 시험 준비 실패).
+inline Span<const uint8> ScriptRunBytecode(const PlumeCompiledScript& compiled) noexcept {
+    Need(compiled.succeeded, "Plume script test compile failed");
+    return compiled.vm.bytecode.View();
+}
+
+// 컴파일 결과를 rows행 실행한다. 입자 열·uniform은 이름으로 채우고 읽는다.
+struct ScriptRun : VmRun {
+    ScriptRun(const PlumeCompiledScript& compiledIn, usize rows) noexcept
+        : VmRun(ScriptRunBytecode(compiledIn), compiledIn.particleLayout, rows),
+          compiled(compiledIn) {
+    }
+
+    void SetUniform(StringView name, uint32 component, uint32 bits) noexcept {
+        for (const PlumeCompiledUniform& uniform : compiled.uniforms) {
+            if (uniform.name.View() == name) {
+                SetSlot(uniform.firstSlot + component, bits);
+                return;
+            }
+        }
+
+        platform::Fatal("Plume script test uniform is missing");
+    }
+
+    const PlumeCompiledScript& compiled;
 };
 
 inline constexpr usize OptimizeCheckRows = 8;
@@ -541,13 +589,20 @@ inline bool OptimizeCheckSameOutputs(const ScriptRun& first, const ScriptRun& se
            OptimizeCheckSameColumns(first.data.intOut, second.data.intOut);
 }
 
+// 다듬기를 끈 컴파일과 결과(성공·메시지 수·실행 출력)가 같은지 판정으로 보고한다(시험 대상 —
+// 06.12.13절 공용 fixture).
 inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
                                const PlumeCompiledScript& optimized) noexcept {
     request.optimize = false;
     auto plain = CompilePlumeScript(request);
-    Need(static_cast<bool>(plain), "CompilePlumeScript without optimize failed");
-    CHECK(plain.Value().succeeded == optimized.succeeded);
-    CHECK(plain.Value().messages.Size() == optimized.messages.Size());
+    if (!Expect(static_cast<bool>(plain), "CompilePlumeScript without optimize failed", __FILE__,
+                __LINE__) ||
+        !Expect(plain.Value().succeeded == optimized.succeeded &&
+                    plain.Value().messages.Size() == optimized.messages.Size(),
+                "Plume optimize changed the compile outcome", __FILE__, __LINE__)) {
+        return;
+    }
+
     if (!optimized.succeeded || !plain.Value().succeeded || OptimizeCheckSkips(plain.Value().ir)) {
         return;
     }
@@ -556,8 +611,9 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     ScriptRun second(plain.Value(), OptimizeCheckRows);
     const PlumeVmExecutionReport firstReport = OptimizeCheckExecute(first);
     const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
-    CHECK(firstReport.outputCount[0] == secondReport.outputCount[0]);
-    CHECK(OptimizeCheckSameOutputs(first, second));
+    Expect(firstReport.outputCount[0] == secondReport.outputCount[0] &&
+               OptimizeCheckSameOutputs(first, second),
+           "Plume optimize changed the run results", __FILE__, __LINE__);
 }
 
 // 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그

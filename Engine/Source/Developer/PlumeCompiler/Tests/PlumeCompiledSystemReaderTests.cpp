@@ -1,5 +1,5 @@
-#include "PlumeCompilerTestEnv.h"
-#include "PlumeCompilerTestLogs.h"
+#include <PlumeTestFixtures/PlumeCompilerTestEnv.h>
+#include <PlumeTestFixtures/PlumeCompilerTestLogs.h>
 
 #include <Base/InitializerList.h>
 #include <Core/Text/String.h>
@@ -9,6 +9,7 @@
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeUniformSourceKind.h>
+#include <TestSupport/Test.h>
 
 // PU4e3b 결과 형식 읽기 검사 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.11-Composition.ko.md PU4e3, 시험 목록 06.12.12절): 손으로 만든 구역 byte(기준 시스템 —

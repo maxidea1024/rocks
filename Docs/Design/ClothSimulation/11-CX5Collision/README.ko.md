@@ -4,7 +4,7 @@
 
 ## 11. CX5 세부: 충돌
 
-3.8절(CX5)을 원본 식·순서로 적는다(개정 35).
+3.8절(CX5)을 원본 식·순서로 적는다(개정 35, CX5b 개정 36, CX5c 개정 37).
 
 - 옮기는 원본은 legacy `FPBDEvolution` 경로다(3.2절).
   - 충돌 자료 꺼내기·형상 목록: `FClothingSimulationCollider::ExtractPhysicsAssetCollision`·`FLODData::Add`·`FLODData::Update`·`Add`·`PreUpdate`·`Update`(`CC/Private/ChaosCloth/ChaosClothingSimulationCollider.cpp:69–420, 428–495, 539–792, 833–978`).
@@ -17,3 +17,5 @@
 
 - [11.1 단계 나눔](11.01-Stages.ko.md)
 - [11.2 CX5a — 충돌 자료 꺼내기·형상 목록](11.02-CX5aCollisionData.ko.md)
+- [11.3 CX5b — 충돌 입자 상태](11.03-CX5bCollisionParticles.ko.md)
+- [11.4 CX5c — 입자 충돌 규칙](11.04-CX5cParticleCollision.ko.md)
