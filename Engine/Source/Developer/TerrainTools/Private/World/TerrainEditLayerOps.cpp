@@ -310,6 +310,10 @@ Result<bool> TerrainLayerOpsRefuseAlpha(World& world, const TerrainLayerOpsStack
     auto type = world.Objects().AcquireType(world.Access(), handle);
     if (type) {
         typeName = type.Value().Name();
+    } else {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Layer} type cannot be read: {Error}",
+                   stack.terrainGuid, layer, ErrorCodeName(type.Error()));
     }
 
     Log::Warning(LogTerrainTools,
@@ -694,6 +698,10 @@ Result<bool> TerrainLayerOpsRefuseClear(World& world, const TerrainLayerOpsStack
         auto type = world.Objects().AcquireType(world.Access(), stack.layers[stack.target]);
         if (type) {
             typeName = type.Value().Name();
+        } else {
+            Log::Error(LogTerrainTools,
+                       "Terrain {Terrain} edit layer {Layer} type cannot be read: {Error}",
+                       stack.terrainGuid, layer, ErrorCodeName(type.Error()));
         }
 
         Log::Warning(LogTerrainTools,
@@ -784,9 +792,11 @@ TerrainLayerOpsClearedEntry(const TerrainEditLayerData& entry,
 
 // 항목이 쥔 평면 byte다(기록 예산 셈).
 usize TerrainLayerOpsEntryBytes(const TerrainEditLayerData& entry) noexcept {
-    usize bytes = (entry.heights.Size() + entry.heightAlpha.Size()) * sizeof(uint16);
+    usize bytes = entry.heights.Size() * sizeof(entry.heights[0]) +
+                  entry.heightAlpha.Size() * sizeof(entry.heightAlpha[0]);
     for (const TerrainEditLayerWeights& weights : entry.weights) {
-        bytes += weights.weights.Size() * sizeof(uint8) + weights.alpha.Size() * sizeof(uint16);
+        bytes += weights.weights.Size() * sizeof(weights.weights[0]) +
+                 weights.alpha.Size() * sizeof(weights.alpha[0]);
     }
 
     return bytes;
@@ -837,6 +847,10 @@ Result<bool> TerrainLayerOpsClear(World& world, const TerrainLayerOpsStack& stac
     TerrainWorldEdit& edit = opened.Value();
     Array<TerrainLayerOpsClearChange> changes(TerrainAllocator());
     if (auto reserved = changes.TryReserve(edit.ComponentCount()); !reserved) {
+        Log::Error(LogTerrainTools,
+                   "Terrain {Terrain} edit layer {Operation} could not reserve its change "
+                   "list: {Error}",
+                   stack.terrainGuid, operation, ErrorCodeName(reserved.Error()));
         return Result<bool>::Failure(reserved.Error());
     }
 
@@ -877,14 +891,6 @@ Result<bool> TerrainLayerOpsClear(World& world, const TerrainLayerOpsStack& stac
         return Result<bool>::Success(false);
     }
 
-    const usize budget = sink.SnapshotBudgetBytes();
-    if (bytes > budget) {
-        Log::Warning(LogTerrainTools,
-                     "Terrain {Terrain} edit layer {Layer} {Operation} records {Bytes} bytes, more "
-                     "than the undo budget of {Budget} bytes; it may not be undoable",
-                     stack.terrainGuid, layer, operation, bytes, budget);
-    }
-
     for (const TerrainLayerOpsClearChange& change : changes) {
         const TerrainComponentEditData& data = edit.EditData(change.component);
         TerrainLayerEntryRecord record;
@@ -905,7 +911,16 @@ Result<bool> TerrainLayerOpsClear(World& world, const TerrainLayerOpsStack& stac
         }
     }
 
-    // 기록이 모두 끝났다: 항목 내용을 맞바꾼다(할당 없음 — 실패할 수 없다).
+    // 기록이 모두 끝났다. 예산을 넘었으면 알린다(기록이 실패한 조작에는 남기지 않는다).
+    const usize budget = sink.SnapshotBudgetBytes();
+    if (bytes > budget) {
+        Log::Warning(LogTerrainTools,
+                     "Terrain {Terrain} edit layer {Layer} {Operation} records {Bytes} bytes, more "
+                     "than the undo budget of {Budget} bytes; it may not be undoable",
+                     stack.terrainGuid, layer, operation, bytes, budget);
+    }
+
+    // 항목 내용을 맞바꾼다(할당 없음 — 실패할 수 없다).
     for (TerrainLayerOpsClearChange& change : changes) {
         TerrainEditLayerData& entry = edit.EditData(change.component).layers[change.position];
         TerrainEditLayerData previous = Move(entry);

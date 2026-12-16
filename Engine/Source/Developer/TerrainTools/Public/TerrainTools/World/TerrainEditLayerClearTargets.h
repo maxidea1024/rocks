@@ -29,7 +29,10 @@ enum class TerrainEditLayerClearTargets : uint8 {
 };
 
 // 알려진 표지 모두다(범위 검사용).
-inline constexpr uint8 TerrainEditLayerClearTargetsMask = 7;
+inline constexpr uint8 TerrainEditLayerClearTargetsMask =
+    static_cast<uint8>(static_cast<uint8>(TerrainEditLayerClearTargets::Heightmap) |
+                       static_cast<uint8>(TerrainEditLayerClearTargets::Weightmap) |
+                       static_cast<uint8>(TerrainEditLayerClearTargets::Visibility));
 
 constexpr TerrainEditLayerClearTargets operator|(TerrainEditLayerClearTargets left,
                                                  TerrainEditLayerClearTargets right) noexcept {

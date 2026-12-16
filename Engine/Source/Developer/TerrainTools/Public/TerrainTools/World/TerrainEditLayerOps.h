@@ -142,10 +142,12 @@ CanClearTerrainEditLayerPaintLayer(World& world, ObjectHandle terrain, const Gui
 // Heightmap은 높이를 모두 32768로, Weightmap은 구멍 layer가 아닌 weight 평면을, Visibility는 구멍
 // layer 평면을 뺀다(alpha 평면 포함, 다른 layer 보정 없음). 바뀌는 component마다 sink에 항목
 // 바꿔 넣기(Removed 원래 항목, Added 지운 항목)를 기록한 뒤 바꾸고, 기록 byte가
-// sink.SnapshotBudgetBytes()를 넘으면 Warning이다. 바뀌면 전체 병합(높이·weight)을 예약한다.
+// sink.SnapshotBudgetBytes()를 넘으면(기록이 모두 성공한 뒤) Warning이다. 바뀌면 전체
+// 병합(높이·weight)을 예약한다.
 // 오류: 빈·모르는 대상 표지는 InvalidArgument와 Error, 거부는 InvalidArgument와 Warning, 진행 중
-// 편집 Busy, 편집 원천 묶음 열기 오류, 할당 실패 OutOfMemory, sink 기록 실패는 그 오류(모두
-// 아무것도 바꾸지 않는다 — 호출자는 Transaction을 Cancel한다). 예:
+// 편집 Busy, 편집 원천 묶음 열기 오류, 할당 실패 OutOfMemory, sink 기록 실패는 그 오류다(모두
+// 아무것도 바꾸지 않는다). 바꾼 뒤 병합 예약 실패는 그 오류와 Error이고 바뀐 항목과 기록은
+// 남는다(공통 규칙). 실패하면 호출자는 Transaction을 Cancel해 기록으로 되돌린다. 예:
 //   auto cleared = ClearTerrainEditLayer(world, terrain, layerGuid,
 //                                        TerrainEditLayerClearTargets::Heightmap, sink);
 ROCKS_TERRAINTOOLS_API Result<bool> ClearTerrainEditLayer(World& world, ObjectHandle terrain,

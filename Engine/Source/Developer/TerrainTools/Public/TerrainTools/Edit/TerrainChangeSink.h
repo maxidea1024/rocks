@@ -29,8 +29,8 @@ public:
     virtual Result<void> RecordChange(const TerrainChangeRecord& change) noexcept = 0;
 
     // edit layer 조작이 component의 layer 항목을 넣거나 빼기 전에 부른다(5.5절 TN2d2). 실패를
-    // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed는 이 호출
-    // 동안만 유효하다.
+    // 돌려주면 조작은 그 오류로 끝나고 아무 component도 바꾸지 않는다. entry.removed와
+    // entry.added는 이 호출 동안만 유효하다(sink가 복사한다).
     virtual Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept = 0;
 
     // 한 조작이 남길 수 있는 기록 byte 예산이다(5.5절 TN2d2b1 — 큰 Clear·Delete가 넘으면
