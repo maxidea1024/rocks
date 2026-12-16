@@ -7,6 +7,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Core/TypeKey.h>
 #include <ScriptGame/ScriptProgram.h>
 #include <ScriptWorld/ScriptSession.h>
 
@@ -62,9 +63,17 @@ enum class ScriptProgramMissing : uint8 {
 // 수명: host가 session·bridge·프로그램을 가진다. Open은 한 번이고, Close가 성공한 뒤에만 소멸할
 // 수 있다(등록이 runtime 함수표를 가리킨다 — ScriptSession 계약, 열린 채 소멸은 Fatal). 프로그램을
 // 처음부터 다시 세우려면(f3-D9) 닫고 새 host를 만든다. 스레드: session과 같은 스레드 전용이다.
+//
+// 합류 host(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D2 — 임시 Registry 묶기)는
+// OpenJoined로 연 host다: parent의 지금 세대와 bridge 설정을 빌리고 자기 bridge 넷을 만든다.
+//   ScriptProgramHost joined(allocator, parent.Session().TypeShare());
+//   if (joined.OpenJoined(parent)) { (void)joined.Session().BindRegistry(...); }
+//   ... (void)joined.Session().ReleaseRegistry(registry); (void)joined.Close();
 class ROCKS_SCRIPTGAME_API ScriptProgramHost final {
 public:
-    explicit ScriptProgramHost(Allocator& allocator) noexcept;
+    // share는 session에 넘기는 클래스 등록 공유 객체다(ScriptSession 생성자와 같다 — null이면 공유
+    // 없음).
+    explicit ScriptProgramHost(Allocator& allocator, ScriptTypeShare* share = nullptr) noexcept;
     ~ScriptProgramHost();
     ScriptProgramHost(const ScriptProgramHost&) = delete;
     ScriptProgramHost& operator=(const ScriptProgramHost&) = delete;
@@ -77,11 +86,19 @@ public:
     Result<void> Open(StringView programFile, const ScriptProgramBridges& bridges,
                       ScriptProgramMissing missing) noexcept;
 
+    // parent의 지금 세대(CurrentProgram)와 bridge 설정(Bridges)으로 연다(32.129절 b2-D2·R4):
+    // 프로그램을 다시 읽지 않고 parent 세대를 빌리며(같은 모듈 객체라 공유 객체 합류의 경로·
+    // contentHash가 같다), bridge 넷은 새로 만든다(bridge 하나는 session 하나만 섬긴다). parent의
+    // 합류 수를 올리고 Close가 내린다 — 합류가 있는 동안 parent Close는 Busy, Collect는 세대를
+    // 놓지 않는다. 실패(Error 로그): 두 번째 열기·parent 미열림·자기 자신 WrongContext, bridge
+    // 설치·모듈 추가 거부는 그 오류. 수명: parent보다 먼저 닫는다.
+    Result<void> OpenJoined(ScriptProgramHost& parent) noexcept;
+
     // 목록을 다시 읽어 reload를 요청한다(e-D9 — 정지 실행은 Cancel). 바뀌지 않은 모듈은 지금 세대의
     // 객체를 함께 쥔다(ScriptProgram::ShareUnchangedModules). 대기 요청이 있으면 새 요청이 칸을
     // 덮는다(덮인 세대는 Collect가 놓는다). 먼저 풀린 대기 요청을 정리해(Collect 첫 단계) 바뀌지
     // 않은 모듈의 기준이 실제 적용된 세대가 되게 한다(Collect 없이 다시 불러도 적용된 세대를 놓지
-    // 않는다). 실패: 열기 전 WrongContext, 읽기 실패는 요청하지 않고
+    // 않는다). 실패: 열기 전·합류 host WrongContext, 읽기 실패는 요청하지 않고
     // 앞 프로그램을 유지한다(그 오류 — Warning 로그), 모듈 없는 목록 Unsupported, 할당 실패
     // OutOfMemory.
     Result<void> ReloadProgram() noexcept;
@@ -92,7 +109,8 @@ public:
     void Collect() noexcept;
 
     // session을 닫는다(열지 않았거나 Open이 실패했어도 부른다). 실패는 ScriptSession::Close와
-    // 같다(Busy — Sparks 객체가 남았다). 성공하면 IsOpen이 거짓이다.
+    // 같다(Busy — Sparks 객체가 남았다). 합류 host가 열려 있어도 Busy다(32.129절 R4 — Error 로그).
+    // 성공하면 IsOpen이 거짓이다(합류 host면 parent 합류 수를 내린다).
     Result<void> Close() noexcept;
 
     // 열렸는지다(Open 성공 뒤·Close 전).
@@ -107,6 +125,16 @@ public:
     // session 목록의 프로그램이다(열린 동안 — 적용된 reload가 바꾼다).
     const ScriptProgram* CurrentProgram() const noexcept {
         return current_;
+    }
+
+    // Open이 받은 bridge 설정이다(OpenJoined는 parent 것 — 열기 전이면 기본값).
+    const ScriptProgramBridges& Bridges() const noexcept {
+        return bridges_;
+    }
+
+    // 이 host 세대를 빌려 열린 합류 host 수다(32.129절 R4).
+    usize JoinedCount() const noexcept {
+        return joined_;
     }
 
     // 읽은 목록 경로다(Open 뒤).
@@ -147,6 +175,12 @@ private:
     const ScriptProgram* pending_ = nullptr;
     // Open을 불렀는지다(성공·실패 모두 — 두 번째 Open 거부).
     bool opened_ = false;
+    ScriptProgramBridges bridges_{};
+    // 합류 host면 세대를 빌린 parent다(Close가 합류 수를 내린다).
+    ScriptProgramHost* parent_ = nullptr;
+    usize joined_ = 0;
 };
 
 } // namespace rocks
+
+ROCKS_DECLARE_NATIVE_TYPE_KEY(rocks::ScriptProgramHost, ROCKS_SCRIPTGAME_API)
