@@ -136,6 +136,8 @@ UE는 weld한 자식 body의 형상을 루트 입자에 더하고(`FBodyInstance
 
 **진단.** `WeldFailed`(Warning — WeldBody 실패, 자기 body를 다시 만든다).
 
+**weld 부분 나열(2026-12-17 — 천 환경 충돌 CX7c2b1, ClothSimulation 13.4.8절).** `CollectWeldedParts(body, parts)`는 이 컴포넌트의 부착 하위 트리(깊이 우선·자식 차례, body 없는 중간 컴포넌트를 거친 자손 포함)에서 `weldRoot_`가 자기이고 `weldBody_`가 `body`인 컴포넌트를 `parts` 끝에 더한다(자기는 넣지 않는다 — UE `ShapeToBodiesMap`의 자식 body들). 읽기만 한다. 오류는 할당 실패뿐이다. UE 형상 차례(weld한 차례)와 달리 트리 차례다.
+
 **시험(`Physics/Tests/PhysicsWeldTests.cpp` — 컴포넌트 경로).** `WeldTo`·같은 부모 다시 붙이기, weld 자식을 가진 컴포넌트를 다른 루트에 weld(자손 이동), body 없는 가운데 컴포넌트(루트 상태 다시 만들기·가운데 떼기), 풀기 연쇄, 충돌 켬 왕복·부분 충돌 켬, weld 자식 시뮬레이션 켬·형상 변경·sweep hit 없음, Kinematic 루트에 `weldSimulatedBodies`(자식 시뮬레이션 꺼짐), 게임 World 밖 autoWeld 없음, 그리고 시뮬레이션하는 루트 + `autoWeld` 자식: 자식 body 없음·`IsWelded`·질의 hit 컴포넌트가 자식, 루트가 Kinematic이면 weld 안 함, QueryOnly 자식은 weld 안 함, `weldSimulatedBodies` 부착으로 weld, 떼기·자식 파괴·루트 상태 파괴로 unweld(자식 body 다시 생김), 루트 시뮬레이션 켬으로 `ApplyWeldOnChildren`, 직접 이동하면 다시 weld(새 자리 hit), 부모 이동은 다시 weld하지 않음, API 전달(자식 `AddImpulse`가 루트 속도를 바꿈, 자식 `SetEnableGravity`가 루트 값을 바꿈, `GetMass`는 루트 질량), weld 자식 overlap, 깨움 이벤트 전달.
 
 ### 7.1.24 PH6b3 구현 세부(2026-11-28)
