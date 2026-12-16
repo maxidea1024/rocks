@@ -384,6 +384,55 @@ TEST(Terrain_CreateTerrainDefaultHeightsAndPlacement) {
     CHECK(scene.logs.ToolErrors() == 0);
 }
 
+// 준비 뒤 지형 GUID를 stolen(크기가 다른 지형의 것)으로 바꿔 등록이 거부되게 하는 sink다(기본
+// SpawnActor·DestroyActor — 부른 수를 센다).
+class CreateStealGuidSink final : public TerrainChangeSink {
+public:
+    Guid stolen;
+    ObjectHandle actor{};
+    uint32 destroyed = 0;
+
+    Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
+        (void)change;
+        return Result<void>::Success();
+    }
+
+    Result<void> RecordLayerEntry(const TerrainLayerEntryRecord& entry) noexcept override {
+        (void)entry;
+        return Result<void>::Success();
+    }
+
+    Result<ObjectHandle> SpawnActor(World& world, TypeId type, const SpawnParams& params,
+                                    TerrainSpawnPrepare& prepare) noexcept override {
+        Stealing stealing;
+        stealing.inner = &prepare;
+        stealing.owner = this;
+        return TerrainChangeSink::SpawnActor(world, type, params, stealing);
+    }
+
+    Result<void> DestroyActor(World& world, ObjectHandle target) noexcept override {
+        ++destroyed;
+        return TerrainChangeSink::DestroyActor(world, target);
+    }
+
+private:
+    class Stealing final : public TerrainSpawnPrepare {
+    public:
+        TerrainSpawnPrepare* inner = nullptr;
+        CreateStealGuidSink* owner = nullptr;
+
+        Result<void> Prepare(World& world, ObjectHandle spawned) noexcept override {
+            owner->actor = spawned;
+            if (auto prepared = inner->Prepare(world, spawned); !prepared) {
+                return prepared;
+            }
+
+            return world.With<Terrain>(
+                spawned, [this](Terrain& value) noexcept { value.terrainGuid = owner->stolen; });
+        }
+    };
+};
+
 // 준비 뒤 실패를 주입하는 sink다(기본 SpawnActor에 실패하는 준비를 넘긴다).
 class CreateFailingSink final : public TerrainChangeSink {
 public:
@@ -476,6 +525,36 @@ TEST(Terrain_CreateTerrainSpawnFailure) {
     CHECK(scene.logs.ToolErrors() == 1);
     CHECK(scene.logs.LastToolError() ==
           StringView("Terrain creation could not spawn the terrain owner: StaleHandle"));
+    CHECK(scene.logs.ToolWarnings() == 0);
+}
+
+// 등록 확인 실패(8.5절 TN2d3·5.7절 TN2d4d): 만든 지형이 색인에 들지 못하면(크기가 다른 지형의 GUID
+// — 등록 hook Error) 원인 Error와 sink DestroyActor(기본 sink는 파괴 요청)·InvalidArgument다. 있던
+// 지형은 그대로다.
+TEST(Terrain_CreateTerrainRegistrationFailure) {
+    CreateScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TerrainDiscardChangeSink discard;
+    TerrainCreateParams wide = CreateSmallParams();
+    wide.sizing.subsectionSizeQuads = CreateLargeSubsectionQuads;
+    auto first = CreateTerrain(world, wide, {}, discard);
+    REQUIRE(first);
+    const uint32 errorsBefore = scene.logs.Errors();
+
+    CreateStealGuidSink sink;
+    sink.stolen = CreateTerrainGuidOf(world, first.Value());
+    auto created = CreateTerrain(world, CreateSmallParams(), {}, sink);
+    REQUIRE(!created);
+    CHECK(created.Error() == ErrorCode::InvalidArgument);
+    CHECK(sink.destroyed == 1);
+    REQUIRE(!sink.actor.IsNull());
+    CHECK(world.IsPendingDestroy(sink.actor));
+    CHECK(scene.Subsystem().InfoCount() == 1);
+    const TerrainInfo* info = scene.Subsystem().FindInfo(sink.stolen);
+    CHECK(info != nullptr && info->Owner() == first.Value());
+    CHECK(scene.logs.Errors() > errorsBefore);
+    CHECK(scene.logs.ToolErrors() == 1);
     CHECK(scene.logs.ToolWarnings() == 0);
 }
 

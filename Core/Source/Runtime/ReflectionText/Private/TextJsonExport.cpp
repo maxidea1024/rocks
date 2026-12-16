@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Object/ConstructionContext.h>
 #include <Object/FieldValueWire.h>
+#include <Object/ValueText.h>
 
 // JSON export다(리플렉션 B9i4 — ReflectionText/TextJson.h의 ExportJson). 대상의 스키마를 따라
 // 경로를 만들며 단일 값은 PathRead, 배열은 PathCount와 원소 경로, Map·Set은 PathReadKeys와 key
@@ -116,6 +117,11 @@ struct Exporter {
 
     Result<void> WriteStruct(const SchemaScope& scope, uint32 flags) noexcept;
     Result<void> WriteInstanced(uint32 flags) noexcept;
+    Result<void> WriteBag(uint32 flags) noexcept;
+    Result<void> WriteBagDesc(const PropertyBagPropertyDesc& desc) noexcept;
+    Result<void> WriteBagKind(StringView typeKey, StringView objectKey,
+                              PropertyBagPropertyType type, TypeId id) noexcept;
+    Result<void> WriteBagMember(StringView key, StringView value) noexcept;
     Result<void> WriteField(const SchemaScope& scope, usize index, uint32 flags) noexcept;
     Result<void> WriteValue(const TextSlot& slot) noexcept;
     Result<void> WriteArray(const TextSlot& slot) noexcept;
@@ -297,6 +303,135 @@ Result<void> Exporter::WriteField(const SchemaScope& scope, usize index, uint32 
     return written;
 }
 
+// PropertyBag 값(리플렉션 B9n3b — Docs/Design/ReflectionExtensions.ko.md 28.5절)은 비어 있으면
+// null, 아니면 `{"descs": [서술...], "values": {배치 struct 멤버...}}`다. 서술 객체는
+// id·name·type과 해당할 때만 typeObject·container·keyType·keyTypeObject를 쓴다(형식 단어·대상
+// 텍스트는 명령행과 같다).
+Result<void> Exporter::WriteBag(uint32 flags) noexcept {
+    Array<PropertyBagPropertyDesc> descs(allocator);
+    if (auto read = PathReadPropertyBagDescs(registry, access, root, path.View(), descs); !read) {
+        return read;
+    }
+
+    if (descs.IsEmpty()) {
+        return writer.Null();
+    }
+
+    auto type = PathReadInstancedType(registry, access, root, path.View());
+    if (!type) {
+        return Result<void>::Failure(type.Error());
+    }
+
+    if (auto begun = writer.BeginObject(); !begun) {
+        return begun;
+    }
+
+    if (auto keyed = writer.Key(detail::BagDescsKey); !keyed) {
+        return keyed;
+    }
+
+    if (auto begun = writer.BeginArray(); !begun) {
+        return begun;
+    }
+
+    for (const PropertyBagPropertyDesc& desc : descs) {
+        if (auto written = WriteBagDesc(desc); !written) {
+            return written;
+        }
+    }
+
+    if (auto ended = writer.EndArray(); !ended) {
+        return ended;
+    }
+
+    if (auto keyed = writer.Key(detail::BagValuesKey); !keyed) {
+        return keyed;
+    }
+
+    if (auto written = WriteStruct(SchemaScope{nullptr, type.Value().Struct()}, flags); !written) {
+        return written;
+    }
+
+    return writer.EndObject();
+}
+
+// 서술 객체 하나다.
+Result<void> Exporter::WriteBagDesc(const PropertyBagPropertyDesc& desc) noexcept {
+    if (auto begun = writer.BeginObject(); !begun) {
+        return begun;
+    }
+
+    char idText[::rocks::detail::GuidTextBytes];
+    const Span<const char> id = ::rocks::detail::FormatGuidText(desc.id, idText);
+    if (auto written = WriteBagMember(detail::BagIdKey, StringView(id.Data(), id.Size()));
+        !written) {
+        return written;
+    }
+
+    if (auto written = WriteBagMember(detail::BagNameKey, desc.name.View()); !written) {
+        return written;
+    }
+
+    if (auto written = WriteBagKind(detail::BagTypeKey, detail::BagTypeObjectKey, desc.valueType,
+                                    desc.valueTypeId);
+        !written) {
+        return written;
+    }
+
+    if (desc.container != PropertyBagContainerType::None) {
+        const StringView container = detail::BagContainerWord(desc.container);
+        if (container.IsEmpty()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto written = WriteBagMember(detail::BagContainerKey, container); !written) {
+            return written;
+        }
+    }
+
+    if (desc.container == PropertyBagContainerType::Map) {
+        if (auto written = WriteBagKind(detail::BagKeyTypeKey, detail::BagKeyTypeObjectKey,
+                                        desc.keyType, desc.keyTypeId);
+            !written) {
+            return written;
+        }
+    }
+
+    return writer.EndObject();
+}
+
+// 서술 객체의 종류 칸(typeKey)과 대상 칸(objectKey — 대상이 필요한 종류만)이다.
+Result<void> Exporter::WriteBagKind(StringView typeKey, StringView objectKey,
+                                    PropertyBagPropertyType type, TypeId id) noexcept {
+    const StringView word = detail::BagTypeWord(type);
+    if (word.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto written = WriteBagMember(typeKey, word); !written) {
+        return written;
+    }
+
+    if (!detail::BagTypeNeedsObject(type)) {
+        return Result<void>::Success();
+    }
+
+    String object(allocator);
+    if (auto appended = detail::AppendBagObject(context, type, id, object); !appended) {
+        return appended;
+    }
+
+    return WriteBagMember(objectKey, object.View());
+}
+
+Result<void> Exporter::WriteBagMember(StringView key, StringView value) noexcept {
+    if (auto keyed = writer.Key(key); !keyed) {
+        return keyed;
+    }
+
+    return writer.String(value);
+}
+
 Result<void> Exporter::WriteValue(const TextSlot& slot) noexcept {
     const FieldSchema& field = *slot.field;
     switch (field.value.kind) {
@@ -304,6 +439,8 @@ Result<void> Exporter::WriteValue(const TextSlot& slot) noexcept {
         return WriteStruct(SchemaScope{nullptr, slot.structView}, slot.flags);
     case ValueKind::InstancedStruct:
         return WriteInstanced(slot.flags);
+    case ValueKind::PropertyBag:
+        return WriteBag(slot.flags);
     case ValueKind::Optional:
         if (field.element.kind == ValueKind::Struct) {
             auto set = PathIsOptionalSet(registry, access, root, path.View());
@@ -380,6 +517,7 @@ Result<void> Exporter::WriteArray(const TextSlot& slot) noexcept {
         auto written =
             structElement ? WriteStruct(SchemaScope{nullptr, slot.structView}, slot.flags)
             : field.element.kind == ValueKind::InstancedStruct ? WriteInstanced(slot.flags)
+            : field.element.kind == ValueKind::PropertyBag     ? WriteBag(slot.flags)
                                                                : WriteRead(SlotValueType(slot));
         if (!written) {
             path.ClearSelector();
@@ -435,10 +573,11 @@ Result<void> Exporter::WriteKeyed(const TextSlot& slot) noexcept {
             return selected;
         }
 
-        auto written = structValue ? WriteStruct(SchemaScope{nullptr, slot.structView}, slot.flags)
-                       : field.element.kind == ValueKind::InstancedStruct
-                           ? WriteInstanced(slot.flags)
-                           : WriteRead(SlotValueType(slot));
+        auto written =
+            structValue ? WriteStruct(SchemaScope{nullptr, slot.structView}, slot.flags)
+            : field.element.kind == ValueKind::InstancedStruct ? WriteInstanced(slot.flags)
+            : field.element.kind == ValueKind::PropertyBag     ? WriteBag(slot.flags)
+                                                               : WriteRead(SlotValueType(slot));
         path.ClearSelector();
         if (!written) {
             return written;

@@ -1627,6 +1627,16 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
           !fifth.contributeToMass);
     CHECK(info.deferredConvexes == 0);
     CHECK(info.complexity == CollisionComplexity::SimpleAsComplex);
+    // 천 환경 몫(ClothSimulation 13.4.7절 CXD43): 단순 충돌 원소 값 사본, convex·삼각형 없음.
+    REQUIRE(info.clothEnvironment);
+    const SimpleCollision& clothGeometry = info.clothEnvironment->geometry;
+    CHECK(clothGeometry.spheres.Size() == 1 && clothGeometry.boxes.Size() == 1 &&
+          clothGeometry.capsules.Size() == 1 && clothGeometry.taperedCapsules.Size() == 1 &&
+          clothGeometry.cylinders.Size() == 1 && clothGeometry.convexes.IsEmpty());
+    CHECK(clothGeometry.boxes[0].size == Vec3d(2.0, 4.0, 6.0) &&
+          clothGeometry.spheres[0].radius == 5.0f);
+    CHECK(info.clothEnvironment->convexes.IsEmpty() &&
+          info.clothEnvironment->triangleMeshCount == 0);
 
     // convex가 있는데 package가 없으면 거부한다(Release는 convex를 읽지 않아 미룬 형상이다).
     StaticMesh convexMesh(allocator);
@@ -1642,6 +1652,8 @@ TEST(MeshCollision_ReadConvertsSimpleShapes) {
     REQUIRE(ReadStaticMeshLoadInfo(empty, nullptr, info));
     CHECK(info.collisionElements.IsEmpty() && info.deferredConvexes == 0);
     CHECK(info.complexity == CollisionComplexity::Default);
+    REQUIRE(info.clothEnvironment);
+    CHECK(info.clothEnvironment->geometry.ElementCount() == 0);
 }
 
 // PhysicsModule 7.1.26절: 물리 장면 World에서 로드 대기 동안 형상 원소·body가 없고, 통지 뒤 사본
@@ -1724,6 +1736,18 @@ TEST(MeshCollision_ConvexFromPackageBulk) {
     CHECK(rig.HasBody(mesh) && logs.Warnings() == before + NoRenderLodWarnings);
     REQUIRE(rig.TraceDown(hit));
     CHECK(fabs(hit.location.z - (HalfD + ConvexLiftD)) <= HitTolerance);
+    // 천 환경 몫(ClothSimulation 13.4.7절 CXD43): convex 캐시가 원소 차례로 있고(정육면체 면 6),
+    // 복잡 충돌이 없어 삼각형 메시 수는 0이다.
+    CHECK(rig.world->With<StaticMeshComponent>(mesh, [](StaticMeshComponent& target) noexcept {
+        const SharedPtr<const StaticMeshClothEnvironment>& environment =
+            target.LoadedMeshInfo().clothEnvironment;
+        REQUIRE(environment);
+        CHECK(environment->geometry.taperedCapsules.Size() == 1 &&
+              environment->geometry.convexes.Size() == 1);
+        REQUIRE(environment->convexes.Size() == 1);
+        CHECK(environment->convexes[0].present && environment->convexes[0].faces.Size() == 6);
+        CHECK(environment->triangleMeshCount == 0);
+    }));
 }
 
 // PhysicsModule 7.1.27절: convex bulk가 손상된 메시는 로드 실패다(원소·body 없음). 손상 원인

@@ -347,6 +347,8 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
         CHECK(cloud.sampleClampCount == render::VolumetricCloudDefaultSampleClampCount);
         CHECK(cloud.viewRaySampleMaxCount == 768.0f && cloud.reflectionRaySampleMaxCount == 80.0f);
         CHECK(cloud.stepSizeOnZeroConservativeDensity == 1);
+        // 반투명·물 정점 구름 그림자(44.5d절 VC4b3b — UE 기본 0)다.
+        CHECK(!cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -387,6 +389,27 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(offContext.CompleteStartup());
     CHECK(!render::VolumetricCloudSettingsFromCVars().sampleAtmosphericLightShadowmap &&
           !render::SkyAtmosphereSampleLightShadowmapSetting());
+}
+
+// 반투명·물 정점 구름 그림자 CVar(44.5d절 VC4b3b)는 부팅 변수다: 시작 전 값을 읽고, 시작 뒤 콘솔
+// 값은 받지 않는다(UE ECVF_ReadOnly).
+TEST(Renderer_VolumetricCloudVertexCloudShadowCVarsAreBoot) {
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                  "render.support_cloud_shadow_on_forward_lit_translucent", "1"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
+    CHECK(cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
+    (void)context.AddAssignment(config::ConfigLayer::Console, "console",
+                                "render.water.single_layer_water.support_cloud_shadow", "1");
+    (void)context.AddAssignment(config::ConfigLayer::Console, "console",
+                                "render.support_cloud_shadow_on_forward_lit_translucent", "0");
+    REQUIRE(context.Sync());
+    cloud = render::VolumetricCloudSettingsFromCVars();
+    CHECK(cloud.cloudShadowOnForwardLitTranslucent && !cloud.cloudShadowOnSingleLayerWater);
 }
 
 // VC3 볼륨 렌더 타깃 배치(44.5c절): Mode 0은 재구성 ceil(view / 2)·추적 그 1/2, 오프셋은 직전 번호

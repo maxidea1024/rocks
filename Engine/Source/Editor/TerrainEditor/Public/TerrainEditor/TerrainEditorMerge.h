@@ -43,6 +43,10 @@ class TransactionHistory;
 // - 취소(OnEditCancelled)는 취소된 객체에 같은 규칙이되 설정과 상관없이 전체다(되돌린 값).
 // - undo(OnUndoApplied)는 되쓴 객체를 필드와 상관없이 본다. edit layer·Terrain은 지형 전체,
 //   TerrainComponent는 그 component, 지형 root는 relativeTransform을 되썼을 때 지형 전체다.
+// - 되살림(TN2d4d): undo·redo·Cancel·Transaction 끝 통지의 revived에서 지형 proxy는 지형 전체의
+//   높이·weight, proxy가 함께 되살지 않은 TerrainComponent는 그 component를 예약한다(병합 결과
+//   merged는 기록되지 않아 스냅샷의 것이 낡을 수 있다 — UE ULandscapeComponent::PostEditUndo의
+//   RequestHeightmapUpdate·RequestWeightmapUpdate). 같은 통지 뒤 처리가 다시 만든다.
 // - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
 //   Warning이다(예약을 잃으면 화면이 낡는다).
 //
@@ -164,6 +168,9 @@ private:
 
     // undo 규칙으로 되쓴 객체 하나를 본다.
     void ReserveUndone(const UndoEvent& undo) noexcept;
+
+    // 통지의 revived에서 되살린 지형 proxy·component를 예약한다(위 되살림 규칙).
+    void ReserveRevived(Span<const ObjectHandle> revived) noexcept;
 
     // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
     void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;

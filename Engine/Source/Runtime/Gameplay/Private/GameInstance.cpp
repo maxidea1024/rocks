@@ -2,6 +2,7 @@
 #include <Config/CVarCommand.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Optional.h>
 #include <Core/ScopeExit.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
@@ -20,12 +21,15 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Gameplay/LocalPlayerSubsystemCatalog.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <Object/ClassRef.h>
 #include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <World/WorldSubsystemCatalog.h>
 #include <World/WorldLog.h>
 
@@ -395,6 +399,13 @@ Result<void> GameInstance::OpenWorld(const MapDesc& map) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 준비한 Level을 편입할 populate가 없으면 열 수 없다(18.5절 — 이전 World를 건드리기 전에 거부).
+    if (map.prepare != nullptr && map.populate == nullptr) {
+        Log::Error(LogGameplay, "MapDesc {Map} has prepare but no populate to adopt the level",
+                   map.name);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 프레임 안(World Tick·loop hook)이면 다음 OnEngineTick으로 미룬다. OnEngineTick 안과 프레임
     // 밖에서는 바로 연다(World 전환은 프레임 사이에서만 — 18.5절).
     if (engine_->IsInFrame() && !inEngineTick_) {
@@ -582,8 +593,14 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     }
 
     World* world = created.Value();
+    // prepare가 준비한 맵 Level이다(18.5절 2a). 실패 정리는 World보다 먼저 놓아 주 예약을 푼다
+    // (PreparedLevel은 World 파괴 전에 놓는다 — 편입 전 객체는 GC가 회수한다).
+    Optional<PreparedLevel> prepared;
+    // prepared의 Level이다(populate 뒤 주 Level로 편입됐는지 본다).
+    ObjectHandle preparedLevel;
     auto fail = [&](const char* stage, ErrorCode error) noexcept {
         LogOpenFailure(map.name, stage, error);
+        prepared.Reset();
         auto destroyed = engine_->DestroyWorld(world, EndPlayReason::Quit);
         (void)destroyed;
         return Result<void>::Failure(error);
@@ -594,6 +611,38 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
     if (gameplay != nullptr) {
         gameplay->hasAuthority_ = netMode_ != NetMode::Client;
     }
+
+    // 맵 Level을 편입 전에 준비해 주 예약한다(21.2절 5a단계 — Director 선택이 맵의 WorldSettings를
+    // 본다, WorldSettings 4.4절).
+    if (map.prepare != nullptr) {
+        // 바깥(Engine Registry — WithInstance) 접근 scope가 남지 않게 새 World 문맥으로 부른다
+        // (18.5절 — 본문 해석·준비가 그 World의 객체를 빌린다).
+        auto made = [&]() noexcept {
+            ObjectAccessScope access(world->Access());
+            return map.prepare(*world, map.prepareContext);
+        }();
+        if (!made) {
+            return fail("Prepare", made.Error());
+        }
+
+        // 검사 전에 옮겨 둔다 — 거부해도 fail이 World 정리 전에 놓는다(PreparedLevel이 World 정리
+        // 동안 남으면 그 Level root가 파괴를 막는다).
+        prepared.Emplace(Move(made.Value()));
+        if (!prepared->IsValid() || !prepared->IsMain()) {
+            Log::Error(LogGameplay, "MapDesc {Map} prepare did not return a prepared main level",
+                       map.name);
+            return fail("Prepare", ErrorCode::InvalidArgument);
+        }
+
+        preparedLevel = prepared->Level();
+        if (auto reserved = world->ReserveMainLevel(preparedLevel); !reserved) {
+            return fail("Prepare", reserved.Error());
+        }
+    }
+
+    // prepare 없이 populate가 주 Level을 편입하면 그 directorOverride는 쓰이지 않는다(18.5절 —
+    // 아래 Warning). 비교할 수 있게 Director 선택 때의 주 Level을 적어 둔다.
+    const ObjectHandle mainBefore = world->MainLevel();
 
     // GameDirector는 배치 Actor보다 먼저다(21.2절 6단계).
     const char* stage = "Director";
@@ -607,13 +656,40 @@ Result<void> GameInstance::OpenWorldNow(const MapDesc& map) noexcept {
             gameplay->populating_ = true;
         }
 
-        auto populated = map.populate(*world, map.populateContext);
+        auto populated = [&]() noexcept {
+            ObjectAccessScope access(world->Access());
+            return map.populate(*world, prepared.HasValue() ? &*prepared : nullptr,
+                                map.populateContext);
+        }();
         if (gameplay != nullptr) {
             gameplay->populating_ = false;
         }
 
         if (!populated) {
             return fail("Populate", populated.Error());
+        }
+    }
+
+    // 준비한 Level은 populate가 주 Level로 편입해야 한다(조용히 넘어가지 않는다 — 18.5절). 빈
+    // prepared만으로는 모자란다 — 옮기기만 했거나 편입 실패를 버린 populate도 비운다.
+    if (prepared.HasValue() && (prepared->IsValid() || world->MainLevel() != preparedLevel)) {
+        Log::Error(LogGameplay, "MapDesc {Map} populate did not adopt the prepared level",
+                   map.name);
+        return fail("Populate", ErrorCode::InvalidArgument);
+    }
+
+    prepared.Reset();
+    // Director를 맵 값 없이 골랐고(여는 쪽 지정 없음) populate가 주 Level을 새로 편입했을 때만이다.
+    const bool directed = gameplay != nullptr && !gameplay->Director().IsNull();
+    if (map.prepare == nullptr && directed && map.directorType == TypeId{} &&
+        !world->MainLevel().IsNull() && world->MainLevel() != mainBefore) {
+        auto unused = world->WithWorldSettings<WorldSettings>(
+            [](WorldSettings& settings) noexcept { return !settings.directorOverride.IsNull(); });
+        if (unused && unused.Value()) {
+            Log::Warning(LogGameplay,
+                         "MapDesc {Map} adopted a main level without prepare; its "
+                         "directorOverride was not used",
+                         map.name);
         }
     }
 
@@ -677,12 +753,26 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
         return Result<void>::Success();
     }
 
-    // 타입 우선순위: 맵 → 프로젝트 기본 → GameDirector, 마지막에 GameInstance override.
+    // 타입 우선순위(19.3절 — UE CreateGameModeForURL): 여는 쪽 지정 → 유효 WorldSettings
+    // directorOverride → 프로젝트 기본이고, 거기서 정했을 때만 GameInstance override를 거친다.
+    // 셋 다 비면 GameDirector이고 override를 부르지 않는다.
     stage = "Director";
-    TypeId type = map.directorType != TypeId{}                 ? map.directorType
-                  : services_->defaultDirectorType != TypeId{} ? services_->defaultDirectorType
-                                                               : ObjectTypeIdOf<GameDirector>();
-    type = OverrideDirectorType(type);
+    TypeId type = map.directorType;
+    if (type == TypeId{}) {
+        auto mapType = world.WithWorldSettings<WorldSettings>(
+            [](WorldSettings& settings) noexcept { return settings.directorOverride.Id(); });
+        if (!mapType) {
+            return Result<void>::Failure(mapType.Error());
+        }
+
+        type = mapType.Value();
+    }
+
+    if (type == TypeId{}) {
+        type = services_->defaultDirectorType;
+    }
+
+    type = type != TypeId{} ? OverrideDirectorType(type) : ObjectTypeIdOf<GameDirector>();
     auto derived = engine_->Types().IsA(type, ObjectTypeIdOf<GameDirector>());
     if (!derived || !derived.Value()) {
         Log::Error(LogGameplay,

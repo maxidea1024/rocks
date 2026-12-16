@@ -51,7 +51,8 @@ Result<void> Visitor::VisitStruct(const SchemaScope& scope, uint32 flags) noexce
 }
 
 // InstancedStruct는 비어 있으면 Absent, 아니면 담긴 타입과 그 struct다(멤버는 지금 담긴 struct의
-// 경로로 읽는다).
+// 경로로 읽는다). PropertyBag(리플렉션 B9n3b)도 같다: 담긴 타입은 배치 struct이고 도구 이름이 없다
+// (Instanced(배치 TypeId, 빈 이름) — 배치 ID는 서술에서 결정적이다).
 Result<void> Visitor::VisitInstanced(uint32 flags) noexcept {
     auto type = PathReadInstancedType(registry, access, root, path.View());
     if (!type) {
@@ -117,6 +118,7 @@ Result<void> Visitor::VisitValue(const TextSlot& slot) noexcept {
     case ValueKind::Struct:
         return VisitStruct(SchemaScope{nullptr, slot.structView}, slot.flags);
     case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
         return VisitInstanced(slot.flags);
     case ValueKind::Optional:
         if (field.element.kind == ValueKind::Struct) {
@@ -148,7 +150,8 @@ Result<void> Visitor::VisitElement(const TextSlot& slot) noexcept {
         return VisitStruct(SchemaScope{nullptr, slot.structView}, slot.flags);
     }
 
-    if (field.element.kind == ValueKind::InstancedStruct) {
+    if (field.element.kind == ValueKind::InstancedStruct ||
+        field.element.kind == ValueKind::PropertyBag) {
         return VisitInstanced(slot.flags);
     }
 

@@ -23,6 +23,9 @@ class TypeRegistry;
 // 배치 해시 입력의 도메인·버전 접두다(SRD12 — 서술 정규 byte열 앞에 붙는다).
 inline constexpr char PropertyBagHashDomain[] = "rocks.propertybag.v1";
 
+// 이름에서 만든 서술 id(PropertyBagLayouts::IdFromName)의 해시 도메인이다.
+inline constexpr char PropertyBagIdDomain[] = "rocks.propertybag.id.v1";
+
 class ROCKS_OBJECTRUNTIME_API PropertyBagLayouts {
 public:
     PropertyBagLayouts(TypeRegistry& types, Allocator& allocator) noexcept;
@@ -65,6 +68,15 @@ public:
     // descs의 묶음 struct ID다(SRD12 — 도메인 접두 + 서술 정규 byte열의 BLAKE3 앞 128 bit). 검사는
     // 하지 않는다.
     static TypeId TypeIdOf(Span<const PropertyBagPropertyDesc> descs) noexcept;
+
+    // 이름에서 결정적으로 만든 서술 id다(리플렉션 B9n3b — Docs/Design/ReflectionExtensions.ko.md
+    // 28.5절): 도메인 PropertyBagIdDomain + ASCII 소문자로 바꾼 이름 byte의 BLAKE3 앞 128 bit다
+    // (TypeId와 같은 little-endian 두 칸). 텍스트·JSON처럼 사람이 쓴 서술에 id가 없을 때 같은
+    // 텍스트가 같은 byte가 되게 쓴다(UE는 NewGuid). 이름 검사는 하지 않는다.
+    //
+    // 사용 예:
+    //   desc.id = PropertyBagLayouts::IdFromName("Speed"); // "speed"와 같은 id
+    static Guid IdFromName(StringView name) noexcept;
 
 private:
     // descs를 검사하고 배치를 만들어 등록한다(실패하면 아무것도 남기지 않는다).

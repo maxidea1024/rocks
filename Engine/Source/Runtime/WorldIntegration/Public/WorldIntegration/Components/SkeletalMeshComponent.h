@@ -1350,6 +1350,8 @@ private:
     bool TakeClothCollisionSourceNotices() noexcept;
     // 외부 충돌을 다시 모은다(UE UpdateClothTransformImp — 13.4.5절).
     void UpdateClothTransformImp() noexcept;
+    // 환경 충돌을 외부 목록 끝에 붙인다(UE ProcessClothCollisionWithEnvironment — 13.4.7절).
+    void AppendClothEnvironmentCollisions() noexcept;
     // 원천 항목 entry를 source에서 외부 목록에 덧붙인다(UE FClothCollisionSource::
     // ExtractCollisions — 13.4.5절 2).
     void CopyClothCollisionSource(usize entry, const SkeletalMeshComponent& source) noexcept;

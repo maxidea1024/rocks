@@ -32,7 +32,7 @@ struct LineExporter {
 
     Result<void> WriteMembers(const SchemaScope& scope, uint32 flags) noexcept;
     Result<void> WriteField(const SchemaScope& scope, usize index, uint32 flags) noexcept;
-    Result<void> WriteInstanced(uint32 flags) noexcept;
+    Result<void> WriteInstanced(uint32 flags, ValueKind kind) noexcept;
     Result<void> WriteArray(const TextSlot& slot) noexcept;
     Result<void> WriteKeyed(const TextSlot& slot) noexcept;
     Result<void> WriteSingle(const TextSlot& slot) noexcept;
@@ -85,10 +85,33 @@ Result<void> LineExporter::WriteMembers(const SchemaScope& scope, uint32 flags) 
 }
 
 // InstancedStruct 자리(지금 경로): 비어 있으면 `none`, 아니면 타입 도구 이름 줄 뒤 멤버 줄이다.
-Result<void> LineExporter::WriteInstanced(uint32 flags) noexcept {
+// PropertyBag 자리(kind PropertyBag — 리플렉션 B9n3b)는 값 없는 서술 줄 `bag(<이름>:<형식>,…)`(빈
+// 묶음은 `bag()`) 뒤 배치 struct의 멤버 줄이다.
+Result<void> LineExporter::WriteInstanced(uint32 flags, ValueKind kind) noexcept {
     auto type = PathReadInstancedType(registry, access, root, path.View());
     if (!type) {
         return Result<void>::Failure(type.Error());
+    }
+
+    if (kind == ValueKind::PropertyBag) {
+        Array<PropertyBagPropertyDesc> descs(allocator);
+        if (auto read = PathReadPropertyBagDescs(registry, access, root, path.View(), descs);
+            !read) {
+            return read;
+        }
+
+        String text(allocator);
+        if (auto formatted = detail::FormatBagText(context, descs.View(), {}, text); !formatted) {
+            return formatted;
+        }
+
+        if (auto written = Line(StringView(), text.View(), true); !written) {
+            return written;
+        }
+
+        return type.Value().IsValid()
+                   ? WriteMembers(SchemaScope{nullptr, type.Value().Struct()}, flags)
+                   : Result<void>::Success();
     }
 
     if (!type.Value().IsValid()) {
@@ -142,7 +165,8 @@ Result<void> LineExporter::WriteField(const SchemaScope& scope, usize index,
         written = WriteMembers(SchemaScope{nullptr, slot.structView}, slot.flags);
         break;
     case ValueKind::InstancedStruct:
-        written = WriteInstanced(slot.flags);
+    case ValueKind::PropertyBag:
+        written = WriteInstanced(slot.flags, field.value.kind);
         break;
     case ValueKind::Optional:
         if (field.element.kind == ValueKind::Struct) {
@@ -212,7 +236,8 @@ Result<void> LineExporter::WriteArray(const TextSlot& slot) noexcept {
     }
 
     const bool structElement = field.element.kind == ValueKind::Struct;
-    const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
+    const bool instancedElement = field.element.kind == ValueKind::InstancedStruct ||
+                                  field.element.kind == ValueKind::PropertyBag;
     if (field.value.kind == ValueKind::StaticArray &&
         field.element.kind == ValueKind::ObjectReference) {
         // 강한 참조 원소의 정적 배열은 원소마다 `a[i]=v`다 — 대입 묶음에서 통째는 준비 단위가 없고
@@ -272,7 +297,7 @@ Result<void> LineExporter::WriteArray(const TextSlot& slot) noexcept {
         path.SetIndex(static_cast<uint32>(index));
         Result<void> written = Result<void>::Success();
         if (instancedElement) {
-            written = WriteInstanced(slot.flags);
+            written = WriteInstanced(slot.flags, field.element.kind);
         } else {
             if (growable) {
                 written = Line(StringView(), LineStructDefault, true);
@@ -301,7 +326,8 @@ Result<void> LineExporter::WriteKeyed(const TextSlot& slot) noexcept {
 
     const bool set = field.value.kind == ValueKind::Set;
     const bool structValue = !set && field.element.kind == ValueKind::Struct;
-    const bool instancedValue = !set && field.element.kind == ValueKind::InstancedStruct;
+    const bool instancedValue = !set && (field.element.kind == ValueKind::InstancedStruct ||
+                                         field.element.kind == ValueKind::PropertyBag);
     if (!structValue && !instancedValue) {
         // Set은 원소 목록, 단일 값 Map은 `k:v` 목록 한 줄이다.
         TextValue value(allocator);
@@ -350,7 +376,7 @@ Result<void> LineExporter::WriteKeyed(const TextSlot& slot) noexcept {
 
         Result<void> written = Result<void>::Success();
         if (instancedValue) {
-            written = WriteInstanced(slot.flags);
+            written = WriteInstanced(slot.flags, field.element.kind);
         } else {
             written = Line(StringView(), LineStructDefault, true);
             if (written) {

@@ -3,15 +3,24 @@
 #include "../Private/Components/SkeletalMeshClothHitch.h"
 
 #include <Cloth/ClothCollisionSourceBodies.h>
+#include <Cloth/ClothEnvironmentSettings.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Physics/MoveOptions.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/CapsuleComponent.generated.h>
+#include <World/Primitives/CapsuleComponent.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/Primitives/SphereComponent.generated.h>
+#include <World/Primitives/SphereComponent.h>
 
 // SkeletalMeshComponent 천 인스턴스 시험이다(Docs/Design/ClothSimulation 13.3.5–13.3.13절 —
 // CX7b1b2a): 만들기 조건(물리 장면·허용·CVar·천 없는 메시·메시 교체), 만든 직후 빈 결과와 첫 진행
 // 뒤 결과, 진행 막기(disableClothSimulation·보이지 않음), 돌지 않는 프레임(정지·CVar·천 없는 LOD),
 // teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b),
 // worker 작업·합류 자리·합류 항목 등록·물리 섞기 시작·진행 중 지우기(CX7b2 — 13.3.12절), 충돌
-// 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절).
+// 원천·다시 모으기 표지·transform teleport·pose 확정 알림(CX7c1 — 13.4절), 환경 충돌(CX7c2a —
+// 13.4.7절).
 namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file {
 
 // 천 결과 관찰 항목이 부르는 동작과 기록이다(13.3.12절 시험).
@@ -1365,6 +1374,237 @@ TEST(SkeletalMeshClothSim_SourcePushesCloth) {
     }
 
     CHECK(worker.x == held.x && worker.y == held.y && worker.z == held.z);
+}
+
+// --- CX7c2a 환경 충돌(13.4.7절) ---
+
+namespace {
+
+constexpr StringView ClothEnvThicknessName = "physics.cloth.environment_thickness";
+constexpr StringView ClothEnvMaxShapesName = "physics.cloth.environment_max_shapes";
+// 환경 형상 값(cm)이다. 모두 천 bounds(기준 자세 z = 0)에서 padding 안이다.
+const Vec3d ClothEnvSphereCenter(3.0, 4.0, -2.0);
+constexpr float ClothEnvSphereRadius = 5.0f;
+const Vec3d ClothEnvBoxCenter(1.0, 2.0, -3.0);
+const Vec3d ClothEnvBoxExtent(4.0, 4.0, 2.0);
+const Vec3d ClothEnvCapsuleCenter(0.0, 0.0, -5.0);
+constexpr float ClothEnvCapsuleRadius = 2.0f;
+constexpr float ClothEnvCapsuleHalfHeight = 6.0f;
+// 캡슐 구 중심은 중심 ± (반높이 − 반경)이다.
+constexpr double ClothEnvCapsuleHalfSegment = 4.0;
+// padding 밖(아래 100 cm)이다.
+const Vec3d ClothEnvFarCenter(0.0, 0.0, -100.0);
+constexpr double ClothEnvTolerance = 1.0e-4;
+constexpr float ClothEnvThickness = 0.5f;
+// 끝에서 끝: 자유 정점 아래 상자(윗면 z = −1, 두께 2를 더하면 기준 자세 위)다.
+const Vec3d ClothEnvFloorCenter(10.0, 10.0, -5.0);
+const Vec3d ClothEnvFloorExtent(4.0, 4.0, 4.0);
+
+// center에 놓은 질의·물리 충돌 형상 컴포넌트다(object type은 objectType). configure가 크기를 둔다.
+template <class T, class Configure>
+ObjectHandle ClothEnvAddShape(ClothSimRig& rig, const Vec3d& center, CollisionChannel objectType,
+                              Configure&& configure) noexcept {
+    World& world = *rig.fixture.world;
+    auto actor = world.SpawnActor<EmptyActor>(SpawnParams{});
+    if (!actor) {
+        return {};
+    }
+
+    auto added = world.AddComponent<T>(actor.Value());
+    if (!added) {
+        return {};
+    }
+
+    bool configured = false;
+    (void)world.With<T>(added.Value(), [&](T& shape) noexcept {
+        configured = configure(shape) &&
+                     shape.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
+                     shape.SetCollisionObjectType(objectType).IsOk() &&
+                     shape.SetCollisionResponseToAllChannels(CollisionResponse::Block).IsOk() &&
+                     shape.SetWorldLocationAndRotation(center, Quatd()).IsOk();
+    });
+    return configured ? added.Value() : ObjectHandle{};
+}
+
+ObjectHandle
+ClothEnvAddSphere(ClothSimRig& rig, const Vec3d& center,
+                  CollisionChannel objectType = CollisionChannel::WorldStatic) noexcept {
+    return ClothEnvAddShape<SphereComponent>(
+        rig, center, objectType, [](SphereComponent& sphere) noexcept {
+            return sphere.SetSphereRadius(ClothEnvSphereRadius).IsOk();
+        });
+}
+
+ObjectHandle ClothEnvAddBox(ClothSimRig& rig, const Vec3d& center, const Vec3d& extent) noexcept {
+    return ClothEnvAddShape<BoxComponent>(
+        rig, center, CollisionChannel::WorldStatic,
+        [&](BoxComponent& box) noexcept { return box.SetBoxExtent(extent).IsOk(); });
+}
+
+ObjectHandle ClothEnvAddCapsule(ClothSimRig& rig) noexcept {
+    return ClothEnvAddShape<CapsuleComponent>(
+        rig, ClothEnvCapsuleCenter, CollisionChannel::WorldStatic,
+        [](CapsuleComponent& capsule) noexcept {
+            return capsule.SetCapsuleSize(ClothEnvCapsuleRadius, ClothEnvCapsuleHalfHeight).IsOk();
+        });
+}
+
+// 외부 목록의 구·상자·연결 수다(인스턴스가 없으면 모두 0).
+struct ClothEnvCounts {
+    usize spheres = 0;
+    usize boxes = 0;
+    usize connections = 0;
+};
+
+ClothEnvCounts ClothEnvCount(ClothSimRig& rig, ObjectHandle mesh) noexcept {
+    ClothEnvCounts counts;
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        const ClothCollisionData* external = c.GetClothExternalCollisions();
+        if (external != nullptr) {
+            counts.spheres = external->spheres.Size();
+            counts.boxes = external->boxes.Size();
+            counts.connections = external->connections.Size();
+        }
+    }));
+    return counts;
+}
+
+// 외부 목록에 center·radius 구가 있으면 그 번호, 없으면 −1이다.
+int32 ClothEnvFindSphere(const ClothCollisionData& external, const Vec3d& center,
+                         float radius) noexcept {
+    for (usize index = 0; index < external.spheres.Size(); ++index) {
+        const ClothCollisionSphere& sphere = external.spheres[index];
+        if (sphere.bone == -1 && sphere.radius == radius &&
+            sphere.localPosition.Equals(center, ClothEnvTolerance)) {
+            return static_cast<int32>(index);
+        }
+    }
+
+    return -1;
+}
+
+// 천을 hang 프레임 늘어뜨린 뒤 자유 정점 위치다. withFloor면 자유 정점 아래 WorldStatic 상자가
+// 있다.
+bool ClothEnvHangOver(bool withFloor, Vec3& out) noexcept {
+    ClothSimRig rig;
+    if (!rig.ready) {
+        return false;
+    }
+
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    if (mesh.IsNull() ||
+        (withFloor && ClothEnvAddBox(rig, ClothEnvFloorCenter, ClothEnvFloorExtent).IsNull())) {
+        return false;
+    }
+
+    CHECK(rig.With(mesh,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetCollideWithEnvironment(true); }));
+    rig.Frames(ClothSimHangFrames);
+    return rig.Position(mesh, ClothSimFreeVertex, out);
+}
+
+} // namespace
+
+// 형상 컴포넌트(구·상자·캡슐 — UE ShapeBodySetup 원소 하나)가 11.7.7절 식 값으로 외부 목록에
+// 들어간다(천·형상 모두 scale 1·회전 항등이라 값이 정확하다). WorldDynamic과 padding 밖은 없다.
+TEST(SkeletalMeshClothSim_EnvironmentShapes) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!mesh.IsNull());
+    REQUIRE(!ClothEnvAddSphere(rig, ClothEnvSphereCenter).IsNull());
+    REQUIRE(!ClothEnvAddBox(rig, ClothEnvBoxCenter, ClothEnvBoxExtent).IsNull());
+    REQUIRE(!ClothEnvAddShape<CapsuleComponent>(
+                 rig, ClothEnvCapsuleCenter, CollisionChannel::WorldStatic,
+                 [](CapsuleComponent& capsule) noexcept {
+                     return capsule.SetCapsuleSize(ClothEnvCapsuleRadius, ClothEnvCapsuleHalfHeight)
+                         .IsOk();
+                 })
+                 .IsNull());
+    REQUIRE(!ClothEnvAddSphere(rig, Vec3d::Zero(), CollisionChannel::WorldDynamic).IsNull());
+    REQUIRE(!ClothEnvAddSphere(rig, ClothEnvFarCenter).IsNull());
+    CHECK(rig.With(mesh,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetCollideWithEnvironment(true); }));
+    rig.Frames(ClothSimFirstResultFrames);
+
+    const ClothEnvCounts counts = ClothEnvCount(rig, mesh);
+    CHECK(counts.spheres == 3 && counts.boxes == 1 && counts.connections == 1);
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        const ClothCollisionData* external = c.GetClothExternalCollisions();
+        REQUIRE(external != nullptr);
+        CHECK(ClothEnvFindSphere(*external, ClothEnvSphereCenter, ClothEnvSphereRadius) >= 0);
+        const int32 top = ClothEnvFindSphere(
+            *external, ClothEnvCapsuleCenter + Vec3d(0.0, 0.0, ClothEnvCapsuleHalfSegment),
+            ClothEnvCapsuleRadius);
+        const int32 bottom = ClothEnvFindSphere(
+            *external, ClothEnvCapsuleCenter - Vec3d(0.0, 0.0, ClothEnvCapsuleHalfSegment),
+            ClothEnvCapsuleRadius);
+        REQUIRE(top >= 0 && bottom >= 0 && external->connections.Size() == 1);
+        CHECK(external->connections[0].sphere0 == top &&
+              external->connections[0].sphere1 == bottom);
+        REQUIRE(external->boxes.Size() == 1);
+        const ClothCollisionBox& box = external->boxes[0];
+        const double thickness = static_cast<double>(ClothEnvironmentDefaultThickness);
+        CHECK(box.bone == -1 && box.localPosition.Equals(ClothEnvBoxCenter, ClothEnvTolerance));
+        CHECK(box.halfExtents.Equals(ClothEnvBoxExtent + Vec3d(thickness, thickness, thickness),
+                                     ClothEnvTolerance));
+    }));
+}
+
+// collideWithEnvironment 거짓이면 모으지 않는다. 원천 몫 뒤에 환경 몫이다(UE
+// UpdateClothTransformImp 차례). environment_thickness는 상자 반폭에, environment_max_shapes 0은
+// 형상 있는 body를 막는다 (설정은 다음 모으기부터 — forceCollisionUpdate로 매 프레임 모은다).
+TEST(SkeletalMeshClothSim_EnvironmentSettingsAndOrder) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    const ObjectHandle body = rig.AddMesh(0);
+    REQUIRE(!mesh.IsNull() && !body.IsNull());
+    REQUIRE(!ClothEnvAddBox(rig, ClothEnvBoxCenter, ClothEnvBoxExtent).IsNull());
+    REQUIRE(!ClothEnvAddCapsule(rig).IsNull());
+    auto asset = ClothSimSourceAsset(rig.assets, rig.fixture.allocator, "root", Vec3d::Zero(),
+                                     ClothSimSourceRadius);
+    REQUIRE(asset);
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.AddClothCollisionSource(body, asset));
+        c.SetForceCollisionUpdate(true);
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    ClothEnvCounts counts = ClothEnvCount(rig, mesh);
+    CHECK(counts.spheres == 1 && counts.boxes == 0 && counts.connections == 0);
+
+    CHECK(rig.With(mesh,
+                   [](SkeletalMeshComponent& c) noexcept { c.SetCollideWithEnvironment(true); }));
+    REQUIRE(rig.settings.Assign(ClothEnvThicknessName, "0.5"));
+    rig.Frames(1);
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        const ClothCollisionData* external = c.GetClothExternalCollisions();
+        REQUIRE(external != nullptr);
+        // 원천 구 뒤에 환경 캡슐 구 둘이고, 캡슐 연결 번호는 앞선 원천 구 수만큼 밀린다.
+        REQUIRE(external->spheres.Size() == 3 && external->boxes.Size() == 1);
+        CHECK(external->spheres[0].radius == ClothSimSourceRadius &&
+              external->spheres[1].radius == ClothEnvCapsuleRadius &&
+              external->spheres[2].radius == ClothEnvCapsuleRadius);
+        REQUIRE(external->connections.Size() == 1);
+        CHECK(external->connections[0].sphere0 == 1 && external->connections[0].sphere1 == 2);
+        const double thickness = static_cast<double>(ClothEnvThickness);
+        CHECK(external->boxes[0].halfExtents.Equals(
+            ClothEnvBoxExtent + Vec3d(thickness, thickness, thickness), ClothEnvTolerance));
+    }));
+
+    REQUIRE(rig.settings.Assign(ClothEnvMaxShapesName, "0"));
+    rig.Frames(1);
+    counts = ClothEnvCount(rig, mesh);
+    CHECK(counts.spheres == 1 && counts.boxes == 0 && counts.connections == 0);
+}
+
+// 끝에서 끝: 자유 정점 아래 정적 상자가 늘어지는 천을 받친다(환경 없음보다 위에 머문다).
+TEST(SkeletalMeshClothSim_EnvironmentHoldsCloth) {
+    Vec3 free;
+    REQUIRE(ClothEnvHangOver(false, free));
+    Vec3 held;
+    REQUIRE(ClothEnvHangOver(true, held));
+    CHECK(held.z > free.z + ClothSimFar);
 }
 
 } // namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file

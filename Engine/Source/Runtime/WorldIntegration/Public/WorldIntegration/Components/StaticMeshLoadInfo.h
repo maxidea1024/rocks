@@ -4,6 +4,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
+#include <WorldIntegration/Components/StaticMeshClothEnvironment.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/SceneComponent.h>
 #include <WorldIntegration/Components/TriangleMeshDeferral.h>
@@ -49,6 +50,7 @@ struct StaticMeshLoadInfo {
         bodyMaterial = BodyMaterial{};
         slotMaterials.Clear();
         renderSlotMaterials.Clear();
+        clothEnvironment.Reset();
     }
 
     // 메시 지역 공간의 확장 bounds다(UE GetBounds = ExtendedBounds — 원점·extent·반지름, cm).
@@ -88,6 +90,10 @@ struct StaticMeshLoadInfo {
     // 메시 슬롯마다 슬롯 머티리얼 에셋 id다(비면 null — 엔진 기본 머티리얼). 길이는
     // materialSlotCount다.
     Array<AssetId> renderSlotMaterials;
+    // ---- 천 몫(Docs/Design/ClothSimulation 13.4.7절 CXD43) ----
+    // 천 환경 충돌 입력이다(단순 충돌 사본·convex 캐시). 컴포넌트는 포인터를 나눈다(할당기가
+    // 다르면 깊게 복사한다 — 삼각형 원천과 같은 규칙).
+    SharedPtr<const StaticMeshClothEnvironment> clothEnvironment;
 };
 
 // mesh에서 사본을 채운다(30.3절 — StaticMeshExtendedBounds와 슬롯 수, PhysicsModule 7.1.26·7.1.27절

@@ -114,7 +114,8 @@ void SkeletalMeshComponent::UpdateClothTransformImp() noexcept {
         }
     }
 
-    // 환경(collideWithEnvironment)은 CX7c2다(13.4.7절).
+    // 환경이다(UE ProcessClothCollisionWithEnvironment — 13.4.7절).
+    AppendClothEnvironmentCollisions();
 }
 
 void SkeletalMeshComponent::CopyClothCollisionSource(usize entry,

@@ -2,6 +2,7 @@
 
 #include <Base/Compiler.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <World/Actor.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -12,7 +13,7 @@ namespace rocks {
 
 // Level마다 하나 있는 World 설정 Actor다(UE AWorldSettings — Docs/Design/WorldSettings 2장).
 // 저장되는 레벨 설정(Director override·중력·KillZ·굽기 설정 등 — 3장)을 담고, 실행 상태는 담지
-// 않는다(WTD6). 필드는 그 값을 읽는 단계가 더한다(WTD9 — WT1은 필드가 없다).
+// 않는다(WTD6). 필드는 그 값을 읽는 단계가 더한다(WTD9 — 3장 표의 단계 칸).
 //
 // World가 만들고 지킨다: persistent Level에 하나를 spawn하고, 편집 World의 CreateLevel·새 레벨은
 // actors 0번에 하나를 두며, 편입하는 Level에서 찾아 기록한다(2.3절). DestroyActor로 지울 수
@@ -33,6 +34,19 @@ class ROCKS_WORLD_API WorldSettings : public Actor {
 public:
     explicit WorldSettings(Allocator& allocator) noexcept : Actor(allocator) {
     }
+
+    // 이 맵을 열 때 쓸 GameDirector 클래스다(UE DefaultGameMode — WorldSettings 3장·4.4절). 비면
+    // 프로젝트 기본(GameInstanceConfig defaultDirectorType)을 쓴다. 맵을 여는 쪽 지정
+    // (MapDesc::directorType)이 이 값을 덮는다(엔진 런타임 19.3절).
+    //
+    // World는 Gameplay를 모르므로 형은 ClassRef<Actor>다. GameDirector 파생인지는 맵 열기가
+    // 검사한다 — 아니면 Error 한 줄(InvalidDirectorType) 뒤 열기가 InvalidArgument로 실패한다
+    // (다음 순위로 내려가지 않는다). 예:
+    //   settings.directorOverride = ClassRef<Actor>(ObjectTypeIdOf<ArenaDirector>());
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Director", DisplayName = "Director Override",
+                   Help = "GameDirector class used when this map is opened. Empty uses the project "
+                          "default; a director type given by the caller opening the map wins.")
+    ClassRef<Actor> directorOverride;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 가능 판정 hook이다(Docs/Design/WorldSettings 2.2절 — UE bActorLabelEditable = false,

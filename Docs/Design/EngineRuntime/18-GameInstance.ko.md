@@ -46,13 +46,16 @@ GameInstance는 실행 모드를 `NetMode`로 안다: `Standalone`, `DedicatedSe
 ### 18.5 World 열기(OpenWorld, UE LoadMap)
 
 ```cpp
-using MapPopulate = Result<void> (*)(World& world, void* context) noexcept;
+using MapPrepare = Result<PreparedLevel> (*)(World& world, void* context) noexcept;
+using MapPopulate = Result<void> (*)(World& world, PreparedLevel* prepared, void* context) noexcept;
 struct MapDesc {
     StringView name;
     WorldKind kind = WorldKind::Game;          // 16.4절
-    TypeId directorType;                        // 비면 GameInstance 기본(19.3절, S11)
+    TypeId directorType;                        // 여는 쪽 지정 — 맵 directorOverride를 덮는다(19.3절)
     StringView options;                         // "?key=value" 형식, InitGame에 넘긴다(S11)
-    MapPopulate populate = nullptr;             // 배치 Actor 생성(레벨 에셋 적재가 생기면 대체)
+    MapPrepare prepare = nullptr;               // 맵 Level 준비(편입 전 — WorldSettings 4.4절)
+    void* prepareContext = nullptr;
+    MapPopulate populate = nullptr;             // prepared 편입·배치 Actor 생성
     void* populateContext = nullptr;
 };
 Result<void> GameInstance::OpenWorld(const MapDesc& map) noexcept;   // 프레임 사이에서 실행
@@ -61,10 +64,17 @@ Result<void> GameInstance::OpenWorld(const MapDesc& map) noexcept;   // 프레�
 `populate`는 `Function`이 아니라 함수 포인터와 context다. 미룬 요청(아래)은 MapDesc를 복사해 두는데 `Function`은 이동 전용이고 캡처마다 할당한다. 이름·options 문자열은 요청을 미룰 때 복사한다. `directorType`·`options`는 GameDirector를 붙이는 S11이 더한다.
 
 - 프레임 안에서 부르면 요청을 기록하고 다음 `OnEngineTick`에서 실행한다(마지막 요청만 남긴다). `OnEngineTick` 안(미룬 요청 처리 중 포함)과 프레임 밖(`OnEngineReady`·시험)에서는 바로 실행한다. Engine이 Running이 아니면(`OnEngineStart` 중) `InvalidArgument`, `OpenWorld` 실행 중 다시 부르면(정리 hook 안) `Busy`다.
-- 순서: (1) 이전 게임 World가 있으면 21.3절 정리(Pawn·PlayerController `DestroyActor` — Logout), `EndPlay(LevelTransition)`, `Engine::DestroyWorld`(즉시 — 아래) → (2) 새 World 생성·`Initialize`(WorldSubsystem, 목록에 `GameplayWorldSubsystem`을 넣는다 — 19.5절) → (3) 21.2절 6–10단계(GameDirector·배치 Actor·Login·BeginPlay). (2)–(3)이 실패하면 새 World를 정리하고 실패를 돌려준다(이전 World는 이미 없다 — UE `LoadMap` 실패도 같다).
+- 순서: (1) 이전 게임 World가 있으면 21.3절 정리(Pawn·PlayerController `DestroyActor` — Logout), `EndPlay(LevelTransition)`, `Engine::DestroyWorld`(즉시 — 아래) → (2) 새 World 생성·`Initialize`(WorldSubsystem, 목록에 `GameplayWorldSubsystem`을 넣는다 — 19.5절) → (2a) `prepare`가 있으면 맵 Level 준비(`PreparedLevel` — 편입 전, 레벨 패키지면 `LevelLoader::PrepareLevelNow`) → `World::ReserveMainLevel(prepared.Level())`(그 동안 유효 WorldSettings는 맵의 것 — [WorldSettings](../WorldSettings/04-SaveLoadStart.ko.md) 4.4절) → (3) 21.2절 6–10단계(GameDirector·populate·Login·BeginPlay). (2)–(3)이 실패하면 새 World를 정리하고 실패를 돌려준다(이전 World는 이미 없다 — UE `LoadMap` 실패도 같다).
+- **prepare·populate 계약(WT3).**
+  - `prepare`는 `PreparedLevel`을 주 Level로(`LevelAdoptOptions::main = true`) 준비해 돌려준다. 실패하면 `Prepare` 단계 실패로 새 World를 정리한다. 돌려준 것이 비었거나 주 편입이 아니면 `InvalidArgument`(Error 한 줄 — 조용히 편입하지 않고 넘어가지 않는다).
+  - `populate`는 prepare가 있었으면 그 `PreparedLevel`을 받고(없으면 null) `AdoptPreparedLevel`로 편입한다(앞뒤로 손 Spawn을 더해도 된다 — 이 동안 Spawn한 Pawn은 배치다, 20.8절). populate가 성공했는데 prepared가 아직 차 있거나 그 Level이 World의 주 Level이 아니면(옮기기만 했거나 편입 실패를 버림) 편입을 빠뜨린 것이라 `InvalidArgument`로 열기가 실패한다(Error 한 줄). prepare가 있는데 populate가 없으면 요청 때(`OpenWorld` — 이전 World를 건드리기 전) `InvalidArgument`다(Error 한 줄).
+  - `prepare`·`populate`는 새 World의 접근 scope(`ObjectAccessScope(world.Access())`) 안에서 부른다. `OpenWorld`는 흔히 GameInstance를 빌린 동안(Engine Registry scope) 불리므로, 그 scope가 남으면 본문 해석·편입이 새 World 객체를 빌릴 때 `WrongContext`가 된다.
+  - 실패 정리: 예약·Director·populate·검사·Login·BeginPlay 실패면 `PreparedLevel` 소멸이 자기 주 예약을 풀고(편입 전 객체는 GC가 회수) 그다음 World를 정리한다. 허가는 prepare가 이미 놓았으므로 World 정리가 Busy가 되지 않는다.
+  - prepare 없이 populate가 주 Level을 편입하면 그때부터 그 Level의 WorldSettings가 유효다. Director는 이미 만들어졌으므로 그 Level의 `directorOverride`는 쓰이지 않는다 — Director를 만들었고(Game·Tryout, Client 아님) 여는 쪽 지정(`directorType`)이 없으며 populate가 주 Level을 새로 편입했고 그 override가 차 있으면 Warning 한 줄(`MapDesc <이름> adopted a main level without prepare; its directorOverride was not used`).
+
 - **World 파괴 시점(Engine 변경, S10).** 지금 `Engine::DestroyWorld`는 프레임 안이면 프레임 끝으로 미룬다(`Engine.cpp:489–491`). 이를 "World Tick 중(6절 RunFrame ④)에만 미룬다"로 바꾼다. `OnEngineTick`(③)·`OnEngineReady`·`OnEngineShutdown`에서는 즉시 파괴하므로, 이전 World의 `PreDeinitialize`·`Deinitialize`가 새 World 생성 **전**에 끝난다.
 - LocalPlayer와 GameInstance Subsystem은 World를 넘어 유지된다. PlayerState 이어받기(UE seamless travel `CopyProperties`)는 후속이다(19.6절).
-- `populate`는 레벨 에셋 적재(에셋 A 단계·Level 패키지)가 생기기 전 배치 Actor를 만드는 자리다. 생기면 맵 에셋 id로 바꾼다.
+- 레벨 패키지 맵은 `prepare`(`PrepareLevelNow`)와 populate(`AdoptPreparedLevel`)로 연다. Tryout은 주 Level 본문이면 `PrepareTryoutLevel`·`AdoptPreparedTryoutLevel`로 연다(WorldSettings 4.4절 8). 손 populate(Sandbox·시험)는 prepare 없이 그대로 쓴다. 맵 에셋 id만으로 여는 기본 populate(게임 실행 파일)는 40장 한계대로 후속이다.
 
 ### 18.6 S10 구현 계약
 

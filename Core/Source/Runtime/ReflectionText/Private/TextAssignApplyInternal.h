@@ -122,6 +122,11 @@ struct Apply {
 
     Result<void> Run() noexcept;
     Result<void> RunSet(TextValue& value) noexcept;
+    // 내용 값(InstancedStruct·PropertyBag) 자리를 만든다: Map 값이 없으면 빈 값을 넣고, Array
+    // index가 길이면 끝에 더한다. 진단을 남겼으면 ready는 false다.
+    Result<void> PrepareContentSlot(bool& ready) noexcept;
+    // PropertyBag 모양 값(리플렉션 B9n3b)의 id를 정하고 서술을 바꾼 뒤 값을 쓴다.
+    Result<void> SetPropertyBag(const TextValue& value) noexcept;
     Result<void> ResetStruct() noexcept;
     // 상자 안 자리 at(필드·멤버 하나)을 떼어 기본값으로 바꿔 되돌린다.
     Result<void> ResetAt(PropertyPath at) noexcept;

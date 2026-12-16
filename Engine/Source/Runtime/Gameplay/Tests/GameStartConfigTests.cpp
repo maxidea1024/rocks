@@ -520,7 +520,7 @@ public:
 };
 
 // 시험이 주는 populate다(호출 수를 센다 — populate는 BuildGameStartConfig가 아니라 호출자 몫).
-Result<void> CountingPopulate(World&, void* context) noexcept {
+Result<void> CountingPopulate(World&, PreparedLevel*, void* context) noexcept {
     ++*static_cast<uint32*>(context);
     return Result<void>::Success();
 }
