@@ -1891,9 +1891,11 @@ internal static partial class CppEmitter
     }
 
     // 쿠킹 레벨 데이터 hook 감지다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절 — 모든 빌드). 편집 hook과 같은 방식이다: 이름 찾기가
-    // 기반 체인의 가장 가까운 선언을 고르고 GeneratedType<C>(C의 friend) 안이라 private hook도 부른다. CookedLevelDataReader를 const 참조·참조·
-    // rvalue 참조로 받는 호출이 되면 hook이고, 계약 형식 `Result<void> (Self::*)(CookedLevelDataReader&) noexcept`로 바꿀 수 있어야 한다 — 아니면
-    // RMC2907 문구의 static_assert다. 보이지 않는 hook(기반의 private hook·이름 가림)은 null이고 등록이 기반 레코드에서 물려받는다.
+    // 기반 체인의 가장 가까운 선언을 고르고 GeneratedType<C>(C의 friend) 안이라 private hook도 부른다. 보이는 선언이 하나뿐이거나(주소를 얻을 수
+    // 있다 — 값 매개변수·다른 매개변수 형식·static도 여기 든다) CookedLevelDataReader를 const 참조·참조·rvalue 참조로 받는 호출이 되면 hook이고,
+    // 계약 형식 `Result<void> (Self::*)(CookedLevelDataReader&) noexcept`로 바꿀 수 있어야 한다 — 아니면 RMC2907 문구의 static_assert다(reader는
+    // 복사·이동이 없어 값 매개변수 hook은 호출 감지에 걸리지 않는다). 계약 형식이 없는 오버로드 묶음은 hook이 아니다. 파생도 기반 hook(private 포함 —
+    // GeneratedType은 모든 리플렉션 형의 friend다)을 찾아 자기 칸을 채우고, 빈 칸(손 함수표·오버로드 묶음)은 등록이 기반 레코드에서 물려받는다.
     private static void EmitCookedLevelDataHook(string native, Action<string> Line)
     {
         const string param = "::rocks::CookedLevelDataReader";
@@ -1901,7 +1903,8 @@ internal static partial class CppEmitter
         string shape = $"requires {{ static_cast<{pointer}>(&Self::ReadCookedLevelData); }}";
         Line($"template <class Self = {native}>");
         Line($"static ::rocks::Result<void> (*CookedLevelDataHook() noexcept)(Object&, {param}&) noexcept {{");
-        Line($"if constexpr (requires(Self& self, const {param}& value) {{ self.ReadCookedLevelData(value); }} ||");
+        Line($"if constexpr (requires {{ &Self::ReadCookedLevelData; }} ||");
+        Line($"              requires(Self& self, const {param}& value) {{ self.ReadCookedLevelData(value); }} ||");
         Line($"              requires(Self& self, {param}& value) {{ self.ReadCookedLevelData(value); }} ||");
         Line($"              requires(Self& self, {param}&& value) {{ self.ReadCookedLevelData(static_cast<{param}&&>(value)); }}) {{");
         Line($"static_assert({shape}, \"cooked level data hook ReadCookedLevelData must be 'Result<void> ReadCookedLevelData(CookedLevelDataReader&) noexcept' (RMC2907)\");");

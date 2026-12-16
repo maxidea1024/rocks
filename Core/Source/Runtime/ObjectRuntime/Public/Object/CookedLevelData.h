@@ -12,7 +12,8 @@
 // 로드가 편입 전(등록 hook보다 먼저)에 그 byte를 형의 hook에 넘긴다. byte 형식과 판 번호는 쿠커와
 // hook이 함께 정한다(쿠커 판이 바뀌면 처리기 판·행 너겟 키가 바뀌어 옛 byte가 남지 않는다).
 //
-// 형의 hook(이름이 같은데 모양이 다르면 RMC2907):
+// 형의 hook(그 이름의 선언이 하나인데 모양이 다르면 RMC2907 — 값 매개변수·다른 매개변수 형식·
+// static·파생의 이름 가림도. 계약 형식이 없는 오버로드 묶음은 hook이 아니다):
 //   Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept {
 //       const Span<const uint8> bytes = in.Bytes();
 //       if (bytes.Size() < HeaderBytes || bytes[0] != CookedFormatVersion) {
@@ -62,7 +63,8 @@ ROCKS_OBJECTRUNTIME_API Result<bool> HasCookedLevelData(ObjectRegistry& registry
                                                         ObjectHandle node) noexcept;
 
 // type(등록된 형)에 쿠킹 레벨 데이터 hook이 있는지다(쿠커 — 행을 쿠킹하기 전에 읽을 곳이 있는지
-// 본다, 7.4절 순서 3). 오류: 등록되지 않은 형 NotFound.
+// 본다, 7.4절 순서 3). 오류: 등록되지 않은 형 NotFound — "hook 없음"(false)과 다르다. 쿠커는 이것을
+// 쿠킹 실패로 다룬다(로그 없음 — 호출자가 원인을 알린다).
 //
 // 사용 예:
 //   auto hooked = TypeHasCookedLevelData(types, row.type);
@@ -73,8 +75,11 @@ ROCKS_OBJECTRUNTIME_API Result<bool> TypeHasCookedLevelData(TypeRegistry& types,
 // node의 hook에 bytes를 넘긴다(노드 하나 — 레벨 로드 7.6절). 객체 소유 스레드·접근 문맥에서 부르고
 // bytes는 호출 동안 유효하다.
 //
-// 오류: hook 없음 NotFound, 타입 조회·Resolve의 오류(StaleHandle 등), hook 오류(형이 빈 상태로
-// 둔다 — 형 이름·handle과 Error 로그).
+// hook은 access의 접근 범위 안에서 불린다(이 함수가 연다).
+//
+// 오류: hook 없음 NotFound, 타입 조회 오류(StaleHandle 등) — 둘은 로그가 없다(호출자가 행 키와 함께
+// 알리고 바꾼다 — 레벨 로드는 CorruptPackage), Resolve 오류, hook 오류(형이 빈 상태로 둔다) — 이
+// 둘은 형 이름·handle과 Error 로그.
 //
 // 사용 예:
 //   if (auto read = ReadNodeCookedLevelData(registry, access, component, rowBytes); !read) {

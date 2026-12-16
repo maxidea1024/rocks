@@ -102,6 +102,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 8 | 2026-12-16 | TNR13b1 구현과 리뷰 반영(7.6절): `ReadCookedLevelData` hook 감지는 선언 하나(주소)나 참조 호출 — 값 매개변수·다른 형식·static·이름 가림은 `RMC2907`, 계약 없는 오버로드 묶음은 hook 아님, 노드 함수 로그 규칙(hook 없음·조회 오류는 호출자가 알림), 접근 범위 |
 | 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |
 | 6 | 2026-12-16 | TNR13a 구현 끝(7장): 키 순 (entity (high, low), subPath byte)과 표 규칙 헤더 `LevelComponentTable.h`, 행 찾기·버리기 API 서명, TNR13a 동안 쿠킹은 행을 모두 뺌(Info), 구현한 시험 목록(7.8절) |
 | 5 | 2026-12-16 | 7장 Actor·Component 데이터(Terrain TNR13 — 방식 (가)): `LevelAsset.componentData` 표, 에디터 byte = native 편집 데이터 hook(용도 `LevelSave`·노드 하나용 함수), 저장 hash 재사용·사본 저장, 열기 대조 실패는 읽기 전용·행 버리기 명령, 쿠커(base 사슬·Cooked 노드만)·행 너겟(이웃 가장자리 키), 런타임 hook `ReadCookedLevelData`·`LevelBodyLoaded` Result·LP9 행 버림. 결정 LP-D17–LP-D25, 단계 TNR13a–c. 설계 교차 검증 1회(필수 5·권장 12·사소 5) 반영 |
