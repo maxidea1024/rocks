@@ -181,6 +181,12 @@ usize WatchFirstSlash(StringView path) noexcept {
     return path.ByteCount();
 }
 
+// 언어 폴더 아래에서 다시 읽기 대상인 하위 폴더 이름(Meta·Assets, 대소문자 무시)인지다.
+bool IsWatchedSubfolder(StringView name) noexcept {
+    return EqualsIgnoringAsciiCase(name, TextCatalogMetadataFolder) ||
+           EqualsIgnoringAsciiCase(name, TextCatalogAssetsFolder);
+}
+
 } // namespace
 
 Result<UniquePtr<TextService>> TextService::Create(const TextServiceDesc& desc) noexcept {
@@ -776,12 +782,12 @@ bool TextService::IsWatchedPath(StringView path) const noexcept {
         return true;
     }
 
-    // 폴더 바로 아래 번역 파일과 Meta 하위 폴더(자체와 그 바로 아래 번역 파일 — 7.2절 "LZ5a2b
-    // 구현 규칙")만 읽는다. 다른 하위 폴더·다른 확장자는 읽지 않는다.
+    // 폴더 바로 아래 번역 파일과 Meta·Assets 하위 폴더(자체와 그 바로 아래 번역 파일 — 7.2절
+    // "LZ5a2b 구현 규칙"·"LZ5c3b1 구현 규칙")만 읽는다. 다른 하위 폴더·다른 확장자는 읽지 않는다.
     StringView name = path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
     const usize inner = WatchFirstSlash(name);
     if (inner != name.ByteCount()) {
-        if (!EqualsIgnoringAsciiCase(name.SliceBytes(0, inner), TextCatalogMetadataFolder)) {
+        if (!IsWatchedSubfolder(name.SliceBytes(0, inner))) {
             return false;
         }
 
@@ -789,7 +795,7 @@ bool TextService::IsWatchedPath(StringView path) const noexcept {
         if (WatchFirstSlash(name) != name.ByteCount()) {
             return false;
         }
-    } else if (EqualsIgnoringAsciiCase(name, TextCatalogMetadataFolder)) {
+    } else if (IsWatchedSubfolder(name)) {
         return true;
     }
 
