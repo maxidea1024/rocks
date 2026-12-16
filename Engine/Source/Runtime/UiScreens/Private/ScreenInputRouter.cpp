@@ -59,9 +59,10 @@ Span<const ScreenActionMapping> ScreenInputRouter::Mappings() const noexcept {
     return mappings_.View();
 }
 
-void ScreenInputRouter::SetInputHost(ScreenInputHost* host) noexcept {
+void ScreenInputRouter::SetInputHost(ScreenInputHost* host,
+                                     const Optional<ScreenInputConfig>& applied) noexcept {
     inputHost_ = host;
-    appliedConfig_ = {};
+    appliedConfig_ = host != nullptr ? applied : Optional<ScreenInputConfig>{};
 }
 
 bool ScreenInputRouter::ApplyInputConfig() noexcept {
@@ -114,21 +115,48 @@ Result<SharedPtr<ScreenDeviceState>> ScreenInputRouter::ObserveDevice() noexcept
             return state;
         }
 
-        // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
-        auto subscribed =
-            state.Value()->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
-                device_ = device;
-                deviceChanged_.ExecuteIfBound(device);
-            });
-        if (!subscribed) {
-            return Result<SharedPtr<ScreenDeviceState>>::Failure(subscribed.Error());
+        if (auto shared = ShareDevice(Move(state.Value())); !shared) {
+            return Result<SharedPtr<ScreenDeviceState>>::Failure(shared.Error());
         }
-
-        deviceSubscription_ = subscribed.Value();
-        deviceState_ = Move(state.Value());
     }
 
     return Result<SharedPtr<ScreenDeviceState>>::Success(deviceState_);
+}
+
+Result<void> ScreenInputRouter::ShareDevice(SharedPtr<ScreenDeviceState> state) noexcept {
+    if (!state) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (routing_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (state.Get() == deviceState_.Get()) {
+        return Result<void>::Success();
+    }
+
+    // 상태가 바뀌면(입력 관찰이든 바깥 SetDevice든) 라우터 장치와 알림을 맞춘다.
+    auto subscribed = state->OnChanged().TryAddLambda([this](ScreenInputDevice device) noexcept {
+        device_ = device;
+        deviceChanged_.ExecuteIfBound(device);
+    });
+    if (!subscribed) {
+        return Result<void>::Failure(subscribed.Error());
+    }
+
+    if (deviceState_) {
+        deviceState_->OnChanged().Remove(deviceSubscription_);
+    }
+
+    deviceSubscription_ = subscribed.Value();
+    deviceState_ = Move(state);
+    if (device_ != deviceState_->Device()) {
+        device_ = deviceState_->Device();
+        deviceChanged_.ExecuteIfBound(device_);
+    }
+
+    return Result<void>::Success();
 }
 
 ScreenInputRouter::~ScreenInputRouter() noexcept {

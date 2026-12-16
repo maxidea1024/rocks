@@ -184,6 +184,8 @@ private:
     const PlayerEntry* FirstControllerPlayer() const noexcept;
     // capture 규칙이 보는 PC 커서 표시다(UE PC && ShouldShowMouseCursor — PC가 없으면 거짓).
     bool CaptureSeesCursor() const noexcept;
+    // viewport가 키보드 focus를 가졌는지다(창 focus가 있고 첫 플레이어에게 UI focus가 없음).
+    bool ViewportHasFocus() const noexcept;
     // 커서가 보이는지다(UE GetCursor — 창 focus도 capture도 없으면 보임, PC가 없으면 보임).
     bool CursorShown() const noexcept;
     bool CaptureStartsOn(input::MouseButton button) const noexcept;
@@ -209,6 +211,8 @@ private:
     void SyncWindow() noexcept;
     // 배치·그리기 목록을 지금 크기로 갱신한다(Record·RecordToTexture 공용).
     Result<void> UpdateBatch() noexcept;
+    // RouteInput 본체다(끝에 창 상태를 맞추는 것은 RouteInput이 한다).
+    Result<InputRoute> RouteEvent(ObjectHandle player, const input::InputEvent& event) noexcept;
     Result<InputRoute> RoutePointer(const input::InputEvent& event,
                                     ui::ScreenInputRouter* router) noexcept;
     Result<InputRoute> RouteKey(const input::InputEvent& event,
