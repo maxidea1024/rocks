@@ -259,8 +259,14 @@ bool ShellSparksEditScripts::OpenHost() noexcept {
 
     // 액션 리터럴을 쓰는 모듈은 빈 사전이면 링크가 거부되고 그 사유가 로그에 남는다(b-D2).
     StringBuilder<SparksEditReportBytes> report(allocator_);
-    if (auto built = BuildShellActionDictionary(allocator_, *layout_, *actions.Value(), report);
-        !built) {
+    Array<String> configs(allocator_);
+    Result<void> built = CollectSparksConfigDirectories(allocator_, layout_->EngineDirectory(),
+                                                        layout_->ConfigDirectory(), configs);
+    if (built) {
+        built = BuildSparksActionDictionary(allocator_, configs.View(), *actions.Value(), report);
+    }
+
+    if (!built) {
         Log::Warning(LogSparksEdit,
                      "The level editor Sparks scripts run without input actions ({Error}):\n"
                      "{Report}",
