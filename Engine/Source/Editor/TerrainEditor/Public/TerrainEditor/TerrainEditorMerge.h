@@ -1,0 +1,186 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Guid.h>
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
+#include <EditorBackend/Transactions/TransactionListener.h>
+#include <Object/EditChange.h>
+#include <Object/EditObjects.h>
+#include <Object/ObjectHandle.h>
+#include <Terrain/World/TerrainMergeKind.h>
+
+namespace rocks {
+
+class TerrainPaintLayerSource;
+class World;
+
+namespace editor {
+class TransactionHistory;
+} // namespace editor
+
+// 편집 World 하나의 지형 병합 처리기다(Docs/Design/Terrain 5.7절 TN2d4c1·TN2d4c2 — UE
+// ALandscape::TickLayers와 edit layer·component의 PostEditChangeProperty·PostEditUndo가 거는 갱신).
+// 편집 관찰자로 병합 결과를 바꾸는 편집·취소·undo를 보고 TerrainWorldSubsystem에 병합을 예약하고,
+// 예약을 처리한다(TerrainWorldMerge::Process).
+//
+// 예약 규칙(UE 그대로 — 지형 이동의 끄는 동안 갱신만 다르다):
+// - 편집(OnAfterEdit)은 값이 바뀐 객체만 본다. TerrainEditLayer면 어느 필드든 주인 지형 전체의
+//   높이·weight 병합을 예약한다. Terrain이면 편집 항목의 첫 필드가 editLayers일 때만이다.
+// - 지형 이동·회전·크기: Terrain의 root SceneComponent에서 relativeTransform을 편집하면 지형
+//   전체다(UE ALandscape PostEditChangeProperty의 RelativeLocation·Rotation·Scale3D 갈래 — 법선이
+//   scale을 쓴다). absolute 플래그와 region proxy의 root는 보지 않는다(UE와 같다).
+// - 끄는 동안(Interactive 항목): 프로젝트 설정 TerrainSettings::
+//   updateEditLayersDuringInteractiveChanges(설정 문맥이 없으면 끔)가 켜져 있을 때만 예약한다.
+//   지형 이동은 그때 높이만 예약한다(Rocks엔 BP brush가 없어 변환에 달린 것은 법선뿐이다).
+//   설정 때문에 건너뛴 끌기는 놓을 때의 Commit이 changed가 아니어도 쓰기가 있으면 예약한다.
+// - 취소(OnEditCancelled)는 취소된 객체에 같은 규칙이되 설정과 상관없이 전체다(되돌린 값).
+// - undo(OnUndoApplied)는 되쓴 객체를 필드와 상관없이 본다. edit layer·Terrain은 지형 전체,
+//   TerrainComponent는 그 component, 지형 root는 relativeTransform을 되썼을 때 지형 전체다.
+// - edit layer의 outer가 Terrain이 아니면(TerrainRegion 등) 예약하지 않는다. 읽기 Busy·예약 실패는
+//   Warning이다(예약을 잃으면 화면이 낡는다).
+//
+// 처리 시점:
+// - 조작 직후: 도구가 TerrainWorldEdit를 놓고 sink EndOperation 뒤 ProcessPending을 부른다.
+// - Transaction 닫기 직전(OnTransactionClosing): 그 Transaction 안에서 처리한다(쓰기가 그
+//   Transaction에 기록된다). Interactive 편집이 열려 있거나 Registry 편집 진입이 Busy면 처리하지
+//   않고 예약을 둔다(Debug 로그).
+// - undo·redo·Cancel·Transaction 끝 뒤(UndoApplied·RedoApplied·Canceled·Finalized 통지 —
+// Finalized는
+//   보통 커밋 End에서도 온다): 관찰자가 마지막 처리 뒤 새로 예약했을 때만 기록 없는 편집
+//   구간(TransactionHistory::BeginUnrecorded) 안에서 처리한다. 구간이 열리지 않으면 Warning과 함께
+//   예약을 둔다.
+// - 프레임(Tick — 셸 서비스 tick): 아래 Tick 설명.
+// - 닫기 직전·통지 뒤·프레임 처리가 실패하면 Warning을 남긴다(예약은 남아 다음 처리 지점이 다시
+//   한다).
+//
+// 사용 예(편집 World 서비스 started·tick·ended):
+//   TerrainEditorMerge merge(world, history, paintLayers);
+//   if (auto attached = merge.Attach(); !attached) { return; }   // 원인은 Error 로그
+//   merge.Tick();   // 프레임마다
+//   merge.Detach();
+//
+// 수명: world·history·paintLayers와 관찰자 목록(RegistryEditing)을 빌리고 그보다 먼저 Detach하거나
+// 부순다(소멸자가 뗀다). 게임 스레드 전용이다.
+class ROCKS_TERRAINEDITOR_API TerrainEditorMerge final : public EditObserver,
+                                                         public editor::TransactionListener,
+                                                         public editor::TransactionClosingListener {
+public:
+    TerrainEditorMerge(World& world, editor::TransactionHistory& history,
+                       TerrainPaintLayerSource& paintLayers) noexcept;
+    ~TerrainEditorMerge();
+
+    TerrainEditorMerge(const TerrainEditorMerge&) = delete;
+    TerrainEditorMerge& operator=(const TerrainEditorMerge&) = delete;
+
+    // World Registry의 편집 관찰자 목록(ObjectRegistry::GetEditObservers — RegistryEditing이
+    // 건다)에 관찰자를, 기록부에 통지 구독자와 닫기 구독자를 단다. 예약 규칙이 보는 필드 id
+    // (Terrain editLayers·SceneComponent relativeTransform)를 여기서 생성 스키마에서 찾는다.
+    // 오류: 이미 달았거나 필드를 찾지 못하면 InvalidArgument, 관찰자 목록이 없으면 NotFound, 다는
+    // 중 실패는 그 오류(앞에 단 것을 뗀다). 모두 Error 로그다.
+    Result<void> Attach() noexcept;
+
+    // 단 것을 모두 뗀다. 달지 않았으면 아무것도 하지 않는다. 처리기 표지(새 예약·미룸·끄는 동안
+    // 멈춤·건너뛴 끌기)도 지운다 — 지형 색인의 예약은 그대로라 다시 단 뒤 처리 지점이 한다.
+    void Detach() noexcept;
+
+    bool IsAttached() const noexcept {
+        return observers_ != nullptr;
+    }
+
+    // World 지형 색인에서 예약이 있는 지형을 모두 처리하고 처리한 지형 수를 돌려준다. 지형 색인이
+    // 없으면 0이다. 한 지형의 실패는 나머지를 처리한 뒤 첫 오류로 돌려준다(처리가 예약을 되돌린다).
+    // 처리 중 다시 부르면 Busy다(Error 로그). 처리할 지형 목록을 만들지 못하면 그 오류와 Error
+    // 로그이고 표지를 그대로 둔다. 열린 Transaction이 있으면 쓰기가 그 Transaction에 기록되고,
+    // 없으면 부르는 쪽이 기록 없는 편집 구간을 연다. Interactive 편집이 열려 있으면(기록부
+    // OpenEditCount) 미룸 처리다(TerrainWorldMergeOptions::deferFieldWrites — 경계·mip·배치 필드는
+    // 놓을 때 쓰고, 미룬 것이 있으면 미룸 표지를 켠다).
+    //
+    // 사용 예(도구 조작 뒤):
+    //   sink.EndOperation();
+    //   if (auto merged = merge.ProcessPending(); !merged) { /* 예약은 남는다 — 원인을 알린다 */ }
+    Result<usize> ProcessPending() noexcept;
+
+    // 프레임 처리 지점이다(UE TickLayers — 셸 서비스 tick이 부른다, 5.7절 TN2d4c2). 시간을 보지
+    // 않고 표지로만 처리한다. 달려 있지 않거나 처리 중이면 아무것도 하지 않는다.
+    // - 끄는 중(OpenEditCount > 0): 새 예약 표지가 켜져 있고 Registry 편집 진입이 Interactive
+    //   허용으로 열려 있으면 미룸 처리다. 실패하면 Warning 한 번 뒤 그 끄는 상태 동안 멈춘다.
+    // - 아니면: 새 예약 표지나 미룸 표지가 켜져 있을 때만, 열린 Transaction이 없으면 기록 없는
+    //   구간에서 처리한다(있으면 닫기 직전 처리에 맡긴다). 구간이 열리지 않으면 Debug로 다음
+    //   프레임에 다시 한다. 실패는 Warning이고 다시 하지 않는다(다음 조작·닫기·저장 전이 한다).
+    void Tick() noexcept;
+
+    // 관찰자가 마지막 처리 뒤 새로 예약했는지다(undo·redo·Cancel·프레임 처리의 조건).
+    bool HasNewRequests() const noexcept {
+        return newRequests_;
+    }
+
+    // 끄는 동안 처리가 필드 쓰기를 미뤄 놓을 때 쓸 예약이 남았는지다.
+    bool HasDeferredWrites() const noexcept {
+        return deferredPending_;
+    }
+
+    // EditObserver다. OnBeforeEdit는 아무것도 하지 않는다.
+    void OnBeforeEdit(const EditBatch& batch) noexcept override;
+    void OnAfterEdit(const EditBatch& batch) noexcept override;
+    void OnEditCancelled(const EditBatch& batch) noexcept override;
+    void OnUndoApplied(const EditBatch& batch) noexcept override;
+
+    // TransactionListener다(undo·redo·Cancel 뒤 처리).
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
+
+    // TransactionClosingListener다(닫히는 Transaction 안에서 처리).
+    void OnTransactionClosing(editor::TransactionHistory& history, uint64 id) noexcept override;
+
+private:
+    // 편집·취소 규칙으로 object 하나를 본다(cancelled면 취소 — 설정과 상관없이 전체).
+    void ReserveEdited(ObjectHandle object, const EditBatch& batch, bool cancelled) noexcept;
+
+    // 끄는 동안 갱신을 예약할지다(설정). 아니면 그 편집 serial을 기억한다(놓을 때 Commit 예약).
+    bool ReservesInteractive(uint64 serial) noexcept;
+
+    // 프로젝트 설정 updateEditLayersDuringInteractiveChanges다(설정 문맥이 없으면 거짓).
+    bool UpdatesDuringInteractive() const noexcept;
+
+    // undo 규칙으로 되쓴 객체 하나를 본다.
+    void ReserveUndone(const UndoEvent& undo) noexcept;
+
+    // 주인 지형 전체에 kinds를, component 하나에 높이·weight 병합을 예약한다.
+    void ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept;
+    void ReserveComponent(ObjectHandle component) noexcept;
+
+    // 예약이 남은 지형이 있는지다.
+    bool AnyRequests() const noexcept;
+
+    // 지금 처리해도 되는지다(Interactive 편집·편집 진입 Busy면 거짓 — where는 Debug 로그용).
+    bool CanProcessNow(const char* where) const noexcept;
+
+    // 닫기 직전·통지 뒤·프레임 처리다(실패는 where를 적은 Warning — 예약은 남는다). 성공이면
+    // 참이다.
+    bool ProcessAt(const char* where) noexcept;
+
+    World& world_;
+    editor::TransactionHistory& history_;
+    TerrainPaintLayerSource& paintLayers_;
+    EditObservers* observers_ = nullptr;
+    // Attach가 찾은 필드 id다(Terrain editLayers·SceneComponent relativeTransform).
+    Guid editLayersField_{};
+    Guid relativeTransformField_{};
+    // 설정 때문에 끄는 동안 갱신을 건너뛴 편집 serial이다(0 = 없음).
+    uint64 skippedSerial_ = 0;
+    bool processing_ = false;
+    bool newRequests_ = false;
+    // 끄는 동안 처리가 미룬 필드 쓰기의 예약이 남았다.
+    bool deferredPending_ = false;
+    // 끄는 동안 처리가 실패해 그 끄는 상태 동안 멈췄다.
+    bool dragStopped_ = false;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

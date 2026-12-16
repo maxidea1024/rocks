@@ -1,0 +1,720 @@
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include "TerrainEditorLog.h"
+
+#include <Base/Guid.h>
+#include <Config/ConfigContext.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Guid.h>
+#include <Core/Text/StringView.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Meta/TypeSchema.h>
+#include <Object/EditChange.h>
+#include <Object/NativeClass.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeLease.h>
+#include <Terrain/Actors/Terrain.generated.h>
+#include <Terrain/Actors/TerrainProxy.generated.h>
+#include <Terrain/Components/TerrainComponent.generated.h>
+#include <Terrain/EditLayers/TerrainEditLayer.generated.h>
+#include <Terrain/TerrainAllocator.h>
+#include <Terrain/TerrainSettings.generated.h>
+#include <Terrain/World/TerrainMergeKind.h>
+#include <Terrain/World/TerrainWorldSubsystem.h>
+#include <TerrainEditor/TerrainEditorMerge.h>
+#include <TerrainTools/World/TerrainPaintLayerSource.h>
+#include <TerrainTools/World/TerrainWorldMerge.h>
+#include <TerrainTools/World/TerrainWorldMergeOptions.h>
+#include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+
+namespace rocks {
+
+namespace {
+
+// 처리기가 거는 병합 종류다(UE Update_All의 높이·weight 몫).
+constexpr TerrainMergeKind EditorMergeAllKinds =
+    TerrainMergeKind::Heightmap | TerrainMergeKind::Weightmap;
+
+// T의 생성 스키마에서 도구 이름이 name인 필드 id다(없으면 빈 Guid).
+template <typename T>
+Guid EditorMergeFieldOf(StringView name) noexcept {
+    for (const FieldSchema& schema : GeneratedType<T>::Schema().fields) {
+        const Span<const char> tool = EffectiveToolName(schema);
+        if (StringView(tool.Data(), tool.Size()) == name) {
+            return schema.id;
+        }
+    }
+
+    return Guid{};
+}
+
+// 끄는 동안 갱신으로 예약하는 지형 이동의 병합 종류다(법선만 변환에 달린다 — 5.7절 TN2d4c2).
+constexpr TerrainMergeKind EditorMergeMoveKinds = TerrainMergeKind::Heightmap;
+
+// 편집이 규칙 필드를 건드린 모양이다.
+enum class EditorMergeTouch : uint8 {
+    None,
+    Interactive,
+    Committed
+};
+
+// 항목이 Interactive 변경인지다(묶음 kind가 General이면 항목의 kind — AssetEditing과 같다).
+bool EditorMergeInteractive(const EditBatch& batch, const EditItem& item) noexcept {
+    const EditChangeKind kind = batch.kind == EditChangeKind::General ? item.kind : batch.kind;
+    return HasEditKind(kind, EditChangeKind::Interactive);
+}
+
+// 첫 필드가 field인 항목(field가 null이면 모든 항목)을 본다: 없으면 None, Interactive 아닌 항목이
+// 있으면 Committed, Interactive뿐이면 Interactive다. 항목 없는 묶음은 모든 필드로 본다.
+EditorMergeTouch EditorMergeTouches(const EditBatch& batch, const Guid* field) noexcept {
+    if (field == nullptr && batch.items.IsEmpty()) {
+        return EditorMergeTouch::Committed;
+    }
+
+    EditorMergeTouch touch = EditorMergeTouch::None;
+    for (const EditItem& item : batch.items) {
+        if (field != nullptr &&
+            (item.path.steps.IsEmpty() || !(item.path.steps[0].fieldId == *field))) {
+            continue;
+        }
+
+        if (!EditorMergeInteractive(batch, item)) {
+            return EditorMergeTouch::Committed;
+        }
+
+        touch = EditorMergeTouch::Interactive;
+    }
+
+    return touch;
+}
+
+// 되쓴 필드 가운데 field가 있는지다.
+bool EditorMergeUndid(Span<const Guid> fields, const Guid& field) noexcept {
+    for (const Guid& candidate : fields) {
+        if (candidate == field) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 객체가 이미 없어 예약할 것이 없는 오류다(undo가 없앤 객체 — 주인의 editLayers 쪽이 예약한다).
+bool EditorMergeGone(ErrorCode error) noexcept {
+    return error == ErrorCode::StaleHandle || error == ErrorCode::Destroyed;
+}
+
+// 처리기가 보는 객체 종류다.
+enum class EditorMergeObject : uint8 {
+    Other,
+    EditLayer,
+    Terrain,
+    Component,
+    Scene
+};
+
+Result<EditorMergeObject> EditorMergeClassify(World& world, ObjectHandle object) noexcept {
+    auto lease = world.Objects().AcquireType(world.Access(), object);
+    if (!lease) {
+        return Result<EditorMergeObject>::Failure(lease.Error());
+    }
+
+    const TypeLease& type = lease.Value();
+    if (type.IsA(ObjectTypeIdOf<TerrainEditLayer>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::EditLayer);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<Terrain>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::Terrain);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<TerrainComponent>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::Component);
+    }
+
+    if (type.IsA(ObjectTypeIdOf<SceneComponent>())) {
+        return Result<EditorMergeObject>::Success(EditorMergeObject::Scene);
+    }
+
+    return Result<EditorMergeObject>::Success(EditorMergeObject::Other);
+}
+
+// 객체를 읽지 못했을 때다. 없어진 객체는 조용히 넘기고(예약할 것이 없다) 그 밖은 Warning이다.
+void EditorMergeReadFailed(ObjectHandle object, ErrorCode error) noexcept {
+    if (EditorMergeGone(error)) {
+        return;
+    }
+
+    Log::Warning(
+        LogTerrainEditor,
+        "Terrain merge could not read edited object {Slot}:{Generation}; its merge was not "
+        "requested: {Error}",
+        object.slot, object.generation, ErrorCodeName(error));
+}
+
+// component가 Terrain의 root면 그 Terrain이고, 아니면(주인 없음·다른 Actor·root 아님) null이다.
+// 읽기 실패는 EditorMergeReadFailed 규칙으로 남기고 null이다.
+ObjectHandle EditorMergeRootTerrain(World& world, ObjectHandle component) noexcept {
+    auto owner = world.With<SceneComponent>(
+        component, [](SceneComponent& value) noexcept { return value.GetOwner(); });
+    if (!owner) {
+        EditorMergeReadFailed(component, owner.Error());
+        return ObjectHandle{};
+    }
+
+    if (owner.Value().IsNull()) {
+        return ObjectHandle{};
+    }
+
+    auto ownerKind = EditorMergeClassify(world, owner.Value());
+    if (!ownerKind) {
+        EditorMergeReadFailed(owner.Value(), ownerKind.Error());
+        return ObjectHandle{};
+    }
+
+    if (ownerKind.Value() != EditorMergeObject::Terrain) {
+        return ObjectHandle{};
+    }
+
+    auto root = world.With<Actor>(owner.Value(),
+                                  [](Actor& value) noexcept { return value.RootComponent(); });
+    if (!root) {
+        EditorMergeReadFailed(owner.Value(), root.Error());
+        return ObjectHandle{};
+    }
+
+    return root.Value() == component ? owner.Value() : ObjectHandle{};
+}
+
+// edit layer의 outer가 Terrain이면 그 Terrain이고, 아니면(TerrainRegion 등) null이다. 읽기 실패는
+// EditorMergeReadFailed 규칙으로 남기고 null이다.
+ObjectHandle EditorMergeLayerTerrain(World& world, ObjectHandle layer) noexcept {
+    auto outer = world.Objects().GetOuter(world.Access(), layer);
+    if (!outer) {
+        EditorMergeReadFailed(layer, outer.Error());
+        return ObjectHandle{};
+    }
+
+    auto outerKind = EditorMergeClassify(world, outer.Value());
+    if (!outerKind) {
+        EditorMergeReadFailed(outer.Value(), outerKind.Error());
+        return ObjectHandle{};
+    }
+
+    return outerKind.Value() == EditorMergeObject::Terrain ? outer.Value() : ObjectHandle{};
+}
+
+} // namespace
+
+TerrainEditorMerge::TerrainEditorMerge(World& world, editor::TransactionHistory& history,
+                                       TerrainPaintLayerSource& paintLayers) noexcept
+    : world_(world), history_(history), paintLayers_(paintLayers) {
+}
+
+TerrainEditorMerge::~TerrainEditorMerge() {
+    Detach();
+}
+
+Result<void> TerrainEditorMerge::Attach() noexcept {
+    if (observers_ != nullptr) {
+        Log::Error(LogTerrainEditor, "Terrain merge processor is already attached");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Guid editLayers = EditorMergeFieldOf<Terrain>(StringView("editLayers"));
+    const Guid relativeTransform =
+        EditorMergeFieldOf<SceneComponent>(StringView("relativeTransform"));
+    if (editLayers == Guid{} || relativeTransform == Guid{}) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge processor could not attach: the generated schema has no "
+                   "Terrain editLayers or SceneComponent relativeTransform field");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    EditObservers* observers = world_.Objects().GetEditObservers();
+    if (observers == nullptr) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge processor could not attach: the world has no edit observer "
+                   "list");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto added = observers->Add(*this); !added) {
+        Log::Error(LogTerrainEditor, "Terrain merge processor could not watch world edits: {Error}",
+                   ErrorCodeName(added.Error()));
+        return added;
+    }
+
+    if (auto added = history_.AddListener(*this); !added) {
+        observers->Remove(*this);
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge processor could not watch the transaction history: {Error}",
+                   ErrorCodeName(added.Error()));
+        return added;
+    }
+
+    if (auto added = history_.AddClosingListener(*this); !added) {
+        history_.RemoveListener(*this);
+        observers->Remove(*this);
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge processor could not watch transaction closing: {Error}",
+                   ErrorCodeName(added.Error()));
+        return added;
+    }
+
+    editLayersField_ = editLayers;
+    relativeTransformField_ = relativeTransform;
+    observers_ = observers;
+    return Result<void>::Success();
+}
+
+void TerrainEditorMerge::Detach() noexcept {
+    if (observers_ == nullptr) {
+        return;
+    }
+
+    history_.RemoveClosingListener(*this);
+    history_.RemoveListener(*this);
+    observers_->Remove(*this);
+    observers_ = nullptr;
+    // 다시 달면 처음부터다(뗀 동안 끝난 끌기의 멈춤·기억이 새 끌기를 막지 않게). 남은 예약은
+    // 지형 색인에 그대로 있어 다음 처리 지점이 한다.
+    skippedSerial_ = 0;
+    newRequests_ = false;
+    deferredPending_ = false;
+    dragStopped_ = false;
+}
+
+Result<usize> TerrainEditorMerge::ProcessPending() noexcept {
+    if (processing_) {
+        Log::Error(LogTerrainEditor,
+                   "Terrain merge processing was started again while it was processing");
+        return Result<usize>::Failure(ErrorCode::Busy);
+    }
+
+    TerrainWorldMergeOptions options;
+    options.deferFieldWrites = history_.OpenEditCount() > 0;
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        newRequests_ = false;
+        deferredPending_ = false;
+        return Result<usize>::Success(0);
+    }
+
+    // 처리가 색인을 바꿀 수 있으므로 GUID를 먼저 모은다.
+    Array<Guid> pending(TerrainAllocator());
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        const Guid& guid = subsystem->InfoAt(index).TerrainGuid();
+        if (!subsystem->HasMergeRequests(guid)) {
+            continue;
+        }
+
+        if (auto added = pending.TryPushBack(guid); !added) {
+            Log::Error(LogTerrainEditor,
+                       "Terrain merge processing could not list the terrains to merge: {Error}",
+                       ErrorCodeName(added.Error()));
+            return Result<usize>::Failure(added.Error());
+        }
+    }
+
+    // 목록을 만든 뒤에 끈다(못 만들면 표지가 남아 다음 통지가 다시 한다). 보통 처리는 미룬 필드
+    // 쓰기도 마저 하므로 미룸 표지도 끈다.
+    newRequests_ = false;
+    if (!options.deferFieldWrites) {
+        deferredPending_ = false;
+    }
+
+    processing_ = true;
+    usize processed = 0;
+    ErrorCode first = ErrorCode::None;
+    for (const Guid& guid : pending) {
+        auto merged =
+            TerrainWorldMerge::Process(world_, guid, paintLayers_, world_.Access(), options);
+        if (merged) {
+            ++processed;
+            if (merged.Value().deferredComponents > 0) {
+                deferredPending_ = true;
+            }
+        } else if (first == ErrorCode::None) {
+            first = merged.Error();
+        }
+    }
+
+    processing_ = false;
+    if (first != ErrorCode::None) {
+        return Result<usize>::Failure(first);
+    }
+
+    return Result<usize>::Success(processed);
+}
+
+void TerrainEditorMerge::OnBeforeEdit(const EditBatch& batch) noexcept {
+    (void)batch;
+}
+
+void TerrainEditorMerge::OnAfterEdit(const EditBatch& batch) noexcept {
+    // 설정 때문에 끄는 동안 갱신을 건너뛴 끌기를 놓는 Commit이면 쓰기가 있는 객체를 본다(쓰기
+    // 함수가 마지막 갱신과 같은 값이라 changed가 아니어도 끄는 동안 값이 바뀌었다).
+    const bool releasing = skippedSerial_ != 0 && batch.serial == skippedSerial_ &&
+                           !HasEditKind(batch.kind, EditChangeKind::Interactive);
+    for (const EditObjectResult& result : batch.results) {
+        const bool edited = releasing ? result.write != EditWriteState::NotWritten : result.changed;
+        if (edited) {
+            ReserveEdited(result.object, batch, false);
+        }
+    }
+
+    if (releasing) {
+        skippedSerial_ = 0;
+    }
+}
+
+void TerrainEditorMerge::OnEditCancelled(const EditBatch& batch) noexcept {
+    for (const EditObjectResult& result : batch.results) {
+        if (result.cancelled) {
+            ReserveEdited(result.object, batch, true);
+        }
+    }
+
+    if (batch.serial == skippedSerial_) {
+        skippedSerial_ = 0;
+    }
+}
+
+void TerrainEditorMerge::OnUndoApplied(const EditBatch& batch) noexcept {
+    for (usize index = 0; index < batch.undo.Size(); ++index) {
+        // 되쓰지 못한 객체는 값이 그대로다(results는 undo와 같은 순서).
+        if (index < batch.results.Size() &&
+            batch.results[index].write == EditWriteState::NotWritten) {
+            continue;
+        }
+
+        ReserveUndone(batch.undo[index]);
+    }
+}
+
+void TerrainEditorMerge::ReserveEdited(ObjectHandle object, const EditBatch& batch,
+                                       bool cancelled) noexcept {
+    auto kind = EditorMergeClassify(world_, object);
+    if (!kind) {
+        EditorMergeReadFailed(object, kind.Error());
+        return;
+    }
+
+    const Guid* field = nullptr;
+    switch (kind.Value()) {
+    case EditorMergeObject::EditLayer:
+        break;
+    case EditorMergeObject::Terrain:
+        field = &editLayersField_;
+        break;
+    case EditorMergeObject::Scene:
+        field = &relativeTransformField_;
+        break;
+    case EditorMergeObject::Component:
+    case EditorMergeObject::Other:
+        return;
+    }
+
+    const EditorMergeTouch touch = EditorMergeTouches(batch, field);
+    if (touch == EditorMergeTouch::None) {
+        return;
+    }
+
+    // 예약할 지형을 먼저 찾는다(지형이 아닌 객체의 끌기는 설정·건너뛴 끌기 기억에 닿지 않는다).
+    ObjectHandle terrain = object;
+    if (kind.Value() == EditorMergeObject::EditLayer) {
+        terrain = EditorMergeLayerTerrain(world_, object);
+    } else if (kind.Value() == EditorMergeObject::Scene) {
+        terrain = EditorMergeRootTerrain(world_, object);
+    }
+
+    if (terrain.IsNull()) {
+        return;
+    }
+
+    // 끄는 동안 갱신은 설정을 따른다(취소는 되돌린 값이라 늘 전체다).
+    const bool dragging = !cancelled && touch == EditorMergeTouch::Interactive;
+    if (dragging && !ReservesInteractive(batch.serial)) {
+        return;
+    }
+
+    const bool moving = kind.Value() == EditorMergeObject::Scene && dragging;
+    ReserveTerrain(terrain, moving ? EditorMergeMoveKinds : EditorMergeAllKinds);
+}
+
+bool TerrainEditorMerge::ReservesInteractive(uint64 serial) noexcept {
+    if (UpdatesDuringInteractive()) {
+        return true;
+    }
+
+    skippedSerial_ = serial;
+    return false;
+}
+
+bool TerrainEditorMerge::UpdatesDuringInteractive() const noexcept {
+    const config::ConfigContext* context = world_.Settings();
+    if (context == nullptr) {
+        return false;
+    }
+
+    const auto* settings = static_cast<const TerrainSettings*>(
+        context->FindSettings(GeneratedType<TerrainSettings>::Id()));
+    return settings != nullptr && settings->updateEditLayersDuringInteractiveChanges;
+}
+
+void TerrainEditorMerge::ReserveUndone(const UndoEvent& undo) noexcept {
+    const ObjectHandle object = undo.object;
+    auto kind = EditorMergeClassify(world_, object);
+    if (!kind) {
+        EditorMergeReadFailed(object, kind.Error());
+        return;
+    }
+
+    switch (kind.Value()) {
+    case EditorMergeObject::EditLayer: {
+        const ObjectHandle terrain = EditorMergeLayerTerrain(world_, object);
+        if (!terrain.IsNull()) {
+            ReserveTerrain(terrain, EditorMergeAllKinds);
+        }
+
+        return;
+    }
+    case EditorMergeObject::Terrain:
+        ReserveTerrain(object, EditorMergeAllKinds);
+        return;
+    case EditorMergeObject::Component:
+        ReserveComponent(object);
+        return;
+    case EditorMergeObject::Scene:
+        if (EditorMergeUndid(undo.fields, relativeTransformField_)) {
+            const ObjectHandle terrain = EditorMergeRootTerrain(world_, object);
+            if (!terrain.IsNull()) {
+                ReserveTerrain(terrain, EditorMergeAllKinds);
+            }
+        }
+
+        return;
+    case EditorMergeObject::Other:
+        return;
+    }
+}
+
+void TerrainEditorMerge::ReserveTerrain(ObjectHandle terrain, TerrainMergeKind kinds) noexcept {
+    auto guid = world_.With<TerrainProxy>(
+        terrain, [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+    if (!guid) {
+        EditorMergeReadFailed(terrain, guid.Error());
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} merge was not requested: the world has no terrain index",
+                     guid.Value());
+        return;
+    }
+
+    if (auto requested = subsystem->RequestFullMerge(guid.Value(), kinds); !requested) {
+        Log::Warning(LogTerrainEditor, "Terrain {Terrain} merge could not be requested: {Error}",
+                     guid.Value(), ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    newRequests_ = true;
+}
+
+void TerrainEditorMerge::ReserveComponent(ObjectHandle component) noexcept {
+    auto owner = world_.With<TerrainComponent>(
+        component, [](TerrainComponent& value) noexcept { return value.GetOwner(); });
+    if (!owner) {
+        EditorMergeReadFailed(component, owner.Error());
+        return;
+    }
+
+    auto guid = world_.With<TerrainProxy>(
+        owner.Value(), [](TerrainProxy& proxy) noexcept { return proxy.terrainGuid; });
+    if (!guid) {
+        EditorMergeReadFailed(owner.Value(), guid.Error());
+        return;
+    }
+
+    auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} component merge was not requested: the world has no "
+                     "terrain index",
+                     guid.Value());
+        return;
+    }
+
+    if (auto requested = subsystem->RequestMerge(guid.Value(), component, EditorMergeAllKinds);
+        !requested) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain {Terrain} component merge could not be requested: {Error}",
+                     guid.Value(), ErrorCodeName(requested.Error()));
+        return;
+    }
+
+    newRequests_ = true;
+}
+
+bool TerrainEditorMerge::AnyRequests() const noexcept {
+    const auto* subsystem = world_.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return false;
+    }
+
+    for (usize index = 0; index < subsystem->InfoCount(); ++index) {
+        if (subsystem->HasMergeRequests(subsystem->InfoAt(index).TerrainGuid())) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool TerrainEditorMerge::CanProcessNow(const char* where) const noexcept {
+    if (history_.OpenEditCount() > 0) {
+        Log::Debug(LogTerrainEditor,
+                   "Terrain merge processing {Where} was left for later: an interactive edit is "
+                   "open",
+                   StringView(where));
+        return false;
+    }
+
+    if (auto entry = world_.Objects().CheckEditEntry(world_.Access()); !entry) {
+        Log::Debug(LogTerrainEditor,
+                   "Terrain merge processing {Where} was left for later: edits are refused now: "
+                   "{Error}",
+                   StringView(where), ErrorCodeName(entry.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+void TerrainEditorMerge::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    switch (event.kind) {
+    case editor::TransactionEventKind::UndoApplied:
+    case editor::TransactionEventKind::RedoApplied:
+    case editor::TransactionEventKind::Canceled:
+    case editor::TransactionEventKind::Finalized:
+        break;
+    default:
+        return;
+    }
+
+    constexpr const char* where = "after an undo, redo, cancel or transaction end";
+    if (!newRequests_ || processing_ || !CanProcessNow(where)) {
+        return;
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain merge processing {Where} was left for later: an unrecorded edit "
+                     "scope could not be opened: {Error}",
+                     StringView(where), ErrorCodeName(scope.Error()));
+        return;
+    }
+
+    ProcessAt(where);
+}
+
+void TerrainEditorMerge::OnTransactionClosing(editor::TransactionHistory& history,
+                                              uint64 id) noexcept {
+    (void)history;
+    (void)id;
+    constexpr const char* where = "at transaction closing";
+    if (processing_ || !AnyRequests() || !CanProcessNow(where)) {
+        return;
+    }
+
+    ProcessAt(where);
+}
+
+void TerrainEditorMerge::Tick() noexcept {
+    if (observers_ == nullptr || processing_) {
+        return;
+    }
+
+    if (history_.OpenEditCount() > 0) {
+        if (!newRequests_ || dragStopped_) {
+            return;
+        }
+
+        // 관찰자 콜백 안처럼 Registry 묶음이 진행 중이면 다음 프레임에 한다.
+        if (auto entry = world_.Objects().CheckEditEntry(world_.Access(), true); !entry) {
+            Log::Debug(LogTerrainEditor,
+                       "Terrain merge processing during an interactive edit was left for the "
+                       "next frame: edits are refused now: {Error}",
+                       ErrorCodeName(entry.Error()));
+            return;
+        }
+
+        if (auto merged = ProcessPending(); !merged) {
+            // 실패로 남은 예약은 놓은 뒤 처리 지점이 한 번 다시 한다(Transaction 없이 끈 경우는
+            // 닫기 지점이 없어 끄는 상태가 끝난 첫 Tick이다).
+            dragStopped_ = true;
+            newRequests_ = true;
+            Log::Warning(LogTerrainEditor,
+                         "Terrain merge processing during an interactive edit failed and stops "
+                         "until the edit ends; the requests stay for the release: {Error}",
+                         ErrorCodeName(merged.Error()));
+        }
+
+        return;
+    }
+
+    dragStopped_ = false;
+    if ((!newRequests_ && !deferredPending_) || history_.IsOpen()) {
+        return;
+    }
+
+    constexpr const char* where = "at a frame";
+    if (!CanProcessNow(where)) {
+        return;
+    }
+
+    auto scope = history_.BeginUnrecorded();
+    if (!scope) {
+        Log::Debug(LogTerrainEditor,
+                   "Terrain merge processing {Where} was left for the next frame: an unrecorded "
+                   "edit scope could not be opened: {Error}",
+                   StringView(where), ErrorCodeName(scope.Error()));
+        return;
+    }
+
+    // 실패로 남은 예약은 프레임마다 되풀이하지 않는다(목록을 못 만든 실패 포함 — 다음 조작·닫기·
+    // 저장 전이 다시 한다).
+    if (!ProcessAt(where)) {
+        newRequests_ = false;
+        deferredPending_ = false;
+    }
+}
+
+bool TerrainEditorMerge::ProcessAt(const char* where) noexcept {
+    if (auto merged = ProcessPending(); !merged) {
+        Log::Warning(LogTerrainEditor,
+                     "Terrain merge processing {Where} failed; the requests stay for the next "
+                     "processing point: {Error}",
+                     StringView(where), ErrorCodeName(merged.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

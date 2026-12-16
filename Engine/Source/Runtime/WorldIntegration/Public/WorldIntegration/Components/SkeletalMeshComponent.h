@@ -8,6 +8,9 @@
 #include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Cloth/ClothSimResult.h>
+#include <Cloth/ClothTeleportMode.h>
+#include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
@@ -15,6 +18,7 @@
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -31,6 +35,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
+
+class SkeletalMeshClothInstance;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -58,8 +64,14 @@ public:
     // 한 번의 이벤트 발행에서 처리기가 부른 SetPosition 구간을 이어 내는 최대 차례 수다(처리기가
     // 서로 위치를 옮기며 끝없이 도는 것을 끊는다 — 넘으면 Warning 뒤 버린다).
     static constexpr uint32 MaxClipEventRounds = 8;
+    // 천 시작 보조 Tick 항목 번호다(Docs/Design/ClothSimulation 13.2.3절 — UE ClothTickFunction).
+    static constexpr uint8 ClothStartTickFunction = 0;
+    // 천 Geometry·최대 거리 배율 상한이다(UE ClampMax 10000).
+    static constexpr float MaxClothScale = 10000.0f;
 
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept;
+    // 천 인스턴스(비공개 타입)를 지운다.
+    ~SkeletalMeshComponent() noexcept override;
 
     // --- 애니메이션(38.9절 — 적용 CM7e) ---
 
@@ -282,6 +294,212 @@ public:
     void SetSkipBoundsUpdateWhenInterpolating(bool value) noexcept {
         Change(skipBoundsUpdateWhenInterpolating_, value);
     }
+
+    // --- 천(Docs/Design/ClothSimulation 4장·13.3절 — CX7b1b1) ---
+
+    // 천 actor를 만들 수 있는지다(UE bAllowClothActors). 바꾼 값은 다음 RecreateClothingActors부터
+    // 쓴다(UE와 같다). 진행 판정은 다음 주 Tick부터 본다.
+    bool GetAllowClothActors() const noexcept {
+        return allowClothActors_;
+    }
+
+    void SetAllowClothActors(bool allow) noexcept {
+        Change(allowClothActors_, allow);
+    }
+
+    // 천 진행을 끈다(UE bDisableClothSimulation — 천 항목은 돌지만 진행하지 않는다).
+    bool DisablesClothSimulation() const noexcept {
+        return disableClothSimulation_;
+    }
+
+    void SetDisableClothSimulation(bool value) noexcept {
+        Change(disableClothSimulation_, value);
+    }
+
+    // 주변 정적 충돌을 천 외부 충돌로 모은다(UE bCollideWithEnvironment — 모으기는 CX7c).
+    bool CollidesWithEnvironment() const noexcept {
+        return collideWithEnvironment_;
+    }
+
+    void SetCollideWithEnvironment(bool value) noexcept {
+        Change(collideWithEnvironment_, value);
+    }
+
+    // 외부 충돌을 프레임마다 다시 모은다(UE bForceCollisionUpdate — CX7c).
+    bool ForcesCollisionUpdate() const noexcept {
+        return forceCollisionUpdate_;
+    }
+
+    void SetForceCollisionUpdate(bool value) noexcept {
+        Change(forceCollisionUpdate_, value);
+    }
+
+    // 컴포넌트 이동 속도를 천에 넘기는 비율이다(UE ClothVelocityScale, 0–1). 오류: 비유한·범위 밖
+    // (InvalidArgument — 값 유지).
+    float ClothVelocityScale() const noexcept {
+        return clothVelocityScale_;
+    }
+
+    Result<void> SetClothVelocityScale(float scale) noexcept;
+
+    // teleport 문턱을 넘으면 reset도 한다(UE bResetAfterTeleport).
+    bool ResetsAfterTeleport() const noexcept {
+        return resetAfterTeleport_;
+    }
+
+    void SetResetAfterTeleport(bool value) noexcept {
+        Change(resetAfterTeleport_, value);
+    }
+
+    // 렌더 섞기 무게다(UE ClothBlendWeight — 1 = 시뮬레이션만, 0 = skin만). 오류: 비유한.
+    float ClothBlendWeight() const noexcept {
+        return clothBlendWeight_;
+    }
+
+    Result<void> SetClothBlendWeight(float weight) noexcept;
+
+    // 천 작업이 끝날 때까지 PostPhysics에서 기다린다(UE bWaitForParallelClothTask — CX7b2).
+    bool WaitsForParallelClothTask() const noexcept {
+        return waitForParallelClothTask_;
+    }
+
+    void SetWaitForParallelClothTask(bool value) noexcept {
+        Change(waitForParallelClothTask_, value);
+    }
+
+    // 최대 거리 배율이다(UE ClothMaxDistanceScale — 저장하지 않는 실행 값, 0–MaxClothScale).
+    // 오류: 비유한·범위 밖(InvalidArgument — 값 유지).
+    float GetClothMaxDistanceScale() const noexcept {
+        return clothMaxDistanceScale_;
+    }
+
+    Result<void> SetClothMaxDistanceScale(float scale) noexcept;
+
+    // 천 메시·충돌에 곱하는 배율이다(UE ClothGeometryScale, 0–MaxClothScale — 천을 만들 때만
+    // 읽는다). 오류: 비유한·범위 밖(InvalidArgument — 값 유지).
+    float ClothGeometryScale() const noexcept {
+        return clothGeometryScale_;
+    }
+
+    Result<void> SetClothGeometryScale(float scale) noexcept;
+
+    // teleport 거리 문턱(cm, 0 이하 = 끔)·회전 문턱(도, 0 이하 = 끔)이다(UE
+    // TeleportDistanceThreshold·TeleportRotationThreshold). 오류: 비유한(InvalidArgument).
+    float GetTeleportDistanceThreshold() const noexcept {
+        return teleportDistanceThreshold_;
+    }
+
+    Result<void> SetTeleportDistanceThreshold(float threshold) noexcept;
+
+    float GetTeleportRotationThreshold() const noexcept {
+        return teleportRotationThreshold_;
+    }
+
+    Result<void> SetTeleportRotationThreshold(float threshold) noexcept;
+
+    // 다음 천 진행의 teleport 모드다(UE ClothTeleportMode — 저장하지 않는다). 아래 셋은 UE처럼
+    // 높이지 않고 바로 쓴다(SMCP:4009–4022).
+    //
+    // 사용 예:
+    //   mesh.ForceClothNextUpdateTeleportAndReset();   // 순간이동 뒤 천을 skin pose로
+    ClothTeleportMode GetClothTeleportMode() const noexcept {
+        return clothTeleportMode_;
+    }
+
+    void ForceClothNextUpdateTeleport() noexcept {
+        clothTeleportMode_ = ClothTeleportMode::Teleport;
+    }
+
+    void ForceClothNextUpdateTeleportAndReset() noexcept {
+        clothTeleportMode_ = ClothTeleportMode::TeleportAndReset;
+    }
+
+    void ResetClothTeleportMode() noexcept {
+        clothTeleportMode_ = ClothTeleportMode::None;
+    }
+
+    // 다음 천 진행의 teleport 모드를 그대로 쓴다(UE 공개 칸 ClothTeleportMode 직접 쓰기 —
+    // HardReset은 이 길로만 건다: 다음 진행이 solver를 지금 문맥으로 다시 만든다, 13.3.5절).
+    void SetClothTeleportMode(ClothTeleportMode mode) noexcept {
+        clothTeleportMode_ = mode;
+    }
+
+    // 천 진행을 멈춘다(UE SuspendClothingSimulation — 다음 등록 판정에서 천 항목이 빠진다).
+    void SuspendClothingSimulation() noexcept {
+        clothingSimulationSuspended_ = true;
+    }
+
+    // 다시 진행한다(UE ResumeClothingSimulation — 멈춘 동안 움직인 만큼 teleport).
+    void ResumeClothingSimulation() noexcept {
+        clothingSimulationSuspended_ = false;
+        ForceClothNextUpdateTeleport();
+    }
+
+    bool IsClothingSimulationSuspended() const noexcept {
+        return clothingSimulationSuspended_;
+    }
+
+    // 메시 사본의 어느 쿠킹 LOD에든 천 섹션이 있다(UE HasActiveClothingAssets — 13.3.3절).
+    bool HasActiveClothing() const noexcept;
+
+    // 그 쿠킹 LOD에 천 섹션이 있다(UE HasActiveClothingAssetsForLOD). 범위 밖 LOD는 거짓이다.
+    bool HasActiveClothingForLod(int32 lod) const noexcept;
+
+    // 천을 진행할 수 있다(UE CanSimulateClothing): 메시 사본 ∧ allowClothActors ∧ CVar
+    // physics.cloth.enabled ∧ LOD 문턱(physics.cloth.lod_threshold < 0 ∨ 0 ≤ 예측 LOD ≤ 문턱) ∧
+    // HasActiveClothing.
+    bool CanSimulateClothing() const noexcept;
+
+    // 이번 프레임 천 항목을 돌린다(UE ShouldRunClothTick): 멈추지 않음 ∧ CanSimulateClothing ∧
+    // HasActiveClothingForLod(예측 LOD).
+    bool ShouldRunClothTick() const noexcept;
+
+    // 앞 천 판정의 루트 본 월드 행렬이다(UE PrevRootBoneMatrix — 등록·래그돌 만들기·teleport 판정이
+    // 갱신한다).
+    const Mat4d& PreviousRootBoneMatrix() const noexcept {
+        return prevRootBoneMatrix_;
+    }
+
+    // 지금 루트 본(메시 본 0) 월드 행렬이다(UE GetBoneMatrix(0) — 컴포넌트 공간 루트 × 컴포넌트
+    // → 월드, scale 포함). 본이 없으면 컴포넌트 월드 행렬이다.
+    Mat4d RootBoneWorldMatrix() const noexcept;
+
+    // 천 인스턴스를 지우고 다시 만든다(UE RecreateClothingActors — 13.3.5절). 등록된 컴포넌트가
+    // 물리 장면이 있는 Game·Tryout World에 있고 allowClothActors ∧ CVar physics.cloth.enabled이고
+    // 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다). 만든 직후 결과는 비어
+    // 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를 스스로 부른다.
+    //
+    // 사용 예:
+    //   mesh.SetAllowClothActors(true);
+    //   if (auto made = mesh.RecreateClothingActors(); !made) { ... }
+    //
+    // 오류: 천 더하기 실패(InvalidArgument·OutOfMemory — 인스턴스 없는 상태로 남는다, CXD31).
+    Result<void> RecreateClothingActors() noexcept;
+
+    // 천 인스턴스가 있는지다(UE ClothingSimulationInstances가 비지 않음).
+    bool HasClothingSimulation() const noexcept {
+        return clothInstance_.Get() != nullptr;
+    }
+
+    // 지금 천 결과다(메시 천 데이터 번호 순 — UE GetCurrentClothingData_GameThread, 13.3.8절).
+    // 결과가 없는 천은 positions가 빈다. waitForParallelClothTask와 CVar
+    // physics.cloth.wait_for_task가 모두 꺼져 있으면 Warning을 내고 waitForParallelClothTask를
+    // 켠 뒤 빈 span이다(다음 호출부터 결과 — UE와 같다). 천 인스턴스가 없어도 빈 span이다.
+    // span은 다음 천 진행·메시 교체·RecreateClothingActors까지 유효하다.
+    Span<const ClothSimResult> GetCurrentClothingData() noexcept;
+
+    // 천 dataIndex 입자 vertex의 시뮬레이션 위치(기준 본 공간, cm)를 out에 쓴다(UE
+    // GetClothSimulatedPosition_GameThread — UE는 asset GUID, Rocks는 천 데이터 번호).
+    // GetCurrentClothingData 결과로 읽는다. 메시가 없거나 결과가 없거나 범위 밖이면 거짓이다.
+    bool GetClothSimulatedPosition(uint32 dataIndex, uint32 vertex, Vec3& out) noexcept;
+
+    // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
+    // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
+    // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 
@@ -871,6 +1089,13 @@ protected:
     void OnUnregister() noexcept override;
     // 메시 사본이 바뀌면 binding을 다시 만든다.
     void OnSkinnedMeshChanged() noexcept override;
+    // 천 시작 항목(ClothStartTickFunction)이다(UE TickClothing — 13.3.7절): 진행·되돌림.
+    void OnTickFunction(uint8 function, const TickContext& context) noexcept override;
+    // 시작 처리의 주 Tick 등록 뒤 천 항목 등록을 판정한다(UE RegisterComponentTickFunctions).
+    void OnRegisterTickFunctions() noexcept override;
+    // 주 Tick을 끄면 천 항목을 해제한다(UE SetComponentTickEnabled — SMC:748–758). 켜면 다음 주
+    // Tick이 다시 판정한다.
+    void OnTickEnabledChanged(bool enabled) noexcept override;
     // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
     void OnPhysicsAssetChanged() noexcept override;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
@@ -1013,8 +1238,34 @@ private:
     // 루트 body가 시뮬레이션 중이면 MeasureTransformToRoot를 부른다.
     void MeasureTransformToRootIfSimulating() noexcept;
     bool IsRootBodyAwake() const noexcept;
-    // end physics 등록을 조건(9.5절 6)에 맞춘다.
+    // end physics 등록을 조건(9.5절 6)에 맞추고 천 항목 등록을 다시 판정한다(UE
+    // UpdateEndPhysicsTickRegisteredState·UpdateClothTickRegisteredState 짝 — 13.3.3절).
     void UpdateEndPhysicsRegistration() noexcept;
+    // end physics 콜백 등록만 조건에 맞춘다.
+    void UpdateEndPhysicsCallback() noexcept;
+    // 천 시작 항목 등록을 주 Tick 켜짐 ∧ ShouldRunClothTick에 맞춘다(UE
+    // UpdateClothTickRegisteredState — 13.3.3절). 시작 전(NotReady)이면 판정만 하고 끝난다.
+    void UpdateClothTickRegistration() noexcept;
+    // 천 시작 항목 → 주 Tick 선행을 선언한다(UE SMC:807 — 이미 있으면 그대로). 실패는 Warning이다.
+    void RegisterClothTickPrerequisite() noexcept;
+    // 천 인스턴스를 만든다(RecreateClothingActors의 지우기 뒤 — 등록 hook 안에서도 부른다).
+    Result<void> CreateClothingActors() noexcept;
+    // 등록·메시 교체 자리의 다시 만들기다(실패는 Error — 13.3.5절 CXD31).
+    void RecreateClothingActorsForLifetime() noexcept;
+    // 천 인스턴스를 지운다(UE ReleaseAllClothingResources — 결과는 그대로 둔다).
+    void ReleaseAllClothingResources() noexcept;
+    // 인스턴스 문맥을 채운다(UE 인스턴스 FillContextAndPrepareTick — 13.3.6절 3–5).
+    void FillClothContext(float delta, bool initialization) noexcept;
+    // 진행 전 문맥 갱신이다(UE UpdateClothSimulationContext — 13.3.6절).
+    void UpdateClothSimulationContext(float delta) noexcept;
+    // 루트 본 이동·회전으로 teleport 모드를 고른다(UE CheckClothTeleport — 13.3.4절).
+    void CheckClothTeleport() noexcept;
+    // 결과를 clothData_에 되돌린다(UE WritebackClothingSimulationData — 13.3.8절).
+    void WritebackClothingSimulationData() noexcept;
+    // 천 시작 항목 본문이다(UE TickClothing·UpdateClothStateAndSimulate — 13.3.7절).
+    void TickClothing(float delta) noexcept;
+    // 주 Tick 뒤 천 항목이 등록돼 있지 않은 프레임의 일이다(UE SMC:2051–2075 — 13.3.3절).
+    void UpdateClothWhenNotTicking(float delta) noexcept;
     // kinematic 갱신을 물리 진행 전으로 미뤄도 되는지다(UE EAllowKinematicDeferral — 9.9.6절).
     enum class KinematicDeferral : uint8 {
         Allow,
@@ -1191,6 +1442,47 @@ private:
                    Category = "Optimization")
     bool skipBoundsUpdateWhenInterpolating_ = false;
 
+    ROCKS_PROPERTY(ReadOnly, Name = "allowClothActors", Edit, Category = "Clothing",
+                   Help = "Creates cloth simulation for the mesh clothing.")
+    bool allowClothActors_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "disableClothSimulation", Edit, Category = "Clothing",
+                   Help = "Keeps the cloth at its skinned pose without simulating.")
+    bool disableClothSimulation_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "collideWithEnvironment", Edit, Category = "Clothing",
+                   Help = "Collides the cloth with nearby static geometry.")
+    bool collideWithEnvironment_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceCollisionUpdate", Edit, Category = "Clothing",
+                   Help = "Gathers external cloth collision every frame.")
+    bool forceCollisionUpdate_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "clothVelocityScale", Edit, Category = "Clothing", Min = 0,
+                   Max = 1, Help = "Share of the component velocity the cloth inherits.")
+    float clothVelocityScale_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "resetAfterTeleport", Edit, Category = "Clothing",
+                   Help = "Resets the cloth when a teleport threshold is crossed.")
+    bool resetAfterTeleport_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "clothBlendWeight", Edit, Category = "Clothing",
+                   Help = "Render blend between simulated (1) and skinned (0) cloth.")
+    float clothBlendWeight_ = 1.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "waitForParallelClothTask", Edit, Category = "Clothing",
+                   Help = "Waits for the cloth task in PostPhysics so game code sees current "
+                          "cloth data.")
+    bool waitForParallelClothTask_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "clothGeometryScale", Edit, Category = "Clothing", Min = 0,
+                   Max = 10000,
+                   Help = "Scale applied to the cloth mesh and collision when the "
+                          "cloth is created.")
+    float clothGeometryScale_ = 1.0f;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "teleportDistanceThreshold", Edit, Category = "Clothing",
+        Units = "Centimeters",
+        Help = "Root bone move that counts as a cloth teleport. Zero or less disables it.")
+    float teleportDistanceThreshold_ = 300.0f;
+    ROCKS_PROPERTY(ReadOnly, Name = "teleportRotationThreshold", Edit, Category = "Clothing",
+                   Units = "Degrees",
+                   Help = "Root bone rotation that counts as a cloth teleport. Zero or less "
+                          "disables it.")
+    float teleportRotationThreshold_ = 0.0f;
+
     // 단일 노드 실행 상태(38.10절 — 저장하지 않는다)다.
     ROCKS_NATIVE() SoftObjectRef<AnimationAsset> currentClip_;
     ROCKS_NATIVE() SharedPtr<const AnimationClipShared> loadedClip_;
@@ -1297,6 +1589,15 @@ private:
     ROCKS_NATIVE() Array<uint16> perPolyBones_;
     ROCKS_NATIVE() Array<SkinningMatrix> perPolyMatrices_;
     ROCKS_NATIVE() Array<Vec3d> perPolyVertices_;
+    // 천 실행 값(13.3.1절 — 저장하지 않는다)이다: 최대 거리 배율, 다음 진행 teleport 모드, 앞 루트
+    // 본 월드 행렬, 정지 표지.
+    ROCKS_NATIVE() float clothMaxDistanceScale_ = 1.0f;
+    ROCKS_NATIVE() ClothTeleportMode clothTeleportMode_ = ClothTeleportMode::None;
+    ROCKS_NATIVE() Mat4d prevRootBoneMatrix_ = Mat4d::Identity();
+    ROCKS_NATIVE() bool clothingSimulationSuspended_ = false;
+    // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
+    ROCKS_NATIVE() Array<ClothSimResult> clothData_;
 };
 
 } // namespace rocks

@@ -354,9 +354,19 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
     // 적는다. 광원 데이터가 장치 typed buffer 상한을 넘으면 그 광원은 그림자 없이 그린다(값이 바뀔
     // 때 Warning).
     uint32 overLimit = 0;
+    // 구름 불투명 그림자(44.5d절 VC4b2 — UE GetFirstWholeSceneShadowMap, CSM은 먼 단부터 정렬):
+    // 대기 광원 0이 그림자 directional이고 castShadowsOnClouds면 view마다 그 광원의 배치된 가장 먼
+    // cascade 데이터 위치를 구름 상수에 넣는다.
+    const RenderLightDesc* cloudLight = lights.AtmosphereLight(0);
+    const bool cloudOpaqueShadow = hasDirectional &&
+                                   volumetricCloud_.sampleAtmosphericLightShadowmap &&
+                                   cloudLight != nullptr && cloudLight == &lights.Desc(chosen) &&
+                                   cloudLight->castShadowsOnClouds;
     for (usize viewIndex = 0; viewIndex < viewCount_; ++viewIndex) {
         RenderViewResult& result = views_[viewIndex];
         ViewLightGrid& grid = result.lightGrid;
+        bool cloudShadowFound = false;
+        usize cloudShadowAt = 0;
         const auto fill = [&](usize slot, uint32 row) noexcept -> Result<void> {
             const RenderLightDesc& desc = lights.Desc(row);
             const usize base = grid.forwardLightData.Size();
@@ -379,6 +389,7 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                     count = 0;
                     ++overLimit;
+                    cloudShadowFound = cloudShadowFound && row != chosen;
                     break;
                 }
 
@@ -394,6 +405,12 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
 
                 PackShadowViewData(setup, desc, shadowSettings_, result.view.cameraLocation,
                                    shadows_.atlas.size, &grid.forwardLightData[at]);
+                if (cloudOpaqueShadow && row == chosen && setup.kind == ShadowViewKind::Cascade &&
+                    setup.placed) {
+                    cloudShadowFound = true;
+                    cloudShadowAt = at;
+                }
+
                 ++count;
             }
 
@@ -414,6 +431,15 @@ Result<void> Renderer::BuildShadows(const RenderScene& scene, const GpuScene& gp
             if (auto filled = fill(slot++, result.lights.local[index]); !filled) {
                 return filled;
             }
+        }
+
+        result.volumetricCloudConstants.cloudOpaqueShadow =
+            shader::ShaderFloat4{0.0f, 0.0f, 0.0f, 0.0f};
+        if (result.volumetricCloud && cloudShadowFound) {
+            const ShadowDistanceFade fade = ComputeShadowDistanceFade(*cloudLight, shadowSettings_);
+            result.volumetricCloudConstants.cloudOpaqueShadow = shader::ShaderFloat4{
+                static_cast<float>(cloudShadowAt), static_cast<float>(fade.scale),
+                static_cast<float>(fade.offset), 1.0f};
         }
     }
 

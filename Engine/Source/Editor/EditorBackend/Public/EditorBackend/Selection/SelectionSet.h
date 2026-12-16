@@ -94,6 +94,16 @@ public:
     //   (void)selection.Remap(input);
     Result<bool> Remap(const ObjectRemapInput& input) noexcept;
 
+    // Sparks reload 결과가 미완일 때 선택을 기록 없이 비운다(Docs/Design/ScriptRuntime/
+    // 38-EI6f3b.ko.md 32.128절 b-D8 — 기록부 RequestReset과 함께 옛 handle을 남기지 않는 물러나기,
+    // 기록부 교체 구간 안에서만). 원소가 있었으면 cause Reinstanced로 한 번 알리고 참, 비었으면
+    // 통지 없이 거짓이다. 오류(바뀌지 않는다): 교체 구간 밖 InvalidArgument.
+    //
+    // 사용 예(셸 — DrainEditChanges가 incomplete일 때):
+    //   history.RequestReset();
+    //   (void)selection.ClearReinstanced();
+    Result<bool> ClearReinstanced() noexcept;
+
     // 구독자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). Remove까지 살아야 한다.
     Result<void> AddListener(SelectionListener& listener) noexcept;
     void RemoveListener(SelectionListener& listener) noexcept;

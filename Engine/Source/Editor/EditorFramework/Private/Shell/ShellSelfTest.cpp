@@ -30,6 +30,8 @@
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
 #include "ShellSparksMessageLog.h"
+#include "ShellSparksRetire.h"
+#include "ShellSparksSave.h"
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
@@ -60,6 +62,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
+#include <EditorBackend/ProjectBuild/PlatformProjectBuildProcess.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
@@ -145,6 +148,9 @@ constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // Message Log 패널 캡처와 검사 listing이다(ScriptRuntime 32.126절 d3-D6 EI6f4d3b).
 constexpr StringView MessageLogFileName = "MessageLog.ppm";
+// Retire ID 확인 대화상자 캡처다(ScriptRuntime 37-EI6f4d.ko.md 32.127절 d4-D2).
+constexpr StringView SparksRetirePromptFileName = "SparksRetirePrompt.ppm";
+constexpr usize SparksRetirePromptCancelButton = 1;
 constexpr StringView MessageLogSelfTestId = "SelfTest";
 constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
@@ -488,6 +494,44 @@ void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindo
     } else {
         expect(false, "the main window is captured with the Message Log panel");
     }
+
+    // Retire ID 확인 대화상자(d4-D2): 꺼진 저장 compile이라 Retire를 누르지 않고 Cancel로 닫는다.
+    const PanelServices& services = panels.Services();
+    if (services.notifications == nullptr) {
+        expect(false, "the panels have the notification service for the Retire ID prompt");
+        return;
+    }
+
+    PlatformProjectBuildProcess process;
+    ShellSparksSave save(allocator, process, ShellTryoutScripts{}, StringView(), StringView());
+    ShellSparksRetire retire(allocator, services.shaper, save, *services.notifications);
+    retire.AttachWindow(panels.Content(ShellMessageLogPanelId));
+    const StringView entries[] = {"field:Game/Player.Player.Health", "type:Game/OldDoor"};
+    retire.Confirm(entries);
+    ui::CustomDialog* prompt = retire.Prompt();
+    ui::UiWindow* modal = prompt != nullptr ? windows.FindModalWindow(prompt->ModalId()) : nullptr;
+    expect(retire.IsPrompting() && modal != nullptr && windows.ActiveModalWindow() == modal,
+           "the Retire Stable IDs prompt is the active modal window");
+    ShellImage promptImage(allocator);
+    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, promptImage)) {
+        const PixelRect body{.left = 0,
+                             .top =
+                                 promptImage.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
+                             .right = promptImage.width,
+                             .bottom = promptImage.height};
+        expect(HasMarksOnOwnBackground(promptImage.View(), body),
+               "the Retire Stable IDs prompt is drawn");
+        expect(WriteCapture(allocator, promptImage, SparksRetirePromptFileName),
+               "the Retire Stable IDs capture is written");
+    } else {
+        expect(false, "the Retire Stable IDs prompt is captured");
+    }
+
+    expect(prompt != nullptr && prompt->PressButton(SparksRetirePromptCancelButton).IsOk() &&
+               DrawShellFrames(windows) && !retire.IsPrompting() &&
+               windows.ActiveModalWindow() == nullptr && !save.IsRetiring(),
+           "Cancel closes the Retire Stable IDs prompt without retiring");
+    retire.DetachWindow();
 }
 
 // 패널 여는 자리 검사다(20.12절 STD167·STD168 — UE InvokeTab). Output Log는 뷰포트 아래 닫힌

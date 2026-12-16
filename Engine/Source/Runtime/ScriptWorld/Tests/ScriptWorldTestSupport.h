@@ -6,6 +6,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Platform/Fatal.h>
 #include <ScriptWorld/ScriptSession.h>
+#include <World/Subsystem.h>
 #include <string.h>
 
 // ScriptWorld 시험 공용 도우미다(ScriptWorldTests·ScriptWorldServiceTests·ScriptWorldEventTests):

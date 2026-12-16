@@ -411,6 +411,11 @@ bool SkeletalMeshComponent::ShouldBlendPhysicsBones() const noexcept {
 }
 
 void SkeletalMeshComponent::UpdateEndPhysicsRegistration() noexcept {
+    UpdateEndPhysicsCallback();
+    UpdateClothTickRegistration();
+}
+
+void SkeletalMeshComponent::UpdateEndPhysicsCallback() noexcept {
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene == nullptr) {
         return;

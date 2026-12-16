@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Optional.h>
+#include <GraphView/GraphAdvancedArrowState.h>
 #include <GraphView/GraphNodeContent.h>
 #include <GraphView/GraphNodeLayout.h>
 #include <GraphView/GraphNodeStyle.h>
@@ -76,6 +77,18 @@ public:
         return hovered_;
     }
 
+    // 고급 화살표 줄 단추 바탕을 정한다(11.4.11절 ME0c — 캔버스가 hover·누름으로 정한다). 화살표
+    // 줄이 없으면 바탕을 그리지 않는다. 내용을 다시 채우면(SetContent) Normal로 돌아간다. 같으면
+    // 아무것도 하지 않는다.
+    //
+    // 사용 예:
+    //   element->SetAdvancedArrowState(GraphAdvancedArrowState::Hovered);
+    void SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept;
+
+    GraphAdvancedArrowState AdvancedArrowState() const noexcept {
+        return arrowState_;
+    }
+
     // 핀 하나를 흐리게 그린다(연결 drag의 이을 수 없는 핀 — GD-V29, 핀 색에
     // GraphIncompatiblePinTint를 곱한다). index는 그 방향 핀 줄 번호다(범위 밖은 무시). 내용을 다시
     // 채우면(SetContent) 모두 지워진다 — 캔버스가 다시 넣는다. 할당 실패는 Warning 로그와 함께
@@ -143,9 +156,10 @@ private:
     // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
     bool IssueIsWarning() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
+    // 핀 그림 아이콘 하나를 그림 상자에 핀 색으로 그린다(dimmed는 연결 drag의 이을 수 없는 핀).
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
-                          nodegraph::PinDirection direction, bool dimmed) const noexcept;
+                          bool dimmed) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 
@@ -156,6 +170,7 @@ private:
     GraphDetail detail_ = GraphDetail::Default;
     bool selected_ = false;
     bool hovered_ = false;
+    GraphAdvancedArrowState arrowState_ = GraphAdvancedArrowState::Normal;
     // 흐린 핀 표다(입력 다음 출력 — 처음 흐릴 때 핀 수만큼 늘린다).
     Array<bool> pinDims_;
     uint64 fillRevision_ = 0;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../../ScriptRuntime/Tests/ScriptRuntimeTestSupport.h"
+
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
@@ -9,7 +11,6 @@
 #include <Core/Text/StringView.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
-#include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <SparksVm/Bytecode.h>
 #include <SparksVm/BytecodeFile.h>
 #include <TestSupport/Test.h>

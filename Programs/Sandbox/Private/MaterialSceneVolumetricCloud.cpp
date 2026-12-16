@@ -79,6 +79,15 @@ constexpr double SceneClDepthToleranceKm = 0.01;
 constexpr double SceneClSameTolerance = 1.0e-3;
 constexpr double SceneClComposeRelativeTolerance = 0.05;
 constexpr double SceneClKmToCm = 100000.0;
+// 불투명 그림자 run(44.5d절 VC4b2): 그림자 거리(cm — 층 꼭대기 2 km를 덮는다)·단 수, 격자 시작·
+// 간격, 해석 상자 여유(cm — 그림자 atlas texel 약 4 m의 여섯 배), 그림자가 분명한 텍셀의 밝기
+// 비율(그림자 없는 참조 대비 — 시험 머티리얼의 빨강 방출이 없는 초록 채널로 잰다)이다.
+constexpr double SceneClOpaqueShadowDistanceCm = 300000.0;
+constexpr rocks::uint32 SceneClOpaqueShadowCascades = 2;
+constexpr rocks::int32 SceneClOpaqueGridStart = 4;
+constexpr rocks::int32 SceneClOpaqueGridStep = 8;
+constexpr double SceneClOpaqueMarginCm = 2500.0;
+constexpr double SceneClOpaqueShadowedRatio = 0.95;
 
 double SceneClHalfAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -151,6 +160,35 @@ rocks::Vec3d SceneClBasisRay(const VolumetricCloudSceneReadback& run, double pix
         .Value();
 }
 
+// origin에서 direction으로 나간 반직선이 축 정렬 상자(center, 반 크기 half)에 닿는 거리(cm —
+// 닿지 않으면 음수)다(slab 시험).
+double SceneClBoxAlongCm(const rocks::Vec3d& origin, const rocks::Vec3d& direction,
+                         const rocks::Vec3d& center, double half) noexcept {
+    const double from[3] = {origin.x, origin.y, origin.z};
+    const double dir[3] = {direction.x, direction.y, direction.z};
+    const double middle[3] = {center.x, center.y, center.z};
+    double tNear = 0.0;
+    double tFar = 1.0e30;
+    for (int axis = 0; axis < 3; ++axis) {
+        const double low = middle[axis] - half;
+        const double high = middle[axis] + half;
+        if (rocks::math::Abs(dir[axis]) < 1.0e-12) {
+            if (from[axis] < low || from[axis] > high) {
+                return -1.0;
+            }
+
+            continue;
+        }
+
+        const double t0 = (low - from[axis]) / dir[axis];
+        const double t1 = (high - from[axis]) / dir[axis];
+        tNear = rocks::math::Max(tNear, rocks::math::Min(t0, t1));
+        tFar = rocks::math::Min(tFar, rocks::math::Max(t0, t1));
+    }
+
+    return tNear <= tFar ? tNear : -1.0;
+}
+
 // 카메라(원점)에서 나간 광선이 가림 상자(축 정렬)에 닿는 거리(cm — 닿지 않으면 음수)다(slab 시험).
 double SceneClBoxDistanceCm(const rocks::Vec3d& direction) noexcept;
 
@@ -160,38 +198,36 @@ bool SceneClHitsBox(const rocks::Vec3d& direction) noexcept {
 }
 
 double SceneClBoxDistanceCm(const rocks::Vec3d& direction) noexcept {
-    const double origin[3] = {0.0, 0.0, 0.0};
-    const double dir[3] = {direction.x, direction.y, direction.z};
-    const double center[3] = {VolumetricCloudSceneBoxCenter.x, VolumetricCloudSceneBoxCenter.y,
-                              VolumetricCloudSceneBoxCenter.z};
-    double tNear = 0.0;
-    double tFar = 1.0e30;
-    for (int axis = 0; axis < 3; ++axis) {
-        const double low = center[axis] - VolumetricCloudSceneBoxHalf;
-        const double high = center[axis] + VolumetricCloudSceneBoxHalf;
-        if (rocks::math::Abs(dir[axis]) < 1.0e-12) {
-            if (origin[axis] < low || origin[axis] > high) {
-                return -1.0;
-            }
-
-            continue;
-        }
-
-        const double t0 = (low - origin[axis]) / dir[axis];
-        const double t1 = (high - origin[axis]) / dir[axis];
-        tNear = rocks::math::Max(tNear, rocks::math::Min(t0, t1));
-        tFar = rocks::math::Min(tFar, rocks::math::Max(t0, t1));
-    }
-
-    return tNear <= tFar ? tNear : -1.0;
+    return SceneClBoxAlongCm(rocks::Vec3d(0.0, 0.0, 0.0), direction, VolumetricCloudSceneBoxCenter,
+                             VolumetricCloudSceneBoxHalf);
 }
 
-// 추적 대조의 광원 투과율 방식과 ShadowMap 콜백·문맥이다(44.5d절 VC4b — 기본은 ray march).
+// 그림자 상자 해석 가시도의 문맥이다(44.5d절 VC4b2): 광원 쪽 단위 방향과 상자 반 크기(cm — 여유를
+// 빼거나 더한 값)다.
+struct SceneClOpaqueCaster {
+    rocks::Vec3d toLight;
+    double half = 0.0;
+};
+
+// 표본에서 해 쪽으로 나간 반직선이 그림자 상자에 닿으면 0, 아니면 1이다(카메라가 원점이라
+// translated 위치가 world 위치다).
+double SceneClOpaqueVisibility(const rocks::Vec3d& translatedCm, const void* context) noexcept {
+    const SceneClOpaqueCaster& caster = *static_cast<const SceneClOpaqueCaster*>(context);
+    return SceneClBoxAlongCm(translatedCm, caster.toLight, VolumetricCloudSceneCasterCenter,
+                             caster.half) >= 0.0
+               ? 0.0
+               : 1.0;
+}
+
+// 추적 대조의 광원 투과율 방식과 ShadowMap 콜백·문맥, 불투명 그림자 콜백·문맥이다(44.5d절 VC4b·
+// VC4b2 — 기본은 ray march, 불투명 그림자 없음).
 struct SceneClTransmittance {
     rocks::render::VolumetricCloudLightTransmittance mode =
         rocks::render::VolumetricCloudLightTransmittance::RayMarch;
     rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth = nullptr;
     const void* context = nullptr;
+    rocks::render::VolumetricCloudOpaqueShadowFunction opaqueShadow = nullptr;
+    const void* opaqueContext = nullptr;
 };
 
 // 추적 텍셀의 CPU 참조다(추적 픽셀 중심 × 2의 장면 픽셀 위치, 광선은 주어진 것).
@@ -224,6 +260,8 @@ SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d
     input.lightTransmittance = transmittance.mode;
     input.shadowOpticalDepth = transmittance.opticalDepth;
     input.shadowContext = transmittance.context;
+    input.opaqueShadow = transmittance.opaqueShadow;
+    input.opaqueShadowContext = transmittance.opaqueContext;
     return rocks::render::EvaluateVolumetricCloudLayerReference(input);
 }
 
@@ -231,12 +269,34 @@ bool SceneClNear(double actual, double expected, double relative, double absolut
     return rocks::math::Abs(actual - expected) <= absolute + relative * rocks::math::Abs(expected);
 }
 
+// 색이 두 참조 사이인가다(rgb는 아래 참조 − 허용 이상·위 참조 + 허용 이하, 투과율은 위 참조와 같음
+// — 44.5d절 VC4b2).
+bool SceneClBetweenColor(const rocks::Vec4d& actual, const rocks::Vec4d& lower,
+                         const rocks::Vec4d& upper, double relative, double absolute) noexcept;
+
 bool SceneClNearColor(const rocks::Vec4d& actual, const rocks::Vec4d& expected, double relative,
                       double absolute) noexcept {
     return SceneClNear(actual.x, expected.x, relative, absolute) &&
            SceneClNear(actual.y, expected.y, relative, absolute) &&
            SceneClNear(actual.z, expected.z, relative, absolute) &&
            SceneClNear(actual.w, expected.w, relative, absolute);
+}
+
+bool SceneClBetweenColor(const rocks::Vec4d& actual, const rocks::Vec4d& lower,
+                         const rocks::Vec4d& upper, double relative, double absolute) noexcept {
+    const double values[3] = {actual.x, actual.y, actual.z};
+    const double lows[3] = {lower.x, lower.y, lower.z};
+    const double highs[3] = {upper.x, upper.y, upper.z};
+    bool inside = SceneClNear(actual.w, upper.w, relative, absolute);
+    for (int channel = 0; channel < 3; ++channel) {
+        inside = inside &&
+                 values[channel] >=
+                     lows[channel] - absolute - relative * rocks::math::Abs(lows[channel]) &&
+                 values[channel] <=
+                     highs[channel] + absolute + relative * rocks::math::Abs(highs[channel]);
+    }
+
+    return inside;
 }
 
 // 장면 픽셀 2 × 2 블록(왼쪽 위 2x, 2y — 1/2 깊이 texel 하나)의 광선이 모두 상자에 닿으면 가운데
@@ -330,11 +390,12 @@ SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d&
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;
+    const bool opaque = VolumetricCloudSceneOpaqueCaster(mode);
     const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted ||
                         mode == VolumetricCloudSceneMode::CloudShadow ||
                         mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
                         mode == VolumetricCloudSceneMode::CloudShadowApplied ||
-                        mode == VolumetricCloudSceneMode::CloudShadowNone;
+                        mode == VolumetricCloudSceneMode::CloudShadowNone || opaque;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
     // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a — 맵 없음 run 제외). 강도 0 run은 맵을
     // 만들지 않고, 적용 run은 강도 0.5다.
@@ -355,9 +416,22 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);
     light.color = rocks::Vec3d(SceneClLightLevel, SceneClLightLevel, SceneClLightLevel);
-    light.castShadows = false;
+    // 불투명 그림자 run은 CSM 그림자를 만들고 구름에 드리운다(44.5d절 VC4b2 — 그림자 거리가 층
+    // 꼭대기를 덮는다).
+    light.castShadows = opaque;
+    light.castShadowsOnClouds = opaque;
+    if (opaque) {
+        light.dynamicShadowDistance = SceneClOpaqueShadowDistanceCm;
+        light.dynamicShadowCascades = SceneClOpaqueShadowCascades;
+    }
+
     light.atmosphereSunLightIndex = 0;
     return light;
+}
+
+bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudOpaqueShadow ||
+           mode == VolumetricCloudSceneMode::CloudOpaqueShadowDisabled;
 }
 
 rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mode) noexcept {
@@ -461,6 +535,108 @@ VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
 bool VolumetricCloudSceneGridPasses(const VolumetricCloudSceneGridResult& result) noexcept {
     return result.compared >= SceneClGridMinCompared && result.matches &&
            result.boundary <= rocks::math::Max(1.0, result.compared * SceneClMaxBoundaryRatio);
+}
+
+VolumetricCloudSceneOpaqueResult
+CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, bool shadowed,
+                                      const char* label) noexcept {
+    VolumetricCloudSceneOpaqueResult result;
+    const rocks::usize texels =
+        static_cast<rocks::usize>(run.traceSize.x) * static_cast<rocks::usize>(run.traceSize.y);
+    if (!run.present || texels == 0 || run.cloudColor.Size() != texels * 8 ||
+        run.cloudDepth.Size() != texels * 4) {
+        result.matches = false;
+        return result;
+    }
+
+    // 상자를 줄이면 그림자가 줄어 밝은 참조(위), 늘이면 어두운 참조(아래)다.
+    const rocks::Vec3d toLight = VolumetricCloudSceneSun(run.mode).direction;
+    const SceneClOpaqueCaster shrunk{toLight,
+                                     VolumetricCloudSceneCasterHalf - SceneClOpaqueMarginCm};
+    const SceneClOpaqueCaster grown{toLight,
+                                    VolumetricCloudSceneCasterHalf + SceneClOpaqueMarginCm};
+    const SceneClTransmittance plain;
+    SceneClTransmittance bright;
+    bright.opaqueShadow = &SceneClOpaqueVisibility;
+    bright.opaqueContext = &shrunk;
+    SceneClTransmittance dark = bright;
+    dark.opaqueContext = &grown;
+    const double offsets[] = {0.0, -SceneClBoundaryJitter, SceneClBoundaryJitter};
+    for (rocks::int32 y = SceneClOpaqueGridStart; y < run.traceSize.y; y += SceneClOpaqueGridStep) {
+        for (rocks::int32 x = SceneClOpaqueGridStart; x < run.traceSize.x;
+             x += SceneClOpaqueGridStep) {
+            bool blocked = false;
+            for (rocks::int32 sub = 0; sub < 4; ++sub) {
+                const rocks::Vec3d ray =
+                    SceneClBasisRay(run, x * 2.0 + (sub % 2) + 0.5, y * 2.0 + (sub / 2) + 0.5);
+                blocked = blocked || SceneClHitsBox(ray) ||
+                          SceneClBoxAlongCm(rocks::Vec3d(0.0, 0.0, 0.0), ray,
+                                            VolumetricCloudSceneCasterCenter,
+                                            VolumetricCloudSceneCasterHalf) >= 0.0;
+            }
+
+            if (blocked) {
+                continue;
+            }
+
+            const rocks::Vec4d actual = SceneClRgba(run.cloudColor, run.traceSize.x, x, y);
+            const rocks::Vec2d actualDepth = SceneClRg(run.cloudDepth, run.traceSize.x, x, y);
+            const rocks::Vec3d direction = SceneClBasisRay(run, (x + 0.5) * 2.0, (y + 0.5) * 2.0);
+            const double jitter = SceneClJitter(run, x, y, SceneClHalfTraceScale, 0);
+            const rocks::render::VolumetricCloudLayerReferenceResult none =
+                SceneClExpectedAlong(run, direction, jitter, plain);
+            bool matched = false;
+            bool boundary = false;
+            rocks::render::VolumetricCloudLayerReferenceResult upper = none;
+            rocks::render::VolumetricCloudLayerReferenceResult lower = none;
+            for (const double offset : offsets) {
+                upper = SceneClExpectedAlong(run, direction, jitter + offset,
+                                             shadowed ? bright : plain);
+                lower =
+                    shadowed ? SceneClExpectedAlong(run, direction, jitter + offset, dark) : upper;
+                if (SceneClBetweenColor(actual, lower.color, upper.color, SceneClRelativeTolerance,
+                                        SceneClAbsoluteTolerance) &&
+                    SceneClNear(actualDepth.x, upper.depthKm.x, 0.0, SceneClDepthToleranceKm)) {
+                    matched = true;
+                    break;
+                }
+
+                boundary =
+                    boundary || !SceneClNear(upper.color.w, none.color.w, SceneClRelativeTolerance,
+                                             SceneClAbsoluteTolerance);
+            }
+
+            ++result.compared;
+            if (!matched && boundary) {
+                ++result.boundary;
+                continue;
+            }
+
+            if (!matched) {
+                if (result.matches) {
+                    printf("    %s texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) front %.4f km expected "
+                           "between (%.5f, %.5f, %.5f) and (%.5f, %.5f, %.5f), T %.5f, front "
+                           "%.4f km\n",
+                           label, x, y, actual.x, actual.y, actual.z, actual.w, actualDepth.x,
+                           lower.color.x, lower.color.y, lower.color.z, upper.color.x,
+                           upper.color.y, upper.color.z, upper.color.w, upper.depthKm.x);
+                }
+
+                result.matches = false;
+                continue;
+            }
+
+            if (shadowed) {
+                const rocks::render::VolumetricCloudLayerReferenceResult brightest =
+                    SceneClExpectedAlong(run, direction, jitter, bright);
+                const double ratio = none.color.y > 0.0 ? brightest.color.y / none.color.y : 1.0;
+                result.darkestRatio = ratio < result.darkestRatio ? ratio : result.darkestRatio;
+                result.shadowed += ratio < SceneClOpaqueShadowedRatio ? 1u : 0u;
+            }
+        }
+    }
+
+    return result;
 }
 
 void CheckVolumetricCloudScene(

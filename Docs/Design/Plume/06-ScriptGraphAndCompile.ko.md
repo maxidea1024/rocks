@@ -204,3 +204,4 @@ UE `FNiagaraOpInfo::Init`(`NiagaraEditorCommon.cpp`)의 100개를 같은 순서�
 - [6.12.14 PU4f 시험](06-ScriptGraphAndCompile/06.12.14-Pu4fTests.ko.md)
 - [6.12.15 입자 생성 모듈(PU4f2)](06-ScriptGraphAndCompile/06.12.15-ParticleSpawnModules.ko.md)
 - [6.12.16 Add Velocity(PU4f2c)](06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md)
+- [6.12.17 Initialize Particle(PU4f2d)](06-ScriptGraphAndCompile/06.12.17-InitializeParticle.ko.md)

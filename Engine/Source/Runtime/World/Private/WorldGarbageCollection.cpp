@@ -206,12 +206,33 @@ bool World::RepairBypassedObjects() noexcept {
 
             ++repairedBypasses_;
             repaired = true;
-            auto destroyed = DestroyActorFor(batch[at], EndPlayReason::Destroyed);
-            (void)destroyed;
+            DestroyBypassedActor(batch[at]);
         }
     }
 
     return repaired;
+}
+
+void World::DestroyBypassedActor(ObjectHandle actor) noexcept {
+    // Level의 WorldSettings가 World API 밖에서 파괴됐으면 그 Level은 WorldSettings 없이 남는다
+    // (Docs/Design/WorldSettings 2.5절 — Error 뒤 유효 것이 다음 순위로).
+    const bool settings = IsProtectedWorldSettings(actor);
+    if (settings) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "WorldSettings #{Actor} was destroyed outside the World API; its level has no "
+                   "WorldSettings now",
+                   actor.slot);
+    }
+
+    const bool teardown = worldSettingsTeardown_;
+    worldSettingsTeardown_ = true;
+    auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+    (void)destroyed;
+    worldSettingsTeardown_ = teardown;
+    if (settings) {
+        NotifyWorldSettingsIfChanged();
+    }
 }
 
 bool World::QueueBypassedComponent(ObjectHandle component) noexcept {

@@ -199,6 +199,10 @@ ROCKS_RENDERER_API LocalFogVolumeSettings LocalFogVolumeSettingsFromCVars() noex
 // 광선 축 설정(render.light_shaft.* — Renderer 40.5g절 LS1)이다.
 ROCKS_RENDERER_API LightShaftSettings LightShaftSettingsFromCVars() noexcept;
 
+// 설정 render.sky_atmosphere.sample_light_shadowmap(0·1, 기본 1 — Renderer 44.5d절 VC4b2) 값이다
+// (등록 전이면 기본값). 호스트가 RendererDesc::shadows.atmosphereSampleLightShadowmap에 준다.
+ROCKS_RENDERER_API bool SkyAtmosphereSampleLightShadowmapSetting() noexcept;
+
 // 볼륨 구름 설정(render.volumetric_cloud.* — Renderer 44.5a절 VC1)이다.
 ROCKS_RENDERER_API VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept;
 

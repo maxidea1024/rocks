@@ -17,5 +17,7 @@ inline constexpr LogCategory LogEditorFramework{"EditorFramework"};
 // 사용 예:
 //   Log::Warning(LogSparksSave, "Sparks sources under {Directory} are not watched", directory);
 inline constexpr LogCategory LogSparksSave{"SparksSave"};
+// 레벨 편집 World의 Sparks session 소유자(ScriptRuntime 38-EI6f3b.ko.md 32.128절)다.
+inline constexpr LogCategory LogSparksEdit{"SparksEdit"};
 
 } // namespace rocks::editor

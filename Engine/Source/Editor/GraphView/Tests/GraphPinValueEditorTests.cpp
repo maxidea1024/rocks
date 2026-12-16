@@ -14,6 +14,7 @@
 #include <TestSupport/Test.h>
 #include <ToolElements/Colors/ColorPicker.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
@@ -393,6 +394,49 @@ TEST(GraphView_PinValueEditorVectorComponent) {
     CHECK(bench.Stored(ValuesNode, bench.pinV, 0) == Optional<double>(0.0));
     CHECK(bench.Stored(ValuesNode, bench.pinV, 1) == Optional<double>(7.0));
     CHECK(bench.Stored(ValuesNode, bench.pinV, 2) == Optional<double>(0.0));
+}
+
+// 벡터 성분 칸은 인스펙터 벡터 행과 같은 모양이다(11.4.10절 ME0b): 칸 안 왼쪽 축 색 막대 하나
+// (칸 안에 겹친다 — 글자 칸 자리는 칸 왼쪽 그대로), 바깥 이름표 없음, 성분 이름은 툴팁 앞머리다.
+TEST(GraphView_PinValueEditorVectorAxisBars) {
+    PinValueBench bench;
+    REQUIRE(bench.Make());
+    GraphPinValueEditor* v = bench.Editor(ValuesNode, bench.pinV);
+    REQUIRE(v != nullptr && v->Vector() != nullptr);
+    for (uint32 component = 0; component < v->Vector()->ComponentCount(); ++component) {
+        ui::NumericEntryBox* entry = v->Vector()->Entry(component);
+        REQUIRE(entry != nullptr);
+        CHECK(!entry->ToolTipPrefix().IsEmpty());
+        const Box2<float> bounds = entry->GetGeometry().WindowBounds().Value();
+        CHECK(bounds.Size().x > 0.0f);
+        const ui::Element* bar = nullptr;
+        usize extra = 0;
+        for (usize index = 0; index < entry->ChildCount(); ++index) {
+            const ui::Element* child = entry->ChildAt(index);
+            if (child != entry->Spin() && child != entry->TextBox() && child != entry->Toggle()) {
+                bar = child;
+                ++extra;
+            }
+        }
+
+        REQUIRE(extra == 1);
+        REQUIRE(bar != nullptr);
+        const Box2<float> barBounds = bar->GetGeometry().WindowBounds().Value();
+        // 막대는 칸 안이고 칸 높이보다 좁다(글자 이름표가 아니다).
+        CHECK(barBounds.min.x >= bounds.min.x && barBounds.max.x <= bounds.max.x);
+        CHECK(barBounds.min.y >= bounds.min.y && barBounds.max.y <= bounds.max.y);
+        CHECK(barBounds.Size().x < bounds.Size().y);
+        // 글자는 막대 뒤에서 시작한다(벡터 칸 글자 여백 pinValueAxisTextPadding — 막대를 가리지
+        // 않는다).
+        REQUIRE(entry->TextBox() != nullptr);
+        const Box2<float> textBounds = entry->TextBox()->GetGeometry().WindowBounds().Value();
+        CHECK(textBounds.min.x == bounds.min.x);
+        const Vec4 padding = bench.canvas->NodeStyle().pinValueAxisTextPadding;
+        CHECK(entry->TextBox()->GetStyle().padding == padding);
+        // 막대 끝과 글자 시작 사이는 5다(UE 3은 그래프 배율에서 붙어 보인다).
+        constexpr float AxisBarTextGap = 5.0f;
+        CHECK(textBounds.min.x + padding.x - barBounds.max.x >= AxisBarTextGap);
+    }
 }
 
 // 색은 실시간 bracket 하나다: 바꾸는 동안 다시 채워도 팝업이 남고, 확인은 undo 하나, 취소는 원래
