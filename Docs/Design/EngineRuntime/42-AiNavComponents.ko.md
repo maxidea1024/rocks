@@ -344,7 +344,8 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험(통로 ≤ 2 → 다음 조각): 긴 경로 요청 직후 crowd hook `OnCrowdPolyChanged`를 직접 부른다 — 남은 통로 셋이면 마지막 poly 번호만 옮기고, 둘이면 다음 조각(그 poly에서 시작), 조각마다 끝 근처 poly를 알리면 시작이 늘며 마지막 조각에 닿고, 마지막 조각 안 더 뒤 poly를 알려도 조각을 다시 걸지 않는다. 판정 논리만 본다(남은 통로 수는 시험이 준다). 첫 넘김 뒤에도 조각이 남도록 긴 경로 시험의 두 배 바닥을 쓴다. 경계를 `< 2`로 바꾸거나 마지막 조각 관문을 빼면 실패함을 확인했다(리뷰 M-1·M-2). Preview 갈래 시험은 Game World fixture를 블록으로 끝낸 뒤 시작한다(engine 하나씩 — 리뷰 L-1).
 - 더한 시험(link 앞뒤 조각 조정): 긴 왼쪽·오른쪽 바닥 사이 틈을 link가 건너 통로 L번이 link인 장면에서 hook으로 조각 시작을 L − 15(끝이 link → 끝 − 1), L − 14(끝 바로 앞이 link → 끝 − 2), L(시작이 link → 시작 − 1)로 옮긴다 — 앞 둘은 조각 목표가 L − 1 poly 중심, 마지막은 조각 시작 L − 1. 세 조정을 빼면 세 확인이 모두 실패함을 확인했다. 연달은 두 link(끝 − 3)는 장면에 link 둘을 잇기 어려워 남긴다(두 판정은 위 둘이 따로 본다).
 - 더한 시험(custom link 시작·끝): 틈을 건너는 smart link(처리기 `SetMoveReachedLink`를 묶어 이동을 맡음)를 crowd로 지난다 — 닿으면 처리기가 한 번(그 경로 추종으로) 불리고 지금 custom link가 그 link, 맡은 동안 움직이지 않고 끝나지 않음, `FinishUsingCustomLink` 뒤 link를 지나 Success로 도착. crowd 끝 알림(`OnAgentFinishedCustomLink`)을 빼면 도착하지 못해 실패함을 확인했다.
-- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), 연달은 두 link(끝 − 3).
+- 더한 시험(Character 회피 그룹 — `CrowdCharacterAvoidanceTests.cpp`): 물리 바닥 위 navmesh에서 `CrowdAiController`가 조종하는 Character 둘이 같은 줄을 마주 걷는다(캐릭터 이동 시험 Fixture에 navigation 선택지를 더함). 기본 그룹(Group0, 모든 그룹을 피함)이 crowd agent에 가고 둘이 각각 약 35 cm 비켜 닿지 않고 Success로 도착한다. b를 Group1에 두고 둘 다 Group0만 피하면 a는 b를 이웃으로 보지 않아 곧게(옆 0) 걷고 b만 비킨다 — Detour 회피는 상대도 절반을 비킨다고 보므로 한쪽만 피하면 더 가까워진다(UE와 같다). 피할 그룹을 0으로 넘기면 두 시험이, Detour 이웃 목록의 그룹 거르기를 빼면 한쪽 회피 시험이 실패함을 확인했다. 시험 World엔 충돌 profile 표가 없어 경계 volume의 'NoCollision'이 custom 값(막음)으로 남으므로(CollisionData 5절) 시험이 volume 충돌을 직접 끈다 — 그대로 두면 Character가 volume 윗면에 서서 도착 판정의 높이 차로 Blocked가 된다.
+- 남은 미룬 시험: 연달은 두 link(끝 − 3).
 
 ### 42.22 CM16a2 미룬 시험 보강
 

@@ -936,7 +936,7 @@ TEST(CrowdFollowing_AccelerationInputScale) {
 
 // 42.5.3절·ERD146: 회피 그룹은 이동의 IRvoAvoidance에서만 온다 — Floating 이동은 그 접점이 없어
 // 그룹이 모두 0이고(UE GetAvoidanceGroup), crowd는 서로를 피하지 않는다(UE와 같다). 마주 걷는 두
-// agent가 각자 끝에 닿는다(회피는 CharacterMovementComponent 장면 시험 — 42.19절 미룬 시험).
+// agent가 각자 끝에 닿는다(회피는 CrowdCharacterAvoidanceTests의 Character 장면 — 42.21절).
 TEST(CrowdFollowing_TwoAgentsReachOppositeGoals) {
     FinishRecord recordA;
     FinishRecord recordB;
@@ -1781,7 +1781,8 @@ TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
         CHECK(finish.last.code == PathFollowingResultCode::Success);
         CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
     };
-    // 대조는 영역 반대쪽 줄을 걸어 먼저 끝난 agent가 뒤 agent의 길에 남지 않는다.
+    // 대조는 영역 반대쪽 줄을 걸어 먼저 끝난 agent가 뒤 agent의 길에 남지 않는다(도착점끼리 약
+    // 275 cm, 영역과도 멀어 남은 대조가 판정에 영향을 주지 않는다 — 리뷰 L-1).
     bool controlEntered = false;
     walkAcross(Vec3d(-600.0, -LineY, 0.0), Vec3d(600.0, -LineY, 0.0), nullptr, controlRecord,
                controlEntered);

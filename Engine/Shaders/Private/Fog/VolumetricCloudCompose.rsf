@@ -1,0 +1,60 @@
+// 볼륨 구름 합성 PS다(엔진 셰이더 타입 VolumetricCloudComposePixel — Docs/Design/Renderer 44.5b절 VC2, UE VolumetricRenderTarget.usf
+// ComposeVolumetricRTOverScenePS UpsamplingMode 4 — Mode 1 경로 :976–1215). FullscreenTriangleVertex와 짝이고 장면 색에
+// One·SrcAlpha로 (휘도, 투과율)을 섞는다. 픽셀 거리 < 시작 거리면 버리고, 이웃 텍셀 넷의 추적 깊이(y)와 픽셀 거리 차가 크면 거리
+// 가중, 아니면 bilinear다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudComposeParameters.rsh"
+
+static const float VolumetricCloudComposeCentimetersToKilometers = 0.00001;
+static const float VolumetricCloudComposeKilometersToCentimeters = 100000.0;
+static const float VolumetricCloudComposeMinDeviceZ = 0.000000000001;
+// 거리 가중 배율과 bilinear로 가는 상대 차(UE WeightMultiplier 1000, ThresholdToBilinear 0.1)다.
+static const float VolumetricCloudComposeWeightMultiplier = 1000.0;
+static const float VolumetricCloudComposeBilinearThreshold = 0.1;
+
+int2 VolumetricCloudComposeClamp(int2 coord) {
+    return clamp(coord, int2(0, 0), int2(cloudTraceSize.xy) - int2(1, 1));
+}
+
+float4 VolumetricCloudComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const float2 viewUv = (svPosition.xy - viewRectMin) * invRenderSize;
+    const float2 ndc = float2(viewUv.x * 2.0 - 1.0, 1.0 - viewUv.y * 2.0);
+    const float deviceZ = max(sceneDepth.Load(int3(int2(svPosition.xy), 0)), VolumetricCloudComposeMinDeviceZ);
+    const float4 pixelPoint = mul(float4(ndc, deviceZ, 1.0), clipToTranslatedWorld);
+    float pixelKm = length(pixelPoint.xyz / pixelPoint.w) * VolumetricCloudComposeCentimetersToKilometers;
+    // 시작 거리보다 가까운 픽셀은 버린다(UE clip — 앞 물체에 구름이 새지 않게).
+    if (pixelKm < cloudLayerRadiiKm.w * VolumetricCloudComposeCentimetersToKilometers) {
+        discard;
+    }
+
+    const int2 pixel = int2(svPosition.xy - viewRectMin);
+    const int2 base = int2(uint2(pixel) >> 1u);
+    const int offsetX = base.x * 2 == pixel.x ? -1 : 1;
+    const int offsetY = base.y * 2 == pixel.y ? -1 : 1;
+    const int2 coord0 = VolumetricCloudComposeClamp(max(int2(0, 0), base));
+    const int2 coord1 = VolumetricCloudComposeClamp(max(int2(0, 0), base + int2(offsetX, 0)));
+    const int2 coord2 = VolumetricCloudComposeClamp(max(int2(0, 0), base + int2(offsetX, offsetY)));
+    const int2 coord3 = VolumetricCloudComposeClamp(max(int2(0, 0), base + int2(0, offsetY)));
+    const float4 depth4 = float4(cloudDepth.Load(int3(coord0, 0)).y, cloudDepth.Load(int3(coord1, 0)).y,
+                                 cloudDepth.Load(int3(coord2, 0)).y, cloudDepth.Load(int3(coord3, 0)).y);
+    // 픽셀 거리를 넷의 추적 깊이 최댓값으로 자른다(UE — 깊이가 맞는 표본이 없을 때).
+    pixelKm = min(pixelKm, max(max(depth4.x, depth4.y), max(depth4.z, depth4.w)));
+    const float4 difference = abs(pixelKm - depth4);
+    const float maxDifference = max(max(difference.x, difference.y), max(difference.z, difference.w));
+    float4 result;
+    if (maxDifference > pixelKm * VolumetricCloudComposeBilinearThreshold) {
+        // 깊이 경계: 거리 가중이다.
+        float4 weights = 1.0 / (difference * VolumetricCloudComposeWeightMultiplier + 1.0);
+        weights /= dot(weights, float4(1.0, 1.0, 1.0, 1.0));
+        result = weights.x * cloudColor.Load(int3(coord0, 0)) + weights.y * cloudColor.Load(int3(coord1, 0)) +
+                 weights.z * cloudColor.Load(int3(coord2, 0)) + weights.w * cloudColor.Load(int3(coord3, 0));
+    } else {
+        // 경계가 없으면 bilinear다.
+        const float2 uv = (float2(coord0) + 0.25 + (float2(offsetX, offsetY) * 0.5 + 0.5) * 0.5) * cloudTraceSize.zw;
+        result = cloudColor.SampleLevel(cloudColorSampler, uv, 0.0);
+    }
+
+    return result;
+}

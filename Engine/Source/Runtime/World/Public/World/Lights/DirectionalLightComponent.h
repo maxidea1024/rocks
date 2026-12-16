@@ -159,6 +159,16 @@ public:
     // 오류: 비유한 성분, Mobility.
     Result<void> SetAtmosphereSunDiskColorScale(const LinearColor& scale) noexcept;
 
+    // 볼륨 구름이 이 광원에서 받는 산란 휘도 배율이다(UE CloudScatteredLuminanceScale — 기본 흰색,
+    // Renderer 44.5b절 VC2). 대기 태양 광원일 때 구름 조명에 곱한다.
+    //   (void)sun.SetCloudScatteredLuminanceScale(LinearColor(0.5f, 0.5f, 0.5f));
+    const LinearColor& CloudScatteredLuminanceScale() const noexcept {
+        return cloudScatteredLuminanceScale_;
+    }
+
+    // 오류: 비유한 성분, Mobility.
+    Result<void> SetCloudScatteredLuminanceScale(const LinearColor& scale) noexcept;
+
     // 광선 축 가림이다(UE bEnableLightShaftOcclusion — 기본 끔). 켜면 화면 공간에서 흐린 가림으로
     // 안개 내산란을 어둡게 한다(Renderer 40.5g절 LS1).
     //   (void)sun.SetEnableLightShaftOcclusion(true);
@@ -278,6 +288,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "atmosphereSunDiskColorScale", Edit, Advanced,
                    Category = "Atmosphere And Cloud", Help = "Color scale of the sun disk.")
     LinearColor atmosphereSunDiskColorScale_ = LinearColor::White();
+    ROCKS_PROPERTY(ReadOnly, Name = "cloudScatteredLuminanceScale", Edit, Advanced,
+                   Category = "Atmosphere And Cloud",
+                   Help = "Scales the luminance the volumetric cloud scatters from this light.")
+    LinearColor cloudScatteredLuminanceScale_ = LinearColor::White();
     ROCKS_PROPERTY(ReadOnly, Name = "enableLightShaftOcclusion", Edit, Category = "Light Shafts",
                    DisplayName = "Light Shaft Occlusion",
                    Help = "Occlude fog inscattering with screen space blurred occlusion from "

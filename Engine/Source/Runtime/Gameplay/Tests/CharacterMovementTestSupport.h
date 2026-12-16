@@ -22,6 +22,7 @@
 #include <Gameplay/GameInstance.generated.h>
 #include <Gameplay/GameInstanceClient.h>
 #include <Gameplay/Pawn.generated.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
@@ -177,8 +178,10 @@ inline Result<void> RegisterTestTypes(TypeRegistry& types) noexcept {
 }
 
 struct Fixture {
-    // withAvoidance면 RVO 회피 관리자도 넣는다(Docs/Design/AiRuntime 10.9절).
-    explicit Fixture(bool withPhysics, bool withAvoidance = false) noexcept {
+    // withAvoidance면 RVO 회피 관리자도 넣는다(Docs/Design/AiRuntime 10.9절). withNavigation이면
+    // navmesh·crowd를 두는 NavigationWorldSubsystem도 넣는다(crowd Character 시험 — ER 42.21절).
+    explicit Fixture(bool withPhysics, bool withAvoidance = false,
+                     bool withNavigation = false) noexcept {
         game.timeStep = {FrameSeconds, 0.25, 8};
         game.defaultMap.name = "Field";
         usize count = 0;
@@ -188,6 +191,10 @@ struct Fixture {
 
         if (withAvoidance) {
             subsystems[count++] = AvoidanceManager::Type();
+        }
+
+        if (withNavigation) {
+            subsystems[count++] = NavigationWorldSubsystem::Type();
         }
 
         if (count != 0) {
@@ -311,7 +318,7 @@ struct Fixture {
     SystemAllocator allocator;
     GameInstanceConfig game;
     EngineConfig config;
-    WorldSubsystemType subsystems[2];
+    WorldSubsystemType subsystems[3];
     UniquePtr<GameInstanceClient> client;
     UniquePtr<Engine> engine;
     ObjectHandle controller;
