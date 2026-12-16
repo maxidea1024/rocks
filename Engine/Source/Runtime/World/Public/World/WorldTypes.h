@@ -380,6 +380,11 @@ struct LevelAdoptOptions {
     // Level이 World에 있는 동안 살려 둘 것(레벨 패키지 lease 등)이다. 편입이 성공하면 Level
     // 레코드로 옮기고, 실패하면 그대로 둔다(호출자 소유).
     UniquePtr<LevelKeepAlive> keepAlive{};
+    // 주 Level로 편입한다(Docs/Design/WorldSettings 2.4절 — 맵의 Level). 주 Level의 WorldSettings가
+    // 유효 WorldSettings가 된다. World마다 많아야 하나다(둘째는 AlreadyExists, 예약이 있으면 예약한
+    // Level만 주 편입할 수 있다). 주 Level은 WorldSettings를 정확히 하나 가져야 한다(아니면
+    // InvalidArgument).
+    bool main = false;
     // 레벨 navigation 데이터 byte다(Docs/Design/Navigation 5.4절 NV5 — 비면 데이터 없음). World는
     // 형식을 모르고 NavigationSystem::OnLevelAdopting에 넘기기만 한다. AdoptLevel 호출 동안만 살아
     // 있으면 된다(호출자 소유).
@@ -400,6 +405,26 @@ struct LevelAdoptOptions {
 struct WorldRestoreLoaded {
     void (*function)(void* user) noexcept = nullptr;
     void* user = nullptr;
+};
+
+// 편입 전 본문 Level의 WorldSettings 수리 결과다(World::RepairLevelWorldSettings —
+// Docs/Design/WorldSettings 2.5절). 편집 열기가 dirty·읽기 전용을 정하는 데 쓴다.
+struct LevelWorldSettingsRepair {
+    // 없어서 설정 클래스로 새로 만들었다.
+    bool created = false;
+    // 첫 것 밖의 WorldSettings를 actors에서 뺀 수다.
+    uint32 removed = 0;
+    // 남긴 것을 0번으로 옮겼다(값은 그대로 — 저장 byte만 바뀐다).
+    bool movedToFront = false;
+    // 클래스가 설정 클래스와 달라 새 클래스로 바꿨다.
+    bool replacedClass = false;
+    // 클래스를 바꾸며 옮기지 못한(옛 클래스에만 있는) 필드 수다.
+    uint32 droppedFields = 0;
+
+    // 본문을 고쳤는지다(movedToFront 포함).
+    bool Changed() const noexcept {
+        return created || removed != 0 || movedToFront || replacedClass;
+    }
 };
 
 struct LevelAdoption {

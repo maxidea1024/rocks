@@ -246,6 +246,10 @@ void World::DestroyActorNow(ObjectHandle actor) noexcept {
         if (levelRecord->actorCount != 0) {
             --levelRecord->actorCount;
         }
+
+        if (levelRecord->worldSettings == actor) {
+            levelRecord->worldSettings = {};
+        }
     }
 
     const bool discard = record->discardOnDestroy;

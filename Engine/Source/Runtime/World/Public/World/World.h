@@ -415,6 +415,11 @@ struct WorldDesc {
     // 살아야 한다. Engine::CreateWorld는 WorldCreateDesc::tags가 없으면 엔진 사전을 넣는다. 없으면
     // 이 World의 태그 판정·스크립트 태그 리터럴을 쓸 수 없다(World::Tags()가 nullptr).
     const tags::TagDictionary* tags = nullptr;
+    // persistent Level과 편집 World의 새 Level에 만들 WorldSettings 클래스다(Docs/Design/
+    // WorldSettings 2.4·2.6절 — Engine::CreateWorld는 시작 때 WorldClassesSettings에서 해석한 값을
+    // 넣는다). 비면 WorldSettings다. WorldSettings 파생이고 만들 수 있는(추상 아님) 등록 클래스가
+    // 아니면 Initialize가 InvalidArgument다.
+    TypeId worldSettingsType{};
 };
 
 namespace detail {
@@ -449,6 +454,11 @@ template <class R>
 inline constexpr bool IsSpanV<Span<R>> = true;
 
 } // namespace detail
+
+// 유효 WorldSettings가 바뀌었다는 알림이다(World::AddWorldSettingsListener — Docs/Design/
+// WorldSettings 2.7절). previous·current는 바뀌기 전·뒤의 handle이다(null일 수 있다).
+using WorldSettingsListener = void (*)(void* owner, World& world, ObjectHandle previous,
+                                       ObjectHandle current) noexcept;
 
 // Actor의 실행 환경이다. 자기 ObjectRegistry(독립 실행 문맥), Level(Actor 소유 묶음), Actor 수명
 // 기록, TickScheduler, 게임 시계, WorldSubsystem을 소유한다. GameDirector 없이도 동작한다.
@@ -792,9 +802,12 @@ public:
     // 외부 장부 칸을 새 레코드로 옮긴다. 편집 World의 actors면 원래 순서 자리에 끼운다(끝내기 전
     // 자리에서 같은 Level의 아직 채우지 않은 앞 자리 수를 뺀 번호 — 어떤 순서로 만들어도, 잃은
     // Actor가 있어도 남은 순서가 원래와 같다). 게임 World와 spawnedActors는 끝에 붙인다(순서가 저장
-    // 값이 아니다). owner·instigator·transform·부착은 같이 재생성되는 Actor가 아직 없을 수 있어
-    // RestoreActorRegeneration이 맡는다. 오류: 옛 Actor를 끝내지 않았으면 Entity가 겹쳐
-    // AlreadyExists, 재생성 끝내기로 끝낸 Entity가 아니면(자리 없음·이미 채움·놓음)
+    // 값이 아니다). 옛 Actor가 Level의 WorldSettings였으면 World 종류와 상관없이 0번에 끼우고 새
+    // Actor가 그 Level의 WorldSettings가 된다(Docs/Design/WorldSettings 2.5절 — 이벤트는
+    // RemapRegeneratedHandles 끝에 한 번). owner·instigator·transform·부착은 같이 재생성되는
+    // Actor가 아직 없을 수 있어 RestoreActorRegeneration이 맡는다. 오류: 옛 Actor를 끝내지 않았으면
+    // Entity가 겹쳐 AlreadyExists, 재생성 끝내기로 끝낸 Entity가 아니면(자리 없음·이미
+    // 채움·놓음)이나 WorldSettings 자리에 WorldSettings 파생이 아닌 type이면(Error 로그)
     // InvalidArgument, 그 밖은 SpawnActorDeferred와 같다.
     Result<ObjectHandle> SpawnActorForRegeneration(TypeId type,
                                                    const ActorRegenerationRecord& record) noexcept;
@@ -1289,6 +1302,86 @@ public:
     ObjectHandle PersistentLevel() const noexcept {
         return persistentLevel_;
     }
+
+    // --- WorldSettings(Docs/Design/WorldSettings 2장) ---
+
+    // 유효 WorldSettings다: 예약한 주 Level의 것 → 주 Level의 것 → persistent Level의 것 가운데
+    // 앞에서 처음 살아 있는 것(UE UWorld::GetWorldSettings). Initialize 전·Shutdown 뒤는 null이고,
+    // EndPlay·Shutdown의 전체 정리가 지운 뒤에도 null이다.
+    //
+    // 사용 예:
+    //   ObjectHandle settings = world.WorldSettingsActor();
+    ObjectHandle WorldSettingsActor() const noexcept;
+
+    // level의 WorldSettings다(없으면 null — 장부에 없는 Level, 코드로 만든 비주 Level, 게임
+    // World의 CreateLevel).
+    ObjectHandle LevelWorldSettings(ObjectHandle level) const noexcept;
+
+    // 주 Level이다(LevelAdoptOptions::main으로 편입한 Level — 없거나 파괴를 요청했으면 null).
+    ObjectHandle MainLevel() const noexcept {
+        return mainLevel_;
+    }
+
+    // 아직 편입하지 않은 Level을 주 Level로 예약한다(맵 열기의 Director 선택 — 2.4절). 예약 동안
+    // 유효 WorldSettings는 그 Level의 것이다. 그 Level을 main으로 편입하면 풀리고(편입 실패로도
+    // 풀린다) ReleaseMainLevelReservation으로도 푼다. 예약 중 다른 Level의 주 편입·둘째 예약은
+    // AlreadyExists다.
+    // 오류: 종료 중 ShuttingDown·Created InvalidArgument, 장부에 이미 있는 Level·persistent
+    // Level·Level이 아닌 객체·이 World registry 밖 handle InvalidArgument, 주 Level·예약이 이미
+    // 있으면 AlreadyExists, actors의 WorldSettings가 정확히 하나가 아니면 InvalidArgument.
+    //
+    // 사용 예:
+    //   if (auto reserved = world.ReserveMainLevel(prepared.Level()); !reserved) { ... }
+    //   ... Director 선택 — world.WorldSettingsActor()는 맵의 것 ...
+    //   options.main = true;   // 편입이 예약을 푼다
+    Result<void> ReserveMainLevel(ObjectHandle committedLevel) noexcept;
+
+    // 예약을 푼다(없으면 아무것도 하지 않는다).
+    void ReleaseMainLevelReservation() noexcept;
+
+    // 유효 WorldSettings를 T로 빌려 function(T&)을 부른다. 반환 규칙은 With와 같다(void면
+    // Result<void>, Result<X>면 그대로, X면 Result<X>). 유효 것이 T(파생 포함)가 아니면
+    // TypeMismatch, 없으면 With의 null handle 오류다.
+    //
+    // 사용 예:
+    //   auto killZ = world.WithWorldSettings<ArenaWorldSettings>(
+    //       [](ArenaWorldSettings& settings) noexcept { return settings.killZ; });
+    template <class T, class Function>
+    auto WithWorldSettings(Function&& function) noexcept {
+        return With<T>(WorldSettingsActor(), function);
+    }
+
+    // 편입 전 본문 Level의 WorldSettings를 고친다(2.5절 편집 수리 — 편집 World가 레벨을 열 때,
+    // Commit 뒤·AdoptLevel 전). 없으면 설정 클래스로 만들어 actors 0번에 끼우고, 여럿이면 첫
+    // 것만 남기고, 0번이 아니면 옮기고, 클래스가 설정 클래스와 다르면 FieldId로 값을 옮겨 바꾼다
+    // (Entity Guid·label 이어받음). 고칠 때마다 Warning 한 줄이다. 만든 객체는 permit 문맥으로
+    // 만든 장부 밖 객체이고 level의 강한 간선이 소유한다. 뺀 것은 장부 밖 객체라 GC가 회수한다.
+    // 오류: 편집 World가 아니면 InvalidArgument, 장부에 이미 있는 Level·Level이 아닌 객체
+    // InvalidArgument, permit이 이 World 것이 아니면 WrongContext, 생성·값 옮기기·할당 실패는 그
+    // 오류(그때 level은 바꾸지 않았다 — 만든 객체는 GC가 회수한다).
+    //
+    // 사용 예:
+    //   auto permit = world.BeginExternalCreation();
+    //   ... Commit ...
+    //   auto repaired = world.RepairLevelWorldSettings(level, permit.Value());
+    //   if (repaired && repaired.Value().Changed()) { /* 레벨 dirty */ }
+    Result<LevelWorldSettingsRepair>
+    RepairLevelWorldSettings(ObjectHandle committedLevel,
+                             const WorldCreationPermit& permit) noexcept;
+
+    // 유효 WorldSettings가 바뀔 때(예약·예약 해제·주 편입·주 Level 파괴 요청·재생성·World API
+    // 밖 파괴 — 앞뒤 handle이 같으면 없음, EndPlay·Shutdown 정리 중에는 없음) 더한 순서로
+    // 부를 listener를 더한다·지운다. owner는 그동안 살아 있어야 한다.
+    // 오류: listener가 null InvalidArgument, 같은 (listener, owner)가 있으면 AlreadyExists,
+    // 지울 것이 없으면 NotFound, 알리는 중(listener 안)이면 Busy, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   static void OnSettings(void* owner, World&, ObjectHandle, ObjectHandle current) noexcept {
+    //       static_cast<Gravity*>(owner)->Rebind(current);
+    //   }
+    //   (void)world.AddWorldSettingsListener(&OnSettings, &gravity);
+    Result<void> AddWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
+    Result<void> RemoveWorldSettingsListener(WorldSettingsListener listener, void* owner) noexcept;
 
     // 서브 Level을 만든다. Initialized·Playing에서만 가능하다(Created는 InvalidArgument, 종료
     // 이후는 ShuttingDown). name은 진단용이며 Level이 복사해 보관한다.
@@ -2115,6 +2208,9 @@ private:
         // sync가 묶인 타입의 spawn hook이 통째로 실패해(오류·잘못된 실패 수) 보관을 장담할 수 없는
         // 원소 수다(Docs/Design/Prefab 16.6a절 — 0이 아니면 Save 목적 sync를 거부한다).
         uint32 unkeptPlacements = 0;
+        // 이 Level의 WorldSettings다(Docs/Design/WorldSettings 2.3절 — 없으면 null). 레코드를 지울
+        // 때·재생성 옮기기가 고친다.
+        ObjectHandle worldSettings;
     };
 
     // hook 실행 깊이를 세는 범위다. 깊이가 0이 아니면 Initialize·BeginPlay·Tick·Shutdown은 Busy다.
@@ -2187,7 +2283,9 @@ private:
     // 파괴 대기 Level 중 Actor가 모두 정리된 것을 회수한다.
     void FinishLevelDestroys() noexcept;
     void ReleaseLevel(usize index) noexcept;
-    // 모든 Actor를 파괴 대기로 만들고 정리한다(hook 포함). 종료·초기화 실패 경로에서 쓴다.
+    // 모든 Actor를 파괴 대기로 만들고 정리한다(hook 포함). 다른 Actor → persistent가 아닌 Level의
+    // WorldSettings → persistent 것 순서로 단계마다 정리한다. EndPlay·Shutdown·초기화 실패에서
+    // 쓴다.
     void DestroyAllActors(EndPlayReason reason) noexcept;
 
     // actor의 index번째 Component와 지금의 Component 수다. 순회는 count로 끝을 판정하고 null
@@ -2551,6 +2649,11 @@ private:
     // FinishSpawning하고 실패한 Actor 수를, 구간이 있으면 구간마다 원자적으로 깨우고 켜서(12.2.2절)
     // 실패한 구간 수를 돌려준다(groupFailed에 구간마다 1).
     uint32 FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed = {}) noexcept;
+    // FinishActorBatch의 앞 단계(손상 정리·부착 재구성)와 뒤 단계(수명)다. Level 편입은 그 사이에
+    // WorldSettings를 먼저 생성 마친다(Docs/Design/WorldSettings 2.5절). 앞 단계는 한 번만 부른다.
+    void RebuildActorBatchGraph(detail::ActorBatch& batch) noexcept;
+    uint32 FinishActorBatchLifetimes(detail::ActorBatch& batch,
+                                     Span<uint8> groupFailed = {}) noexcept;
     // 구간 하나의 수명이다(12.2.2절). 실패면 구간 Actor를 모두 파괴 요청하고 거짓이다.
     bool FinishActorGroup(detail::ActorBatch& batch, usize first, usize count) noexcept;
     // FinishSpawning의 깨우기 단계다(등록 → PreAwake → OnAwake → Component → Spawn Transform →
@@ -2643,6 +2746,30 @@ private:
 
     // 정리 이유를 주는 DestroyActor다(먼저 정한 이유를 유지).
     Result<void> DestroyActorFor(ObjectHandle actor, EndPlayReason reason) noexcept;
+    // --- WorldSettings 내부(WorldSettingsLevels.cpp) ---
+    // actor가 장부 Level에 기록된 WorldSettings이고 생성을 마쳤으면 참이다(파괴 거부 대상).
+    bool IsProtectedWorldSettings(ObjectHandle actor) const noexcept;
+    // handle이 살아 있는(파괴 대기가 아닌) Actor면 그대로, 아니면 null이다.
+    ObjectHandle LiveWorldSettings(ObjectHandle actor) const noexcept;
+    // level 객체의 actors에서 WorldSettings 형 Actor를 센다(첫 것과 그 자리를 돌려준다).
+    struct ListedWorldSettings {
+        ObjectHandle first;
+        uint32 firstIndex = 0;
+        uint32 count = 0;
+    };
+    Result<ListedWorldSettings> FindListedWorldSettings(ObjectHandle level) noexcept;
+    // level(장부에 있는 Level)에 설정 클래스의 WorldSettings를 spawn해 기록한다. front면 actors
+    // 0번에 끼운다(편집 World).
+    Result<ObjectHandle> SpawnLevelWorldSettings(ObjectHandle level, bool front) noexcept;
+    // 유효 WorldSettings가 마지막으로 알린 것과 다르면 listener를 hook 범위 안에서 부른다(정리
+    // 중이면 기록만, 알리는 중이면 바깥 알림이 끝난 뒤 다시 본다).
+    void NotifyWorldSettingsIfChanged() noexcept;
+    // World API 밖에서 파괴된 Actor를 World 파괴로 돌린다(Tick·GC 앞 복구). Level의 WorldSettings면
+    // Error를 남기고 정리한 뒤 알린다.
+    void DestroyBypassedActor(ObjectHandle actor) noexcept;
+    // AdoptLevel 본체다(공개 AdoptLevel은 실패하면 예약을 푼다).
+    Result<LevelAdoption> AdoptLevelInternal(RootRef<Object>&& loaded,
+                                             LevelAdoptOptions&& options) noexcept;
     // tickable WorldSubsystem의 OnTick을 부른다(엔진 단계 TickableSubsystems의 World 부분).
     void RunTickableSubsystems(const TickPhaseFrame& frame) noexcept;
     // World API 밖에서 파괴(RequestDestroy·Object::Destroy)된 Actor·Component·Level을 찾아 World
@@ -2699,6 +2826,9 @@ private:
         uint32 ledgerInstance = 0;
         bool filled = false;
         bool released = false;
+        // 옛 Actor가 그 Level의 WorldSettings였다(Docs/Design/WorldSettings 2.5절 — 새 Actor는
+        // 0번에 서고 Level 레코드의 WorldSettings가 된다).
+        bool worldSettings = false;
         // 자리를 채운 새 Actor다(채우지 않았거나 되돌렸으면 null — 32.78절 c6a4-D2).
         ObjectHandle fresh;
     };
@@ -2774,6 +2904,22 @@ private:
     Array<RegenerationListenerEntry> regenerationListeners_;
     // RemapRegeneratedHandles가 listener를 부르는 중이다(더하기·지우기 Busy).
     bool remappingHandles_ = false;
+    // WorldSettings(Docs/Design/WorldSettings 2장): 만들 클래스, 주 Level, 예약한 Level과 그
+    // WorldSettings, 마지막으로 알린 유효 것, listener.
+    TypeId worldSettingsType_;
+    ObjectHandle mainLevel_;
+    ObjectHandle reservedLevel_;
+    ObjectHandle reservedWorldSettings_;
+    ObjectHandle notifiedWorldSettings_;
+    struct WorldSettingsListenerEntry {
+        WorldSettingsListener listener = nullptr;
+        void* owner = nullptr;
+    };
+    Array<WorldSettingsListenerEntry> worldSettingsListeners_;
+    bool notifyingWorldSettings_ = false;
+    // 전체 정리(EndPlay·Shutdown·초기화 실패)와 World API 밖 파괴 복구가 WorldSettings 파괴를
+    // 허용하는 동안 참이다(2.5절 파괴 경로 표).
+    bool worldSettingsTeardown_ = false;
     GcBudget gcBudget_;
     WorkerScheduler* gcScheduler_ = nullptr;
     // 설정 문맥과 그 안의 이 World 범위다(WorldDesc::settings — 없으면 Global).

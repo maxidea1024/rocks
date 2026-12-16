@@ -104,4 +104,21 @@ Result<TypeId> ParseClassReferenceText(TypeRegistry& types, StringView text, Typ
     return Result<TypeId>::Success(id);
 }
 
+const char* ClassReferenceTextFailureReason(ClassReferenceTextFailure failure) noexcept {
+    switch (failure) {
+    case ClassReferenceTextFailure::NotATypeName:
+        return "not a type tool name or TypeId";
+    case ClassReferenceTextFailure::UnknownClass:
+        return "no such class is registered";
+    case ClassReferenceTextFailure::NotAClass:
+        return "not a class";
+    case ClassReferenceTextFailure::NotDerived:
+        return "not derived from the expected base class";
+    case ClassReferenceTextFailure::None:
+        break;
+    }
+
+    return "the type registry refused the lookup";
+}
+
 } // namespace rocks

@@ -715,23 +715,6 @@ Result<void> GameInstance::SpawnDirector(World& world, const MapDesc& map,
 
 namespace {
 
-const char* ClassTextFailureReason(ClassReferenceTextFailure why) noexcept {
-    switch (why) {
-    case ClassReferenceTextFailure::NotATypeName:
-        return "not a type tool name or TypeId";
-    case ClassReferenceTextFailure::UnknownClass:
-        return "no such class is registered";
-    case ClassReferenceTextFailure::NotAClass:
-        return "not a class";
-    case ClassReferenceTextFailure::NotDerived:
-        return "not derived from the expected base class";
-    case ClassReferenceTextFailure::None:
-        break;
-    }
-
-    return "the type registry refused the lookup";
-}
-
 // 설정 클래스 하나(TypeId 칸 type·이름 칸 name — 40장 ERD133)를 정한다. 이름이 비면 type 그대로,
 // 둘 다 차 있으면 InvalidArgument, 이름은 base 아래 클래스로 해석한다(`none`은 빈 값 — 기본
 // 클래스). 실패는 Error 로그 한 줄(칸·값·이유)과 그 오류다(ERD134 — 기본 클래스로 대신하지 않는다).
@@ -754,7 +737,7 @@ Result<TypeId> ResolveConfigClass(TypeRegistry& types, TypeId type, StringView n
     if (!parsed) {
         Log::Error(LogGameplay,
                    "The {Field} class '{Name}' could not be resolved: {Reason} ({Error})", field,
-                   name, ClassTextFailureReason(why), ErrorCodeName(parsed.Error()));
+                   name, ClassReferenceTextFailureReason(why), ErrorCodeName(parsed.Error()));
     }
 
     return parsed;

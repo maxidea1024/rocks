@@ -297,8 +297,9 @@ TEST(World_AdoptActorsIntoSpawnedList) {
     }
 
     const ObjectHandle level = world.PersistentLevel();
+    // 영속 목록에는 persistent Level의 WorldSettings만 있다.
     auto lists = world.With<Level>(level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 0 && value.SpawnedActors().Size() == 3 &&
+        return value.Actors().Size() == 1 && value.SpawnedActors().Size() == 3 &&
                value.SpawnedActors()[0] == a && value.SpawnedActors()[2] == c;
     });
     REQUIRE(lists);
@@ -964,7 +965,8 @@ TEST(World_AdoptActorsPlacedOnlyInEditor) {
     REQUIRE(world.AdoptActors(held, options));
     CHECK(EventsAre(""));
     auto lists = world.With<Level>(world.PersistentLevel(), [&](Level& value) noexcept {
-        return value.Actors().Size() == 3 && value.Actors()[1] == a && value.Actors()[2] == b &&
+        // 0번 WorldSettings·직접 Spawn한 Actor 뒤에 붙는다.
+        return value.Actors().Size() == 4 && value.Actors()[2] == a && value.Actors()[3] == b &&
                value.SpawnedActors().Size() == 0;
     });
     REQUIRE(lists);
@@ -973,8 +975,8 @@ TEST(World_AdoptActorsPlacedOnlyInEditor) {
     REQUIRE(world.DestroyActor(a));
     REQUIRE(env.Frame());
     auto ordered = world.With<Level>(world.PersistentLevel(), [&](Level& value) noexcept {
-        return value.Actors().Size() == 2 && value.Actors()[0] == direct.Value() &&
-               value.Actors()[1] == b;
+        return value.Actors().Size() == 3 && value.Actors()[1] == direct.Value() &&
+               value.Actors()[2] == b;
     });
     REQUIRE(ordered);
     CHECK(ordered.Value());

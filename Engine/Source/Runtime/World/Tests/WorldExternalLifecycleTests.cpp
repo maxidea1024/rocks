@@ -796,7 +796,8 @@ TEST(ExternalLifecycle_SpawnFaults) {
     CHECK(enable.Error() == ErrorCode::DependencyFailed);
     REQUIRE(fixture.Tick());
     CHECK(LogIs("babAbebEbxbDbd"));
-    CHECK(world.Stats().actors == 0);
+    // persistent Level의 WorldSettings만 남는다.
+    CHECK(world.Stats().actors == 1);
     REQUIRE(world.Shutdown());
 }
 
@@ -824,7 +825,8 @@ TEST(ExternalLifecycle_SpawnBundleComponentFaults) {
     REQUIRE(fixture.Tick());
     CHECK(Logged('c', 'A') && Logged('c', 'd') && !Logged('c', 'D'));
     CHECK(!Logged('a', 'e') && Logged('a', 'D') && Logged('a', 'd'));
-    CHECK(world.Stats().actors == 0);
+    // persistent Level의 WorldSettings만 남는다.
+    CHECK(world.Stats().actors == 1);
 
     control.faultEnable = 'e';
     ResetLog();
@@ -834,7 +836,7 @@ TEST(ExternalLifecycle_SpawnBundleComponentFaults) {
     REQUIRE(fixture.Tick());
     CHECK(Logged('e', 'E') && Logged('e', 'd') && !Logged('e', 'X'));
     CHECK(Logged('b', 'E') && Logged('b', 'X') && Logged('b', 'D'));
-    CHECK(world.Stats().actors == 0);
+    CHECK(world.Stats().actors == 1);
     REQUIRE(world.Shutdown());
 }
 

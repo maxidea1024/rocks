@@ -8,7 +8,7 @@ Strata 몫이다. 셸·패널은 Strata 세션이 구현하므로 이 장은 요
 
 - 탭 이름 "World Settings", 툴팁 "Open the World Settings tab, in which global properties of the level can be viewed and edited."(`SLevelEditor.cpp:1663–1664`), 아이콘 `LevelEditor.WorldProperties.Tab` 대응 SVG(Engine/Content/Editor/Icons). 기본 배치 자리는 Strata 20장이 이미 둔 것(오른쪽 기둥 아래 Details 묶음, 닫힘)이다.
 - 내용은 Inspector(29장)의 객체 보기 하나다. 이름 칸을 숨기고(UE `HideNameArea`) 열 너비 0.5다. 선택과 무관하게 **유효 WorldSettings**(2.4절)를 보인다.
-- 대상 바꾸기: 레벨을 열거나 닫거나 새로 만들면(UE `HandleEditorMapChange` — `SLevelEditor.cpp:2148–2153`), 그리고 `OnWorldSettingsChanged`(클래스 교체 수리 포함)가 오면 새 handle로 바꾼다. 레벨이 없으면 빈 보기다.
+- 대상 바꾸기: 레벨을 열거나 닫거나 새로 만들면(UE `HandleEditorMapChange` — `SLevelEditor.cpp:2148–2153`), 그리고 WorldSettings listener(2.7절 `AddWorldSettingsListener` — 주 편입이 수리된 것을 알린다)가 불리면 새 handle로 바꾼다. 레벨이 없으면 빈 보기다.
 - 범주 순서와 숨김은 2.2절·3장의 범주를 따른다. Actor 일반 범주는 보이지 않는다.
 - 편집 조건(`EnableIf`)·고급(Advanced) 접기·단위 표시는 Inspector 기존 규칙이다.
 - 레벨이 읽기 전용으로 열렸으면(4.3절) 보기도 읽기 전용이다.

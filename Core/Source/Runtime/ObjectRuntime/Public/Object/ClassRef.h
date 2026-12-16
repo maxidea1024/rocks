@@ -163,6 +163,11 @@ ROCKS_OBJECTRUNTIME_API Result<TypeId>
 ParseClassReferenceText(TypeRegistry& types, StringView text, TypeId base,
                         ClassReferenceTextFailure* failure = nullptr) noexcept;
 
+// ParseClassReferenceText 실패 종류의 영어 설명이다(설정 클래스 칸 Error 로그의 {Reason} — 예:
+// "no such class is registered"). None은 조회 자체가 거절된 경우의 문구다. 반환 문자열은 정적이다.
+ROCKS_OBJECTRUNTIME_API const char*
+ClassReferenceTextFailureReason(ClassReferenceTextFailure failure) noexcept;
+
 // 클래스 참조 키(리플렉션 Map 키·Set 원소 — OrderedMap<ClassRef<Base>, V>, Docs/Design/
 // ReflectionExtensions.ko.md 7.1·7.2절)의 seed 해시다. 클래스 TypeId의 Guid 해시와 같다.
 template <class Base>

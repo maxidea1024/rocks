@@ -1,6 +1,7 @@
 #include "WorldInternal.h"
 #include <ContentHashing/DeriveGuid.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Diagnostics/LogContext.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
@@ -23,6 +24,18 @@ namespace rocks {
 
 Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
                                         LevelAdoptOptions&& options) noexcept {
+    // 예약한 Level의 편입이 실패하면 예약도 풀린다(Docs/Design/WorldSettings 2.4절).
+    const ObjectHandle level = loaded.Handle();
+    auto adopted = AdoptLevelInternal(Move(loaded), Move(options));
+    if (!adopted && !reservedLevel_.IsNull() && reservedLevel_ == level) {
+        ReleaseMainLevelReservation();
+    }
+
+    return adopted;
+}
+
+Result<LevelAdoption> World::AdoptLevelInternal(RootRef<Object>&& loaded,
+                                                LevelAdoptOptions&& options) noexcept {
     RootRef<Object> root = Move(loaded);
     if (!CanMutate()) {
         return Result<LevelAdoption>::Failure(
@@ -75,6 +88,32 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
         }
     }
 
+    // WorldSettings 규칙(Docs/Design/WorldSettings 2.3·2.4절): 둘 이상이면 받지 않는다(수리는 편입
+    // 전 단계다). 주 Level은 정확히 하나가 있어야 하고 World마다 하나이며, 예약이 있으면 그
+    // Level만 주 편입할 수 있다. 예약한 Level을 주가 아니게 편입할 수는 없다.
+    auto listedSettings = FindListedWorldSettings(level);
+    if (!listedSettings) {
+        return Result<LevelAdoption>::Failure(listedSettings.Error());
+    }
+
+    if (listedSettings.Value().count > 1 || (options.main && listedSettings.Value().count != 1)) {
+        LogContextScope context("World", Name());
+        Log::Error(LogWorld,
+                   "Cannot adopt a level with {Count} WorldSettings actors (a level needs at most "
+                   "one, a main level exactly one)",
+                   listedSettings.Value().count);
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (options.main &&
+        (!mainLevel_.IsNull() || (!reservedLevel_.IsNull() && reservedLevel_ != level))) {
+        return Result<LevelAdoption>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!options.main && reservedLevel_ == level) {
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
     detail::ActorBatch batch(allocator_);
     batch.level = level;
     batch.instanceGuid = options.levelInstanceGuid;
@@ -106,6 +145,7 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
     levelEntry.Value()->instanceGuid = options.levelInstanceGuid;
     levelEntry.Value()->levelAsset = options.levelAsset;
     levelEntry.Value()->clustered = options.clustered;
+    levelEntry.Value()->worldSettings = listedSettings.Value().first;
     root.Reset();
     (void)With<Level>(level, [this](Level& value) noexcept {
         value.world_ = this;
@@ -155,8 +195,33 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
         navigationSystem_->OnLevelAdopting(level, options.navigationData);
     }
 
-    // --- 5·6. Actor 정리·부착 재구성·수명(29.2절 3·5·6) ---
-    report.failedActors = FinishActorBatch(batch);
+    // --- 5. Actor 정리·부착 재구성(29.2절 3·5) ---
+    RebuildActorBatchGraph(batch);
+
+    // 주 Level이 된다(예약이 있었으면 풀린다 — 예약한 handle과 같은 WorldSettings라 유효 것은
+    // 그대로다). 그래프를 고친 뒤 WorldSettings를 다른 Actor보다 먼저 FinishSpawning하고 알린 뒤
+    // 나머지를 깨운다 — 배치 Actor의 OnAwake가 맵의 값을 본다(Docs/Design/WorldSettings 2.5절).
+    uint32 settingsFailed = 0;
+    const ObjectHandle settings = listedSettings.Value().first;
+    if (options.main) {
+        mainLevel_ = level;
+        reservedLevel_ = {};
+        reservedWorldSettings_ = {};
+    }
+
+    if (const ActorRecord* settingsRecord = FindActorRecord(settings);
+        settingsRecord != nullptr && settingsRecord->state == ActorState::Constructed) {
+        if (!FinishSpawning(settings)) {
+            settingsFailed = 1;
+        }
+    }
+
+    if (options.main) {
+        NotifyWorldSettingsIfChanged();
+    }
+
+    // --- 6. 수명(29.2절 6) ---
+    report.failedActors = FinishActorBatchLifetimes(batch) + settingsFailed;
     return Result<LevelAdoption>::Success(report);
 }
 
@@ -560,6 +625,11 @@ void World::ForgetActorBatch(detail::ActorBatch& batch) noexcept {
 }
 
 uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFailed) noexcept {
+    RebuildActorBatchGraph(batch);
+    return FinishActorBatchLifetimes(batch, groupFailed);
+}
+
+void World::RebuildActorBatchGraph(detail::ActorBatch& batch) noexcept {
     // 관찰자 없는 World registry의 참조 API는 할당하지 않아 여기서는 실패하지 않는다. 실패하면
     // 장부가 그래프와 어긋나므로 Fatal로 막는다.
     for (const detail::BatchActor& actor : batch.actors) {
@@ -622,7 +692,10 @@ uint32 World::FinishActorBatch(detail::ActorBatch& batch, Span<uint8> groupFaile
                                        [](SceneComponent& value) noexcept { value.MarkDirty(); });
         }
     }
+}
 
+uint32 World::FinishActorBatchLifetimes(detail::ActorBatch& batch,
+                                        Span<uint8> groupFailed) noexcept {
     // 구간이 있으면 구간마다 원자적으로 깨우고 켠다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.2절).
     if (!batch.groups.IsEmpty()) {
         uint32 failedGroups = 0;

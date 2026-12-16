@@ -831,7 +831,12 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
     if (record != nullptr && record->spawnFaulted) {
         record->spawnFaulted = false;
         record->finishing = false;
+        // 생성 되돌리기다 — 편입·재생성이 Level에 먼저 기록한 WorldSettings도 정리한다(유효 것이
+        // 바뀌면 그 경로가 알린다).
+        const bool teardown = worldSettingsTeardown_;
+        worldSettingsTeardown_ = true;
         auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+        worldSettingsTeardown_ = teardown;
         (void)destroyed;
         return Result<void>::Failure(ErrorCode::DependencyFailed);
     }
@@ -848,6 +853,12 @@ Result<void> World::ActivateActor(ObjectHandle actor) noexcept {
 }
 
 Result<void> World::DestroyActor(ObjectHandle actor) noexcept {
+    // Level의 WorldSettings는 지울 수 없다(Docs/Design/WorldSettings 2.5절 — Level 파괴·World 끝이
+    // 함께 정리한다).
+    if (IsProtectedWorldSettings(actor)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 스크립트 진입 안(또는 적용 중)이면 검사만 하고 스크립트 단계 끝에 적용한다(7.4절 ERD104 —
     // 그때까지 상태를 바꾸지 않는다).
     if (DefersChanges()) {
@@ -891,6 +902,11 @@ Result<void> World::DestroyActor(ObjectHandle actor, ObjectSlotHold& hold) noexc
 
     // 이미 파괴 대기면 붙잡을 부분 트리와 정리 시점이 앞 요청으로 정해졌다.
     if (record->state == ActorState::PendingDestroy) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Level의 WorldSettings는 구조 편집·undo로도 지울 수 없다(Docs/Design/WorldSettings 2.5절).
+    if (IsProtectedWorldSettings(actor)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1217,6 +1233,12 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
         return Result<void>::Success();
     }
 
+    // Level의 WorldSettings는 전체 정리·Level 파괴·World API 밖 파괴 복구만 지운다(Docs/Design/
+    // WorldSettings 2.5절 — 수명 만료 등 다른 내부 경로도 막는다).
+    if (!worldSettingsTeardown_ && IsProtectedWorldSettings(actor)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     // 용량은 Spawn에서 확보했다.
     auto queued = destroyActors_.TryPushBack(actor);
     if (!queued) {
@@ -1257,18 +1279,38 @@ Result<void> World::DestroyActorFor(ObjectHandle actor, EndPlayReason reason) no
 }
 
 void World::DestroyAllActors(EndPlayReason reason) noexcept {
-    // 종료·초기화 실패 경로다 — 호출 뒤 World는 끝난다. 그래서 Shutdown과 같이 정리 hook의 지연
-    // 변경(hook이 Spawn한 Actor에 낸 것 포함)을 끝에 버린다(7.4절 ERD104).
+    // EndPlay·Shutdown·초기화 실패 경로다. 정리 hook의 지연 변경(hook이 Spawn한 Actor에 낸 것
+    // 포함)을 끝에 버린다(7.4절 ERD104).
     ChangeTermination termination(*this);
-    // 파괴 대기 표시는 hook을 부르지 않으므로 한 번의 순회로 충분하다(O(n)).
+    // 세 단계로 정리한다(Docs/Design/WorldSettings 2.4절 "늘 하나"): 다른 Actor → persistent가
+    // 아닌 Level의 WorldSettings → persistent Level의 것. 단계마다 flush하므로 앞 단계의 정리
+    // hook은 아직 남은 WorldSettings를 유효 것으로 본다(주 Level의 것이 정리될 때는 persistent
+    // 것). 파괴 대기 표시는 hook을 부르지 않으므로 단계마다 Actor 수에 비례한다.
     for (const ActorRecord& record : actors_) {
-        if (record.state != ActorState::PendingDestroy) {
+        if (record.state != ActorState::PendingDestroy &&
+            !IsProtectedWorldSettings(record.handle)) {
             auto destroyed = DestroyActorFor(record.handle, reason);
             (void)destroyed;
         }
     }
 
     FlushDestroys();
+    const bool teardown = worldSettingsTeardown_;
+    worldSettingsTeardown_ = true;
+    for (const bool persistentPass : {false, true}) {
+        for (const ActorRecord& record : actors_) {
+            if (record.state != ActorState::PendingDestroy &&
+                IsProtectedWorldSettings(record.handle) &&
+                (record.level == persistentLevel_) == persistentPass) {
+                auto destroyed = DestroyActorFor(record.handle, reason);
+                (void)destroyed;
+            }
+        }
+
+        FlushDestroys();
+    }
+
+    worldSettingsTeardown_ = teardown;
 }
 
 bool World::JoinsCluster(ConstructionContext& transaction, ObjectHandle object) noexcept {

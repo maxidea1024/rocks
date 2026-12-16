@@ -1,0 +1,875 @@
+#include <Base/Compiler.h>
+#include <Base/InitializerList.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Object/ObjectSlotHold.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Level.generated.h>
+#include <World/World.h>
+#include <World/WorldCreationPermit.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
+#include <WorldTestFixtures/WorldSettingsFixture.generated.h>
+#include <WorldTestFixtures/WorldSettingsFixture.h>
+#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include <string.h>
+
+// WorldSettings 시험이다(Docs/Design/WorldSettings 6.4절 WT1): persistent Level의 것, 주
+// Level·예약· 유효 접근자와 이벤트, 편입 규칙, 편집 수리, 파괴 경로, 재생성, 편집·게임 CreateLevel.
+using namespace rocks;
+namespace world_settings_tests_file {
+
+namespace {
+
+using world_fixture::AbstractWorldSettings;
+using world_fixture::ArenaNightWorldSettings;
+using world_fixture::ArenaWorldSettings;
+using world_fixture::SettingsProbeActor;
+using world_fixture::SettingsProbeWorldSettings;
+
+constexpr double FrameSeconds = 1.0 / 60.0;
+
+// "WorldSettings"가 든 Warning을 센다(Manual 모드 LogSystem에 붙여 Pump로 받는다).
+class SettingsLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && Contains(event.message, "WorldSettings")) {
+            ++warnings;
+            if (Contains(event.message, "fields not carried over")) {
+                ++replaced;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    static bool Contains(StringView text, const char* needle) noexcept {
+        const usize length = strlen(needle);
+        for (usize start = 0; start + length <= text.ByteCount(); ++start) {
+            if (memcmp(text.Data() + start, needle, length) == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    uint32 warnings = 0;
+    uint32 replaced = 0;
+};
+
+// 진단을 받는 LogSystem이다(World보다 먼저 만들고 나중에 지운다).
+struct SettingsLogCapture {
+    SettingsLogCapture() noexcept : logs(allocator, Config()) {
+        started = logs.Start().IsOk() && logs.AddSink(counter).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Debug;
+        return config;
+    }
+
+    uint32 Warnings() noexcept {
+        (void)logs.Pump();
+        return counter.warnings;
+    }
+
+    SettingsLogCounter counter;
+    SystemAllocator allocator;
+    LogSystem logs;
+    bool started = false;
+};
+
+// 유효 WorldSettings 이벤트 기록이다.
+struct SettingsEvents {
+    static void Record(void* owner, World&, ObjectHandle previous, ObjectHandle current) noexcept {
+        auto* events = static_cast<SettingsEvents*>(owner);
+        ++events->count;
+        events->previous = previous;
+        events->current = current;
+    }
+
+    uint32 count = 0;
+    ObjectHandle previous;
+    ObjectHandle current;
+};
+
+// 첫 알림 안에서 유효 것을 또 바꾸는 listener다(예약을 푼다). 그 안의 Shutdown·listener 추가가
+// Busy인지도 적는다.
+struct NestedEvents {
+    static void Record(void* owner, World& world, ObjectHandle previous,
+                       ObjectHandle current) noexcept {
+        auto* events = static_cast<NestedEvents*>(owner);
+        if (events->count++ == 0) {
+            events->first = current;
+            auto shut = world.Shutdown();
+            events->shutdownBusy = !shut && shut.Error() == ErrorCode::Busy;
+            auto added = world.AddWorldSettingsListener(&Record, nullptr);
+            events->addBusy = !added && added.Error() == ErrorCode::Busy;
+            world.ReleaseMainLevelReservation();
+        }
+
+        events->previous = previous;
+        events->current = current;
+    }
+
+    uint32 count = 0;
+    ObjectHandle first;
+    ObjectHandle previous;
+    ObjectHandle current;
+    bool shutdownBusy = false;
+    bool addBusy = false;
+};
+
+// 시험 World(world)와 레벨 그래프를 지을 게임 World(author)다. author에서 지은 Level을 저장해
+// world registry로 읽으면 world의 편입 전 본문 Level이 된다.
+struct SettingsFixture {
+    explicit SettingsFixture(WorldKind kind = WorldKind::Game, TypeId settingsType = {}) noexcept
+        : types(allocator), modules(types, allocator) {
+        registered = RegisterWorldTypes(modules).IsOk() &&
+                     generated::WorldTestFixtures::RegisterModuleTypes(modules).IsOk();
+        world = MakeWorld("Settings", 1, kind, settingsType);
+        author = MakeWorld("Author", 2, WorldKind::Game, {});
+        ready = registered && world && author && author->Initialize().IsOk();
+    }
+
+    ~SettingsFixture() {
+        world.Reset();
+        if (author && author->State() != WorldState::Created) {
+            CHECK(author->Shutdown().IsOk());
+        }
+
+        author.Reset();
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    UniquePtr<World> MakeWorld(StringView name, uint64 context, WorldKind kind,
+                               TypeId settingsType) noexcept {
+        WorldDesc desc;
+        desc.name = name;
+        desc.context = {0x57534554ull, context};
+        desc.timeStep = {FrameSeconds, 0.25, 8};
+        desc.kind = kind;
+        desc.worldSettingsType = settingsType;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        return created ? Move(created.Value()) : UniquePtr<World>();
+    }
+
+    // author에 Level을 짓는다: 앞에 plain Actor leading개, WorldSettings형 Actor(settings의 형)들,
+    // 뒤에 SettingsProbeActor 하나.
+    ObjectHandle Author(Span<const TypeId> settings, uint32 leading = 0) noexcept {
+        auto level = author->CreateLevel("Source");
+        if (!level) {
+            return {};
+        }
+
+        SpawnParams params;
+        params.level = level.Value();
+        for (uint32 index = 0; index < leading; ++index) {
+            if (!author->SpawnActor<Actor>(params)) {
+                return {};
+            }
+        }
+
+        for (const TypeId type : settings) {
+            if (!author->SpawnActor(type, params)) {
+                return {};
+            }
+        }
+
+        if (!author->SpawnActor<SettingsProbeActor>(params)) {
+            return {};
+        }
+
+        return level.Value();
+    }
+
+    // author Level을 저장해 world registry로 읽는다(편입 전 — 장부 밖). repair가 있으면 같은 허가로
+    // 편집 수리를 한다.
+    Result<RootRef<Object>> Transfer(ObjectHandle source,
+                                     Result<LevelWorldSettingsRepair>* repair = nullptr) noexcept {
+        auto bytes = SaveObjectGraph(allocator, author->Objects(), author->Access(), source);
+        if (!bytes) {
+            return Result<RootRef<Object>>::Failure(bytes.Error());
+        }
+
+        auto permit = world->BeginExternalCreation();
+        if (!permit) {
+            return Result<RootRef<Object>>::Failure(permit.Error());
+        }
+
+        ObjectGraphLoadOptions options;
+        options.worldOnlyCreationKey = permit.Value().CreationKey();
+        auto loaded = LoadObjectGraph(allocator, world->Objects(), types, world->Access(),
+                                      bytes.Value().View(), options);
+        if (loaded && repair != nullptr) {
+            *repair = world->RepairLevelWorldSettings(loaded.Value().Handle(), permit.Value());
+        }
+
+        return loaded;
+    }
+
+    // author에 지어 바로 옮긴다.
+    Result<RootRef<Object>> Build(std::initializer_list<TypeId> settings,
+                                  uint32 leading = 0) noexcept {
+        const ObjectHandle source =
+            Author(Span<const TypeId>(settings.begin(), settings.size()), leading);
+        if (source.IsNull()) {
+            return Result<RootRef<Object>>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Transfer(source);
+    }
+
+    // level의 actors index번째다(없으면 null).
+    ObjectHandle ActorAt(ObjectHandle level, usize index) noexcept {
+        auto found = world->With<Level>(level, [index](Level& value) noexcept {
+            return index < value.Actors().Size() ? value.Actors()[index] : ObjectHandle{};
+        });
+        return found ? found.Value() : ObjectHandle{};
+    }
+
+    usize ActorCount(ObjectHandle level) noexcept {
+        auto found =
+            world->With<Level>(level, [](Level& value) noexcept { return value.Actors().Size(); });
+        return found ? found.Value() : 0;
+    }
+
+    // level actors에서 WorldSettingsProbe를 찾는다.
+    ObjectHandle Probe(ObjectHandle level) noexcept {
+        const usize count = ActorCount(level);
+        for (usize index = 0; index < count; ++index) {
+            const ObjectHandle actor = ActorAt(level, index);
+            if (world->With<SettingsProbeActor>(actor, [](SettingsProbeActor&) noexcept {})) {
+                return actor;
+            }
+        }
+
+        return {};
+    }
+
+    template <class T>
+    bool Is(ObjectHandle actor) noexcept {
+        return world->With<T>(actor, [](T&) noexcept {}).IsOk();
+    }
+
+    static LevelAdoptOptions Main() noexcept {
+        LevelAdoptOptions options;
+        options.main = true;
+        return options;
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    bool registered = false;
+    bool ready = false;
+    UniquePtr<World> world;
+    UniquePtr<World> author;
+};
+
+// 옛 → 새 한 쌍의 재생성 옮김 표다.
+struct RegenerationPair {
+    static ObjectHandle Map(void* user, ObjectHandle old) noexcept {
+        const auto* pair = static_cast<const RegenerationPair*>(user);
+        return old == pair->from ? pair->to : old;
+    }
+
+    ObjectHandle from;
+    ObjectHandle to;
+};
+
+} // namespace
+
+// persistent Level에 설정 클래스의 WorldSettings가 하나 생기고 맵 없는 World의 유효 것이다. 게임
+// World에서도 Level actors 0번이고 Level 레코드 handle과 같다.
+TEST(WorldSettings_PersistentLevelHasOne) {
+    for (const WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        SettingsFixture fixture(kind, ObjectTypeIdOf<ArenaWorldSettings>());
+        REQUIRE(fixture.ready);
+        World& world = *fixture.world;
+        CHECK(world.WorldSettingsActor().IsNull());
+        REQUIRE(world.Initialize());
+        const ObjectHandle persistent = world.PersistentLevel();
+        const ObjectHandle settings = world.LevelWorldSettings(persistent);
+        REQUIRE(!settings.IsNull());
+        CHECK(world.WorldSettingsActor() == settings);
+        CHECK(fixture.ActorAt(persistent, 0) == settings);
+        CHECK(fixture.ActorCount(persistent) == 1);
+        CHECK(fixture.Is<ArenaWorldSettings>(settings));
+        CHECK(world.MainLevel().IsNull());
+        auto rounds = world.WithWorldSettings<ArenaWorldSettings>(
+            [](ArenaWorldSettings& value) noexcept { return value.rounds; });
+        CHECK(rounds && rounds.Value() == 3);
+        CHECK(world
+                  .WithWorldSettings<ArenaNightWorldSettings>(
+                      [](ArenaNightWorldSettings&) noexcept {})
+                  .Error() == ErrorCode::TypeMismatch);
+#if ROCKS_WITH_EDITOR_DATA
+        auto label = world.With<Actor>(settings, [](Actor& value) noexcept {
+            return value.Label() == StringView("WorldSettings");
+        });
+        CHECK(label && label.Value());
+#endif
+        REQUIRE(world.Shutdown());
+        CHECK(world.WorldSettingsActor().IsNull());
+    }
+
+    // 클래스를 주지 않으면 WorldSettings다.
+    SettingsFixture plain;
+    REQUIRE(plain.ready);
+    REQUIRE(plain.world->Initialize());
+    const ObjectHandle settings = plain.world->WorldSettingsActor();
+    CHECK(plain.Is<WorldSettings>(settings) && !plain.Is<ArenaWorldSettings>(settings));
+    REQUIRE(plain.world->Shutdown());
+}
+
+// WorldDesc::worldSettingsType이 WorldSettings 파생이 아니거나 추상이면 Initialize가 실패한다.
+TEST(WorldSettings_RejectsInvalidClass) {
+    for (const TypeId type : {ObjectTypeIdOf<Actor>(), ObjectTypeIdOf<AbstractWorldSettings>(),
+                              ObjectTypeIdOf<Level>()}) {
+        SettingsFixture fixture(WorldKind::Game, type);
+        REQUIRE(fixture.ready);
+        CHECK(fixture.world->Initialize().Error() == ErrorCode::InvalidArgument);
+        CHECK(fixture.world->WorldSettingsActor().IsNull());
+    }
+}
+
+// 주 편입은 유효 것을 맵의 것으로 바꾸고 이벤트를 한 번 낸다. 둘째 주 편입은 AlreadyExists, 하위
+// 레벨 편입은 유효를 바꾸지 않는다. 주 Level 파괴는 요청 즉시 persistent 것으로 돌아오고(이벤트),
+// 회수 전에 새 주 편입이 된다. 주 편입은 WorldSettings를 먼저 생성 마친다(OnAwake가 맵의 것을
+// 본다).
+TEST(WorldSettings_MainLevelSwitchesEffective) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    SettingsEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+    CHECK(world.AddWorldSettingsListener(&SettingsEvents::Record, &events).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(world.AddWorldSettingsListener(nullptr, &events).Error() == ErrorCode::InvalidArgument);
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+
+    auto map = fixture.Build({ObjectTypeIdOf<ArenaWorldSettings>()});
+    REQUIRE(map);
+    const ObjectHandle mapLevel = map.Value().Handle();
+    const ObjectHandle mapSettings = fixture.ActorAt(mapLevel, 0);
+    auto adopted = world.AdoptLevel(Move(map.Value()), SettingsFixture::Main());
+    REQUIRE(adopted);
+    CHECK(world.MainLevel() == mapLevel);
+    CHECK(world.LevelWorldSettings(mapLevel) == mapSettings);
+    CHECK(world.WorldSettingsActor() == mapSettings);
+    CHECK(events.count == 1);
+    CHECK(events.previous == persistentSettings && events.current == mapSettings);
+    // 같은 묶음의 다른 Actor OnAwake에서 이미 맵의 것이다.
+    const ObjectHandle probe = fixture.Probe(mapLevel);
+    auto seen = world.With<SettingsProbeActor>(
+        probe, [](SettingsProbeActor& value) noexcept { return value.awakeSettings; });
+    CHECK(seen && seen.Value() == mapSettings);
+
+    // 둘째 주 편입.
+    auto second = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(second);
+    CHECK(world.AdoptLevel(Move(second.Value()), SettingsFixture::Main()).Error() ==
+          ErrorCode::AlreadyExists);
+
+    // 하위 레벨: WorldSettings가 있으면 기록만, 없으면 null. 유효는 그대로다.
+    auto sub = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    auto bare = fixture.Build({});
+    REQUIRE(sub && bare);
+    const ObjectHandle subLevel = sub.Value().Handle();
+    const ObjectHandle subSettings = fixture.ActorAt(subLevel, 0);
+    const ObjectHandle bareLevel = bare.Value().Handle();
+    REQUIRE(world.AdoptLevel(Move(sub.Value())));
+    REQUIRE(world.AdoptLevel(Move(bare.Value())));
+    CHECK(world.LevelWorldSettings(subLevel) == subSettings);
+    CHECK(world.LevelWorldSettings(bareLevel).IsNull());
+    CHECK(world.WorldSettingsActor() == mapSettings);
+    CHECK(events.count == 1);
+
+    // 주 Level 파괴 요청: 즉시 persistent 것으로 돌아온다.
+    REQUIRE(world.DestroyLevel(mapLevel));
+    CHECK(world.MainLevel().IsNull());
+    CHECK(world.WorldSettingsActor() == persistentSettings);
+    CHECK(events.count == 2);
+    CHECK(events.previous == mapSettings && events.current == persistentSettings);
+
+    // 회수 전 새 주 편입.
+    auto next = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(next);
+    const ObjectHandle nextLevel = next.Value().Handle();
+    REQUIRE(world.AdoptLevel(Move(next.Value()), SettingsFixture::Main()));
+    CHECK(world.MainLevel() == nextLevel);
+    CHECK(events.count == 3);
+    REQUIRE(world.Settle());
+    CHECK(world.WorldSettingsActor() == world.LevelWorldSettings(nextLevel));
+
+    REQUIRE(world.RemoveWorldSettingsListener(&SettingsEvents::Record, &events));
+    CHECK(world.RemoveWorldSettingsListener(&SettingsEvents::Record, &events).Error() ==
+          ErrorCode::NotFound);
+    REQUIRE(world.Shutdown());
+    CHECK(events.count == 3);
+}
+
+// 편입 규칙: WorldSettings가 둘 이상인 Level은 InvalidArgument(아무것도 바꾸지 않음), 없는 Level의
+// 주 편입은 InvalidArgument다.
+TEST(WorldSettings_AdoptionRules) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+
+    auto twice = fixture.Build({ObjectTypeIdOf<WorldSettings>(), ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(twice);
+    const ObjectHandle twiceLevel = twice.Value().Handle();
+    CHECK(world.AdoptLevel(Move(twice.Value())).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.LevelWorldSettings(twiceLevel).IsNull());
+    CHECK(world.MainLevel().IsNull());
+
+    auto none = fixture.Build({});
+    REQUIRE(none);
+    CHECK(world.AdoptLevel(Move(none.Value()), SettingsFixture::Main()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(world.MainLevel().IsNull());
+    CHECK(world.WorldSettingsActor() == persistentSettings);
+    REQUIRE(world.Shutdown());
+}
+
+// 예약: 유효가 예약 Level의 것이고(이벤트), 주 편입이 풀며(이벤트 없음), 해제·편입 실패가
+// 되돌린다(이벤트). 예약 중 다른 주 편입·둘째 예약은 AlreadyExists, WorldSettings가 하나가 아닌
+// Level 예약은 InvalidArgument다.
+TEST(WorldSettings_Reservation) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    SettingsEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+
+    auto none = fixture.Build({});
+    auto twice = fixture.Build({ObjectTypeIdOf<WorldSettings>(), ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(none && twice);
+    CHECK(world.ReserveMainLevel(none.Value().Handle()).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.ReserveMainLevel(twice.Value().Handle()).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.ReserveMainLevel(world.PersistentLevel()).Error() == ErrorCode::InvalidArgument);
+    CHECK(events.count == 0);
+
+    auto map = fixture.Build({ObjectTypeIdOf<ArenaWorldSettings>()});
+    auto other = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map && other);
+    const ObjectHandle mapLevel = map.Value().Handle();
+    const ObjectHandle mapSettings = fixture.ActorAt(mapLevel, 0);
+    REQUIRE(world.ReserveMainLevel(mapLevel));
+    CHECK(world.WorldSettingsActor() == mapSettings);
+    CHECK(events.count == 1 && events.current == mapSettings);
+    CHECK(world.ReserveMainLevel(other.Value().Handle()).Error() == ErrorCode::AlreadyExists);
+
+    // 해제 → 되돌아옴.
+    world.ReleaseMainLevelReservation();
+    CHECK(world.WorldSettingsActor() == persistentSettings);
+    CHECK(events.count == 2 && events.current == persistentSettings);
+    world.ReleaseMainLevelReservation();
+    CHECK(events.count == 2);
+
+    // 예약 중 다른 Level의 주 편입은 AlreadyExists(예약은 남는다).
+    REQUIRE(world.ReserveMainLevel(mapLevel));
+    CHECK(events.count == 3);
+    CHECK(world.AdoptLevel(Move(other.Value()), SettingsFixture::Main()).Error() ==
+          ErrorCode::AlreadyExists);
+    CHECK(world.WorldSettingsActor() == mapSettings);
+
+    // 예약한 Level의 주 편입이 예약을 푼다(유효가 같아 이벤트 없음).
+    REQUIRE(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()));
+    CHECK(world.MainLevel() == mapLevel);
+    CHECK(world.WorldSettingsActor() == mapSettings);
+    CHECK(events.count == 3);
+    auto again = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(again);
+    CHECK(world.ReserveMainLevel(again.Value().Handle()).Error() == ErrorCode::AlreadyExists);
+    // 편입하지 않은 Level root를 놓아야 registry를 닫을 수 있다.
+    none.Value().Reset();
+    twice.Value().Reset();
+    other.Value().Reset();
+    again.Value().Reset();
+    REQUIRE(world.Shutdown());
+}
+
+// 예약한 Level의 편입이 실패하면 예약이 풀리고 유효가 되돌아온다(이벤트).
+TEST(WorldSettings_ReservationReleasedOnAdoptionFailure) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    SettingsEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+    auto map = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map);
+    REQUIRE(world.ReserveMainLevel(map.Value().Handle()));
+    CHECK(events.count == 1);
+    // 예약한 Level을 주 아닌 편입으로 넣으면 거부된다.
+    CHECK(world.AdoptLevel(Move(map.Value())).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.WorldSettingsActor() == persistentSettings);
+    CHECK(events.count == 2 && events.current == persistentSettings);
+    CHECK(world.MainLevel().IsNull());
+    REQUIRE(world.Shutdown());
+}
+
+// 편집 수리 넷: 없음(만듦·새 Guid·label), 여럿(첫 것만), 0번 아님(옮김), 클래스 다름(FieldId로
+// 값을 옮기고 Guid·label 이어받음·버린 필드 수). 고칠 때마다 Warning이고 지운 것은 레코드·
+// FinishSpawning을 받지 않는다.
+TEST(WorldSettings_RepairLevel) {
+    SettingsLogCapture capture;
+    REQUIRE(capture.started);
+    LogInstallScope installed(capture.logs);
+    SettingsFixture fixture(WorldKind::Editor, ObjectTypeIdOf<ArenaWorldSettings>());
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    uint32 warnings = capture.Warnings();
+
+    // 없음.
+    {
+        const ObjectHandle source = fixture.Author(Span<const TypeId>(), 1);
+        REQUIRE(!source.IsNull());
+        Result<LevelWorldSettingsRepair> repair =
+            Result<LevelWorldSettingsRepair>::Failure(ErrorCode::None);
+        auto loaded = fixture.Transfer(source, &repair);
+        REQUIRE(loaded && repair);
+        CHECK(repair.Value().created && repair.Value().Changed());
+        CHECK(!repair.Value().replacedClass && !repair.Value().movedToFront);
+        CHECK(repair.Value().removed == 0);
+        const ObjectHandle level = loaded.Value().Handle();
+        const ObjectHandle made = fixture.ActorAt(level, 0);
+        CHECK(fixture.Is<ArenaWorldSettings>(made));
+        CHECK(fixture.ActorCount(level) == 3);
+        auto guid =
+            world.With<Actor>(made, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+        CHECK(guid && !(guid.Value() == Guid{}));
+#if ROCKS_WITH_EDITOR_DATA
+        auto label = world.With<Actor>(made, [](Actor& value) noexcept {
+            return value.Label() == StringView("WorldSettings");
+        });
+        CHECK(label && label.Value());
+#endif
+        CHECK(capture.Warnings() == warnings + 1);
+        warnings = capture.Warnings();
+        auto adopted = world.AdoptLevel(Move(loaded.Value()), SettingsFixture::Main());
+        REQUIRE(adopted);
+        CHECK(world.WorldSettingsActor() == made);
+        CHECK(world.DestroyLevel(level));
+    }
+
+    // 여럿 — 첫 것만 남는다. 지운 것은 레코드가 없다.
+    {
+        const TypeId two[] = {ObjectTypeIdOf<ArenaWorldSettings>(),
+                              ObjectTypeIdOf<ArenaWorldSettings>()};
+        const ObjectHandle source = fixture.Author(Span<const TypeId>(two, 2));
+        REQUIRE(!source.IsNull());
+        Result<LevelWorldSettingsRepair> repair =
+            Result<LevelWorldSettingsRepair>::Failure(ErrorCode::None);
+        auto loaded = fixture.Transfer(source, &repair);
+        REQUIRE(loaded && repair);
+        CHECK(repair.Value().removed == 1 && !repair.Value().created);
+        CHECK(!repair.Value().movedToFront && !repair.Value().replacedClass);
+        const ObjectHandle level = loaded.Value().Handle();
+        CHECK(fixture.ActorCount(level) == 2);
+        const ObjectHandle kept = fixture.ActorAt(level, 0);
+        CHECK(capture.Warnings() == warnings + 1);
+        warnings = capture.Warnings();
+        auto adopted = world.AdoptLevel(Move(loaded.Value()));
+        REQUIRE(adopted);
+        CHECK(adopted.Value().actors == 2);
+        CHECK(world.LevelWorldSettings(level) == kept);
+        CHECK(world.GetActorState(kept).Value() == ActorState::Initialized);
+    }
+
+    // 0번 아님 — 옮기기만 한다.
+    {
+        const TypeId one[] = {ObjectTypeIdOf<ArenaWorldSettings>()};
+        const ObjectHandle source = fixture.Author(Span<const TypeId>(one, 1), 2);
+        REQUIRE(!source.IsNull());
+        Result<LevelWorldSettingsRepair> repair =
+            Result<LevelWorldSettingsRepair>::Failure(ErrorCode::None);
+        auto loaded = fixture.Transfer(source, &repair);
+        REQUIRE(loaded && repair);
+        CHECK(repair.Value().movedToFront && repair.Value().Changed());
+        CHECK(!repair.Value().created && !repair.Value().replacedClass);
+        CHECK(repair.Value().removed == 0);
+        const ObjectHandle level = loaded.Value().Handle();
+        CHECK(fixture.Is<ArenaWorldSettings>(fixture.ActorAt(level, 0)));
+        CHECK(fixture.ActorCount(level) == 4);
+        CHECK(capture.Warnings() == warnings);
+    }
+
+    // 클래스 다름 — rounds는 옮기고 moonlight는 버린다. Guid·label을 이어받는다.
+    {
+        auto source = fixture.author->CreateLevel("Night");
+        REQUIRE(source);
+        SpawnParams params;
+        params.level = source.Value();
+        auto night = fixture.author->SpawnActor<ArenaNightWorldSettings>(params);
+        REQUIRE(night);
+        REQUIRE(fixture.author->With<ArenaNightWorldSettings>(
+            night.Value(), [](ArenaNightWorldSettings& value) noexcept {
+                value.rounds = 7;
+                value.moonlight = 0.5f;
+#if ROCKS_WITH_EDITOR_DATA
+                return value.SetLabel("Night Settings");
+#else
+                return Result<void>::Success();
+#endif
+            }));
+        const Guid guid =
+            fixture.author
+                ->With<Actor>(night.Value(),
+                              [](Actor& value) noexcept { return value.GetEntityGuid(); })
+                .Value();
+        Result<LevelWorldSettingsRepair> repair =
+            Result<LevelWorldSettingsRepair>::Failure(ErrorCode::None);
+        auto loaded = fixture.Transfer(source.Value(), &repair);
+        REQUIRE(loaded && repair);
+#if ROCKS_WITH_EDITOR_DATA
+        CHECK(repair.Value().replacedClass && repair.Value().droppedFields == 1);
+        const ObjectHandle level = loaded.Value().Handle();
+        const ObjectHandle replaced = fixture.ActorAt(level, 0);
+        CHECK(fixture.Is<ArenaWorldSettings>(replaced));
+        CHECK(!fixture.Is<ArenaNightWorldSettings>(replaced));
+        auto carried =
+            world.With<ArenaWorldSettings>(replaced, [&](ArenaWorldSettings& value) noexcept {
+                return value.rounds == 7 && value.GetEntityGuid() == guid &&
+                       value.Label() == StringView("Night Settings");
+            });
+        CHECK(carried && carried.Value());
+        CHECK(capture.Warnings() == warnings + 1);
+        CHECK(capture.counter.replaced == 1);
+        warnings = capture.Warnings();
+#else
+        CHECK(repair.Error() == ErrorCode::Unsupported);
+        (void)guid;
+#endif
+    }
+
+    // 고칠 것이 없으면 Changed가 거짓이고 Warning이 없다.
+    {
+        const TypeId one[] = {ObjectTypeIdOf<ArenaWorldSettings>()};
+        const ObjectHandle source = fixture.Author(Span<const TypeId>(one, 1));
+        REQUIRE(!source.IsNull());
+        warnings = capture.Warnings();
+        Result<LevelWorldSettingsRepair> repair =
+            Result<LevelWorldSettingsRepair>::Failure(ErrorCode::None);
+        auto loaded = fixture.Transfer(source, &repair);
+        REQUIRE(loaded && repair);
+        CHECK(!repair.Value().Changed());
+        CHECK(capture.Warnings() == warnings);
+    }
+
+    REQUIRE(world.Shutdown());
+}
+
+// 수리 거부: 게임 World·장부에 있는 Level·다른 World의 허가.
+TEST(WorldSettings_RepairRefusals) {
+    SettingsFixture game;
+    REQUIRE(game.ready);
+    REQUIRE(game.world->Initialize());
+    {
+        auto loaded = game.Build({});
+        REQUIRE(loaded);
+        auto permit = game.world->BeginExternalCreation();
+        REQUIRE(permit);
+        CHECK(
+            game.world->RepairLevelWorldSettings(loaded.Value().Handle(), permit.Value()).Error() ==
+            ErrorCode::InvalidArgument);
+    }
+    REQUIRE(game.world->Shutdown());
+
+    SettingsFixture editor(WorldKind::Editor);
+    REQUIRE(editor.ready);
+    REQUIRE(editor.world->Initialize());
+    {
+        auto loaded = editor.Build({});
+        REQUIRE(loaded);
+        auto permit = editor.world->BeginExternalCreation();
+        REQUIRE(permit);
+        CHECK(
+            editor.world->RepairLevelWorldSettings(editor.world->PersistentLevel(), permit.Value())
+                .Error() == ErrorCode::InvalidArgument);
+        auto foreign = editor.author->BeginExternalCreation();
+        REQUIRE(foreign);
+        CHECK(editor.world->RepairLevelWorldSettings(loaded.Value().Handle(), foreign.Value())
+                  .Error() == ErrorCode::WrongContext);
+    }
+    REQUIRE(editor.world->Shutdown());
+}
+
+// 파괴 경로: DestroyActor·DestroyActor(hold)는 거부, 편집 CreateLevel의 것은 DestroyLevel이 함께
+// 정리한다.
+TEST(WorldSettings_DestroyPaths) {
+    SettingsFixture fixture(WorldKind::Editor);
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle settings = world.WorldSettingsActor();
+    CHECK(world.DestroyActor(settings).Error() == ErrorCode::InvalidArgument);
+    ObjectSlotHold hold;
+    CHECK(world.DestroyActor(settings, hold).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.Settle());
+    CHECK(world.WorldSettingsActor() == settings);
+    CHECK(world.GetActorState(settings).Value() == ActorState::Initialized);
+
+    // 편집 CreateLevel은 0번에 하나를 두고, DestroyLevel이 함께 정리한다.
+    auto level = world.CreateLevel("Sub");
+    REQUIRE(level);
+    const ObjectHandle subSettings = world.LevelWorldSettings(level.Value());
+    REQUIRE(!subSettings.IsNull());
+    CHECK(fixture.ActorAt(level.Value(), 0) == subSettings);
+    CHECK(fixture.Is<WorldSettings>(subSettings));
+    CHECK(world.DestroyActor(subSettings).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(world.DestroyLevel(level.Value()));
+    REQUIRE(world.Settle());
+    CHECK(!world.GetActorState(subSettings));
+    REQUIRE(world.Shutdown());
+}
+
+// 전체 정리(EndPlay)는 다른 Actor → 주 Level의 WorldSettings → persistent 것 순서다: 배치 Actor의
+// OnDestroy는 맵의 것을, 맵 WorldSettings의 OnDestroy는 persistent 것을 본다. 정리 중에는 알리지
+// 않고, 끝나면 유효 것은 null이다.
+TEST(WorldSettings_TeardownOrder) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(world.BeginPlay());
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+    auto map = fixture.Build({ObjectTypeIdOf<SettingsProbeWorldSettings>()});
+    REQUIRE(map);
+    const ObjectHandle mapLevel = map.Value().Handle();
+    const ObjectHandle mapSettings = fixture.ActorAt(mapLevel, 0);
+    const ObjectHandle probe = fixture.Probe(mapLevel);
+    REQUIRE(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()));
+    REQUIRE(world.WorldSettingsActor() == mapSettings);
+    ObjectHandle probeSaw;
+    ObjectHandle settingsSaw;
+    REQUIRE(world.With<SettingsProbeActor>(
+        probe, [&probeSaw](SettingsProbeActor& value) noexcept { value.destroySink = &probeSaw; }));
+    REQUIRE(world.With<SettingsProbeWorldSettings>(
+        mapSettings, [&settingsSaw](SettingsProbeWorldSettings& value) noexcept {
+            value.destroySink = &settingsSaw;
+        }));
+    SettingsEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+    REQUIRE(world.EndPlay(EndPlayReason::Quit));
+    CHECK(probeSaw == mapSettings);
+    CHECK(settingsSaw == persistentSettings);
+    CHECK(world.WorldSettingsActor().IsNull());
+    CHECK(events.count == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 알리는 도중 listener가 유효 것을 또 바꾸면 바깥 알림이 끝난 뒤 바뀐 것을 한 번 더 알린다.
+// listener는 hook 범위라 그 안의 Shutdown과 listener 추가는 Busy다.
+TEST(WorldSettings_NestedChangeNotifiesAgain) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle persistentSettings = world.WorldSettingsActor();
+    auto map = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map);
+    const ObjectHandle mapSettings = fixture.ActorAt(map.Value().Handle(), 0);
+    NestedEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&NestedEvents::Record, &events));
+    REQUIRE(world.ReserveMainLevel(map.Value().Handle()));
+    CHECK(events.count == 2);
+    CHECK(events.first == mapSettings);
+    CHECK(events.previous == mapSettings && events.current == persistentSettings);
+    CHECK(events.shutdownBusy);
+    CHECK(events.addBusy);
+    CHECK(world.WorldSettingsActor() == persistentSettings);
+    CHECK(world.State() == WorldState::Initialized);
+    map.Value().Reset();
+    REQUIRE(world.Shutdown());
+}
+
+// 게임 World의 CreateLevel은 WorldSettings를 두지 않는다.
+TEST(WorldSettings_GameCreateLevelHasNone) {
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto level = world.CreateLevel("Sub");
+    REQUIRE(level);
+    CHECK(world.LevelWorldSettings(level.Value()).IsNull());
+    CHECK(fixture.ActorCount(level.Value()) == 0);
+    REQUIRE(world.Shutdown());
+}
+
+// 재생성: 끝낸 WorldSettings 자리를 새 Actor가 채우면 Level 레코드 handle이 새 것이고 0번이며
+// 이벤트는 한 번이다. 다른 클래스(WorldSettings 파생 아님)로는 채울 수 없고, 채우지 못하고 놓으면
+// 유효가 다음 순위로 바뀐다(이벤트).
+TEST(WorldSettings_RegenerationKeepsLevelHandle) {
+    for (const WorldKind kind : {WorldKind::Game, WorldKind::Editor}) {
+        SettingsFixture fixture(kind);
+        REQUIRE(fixture.ready);
+        World& world = *fixture.world;
+        REQUIRE(world.Initialize());
+        const ObjectHandle persistent = world.PersistentLevel();
+        REQUIRE(world.SpawnActor<Actor>());
+        SettingsEvents events;
+        REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+        const ObjectHandle old = world.WorldSettingsActor();
+        ActorRegenerationRecord record(fixture.allocator);
+        REQUIRE(world.CaptureActorRegeneration(old, record));
+        REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&old, 1)));
+        CHECK(world.LevelWorldSettings(persistent).IsNull());
+        CHECK(world.SpawnActorForRegeneration(ObjectTypeIdOf<Actor>(), record).Error() ==
+              ErrorCode::InvalidArgument);
+        auto fresh = world.SpawnActorForRegeneration(ObjectTypeIdOf<ArenaWorldSettings>(), record);
+        REQUIRE(fresh);
+        CHECK(world.LevelWorldSettings(persistent) == fresh.Value());
+        CHECK(fixture.ActorAt(persistent, 0) == fresh.Value());
+        RegenerationPair pair{old, fresh.Value()};
+        REQUIRE(world.RestoreActorRegeneration(fresh.Value(), record, &RegenerationPair::Map, &pair,
+                                               nullptr));
+        REQUIRE(world.FinishSpawning(fresh.Value()));
+        REQUIRE(world.RemapRegeneratedHandles(&RegenerationPair::Map, &pair));
+        world.ReleaseRegenerationSlot(old);
+        CHECK(world.WorldSettingsActor() == fresh.Value());
+        CHECK(events.count == 1);
+        CHECK(events.previous == old && events.current == fresh.Value());
+        CHECK(world.DestroyActor(fresh.Value()).Error() == ErrorCode::InvalidArgument);
+        REQUIRE(world.Shutdown());
+    }
+
+    // 주 Level의 것을 다시 만들지 못하면 persistent 것으로 돌아온다.
+    SettingsFixture fixture;
+    REQUIRE(fixture.ready);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    auto map = fixture.Build({ObjectTypeIdOf<WorldSettings>()});
+    REQUIRE(map);
+    const ObjectHandle mapLevel = map.Value().Handle();
+    REQUIRE(world.AdoptLevel(Move(map.Value()), SettingsFixture::Main()));
+    SettingsEvents events;
+    REQUIRE(world.AddWorldSettingsListener(&SettingsEvents::Record, &events));
+    const ObjectHandle lost = world.WorldSettingsActor();
+    REQUIRE(lost == world.LevelWorldSettings(mapLevel));
+    REQUIRE(world.EndActorsForRegeneration(Span<const ObjectHandle>(&lost, 1)));
+    world.ReleaseRegenerationSlot(lost);
+    CHECK(world.LevelWorldSettings(mapLevel).IsNull());
+    CHECK(world.WorldSettingsActor() == world.LevelWorldSettings(world.PersistentLevel()));
+    CHECK(events.count == 1 && events.previous == lost);
+    REQUIRE(world.Shutdown());
+}
+
+} // namespace world_settings_tests_file
