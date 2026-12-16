@@ -451,6 +451,67 @@ ROCKS_OBJECTRUNTIME_API Result<void> CaptureUndoReferences(ObjectRegistry& regis
                                                            ObjectHandle object, Guid field,
                                                            UndoReferenceValue& out) noexcept;
 
+// 값 기록 상자 box를 object의 지금 형(새 revision)에서 같은 FieldId 필드에 다시 묶는다
+// (Docs/Design/ChangeNotification.ko.md CN-D32 — Sparks reload 뒤 기록부가 옛 revision에서 잡은
+// 기록을 새 객체·새 revision에 잇는다, Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절). 모양
+// 대조(종류·값·원소·키 형식·원소 상한)에 더해, 그 필드를 지금 분리하면 상자가 쥘 값 형
+// 레코드(값 연산 표·경로 진입 함수·enum·키 enum·struct)가 box가 쥔 것과 같아야 한다 — 같은
+// TypeId라도 새 revision struct·enum은 배치가 다를 수 있으므로 묶지 않는다. 확인을 위해 지금 값을
+// 한 번 분리한다(편집 동작용 — 값 크기에 비례). 묶으면 box는 새 필드 스키마·유효 플래그와 그 형의
+// lease를 쥐고 옛 revision lease를 놓는다. 값은 바꾸지 않고 객체에도 쓰지 않는다. 이미 지금 필드에
+// 묶였으면 무동작 성공이다.
+//
+// 오류: 빈 상자 InvalidArgument, 접근(WrongThread·WrongContext)·object 조회(StaleHandle·Destroyed),
+// 지금 형에 그 필드가 없음 NotFound, 모양이나 값 형 레코드가 다름 TypeMismatch,
+// 분리(CaptureUndoValue) 의 오류. 실패하면 box는 그대로다.
+//
+// 사용 예(reload 뒤 새 객체에 기록을 잇는다 — 버릴 필드는 호출자가 센다):
+//   if (auto rebound = RebindUndoValue(registry, access, fresh, box); !rebound) {
+//       if (rebound.Error() == ErrorCode::NotFound ||
+//           rebound.Error() == ErrorCode::TypeMismatch) { ... 그 필드 기록을 버린다 ... }
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> RebindUndoValue(ObjectRegistry& registry,
+                                                     const ObjectAccessContext& access,
+                                                     ObjectHandle object,
+                                                     DetachedValue& box) noexcept;
+
+// 참조 기록 record를 object의 지금 형에서 같은 FieldId 필드에 다시 묶는다(CN-D32). 같은
+// 모양(Single·Array·Map)이어야 하고, Map이면 지금 필드의 사본 연산 표·컨테이너 allocator도 같아야
+// 한다(확인을 위해 지금 Map을 한 번 사본으로 읽는다). 묶으면 record는 그 형의 lease를 쥐고 옛
+// revision lease를 놓는다. handle은 바꾸지 않는다(UndoReferenceValue::ReplaceTargets). 이미 지금
+// revision이면 무동작 성공이다.
+//
+// 오류: 빈 기록 InvalidArgument, 접근·object 조회 오류, 필드가 없음 NotFound, 모양·Map 형이 다름
+// TypeMismatch, Map 사본 읽기(CaptureUndoReferences)의 오류. 실패하면 record는 그대로다.
+//
+// 사용 예:
+//   if (auto rebound = RebindUndoReferences(registry, access, fresh, record); !rebound) { ... }
+ROCKS_OBJECTRUNTIME_API Result<void> RebindUndoReferences(ObjectRegistry& registry,
+                                                          const ObjectAccessContext& access,
+                                                          ObjectHandle object,
+                                                          UndoReferenceValue& record) noexcept;
+
+// 값 기록 상자 box 안의 weak 참조(최상위·배열 원소·Map 값·struct 멤버·InstancedStruct 내용 —
+// ReplaceReferences의 weak 순회와 같은 자리)마다 replace(user, handle)가 돌려준 handle로 바꾸고
+// 바꾼 수를 돌려준다(CN-D32 — reload 뒤 기록 안의 옛 객체 weak를 새 객체로, 끝난 객체는 null로).
+// replace가 같은 handle을 돌려주면 그대로 둔다. null weak는 보지 않는다. 상자의 형은 그대로다. 빈
+// 상자·weak를 담을 수 없는 필드는 0이다.
+//
+// 오류: replace가 null InvalidArgument, 경로 연산의 오류(새 handle이 그 자리의 기대 타입이 아니면
+// TypeMismatch, 살아 있지 않으면 그 오류) — 그때 앞서 바꾼 자리는 바뀐 채 남는다(호출자가 기록을
+// 버린다).
+//
+// 사용 예:
+//   auto replaced = ReplaceUndoValueHandles(
+//       registry, access, box,
+//       +[](void* user, ObjectHandle handle) noexcept {
+//           return static_cast<const RemapTable*>(user)->Map(handle);
+//       },
+//       &table);
+ROCKS_OBJECTRUNTIME_API Result<usize> ReplaceUndoValueHandles(
+    ObjectRegistry& registry, const ObjectAccessContext& access, DetachedValue& box,
+    ObjectHandle (*replace)(void* user, ObjectHandle handle) noexcept, void* user) noexcept;
+
 // 강한 참조자 찾기의 필드 하나다(CollectStrongReferrers의 결과). field·shape는 대상을 가리키는
 // 최상위 참조 필드와 그 모양이고, edgeCount는 그 필드 안에서 대상 집합을 가리키는 handle 수다.
 // shape가 None이면 field는 0 Guid이고 edgeCount는 그 owner의 Trace 간선 중 최상위 참조 필드로

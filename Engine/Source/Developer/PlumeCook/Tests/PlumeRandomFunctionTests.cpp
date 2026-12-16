@@ -13,9 +13,9 @@
 // PU4f2a 무작위 라이브러리 함수 golden이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.15-ParticleSpawnModules.ko.md "PU4f2a 무작위 함수" 시험 목록): 엔진 원본
 // Functions/V2/CalculateRandom*를 가져와 시험 모듈 사슬이 부르고, 결과 형식을 쓰고 읽어 돌린 값을
-// 본다. seed 난수 값은 기준 구현(6.12.5절 rand3·rand4)에 s1·s2·s3·호출 번호를 명시해 넘긴 값과 bit로
-// 비교한다. 기대 Translator.CallID는 절대값(FNV-1a 32(이미터 이름) + 역할 번호 × 1024 + 손으로 센
-// 읽기 차례 n)이다.
+// 본다. seed 난수 값은 기준 구현(6.12.5절 rand3·rand4)에 s1·s2·s3·호출 번호를 명시해 넘긴 값과
+// bit로 비교한다. 기대 Translator.CallID는 절대값(FNV-1a 32(이미터 이름) + 역할 번호 × 1024 +
+// 손으로 센 읽기 차례 n)이다.
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -80,6 +80,8 @@ constexpr uint32 RandomCallIdRoleStride = 1024u;
 
 // 시험 이미터 이름이다(이미터 단계·입자 단계 CallID 기준).
 constexpr StringView RandomEmitter = pct::SystemEmitterA;
+// 이미터 둘 시험의 둘째 이미터 번호다.
+constexpr int32 RandomSecondEmitter = 1;
 // 시스템 스크립트 번역의 이미터 이름이다(이미터 단계도 시스템 스크립트 안에서 번역된다).
 constexpr StringView RandomSystemTranslation = "";
 
@@ -163,10 +165,45 @@ float RandomExpectedZ(const RandomSeeds& seeds) noexcept {
     return RandomZMin + product;
 }
 
+// 절대값이다(허용 오차 비교).
+float RandomAbs(float value) noexcept {
+    return value < 0.0f ? -value : value;
+}
+
+// Unit Vector 3D의 각 θ다: Range vec2 호출의 첫 성분 0 + r₀ × 2π.
+float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
+    return lanes[0] * RandomTwoPi;
+}
+
+// Unit Vector 3D가 seeds 기대값인가다: z는 bit, x·y는 cos θ·√(1 − z²)·sin θ·√(1 − z²)와 오차 안.
+bool RandomUnit3Is(pct::DataRun& run, StringView name, usize row,
+                   const RandomSeeds& seeds) noexcept {
+    const float z = RandomExpectedZ(seeds);
+    const float theta = RandomExpectedTheta3(seeds);
+    const float radius = platform::PlatformMath::Sqrt(1.0f - z * z);
+    return pct::FloatBits(run.OutFloat(name, 2, row)) == pct::FloatBits(z) &&
+           RandomAbs(run.OutFloat(name, 0, row) - platform::PlatformMath::Cos(theta) * radius) <=
+               RandomUnitTolerance &&
+           RandomAbs(run.OutFloat(name, 1, row) - platform::PlatformMath::Sin(theta) * radius) <=
+               RandomUnitTolerance;
+}
+
+// Unit Vector 2D가 seeds의 각(Float 호출 0 + r × 2π)인가다(오차 안).
+bool RandomUnit2Is(pct::DataRun& run, StringView name, usize row,
+                   const RandomSeeds& seeds) noexcept {
+    const float theta = RandomExpectedFloat(seeds, 0.0f, RandomTwoPi);
+    return RandomAbs(run.OutFloat(name, 0, row) - platform::PlatformMath::Cos(theta)) <=
+               RandomUnitTolerance &&
+           RandomAbs(run.OutFloat(name, 1, row) - platform::PlatformMath::Sin(theta)) <=
+               RandomUnitTolerance;
+}
+
 // Translator.CallID 절대값이다(기준 + 읽기 차례 n — uint32 감김).
 int32 RandomCallId(StringView emitter, PlumeScriptRole role, uint32 n) noexcept {
-    return static_cast<int32>(Fnv1a32(emitter) + static_cast<uint32>(role) * RandomCallIdRoleStride +
-                              n);
+    return static_cast<int32>(Fnv1a32(emitter) +
+                              static_cast<uint32>(role) * RandomCallIdRoleStride + n);
 }
 
 // 입자 id다(생성 묶음 batch의 행 row — UniqueID = TotalSpawnedParticles + ExecIndex).
@@ -174,13 +211,10 @@ int32 RandomUniqueId(usize batch, usize row) noexcept {
     return static_cast<int32>(batch * RandomRows + row);
 }
 
-float RandomAbs(float value) noexcept {
-    return value < 0.0f ? -value : value;
-}
-
 // 시험 엔진 값이다(DataRunFill 값 함수 — 엔진 상수 표 이름으로 받는다).
 struct RandomEngine {
     int32 emitterSeed = RandomEmitterSeed;
+    int32 secondEmitterSeed = RandomOtherEmitterSeed;
     int32 systemSeed = RandomSystemSeed;
     int32 instanceSeed = RandomInstanceSeed;
     int32 tick = 0;
@@ -213,6 +247,17 @@ struct RandomEngine {
         }
 
         return BenchValues(kind, name, component);
+    }
+
+    // 이미터 번호를 받는 판이다: 둘째 이미터(번호 1)의 Emitter.RandomSeed는 secondEmitterSeed다.
+    uint32 operator()(PlumeUniformSourceKind kind, StringView name, uint32 component,
+                      int32 emitter) const noexcept {
+        if (kind == PlumeUniformSourceKind::Engine && component == 0 &&
+            emitter == RandomSecondEmitter && name == "Emitter.RandomSeed") {
+            return static_cast<uint32>(secondEmitterSeed);
+        }
+
+        return (*this)(kind, name, component);
     }
 };
 
@@ -252,10 +297,9 @@ Guid RandomCallNode(pct::ScriptDoc& doc, StringView name, AssetId function,
 
 Guid RandomFloatCall(pct::ScriptDoc& doc, StringView name, const RandomStatics& statics,
                      float min = RandomFloatMin, float max = RandomFloatMax) noexcept {
-    const Guid call = RandomCallNode(
-        doc, name, PlumeEngineScriptCalculateRandomRangeFloatId, statics,
-        {{"Float Min", "float"}, {"Float Max", "float"}},
-        {{"RandomFloat", "float"}, {"IsDeterministic", "bool"}});
+    const Guid call = RandomCallNode(doc, name, PlumeEngineScriptCalculateRandomRangeFloatId,
+                                     statics, {{"Float Min", "float"}, {"Float Max", "float"}},
+                                     {{"RandomFloat", "float"}, {"IsDeterministic", "bool"}});
     doc.SetValue(call, "Float Min", pct::FloatBytes({min}));
     doc.SetValue(call, "Float Max", pct::FloatBytes({max}));
     return call;
@@ -274,10 +318,9 @@ Guid RandomIntegerCall(pct::ScriptDoc& doc, StringView name,
 
 // Range 함수를 vec3 호출 핀(저장 값 RandomVectorMin·Max)으로 부른다.
 Guid RandomVectorCall(pct::ScriptDoc& doc, StringView name, const RandomStatics& statics) noexcept {
-    const Guid call = RandomCallNode(
-        doc, name, PlumeEngineScriptCalculateRandomRangeId, statics,
-        {{"Range Min", "vec3"}, {"Range Max", "vec3"}},
-        {{"RandomValue", "vec3"}, {"IsDeterministic", "bool"}});
+    const Guid call = RandomCallNode(doc, name, PlumeEngineScriptCalculateRandomRangeId, statics,
+                                     {{"Range Min", "vec3"}, {"Range Max", "vec3"}},
+                                     {{"RandomValue", "vec3"}, {"IsDeterministic", "bool"}});
     doc.SetValue(call, "Range Min",
                  pct::FloatBytes({RandomVectorMin[0], RandomVectorMin[1], RandomVectorMin[2]}));
     doc.SetValue(call, "Range Max",
@@ -346,15 +389,26 @@ struct RandomSystemDoc {
         chain.Write("System.ExecutionState", PlumeExecutionStateTypeName, pct::IntBytes({0}));
     }
 
+    // 이미터 하나 또는 둘(emitters 수 — StageEmitterId 0·1)의 EmitterRef를 사슬에 잇는다.
     PlumeSystemCompileRequest Request(ModuleBench& bench,
                                       Span<const PlumeSystemCompileEmitter> emitters) noexcept {
-        const Guid ref =
+        const Guid spawnFirst =
             pct::StageEmitterRef(doc, pct::StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
-        doc.Connect(chain.node, chain.pin, ref, "InputMap");
-        doc.Connect(ref, "OutputMap", spawn, "Source");
-        const Guid update = pct::StageSystem(
-            doc, PlumeScriptRole::SystemUpdate,
-            {pct::StageEmitterRef(doc, pct::StageEmitterId(0), PlumeScriptRole::EmitterUpdate)});
+        const Guid updateFirst =
+            pct::StageEmitterRef(doc, pct::StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
+        Guid update;
+        if (emitters.Size() > 1) {
+            const Guid spawnSecond =
+                pct::StageEmitterRef(doc, pct::StageEmitterId(1), PlumeScriptRole::EmitterSpawn);
+            const Guid updateSecond =
+                pct::StageEmitterRef(doc, pct::StageEmitterId(1), PlumeScriptRole::EmitterUpdate);
+            pct::StageChain(doc, chain.node, chain.pin, {spawnFirst, spawnSecond}, spawn);
+            update =
+                pct::StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateFirst, updateSecond});
+        } else {
+            pct::StageChain(doc, chain.node, chain.pin, {spawnFirst}, spawn);
+            update = pct::StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateFirst});
+        }
         doc.Canonicalize();
         PlumeSystemCompileRequest request{doc.document, bench.env.registry};
         request.spawnOutput = spawn;
@@ -456,8 +510,10 @@ void RandomRangeCalls(BenchChain& chain, StringView prefix, const RandomStatics&
     RandomWrite(chain, RandomBoolCall(doc, spawn ? "SpawnBool" : "UpdateBool", statics),
                 "RandomBool", "bool", spawn ? "Particles.SBool" : "Particles.UBool");
     const Guid unit = RandomUnitCall(doc, spawn ? "SpawnUnit" : "UpdateUnit", statics);
-    RandomWrite(chain, unit, "Unit Vector 3D", "vec3", spawn ? "Particles.SUnit3" : "Particles.UUnit3");
-    RandomWrite(chain, unit, "Unit Vector 2D", "vec2", spawn ? "Particles.SUnit2" : "Particles.UUnit2");
+    RandomWrite(chain, unit, "Unit Vector 3D", "vec3",
+                spawn ? "Particles.SUnit3" : "Particles.UUnit3");
+    RandomWrite(chain, unit, "Unit Vector 2D", "vec2",
+                spawn ? "Particles.SUnit2" : "Particles.UUnit2");
 }
 
 // 한 단계 결과가 범위 안인가(seen에 Integer 양 끝·Bool 값을 모은다).
@@ -481,13 +537,15 @@ bool RandomRangeRow(pct::DataRun& run, bool spawn, usize row, RandomSeen& seen) 
     seen.boolFalse = seen.boolFalse || flag == 0;
     float length3 = 0.0f;
     for (uint32 component = 0; component < 3; ++component) {
-        const float lane = run.OutFloat(spawn ? "Particles.SUnit3" : "Particles.UUnit3", component, row);
+        const float lane =
+            run.OutFloat(spawn ? "Particles.SUnit3" : "Particles.UUnit3", component, row);
         length3 += lane * lane;
     }
 
     float length2 = 0.0f;
     for (uint32 component = 0; component < 2; ++component) {
-        const float lane = run.OutFloat(spawn ? "Particles.SUnit2" : "Particles.UUnit2", component, row);
+        const float lane =
+            run.OutFloat(spawn ? "Particles.SUnit2" : "Particles.UUnit2", component, row);
         length2 += lane * lane;
     }
 
@@ -514,9 +572,9 @@ void RandomRangeCheck(const RandomRangeMode& test) noexcept {
                        [&](pct::DataRun& run, usize, usize frame) {
                            // 생성 실행은 생성 호출 결과를, 갱신 실행은 갱신 호출 결과를 본다.
                            for (usize row = 0; row < RandomRows; ++row) {
-                               inRange = inRange && RandomRangeRow(run, frame == 0, row,
-                                                                   frame == 0 ? spawnSeen
-                                                                              : updateSeen);
+                               inRange =
+                                   inRange && RandomRangeRow(run, frame == 0, row,
+                                                             frame == 0 ? spawnSeen : updateSeen);
                            }
                        });
     CHECK(inRange);
@@ -563,8 +621,8 @@ void RandomUpdateFloat(const RandomStatics& statics, bool determinism, Check&& c
 } // namespace
 
 // 다섯 함수의 값이 범위 안이다: 입자 1024개(64개 × 16묶음) × 생성·갱신 4프레임, 결정적·VM 난수
-// × Spawn Only·Every Frame. Integer는 양 끝이 모두 나오고 Bool은 참·거짓이 모두 나오며 Unit Vector는
-// 3D·2D 모두 길이 1이다.
+// × Spawn Only·Every Frame. Integer는 양 끝이 모두 나오고 Bool은 참·거짓이 모두 나오며 Unit
+// Vector는 3D·2D 모두 길이 1이다.
 TEST(PlumeCook_RandomRanges) {
     RandomRangeCheck({});
     RandomRangeCheck({.evaluation = RandomEveryFrame});
@@ -603,9 +661,9 @@ TEST(PlumeCook_RandomSeededEveryFrame) {
         for (usize row = 0; row < RandomRows; ++row) {
             const RandomSeeds seeds{RandomUniqueId(batch, row), static_cast<int32>(frame),
                                     RandomEmitterSeed};
-            golden = golden && RandomFloatIs(run, "Particles.P", row,
-                                             RandomExpectedFloat(seeds, RandomFloatMin,
-                                                                 RandomFloatMax));
+            golden =
+                golden && RandomFloatIs(run, "Particles.P", row,
+                                        RandomExpectedFloat(seeds, RandomFloatMin, RandomFloatMax));
         }
     });
     CHECK(golden);
@@ -635,17 +693,18 @@ TEST(PlumeCook_RandomFixedAndOverride) {
                     seeds = {RandomUniqueId(batch, row), callId, RandomOverrideSeed};
                 }
 
-                golden = golden && RandomFloatIs(run, "Particles.P", row,
-                                                 RandomExpectedFloat(seeds, RandomFloatMin,
-                                                                     RandomFloatMax));
+                golden = golden &&
+                         RandomFloatIs(run, "Particles.P", row,
+                                       RandomExpectedFloat(seeds, RandomFloatMin, RandomFloatMax));
             }
         });
         CHECK(golden);
     }
 }
 
-// 이미터 단계에서 부르면 U = Seed 입력, G = Emitter.RandomSeed다(이미터 단계는 시스템 생성 스크립트
-// 안에서 번역된다 — CallID 기준은 이름 없는 SystemSpawn).
+// 이미터 단계에서 부르면 U = Seed 입력, G = 그 이미터의 Emitter.RandomSeed다(이미터 단계는 시스템
+// 생성 스크립트 안에서 번역된다 — CallID 기준은 이름 없는 SystemSpawn, 이미터 A가 n = 0·호출 번호
+// 1, B가 n = 1·호출 번호 2). 이미터 둘에 서로 다른 RandomSeed를 줘 별칭이 제 이미터에 묶임을 본다.
 TEST(PlumeCook_RandomEmitterStage) {
     RandomBench random;
     RandomStatics statics;
@@ -653,23 +712,35 @@ TEST(PlumeCook_RandomEmitterStage) {
     const Guid call = RandomFloatCall(random.emitter.doc, "Probe", statics);
     RandomWrite(random.emitterSpawn, call, "RandomFloat", "float", "Emitter.P");
     RandomWrite(random.emitterSpawn, call, "IsDeterministic", "bool", "Emitter.D");
-    random.spawn.End(random.emitter.particleSpawn);
-    random.update.End(random.emitter.particleUpdate);
-    random.emitterSpawn.End(random.emitter.emitterSpawn);
-    random.emitter.Pass(random.emitter.emitterUpdate);
-    random.entries[0] = random.emitter.Entry(0, RandomEmitter);
-    random.entries[0].determinism = true;
-    pct::SystemDoc system(random.bench.env);
-    BenchCompile compiled(random.bench, system, random.Emitters());
+    random.Finish(true);
+    pct::SystemEmitterDoc second(random.bench.env);
+    BenchChain secondSpawn(second.doc, second.map);
+    secondSpawn.Write("Emitter.ExecutionState", PlumeExecutionStateTypeName, pct::IntBytes({0}));
+    RandomWrite(secondSpawn, RandomFloatCall(second.doc, "Probe", statics), "RandomFloat", "float",
+                "Emitter.P");
+    secondSpawn.End(second.emitterSpawn);
+    second.Pass(second.emitterUpdate);
+    second.Pass(second.particleSpawn);
+    second.Pass(second.particleUpdate);
+    PlumeSystemCompileEmitter emitters[] = {random.entries[0],
+                                            second.Entry(1, pct::SystemEmitterB)};
+    emitters[1].determinism = true;
+    RandomSystemDoc system(random.bench.env);
+    BenchCompile compiled(random.bench, system.Request(random.bench, emitters));
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     RandomSystemRun run(compiled.data, RandomEngine{});
-    const RandomSeeds seeds{RandomInputSeed,
+    const RandomSeeds first{RandomInputSeed,
                             RandomCallId(RandomSystemTranslation, PlumeScriptRole::SystemSpawn, 0),
-                            RandomEmitterSeed};
+                            RandomEmitterSeed, 1};
+    const RandomSeeds other{RandomInputSeed,
+                            RandomCallId(RandomSystemTranslation, PlumeScriptRole::SystemSpawn, 1),
+                            RandomOtherEmitterSeed, 2};
     CHECK(RandomFloatIs(run.spawn, "A.P", 0,
-                        RandomExpectedFloat(seeds, RandomFloatMin, RandomFloatMax)));
+                        RandomExpectedFloat(first, RandomFloatMin, RandomFloatMax)));
     CHECK(run.spawn.OutInt("A.D", 0, 0) == RandomTrue);
+    CHECK(RandomFloatIs(run.spawn, "B.P", 0,
+                        RandomExpectedFloat(other, RandomFloatMin, RandomFloatMax)));
 }
 
 // 시스템 단계에서 부르면 Randomness Mode가 Non-Deterministic이어도 seed 난수다(U = Seed 입력, G =
@@ -717,82 +788,43 @@ TEST(PlumeCook_RandomCallIdsIncrease) {
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
     bool golden = true;
-    RandomRunParticles(compiled.data, RandomEngine{}, RandomGoldenBatches, 0,
-                       [&](pct::DataRun& run, usize batch, usize) {
-                           for (usize row = 0; row < RandomRows; ++row) {
-                               const int32 id = RandomUniqueId(batch, row);
-                               const RandomSeeds first{
-                                   id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0),
-                                   RandomEmitterSeed, 1};
-                               const RandomSeeds second{
-                                   id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 1),
-                                   RandomEmitterSeed, 2};
-                               golden = golden &&
-                                        RandomFloatIs(run, "Particles.P", row,
-                                                      RandomExpectedFloat(first, RandomFloatMin,
-                                                                          RandomFloatMax)) &&
-                                        RandomFloatIs(run, "Particles.Q", row,
-                                                      RandomExpectedFloat(second, RandomFloatMin,
-                                                                          RandomFloatMax));
-                           }
-                       });
+    RandomRunParticles(
+        compiled.data, RandomEngine{}, RandomGoldenBatches, 0,
+        [&](pct::DataRun& run, usize batch, usize) {
+            for (usize row = 0; row < RandomRows; ++row) {
+                const int32 id = RandomUniqueId(batch, row);
+                const RandomSeeds first{
+                    id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0),
+                    RandomEmitterSeed, 1};
+                const RandomSeeds second{
+                    id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 1),
+                    RandomEmitterSeed, 2};
+                golden =
+                    golden &&
+                    RandomFloatIs(run, "Particles.P", row,
+                                  RandomExpectedFloat(first, RandomFloatMin, RandomFloatMax)) &&
+                    RandomFloatIs(run, "Particles.Q", row,
+                                  RandomExpectedFloat(second, RandomFloatMin, RandomFloatMax));
+            }
+        });
     CHECK(golden);
 }
 
 // Bool은 안쪽 Integer(0, 1) 호출 값을 bool로 바꾼다(참은 정규 mask −1): 기대값은 Integer 기준 값 >
-// 0. Bool이 받은 static 넷이 안쪽 호출을 고른다 — Deterministic + Fixed + Override면 모든 입자가
-// 같은 값이다.
+// 0. Bool이 받은 static 넷이 안쪽 호출을 그대로 고른다 — Fixed 참이면 s1 = Override ? Seed : G,
+// s2 = s3 = 0(모든 입자가 같음 — Bool은 Fixed를 무시하지 않는다), 갱신 단계 Every Frame이면 s2 =
+// TickCount다.
 TEST(PlumeCook_RandomBoolNested) {
-    const int32 callId = RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0);
-    for (const bool fixed : {false, true}) {
-        RandomBench random;
-        RandomStatics statics;
-        statics.mode = RandomDeterministic;
-        statics.overrideSeed = fixed;
-        statics.fixed = fixed;
-        statics.seed = RandomOverrideSeed;
-        RandomWrite(random.spawn, RandomBoolCall(random.emitter.doc, "Probe", statics),
-                    "RandomBool", "bool", "Particles.B");
-        // 비결정 이미터여도 Deterministic 모드가 안쪽 호출로 전파된다.
-        random.Finish(false);
-        pct::SystemDoc system(random.bench.env);
-        BenchCompile compiled(random.bench, system, random.Emitters());
-        REQUIRE(compiled.succeeded);
-        CHECK(compiled.messages.IsEmpty());
-        bool golden = true;
-        RandomRunParticles(compiled.data, RandomEngine{}, RandomGoldenBatches, 0,
-                           [&](pct::DataRun& run, usize batch, usize) {
-                               for (usize row = 0; row < RandomRows; ++row) {
-                                   RandomSeeds seeds{RandomUniqueId(batch, row), callId,
-                                                     RandomEmitterSeed};
-                                   if (fixed) {
-                                       seeds = {RandomOverrideSeed, 0, 0};
-                                   }
-
-                                   const int32 value = RandomExpectedInteger(seeds, 0, 1);
-                                   golden = golden && run.OutInt("Particles.B", 0, row) ==
-                                                          (value > 0 ? RandomTrue : 0);
-                               }
-                           });
-        CHECK(golden);
-    }
-}
-
-// Unit Vector: 3D의 z는 Range vec2 호출(n = 0, 호출 번호 1)의 −1 + r₁ × 2이고 2D는 Float 호출(n =
-// 1, 호출 번호 2)의 각이다. 생성 단계에서는 Every Frame이어도 s2가 CallID다(UE 저장 값 Spawn Only
-// — 전파 없음). Override 거짓 + Fixed 참은 Fixed를 무시하고(입자마다 다름), Override 참 + Fixed 참은
-// 모든 입자가 같은 벡터다.
-TEST(PlumeCook_RandomUnitVectorPropagation) {
     struct Case {
+        bool update;
         bool overrideSeed;
         bool fixed;
         int32 evaluation;
     };
 
-    const int32 rangeId = RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0);
-    const int32 floatId = RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 1);
-    for (const Case test : {Case{false, false, RandomEveryFrame}, Case{false, true, RandomSpawnOnly},
-                            Case{true, true, RandomSpawnOnly}}) {
+    for (const Case test :
+         {Case{false, false, false, RandomSpawnOnly}, Case{false, true, true, RandomSpawnOnly},
+          Case{false, false, true, RandomSpawnOnly}, Case{true, false, false, RandomEveryFrame}}) {
         RandomBench random;
         RandomStatics statics;
         statics.mode = RandomDeterministic;
@@ -800,36 +832,160 @@ TEST(PlumeCook_RandomUnitVectorPropagation) {
         statics.fixed = test.fixed;
         statics.evaluation = test.evaluation;
         statics.seed = RandomOverrideSeed;
-        const Guid unit = RandomUnitCall(random.emitter.doc, "Probe", statics);
-        RandomWrite(random.spawn, unit, "Unit Vector 3D", "vec3", "Particles.V3");
-        RandomWrite(random.spawn, unit, "Unit Vector 2D", "vec2", "Particles.V2");
+        RandomWrite(test.update ? random.update : random.spawn,
+                    RandomBoolCall(random.emitter.doc, "Probe", statics), "RandomBool", "bool",
+                    "Particles.B");
+        // 비결정 이미터여도 Deterministic 모드가 안쪽 호출로 전파된다.
+        random.Finish(false);
+        pct::SystemDoc system(random.bench.env);
+        BenchCompile compiled(random.bench, system, random.Emitters());
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        const int32 callId = RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0);
+        bool golden = true;
+        RandomRunParticles(
+            compiled.data, RandomEngine{}, RandomGoldenBatches, test.update ? RandomFrames : 0,
+            [&](pct::DataRun& run, usize batch, usize frame) {
+                if (test.update != (frame > 0)) {
+                    return;
+                }
+
+                for (usize row = 0; row < RandomRows; ++row) {
+                    RandomSeeds seeds{RandomUniqueId(batch, row),
+                                      test.update ? static_cast<int32>(frame) : callId,
+                                      RandomEmitterSeed};
+                    if (test.fixed) {
+                        seeds = {test.overrideSeed ? RandomOverrideSeed : RandomEmitterSeed, 0, 0};
+                    }
+
+                    const int32 value = RandomExpectedInteger(seeds, 0, 1);
+                    golden =
+                        golden && run.OutInt("Particles.B", 0, row) == (value > 0 ? RandomTrue : 0);
+                }
+            });
+        CHECK(golden);
+    }
+}
+
+// 호출 차례: 중첩 호출(Bool → Integer) 다음 Float는 n = 1·seed 호출 번호 2다. Fixed 참 호출은
+// Translator.CallID를 낮추지 않아(UE도 Fixed 분기만 컴파일) 그 뒤 호출이 n = 0이다(seed 호출 번호는
+// Fixed 호출도 쓴다).
+TEST(PlumeCook_RandomCallOrder) {
+    for (const bool fixedFirst : {false, true}) {
+        RandomBench random;
+        RandomStatics first;
+        first.overrideSeed = fixedFirst;
+        first.fixed = fixedFirst;
+        first.seed = RandomOverrideSeed;
+        if (fixedFirst) {
+            RandomWrite(random.spawn, RandomFloatCall(random.emitter.doc, "First", first),
+                        "RandomFloat", "float", "Particles.P");
+        } else {
+            RandomWrite(random.spawn, RandomBoolCall(random.emitter.doc, "First", first),
+                        "RandomBool", "bool", "Particles.B");
+        }
+
+        RandomWrite(random.spawn, RandomFloatCall(random.emitter.doc, "Second", {}), "RandomFloat",
+                    "float", "Particles.Q");
         random.Finish(true);
         pct::SystemDoc system(random.bench.env);
         BenchCompile compiled(random.bench, system, random.Emitters());
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         bool golden = true;
-        bool differs = false;
-        float first = 0.0f;
         RandomRunParticles(
             compiled.data, RandomEngine{}, RandomGoldenBatches, 0,
             [&](pct::DataRun& run, usize batch, usize) {
                 for (usize row = 0; row < RandomRows; ++row) {
                     const int32 id = RandomUniqueId(batch, row);
-                    const bool fixed = test.overrideSeed && test.fixed;
-                    const RandomSeeds z = fixed ? RandomSeeds{RandomOverrideSeed, 0, 0, 1}
-                                                : RandomSeeds{id, rangeId, RandomEmitterSeed, 1};
-                    const RandomSeeds angle = fixed
-                                                  ? RandomSeeds{RandomOverrideSeed, 0, 0, 2}
-                                                  : RandomSeeds{id, floatId, RandomEmitterSeed, 2};
-                    golden = golden && pct::FloatBits(run.OutFloat("Particles.V3", 2, row)) ==
-                                           pct::FloatBits(RandomExpectedZ(z));
-                    const float theta = RandomExpectedFloat(angle, 0.0f, RandomTwoPi);
-                    golden = golden &&
-                             RandomAbs(run.OutFloat("Particles.V2", 0, row) -
-                                       platform::PlatformMath::Cos(theta)) <= RandomUnitTolerance &&
-                             RandomAbs(run.OutFloat("Particles.V2", 1, row) -
-                                       platform::PlatformMath::Sin(theta)) <= RandomUnitTolerance;
+                    const uint32 secondCall = fixedFirst ? 0u : 1u;
+                    const RandomSeeds second{
+                        id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, secondCall),
+                        RandomEmitterSeed, 2};
+                    golden = golden && RandomFloatIs(run, "Particles.Q", row,
+                                                     RandomExpectedFloat(second, RandomFloatMin,
+                                                                         RandomFloatMax));
+                    if (fixedFirst) {
+                        const RandomSeeds fixed{RandomOverrideSeed, 0, 0, 1};
+                        golden = golden && RandomFloatIs(run, "Particles.P", row,
+                                                         RandomExpectedFloat(fixed, RandomFloatMin,
+                                                                             RandomFloatMax));
+                        continue;
+                    }
+
+                    const RandomSeeds nested{
+                        id, RandomCallId(RandomEmitter, PlumeScriptRole::ParticleSpawn, 0),
+                        RandomEmitterSeed, 1};
+                    const int32 value = RandomExpectedInteger(nested, 0, 1);
+                    golden =
+                        golden && run.OutInt("Particles.B", 0, row) == (value > 0 ? RandomTrue : 0);
+                }
+            });
+        CHECK(golden);
+    }
+}
+
+// Unit Vector: 3D는 Range vec2 호출(호출 번호 1)의 θ = r₀ × 2π·z = −1 + r₁ × 2이고 2D는 Float
+// 호출(호출 번호 2)의 각이다. 호출 여덟 자리의 전파(6.12.15절): 실제 Fixed = Override ∧ Fixed,
+// 실제 Evaluation = 생성 단계면 Spawn Only, 아니면 Evaluation Type이다. 그래서 s1 = Fixed ? Seed :
+// U, s2 = Fixed ? 0 : (Spawn Only ? CallID : TickCount), s3 = Fixed ? 0 : (Override ? Seed : G)다.
+// CallID는 Spawn Only 비고정일 때만 낮춰져 Range n = 0·Float n = 1이다.
+TEST(PlumeCook_RandomUnitVectorPropagation) {
+    struct Case {
+        bool update;
+        bool overrideSeed;
+        bool fixed;
+        int32 evaluation;
+    };
+
+    for (const Case test :
+         {Case{false, false, false, RandomEveryFrame}, Case{false, false, true, RandomSpawnOnly},
+          Case{false, true, true, RandomSpawnOnly}, Case{false, true, false, RandomEveryFrame},
+          Case{true, false, true, RandomEveryFrame}, Case{true, true, false, RandomEveryFrame}}) {
+        RandomBench random;
+        RandomStatics statics;
+        statics.mode = RandomDeterministic;
+        statics.overrideSeed = test.overrideSeed;
+        statics.fixed = test.fixed;
+        statics.evaluation = test.evaluation;
+        statics.seed = RandomOverrideSeed;
+        BenchChain& chain = test.update ? random.update : random.spawn;
+        const Guid unit = RandomUnitCall(random.emitter.doc, "Probe", statics);
+        RandomWrite(chain, unit, "Unit Vector 3D", "vec3", "Particles.V3");
+        RandomWrite(chain, unit, "Unit Vector 2D", "vec2", "Particles.V2");
+        random.Finish(true);
+        pct::SystemDoc system(random.bench.env);
+        BenchCompile compiled(random.bench, system, random.Emitters());
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        const PlumeScriptRole role =
+            test.update ? PlumeScriptRole::ParticleUpdate : PlumeScriptRole::ParticleSpawn;
+        const bool fixed = test.overrideSeed && test.fixed;
+        const bool spawnOnly = !test.update || test.evaluation == RandomSpawnOnly;
+        const int32 group = test.overrideSeed ? RandomOverrideSeed : RandomEmitterSeed;
+        bool golden = true;
+        bool differs = false;
+        float first = 0.0f;
+        RandomRunParticles(
+            compiled.data, RandomEngine{}, RandomGoldenBatches, test.update ? RandomFrames : 0,
+            [&](pct::DataRun& run, usize batch, usize frame) {
+                if (test.update != (frame > 0)) {
+                    return;
+                }
+
+                for (usize row = 0; row < RandomRows; ++row) {
+                    const int32 id = RandomUniqueId(batch, row);
+                    RandomSeeds z{RandomOverrideSeed, 0, 0, 1};
+                    RandomSeeds angle{RandomOverrideSeed, 0, 0, 2};
+                    if (!fixed) {
+                        const int32 tick = static_cast<int32>(frame);
+                        z = {id, spawnOnly ? RandomCallId(RandomEmitter, role, 0) : tick, group, 1};
+                        angle = {id, spawnOnly ? RandomCallId(RandomEmitter, role, 1) : tick, group,
+                                 2};
+                    }
+
+                    golden = golden && RandomUnit3Is(run, "Particles.V3", row, z) &&
+                             RandomUnit2Is(run, "Particles.V2", row, angle);
                     const float value = run.OutFloat("Particles.V3", 2, row);
                     if (batch == 0 && row == 0) {
                         first = value;
@@ -839,7 +995,7 @@ TEST(PlumeCook_RandomUnitVectorPropagation) {
                 }
             });
         CHECK(golden);
-        CHECK(differs == !(test.overrideSeed && test.fixed));
+        CHECK(differs == !fixed);
     }
 }
 
@@ -873,8 +1029,8 @@ TEST(PlumeCook_RandomEmitterSeedChanges) {
 }
 
 // 비결정(이미터 determinism 거짓): 갱신 단계 Spawn Only는 SeededRand(UniqueID, CallID,
-// Engine.Emitter.InstanceSeed)라 입자마다 프레임 사이 같은 값이고, Every Frame은 VM 난수라 프레임마다
-// 바뀐다. IsDeterministic은 거짓이다.
+// Engine.Emitter.InstanceSeed)라 입자마다 프레임 사이 같은 값이고, Every Frame은 VM 난수라
+// 프레임마다 바뀐다. IsDeterministic은 거짓이다.
 TEST(PlumeCook_RandomNonDeterministic) {
     const int32 callId = RandomCallId(RandomEmitter, PlumeScriptRole::ParticleUpdate, 0);
     bool golden = true;
@@ -885,9 +1041,9 @@ TEST(PlumeCook_RandomNonDeterministic) {
 
         for (usize row = 0; row < RandomRows; ++row) {
             const RandomSeeds seeds{RandomUniqueId(batch, row), callId, RandomInstanceSeed};
-            golden = golden && RandomFloatIs(run, "Particles.P", row,
-                                             RandomExpectedFloat(seeds, RandomFloatMin,
-                                                                 RandomFloatMax));
+            golden =
+                golden && RandomFloatIs(run, "Particles.P", row,
+                                        RandomExpectedFloat(seeds, RandomFloatMin, RandomFloatMax));
         }
     });
     CHECK(golden);
@@ -902,7 +1058,8 @@ TEST(PlumeCook_RandomNonDeterministic) {
 
         for (usize row = 0; row < RandomRows; ++row) {
             const float value = run.OutFloat("Particles.P", 0, row);
-            changed = changed || (frame > 1 && pct::FloatBits(value) != pct::FloatBits(previous[row]));
+            changed =
+                changed || (frame > 1 && pct::FloatBits(value) != pct::FloatBits(previous[row]));
             previous[row] = value;
         }
     });
@@ -912,20 +1069,20 @@ TEST(PlumeCook_RandomNonDeterministic) {
 // IsDeterministic: Randomness Mode 셋 × 이미터 determinism. Simulation Defaults는 이미터 표지,
 // Deterministic은 참, Non-Deterministic은 거짓이다(시스템 단계는 PlumeCook_RandomSystemStage).
 TEST(PlumeCook_RandomModeSelection) {
-    for (const int32 mode : {RandomSimulationDefaults, RandomDeterministic, RandomNonDeterministic}) {
+    for (const int32 mode :
+         {RandomSimulationDefaults, RandomDeterministic, RandomNonDeterministic}) {
         for (const bool determinism : {false, true}) {
             RandomStatics statics;
             statics.mode = mode;
-            const bool expected = mode == RandomDeterministic ||
-                                  (mode == RandomSimulationDefaults && determinism);
+            const bool expected =
+                mode == RandomDeterministic || (mode == RandomSimulationDefaults && determinism);
             bool ok = true;
-            RandomSpawnFloat(statics, determinism, RandomEngine{},
-                             [&](pct::DataRun& run, usize, usize) {
-                                 for (usize row = 0; row < RandomRows; ++row) {
-                                     ok = ok && run.OutInt("Particles.D", 0, row) ==
-                                                    (expected ? RandomTrue : 0);
-                                 }
-                             });
+            RandomSpawnFloat(
+                statics, determinism, RandomEngine{}, [&](pct::DataRun& run, usize, usize) {
+                    for (usize row = 0; row < RandomRows; ++row) {
+                        ok = ok && run.OutInt("Particles.D", 0, row) == (expected ? RandomTrue : 0);
+                    }
+                });
             CHECK(ok);
         }
     }
@@ -933,23 +1090,26 @@ TEST(PlumeCook_RandomModeSelection) {
 
 // 일반 수치: Calculate Random Range의 입력에 float·vec2·vec3·vec4·int를 이으면 결과가 그 타입이다
 // (같은 타입 속성에 쓴다 — 타입이 다르면 컴파일 오류). 연결이 없으면 UnresolvedNumeric이고, 구체
-// 타입 출력 핀이 피호출이 정한 타입과 다르면 CallInterfaceMismatch다.
+// 타입 출력 핀이 피호출이 정한 타입과 다르면 CallInterfaceMismatch다. int 결과는 결정적이면
+// [Min, Max](SeededRand의 Int 판 — UE rand(int)는 [0, X]), 비결정적이면 [Min, Max)(Rand의 VM
+// randomi는 [0, X))다.
 TEST(PlumeCook_RandomRangeGenericNumeric) {
     struct Case {
         StringView type;
         uint32 floats;
         bool integer;
+        bool determinism;
     };
 
-    for (const Case test : {Case{"float", 1, false}, Case{"vec2", 2, false}, Case{"vec3", 3, false},
-                            Case{"vec4", 4, false}, Case{"int", 0, true}}) {
+    for (const Case test :
+         {Case{"float", 1, false, true}, Case{"vec2", 2, false, true}, Case{"vec3", 3, false, true},
+          Case{"vec4", 4, false, true}, Case{"int", 0, true, true}, Case{"int", 0, true, false}}) {
         RandomBench random;
         pct::ScriptDoc& doc = random.emitter.doc;
-        const Guid call = RandomCallNode(doc, "Probe", PlumeEngineScriptCalculateRandomRangeId,
-                                         RandomStatics{},
-                                         {{"Range Min", "genericNumeric"},
-                                          {"Range Max", "genericNumeric"}},
-                                         {{"RandomValue", "genericNumeric"}});
+        const Guid call =
+            RandomCallNode(doc, "Probe", PlumeEngineScriptCalculateRandomRangeId, RandomStatics{},
+                           {{"Range Min", "genericNumeric"}, {"Range Max", "genericNumeric"}},
+                           {{"RandomValue", "genericNumeric"}});
         const Guid get = doc.MapGet({{"Local.Min", test.type}, {"Local.Max", test.type}});
         // 기본값 byte는 타입 layout 크기다(float 성분 수만큼, int는 하나).
         Array<uint8> minimum = pct::IntBytes({RandomGenericIntMin});
@@ -973,36 +1133,39 @@ TEST(PlumeCook_RandomRangeGenericNumeric) {
         doc.Connect(get, "Local.Min", call, "Range Min");
         doc.Connect(get, "Local.Max", call, "Range Max");
         RandomWrite(random.spawn, call, "RandomValue", test.type, "Particles.R");
-        random.Finish(true);
+        random.Finish(test.determinism);
         pct::SystemDoc system(random.bench.env);
         BenchCompile compiled(random.bench, system, random.Emitters());
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         bool inRange = true;
-        RandomRunParticles(compiled.data, RandomEngine{}, 1, 0, [&](pct::DataRun& run, usize, usize) {
-            for (usize row = 0; row < RandomRows; ++row) {
-                if (test.integer) {
-                    const int32 value = run.OutInt("Particles.R", 0, row);
-                    inRange = inRange && value >= RandomGenericIntMin && value <= RandomGenericIntMax;
-                    continue;
-                }
+        RandomRunParticles(
+            compiled.data, RandomEngine{}, 1, 0, [&](pct::DataRun& run, usize, usize) {
+                for (usize row = 0; row < RandomRows; ++row) {
+                    if (test.integer) {
+                        const int32 value = run.OutInt("Particles.R", 0, row);
+                        const bool belowMax = test.determinism ? value <= RandomGenericIntMax
+                                                               : value < RandomGenericIntMax;
+                        inRange = inRange && value >= RandomGenericIntMin && belowMax;
+                        continue;
+                    }
 
-                for (uint32 component = 0; component < test.floats; ++component) {
-                    const float value = run.OutFloat("Particles.R", component, row);
-                    inRange = inRange && value >= RandomGenericFloatMin && value < RandomGenericFloatMax;
+                    for (uint32 component = 0; component < test.floats; ++component) {
+                        const float value = run.OutFloat("Particles.R", component, row);
+                        inRange = inRange && value >= RandomGenericFloatMin &&
+                                  value < RandomGenericFloatMax;
+                    }
                 }
-            }
-        });
+            });
         CHECK(inRange);
     }
 
     {
         RandomBench random;
-        const Guid call = RandomCallNode(random.emitter.doc, "Probe",
-                                         PlumeEngineScriptCalculateRandomRangeId, RandomStatics{},
-                                         {{"Range Min", "genericNumeric"},
-                                          {"Range Max", "genericNumeric"}},
-                                         {{"RandomValue", "genericNumeric"}});
+        const Guid call = RandomCallNode(
+            random.emitter.doc, "Probe", PlumeEngineScriptCalculateRandomRangeId, RandomStatics{},
+            {{"Range Min", "genericNumeric"}, {"Range Max", "genericNumeric"}},
+            {{"RandomValue", "genericNumeric"}});
         RandomWrite(random.spawn, call, "RandomValue", "float", "Particles.R");
         random.Finish(true);
         pct::SystemDoc system(random.bench.env);
@@ -1013,10 +1176,9 @@ TEST(PlumeCook_RandomRangeGenericNumeric) {
 
     {
         RandomBench random;
-        const Guid call = RandomCallNode(random.emitter.doc, "Probe",
-                                         PlumeEngineScriptCalculateRandomRangeId, RandomStatics{},
-                                         {{"Range Min", "vec2"}, {"Range Max", "vec2"}},
-                                         {{"RandomValue", "vec3"}});
+        const Guid call = RandomCallNode(
+            random.emitter.doc, "Probe", PlumeEngineScriptCalculateRandomRangeId, RandomStatics{},
+            {{"Range Min", "vec2"}, {"Range Max", "vec2"}}, {{"RandomValue", "vec3"}});
         random.emitter.doc.SetValue(call, "Range Min", pct::FloatBytes({0.0f, 0.0f}));
         random.emitter.doc.SetValue(call, "Range Max", pct::FloatBytes({1.0f, 1.0f}));
         RandomWrite(random.spawn, call, "RandomValue", "vec3", "Particles.R");

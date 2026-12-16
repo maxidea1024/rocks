@@ -7,6 +7,7 @@
 #include <Plume/PlumeTypeLayout.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeSchema/PlumeGraphPin.generated.h>
+#include <PlumeSchema/PlumeGraphSchema.h>
 #include <PlumeSchema/PlumeOpNodeProperties.generated.h>
 #include <PlumeSchema/PlumeOpTable.h>
 #include <PlumeSchema/PlumePinListProperties.generated.h>
@@ -81,6 +82,90 @@ Result<void> AddFixedCasePins(const nodegraph::DynamicPinsInput& input,
     return AddCasePins(input, reader.Value(), "outputs", cases, out);
 }
 
+// Op 노드 pinTypes 원소 하나다(표 핀 이름과 그 자리에 둘 구체 수치 핀 타입).
+struct OpPinsTypeOverride {
+    StringView name;
+    nodegraph::PinTypeId type;
+};
+
+// pins에서 이름이 name인 핀이 genericNumeric인가다(없으면 거짓).
+bool OpPinsListHasGeneric(Span<const PlumeOpPin> pins, StringView name) noexcept {
+    for (const PlumeOpPin& pin : pins) {
+        if (pin.name == name) {
+            return pin.type == PlumeTypes::GenericNumeric && !pin.isStatic;
+        }
+    }
+
+    return false;
+}
+
+// 연산 표에서 이름이 name인 genericNumeric 핀(입력·출력)이 있는가다.
+bool OpPinsHasGeneric(const PlumeOp& op, StringView name) noexcept {
+    return OpPinsListHasGeneric(op.inputs, name) || OpPinsListHasGeneric(op.outputs, name);
+}
+
+// pinTypes를 읽어 검사한다(6.11.3절): 이름은 표의 genericNumeric 핀 하나씩, 타입은 static이 아닌
+// 구체 수치 타입(genericNumeric에 대입되는 타입)이다. 어기면 InvalidArgument다.
+Result<void> OpPinsReadTypes(nodegraph::NodePropertyReader& reader, const PlumeOp& op,
+                             Array<OpPinsTypeOverride>& out) noexcept {
+    auto pins = reader.OpenStructArray("pinTypes", GeneratedType<PlumeGraphPin>::Schema());
+    if (!pins) {
+        return Result<void>::Failure(SwitchReadError(pins.Error()));
+    }
+
+    for (usize index = 0; index < pins.Value().Count(); ++index) {
+        auto element = pins.Value().Element(index);
+        if (!element) {
+            return Result<void>::Failure(SwitchReadError(element.Error()));
+        }
+
+        auto name = element.Value().ReadText("name");
+        auto typeName = element.Value().ReadText("type");
+        auto isStatic = element.Value().ReadBool("isStatic", false);
+        if (!name || !typeName || !isStatic || isStatic.Value() ||
+            !OpPinsHasGeneric(op, name.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (const OpPinsTypeOverride& seen : out) {
+            if (seen.name == name.Value()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        auto type = ResolvePinType(typeName.Value(), false);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        const PlumePinTypeRef concrete = PlumePinTypeOf(type.Value());
+        if (concrete.type == PlumeTypes::GenericNumeric ||
+            !PlumeGraphSchema::Assignable(PlumePinTypeRef{PlumeTypes::GenericNumeric, false},
+                                          concrete)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (auto pushed = out.TryPushBack(OpPinsTypeOverride{name.Value(), type.Value()});
+            !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 표 핀의 그래프 핀 타입이다(pinTypes에 있으면 그 타입).
+nodegraph::PinTypeId OpPinsTableType(const PlumeOpPin& pin,
+                                     Span<const OpPinsTypeOverride> overrides) noexcept {
+    for (const OpPinsTypeOverride& item : overrides) {
+        if (item.name == pin.name) {
+            return item.type;
+        }
+    }
+
+    return PlumePinType(pin.type, pin.isStatic);
+}
+
 } // namespace
 
 Result<void> OpNodePins(const nodegraph::DynamicPinsInput& input,
@@ -107,9 +192,14 @@ Result<void> OpNodePins(const nodegraph::DynamicPinsInput& input,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    Array<OpPinsTypeOverride> overrides(scratch);
+    if (auto read = OpPinsReadTypes(reader.Value(), *op, overrides); !read) {
+        return read;
+    }
+
     for (const PlumeOpPin& pin : op->inputs) {
         if (auto added = AddPin(input, out, nodegraph::PinDirection::Input, pin.name,
-                                PlumePinType(pin.type, pin.isStatic), pin.name);
+                                OpPinsTableType(pin, overrides.View()), pin.name);
             !added) {
             return added;
         }
@@ -134,7 +224,7 @@ Result<void> OpNodePins(const nodegraph::DynamicPinsInput& input,
 
     for (const PlumeOpPin& pin : op->outputs) {
         if (auto output = AddPin(input, out, nodegraph::PinDirection::Output, pin.name,
-                                 PlumePinType(pin.type, pin.isStatic), pin.name);
+                                 OpPinsTableType(pin, overrides.View()), pin.name);
             !output) {
             return output;
         }

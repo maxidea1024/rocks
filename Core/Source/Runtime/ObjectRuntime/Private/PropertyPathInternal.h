@@ -69,6 +69,39 @@ struct PathRunner {
         box.field_ = &field;
     }
 
+    // 두 상자가 같은 값 형 레코드(값 연산 표·경로 진입 함수·enum·키 enum·struct)로 분리됐는지다
+    // (Docs/Design/ChangeNotification.ko.md CN-D32 — 같은 TypeId의 새 revision struct·enum은
+    // 레코드가 달라 배치가 다를 수 있다).
+    static bool SameValueBinding(const DetachedValue& left, const DetachedValue& right) noexcept {
+        const bool sameStruct =
+            left.target_.IsEmpty()
+                ? right.target_.IsEmpty()
+                : !right.target_.IsEmpty() && &left.target_.Schema() == &right.target_.Schema();
+        return left.ops_ == right.ops_ && left.enter_ == right.enter_ &&
+               left.enumeration_ == right.enumeration_ &&
+               left.keyEnumeration_ == right.keyEnumeration_ && sameStruct;
+    }
+
+    // box를 probe(같은 FieldId를 지금 형에서 분리한 상자 — SameValueBinding이 참)의 필드에 묶고
+    // 소유 타입 lease를 lease로 바꾼다(CN-D32 — 옛 revision lease를 놓는다). 값은 그대로다.
+    static void AdoptBinding(DetachedValue& box, const DetachedValue& probe,
+                             TypeLease lease) noexcept {
+        box.field_ = probe.field_;
+        box.effectiveFlags_ = probe.effectiveFlags_;
+        box.lease_ = Move(lease);
+    }
+
+    // 상자 값이 놓였던 필드의 대상 struct다(struct·struct 원소 필드가 아니면 빈 view).
+    static StructView BoxStruct(const DetachedValue& box) noexcept {
+        return box.target_;
+    }
+
+    // 상자 위 쓰기가 ReadOnly 자리를 받는지를 정한다(되돌리기용 — AcceptReadOnlyWrites는 켜기만
+    // 한다).
+    static void SetAcceptsReadOnly(DetachedValue& box, bool accepts) noexcept {
+        box.acceptsReadOnly_ = accepts;
+    }
+
     // 최상위 필드의 분리가 getter 대신 메모리를 복사하게 한다(CN-D25 — 최상위 값 전체를 setter로
     // 쓰는 상자는 기준 값을 곧 덮는다).
     static void SkipGetter(PathCursor& cursor) noexcept {
