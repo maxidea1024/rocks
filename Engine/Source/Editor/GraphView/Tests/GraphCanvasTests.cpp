@@ -61,16 +61,19 @@ public:
 
 } // namespace
 
-// 첫 배치에서 주 그래프 전체 보기: 표본 주 그래프 노드(x 100–210, y −20)와 주석 상자(0, 0 — 400 ×
-// 200)의 합은 여백을 더해 450 × 270이라 1:1에 들어가고 가운데(200, 90)가 패널 가운데다. 격자선이
-// 있다.
+// 첫 배치에서 주 그래프 전체 보기: 표본 주 그래프 노드(위치 x 100–210, y −20 — 측정 상자)와 주석
+// 상자(0, 0 — 400 × 200)의 합은 여백을 더해도 패널보다 작아 1:1에 들어가고, 합의 가운데가 패널
+// 가운데다. 격자선이 있다.
 TEST(GraphView_CanvasFitsOnFirstArrange) {
     CanvasBench bench;
     REQUIRE(bench.Make());
     GraphCanvas& canvas = *bench.canvas;
     CHECK(canvas.Graph() == SampleMain);
     CHECK(canvas.View().zoomLevel == GraphDefaultZoomLevel);
-    CHECK(Near(canvas.View().Center(CanvasViewport), {200, 90}));
+    const Optional<Vec2> center =
+        bench.NodeBoxCenter(SampleMain, Box2<float>({0.0f, 0.0f}, {400.0f, 200.0f}));
+    REQUIRE(center.HasValue());
+    CHECK(Near(canvas.View().Center(CanvasViewport), *center));
     CHECK(!canvas.GridLines().IsEmpty());
     CHECK(bench.viewChanges == 1);
 }

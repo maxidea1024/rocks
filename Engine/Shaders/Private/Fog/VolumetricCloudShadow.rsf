@@ -1,0 +1,200 @@
+// 볼륨 구름 그림자 맵 추적 PS다(머티리얼 셰이더 타입 VolumetricCloudShadowPixel — Docs/Design/Renderer 44.5d절 VC4, UE
+// VolumetricCloud.usf MainPS SHADER_SHADOW_PS :2064–2216). FullscreenTriangleVertex와 짝이고 대기 광원 하나의 추적 해상도 맵에
+// RGBA16Float (앞 깊이 km + bias, 세기 × 평균 회색 소멸 1/m, 세기 × 회색 최대 광학 깊이, 0)을 쓴다. 픽셀마다:
+//   1. uv = (SV 위치 × 추적 배율 + 오프셋) ÷ 해상도의 광원 near 평면(clip z 1) 점에서 광원이 나아가는 방향으로 층 구간을 정한다.
+//   2. 구간을 표본 수 N(float)으로 나눠 t = 0.5, 1.5, … < N마다 머티리얼을 평가한다(층 안 판정 없음 — UE와 같다).
+// CPU 참조는 Renderer/VolumetricCloudShadow.h EvaluateVolumetricCloudShadowTexel이다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+
+#define MATERIAL_SUPPLY_VIEW 1
+#define MATERIAL_SUPPLY_VERTEX 1
+#define MATERIAL_SUPPLY_VOLUME 1
+
+// 루프 안에서 머티리얼을 여러 번 평가하므로 하드웨어 미분 샘플을 mip 0으로 읽고 미분은 0이다(구름 추적 PS와 같다 — UE
+// USE_FORCE_TEXTURE_MIP).
+#define MATERIAL_FORCE_TEXTURE_MIP 1
+#define ddx(value) ((value) * 0.0)
+#define ddy(value) ((value) * 0.0)
+#define ddx_fine(value) ((value) * 0.0)
+#define ddy_fine(value) ((value) * 0.0)
+#define ddx_coarse(value) ((value) * 0.0)
+#define ddy_coarse(value) ((value) * 0.0)
+#define fwidth(value) ((value) * 0.0)
+
+#include "/Engine/Private/Material/MaterialContext.rsh"
+#include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudShadowConstants.rsh"
+
+// 머티리얼 volume 공급 값이다(UE UpdateMaterialCloudParam — VolumetricCloudMaterialPixelCommon.ush:45–76). 고도·그림자 표본 거리는
+// cm다.
+static float VolumetricCloudShadowPassAltitude;
+static float VolumetricCloudShadowPassAltitudeInLayer;
+static float VolumetricCloudShadowPassNormAltitude;
+static float VolumetricCloudShadowPassSampleDistance;
+static float4 VolumetricCloudShadowPassConservativeDensity;
+static float3 VolumetricCloudShadowPassWorldPosition;
+
+#define MaterialPassCloudSampleAltitude(c) VolumetricCloudShadowPassAltitude
+#define MaterialPassCloudSampleAltitudeInLayer(c) VolumetricCloudShadowPassAltitudeInLayer
+#define MaterialPassCloudSampleNormAltitudeInLayer(c) VolumetricCloudShadowPassNormAltitude
+#define MaterialPassCloudSampleShadowSampleDistance(c) VolumetricCloudShadowPassSampleDistance
+#define MaterialPassVolumeSampleConservativeDensity(c) VolumetricCloudShadowPassConservativeDensity
+#define MaterialPassCloudEmptySpaceSkippingSphereCenterWorldPosition(c) VolumetricCloudShadowPassWorldPosition
+#define MaterialPassCloudEmptySpaceSkippingSphereRadius(c) (0.0)
+
+#include "/Engine/Private/Material/MaterialCommon.rsh"
+
+#if defined(MATERIAL_VOLUMETRIC_ADVANCED_CONSERVATIVE_DENSITY) && MATERIAL_VOLUMETRIC_ADVANCED_CONSERVATIVE_DENSITY
+#define VOLUMETRIC_CLOUD_SHADOW_CONSERVATIVE_DENSITY 1
+#else
+#define VOLUMETRIC_CLOUD_SHADOW_CONSERVATIVE_DENSITY 0
+#endif
+
+// 단위 변환(구름 추적과 같다), 해 없음 값, 머티리얼 소멸 상한(UE SampleExtinctionCoefficients — [0, 65000])과 reversed-Z 직교 near
+// 평면 장치 깊이(UE NearZDepth 1)다.
+static const float VolumetricCloudShadowKilometersToCentimeters = 100000.0;
+static const float VolumetricCloudShadowCentimetersToKilometers = 0.00001;
+static const float VolumetricCloudShadowCentimetersToMeters = 0.01;
+static const float VolumetricCloudShadowNoSolution = -1.0;
+static const float VolumetricCloudShadowMaxExtinction = 65000.0;
+static const float VolumetricCloudShadowNearDepth = 1.0;
+static const float3 VolumetricCloudShadowGrey = float3(1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0);
+
+static MaterialInputs VolumetricCloudShadowInputs;
+
+// 표본 위치(translated world cm)의 공급 값과 머티리얼 위치 칸을 갱신하고 보수 밀도를 돌려준다(UE UpdateMaterialCloudParam — 그림자
+// 표본 거리는 TMin 기준 SampleT).
+float VolumetricCloudShadowUpdate(float3 translated, float sampleDistance) {
+    const float radiusKm = length(translated * VolumetricCloudShadowCentimetersToKilometers - cloudShadowLayerCenterKm.xyz);
+    VolumetricCloudShadowPassAltitude = (radiusKm - cloudShadowLayerCenterKm.w) * VolumetricCloudShadowKilometersToCentimeters;
+    VolumetricCloudShadowPassAltitudeInLayer = (radiusKm - cloudShadowLayerRadiiKm.x) * VolumetricCloudShadowKilometersToCentimeters;
+    VolumetricCloudShadowPassNormAltitude =
+        saturate((radiusKm - cloudShadowLayerRadiiKm.x) / (cloudShadowLayerRadiiKm.y - cloudShadowLayerRadiiKm.x));
+    VolumetricCloudShadowPassSampleDistance = sampleDistance;
+    VolumetricCloudShadowPassWorldPosition = (cameraPositionHigh + cameraPositionLow) + translated;
+    VolumetricCloudShadowInputs.translatedWorldPosition = translated;
+    VolumetricCloudShadowInputs.translatedWorldPositionNoShaderOffsets = translated;
+    VolumetricCloudShadowInputs.worldPosition = MaterialPassDoubleFromParts(cameraPositionHigh, cameraPositionLow + translated);
+    VolumetricCloudShadowInputs.worldPositionNoShaderOffsets = VolumetricCloudShadowInputs.worldPosition;
+    // 구름은 인스턴스가 없다 — local 위치는 world 위치다(UE와 같다).
+    VolumetricCloudShadowInputs.localPosition = VolumetricCloudShadowPassWorldPosition;
+    VolumetricCloudShadowInputs.localPositionNoShaderOffsets = VolumetricCloudShadowPassWorldPosition;
+    VolumetricCloudShadowInputs.primitivePosition = VolumetricCloudShadowPassWorldPosition;
+    VolumetricCloudShadowInputs.primitivePositionNoShaderOffsets = VolumetricCloudShadowPassWorldPosition;
+    // 카메라 벡터는 view 카메라 쪽이다(UE MainPS는 SV 위치로 머티리얼 매개변수를 만든 뒤 위치만 바꾼다).
+    VolumetricCloudShadowInputs.cameraVector = normalize(-translated);
+    VolumetricCloudShadowInputs.reflectionVector = -VolumetricCloudShadowInputs.cameraVector;
+    VolumetricCloudShadowPassConservativeDensity = float4(1.0, 1.0, 1.0, 1.0);
+#if VOLUMETRIC_CLOUD_SHADOW_CONSERVATIVE_DENSITY
+    VolumetricCloudShadowPassConservativeDensity = EvaluateMaterialCustomOutput_VolumetricAdvancedMaterialOutput6(VolumetricCloudShadowInputs);
+#endif
+    return VolumetricCloudShadowPassConservativeDensity.x;
+}
+
+// 원점 기준이 아닌 광선의 구 교차 해(가까운, 먼 — UE RayIntersectSphereSolution)다. 판별식이 음이면 거짓이다.
+bool VolumetricCloudShadowSphere(float3 originKm, float3 rayDirection, float radiusKm, out float2 solutions) {
+    const float3 local = originKm - cloudShadowLayerCenterKm.xyz;
+    const float b = 2.0 * dot(rayDirection, local);
+    const float c = dot(local, local) - radiusKm * radiusKm;
+    const float discriminant = b * b - 4.0 * c;
+    solutions = float2(VolumetricCloudShadowNoSolution, VolumetricCloudShadowNoSolution);
+    bool hit = false;
+    if (discriminant >= 0.0) {
+        const float root = sqrt(discriminant);
+        solutions = float2(-b - root, -b + root) * 0.5;
+        hit = true;
+    }
+
+    return hit;
+}
+
+void VolumetricCloudShadowPixel(float4 svPosition : SV_Position, out float4 outShadow : SV_Target0) {
+    const float farDepthKm = cloudShadowTrace.x;
+    const float strength = cloudShadowTrace.y;
+    const float depthBias = cloudShadowTrace.z;
+    const float sampleCount = cloudShadowTrace.w;
+    const float3 rayDirection = cloudShadowDirection.xyz;
+
+    // near 평면 점(translated cm)이다(UE :2108–2111).
+    const float2 uv = (svPosition.xy * cloudShadowTracing.x + cloudShadowTracing.yz) * cloudShadowTracing.w;
+    const float4 nearPoint = mul(float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, VolumetricCloudShadowNearDepth, 1.0),
+                                 cloudShadowClipToTranslated);
+    const float3 nearCm = nearPoint.xyz / nearPoint.w;
+
+    VolumetricCloudShadowInputs = (MaterialInputs)0;
+    MATERIAL_PASS_FILL_VIEW_FIELDS(VolumetricCloudShadowInputs);
+    [unroll] for (uint channel = 0; channel < MATERIAL_MAX_TEXCOORDS; ++channel) {
+        MaterialPassTexCoords[channel] = float2(0.0, 0.0);
+    }
+
+    VolumetricCloudShadowInputs.svPosition = svPosition;
+    VolumetricCloudShadowInputs.twoSidedSign = 1.0;
+    VolumetricCloudShadowInputs.vertexColor = float4(1.0, 1.0, 1.0, 1.0);
+    VolumetricCloudShadowInputs.vertexNormal = float3(0.0, 0.0, 1.0);
+    VolumetricCloudShadowInputs.vertexTangent = float3(1.0, 0.0, 0.0);
+    VolumetricCloudShadowInputs.tangentToWorld = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    VolumetricCloudShadowInputs.unMirrored = 1.0;
+    VolumetricCloudShadowInputs.pixelNormal = float3(0.0, 0.0, 1.0);
+    VolumetricCloudShadowInputs.screenPosition = mul(float4(nearCm, 1.0), translatedWorldToClip);
+
+    // 층 구간이다(UE :2115–2162): 꼭대기를 못 만나면 (far, 0, 0), 바닥 두 해가 모두 앞이 아니면(층 아래 안쪽 시작) (0, 0, 0)이다.
+    const float3 originKm = nearCm * VolumetricCloudShadowCentimetersToKilometers;
+    float4 result = float4(farDepthKm, 0.0, 0.0, 0.0);
+    float2 top;
+    if (VolumetricCloudShadowSphere(originKm, rayDirection, cloudShadowLayerRadiiKm.y, top)) {
+        float tMin = top.x;
+        float tMax = top.y;
+        bool trace = true;
+        float2 bottom;
+        if (VolumetricCloudShadowSphere(originKm, rayDirection, cloudShadowLayerRadiiKm.x, bottom)) {
+            const bool bottomAhead = bottom.x > 0.0 && bottom.y > 0.0;
+            const float tempTop = bottomAhead ? max(0.0, min(top.x, top.y))
+                                              : ((top.x > 0.0 && top.y > 0.0) ? min(top.x, top.y) : max(top.x, top.y));
+            const float tempBottom = bottomAhead ? min(bottom.x, bottom.y) : max(bottom.x, bottom.y);
+            tMin = min(tempBottom, tempTop);
+            tMax = max(tempBottom, tempTop);
+            trace = bottomAhead;
+        }
+
+        if (trace) {
+            tMin = max(0.0, tMin) * VolumetricCloudShadowKilometersToCentimeters;
+            tMax = max(0.0, tMax) * VolumetricCloudShadowKilometersToCentimeters;
+            const float3 onLayer = nearCm + rayDirection * tMin;
+            const float defaultFar = farDepthKm * VolumetricCloudShadowKilometersToCentimeters;
+            const float lengthCm = tMax - tMin;
+            const float stepMeters = lengthCm * VolumetricCloudShadowCentimetersToMeters / sampleCount;
+            // t = 0.5 + i < N인 표본 수다(UE for (ShadowT = 0.5; ShadowT < N; ++ShadowT)).
+            const uint samples = uint(max(0.0, ceil(sampleCount - 0.5)));
+            float nearDepth = defaultFar;
+            float3 extinctionSum = float3(0.0, 0.0, 0.0);
+            float3 opticalDepth = float3(0.0, 0.0, 0.0);
+            float mediumCount = 0.0;
+            for (uint index = 0u; index < samples; ++index) {
+                const float sampleT = lengthCm * ((float(index) + 0.5) / sampleCount);
+                const float density = VolumetricCloudShadowUpdate(onLayer + rayDirection * sampleT, sampleT);
+                if (density > 0.0) {
+                    const SurfaceAttributes surface = EvaluateMaterialSurface(VolumetricCloudShadowInputs);
+                    const float3 extinction = clamp(surface.subsurfaceColor, 0.0, VolumetricCloudShadowMaxExtinction);
+                    const bool medium = any(extinction > 0.0);
+                    nearDepth = medium ? min(nearDepth, sampleT) : nearDepth;
+                    extinctionSum += extinction;
+                    opticalDepth += extinction * stepMeters;
+                    mediumCount += medium ? 1.0 : 0.0;
+                }
+            }
+
+            // 회색 소멸·광학 깊이에 세기를 곱한다(UE :2211–2215).
+            const float meanExtinction = strength * dot(extinctionSum / max(1.0, mediumCount), VolumetricCloudShadowGrey);
+            const float maxOpticalDepth = strength * dot(opticalDepth, VolumetricCloudShadowGrey);
+            const float frontDepthKm = nearDepth == defaultFar ? tMax * VolumetricCloudShadowCentimetersToKilometers
+                                                               : (tMin + nearDepth) * VolumetricCloudShadowCentimetersToKilometers;
+            result = float4(max(0.0, frontDepthKm + depthBias), meanExtinction, maxOpticalDepth, 0.0);
+        } else {
+            result = float4(0.0, 0.0, 0.0, 0.0);
+        }
+    }
+
+    outShadow = result;
+}

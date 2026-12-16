@@ -1,4 +1,5 @@
 #include "../Common/MacInputMapping.h"
+#include <PlatformWindow/MouseLockArea.h>
 #include "MacMainThread.h"
 
 #include "../Common/OsFileDragSession.h"
@@ -431,6 +432,25 @@ public:
     Result<void> SetMouseLocked(bool locked) noexcept override {
         LockGuard guard(mutex_);
         mouseLocked_ = locked;
+        return Result<void>::Success();
+    }
+
+    // 가둘 사각형은 다음 이동부터 쓴다(되돌림 방식이라 바로 걸 OS 상태가 없다).
+    Result<void> SetMouseLockArea(const IntRect& clientArea) noexcept override {
+        if (!clientArea.IsValid()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        LockGuard guard(mutex_);
+        mouseLockArea_ = clientArea;
+        if (!clientArea.IsEmpty() &&
+            MouseLockClip(static_cast<int32>(width_), static_cast<int32>(height_), clientArea)
+                .IsEmpty()) {
+            Log::Warning(LogPlatformWindow,
+                         "The mouse lock area does not overlap the client area; the cursor is "
+                         "not confined");
+        }
+
         return Result<void>::Success();
     }
 
@@ -918,11 +938,18 @@ public:
                 const mac::PixelPoint point = PixelsOf(event);
                 float x = point.x;
                 float y = point.y;
-                if (mouseLocked_ && focused_ && width_ != 0 && height_ != 0) {
-                    const float maxX = static_cast<float>(width_ - 1);
-                    const float maxY = static_cast<float>(height_ - 1);
-                    const float cx = x < 0.0f ? 0.0f : (x > maxX ? maxX : x);
-                    const float cy = y < 0.0f ? 0.0f : (y > maxY ? maxY : y);
+                const IntRect clip =
+                    mouseLocked_ && focused_
+                        ? MouseLockClip(static_cast<int32>(width_), static_cast<int32>(height_),
+                                        mouseLockArea_)
+                        : IntRect{};
+                if (!clip.IsEmpty()) {
+                    const float minX = static_cast<float>(clip.min.x);
+                    const float minY = static_cast<float>(clip.min.y);
+                    const float maxX = static_cast<float>(clip.max.x - 1);
+                    const float maxY = static_cast<float>(clip.max.y - 1);
+                    const float cx = x < minX ? minX : (x > maxX ? maxX : x);
+                    const float cy = y < minY ? minY : (y > maxY ? maxY : y);
                     if (cx != x || cy != y) {
                         clampWarp = true;
                         clampX = cx;
@@ -1865,6 +1892,8 @@ private:
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     bool cursorHidden_ = false;
     bool mouseLocked_ = false;
+    // SetMouseLockArea 값이다(빈 사각형은 client 전체 — mutex_로 지킨다).
+    IntRect mouseLockArea_{};
     PointerLock pointerLock_;
     // 만들 때 정하고 그 뒤 바뀌지 않는다.
     bool dpiAware_ = false;

@@ -305,6 +305,12 @@ public:
         return hoveredWire_;
     }
 
+    // hover 노드다(capture 없는 이동이 노드나 그 핀에 닿음 — hover 테두리, Docs/Design/NodeGraph
+    // 11.4.10절). 왼쪽 몸짓 중에는 바뀌지 않는다.
+    const Optional<Guid>& HoveredNode() const noexcept {
+        return hoveredNode_;
+    }
+
     // 선택 집합이다(선택한 순서 — 화면의 지금 그래프 노드만).
     const OrderedSet<Guid>& Selection() const noexcept {
         return selection_;
@@ -884,6 +890,8 @@ private:
     // hover 핀·연결선을 바꾸고 연결선 층 강조 대상을 정한다(핀은 연결이 있을 때만 — GD-V15).
     void SetHover(const Optional<GraphPinRef>& pin,
                   const Optional<nodegraph::GraphEdge>& wire) noexcept;
+    // hover 노드를 바꾸고 이전·새 노드 Element의 hover 테두리를 맞춘다(없는 노드면 지운다).
+    void SetHoverNode(const Optional<Guid>& node) noexcept;
     PinSlot FindPinSlot(const GraphPinRef& pin) const noexcept;
     // 연결선 모양(색·두께)을 끝 노드 내용으로 다시 정한다(O(E)).
     void UpdateWireLooks() noexcept;
@@ -918,6 +926,7 @@ private:
     uint64 nodeRebuildCount_ = 0;
     Optional<GraphPinRef> hoveredPin_;
     Optional<nodegraph::GraphEdge> hoveredWire_;
+    Optional<Guid> hoveredNode_;
     // 노드를 채운 문서의 도메인이다(연결선 색·약화 비율 조회).
     Name nodesDomain_;
     SharedPtr<GraphViewModel> model_;

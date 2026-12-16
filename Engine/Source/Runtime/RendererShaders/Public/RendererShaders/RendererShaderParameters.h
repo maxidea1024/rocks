@@ -336,6 +336,40 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderFloat4x4 cloudClipToTranslatedWorld;
 };
 
+// 볼륨 구름 그림자 맵 상수 slot `VolumetricCloudShadow`다(Renderer 44.5d절 VC4 — view·광원마다
+// 블록 하나, 수명 PerFrame, UE FVolumetricCloudCommonShaderParameters의 CloudShadowmap* 몫).
+// Renderer/VolumetricCloudShadow.h VolumetricCloudShadowMapOf가 값을 정한다. 셰이더
+// /Engine/Private/Fog/VolumetricCloudShadow.rsf.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudShadow")
+struct alignas(16) VolumetricCloudShadowConstants {
+    // 광원 clip(UE ReversedZOrtho — near z 1) → translated world다(추적 광원의 near 평면 점).
+    shader::ShaderFloat4x4 cloudShadowClipToTranslated;
+    // (far 깊이 km, 세기, 앞 깊이 bias km, 추적 표본 수 — float)다.
+    shader::ShaderFloat4 cloudShadowTrace;
+    // (추적 배율, 오프셋 x, 오프셋 y, 1 ÷ 맵 해상도)다(UE CloudShadowmapTracingPixelScaleOffset).
+    shader::ShaderFloat4 cloudShadowTracing;
+    // (광원이 나아가는 단위 방향 xyz, 맵 해상도)다.
+    shader::ShaderFloat4 cloudShadowDirection;
+    // 층 기하다(구름 상수와 같은 값 — 맵은 view 그래프 앞에서 만들어 구름 블록보다 먼저 쓴다): (층
+    // 중심 — 카메라 기준 km xyz, 행성 반지름 km), (바닥 반지름 km, 꼭대기 반지름 km, 0, 0).
+    shader::ShaderFloat4 cloudShadowLayerCenterKm;
+    shader::ShaderFloat4 cloudShadowLayerRadiiKm;
+};
+
+// 볼륨 구름 그림자 맵을 읽는 쪽 상수 slot `CloudShadowSampling`이다(Renderer 44.5d절 VC4b —
+// view마다 블록 하나, 수명 PerFrame, UE FLightCloudTransmittanceParameters의 상수 몫). 대기 광원
+// 0·1마다 translated world → 광원 clip(행 벡터 p·M)과 (far km, 표면 강도, 대기 강도, 있음 1·0)이다.
+// 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다. Renderer/VolumetricCloudShadow.h
+// ComputeCloudShadowSamplingConstants가 채우고
+// /Engine/Private/Fog/VolumetricCloudShadowSample.rsh가 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "CloudShadowSampling")
+struct alignas(16) CloudShadowSamplingConstants {
+    shader::ShaderFloat4x4 cloudShadowTranslatedToClip0;
+    shader::ShaderFloat4x4 cloudShadowTranslatedToClip1;
+    shader::ShaderFloat4 cloudShadowSampling0;
+    shader::ShaderFloat4 cloudShadowSampling1;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -577,6 +611,16 @@ struct alignas(16) SystemTextureResources {
     GraphTextureParameter<shader::ShaderTexture2D<float>> blueNoise;
 };
 
+// 구름 그림자 맵 묶음이다(Renderer 44.5d절 VC4b — 대기 광원 0·1의 최종 맵, RGBA16Float (앞 깊이 km,
+// 평균 소멸 1/m, 최대 광학 깊이)). 맵이 없는 광원은 1×1 검정(광학 깊이 0)이고 짝 샘플러는
+// bilinear·clamp(UE GetCloudVolumetricShadow)다. 파라미터 구조체가 멤버 이름 cloudShadowMaps로
+// 포함하면 HLSL 이름은 cloudShadowMaps_map0·cloudShadowMaps_map1(짝 …Sampler)이다.
+ROCKS_SHADER_PARAMETERS()
+struct alignas(16) CloudShadowMapResources {
+    GraphTextureParameter<shader::ShaderTexture2D<>> map0;
+    GraphTextureParameter<shader::ShaderTexture2D<>> map1;
+};
+
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
 ROCKS_SHADER_PARAMETERS(Name = "MeshPass")
 struct alignas(16) MeshPassParameters {
@@ -619,6 +663,9 @@ struct alignas(16) MeshPassParameters {
     // pass만 묶는다, 없으면 1×1). 설정을 켜고 컴파일한 머티리얼만 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> forwardSsrHzb;
     GraphTextureParameter<shader::ShaderTexture2D<>> forwardSsrColor;
+    // 구름 그림자 맵(Renderer 44.5d절 VC4b — 공유 slot CloudShadowSampling과 짝, 지금은 볼륨 구름
+    // 추적 pass만 묶는다)이다.
+    CloudShadowMapResources cloudShadowMaps;
 };
 
 // Forward+ screen-space 반사 상수 slot `ForwardScreenSpaceReflections`다(Renderer 34.2절 RS10d — UE
@@ -941,6 +988,18 @@ struct alignas(16) VolumetricCloudReconstructParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> historyColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> historyDepth;
     GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
+};
+
+// 볼륨 구름 그림자 맵 CS 둘의 자원이다(Renderer 44.5d절 VC4 — 엔진 타입
+// VolumetricCloudShadowFilterCompute(2×2 축소)·VolumetricCloudShadowTemporalCompute(1/2 추적
+// 복제)). 원본은 정수 Load로 읽고 대상은 RGBA16Float(앞 깊이 km, 평균 소멸 1/m, 최대 광학 깊이,
+// 0)다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudShadowFilter")
+struct alignas(16) VolumetricCloudShadowFilterParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudShadowSource;
+    GraphTextureUavParameter<
+        shader::ShaderRWTexture2D<shader::ShaderFloat4, shader::ShaderImageRgba16f>>
+        cloudShadowTarget;
 };
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·

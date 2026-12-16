@@ -210,6 +210,7 @@ struct CcdCaseFrame {
 // 시험 안 모델이 지난 갈래다.
 struct CcdCaseBranches {
     bool hit = false;
+    uint32 hitCount = 0;
     bool partial = false;
     bool full = false;
 };
@@ -288,6 +289,7 @@ void CcdCaseReference(const CcdCaseShapes& rig, Vec3* p, const Vec3* x, const fl
             }
 
             branches.hit = true;
+            ++branches.hitCount;
             Vec3d normal;
             (void)cloth_solver::ClothCollisionPhi(shape, contact, normal);
             const Vec3 n = frame.r.RotateVector(CcdCaseNarrow(normal));
@@ -571,6 +573,37 @@ TEST(ClothCollisionCcd_Direct) {
     CHECK(!CcdCaseSameVec(actual[0], spherePredicted[0]));
     CHECK(!CcdCaseSameVec(actual[1], spherePredicted[1]));
     CHECK(CcdCaseSameVec(actual[2], spherePredicted[2]));
+}
+
+// 겹친 두 형상(11.6.9절): 형상 차례(구 → 상자)로 하나씩 고친 끝점을 다음 형상의 끝으로 쓴다. 입자
+// 0은 구에 막힌 뒤 그 끝이 상자 안이라 상자 윗면으로 다시 올라가고, 입자 1은 상자만 지난다.
+TEST(ClothCollisionCcd_TwoShapes) {
+    CcdCaseShapes rig;
+    REQUIRE(CcdCaseSphere(rig.collision, Vec3d(0.0, 0.0, 0.0), 1.0f));
+    REQUIRE(CcdCaseBox(rig.collision, Vec3d(2.0, 2.0, 1.8)));
+    REQUIRE(rig.Build());
+    REQUIRE(rig.shapes.Size() == 2);
+    const CcdCaseFrame still{Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f)};
+    constexpr usize count = 2;
+    const float invM[] = {1.0f, 1.0f};
+    const Vec3 previous[] = {Vec3(0.2f, 0.0f, 5.0f), Vec3(1.8f, 0.0f, 5.0f)};
+    const Vec3 predicted[] = {Vec3(0.6f, 0.0f, -5.0f), Vec3(1.9f, 0.0f, -5.0f)};
+    Vec3 actual[count];
+    REQUIRE(CcdCaseRule(rig, predicted, previous, invM, count, still, CcdCaseDelta, 0.5f, 0.3f,
+                        true, actual));
+    Vec3 expected[count] = {predicted[0], predicted[1]};
+    CcdCaseBranches branches;
+    CcdCaseReference(rig, expected, previous, invM, count, still, CcdCaseDelta, 0.5f, 0.3f,
+                     branches);
+    for (usize i = 0; i < count; ++i) {
+        CHECK(CcdCaseSameVec(actual[i], expected[i]));
+    }
+
+    // 입자 0은 두 형상, 입자 1은 상자 하나다. 둘 다 상자 두께 윗면(2.3) 위다.
+    CHECK(branches.hitCount == 3);
+    CHECK(actual[0].z > 2.3f && actual[1].z > 2.3f);
 }
 
 } // namespace cloth_collision_ccd_tests_file

@@ -22,6 +22,8 @@ constexpr double SceneClTiltedPitch = 60.0;
 constexpr double SceneClTiltedYaw = 30.0;
 constexpr double SceneClDegreesToRadians = 3.14159265358979323846 / 180.0;
 constexpr double SceneClLightLevel = 3.0;
+// 장면 CS 적용 run의 cloudShadowStrength다(44.5d절 VC4b — 맵 값이 절반이라 자기 그림자도 약해진다).
+constexpr float SceneClAppliedShadowStrength = 0.5f;
 // 구름 층(km)이다.
 constexpr float SceneClBottomKm = 1.0f;
 constexpr float SceneClHeightKm = 1.0f;
@@ -184,10 +186,18 @@ double SceneClBoxDistanceCm(const rocks::Vec3d& direction) noexcept {
     return tNear <= tFar ? tNear : -1.0;
 }
 
+// 추적 대조의 광원 투과율 방식과 ShadowMap 콜백·문맥이다(44.5d절 VC4b — 기본은 ray march).
+struct SceneClTransmittance {
+    rocks::render::VolumetricCloudLightTransmittance mode =
+        rocks::render::VolumetricCloudLightTransmittance::RayMarch;
+    rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth = nullptr;
+    const void* context = nullptr;
+};
+
 // 추적 텍셀의 CPU 참조다(추적 픽셀 중심 × 2의 장면 픽셀 위치, 광선은 주어진 것).
 rocks::render::VolumetricCloudLayerReferenceResult
 SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d& direction,
-                     double jitter) noexcept {
+                     double jitter, const SceneClTransmittance& transmittance) noexcept {
     rocks::render::RenderVolumetricCloudDesc cloud = VolumetricCloudSceneCloud();
     rocks::render::VolumetricCloudSettings settings;
     rocks::render::VolumetricCloudLayerReferenceInput input;
@@ -211,6 +221,9 @@ SceneClExpectedAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d
     input.lights[0].illuminance =
         rocks::Vec3d(SceneClLightLevel, SceneClLightLevel, SceneClLightLevel);
     input.skyLightBottomVisibility = 1.0 - static_cast<double>(cloud.skyLightCloudBottomOcclusion);
+    input.lightTransmittance = transmittance.mode;
+    input.shadowOpticalDepth = transmittance.opticalDepth;
+    input.shadowContext = transmittance.context;
     return rocks::render::EvaluateVolumetricCloudLayerReference(input);
 }
 
@@ -289,15 +302,15 @@ enum class SceneClOutcome : rocks::uint8 {
 SceneClOutcome
 SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d& direction,
                     double jitter, const rocks::Vec4d& actual, const rocks::Vec2d& actualDepth,
-                    double depthRelative,
+                    double depthRelative, const SceneClTransmittance& transmittance,
                     rocks::render::VolumetricCloudLayerReferenceResult& expected) noexcept {
     const double offsets[] = {0.0, -SceneClBoundaryJitter, SceneClBoundaryJitter};
-    expected = SceneClExpectedAlong(run, direction, jitter);
+    expected = SceneClExpectedAlong(run, direction, jitter, transmittance);
     bool boundary = false;
     for (const double offset : offsets) {
         // 0 아래·1 위로 옮기면 경계 표본이 층 밖으로 나간다(GPU float 판정과 같은 경우).
         const rocks::render::VolumetricCloudLayerReferenceResult candidate =
-            SceneClExpectedAlong(run, direction, jitter + offset);
+            SceneClExpectedAlong(run, direction, jitter + offset, transmittance);
         if (SceneClNearColor(actual, candidate.color, SceneClRelativeTolerance,
                              SceneClAbsoluteTolerance) &&
             SceneClNear(actualDepth.x, candidate.depthKm.x, depthRelative,
@@ -317,8 +330,27 @@ SceneClCompareAlong(const VolumetricCloudSceneReadback& run, const rocks::Vec3d&
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept {
     rocks::render::RenderLightDesc light;
     light.kind = rocks::render::RenderLightKind::Directional;
-    const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted;
+    const bool tilted = mode == VolumetricCloudSceneMode::CloudTilted ||
+                        mode == VolumetricCloudSceneMode::CloudShadow ||
+                        mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
+                        mode == VolumetricCloudSceneMode::CloudShadowApplied ||
+                        mode == VolumetricCloudSceneMode::CloudShadowNone;
     light.direction = tilted ? SceneClTiltedToLight : SceneClToLight;
+    // 장면 CS run만 castCloudShadows를 켠다(44.5d절 VC4a — 맵 없음 run 제외). 강도 0 run은 맵을
+    // 만들지 않고, 적용 run은 강도 0.5다.
+    light.castCloudShadows = mode == VolumetricCloudSceneMode::CloudShadow ||
+                             mode == VolumetricCloudSceneMode::CloudShadowHalf ||
+                             mode == VolumetricCloudSceneMode::CloudShadowBoundary ||
+                             mode == VolumetricCloudSceneMode::CloudShadowNoStrength ||
+                             mode == VolumetricCloudSceneMode::CloudShadowDisabled ||
+                             mode == VolumetricCloudSceneMode::CloudShadowApplied;
+    light.cloudShadowStrength = 1.0f;
+    if (mode == VolumetricCloudSceneMode::CloudShadowNoStrength) {
+        light.cloudShadowStrength = 0.0f;
+    } else if (mode == VolumetricCloudSceneMode::CloudShadowApplied) {
+        light.cloudShadowStrength = SceneClAppliedShadowStrength;
+    }
+
     light.tangent =
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);
@@ -339,8 +371,24 @@ rocks::uint32 VolumetricCloudSceneRenderTargetMode(VolumetricCloudSceneMode mode
 }
 
 rocks::uint32 VolumetricCloudSceneFrames(VolumetricCloudSceneMode mode) noexcept {
+    if (mode == VolumetricCloudSceneMode::CloudShadowHalf) {
+        return VolumetricCloudShadowSceneHalfFrames;
+    }
+
     return mode == VolumetricCloudSceneMode::CloudTemporal ? VolumetricCloudSceneTemporalFrames
                                                            : 1u;
+}
+
+float VolumetricCloudSceneShadowWeight(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudShadowHalf ? 0.5f : 1.0f;
+}
+
+bool VolumetricCloudSceneRayMarchShadow(VolumetricCloudSceneMode mode) noexcept {
+    return mode != VolumetricCloudSceneMode::CloudShadow &&
+           mode != VolumetricCloudSceneMode::CloudShadowHalf &&
+           mode != VolumetricCloudSceneMode::CloudShadowBoundary &&
+           mode != VolumetricCloudSceneMode::CloudShadowApplied &&
+           mode != VolumetricCloudSceneMode::CloudShadowNone;
 }
 
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {
@@ -350,6 +398,69 @@ rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {
     cloud.layerHeightKm = SceneClHeightKm;
     cloud.groundAlbedo = rocks::Vec3d(0.4, 0.4, 0.4);
     return cloud;
+}
+
+VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
+    const VolumetricCloudSceneReadback& run,
+    rocks::render::VolumetricCloudLightTransmittance transmittance,
+    rocks::render::VolumetricCloudShadowOpticalDepthFunction opticalDepth, const void* context,
+    const char* label) noexcept {
+    VolumetricCloudSceneGridResult result;
+    const rocks::usize texels =
+        static_cast<rocks::usize>(run.traceSize.x) * static_cast<rocks::usize>(run.traceSize.y);
+    if (!run.present || texels == 0 || run.cloudColor.Size() != texels * 8 ||
+        run.cloudDepth.Size() != texels * 4) {
+        result.matches = false;
+        return result;
+    }
+
+    SceneClTransmittance chosen;
+    chosen.mode = transmittance;
+    chosen.opticalDepth = opticalDepth;
+    chosen.context = context;
+    for (rocks::int32 y = SceneClGridStart; y < run.traceSize.y; y += SceneClGridStep) {
+        for (rocks::int32 x = SceneClGridStart; x < run.traceSize.x; x += SceneClGridStep) {
+            bool box = false;
+            for (rocks::int32 sub = 0; sub < 4; ++sub) {
+                const double pixelX = x * 2.0 + (sub % 2) + 0.5;
+                const double pixelY = y * 2.0 + (sub / 2) + 0.5;
+                box = box || SceneClHitsBox(SceneClBasisRay(run, pixelX, pixelY));
+            }
+
+            if (box) {
+                continue;
+            }
+
+            const rocks::Vec4d actual = SceneClRgba(run.cloudColor, run.traceSize.x, x, y);
+            const rocks::Vec2d actualDepth = SceneClRg(run.cloudDepth, run.traceSize.x, x, y);
+            rocks::render::VolumetricCloudLayerReferenceResult expected;
+            const SceneClOutcome outcome =
+                SceneClCompareAlong(run, SceneClBasisRay(run, (x + 0.5) * 2.0, (y + 0.5) * 2.0),
+                                    SceneClJitter(run, x, y, SceneClHalfTraceScale, 0), actual,
+                                    actualDepth, SceneClRelativeTolerance, chosen, expected);
+            result.boundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
+            const bool matches = outcome != SceneClOutcome::Mismatch;
+            if (!matches && result.matches) {
+                printf("    %s texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) front %.4f km expected "
+                       "(%.5f, %.5f, %.5f, %.5f) front %.4f km\n",
+                       label, x, y, actual.x, actual.y, actual.z, actual.w, actualDepth.x,
+                       expected.color.x, expected.color.y, expected.color.z, expected.color.w,
+                       expected.depthKm.x);
+            }
+
+            result.matches = result.matches && matches;
+            ++result.compared;
+            result.lowest = rocks::math::Min(result.lowest, actual.x);
+            result.highest = rocks::math::Max(result.highest, actual.x);
+        }
+    }
+
+    return result;
+}
+
+bool VolumetricCloudSceneGridPasses(const VolumetricCloudSceneGridResult& result) noexcept {
+    return result.compared >= SceneClGridMinCompared && result.matches &&
+           result.boundary <= rocks::math::Max(1.0, result.compared * SceneClMaxBoundaryRatio);
 }
 
 void CheckVolumetricCloudScene(
@@ -386,7 +497,7 @@ void CheckVolumetricCloudScene(
         const SceneClOutcome outcome = SceneClCompareAlong(
             cloud, SceneClRay(cloud.view, (texel[0] + 0.5) * 2.0, (texel[1] + 0.5) * 2.0),
             SceneClJitter(cloud, texel[0], texel[1], SceneClHalfTraceScale, 0), actual, actualDepth,
-            0.0, expected);
+            0.0, SceneClTransmittance{}, expected);
         traceBoundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
         const bool matches = outcome != SceneClOutcome::Mismatch;
         if (outcome == SceneClOutcome::Mismatch) {
@@ -522,51 +633,10 @@ void CheckVolumetricCloudScene(
 
     // (6) 기운 run: 격자 텍셀(상자에 닿는 장면 픽셀 넷을 가진 텍셀은 뺀다)이 회전 기저 광선의 CPU
     // 참조와 같다.
-    bool tiltedMatches = true;
-    rocks::uint32 tiltedBoundary = 0;
-    rocks::uint32 tiltedCompared = 0;
-    double tiltedLowest = 1.0e30;
-    double tiltedHighest = 0.0;
-    for (rocks::int32 y = SceneClGridStart; y < tilted.traceSize.y; y += SceneClGridStep) {
-        for (rocks::int32 x = SceneClGridStart; x < tilted.traceSize.x; x += SceneClGridStep) {
-            bool box = false;
-            for (rocks::int32 sub = 0; sub < 4; ++sub) {
-                const double pixelX = x * 2.0 + (sub % 2) + 0.5;
-                const double pixelY = y * 2.0 + (sub / 2) + 0.5;
-                box = box || SceneClHitsBox(SceneClBasisRay(tilted, pixelX, pixelY));
-            }
-
-            if (box) {
-                continue;
-            }
-
-            const rocks::Vec4d actual = SceneClRgba(tilted.cloudColor, tilted.traceSize.x, x, y);
-            const rocks::Vec2d actualDepth = SceneClRg(tilted.cloudDepth, tilted.traceSize.x, x, y);
-            rocks::render::VolumetricCloudLayerReferenceResult expected;
-
-            const SceneClOutcome outcome = SceneClCompareAlong(
-                tilted, SceneClBasisRay(tilted, (x + 0.5) * 2.0, (y + 0.5) * 2.0),
-                SceneClJitter(tilted, x, y, SceneClHalfTraceScale, 0), actual, actualDepth,
-                SceneClRelativeTolerance, expected);
-            tiltedBoundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
-            const bool matches = outcome != SceneClOutcome::Mismatch;
-            if (!matches && tiltedMatches) {
-                printf("    scene CL tilted texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) front %.4f km "
-                       "expected (%.5f, %.5f, %.5f, %.5f) front %.4f km\n",
-                       x, y, actual.x, actual.y, actual.z, actual.w, actualDepth.x,
-                       expected.color.x, expected.color.y, expected.color.z, expected.color.w,
-                       expected.depthKm.x);
-            }
-
-            tiltedMatches = tiltedMatches && matches;
-            ++tiltedCompared;
-            tiltedLowest = rocks::math::Min(tiltedLowest, actual.x);
-            tiltedHighest = rocks::math::Max(tiltedHighest, actual.x);
-        }
-    }
-
-    check(tiltedCompared >= SceneClGridMinCompared && tiltedMatches &&
-              tiltedBoundary <= rocks::math::Max(1.0, tiltedCompared * SceneClMaxBoundaryRatio),
+    const VolumetricCloudSceneGridResult tiltedGrid = CompareVolumetricCloudSceneGrid(
+        tilted, rocks::render::VolumetricCloudLightTransmittance::RayMarch, nullptr, nullptr,
+        "scene CL tilted");
+    check(VolumetricCloudSceneGridPasses(tiltedGrid),
           "scene CL tilted camera and sun traced texels match the CPU reference along rays from "
           "the camera basis");
     // (7) 시간 run(Mode 0): 마지막 재구성 결과의 텍셀이 그 홀짝 자리를 마지막으로 추적한 프레임의
@@ -619,7 +689,8 @@ void CheckVolumetricCloudScene(
                 rocks::render::VolumetricCloudLayerReferenceResult expected;
                 const SceneClOutcome outcome = SceneClCompareAlong(
                     temporal, SceneClBasisRay(temporal, x * 2.0 + 1.0, y * 2.0 + 1.0), jitter,
-                    actual, actualDepth, SceneClRelativeTolerance, expected);
+                    actual, actualDepth, SceneClRelativeTolerance, SceneClTransmittance{},
+                    expected);
                 temporalBoundary += outcome == SceneClOutcome::Boundary ? 1u : 0u;
                 const bool matches = outcome != SceneClOutcome::Mismatch;
                 if (!matches && temporalMatches) {
@@ -675,8 +746,8 @@ void CheckVolumetricCloudScene(
     printf("    scene CL: traced (%.4f, T %.4f), sky pixels %u, edge box %u sky %u, tilted %u "
            "texels (%.4f..%.4f), temporal %u texels, layer boundary %u·%u·%u, box texels %u·%u\n",
            centerLuminance, centerTransmittance, skyPixels, bandBoxPixels, bandSkyPixels,
-           tiltedCompared, tiltedLowest, tiltedHighest, temporalCompared, traceBoundary,
-           tiltedBoundary, temporalBoundary, traceBoxTexels, temporalBoxTexels);
+           tiltedGrid.compared, tiltedGrid.lowest, tiltedGrid.highest, temporalCompared,
+           traceBoundary, tiltedGrid.boundary, temporalBoundary, traceBoxTexels, temporalBoxTexels);
 }
 
 } // namespace sandbox

@@ -70,9 +70,10 @@ public:
     // 사용 예(Element 안에서 메뉴를 열 때):
     //   if (Application* app = Application::Find(*this)) { app->SetFocus(0, *this); }
     static Application* Find(const Element& element) noexcept;
-    // 창 클라이언트 점에서 입력을 받는 가장 위 요소다(마지막 배치의 hit grid — 비활성 요소는 그
-    // 위 조상, 없으면 null). 반환값은 UI 트리가 바뀔 때까지만 유효하다(소유하지 않는다). OS 파일
-    // 끌기처럼 라우팅 밖에서 대상을 고를 때 쓴다(일반 경로는 DT3 — 36.9절).
+    // 창 클라이언트 점에서 입력을 받는 가장 위 요소다(마지막 그리기(paint)의 hit grid — 그리기
+    // 전이면 배치 Geometry, 비활성 요소는 그 위 조상, 없으면 null). 반환값은 UI 트리가 바뀔
+    // 때까지만 유효하다(소유하지 않는다). OS 파일 끌기처럼 라우팅 밖에서 대상을 고를 때 쓴다(일반
+    // 경로는 DT3 — 36.9절).
     //
     // 사용 예:
     //   if (Element* hit = app.HitTest(point)) { target = FindDropTarget(*hit); }

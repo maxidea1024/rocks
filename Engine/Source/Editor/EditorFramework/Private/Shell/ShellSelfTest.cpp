@@ -29,14 +29,17 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSparksMessageLog.h"
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
+#include "../MessageLog/MessageLogView.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
@@ -140,6 +143,10 @@ constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
 constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
+// Message Log 패널 캡처와 검사 listing이다(ScriptRuntime 32.126절 d3-D6 EI6f4d3b).
+constexpr StringView MessageLogFileName = "MessageLog.ppm";
+constexpr StringView MessageLogSelfTestId = "SelfTest";
+constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
 // 16)·구분선·Play·Resume·Pause·Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
@@ -200,9 +207,10 @@ struct ShellImage {
     uint32 height = 0;
 };
 
-// 셸을 몇 프레임 그린다. 한 번도 그리지 않았거나 프레임이 실패하면 Error 로그와 거짓이다.
+// 셸 프레임을 ShellCheckFrames번 돌려 미룬 일(창 빼기·다시 짓기·레이아웃)을 반영한다. 프레임이
+// 실패하면 Error 로그와 거짓이다. 바뀐 것이 없어 다시 그린 창이 없어도 참이다 — 한 번도 그리지
+// 않은 창은 Capture가 잡고, 조작 뒤 내용이 그려졌는지는 캡처의 픽셀 표본이 본다(16.14절).
 bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
-    bool painted = false;
     for (uint32 frame = 0; frame < ShellCheckFrames; ++frame) {
         auto stepped = windows.Step();
         if (!stepped) {
@@ -210,15 +218,9 @@ bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
                        ErrorCodeName(stepped.Error()));
             return false;
         }
-
-        painted = painted || stepped.Value();
     }
 
-    if (!painted) {
-        Log::Error(LogEditorFramework, "The shell drew no frame");
-    }
-
-    return painted;
+    return true;
 }
 
 // subject 요소가 든 창이다(새 창에 열린 패널 — 20.12절 STD167). subject가 없거나 창을 찾지
@@ -240,17 +242,17 @@ ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui
     return primary;
 }
 
-// 주 창을 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
-bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image) noexcept {
+// window를 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
+bool Capture(ui::UiWindowSet& windows, ui::UiWindow& window, ShellImage& image) noexcept {
     for (uint32 attempt = 1;; ++attempt) {
-        auto captured = windows.CaptureWindow(primary, image.rgba, image.width, image.height);
+        auto captured = windows.CaptureWindow(window, image.rgba, image.width, image.height);
         if (captured) {
             return true;
         }
 
         if (captured.Error() != ErrorCode::NotReady || attempt == MaxCaptureAttempts) {
             Log::Error(LogEditorFramework,
-                       "The main window could not be captured ({Error}, attempt {Attempt})",
+                       "The window could not be captured ({Error}, attempt {Attempt})",
                        ErrorCodeName(captured.Error()), attempt);
             return false;
         }
@@ -411,6 +413,83 @@ void CheckOutputLog(const ShellContent& content, PanelRegistry& panels,
     expect(shown, "the Output Log panel shows the marker line at Info");
 }
 
+// Message Log 검사다(ScriptRuntime 32.126절 d3-D5·d3-D6): 진단 셋(줄 있음·파일만·위치 없음)을
+// 가진 Sparks 꼴 listing을 등록하고 Show하면 Message Log 패널이 뷰포트 아래 닫힌 자리에 열리고 그
+// listing을 고른다. MessageLog.ppm을 찍고, 끝나면 패널을 닫고 listing을 뺀다.
+void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                     PanelRegistry& panels, const auto& expect) noexcept {
+    MessageLogRegistry* logs = panels.Services().messageLogs;
+    expect(logs != nullptr, "the panels have the message log registry");
+    if (logs == nullptr) {
+        return;
+    }
+
+    SparksDiagnosticList diagnostics(allocator);
+    diagnostics.BeginCompile();
+    const SparksCompileDiagnosticView found[] = {{.code = "S1005",
+                                                  .name = "lost-stable-id",
+                                                  .path = "C:/Project/Scripts/Player.spark",
+                                                  .message = "the stable ID of 'Health' is lost",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = {.line = 12, .column = 5},
+                                                  .retireEntry = StringView()},
+                                                 {.code = "S1108",
+                                                  .name = "invalid-ids-file",
+                                                  .path = "C:/Project/Scripts/Door.rocksids.json",
+                                                  .message = "the stable ID file is not valid JSON",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = SparksCompileSpan(),
+                                                  .retireEntry = StringView()},
+                                                 {.code = "S0001",
+                                                  .name = "package-list-unreadable",
+                                                  .path = StringView(),
+                                                  .message = "the package list could not be read",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = SparksCompileSpan(),
+                                                  .retireEntry = StringView()}};
+    bool added = true;
+    for (const SparksCompileDiagnosticView& diagnostic : found) {
+        added = added && diagnostics.Add(diagnostic).IsOk();
+    }
+
+    diagnostics.Commit();
+    ShellSparksMessageLog listing(diagnostics);
+    expect(added &&
+               logs->Register(MessageLogSelfTestId, Text(MessageLogSelfTestName), listing).IsOk(),
+           "the self-test message log is registered");
+    ROCKS_ON_SCOPE_EXIT {
+        (void)panels.Close(ShellMessageLogPanelId);
+        (void)logs->Unregister(MessageLogSelfTestId);
+    };
+
+    expect(!panels.IsOpen(ShellMessageLogPanelId),
+           "the Message Log is closed in the default layout");
+    expect(logs->Show(MessageLogSelfTestId) && panels.IsOpen(ShellMessageLogPanelId) &&
+               DrawShellFrames(windows),
+           "Show opens the Message Log panel");
+    auto* view = ui::ElementCast<MessageLogView>(panels.Content(ShellMessageLogPanelId).Get());
+    expect(view != nullptr, "the Message Log panel content is the MessageLogView");
+    if (view == nullptr) {
+        return;
+    }
+
+    view->Refresh();
+    usize index = 0;
+    expect(logs->Find(MessageLogSelfTestId, index) && view->SelectedListing() == index &&
+               view->VisibleCount() == 3,
+           "the Message Log shows the requested listing's three messages");
+    ShellImage image(allocator);
+    if (Capture(windows, primary, image)) {
+        expect(WriteCapture(allocator, image, MessageLogFileName),
+               "the Message Log capture is written");
+    } else {
+        expect(false, "the main window is captured with the Message Log panel");
+    }
+}
+
 // 패널 여는 자리 검사다(20.12절 STD167·STD168 — UE InvokeTab). Output Log는 뷰포트 아래 닫힌
 // 자리에 열린다. 배치에 자리가 없는 Keyboard Shortcuts는 새 창(내용 1000×600 논리)에 열리고, 다시
 // 열면 창을 더 만들지 않고 앞으로 낸다. 닫으면 창이 닫히고 등록이 주 독 영역으로 돌아온다.
@@ -446,7 +525,8 @@ void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
            "a panel without a layout place opens in a new window");
     const SharedPtr<ui::Element> shortcuts = panels.Content(KeyboardShortcutsPanelId);
     ui::UiWindow& window = WindowOfSubject(allocator, windows, primary, shortcuts.Get());
-    expect(&window != &primary && DrawShellFrames(windows), "the new panel window is drawn");
+    expect(&window != &primary && DrawShellFrames(windows),
+           "the new panel window is a separate window");
     // 내용 크기는 독 영역(창 제목 막대·테두리 안)의 논리 크기다 — 탭 줄 아래 내용이라 조금 작다.
     const ui::Element* dock = shortcuts.Get();
     while (dock != nullptr && ui::ElementCast<ui::DockManager>(dock) == nullptr) {
@@ -2566,6 +2646,7 @@ int32 RunShellSelfTest(
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
+    CheckMessageLog(allocator, windows, primary, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);

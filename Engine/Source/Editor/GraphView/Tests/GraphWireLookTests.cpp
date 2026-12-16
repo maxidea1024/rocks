@@ -33,7 +33,7 @@ bool SameColor(LinearColor a, LinearColor b) noexcept {
 
 TEST(GraphView_WireLook) {
     const GraphWireLook data = ComputeWireLook(Base, PinKind::Data, false, false);
-    CHECK(SameColor(data.color, Base) && Near(data.thickness, 1.5f));
+    CHECK(SameColor(data.color, Base) && Near(data.thickness, editor::GraphDataWireThickness));
     const GraphWireLook flow = ComputeWireLook(Base, PinKind::Flow, false, false);
     CHECK(Near(flow.thickness, 2.5f));
     const GraphWireLook orphan = ComputeWireLook(Base, PinKind::Data, true, false);
@@ -58,15 +58,17 @@ TEST(GraphView_WireHoverFraction) {
 TEST(GraphView_WireEmphasis) {
     const GraphWireLook data = ComputeWireLook(Base, PinKind::Data, false, false);
     const GraphWireLook full = ApplyWireEmphasis(data, true, 0.8f, 1.0f);
-    CHECK(Near(full.thickness, 1.5f * 3.5f));
+    // 데이터 선(2)은 얇은 선이라 ×3.5다.
+    const float thin = editor::GraphDataWireThickness;
+    CHECK(Near(full.thickness, thin * editor::GraphWireEmphasisThinScale));
     CHECK(SameColor(full.color, {0.55f, 0.85f, 0.4f, 1.0f}));
     const GraphWireLook half = ApplyWireEmphasis(data, true, 0.8f, 0.5f);
-    CHECK(Near(half.thickness, 1.5f + (1.5f * 3.5f - 1.5f) * 0.5f));
+    CHECK(Near(half.thickness, thin + (thin * editor::GraphWireEmphasisThinScale - thin) * 0.5f));
     const GraphWireLook flow = ComputeWireLook(Base, PinKind::Flow, false, false);
     CHECK(Near(ApplyWireEmphasis(flow, true, 0.8f, 1.0f).thickness, 2.5f * 2.5f));
 
     const GraphWireLook dark = ApplyWireEmphasis(data, false, 0.8f, 1.0f);
-    CHECK(Near(dark.thickness, 1.5f));
+    CHECK(Near(dark.thickness, thin));
     CHECK(SameColor(dark.color, {0.08f, 0.16f, 0.04f, 0.6f}));
     const GraphWireLook none = ApplyWireEmphasis(data, false, 0.8f, 0.0f);
     CHECK(SameColor(none.color, Base));

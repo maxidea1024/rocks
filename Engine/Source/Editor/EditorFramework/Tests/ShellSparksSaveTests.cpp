@@ -2,6 +2,7 @@
 #include "../../EditorBackend/Tests/SparksScanTestProject.h"
 #include "../Private/Shell/ShellCommandSets.h"
 #include "../Private/Shell/ShellSparksCommands.h"
+#include "../Private/Shell/ShellSparksMessageLog.h"
 #include "../Private/Shell/ShellSparksSave.h"
 
 #include <cstdio>
@@ -10,6 +11,7 @@
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/StringBuilder.h>
 #include <EditorBackend/ProjectBuild/ProjectRebuild.h>
 #include <EditorBackend/ProjectBuild/SparksProgramFile.h>
 #include <EditorFramework/Commands/EditorCommands.h>
@@ -379,6 +381,69 @@ TEST(ShellSparksSave_StructuredOutputFillsDiagnostics) {
     CHECK(!sink.AnyContains("\"kind\""));
 }
 
+// Message Log의 Sparks listing(37-EI6f4d.ko.md d3-D4): 진단 하나가 Error 메시지 하나이고, 위치는
+// span이 있으면 줄·열이다. Copy 글은 Output Log 줄과 같다. Version은 목록의 Version이다.
+TEST(ShellSparksMessageLog_ListsDiagnostics) {
+    SystemAllocator allocator;
+    SaveLogs logs;
+    REQUIRE(logs.started);
+    LogInstallScope installed(logs.logs);
+    SaveScene scene("save-message-log");
+    REQUIRE(StartSaveScene(scene));
+    ShellSparksMessageLog listing(scene.save.Diagnostics());
+    CHECK(SaveShowsAs(ShellSparksMessageLog::DisplayName(), "Sparks"));
+    CHECK(listing.Count() == 0);
+    CHECK(!listing.StatusText().IsValid());
+
+    scene.save.CompileScripts();
+    CHECK(SaveShowsAs(listing.StatusText(), "Compiling Sparks scripts..."));
+    const uint64 compiling = listing.Version();
+    scene.process.Push(SaveFullDiagnostic);
+    scene.process.Push(SaveBareDiagnostic);
+    scene.process.Push(SaveFailedTwo);
+    scene.process.Exit(1);
+    scene.save.Tick(1.0);
+    CHECK(listing.Version() != compiling);
+    CHECK(listing.Version() == scene.save.Diagnostics().Version());
+    CHECK(!listing.StatusText().IsValid());
+    REQUIRE(listing.Count() == 2);
+
+    const MessageLogMessageView full = listing.At(0);
+    CHECK(full.severity == MessageLogSeverity::Error);
+    CHECK(full.code == "S1005");
+    CHECK(full.text == "stable ID is lost");
+    CHECK(full.location.path == "C:/P/Pkg/Game.rocksids.json");
+    CHECK(full.location.line == 3);
+    CHECK(full.location.column == 5);
+    const MessageLogMessageView bare = listing.At(1);
+    CHECK(bare.code == "S1108");
+    CHECK(bare.location.HasPath());
+    CHECK(bare.location.line == 0);
+    CHECK(bare.location.column == 0);
+
+    StringBuilder<256> copied(allocator);
+    REQUIRE(listing.AppendCopyText(0, copied));
+    CHECK(copied.View() == SaveFullDiagnosticText);
+    copied.Clear();
+    REQUIRE(listing.AppendCopyText(1, copied));
+    CHECK(copied.View() == SaveBareDiagnosticText);
+}
+
+// 빠진 진단이 있으면 상태 글이 Output Log를 가리킨다(d3-D4). 다음 완전한 compile이 지운다.
+TEST(ShellSparksMessageLog_IncompleteStatus) {
+    SystemAllocator allocator;
+    SparksDiagnosticList list(allocator);
+    ShellSparksMessageLog listing(list);
+    list.BeginCompile();
+    CHECK(SaveShowsAs(listing.StatusText(), "Compiling Sparks scripts..."));
+    list.MarkIncomplete();
+    list.Commit();
+    CHECK(SaveShowsAs(listing.StatusText(), "Some diagnostics are missing; see the Output Log"));
+    list.BeginCompile();
+    list.Commit();
+    CHECK(!listing.StatusText().IsValid());
+}
+
 // 해석할 수 없는 줄·잘린 줄·수 불일치(c2-D1): Error(잘림·해석 실패)나 Warning(수 불일치)을 남기고
 // 목록은 incomplete다. 받은 진단은 그대로 든다.
 TEST(ShellSparksSave_UnreadableLinesMarkIncomplete) {
@@ -535,15 +600,39 @@ TEST(ShellSparksSave_ProgressTask) {
     REQUIRE(ended != nullptr);
     CHECK(ended->outcome == ProgressOutcome::Failed);
     CHECK(SaveShowsAs(ended->detail, "Errors: 2"));
+    // 진단과 함께 실패한 마지막 작업만 Show Message Log를 단다(37-EI6f4d.ko.md d3-D3).
+    const ProgressTaskId failedTask = ended->id;
+    CHECK(scene.save.LastTaskId() == failedTask);
+    CHECK(scene.save.FailedWithDiagnostics(failedTask));
+    CHECK(!scene.save.FailedWithDiagnostics(failedTask + 1));
+    CHECK(!scene.save.FailedWithDiagnostics(NoProgressTask));
 
+    // build result 없이 실패한 compile은 앞 목록을 두지만 그 목록으로 안내하지 않는다(d3 리뷰 S2).
     scene.save.CompileScripts();
     REQUIRE(scene.process.starts == 2);
+    scene.process.Exit(1);
+    now += SaveShortWait;
+    scene.save.Tick(now);
+    REQUIRE(hub.Pull());
+    ended = hub.FirstEnd();
+    REQUIRE(ended != nullptr);
+    CHECK(ended->outcome == ProgressOutcome::Failed);
+    CHECK(ended->id != failedTask);
+    CHECK(scene.save.LastTaskId() == ended->id);
+    CHECK(scene.save.Diagnostics().Diagnostics().Size() == 2);
+    CHECK(!scene.save.FailedWithDiagnostics(ended->id));
+    CHECK(!scene.save.FailedWithDiagnostics(failedTask));
+
+    scene.save.CompileScripts();
+    REQUIRE(scene.process.starts == 3);
     scene.process.Exit(0);
     scene.save.Tick(now + SaveShortWait);
     REQUIRE(hub.Pull());
     ended = hub.FirstEnd();
     REQUIRE(ended != nullptr);
     CHECK(ended->outcome == ProgressOutcome::Succeeded);
+    CHECK(!scene.save.FailedWithDiagnostics(failedTask));
+    CHECK(!scene.save.FailedWithDiagnostics(scene.save.LastTaskId()));
 }
 
 // 사용자 취소(c2-D3): 진행 작업 Cancel은 compile을 취소하고 변경 표시를 남기되 조용한 시간이 지나도

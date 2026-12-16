@@ -177,6 +177,19 @@ TEST(Physics_SceneRejectsInvalidSettingsAndSteps) {
     badGravity.defaultGravityZ = NAN;
     CHECK(PhysicsSettings::Validate(badGravity).Error() == ErrorCode::InvalidArgument);
     CHECK(PhysicsSettings::Validate(PhysicsSettings{}));
+    // 최대 물리 delta: 기본 1/30, [0.0013, 1] 끝은 받고 밖·비유한은 거절한다.
+    PhysicsSettings delta = TestSettings();
+    CHECK(delta.maxPhysicsDeltaTime == 1.0f / 30.0f);
+    delta.maxPhysicsDeltaTime = 0.0013f;
+    CHECK(PhysicsSettings::Validate(delta));
+    delta.maxPhysicsDeltaTime = 1.0f;
+    CHECK(PhysicsSettings::Validate(delta));
+    const float rejected[] = {0.0012f, 1.0001f, 0.0f, NAN};
+    for (const float value : rejected) {
+        delta.maxPhysicsDeltaTime = value;
+        CHECK(PhysicsSettings::Validate(delta).Error() == ErrorCode::InvalidArgument);
+    }
+
     CHECK(physics::JoltRuntimeReferenceCount() == 0u);
 
     auto created = physics::JoltPhysicsScene::Create(allocator, TestSettings(), nullptr);

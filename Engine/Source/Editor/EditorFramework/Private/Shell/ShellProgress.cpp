@@ -157,7 +157,12 @@ void ShellProgress::Notify(const ProgressFailureNotice& failure) noexcept {
         info.fireAndForget = true;
     }
 
-    (void)notifications_.AddShowLogLink(info);
+    // 진단 목록이 있는 실패는 Message Log를, 그 밖은 Output Log를 연다(링크는 하나 — d3-D3).
+    const StringView messageLog =
+        messageLogFinder_.IsBound() ? messageLogFinder_.Execute(failure.task) : StringView();
+    if (messageLog.IsEmpty() || !notifications_.AddShowMessageLogLink(info, messageLog)) {
+        (void)notifications_.AddShowLogLink(info);
+    }
     auto added = notifications_.Add(Move(info));
     if (!added) {
         // 원인은 Add가 Warning으로 남겼다(STD93).

@@ -1,6 +1,7 @@
 #include <Config/ConfigContext.h>
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
+#include "Components/SkeletalMeshClothSettings.h"
 #include "Components/SkinnedMeshSettings.h"
 #include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
@@ -30,6 +31,115 @@ constinit CVar<int32> ForceLodVar =
 
 } // namespace render_lod_settings
 
+namespace skeletal_mesh_cloth_settings {
+
+constinit CVar<bool> ClothEnabledVar =
+    cvar::Var("physics.cloth.enabled", DefaultClothEnabled)
+        .Help("Enables skeletal mesh cloth simulation; false keeps cloth on the skinned pose (UE "
+              "p.ClothPhysics).");
+
+constinit CVar<int32> LodThresholdVar =
+    cvar::Var("physics.cloth.lod_threshold", DefaultLodThreshold)
+        .Help("Highest predicted LOD that simulates cloth; -1 simulates every LOD (UE "
+              "p.ClothPhysics.LODThreshold).");
+
+constinit CVar<bool> UseWorkerThreadVar =
+    cvar::Var("physics.cloth.use_worker_thread", DefaultUseWorkerThread)
+        .Help("Runs the cloth step on a worker task; false steps on the game thread (UE "
+              "p.ClothPhysics.UseTaskThread).");
+
+constinit CVar<bool> WaitForTaskVar =
+    cvar::Var("physics.cloth.wait_for_task", DefaultWaitForTask)
+        .Help("Joins the cloth task within the post-physics tick instead of before rendering (UE "
+              "p.ClothPhysics.WaitForParallelClothTask).");
+
+constinit CVar<bool> TransformTeleportVar =
+    cvar::Var("physics.cloth.transform_teleport", DefaultTransformTeleport)
+        .Help("Teleports cloth when the component transform is set with teleport (UE "
+              "p.ClothPhysics.OnUpdateTransformTeleport).");
+
+constinit CVar<bool> TeleportOverrideVar =
+    cvar::Var("physics.cloth.teleport_override", DefaultTeleportOverride)
+        .Help("Uses the cloth teleport CVars instead of the component thresholds (UE "
+              "p.Cloth.TeleportOverride).");
+
+constinit CVar<bool> ResetAfterTeleportVar =
+    cvar::Var("physics.cloth.reset_after_teleport", DefaultResetAfterTeleport)
+        .Help("With the teleport override, resets cloth after a detected teleport (UE "
+              "p.Cloth.ResetAfterTeleport).");
+
+constinit CVar<float> TeleportDistanceThresholdVar =
+    cvar::Var("physics.cloth.teleport_distance_threshold", DefaultTeleportDistanceThreshold)
+        .Help("With the teleport override, root bone travel in cm that counts as a teleport; 0 or "
+              "less disables (UE p.Cloth.TeleportDistanceThreshold).");
+
+constinit CVar<float> TeleportRotationThresholdVar =
+    cvar::Var("physics.cloth.teleport_rotation_threshold", DefaultTeleportRotationThreshold)
+        .Help("With the teleport override, root bone rotation in degrees that counts as a teleport "
+              "(UE p.Cloth.TeleportRotationThreshold).");
+
+constinit CVar<float> MaxDeltaTimeTeleportMultiplierVar =
+    cvar::Var("physics.cloth.max_delta_time_teleport_multiplier",
+              DefaultMaxDeltaTimeTeleportMultiplier)
+        .Help("A frame longer than this multiple of the maximum physics delta time teleports cloth "
+              "(UE p.Cloth.MaxDeltaTimeTeleportMultiplier).");
+
+constinit CVar<float> MaxVelocityScaleVar =
+    cvar::Var("physics.cloth.max_velocity_scale", DefaultMaxVelocityScale)
+        .Help("Upper bound of the cloth inertia scale; 0 removes inertia (UE "
+              "p.Cloth.MaxVelocityScale).");
+
+constinit CVar<bool> DisableTimeDependentIterationsVar =
+    cvar::Var("physics.cloth.disable_time_dependent_iterations",
+              DefaultDisableTimeDependentIterations)
+        .Help("Uses the configured cloth iteration count regardless of frame time (UE "
+              "p.ChaosCloth.Solver.DisableTimeDependentNumIterations).");
+
+constinit CVar<float> GravityMultiplierVar =
+    cvar::Var("physics.cloth.gravity_multiplier", DefaultGravityMultiplier)
+        .Help("Multiplies the gravity applied to cloth (UE p.ChaosCloth.GravityMultiplier).");
+
+constinit CVar<float> MaxVelocityVar =
+    cvar::Var("physics.cloth.max_velocity", DefaultMaxVelocity)
+        .Help("Upper bound of cloth particle speed relative to the skinned pose in cm/s; 0 "
+              "disables (UE p.ChaosCloth.Solver.MaxVelocity).");
+
+constinit CVar<bool> LegacyDisablesAccurateWindVar =
+    cvar::Var("physics.cloth.legacy_disables_accurate_wind", DefaultLegacyDisablesAccurateWind)
+        .Help("Point-based wind cloth skips the velocity field aerodynamics (UE "
+              "p.ChaosCloth.LegacyDisablesAccurateWind).");
+
+constinit CVar<float> TriangleIntersectionMaxDeltaVar =
+    cvar::Var("physics.cloth.triangle_intersection_max_delta", DefaultTriangleIntersectionMaxDelta)
+        .Help("Largest particle move of one cloth self intersection pass (UE "
+              "p.Chaos.TriangleIntersections.MaxDelta).");
+
+constinit CVar<bool> TimeStepSmoothingVar =
+    cvar::Var("physics.cloth.time_step_smoothing", DefaultTimeStepSmoothing)
+        .Help("Smooths the cloth solver delta time (UE p.ChaosCloth.UseTimeStepSmoothing).");
+
+constinit CVar<float> GlobalMaxLinearVelocityVar =
+    cvar::Var("physics.cloth.global_max_linear_velocity", DefaultGlobalMaxLinearVelocity)
+        .Help("Global upper bound of the cloth reference linear velocity; 0 disables (UE "
+              "p.ChaosCloth.MaxLinearVelocity).");
+
+constinit CVar<float> GlobalMaxLinearAccelerationVar =
+    cvar::Var("physics.cloth.global_max_linear_acceleration", DefaultGlobalMaxLinearAcceleration)
+        .Help("Global upper bound of the cloth reference linear acceleration; 0 disables (UE "
+              "p.ChaosCloth.MaxLinearAcceleration).");
+
+constinit CVar<float> GlobalMaxAngularVelocityVar =
+    cvar::Var("physics.cloth.global_max_angular_velocity", DefaultGlobalMaxAngularVelocity)
+        .Help("Global upper bound of the cloth reference angular velocity; 0 disables (UE "
+              "p.ChaosCloth.MaxAngularVelocity).");
+
+constinit CVar<float> GlobalMaxAngularAccelerationVar =
+    cvar::Var("physics.cloth.global_max_angular_acceleration", DefaultGlobalMaxAngularAcceleration)
+        .Help("Global upper bound of the cloth reference angular acceleration; 0 disables (UE "
+              "p.ChaosCloth.MaxAngularAcceleration).");
+
+} // namespace skeletal_mesh_cloth_settings
+
 namespace ragdoll_settings {
 
 constinit CVar<bool> RagdollEnabledVar =
@@ -42,7 +152,28 @@ constinit CVar<bool> RagdollEnabledVar =
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
     return context.Register(skinned_mesh_settings::LodBiasVar,
                             skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-                            render_lod_settings::ForceLodVar, ragdoll_settings::RagdollEnabledVar);
+                            render_lod_settings::ForceLodVar, ragdoll_settings::RagdollEnabledVar,
+                            skeletal_mesh_cloth_settings::ClothEnabledVar,
+                            skeletal_mesh_cloth_settings::LodThresholdVar,
+                            skeletal_mesh_cloth_settings::UseWorkerThreadVar,
+                            skeletal_mesh_cloth_settings::WaitForTaskVar,
+                            skeletal_mesh_cloth_settings::TransformTeleportVar,
+                            skeletal_mesh_cloth_settings::TeleportOverrideVar,
+                            skeletal_mesh_cloth_settings::ResetAfterTeleportVar,
+                            skeletal_mesh_cloth_settings::TeleportDistanceThresholdVar,
+                            skeletal_mesh_cloth_settings::TeleportRotationThresholdVar,
+                            skeletal_mesh_cloth_settings::MaxDeltaTimeTeleportMultiplierVar,
+                            skeletal_mesh_cloth_settings::MaxVelocityScaleVar,
+                            skeletal_mesh_cloth_settings::DisableTimeDependentIterationsVar,
+                            skeletal_mesh_cloth_settings::GravityMultiplierVar,
+                            skeletal_mesh_cloth_settings::MaxVelocityVar,
+                            skeletal_mesh_cloth_settings::LegacyDisablesAccurateWindVar,
+                            skeletal_mesh_cloth_settings::TriangleIntersectionMaxDeltaVar,
+                            skeletal_mesh_cloth_settings::TimeStepSmoothingVar,
+                            skeletal_mesh_cloth_settings::GlobalMaxLinearVelocityVar,
+                            skeletal_mesh_cloth_settings::GlobalMaxLinearAccelerationVar,
+                            skeletal_mesh_cloth_settings::GlobalMaxAngularVelocityVar,
+                            skeletal_mesh_cloth_settings::GlobalMaxAngularAccelerationVar);
 }
 
 } // namespace rocks

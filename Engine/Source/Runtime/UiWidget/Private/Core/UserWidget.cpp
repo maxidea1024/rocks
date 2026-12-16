@@ -253,6 +253,8 @@ Result<SharedPtr<Element>> UserWidget::BuildElement(ObjectRegistry& objects) noe
         return Result<SharedPtr<Element>>::Failure(initialized.Error());
     }
 
+    InheritOwningPlayer(objects);
+
     OnPreConstruct();
     const auto access = objects.OwnerAccess();
     auto tree = objects.Resolve<WidgetTree>(access, Tree());
@@ -293,6 +295,9 @@ void UserWidget::ReleaseElements() noexcept {
     if (root) {
         StaticElementCast<UserWidgetRoot>(root.Get())->Detach();
     }
+
+    // 소유자 통지는 마지막이다 — 통지 안에서 같은 Widget을 다시 붙여도 새 Element를 만든다.
+    NotifyViewportOwnerRemoved();
 }
 
 void UserWidget::OnInitialized() noexcept {

@@ -126,6 +126,10 @@ Result<void> Window::SetMouseLocked(bool) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
 
+Result<void> Window::SetMouseLockArea(const IntRect&) noexcept {
+    return Result<void>::Failure(ErrorCode::Unsupported);
+}
+
 Result<void> Window::LockPointer(float, float) noexcept {
     return Result<void>::Failure(ErrorCode::Unsupported);
 }
