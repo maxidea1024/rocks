@@ -70,6 +70,7 @@ constexpr double StandHeight =
 // 바닥 높이 허용 오차(cm — 바닥 거리 범위 [1.9, 2.4]와 Jolt 여유)다.
 constexpr double HeightTolerance = 0.6;
 constexpr double FloorHalfExtent = 2000.0;
+constexpr double FloorHalfThickness = 50.0;
 // navigation World의 충돌 profile 층이다. 엔진 기본(Engine.json5)과 같은 'NoCollision'만 두어
 // 경계 volume이 막지 않게 한다. 나머지 profile은 표에 없어 각자 custom 값(막음)을 쓴다
 // (CollisionData 5절 — 바닥 상자·capsule이 그 값으로 막는다).
@@ -78,7 +79,6 @@ constexpr const char* NoCollisionProfileLayer = R"({ "Collision": { "profiles": 
       "customResponses": [ { "channel": "Visibility", "response": "Ignore" },
                            { "channel": "Camera", "response": "Ignore" } ] }
   ] } })";
-constexpr double FloorHalfThickness = 50.0;
 
 inline bool Near(double value, double expected, double tolerance = Tolerance) noexcept {
     return math::Abs(value - expected) <= tolerance;
