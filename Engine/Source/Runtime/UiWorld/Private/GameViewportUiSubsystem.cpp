@@ -13,6 +13,25 @@ namespace {
 
 constexpr LogCategory LogGameViewportSubsystem{"UiWorld"};
 
+// 떼는 동안 표시를 켜고 끝나면 앞 값으로 되돌린다(겹친 떼기 — 플레이어 제거 hook 안의 Detach).
+class GameViewportDetachingScope final {
+public:
+    explicit GameViewportDetachingScope(bool& flag) noexcept : flag_(flag), previous_(flag) {
+        flag_ = true;
+    }
+
+    ~GameViewportDetachingScope() noexcept {
+        flag_ = previous_;
+    }
+
+    GameViewportDetachingScope(const GameViewportDetachingScope&) = delete;
+    GameViewportDetachingScope& operator=(const GameViewportDetachingScope&) = delete;
+
+private:
+    bool& flag_;
+    bool previous_;
+};
+
 } // namespace
 
 // 표 묶음이다. Subsystem은 기본 생성자로 만들어지므로 Initialize가 엔진 allocator로 만든다.
@@ -93,6 +112,7 @@ Result<void> GameViewportUiSubsystem::Attach(GameViewportUi& viewport) noexcept 
     }
 
     viewport_ = &viewport;
+    viewport.attachedTo_ = this;
     return Result<void>::Success();
 }
 
@@ -101,6 +121,8 @@ void GameViewportUiSubsystem::Detach() noexcept {
         return;
     }
 
+    // 떼는 동안 해체 통지 hook이 다시 붙이지 못하게 한다(51.5절 수명).
+    GameViewportDetachingScope detaching(detaching_);
     RemoveWidgetsWhere([](const State::Entry&) noexcept { return true; });
     for (const ObjectHandle player : state_->players) {
         if (auto removed = viewport_->RemovePlayerLayer(player); !removed) {
@@ -111,6 +133,7 @@ void GameViewportUiSubsystem::Detach() noexcept {
         }
     }
 
+    viewport_->attachedTo_ = nullptr;
     viewport_ = nullptr;
 }
 
@@ -137,6 +160,12 @@ Result<void> GameViewportUiSubsystem::AddEntry(ObjectHandle widget, ObjectHandle
                                                const GameViewportWidgetSlot& slot) noexcept {
     if (!state_ || viewport_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (detaching_) {
+        Log::Warning(LogGameViewportSubsystem,
+                     "A widget cannot be added to the game viewport while it detaches widgets");
+        return Result<void>::Failure(ErrorCode::Busy);
     }
 
     if (widget.IsNull() || (slot.autoRemoveOnWorldDestroyed && slot.world == nullptr)) {
@@ -301,6 +330,7 @@ void GameViewportUiSubsystem::RemovePlayer(ObjectHandle player) noexcept {
             continue;
         }
 
+        GameViewportDetachingScope detaching(detaching_);
         RemoveWidgetsWhere(
             [player](const State::Entry& entry) noexcept { return entry.player == player; });
         if (viewport_ != nullptr) {
@@ -348,15 +378,31 @@ void GameViewportUiSubsystem::RemoveWidgetsWhere(Predicate&& predicate) noexcept
 
         auto removed = RemoveWidget(widget);
         if (!removed || IsWidgetAdded(widget)) {
-            // 떼지 못했거나 통지가 오지 않은 Widget도 표에서는 지운다(표가 창과 어긋나지 않게 —
-            // 경고로 알린다).
+            // 떼지 못했거나 통지가 오지 않은 Widget도 표에서 지우고 Widget의 owner 포인터도
+            // 지운다(표가 창과 어긋나거나 낡은 포인터가 남지 않게 — 경고로 알린다).
             Log::Warning(LogGameViewportSubsystem,
                          "Could not remove a game viewport widget cleanly ({Error}); it is dropped "
                          "from the table",
                          removed ? ErrorCode::None : removed.Error());
             OnViewportWidgetRemoved(widget);
+            ForgetOwnerOf(widget);
         }
     }
+}
+
+void GameViewportUiSubsystem::ForgetOwnerOf(ObjectHandle widget) noexcept {
+    ObjectRegistry& objects = engine_->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto borrowed = objects.ResolveForWrite<ui::UserWidget>(access, widget);
+    if (!borrowed) {
+        Log::Warning(LogGameViewportSubsystem,
+                     "Could not clear the viewport owner of a dropped widget ({Error})",
+                     borrowed.Error());
+        return;
+    }
+
+    borrowed.Value().Get().Value()->ForgetViewportOwner(this);
 }
 
 } // namespace rocks

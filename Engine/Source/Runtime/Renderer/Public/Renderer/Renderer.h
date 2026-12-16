@@ -22,6 +22,7 @@
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
 #include <Renderer/VolumetricCloud.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
@@ -271,6 +272,14 @@ struct RenderViewResult {
     IntVec2 volumetricCloudTraceSize;
     uint32 volumetricCloudMode = VolumetricRenderTargetDefaultMode;
     VolumetricCloudSettings volumetricCloudSettings{};
+    // 구름 그림자 맵(44.5d절 VC4 — UE ShouldRenderCloudShadowmap, renderInMainPass는 보지 않는다):
+    // 맵을 만드는가(장면 구름 present·설정 켬·조명 view·머티리얼 있음·대기 광원 하나라도 맵을 원함
+    // — capture view는 GPU가 거른다), 층 기하(world km), 대기 광원 번호마다 맵을 원하는가와 그 광원
+    // 값이다. 맵 공간(행렬·기준점)은 GPU가 프레임의 첫 조명 view 카메라로 한 번 정한다.
+    bool volumetricCloudShadow = false;
+    VolumetricCloudLayer volumetricCloudLayer{};
+    bool volumetricCloudShadowWanted[VolumetricCloudShadowMaxLights] = {};
+    RenderLightDesc volumetricCloudShadowLights[VolumetricCloudShadowMaxLights]{};
     SkyAtmosphereViewData skyAtmosphereView;
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.

@@ -62,6 +62,7 @@
 #include <EditorBackend/Documents/LoadingSavingSettings.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.generated.h>
 #include <EditorBackend/SourceCode/SourceCodeAccessSettings.h>
+#include <EditorBackend/WorldEditing/EditorWorldAssetNotices.h>
 #include <EditorFramework/SourceCode/SourceCodeAccess.h>
 #include <SourceCodeAccess/SourceCodeLauncher.h>
 #include <Graphics/GraphicsBackendRegistry.h>
@@ -431,6 +432,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::Error(LogEditorFramework,
                    "Asset editing could not start ({Error}); asset windows cannot open",
                    ErrorCodeName(started.Error()));
+    }
+
+    // 에셋 패키지 변경을 편집 World 서비스에 넘긴다(40장 40.19절 2 — 지형 TNR23 2). 에셋 편집
+    // 기반 뒤에 만들어 먼저 부순다. 걸지 못하면 서비스가 에셋 변경을 모른 채 계속한다(원인은
+    // Error).
+    EditorWorldAssetNotices worldAssetNotices(assetEditing.Editing(), worldServices);
+    if (assetEditing.IsStarted()) {
+        if (auto started = worldAssetNotices.Start(); !started) {
+            Log::Error(LogEditorFramework,
+                       "Asset change notices for editor World services could not start "
+                       "({Error}); services do not see asset edits",
+                       ErrorCodeName(started.Error()));
+        }
     }
 
     ShellAssetKinds shellKinds(allocator);
@@ -814,6 +828,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellSparksSave* sparksSave;
         ShellSparksCommands* sparksCommands;
         SourceCodeAccess* sourceCode;
+        EditorWorldServices* worldServices;
         // 셸 프레임 번호다(로그 프레임 칸 — STD180 3, 1부터).
         uint64 shellFrame = 0;
     };
@@ -829,7 +844,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                               .sparks = &sparksDictionary,
                               .sparksSave = &sparksSave,
                               .sparksCommands = &sparksCommands,
-                              .sourceCode = &sourceCode};
+                              .sourceCode = &sourceCode,
+                              .worldServices = &worldServices};
     FrameTargets* frame = &frameTargets;
     ShellAutosave* shellAutosave = autosave.Get();
     windows.SetFrameUpdate(Delegate<void()>::CreateLambda([frame]() noexcept {
@@ -850,6 +866,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         frame->sourceCode->Tick(seconds);
         // 저장 compile이 꺼지면(프로젝트 폴더가 지워짐) 명령 항목 툴팁이 사유로 바뀐다(c2-D4).
         frame->sparksCommands->Refresh();
+        // 편집 World 서비스의 프레임 처리다(40장 40.19절 3 — UE ULandscapeSubsystem::Tick의
+        // TickLayers). Tryout 앞이라 Play를 시작하는 프레임에도 먼저 끝나고, Tryout 세션 중에는
+        // 돌지 않는다(UE GEditor->PlayWorld == nullptr일 때만).
+        if (!frame->tryout->HasSession()) {
+            frame->worldServices->Tick();
+        }
+
         frame->tryout->Tick();
         frame->progress->SyncWindow();
         frame->assetWindows->Tick();

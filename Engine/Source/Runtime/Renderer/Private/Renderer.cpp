@@ -1179,6 +1179,20 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
             VolumetricCloudRenderTargetOf(result.view.renderSize, result.volumetricCloudMode, 0u)
                 .traceSize;
         result.volumetricCloudConstants = VolumetricCloudConstants{};
+        // 구름 그림자 맵(44.5d절 VC4)은 주 pass 그리기와 따로 본다.
+        result.volumetricCloudShadow = false;
+        result.volumetricCloudLayer = VolumetricCloudLayerOf(cloud, cloudLights.SkyAtmosphere());
+        for (uint32 index = 0; index < VolumetricCloudShadowMaxLights; ++index) {
+            const RenderLightDesc* light = cloudLights.AtmosphereLight(index);
+            result.volumetricCloudShadowWanted[index] =
+                cloud.present && volumetricCloud_.enabled && result.view.lighting &&
+                !cloud.material.IsNull() && VolumetricCloudShadowMapWanted(light, volumetricCloud_);
+            result.volumetricCloudShadowLights[index] =
+                light != nullptr ? *light : RenderLightDesc{};
+            result.volumetricCloudShadow =
+                result.volumetricCloudShadow || result.volumetricCloudShadowWanted[index];
+        }
+
         if (result.volumetricCloud) {
             if (cloud.usePerSampleAtmosphericLightTransmittance &&
                 !volumetricCloudPerSampleTransmittanceReported_) {

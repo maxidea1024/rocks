@@ -36,16 +36,18 @@ public:
     // 그 World의 자동 제거 Widget을 떼고, 끈 Widget의 World 포인터를 지운다.
     void OnWorldDestroyed(Engine& engine, World& world) noexcept override;
 
-    // 게임 창을 건다. 이미 알려진 플레이어마다 layer를 만든다. 두 번째 Attach는 AlreadyExists,
-    // Initialize 전은 NotReady, layer 생성 오류는 그 오류(만든 layer를 되돌린다).
+    // 게임 창을 건다. 이미 알려진 플레이어마다 layer를 만든다. viewport에 역참조를 남겨 붙은 채
+    // 지워지면 스스로 떨어지게 한다. 두 번째 Attach는 AlreadyExists, Initialize 전은 NotReady,
+    // layer 생성 오류는 그 오류(만든 layer를 되돌린다).
     Result<void> Attach(GameViewportUi& viewport) noexcept;
     // 붙은 Widget을 모두 떼고(표도 빈다) 플레이어 layer를 지운 뒤 창을 놓는다. 붙지 않았으면 아무
-    // 것도 하지 않는다. 다시 Attach하면 빈 layer부터다.
+    // 것도 하지 않는다. 다시 Attach하면 빈 layer부터다. 떼는 동안 AddWidget은 Busy다.
     void Detach() noexcept;
     GameViewportUi* Viewport() const noexcept;
 
-    // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, 자동 제거인데 world가
-    // null이면 InvalidArgument, 이미 붙었으면 AlreadyExists, 없는 Widget은 Resolve 오류.
+    // 전체 화면 canvas에 붙인다(UE AddWidget). 오류: 창이 없으면 NotReady, Detach·플레이어 제거가
+    // 떼는 중이면 Busy, 자동 제거인데 world가 null이면 InvalidArgument, 이미 붙었으면
+    // AlreadyExists, 없는 Widget은 Resolve 오류.
     Result<void> AddWidget(ObjectHandle widget, const GameViewportWidgetSlot& slot = {}) noexcept;
     // 그 플레이어 layer에 붙인다(UE AddWidgetForPlayer). Widget에 소유 플레이어가 없으면 그
     // 플레이어로 정한다. 다른 플레이어가 소유하면 InvalidArgument다(UE와 다른 점 — 51.5절). 모르는
@@ -77,10 +79,14 @@ private:
     // 조건에 맞는 Widget을 먼저 모은 뒤 뗀다(떼는 동안 통지가 표를 지운다 — UE HandleRemoveWorld).
     template <class Predicate>
     void RemoveWidgetsWhere(Predicate&& predicate) noexcept;
+    // 통지 없이 표에서 버린 Widget의 owner 포인터를 지운다(이 Subsystem일 때만).
+    void ForgetOwnerOf(ObjectHandle widget) noexcept;
 
     Engine* engine_ = nullptr;
     GameViewportUi* viewport_ = nullptr;
     UniquePtr<State> state_;
+    // Detach·플레이어 제거가 Widget을 떼는 중이다(그동안 AddWidget은 Busy).
+    bool detaching_ = false;
 };
 
 } // namespace rocks

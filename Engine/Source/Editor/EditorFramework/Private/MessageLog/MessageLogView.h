@@ -61,13 +61,21 @@ public:
     // 직접 부른다).
     void Refresh() noexcept;
 
+    // 보이는 행·선택이 지금 등록부·고른 listing과 맞는지다(둘의 Version이 마지막으로 다시 지을 때와
+    // 같다 — 37-EI6f4d.ko.md d3 리뷰 M1). 낡았으면 보이는 행의 index가 범위를 넘거나 다른 메시지를
+    // 가리킬 수 있다. 읽기만 하는 것(고른 글·Open Source 활성·행 묶기)은 낡았으면 빈 값·거짓이다.
+    bool IsCurrent() const noexcept;
+    // 낡았으면 그 자리에서 다시 짓고 거짓이다(선택이 지워진다). 사용자 동작(Copy·Enter·Open
+    // Source·행 메뉴·위치 글 누름)은 먼저 부르고, 거짓이면 아무것도 하지 않는다. 맞으면 참이다.
+    bool EnsureCurrent() noexcept;
+
     // 고른 범주의 등록부 index다(없으면 NoListing).
     usize SelectedListing() const noexcept {
         return selectedListing_;
     }
 
-    // index(< 등록부 Count) 범주를 고르고 메시지 목록을 다시 짓는다(선택은 지운다). 오류: 범위 밖
-    // InvalidArgument.
+    // 등록부 index(< 등록부 Count) 범주를 고르고 메시지 목록을 다시 짓는다(선택은 지운다). 범주
+    // 목록이 낡았으면 먼저 다시 짓는다. 오류: 범위 밖 InvalidArgument.
     Result<void> SelectListing(usize index) noexcept;
 
     bool IsSeverityShown(MessageLogSeverity severity) const noexcept;

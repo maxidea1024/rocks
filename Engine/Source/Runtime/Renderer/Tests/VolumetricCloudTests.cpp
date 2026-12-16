@@ -37,6 +37,25 @@ render::VolumetricCloudLayer DefaultLayer() noexcept {
     return render::VolumetricCloudLayerOf(DefaultCloud(), render::RenderSkyAtmosphereDesc{});
 }
 
+// 그림자 맵 콜백 시험 문맥이다: 광원 0이고 위치가 광선 위(방향 × 거리)·층 안(minCm–maxCm)이면
+// opticalDepth, 아니면 NaN(결과를 망가뜨려 잘못된 호출을 드러낸다)이다.
+struct CloudShadowProbe {
+    double opticalDepth = 0.0;
+    Vec3d direction;
+    double minCm = 0.0;
+    double maxCm = 0.0;
+};
+
+double CloudShadowProbeDepth(uint32 light, const Vec3d& translatedCm,
+                             const void* context) noexcept {
+    const CloudShadowProbe& probe = *static_cast<const CloudShadowProbe*>(context);
+    const double along = Dot(translatedCm, probe.direction);
+    const double off = (translatedCm - probe.direction * along).Length();
+    const bool valid =
+        light == 0 && off <= 1.0e-9 * along && along >= probe.minCm && along <= probe.maxCm;
+    return valid ? probe.opticalDepth : platform::PlatformMath::QuietNaN<double>();
+}
+
 } // namespace volumetric_cloud_tests_file
 
 using namespace volumetric_cloud_tests_file;
@@ -506,6 +525,65 @@ TEST(Renderer_VolumetricCloudLayerReference) {
     result = render::EvaluateVolumetricCloudLayerReference(input);
     CHECK(result.color.w == 1.0 && CloudNear(result.depthKm.x, 0.5, 1.0e-9) &&
           CloudNear(result.depthKm.y, 0.5, 1.0e-9));
+}
+
+// 광원 투과율 방식(44.5d절 VC4b): 위에서 비추는 광원 하나만 있으면(발광·sky 없음) 휘도는 광원
+// 투과율에 비례한다. None은 투과율 1이라 RayMarch보다 밝고, ShadowMap 광학 깊이 0은 None과 같고 1은
+// None × e^(−1)이다. 콜백은 광원 0·광선 위 층 안 위치만 받는다. 콜백 없는 ShadowMap은 NaN이다. 항
+// 투과율은 exp(−OD × f^o)다(항 2는 f²).
+TEST(Renderer_VolumetricCloudLayerReferenceLightTransmittance) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    render::VolumetricCloudLayerReferenceInput input;
+    input.layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.depthCm = 1.0e12;
+    input.sampleCountMax = 64.0;
+    input.settings.sampleMinCount = 64;
+    input.shadowSampleCount = 10.0;
+    input.shadowTracingDistanceCm = 15.0 * CloudKm;
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+    input.albedo = Vec3d(0.5, 0.5, 0.5);
+    input.lights[0].toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.lights[0].enabled = true;
+    const render::VolumetricCloudLayerReferenceResult rayMarch =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.lightTransmittance = render::VolumetricCloudLightTransmittance::None;
+    const render::VolumetricCloudLayerReferenceResult none =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(none.color.x > rayMarch.color.x && rayMarch.color.x > 0.0);
+    CHECK(none.color.w == rayMarch.color.w);
+
+    CloudShadowProbe probe;
+    probe.direction = input.direction;
+    probe.minCm = 1.0 * CloudKm;
+    probe.maxCm = 2.0 * CloudKm;
+    input.lightTransmittance = render::VolumetricCloudLightTransmittance::ShadowMap;
+    input.shadowOpticalDepth = &CloudShadowProbeDepth;
+    input.shadowContext = &probe;
+    render::VolumetricCloudLayerReferenceResult mapped =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(mapped.color.x == none.color.x && mapped.color.w == none.color.w);
+    probe.opticalDepth = 1.0;
+    mapped = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(mapped.color.x, none.color.x * platform::PlatformMath::Exp(-1.0),
+                            1.0e-9));
+    CHECK(mapped.color.w == none.color.w);
+
+    input.shadowOpticalDepth = nullptr;
+    mapped = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(platform::PlatformMath::IsNaN(mapped.color.x) &&
+          platform::PlatformMath::IsNaN(mapped.color.w));
+
+    CHECK(CloudNear(render::VolumetricCloudShadowMapOctaveTransmittance(2.0, 0.5, 0),
+                    platform::PlatformMath::Exp(-2.0), 1.0e-15));
+    CHECK(CloudNear(render::VolumetricCloudShadowMapOctaveTransmittance(2.0, 0.5, 1),
+                    platform::PlatformMath::Exp(-1.0), 1.0e-15));
+    CHECK(CloudNear(render::VolumetricCloudShadowMapOctaveTransmittance(2.0, 0.5, 2),
+                    platform::PlatformMath::Exp(-0.5), 1.0e-15));
 }
 
 } // namespace rocks::test

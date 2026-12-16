@@ -189,7 +189,8 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
 
     // 편집 World 서비스를 시작한다(40.16절 4 — 실패하면 목록이 시작한 것을 이미 끝냈다).
     if (config_.worldServices != nullptr) {
-        if (auto started = config_.worldServices->StartWorld(*world_, document_->History());
+        if (auto started =
+                config_.worldServices->StartWorld(*world_, document_->History(), *config_.assets);
             !started) {
             return fail(Move(started));
         }

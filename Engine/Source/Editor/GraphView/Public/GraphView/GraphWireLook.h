@@ -8,8 +8,9 @@ namespace rocks::editor {
 // 연결선 색·두께 계산이다(Docs/Design/NodeGraph 11.4절 NG5b2·GD-V15 — UE
 // FKismetConnectionDrawingPolicy::DetermineWiringStyle·FConnectionDrawingPolicy::ApplyHoverDeemphasis).
 
-// 기본 두께다(UE DefaultDataWireThickness·DefaultExecutionWireThickness, 패널 px).
-inline constexpr float GraphDataWireThickness = 1.5f;
+// 기본 두께다(패널 px — 데이터 2는 Docs/Design/MaterialEditor 3장 MEG7, 흐름 2.5는 UE
+// DefaultExecutionWireThickness. UE 데이터 기본 1.5보다 굵게).
+inline constexpr float GraphDataWireThickness = 2.0f;
 inline constexpr float GraphFlowWireThickness = 2.5f;
 // 비활성 노드(통과 핀 제외)에 닿은 선의 색 배율과 두께다.
 inline constexpr float GraphDisabledWireColorScale = 0.5f;

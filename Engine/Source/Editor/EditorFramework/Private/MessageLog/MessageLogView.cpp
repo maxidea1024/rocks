@@ -119,7 +119,8 @@ Result<void> MessageLogView::Initialize() noexcept {
     categories_->SetSelectionMode(ui::ListSelectionMode::Single);
     categories_->SetOnSelectionChanged(
         Delegate<void(ui::SelectionCause)>::CreateLambda([self](ui::SelectionCause) noexcept {
-            if (self->selectingCategory_) {
+            // 낡은 범주 목록의 index는 다른 listing일 수 있다 — 다시 지은 쪽이 고른다.
+            if (self->selectingCategory_ || !self->EnsureCurrent()) {
                 return;
             }
 
@@ -134,19 +135,16 @@ Result<void> MessageLogView::Initialize() noexcept {
     messages_->SetOnItemDoubleClicked(
         Delegate<void(uint64)>::CreateLambda([self](uint64 key) noexcept {
             const usize row = IndexOf(key);
-            if (row < self->VisibleCount()) {
+            if (self->EnsureCurrent() && row < self->VisibleCount()) {
                 self->OpenMessageSource(self->VisibleMessage(row));
             }
         }));
     initialized_ = true;
+    // 범주 다시 짓기가 첫 listing을 고르고 메시지 목록을 짓는다.
     RebuildCategories();
     usize requested = 0;
     if (registry_.TakeShowRequest(requested)) {
         (void)SelectListing(requested);
-    } else if (registry_.Count() != 0) {
-        (void)SelectListing(0);
-    } else {
-        RebuildMessages();
     }
 
     return Result<void>::Success();
@@ -290,7 +288,29 @@ void MessageLogView::Refresh() noexcept {
     }
 }
 
+bool MessageLogView::IsCurrent() const noexcept {
+    if (!initialized_ || registry_.Version() != registryVersion_) {
+        return false;
+    }
+
+    const MessageLogListing* listing = SelectedListingObject();
+    return listing == nullptr || listing->Version() == listingVersion_;
+}
+
+bool MessageLogView::EnsureCurrent() noexcept {
+    if (IsCurrent()) {
+        return true;
+    }
+
+    Refresh();
+    return false;
+}
+
 Result<void> MessageLogView::SelectListing(usize index) noexcept {
+    if (initialized_ && registry_.Version() != registryVersion_) {
+        RebuildCategories();
+    }
+
     if (index >= registry_.Count() || index >= categoryNames_.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -346,6 +366,10 @@ const Text& MessageLogView::CategoryName(usize index) const noexcept {
 
 Result<void> MessageLogView::SelectedMessages(Array<usize>& out) const noexcept {
     out.Clear();
+    if (!IsCurrent()) {
+        return Result<void>::Success();
+    }
+
     for (usize row = 0; row < visible_.Size(); ++row) {
         if (messages_->IsSelected(KeyOf(row))) {
             if (auto added = out.TryPushBack(visible_[row]); !added) {
@@ -400,6 +424,10 @@ Result<void> MessageLogView::SelectedText(String& out) const noexcept {
 }
 
 void MessageLogView::CopySelected() noexcept {
+    if (!EnsureCurrent()) {
+        return;
+    }
+
     String text(allocator_);
     if (auto made = SelectedText(text); !made) {
         Log::Warning(LogEditorFramework, "The Message Log could not copy the messages ({Error})",
@@ -425,7 +453,7 @@ void MessageLogView::CopySelected() noexcept {
 
 bool MessageLogView::CanOpenSelectedSource() const noexcept {
     const MessageLogListing* listing = SelectedListingObject();
-    if (listing == nullptr) {
+    if (listing == nullptr || !IsCurrent()) {
         return false;
     }
 
@@ -439,6 +467,10 @@ bool MessageLogView::CanOpenSelectedSource() const noexcept {
 }
 
 void MessageLogView::OpenSelectedSource() noexcept {
+    if (!EnsureCurrent()) {
+        return;
+    }
+
     const MessageLogListing* listing = SelectedListingObject();
     if (listing == nullptr) {
         return;
@@ -454,7 +486,7 @@ void MessageLogView::OpenSelectedSource() noexcept {
 
 void MessageLogView::OpenMessageSource(usize message) noexcept {
     const MessageLogListing* listing = SelectedListingObject();
-    if (listing == nullptr || message >= listing->Count()) {
+    if (listing == nullptr || !IsCurrent() || message >= listing->Count()) {
         return;
     }
 
@@ -534,11 +566,9 @@ Result<SharedPtr<ui::Element>> MessageLogView::MakeRowMenu() noexcept {
 }
 
 void MessageLogView::RebuildCategories() noexcept {
-    // 고른 listing은 등록 번호로 잇는다(앞 항목이 빠지면 index가 밀린다).
-    const uint32 selectedSerial =
-        selectedListing_ < registry_.Count() && selectedListing_ < categoryNames_.Size()
-            ? selectedSerial_
-            : 0;
+    // 고른 listing은 등록 번호로만 잇는다(앞 항목이 빠지면 index와 Count가 함께 준다 — d3 리뷰
+    // S1).
+    const uint32 selectedSerial = selectedSerial_;
     categoryNames_.Clear();
     for (usize index = 0; index < registry_.Count(); ++index) {
         if (auto added = categoryNames_.TryPushBack(registry_.NameAt(index).Clone()); !added) {
@@ -564,25 +594,25 @@ void MessageLogView::RebuildCategories() noexcept {
         kept = 0;
     }
 
-    if (kept == NoListing) {
-        selectedListing_ = NoListing;
-        selectedSerial_ = 0;
-        RebuildMessages();
-        return;
+    selectedListing_ = kept;
+    if (kept != NoListing) {
+        selectingCategory_ = true;
+        categories_->ClearSelection();
+        (void)categories_->SetItemSelection(KeyOf(kept), true);
+        selectingCategory_ = false;
     }
 
-    const bool changed = registry_.SerialAt(kept) != selectedSerial;
-    selectedListing_ = kept;
-    selectingCategory_ = true;
-    categories_->ClearSelection();
-    (void)categories_->SetItemSelection(KeyOf(kept), true);
-    selectingCategory_ = false;
-    if (changed) {
-        RebuildMessages();
-    }
+    // 등록부가 바뀌면 메시지 목록도 다시 짓는다(보이는 행이 지금 등록부와 맞는다 — d3 리뷰 M1).
+    RebuildMessages();
 }
 
 void MessageLogView::RebuildMessages() noexcept {
+    // 범주가 낡았으면 그쪽이 다시 지으면서 여기로 돌아온다(index가 지금 등록부의 것이 된다).
+    if (registry_.Version() != registryVersion_) {
+        RebuildCategories();
+        return;
+    }
+
     visible_.Clear();
     const MessageLogListing* listing = SelectedListingObject();
     selectedSerial_ = listing != nullptr ? registry_.SerialAt(selectedListing_) : 0;
@@ -657,6 +687,7 @@ Result<void> MessageLogView::Arrange(const ui::Geometry& geometry) noexcept {
 ui::KeyReply MessageLogView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     const input::InputEvent& event = key.input;
     if (event.type == input::InputEventType::KeyDown) {
+        (void)EnsureCurrent();
         const bool command = (key.chord.control || key.chord.super) && !key.chord.alt;
         if (command && event.key == input::Key::C) {
             CopySelected();
@@ -686,6 +717,11 @@ ui::PointerReply MessageLogView::OnPointerEvent(const ui::PointerEvent& event) n
     const uint64 key = MessageKeyAt(event.position);
     if (key == 0) {
         return Element::OnPointerEvent(event);
+    }
+
+    // 낡은 행을 눌렀으면 다시 짓기만 한다(누른 행은 이미 다른 메시지일 수 있다).
+    if (!EnsureCurrent()) {
+        return {.handled = true};
     }
 
     if (!messages_->IsSelected(key)) {
