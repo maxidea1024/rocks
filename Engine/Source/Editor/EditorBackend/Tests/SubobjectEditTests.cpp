@@ -3,6 +3,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/RegistryEditing.h>
+#include <EditorBackend/Transactions/ObjectReplaceScope.h>
 #include <EditorBackend/Transactions/TransactionScope.h>
 #include <EditorBackend/WorldEditing/StructuralEdits.h>
 #include <Object/EditObjects.h>
@@ -25,7 +26,8 @@
 // 일반 하위 객체 구조 기록 시험이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 SO1 —
 // 지형 TNR20): NewSubobjectRecorded·DestroySubobjectsRecorded의 undo·redo 왕복(같은 handle·이름·
 // Outer·필드·부가 byte), Discard라 CollectInners(레벨 저장)에 없음, 있음 고정(목록에서 뺀 동안·같은
-// 적용 안 회수·다른 기록이 되살린 뒤), 거부, 열린 Transaction 없음.
+// 적용 안 회수·다른 기록이 되살린 뒤), 거부, 열린 Transaction 없음, reload remap 뒤 있음 고정이
+// 새 handle로 옮겨 감(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 4 — RM1b).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -35,6 +37,8 @@ namespace subobject_edit_tests_file {
 using editor::DestroyActorsRecorded;
 using editor::DestroySubobjectsRecorded;
 using editor::NewSubobjectRecorded;
+using editor::ObjectRemapInput;
+using editor::ObjectReplaceScope;
 using editor::RegistryEditing;
 using editor::SpawnActorRecorded;
 using editor::TransactionEvent;
@@ -749,6 +753,50 @@ TEST(SubobjectEdit_PinReleaseAndNameReuse) {
     REQUIRE(fixture.Collect());
     CHECK(!fixture.IsAlive(third));
     CHECK(!fixture.IsAlive(fixture.actor));
+}
+
+// reload remap: 생성 기록의 루트를 새 하위 객체로 바꾸면 있음 고정이 새 handle로 옮겨 가(옛 객체는
+// 회수되고 새 객체는 산다) undo가 새 객체를 없애고 redo가 되살린다.
+TEST(SubobjectEdit_RemapMovesPresentPin) {
+    SubobjectFixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = *fixture.world;
+    TransactionHistory& history = fixture.History();
+    ObjectHandle layer;
+    {
+        TransactionScope scope(history, "Create Layer");
+        auto created =
+            NewSubobjectRecorded<NativePayloadObject>(history, world, fixture.probe, "Layer");
+        REQUIRE(created);
+        layer = created.Value();
+    }
+
+    RootRef<Object> made = fixture.MakeLoose(fixture.probe, StringView("Fresh"));
+    REQUIRE(made.IsValid());
+    const ObjectHandle fresh = made.Handle();
+    const ObjectReplacement pairs[] = {{layer, fresh}};
+    {
+        ObjectReplaceScope scope(history);
+        REQUIRE(scope.IsOpen());
+        auto remapped = history.RemapObjects(ObjectRemapInput{pairs, {}, {}});
+        REQUIRE(remapped);
+        CHECK(!remapped.Value().reset);
+    }
+
+    made.Reset();
+    REQUIRE(fixture.Collect());
+    CHECK(!fixture.IsAlive(layer));
+    CHECK(fixture.IsAlive(fresh));
+
+    auto undone = history.Undo();
+    REQUIRE(undone);
+    CHECK(undone.Value().structuralFailed == 0);
+    CHECK(!fixture.IsAlive(fresh));
+    auto redone = history.Redo();
+    REQUIRE(redone);
+    CHECK(redone.Value().structuralFailed == 0);
+    CHECK(fixture.IsAlive(fresh));
+    CHECK(fixture.Child(fixture.probe, "Fresh") == fresh);
 }
 
 } // namespace subobject_edit_tests_file

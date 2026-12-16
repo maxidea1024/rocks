@@ -1,6 +1,7 @@
+#include <EditorBackend/Transactions/TransactionHistory.h>
+
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/ObjectRemapTable.h>
-#include <EditorBackend/Transactions/TransactionHistory.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
@@ -39,10 +40,21 @@ ObjectHandle CountHistoryRemap(void* user, ObjectHandle handle) noexcept {
     return handle;
 }
 
-bool IsHistoryRemapAlive(ObjectRegistry& registry, const ObjectAccessContext& access,
-                         ObjectHandle handle) noexcept {
+// 대상이 지금 살아 있는지다. 회수된 handle(StaleHandle)과 Alive가 아닌 상태(Unreachable 등)는
+// 없음이고, 그 밖의 오류(WrongThread 등 계약 위반)는 그대로 돌려준다(조용히 묶기를 건너뛰지
+// 않는다).
+Result<bool> IsHistoryRemapAlive(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                 ObjectHandle handle) noexcept {
     auto state = registry.InspectLifecycle(access, handle);
-    return state && state.Value() == ObjectLifecycle::Alive;
+    if (!state) {
+        if (state.Error() == ErrorCode::StaleHandle) {
+            return Result<bool>::Success(false);
+        }
+
+        return Result<bool>::Failure(state.Error());
+    }
+
+    return Result<bool>::Success(state.Value() == ObjectLifecycle::Alive);
 }
 
 } // namespace
@@ -75,9 +87,15 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
         return Result<ObjectRemapOutcome>::Success(outcome);
     }
 
-    replaceChanged_ = true;
+    // 이미 비우기가 예약됐으면(앞 Remap의 reset 포함) 걷지 않는다 — 구간 끝에 모두 비운다.
+    if (resetRequested_) {
+        outcome.reset = true;
+        return Result<ObjectRemapOutcome>::Success(outcome);
+    }
+
     HistoryRemapCount count{&table};
     usize endedSteps = 0;
+    bool structuralChanged = false;
     ErrorCode failure = ErrorCode::None;
     const auto fail = [&failure](ErrorCode error) noexcept {
         failure = failure == ErrorCode::None ? error : failure;
@@ -93,7 +111,13 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
         }
 
         // 지금 없는 대상(구조 단계 hold)은 묶지 않는다 — 되살린 뒤 적용이 필드마다 모양을 맞춘다.
-        const bool alive = IsHistoryRemapAlive(registry_, access_, target.object);
+        auto living = IsHistoryRemapAlive(registry_, access_, target.object);
+        if (!living) {
+            fail(living.Error());
+            return;
+        }
+
+        const bool alive = living.Value();
         bool revise = moved && alive;
         if (!moved && alive && table.HasRevisedTypes()) {
             auto lease = registry_.AcquireType(access_, target.object);
@@ -144,12 +168,15 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
     for (UniquePtr<Transaction>& transaction : transactions_) {
         for (UniquePtr<TransactionStep>& step : transaction->steps_) {
             if (step->IsStructural()) {
-                if (auto remapped = step->structural->RemapObjects(table); !remapped) {
+                auto remapped = step->structural->RemapObjects(table);
+                if (!remapped) {
                     if (remapped.Error() == ErrorCode::Destroyed) {
                         ++endedSteps;
                     } else {
                         fail(remapped.Error());
                     }
+                } else {
+                    structuralChanged = structuralChanged || remapped.Value();
                 }
 
                 continue;
@@ -181,6 +208,7 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
                      "it was reset",
                      ErrorCodeName(failure));
         RequestReset();
+        replaceChanged_ = true;
         outcome.reset = true;
         return Result<ObjectRemapOutcome>::Success(outcome);
     }
@@ -192,12 +220,21 @@ TransactionHistory::RemapObjects(const ObjectRemapInput& input) noexcept {
                   "reattach; the undo history was reset",
                   endedSteps);
         RequestReset();
+        replaceChanged_ = true;
         outcome.reset = true;
         return Result<ObjectRemapOutcome>::Success(outcome);
     }
 
     outcome.droppedTransactions = DropNoEffect();
     RefreshAllPins();
+    // 기록부가 쥔 것이 바뀌었을 때만 구간 끝에 HistoryChanged를 낸다(15.13절 2).
+    if (structuralChanged || outcome.replaced + outcome.rebound + outcome.clearedReferences +
+                                     outcome.droppedFields + outcome.droppedTargets +
+                                     outcome.droppedTransactions >
+                                 0) {
+        replaceChanged_ = true;
+    }
+
     if (outcome.droppedFields + outcome.droppedTargets + outcome.clearedReferences +
             outcome.droppedTransactions >
         0) {

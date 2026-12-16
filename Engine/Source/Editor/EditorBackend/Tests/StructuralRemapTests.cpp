@@ -17,7 +17,8 @@
 
 // World 구조 단계 reload remap 시험이다(Docs/Design/RocksStrata/15-Transactions.ko.md 15.13절 4 —
 // RM1b): 생성 기록의 루트가 새 Actor로 바뀌어 undo·redo가 새 Actor를 없애고 되살림, 부착 기록의
-// 부모 교체, Component 생성·루트 지정 기록의 교체, 루트·부착 부모가 ended면 구간 끝 비우기.
+// 부모 교체, Component 생성·루트 지정 기록의 교체, 루트·부착 부모가 ended면 구간 끝 비우기, 삭제
+// 기록의 없음 쪽 owner가 바뀌면 구간 끝 비우기(새 Outer 아래로는 같은 handle로 되살릴 수 없음).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -26,6 +27,7 @@ namespace structural_remap_tests_file {
 
 using editor::AddComponentRecorded;
 using editor::AttachRecorded;
+using editor::DestroyComponentsRecorded;
 using editor::ObjectRemapInput;
 using editor::ObjectRemapOutcome;
 using editor::ObjectReplaceScope;
@@ -257,6 +259,33 @@ TEST(StructuralRemap_ComponentRootFollowsFresh) {
     REQUIRE(history.Redo());
     CHECK(fixture.IsAlive(fresh));
     CHECK(fixture.RootOf(actor) == fresh);
+}
+
+// 삭제 기록: 없음 쪽 항목의 owner가 pairs면 되살릴 수 없으므로(붙잡은 슬롯은 (Outer, 이름)으로
+// 맞춘다) 구간 끝에 기록부를 비운다.
+TEST(StructuralRemap_DestroyedComponentOwnerReplacedResets) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    TransactionHistory& history = fixture.History();
+    const ObjectHandle old = fixture.Spawn();
+    REQUIRE(!old.IsNull());
+    const ObjectHandle component = fixture.AddScene(old);
+    REQUIRE(!component.IsNull());
+    {
+        TransactionScope scope(history, "Delete Component");
+        const ObjectHandle doomed[] = {component};
+        REQUIRE(DestroyComponentsRecorded(history, *fixture.world, doomed));
+    }
+
+    REQUIRE(!fixture.IsAlive(component));
+    const ObjectHandle fresh = fixture.Spawn();
+    REQUIRE(!fresh.IsNull());
+    const ObjectReplacement pairs[] = {{old, fresh}};
+    auto remapped = fixture.Remap(ObjectRemapInput{pairs, {}, {}});
+    REQUIRE(remapped);
+    CHECK(remapped.Value().reset);
+    CHECK(history.UndoCount() == 0);
+    CHECK(history.RedoCount() == 0);
 }
 
 } // namespace structural_remap_tests_file

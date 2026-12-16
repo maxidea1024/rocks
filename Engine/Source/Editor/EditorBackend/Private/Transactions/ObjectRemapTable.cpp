@@ -10,36 +10,20 @@ bool RemapPairFromLess(const ObjectReplacement& left, const ObjectReplacement& r
     return ObjectHandleLess(left.from, right.from);
 }
 
+// pair의 from과 handle을 비교한다(algo::LowerBound 키 비교).
+bool RemapPairFromBefore(const ObjectReplacement& pair, const ObjectHandle& handle) noexcept {
+    return ObjectHandleLess(pair.from, handle);
+}
+
 // from으로 정렬한 pairs에서 handle 자리다(없으면 크기).
 usize FindRemapPair(Span<const ObjectReplacement> pairs, ObjectHandle handle) noexcept {
-    usize low = 0;
-    usize high = pairs.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (ObjectHandleLess(pairs[middle].from, handle)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < pairs.Size() && pairs[low].from == handle ? low : pairs.Size();
+    const usize at = algo::LowerBound(pairs, handle, &RemapPairFromBefore);
+    return at < pairs.Size() && pairs[at].from == handle ? at : pairs.Size();
 }
 
 // 정렬한 handles에 handle이 있는지다.
 bool ContainsSortedHandle(Span<const ObjectHandle> handles, ObjectHandle handle) noexcept {
-    usize low = 0;
-    usize high = handles.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (ObjectHandleLess(handles[middle], handle)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    return low < handles.Size() && handles[low] == handle;
+    return algo::BinarySearch(handles, handle, &ObjectHandleLess) != algo::NotFound;
 }
 
 } // namespace
@@ -91,8 +75,10 @@ Result<void> ObjectRemapTable::Build(const ObjectRemapInput& input) noexcept {
         }
     }
 
+    // ended는 from에도 to에도 없어야 한다(to가 ended면 옛 객체가 끝난 객체로 바뀐다).
     for (const ObjectHandle handle : ended) {
-        if (handle.IsNull() || FindRemapPair(pairs.View(), handle) != pairs.Size()) {
+        if (handle.IsNull() || FindRemapPair(pairs.View(), handle) != pairs.Size() ||
+            ContainsSortedHandle(tos.View(), handle)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
