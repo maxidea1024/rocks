@@ -58,6 +58,10 @@ SparksSaveMark ClassifySparksSavePath(StringView path, platform::DirectoryChange
 
 // 훑기 시간 로그의 단위 환산이다.
 constexpr double SparksSaveMillisecondsPerSecond = 1000.0;
+// 셸이 닫힐 때 취소한 compile이 끝나기를 기다리는 상한이다(32.122절 M1 — 도구가 잠금을 남기지
+// 않게).
+constexpr uint32 SparksSaveCloseWaitMilliseconds = 10000;
+constexpr uint32 SparksSaveMillisecondsPerSecondCount = 1000;
 // Output Log 진단 글의 inline 칸이다(넘으면 allocator로 자란다).
 constexpr usize SparksSaveDiagnosticTextBytes = 512;
 
@@ -95,9 +99,18 @@ ShellSparksSave::ShellSparksSave(Allocator& allocator, ProjectBuildProcess& proc
 }
 
 ShellSparksSave::~ShellSparksSave() noexcept {
-    // 자식은 process 소멸이 끝낸다(자손 포함 — PlatformProjectBuildProcess).
+    // 도는 compile은 정상 취소로 멈추고 끝을 기다린다(32.122절 M1 — 도구를 죽이면 잠금 파일이
+    // 남는다). 상한 안에 끝나지 않으면 process 소멸이 자손까지 끝낸다.
     if (compile_.State() == ProjectRebuildState::Running) {
-        Log::Warning(LogSparksSave, "The Sparks compile is stopped because the shell closes");
+        Log::Info(LogSparksSave, "Waiting for the Sparks compile to stop before the shell closes");
+        compile_.Cancel();
+        compile_.WaitToFinish(*this, SparksSaveCloseWaitMilliseconds);
+        if (compile_.State() == ProjectRebuildState::Running) {
+            Log::Warning(LogSparksSave,
+                         "The Sparks compile did not stop within {Seconds} s and is ended; if the "
+                         "next compile reports a held lock, delete the lock file it names",
+                         SparksSaveCloseWaitMilliseconds / SparksSaveMillisecondsPerSecondCount);
+        }
     }
 
     // 도는 compile의 진행 작업은 취소로 끝낸다(handle 소멸의 Abandoned Warning을 겹쳐 남기지
@@ -225,8 +238,11 @@ void ShellSparksSave::Mark(SparksSaveMark mark, double nowSeconds) noexcept {
 
     mark_ = StrongerSparksSaveMark(mark_, mark);
     markedAt_ = nowSeconds;
-    // 새 표시는 사용자 취소의 멈춤을 푼다(c2-D3).
-    suspended_ = false;
+    // 새 변경 표시(저장 사건·명령)는 사용자 취소의 멈춤을 푼다(c2-D3). 확인 표시(감시 넘침·Poll
+    // 실패·종류 모르는 지우기)는 풀지 않는다(32.122절 S1).
+    if (mark == SparksSaveMark::Change) {
+        suspended_ = false;
+    }
 }
 
 void ShellSparksSave::Tick(double nowSeconds) noexcept {
@@ -380,6 +396,13 @@ void ShellSparksSave::HandleDiagnosticLine() noexcept {
 }
 
 void ShellSparksSave::HandleUnparsedLine(StringView line, uint32 outOfMemoryBefore) noexcept {
+    // 취소한 compile의 글 줄(러너의 `ROCKS-BUILD-CANCELLED` 등)은 오류가 아니다. 목록은 버리므로
+    // incomplete 표시도 하지 않는다(32.122절 M1).
+    if (compile_.CancelRequested()) {
+        Log::Info(LogSparksSave, "Output of the cancelled Sparks compile: {Line}", line);
+        return;
+    }
+
     if (output_.OutOfMemoryCount() != outOfMemoryBefore) {
         Log::Error(LogSparksSave,
                    "A Sparks compile output line could not be read ({Error}): {Line}",

@@ -17,6 +17,9 @@ constexpr StringView SdkOption = "--sdk";
 constexpr StringView ProjectOption = "--project";
 constexpr StringView TargetOption = "--target";
 constexpr StringView ConfigurationOption = "--configuration";
+// 러너의 정상 취소 신호다(입력 끝 — Rocks.Build.Cli CancelSignal, 32.122절 M1).
+constexpr StringView CancelSignalOption = "--cancel-signal";
+constexpr StringView CancelSignalStandardInput = "stdin";
 // 구조 출력·은퇴 선택지다(러너 b-D1).
 constexpr StringView FormatOption = "--format";
 constexpr StringView JsonFormat = "json";
@@ -143,6 +146,8 @@ Result<void> ProjectRebuild::Start(const ProjectRebuildRequest& request) noexcep
         {.first = request.projectName, .second = EditorTargetSuffix},
         {.first = ConfigurationOption, .second = {}},
         {.first = request.configuration, .second = {}},
+        {.first = CancelSignalOption, .second = {}},
+        {.first = CancelSignalStandardInput, .second = {}},
     };
     usize count = CommandArgumentCount;
     if (request.structuredOutput) {
@@ -263,7 +268,25 @@ void ProjectRebuild::Cancel() noexcept {
 
     cancelRequested_ = true;
     Log::Info(*log_, "Cancelling the {Work}", ProjectToolWorkName(command_));
-    process_.Terminate();
+    process_.RequestStop();
+}
+
+void ProjectRebuild::WaitToFinish(ProjectRebuildListener& listener,
+                                  uint32 maxMilliseconds) noexcept {
+    const uint32 slices = maxMilliseconds / WaitSliceMilliseconds;
+    for (uint32 slice = 0; slice < slices && state_ == ProjectRebuildState::Running; ++slice) {
+        Pump(listener);
+        if (state_ != ProjectRebuildState::Running) {
+            return;
+        }
+
+        (void)process_.WaitForExit(WaitSliceMilliseconds);
+    }
+
+    // 마지막 기다림 뒤의 끝과 남은 출력을 거둔다.
+    if (state_ == ProjectRebuildState::Running) {
+        Pump(listener);
+    }
 }
 
 bool ProjectRebuild::ReadAvailable(ProjectRebuildListener& listener) noexcept {

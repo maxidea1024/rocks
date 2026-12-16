@@ -11,7 +11,7 @@
 | LT01 | UV overlap·invalid chart·padding·texel density·alpha geometry·normal·energy·색공간 | 13.2절 배치 시험, 13.3절 에너지 시험, 13.2절 머티리얼 시험 |
 | LT02 | direct·indirect·mixed shadow 항 분리, Deferred·Forward, 5개 backend 결과 비교 | 13.5절 항 분리, 13.6절 런타임 대조 |
 | LT03 | 이동 entity·대형 mesh·얇은 벽·probe validity·cell 경계 보간·누광 | 13.7절 볼륨 라이트맵 |
-| LT04 | scenario 변경·혼합 | IG-S 단계(1.3절). 지금은 "미지원" 상태를 단언하는 음성 시험만 |
+| LT04 | scenario 변경·혼합 | IG-S 단계(1.3절) — 변경(한 벌 선택)만. 혼합은 하지 않으므로(IGD23) 혼합 사례는 계획 대비 제외로 보고한다. 지금은 "미지원" 상태를 단언하는 음성 시험만 |
 | LT05 | geometry·light·material 변경·재베이크·에셋 너겟 손상·중단/재개·stale publish 0 | 13.8절 작업 흐름 |
 | LT06 | editor·headless 동일 입력 결과, 취소·실패·반복 bake의 lease·메모리 누수 0 | 13.10절 |
 

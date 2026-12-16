@@ -33,7 +33,7 @@ Ignis는 Rocks의 정적 조명 베이커다. UE 5.8의 CPU Lightmass(`UnrealLig
 | 항목 | 미루는 이유 | 단계 |
 | --- | --- | --- |
 | 분산 bake(UE Swarm 대응) | 단일 기계 worker 프로세스가 먼저다. 입력이 직렬화된 `BakeScene`이라 나중에 원격 worker로 보낼 수 있다 | IG-D(14장) |
-| 조명 시나리오(낮·밤 등 여러 결과 선택·혼합) | 계획 14.10절이 M5·M6 범위로 둔다 | IG-S |
+| 조명 시나리오(낮·밤 등 여러 결과 중 한 벌 선택 — UE Lighting Scenario) | 계획 14.10절이 M5·M6 범위로 둔다. 여러 벌을 섞는 혼합은 하지 않는다(IGD23 — 사용자 결정) | IG-S |
 | adaptive probe volume(Unity APV 같은 자동 밀도) | 볼륨 라이트맵(UE와 같은 벽돌 세분)이 먼저다 | IG-S |
 | 반사 capture를 bake 때 찍어 저장 | Rocks는 반사 capture를 실행 중에 찍는다(Renderer 30.3절). 라이트맵이 화면에 나오면 capture에도 반영된다 | 하지 않음(11.7절) |
 | precomputed visibility(UE `PrecomputedVisibility.cpp`) | 조명이 아닌 가시성 기능이다 | 범위 밖 |

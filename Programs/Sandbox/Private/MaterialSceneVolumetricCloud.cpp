@@ -65,6 +65,10 @@ constexpr rocks::uint32 SceneClTemporalFrameId = 1;
 // 상한(대조한 수의 비율)이다.
 constexpr double SceneClBoundaryJitter = 0.01;
 constexpr double SceneClMaxBoundaryRatio = 0.02;
+// 상자 안 텍셀의 구름 없음 값 허용 오차와 깊이 버퍼 거리 상대 오차(장면 픽셀 넷 가운데
+// checkerboard가 고른 하나의 거리 — 가운데 광선과 1% 안팎)다.
+constexpr double SceneClBoxColorTolerance = 1.0e-3;
+constexpr double SceneClBoxDepthRelativeTolerance = 0.02;
 // 대조 허용 오차(RGBA16Float — 상대 2%, 절대 2e-3), 깊이(km — RG16Float), 같음 허용 오차,
 // 합성(bilinear 업샘플 — 상대 5%)이다.
 constexpr double SceneClRelativeTolerance = 0.02;
@@ -145,8 +149,15 @@ rocks::Vec3d SceneClBasisRay(const VolumetricCloudSceneReadback& run, double pix
         .Value();
 }
 
+// 카메라(원점)에서 나간 광선이 가림 상자(축 정렬)에 닿는 거리(cm — 닿지 않으면 음수)다(slab 시험).
+double SceneClBoxDistanceCm(const rocks::Vec3d& direction) noexcept;
+
 // 카메라(원점)에서 나간 광선이 가림 상자(축 정렬)에 닿는가다(slab 시험).
 bool SceneClHitsBox(const rocks::Vec3d& direction) noexcept {
+    return SceneClBoxDistanceCm(direction) >= 0.0;
+}
+
+double SceneClBoxDistanceCm(const rocks::Vec3d& direction) noexcept {
     const double origin[3] = {0.0, 0.0, 0.0};
     const double dir[3] = {direction.x, direction.y, direction.z};
     const double center[3] = {VolumetricCloudSceneBoxCenter.x, VolumetricCloudSceneBoxCenter.y,
@@ -158,7 +169,7 @@ bool SceneClHitsBox(const rocks::Vec3d& direction) noexcept {
         const double high = center[axis] + VolumetricCloudSceneBoxHalf;
         if (rocks::math::Abs(dir[axis]) < 1.0e-12) {
             if (origin[axis] < low || origin[axis] > high) {
-                return false;
+                return -1.0;
             }
 
             continue;
@@ -170,7 +181,7 @@ bool SceneClHitsBox(const rocks::Vec3d& direction) noexcept {
         tFar = rocks::math::Min(tFar, rocks::math::Max(t0, t1));
     }
 
-    return tNear <= tFar;
+    return tNear <= tFar ? tNear : -1.0;
 }
 
 // 추적 텍셀의 CPU 참조다(추적 픽셀 중심 × 2의 장면 픽셀 위치, 광선은 주어진 것).
@@ -213,6 +224,55 @@ bool SceneClNearColor(const rocks::Vec4d& actual, const rocks::Vec4d& expected, 
            SceneClNear(actual.y, expected.y, relative, absolute) &&
            SceneClNear(actual.z, expected.z, relative, absolute) &&
            SceneClNear(actual.w, expected.w, relative, absolute);
+}
+
+// 장면 픽셀 2 × 2 블록(왼쪽 위 2x, 2y — 1/2 깊이 texel 하나)의 광선이 모두 상자에 닿으면 가운데
+// 광선의 상자 거리(km), 아니면 음수다.
+double SceneClBlockBoxKm(const VolumetricCloudSceneReadback& run, rocks::int32 x,
+                         rocks::int32 y) noexcept {
+    for (rocks::int32 corner = 0; corner < 4; ++corner) {
+        if (!SceneClHitsBox(
+                SceneClBasisRay(run, x * 2.0 + (corner % 2) + 0.5, y * 2.0 + (corner / 2) + 0.5))) {
+            return -1.0;
+        }
+    }
+
+    return SceneClBoxDistanceCm(SceneClBasisRay(run, x * 2.0 + 1.0, y * 2.0 + 1.0)) / SceneClKmToCm;
+}
+
+// 상자 안 텍셀(블록 광선이 모두 상자)이 구름 없음 (0, 0, 0, 1)이고 깊이 버퍼 거리가 상자 거리인지
+// 센다(추적 좌표가 한두 픽셀 어긋나면 가장자리 텍셀이 하늘이 된다 — 44.5c절 개정 424). 크기 size의
+// 텍스처 전부를 본다.
+bool SceneClBoxTexelsMatch(const VolumetricCloudSceneReadback& run,
+                           const rocks::Array<rocks::uint8>& color,
+                           const rocks::Array<rocks::uint8>& depth, const rocks::IntVec2& size,
+                           rocks::uint32& inside) noexcept {
+    bool matches = true;
+    for (rocks::int32 y = 0; y < size.y; ++y) {
+        for (rocks::int32 x = 0; x < size.x; ++x) {
+            const double boxKm = SceneClBlockBoxKm(run, x, y);
+            if (boxKm < 0.0) {
+                continue;
+            }
+
+            ++inside;
+            const rocks::Vec4d actual = SceneClRgba(color, size.x, x, y);
+            const rocks::Vec2d actualDepth = SceneClRg(depth, size.x, x, y);
+            const bool ok =
+                SceneClNearColor(actual, rocks::Vec4d(0.0, 0.0, 0.0, 1.0), 0.0,
+                                 SceneClBoxColorTolerance) &&
+                SceneClNear(actualDepth.y, boxKm, SceneClBoxDepthRelativeTolerance, 0.0);
+            if (!ok && matches) {
+                printf("    scene CL box texel (%d, %d): (%.5f, %.5f, %.5f, %.5f) depth %.4f km, "
+                       "box %.4f km\n",
+                       x, y, actual.x, actual.y, actual.z, actual.w, actualDepth.y, boxKm);
+            }
+
+            matches = matches && ok;
+        }
+    }
+
+    return matches;
 }
 
 // 추적 결과 하나의 대조 결과다: 맞음, 층 경계(표본 하나가 층 경계에 걸려 GPU float과 CPU double의
@@ -342,6 +402,11 @@ void CheckVolumetricCloudScene(
         centerTransmittance = actual.w;
     }
 
+    rocks::uint32 traceBoxTexels = 0;
+    const bool traceBoxMatches = SceneClBoxTexelsMatch(cloud, cloud.cloudColor, cloud.cloudDepth,
+                                                       cloud.traceSize, traceBoxTexels);
+    check(traceBoxTexels > 0 && traceBoxMatches,
+          "scene CL traced texels inside the box are cloudless at the box depth");
     check(traceMatches && traceBoundary <= 1 && centerLuminance > SceneClAbsoluteTolerance &&
               centerTransmittance < 1.0,
           "scene CL traced cloud luminance, transmittance and front depth match the CPU layer "
@@ -577,6 +642,12 @@ void CheckVolumetricCloudScene(
               temporalBoundary <= rocks::math::Max(1.0, temporalCompared * SceneClMaxBoundaryRatio),
           "scene CL temporal reconstruction matches the CPU reference of the frame that last "
           "traced each texel");
+    rocks::uint32 temporalBoxTexels = 0;
+    const bool temporalBoxMatches =
+        SceneClBoxTexelsMatch(temporal, temporal.reconstructColor, temporal.reconstructDepth,
+                              temporal.reconstructSize, temporalBoxTexels);
+    check(temporalBoxTexels > 0 && temporalBoxMatches,
+          "scene CL reconstructed texels inside the box are cloudless at the box depth");
     // 합성: 상자에서 먼 하늘 픽셀은 재구성 텍셀 휘도다.
     bool temporalComposeMatches = true;
     rocks::uint32 temporalSkyPixels = 0;
@@ -602,10 +673,10 @@ void CheckVolumetricCloudScene(
     check(temporalSkyPixels > 0 && temporalComposeMatches,
           "scene CL composes the reconstructed cloud luminance over the black sky");
     printf("    scene CL: traced (%.4f, T %.4f), sky pixels %u, edge box %u sky %u, tilted %u "
-           "texels (%.4f..%.4f), temporal %u texels, layer boundary %u·%u·%u\n",
+           "texels (%.4f..%.4f), temporal %u texels, layer boundary %u·%u·%u, box texels %u·%u\n",
            centerLuminance, centerTransmittance, skyPixels, bandBoxPixels, bandSkyPixels,
            tiltedCompared, tiltedLowest, tiltedHighest, temporalCompared, traceBoundary,
-           tiltedBoundary, temporalBoundary);
+           tiltedBoundary, temporalBoundary, traceBoxTexels, temporalBoxTexels);
 }
 
 } // namespace sandbox
