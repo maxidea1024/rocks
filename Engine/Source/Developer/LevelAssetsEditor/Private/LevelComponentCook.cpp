@@ -1,5 +1,7 @@
 #include "LevelComponentCook.h"
 
+#include <AssetNugget/NuggetCache.h>
+#include <AssetNugget/NuggetKey.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -13,6 +15,7 @@
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 #include <WorldBody/WorldBody.h>
+#include <string.h>
 
 // 레벨 쿠킹의 componentData 행 쿠킹이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절).
 namespace rocks {
@@ -132,7 +135,121 @@ Result<void> CookerFailed(CookContext& context, ErrorCode error, usize index) no
     return FailComponentRow(context, AssetDiagnosticCode::None, error, index);
 }
 
-// 행 하나를 쿠킹해 state.cooked 끝에 둔다(쿠커가 빈 byte를 내면 두지 않는다).
+// 행 로그의 머리 값이다(레벨·형·키·행 색인).
+struct ComponentRowLabel {
+    AssetId level{};
+    StringView typeName{};
+    const LevelComponentCookRow* row = nullptr;
+    usize index = 0;
+};
+
+bool SameComponentBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+    return left.Size() == right.Size() &&
+           (left.IsEmpty() || memcmp(left.Data(), right.Data(), left.Size()) == 0);
+}
+
+// 행 너겟 키다(7.5절 세부 — 처리기 머리·노드 형·쿠커 형·프로필 설정·그 쿠커의 WriteLevelKey·
+// 자기 에디터 byte hash·쿠커의 WriteComponentKey). 쿠커 설정·판(WriteLevelKey)과 자기 byte는
+// 처리기가 넣으므로 쿠커가 빠뜨려도 낡은 byte를 다시 쓰지 않는다. 쿠커가 진단을 두었는지 실패 뒤에
+// 보므로 부르기 전에 진단을 비운다. 오류: 쿠커 오류, writer 오류.
+Result<ContentHash> ComponentNuggetKey(CookContext& context, NuggetCache& nuggets,
+                                       const LevelComponentDataCooker& cooker,
+                                       const LevelComponentCookInput& input,
+                                       TypeId nodeType) noexcept {
+    NuggetKeyWriter writer;
+    WriteNuggetKeyHeader(writer, LevelCookProcessorId, nuggets.ProjectGeneration());
+    writer.WriteGuid(nodeType);
+    writer.WriteGuid(input.cookerType);
+    writer.WriteDigest(context.profileSettings);
+    ClearFailure(context);
+    if (auto written = cooker.WriteLevelKey(writer, *context.entry, *context.index); !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    writer.WriteDigest(input.row->hash);
+    if (auto written = cooker.WriteComponentKey(writer, input); !written) {
+        return Result<ContentHash>::Failure(written.Error());
+    }
+
+    return writer.Finish();
+}
+
+// 너겟 캐시 실패(조회·치우기·넣기)다: required면 그 오류로 실패(진단 code None·detail 행 색인·
+// Error 로그), 아니면 Warning만 남기고 계속한다.
+Result<void> ComponentNuggetFailed(CookContext& context, usize index, StringView step,
+                                   ErrorCode error) noexcept {
+    const ErrorCode cause = error != ErrorCode::None ? error : ErrorCode::IoError;
+    if (context.nuggets->IsRequired()) {
+        Log::Error(LogLevelComponentCook,
+                   "Level {Level} component data (row {Row}): {Step} the required nugget failed: "
+                   "{Error}",
+                   CookedLevelId(context).value, index, step, ErrorCodeName(cause));
+        return FailComponentRow(context, AssetDiagnosticCode::None, cause, index);
+    }
+
+    Log::Warning(LogLevelComponentCook,
+                 "Level {Level} component data (row {Row}): {Step} the nugget failed ({Error}); "
+                 "cooking without it",
+                 CookedLevelId(context).value, index, step, ErrorCodeName(cause));
+    return Result<void>::Success();
+}
+
+// 행 너겟을 찾는다. 받아들인 적중이면 hit을 참으로 하고 bytes에 그 쿠킹 byte를 옮긴다. 꼴이 다른
+// 적중 값(값 수가 1이 아님·id가 0이 아님·상한 초과)은 Reject하고 미적중이다(Warning).
+Result<void> FindComponentNugget(CookContext& context, usize index, const ContentHash& key,
+                                 Array<uint8>& bytes, bool& hit) noexcept {
+    NuggetCache& nuggets = *context.nuggets;
+    NuggetCacheGetResult got = nuggets.Get(NuggetCacheGet{LevelComponentDataNuggetBucket, key});
+    if (got.failed) {
+        return ComponentNuggetFailed(context, index, "reading", got.error);
+    }
+
+    if (got.status != NuggetStatus::Hit) {
+        return Result<void>::Success();
+    }
+
+    if (got.values.Size() == 1 && got.values[0].id == 0 &&
+        got.values[0].bytes.Size() <= MaxLevelBodyBytes) {
+        bytes = Move(got.values[0].bytes);
+        hit = true;
+        return Result<void>::Success();
+    }
+
+    Log::Warning(LogLevelComponentCook,
+                 "Level {Level} component data (row {Row}): the nugget value does not have the "
+                 "expected shape; cooking again",
+                 CookedLevelId(context).value, index);
+    auto rejected = nuggets.Reject(LevelComponentDataNuggetBucket, key, got.digest);
+    if (!rejected) {
+        return ComponentNuggetFailed(context, index, "rejecting", rejected.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+// 쿠커를 불러 out에 쿠킹 byte를 둔다. 오류: 쿠커 오류(쿠커 진단 유지 — Error 로그).
+Result<void> RunComponentCooker(CookContext& context, const ComponentRowLabel& label,
+                                const LevelComponentDataCooker& cooker,
+                                const LevelComponentCookInput& input, Array<uint8>& out) noexcept {
+    // 쿠커가 진단을 두었는지 실패 뒤에 보므로 비운다(이 행 앞에는 실패가 없었다).
+    ClearFailure(context);
+    auto done = cooker.CookComponent(context, input, out);
+    if (!done) {
+        Log::Error(LogLevelComponentCook,
+                   "Level {Level} component data of {Type} at entity {High}:{Low} path '{Path}' "
+                   "(row {Row}) could not be cooked: {Error}",
+                   label.level.value, label.typeName, label.row->entity.high, label.row->entity.low,
+                   label.row->subPath, label.index, ErrorCodeName(done.Error()));
+        return CookerFailed(context, done.Error(), label.index);
+    }
+
+    // 성공한 쿠커가 쓴 진단은 버린다(뒤 실패에 섞이지 않게).
+    ClearFailure(context);
+    return Result<void>::Success();
+}
+
+// 행 하나를 쿠킹해 state.cooked 끝에 둔다(쿠킹 byte가 비면 두지 않는다). 너겟 캐시가 있으면 행
+// 너겟을 먼저 찾는다(7.5절 — 적중이면 쿠커를 부르지 않는다, verify면 다시 쿠킹해 대조한다).
 Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& registry,
                               const ObjectAccessContext& access, ObjectHandle node, usize index,
                               TypeId nodeType, StringView typeName,
@@ -148,45 +265,80 @@ Result<void> CookComponentRow(LevelComponentCookState& state, ObjectRegistry& re
     input.access = access;
     input.node = node;
     input.rows = state.rows.View();
+    input.index = context.index;
+    const ComponentRowLabel label{CookedLevelId(context), typeName, &row, index};
     LevelComponentCooked cooked(allocator);
-    // 쿠커가 진단을 두었는지 실패 뒤에 보므로 비운다(이 행 앞에는 실패가 없었다).
-    ClearFailure(context);
-    auto done = cooker.CookComponent(context, input, cooked.bytes);
-    if (!done) {
-        Log::Error(LogLevelComponentCook,
-                   "Level {Level} component data of {Type} at entity {High}:{Low} path '{Path}' "
-                   "(row {Row}) could not be cooked: {Error}",
-                   CookedLevelId(context).value, typeName, row.entity.high, row.entity.low,
-                   row.subPath, index, ErrorCodeName(done.Error()));
-        return CookerFailed(context, done.Error(), index);
+    ContentHash key{};
+    bool hit = false;
+    if (context.nuggets != nullptr) {
+        auto made = ComponentNuggetKey(context, *context.nuggets, cooker, input, nodeType);
+        if (!made) {
+            Log::Error(LogLevelComponentCook,
+                       "Level {Level} component data of {Type} at entity {High}:{Low} path "
+                       "'{Path}' (row {Row}) could not write its nugget key: {Error}",
+                       label.level.value, typeName, row.entity.high, row.entity.low, row.subPath,
+                       index, ErrorCodeName(made.Error()));
+            return CookerFailed(context, made.Error(), index);
+        }
+
+        ClearFailure(context);
+        key = made.Value();
+        if (auto found = FindComponentNugget(context, index, key, cooked.bytes, hit); !found) {
+            return found;
+        }
     }
 
-    // 성공한 쿠커가 쓴 진단은 버린다(뒤 실패에 섞이지 않게).
-    ClearFailure(context);
-    if (cooked.bytes.IsEmpty()) {
-        return Result<void>::Success();
+    if (!hit || context.verifyNuggets) {
+        Array<uint8> fresh(allocator);
+        if (auto done = RunComponentCooker(context, label, cooker, input, fresh); !done) {
+            return done;
+        }
+
+        if (hit && !SameComponentBytes(cooked.bytes.View(), fresh.View())) {
+            Log::Error(LogLevelComponentCook,
+                       "Level {Level} component data of {Type} at entity {High}:{Low} path "
+                       "'{Path}' (row {Row}) cooked to different bytes than its nugget",
+                       label.level.value, typeName, row.entity.high, row.entity.low, row.subPath,
+                       index);
+            return FailComponentRow(context, AssetDiagnosticCode::NuggetMismatch,
+                                    ErrorCode::InvalidArgument, index);
+        }
+
+        cooked.bytes = Move(fresh);
     }
 
     if (cooked.bytes.Size() > MaxLevelBodyBytes) {
         Log::Error(LogLevelComponentCook,
                    "Level {Level} component data of {Type} at entity {High}:{Low} path '{Path}' "
                    "(row {Row}) cooked to {Bytes} bytes, more than the limit {Limit}",
-                   CookedLevelId(context).value, typeName, row.entity.high, row.entity.low,
-                   row.subPath, index, cooked.bytes.Size(), MaxLevelBodyBytes);
+                   label.level.value, typeName, row.entity.high, row.entity.low, row.subPath, index,
+                   cooked.bytes.Size(), MaxLevelBodyBytes);
         return FailComponentRow(context, AssetDiagnosticCode::None, ErrorCode::CapacityExceeded,
                                 index);
     }
 
-    cooked.rowIndex = index;
-    cooked.row.entity = row.entity;
-    cooked.row.type = nodeType;
-    cooked.row.hash = ContentHasher::Hash(cooked.bytes.View());
-    if (auto assigned = cooked.row.subPath.TryAssign(row.subPath); !assigned) {
-        return FailComponentRow(context, AssetDiagnosticCode::None, assigned.Error(), index);
+    // 미적중이면 쿠킹 패키지를 다 쓴 뒤 넣는다(StoreLevelComponentNuggets — byte를 옮긴다).
+    const bool store = context.nuggets != nullptr && !hit;
+    LevelComponentNuggetPut put{key, LevelComponentNoCooked, index};
+    if (!cooked.bytes.IsEmpty()) {
+        cooked.rowIndex = index;
+        cooked.row.entity = row.entity;
+        cooked.row.type = nodeType;
+        cooked.row.hash = ContentHasher::Hash(cooked.bytes.View());
+        if (auto assigned = cooked.row.subPath.TryAssign(row.subPath); !assigned) {
+            return FailComponentRow(context, AssetDiagnosticCode::None, assigned.Error(), index);
+        }
+
+        put.cooked = state.cooked.Size();
+        if (auto pushed = state.cooked.TryPushBack(Move(cooked)); !pushed) {
+            return FailComponentRow(context, AssetDiagnosticCode::None, pushed.Error(), index);
+        }
     }
 
-    if (auto pushed = state.cooked.TryPushBack(Move(cooked)); !pushed) {
-        return FailComponentRow(context, AssetDiagnosticCode::None, pushed.Error(), index);
+    if (store) {
+        if (auto pushed = state.puts.TryPushBack(put); !pushed) {
+            return FailComponentRow(context, AssetDiagnosticCode::None, pushed.Error(), index);
+        }
     }
 
     return Result<void>::Success();
@@ -469,6 +621,56 @@ Result<void> PlaceLevelComponentRows(LevelComponentCookState& state, bool packBu
         (void)out.TryPushBack(Move(cooked.row));
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> StoreLevelComponentNuggets(LevelComponentCookState& state) noexcept {
+    CookContext& context = *state.context;
+    if (context.nuggets == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Allocator& allocator = *context.allocator;
+    for (const LevelComponentNuggetPut& pending : state.puts) {
+        NuggetValue value(allocator);
+        if (pending.cooked != LevelComponentNoCooked) {
+            value.bytes = Move(state.cooked[pending.cooked].bytes);
+        }
+
+        NuggetCachePut put;
+        put.bucket = LevelComponentDataNuggetBucket;
+        put.key = pending.key;
+        put.values = Span<NuggetValue>(&value, 1);
+        const NuggetCachePutResult stored = context.nuggets->Put(put);
+        if (stored.status == NuggetStatus::Conflict) {
+            // 같은 키에 다른 값 — 쿠커 결정성 결함이거나 키에 빠진 입력이다.
+            if (context.verifyNuggets) {
+                Log::Error(LogLevelComponentCook,
+                           "Level {Level} component data (row {Row}): the nugget conflicts with a "
+                           "different value under the same key",
+                           CookedLevelId(context).value, pending.rowIndex);
+                return FailComponentRow(context, AssetDiagnosticCode::NuggetMismatch,
+                                        ErrorCode::InvalidArgument, pending.rowIndex);
+            }
+
+            Log::Warning(LogLevelComponentCook,
+                         "Level {Level} component data (row {Row}): the nugget conflicts with a "
+                         "different value under the same key; the cooker is not deterministic or "
+                         "its key misses an input",
+                         CookedLevelId(context).value, pending.rowIndex);
+            continue;
+        }
+
+        if (stored.failed) {
+            if (auto failed =
+                    ComponentNuggetFailed(context, pending.rowIndex, "storing", stored.error);
+                !failed) {
+                return failed;
+            }
+        }
+    }
+
+    state.puts.Clear();
     return Result<void>::Success();
 }
 

@@ -58,23 +58,30 @@ Result<void> NumberToField(ValueKind kind, double number, FieldValue& out) noexc
 // 이름)과 값, 선언 순서.
 struct InspectorEnumOptions {
     explicit InspectorEnumOptions(Allocator& allocator) noexcept
-        : labels(allocator), views(allocator), values(allocator) {
+        : views(allocator), values(allocator), texts(allocator) {
     }
 
-    Array<String> labels;
+    // 선택지 원문 표시 이름(선택지 값·EnableIf 대조)이다. texts[i].SourcePattern()을 가리킨다 —
+    // texts가 바뀌기 전까지 유효하다.
     Array<StringView> views;
     Array<int64> values;
+    // 선택지 표시 문구다(EnumeratorDisplayName — 콤보 labelFor, Docs/Design/Localization 6.2절
+    // LZ5a3b2).
+    Array<Text> texts;
 
     // value의 선택지 번호다(없으면 -1).
     int32 IndexOf(int64 value) const noexcept;
 };
 
-// schema의 선택지를 out에 채운다. 오류: 할당 실패.
+// schema의 선택지를 out에 채운다(Hidden 열거자는 뺀다). 오류: 할당 실패, 열거자 표시 이름 Text
+// 오류(EnumeratorDisplayName).
 Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
 
-// 콤보 선택지 index의 글이다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면 "None"
-// (번역한다 — UE LOCTEXT "None"), 나머지는 선택지 글자 그대로(형·객체 이름 — 번역하지 않는다).
-Text InspectorComboOptionText(Span<const StringView> options, usize index, bool hasNone) noexcept;
+// 형 콤보 선택지 index의 표시 문구다(TextComboBox labelFor — 29장 ST6 리뷰): hasNone이고 0번이면
+// "None"(번역한다 — UE LOCTEXT "None"), 나머지는 후보의 타입 표시 이름 Text 복제다(Docs/Design/
+// Localization 6.2절 LZ5a3b2). 범위 밖이면 무효 Text다(콤보가 그 칸을 만들지 않는다).
+Text InspectorTypeComboText(Span<const InspectorTypeChoice> choices, usize index,
+                            bool hasNone) noexcept;
 
 // handle 호출 오류를 Warning 한 줄로 알린다(action은 "edit"·"drag" 같은 동사 — 필드 이름과 오류).
 void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept;

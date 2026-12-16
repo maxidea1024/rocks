@@ -34,9 +34,10 @@ bool ObjectChoiceBefore(const InspectorObjectChoice& left,
     return ObjectHandleLess(left.object, right.object);
 }
 
-// 후보 순서다(표시 이름 byte 순, 같으면 TypeId 순 — 결정적).
+// 후보 순서다(원문 표시 이름 byte 순, 같으면 TypeId 순 — 결정적, 번역 글자로 정렬하지 않는다).
 bool TypeChoiceBefore(const InspectorTypeChoice& left, const InspectorTypeChoice& right) noexcept {
-    const int order = StringView::CompareBytes(left.displayName.View(), right.displayName.View());
+    const int order = StringView::CompareBytes(left.displayName.SourcePattern(),
+                                               right.displayName.SourcePattern());
     if (order != 0) {
         return order < 0;
     }
@@ -291,11 +292,14 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
             continue;
         }
 
-        InspectorTypeChoice choice(out.GetAllocator());
-        choice.type = entry.type;
-        if (auto named = TypeDisplayNameSource(candidate.Schema(), choice.displayName); !named) {
-            return named;
+        auto named = TypeDisplayName(candidate.Schema());
+        if (!named) {
+            return Result<void>::Failure(named.Error());
         }
+
+        InspectorTypeChoice choice;
+        choice.type = entry.type;
+        choice.displayName = Move(named.Value());
 
         if (auto pushed = out.TryPushBack(Move(choice)); !pushed) {
             return pushed;
@@ -400,36 +404,37 @@ Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept 
     return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
 }
 
-Result<void> InspectorSource::TargetName(String& out) const noexcept {
-    out.Clear();
+Result<Text> InspectorSource::TargetName() const noexcept {
     if (targets_.Size() != 1 || !base_.IsValid()) {
-        return Result<void>::Failure(ErrorCode::WrongContext);
+        return Result<Text>::Failure(ErrorCode::WrongContext);
     }
 
-    // Actor면 label이다(Outliner 행과 같다 — 레벨 문서의 Actor만).
+    // Actor면 label이다(Outliner 행과 같다 — 레벨 문서의 Actor만, 값이라 번역하지 않는다).
     WorldDocument* document = document_->AsWorldDocument();
     if (document != nullptr && base_.IsA(ObjectTypeIdOf<Actor>())) {
         auto borrowed = document->GetWorld().Resolve<Actor>(targets_[0]);
         if (!borrowed) {
-            return Result<void>::Failure(borrowed.Error());
+            return Result<Text>::Failure(borrowed.Error());
         }
 
         auto resolved = borrowed.Value().Get();
         if (!resolved) {
-            return Result<void>::Failure(resolved.Error());
+            return Result<Text>::Failure(resolved.Error());
         }
 
-        if (auto named = out.TryAssign(resolved.Value()->Label()); !named) {
-            return named;
+        const StringView label = resolved.Value()->Label();
+        if (!label.IsEmpty()) {
+            Text text = Text::FromValue(label);
+            if (!text.IsValid()) {
+                return Result<Text>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            return Result<Text>::Success(Move(text));
         }
     }
 
-    // 빈 label·Actor가 아닌 대상은 형식 표시 이름이다.
-    if (out.IsEmpty()) {
-        return TypeDisplayNameSource(base_.Schema(), out);
-    }
-
-    return Result<void>::Success();
+    // 빈 label·Actor가 아닌 대상은 형식 표시 이름 Text다(Docs/Design/Localization 6.2절 LZ5a3b2).
+    return TypeDisplayName(base_.Schema());
 }
 
 Result<CommandResult> InspectorSource::SelectReferenced(uint64 key) noexcept {

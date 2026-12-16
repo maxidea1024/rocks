@@ -31,6 +31,7 @@
 #include <Terrain/World/TerrainMergeBatch.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
+#include <TerrainTools/Edit/TerrainChangeSwap.h>
 #include <TerrainTools/Edit/TerrainDiscardChangeSink.h>
 #include <TerrainTools/Edit/TerrainLayerEntryRecord.h>
 #include <TerrainTools/Merge/TerrainAlphaCodec.h>
@@ -565,37 +566,30 @@ inline bool OpsSameEntry(const TerrainEditLayerData& left,
     return true;
 }
 
-// 기록을 5.5절 멱등 규칙으로 적용한다(undo는 뒤에서부터 — Added 빼기·Removed 넣기, redo는
-// 앞에서부터 — Removed 빼기·Added 넣기, added null은 중립 항목). TN2d4 TerrainRectChangeStep이
-// 할 일을 시험 쪽에서 한다.
+// 기록을 5.5절 멱등 규칙으로 적용한다(undo는 뒤에서부터, redo는 앞에서부터 —
+// TerrainApplyLayerEntry, 5.7절 TN2d4 TerrainRectChangeStep과 같은 순서).
 inline void OpsApplyEntries(World& world, const OpsRecordingSink& sink, bool undo) noexcept {
     const usize count = sink.entries.Size();
+    const TerrainRecordDirection direction =
+        undo ? TerrainRecordDirection::Undo : TerrainRecordDirection::Redo;
     for (usize step = 0; step < count; ++step) {
         const OpsRecordedEntry& entry = sink.entries[undo ? count - 1 - step : step];
-        const bool insert = undo ? entry.change == TerrainLayerEntryChange::Removed
-                                 : entry.change == TerrainLayerEntryChange::Added;
+        TerrainLayerEntryRecord record;
+        record.component = entry.component;
+        record.layerGuid = entry.layerGuid;
+        record.change = entry.change;
+        record.position = entry.position;
+        const TerrainEditLayerData* content = entry.hasData ? &entry.data : nullptr;
+        if (entry.change == TerrainLayerEntryChange::Removed) {
+            record.removed = content;
+        } else {
+            record.added = content;
+        }
+
         CHECK(world.With<TerrainComponent>(entry.component, [&](TerrainComponent& value) noexcept {
             TerrainComponentEditData* data = value.EditData();
             REQUIRE(data != nullptr);
-            const bool present = data->FindLayerIndex(entry.layerGuid).IsOk();
-            if (insert && !present && entry.hasData) {
-                auto cloned = entry.data.TryClone();
-                REQUIRE(cloned);
-                CHECK(data->TryInsertLayer(entry.position, Move(cloned.Value())));
-            } else if (insert && !present) {
-                // added null은 중립 항목이다(Create — 높이 32768·평면 없음).
-                REQUIRE(entry.change == TerrainLayerEntryChange::Added);
-                TerrainEditLayerData neutral;
-                neutral.layerGuid = entry.layerGuid;
-                REQUIRE(neutral.heights.TryResize(data->VertexCount()));
-                for (uint16& height : neutral.heights) {
-                    height = TerrainHeightCodec::DefaultHeight;
-                }
-
-                CHECK(data->TryInsertLayer(entry.position, Move(neutral)));
-            } else if (!insert && present) {
-                CHECK(data->TryRemoveLayer(entry.layerGuid));
-            }
+            CHECK(TerrainApplyLayerEntry(*data, record, direction));
         }));
     }
 }

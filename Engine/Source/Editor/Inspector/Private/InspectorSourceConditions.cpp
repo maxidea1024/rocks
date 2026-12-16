@@ -6,6 +6,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
+#include <Object/EditorDisplayText.h>
 #include <Object/PropertyPath.h>
 #include <Object/ValueText.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
@@ -209,16 +210,20 @@ void InspectorSource::FormatValueText(InspectorNode& node, const FieldValue& val
     } else if (value.kind == ValueKind::Name) {
         written = NameText(node.key, value.name, node.valueText);
     } else if (value.kind == ValueKind::Enum) {
-        // 콤보에 보이는 열거자 표시 이름이다(UE는 내부 이름 — 보이는 글자로 찾게 한다).
+        // 열거자 표시 이름 원문이다(UE는 내부 이름 — 보이는 이름의 원문으로 찾게 한다. 콤보는
+        // 번역을 보이지만 검색 값 글자는 원문이다, Docs/Design/Localization 6.2절 LZ5a3b2). Hidden
+        // 열거자는 콤보에 없으므로 찾지 않는다.
         auto lease = AcquireEnum(node.key);
         if (!lease) {
             written = Result<void>::Failure(lease.Error());
         } else {
-            InspectorEnumOptions options(allocator_);
-            written = BuildEnumOptions(lease.Value().Enum(), options);
-            for (usize index = 0; written && index < options.values.Size(); ++index) {
-                if (options.values[index] == value.signedInteger) {
-                    written = node.valueText.TryAssign(options.views[index]);
+            const EnumSchema& schema = lease.Value().Enum();
+            for (usize index = 0; index < schema.values.Size(); ++index) {
+                const EnumeratorSchema& enumerator = schema.values[index];
+                const bool hidden =
+                    (enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0;
+                if (!hidden && enumerator.value == value.signedInteger) {
+                    written = EnumeratorDisplayNameSource(schema, index, node.valueText);
                     break;
                 }
             }

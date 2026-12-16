@@ -2,7 +2,9 @@
 
 #include <AssetCooker/CookBulkSource.h>
 #include <AssetCooker/CookProcessor.h>
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
+#include <Core/Hash/ContentHash.h>
 #include <LevelAssets/LevelAsset.h>
 #include <LevelAssetsEditor/LevelComponentCookInput.h>
 #include <LevelAssetsEditor/LevelComponentDataCooker.h>
@@ -33,12 +35,26 @@ struct LevelComponentCooked {
     usize rowIndex = 0;
 };
 
+// 쿠킹 행이 없는(쿠커가 빈 byte를 낸) 행 너겟의 cooked 색인 표지다.
+inline constexpr usize LevelComponentNoCooked = NumericLimits<usize>::Max();
+
+// 미적중으로 쿠킹해 넣을 행 너겟 하나다(쿠킹 패키지를 다 쓴 뒤 StoreLevelComponentNuggets가
+// 넣는다).
+//   key      — 행 너겟 키
+//   cooked   — state.cooked 색인(빈 byte면 LevelComponentNoCooked — 빈 값을 넣는다)
+//   rowIndex — 에디터 표의 행 색인(진단 detail)
+struct LevelComponentNuggetPut {
+    ContentHash key{};
+    usize cooked = LevelComponentNoCooked;
+    usize rowIndex = 0;
+};
+
 // 레벨 하나의 componentData 쿠킹 상태다(Cook 동안 산다).
 struct LevelComponentCookState {
     LevelComponentCookState(Allocator& allocator, CookContext& cookContext,
                             Span<const LevelComponentDataCookerRow> cookerRows) noexcept
         : context(&cookContext), cookers(cookerRows), pending(allocator), rows(allocator),
-          nodes(allocator), cooked(allocator) {
+          nodes(allocator), cooked(allocator), puts(allocator) {
     }
 
     CookContext* context = nullptr;
@@ -52,6 +68,8 @@ struct LevelComponentCookState {
     Array<ObjectHandle> nodes;
     // 쿠킹한 행이다(키 순).
     Array<LevelComponentCooked> cooked;
+    // 미적중 행 너겟이다(행 순).
+    Array<LevelComponentNuggetPut> puts;
 };
 
 // 쿠커가 하나도 없을 때다: table의 형마다 Info 한 줄로 모든 행을 뺀다(읽지 않는다 — TNR13a 동작).
@@ -75,11 +93,19 @@ Result<void> LocateLevelComponentRows(ObjectRegistry& registry, const ObjectAcce
 // 노드의 행을 그 형의 쿠커로 쿠킹해 state.cooked에 둔다(실리지 않은 노드의 행은 형이 달라도
 // 버린다). 버린 행 수와 쿠커가 없는 형은 Info다. 오류: 노드 형 다름 CorruptData(진단
 // CorruptPackage), 형 조회·base 사슬 조회 오류(사슬이 너무 길면 CorruptData), 쿠커 형에 런타임 hook
-// 없음 Unsupported, hook 유무 조회 오류, 쿠커 오류(쿠커 진단 유지), 쿠킹 byte 상한 초과
-// CapacityExceeded(모두 Error 로그, 진단 detail 행 색인), 할당 실패.
+// 없음 Unsupported, hook 유무 조회 오류, 쿠커 오류(쿠커 진단 유지 — 너겟 키 쓰기 포함), 쿠킹 byte
+// 상한 초과 CapacityExceeded, verify 불일치 NuggetMismatch(InvalidArgument), required 너겟의 조회·
+// 넣기 실패(모두 Error 로그, 진단 detail 행 색인), 할당 실패. context.nuggets가 있으면 행마다
+// 너겟을 먼저 찾는다(7.5절 — 적중이면 쿠커를 부르지 않는다, 아닌 너겟 실패는 Warning).
 Result<void> CookLevelComponentRows(ObjectRegistry& registry, const ObjectAccessContext& access,
                                     ObjectHandle level, Span<const ObjectHandle> nodes,
                                     void* user) noexcept;
+
+// 쿠킹 패키지를 다 쓴 뒤 미적중 행 너겟을 넣는다(7.5절 세부 — state.cooked의 byte를 옮겨 간다.
+// 그 뒤로 state.cooked byte를 쓰지 않는다). 넣기 실패는 required면 그 오류, 아니면 Warning이고,
+// Conflict는 verify면 NuggetMismatch(InvalidArgument — Error 로그), 아니면 Warning이다(진단 detail
+// 행 색인). 너겟 캐시가 없으면 아무것도 하지 않는다.
+Result<void> StoreLevelComponentNuggets(LevelComponentCookState& state) noexcept;
 
 // state.cooked 행을 bulk에 Sidecar 배치로 더하고(packBulk면 Zstd frame) 최종 행을 out(키 순)에
 // 둔다. 오류: 압축·bulk 오류(Error 로그), 할당 실패(진단 detail 행 색인).

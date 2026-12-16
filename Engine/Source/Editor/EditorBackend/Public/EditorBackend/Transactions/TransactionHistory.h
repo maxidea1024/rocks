@@ -8,6 +8,7 @@
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
@@ -148,16 +149,21 @@ public:
     // 둔다, Started), 아니면 바깥 Transaction의 id다. 오류: 적용 중 Busy, 할당 실패 OutOfMemory.
     Result<uint64> Begin(StringView title, StringView context = {}) noexcept;
 
-    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 닫는다: 확정된 기록이 없으면 버리고 떼어
-    // 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged. 이미 취소된 id는 아무것도 하지
-    // 않는다. 오류: 적용 중 Busy, 열린 적 없는 id InvalidArgument.
+    // id의 Transaction을 닫는다(15.3절 2). 깊이 1 → 0이면 먼저 닫기 직전 구독자를 부르고
+    // (TransactionClosingListener — 40장 40.16절 1, 그 안의 기록은 이 Transaction에 든다) 닫는다:
+    // 확정된 기록이 없으면 버리고 떼어 둔 것을 되살린다(Canceled), 있으면 Finalized·HistoryChanged.
+    // 이미 취소된 id는 아무것도 하지 않는다. 오류: 적용 중·StepRecorded 통지 중·닫기 직전 통지 안
+    // (같은 Transaction 깊이 1)·Spawn 준비 구간 안 Busy, 열린 적 없는 id InvalidArgument. 통지가 연
+    // 중첩 Transaction·Interactive 편집·준비 구간·배타 상호작용을 닫지 않고 돌아오면 Fatal이다.
     Result<void> End(uint64 id) noexcept;
 
     // id의 바깥 Transaction 전체를 취소하고 확정된 기록을 되돌린다(15.3절 3 — UE와 달리 되쓴다).
-    // 오류: 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지), 구조
-    // 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지), 모르는 id
-    // InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지). 대상별·단계별 실패는
-    // 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌 Transaction으로 남긴다
+    // 닫기 직전 구독자는 부르지 않는다. 오류: 닫기 직전 통지 안·Spawn 준비 구간 안 Busy(40장
+    // 40.16절 1), 진행 중 InteractiveEdit·편집 관찰자 안(열린 편집)·적용 중 Busy(Transaction 유지),
+    // 구조 단계를 지금 적용할 수 없으면(StructuralStep::CheckApply) 그 오류(Transaction 유지),
+    // 모르는 id InvalidArgument, 첫 단계를 쓰기 전 Failure는 그 오류(Transaction 유지).
+    // 대상별·단계별 실패는 결과로 알린다. 구조 단계가 실패하면 Transaction을 버리지 않고 닫힌
+    // Transaction으로 남긴다
     // ("없음" 쪽 hold를 잃어 삭제가 영구가 되지 않게 — 17.11절, Finalized). 그 id는 취소된 id로
     // 기억되어 같은 id의 End·Cancel은 아무것도 하지 않는 성공이다.
     Result<TransactionOutcome> Cancel(uint64 id) noexcept;
@@ -472,6 +478,18 @@ public:
     Result<void> AddListener(TransactionListener& listener) noexcept;
     void RemoveListener(TransactionListener& listener) noexcept;
 
+    // 닫기 직전 구독자다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 —
+    // TransactionClosingListener). 통지 중 추가는 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
+    void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
+
+    // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
+    // 쪽(지형 sink)이 쓴다.
+    const TransactionLimits& Limits() const noexcept {
+        return limits_;
+    }
+
 private:
     friend class TransactionRecorder;
 
@@ -506,6 +524,8 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
+    // 닫기 직전 구독자를 등록 순으로 부른다(40.16절 1 — End 깊이 1, 확정 전).
+    void NotifyClosing(uint64 id) noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -616,6 +636,11 @@ private:
     // 추적기 콜백 깊이다(콜백 안의 기록부 연산은 Busy — 19.3절).
     uint32 trackerCalls_ = 0;
     bool listenerRemoved_ = false;
+    // 닫기 직전 구독자와 통지 중인지·통지 중 제거가 있었는지다(40.16절 1 — 통지 동안 같은
+    // Transaction의 End(깊이 1)·Cancel은 Busy).
+    Array<TransactionClosingListener*> closingListeners_;
+    bool closing_ = false;
+    bool closingRemoved_ = false;
 };
 
 } // namespace rocks::editor

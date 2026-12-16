@@ -214,8 +214,8 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     CHECK(ChoiceIndex(choices, base) >= 0 && ChoiceIndex(choices, derived) >= 0 &&
           ChoiceIndex(choices, settings) >= 0);
     for (usize index = 1; index < choices.Size(); ++index) {
-        CHECK(StringView::CompareBytes(choices[index - 1].displayName.View(),
-                                       choices[index].displayName.View()) <= 0);
+        CHECK(StringView::CompareBytes(choices[index - 1].displayName.SourcePattern(),
+                                       choices[index].displayName.SourcePattern()) <= 0);
     }
 
     const uint64 restricted = source.FindKey(RestrictedRow);
@@ -223,8 +223,25 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     CHECK(source.Handle(restricted).Type().type == base);
     REQUIRE(source.Handle(restricted).StructChoices(choices).IsOk());
     REQUIRE(choices.Size() == 2u);
-    CHECK(choices[0].type == base && choices[0].displayName.View() == "Command Shape Base");
-    CHECK(choices[1].type == derived && choices[1].displayName.View() == "Command Shape Derived");
+    CHECK(choices[0].type == base &&
+          choices[0].displayName.SourcePattern() == StringView("Command Shape Base"));
+    CHECK(choices[1].type == derived &&
+          choices[1].displayName.SourcePattern() == StringView("Command Shape Derived"));
+    // 후보 이름은 타입 표시 이름 Text이고 순서는 원문 순이다(Docs/Design/Localization 6.2절
+    // LZ5a3b2 — 번역이 순서를 뒤집어도 그대로).
+    {
+        const CatalogEntry entries[] = {
+            {MetadataTextId(base, Guid{}, MetadataTextKind::TypeDisplayName),
+             CodeTextSourceRevision("Command Shape Base"), "Zeta-Form"},
+            {MetadataTextId(derived, Guid{}, MetadataTextKind::TypeDisplayName),
+             CodeTextSourceRevision("Command Shape Derived"), "Alpha-Form"}};
+        const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
+        CHECK(ShownText(choices[0].displayName, german, fixture.allocator).View() ==
+              StringView("Zeta-Form"));
+        CHECK(ShownText(choices[1].displayName, german, fixture.allocator).View() ==
+              StringView("Alpha-Form"));
+    }
+
     CHECK(source.Handle(source.FindKey(PayloadsRow)).StructChoices(choices).Error() ==
           ErrorCode::Unsupported);
 
