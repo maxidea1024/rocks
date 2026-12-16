@@ -4,6 +4,7 @@
 #include <Core/Lifetime/ModuleLease.h>
 #include <Core/Result.h>
 #include <Core/Text/StringView.h>
+#include <Object/AssetId.h>
 
 namespace rocks {
 class World;
@@ -47,7 +48,13 @@ struct EditorWorldService {
     Result<void> (*started)(void* context, World& world,
                             TransactionHistory& history) noexcept = nullptr;
     void (*ended)(void* context, World& world) noexcept = nullptr;
-    // 두 함수에 넘기는 값이다(등록이 남은 동안 산다).
+    // 선택 — 저장 전 함수다(40.17절 1 — UE ALandscapeProxy::PreSave 자리). 그 World의 레벨 패키지
+    // level을 쓰기 직전에 불린다(copy는 자동 저장 사본이면 참). 실패를 돌려주지 않는다 — 처리하지
+    // 못한 것은 Error 로그로 남긴다. 돌아올 때 Transaction·편집·기록 없는 편집 구간을 열어 두거나
+    // drag를 열면 Fatal이고, World를 바꿨으면 스스로 Settle한다(정착하지 않으면 저장은 Busy). 비면
+    // 부르지 않는다.
+    void (*saving)(void* context, World& world, AssetId level, bool copy) noexcept = nullptr;
+    // 함수들에 넘기는 값이다(등록이 남은 동안 산다).
     void* context = nullptr;
     // 등록한 모듈의 코드 lease다(ModuleStartContext::Lease 사본 — 항목이 남은 동안 코드를 보존).
     ModuleLease lease{};

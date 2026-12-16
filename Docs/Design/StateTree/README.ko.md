@@ -1,6 +1,6 @@
 # Rocks StateTree 상세 설계
 
-기준일: 2026-12-16, 개정 4(2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
+기준일: 2026-12-16, 개정 5(2장 재확인 반영. 개정 4 2장 리뷰 반영. 개정 3 1장 리뷰 반영. 개정 2 SR0 매개변수 묶음 설계 — 2장. 개정 1 CR46 착수 — 범위·모듈·단계·결정, 1장).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/09-Plugins.ko.md) 9절 선행 CR46(StateTree 런타임)의 상세 설계다. CR46은 묶음 CM26(StateTree·Smart Object 컴포넌트)의 선행이고, [전체 구현 계획](../EngineImplementationPlan.ko.md) 24.1절 표 "StateTree / EQS / Smart Objects — P2 · M6–M7"에 해당한다. 구조와 기본값은 UE 5.8 `StateTree` 플러그인(`StateTreeModule`)과 `GameplayStateTree` 플러그인(`GameplayStateTreeModule`)을 따른다.
 

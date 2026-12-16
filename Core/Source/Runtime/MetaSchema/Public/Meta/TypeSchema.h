@@ -48,7 +48,11 @@ enum class TypeFlags : uint32 {
     EditorOnly = 32,
     // interface만: Sparks 클래스가 구현할 수 없다(ROCKS_INTERFACE(NativeOnly) — UE
     // NotBlueprintable, Docs/Design/InterfaceReflection.ko.md IR-D2).
-    NativeOnly = 64
+    NativeOnly = 64,
+    // struct만: 매개변수 묶음 배치 표가 등록한 묶음 struct다(Docs/Design/StateTree/
+    // 02-PropertyBag.ko.md 2.5절 SRD13). 숨김 — 타입 도구 이름이 없어야 하고(색인에 넣지 않는다)
+    // AcquireValueType·ListTypeVersions가 보지 않는다. 배치 표만 연다.
+    PropertyBag = 128
 };
 
 // 저장 불가 클래스 비트(Transient·Deprecated — 리플렉션 B9h2)다.

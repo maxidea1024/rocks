@@ -10,20 +10,22 @@
 #include "ClothCollisionSprings.h"
 #include "ClothMaxDistanceConstraint.h"
 #include "ClothSelfCollisionSpheres.h"
+#include "ClothSelfIntersections.h"
 #include "ClothVelocityField.h"
 #include "ClothSpringConstraints.h"
 #include "ClothTetherConstraints.h"
 
 // solver 안 천 LOD 하나다(Docs/Design/ClothSimulation 9.2.1절 — UE FLODData). 입자 구간과 sim
 // 삼각형 목록(9.2.2절), 구속(9.4절–9.6절), 속도장(9.7절·12.2절), 자기 충돌 구(12.3절),
-// collision spring(12.4절)을 가진다.
+// collision spring(12.4절), 엉킴 풀기(12.5절)를 가진다.
 namespace rocks {
 
 struct ClothSolverLod {
     explicit ClothSolverLod(Allocator& allocator) noexcept
         : triangles(allocator), edgeSprings(allocator), bendingSprings(allocator),
           bendingElements(allocator), areas(allocator), animDrive(allocator), tethers(allocator),
-          velocityField(allocator), selfCollisionSpheres(allocator), collisionSprings(allocator) {
+          velocityField(allocator), selfCollisionSpheres(allocator), collisionSprings(allocator),
+          selfIntersections(allocator) {
     }
 
     // solver 입자 배열 안 첫 입자 번호와 입자 수(sim 정점 수)다.
@@ -49,6 +51,8 @@ struct ClothSolverLod {
     ClothSelfCollisionSpheres selfCollisionSpheres;
     // 12.4절 collision spring이다(init은 anim drive 뒤·구 init 앞, 적용은 충돌 규칙 뒤).
     ClothCollisionSprings collisionSprings;
+    // 12.5절 엉킴 풀기다(교차 분석은 spring init 안, 적용은 구 init 뒤·tether 앞).
+    ClothSelfIntersections selfIntersections;
 };
 
 } // namespace rocks

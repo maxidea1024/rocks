@@ -382,8 +382,17 @@ Result<void> ClothEnvBoxes(const SimpleCollision& geometry, const Vec3d& scale,
                                            Vec3d(1.0, 1.0, 1.0));
         const Transform3d relative =
             Transform3d::MultiplyDiscardShear(elementTransform, Transform3d::Identity());
-        const Transform3d boxTransform = Transform3d::MultiplyDiscardShear(
+        const Transform3d composed = Transform3d::MultiplyDiscardShear(
             relative, Transform3d(Quatd::Identity(), Vec3d(0.0, 0.0, 0.0), scale));
+        // UE ScaledBox.SetTransform은 회전을 FRotator로 저장하고 GetTransform이 쿼터니언으로
+        // 되돌린다(BoxElem.h:107–110).
+        auto stored = Rotator<double>::TryFromQuaternion(composed.rotation);
+        if (!stored) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const Transform3d boxTransform(stored.Value().ToQuaternion(), composed.translation,
+                                       composed.scale);
 
         ClothCollisionBox box;
         box.bone = -1;
@@ -564,8 +573,13 @@ Result<void> ClothEnvConvex(const ClothEnvironmentConvex& cache, const ClothEnvB
     return Result<void>::Success();
 }
 
-// 캐시 면 정점 번호 구간이 faceIndices 안이고 번호가 points 안인가.
+// 캐시 면 정점 번호 구간이 faceIndices 안이고 번호가 points 안인가. present가 아니면 비어야 한다.
 bool ClothEnvValidCache(const ClothEnvironmentConvex& cache) noexcept {
+    if (!cache.present &&
+        (!cache.faces.IsEmpty() || !cache.faceIndices.IsEmpty() || !cache.points.IsEmpty())) {
+        return false;
+    }
+
     for (const ClothEnvironmentConvexFace& face : cache.faces) {
         const usize first = face.firstIndex;
         const usize count = face.indexCount;
@@ -590,7 +604,7 @@ Result<void> ClothEnvAppend(const ClothEnvironmentBody& body, const ClothEnvBase
     const ClothEnvScale helper = ClothEnvScaleHelper(scale);
     usize convexCount = 0;
     for (const ClothEnvironmentConvex& cache : body.convexes) {
-        convexCount += cache.faces.IsEmpty() ? 0 : 1;
+        convexCount += cache.present ? 1 : 0;
     }
 
     const usize sphereCount =
@@ -627,7 +641,9 @@ Result<void> ClothEnvAppend(const ClothEnvironmentBody& body, const ClothEnvBase
     }
 
     for (const ClothEnvironmentConvex& cache : body.convexes) {
-        if (cache.faces.IsEmpty()) {
+        // 점이 없는 원소는 UE에 형상이 없다. 면이 빈 present 캐시는 면 없는 convex로 붙인다(UE
+        // AddConvex는 평면 0개도 넣는다 — solver 형상 목록이 Warning과 단위 구로 바꾼다).
+        if (!cache.present) {
             continue;
         }
 
@@ -644,9 +660,15 @@ Result<void> ClothEnvAppend(const ClothEnvironmentBody& body, const ClothEnvBase
 Result<void> BuildClothEnvironmentConvex(const CollisionConvex& element,
                                          const ConvexGeometry& geometry,
                                          ClothEnvironmentConvex& out) noexcept {
+    out.present = false;
     out.faces.Clear();
     out.faceIndices.Clear();
     out.points.Clear();
+    // UE 쿠킹은 점이 없는 원소에 FConvex를 만들지 않는다(ChaosCooking.cpp:172–176).
+    if (geometry.vertices.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
     cloth_convex::ClothConvexFaces faces(out.faces.GetAllocator());
     if (auto made = cloth_convex::MakeClothConvexFromElement(element, geometry, faces); !made) {
         return made;
@@ -672,7 +694,14 @@ Result<void> BuildClothEnvironmentConvex(const CollisionConvex& element,
         (void)out.faces.TryPushBack(face);
     }
 
-    return out.points.TryAppend(Span<const Vec3>(faces.vertices.Data(), faces.vertices.Size()));
+    if (auto appended =
+            out.points.TryAppend(Span<const Vec3>(faces.vertices.Data(), faces.vertices.Size()));
+        !appended) {
+        return appended;
+    }
+
+    out.present = true;
+    return Result<void>::Success();
 }
 
 Result<void> AppendClothEnvironmentCollision(const ClothEnvironmentBody& body,
@@ -699,7 +728,13 @@ Result<void> AppendClothEnvironmentCollision(const ClothEnvironmentBody& body,
     const bool makeSimple =
         complexity != CollisionComplexity::ComplexAsSimple || body.triangleMeshCount == 0;
     const bool makeComplex = StaticMeshUsesComplexTriangles(complexity, geometry);
-    const usize shapeCount = (makeSimple ? geometry.ElementCount() : 0) +
+    // UE 단순 수는 만든 shape 수다 — 점이 없는 convex 원소는 shape가 없다.
+    usize absentConvexes = 0;
+    for (const ClothEnvironmentConvex& cache : body.convexes) {
+        absentConvexes += cache.present ? 0 : 1;
+    }
+
+    const usize shapeCount = (makeSimple ? geometry.ElementCount() - absentConvexes : 0) +
                              (makeComplex ? static_cast<usize>(body.triangleMeshCount) : 0);
     if (shapeCount == 0 || shapeCount > static_cast<usize>(settings.maxShapes) || !makeSimple) {
         return Result<void>::Success();

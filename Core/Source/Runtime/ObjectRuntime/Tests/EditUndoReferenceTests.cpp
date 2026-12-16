@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <Base/Compiler.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Object/ConstructionContext.h>
 #include <Object/EditObjects.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectAccessContext.h>
@@ -13,7 +14,7 @@
 // 참조 최상위 필드(ObjectRef — ReadOnly 포함, ObjectRefArray, ObjectRefMap)의 기록·적용(undo →
 // redo → undo), 받지 않는 모양(정적 배열·StructRefArray·값 필드)과 기록 인자 거부, 대상 하나의 원자
 // 실패(죽은 대상 — 객체와 기록이 그대로, 값 자리와 함께), 참조만 있는 대상, 두 목록에 걸친 같은
-// 필드.
+// 필드, 클러스터 소속 owner의 장부(GC 설계 13.4절 묶음 게시).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -83,9 +84,9 @@ public:
 
 // 모듈 타입 등록, AssignHolder 하나와 AssignTarget 셋, 필드 ID다(소멸: 객체 → Registry → 등록).
 struct Fixture {
-    explicit Fixture(SystemAllocator& allocator_) noexcept
+    explicit Fixture(SystemAllocator& allocator_, const RegistryOptions& options = {}) noexcept
         : allocator(allocator_), types(allocator_), registration(types, allocator_),
-          registry(allocator_, types, {0x55524546, 1}), access(registry.OwnerAccess()),
+          registry(allocator_, types, {0x55524546, 1}, options), access(registry.OwnerAccess()),
           observers(allocator_) {
     }
 
@@ -116,6 +117,63 @@ struct Fixture {
             targets[index] = targetRoots[index].Handle();
         }
 
+        return FinishStart();
+    }
+
+    // 클러스터를 켠 Registry에서 시작한다: AssignTarget 루트의 클러스터에 holder·t0·t1이 소속이고
+    // t2는 밖이다(루트만 RootRef로 쥔다 — 소속은 루트가 지킨다).
+    bool StartClustered() noexcept {
+        if (!generated::ReflectionTestFixtures::RegisterModuleTypes(registration)) {
+            return false;
+        }
+
+        ConstructionContext transaction(registry, access);
+        auto root = transaction.Create<AssignTarget>(TypeIdOf<AssignTarget>());
+        if (!root || !transaction.SetClusterRoot(root.Value())) {
+            return false;
+        }
+
+        auto made =
+            transaction.Create<AssignHolder>(TypeIdOf<AssignHolder>(), root.Value(), "holder");
+        if (!made || !transaction.JoinCluster(made.Value(), root.Value())) {
+            return false;
+        }
+
+        holder = made.Value();
+        const StringView names[ClusteredTargets] = {"t0", "t1"};
+        for (usize index = 0; index < ClusteredTargets; ++index) {
+            auto target = transaction.Create<AssignTarget>(TypeIdOf<AssignTarget>(), root.Value(),
+                                                           names[index]);
+            if (!target || !transaction.JoinCluster(target.Value(), root.Value())) {
+                return false;
+            }
+
+            targets[index] = target.Value();
+        }
+
+        const ObjectHandle roots[] = {root.Value()};
+        RootRef<Object> held[1];
+        if (!transaction.Commit(roots, held)) {
+            return false;
+        }
+
+        clusterRoot = Move(held[0]);
+        for (usize index = ClusteredTargets; index < TargetCount; ++index) {
+            auto target =
+                registry.NewObject<AssignTarget>(access, TypeIdOf<AssignTarget>(), {}, {});
+            if (!target) {
+                return false;
+            }
+
+            targetRoots[index] = Move(target.Value());
+            targets[index] = targetRoots[index].Handle();
+        }
+
+        return FinishStart();
+    }
+
+    // 필드 ID를 찾고 관찰자 목록을 건다.
+    bool FinishStart() noexcept {
         next = Id("next");
         anchorLink = Id("anchorLink");
         group = Id("group");
@@ -269,6 +327,8 @@ struct Fixture {
     }
 
     static constexpr usize TargetCount = 3;
+    // StartClustered에서 클러스터 소속인 대상 수다(앞에서부터).
+    static constexpr usize ClusteredTargets = 2;
 
     SystemAllocator& allocator;
     TypeRegistry types;
@@ -276,6 +336,7 @@ struct Fixture {
     ObjectRegistry registry;
     ObjectAccessContext access;
     EditObservers observers;
+    RootRef<Object> clusterRoot;
     RootRef<AssignHolder> holderRoot;
     ObjectHandle holder{};
     RootRef<AssignTarget> targetRoots[TargetCount];
@@ -286,6 +347,10 @@ struct Fixture {
     Guid named{};
     Guid count{};
 };
+
+// 참조 기록 필드 수(next·anchorLink·group·named)와 클러스터 시작의 소속 수(루트·holder·t0·t1)다.
+constexpr usize UndoReferenceFields = 4;
+constexpr usize UndoClusterMembers = 4;
 
 } // namespace
 
@@ -338,6 +403,48 @@ TEST(UndoReferences_RoundTripAllShapes) {
     REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
     CHECK(fixture.IsStart());
     CHECK(watcher.calls == 3);
+}
+
+// 클러스터 소속 owner의 참조 undo·redo는 장부를 고친다(GC 설계 13.4절 묶음 게시, 개정 18): 같은
+// 클러스터 대상(inCount)과 밖 대상(outCount)을 모든 모양(단일·ReadOnly·배열·Map)으로 되쓴 뒤
+// Collect의 장부 검증(Debug — 어긋나면 Fatal)이 통과하고, holder 이탈(Trace로 몫을 뺀 뒤 outCount가
+// 남거나 모자라면 Fatal)도 통과한다.
+TEST(UndoReferences_ClusterMemberKeepsLedger) {
+    SystemAllocator allocator;
+    RegistryOptions options;
+    options.clusters = true;
+    options.verifyClusterLedger = true;
+    Fixture fixture(allocator, options);
+    REQUIRE(fixture.StartClustered());
+    REQUIRE(fixture.SetStart() == ErrorCode::None);
+    CHECK(fixture.registry.Stats().clusterMembers == UndoClusterMembers);
+
+    Allocator& objects = fixture.registry.ObjectAllocator();
+    const Guid fields[] = {fixture.next, fixture.anchorLink, fixture.group, fixture.named};
+    UndoReferenceValue records[] = {UndoReferenceValue(objects), UndoReferenceValue(objects),
+                                    UndoReferenceValue(objects), UndoReferenceValue(objects)};
+    UndoReferenceValue* const boxes[] = {&records[0], &records[1], &records[2], &records[3]};
+    for (usize index = 0; index < UndoReferenceFields; ++index) {
+        REQUIRE(CaptureUndoReferences(fixture.registry, fixture.access, fixture.holder,
+                                      fields[index], records[index]));
+    }
+
+    REQUIRE(fixture.SetEdited() == ErrorCode::None);
+    const UndoTarget targets[] = {{fixture.holder, {}, {}, fields, boxes}};
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(fixture.IsStart());
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(fixture.IsEdited());
+    REQUIRE(fixture.registry.Collect(fixture.access));
+    REQUIRE(ApplyUndo(fixture.registry, fixture.access, targets));
+    CHECK(fixture.IsStart());
+    REQUIRE(fixture.registry.Collect(fixture.access));
+
+    // holder 이탈: 남은 몫이 장부와 같아야 Fatal 없이 빠진다.
+    REQUIRE(fixture.registry.RequestDestroy(fixture.access, fixture.holder));
+    CHECK(fixture.registry.Stats().clusterMembers == UndoClusterMembers - 1);
+    REQUIRE(fixture.registry.Collect(fixture.access));
 }
 
 // 기록 거부: 정적 배열 안 참조(slots)·StructRefArray(items)·값 필드(count) Unsupported, 없는 필드

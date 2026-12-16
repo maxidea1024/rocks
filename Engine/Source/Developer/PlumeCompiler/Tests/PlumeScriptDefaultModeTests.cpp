@@ -34,7 +34,7 @@ constexpr uint64 ModeOtherScript = 2;
 constexpr uint64 ModeInnerScript = 3;
 constexpr uint64 ModeThirdScript = 4;
 // PU4f2c1이 올린 컴파일러 판이다(맵 읽기가 기본값 모드를 따른다).
-constexpr uint32 ModeCompilerVersion = 5;
+constexpr uint32 ModeCompilerVersion = 6;
 
 const PlumeCompiledUniform* ModeUniform(const PlumeCompiledScript& compiled,
                                         StringView name) noexcept {
@@ -692,10 +692,10 @@ TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetHiddenRecord) {
     }
 }
 
-TEST(PlumeCompiler_DefaultModeHiddenRecordStaysHidden) {
-    // 숨은 기록을 뒤 보이는 읽기(Value)가 다시 읽어도 명시 정의가 되지 않는다(UE는 기록이 없을 때만
-    // RecordParamMapDefinedAttributeToNamespaceVar를 부른다 — 24.40절 리뷰 4 기각): 세 번째 모듈의
-    // FailIfPreviouslyNotSet 읽기는 UnsupportedFeature다.
+TEST(PlumeCompiler_DefaultModeVisibleReadExposesRecord) {
+    // 숨은 기록을 뒤 보이는 읽기(Value)가 다시 읽으면 명시 정의가 된다(UE는 맵 읽기마다
+    // RecordParamMapDefinedAttributeToNamespaceVar를 부른다 — 7896, 24.40절 2차): 세 번째 모듈의
+    // FailIfPreviouslyNotSet 읽기는 받고 첫 모듈 binding 값을 읽는다.
     ScriptEnv env;
     ScriptDoc first(env);
     ModeReadModule(first, "Transient.Foo", "float", "Particles.Mass");
@@ -715,8 +715,47 @@ TEST(PlumeCompiler_DefaultModeHiddenRecordStaysHidden) {
     doc.scripts = &scripts;
     const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate,
                                   {ModeModuleScript, ModeOtherScript, ModeThirdScript});
-    CHECK(OnlyMessage(ModeCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
-                      "Transient.Foo"));
+    const PlumeCompiledScript compiled = ModeCompile(doc, output);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(ModeRun(compiled, "Particles.Lifetime") == ModeDeltaTime);
+    CHECK(ModeRun(compiled, "Particles.Age") == ModeDeltaTime);
+}
+
+TEST(PlumeCompiler_DefaultModeHiddenByOriginalMode) {
+    // 숨은 핀은 표 항목의 원래 모드가 정한다(UE SynchronizeDefaultInputPin): 빈 binding의 Binding
+    // 항목은 Value처럼 저장 기본값을 읽지만 그 기록은 숨은 기록이라 뒤 FailIfPreviouslyNotSet이
+    // 받지 않는다. 표 항목이 없으면 보이는 기록이다.
+    for (const bool hidden : {false, true}) {
+        ScriptEnv env;
+        ScriptDoc first(env);
+        ModeReadModule(first, "Transient.Foo", "float", "Particles.Mass", true);
+        ScriptDoc second(env);
+        ModeReadModule(second, "Transient.Foo", "float", "Particles.Lifetime");
+        const PlumeCompileVariable empty[] = {ModeVariable(env, "Transient.Foo", PlumeTypes::Float,
+                                                           PlumeDefaultMode::Binding)};
+        const PlumeCompileVariable fail[] = {ModeVariable(
+            env, "Transient.Foo", PlumeTypes::Float, PlumeDefaultMode::FailIfPreviouslyNotSet)};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(ModeModuleScript), first,
+                    hidden ? Span<const PlumeCompileVariable>(empty)
+                           : Span<const PlumeCompileVariable>());
+        scripts.Add(CallScriptId(ModeOtherScript), second, fail);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        const Guid output =
+            ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript, ModeOtherScript});
+        const PlumeCompiledScript compiled = ModeCompile(doc, output);
+        if (hidden) {
+            CHECK(OnlyMessage(compiled, PlumeCompileMessageCode::UnsupportedFeature,
+                              "Transient.Foo"));
+            continue;
+        }
+
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(ModeRun(compiled, "Particles.Lifetime") == ModeStored);
+    }
 }
 
 TEST(PlumeCompiler_DefaultModeEntryDefaultsOwnTable) {

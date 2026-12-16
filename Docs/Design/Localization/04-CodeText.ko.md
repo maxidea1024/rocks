@@ -208,7 +208,7 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
   - 읽기 순서: (1) 이 프로세스가 intern한 Loc을 키로 찾는다(intern 표의 키 색인 — 같은 intern 노드를 돌려주므로 할당이 없고 저장 전과 같은 노드다. 같은 키의 원문이 바뀐 Loc이 나중에 intern되면 — 모듈을 다시 읽은 경우 — 키 색인은 그 노드로 바뀐다), (2) 코드 문구 등록부, (3) 저장된 원문. (2)·(3)은 intern하지 않는 보통 노드다.
   - (3)의 알림: 같은 키는 한 번만 알린다(로드마다 쌓이지 않게, 기록은 키 1024개까지). 등록부를 채운 적이 있으면 코드에서 지운 문구라 Error, 아직 원문 언어 데이터를 읽지 않았으면 Warning이다(쿠커·도구가 등록부 없이 에셋을 읽는 경우).
   - 키 규칙은 `Localization/TextKey.h`(`MaxTextKeyBytes`·`IsValidTextKey` — codec 헤더가 consteval Loc까지 끌어오지 않게 따로 둔다).
-  - 등록부: `Localization/CodeTextRegistry.h` — `SetCodeTextRegistry(entries)`(통째 바꿈, 전부 받거나 아무것도 바꾸지 않음 — 키 문법·빈 원문·NUL·`MaxTextLiteralBytes`·UTF-8·중복 키 검사), `ClearCodeTextRegistry`, `CodeTextRegistrySize`. 원문 언어 JSON5를 읽어 채우는 쪽은 호스트 TextService다(LZ3h4 — 7.3절 "코드 문구 등록부 채우기", 출시 빌드의 이진 catalog는 7.6절 단계).
+  - 등록부: `Localization/CodeTextRegistry.h` — `SetCodeTextRegistry(entries)`(통째 바꿈, 전부 받거나 아무것도 바꾸지 않음 — 키 문법·빈 원문·NUL·`MaxTextLiteralBytes`·UTF-8·중복 키 검사), `ClearCodeTextRegistry`, `CodeTextRegistrySize`. 원문 언어 JSON5를 읽어 채우는 쪽은 호스트 TextService다(LZ3h4 — 7.3절 "코드 문구 등록부 채우기", 출시 빌드는 원문 언어 이진 catalog로 `SetCodeTextRegistryFromCatalog` — 7.6절 "LZ5b1b 구현 규칙", TextService 연결은 LZ5b1c).
   - wire(리플렉션 확장 1.2절 wire Text 18): 형태 3 = String 키 + String 원문(저장 당시). textId·revision은 키에서 파생하므로 저장하지 않는다. 키는 비어 있지 않고 `TextWireMaxKeyBytes`(128 — Serialization은 Localization에 기대지 않아 값을 따로 두고 ObjectRuntime codec이 `MaxTextKeyBytes`와 같은지 static_assert로 본다) 이하다. 키 문법은 복원 1단계(FieldValueParse)가 보고 어기면 CorruptData다.
   - JSON(리플렉션 확장 10.4절): `{"key": "<키>", "source": "<원문>"}`. 명령행 출력은 Unsupported(JSON 객체로 쓴다).
   - Progress의 메시지 id는 CodeLiteral에도 낸다(키에서 파생한 TextId).

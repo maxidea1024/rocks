@@ -21,6 +21,8 @@
 #include <PlumeCook/PlumeScriptSourceImporter.h>
 #include <TestSupport/Test.h>
 
+#include <stdio.h>
+
 // 엔진 Plume 스크립트 golden 틀이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.13-BasicModules.ko.md "golden 틀 PlumeModuleBench"): 엔진 원본(고정 id 표의 sourcePath)을
 // 읽어 가져오기로 시험 Registry에 PlumeScript를 만들고, 고정 id → 노출 버전 그래프 표를 해석기로
@@ -373,7 +375,11 @@ struct BenchCompile {
         }
 
         succeeded = compiled.Value().succeeded;
+        // 메시지는 원인 진단을 위해 stderr에도 남긴다(시험은 code만 비교한다).
         for (const PlumeCompileMessage& message : compiled.Value().messages) {
+            fprintf(stderr, "bench message %u \"%.*s\"\n", static_cast<uint32>(message.code),
+                    static_cast<int>(message.subject.View().ByteCount()),
+                    message.subject.View().Data());
             plume_compiler_test::Need(messages.TryPushBack(message.code).IsOk(),
                                       "bench messages failed");
         }
