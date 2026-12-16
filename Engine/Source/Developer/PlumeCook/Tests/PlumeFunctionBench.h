@@ -208,6 +208,26 @@ inline float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max)
     return min + product;
 }
 
+// Unit Vector 함수의 각 범위·z 범위다(UE 호출 핀 저장 값 6.283185, −1·1).
+inline constexpr float RandomTwoPi = 6.283185f;
+inline constexpr float RandomZMin = -1.0f;
+inline constexpr float RandomZWidth = 2.0f;
+
+// Unit Vector 3D의 z 기대값이다: Range vec2 호출의 둘째 성분 −1 + r₁ × 2.
+inline float RandomExpectedZ(const RandomSeeds& seeds) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
+    const float product = lanes[1] * RandomZWidth;
+    return RandomZMin + product;
+}
+
+// Unit Vector 3D의 각 θ다: Range vec2 호출의 첫 성분 0 + r₀ × 2π.
+inline float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
+    float lanes[RandomLanes] = {};
+    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
+    return lanes[0] * RandomTwoPi;
+}
+
 // ---- 함수 시험 이미터 ----
 
 // 라이브러리 함수 시험 이미터다: 입자 생성 사슬(시험이 호출·probe를 넣는다), 나머지 단계는 통과.

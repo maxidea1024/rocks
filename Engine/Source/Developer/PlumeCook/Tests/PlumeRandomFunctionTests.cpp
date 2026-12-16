@@ -54,10 +54,6 @@ constexpr int32 RandomIntegerMax = 4;
 constexpr usize RandomVectorWidth = 3;
 constexpr float RandomVectorMin[RandomVectorWidth] = {-1.0f, 0.0f, 5.0f};
 constexpr float RandomVectorMax[RandomVectorWidth] = {1.0f, 10.0f, 6.0f};
-// Unit Vector 함수의 각 범위·z 범위다(UE 호출 핀 저장 값 6.283185, −1·1).
-constexpr float RandomTwoPi = 6.283185f;
-constexpr float RandomZMin = -1.0f;
-constexpr float RandomZWidth = 2.0f;
 constexpr float RandomUnitTolerance = 1e-5f;
 // 일반 수치 시험의 범위다.
 constexpr int32 RandomGenericIntMin = -5;
@@ -84,24 +80,9 @@ int32 RandomExpectedInteger(const RandomSeeds& seeds, int32 min, int32 max) noex
     return min + static_cast<int32>(product);
 }
 
-// Unit Vector 3D의 z 기대값이다: Range vec2 호출의 둘째 성분 −1 + r₁ × 2.
-float RandomExpectedZ(const RandomSeeds& seeds) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
-    const float product = lanes[1] * RandomZWidth;
-    return RandomZMin + product;
-}
-
 // 절대값이다(허용 오차 비교).
 float RandomAbs(float value) noexcept {
     return value < 0.0f ? -value : value;
-}
-
-// Unit Vector 3D의 각 θ다: Range vec2 호출의 첫 성분 0 + r₀ × 2π.
-float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
-    float lanes[RandomLanes] = {};
-    RandomReference(seeds.s1, seeds.s2, seeds.s3, seeds.counter, 2, lanes);
-    return lanes[0] * RandomTwoPi;
 }
 
 // Unit Vector 3D가 seeds 기대값인가다: z는 bit, x·y는 cos θ·√(1 − z²)·sin θ·√(1 − z²)와 오차 안.
