@@ -18,6 +18,8 @@ constexpr double ClothShapeScaleTolerance = static_cast<double>(1.0e-4f);
 constexpr double ClothShapePlaneNormalizeThreshold = static_cast<double>(1.0e-8f);
 constexpr usize ClothShapeConvexMinimum = 4;
 constexpr usize ClothShapeFaceIndexMinimum = 3;
+// 외부 상자 회전의 단위 허용치다(Transform::IsValid 기본값과 같다 — 11.7.1절).
+constexpr double ClothExternalRotationTolerance = 1.0e-4;
 
 double ClothShapeAbs(double value) noexcept {
     return value < 0.0 ? -value : value;
@@ -44,8 +46,9 @@ Result<void> ClothShapeMarkCapsuleEnds(const ClothCollisionData& collision,
     return Result<void>::Success();
 }
 
+// boneless(외부 목록 — 11.7.1절)면 두 구의 body를 비교하지 않는다.
 bool ClothShapeValidConnection(const ClothCollisionData& collision,
-                               const ClothCollisionConnection& connection) noexcept {
+                               const ClothCollisionConnection& connection, bool boneless) noexcept {
     const usize count = collision.spheres.Size();
     if (connection.sphere0 < 0 || connection.sphere1 < 0 ||
         static_cast<usize>(connection.sphere0) >= count ||
@@ -54,8 +57,8 @@ bool ClothShapeValidConnection(const ClothCollisionData& collision,
         return false;
     }
 
-    return collision.spheres[static_cast<usize>(connection.sphere0)].bone ==
-           collision.spheres[static_cast<usize>(connection.sphere1)].bone;
+    return boneless || collision.spheres[static_cast<usize>(connection.sphere0)].bone ==
+                           collision.spheres[static_cast<usize>(connection.sphere1)].bone;
 }
 
 // 연결 하나의 구·캡슐·테이퍼드 캡슐 판정이다(UE :145–207).
@@ -194,27 +197,19 @@ Result<bool> ClothShapeConvex(const ClothCollisionConvex& convex, double scale,
     return Result<bool>::Success(true);
 }
 
-} // namespace
-
-Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
-                                       double solverScale, Array<ClothCollisionShape>& out,
-                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept {
+// 11.2.3절 형상 목록 본체다(UE FLODData::Add). boneless면 연결 body 비교를 하지 않고 모든 형상의
+// 본 번호를 −1로 둔다(외부 목록 — 11.7.2절).
+Result<void> ClothShapeBuild(const ClothCollisionData& collision, double scale, bool boneless,
+                             Array<ClothCollisionShape>& out,
+                             Array<cloth_convex::ClothConvexFaces>& convexes) noexcept {
     out.Clear();
     convexes.Clear();
     for (const ClothCollisionConnection& connection : collision.connections) {
-        if (!ClothShapeValidConnection(collision, connection)) {
+        if (!ClothShapeValidConnection(collision, connection, boneless)) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    if (ClothShapeAbs(scale3D.x - scale3D.y) > ClothShapeScaleTolerance ||
-        ClothShapeAbs(scale3D.x - scale3D.z) > ClothShapeScaleTolerance) {
-        Log::Warning(LogCloth,
-                     "A cloth has a non-uniform component scale; collision shapes use the X "
-                     "scale.");
-    }
-
-    const double scale = (scale3D.x * collision.rootBoneScale) * (1.0 / solverScale);
     if (auto reserved = out.TryReserve(collision.connections.Size() + collision.spheres.Size() +
                                        collision.convexes.Size() + collision.boxes.Size());
         !reserved) {
@@ -300,7 +295,79 @@ Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, cons
         }
     }
 
+    if (boneless) {
+        for (ClothCollisionShape& shape : out) {
+            shape.bone = -1;
+        }
+    }
+
     return Result<void>::Success();
+}
+
+bool ClothShapeFinite(const Vec3d& value) noexcept {
+    return math::IsFinite(value.x) && math::IsFinite(value.y) && math::IsFinite(value.z);
+}
+
+} // namespace
+
+Result<void> BuildClothCollisionShapes(const ClothCollisionData& collision, const Vec3d& scale3D,
+                                       double solverScale, Array<ClothCollisionShape>& out,
+                                       Array<cloth_convex::ClothConvexFaces>& convexes) noexcept {
+    if (ClothShapeAbs(scale3D.x - scale3D.y) > ClothShapeScaleTolerance ||
+        ClothShapeAbs(scale3D.x - scale3D.z) > ClothShapeScaleTolerance) {
+        Log::Warning(LogCloth,
+                     "A cloth has a non-uniform component scale; collision shapes use the X "
+                     "scale.");
+    }
+
+    const double scale = (scale3D.x * collision.rootBoneScale) * (1.0 / solverScale);
+    return ClothShapeBuild(collision, scale, false, out, convexes);
+}
+
+bool ValidExternalCollisions(const ClothCollisionData& external) noexcept {
+    for (const ClothCollisionConnection& connection : external.connections) {
+        if (!ClothShapeValidConnection(external, connection, true)) {
+            return false;
+        }
+    }
+
+    for (const ClothCollisionSphere& sphere : external.spheres) {
+        if (!ClothShapeFinite(sphere.localPosition) || !math::IsFinite(sphere.radius)) {
+            return false;
+        }
+    }
+
+    for (const ClothCollisionBox& box : external.boxes) {
+        if (!ClothShapeFinite(box.localPosition) || !ClothShapeFinite(box.halfExtents) ||
+            !box.localRotation.IsFinite() ||
+            !box.localRotation.IsNormalized(ClothExternalRotationTolerance)) {
+            return false;
+        }
+    }
+
+    for (const ClothCollisionConvex& convex : external.convexes) {
+        for (const ClothCollisionConvexFace& face : convex.faces) {
+            if (!ClothShapeFinite(face.normal) || !math::IsFinite(face.w)) {
+                return false;
+            }
+        }
+
+        for (const Vec3d& point : convex.surfacePoints) {
+            if (!ClothShapeFinite(point)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+Result<void> BuildClothExternalShapes(const ClothCollisionData& external, double solverScale,
+                                      Array<ClothCollisionShape>& out,
+                                      Array<cloth_convex::ClothConvexFaces>& convexes) noexcept {
+    // UE 외부 갈래 InScale = InComponentScale(기본 1) × LocalSpaceScaleInv다.
+    const double scale = 1.0 * (1.0 / solverScale);
+    return ClothShapeBuild(external, scale, true, out, convexes);
 }
 
 } // namespace rocks::cloth_solver
