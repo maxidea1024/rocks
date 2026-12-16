@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Localization/MetadataTextId.h>
+#include <TextCatalog/CatalogInspection.h>
 
 using namespace rocks;
 namespace catalog_assets_tests_file {
@@ -401,6 +402,151 @@ TEST(TextCatalogAssets_SourceTextsSkipAssets) {
     CHECK(read.Value().sourceFiles == 1);
     REQUIRE(read.Value().texts.Size() == 1);
     CHECK(read.Value().texts[0].key == "Edit.Copy");
+}
+
+// 검사용 읽기(InspectCultureFiles)도 Assets를 읽는다(LZ5c3b2): files는 루트마다 언어 폴더 → Meta
+// → Assets 차례이고, 에셋 원문·항목의 범위는 Assets이며 원문의 asset·field를 담는다(다른 범위는
+// 빈 값). 에셋 항목 검사는 서식이다.
+TEST(TextCatalogAssets_InspectionReadsAssets) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<256> codeSource(allocator);
+    AppendSource(codeSource, "Edit.Copy", "Copy");
+    REQUIRE(WriteFile(folder, "Engine/en", "en", "Edit", codeSource.View()));
+    StringBuilder<256> metaSource(allocator);
+    AppendSource(metaSource, LightKey, "Light brightness");
+    REQUIRE(WriteFile(folder, "Engine/en/Meta", "en", "Engine", metaSource.View()));
+    StringBuilder<512> assetSource(allocator);
+    AppendAssetSource(assetSource, TitleKey, "Main menu");
+    AppendAssetSource(assetSource, FilesKey, "{Count} files");
+    REQUIRE(WriteFile(folder, "Engine/en/Assets", "en", "UI", assetSource.View()));
+    StringBuilder<256> codeLanguage(allocator);
+    AppendAcceptedEntry(codeLanguage, "Edit.Copy", "복사", "Copy");
+    REQUIRE(WriteFile(folder, "Engine/ko", "ko", "Edit", codeLanguage.View()));
+    StringBuilder<256> metaLanguage(allocator);
+    AppendAcceptedEntry(metaLanguage, LightKey, "빛 밝기", "Light brightness");
+    REQUIRE(WriteFile(folder, "Engine/ko/Meta", "ko", "Engine", metaLanguage.View()));
+    StringBuilder<512> assetLanguage(allocator);
+    AppendAcceptedEntry(assetLanguage, TitleKey, "주 메뉴", "Main menu");
+    AppendAcceptedEntry(assetLanguage, FilesKey, "{Count 파일", "{Count} files");
+    REQUIRE(WriteFile(folder, "Engine/ko/Assets", "ko", "UI", assetLanguage.View()));
+
+    auto ko = CultureTag::Parse("ko");
+    REQUIRE(ko);
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto inspected = InspectCultureFiles(platform::PhysicalFileSystem(),
+                                         Span<const StringView>(roots), ko.Value());
+    REQUIRE(inspected);
+    const TextCatalogInspection& result = inspected.Value();
+    CHECK(result.errorCount == 0);
+    CHECK(result.diagnostics.IsEmpty());
+    REQUIRE(result.files.Size() == 6);
+    const StringView files[] = {"Engine/en/Edit.json5",        "Engine/en/Meta/Engine.json5",
+                                "Engine/en/Assets/UI.json5",   "Engine/ko/Edit.json5",
+                                "Engine/ko/Meta/Engine.json5", "Engine/ko/Assets/UI.json5"};
+    for (usize index = 0; index < sizeof(files) / sizeof(files[0]); ++index) {
+        CHECK(result.files[index].View().EndsWith(files[index], StringComparison::CaseSensitive));
+    }
+
+    // 원문은 키 byte 순이다(TextId가 코드 문구 키보다 앞선다).
+    REQUIRE(result.sources.Size() == 4);
+    const TextSourceInspection& light = result.sources[0];
+    CHECK(light.key == LightKey);
+    CHECK(light.scope == TextCatalogScope::Metadata);
+    CHECK(light.asset.IsEmpty());
+    CHECK(light.field.IsEmpty());
+    const TextSourceInspection& title = result.sources[1];
+    CHECK(title.key == TitleKey);
+    CHECK(title.scope == TextCatalogScope::Assets);
+    CHECK(title.source == "Main menu");
+    CHECK(title.asset == "/Game/UI/Menu 0a000000-0000-0000-0000-000000000001");
+    CHECK(title.field == "Title");
+    CHECK(title.context.IsEmpty());
+    CHECK(result.sources[2].key == FilesKey);
+    CHECK(result.sources[2].scope == TextCatalogScope::Assets);
+    CHECK(result.sources[3].key == "Edit.Copy");
+    CHECK(result.sources[3].scope == TextCatalogScope::Code);
+    CHECK(result.sources[3].asset.IsEmpty());
+
+    REQUIRE(result.entries.Size() == 4);
+    CHECK(result.entries[0].key == "Edit.Copy");
+    CHECK(result.entries[0].scope == TextCatalogScope::Code);
+    CHECK(result.entries[1].key == LightKey);
+    CHECK(result.entries[1].scope == TextCatalogScope::Metadata);
+    CHECK(result.entries[2].key == TitleKey);
+    CHECK(result.entries[2].scope == TextCatalogScope::Assets);
+    CHECK(result.entries[2].status == TextEntryStatus::Current);
+    CHECK(result.entries[2].findingCount == 0);
+
+    // 서식 오류는 항목 검사 발견(Error)이다(진단이 아니다 — 메타데이터라면 글자 그대로라 발견이
+    // 아니다).
+    const TextEntryInspection& filesEntry = result.entries[3];
+    CHECK(filesEntry.key == FilesKey);
+    CHECK(filesEntry.scope == TextCatalogScope::Assets);
+    REQUIRE(filesEntry.findingCount == 1);
+    const TextFindingInspection& finding = result.findings[filesEntry.firstFinding];
+    CHECK(finding.severity == TextCatalogSeverity::Error);
+    CHECK(finding.message.View().Contains("has a text pattern error",
+                                          StringComparison::CaseSensitive));
+    CHECK(result.findingErrors == 1);
+}
+
+// 메타데이터·에셋 id는 꼴이 같아 키 공간 검사를 지나므로, 원문과 범위가 다른 폴더의 언어 항목
+// (Meta의 에셋 id, Assets의 메타데이터 id)은 거부한다(실행 중 읽기는 원문, 검사용 읽기는
+// Rejected — LZ5c3b2).
+TEST(TextCatalogAssets_WrongFolderEntries) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<256> metaSource(allocator);
+    AppendSource(metaSource, LightKey, "Light brightness");
+    REQUIRE(WriteFile(folder, "Engine/en/Meta", "en", "Engine", metaSource.View()));
+    StringBuilder<512> assetSource(allocator);
+    AppendAssetSource(assetSource, TitleKey, "Main menu");
+    REQUIRE(WriteFile(folder, "Engine/en/Assets", "en", "UI", assetSource.View()));
+    StringBuilder<256> metaLanguage(allocator);
+    AppendAcceptedEntry(metaLanguage, TitleKey, "주 메뉴", "Main menu");
+    REQUIRE(WriteFile(folder, "Engine/ko/Meta", "ko", "Engine", metaLanguage.View()));
+    StringBuilder<256> assetLanguage(allocator);
+    AppendAcceptedEntry(assetLanguage, LightKey, "빛 밝기", "Light brightness");
+    REQUIRE(WriteFile(folder, "Engine/ko/Assets", "ko", "UI", assetLanguage.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text '5e1d2c3b-4a59-4687-9a01-2c3d4e5f6a7b' belongs in the Assets "
+                           "folder, not the Meta folder") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text '3f2a9c1e-7b4d-4e8f-9a01-2c3d4e5f6a7b' belongs in the Meta "
+                           "folder, not the Assets folder") == 1);
+    CHECK(result.errorCount == 2);
+    CHECK(result.catalog.EntryCount() == 0);
+    CHECK(ShowAsset(result.catalog, TitleKey, "Main menu").value.View() == "Main menu");
+    CHECK(ShowMetadata(result.catalog, LightKey, "Light brightness").value.View() ==
+          "Light brightness");
+
+    auto ko = CultureTag::Parse("ko");
+    REQUIRE(ko);
+    auto inspected = InspectCultureFiles(platform::PhysicalFileSystem(),
+                                         Span<const StringView>(roots), ko.Value());
+    REQUIRE(inspected);
+    const TextCatalogInspection& inspection = inspected.Value();
+    CHECK(inspection.errorCount == 2);
+    REQUIRE(inspection.entries.Size() == 2);
+    for (const TextEntryInspection& entry : inspection.entries) {
+        CHECK(entry.status == TextEntryStatus::Rejected);
+        CHECK(entry.findingCount == 0);
+    }
+
+    CHECK(inspection.entries[0].key == TitleKey);
+    CHECK(inspection.entries[0].scope == TextCatalogScope::Metadata);
+    CHECK(inspection.entries[1].key == LightKey);
+    CHECK(inspection.entries[1].scope == TextCatalogScope::Assets);
 }
 
 // TextService는 Assets 파일 변경을 다시 읽어 새 번역을 게시한다.

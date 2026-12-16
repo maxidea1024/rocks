@@ -545,6 +545,9 @@ Result<void> World::Tick(double realDeltaSeconds) noexcept {
     // 편집·undo가 미룬 효과(변환 전파·가시성·활성 전환·Tick 다시 맞추기)를 먼저 끝낸다
     // (Docs/Design/WorldEditing.ko.md 3.1절 3항).
     FlushDeferredEditEffects();
+    // 이 프레임의 WorldSettings 값(중력·KillZ·시간 범위)을 읽는다(Docs/Design/WorldSettings
+    // 3.4.2절 3항 — 편집 효과 뒤, 시계 진행 전).
+    RefreshWorldSettingsValues();
     auto plan = clock_.Advance(realDeltaSeconds);
     if (!plan) {
         return Result<void>::Failure(plan.Error());

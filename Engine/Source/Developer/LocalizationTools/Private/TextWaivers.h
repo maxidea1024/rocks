@@ -43,13 +43,15 @@ bool ParseTextWaiverRevision(StringView text, uint64& out) noexcept;
 bool ParseTextAcceptance(StringView text, TextAcceptance& out) noexcept;
 
 // 승인 하나다: (key, issue)의 Warning 발견을 원문 revision이 sourceRevision이고 번역문 확정
-// 해시가 translation일 때 끈다. file은 TextWaiverSet::files 색인, line·column은 종류 항목의 자리다.
+// 해시가 translation일 때 끈다. scope는 승인 파일이 든 폴더의 범위다(그 범위의 항목만 끈다 —
+// 7.7절 "LZ5c3b2 구현 규칙"). file은 TextWaiverSet::files 색인, line·column은 종류 항목의 자리다.
 struct TextWaiver {
     TextWaiver() noexcept : key(TextAllocator()), reason(TextAllocator()) {
     }
 
     String key;
     TranslatedTextIssue issue = TranslatedTextIssue::InvalidUtf8;
+    TextCatalogScope scope = TextCatalogScope::Code;
     uint64 sourceRevision = 0;
     TextAcceptance translation;
     String reason;
@@ -80,17 +82,17 @@ struct TextWaiverSet {
 };
 
 // localizationFolders(루트마다의 Localization 폴더 — 앞이 먼저)의 culture 언어 폴더에서
-// Waivers.json5와 그 Meta 하위 폴더의 Waivers.json5(루트 안은 언어 폴더 다음 Meta — 메타데이터
-// 키는 TextId 표준형이라 코드 문구 키와 겹치지 않아 한 집합으로 합친다)를 읽어 out을 채운다(out을
-// 먼저 비운다). 파일이 없으면 승인이 없다. 파일 오류(파싱, 머리 — format 1·culture가 정규화해
-// 폴더와 같음·waivers 객체·다른 최상위 필드 없음)는 진단을 내고 파일 전체를 쓰지 않는다. 항목
-// 오류(폴더에 맞지 않는 키 — 언어 폴더는 코드 문구 키, Meta는 TextId 표준형 —, 객체가 아닌 키·종류
-// 항목, 빈 종류 객체, 모르는 종류, Error 종류, 다른 필드, 없는 필드, sourceRevision이 소문자
-// 16진수 16자가 아님, translation이 소문자 16진수 8자가 아님, reason이 문자열이 아니거나 공백뿐)는
-// 진단을 내고 그 항목을 쓰지 않는다.
-// 같은 (키, 종류)가 두 자리에 있으면(키와 종류를 읽은 항목이면 오류 난 사본도 센다) 자리마다 진단을
-// 내고 어느 것도 쓰지 않는다. 오류: culture가 비었거나 원문 언어 폴더면 InvalidArgument, 파일 읽기
-// IO 오류(out.failedPath가 그 경로 — 파일 크기가 MaxTextCatalogFileBytes를 넘으면 진단), 할당 실패.
+// Waivers.json5와 그 Meta·Assets 하위 폴더의 Waivers.json5(루트 안은 언어 폴더 → Meta → Assets —
+// 메타데이터·에셋 키는 TextId 표준형이라 코드 문구 키와 겹치지 않아 한 집합으로 합친다)를 읽어
+// out을 채운다(out을 먼저 비운다). 파일이 없으면 승인이 없다. 파일 오류(파싱, 머리 — format
+// 1·culture가 정규화해 폴더와 같음·waivers 객체·다른 최상위 필드 없음)는 진단을 내고 파일 전체를
+// 쓰지 않는다. 항목 오류(폴더에 맞지 않는 키 — 언어 폴더는 코드 문구 키, Meta·Assets는 TextId
+// 표준형 —, 객체가 아닌 키·종류 항목, 빈 종류 객체, 모르는 종류, Error 종류, 다른 필드, 없는 필드,
+// sourceRevision이 소문자 16진수 16자가 아님, translation이 소문자 16진수 8자가 아님, reason이
+// 문자열이 아니거나 공백뿐)는 진단을 내고 그 항목을 쓰지 않는다. 같은 (키, 종류)가 두 자리에
+// 있으면(키와 종류를 읽은 항목이면 오류 난 사본도 센다) 자리마다 진단을 내고 어느 것도 쓰지 않는다.
+// 오류: culture가 비었거나 원문 언어 폴더면 InvalidArgument, 파일 읽기 IO 오류(out.failedPath가 그
+// 경로 — 파일 크기가 MaxTextCatalogFileBytes를 넘으면 진단), 할당 실패.
 Result<void> ReadTextWaivers(platform::FileSystem& files,
                              Span<const StringView> localizationFolders, const CultureTag& culture,
                              TextWaiverSet& out) noexcept;

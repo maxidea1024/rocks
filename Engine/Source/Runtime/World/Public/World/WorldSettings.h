@@ -4,6 +4,7 @@
 #include <Meta/Annotations.h>
 #include <Object/ClassRef.h>
 #include <World/Actor.h>
+#include <World/WorldSettingsValues.h>
 
 #if ROCKS_WITH_EDITOR_DATA
 #include <Object/EditChange.h>
@@ -49,6 +50,51 @@ public:
                    Help = "GameDirector class used when this map is opened. Empty uses the project "
                           "default; a director type given by the caller opening the map wins.")
     ClassRef<Actor> directorOverride;
+
+    // --- 월드 경계·중력·시간(Docs/Design/WorldSettings 3.4절 — World가 프레임 시작에 다시 읽어
+    // World::SettingsValues로 맡는다. 비유한 값은 기본, 음수 시간 값은 0으로 쓰고 Warning을 낸다)
+    // ---
+
+    // KillZ 아래로 떨어지거나 월드 경계를 넘은 Actor를 검사할지다(UE bEnableWorldBoundsChecks).
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "World",
+                   DisplayName = "Enable World Bounds Checks",
+                   Help = "Checks whether actors fell below Kill Z or left the world bounds.")
+    bool enableWorldBoundsChecks = true;
+    // 이 높이(cm)보다 낮아진 Actor를 월드 밖으로 본다(UE KillZ).
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "World", DisplayName = "Kill Z",
+                   EnableIf = "enableWorldBoundsChecks", Units = "Centimeters",
+                   Help = "Actors that fall below this height are removed from the world.")
+    double killZ = DefaultKillZ;
+    // 켜면 globalGravityZ가 이 맵의 중력이다(UE bGlobalGravitySet). 끄면 프로젝트 물리 설정
+    // defaultGravityZ다. 바뀌면 물리 장면이 다음 step부터 쓴다(잠든 body는 깨우지 않는다).
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Physics",
+                   DisplayName = "Override World Gravity",
+                   Help = "Uses Global Gravity Z instead of the project physics gravity.")
+    bool overrideWorldGravity = false;
+    // overrideWorldGravity일 때의 중력 Z(cm/s², 보통 음수 — UE GlobalGravityZ)다.
+    ROCKS_PROPERTY(Edit, ScriptReadOnly, Category = "Physics", DisplayName = "Global Gravity Z",
+                   EnableIf = "overrideWorldGravity", Units = "CentimetersPerSecondSquared",
+                   Help = "Gravity along Z used when Override World Gravity is on.")
+    double globalGravityZ = 0.0;
+    // 게임 시계 배율 setter(World::SetTimeDilation)가 자르는 범위다(UE Min/MaxGlobalTimeDilation).
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Tick",
+                   DisplayName = "Min Global Time Dilation", Min = 0,
+                   Help = "Smallest time dilation the game may set.")
+    double minGlobalTimeDilation = DefaultMinGlobalTimeDilation;
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Tick",
+                   DisplayName = "Max Global Time Dilation", Min = 0,
+                   Help = "Largest time dilation the game may set.")
+    double maxGlobalTimeDilation = DefaultMaxGlobalTimeDilation;
+    // 게임 시계가 한 프레임에 나아가는 실제 시간의 범위(초 — UE Min/MaxUndilatedFrameTime,
+    // FixupDeltaSeconds)다. max의 +∞는 자르지 않음이다.
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Tick",
+                   DisplayName = "Min Undilated Frame Time", Min = 0, Units = "Seconds",
+                   Help = "Shortest frame time the game clock advances by.")
+    double minUndilatedFrameTime = DefaultMinUndilatedFrameTime;
+    ROCKS_PROPERTY(Edit, Advanced, ScriptReadOnly, Category = "Tick",
+                   DisplayName = "Max Undilated Frame Time", Min = 0, Units = "Seconds",
+                   Help = "Longest frame time the game clock advances by.")
+    double maxUndilatedFrameTime = DefaultMaxUndilatedFrameTime;
 
 #if ROCKS_WITH_EDITOR_DATA
     // 편집 가능 판정 hook이다(Docs/Design/WorldSettings 2.2절 — UE bActorLabelEditable = false,
