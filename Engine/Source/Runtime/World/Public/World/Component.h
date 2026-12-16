@@ -333,11 +333,13 @@ private:
     ROCKS_NATIVE() bool startQueued_ = false;
     // 외부 instance 수명 통로 표지다(ScriptRuntime 11장 14절 EI3b1a): 통로 Awake가 Done(정리의
     // Destroy 조건), 통로 Enable이 Done(Disable 조건), Start가 Pending이라 Tick을 보류 중, 구조
-    // 복원으로 값을 decode했다(Awake의 fresh 거짓).
+    // 복원으로 값을 decode했다(Awake의 fresh 거짓), 편집 World 모드의 통로 Construct를 불렀다
+    // (한 번만 — World::ConstructExternalComponent).
     ROCKS_NATIVE() bool externalAwake_ = false;
     ROCKS_NATIVE() bool externalEnabled_ = false;
     ROCKS_NATIVE() bool externalStartHeld_ = false;
     ROCKS_NATIVE() bool externalDecoded_ = false;
+    ROCKS_NATIVE() bool externalConstructed_ = false;
     // 타입이 선언한 통로 hook 비트의 사본이다(Awake 때 — Tick 실행이 타입을 다시 읽지 않게).
     ROCKS_NATIVE() uint16 externalHooks_ = 0;
     // 통로 Tick 계열을 멈췄다(World::StopExternalTicks — 저장하지 않는다, EI3b2 D5).

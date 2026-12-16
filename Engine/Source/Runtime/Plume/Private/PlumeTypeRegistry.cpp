@@ -1,4 +1,5 @@
 #include "PlumeAllocator.h"
+#include "PlumeEngineTypeTable.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/UniquePtr.h>
@@ -6,6 +7,7 @@
 #include <Core/Text/String.h>
 #include <Platform/Atomics.h>
 #include <Platform/Sync.h>
+#include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeTypeRegistry.h>
 
 namespace rocks {
@@ -393,7 +395,9 @@ PlumeTypeRegistry::RegisterStruct(StringView name, Span<const PlumeStructMember>
     return Register(name, members, SameStruct, BuildStruct);
 }
 
-Result<PlumeTypeId> PlumeTypeRegistry::Find(StringView name) noexcept {
+namespace {
+
+Result<PlumeTypeId> RegistryFindRegistered(StringView name) noexcept {
     for (uint32 index = 0; index < PlumeTypes::BuiltinCount; ++index) {
         if (EqualsIgnoringAsciiCase(name, StringView(Builtins[index].name))) {
             return Result<PlumeTypeId>::Success(PlumeTypeId{index + 1});
@@ -409,6 +413,24 @@ Result<PlumeTypeId> PlumeTypeRegistry::Find(StringView name) noexcept {
     }
 
     return Result<PlumeTypeId>::Failure(ErrorCode::NotFound);
+}
+
+} // namespace
+
+Result<PlumeTypeId> PlumeTypeRegistry::Find(StringView name) noexcept {
+    auto found = RegistryFindRegistered(name);
+    if (found || found.Error() != ErrorCode::NotFound || !detail::IsPlumeEngineTypeName(name)) {
+        return found;
+    }
+
+    // 엔진 타입은 처음 찾을 때 한꺼번에 등록한다(06.12.15절 라이브러리 enum — 가져오기·편집기가
+    // 등록을 따로 부르지 않아도 그래프 핀 타입이 풀린다). 등록은 RegisterEnum·RegisterStruct만
+    // 부르므로 여기로 되돌아오지 않는다.
+    if (auto registered = RegisterPlumeEngineTypes(); !registered) {
+        return Result<PlumeTypeId>::Failure(registered.Error());
+    }
+
+    return RegistryFindRegistered(name);
 }
 
 const PlumeTypeLayout* PlumeTypeRegistry::Layout(PlumeTypeId type) noexcept {

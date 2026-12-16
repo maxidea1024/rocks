@@ -149,6 +149,15 @@ DirectionalLightComponent::SetAtmosphereSunDiskColorScale(const LinearColor& sca
     return ChangeLightData(atmosphereSunDiskColorScale_, scale, "atmosphereSunDiskColorScale");
 }
 
+Result<void>
+DirectionalLightComponent::SetCloudScatteredLuminanceScale(const LinearColor& scale) noexcept {
+    if (!scale.IsFinite()) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(cloudScatteredLuminanceScale_, scale, "cloudScatteredLuminanceScale");
+}
+
 Result<void> DirectionalLightComponent::SetEnableLightShaftOcclusion(bool enable) noexcept {
     return ChangeLightData(enableLightShaftOcclusion_, enable, "enableLightShaftOcclusion");
 }

@@ -12,6 +12,7 @@
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
 
+#include "LevelComponentCook.h"
 #include "LevelEntityOrder.h"
 #include "LevelRecode.h"
 
@@ -310,6 +311,25 @@ Result<void> LevelCookProcessor::AddPlacementCooker(TypeId elementType,
     return placementCookers_.TryInsert(LevelPlacementCookerRow{elementType, &cooker}, at);
 }
 
+Result<void>
+LevelCookProcessor::AddComponentDataCooker(TypeId nodeType,
+                                           const LevelComponentDataCooker& cooker) noexcept {
+    if (nodeType == TypeId{}) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize at = 0;
+    while (at < componentCookers_.Size() && GuidLess(componentCookers_[at].type, nodeType)) {
+        ++at;
+    }
+
+    if (at < componentCookers_.Size() && componentCookers_[at].type == nodeType) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    return componentCookers_.TryInsert(LevelComponentDataCookerRow{nodeType, &cooker}, at);
+}
+
 Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     if (context.allocator == nullptr || context.registry == nullptr || context.entry == nullptr ||
         context.index == nullptr || context.hooks == nullptr || context.dependencies == nullptr ||
@@ -336,6 +356,7 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     WorldBodyCodec editorNavigationCodec = WorldBodyCodec::None;
     uint64 editorNavigationRawBytes = 0;
     usize editorReferences = 0;
+    Array<LevelComponentData> editorComponents(allocator);
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, asset);
         if (!borrowed) {
@@ -359,26 +380,12 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorNavigationCodec = level.navigationCodec;
         editorNavigationRawBytes = level.navigationRawBytes;
         editorReferences = level.assetReferences.Size();
-        // 에디터 componentData 행(native 편집 데이터)은 정의상 편집 전용이다. 쿠커가 걸린 타입이
-        // 없으면 싣지 않고 타입마다 Info를 남긴다(07-ComponentData.ko.md 7.4절 순서 4).
-        Array<Guid> rowTypes(allocator);
-        if (!rowTypes.TryReserve(level.componentData.Size())) {
-            return LevelCookFail(context, AssetDiagnosticCode::None, ErrorCode::OutOfMemory);
-        }
-
-        for (const LevelComponentData& row : level.componentData) {
-            (void)rowTypes.TryPushBack(row.type);
-        }
-
-        algo::Sort(rowTypes.View(), &GuidLess);
-        for (usize index = 0; index < rowTypes.Size(); ++index) {
-            if (index != 0 && rowTypes[index - 1] == rowTypes[index]) {
-                continue;
-            }
-
-            Log::Info(LogLevelCook,
-                      "Level {Level} component data of type {Type} has no cooker; it is not cooked",
-                      context.entry != nullptr ? context.entry->id.value : Guid{}, rowTypes[index]);
+        // 에디터 componentData 행(native 편집 데이터)은 쿠커가 쿠킹 byte로
+        // 바꾼다(07-ComponentData.ko.md 7.4절 — 표 사본을 두고 아래에서 읽는다).
+        if (auto copied =
+                level_detail::CopyLevelComponentRows(level.componentData.View(), editorComponents);
+            !copied) {
+            return LevelCookFail(context, AssetDiagnosticCode::None, copied.Error());
         }
 
         for (const WorldBodyType& row : level.bodyTypes) {
@@ -406,6 +413,19 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
+    // componentData 에디터 행(07-ComponentData.ko.md 7.4절 순서 1): 쿠커가 하나도 없으면 읽지 않고
+    // 형마다 Info로 뺀다. 있으면 에디터 본문을 읽기 전에 모두 읽어 푼다(bulk 읽기 span은 다음
+    // 읽기까지만 유효하다 — 본문 span을 해석이 끝날 때까지 쓴다).
+    const bool cookComponents = !componentCookers_.IsEmpty();
+    level_detail::LevelComponentCookState components(allocator, context, componentCookers_.View());
+    if (!cookComponents) {
+        level_detail::NoteUncookedLevelComponentTypes(context, editorComponents.View());
+    } else if (auto read =
+                   level_detail::ReadLevelComponentCookRows(components, editorComponents.View());
+               !read) {
+        return read;
+    }
+
     auto editorStored = context.bulkSource->ReadBulk(editorBody);
     if (!editorStored) {
         return LevelCookFail(context, AssetDiagnosticCode::CorruptPackage, editorStored.Error());
@@ -420,7 +440,8 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
 
     // 에디터 본문 해석 → EditorOnly 클래스 객체 빼기(RecodeBody 안 — World Strip) → 배치 쿠커 →
     // Cooked 인코딩 → 고친 배치 원소 payload 안 Soft 값·Entity 값 모으기(16.37.3절 B2, Entity 값은
-    // 남길 entityLevels 행 — 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4).
+    // 남길 entityLevels 행 — 31-GroupDuplicate.ko.md 16.39.2절 PA1f3c4) → componentData 행 쿠킹
+    // (07-ComponentData.ko.md 7.4절 — 임시 Registry의 실린 노드).
     LevelBodyEncodeResult cooked(allocator);
     Array<Guid> placementEntities(allocator);
     {
@@ -432,11 +453,16 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         placements.hooks = context.hooks;
         placements.softValues = &placementSoft;
         placements.entityValues = &placementEntities;
+        level_detail::LevelRecodeComponentData componentData;
+        componentData.locate = &level_detail::LocateLevelComponentRows;
+        componentData.cook = &level_detail::CookLevelComponentRows;
+        componentData.user = &components;
         level_detail::LevelRecodeReport report;
         auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, registry, context.entry->id, editorBytes.Value(),
             WorldBodyTables{values.types.View(), values.subobjects.View()},
-            LevelCookRegistryContext, "cooking", cooked, report, &placements);
+            LevelCookRegistryContext, "cooking", cooked, report, &placements, nullptr,
+            cookComponents ? &componentData : nullptr);
         if (!recoded) {
             // 배치 쿠커가 둔 진단은 그대로 둔다(본문 진단이 없을 때).
             if (report.code == AssetDiagnosticCode::None && context.failure != nullptr &&
@@ -655,6 +681,13 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         }
     }
 
+    // 쿠킹 componentData 행은 본문과 같은 배치·codec 규칙이다(07-ComponentData.ko.md 7.4절 순서 5).
+    if (auto placed =
+            level_detail::PlaceLevelComponentRows(components, packBulk, bulk, values.componentData);
+        !placed) {
+        return placed;
+    }
+
     values.types.Clear();
     values.subobjects.Clear();
     SwapValue(values.types, cooked.description.types);
@@ -752,6 +785,15 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
     for (const LevelPlacementCookerRow& row : placementCookers_) {
         writer.WriteGuid(row.type);
         if (auto written = row.cooker->WritePlacementKey(writer, entry, index); !written) {
+            return Result<bool>::Failure(written.Error());
+        }
+    }
+
+    // componentData 쿠커 입력(07-ComponentData.ko.md 7.4절 — TypeId 순).
+    writer.WriteU32(static_cast<uint32>(componentCookers_.Size()));
+    for (const LevelComponentDataCookerRow& row : componentCookers_) {
+        writer.WriteGuid(row.type);
+        if (auto written = row.cooker->WriteLevelKey(writer, entry, index); !written) {
             return Result<bool>::Failure(written.Error());
         }
     }

@@ -1151,6 +1151,47 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
     }
 
+    // 볼륨 구름(44.5b절 VC2 — UE ShouldRenderVolumetricCloud)이다. 대기 광원 조도는 지면 투과율 뒤
+    // 값 × 광원 구름 산란 배율이다(UE AtmosphereLightIlluminanceOnGroundPostTransmittance ×
+    // AtmosphericLightCloudScatteredLuminanceScale, 대기 광원 표본을 끄면 0).
+    {
+        const RenderLightTable& cloudLights = scene.Lights();
+        const RenderVolumetricCloudDesc& cloud = cloudLights.VolumetricCloud();
+        result.volumetricCloud = cloud.present && cloud.renderInMainPass &&
+                                 volumetricCloud_.enabled && result.view.lighting &&
+                                 !cloud.material.IsNull();
+        result.volumetricCloudMaterial = cloud.material;
+        result.volumetricCloudTraceSize = VolumetricCloudTraceSize(result.view.renderSize);
+        result.volumetricCloudConstants = VolumetricCloudConstants{};
+        if (result.volumetricCloud) {
+            if (cloud.usePerSampleAtmosphericLightTransmittance &&
+                !volumetricCloudPerSampleTransmittanceReported_) {
+                volumetricCloudPerSampleTransmittanceReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Volumetric cloud per-sample atmospheric light transmittance is not "
+                             "supported yet; the ground transmittance is used for every sample");
+            }
+
+            VolumetricCloudViewInputs cloudView;
+            cloudView.cameraLocationCm = result.view.cameraLocation;
+            cloudView.traceSize = result.volumetricCloudTraceSize;
+            for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+                if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
+                    cloudView.lights[index].enabled = true;
+                    cloudView.lights[index].toLight = light->direction;
+                    cloudView.lights[index].illuminance =
+                        volumetricCloud_.atmosphericLightsSampling
+                            ? cloudLights.AtmosphereLightIlluminanceOnGround(index) *
+                                  light->cloudScatteredLuminanceScale
+                            : Vec3d();
+                }
+            }
+
+            result.volumetricCloudConstants = ComputeVolumetricCloudConstants(
+                cloud, cloudLights.SkyAtmosphere(), volumetricCloud_, cloudView);
+        }
+    }
+
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     result.skyAtmosphere = atmosphere.present;

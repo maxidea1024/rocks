@@ -58,7 +58,10 @@ public:
     static Result<PlumeTypeId> RegisterStruct(StringView name,
                                               Span<const PlumeStructMember> members) noexcept;
 
-    // 이름으로 찾는다(ASCII 대소문자 무시). 오류: NotFound.
+    // 이름으로 찾는다(ASCII 대소문자 무시). 엔진 타입(PlumeEngineTypes.h·PlumeLibraryEnums.h)은
+    // 처음 찾을 때 RegisterPlumeEngineTypes로 한꺼번에 등록한다.
+    // 오류: NotFound, 엔진 타입 등록 오류(OutOfMemory·CapacityExceeded·AlreadyExists — 같은
+    // 이름의 다른 사용자 정의가 먼저 있음).
     static Result<PlumeTypeId> Find(StringView name) noexcept;
 
     // 타입의 layout이다. 등록되지 않은 번호면 nullptr다.

@@ -1,0 +1,21 @@
+// 볼륨 구름 1/2 깊이 PS다(엔진 셰이더 타입 VolumetricCloudDepthDownsamplePixel — Docs/Design/Renderer 44.5b절 VC2, UE
+// DownsampleDepthPixelShader.usf:90–100 CBMINMAX). FullscreenTriangleVertex와 짝이다. 장면 깊이 2×2의 device Z 최소·최대를
+// checkerboard로 고른다(대상 픽셀 x 홀짝과 y 홀짝이 다르면 최대). R32Float, 크기는 추적 텍스처와 같다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/VolumetricCloudDepthDownsampleParameters.rsh"
+
+float VolumetricCloudDepthDownsamplePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 target = int2(svPosition.xy);
+    const int2 last = int2(viewRectMin + renderSize) - int2(1, 1);
+    const int2 source = int2(viewRectMin) + target * 2;
+    const float depth0 = sceneDepth.Load(int3(min(source, last), 0));
+    const float depth1 = sceneDepth.Load(int3(min(source + int2(1, 0), last), 0));
+    const float depth2 = sceneDepth.Load(int3(min(source + int2(0, 1), last), 0));
+    const float depth3 = sceneDepth.Load(int3(min(source + int2(1, 1), last), 0));
+    const float maxDeviceZ = max(max(depth0, depth1), max(depth2, depth3));
+    const float minDeviceZ = min(min(depth0, depth1), min(depth2, depth3));
+    const uint checker = (uint(target.x) & 1u) ^ (uint(target.y) & 1u);
+    return checker != 0u ? maxDeviceZ : minDeviceZ;
+}

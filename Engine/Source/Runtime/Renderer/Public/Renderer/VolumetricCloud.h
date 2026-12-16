@@ -2,8 +2,12 @@
 
 #include <Base/NumericLimits.h>
 #include <Base/Types.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <RenderData/RenderLightDesc.h>
+#include <RendererShaders/RendererShaderParameters.h>
 
 // 볼륨 구름의 설정·층 기하·추적 구간·위상·octave와 CPU 참조다(Docs/Design/Renderer 44.5a절 VC1 —
 // UE VolumetricCloudRendering.cpp·VolumetricCloud.usf). 추적 셰이더(VC2)와 같은 식이다.
@@ -29,6 +33,12 @@ inline constexpr uint32 VolumetricCloudDefaultSampleClampCount =
 inline constexpr float VolumetricCloudDefaultViewRaySampleMaxCount = 768.0f;
 inline constexpr float VolumetricCloudDefaultReflectionRaySampleMaxCount = 80.0f;
 inline constexpr uint32 VolumetricCloudDefaultStepSizeOnZeroConservativeDensity = 1;
+// 그림자 표본 수 최대 기본(UE r.VolumetricCloud.Shadow.ViewRaySampleMaxCount)과 그림자 표본 수
+// 기준(UE UVolumetricCloudComponent::BaseShadowRaySampleCount), 그림자 추적 거리 아래 끝(km — UE
+// FMath::Max(0.1f, …))이다.
+inline constexpr float VolumetricCloudDefaultShadowViewRaySampleMaxCount = 80.0f;
+inline constexpr float VolumetricCloudBaseShadowRaySampleCount = 10.0f;
+inline constexpr double VolumetricCloudMinShadowTracingDistanceKm = 0.1;
 // view 표본 수 기준(UE UVolumetricCloudComponent::BaseViewRaySampleCount)과 표본 수 최대의 아래
 // 끝(UE FMath::Max(2.0f, …))이다.
 inline constexpr float VolumetricCloudBaseViewRaySampleCount = 96.0f;
@@ -56,6 +66,12 @@ struct VolumetricCloudSettings {
     // 보수 밀도가 0인 표본을 만나면 건너뛰는 표본 수다(VC2 추적이 쓴다).
     uint32 stepSizeOnZeroConservativeDensity =
         VolumetricCloudDefaultStepSizeOnZeroConservativeDensity;
+    // 그림자 ray march 표본 수 최대(VC2 — UE Shadow.ViewRaySampleMaxCount)다.
+    float shadowViewRaySampleMaxCount = VolumetricCloudDefaultShadowViewRaySampleMaxCount;
+    // 먼 sky light·대기 광원을 구름 조명에 쓰는가다(UE EnableDistantSkyLightSampling·
+    // EnableAtmosphericLightsSampling — 기본 켬).
+    bool distantSkyLightSampling = true;
+    bool atmosphericLightsSampling = true;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp
@@ -136,6 +152,83 @@ ROCKS_RENDERER_API VolumetricCloudOctaves ComputeVolumetricCloudOctaves(
     const Vec3d& albedo, const Vec3d& extinction, double multiScatteringScattering,
     double multiScatteringExtinction, double multiScatteringPhase, uint32 octaveCount,
     double basePhase) noexcept;
+
+// 그림자 표본 수다: max(2, min(10 × 그림자 배율, 그림자 view 최대))다(UE
+// VolumetricCloudRendering.cpp:1774).
+ROCKS_RENDERER_API double
+VolumetricCloudShadowSampleCount(const VolumetricCloudSettings& settings,
+                                 const RenderVolumetricCloudDesc& cloud) noexcept;
+
+// 구름 조명 광원 하나(대기 광원 번호 0·1)다: 광원 쪽 단위 벡터, 지면 투과율 뒤 조도 × 구름 산란
+// 배율(대기 광원 표본을 끄면 0), 있음이다.
+struct VolumetricCloudLight {
+    Vec3d toLight;
+    Vec3d illuminance;
+    bool enabled = false;
+};
+
+// view 하나의 구름 상수 입력이다.
+struct VolumetricCloudViewInputs {
+    // 카메라 위치(world cm)다.
+    Vec3d cameraLocationCm;
+    VolumetricCloudLight lights[RenderAtmosphereLightCount];
+    // 추적 텍스처 크기(view의 1/2 올림)다.
+    IntVec2 traceSize;
+    // 반사 view인가다(표본 수 최대가 반사 값).
+    bool reflection = false;
+};
+
+// 추적 텍스처 크기(Mode 1 — ceil(view / 2))다.
+ROCKS_RENDERER_API IntVec2 VolumetricCloudTraceSize(const IntVec2& viewSize) noexcept;
+
+// `VolumetricCloud` 상수 블록이다(44.5b절 — 층 중심은 카메라 기준 km, 먼 sky light는 셰이더가 대기
+// LUT·sky SH로 정하고 상수는 켬만 싣는다).
+ROCKS_RENDERER_API VolumetricCloudConstants ComputeVolumetricCloudConstants(
+    const RenderVolumetricCloudDesc& cloud, const RenderSkyAtmosphereDesc& atmosphere,
+    const VolumetricCloudSettings& settings, const VolumetricCloudViewInputs& view) noexcept;
+
+// 구 층 CPU 참조 입력이다(44.5b절 — 추적 PS와 같은 식, 층 안 상수 매질).
+struct VolumetricCloudLayerReferenceInput {
+    VolumetricCloudLayer layer;
+    // 카메라 위치(world km — 층 중심과 같은 공간)와 단위 광선 방향이다.
+    Vec3d cameraKm;
+    Vec3d direction;
+    // 깊이 버퍼 거리(cm — 깊이 시험은 늘 켬, 하늘은 큰 값)다.
+    double depthCm = 0.0;
+    VolumetricCloudSettings settings;
+    double sampleCountMax = 0.0;
+    double shadowSampleCount = 0.0;
+    double shadowTracingDistanceCm = 0.0;
+    double stopTracingTransmittanceThreshold = 0.0;
+    // 매질(1/m·albedo·발광 휘도/m·위상·다중 산란)이다.
+    Vec3d extinction;
+    Vec3d albedo;
+    Vec3d emissive;
+    double phaseG = 0.0;
+    double phaseG2 = 0.0;
+    double phaseBlend = 0.0;
+    bool advanced = false;
+    double multiScatteringScattering = 1.0;
+    double multiScatteringExtinction = 1.0;
+    double multiScatteringPhase = 1.0;
+    uint32 octaveCount = 0;
+    VolumetricCloudLight lights[RenderAtmosphereLightCount];
+    // 먼 sky light 휘도와 sky light 바닥 가시성(1 − 가림)이다.
+    Vec3d distantSkyLuminance;
+    double skyLightBottomVisibility = 1.0;
+};
+
+// 추적 PS 출력(노출 전 배율 1)이다: color = (휘도, 회색 투과율), depthKm = (앞 깊이, 깊이 버퍼
+// 거리).
+struct VolumetricCloudLayerReferenceResult {
+    Vec4d color{0.0, 0.0, 0.0, 1.0};
+    Vec2d depthKm;
+};
+
+// 추적 PS 한 픽셀의 CPU 참조다(VolumetricCloudTrace.rsf와 같은 식 — 그림자 x² ray march, 표본 t =
+// TMin + (i + 0.5)·step).
+ROCKS_RENDERER_API VolumetricCloudLayerReferenceResult
+EvaluateVolumetricCloudLayerReference(const VolumetricCloudLayerReferenceInput& input) noexcept;
 
 // CPU 참조 입력이다: 수평 무한 상수 밀도 층(곡률 없음 — 시험 기하) 하나와 광선·광원 하나.
 struct VolumetricCloudSlabInput {

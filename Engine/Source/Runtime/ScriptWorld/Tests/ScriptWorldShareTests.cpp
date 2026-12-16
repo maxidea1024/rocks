@@ -295,7 +295,7 @@ TEST(ScriptWorld_ShareDispatchByRegistry) {
     // World의 session이 갖지 않은 클래스는 그 World에 만들어지지 않는다.
     CHECK(!mainWorld.SpawnActor(HopperType));
     CHECK(!sideWorld.SpawnActor(WalkerType));
-    CHECK(logs.Contains("has no runtime bound to the object's registry"));
+    CHECK(logs.Contains("can only be made in the World its script session is bound to"));
     CHECK(fixture.main.session.Runtime()->Session().AttachedCount() == 1);
     CHECK(fixture.side.session.Runtime()->Session().AttachedCount() == 1);
 }
