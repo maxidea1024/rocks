@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 10(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
+- 상태: 개정 11(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). UG1 구현 중이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -44,6 +44,11 @@
     - 창 focus를 되찾으면 영구 capture 모드는 바로 capture한다(UE `OnFocusReceived` 1418–1440행 — 에디터는 포인터 원인일 때만). `FocusLost` 사건도 창 focus를 끈다.
     - `누름 동안` capture는 왼쪽·가운데·오른쪽 단추가 모두 올라가야 푼다(UE 851행). 포인터 위치를 모르면 상대 이동 기준점은 viewport 가운데다(UE 1435행).
     - `GameViewportUi`가 붙은 채 지워지면 Error를 남기고 스스로 `Detach`한다. outer 없는 Widget의 slot 부모 사슬 제안은 받지 않았다(Rocks 패널은 outer 없는 자식을 `WrongContext`로 거절해 그런 Widget이 생기지 않는다). "해체 통지는 다음 프레임" 문장을 바로잡았다.
+  - 개정 11(44acc147a 리뷰 반영 — 51.5절):
+    - Tryout은 `captureAllowed`를 늘 끈다. 포인터로 viewport focus를 얻으면 호스트는 `SetWindowFocused(true, false)` 뒤 그 누름을 `RouteInput`에 보낸다. 그래야 누른 자리에서 capture하고 첫 누름 소비 규칙을 지킨다(UE `OnMouseButtonDown`이 `OnFocusReceived`보다 먼저 capture한다 — `SceneViewport.cpp` 700–723행). 개정 10의 "포인터 원인이면 켠다"는 틀렸다.
+    - focus 되찾음은 사건이 아니라 호스트가 `SetWindowFocused(true, …)`로 알린다(입력 사건에 FocusGained가 없다). Tryout은 패널이 focus 없이 시작하면 `Attach` 전에 `SetWindowFocused(false, false)`를 부른다. viewport focus 요청(`GameViewportHost::FocusViewport` — UE `SetUserFocus(viewport)`)은 UG2에서 ST10e 전에 더한다.
+    - 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 위치와 상관없이 넘긴다(누른 단추 묶음이 남지 않게). PlayerController 커서 표시(`bShowMouseCursor`)가 없는 차이 둘을 적었다. Win64 영역 잠금 경고는 겹침이 없어질 때 한 번이다.
+    - capture 기준점은 크기가 정해진 뒤만 쓴다(크기 없이 focus를 되찾으면 capture하지 않는다).
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -136,9 +141,10 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 - Rocks Tryout도 레벨 편집 viewport 패널 안에서 돈다(Strata 35장 ST10e). `GameViewportUi`는 자기 `Application`을 가지므로 에디터 Element 트리에 들어가지 않는다. 대신 viewport 크기의 텍스처에 그리고 호스트가 합성한다.
   - `RecordToTexture(target, buffer)`: 배치·그리기 목록을 갱신해 `buffer.AddRetainedPass(target, width, height, 투명, batch)`로 더한다(`WorldWidgetPresenter`와 같은 길). 보관 pass는 다음 대상 앞에 그려지므로 호스트는 자기 창 대상(`AddWindow`)보다 먼저 부른다. 호스트의 viewport Element가 장면 그림 위에 이 텍스처를 그린다. 텍스처는 호스트가 viewport 크기로 만들어 쥔다.
   - 호스트가 바꾸는 것: `Resize`는 패널 크기, 포인터 사건 좌표는 패널 원점을 뺀 값, `LockPointer(x, y)`는 원점을 더해 창에 넘긴다. `SetWindowFocused`는 창 focus가 아니라 viewport 패널이 키보드 focus를 가졌는지다(Tryout 게임 입력은 viewport focus일 때만 — Strata SP-IN1). `SetFullscreen`은 끈다.
-  - 패널 밖 포인터는 호스트가 넘기지 않는다. 다만 capture 중에는 놓음까지 넘긴다(UE도 capture한 viewport가 받는다).
+  - focus 규칙: Tryout은 `captureAllowed`를 늘 끈다(UE 에디터는 마우스 원인 focus에서만 capture하는데, 그 capture는 `OnMouseButtonDown`이 먼저 건다 — `SceneViewport.cpp` 700–723행). 포인터 누름으로 패널이 focus를 얻으면 `SetWindowFocused(true, false)`를 부른 뒤 그 누름을 `RouteInput`에 보낸다. 그러면 누른 자리에서 capture하고 `consumeCaptureMouseDown`을 지킨다. 패널이 focus 없이 시작하면 `Attach` 전에 `SetWindowFocused(false, false)`를 부른다(첫 값은 focus 있음). 되찾음은 입력 사건이 아니라 늘 `SetWindowFocused(true, …)`로 알린다.
+  - 패널 밖 포인터는 호스트가 넘기지 않는다. 다만 capture 중에는 놓음까지 넘기고, 패널 안에서 눌린 단추의 놓음은 위치와 상관없이 넘긴다(UE Slate 포인터 capture와 같은 효과 — 넘기지 않으면 `GameViewportUi`의 누른 단추 묶음이 남아 `누름 동안` capture가 풀리지 않는다).
 - 영역 잠금: `platform::Window::SetMouseLocked`는 client 영역 전체만 가둔다. `Window::SetMouseLockArea(IntRect clientArea)`를 더한다. 잠금이 켜져 있으면 그 사각형에 가두고, 빈 사각형이면 client 전체다(지금 동작). 이동·크기 바뀜·초점 재획득 때 다시 가두는 규칙은 그대로다. Win64는 `ClipCursor`에 그 사각형을 넣는다. 다른 플랫폼은 지금 잠금 구현과 같은 자리에서 사각형을 쓰고, 잠금이 없는 플랫폼은 지금처럼 `Unsupported`다. Strata 호스트의 `GameViewportHost::SetMouseLocked`가 패널 사각형으로 이것을 쓴다. PlatformWindow 커서 기능은 UiToolkit 21.3·23.5절 몫이라 UI 세션이 더한다.
-- 시험: `RecordToTexture`가 보관 pass 하나를 viewport 크기로 쌓는다. 원점을 뺀 지역 좌표의 클릭이 그 Widget에 닿는다. 영역 잠금은 PlatformWindow `MouseLockClip` 시험(빈 사각형 = client 전체, client 밖은 잘림, 겹침이 없으면 빈 사각형 — 창 구현은 이때 Warning을 남기고 가둠을 푼다)으로 본다.
+- 시험: `RecordToTexture`가 보관 pass 하나를 viewport 크기로 쌓는다. 원점을 뺀 지역 좌표의 클릭이 그 Widget에 닿는지는 호스트 몫이라 Tryout 시험(ST10e)에서 본다. 영역 잠금은 PlatformWindow `MouseLockClip` 시험(빈 사각형 = client 전체, client 밖은 잘림, 겹침이 없으면 빈 사각형 — 창 구현은 이때 가둠을 풀고, 겹침이 없어지는 때 Warning을 한 번 남긴다)으로 본다.
 - Strata가 할 일(알림): `ShellTryout`의 Engine Subsystem 칸에 `GameViewportUiSubsystem`, LocalPlayer 목록에 `PlayerScreenUi`를 넣고(`TryoutEngineSubsystemCapacity` 2 → 3), Tryout viewport마다 `GameViewportUi`·`GameViewportHost`를 만들어 `Attach`·`Detach`하고, 입력을 `RouteInput`에 보내 `ToGame`만 세션에 주며, 그리기에서 `RecordToTexture`를 부른다. ST10e(SP-RN1·SP-IN1) 때 한다.
 
 **소유 플레이어 규칙.** `AddWidgetForPlayer`는 Widget에 소유 플레이어가 없으면 그 플레이어로 정한다. 다른 플레이어가 소유한 Widget이면 `InvalidArgument`다. UE `AddToScreen`은 소유 플레이어를 정하지 않는다(`SlotInfo.LocalPlayer`만 기록 — 소유는 `CreateWidget` 때 정한다). Rocks는 WidgetAsset 인스턴스 생성에 소유 인자가 없어서 붙일 때 정한다 — UE와 다른 점이다.
@@ -159,7 +165,8 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - capture 중 포인터 입력은 UI를 거치지 않고 게임에 준다(UE에서 capture한 viewport가 포인터를 바로 받는다).
   - 그 밖의 입력은 UI에 먼저 준다. UI가 처리하지 않은 입력은 게임에 준다(UE도 Slate가 먼저 받고 처리하지 않은 것이 viewport로 간다).
   - capture 상태 기계(UE `FSceneViewport`): 처리하지 않은 누름에서 capture 모드대로 capture를 걸고, 잠금 모드대로 `SetMouseLocked`를 건다. capture 중 커서 숨김이면 커서를 숨긴다. 상대 이동이거나 capture 중 커서를 숨기면 `LockPointer`를 쓴다(UE `AcquireFocusAndCapture`는 커서를 숨기면 늘 `UseHighPrecisionMouseMovement` — `SceneViewport.cpp` 756–783행). 잠금 자리는 누른 자리라 놓으면 커서가 그 자리에 다시 보인다(UE `MousePosBeforeHiddenDueToCapture`). 포인터 위치를 아직 모르면 viewport 가운데다(UE 1435행 `GetSizeXY()/2`). `누름 동안` 모드는 왼쪽·가운데·오른쪽 단추가 모두 올라간 놓음에서 풀고, `오른쪽 누름 동안`은 그 놓음이 오른쪽 단추일 때만 푼다(UE 832–860행). 영구 모드는 창 focus를 잃을 때 푼다. focus 상실은 `SetWindowFocused(false)`와 `FocusLost` 사건 둘 다로 안다.
-  - 창 focus를 되찾으면(`SetWindowFocused(true, captureAllowed)`) 영구 capture 모드이고 입력 무시가 아니면 viewport 가운데를 기준점으로 바로 capture한다(UE `OnFocusReceived` — 1418–1440행, `AcquireFocusAndCapture(GetSizeXY()/2)`). UE 에디터는 focus 원인이 마우스일 때만이므로 Tryout 호스트는 포인터 누름으로 viewport focus를 얻었을 때만 `captureAllowed`를 켠다. Sandbox는 늘 켠다. `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다.
+  - 창 focus를 되찾으면(`SetWindowFocused(true, captureAllowed)`) 영구 capture 모드이고 입력 무시가 아니면 viewport 가운데를 기준점으로 바로 capture한다(UE `OnFocusReceived` — 1418–1440행, `AcquireFocusAndCapture(GetSizeXY()/2)`). 크기(`Resize`)가 정해지기 전이면 capture하지 않는다. UE 에디터는 focus 원인이 마우스일 때만 capture하지만 그 capture는 누름 경로가 먼저 건다. 그래서 Tryout 호스트는 `captureAllowed`를 늘 끄고 누름을 `RouteInput`에 보낸다(위 "창 안 viewport"). Sandbox(비에디터)는 늘 켠다.
+  - UE와 다른 점(PlayerController 커서 표시가 없다): UE는 PC가 커서를 보이면(`bShowMouseCursor` — `GameViewportClient.cpp` 1131–1152행) 모드와 상관없이 모든 단추가 올라간 놓음에서 capture를 풀고(`SceneViewport.cpp` 826–830행), 커서를 보이지 않으면 늘 상대 이동이다(762·779행). Rocks `ViewportInputState`에는 그 값이 없어 `GameAndUi`는 PC가 커서를 보이는 경우, `GameOnly`는 숨기는 경우로 고정된다. 영향 둘: `GameOnly`에 커서를 보이는 게임(탑다운류)의 영구 capture가 놓음에서 풀리지 않고, `GameAndUi{hideCursorDuringCapture = false}`에 PC 커서를 숨긴 게임은 상대 이동이 아니다. PC 커서 표시는 UG2(라우터·InputActions)에서 viewport 상태에 더한다. `첫 누름 포함`이 아니면 capture를 건 누름은 게임에 주지 않는다.
 - UG2의 `ScreenInputRouter`도 활성 화면의 입력 설정을 같은 viewport 상태에 쓴다. `ScreenInputHost`(21.3절)는 `PlayerScreenUi`가 구현한다. 지금 메서드 중 `SetIgnoreMoveInput`·`SetIgnoreLookInput`·`FlushPressedKeys`는 UE에서 PlayerController 몫(플레이어별)이라 viewport 하나인 `GameViewportUi`가 구현할 수 없다. viewport 부분(capture·잠금·커서·입력 무시)만 `PlayerScreenUi`가 `GameViewportUi`로 넘긴다. 규칙은 UE CommonUI와 같다: 화면 활성 상태가 바뀔 때 적용하고, 마지막으로 쓴 쪽이 이긴다. 21.3절 `ScreenInputHost`를 viewport 상태 묶음으로 넓히는 일은 UG2에서 21.3절을 먼저 고쳐 한다.
 - Sandbox의 입력 다리는 지금 모든 입력을 `InputState`로 넣는다. UG1은 Sandbox 입력을 바꾸지 않는다. HUD는 입력을 받지 않는다. Sandbox 입력을 `RouteInput`에 잇는 일은 UG2의 선행 요청이다.
 
@@ -169,6 +176,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
 - 떼는 동안 붙이기: `Detach`·Subsystem `Deinitialize`·플레이어 제거가 Widget을 떼는 동안 `AddWidget`·`AddWidgetForPlayer`는 `Busy`다. 해체 통지 hook이 다시 붙이면 모으기가 끝난 뒤라 낡은 owner를 든 Widget이 남기 때문이다.
 - 떼기가 실패해도(layer 문맥 오류 등) Subsystem은 Warning을 남기고 표 항목과 Widget의 owner 포인터를 함께 지운다(`UserWidget::ForgetViewportOwner(owner)` — 그 owner일 때만 지운다).
 - `GameViewportUi`가 Subsystem에 붙은 채 지워지면 Error를 남기고 스스로 `Detach`한다(`Attach`가 역참조를 남긴다).
+- `OnWorldDestroyed`의 떼기는 `Busy` 범위 밖이다. 해체 hook이 사라지는 World로 다시 붙이면 그 Widget은 World 포인터가 지워진 slot으로 남는다(owner는 맞다 — UE `HandleRemoveWorld`도 모은 뒤 떼어 같다).
 - 시점: UE는 `OnWorldCleanup`·`OnWorldBeginTearDown`(EndPlay 전후, `.cpp` 38–40행)부터 뗀다. Rocks `OnWorldDestroyed`는 EndPlay 뒤 저장소를 놓기 직전이다. 그 사이에 HUD가 Actor를 보면 파괴된 것일 수 있다. Widget은 Actor를 handle로만 들고 읽을 때 확인한다(raw pointer 금지).
 
 **Sandbox HUD.**
@@ -210,7 +218,7 @@ Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 
   - `GameOnly` capture 중 `UiOnly`로 바꾸면 capture가 풀리고 포인터가 `ToUi`다.
   - `GameAndUi` capture 중 상대 이동(`LockPointer`)이다. 위치를 모를 때 `GameOnly` 기준점은 가운데다.
   - 왼쪽 누름 → 오른쪽 누름 → 왼쪽 놓음이면 capture가 남고, 오른쪽까지 놓으면 풀린다. `오른쪽 누름 동안`은 오른쪽 놓음만 푼다.
-  - 창 focus를 되찾으면 영구 모드는 바로 capture한다(`captureAllowed` 꺼짐이면 하지 않는다). `FocusLost`·`PointerCaptureLost` 사건이 capture를 푼다. `LockInFullscreen`은 전체 화면일 때만 가둔다.
+  - 창 focus를 되찾으면 영구 모드는 바로 capture한다(`captureAllowed` 꺼짐이면 하지 않는다). `captureAllowed` 없이 되찾은 뒤 누르면 `Consumed`이고 기준점은 누른 자리다(Tryout 흐름). 패널 밖으로 넘긴 놓음이 누른 단추 묶음을 비워 뒤의 `누름 동안` capture가 놓음에서 풀린다. `FocusLost`·`PointerCaptureLost` 사건이 capture를 푼다. `LockInFullscreen`은 전체 화면일 때만 가둔다.
 - 수명(개정 10): 해체 통지 hook이 `Detach` 중 `AddWidget`하면 `Busy`이고, 끝난 뒤 표와 owner가 비어 있다. fixture가 `Detach` 없이 끝나도 Subsystem `Deinitialize`가 모두 뗀다. 직접 뗀 뒤 World 제거는 아무것도 하지 않는다. 붙은 채 지운 `GameViewportUi`는 Error와 함께 스스로 떨어진다.
 - 그리기: `Record`가 창 대상 하나를 viewport 크기로, `RecordToTexture`가 보관 pass 하나를 투명 바탕으로 쌓는다. 두 플레이어 layer는 창 전체 사각형이다.
 

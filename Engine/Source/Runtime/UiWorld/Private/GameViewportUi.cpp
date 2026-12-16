@@ -138,7 +138,9 @@ void GameViewportUi::SetWindowFocused(bool focused, bool captureAllowed) noexcep
     const bool permanent =
         state_.captureMode == MouseCaptureMode::CapturePermanently ||
         state_.captureMode == MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown;
-    if (regained && captureAllowed && permanent && !state_.ignoreInput && !captured_) {
+    // 크기가 정해지기 전이면 기준점이 없다(UE 마우스 경로도 GetSizeXY() != 0을 본다).
+    const bool sized = width_ != 0 && height_ != 0;
+    if (regained && captureAllowed && permanent && sized && !state_.ignoreInput && !captured_) {
         // UE OnFocusReceived는 viewport 가운데에서 capture한다(AcquireFocusAndCapture(Size / 2)).
         BeginCapture(ViewportCenter());
     }

@@ -1125,6 +1125,7 @@ public:
         }
 
         mouseLockArea_ = clientArea;
+        lockAreaMissReported_ = false;
         ApplyMouseClip();
         return Result<void>::Success();
     }
@@ -2698,16 +2699,19 @@ private:
                 MouseLockClip(static_cast<int32>(client.right - client.left),
                               static_cast<int32>(client.bottom - client.top), mouseLockArea_);
             if (clip.IsEmpty()) {
-                if (!mouseLockArea_.IsEmpty()) {
+                // 이동·크기 바뀜마다 불리므로 겹침이 없어질 때 한 번만 알린다.
+                if (!mouseLockArea_.IsEmpty() && !lockAreaMissReported_) {
                     Log::Warning(LogWin64Window,
                                  "The mouse lock area does not overlap the client area; the "
                                  "cursor is not confined");
+                    lockAreaMissReported_ = true;
                 }
 
                 ReleaseMouseClip();
                 return;
             }
 
+            lockAreaMissReported_ = false;
             corners[0] = {client.left + clip.min.x, client.top + clip.min.y};
             corners[1] = {client.left + clip.max.x, client.top + clip.max.y};
             if (ClientToScreen(window_, &corners[0]) && ClientToScreen(window_, &corners[1])) {
@@ -2762,6 +2766,8 @@ private:
     bool clipping_ = false;
     // SetMouseLockArea 값이다(빈 사각형은 client 전체).
     IntRect mouseLockArea_{};
+    // 잠금 영역이 client와 겹치지 않음을 이미 알렸다(겹치거나 영역이 바뀌면 다시 알린다).
+    bool lockAreaMissReported_ = false;
     // 끄는 동안 커서를 붙여 두는 잠금이다(23.5절 — LockPointer).
     PointerLock pointerLock_;
     // 잠근 동안 Raw Input 마우스를 이 창에 등록했는지와 이동량 계산이다(23.5절).

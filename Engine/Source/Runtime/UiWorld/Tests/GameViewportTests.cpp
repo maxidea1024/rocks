@@ -32,6 +32,9 @@ constexpr float TargetSize = 20.0f;
 // 대상 안과 밖의 포인터 위치다.
 constexpr float InsideTarget = 5.0f;
 constexpr float OutsideTarget = 150.0f;
+// Tryout 흐름 시험의 누른 자리다(가운데·OutsideTarget과 다른 값).
+constexpr float TryoutPressX = 120.0f;
+constexpr float TryoutPressY = 60.0f;
 
 // 창 기능 호출을 기록한다.
 class RecordingViewportHost final : public GameViewportHost {
@@ -286,9 +289,12 @@ struct ViewportFixture {
             return Result<SharedPtr<InputTarget>>::Failure(added.Error());
         }
 
+        // 실제 프레임처럼 그리기 캐시까지 갱신한다. 입력은 마지막 그리기의 hit grid로 찾는다(UE
+        // Slate hittest grid와 같다) — 배치만 하면 앞서 그린 grid가 남는다.
         const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
-        if (auto laid = viewport.App().PrepareLayout(ui::Geometry::Root(size, {}), 1.0f); !laid) {
-            return Result<SharedPtr<InputTarget>>::Failure(laid.Error());
+        if (auto painted = viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+            !painted) {
+            return Result<SharedPtr<InputTarget>>::Failure(painted.Error());
         }
 
         return target;
@@ -605,6 +611,25 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
     CHECK(!viewport.IsCaptured());
 
+    // 창 안 viewport 호스트는 패널 안에서 눌린 단추의 놓음을 패널 밖이어도 넘긴다(개정 11). 그
+    // 놓음이 누른 단추 묶음을 비워 뒤의 누름 capture가 놓음에서 풀린다.
+    {
+        auto target = fixture.PlaceTarget(player);
+        REQUIRE(target);
+        CHECK(RouteOf(viewport, player,
+                      MouseEvent(input::InputEventType::MouseDown, InsideTarget,
+                                 input::MouseButton::Right)) == InputRoute::ToUi);
+        (void)RouteOf(viewport, player,
+                      MouseEventAt(input::InputEventType::MouseUp,
+                                   Vec2(static_cast<float>(ViewportWidth) * 2.0f, OutsideTarget),
+                                   input::MouseButton::Right));
+        CHECK(RouteOf(viewport, player, press(input::MouseButton::Left)) == InputRoute::ToGame);
+        CHECK(viewport.IsCaptured());
+        CHECK(RouteOf(viewport, player, release(input::MouseButton::Left)) == InputRoute::ToGame);
+        CHECK(!viewport.IsCaptured());
+        CHECK(viewport.PlayerLayer(player)->RemoveChild(*target.Value()));
+    }
+
     // 오른쪽 누름 동안: 왼쪽 누름은 capture하지 않고, 오른쪽 놓음만 푼다.
     ViewportInputState rightOnly = viewport.InputState();
     rightOnly.captureMode = MouseCaptureMode::CaptureDuringRightMouseDown;
@@ -641,6 +666,18 @@ TEST(UiWorld_GameViewportCaptureFollowsSceneViewportRules) {
     viewport.SetWindowFocused(false, true);
     viewport.SetWindowFocused(true, true);
     CHECK(!viewport.IsCaptured());
+
+    // Tryout 흐름(개정 11): captureAllowed 없이 focus를 되찾은 뒤 그 누름을 보내면 누른 자리에서
+    // capture하고 첫 누름을 소비한다.
+    REQUIRE(fixture.SetMode(player, InputModeGameOnly{}));
+    viewport.SetWindowFocused(false, false);
+    viewport.SetWindowFocused(true, false);
+    CHECK(!viewport.IsCaptured());
+    const Vec2 pressedAt(TryoutPressX, TryoutPressY);
+    CHECK(RouteOf(viewport, player, MouseEventAt(input::InputEventType::MouseDown, pressedAt)) ==
+          InputRoute::Consumed);
+    CHECK(viewport.IsCaptured() && host.pointerLocked);
+    CHECK(host.lockAt == pressedAt);
 
     // LockInFullscreen은 전체 화면일 때만 가둔다.
     ViewportInputState fullscreenLock = viewport.InputState();
@@ -732,6 +769,15 @@ TEST(UiWorld_GameViewportRecordsWindowAndLayersCoverViewport) {
     auto second = fixture.AddPlayer(1);
     REQUIRE(second);
 
+    // 먼저 그린 뒤에 놓은 대상도 다음 그리기부터 맞는다(PlaceTarget이 그린다).
+    ui::UiDrawBuffer buffer(fixture.allocator);
+    const ui::UiWindowSurfaceId window{.handle = {.index = 2, .generation = 1}};
+    REQUIRE(viewport.Record(window, buffer));
+    REQUIRE(buffer.Targets().Size() == 1);
+    CHECK(buffer.Targets()[0].window == window);
+    CHECK(buffer.Targets()[0].width == ViewportWidth);
+    CHECK(buffer.Targets()[0].height == ViewportHeight);
+
     REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
     const Vec2 corner(static_cast<float>(ViewportWidth) - InsideTarget,
                       static_cast<float>(ViewportHeight) - InsideTarget);
@@ -749,14 +795,6 @@ TEST(UiWorld_GameViewportRecordsWindowAndLayersCoverViewport) {
         CHECK(RouteOf(viewport, second.Value(), pressCorner) == InputRoute::ToUi);
         CHECK(viewport.PlayerLayer(second.Value())->RemoveChild(*target.Value()));
     }
-
-    ui::UiDrawBuffer buffer(fixture.allocator);
-    const ui::UiWindowSurfaceId window{.handle = {.index = 2, .generation = 1}};
-    REQUIRE(viewport.Record(window, buffer));
-    REQUIRE(buffer.Targets().Size() == 1);
-    CHECK(buffer.Targets()[0].window == window);
-    CHECK(buffer.Targets()[0].width == ViewportWidth);
-    CHECK(buffer.Targets()[0].height == ViewportHeight);
 }
 
 // focus 규칙: UiOnly{focus}로 Widget에 focus를 준 뒤 GameOnly면 키가 게임이고, UiOnly{없음}은 기존

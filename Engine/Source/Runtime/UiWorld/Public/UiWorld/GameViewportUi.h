@@ -69,14 +69,17 @@ public:
     Result<void> Resize(uint32 width, uint32 height, float scale) noexcept;
     // 창이 전체 화면인지다(LockInFullscreen 판정).
     void SetFullscreen(bool fullscreen) noexcept;
-    // 창(창 안 viewport면 그 패널)의 키보드 focus다. 잃으면 capture를 푼다(UE 영구 capture도 focus
-    // 상실에서 푼다). 되찾을 때 captureAllowed이고 영구 capture 모드이며 입력 무시가 아니면
-    // viewport 가운데를 기준으로 바로 capture한다(UE OnFocusReceived — SceneViewport.cpp
-    // 1418–1440행). UE 에디터는 focus 원인이 마우스일 때만 capture하므로 Strata Tryout은 포인터
-    // 누름으로 focus를 얻었을 때만 captureAllowed를 켠다. 게임 창(Sandbox)은 늘 켠다.
+    // 창(창 안 viewport면 그 패널)의 키보드 focus다. 첫 값은 focus 있음이다. 잃으면 capture를 푼다
+    // (UE 영구 capture도 focus 상실에서 푼다). 되찾음은 입력 사건이 없으므로 호스트가 늘 이것으로
+    // 알린다. 되찾을 때 captureAllowed이고 영구 capture 모드이며 입력 무시가 아니고 크기가
+    // 정해졌으면 viewport 가운데를 기준으로 바로 capture한다(UE OnFocusReceived — SceneViewport.cpp
+    // 1418–1440행). 게임 창(Sandbox)은 늘 켠다. Strata Tryout은 늘 끈다: UE 에디터의 마우스 원인
+    // capture는 누름 경로가 먼저 걸므로, 포인터로 focus를 얻으면 이것을 부른 뒤 그 누름을
+    // RouteInput에 보낸다(누른 자리에서 capture하고 첫 누름 소비를 지킨다 — 51.5절).
     //
-    // 사용 예:
-    //   viewport.SetWindowFocused(true, cause == FocusCause::Pointer);
+    // 사용 예(Tryout 패널이 누름으로 focus를 얻음):
+    //   viewport.SetWindowFocused(true, false);
+    //   auto route = viewport.RouteInput(player, pressEvent);
     void SetWindowFocused(bool focused, bool captureAllowed) noexcept;
 
     // 플레이어 layer를 플레이어 묶음 끝에 더한다. 오류: 만들기 전 NotReady, null handle
