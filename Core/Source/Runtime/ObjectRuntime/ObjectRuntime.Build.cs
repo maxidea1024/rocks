@@ -20,5 +20,7 @@ public sealed class ObjectRuntime : CoreModuleRules
     protected override string[] PublicDependencies => ["MetaSchema", "Serialization", "Localization", "ModuleLoader"];
 
     // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["Task"];
+    // ContentHashing: property bag layout ids are BLAKE3 hashes of the descriptor list (Docs/Design/StateTree/02-PropertyBag.ko.md
+    // section 2.5 SRD12).
+    protected override string[] PrivateDependencies => ["Task", "ContentHashing"];
 }
