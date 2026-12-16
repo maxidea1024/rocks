@@ -556,7 +556,8 @@ Result<void> Element::Paint(PaintList& list, int32 layer) const noexcept {
     // 이 그리기 전에 들어온 지연 항목은 바깥 진입이 푼다(UE BeginDeferredGroup).
     const usize firstContent = list.deferred_.Size();
     const usize firstPopup = list.deferredPopups_.Size();
-    const InheritedPaint base{list.opacity_, list.foreground_, list.disabled_, false};
+    const InheritedPaint base{list.opacity_, list.foreground_, list.disabled_, false,
+                              list.pixelSnap_};
     int32 highest = layer;
     auto painted = PaintSubtree(list, layer, highest, nullptr, false);
     if (!painted) {
@@ -654,6 +655,7 @@ Element::InheritedPaintFrom(const Element& root, const InheritedPaint& base,
     state.disabled = state.disabled || !parent.enabled_;
     state.foreground = parent.ResolveForeground(theme, state.foreground, state.disabled);
     state.everyFrame = state.everyFrame || parent.IsVolatile();
+    state.pixelSnap = parent.ResolvePixelSnap(state.pixelSnap);
     return Result<InheritedPaint>::Success(state);
 }
 
@@ -705,9 +707,11 @@ Result<void> Element::PaintDeferredEntry(PaintList& list, const Element& element
     const float opacity = list.opacity_;
     const LinearColor foreground = list.foreground_;
     const bool disabled = list.disabled_;
+    const bool pixelSnap = list.pixelSnap_;
     list.opacity_ = state.opacity;
     list.foreground_ = state.foreground;
     list.disabled_ = state.disabled;
+    list.pixelSnap_ = state.pixelSnap;
     list.resolvingDeferred_ = &element;
     const usize entry = cache ? cache->next_.Size() : 0;
     int32 painted = highest + 1;
@@ -716,6 +720,7 @@ Result<void> Element::PaintDeferredEntry(PaintList& list, const Element& element
     list.opacity_ = opacity;
     list.foreground_ = foreground;
     list.disabled_ = disabled;
+    list.pixelSnap_ = pixelSnap;
     if (!result) {
         return result;
     }
@@ -775,7 +780,8 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
             // 지역 cache는 지연을 풀지 않는다. 기록을 붙인 뒤 하위 트리의 지연 요소를 받는 목록에
             // 넣는다(48.3절 — cache를 재사용하는 프레임에도).
             local->SetResolvesDeferred(false);
-            auto updated = local->Update(*this, layer, list.foreground_, list.disabled_);
+            auto updated =
+                local->Update(*this, layer, list.foreground_, list.disabled_, list.pixelSnap_);
             if (!updated) {
                 return updated;
             }
@@ -806,13 +812,17 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
     const float parentOpacity = list.opacity_;
     const LinearColor parentForeground = list.foreground_;
     const bool parentDisabled = list.disabled_;
+    const bool parentPixelSnap = list.pixelSnap_;
     list.opacity_ *= renderOpacity_;
     list.disabled_ = parentDisabled || !enabled_;
     list.foreground_ = ResolveForeground(list.Theme(), parentForeground, list.disabled_);
+    // 맞춤은 자기 그림부터 받는다(UE SWidget::Paint가 OnPaint 전에 Push한다).
+    list.pixelSnap_ = ResolvePixelSnap(parentPixelSnap);
     auto result = PaintContents(list, layer, highest, cache, inheritedVolatile || IsVolatile());
     list.opacity_ = parentOpacity;
     list.foreground_ = parentForeground;
     list.disabled_ = parentDisabled;
+    list.pixelSnap_ = parentPixelSnap;
     if (cache && result) {
         cache->next_[entry].subtreeEnd = cache->next_.Size();
     }
@@ -1370,6 +1380,25 @@ Geometry Element::ClipGeometry() const noexcept {
 
 bool Element::ClipsToBounds() const noexcept {
     return GetEffectiveClipping() != ElementClipping::Inherit;
+}
+
+void Element::SetPixelSnapping(PixelSnapping snapping) noexcept {
+    if (pixelSnapping_ == snapping) {
+        return;
+    }
+
+    // 활성 상태처럼 상속 그리기 상태라 캐시 기록을 다시 만든다(CacheRoot 항목이 기록 때 값을 든다).
+    pixelSnapping_ = snapping;
+    InvalidatePaintPlan();
+}
+
+PixelSnapping Element::GetPixelSnapping() const noexcept {
+    return pixelSnapping_;
+}
+
+bool Element::ResolvePixelSnap(bool inherited) const noexcept {
+    return pixelSnapping_ == PixelSnapping::Inherit ? inherited
+                                                    : pixelSnapping_ == PixelSnapping::SnapToPixel;
 }
 
 Element* Element::HitTest(Vec2 position, bool ignoreEnabled) noexcept {

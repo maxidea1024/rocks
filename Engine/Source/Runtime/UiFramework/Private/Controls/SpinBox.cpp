@@ -246,6 +246,23 @@ Result<void> SpinBox::SetMinDesiredWidth(float width) noexcept {
     return Result<void>::Success();
 }
 
+Result<void> SpinBox::SetLeadingInset(float inset) noexcept {
+    if (!math::IsFinite(inset) || inset < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (leadingInset_ != inset) {
+        leadingInset_ = inset;
+        InvalidateLayout();
+    }
+
+    return Result<void>::Success();
+}
+
+float SpinBox::TextLeft() const noexcept {
+    return math::Max(style_.contentPadding.x + style_.textPadding.x, leadingInset_);
+}
+
 Result<void> SpinBox::SetUnits(const NumericUnitOptions& units) noexcept {
     if (!IsNumericUnitOptionsValid(units)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1033,7 +1050,7 @@ Vec2 SpinBox::ComputeDesiredSize(float) const noexcept {
     inner.x = math::Max(inner.x, minDesiredWidth_ - style_.arrowsImage.imageSize.x);
     const float arrows =
         style_.arrowsImage.mode != BrushMode::None ? style_.arrowsImage.imageSize.x : 0.0f;
-    return {content.x + content.z + text.x + text.z + inner.x + arrows,
+    return {TextLeft() + content.z + text.z + inner.x + arrows,
             content.y + content.w +
                 math::Max(text.y + text.w + inner.y, style_.arrowsImage.imageSize.y)};
 }
@@ -1049,7 +1066,7 @@ Result<void> SpinBox::Arrange(const Geometry& geometry) noexcept {
     const float arrows =
         style_.arrowsImage.mode != BrushMode::None ? style_.arrowsImage.imageSize.x : 0.0f;
     const Vec2 size = geometry.size;
-    const float left = content.x + text.x;
+    const float left = TextLeft();
     const float width = math::Max(0.0f, size.x - left - text.z - content.z - arrows);
     const float height =
         math::Min(editor_->GetDesiredSize().y,

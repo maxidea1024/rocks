@@ -6,8 +6,9 @@ namespace Rocks.Tooling.Checks;
 /// <summary>
 /// UI UE 기준값의 알려진 차이 표(<see cref="HeaderPath"/>)와 문서 차이 표(Docs/Design/UiToolkit/47-UeParityDump.ko.md 47.6절)가
 /// 같은 (장면, 항목) 짝을 갖는지 본다(47.8절 UP4a). 헤더는 <c>KnownDifferenceTable</c> 본문의 <c>{"장면", "항목",</c> 항목을 줄을
-/// 넘어서도 읽고, 읽지 못한 <c>{</c> 줄은 실패로 본다. 문서는 47.6절 안의 <c>| 장면 | 항목 |</c> 머리 줄 아래 행에서 장면 칸(<c>·</c>로
-/// 나눈 이름, backtick은 벗김)과 항목 칸(backtick으로 감싼 이름)의 곱을 짝으로 본다. 값 문자열과 사유는 대조하지 않는다.
+/// 넘어서도 읽고, 읽지 못한 <c>{</c> 줄은 실패로 본다. 문서는 47.6절 안의 표식 줄
+/// (<c>&lt;!-- ue-ui-parity-differences --&gt;</c>) 바로 아래 표의 행에서 장면 칸(<c>·</c>로 나눈 이름, backtick은 벗김)과
+/// 항목 칸(backtick으로 감싼 이름)의 곱을 짝으로 본다. 값 문자열과 사유는 대조하지 않는다.
 /// </summary>
 public static class UeUiParityDifferenceTable
 {
@@ -20,7 +21,7 @@ public static class UeUiParityDifferenceTable
     private const string TableEnd = "};";
     private const string SectionHeading = "### 47.6";
     private const string HeadingPrefix = "### ";
-    private const string DocumentTableHeader = "| 장면 | 항목 |";
+    private const string TableMarker = "<!-- ue-ui-parity-differences -->";
     private const string RowStart = "|";
     private const string SeparatorRowStart = "|---";
     private const char CellSeparator = '|';
@@ -145,17 +146,27 @@ public static class UeUiParityDifferenceTable
 
         int sectionEnd = IndexOf(lines, line => line.StartsWith(HeadingPrefix, StringComparison.Ordinal), section + 1, lines.Count);
         sectionEnd = sectionEnd < 0 ? lines.Count : sectionEnd;
-        List<int> headers = [.. Enumerable.Range(0, lines.Count)
-            .Where(i => lines[i].StartsWith(DocumentTableHeader, StringComparison.Ordinal))];
-        if (headers.Count != 1 || headers[0] < section || headers[0] >= sectionEnd)
+        // 47.6절에는 표가 둘 이상 있을 수 있다(UE에 맞춰 고친 차이 표 등). 차이 표는 바로 위 표식 주석 줄로 찾는다
+        // (머리글 문구는 한국어라 소스 문자열로 두지 않는다).
+        List<int> markers = [.. Enumerable.Range(0, lines.Count).Where(i => lines[i].Trim() == TableMarker)];
+        if (markers.Count != 1 || markers[0] < section || markers[0] >= sectionEnd)
         {
-            int line = headers.Count == 0 ? 0 : headers[^1] + 1;
+            int line = markers.Count == 0 ? section + 1 : markers[^1] + 1;
             failures.Add(new(DocumentPath, line, RuleId,
-                $"the document needs exactly one '{DocumentTableHeader}' table, inside section 47.6 (found {headers.Count})"));
+                $"the document needs exactly one '{TableMarker}' line, inside section 47.6 (found {markers.Count})"));
             return rows;
         }
 
-        for (int i = headers[0] + 1; i < sectionEnd && lines[i].StartsWith(RowStart, StringComparison.Ordinal); ++i)
+        int tableHeader = markers[0] + 1;
+        if (tableHeader + 1 >= sectionEnd || !lines[tableHeader].StartsWith(RowStart, StringComparison.Ordinal) ||
+            !lines[tableHeader + 1].StartsWith(SeparatorRowStart, StringComparison.Ordinal))
+        {
+            failures.Add(new(DocumentPath, markers[0] + 1, RuleId,
+                $"the '{TableMarker}' line must sit right above the difference table header"));
+            return rows;
+        }
+
+        for (int i = tableHeader + 1; i < sectionEnd && lines[i].StartsWith(RowStart, StringComparison.Ordinal); ++i)
         {
             if (lines[i].StartsWith(SeparatorRowStart, StringComparison.Ordinal))
             {
