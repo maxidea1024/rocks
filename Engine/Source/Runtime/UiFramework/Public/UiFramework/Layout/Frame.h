@@ -53,6 +53,9 @@ public:
 
     void SetDesiredSize(Vec2 size) noexcept;
     void BindDesiredSize(Bindable<Vec2> source) noexcept;
+    // 지금 desiredSize 값(원하는 크기의 축별 최소 — 0이면 그 축은 내용·여백으로 정한다)이다.
+    // 파생 Element가 호출자가 정한 축을 알 때 쓴다(ProgressBar 바닥 크기).
+    Vec2 GetDesiredSizeMinimum() const noexcept;
 
     // x/y/z/w는 각각 왼쪽·위·오른쪽·아래 여백이다.
     Result<void> SetPadding(Vec4 padding) noexcept;
