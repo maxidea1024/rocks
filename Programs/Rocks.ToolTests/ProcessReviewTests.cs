@@ -9,6 +9,11 @@ internal static class ProcessReviewTests
     private static readonly TimeSpan ReviewLinesDeadline = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ReviewLinesPoll = TimeSpan.FromMilliseconds(10);
 
+    // --review-flood 자식의 출력(줄 수 × 길이 — 8 MiB, pipe 버퍼보다 크다)과 실행 기한이다.
+    private const int ReviewFloodLines = 8192;
+    private const int ReviewFloodLineLength = 1023;
+    private static readonly TimeSpan ReviewFloodDeadline = TimeSpan.FromSeconds(60);
+
     public static void Register(TestSuite suite, Options options)
     {
         suite.Add("process-review-invalid-timeout-cannot-start-child", async () =>
@@ -71,6 +76,16 @@ internal static class ProcessReviewTests
             Verify.Equal("", result.StdErr, "Streamed stderr string");
             Verify.That(output.SequenceEqual(["first", "second"]), "Output lines: " + string.Join("|", output));
             Verify.That(errors.SequenceEqual(["problem"]), "Error lines: " + string.Join("|", errors));
+        });
+        // 콜백이 던지면 남은 줄을 읽어 버려 자식이 가득 찬 pipe에 막히지 않고, 실행은 그 예외로 끝난다(32.117절 S1). 자식은 pipe 버퍼보다 큰 출력을
+        // 쓰므로 읽어 버리지 않으면 끝나지 않고 기한(TimeoutException)에 걸린다.
+        suite.Add("process-review-line-callback-failure-drains", async () =>
+        {
+            ProcessSpec command = SelfProcess.Command(["child", "--review-flood"], options.Root, ReviewFloodDeadline) with
+            {
+                OnOutputLine = _ => throw new InvalidOperationException("callback failed")
+            };
+            await Verify.ThrowsAsync<InvalidOperationException>(() => ProcessRunner.RunAsync(command));
         });
         suite.Add("process-review-running-cancellation-drains", async () =>
         {
@@ -185,6 +200,17 @@ internal static class ProcessReviewTests
 
             Console.Out.WriteLine("second");
             Console.Error.WriteLine("problem");
+            return 0;
+        }
+
+        if (arguments.SequenceEqual(new[] { "--review-flood" }))
+        {
+            string line = new('x', ReviewFloodLineLength);
+            for (int index = 0; index < ReviewFloodLines; ++index)
+            {
+                Console.Out.WriteLine(line);
+            }
+
             return 0;
         }
 

@@ -73,6 +73,7 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
         lastReload_.regeneration.pairs = reloadPairs_.View();
         lastReload_.regeneration.ended = reloadEnded_.View();
         lastReload_.revisedTypes = reloadRevised_.View();
+        reloadUndrained_ = true;
     }
 
     if (reloadObserver_ != nullptr) {
@@ -86,8 +87,60 @@ void ScriptSession::ClearReloadRegeneration() noexcept {
     reloadPairs_.Clear();
     reloadEnded_.Clear();
     reloadRevised_.Clear();
+    reloadUndrained_ = false;
+    editPairs_.Clear();
+    editEnded_.Clear();
+    editRevised_.Clear();
     lastReload_.regeneration = ScriptRegenerationOutcome{};
     lastReload_.revisedTypes = Span<const TypeId>();
+}
+
+ScriptEditChanges ScriptSession::DrainEditChanges() noexcept {
+    editPairs_.Clear();
+    editEnded_.Clear();
+    editRevised_.Clear();
+    bool incomplete = false;
+    bool copied = true;
+    if (reloadUndrained_) {
+        reloadUndrained_ = false;
+        incomplete = lastReload_.regeneration.incomplete;
+        copied = editPairs_.TryReserve(reloadPairs_.Size()) &&
+                 editEnded_.TryAppend(reloadEnded_.View()) &&
+                 editRevised_.TryAppend(reloadRevised_.View());
+        if (copied) {
+            for (const ScriptRegenerationPair& pair : reloadPairs_) {
+                static_cast<void>(editPairs_.TryPushBack(ObjectReplacement{pair.old, pair.fresh}));
+            }
+        }
+    }
+
+    if (runtime_) {
+        // 프레임 끝 재시도의 클래스(rm-D2 — R2뿐이라 쌍은 없다). reload 목록과 겹치면 하나로 둔다.
+        for (const TypeId type : runtime_->RetriedTypes()) {
+            bool seen = false;
+            for (const TypeId listed : editRevised_) {
+                seen = seen || listed == type;
+            }
+
+            copied = copied && (seen || editRevised_.TryPushBack(type));
+        }
+
+        incomplete = incomplete || runtime_->RetriedTypesIncomplete();
+        runtime_->ClearRetriedTypes();
+    }
+
+    if (!copied) {
+        editPairs_.Clear();
+        editEnded_.Clear();
+        editRevised_.Clear();
+        incomplete = true;
+        Log::Error(
+            LogScriptSessionReload,
+            "The edit changes of the Sparks session could not be collected (OutOfMemory); the "
+            "editor gets an incomplete change set");
+    }
+
+    return ScriptEditChanges{editPairs_.View(), editEnded_.View(), editRevised_.View(), incomplete};
 }
 
 Result<void> ScriptSession::ApplyPendingReload() noexcept {
