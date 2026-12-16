@@ -14,6 +14,8 @@
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldModule.h>
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include <Tags/TagDictionary.h>
+#include <Tags/TagDictionaryBuilder.h>
 #include <TestSupport/Test.h>
 #include <World/World.h>
 
@@ -70,9 +72,26 @@ constexpr StringView LinkManifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Link.Reader", "id": "00000000000000000000000000001a02", "aliases": [], "retired": false }
 ] })json";
 
+// 태그 리터럴은 링크 때 context의 태그 사전에서 번호를 찾는다.
+constexpr StringView TagProgram = R"(class Marker : CallTarget {
+    fn Read(): int {
+        var set = TagSet();
+        set.Add(Tag("Item.Key"));
+        return 1;
+    }
+}
+)";
+
+constexpr StringView TagManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Tags.Marker", "id": "00000000000000000000000000001a03", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView TagSource = R"({ tags: [ { name: "Item.Key" } ] })";
+
 constexpr TypeId ProbeType{0, 0x1a01};
 constexpr Guid ScoreId{0, 0x1a11};
 constexpr TypeId ReaderType{0, 0x1a02};
+constexpr TypeId MarkerType{0, 0x1a03};
 // 임시 Registry 문맥의 상위 값이다.
 constexpr uint64 RegistryContextHigh = 0x52454753ull;
 
@@ -331,6 +350,53 @@ TEST(ScriptSession_BindRegistryLinkContext) {
     REQUIRE(registry.Shutdown(registry.OwnerAccess()));
     REQUIRE(session.ReleaseRegistry(registry));
     CHECK(session.LinkSettings() == nullptr);
+    CHECK(session.Close().IsOk());
+}
+
+// 태그 리터럴의 링크는 context의 태그 사전을 본다: 없으면 원인과 함께 거부되고, 있으면 묶인다.
+TEST(ScriptSession_BindRegistryLinkTags) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    tags::TagDictionary dictionary(fixture.allocator);
+    {
+        tags::TagDictionaryBuilder builder(fixture.allocator);
+        StringBuilder<256> report(fixture.allocator);
+        REQUIRE(builder.TryAddText(TagSource, "Registry.json5"));
+        REQUIRE(builder.TryBuild(dictionary, report));
+    }
+
+    Compiled tagCompiled(fixture.allocator);
+    const sparks::BytecodeModule* tagModule =
+        tagCompiled.Build(fixture.schema.View(), TagProgram, "Tags.spark", TagManifest);
+    REQUIRE(tagModule != nullptr);
+    ScriptSession session(fixture.allocator);
+    REQUIRE(session.AddModule(*tagModule, fixture.reason));
+
+    {
+        ObjectRegistry registry(fixture.allocator, fixture.types, {RegistryContextHigh, 10});
+        CHECK(session
+                  .BindRegistry(registry, registry.OwnerAccess(), ScriptRegistryContext{},
+                                fixture.reason)
+                  .Error() != ErrorCode::None);
+        CHECK(session.Runtime() == nullptr);
+        CHECK(session.BoundRegistry() == nullptr);
+        CHECK(fixture.reason.View().Contains("no tag dictionary is bound to the script runtime"));
+        REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+    }
+
+    fixture.reason.Clear();
+    ObjectRegistry registry(fixture.allocator, fixture.types, {RegistryContextHigh, 11});
+    ScriptRegistryContext context;
+    context.tags = &dictionary;
+    REQUIRE(session.BindRegistry(registry, registry.OwnerAccess(), context, fixture.reason));
+    {
+        auto made = registry.NewObject<CallTarget>(registry.OwnerAccess(), MarkerType);
+        CHECK(made.IsOk());
+    }
+
+    REQUIRE(registry.Shutdown(registry.OwnerAccess()));
+    REQUIRE(session.ReleaseRegistry(registry));
     CHECK(session.Close().IsOk());
 }
 
