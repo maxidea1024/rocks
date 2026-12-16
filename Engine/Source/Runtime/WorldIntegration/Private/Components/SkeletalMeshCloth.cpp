@@ -371,6 +371,22 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     return Result<void>::Success();
 }
 
+ClothSimulationInteractor*
+SkeletalMeshComponent::GetClothingSimulationInteractor(Name clothingDataName) noexcept {
+    if (!clothInstance_) {
+        return nullptr;
+    }
+
+    // Rocks는 인스턴스가 하나라 UE의 여러 시뮬레이션 종류 Warning은 없다(CXD2).
+    ClothSimulationInteractor& interactor = clothInstance_->Interactor();
+    if (!clothingDataName.IsNone() &&
+        interactor.GetClothingInteractor(clothingDataName) == nullptr) {
+        return nullptr;
+    }
+
+    return &interactor;
+}
+
 void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
     // 진행 중 작업과 합류한다(되돌림 포함 — UE SMCP:3226). 외부 충돌은 인스턴스와 함께
     // 사라진다(13.4.5절). 결과는 그대로 둔다(UE와 같다).
@@ -493,7 +509,6 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
         UpdateClothTransformImp();
     }
 
-    // interactor 동기화는 CX7e에서 더한다.
     FillClothContext(delta, false);
     if (hardReset) {
         // solver를 지금 문맥으로 다시 만든다(UE HardResetSimulation — 13.3.5절). 실패는 만들기
@@ -503,6 +518,18 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
                        "Skeletal mesh component #{Slot} could not reset its clothing simulation: "
                        "{Error}",
                        Handle().slot, ErrorCodeName(reset.Error()));
+            ReleaseAllClothingResources();
+        }
+    }
+
+    // interactor 명령을 한다(UE SyncClothingInteractor — SMC:2731–2739, 13.6.7절). 진행하지 않는
+    // LOD면 다음까지 남는다. 실패는 HardReset 실패와 같다(CXD31).
+    if (clothInstance_ && clothInstance_->ShouldSimulateLod(clothInstance_->Context().lod)) {
+        if (auto synced = clothInstance_->SyncInteractor(); !synced) {
+            Log::Error(LogSkeletalMeshCloth,
+                       "Skeletal mesh component #{Slot} could not apply its clothing interactor "
+                       "commands: {Error}",
+                       Handle().slot, ErrorCodeName(synced.Error()));
             ReleaseAllClothingResources();
         }
     }

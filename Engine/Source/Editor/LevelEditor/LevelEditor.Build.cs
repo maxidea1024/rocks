@@ -22,7 +22,8 @@ public sealed class LevelEditor : EngineModuleRules
     // ObjectRuntime and MetaSchema (public): actor type names. ModuleLoader: the start context. Localization: the panel text.
     // Config: the placement user settings (registered by the module and written to the user layer - section 36.3 item 15).
     // ReflectionText: the value walk that collects the asset references of the selected actors (Asset Options - section 36.3 item 20).
+    // Gameplay: the GameDirector type that roots the World Override Director list (section 41.6 item 1).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "Config", "ReflectionText"];
+         "PlatformWindow", "Config", "ReflectionText", "Gameplay"];
 }
