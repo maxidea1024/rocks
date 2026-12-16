@@ -46,7 +46,7 @@ Result<FunctionHandle> TypeRegistry::FindFunctionLocked(TypeId type, Match match
         return Result<FunctionHandle>::Failure(ErrorCode::ShuttingDown);
     }
 
-    Record* record = FindLocked(type);
+    Record* record = FindVisibleLocked(type);
     if (record == nullptr) {
         return Result<FunctionHandle>::Failure(ErrorCode::NotFound);
     }

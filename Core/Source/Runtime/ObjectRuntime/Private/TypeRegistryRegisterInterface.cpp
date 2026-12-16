@@ -99,7 +99,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterInterface(const TypeSchema& 
         }
 
         if (hasBase) {
-            base = FindLocked(schema.baseType);
+            base = FindVisibleLocked(schema.baseType);
             if (base == nullptr) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
             }

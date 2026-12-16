@@ -1,11 +1,14 @@
 #include "ClothSolverInternal.h"
 
 #include <Core/Assert.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 
 #include <Cloth/ClothMath.h>
 #include <Cloth/ClothUeAlgo.h>
+
+#include "ClothLog.h"
 
 namespace rocks::cloth_solver {
 
@@ -219,15 +222,20 @@ Result<void> ClothSpringBuildNeighbors(const ClothSolverLod& lod, Allocator& all
     return Result<void>::Success();
 }
 
-// 12.4.4절 4: 삼각형 j의 원소를 칸 x → y → z 차례로 버킷 앞에 넣는다.
-void ClothSpringInsertTriangle(ClothCollisionSprings& springs, uint32 triangle, int32 lod,
+// 12.4.4절 4: 삼각형 j의 원소를 칸 x → y → z 차례로 버킷 앞에 넣는다. 원소가
+// ClothSpringElementsPerTriangle을 넘으면(아주 큰 좌표의 칸 번호 포화) 넣지 않고 거짓이다(UE
+// ensureAlways 뒤 뺌).
+bool ClothSpringInsertTriangle(ClothCollisionSprings& springs, uint32 triangle, int32 lod,
                                const int32 (&minCell)[3], const int32 (&maxCell)[3]) noexcept {
     const int64 elementCount = (static_cast<int64>(maxCell[0]) - minCell[0] + 1) *
                                (static_cast<int64>(maxCell[1]) - minCell[1] + 1) *
                                (static_cast<int64>(maxCell[2]) - minCell[2] + 1);
-    // 칸 크기가 가장 긴 변 이상이라 축마다 칸은 둘 이하다(UE는 8 초과면 ensure 뒤 뺀다).
-    ROCKS_ASSERT(elementCount >= 1 &&
-                 elementCount <= static_cast<int64>(ClothSpringElementsPerTriangle));
+    // max ≥ min이라 1 이상이다(칸 번호는 단조).
+    ROCKS_ASSERT(elementCount >= 1);
+    if (elementCount > static_cast<int64>(ClothSpringElementsPerTriangle)) {
+        return false;
+    }
+
     const usize mask = springs.heads.Size() - 1;
     for (int64 x = minCell[0]; x <= maxCell[0]; ++x) {
         for (int64 y = minCell[1]; y <= maxCell[1]; ++y) {
@@ -248,6 +256,8 @@ void ClothSpringInsertTriangle(ClothCollisionSprings& springs, uint32 triangle, 
             }
         }
     }
+
+    return true;
 }
 
 // 12.4.4절: x로 동적 삼각형 계층 공간 해시를 만든다(단일 스레드 차례 — CXD10).
@@ -262,6 +272,7 @@ void ClothSpringBuildHash(const ClothSolverState& state, ClothCollisionSprings& 
     const int32 minAllowableLod =
         minLodSize > 0.0f ? ClothCollisionSpringLod(minLodSize) : NumericLimits<int32>::Min();
     bool preallocatedUsed[ClothSpringPreallocatedLodCount] = {};
+    bool skippedTriangle = false;
     const usize triangleCount = springs.triangles.Size() / ClothSpringTriangleValence;
     for (usize j = 0; j < triangleCount; ++j) {
         const usize base = j * ClothSpringTriangleValence;
@@ -281,7 +292,14 @@ void ClothSpringBuildHash(const ClothSolverState& state, ClothCollisionSprings& 
         const int32 maxCell[3] = {ClothSelfCollisionCell(boundsMax.x, cellSize),
                                   ClothSelfCollisionCell(boundsMax.y, cellSize),
                                   ClothSelfCollisionCell(boundsMax.z, cellSize)};
-        ClothSpringInsertTriangle(springs, static_cast<uint32>(j), lod, minCell, maxCell);
+        if (!ClothSpringInsertTriangle(springs, static_cast<uint32>(j), lod, minCell, maxCell) &&
+            !skippedTriangle) {
+            skippedTriangle = true;
+            Log::Warning(
+                LogCloth,
+                "Cloth collision spring hash skipped a triangle spanning more than 8 cells.");
+        }
+
         springs.boundsMin[j] = boundsMin;
         springs.boundsMax[j] = boundsMax;
         if (lod >= ClothSpringMinPreallocatedLod && lod <= ClothSpringMaxPreallocatedLod) {

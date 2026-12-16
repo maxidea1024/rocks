@@ -70,12 +70,12 @@ UE 5.8 `CoreUObject/Public/StructUtils/PropertyBag.h`(1,476줄)와 `Private/Stru
 
 ### 2.3 서술과 값 종류
 
-`PropertyBagPropertyDesc`는 리플렉션 struct다. 서술 목록 자체를 에셋 편집 데이터로 다루기 위해서다.
+`PropertyBagPropertyDesc`는 리플렉션하지 않는 C++ struct다(ObjectRuntime은 리플렉션 형식을 정의하는 모듈이라 자기 리플렉션 형식을 두지 않는다). 서술 목록은 묶음 값의 wire(2.6절)에 함께 저장되므로 따로 리플렉션할 필요가 없다. 이름은 Name 규칙(`NameTextEquals` — ASCII 대소문자 무시)으로 비교하는 UTF-8 `String`이다(배치 표가 Name pool 없이 다룬다).
 
 | 필드 | 형식 | UE |
 |---|---|---|
 | `id` | `Guid` | `ID` |
-| `name` | `Name` | `Name` |
+| `name` | `String`(Name 규칙 비교) | `Name` |
 | `valueType` | `PropertyBagPropertyType` | `ValueType` |
 | `valueTypeId` | `TypeId`(enum·struct·클래스. 없으면 0) | `ValueTypeObject` |
 | `container` | `PropertyBagContainerType`(None·Array·Set·Map) | `ContainerTypes`(중첩) |
@@ -155,8 +155,8 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 2. 해시를 계산한다. 입력은 도메인·버전 접두 `rocks.propertybag.v1`에 정규 byte열(서술 순서대로 id·이름 철자·종류 번호·type id·컨테이너·키)을 붙인 것이다. BLAKE3 앞 16 byte가 struct TypeId다.
 3. 표에서 해시로 찾는다. 있으면 그 기록 struct의 TypeLease를 돌려준다.
 4. 없으면 런타임 struct를 등록한다.
-   - 도구 이름은 `PropertyBag_<해시 hex 32자>`이고, 멤버 FieldId는 서술 id다.
-   - 등록은 **배치 표 전용 표지**를 붙인다. 이 struct는 도구 이름 조회(`AcquireByToolName` — 텍스트 `f=PropertyBag_…`), InstancedStruct 형 바꾸기·decode의 대상 조회, 그리고 등록 형식 전체 나열(`TypeRegistry::ListTypeVersions` — 쿠커 타입 표 지문, `TypeRegistry.h:315-324`, 그 밖의 형식 열거)에서 보이지 않는다. 그래서 묶음 밖에서는 그 형식의 lease를 잡을 수 없고, 그때 로드된 데이터에 따라 생기고 사라지는 묶음 struct가 쿠커 지문을 흔들지 않는다.
+   - 도구 이름은 두지 않고(숨김 — 등록이 도구 이름 있는 묶음 struct를 거부한다), 멤버 FieldId는 서술 id다.
+   - 등록은 **배치 표 전용 표지**를 붙인다. 이 struct는 형식 조회(`Acquire`·`AcquireValueType`·`AcquireReferenceTarget`·`AcquireStructByNative`), 다른 등록의 참조 해석(struct 멤버·InstancedStruct Base·기반 형식 — 그 TypeId를 쓰면 NotFound라 묶음에 의존을 걸 수 없다), InstancedStruct 형 바꾸기·decode의 대상 조회, 그리고 등록 형식 전체 나열(`TypeRegistry::ListTypeVersions` — 쿠커 타입 표 지문, `TypeRegistry.h:315-324`, 그 밖의 형식 열거)에서 보이지 않는다. 그래서 묶음 밖에서는 그 형식의 lease를 잡을 수 없고, 그때 로드된 데이터에 따라 생기고 사라지는 묶음 struct가 쿠커 지문을 흔들지 않는다.
 
 같은 TypeId에 다른 서술이 오면(해시 충돌) Fatal이다. BLAKE3 128 bit가 충돌한 것이므로 계약 위반으로 본다.
 
@@ -177,10 +177,9 @@ XF10 칸 정규형에는 Name 단일 값이 없다(`ErasedExternalMap.cpp:43-66`
 - 생성 스레드의 회수 `PropertyBagLayouts::Collect()`가 기록마다 `Unregister`를 시도한다. 성공했을 때만 표에서 빼고 배치를 해제한다. 그 사이 다른 스레드가 lease를 얻어 `Busy`가 나오면 그 기록은 건너뛴다(다음 Collect가 다시 본다). retired 레코드 회수(`TypeRegistry::CollectRetired` — `TypeRegistry.h:143-147`)와 같은 방식이다. 등록이 살아 있는 동안 배치가 먼저 사라지는 일은 없다.
 - `Collect`를 부르는 곳:
   - `Acquire`의 끝(생성 스레드일 때);
-  - 엔진 프레임 끝(Engine Tick 끝 단계 — 객체 Registry의 TypeRegistry)과 에셋 회수 뒤. 다른 스레드에서만 묶음을 놓는 경우에도 기록이 쌓이지 않게 하는 주기 자리다;
-  - TypeRegistry `CollectRetired`(같이 거둔다);
+  - 엔진 프레임 끝(Engine Tick 끝 단계 — 객체 Registry의 TypeRegistry)과 에셋 회수 뒤. 다른 스레드에서만 묶음을 놓는 경우에도 기록이 쌓이지 않게 하는 주기 자리다. 엔진 자리는 묶음을 처음 쓰는 단계(StateTree SR2)가 단다;
   - TypeRegistry `Shutdown`(남은 lease가 있으면 Shutdown 규칙 그대로 Busy).
-- 서술이 담은 enum·struct·클래스 형식은 배치가 등록된 동안 의존으로 붙잡힌다(TypeRegistry 등록 규칙 그대로). 그래서 그 형식을 해제하려 하면 `Busy`다.
+- 서술이 담은 enum·struct·클래스·interface 형식은 배치가 등록된 동안 배치가 쥔 lease로 붙잡힌다(멤버마다 하나 — Object·SoftObject 대상, Class Base 포함). 그래서 그 형식을 해제하려 하면 `Busy`다. 같은 서술이면 기록이 있든 없든 같은 결과가 된다(기록이 있는 동안 형식이 사라질 수 없다).
 
 UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두어 결정적으로 회수한다.
 
@@ -240,19 +239,26 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
    - Bool과 수 사이 변환은 UE와 같다.
    - weak Object와 SoftObject 사이는 변환하지 않는다. 뜻이 달라서다(실행 중 handle과 에셋 경로).
    - Class 값은 호환 판정에서 cast 가능 여부까지 본다. UE `CompatibleType`은 Class cast를 보지 않는데, 이것은 UE의 허술한 점이다.
+   - Object·SoftObject 호환은 원천 대상이 대상 대상을 만족하는지(클래스 파생·interface 구현 — `TypeLease::SatisfiesReference`)로 본다. 판정은 두 배치가 쥔 lease로 한다.
    - 맞지 않아 건너뛴 값은 조용히 넘기지 않는다. 옮기기 함수(`MigrateTo`·`CopyMatchingValuesById`·`CopyMatchingValuesByName`)는 건너뛴 서술 id 목록을 선택 인자로 돌려주고, 호출자가 진단을 낸다(StateTree 컴파일은 Warning). UE는 아무것도 알리지 않는다.
 6. **배치 회수는 lease 계수와 생성 스레드 회수다.** UE는 GC다.
 7. **편집 메타데이터와 속성 플래그가 없다**(2.7절).
+8. **지우기에 없는 이름이 있으면 `NotFound`다.** UE `RemovePropertiesByName`은 없는 이름을 무시한다. Rocks는 계약 위반을 알리고 묶음을 바꾸지 않는다.
+9. **쓰기 검사**
+   - enum 값은 선언된 값(Flags는 선언 비트의 OR)만 받는다(`InvalidArgument`). UE `SetValueEnum`은 값을 그대로 넣는다.
+   - Class 값은 UE `SetValueClass`처럼 Base의 파생이어야 한다(`TypeMismatch`).
+   - weak Object 값은 C++ `SetValue`가 handle을 그대로 둔다. 대상 생존·형식 확인은 ObjectRegistry를 쥔 쓰기 경로(경로 연산 — SR0b)가 한다(Core `WriteTargetValue`와 같은 분담). UE `SetValueObject`는 IsA를 본다.
 
 ### 2.9 나눔
 
 | 단계 | 내용 |
 |---|---|
-| SR0a | `PropertyBagLayout`·`PropertyBagLayouts`(TypeRegistry 소유, 숨김 표지, 생성 스레드 회수). Name·Text 상자 멤버와 Name 키 상자. C++ `PropertyBag`(서술 변경·옮기기·읽기·쓰기·컨테이너 접근 — 경로 연산 위). 저장은 하지 않는 시험 |
+| SR0a1 | TypeRegistry 숨김 표지(`TypeFlags::PropertyBag` — struct 전용, 도구 이름 색인에 넣지 않고 형식 조회·참조 해석·`ListTypeVersions`가 보지 않음, 배치 표 전용 조회 `AcquirePropertyBagStruct`), `PropertyBagLayout`·`PropertyBagLayouts`(TypeRegistry 소유, 생성 스레드 회수, 생성 스레드 밖 열기), C++ `PropertyBag`의 단일 값 멤버(수·String·Name·Text 상자·enum·struct·Soft·Class·weak): 서술 변경·옮기기·읽기·쓰기(`Identical`은 SR0b — 2.12절). 멤버 값은 값 칸(`ErasedStructSlots`)과 상자 저장소로 직접 다룬다(경로 연산은 SR0b) |
+| SR0a2 | 컨테이너 멤버(2.3절 상자 표 — 생성 `Array<T>`·`Set<Name>` 상자, 형식 지움 배열·Set·Map)와 그 접근(원소 읽기·쓰기·더하기·지우기), 컨테이너 옮기기(같음은 SR0b) |
 | SR0b | 값 종류 `PropertyBag`(B9n): MetaCompiler 철자 인식, 성질 표, wire 19 codec 두 단계, 경로 resolver·서술 연산, 텍스트 표기, 값 순회(쿠킹 참조·현지화 수집), 그래프 왕복 시험 |
 
 - 단계마다 구현 → 리뷰어 1명 → 커밋·push 순서다.
-- SR0a만으로는 묶음을 리플렉션 필드나 에셋에 저장할 수 없다. StateTree SR2(매개변수)의 선행은 SR0b다.
+- SR0a1·SR0a2만으로는 묶음을 리플렉션 필드나 에셋에 저장할 수 없다. StateTree SR2(매개변수)의 선행은 SR0b다.
 - SR0b는 MetaCompiler(C#)와 Core codec 사슬을 바꾼다. 착수 때 리플렉션 보강 문서에 B9n 절을 먼저 쓰고(스펙 먼저), MetaCompiler 세션에 알린다.
 
 ### 2.10 결정
@@ -267,7 +273,7 @@ UE는 GC가 회수한다. Rocks는 lease 계수를 생성 스레드에서 거두
 
 ### 2.11 시험
 
-ObjectRuntime(SR0a):
+ObjectRuntime(SR0a1·SR0a2 — 컨테이너 항목은 SR0a2):
 
 - 서술 검사: 빈 이름, 금지 문자, 이름 겹침(대소문자만 다른 경우 포함), id 겹침, 받지 않는 키 종류, Bool 키 허용, 값 type id 누락, 담을 수 없는 struct(강한 참조·InstancedStruct·Required), 깊이 초과.
 - 배치 공유와 회수:
@@ -308,3 +314,18 @@ ObjectSerialization(SR0b):
 - 깊이 합 규칙(InstancedStruct와 같다). InstancedStruct 안 묶음은 거부한다.
 - 같음 비교(`Identical` — 삽입 순서만 다른 Set·Map, 대소문자만 다른 Name은 같음)와 경로 멤버 읽기·쓰기, 서술 바꾸기 연산, 텍스트 대입.
 - 소비자: 묶음 Soft 값이 쿠킹 참조 수집에 잡히고, 묶음 Text 값이 현지화 수집에 잡힌다.
+
+### 2.12 SR0a1 구현에서 정한 점
+
+- **파일**: ObjectRuntime `Object/PropertyBagTypes.h`(종류·컨테이너·사유 enum, 서술, 이름 검사·정리), `Object/PropertyBagLayout.h`(배치 하나 — 서술·필드 스키마·멤버·값 연산·상자 함수표·`ErasedStructLayout`·token, `PropertyBagLayoutOf`), `Object/PropertyBagLayouts.h`(표 — `Acquire`·`Collect`·`TypeIdOf`), `Object/PropertyBag.h`(값). ObjectRuntime private 의존에 ContentHashing을 더했다(배치 ID BLAKE3).
+- **숨김 표지**: `TypeFlags::PropertyBag = 128`(struct 전용 — 등록은 도구 이름이 있으면 InvalidArgument). `AcquireValueType`은 NotFound, `ListTypeVersions`는 세지 않는다. 표 전용 조회는 TypeRegistry private `AcquirePropertyBagStruct`(PropertyBagLayouts가 friend)다. 함수표 `nativeType`이 배치 주소라 `PropertyBagLayoutOf(lease)`가 배치를 읽는다.
+- **TypeRegistry 소유**: TypeRegistry가 `PropertyBagLayouts` 멤버를 갖는다(`PropertyBags()`). `Shutdown`이 먼저 `Collect`하고 남은 배치가 있으면 Busy다. `CollectRetired`에는 걸지 않는다 — `Unregister`가 끝에 `CollectRetired`를 부르므로 거기서 `Collect`를 부르면 재진입이 된다(`Collect`는 재진입하면 0을 돌려주는 표지도 둔다).
+- **배치 만들기**: 멤버마다 값 형식의 lease를 배치가 쥔다(`MemberTypeLease` — enum·struct, Object·SoftObject 대상 클래스·interface, Class Base). 묶음 struct 등록의 의존은 enum·struct만 붙잡으므로 클래스는 이 lease가 붙잡는다. 멤버 struct는 `CheckInstancedStructContent`·깊이(멤버 깊이 + 1 ≤ 16)를 본다(값 연산이 그 레코드를 가리킨다). type id가 없으면 `NotFound`(`TypeNotFound`), 종류가 다른 레코드면 `InvalidArgument`(`TypeKindMismatch`)다. Name·Text는 `MakeExternalFieldOps<Name·Text>` 상자 멤버다.
+- **enum 기본 값**: 미선언 값의 대체 규칙 `EnumReplacementValue(schema, 0)`이다 — 0이 선언됐으면 0, 아니면 첫 열거자, Flags는 0. UE는 0 메모리인데, 0이 열거자가 아닌 enum이면 Rocks 저장 decode가 그 값을 CorruptData로 거부하기 때문이다.
+- **수 쓰기**: `SetInt64`·`SetUInt64`·`SetFloat64`·`SetBool`은 멤버 종류로 변환하되 좁은 정수 범위 밖·음수의 부호 없는 종류·실수의 정수 범위 밖·Float32 범위 밖 유한 값·NaN의 Bool·정수 변환은 Overflow다(UE `SetPropertyFromInt64` 등은 자르고, NaN을 참으로 본다 — 2.8절 5와 같은 뜻). 무한대와 NaN의 실수 대입은 그대로다. 옮기기의 같은 경우는 건너뛴 id다. enum 멤버는 수 쓰기를 받지 않는다(TypeMismatch — `SetEnum`).
+- **옮기기**: enum은 수 변환에 넣지 않는다(같은 enum의 호환 복사만 — 다른 enum·수와 사이는 건너뜀). UE `IsNumericType`도 Enum을 빼므로 UE와 같다. `CopyMatchingValues*`는 TypeRegistry 인자가 없다(호환 판정은 배치가 쥔 lease로 한다).
+- **배치 표 비용**: 생성 스레드 `Acquire`는 새 기록을 만든 때만 `Collect`한다(같은 배치를 다시 열 때는 표 전체를 돌지 않는다 — 나머지는 엔진 프레임 끝·Shutdown의 Collect). 기록 찾기는 선형이다(한 TypeRegistry의 서로 다른 서술 목록 수는 적다 — 측정에서 문제가 되면 TypeId 색인을 둔다).
+- **Shutdown 순서**: TypeRegistry `Shutdown`은 닫기 전에 배치를 거두고, 남은 배치(묶음 lease)가 있으면 닫지 않고 Busy다(그동안 Acquire는 열려 있다). 헤더 계약에 적었다.
+- **`Identical`은 SR0b로 옮긴다**: struct 멤버 같음은 ObjectSerialization의 Record(`SaveStructRecord`)로만 가를 수 있다(ObjectRuntime에는 struct 값 같음 연산이 없다). 값 같음은 codec과 함께 둔다.
+- **`DuplicateProperty`**: 끝에 더한다(UE `AddProperties`). 이름 번호는 UE FName 규칙(`_N` — 0으로 시작하지 않는 숫자, 없으면 `_2`부터).
+- **시험**(ObjectRuntime `PropertyBagTests.cpp`): `PropertyBag_DescriptorValidation`·`LayoutSharingHidingAndCollect`(숨김 조회·등록 참조 거부·Shutdown Busy)·`OffThreadAcquireAndCollect`(gate 넷)·`SingleValues`(실수 경계·enum 선언 값·0 없는 enum·Flags·Class Base)·`Alterations`·`MigrationAndCopy`·`BoxedAndStructMembersSurviveChanges`·`InterfaceTargetMigration`·`NameRules`.

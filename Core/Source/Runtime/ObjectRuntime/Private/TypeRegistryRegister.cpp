@@ -769,7 +769,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
 
         if (schema.baseType != TypeId{}) {
-            base = FindLocked(schema.baseType);
+            base = FindVisibleLocked(schema.baseType);
             // base는 클래스여야 한다(Acquire의 종류 규칙과 같다).
             if (base != nullptr && base->kind != TypeKind::Class) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::TypeMismatch);
@@ -804,7 +804,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                         ? schemaField.value.type
                         : (schemaField.element.kind == ValueKind::Struct ? schemaField.element.type
                                                                          : TypeId{});
-                const Record* record = target == TypeId{} ? nullptr : FindLocked(target);
+                const Record* record = target == TypeId{} ? nullptr : FindVisibleLocked(target);
                 if (record && record->containsStrongReference) {
                     return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
                 }
@@ -910,7 +910,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
                     return false;
                 };
                 const Record* within =
-                    schema.withinType == schema.id ? base : FindLocked(schema.withinType);
+                    schema.withinType == schema.id ? base : FindVisibleLocked(schema.withinType);
                 if (within && !derives(within)) {
                     return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
                 }
@@ -1009,7 +1009,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         }
 
         for (const SubobjectSchema& entry : schema.subobjects) {
-            const Record* target = FindLocked(entry.type);
+            const Record* target = FindVisibleLocked(entry.type);
             if (target == nullptr) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
             }
@@ -1035,7 +1035,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         // 사슬의 함수 수이며, 조상 interface 항목이 표에 있고, EditorOnly interface는 EditorOnly
         // 클래스만 구현한다(IR-D5).
         for (const InterfaceImplSchema& entry : schema.interfaces) {
-            const Record* target = FindLocked(entry.interfaceType);
+            const Record* target = FindVisibleLocked(entry.interfaceType);
             if (target == nullptr) {
                 return Result<TypeRegistrationToken>::Failure(ErrorCode::NotFound);
             }
@@ -1339,7 +1339,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         auto** types = reinterpret_cast<Record**>(static_cast<uint8*>(memory.Value()) +
                                                   subobjectBlock.typesOffset);
         for (usize index = 0; index < subobjectBlock.count; ++index) {
-            types[index] = FindLocked(schema.subobjects[index].type);
+            types[index] = FindVisibleLocked(schema.subobjects[index].type);
             if (types[index] == nullptr) {
                 platform::Fatal(
                     "TypeRegistry subobject type dependency vanished during registration");
@@ -1357,7 +1357,7 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         auto** types = reinterpret_cast<Record**>(static_cast<uint8*>(memory.Value()) +
                                                   interfaceBlock.typesOffset);
         for (usize index = 0; index < interfaceBlock.count; ++index) {
-            types[index] = FindLocked(schema.interfaces[index].interfaceType);
+            types[index] = FindVisibleLocked(schema.interfaces[index].interfaceType);
             if (types[index] == nullptr) {
                 platform::Fatal("TypeRegistry interface dependency vanished during registration");
             }

@@ -100,6 +100,8 @@ struct Control {
     char destroyInTick = '\0';
     // C++ OnTick이 이 객체의 Start 보류를 푼다(같은 프레임 다음 단계 시험).
     char completeInTick = '\0';
+    // 이 Component가 OnRegisterTickFunctions에서 보조 Tick 항목 0(PrePhysics)을 등록한다(15.6절).
+    char tickFunctionTag = '\0';
     ObjectHandle completeTarget = {};
     Result<void> completeResult = Result<void>::Success();
     // 마지막 통로 호출의 인자다.
@@ -191,6 +193,17 @@ class LifeComponent final : public Component {
 
 public:
     explicit LifeComponent(Allocator& allocator) noexcept : Component(allocator), tag(nextTag) {
+        DeclareTickFunction(0);
+    }
+
+    void OnRegisterTickFunctions() noexcept override {
+        if (control.tickFunctionTag == tag) {
+            CHECK(GetWorld().RegisterTickFunction(Handle(), 0, TickFunctionSettings{}).IsOk());
+        }
+    }
+
+    void OnTickFunction(uint8, const TickContext&) noexcept override {
+        Record(tag, '0');
     }
 
     Result<void> OnAwake() noexcept override {
@@ -1329,6 +1342,47 @@ TEST(ExternalLifecycle_StartHoldComponentAndDestroy) {
     CHECK(world.CompleteExternalStart(doomed.Value()).IsOk());
     REQUIRE(fixture.Tick());
     CHECK(world.CompleteExternalStart(doomed.Value()).IsOk());
+    REQUIRE(world.Shutdown());
+}
+
+// 보조 Tick 항목(15.6절 ERD148)도 Start 보류 동안 멈추고 CompleteExternalStart 뒤 돈다(등록은
+// 시작 처리의 OnRegisterTickFunctions — 보류 중에도 등록은 된다).
+TEST(ExternalLifecycle_StartHoldPausesTickFunctions) {
+    Fixture fixture;
+    REQUIRE(fixture.registered && fixture.world);
+    World& world = *fixture.world;
+    REQUIRE(fixture.Start());
+    auto owner = fixture.Spawn(Kind::ActorSetup, 'a');
+    REQUIRE(owner);
+    REQUIRE(fixture.Tick());
+    control.pendStart = 'c';
+    control.tickFunctionTag = 'c';
+    auto component = fixture.AddComponent(owner.Value(), Kind::ComponentTick, 'c');
+    REQUIRE(component);
+    REQUIRE(fixture.Tick());
+    CHECK(world.IsTickFunctionRegistered(component.Value(), 0));
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(!Logged('c', '0'));
+    // 보류 중 Disable → Enable도 계속 멈춘다(켜짐 = 활성 ∧ 보류 끝).
+    auto setEnabled = [&](bool enabled) noexcept {
+        auto changed =
+            world.With<Component>(component.Value(), [enabled](Component& value) noexcept {
+                return value.SetEnabled(enabled);
+            });
+        CHECK(changed.IsOk());
+    };
+    setEnabled(false);
+    setEnabled(true);
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(!Logged('c', '0'));
+    REQUIRE(world.CompleteExternalStart(component.Value()));
+    ResetLog();
+    REQUIRE(fixture.Tick());
+    CHECK(Logged('c', '0'));
+    control.tickFunctionTag = '\0';
+    control.pendStart = '\0';
     REQUIRE(world.Shutdown());
 }
 

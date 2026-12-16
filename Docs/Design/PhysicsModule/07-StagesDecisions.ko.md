@@ -93,6 +93,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 115(2026-12-16): 6.8절 물리 설정에 `maxPhysicsDeltaTime`(1/30, 0.0013–1 — UE `MaxPhysicsDeltaTime`)을 더함(천 시뮬레이션 13.3.2절 CX7b1 hitch 처리).
 - 개정 114(2026-12-15): 개정 113 리뷰 반영(11.3.3절 — body 기준 자세는 `PrimitiveComponent::BodyReferencePose` 재정의, skeletal이 뼈 body 생성·`PushBonesToBodies`·`SyncComponentToRootBody`에서 적는다, `SceneComponent` 기준 필드·통지 때 적기 제거, 시험 9 보강).
 - 개정 113(2026-12-15): PH12b·PH12c 구현 리뷰 반영(11.3절 — 범위 번호, 기록한 body 기준 자세, 끝 처리 전 미룬 목록 꺼냄, `ScopedOverlapDropped`, 시험 12·13. 11.4절 — 놓는 쪽 UE 차이, `IsConvexGeometryKind`, `UsesBoneBodies`, `ComponentQueryTargetMissing`, 저장소 상한 16).
 - 개정 112(2026-12-15): PH12c 구현(11.4절 — base 무시 이동, `IsAttachedTo`·`IsBasedOnActor`, `MovementBaseComponent`, 캐릭터 흉내 제거, `ComponentOverlapComponent`·`OverlapBodyWithBody`, 이동 저장소 빌려 쓰기, 시험 위치).
