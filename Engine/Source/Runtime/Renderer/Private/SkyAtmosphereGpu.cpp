@@ -71,25 +71,6 @@ graphics::PipelineBindingNames SkyLutBindingNames(SkyAtmosphereLut lut) noexcept
     return names;
 }
 
-// 구름 그림자 맵 둘을 파라미터 묶음에 넣는다(44.5d절 VC4b5 — bilinear·clamp 샘플러).
-void FillSkyCloudShadowMaps(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
-                            CloudShadowMapResources& out) noexcept {
-    out.map0.texture = maps[0];
-    out.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
-    out.map1.texture = maps[1];
-    out.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
-}
-
-// 구름 그림자 맵 둘의 읽기 접근이다(없는 광원 둘이 같은 검정 1×1이면 한 번).
-void AddSkyCloudShadowMapAccesses(const GraphTexture (&maps)[VolumetricCloudShadowMaxLights],
-                                  graphics::ResourceAccess access,
-                                  GraphPassAccesses& accesses) noexcept {
-    accesses.Texture(maps[0], access);
-    if (maps[1] != maps[0]) {
-        accesses.Texture(maps[1], access);
-    }
-}
-
 // pass 람다가 값으로 잡는 기록이다(LUT CS와 하늘 pass 공용).
 struct SkyAtmosphereRecord {
     explicit SkyAtmosphereRecord(const SharedConstantBindings& source) noexcept : bindings(source) {
@@ -180,10 +161,10 @@ Result<void> AddSkyLutPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& 
 
     // view LUT 둘은 대기 광원의 구름 그림자를 곱한다(44.5d절 VC4b5).
     if (cloudShadow != nullptr) {
-        FillSkyCloudShadowMaps(cloudShadow->maps, parameters->cloudShadowMaps);
+        FillCloudShadowMapResources(cloudShadow->maps, parameters->cloudShadowMaps);
         parameters->cloudShadowSamplingData.view = cloudShadow->sampling;
-        AddSkyCloudShadowMapAccesses(cloudShadow->maps, graphics::ResourceAccess::SrvCompute,
-                                     accesses);
+        AddCloudShadowMapAccesses(cloudShadow->maps, graphics::ResourceAccess::SrvCompute,
+                                  accesses);
         accesses.BufferView(cloudShadow->sampling, graphics::ResourceAccess::SrvCompute);
     }
 
@@ -492,7 +473,7 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
             parameters->multiScatteringLut.texture = inputs.sceneLuts.multiScattering;
             parameters->skyViewLut.texture = inputs.viewLuts.skyView;
             parameters->aerialPerspectiveVolume.texture = inputs.viewLuts.aerialPerspective;
-            FillSkyCloudShadowMaps(inputs.cloudShadowMaps, parameters->cloudShadowMaps);
+            FillCloudShadowMapResources(inputs.cloudShadowMaps, parameters->cloudShadowMaps);
         }
 
         return static_cast<const void*>(parameters);
@@ -515,8 +496,8 @@ Result<void> AddSkyAtmospherePass(RenderGraph& graph, PipelineCache& cache, Shad
         .Texture(inputs.sceneLuts.multiScattering, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.skyView, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.viewLuts.aerialPerspective, graphics::ResourceAccess::SrvGraphics);
-    AddSkyCloudShadowMapAccesses(inputs.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
-                                 accesses);
+    AddCloudShadowMapAccesses(inputs.cloudShadowMaps, graphics::ResourceAccess::SrvGraphics,
+                              accesses);
 
     SkyAtmosphereRecord record(*inputs.bindings);
     record.slotMap = pixel->slotMap;

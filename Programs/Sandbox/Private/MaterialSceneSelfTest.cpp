@@ -6370,6 +6370,12 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
     gpuDesc.irisNormal = content.irisNormal;
     gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
     gpuDesc.depthPrepass = true;
+    // sky light capture run(44.5d절 VC4b5b)은 매 프레임 여섯 면을 모두 찍는다(시간 분할 끔).
+    const bool skyCapture = VolumetricCloudSceneSkyCapture(mode);
+    if (skyCapture) {
+        gpuDesc.skyLightTimeSlice.enabled = false;
+    }
+
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
@@ -6479,6 +6485,16 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         out.skyAtmosphere = packet.changes.skyAtmosphere;
     }
 
+    // sky light capture run(44.5d절 VC4b5b)은 sky light를 첫 프레임에, 구름을 둘째 프레임에 넣는다.
+    render::SceneChangeList cloudChanges;
+    if (skyCapture) {
+        packet.changes.skyLightChanged = true;
+        packet.changes.skyLight = VolumetricCloudSceneSkyLight();
+        cloudChanges.volumetricCloudChanged = packet.changes.volumetricCloudChanged;
+        cloudChanges.volumetricCloud = packet.changes.volumetricCloud;
+        packet.changes.volumetricCloudChanged = false;
+    }
+
     // 1/2 추적 run은 프레임마다 렌더러가 export한 맵 공간 오프셋을 기록하고 그 프레임의 최종 맵이
     // 추적 맵의 CPU 복제·2×2 축소인지 본다(44.5d절 — 오프셋이 프레임마다 돈다).
     const auto readShadowFrame = [&](uint32 frameIndex) noexcept {
@@ -6515,7 +6531,8 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         view.cut = frameIndex == 0;
         render::RendererFramePacket framePacket = packet;
         if (frameIndex > 0) {
-            framePacket.changes = render::SceneChangeList{};
+            framePacket.changes =
+                skyCapture && frameIndex == 1 ? cloudChanges : render::SceneChangeList{};
         }
 
         render::RenderGraphDesc graphDesc;
@@ -6585,6 +6602,23 @@ void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the scene CL frame");
         if (ok && mode == VolumetricCloudSceneMode::CloudShadowHalf) {
             readShadowFrame(frameIndex);
+        }
+
+        // sky light capture run: 첫 프레임(구름 없음)과 마지막 프레임의 convolved cube mip 0이다.
+        if (ok && skyCapture && (frameIndex == 0 || last)) {
+            const render::RendererGpu::SkyLightHandles skyHandles =
+                gpu.LatestSkyLight(VolumetricCloudSceneId);
+            auto skyCube = handles.Texture(skyHandles.cube);
+            Array<uint8>& captured = frameIndex == 0 ? out.skyCaptureClear : out.skyCaptureClouded;
+            const usize bytes = usize{render::CubeFaceCount} * skyHandles.size * skyHandles.size *
+                                4 * sizeof(uint16);
+            const bool read = skyCube && skyHandles.size != 0 && captured.TryResize(bytes) &&
+                              device.ReadTexture(skyCube.Value(), 0, 0, captured.View()).IsOk();
+            Check(read, "scene CS sky capture run reads back its sky light cube");
+            out.skyCaptureSize = skyHandles.size;
+            if (!read) {
+                captured.Clear();
+            }
         }
     }
 
