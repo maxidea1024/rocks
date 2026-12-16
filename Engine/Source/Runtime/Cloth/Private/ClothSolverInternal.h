@@ -452,10 +452,57 @@ Vec3 ClothClosestPointOnTriangle(const Vec3& p0, const Vec3& p1, const Vec3& p2,
 Result<void> BuildLodCollisionSprings(const ClothSolverState& state, ClothSolverLod& lod,
                                       const ClothConfig& config, Allocator& allocator) noexcept;
 
-// 12.4.4절·12.4.5절: substep init — x로 동적 삼각형 계층 공간 해시를 만들고 동적 정점마다 제약을
-// 찾는다(단일 스레드 차례 — CXD10). lodOffset은 LOD 첫 입자 번호다. 할당하지 않는다.
-void InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& springs,
-                          uint32 lodOffset) noexcept;
+// 12.4.4절·12.4.5절·12.5.2절: substep init — x로 동적 삼각형 계층 공간 해시를 만들고, 엉킴 풀기가
+// 켜졌으면 교차를 분석한 뒤(12.5.4절–12.5.7절), 동적 정점마다 제약을 찾는다(GIA 갈래 포함 —
+// 12.5.8절, 단일 스레드 차례 — CXD10). lodOffset·lodCount는 LOD 입자 구간이다. 교차 수 버퍼
+// 늘리기가 실패하면 그 substep은 엉킴 풀기 없이 제약을 찾고 OutOfMemory를 돌려준다(CXD29).
+Result<void> InitCollisionSprings(const ClothSolverState& state, ClothCollisionSprings& springs,
+                                  ClothSelfIntersections& intersections, uint32 lodOffset,
+                                  uint32 lodCount) noexcept;
+
+// 12.5.4절 3: 질의 상자와 겹치고 가장자리 (v0, v1)과 꼭짓점을 나누지 않는 동적 삼각형을
+// springs.candidates에 붙인다(첫 자리 유지 — UE FindAllIntersections). 붙인 수를 돌려준다.
+usize FindCollisionSpringEdgeCandidates(ClothCollisionSprings& springs, uint32 v0, uint32 v1,
+                                        const Vec3& queryMin, const Vec3& queryMax) noexcept;
+
+// 12.5.6절: UE FGIAColor 판정이다(윤곽 번호 bit·색 bit).
+inline bool ClothGiaIsLoop(uint32 contours, uint32 colors) noexcept {
+    return (contours & 1u) != 0 && (colors & 1u) != 0;
+}
+
+inline bool ClothGiaIsBoundary(uint32 contours, uint32 colors) noexcept {
+    return (contours & 1u) != 0 && (colors & 1u) == 0;
+}
+
+// 같은 윤곽 번호(번호 0 제외)에서 색이 갈리면 참이다(UE ShouldFlipNormal).
+inline bool ClothGiaShouldFlip(uint32 contours0, uint32 colors0, uint32 contours1,
+                               uint32 colors1) noexcept {
+    return ((colors0 ^ colors1) & (contours0 & contours1 & ~1u)) != 0;
+}
+
+// 12.5.4절: UE TTriangle::LineIntersection(float — 평행 허용치 1e-8, 무게 허용치 0)이다. 선분
+// (start, end)가 삼각형 (a, b, c)를 지나면 참이고 coordinates에 (선분 비율 s, 면 무게 u, v)를
+// 쓴다. 외적 하나는 UE처럼 double로 계산해 float로 줄인다.
+bool ClothLineIntersection(const Vec3& start, const Vec3& end, const Vec3& a, const Vec3& b,
+                           const Vec3& c, Vec3& coordinates) noexcept;
+
+// 12.5.1절·12.5.3절·12.5.12절: useSelfCollisions ∧ useSelfIntersections LOD(동적 삼각형 있음)의
+// 위상 표·색·채우기 버퍼와 교차 수 버퍼(용량 3 × 가장자리)를 잡는다. BuildLodCollisionSprings
+// 뒤에 부른다. 비다양체 가장자리는 Warning 한 번이다(CXD30). 실패는 할당 오류다.
+Result<void> BuildLodSelfIntersections(ClothSolverLod& lod, const ClothConfig& config,
+                                       Allocator& allocator) noexcept;
+
+// 12.5.4절–12.5.7절: 색을 0으로 하고 x로 교차를 찾아 윤곽을 만들고 채운 뒤 윤곽 최소화 목록을
+// 만든다. springs 해시가 이번 x로 만들어져 있어야 한다. 교차가 용량을 넘으면 늘리고, 늘리기가
+// 실패하면 교차·목록을 비우고 OutOfMemory다(CXD29).
+Result<void> AnalyzeSelfIntersections(const ClothSolverState& state, ClothCollisionSprings& springs,
+                                      ClothSelfIntersections& intersections, uint32 lodOffset,
+                                      uint32 lodCount) noexcept;
+
+// 12.5.9절: init 적용 — 윤곽 최소화 목록 차례로 가장자리 꼭짓점에 Δ를 더하고 면 꼭짓점에서 뺀다
+// (invM > 0만). maxDelta는 frame triangleIntersectionMaxDelta다.
+void ApplySelfIntersections(ClothSolverState& state, const ClothSelfIntersections& intersections,
+                            float maxDelta) noexcept;
 
 // 12.4.6절: 충돌 뒤 규칙 — 제약 차례로 입자를 삼각형 면에서 두께만큼 밀어낸다(마찰 포함,
 // Gauss-Seidel).
