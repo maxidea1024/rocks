@@ -18,6 +18,16 @@ inline constexpr uint32 CatalogBinaryVersion = 1;
 // 표지 비트 0: 코드 문구 키 표가 있다(키 칸 배열과 키 묶음 — 원문 언어 catalog). 나머지 비트는
 // 0이다.
 inline constexpr uint32 CatalogBinaryHasCodeKeys = 1u;
+// 항목 하나가 표에 차지하는 가장 큰 byte 수다(id 16 + 칸 16 + 키 칸 8 — 키 표가 있는 파일).
+inline constexpr uint64 CatalogBinaryMaxEntryTableBytes = 40;
+// 기본 한도(MaxCatalogEntries·MaxCatalogBytes)로 읽을 수 있는 가장 큰 파일의 byte 수다(약 296 MiB).
+// 파일을 통째 읽는 쪽이 읽기 상한으로 쓴다(이보다 큰 파일은 FromBinary가 어차피 거부한다).
+//
+// 사용 예:
+//   ReadWholeFile(files, path, MaxCatalogBinaryBytes, bytes, existed);
+inline constexpr uint64 MaxCatalogBinaryBytes =
+    CatalogBinaryHeaderBytes + uint64{MaxCatalogEntries} * CatalogBinaryMaxEntryTableBytes +
+    MaxCatalogBytes;
 
 // snapshot을 이진 catalog 판 1로 out에 쓴다. out은 먼저 비우며 실패해도 비어 있다. 결정적이다
 // (같은 snapshot → 같은 byte). 키 표는 쓰지 않는다(원문 언어 catalog는 codeKeys overload).
@@ -63,23 +73,24 @@ ROCKS_LOCALIZATION_API Result<void> WriteCatalogBinary(const CatalogSnapshot& sn
 // (SetCodeTextRegistry — 키가 있는 항목마다 (키, 번역=원문)). 저장된 CodeLiteral을 읽으면 이
 // 파일의 원문이 보인다(4.9절). 코드 문구가 0개인 원문 언어 catalog도 등록부를 비운 "채움" 상태로
 // 만든다(못 찾은 키는 Error).
-// culture가 원문 언어인지는 보지 않는다(원문 언어를 아는 호출하는 쪽이 파일을 고른다).
 //
-// 인자: bytes는 파일 전체, limits는 파일의 항목 수와 culture+번역+키 byte 한도다(FromBinary와
-// 같다 — 기본은 상한).
+// 인자: bytes는 파일 전체, sourceCulture는 원문 언어의 정규화 표기(파일의 culture가 이와 byte
+// 단위로 같아야 한다 — 다른 언어 파일을 원문으로 올리지 않는다), limits는 파일의 항목 수와
+// culture+번역+키 byte 한도다(FromBinary와 같다 — 기본은 상한).
 //
-// 오류: limits가 상한(MaxCatalogEntries·MaxCatalogBytes)을 넘음 InvalidArgument, 파일 오류는
-// CatalogSnapshot::FromBinary와 같다(판 Unsupported, 한도 CapacityExceeded, 손상 CorruptData),
-// HasCodeKeys가 없는 파일 InvalidArgument(원문 언어 catalog가 아닌 파일). 실패하면 등록부는
-// 그대로다. 임시 항목 배열 할당 실패는 Fatal이다(등록부와 같은 문구 allocator — 4.8절).
+// 오류: sourceCulture가 정규화 표기가 아님 InvalidArgument, limits가 상한(MaxCatalogEntries·
+// MaxCatalogBytes)을 넘음 InvalidArgument, 파일 오류는 CatalogSnapshot::FromBinary와 같다(판
+// Unsupported, 한도 CapacityExceeded, 손상 CorruptData), 파일 culture가 sourceCulture와 다름
+// CorruptData, HasCodeKeys가 없는 파일 InvalidArgument(원문 언어 catalog가 아닌 파일). 실패하면
+// 등록부는 그대로다. 임시 항목 배열 할당 실패는 Fatal이다(등록부와 같은 문구 allocator — 4.8절).
 //
 // 사용 예:
-//   if (auto filled = SetCodeTextRegistryFromCatalog(Span<const uint8>(fileBytes)); !filled) {
-//       return filled;
-//   }
+//   if (auto filled = SetCodeTextRegistryFromCatalog(Span<const uint8>(fileBytes), "en");
+//       !filled) { return filled; }
 //
-// 수명: bytes는 호출 동안만 빌린다(등록부가 키·원문을 복사한다).
+// 수명: bytes·sourceCulture는 호출 동안만 빌린다(등록부가 키·원문을 복사한다).
 ROCKS_LOCALIZATION_API Result<void>
-SetCodeTextRegistryFromCatalog(Span<const uint8> bytes, CatalogLimits limits = {}) noexcept;
+SetCodeTextRegistryFromCatalog(Span<const uint8> bytes, StringView sourceCulture,
+                               CatalogLimits limits = {}) noexcept;
 
 } // namespace rocks

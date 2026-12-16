@@ -8,7 +8,8 @@ namespace rocks {
 
 PropertyBagLayout::PropertyBagLayout(Allocator& allocator) noexcept
     : descs_(allocator), fields_(allocator), members_(allocator), fieldOps_(allocator),
-      inners_(allocator), typeLeases_(allocator), boxes_(allocator), layout_(allocator) {
+      inners_(allocator), typeLeases_(allocator), keyLeases_(allocator), slots_(allocator),
+      boxes_(allocator), layout_(allocator) {
 }
 
 PropertyBagLayout::~PropertyBagLayout() = default;

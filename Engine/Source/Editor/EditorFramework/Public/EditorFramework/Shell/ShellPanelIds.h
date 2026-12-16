@@ -16,6 +16,8 @@ namespace rocks::editor {
 inline constexpr StringView ShellViewportPanelId = "LevelViewport";
 // Output Log 패널이다(UE OutputLog — 뷰포트 아래 묶음의 닫힌 자리).
 inline constexpr StringView ShellOutputLogPanelId = "OutputLog";
+// Message Log 패널이다(UE MessageLog — Output Log와 같은 닫힌 자리, ScriptRuntime 32.126절 d3-D5).
+inline constexpr StringView ShellMessageLogPanelId = "MessageLog";
 // 뷰포트 아래 묶음의 몫이다(UE SLevelEditor 기본 배치 위 0.75 : 아래 0.4 → 0.4 / 1.15).
 inline constexpr float ShellBottomPanelShare = 0.35f;
 

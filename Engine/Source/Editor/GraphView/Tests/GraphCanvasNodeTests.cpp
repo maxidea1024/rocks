@@ -7,11 +7,12 @@
 #include <Localization/Text.h>
 #include <NodeGraph/GraphDiagnostic.h>
 #include <TestSupport/Test.h>
+#include <UiCore/PaintList.h>
 
 // 캔버스 노드 시험이다(Docs/Design/NodeGraph 11.4절 NG5b1): 노드 Element 수, 증분 갱신(이동은 다시
 // 놓기만, 간선은 양 끝만 다시 채움, 그래프 전환은 다시 만듦), 측정 상자 전체 보기, 적중(핀 위젯·
-// slot 여백·빈 곳·LowDetail), 화면 밖 노드의 끝점·상자, hover 핀, 진단 표지, 지우기·더하기가 섞인
-// 명령의 그리기 순서, 핀 목록 실패 노드(Error 로그 한 번·오류 줄).
+// slot 여백·빈 곳·LowDetail), 화면 밖 노드의 끝점·상자, hover 핀·노드(테두리), 진단 표지,
+// 지우기·더하기가 섞인 명령의 그리기 순서, 핀 목록 실패 노드(Error 로그 한 번·오류 줄).
 
 using namespace rocks;
 
@@ -214,12 +215,13 @@ TEST(GraphView_CanvasNodeHit) {
     REQUIRE(bench.Pointer(PointerEventType::Move, margin, input::MouseButton::Left));
     CHECK(!canvas.HoveredPin());
 
-    // 끝점은 입력 x = 14, 줄 세로 중앙이다.
+    // 입력 끝점은 핀 그림 왼쪽 끝(위젯 왼쪽 + 안쪽 여백), 줄 세로 중앙이다.
     const Optional<Vec2> endpoint =
         canvas.PinEndpoint(GraphPinRef{SampleAdd, bench.env.pinA, PinDirection::Input});
     REQUIRE(endpoint);
     CHECK(Near(*endpoint, view.GraphToPanel(IsolatedPosition +
-                                            Vec2{14, add->Layout().inputs[0].widget.Center().y})));
+                                            Vec2{add->Layout().inputs[0].icon.min.x,
+                                                 add->Layout().inputs[0].widget.Center().y})));
 
     // LowDetail(−6)은 핀 적중을 끈다.
     GraphViewTransform low = view;
@@ -229,6 +231,115 @@ TEST(GraphView_CanvasNodeHit) {
     const Vec2 lowWidget =
         low.GraphToPanel(IsolatedPosition + add->Layout().inputs[0].widget.Center());
     CHECK(canvas.HitTestGraph(lowWidget).kind == GraphHitKind::Node);
+}
+
+// hover 노드(Docs/Design/NodeGraph 11.4.10절 MEG6): capture 없는 이동이 노드·핀에 닿으면 그 노드가
+// hover고 노드는 본문 바로 바깥(hoverOutlineWidth만큼)에 hover 테두리를 그린다. 선택된 노드는 선택
+// 테두리만 그린다. 빈 곳으로 나가거나 캔버스를 떠나면 풀리고, 왼쪽 몸짓(marquee) 중에는 바뀌지
+// 않는다. 노드가 지워지거나 그래프가 바뀌면 지워진다.
+TEST(GraphView_NodeHoverOutline) {
+    CanvasBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(IsolateAdd(bench));
+    GraphCanvas& canvas = *bench.canvas;
+    const GraphNodeElement* add = canvas.FindNodeElement(SampleAdd);
+    REQUIRE(add != nullptr);
+    const editor::GraphNodeStyle& style = canvas.NodeStyle();
+    const GraphViewTransform view = canvas.View();
+    const Vec2 title = view.GraphToPanel(IsolatedPosition + add->Layout().title.Center());
+    const Vec2 pin = view.GraphToPanel(IsolatedPosition + add->Layout().inputs[0].widget.Center());
+    const Vec2 empty = view.GraphToPanel(IsolatedPosition - Vec2{40, 40});
+    const float width = style.hoverOutlineWidth;
+    const Vec2 outlineSize = add->Layout().size + Vec2{width * 2.0f, width * 2.0f};
+
+    ui::PaintList list(bench.env.allocator);
+    // color·width 외곽선 상자 수다. size가 있으면 그 크기(1:1 패널 단위)인 상자만 센다.
+    const auto outlines = [&](const LinearColor& color, float thickness,
+                              Optional<Vec2> size = {}) noexcept -> usize {
+        list.Clear();
+        if (!add->OnPaint(list, 0)) {
+            return usize(-1);
+        }
+
+        usize count = 0;
+        for (const ui::PaintBox& box : list.Boxes()) {
+            const bool same = math::Abs(box.outlineWidth - thickness) <= Tolerance &&
+                              math::Abs(box.outlineColor.r - color.r) <= Tolerance &&
+                              math::Abs(box.outlineColor.g - color.g) <= Tolerance &&
+                              math::Abs(box.outlineColor.b - color.b) <= Tolerance;
+            const bool sized = !size || Near(box.geometry.size, *size);
+            count += box.roundedBox && same && sized ? 1 : 0;
+        }
+
+        return count;
+    };
+    const auto hovering = [&]() noexcept {
+        return canvas.HoveredNode() && *canvas.HoveredNode() == SampleAdd && add->Hovered();
+    };
+
+    CHECK(!canvas.HoveredNode());
+    CHECK(outlines(style.hoverOutlineColor, width) == 0);
+    REQUIRE(bench.Pointer(PointerEventType::Move, title, input::MouseButton::Left));
+    CHECK(hovering());
+    CHECK(outlines(style.hoverOutlineColor, width, outlineSize) == 1);
+
+    // 핀 위(핀 적중)도 그 노드 hover다.
+    CHECK(canvas.HitTestGraph(pin).kind == GraphHitKind::Pin);
+    REQUIRE(bench.Pointer(PointerEventType::Move, pin, input::MouseButton::Left));
+    CHECK(hovering());
+
+    // 캔버스를 떠나면 풀린다.
+    canvas.OnMouseLeave(0);
+    CHECK(!canvas.HoveredNode());
+    CHECK(!add->Hovered());
+    CHECK(outlines(style.hoverOutlineColor, width) == 0);
+
+    // 빈 곳에서 시작한 marquee가 노드 위를 지나도 hover는 바뀌지 않고, 놓은 뒤 다음 이동에서
+    // 맞춘다.
+    REQUIRE(bench.Pointer(PointerEventType::Down, empty, input::MouseButton::Left));
+    REQUIRE(bench.Pointer(PointerEventType::Move, title, input::MouseButton::Left));
+    CHECK(!canvas.HoveredNode());
+    REQUIRE(bench.Pointer(PointerEventType::Up, title, input::MouseButton::Left));
+    REQUIRE(bench.Pointer(PointerEventType::Move, title, input::MouseButton::Left));
+    CHECK(hovering());
+
+    // 선택되면 hover 테두리 대신 선택 테두리다.
+    const Guid selected[] = {SampleAdd};
+    canvas.SetSelection(selected);
+    REQUIRE(bench.Paint());
+    CHECK(add->Hovered());
+    CHECK(outlines(style.hoverOutlineColor, width) == 0);
+    CHECK(outlines(style.selectionColor, style.selectionOutlineWidth) == 1);
+    canvas.SetSelection(Span<const Guid>{});
+    REQUIRE(bench.Paint());
+
+    REQUIRE(bench.Pointer(PointerEventType::Move, empty, input::MouseButton::Left));
+    CHECK(!canvas.HoveredNode());
+    CHECK(!add->Hovered());
+
+    // 그래프를 바꾸면 지워진다.
+    REQUIRE(bench.Pointer(PointerEventType::Move, title, input::MouseButton::Left));
+    CHECK(hovering());
+    REQUIRE(canvas.SetGraph(SampleCollapsed));
+    REQUIRE(bench.Paint());
+    CHECK(!canvas.HoveredNode());
+    REQUIRE(canvas.SetGraph(SampleMain));
+    REQUIRE(bench.Paint());
+
+    // hover 노드를 지우면 지워진다(남은 Element 없음).
+    const GraphNodeElement* again = canvas.FindNodeElement(SampleAdd);
+    REQUIRE(again != nullptr);
+    const Vec2 back = canvas.View().GraphToPanel(IsolatedPosition + again->Layout().title.Center());
+    REQUIRE(bench.Pointer(PointerEventType::Move, back, input::MouseButton::Left));
+    REQUIRE(canvas.HoveredNode());
+    CHECK(*canvas.HoveredNode() == SampleAdd);
+    GraphCommandList removal(bench.env.allocator);
+    const Guid removed[] = {SampleAdd};
+    REQUIRE(removal.RemoveNodes(SampleMain, Span<const Guid>(removed)));
+    REQUIRE(bench.model->Execute(removal, Text::FromValue("Remove")).IsSuccess());
+    REQUIRE(bench.Paint());
+    CHECK(canvas.FindNodeElement(SampleAdd) == nullptr);
+    CHECK(!canvas.HoveredNode());
 }
 
 // 화면 밖 노드도 측정 상자와 끝점이 있고, 전체 보기는 측정 상자를 쓴다.

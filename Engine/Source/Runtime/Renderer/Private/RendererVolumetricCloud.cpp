@@ -1,6 +1,7 @@
 #include <Renderer/RendererGpu.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/EngineShaderTypes.h>
@@ -11,6 +12,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/VolumetricCloudGpu.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -25,6 +27,7 @@ namespace rocks::render {
 namespace {
 
 TraceScopeName VolumetricCloudTracePassName("Renderer.VolumetricCloudTrace");
+TraceScopeName VolumetricCloudShadowTracePassName("Renderer.VolumetricCloudShadowTrace");
 // 추적 출력 수다.
 constexpr uint32 VolumetricCloudTraceTargetCount = 2;
 
@@ -103,7 +106,20 @@ const char* RendererGpu::PrepareVolumetricCloudPass(const RenderMaterial& materi
         return "volumetric cloud tracing binding maps could not be built";
     }
 
+    // 그림자 맵 추적 PS(44.5d절 VC4 — 같은 거르기)다.
+    auto shadow = project_->FindMaterialEntry(
+        material.bundleId, VolumetricCloudShadowPixelType.hash, shader::NoVertexInputType);
+    if (!shadow) {
+        return "the volumetric cloud shadow map shader is missing from the project shader set";
+    }
+
+    if (!OpenMaterialPass(*shaders_, vertex.Value(), *project_, shadow.Value(), textureCount,
+                          entry.volumetricCloudShadow)) {
+        return "volumetric cloud shadow map binding maps could not be built";
+    }
+
     entry.hasVolumetricCloud = true;
+    entry.hasVolumetricCloudShadow = true;
     return nullptr;
 }
 
@@ -114,6 +130,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept {
     using ResultType = Result<VolumetricCloudTraceTargets>;
     VolumetricCloudTraceTargets targets;
+    for (const GraphTexture map : inputs.cloudShadowMaps) {
+        if (map.IsNull()) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     MaterialGpu* material = PrepareMaterial(device, cloudMaterial);
     if (material == nullptr || !material->hasVolumetricCloud) {
         // 준비 실패는 PrepareMaterial이 revision마다 알린다. PS가 없으면 여기서 한 번 알린다.
@@ -197,6 +219,17 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
         .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.blueNoise, graphics::ResourceAccess::SrvGraphics);
+    // 구름 그림자 맵(44.5d절 VC4b — 그림자 맵 경로, 짝 샘플러 bilinear·clamp)도 이 pass만 묶는다.
+    // 두 광원이 같은 검정을 쓰면 접근은 한 번 선언한다.
+    parameters->cloudShadowMaps.map0.texture = inputs.cloudShadowMaps[0];
+    parameters->cloudShadowMaps.map0.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->cloudShadowMaps.map1.texture = inputs.cloudShadowMaps[1];
+    parameters->cloudShadowMaps.map1.sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    accesses.Texture(inputs.cloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+    if (inputs.cloudShadowMaps[1] != inputs.cloudShadowMaps[0]) {
+        accesses.Texture(inputs.cloudShadowMaps[1], graphics::ResourceAccess::SrvGraphics);
+    }
+
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
             .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,
@@ -277,6 +310,272 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     targets.color = color.Value();
     targets.depth = depth.Value();
     return ResultType::Success(targets);
+}
+
+Result<RendererGpu::VolumetricCloudShadowOutputs> RendererGpu::AddVolumetricCloudShadowPasses(
+    graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+    PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+    const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+    SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
+    usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
+    const bool (&present)[VolumetricCloudShadowMaxLights]) noexcept {
+    using ResultType = Result<VolumetricCloudShadowOutputs>;
+    VolumetricCloudShadowOutputs outputs;
+    MaterialGpu* material = PrepareMaterial(device, view.volumetricCloudMaterial);
+    if (material == nullptr || !material->hasVolumetricCloudShadow) {
+        // 준비 실패·PS 없음은 추적 pass가 알린다(같은 머티리얼).
+        return ResultType::Success(outputs);
+    }
+
+    const MaterialPassShaders& shaders = material->volumetricCloudShadow;
+    GraphicsPipelineRequest request;
+    request.set = shaders.vertexSet;
+    request.vertexEntry = shaders.vertexEntry;
+    request.pixelSet = shaders.pixelSet;
+    request.pixelEntry = shaders.pixelEntry;
+    request.state.colorTargetCount = 1;
+    request.state.colorFormats[0] = VolumetricCloudShadowFormat;
+    request.state.depthStencil.depthTest = false;
+    request.state.depthStencil.depthWrite = false;
+    request.state.raster.cullMode = graphics::CullMode::None;
+    request.state.drawConstantBytes = sizeof(MeshDrawConstants);
+    request.state.bindings = MeshPassBindingNames();
+    auto pipeline = cache.FindOrCreate(request);
+    if (!pipeline) {
+        if (!material->recordFailureReported) {
+            Log::Error(LogRenderer,
+                       "Render material {Index}:{Generation} volumetric cloud shadow map could not "
+                       "be recorded{Link}; the cloud casts no shadow map",
+                       view.volumetricCloudMaterial.slot.index,
+                       view.volumetricCloudMaterial.slot.generation, cache.LastLinkFailure());
+            material->recordFailureReported = true;
+        }
+
+        return ResultType::Success(outputs);
+    }
+
+    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+        if (!present[light] || !view.volumetricCloudShadowWanted[light] ||
+            spaces[light].tracingResolution == 0) {
+            continue;
+        }
+
+        const VolumetricCloudShadowMap& space = spaces[light];
+        auto block = VolumetricCloudShadowConstantBlock(
+            buffers, viewIndex * VolumetricCloudShadowMaxLights + light);
+        if (!block) {
+            return ResultType::Failure(block.Error());
+        }
+
+        const VolumetricCloudShadowConstants constants = ComputeVolumetricCloudShadowConstants(
+            view.volumetricCloudLayer, space, view.view.cameraLocation);
+        if (auto set = block.Value()->SetStruct(constants); !set) {
+            return ResultType::Failure(set.Error());
+        }
+
+        if (auto committed = block.Value()->Commit(device); !committed) {
+            return ResultType::Failure(committed.Error());
+        }
+
+        auto shadowBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+        auto drawMaterial = graph.Arena().TryNew<MaterialDraw>();
+        auto textureBindings = graph.Arena().TryNewArray<MaterialTextureBinding>(
+            material->textures.Size() * MaterialStageCount + 1);
+        auto* parameters = graph.AllocateParameters<MeshPassParameters>();
+        auto failures = graph.Arena().TryNew<uint32>(0u);
+        if (!shadowBindings || !drawMaterial || !textureBindings || parameters == nullptr ||
+            !failures) {
+            return ResultType::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (!shadowBindings.Value()->Bind("VolumetricCloudShadow", block.Value())) {
+            return ResultType::Failure(ErrorCode::InvalidArgument);
+        }
+
+        GraphPassAccesses accesses(graph);
+        uint32 textureCount = 0;
+        for (usize index = 0; index < material->textures.Size(); ++index) {
+            auto texture = ImportTextureOnce(device, handles, graph, importedTextures,
+                                             material->textures[index]);
+            if (!texture) {
+                return ResultType::Failure(texture.Error());
+            }
+
+            accesses.Texture(texture.Value(), graphics::ResourceAccess::SrvGraphics);
+            for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+                const uint32 bindSlot = shaders.textureSlots[index * MaterialStageCount + stage];
+                if (bindSlot != NoMaterialBindingSlot) {
+                    textureBindings.Value()[textureCount++] =
+                        MaterialTextureBinding{MaterialStages[stage], bindSlot, texture.Value()};
+                }
+            }
+        }
+
+        *parameters = sceneParameters;
+        if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
+            accesses
+                .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,
+                         graphics::ResourceAccess::SrvGraphics)
+                .Texture(sceneParameters.systemTextures.perlinNoise3D.texture,
+                         graphics::ResourceAccess::SrvGraphics);
+        }
+
+        // 머티리얼 공급이 GPU Scene 읽기를 include한다 — 메시 pass처럼 장면 buffer를 선언한다.
+        const GraphBufferView sceneBuffers[] = {sceneParameters.sceneResources.instanceData.view,
+                                                sceneParameters.sceneResources.instanceIndices.view,
+                                                sceneParameters.sceneResources.skinData.view,
+                                                sceneParameters.sceneResources.morphDeltas.view};
+        for (const GraphBufferView buffer : sceneBuffers) {
+            if (!buffer.IsNull()) {
+                accesses.BufferView(buffer, graphics::ResourceAccess::SrvGraphics);
+            }
+        }
+
+        const IntVec2 tracedSize(static_cast<int32>(space.tracingResolution),
+                                 static_cast<int32>(space.tracingResolution));
+        graphics::TextureDesc desc;
+        desc.width = space.tracingResolution;
+        desc.height = space.tracingResolution;
+        desc.format = VolumetricCloudShadowFormat;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        auto traced = graph.CreateTexture(desc, "VolumetricCloudShadowTraced");
+        if (!traced) {
+            return ResultType::Failure(traced.Error());
+        }
+
+        // 묶기가 실패해 그리지 않으면 "그림자 없음"(광학 깊이 0)이다.
+        GraphColorTarget target;
+        target.texture = traced.Value();
+        target.load = GraphLoadAction::Clear;
+        target.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};
+        accesses.ColorTarget(target);
+
+        MaterialDraw& bound = *drawMaterial.Value();
+        bound.slotMap = shaders.slotMap;
+        bound.resourceMap = shaders.resourceMap.Get();
+        bound.constants = material->constants;
+        for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+            bound.constantSlots[stage] = shaders.constantSlots[stage];
+            bound.sharedWrapSlots[stage] = shaders.sharedWrapSlots[stage];
+            bound.sharedClampSlots[stage] = shaders.sharedClampSlots[stage];
+        }
+
+        bound.textures = textureBindings.Value().Data();
+        bound.textureCount = textureCount;
+        VolumetricCloudTraceRecord record(*shadowBindings.Value());
+        record.pipeline = pipeline.Value();
+        record.material = drawMaterial.Value();
+        record.parameters = parameters;
+        record.viewport = graphics::Viewport{0.0f,
+                                             0.0f,
+                                             static_cast<float>(space.tracingResolution),
+                                             static_cast<float>(space.tracingResolution),
+                                             0.0f,
+                                             1.0f};
+        record.scissor =
+            graphics::ScissorRect{0, 0, space.tracingResolution, space.tracingResolution};
+        record.failures = failures.Value();
+        if (auto added = graph.AddPass(VolumetricCloudShadowTracePassName, GraphPassKind::Raster,
+                                       GraphPassFlags::None, accesses,
+                                       [record](GraphPassContext& pass) noexcept {
+                                           ExecuteVolumetricCloudTrace(pass, record);
+                                       });
+            !added) {
+            return ResultType::Failure(added.Error());
+        }
+
+        // 1/2 추적이면 전체 해상도로 복제하고(UE history 무효 갈래), 공간 필터를 반복한다.
+        GraphTexture map = traced.Value();
+        IntVec2 mapSize = tracedSize;
+        if (space.tracingScale > 1) {
+            mapSize =
+                IntVec2(static_cast<int32>(space.resolution), static_cast<int32>(space.resolution));
+            auto expanded = AddVolumetricCloudShadowComputePass(
+                graph, cache, *shaders_, volumetricCloud_, VolumetricCloudShadowCompute::Expand,
+                map, mapSize);
+            if (!expanded) {
+                return ResultType::Failure(expanded.Error());
+            }
+
+            map = expanded.Value();
+        }
+
+        const uint32 iterations = math::Min(view.volumetricCloudSettings.shadowMapSpatialFiltering,
+                                            VolumetricCloudShadowMapMaxSpatialFiltering);
+        for (uint32 iteration = 0; iteration < iterations; ++iteration) {
+            const IntVec2 filteredSize = VolumetricCloudShadowFilteredSize(mapSize);
+            if (filteredSize.x <= 0 || filteredSize.y <= 0) {
+                break;
+            }
+
+            auto filtered = AddVolumetricCloudShadowComputePass(
+                graph, cache, *shaders_, volumetricCloud_, VolumetricCloudShadowCompute::Filter,
+                map, filteredSize);
+            if (!filtered) {
+                return ResultType::Failure(filtered.Error());
+            }
+
+            map = filtered.Value();
+            mapSize = filteredSize;
+        }
+
+        outputs.maps[light] = map;
+        // 추적·최종 맵을 export한다(UE VolumetricCloudShadowExtractedRenderTarget — 다음
+        // AddScenePasses가 놓는다).
+        if (auto reserved = retired.TryReserve(retired.Size() + 2); !reserved) {
+            return ResultType::Failure(reserved.Error());
+        }
+
+        // 필터가 없으면 최종 맵이 추적 결과다(handle 하나).
+        auto exportedTraced = graph.ExportTexture(traced.Value());
+        if (!exportedTraced) {
+            return ResultType::Failure(exportedTraced.Error());
+        }
+
+        RenderHandle exportedMap = exportedTraced.Value();
+        if (map != traced.Value()) {
+            auto exported = graph.ExportTexture(map);
+            if (!exported) {
+                (void)retired.TryPushBack(exportedTraced.Value());
+                return ResultType::Failure(exported.Error());
+            }
+
+            exportedMap = exported.Value();
+        }
+
+        const VolumetricCloudShadowEntry entry{
+            view.view.id, light, exportedTraced.Value(), tracedSize, exportedMap, mapSize, space};
+        if (auto pushed = buffers.latestVolumetricCloudShadow.TryPushBack(entry); !pushed) {
+            (void)retired.TryPushBack(entry.traced);
+            if (entry.map != entry.traced) {
+                (void)retired.TryPushBack(entry.map);
+            }
+
+            return ResultType::Failure(pushed.Error());
+        }
+    }
+
+    return ResultType::Success(outputs);
+}
+
+RendererGpu::VolumetricCloudShadowHandles
+RendererGpu::LatestVolumetricCloudShadow(RenderSceneId scene, ViewId view,
+                                         uint32 light) const noexcept {
+    VolumetricCloudShadowHandles out;
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const VolumetricCloudShadowEntry& entry : buffers->latestVolumetricCloudShadow) {
+            if (entry.view == view && entry.light == light) {
+                out.traced = entry.traced;
+                out.tracedSize = entry.tracedSize;
+                out.map = entry.map;
+                out.mapSize = entry.mapSize;
+                out.space = entry.space;
+                break;
+            }
+        }
+    }
+
+    return out;
 }
 
 RendererGpu::VolumetricCloudHistoryHandles

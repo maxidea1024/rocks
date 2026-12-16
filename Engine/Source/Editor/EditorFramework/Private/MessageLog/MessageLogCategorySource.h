@@ -1,0 +1,25 @@
+#pragma once
+
+#include <UiFramework/Lists/TableRowSource.h>
+
+namespace rocks::editor {
+
+class MessageLogView;
+
+// Message Log 범주 목록의 행 원본이다(37-EI6f4d.ko.md 32.126절 d3-D5). 키는 등록부 자리 + 1이다
+// (등록부가 바뀌면 본체가 Refresh로 전부 다시 묶는다). 행은 MessageLogCategoryRow다.
+class MessageLogCategorySource final : public ui::TableRowSource {
+public:
+    explicit MessageLogCategorySource(MessageLogView& view) noexcept;
+
+    uint32 RootCount() const noexcept override;
+    uint64 RootKey(uint32 index) const noexcept override;
+    Result<SharedPtr<ui::Element>> CreateRow(Allocator& allocator) noexcept override;
+    Result<void> BindRow(ui::Element& row, ui::TableItem item) noexcept override;
+    void SetRowSelected(ui::Element& row, ui::TableItem item, bool selected) noexcept override;
+
+private:
+    MessageLogView& view_;
+};
+
+} // namespace rocks::editor

@@ -25,7 +25,9 @@ namespace {
 // ScoreKeeper·ScoreKeeperChild 추가, 2026-12-04 ResultTarget·SoftTarget·MathTarget·StructTarget·
 // OptionalTarget·LinkTarget·ContainerTarget 추가, 2026-12-07 SkipHolder 추가 — Prefab PF2b,
 // 2026-12-11 CaptionTarget 추가, 2026-12-12 클래스 migrate fixture 셋 추가 — Prefab PF7g0,
-// 2026-12-16 NativeEditHolder·NativeEditHolderChild 추가 — Strata NP1).
+// 2026-12-16 NativeEditHolder·NativeEditHolderChild 추가 — Strata NP1, 같은 날
+// EditCompanionTarget·EditCompanionChild 추가 — Strata EF1, CookedLevelHolder·
+// CookedLevelHolderChild·CookedLevelHolderGrandchild·CookedLevelPlain 추가 — LevelPackage TNR13b1).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -94,6 +96,9 @@ constexpr const char* GoldenLines[] = {
     "2952d629-a49c-43a3-ab7a-c38ae7d3585b present "
     "551e8075b79a0f68a7fc69930f9c3ac914fc05d5ec3e836d54304bece3bf4f24 "
     "62ed4225c8f5648da023b6c7c4ec56aa0264f93883e52957b02456df57cdb3ca",
+    "2a1a26e5-9b19-4c01-abf0-8534bd87d47b present "
+    "6320908f5e762fc170f628cc74945f287c34fbb8a0dc62d480f8b9a925cbb708 "
+    "dc3ba98f2e387564d8546086439589a1531995287084d97361bcbb0a9c8f784d",
     "2a57318a-d0a6-4f0d-a745-8e7b1545328a present "
     "8ea823bdc234b1f7dc279214590f90b3f9ae5ef7d5612efc38302f40979e2321 "
     "ccf9e417c9acf74e2b384382ee498fdefe989963461aa7c6f8099d2840c39c61",
@@ -109,9 +114,15 @@ constexpr const char* GoldenLines[] = {
     "2fdb8510-94d1-413c-a9bf-a35e7745a878 present "
     "ef8bcf28207c80538dcd3eb35ae7df1a922ab703a008ad81c5d46a1337d01821 "
     "d37f51650c14e457c7c2f22259c1f9b2a41ebe9c64c52dd2cc7f8f9f9f4d82ea",
+    "325f7375-f4eb-4524-8e3a-38f84ba7735a present "
+    "43d4f21c460e2a729fda149b0db079817397a9a6b89e867bb6e7bd5bf1c0b4aa "
+    "4d73d4dbba21fde94f4d873e54b4252ae0f67645471fc5e32dbeb47944260882",
     "36030e17-bde7-4902-bf08-e0222023b9da present "
     "eb66cd10b1f415cc4fa8048fd1552f885e40d2a1cd3053ee5bf5073ab0a7c931 "
     "23f2b0708ff3800033eef812508ce49849db599f27ce7bf5e19a2ca1281530e9",
+    "3676c773-be0e-4f8a-9a9c-5944a379cd66 present "
+    "b795d5225872bc2b03a0327f50354a8c04d71d50f69c28e91207eeaee0da28c2 "
+    "f00377927caf5d59920dc5098063008f93f34df1441d37bc9be851e861c5596b",
     "36cba160-4314-4952-ae95-c205cb841009 present "
     "828f67b3d0ab5be6fb9dbc918dd73246dacb313d0e810bcf79f2fd166d3b64a7 "
     "c24959d2670e92c919aa4d7106d40c4b7478e0a2927ba6f3ec526dd5e1ffd2b1",
@@ -133,6 +144,9 @@ constexpr const char* GoldenLines[] = {
     "46c08343-50ce-4563-b15f-c617e05b4f40 present "
     "c666a2f50d0bf0f8961336d5c96423fa5265036d1af7a05b31e42936fc7aacab "
     "fa47903d36c581030f248524662104539c3e5eb35234f6885bb74199f3870d39",
+    "475f75dd-036d-4668-a8ea-a7338e142cbb present "
+    "7291b535ee067d88372cd1581e7ab5dead48a59bc6a7f05a319d6f4a4d09bb0e "
+    "d138d93bda9826288ac2a5cbc72056604b357186701f619137e98a9d81d6adf0",
     "4eaefb00-4408-464f-93e2-681eca617499 present "
     "9b943f983555ef1d0deae266a6937e9436ecc0a57a9a98aab44bbed78e29d1e4 "
     "61d943f9a062c23ea8f8885c21edd0f65ac353c1ae8b4d4c52f3874aab2f77ba",
@@ -223,6 +237,9 @@ constexpr const char* GoldenLines[] = {
     "84783dc3-c28c-4b2e-a71b-61ed536d8ead present "
     "4c3e40bae08c1e44a150c41adff866b9cb3434d9a225f10714c4a8d0683264de "
     "4b046143c9835d6b11cfb5eca9963cf703f6b70c5f0b33efd3f04fdec410ea51",
+    "8675db5b-20b2-4091-8b57-c3fd641ff3de present "
+    "4c9bfe153e9b733b9d77efb7e33a718f1aed3e3c68ed31e8c152c12ded88fb1b "
+    "17e69064b0e09822fbece7f93a2b39c78fff2de7458f9d0e54cfd4d39abf7b09",
     "8b12e84f-72fd-456a-b92a-ecdf51a66685 present "
     "09b290dbb88c3fbc8bbf3071d8e84337bd6699842d1a7be12de8dbe7040f250c "
     "3225c170ab8710990d8d5ced9d91ec3eb0d19cea23a83630138b03dce51d222a",
@@ -383,6 +400,9 @@ constexpr const char* GoldenLines[] = {
     "78f32784e06a8b75c654663d3626ee9042dec04f7f52c07d632baa0d9bd0de75 "
     "d7c8b394f938505ed44acbc17b3a35409ea494c940f777e6af9c94cc47ca0171",
     "dc90b8d3-bf1a-43db-9a83-f75ff3747a69 failed NonDeterministic",
+    "de5b79f2-6616-4df6-8868-2e2ba3e503c2 present "
+    "d027ca67230443413cda2495f93fcae44c1e2c29cfa2bb486a68b93c5f635b24 "
+    "ba20faebe6f3961ca7e4426db2300f73d80095af3c2125943f3b7cd6b7ce5026",
     "def46cc9-deab-4697-9bde-f739425aac9c present "
     "316338e42cafbbdef0221a852a62518f08e60b0a3182b203d69a4406a0cbbc3b "
     "13e931b9a405ad8c264dc0420bc938ef1c3008251a2052d03057fe25042fe552",

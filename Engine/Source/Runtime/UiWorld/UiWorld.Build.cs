@@ -10,5 +10,7 @@ public sealed class UiWorld : EngineModuleRules
 
     // WorldIntegration: the texture and material render caches UiAssetBrushes resolves asset brushes through
     // (Docs/Design/UiToolkit section 41.16, AB3).
-    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration"];
+    // Gameplay (with Engine): the game viewport UI connects LocalPlayer subsystems and the engine subsystem that owns
+    // the viewport widget table (Docs/Design/UiToolkit section 51.5, UG1).
+    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration", "Gameplay", "Engine"];
 }

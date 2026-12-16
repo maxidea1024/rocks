@@ -7,6 +7,8 @@
 #include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
 
+#include "PropertyBagValueRules.h"
+
 // 매개변수 묶음 값이다(Docs/Design/StateTree/02-PropertyBag.ko.md 2.1·2.2·2.8절 — 서술 변경, 같은
 // id 값 옮기기·변환, 단일 값 읽기·쓰기). 멤버 값은 런타임 struct 값 칸(detail::ErasedStructSlots)과
 // 상자 저장소(Name·Text·struct — 칸 structure)로 직접 다룬다. 경로 연산·codec은 SR0b다.
@@ -207,6 +209,164 @@ Result<void> BagCopySlot(const ErasedSlot& from, ErasedSlot& to, Allocator& allo
     return Result<void>::Success();
 }
 
+// 형식 지움 컨테이너 상자인지다(2.3절 상자 표 — struct·enum 원소 Array는 ErasedArray, Name 원소가
+// 아닌 Set과 모든 Map은 ErasedMap).
+bool BagIsErasedArray(const PropertyBagPropertyDesc& desc) noexcept {
+    return desc.container == PropertyBagContainerType::Array &&
+           (desc.valueType == PropertyBagPropertyType::Struct ||
+            desc.valueType == PropertyBagPropertyType::Enum);
+}
+
+bool BagIsErasedMap(const PropertyBagPropertyDesc& desc) noexcept {
+    return desc.container == PropertyBagContainerType::Map ||
+           (desc.container == PropertyBagContainerType::Set &&
+            desc.valueType != PropertyBagPropertyType::Name);
+}
+
+// 형식 지움 Array 상자를 대상 상자의 원소 형식 그대로 깊은 복사한다. inner는 대상 배치의 struct 값
+// 연산이다(enum 원소면 nullptr). 상자 값 연산 copy는 원천 상자의 형식(원천 배치가 소유한 struct 값
+// 연산)을 옮기므로 배치 사이에는 쓰지 않는다 — 원천 배치가 거둬지면 매달린다(2.13절). 새 배열에
+// 만든 뒤 교환한다(실패면 대상 그대로).
+Result<void> BagCopyErasedArray(const detail::ErasedArray& from, detail::ErasedArray& to,
+                                const RuntimeValueOps* inner) noexcept {
+    if (from.IsStruct() != (inner != nullptr) || to.IsStruct() != (inner != nullptr) ||
+        (inner == nullptr && (from.EnumType() != to.EnumType() || !to.HasElementType()))) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    detail::ErasedArray staged(to.GetAllocator());
+    if (inner != nullptr) {
+        staged.SetStructElements(*inner);
+    } else {
+        staged.SetEnumElements(to.EnumType());
+    }
+
+    if (from.Size() != 0) {
+        if (auto reserved = staged.Reserve(from.Size()); !reserved) {
+            return reserved;
+        }
+    }
+
+    for (usize index = 0; index < from.Size(); ++index) {
+        if (auto appended = staged.AppendDefault(); !appended) {
+            return appended;
+        }
+
+        if (inner != nullptr) {
+            if (auto copied = inner->copy(staged.StructAt(index), from.StructAt(index),
+                                          staged.GetAllocator());
+                !copied) {
+                return copied;
+            }
+        } else {
+            staged.SetEnumAt(index, from.EnumAt(index));
+        }
+    }
+
+    to.Swap(staged);
+    return Result<void>::Success();
+}
+
+// 형식 지움 칸 하나를 to(대상 상자 allocator)에 깊은 복사한다(struct 값은 대상 배치의 inner로
+// 만든다).
+Result<void> BagCopyErasedSlot(const ErasedSlot& from, ErasedSlot& to,
+                               const RuntimeValueOps* inner) noexcept {
+    to.bits = from.bits;
+    to.guid = from.guid;
+    to.localized = from.localized.Clone();
+    if (auto copied = to.text.TryAssign(from.text.View()); !copied) {
+        return copied;
+    }
+
+    if (from.structure == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (inner == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Allocator& allocator = to.text.GetAllocator();
+    if (auto made = detail::MakeErasedStructSlot(*inner, allocator, to); !made) {
+        return made;
+    }
+
+    return inner->copy(to.structure, from.structure, allocator);
+}
+
+// 형식 지움 Set·Map 상자를 대상 상자의 형식(대상 배치의 필드 스키마 — 파생 대상으로 옮겨도 대상
+// type) 그대로 깊은 복사한다. inner는 대상 배치의 struct 값 연산이다(struct 값 Map만). 칸 표현은
+// 종류만으로 정해지므로 종류가 같으면 칸을 그대로 옮긴다. 새 상자에 만든 뒤 교환한다.
+Result<void> BagCopyErasedMap(const detail::ErasedMap& from, detail::ErasedMap& to,
+                              const RuntimeValueOps* inner) noexcept {
+    const detail::ErasedMapShape& shape = to.Shape();
+    if (!to.HasShape() || from.IsSet() != shape.set || from.Shape().key.kind != shape.key.kind ||
+        from.Shape().value.kind != shape.value.kind) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    detail::ErasedMap staged(to.GetAllocator());
+    staged.SetShape(shape);
+    if (shape.set) {
+        if (auto reserved = staged.Set().Reserve(from.Count()); !reserved) {
+            return reserved;
+        }
+
+        for (const ErasedSlot& element : from.Set()) {
+            ErasedSlot copy = staged.MakeSlot();
+            if (auto copied = BagCopyErasedSlot(element, copy, nullptr); !copied) {
+                return copied;
+            }
+
+            if (auto added = staged.Set().Add(Move(copy)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    } else {
+        if (auto reserved = staged.Map().Reserve(from.Count()); !reserved) {
+            return reserved;
+        }
+
+        for (auto entry : from.Map()) {
+            ErasedSlot key = staged.MakeSlot();
+            ErasedSlot value = staged.MakeSlot();
+            if (auto copied = BagCopyErasedSlot(entry.key, key, nullptr); !copied) {
+                return copied;
+            }
+
+            if (auto copied = BagCopyErasedSlot(entry.value, value, inner); !copied) {
+                return copied;
+            }
+
+            if (auto added = staged.Map().Insert(Move(key), Move(value)); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    to.Swap(staged);
+    return Result<void>::Success();
+}
+
+// 호환 멤버의 깊은 복사다(형식 지움 컨테이너는 대상 배치 형식으로 원소마다, 그 밖은 BagCopySlot).
+Result<void> BagCopyMember(const ErasedSlot& from, const PropertyBagLayout& toLayout, usize toIndex,
+                           ErasedSlot& to, Allocator& allocator) noexcept {
+    const PropertyBagPropertyDesc& target = toLayout.Descs()[toIndex];
+    if (BagIsErasedArray(target)) {
+        return BagCopyErasedArray(*static_cast<const detail::ErasedArray*>(from.structure),
+                                  *static_cast<detail::ErasedArray*>(to.structure),
+                                  toLayout.StructOps(toIndex));
+    }
+
+    if (BagIsErasedMap(target)) {
+        return BagCopyErasedMap(*static_cast<const detail::ErasedMap*>(from.structure),
+                                *static_cast<detail::ErasedMap*>(to.structure),
+                                toLayout.StructOps(toIndex));
+    }
+
+    return BagCopySlot(from, to, allocator);
+}
+
 // 같은 형식인지다(UE CompatibleType — 종류·enum·struct ID 같음, Object·SoftObject는 원천 대상이
 // 대상 대상을 만족(클래스 파생·interface 구현 — SatisfiesReference, interface끼리는 기반 interface
 // 사슬), Class는 원천 Base가 대상 Base의
@@ -252,7 +412,7 @@ Result<bool> BagMoveMember(const PropertyBagLayout& fromLayout, usize fromIndex,
     const PropertyBagPropertyDesc& source = fromLayout.Descs()[fromIndex];
     const PropertyBagPropertyDesc& target = toLayout.Descs()[toIndex];
     if (BagCompatible(fromLayout, fromIndex, toLayout, toIndex)) {
-        if (auto copied = BagCopySlot(from, to, allocator); !copied) {
+        if (auto copied = BagCopyMember(from, toLayout, toIndex, to, allocator); !copied) {
             return Result<bool>::Failure(copied.Error());
         }
 
@@ -333,23 +493,6 @@ usize BagFindName(Span<const PropertyBagPropertyDesc> descs, StringView name) no
     return PropertyBagLayout::NoProperty;
 }
 
-// Class 멤버에 쓸 클래스 ID 검사다(0은 null — 받는다). Base의 파생이 아니면(enum·struct ID
-// 포함) TypeMismatch(UE SetValueClass), 미등록은 NotFound다.
-Result<void> BagCheckClass(const PropertyBagLayout& layout, usize index, TypeId value) noexcept {
-    if (value == TypeId{}) {
-        return Result<void>::Success();
-    }
-
-    auto derived = layout.Types().AcquireDerivedClass(value, layout.MemberType(index).type);
-    if (!derived) {
-        return Result<void>::Failure(derived.Error() == ErrorCode::InvalidArgument
-                                         ? ErrorCode::TypeMismatch
-                                         : derived.Error());
-    }
-
-    return Result<void>::Success();
-}
-
 void BagSetReason(PropertyBagError* reason, PropertyBagError value) noexcept {
     if (reason != nullptr) {
         *reason = value;
@@ -388,7 +531,65 @@ void BagSplitNumber(StringView name, StringView& base, uint64& next) noexcept {
     next = number + 1 > 2 ? number + 1 : 2;
 }
 
+bool BagIsContainer(ValueKind kind) noexcept {
+    return kind == ValueKind::Array || kind == ValueKind::Set || kind == ValueKind::Map;
+}
+
 } // namespace
+
+namespace detail {
+
+Result<void> CheckPropertyBagLookup(const ValueType& type, const FieldValue& value) noexcept {
+    if (value.kind != type.kind || !value.present ||
+        (type.kind == ValueKind::Enum && value.type != type.type)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> CheckPropertyBagValue(TypeRegistry& types, const TypeLease& typeLease,
+                                   const ValueType& type, const FieldValue& value) noexcept {
+    if (auto shaped = CheckPropertyBagLookup(type, value); !shaped) {
+        return shaped;
+    }
+
+    // 좁은 수 종류의 범위 밖 값은 Overflow다(칸 변환은 범위를 보지 않는다).
+    if (BagIsSigned(type.kind)) {
+        int64 low = 0;
+        int64 high = 0;
+        BagSignedRange(type.kind, low, high);
+        if (value.signedInteger < low || value.signedInteger > high) {
+            return Result<void>::Failure(ErrorCode::Overflow);
+        }
+    } else if (BagIsUnsigned(type.kind) && value.unsignedInteger > BagUnsignedMax(type.kind)) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    // enum은 선언된 값(Flags는 선언 비트의 OR)만 받는다 — 저장·복원과 같은 규칙.
+    if (type.kind == ValueKind::Enum &&
+        !IsDeclaredEnumValue(typeLease.Enum(), value.signedInteger)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // Class 값은 Base의 파생이어야 한다(UE SetValueClass — 0은 null).
+    if (type.kind == ValueKind::ClassReference && value.guid != TypeId{}) {
+        auto derived = types.AcquireDerivedClass(value.guid, type.type);
+        if (!derived) {
+            return Result<void>::Failure(derived.Error() == ErrorCode::InvalidArgument
+                                             ? ErrorCode::TypeMismatch
+                                             : derived.Error());
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+int64 PropertyBagEnumDefault(const TypeLease& typeLease) noexcept {
+    return EnumReplacementValue(typeLease.Enum(), 0);
+}
+
+} // namespace detail
 
 Span<const PropertyBagPropertyDesc> PropertyBag::Descs() const noexcept {
     const PropertyBagLayout* layout = Layout();
@@ -704,6 +905,10 @@ Result<void> PropertyBag::GetValue(StringView name, FieldValue& out) const noexc
     const PropertyBagLayout& layout = *Layout();
     const ValueType& type = layout.MemberType(index.Value());
     const ErasedSlot& slot = detail::ErasedStructSlots(value_.Data())[index.Value()];
+    if (BagIsContainer(type.kind)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
     switch (type.kind) {
     case ValueKind::Struct:
         return Result<void>::Failure(ErrorCode::Unsupported);
@@ -731,9 +936,14 @@ Result<void> PropertyBag::SetValue(StringView name, const FieldValue& value) noe
     const PropertyBagLayout& layout = *Layout();
     const ValueType& type = layout.MemberType(index.Value());
     ErasedSlot& slot = detail::ErasedStructSlots(value_.Data())[index.Value()];
-    if (value.kind != type.kind || !value.present ||
-        (type.kind == ValueKind::Enum && value.type != type.type)) {
+    if (BagIsContainer(type.kind)) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (auto checked = detail::CheckPropertyBagValue(
+            layout.Types(), layout.MemberTypeLease(index.Value()), type, value);
+        !checked) {
+        return checked;
     }
 
     switch (type.kind) {
@@ -745,31 +955,9 @@ Result<void> PropertyBag::SetValue(StringView name, const FieldValue& value) noe
     case ValueKind::Text:
         *static_cast<Text*>(slot.structure) = value.text.Clone();
         return Result<void>::Success();
-    case ValueKind::Enum:
-        return SetEnum(name, type.type, value.signedInteger);
-    case ValueKind::ClassReference:
-        if (auto checked = BagCheckClass(layout, index.Value(), value.guid); !checked) {
-            return checked;
-        }
-
-        break;
     default:
-        break;
+        return detail::AssignErasedSlot(type.kind, value, slot);
     }
-
-    // 좁은 수 종류의 범위 밖 값은 Overflow다(칸 변환은 범위를 보지 않는다).
-    if (BagIsSigned(type.kind)) {
-        int64 low = 0;
-        int64 high = 0;
-        BagSignedRange(type.kind, low, high);
-        if (value.signedInteger < low || value.signedInteger > high) {
-            return Result<void>::Failure(ErrorCode::Overflow);
-        }
-    } else if (BagIsUnsigned(type.kind) && value.unsignedInteger > BagUnsignedMax(type.kind)) {
-        return Result<void>::Failure(ErrorCode::Overflow);
-    }
-
-    return detail::AssignErasedSlot(type.kind, value, slot);
 }
 
 Result<bool> PropertyBag::GetBool(StringView name) const noexcept {
@@ -1045,6 +1233,83 @@ Result<void> PropertyBag::SetStruct(StringView name, TypeId structType,
 
     ErasedSlot& slot = detail::ErasedStructSlots(value_.Data())[index.Value()];
     return slot.inner->copy(slot.structure, value, *value_.GetAllocator());
+}
+
+Result<usize> PropertyBag::ContainerIndex(StringView name, ValueKind kind) const noexcept {
+    auto index = MemberIndex(name);
+    if (!index) {
+        return index;
+    }
+
+    if (Layout()->MemberType(index.Value()).kind != kind) {
+        return Result<usize>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return index;
+}
+
+void* PropertyBag::MemberBox(usize index) const noexcept {
+    return detail::ErasedStructSlots(value_.Data())[index].structure;
+}
+
+Result<PropertyBagArrayView> PropertyBag::GetArray(StringView name) const noexcept {
+    auto index = ContainerIndex(name, ValueKind::Array);
+    if (!index) {
+        return Result<PropertyBagArrayView>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagArrayView>::Success(
+        PropertyBagArrayView(*Layout(), index.Value(), MemberBox(index.Value())));
+}
+
+Result<PropertyBagArrayRef> PropertyBag::GetMutableArray(StringView name) noexcept {
+    auto index = ContainerIndex(name, ValueKind::Array);
+    if (!index) {
+        return Result<PropertyBagArrayRef>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagArrayRef>::Success(
+        PropertyBagArrayRef(*Layout(), index.Value(), MemberBox(index.Value())));
+}
+
+Result<PropertyBagSetView> PropertyBag::GetSet(StringView name) const noexcept {
+    auto index = ContainerIndex(name, ValueKind::Set);
+    if (!index) {
+        return Result<PropertyBagSetView>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagSetView>::Success(
+        PropertyBagSetView(*Layout(), index.Value(), MemberBox(index.Value())));
+}
+
+Result<PropertyBagSetRef> PropertyBag::GetMutableSet(StringView name) noexcept {
+    auto index = ContainerIndex(name, ValueKind::Set);
+    if (!index) {
+        return Result<PropertyBagSetRef>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagSetRef>::Success(
+        PropertyBagSetRef(*Layout(), index.Value(), MemberBox(index.Value())));
+}
+
+Result<PropertyBagMapView> PropertyBag::GetMap(StringView name) const noexcept {
+    auto index = ContainerIndex(name, ValueKind::Map);
+    if (!index) {
+        return Result<PropertyBagMapView>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagMapView>::Success(
+        PropertyBagMapView(*Layout(), index.Value(), MemberBox(index.Value())));
+}
+
+Result<PropertyBagMapRef> PropertyBag::GetMutableMap(StringView name) noexcept {
+    auto index = ContainerIndex(name, ValueKind::Map);
+    if (!index) {
+        return Result<PropertyBagMapRef>::Failure(index.Error());
+    }
+
+    return Result<PropertyBagMapRef>::Success(
+        PropertyBagMapRef(*Layout(), index.Value(), MemberBox(index.Value())));
 }
 
 } // namespace rocks

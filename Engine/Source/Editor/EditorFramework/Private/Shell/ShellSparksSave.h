@@ -146,6 +146,19 @@ public:
         return diagnostics_;
     }
 
+    // 마지막 compile의 진행 작업 id다(작업을 만들지 못했으면 NoProgressTask).
+    ProgressTaskId LastTaskId() const noexcept {
+        return lastTaskId_;
+    }
+
+    // task가 마지막 compile 작업이고 그 compile이 확정한 진단 목록과 함께 실패했는지다
+    // (37-EI6f4d.ko.md d3-D3 — 진행 실패 알림이 Show Message Log를 단다). build result 없이 실패해
+    // 앞 목록을 둔 compile은 거짓이다(앞 compile의 진단으로 안내하지 않는다 — d3 리뷰 S2).
+    bool FailedWithDiagnostics(ProgressTaskId task) const noexcept {
+        return task != NoProgressTask && task == lastTaskId_ && lastCommitted_ &&
+               lastResult_ == ProjectRebuildState::Failed && !diagnostics_.Diagnostics().IsEmpty();
+    }
+
     // 감시기가 열렸는지다(Watched).
     bool IsWatching() const noexcept {
         return watcher_.IsOpen();
@@ -214,6 +227,9 @@ private:
     SparksDiagnosticList diagnostics_;
     // 도는 compile의 진행 작업이다(hub가 꺼졌거나 시작하지 못했으면 무효).
     ProgressTaskHandle task_;
+    ProgressTaskId lastTaskId_ = NoProgressTask;
+    // 마지막 compile이 진단 목록을 확정했는지다(취소·build result 없는 실패·시작 실패는 거짓).
+    bool lastCommitted_ = false;
     platform::DirectoryWatcher watcher_;
     SparksSourceScan baseline_;
     // 기준 훑기에서 원천이 든 폴더다(상대 경로 — c-D8). 훑는 동안은 scanFolders_에 모은다.

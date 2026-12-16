@@ -345,7 +345,8 @@ TEST(PackageDirty_UndoRedoAndSaveFence) {
 }
 
 // 한 묶음의 여러 패키지: 패키지마다 첫 기록만 남기고(같은 패키지의 두 객체) 각자 기록 때 dirty로
-// 돌아간다. 적용 통지의 packages는 Transaction의 패키지 기록 전체다.
+// 돌아간다. 적용 통지와 Finalized(40-PeerRequests 40.19절 2)의 packages는 Transaction의 패키지 기록
+// 전체다.
 TEST(PackageDirty_MultiplePackagesInOneBatch) {
     SystemAllocator allocator;
     Fixture fixture(allocator);
@@ -364,6 +365,8 @@ TEST(PackageDirty_MultiplePackagesInOneBatch) {
         REQUIRE(fixture.SetLevel(objects, 9));
     }
 
+    CHECK(log.kind == TransactionEventKind::Finalized && log.size == 2 && !log.contentChanged);
+    CHECK(log.Has(clean) && log.Has(dirty));
     CHECK(fixture.tracker.Dirty(clean) && fixture.tracker.Dirty(dirty));
     REQUIRE(history.Undo());
     CHECK(!fixture.tracker.Dirty(clean) && fixture.tracker.Dirty(dirty));

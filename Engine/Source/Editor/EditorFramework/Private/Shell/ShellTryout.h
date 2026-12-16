@@ -123,6 +123,11 @@ public:
     }
     // 세션이 Running이고 pause인지다.
     bool IsPaused() const noexcept;
+    // 세션이 있는지다(Play 보임 — UE CanShowNonPlayWorldOnlyActions의 반대, GEditor->PlayWorld가
+    // 있음). 편집 World 서비스 tick은 세션이 없을 때만 돈다(40-PeerRequests 40.19절 3).
+    bool HasSession() const noexcept {
+        return static_cast<bool>(session_);
+    }
 
     // Pause·Resume·Toggle·Skip이다(35.14절 3 — 그 자리에서 한다, UE bDebugPauseExecution·
     // bDebugFrameStepExecution). 할 수 없으면 Info를 남기고 무시한다. Skip은 다음 셸 프레임의
@@ -196,10 +201,6 @@ private:
     void ReleaseSession() noexcept;
     // pause를 바꾼다(Pause·Resume 공용).
     void SetPaused(bool paused) noexcept;
-    // 세션이 있는지다(Play 보임 — UE CanShowNonPlayWorldOnlyActions의 반대).
-    bool HasSession() const noexcept {
-        return static_cast<bool>(session_);
-    }
 
     Allocator& allocator_;
     ModuleLoader& modules_;

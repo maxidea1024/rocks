@@ -431,14 +431,17 @@ void ShellSparksSave::OnFinished(const ProjectRebuild& rebuild) noexcept {
     // 성공했는데 result가 없으면(패키지 없음 — 도구를 돌지 않았다) 빈 목록을 확정한다(32.121절 N1).
     if (cancelled || (!output_.SawBuildResult() && !succeeded)) {
         diagnostics_.Abandon();
+        lastCommitted_ = false;
     } else {
         diagnostics_.Commit();
+        lastCommitted_ = true;
     }
 
     FinishProgress(rebuild);
 }
 
 void ShellSparksSave::BeginProgress() noexcept {
+    lastTaskId_ = NoProgressTask;
     const Text title(SparksCompileProgressTitle);
     ProgressTaskDesc desc;
     desc.title = &title;
@@ -462,6 +465,7 @@ void ShellSparksSave::BeginProgress() noexcept {
     }
 
     task_ = Move(begun.Value());
+    lastTaskId_ = task_.Id();
 }
 
 void ShellSparksSave::SetProgressStage(const SparksCompileProgress& progress) noexcept {
@@ -664,11 +668,13 @@ void ShellSparksSave::StartCompile() noexcept {
 
         ++compileCount_;
         lastResult_ = ProjectRebuildState::Failed;
+        lastCommitted_ = false;
         return;
     }
 
     output_.BeginCompile();
     diagnostics_.BeginCompile();
+    lastCommitted_ = false;
     diagnosticLines_ = 0;
     cancelHandled_ = false;
     BeginProgress();

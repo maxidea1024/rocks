@@ -4,7 +4,8 @@
 // 받는다. 픽셀마다:
 //   1. 추적 픽셀 t의 장면 픽셀 위치 t·S + B(cloudTraceMap)로 광선을 만들고 1/2 깊이(t·Z + 오프셋)로 깊이 버퍼 거리를 구한다.
 //   2. 구간·표본 수(Fog/VolumetricCloudCommon.rsh)를 정하고 표본마다 머티리얼을 평가한다(층 밖·보수 밀도 0이면 건너뜀).
-//   3. 산란이 있으면 대기 광원마다 volume 그림자를 ray march하고(x² 분포) 다중 산란 항마다 에너지 보존 적분을 더한다.
+//   3. 산란이 있으면 대기 광원마다 volume 그림자를 ray march하거나(x² 분포 — 머티리얼 고급 출력 노드가 켰을 때) 구름 그림자
+//      맵에서 읽고(44.5d절 VC4b — 그 밖, UE와 같다) 다중 산란 항마다 에너지 보존 적분을 더한다.
 // CPU 참조는 Renderer/VolumetricCloud.h EvaluateVolumetricCloudLayerReference다. 표본 위치는 TMin + (i + jitter)·step이고 주
 // view의 jitter는 파란 잡음(UE :796–805 — 44.5c절), 그 밖은 0.5다.
 
@@ -30,6 +31,7 @@
 #include "/Engine/Private/BasePass/MaterialPassSupply.rsh"
 #include "/Engine/Generated/RendererShaders/SkyLightConstants.rsh"
 #include "/Engine/Generated/RendererShaders/VolumetricCloudConstants.rsh"
+#include "/Engine/Generated/RendererShaders/CloudShadowSamplingConstants.rsh"
 #include "/Engine/Private/Math/ScreenNoise.rsh"
 
 // 머티리얼 volume 공급 값이다(UE UpdateMaterialCloudParam — VolumetricCloudMaterialPixelCommon.ush:45–76). 고도는 cm다.
@@ -52,6 +54,7 @@ static float3 VolumetricCloudPassWorldPosition;
 #define SKY_LIGHTING_IRRADIANCE forwardLight_skyIrradiance
 #include "/Engine/Private/Lighting/SkyLightingSh.rsh"
 #include "/Engine/Private/Fog/VolumetricCloudCommon.rsh"
+#include "/Engine/Private/Fog/VolumetricCloudShadowSample.rsh"
 
 #if defined(MATERIAL_VOLUMETRIC_ADVANCED) && MATERIAL_VOLUMETRIC_ADVANCED
 #define VOLUMETRIC_CLOUD_ADVANCED 1
@@ -77,6 +80,13 @@ static float3 VolumetricCloudPassWorldPosition;
 #define VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION 1
 #else
 #define VOLUMETRIC_CLOUD_OVERRIDE_AMBIENT_OCCLUSION 0
+#endif
+
+// 광원 쪽 volume 그림자를 ray march하면 1, 구름 그림자 맵에서 읽으면 0이다(44.5d절 VC4b — UE :288–289, 매크로가 없으면 0).
+#if defined(MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW) && MATERIAL_VOLUMETRIC_ADVANCED_RAYMARCH_VOLUME_SHADOW
+#define VOLUMETRIC_CLOUD_RAYMARCH_SHADOW 1
+#else
+#define VOLUMETRIC_CLOUD_RAYMARCH_SHADOW 0
 #endif
 
 // 그림자 구간 끝 허용(UE ShadowT ≤ 1.00001), jitter(UE ShadowJitterNorm 0.5), 앞 깊이 판정 투과율(UE 0.99)이다.
@@ -305,8 +315,9 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                 float3 shadow0Light1 = float3(1.0, 1.0, 1.0);
                 float3 shadow1Light1 = float3(1.0, 1.0, 1.0);
                 float3 shadow2Light1 = float3(1.0, 1.0, 1.0);
-                const float shadowMeters = cloudShadow.x * VolumetricCloudCentimetersToMeters;
                 if (any(scattering0 > 0.0)) {
+#if VOLUMETRIC_CLOUD_RAYMARCH_SHADOW
+                    const float shadowMeters = cloudShadow.x * VolumetricCloudCentimetersToMeters;
                     float3 depth1;
                     float3 depth2;
                     if (cloudLight0Direction.w > 0.0) {
@@ -322,6 +333,24 @@ void VolumetricCloudTracePixel(float4 svPosition : SV_Position, out float4 outCo
                         shadow1Light1 = exp(-depth1 * shadowMeters);
                         shadow2Light1 = exp(-depth2 * shadowMeters);
                     }
+#else
+                    // 그림자 맵 경로(UE :1069–1077·1156–1164): 항 o의 투과율 = exp(−OD × f^o)다(UE pow — 항 2는 f², ray march
+                    // 갈래의 f³과 다르다). 맵이 없는 광원은 OD 0이다.
+                    const float opticalDepth0 = SampleCloudShadowOpticalDepth(0u, translated);
+                    const float opticalDepth1 = SampleCloudShadowOpticalDepth(1u, translated);
+                    const float light0Octave0 = exp(-opticalDepth0);
+                    const float light0Octave1 = exp(-opticalDepth0 * factors.y);
+                    const float light0Octave2 = exp(-opticalDepth0 * factors.y * factors.y);
+                    const float light1Octave0 = exp(-opticalDepth1);
+                    const float light1Octave1 = exp(-opticalDepth1 * factors.y);
+                    const float light1Octave2 = exp(-opticalDepth1 * factors.y * factors.y);
+                    shadow0Light0 = float3(light0Octave0, light0Octave0, light0Octave0);
+                    shadow1Light0 = float3(light0Octave1, light0Octave1, light0Octave1);
+                    shadow2Light0 = float3(light0Octave2, light0Octave2, light0Octave2);
+                    shadow0Light1 = float3(light1Octave0, light1Octave0, light1Octave0);
+                    shadow1Light1 = float3(light1Octave1, light1Octave1, light1Octave1);
+                    shadow2Light1 = float3(light1Octave2, light1Octave2, light1Octave2);
+#endif
                 }
 
                 // 높은 항부터 0으로 내려온다(UE :1356–1440 — 항 0에서 광선 투과율을 갱신한다).

@@ -131,10 +131,11 @@ Vec2 GraphNodeLayer::ComputeDesiredSize(float) const noexcept {
 Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     const float zoom = view_.Zoom();
-    // 그림자·선택 테두리가 패널 가장자리 안으로 번지는 노드도 그린다.
-    const float margin =
-        math::Max(style_.shadowSize, style_.selectionOutlineGap + style_.selectionOutlineWidth) *
-        zoom;
+    // 그림자·선택 테두리·hover 테두리가 패널 가장자리 안으로 번지는 노드도 그린다.
+    const float margin = math::Max(style_.shadowSize, math::Max(style_.selectionOutlineGap +
+                                                                    style_.selectionOutlineWidth,
+                                                                style_.hoverOutlineWidth)) *
+                         zoom;
     nextVisible_.Clear();
     // 선택되지 않은 노드를 먼저, 선택 노드를 나중에 놓는다(그리기·적중 순서).
     for (usize step = 0; step < ChildCount() * 2; ++step) {
