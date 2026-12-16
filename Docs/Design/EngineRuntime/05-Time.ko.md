@@ -14,6 +14,7 @@ Core에 `Core/Time/GameClock.h`를 둔다(계획 8.3절의 StepPlanner).
 - scale은 [0, 1000] 범위의 유한한 값이다. 0은 게임 시간을 멈추지만 pause 상태가 아니다(단일 스텝 요청 거부, `TickWhenPaused` 미실행). 음수·NaN은 `InvalidArgument`다. scale과 pause는 별도 상태라 pause 해제 시 이전 scale이 그대로 적용된다.
 - 고정 스텝은 [10µs, 1s], 프레임당 고정 스텝 상한은 [1, 1024], 프레임 delta 상한은 (0, 60s]다. 고정 시간은 스텝 길이가 바뀐 시점을 기준점으로 누적한다. 극단값에서도 보간 비율과 잔여 누적을 [0, 1)·[0, step)으로 고정한다.
 - Engine은 실제 시간과 프레임 번호를, World는 자기 `GameClock`을 가진다. World별 pause·scale이 독립이다.
+- WorldSettings 시간 범위(WT5d — [WorldSettings](../WorldSettings/03-Fields.ko.md) 3.4.5절): 게임·스크립트의 배율 설정은 `World::SetTimeDilation`(유효 `min/maxGlobalTimeDilation`으로 자름 — UE `SetTimeDilation`)이고 `GameClock::SetTimeScale`은 낮은 층이다. 게임 delta는 `GameClock::SetGameFrameTimeRange`(World가 프레임마다 유효 `min/maxUndilatedFrameTime`으로 정함 — UE `FixupDeltaSeconds`, 기본 범위 [0, +∞)는 자르지 않음)로 자른 뒤 배율을 곱한다. 0 delta도 min으로 올라간다. unscaled delta와 단일 스텝 delta는 자르지 않는다.
 
 ### 5.1 게임 pause와 디버그 pause
 

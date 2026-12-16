@@ -33,7 +33,15 @@
 | config 기본값 | `BaseGame.ini`·프로젝트 ini | 클래스 기본값, 파생 클래스 | WTD5 |
 | transient 상태 | WorldSettings 필드 | 게임 시계·World·각 시스템 | WTD6 |
 | GameMode override 형 | `TSubclassOf<AGameModeBase>` | `ClassRef<Actor>` + 기반 거름 + 열 때 검사(실패 `InvalidArgument`) | World가 Gameplay를 모른다(의존 방향), WTD7 |
-| 중력 기준 | `GetGravityZ`가 override 또는 `UPhysicsSettings::DefaultGravityZ`, 프레임마다 장면에 넘김 | `World::GravityZ` = override 또는 프로젝트 물리 설정 `DefaultGravityZ`, 물리 장면이 그 값을 받는다(바뀔 때) | 같은 값, 넘기는 때만 다르다(WT5·WTR3) |
+| 중력 기준 | `GetGravityZ`가 override 또는 `UPhysicsSettings::DefaultGravityZ`, 프레임마다 장면에 넘김 | `World::GravityZ` = override 또는 프로젝트 물리 설정 `DefaultGravityZ`, 물리 장면이 그 값을 받는다(바뀔 때·접점 꽂을 때) | 같은 값, 넘기는 때만 다르다(WT5b·WTR3) |
+| WorldSettings 값이 들어오는 때 | 권한 쪽은 부를 때마다 WorldSettings를 읽는다(`bWorldGravitySet`은 복제 클라이언트만) | World가 맡아 두고 유효 바뀜·접점 바뀜·프레임 시작(편집 flush 뒤)·명시 호출에 다시 읽는다 | 필드가 공개 멤버라 쓰기를 알림으로 받을 수 없다. 한 규칙으로 모든 쓰기 길을 같은 때에 반영한다(3.4.2절) |
+| WorldSettings 없는 World의 중력 | `UWorld::GetGravityZ`가 0(`World.cpp:6998–7002`) | 프로젝트 기본(Initialize 뒤엔 늘 유효 설정이 있다) | Initialize 전 값을 0으로 두면 이동 컴포넌트가 잘못 뜬다 |
+| root 없는 Actor의 KillZ | 원점을 위치로 보고 판정 | 판정하지 않음(참) | 위치 없는 Actor(Controller·관리자)가 KillZ > 0 맵에서 죽지 않게 |
+| `SetTimeDilation(NaN)` | `FMath::Clamp`가 최댓값 | `InvalidArgument`, 시계 그대로 | 잘못된 값을 조용히 바꾸지 않는다 |
+| Actor 충돌 표지와 body | body를 만들 때 owner 표지를 봄 — 꺼진 채 등록된 컴포넌트는 body가 없고, 표지를 켜도 필터만 갱신해 body가 생기지 않는다 | body 구조는 컴포넌트 자기 값으로 정하고 Actor 표지는 필터만 바꾼다 | 꺼진 동안 결과는 같고, 켰을 때 충돌이 돌아온다(3.4.1절) |
+| 비정상 WorldSettings 값 | `PostLoad`가 음수 시간 값을 0으로 자르고 그 밖은 그대로 쓴다 | 음수 시간 값은 0(같다), 비유한 값은 그 필드 기본 + Warning | 코드가 쓴 NaN이 시계·판정을 망가뜨리지 않게(3.4.2절) |
+| 물리 body KillZ 판정 | 장면 동기화 뒤 body마다, `SyncComponentToRBPhysics`에서 컴포넌트마다 | 결과 루프 뒤 Actor마다 한 번 | 첫 판정이 파괴를 요청하면 다음 판정은 거짓이라 결과가 같다(3.4.4절) |
+| 중력 바뀜과 잠든 body | Chaos solver 가속도만 바뀜 | 같음(Jolt `SetGravity`) | 같다 |
 | 맵 열기 순서 | 읽기 → SetGameMode → 초기화 | prepare → 예약 → Director → 편입 | 같은 효과를 Rocks 편입 구조로 낸다(WTD4) |
 | 복제 | WorldSettings Actor가 상태 필드를 복제 | 상태를 가진 시스템이 복제, Actor 짝은 Networking 문서 | WTD6 |
 | 넣지 않는 필드 | — | 3.3절 | Rocks에 없는 기능 |
@@ -46,7 +54,10 @@
 | WT2 | LevelAssets: `NewLevelAsset`(설정 클래스·Registry 인자)·새 레벨의 WorldSettings, `ValidateLevelForSave` 규칙(저장·쿠커·`CookedLoad`·Tryout 복제 — 4.2절), `LevelBodyAdoptChecks::repairWorldSettings`와 편집 열기 dirty·읽기 전용(4.3절), `OpenLevel`·Tryout 편입의 `main`, `PreparedLevel`·`PrepareLevelBody`·`AdoptPreparedLevel`(`AdoptLevelBody`를 둘로), `LevelLoader::PrepareLevelNow`·`LevelLoadOptions::main` | WT1 | 6.4절 WT2 |
 | WT3 | Gameplay: `MapDesc::prepare`·populate의 `PreparedLevel` 인자, `OpenWorldNow` 순서·실패 정리(4.4절), 필드 `directorOverride`와 Director 우선순위(override hook 조건 포함 — WTD12). EditorBackend Tryout을 prepare·populate로 나눔(요청 WTR2 — Strata 합의 뒤) | WT2 | 6.4절 WT3 |
 | WT4 | Strata: World Settings 패널·여는 길(아웃라이너 World 줄 새로 만들기 포함)·선택 API 거부·삭제·교체 거부·Inspector 객체 후보 제외·World Override 메뉴(5장, 요청 WTR1 — Strata 세션) | WT1·WT2, World Override 메뉴만 WT3(`directorOverride` 필드) | Strata self-test·화면 확인 |
-| WT5 | 엔진 런타임 소비자: 중력(`World::GravityZ` = 유효 WorldSettings `overrideWorldGravity` ? `globalGravityZ` : 프로젝트 물리 설정 `DefaultGravityZ` — 물리 장면 값을 읽지 않는다. 물리 장면은 이 값을 받는다 — 요청 WTR3·ERD82 개정, 순환 없음), KillZ·월드 경계(`enableWorldBoundsChecks`·`killZ` → 34.9절의 `CheckStillInWorld`·`FellOutOfWorld`), 시간(`min/maxGlobalTimeDilation` → 게임 시계 배율 setter, `min/maxUndilatedFrameTime` → 프레임 delta 자르기) | WT1 | 6.4절 WT5 |
+| WT5a | World·Gameplay: Actor 필드 `hidden`·`actorEnableCollision`·`initialLifeSpan`과 `SetActorHiddenInGame`·`SetActorEnableCollision`·`DisableComponentsSimulatePhysics`, 실효 가시성·충돌, Component `OnActorEnableCollisionChanged`, Pawn `TurnOff`(3.4.1절) | WT1 | 3.4.6절 WT5a |
+| WT5b | World: `WorldSettingsValues`와 다시 읽는 때, 중력(`World::GravityZ` = 유효 WorldSettings `overrideWorldGravity` ? `globalGravityZ` : 프로젝트 물리 설정 `DefaultGravityZ` — 물리 장면 값을 읽지 않는다), 물리 장면 접점 `DefaultGravityZ`·`SetGravityZ`와 Jolt 구현(WTR3·ERD82 개정, 3.4.2·3.4.3절) | WT1 | 3.4.6절 WT5b |
+| WT5c | World·Gameplay: `Actor::CheckStillInWorld`·`FellOutOfWorld`·`OutsideWorldBounds`, 발사체·경로 이동 컴포넌트 판정, 캐릭터·Floating 호출처, Pawn·PlayerController 재정의, 물리 body 판정(WTR3, 3.4.4절) | WT5a·WT5b | 3.4.6절 WT5c |
+| WT5d | Core·World: `GameClock::SetGameFrameTimeRange`, `World::SetTimeDilation`(3.4.5절) | WT5b | 3.4.6절 WT5d |
 
 - Ignis IG3(`BakeScene` 추출이 `lightBakeSettings`를 읽음)의 선행은 WT1·WT2다. 필드 `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`는 IG3가 더한다. WT4(패널)는 IG3 시험의 선행이 아니다(시험은 경로 쓰기로 값을 넣는다).
 - 오디오·렌더러·Polyte·AI·내비게이션·Networking·스트리밍 필드는 3장 표의 그 단계가 더한다.
@@ -75,7 +86,7 @@
   - `PrepareLevelBody`: Commit 뒤 편입 전 handle, 허가를 놓음(prepare 뒤 `Shutdown`이 Busy 아님), `PreparedLevel` 소멸 → 객체 회수·lease 놓음, `AdoptPreparedLevel`이 주 Level로 편입·배치 펼치기·참조 되살리기(`AdoptLevelBody` 결과와 같음).
   - `PrepareLevelNow`: 쿠킹 맵을 한 호출로 준비(componentData 적용 포함), 실패 단계별 오류.
 - **WT3**(Gameplay 시험): `GameplayFlow_FourteenStepScenario`의 사건 순서에 prepare를 더함(5단계 뒤·6단계 전), 맵 `directorOverride`가 Director 형을 정함, 우선순위 표(`MapDesc::directorType`이 맵 override를 덮음, override null → 프로젝트 기본, 모두 비면 `GameDirector`이고 `OverrideDirectorType`을 부르지 않음), 파생 아님 `InvalidArgument`로 열기 실패, Director 실패 뒤 정리 순서(예약 해제 → `PreparedLevel` 소멸 → World 정리, Busy 없음), prepare 없는 MapDesc의 Warning(override가 있을 때만), Director `InitGame`에서 유효 것이 맵의 것. Tryout: 편집 레벨의 override로 Tryout Director가 정해짐(EditorTests).
-- **WT5**: 중력 override 켬·끔과 `World::GravityZ`·`MovementComponent::GravityZ`·물리 장면 중력(override 없음 = 프로젝트 `DefaultGravityZ`), 유효 바뀜·필드 바뀜 뒤 값, KillZ 아래로 떨어진 Actor의 `FellOutOfWorld`(경계 검사 끔이면 없음), 배율 setter 자르기, delta 자르기(최소·최대 × 배율 — UE `FixupDeltaSeconds`).
+- **WT5**(단계별 세부는 3.4.6절): 중력 override 켬·끔과 `World::GravityZ`·`MovementComponent::GravityZ`·물리 장면 중력(override 없음 = 프로젝트 `DefaultGravityZ`), 유효 바뀜·필드 바뀜 뒤 값, KillZ 아래로 떨어진 Actor의 `FellOutOfWorld`(경계 검사 끔이면 없음), 배율 setter 자르기, delta 자르기(최소·최대 × 배율 — UE `FixupDeltaSeconds`).
 
 ## 6.5 다른 문서 개정·요청
 
@@ -123,3 +134,5 @@
 - 개정 5(2026-12-16): WT2 착수 — `NewLevelAsset`의 `worldSettingsType` 인자 자리, World 정적 함수 `World::AddNewLevelWorldSettings`·`IsWorldSettingsClass`·`WorldSettingsType()`, 편집기 설정 두 칸(`EditorAssetSessionConfig`·`EditorLevelSessionConfig::worldSettingsType` — 셸 해석은 WT4), 저장 검증 진단 셋(`MissingWorldSettings`·`DuplicateWorldSettings`·`WorldSettingsNotFirst` — 레벨 패키지 6.4절), `PreparedLevel`은 stage를 쥐지 않음, prepare의 허가는 수리 뒤·콜백 전에 놓음(4.4절 1).
 - 개정 6(2026-12-16): WT2 구현·리뷰 반영(`PreparedLevel` 소멸·이동 대입이 자기 주 예약을 풂 — `World::ReservedMainLevel`, `AdoptPreparedLevel`에서 allocator 인자 뺌, 쿠킹 로드의 모르는 설정 클래스는 `CorruptData`, Sparks 파생 설정 클래스 시험은 LP8b 뒤). WT3 착수: populate 새 인자 `PreparedLevel*`와 편입 책임(빠뜨리면 `InvalidArgument` — 4.4절 2), `directorOverride` 기반 거름은 소비자 검사 + 고르는 화면(3.2절 표 아래), 엔진 런타임 18.5·19.1·19.3·21.2·29장 개정. Tryout은 Strata 40.20절 합의(TRP1a `PrepareTryoutLevel`·`AdoptPreparedTryoutLevel` — Strata, TRP1b TryoutSession의 prepare·populate — WT3 커밋).
 - 개정 7(2026-12-17): WT3 구현. `OpenWorld`는 `prepare`·`populate`를 새 World의 접근 scope 안에서 부른다(흔히 GameInstance를 빌린 Engine Registry scope 안에서 불려 본문 해석이 `WrongContext`가 되던 것 — 엔진 런타임 18.5절). prepare가 돌려준 것은 검사 전에 맡아 거부해도 World 정리 전에 놓는다. prepare만 있고 populate가 없으면 요청 때(이전 World를 건드리기 전) 거부한다. 리뷰 반영: 편입 확인은 prepared가 빈 것에 더해 그 Level이 주 Level인지 보고(옮기기만 한 populate 거부), prepare 없는 주 편입 Warning은 Director를 만들었고 여는 쪽 지정이 없을 때만 낸다. Tryout은 본문이 주 Level일 때만 prepare를 단다(4.4절 8). 시험: Gameplay `GameMapPrepare_` 6개·`GameplayFlow_FourteenStepScenario`의 5a 사건, EditorTests `TryoutSession_MainLevelOverrideDecidesDirector`.
+- 개정 8(2026-12-17): WT5 착수 — 소비자 계약 3.4절(World 값 맡기·프레임마다 다시 읽기, 중력 `PhysicsScene::DefaultGravityZ`·`SetGravityZ`, `Actor::CheckStillInWorld`·`FellOutOfWorld`·`OutsideWorldBounds`와 호출처, `World::SetTimeDilation`·`GameClock::SetGameFrameTimeRange`), 엔진 런타임 5·26·34장 개정.
+- 개정 9(2026-12-17): WT5 스펙 리뷰 반영 — WT5a–d로 나눔. Actor 단위 충돌·숨김 표지(`hidden`·`actorEnableCollision`)와 `initialLifeSpan`을 기반으로 먼저 둠(컴포넌트마다 끄던 임시안 대신), UE 중력 설명 정정(권한 쪽은 매번 읽음), 다시 읽는 때를 유효 바뀜·접점 바뀜·프레임 시작(flush 뒤·Advance 전·접근 scope 안)·명시 호출로 못 박음, 발사체·경로 이동은 UE처럼 자기 판정(대상 경계·`StopSimulating`·hit 처리 자리), 물리 body 판정은 결과 루프 밖에서 중복 없이, Pawn `OutsideWorldBounds`·`TurnOff`·PlayerController 빈 `FellOutOfWorld`, 프레임 범위 세부(0 delta·+∞·min > max·accumulator), UE와 다른 점 다섯 줄, 시험 목록 확장. 재검토 반영: Actor 충돌 표지는 body를 다시 만들지 않고 필터만 바꿈(body 구조는 자기 값 `ResolveOwnCollision`, overlap은 root에서 한 번), 편집 효과 `ActorCollision` bit와 flush의 Actor 분기, Actor 장부 사본 bit, Initialize 실제 순서, `pendingLifeSpan` 대체와 통계, ragdoll·`SyncComponentToRBPhysics` 호출처, CVar `world.bounds.disableChecks`(UE `WorldBounds.DisableChecks`), 음수 시간 값 0, UE와 다른 점 세 줄 더.
