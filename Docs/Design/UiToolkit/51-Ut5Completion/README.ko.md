@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 27(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26·27).
+- 상태: 개정 28(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–28).
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -134,6 +134,7 @@
     - UE 비교를 Untracked로 좁히고, 같은 layer는 나중에 더한 컨테이너, 창 떨어짐은 context도 뺌, PC 교체 때 다시 넣음(UE와 다른 점), 기본 `ContextOptions`를 적는다.
   - 개정 26(1d4b2e82e 리뷰 반영): 화면 context 실패 기록은 PC마다다(PC가 바뀌면 지운다). 다른 원천이 뺀 Untracked context는 화면이 활성인 동안 다시 넣지 않는다(UE와 같다)고 적는다. 게임 viewport는 UI focus가 없어 UI가 받지 않은 패드 상태를 라우터 뒤에 UI에 맞춘다(맞추지 않으면 놓은 단추를 UI가 눌린 것으로 기억해 focus를 얻은 뒤 첫 누름을 놓친다 — 리뷰가 요청한 "UI가 처리한 South" 시험에서 찾음).
   - 개정 27(4d85f76b5 리뷰 반영): 어느 플레이어에게도 가지 않은 패드 상태(그 ControllerId의 플레이어가 없음, 처리기가 플레이어를 지움)도 UI 패드 상태에 맞춘다 — 패드 번호마다 앱 상태가 하나라, 맞추지 않으면 나갔다 같은 ControllerId로 다시 들어온 플레이어의 첫 누름을 놓친다. 맞출 때 쓰는 사용자는 focus가 없는 번호(`GameViewportUi::NoteUnroutedGamepad`)라 어느 사용자의 키도 취소하지 않는다.
+  - 개정 28(6a32846d6 리뷰 반영): 패드 상태 맞춤을 경우별이 아닌 규칙 하나로 닫는다 — `GameInputFilter`는 패드 상태 사건마다 라우팅 결과와 상관없이 `GameViewportUi::NoteGamepadState`(개정 27의 `NoteUnroutedGamepad`를 대신함)를 부른다(라우팅 실패, 라우터 고르기 중 플레이어 제거도 맞춘다). 플레이어가 남아 있으면 그 사용자로 맞추므로 라우팅이 이미 맞춘 상태와 navigation 설정이 같아 아무것도 바꾸지 않는다(스틱 반복 시각을 건드리지 않는다). 플레이어가 없으면 focus 없는 별도 사용자와 기본 navigation 설정이다. 대상 플레이어나 layer가 없는 창 사건도 `NoteUnroutedWindowEvent`로 viewport·UI에 알린다(HUD를 뗀 동안 창 focus 잃음에 capture를 푼다). 거르기가 실패해 호스트가 프레임을 버리거나 HUD를 뗀 동안의 사건은 UI가 보지 못하지만 패드 기억을 지우지 않는다 — 다음 패드 상태가 마지막으로 본 상태와 비교되어 긴 폴링 간격과 같고, 지우면 쥔 단추가 새 누름이 되어 두 번 처리된다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차

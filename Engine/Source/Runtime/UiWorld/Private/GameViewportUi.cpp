@@ -10,9 +10,9 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogGameViewportUi{"UiWorld"};
-// 어느 플레이어에게도 가지 않은 패드 상태를 UI에 맞출 때의 사용자 번호다(플레이어 번호는 0부터
-// 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
-constexpr uint32 GameViewportUnroutedPadUser = ~uint32{0};
+// 어느 플레이어에게도 가지 않은 패드 상태·창 사건을 UI에 알릴 때의 사용자 번호다(플레이어 번호는
+// 0부터 빈 번호를 쓰므로 닿지 않는다 — focus가 없어 키 취소가 아무에게도 가지 않는다).
+constexpr uint32 GameViewportUnroutedUser = ~uint32{0};
 
 // 창 대상의 clear 색이다(장면 위 Load라 쓰이지 않는다 — 계약상 값만 둔다).
 constexpr LinearColor GameViewportUnusedClear{0.0f, 0.0f, 0.0f, 1.0f};
@@ -307,15 +307,7 @@ Result<InputRoute> GameViewportUi::RouteEvent(ObjectHandle player,
     // 라우팅 중 처리기가 표를 바꿀 수 있어(플레이어 제거 등) 포인터 값을 먼저 복사한다.
     ui::ScreenInputRouter* router = entry->router;
     if (IsWindowEvent(event.type)) {
-        if (event.type == input::InputEventType::FocusLost) {
-            LoseWindowFocus();
-        } else if (event.type == input::InputEventType::PointerCaptureLost) {
-            pressedButtons_ = 0;
-            ReleaseCapture();
-        }
-
-        auto ui = adapter_.Route(routed);
-        if (!ui) {
+        if (auto ui = RouteWindow(routed); !ui) {
             return Result<InputRoute>::Failure(ui.Error());
         }
 
@@ -455,8 +447,8 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     // 지웠어도 맞춘다(개정 27 — UI 패드 상태는 패드 번호마다 하나다).
     const bool removed = FindPlayer(player) == nullptr;
     if (!focused && event.type == input::InputEventType::GamepadState) {
-        app_.SyncGamepadState(removed ? GameViewportUnroutedPadUser : event.userId,
-                              event.gamepadIndex, event.gamepad);
+        app_.SyncGamepadState(removed ? GameViewportUnroutedUser : event.userId, event.gamepadIndex,
+                              event.gamepad);
     }
 
     // 화면 동작 처리기가 이 플레이어를 지웠다 — UI 몫으로 끝난다.
@@ -467,10 +459,42 @@ Result<InputRoute> GameViewportUi::RouteKey(ObjectHandle player, const input::In
     return Result<InputRoute>::Success(blocked.Value() ? InputRoute::ToUi : InputRoute::ToGame);
 }
 
-void GameViewportUi::NoteUnroutedGamepad(const input::InputEvent& event) noexcept {
-    if (event.type == input::InputEventType::GamepadState) {
-        app_.SyncGamepadState(GameViewportUnroutedPadUser, event.gamepadIndex, event.gamepad);
+Result<void> GameViewportUi::RouteWindow(const input::InputEvent& routed) noexcept {
+    if (routed.type == input::InputEventType::FocusLost) {
+        LoseWindowFocus();
+    } else if (routed.type == input::InputEventType::PointerCaptureLost) {
+        pressedButtons_ = 0;
+        ReleaseCapture();
     }
+
+    auto ui = adapter_.Route(routed);
+    return ui ? Result<void>::Success() : Result<void>::Failure(ui.Error());
+}
+
+void GameViewportUi::NoteGamepadState(ObjectHandle player,
+                                      const input::InputEvent& event) noexcept {
+    if (event.type != input::InputEventType::GamepadState) {
+        return;
+    }
+
+    // 플레이어가 있으면 그 사용자로 맞춘다 — 라우팅이 이미 맞춘 상태와 navigation 설정이 같아 다시
+    // 불러도 스틱 반복 시각을 건드리지 않는다.
+    const auto* entry = player.IsNull() ? nullptr : FindPlayer(player);
+    app_.SyncGamepadState(entry != nullptr ? entry->user : GameViewportUnroutedUser,
+                          event.gamepadIndex, event.gamepad);
+}
+
+Result<void> GameViewportUi::NoteUnroutedWindowEvent(const input::InputEvent& event) noexcept {
+    if (!IsWindowEvent(event.type)) {
+        return Result<void>::Success();
+    }
+
+    input::InputEvent routed = event;
+    routed.userId = GameViewportUnroutedUser;
+    auto noted = RouteWindow(routed);
+    // RouteInput처럼 커서 보임·잠금을 바뀐 viewport 상태에 맞춘다.
+    SyncWindow();
+    return noted;
 }
 
 Result<void> GameViewportUi::SetPlayerRouter(ObjectHandle player,
