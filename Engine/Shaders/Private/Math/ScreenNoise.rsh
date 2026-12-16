@@ -42,8 +42,8 @@ static const uint BlueNoiseSystemLog2Extent = 7u;
 static const float BlueNoiseSystemHalfStep = 0.5 / 256.0;
 
 // 이 픽셀·프레임의 파란 잡음 값 (0, 1)이다(UE BlueNoiseScalar 자리 — Rocks는 공간 파란 잡음 표를
-// 프레임마다 R2로 옮긴다). texture는 파란 잡음 시스템 텍스처다.
-float BlueNoiseScalar(Texture2D<float> texture, uint2 pixel, uint frame) {
+// 프레임마다 R2로 옮긴다). noiseTexture는 파란 잡음 시스템 텍스처다.
+float BlueNoiseScalar(Texture2D<float> noiseTexture, uint2 pixel, uint frame) {
     const uint2 texel = BlueNoiseTexel(pixel, frame, BlueNoiseSystemLog2Extent);
-    return texture.Load(int3(int2(texel), 0)) + BlueNoiseSystemHalfStep;
+    return noiseTexture.Load(int3(int2(texel), 0)) + BlueNoiseSystemHalfStep;
 }

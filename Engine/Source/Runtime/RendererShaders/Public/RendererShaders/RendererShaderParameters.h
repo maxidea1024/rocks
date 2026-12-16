@@ -318,6 +318,19 @@ struct alignas(16) VolumetricCloudConstants {
     shader::ShaderFloat4 cloudDistantSkyLuminance;
     // 추적 텍스처 (크기 xy, 1 ÷ 크기 zw)다.
     shader::ShaderFloat4 cloudTraceSize;
+    // 합성이 읽는 구름 텍스처(Mode 0 재구성·Mode 1 추적 — ceil(view / 2))의 (크기 xy, 1 ÷ 크기
+    // zw)다(44.5c절 VC3).
+    shader::ShaderFloat4 cloudReconstructSize;
+    // 추적 픽셀 t(정수) → 장면 픽셀 위치 t·S + B의 (S xy, B zw)다.
+    shader::ShaderFloat4 cloudTraceMap;
+    // (1/2 깊이 좌표 배율 Z, 1/2 깊이 오프셋 x, y, 파란 잡음 jitter 켬 1·0)이다.
+    shader::ShaderUint4 cloudTraceDepthMap;
+    // 재구성 (픽셀 오프셋 x, y, history 있음 1·0, 상자 제약 1·0)이다.
+    shader::ShaderUint4 cloudReconstructControl;
+    // 재구성 (history 노출 전 배율 보정 — 이번 ÷ 직전, 재투영 최소 거리 km, 0, 0)이다.
+    shader::ShaderFloat4 cloudReconstructHistory;
+    // 현재 clip → 직전 clip이다(RenderViewResult::clipToPrevClip — 행 벡터 p·M).
+    shader::ShaderFloat4x4 cloudClipToPrevClip;
 };
 
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
@@ -552,11 +565,13 @@ struct alignas(16) InstanceListConstants {
 // PerlinNoiseGradientTexture·PerlinNoise3DTexture). 메시 pass 파라미터가 멤버 이름 systemTextures로
 // 포함하면 HLSL 이름은 systemTextures_perlinNoiseGradient·systemTextures_perlinNoise3D(짝 샘플러
 // …Sampler — 값은 텍스처 desc 기본: 2D point·wrap, 3D bilinear·wrap)다. 내용은 RenderBase 11.5절
-// 내장 팩 텍스처다.
+// 내장 팩 텍스처다. blueNoise는 파란 잡음(RenderBase 11.6절 — 정수 Load, UE View BlueNoise)이고
+// 지금은 볼륨 구름 추적 pass(44.5c절 VC3)만 묶는다.
 ROCKS_SHADER_PARAMETERS()
 struct alignas(16) SystemTextureResources {
     GraphTextureParameter<shader::ShaderTexture2D<>> perlinNoiseGradient;
     GraphTextureParameter<shader::ShaderTexture3D<>> perlinNoise3D;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> blueNoise;
 };
 
 // 메시 pass 파라미터 구조체다: 장면 자원을 표준 이름으로 포함한다.
@@ -911,6 +926,18 @@ struct alignas(16) VolumetricCloudComposeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
     GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+};
+
+// 볼륨 구름 재구성 PS의 자원이다(Renderer 44.5c절 VC3): 추적 결과 둘(1/4 — 짝 샘플러 bilinear
+// clamp, 정수 Load도 한다), 직전 재구성 결과 둘(history — 없으면 추적 결과를 묶고 읽지 않는다),
+// 1/2 깊이(checkerboard — 정수 Load)다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudReconstruct")
+struct alignas(16) VolumetricCloudReconstructParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> traceDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historyColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> historyDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<float>> halfDepth;
 };
 
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·

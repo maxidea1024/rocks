@@ -556,11 +556,25 @@ public:
     };
     SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
 
+    // 마지막 AddScenePasses가 view 하나에 export한 볼륨 구름 재구성 결과(44.5c절 VC3 — Mode 0
+    // history, 시험 readback: (휘도, 투과율) RGBA16Float·(앞 깊이 km, 깊이 버퍼 거리 km)
+    // RG16Float)와 그 크기· 프레임 번호다. 다음 AddScenePasses까지 유효하다. 없으면 null이다.
+    struct VolumetricCloudHistoryHandles {
+        RenderHandle color;
+        RenderHandle depth;
+        IntVec2 size;
+        uint32 frameId = 0;
+    };
+    VolumetricCloudHistoryHandles LatestVolumetricCloudHistory(RenderSceneId scene,
+                                                               ViewId view) const noexcept;
+
     // 메시 pass에 묶는 noise 시스템 텍스처 handle이다(21.13절 — InstallMaterialContext가 내장 팩
     // 텍스처에 잇는다, 시험 확인용). 문맥 전이면 null이다.
     struct SystemTextureHandles {
         RenderHandle perlinNoiseGradient;
         RenderHandle perlinNoise3D;
+        // 파란 잡음(RenderBase 11.6절 — 볼륨 구름 추적 jitter)이다.
+        RenderHandle blueNoise;
     };
     SystemTextureHandles SystemTextures() const noexcept {
         return systemTextures_;
@@ -756,6 +770,18 @@ private:
         IntVec2 size;
     };
 
+    // view 하나의 export한 볼륨 구름 재구성 결과다(44.5c절 VC3 — UE VolumetricReconstructRT
+    // ping-pong): 색·깊이, 크기, 프레임 번호, 노출 전 배율. historyReset이면 버리고, 크기가 바뀌면
+    // 쓰지 않는다.
+    struct VolumetricCloudHistoryEntry {
+        ViewId view;
+        RenderHandle color;
+        RenderHandle depth;
+        IntVec2 size;
+        uint32 frameId = 0;
+        float preExposure = 1.0f;
+    };
+
     struct VolumetricFogHistoryEntry {
         ViewId view;
         RenderHandle scattering;
@@ -801,7 +827,8 @@ private:
               previousSsrHistory(allocator), latestSubsurfaceHistory(allocator),
               previousSubsurfaceHistory(allocator), latestVolumetricFog(allocator),
               previousVolumetricFog(allocator), latestLightShaft(allocator),
-              previousLightShaft(allocator), rectLightAtlasLayout(allocator),
+              previousLightShaft(allocator), latestVolumetricCloud(allocator),
+              previousVolumetricCloud(allocator), rectLightAtlasLayout(allocator),
               lightProfileAtlasLayout(allocator), voxelViews(allocator) {
         }
 
@@ -855,6 +882,10 @@ private:
         Array<VolumetricFogHistoryEntry> previousVolumetricFog;
         Array<LightShaftHistoryEntry> latestLightShaft;
         Array<LightShaftHistoryEntry> previousLightShaft;
+        // 마지막 AddScenePasses가 export한 볼륨 구름 재구성 결과와 이어 쓸 직전 것이다(44.5c절
+        // VC3).
+        Array<VolumetricCloudHistoryEntry> latestVolumetricCloud;
+        Array<VolumetricCloudHistoryEntry> previousVolumetricCloud;
         // sky light(30.2절 RS7a2): 셰이딩 상수 블록(장면마다 하나), capture용
         // View(0)·SkyAtmosphere· Fog 상수 블록(capture 위치 값), 마지막 capture 결과(convolved
         // cube·SH — export handle)와 그 크기·찍은 desc다.

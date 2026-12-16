@@ -1161,7 +1161,23 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
                                  volumetricCloud_.enabled && result.view.lighting &&
                                  !cloud.material.IsNull();
         result.volumetricCloudMaterial = cloud.material;
-        result.volumetricCloudTraceSize = VolumetricCloudTraceSize(result.view.renderSize);
+        // 볼륨 렌더 타깃 방식과 추적 크기다(44.5c절 VC3 — 오프셋·history는 GPU가 정한다).
+        result.volumetricCloudMode =
+            VolumetricCloudRenderTargetMode(volumetricCloud_.renderTargetMode);
+        if (result.volumetricCloud &&
+            result.volumetricCloudMode != volumetricCloud_.renderTargetMode &&
+            !volumetricCloudModeReported_) {
+            volumetricCloudModeReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Volumetric render target mode {Mode} is not supported yet; clouds are "
+                         "drawn with mode 0 (Renderer 44.5c VC3)",
+                         volumetricCloud_.renderTargetMode);
+        }
+
+        result.volumetricCloudSettings = volumetricCloud_;
+        result.volumetricCloudTraceSize =
+            VolumetricCloudRenderTargetOf(result.view.renderSize, result.volumetricCloudMode, 0u)
+                .traceSize;
         result.volumetricCloudConstants = VolumetricCloudConstants{};
         if (result.volumetricCloud) {
             if (cloud.usePerSampleAtmosphericLightTransmittance &&
