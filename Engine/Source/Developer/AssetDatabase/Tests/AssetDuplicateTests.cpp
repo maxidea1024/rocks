@@ -333,6 +333,77 @@ TEST(AssetDuplicate_CopiesMemoryState) {
     CHECK(Matches(env, scene, service.Index()));
 }
 
+// 복제의 에셋 문구 재발급이다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙" — 패키지 객체
+// 그래프): 사본을 열면 에셋 문구는 새 id(원문·revision 그대로, 같은 옛 id 둘은 같은 새 id),
+// 클래스 소유 문구는 클래스 id, 원본은 옛 id다.
+TEST(AssetDuplicate_ReissuesAssetTextIds) {
+    constexpr uint64 TextyId = 0xf40;
+    constexpr TextId TitleId{0xf40, 1};
+    constexpr uint64 TitleRevision = 4;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-text");
+    REQUIRE(scene.ready);
+    {
+        RootRef<Package> package;
+        const ObjectHandle asset =
+            MakeAsset<asset_fixture::DuplicableAsset>(*env.source, TextyId, package);
+        auto* value =
+            asset.IsNull() ? nullptr : Pointer<asset_fixture::DuplicableAsset>(*env.source, asset);
+        REQUIRE(value != nullptr);
+        auto title = Text::Localized(TitleId, TitleRevision, "Title");
+        auto titleCopy = Text::Localized(TitleId, TitleRevision, "Title");
+        REQUIRE(title && titleCopy);
+        value->title = Move(title.Value());
+        value->titleCopy = Move(titleCopy.Value());
+        const Array<uint8> bytes =
+            Write(env.allocator, *env.source, package.Handle(), EditorOptions());
+        REQUIRE(!bytes.IsEmpty() && scene.files.AddFile("Content/Texty.rasset", bytes.View()));
+    }
+
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetDuplicateResult result(env.allocator);
+    REQUIRE(service.Duplicate(scene.lock, "/Game/Texty", "/Game/Texty2", result));
+    // 패키지를 열고 대표 에셋을 준다(실패하면 null).
+    const auto open = [&](AssetId id) noexcept {
+        asset_fixture::DuplicableAsset* found = nullptr;
+        EditorPackageSet& set = service.Packages();
+        auto package = set.Open(id);
+        CHECK(package);
+        if (package) {
+            auto representative = set.Registry().FindChild(set.Access(), package.Value(), "");
+            if (representative) {
+                found =
+                    Pointer<asset_fixture::DuplicableAsset>(set.Registry(), representative.Value());
+            }
+        }
+
+        return found;
+    };
+
+    const auto idOf = [](const Text& text) noexcept {
+        TextPersistentView view;
+        return text.TryGetPersistentForm(view) && view.form == TextPersistentForm::Localized
+                   ? view.id
+                   : TextId{};
+    };
+
+    const asset_fixture::DuplicableAsset* copy = open(result.id);
+    REQUIRE(copy != nullptr);
+    const TextId reissued = idOf(copy->title);
+    CHECK(reissued != TextId{} && reissued != TitleId && idOf(copy->titleCopy) == reissued);
+    TextPersistentView view;
+    CHECK(copy->title.TryGetPersistentForm(view) && view.source == StringView("Title") &&
+          view.sourceRevision == TitleRevision);
+    CHECK(idOf(copy->classTitle) == asset_fixture::DuplicableClassTitleId);
+    const asset_fixture::DuplicableAsset* original = open(FixedId(TextyId));
+    REQUIRE(original != nullptr);
+    CHECK(idOf(original->title) == TitleId && idOf(original->titleCopy) == TitleId);
+}
+
 // ImportRecord: 소유 기록은 owner와 원본 자신의 출력만 사본 id로 남겨 쓰고(형제 출력은 빠진다 —
 // 원본·임포터 그대로), 참조 기록은 사본에서 기록과 ImportOwner 의존을 버리고 경고
 // ImportRecordDropped (related = 소유자, 경고 목록 없이도 성공).
