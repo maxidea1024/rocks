@@ -12,6 +12,18 @@
       "source": "Tab Ids",
       "context": "rocks::ui::ScreenTabListWidget::tabIds_ DisplayName"
     },
+    "0af91d7a-e87c-874b-6ab8-7b2352c9abef": {
+      "source": "Mouse Capture Mode",
+      "context": "rocks::ui::ScreenInputConfig::captureMode DisplayName"
+    },
+    "0eb123ed-1d95-0c46-fb1c-2ccdb4f0936c": {
+      "source": "Mouse Lock Mode",
+      "context": "rocks::ui::ScreenInputConfig::lockMode DisplayName"
+    },
+    "198a1529-9944-db26-be93-4d065c65f046": {
+      "source": "Capture Permanently Including Initial Mouse Down",
+      "context": "rocks::ui::MouseCaptureMode::CapturePermanentlyIncludingInitialMouseDown DisplayName"
+    },
     "2454df3e-ee42-f7eb-c59b-d7159b251ef5": {
       "source": "Widget that takes focus when the screen activates; empty focuses the screen.",
       "context": "rocks::ui::Screen::focusTarget_ Help"
@@ -19,6 +31,10 @@
     "28061ee4-e343-48e3-810d-ccf01d5935f4": {
       "source": "Input Mode",
       "context": "rocks::ui::ScreenInputConfig::mode DisplayName"
+    },
+    "28e5b2b8-c090-79d8-7a46-d7d7f3a271f3": {
+      "source": "Do Not Lock",
+      "context": "rocks::ui::MouseLockMode::DoNotLock DisplayName"
     },
     "2b50ee94-d8b7-7d88-cd22-9a123466e1d3": {
       "source": "Menu",
@@ -32,9 +48,17 @@
       "source": "Visibility",
       "context": "Category Visibility"
     },
+    "3e5d3e63-ccd6-a5d1-fa55-89e4fdfc86d3": {
+      "source": "Lock on Capture",
+      "context": "rocks::ui::MouseLockMode::LockOnCapture DisplayName"
+    },
     "3fb0eb13-9f10-9bf9-5051-4c0a7024ed69": {
       "source": "Screen Input Config",
       "context": "rocks::ui::ScreenInputConfig DisplayName"
+    },
+    "3fdbc49a-b3ae-c8e7-0f4f-90903fdc2ef1": {
+      "source": "Lock Always",
+      "context": "rocks::ui::MouseLockMode::LockAlways DisplayName"
     },
     "4519a435-3845-dfe6-ada7-68ad8d36629d": {
       "source": "Gamepad",
@@ -44,17 +68,21 @@
       "source": "Keyboard Mouse",
       "context": "rocks::ui::WidgetInputDeviceMask::KeyboardMouse DisplayName"
     },
-    "54f0e735-93de-5cda-e266-36e36517bdce": {
-      "source": "Show Cursor",
-      "context": "rocks::ui::ScreenInputConfig::showCursor DisplayName"
-    },
     "5a880fc3-4a23-200f-7a32-28a2623375ef": {
       "source": "Ignore Look Input",
       "context": "rocks::ui::ScreenInputConfig::ignoreLook DisplayName"
     },
+    "61766958-43b3-d25d-17eb-652a046b41c5": {
+      "source": "Mouse Capture Mode",
+      "context": "rocks::ui::MouseCaptureMode DisplayName"
+    },
     "6c395d78-7ad2-f010-7891-c2e4005af8b4": {
       "source": "Contents",
       "context": "rocks::ui::ScreenTabListWidget::contents_ DisplayName"
+    },
+    "70f85b1d-4ea7-572c-5cdb-0a9965a5a6de": {
+      "source": "No Capture",
+      "context": "rocks::ui::MouseCaptureMode::NoCapture DisplayName"
     },
     "768e7d67-b539-42c0-301f-29e59ce886df": {
       "source": "Screen Input Mode",
@@ -63,10 +91,6 @@
     "7a03390e-36dd-7f5c-0298-b960a02e9bf9": {
       "source": "Screen Queue Widget",
       "context": "rocks::ui::ScreenQueueWidget DisplayName"
-    },
-    "8517820c-83fb-18a8-16d2-f6000f156b22": {
-      "source": "Capture Mouse",
-      "context": "rocks::ui::ScreenInputConfig::captureMouse DisplayName"
     },
     "85cc561f-777e-bbf7-b515-ce022a50747e": {
       "source": "Auto Restore Focus",
@@ -83,6 +107,18 @@
     "97db374e-a2cb-683e-d36f-ef8704fcd4bc": {
       "source": "Switcher",
       "context": "rocks::ui::ScreenTabListWidget::switcher_ DisplayName"
+    },
+    "98efe6cf-0005-9560-bf52-c13c41e682bc": {
+      "source": "Capture During Right Mouse Down",
+      "context": "rocks::ui::MouseCaptureMode::CaptureDuringRightMouseDown DisplayName"
+    },
+    "9a4b310c-3989-2675-14a4-332f18f822c2": {
+      "source": "Capture During Mouse Down",
+      "context": "rocks::ui::MouseCaptureMode::CaptureDuringMouseDown DisplayName"
+    },
+    "9aa75ec0-b7cd-dddc-1856-a5bc18203dc8": {
+      "source": "Hide Cursor During Viewport Capture",
+      "context": "rocks::ui::ScreenInputConfig::hideCursorDuringCapture DisplayName"
     },
     "9b848b77-56e9-cd4a-23ae-927c882d94d4": {
       "source": "Screen Stack Widget",
@@ -108,6 +144,10 @@
       "source": "Screen",
       "context": "rocks::ui::Screen DisplayName"
     },
+    "b8cef47d-d069-b818-d573-2bb425042f07": {
+      "source": "Lock in Fullscreen",
+      "context": "rocks::ui::MouseLockMode::LockInFullscreen DisplayName"
+    },
     "bad686fc-c01f-ca16-d7f3-7898d460ba7c": {
       "source": "Game",
       "context": "rocks::ui::ScreenInputMode::Game DisplayName"
@@ -132,6 +172,10 @@
       "source": "Screen Tab List Widget",
       "context": "rocks::ui::ScreenTabListWidget DisplayName"
     },
+    "e3435ad9-3893-f289-6af0-103e897a91cc": {
+      "source": "Mouse Lock Mode",
+      "context": "rocks::ui::MouseLockMode DisplayName"
+    },
     "eb09777e-2055-4d5e-b59c-2ed8ce173d81": {
       "source": "Input action domain of the screen; empty uses the default.",
       "context": "rocks::ui::Screen::domain_ Help"
@@ -143,6 +187,10 @@
     "edb3cf63-79c7-3ce1-c051-821891437c24": {
       "source": "Input Config",
       "context": "rocks::ui::Screen::config_ DisplayName"
+    },
+    "f24cf8d9-15a5-1bb5-e0a2-61986f59147b": {
+      "source": "Capture Permanently",
+      "context": "rocks::ui::MouseCaptureMode::CapturePermanently DisplayName"
     },
     "fc62b29a-404b-1bc0-dacd-1ac451d77689": {
       "source": "Visible Devices",

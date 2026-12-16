@@ -911,6 +911,12 @@
     },
     "Shell.Tryout.WaitingForSparks": {
       "source": "Waiting for the Sparks compile before Play..."
+    },
+    "Shell.WorldSettingsClass.ResolveFailed": {
+      "source": "Project WorldSettings class '{Name}' could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
+    },
+    "Shell.WorldSettingsClass.ResolveFailedUnnamed": {
+      "source": "The project WorldSettings class could not be resolved. Levels use WorldSettings until it is fixed in Project Settings."
     }
   }
 }
