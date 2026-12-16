@@ -494,6 +494,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.cascadeDistributionExponent = sun.CascadeDistributionExponent();
             read.light.cascadeTransitionFraction = sun.CascadeTransitionFraction();
             read.light.shadowCascadeBiasDistribution = sun.ShadowCascadeBiasDistribution();
+            read.light.shadowDistanceFadeoutFraction = sun.ShadowDistanceFadeoutFraction();
             // 대기 태양(Renderer 28.5절 — UE
             // IsUsedAsAtmosphereSunLight·GetAtmosphereSunLightIndex).
             read.light.atmosphereSunLightIndex = sun.IsAtmosphereSunLight()

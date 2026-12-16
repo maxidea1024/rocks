@@ -32,6 +32,11 @@ constexpr double SceneCsBoundaryShiftCm = 100.0;
 // 값이 그 문턱의 ± 2% 안이면 그 행은 애매해 건너뛴다(건너뛴 행은 대조 행의 2% 이하).
 constexpr double SceneCsBoundaryFraction = 0.5;
 constexpr double SceneCsBoundaryAmbiguity = 0.02;
+// 불투명 그림자 run(44.5d절 VC4b2): 최소 대조 수, 층 경계 상한 비율, 그림자가 분명한 텍셀 최소
+// 수다.
+constexpr rocks::uint32 SceneCsOpaqueMinCompared = 100;
+constexpr double SceneCsOpaqueMaxBoundaryRatio = 0.02;
+constexpr rocks::uint32 SceneCsOpaqueMinShadowed = 4;
 
 double SceneCsHalf(const rocks::Array<rocks::uint8>& bytes, rocks::usize index) noexcept {
     rocks::uint16 half = 0;
@@ -379,6 +384,35 @@ void SceneCsCheckNone(const VolumetricCloudSceneReadback& run,
            grid.lowest, grid.highest, grid.boundary);
 }
 
+// (10)·(11) 불투명 그림자 run(44.5d절 VC4b2): 구름 그림자 맵은 없다. 켠 run은 격자 텍셀이 그림자
+// 상자를 줄인·늘인 해석 참조 사이이고 그림자가 분명한 텍셀이 있으며, CVar 끈 run은 그림자 없는
+// 참조와 같다.
+void SceneCsCheckOpaque(const VolumetricCloudSceneReadback& run,
+                        VolumetricCloudSceneCheck check) noexcept {
+    const bool shadowed = run.mode == VolumetricCloudSceneMode::CloudOpaqueShadow;
+    check(run.present && !run.shadowPresent,
+          "scene CS opaque shadow run makes no cloud shadow map");
+    const VolumetricCloudSceneOpaqueResult result = CompareVolumetricCloudSceneOpaqueGrid(
+        run, shadowed, shadowed ? "scene CS opaque" : "scene CS opaque disabled");
+    const bool counted =
+        result.compared >= SceneCsOpaqueMinCompared &&
+        result.boundary <= rocks::math::Max(1.0, result.compared * SceneCsOpaqueMaxBoundaryRatio);
+    if (shadowed) {
+        check(result.matches && counted && result.shadowed >= SceneCsOpaqueMinShadowed,
+              "scene CS cloud samples in the shadow of the opaque caster lose the light 0 "
+              "scattering (between the shrunk and grown analytic caster references)");
+    } else {
+        check(result.matches && counted,
+              "scene CS cloud ignores the opaque shadow when "
+              "render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap is 0");
+    }
+
+    printf("    scene CS opaque %s: traced %u texels, shadowed %u (darkest green ratio %.4f), "
+           "layer boundary %u\n",
+           shadowed ? "applied" : "disabled", result.compared, result.shadowed, result.darkestRatio,
+           result.boundary);
+}
+
 // (5) 1/2 추적 run: 프레임마다 렌더러 오프셋이 그 frame의 CPU 값이고 넷이 모두 다르며, 프레임마다
 // 최종 맵이 CPU 복제·축소다.
 bool SceneCsCheckHalfFrames(const VolumetricCloudSceneReadback& run) noexcept {
@@ -468,6 +502,11 @@ void CheckVolumetricCloudShadowScene(
 
         if (run.mode == VolumetricCloudSceneMode::CloudShadowNone) {
             SceneCsCheckNone(run, check);
+            continue;
+        }
+
+        if (VolumetricCloudSceneOpaqueCaster(run.mode)) {
+            SceneCsCheckOpaque(run, check);
             continue;
         }
 

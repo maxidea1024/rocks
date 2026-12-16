@@ -8335,6 +8335,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 traceInputs.distantSkyLightLut = cloudDistantLight;
                 traceInputs.skyIrradiance = sky.irradiance;
                 traceInputs.blueNoise = blueNoise.Value();
+                traceInputs.lightData = lightGridOutput.lightDataView;
+                traceInputs.shadowAtlas = sampledAtlas;
                 for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
                     traceInputs.cloudShadowMaps[light] = cloudShadows.maps[light];
                     if (!traceInputs.cloudShadowMaps[light].IsNull()) {

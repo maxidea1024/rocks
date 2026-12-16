@@ -56,6 +56,19 @@ double CloudShadowProbeDepth(uint32 light, const Vec3d& translatedCm,
     return valid ? probe.opticalDepth : platform::PlatformMath::QuietNaN<double>();
 }
 
+// 불투명 그림자 시험 콜백이다: 문맥의 값을 돌려주고 부른 수를 센다.
+struct CloudOpaqueProbe {
+    double visibility = 1.0;
+    mutable uint32 calls = 0;
+};
+
+double CloudOpaqueProbeVisibility(const Vec3d& translatedCm, const void* context) noexcept {
+    (void)translatedCm;
+    const CloudOpaqueProbe& probe = *static_cast<const CloudOpaqueProbe*>(context);
+    ++probe.calls;
+    return probe.visibility;
+}
+
 } // namespace volumetric_cloud_tests_file
 
 using namespace volumetric_cloud_tests_file;
@@ -358,6 +371,22 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     CHECK(cloud.shadowMapRaySampleHorizonMultiplier == 2.0f &&
           cloud.shadowMapMaxResolution == 2048);
     CHECK(cloud.shadowMapSpatialFiltering == 1 && cloud.shadowMapTemporalNewFrameWeight == 1.0f);
+    // 구름 불투명 그림자(44.5d절 VC4b2 — UE 기본 1).
+    CHECK(cloud.sampleAtmosphericLightShadowmap &&
+          render::SkyAtmosphereSampleLightShadowmapSetting());
+
+    test::config::ConfigFixture off(test::config::DevelopmentRules());
+    config::ConfigContext& offContext = off.Context();
+    REQUIRE(render::RegisterRendererSettings(offContext));
+    REQUIRE(offContext.AddAssignment(
+        config::ConfigLayer::Session, "test",
+        "render.volumetric_cloud.shadow.sample_atmospheric_light_shadowmap", "0"));
+    REQUIRE(offContext.AddAssignment(config::ConfigLayer::Session, "test",
+                                     "render.sky_atmosphere.sample_light_shadowmap", "0"));
+    REQUIRE(offContext.Sync());
+    REQUIRE(offContext.CompleteStartup());
+    CHECK(!render::VolumetricCloudSettingsFromCVars().sampleAtmosphericLightShadowmap &&
+          !render::SkyAtmosphereSampleLightShadowmapSetting());
 }
 
 // VC3 볼륨 렌더 타깃 배치(44.5c절): Mode 0은 재구성 ceil(view / 2)·추적 그 1/2, 오프셋은 직전 번호
@@ -584,6 +613,66 @@ TEST(Renderer_VolumetricCloudLayerReferenceLightTransmittance) {
                     platform::PlatformMath::Exp(-1.0), 1.0e-15));
     CHECK(CloudNear(render::VolumetricCloudShadowMapOctaveTransmittance(2.0, 0.5, 2),
                     platform::PlatformMath::Exp(-0.5), 1.0e-15));
+}
+
+// 불투명 그림자(44.5d절 VC4b2): 가시도 1이면 콜백 없음과 byte 같고, 0이면 광원 0 조도가 0인 참조와
+// 같다(광원 1은 그대로 — 광원 0만 곱한다). 투과율은 바뀌지 않는다. 콜백은 산란 있는 층 안
+// 표본에서만 부른다(층과 만나지 않는 광선은 0번).
+TEST(Renderer_VolumetricCloudLayerReferenceOpaqueShadow) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    render::VolumetricCloudLayerReferenceInput input;
+    input.layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.depthCm = 1.0e12;
+    input.sampleCountMax = 64.0;
+    input.settings.sampleMinCount = 64;
+    input.shadowSampleCount = 10.0;
+    input.shadowTracingDistanceCm = 15.0 * CloudKm;
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+    input.albedo = Vec3d(0.5, 0.5, 0.5);
+    input.advanced = true;
+    input.octaveCount = 2;
+    input.multiScatteringScattering = 0.5;
+    input.multiScatteringExtinction = 0.5;
+    input.multiScatteringPhase = 0.5;
+    input.lights[0].toLight = Vec3d(0.0, 0.0, 1.0);
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.lights[0].enabled = true;
+    input.lights[1].toLight = Vec3d(0.6, 0.0, 0.8);
+    input.lights[1].illuminance = Vec3d(0.5, 0.5, 0.5);
+    input.lights[1].enabled = true;
+    const render::VolumetricCloudLayerReferenceResult plain =
+        render::EvaluateVolumetricCloudLayerReference(input);
+
+    CloudOpaqueProbe probe;
+    input.opaqueShadow = &CloudOpaqueProbeVisibility;
+    input.opaqueShadowContext = &probe;
+    const render::VolumetricCloudLayerReferenceResult lit =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(lit.color.x == plain.color.x && lit.color.y == plain.color.y &&
+          lit.color.z == plain.color.z && lit.color.w == plain.color.w);
+    CHECK(probe.calls > 0);
+
+    probe.visibility = 0.0;
+    const render::VolumetricCloudLayerReferenceResult dark =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    input.opaqueShadow = nullptr;
+    input.lights[0].illuminance = Vec3d();
+    const render::VolumetricCloudLayerReferenceResult unlit =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(dark.color.x, unlit.color.x, 1.0e-12) && dark.color.w == plain.color.w);
+    CHECK(dark.color.x < plain.color.x && dark.color.x > 0.0);
+
+    input.opaqueShadow = &CloudOpaqueProbeVisibility;
+    input.lights[0].illuminance = Vec3d(1.0, 1.0, 1.0);
+    input.cameraKm = Vec3d(0.0, 0.0, 20000.0);
+    input.direction = Vec3d(1.0, 0.0, 0.0);
+    probe.calls = 0;
+    (void)render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(probe.calls == 0);
 }
 
 } // namespace rocks::test

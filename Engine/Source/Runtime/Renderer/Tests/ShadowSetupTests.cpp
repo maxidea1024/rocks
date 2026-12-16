@@ -153,6 +153,78 @@ TEST(ShadowSetup_CsmSplitsMatchUe) {
     CHECK(render::ComputeCsmCascades(view, none, settings, cascades) == 0);
 }
 
+// 구름이 마지막 단을 읽으면(castShadowsOnClouds·atmosphereSampleLightShadowmap) 마지막 단의 구는
+// 첫 단 near부터 잡는다(UE DirectionalLightComponent.cpp:996–1008 — Renderer 44.5d절 VC4b2): 단
+// 하나 (near부터 거리까지)의 구와 같다. split·fade 값과 다른 단은 그대로이고, 설정을 끄면 확장하지
+// 않는다. 좁은 FOV(20°) view라 마지막 단만의 구가 카메라 쪽을 담지 못해 확장한 구가 더 크다(넓은
+// FOV에서는 마지막 단의 구가 이미 카메라를 담아 둘이 같다).
+TEST(ShadowSetup_CloudCascadeNearOverride) {
+    render::ViewDesc narrow;
+    narrow.id = render::ViewId{SlotHandle{0, 1}};
+    narrow.cameraLocation = Vec3d(100.0, -50.0, 200.0);
+    narrow.cameraRotation = Rotator<double>(-10.0, 30.0, 0.0);
+    narrow.renderSize = IntVec2(1280, 720);
+    narrow.bufferSize = IntVec2(1280, 720);
+    narrow.nearPlane = 10.0;
+    narrow.horizontalFov = math::DegreesToRadians(20.0);
+    const render::RenderView view = render::MakeRenderView(narrow).Value();
+    const RenderLightDesc sun = Sun();
+    const ShadowSettings settings;
+    CsmCascade plain[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, sun, settings, plain) == 4);
+    RenderLightDesc clouds = sun;
+    clouds.castShadowsOnClouds = true;
+    CsmCascade extended[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, clouds, settings, extended) == 4);
+    RenderLightDesc single = sun;
+    single.dynamicShadowCascades = 1;
+    CsmCascade whole[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, single, settings, whole) == 1);
+    for (uint32 index = 0; index < 4; ++index) {
+        const CsmCascade& before = plain[index];
+        const CsmCascade& after = extended[index];
+        CHECK(before.splitNear == after.splitNear && before.splitFar == after.splitFar &&
+              before.fadePlane == after.fadePlane && before.fadeLength == after.fadeLength);
+        if (index < 3) {
+            CHECK(before.center == after.center && before.radius == after.radius);
+        }
+    }
+
+    CHECK((extended[3].center - whole[0].center).Length() <= 1e-6 &&
+          extended[3].radius == whole[0].radius);
+    CHECK(extended[3].radius > plain[3].radius);
+
+    ShadowSettings off;
+    off.atmosphereSampleLightShadowmap = false;
+    CsmCascade disabled[render::MaxShadowCascades];
+    REQUIRE(render::ComputeCsmCascades(view, clouds, off, disabled) == 4);
+    CHECK(disabled[3].center == plain[3].center && disabled[3].radius == plain[3].radius);
+}
+
+// 그림자 거리 fade(UE GetDirectionalLightDistanceFadeParameters — 44.5d절 VC4b2): far = 거리 ×
+// clamp(distanceScale, 0, 2), near = far × (1 − 비율), 배율 1 ÷ max(far − near, 1e-4), 오프셋
+// −near × 배율이다. 단 수 설정 0이면 far 0이다.
+TEST(ShadowSetup_DistanceFadeMatchesUe) {
+    RenderLightDesc sun = Sun();
+    ShadowSettings settings;
+    render::ShadowDistanceFade fade = render::ComputeShadowDistanceFade(sun, settings);
+    // 비율은 float 0.1이라 상대 1e-6 안이다.
+    CHECK(Near(fade.scale * 4000.0, 1.0, 1e-6) && Near(fade.offset, -9.0, 1e-5));
+    settings.distanceScale = 0.5f;
+    fade = render::ComputeShadowDistanceFade(sun, settings);
+    CHECK(Near(fade.scale * 2000.0, 1.0, 1e-6) && Near(fade.offset, -9.0, 1e-5));
+    settings.distanceScale = 3.0f;
+    fade = render::ComputeShadowDistanceFade(sun, settings);
+    CHECK(Near(fade.scale * 8000.0, 1.0, 1e-6) && Near(fade.offset, -9.0, 1e-5));
+    settings.distanceScale = 1.0f;
+    sun.shadowDistanceFadeoutFraction = 0.0f;
+    fade = render::ComputeShadowDistanceFade(sun, settings);
+    CHECK(Near(fade.scale, 1.0e4, 1e-6) && Near(fade.offset / -4.0e8, 1.0, 1e-9));
+    settings.csmMaxCascades = 0;
+    fade = render::ComputeShadowDistanceFade(sun, settings);
+    CHECK(Near(fade.scale, 1.0e4, 1e-6) && fade.offset == 0.0);
+}
+
 // CSM 그림자 view: 해상도(2048 − 2·border), subject 깊이 ±max(R, 5000), bias UE 식, 4 texel snap
 // 불변, 행렬 = CPU 식.
 TEST(ShadowSetup_CascadeProjection) {
