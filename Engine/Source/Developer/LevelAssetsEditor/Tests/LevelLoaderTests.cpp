@@ -256,6 +256,12 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             }
         }
 
+        // World의 Actor 고르기에서 WorldSettings(persistent Level 것, 편집 World면 이 Level
+        // 것)를 뺀다.
+        const auto isSettings = [&](ObjectHandle actor) noexcept {
+            return actor == world.LevelWorldSettings(world.PersistentLevel()) ||
+                   actor == world.LevelWorldSettings(level.Value());
+        };
         SpawnParams params;
         params.level = level.Value();
         for (uint32 index = 0; index < LevelActors; ++index) {
@@ -278,7 +284,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             auto marker = world.SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
             ObjectHandle first{};
             world.ForEachActor([&](ObjectHandle actor) noexcept {
-                if (first.IsNull()) {
+                if (first.IsNull() && !isSettings(actor)) {
                     first = actor;
                 }
             });
@@ -308,7 +314,7 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
             ObjectHandle actors[2] = {};
             usize found = 0;
             world.ForEachActor([&](ObjectHandle actor) noexcept {
-                if (found < 2) {
+                if (found < 2 && !isSettings(actor)) {
                     actors[found++] = actor;
                 }
             });
@@ -835,7 +841,8 @@ TEST(LevelLoader_CookStripsEditorOnlyObjects) {
     REQUIRE(ticket);
     REQUIRE(scene.Run());
     REQUIRE(record.calls == 1 && record.error == ErrorCode::None);
-    CHECK(record.level.Actors() == LevelActors && record.level.SkippedObjects() == 0);
+    // 편집 World에서 만든 Level이라 WorldSettings 하나를 더 편입한다.
+    CHECK(record.level.Actors() == LevelActors + 1 && record.level.SkippedObjects() == 0);
     usize editorOnly = 0;
     scene.world->ForEachActor([&](ObjectHandle actor) noexcept {
         editorOnly += scene.world->With<world_fixture::EditorMarkerActor>(

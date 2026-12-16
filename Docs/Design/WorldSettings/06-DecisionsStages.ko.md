@@ -42,10 +42,10 @@
 
 | 단계 | 내용 | 선행 | 시험 |
 | --- | --- | --- | --- |
-| WT1 | World: `WorldSettings` 클래스(필드 없음 — WTD9), Actor 성질(2.2절), Level 레코드 handle·편집 0번·내부 0번 spawn, persistent Level·편집 `CreateLevel` WorldSettings, `AdoptLevel` 편입 규칙(2.3절), 주 Level·예약·유효 접근자·주 Level 파괴 요청, 파괴 경로 표·재생성 handle 갱신(2.5절), `RepairLevelWorldSettings`, `OnWorldSettingsChanged`, `WithWorldSettings`, `WorldClassesSettings`·`WorldDesc::worldSettingsType`·Engine 해석 | — | 아래 6.4절 WT1 |
+| WT1 | World: `WorldSettings` 클래스(필드 없음 — WTD9), Actor 성질(2.2절), Level 레코드 handle·편집 0번·내부 0번 spawn, persistent Level·편집 `CreateLevel` WorldSettings, `AdoptLevel` 편입 규칙(2.3절), 주 Level·예약·유효 접근자·주 Level 파괴 요청, 파괴 경로 표·재생성 handle 갱신(2.5절), `RepairLevelWorldSettings`, WorldSettings listener(`AddWorldSettingsListener`), `WithWorldSettings`, `WorldClassesSettings`·`WorldDesc::worldSettingsType`·`WorldCreateDesc::worldSettingsType`·Engine 해석(시작 단계 `WorldClasses`·`Engine::WorldSettingsClass`), LevelEditor 아웃라이너 숨김·레벨 선택 명령 제외(5.3절 — 편집 Level 0번에 생기므로 함께) | — | 아래 6.4절 WT1 |
 | WT2 | LevelAssets: `NewLevelAsset`(설정 클래스·Registry 인자)·새 레벨의 WorldSettings, `ValidateLevelForSave` 규칙(저장·쿠커·`CookedLoad`·Tryout 복제 — 4.2절), `LevelBodyAdoptChecks::repairWorldSettings`와 편집 열기 dirty·읽기 전용(4.3절), `OpenLevel`·Tryout 편입의 `main`, `PreparedLevel`·`PrepareLevelBody`·`AdoptPreparedLevel`(`AdoptLevelBody`를 둘로), `LevelLoader::PrepareLevelNow`·`LevelLoadOptions::main` | WT1 | 6.4절 WT2 |
 | WT3 | Gameplay: `MapDesc::prepare`·populate의 `PreparedLevel` 인자, `OpenWorldNow` 순서·실패 정리(4.4절), 필드 `directorOverride`와 Director 우선순위(override hook 조건 포함 — WTD12). EditorBackend Tryout을 prepare·populate로 나눔(요청 WTR2 — Strata 합의 뒤) | WT2 | 6.4절 WT3 |
-| WT4 | Strata: World Settings 패널·여는 길(아웃라이너 World 줄 새로 만들기 포함)·아웃라이너 숨김·선택·삭제 거부·World Override 메뉴(5장, 요청 WTR1 — Strata 세션) | WT1·WT2, World Override 메뉴만 WT3(`directorOverride` 필드) | Strata self-test·화면 확인 |
+| WT4 | Strata: World Settings 패널·여는 길(아웃라이너 World 줄 새로 만들기 포함)·선택 API 거부·삭제·교체 거부·Inspector 객체 후보 제외·World Override 메뉴(5장, 요청 WTR1 — Strata 세션) | WT1·WT2, World Override 메뉴만 WT3(`directorOverride` 필드) | Strata self-test·화면 확인 |
 | WT5 | 엔진 런타임 소비자: 중력(`World::GravityZ` = 유효 WorldSettings `overrideWorldGravity` ? `globalGravityZ` : 프로젝트 물리 설정 `DefaultGravityZ` — 물리 장면 값을 읽지 않는다. 물리 장면은 이 값을 받는다 — 요청 WTR3·ERD82 개정, 순환 없음), KillZ·월드 경계(`enableWorldBoundsChecks`·`killZ` → 34.9절의 `CheckStillInWorld`·`FellOutOfWorld`), 시간(`min/maxGlobalTimeDilation` → 게임 시계 배율 setter, `min/maxUndilatedFrameTime` → 프레임 delta 자르기) | WT1 | 6.4절 WT5 |
 
 - Ignis IG3(`BakeScene` 추출이 `lightBakeSettings`를 읽음)의 선행은 WT1·WT2다. 필드 `lightBakeSettings`·`forceNoPrecomputedLighting`·`forceVolumeLightmapsOnly`는 IG3가 더한다. WT4(패널)는 IG3 시험의 선행이 아니다(시험은 경로 쓰기로 값을 넣는다).
@@ -59,10 +59,12 @@
   - 예약: 유효가 예약 Level의 것, 편입 시 풀림(이벤트 없음), 해제·편입 실패 시 되돌아옴, 예약 중 다른 주 편입 `AlreadyExists`, WorldSettings가 하나가 아닌 Level 예약 `InvalidArgument`.
   - 편입 규칙: 둘 이상 `InvalidArgument`(아무것도 바꾸지 않음), 없는 비주 Level 편입은 null, 없는 주 편입 `InvalidArgument`, 게임 World persistent 것이 `spawnedActors`에 있어도 handle이 맞음.
   - `RepairLevelWorldSettings` 넷(없음·여럿·0번 아님·클래스 다름 — FieldId로 옮긴 값·Guid·label 이어받음·버린 필드 수 Warning)과 결과 구조, 게임 World `InvalidArgument`, 지운 것이 레코드·`FinishSpawning`을 받지 않음, 주 편입에서 WorldSettings가 먼저 `FinishSpawning`(Awake 안에서 유효 것이 맵의 것임을 단언).
-  - 파괴 경로: `DestroyActor`·`DestroyActor(hold)`·`DestroyActorFor` 거부 `InvalidArgument`, `DestroyLevel`은 함께 정리, 주 Level `DestroyLevel` 요청 즉시 유효 되돌아옴 + 이벤트·회수 전 새 주 편입 성공, Shutdown 동안 유효 것 null 아님.
+  - 파괴 경로: `DestroyActor`·`DestroyActor(hold)`·`DestroyActorFor` 거부 `InvalidArgument`, `DestroyLevel`은 함께 정리, 주 Level `DestroyLevel` 요청 즉시 유효 되돌아옴 + 이벤트·회수 전 새 주 편입 성공, 전체 정리 순서(게임 World `EndPlay` — 배치 Actor의 정리 hook은 맵의 것, 맵 WorldSettings의 정리 hook은 persistent 것을 봄, 정리 중 이벤트 없음, 끝나면 null).
+  - 알림: listener 안에서 유효 것을 또 바꾸면 바깥 알림 뒤 한 번 더(이벤트 둘), listener 안의 `Shutdown`·listener 더하기 `Busy`.
   - 재생성: Sparks 파생 WorldSettings 재컴파일(`EndActorsForRegeneration` → `SpawnActorForRegeneration`) 뒤 Level 레코드 handle이 새 것·이벤트 한 번·자리 0번 유지, 새 것 생성 실패 시 다음 순위 + 이벤트.
   - 편집 `CreateLevel`은 0번에 하나, 게임 `CreateLevel`은 없음.
   - 하위 레벨 편입은 유효를 바꾸지 않음.
+  - EditorTests: 아웃라이너 행·Actor 수, Select All·Invert 결과에 WorldSettings가 없음(`OutlinerModel_`·`LevelSelection_`).
   - 클래스 설정: 이름 해석, 파생 아님·추상 `InvalidArgument`, 없는 이름 `NotFound`(Engine 시작 실패).
 - **WT2**(레벨 패키지 시험 `LevelPackage_WorldSettings` 접두):
   - 새 레벨에 하나·0번, 저장·다시 열기 왕복이 같은 byte.
@@ -116,3 +118,5 @@
 
 - 개정 1(2026-12-16): 초안. 1–6장.
 - 개정 2(2026-12-16): 리뷰 반영(6.6절). 수리를 편집 World 편입 전으로, `PreparedLevel`, Director 순위 UE대로, 파괴 경로 표, 중력 기준, 필드 이름 규칙.
+- 개정 3(2026-12-16): WT1 구현에 맞춤. 알림은 listener 함수(`AddWorldSettingsListener` — 재생성 listener와 같은 꼴), 전체 정리는 WorldSettings를 마지막에 파괴(정리 뒤 유효 null), 파괴 경로 표에 API 밖 파괴 행, 재생성은 자리를 채울 때 Level 레코드 handle을 바꾸고 묶음 끝에 이벤트 한 번(새 Actor는 늘 0번, 파생 아님 `InvalidArgument`), `droppedFields`는 옮기지 못한 기본값 아닌 값의 수, `WithWorldSettings`는 비const, Engine 시작 단계 `WorldClasses`와 절·값 없음의 기본 클래스, `ClassReferenceTextFailureReason`(ObjectRuntime 공용 문구). WT1 리뷰 반영: 전체 정리는 세 단계(다른 Actor → 다른 Level의 WorldSettings → persistent 것, 단계마다 정리 hook까지), listener는 hook 범위·중첩 바뀜은 바깥 알림 뒤 다시, 수리는 끼우기를 먼저(할당 실패면 본문 그대로), 편입은 그래프 정리 뒤 WorldSettings 생성 마침, 생성 되돌리기·Tick 우회 파괴 복구도 WorldSettings를 정리.
+- 개정 4(2026-12-16): 아웃라이너 숨김·레벨 선택 명령 제외를 WT4에서 WT1로 옮김(5.3절 — WT1이 편집 Level 0번에 WorldSettings를 두므로 그대로 두면 아웃라이너·Select All에 드러난다). WT4에는 선택 API 거부·삭제·교체 알림·Inspector 객체 후보가 남는다.

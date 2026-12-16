@@ -259,6 +259,7 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
     system_.SetContactListener(&contacts_);
     system_.SetSimShapeFilter(&simShapeFilter_);
     gravityZ_ = static_cast<double>(settings.defaultGravityZ);
+    maxPhysicsDeltaTime_ = settings.maxPhysicsDeltaTime;
     system_.SetGravity(ToJoltAcceleration(Vec3d(0.0, 0.0, gravityZ_)));
     // 결합 방식(6.6절·7.1.15절 — Jolt 기본 마찰 기하평균·반발 최대 대신 UE). 반발 문턱은 step dt에
     // 따라 Step이 넣는다.

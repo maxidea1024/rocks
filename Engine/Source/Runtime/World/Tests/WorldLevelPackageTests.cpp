@@ -12,6 +12,8 @@
 #include <World/LevelStrip.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 #include <World/WorldCreationPermit.h>
 #include <WorldTestFixtures/EditorOnlyFixture.generated.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
@@ -49,11 +51,25 @@ struct PackageFixture {
     }
 
     // level의 Actor 목록 사본이다.
+    // level의 Actor 배열에서 0번 WorldSettings를 뺀 것이다(그 자리가 WorldSettings인지도 본다).
     Array<ObjectHandle> ActorsOf(ObjectHandle level) noexcept {
         Array<ObjectHandle> listed(allocator);
-        auto copied = world->With<Level>(
-            level, [&](Level& value) noexcept { return listed.TryAppend(value.Actors()); });
-        CHECK(copied);
+        const ObjectHandle settings = world->LevelWorldSettings(level);
+        auto copied = world->With<Level>(level, [&](Level& value) noexcept {
+            const Span<const ObjectHandle> actors = value.Actors();
+            if (actors.Size() == 0 || actors[0] != settings) {
+                return false;
+            }
+
+            for (usize index = 1; index < actors.Size(); ++index) {
+                if (!listed.TryPushBack(actors[index])) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        CHECK(copied && copied.Value());
         return listed;
     }
 
@@ -300,21 +316,23 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     CHECK(stripped.Value().removedActors == 1);
     CHECK(stripped.Value().removedComponents == 1);
 
-    // 남은 Actor 둘·Component 둘이 원래 순서다(null 원소 없음).
+    // 남은 Actor 둘·Component 둘이 원래 순서다(null 원소 없음). 0번은 persistent Level의
+    // WorldSettings다.
     ObjectAccessScope scope(access);
     auto levelBorrow = scratch.Resolve<Level>(access, root.Value().Handle());
     REQUIRE(levelBorrow);
     auto levelObject = levelBorrow.Value().Get();
     REQUIRE(levelObject);
     const Span<const ObjectHandle> actors = levelObject.Value()->Actors();
-    REQUIRE(actors.Size() == 2);
+    REQUIRE(actors.Size() == 3);
+    CHECK(scratch.Resolve<WorldSettings>(access, actors[0]));
     for (const ObjectHandle remaining : actors) {
         CHECK(!remaining.IsNull());
         auto editor = scratch.Resolve<world_fixture::EditorMarkerActor>(access, remaining);
         CHECK(!editor);
     }
 
-    auto firstBorrow = scratch.Resolve<Actor>(access, actors[0]);
+    auto firstBorrow = scratch.Resolve<Actor>(access, actors[1]);
     REQUIRE(firstBorrow);
     auto firstObject = firstBorrow.Value().Get();
     REQUIRE(firstObject);
@@ -330,7 +348,7 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     REQUIRE(again);
     CHECK(again.Value().removedActors == 0);
     CHECK(again.Value().removedComponents == 0);
-    auto notLevel = StripEditorOnlyLevelObjects(scratch, access, actors[0], stripFound);
+    auto notLevel = StripEditorOnlyLevelObjects(scratch, access, actors[1], stripFound);
     CHECK(!notLevel && notLevel.Error() == ErrorCode::TypeMismatch);
 
     // 뺀 사본을 다시 인코딩하면 EditorOnly 객체가 본문에 없다(Include 발견이 찾지 않는다).
@@ -346,7 +364,7 @@ TEST(LevelPackage_StripRemovesEditorOnlyObjectsInOrder) {
     REQUIRE(cookedLevel);
     auto cookedObject = cookedLevel.Value().Get();
     REQUIRE(cookedObject);
-    CHECK(cookedObject.Value()->Actors().Size() == 2);
+    CHECK(cookedObject.Value()->Actors().Size() == 3);
     for (const ObjectHandle remaining : cookedObject.Value()->Actors()) {
         auto editor = cooked.Resolve<world_fixture::EditorMarkerActor>(cookedAccess, remaining);
         CHECK(!editor);
@@ -406,13 +424,14 @@ TEST(LevelPackage_StripRejectsEditorOnlyRootWithoutChanges) {
     REQUIRE(stripFound.Size() == 1);
     CHECK(stripFound[0].code == LevelDiagnosticCode::EditorOnlyRoot);
 
-    // root 판정은 배열을 바꾸기 전이라 Component 둘이 그대로다.
+    // root 판정은 배열을 바꾸기 전이라 Component 둘이 그대로다(0번은 persistent Level의
+    // WorldSettings).
     ObjectAccessScope scope(access);
     auto levelBorrow = scratch.Resolve<Level>(access, root.Value().Handle());
     REQUIRE(levelBorrow);
     auto levelObject = levelBorrow.Value().Get();
-    REQUIRE(levelObject && levelObject.Value()->Actors().Size() == 1);
-    auto actorBorrow = scratch.Resolve<Actor>(access, levelObject.Value()->Actors()[0]);
+    REQUIRE(levelObject && levelObject.Value()->Actors().Size() == 2);
+    auto actorBorrow = scratch.Resolve<Actor>(access, levelObject.Value()->Actors()[1]);
     REQUIRE(actorBorrow);
     auto actorObject = actorBorrow.Value().Get();
     REQUIRE(actorObject);

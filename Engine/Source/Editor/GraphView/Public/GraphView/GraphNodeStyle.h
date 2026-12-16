@@ -59,8 +59,9 @@ struct GraphNodeStyle {
     // 핀 줄 최소 높이다(MEG4 — 값 편집기가 더 높거나 내린 줄이면 그만큼 높다).
     float pinRowMinHeight = 24.0f;
 
-    // 핀 그림 상자다(데이터 UE VariantA 15×11, 흐름 9×12 — MEG4, UE 12×16과 같은 비율).
-    Vec2 dataPinIconSize{15.0f, 11.0f};
+    // 핀 그림 상자다(GraphView 핀 아이콘 크기 — 11.4.10절 ME0b): 데이터 고리 바깥 지름 11×11,
+    // 흐름 9×12(MEG4 — UE 12×16과 같은 비율).
+    Vec2 dataPinIconSize{11.0f, 11.0f};
     Vec2 flowPinIconSize{9.0f, 12.0f};
     // 흐린 그림자 크기다(UE Graph.Node.ShadowSize 12 — 평면 모양 기본은 0, 0이면 그리지 않는다,
     // GD-V32).
@@ -88,9 +89,8 @@ struct GraphNodeStyle {
     LinearColor titleDividerColor{0.016f, 0.016f, 0.016f, 1.0f};
     float titleDividerWidth = 1.0f;
     float titleStripeHeight = 2.0f;
-    // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 핀 고리 두께, 고급 화살표 줄 높이.
+    // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 고급 화살표 줄 높이.
     LinearColor shadowColor{0.0f, 0.0f, 0.0f, 0.5f};
-    float disconnectedRingThickness = 1.5f;
     float advancedArrowHeight = 16.0f;
     // 오류 줄(sRGB #B83A2E·흰 글자)과 경고 줄(sRGB #D9A400·sRGB #1A1A1A 글자 — 노랑 위 흰 글자는
     // 대비가 낮다)이다(GD-V34). 줄 높이·글꼴·앞 아이콘 크기는 MEG8이다.
@@ -111,14 +111,10 @@ struct GraphNodeStyle {
     float bubblePadding = 4.0f;
     float bubbleGap = 4.0f;
     float bubbleCornerRadius = 4.0f;
-    // 고급 화살표 삼각형 한 변 길이다.
-    float advancedArrowGlyphSize = 8.0f;
+    // 고급 화살표 chevron 아이콘 크기다(UE Icons.ChevronDown 16 — 11.4.10절 ME0b).
+    float advancedArrowIconSize = 16.0f;
     // 오류 줄 글자 둘레 여백이다(UE ErrorReporting 위젯 여백 근사).
     GraphMargin issuePadding{6.0f, 2.0f, 6.0f, 2.0f};
-    // 데이터 핀 고리 지름과 연결되면 가운데 채우는 점 지름이다(MEG4 — 고리는 연결선 끝점 쪽
-    // 가장자리에 붙는다).
-    float dataPinDiameter = 9.0f;
-    float connectedDotDiameter = 4.0f;
     // 선택 테두리(MEG6): 본문 바깥 간격·두께(그래프 단위)와 색(sRGB #44C0FF).
     float selectionOutlineGap = 1.0f;
     float selectionOutlineWidth = 2.0f;
@@ -142,6 +138,9 @@ struct GraphNodeStyle {
     // 핀 값 글 칸 안쪽 여백이다(왼쪽·위·오른쪽·아래 — 테마 "NormalEditableTextBox"의 (8, 3, 8, 4)는
     // 노드 안에서 넓어 줄인다).
     Vec4 pinValueTextPadding{3.0f, 1.0f, 3.0f, 1.0f};
+    // 벡터 성분 칸 글자 여백이다(11.4.10절 ME0b — 칸 안 왼쪽 축 색 막대(여백 3 + 폭 2) 뒤 5 간격,
+    // UE 간격 3은 그래프 배율에서 막대와 숫자가 붙어 보여 넓힌다).
+    Vec4 pinValueAxisTextPadding{10.0f, 1.0f, 3.0f, 1.0f};
     // 핀 값 칸 모양(MEG5): 바탕(sRGB #262626)·테두리(#1A1A1A — 두께 1)·반경과 글꼴이다. 테마
     // "NormalEditableTextBox"의 보통·올림·읽기 전용 바탕과 모든 상태의 반경을 바꾸고 초점 외곽선
     // 색은 테마 그대로 둔다.

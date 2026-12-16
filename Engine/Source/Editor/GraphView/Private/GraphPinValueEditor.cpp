@@ -11,7 +11,6 @@
 #include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
-#include <UiFramework/Controls/AxisColors.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/EditableText.h>
@@ -31,14 +30,10 @@ constexpr StringView PinValueTextBoxStyleName = "NormalEditableTextBox";
 constexpr float PinValueBorderWidth = 1.0f;
 // 편집기 초점을 셈하는 사용자다(에디터 화면은 사용자 하나 — LOD 숨김 전 확정).
 constexpr uint32 PinValueFocusUser = 0;
-// 성분 이름표 글자색이다(축 색 바탕 위 흰색 — UE SVectorTextBox 이름표).
-constexpr LinearColor PinValueAxisLabelText{1.0f, 1.0f, 1.0f, 1.0f};
-
+// 성분 이름이다(도메인 이름이 없을 때 — 칸 툴팁 앞머리).
 constexpr TextLiteral PinValueAxisNames[] = {
     Loc("GraphView.PinValue.AxisX", "X"), Loc("GraphView.PinValue.AxisY", "Y"),
     Loc("GraphView.PinValue.AxisZ", "Z"), Loc("GraphView.PinValue.AxisW", "W")};
-constexpr LinearColor PinValueAxisColors[] = {ui::AxisColorX, ui::AxisColorY, ui::AxisColorZ,
-                                              ui::AxisColorW};
 
 // 핀 값 내용을 복사한다(Text는 복사 생성이 없어 Clone — 같은 노드 공유).
 void CopyPinValue(GraphNodePinValue& to, const GraphNodePinValue& from) noexcept {
@@ -253,13 +248,15 @@ Result<void> GraphPinValueEditor::MakeVector() noexcept {
     const uint32 count = nodegraph::GraphPinValueComponentCount(value_.info.kind);
     ui::VectorInputOptions options;
     options.componentCount = count;
+    // 성분 칸은 인스펙터 벡터 행과 같은 모양이다(칸 안 왼쪽 축 색 막대 — 11.4.10절 ME0b).
+    options.colorAxisLabels = true;
     if (auto ready = box.Initialize(style_.pinValueFont.size, options); !ready) {
         return ready;
     }
 
     for (uint32 component = 0; component < count; ++component) {
-        // 이름표는 도메인 이름(영어 정적 — Text::FromValue) 또는 Loc X·Y·Z·W, 바탕은 축 색이다
-        // (GD-V54 — UE 흰색 40% 대신 Rocks AxisColors 공용).
+        // 성분 이름은 칸 툴팁 앞머리다: 도메인 이름(영어 정적 — Text::FromValue) 또는 Loc
+        // X·Y·Z·W.
         const Text name = component < value_.info.componentNames.Size()
                               ? Text::FromValue(value_.info.componentNames[component])
                               : Text(PinValueAxisNames[component]);
@@ -267,21 +264,9 @@ Result<void> GraphPinValueEditor::MakeVector() noexcept {
             return named;
         }
 
-        auto label =
-            ui::NumericEntryBox::MakeLabel(allocator_, shaper_, name, style_.pinValueFont.size,
-                                           ui::ColorRef::Specified(PinValueAxisLabelText),
-                                           ui::ColorRef::Specified(PinValueAxisColors[component]));
-        if (!label) {
-            return Result<void>::Failure(label.Error());
-        }
-
         ui::NumericEntryBox* entry = box.Entry(component);
         if (entry == nullptr) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        if (auto set = entry->SetLabel(label.Value(), ui::NumericLabelLocation::Outside); !set) {
-            return set;
         }
 
         if (auto undetermined = entry->SetUndeterminedText(Text(ui::NumericUndeterminedText));
@@ -674,7 +659,9 @@ void GraphPinValueEditor::ApplyStyles(const ui::UiHostServices& host) noexcept {
     const ui::EditableTextBoxStyle* theme =
         host.FindStyle<ui::EditableTextBoxStyle>(PinValueTextBoxStyleName);
     ui::EditableTextBoxStyle narrow = theme != nullptr ? *theme : ui::DefaultEditableTextBoxStyle();
-    narrow.padding = style_.pinValueTextPadding;
+    // 벡터 성분 칸은 칸 안 축 색 막대 뒤에서 글자가 시작한다(11.4.10절 ME0b).
+    narrow.padding =
+        vector_ != nullptr ? style_.pinValueAxisTextPadding : style_.pinValueTextPadding;
     const ui::StyleBrush cell =
         ui::StyleBrush::RoundedBox(style_.pinValueBackgroundColor, style_.pinValueCornerRadius,
                                    style_.pinValueBorderColor, PinValueBorderWidth);

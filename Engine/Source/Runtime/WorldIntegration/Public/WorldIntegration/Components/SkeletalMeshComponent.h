@@ -8,6 +8,7 @@
 #include <AnimationRuntime/ClipEventStateTracker.h>
 #include <AnimationRuntime/CurveSet.h>
 #include <AnimationRuntime/QueuedClipEvent.h>
+#include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothTeleportMode.h>
 #include <Core/Math/Matrix4.h>
 #include <Core/Math/RandomStream.h>
@@ -17,6 +18,7 @@
 #include <AnimationRuntime/RequiredBones.h>
 #include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
@@ -33,6 +35,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 
 namespace rocks {
+
+class SkeletalMeshClothInstance;
 
 // 스켈레탈 메시를 애니메이션하는 컴포넌트다(UE USkeletalMeshComponent — Docs/Design/EngineRuntime
 // 38장). SkinnedMeshComponent의 구체 타입이다. 애니메이션·물리 데이터 필드와 morph override
@@ -66,6 +70,8 @@ public:
     static constexpr float MaxClothScale = 10000.0f;
 
     explicit SkeletalMeshComponent(Allocator& allocator) noexcept;
+    // 천 인스턴스(비공개 타입)를 지운다.
+    ~SkeletalMeshComponent() noexcept override;
 
     // --- 애니메이션(38.9절 — 적용 CM7e) ---
 
@@ -412,6 +418,12 @@ public:
         clothTeleportMode_ = ClothTeleportMode::None;
     }
 
+    // 다음 천 진행의 teleport 모드를 그대로 쓴다(UE 공개 칸 ClothTeleportMode 직접 쓰기 —
+    // HardReset은 이 길로만 건다: 다음 진행이 solver를 지금 문맥으로 다시 만든다, 13.3.5절).
+    void SetClothTeleportMode(ClothTeleportMode mode) noexcept {
+        clothTeleportMode_ = mode;
+    }
+
     // 천 진행을 멈춘다(UE SuspendClothingSimulation — 다음 등록 판정에서 천 항목이 빠진다).
     void SuspendClothingSimulation() noexcept {
         clothingSimulationSuspended_ = true;
@@ -451,6 +463,43 @@ public:
     // 지금 루트 본(메시 본 0) 월드 행렬이다(UE GetBoneMatrix(0) — 컴포넌트 공간 루트 × 컴포넌트
     // → 월드, scale 포함). 본이 없으면 컴포넌트 월드 행렬이다.
     Mat4d RootBoneWorldMatrix() const noexcept;
+
+    // 천 인스턴스를 지우고 다시 만든다(UE RecreateClothingActors — 13.3.5절). 등록된 컴포넌트가
+    // 물리 장면이 있는 Game·Tryout World에 있고 allowClothActors ∧ CVar physics.cloth.enabled이고
+    // 메시에 쓰이는 천이 있을 때만 만든다(아니면 지우기만 하고 성공이다). 만든 직후 결과는 비어
+    // 있고 첫 천 진행 뒤에 생긴다(13.3.5절 8). 등록·메시 교체는 이 함수를 스스로 부른다.
+    //
+    // 사용 예:
+    //   mesh.SetAllowClothActors(true);
+    //   if (auto made = mesh.RecreateClothingActors(); !made) { ... }
+    //
+    // 오류: 천 더하기 실패(InvalidArgument·OutOfMemory — 인스턴스 없는 상태로 남는다, CXD31).
+    Result<void> RecreateClothingActors() noexcept;
+
+    // 천 인스턴스가 있는지다(UE ClothingSimulationInstances가 비지 않음).
+    bool HasClothingSimulation() const noexcept {
+        return clothInstance_.Get() != nullptr;
+    }
+
+    // 지금 천 결과다(메시 천 데이터 번호 순 — UE GetCurrentClothingData_GameThread, 13.3.8절).
+    // 결과가 없는 천은 positions가 빈다. waitForParallelClothTask와 CVar
+    // physics.cloth.wait_for_task가 모두 꺼져 있으면 Warning을 내고 waitForParallelClothTask를
+    // 켠 뒤 빈 span이다(다음 호출부터 결과 — UE와 같다). 천 인스턴스가 없어도 빈 span이다.
+    // span은 다음 천 진행·메시 교체·RecreateClothingActors까지 유효하다.
+    Span<const ClothSimResult> GetCurrentClothingData() noexcept;
+
+    // 천 dataIndex 입자 vertex의 시뮬레이션 위치(기준 본 공간, cm)를 out에 쓴다(UE
+    // GetClothSimulatedPosition_GameThread — UE는 asset GUID, Rocks는 천 데이터 번호).
+    // GetCurrentClothingData 결과로 읽는다. 메시가 없거나 결과가 없거나 범위 밖이면 거짓이다.
+    bool GetClothSimulatedPosition(uint32 dataIndex, uint32 vertex, Vec3& out) noexcept;
+
+    // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
+    // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
+    // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 
@@ -1040,7 +1089,7 @@ protected:
     void OnUnregister() noexcept override;
     // 메시 사본이 바뀌면 binding을 다시 만든다.
     void OnSkinnedMeshChanged() noexcept override;
-    // 천 시작 항목(ClothStartTickFunction)이다. 본문(진행·되돌림)은 CX7b1b2다.
+    // 천 시작 항목(ClothStartTickFunction)이다(UE TickClothing — 13.3.7절): 진행·되돌림.
     void OnTickFunction(uint8 function, const TickContext& context) noexcept override;
     // 시작 처리의 주 Tick 등록 뒤 천 항목 등록을 판정한다(UE RegisterComponentTickFunctions).
     void OnRegisterTickFunctions() noexcept override;
@@ -1199,6 +1248,24 @@ private:
     void UpdateClothTickRegistration() noexcept;
     // 천 시작 항목 → 주 Tick 선행을 선언한다(UE SMC:807 — 이미 있으면 그대로). 실패는 Warning이다.
     void RegisterClothTickPrerequisite() noexcept;
+    // 천 인스턴스를 만든다(RecreateClothingActors의 지우기 뒤 — 등록 hook 안에서도 부른다).
+    Result<void> CreateClothingActors() noexcept;
+    // 등록·메시 교체 자리의 다시 만들기다(실패는 Error — 13.3.5절 CXD31).
+    void RecreateClothingActorsForLifetime() noexcept;
+    // 천 인스턴스를 지운다(UE ReleaseAllClothingResources — 결과는 그대로 둔다).
+    void ReleaseAllClothingResources() noexcept;
+    // 인스턴스 문맥을 채운다(UE 인스턴스 FillContextAndPrepareTick — 13.3.6절 3–5).
+    void FillClothContext(float delta, bool initialization) noexcept;
+    // 진행 전 문맥 갱신이다(UE UpdateClothSimulationContext — 13.3.6절).
+    void UpdateClothSimulationContext(float delta) noexcept;
+    // 루트 본 이동·회전으로 teleport 모드를 고른다(UE CheckClothTeleport — 13.3.4절).
+    void CheckClothTeleport() noexcept;
+    // 결과를 clothData_에 되돌린다(UE WritebackClothingSimulationData — 13.3.8절).
+    void WritebackClothingSimulationData() noexcept;
+    // 천 시작 항목 본문이다(UE TickClothing·UpdateClothStateAndSimulate — 13.3.7절).
+    void TickClothing(float delta) noexcept;
+    // 주 Tick 뒤 천 항목이 등록돼 있지 않은 프레임의 일이다(UE SMC:2051–2075 — 13.3.3절).
+    void UpdateClothWhenNotTicking(float delta) noexcept;
     // kinematic 갱신을 물리 진행 전으로 미뤄도 되는지다(UE EAllowKinematicDeferral — 9.9.6절).
     enum class KinematicDeferral : uint8 {
         Allow,
@@ -1528,6 +1595,9 @@ private:
     ROCKS_NATIVE() ClothTeleportMode clothTeleportMode_ = ClothTeleportMode::None;
     ROCKS_NATIVE() Mat4d prevRootBoneMatrix_ = Mat4d::Identity();
     ROCKS_NATIVE() bool clothingSimulationSuspended_ = false;
+    // 천 인스턴스(13.3.5절 — 없으면 천 없음)와 천 결과(메시 천 데이터 번호 순, 13.3.8절)다.
+    ROCKS_NATIVE() UniquePtr<SkeletalMeshClothInstance> clothInstance_;
+    ROCKS_NATIVE() Array<ClothSimResult> clothData_;
 };
 
 } // namespace rocks
