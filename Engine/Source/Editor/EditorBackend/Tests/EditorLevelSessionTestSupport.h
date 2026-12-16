@@ -2,6 +2,7 @@
 
 #include "EditorAssetSessionTestSupport.h"
 
+#include <Base/Compiler.h>
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -9,12 +10,12 @@
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
+#include <Object/ModuleRegistration.h>
 #include <Tags/TagDictionary.h>
 #include <World/Actor.generated.h>
 #include <World/World.h>
 #include <World/WorldSubsystemCatalog.h>
 #include <WorldTestFixtures/SaveFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
 
 // 편집 레벨 세션 시험 장면이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.6절 ST9a1):
 // 레벨 세션 시험(EditorLevelSessionTests.cpp)과 편집 World 서비스
@@ -44,6 +45,10 @@ inline constexpr StringView PlainAssetPath = "/Game/Plain";
 inline constexpr uint32 LevelAutosaveMinutes = 1;
 inline constexpr int64 LevelAutosaveStartUnixSeconds = 1796947200;
 
+// World 시험 fixture 모듈(WorldTestFixtures — SaveActor 등)의 타입을 modules에 등록한다
+// (EditorLevelSessionTestSupport.cpp — 손으로 쓴 헤더는 모듈 생성 헤더를 include하지 않는다).
+bool RegisterLevelSceneFixtures(ModuleRegistration& modules) noexcept;
+
 // 시험 로그 시스템 설정이다(수동 Pump, Trace까지).
 inline LogSystemConfig ManualLogConfig() noexcept {
     LogSystemConfig config;
@@ -72,9 +77,9 @@ struct LevelScene {
                EditorWorldEndHook worldEnded = {}, const tags::TagDictionary* tags = nullptr,
                EditorWorldServices* worldServices = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
-            !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
-            !base.Open(env) || !MakeLevel(env, MainLevelPath, MainLevelId) ||
+            !RegisterLevelSceneFixtures(env.modules) || !base.Prepare(env, nullptr) ||
+            !RegisterLevelAssetHooks(base.hooks) || !base.Open(env) ||
+            !MakeLevel(env, MainLevelPath, MainLevelId) ||
             !MakeLevel(env, OtherLevelPath, OtherLevelId)) {
             return false;
         }
