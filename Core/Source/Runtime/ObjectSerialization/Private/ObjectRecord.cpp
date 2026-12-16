@@ -971,13 +971,12 @@ Result<void> RewriteArrayReferences(ReferenceRewrite& state, const FieldSchema& 
     return Result<void>::Success();
 }
 
-// Optional 필드 값이다(참조는 Optional 내부가 될 수 없다 — struct 내부만 내려간다. InstancedStruct
-// 내부도 지금 형질 표상 올 수 없지만 방어로 받는다).
+// Optional 필드 값이다(참조는 Optional 내부가 될 수 없다 — struct 내부만 내려간다. InstancedStruct·
+// PropertyBag 내부도 지금 형질 표상 올 수 없지만 방어로 받는다 — 리플렉션 B9n4).
 Result<void> RewriteOptionalReferences(ReferenceRewrite& state, const FieldSchema& field,
                                        StructView nested, Span<const uint8> payload,
                                        uint32 depth) noexcept {
-    if (field.element.kind != ValueKind::Struct &&
-        field.element.kind != ValueKind::InstancedStruct) {
+    if (field.element.kind != ValueKind::Struct && !ValueKindHoldsContent(field.element.kind)) {
         return Result<void>::Success();
     }
 

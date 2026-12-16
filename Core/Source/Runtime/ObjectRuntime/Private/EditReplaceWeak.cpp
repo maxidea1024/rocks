@@ -24,8 +24,9 @@ namespace {
 inline constexpr LogCategory LogWeakReplace{"Object.Replace"};
 
 // 필드가 weak를 담을 수 있는지다(c2c-D2): 값·원소가 weak, weak를 담은 struct 값·원소,
-// InstancedStruct 값·원소(내용 타입은 값마다 본다). 이벤트 필드는 값이 아니다. weak는 Set 원소·
-// Map 키·Optional 단일 값에 올 수 없고 struct도 Set 원소가 될 수 없다(성질 표).
+// InstancedStruct·PropertyBag 값·원소(내용 타입은 값마다 본다 — 리플렉션 B9n4). 이벤트 필드는
+// 값이 아니다. weak는 Set 원소·Map 키·Optional 단일 값에 올 수 없고 struct도 Set 원소가 될 수
+// 없다(성질 표).
 bool MayHoldWeakReference(const FieldSchema& field, StructView target) noexcept {
     if (IsEventField(field)) {
         return false;
@@ -34,7 +35,8 @@ bool MayHoldWeakReference(const FieldSchema& field, StructView target) noexcept 
     const ValueKind value = field.value.kind;
     const ValueKind element = field.element.kind;
     if (value == ValueKind::WeakObjectReference || element == ValueKind::WeakObjectReference ||
-        value == ValueKind::InstancedStruct || element == ValueKind::InstancedStruct) {
+        value == ValueKind::InstancedStruct || element == ValueKind::InstancedStruct ||
+        value == ValueKind::PropertyBag || element == ValueKind::PropertyBag) {
         return true;
     }
 
@@ -154,6 +156,7 @@ private:
         case ValueKind::Struct:
             return VisitStruct(view);
         case ValueKind::InstancedStruct:
+        case ValueKind::PropertyBag:
             return VisitInstanced();
         case ValueKind::Optional: {
             // Optional 단일 값에는 weak가 올 수 없다 — 값 struct만 본다.
@@ -224,6 +227,7 @@ private:
         case ValueKind::Struct:
             return VisitStruct(view);
         case ValueKind::InstancedStruct:
+        case ValueKind::PropertyBag:
             return VisitInstanced();
         default:
             return Result<void>::Success();
@@ -251,6 +255,7 @@ private:
     }
 
     // InstancedStruct는 지금 담긴 struct의 멤버를 본다(비었거나 weak가 없는 타입이면 없다).
+    // PropertyBag도 같다 — 담긴 타입은 배치 struct이고 멤버 단계는 서술 id다(리플렉션 B9n4).
     Result<void> VisitInstanced() noexcept {
         auto type = PathReadInstancedType(registry_, access_, target_, Path());
         if (!type) {

@@ -1916,15 +1916,27 @@ ObjectSerialization `ObjectSerialization/PropertyBagIdentical.h`: `PropertyBagId
 
 ### 28.6 소비자(B9n4)
 
-InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방법으로 내려간다(내용 = 묶음의 배치 struct lease와 값 주소 — `PropertyBag::StructType()`·값 주소). 공용 판정 `detail::InstancedContentOf(kind, address) -> {const TypeLease*, void*}`을 ObjectRuntime에 두고 아래가 쓴다.
+InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방법으로 내려간다(내용 = 묶음의 배치 struct lease와 값 주소 — `PropertyBag::StructType()`·값 주소). 공용 판정은 종류 판정 `ValueKindHoldsContent(ValueKind)`(MetaSchema)이고 아래가 쓴다(주소 도우미를 두지 않는 까닭은 아래 B9n4 메모).
 
 - weak 교체 `EditReplaceWeak`(ObjectRuntime)·World 엔티티 remap `WorldEntityRemap`(World — 레벨 배치 복제가 묶음 weak 값을 새 handle로 바꾼다).
 - 클래스 기본값 되돌리기(`ClassDefaultsRevert`)·그래프 저장 집합(`GraphSaveSet`): 차이 단위는 묶음 통째(InstancedStruct와 같다).
 - 에셋 bundle 태그(`AssetBundleTags`): 묶음 멤버 struct가 자기 bundle 목록을 가질 수 있으므로 InstancedStruct처럼 내려간다. bundle 메타 등록 검사(TypeRegistryEditorMeta의 담는 자리 `carries`)도 이때 PropertyBag을 더한다.
 - Inspector: 묶음 편집기는 StateTree 편집 단계가 만든다. 그때까지 Inspector는 묶음 필드를 읽기 전용 요약("PropertyBag (n)")으로 보이고 편집을 막는다(조용히 숨기지 않는다).
 - 그 밖에 `switch (ValueKind)`가 있는 곳은 새 열거자를 명시 갈래로 받는다(default로 흘려보내지 않는다).
+- **구현에서 정한 점(B9n4 — 2026-12-17)**:
+  - 나눔: B9n4a는 런타임 소비자(weak 교체·엔티티 remap·클래스 기본값 되돌리기·bundle·bundle 메타 검사와 MetaCompiler 규칙·공용 판정), B9n4b는 에디터(Inspector 읽기 전용 요약·컨테이너 명령)다.
+  - 공용 판정은 주소가 아니라 종류 판정 `ValueKindHoldsContent(ValueKind)`(MetaSchema `TypeSchema.h` — InstancedStruct·PropertyBag)다. 소비자는 모두 경로 연산으로 내용에 들어가므로(`PathReadInstancedType`이 묶음에서 배치 lease를 준다) 주소 도우미는 쓰는 곳이 없어 두지 않는다. 경로 실행기·문자열 경로·ReflectionText의 사본 셋은 이것으로 바꾼다.
+  - weak 교체·엔티티 remap: 묶음 값·원소·Map 값을 InstancedStruct 내용처럼 내려간다(배치 struct의 멤버 — 멤버 단계는 서술 id). 묶음 멤버의 Object(weak)·Array<Object>·Map 값 Object·Struct 멤버 안 weak·SoftEntityId struct 멤버가 대상이다.
+  - 클래스 기본값 되돌리기: 기준 묶음은 늘 비어 있다(생성자는 TypeRegistry 없이 배치를 만들 수 없다 — InstancedStruct와 같은 까닭). 비지 않은 기준은 Unsupported, 연산은 새 종류 `RevertOperation::Kind::ClearPropertyBag`(= `PathSetPropertyBagDescs`에 빈 목록)이고, 판정은 지금 서술이 있으면 다르다. 컨테이너 재생은 묶음 원소·값을 받지 않는다(`IsRevertibleElement` 거짓 — InstancedStruct와 같다).
+  - bundle: 필드 bundle 대상 판정(`FieldCarriesBundles`)·등록 검사(`TypeRegistryEditorMeta`의 `carries`)·MetaCompiler `AcceptsAssetBundles`(RMC2202)에 PropertyBag을 더한다. 수집은 값 순회의 `Instanced` 뒤 배치 struct 멤버로 내려간다(배치 struct 멤버의 struct 형식이 bundle 목록을 가질 수 있다). 목록 없는 묶음 필드도 bundle 대상 타입이다(멤버 struct가 자기 목록을 가질 수 있다). `LazyLoad`는 MetaCompiler에서 같은 판정(`AcceptsAssetBundles`)을 쓰므로 묶음 필드에도 붙고, 묶음 codec이 멤버를 `FieldScope`로 쓰므로 `effectiveFlags`로 멤버 SoftObject까지 전해진다(InstancedStruct와 같다).
+  - Optional 내부는 성질 표상 PropertyBag이 올 수 없지만, 참조 다시 쓰기의 Optional 갈래는 InstancedStruct처럼 방어로 받는다.
+  - 다른 객체 기준 되돌리기(`PlanRevertTo` — Prefab 13.8.2절)의 비지 않은 묶음은 지금 Unsupported다(InstancedStruct PF5와 같은 결정). 후속: 기준 서술로 `PathSetPropertyBagDescs` 뒤 멤버 Write를 재생한다(UE Reset to Default는 원본 값을 통째 복사한다) — prefab 묶음 override 되돌리기가 필요해질 때(StateTree 매개변수) 연다.
+  - **B9n4c(후속 — SR0b4a 다음)**: 배치 TypeId는 서술만으로 정해져 revision을 모른다. Sparks enum·struct·클래스가 `RegisterRevision`된 뒤 같은 서술로 Acquire하면 lease 0으로 남은 옛 배치(멤버 lease가 retired 레코드)를 다시 쓴다. 고칠 점: Acquire가 재사용할 배치의 멤버 lease 중 retired가 있으면 그 배치를 쓰지 않는다 — lease 0이면 거두고 새로 등록하고, lease가 남았으면(옛 묶음이 살아 있음) 배치 struct를 `RegisterRevision`으로 새 revision으로 올려 새 묶음은 새 멤버 모양을 쓴다. 시험: Sparks struct revision 뒤 같은 서술 묶음이 새 revision 배치를 쓰고, 옛 묶음은 옛 배치로 남는다.
+  - 모듈 해제: lease 0인 배치도 멤버 struct·enum·클래스를 의존으로 붙잡으므로, 묶음을 모두 놓은 뒤에도 그 모듈의 `ModuleRegistration::Unregister`가 Busy였다(B9n4a 시험에서 발견 — 묶음을 쓴 World·에셋 시험의 모듈 해제). `TypeRegistry::Unregister`·`RevertRevision`은 한 번 시도가 Busy이고 배치 표가 비지 않았으면 `PropertyBags().Collect()`로 lease 0 배치를 거두고, 거둔 것이 있으면 한 번 다시 한다(생성 스레드 — 같은 조건, 거둔 것이 없으면 처음 Busy 그대로, Collect 안의 배치 해제가 다시 들어오면 Collect 재진입 표지로 0). 매 호출마다 표 전체를 돌지 않는다. 묶음이 남아 lease가 있는 배치는 그대로 남고 해제는 Busy다(SRD13과 같다).
 
 ### 28.7 나눔
+
+표는 실행 순서다(B9n4c는 B9n4b보다 먼저 한다).
 
 | 단계 | 내용 | StateTree |
 |---|---|---|
@@ -1932,7 +1944,9 @@ InstancedStruct 내용으로 내려가는 곳은 PropertyBag 값도 같은 방�
 | B9n2 | Serialization wire 19(형식 시험 먼저)·codec 두 단계·문맥 hook(`AcquirePropertyBagLayout` — 판정 기록은 InstancedStruct의 `CollectInstancedStruct`·`TakeInstancedStruct`를 같이 쓴다)·`PropertyBagIdentical`·그래프 왕복 시험 | SR0b2 |
 | B9n3a | 경로 멤버 단계·서술 연산·문자열 resolver | SR0b3a |
 | B9n3b | ReflectionText 명령행·JSON·값 순회 | SR0b3b |
-| B9n4 | 소비자(28.6절) | SR0b4 |
+| B9n4a | 런타임 소비자(28.6절) | SR0b4a |
+| B9n4c | 타입 revision 뒤 배치 재사용(28.6절 B9n4c) | SR0b4c |
+| B9n4b | 에디터 소비자 — Inspector 요약·컨테이너 명령(28.6절) | SR0b4b |
 
 MetaCompiler(C#)를 바꾸는 B9n1은 착수 때 MetaCompiler 세션에 알린다.
 
