@@ -7,6 +7,7 @@
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
 #include <LevelAssets/LevelEntityLookup.h>
+#include <LevelAssetsEditor/LevelScriptHooks.h>
 #include <World/EntityRef.h>
 #include <World/LevelStrip.h>
 
@@ -92,6 +93,7 @@ Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registr
                                    LevelRecodeReport& report,
                                    const LevelRecodePlacements* placements,
                                    const LevelRecodeNodeCheck* nodeCheck,
-                                   const LevelRecodeComponentData* componentData) noexcept;
+                                   const LevelRecodeComponentData* componentData,
+                                   const LevelScriptRegistryBinder* binder) noexcept;
 
 } // namespace rocks::level_detail

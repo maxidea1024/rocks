@@ -12,8 +12,11 @@ namespace rocks::editor {
 
 namespace {
 
-// Actor Transform 범주다(UE FActorDetails "TransformCommon" 범주의 표시 이름 "Transform").
+// Actor Transform 범주다(UE FActorDetails "TransformCommon" 범주의 표시 이름 "Transform"). 리플렉션
+// 필드가 없는 레이아웃 범주라 표시 이름 Loc을 준다(Docs/Design/Localization 6.2절 LZ5a3d — UE
+// LOCTEXT("TransformCommonCategory", "Transform")).
 constexpr StringView ActorTransformCategory = "Transform";
+constexpr TextLiteral ActorTransformCategoryText = Loc("Inspector.Category.Transform", "Transform");
 // Actor의 루트 구성 요소 필드와 SceneComponent 상대 Transform 필드 도구 이름이다.
 constexpr StringView ActorRootComponentField = "rootComponent";
 constexpr StringView ActorRelativeTransformField = "relativeTransform";
@@ -55,7 +58,8 @@ Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
     }
 
     if (auto edited =
-            layout.EditCategory(ActorTransformCategory, InspectorCategoryPriority::Transform);
+            layout.EditCategory(ActorTransformCategory, InspectorCategoryPriority::Transform,
+                                ActorTransformCategoryText);
         !edited) {
         return edited;
     }
