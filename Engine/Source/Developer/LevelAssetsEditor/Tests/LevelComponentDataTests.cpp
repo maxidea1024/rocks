@@ -352,7 +352,7 @@ bool SaveNewDataLevel(ComponentDataScene& scene, EditorPackageSet& set, World& w
 
     auto saved = SaveLevel(scene.env.allocator, set, scene.lock, world, opened.Value().level,
                            FixedId(DataLevelId));
-    return saved && saved.Value().actors == DataActors;
+    return saved && saved.Value().actors == DataActors + 1;
 }
 
 const LevelAsset* DataAsset(EditorPackageSet& set, uint64 id) noexcept {
@@ -581,7 +581,7 @@ TEST(LevelEditing_ComponentDataSaveOpen) {
         auto opened = OpenLevel(allocator, set, *world, FixedId(DataLevelId));
         REQUIRE(opened);
         CHECK(opened.Value().failedComponentData == 0 && !opened.Value().readOnly &&
-              opened.Value().actors == DataActors);
+              opened.Value().actors == DataActors + 1);
         const ObjectHandle level = opened.Value().level;
         const ObjectHandle payload = world->Resolve(data.payloadRef, level);
         const ObjectHandle empty = world->Resolve(data.emptyRef, level);
@@ -927,7 +927,7 @@ TEST(LevelEditing_ComponentDataSkippedNodes) {
         auto opened = OpenLevel(allocator, set, *world, FixedId(DataLevelId));
         REQUIRE(opened);
         logs.Pump();
-        CHECK(opened.Value().skippedObjects != 0 && opened.Value().actors == 0);
+        CHECK(opened.Value().skippedObjects != 0 && opened.Value().actors == 1);
         CHECK(opened.Value().failedComponentData == 0 && opened.Value().readOnly);
         CHECK(logs.unregistered.count == DataRows && logs.notApplied.count == 0 &&
               logs.skippedActor.count == 0);

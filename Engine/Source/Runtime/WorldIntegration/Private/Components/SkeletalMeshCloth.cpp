@@ -5,6 +5,7 @@
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <Task/WorkerScheduler.h>
 #include <WorldIntegration/Components/AnimationMode.generated.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
@@ -23,10 +24,12 @@
 #include "SkeletalMeshClothHitch.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
+#include "SkeletalMeshClothSources.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
 // setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제, 인스턴스 만들기·지우기, 문맥 채우기,
-// 진행·되돌림, 결과 API, 돌지 않는 프레임. HardReset·bounds는 CX7b1b2b다.
+// 진행·되돌림, 결과 API, 돌지 않는 프레임, HardReset·bounds(CX7b1b2b), worker 작업·합류 항목
+// (CX7b2 — 13.3.12절).
 namespace rocks {
 
 namespace {
@@ -153,18 +156,16 @@ bool SkeletalMeshComponent::HasActiveClothingForLod(int32 lod) const noexcept {
 
 bool SkeletalMeshComponent::CanSimulateClothing() const noexcept {
     // UE CanSimulateClothing(SMC:868–889). 전용 서버 판정은 World 네트워크 모드 때(1.3절).
-    if (LoadedSkinnedMesh() == nullptr || !allowClothActors_ ||
+    // 천 자산 판정을 CVar 앞에 둔다(결과는 같다 — 천 없는 메시는 설정 snapshot 없는 World에서도
+    // 돈다).
+    if (LoadedSkinnedMesh() == nullptr || !allowClothActors_ || !HasActiveClothing() ||
         !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
         return false;
     }
 
     const int32 threshold = skeletal_mesh_cloth_settings::LodThresholdVar.Get();
     const int32 lod = PredictedLod();
-    if (threshold >= 0 && (lod < 0 || lod > threshold)) {
-        return false;
-    }
-
-    return HasActiveClothing();
+    return threshold < 0 || (lod >= 0 && lod <= threshold);
 }
 
 bool SkeletalMeshComponent::ShouldRunClothTick() const noexcept {
@@ -184,13 +185,54 @@ void SkeletalMeshComponent::RegisterClothTickPrerequisite() noexcept {
         return;
     }
 
-    const TickPoint cloth{Handle(), TickFunctionHook(ClothStartTickFunction)};
-    const TickPoint primary{Handle(), TickHook::Update};
-    if (auto added = GetWorld().AddTickPrerequisite(cloth, primary); !added) {
-        Log::Warning(LogSkeletalMeshCloth,
-                     "Skeletal mesh component #{Slot} could not order its cloth tick after its "
-                     "primary tick: {Error}",
-                     Handle().slot, ErrorCodeName(added.Error()));
+    // 0번 → 주 Tick(UE SMC:807), 1번 → 0번(13.3.12절), 2번 → 1번(UE ClothEndTickFunction 선행).
+    const TickPoint pairs[][2] = {
+        {TickPoint{Handle(), TickFunctionHook(ClothStartTickFunction)},
+         TickPoint{Handle(), TickHook::Update}},
+        {TickPoint{Handle(), TickFunctionHook(ClothPhysicsTickFunction)},
+         TickPoint{Handle(), TickFunctionHook(ClothStartTickFunction)}},
+        {TickPoint{Handle(), TickFunctionHook(ClothEndTickFunction)},
+         TickPoint{Handle(), TickFunctionHook(ClothPhysicsTickFunction)}},
+    };
+    for (const auto& pair : pairs) {
+        if (auto added = GetWorld().AddTickPrerequisite(pair[0], pair[1]); !added) {
+            Log::Warning(LogSkeletalMeshCloth,
+                         "Skeletal mesh component #{Slot} could not order its cloth tick: {Error}",
+                         Handle().slot, ErrorCodeName(added.Error()));
+        }
+    }
+}
+
+bool SkeletalMeshComponent::ShouldWaitForClothInTickFunction() const noexcept {
+    return waitForParallelClothTask_ || skeletal_mesh_cloth_settings::WaitForTaskVar.Get();
+}
+
+void SkeletalMeshComponent::SetClothTickFunctionRegistered(uint8 function, TickPhase phase,
+                                                           bool wanted) noexcept {
+    World& world = GetWorld();
+    if (wanted == world.IsTickFunctionRegistered(Handle(), function)) {
+        return;
+    }
+
+    if (!wanted) {
+        (void)world.UnregisterTickFunction(Handle(), function);
+        return;
+    }
+
+    // 설정은 주 Tick을 따른다(UE SetupActorComponentTickFunction — ActorComponent.cpp:1739–1753).
+    TickFunctionSettings settings;
+    settings.phase = phase;
+    settings.priority = PrimaryTick().priority;
+    settings.intervalSeconds = PrimaryTick().intervalSeconds;
+    settings.tickWhenPaused = PrimaryTick().tickWhenPaused;
+    auto added = world.RegisterTickFunction(Handle(), function, settings);
+    // 시작 전이면 NotReady다(OnRegisterTickFunctions가 다시 판정한다).
+    if (!added && added.Error() != ErrorCode::NotReady) {
+        Log::Warning(
+            LogSkeletalMeshCloth,
+            "Skeletal mesh component #{Slot} could not register its cloth tick {Function}: "
+            "{Error}",
+            Handle().slot, function, ErrorCodeName(added.Error()));
     }
 }
 
@@ -199,31 +241,13 @@ void SkeletalMeshComponent::UpdateClothTickRegistration() noexcept {
         return;
     }
 
-    World& world = GetWorld();
+    // UE UpdateClothTickRegisteredState(SMC:891–898). UE kill switch UseEndTickWait는 들이지
+    // 않는다(13.3.12절 등록).
     const bool wanted = IsTickEnabled() && ShouldRunClothTick();
-    const bool registered = world.IsTickFunctionRegistered(Handle(), ClothStartTickFunction);
-    if (wanted == registered) {
-        return;
-    }
-
-    if (!wanted) {
-        (void)world.UnregisterTickFunction(Handle(), ClothStartTickFunction);
-        return;
-    }
-
-    // 설정은 주 Tick을 따른다(UE SetupActorComponentTickFunction — ActorComponent.cpp:1739–1753).
-    TickFunctionSettings settings;
-    settings.phase = TickPhase::PrePhysics;
-    settings.priority = PrimaryTick().priority;
-    settings.intervalSeconds = PrimaryTick().intervalSeconds;
-    settings.tickWhenPaused = PrimaryTick().tickWhenPaused;
-    auto added = world.RegisterTickFunction(Handle(), ClothStartTickFunction, settings);
-    // 시작 전이면 NotReady다(OnRegisterTickFunctions가 다시 판정한다).
-    if (!added && added.Error() != ErrorCode::NotReady) {
-        Log::Warning(LogSkeletalMeshCloth,
-                     "Skeletal mesh component #{Slot} could not register its cloth tick: {Error}",
-                     Handle().slot, ErrorCodeName(added.Error()));
-    }
+    SetClothTickFunctionRegistered(ClothStartTickFunction, TickPhase::PrePhysics, wanted);
+    SetClothTickFunctionRegistered(ClothPhysicsTickFunction, TickPhase::PostPhysics, wanted);
+    SetClothTickFunctionRegistered(ClothEndTickFunction, TickPhase::PreRender,
+                                   wanted && !ShouldWaitForClothInTickFunction());
 }
 
 void SkeletalMeshComponent::OnRegisterTickFunctions() noexcept {
@@ -233,16 +257,28 @@ void SkeletalMeshComponent::OnRegisterTickFunctions() noexcept {
 
 void SkeletalMeshComponent::OnTickEnabledChanged(bool enabled) noexcept {
     SkinnedMeshComponent::OnTickEnabledChanged(enabled);
-    if (!enabled && HasWorld() &&
-        GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
-        (void)GetWorld().UnregisterTickFunction(Handle(), ClothStartTickFunction);
+    // 끌 때 셋을 모두 해제한다(UE SMC:748–758). 켤 때는 다음 주 Tick 판정이 등록한다.
+    if (!enabled && HasWorld()) {
+        const uint8 functions[] = {ClothStartTickFunction, ClothPhysicsTickFunction,
+                                   ClothEndTickFunction};
+        for (const uint8 function : functions) {
+            if (GetWorld().IsTickFunctionRegistered(Handle(), function)) {
+                (void)GetWorld().UnregisterTickFunction(Handle(), function);
+            }
+        }
     }
 }
 
 void SkeletalMeshComponent::OnTickFunction(uint8 function, const TickContext& context) noexcept {
     SkinnedMeshComponent::OnTickFunction(function, context);
+    const float delta = static_cast<float>(context.deltaSeconds);
     if (function == ClothStartTickFunction) {
-        TickClothing(static_cast<float>(context.deltaSeconds));
+        TickClothing(delta);
+    } else if (function == ClothPhysicsTickFunction) {
+        TickClothPhysics(delta);
+    } else if (function == ClothEndTickFunction) {
+        // UE ClothEndTickFunction(SMCP:105–112): 합류만 한다.
+        JoinClothTask();
     }
 }
 
@@ -276,8 +312,8 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     World& world = GetWorld();
     PhysicsScene* scene = world.GetPhysicsScene();
     if (world.Kind() == WorldKind::Editor || scene == nullptr || !allowClothActors_ ||
-        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get() ||
-        !SkeletalMeshClothInstance::UsesCloth(*mesh)) {
+        !SkeletalMeshClothInstance::UsesCloth(*mesh) ||
+        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
         return Result<void>::Success();
     }
 
@@ -309,11 +345,15 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     }
 
     WritebackClothingSimulationData();
+    // 새 인스턴스의 빈 외부 목록을 다음 진행 전에 채운다(CXD42 — UE는 걸지 않는다).
+    UpdateClothTransform(TeleportMode::None);
     return Result<void>::Success();
 }
 
 void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
-    // 진행 중 작업 합류는 CX7b2, 외부 충돌 비우기는 CX7c다. 결과는 그대로 둔다(UE와 같다).
+    // 진행 중 작업과 합류한다(되돌림 포함 — UE SMCP:3226). 외부 충돌은 인스턴스와 함께
+    // 사라진다(13.4.5절). 결과는 그대로 둔다(UE와 같다).
+    JoinClothTask();
     if (clothInstance_) {
         clothInstance_.Reset();
         InvalidateBounds();
@@ -398,9 +438,31 @@ void SkeletalMeshComponent::CheckClothTeleport() noexcept {
 }
 
 void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
+    // UE SMC:2701–2743 차례다(13.4.1절 소비).
     CheckClothTeleport();
+    bool mustUpdateCollisions = forceCollisionUpdate_;
     const bool hardReset = clothTeleportMode_ == ClothTeleportMode::HardReset;
-    // 충돌 갱신 표지는 CX7c, interactor 동기화는 CX7e에서 더한다.
+    // 원천 알림 칸은 자기 표지와 같은 표지다(UE delegate가 UpdateClothTransform을 부른다).
+    const bool notified = TakeClothCollisionSourceNotices();
+    if (pendingClothTransformUpdate_ || notified) {
+        pendingClothTransformUpdate_ = false;
+        // teleport 이동이면 이번 진행도 teleport한다(UE :2709–2720).
+        if (pendingClothTeleport_ == TeleportMode::TeleportPhysics &&
+            clothTeleportMode_ < ClothTeleportMode::Teleport) {
+            clothTeleportMode_ = ClothTeleportMode::Teleport;
+        } else if (pendingClothTeleport_ == TeleportMode::ResetPhysics &&
+                   clothTeleportMode_ < ClothTeleportMode::TeleportAndReset) {
+            clothTeleportMode_ = ClothTeleportMode::TeleportAndReset;
+        }
+
+        mustUpdateCollisions = true;
+    }
+
+    if (mustUpdateCollisions) {
+        UpdateClothTransformImp();
+    }
+
+    // interactor 동기화는 CX7e에서 더한다.
     FillClothContext(delta, false);
     if (hardReset) {
         // solver를 지금 문맥으로 다시 만든다(UE HardResetSimulation — 13.3.5절). 실패는 만들기
@@ -414,6 +476,7 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
         }
     }
 
+    pendingClothTeleport_ = TeleportMode::None;
     clothTeleportMode_ = ClothTeleportMode::None;
 }
 
@@ -428,6 +491,38 @@ void SkeletalMeshComponent::WritebackClothingSimulationData() noexcept {
 }
 
 void SkeletalMeshComponent::TickClothing(float delta) noexcept {
+    // 1번이 돌지 않은 프레임의 넘김 표지가 남지 않게 먼저 끈다(13.3.12절 물리 섞기).
+    if (clothInstance_) {
+        clothInstance_->SetStartDeferred(false);
+    }
+
+    if (LoadedSkinnedMesh() == nullptr || !clothInstance_ ||
+        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
+        return;
+    }
+
+    // 물리 섞기 중이면 end physics 마무리 뒤 1번 항목이 시작한다(UE SMC:808 선행 — CXD14).
+    if (IsEndPhysicsRegistered()) {
+        clothInstance_->SetStartDeferred(true);
+        return;
+    }
+
+    RunClothTick(delta);
+}
+
+void SkeletalMeshComponent::TickClothPhysics(float delta) noexcept {
+    if (clothInstance_ && clothInstance_->StartDeferred()) {
+        clothInstance_->SetStartDeferred(false);
+        RunClothTick(delta);
+    }
+
+    // 기다림 켬으로 시작한 작업은 여기서 합류한다(UE DontCompleteUntil — SMCP:3782–3788).
+    if (clothInstance_ && clothInstance_->CompletionPending() && clothInstance_->JoinsInTick()) {
+        JoinClothTask();
+    }
+}
+
+void SkeletalMeshComponent::RunClothTick(float delta) noexcept {
     if (LoadedSkinnedMesh() == nullptr || !clothInstance_ ||
         !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
         return;
@@ -448,16 +543,80 @@ void SkeletalMeshComponent::TickClothing(float delta) noexcept {
         return;
     }
 
+    // 앞 작업이 남아 있으면 먼저 끝낸다(UE SMCP:3776).
+    JoinClothTask();
     UpdateClothSimulationContext(delta);
-    if (clothInstance_ && clothInstance_->Simulate()) {
+    // HardReset 실패는 인스턴스를 버린다(13.3.6절 6).
+    if (clothInstance_) {
+        StartClothSimulation();
+    }
+}
+
+void SkeletalMeshComponent::StartClothSimulation() noexcept {
+    SkeletalMeshClothInstance& instance = *clothInstance_;
+    const bool step = instance.PrepareStep();
+    // 어느 갈래든 되돌림은 합류 자리에서 한다(CXD36).
+    instance.BeginCompletion(ShouldWaitForClothInTickFunction());
+    if (!step) {
+        return;
+    }
+
+    WorkerScheduler* scheduler = GetWorld().GcScheduler();
+    if (skeletal_mesh_cloth_settings::UseWorkerThreadVar.Get() && scheduler != nullptr) {
+        auto submitted = instance.Submit(*scheduler);
+        if (submitted) {
+            return;
+        }
+
+        // 인스턴스마다 처음 한 번 Warning, 그 뒤는 Debug다(넘친 scheduler에서 매 프레임 쏟아지지
+        // 않게 — CXD38).
+        if (instance.MarkSubmitFailureReported()) {
+            Log::Warning(LogSkeletalMeshCloth,
+                         "Skeletal mesh component #{Slot} could not submit its clothing task: "
+                         "{Error}; simulating on the game thread",
+                         Handle().slot, ErrorCodeName(submitted.Error()));
+        } else {
+            Log::Debug(LogSkeletalMeshCloth,
+                       "Skeletal mesh component #{Slot} could not submit its clothing task: "
+                       "{Error}; simulating on the game thread",
+                       Handle().slot, ErrorCodeName(submitted.Error()));
+        }
+    }
+
+    // UE UseTaskThread 0 갈래와 같다(작업이 게임 스레드에서 돈다).
+    instance.RunStep();
+}
+
+void SkeletalMeshComponent::JoinClothTask() noexcept {
+    // leader에 묶인 합류는 CX7d다.
+    if (!clothInstance_ || !clothInstance_->CompletionPending()) {
+        return;
+    }
+
+    const SkeletalMeshClothJoin joined = clothInstance_->Join();
+    if (joined.notRun != ErrorCode::None) {
+        Log::Warning(LogSkeletalMeshCloth,
+                     "Skeletal mesh component #{Slot} clothing task did not run: {Error}",
+                     Handle().slot, ErrorCodeName(joined.notRun));
+    }
+
+    if (joined.writeback) {
         WritebackClothingSimulationData();
     }
 }
 
+void SkeletalMeshComponent::WaitForExistingParallelClothSimulation() noexcept {
+    JoinClothTask();
+}
+
 void SkeletalMeshComponent::UpdateClothWhenNotTicking(float delta) noexcept {
     // 멈춤·CVar 꺼짐이면 진행하지 않지만 기준 본이 움직이므로 결과 공간을 지금 pose로 맞춘다.
-    // 그 밖에는 다음 진행을 teleport·reset으로 한다(UE SMC:2051–2075).
-    if (!skeletal_mesh_cloth_settings::ClothEnabledVar.Get() || clothingSimulationSuspended_) {
+    // 그 밖에는 다음 진행을 teleport·reset으로 한다(UE SMC:2051–2075). CVar는 인스턴스가 있을 때만
+    // 읽는다(없으면 두 갈래 모두 결과가 없다 — 천 없는 메시는 설정 snapshot 없는 World에서도 돈다).
+    if (clothingSimulationSuspended_ ||
+        (clothInstance_ && !skeletal_mesh_cloth_settings::ClothEnabledVar.Get())) {
+        // 진행 중 작업이 읽는 문맥을 채우기 전에 합류한다(UE는 합류하지 않는다 — CXD37).
+        JoinClothTask();
         if (clothInstance_) {
             FillClothContext(delta, false);
         }

@@ -8,6 +8,7 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
 #include <EditorBackend/Commands/EditCommands.h>

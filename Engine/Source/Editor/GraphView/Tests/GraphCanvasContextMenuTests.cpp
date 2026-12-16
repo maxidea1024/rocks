@@ -15,7 +15,7 @@
 #include <UiFramework/Menus/MenuPanel.h>
 #include <UiFramework/Menus/MenuRow.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 노드·핀 문맥 메뉴 시험이다(Docs/Design/NodeGraph 11.4.7절 NG5e2b GD-V58–GD-V60): 오른쪽 클릭
 // 선택 규칙, 노드 항목과 켜짐(간선 없음·AllowDisable·섞인 활성·읽기 전용), Break Node Link(s)·

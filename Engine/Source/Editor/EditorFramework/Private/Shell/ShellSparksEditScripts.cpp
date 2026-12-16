@@ -164,6 +164,10 @@ void ShellSparksEditScripts::Tick(EditorLevelSession* level, const ShellSparksSa
 
     if (host_) {
         ApplyChanges(level);
+    }
+
+    // 적용이 그 자리에서 다시 세우다 막히면(레벨 없는 Unsupported) host가 없다(32.128절 재리뷰 M1).
+    if (host_) {
         CheckBinding(level);
     }
 

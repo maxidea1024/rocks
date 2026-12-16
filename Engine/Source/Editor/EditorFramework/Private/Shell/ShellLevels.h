@@ -207,6 +207,12 @@ public:
         return tags_;
     }
 
+    // 셸 제품 hook 표다(ShellAssets — 에셋 세션 패키지 집합이 쓰는 표). Tryout 복사가 레벨 Sparks
+    // binder를 찾는다(Docs/Design/LevelPackage/03-SaveLoad.ko.md 3.7절 LP8b).
+    const AssetTypeHookTable& Hooks() const noexcept {
+        return assets_.Hooks();
+    }
+
     // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
     Result<void> LevelName(String& out) const noexcept;
 

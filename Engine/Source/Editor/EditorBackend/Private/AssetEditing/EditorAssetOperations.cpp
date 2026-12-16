@@ -786,7 +786,7 @@ Result<void> EditorAssetSession::CreateLevel(StringView path,
 
         report.diagnostic = AssetDiagnostic{};
         auto made = NewLevelAsset(*allocator_, Packages(), *types_, candidate.Value(), AssetId{},
-                                  &report.diagnostic);
+                                  &report.diagnostic, worldSettingsType_);
         // 검사와 만들기 사이에 생긴 점유(외부 변경)는 다음 후보로 다시 한다.
         if (!made && made.Error() == ErrorCode::AlreadyExists &&
             report.diagnostic.code == AssetDiagnosticCode::DuplicatePath) {

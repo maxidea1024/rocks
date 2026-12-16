@@ -1,5 +1,6 @@
 #pragma once
 
+#include "PlumeFrontDefaultUse.h"
 #include "PlumeFrontNodeState.h"
 #include "PlumeFrontNone.h"
 
@@ -13,7 +14,7 @@ namespace rocks::plume_compiler_detail {
 // 노드 하나의 번역 상태다. 핀 목록은 노드마다 따로 가진다(다른 노드 핀을 모아도 앞서 돌려준 Span이
 // 그대로다).
 struct FrontNode {
-    explicit FrontNode(Allocator& allocator) noexcept : pins(allocator) {
+    explicit FrontNode(Allocator& allocator) noexcept : defaultUses(allocator), pins(allocator) {
     }
 
     FrontNodeState state = FrontNodeState::Unvisited;
@@ -24,6 +25,12 @@ struct FrontNode {
     bool childTried = false;
     // 호출 이름 검사(CheckCallName)를 이미 통과했다(다시 들어와도 그래프를 다시 훑지 않는다).
     bool nameChecked = false;
+    // Plume.MapGet 출력 기본값 핀 쓰임을 정했다(출력 차례 — defaultUses, 06.12.17 PU4f2d1a).
+    // 다시 들어와도 다시 정하지 않는다.
+    bool defaultsPrepared = false;
+    // 기본값 자리(FrontDefaultSite)를 번역기 표에 올렸다(기본값 그래프를 다 낮추면 내린다).
+    bool defaultSitePushed = false;
+    Array<FrontDefaultUse> defaultUses;
     // outputs_ 자리.
     uint32 firstOutput = 0;
     uint32 outputCount = 0;

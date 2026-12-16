@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -184,7 +185,7 @@ private:
     // 처리기를 부른다(자기 참조를 쥐고 항목을 복사한다).
     void Run(uint32 entry) noexcept;
 
-    static constexpr uint32 NoEntry = ~0u;
+    static constexpr uint32 NoEntry = NumericLimits<uint32>::Max();
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;

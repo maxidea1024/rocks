@@ -603,7 +603,7 @@ TEST(PrefabAsset_GroupDuplicateLevelNested) {
     const Guid mappedC = GroupMapNode(*leaf, nodes.leafC);
     REQUIRE(mappedA != Guid{} && mappedB != Guid{} && mappedC != Guid{});
 
-    auto copy = OpenLevel(allocator, set, world, FixedId(GroupLevelCopyId));
+    auto copy = OpenLevel(allocator, set, world, FixedId(GroupLevelCopyId), nullptr, false);
     REQUIRE(copy);
     CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0);
     const Guid copyValue = FixedId(GroupLevelCopyId).value;

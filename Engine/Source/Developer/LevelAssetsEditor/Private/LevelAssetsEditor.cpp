@@ -850,9 +850,10 @@ WorldBodyReferenceRules LevelReferenceRules() noexcept {
 }
 
 Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
-                                   const LogicalPath& path, AssetId id,
-                                   AssetDiagnostic* failure) noexcept {
-    // 빈 Level 하나의 본문(정책 없는 임시 Registry — World 장부 밖).
+                                   const LogicalPath& path, AssetId id, AssetDiagnostic* failure,
+                                   TypeId worldSettingsType) noexcept {
+    // Level 하나와 그 WorldSettings의 본문(정책 없는 임시 Registry — World 장부 밖, Docs/Design/
+    // WorldSettings 4.1절).
     LevelBodyEncodeResult encoded(allocator);
     {
         ObjectRegistry temporary(allocator, types, NewLevelRegistryContext);
@@ -862,6 +863,10 @@ Result<ObjectHandle> NewLevelAsset(Allocator& allocator, EditorPackageSet& set, 
             auto level = temporary.NewObject<Level>(access, GeneratedType<Level>::Id());
             if (!level) {
                 error = level.Error();
+            } else if (auto settings = World::AddNewLevelWorldSettings(
+                           temporary, access, level.Value().Handle(), worldSettingsType);
+                       !settings) {
+                error = settings.Error();
             } else if (auto made = EncodeLevelBody(allocator, temporary, types, access,
                                                    level.Value().Handle(), LevelSaveConfig::Editor,
                                                    encoded);
