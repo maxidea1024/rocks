@@ -86,6 +86,13 @@ public:
         return assets_;
     }
 
+    // AssetManager가 없어 링크를 거부한 수다(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.128절 S1
+    // — `Asset(...)` 리터럴·`Soft.Load`·`Assets.LoadAll`의 타입 묶기). 편집기가 묶기 실패의 원인이
+    // 에셋 manager 없음인지 보고 알림 글을 고른다. bridge 수명 동안 쌓인다.
+    uint32 MissingManagerRefusals() const noexcept {
+        return missingManagerRefusals_;
+    }
+
     // install한 session이다(아직 없으면 null).
     ScriptSession* Session() const noexcept {
         return session_;
@@ -290,6 +297,7 @@ private:
     void ReleaseAll() noexcept;
 
     AssetManager* assets_ = nullptr;
+    uint32 missingManagerRefusals_ = 0;
     ScriptSession* session_ = nullptr;
     ScriptRuntime* runtime_ = nullptr;
     TypeRegistry* types_ = nullptr;

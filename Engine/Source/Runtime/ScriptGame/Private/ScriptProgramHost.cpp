@@ -45,6 +45,10 @@ Result<const ScriptProgram*> ScriptProgramHost::Keep(UniquePtr<ScriptProgram> pr
     return Result<const ScriptProgram*>::Success(pointer);
 }
 
+bool ScriptProgramHost::RefusedAssetsWithoutManager() const noexcept {
+    return assets_ && assets_->MissingManagerRefusals() != 0;
+}
+
 Result<void> ScriptProgramHost::InstallBridges(const ScriptProgramBridges& bridges) noexcept {
     // 에셋 bridge가 먼저다(각 bridge 계약). manager가 없으면 에셋 bridge가 그 사유로 에셋
     // 리터럴을 거부한다.

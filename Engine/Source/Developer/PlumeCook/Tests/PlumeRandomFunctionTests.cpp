@@ -1,7 +1,6 @@
 #include "PlumeFunctionBench.h"
 
 #include <Base/InitializerList.h>
-#include <Core/Hash/Fnv1a.h>
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeEngineTypes.h>
 #include <Plume/PlumeLibraryEnums.h>
@@ -61,9 +60,6 @@ constexpr int32 RandomGenericIntMax = 5;
 constexpr float RandomGenericFloatMin = -1.0f;
 constexpr float RandomGenericFloatMax = 1.0f;
 
-// Translator.CallID 기준의 역할 간격이다(06.12.7절 PUD63).
-constexpr uint32 RandomCallIdRoleStride = 1024u;
-
 // 시험 이미터 이름이다(이미터 단계·입자 단계 CallID 기준).
 constexpr StringView RandomEmitter = pct::SystemEmitterA;
 // 이미터 둘 시험의 둘째 이미터 번호다.
@@ -106,12 +102,6 @@ bool RandomUnit2Is(pct::DataRun& run, StringView name, usize row,
                RandomUnitTolerance &&
            RandomAbs(run.OutFloat(name, 1, row) - platform::PlatformMath::Sin(theta)) <=
                RandomUnitTolerance;
-}
-
-// Translator.CallID 절대값이다(기준 + 읽기 차례 n — uint32 감김).
-int32 RandomCallId(StringView emitter, PlumeScriptRole role, uint32 n) noexcept {
-    return static_cast<int32>(Fnv1a32(emitter) +
-                              static_cast<uint32>(role) * RandomCallIdRoleStride + n);
 }
 
 // 입자 id다(생성 묶음 batch의 행 row — UniqueID = TotalSpawnedParticles + ExecIndex).

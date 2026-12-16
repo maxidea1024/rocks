@@ -3,9 +3,11 @@
 #include "PlumeModuleBench.h"
 
 #include <Base/InitializerList.h>
+#include <Core/Hash/Fnv1a.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
 #include <Plume/PlumeLibraryEnums.h>
+#include <Plume/PlumeScriptRole.h>
 #include <PlumeSchema/PlumeCallNodeProperties.generated.h>
 #include <PlumeSchema/PlumeCustomCodeNodeProperties.generated.h>
 #include <PlumeSchema/PlumeNodeKind.h>
@@ -20,17 +22,20 @@
 // 제 시험이 bit로 고정한 부품 라이브러리 함수 호출).
 //
 // 사용 예:
+//   ModuleBench scripts;
+//   REQUIRE(scripts.ImportAll());
 //   FunctionProbes probes;
 //   for (usize pass = 0; pass < FunctionProbePasses; ++pass) {
 //       probes.Begin();
 //       Expected(probes, out);              // 모르는 probe는 0을 돌려주고 적어 둔다
-//       BenchFunctionEmitter bench;
+//       probes.Prune();                     // 이 패스가 찾지 않은 probe를 지운다
+//       BenchFunctionEmitter bench(scripts);
 //       ... 호출을 넣는다 ...
 //       probes.Add(bench);                  // 적어 둔 probe를 모두 넣는다
 //       BenchFunctionCompile compiled(bench, false);
 //       BenchExecution run(compiled.compiled.data);
-//       probes.Read(run);
-//       if (probes.Complete()) { ... out과 실행 값을 비교 ... }
+//       const bool same = probes.Read(run); // 앞서 읽은 probe bit가 그대로인가
+//       if (probes.Complete()) { ... same을 단언하고 out과 실행 값을 비교 ... }
 //   }
 namespace rocks::plume_cook_test {
 
@@ -199,6 +204,16 @@ struct RandomSeeds {
     int32 counter = 1;
 };
 
+// Translator.CallID 기준의 역할 간격이다(06.12.7절 PUD63).
+inline constexpr uint32 RandomCallIdRoleStride = 1024u;
+
+// Translator.CallID 절대값이다(기준 = FNV-1a 32(이미터 이름) + 역할 번호 × 1024, 그 단계의 읽기
+// 차례 n을 더한다 — uint32 감김).
+inline int32 RandomCallId(StringView emitter, PlumeScriptRole role, uint32 n) noexcept {
+    return static_cast<int32>(Fnv1a32(emitter) +
+                              static_cast<uint32>(role) * RandomCallIdRoleStride + n);
+}
+
 // Calculate Random Range Float 기대값이다: Min + r × (Max − Min)(곱 다음 덧셈 — VM 차례).
 inline float RandomExpectedFloat(const RandomSeeds& seeds, float min, float max) noexcept {
     float lanes[RandomLanes] = {};
@@ -232,14 +247,12 @@ inline float RandomExpectedTheta3(const RandomSeeds& seeds) noexcept {
 
 // 라이브러리 함수 시험 이미터다: 입자 생성 사슬(시험이 호출·probe를 넣는다), 나머지 단계는 통과.
 struct BenchFunctionEmitter {
-    // 엔진 스크립트를 스스로 가져온다.
-    BenchFunctionEmitter() noexcept : BenchFunctionEmitter(ownBench, true) {
-    }
-
-    // 이미 가져온 shared를 함께 쓴다(probe 패스마다 다시 가져오지 않는다 — 가져오기가 패스 시간의
-    // 대부분이다). shared는 이 이미터보다 오래 산다.
-    explicit BenchFunctionEmitter(ModuleBench& shared) noexcept
-        : BenchFunctionEmitter(shared, false) {
+    // 엔진 스크립트를 가져온 scripts를 쓴다(ImportAll 뒤 — probe 패스마다 다시 가져오지 않는다.
+    // 가져오기가 패스 시간의 대부분이다). scripts는 이 이미터보다 오래 산다.
+    explicit BenchFunctionEmitter(ModuleBench& scripts) noexcept
+        : bench(scripts), emitter(bench.env), spawn(emitter.doc, emitter.map),
+          update(emitter.doc, emitter.map) {
+        plume_compiler_test::Need(bench.ready, "function bench is not ready");
     }
 
     BenchFunctionEmitter(const BenchFunctionEmitter&) = delete;
@@ -328,19 +341,6 @@ struct BenchFunctionEmitter {
         return Span<const PlumeSystemCompileEmitter>(entries);
     }
 
-private:
-    BenchFunctionEmitter(ModuleBench& scripts, bool import) noexcept
-        : bench(scripts), emitter(bench.env), spawn(emitter.doc, emitter.map),
-          update(emitter.doc, emitter.map) {
-        // 가져오기는 PlumeCook_EngineScriptSources가 시험한다 — 여기서는 준비다.
-        plume_compiler_test::Need(bench.ready && (!import || bench.ImportAll()),
-                                  "function bench import failed");
-    }
-
-    // 스스로 가져올 때의 bench다(함께 쓰면 비어 있다 — 선언 차례상 bench보다 먼저 만들어진다).
-    ModuleBench ownBench;
-
-public:
     ModuleBench& bench;
     plume_compiler_test::SystemEmitterDoc emitter;
     BenchChain spawn;
@@ -465,6 +465,8 @@ struct FunctionProbe {
     int32 angleOut = 0;
     float outputs[FunctionProbeOutputs] = {};
     bool known = false;
+    // 이 패스의 기대값 계산이 찾았다(Prune이 남긴다).
+    bool found = false;
 };
 
 // 기대값 계산이 쓰는 probe 표다. Begin 뒤 기대값을 계산하면 모르는 probe를 적고 0을 돌려준다.
@@ -473,6 +475,22 @@ struct FunctionProbe {
 struct FunctionProbes {
     void Begin() noexcept {
         missing = false;
+        for (usize index = 0; index < count; ++index) {
+            probes[index].found = false;
+        }
+    }
+
+    // 이 패스의 기대값 계산이 찾지 않은 probe를 지운다(앞 패스가 모르는 probe 값 0으로 계산한
+    // 입력의 probe — 남기면 표를 차지한다). 차례는 그대로다.
+    void Prune() noexcept {
+        usize kept = 0;
+        for (usize index = 0; index < count; ++index) {
+            if (probes[index].found) {
+                probes[kept++] = probes[index];
+            }
+        }
+
+        count = kept;
     }
 
     bool Complete() const noexcept {
@@ -548,24 +566,37 @@ struct FunctionProbes {
         }
     }
 
-    // 실행이 낸 probe 값을 담는다(행 0 — probe 입력은 저장 값이라 모든 행이 같다).
-    void Read(BenchExecution& run) noexcept {
+    // 실행이 낸 probe 값을 담는다(행 0 — probe 입력은 저장 값이라 모든 행이 같다). 앞 패스에서
+    // 이미 읽은 probe의 bit가 이번 실행과 모두 같으면 참이다(기대값은 앞 패스 bit로 계산했으므로
+    // 마지막 패스는 이 값으로 시험 호출과 같은 시스템의 bit임을 단언한다 — PUD104).
+    bool Read(BenchExecution& run) noexcept {
+        bool same = true;
         for (usize index = 0; index < count; ++index) {
             FunctionProbe& probe = probes[index];
+            float outputs[FunctionProbeOutputs] = {};
             const usize width = OutputWidth(probe.kind);
             for (usize component = 0; component < width; ++component) {
-                probe.outputs[component] =
+                outputs[component] =
                     run.particleSpawn.OutFloat(names[index], static_cast<uint32>(component), 0);
             }
 
             if (probe.kind == FunctionProbeKind::SafeDirection) {
-                probe.outputs[VmVector3] = run.particleSpawn.OutFloat(lengthNames[index], 0, 0);
-                probe.outputs[VmVector3 + 1] =
+                outputs[VmVector3] = run.particleSpawn.OutFloat(lengthNames[index], 0, 0);
+                outputs[VmVector3 + 1] =
                     run.particleSpawn.OutInt(belowNames[index], 0, 0) != 0 ? 1.0f : 0.0f;
+            }
+
+            for (usize component = 0; component < FunctionProbeOutputs; ++component) {
+                same = same &&
+                       (!probe.known || plume_compiler_test::FloatBits(probe.outputs[component]) ==
+                                            plume_compiler_test::FloatBits(outputs[component]));
+                probe.outputs[component] = outputs[component];
             }
 
             probe.known = true;
         }
+
+        return same;
     }
 
     FunctionProbe probes[FunctionProbeCapacity];
@@ -615,12 +646,15 @@ private:
 
             if (same) {
                 missing = missing || !probe.known;
+                probes[index].found = true;
                 return probe.outputs;
             }
         }
 
         plume_compiler_test::Need(count < FunctionProbeCapacity, "function probe table is full");
         FunctionProbe& probe = probes[count++];
+        probe = FunctionProbe{};
+        probe.found = true;
         probe.kind = kind;
         probe.inputCount = inputCount;
         probe.angleIn = angleIn;
@@ -719,7 +753,8 @@ struct BenchProbeSetup {
 // expect(probes)로 기대값을 계산해, 기대값 계산이 모르는 probe를 찾지 않을 때까지 probe만 넣은
 // 시스템의 컴파일·실행을 되풀이한다(probe 값을 모으는 패스에는 시험 호출이 필요 없다 — 모듈 시험의
 // 컴파일 시간). 마지막 패스는 build(function)의 시험 호출과 probe를 한 시스템에 넣어 돌리고
-// check(run)을 부른다(비교하는 probe bit는 시험 호출과 같은 시스템의 값이다).
+// check(run)을 부른다. 기대값은 앞 패스 bit로 계산했으므로, 마지막 패스는 다시 읽은 probe bit가
+// 앞 패스와 같다고 단언한다(그래서 비교에 쓴 bit는 시험 호출과 같은 시스템의 값이다 — PUD104).
 template <typename Build, typename Expect, typename Check>
 void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expect,
                      Check&& check) noexcept {
@@ -731,6 +766,7 @@ void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expec
     for (usize pass = 0; pass < FunctionProbePasses; ++pass) {
         probes.Begin();
         expect(probes);
+        probes.Prune();
         const bool complete = probes.Complete();
         BenchFunctionEmitter function(scripts);
         if (complete) {
@@ -741,8 +777,9 @@ void BenchWithProbes(const BenchProbeSetup& setup, Build&& build, Expect&& expec
         BenchFunctionCompile compiled(function, setup.determinism, setup.localSpace);
         REQUIRE(compiled.Clean());
         BenchExecution run(compiled.compiled.data, setup.values);
-        probes.Read(run);
+        const bool same = probes.Read(run);
         if (complete) {
+            CHECK(same);
             check(run);
             return;
         }
