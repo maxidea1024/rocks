@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/ObjectRemapTable.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <Object/ObjectRegistry.h>
@@ -72,11 +73,21 @@ Result<bool> SelectionSet::Remap(const ObjectRemapInput& input) noexcept {
         (void)next.TryPushBack(mapped); // 확보했다
     }
 
-    // handle이 같아도 형이 새 revision이면 Inspector가 새 스키마로 다시 지어야 한다.
+    // handle이 같아도 형이 새 revision이면 Inspector가 새 스키마로 다시 지어야 한다. 형을 읽지
+    // 못하면 바뀐 것으로 알린다(옛 스키마를 그대로 두지 않는다).
     bool revised = false;
     for (usize index = 0; !revised && table.HasRevisedTypes() && index < next.Size(); ++index) {
         auto lease = history.Registry().AcquireType(history.Access(), next[index]);
-        revised = lease && table.IsRevised(lease.Value().Id());
+        if (!lease) {
+            Log::Warning(LogEditorBackend,
+                         "The selection could not check the revised types after the Sparks reload "
+                         "({Error}); it is reported as reinstanced",
+                         ErrorCodeName(lease.Error()));
+            revised = true;
+            break;
+        }
+
+        revised = table.IsRevised(lease.Value().Id());
     }
 
     if (!changed && !revised) {

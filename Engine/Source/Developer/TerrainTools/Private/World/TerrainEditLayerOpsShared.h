@@ -124,7 +124,8 @@ Result<void> TerrainLayerOpsRecordEntry(TerrainChangeSink& sink, const TerrainLa
 ErrorCode TerrainLayerOpsFailed(const Guid& terrain, StringView operation, StringView what,
                                 ErrorCode error) noexcept;
 
-// 편집 원천 묶음을 연다(실패는 원인을 적은 Error와 그 오류).
+// 편집 원천 묶음을 연다(실패는 원인을 적은 Error와 그 오류). 묶음의 layer 순서가 stack.guids와
+// 다르면 불변식 위반 Error와 InvalidArgument다(layer 번호를 두 쪽에 같이 쓴다).
 Result<TerrainWorldEdit> TerrainLayerOpsOpenEdit(World& world, const TerrainLayerOpsStack& stack,
                                                  StringView operation,
                                                  TerrainChangeSink& sink) noexcept;
@@ -154,8 +155,11 @@ struct TerrainLayerOpsListChange {
     // insert면 이 layer를 position에 넣는다.
     ObjectHandle inserted{};
     bool insert = false;
-    // 빼기면 position부터 count개를 끝에서부터 뺀다(Collapse All은 1번부터 끝까지).
+    // 빼기면 position부터 count개를 끝에서부터 뺀다(Collapse All은 1번부터 끝까지). 중간에
+    // 실패하면 뺀 handle을 제자리에 다시 넣는다(되돌리기도 실패하면 Partial과 Error).
     usize count = 1;
+    // 되돌릴 원래 목록이다(TerrainLayerOpsChangeList가 채운다).
+    const TerrainLayerOpsStack* stack = nullptr;
 };
 
 // editLayers를 바꾼다(EditObjects 한 번 — 출처 Tool, 항목 editLayers Committed). 실패는 원인을

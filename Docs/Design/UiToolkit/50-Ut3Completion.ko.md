@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 8(2026-12-16).
+- 상태: 개정 11(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -40,6 +40,9 @@
     - UE 5.8 기준값을 쟀다(50.5절). 실행 인자에 trace 채널 `region`을 더했다(영역 표시가 이 채널이다). 배경 절전은 끄지 않았다. 그래서 프레임 전체 시간은 쓰지 않고 Slate 구간만 프레임마다 합한다(50.2절 "UE 기준값").
     - 첫 실측 동안 다른 세션의 빌드가 CPU를 거의 다 써서 시간 값은 잠정이다. 판정 측정은 모든 세션의 빌드를 멈추고 한다(50.2절 "기계 부하").
   - 개정 8(UB3 설계 — 구현 앞): 50.6절. Output Log 새 줄 증분(sink `ReadSince`, 목록 `RefreshItems`), 잰 높이 목록 위치 누적 트리, 실행기 CPU 부하 확인, 최종 측정 절차. 50.3절 UB3 행을 UB3a–UB3d로 나눴다.
+  - 개정 9(3c138d783 리뷰 반영 + UB3a 구현): `RefreshItems`가 번호로 쥔 상태를 키로 이어 가고 누름 기록·맨 위 항목 자리를 지킨다, 가상 함수·`TreeView` 재정의·배치 중 미룸, `ReadSince` 결과·빈 sink 정의, 줄 상한 경고는 새 항목만, UB3b 할당 수 출처·시험 격자, UB3c 바쁜 시간 식·구간 최대·시간 헤더, UE 근거 나눔.
+  - 개정 11(924e5a053 리뷰 반영 + UB3c 구현): 잰 높이 배치의 높이는 키로 찾는다, 잰 높이 표 상한 없음·할당 근거 정정, UB3c 결과 enum·250 ms 구간·데움 프레임 사전 확인·Busy 거절, 시험(잰 높이 `RefreshItems`, 배치 중 원본 축소, `TreeView` `RefreshItems`, 끝 경계).
+  - 개정 10(f15471100 리뷰 반영 + UB3b 구현): `ReadSince` 덧붙이기는 두 배 성장(정확한 크기 재할당이 tick마다 전체를 옮겼다), 배치 전 입력도 붙은 행의 키로 번호를 낸다, `SelectRange` 범위 검사, 맨 위 항목 찾기 범위, `Editor` 장면 덧붙이기 판정, UB3b 위치 누적 트리·잰 높이 표 성장 수(`heightCacheGrowths`)를 뺀 할당 비교(결정).
 - 근거:
   - 9장 UT3 행, 8장 UV9.
   - [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절: 500개 visible widget·초당 100번 model update에서 UI CPU p95 ≤1 ms·GPU p95 ≤0.75 ms. virtual list 비용은 전체 item 수가 아니라 visible 수에 비례한다.
@@ -132,7 +135,7 @@ Rocks는 같은 경계를 이렇게 잰다.
 - 기계 부하: 판정 측정은 이 기계의 다른 작업(다른 세션의 빌드·시험)을 멈춘 상태에서만 한다. 개정 7의 첫 실측은 다른 빌드가 CPU를 거의 다 쓰던 때라 시간 값이 잠정이다(50.5절).
   - 측정 전에 모든 세션에 빌드·시험 멈춤을 공지하고, 끝나면 재개를 공지한다.
   - Rocks 세 장면과 UE 기준값을 같은 멈춤 구간에 이어서 잰다(서로 견줄 수 있게).
-  - 실행기가 부하를 확인하는 조건(측정 앞뒤 다른 프로세스 CPU 사용률 — 넘으면 거절)은 UB3에서 설계·구현한다.
+  - 실행기가 부하를 확인하는 조건(다른 프로세스 CPU 사용률 — 넘으면 거절)은 50.6절 UB3c다.
 - 렌더 lane 방식: Thread다(제품 경로). `--lane=inline`이면 결과에 "참고"로 적고 판정하지 않는다. inline에서는 렌더 lane 기록이 게임 lane 제출 단계 안에서 돌아 두 lane을 나눌 수 없다.
 
 #### CPU 측정
@@ -346,8 +349,8 @@ Rocks는 같은 경계를 이렇게 잰다.
 |---|---|---|
 | UB1 | `FrameStats` 표본 모드(단계별 p50·p95·최대)와 `SlotWait` 단계, `LaneUiRenderer` 대기 시간, `UiLaneRender`·`UiLaneBuild`·`UiLaneExecute` CPU 구간과 실행 잔여, `PaintList::PaintingElements`, `QueryDesktopSessionLocked`. `UiDemo --budget=`·`--budget-frames=`: 실행 조건 확인, trace 세션·파일, 데움·측정, 결과 JSON·로그·종료 코드. 장면 `Game`·`Editor`·`VirtualList`, 보이는 Element 수, `ListViewStats`·세는 allocator. CPU 목표 대조. 시험 `UiFramework_CommandsHandledKeyBlocksGlobal`. UE 5.8 기준값 측정 | `FrameStats` 백분위 시험(주입 표본 — 시간에 기대지 않음). `ListViewStats` 시험(스크롤이 `Refresh`·`RebuildTops`·`RebuildHierarchy`를 부르지 않음). 명령 시험 통과. 세 장면 CPU 측정과 UE 기준값을 이 장에 적음 |
 | UB2 | `UiLaneRenderer::SetGpuTrace`(그래프에 장부를 넘김)·`recordings`, `LaneUiRenderer::LastFrameNumber`, RenderGraph `GraphSubmit`·`GraphAcquire` 구간, Developer 모듈 `UiBudgetAnalysis`(lane·GPU 집계), budget 실행기의 통지 `Consume`·끝의 GPU 완료 대기, 경우마다 K·timestamp 무효 수, timestamp 미지원 거절, GPU 목표 대조. 39ab9dfea 리뷰 반영(잔여 정의·짓기·`ModelUpdate`·VirtualList 확인·고정 폭 행 글·경우마다 잠금 확인·`drawnWindows`) | UI 렌더러 GPU 구간 시험(가짜 timestamp 장치 → `TraceModel`에 UI pass GPU 구간), 집계 시험(주입 구간·프레임 — 측정 창·잔여·짓기·손실 Error, GPU 맞춤·pass 합·그래프 합·빠진 프레임 Error), 그리기 Element hook 시험. 세 장면 GPU 측정을 이 장에 적음 |
-| UB3a | Output Log 새 줄 증분(50.6절): `RingLogSink::ReadSince`, `OutputLog` 덧붙이기·앞 버림·거르기 변경 때만 전체, `ListView::RefreshItems`·`TableRowSource::UpdateRow` | sink·Output Log·목록 시험(새 줄만 묶음, 키가 같은 행은 유지, 거르기 변경은 전체). `Editor` 장면 측정 중 목록 `Refresh` 0 |
-| UB3b | 잰 높이 목록 위치 누적 트리(50.6절) | 위치·시작 줄이 단순 합과 같다는 시험, 스크롤 중 `RebuildTops` 0. `VirtualList` 세 크기 할당 같음 |
+| UB3a | Output Log 새 줄 증분(50.6절): `RingLogSink::ReadSince`, `OutputLog` 덧붙이기·앞 버림·거르기 변경 때만 전체, `ListView::RefreshItems`·`TableRowSource::UpdateRow` | sink·Output Log·목록 시험(새 줄만 묶음, 키가 같은 행은 유지, 거르기 변경은 전체). `Editor` 장면 측정 중 목록 `Refresh` 0·만든 행 0·`RefreshItems` 프레임 수 이상 |
+| UB3b | 잰 높이 목록 위치 누적 트리(50.6절) | 위치·시작 줄이 단순 합과 같다는 시험, 스크롤 중 `RebuildTops` 0. `VirtualList` 세 크기 할당(잰 높이 표 성장 제외) 같음 |
 | UB3c | 실행기 CPU 부하 확인(50.6절): 플랫폼 `QueryCpuTimes`, 경우마다 다른 프로세스 부하·거절, 결과 JSON | 부하 계산 시험(주입 시간), 넘으면 거절하는 실행기 경로 |
 | UB3d | 최종 측정(50.6절): 모든 세션 멈춤 공지, Rocks 세 장면과 UE 기준값을 이어서, 재개 공지 | 모든 장면이 목표 안, 50.5절에 확정 값·UE 기준값 |
 
@@ -420,46 +423,64 @@ Rocks는 같은 경계를 이렇게 잰다.
 
 #### UB3a Output Log 새 줄 증분
 
-- UE: `SubmitPendingMessages`가 새 메시지를 덧붙이고, 목록 행은 `STableViewBase`의 `WidgetGenerator`가 항목별로 쥔다. `RequestListRefresh`는 남은 항목의 행을 그대로 두고 새 항목만 만든다. 모두 다시 만드는 것은 `RebuildList`다.
+- UE Output Log: 목록이 아니라 `SMultiLineEditableTextBox`와 marshaller다. `SubmitPendingMessages`가 새 메시지만 글 배치에 덧붙인다(`AppendPendingMessagesToTextLayout`, SOutputLog.cpp 997–1138행). 줄 상한이 없어 앞에서 버리는 일이 없다.
+- UE 목록: 행은 `SListView`의 `FWidgetGenerator`가 항목별로 쥔다(SListView.h 985–1169행). `RequestListRefresh`는 남은 항목의 행을 그대로 두고(`GenerateWidgetForItem` 1654–1675행 — OnRefreshRow·SetIndexInList) 새 항목만 만든다. 모두 다시 만드는 것은 `RebuildList`다(2035–2040행). 범위 시작(`RangeSelectionStart`)·키보드 자리(`SelectorItem`)는 항목 자체로 쥔다.
 - 지금 Rocks: `Refresh` 한 번에 sink 전체 복사(`RingLogSink::Read`), 모든 줄 다시 나누기(`RebuildLines`), 모든 줄 다시 거르기·글 복사(`Refilter`), 목록 `Refresh`(보이는 행을 모두 반납하고 다시 묶어 셰이핑)를 한다.
 - `RingLogSink::ReadSince(uint64 afterSequence, uint64& clearEpoch, Array<RingLogEntry>& out)`:
   - 순서 번호가 afterSequence보다 큰 항목만 오래된 순으로 out 끝에 덧붙인다.
-  - 결과는 sink가 쥔 가장 오래된 순서 번호와 `reset`이다. `Clear` 횟수(clearEpoch)가 다르면 `reset`이 참이고 모든 항목을 준다(읽는 쪽이 비우고 다시 짓는다).
+  - 결과는 `Result<RingLogReadSince{reset, oldestSequence, added}>`다. `oldestSequence`는 sink가 쥔 가장 오래된 순서 번호이고, 비었으면 다음에 쓸 번호(`nextSequence_`)다. `Clear` 횟수(clearEpoch — sink는 1에서 시작하고 읽는 쪽은 0에서 시작해 첫 읽기가 reset이다)가 다르면 `reset`이 참이고 모든 항목을 준다(읽는 쪽이 비우고 다시 짓는다).
+  - 시작 자리는 고리 위 이분 탐색이다(용량 1만에 14단계 — 순서 번호가 이어진다는 가정에 기대지 않는다).
   - 할당 실패는 OutOfMemory이고 out·clearEpoch는 그대로다(덧붙인 것을 되돌린다).
+  - 덧붙일 자리는 두 배 성장으로 잡는다(`TryEnsureCapacity`). 정확한 크기(`TryReserve`)는 한 줄마다 out 전체(용량 1만이면 항목 1만 개 — 글 둘씩)를 옮겨 덧붙이기가 다시 항목 수 비례가 된다(f15471100 리뷰 M1).
   - 기존 `Read`는 그대로 둔다(전체가 필요한 쪽).
 - `OutputLog`:
   - 새 항목만 줄로 나눠 `lines_` 끝에 붙이고, 새 줄만 거르고 글을 만들어 `visible_`·`visibleText_` 끝에 붙인다. 새 분류는 지금처럼 이름순으로 더한다(새 분류는 켜진 채라 앞 줄의 거르기는 바뀌지 않는다).
   - sink가 버린 항목(가장 오래된 번호보다 작은 순서 번호)은 앞에서 뺀다. 자리 번호는 절대 번호와 앞 기준값으로 쥐고, 뺀 수가 남은 수 이상일 때만 배열을 당긴다(줄마다 상환 O(1)).
+  - 줄 상한(메시지당) 경고는 아직 알리지 않은 항목에만 한 번 낸다(알린 마지막 순서 번호를 쥔다). 다시 짓기마다 경고하면 Strata처럼 이 sink가 도구 로그에 붙은 곳에서 경고가 같은 sink로 돌아와 tick마다 다시 짓고 다시 경고한다.
+  - 덧붙이기에서는 범위 기준을 되살리지 않는다(목록이 키로 이어 간다). 전체 다시 채우기만 `SetRangeAnchorKey`로 되살린다 — 키 찾기는 `OutputLogRowSource::FindRootIndex` 이분 탐색이다(줄 키는 (순서 번호, 줄 번호)라 보이는 순서로 커진다).
   - 전체 `Refilter`는 거르기·검색·분류 켜고 끄기·`ClearLog`·스타일·글꼴 언어가 바뀔 때만이다(UE `MarkMessagesCacheAsDirty`). 읽기 실패·`reset`도 전체다.
   - 덧붙이기는 목록 `RefreshItems`를, 전체는 `Refresh`를 부른다.
 - `ListView::RefreshItems()`(UE `RequestListRefresh`):
   - 항목 수·순서가 바뀐 것을 받아들이되, 붙은 행 가운데 같은 키가 아직 있는 행은 반납하지 않고 둔다. 새 자리의 항목은 새로 묶는다.
   - 같은 키인데 `TableItem`이 다르면(목록 번호·깊이·펼침 등) `TableRowSource::UpdateRow(row, previous, item)`를 부른다. 기본은 `BindRow`다. `OutputLogRowSource`는 목록 번호만 다를 때 아무것도 하지 않는다(행 글은 키로 정해진다).
-  - 키 찾기는 붙은 행 수만큼이다(보이는 행 — 항목 수 비례가 아니다). 선택 정리(없어진 키)는 `Refresh`와 같다.
+  - 키 찾기는 붙은 행 수만큼이다(보이는 행 — 항목 수 비례가 아니다). 남긴 행이든 아니든 `items_`에는 새 `TableItem`을 둔다(뒤의 `SetRowSelected`·`ReleaseRow`가 맞는 항목을 받는다).
+  - 선택 정리(없어진 키)는 `Refresh`와 같이 선택이 있으면 항목 수 비례다. UE도 갱신마다 `UpdateSelectionSet`(SListView.h 1467–1508행, STableViewBase.cpp 439행)으로 O(N)이다 — 스펙 주의로 둔다. `IsSelected`가 배열을 훑는 것(Ctrl+A 뒤 행마다 O(선택 수))은 UE(TSet)보다 나쁘다 — 선택 집합 해시는 UB3 밖 후속이다.
+  - 상태는 키로 이어 간다(UE가 항목을 쥐는 것과 같은 결과). 요청 항목·키보드 자리·범위 기준은 번호와 함께 키를 쥐고, `RefreshItems` 뒤 첫 사용(배치·키 이동·누름) 전에 키로 새 번호를 찾는다(`ListView::LocateItem` — 기본은 `TableRowSource::FindRootIndex`, 원본이 이분 탐색으로 재정의할 수 있고 트리는 펼친 행 목록을 훑는다). 빠진 키의 상태는 지운다. 누르고 있는 행 기록(`presses_`)은 키라 남은 행의 것을 둔다(반납한 행의 것만 지운다 — 로그가 흐르는 동안 누르던 클릭이 취소되지 않는다).
+  - 다시 채움 뒤 배치 전에 온 입력(입력 처리기 안의 `Refresh`·`RefreshItems` 뒤 같은 프레임 입력)은 붙은 행·`first_`가 옛 항목 목록 기준이다. 붙은 행의 번호는 늘 `RowIndex`로 낸다 — 다시 채움이 걸려 있으면 행의 키로 찾고(빠진 키면 그 누름·초점을 무시), 아니면 `first_` + 행 자리다(행 누름·터치 놓기·키보드 자리의 초점 행·기준 없는 키 이동 시작). `SelectRange`는 범위 밖 번호를 InvalidArgument와 Error 로그로 거절한다(계약 위반 — 조용히 줄이지 않는다).
+  - 키로 다시 찾는 비용: `ReanchorIndices`는 상태 셋, `RowIndex`는 입력 한 번에 하나를 `LocateItem`으로 찾는다 — 기본 원본은 항목 수 비례(선형)이고, 큰 원본은 `FindRootIndex`를 재정의한다(Output Log는 이분 탐색).
+  - 고정 높이 목록은 요청 항목이 없으면 보던 맨 위 행 가운데 남은 첫 항목이 같은 자리에 오게 스크롤 위치를 옮긴 줄 수 × 행 높이만큼 고친다(0과 끝에서 막는다). 옛 줄은 지난 배치의 한 줄 항목 수로 낸다(폭이 바뀐 프레임의 타일). 찾기는 옛 창 앞뒤로 붙은 행 수만큼 넓힌 범위에서 하고, 없으면 마지막 붙은 행 하나만 `LocateItem`으로 찾는다(붙은 행마다 선형 찾기를 하지 않는다). 앞 항목이 빠져도 보던 글이 밀리지 않는다. 잰 높이 목록은 지금의 앞 기준 항목(anchor 키)이 같은 일을 한다. UE는 스크롤 위치가 항목 번호라 앞 항목이 빠지면 글이 밀린다 — Rocks가 낫게 둔 차이다(UE 목록에는 앞 버림 장면이 없어 UE 기준값 덤프 대상이 아니다).
+  - 가상 함수다. `TreeView`는 재정의해 펼친 행 목록을 다시 만들게 한다(UE `STreeView::RequestTreeRefresh`). 배치 중에 부르면 `Refresh`처럼 배치 뒤로 미루고, 둘 다 걸렸으면 `Refresh`가 이긴다.
   - `ListViewStats`에 `itemRefreshes`(RefreshItems 수)와 `rowsKept`(유지한 행 수)를 더한다.
   - `Refresh`(UE `RebuildList`)는 지금 뜻 그대로다. 원본의 같은 키 내용이 바뀌어 행을 다시 묶어야 하면 `Refresh`를 쓴다.
 - 시험:
   - sink `ReadSince`: 새 항목만, 덮어써 버린 항목의 가장 오래된 번호, `Clear` 뒤 reset, 할당 실패 때 out 그대로.
   - `OutputLog`: 새 줄 한 개에 다시 묶은 행이 끝 행 하나(셰이핑 수), 거르기·검색 변경은 전체, sink가 버린 앞 줄이 보이는 줄에서 빠짐, 앞 당기기 뒤 자리·선택 유지.
-  - `ListView::RefreshItems`: 같은 키 행 인스턴스 유지, 목록 번호만 바뀐 행은 `UpdateRow`, 없어진 키 행은 반납.
-- `Editor` 장면: 측정 중 Output Log 목록 `Refresh` 0을 결과에 적고 확인한다.
+  - `ListView::RefreshItems`: 같은 키 행 인스턴스 유지, 목록 번호만 바뀐 행은 `UpdateRow`, 없어진 키 행은 반납. 앞 항목이 빠진 뒤 범위 기준(Shift 누름 범위)·키보드 자리(아래 이동)가 같은 항목, 누르고 있던 행의 클릭 알림, 맨 위 항목 자리 유지, 빠진 기준 키는 지움.
+- `Editor` 장면: 측정 중 Output Log 목록이 `Refresh` 0, 만든 행 0, `RefreshItems`가 프레임 수 이상인지 본다(덧붙이기 판정 — 스크롤 장면의 "다시 쓴 행이 프레임 수 이상"과 다르다). 프레임당 할당 수는 결과에 적고, 한도는 UB3d 실측 전이라 아직 판정하지 않는다(항목 수 비례 재할당은 sink 시험 `RingLogSinkReadSinceGrowsTheOutputGeometrically`가 막는다).
 
 #### UB3b 잰 높이 목록 위치 누적 트리
 
 - UE: `STableViewBase`는 스크롤 위치를 항목 단위로 쥐어 보이는 행만 잰다. Rocks는 화소 단위 스크롤 API(`SetScrollOffset`·`ScrollOffset`)를 두므로 위치표를 증분으로 고친다.
 - 항목 번호 위 누적 트리(Fenwick) 둘: 잰 높이 합 M, 잰 항목 수 C. 항목 i의 위 y = M(i) + e × (i − C(i))다(e = 추정 높이 — 바뀌어도 트리는 그대로).
   - 새로 잰 높이·바뀐 높이는 O(log N) 갱신이다. 오프셋에서 시작 줄 찾기는 트리 내림(마디 합 = M + e × (마디 길이 − C)) O(log N)이다.
-  - 다시 짓기(O(N), `RebuildTops`로 센다)는 `Refresh`·`RefreshItems`·`SetRowHeightMode`·`InvalidateRowHeights`·항목 수 변경 때만이다.
-  - 앞 기준 항목(anchor)은 번호와 키를 같이 쥐고, 그 번호의 키가 같으면 찾지 않는다(지금은 배치마다 항목 전체를 훑는다).
-- 시험: 무작위 높이에서 위치·시작 줄·끝이 단순 합과 같다, 스크롤만 하면 `RebuildTops` 0, 높이가 바뀐 행 뒤 위치.
-- `VirtualList`: `MeasuredList` 세 크기 모두 `RebuildTops` 0, 할당이 `List`·`Tree`와 같다.
+  - 다시 짓기(O(N), `RebuildTops`로 센다)는 `Refresh`·`RefreshItems`·`SetRowHeightMode`·`InvalidateRowHeights`·항목 수 변경 때만이다. 다시 짓기는 칸마다 그 항목 값을 둔 뒤 부모 칸(i + lowbit(i))으로 더해 올린다(O(N)).
+  - 배치 안 반복(잰 높이가 추정과 달라 보이는 행이 바뀜, 최대 세 번)은 트리를 고칠 뿐 다시 짓지 않는다. 보이는 행의 위치는 첫 행 위 y(트리 질의 한 번)에서 행 높이를 차례로 더해 낸다.
+  - 앞 기준 항목(anchor)은 번호와 키를 같이 쥐고, 그 번호의 키가 같으면 찾지 않는다(아니면 `LocateItem`).
+- 시험: 무작위 높이에서 위치·시작 줄·끝이 단순 합과 같다, 스크롤만 하면 `RebuildTops` 0, 높이가 바뀐 행 뒤 위치. 높이와 오프셋은 정확히 표현되는 값(1/4 px 격자)으로 고른다 — 트리 부분합은 차례 합과 더하는 순서가 달라 double 마지막 bit가 다를 수 있고, 경계(`top <= offset`)에 걸리면 시작 줄이 하나 달라진다.
+- `VirtualList`: `MeasuredList` 세 크기 모두 `RebuildTops` 0.
+- 할당 수(결정 — 권장안): 50.5절의 100개 6000 대 1만·100만 6002는 잰 높이 표(`measured_`, 키별 HashMap)가 새 키를 잴 때 두 배로 자란 것이다. 장면은 끝에 닿으면 되돌아가므로 100개는 데움 동안 키 100개를 다 재어 측정 중에 표가 자라지 않고, 큰 목록은 측정 중에도 새 키를 잰다. 시험(`UiFramework_ListMeasuredScrollWorkIsIndependentOfItemCount` — 세 크기 모두 처음부터 같은 거리를 내림)에서는 세 크기 할당이 같다.
+  - 표 자리를 항목 수만큼 미리 잡으면 100만 항목에 수십 MB(칸 200만 × 수십 B)를 늘 쥔다. 번호별 float 배열은 4 MB지만 번호가 바뀌는 `RefreshItems`마다 다시 맞춰야 한다(트리 둘은 이미 100만 항목에 12 MB). 표는 잰(본) 키 수에 비례하고 항목 수와 무관해 그대로 둔다. 상한은 없다 — 100만 목록을 끝까지 훑으면 키 100만 개다(UE는 잰 높이를 쥐지 않고 보이는 행만 잰다 — 스크롤 위치가 항목 단위라 필요 없다).
+  - 배치 안 높이는 번호가 아니라 키로 찾는다(요청 항목은 요청 키, 붙은 행은 행의 키). 행 묶기 콜백이 배치 중에 원본을 줄여도(26.10절) 원본의 지금 항목 수 밖을 읽지 않는다.
+  - `ListViewStats::heightCacheGrowths`(표 용량이 바뀐 삽입 수 — 할당 하나)를 센다. 크기별 할당 비교는 `allocations − heightCacheGrowths`로 한다. 결과 JSON·로그에 성장 수를 적는다.
 
 #### UB3c 실행기 CPU 부하 확인
 
-- PlatformBase `Cpu.h`에 `QueryCpuTimes()`를 둔다: 기계 전체 바쁜 시간·전체 시간과 이 프로세스 CPU 시간(100 ns 단위 누적). Windows는 `GetSystemTimes`·`GetProcessTimes`다. 다른 플랫폼은 Unsupported이고 실행기는 경고를 남기고 진행한다(잠금 확인과 같다 — UT3 판정은 Win64).
-- 경우마다 측정 시작과 끝에 읽어 다른 프로세스 부하 = (Δ전체 바쁨 − Δ이 프로세스) ÷ Δ전체를 낸다. `BudgetOtherCpuLoadLimit`(0.10)를 넘으면 그 경우를 거절한다(Error, 종료 코드 1). 값은 결과 JSON `otherCpuLoad`에 적는다.
-- 장면 시작 전에 1초 동안 같은 값을 재서 넘으면 데움 전에 거절한다.
-- 계산은 순수 함수로 두고 주입 값으로 시험한다(시간에 기대지 않음).
+- PlatformBase `Platform/Clock.h`에 `platform::QueryCpuTimes(CpuTimes&)`를 둔다(명령어 확장 감지용 `Cpu.h`가 아니라 시간 쪽 헤더 — UE 대응은 `FPlatformTime::GetCPUTime`, WindowsPlatformTime.cpp 112행): 기계 전체 바쁜 시간·전체 시간과 이 프로세스 CPU 시간(100 ns 단위 누적). 결과는 `CpuTimesQuery`(Ok·Unsupported·Failed)다 — PlatformBase에는 `Result`가 없다. Windows는 `GetSystemTimes`·`GetProcessTimes`다 — `GetSystemTimes`의 kernel 값에 idle이 들어 있어 바쁜 시간 = kernel − idle + user다(kernel < idle이면 Failed). 다른 플랫폼은 Unsupported이고 실행기는 경고를 실행에 한 번 남기고 진행한다(잠금 확인과 같다 — UT3 판정은 Win64). Failed는 Error다.
+- 다른 프로세스 부하 = (Δ전체 바쁨 − Δ이 프로세스) ÷ Δ전체다(`UiBudgetAnalysis/BudgetCpuLoad.h`의 `BudgetOtherCpuLoad` — Δ전체가 0이면 0, 0–1로 자름). 경우 평균은 잠깐 몰린 빌드를 가리므로 프레임 경계에서(sleep 없이) 250 ms가 지났으면 읽어 그 구간 부하의 최대도 낸다. 프레임 수가 아니라 시간으로 나눈 것은 프레임 빈도가 장면마다 달라 짧은 구간이 OS 갱신 단위(15.6 ms)에 흔들리기 때문이다. 간격을 채우지 못한 끝 구간은 평균에만 들어가고, 채운 구간이 없으면 최대는 평균이다.
+- 평균이나 구간 최대가 `BudgetOtherCpuLoadLimit`(0.10)를 넘으면 그 경우를 거절한다(Busy와 Error, 종료 코드 1). 측정 프레임의 값은 결과 JSON 경우마다 `otherCpuLoad`·`otherCpuLoadPeak`(읽지 못한 플랫폼은 null)와 로그에 적는다.
+- DWM(창 합성)과 백신 검사(trace 파일 쓰기 검사 등)도 "다른 프로세스"로 센다 — 결과 해석 때 그렇게 읽는다.
+- 측정 전 확인은 1초 sleep 대신 데움 프레임(120) 동안 같은 값을 잰다(시간으로 기다리지 않는다). 넘으면 측정 전에 거절한다.
+- 계산은 순수 함수로 두고 주입 값으로 시험한다(시간에 기대지 않음 — `UiBudgetAnalysis_CpuLoad*`).
 - UE 기준값 실행 스크립트도 같은 값을 PowerShell로 재서 기록한다(scratchpad 도구 — 저장소 밖).
 
 #### UB3d 최종 측정

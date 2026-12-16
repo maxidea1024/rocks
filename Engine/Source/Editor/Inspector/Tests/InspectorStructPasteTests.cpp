@@ -3,6 +3,7 @@
 #include "../Private/InspectorActorLayout.h"
 #include "../Private/InspectorStructText.h"
 
+#include <Base/Compiler.h>
 #include <Core/Math/Quaternion.h>
 #include <Core/Math/Rotator.h>
 #include <Inspector/InspectorClassLayout.h>
@@ -290,7 +291,7 @@ TEST(InspectorStructPaste_PropertyRowsAndMixedValues) {
              [&](InspectorMathProbeComponent& value) noexcept { spins[1] = value.spin; });
     CHECK(SameRotation(spins[0], Rotator<double>(0.0, 45.0, 0.0).ToQuaternion()));
     CHECK(SameRotation(spins[1], Rotator<double>(0.0, 45.0, 0.0).ToQuaternion()));
-    CHECK(Describe(source, offset).displayName == StringView("Offset"));
+    CHECK(Describe(source, offset).displayName.text.SourcePattern() == StringView("Offset"));
 }
 
 } // namespace inspector_struct_paste_tests_file

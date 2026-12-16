@@ -27,12 +27,19 @@ namespace rocks::editor {
 //   // 매 Tick: rebuild.Pump(listener);
 class ROCKS_EDITORBACKEND_API ProjectRebuild final {
 public:
-    // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다)과 결과에 남기는 마지막 줄 수다.
+    // 출력 한 줄의 byte 상한(넘으면 잘라 보낸다 — 구조 출력은 MaxStructuredLineBytes, 32.120절
+    // S1)과 결과에 남기는 마지막 줄 수다. 마지막 줄 고리는 줄마다 앞 MaxLineBytes만 담는다.
     static constexpr usize MaxLineBytes = 4096;
+    static constexpr usize MaxStructuredLineBytes = 64 * 1024;
     static constexpr usize LastLineCapacity = 8;
-    // 인자 칸 수(두 명령의 인자 수에 EI6f4 `--json` 자리 하나)와 지금 명령이 넘기는 인자 수다.
-    static constexpr usize ArgumentCapacity = 10;
+    // 명령이 늘 넘기는 인자 수와, 구조 출력(`--format json`)·은퇴(`--retire-ids <목록>`) 쌍 둘을
+    // 더한 인자 칸 수다(32.119절 c1-D1).
     static constexpr usize CommandArgumentCount = 9;
+    static constexpr usize OptionalArgumentCount = 4;
+    static constexpr usize ArgumentCapacity = CommandArgumentCount + OptionalArgumentCount;
+    // 인자 글 저장소 크기다(경로 넷과 은퇴 항목 상한만큼).
+    static constexpr usize ArgumentTextBytes =
+        4 * 4096 + MaxRetireIdsPerCompile * (MaxRetireIdBytes + 1);
     // 한 Pump가 읽는 byte 상한이다(빠르게 쏟는 도구가 UI 스레드를 붙잡지 않게 — 남은 것은 다음
     // Pump).
     static constexpr usize MaxReadBytesPerPump = 64 * 1024;
@@ -44,16 +51,17 @@ public:
     ProjectRebuild& operator=(const ProjectRebuild&) = delete;
 
     // 빌드를 시작한다. 결과·마지막 줄을 비우고 Running이 된다. 오류: 이미 Running이면 Busy
-    // (상태 그대로), 입력이 비었으면 InvalidArgument, 인자가 칸보다 길면 CapacityExceeded(둘 다
-    // 상태 그대로), 도구를 시작하지 못하면 그 원인(FileErrorCode — 상태 Failed, FailureText에
-    // 경로와 OS 원인).
+    // (상태 그대로), 입력이 비었거나 은퇴 항목이 틀리면(빈 항목·쉼표·`:` 없음·Game 명령)
+    // InvalidArgument, 인자가 칸보다 길거나 은퇴 항목이 상한(MaxRetireIdsPerCompile
+    // 개·MaxRetireIdBytes byte)을 넘으면 CapacityExceeded(둘 다 상태 그대로), 도구를 시작하지
+    // 못하면 그 원인(FileErrorCode — 상태 Failed, FailureText에 경로와 OS 원인).
     Result<void> Start(const ProjectRebuildRequest& request) noexcept;
 
     // Running이면 끝났는지 먼저 보고, 읽을 수 있는 출력을 MaxReadBytesPerPump까지 읽어 줄마다
-    // listener.OnOutputLine과 로그(Info)를 보낸다(잘못된 UTF-8 byte는 '?'로 바꾼다). 끝남을 이 호출
-    // 앞에서 보았고 출력을 다 읽었으면(끝난 자식의 출력은 이미 pipe에 있다) 남은 조각을 한 줄로
-    // 보내고 상태를 정한 뒤 listener.OnFinished다. 출력을 읽지 못하면(OS 오류) 도구를 끝내고
-    // Failed로 간다. Running이 아니면 할 일이 없다.
+    // listener.OnOutputLine과 로그(Info — 구조 출력이면 로그 없음)를 보낸다(잘못된 UTF-8 byte는
+    // '?'로 바꾼다). 끝남을 이 호출 앞에서 보았고 출력을 다 읽었으면(끝난 자식의 출력은 이미 pipe에
+    // 있다) 남은 조각을 한 줄로 보내고 상태를 정한 뒤 listener.OnFinished다. 출력을 읽지 못하면(OS
+    // 오류) 도구를 끝내고 Failed로 간다. Running이 아니면 할 일이 없다.
     void Pump(ProjectRebuildListener& listener) noexcept;
 
     // Running이면 도구를 끝내고 Cancelled로 둔다(다음 Pump가 남은 출력과 OnFinished를 보낸다).
@@ -104,17 +112,20 @@ private:
     ProjectRebuildState state_ = ProjectRebuildState::Idle;
     ProjectToolCommand command_ = ProjectToolCommand::Game;
     const LogCategory* log_ = nullptr;
+    bool structured_ = false;
+    // 이번 실행의 줄 상한이다(MaxLineBytes 또는 MaxStructuredLineBytes).
+    usize lineLimit_ = MaxLineBytes;
     bool cancelRequested_ = false;
     bool readFailed_ = false;
     ProjectBuildExit exit_{};
     uint32 exitCode_ = 0;
     // 인자 저장소(Start가 채움)와 그 view다.
-    char argumentText_[4 * 4096]{};
+    char argumentText_[ArgumentTextBytes]{};
     usize argumentStarts_[ArgumentCapacity]{};
     usize argumentBytes_[ArgumentCapacity]{};
     usize argumentCount_ = 0;
     // 줄 조각(끝 LF를 아직 못 본 것)과 잘림 표시다.
-    char line_[MaxLineBytes]{};
+    char line_[MaxStructuredLineBytes]{};
     usize lineBytes_ = 0;
     bool lineTruncated_ = false;
     bool pendingCarriageReturn_ = false;

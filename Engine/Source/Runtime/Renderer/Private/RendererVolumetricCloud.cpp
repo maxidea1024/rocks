@@ -191,9 +191,12 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     parameters->sceneDepth.texture = inputs.halfDepth;
     parameters->skyDistantLightLut.texture = inputs.distantSkyLightLut;
     parameters->forwardLight.skyIrradiance.texture = inputs.skyIrradiance;
+    // 파란 잡음(44.5c절 VC3 — 주 view jitter)은 이 pass만 묶는다.
+    parameters->systemTextures.blueNoise.texture = inputs.blueNoise;
     accesses.Texture(inputs.halfDepth, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.blueNoise, graphics::ResourceAccess::SrvGraphics);
     if (!sceneParameters.systemTextures.perlinNoiseGradient.texture.IsNull()) {
         accesses
             .Texture(sceneParameters.systemTextures.perlinNoiseGradient.texture,
@@ -274,6 +277,24 @@ Result<VolumetricCloudTraceTargets> RendererGpu::AddVolumetricCloudTracePass(
     targets.color = color.Value();
     targets.depth = depth.Value();
     return ResultType::Success(targets);
+}
+
+RendererGpu::VolumetricCloudHistoryHandles
+RendererGpu::LatestVolumetricCloudHistory(RenderSceneId scene, ViewId view) const noexcept {
+    VolumetricCloudHistoryHandles out;
+    if (const SceneBuffers* buffers = FindScene(scene)) {
+        for (const VolumetricCloudHistoryEntry& entry : buffers->latestVolumetricCloud) {
+            if (entry.view == view) {
+                out.color = entry.color;
+                out.depth = entry.depth;
+                out.size = entry.size;
+                out.frameId = entry.frameId;
+                break;
+            }
+        }
+    }
+
+    return out;
 }
 
 } // namespace rocks::render

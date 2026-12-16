@@ -228,11 +228,31 @@ uint8 WeightToByte(uint16 value) noexcept {
     return terrain_shader_math::UnormToByte(ReadMergedWeight(value));
 }
 
+// 병합 결과 8 bit를 쓰는 방식이다. 둘 다 최종 정규화 뒤 16 bit로 묶은 값에서 나온다.
+enum class WeightOutputKind : uint8 {
+    // UE PackWeightmapPS 8 bit(반올림 — MergeWeights).
+    Final,
+    // UE 선택 렌더 읽기 BlitWeightChannelsToUint8(16 bit · 255 / 65535 내림 —
+    // MergeIntermediateWeights).
+    Intermediate,
+};
+
+// 16 bit로 묶은 병합 weight를 kind 방식으로 8 bit로 바꾼다.
+uint8 WeightWordToByte(uint16 packed, WeightOutputKind kind) noexcept {
+    if (kind == WeightOutputKind::Final) {
+        return WeightToByte(packed);
+    }
+
+    return static_cast<uint8>(static_cast<uint32>(packed) * WeightByteMax / WeightWordMax);
+}
+
 // 모든 edit layer 뒤 FinalWeightBlending 정규화(UE PerformFinalWeightBlendingPS — usf:355–394)와 8
 // bit 쓰기를 덩이 하나에 한다. 정점마다 합은 칠 layer 번호 순서로 더한다. 덩이 작업 공간은
 // previous[t · WeightChunkVertices + local]이고 결과는 output[t · vertexCount + first + local]이다.
+// 8 bit 변환은 kind를 따른다.
 void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const uint16* previous,
-                         usize first, usize count, usize vertexCount, Span<uint8> output) noexcept {
+                         usize first, usize count, usize vertexCount, Span<uint8> output,
+                         WeightOutputKind kind) noexcept {
     float blendedSums[WeightChunkVertices];
     for (usize local = 0; local < count; ++local) {
         blendedSums[local] = 0.0f;
@@ -259,21 +279,7 @@ void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const u
                 weight = math::Clamp(weight / blendedSums[local], 0.0f, 1.0f);
             }
 
-            bytes[local] = WeightToByte(PackMergedWeight(weight));
-        }
-    }
-}
-
-// 최종 정규화 없이 edit layer 병합 값을 8 bit로 쓴다(UE 선택 렌더의 읽기 — 16 bit 값 · 255 /
-// 65535 내림). 덩이 작업 공간·출력 자리는 FinalizeWeightChunk와 같다.
-void IntermediateWeightChunk(usize paintLayerCount, const uint16* previous, usize first,
-                             usize count, usize vertexCount, Span<uint8> output) noexcept {
-    for (usize target = 0; target < paintLayerCount; ++target) {
-        const uint16* plane = previous + target * WeightChunkVertices;
-        uint8* bytes = output.Data() + target * vertexCount + first;
-        for (usize local = 0; local < count; ++local) {
-            bytes[local] = static_cast<uint8>(static_cast<uint32>(plane[local]) * WeightByteMax /
-                                              WeightWordMax);
+            bytes[local] = WeightWordToByte(PackMergedWeight(weight), kind);
         }
     }
 }
@@ -363,14 +369,6 @@ bool IsValidPaintLayerBlend(const TerrainPaintLayerBlend& blend) noexcept {
            static_cast<uint8>(TerrainLayerBlendMethod::PremultipliedAlphaBlending);
 }
 
-// 병합 결과를 쓰는 방식이다.
-enum class WeightOutputKind : uint8 {
-    // 최종 정규화와 UE PackWeightmapPS 8 bit(MergeWeights).
-    Final,
-    // edit layer 병합까지만, 내림 8 bit(MergeIntermediateWeights).
-    Intermediate,
-};
-
 // MergeWeights·MergeIntermediateWeights 본체다(검사·오류는 둘이 같다).
 Result<void> MergeWeightsAs(Span<const TerrainPaintLayerBlend> paintLayers,
                             Span<const TerrainWeightMergeLayer> editLayers, usize vertexCount,
@@ -429,12 +427,7 @@ Result<void> MergeWeightsAs(Span<const TerrainPaintLayerBlend> paintLayers,
             previous = merged;
         }
 
-        if (kind == WeightOutputKind::Final) {
-            FinalizeWeightChunk(paintLayers, previous.Data(), first, count, vertexCount, output);
-        } else {
-            IntermediateWeightChunk(paintLayerCount, previous.Data(), first, count, vertexCount,
-                                    output);
-        }
+        FinalizeWeightChunk(paintLayers, previous.Data(), first, count, vertexCount, output, kind);
     }
 
     return Result<void>::Success();

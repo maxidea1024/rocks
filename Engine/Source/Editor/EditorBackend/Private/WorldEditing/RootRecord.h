@@ -27,7 +27,7 @@ public:
     bool Covers(ObjectHandle handle) const noexcept override;
     // Actor·전·뒤 루트를 바꾼다(15장 15.13절 4). Actor가 ended면 Destroyed, 루트가 ended면 null이다
     // (루트 없음과 같다).
-    Result<void> RemapObjects(const ObjectRemapTable& table) noexcept override;
+    Result<bool> RemapObjects(const ObjectRemapTable& table) noexcept override;
     usize BoxCount() const noexcept override;
     // Actor다(19장 19.3절 — 루트는 Actor 패키지 안이다).
     void VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept override;

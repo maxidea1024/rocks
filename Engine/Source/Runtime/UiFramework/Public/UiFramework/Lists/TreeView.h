@@ -34,11 +34,14 @@ public:
     Result<void> SetExpandedRecursive(uint64 key, bool expanded) noexcept;
     NavigationBoundary OnNavigation(uint32 user, FocusDirection direction) noexcept override;
     void Refresh() noexcept override;
+    // 펼친 행 목록을 다시 만들고(원본 계층이 바뀌었을 수 있다) 붙은 행은 키로 남긴다.
+    void RefreshItems() noexcept override;
 
 protected:
     Result<void> PrepareItems() noexcept override;
     uint32 ItemCount() const noexcept override;
     TableItem ItemAt(uint32 index) const noexcept override;
+    Optional<uint32> LocateItem(uint64 key) const noexcept override;
 
 private:
     Result<void> RebuildHierarchy(bool expandAll) noexcept;

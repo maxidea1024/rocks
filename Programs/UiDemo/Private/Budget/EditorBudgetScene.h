@@ -41,6 +41,8 @@ public:
     Result<SharedPtr<Element>> Build(BudgetSceneContext& context,
                                      uint32 caseIndex) noexcept override;
     Result<void> Update(uint64 frame) noexcept override;
+    // Output Log 목록이다 — 새 줄이 목록 Refresh(모두 다시 묶음)를 부르지 않는지 센다(50.6절).
+    ListView* CountedView() const noexcept override;
     BudgetTargets Targets() const noexcept override;
 
 private:

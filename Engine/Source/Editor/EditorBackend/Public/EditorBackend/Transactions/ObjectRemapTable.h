@@ -21,8 +21,8 @@ public:
     ObjectRemapTable& operator=(const ObjectRemapTable&) = delete;
 
     // input을 검사해 표를 만든다(앞 내용은 버린다). 오류: pairs의 from·to가 null, from 중복, to
-    // 중복, to가 from 집합에 있음, from이 ended에도 있음, ended에 null이면 InvalidArgument, 할당
-    // 실패 OutOfMemory(둘 다 표는 앞 그대로다).
+    // 중복, to가 from 집합에 있음, from이 ended에도 있음, to가 ended에도 있음, ended에 null이면
+    // InvalidArgument, 할당 실패 OutOfMemory(둘 다 표는 앞 그대로다).
     Result<void> Build(const ObjectRemapInput& input) noexcept;
 
     // old가 pairs의 from이면 그 to, 아니면 null이다.

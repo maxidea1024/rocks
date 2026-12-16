@@ -12,6 +12,24 @@ void ReleaseOversized(String& text, Allocator& allocator) noexcept {
     }
 }
 
+// entry를 out의 allocator로 복사해 out 끝에 넣는다(실패하면 out 그대로).
+Result<void> AppendRingLogEntryCopy(const RingLogEntry& entry, Array<RingLogEntry>& out) noexcept {
+    RingLogEntry item(out.GetAllocator());
+    auto copied = item.category.TryAssign(entry.category.View());
+    if (copied) {
+        copied = item.message.TryAssign(entry.message.View());
+    }
+
+    if (!copied) {
+        return copied;
+    }
+
+    item.level = entry.level;
+    item.sequence = entry.sequence;
+    item.lost = entry.lost;
+    return out.TryPushBack(Move(item));
+}
+
 } // namespace
 
 Result<SharedPtr<RingLogSink>> RingLogSink::Create(Allocator& allocator, usize capacity) noexcept {
@@ -94,22 +112,10 @@ Result<bool> RingLogSink::Read(uint64& revision, Array<RingLogEntry>& out) noexc
     }
 
     for (usize i = 0; i < entries_.Size(); ++i) {
-        const RingLogEntry& entry = entries_[(first_ + i) % entries_.Size()];
-        RingLogEntry item(out.GetAllocator());
-        auto copied = item.category.TryAssign(entry.category.View());
-        if (copied) {
-            copied = item.message.TryAssign(entry.message.View());
-        }
-
-        if (!copied) {
+        if (auto copied = AppendRingLogEntryCopy(entries_[(first_ + i) % entries_.Size()], copy);
+            !copied) {
             return Result<bool>::Failure(copied.Error());
         }
-
-        item.level = entry.level;
-        item.sequence = entry.sequence;
-        item.lost = entry.lost;
-        // 위에서 자리를 잡아 두어 실패하지 않는다.
-        (void)copy.TryPushBack(Move(item));
     }
 
     out = Move(copy);
@@ -117,11 +123,72 @@ Result<bool> RingLogSink::Read(uint64& revision, Array<RingLogEntry>& out) noexc
     return Result<bool>::Success(true);
 }
 
+Result<RingLogReadSince> RingLogSink::ReadSince(uint64 afterSequence, uint64& clearEpoch,
+                                                Array<RingLogEntry>& out) noexcept {
+    platform::LockGuard lock(mutex_);
+    const usize count = entries_.Size();
+    const auto at = [&](usize i) noexcept -> const RingLogEntry& {
+        return entries_[(first_ + i) % count];
+    };
+
+    RingLogReadSince result;
+    result.reset = clearEpoch != clearEpoch_;
+    result.oldestSequence = count > 0 ? at(0).sequence : nextSequence_;
+    // 고리 순서로 순서 번호가 커지므로 afterSequence보다 큰 첫 자리를 이분 탐색한다.
+    usize begin = 0;
+    if (!result.reset) {
+        usize high = count;
+        while (begin < high) {
+            const usize middle = begin + (high - begin) / 2;
+            if (at(middle).sequence <= afterSequence) {
+                begin = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+    }
+
+    result.added = count - begin;
+    if (result.reset) {
+        // 다 만든 뒤에만 바꾼다(실패하면 out·clearEpoch 그대로).
+        Array<RingLogEntry> copy(out.GetAllocator());
+        if (auto reserved = copy.TryReserve(count); !reserved) {
+            return Result<RingLogReadSince>::Failure(reserved.Error());
+        }
+
+        for (usize i = 0; i < count; ++i) {
+            if (auto copied = AppendRingLogEntryCopy(at(i), copy); !copied) {
+                return Result<RingLogReadSince>::Failure(copied.Error());
+            }
+        }
+
+        out = Move(copy);
+        clearEpoch = clearEpoch_;
+        return Result<RingLogReadSince>::Success(result);
+    }
+
+    // 덧붙이다 실패하면 덧붙인 것을 되돌린다(out 그대로).
+    const usize before = out.Size();
+    if (auto reserved = out.TryEnsureCapacity(before + result.added); !reserved) {
+        return Result<RingLogReadSince>::Failure(reserved.Error());
+    }
+
+    for (usize i = begin; i < count; ++i) {
+        if (auto copied = AppendRingLogEntryCopy(at(i), out); !copied) {
+            (void)out.TryRemoveAt(before, out.Size() - before);
+            return Result<RingLogReadSince>::Failure(copied.Error());
+        }
+    }
+
+    return Result<RingLogReadSince>::Success(result);
+}
+
 void RingLogSink::Clear() noexcept {
     platform::LockGuard lock(mutex_);
     entries_.Clear();
     first_ = 0;
     ++revision_;
+    ++clearEpoch_;
 }
 
 usize RingLogSink::Capacity() const noexcept {

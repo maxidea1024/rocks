@@ -12,13 +12,16 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 
-// 볼륨 구름 엔진 pass 둘이다(Docs/Design/Renderer 44.5b절 VC2).
+// 볼륨 구름 엔진 pass 셋이다(Docs/Design/Renderer 44.5b절 VC2·44.5c절 VC3).
 namespace rocks::render {
 
 namespace {
 
 TraceScopeName VolumetricCloudDepthPassName("Renderer.VolumetricCloudDepth");
 TraceScopeName VolumetricCloudComposePassName("Renderer.VolumetricCloudCompose");
+TraceScopeName VolumetricCloudReconstructPassName("Renderer.VolumetricCloudReconstruct");
+// 재구성 출력 개수(색·깊이)다.
+constexpr uint32 VolumetricCloudReconstructTargetCount = 2;
 
 // pass 람다가 값으로 잡는 기록이다.
 struct VolumetricCloudEngineRecord {
@@ -76,8 +79,8 @@ graphics::ScissorRect VolumetricCloudScissor(IntVec2 origin, IntVec2 size) noexc
 bool VolumetricCloudInputsUsable(const VolumetricCloudShaders& opened,
                                  const VolumetricCloudPassInputs& inputs) noexcept {
     return opened.IsOpen() && inputs.bindings != nullptr && !inputs.sceneDepth.IsNull() &&
-           inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.traceSize.x > 0 &&
-           inputs.traceSize.y > 0;
+           inputs.renderSize.x > 0 && inputs.renderSize.y > 0 && inputs.halfSize.x > 0 &&
+           inputs.halfSize.y > 0 && inputs.traceSize.x > 0 && inputs.traceSize.y > 0;
 }
 
 Result<void> OpenVolumetricCloudPixel(Allocator& allocator, ShaderSet& shaders,
@@ -135,6 +138,14 @@ Result<void> OpenVolumetricCloud(Allocator& allocator, ShaderSet& shaders,
         return built;
     }
 
+    if (auto built = OpenVolumetricCloudPixel(
+            allocator, shaders, slots, opened.vertexEntry, VolumetricCloudReconstructPixelType,
+            shader::ShaderParameterLayoutOf<VolumetricCloudReconstructParameters>(), "reconstruct",
+            opened.reconstruct);
+        !built) {
+        return built;
+    }
+
     out = Move(opened);
     return Result<void>::Success();
 }
@@ -165,8 +176,8 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
     }
 
     graphics::TextureDesc desc;
-    desc.width = static_cast<uint32>(inputs.traceSize.x);
-    desc.height = static_cast<uint32>(inputs.traceSize.y);
+    desc.width = static_cast<uint32>(inputs.halfSize.x);
+    desc.height = static_cast<uint32>(inputs.halfSize.y);
     desc.format = VolumetricCloudHalfDepthFormat;
     desc.usage = graphics::TextureUsage::RenderTarget;
     auto target = graph.CreateTexture(desc, "VolumetricCloudHalfDepth");
@@ -186,8 +197,8 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
     record.slotMap = opened.depthDownsample.slotMap;
     record.resourceMap = opened.depthDownsample.resourceMap.Get();
     record.parameters = parameters;
-    record.viewport = VolumetricCloudViewport(IntVec2(), inputs.traceSize);
-    record.scissor = VolumetricCloudScissor(IntVec2(), inputs.traceSize);
+    record.viewport = VolumetricCloudViewport(IntVec2(), inputs.halfSize);
+    record.scissor = VolumetricCloudScissor(IntVec2(), inputs.halfSize);
     record.pipeline = handle.Value();
     record.what = "depth downsample";
     record.failures = failures.Value();
@@ -199,6 +210,104 @@ AddVolumetricCloudDepthDownsamplePass(RenderGraph& graph, PipelineCache& cache, 
     }
 
     return Result<GraphTexture>::Success(target.Value());
+}
+
+Result<VolumetricCloudTraceTargets>
+AddVolumetricCloudReconstructPass(RenderGraph& graph, PipelineCache& cache, ShaderSet& shaders,
+                                  const VolumetricCloudShaders& opened,
+                                  const VolumetricCloudPassInputs& inputs,
+                                  const VolumetricCloudReconstructSources& sources) noexcept {
+    using ResultType = Result<VolumetricCloudTraceTargets>;
+    if (!VolumetricCloudInputsUsable(opened, inputs) || sources.traceColor.IsNull() ||
+        sources.traceDepth.IsNull() || sources.halfDepth.IsNull() ||
+        sources.historyColor.IsNull() != sources.historyDepth.IsNull()) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto request =
+        FullscreenPipelineRequest(shaders, opened.reconstruct.entry, VolumetricCloudColorFormat);
+    if (!request) {
+        return ResultType::Failure(request.Error());
+    }
+
+    GraphicsPipelineRequest pipeline = request.Value();
+    pipeline.vertexEntry = opened.vertexEntry;
+    pipeline.state.colorTargetCount = VolumetricCloudReconstructTargetCount;
+    pipeline.state.colorFormats[1] = VolumetricCloudDepthFormat;
+    auto handle = cache.FindOrCreate(pipeline);
+    if (!handle) {
+        Log::Error(LogRenderer,
+                   "Renderer volumetric cloud reconstruct pipeline could not be created: {Error}",
+                   ErrorCodeName(handle.Error()));
+        return ResultType::Failure(handle.Error());
+    }
+
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(inputs.halfSize.x);
+    desc.height = static_cast<uint32>(inputs.halfSize.y);
+    desc.format = VolumetricCloudColorFormat;
+    desc.usage = graphics::TextureUsage::RenderTarget;
+    auto color = graph.CreateTexture(desc, "VolumetricCloudReconstructColor");
+    desc.format = VolumetricCloudDepthFormat;
+    auto depth = graph.CreateTexture(desc, "VolumetricCloudReconstructDepth");
+    auto* parameters = graph.AllocateParameters<VolumetricCloudReconstructParameters>();
+    auto failures = graph.Arena().TryNew<uint32>(0u);
+    if (!color || !depth || parameters == nullptr || !failures) {
+        return ResultType::Failure(!color   ? color.Error()
+                                   : !depth ? depth.Error()
+                                            : ErrorCode::OutOfMemory);
+    }
+
+    // history가 없으면 이번 추적 결과를 그 자리에 묶는다(상수 history 칸 0 — 셰이더가 읽지 않는다).
+    const bool history = !sources.historyColor.IsNull();
+    const SamplerOverride sampler = SamplerOverride::Of(VolumetricCloudSampler());
+    parameters->traceColor.texture = sources.traceColor;
+    parameters->traceColor.sampler = sampler;
+    parameters->traceDepth.texture = sources.traceDepth;
+    parameters->traceDepth.sampler = sampler;
+    parameters->historyColor.texture = history ? sources.historyColor : sources.traceColor;
+    parameters->historyColor.sampler = sampler;
+    parameters->historyDepth.texture = history ? sources.historyDepth : sources.traceDepth;
+    parameters->historyDepth.sampler = sampler;
+    parameters->halfDepth.texture = sources.halfDepth;
+    GraphPassAccesses accesses(graph);
+    const GraphTexture outputs[VolumetricCloudReconstructTargetCount] = {color.Value(),
+                                                                         depth.Value()};
+    for (const GraphTexture output : outputs) {
+        GraphColorTarget target;
+        target.texture = output;
+        target.load = GraphLoadAction::DontCare;
+        accesses.ColorTarget(target);
+    }
+
+    accesses.Texture(sources.traceColor, graphics::ResourceAccess::SrvGraphics)
+        .Texture(sources.traceDepth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(sources.halfDepth, graphics::ResourceAccess::SrvGraphics);
+    if (history) {
+        accesses.Texture(sources.historyColor, graphics::ResourceAccess::SrvGraphics)
+            .Texture(sources.historyDepth, graphics::ResourceAccess::SrvGraphics);
+    }
+
+    VolumetricCloudEngineRecord record(*inputs.bindings);
+    record.slotMap = opened.reconstruct.slotMap;
+    record.resourceMap = opened.reconstruct.resourceMap.Get();
+    record.parameters = parameters;
+    record.viewport = VolumetricCloudViewport(IntVec2(), inputs.halfSize);
+    record.scissor = VolumetricCloudScissor(IntVec2(), inputs.halfSize);
+    record.pipeline = handle.Value();
+    record.what = "reconstruct";
+    record.failures = failures.Value();
+    auto added = graph.AddPass(
+        VolumetricCloudReconstructPassName, GraphPassKind::Raster, GraphPassFlags::None, accesses,
+        [record](GraphPassContext& pass) noexcept { ExecuteVolumetricCloudEngine(pass, record); });
+    if (!added) {
+        return ResultType::Failure(added.Error());
+    }
+
+    VolumetricCloudTraceTargets targets;
+    targets.color = color.Value();
+    targets.depth = depth.Value();
+    return ResultType::Success(targets);
 }
 
 Result<void> AddVolumetricCloudComposePass(RenderGraph& graph, PipelineCache& cache,
