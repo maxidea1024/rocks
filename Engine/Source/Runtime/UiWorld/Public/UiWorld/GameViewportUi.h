@@ -213,9 +213,11 @@ private:
     Result<void> UpdateBatch() noexcept;
     // RouteInput 본체다(끝에 창 상태를 맞추는 것은 RouteInput이 한다).
     Result<InputRoute> RouteEvent(ObjectHandle player, const input::InputEvent& event) noexcept;
-    Result<InputRoute> RoutePointer(const input::InputEvent& event,
+    // player는 사건의 플레이어다. UI 처리기가 그 플레이어를 지웠으면 사건은 UI 몫으로 끝난다
+    // (capture·라우터·게임 몫 없음 — UE는 지우는 LocalPlayer의 InputKey 경로에서 끝난다).
+    Result<InputRoute> RoutePointer(ObjectHandle player, const input::InputEvent& event,
                                     ui::ScreenInputRouter* router) noexcept;
-    Result<InputRoute> RouteKey(const input::InputEvent& event,
+    Result<InputRoute> RouteKey(ObjectHandle player, const input::InputEvent& event,
                                 ui::ScreenInputRouter* router) noexcept;
 
     Allocator& allocator_;
