@@ -341,7 +341,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 이름 pool은 호스트 설정 pool 하나다(40.12절 SN1a — 에셋·편집 World·Tryout이 나눈다).
     ShellAssets assets(allocator, *args.modules,
                        args.settings != nullptr ? args.settings->Names() : nullptr);
-    if (auto opened = assets.Open(projectDirectory); !opened) {
+    if (auto opened = assets.Open(projectDirectory, args.settings); !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
 
@@ -1165,6 +1165,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
     shellTags.NotifyIfFailed(notifications);
+    assets.WorldSettingsClass().NotifyIfFailed(notifications);
 
     // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
     // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림

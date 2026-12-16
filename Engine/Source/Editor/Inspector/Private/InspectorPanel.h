@@ -8,6 +8,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorViewState.h>
+#include <Localization/Loc.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -18,6 +19,10 @@ class TextShaper;
 } // namespace rocks::ui
 
 namespace rocks::editor {
+
+// 레벨이 없을 때 레벨 패널(Inspector·World Settings)이 보이는 글이다(29.4절 9 — Outliner 빈 글과
+// 같은 글).
+inline constexpr TextLiteral InspectorNoLevelText = Loc("Inspector.NoLevel", "No level is open");
 
 class EditDocument;
 class EditorLevelSession;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "ShellWorldSettingsClass.h"
+
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 
 #include <AssetDatabase/AssetImporter.h>
@@ -28,10 +30,17 @@ public:
     ShellAssets(const ShellAssets&) = delete;
     ShellAssets& operator=(const ShellAssets&) = delete;
 
-    // 타입 세션 시작 → 제품 hook 등록 → 제품 임포터 등록 → 세션 열기다(빈 projectDirectory는 엔진
-    // 전용). 실패는 Error 로그와 그 오류다(호출자는 ProjectOpenFailed로 끝낸다 — 임포터 없는
-    // 세션으로 조용히 열지 않는다).
-    Result<void> Open(StringView projectDirectory) noexcept;
+    // 타입 세션 시작 → 제품 hook 등록 → 제품 임포터 등록 → 프로젝트 WorldSettings 클래스 해석
+    // (settings — null이면 WorldSettings, 41.3절 4) → 세션 열기다(빈 projectDirectory는 엔진 전용).
+    // 실패는 Error 로그와 그 오류다(호출자는 ProjectOpenFailed로 끝낸다 — 임포터 없는 세션으로
+    // 조용히 열지 않는다). 클래스 해석 실패는 열기 실패가 아니다(WorldSettingsClass가 알린다).
+    Result<void> Open(StringView projectDirectory,
+                      const config::ConfigContext* settings = nullptr) noexcept;
+
+    // 프로젝트 WorldSettings 클래스다(Open이 풀었다 — 레벨 세션 설정·실패 알림이 쓴다).
+    ShellWorldSettingsClass& WorldSettingsClass() noexcept {
+        return worldSettingsClass_;
+    }
 
     // 프레임 맨 앞에서 세션 감시를 돌리고 revision이 바뀌었으면 알린다(창 집합 background update).
     void Tick() noexcept;
@@ -71,6 +80,7 @@ private:
     ProductImporterSet productImporters_;
     AssetImporterTable importers_;
     Array<AssetImporterRegistration> importerTokens_;
+    ShellWorldSettingsClass worldSettingsClass_;
     EditorAssetSession session_;
     ShellAssetEvents events_;
 };

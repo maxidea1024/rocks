@@ -2,12 +2,16 @@
 #include "InspectorGalleryPage.h"
 #include "InspectorLog.h"
 #include "InspectorPanel.h"
+#include "WorldSettingsPanel.h"
 
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorModuleApi.h>
@@ -19,6 +23,7 @@
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
+#include <UiCore/VectorImageKey.h>
 
 namespace rocks::editor {
 
@@ -74,6 +79,35 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
     return panel->SelfCheck(context) && tabs;
 }
 
+// World Settings 패널이다(41.3절 3 — UE SLevelEditor WorldSettings 탭, 기본 배치는 Details와 같은
+// 묶음의 닫힌 탭).
+constexpr TextLiteral WorldSettingsPanelName =
+    Loc("Inspector.Panel.WorldSettings", "World Settings");
+constexpr TextLiteral WorldSettingsPanelToolTip =
+    Loc("Inspector.Panel.WorldSettingsToolTip",
+        "Open the World Settings tab, in which global properties of the level can be viewed "
+        "and edited.");
+// 주 툴바 Settings 메뉴 항목이다(UE FLevelEditorCommands::WorldProperties — 첫 항목).
+constexpr StringView WorldSettingsMenuEntryName = "WorldProperties";
+constexpr TextLiteral WorldSettingsMenuLabel =
+    Loc("Inspector.Menu.WorldSettings", "World Settings");
+constexpr TextLiteral WorldSettingsMenuToolTip =
+    Loc("Inspector.Menu.WorldSettingsToolTip", "Displays the world settings");
+// 메뉴 항목 아이콘이다(Engine/Content/Editor/Icons/Toolbar/WorldSettings.svg).
+constexpr ui::VectorImageKey WorldSettingsMenuIcon =
+    ui::VectorImageKey::FromPath("Toolbar/WorldSettings");
+
+bool CheckWorldSettingsPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
+    auto* panel = ui::ElementCast<WorldSettingsPanel>(&content);
+    if (panel == nullptr) {
+        Log::Error(LogInspector, "Shell self-test check failed: the World Settings content is a "
+                                 "WorldSettingsPanel");
+        return false;
+    }
+
+    return panel->SelfCheck(context);
+}
+
 // 일반 에셋 창 Inspector 보기 ID다(33장 33.10절 3 — 펼침·열 폭 기억 키 앞말, 창마다 같은 보기
 // 상태를 쓴다).
 constexpr StringView AssetDetailsViewId = "AssetDetails";
@@ -103,7 +137,7 @@ public:
         : editors_(allocator_), layouts_(allocator_),
           viewStates_{InspectorViewState(allocator_), InspectorViewState(allocator_),
                       InspectorViewState(allocator_), InspectorViewState(allocator_)},
-          detailsState_(allocator_) {
+          detailsState_(allocator_), worldSettingsState_(allocator_) {
     }
 
     // Inspector 사용자 설정(Editor branch Inspector 절 — 31장 STD137)을 등록한다(HostSettings가
@@ -169,6 +203,11 @@ public:
             tokens_[index] = Move(token.Value());
         }
 
+        if (auto registered = RegisterWorldSettings(*shell, context); !registered) {
+            Shutdown();
+            return registered;
+        }
+
         // 부품 갤러리 쪽이다(29장 ST6e3 — 갤러리 객체를 자기 장면에서 보인다).
         auto page = shell->Extensions().RegisterGalleryPage(
             {.id = InspectorGalleryPageId,
@@ -209,6 +248,8 @@ public:
         // 에셋 창·패널·갤러리 쪽(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
         detailsToken_.Reset();
         galleryToken_.Reset();
+        menus_.Reset();
+        worldSettingsToken_.Reset();
         for (ShellExtensionToken& token : tokens_) {
             token.Reset();
         }
@@ -226,6 +267,96 @@ public:
     }
 
 private:
+    // World Settings 패널과 주 툴바 Settings 메뉴 첫 항목을 올린다(41.3절 3). 실패는 Error 로그와
+    // 그 오류다(호출자가 Shutdown한다).
+    Result<void> RegisterWorldSettings(EditorShell& shell, ModuleStartContext& context) noexcept {
+        auto token = shell.Extensions().RegisterPanel(
+            {.panel = {.id = ShellWorldSettingsPanelId,
+                       .displayName = WorldSettingsPanelName,
+                       .toolTip = WorldSettingsPanelToolTip,
+                       .owner = InspectorModuleName,
+                       .makeContent = PanelContentFactory::CreateLambda(
+                           [this](const PanelContext& panelContext) noexcept {
+                               return MakeWorldSettingsPanel(panelContext);
+                           })},
+             .placement = {.relativeTo = InspectorDefaultViewId, .side = ui::DockSide::Center},
+             .lease = context.Lease(),
+             .selfCheck = PanelSelfCheck::CreateStatic(&CheckWorldSettingsPanel),
+             .openOnRegister = false});
+        if (!token) {
+            Log::Error(LogInspector, "The World Settings panel could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        worldSettingsToken_ = Move(token.Value());
+        auto owner = shell.Menus().CreateOwner(InspectorModuleName, context.Lease());
+        if (!owner) {
+            Log::Error(LogInspector, "The Inspector menu owner could not be created ({Error})",
+                       ErrorCodeName(owner.Error()));
+            return Result<void>::Failure(owner.Error());
+        }
+
+        menus_ = Move(owner.Value());
+        ShellExtensions* extensions = &shell.Extensions();
+        auto added = shell.Menus().AddEntry(
+            menus_, ShellToolBarSettingsMenuName, ShellToolBarSettingsMenuSection,
+            {.kind = MenuEntryKind::Action,
+             .name = WorldSettingsMenuEntryName,
+             .label = WorldSettingsMenuLabel,
+             .action = {.execute = Delegate<void()>::CreateLambda([extensions]() noexcept {
+                            if (auto opened = extensions->OpenPanel(ShellWorldSettingsPanelId);
+                                !opened) {
+                                Log::Warning(LogInspector,
+                                             "The World Settings panel could not be opened "
+                                             "({Error})",
+                                             ErrorCodeName(opened.Error()));
+                            }
+                        }),
+                        .icon = WorldSettingsMenuIcon,
+                        .toolTip = WorldSettingsMenuToolTip},
+             .insert = {.position = MenuInsertPosition::First}});
+        if (!added) {
+            Log::Error(LogInspector,
+                       "The World Settings menu entry could not be registered ({Error})",
+                       ErrorCodeName(added.Error()));
+        }
+
+        return added;
+    }
+
+    // World Settings 패널 내용이다(41.3절 1 — 보기 기억 하나).
+    Result<SharedPtr<ui::Element>> MakeWorldSettingsPanel(const PanelContext& context) noexcept {
+        if (context.levels == nullptr || !context.shaper) {
+            Log::Error(LogInspector,
+                       "The World Settings panel needs the shell level session and text shaper");
+            return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+        }
+
+        const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                    .writeClipboardText = &platform::WriteClipboardText};
+        auto panel = SharedPtr<WorldSettingsPanel>::TryMake(
+            context.allocator, context.allocator, *context.levels, context.shaper, platform,
+            editors_, layouts_,
+            InspectorAssetContext{.assets = context.assets,
+                                  .browsing = context.assetBrowsing,
+                                  .kinds = context.kinds},
+            worldSettingsState_, preferences_);
+        if (!panel) {
+            return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+        }
+
+        panel.Value()->AttachSettings(context.settings);
+        panel.Value()->SetMenus(context.menus);
+        if (auto ready = panel.Value()->Initialize(); !ready) {
+            Log::Error(LogInspector, "The World Settings panel could not be built ({Error})",
+                       ErrorCodeName(ready.Error()));
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+        }
+
+        return Result<SharedPtr<ui::Element>>::Success(panel.Value());
+    }
+
     // tab번째 탭(InspectorTabs)의 패널 내용이다 — 그 탭의 보기 기억을 쓴다.
     Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context, usize tab) noexcept {
         if (context.levels == nullptr || !context.shaper) {
@@ -340,7 +471,12 @@ private:
     InspectorPreferences preferences_;
     // 일반 에셋 창 보기 기억이다(창마다 따로 두지 않는다 — 33.10절 3).
     InspectorViewState detailsState_;
+    // World Settings 패널 보기 기억이다(41.3절 1).
+    InspectorViewState worldSettingsState_;
     ShellExtensionToken tokens_[InspectorTabCount];
+    ShellExtensionToken worldSettingsToken_;
+    // 주 툴바 Settings 메뉴 항목의 소유자다.
+    MenuOwnerToken menus_;
     ShellExtensionToken galleryToken_;
     ShellExtensionToken detailsToken_;
 };

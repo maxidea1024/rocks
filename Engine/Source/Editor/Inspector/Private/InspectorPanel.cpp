@@ -11,13 +11,6 @@
 
 namespace rocks::editor {
 
-namespace {
-
-// 레벨이 없을 때의 글이다(29.4절 9 — Outliner 빈 글과 같은 글).
-constexpr TextLiteral NoLevelText = Loc("Inspector.NoLevel", "No level is open");
-
-} // namespace
-
 InspectorPanel::InspectorPanel(Allocator& allocator, EditorLevelSession& session,
                                SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
                                const InspectorValueEditors& editors,
@@ -115,7 +108,7 @@ void InspectorPanel::WatchSelection() noexcept {
 void InspectorPanel::Follow() noexcept {
     WorldDocument* document = session_.Document();
     if (!session_.IsOpen() || document == nullptr) {
-        if (auto shown = view_->ShowMessage(Text(NoLevelText)); !shown) {
+        if (auto shown = view_->ShowMessage(Text(InspectorNoLevelText)); !shown) {
             Log::Warning(LogInspector, "The Inspector could not show its empty text ({Error})",
                          ErrorCodeName(shown.Error()));
         }
