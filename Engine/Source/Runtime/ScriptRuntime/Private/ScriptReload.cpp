@@ -1,5 +1,6 @@
 #include <ScriptRuntime/ScriptRuntime.h>
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Platform/Memory.h>
@@ -50,8 +51,28 @@ Result<void> ReloadAppendString(Array<uint8>& out, const sparks::BytecodeModule&
     return ReloadAppendBytes(out, text.Data(), bytes);
 }
 
+// struct 멤버 field(typeFields 번호)의 `@edit` 범위 항목(표지·종류·Min·Max — 없으면 표지 0)을 out
+// 끝에 더한다(35장 32.109절 f3b2-D4).
+Result<void> ReloadAppendEditRange(Array<uint8>& out, const sparks::BytecodeModule& module,
+                                   uint32 field) noexcept {
+    const sparks::BytecodeEditRange* range =
+        detail::FindScriptEditRange(module, sparks::BytecodeEditOwner::StructMember, field);
+    const uint8 shape[] = {range != nullptr ? range->flags : uint8{0},
+                           range != nullptr ? static_cast<uint8>(range->kind) : uint8{0}};
+    if (auto added = ReloadAppendBytes(out, shape, sizeof(shape)); !added || range == nullptr) {
+        return added;
+    }
+
+    if (auto added = ReloadAppendBytes(out, &range->min, sizeof(range->min)); !added) {
+        return added;
+    }
+
+    return ReloadAppendBytes(out, &range->max, sizeof(range->max));
+}
+
 // 선언 Sparks struct·enum 하나의 서명을 더한다(TypeId·종류·기본값 본문 hash·멤버 — 이름·
-// bank·slot·위치·타입 표기·ID·대상). 바뀌면 enum·struct revision이 필요하다(29장 32.13절 b4).
+// bank·slot·위치·타입 표기·ID·대상·attribute bit·`@edit` 범위 항목). 바뀌면 enum·struct revision이
+// 필요하다(29장 32.13절 b4·35장 32.109절 f3b2-D4).
 Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::BytecodeModule& module,
                                        const sparks::BytecodeType& type) noexcept {
     const uint8 kind = static_cast<uint8>(type.kind);
@@ -101,6 +122,16 @@ Result<void> ReloadAppendTypeSignature(Array<uint8>& out, const sparks::Bytecode
 
         if (auto target = ReloadAppendId(out, field.valueTargetId); !target) {
             return target;
+        }
+
+        // attribute bit와 `@edit` 범위(35장 32.109절 f3b2-D4 — 범위만 바뀐 저장도 새 revision).
+        if (auto added = ReloadAppendBytes(out, &field.attributes, sizeof(field.attributes));
+            !added) {
+            return added;
+        }
+
+        if (auto ranged = ReloadAppendEditRange(out, module, at); !ranged) {
+            return ranged;
         }
     }
 
@@ -346,8 +377,8 @@ Result<ScriptReloadReport>
 ScriptRuntime::ReloadModules(Span<const sparks::BytecodeModule* const> modules,
                              sparks::VmReloadExecutions executions,
                              StringBuilderBase& reason) noexcept {
-    // 이 runtime에 닿은 reload는 앞 재생성 결과를 비운다(32.80절 c6c-D1).
-    ClearRegenerationOutcome();
+    // 이 runtime에 닿은 reload는 앞 재생성 결과·revision 목록을 비운다(32.80절 c6c-D1·f3-D6).
+    ClearReloadOutcome();
     return ReloadModulesIn(modules, executions, reason, nullptr);
 }
 
@@ -390,7 +421,7 @@ ScriptRuntime::ReloadModulesIn(Span<const sparks::BytecodeModule* const> modules
 
     // 경로마다 지금 모듈을 찾는다(a-D1). 요청에 없는 지금 모듈은 지우고, 지금 없는 요청 모듈은
     // 더한다(b6-D1).
-    constexpr usize NoRequest = ~usize(0);
+    constexpr usize NoRequest = NumericLimits<usize>::Max();
     const usize count = modules_.Size();
     Array<usize> next(*allocator_); // 지금 모듈 번호마다 요청 번호(지울 모듈은 NoRequest)
     Array<uint8> bundle(*allocator_);
@@ -990,9 +1021,9 @@ ScriptTypeShare::ReloadModules(Span<const sparks::BytecodeModule* const> program
     }
 
     static_cast<void>(chain.starts.TryPushBack(chain.modules.Size())); // 예약했다
-    // 사슬의 모든 runtime이 앞 재생성 결과를 비운다(32.80절 c6c-D1).
+    // 사슬의 모든 runtime이 앞 재생성 결과·revision 목록을 비운다(32.80절 c6c-D1·f3-D6).
     for (ScriptRuntime* const runtime : runtimes) {
-        runtime->ClearRegenerationOutcome();
+        runtime->ClearReloadOutcome();
     }
 
     ScriptReloadReport total;

@@ -1597,6 +1597,13 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
                                   Span<const TextAssignment> assignments,
                                   TextDiagnostics& diagnostics, Array<EditorWarning>* warnings,
                                   AssetDiagnostic* failure) noexcept {
+    return New(lock, type, path, AssetId{}, assignments, diagnostics, warnings, failure);
+}
+
+Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type, StringView path,
+                                  AssetId id, Span<const TextAssignment> assignments,
+                                  TextDiagnostics& diagnostics, Array<EditorWarning>* warnings,
+                                  AssetDiagnostic* failure) noexcept {
     if (!initialized_) {
         return FailAsset<AssetId>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
     }
@@ -1610,18 +1617,25 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
                                   parsed.Error());
     }
 
-    // 별칭이 있는 경로는 점유된 것이다(7.1절 12·17 — 별칭을 지운 뒤 쓴다).
+    // 경로 점유(별칭 — 7.1절 12·17, 별칭을 지운 뒤 쓴다 — 색인·저장하지 않은 열린 새 패키지·색인
+    // 밖 디스크 파일)를 먼저 본다(7.1절 27 A2l — 지정 id 임포트와 같은 순서·같은 함수).
     auto aliases = Aliases(parsed.Value().GetMount(), failure);
     if (!aliases) {
         return Result<AssetId>::Failure(aliases.Error());
     }
 
-    if (const usize alias = aliases.Value()->Find(parsed.Value().Key()); alias != AssetAliasNone) {
+    if (auto free = NewPathFree(parsed.Value(), *aliases.Value(), failure); !free) {
+        return Result<AssetId>::Failure(free.Error());
+    }
+
+    // 지정 id(7.1절 27 A2l — 판정은 지정 id 임포트의 주 id와 같다)는 경로 뒤, 클래스·대입 전에
+    // 본다.
+    if (!id.IsNull() && RequestedIdTaken(id)) {
         if (failure != nullptr) {
             *failure = AssetDiagnostic{};
-            failure->code = AssetDiagnosticCode::DuplicatePath;
+            failure->code = AssetDiagnosticCode::DuplicateAssetId;
             failure->error = ErrorCode::AlreadyExists;
-            failure->related = aliases.Value()->At(alias).asset;
+            failure->related = id;
         }
 
         return Result<AssetId>::Failure(ErrorCode::AlreadyExists);
@@ -1636,13 +1650,12 @@ Result<AssetId> AssetService::New(const AssetDatabaseLock& lock, StringView type
     resolver.SetAliases(&aliasLookup_);
     const TextCodecOptions options = asset_database_detail::CodecOptions(set_, resolver);
     AssignInitializer initializer(*allocator_, assignments, options, diagnostics);
-    auto created = set_.Create(parsed.Value(), lease.Value().Id(), {}, failure, &initializer);
+    auto created = set_.Create(parsed.Value(), lease.Value().Id(), id, failure, &initializer);
     if (!created) {
         return Result<AssetId>::Failure(created.Error());
     }
 
-    // 방금 만든 패키지다(집합이 연 정보가 있다).
-    AssetId id{};
+    // 방금 만든 패키지다(집합이 연 정보가 있다 — 지정 id면 그 값).
     for (usize index = 0; index < set_.Count(); ++index) {
         if (set_.At(index).package == created.Value()) {
             id = set_.At(index).id;

@@ -1,3 +1,4 @@
+#include "Budget/BudgetRunner.h"
 #include "DemoColorThemes.h"
 #include "DemoEditorSettings.h"
 #include "DemoFiles.h"
@@ -38,6 +39,7 @@
 #include <EngineAssets/EngineAssetsSubsystem.h>
 #include <GraphicsTypes/GraphicsBackend.h>
 #include <HostConfig/HostSettings.h>
+#include <RenderBase/GpuTrace.h>
 #include <MetalGraphics/MetalDevice.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <Launch/EntryPoint.h>
@@ -144,6 +146,11 @@ constexpr StringView FrameStatsArgument = "--frame-stats";
 constexpr StringView PixelCheckArgument = "--pixel-check";
 // --pixel-check가 비교 대신 기준 PNG를 쓴다(D3D11 WARP·Thread lane에서 쓰고 눈으로 확인한다).
 constexpr StringView WriteReferenceArgument = "--write-reference";
+// UI 예산 측정 장면이다(Game·Editor·VirtualList — Docs/Design/UiToolkit 50.2절). 창을 띄우는
+// 하드웨어 실행이고 결과는 Saved/UiDemo/Budget에 남는다.
+constexpr StringView BudgetArgument = "--budget=";
+// 경우마다 잴 프레임 수다(기본 600 — 데움 120은 따로).
+constexpr StringView BudgetFramesArgument = "--budget-frames=";
 constexpr uint32 MaxSnapshotHeight = 8192;
 // 탭 캡처 밀도다(compact·default·comfortable — Docs/Design/UiToolkit 42.7절 UWS5).
 constexpr StringView DensityArgument = "--density=";
@@ -309,6 +316,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     bool pixelCheck = false;
     bool writeReference = false;
     bool webImagesPriorityTest = false;
+    StringView budgetScene;
+    uint32 budgetFrames = budget::BudgetDefaultFrames;
     StringView startTab;
     StringView galleryContent;
     StringView webImageTestUrl;
@@ -413,6 +422,23 @@ int Run(launch::ApplicationContext& context) noexcept {
             writeReference = true;
         }
 
+        if (argument.StartsWith(BudgetArgument)) {
+            budgetScene = argument.SliceBytes(BudgetArgument.ByteCount(),
+                                              argument.ByteCount() - BudgetArgument.ByteCount());
+        }
+
+        if (argument.StartsWith(BudgetFramesArgument)) {
+            auto frames = TryParseUInt32(
+                argument.SliceBytes(BudgetFramesArgument.ByteCount(),
+                                    argument.ByteCount() - BudgetFramesArgument.ByteCount()));
+            if (!frames || frames.Value() == 0) {
+                Log::Error(LogUiDemo, "Invalid budget frame count: {Argument}", argument);
+                return StartArgumentExitCode;
+            }
+
+            budgetFrames = frames.Value();
+        }
+
         if (argument.StartsWith(SnapshotHeightArgument)) {
             auto height = TryParseUInt32(
                 argument.SliceBytes(SnapshotHeightArgument.ByteCount(),
@@ -434,8 +460,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     }
 
     const bool unattended = selfTest || snapshot || surfaceTest || pixelCheck ||
-                            webImagesPriorityTest || !webImageTestUrl.IsEmpty() ||
-                            !webImagesGalleryTestUrl.IsEmpty();
+                            !budgetScene.IsEmpty() || webImagesPriorityTest ||
+                            !webImageTestUrl.IsEmpty() || !webImagesGalleryTestUrl.IsEmpty();
     auto textService = StartDemoTextService(context.Arguments(), unattended);
     if (!textService) {
         return TextServiceExitCode;
@@ -517,7 +543,15 @@ int Run(launch::ApplicationContext& context) noexcept {
 
     // 장치는 렌더 lane이 소유하고 UI는 LaneUiRenderer로만 그린다(Docs/Design/UiToolkit 18.5절).
     // --lane=inline은 lane 작업을 이 스레드에서 돌린다(Thread 모드와 같은 결과인지 비교할 때).
+    // 예산 측정의 GPU 장부다(Docs/Design/UiToolkit 50.2절 "GPU 측정"). lane보다 먼저 만들어 lane
+    // 종료 뒤·장치보다 먼저 부순다. --budget일 때만 lane 시작 전에 UI 렌더러에 넣는다(lane이 도는
+    // 동안 바꾸지 않는다).
+    render::GpuTrace budgetGpu(allocator, budget::BudgetGpuTraceSettings());
     StandaloneUiLaneProcessor processor(allocator);
+    if (!budgetScene.IsEmpty()) {
+        processor.Ui().SetGpuTrace(&budgetGpu);
+    }
+
     render::RenderLane lane(allocator, *created.Value());
     render::RenderLaneConfig laneConfig;
     laneConfig.mode = inlineLane ? render::RenderLaneMode::Inline : render::RenderLaneMode::Thread;
@@ -678,6 +712,24 @@ int Run(launch::ApplicationContext& context) noexcept {
             .adapter = device.adapterName,
             .lane = inlineLane ? PixelCheckInlineLane : PixelCheckThreadLane};
         return RunPixelCheck(allocator, renderer, icons, font, fonts.Spec(), options);
+    }
+
+    // UI 예산 측정(Docs/Design/UiToolkit 50.2절)도 글꼴·아이콘만 쓰고 갤러리를 만들지 않는다. 창을
+    // 띄우는 실행이라 위에서 DPI 인식을 켰다.
+    if (!budgetScene.IsEmpty()) {
+        const graphics::DeviceInfo device = created.Value()->Info();
+        const budget::BudgetRunDesc desc{.allocator = allocator,
+                                         .renderer = renderer,
+                                         .laneRenderer = processor.Ui(),
+                                         .lane = lane,
+                                         .gpu = budgetGpu,
+                                         .device = device,
+                                         .icons = icons,
+                                         .font = font,
+                                         .scene = budgetScene,
+                                         .frames = budgetFrames,
+                                         .inlineLane = inlineLane};
+        return budget::RunUiBudget(desc);
     }
 
     if (selfTest) {

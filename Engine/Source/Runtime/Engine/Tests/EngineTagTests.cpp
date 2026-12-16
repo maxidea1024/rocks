@@ -1,9 +1,12 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <Engine/Engine.h>
 #include <Platform/Atomics.h>
 #include <Platform/Clock.h>
 #include <Platform/File.h>
+#include <Tags/NativeTag.h>
 #include <Tags/TagDictionaryBuilder.h>
 #include <TestSupport/Test.h>
 
@@ -114,6 +117,120 @@ TEST(Engine_TagDictionaryErrorsFailInitialize) {
     REQUIRE(fixed.Initialize(config));
     CHECK(fixed.Tags().Find("Good.Name").IsValid());
     REQUIRE(fixed.Shutdown());
+}
+
+namespace {
+
+// 바깥 사전 계약 위반 Error를 센다(계약 위반은 크게 — 원인 로그 확인).
+class EngineTagErrorSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        // 계약 위반 원인만 센다(초기화 실패 Error "Engine initialization failed"는 따로 하나 더
+        // 남는다).
+        if (event.level == LogLevel::Error && event.category == "Engine" &&
+            event.messageTemplate.Contains("EngineConfig::sharedTags",
+                                           StringComparison::CaseSensitive)) {
+            ++errors;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 errors = 0;
+};
+
+// 시험 사전의 C++ 선언 결합을 범위 끝에서 푼다(REQUIRE로 일찍 끝나도 전역 결합 목록에 해제된
+// 사전이 남지 않게).
+struct EngineTagBindGuard {
+    explicit EngineTagBindGuard(const tags::TagDictionary& dictionary) noexcept
+        : dictionary(dictionary), bound(tags::BindNativeTags(dictionary).bound) {
+    }
+
+    ~EngineTagBindGuard() noexcept {
+        tags::UnbindNativeTags(dictionary);
+    }
+
+    const tags::TagDictionary& dictionary;
+    bool bound = false;
+};
+
+} // namespace
+
+// 바깥 사전(TagDictionary 7절 바깥 사전, RocksStrata 40.12절 SN1b): Engine이 빌드·결합하지 않고
+// Tags()·World 기본 사전으로 빌리며 Shutdown이 결합을 풀지 않는다. 결합하지 않은 사전, 원천
+// 폴더·파일 시스템과 함께 준 사전은 Error 뒤 InvalidArgument다.
+TEST(Engine_SharedTagDictionaryIsBorrowed) {
+    SystemAllocator allocator;
+    tags::TagDictionaryBuilder builder(allocator);
+    REQUIRE(builder.TryAddRegisteredNatives());
+    REQUIRE(builder.TryAddText(R"({ tags: [ { name: "Shared.Only" } ] })", "Shared.json5"));
+    tags::TagDictionary shared(allocator);
+    StringBuilder<256> report(allocator);
+    REQUIRE(builder.TryBuild(shared, report));
+
+    EngineTagErrorSink sink;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, logConfig);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    LogInstallScope installed(logs);
+
+    // 결합하지 않은 사전은 거부한다.
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedTags = &shared;
+        Engine engine(allocator);
+        CHECK(engine.Initialize(config).Error() == ErrorCode::InvalidArgument);
+        CHECK(!tags::IsNativeTagsBound(shared));
+        (void)logs.Pump();
+        CHECK(sink.errors == 1);
+    }
+
+    EngineTagBindGuard guard(shared);
+    REQUIRE(guard.bound);
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedTags = &shared;
+        Engine engine(allocator);
+        REQUIRE(engine.Initialize(config));
+        CHECK(&engine.Tags() == &shared);
+        CHECK(engine.Tags().Find("Shared.Only").IsValid());
+        auto world = engine.CreateWorld({});
+        REQUIRE(world);
+        CHECK(world.Value()->Tags() == &shared);
+        REQUIRE(engine.Shutdown());
+        CHECK(tags::IsNativeTagsBound(shared));
+    }
+
+    // 원천 폴더나 그 파일 시스템과 함께 주면 원천이 둘이다.
+    {
+        EngineTagFolder folder;
+        REQUIRE(folder.created);
+        const StringView directories[] = {folder.View()};
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedTags = &shared;
+        config.tagDirectories = Span<const StringView>(directories);
+        Engine engine(allocator);
+        CHECK(engine.Initialize(config).Error() == ErrorCode::InvalidArgument);
+    }
+
+    {
+        EngineConfig config;
+        config.modules = &test::ProcessModules();
+        config.sharedTags = &shared;
+        config.tagFiles = &platform::PhysicalFileSystem();
+        Engine engine(allocator);
+        CHECK(engine.Initialize(config).Error() == ErrorCode::InvalidArgument);
+    }
+
+    (void)logs.Pump();
+    CHECK(sink.errors == 3);
+    CHECK(tags::IsNativeTagsBound(shared));
 }
 
 } // namespace engine_tag_tests_file

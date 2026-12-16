@@ -21,6 +21,9 @@ inline constexpr StringView PixelCheckThreadLane = "Thread";
 inline constexpr StringView PixelCheckInlineLane = "Inline";
 // 기준 이미지를 쓰는 장치 backend다(소프트웨어 장치 — WARP, lane Thread와 함께).
 inline constexpr StringView PixelReferenceBackend = "D3D11";
+// 기준 장치와 같은 래스터(WARP)를 쓰는 backend다. 소프트웨어 장치면 기준 장치처럼 허용치 0으로
+// 대조한다(PixelCompare.h).
+inline constexpr StringView PixelReferenceSiblingBackend = "D3D12";
 
 struct PixelCheckOptions {
     // 비교 대신 기준 이미지를 쓴다(`--write-reference`). 장치가 D3D11 소프트웨어(WARP)이고 lane이
@@ -47,9 +50,10 @@ struct PixelCheckOptions {
 // 모든 장면을 본 뒤 하나라도 실패했으면 PixelCheckFailedExitCode, 아니면 0이다.
 // options.writeReference면 대조 대신 기준 PNG를 쓰고 쓴 경로를 Info로 남긴다(쓰기 실패는 실패).
 // icons에는 데모 아이콘이 등록돼 있어야 하고 font(도구 글꼴 장면)는 초기화돼 있어야 한다(게임
-// lane에서 부른다). 거리장 글자 장면(UO3c)은 toolFonts(ToolFontSet::Spec — 호출 동안 읽는다)로 제
-// 거리장 견본 글꼴(DistanceFieldFont.h)을 만들어 쓴다. 그 글꼴을 만들지 못하면 Error를 남기고
-// PixelCheckFailedExitCode다.
+// lane에서 부른다). 거리장 글자 장면(UO3c)은 장면마다 toolFonts(ToolFontSet::Spec — 호출 동안
+// 읽는다)로 새 거리장 견본 글꼴(DistanceFieldFont.h)을 만들어 쓰고(장면 결과가 앞 장면의 글리프
+// cache에 기대지 않게), 거리장 그리기 명령이 없으면 그 장면은 실패다. 대조 허용치는 장치마다
+// 다르다(소프트웨어 D3D11·D3D12는 0 — PixelCompare.h).
 int RunPixelCheck(Allocator& allocator, UiRenderer& renderer, VectorImageAtlas& icons,
                   FontText& font, const text::CompositeFontSpec& toolFonts,
                   const PixelCheckOptions& options) noexcept;

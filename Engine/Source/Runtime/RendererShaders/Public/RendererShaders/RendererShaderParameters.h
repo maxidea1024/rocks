@@ -289,6 +289,37 @@ struct alignas(16) VoxelMaterialConstants {
     shader::ShaderFloat4x4 voxelTranslatedWorldToClip;
 };
 
+// 볼륨 구름 상수 slot `VolumetricCloud`다(Renderer 44.5b절 VC2 — view마다 블록 하나, 수명 PerFrame,
+// UE FVolumetricCloudCommonShaderParameters·FRenderVolumetricCloudGlobalParameters). Renderer/
+// VolumetricCloud.h ComputeVolumetricCloudConstants가 채운다. 거리는 이름의 단위다(km·cm). 셰이더
+// /Engine/Private/Fog/VolumetricCloudCommon.rsh.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloud")
+struct alignas(16) VolumetricCloudConstants {
+    // (층 중심 — 카메라 기준 km xyz, 행성 반지름 km)다.
+    shader::ShaderFloat4 cloudLayerCenterKm;
+    // (바닥 반지름 km, 꼭대기 반지름 km, 추적 시작 최대 거리 cm, 카메라에서 추적 시작 거리 cm)다.
+    shader::ShaderFloat4 cloudLayerRadiiKm;
+    // (추적 최대 거리 cm, 표본 수 최대, 1 ÷ 표본 수 거리 cm, 투과율 멈춤 문턱)이다.
+    shader::ShaderFloat4 cloudTracing;
+    // (그림자 추적 거리 cm, 그림자 표본 수, sky light 바닥 가시성, 대기 있음 1·0)이다.
+    shader::ShaderFloat4 cloudShadow;
+    // (최대 거리 방식, 표본 수 최소, 표본 수 clamp, 보수 밀도 0 건너뛰기 표본 수)다.
+    shader::ShaderUint4 cloudControl;
+    // (지면 albedo rgb — 선형, 0)이다.
+    shader::ShaderFloat4 cloudGroundAlbedo;
+    // 대기 광원 0·1의 (광원 쪽 단위 벡터 xyz, 켬 1·0)이다.
+    shader::ShaderFloat4 cloudLight0Direction;
+    shader::ShaderFloat4 cloudLight1Direction;
+    // 대기 광원 0·1의 (지면 투과율 뒤 조도 × 구름 산란 배율 rgb, 0)이다.
+    shader::ShaderFloat4 cloudLight0Illuminance;
+    shader::ShaderFloat4 cloudLight1Illuminance;
+    // (먼 sky light 휘도 rgb — 대기 경로, 먼 sky light 켬 1·0)이다. 대기가 없으면 셰이더가 sky
+    // light SH로 정한다.
+    shader::ShaderFloat4 cloudDistantSkyLuminance;
+    // 추적 텍스처 (크기 xy, 1 ÷ 크기 zw)다.
+    shader::ShaderFloat4 cloudTraceSize;
+};
+
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
 // FFogUniformParameters). 값은 UE InitFogConstants(FogRendering.cpp:371–445)와 같은 뜻이고
 // Renderer/HeightFog.h ComputeHeightFogConstants가 채운다. HLSL 이름은 멤버 이름 그대로다(셰이더
@@ -867,6 +898,21 @@ struct alignas(16) LightShaftPassParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> lightShaftSource;
 };
 
+// 볼륨 구름 1/2 깊이 PS의 자원이다(Renderer 44.5b절 VC2 — 장면 깊이 reversed-Z, 정수 Load).
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudDepthDownsample")
+struct alignas(16) VolumetricCloudDepthDownsampleParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+};
+
+// 볼륨 구름 합성 PS의 자원이다(Renderer 44.5b절 VC2): 장면 깊이(전체 해상도, 정수 Load), 추적
+// 결과(휘도·투과율 — 짝 샘플러 bilinear clamp)와 깊이(앞 깊이 km x, 추적 깊이 km y — 정수 Load)다.
+ROCKS_SHADER_PARAMETERS(Name = "VolumetricCloudCompose")
+struct alignas(16) VolumetricCloudComposeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudColor;
+    GraphTextureParameter<shader::ShaderTexture2D<>> cloudDepth;
+};
+
 // 볼륨 안개 CS 셋의 자원이다(Renderer 40.5b절 VF2 — 엔진 타입 VolumetricFogMaterialSetupCompute·
 // VolumetricFogLightScatteringCompute·VolumetricFogFinalIntegrationCompute). 모두 3D
 // RGBA16Float이다: VBufferA(산란, 소멸)·VBufferB(발광)를 MaterialSetup이 쓰고 LightScattering이
@@ -904,6 +950,10 @@ struct alignas(16) VolumetricFogParameters {
     // 지역 안개 볼륨(40.5f절 LFV2 — 안개 pass와 같은 buffer, MaterialSetup만 읽는다)이다.
     GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> localFogVolumeData;
     GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> localFogVolumeTiles;
+    // 볼륨 머티리얼 voxel화 atlas 둘(40.5i절 VF5 — MaterialSetup이 Load로 더한다, 없으면 1×1
+    // 검정)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelScattering;
+    GraphTextureParameter<shader::ShaderTexture2D<>> voxelEmissive;
     ForwardLightResources forwardLight;
 };
 

@@ -36,7 +36,7 @@ bool HasSceneChanges(const SceneChangeList& changes) noexcept {
            !changes.localFogVolumeRemoves.IsEmpty() || !changes.localFogVolumeAdds.IsEmpty() ||
            !changes.localFogVolumeUpdates.IsEmpty() || !changes.skinPoses.IsEmpty() ||
            changes.skyLightChanged || changes.fogChanged || changes.skyAtmosphereChanged ||
-           !changes.engineDefaultMaterial.IsNull();
+           changes.volumetricCloudChanged || !changes.engineDefaultMaterial.IsNull();
 }
 
 } // namespace
@@ -48,8 +48,9 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       gpuSceneCapacity_(desc.gpuSceneCapacity), maxInstanceIndices_(desc.maxInstanceIndices),
       maxSimpleElementVertices_(desc.maxSimpleElementVertices), lightGrid_(desc.lightGrid),
       maxLightGridEntries_(desc.maxLightGridEntries), volumetricFog_(desc.volumetricFog),
-      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft), views_(allocator),
-      history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
+      localFogVolume_(desc.localFogVolume), lightShaft_(desc.lightShaft),
+      volumetricCloud_(desc.volumetricCloud), views_(allocator), history_(allocator),
+      shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
       reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
       rectLightAtlasSlotOfRow_(allocator), lightProfileAtlas_(allocator),
@@ -1150,6 +1151,47 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         }
     }
 
+    // 볼륨 구름(44.5b절 VC2 — UE ShouldRenderVolumetricCloud)이다. 대기 광원 조도는 지면 투과율 뒤
+    // 값 × 광원 구름 산란 배율이다(UE AtmosphereLightIlluminanceOnGroundPostTransmittance ×
+    // AtmosphericLightCloudScatteredLuminanceScale, 대기 광원 표본을 끄면 0).
+    {
+        const RenderLightTable& cloudLights = scene.Lights();
+        const RenderVolumetricCloudDesc& cloud = cloudLights.VolumetricCloud();
+        result.volumetricCloud = cloud.present && cloud.renderInMainPass &&
+                                 volumetricCloud_.enabled && result.view.lighting &&
+                                 !cloud.material.IsNull();
+        result.volumetricCloudMaterial = cloud.material;
+        result.volumetricCloudTraceSize = VolumetricCloudTraceSize(result.view.renderSize);
+        result.volumetricCloudConstants = VolumetricCloudConstants{};
+        if (result.volumetricCloud) {
+            if (cloud.usePerSampleAtmosphericLightTransmittance &&
+                !volumetricCloudPerSampleTransmittanceReported_) {
+                volumetricCloudPerSampleTransmittanceReported_ = true;
+                Log::Warning(LogRenderer,
+                             "Volumetric cloud per-sample atmospheric light transmittance is not "
+                             "supported yet; the ground transmittance is used for every sample");
+            }
+
+            VolumetricCloudViewInputs cloudView;
+            cloudView.cameraLocationCm = result.view.cameraLocation;
+            cloudView.traceSize = result.volumetricCloudTraceSize;
+            for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+                if (const RenderLightDesc* light = cloudLights.AtmosphereLight(index)) {
+                    cloudView.lights[index].enabled = true;
+                    cloudView.lights[index].toLight = light->direction;
+                    cloudView.lights[index].illuminance =
+                        volumetricCloud_.atmosphericLightsSampling
+                            ? cloudLights.AtmosphereLightIlluminanceOnGround(index) *
+                                  light->cloudScatteredLuminanceScale
+                            : Vec3d();
+                }
+            }
+
+            result.volumetricCloudConstants = ComputeVolumetricCloudConstants(
+                cloud, cloudLights.SkyAtmosphere(), volumetricCloud_, cloudView);
+        }
+    }
+
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.
     const RenderSkyAtmosphereDesc& atmosphere = scene.Lights().SkyAtmosphere();
     result.skyAtmosphere = atmosphere.present;
@@ -1223,6 +1265,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.distortionBatches.Clear();
     result.waterBatches.Clear();
     result.wireframeBatches.Clear();
+    result.volumetricFogVoxelizeBatches.Clear();
     // Wireframe view(42.5c절 RN6c)는 Wireframe 묶음만 만든다(간추리지 않는다 — 투명과 같다). 다른
     // pass 목록이 비어 그 pass들은 그리지 않는다.
     if (result.view.wireframe) {
@@ -1307,6 +1350,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += water.Value();
+    // 볼륨 머티리얼 voxel화(40.5i절 VF5)는 볼륨 안개를 그리는 view만이다(간추리지 않는다).
+    if (result.volumetricFog.enabled) {
+        auto voxelize = AppendInstanceBatches(
+            scene, gpuScene, result.visibleRows.View(), MeshPass::VolumetricFogVoxelize,
+            maxInstanceIndices_, *allocator_, instanceIndices_, result.volumetricFogVoxelizeBatches,
+            false, &instanceCandidates_, InstanceCandidateUnculledGroup);
+        if (!voxelize) {
+            return Result<void>::Failure(voxelize.Error());
+        }
+
+        skipped += voxelize.Value();
+    }
+
     return Result<void>::Success();
 }
 

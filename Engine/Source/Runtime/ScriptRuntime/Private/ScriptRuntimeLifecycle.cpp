@@ -34,6 +34,7 @@ sparks::BytecodeHookKind VmHookKind(ExternalLifecycleHook hook) noexcept {
     case ExternalLifecycleHook::Disable:
         return sparks::BytecodeHookKind::Disable;
     case ExternalLifecycleHook::Destroy:
+    case ExternalLifecycleHook::Construct:
     case ExternalLifecycleHook::Count:
         break;
     }
@@ -109,29 +110,60 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
     // 파괴 대기 객체에는 Enable·Start·Tick 계열 hook이 없다(SL 4.3절 — 12장 15절 b2-D7). World가 연
     // 진입이라도(C++ OnEnable이 자기 Actor를 즉시 파괴한 뒤 등) VM을 부르지 않는다. Awake는 생성
     // 초기화(`$init`)와 한 묶음이라 돌린다(뒤 정리 hook이 초기화된 필드를 본다).
-    if (call.hook != ExternalLifecycleHook::Awake && call.hook != ExternalLifecycleHook::Disable &&
+    if (call.hook != ExternalLifecycleHook::Awake &&
+        call.hook != ExternalLifecycleHook::Construct &&
+        call.hook != ExternalLifecycleHook::Disable &&
         call.hook != ExternalLifecycleHook::Destroy && host_.IsPendingDestroy(vm)) {
         ++pendingHookSkips_;
         return Out::Success(ExternalLifecycleOutcome::Done);
     }
 
     ScriptLifecycleEntry entry(*this);
+    // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다). 생성 hook의
+    // 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가 spawn 실패
+    // instance에 Destroy hook을 돌리지 않게). 초기화가 끝나면 Done이다.
+    const auto initializeFresh = [&]() noexcept -> Out {
+        auto initialized = Initialize(handle);
+        if (!initialized) {
+            ForgetInstance(vm);
+            return Out::Failure(initialized.Error());
+        }
+
+        if (IsFault(initialized.Value())) {
+            ForgetInstance(vm);
+            return Out::Success(ExternalLifecycleOutcome::Faulted);
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    };
+    // 생성 초기화 진입(32.110절 f3c-D2 — 게임 hook을 돌리지 않는 World가 새 객체에 부른다)은
+    // 모드와 무관하게 `$init`만이다.
+    if (call.hook == ExternalLifecycleHook::Construct) {
+        return call.fresh ? initializeFresh() : Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
+    // 편집 모드(35-EI6f.ko.md 32.104절 f3-D10): 생성 초기화만 돌고 수명 hook은 없다. Destroy는
+    // hook 없이 뗀다 — `$init`은 멈추지 않으므로(필드 초기값은 상수식·component 생성뿐 — SL
+    // 3.11절 S0510) Disable이 취소할 정지 실행이 없고 ForgetInstance로 정리가 끝난다(32.106절).
+    if (editMode_) {
+        if (call.hook == ExternalLifecycleHook::Awake && call.fresh) {
+            return initializeFresh();
+        }
+
+        if (call.hook == ExternalLifecycleHook::Destroy) {
+            ForgetInstance(vm);
+        }
+
+        return Out::Success(ExternalLifecycleOutcome::Done);
+    }
+
     const sparks::BytecodeHookKind kind = VmHookKind(call.hook);
     switch (call.hook) {
     case ExternalLifecycleHook::Awake: {
-        // 새 객체는 `$init`이 Awake hook 앞이다(SR-D10 — 캡처한 클래스는 할 일이 없다).
-        // 생성 hook의 기반 오류도 그 생성의 실패다(World b1a): fault와 같이 떼고 돌려준다(뒤 정리가
-        // spawn 실패 instance에 Destroy hook을 돌리지 않게).
         if (call.fresh) {
-            auto initialized = Initialize(handle);
-            if (!initialized) {
-                ForgetInstance(vm);
-                return Out::Failure(initialized.Error());
-            }
-
-            if (IsFault(initialized.Value())) {
-                ForgetInstance(vm);
-                return Out::Success(ExternalLifecycleOutcome::Faulted);
+            auto initialized = initializeFresh();
+            if (!initialized || initialized.Value() != ExternalLifecycleOutcome::Done) {
+                return initialized;
             }
         }
 
@@ -264,6 +296,7 @@ ScriptRuntime::RunLifecycle(ObjectHandle handle, const ExternalLifecycleCall& ca
 
         return Out::Success(ExternalLifecycleOutcome::Done);
     }
+    case ExternalLifecycleHook::Construct: // 위에서 처리했다
     case ExternalLifecycleHook::Count:
         break;
     }

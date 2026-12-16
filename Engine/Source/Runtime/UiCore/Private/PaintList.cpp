@@ -1665,7 +1665,12 @@ Result<void> PaintList::AppendBoxesWithPools(Span<const PaintBox> boxes,
     return Result<void>::Success();
 }
 
+usize PaintList::PaintingElements() const noexcept {
+    return paintingElements_;
+}
+
 void PaintList::Clear() noexcept {
+    paintingElements_ = 0;
     opacity_ = 1;
     foreground_ = {1, 1, 1, 1};
     disabled_ = false;

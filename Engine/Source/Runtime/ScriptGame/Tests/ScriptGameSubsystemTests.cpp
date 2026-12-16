@@ -13,6 +13,7 @@
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <ScriptGame/ScriptGameSubsystem.h>
+#include <ScriptGame/ScriptProgramHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
 #include <ScriptWorld/ScriptWorldModule.h>
@@ -649,6 +650,114 @@ TEST(ScriptGame_RejectedReloadKeepsTheProgram) {
     REQUIRE(harness.ReadTrace(before));
     REQUIRE(harness.Frames(1));
     CHECK(harness.TraceIs(before + 1));
+}
+
+// ScriptProgramHost(35-EI6f.ko.md 32.103절 f3-D1 — 레벨 편집기가 World 없이 쓰는 모양): 묶이지
+// 않은 session에서도 요청·적용·Collect가 세대를 옮기고 놓는다. 대기 중 둘째 요청은 칸을 덮고 덮인
+// 세대는 Collect가 놓는다. 같은 목록 다시 요청은 바뀐 모듈 0이다. Open은 한 번이다.
+TEST(ScriptProgramHost_ReloadKeepsGenerations) {
+    Logs logs;
+    ProgramFolder folder("host");
+    REQUIRE(folder.Write(FirstProgram));
+    SystemAllocator allocator;
+    ScriptProgramHost host(allocator);
+    CHECK(!host.IsOpen());
+    CHECK(host.ReloadProgram().Error() == ErrorCode::WrongContext);
+    const ScriptProgramBridges bridges;
+    REQUIRE(host.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail));
+    CHECK(host.IsOpen());
+    CHECK(host.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail).Error() ==
+          ErrorCode::WrongContext);
+    CHECK(logs.Contains("ScriptProgramHost::Open was called twice"));
+    const ScriptProgram* first = host.CurrentProgram();
+    REQUIRE(first != nullptr);
+    CHECK(host.ProgramGenerationCount() == 1);
+
+    // 둘째 요청이 대기 칸을 덮는다: 덮인 세대(Second)는 현재·대기 어느 쪽도 아니므로 Collect가
+    // 놓는다(runtime이 없어 옛 bytecode 보유도 없다). 적용 전에는 현재 세대가 그대로다.
+    REQUIRE(folder.Write(SecondProgram));
+    REQUIRE(host.ReloadProgram());
+    REQUIRE(folder.Write(ThirdProgram));
+    REQUIRE(host.ReloadProgram());
+    CHECK(host.ProgramGenerationCount() == 3);
+    host.Collect();
+    CHECK(host.ProgramGenerationCount() == 2);
+    CHECK(host.CurrentProgram() == first);
+    REQUIRE(host.Session().ApplyPendingReload());
+    CHECK(host.Session().LastReload().report.modules == 1);
+    host.Collect();
+    CHECK(host.CurrentProgram() != first);
+    CHECK(host.ProgramGenerationCount() == 1);
+
+    // 적용 뒤 Collect 없이 다시 요청해도 적용된 세대를 기준으로 삼고 놓지 않는다(32.104절 리뷰
+    // S1): 요청 → 적용 → 요청 → Collect → 적용된 세대가 현재다.
+    {
+        REQUIRE(folder.Write(SecondProgram));
+        REQUIRE(host.ReloadProgram());
+        REQUIRE(host.Session().ApplyPendingReload());
+        const ScriptProgram* before = host.CurrentProgram();
+        REQUIRE(folder.Write(ThirdProgram));
+        REQUIRE(host.ReloadProgram());
+        const ScriptProgram* applied = host.CurrentProgram();
+        CHECK(applied != before);
+        host.Collect();
+        CHECK(host.CurrentProgram() == applied);
+        CHECK(host.ProgramGenerationCount() == 2);
+        REQUIRE(host.Session().ApplyPendingReload());
+        host.Collect();
+        CHECK(host.ProgramGenerationCount() == 1);
+    }
+
+    // 같은 목록 다시 요청은 적용되어도 바뀐 것이 없다.
+    const ScriptProgram* third = host.CurrentProgram();
+    REQUIRE(host.ReloadProgram());
+    REQUIRE(host.Session().ApplyPendingReload());
+    CHECK(host.Session().LastReload().report.modules == 0);
+    host.Collect();
+    CHECK(host.ProgramGenerationCount() == 1);
+    CHECK(host.CurrentProgram() != third);
+    CHECK(host.CurrentProgram()->ModuleCount() == 1);
+
+    REQUIRE(host.Close());
+    CHECK(!host.IsOpen());
+    // 열기 전 ReloadProgram·두 번째 Open의 Error 둘뿐이다.
+    CHECK(logs.Warnings() == 2);
+
+    // 사전 두 방식을 함께 주면 거부한다(32.104절 리뷰 nit 2).
+    ScriptProgramHost both(allocator);
+    ScriptProgramBridges conflicting;
+    conflicting.windowActions = true;
+    // Open이 쓰기 전에 거부하므로 가리키는 곳은 읽지 않는다(null 아닌 표지).
+    conflicting.actions = reinterpret_cast<const input::ActionNameDictionary*>(&both);
+    CHECK(both.Open(folder.listPath.View(), conflicting, ScriptProgramMissing::Fail).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Contains("got both an action dictionary and the window dictionary mode"));
+    REQUIRE(both.Close());
+}
+
+// 목록 없음(f3-D2 — 편집기는 빈 프로그램으로 session을 언제나 내놓는다): Empty는 빈 프로그램과
+// Info, Fail은 NotFound와 Error다.
+TEST(ScriptProgramHost_MissingProgram) {
+    Logs logs;
+    ProgramFolder folder("host-missing");
+    SystemAllocator allocator;
+    const ScriptProgramBridges bridges;
+    {
+        ScriptProgramHost host(allocator);
+        REQUIRE(host.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Empty));
+        REQUIRE(host.CurrentProgram() != nullptr);
+        CHECK(host.CurrentProgram()->ModuleCount() == 0);
+        // 목록 없음은 Info 한 줄이다(Warning 아님).
+        CHECK(logs.Warnings() == 0);
+        REQUIRE(host.Close());
+    }
+
+    ScriptProgramHost failing(allocator);
+    CHECK(failing.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail).Error() ==
+          ErrorCode::NotFound);
+    CHECK(!failing.IsOpen());
+    CHECK(logs.Contains("Sparks program could not be loaded (NotFound)"));
+    REQUIRE(failing.Close());
 }
 
 // Initialize 전 ReloadProgram은 WrongContext다(목록 경로가 정해지지 않았다).

@@ -7,10 +7,17 @@
 // 순서, 4 byte/픽셀)이다.
 namespace rocks::ui {
 
-// 채널 차이가 이 값을 넘는 화소가 "다른 화소"다(clip 누수 셈의 바탕 비교도 같은 값). UO3c 측정
-// (Docs/Design/UiToolkit 49.4절): WARP(D3D11·D3D12)는 기준과 같고, Vulkan lavapipe는 혼합
-// 반올림으로 색 차이 최대 1, 글자(비트맵·거리장 표본 필터)는 최대 3이다. 알파 차이는 0이다.
-inline constexpr uint8 PixelChannelTolerance = 3;
+// 기준과 대조할 때 채널 차이가 이 값을 넘는 화소가 "다른 화소"다. 장치마다 다르다(UO3c 측정 —
+// Docs/Design/UiToolkit 49.4절):
+// - 기준 장치 계열(소프트웨어 D3D11·D3D12 — WARP)은 기준과 비트까지 같아 0이다.
+// - 다른 장치(Vulkan lavapipe, 하드웨어 OpenGL 등)는 혼합 반올림·글리프 표본 필터 차이로 색 차이가
+//   lavapipe 최대 3, NVIDIA OpenGL 최대 4다. 알파 차이는 0이다. 새 장치가 넘으면 재서 이 값과 절을
+//   함께 고친다.
+inline constexpr uint8 PixelReferenceDeviceTolerance = 0;
+inline constexpr uint8 PixelOtherDeviceTolerance = 4;
+// clip 누수 셈에서 바탕색과 비교하는 채널 허용치다(대조 허용치와 따로 — 모든 장치에서 바탕은 정확히
+// 지운 색이다).
+inline constexpr uint8 PixelLeakTolerance = 0;
 // 다른 화소가 전체의 이 비율을 넘으면 실패다(0이면 다른 화소가 하나라도 있으면 실패 — 화소마다
 // 허용치 안이어야 한다. 부분적인 큰 차이를 비율로 묻지 않는다).
 inline constexpr double PixelDifferentRatioLimit = 0.0;

@@ -22,6 +22,7 @@
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
+#include "Shell/ShellOuterSubsystems.h"
 #include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellPreviewText.h"
 #include "Shell/ShellProgress.h"
@@ -33,6 +34,7 @@
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStartupLevel.h"
+#include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
 #include "Shell/ShellTryout.h"
@@ -324,7 +326,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         scratchProject = true;
     }
 
-    ShellAssets assets(allocator, *args.modules);
+    // 셸 이름 pool은 호스트 설정 pool 하나다(40.12절 SN1a — 에셋·편집 World·Tryout이 나눈다).
+    ShellAssets assets(allocator, *args.modules,
+                       args.settings != nullptr ? args.settings->Names() : nullptr);
     if (auto opened = assets.Open(projectDirectory); !opened) {
         return ExitCode(ShellExit::ProjectOpenFailed);
     }
@@ -333,6 +337,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 만들어 그 둘보다 나중에 부순다. 시작은 셸 알림 서비스가 붙은 뒤다(실패 알림이 보이게).
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
                                  assets.Names(), notifications);
+
+    // 셸 태그 사전 하나다(40.12절 SN1b): 모든 편집 World와 Tryout Engine이 빌리므로 레벨 재료보다
+    // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
+    // 붙은 뒤 띄운다.
+    ShellTags shellTags(allocator);
+    (void)shellTags.Start(assets.Session().Layout());
 
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
@@ -348,10 +358,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 셸 레벨 재료다(24.5절 세부 9): 패널이 레벨 세션을 빌리고(패널 내용은 독 영역이 쥔다 — 독
     // 영역보다 오래 산다) 메뉴·창 제목·닫기 guard가 쓰므로 독 영역·등록부·창 집합보다 먼저 만들어
     // 나중에 부순다. 에셋 재료보다는 먼저 부서진다(세션 closer).
-    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥으로 연다(40장 STD219·STD221 — 엔진
-    // 묶음은 Main이 셸 앞에서 세웠다).
+    // 편집 World는 모듈 subsystem catalog와 셸 설정 문맥, 셸 바깥 subsystem 표의 창으로 연다(40장
+    // STD219·STD221·40.10절 — 엔진 묶음은 Main이 셸 앞에서 세웠다). 표는 레벨 재료보다 먼저 만들어
+    // 나중에 부순다(넣는 쪽 — Render 장면 연결·Sparks 편집 session — 은 첫 레벨 열기 전에 넣는다).
+    // 편집 World 끝 hook(40.10절 5)은 아직 받는 쪽이 없다 — Sparks EI6f3b가 편집 session 소유자를
+    // 표 뒤·레벨 재료 앞에 만들어 넘긴다.
+    ShellOuterSubsystems outerSubsystems(allocator);
     ShellLevels levels(allocator, assets, shaper.Value(),
-                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings);
+                       args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
+                       outerSubsystems.Lookup(), EditorWorldEndHook{}, shellTags.Dictionary());
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {
@@ -751,15 +766,17 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         Log::SetFrame(++frame->shellFrame);
         // 원천 준비를 Tryout 프레임 앞에서 거둔다(39.3절 4 — Tryout Engine이 같은 프레임에 받는다).
         frame->assetSource->Tick();
-        frame->tryout->Tick();
-        frame->progress->SyncWindow();
-        frame->assetWindows->Tick();
-        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 다시 빌드 창보다
-        // 먼저 돈다(창이 취소한 compile의 끝을 같은 프레임에 본다 — ScriptRuntime 35장 b-D7).
+        // 원천 감시와 지연 뒤 다시 쓰기다(34장 STD173 — 단조 초). 저장 compile은 Tryout보다 먼저
+        // 돈다(끝난 compile의 반영·Play 대기 판정을 같은 프레임에 한다 — ScriptRuntime 35장
+        // 32.98절 c-D2). 다시 빌드 창보다도 먼저다(창이 취소한 compile의 끝을 같은 프레임에 본다 —
+        // b-D7).
         const double seconds = static_cast<double>(platform::MonotonicTicks()) /
                                static_cast<double>(platform::MonotonicTickFrequency());
         frame->sparks->Tick(seconds);
         frame->sparksSave->Tick(seconds);
+        frame->tryout->Tick();
+        frame->progress->SyncWindow();
+        frame->assetWindows->Tick();
         if (frame->rebuild != nullptr) {
             frame->rebuild->Tick();
         }
@@ -999,6 +1016,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에디터 에셋 원천을 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
+    shellTags.NotifyIfFailed(notifications);
 
     // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
     // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림

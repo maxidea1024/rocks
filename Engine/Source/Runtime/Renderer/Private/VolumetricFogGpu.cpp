@@ -1,4 +1,5 @@
 #include <Renderer/VolumetricFogGpu.h>
+#include <Renderer/SkyAtmosphereGpu.h>
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
@@ -339,6 +340,21 @@ Result<VolumetricFogOutputs> AddVolumetricFogPasses(RenderGraph& graph, Pipeline
     setup->sceneDepth.texture = inputs.sceneDepth;
     setup->localFogVolumeData.view = inputs.localFogVolumeData;
     setup->localFogVolumeTiles.view = inputs.localFogVolumeTiles;
+    // 볼륨 머티리얼 voxel화 atlas(40.5i절 VF5)다. 없으면 1×1 검정이다(셰이더가 크기로 건너뛴다).
+    GraphTexture voxelScattering = inputs.voxels.scattering;
+    GraphTexture voxelEmissive = inputs.voxels.emissive;
+    if (voxelScattering.IsNull() || voxelEmissive.IsNull()) {
+        auto black = CreateSkyAtmosphereBlackLut(graph, "VolumetricFogNoVoxels");
+        if (!black) {
+            return ResultType::Failure(black.Error());
+        }
+
+        voxelScattering = black.Value();
+        voxelEmissive = black.Value();
+    }
+
+    setup->voxelScattering.texture = voxelScattering;
+    setup->voxelEmissive.texture = voxelEmissive;
     if (auto added = AddVolumetricFogPass(
             graph, cache, shaders, opened, VolumetricFogPass::MaterialSetup, *inputs.bindings,
             setup, cellGroups, VolumetricFogMaterialSetupPassName, "material setup");

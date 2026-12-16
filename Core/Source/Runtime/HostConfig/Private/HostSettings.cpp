@@ -75,11 +75,13 @@ Result<void> UserDataDirectory(String& out) noexcept {
     return AssignForwardSlashes(StringView(buffer, bytes), out);
 }
 
-HostSettings::HostSettings(Allocator& allocator) noexcept
+HostSettings::HostSettings(Allocator& allocator, NamePool* sharedNames) noexcept
     : allocator_(allocator), types_(allocator), modules_(types_, allocator),
       settingsModuleTypes_(types_, allocator), settingsTypeModules_(allocator), names_(allocator),
-      objects_(allocator, types_, HostSettingsContext, MakeOptions(names_)), traits_(allocator),
-      profile_(allocator), profileArgument_(allocator) {
+      sharedNames_(sharedNames),
+      objects_(allocator, types_, HostSettingsContext,
+               MakeOptions(sharedNames != nullptr ? *sharedNames : names_)),
+      traits_(allocator), profile_(allocator), profileArgument_(allocator) {
 }
 
 HostSettings::~HostSettings() noexcept {
@@ -122,8 +124,17 @@ Result<void> HostSettings::Initialize(const HostSettingsOptions& options) noexce
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    Result<void> step = names_.Initialize();
-    namesReady_ = step.IsOk();
+    // 바깥 pool은 소유자가 열었고 한도도 정했다(SN1a — 닫힌 pool·한도는 계약 위반이라 크게 거부).
+    if (sharedNames_ != nullptr &&
+        (!sharedNames_->Stats().accepting || !(options.names == NamePoolConfig{}))) {
+        Log::Error(LogHostConfig, "Config setup was given a closed shared name pool or name pool "
+                                  "limits for a shared pool");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> step =
+        sharedNames_ != nullptr ? Result<void>::Success() : names_.Initialize(options.names);
+    namesReady_ = sharedNames_ == nullptr && step.IsOk();
     const char* stage = "name pool";
     if (step) {
         stage = "module types";

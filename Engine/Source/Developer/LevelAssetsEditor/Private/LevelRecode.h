@@ -3,8 +3,10 @@
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <Core/Text/StringView.h>
+#include <Object/ObjectAccessContext.h>
 #include <Object/SoftObjectRef.h>
 #include <LevelAssets/LevelBody.h>
+#include <LevelAssets/LevelEntityLookup.h>
 #include <World/EntityRef.h>
 #include <World/LevelStrip.h>
 
@@ -52,22 +54,20 @@ struct LevelRecodeNodeCheck {
     Array<uint8>* carried = nullptr;
 };
 
-// level(Registry의 Level)의 본문 Actor 하나와 그 같은 레벨 entityGuid다(FindLevelEntityNode의 표 —
-// BuildLevelEntityTable이 entity 순으로 정렬한다).
-struct LevelEntityActor {
-    Guid entity;
-    ObjectHandle actor;
+// 쿠킹의 componentData 행 쿠킹이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.4절). Tryout
+// 복제는 주지 않는다. 둘 다 임시 Registry 접근 범위 안에서 한 번씩 불린다(null이면 건너뛴다).
+// locate는 Commit 뒤·Strip 전에(level = 해석한 Level — Strip이 빼기 전이라 행의 노드를 모두 찾을
+// 수 있다), cook은 Strip·배치·Cooked 인코딩이 모두 성공한 뒤·임시 Registry를 닫기 전에(level =
+// 다시 쓴 Level, nodes = Cooked 본문에 실린 노드 out.nodes) 불린다. 실패하면 다시 쓰기가 그 오류로
+// 실패한다(진단은 콜백이 둔다).
+struct LevelRecodeComponentData {
+    Result<void> (*locate)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                           ObjectHandle level, void* user) noexcept = nullptr;
+    Result<void> (*cook)(ObjectRegistry& registry, const ObjectAccessContext& access,
+                         ObjectHandle level, Span<const ObjectHandle> nodes,
+                         void* user) noexcept = nullptr;
+    void* user = nullptr;
 };
-
-// level의 본문 Actor(Level::Actors — null 제외) 표를 entityGuid 순으로 out에 만든다(Registry만 본다
-// — World 장부 전·임시 Registry에서도 된다). 오류: 객체 접근 오류, 할당 실패.
-Result<void> BuildLevelEntityTable(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                   ObjectHandle level, Array<LevelEntityActor>& out) noexcept;
-
-// table에서 ref.entity의 Actor를 찾고 ref.subPath를 이름마다 FindChild로 내려간다(World::Resolve와
-// 같은 경로 규칙 — 장부 없이). 없으면 null handle이다.
-ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessContext& access,
-                                 Span<const LevelEntityActor> table, const EntityRef& ref) noexcept;
 
 // editorBytes(편집 구성 graph v2 본문, tables는 그 타입 표)를 registry의 타입·이름 pool로 정책 없는
 // 임시 Registry에 해석하고 EditorOnly 클래스 객체를 뺀 뒤(StripEditorOnlyLevelObjects) Cooked
@@ -76,18 +76,22 @@ ObjectHandle FindLevelEntityNode(ObjectRegistry& registry, const ObjectAccessCon
 // 이름이다("cooking", "tryout"). placements를 주면 Strip 뒤 배치 기록을 꺼내 placements->cook으로
 // 고치고 다시 넣은 뒤 인코딩하고, 고친 원소의 payload 안 Soft 값·Entity 값을 모은다(쿠킹 —
 // 16.37.3절 B2, 16.39.2절 PA1f3c4). nodeCheck를 주면 인코딩 뒤 그 노드가 Cooked 본문에 실리는지
-// carried에 둔다(LevelRecodeNodeCheck).
+// carried에 둔다(LevelRecodeNodeCheck). componentData를 주면 Strip 전에 componentData->locate를,
+// 인코딩·nodeCheck 뒤에 componentData->cook을 부른다(LevelRecodeComponentData). 세 hook은 null이면
+// 하지 않는다.
 // 소유 스레드(registry 소유) 전용이다.
 //
 // 오류: 본문 해석·검증 오류(report.code에 진단 — CorruptPackage 등, 모르는 타입 NotFound),
 // 쿠킹 검증 위반 InvalidArgument(위반마다 Error 로그, report.violations), Strip·인코딩 오류,
 // 배치 기록 꺼내기·고치기(cook)·Soft 값·Entity 값 모으기 오류(Error 로그), nodeCheck 노드가 본문에
-// 없음 InvalidArgument(Error 로그), 임시 Registry 닫기 오류, 할당 실패.
+// 없음 InvalidArgument(Error 로그), componentData->locate·cook의 오류, 임시 Registry 닫기 오류,
+// 할당 실패.
 Result<void> RecodeLevelBodyCooked(Allocator& allocator, ObjectRegistry& registry, AssetId asset,
                                    Span<const uint8> editorBytes, const WorldBodyTables& tables,
                                    ContextId context, StringView use, LevelBodyEncodeResult& out,
                                    LevelRecodeReport& report,
-                                   const LevelRecodePlacements* placements = nullptr,
-                                   const LevelRecodeNodeCheck* nodeCheck = nullptr) noexcept;
+                                   const LevelRecodePlacements* placements,
+                                   const LevelRecodeNodeCheck* nodeCheck,
+                                   const LevelRecodeComponentData* componentData) noexcept;
 
 } // namespace rocks::level_detail

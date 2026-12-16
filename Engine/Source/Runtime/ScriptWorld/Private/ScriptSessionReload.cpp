@@ -2,6 +2,7 @@
 
 #include "ScriptSessionCVars.h"
 
+#include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 
@@ -55,19 +56,23 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
     ClearReloadRegeneration();
     if (ranRuntime && runtime_) {
         const ScriptRegenerationOutcome outcome = runtime_->LastRegeneration();
-        if (!reloadPairs_.TryAppend(outcome.pairs) || !reloadEnded_.TryAppend(outcome.ended)) {
+        if (!reloadPairs_.TryAppend(outcome.pairs) || !reloadEnded_.TryAppend(outcome.ended) ||
+            (error == ErrorCode::None && !reloadRevised_.TryAppend(runtime_->LastRevisedTypes()))) {
             reloadPairs_.Clear();
             reloadEnded_.Clear();
+            reloadRevised_.Clear();
             lastReload_.regeneration.incomplete = true;
-            Log::Error(LogScriptSessionReload,
-                       "The regeneration pairs of a Sparks reload could not be copied "
-                       "(OutOfMemory); reload observers get an incomplete regeneration outcome");
+            Log::Error(
+                LogScriptSessionReload,
+                "The regeneration pairs or revised classes of a Sparks reload could not be copied "
+                "(OutOfMemory); reload observers get an incomplete regeneration outcome");
         } else {
             lastReload_.regeneration.incomplete = outcome.incomplete;
         }
 
         lastReload_.regeneration.pairs = reloadPairs_.View();
         lastReload_.regeneration.ended = reloadEnded_.View();
+        lastReload_.revisedTypes = reloadRevised_.View();
     }
 
     if (reloadObserver_ != nullptr) {
@@ -80,7 +85,9 @@ Result<void> ScriptSession::FinishReload(ErrorCode error, const ScriptReloadRepo
 void ScriptSession::ClearReloadRegeneration() noexcept {
     reloadPairs_.Clear();
     reloadEnded_.Clear();
+    reloadRevised_.Clear();
     lastReload_.regeneration = ScriptRegenerationOutcome{};
+    lastReload_.revisedTypes = Span<const TypeId>();
 }
 
 Result<void> ScriptSession::ApplyPendingReload() noexcept {
@@ -120,7 +127,7 @@ Result<void> ScriptSession::ApplyPendingReload() noexcept {
     }
 
     // 지금 모듈마다 새 bytecode(지울 모듈은 null)와 요청 모듈마다 지금 번호(추가는 NoModule)다.
-    constexpr usize NoModule = ~usize(0);
+    constexpr usize NoModule = NumericLimits<usize>::Max();
     Array<const sparks::BytecodeModule*> fresh(*allocator_);
     Array<usize> current(*allocator_);
     if (!fresh.TryResize(modules_.Size()) || !current.TryResize(program.Size())) {

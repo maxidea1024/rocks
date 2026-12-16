@@ -86,6 +86,11 @@ struct HostSettingsOptions {
     // 문맥이다(Docs/Design/ConfigSystem.ko.md 5.4절 개정 18). 그 문맥은 명시 묶음으로만 읽고, 묶음
     // 없는 쓰기는 계속 기본 문맥으로 간다.
     bool processDefault = true;
+    // 이 객체가 여는 이름 pool의 한도다(바깥 pool이 없을 때 — Docs/Design/RocksStrata 40.12절
+    // SN1a: 에디터 셸은 설정·에셋·편집 World·Tryout이 이 pool 하나를 나누므로 넉넉히 준다). 바깥
+    // pool이 있으면 기본값이어야 한다(아니면 Initialize가 InvalidArgument — 한도는 pool 소유자가
+    // 정했다).
+    NamePoolConfig names;
 };
 
 // 이 실행 파일의 플랫폼 이름이다("Windows"·"Mac"·"IOS"·"Android" — 플랫폼 층 폴더 이름).
@@ -103,7 +108,10 @@ ROCKS_HOSTCONFIG_API Result<void> UserDataDirectory(String& out) noexcept;
 
 class ROCKS_HOSTCONFIG_API HostSettings {
 public:
-    explicit HostSettings(Allocator& allocator) noexcept;
+    // sharedNames(선택)는 설정 Registry·문맥이 쓸 바깥 이름 pool이다(Docs/Design/RocksStrata
+    // 40.12절 SN1a — 에디터 셸의 Tryout 설정이 셸 pool을 나눠 Name 값을 그대로 옮긴다). 빌림이고 이
+    // 객체보다 오래 살며 이미 Initialize된 pool이어야 한다(닫지 않는다). 없으면 자기 pool을 연다.
+    explicit HostSettings(Allocator& allocator, NamePool* sharedNames = nullptr) noexcept;
     ~HostSettings() noexcept;
 
     HostSettings(const HostSettings&) = delete;
@@ -190,6 +198,8 @@ private:
     ModuleTypeRegistrations settingsModuleTypes_;
     Array<StringView> settingsTypeModules_;
     NamePool names_;
+    // 바깥 pool이다(있으면 names_는 열지 않는다).
+    NamePool* sharedNames_ = nullptr;
     ObjectRegistry objects_;
     UniquePtr<config::ConfigContext> context_;
     // 문맥보다 먼저 파괴한다(sync hook을 뺀다).

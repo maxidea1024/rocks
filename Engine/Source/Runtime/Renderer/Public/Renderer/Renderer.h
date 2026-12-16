@@ -21,6 +21,7 @@
 #include <Renderer/LightGrid.h>
 #include <Renderer/LightShaft.h>
 #include <Renderer/LocalFogVolume.h>
+#include <Renderer/VolumetricCloud.h>
 #include <Renderer/VolumetricFog.h>
 #include <Renderer/LightProfileAtlas.h>
 #include <Renderer/RectLightAtlas.h>
@@ -173,6 +174,8 @@ struct RendererDesc {
     LocalFogVolumeSettings localFogVolume{};
     // 광선 축 설정(40.5g절 LS1 — render.light_shaft.*)이다.
     LightShaftSettings lightShaft{};
+    // 볼륨 구름 설정(44.5a절 VC1 — VolumetricCloudSettingsFromCVars)이다.
+    VolumetricCloudSettings volumetricCloud{};
 };
 
 // 그림자 view 하나의 묶음 범위(ShadowFrame::batches 안)다. local view(spot·point 면)는 정적 시전
@@ -220,8 +223,9 @@ struct RenderViewResult {
         : localFogVolumes(allocator), lightShaftBlooms(allocator), visibleRows(allocator),
           batches(allocator), velocityBatches(allocator), materialDepthBatches(allocator),
           baseBatches(allocator), translucentBatches(allocator), distortionBatches(allocator),
-          waterBatches(allocator), wireframeBatches(allocator), lights(allocator),
-          lightGrid(allocator), simpleElements(allocator) {
+          waterBatches(allocator), wireframeBatches(allocator),
+          volumetricFogVoxelizeBatches(allocator), lights(allocator), lightGrid(allocator),
+          simpleElements(allocator) {
     }
 
     RenderView view;
@@ -257,6 +261,12 @@ struct RenderViewResult {
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.
     bool skyAtmosphereMainPass = false;
+    // 볼륨 구름(44.5b절 VC2 — 장면 구름 present·renderInMainPass·설정 켬·조명 view·머티리얼 있음,
+    // capture view는 GPU가 거른다)과 그 상수·머티리얼·추적 크기(view의 1/2 올림)다.
+    bool volumetricCloud = false;
+    VolumetricCloudConstants volumetricCloudConstants{};
+    RenderMaterialId volumetricCloudMaterial;
+    IntVec2 volumetricCloudTraceSize;
     SkyAtmosphereViewData skyAtmosphereView;
     SkyAtmosphereConstants skyAtmosphereConstants;
     // 보이는 장면 행(오름차순)이다.
@@ -278,6 +288,8 @@ struct RenderViewResult {
     // 편집 Wireframe 묶음(42.5c절 RN6c — Wireframe view만, 간추리기 없음)이다. Wireframe view는
     // 다른 pass 묶음을 만들지 않는다.
     Array<InstanceBatch> wireframeBatches;
+    // 볼륨 머티리얼 voxel화 묶음(40.5i절 VF5 — 볼륨 안개를 그리는 view만)이다.
+    Array<InstanceBatch> volumetricFogVoxelizeBatches;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;
@@ -647,6 +659,9 @@ private:
     VolumetricFogSettings volumetricFog_;
     LocalFogVolumeSettings localFogVolume_;
     LightShaftSettings lightShaft_;
+    VolumetricCloudSettings volumetricCloud_;
+    // 구름의 표본마다 대기 투과율(VC6 몫)을 무시함을 알렸는가(Warning 한 번 — 44.5b절)다.
+    bool volumetricCloudPerSampleTransmittanceReported_ = false;
     // light grid pixel size를 장치 상한에 맞춰 올렸음을 알렸는가(Warning 한 번 — 24.4절).
     bool lightGridRaiseLogged_ = false;
     // local 광원을 상한으로 잘랐음을 알렸는가(Warning 한 번 — 24.4절)다.

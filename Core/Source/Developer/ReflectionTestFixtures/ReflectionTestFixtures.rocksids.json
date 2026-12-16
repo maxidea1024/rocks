@@ -1147,6 +1147,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::CookedLevelHolder::level",
+      "id": "61709fd4f83f4de7bd795ab402a3cdcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::CookedLevelHolderChild::extra",
+      "id": "212c7333290d40698013490d64981095",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::CookedLevelPlain::level",
+      "id": "f97eeba18da4406e839c5dfd81705505",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::CoreValueBundle::heading",
       "id": "e93190c42a5544a88fd56e0d0034a996",
       "aliases": [],
@@ -1688,6 +1709,34 @@
       "kind": "field",
       "name": "rocks::reflection_fixture::DefaultsVirtual::extra",
       "id": "f24cb0ce84924fb8b1756c8f6ef8b212",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionChild::extra",
+      "id": "ee05b2905d76492a9b8d5f5664868cb1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::marker",
+      "id": "3b3030b7263441c8bc662364630f8eb4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::partner",
+      "id": "9d2448a3096a4c66ad6cb0093b124062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::EditCompanionTarget::value",
+      "id": "09163a91140f42fdbb474f460514ad5c",
       "aliases": [],
       "retired": false
     },
@@ -6777,6 +6826,34 @@
     },
     {
       "kind": "type",
+      "name": "rocks::reflection_fixture::CookedLevelHolder",
+      "id": "3676c773be0e4f8a9a9c5944a379cd66",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::CookedLevelHolderChild",
+      "id": "475f75dd036d4668a8eaa7338e142cbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::CookedLevelHolderGrandchild",
+      "id": "2a1a26e59b194c01abf08534bd87d47b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::CookedLevelPlain",
+      "id": "8675db5b20b240918b57c3fd641ff3de",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::reflection_fixture::CoreValueBundle",
       "id": "155ad66eed3442f08a4e816da4c7145a",
       "aliases": [],
@@ -6926,6 +7003,20 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::DeprecatedThing",
       "id": "be2f1ca481b44af2927458fc1bd8e94e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditCompanionChild",
+      "id": "de5b79f266164df688682e2ba3e503c2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::EditCompanionTarget",
+      "id": "325f7375f4eb45248e3a38f84ba7735a",
       "aliases": [],
       "retired": false
     },

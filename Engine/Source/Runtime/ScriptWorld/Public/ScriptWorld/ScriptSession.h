@@ -41,6 +41,13 @@ struct ScriptSessionReload {
     // ApplyPendingReload까지 유효하고 EndWorld·Close가 비운다. 복사 할당이 실패하면 비운 채
     // incomplete다. 공유 사슬의 다른 runtime 몫은 그 runtime의 LastRegeneration에 있다.
     ScriptRegenerationOutcome regeneration{};
+    // 이번 적용에서 새 TypeSchema revision을 등록한 Sparks 클래스다(35-EI6f.ko.md 32.102절 f3-D6 —
+    // R2 제자리 교체와 R3 재생성 모두). 편집기가 그 형 객체의 Inspector·거래 기록 값을 FieldId로
+    // 다시 붙인다. regeneration처럼 session 사본이고(다음 ApplyPendingReload까지, EndWorld·
+    // Close가 비운다) 복사 할당이 실패하면 비운 채 regeneration.incomplete다. 거부면 비었다.
+    // runtime이 아직 없는 session의 적용(첫 BindWorld가 모듈을 등록한다)도 비었다(32.104절 —
+    // 편집기는 레벨을 열 때 Inspector·기록부를 새로 짓는다).
+    Span<const TypeId> revisedTypes{};
 };
 
 // 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
@@ -143,8 +150,10 @@ public:
 
     // world의 Registry로 runtime을 만들고 목록의 모듈을 등록한 뒤 Start 완료 관찰자를
     // World::CompleteExternalStart에 잇는다(World 서비스 Initialize가 부른다). 실패하면 만든 것을
-    // 되돌린다. 실패: 이미 묶임 InvalidArgument(원인 로그 — 여러 World는 EI3g), 등록 실패는 그
-    // 오류와 reason, 할당 실패 OutOfMemory.
+    // 되돌린다. 레벨 편집 World(WorldKind::Editor)면 runtime을 편집 모드로, 아니면 일반 모드로
+    // 둔다(ScriptRuntime::SetEditMode — 35장 32.106절, 다시 묶기도 같다). 실패: 이미 묶임
+    // InvalidArgument(원인 로그 — 여러 World는 EI3g), 등록 실패는 그 오류와 reason, 할당 실패
+    // OutOfMemory.
     Result<void> BindWorld(World& world, StringBuilderBase& reason) noexcept;
 
     // // 묶음을 푼다: runtime의 VM session을 닫고(남은 instance가 있으면 Error 로그 뒤 hook 없이
@@ -300,7 +309,7 @@ private:
     // 재생성 결과를 담는다(c6c-D3).
     Result<void> FinishReload(ErrorCode error, const ScriptReloadReport& report,
                               bool ranRuntime) noexcept;
-    // lastReload_.regeneration과 그 사본을 비운다(EndWorld·Close — c6c2-D5).
+    // lastReload_.regeneration·revisedTypes와 그 사본을 비운다(EndWorld·Close — c6c2-D5·f3-D6).
     void ClearReloadRegeneration() noexcept;
 
     Allocator* allocator_;
@@ -337,6 +346,8 @@ private:
     // lastReload_.regeneration이 가리키는 session 사본이다(c6c2-D5).
     Array<ScriptRegenerationPair> reloadPairs_;
     Array<ObjectHandle> reloadEnded_;
+    // lastReload_.revisedTypes가 가리키는 session 사본이다(f3-D6).
+    Array<TypeId> reloadRevised_;
     ReloadObserver reloadObserver_ = nullptr;
     void* reloadObserverContext_ = nullptr;
 };

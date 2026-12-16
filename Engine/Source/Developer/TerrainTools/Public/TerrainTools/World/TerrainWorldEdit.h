@@ -1,0 +1,123 @@
+#pragma once
+
+#include <Base/Compiler.h>
+
+#if ROCKS_WITH_EDITOR_DATA
+
+#include <Base/Guid.h>
+#include <Core/Containers/Array.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Transform.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Object/ObjectHandle.h>
+#include <Object/ObjectRefs.h>
+#include <Terrain/Components/TerrainComponent.h>
+#include <Terrain/Edit/TerrainComponentEditData.h>
+#include <Terrain/TerrainAllocator.h>
+#include <TerrainTools/Edit/TerrainEditData.h>
+#include <TerrainTools/World/TerrainWorldEditLayer.h>
+
+namespace rocks {
+
+class TerrainChangeSink;
+class World;
+
+// World에 놓인 지형 하나의 편집 묶음이다(Docs/Design/Terrain 2.7절 TN2d1 세부 — UE
+// FLandscapeEditDataInterface(ULandscapeInfo*)). 지형 색인(TerrainInfo)의 component 편집 원천과
+// 주인 Terrain의 edit layer로 TN1e TerrainEditData를 채워, 도구·병합 처리가 정점 사각형으로 읽고
+// 쓰게 한다.
+//
+// 사용 예(높이 칠하기 한 번):
+//   TerrainDiscardChangeSink sink;
+//   auto edit = TerrainWorldEdit::Open(world, terrainGuid, sink);
+//   if (!edit) { return edit.Error(); }
+//   auto written = edit.Value().Data().WriteHeights(layerGuid, rect, values.View());
+//   // 조작이 끝나면 edit를 놓는다(World Tick 전에).
+//
+// 수명: World 게임 스레드 전용이다. component Borrow를 쥐므로 조작 하나 동안만 두고 World Tick·
+// Shutdown 전에 놓는다. 사는 동안 그 지형의 component 추가·삭제·SetEditData·ResetEditData, edit
+// layer 목록·속성 변경을 하지 않는다(빌린 포인터·layer 상태가 낡는다 — TN1e 수명 규칙). sink는
+// 묶음보다 오래 살아야 한다(Data()의 쓰기가 기록한다). 이동만 된다.
+class ROCKS_TERRAINTOOLS_API TerrainWorldEdit {
+public:
+    TerrainWorldEdit(TerrainWorldEdit&&) noexcept = default;
+    TerrainWorldEdit& operator=(TerrainWorldEdit&&) noexcept = default;
+    TerrainWorldEdit(const TerrainWorldEdit&) = delete;
+    TerrainWorldEdit& operator=(const TerrainWorldEdit&) = delete;
+
+    // 지형(terrainGuid)의 편집 묶음을 연다. 먼저 World API 밖에서 사라진 항목을 정리하고
+    // (TerrainWorldSubsystem::PruneGone), component를 칸 키 행 우선 순서로 빌린다.
+    // edit layer는 주인 editLayers 순서(아래가 0번)다.
+    // 실패:
+    // - World에 지형 색인(TerrainWorldSubsystem)이 없거나 지형이 색인에 없으면 NotFound다.
+    // - 주인(Terrain)이 없으면 NotFound와 Warning이다(edit layer 목록은 주인에 있다).
+    // - edit layer: null 항목·guid null·null 빼기 항목은 InvalidArgument, 빌리기 실패는 그 오류다.
+    //   모두 Error 로그(지형 GUID·layer 번호)를 남긴다.
+    // - component: 빌리기 실패는 그 오류, 편집 원천이 없으면 InvalidArgument다. 모두 Error
+    //   로그(component 이름·칸 키)를 남긴다.
+    // - TerrainEditData::Create의 오류(layer 데이터가 없는 component 등)는 그대로 돌려준다.
+    // - 할당 실패는 OutOfMemory다.
+    static Result<TerrainWorldEdit> Open(World& world, const Guid& terrainGuid,
+                                         TerrainChangeSink& sink) noexcept;
+
+    // 정점 사각형 읽기·쓰기 묶음이다(component 입력 번호는 ComponentAt과 같다).
+    TerrainEditData& Data() noexcept {
+        return data_;
+    }
+
+    const TerrainEditData& Data() const noexcept {
+        return data_;
+    }
+
+    usize ComponentCount() const noexcept {
+        return components_.Size();
+    }
+
+    // index번 component handle이다(칸 키 행 우선 순서). index는 ComponentCount() 안이어야 한다.
+    ObjectHandle ComponentAt(usize index) const noexcept {
+        return components_[index];
+    }
+
+    // index번 component의 칸 키다(sectionBase = 칸 키 × componentSizeQuads).
+    IntVec2 ComponentKey(usize index) const noexcept {
+        return keys_[index];
+    }
+
+    // index번 component의 빌린 편집 원천이다(묶음이 사는 동안 유효하다).
+    TerrainComponentEditData& EditData(usize index) noexcept {
+        return *editData_[index];
+    }
+
+    const TerrainComponentEditData& EditData(usize index) const noexcept {
+        return *editData_[index];
+    }
+
+    usize LayerCount() const noexcept {
+        return layers_.Size();
+    }
+
+    // index번 edit layer다(아래가 0번). index는 LayerCount() 안이어야 한다.
+    const TerrainWorldEditLayer& LayerAt(usize index) const noexcept {
+        return layers_[index];
+    }
+
+    // 지형 정점 공간 → world 변환이다(TerrainWorldSubsystem::TerrainToWorld — 법선 scale). 열 때
+    // 구하지 못했으면 NotFound다(주인이 있으므로 생기지 않는다).
+    Result<Transform> Frame() const noexcept;
+
+private:
+    explicit TerrainWorldEdit(TerrainEditData&& data) noexcept;
+
+    TerrainEditData data_;
+    Array<ObjectHandle> components_{TerrainAllocator()};
+    Array<IntVec2> keys_{TerrainAllocator()};
+    Array<Borrow<TerrainComponent>> borrows_{TerrainAllocator()};
+    Array<TerrainComponentEditData*> editData_{TerrainAllocator()};
+    Array<TerrainWorldEditLayer> layers_{TerrainAllocator()};
+    Optional<Transform> frame_;
+};
+
+} // namespace rocks
+
+#endif // ROCKS_WITH_EDITOR_DATA

@@ -19,6 +19,8 @@
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavLinkComponent.generated.h>
+#include <Navigation/NavLinkComponent.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavMeshTileBytes.h>
 #include <Navigation/NavModifierCollectContext.h>
@@ -98,6 +100,8 @@ constexpr const char* TwoHeightsLayer = R"({
   }
 })";
 
+// link 주인 값 바뀜 시험이 link 끝점을 옮기는 거리(cm)다.
+constexpr double LinkShift = 50.0;
 // convex 원소 위치 시험의 좌표 허용 오차(cm)다(90° 회전의 반올림).
 constexpr double ConvexPositionTolerance = 1e-6;
 
@@ -107,6 +111,32 @@ class NavModifierTestActor final : public Actor {
 public:
     explicit NavModifierTestActor(Allocator& allocator) noexcept : Actor(allocator) {
     }
+};
+
+// 첫 수집만 OutOfMemory로 실패하는 modifier다(수집 할당 실패 → 다음 Tick 전체 다시 짓기 시험 —
+// Navigation 2.7.1절).
+class NavFlakyModifierComponent final : public NavModifierComponent {
+    ROCKS_NATIVE_TYPE(NavFlakyModifierComponent, NavModifierComponent, 0x6e6176666c616b79ull,
+                      0x5be0c4a2917d3f6eull)
+
+public:
+    explicit NavFlakyModifierComponent(Allocator& allocator) noexcept
+        : NavModifierComponent(allocator) {
+    }
+
+    Result<void> AppendNavigationModifiers(const NavModifierCollectContext& context,
+                                           NavGeometry& out) const noexcept override {
+        ++calls;
+        if (failNext) {
+            failNext = false;
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return NavModifierComponent::AppendNavigationModifiers(context, out);
+    }
+
+    mutable bool failNext = true;
+    mutable uint32 calls = 0;
 };
 
 // 정리 hook에서 다른 Actor를 파괴하는 Actor다(게임을 끝내는 중 해제 시험 — 42.12절).
@@ -248,7 +278,13 @@ struct ModifierScene {
             auto failing = RegisterNativeClass<NavFailingBodyComponent>(types);
             auto convex = RegisterNativeClass<NavConvexBodyComponent>(types);
             auto destroyer = RegisterNativeClass<NavDestroyerActor>(types);
-            registered = token.IsOk() && failing.IsOk() && convex.IsOk() && destroyer.IsOk();
+            auto flaky = RegisterNativeClass<NavFlakyModifierComponent>(types);
+            registered =
+                token.IsOk() && failing.IsOk() && convex.IsOk() && destroyer.IsOk() && flaky.IsOk();
+            if (flaky) {
+                flakyToken = flaky.Value();
+            }
+
             if (destroyer) {
                 destroyerToken = destroyer.Value();
             }
@@ -299,6 +335,7 @@ struct ModifierScene {
     ~ModifierScene() {
         world.Reset();
         if (registered) {
+            CHECK(types.Unregister(flakyToken).IsOk());
             CHECK(types.Unregister(destroyerToken).IsOk());
             CHECK(types.Unregister(convexToken).IsOk());
             CHECK(types.Unregister(failingToken).IsOk());
@@ -531,6 +568,7 @@ struct ModifierScene {
     TypeRegistrationToken failingToken{};
     TypeRegistrationToken convexToken{};
     TypeRegistrationToken destroyerToken{};
+    TypeRegistrationToken flakyToken{};
     bool registered = false;
     bool ready = false;
     rocks::test::config::ConfigFixture settings;
@@ -1589,6 +1627,81 @@ TEST(NavModifierComponent_UnregisterDuringEndingPlay) {
         CHECK(destroyedTarget);
         CHECK(endingLogs == 0u);
     }
+}
+
+// Navigation 2.7.1절(ND58): 주인 Primitive가 link여도(통지가 link 갈래로 나가도) 그 값 바뀜을
+// modifier가 따라 다시 모은다 — 주인 따라가기는 link·사라진 link·고정 형상 갈래 앞이다. 이동이 아닌
+// 값 바뀜(SetLink — DataChanged)이라 root 변환 구독은 끼지 않는다.
+TEST(NavModifierComponent_FollowsLinkOwnerDataChange) {
+    ModifierScene scene;
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto link = scene.world->AddComponent<NavLinkComponent>(actor.Value());
+    auto modifier = scene.world->AddComponent<NavModifierComponent>(actor.Value());
+    REQUIRE(link);
+    REQUIRE(modifier);
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(link.Value()).IsOk();
+    }));
+    REQUIRE(scene.world->With<NavLinkComponent>(link.Value(), [](NavLinkComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(Left, 0.0, 0.0)).IsOk();
+    }));
+    REQUIRE(scene.world->BeginPlay());
+    REQUIRE(scene.Settle());
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    NavigationWorldSubsystem& navigation = *scene.Navigation();
+    const uint64 collected = navigation.NavRelevantCollectCount();
+
+    auto changed =
+        scene.world->With<NavLinkComponent>(link.Value(), [](NavLinkComponent& value) noexcept {
+            // 기본 link 하나가 있어야 한다(없으면 바꾸지 않아 아래 REQUIRE가 실패한다).
+            if (value.Links().IsEmpty()) {
+                return false;
+            }
+
+            NavLink moved = value.Links()[0];
+            moved.right += Vec3d(0.0, LinkShift, 0.0);
+            return value.SetLink(0, moved);
+        });
+    REQUIRE(changed);
+    REQUIRE(changed.Value());
+    REQUIRE(scene.Settle());
+    CHECK(navigation.NavRelevantCollectCount() == collected + 1);
+    // 다시 모아도 칠한 모양은 그대로다(충돌 없는 link라 failsafe 상자 — sanity 확인).
+    CHECK(scene.AreaAt(Left) == HoleArea);
+}
+
+// Navigation 2.7.1절: 게임 중 등록한 modifier의 수집이 OutOfMemory면 Warning 뒤 다음 Tick에 전체를
+// 다시 짓고, 그 수집(두 번째 이후 — 다시 짓기는 색인·tile마다 부를 수 있어 호출 수는 ≥ 2만 본다)이
+// 성공해 칠한다 — 할당 실패가 modifier를 조용히 빠뜨리지 않는다.
+TEST(NavModifierComponent_CollectOutOfMemoryRetries) {
+    ModifierScene scene(StringView(DynamicLayer), WorldKind::Game, "nav relevant collection");
+    REQUIRE(scene.ready);
+    REQUIRE(scene.AddFloorAndBounds());
+    REQUIRE(scene.world->BeginPlay());
+    CHECK(scene.AreaAt(Left) == DefaultArea);
+
+    auto actor = scene.world->SpawnActor<NavModifierTestActor>();
+    REQUIRE(actor);
+    auto root = scene.world->AddComponent<SceneComponent>(actor.Value());
+    REQUIRE(root);
+    REQUIRE(scene.world->With<SceneComponent>(root.Value(), [](SceneComponent& value) noexcept {
+        return value.SetRelativeLocation(Vec3d(Left, 0.0, 0.0)).IsOk();
+    }));
+    REQUIRE(scene.world->With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(root.Value()).IsOk();
+    }));
+    auto flaky = scene.world->AddComponent<NavFlakyModifierComponent>(actor.Value());
+    REQUIRE(flaky);
+    REQUIRE(scene.Settle());
+    CHECK(scene.Logged() == 1u);
+    CHECK(scene.AreaAt(Left) == HoleArea);
+    auto calls = scene.world->With<NavFlakyModifierComponent>(
+        flaky.Value(), [](NavFlakyModifierComponent& value) noexcept { return value.calls; });
+    REQUIRE(calls);
+    CHECK(calls.Value() >= 2u);
 }
 
 // 42.4.3절: 따르던 spline(주인 root)이 사라지면 다시 모아 관이 지워지고, 못 찾음 Warning은

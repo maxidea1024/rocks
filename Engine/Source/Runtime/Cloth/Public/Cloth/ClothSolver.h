@@ -8,6 +8,9 @@
 #include <Core/Result.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothingData.h>
 
+#include <Cloth/ClothCollisionData.h>
+#include <Cloth/ClothResultInput.h>
+#include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolverFrame.h>
 
 // 천 PBD solver다(Docs/Design/ClothSimulation 3장·9장 — UE 5.8 Chaos cloth legacy
@@ -22,12 +25,15 @@
 //   frame.deltaTime = 1.0f / 60.0f;
 //   if (auto stepped = solver.Step(frame); !stepped) { ... }
 //   Span<const Vec3> positions = solver.Positions(cloth.Value());  // solver 공간
+//   ClothSimResult result(allocator);
+//   auto written = solver.GetResult(cloth.Value(), resultInput, result);  // 출력 공간
 //
 // 수명: 더한 ClothingData는 solver보다 오래 살아야 한다(sim 메시·map을 가리킨다).
 // 스레드: 한 solver는 한 스레드에서 쓴다.
 namespace rocks {
 
 struct ClothSolverState;
+struct ClothSolverTestAccess;
 
 class ROCKS_CLOTH_API ClothSolver {
 public:
@@ -43,9 +49,19 @@ public:
     // 질량·고정 입자, 법선. 활성 LOD는 없음(ClothNoLod)으로 시작한다. 천 번호(더한 순서)를
     // 돌려준다. data는 쿠킹·로드 검증을 지난 값이어야 한다.
     //
-    // 오류: 천 LOD가 없거나 frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호면
-    // InvalidArgument, 할당 실패 OutOfMemory(실패하면 solver는 더하기 전 그대로다).
-    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame) noexcept;
+    // 첫 천이면 frame의 solver 원점·배율이 solver 공간이 된다(9.8.2절).
+    //
+    // collision은 천 충돌 원천이다(null이면 충돌 형상 없음 — 11.2.3절). 이 호출 안에서 형상 목록을
+    // 만들어 복사하므로 호출이 끝나면 버려도 된다. 형상 배율은 frame componentToWorld scale의 X다
+    // (축이 다르면 LogCloth Warning).
+    //
+    // 오류: 천 LOD가 없거나, frame.boneMatrices 길이 ≤ usedBoneIndices 최대 번호이거나,
+    // componentToWorld·solverOrigin·solverScale이 잘못됐거나(IsValid 아님·비유한, 배율 ≤ 1e-8f),
+    // boneTransforms 안의 기준 본이 IsValid가 아니거나, 천이 있는 solver와 원점·배율이 다르면
+    // InvalidArgument, collision 연결이 범위 밖·같은 구·다른 body면 InvalidArgument, 할당 실패
+    // OutOfMemory(실패하면 solver는 더하기 전 그대로다).
+    Result<uint32> AddCloth(const ClothingData& data, const ClothSolverFrame& frame,
+                            const ClothCollisionData* collision = nullptr) noexcept;
 
     // 다음 Step에서 진행할 천 LOD다. ClothNoLod면 그 천을 진행하지 않는다. 바뀐 LOD는 다음 Step이
     // 그 프레임 skin pose로 reset한다(9.2.5절 2).
@@ -53,11 +69,29 @@ public:
     // 오류: 천 번호가 범위 밖이거나 lod가 ClothNoLod도 천 LOD 범위도 아니면 InvalidArgument.
     Result<void> SetActiveLod(uint32 cloth, int32 lod) noexcept;
 
-    // 한 번 진행한다(9.2.5절). deltaTime 0이면 입자는 그대로이고 법선만 다시 계산한다.
+    // 한 번 진행한다(9.2.5절). deltaTime 0이면 입자는 그대로다. delta 0이고 어느 천의 활성 LOD도
+    // 바뀌지 않았으면 검사만 하고 상태를 바꾸지 않는다(UE 진행하지 않는 프레임 — 9.8.3절). 활성
+    // LOD를 바꾼 뒤 진행하지 않는 프레임에도 결과를 꺼내려면 delta 0 Step을 부른다(UE Update(0)).
     //
-    // 오류: deltaTime이 음수·비유한이거나 boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
-    // 길지 않으면 InvalidArgument(아무것도 바꾸지 않는다).
+    // delta 0 Step은 frame의 solver 원점·배율을 읽지 않는다.
+    //
+    // 오류: deltaTime이 음수·비유한이거나, boneMatrices가 어느 천의 usedBoneIndices 최대 번호보다
+    // 길지 않거나, componentToWorld나 boneTransforms 안의 기준 본이 IsValid가 아니거나, delta >
+    // 0인데 solverOrigin·solverScale이 잘못됐거나 천이 있는 solver와 배율이 다르거나(배율은 solver
+    // 수명 동안 상수), teleportMode가 범위 밖이거나 velocityScale·maxRelativeVelocity가 음수·
+    // 비유한이면 InvalidArgument. 오류면 아무것도 바꾸지 않는다.
     Result<void> Step(const ClothSolverFrame& frame) noexcept;
+
+    // 천 하나의 출력 공간 결과를 out에 쓴다(9.8.4절 — UE AppendSimulationData). 위치는 시뮬레이션
+    // 때의 기준 본 공간이고 법선은 뒤집혀 있다(mirrored면 한 번 더). 진행한 LOD가 없으면 out을
+    // 비우고 거짓이다.
+    //
+    // 오류: 활성 LOD를 바꾸고 아직 Step하지 않았으면 NotReady(delta 0 Step을 먼저 부른다). 천
+    // 번호가 범위 밖이거나, 기준 본·leader map 번호가 input 범위 밖이거나(CXD25),
+    // input.componentToWorld· 기준 본 transform이 IsValid가 아니면 InvalidArgument, 할당 실패
+    // OutOfMemory. 오류면 out은 비어 있다.
+    Result<bool> GetResult(uint32 cloth, const ClothResultInput& input,
+                           ClothSimResult& out) const noexcept;
 
     // 천 수다.
     uint32 ClothCount() const noexcept;
@@ -84,7 +118,14 @@ public:
     uint32 LastIterationCount() const noexcept;
     uint32 LastSubstepCount() const noexcept;
 
+    // solver가 마지막 Update 자리에서 쓴 delta(smoothing 뒤, 초)다(UE GetDeltaTime — 10.2.2절).
+    // 처음은 1/30이고, LOD가 바뀐 delta 0 Step 뒤에는 0이다. 천이 없으면 1/30이다.
+    float LastDeltaTime() const noexcept;
+
 private:
+    // 시험이 내부 상태(지난 skin·충돌 변환)를 읽는 통로다(Private/ClothSolverTestAccess.h).
+    friend struct ClothSolverTestAccess;
+
     Allocator* allocator_;
     UniquePtr<ClothSolverState> state_;
 };

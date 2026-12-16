@@ -23,6 +23,13 @@
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavLink.h>
+#include <Navigation/NavLinkComponent.generated.h>
+#include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkCustomComponent.generated.h>
+#include <Navigation/NavLinkCustomComponent.h>
+#include <Navigation/NavLinkProxy.generated.h>
+#include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavModifierVolume.generated.h>
@@ -90,6 +97,33 @@ constexpr double InputMaxSpeed = 200.0;
 constexpr double InputVelocity = 100.0;
 constexpr double Tolerance = 1.0e-6;
 constexpr int SettleFrames = 2;
+// 통로 hook 시험: 옮겨 갈 통로 번호, 넘기지 않는·넘기는 남은 통로 수(UE ShouldSwitchPathPart 경계
+// 2).
+constexpr usize ShortCorridorProbe = 3;
+constexpr int32 ShortCorridorKeep = 3;
+constexpr int32 ShortCorridorSwitch = 2;
+// 마지막 조각 시작을 통로 끝에서 이만큼 앞에 둔다(마지막 조각 안 더 뒤 poly를 알릴 자리).
+constexpr int64 ShortCorridorFinalMargin = 2;
+// 통로 hook 시험의 바닥 반길이·경계 volume 배율이다(긴 경로 시험의 두 배 — 첫 넘김 뒤에도 조각이
+// 남는 통로 길이).
+constexpr double PartSwitchFloorHalf = 2.0 * LongHalf;
+const Vec3d PartSwitchVolumeScale(182.0, 4.0, 3.0);
+// link 조각 조정 시험: 틈 반폭, 긴 왼쪽·짧은 오른쪽 바닥 반길이, link 끝점 x·높이, 두 바닥을 덮는
+// 경계 volume 가운데 x·배율(volume 기본 반크기 100 cm)이다.
+constexpr double LinkGapHalf = 150.0;
+constexpr double LinkLeftHalf = 2.0 * LongHalf;
+constexpr double LinkRightHalf = LongHalf;
+constexpr double LinkPointX = 250.0;
+constexpr double LinkPointZ = 10.0;
+constexpr double LinkVolumeCenterX = -LinkLeftHalf + LinkRightHalf;
+const Vec3d LinkVolumeScale((LinkLeftHalf + LinkRightHalf + LinkGapHalf) / 100.0 + 2.0, 4.0, 3.0);
+// custom link 시험: 틈(±150)으로 나뉜 두 바닥 가운데 x·반길이, 걷는 시작·목표 x, 기다리는 frame
+// 수와 그동안 움직임 허용(cm)이다.
+constexpr double CustomLinkFloorCenterX = 600.0;
+constexpr double CustomLinkFloorHalf = 450.0;
+constexpr double CustomLinkWalkX = 900.0;
+constexpr int CustomLinkWaitFrames = 30;
+constexpr double CustomLinkStillTolerance = 5.0;
 // crowd 반경 상한(maxAgentRadius)을 넘는 반경이다(Navigation crowd 시험과 같은 값).
 constexpr float OversizedRadius = 150.0f;
 // 막힘 감지 시험 간격·표본 수다(3 프레임마다 표본).
@@ -597,17 +631,36 @@ TEST(CrowdFollowing_NoCrowdWarnsOnce) {
     CrowdLogs logs(counter);
     REQUIRE(logs.started);
     LogInstallScope installed(logs.logs);
-    Fixture fixture(false);
-    REQUIRE(fixture.Start());
-    World& world = fixture.Current();
-    const Walker walker = SpawnWalker(world, Vec3d());
-    REQUIRE(!walker.crowd.IsNull());
-    Initialize(world, walker);
-    CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+    // Game World는 Preview World를 시작하기 전에 끝낸다(engine 하나씩).
+    {
+        Fixture fixture(false);
+        REQUIRE(fixture.Start());
+        World& world = fixture.Current();
+        const Walker walker = SpawnWalker(world, Vec3d());
+        REQUIRE(!walker.crowd.IsNull());
+        Initialize(world, walker);
+        CHECK(WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            CHECK(!value.IsCrowdRegistered());
+            CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
+            value.Cleanup();
+            value.Initialize();
+        }));
+        logs.Pump();
+        CHECK(counter.warnings == 1);
+    }
+
+    // Preview World는 crowd가 없어도 조용하다(navigation이 없는 것이 정상이다).
+    Fixture preview(false);
+    preview.game.defaultMap.kind = WorldKind::Preview;
+    REQUIRE(preview.Start());
+    World& previewWorld = preview.Current();
+    REQUIRE(previewWorld.Kind() == WorldKind::Preview);
+    const Walker previewWalker = SpawnWalker(previewWorld, Vec3d());
+    REQUIRE(!previewWalker.crowd.IsNull());
+    Initialize(previewWorld, previewWalker);
+    CHECK(WithCrowd(previewWorld, previewWalker, [](CrowdFollowingComponent& value) noexcept {
         CHECK(!value.IsCrowdRegistered());
         CHECK(value.EffectiveSimulationState() == CrowdSimulationState::Disabled);
-        value.Cleanup();
-        value.Initialize();
     }));
     logs.Pump();
     CHECK(counter.warnings == 1);
@@ -883,7 +936,7 @@ TEST(CrowdFollowing_AccelerationInputScale) {
 
 // 42.5.3절·ERD146: 회피 그룹은 이동의 IRvoAvoidance에서만 온다 — Floating 이동은 그 접점이 없어
 // 그룹이 모두 0이고(UE GetAvoidanceGroup), crowd는 서로를 피하지 않는다(UE와 같다). 마주 걷는 두
-// agent가 각자 끝에 닿는다(회피는 CharacterMovementComponent 장면 시험 — 42.19절 미룬 시험).
+// agent가 각자 끝에 닿는다(회피는 CrowdCharacterAvoidanceTests의 Character 장면 — 42.21절).
 TEST(CrowdFollowing_TwoAgentsReachOppositeGoals) {
     FinishRecord recordA;
     FinishRecord recordB;
@@ -1046,6 +1099,261 @@ TEST(CrowdFollowing_SplitsLongPathIntoParts) {
     CHECK(record.last.code == PathFollowingResultCode::Success);
     CHECK(furthestStart > 0);
     CHECK(sawFinal);
+    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+}
+
+// 42.5.4절: crowd가 알리는 poly 바뀜(OnCrowdPolyChanged)은 통로에서 마지막 poly 번호를 옮기고, 남은
+// 통로가 둘 이하이고 마지막 조각이 아니면 다음 조각으로 넘긴다(UE ShouldSwitchPathPart). 마지막
+// 조각이면 넘기지 않는다. 판정 논리만 본다 — frame을 돌리지 않고 hook을 직접 부르며 남은 통로 수도
+// 시험이 준다(실제 crowd는 넘김 뒤 새 조각 통로로 그 수를 다시 센다).
+TEST(CrowdFollowing_ShortCorridorSwitchesPart) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    SpawnFloor(world, Vec3d(), Vec3d(PartSwitchFloorHalf, LongHalfWidth, SlabHalfZ));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, PartSwitchVolumeScale);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+    const Vec3d start(-PartSwitchFloorHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(PartSwitchFloorHalf - 300.0, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    const usize corridor = path.corridor.Size();
+    constexpr usize partSize = static_cast<usize>(CrowdFollowingComponent::CrowdPathPartSize);
+    // 첫 넘김(ShortCorridorProbe에서 시작) 뒤에도 마지막 조각이 아닌 길이다(반복 넘김을 본다).
+    REQUIRE(corridor > ShortCorridorProbe + partSize + 1u);
+    const int64 last = static_cast<int64>(corridor) - 1;
+    Array<NavPolyRef> polys(fixture.allocator);
+    REQUIRE(polys.TryAppend(path.corridor.View()));
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    struct PartState {
+        bool final = false;
+        int64 start = 0;
+        int64 lastPoly = 0;
+        PathFollowingStatus status = PathFollowingStatus::Idle;
+    };
+    auto state = [&]() noexcept {
+        auto read = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return PartState{value.IsFinalPathPart(), value.PathPartStartIndex(),
+                             value.LastPathPolyIndex(), value.Status()};
+        });
+        return read ? read.Value() : PartState{};
+    };
+    auto notify = [&](int64 index, int32 remaining) noexcept {
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnCrowdPolyChanged(polys[static_cast<usize>(index)], polys[0], remaining);
+        }));
+    };
+    REQUIRE(!state().final);
+    REQUIRE(state().start == 0);
+
+    // 남은 통로 셋 — 번호만 옮기고 조각은 그대로다.
+    notify(static_cast<int64>(ShortCorridorProbe), ShortCorridorKeep);
+    CHECK(state().lastPoly == static_cast<int64>(ShortCorridorProbe));
+    CHECK(state().start == 0);
+    // 남은 통로 둘 — 다음 조각으로 넘긴다(새 조각은 그 poly에서 시작한다).
+    notify(static_cast<int64>(ShortCorridorProbe), ShortCorridorSwitch);
+    CHECK(state().start == static_cast<int64>(ShortCorridorProbe));
+    REQUIRE(!state().final);
+
+    // 조각마다 끝 근처 poly(마지막 조각 시작이 끝에서 둘 앞이 되게 자름)를 알리면 시작이 늘며
+    // 마지막 조각에 닿는다.
+    for (usize guard = 0; guard < corridor && !state().final; ++guard) {
+        const int64 before = state().start;
+        const int64 target =
+            math::Min(before + static_cast<int64>(partSize), last - ShortCorridorFinalMargin);
+        notify(target, ShortCorridorSwitch);
+        CHECK(state().start > before);
+    }
+
+    REQUIRE(state().final);
+    REQUIRE(state().status == PathFollowingStatus::Moving);
+    // 마지막 조각 안 더 뒤 poly — 관문이 없으면 그 poly에서 조각을 다시 걸어 시작이 바뀐다.
+    const int64 finalStart = state().start;
+    REQUIRE(finalStart < last - 1);
+    notify(last - 1, ShortCorridorSwitch);
+    CHECK(state().lastPoly == last - 1);
+    CHECK(state().start == finalStart);
+}
+
+// 42.5.4절: 조각을 걸 때 link 앞뒤를 고친다(UE SetMoveSegment) — 조각 끝이 link면 끝 − 1, 끝 바로
+// 앞이 link면 끝 − 2(목표는 그 poly 중심), 조각 시작이 link면 시작 − 1. 긴 왼쪽 바닥과 짧은 오른쪽
+// 바닥 사이 틈을 link가 건너 통로 L번이 link다. hook을 직접 불러 조각 시작을 L − 15, L − 14, L로
+// 옮긴다(통로 hook 시험과 같은 방식 — 판정 논리만 본다).
+TEST(CrowdFollowing_LinkAdjustsPartEnds) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    NavigationWorldSubsystem* const navigation = world.GetSubsystem<NavigationWorldSubsystem>();
+    REQUIRE(navigation != nullptr);
+    SpawnFloor(world, Vec3d(-LinkGapHalf - LinkLeftHalf, 0.0, 0.0),
+               Vec3d(LinkLeftHalf, LongHalfWidth, SlabHalfZ));
+    SpawnFloor(world, Vec3d(LinkGapHalf + LinkRightHalf, 0.0, 0.0),
+               Vec3d(LinkRightHalf, LongHalfWidth, SlabHalfZ));
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    auto linkComponent = world.With<NavLinkProxy>(
+        proxy.Value(), [](NavLinkProxy& value) noexcept { return value.LinkComponentHandle(); });
+    REQUIRE(linkComponent);
+    NavLink gap;
+    gap.left = Vec3d(-LinkPointX, LineY, LinkPointZ);
+    gap.right = Vec3d(LinkPointX, LineY, LinkPointZ);
+    gap.maxFallDownLength = 0.0;
+    REQUIRE(
+        world.With<NavLinkComponent>(linkComponent.Value(), [&](NavLinkComponent& value) noexcept {
+            return value.SetLinks(Span<const NavLink>(&gap, 1)).IsOk();
+        }));
+    auto volume = world.SpawnActor<NavMeshBoundsVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(LinkVolumeCenterX, 0.0, 0.0), LinkVolumeScale)));
+    REQUIRE(volume);
+    fixture.Frames(SettleFrames);
+    REQUIRE(navigation->Rebuild());
+    fixture.Frames(SettleFrames);
+
+    const Vec3d start(-LinkGapHalf - 2.0 * LinkLeftHalf + 300.0, LineY, 0.0);
+    const Vec3d goal(LinkGapHalf + LinkRightHalf, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    const uint32 agentIndex = path.agentIndex;
+    const int64 last = static_cast<int64>(path.corridor.Size()) - 1;
+    int64 link = -1;
+    for (int64 index = 0; index <= last && link < 0; ++index) {
+        Vec3d linkStart;
+        Vec3d linkEnd;
+        if (navigation->LinkEndPoints(agentIndex, path.corridor[static_cast<usize>(index)],
+                                      linkStart, linkEnd)) {
+            link = index;
+        }
+    }
+
+    constexpr int64 partSize = CrowdFollowingComponent::CrowdPathPartSize;
+    // 조각 시작 L − 15가 0 이상이고, L + 1 조각 끝이 마지막이 아니다.
+    REQUIRE(link >= partSize);
+    REQUIRE(link + 2 < last);
+    Array<NavPolyRef> polys(fixture.allocator);
+    REQUIRE(polys.TryAppend(path.corridor.View()));
+    auto centerOf = [&](int64 index) noexcept {
+        Result<Vec3d> center = navigation->PolyCenter(agentIndex, polys[static_cast<usize>(index)]);
+        CHECK(center);
+        return center ? center.Value() : Vec3d();
+    };
+    const Vec3d beforeLink = centerOf(link - 1);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+    auto partTarget = [&]() noexcept {
+        auto target = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return value.CurrentTargetLocation();
+        });
+        return target && target.Value().HasValue() ? target.Value().Value() : Vec3d();
+    };
+    auto partStart = [&]() noexcept {
+        auto read = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+            return value.PathPartStartIndex();
+        });
+        return read ? read.Value() : int64{-1};
+    };
+    auto switchAt = [&](int64 index) noexcept {
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnCrowdPolyChanged(polys[static_cast<usize>(index)], polys[0],
+                                     ShortCorridorSwitch);
+        }));
+    };
+
+    // 끝이 link(L) — 끝 − 1, 목표는 L − 1 중심.
+    switchAt(link - partSize);
+    CHECK(partStart() == link - partSize);
+    CHECK(partTarget().Equals(beforeLink, Tolerance));
+    // 끝 바로 앞이 link(끝 L + 1) — 끝 − 2, 목표는 L − 1 중심.
+    switchAt(link - partSize + 1);
+    CHECK(partStart() == link - partSize + 1);
+    CHECK(partTarget().Equals(beforeLink, Tolerance));
+    // 시작이 link — 시작 − 1.
+    switchAt(link);
+    CHECK(partStart() == link - 1);
+}
+
+// 42.5.4절: crowd가 smart link에 닿으면 경로 추종이 그 link를 맡고(처리기가 한 번 불리고 지금
+// custom link가 그 link) crowd는 기다린다. FinishUsingCustomLink가 crowd에 끝을 알리면(UE
+// OnAgentFinishedCustomLink) link를 지나 목표에 닿는다.
+TEST(CrowdFollowing_CustomLinkStartAndFinish) {
+    FinishRecord record;
+    // link 처리기가 참조로 잡는다 — World(fixture)보다 오래 산다.
+    uint32 reached = 0;
+    ObjectHandle reachedBy;
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    SpawnFloor(world, Vec3d(-CustomLinkFloorCenterX, 0.0, 0.0),
+               Vec3d(CustomLinkFloorHalf, LongHalfWidth, SlabHalfZ));
+    SpawnFloor(world, Vec3d(CustomLinkFloorCenterX, 0.0, 0.0),
+               Vec3d(CustomLinkFloorHalf, LongHalfWidth, SlabHalfZ));
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    ObjectHandle simple;
+    ObjectHandle smart;
+    REQUIRE(world.With<NavLinkProxy>(proxy.Value(), [&](NavLinkProxy& value) noexcept {
+        simple = value.LinkComponentHandle();
+        smart = value.SmartLinkComponentHandle();
+    }));
+    REQUIRE(world.With<NavLinkComponent>(
+        simple, [](NavLinkComponent& value) noexcept { return value.SetLinks({}).IsOk(); }));
+    REQUIRE(world.With<NavLinkCustomComponent>(smart, [&](NavLinkCustomComponent& link) noexcept {
+        link.SetLinkData(Vec3d(-LinkPointX, LineY, LinkPointZ),
+                         Vec3d(LinkPointX, LineY, LinkPointZ), NavLinkDirection::BothWays);
+        link.SetNavigationRelevancy(true);
+        link.SetMoveReachedLink(NavMoveReachedLinkDelegate::CreateLambda(
+            [&](NavLinkCustomComponent&, ObjectHandle pathFollowing, const Vec3d&) noexcept {
+                ++reached;
+                reachedBy = pathFollowing;
+            }));
+    }));
+    NavigationWorldSubsystem* const navigation = BuildNavmesh(world, VolumeScale);
+    REQUIRE(navigation != nullptr);
+    fixture.Frames(SettleFrames);
+
+    const Vec3d start(-CustomLinkWalkX, LineY, 0.0);
+    const Vec3d goal(CustomLinkWalkX, LineY, 0.0);
+    const Walker walker = SpawnWalker(world, start);
+    REQUIRE(!walker.crowd.IsNull());
+    Initialize(world, walker);
+    Record(world, walker, record);
+    fixture.Frames(1);
+    NavPath path = FindCrowdPath(world, *navigation, walker, start, goal);
+    REQUIRE(!path.partial);
+    REQUIRE(Request(world, walker, goal, Move(path)).IsValid());
+
+    // link에 닿으면 처리기가 한 번 불리고 crowd 경로 추종이 그 link를 맡는다.
+    for (int frame = 0; frame < MaxMoveFrames && reached == 0u; ++frame) {
+        fixture.Frames(1);
+    }
+
+    REQUIRE(reached == 1u);
+    CHECK(reachedBy == walker.crowd);
+    auto current = WithCrowd(world, walker, [](CrowdFollowingComponent& value) noexcept {
+        return value.CurrentCustomLink();
+    });
+    REQUIRE(current);
+    CHECK(current.Value() == smart);
+    // 맡은 동안 crowd는 기다린다 — 움직이지 않고 끝나지 않는다.
+    const Vec3d waiting = FeetOf(world, walker);
+    fixture.Frames(CustomLinkWaitFrames);
+    CHECK(Distance2D(FeetOf(world, walker), waiting) < CustomLinkStillTolerance);
+    CHECK(StatusOf(world, walker) == PathFollowingStatus::Moving);
+    CHECK(record.count == 0);
+    CHECK(reached == 1u);
+
+    // 끝을 알리면 link를 지나 목표에 닿는다.
+    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+        value.FinishUsingCustomLink(smart);
+    }));
+    CHECK(RunUntilIdle(fixture, world, walker) < MaxMoveFrames);
+    REQUIRE(record.count == 1);
+    CHECK(record.last.code == PathFollowingResultCode::Success);
     CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
 }
 
@@ -1408,9 +1716,11 @@ TEST(CrowdFollowing_PausedMoveSurvivesRebuild) {
 }
 
 // 42.16절 M-1: 가운데 Obstacle volume을 빼는 filter로 찾은 경로를 filter와 함께 넘기면 crowd가 그
-// 영역을 지나지 않고 끝에 닿는다. 이 장면은 crowd 통로 다듬기가 질러가지 않아 filter를 넘기지
-// 않아도 통과한다 — filter 전달 자체는 Navigation crowd filter 칸 시험이 본다(42.21절).
+// 영역을 지나지 않고 끝에 닿는다. crowd 가시 최적화는 기본으로 통로 시작 poly의 area 안에서만
+// 질러가므로(UE bSingleAreaVisibilityOptimization) 그 옵션을 꺼야 agent filter가 질러가기를
+// 가른다(42.21절). 대조로 filter 없이 넘긴 agent는 기본 filter(Obstacle 통과)로 영역을 질러간다.
 TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
+    FinishRecord controlRecord;
     FinishRecord record;
     Fixture fixture;
     REQUIRE(fixture.Start());
@@ -1429,44 +1739,57 @@ TEST(CrowdFollowing_FilteredPathAvoidsExcludedArea) {
     NavigationWorldSubsystem* const navigation = BuildNavmesh(world, VolumeScale);
     REQUIRE(navigation != nullptr);
     fixture.Frames(SettleFrames);
-    const Vec3d start(-600.0, LineY, 0.0);
-    const Vec3d goal(600.0, LineY, 0.0);
-    const Walker walker = SpawnWalker(world, start);
-    REQUIRE(!walker.crowd.IsNull());
-    Initialize(world, walker);
-    Record(world, walker, record);
-    fixture.Frames(1);
+    NavCrowd* const crowd = navigation->Crowd();
+    REQUIRE(crowd != nullptr);
+    crowd->SetSingleAreaVisibilityOptimization(false);
     NavQueryFilter filter(fixture.allocator);
     NavFilterArea excluded;
     excluded.area = obstacle.Value();
     excluded.excluded = true;
     REQUIRE(filter.areas.TryPushBack(excluded));
-    NavPathQuery query;
-    query.start = start;
-    query.end = goal;
-    query.filter = &filter;
-    CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-        value.OnPathfindingQuery(query);
-    }));
-    NavPathResult found = navigation->FindPath(query);
-    REQUIRE(found.result == NavQueryResult::Success);
-    AiMoveRequest request = AiMoveRequest::ToLocation(goal);
-    request.filter = &filter;
-    REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
-                return value.RequestMove(request, Move(found.path)).IsValid();
-            }).Value());
-    bool entered = false;
-    for (int frame = 0; frame < MaxMoveFrames && record.count == 0; ++frame) {
+    // start에서 goal로 걷는 동안 발이 영역 안쪽(둘레 여유를 뺀)에 들어갔는지를 entered에 둔다.
+    auto walkAcross = [&](const Vec3d& start, const Vec3d& goal, const NavQueryFilter* used,
+                          FinishRecord& finish, bool& entered) noexcept {
+        const Walker walker = SpawnWalker(world, start);
+        REQUIRE(!walker.crowd.IsNull());
+        Initialize(world, walker);
+        Record(world, walker, finish);
         fixture.Frames(1);
-        const Vec3d feet = FeetOf(world, walker);
-        entered = entered || (math::Abs(feet.x) < ExcludedHalfX - ExcludedMargin &&
-                              math::Abs(feet.y) < ExcludedHalfY - ExcludedMargin);
-    }
+        NavPathQuery query;
+        query.start = start;
+        query.end = goal;
+        query.filter = used;
+        CHECK(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+            value.OnPathfindingQuery(query);
+        }));
+        NavPathResult found = navigation->FindPath(query);
+        REQUIRE(found.result == NavQueryResult::Success);
+        AiMoveRequest request = AiMoveRequest::ToLocation(goal);
+        request.filter = used;
+        REQUIRE(WithCrowd(world, walker, [&](CrowdFollowingComponent& value) noexcept {
+                    return value.RequestMove(request, Move(found.path)).IsValid();
+                }).Value());
+        entered = false;
+        for (int frame = 0; frame < MaxMoveFrames && finish.count == 0; ++frame) {
+            fixture.Frames(1);
+            const Vec3d feet = FeetOf(world, walker);
+            entered = entered || (math::Abs(feet.x) < ExcludedHalfX - ExcludedMargin &&
+                                  math::Abs(feet.y) < ExcludedHalfY - ExcludedMargin);
+        }
 
-    REQUIRE(record.count == 1);
-    CHECK(record.last.code == PathFollowingResultCode::Success);
+        REQUIRE(finish.count == 1);
+        CHECK(finish.last.code == PathFollowingResultCode::Success);
+        CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
+    };
+    // 대조는 영역 반대쪽 줄을 걸어 먼저 끝난 agent가 뒤 agent의 길에 남지 않는다(도착점끼리 약
+    // 275 cm, 영역과도 멀어 남은 대조가 판정에 영향을 주지 않는다 — 리뷰 L-1).
+    bool controlEntered = false;
+    walkAcross(Vec3d(-600.0, -LineY, 0.0), Vec3d(600.0, -LineY, 0.0), nullptr, controlRecord,
+               controlEntered);
+    CHECK(controlEntered);
+    bool entered = true;
+    walkAcross(Vec3d(-600.0, LineY, 0.0), Vec3d(600.0, LineY, 0.0), &filter, record, entered);
     CHECK(!entered);
-    CHECK(Distance2D(FeetOf(world, walker), goal) < ArriveTolerance);
 }
 
 // 42.23절: crowd AI 컨트롤러의 경로 추종은 생성 형이 CrowdFollowingComponent다. 빙의하면 crowd에

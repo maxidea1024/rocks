@@ -1000,9 +1000,10 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
     // CM16a2a 포함, Actor 9 — 영속 Entity ID·태그 ER 31.4절·hit·overlap 이벤트 PH4e 포함). 광원
     // 클래스가 더하는 수는 LightComponentBase 11·LightComponent 24(IES 셋 — Renderer 32.14.6절,
     // contact shadow 세기 둘 — RS10e1, 광선 축 bloom 다섯 — 40.5g절 LS1)·LocalLight 3·Point 5·Spot
-    // 2·Rect 7(source texture 셋 — 32.14.5절)·Directional 20(광선 축 가림 넷 — LS1)·Sky 8, 광원
-    // Actor 1(선언 root — Prefab 10.7절)이다. 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가
-    // 하나 더 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절 LP-W2).
+    // 2·Rect 7(source texture 셋 — 32.14.5절)·Directional 21(광선 축 가림 넷 — LS1, 구름 산란 배율 —
+    // Renderer 44.5b절 VC2)·Sky 8, 광원 Actor 1(선언 root — Prefab 10.7절)이다. 에디터 데이터 빌드는
+    // Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/ 06-World.ko.md 6.1절
+    // LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
         {ObjectTypeIdOf<LightComponentBase>(), ObjectTypeIdOf<SceneComponent>(), 26, true},
@@ -1011,7 +1012,7 @@ TEST(Light_ReflectionAndSaveRoundTrip) {
         {ObjectTypeIdOf<PointLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 62, false},
         {ObjectTypeIdOf<SpotLightComponent>(), ObjectTypeIdOf<PointLightComponent>(), 64, false},
         {ObjectTypeIdOf<RectLightComponent>(), ObjectTypeIdOf<LocalLightComponent>(), 65, false},
-        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 74, false},
+        {ObjectTypeIdOf<DirectionalLightComponent>(), ObjectTypeIdOf<LightComponent>(), 75, false},
         {ObjectTypeIdOf<SkyLightComponent>(), ObjectTypeIdOf<LightComponentBase>(), 35, false},
         {ObjectTypeIdOf<Light>(), ObjectTypeIdOf<Actor>(), 9 + ActorEditorFields, true},
         {ObjectTypeIdOf<PointLight>(), ObjectTypeIdOf<Light>(), 10 + ActorEditorFields, false},

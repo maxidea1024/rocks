@@ -34,6 +34,11 @@ constexpr TextLiteral TryoutStartFailedText =
     Loc("Shell.Tryout.StartFailed", "Tryout could not start");
 // 시작 실패 알림이 남는 시간(초)이다(사용자 파일 실패 알림과 같다).
 constexpr float TryoutStartFailedExpire = 6.0f;
+// Sparks 재시작 알림의 단추다(ScriptRuntime 35장 32.98절 c-D4).
+constexpr TextLiteral TryoutRestartButtonText = Loc("Shell.Tryout.RestartButton", "Restart Tryout");
+// Play가 Sparks 저장 compile을 기다리는 알림이다(32.101절 S1 — Stop이 기다림을 끝낸다).
+constexpr TextLiteral TryoutWaitingForSparksText =
+    Loc("Shell.Tryout.WaitingForSparks", "Waiting for the Sparks compile before Play...");
 
 } // namespace
 
@@ -44,7 +49,8 @@ ShellTryout::ShellTryout(Allocator& allocator, ModuleLoader& modules, ShellLevel
                          TextService* preview) noexcept
     : allocator_(allocator), modules_(modules), levels_(levels), notifications_(notifications),
       preview_(preview), settings_(settings), layout_(layout), assetSource_(assetSource),
-      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts) {
+      tryoutSettings_(allocator, settings, settingsBoot), scripts_(scripts),
+      sparksReload_(allocator, &ShellTryout::NotifySparksReload, this) {
     // 레벨 재료의 New Level·Open Level 켜짐이 Tryout 상태를 본다(38장 세부 4).
     levels_.SetTryout(this);
 }
@@ -105,7 +111,8 @@ Result<void> ShellTryout::Initialize(const ui::CommandSet& playWorld,
         mapped = list.Value()->Map(
             PlayWorldStopCommand,
             {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RequestStop(); }),
-             .canExecute = Delegate<bool()>::CreateLambda(running)});
+             .canExecute = Delegate<bool()>::CreateLambda(
+                 [self]() noexcept { return self->CanStopOrCancelWait(); })});
     }
 
     if (mapped) {
@@ -175,7 +182,7 @@ Result<void> ShellTryout::AttachCommands(ui::Application& app) noexcept {
 }
 
 bool ShellTryout::CanPlay() const noexcept {
-    return levels_.Session().IsOpen() && !session_ && !playRequested_;
+    return levels_.Session().IsOpen() && !session_ && !playRequests_.IsRequested();
 }
 
 bool ShellTryout::CanStop() const noexcept {
@@ -236,7 +243,7 @@ void ShellTryout::RequestPlay() noexcept {
         StringView reason = "a Tryout session is already running";
         if (!levels_.Session().IsOpen()) {
             reason = "no level is open";
-        } else if (playRequested_) {
+        } else if (playRequests_.IsRequested()) {
             reason = "Play is already requested";
         } else if (session_ && session_->State() == TryoutState::Stopping) {
             reason = "the previous Tryout session is still stopping";
@@ -246,13 +253,35 @@ void ShellTryout::RequestPlay() noexcept {
         return;
     }
 
-    playRequested_ = true;
+    playRequests_.RequestPlay();
     // 이번 Step의 유휴 대기 상한은 입력 처리 전에 정해졌으므로 깨워 다음 셸 프레임을 바로 돈다.
     platform::WakeMessageWait();
 }
 
+void ShellTryout::SetSparksSave(ShellSparksSave* save) noexcept {
+    sparksSave_ = save;
+    // 단 뒤에 끝난 compile만 반영한다.
+    seenSparksCompiles_ = save != nullptr ? save->CompileCount() : 0;
+}
+
+void ShellTryout::RequestRestart() noexcept {
+    CloseRestartNotice();
+    if (!session_) {
+        RequestPlay();
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Tryout restarts to apply the Sparks changes");
+    RequestStop();
+    playRequests_.RequestRestartAfterStop();
+}
+
 void ShellTryout::RequestStop() noexcept {
-    playRequested_ = false;
+    if (playRequests_.Cancel()) {
+        Log::Info(LogEditorFramework, "Play no longer waits for the Sparks compile");
+    }
+
+    CloseWaitNotice();
     if (session_) {
         session_->RequestStop();
     }
@@ -261,7 +290,7 @@ void ShellTryout::RequestStop() noexcept {
 void ShellTryout::OnLevelChanged(EditorLevelSession&) noexcept {
     // 레벨이 바뀌면 세션을 끝낸다(UE도 맵이 바뀌면 PIE를 끝낸다). Engine은 다음 Tick에 부순다 —
     // 편입한 사본은 편집 World를 가리키지 않는다(35.13절 4).
-    if (playRequested_ || CanStop()) {
+    if (playRequests_.IsRequested() || CanStop()) {
         Log::Info(LogEditorFramework, "The level changed; the Tryout session stops");
     }
 
@@ -290,14 +319,14 @@ void ShellTryout::Tick() noexcept {
 }
 
 void ShellTryout::TickSession() noexcept {
-    if (playRequested_ || session_) {
+    // 저장 compile 결과 반영과 적용 결과 알림이다(32.98절 c-D2·c-D3 — RunFrame 밖, Play 앞).
+    ApplySparksCompile();
+    sparksReload_.Flush();
+    if (playRequests_.IsRequested() || session_) {
         // 세션 시작(BeginPlay)·프레임·끝의 게임 코드는 미리보기 언어로 푼다(Localization 8.4절
         // LZ3f3). 세션이 없는 프레임의 pending 적용과 셸 UI는 이 범위 밖이다.
         const TextContextProviderScope previewText(TryoutTextProvider(preview_));
-        if (playRequested_) {
-            playRequested_ = false;
-            StartSession();
-        }
+        TickPlayRequest();
 
         if (session_) {
             // RunFrame·끝(Shutdown)은 Tryout 설정 묶음 안이다(STD218).
@@ -307,6 +336,10 @@ void ShellTryout::TickSession() noexcept {
                 // 게임 시작 설명·설정 문맥은 세션을 부순 뒤 놓는다(client가 그 문자열을, Engine이
                 // 문맥을 가리켰다 — 35.15절 1).
                 ReleaseSession();
+                // 재시작은 세션을 놓은 다음 Tick에 Play다(c-D4).
+                if (playRequests_.TakeRestart()) {
+                    RequestPlay();
+                }
             }
 
             return;
@@ -497,6 +530,10 @@ void ShellTryout::StartSession() noexcept {
     args.fixedFrameDeltaSeconds = fixedFrameDeltaSeconds_;
     args.sessionId = nextSessionId_++;
     args.mapName = mapName.View();
+    // Tryout Engine은 셸 이름 pool을 빌린다(40.12절 SN1a).
+    args.names = &levels_.Names();
+    // 편집 World와 같은 셸 태그 사전이다(40.12절 SN1b — 없으면 Engine이 C++ 선언만으로 빌드).
+    args.tags = levels_.Tags();
     // Engine 초기화는 Tryout 설정 묶음 안이다(STD218).
     Result<void> started = Result<void>::Success();
     tryoutSettings_.Run([this, &args, &body, &started]() noexcept {
@@ -508,7 +545,82 @@ void ShellTryout::StartSession() noexcept {
         if (session_->State() != TryoutState::Stopping) {
             ReleaseSession();
         }
+
+        return;
     }
+
+    // 새 세션은 새 목록을 읽었다 — 앞 세션의 재시작 알림을 닫는다(32.101절 S2). 적용 결과
+    // 관찰자를 건다(32.98절 c-D3 — Engine 호출은 Tryout 설정 묶음 안).
+    CloseRestartNotice();
+    const bool scripts = sparks.Scripts();
+    tryoutSettings_.Run(
+        [this, scripts]() noexcept { sparksReload_.OnSessionStarted(*session_, scripts); });
+}
+
+void ShellTryout::ApplySparksCompile() noexcept {
+    if (sparksSave_ == nullptr || sparksSave_->CompileCount() == seenSparksCompiles_) {
+        return;
+    }
+
+    seenSparksCompiles_ = sparksSave_->CompileCount();
+    const ProjectRebuildState result = sparksSave_->LastResult();
+    TryoutSession* session = session_.Get();
+    // ReloadProgram은 Tryout Engine 호출이다(lane 안 — STD218, RunFrame 밖 — STD180).
+    tryoutSettings_.Run(
+        [this, result, session]() noexcept { sparksReload_.OnCompileFinished(result, session); });
+}
+
+void ShellTryout::TickPlayRequest() noexcept {
+    if (!playRequests_.IsRequested()) {
+        return;
+    }
+
+    bool dirty = sparksSave_ != nullptr && sparksSave_->IsDirty();
+    if (dirty) {
+        // 조용한 시간을 기다리지 않고 지금 판정한다(c-D5 — 붙잡혔거나 compile 중이면 할 일 없음).
+        sparksSave_->CompileNow();
+        dirty = sparksSave_->IsDirty();
+    }
+
+    switch (playRequests_.Next(dirty)) {
+    case TryoutPlayStep::Start:
+        CloseWaitNotice();
+        StartSession();
+        return;
+    case TryoutPlayStep::WaitBegan: {
+        Log::Info(LogEditorFramework, "Play waits for the Sparks compile");
+        ui::NotificationInfo info(allocator_);
+        info.text = Text(TryoutWaitingForSparksText);
+        info.fireAndForget = false;
+        // 띄우지 못하면 Add가 원인 Warning을 남긴다(기다림은 Stop으로 끝낼 수 있다).
+        auto added = notifications_.Add(Move(info));
+        if (added) {
+            added.Value()->SetCompletionState(ui::NotificationCompletionState::Pending);
+            waitNotice_ = added.Value();
+        }
+
+        return;
+    }
+    case TryoutPlayStep::Waiting:
+    case TryoutPlayStep::None:
+        return;
+    }
+}
+
+void ShellTryout::CloseWaitNotice() noexcept {
+    if (const SharedPtr<ui::NotificationItem> notice = waitNotice_.Lock(); notice) {
+        notice->ExpireAndFadeout();
+    }
+
+    waitNotice_.Reset();
+}
+
+void ShellTryout::CloseRestartNotice() noexcept {
+    if (const SharedPtr<ui::NotificationItem> notice = restartNotice_.Lock(); notice) {
+        notice->ExpireAndFadeout();
+    }
+
+    restartNotice_.Reset();
 }
 
 config::ConfigContext* ShellTryout::TryoutSettings() const noexcept {
@@ -516,6 +628,10 @@ config::ConfigContext* ShellTryout::TryoutSettings() const noexcept {
 }
 
 void ShellTryout::ReleaseSession() noexcept {
+    // 같은 Step에서 끝난 세션의 적용 결과도 알린다(32.101절 N1 — 재시작 알림은 띄우지 않는다).
+    // 열린 재시작 알림은 끝난 세션의 것이다(S2).
+    sparksReload_.OnSessionEnded();
+    CloseRestartNotice();
     session_.Reset();
     start_.Reset();
     tryoutSettings_.Release();
@@ -530,6 +646,64 @@ void ShellTryout::NotifySparks(const TextLiteral& text, StringView detail, void*
     (void)self.notifications_.AddShowLogLink(info);
     // 띄우지 못하면 Add가 원인 Warning을 남긴다.
     (void)self.notifications_.Add(Move(info));
+}
+
+void ShellTryout::NotifySparksReload(const SparksReloadNotice& notice, void* state) noexcept {
+    ShellTryout& self = *static_cast<ShellTryout*>(state);
+    // 재시작 알림은 하나만 둔다(이미 열렸으면 그대로).
+    if (notice.restart && self.restartNotice_.Lock()) {
+        return;
+    }
+
+    ui::NotificationInfo info(self.allocator_);
+    info.text = Text(*notice.text);
+    info.subText = Text::FromValue(notice.detail);
+    info.expireDuration = TryoutStartFailedExpire;
+    if (notice.failure) {
+        info.defaultState = ui::NotificationCompletionState::Fail;
+        (void)self.notifications_.AddShowLogLink(info);
+    } else if (!notice.restart) {
+        info.defaultState = ui::NotificationCompletionState::Success;
+    }
+
+    if (notice.restart) {
+        // 사람이 고를 때까지 남는다(c-D4).
+        info.fireAndForget = false;
+        info.useThrobber = false;
+        info.useSuccessFailIcons = false;
+        ShellTryout* owner = &self;
+        if (!info.buttons.TryPushBack(
+                ui::NotificationButtonInfo{.text = Text(TryoutRestartButtonText),
+                                           .onClicked = Delegate<void()>::CreateLambda(
+                                               [owner]() noexcept { owner->RequestRestart(); })})) {
+            Log::Warning(LogEditorFramework,
+                         "The Sparks restart notification could not be built ({Error})",
+                         ErrorCodeName(ErrorCode::OutOfMemory));
+            return;
+        }
+    }
+
+    // 같은 일의 실패 알림은 하나만 둔다(32.101절 N3 — 새 실패가 앞 알림을 바꾼다).
+    if (notice.failure) {
+        if (const SharedPtr<ui::NotificationItem> previous = self.failureNotice_.Lock(); previous) {
+            previous->Fadeout();
+        }
+
+        self.failureNotice_.Reset();
+    }
+
+    // 띄우지 못하면 Add가 원인 Warning을 남긴다.
+    auto added = self.notifications_.Add(Move(info));
+    if (!added) {
+        return;
+    }
+
+    if (notice.restart) {
+        added.Value()->SetCompletionState(ui::NotificationCompletionState::Pending);
+        self.restartNotice_ = added.Value();
+    } else if (notice.failure) {
+        self.failureNotice_ = added.Value();
+    }
 }
 
 void ShellTryout::NotifyStartFailed(ErrorCode error) noexcept {

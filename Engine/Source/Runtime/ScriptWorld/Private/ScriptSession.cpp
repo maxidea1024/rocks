@@ -20,7 +20,7 @@ namespace rocks {
 ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
     : allocator_(&allocator), share_(share), modules_(allocator), groupEnds_(allocator),
       pendingReload_(allocator), reloadReason_(allocator), reloadPairs_(allocator),
-      reloadEnded_(allocator) {
+      reloadEnded_(allocator), reloadRevised_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -242,6 +242,9 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     runtime_ = Move(created.Value());
+    // 레벨 편집 World면 편집 모드다(35장 32.106절 — 묶기가 어디서 실패해 World가 묶인 채 남아도
+    // 모드가 맞다).
+    runtime_->SetEditMode(world.Kind() == WorldKind::Editor);
     // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
     if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
         runtime_.Reset();
@@ -404,6 +407,8 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
 }
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
+    // 편집 모드는 묶는 World 종류다(32.106절 — 편집 World 뒤 Game World면 풀린다).
+    runtime_->SetEditMode(world.Kind() == WorldKind::Editor);
     // 링크된 Tag 값은 처음 사전의 번호다(18-EI5a 22절 a-D6 — 다른 사전의 World로는 가지 않는다).
     if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
         reason.Append("the World uses another tag dictionary than the kept script runtime");

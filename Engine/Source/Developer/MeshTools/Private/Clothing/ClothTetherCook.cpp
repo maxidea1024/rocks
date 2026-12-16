@@ -4,7 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Mesh/SkeletalMesh/Clothing/ClothWeightTarget.h>
 #include <MeshTools/Clothing/ClothWeightMapPush.h>
-#include "ClothUeAlgo.h"
+#include <Cloth/ClothUeAlgo.h>
 
 namespace rocks {
 

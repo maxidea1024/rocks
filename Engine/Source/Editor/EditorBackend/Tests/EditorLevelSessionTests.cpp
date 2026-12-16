@@ -14,6 +14,7 @@
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <Core/Time/TimeSpan.h>
 #include <Platform/File.h>
+#include <Tags/TagDictionary.h>
 #include <TestSupport/Test.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -46,6 +47,7 @@ using editor::CommandHeader;
 using editor::EditorLevelSession;
 using editor::EditorLevelSessionConfig;
 using editor::EditorLevelSessionListener;
+using editor::EditorWorldEndHook;
 using world_fixture::SaveActor;
 using world_fixture::SaveComponent;
 
@@ -235,7 +237,9 @@ struct LevelScene {
     }
 
     bool Start(AssetEnv& env, const WorldSubsystemCatalog* catalog = nullptr,
-               config::ConfigContext* settings = nullptr) noexcept {
+               config::ConfigContext* settings = nullptr, OuterSubsystemLookup outerSubsystems = {},
+               EditorWorldEndHook worldEnded = {},
+               const tags::TagDictionary* tags = nullptr) noexcept {
         if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
             !generated::WorldTestFixtures::RegisterModuleTypes(env.modules) ||
             !base.Prepare(env, nullptr) || !RegisterLevelAssetHooks(base.hooks) ||
@@ -251,6 +255,9 @@ struct LevelScene {
         config.names = &env.names;
         config.subsystemCatalog = catalog;
         config.settings = settings;
+        config.outerSubsystems = outerSubsystems;
+        config.worldEnded = worldEnded;
+        config.tags = tags;
         auto made = UniquePtr<EditorLevelSession>::TryMake(allocator, allocator, config);
         if (!made) {
             return false;
@@ -716,11 +723,228 @@ TEST(EditorLevelSession_NoCatalogOpensWithoutSubsystems) {
         CHECK(world.GetSubsystem<PlainEditorTestSubsystem>() == nullptr);
         CHECK(world.SkippedSubsystems().Size() == 0);
         CHECK(world.Settings() == nullptr);
+        // 바깥 창이 없으면 바깥 조회는 언제나 nullptr다(40.10절 1).
+        CHECK(world.FindOuterSubsystem(SubsystemKeyOf<LevelScene>()) == nullptr);
     }
 
     logs.Pump();
     CHECK(logs.sink.noCatalog == 1);
     CHECK(logs.sink.skipped == 0);
+}
+
+namespace {
+
+constexpr const char* OuterReadingSubsystemName = "EditorTestOuterReading";
+constexpr const char* FailingSubsystemName = "EditorTestFailing";
+
+// 바깥 subsystem 창 시험의 표다(키 하나 — 셸 표 ShellOuterSubsystems 대신).
+struct OuterProbe {
+    int* subsystem = nullptr;
+};
+
+void* FindOuterProbe(const void* context, SubsystemKey key) noexcept {
+    const auto& probe = *static_cast<const OuterProbe*>(context);
+    return key == SubsystemKeyOf<OuterProbe>() ? probe.subsystem : nullptr;
+}
+
+// Initialize에서 바깥 창을 읽어 둔다(40.10절 3 — 첫 레벨 열기 전에 넣은 것을 subsystem Initialize가
+// 본다).
+class OuterReadingEditorTestSubsystem final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World& world) noexcept override {
+        seen = world.FindOuterSubsystem(SubsystemKeyOf<OuterProbe>());
+        return Result<void>::Success();
+    }
+
+    void* seen = nullptr;
+};
+
+// Initialize가 언제나 실패한다(편집 World Initialize 실패 — 40.10절 5).
+class FailingEditorTestSubsystem final : public WorldSubsystem {
+public:
+    Result<void> Initialize(World&) noexcept override {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+};
+
+// 형 하나를 올린 catalog다(소멸 때 offer를 뗀다).
+struct SingleSubsystemCatalog {
+    SingleSubsystemCatalog(Allocator& allocator, const WorldSubsystemType& type) noexcept
+        : catalog(allocator) {
+        types[0] = type;
+        auto added = catalog.Add(EditorSubsystemOwner, Span<const WorldSubsystemType>(types));
+        ready = added.IsOk();
+        if (ready) {
+            token = added.Value();
+        }
+    }
+
+    ~SingleSubsystemCatalog() {
+        if (ready) {
+            catalog.Remove(token);
+        }
+    }
+
+    WorldSubsystemType types[1];
+    WorldSubsystemCatalog catalog;
+    SubsystemCatalogToken token{};
+    bool ready = false;
+};
+
+} // namespace
+
+// 40.10절 1·3(OS1): 세션 설정의 바깥 창이 편집 World의 FindOuterSubsystem에 그대로 쓰인다(다른
+// 레벨로 다시 열어도 같고, World subsystem Initialize도 본다). 없는 키는 nullptr다(창 없는 세션은
+// NoCatalog 시험이 본다).
+TEST(EditorLevelSession_OuterSubsystemsReachTheWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SingleSubsystemCatalog catalog(
+        env.allocator, MakeSubsystemType<WorldSubsystem, OuterReadingEditorTestSubsystem>(
+                           OuterReadingSubsystemName));
+    REQUIRE(catalog.ready);
+    int subsystem = 0;
+    const OuterProbe probe{&subsystem};
+    LevelScene scene(env);
+    REQUIRE(
+        scene.Start(env, &catalog.catalog, nullptr, OuterSubsystemLookup{&FindOuterProbe, &probe}));
+    EditorLevelSession& levels = *scene.levels;
+    const uint64 levelIds[] = {MainLevelId, OtherLevelId};
+    for (const uint64 id : levelIds) {
+        REQUIRE(levels.Open(FixedId(id)));
+        World& world = *levels.GetWorld();
+        CHECK(world.FindOuterSubsystem(SubsystemKeyOf<OuterProbe>()) == &subsystem);
+        CHECK(world.FindOuterSubsystem(SubsystemKeyOf<LevelScene>()) == nullptr);
+        const auto* reading = world.GetSubsystem<OuterReadingEditorTestSubsystem>();
+        REQUIRE(reading != nullptr);
+        CHECK(reading->seen == &subsystem);
+    }
+
+    REQUIRE(levels.Close());
+}
+
+// 편집 World 태그 사전(Docs/Design/RocksStrata 40.12절 SN1b): 준 사전이 열 때마다(다른 레벨로
+// 바꿔 열어도) World::Tags()이고, 주지 않으면 사전 없는 World다.
+TEST(EditorLevelSession_TagDictionaryReachesTheWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        tags::TagDictionary dictionary(env.allocator);
+        LevelScene scene(env);
+        REQUIRE(scene.Start(env, nullptr, nullptr, {}, {}, &dictionary));
+        EditorLevelSession& levels = *scene.levels;
+        const uint64 levelIds[] = {MainLevelId, OtherLevelId};
+        for (const uint64 id : levelIds) {
+            REQUIRE(levels.Open(FixedId(id)));
+            CHECK(levels.GetWorld()->Tags() == &dictionary);
+        }
+
+        REQUIRE(levels.Close());
+    }
+
+    AssetEnv bare;
+    REQUIRE(bare.Ready());
+    LevelScene scene(bare);
+    REQUIRE(scene.Start(bare));
+    REQUIRE(scene.levels->Open(FixedId(MainLevelId)));
+    CHECK(scene.levels->GetWorld()->Tags() == nullptr);
+    REQUIRE(scene.levels->Close());
+}
+
+namespace {
+
+constexpr usize MaxRecordedWorldEnds = 8;
+
+// 끝 hook 시험의 기록이다(받은 횟수·마지막 World, 호출마다 그때 World 상태).
+struct WorldEndRecord {
+    usize calls = 0;
+    const World* last = nullptr;
+    WorldState states[MaxRecordedWorldEnds] = {};
+
+    // 받은 호출마다 World가 정리를 마친 상태였는지다.
+    bool AllDestroyed() const noexcept {
+        for (usize at = 0; at < calls && at < MaxRecordedWorldEnds; ++at) {
+            if (states[at] != WorldState::Destroyed) {
+                return false;
+            }
+        }
+
+        return calls <= MaxRecordedWorldEnds;
+    }
+};
+
+void RecordWorldEnd(void* context, World& world) noexcept {
+    auto& record = *static_cast<WorldEndRecord*>(context);
+    if (record.calls < MaxRecordedWorldEnds) {
+        record.states[record.calls] = world.State();
+    }
+
+    ++record.calls;
+    record.last = &world;
+}
+
+} // namespace
+
+// 40.10절 5·6(Sparks f3-D3): 세션이 편집 World를 놓는 길마다 Shutdown 뒤 World마다 한 번 끝 hook이
+// 온다 — 다른 레벨 열기 앞의 닫기, Close, ClosePackage, 열기 실패 정리, 세션 소멸. hook 없는 세션은
+// 다른 시험이 모두 본다.
+TEST(EditorLevelSession_WorldEndHookPerReleasedWorld) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    WorldEndRecord record;
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env, nullptr, nullptr, {}, EditorWorldEndHook{&RecordWorldEnd, &record}));
+    EditorLevelSession& levels = *scene.levels;
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(record.calls == 0);
+    const World* first = levels.GetWorld();
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    CHECK(record.calls == 1 && record.last == first);
+
+    const World* second = levels.GetWorld();
+    REQUIRE(levels.Close());
+    CHECK(record.calls == 2 && record.last == second);
+    // 열린 World가 없으면 다시 닫아도 hook이 없다.
+    REQUIRE(levels.Close());
+    CHECK(record.calls == 2);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    const World* third = levels.GetWorld();
+    REQUIRE(levels.ClosePackage(FixedId(MainLevelId), false));
+    CHECK(record.calls == 3 && record.last == third && !levels.IsOpen());
+
+    // 열기 실패: World는 만들고 Initialize한 뒤 레벨 읽기에서 실패했다 — 그 World에도 온다.
+    AssetDiagnostic failure;
+    CHECK(!levels.Open(FixedId(UnknownId), &failure));
+    CHECK(record.calls == 4 && levels.GetWorld() == nullptr);
+
+    REQUIRE(levels.Open(FixedId(OtherLevelId)));
+    const World* last = levels.GetWorld();
+    scene.base.session.SetPackageCloser(nullptr);
+    scene.levels.Reset();
+    CHECK(record.calls == 5 && record.last == last);
+    CHECK(record.AllDestroyed());
+}
+
+// 40.10절 5(Sparks f3-D3): World Initialize가 실패한 열기도 그 World(Created에서 Shutdown)에 끝
+// hook을 한 번 준다 — Engine CreateWorld 실패 정리와 같다. 세션은 닫힌 채 남는다.
+TEST(EditorLevelSession_WorldEndHookAfterInitializeFailure) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SingleSubsystemCatalog catalog(
+        env.allocator,
+        MakeSubsystemType<WorldSubsystem, FailingEditorTestSubsystem>(FailingSubsystemName));
+    REQUIRE(catalog.ready);
+    WorldEndRecord record;
+    LevelScene scene(env);
+    REQUIRE(scene.Start(env, &catalog.catalog, nullptr, {},
+                        EditorWorldEndHook{&RecordWorldEnd, &record}));
+    EditorLevelSession& levels = *scene.levels;
+
+    CHECK(levels.Open(FixedId(MainLevelId)).Error() == ErrorCode::Unsupported);
+    CHECK(record.calls == 1 && record.last != nullptr && record.AllDestroyed());
+    CHECK(!levels.IsOpen() && levels.GetWorld() == nullptr && levels.Generation() == 0);
 }
 
 } // namespace editor_level_session_tests_file

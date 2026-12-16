@@ -21,6 +21,8 @@
 #include "MaterialSceneVolumetricFog.h"
 #include "MaterialSceneLocalFogVolume.h"
 #include "MaterialSceneLightShaft.h"
+#include "MaterialSceneVolumeMaterial.h"
+#include "MaterialSceneVolumetricCloud.h"
 #include "MaterialSceneSupplyDBuffer.h"
 #include "MaterialSceneSupplyGBuffer.h"
 #include "MaterialSceneSubsurfaceTiles.h"
@@ -225,6 +227,9 @@ enum class TestMaterial : uint8 {
     // contact 켬·끔, 장면 T만 쓴다).
     TranslucentContact,
     TranslucentContactOff,
+    // Volume 상수(40.5i절 VF5 — albedo (0.8, 0.6, 0.4), 소멸 0.002/cm, 발광 (0.002, 0, 0), 장면
+    // VV만 쓴다).
+    VolumeConstant,
     Count
 };
 
@@ -307,30 +312,31 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_LightFunctionCoordinate",
                                          "/Game/Materials/M_SsrMirror",
                                          "/Game/Materials/M_TranslucentContact",
-                                         "/Game/Materials/M_TranslucentContactOff"};
+                                         "/Game/Materials/M_TranslucentContactOff",
+                                         "/Game/Materials/M_VolumeConstant"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[][3] = {
-    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
-    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
-    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f}, {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f},  {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
+    {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f},  {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.6f, 0.4f, 1.2f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f},
+    {0.5f, 0.8f, 0.3f},    {0.2f, 0.4f, 0.6f},  {0.1f, 0.6f, 0.3f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.25f, 0.25f, 0.25f}, {0.0f, 0.0f, 0.0f},  {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.002f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -1404,9 +1410,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 69, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 70, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -6122,6 +6129,313 @@ void RunLightShaftScene(graphics::Device& device, Allocator& allocator,
     }
 
     RetireHandle(device, handles, exported, removals);
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5)다: 볼륨 안개 위 Volume 상수 머티리얼 상자 하나를
+// Forward+ view 하나로 그리고 장면 색과 안개 view 값을 읽는다. mode가 상자 유무·숨김을 정한다.
+constexpr render::RenderSceneId VolumeMaterialSceneId{26, 1, 0};
+
+void RunVolumeMaterialScene(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, VolumeMaterialSceneMode mode,
+                            Array<render::RenderHandle>& removals,
+                            VolumeMaterialSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.volumetricFog.temporalReprojection = false;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene VV renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId volumeMaterial = MaterialIdOf(TestMaterial::VolumeConstant);
+    const double boxScale = VolumeMaterialSceneBoxHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                 Mat4d::Translation(VolumeMaterialSceneBoxCenter);
+    instance.desc.actorWorldPosition = VolumeMaterialSceneBoxCenter;
+    instance.desc.flags =
+        mode == VolumeMaterialSceneMode::HiddenBox ? 0u : render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&volumeMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumeMaterialSceneSun()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    render::RendererFramePacket packet;
+    packet.scene = VolumeMaterialSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    if (mode != VolumeMaterialSceneMode::NoBox) {
+        packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    }
+
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    packet.changes.fogChanged = true;
+    packet.changes.fog = VolumeMaterialSceneFog();
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported;
+    bool ok = true;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, VolumeMaterialSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, VolumeMaterialSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+        Check(ok, "scene VV applies, uploads and adds the scene passes");
+        if (ok) {
+            const render::RenderViewResult& result = renderer.Views()[0];
+            out.view = result.view;
+            out.fogConstants = result.fogConstants;
+            out.volumetricFog = result.volumetricFog;
+            auto handle = graph.ExportTexture(outputs[0].sceneColor);
+            ok = handle.IsOk();
+            exported = handle ? handle.Value() : render::RenderHandle{};
+            Check(ok, "scene VV output exports");
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene VV graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene VV frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported, bytes, out.color);
+        Check(out.present, "scene VV output reads back");
+    }
+
+    RetireHandle(device, handles, exported, removals);
+    for (const render::RenderHandle handle : frameRetired) {
+        RetireHandle(device, handles, handle, removals);
+    }
+
+    close();
+}
+
+// 장면 CL(볼륨 구름 — 44.5b절 VC2)이다: 위를 보는 카메라로 구름 층과 가림 상자를 Forward+ view
+// 하나로 그리고 장면 색과 추적 결과 둘을 읽는다. mode가 구름 유무를 정한다.
+constexpr render::RenderSceneId VolumetricCloudSceneId{27, 1, 0};
+// 위를 보는 pitch(도)다.
+constexpr double VolumetricCloudScenePitch = 90.0;
+
+void RunVolumetricCloudScene(graphics::Device& device, Allocator& allocator,
+                             render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                             render::ShaderSet& projectShaders,
+                             const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                             const MaterialMesh& cube, VolumetricCloudSceneMode mode,
+                             Array<render::RenderHandle>& removals,
+                             VolumetricCloudSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.traceSize = render::VolumetricCloudTraceSize(out.size);
+    out.mode = mode;
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.screenSpaceReflectionQuality = 0;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.irisNormal = content.irisNormal;
+    gpuDesc.forwardScreenSpaceReflections = content.forwardScreenSpaceReflections;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene CL renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)}};
+    const render::RenderMaterialId boxMaterial = MaterialIdOf(TestMaterial::UnlitConstant);
+    const double boxScale = VolumetricCloudSceneBoxHalf / SimpleSceneCubeHalf;
+    render::RenderInstanceAdd instance;
+    instance.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instance.desc.mesh = meshAdds[0].id;
+    instance.desc.localToWorld = Mat4d::Scale(Vec3d(boxScale, boxScale, boxScale)) *
+                                 Mat4d::Translation(VolumetricCloudSceneBoxCenter);
+    instance.desc.actorWorldPosition = VolumetricCloudSceneBoxCenter;
+    instance.desc.flags = render::RenderInstanceVisible;
+    instance.desc.sectionMaterials = Span<const render::RenderMaterialId>(&boxMaterial, 1);
+    const render::RenderLightAdd light{render::RenderLightId{SlotHandle{0, 1}},
+                                       VolumetricCloudSceneSun()};
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(0.0, 0.0, 0.0);
+    view.cameraRotation = Rotator<double>(VolumetricCloudScenePitch, 0.0, 0.0);
+    view.renderSize = out.size;
+    view.bufferSize = out.size;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    view.post.screenSpaceReflectionIntensity = 0.0f;
+    render::RendererFramePacket packet;
+    packet.scene = VolumetricCloudSceneId;
+    packet.views = Span<const render::ViewDesc>(&view, 1);
+    packet.changes.materialAdds =
+        Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+    packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+    packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+    packet.changes.meshAdds = Span<const render::RenderMeshAdd>(meshAdds, 1);
+    packet.changes.adds = Span<const render::RenderInstanceAdd>(&instance, 1);
+    packet.changes.lightAdds = Span<const render::RenderLightAdd>(&light, 1);
+    if (mode == VolumetricCloudSceneMode::Cloud) {
+        packet.changes.volumetricCloudChanged = true;
+        packet.changes.volumetricCloud = VolumetricCloudSceneCloud();
+        packet.changes.volumetricCloud.material = MaterialIdOf(TestMaterial::VolumeConstant);
+    }
+
+    render::RenderGraphDesc graphDesc;
+    graphDesc.device = &device;
+    graphDesc.handles = &handles;
+    graphDesc.pool = &pool;
+    graphDesc.arena = &arena;
+    graphDesc.frame = FirstFrame;
+    Array<render::RenderHandle> frameRetired(allocator);
+    render::RenderHandle exported[3] = {};
+    bool ok = true;
+    bool cloudExported = false;
+    {
+        render::RenderGraph graph(graphDesc);
+        Array<render::RendererSceneOutput> outputs(allocator);
+        ok = renderer.ApplyFrame(packet, FirstFrame).IsOk() &&
+             gpu.UploadScene(device, handles, VolumetricCloudSceneId).IsOk() &&
+             gpu.AddScenePasses(device, handles, graph, cache, VolumetricCloudSceneId, outputs,
+                                frameRetired)
+                 .IsOk() &&
+             outputs.Size() == 1 && !outputs[0].sceneColor.IsNull();
+        Check(ok, "scene CL applies, uploads and adds the scene passes");
+        if (ok) {
+            out.view = renderer.Views()[0].view;
+            auto handle = graph.ExportTexture(outputs[0].sceneColor);
+            ok = handle.IsOk();
+            exported[0] = handle ? handle.Value() : render::RenderHandle{};
+            Check(ok, "scene CL output exports");
+            cloudExported = !outputs[0].volumetricCloudColor.IsNull() &&
+                            !outputs[0].volumetricCloudDepth.IsNull();
+            Check(cloudExported == (mode == VolumetricCloudSceneMode::Cloud),
+                  "scene CL traces the volumetric cloud exactly when the scene has one");
+            if (ok && cloudExported) {
+                auto color = graph.ExportTexture(outputs[0].volumetricCloudColor);
+                auto depth = graph.ExportTexture(outputs[0].volumetricCloudDepth);
+                ok = color.IsOk() && depth.IsOk();
+                exported[1] = color ? color.Value() : render::RenderHandle{};
+                exported[2] = depth ? depth.Value() : render::RenderHandle{};
+                Check(ok, "scene CL cloud tracing textures export");
+            }
+        }
+
+        auto executed = ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+        Check(executed.IsOk(), "the scene CL graph executes");
+        if (!executed && ok) {
+            printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                   graph.LastError().Data());
+        }
+
+        ok = executed.IsOk();
+    }
+
+    Check(device.WaitIdle().IsOk(), "the device finishes the scene CL frame");
+    if (ok) {
+        const usize bytes = static_cast<usize>(out.size.x) * out.size.y * 8;
+        out.present = ReadExported(device, handles, exported[0], bytes, out.color);
+        const usize texels = static_cast<usize>(out.traceSize.x) * out.traceSize.y;
+        if (cloudExported) {
+            out.present = out.present &&
+                          ReadExported(device, handles, exported[1], texels * 8, out.cloudColor) &&
+                          ReadExported(device, handles, exported[2], texels * 4, out.cloudDepth);
+        }
+
+        Check(out.present, "scene CL output reads back");
+    }
+
+    for (const render::RenderHandle handle : exported) {
+        if (!handle.IsNull()) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    }
+
     for (const render::RenderHandle handle : frameRetired) {
         RetireHandle(device, handles, handle, removals);
     }
@@ -16031,6 +16345,45 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckLightShaftScene(shaftRuns, allocator, &Check);
+            }
+
+            // 장면 VV(볼륨 머티리얼 voxel화 — 40.5i절 VF5): 상자 없음·상자·숨긴 상자.
+            if (meshes && testContent) {
+                VolumeMaterialSceneReadback volumeRuns[] = {VolumeMaterialSceneReadback(allocator),
+                                                            VolumeMaterialSceneReadback(allocator),
+                                                            VolumeMaterialSceneReadback(allocator)};
+                const VolumeMaterialSceneMode volumeModes[] = {VolumeMaterialSceneMode::NoBox,
+                                                               VolumeMaterialSceneMode::Box,
+                                                               VolumeMaterialSceneMode::HiddenBox};
+                static_assert(sizeof(volumeModes) / sizeof(volumeModes[0]) ==
+                              VolumeMaterialSceneRunCount);
+                for (uint32 index = 0; index < VolumeMaterialSceneRunCount; ++index) {
+                    RunVolumeMaterialScene(device, allocator, handles, *resources.Shaders(),
+                                           *resources.ProjectShaders(),
+                                           cooked.Host().SharedConstantSlots(), content, cube,
+                                           volumeModes[index], removals, volumeRuns[index]);
+                }
+
+                CheckVolumeMaterialScene(volumeRuns, &Check);
+            }
+
+            // 장면 CL(볼륨 구름 — 44.5b절 VC2): 구름 없음·구름.
+            if (meshes && testContent) {
+                VolumetricCloudSceneReadback cloudRuns[] = {
+                    VolumetricCloudSceneReadback(allocator),
+                    VolumetricCloudSceneReadback(allocator)};
+                const VolumetricCloudSceneMode cloudModes[] = {VolumetricCloudSceneMode::NoCloud,
+                                                               VolumetricCloudSceneMode::Cloud};
+                static_assert(sizeof(cloudModes) / sizeof(cloudModes[0]) ==
+                              VolumetricCloudSceneRunCount);
+                for (uint32 index = 0; index < VolumetricCloudSceneRunCount; ++index) {
+                    RunVolumetricCloudScene(device, allocator, handles, *resources.Shaders(),
+                                            *resources.ProjectShaders(),
+                                            cooked.Host().SharedConstantSlots(), content, cube,
+                                            cloudModes[index], removals, cloudRuns[index]);
+                }
+
+                CheckVolumetricCloudScene(cloudRuns, &Check);
             }
 
             // 장면 Z(view 출력 대상 — 41.6a절 RS14a): 전체·분할·지우기.

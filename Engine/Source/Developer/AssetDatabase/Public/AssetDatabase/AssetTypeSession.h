@@ -22,10 +22,14 @@ class ModuleLoader;
 // LevelAssets·Prefab은 레벨·프리팹 패키지 타입이다(Docs/Design/RocksStrata 22장 ST8a2 — 다른 모듈의
 // 의존 폐포에 없어, 빠지면 hook은 걸려도 레벨·프리팹 패키지 열기·복제가 모르는 타입으로 실패한다).
 // Terrain은 칠 layer 정의 에셋(TerrainLayerInfo — Docs/Design/Terrain 2.6절)이다. 빠지면 layer info
-// 패키지 열기·asset-new가 모르는 타입으로 실패한다.
+// 패키지 열기·asset-new가 모르는 타입으로 실패한다. PlumeSchema는 효과 그래프 노드 속성 record와 그
+// 의존 Plume의 효과 에셋(PlumeScript 등 — Docs/Design/Plume 6.12.13절)이다. 제품 임포터 묶음의
+// 스크립트 원본 임포터 등록이 출력 타입을 찾으므로 빠지면 asset-import가 임포터 등록 NotFound로,
+// Plume만 있으면 스크립트 원본 그래프 읽기가 등록 안 된 record로 실패한다(목록 호스트는
+// ProductAssetHooks를 거쳐 링크한다).
 inline constexpr StringView AssetTypeModules[] = {
-    "Animation",   "Mesh",       "Texture",     "AudioAssets", "SoundGraph",
-    "CurveAssets", "CurveAtlas", "LevelAssets", "Prefab",      "Terrain"};
+    "Animation",  "Mesh",        "Texture", "AudioAssets", "SoundGraph", "CurveAssets",
+    "CurveAtlas", "LevelAssets", "Prefab",  "Terrain",     "PlumeSchema"};
 
 // 에셋 타입 등록 세션이다(ModuleLoader 3.11절): 에셋 타입 모듈(AssetTypeModules — AssetRuntime은 그
 // 의존)을 시작하고 이 TypeRegistry의 타입 등록기를 붙인다. Name pool도 둔다. 소멸이 등록기를 떼고
@@ -39,8 +43,12 @@ inline constexpr StringView AssetTypeModules[] = {
 class ROCKS_ASSETDATABASE_API AssetTypeSession {
 public:
     // module은 시작할 에셋 타입 모듈이다(비면 AssetTypeModules 전부 — 복사하지 않으므로 그 문자열도
-    // 이 객체보다 오래 산다). modules는 이 객체보다 오래 산다.
-    AssetTypeSession(Allocator& allocator, ModuleLoader& modules, StringView module = {}) noexcept;
+    // 이 객체보다 오래 산다). modules는 이 객체보다 오래 산다. sharedNames(선택)는 바깥 이름
+    // pool이다(Docs/Design/RocksStrata 40.12절 SN1a — 에디터 셸은 호스트 설정 pool을 준다).
+    // 빌림이고 이 객체보다 오래 살며 이미 Initialize된 pool이어야 한다(닫지 않는다). 없으면 Start가
+    // 자기 pool을 연다.
+    AssetTypeSession(Allocator& allocator, ModuleLoader& modules, StringView module = {},
+                     NamePool* sharedNames = nullptr) noexcept;
     ~AssetTypeSession() noexcept;
     AssetTypeSession(const AssetTypeSession&) = delete;
     AssetTypeSession& operator=(const AssetTypeSession&) = delete;
@@ -54,7 +62,7 @@ public:
     }
 
     NamePool& Names() noexcept {
-        return names_;
+        return sharedNames_ != nullptr ? *sharedNames_ : names_;
     }
 
     // 시작하는 에셋 타입 모듈 이름이다(실패 줄이 쓴다 — 목록이면 Start가 실패한 모듈, 시작 전이나
@@ -71,6 +79,8 @@ private:
     TypeRegistry types_;
     ModuleTypeRegistrations registrations_;
     NamePool names_;
+    // 바깥 pool이다(있으면 names_는 열지 않는다).
+    NamePool* sharedNames_ = nullptr;
     bool attached_ = false;
     bool namesReady_ = false;
 };

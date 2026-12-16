@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
@@ -347,6 +348,15 @@ public:
                                          regenerationIncomplete_};
     }
 
+    // 이 runtime의 마지막 reload가 새 TypeSchema revision을 등록한 Sparks 클래스의 TypeId다
+    // (Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.102절 f3-D6 — R2 제자리 교체와 R3 재생성 모두,
+    // 등록 순서). 편집기가 Inspector·거래 기록의 옛 revision 값을 다시 붙이는 데 쓴다. 이
+    // runtime에 닿는 reload(단독·공유)가 처음에 비우고 확정 때 채우므로 거부된 reload 뒤에는
+    // 비었다. span은 다음 reload·runtime 소멸까지 유효하다.
+    Span<const TypeId> LastRevisedTypes() const noexcept {
+        return revisedTypes_.View();
+    }
+
     // linked(AddModule 결과)가 선언한 Sparks enum(12절 EI2f8e2)·struct(EI2f8e3d — 멤버 의존 순,
     // 기본 이미지는 기본값 함수를 VM으로 불러 만든다)를 먼저, 그 뒤 클래스를 기반 먼저 런타임
     // 타입으로 등록한다(10절 — TypeSchema·함수표 합성, 스크립트 필드는 객체 밖 필드, 초기값 캡처,
@@ -597,6 +607,21 @@ public:
         revisionObserverUser_ = user;
     }
 
+    // 편집 모드다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.104절 f3-D10 — 레벨 편집 World에
+    // 묶인 runtime). 켜져 있으면 외부 수명 진입은 새 객체의 생성 초기화(필드 초기화자·`$init`)만
+    // 돌리고 수명 hook(Awake·Enable·Start·Tick 계열·Disable·Destroy)은 부르지 않는다(UE 편집
+    // World의 Actor도 BeginPlay·Tick이 없다). Destroy는 hook 없이 instance를 뗀다. 묶는 쪽
+    // (ScriptSession)이 runtime을 만들 때와 다시 묶을 때 World 종류로 정한다(32.106절). 클래스의
+    // hook 표지(Tick 계열 포함)는 바꾸지 않는다 — 형은 다시 묶기(travel)를 넘어 남으므로 모드마다
+    // 줄일 수 없고, 편집 World의 진입은 Done만 돌려준다.
+    void SetEditMode(bool editing) noexcept {
+        editMode_ = editing;
+    }
+
+    bool EditMode() const noexcept {
+        return editMode_;
+    }
+
     // R3 reload의 재생성 처리기다(30장 32.40절 c4-D4·32.42절 c4b-D4 — ScriptRegeneration.h).
     // 기반 클래스나 엔진 객체 배치가 바뀐 클래스에 객체가 있을 때, 처리기가 있고 편집 데이터
     // 빌드이고 공유 요청(ScriptTypeShare::ReloadModules)이 아니면 reload가 그 객체들을 새로 만든다.
@@ -699,7 +724,7 @@ private:
         bool initialized = false;
     };
 
-    static constexpr uint32 NoStartSlot = ~uint32{0};
+    static constexpr uint32 NoStartSlot = NumericLimits<uint32>::Max();
 
     // 수명 통로(ScriptRuntimeLifecycle.cpp — 등록이 lifecycle 칸에 싣는다).
     Result<ExternalLifecycleOutcome> RunLifecycle(ObjectHandle handle,
@@ -810,6 +835,8 @@ private:
     void DropRegeneration(detail::ScriptRegeneration& work) noexcept;
     // 마지막 재생성 결과를 비운다(reload 시작·ReleaseWorld — 32.80절 c6c-D1).
     void ClearRegenerationOutcome() noexcept;
+    // reload 시작: 마지막 재생성 결과와 revision을 바꾼 클래스 목록을 비운다(32.102절 f3-D6).
+    void ClearReloadOutcome() noexcept;
     // work의 최종 쌍과 짝 없이 끝난 옛 객체를 마지막 재생성 결과로 둔다(FinishRegeneration의 생성
     // 끝 뒤 — c6c-D2). 할당 실패면 비운 채 incomplete와 Error 로그다.
     void RecordRegenerationOutcome(const detail::ScriptRegeneration& work) noexcept;
@@ -977,6 +1004,8 @@ private:
     Array<ScriptRegenerationPair> regenerationPairs_;
     Array<ObjectHandle> regenerationEnded_;
     bool regenerationIncomplete_ = false;
+    // 마지막 reload가 revision을 바꾼 클래스다(f3-D6 — LastRevisedTypes).
+    Array<TypeId> revisedTypes_;
     // 재생성 종료 중 새 객체를 붙이지 않을 클래스 기록이다(30장 32.44절 c4c-D1 — End 동안만
     // 걸린다).
     Span<const detail::ScriptClassRecord* const> ending_;
@@ -990,6 +1019,8 @@ private:
     uint32 lifecycleDepth_ = 0;
     // 열린 spawn 범위 수와 생성 수(조각 — 조각 끝에 0, 단계 — 단계를 열 때 0)다(29.18절 b-D6).
     uint32 spawnScopes_ = 0;
+    // 편집 모드다(SetEditMode — f3-D10).
+    bool editMode_ = false;
     uint32 fragmentSpawns_ = 0;
     uint32 stageSpawns_ = 0;
     struct StageKey {

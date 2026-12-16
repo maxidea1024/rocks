@@ -20,6 +20,8 @@
 #include <World/Environment/SkyAtmosphereComponent.generated.h>
 #include <World/Environment/SkyAtmosphereComponent.h>
 #include <World/Environment/SkyAtmosphereSettings.generated.h>
+#include <World/Environment/VolumetricCloudComponent.generated.h>
+#include <World/Environment/VolumetricCloudComponent.h>
 #include <World/Component.generated.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
 #include <World/Lights/DirectionalLightComponent.h>
@@ -300,6 +302,55 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
         return read;
     }
 
+    // 볼륨 구름(Renderer 44.5a절 VC1 — UE FVolumetricCloudSceneProxy: 거리는 km 그대로, 지면
+    // albedo는 sRGB 8비트 → 선형). 숨겼으면 없음으로 보낸다(UE는 보이지 않으면 장면에 넣지 않는다).
+    if (TryRead<VolumetricCloudComponent>(
+            world, component, [&](VolumetricCloudComponent& cloud) noexcept {
+                read.role = RenderLightRole::VolumetricCloud;
+                render::RenderVolumetricCloudDesc& desc = read.cloud;
+                desc.present = cloud.IsVisible();
+                desc.layerBottomAltitudeKm = cloud.LayerBottomAltitude();
+                desc.layerHeightKm = cloud.LayerHeight();
+                desc.tracingStartMaxDistanceKm = cloud.TracingStartMaxDistance();
+                desc.tracingStartDistanceFromCameraKm = cloud.TracingStartDistanceFromCamera();
+                desc.tracingMaxDistanceMode =
+                    cloud.TracingMaxDistanceMode() ==
+                            VolumetricCloudTracingMaxDistanceMode::DistanceFromPointOfView
+                        ? render::RenderVolumetricCloudTracingMaxDistanceMode::
+                              DistanceFromPointOfView
+                        : render::RenderVolumetricCloudTracingMaxDistanceMode::
+                              DistanceFromCloudLayerEntryPoint;
+                desc.tracingMaxDistanceKm = cloud.TracingMaxDistance();
+                desc.planetRadiusKm = cloud.PlanetRadius();
+                const LinearColor albedo = LinearColor::FromSRGB(cloud.GroundAlbedo());
+                desc.groundAlbedo = Vec3d(albedo.r, albedo.g, albedo.b);
+                desc.usePerSampleAtmosphericLightTransmittance =
+                    cloud.UsesPerSampleAtmosphericLightTransmittance();
+                desc.skyLightCloudBottomOcclusion = cloud.SkyLightCloudBottomOcclusion();
+                desc.viewSampleCountScale = cloud.ViewSampleCountScale();
+                desc.reflectionViewSampleCountScale = cloud.ReflectionViewSampleCountScale();
+                desc.shadowViewSampleCountScale = cloud.ShadowViewSampleCountScale();
+                desc.shadowReflectionViewSampleCountScale =
+                    cloud.ShadowReflectionViewSampleCountScale();
+                desc.shadowTracingDistanceKm = cloud.ShadowTracingDistance();
+                desc.stopTracingTransmittanceThreshold = cloud.StopTracingTransmittanceThreshold();
+                desc.aerialPerspectiveRayleighScatteringStartDistanceKm =
+                    cloud.AerialPerspectiveRayleighScatteringStartDistance();
+                desc.aerialPerspectiveRayleighScatteringFadeDistanceKm =
+                    cloud.AerialPerspectiveRayleighScatteringFadeDistance();
+                desc.aerialPerspectiveMieScatteringStartDistanceKm =
+                    cloud.AerialPerspectiveMieScatteringStartDistance();
+                desc.aerialPerspectiveMieScatteringFadeDistanceKm =
+                    cloud.AerialPerspectiveMieScatteringFadeDistance();
+                desc.holdout = cloud.IsHoldout();
+                desc.renderInMainPass = cloud.RendersInMainPass();
+                desc.visibleInRealTimeSkyCaptures = cloud.IsVisibleInRealTimeSkyCaptures();
+                // 머티리얼 handle은 장면 연결이 채운다.
+                read.material = cloud.Material().asset;
+            })) {
+        return read;
+    }
+
     if (TryRead<SkyLightComponent>(world, component, [&](SkyLightComponent& sky) noexcept {
             read.role = RenderLightRole::Sky;
             read.sky.present = true;
@@ -335,7 +386,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Rect;
             FillCommon(rect, read.light, profile);
             read.profileTexture = rect.IesTexture().asset;
-            read.lightFunctionMaterial = rect.LightFunctionMaterial().asset;
+            read.material = rect.LightFunctionMaterial().asset;
             // UE FRectLightSceneProxy LightFunctionConeAngleTangent(RectLightSceneProxy.cpp:25).
             read.light.lightFunctionConeTan =
                 rect.LightFunctionConeAngle() > 0.0f
@@ -399,7 +450,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Spot;
             FillPoint(spot, read.light, profile);
             read.profileTexture = spot.IesTexture().asset;
-            read.lightFunctionMaterial = spot.LightFunctionMaterial().asset;
+            read.material = spot.LightFunctionMaterial().asset;
             const SpotLightComponent::ConeAngles cone = spot.ClampedConeAngles();
             const float cosOuter = math::Cos(cone.outerRadians);
             const float cosInner = math::Cos(cone.innerRadians);
@@ -414,7 +465,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Point;
             FillPoint(point, read.light, profile);
             read.profileTexture = point.IesTexture().asset;
-            read.lightFunctionMaterial = point.LightFunctionMaterial().asset;
+            read.material = point.LightFunctionMaterial().asset;
         })) {
         return read;
     }
@@ -425,7 +476,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
             read.light.kind = render::RenderLightKind::Directional;
             // directional은 IES를 쓰지 않는다(UE와 같다 — profile 밝기도 넣지 않는다).
             FillCommon(sun, read.light, LightProfileBrightness{});
-            read.lightFunctionMaterial = sun.LightFunctionMaterial().asset;
+            read.material = sun.LightFunctionMaterial().asset;
             // source 각은 반각의 sin이다(UE DirectionalLightComponent.cpp:402–403).
             read.light.sourceRadius =
                 math::Sin(0.5f * math::DegreesToRadians(sun.LightSourceAngle()));
@@ -449,6 +500,7 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      ? sun.AtmosphereSunLightIndex()
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
+            read.light.cloudScatteredLuminanceScale = ToVector(sun.CloudScatteredLuminanceScale());
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();

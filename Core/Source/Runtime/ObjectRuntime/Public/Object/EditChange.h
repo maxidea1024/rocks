@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
 #include <Core/Error.h>
 #include <Base/Guid.h>
 #include <Meta/PropertyPathSchema.h>
@@ -92,10 +93,65 @@ struct EditChange {
     ErrorCode result = ErrorCode::None;
 };
 
-// 편집 가능 판정(CanEdit — UE CanEditChange)의 질문이다. path는 질문 동안만 유효하다.
+// 편집 동반 필드 하나다(Docs/Design/ChangeNotification.ko.md CN-D31 — 관찰자는
+// EditBatch::companions로 받는다). objectIndex는 그 편집의 objects 색인, field는 그 객체 형의
+// 최상위 FieldId다.
+struct EditCompanion {
+    uint32 objectIndex = 0;
+    Guid field{};
+};
+
+// 동반 필드 hook(CollectEditCompanions)이 받는 질문과 답이다(CN-D31 — UE는 Modify가 객체 전체를
+// 기록해 PostEditChangeProperty가 함께 쓴 속성도 undo가 되돌린다). 형의 AfterEdit가 편집 항목 말고
+// 다른 최상위 필드도 쓰면 그 필드를 편집 전에 Add로 알린다 — Transaction이 항목 필드와 같은
+// 규칙으로 기록하고 Interactive Cancel이 함께 되쓴다. origin으로만 거르고 kind로 거르지 않는다:
+// Interactive 편집은 Begin에서 kind Interactive로 한 번만 묻고 그 답을 Update·Commit의 AfterEdit가
+// 쓰는 필드에도 쓴다(Committed일 때만 알리면 drag가 쓴 필드가 기록되지 않는다). hook 동안만
+// 유효하다.
+//
+// 사용 예(덮어쓰기 가능 필드를 사용자가 바꾸면 덮어쓰기 표지도 쓴다):
+//   Result<void> CollectEditCompanions(EditCompanions& out) const noexcept {
+//       const EditChange& change = out.Change();
+//       if (change.origin != EditOrigin::User && change.origin != EditOrigin::Tool) {
+//           return Result<void>::Success();
+//       }
+//       return IsOverridable(change.memberField) ? out.Add(OverriddenFieldId)
+//                                                : Result<void>::Success();
+//   }
+class EditCompanions {
+public:
+    EditCompanions(const EditChange& change, Array<Guid>& fields) noexcept
+        : change_(change), fields_(fields) {
+    }
+
+    EditCompanions(const EditCompanions&) = delete;
+    EditCompanions& operator=(const EditCompanions&) = delete;
+
+    // 이 편집 항목이다(같은 편집의 BeforeEdit가 받는 값과 같다 — write 이하 칸은 뜻이 없다).
+    const EditChange& Change() const noexcept {
+        return change_;
+    }
+
+    // 함께 쓰는 최상위 FieldId를 더한다(형의 최상위 필드가 아니면 편집이 InvalidArgument로 실패한다
+    // — 중복과 편집 항목 필드는 편집이 뺀다). 오류: 할당 실패 OutOfMemory.
+    Result<void> Add(Guid field) noexcept {
+        return fields_.TryPushBack(field);
+    }
+
+private:
+    const EditChange& change_;
+    Array<Guid>& fields_;
+};
+
+// 편집 가능 판정(CanEdit — UE CanEditChange)의 질문이다. path는 질문 동안만 유효하다. origin은 이
+// 편집의 출처다(Docs/Design/ChangeNotification.ko.md CN-D17 개정 22 — 편집 진입점은 요청 출처,
+// Inspector 행 잠금 질문은 User). 형은 출처를 보고 잠글 수 있다 — 예: 지형 region은 사용자·도구
+// 편집만 잠그고 주인 → region 복사(Propagation)는 받는다(UE CopyProperty는 CanEditChange를
+// 거치지 않는다).
 struct EditQuery {
     Guid memberField{};
     PropertyPath path{};
+    EditOrigin origin = EditOrigin::User;
 };
 
 // undo·redo가 객체 하나에 되쓴 필드들이다(AfterUndo — UE PostEditUndo, 관찰자 OnUndoApplied —

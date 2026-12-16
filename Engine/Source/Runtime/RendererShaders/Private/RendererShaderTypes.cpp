@@ -58,6 +58,14 @@ constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDec
 constexpr char LightFunctionAtlasRenderSource[] =
     "/Engine/Private/Lighting/LightFunctionAtlasRender.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
+constexpr char VolumetricFogVoxelizeVertexSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizeVertex.rsf";
+constexpr char VolumetricFogVoxelizePixelSource[] =
+    "/Engine/Private/Fog/VolumetricFogVoxelizePixel.rsf";
+constexpr char VolumetricCloudTraceSource[] = "/Engine/Private/Fog/VolumetricCloudTrace.rsf";
+constexpr char VolumetricCloudComposeSource[] = "/Engine/Private/Fog/VolumetricCloudCompose.rsf";
+constexpr char VolumetricCloudDepthDownsampleSource[] =
+    "/Engine/Private/Fog/VolumetricCloudDepthDownsample.rsf";
 constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
 constexpr char DeferredDecalAmbientOcclusionSource[] =
     "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
@@ -1056,6 +1064,108 @@ constexpr shader::ShaderTypeDesc MakeLightFunctionAtlasPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc LightFunctionAtlasPixelDesc = MakeLightFunctionAtlasPixel();
 
+// 볼륨 머티리얼 voxel화(40.5i절 VF5)다: 엔진 VS와 Volume 영역 전용 머티리얼 PS(정점 입력 축 없음,
+// 경로 무관), 파라미터는 메시 pass 넷과 Fog(격자 — HeightFogConstants)다.
+constexpr shader::ShaderParameterLayout VolumetricFogVoxelizeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>()};
+
+bool VolumetricFogVoxelizeShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                        uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !VolumetricFogVoxelizePassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizeVertex() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricFogVoxelizeVertexType, VolumetricFogVoxelizeVertexSource,
+        "VolumetricFogVoxelizeVertex", shader::ShaderStageVertex, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricFogVoxelizePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricFogVoxelizePixelType, VolumetricFogVoxelizePixelSource,
+        "VolumetricFogVoxelizePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricFogVoxelizeShouldCompile;
+    desc.parameterLayouts = VolumetricFogVoxelizeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizeVertexDesc =
+    MakeVolumetricFogVoxelizeVertex();
+constexpr shader::ShaderTypeDesc VolumetricFogVoxelizePixelDesc = MakeVolumetricFogVoxelizePixel();
+
+// 볼륨 구름 추적(44.5b절 VC2)이다: Volume 영역 전용 머티리얼 PS(정점 입력 축 없음, 경로 무관),
+// 파라미터는 메시 pass 넷(1/2 깊이는 sceneDepth, sky SH는 forwardLight)·SkyLight·VolumetricCloud다.
+constexpr shader::ShaderParameterLayout VolumetricCloudTraceLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>()};
+
+bool VolumetricCloudTraceShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId,
+                                       uint32, const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !VolumetricCloudTracePassNeeded(traits)) {
+        return false;
+    }
+
+    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+           static_cast<uint8>(traits.minimumTier);
+}
+
+constexpr shader::ShaderTypeDesc MakeVolumetricCloudTracePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        VolumetricCloudTracePixelType, VolumetricCloudTraceSource, "VolumetricCloudTracePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = &VolumetricCloudTraceShouldCompile;
+    desc.parameterLayouts = VolumetricCloudTraceLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricCloudTracePixelDesc = MakeVolumetricCloudTracePixel();
+
+// 볼륨 구름 1/2 깊이·합성 PS(44.5b절 VC2 — 엔진 타입, 두 렌더 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout VolumetricCloudDepthDownsampleLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudDepthDownsampleParameters>()};
+constexpr shader::ShaderParameterLayout VolumetricCloudComposeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
+    shader::ShaderParameterLayoutOf<VolumetricCloudComposeParameters>()};
+
+constexpr shader::ShaderTypeDesc
+MakeVolumetricCloudEnginePixel(shader::ShaderTypeName type, StringView source, StringView entry,
+                               Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        type, source, entry, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc VolumetricCloudDepthDownsamplePixelDesc =
+    MakeVolumetricCloudEnginePixel(
+        VolumetricCloudDepthDownsamplePixelType, VolumetricCloudDepthDownsampleSource,
+        "VolumetricCloudDepthDownsamplePixel", VolumetricCloudDepthDownsampleLayouts);
+constexpr shader::ShaderTypeDesc VolumetricCloudComposePixelDesc =
+    MakeVolumetricCloudEnginePixel(VolumetricCloudComposePixelType, VolumetricCloudComposeSource,
+                                   "VolumetricCloudComposePixel", VolumetricCloudComposeLayouts);
+
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
@@ -1395,6 +1505,11 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DeferredDecalEmissivePixelDesc,
                                                    &DeferredDecalAmbientOcclusionPixelDesc,
                                                    &LightFunctionAtlasPixelDesc,
+                                                   &VolumetricFogVoxelizeVertexDesc,
+                                                   &VolumetricFogVoxelizePixelDesc,
+                                                   &VolumetricCloudTracePixelDesc,
+                                                   &VolumetricCloudDepthDownsamplePixelDesc,
+                                                   &VolumetricCloudComposePixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
@@ -1469,6 +1584,12 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return formatFits;
     }
 
+    // Volume은 볼륨 안개 voxel화만 쓴다(40.5i절 VF5 — albedo·extinction·emissive, shading model
+    // 무관).
+    if (traits.domain == MaterialDomain::Volume) {
+        return formatFits;
+    }
+
     if (traits.domain != MaterialDomain::Surface ||
         (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
          !TranslucentPassNeeded(traits))) {
@@ -1485,6 +1606,14 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
 
 bool LightFunctionAtlasPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return traits.domain == MaterialDomain::LightFunction && traits.lightFunctionAtlasCompatible;
+}
+
+bool VolumetricFogVoxelizePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Volume;
+}
+
+bool VolumetricCloudTracePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Volume;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -1601,6 +1730,16 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
         return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
     }
 
+    // Volume 영역은 볼륨 안개 voxel화 PS가 있어야 한다(40.5i절 VF5 — 정점 입력 축 없음).
+    if (traits.domain == MaterialDomain::Volume) {
+        const bool complete =
+            !shader::ShaderTypeAvailableInFormat(VolumetricFogVoxelizePixelDesc, facts) ||
+            set.FindMaterialEntry(bundleId, VolumetricFogVoxelizePixelDesc.nameHash,
+                                  shader::NoVertexInputType)
+                .IsOk();
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
     if (traits.domain != MaterialDomain::Surface) {
         return MaterialBundleState::Incomplete;
     }
@@ -1656,6 +1795,8 @@ Span<const SharedConstantSlotDesc> RendererSharedConstantSlots() noexcept {
          &shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
          ConstantBlockLifetime::PerFrame},
         {"VoxelMaterial", &shader::ShaderParameterLayoutOf<VoxelMaterialConstants>(),
+         ConstantBlockLifetime::PerFrame},
+        {"VolumetricCloud", &shader::ShaderParameterLayoutOf<VolumetricCloudConstants>(),
          ConstantBlockLifetime::PerFrame}};
     return Span<const SharedConstantSlotDesc>(Slots);
 }

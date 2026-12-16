@@ -327,23 +327,31 @@ TEST(SparksTools_BuildWritesProgramList) {
             {"Game", "Main", "Game/Main", ProgramNoCycle},
         };
         constexpr usize ZedEntry = 2;
-        // 목록 시각은 명령 시작 시각이다(개정 26): 실행 전 시각 이상, 실행 뒤 시각 이하.
-        const auto checkListTime = [&](int64 before, int64 after) noexcept {
+        // 목록 시각은 명령 시작 시각이다(개정 26): 실행 전 시각 이상, 잠금을 잡은 시각 이하(원천을
+        // 읽기 전 — 끝 시각이 아니다).
+        HookedFileSystem hooked;
+        int64 lockedTicks = 0;
+        hooked.hookContext = &lockedTicks;
+        hooked.onLock = [](void* context) noexcept {
+            *static_cast<int64*>(context) = DateTime::UtcNow().Ticks();
+        };
+        const auto checkListTime = [&](int64 before) noexcept {
             platform::FileInfo info;
             REQUIRE(platform::PhysicalFileSystem().Stat(program.Data(), program.ByteCount(), info));
+            REQUIRE(lockedTicks != 0);
             CHECK(info.modifiedTicks >= before);
-            CHECK(info.modifiedTicks <= after);
+            CHECK(info.modifiedTicks <= lockedTicks);
+            lockedTicks = 0;
         };
         {
             BufferOutput output(allocator);
             const int64 before = DateTime::UtcNow().Ticks();
-            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
-            const int64 after = DateTime::UtcNow().Ticks();
+            CHECK(RunCommand(allocator, hooked, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 5 of 5 modules\nprogram changed\n");
             CHECK(output.error.IsEmpty());
             CHECK(!ProgramExists(temp.PathOf("Out/.lock").View()));
-            checkListTime(before, after);
+            checkListTime(before);
         }
 
         Array<String> files(allocator);
@@ -359,11 +367,10 @@ TEST(SparksTools_BuildWritesProgramList) {
         {
             BufferOutput output(allocator);
             const int64 before = DateTime::UtcNow().Ticks();
-            CHECK(ProgramRun(allocator, arguments, output) == ExitSuccess);
-            const int64 after = DateTime::UtcNow().Ticks();
+            CHECK(RunCommand(allocator, hooked, arguments, output) == ExitSuccess);
             CHECK(output.output.View() ==
                   "0 errors in 5 modules\nwrote 0 of 5 modules\nprogram unchanged\n");
-            checkListTime(before, after);
+            checkListTime(before);
             Array<uint8> same(allocator);
             REQUIRE(ProgramReadBytes(program.View(), same));
             CHECK(ProgramSameBytes(same, first));

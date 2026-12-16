@@ -178,6 +178,63 @@ TEST(UiFramework_ListRecyclesVisibleRowsAndReleasesFocus) {
     app.SetRoot({});
 }
 
+// 한 줄씩 스크롤하는 동안 목록·트리의 행 작업이 항목 수와 무관하다(Docs/Design/UiToolkit 50.2절
+// VirtualList): 항목 100과 100만에서 새로 만든 행·다시 쓴 행 수가 같고, 항목 수에 비례하는 다시
+// 채우기(Refresh)·위치표(RebuildTops)·트리 목록(RebuildHierarchy)은 한 번도 돌지 않는다.
+TEST(UiFramework_ListStatsScrollWorkIsIndependentOfItemCount) {
+    constexpr uint32 ScrollSteps = 20;
+    constexpr float StatsRowHeight = 20;
+    struct ScrollRun {
+        ListViewStats stats;
+        bool ok = false;
+    };
+    const auto run = [](uint32 roots, bool tree) noexcept {
+        SystemAllocator allocator;
+        RowSource source;
+        source.roots = roots;
+        Application app(allocator);
+        SharedPtr<ListView> view;
+        if (tree) {
+            auto made = SharedPtr<TreeView>::TryMake(allocator, allocator, source);
+            view = made ? SharedPtr<ListView>(made.Value()) : SharedPtr<ListView>();
+        } else {
+            auto made = SharedPtr<ListView>::TryMake(allocator, allocator, source);
+            view = made ? made.Value() : SharedPtr<ListView>();
+        }
+
+        ScrollRun result;
+        if (!view || !view->SetRowHeight(StatsRowHeight)) {
+            return result;
+        }
+
+        app.SetRoot(view);
+        const auto viewport = Geometry::Root({100, 60}, {});
+        bool ok = static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+        // 첫 채우기(트리 목록 만들기·처음 행)는 항목 수에 비례해도 된다 — 스크롤만 본다.
+        view->ResetStats();
+        for (uint32 step = 1; ok && step <= ScrollSteps; ++step) {
+            ok = view->SetScrollOffset(step * StatsRowHeight) && app.UpdatePaintCache(viewport, 1);
+        }
+
+        result.stats = view->Stats();
+        result.ok = ok;
+        app.SetRoot({});
+        return result;
+    };
+
+    constexpr bool StatsViews[] = {false, true};
+    for (const bool tree : StatsViews) {
+        const ScrollRun small = run(100, tree);
+        const ScrollRun large = run(1000000, tree);
+        REQUIRE(small.ok && large.ok);
+        CHECK(small.stats.rowsCreated == 0 && large.stats.rowsCreated == 0);
+        CHECK(small.stats.rowsReused == ScrollSteps && large.stats.rowsReused == ScrollSteps);
+        CHECK(large.stats.refreshes == 0 && large.stats.topRebuilds == 0 &&
+              large.stats.hierarchyRebuilds == 0);
+        CHECK(small.stats.refreshes == 0 && small.stats.hierarchyRebuilds == 0);
+    }
+}
+
 // 행 묶기 콜백이 배치 중에 모델을 줄이고 다시 채우기를 요청해도 그 배치는 지금 항목 수 안에서
 // 끝나고, 다시 채우기는 배치 뒤로 미뤄져 다음 배치에 적용된다(Docs/Design/UiToolkit 26.10절).
 // 트리의 ExpandAll도 배치 중이면 다음 다시 채우기로 미룬다.

@@ -1,4 +1,5 @@
 #include "EditorAssetSessionTestSupport.h"
+#include "TryoutSessionTestSupport.h"
 #include <Base/Compiler.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/Tryout/TryoutSession.h>
@@ -14,6 +15,8 @@
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <Tags/NativeTag.h>
+#include <Tags/TagDictionaryBuilder.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -26,10 +29,9 @@
 // 편입하며, Step이 프레임을 돌리고 Stop이 Engine을 끝낸다. pause 중 한 프레임 진행은 게임 시간을
 // 정확히 한 step만 옮긴다. 시작 실패는 Failed와 정리, Play/Stop 반복 뒤 Engine이 남지 않는다.
 #if ROCKS_WITH_EDITOR_DATA
-using namespace rocks;
+namespace rocks::tryout_session_tests_file {
 
-namespace tryout_session_tests_file {
-
+using namespace rocks::tryout_session_test;
 using asset_test::AssetEnv;
 using editor::TryoutSession;
 using editor::TryoutStartArgs;
@@ -39,94 +41,10 @@ using world_fixture::SaveComponent;
 
 namespace {
 
-// 저장 fixture Actor 수다(EditorOnly Actor 하나는 따로 더한다).
-constexpr uint32 SessionActors = 2;
-// 시험 프레임 delta(초)다.
-constexpr double SessionFrameSeconds = 1.0 / 60.0;
 // 시작 뒤 돌릴 프레임 수다.
 constexpr uint32 SessionFrames = 5;
 // Play/Stop 반복 수다(PI06).
 constexpr uint32 PlayStopRounds = 1000;
-// 편집 World 문맥이다("TRYSES").
-constexpr ContextId EditSceneContext{0x545259534553ull, 1};
-// 시험 World 시간 단계의 프레임 delta 상한(초)·최대 하위 단계 수다.
-constexpr double SessionMaxFrameSeconds = 0.25;
-constexpr uint32 SessionMaxSubsteps = 8;
-
-Result<void> RegisterSessionFixtures(ModuleRegistration& modules) noexcept {
-    return generated::WorldTestFixtures::RegisterModuleTypes(modules);
-}
-
-// 편집 World와 그 레벨 본문이다(편집기 타입 Registry — Tryout Engine과 다른 Registry).
-struct EditScene {
-    explicit EditScene(AssetEnv& env) noexcept : body(env.allocator) {
-        if (!RegisterWorldTypes(env.modules) || !RegisterLevelAssetsTypes(env.modules) ||
-            !generated::WorldTestFixtures::RegisterModuleTypes(env.modules)) {
-            return;
-        }
-
-        WorldDesc desc;
-        desc.name = "TryoutSessionEdit";
-        desc.kind = WorldKind::Editor;
-        desc.context = EditSceneContext;
-        desc.timeStep = {SessionFrameSeconds, SessionMaxFrameSeconds, SessionMaxSubsteps};
-        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
-        if (!made || !made.Value()->Initialize()) {
-            return;
-        }
-
-        edit = Move(made.Value());
-        auto level = edit->CreateLevel("SessionMain");
-        if (!level) {
-            return;
-        }
-
-        SpawnParams params;
-        params.level = level.Value();
-        for (uint32 index = 0; index < SessionActors; ++index) {
-            auto actor = edit->SpawnActorDeferred<SaveActor>(params);
-            if (!actor || !edit->AddComponent<SaveComponent>(actor.Value()) ||
-                !edit->FinishSpawning(actor.Value())) {
-                return;
-            }
-        }
-
-        auto marker = edit->SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
-        ready = marker && edit->FinishSpawning(marker.Value()) && SyncLevelsForTryout(*edit) &&
-                EncodeLevelForTryout(env.allocator, *edit, level.Value(), body);
-    }
-
-    ~EditScene() {
-        if (edit.Get() != nullptr) {
-            CHECK(edit->Shutdown().IsOk());
-        }
-    }
-
-    // body 사본이다(세션마다 하나씩 넘긴다).
-    bool Copy(TryoutLevelBody& out) const noexcept {
-        out.level = body.level;
-        out.actorCount = body.actorCount;
-        return out.bytes.TryAppend(body.bytes.View()).IsOk() &&
-               out.types.TryAppend(body.types.View()).IsOk() &&
-               out.subobjects.TryAppend(body.subobjects.View()).IsOk();
-    }
-
-    UniquePtr<World> edit;
-    TryoutLevelBody body;
-    bool ready = false;
-};
-
-TryoutStartArgs SessionArgs(uint32 id) noexcept {
-    TryoutStartArgs args;
-    args.modules = &test::ProcessModules();
-    args.registerModuleTypes = &RegisterSessionFixtures;
-    args.fixedFrameDeltaSeconds = SessionFrameSeconds;
-    args.gcWorkers = 0;
-    args.sessionId = id;
-    args.mapName = "SessionMain";
-    args.game.timeStep = {SessionFrameSeconds, SessionMaxFrameSeconds, SessionMaxSubsteps};
-    return args;
-}
 
 uint32 CountActors(World& world) noexcept {
     uint32 count = 0;
@@ -134,25 +52,11 @@ uint32 CountActors(World& world) noexcept {
     return count;
 }
 
-// 엔진 묶음을 시험 동안 하나 쥔다(STD175 — 셸이 쥐는 것과 같다).
-struct EngineGroupHold {
-    EngineGroupHold() noexcept {
-        held = test::ProcessModules().StartEngineGroup().IsOk();
-    }
-
-    ~EngineGroupHold() {
-        if (held) {
-            test::ProcessModules().ShutdownEngineGroup();
-        }
-    }
-
-    bool held = false;
-};
-
 } // namespace
-} // namespace tryout_session_tests_file
+} // namespace rocks::tryout_session_tests_file
 
-using namespace tryout_session_tests_file;
+using namespace rocks;
+using namespace rocks::tryout_session_tests_file;
 
 TEST(TryoutSession_StartsStepsAndStops) {
     AssetEnv env;
@@ -203,6 +107,51 @@ TEST(TryoutSession_StartsStepsAndStops) {
     CHECK(session.GetEngine() == nullptr);
     CHECK(session.Step());
     CHECK(session.SetPaused(true).Error() == ErrorCode::InvalidArgument);
+}
+
+// 셸 태그 사전(Docs/Design/RocksStrata 40.12절 SN1b): TryoutStartArgs::tags를 Engine이 빌려
+// Tryout World까지 같은 사전이고, 세션이 끝나도 결합은 셸 몫으로 남는다.
+TEST(TryoutSession_BorrowsShellTagDictionary) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    tags::TagDictionaryBuilder builder(env.allocator);
+    REQUIRE(builder.TryAddRegisteredNatives());
+    REQUIRE(builder.TryAddText(R"({ tags: [ { name: "Shell.Only" } ] })", "Shell.json5"));
+    tags::TagDictionary dictionary(env.allocator);
+    StringBuilder<256> report(env.allocator);
+    REQUIRE(builder.TryBuild(dictionary, report));
+    // REQUIRE로 일찍 끝나도 결합을 푼다(전역 결합 목록에 해제된 사전이 남지 않게).
+    struct TryoutTagBindGuard {
+        ~TryoutTagBindGuard() noexcept {
+            tags::UnbindNativeTags(dictionary);
+        }
+
+        const tags::TagDictionary& dictionary;
+    } guard{dictionary};
+    REQUIRE(tags::BindNativeTags(dictionary).bound);
+    {
+        TryoutSession session(env.allocator);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        TryoutStartArgs args = SessionArgs(3);
+        args.tags = &dictionary;
+        REQUIRE(session.Start(Move(args), Move(body)));
+        REQUIRE(session.GetEngine() != nullptr);
+        CHECK(&session.GetEngine()->Tags() == &dictionary);
+        World* world = session.GetEngine()->WorldAt(0);
+        REQUIRE(world != nullptr);
+        CHECK(world->Tags() == &dictionary);
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.GetEngine() == nullptr);
+    }
+
+    CHECK(tags::IsNativeTagsBound(dictionary));
 }
 
 TEST(TryoutSession_PauseAndSingleStep) {
@@ -353,55 +302,6 @@ TEST(TryoutSession_StartFailuresClean) {
     CHECK(test::ProcessModules().EngineGroupUsers() == users);
 }
 
-namespace {
-
-// 모듈 없는 Sparks 프로그램 목록이다(목록 읽기·Subsystem 연결만 본다 — 모듈 실행은 ScriptGame
-// 시험).
-constexpr StringView EmptySparksProgram = "{\"format\": 1, \"modules\": []}\n";
-// 읽지 못하는 목록이다(형식 번호 없음).
-constexpr StringView BrokenSparksProgram = "{\"modules\": []}\n";
-
-// 시험 프로그램 목록 파일이다(현재 폴더 아래 `rocks-tryout-sparks-<tag>-<pid>/
-// Program.sparkprogram.json` — 끝나면 지운다).
-struct TryoutSparksProgram {
-    TryoutSparksProgram(const char* tag, StringView content) noexcept {
-        const int rootCount = snprintf(root, sizeof(root), "rocks-tryout-sparks-%s-%u", tag,
-                                       static_cast<unsigned>(platform::CurrentProcessId()));
-        rootBytes = rootCount > 0 ? static_cast<usize>(rootCount) : 0;
-        const int fileCount = snprintf(file, sizeof(file), "%s/Program.sparkprogram.json", root);
-        fileBytes = fileCount > 0 ? static_cast<usize>(fileCount) : 0;
-        platform::FileSystem& files = platform::PhysicalFileSystem();
-        if (rootBytes == 0 || rootBytes >= sizeof(root) || fileBytes == 0 ||
-            fileBytes >= sizeof(file) || !platform::MakeDirectoryTree(files, root, rootBytes)) {
-            return;
-        }
-
-        made = true;
-        platform::File list;
-        written = list.Open(files, file, fileBytes, platform::FileOpenMode::CreateAlways) &&
-                  list.WriteAll(content.Data(), content.ByteCount()).status && list.Close();
-    }
-
-    ~TryoutSparksProgram() noexcept {
-        if (made) {
-            CHECK(platform::DeleteDirectoryTree(platform::PhysicalFileSystem(), root, rootBytes));
-        }
-    }
-
-    StringView File() const noexcept {
-        return StringView(file, fileBytes);
-    }
-
-    char root[96] = {};
-    usize rootBytes = 0;
-    char file[160] = {};
-    usize fileBytes = 0;
-    bool made = false;
-    bool written = false;
-};
-
-} // namespace
-
 // Tryout이 Sparks 프로그램을 돌리는 연결이다(Docs/Design/ScriptRuntime/35-EI6f.ko.md 32.93절 f-D1):
 // 봉인 전 Session 대입으로 넣은 `script.program_file`을 ScriptGameSubsystem이 읽고, ScriptWorld
 // 모듈이 World catalog로 준 서비스가 모듈 Subsystem을 쓰는 Tryout World에 생겨 session에 묶인다.
@@ -430,6 +330,8 @@ TEST(TryoutSession_RunsSparksProgram) {
         TryoutSession session(env.allocator);
         TryoutStartArgs args = SessionArgs(7);
         args.settings = &settings.Context();
+        // 셸처럼 설정 pool을 Engine이 빌린다(Docs/Design/RocksStrata 40.12절 SN1a).
+        args.names = settings.Context().Names();
         args.subsystems = Span<const EngineSubsystemType>(engineSubsystems);
         args.game.moduleSubsystems = true;
         TryoutLevelBody body(env.allocator);
@@ -437,6 +339,7 @@ TEST(TryoutSession_RunsSparksProgram) {
         REQUIRE(session.Start(Move(args), Move(body)));
         Engine* engine = session.GetEngine();
         REQUIRE(engine != nullptr);
+        CHECK(&engine->Names() == settings.Context().Names());
         auto* script = engine->GetSubsystem<ScriptGameSubsystem>();
         REQUIRE(script != nullptr);
         CHECK(script->ProgramFile() == program.File());

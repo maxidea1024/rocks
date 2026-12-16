@@ -56,6 +56,23 @@ public:
     Result<UiTextureDesc> DescribeTexture(UiTextureId texture) const noexcept override;
     Result<bool> IsInitialUploadComplete(UiTextureId texture) const noexcept override;
     bool IsDeviceLost() const noexcept override;
+    // RenderLane::BeginFrame(프레임 slot 확보) 대기 시간이다.
+    double LastDrawWaitMilliseconds() const noexcept override;
+    // 마지막으로 제출한 DrawWindows의 렌더 lane 프레임 번호다(RenderLane FrameTicket — 1부터, 아직
+    // 없으면 0). 렌더 lane 프레임 함수의 RenderFrameContext::FrameNumber와 같은 번호라, GPU 계측
+    // 기록(GpuTrace 프레임 번호)을 게임 lane 프레임 범위와 맞출 때 쓴다(Docs/Design/UiToolkit
+    // 50.2절 "GPU 측정").
+    //
+    // 사용 예:
+    //   const uint64 before = renderer.LastFrameNumber();
+    //   ...프레임 N개...
+    //   // 측정 프레임은 (before, renderer.LastFrameNumber()]
+    //
+    // 스레드: 게임 lane(DrawWindows를 부르는 스레드).
+    uint64 LastFrameNumber() const noexcept {
+        return lastFrameNumber_;
+    }
+
     Result<void> DrawWindows(UiDrawBuffer& buffer) noexcept override;
     Result<uint64> RequestCapture(UiTextureId target) noexcept override;
     Result<void> WaitCapture(uint64 capture) noexcept override;
@@ -196,6 +213,9 @@ private:
     Array<uint64> captures_;
     uint64 nextCapture_ = 0;
     uint64 framesSubmitted_ = 0;
+    // 마지막 DrawWindows의 slot 대기(ms)다(대상이 없어 그리지 않았으면 0).
+    double lastDrawWaitMilliseconds_ = 0;
+    uint64 lastFrameNumber_ = 0;
     // lane 쪽 추적 업로드 대기 목록이다(lane 작업만 만진다 — 할당 실패면 null이고 생성 작업이
     // 텍스처마다 제출한다).
     SharedPtr<detail::UiUploadQueue> uploadQueue_;

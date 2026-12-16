@@ -514,6 +514,97 @@ TEST(NativeEditData_HookPairInheritanceAndRegistration) {
     CHECK(derivedHooks.readNativeEditData == baseHooks.readNativeEditData);
 }
 
+// 노드 하나용 함수(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.3절): hook byte를 out 끝에
+// 붙이고(앞 byte 그대로) 용도를 싣는다, 파생은 기반 짝으로, hook 없음은 둘 다 NotFound(out 그대로·
+// 로그 없음), 무효 handle은 그 오류.
+TEST(NativeEditData_NodeFunctionsRoundTrip) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto holder = fixture.Make<NativeEditHolder>();
+    auto child = fixture.Make<NativeEditHolderChild>();
+    auto plain = fixture.Make<EditTarget>();
+    const uint8 payload[] = {7, 8};
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    REQUIRE(fixture.Fill(child.Handle(), payload));
+    fixture.Holder(holder.Handle())->writePurpose = true;
+
+    Array<uint8> out(allocator);
+    REQUIRE(out.TryPushBack(0x55));
+    REQUIRE(WriteNodeNativeEditData(fixture.registry, fixture.access, holder.Handle(),
+                                    NativeEditDataPurpose::LevelSave, out));
+    const uint8 written[] = {0x55, NativeEditHolderVersion,
+                             static_cast<uint8>(NativeEditDataPurpose::LevelSave), 7, 8};
+    CHECK(Equal(out.View(), written));
+
+    fixture.Holder(holder.Handle())->payload.Clear();
+    REQUIRE(ReadNodeNativeEditData(fixture.registry, fixture.access, holder.Handle(),
+                                   NativeEditDataPurpose::LevelSave, out.View().Slice(1, 4)));
+    const uint8 read[] = {static_cast<uint8>(NativeEditDataPurpose::LevelSave), 7, 8};
+    CHECK(Equal(fixture.Holder(holder.Handle())->payload.View(), read));
+    CHECK(fixture.Holder(holder.Handle())->readPurpose == NativeEditDataPurpose::LevelSave);
+    CHECK(fixture.Holder(holder.Handle())->reads == 1);
+
+    Array<uint8> derived(allocator);
+    REQUIRE(WriteNodeNativeEditData(fixture.registry, fixture.access, child.Handle(),
+                                    NativeEditDataPurpose::Duplicate, derived));
+    const uint8 derivedBytes[] = {NativeEditHolderVersion, 7, 8};
+    CHECK(Equal(derived.View(), derivedBytes));
+    fixture.Holder(child.Handle())->payload.Clear();
+    REQUIRE(ReadNodeNativeEditData(fixture.registry, fixture.access, child.Handle(),
+                                   NativeEditDataPurpose::Duplicate, derived.View()));
+    CHECK(Equal(fixture.Holder(child.Handle())->payload.View(), payload));
+    CHECK(fixture.Holder(child.Handle())->readPurpose == NativeEditDataPurpose::Duplicate);
+
+    Array<uint8> none(allocator);
+    REQUIRE(none.TryPushBack(0x66));
+    CHECK(ErrorOf(WriteNodeNativeEditData(fixture.registry, fixture.access, plain.Handle(),
+                                          NativeEditDataPurpose::LevelSave, none)) ==
+          ErrorCode::NotFound);
+    CHECK(none.Size() == 1 && none[0] == 0x66);
+    CHECK(ErrorOf(ReadNodeNativeEditData(fixture.registry, fixture.access, plain.Handle(),
+                                         NativeEditDataPurpose::LevelSave, none.View())) ==
+          ErrorCode::NotFound);
+
+    const ErrorCode nullWrite = ErrorOf(WriteNodeNativeEditData(
+        fixture.registry, fixture.access, ObjectHandle{}, NativeEditDataPurpose::LevelSave, none));
+    CHECK(nullWrite != ErrorCode::None && nullWrite != ErrorCode::NotFound);
+    CHECK(none.Size() == 1);
+    const ErrorCode nullRead =
+        ErrorOf(ReadNodeNativeEditData(fixture.registry, fixture.access, ObjectHandle{},
+                                       NativeEditDataPurpose::LevelSave, none.View()));
+    CHECK(nullRead == nullWrite);
+    CHECK(fixture.Errors() == 0);
+}
+
+// 노드 하나용 함수의 hook 실패: 쓰기는 그 오류·out 호출 전 크기(hook이 붙인 byte도 되돌림)·Error
+// 하나, 읽기는 그 오류·형의 빈 상태·Error 하나.
+TEST(NativeEditData_NodeFunctionsHookFailures) {
+    SystemAllocator allocator;
+    NativeEditFixture fixture(allocator);
+    REQUIRE(fixture.Start());
+    auto holder = fixture.Make<NativeEditHolder>();
+    const uint8 payload[] = {1};
+    REQUIRE(fixture.Fill(holder.Handle(), payload));
+    fixture.Holder(holder.Handle())->failWrite = ErrorCode::Unsupported;
+
+    Array<uint8> out(allocator);
+    REQUIRE(out.TryPushBack(0x55));
+    CHECK(ErrorOf(WriteNodeNativeEditData(fixture.registry, fixture.access, holder.Handle(),
+                                          NativeEditDataPurpose::LevelSave, out)) ==
+          ErrorCode::Unsupported);
+    CHECK(out.Size() == 1 && out[0] == 0x55);
+    CHECK(fixture.Errors() == 1);
+
+    const uint8 wrongVersion[] = {NativeEditHolderVersion + 1, 2};
+    CHECK(ErrorOf(ReadNodeNativeEditData(fixture.registry, fixture.access, holder.Handle(),
+                                         NativeEditDataPurpose::LevelSave, wrongVersion)) ==
+          ErrorCode::CorruptData);
+    CHECK(fixture.Holder(holder.Handle())->payload.IsEmpty());
+    CHECK(fixture.Holder(holder.Handle())->reads == 1);
+    CHECK(fixture.Errors() == 2);
+}
+
 #endif
 
 } // namespace native_edit_data_tests_file

@@ -687,6 +687,9 @@
     "Shell.Status.Ready": {
       "source": "Ready"
     },
+    "Shell.Tags.BuildFailed": {
+      "source": "The tag dictionary could not be built. Levels open without gameplay tags."
+    },
     "Shell.ToolBar.Add": {
       "source": "Add"
     },
@@ -705,14 +708,35 @@
     "Shell.ToolBar.SettingsToolTip": {
       "source": "Project and Editor settings"
     },
+    "Shell.Tryout.RestartButton": {
+      "source": "Restart Tryout"
+    },
+    "Shell.Tryout.SparksCompileFailed": {
+      "source": "Sparks compile failed — the previous scripts keep running"
+    },
     "Shell.Tryout.SparksMissing": {
       "source": "Tryout runs without Sparks scripts"
+    },
+    "Shell.Tryout.SparksReloadFailed": {
+      "source": "Sparks reload failed — the previous scripts keep running"
+    },
+    "Shell.Tryout.SparksReloadRejected": {
+      "source": "Sparks reload failed — previous revision kept"
+    },
+    "Shell.Tryout.SparksReloaded": {
+      "source": "Sparks scripts reloaded"
+    },
+    "Shell.Tryout.SparksRestart": {
+      "source": "Restart Tryout to apply the Sparks changes"
     },
     "Shell.Tryout.SparksStale": {
       "source": "The Sparks program is older than its sources"
     },
     "Shell.Tryout.StartFailed": {
       "source": "Tryout could not start"
+    },
+    "Shell.Tryout.WaitingForSparks": {
+      "source": "Waiting for the Sparks compile before Play..."
     }
   }
 }

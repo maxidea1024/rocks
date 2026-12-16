@@ -385,7 +385,8 @@ public:
                                   const VmInitialValues* initial) noexcept;
 
     // instance 클래스 사슬의 `$init`을 기반 먼저 돌린다(CreateInstance(init)의 초기화와 같다 — 쓰기
-    // bit·Changed·OnFieldWritten 없음, 명령 수 합산). fault여도 instance는 남는다(결과로 알린다).
+    // bit·Changed·OnFieldWritten 없음, 명령 수 합산). fault여도 instance는 남는다(결과로 알리고
+    // Faults()에 기록한다 — spawn hook trap과 같다).
     // 실패: 닫혔거나 실행 중이거나 붙지 않은 instance면 InvalidArgument, 할당 실패는 OutOfMemory.
     Result<VmCallResult> RunInit(uint32 instance) noexcept;
 

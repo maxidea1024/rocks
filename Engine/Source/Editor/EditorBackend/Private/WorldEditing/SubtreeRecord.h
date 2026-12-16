@@ -7,6 +7,7 @@
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectSlotHold.h>
+#include <World/WorldTypes.h>
 
 namespace rocks {
 class World;
@@ -14,6 +15,14 @@ struct GraphExternal;
 } // namespace rocks
 
 namespace rocks::editor::detail {
+
+// type이 World 장부 형(Actor·Component·Level 또는 그 파생 — World API로만 만들고 지운다)인지다
+// (Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 — 일반 하위 객체 기록이 받지 않는 형).
+// 등록되지 않은 형이면 그 조회 오류다.
+Result<bool> IsWorldLedgerType(World& world, TypeId type) noexcept;
+
+// object의 형이 World 장부 형인지다(형을 읽지 못하면 그 오류).
+Result<bool> IsWorldLedgerObject(World& world, ObjectHandle object) noexcept;
 
 // 부분 트리 안 SceneComponent 하나의 자식 순서다(스냅샷 때 — 17.11절 c3 리뷰). 자식은
 // SubtreeEntry::orderedChildren[start, start + count)다.
@@ -33,9 +42,10 @@ struct SubtreeEntry {
     }
 
     ObjectHandle root{};
-    // Actor 루트면 Level, Component 루트면 소유 Actor다.
+    // Actor 루트면 Level, Component 루트면 소유 Actor, 일반 하위 객체 루트면 Outer다.
     ObjectHandle owner{};
-    // 없앨 때 owner 목록(Level actors·Actor components) 안 색인이다.
+    // 없앨 때 owner 목록(Level actors·Actor components) 안 색인이다(일반 하위 객체는 0 — 순서는
+    // Registry 이름 순이다).
     uint32 position = 0;
     // CollectSubtree(root) 목록이다(스냅샷 노드·hold 순서).
     Array<ObjectHandle> nodes;
@@ -53,6 +63,10 @@ struct SubtreeEntry {
     // 맞춘다).
     Array<ChildOrder> orders;
     Array<ObjectHandle> orderedChildren;
+    // 일반 하위 객체 루트의 있음 고정이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.13절 3 —
+    // World 장부가 살리지 않으므로 "있음" 동안 기록이 쥔다. UE 트랜잭션 버퍼가 기록한 객체를 쥐는
+    // 몫). Actor·Component 루트는 비었다.
+    RootRef<Object> presentPin;
     ObjectSlotHold hold;
     bool present = true;
     // 있음 쪽인데 루트가 기록 밖에서 없어졌다(낡은 handle·파괴 요청 — 17.11절 c2 재검토). Warning
@@ -62,7 +76,8 @@ struct SubtreeEntry {
     bool changed = false;
 };
 
-// Actor·Component 생성·삭제의 구조 기록이다(17.6절 StructuralRecord의 Subtree 종류, 17.11절 c3).
+// Actor·Component·일반 하위 객체 생성·삭제의 구조 기록이다(17.6절 StructuralRecord의 Subtree 종류,
+// 17.11절 c3, 일반 하위 객체는 40장 40.13절).
 // 루트마다 항목 하나를 두고(삭제 한 번의 여러 루트, 생성은 하나) 적용이 쪽에 맞춰 모두 없애거나
 // 되살린다. 항목별 있음 표시라 같은 방향을 다시 적용하면 남은 항목만 한다(StructuralStep 계약). 한
 // 기록은 한 종류의 루트만 담는다. 삭제의 부착 변경(떼기·승격)은 안의 부착 기록이 쥔다 — 없애기는
@@ -76,10 +91,12 @@ public:
         Destroy
     };
 
-    // 루트 종류다.
+    // 루트 종류다. Subobject는 World 장부 밖 Inner다(Actor·Component·Level이 아닌 형 — 40.13절):
+    // Registry Discard로 없애고 LoadObjectGraph로 되살리며 "있음" 동안 루트를 쥔다.
     enum class Roots : uint8 {
         Actor,
-        Component
+        Component,
+        Subobject
     };
 
     SubtreeRecord(Allocator& allocator, World& world, Kind kind, Roots roots) noexcept;
@@ -98,17 +115,19 @@ public:
     Result<void> DescribePresent() noexcept;
 
     // 3·4단계와 정리다: 부착을 뒤 상태로 옮기고 → 있는 항목을 모두 스냅샷(강한 import 고정·자식
-    // 순서) → 모두 DestroyActor·DestroyComponent(root, hold) → Settle. 노드 목록·스냅샷 실패는
+    // 순서) → 모두 DestroyActor·DestroyComponent(root, hold)·DiscardSubobject → Settle. 노드
+    // 목록·스냅샷 실패는
     // 부착을 전 상태로 되돌리고(아무것도 바꾸지 않는다) 그 오류다. 파괴 요청 실패는 그 항목만
     // 있음으로 남기고 첫 오류다(나머지는 없앤다). 회수(5단계)는 Finish다 — 기록부가 덮인 고정을
     // 놓은 뒤라야 회수된다(삭제 진입점은 RecordStructural이 부른다).
     Result<void> Detach() noexcept;
 
-    // 없는 항목을 (owner, 위치) 오름차순으로 모두 되살리고(RestoreActor·RestoreComponent) 부착을 전
-    // 상태로 옮긴다. 회수 대기 노드가 있으면 진행 중 증분 cycle을 닫고 먼저 Collect한다. 실패한
-    // 항목은 없음으로 두고 같은 owner의 뒤 항목도 건너뛴 뒤(위치 색인이 어긋난다) 다른 owner를
-    // 계속하고 첫 오류다. native 편집 데이터는 로드 뒤·등록 전에 읽고(WorldRestoreLoaded — 40.6절
-    // 3), 그 실패는 항목 실패가 아니라 LastNativeData로 센다.
+    // 없는 항목을 (owner, 위치) 오름차순으로 모두 되살리고(RestoreActor·RestoreComponent·
+    // RestoreSubobject) 부착을 전 상태로 옮긴다. 회수 대기 노드가 있으면 진행 중 증분 cycle을 닫고
+    // 먼저 Collect한다. 실패한 항목은 없음으로 두고 같은 owner의 뒤 항목도 건너뛴 뒤(위치 색인이
+    // 어긋난다 — 일반 하위 객체는 건너뛰지 않는다) 다른 owner를 계속하고 첫 오류다. native 편집
+    // 데이터는 로드 뒤·등록 전에 읽고(WorldRestoreLoaded — 40.6절 3), 그 실패는 항목 실패가 아니라
+    // LastNativeData로 센다.
     Result<void> RestoreAll() noexcept;
 
     // 있는·없는 항목이 하나라도 있는지다(진입점이 부분 실패 뒤에도 기록할지 본다).
@@ -127,8 +146,11 @@ public:
     // 대기 — 되살리기 전에 다시 수집한다).
     void Finish() noexcept override;
     bool Covers(ObjectHandle handle) const noexcept override;
+    // covering이 덮는 import 고정을 놓는다. 일반 하위 객체 루트를 covering이 덮으면 있음 고정을
+    // 지금 상태에 맞춘다(40.13절 3 — 다른 단계가 없앴으면 놓고 되살렸으면 다시 쥔다).
     void ReleaseCoveredPins(const StructuralStep& covering) noexcept override;
-    // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정한다.
+    // 없는 항목의 강한 import를 history가 덮지 않는 것만 다시 고정하고, 있는 일반 하위 객체 항목의
+    // 있음 고정을 지금 상태에 맞춘다.
     void RefreshPins(const TransactionHistory& history) noexcept override;
     usize BoxCount() const noexcept override;
     Span<const ObjectHandle> Objects() const noexcept override;
@@ -155,8 +177,18 @@ private:
     // 모든 항목 노드로 통지 목록과 정렬한 덮개 목록을 새로 만들어 맞바꾼다(할당 실패면 옛 목록을
     // 둔다).
     Result<void> RebuildObjects() noexcept;
+    // 일반 하위 객체 항목의 있음 고정을 맞춘다: 있음 쪽이고 루트가 살아 있으면 쥐고(실패는
+    // Warning), 아니면 놓는다. 다른 루트 종류는 무동작이다.
+    void SyncPresentPin(SubtreeEntry& entry) noexcept;
+    // 일반 하위 객체 항목을 없앤다(HoldSlots(부분 트리) → Registry Discard → 있음 고정 놓기).
+    Result<void> DiscardSubobject(SubtreeEntry& entry) noexcept;
+    // 일반 하위 객체 항목을 스냅샷에서 되살린다(LoadObjectGraph — owner 아래, hold 슬롯). 되살린
+    // 루트가 hold에 없거나 Outer가 owner가 아니거나 장부 형 노드가 끼면 로드한 것을 Discard하고
+    // InvalidArgument다. loaded는 검사 뒤 한 번 부른다.
+    Result<RootRef<Object>> RestoreSubobject(SubtreeEntry& entry,
+                                             const WorldRestoreLoaded& loaded) noexcept;
 
-    // 로그의 루트 이름이다("Actor"·"Component").
+    // 로그의 루트 이름이다("Actor"·"Component"·"Subobject").
     StringView RootNoun() const noexcept;
 
     Allocator& allocator_;

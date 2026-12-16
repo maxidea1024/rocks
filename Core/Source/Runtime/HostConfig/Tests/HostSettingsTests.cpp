@@ -217,6 +217,43 @@ TEST(HostSettings_SecondContext) {
     CHECK(third.Initialize(options).Error() == ErrorCode::AlreadyExists);
 }
 
+// SN1a(Docs/Design/RocksStrata 40.12절): 바깥 pool을 준 둘째 설정의 문맥은 그 pool을 쓰고(첫
+// 설정과 같은 pool — 설정 Name을 그대로 견준다), 소멸해도 그 pool을 닫지 않는다.
+TEST(HostSettings_SharedNamePool) {
+    EngineTree tree;
+    REQUIRE(tree.ready);
+    SystemAllocator allocator;
+    HostSettings first(allocator);
+    HostSettingsOptions options;
+    options.modules = &test::ProcessModules();
+    options.engineDir = tree.EngineDir();
+    REQUIRE(first.Initialize(options));
+    REQUIRE(first.CompleteStartup());
+    NamePool* shared = first.Context().Names();
+    REQUIRE(shared != nullptr);
+    {
+        HostSettings second(allocator, shared);
+        HostSettingsOptions secondOptions = options;
+        secondOptions.processDefault = false;
+        REQUIRE(second.Initialize(secondOptions));
+        REQUIRE(second.CompleteStartup());
+        CHECK(second.Context().Names() == shared);
+    }
+
+    // 바깥 pool에 한도를 함께 주면 거부한다(한도는 소유자가 정했다).
+    {
+        HostSettings limited(allocator, shared);
+        HostSettingsOptions limitedOptions = options;
+        limitedOptions.processDefault = false;
+        limitedOptions.names.maxEntries = 16;
+        CHECK(limited.Initialize(limitedOptions).Error() == ErrorCode::InvalidArgument);
+    }
+
+    // 둘째가 닫지 않았다 — 새 이름을 받는다.
+    CHECK(shared->Stats().accepting);
+    CHECK(shared->TryIntern("SharedAfterSecondSettings").IsOk());
+}
+
 // 등록되지 않은 섹션이 있는 엔진 층 파일은 거부되고(진단을 기록한다), 다른 단계는 영향이 없다.
 TEST(HostSettings_RejectedEngineFileReportsFailure) {
     EngineTree tree;

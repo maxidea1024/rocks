@@ -37,7 +37,7 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 
 | ID | 내용 | 정하는 때 | 지금 기본 |
 |---|---|---|---|
-| PUO1 | 기본 콘텐츠 1,157개 중 로컬에 있는 것은 154개(등급 L), 나머지는 gitdeps 경로만 있다(등급 P — 25장). P 등급 자산의 입력·식 미확인 | PU4 착수 전 — GitDependencies로 Niagara 콘텐츠를 받아(UE 클론의 git 상태는 건드리지 않음) UE 편집기에서 열어 기록 | 이름·폴더는 25장, 식은 Stateless C++ 27종·코드 경로를 근거로 시작. PU4f(6.12.13절): 로컬 L 자산의 평문(변수 이름·입력 설명·연산 이름·enum 값)을 모듈 근거로 함께 쓰고, 셋으로 정하지 못한 부분은 모듈 절에 "미확인"과 Rocks 선택을 적는다 |
+| PUO1 | 기본 콘텐츠 1,157개 중 로컬에 있는 것은 154개(등급 L), 나머지는 gitdeps 경로만 있다(등급 P — 25장). P 등급 자산의 입력·식 미확인 | PU4 착수 전 — GitDependencies로 Niagara 콘텐츠를 받아(UE 클론의 git 상태는 건드리지 않음) UE 편집기에서 열어 기록 | 이름·폴더는 25장, 식은 Stateless C++ 27종·코드 경로를 근거로 시작. PU4f(6.12.13절): 로컬 L 자산의 평문(변수 이름·입력 설명·연산 이름·enum 값)을 모듈 근거로 함께 쓰고, 셋으로 정하지 못한 부분은 모듈 절에 "미확인"과 Rocks 선택을 적는다. **2026-12-16**: UE 편집기 없이 해결 — GitDependencies pack을 받아(1,276개 전부) 연구용 판독기로 그래프를 읽는다(등급 G — 6.12.15절). 모듈마다 단계 절에서 G로 바꾼다 |
 | PUO2 | **닫힘(개정 2)** — x64·Arm64 사이 bitwise 동일을 보장한다(PUD48: 융합 금지·자체 초월 함수·명시한 min·max·`f2i` 규칙) | — | — |
 | PUO3 | GPU 시뮬레이션 결정성(UE도 보장 안 함) — 기록·네트워크에 쓰이는지 | PU9 | 보장 안 함, 결정성 flag 켠 시스템은 GPU 이미터에 경고 |
 | PUO4 | Fluids 플러그인(UE `NiagaraFluids` 계열, 기본 클론 밖) 도입 시점 | PU10 뒤 | 범위 밖(1.4절), 격자 포트만 준비 |
@@ -49,8 +49,9 @@ PU0에서 각 문서 담당 세션에 알린다(대상 세션을 모르면 전�
 | PUO10 | 스크립트 변수 메타데이터(UE `UNiagaraScriptVariable` — 기본값 모드 Value·Binding·Custom·FailIfPreviouslyNotSet, binding 이름)의 저장 자리와 컴파일 규칙(6.12.7절 즉시 상수 읽기). Custom 모드의 MapGet 기본값 핀 연결(UE `bNotConnectable` 해제)과 그 사슬 뿌리 `Begin Defaults`(UE는 쓰지 않은 변수에서만 기본값 핀을 컴파일하고 `Begin Defaults`가 그때의 단계 맵) | 스크립트 편집기 Selected Details(17장, PU17) 설계 때 | 그 전엔 모든 입력이 Value 기본값 모드 |
 | PUO11 | 그래프 `Hash Integer`·`Hash Float` 핀과 낮추기의 어긋남: 연산 표 핀은 float(`numericsCanBeFloats`)을 받는데 낮추기(6.12.5절 해시)는 int만 받아 `IncompatibleOperandTypes`다. 표를 int로 좁힐지, `Hash Float` 첫 입력 float을 UE float 판 `hash_float(float, int)`(`f2i(a × 2²⁴)` — 코드 노드는 받는다, 6.12.9절 PU4d4b2)으로 받을지 | 스크립트 편집기 Op 노드 핀 표시(17장, PU17) 전 | 그 전엔 float 연결이 낮추기 오류 |
 | PUO12 | **닫힘(PUD80)** — 코드 읽기는 떨어진 값을 기록하지 않는다(뒤 MapGet은 제 연결 기본값, 코드 값의 차례 의존은 UE와 같은 한계 — 6.12.9절 주의). 원래 문제: 코드 노드 맵 읽기와 핀에 연결된 MapGet 기본값: 모은 표는 저장 기본값 byte·static 기본값만 담는다(연결 값은 그 번역 안 노드 값이다). 그래서 다른 사슬 MapGet이 연결 기본값으로 읽는 이름을 코드가 먼저 읽으면 타입 0이 떨어진 값으로 기록되고 뒤 MapGet도 그 값을 받는다(MapGet이 먼저면 연결 값). UE는 사슬마다 맵 값이 따로라 다른 사슬 코드는 그 기본값을 보지 않는다. 떨어진 값 기록을 사슬별로 나눌지, 코드 읽기는 기록하지 않을지 | PU4e(합성) 전 | 그 전엔 연결 기본값 이름의 코드 읽기가 낮추는 차례에 좌우된다(6.12.9절 PU4d4c1) |
-| PUO13 | 갱신만 읽는 속성의 기본값 입력이 식(연결)이면 UE는 그 식을 입자 생성 스크립트 안에서 컴파일한다. Rocks는 `AttributeDefaultNotConstant` Warning과 표 기본값을 쓴다(6.12.13절 PU4f1b) | 그 식을 쓰는 UE 기본 모듈을 만나면 — 갱신 문서의 그 핀 식을 입자 생성 번역에서 낮추는 방법(호출 틀 경로 포함)을 정함 | Warning으로 드러냄 |
+| PUO13 | **닫힘(24.30절)** — UE는 연결된 식을 생성에서 계산하지 않는다(`HandleReadUnknownMissingDefault`: 외부 상수 MapGet 읽기·지역 MapGet 기본값 핀 따라감·핀 자신의 저장 값). Rocks가 같은 순회를 따르고 `AttributeDefaultNotConstant`는 없앴다. 원래 문제: 갱신만 읽는 속성의 기본값 입력이 식(연결)이면 UE는 그 식을 입자 생성 스크립트 안에서 컴파일한다고 보았다(6.12.13절 PU4f1b) | 그 식을 쓰는 UE 기본 모듈을 만나면 — 갱신 문서의 그 핀 식을 입자 생성 번역에서 낮추는 방법(호출 틀 경로 포함)을 정함 | Warning으로 드러냄 |
 | PUO14 | `Plume.Call`의 대상 스크립트가 패키지 의존으로 기록되지 않는다(참조자 찾기·삭제 경고에 안 보임 — 머티리얼은 `SyncMaterialReferences`가 기록) | PU16 스크립트 편집기 — 저장 때 호출 대상을 참조 필드로 동기화 | 엔진 원본은 엔진 자산 시험이 대상을 표와 대조(6.12.14절) |
+| PUO15 | 데이터 포트에 기대는 모듈 분기와 enum 자산: Initialize Particle의 Mesh Renderer Info 분기(UE `UNiagaraDataInterfaceMeshRendererInfo`), Shape Location의 Lathe Profile(Curve 포트), 사용자 enum 자산 타입(엔진 라이브러리 enum은 코드 등록 — PUD98) | PU8(포트 틀)·PU16(편집기) | PU4f2는 그 분기 없이 만들고, 포트가 들어오면 같은 버전에 분기를 더한다(입력 이름·기본값은 UE와 같게 미리 둔다). 그 전에 그 분기를 고르면 컴파일 `UnsupportedFeature`(조용히 다른 분기로 가지 않는다) |
 
 ## 23.3 미확인 목록
 

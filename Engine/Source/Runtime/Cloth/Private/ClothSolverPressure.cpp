@@ -100,8 +100,8 @@ Result<void> BuildLodPressure(ClothSolverLod& lod, const ClothSimMesh& mesh) noe
 }
 
 bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& lod,
-                                 const ClothWeightedValue& pressure,
-                                 const Vec3& baseAcceleration) noexcept {
+                                 const ClothWeightedValue& pressure, const Vec3& gravity,
+                                 const ClothFictitiousForce& fictitious) noexcept {
     // 9.7.1절: 값/100(성분 나눗셈), 표 값은 offset·range다.
     const float low = pressure.low / ClothPressureWorldScale;
     const float high = pressure.high / ClothPressureWorldScale;
@@ -127,10 +127,11 @@ bool UpdatePressureAccelerations(const ClothSolverState& state, ClothSolverLod& 
             state.x[a], state.x[b], state.x[c], state.v[a], state.v[b], state.v[c], wind, cp);
     }
 
-    // 9.7.4절: 입자마다 중력 + 외력에서 시작해 요소 번호 오름차순으로 invM × 힘을 더한다(UE Apply —
-    // PointToTriangleMap 순서). 요소를 차례로 돌며 세 꼭짓점에 더해도 입자마다 순서가 같다.
+    // 9.7.4절: 입자마다 중력 + 외력(10.4.2절)에서 시작해 요소 번호 오름차순으로 invM × 힘을
+    // 더한다(UE Apply — PointToTriangleMap 순서). 요소를 차례로 돌며 세 꼭짓점에 더해도 입자마다
+    // 순서가 같다.
     for (uint32 i = 0; i < lod.count; ++i) {
-        field.accelerations[i] = baseAcceleration;
+        field.accelerations[i] = ClothBaseAcceleration(state, begin + i, gravity, fictitious);
     }
 
     for (usize element = 0; element < elementCount; ++element) {

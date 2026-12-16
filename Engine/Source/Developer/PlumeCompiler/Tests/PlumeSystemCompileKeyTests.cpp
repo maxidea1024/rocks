@@ -1,12 +1,13 @@
 #include "../Private/PlumeSystemCompileKeyBytes.h"
-#include "PlumeScriptCallTestEnv.h"
-#include "PlumeSystemBindTestEnv.h"
-#include "PlumeSystemTestEnv.h"
+#include <PlumeTestFixtures/PlumeScriptCallTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemBindTestEnv.h>
+#include <PlumeTestFixtures/PlumeSystemTestEnv.h>
 
 #include <Base/InitializerList.h>
 #include <Plume/PlumeTypeRegistry.h>
 #include <PlumeCompiler/PlumeCompilerVersion.h>
 #include <PlumeCompiler/PlumeSystemCompileKey.h>
+#include <TestSupport/Test.h>
 
 // PU4e4a 컴파일 키 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.11-Composition.ko.md
 // PU4e4, 시험 목록 06.12.12절): 같은 요청·목록 순서만 다름·uniform 때 즉시 상수 값·다듬기 끔일 때

@@ -155,13 +155,6 @@ uint32 IterationCount(const ClothSharedConfig& config, float delta,
     return static_cast<uint32>(count > 1 ? count : 1);
 }
 
-void PreSimulation(ClothSolverState& state, const ClothSolverLod& lod, float delta) noexcept {
-    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
-        state.p[i] = state.x[i];
-        state.animVelocities[i] = (state.animPositions[i] - state.oldAnimPositions[i]) / delta;
-    }
-}
-
 void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
                           float alpha) noexcept {
     const float oneMinusAlpha = 1.0f - alpha;
@@ -173,22 +166,57 @@ void InterpolateAnimation(ClothSolverState& state, const ClothSolverLod& lod,
     }
 }
 
-void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame) noexcept {
+void UpdateClothScales(ClothSolverCloth& cloth, const ClothSolverFrame& frame,
+                       bool advancing) noexcept {
     cloth.meshScale = frame.meshScale;
     cloth.maxDistanceScale = frame.maxDistanceScale;
-    // UE는 delta 0 프레임에 Update를 하지 않아 dirty가 남는다(Simulate_AnyThread 조기 반환).
-    if (!(frame.deltaTime > 0.0f)) {
-        return;
-    }
-
     const ClothWeightedValue& tetherScale = cloth.data->config.tetherScale;
-    if (!cloth.tetherScaleObserved ||
-        !ClothSameScaleValue(cloth.observedTetherScale.low, tetherScale.low) ||
-        !ClothSameScaleValue(cloth.observedTetherScale.high, tetherScale.high)) {
-        cloth.tetherScaleObserved = true;
-        cloth.observedTetherScale = tetherScale;
+    const bool dirty = !cloth.tetherScaleConfirmed ||
+                       !ClothSameScaleValue(cloth.confirmedTetherScale.low, tetherScale.low) ||
+                       !ClothSameScaleValue(cloth.confirmedTetherScale.high, tetherScale.high);
+    if (dirty) {
         cloth.tetherMeshScale = frame.meshScale;
     }
+
+    // UE ClearDirtyFlags는 진행한 Update 뒤에만 있다. Update(0)은 적용만 하고 dirty를 남기므로,
+    // 값을 확정 값으로 되돌려도 다음 진행이 다시 적용하도록 확정을 푼다(9.8.3절).
+    if (advancing) {
+        cloth.tetherScaleConfirmed = true;
+        cloth.confirmedTetherScale = tetherScale;
+    } else if (dirty) {
+        cloth.tetherScaleConfirmed = false;
+    }
+}
+
+ClothFictitiousForce MakeClothFictitiousForce(const ClothSolverCloth& cloth) noexcept {
+    const Vec3& omega = cloth.fictitiousAngularVelocity;
+    ClothFictitiousForce force;
+    force.angularVelocity = Vec3d(static_cast<double>(omega.x), static_cast<double>(omega.y),
+                                  static_cast<double>(omega.z));
+    force.center = cloth.referenceLocation;
+    const double tolerance = static_cast<double>(ClothFictitiousTolerance);
+    const Vec3d& wide = force.angularVelocity;
+    force.enabled = !(math::Abs(wide.x) <= tolerance && math::Abs(wide.y) <= tolerance &&
+                      math::Abs(wide.z) <= tolerance);
+    return force;
+}
+
+Vec3 ClothBaseAcceleration(const ClothSolverState& state, uint32 particle, const Vec3& gravity,
+                           const ClothFictitiousForce& fictitious) noexcept {
+    // UE 힘 함수(ChaosClothingSimulationSolver.cpp:1645–1689): Forces는 0에서 시작해 원심력을 뺀다.
+    Vec3d force(0.0, 0.0, 0.0);
+    if (fictitious.enabled) {
+        // UE FSolverVec3 − FVec3는 왼쪽 float 형으로 뺀 뒤 넓힌다(Chaos/Vector.h:502–505).
+        const Vec3 offset = state.x[particle] - fictitious.center;
+        const Vec3d arm(static_cast<double>(offset.x), static_cast<double>(offset.y),
+                        static_cast<double>(offset.z));
+        const Vec3d& omega = fictitious.angularVelocity;
+        force = force - Cross(omega, Cross(omega, arm)) * static_cast<double>(state.m[particle]);
+    }
+
+    const Vec3 narrowed(static_cast<float>(force.x), static_cast<float>(force.y),
+                        static_cast<float>(force.z));
+    return gravity + narrowed * state.invM[particle];
 }
 
 void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, ClothSolverLod& lod,
@@ -218,20 +246,20 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         dampingIntegrated = (dampingPowDt - 1.0f) / logValueByFrequency;
     }
 
-    // 9.7.4절: 동적 입자 가속도는 중력 → 외력 자리(UE legacy가 Update마다 늘 설치하는 ForceRule —
-    // 외력 × invM) → 압력 차례다. CX4·CX6a 전 외력은 0이라 +0을 더한다(중력 성분 −0이 +0이 된다).
-    const Vec3 externalAcceleration(0.0f, 0.0f, 0.0f);
-    const Vec3 baseAcceleration = cloth.gravity + externalAcceleration;
+    // 9.7.4절·10.4.2절: 동적 입자 가속도는 중력 → 외력(UE legacy가 Update마다 설치하는 힘 함수 —
+    // 원심력 × invM, 꺼져 있으면 +0이라 중력 성분 −0이 +0이 된다) → 압력 차례다.
+    const ClothFictitiousForce fictitious = MakeClothFictitiousForce(cloth);
     // 9.7절: 압력 힘은 적분 전에 substep 시작 x·v로 모두 계산한다(UE UpdateForces —
     // PreIterationUpdate 맨 앞). 고정 입자의 v는 지난 substep 끝 (p − x) / dt다.
     const bool pressureEnabled =
-        UpdatePressureAccelerations(state, lod, config.pressure, baseAcceleration);
+        UpdatePressureAccelerations(state, lod, config.pressure, cloth.gravity, fictitious);
     const Array<Vec3>& pressureAccelerations = lod.pressure.accelerations;
 
     for (uint32 i = begin; i < end; ++i) {
         if (state.invM[i] != 0.0f) {
-            const Vec3& acceleration =
-                pressureEnabled ? pressureAccelerations[i - begin] : baseAcceleration;
+            const Vec3 acceleration =
+                pressureEnabled ? pressureAccelerations[i - begin]
+                                : ClothBaseAcceleration(state, i, cloth.gravity, fictitious);
             state.v[i] += acceleration * dt;
             if (localDampingEnabled) {
                 const Vec3 r = state.x[i] - center;
@@ -291,7 +319,11 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
         ApplyTethers(state, lod);
     }
 
-    // 반복마다 구속 규칙이다(9.3절 순서). 충돌·충돌 뒤 규칙·후처리는 CX5·CX6b가 끼운다.
+    // 11.4.1절: 충돌은 useCcd가 거짓인 천만이다(CCD 규칙은 CX5e). 두께는 메시 배율을 곱한다.
+    const bool collides = !config.useCcd && cloth.collisionShapes.Size() != 0;
+    const float thickness = config.collisionThickness * cloth.meshScale;
+
+    // 반복마다 구속 규칙이다(9.3절 순서). 충돌 뒤 규칙·후처리는 CX6b가 끼운다.
     for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
         if (edgeSprings.enabled) {
             ApplySprings(state, edgeSprings);
@@ -319,6 +351,10 @@ void AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth& cloth, 
 
         if (animDrive.enabled) {
             ApplyAnimDrive(state, lod, dt);
+        }
+
+        if (collides) {
+            ApplyClothCollisions(state, cloth, lod, dt, thickness, config.frictionCoefficient);
         }
     }
 

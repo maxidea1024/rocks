@@ -636,8 +636,21 @@ Result<bool> World::AwakenActor(ObjectHandle actor) noexcept {
             return finish(Result<bool>::Failure(ErrorCode::InvalidArgument));
         }
 
+        // 새 객체의 생성 초기화(통로 Construct — ScriptRuntime 35장 32.110절 f3c-D2): 게임 hook은
+        // 없어도 UE 생성자·construction script처럼 돈다. Faulted면 만들기 실패다.
+        const bool constructed = ConstructExternalActor(actor);
         record = FindActorRecord(actor);
         if (record == nullptr) {
+            return finish(Result<bool>::Failure(ErrorCode::Destroyed));
+        }
+
+        if (!constructed) {
+            auto destroyed = DestroyActorFor(actor, EndPlayReason::Destroyed);
+            (void)destroyed;
+            return finish(Result<bool>::Failure(ErrorCode::DependencyFailed));
+        }
+
+        if (record->state == ActorState::PendingDestroy) {
             return finish(Result<bool>::Failure(ErrorCode::Destroyed));
         }
 

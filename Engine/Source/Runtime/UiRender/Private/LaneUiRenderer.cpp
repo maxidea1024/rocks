@@ -1,5 +1,6 @@
 #include <Core/Containers/Array.h>
 #include <Platform/Atomics.h>
+#include <Platform/Clock.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
 
@@ -78,6 +79,9 @@ ROCKS_LANE_TRANSFERABLE(rocks::ui::detail::UiCaptureTask);
 namespace rocks::ui {
 
 namespace {
+
+// 시계 값(ns)을 ms로 바꾼다.
+constexpr double LaneMillisecondsPerNanosecond = 1.0e-6;
 
 using detail::UiCaptureTask;
 using detail::UiSurfaceCreateTask;
@@ -728,16 +732,26 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
     return ResultType::Success(Move(packet));
 }
 
+double LaneUiRenderer::LastDrawWaitMilliseconds() const noexcept {
+    return lastDrawWaitMilliseconds_;
+}
+
 Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
+    lastDrawWaitMilliseconds_ = 0;
     if (buffer.Targets().IsEmpty()) {
         return Result<void>::Success();
     }
 
+    // slot 확보 대기는 렌더 lane·GPU가 늦을 때의 시간이다 — 예산 측정이 UI CPU에서 뺀다(50.2절).
+    const uint64 waitStart = platform::MonotonicNanoseconds();
     auto ticket = lane_.BeginFrame();
+    lastDrawWaitMilliseconds_ = static_cast<double>(platform::MonotonicNanoseconds() - waitStart) *
+                                LaneMillisecondsPerNanosecond;
     if (!ticket) {
         return Result<void>::Failure(ticket.Error());
     }
 
+    const uint64 frameNumber = ticket.Value().FrameNumber();
     auto packet = RecordWindows(lane_.Arena(ticket.Value()), buffer);
     if (!packet) {
         lane_.AbandonFrame(Move(ticket.Value()));
@@ -754,6 +768,7 @@ Result<void> LaneUiRenderer::DrawWindows(UiDrawBuffer& buffer) noexcept {
     }
 
     ++framesSubmitted_;
+    lastFrameNumber_ = frameNumber;
     return Result<void>::Success();
 }
 

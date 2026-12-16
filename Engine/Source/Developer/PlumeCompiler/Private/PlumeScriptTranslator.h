@@ -88,6 +88,12 @@ public:
         return read_.View();
     }
 
+    // 미룬 갱신 읽기(요청 deferMissingAttributes — 6.12.13절 PU4f1b)다(같은 이름은 처음 것, 순서
+    // 없음).
+    Array<PlumeMissingAttribute>& Missing() noexcept {
+        return missing_;
+    }
+
     // 그래프가 다룬 맵 이름·타입·저장 기본값이다(6.12.9절 PU4d4c1 — 모은 표). 다음 번역에 넘긴다.
     const FrontGatheredTable& Gathered() const noexcept {
         return gathered_;
@@ -201,6 +207,35 @@ private:
     uint32 ReadAttribute(Name name, StringView text, PlumeTypeId type, uint32 defaultValue,
                          Guid node, Name pin) noexcept;
     uint32 AttributeInput(const FrontAttribute& attribute) noexcept;
+    // 갱신 단계의 쓰기보다 먼저인 일반 속성 읽기를 요청이 미루기를 바라면 참이다(6.12.13절
+    // PU4f1b — 수식 읽기·모으기 첫 번역·if 합치기 읽기는 부르는 쪽이 거른다).
+    bool DefersMissing(StringView text) const noexcept;
+    // 처음 읽은 이름이면 생성 기본값(bindings·저장 byte — UE HandleReadUnknownMissingDefault)을
+    // missing_에 남긴다. 타입이 다른 다음 읽기는 TypeMismatch를 남기고 false다(할당 실패도 false —
+    // outOfMemory_). defaultValue는 읽기의 기본값 입력 값이고, 맵 읽기 기본값 핀은
+    // readDefaultNode_·readDefaultPin_이다.
+    bool RecordMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
+                       Name pin) noexcept;
+    // node의 입력 pin(맵 읽기 기본값 핀)부터 연결된 맵 읽기를 따라 missing의 bindings를 채우고,
+    // 바인딩이 외부 상수에서 멈추지 않았으면 안쪽 핀부터 타입이 type과 같은 첫 저장 값을
+    // defaultValue에 둔다. 할당 실패·깊이가 노드 수를 넘음(GraphCycle — 검증이 막는 계약 위반)이면
+    // false다.
+    bool MissingDefaultFrom(uint32 node, Name pin, PlumeTypeId pinType, PlumeTypeId type,
+                            uint32 depth, PlumeMissingAttribute& missing) noexcept;
+    // 맵 읽기 노드 node의 출력 output에 짝인 기본값 입력 핀이다(Source 밖 입력의 같은 차례 —
+    // 6.11.3절). 없으면 None.
+    Name MapGetDefaultPin(uint32 node, Name output) noexcept;
+    // 미룬 갱신 읽기다(attributes에 없고 쓰지 않은 속성): RecordMissing 뒤 값은 기본값 입력
+    // 값(속성 타입으로), 없으면 읽기 규칙 5 기본값이다.
+    uint32 ReadMissing(Name name, StringView text, PlumeTypeId type, uint32 defaultValue, Guid node,
+                       Name pin) noexcept;
+    // 입자 생성 커밋의 요청 missingDefaults 값이다: bindings 차례로 떨어진 값 기록(생성의 첫 읽기
+    // 기본값)·외부 상수, 그다음 저장 byte. 풀리지 않거나 없는 이름이면 false다. head는 커밋 맵이다.
+    bool MissingDefault(const FrontAttribute& attribute, StringView text, uint32 head, Guid node,
+                        uint32& value) noexcept;
+    // 입자 단계 읽기 규칙 4의 외부 상수 이름(Engine.·User.·NPC.·Array., 입자 단계의 바깥 값
+    // 이름)인가.
+    bool IsExternalName(StringView text) const noexcept;
     // 입자 생성 단계의 엔진 배정 값이다(06.12.11 PU4e2 — UE DefineMain): UniqueID =
     // TotalSpawnedParticles + ExecIndex, ID = AcquireId(데이터셋 0)의 index·tag. 처음 쓸 때 한 번
     // 만든다. 타입이 다르면 TypeMismatch다.
@@ -641,6 +676,13 @@ private:
     Array<uint32> uniformValues_;
     Array<PlumeScriptAttribute> written_;
     Array<Name> read_;
+    Array<PlumeMissingAttribute> missing_;
+    // 핀 저장 값으로 만든 값의 byte다(FrontValue::stored — 6.12.13절 PU4f1b).
+    Array<uint8> storedBytes_;
+    // 지금 낮추는 맵 읽기 출력의 기본값 핀이다(LowerMapGet이 ReadParameter 동안 둔다 — 없으면
+    // readDefaultNode_가 FrontNone, 6.12.13절 PU4f1b).
+    uint32 readDefaultNode_ = FrontNone;
+    Name readDefaultPin_;
     Array<FrontAttribute> attributes_;
     // 번역 틀(0번은 단계 틀 — 6.12.7절).
     Array<FrontFrame> frames_;

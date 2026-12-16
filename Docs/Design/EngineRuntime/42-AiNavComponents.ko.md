@@ -339,8 +339,13 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 ### 42.21 CM16b2 미룬 시험 보강
 
 - 더한 시험 넷(26개): 떨어지는 중 crowd 속도 무시·`affectFallingVelocity`면 넣음·move focus는 이동 대상 전방(시험 이동의 `IsFalling` 흉내), navmesh 경로 마지막 조각의 움직이는 목표 Actor(`CrowdTrackMovingGoal`이 목표 이동만큼 옮고 `OnCrowdMovingGoalUpdated`가 목적지, 직선 경로는 쓰지 않음), 멈춘 동안 navmesh 다시 짓기(다시 찾기 질의 — 멈춘 채 남고 재개하면 새 경로로 도착), 제외 area filter로 찾은 경로(가운데 Obstacle volume을 지나지 않고 도착).
-- 제외 area 시험은 이 장면에서 crowd 통로 다듬기가 질러가지 않아 filter를 crowd에 넘기지 않아도 통과한다(임시로 빼 보고 확인) — filter를 넘기는지 가르는 장면(가시 최적화가 질러가는 통로)은 아직 없다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
-- 남은 미룬 시험: `CharacterMovementComponent` 장면의 두 agent 회피(그룹 bit), filter를 가르는 crowd 장면, link 앞뒤 조각 끝 조정(연달은 두 link → 끝 − 3, 시작 link − 1), custom link 시작·끝(`OnAgentFinishedCustomLink`), 통로 ≤ 2 → 다음 조각(긴 통로 시험이 조각 넘김은 본다), 다시 빙의 → 다시 등록(b3), Preview World 조용.
+- 제외 area 시험은 처음 장면에서 filter를 crowd에 넘기지 않아도 통과했다. 원인은 crowd 가시 최적화가 기본으로 통로 시작 poly의 area 안에서만 raycast한다는 것이다(UE `bSingleAreaVisibilityOptimization` — agent filter 대신 그 area만 지나는 filter). 그래서 Obstacle area로는 filter와 상관없이 질러가지 않는다(추적 빌드로 raycast가 영역 경계에서 멈춤을 확인). 시험은 `SetSingleAreaVisibilityOptimization(false)`로 끄고 agent 둘을 차례로 걷게 한다 — filter 없이 넘긴 대조 agent는 기본 filter(Obstacle 통과)로 영역을 질러가고, 제외 filter를 넘긴 agent는 지나지 않는다. filter 전달을 빼면 실패함을 확인했다. crowd가 받은 filter로 비용·제외를 적용하는 것은 Navigation `NavCrowdManagerTests`의 filter 칸 시험이 본다.
+- 더한 시험(2026-12-16): crowd 없는 Preview World는 조용하다(`CrowdFollowing_NoCrowdWarnsOnce`의 Preview 갈래 — 등록 없음·실효 Disabled·Warning 늘지 않음). 다시 빙의 → 다시 등록은 CM16b3 시험(42.23절)이 본다.
+- 더한 시험(통로 ≤ 2 → 다음 조각): 긴 경로 요청 직후 crowd hook `OnCrowdPolyChanged`를 직접 부른다 — 남은 통로 셋이면 마지막 poly 번호만 옮기고, 둘이면 다음 조각(그 poly에서 시작), 조각마다 끝 근처 poly를 알리면 시작이 늘며 마지막 조각에 닿고, 마지막 조각 안 더 뒤 poly를 알려도 조각을 다시 걸지 않는다. 판정 논리만 본다(남은 통로 수는 시험이 준다). 첫 넘김 뒤에도 조각이 남도록 긴 경로 시험의 두 배 바닥을 쓴다. 경계를 `< 2`로 바꾸거나 마지막 조각 관문을 빼면 실패함을 확인했다(리뷰 M-1·M-2). Preview 갈래 시험은 Game World fixture를 블록으로 끝낸 뒤 시작한다(engine 하나씩 — 리뷰 L-1).
+- 더한 시험(link 앞뒤 조각 조정): 긴 왼쪽·오른쪽 바닥 사이 틈을 link가 건너 통로 L번이 link인 장면에서 hook으로 조각 시작을 L − 15(끝이 link → 끝 − 1), L − 14(끝 바로 앞이 link → 끝 − 2), L(시작이 link → 시작 − 1)로 옮긴다 — 앞 둘은 조각 목표가 L − 1 poly 중심, 마지막은 조각 시작 L − 1. 세 조정을 빼면 세 확인이 모두 실패함을 확인했다. 연달은 두 link(끝 − 3)는 Detour 통로에 생기지 않는다(아래).
+- 더한 시험(custom link 시작·끝): 틈을 건너는 smart link(처리기 `SetMoveReachedLink`를 묶어 이동을 맡음)를 crowd로 지난다 — 닿으면 처리기가 한 번(그 경로 추종으로) 불리고 지금 custom link가 그 link, 맡은 동안 움직이지 않고 끝나지 않음, `FinishUsingCustomLink` 뒤 link를 지나 Success로 도착. crowd 끝 알림(`OnAgentFinishedCustomLink`)을 빼면 도착하지 못해 실패함을 확인했다.
+- 더한 시험(Character 회피 그룹 — `CrowdCharacterAvoidanceTests.cpp`): 물리 바닥 위 navmesh에서 `CrowdAiController`가 조종하는 Character 둘이 같은 줄을 마주 걷는다(캐릭터 이동 시험 Fixture에 navigation 선택지를 더함). 기본 그룹(Group0, 모든 그룹을 피함)이 crowd agent에 가고 둘이 각각 약 35 cm 비켜 닿지 않고 Success로 도착한다. b를 Group1에 두고 둘 다 Group0만 피하면 a는 b를 이웃으로 보지 않아 곧게(옆 0) 걷고 b만 비킨다 — Detour 회피는 상대도 절반을 비킨다고 보므로 한쪽만 피하면 더 가까워진다(UE와 같다). 피할 그룹을 0으로 넘기면 두 시험이, Detour 이웃 목록의 그룹 거르기를 빼면 한쪽 회피 시험이 실패함을 확인했다. 설정 문맥 없는 시험 World엔 충돌 profile 표가 없어 경계 volume의 'NoCollision'이 custom 값(막음)으로 남는다(CollisionData 5절) — 그대로면 Character가 volume 윗면에 서서 도착 판정의 높이 차로 Blocked가 된다. 그래서 navigation을 쓰는 캐릭터 Fixture는 엔진 기본과 같은 'NoCollision' profile 층을 얹은 설정 문맥을 Engine에 넘긴다(나머지 profile은 custom 값 — 리뷰 M-1).
+- 연달은 두 link(끝 − 3)는 시험하지 않는다: 둘 다면 통로 끝과 그 앞 poly가 모두 off-mesh 연결이어야 하는데, Detour off-mesh 연결 poly는 끝점에서 바닥 poly에만 이어지고(`baseOffMeshLinks`·`connectExtOffMeshLinks`가 찾는 `findNearestPolyInTile`·`queryPolygonsInTile`에 off-mesh poly가 걸리지 않음 — BV tree는 바닥 poly만 담고 없을 때는 off-mesh poly를 건너뜀) Rocks port엔 segment link가 없어 그런 통로가 생기지 않는다. 판정 코드는 UE 차례대로 둔다(두 판정은 앞 시험이 따로 본다). CM16b2 미룬 시험은 끝났다.
 
 ### 42.22 CM16a2 미룬 시험 보강
 
@@ -349,7 +354,9 @@ CM16a2b: Core `CubicBezierTessellate`(직선 → 끝점 하나, 곡선 → 문�
 - 더한 시험 넷: 색인 채우기 전(BeginPlay 전) 등록 — 첫 빌드에 들고 대기 0·다음 Tick 다시 모으지 않음, 키가 다른 agent 둘 — 바닥 위 140–160 cm 상자는 키 200 agent navmesh만 칠함(agent마다 자기 키로 넓힌다), 미루는 이동 범위(`ScopedMovementUpdate`) — 범위 안 두 번 이동은 끝날 때 한 번 따르고 되돌린 범위는 따르지 않음, spline modifier Editor World — 첫 `Rebuild`에 들고 점 바꿈을 따름(시험 NavModifierComponent 19·SplineNavModifier 15).
 - 더한 시험(convex 원소 위치): 시험용 Primitive가 원소 하나를 convex로 낸다 — 점 x 0–20·y ±5·z ±3(AABB 중심 (10, 0, 0)), 원소 center (40, 0, 0)·yaw 90°. 칠한 상자는 center + rotation · AABB 중심 = (40, 10, 0)이고 축 정렬 AABB 반크기 (5, 10, 3)이다 — center나 AABB 중심 어느 쪽을 빼먹어도(UE는 원소 위치를 빼먹는다 — 차이 7) 실패한다.
 - 더한 시험(`EndingPlay` 중 해제): 정리 hook에서 살아 있는 modifier를 새로 고치고 그 주인을 파괴하는 시험 Actor로 게임을 끝낸다 — 파괴 성공, Dynamic은 nav 관여 대기·tile 대기 0. 끝난 뒤 상태는 `OnWorldEndPlay`가 Actor 정리 뒤 dirty 영역·대기를 비워 관문이 없어도 같으므로, 끝내는 동안 나온 로그로 두 관문을 가린다: Dynamic은 과대 dirty 영역 Warning(설정 `dirtyAreaWarningSizeThreshold` 1 — `PushElementDirty`가 영역을 쌓기 전에 낸다) 0번, Static은 "빌드 뒤 바뀜" Info(`AcceptsRelevantChange`) 0번. 해제·바뀜의 `EndingPlay` 관문을 빼면 두 갈래가 모두 실패함을 확인했다.
-- 남은 미룬 시험(42.12·42.14절): link 주인 Primitive 통지에서 따라감, 수집 OutOfMemory 재시도.
+- 더한 시험(link 주인 통지): 주인 root가 `NavLinkComponent`인 Actor의 modifier — `SetLink`(값 바뀜, 이동 아님 — root 변환 구독이 끼지 않음) 뒤 수집이 한 번 는다. 주인 따라가기(`QueueOwnerRelevant`)를 link 갈래 뒤로 옮기면 실패함을 확인했다.
+- 더한 시험(수집 OutOfMemory 재시도): 첫 수집만 `OutOfMemory`인 시험 modifier를 게임 중 등록 — Warning "nav relevant collection" 한 번, 다음 Tick 전체 다시 짓기의 두 번째 수집이 칠한다. 다시 짓기 요청을 빼면 실패함을 확인했다.
+- CM16a2 미룬 시험은 끝났다.
 
 ### 42.23 CM16b3 crowd AI 컨트롤러
 
