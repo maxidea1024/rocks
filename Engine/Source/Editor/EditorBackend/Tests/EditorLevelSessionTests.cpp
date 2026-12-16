@@ -1602,6 +1602,230 @@ TEST(EditorWorldServices_SavingSkipsAndUnsettled) {
     REQUIRE(levels.Close());
 }
 
+namespace {
+
+// 서비스가 연 결과다(아직 부르지 않았으면 called가 거짓).
+struct AssetOpenSite {
+    bool called = false;
+    ErrorCode error = ErrorCode::None;
+    ObjectHandle handle{};
+};
+
+// 에셋을 여는 서비스 하나다(context — 지형 병합 처리기가 layer info를 여는 자리). 시작·끝은
+// ServiceProbe가 기록하고, 기록부의 닫기 직전 통지·UndoApplied 구독 안에서도 연다.
+struct AssetProbe;
+
+class AssetClosingOpener final : public TransactionClosingListener {
+public:
+    void OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept override;
+
+    AssetProbe* probe = nullptr;
+};
+
+class AssetUndoOpener final : public editor::TransactionListener {
+public:
+    void OnTransactionEvent(const editor::TransactionEvent& event) noexcept override;
+
+    AssetProbe* probe = nullptr;
+};
+
+struct AssetProbe {
+    ServiceProbe service;
+    AssetId target{};
+    // 참이면 started에서 기록부에 두 구독을 단다(ended에서 뗀다).
+    bool listen = false;
+    AssetClosingOpener closing{};
+    AssetUndoOpener undo{};
+    AssetOpenSite started{};
+    AssetOpenSite closed{};
+    AssetOpenSite undone{};
+    AssetOpenSite saving{};
+    AssetOpenSite ended{};
+};
+
+void OpenFromService(AssetProbe& probe, AssetOpenSite& site) noexcept {
+    auto opened = probe.service.log->services->OpenAsset(probe.target);
+    site.called = true;
+    site.error = opened ? ErrorCode::None : opened.Error();
+    site.handle = opened ? opened.Value() : ObjectHandle{};
+}
+
+void AssetClosingOpener::OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept {
+    (void)history;
+    (void)id;
+    OpenFromService(*probe, probe->closed);
+}
+
+void AssetUndoOpener::OnTransactionEvent(const editor::TransactionEvent& event) noexcept {
+    if (event.kind == editor::TransactionEventKind::UndoApplied) {
+        OpenFromService(*probe, probe->undone);
+    }
+}
+
+Result<void> AssetStarted(void* context, World& world, TransactionHistory& history) noexcept {
+    auto& probe = *static_cast<AssetProbe*>(context);
+    if (auto started = ProbeStarted(&probe.service, world, history); !started) {
+        return started;
+    }
+
+    OpenFromService(probe, probe.started);
+    if (probe.listen) {
+        probe.closing.probe = &probe;
+        probe.undo.probe = &probe;
+        if (auto listened = history.AddClosingListener(probe.closing); !listened) {
+            return listened;
+        }
+
+        if (auto listened = history.AddListener(probe.undo); !listened) {
+            history.RemoveClosingListener(probe.closing);
+            return listened;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AssetEnded(void* context, World& world) noexcept {
+    auto& probe = *static_cast<AssetProbe*>(context);
+    if (probe.listen) {
+        probe.service.history->RemoveClosingListener(probe.closing);
+        probe.service.history->RemoveListener(probe.undo);
+    }
+
+    OpenFromService(probe, probe.ended);
+    ProbeEnded(&probe.service, world);
+}
+
+void AssetSaving(void* context, World& world, AssetId level, bool copy) noexcept {
+    (void)world;
+    (void)level;
+    (void)copy;
+    auto& probe = *static_cast<AssetProbe*>(context);
+    OpenFromService(probe, probe.saving);
+}
+
+EditorWorldService MakeAssetService(StringView name, AssetProbe& probe) noexcept {
+    return {.name = name,
+            .started = &AssetStarted,
+            .ended = &AssetEnded,
+            .saving = &AssetSaving,
+            .context = &probe};
+}
+
+// handle이 패키지 집합에서 아직 살아 있는지다.
+bool AssetAlive(EditorPackageSet& set, ObjectHandle handle) noexcept {
+    return static_cast<bool>(set.Registry().Resolve(set.Access(), handle));
+}
+
+} // namespace
+
+// 40.18절 1·3·5(WA1): World가 없으면 NotReady다. started 안에서 레벨이 아닌 에셋을 열고, 같은
+// 에셋은 같은 handle, 논리 경로로도 같은 handle이다. 없는 id는 NotFound(진단 None)다. 집합이 닫은
+// 패키지의 옛 handle은 해석되지 않는다. 닫기 직전 통지·UndoApplied 구독·기록 없는 편집 구간·저장 전
+// 함수 안에서는 자리마다 직전에 닫아 둔 패키지를 새로 열고(인스턴스 만들기 경로), World
+// 기록부(undo·redo 수·idle, 구간의 dirty·통지)는 그대로다. ended 안은 Busy다(세션 닫기·토큰 놓기).
+TEST(EditorWorldServices_OpenAssetSites) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    AssetProbe merge{
+        .service = {.log = &setup.log, .id = 1}, .target = FixedId(PlainAssetId), .listen = true};
+    auto token = setup.services.Add(MakeAssetService("Merge", merge));
+    REQUIRE(token);
+    REQUIRE(setup.Start(env));
+    LevelScene& scene = setup.scene;
+    EditorLevelSession& levels = *scene.levels;
+    EditorPackageSet& set = scene.base.session.Packages();
+    REQUIRE(scene.base.CreateSaved(PlainAssetPath, PlainAssetId));
+    REQUIRE(set.Close(FixedId(PlainAssetId)));
+
+    auto early = setup.services.OpenAsset(FixedId(PlainAssetId));
+    CHECK(!early && early.Error() == ErrorCode::NotReady);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(merge.started.called && merge.started.error == ErrorCode::None);
+    const ObjectHandle first = merge.started.handle;
+    REQUIRE(!first.IsNull() && AssetAlive(set, first));
+    auto again = setup.services.OpenAsset(FixedId(PlainAssetId));
+    CHECK(again && again.Value() == first);
+    auto path = ParseLogicalPath(scene.allocator, PlainAssetPath);
+    REQUIRE(path);
+    auto byPath = setup.services.OpenAsset(path.Value());
+    CHECK(byPath && byPath.Value() == first);
+    AssetDiagnostic failure;
+    failure.code = AssetDiagnosticCode::CorruptPackage;
+    auto missing = setup.services.OpenAsset(FixedId(UnknownId), nullptr, &failure);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    CHECK(failure.code == AssetDiagnosticCode::None);
+
+    // 집합이 닫은 패키지의 handle은 해석되지 않는다 — 닫기 직전 통지 안에서 새로 연다(그
+    // Transaction 하나만 늘어난다).
+    REQUIRE(set.Close(FixedId(PlainAssetId)));
+    CHECK(!AssetAlive(set, first));
+    TransactionHistory& history = levels.Document()->History();
+    const usize undoBefore = history.UndoCount();
+    REQUIRE(!scene.Spawn().IsNull());
+    CHECK(merge.closed.called && merge.closed.error == ErrorCode::None);
+    CHECK(!merge.closed.handle.IsNull() && merge.closed.handle != first);
+    CHECK(AssetAlive(set, merge.closed.handle));
+    CHECK(history.UndoCount() == undoBefore + 1 && history.RedoCount() == 0);
+    CHECK(history.CheckIdle().IsOk());
+
+    // UndoApplied 구독 안에서 새로 연다 — undo 하나만 옮겨지고 redo가 남는다.
+    REQUIRE(set.Close(FixedId(PlainAssetId)));
+    REQUIRE(history.Undo());
+    CHECK(merge.undone.called && merge.undone.error == ErrorCode::None);
+    CHECK(!merge.undone.handle.IsNull() && merge.undone.handle != merge.closed.handle);
+    CHECK(AssetAlive(set, merge.undone.handle));
+    CHECK(history.UndoCount() == undoBefore && history.RedoCount() == 1);
+    CHECK(history.CheckIdle().IsOk());
+
+    // 기록 없는 편집 구간 안에서 새로 열어도 World 기록부에 아무것도 남지 않는다(닫을 때 통지
+    // 없음).
+    REQUIRE(set.Close(FixedId(PlainAssetId)));
+    SavingUnrecordedCounter unrecorded;
+    REQUIRE(history.AddListener(unrecorded));
+    const bool dirtyBefore = levels.IsDirty();
+    ObjectHandle inside{};
+    {
+        auto scope = history.BeginUnrecorded();
+        REQUIRE(scope);
+        auto opened = setup.services.OpenAsset(FixedId(PlainAssetId));
+        CHECK(opened);
+        inside = opened ? opened.Value() : ObjectHandle{};
+    }
+
+    CHECK(!inside.IsNull() && inside != merge.undone.handle && AssetAlive(set, inside));
+    CHECK(unrecorded.count == 0 && levels.IsDirty() == dirtyBefore);
+    CHECK(history.CheckIdle().IsOk());
+    CHECK(history.UndoCount() == undoBefore && history.RedoCount() == 1);
+    history.RemoveListener(unrecorded);
+
+    // 저장 전 함수 안에서 새로 연다 — 기록부는 그대로다.
+    REQUIRE(set.Close(FixedId(PlainAssetId)));
+    REQUIRE(scene.SaveSettled());
+    CHECK(merge.saving.called && merge.saving.error == ErrorCode::None);
+    CHECK(!merge.saving.handle.IsNull() && merge.saving.handle != inside);
+    CHECK(AssetAlive(set, merge.saving.handle));
+    CHECK(history.CheckIdle().IsOk());
+    CHECK(history.UndoCount() == undoBefore && history.RedoCount() == 1);
+
+    // 늦게 단 서비스의 토큰을 놓으면 그 ended 안의 열기도 Busy다.
+    AssetProbe late{.service = {.log = &setup.log, .id = 2}, .target = FixedId(PlainAssetId)};
+    auto lateToken = setup.services.Add(MakeAssetService("Late", late));
+    REQUIRE(lateToken);
+    CHECK(late.started.called && late.started.error == ErrorCode::None);
+    CHECK(late.started.handle == merge.saving.handle);
+    lateToken.Value().Reset();
+    CHECK(late.ended.called && late.ended.error == ErrorCode::Busy);
+
+    REQUIRE(levels.Close());
+    CHECK(merge.ended.called && merge.ended.error == ErrorCode::Busy);
+    auto after = setup.services.OpenAsset(FixedId(PlainAssetId));
+    CHECK(!after && after.Error() == ErrorCode::NotReady);
+    CHECK(setup.log.Is({1, 2, -2, -1}));
+}
+
 } // namespace editor_level_session_tests_file
 
 #endif
