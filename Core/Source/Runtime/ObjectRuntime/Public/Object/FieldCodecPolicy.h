@@ -46,9 +46,11 @@ enum class UnknownClassPolicy : uint8 {
     ReportAndNull
 };
 
-// 등록되지 않은 struct를 담은 InstancedStruct 값(ValueKind::InstancedStruct — 리플렉션 B9j)을
-// 읽었을 때: 거부(기본, NotFound) 또는 진단(UnknownStructType) 후 비움(Docs/Design/
-// ReflectionExtensions.ko.md 11절 — struct를 지운 데이터를 열어 고칠 때 쓴다, UE는 경고 뒤 비운다).
+// 등록되지 않은 struct를 담은 InstancedStruct 값(ValueKind::InstancedStruct — 리플렉션 B9j)이나
+// 서술이 가리키는 enum·struct·클래스가 등록되지 않은 PropertyBag 값(ValueKind::PropertyBag —
+// 리플렉션 B9n, 28.3절)을 읽었을 때: 거부(기본, NotFound) 또는 진단(UnknownStructType) 후
+// 비움(Docs/Design/ReflectionExtensions.ko.md 11절 — struct를 지운 데이터를 열어 고칠 때 쓴다,
+// UE는 경고 뒤 비운다).
 // 등록은 됐지만 struct가 아니거나(클래스·enum) 담을 수 없는 struct·깊이 합 위반은 정책과 무관하게
 // InvalidArgument다.
 enum class UnknownStructTypePolicy : uint8 {
@@ -98,7 +100,8 @@ struct FieldDecodePolicy {
     // 비트가 없는 필드·struct 멤버(Atomic struct 안의 멤버 제외)가 파일에 있으면
     // InvalidArgument이고, Required 실효 값 검사에서도 뺀다.
     uint32 includeFlags = 0;
-    // InstancedStruct 값의 미등록 struct 정책이다(리플렉션 B9j).
+    // InstancedStruct 값의 미등록 struct·PropertyBag 값의 미등록 서술 대상 정책이다(리플렉션
+    // B9j·B9n).
     UnknownStructTypePolicy unknownStructType = UnknownStructTypePolicy::Reject;
     // 건너뛰는 유효 플래그다(0이면 끔 — Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.3절): 이
     // 비트를 유효 플래그에 가진 필드·struct 멤버(배열·컨테이너면 원소 포함, 이벤트 필드면 바인딩

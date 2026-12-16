@@ -405,7 +405,7 @@ Result<bool> FieldMayHoldReference(TypeRegistry& types, const FieldSchema& field
 
 // 값 형식 하나가 객체 참조를 담을 수 있는지다. 새 ValueKind는 여기서 분류해야 한다(default 없이
 // 모든 열거자를 적는다 — 놓치면 참조만 저장이 그 참조를 조용히 건너뛴다).
-static_assert(ValueKindCount == 30, "classify the new ValueKind in ValueMayHoldReference");
+static_assert(ValueKindCount == 31, "classify the new ValueKind in ValueMayHoldReference");
 
 Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
                                    uint32 depth) noexcept {
@@ -413,6 +413,8 @@ Result<bool> ValueMayHoldReference(TypeRegistry& types, const ValueType& value,
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
     case ValueKind::InstancedStruct:
+    // PropertyBag(리플렉션 B9n)은 weak Object 멤버를 담을 수 있다(서술은 값마다 다르다).
+    case ValueKind::PropertyBag:
     case ValueKind::Opaque:
     // 컨테이너는 대상 형식이 될 수 없다(원소는 한 단계 — 보수적으로 방문).
     case ValueKind::Array:

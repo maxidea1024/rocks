@@ -19,6 +19,8 @@
 #include <MetalGraphics/MetalDevice.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/ViewResolution.h>
+#include <UiWorld/GameViewportDpiScale.h>
+#include <UiWorld/GameViewportUi.h>
 #include <VulkanGraphics/VulkanDevice.h>
 #include <World/PostProcess/PostProcessVolumeBlending.h>
 #include <WorldIntegration/Rendering/PostProcessView.h>
@@ -619,13 +621,14 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
     packet.window = surface_;
     packet.width = width_;
     packet.height = height_;
-    if (overlay_ && overlayVisible_) {
-        auto recorded = RecordOverlay(arena);
+    const bool overlay = overlay_ && overlayVisible_;
+    if (overlay || gameViewport_ != nullptr) {
+        auto recorded = RecordUi(arena, overlay);
         if (recorded) {
             packet.ui = Move(recorded.Value());
         } else if (!overlayWarned_) {
             overlayWarned_ = true;
-            Log::Warning(LogSandboxScreen, "The screen overlay was left out of a frame: {Error}",
+            Log::Warning(LogSandboxScreen, "The screen UI was left out of a frame: {Error}",
                          ErrorCodeName(recorded.Error()));
         }
     }
@@ -1208,7 +1211,25 @@ Result<void> ScreenHost::CreateWindowSurface(platform::Window& window) noexcept 
     return Result<void>::Success();
 }
 
-Result<ui::UiFramePacket> ScreenHost::RecordOverlay(FrameArena& arena) noexcept {
+Result<void> ScreenHost::RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept {
+    if (width_ != gameViewportWidth_ || height_ != gameViewportHeight_) {
+        if (auto resized =
+                gameViewport_->Resize(width_, height_, GameViewportDpiScale(width_, height_));
+            !resized) {
+            return resized;
+        }
+
+        gameViewportWidth_ = width_;
+        gameViewportHeight_ = height_;
+    }
+
+    // UG1은 Sandbox 입력을 UI로 보내지 않는다(51.5절). 입력 라우팅이 생기면(UG2) BeginFrame은
+    // 그 앞으로 옮긴다.
+    gameViewport_->BeginFrame();
+    return gameViewport_->Record(surface_, buffer);
+}
+
+Result<ui::UiFramePacket> ScreenHost::RecordUi(FrameArena& arena, bool overlay) noexcept {
     OverlayState state;
     const uint32 count = InspectorEntryCount();
     if (selected_ < count) {
@@ -1226,7 +1247,17 @@ Result<ui::UiFramePacket> ScreenHost::RecordOverlay(FrameArena& arena) noexcept 
         return Result<ui::UiFramePacket>::Failure(buffer.Error());
     }
 
-    auto added = overlay_->Record(state, surface_, width_, height_, *buffer.Value());
+    // HUD가 먼저, 상태 패널이 그 위다(같은 창 대상 둘 — 렌더러가 순서대로 겹쳐 그린다).
+    if (gameViewport_ != nullptr) {
+        if (auto drawn = RecordGameViewport(*buffer.Value()); !drawn && !gameViewportWarned_) {
+            gameViewportWarned_ = true;
+            Log::Warning(LogSandboxScreen, "The game viewport UI was left out of a frame: {Error}",
+                         ErrorCodeName(drawn.Error()));
+        }
+    }
+
+    auto added = overlay ? overlay_->Record(state, surface_, width_, height_, *buffer.Value())
+                         : Result<void>::Success();
     auto packet = added ? ui_.RecordWindows(arena, *buffer.Value())
                         : Result<ui::UiFramePacket>::Failure(added.Error());
     ui_.ReleaseDrawBuffer(*buffer.Value());

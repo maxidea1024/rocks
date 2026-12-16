@@ -421,7 +421,8 @@ bool PlumeScriptTranslator::LowerMapGet(uint32 node) noexcept {
         }
 
         uint32 value = FrontNone;
-        // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래 모드).
+        // 숨은 기본값 핀 읽기의 기록은 숨은 기록이다(FrontMapEntry::hidden — 노드 틀 표의 원래
+        // 모드).
         recordHidden_ = DefaultPinHidden(pin.key, ownVariable);
         if (mapFailed || name.IsNone()) {
             value = ErrorValue();
@@ -831,6 +832,83 @@ bool PlumeScriptTranslator::LowerIf(uint32 node) noexcept {
     return true;
 }
 
+bool PlumeScriptTranslator::CalleeStaticDefault(uint32 node, Name parameter, PlumeTypeId type,
+                                                int32& selector) noexcept {
+    selector = 0;
+    const FrontFrame& frame = frames_[nodes_[node].frame];
+    const usize count = frame.graph->nodes.Size();
+    for (usize index = 0; index < count; ++index) {
+        const uint32 input = frame.firstNode + static_cast<uint32>(index);
+        PlumeNodeKind kind = PlumeNodeKind::Op;
+        if (!KindOf(input, kind) || kind != PlumeNodeKind::Input) {
+            continue;
+        }
+
+        const nodegraph::PinDescriptor* output = FindPin(input, outputPin_);
+        if (output == nullptr) {
+            continue;
+        }
+
+        const PlumePinTypeRef outputType = PlumePinTypeOf(output->type);
+        if (!outputType.isStatic || outputType.type != type) {
+            continue;
+        }
+
+        const nodegraph::GraphNode& graphNode = GraphNodeOf(input);
+        auto reader =
+            nodegraph::NodePropertyReader::Open(allocator_, graphNode.properties.bytes.View(),
+                                                GeneratedType<PlumeInputNodeProperties>::Schema());
+        auto nameText =
+            reader ? reader.Value().ReadText("name") : Result<StringView>::Failure(reader.Error());
+        auto usage = reader ? reader.Value().ReadInteger(
+                                  "usage", static_cast<int64>(PlumeInputUsage::Parameter))
+                            : Result<int64>::Failure(reader.Error());
+        auto exposed = reader ? reader.Value().ReadBool("exposed", true)
+                              : Result<bool>::Failure(reader.Error());
+        auto defaultBytes = reader ? reader.Value().ReadBytes("defaultValue")
+                                   : Result<Span<const uint8>>::Failure(reader.Error());
+        if (!nameText || !usage || !exposed || !defaultBytes) {
+            outOfMemory_ =
+                outOfMemory_ || (!nameText && nameText.Error() == ErrorCode::OutOfMemory);
+            Report(PlumeCompileMessageCode::InvalidNodeProperties, graphNode.id, output->key,
+                   StringView());
+            return false;
+        }
+
+        auto name = request_.registry.Names().TryFind(nameText.Value());
+        if (!name || name.Value() != parameter || !exposed.Value() ||
+            static_cast<PlumeInputUsage>(usage.Value()) != PlumeInputUsage::Parameter) {
+            continue;
+        }
+
+        // Default 핀 저장 값이 defaultValue보다 먼저다(6.12.7절 피호출 기본값).
+        Span<const uint8> bytes = defaultBytes.Value();
+        Span<const uint8> stored;
+        bool valid = true;
+        if (FindStoredValue(input, defaultPin_, stored, valid)) {
+            if (!valid) {
+                return false;
+            }
+
+            bytes = stored;
+        }
+
+        if (bytes.IsEmpty()) {
+            return true;
+        }
+
+        const uint32 value = BytesValue(outputType, bytes, graphNode.id, output->key);
+        if (values_[value].IsError()) {
+            return false;
+        }
+
+        StaticOf(value, selector);
+        return true;
+    }
+
+    return true;
+}
+
 bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
     const nodegraph::GraphNode& graphNode = GraphNodeOf(node);
     auto reader = nodegraph::NodePropertyReader::Open(
@@ -903,6 +981,20 @@ bool PlumeScriptTranslator::LowerStaticSwitch(uint32 node) noexcept {
                 const PlumePinTypeRef pinType = PlumePinTypeOf(pin.type);
                 if (pin.direction != nodegraph::PinDirection::Input || pin.key != name.Value() ||
                     !pinType.isStatic || pinType.type != expected) {
+                    continue;
+                }
+
+                // 연결도 저장 값도 없으면 피호출 기본값이다(PUD65 — UE 호출 핀은
+                // StaticSwitchDefaultValue를 담는다).
+                Span<const uint8> stored;
+                bool valid = true;
+                const bool linked =
+                    ResolveSource(caller, pin.key).kind != FrontSource::Kind::Default;
+                if (!linked && !FindStoredValue(caller, pin.key, stored, valid)) {
+                    if (!CalleeStaticDefault(node, name.Value(), expected, selector)) {
+                        return FailOutputs(node);
+                    }
+
                     continue;
                 }
 

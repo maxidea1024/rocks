@@ -168,6 +168,8 @@ public:
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
+    Result<void> ReadEachField(uint64 key, Array<FieldValue>& out) const noexcept;
+    Result<CommandResult> WriteText(uint64 key, Span<const TextEditRequest> requests) noexcept;
     Result<CommandResult> BeginDrag(uint64 key) noexcept;
     Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
     Result<CommandResult> CancelDrag(uint64 key) noexcept;

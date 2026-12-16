@@ -1,5 +1,6 @@
 #include "InspectorGalleryPage.h"
 
+#include "Editors/InspectorTextOptions.h"
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -9,8 +10,10 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/SearchableComboBox.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
+#include <UiFramework/Controls/ComboBox.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -38,6 +41,10 @@ constexpr float GallerySingleSpacing = 4.0f;
 constexpr StringView GalleryCountRow = "InspectorGalleryComponent/Basic/count";
 constexpr StringView GalleryLevelRow = "InspectorGalleryComponent/Basic/level";
 constexpr StringView GalleryCaptureFileName = "GalleryInspector.ppm";
+constexpr StringView GalleryCaptionRow = "InspectorGalleryComponent/Basic/caption";
+constexpr StringView GalleryTextCaptureFileName = "GalleryInspectorText.ppm";
+constexpr StringView GalleryTextMenuCaptureFileName = "GalleryInspectorTextMenu.ppm";
+constexpr StringView GalleryTextCodesCaptureFileName = "GalleryInspectorTextCodes.ppm";
 
 // 아래 범주 캡처다(그 행으로 스크롤해 찍는다 — 창 높이에 Basic 아래가 들지 않는다).
 struct GalleryScrollCapture {
@@ -73,6 +80,26 @@ constexpr GallerySingleSpec GallerySingles[] = {
      .overrideName = false,
      .showReset = false},
 };
+
+// element 아래(자신 포함) 처음 T 요소다(없으면 null — self-test가 Text 칸 단추·메뉴 콤보를 찾는다).
+template <class T>
+T* FindDescendant(ui::Element* element) noexcept {
+    if (element == nullptr) {
+        return nullptr;
+    }
+
+    if (auto* found = ui::ElementCast<T>(element)) {
+        return found;
+    }
+
+    for (usize index = 0; index < element->ChildCount(); ++index) {
+        if (T* found = FindDescendant<T>(element->ChildAt(index))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 ui::Brush GalleryPageNoBrush() noexcept {
     ui::Brush none;
@@ -344,6 +371,33 @@ bool InspectorGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexc
                 expect(context.capture.Execute(shot.fileName),
                        "the Inspector gallery lower categories are captured");
             }
+        }
+
+        // Text 칸 고급 메뉴를 열어 찍는다(Docs/Design/Localization 6.4절 LZ5c1 — 메뉴 모양은 화면
+        // 확인). 그 행으로 다시 올라간다.
+        const uint64 caption = view_->FindField(GalleryCaptionRow).Key();
+        const bool shown = caption != 0 && view_->Grid() != nullptr &&
+                           view_->Grid()->HighlightItem(caption).IsOk();
+        expect(shown && context.capture.Execute(GalleryTextCaptureFileName),
+               "the Inspector gallery scrolls back to the Text field");
+        InspectorTextOptions* options =
+            shown ? FindDescendant<InspectorTextOptions>(view_->Grid()->RowElement(caption))
+                  : nullptr;
+        if (expect(options != nullptr, "the Inspector gallery shows the Text field menu button") &&
+            expect(options->Open().IsOk(), "the Inspector gallery opens the Text field menu")) {
+            expect(context.capture.Execute(GalleryTextMenuCaptureFileName),
+                   "the Inspector gallery Text field menu is captured");
+            // 메뉴 안 Code Text 콤보(메뉴 위의 목록)도 연다.
+            auto* codes = FindDescendant<ui::SearchableComboBox>(options->MenuContent());
+            if (expect(codes != nullptr && codes->Combo() != nullptr &&
+                           codes->Combo()->Open().IsOk(),
+                       "the Inspector gallery opens the Code Text list")) {
+                expect(context.capture.Execute(GalleryTextCodesCaptureFileName),
+                       "the Inspector gallery Code Text list is captured");
+                codes->Combo()->Close();
+            }
+
+            options->Close();
         }
 
         if (view_->Grid() != nullptr) {

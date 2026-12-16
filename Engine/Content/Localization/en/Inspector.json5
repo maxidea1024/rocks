@@ -121,6 +121,66 @@
         "Count": "number"
       }
     },
+    "Inspector.Text.CodeText": {
+      "source": "Code Text"
+    },
+    "Inspector.Text.Failed": {
+      "source": "The text could not be set ({Error})"
+    },
+    "Inspector.Text.IdLine": {
+      "source": "Id {Id}"
+    },
+    "Inspector.Text.InlineText": {
+      "source": "Inline Text"
+    },
+    "Inspector.Text.KeyLine": {
+      "source": "Key {Key}"
+    },
+    "Inspector.Text.Localize": {
+      "source": "Localize"
+    },
+    "Inspector.Text.LocalizeToolTip": {
+      "source": "Whether to give this text an id so it can be translated.\nIf off, the text is not localized and shows its source in every language."
+    },
+    "Inspector.Text.NoCodeTexts": {
+      "source": "No code texts available"
+    },
+    "Inspector.Text.NotLocalized": {
+      "source": "Not localized"
+    },
+    "Inspector.Text.NotLocalizedToolTip": {
+      "source": "This text is not localized and won't be translated.\nYou can change this by editing the advanced text settings."
+    },
+    "Inspector.Text.OptionsToolTip": {
+      "source": "Edit advanced text settings."
+    },
+    "Inspector.Text.PatternError": {
+      "source": "The text has a format error ({Error} at byte {Offset})"
+    },
+    "Inspector.Text.ReadFailed": {
+      "source": "The text could not be read ({Error})"
+    },
+    "Inspector.Text.Rejected": {
+      "source": "The text could not be set ({Issue}, {Error})"
+    },
+    "Inspector.Text.Shown": {
+      "source": "Shown"
+    },
+    "Inspector.Text.Source": {
+      "source": "Source"
+    },
+    "Inspector.Text.ToolTip": {
+      "source": "{Identity}\nSource: {Source}\nShown: {Shown}"
+    },
+    "Inspector.Text.ToolTipNoIdentity": {
+      "source": "Source: {Source}\nShown: {Shown}"
+    },
+    "Inspector.Text.Unlink": {
+      "source": "Unlink"
+    },
+    "Inspector.Text.UnlinkToolTip": {
+      "source": "Turns the code text into an asset text with the same source, so the source can be edited"
+    },
     "Inspector.Transform.Location": {
       "source": "Location"
     },

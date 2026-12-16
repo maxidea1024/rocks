@@ -4619,6 +4619,76 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::fixed",
+      "id": "8298d076b19a4da1b83a41052f7bf2e7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::host",
+      "id": "c35381eb0bb0485ebb9eb2fde52e7d59",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::list",
+      "id": "abf2f26e0aaf4b5f88bf2bb6c60deaf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::spare",
+      "id": "7c2275a820a146f5b6a8ed6c0297b99e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::table",
+      "id": "6af717967b4f4e1db8db8749885e3290",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHolder::value",
+      "id": "1e5d6dc70ae34744a3fd408d2d06d741",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHost::bag",
+      "id": "2d32f38dc741497991033ccd4bdc3429",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagHost::count",
+      "id": "d7a49fbef69e4348be7bc0593b5f0c81",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagWeakPoint::target",
+      "id": "9f16da31f77e4bb28d700852a1360812",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::PropertyBagWeakPoint::value",
+      "id": "9a880903e28d40c29c23871b4bbafc8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::PropertyNode::label",
       "id": "ad100000000000000000000000000042",
       "aliases": [],
@@ -8060,6 +8130,27 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::PathOwner",
       "id": "75d1044f467a408b98b5285618277117",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::PropertyBagHolder",
+      "id": "3c36025d00aa441e995815407d194ef5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::PropertyBagHost",
+      "id": "adb7a4d0069a485ba289f52f9144c96d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::PropertyBagWeakPoint",
+      "id": "2385aafe82cd48f180e319aa55f89af3",
       "aliases": [],
       "retired": false
     },

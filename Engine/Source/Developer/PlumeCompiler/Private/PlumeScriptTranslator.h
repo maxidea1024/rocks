@@ -186,8 +186,8 @@ private:
 
     // 스크립트 변수 기본값 모드(PlumeScriptTranslatorDefaultModes.cpp — 06.12.16 PU4f2c1).
     // 맵 읽기 출력 key의 기본값을 푸는 틀이다(UE 함수 호출 입구 처리): 깊이 2 이상 틀의 모듈 별칭
-    // 없는 이름(첫 마디 Module도, 엔진 이름이 아닌 둘째 마디 Module도 아님)은 깊이 1 조상 틀, 그 밖은
-    // 노드 틀이다.
+    // 없는 이름(첫 마디 Module도, 엔진 이름이 아닌 둘째 마디 Module도 아님)은 깊이 1 조상 틀, 그
+    // 밖은 노드 틀이다.
     uint32 DefaultsFrame(uint32 node, Name key) const noexcept;
     // frame 문서의 변수 가운데 이름(별칭 전 핀 이름 — byte 비교)과 타입이 같은 첫 항목이다.
     const PlumeCompileVariable* FindVariable(uint32 frame, Name key, PlumeTypeId type) noexcept;
@@ -205,8 +205,9 @@ private:
                        uint32 head, Guid id) noexcept;
     // Binding 모드 맵 읽기다: 사슬 쓰기·떨어진 값 기록, 아니면 binding 이름이 컴파일 상수면 그 값,
     // 아니면 binding 이름(frame 문맥으로 별칭을 푼다) 읽기를 떨어진 값 기록에 남긴다. 읽는 맵은
-    // frame이 호출 틀이면 그 호출이 받은 맵(입구), 아니면 MapGet 맵 head다. 생성 단계에서 아무도 쓰지
-    // 않은 속성은 타입 0이다(UE GetConstant). binding 이름 읽기가 오류면 CannotFindBinding을 더한다.
+    // frame이 호출 틀이면 그 호출이 받은 맵(입구), 아니면 MapGet 맵 head다. 생성 단계에서 아무도
+    // 쓰지 않은 속성은 타입 0이다(UE GetConstant). binding 이름 읽기가 오류면 CannotFindBinding을
+    // 더한다.
     uint32 ReadBound(uint32 node, uint32 frame, const PlumeCompileVariable& variable, Name name,
                      PlumeTypeId type, uint32 head, Guid id, Name pin) noexcept;
     // ReadBound의 binding 이름 읽기다(frame 문맥 별칭, 입구 맵). 입구 맵이 오류면 FrontNone이다
@@ -415,6 +416,12 @@ private:
     // switchConstant StaticSwitch의 선택자 값이다(UE IsSetByCompiler). 못 정하면 메시지를 남기고
     // false.
     bool SwitchConstantSelector(uint32 node, StringView name, int32& selector) noexcept;
+    // 호출 static 핀에 연결도 저장 값도 없을 때 피호출 틀 StaticSwitch node의 선택자 값이다
+    // (06.12.7절 — UE 호출 핀에 넣는 StaticSwitchDefaultValue): 이름이 parameter이고 출력이 type
+    // static인 노출된 Parameter Input의 Default 핀 저장 값, 그다음 defaultValue. 그런 Input이나
+    // 값이 없으면 0이다. 값이 오류면 메시지를 남기고 false.
+    bool CalleeStaticDefault(uint32 node, Name parameter, PlumeTypeId type,
+                             int32& selector) noexcept;
     // 시스템·이미터 단계의 Particles. 읽기면 InvalidReadNamespace를 남기고 true다.
     bool InstanceReadsParticles(StringView text, Guid node, Name pin) noexcept;
     // 이미터 틀 입구의 맵 기록 Engine.<이미터 이름>.ID다(UE History.AddVariable). 새 사슬 머리다.

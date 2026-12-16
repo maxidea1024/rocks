@@ -61,33 +61,6 @@ void CopyNumber(const FieldValue& from, FieldValue& to) noexcept {
     to.float64 = from.float64;
 }
 
-// 경로 쓰기 검사(PathCheckWrite) 거부의 이유다(18.6절 6단계 형식 — ReadOnly·경로 thunk 없음·
-// struct 통째 쓰기·검증 hook struct 안은 편집할 수 없음, 값 종류·enum·참조 타입은 형식, 그 밖의 값
-// 거부는 값).
-CommandIssue WriteCheckIssue(ErrorCode error, const PropertyPathFailure& failure) noexcept {
-    switch (error) {
-    case ErrorCode::TypeMismatch:
-        return CommandIssue::TypeMismatch;
-    case ErrorCode::Unsupported:
-        switch (failure.reason) {
-        case PropertyPathError::ReadOnly:
-        case PropertyPathError::NoPathAccess:
-        case PropertyPathError::AggregateValue:
-        case PropertyPathError::InsideValidatedStruct:
-            return CommandIssue::NotEditable;
-        default:
-            return CommandIssue::InvalidValue;
-        }
-    case ErrorCode::StaleHandle:
-    case ErrorCode::Destroyed:
-        return CommandIssue::StaleTarget;
-    case ErrorCode::Busy:
-        return CommandIssue::Busy;
-    default:
-        return CommandIssue::InvalidValue;
-    }
-}
-
 // 18.6절 6단계의 값 몫이다(대상마다 경로 쓰기 검사 — 형식·참조 대상, 그 뒤 잎 필드 범위). 사용자
 // 출처 값을 잘랐으면 clamped에 두고 writeValue가 그것을 가리킨다.
 bool CheckValue(ObjectRegistry& registry, const ObjectAccessContext& access,

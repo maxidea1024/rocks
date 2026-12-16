@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Base/TypeTraits.h>
-#include <Object/InstancedStructFieldCodec.h>
+#include <Object/PropertyBagFieldCodec.h>
 
 // 필드 codec 사슬의 다섯째 조각으로 배열 필드 codec이다(Docs/Design/ReflectionFoundations.ko.md
 // 5.6절). 원소 wire 준비(ElementWireValue·ElementArrayShape·PrepareEnumElements), RecordList
@@ -198,7 +198,7 @@ Result<uint32> EncodeArrayElements(const Elements& array, usize count, ArchiveWr
     } else {
         constexpr bool variable = IsSameV<Element, String> || IsSameV<Element, Name> ||
                                   SoftReferenceField<Element>::Supported ||
-                                  InstancedStructField<Element>::Supported ||
+                                  InstancedContentField<Element>::Supported ||
                                   IsSameV<Element, Text>;
         auto elementWire = FieldWireType(field.element.kind, context.ReferenceWireType());
         if (!elementWire) {
@@ -228,10 +228,9 @@ Result<uint32> EncodeArrayElements(const Elements& array, usize count, ArchiveWr
         for (usize index = 0; index < count; ++index) {
             element.Set(static_cast<uint32>(index));
             StringView text;
-            if constexpr (InstancedStructField<Element>::Supported) {
-                // InstancedStruct 원소(리플렉션 B9j)는 u64 길이 + 내용이다.
-                if (auto written = EncodeInstancedStructElement(array[index], out, context);
-                    !written) {
+            if constexpr (InstancedContentField<Element>::Supported) {
+                // InstancedStruct·PropertyBag 원소(리플렉션 B9j·B9n)는 u64 길이 + 내용이다.
+                if (auto written = EncodeContentElement(array[index], out, context); !written) {
                     return Result<uint32>::Failure(written.Error());
                 }
             } else if constexpr (IsSameV<Element, Text>) {
@@ -521,8 +520,9 @@ inline Result<void> DecodeByteArray(Array<uint8>* target, const FieldView& field
     return target->TryAppend(bytes.Value());
 }
 
-// InstancedStruct 원소 배열(Array<InstancedStruct<>> — 리플렉션 B9j)의 decode다(DecodeArrayField의
-// 가지 — 원소 tag InstancedStruct, u64 길이 + 내용). target이 없으면 검증만(관찰 자리는 오지 않는다
+// InstancedStruct·PropertyBag 원소 배열(Array<InstancedStruct<>>·Array<PropertyBag> — 리플렉션
+// B9j·B9n)의 decode다(DecodeArrayField의 가지 — 원소 tag InstancedStruct·PropertyBag, u64 길이 +
+// 내용). target이 없으면 검증만(관찰 자리는 오지 않는다
 // — 관찰 struct는 InstancedStruct를 담지 않는다, InvalidArgument), 있으면(2단계) Clear →
 // TryReserve(count) → 원소마다 빈 값을 넣고 그 자리에 DecodeInstancedStructElement다. 2단계 몫은
 // 원소 메모리 count × sizeof(원소) + 원소 수 + 1이다(담긴 값 블록·멤버는 멤버 codec과 원소의 1이
@@ -535,8 +535,7 @@ Result<void> DecodeInstancedArray(ConstructionContext* construction, ObjectHandl
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto opened = context.OpenValueArray(field, static_cast<uint32>(WireType::InstancedStruct),
-                                         MaxArrayElements);
+    auto opened = context.OpenValueArray(field, InstancedContentWire<Element>(), MaxArrayElements);
     if (!opened) {
         return Result<void>::Failure(opened.Error());
     }
@@ -568,7 +567,7 @@ Result<void> DecodeInstancedArray(ConstructionContext* construction, ObjectHandl
         }
 
         if (auto decoded =
-                DecodeInstancedStructElement(construction, owner, slot, reader.Elements(), context);
+                DecodeContentElement(construction, owner, slot, reader.Elements(), context);
             !decoded) {
             return decoded;
         }
@@ -787,7 +786,7 @@ Result<void> DecodeArrayField(ConstructionContext* construction, ObjectHandle ow
         return DecodeStructArray(construction, owner, target, field, context);
     } else if constexpr (ObjectReferenceField<Element>::Supported) {
         return DecodeReferenceArray(construction, owner, target, field, context);
-    } else if constexpr (InstancedStructField<Element>::Supported) {
+    } else if constexpr (InstancedContentField<Element>::Supported) {
         return DecodeInstancedArray(construction, owner, target, field, context);
     } else if constexpr (IsSameV<Container, Array<uint8>>) {
         return DecodeByteArray(target, field, context);

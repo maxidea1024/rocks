@@ -1,7 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 
 // 코드 문구 등록부다(Docs/Design/Localization 4.9절). 코드 문구 키 → 지금 원문(원문 언어)이다.
@@ -35,5 +37,27 @@ ROCKS_LOCALIZATION_API void ClearCodeTextRegistry() noexcept;
 
 // 등록된 항목 수다.
 ROCKS_LOCALIZATION_API usize CodeTextRegistrySize() noexcept;
+
+// 등록부 사본의 항목 하나다(문구 allocator의 String).
+struct CodeTextEntry {
+    ROCKS_LOCALIZATION_API CodeTextEntry() noexcept;
+    CodeTextEntry(CodeTextEntry&&) noexcept = default;
+    CodeTextEntry& operator=(CodeTextEntry&&) noexcept = default;
+    CodeTextEntry(const CodeTextEntry&) = delete;
+    CodeTextEntry& operator=(const CodeTextEntry&) = delete;
+
+    String key;
+    String source;
+};
+
+// 등록부의 모든 항목을 키 byte 순으로 out에 복사한다(에디터의 코드 문구 고르기 목록 —
+// Docs/Design/Localization 6.4절 "LZ5c1 구현 규칙"). out은 먼저 비운다. 등록부가 비었으면 빈
+// 목록이다. 사본이라 등록부가 바뀌어도 out은 그대로다. 오류: 할당 실패(out의 allocator 또는 문구
+// allocator — 시험 override) — 그때 out은 빈 목록이다. 여러 스레드에서 불러도 된다.
+//
+// 사용 예:
+//   Array<CodeTextEntry> texts(allocator);
+//   if (auto copied = CopyCodeTextRegistry(texts); !copied) { return copied; }
+ROCKS_LOCALIZATION_API Result<void> CopyCodeTextRegistry(Array<CodeTextEntry>& out) noexcept;
 
 } // namespace rocks
