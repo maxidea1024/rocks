@@ -2595,3 +2595,332 @@ TEST(UiWorld_GameInputFilterScreenActionRemovesItsOwnPlayer) {
     CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
     CHECK(fixture.ReleaseStack(stack.Value()));
 }
+
+namespace rocks::ui_world_game_viewport_tests_file {
+namespace {
+
+// 화면 동작으로 자기 UI를 떼고 자기 플레이어를 지우는 시도다(Delegate 안 저장소에 맞게 처리기는
+// 이 구조체 하나를 가리킨다). handled는 처리기가 돌려주는 값이다.
+struct SelfLeaveAction {
+    SharedPtr<ui::AnchorCanvas> layer;
+    ui::Element* element = nullptr;
+    GameInstanceClient* client = nullptr;
+    ObjectHandle player;
+    bool handled = true;
+    uint32 calls = 0;
+    ErrorCode removed = ErrorCode::Busy;
+};
+
+bool SelfLeaveBind(ViewportFixture& fixture, ObjectHandle screen, Guid action,
+                   SelfLeaveAction& leave) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto resolved = objects.ResolveForWrite<ui::Screen>(access, screen);
+    SelfLeaveAction* state = &leave;
+    return resolved && resolved.Value().Get().Value()->BindAction(
+                           action, Delegate<bool()>::CreateLambda([state]() noexcept {
+                               ++state->calls;
+                               if (!state->layer->RemoveChild(*state->element)) {
+                                   return state->handled;
+                               }
+
+                               const ObjectHandle player = state->player;
+                               auto result = state->client->WithInstance(
+                                   [player](GameInstance& instance) noexcept {
+                                       return instance.RemoveLocalPlayer(player);
+                                   });
+                               state->removed = result ? ErrorCode::None : result.Error();
+                               return state->handled;
+                           }));
+}
+
+usize SelfLeaveScreenCount(ViewportFixture& fixture, const PlacedScreenStack& stack) noexcept {
+    ObjectRegistry& objects = fixture.engine->Objects();
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto widget = objects.ResolveForWrite<ui::ScreenStackWidget>(access, stack.widget.Handle());
+    return widget ? widget.Value().Get().Value()->ScreenCount() : 0;
+}
+
+// focus를 잃으면 handlerRemoval의 플레이어를 지우는 UI 대상이다(설정 적용의 focus 비우기가 부른다).
+class FocusLeavingTarget final : public ui::Element {
+    ROCKS_UI_ELEMENT(FocusLeavingTarget, ui::Element)
+
+public:
+    explicit FocusLeavingTarget(Allocator& allocator) noexcept : ui::Element(allocator) {
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return {TargetSize, TargetSize};
+    }
+
+    bool SupportsKeyboardFocus() const noexcept override {
+        return true;
+    }
+
+    void OnFocusLost(uint32 user) noexcept override {
+        ui::Element::OnFocusLost(user);
+        if (handlerRemoval.client == nullptr) {
+            return;
+        }
+
+        ui::Element* const detaches[] = {handlerRemoval.detachFirst, handlerRemoval.detachSecond};
+        for (ui::Element* detach : detaches) {
+            if (handlerRemoval.layer && detach != nullptr &&
+                !handlerRemoval.layer->RemoveChild(*detach)) {
+                handlerRemoval.result = ErrorCode::NotFound;
+                return;
+            }
+        }
+
+        ++handlerRemoval.calls;
+        const ObjectHandle player = handlerRemoval.player;
+        auto removed =
+            handlerRemoval.client->WithInstance([player](GameInstance& instance) noexcept {
+                return instance.RemoveLocalPlayer(player);
+            });
+        handlerRemoval.result = removed ? ErrorCode::None : removed.Error();
+    }
+};
+
+Result<SharedPtr<FocusLeavingTarget>> FocusLeavingPlace(ViewportFixture& fixture,
+                                                        ObjectHandle player) noexcept {
+    auto target = SharedPtr<FocusLeavingTarget>::TryMake(fixture.allocator, fixture.allocator);
+    if (!target) {
+        return target;
+    }
+
+    ui::CanvasSlot slot;
+    slot.offset = Vec4(0.0f, 0.0f, TargetSize, TargetSize);
+    if (auto added = fixture.viewport.PlayerLayer(player)->TryAddSlot(target.Value(), slot);
+        !added) {
+        return Result<SharedPtr<FocusLeavingTarget>>::Failure(added.Error());
+    }
+
+    const Vec2 size(static_cast<float>(ViewportWidth), static_cast<float>(ViewportHeight));
+    if (auto painted = fixture.viewport.App().UpdatePaintCache(ui::Geometry::Root(size, {}), 1.0f);
+        !painted) {
+        return Result<SharedPtr<FocusLeavingTarget>>::Failure(painted.Error());
+    }
+
+    return target;
+}
+
+// 첫 플레이어의 대상에 focus를 주고 영구 capture 화면을 올린 뒤 한 프레임 거른다. 설정 적용의
+// focus 비우기가 처리기를 부른다 — withEvent면 RouteInput(W 사건), 아니면 Sync에서다.
+// removeSecond면 처리기가 둘째 플레이어를, 아니면 자기 플레이어를 지운다.
+void FocusLeavingRun(bool withEvent, bool removeSecond) noexcept {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    REQUIRE(fixture.PushScreen(stack.Value(), ui::ScreenInputConfig::WithCapture(
+                                                  ui::ScreenInputMode::Game,
+                                                  ui::MouseCaptureMode::CapturePermanently, true)));
+    auto target = FocusLeavingPlace(fixture, first);
+    REQUIRE(target);
+    auto user = fixture.viewport.PlayerUser(first);
+    REQUIRE(user);
+    REQUIRE(fixture.viewport.App().SetFocus(user.Value(), target.Value()));
+
+    if (removeSecond) {
+        handlerRemoval = HandlerPlayerRemoval{fixture.client.Get(), second.Value(),
+                                              fixture.viewport.PlayerLayer(second.Value())};
+    } else {
+        handlerRemoval =
+            HandlerPlayerRemoval{fixture.client.Get(), first, fixture.viewport.PlayerLayer(first),
+                                 target.Value().Get(), stack.Value().element.Get()};
+    }
+
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const input::InputEvent events[] = {input::InputEvent::KeyDown(input::Key::W)};
+    const bool filtered = static_cast<bool>(
+        filter.Filter(*fixture.client, fixture.viewport,
+                      Span<const input::InputEvent>(events, withEvent ? 1 : 0), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(filtered);
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    const ObjectHandle remaining = removeSecond ? first : second.Value();
+    CHECK(fixture.Player(0) == remaining);
+    CHECK(fixture.Player(1).IsNull());
+    if (withEvent && !removeSecond) {
+        // 지운 플레이어의 사건은 UI 몫으로 끝난다.
+        CHECK(toGame.IsEmpty());
+    }
+
+    // 다음 프레임은 남은 플레이어만 본다.
+    toGame.Clear();
+    CHECK(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    if (removeSecond) {
+        CHECK(fixture.viewport.PlayerLayer(first)->RemoveChild(*target.Value()));
+        CHECK(fixture.Unplace(first, stack.Value()));
+    } else {
+        CHECK(fixture.ReleaseStack(stack.Value()));
+    }
+}
+
+} // namespace
+} // namespace rocks::ui_world_game_viewport_tests_file
+
+// f8ba8e0d6 리뷰 M1: 왼쪽 누름에 묶인 화면 동작이 자기 플레이어를 지운다 — 그 누름은 capture를
+// 시작하지 않고(누르는 동안 capture 화면이어도) 다음 W는 남은 플레이어의 게임 입력이다.
+TEST(UiWorld_ScreenMouseActionRemovingItsPlayerStartsNoCapture) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    auto screen = fixture.PushScreen(
+        stack.Value(),
+        ui::ScreenInputConfig::WithCapture(ui::ScreenInputMode::GameAndMenu,
+                                           ui::MouseCaptureMode::CaptureDuringMouseDown, false));
+    REQUIRE(screen);
+    constexpr Guid leave{0x55473243, 0x41};
+    PlayerScreenUi* screens = fixture.ScreenUi(first);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, leave, 0}));
+    const Guid actions[] = {leave};
+    const char* const keys[] = {"LeftMouseButton"};
+    REQUIRE(ScreenActionSetContext(fixture, first, Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+    SelfLeaveAction leaveAction{fixture.viewport.PlayerLayer(first), stack.Value().element.Get(),
+                                fixture.client.Get(), first};
+    REQUIRE(SelfLeaveBind(fixture, screen.Value(), leave, leaveAction));
+
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    // 한 프레임 돌려 키 표를 복사한다.
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    const input::InputEvent events[] = {MouseEvent(input::InputEventType::MouseDown, OutsideTarget),
+                                        MouseEvent(input::InputEventType::MouseUp, OutsideTarget),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
+                          Span<const input::InputEvent>(events, 3), toGame));
+    CHECK(leaveAction.calls == 1 && leaveAction.removed == ErrorCode::None);
+    CHECK(fixture.Player(0) == second.Value());
+    CHECK(!fixture.viewport.IsCaptured());
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    CHECK(fixture.ReleaseStack(stack.Value()));
+}
+
+// f8ba8e0d6 리뷰 M1: Escape에 묶인 화면 동작이 자기 플레이어를 지우고 처리하지 않았다고 답해도
+// 버려진 라우터는 화면 뒤로 가기를 하지 않는다(스택의 화면 수가 그대로다).
+TEST(UiWorld_ScreenActionRemovalSkipsBackWhenUnhandled) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    REQUIRE(fixture.PushScreen(stack.Value(), config));
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    constexpr Guid leave{0x55473243, 0x42};
+    PlayerScreenUi* screens = fixture.ScreenUi(first);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, leave, 0}));
+    const Guid actions[] = {leave};
+    const char* const keys[] = {"Escape"};
+    REQUIRE(ScreenActionSetContext(fixture, first, Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+    SelfLeaveAction leaveAction{fixture.viewport.PlayerLayer(first), stack.Value().element.Get(),
+                                fixture.client.Get(), first};
+    leaveAction.handled = false;
+    REQUIRE(SelfLeaveBind(fixture, screen.Value(), leave, leaveAction));
+
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport, {}, toGame));
+    REQUIRE(SelfLeaveScreenCount(fixture, stack.Value()) == 2);
+    const input::InputEvent events[] = {input::InputEvent::KeyDown(input::Key::Escape),
+                                        input::InputEvent::KeyUp(input::Key::Escape),
+                                        input::InputEvent::KeyDown(input::Key::W)};
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
+                          Span<const input::InputEvent>(events, 3), toGame));
+    CHECK(leaveAction.calls == 1 && leaveAction.removed == ErrorCode::None);
+    CHECK(fixture.Player(0) == second.Value());
+    CHECK(SelfLeaveScreenCount(fixture, stack.Value()) == 2);
+    REQUIRE(toGame.Size() == 1);
+    CHECK(toGame[0].type == input::InputEventType::KeyDown && toGame[0].key == input::Key::W);
+    CHECK(fixture.ReleaseStack(stack.Value()));
+}
+
+// f8ba8e0d6 리뷰 L5: 설정 적용(focus 비우기)의 focus 잃음 처리기가 자기 플레이어를 지운다 —
+// Sync에서도, RouteInput(사건 라우팅 앞 라우터 고르기)에서도 남은 플레이어는 그대로 돈다.
+TEST(UiWorld_FocusLostHandlerRemovesItsOwnPlayer) {
+    FocusLeavingRun(false, false);
+    FocusLeavingRun(true, false);
+}
+
+// f8ba8e0d6 리뷰 L3: 첫 플레이어 Sync의 focus 잃음 처리기가 둘째 플레이어를 지우면 둘째의 Sync는
+// 건너뛴다(지운 플레이어의 PlayerScreenUi를 쓰지 않는다).
+TEST(UiWorld_FocusLostHandlerRemovesALaterPlayerDuringSync) {
+    FocusLeavingRun(false, true);
+}
+
+// f8ba8e0d6 리뷰 L5: 게임 경로 패드 — South에 묶인 화면 동작은 키 표 복사 뒤부터 맞고, 받은 South는
+// 게임에 가는 패드 상태에서 가린다.
+TEST(UiWorld_ScreenActionMatchesGamepadButtonsOnTheGamePath) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    const ObjectHandle player = fixture.Player(0);
+    REQUIRE(fixture.SetMode(player, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(player, 0);
+    REQUIRE(stack);
+    ui::ScreenInputConfig config;
+    config.mode = ui::ScreenInputMode::GameAndMenu;
+    auto screen = fixture.PushScreen(stack.Value(), config);
+    REQUIRE(screen);
+    constexpr Guid confirm{0x55473243, 0x43};
+    uint32 confirms = 0;
+    REQUIRE(ScreenActionBind(fixture, screen.Value(), confirm, confirms, true));
+    PlayerScreenUi* screens = fixture.ScreenUi(player);
+    REQUIRE(screens != nullptr);
+    REQUIRE(screens->AddActionMapping({Guid{}, confirm, 0}));
+    const Guid actions[] = {confirm};
+    const char* const keys[] = {"Gamepad_FaceButton_Bottom"};
+    REQUIRE(ScreenActionSetContext(fixture, player, Span<const Guid>(actions, 1),
+                                   Span<const char* const>(keys, 1)));
+
+    GameInputFilter filter;
+    const uint32 south = 1u << static_cast<uint32>(input::GamepadButton::South);
+    const auto padFrame = [&](uint32 buttons) noexcept {
+        input::GamepadSnapshot snapshot;
+        snapshot.connected = true;
+        snapshot.buttons = buttons;
+        const auto event = input::InputEvent::Gamepad(0, snapshot);
+        auto toGame = ScreenActionFilter(fixture, filter, Span<const input::InputEvent>(&event, 1));
+        return toGame.Size() == 1 ? toGame[0].gamepad.buttons : ~uint32{0};
+    };
+
+    // 첫 프레임: Sync가 키 표를 복사하기 전이라 South는 게임에 간다.
+    CHECK(padFrame(south) == south && confirms == 0);
+    CHECK(padFrame(0) == 0);
+    // 복사 뒤: 새 South 누름은 화면 동작이고 게임에 가는 상태에서 가린다.
+    CHECK(padFrame(south) == 0 && confirms == 1);
+    CHECK(padFrame(0) == 0);
+    CHECK(fixture.Unplace(player, stack.Value()));
+}

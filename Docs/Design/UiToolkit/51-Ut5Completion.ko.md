@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 22(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22). 다음은 UG2c2다.
+- 상태: 개정 24(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현한다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -116,6 +116,16 @@
     - UI 처리기가 사건의 플레이어를 지웠으면 그 사건은 처리했다는 답과 상관없이 UI 몫이다. viewport는 UI 라우팅 뒤 그 플레이어가 없으면 capture·라우터·게임 몫을 하지 않고, `PlayerScreenUi::RouteInput`도 지워진 플레이어의 ToGame을 ToUi로 바꾼다. 지우는 플레이어의 누름이 다음 첫 플레이어의 게임 입력이 되지 않는다(UE는 그 사건이 지우는 LocalPlayer의 `InputKey` 경로에서 끝난다).
     - `RouteInput`은 라우터 고르기(설정 적용이 focus 잃음 처리기를 부를 수 있다)부터 상태 사본을 쥔다. `Sync`도 사본을 쥐고 그 동안의 제거를 라우팅 중 제거와 같이 다룬다.
     - UG2c1 구현에서 정함: 키가 없는 동작은 Debug 로그(Rocks Log에 Verbose가 없다), 동작 mapping은 `PlayerScreenUi::AddActionMapping`이 모든 라우터에 넣는다.
+  - 개정 23(UG2c2 세부 — 51.6절 "UG2c 세부" 화면 mapping context):
+    - `inputMapping`은 Soft 필드와 런타임 lease다(Screen은 엔진 Registry 객체라 Hard `ObjectRef`를 걸 수 없다 — AssetSystem 6장). 함께 읽힘은 화면을 만드는 쪽이 상주시켜 보장하고, `PlayerScreenUi`는 `AcquireResidentLease`로만 쥔다(상주가 아니면 Warning·다음 Sync 재시도).
+    - AssetManager는 `GameViewportUiSubsystem::InputAssets()`(호스트 지정, 없으면 `EngineAssetsSubsystem`)다.
+    - 원하는 집합(컨테이너마다 활성 화면의 context)으로 PC 적용 표를 맞춘다.
+  - 개정 24(f8ba8e0d6 리뷰 반영 — 51.6절 "UG2c 세부"):
+    - 화면 동작 처리기(라우터 `Dispatch` 안)가 자기 플레이어를 지우면 도는 라우터를 버린다(`ScreenInputRouter::Abandon`). 버린 라우터는 남은 단계(뒤로·focus 복구·패드 navigation·처리 기록)를 하지 않고 처리한 것으로 끝난다. viewport도 `RouteUnhandled` 뒤 그 플레이어가 없으면 누름 capture를 시작하지 않는다.
+    - 키 표: PC handle이 같은데 이 프레임에 PC를 풀지 못했으면 앞 표를 둔다(PC 교체가 아니다). handle이 없거나 바뀌었는데 풀지 못했으면 비운다.
+    - `RemoveScreens`·`Add/RemoveActionMapping`·창 떨어짐의 라우터 지우기는 RouteInput뿐 아니라 `Sync` 안에서도 미루거나 Busy다(`Sync`의 설정 적용도 UI 처리기를 부른다). `Sync`는 시작할 때 창 떨어짐을 먼저 처리한다.
+    - 거르기 3단계는 둘째 플레이어부터 플레이어를 다시 모은다. 앞 플레이어 `Sync`의 처리기가 뒤 플레이어를 지울 수 있다.
+    - 키가 없는 동작의 Debug 로그에 action을 적는다. "UE와 다른 점"에 처리기 답과 동작의 입력 모드 두 줄을 더한다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -474,12 +484,25 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
   - 셋을 mapping 우선순위 순으로 맞춘다. 맞으면 `ScreenContainer::DispatchAction`이고, 처리되면 ToUi다. 그래서 게임 `InputState`에 그 누름이 들어가지 않고, 같은 키의 게임 동작이 일어나지 않는다.
   - 맞춤은 UI 라우팅 뒤다(UI가 처리한 누름은 동작에 맞추지 않는다 — UE는 Slate가 처리하지 않은 키만 viewport `InputKey`로 온다 — `SceneViewport.cpp` `FSceneViewport::OnKeyDown` 1266·1285행. 거기서 라우터가 게임보다 먼저 보고 — `CommonGameViewportClient.cpp` 26–61행 — 라우터 `ProcessInput`이 맞춘다 — 같은 파일 133행). 단독 입구 `Route`도 같은 순서다: UI 라우팅 → 동작 맞춤 → focus 없는 navigation 복구 → 뒤로. 패드는 UI 라우팅(`RouteGamepadState`) 뒤 새 누름 단추마다 맞춘다.
   - 라우터 API: `SetActionKeys(ScreenActionKeys*)`(null이면 동작 맞춤을 하지 않는다 — 수명은 호출자), `AddMapping(ScreenActionMapping)`(빈 action은 InvalidArgument, 같은 domain·action은 AlreadyExists)·`RemoveMapping`·`Mappings`는 그대로다. 한 사건의 키 조회는 라우터가 가진 작은 배열에 받는다(사건마다 할당하지 않게 — 첫 조회만 키울 수 있다). 키 조회 실패는 그 사건의 오류다.
-  - `PlayerScreenUi`의 동작 mapping: `AddActionMapping(ScreenActionMapping)`·`RemoveActionMapping(domain, action)`이 플레이어 목록에 두고, 지금 있는 라우터와 나중에 만드는 라우터에 모두 넣는다(라우터는 컨테이너 Element를 따라 늦게 생기고 다시 만들어진다). 오류는 라우터의 것과 같고, RouteInput 안이면 Busy다. 라우터에 넣기가 실패하면 플레이어 목록에서도 되돌린다.
-  - `PlayerScreenUi`의 키 표:`Sync`가 PC가 있으면 `ActionInput()`의 바인딩 `{action, key}`를 복사하고, PC가 없으면 비운다(바인딩이 없으면 동작 키도 없다). 같은 action·key는 한 번이다. 복사 실패는 Warning이고 앞 표를 그대로 둔다. 평가기의 바인딩은 다시 만들기(평가) 뒤에 바뀌므로 표는 마지막 평가의 바인딩이다(리바인딩·context 변경은 다음 평가 뒤 `Sync`부터 따른다).
-- **화면 mapping context.**
-  - `Screen`에 저장 속성 `inputMapping`(InputContext 에셋 참조)·`inputMappingPriority`(int32)를 더한다(UE `UCommonActivatableWidget::InputMapping`·`InputMappingPriority`).
-  - `inputMapping`은 WidgetAsset의 hard 의존이다(결정 — UE `InputMapping`은 Widget과 함께 로드되는 hard `TObjectPtr`, `CommonActivatableWidget.h` 231행). 쿠킹이 의존으로 기록하고 Widget을 만들 때 lease를 Widget 인스턴스가 든다. 그래서 활성화 때 로드가 없고(AssetSystem 11.7절 8 초기화 전용 동기 로드 규칙과 맞음) 로드 전이라 동작이 조용히 죽는 길도 없다. 구체 형식의 권장안: UG1 `WidgetBrush`의 에셋 참조와 같은 저장 형식에 hard 의존 표시를 단 속성이다. UG2c 시작 때 AssetSystem 참조 규칙과 맞춰 보고, 맞지 않으면 그 규칙의 hard 참조 형식을 쓴다.
-  - `PlayerScreenUi`는 활성 화면 사슬의 context 집합을 원하는 값으로 들고, `Sync`에서 그 PC에 맞춘다: 새로 든 것은 `PlayerController::AddInputContext(assets, lease, priority)`, 빠진 것은 `RemoveInputContext`(UE `ActivateMappingContext`·`DeactivateMappingContext`).
+  - 처리기 안 제거(개정 24): 화면 동작 처리기가 자기 플레이어를 지우면 `PlayerScreenUi::Deinitialize`(미룬 제거)가 그 플레이어의 모든 라우터에 `ScreenInputRouter::Abandon()`을 부른다. 버린 라우터는 처리기가 돌려준 값과 상관없이 그 사건을 처리한 것으로 끝내고 남은 단계(뒤로·focus 복구·패드 navigation·처리 기록)를 하지 않는다. 그래서 거짓을 돌려준 Escape 처리기 뒤에 화면 뒤로 가기가 일어나지 않는다. viewport는 `RouteUnhandled` 뒤 그 플레이어가 없으면 누름 capture를 시작하지 않고 UI 몫으로 끝낸다.
+  - `PlayerScreenUi`의 동작 mapping: `AddActionMapping(ScreenActionMapping)`·`RemoveActionMapping(domain, action)`이 플레이어 목록에 두고, 지금 있는 라우터와 나중에 만드는 라우터에 모두 넣는다(라우터는 컨테이너 Element를 따라 늦게 생기고 다시 만들어진다). 오류는 라우터의 것과 같고, RouteInput·`Sync` 안이면 Busy다. 라우터에 넣기가 실패하면 플레이어 목록에서도 되돌린다.
+  - `PlayerScreenUi`의 키 표:`Sync`가 PC가 있으면 `ActionInput()`의 바인딩 `{action, key}`를 복사한다. PC handle이 없거나 바뀌었는데 PC를 풀지 못했으면 비운다(바인딩이 없으면 동작 키도 없다). handle이 같은데 이 프레임에 풀지 못했으면 앞 표를 둔다(개정 24 — PC 교체가 아니다). 같은 action·key는 한 번이다. 복사 실패는 Warning이고 앞 표를 그대로 둔다. 평가기의 바인딩은 다시 만들기(평가) 뒤에 바뀌므로 표는 마지막 평가의 바인딩이다(리바인딩·context 변경은 다음 평가 뒤 `Sync`부터 따른다).
+- **화면 mapping context(UG2c2 — 형식은 개정 23에서 AssetSystem 참조 규칙과 맞춰 정했다).**
+  - `Screen`에 저장 속성 `inputMapping`(`SoftObjectRef<Object>` — InputContext 에셋)·`inputMappingPriority`(int32)를 더한다(UE `UCommonActivatableWidget::InputMapping`·`InputMappingPriority`). 런타임 설정은 `SetInputMapping(AssetId context, int32 priority)`이다(null id는 뗀다).
+  - 형식 결정: Screen 인스턴스는 엔진 Registry 객체(에셋 Registry 밖)라 `ObjectRef<에셋>`(Hard)을 걸 수 없다([AssetSystem](../AssetSystem/06-AssetTypes.ko.md) 6장 — World 객체 규칙: 영속 참조는 `SoftObjectRef`, 런타임 보유는 lease). 개정 15의 "WidgetAsset hard 의존"은 그래서 이렇게 바꾼다.
+    - 함께 읽힘(UE hard `TObjectPtr` — `CommonActivatableWidget.h` 231행)은 그 화면을 만드는 쪽(게임 시작 코드·레벨·화면을 담는 에셋의 Hard 의존)이 context 에셋을 상주시켜 보장한다.
+    - `PlayerScreenUi`는 로드하지 않고 `AssetManager::AcquireResidentLease`로만 쥔다(AssetSystem 11.7절 16 — 상주 보장 대상을 티켓 없이 쥠, 8 — 프레임 중 동기 로드 금지).
+    - 상주가 아니면(NotReady) 에셋마다 Warning 한 번이고 다음 `Sync`에 다시 시도한다(로드 전이라 동작이 조용히 죽지 않는다).
+    - WidgetAsset은 아직 컨트롤러 기본값(UE 위젯 블루프린트 클래스 기본값)을 담지 않는다. 그래서 값은 C++ Screen 파생 생성자나 `SetInputMapping`이 정한다. WidgetAsset 저장소에서 이 값을 쓰고 Hard 의존으로 기록하는 일은 WidgetAsset 컨트롤러 기본값과 함께 한다(후속 — Strata 위젯 편집기 때).
+  - AssetManager: `GameViewportUiSubsystem::InputAssets()`다. 호스트가 `SetInputAssets(AssetManager*)`로 정한 것이고, 없으면 엔진의 `EngineAssetsSubsystem` Manager다(UiWorld는 EngineAssets를 private 의존으로 둔다). 둘 다 없으면 context를 적용하지 못하고 Warning 한 번이다. 호스트 지정은 엔진 밖 AssetManager로 읽은 에셋(시험·도구)을 위한 것이다(`UiAssetResolver`를 호스트가 붙이는 것과 같다).
+  - 원하는 집합: 등록한 컨테이너마다 활성 화면의 `inputMapping`이다(비면 없다). 같은 에셋은 한 번이고, 높은 layer 컨테이너의 우선순위를 쓴다. UE는 화면마다 활성화 때 넣고 비활성화 때 빼며(`CommonActivatableWidget.cpp` 319–345행) 같은 context를 두 화면이 쓰면 하나의 비활성화가 빼 버린다. Rocks는 원하는 집합으로 맞춰 남은 화면의 context가 남는다.
+  - `Sync`(PC가 있을 때): 적용 표(이 PC에 넣은 에셋·우선순위)와 원하는 집합을 비교한다.
+    - 빠진 것은 `PlayerController::RemoveInputContext(asset)`다. NotFound는 다른 길로 이미 빠진 것이라 표에서만 지운다. 그 밖의 오류는 Warning이다.
+    - 새것과 우선순위가 바뀐 것은 `AcquireResidentLease` → `AddInputContext(assets, lease, priority)`다(같은 에셋을 다시 넣으면 우선순위를 바꾼다 — InputActions 5.4절). 실패는 에셋마다 Warning 한 번이고 다음 `Sync`에 다시 시도한다.
+    - PC가 바뀌면 적용 표를 비운다(새 PC에는 없다). 옛 PC의 context는 옛 PC가 쥔다(보통 함께 끝나며 lease를 놓는다).
+    - PC가 없으면 아무것도 하지 않는다.
+  - 바인딩은 평가기의 다음 다시 만들기에서 바뀐다. 그래서 화면 context의 동작 키는 그 평가 뒤 `Sync`부터 화면 동작에 맞는다(한 프레임 늦다 — UE `AddMappingContext` 기본도 다음 tick 다시 만들기다).
+  - `Deinitialize`는 PC에 닿을 수 없어 context를 빼지 않는다(PC가 LocalPlayer와 함께 끝나며 놓는다).
 - **원시 키 경로 제거.** 시험의 `AddMapping{key, button}`을 InputActions 액션·context로 바꾼다(UG2c1 구현 때 확인 — UiDemo 갤러리에는 쓰는 곳이 없다). 원시 키 경로는 남기지 않는다(아래 "UE와 다른 점").
 - **다른 세션.** InputActions·Gameplay API는 바꾸지 않는다(바인딩 보기·`AddInputContext`·`Flush`·`SetIgnoreMoveInput`이 이미 있다). InputActions 스펙에는 UI가 바인딩 보기를 키 조회에 쓴다는 것만 알린다.
 
@@ -493,3 +516,5 @@ Rocks에서는 세 단계로 나눈다. 각 단계는 이 절을 따른다.
 - 늘 커서 보임 설정·가상 포인터(`ShouldAlwaysShowCursor`·`FCommonAnalogCursor`)가 없다.
 - Enhanced Input 입력 모드 tag(`AppendTagsToInputMode` — 2005–2010행)가 없다. Rocks InputActions에 입력 모드 tag가 없기 때문이다. 생기면 모드가 바뀔 때 같은 tag를 옮긴다.
 - 화면 동작은 InputActions 키만 쓴다. UE는 InputAction 키와 원시 키 mapping(`NormalMappings`)을 둘 다 본다(`UIActionRouterTypes.cpp` 896–915행). Rocks는 legacy를 두지 않는다.
+- 화면 동작의 소비는 처리기가 돌려준 값이다. UE는 바인딩의 `bConsumesInput`으로 처리기 답과 상관없이 소비한다(`UIActionRouterTypes.cpp` 846–885행). Rocks 처리기는 거짓을 돌려 그 누름을 게임에 넘길 수 있다.
+- 화면 동작은 Game 모드에서 맞지 않는다(라우터가 UI 입력을 받는 모드에서만 맞춘다). UE는 바인딩마다 입력 모드(기본 Menu)가 있어 Game 모드 바인딩도 둘 수 있다. Rocks `ScreenActionMapping`에는 입력 모드가 없다.
