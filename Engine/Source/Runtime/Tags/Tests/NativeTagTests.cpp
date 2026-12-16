@@ -37,6 +37,7 @@ TEST(Tags_NativeTagsBind) {
     CHECK(bound.missing == 0);
     CHECK(bound.mismatched == 0);
     CHECK(NativeTestTagAlpha.Id() == alpha);
+    CHECK(IsNativeTagsBound(dictionary));
 
     {
         // 결합 뒤 등록은 사전에 없다 — 0과 오류 로그.
@@ -47,8 +48,10 @@ TEST(Tags_NativeTagsBind) {
     // 다른 사전으로 푸는 것은 아무것도 하지 않는다.
     TagDictionary other(allocator);
     UnbindNativeTags(other);
+    CHECK(!IsNativeTagsBound(other));
     CHECK(NativeTestTagAlpha.Id() == alpha);
     UnbindNativeTags(dictionary);
+    CHECK(!IsNativeTagsBound(dictionary));
     CHECK(!NativeTestTagAlpha.Id().IsValid());
 
     // C++ 선언 없이 빌드한 사전에 결합하면 없는 선언 수를 돌려준다.

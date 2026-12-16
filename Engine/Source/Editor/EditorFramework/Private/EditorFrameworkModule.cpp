@@ -34,6 +34,7 @@
 #include "Shell/ShellSparksDictionary.h"
 #include "Shell/ShellSparksSave.h"
 #include "Shell/ShellStartupLevel.h"
+#include "Shell/ShellTags.h"
 #include "Shell/ShellToolBar.h"
 #include "Shell/ShellTranslationNotices.h"
 #include "Shell/ShellTryout.h"
@@ -337,6 +338,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellAssetSource assetSource(allocator, *args.modules, assets.Session(), assets.Types(),
                                  assets.Names(), notifications);
 
+    // 셸 태그 사전 하나다(40.12절 SN1b): 모든 편집 World와 Tryout Engine이 빌리므로 레벨 재료보다
+    // 먼저 만들어 나중에 부순다. 실패는 원인 Error 뒤 사전 없이 계속하고, 알림은 알림 목록이 창에
+    // 붙은 뒤 띄운다.
+    ShellTags shellTags(allocator);
+    (void)shellTags.Start(assets.Session().Layout());
+
     // 패널 글자 셰이퍼다(셸 글꼴 — Output Log·확장 패널이 함께 쓴다).
     auto shaper = SharedPtr<ui::FontTextShaper>::TryMake(allocator, allocator, font);
     if (!shaper) {
@@ -359,7 +366,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ShellOuterSubsystems outerSubsystems(allocator);
     ShellLevels levels(allocator, assets, shaper.Value(),
                        args.modules->Services().Find<WorldSubsystemCatalog>(), args.settings,
-                       outerSubsystems.Lookup(), EditorWorldEndHook{});
+                       outerSubsystems.Lookup(), EditorWorldEndHook{}, shellTags.Dictionary());
     if (auto initialized = levels.Initialize(shellCommands.Generic(), shellCommands.MainFrame(),
                                              commands.Bindings());
         !initialized) {
@@ -1009,6 +1016,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에디터 에셋 원천을 시작한다(39.3절 4 ES4a — 알림 서비스가 붙은 뒤, 루프 전. Tryout Play는
     // 루프 안에서만 일어나 원천이 먼저 선다). 실패해도 셸은 계속 뜬다(STD215 — 알림과 Error 로그).
     assetSource.Start(args.settings, args.graphicsBackend);
+    shellTags.NotifyIfFailed(notifications);
 
     // 번역 파일 거부를 알림으로 보인다(Localization 8.3절 "화면 알림", LZ3f2). 에디터 UI
     // 서비스(엔진 번역)와 게임 미리보기 서비스(엔진·프로젝트 번역 — 8.4절 LZ3f3) 모두다. 알림

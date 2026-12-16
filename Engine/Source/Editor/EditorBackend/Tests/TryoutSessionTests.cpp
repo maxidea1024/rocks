@@ -15,6 +15,8 @@
 #include <ScriptGame/ScriptGameSubsystem.h>
 #include <ScriptWorld/ScriptSession.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <Tags/NativeTag.h>
+#include <Tags/TagDictionaryBuilder.h>
 #include <TestSupport/Test.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -105,6 +107,51 @@ TEST(TryoutSession_StartsStepsAndStops) {
     CHECK(session.GetEngine() == nullptr);
     CHECK(session.Step());
     CHECK(session.SetPaused(true).Error() == ErrorCode::InvalidArgument);
+}
+
+// 셸 태그 사전(Docs/Design/RocksStrata 40.12절 SN1b): TryoutStartArgs::tags를 Engine이 빌려
+// Tryout World까지 같은 사전이고, 세션이 끝나도 결합은 셸 몫으로 남는다.
+TEST(TryoutSession_BorrowsShellTagDictionary) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    EditScene scene(env);
+    REQUIRE(scene.ready);
+    EngineGroupHold group;
+    REQUIRE(group.held);
+
+    tags::TagDictionaryBuilder builder(env.allocator);
+    REQUIRE(builder.TryAddRegisteredNatives());
+    REQUIRE(builder.TryAddText(R"({ tags: [ { name: "Shell.Only" } ] })", "Shell.json5"));
+    tags::TagDictionary dictionary(env.allocator);
+    StringBuilder<256> report(env.allocator);
+    REQUIRE(builder.TryBuild(dictionary, report));
+    // REQUIRE로 일찍 끝나도 결합을 푼다(전역 결합 목록에 해제된 사전이 남지 않게).
+    struct TryoutTagBindGuard {
+        ~TryoutTagBindGuard() noexcept {
+            tags::UnbindNativeTags(dictionary);
+        }
+
+        const tags::TagDictionary& dictionary;
+    } guard{dictionary};
+    REQUIRE(tags::BindNativeTags(dictionary).bound);
+    {
+        TryoutSession session(env.allocator);
+        TryoutLevelBody body(env.allocator);
+        REQUIRE(scene.Copy(body));
+        TryoutStartArgs args = SessionArgs(3);
+        args.tags = &dictionary;
+        REQUIRE(session.Start(Move(args), Move(body)));
+        REQUIRE(session.GetEngine() != nullptr);
+        CHECK(&session.GetEngine()->Tags() == &dictionary);
+        World* world = session.GetEngine()->WorldAt(0);
+        REQUIRE(world != nullptr);
+        CHECK(world->Tags() == &dictionary);
+        session.RequestStop();
+        REQUIRE(session.Step());
+        CHECK(session.GetEngine() == nullptr);
+    }
+
+    CHECK(tags::IsNativeTagsBound(dictionary));
 }
 
 TEST(TryoutSession_PauseAndSingleStep) {
