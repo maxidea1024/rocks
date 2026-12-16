@@ -18,3 +18,4 @@
 
 - [13.1 단계 나눔](13.01-Stages.ko.md)
 - [13.2 CX7a — 보조 Tick 항목 기반](13.02-CX7aTickFunctions.ko.md)
+- [13.3 CX7b — 천 인스턴스·tick·작업](13.03-CX7bInstance.ko.md)

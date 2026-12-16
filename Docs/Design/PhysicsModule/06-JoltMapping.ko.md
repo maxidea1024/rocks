@@ -111,6 +111,7 @@ Jolt 충돌 필터는 세 겹이다: broadphase 층(`BroadPhaseLayer`), object �
 | `restitutionThreshold` | 1000 cm/s²(× step dt) | Chaos `DefaultRestitutionThreshold`(`CH/Public/Chaos/PBDRigidsEvolutionGBF.h:70`), CVar `p.CollisionRestitutionThreshold` |
 | `collisionMarginFraction`·`collisionMarginMax` | 0.05·10 cm | Chaos `DefaultCollisionMarginFraction`·`DefaultCollisionMarginMax`(`:65–66`) — 상자 margin(7.1.15절) |
 | `minDeltaVelocityForHitEvents` | 0 cm/s | `MinDeltaVelocityForHitEvents`(`E/Private/PhysicsEngine/PhysicsSettings.cpp:31`) |
+| `maxPhysicsDeltaTime` | 1/30 s(0.0013–1, 밖이면 `Validate`가 `InvalidArgument`) | `MaxPhysicsDeltaTime`(`E/Classes/PhysicsEngine/PhysicsSettings.h:319–321`, `PhysicsSettings.cpp:22`). 지금은 천 hitch 처리만 읽는다(천 13.3.2절 — 개정 115). 물리 tick 자르기(`PhysLevel.cpp:194–199`)는 쓰는 단계에서 잇는다 |
 | `defaultDegreesOfFreedom` | `Full3D`(`SettingsDof { Full3D, YZPlane, XZPlane, XYPlane }`) | `ESettingsDOF`(`E/Classes/PhysicsEngine/PhysicsSettings.h:73–78`·`:278`, 값을 정하지 않아 0 = Full3D) |
 | `frictionCombineMode`·`restitutionCombineMode` | Average·Average | `UPhysicsSettingsCore` |
 | `maxBodies`·`maxBodyPairs`·`maxContactConstraints` | 측정 후 | Jolt `PhysicsSystem::Init` |
