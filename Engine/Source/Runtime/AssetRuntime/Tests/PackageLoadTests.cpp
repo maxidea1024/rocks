@@ -421,7 +421,8 @@ TEST(AssetPackage_LoadHooksClassifyDiagnostics) {
 
 // 진단 이름표(AS 4.6절): 모든 코드가 고유한 이름을 갖고 열거 밖 값은 "Unknown"이다.
 TEST(AssetPackage_DiagnosticNames) {
-    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::ClothMappingDegenerate);
+    // 마지막 값은 레벨 저장 검증의 WorldSettings 규칙이다(Docs/Design/WorldSettings 4.2절).
+    constexpr uint32 last = static_cast<uint32>(AssetDiagnosticCode::WorldSettingsNotFirst);
     for (uint32 index = 0; index <= last; ++index) {
         const char* name = AssetDiagnosticName(static_cast<AssetDiagnosticCode>(index));
         CHECK(StringView(name) != StringView("Unknown"));
