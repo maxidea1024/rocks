@@ -28,7 +28,9 @@ constexpr int MaxWalkFrames = 600;
 // 두 Character가 서는 x(±)다.
 constexpr double StartX = 400.0;
 // capsule 둘이 닿았다고 보는 중심 거리다(반경 둘 + 1 cm — 물리가 겹침을 막아 닿은 둘도 반경 둘
-// 아래로는 가까워지지 않는다). 닿기 전까지만 옆으로 비킨 거리를 본다.
+// 아래로는 가까워지지 않는다). 닿기 전까지만 옆으로 비킨 거리를 본다. RVO는 반경 둘 바로 바깥으로
+// 지나가게 계획해 서로 피한 둘의 최소 거리가 70.2 cm(기준 69)라 여유가 좁다 — 변이를 가르는 것은
+// 옆 거리 확인이고 닿음은 보조 확인이다(리뷰 L-1).
 constexpr double ContactSkin = 1.0;
 constexpr double ContactDistance = 2.0 * Character::DefaultCapsuleRadius + ContactSkin;
 // 피했다고 보는 옆 거리와 곧게 걸었다고 보는 옆 거리(cm)다.
@@ -129,18 +131,6 @@ void WalkHeadOn(Configure&& configure, HeadOnResult& result) noexcept {
     auto bounds = world.SpawnActor<NavMeshBoundsVolume>(
         SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), BoundsScale)));
     REQUIRE(bounds);
-    // 시험 World엔 충돌 profile 표가 없어 volume의 'NoCollision' profile이 custom 값(막음)으로
-    // 남는다(CollisionData 5절). 그대로 두면 Character가 volume 윗면에 서므로 충돌을 직접 끈다.
-    auto root = world.With<Actor>(bounds.Value(),
-                                  [](Actor& value) noexcept { return value.RootComponent(); });
-    REQUIRE(root);
-    REQUIRE(world
-                .With<PrimitiveComponent>(
-                    root.Value(),
-                    [](PrimitiveComponent& value) noexcept {
-                        return value.SetCollisionEnabled(CollisionEnabled::NoCollision).IsOk();
-                    })
-                .Value());
     NavigationWorldSubsystem* const navigation = world.GetSubsystem<NavigationWorldSubsystem>();
     REQUIRE(navigation != nullptr);
     REQUIRE(navigation->Rebuild());
@@ -180,11 +170,13 @@ void WalkHeadOn(Configure&& configure, HeadOnResult& result) noexcept {
 TEST(CrowdCharacter_DefaultGroupsAvoidEachOther) {
     HeadOnResult result;
     WalkHeadOn(
-        [](World& world, const Walker& a, const Walker&) noexcept {
-            CHECK(WithCrowd(world, a, [](CrowdFollowingComponent& value) noexcept {
-                CHECK(value.AvoidanceGroup() == NavAvoidanceBits(NavAvoidanceMask::Group0));
-                CHECK(value.GroupsToAvoid() == NavAvoidanceBits(NavAvoidanceAllGroups));
-            }));
+        [](World& world, const Walker& a, const Walker& b) noexcept {
+            for (const Walker* walker : {&a, &b}) {
+                CHECK(WithCrowd(world, *walker, [](CrowdFollowingComponent& value) noexcept {
+                    CHECK(value.AvoidanceGroup() == NavAvoidanceBits(NavAvoidanceMask::Group0));
+                    CHECK(value.GroupsToAvoid() == NavAvoidanceBits(NavAvoidanceAllGroups));
+                }));
+            }
         },
         result);
     CHECK(!result.contact);
