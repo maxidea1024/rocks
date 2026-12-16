@@ -2,6 +2,7 @@
 
 #include "ShellTryoutSparks.h"
 
+#include <Core/Error.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -111,11 +112,16 @@ private:
     bool CloseHost() noexcept;
     void RemoveFromTable() noexcept;
     void ApplyChanges(EditorLevelSession* level) noexcept;
-    void ReadReloadResult() noexcept;
+    // 적용 결과를 알림 대기로 옮긴다. Unsupported면 표지를 세우고(levelOpen이면 "다시 열기"
+    // 알림) 참이다.
+    bool ReadReloadResult(bool levelOpen) noexcept;
+    void QueueReloadFailure(ErrorCode error, StringView reason) noexcept;
     void CheckBinding(EditorLevelSession* level) noexcept;
     void ReportLoadFailure() noexcept;
     void ReportReopen() noexcept;
-    void ReportReloadFailure(StringView detail) noexcept;
+    void ReportReloadFailure() noexcept;
+    // 다시 세우기가 막혔다(레벨 밖 Sparks 객체·옛 클래스 해제 Busy — 32.128절 리뷰 S1).
+    void ReportRebuildBlocked() noexcept;
     void PostPending() noexcept;
     void CloseRebuildNotices() noexcept;
 
@@ -134,11 +140,13 @@ private:
     const World* reportedWorld_ = nullptr;
     // 이번 Tick의 적용 결과 알림이다(구간을 닫은 뒤 띄운다).
     String pendingFailure_;
+    ErrorCode pendingError_ = ErrorCode::None;
     bool pendingFailed_ = false;
     bool pendingReopen_ = false;
     WeakPtr<ui::NotificationItem> loadNotice_;
     WeakPtr<ui::NotificationItem> reopenNotice_;
     WeakPtr<ui::NotificationItem> failureNotice_;
+    WeakPtr<ui::NotificationItem> blockedNotice_;
     uint32 seenCompiles_ = 0;
     bool started_ = false;
     bool rebuild_ = false;
