@@ -5,7 +5,7 @@
 // SkeletalMeshComponent 천 인스턴스 시험이다(Docs/Design/ClothSimulation 13.3.5–13.3.13절 —
 // CX7b1b2a): 만들기 조건(물리 장면·허용·CVar·천 없는 메시·메시 교체), 만든 직후 빈 결과와 첫 진행
 // 뒤 결과, 진행 막기(disableClothSimulation·보이지 않음), 돌지 않는 프레임(정지·CVar·천 없는 LOD),
-// teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식.
+// teleport 문턱 거리, GetCurrentClothingData 기다림 칸, hitch 식, bounds·HardReset(CX7b1b2b).
 namespace rocks::test::skeletal_mesh_cloth_simulation_tests_file {
 
 using ragdoll_test_support::UsePhysicsWorld;
@@ -20,6 +20,8 @@ namespace {
 constexpr double ClothSimFrame = 1.0 / 60.0;
 // 천 항목은 첫 주 Tick이 등록하므로 첫 결과까지 두 프레임을 진행한다.
 constexpr int ClothSimFirstResultFrames = 2;
+// 자유 정점이 고정 정점에 매달려 메시 bounds 아래로 늘어질 만큼의 프레임 수다(0.5초).
+constexpr int ClothSimHangFrames = 30;
 constexpr StringView ClothSimEnabledName = "physics.cloth.enabled";
 // 시험 메시 LOD 수와 천 LOD 비트다. 시험 메시 최소 LOD가 1이라 자동 예측 LOD는 1이다.
 constexpr uint32 ClothSimLods = 2;
@@ -321,6 +323,59 @@ TEST(SkeletalMeshClothSim_TeleportDistance) {
     CHECK(rig.With(teleported, [](SkeletalMeshComponent& c) noexcept {
         CHECK(c.PreviousRootBoneMatrix().m[12] == c.RootBoneWorldMatrix().m[12]);
     }));
+}
+
+// 컴포넌트 bounds가 천 결과를 포함한다(13.3.10절): 천이 메시 아래로 늘어지면 bounds 아래 끝이 그
+// 정점까지 내려가고, 인스턴스를 지우면 메시 bounds로 돌아간다.
+TEST(SkeletalMeshClothSim_BoundsIncludeCloth) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!mesh.IsNull());
+    rig.Frames(ClothSimHangFrames);
+    Vec3 hanging;
+    REQUIRE(rig.Position(mesh, ClothSimFreeVertex, hanging));
+    CHECK(rig.With(mesh, [&](SkeletalMeshComponent& c) noexcept {
+        const double clothBottom = c.Bounds().origin.z - c.Bounds().boxExtent.z;
+        CHECK(clothBottom <= static_cast<double>(hanging.z) + ClothSimTolerance);
+        c.SetAllowClothActors(false);
+        CHECK(c.RecreateClothingActors());
+        const double meshBottom = c.Bounds().origin.z - c.Bounds().boxExtent.z;
+        CHECK(meshBottom > static_cast<double>(hanging.z));
+        CHECK(clothBottom < meshBottom);
+    }));
+}
+
+// HardReset(SetClothTeleportMode — UE 공개 칸 쓰기)은 다음 진행에서 solver를 지금 문맥으로 다시
+// 만든다(13.3.5절): 늘어진 천이 skin pose로 돌아가고 모드가 지워진다. 바꾼 geometry 배율도 이때
+// 반영된다(오류 없이 진행).
+TEST(SkeletalMeshClothSim_HardResetRebuilds) {
+    ClothSimRig rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = rig.AddMesh(ClothSimAllLods);
+    REQUIRE(!mesh.IsNull());
+    rig.Frames(ClothSimHangFrames);
+    Vec3 hanging;
+    REQUIRE(rig.Position(mesh, ClothSimFreeVertex, hanging));
+    CHECK(ClothSimDistance(hanging, ClothSimFreeRest) > ClothSimFar);
+
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        c.SetClothTeleportMode(ClothTeleportMode::HardReset);
+    }));
+    rig.Frames(1);
+    Vec3 reset;
+    REQUIRE(rig.Position(mesh, ClothSimFreeVertex, reset));
+    CHECK(ClothSimDistance(reset, ClothSimFreeRest) < ClothSimNear);
+    CHECK(rig.Mode(mesh) == ClothTeleportMode::None);
+    CHECK(rig.HasSimulation(mesh));
+
+    CHECK(rig.With(mesh, [](SkeletalMeshComponent& c) noexcept {
+        CHECK(c.SetClothGeometryScale(2.0f));
+        c.SetClothTeleportMode(ClothTeleportMode::HardReset);
+    }));
+    rig.Frames(ClothSimFirstResultFrames);
+    CHECK(rig.HasSimulation(mesh));
+    CHECK(rig.Position(mesh, ClothSimFreeVertex, reset));
 }
 
 // GetCurrentClothingData: 기다림이 꺼져 있으면 빈 span을 주고 waitForParallelClothTask를 켠다.

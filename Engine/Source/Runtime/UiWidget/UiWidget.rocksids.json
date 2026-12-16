@@ -1180,6 +1180,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ProgressBarWidget::widgetStyle_",
+      "id": "2cd2db6564174cb49e7d9864b55f0765",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::RadialBoxSettings::angleBetweenItems",
       "id": "3bc35e8e4b9e43f08def32b671d81fac",
       "aliases": [],
@@ -2928,6 +2935,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::WidgetBrush::cornerRadii",
+      "id": "519bb36282084f62b572ce8e6c78d4c9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::drawAs",
+      "id": "4f1f5da529864f1484a8b763746b82e2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::imageSize",
+      "id": "78258dff36a44f27a1b3149da12f9881",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::margin",
+      "id": "595a3d69b5564f5292ca0548e8de6358",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::outlineColor",
+      "id": "fe13fc4af4de42d2a1ea1a96e5e26f5f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::outlineWidth",
+      "id": "1b8d28ca556a40f699a21ce425b93303",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::rounding",
+      "id": "7aa8bcb73ed242a68188e16106f75ef0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetBrush::tint",
+      "id": "d4187781479547f7a9bc912db80db337",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::WidgetEventBinding::eventId",
       "id": "741509c66a934cf29ba6120128d23bd9",
       "aliases": [],
@@ -2965,6 +3028,27 @@
       "kind": "field",
       "name": "rocks::ui::WidgetNavigationRule::target",
       "id": "c1faa69af3774c9f8b33b1e0c8f2ce04",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetProgressBarStyle::backgroundImage",
+      "id": "b6c42c60b7594bddb46a8934cb552e86",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetProgressBarStyle::fillImage",
+      "id": "2fe322d6c4ed400c86e5931a68f06697",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WidgetProgressBarStyle::marqueeImage",
+      "id": "97c40e98dd9e4875874096fff72020e4",
       "aliases": [],
       "retired": false
     },
@@ -3781,6 +3865,27 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetBrush",
+      "id": "ce3a23d25e65422fa4c9adf6926aafe1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetBrushDrawType",
+      "id": "72310f4a5ce34708aca16c19d1f67a62",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetBrushRounding",
+      "id": "24690aae27a2460bae74b67971515de7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetButtonClickMethod",
       "id": "6cb73dc039ab4977af5206b02268effd",
       "aliases": [],
@@ -3881,6 +3986,13 @@
       "kind": "type",
       "name": "rocks::ui::WidgetOrientation",
       "id": "ae776cedd77542d3b580184a4b3bef78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetProgressBarStyle",
+      "id": "9b76b76638504c83b1e4f2249f822522",
       "aliases": [],
       "retired": false
     },

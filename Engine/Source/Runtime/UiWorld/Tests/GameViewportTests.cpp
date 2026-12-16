@@ -5,6 +5,7 @@
 #include <Gameplay/LocalPlayer.generated.h>
 #include <Object/NativeClass.h>
 #include <TestSupport/Test.h>
+#include <UiWorld/GameViewportDpiScale.h>
 #include <UiWorld/GameViewportUiSubsystem.h>
 #include <UiWorld/PlayerScreenUi.h>
 
@@ -920,4 +921,23 @@ TEST(UiWorld_GameViewportRecordsIntoTextureForEmbeddedViewport) {
     CHECK(pass.width == ViewportWidth && pass.height == ViewportHeight);
     CHECK(pass.clear.a == 0.0f);
     CHECK(buffer.Targets().Size() == 0);
+}
+
+// UI 배율은 UE 기본 DPI 규칙이다(짧은 변, 곡선 키 사이 선형, 양 끝 밖은 끝값 — 51.5절).
+TEST(UiWorld_GameViewportDpiScale) {
+    struct Case {
+        uint32 width;
+        uint32 height;
+        float scale;
+    };
+
+    constexpr float Tolerance = 1e-4f;
+    const Case cases[] = {{854, 480, 0.444f},   {1280, 720, 0.666f}, {1920, 1080, 1.0f},
+                          {3840, 2160, 2.0f},   {8640, 15360, 8.0f}, {640, 400, 0.444f},
+                          {10000, 12000, 8.0f}, {1080, 1920, 1.0f},  {0, 0, 0.444f}};
+    for (const Case& item : cases) {
+        const float scale = GameViewportDpiScale(item.width, item.height);
+        const float difference = scale > item.scale ? scale - item.scale : item.scale - scale;
+        CHECK(difference <= Tolerance);
+    }
 }

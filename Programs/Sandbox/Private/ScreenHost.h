@@ -22,13 +22,15 @@
 namespace rocks {
 
 class GameInstanceClient;
+class GameViewportUi;
 
 } // namespace rocks
 
 // Sandbox 엔진 창 렌더 경로의 게임 lane 쪽이다(Docs/Design/RenderBase 18.5절 1·2·9항 —
 // SM1·SM2·UT5). 장치와 렌더 lane을 묶고, 엔진 프레임 끝에 첫 LocalPlayer의 카메라와 Sandbox
 // 장면으로 프레임 packet을 만들어 넘긴다. 창 스왑체인은 UI 창 표면이다(LaneUiRenderer로 만들고
-// 크기를 바꾼다). 상태 패널(ScreenOverlay)을 켜면 그 UI 프레임을 같은 packet에 담는다. 엔진 종료
+// 크기를 바꾼다). 게임 viewport UI(GameViewportUi — HUD, Docs/Design/UiToolkit 51.5절)와 상태
+// 패널(ScreenOverlay)을 같은 UI 프레임에 이 순서로 담는다. 엔진 종료
 // hook 다섯을 lane 종료 단계에 잇는다(5.5절).
 //
 // 사용 예(창 모드 엔진 호스트):
@@ -254,6 +256,22 @@ public:
     // 없는 Failed InvalidArgument, 할당 실패.
     Result<uint32> AddCachedTexture(StringView name, const TextureRenderInfo& info) noexcept;
 
+    // 게임 viewport UI를 붙인다(null이면 뗀다 — Docs/Design/UiToolkit 51.5절 "Sandbox HUD").
+    // SubmitFrame이 창 크기·UE 기본 DPI 배율(GameViewportDpiScale)이 바뀌면 Resize하고
+    // BeginFrame 뒤 창 대상으로 Record해 상태 패널보다 먼저 그린다(상태 패널이 꺼져도 그린다).
+    // 기록 실패는 Warning 한 번과 그 프레임 HUD 빠짐이다. viewport는 붙어 있는 동안 산다(엔진
+    // Shutdown 전에 뗀다). 게임 lane 전용이다.
+    //
+    // 사용 예:
+    //   screenHost->AttachGameViewport(&viewport);
+    //   ... engine.Run() ...
+    //   screenHost->AttachGameViewport(nullptr);
+    void AttachGameViewport(GameViewportUi* viewport) noexcept {
+        gameViewport_ = viewport;
+        gameViewportWidth_ = 0;
+        gameViewportHeight_ = 0;
+    }
+
     // 렌더 통지를 함께 받을 텍스처 렌더 캐시를 붙인다(null이면 뗀다). ProcessNotices가 거둔 통지를
     // 캐시에도 넘긴다(통지 큐 소비자는 하나 — RenderBase 5.2절). cache는 붙어 있는 동안 산다.
     void AttachTextureCache(TextureRenderCache* cache) noexcept {
@@ -336,14 +354,20 @@ private:
     ui::LaneUiRenderer ui_;
     ui::UiWindowSurfaceId surface_;
     UniquePtr<ScreenOverlay> overlay_;
+    // 붙인 게임 viewport UI와 마지막으로 맞춘 크기다(AttachGameViewport).
+    GameViewportUi* gameViewport_ = nullptr;
+    uint32 gameViewportWidth_ = 0;
+    uint32 gameViewportHeight_ = 0;
     platform::Window* window_ = nullptr;
     render::TonemapConstants tonemap_;
     // 엔진 절차 텍스처를 만들어 목록 앞에 둔다(Start).
     void AddEngineTextures() noexcept;
     // 창 크기로 창 표면을 만들어 surface_와 크기를 정한다.
     Result<void> CreateWindowSurface(platform::Window& window) noexcept;
-    // 상태 패널 UI 프레임을 그 프레임 arena에 만든다.
-    Result<ui::UiFramePacket> RecordOverlay(FrameArena& arena) noexcept;
+    // 게임 viewport UI와 상태 패널(overlay가 참일 때)의 UI 프레임을 그 프레임 arena에 만든다.
+    Result<ui::UiFramePacket> RecordUi(FrameArena& arena, bool overlay) noexcept;
+    // 게임 viewport UI를 지금 창 크기로 맞추고 창 대상으로 buffer에 더한다.
+    Result<void> RecordGameViewport(ui::UiDrawBuffer& buffer) noexcept;
     Result<uint32> AppendEntry(StringView name, const InspectorTexture& texture,
                                InspectorEntryState state) noexcept;
 
@@ -390,6 +414,8 @@ private:
     bool overlayVisible_ = true;
     // 상태 패널을 빼고 보낸 프레임의 Warning을 이미 남겼다.
     bool overlayWarned_ = false;
+    // 게임 viewport UI를 빼고 보낸 프레임의 Warning을 이미 남겼다.
+    bool gameViewportWarned_ = false;
 };
 
 } // namespace sandbox::screen

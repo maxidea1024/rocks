@@ -53,9 +53,11 @@ public:
 // 편집 기반을 얹은 지형 장면이다(소멸: 편집 기반 → 장면 → 로그 수). counter는 장면 로그 체계보다
 // 오래 살도록 먼저 둔다.
 struct EditorScene {
+    // settings는 World 설정 문맥이다(없으면 nullptr — 프로젝트 설정 기본값, 장면보다 오래 산다).
     explicit EditorScene(usize layerCount = OpsLayerCount, bool painted = false,
-                         bool withRegion = false) noexcept
-        : scene(layerCount, painted, withRegion) {
+                         bool withRegion = false,
+                         rocks::config::ConfigContext* settings = nullptr) noexcept
+        : scene(layerCount, painted, withRegion, true, settings) {
         if (!scene.ready || !scene.logs.logs.AddSink(counter)) {
             return;
         }
