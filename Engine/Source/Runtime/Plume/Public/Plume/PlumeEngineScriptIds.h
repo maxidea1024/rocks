@@ -54,6 +54,32 @@ inline constexpr AssetId PlumeEngineScriptTransformVectorId{
 inline constexpr Guid PlumeEngineScriptTransformVectorVersionId{0x9fee388021d44065ull,
                                                                 0x93f2b87f7a8c91c7ull};
 
+// Add Velocity 라이브러리 함수(Functions/Math/·Functions/·Functions/V2/ — 06.12.16절 PU4f2c2)다.
+// Calculate Random Point In Cone Sphere Intersection: 원뿔과 구가 겹친 곳의 무작위 점과 그
+// 법선·접선.
+inline constexpr AssetId PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionId{
+    Guid{0x84ad948f6bea4425ull, 0xb724d151e64b4bfdull}};
+inline constexpr Guid PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionVersionId{
+    0x237b5eae49794badull, 0xae46ccd846f35db3ull};
+
+// Saturate Float: 값을 0–1로 자르기.
+inline constexpr AssetId PlumeEngineScriptSaturateFloatId{
+    Guid{0x4a7d90e2773249caull, 0x9b0653b66f824624ull}};
+inline constexpr Guid PlumeEngineScriptSaturateFloatVersionId{0x2151c1f086524073ull,
+                                                              0xa36a20b5f625e837ull};
+
+// Normalize Distance Range: 두 위치 거리를 범위의 0–1 비율·그 반대·방향·범위 안 여부로.
+inline constexpr AssetId PlumeEngineScriptNormalizeDistanceRangeId{
+    Guid{0x4c122f1b2e704ca5ull, 0x84a50686ec6f2476ull}};
+inline constexpr Guid PlumeEngineScriptNormalizeDistanceRangeVersionId{0xf105a862909a4c24ull,
+                                                                       0x9c0577947959b214ull};
+
+// Distance Based Falloff: 두 위치 거리의 감쇠(뒤집기·배율)와 정규화 거리·방향·범위 안 여부.
+inline constexpr AssetId PlumeEngineScriptDistanceBasedFalloffId{
+    Guid{0xa925e984587a490cull, 0xa81c5666fa8a5d05ull}};
+inline constexpr Guid PlumeEngineScriptDistanceBasedFalloffVersionId{0xb5a12845da0e4499ull,
+                                                                     0xb8d1674937acce09ull};
+
 // 회전 라이브러리 함수(Functions/Rotation/ — 06.12.15절 PU4f2b2)다.
 // Angle Unit Converter: 도·정규화 각(1 = 360도)·라디안 사이 각 바꾸기.
 inline constexpr AssetId PlumeEngineScriptAngleUnitConverterId{
@@ -164,6 +190,16 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
     {PlumeEngineScriptTransformVectorId, PlumeEngineScriptTransformVectorVersionId,
      "/Engine/Plume/Functions/Localspace/TransformVector",
      "SourceArt/Plume/Functions/Localspace/TransformVector.rplumescript"},
+    {PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionId,
+     PlumeEngineScriptCalculateRandomPointInConeSphereIntersectionVersionId,
+     "/Engine/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection",
+     "SourceArt/Plume/Functions/Math/CalculateRandomPointInConeSphereIntersection.rplumescript"},
+    {PlumeEngineScriptSaturateFloatId, PlumeEngineScriptSaturateFloatVersionId,
+     "/Engine/Plume/Functions/Math/SaturateFloat",
+     "SourceArt/Plume/Functions/Math/SaturateFloat.rplumescript"},
+    {PlumeEngineScriptNormalizeDistanceRangeId, PlumeEngineScriptNormalizeDistanceRangeVersionId,
+     "/Engine/Plume/Functions/NormalizeDistanceRange",
+     "SourceArt/Plume/Functions/NormalizeDistanceRange.rplumescript"},
     {PlumeEngineScriptAngleUnitConverterId, PlumeEngineScriptAngleUnitConverterVersionId,
      "/Engine/Plume/Functions/Rotation/AngleUnitConverter",
      "SourceArt/Plume/Functions/Rotation/AngleUnitConverter.rplumescript"},
@@ -214,6 +250,9 @@ inline constexpr PlumeEngineScriptEntry PlumeEngineScripts[] = {
      PlumeEngineScriptCalculateRandomUnitVectorVersionId,
      "/Engine/Plume/Functions/V2/CalculateRandomUnitVector",
      "SourceArt/Plume/Functions/V2/CalculateRandomUnitVector.rplumescript"},
+    {PlumeEngineScriptDistanceBasedFalloffId, PlumeEngineScriptDistanceBasedFalloffVersionId,
+     "/Engine/Plume/Functions/V2/DistanceBasedFalloff",
+     "SourceArt/Plume/Functions/V2/DistanceBasedFalloff.rplumescript"},
     {PlumeEngineScriptGravityForceId, PlumeEngineScriptGravityForceVersionId,
      "/Engine/Plume/Modules/Update/Forces/GravityForce",
      "SourceArt/Plume/Modules/Update/Forces/GravityForce.rplumescript"},

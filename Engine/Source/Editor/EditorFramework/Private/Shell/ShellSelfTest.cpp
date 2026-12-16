@@ -29,14 +29,17 @@
 #include "ShellSparksDictionary.h"
 #include "ShellStatusBarToolBar.h"
 #include "ShellSelfTestTryout.h"
+#include "ShellSparksMessageLog.h"
 #include "ShellToolBar.h"
 #include "ShellTryout.h"
 #include "StatusBarProgressArea.h"
 #include "ToolPartsGallery.h"
+#include "../MessageLog/MessageLogView.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/MessageLog/MessageLogRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
@@ -140,6 +143,10 @@ constexpr StringView ImportContentDialogFileName = "ImportContentDialog.ppm";
 constexpr StringView ToolBarAddMenuFileName = "ToolBarAddMenu.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
+// Message Log 패널 캡처와 검사 listing이다(ScriptRuntime 32.126절 d3-D6 EI6f4d3b).
+constexpr StringView MessageLogFileName = "MessageLog.ppm";
+constexpr StringView MessageLogSelfTestId = "SelfTest";
+constexpr TextLiteral MessageLogSelfTestName = Invariant("Self Test");
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Add 콤보(36장 36.3절
 // 16)·구분선·Play·Resume·Pause·Skip·Stop).
 constexpr StringView ToolBarFileName = "ToolBar.ppm";
@@ -409,6 +416,83 @@ void CheckOutputLog(const ShellContent& content, PanelRegistry& panels,
     }
 
     expect(shown, "the Output Log panel shows the marker line at Info");
+}
+
+// Message Log 검사다(ScriptRuntime 32.126절 d3-D5·d3-D6): 진단 셋(줄 있음·파일만·위치 없음)을
+// 가진 Sparks 꼴 listing을 등록하고 Show하면 Message Log 패널이 뷰포트 아래 닫힌 자리에 열리고 그
+// listing을 고른다. MessageLog.ppm을 찍고, 끝나면 패널을 닫고 listing을 뺀다.
+void CheckMessageLog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                     PanelRegistry& panels, const auto& expect) noexcept {
+    MessageLogRegistry* logs = panels.Services().messageLogs;
+    expect(logs != nullptr, "the panels have the message log registry");
+    if (logs == nullptr) {
+        return;
+    }
+
+    SparksDiagnosticList diagnostics(allocator);
+    diagnostics.BeginCompile();
+    const SparksCompileDiagnosticView found[] = {{.code = "S1005",
+                                                  .name = "lost-stable-id",
+                                                  .path = "C:/Project/Scripts/Player.spark",
+                                                  .message = "the stable ID of 'Health' is lost",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = {.line = 12, .column = 5},
+                                                  .retireEntry = StringView()},
+                                                 {.code = "S1108",
+                                                  .name = "invalid-ids-file",
+                                                  .path = "C:/Project/Scripts/Door.rocksids.json",
+                                                  .message = "the stable ID file is not valid JSON",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = SparksCompileSpan(),
+                                                  .retireEntry = StringView()},
+                                                 {.code = "S0001",
+                                                  .name = "package-list-unreadable",
+                                                  .path = StringView(),
+                                                  .message = "the package list could not be read",
+                                                  .explanation = StringView(),
+                                                  .fix = StringView(),
+                                                  .span = SparksCompileSpan(),
+                                                  .retireEntry = StringView()}};
+    bool added = true;
+    for (const SparksCompileDiagnosticView& diagnostic : found) {
+        added = added && diagnostics.Add(diagnostic).IsOk();
+    }
+
+    diagnostics.Commit();
+    ShellSparksMessageLog listing(diagnostics);
+    expect(added &&
+               logs->Register(MessageLogSelfTestId, Text(MessageLogSelfTestName), listing).IsOk(),
+           "the self-test message log is registered");
+    ROCKS_ON_SCOPE_EXIT {
+        (void)panels.Close(ShellMessageLogPanelId);
+        (void)logs->Unregister(MessageLogSelfTestId);
+    };
+
+    expect(!panels.IsOpen(ShellMessageLogPanelId),
+           "the Message Log is closed in the default layout");
+    expect(logs->Show(MessageLogSelfTestId) && panels.IsOpen(ShellMessageLogPanelId) &&
+               DrawShellFrames(windows),
+           "Show opens the Message Log panel");
+    auto* view = ui::ElementCast<MessageLogView>(panels.Content(ShellMessageLogPanelId).Get());
+    expect(view != nullptr, "the Message Log panel content is the MessageLogView");
+    if (view == nullptr) {
+        return;
+    }
+
+    view->Refresh();
+    usize index = 0;
+    expect(logs->Find(MessageLogSelfTestId, index) && view->SelectedListing() == index &&
+               view->VisibleCount() == 3,
+           "the Message Log shows the requested listing's three messages");
+    ShellImage image(allocator);
+    if (Capture(windows, primary, image)) {
+        expect(WriteCapture(allocator, image, MessageLogFileName),
+               "the Message Log capture is written");
+    } else {
+        expect(false, "the main window is captured with the Message Log panel");
+    }
 }
 
 // 패널 여는 자리 검사다(20.12절 STD167·STD168 — UE InvokeTab). Output Log는 뷰포트 아래 닫힌
@@ -2566,6 +2650,7 @@ int32 RunShellSelfTest(
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
     CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
+    CheckMessageLog(allocator, windows, primary, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckStatusBarToolBar(statusToolBar, menus, allocator, expect);

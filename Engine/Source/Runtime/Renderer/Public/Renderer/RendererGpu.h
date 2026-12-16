@@ -32,6 +32,7 @@
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/VolumetricCloudGpu.h>
+#include <Renderer/VolumetricCloudShadow.h>
 #include <Renderer/VolumetricFogGpu.h>
 #include <Renderer/LightShaftGpu.h>
 #include <Renderer/IndirectLighting.h>
@@ -568,6 +569,20 @@ public:
     VolumetricCloudHistoryHandles LatestVolumetricCloudHistory(RenderSceneId scene,
                                                                ViewId view) const noexcept;
 
+    // 마지막 AddScenePasses가 view 하나·대기 광원 번호 하나에 export한 구름 그림자 맵(44.5d절 VC4 —
+    // UE VolumetricCloudShadowExtractedRenderTarget, 시험 readback: RGBA16Float (앞 깊이 km, 평균
+    // 소멸, 최대 광학 깊이))이다: 추적 결과와 그 크기, 최종 맵(1/2 추적 복제·공간 필터 뒤)과 그
+    // 크기, 맵 공간이다. 다음 AddScenePasses까지 유효하다. 없으면 null이다.
+    struct VolumetricCloudShadowHandles {
+        RenderHandle traced;
+        IntVec2 tracedSize;
+        RenderHandle map;
+        IntVec2 mapSize;
+        VolumetricCloudShadowMap space;
+    };
+    VolumetricCloudShadowHandles LatestVolumetricCloudShadow(RenderSceneId scene, ViewId view,
+                                                             uint32 light) const noexcept;
+
     // 메시 pass에 묶는 noise 시스템 텍스처 handle이다(21.13절 — InstallMaterialContext가 내장 팩
     // 텍스처에 잇는다, 시험 확인용). 문맥 전이면 null이다.
     struct SystemTextureHandles {
@@ -782,6 +797,17 @@ private:
         float preExposure = 1.0f;
     };
 
+    // view·광원 번호 하나의 export한 구름 그림자 맵이다(44.5d절 VC4 — 다음 프레임에 retire).
+    struct VolumetricCloudShadowEntry {
+        ViewId view;
+        uint32 light = 0;
+        RenderHandle traced;
+        IntVec2 tracedSize;
+        RenderHandle map;
+        IntVec2 mapSize;
+        VolumetricCloudShadowMap space;
+    };
+
     struct VolumetricFogHistoryEntry {
         ViewId view;
         RenderHandle scattering;
@@ -820,7 +846,8 @@ private:
             : viewConstants(allocator), shadowConstants(allocator), shadowCache(allocator),
               voxelMaterialConstants(allocator), fogConstants(allocator),
               skyAtmosphereConstants(allocator), forwardSsrConstants(allocator),
-              volumetricCloudConstants(allocator), latestHzb(allocator), previousHzb(allocator),
+              volumetricCloudConstants(allocator), volumetricCloudShadowConstants(allocator),
+              latestVolumetricCloudShadow(allocator), latestHzb(allocator), previousHzb(allocator),
               latestExposure(allocator), previousExposure(allocator), temporalExposure(allocator),
               latestTemporal(allocator), previousTemporal(allocator), latestGtaoHistory(allocator),
               previousGtaoHistory(allocator), latestSsrHistory(allocator),
@@ -856,6 +883,10 @@ private:
         Array<UniquePtr<ConstantBlock>> forwardSsrConstants;
         // view 순번마다 VolumetricCloud 상수 블록이다(44.5b절 VC2 — 구름을 그리는 view만 채운다).
         Array<UniquePtr<ConstantBlock>> volumetricCloudConstants;
+        // 구름 그림자 맵 추적 상수(44.5d절 VC4 — view × 대기 광원 번호마다)와 마지막 export한
+        // 맵이다.
+        Array<UniquePtr<ConstantBlock>> volumetricCloudShadowConstants;
+        Array<VolumetricCloudShadowEntry> latestVolumetricCloudShadow;
         // 마지막 AddScenePasses가 export한 HZB(view마다)와 그 호출 전에 담겨 있던 직전 HZB다.
         Array<HzbEntry> latestHzb;
         Array<HzbEntry> previousHzb;
@@ -1179,7 +1210,7 @@ private:
               water(allocator), waterGBuffer(allocator), decalGBuffer(allocator),
               decalDBuffer(allocator), decalEmissive(allocator), decalAmbientOcclusion(allocator),
               lightFunction(allocator), volumetricFogVoxelize(allocator),
-              volumetricCloud(allocator), textures(allocator) {
+              volumetricCloud(allocator), volumetricCloudShadow(allocator), textures(allocator) {
         }
 
         RenderMaterialId id;
@@ -1239,6 +1270,9 @@ private:
         MaterialPassShaders volumetricCloud;
         bool hasVolumetricCloud = false;
         bool volumetricCloudFailureReported = false;
+        // 볼륨 구름 그림자 맵 추적 PS(44.5d절 VC4 — Volume 영역만)다.
+        MaterialPassShaders volumetricCloudShadow;
+        bool hasVolumetricCloudShadow = false;
         // 텍스처 slot k의 렌더 handle이다(Material::referencedTextures → RenderTextureRef).
         Array<RenderHandle> textures;
         // 그리기 기록 실패(텍스처 import 등)를 알렸는가(revision마다 한 번).
@@ -1343,6 +1377,20 @@ private:
         PipelineCache& cache, Array<ImportedTexture>& importedTextures,
         const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
         RenderMaterialId cloudMaterial, const VolumetricCloudTraceInputs& inputs) noexcept;
+    // view 하나의 구름 그림자 맵을 대기 광원마다 만든다(44.5d절 VC4 — 추적 PS → 1/2 추적이면
+    // 복제 CS → 공간 필터 CS 반복, 최종·추적 결과를 export). 맵을 원하지 않는 광원은 null이다.
+    struct VolumetricCloudShadowOutputs {
+        GraphTexture maps[VolumetricCloudShadowMaxLights];
+    };
+    Result<VolumetricCloudShadowOutputs> AddVolumetricCloudShadowPasses(
+        graphics::Device& device, const RenderHandleTable& handles, RenderGraph& graph,
+        PipelineCache& cache, Array<ImportedTexture>& importedTextures,
+        const MeshPassParameters& sceneParameters, const SharedConstantBindings& bindings,
+        SceneBuffers& buffers, Array<RenderHandle>& retired, const RenderViewResult& view,
+        usize viewIndex, const VolumetricCloudShadowMap (&spaces)[VolumetricCloudShadowMaxLights],
+        const bool (&present)[VolumetricCloudShadowMaxLights]) noexcept;
+    Result<ConstantBlock*> VolumetricCloudShadowConstantBlock(SceneBuffers& scene,
+                                                              usize index) noexcept;
     // view의 볼륨 머티리얼 묶음을 atlas 둘에 그린다(40.5i절 VF5 — bindings는 View·Scene·Fog).
     // 그린 묶음이 없으면 null atlas다.
     Result<VolumetricFogVoxelTargets> AddVolumetricFogVoxelizePasses(

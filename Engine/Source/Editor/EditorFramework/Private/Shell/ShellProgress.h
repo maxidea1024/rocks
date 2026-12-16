@@ -4,6 +4,7 @@
 #include "ProgressWindowView.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Progress/ProgressSnapshot.h>
 #include <UiCore/ModalWindowService.h>
@@ -33,6 +34,9 @@ class StatusBarProgressArea;
 //   windows.SetModalFrameUpdate(... progress.SyncWindow(); ...); // 막는 작업 중 UI 펌프
 class ShellProgress {
 public:
+    // 실패한 작업 id에 맞는 Message Log listing id다(없으면 빈 값 — Show Log를 단다).
+    using FailureMessageLogFinder = Delegate<StringView(ProgressTaskId)>;
+
     ShellProgress(Allocator& allocator, EditorNotifications& notifications,
                   StatusBarProgressArea* statusBar) noexcept;
 
@@ -56,6 +60,13 @@ public:
 
     const ProgressDisplayModel& Model() const noexcept {
         return model_;
+    }
+
+    // 실패 알림의 링크를 고를 finder를 단다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절
+    // d3-D3 — 저장 compile이 진단과 함께 실패하면 Show Message Log). 빈 finder는 뗀다. finder가
+    // listing을 주지만 링크를 달지 못하면(등록부 없음) Show Log다.
+    void SetFailureMessageLogFinder(FailureMessageLogFinder&& finder) noexcept {
+        messageLogFinder_ = Move(finder);
     }
 
     // 지금 남아 있는 실패 알림 수다(self-test — 사라진 알림은 다음 Pull에서 빠진다).
@@ -127,6 +138,7 @@ private:
     // Pull이 마지막으로 상태 표시줄에 옮긴 요약이다(바뀐 때만 옮긴다).
     StatusBarProgressSummary applied_;
     Array<KeptFailure> kept_;
+    FailureMessageLogFinder messageLogFinder_;
     uint64 nextKey_ = 1;
     bool hubWarned_ = false;
     // 진행 창 재료다(AttachWindows 전이면 창을 열지 않는다).

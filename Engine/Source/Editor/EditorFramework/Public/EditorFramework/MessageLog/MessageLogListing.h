@@ -1,0 +1,93 @@
+#pragma once
+
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Core/Text/StringView.h>
+#include <Localization/Text.h>
+
+namespace rocks {
+
+class StringBuilderBase;
+
+} // namespace rocks
+
+namespace rocks::ui {
+
+class MenuBuilder;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 메시지 하나의 심각도다(UE EMessageSeverity의 Error·Warning·Info).
+enum class MessageLogSeverity : uint8 {
+    Error,
+    Warning,
+    Info,
+};
+
+// 메시지의 원천 위치다. line이 0이면 줄 위치가 없고, path도 비면 위치가 없다.
+struct MessageLogLocation {
+    StringView path{};
+    // 1부터다(0은 줄 위치 없음).
+    uint32 line = 0;
+    // 1부터다(0은 줄의 처음).
+    uint32 column = 0;
+
+    bool HasPath() const noexcept {
+        return !path.IsEmpty();
+    }
+};
+
+// listing이 보여 주는 메시지 하나다. 글은 view이고 listing의 Version이 바뀌기 전까지 유효하다.
+struct MessageLogMessageView {
+    MessageLogSeverity severity = MessageLogSeverity::Info;
+    // 진단 코드다(비면 행에 칸이 없다).
+    StringView code{};
+    // 메시지 본문이다(한 줄로 보인다).
+    StringView text{};
+    MessageLogLocation location{};
+};
+
+// Message Log 패널에 보이는 메시지 목록 하나다(Docs/Design/ScriptRuntime/37-EI6f4d.ko.md 32.126절
+// d3-D1 — UE IMessageLogListing 대응). 모델을 가진 쪽이 구현한다(메시지를 복사해 쌓지 않는다).
+// MessageLogRegistry에 이름으로 등록하면 패널 왼쪽 범주 목록에 오른다.
+//
+// 사용 예:
+//   class BuildListing final : public MessageLogListing {
+//       uint64 Version() const noexcept override { return results_.Version(); }
+//       usize Count() const noexcept override { return results_.Count(); }
+//       MessageLogMessageView At(usize index) const noexcept override { ... }
+//       Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept override;
+//   };
+//   (void)registry.Register("Build", Text(BuildLogNameText), listing);
+//
+// 수명: 등록부에 있는 동안 산다(사라지기 전에 Unregister). UI 스레드에서만 부른다.
+class MessageLogListing {
+public:
+    virtual ~MessageLogListing() = default;
+
+    // 메시지나 상태 글이 바뀔 때마다 오르는 값이다(패널이 다시 지을지 본다).
+    virtual uint64 Version() const noexcept = 0;
+    // 메시지 수다.
+    virtual usize Count() const noexcept = 0;
+    // index(< Count) 메시지다.
+    virtual MessageLogMessageView At(usize index) const noexcept = 0;
+    // index 메시지의 복사 글(한 줄, 줄바꿈 없이)을 out에 덧붙인다(Copy·Ctrl+C). 실패는 builder
+    // 계약대로다.
+    virtual Result<void> AppendCopyText(usize index, StringBuilderBase& out) const noexcept = 0;
+
+    // 메시지 목록 위 줄의 상태 글이다(compile 중·빠진 메시지 등). 무효 Text면 칸이 없다.
+    virtual Text StatusText() const noexcept {
+        return Text();
+    }
+
+    // 행 메뉴(Copy·Open Source 뒤)에 이 listing의 항목을 더한다. selected는 고른 메시지
+    // index다(보이는 순서, 비지 않음).
+    virtual void AddRowMenuEntries(ui::MenuBuilder& menu, Span<const usize> selected) noexcept {
+        (void)menu;
+        (void)selected;
+    }
+};
+
+} // namespace rocks::editor
