@@ -62,7 +62,7 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Internal") int32 secret = 0;
     ROCKS_PROPERTY(Edit) String note;
     ROCKS_PROPERTY(Edit) Name tag;
-    ROCKS_PROPERTY(Edit, Category = "Behavior") Array<int32> values;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Help = "Values to keep.") Array<int32> values;
     ROCKS_PROPERTY(Edit, Category = "Behavior") InspectorProbeMode mode = InspectorProbeMode::Idle;
     ROCKS_PROPERTY() int32 notShown = 0;
 };

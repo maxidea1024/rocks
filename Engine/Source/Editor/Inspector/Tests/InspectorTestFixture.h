@@ -9,8 +9,13 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <Localization/Catalog.h>
+#include <Localization/CultureTag.h>
+#include <Localization/Text.h>
+#include <Localization/TextContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -198,6 +203,41 @@ inline ui::PropertyGridItem Describe(const editor::InspectorSource& source, uint
     ui::PropertyGridItem item;
     CHECK(source.Describe(key, item));
     return item;
+}
+
+// 시험 catalog 하나짜리 "de" 해석 문맥이다(Docs/Design/Localization 6.2절 LZ5a3b1 — 행 이름 번역
+// 시험). 만들지 못하면 Fatal이다.
+inline TextContextSnapshot GermanTextContext(Span<const CatalogEntry> entries) noexcept {
+    auto catalog = CatalogSnapshot::Create("de", 1, entries);
+    if (!catalog) {
+        platform::Fatal("The Inspector test catalog could not be created");
+    }
+
+    auto culture = CultureTag::Parse("de");
+    if (!culture) {
+        platform::Fatal("The Inspector test culture could not be parsed");
+    }
+
+    auto context = TextContextSnapshot::Create(culture.Value(),
+                                               Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    if (!context) {
+        platform::Fatal("The Inspector test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
+// text를 context로 푼 글자다(풀지 못하면 CHECK 실패와 빈 글자).
+inline String ShownText(const Text& text, const TextContextSnapshot& context,
+                        Allocator& allocator) noexcept {
+    String out(allocator);
+    auto shown = ResolveText(text, context);
+    CHECK(shown.IsOk());
+    if (shown) {
+        CHECK(out.TryAssign(shown.Value().value.View()).IsOk());
+    }
+
+    return out;
 }
 
 } // namespace rocks::inspector_test_fixture
