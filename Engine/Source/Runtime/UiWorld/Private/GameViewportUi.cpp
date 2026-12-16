@@ -490,7 +490,15 @@ Result<void> GameViewportUi::NoteWindowEvent(ObjectHandle player,
         return Result<void>::Success();
     }
 
-    const auto* entry = player.IsNull() ? nullptr : FindPlayer(player);
+    // null 플레이어(거르기 실패 경로 — 플레이어 표를 믿을 수 없음)는 첫 플레이어 layer의 사용자다.
+    // 창 사건은 키보드·마우스의 첫 플레이어 몫이라 MouseLeave의 hover 지우기가 그 사용자에게 간다.
+    const PlayerEntry* entry = nullptr;
+    if (!player.IsNull()) {
+        entry = FindPlayer(player);
+    } else if (!entries_.IsEmpty()) {
+        entry = &entries_[0];
+    }
+
     input::InputEvent routed = event;
     routed.userId = entry != nullptr ? entry->user : GameViewportUnroutedUser;
     auto noted = RouteWindow(routed);

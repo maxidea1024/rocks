@@ -25,9 +25,10 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
                : -1;
 }
 
-// 거르기가 실패해 호스트가 이 프레임을 버릴 때 창 사건만은 viewport·UI에 알린다(51.6절 개정 29 —
-// capture·hover·팝업이 남지 않게). 할당하지 않는 반복이고 이미 알린 사건은 결과가 같다. 플레이어를
-// 믿을 수 없으므로 focus 없는 별도 사용자로 알린다.
+// 거르기가 실패해 호스트가 이 프레임을 버릴 때 아직 알리지 않은 창 사건만은 viewport·UI에
+// 알린다(51.6절 개정 29·31 — capture·hover·팝업이 남지 않게). 이미 알린 앞 사건을 다시 알리면 뒤
+// 사건(누름)이 건 capture를 풀므로 events는 알리지 않은 나머지다. 할당하지 않는 반복이다. 플레이어
+// 표를 믿을 수 없으므로 null 플레이어로 알린다(viewport가 첫 플레이어 layer의 사용자를 쓴다).
 void GameInputNoteWindowEvents(GameViewportUi& viewport,
                                Span<const input::InputEvent> events) noexcept {
     for (const input::InputEvent& event : events) {
@@ -61,7 +62,8 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
     // 2. 사건마다 빌림 없이 UI로 보내고 게임 몫을 정한다. 처리기가 플레이어를 지우거나 World를
     // 바꿀 수 있으므로 UI로 보낸 뒤에는 다시 모은다.
-    for (const input::InputEvent& event : events) {
+    for (usize eventIndex = 0; eventIndex < events.Size(); ++eventIndex) {
+        const input::InputEvent& event = events[eventIndex];
         const int32 pad = GameInputPadOf(event);
         const Player* target = nullptr;
         for (uint32 index = 0; index < players.count; ++index) {
@@ -87,7 +89,9 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
             }
 
             if (auto gathered = Gather(client, players); !gathered) {
-                GameInputNoteWindowEvents(viewport, events);
+                // 이 사건은 라우팅했지만 아직 알리지 않았다 — 이것부터 알린다.
+                GameInputNoteWindowEvents(viewport,
+                                          events.Slice(eventIndex, events.Size() - eventIndex));
                 return gathered;
             }
         }
@@ -122,8 +126,8 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
 
     for (uint32 order = 0; order < pendingCount; ++order) {
         if (order > 0) {
+            // 2단계가 모든 창 사건을 이미 알렸다.
             if (auto gathered = Gather(client, players); !gathered) {
-                GameInputNoteWindowEvents(viewport, events);
                 return gathered;
             }
         }
