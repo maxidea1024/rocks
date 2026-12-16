@@ -7,9 +7,11 @@
 #include <TestSupport/Test.h>
 
 // PU4f2c1 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/06.12.16-AddVelocity.ko.md —
-// PUD105, 리뷰 24.39절): 스크립트 변수 기본값 모드 Binding(즉시 상수 아님·override·입구 맵·떨어진
-// 값 기록·옛 위치 고침·실패·무시되는 경우·별칭·깊이·단계 틀·생성 단계 0), FailIfPreviouslyNotSet
-// (진단 없는 경우만 — 숨은 기록은 앞선 쓰기가 아님), Custom·속성 이름 변수 막음, 컴파일러 판.
+// PUD105, 리뷰 24.39절·구현 리뷰 24.40절): 스크립트 변수 기본값 모드 Binding(즉시 상수 아님·
+// override·입구 맵·떨어진 값 기록·옛 위치 고침·컴파일 상수 binding·실패·무시되는 경우·별칭·깊이·
+// 둘째 마디 Module·입구 별칭 문맥·단계 틀·생성 단계 0), FailIfPreviouslyNotSet(진단 없는 경우만 —
+// 숨은 기록은 앞선 쓰기가 아니고 뒤 보이는 읽기도 바꾸지 않음, 입구는 진단하지 않음, 숨음은 노드
+// 틀 표), Custom·속성 이름 변수 막음, 컴파일러 판.
 namespace rocks::plume_compiler_test {
 
 namespace {
@@ -30,6 +32,7 @@ constexpr float ModeOwner[ModePositionComponents] = {1.5f, -2.0f, 4.25f};
 constexpr uint64 ModeModuleScript = 1;
 constexpr uint64 ModeOtherScript = 2;
 constexpr uint64 ModeInnerScript = 3;
+constexpr uint64 ModeThirdScript = 4;
 // PU4f2c1이 올린 컴파일러 판이다(맵 읽기가 기본값 모드를 따른다).
 constexpr uint32 ModeCompilerVersion = 5;
 
@@ -81,11 +84,11 @@ void ModeReadModule(ScriptDoc& callee, StringView input, StringView type, String
     callee.Connect(set, "Dest", shell.output, "Source");
 }
 
-// 앞 쓰기(front — 비면 없음) → 모듈 호출들(Mod·Other 차례) → 출력 단계다. 출력 노드 id다.
-// front는 frontName(float)에 frontValue를 쓴다.
+// 앞 쓰기(front — 비면 없음) → 모듈 호출들(Mod·Other·Third 차례) → 출력 단계다. 출력 노드
+// id다. front는 frontName(float)에 frontValue를 쓴다.
 Guid ModeStage(ScriptDoc& doc, PlumeScriptRole role, std::initializer_list<uint64> scripts,
                StringView frontName = StringView(), float frontValue = 0.0f) noexcept {
-    constexpr StringView callNames[] = {"Mod", "Other"};
+    constexpr StringView callNames[] = {"Mod", "Other", "Third"};
     const Guid map = doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter);
     Guid last = map;
     StringView lastPin = "Output";
@@ -150,6 +153,39 @@ PlumeCompiledScript ModeSpeedCompile(ScriptEnv& env, Span<const PlumeCompileVari
     ScriptDoc doc(env);
     doc.scripts = &scripts;
     doc.rapidIteration = rapidIteration;
+    const Guid output =
+        ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript}, frontName, frontValue);
+    return ModeCompile(doc, output);
+}
+
+// 바깥(깊이 1) 모듈이다: Particles.Age = ModeModuleAge를 쓴 뒤 안쪽 모듈(Inner)을 부른다.
+void ModeOuterModule(ScriptDoc& outer) noexcept {
+    const ModuleShell shell = MakeModuleShell(outer);
+    const Guid setAge = outer.MapSet({{"Particles.Age", "float"}});
+    outer.SetValue(setAge, "Particles.Age", FloatBytes({ModeModuleAge}));
+    const Guid call = ModuleCall(outer, "Inner", CallScriptId(ModeInnerScript));
+    outer.Connect(shell.map, "Output", setAge, "Source");
+    outer.Connect(setAge, "Dest", call, "Source");
+    outer.Connect(call, "Dest", shell.output, "Source");
+}
+
+// Mod(바깥 — ModeOuterModule, outerVariables) → Inner(안쪽 — float input을 읽어 Particles.Mass에
+// 쓴다, stored면 저장 기본값 ModeStored, innerVariables) 갱신 단계다. 단계 앞 쓰기는 frontName =
+// frontValue다(비면 없음).
+PlumeCompiledScript ModeDepthCompile(ScriptEnv& env, StringView input,
+                                     Span<const PlumeCompileVariable> outerVariables,
+                                     Span<const PlumeCompileVariable> innerVariables,
+                                     StringView frontName, float frontValue,
+                                     bool stored = false) noexcept {
+    ScriptDoc outer(env);
+    ModeOuterModule(outer);
+    ScriptDoc inner(env);
+    ModeReadModule(inner, input, "float", "Particles.Mass", stored);
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(ModeModuleScript), outer, outerVariables);
+    scripts.Add(CallScriptId(ModeInnerScript), inner, innerVariables);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
     const Guid output =
         ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript}, frontName, frontValue);
     return ModeCompile(doc, output);
@@ -388,30 +424,10 @@ TEST(PlumeCompiler_DefaultModeBindingDepth) {
     // 보인다). 별칭 없는 이름(Transient.Speed)은 깊이 1 모듈의 표와 입구(단계 앞 쓰기 값)로 푼다.
     // 안쪽 함수 자기 표의 별칭 없는 이름 모드는 PU17까지 UnsupportedFeature다.
     ScriptEnv env;
-    // 바깥(깊이 1): Age = ModeModuleAge를 쓴 뒤 안쪽 모듈을 부른다.
-    ScriptDoc outer(env);
-    {
-        const ModuleShell shell = MakeModuleShell(outer);
-        const Guid setAge = outer.MapSet({{"Particles.Age", "float"}});
-        outer.SetValue(setAge, "Particles.Age", FloatBytes({ModeModuleAge}));
-        const Guid call = ModuleCall(outer, "Inner", CallScriptId(ModeInnerScript));
-        outer.Connect(shell.map, "Output", setAge, "Source");
-        outer.Connect(setAge, "Dest", call, "Source");
-        outer.Connect(call, "Dest", shell.output, "Source");
-    }
-
     const auto run = [&](StringView input, Span<const PlumeCompileVariable> outerVariables,
                          Span<const PlumeCompileVariable> innerVariables) noexcept {
-        ScriptDoc inner(env);
-        ModeReadModule(inner, input, "float", "Particles.Mass");
-        ScriptLibrary scripts;
-        scripts.Add(CallScriptId(ModeModuleScript), outer, outerVariables);
-        scripts.Add(CallScriptId(ModeInnerScript), inner, innerVariables);
-        ScriptDoc doc(env);
-        doc.scripts = &scripts;
-        const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript},
-                                      "Particles.Age", ModeFrontAge);
-        return ModeCompile(doc, output);
+        return ModeDepthCompile(env, input, outerVariables, innerVariables, "Particles.Age",
+                                ModeFrontAge);
     };
 
     const PlumeCompileVariable innerSpeed[] = {ModeVariable(
@@ -433,6 +449,101 @@ TEST(PlumeCompiler_DefaultModeBindingDepth) {
     const PlumeCompiledScript own =
         run("Transient.Speed", Span<const PlumeCompileVariable>(), transient);
     CHECK(OnlyMessage(own, PlumeCompileMessageCode::UnsupportedFeature, "Transient.Speed"));
+}
+
+TEST(PlumeCompiler_DefaultModeBindingDepthModuleSecond) {
+    // 깊이 2의 둘째 마디 Module 이름(Local.Module.Speed)은 모듈 별칭 이름이라 안쪽 표·안쪽 입구에서
+    // 푼다(바깥 모듈이 호출 앞에 쓴 Age — 24.40절 리뷰 2). 바깥 표의 같은 이름 항목은 보지 않는다
+    // (Value — 쓰지 않은 이름은 0).
+    ScriptEnv env;
+    const PlumeCompileVariable speed[] = {ModeVariable(
+        env, "Local.Module.Speed", PlumeTypes::Float, PlumeDefaultMode::Binding, "Particles.Age")};
+    const PlumeCompiledScript inner =
+        ModeDepthCompile(env, "Local.Module.Speed", Span<const PlumeCompileVariable>(), speed,
+                         "Particles.Age", ModeFrontAge);
+    REQUIRE(inner.succeeded);
+    CHECK(inner.messages.IsEmpty());
+    CHECK(ModeRun(inner, "Particles.Mass") == ModeModuleAge);
+
+    const PlumeCompiledScript outer =
+        ModeDepthCompile(env, "Local.Module.Speed", speed, Span<const PlumeCompileVariable>(),
+                         "Particles.Age", ModeFrontAge);
+    REQUIRE(outer.succeeded);
+    CHECK(outer.messages.IsEmpty());
+    CHECK(ModeRun(outer, "Particles.Mass") == 0.0f);
+}
+
+TEST(PlumeCompiler_DefaultModeBindingEntryAliasContext) {
+    // 입구가 깊이 1 표로 푸는 binding 이름은 깊이 1 문맥으로 별칭을 푼다(Module.Base → Mod.Base, 단계
+    // 앞 쓰기 값 — 24.40절 리뷰 5. 안쪽 문맥이면 Mod.Inner.Base라 0이다).
+    ScriptEnv env;
+    const PlumeCompileVariable speed[] = {ModeVariable(
+        env, "Transient.Speed", PlumeTypes::Float, PlumeDefaultMode::Binding, "Module.Base")};
+    const PlumeCompiledScript compiled =
+        ModeDepthCompile(env, "Transient.Speed", speed, Span<const PlumeCompileVariable>(),
+                         "Mod.Base", ModeBase);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(ModeRun(compiled, "Particles.Mass") == ModeBase);
+}
+
+TEST(PlumeCompiler_DefaultModeBindingCompileConstant) {
+    // binding 이름이 컴파일 상수면 그 값이다(UE 안쪽 HandleParameterRead가 상수 길을 먼저 본다 —
+    // 24.40절 리뷰 1): vec3 변수가 Engine.Emitter.SimulationPosition에 묶이면 로컬 공간은 0(uniform
+    // 없음), 월드 공간은 소유자 위치(Engine.Owner.Position uniform)다.
+    ScriptEnv env;
+    for (const bool localSpace : {true, false}) {
+        ScriptDoc callee(env);
+        ModeReadModule(callee, "Module.Origin", "vec3", "Particles.Velocity");
+        const PlumeCompileVariable bound[] = {
+            ModeVariable(env, "Module.Origin", PlumeTypes::Vec3, PlumeDefaultMode::Binding,
+                         "Engine.Emitter.SimulationPosition")};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(ModeModuleScript), callee, bound);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        doc.localSpace = localSpace;
+        const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
+        const PlumeCompiledScript compiled = ModeCompile(doc, output);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(ModeUniform(compiled, "Engine.Emitter.SimulationPosition") == nullptr);
+        const PlumeCompiledUniform* owner = ModeUniform(compiled, "Engine.Owner.Position");
+        CHECK((owner != nullptr) == !localSpace);
+        ScriptRun run(compiled, ModeRows);
+        if (owner != nullptr) {
+            for (uint32 component = 0; component < ModePositionComponents; ++component) {
+                run.SetUniform("Engine.Owner.Position", component, FloatBits(ModeOwner[component]));
+            }
+        }
+
+        run.Execute();
+        for (uint32 component = 0; component < ModePositionComponents; ++component) {
+            CHECK(run.OutFloat("Particles.Velocity", component, 0) ==
+                  (localSpace ? 0.0f : ModeOwner[component]));
+        }
+    }
+
+    // bool 변수가 Emitter.LocalSpace에 묶이면 요청 표지 값으로 접힌다(uniform 없음).
+    for (const bool localSpace : {true, false}) {
+        ScriptDoc callee(env);
+        ModeReadModule(callee, "Module.Local", "bool", "Particles.Flag");
+        const PlumeCompileVariable bound[] = {ModeVariable(
+            env, "Module.Local", PlumeTypes::Bool, PlumeDefaultMode::Binding, "Emitter.LocalSpace")};
+        ScriptLibrary scripts;
+        scripts.Add(CallScriptId(ModeModuleScript), callee, bound);
+        ScriptDoc doc(env);
+        doc.scripts = &scripts;
+        doc.localSpace = localSpace;
+        const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript});
+        const PlumeCompiledScript compiled = ModeCompile(doc, output);
+        REQUIRE(compiled.succeeded);
+        CHECK(compiled.messages.IsEmpty());
+        CHECK(compiled.uniforms.IsEmpty());
+        ScriptRun run(compiled, ModeRows);
+        run.Execute();
+        CHECK((run.OutInt("Particles.Flag", 0, 0) != 0) == localSpace);
+    }
 }
 
 TEST(PlumeCompiler_DefaultModeStageFrame) {
@@ -579,6 +690,71 @@ TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetHiddenRecord) {
         CHECK(compiled.messages.IsEmpty());
         CHECK(ModeRun(compiled, "Particles.Lifetime") == ModeStored);
     }
+}
+
+TEST(PlumeCompiler_DefaultModeHiddenRecordStaysHidden) {
+    // 숨은 기록을 뒤 보이는 읽기(Value)가 다시 읽어도 명시 정의가 되지 않는다(UE는 기록이 없을 때만
+    // RecordParamMapDefinedAttributeToNamespaceVar를 부른다 — 24.40절 리뷰 4 기각): 세 번째 모듈의
+    // FailIfPreviouslyNotSet 읽기는 UnsupportedFeature다.
+    ScriptEnv env;
+    ScriptDoc first(env);
+    ModeReadModule(first, "Transient.Foo", "float", "Particles.Mass");
+    ScriptDoc second(env);
+    ModeReadModule(second, "Transient.Foo", "float", "Particles.Lifetime", true);
+    ScriptDoc third(env);
+    ModeReadModule(third, "Transient.Foo", "float", "Particles.Age");
+    const PlumeCompileVariable bound[] = {ModeVariable(
+        env, "Transient.Foo", PlumeTypes::Float, PlumeDefaultMode::Binding, "Engine.DeltaTime")};
+    const PlumeCompileVariable fail[] = {ModeVariable(env, "Transient.Foo", PlumeTypes::Float,
+                                                      PlumeDefaultMode::FailIfPreviouslyNotSet)};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(ModeModuleScript), first, bound);
+    scripts.Add(CallScriptId(ModeOtherScript), second, Span<const PlumeCompileVariable>());
+    scripts.Add(CallScriptId(ModeThirdScript), third, fail);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid output = ModeStage(doc, PlumeScriptRole::ParticleUpdate,
+                                  {ModeModuleScript, ModeOtherScript, ModeThirdScript});
+    CHECK(OnlyMessage(ModeCompile(doc, output), PlumeCompileMessageCode::UnsupportedFeature,
+                      "Transient.Foo"));
+}
+
+TEST(PlumeCompiler_DefaultModeEntryDefaultsOwnTable) {
+    // 깊이 2의 별칭 없는 이름을 깊이 1 표로 푸는 입구는 FailIfPreviouslyNotSet을 진단하지 않는다(UE
+    // bIgnoreDefaultSetFirst — 안쪽 저장 기본값을 읽는다, 24.40절 리뷰 3).
+    ScriptEnv env;
+    const PlumeCompileVariable fail[] = {ModeVariable(env, "Transient.Foo", PlumeTypes::Float,
+                                                      PlumeDefaultMode::FailIfPreviouslyNotSet)};
+    const PlumeCompiledScript entry =
+        ModeDepthCompile(env, "Transient.Foo", fail, Span<const PlumeCompileVariable>(),
+                         StringView(), 0.0f, true);
+    REQUIRE(entry.succeeded);
+    CHECK(entry.messages.IsEmpty());
+    CHECK(ModeRun(entry, "Particles.Mass") == ModeStored);
+
+    // 숨은 기록인지는 안쪽 MapGet 그래프의 표다: 바깥 표 Binding이 정한 기록도 안쪽 표가 Value면
+    // 보이는 기본값 핀 기록이라 뒤 모듈의 FailIfPreviouslyNotSet 읽기가 통과한다(같은 값).
+    ScriptDoc outer(env);
+    ModeOuterModule(outer);
+    ScriptDoc inner(env);
+    ModeReadModule(inner, "Transient.Foo", "float", "Particles.Mass");
+    ScriptDoc other(env);
+    ModeReadModule(other, "Transient.Foo", "float", "Particles.Lifetime");
+    const PlumeCompileVariable bound[] = {ModeVariable(
+        env, "Transient.Foo", PlumeTypes::Float, PlumeDefaultMode::Binding, "Engine.DeltaTime")};
+    ScriptLibrary scripts;
+    scripts.Add(CallScriptId(ModeModuleScript), outer, bound);
+    scripts.Add(CallScriptId(ModeInnerScript), inner, Span<const PlumeCompileVariable>());
+    scripts.Add(CallScriptId(ModeOtherScript), other, fail);
+    ScriptDoc doc(env);
+    doc.scripts = &scripts;
+    const Guid output =
+        ModeStage(doc, PlumeScriptRole::ParticleUpdate, {ModeModuleScript, ModeOtherScript});
+    const PlumeCompiledScript compiled = ModeCompile(doc, output);
+    REQUIRE(compiled.succeeded);
+    CHECK(compiled.messages.IsEmpty());
+    CHECK(ModeRun(compiled, "Particles.Mass") == ModeDeltaTime);
+    CHECK(ModeRun(compiled, "Particles.Lifetime") == ModeDeltaTime);
 }
 
 TEST(PlumeCompiler_DefaultModeFailIfPreviouslyNotSetStatic) {
