@@ -3,6 +3,7 @@
 
 #if ROCKS_WITH_EDITOR_DATA
 
+#include "../Merge/TerrainMergeHeightAlpha.h"
 #include "TerrainEditDataInternal.h"
 
 #include <Core/Assert.h>
@@ -201,21 +202,17 @@ Result<TerrainEditAccess> TerrainEditData::ReadCombinedHeights(const Guid& layer
             const TerrainEditLayerState& state = layers_[index];
             const TerrainEditLayerData& data = ReadLayerData(component, state.layerGuid);
             TerrainHeightMergeLayer& layer = mergeLayers[index];
+            auto alpha = terrain_merge_height_alpha::HeightAlphaInput(
+                state.heightBlendMode, data.heightAlpha.View(), vertexCount, zeroAlpha);
+            if (!alpha) {
+                return ReadResult::Failure(alpha.Error());
+            }
+
             layer.heights = data.heights.View();
-            layer.heightAlpha = data.heightAlpha.View();
+            layer.heightAlpha = alpha.Value();
             layer.blendMode = state.heightBlendMode;
             layer.alpha = state.heightAlpha;
             layer.visible = state.visible;
-            if (state.heightBlendMode != TerrainHeightBlendMode::Additive &&
-                data.heightAlpha.Size() == 0) {
-                if (zeroAlpha.Size() == 0) {
-                    if (auto resized = zeroAlpha.TryResize(vertexCount); !resized) {
-                        return ReadResult::Failure(resized.Error());
-                    }
-                }
-
-                layer.heightAlpha = zeroAlpha.View();
-            }
         }
 
         const Span<uint16> output = combined.View().Mid(slot * vertexCount, vertexCount);

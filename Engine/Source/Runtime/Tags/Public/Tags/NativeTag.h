@@ -90,6 +90,14 @@ ROCKS_TAGS_API NativeTagBindReport BindNativeTags(const TagDictionary& dictionar
 // 사전이면 아무것도 하지 않는다.
 ROCKS_TAGS_API void UnbindNativeTags(const TagDictionary& dictionary) noexcept;
 
+// dictionary가 결합 목록에 있는지다(Docs/Design/TagDictionary.ko.md 7절 바깥 사전 — 남이 결합한
+// 사전을 빌리는 Engine이 확인한다). 다른 스레드가 같은 사전을 결합·해제하는 중이면 그 앞뒤 어느
+// 쪽이다.
+//
+// 사용 예:
+//   if (!IsNativeTagsBound(*config.sharedTags)) { ... InvalidArgument ... }
+ROCKS_TAGS_API bool IsNativeTagsBound(const TagDictionary& dictionary) noexcept;
+
 } // namespace rocks::tags
 
 #define ROCKS_DEFINE_TAG(variable, name)                                                           \
