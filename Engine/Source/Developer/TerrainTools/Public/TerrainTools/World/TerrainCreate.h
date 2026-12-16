@@ -31,9 +31,11 @@ class World;
 //
 // 오류: 입력 오류(sizing.Validate 실패, 한 변 component 수가 min(256, ⌊8191 / component quad
 // 수⌋)를 넘음, heights 길이, 유한하지 않은 자리·단위가 아닌 회전·0 scale, None이거나 겹치는 칠
-// layer 이름)는 InvalidArgument와 Warning이고 아무것도 만들지 않는다. GUID·할당·이름 pool
-// 없음(NotReady)·Spawn·준비·등록 실패는 원인 Error와 그 오류이고 Actor를 남기지 않는다. 병합 예약
-// 실패는 Error와 그 오류이고 Actor는 남는다(호출자가 Transaction을 Cancel한다).
+// layer 이름 — 256 상한은 Validate가 먼저 본다)는 InvalidArgument와 Warning이고 아무것도 만들지
+// 않는다. 이름 pool 없음(NotReady)·지형 색인 없음(NotFound)·GUID·할당·Spawn·준비 실패는 원인
+// Error와 그 오류이고 Actor를 남기지 않는다. 색인이 주인과 모든 component를 받지 못하면(등록 hook
+// 거부) Error와 InvalidArgument이고 Actor를 파괴 요청한다. 병합 예약 실패는 Error와 그 오류이고
+// Actor는 남는다(호출자가 Transaction을 Cancel한다).
 //
 // 사용 예:
 //   TerrainCreateParams params;

@@ -31,7 +31,7 @@
 #include <Terrain/EditLayers/TerrainEditLayer.generated.h>
 #include <Terrain/EditLayers/TerrainStandardLayer.generated.h>
 #include <Terrain/TerrainAllocator.h>
-#include <Terrain/TerrainHeightCodec.h>
+#include <Terrain/World/TerrainInfo.h>
 #include <Terrain/World/TerrainMergeKind.h>
 #include <Terrain/World/TerrainWorldSubsystem.h>
 #include <TerrainTools/Edit/TerrainChangeSink.h>
@@ -68,7 +68,7 @@ Result<void> TerrainCreateCheckInput(const TerrainCreateParams& params,
     const TerrainSizing& sizing = params.sizing;
     if (!sizing.Validate()) {
         return TerrainCreateRefuse("the size is out of range (subsection quads 7, 15, 31, 63, 127 "
-                                   "or 255, 1 or 2 subsections, at least one component per side)");
+                                   "or 255, 1 or 2 subsections, 1 to 256 components per side)");
     }
 
     const int32 maxComponents = TerrainCreateMaxComponents(sizing.ComponentSizeQuads());
@@ -169,7 +169,8 @@ public:
             return made;
         }
 
-        step = StringView("register the terrain");
+        // 다음은 sink의 FinishSpawning이다(기록 sink는 그 앞뒤로 제 일을 더 할 수 있다).
+        step = StringView("finish spawning the terrain owner");
         return Result<void>::Success();
     }
 
@@ -278,6 +279,34 @@ Result<ObjectHandle> TerrainCreateFailed(StringView what, ErrorCode error) noexc
     return Result<ObjectHandle>::Failure(error);
 }
 
+// 지형 색인이 주인과 모든 component를 받았는지 본다(등록 hook은 실패를 Terrain Error로만 남기고
+// FinishSpawning은 성공한다 — 8.5절 TN2d3 "실패"). 아니면 Actor를 파괴 요청하고 원인 Error와
+// InvalidArgument다.
+Result<void> TerrainCreateCheckRegistered(World& world, const TerrainWorldSubsystem& subsystem,
+                                          const Guid& terrainGuid, ObjectHandle terrain,
+                                          usize componentCount) noexcept {
+    const TerrainInfo* info = subsystem.FindInfo(terrainGuid);
+    const usize registered = info != nullptr ? info->ComponentCount() : 0;
+    if (info != nullptr && info->Owner() == terrain && registered == componentCount) {
+        return Result<void>::Success();
+    }
+
+    Log::Error(LogTerrainTools,
+               "Terrain creation could not register the terrain: the terrain index has {Count} of "
+               "{Expected} components{Owner}",
+               registered, componentCount,
+               info != nullptr && info->Owner() == terrain ? StringView()
+                                                           : StringView(" and not the owner"));
+    if (auto destroyed = world.DestroyActor(terrain); !destroyed) {
+        Log::Error(LogTerrainTools,
+                   "Terrain creation could not destroy the terrain owner it failed to register: "
+                   "{Error}",
+                   ErrorCodeName(destroyed.Error()));
+    }
+
+    return Result<void>::Failure(ErrorCode::InvalidArgument);
+}
+
 } // namespace
 
 Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& params,
@@ -291,6 +320,13 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
         Log::Error(LogTerrainTools,
                    "Cannot create a terrain: the world object registry has no name pool");
         return Result<ObjectHandle>::Failure(ErrorCode::NotReady);
+    }
+
+    // 지형 색인이 없으면 등록되지 않으므로 아무것도 만들지 않는다.
+    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        Log::Error(LogTerrainTools, "Cannot create a terrain: the world has no terrain subsystem");
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
     }
 
     auto terrainGuid = TryNewGuid();
@@ -354,13 +390,10 @@ Result<ObjectHandle> CreateTerrain(World& world, const TerrainCreateParams& para
         return TerrainCreateFailed(prepare.step, spawned.Error());
     }
 
-    TerrainWorldSubsystem* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
-    if (subsystem == nullptr) {
-        Log::Error(LogTerrainTools,
-                   "Terrain {Terrain} was created but the world has no terrain subsystem to merge "
-                   "it",
-                   terrainGuid.Value());
-        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    if (auto registered = TerrainCreateCheckRegistered(world, *subsystem, terrainGuid.Value(),
+                                                       spawned.Value(), componentCount);
+        !registered) {
+        return Result<ObjectHandle>::Failure(registered.Error());
     }
 
     if (auto requested = subsystem->RequestFullMerge(

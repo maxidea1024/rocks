@@ -1,7 +1,7 @@
 // 새 지형 만들기 시험이다(Docs/Design/Terrain 10장 TN2d3 — 에디터 데이터 빌드): 크기 경계와 입력
 // 거부(아무것도 만들지 않음), 만든 지형의 등록·proxy 값·칠 layer 순서·기본 layer, component 경계 줄
-// 높이, Actor 자리(가운데 맞춤·회전·scale), 전체 병합 예약과 병합 처리 뒤 높이, 준비 실패 뒤 남는
-// Actor 없음.
+// 높이, Actor 자리(가운데 맞춤·회전·scale), 전체 병합 예약과 병합 처리 뒤 높이, 실패(이름 pool·지형
+// 색인 없음, Spawn 거부, 준비 실패 뒤 남는 Actor 없음).
 #include <Base/Compiler.h>
 
 #if ROCKS_WITH_EDITOR_DATA
@@ -23,6 +23,12 @@ namespace rocks::test::terrain_edit_layer_ops::create_tests_file {
 // 작은 지형이다: subsection 7 quad 하나 → component 7 quad, 2 × 2 component.
 inline constexpr int32 CreateSubsectionQuads = 7;
 inline constexpr int32 CreateComponents = 2;
+// 정사각이 아닌 지형의 X component 수다(3 × 2 — 행 우선 순서와 X·Y 반 크기를 따로 본다).
+inline constexpr int32 CreateWideComponents = 3;
+// 가운데 맞춤 나눗수다(UE Offset — 한 변 quad 수 / 2.0).
+inline constexpr double CreateCenterDivisor = 2.0;
+// 단위가 아닌 회전의 성분이다(길이 √0.5).
+inline constexpr double CreateNonUnitComponent = 0.5;
 // 큰 subsection과 그 한 변 component 상한이다(255 × 2 = 510 quad → ⌊8191 / 510⌋ = 16).
 inline constexpr int32 CreateLargeSubsectionQuads = 255;
 inline constexpr int32 CreateLargeSubsections = 2;
@@ -170,7 +176,7 @@ TEST(Terrain_CreateTerrainRefusals) {
     params.location.x = platform::PlatformMath::QuietNaN<double>();
     CreateRefused(scene, params, {}, "Cannot create a terrain: the location, rotation or scale");
     params = CreateSmallParams();
-    params.rotation = Quatd(0.0, 0.0, 0.5, 0.5);
+    params.rotation = Quatd(0.0, 0.0, CreateNonUnitComponent, CreateNonUnitComponent);
     CreateRefused(scene, params, {}, "Cannot create a terrain: the location, rotation or scale");
     params = CreateSmallParams();
     params.scale.y = 0.0;
@@ -189,15 +195,16 @@ TEST(Terrain_CreateTerrainRefusals) {
                   "Cannot create a terrain: paint layers 0 and 2 have the same name");
 }
 
-// 만든 지형: 색인 등록(주인·component 수·칸 범위·크기), proxy 값, 칠 layer 순서와 layerInfo, 기본
-// layer 하나("Layer"·TerrainStandardLayer_0·보임·잠기지 않음·alpha 1), component마다 그 칸
-// 높이(경계 줄은 이웃과 같은 값), Actor 자리(가운데 맞춤), 전체 병합 예약, 병합 처리 뒤 병합 높이 =
-// 가져온 높이와 높이 질의.
+// 만든 지형(3 × 2 component): 색인 등록(주인·component 수·칸 범위·크기), proxy 값, 칠 layer 순서와
+// layerInfo, 기본 layer 하나("Layer"·TerrainStandardLayer_0·보임·잠기지 않음·alpha 1),
+// component마다 그 칸 높이(경계 줄은 이웃과 같은 값), Actor 자리(X·Y 따로 가운데 맞춤), 전체 병합
+// 예약, 병합 처리 뒤 병합 높이 = 가져온 높이와 높이 질의.
 TEST(Terrain_CreateTerrain) {
     CreateScene scene;
     REQUIRE(scene.ready);
     World& world = scene.GetWorld();
     TerrainCreateParams params = CreateSmallParams();
+    params.sizing.componentCountX = CreateWideComponents;
     params.location = Vec3d(CreateLocationX, CreateLocationY, CreateLocationZ);
     const TerrainCreateTargetLayer layers[] = {{scene.fixture.Intern("Rock"), OpsRock},
                                                {scene.fixture.Intern("Grass"), OpsGrass},
@@ -246,18 +253,18 @@ TEST(Terrain_CreateTerrain) {
     REQUIRE(info != nullptr);
     CHECK(info->Owner() == terrain);
     CHECK(info->ComponentSizeQuads() == CreateSubsectionQuads);
-    CHECK(info->ComponentCount() == static_cast<usize>(CreateComponents * CreateComponents));
+    CHECK(info->ComponentCount() == static_cast<usize>(CreateWideComponents * CreateComponents));
     IntVec2 minimum;
     IntVec2 maximum;
     REQUIRE(info->ComponentBounds(minimum, maximum));
     CHECK((minimum == IntVec2{0, 0}));
-    CHECK((maximum == IntVec2{CreateComponents - 1, CreateComponents - 1}));
+    CHECK((maximum == IntVec2{CreateWideComponents - 1, CreateComponents - 1}));
 
     // component마다 그 칸 높이(경계 줄 포함)와 항목 하나.
     const usize width = static_cast<usize>(params.sizing.VertexCountX());
     const usize side = static_cast<usize>(CreateSubsectionQuads) + 1;
     for (int32 cy = 0; cy < CreateComponents; ++cy) {
-        for (int32 cx = 0; cx < CreateComponents; ++cx) {
+        for (int32 cx = 0; cx < CreateWideComponents; ++cx) {
             const ObjectHandle component = info->FindComponent(IntVec2{cx, cy});
             REQUIRE(!component.IsNull());
             CHECK(OpsEntryCount(world, component) == 1);
@@ -283,13 +290,16 @@ TEST(Terrain_CreateTerrain) {
         }
     }
 
-    // 가운데 맞춤: 14 quad × 100 cm의 반을 뺀다.
+    // 가운데 맞춤: (21, 14) quad × 100 cm의 반을 축마다 뺀다.
     const Optional<Transform> frame = scene.Subsystem().TerrainToWorld(guid);
     REQUIRE(frame.HasValue());
-    const double half =
-        static_cast<double>(params.sizing.QuadCountX()) / 2.0 * TerrainCreateParams::DefaultScale;
+    const double halfX = static_cast<double>(params.sizing.QuadCountX()) / CreateCenterDivisor *
+                         TerrainCreateParams::DefaultScale;
+    const double halfY = static_cast<double>(params.sizing.QuadCountY()) / CreateCenterDivisor *
+                         TerrainCreateParams::DefaultScale;
+    CHECK(halfX != halfY);
     CHECK(CreateNear(frame.Value().translation,
-                     Vec3d(CreateLocationX - half, CreateLocationY - half, CreateLocationZ)));
+                     Vec3d(CreateLocationX - halfX, CreateLocationY - halfY, CreateLocationZ)));
     CHECK(CreateNear(frame.Value().scale,
                      Vec3d(TerrainCreateParams::DefaultScale, TerrainCreateParams::DefaultScale,
                            TerrainCreateParams::DefaultScale)));
@@ -361,8 +371,10 @@ TEST(Terrain_CreateTerrainDefaultHeightsAndPlacement) {
 
     // 회전 Z 90도: (x, y) → (−y, x). 반 크기 (−14, −7) quad × scale (50, 200) = (−700, −1400) →
     // (1400, −700).
-    const double halfX = static_cast<double>(params.sizing.QuadCountX()) / 2.0 * CreateScaleX;
-    const double halfY = static_cast<double>(params.sizing.QuadCountY()) / 2.0 * CreateScaleY;
+    const double halfX =
+        static_cast<double>(params.sizing.QuadCountX()) / CreateCenterDivisor * CreateScaleX;
+    const double halfY =
+        static_cast<double>(params.sizing.QuadCountY()) / CreateCenterDivisor * CreateScaleY;
     const Optional<Transform> frame = scene.Subsystem().TerrainToWorld(guid);
     REQUIRE(frame.HasValue());
     CHECK(CreateNear(frame.Value().translation,
@@ -376,6 +388,7 @@ TEST(Terrain_CreateTerrainDefaultHeightsAndPlacement) {
 class CreateFailingSink final : public TerrainChangeSink {
 public:
     ObjectHandle actor{};
+    ObjectHandle layer{};
 
     Result<void> RecordChange(const TerrainChangeRecord& change) noexcept override {
         (void)change;
@@ -407,12 +420,18 @@ private:
                 return prepared;
             }
 
+            CHECK(world.With<Terrain>(spawned, [this](Terrain& value) noexcept {
+                if (!value.editLayers.IsEmpty()) {
+                    owner->layer = value.editLayers[0];
+                }
+            }));
             return Result<void>::Failure(ErrorCode::Cancelled);
         }
     };
 };
 
-// 준비가 실패하면 Actor를 파괴 요청하고 그 오류와 원인 Error 하나다(등록·병합 예약 없음).
+// 준비가 실패하면 Actor를 파괴 요청하고 그 오류와 원인 Error 하나다(등록·병합 예약 없음). 정리
+// 뒤(Settle·수집) Actor와 기본 layer는 남지 않는다.
 TEST(Terrain_CreateTerrainPrepareFailure) {
     CreateScene scene;
     REQUIRE(scene.ready);
@@ -426,8 +445,69 @@ TEST(Terrain_CreateTerrainPrepareFailure) {
     CHECK(scene.Subsystem().InfoCount() == 0);
     CHECK(scene.logs.ToolErrors() == 1);
     CHECK(scene.logs.LastToolError() ==
-          StringView("Terrain creation could not register the terrain: Cancelled"));
+          StringView("Terrain creation could not finish spawning the terrain owner: Cancelled"));
     CHECK(scene.logs.ToolWarnings() == 0);
+
+    REQUIRE(!sink.layer.IsNull());
+    // 파괴 큐는 Settle이 정리하고 주인 없는 기본 layer 객체 회수는 수집이 한다.
+    REQUIRE(world.Settle());
+    REQUIRE(TerrainTestCollect(world));
+    CHECK(!world.With<Terrain>(sink.actor, [](Terrain& value) noexcept { (void)value; }));
+    CHECK(!world.With<TerrainEditLayer>(sink.layer,
+                                        [](TerrainEditLayer& value) noexcept { (void)value; }));
+    CHECK(scene.Subsystem().InfoCount() == 0);
+}
+
+// Spawn이 거부하면(Level이 아닌 손잡이 — StaleHandle) 그 오류와 원인 Error 하나이고 새 지형은
+// 없다.
+TEST(Terrain_CreateTerrainSpawnFailure) {
+    CreateScene scene;
+    REQUIRE(scene.ready);
+    World& world = scene.GetWorld();
+    TerrainDiscardChangeSink sink;
+    auto first = CreateTerrain(world, CreateSmallParams(), {}, sink);
+    REQUIRE(first);
+    TerrainCreateParams params = CreateSmallParams();
+    params.level = first.Value();
+    auto created = CreateTerrain(world, params, {}, sink);
+    REQUIRE(!created);
+    CHECK(created.Error() == ErrorCode::StaleHandle);
+    CHECK(scene.Subsystem().InfoCount() == 1);
+    CHECK(scene.logs.ToolErrors() == 1);
+    CHECK(scene.logs.LastToolError() ==
+          StringView("Terrain creation could not spawn the terrain owner: StaleHandle"));
+    CHECK(scene.logs.ToolWarnings() == 0);
+}
+
+// 이름 pool이 없는 World는 NotReady, 지형 색인이 없는 World는 NotFound다(둘 다 Error 하나이고
+// 아무것도 만들지 않는다).
+TEST(Terrain_CreateTerrainWorldNotReady) {
+    {
+        TerrainTestLogs logs;
+        TerrainTestWorld fixture(WorldKind::Editor, true, false);
+        REQUIRE(fixture.Ready());
+        TerrainDiscardChangeSink sink;
+        auto created = CreateTerrain(*fixture.world, CreateSmallParams(), {}, sink);
+        REQUIRE(!created);
+        CHECK(created.Error() == ErrorCode::NotReady);
+        CHECK(fixture.Subsystem()->InfoCount() == 0);
+        CHECK(logs.ToolErrors() == 1);
+        CHECK(logs.LastToolError() ==
+              StringView("Cannot create a terrain: the world object registry has no name pool"));
+    }
+
+    TerrainTestLogs logs;
+    TerrainTestWorld fixture(WorldKind::Editor, false, true);
+    REQUIRE(fixture.Ready());
+    REQUIRE(fixture.Subsystem() == nullptr);
+    TerrainDiscardChangeSink sink;
+    auto created = CreateTerrain(*fixture.world, CreateSmallParams(), {}, sink);
+    REQUIRE(!created);
+    CHECK(created.Error() == ErrorCode::NotFound);
+    CHECK(logs.ToolErrors() == 1);
+    CHECK(logs.LastToolError() ==
+          StringView("Cannot create a terrain: the world has no terrain subsystem"));
+    CHECK(logs.ToolWarnings() == 0);
 }
 
 } // namespace rocks::test::terrain_edit_layer_ops::create_tests_file

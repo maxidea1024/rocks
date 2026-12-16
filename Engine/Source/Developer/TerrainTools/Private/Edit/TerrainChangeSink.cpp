@@ -1,5 +1,9 @@
 // 변경 sink의 기록하지 않는 구조 함수(Docs/Design/Terrain 5.5절 TN2d2a3·8.5절 TN2d3).
+#include "../TerrainToolsLog.h"
 #include "TerrainRegistrySubobject.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
 
 #include <Meta/TypeSchema.h>
 #include <Object/ConstructionContext.h>
@@ -68,7 +72,13 @@ Result<ObjectHandle> TerrainChangeSink::SpawnActor(World& world, TypeId type,
 
     if (!prepared) {
         // FinishSpawning 실패는 이미 정리 대기일 수 있다(중복 요청은 성공).
-        (void)world.DestroyActor(actor);
+        if (auto destroyed = world.DestroyActor(actor); !destroyed) {
+            Log::Error(LogTerrainTools,
+                       "Terrain change sink could not destroy the actor whose spawn failed: "
+                       "{Error}",
+                       ErrorCodeName(destroyed.Error()));
+        }
+
         return Result<ObjectHandle>::Failure(prepared.Error());
     }
 
