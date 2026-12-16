@@ -77,9 +77,11 @@ Result<EntityRef> NameTryoutNativeNode(Allocator& allocator, World& edit, Object
 
 // Tryout에 실리는 본문 노드 중 native 노드를 본문 노드 순서로 고르고 EntityRef와 블록을 out에
 // 채운다(40.8절 4). 후보는 편집 구성 본문(encoded)의 노드다 — 후보가 없으면 더 하지 않는다. 있으면
-// 그 본문을 Tryout과 같은 다시 쓰기(Strip·쿠킹 구성)로 돌려 실리는 후보만 남긴다.
+// 그 본문을 Tryout과 같은 다시 쓰기(Strip·쿠킹 구성)로 돌려 실리는 후보만 남긴다(binder는 그
+// 다시 쓰기의 임시 Registry에 — LevelPackage 3.7절 LP8b).
 Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHandle level,
                                     const LevelBodyEncodeResult& encoded,
+                                    const LevelScriptRegistryBinder* binder,
                                     TryoutLevelBody& out) noexcept {
     Array<ObjectHandle> candidates(allocator);
     for (const ObjectHandle candidate : encoded.nodes) {
@@ -124,7 +126,7 @@ Result<void> EncodeTryoutNativeData(Allocator& allocator, World& edit, ObjectHan
             WorldBodyTables{encoded.description.types.View(),
                             encoded.description.subobjects.View()},
             TryoutNativeCheckContext, TryoutLevelCopyUse, cooked, report, nullptr, &check, nullptr,
-            nullptr);
+            binder);
         !recoded) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data nodes could not be checked against the tryout "
@@ -232,6 +234,7 @@ Result<void> ReadTryoutNativeData(void* user, ObjectHandle level) noexcept {
 } // namespace
 
 Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandle level,
+                                  const LevelScriptRegistryBinder* binder,
                                   TryoutLevelBody& out) noexcept {
     out.level = AssetId{};
     out.bytes.Clear();
@@ -303,7 +306,8 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
 
 #if ROCKS_WITH_EDITOR_DATA
     // 리플렉션 밖 native 편집 데이터(40.8절 4). 실패하면 본문을 비운다(Tryout 시작 실패).
-    if (auto native = EncodeTryoutNativeData(allocator, edit, level, encoded, out); !native) {
+    if (auto native = EncodeTryoutNativeData(allocator, edit, level, encoded, binder, out);
+        !native) {
         Log::Error(LogTryoutLevelCopy,
                    "Level {Level} native edit data could not be copied for tryout: {Error}",
                    out.level.value, ErrorCodeName(native.Error()));
@@ -311,6 +315,10 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
         out.nativeNodes.Clear();
         return native;
     }
+#else
+    // 편집 데이터가 없으면 native 노드 확인 다시 쓰기가 없다 — 임시 Registry도 binder도 쓰지
+    // 않는다.
+    (void)binder;
 #endif
 
     out.bytes = Move(encoded.bytes);
@@ -322,6 +330,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
 
 Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout,
                                              const TryoutLevelBody& body,
+                                             const LevelScriptRegistryBinder* binder,
                                              AssetDiagnosticCode* diagnostic) noexcept {
     if (diagnostic != nullptr) {
         *diagnostic = AssetDiagnosticCode::None;
@@ -334,13 +343,14 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
         return Result<TryoutLevelAdoption>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 1. 편집 본문 → tryout 타입으로 임시 Registry → EditorOnly 빼기 → Cooked 본문(쿠커와 같다).
+    // 1. 편집 본문 → tryout 타입으로 임시 Registry(binder가 묶는다 — 3.7절 LP8b) → EditorOnly
+    // 빼기 → Cooked 본문(쿠커와 같다).
     LevelBodyEncodeResult cooked(allocator);
     level_detail::LevelRecodeReport report;
     if (auto recoded = level_detail::RecodeLevelBodyCooked(
             allocator, tryout.Objects(), body.level, body.bytes.View(),
             WorldBodyTables{body.types.View(), body.subobjects.View()}, TryoutLevelRegistryContext,
-            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr, nullptr);
+            TryoutLevelCopyUse, cooked, report, nullptr, nullptr, nullptr, binder);
         !recoded) {
         if (diagnostic != nullptr) {
             *diagnostic = report.code;

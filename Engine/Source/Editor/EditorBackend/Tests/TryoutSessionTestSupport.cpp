@@ -46,7 +46,7 @@ EditScene::EditScene(asset_test::AssetEnv& env) noexcept : body(env.allocator) {
 
     auto marker = edit->SpawnActorDeferred<world_fixture::EditorMarkerActor>(params);
     ready = marker && edit->FinishSpawning(marker.Value()) && SyncLevelsForTryout(*edit) &&
-            EncodeLevelForTryout(env.allocator, *edit, level.Value(), body);
+            EncodeLevelForTryout(env.allocator, *edit, level.Value(), nullptr, body);
 }
 
 } // namespace rocks::tryout_session_test
