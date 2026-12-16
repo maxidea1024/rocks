@@ -1,6 +1,6 @@
 ## 40. 다른 세션 요청(편집 World subsystem·native 부가 byte)
 
-상태: 개정 38(2026-12-16 — WA1 리뷰 반영 40.18절 4·5: 레벨 열기가 실패하면 그 열기 중 연 패키지도 닫힌다, 시험은 자리마다 닫은 패키지를 새로 열고 레벨이 아닌 에셋을 연다, 없는 id는 진단 None). 개정 37(2026-12-16 — 지형 TNR23 접수, 단계 WA1, 세부 40.18절: 편집 World 서비스의 에셋 열기 `EditorWorldServices::OpenAsset`, ended 안 Busy, 연 패키지는 집합이 쥔다). 개정 36(2026-12-16 — PS1 리뷰 반영 40.17절 1·2·4: hook 뒤 재검사는 hook 전 상태와 견줌, 서비스 콜백 안 저장 Fatal, 구간 Busy 조건에 객체 교체·열린 편집, 구간 안에서 연 편집이 남으면 Fatal, 구간보다 먼저 끝나는 기록부 Fatal, 시험 보강). 개정 35(2026-12-16 — PS1 구현 맞춤 40.17절 2·4: 구간 안에서는 `CheckIdle`도 거짓, 시험 목록 정리). 개정 34(2026-12-16 — EW1 리뷰 반영 40.16절 4·5: 목록 소멸 때 남은 등록은 Fatal, started 동안 세션은 열리는 중, 놓는 길에 `ClosePackage`, 시험 보강). 개정 33(2026-12-16 — 지형 TNR18 접수, 단계 PS1, 세부 40.17절: 서비스 저장 전 함수 `saving`, 기록 없는 편집 구간 `UnrecordedEditScope`, `HasPackageTracker()`). 개정 32(2026-12-16 — Ignis WTR1·WTR2 접수, 단계 WSP1·TRP1 — 세부는 착수 때). 개정 31(2026-12-16 — TC1 리뷰 반영 40.16절 1·5: 통지가 남긴 열린 편집·준비 구간·배타 상호작용도 Fatal, 확보 자리는 통지 전에 비움, Cancel은 id 검사 뒤 Busy, 열린 Interactive 편집 중 값 편집 규칙, 시험 보강). 개정 30(2026-12-16 — 지형 TNR21 접수, 단계 TC1·EW1, 세부 40.16절: Transaction 닫기 직전 통지 `TransactionClosingListener`, `TransactionHistory::Limits()`, 편집 World 서비스 목록 `EditorWorldServices`). 개정 29(2026-12-16 — DS1 리뷰 반영 40.15절: 위반 편집의 패키지도 바뀜 알림, 준비 구간에선 Undo 출처 편집도 위반, 확보한 기록 자리 경로도 Busy, 미룬 비우기는 진입점 끝, 시험 보강). 개정 28(2026-12-16 — DS1 세부 40.15절: 준비 단계가 있는 기록 Spawn `SpawnActorRecorded(…, SpawnPrepare)`, 준비 구간의 기록 진입 Busy). 개정 27(2026-12-16 — Localization LZ5a2d2b·지형 TNR22 접수, TS1 세부 40.14절: Strata 명령 모드 `--run=text-sync`). 개정 26(2026-12-16 — RM1 교차검증 반영: 15장 개정 8·18장 개정 20·ChangeNotification 개정 25, ended 처리와 셸 순서는 Sparks 32.102·32.106 S2에 알림). 개정 25(2026-12-16 — RM1 세부: 15장 15.13절·18장 18.4절·ChangeNotification CN-D32). 개정 24(2026-12-16 — SO1 리뷰 반영, 40.13절 5: 준비 때 lost를 정하지 않음, 자리 검사, 기록 없는 삭제의 바깥 참조 거부). 개정 23(2026-12-16 — SO1 세부, 40.13절: 일반 하위 객체 기록 생성·삭제, 있음 고정). 개정 22(2026-12-16 — LevelPackage TNR13a: 용도 `LevelSave`와 노드 하나용 함수, 40.8절 1). 개정 21(2026-12-16 — SN1b 리뷰 반영: `tagFiles`도 원천, 셸 시작 뒤 C++ 태그 한계, 시험 목록, 40.12절). 개정 20(2026-12-16 — SN1b 구현 세부: 결합 확인 `IsNativeTagsBound`, 원천 함수 `ShellTagSources`, 실패 알림 시점, 40.12절). 개정 19(2026-12-16 — 지형 TNR20 접수: 일반 하위 객체 기록 생성·삭제, 단계 SO1, 40.1절·40.4절). 개정 18(2026-12-16 — SN1a 리뷰 반영: 바깥 pool은 열린 pool·한도 없음을 검사, `HostSettingsOptions::names` 한도, 셸 pool 한도, 시험 범위 정정, 40.12절). 개정 17(2026-12-16 — SN1 세부, 40.12절: 공용 이름 pool·셸 태그 사전, SN1a·SN1b). 개정 16(2026-12-16 — 지형 TNR19 접수: EQ1 `EditQuery::origin`, 40.11절. Sparks 32.103 몫을 RM1·SN1 행에 더함. TNR17은 지형이 쓰지 않게 됨 — EF1은 범용 기반으로 남김). 개정 15(2026-12-16 — OS1 리뷰 반영: Shutdown 실패 원인 Fatal, 끝 hook 재진입 Fatal, Add 포인터 형, 시험 보강, 40.10절). 개정 14(2026-12-16 — Sparks f3-D3: 편집 World 끝 hook `EditorLevelSessionConfig::worldEnded`, 40.10절). 개정 13(2026-12-16 — OS1 세부, 40.10절). 개정 12(2026-12-16 — Sparks EI6f3 요청 접수: OS1·RM1 단계, 40.1절·40.4절). 개정 11(2026-12-16 — EF1 리뷰 반영: Interactive kind 계약, 관찰자 사실, Busy 범위, 시험 보강, 40.9절). 개정 10(2026-12-16 — EF1 세부, 40.9절). 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
+상태: 개정 39(2026-12-16 — 지형 TNR23 2·3과 집합 읽기 접근, 단계 WA2, 세부 40.19절: `EditorWorldServices::AssetPackages`, 패키지 변경 알림 `packagesChanged`·`NotifyPackagesChanged`·`EditorWorldAssetNotices`, 프레임 처리 `tick`·`Tick`, `Finalized` 통지에 패키지 목록). 개정 38(2026-12-16 — WA1 리뷰 반영 40.18절 4·5: 레벨 열기가 실패하면 그 열기 중 연 패키지도 닫힌다, 시험은 자리마다 닫은 패키지를 새로 열고 레벨이 아닌 에셋을 연다, 없는 id는 진단 None). 개정 37(2026-12-16 — 지형 TNR23 접수, 단계 WA1, 세부 40.18절: 편집 World 서비스의 에셋 열기 `EditorWorldServices::OpenAsset`, ended 안 Busy, 연 패키지는 집합이 쥔다). 개정 36(2026-12-16 — PS1 리뷰 반영 40.17절 1·2·4: hook 뒤 재검사는 hook 전 상태와 견줌, 서비스 콜백 안 저장 Fatal, 구간 Busy 조건에 객체 교체·열린 편집, 구간 안에서 연 편집이 남으면 Fatal, 구간보다 먼저 끝나는 기록부 Fatal, 시험 보강). 개정 35(2026-12-16 — PS1 구현 맞춤 40.17절 2·4: 구간 안에서는 `CheckIdle`도 거짓, 시험 목록 정리). 개정 34(2026-12-16 — EW1 리뷰 반영 40.16절 4·5: 목록 소멸 때 남은 등록은 Fatal, started 동안 세션은 열리는 중, 놓는 길에 `ClosePackage`, 시험 보강). 개정 33(2026-12-16 — 지형 TNR18 접수, 단계 PS1, 세부 40.17절: 서비스 저장 전 함수 `saving`, 기록 없는 편집 구간 `UnrecordedEditScope`, `HasPackageTracker()`). 개정 32(2026-12-16 — Ignis WTR1·WTR2 접수, 단계 WSP1·TRP1 — 세부는 착수 때). 개정 31(2026-12-16 — TC1 리뷰 반영 40.16절 1·5: 통지가 남긴 열린 편집·준비 구간·배타 상호작용도 Fatal, 확보 자리는 통지 전에 비움, Cancel은 id 검사 뒤 Busy, 열린 Interactive 편집 중 값 편집 규칙, 시험 보강). 개정 30(2026-12-16 — 지형 TNR21 접수, 단계 TC1·EW1, 세부 40.16절: Transaction 닫기 직전 통지 `TransactionClosingListener`, `TransactionHistory::Limits()`, 편집 World 서비스 목록 `EditorWorldServices`). 개정 29(2026-12-16 — DS1 리뷰 반영 40.15절: 위반 편집의 패키지도 바뀜 알림, 준비 구간에선 Undo 출처 편집도 위반, 확보한 기록 자리 경로도 Busy, 미룬 비우기는 진입점 끝, 시험 보강). 개정 28(2026-12-16 — DS1 세부 40.15절: 준비 단계가 있는 기록 Spawn `SpawnActorRecorded(…, SpawnPrepare)`, 준비 구간의 기록 진입 Busy). 개정 27(2026-12-16 — Localization LZ5a2d2b·지형 TNR22 접수, TS1 세부 40.14절: Strata 명령 모드 `--run=text-sync`). 개정 26(2026-12-16 — RM1 교차검증 반영: 15장 개정 8·18장 개정 20·ChangeNotification 개정 25, ended 처리와 셸 순서는 Sparks 32.102·32.106 S2에 알림). 개정 25(2026-12-16 — RM1 세부: 15장 15.13절·18장 18.4절·ChangeNotification CN-D32). 개정 24(2026-12-16 — SO1 리뷰 반영, 40.13절 5: 준비 때 lost를 정하지 않음, 자리 검사, 기록 없는 삭제의 바깥 참조 거부). 개정 23(2026-12-16 — SO1 세부, 40.13절: 일반 하위 객체 기록 생성·삭제, 있음 고정). 개정 22(2026-12-16 — LevelPackage TNR13a: 용도 `LevelSave`와 노드 하나용 함수, 40.8절 1). 개정 21(2026-12-16 — SN1b 리뷰 반영: `tagFiles`도 원천, 셸 시작 뒤 C++ 태그 한계, 시험 목록, 40.12절). 개정 20(2026-12-16 — SN1b 구현 세부: 결합 확인 `IsNativeTagsBound`, 원천 함수 `ShellTagSources`, 실패 알림 시점, 40.12절). 개정 19(2026-12-16 — 지형 TNR20 접수: 일반 하위 객체 기록 생성·삭제, 단계 SO1, 40.1절·40.4절). 개정 18(2026-12-16 — SN1a 리뷰 반영: 바깥 pool은 열린 pool·한도 없음을 검사, `HostSettingsOptions::names` 한도, 셸 pool 한도, 시험 범위 정정, 40.12절). 개정 17(2026-12-16 — SN1 세부, 40.12절: 공용 이름 pool·셸 태그 사전, SN1a·SN1b). 개정 16(2026-12-16 — 지형 TNR19 접수: EQ1 `EditQuery::origin`, 40.11절. Sparks 32.103 몫을 RM1·SN1 행에 더함. TNR17은 지형이 쓰지 않게 됨 — EF1은 범용 기반으로 남김). 개정 15(2026-12-16 — OS1 리뷰 반영: Shutdown 실패 원인 Fatal, 끝 hook 재진입 Fatal, Add 포인터 형, 시험 보강, 40.10절). 개정 14(2026-12-16 — Sparks f3-D3: 편집 World 끝 hook `EditorLevelSessionConfig::worldEnded`, 40.10절). 개정 13(2026-12-16 — OS1 세부, 40.10절). 개정 12(2026-12-16 — Sparks EI6f3 요청 접수: OS1·RM1 단계, 40.1절·40.4절). 개정 11(2026-12-16 — EF1 리뷰 반영: Interactive kind 계약, 관찰자 사실, Busy 범위, 시험 보강, 40.9절). 개정 10(2026-12-16 — EF1 세부, 40.9절). 개정 9(2026-12-16 — NP2 리뷰 반영: 노드는 Tryout에 실리는 본문 노드에서 고름, 이름 경로 되찾기 확인, 40.8절). 개정 8(2026-12-16 — NP2 세부, 40.8절). 개정 7(2026-12-16 — NP1 리뷰 반영: 짝은 같은 클래스 선언, 되살리기는 등록 전에 읽음, native 실패는 구조 실패와 따로). 개정 6(2026-12-16 — NP1 세부, 40.6절). 개정 5(2026-12-16 — WS1 리뷰 반영: ComponentAssetLoader·BodyMaterialResolver 기본 판정, 40.2절 순서, 공용 pool 후속 SN1. 지형 TNR17 접수, 단계 EF1). 개정 4(2026-12-16 — WS1 구현: Audio는 둘 다, BodyMaterialResolver는 게임 전용, 호스트 폐포 사실, 편집 World 이름 pool). 개정 3(2026-12-15 — WS1 세부, STD221). 개정 2(2026-12-15 — 지형 답: 시작 묶음 요구). 개정 1(2026-12-15 — 지형 TNR14·TNR15 접수, 방향과 단계만. 세부는 단계 착수 때 이 장에 먼저 적는다).
 
 ### 40.1 받은 요청
 
@@ -63,6 +63,7 @@
 | EW1 | 편집 World 서비스 목록(TNR21 (3)): `EditorWorldServices`·`EditorWorldService`·`EditorWorldServiceToken`(EditorBackend), `EditorLevelSessionConfig::worldServices`, `EditorShell::WorldServices()`, 세부는 40.16절 4(개정 30) | EditorTests(40.16절 5의 EW1 목록), self-test 회귀 |
 | PS1 | 저장 전 서비스·기록 없는 편집 구간(TNR18): `EditorWorldService::saving`·`WorldDocument::SetSaveHook`, `TransactionHistory::BeginUnrecorded`·`UnrecordedEditScope`·`HasPackageTracker()`, 세부는 40.17절(개정 33) | EditorTests(40.17절 4의 목록) |
 | WA1 | 편집 World 서비스의 에셋 열기(TNR23): `EditorWorldServices::OpenAsset`(id·논리 경로), `StartWorld`가 에셋 세션을 받음, 세부는 40.18절(개정 37) | EditorTests(40.18절 5의 목록) |
+| WA2 | TNR23 나머지: 집합 읽기 접근 `AssetPackages`, 패키지 변경 알림(`packagesChanged`·`NotifyPackagesChanged`·`EditorWorldAssetNotices` — 에셋 기록부·패키지 닫기에서), 프레임 처리 `tick`(셸 프레임 갱신, Tryout 중 제외), `Finalized` 통지의 패키지 목록, 세부는 40.19절(개정 39) | EditorTests(40.19절 5의 목록) |
 | WSP1 | World Settings 패널·여는 길 셋·아웃라이너 World 줄·WorldSettings 숨김·선택 불가·삭제·교체 거부(WTR1). World Override 메뉴는 WSP1b(WT3 `directorOverride` 뒤). 세부는 착수 때 이 장에 먼저 적는다(24장 아웃라이너·29장 Inspector·20장 툴바와 맞춤, UE 5.8 `SWorldSettings`·`SSceneOutliner` World 줄 대조) | self-test·화면 확인(스냅샷), EditorTests(아웃라이너 숨김·선택·삭제 거부) |
 | TRP1 | Tryout prepare·populate 나눔(WTR2): `PopulateTryoutWorld` → prepare(`PreparedLevel`)·populate(`AdoptPreparedLevel`), 세부는 착수 때(35장 Tryout과 맞춤) | Tryout 회귀·Director override 읽기 순서 시험 |
 
@@ -131,6 +132,7 @@ UE 근거: `FTransaction::FObjectRecord`는 객체를 `Serialize`로 통째로 �
 | 36 | 2026-12-16 | PS1 리뷰 반영(40.17절 1·2·4): 저장 전 hook 뒤 재검사는 hook 전 상태와 견준다(idle이던 것이 아니게 됨·열린 Interactive 편집 수·drag 수가 늚·배타 상호작용이 새로 열림이면 Fatal — `CheckIdle`은 열린 편집·배타 상호작용을 보지 않는다), 서비스 콜백(started·ended) 안 저장은 Fatal, `BeginUnrecorded`는 객체 교체 구간·열린 Interactive 편집도 Busy, 구간 안에서 연 Interactive 편집이 닫을 때 남으면 Fatal, 구간이 열린 채 기록부가 끝나면 Fatal, 시험 보강 |
 | 37 | 2026-12-16 | 지형 TNR23 접수(40.1절), 단계 WA1(40.4절), 세부 40.18절: `EditorWorldServices::OpenAsset`(에셋 세션 패키지 집합의 `Open`을 넘긴다 — World 없음 NotReady, ended 안 Busy), `StartWorld(world, history, assets)`, 콜백·구독자·기록 없는 편집 구간 안 열기 허용(집합 Registry는 World Registry와 따로이고 기록부 관찰자는 World Registry에만 걸린다), 연 패키지는 집합이 쥔다(서비스는 놓지 않는다 — handle은 세대 검사) |
 | 38 | 2026-12-16 | WA1 리뷰 반영(40.18절 4·5): 레벨 열기 실패의 `CloseOpened`가 started 안에서 연 패키지도 닫는다, 시험은 자리마다 닫은 패키지를 새로 열고(인스턴스 만들기 경로) undo·redo 수·`CheckIdle`을 보며 레벨이 아닌 에셋을 연다, 없는 id의 진단은 None, 닫는 주체는 집합 `Close` |
+| 39 | 2026-12-16 | 지형 TNR23 2·3과 1의 읽기 접근, 단계 WA2(40.4절), 세부 40.19절: `EditorWorldServices::AssetPackages`(World 없음·ended 안 null), 서비스 `packagesChanged`와 `NotifyPackagesChanged`(빈 목록은 모름, 콜백 안이면 바깥 호출이 끝난 뒤 전달), 원천 `EditorWorldAssetNotices`(에셋 기록부 통지·`OnPackagesClosed`), 서비스 `tick`과 `Tick`(셸 프레임 갱신, Tryout 세션 중 부르지 않음 — UE `LandscapeSubsystem`), `TransactionHistory`의 `Finalized` 통지가 패키지 목록을 싣는다 |
 | 27 | 2026-12-16 | Localization LZ5a2d2b·지형 TNR22 접수(40.1절), 단계 TS1·DS1(40.4절 — RM1 뒤 받은 순서), TS1 세부(40.14절): Strata 명령 모드 `--run=text-sync`(셸 없이 리플렉션 모듈 시작·등록기 → `RunTextSyncCommand`, 프로젝트면 호스트가 `--project` 붙임, 종료 코드), 빠진 리플렉션 모듈 11개 `DynamicModules`·UnrealExchange 플러그인 켬 |
 | 26 | 2026-12-16 | RM1 교차검증 반영(15장 개정 8·18장 개정 20·ChangeNotification 개정 25): 다시 묶기는 같은 값 형 레코드만, 상자 안 weak 교체, ended 기록별 처리, 있음 고정 다시 잡기, 셸 순서 `NotifyFrameEnd` → Remap, `HoldBusy` 뺌 |
 | 25 | 2026-12-16 | RM1 세부(15장 개정 7 15.13절·18장 개정 19 18.4절·ChangeNotification 개정 24 CN-D32): `ObjectReplaceScope` 교체 구간, `TransactionHistory::RemapObjects`(handle 교체·FieldId 다시 묶기·ended면 비움), `StructuralStep::RemapObjects`, `SelectionSet::Remap`·`SelectionCause::Reinstanced`, 저장 중 `HoldBusy`, 나눔 RM1a·RM1b |
@@ -401,3 +403,59 @@ Localization LZ5a2d2b(40.1절)의 호스트다. UE는 `UnrealEditor-Cmd -run=Gat
    - 여는 대상은 레벨이 아닌 에셋이다(layer info 자리).
    - ended 안 Busy(세션 닫기·토큰 놓기).
    - 집합이 패키지를 닫은 뒤(`EditorPackageSet::Close`) 옛 handle의 `Resolve`가 실패하고, 다시 열면 새 handle이다.
+
+### 40.19 WA2 세부(개정 39)
+
+지형 TNR23(40.1절) 2·3과 1의 남은 몫(연 handle을 읽는 길)이다. 지형 병합 처리기(TN2d4c3)가 layer info를 읽고, layer info가 바뀌면 그것을 쓰는 지형을 다시 병합하고, Transaction 밖에서 건 병합 예약을 프레임마다 처리한다.
+
+UE 대응은 이렇다.
+
+- layer info 값이 바뀌면 `ULandscapeLayerInfoObject`의 setter·`PostEditChangeProperty`가 `BroadcastOnLayerInfoObjectDataChanged`(`Runtime/Landscape/Private/LandscapeLayerInfoObject.cpp:53–209`, `bRequiresLandscapeUpdate`)로 알린다. 그 delegate를 `ALandscapeProxy::OnLayerInfoObjectDataChanged`(`Private/Landscape.cpp:3295`)가 받아 다시 병합한다.
+- 병합 처리는 `ULandscapeSubsystem::Tick`이 지형마다 `ALandscape::TickLayers`를 부른다(`Private/LandscapeSubsystem.cpp:867–874`). 에디터이고 PIE가 아닐 때만 부른다(`!World->IsPlayInEditor() && GEditor->PlayWorld == nullptr`).
+
+1. **집합 읽기 접근.** `EditorPackageSet* EditorWorldServices::AssetPackages() noexcept`를 더한다.
+   - 열린 World의 에셋 세션 `Packages()`다. World가 없거나 ended 안이면 null이다(`OpenAsset`의 NotReady·Busy와 같은 자리).
+   - 쓰임은 읽기다: `Find`, `Registry().Resolve(Access(), handle)`, 해석한 객체의 값 읽기.
+   - 에셋 값 바꾸기는 에셋 편집 기록부(`AssetEditing`)를 거친다. 여기서 직접 쓰면 undo·dirty가 남지 않는다. 닫기·저장은 에셋 세션 몫이다. 서비스가 부르지 않는다.
+   - 해석한 포인터의 수명은 40.18절 4와 같다(프레임 너머로 쥐지 않는다).
+2. **패키지 변경 알림.**
+   - `EditorWorldService`에 선택 함수 `void (*packagesChanged)(void* context, World& world, Span<const AssetId> packages) noexcept`를 더한다(null이면 부르지 않는다).
+   - `void EditorWorldServices::NotifyPackagesChanged(Span<const AssetId> packages) noexcept`가 시작한 서비스마다 등록 순서로 부른다.
+     - 빈 목록은 "모름"이다. 받은 서비스는 자기가 쓰는 패키지가 모두 바뀌었다고 본다.
+     - World가 없으면 할 일이 없다(알릴 서비스가 없다).
+     - ended 안이면 버린다(그 World는 끝나는 중이다).
+     - 서비스 콜백 안(started·saving·packagesChanged·tick, 그리고 그 안의 기록부 통지)에서 오면 모아 두었다가 가장 바깥 호출(StartWorld·Add·saving 전달·Tick·NotifyPackagesChanged)이 콜백을 다 부른 뒤 한 번에 전달한다. 같은 서비스가 자기 콜백 안에서 다시 불리지 않는다.
+     - 모으기 할당이 실패하면 "모름"으로 바꾼다(알림을 잃지 않는다). 모은 동안 ended로 넘어가면 버린다.
+   - 원천은 `EditorWorldAssetNotices`(EditorBackend, 새 클래스·파일)다. `AssetEditing`의 기록부에 `TransactionListener`로, `AssetEditing`에 `AssetEditingListener`로 걸고 `EditorWorldServices`로 넘긴다.
+     - `Finalized`·`UndoApplied`·`RedoApplied`·`Canceled`·`Unrecorded` 통지는 `packages`가 있으면 그 목록을 넘긴다.
+     - `packages`가 비었어도 `contentChanged`가 참이면 "모름"으로 넘긴다(목록 복사 실패 — 기록부가 Warning을 남긴다).
+     - 값만 바꾼 undo·redo는 `contentChanged`가 거짓이다(18.7절). 그래서 거르는 기준은 `packages`다.
+     - `OnPackagesClosed(ids)`(닫기·다시 읽기·삭제)는 ids를 넘긴다.
+     - 수명: `AssetEditing`·`EditorWorldServices`보다 먼저 부순다. 소멸자가 두 구독을 뗀다. 셸은 `ShellAssetEditing`이 시작한 뒤 만든다.
+   - `TransactionHistory`의 `Finalized` 통지가 그 Transaction의 패키지 기록을 `packages`로 싣는다(지금은 비어 있다). `contentChanged`는 그대로 거짓이라 문서 revision 거르기(19.3절)는 바뀌지 않는다.
+   - 범위 밖: 기록부를 거치지 않는 집합 변경(재임포트의 `RebuildOpened`·직접 `MarkDirty`)은 지금 알리지 않는다. layer info는 원본 파일이 없어 해당하지 않는다. 필요해지면 집합 쪽 변경 알림을 따로 더한다.
+3. **프레임 처리.**
+   - `EditorWorldService`에 선택 함수 `void (*tick)(void* context, World& world) noexcept`를 더한다.
+   - `void EditorWorldServices::Tick() noexcept`가 시작한 서비스마다 등록 순서로 부른다. World가 없으면 할 일이 없다.
+   - 셸은 프레임 갱신(`UiWindowSet::SetFrameUpdate` — 모달 프레임·live resize 바로 그리기에서는 불리지 않는다)에서 Tryout `Tick` 앞에 부른다. 그래서 Play를 시작하는 프레임에도 병합이 먼저 끝난다. Tryout 세션이 있으면 부르지 않는다(UE와 같다).
+   - 열린 Interactive 편집(끌기) 중에도 부른다. 끌기 중 무엇을 할지는 서비스가 정한다(UE `TickLayers`도 끌기 중에 돈다).
+   - 서비스 콜백 안에서 `Tick`을 부르면 Fatal이다(셸 프레임만 부른다).
+4. **콜백 규칙.** packagesChanged·tick 안은 started·saving과 같다.
+   - `Add`는 Busy, 토큰 놓기·`EndWorld`는 Fatal이다.
+   - `OpenAsset`·`AssetPackages`를 쓸 수 있다.
+   - World 기록부 연산은 기록부 규칙대로다(tick 안의 Transaction은 열고 닫는다).
+   - 게임 스레드 전용이다.
+5. **시험(EditorTests).**
+   - `AssetPackages`: World 없이 null, started 안 그 세션의 집합, ended 안 null.
+   - `NotifyPackagesChanged`: 시작한 서비스만 등록 순서로 목록을 받는다. World 없이는 아무도 받지 않는다. 빈 목록이 그대로 간다.
+   - 콜백 안(packagesChanged·tick 안 알림)에서 온 알림은 그 콜백이 돌아온 뒤 전달된다. 순서 기록으로 확인한다.
+   - ended 안 알림은 버린다.
+   - `Tick`: 시작한 서비스만 등록 순서로 받는다. World 없이는 부르지 않는다. tick 안 `OpenAsset`이 열린다.
+   - `EditorWorldAssetNotices`:
+     - 에셋 문서 값 편집(Transaction) → 그 패키지 id.
+     - undo → 같은 id(값만 바꾼 undo).
+     - redo → 같은 id.
+     - 기록 없는 편집 구간의 값 편집(`Unrecorded`) → 같은 id.
+     - `ClosePackage` → 그 id.
+     - 소멸 뒤에는 알림이 없다.
+   - `Finalized` 통지의 `packages`에 편집한 패키지가 있다(PackageDirtyTests).
