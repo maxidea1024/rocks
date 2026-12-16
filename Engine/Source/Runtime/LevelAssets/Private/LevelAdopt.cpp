@@ -47,19 +47,21 @@ Result<void> JoinCluster(ConstructionContext& transaction, Span<const ObjectHand
 
 } // namespace
 
-Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
-                                     LevelAdoptOptions&& options, LevelBodyAdoptChecks checks,
-                                     LevelBodyLoaded loaded) noexcept {
+Result<PreparedLevel> PrepareLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
+                                       LevelAdoptOptions&& options, LevelBodyAdoptChecks checks,
+                                       LevelBodyLoaded loaded) noexcept {
+    using Out = Result<PreparedLevel>;
     auto permit = world.BeginExternalCreation();
     if (!permit) {
-        return Result<LevelAdoption>::Failure(permit.Error());
+        return Out::Failure(permit.Error());
     }
 
     RootRef<Object> root;
+    bool clustered = false;
     {
         auto context = permit.Value().CreateContext(allocator);
         if (!context) {
-            return Result<LevelAdoption>::Failure(context.Error());
+            return Out::Failure(context.Error());
         }
 
         ClusterJoin join{allocator, world};
@@ -68,15 +70,13 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
         prepare.user = &join;
         auto committed = CommitLevelBody(stage, *context.Value(), prepare);
         if (!committed) {
-            return Result<LevelAdoption>::Failure(committed.Error());
+            return Out::Failure(committed.Error());
         }
 
         root = Move(committed.Value());
-        options.clustered = join.clustered;
+        clustered = join.clustered;
     }
 
-    // 허가는 생성 문맥을 놓은 뒤 놓는다(편입은 World API라 허가가 필요 없다).
-    permit.Value().Release();
     if (checks.cookedLoad) {
         Array<LevelDiagnostic> found(allocator);
         auto checked =
@@ -84,25 +84,84 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
                                  root.Handle(), LevelCheckPoint::CookedLoad, found);
         if (!checked) {
             if (checked.Error() != ErrorCode::InvalidArgument) {
-                return Result<LevelAdoption>::Failure(checked.Error());
+                return Out::Failure(checked.Error());
             }
 
             // 쿠킹 본문의 위반은 손상이다(쿠커가 막았어야 한다 — 6.4절). 만든 객체는 root를 놓으면
             // GC가 회수한다.
             LogLevelDiagnostics(checks.level, LevelCheckPoint::CookedLoad, found.View());
-            return Result<LevelAdoption>::Failure(ErrorCode::CorruptData);
+            return Out::Failure(ErrorCode::CorruptData);
         }
     }
 
+    // 편집 열기의 WorldSettings 수리다(Docs/Design/WorldSettings 2.5·4.3절 — 편입 전, 생성 허가로).
+    LevelWorldSettingsRepair repair;
+    if (checks.repairWorldSettings) {
+        auto repaired = world.RepairLevelWorldSettings(root.Handle(), permit.Value());
+        if (!repaired) {
+            Log::Error(LogLevelAdopt, "Level {Level} WorldSettings could not be repaired: {Error}",
+                       checks.level.value, ErrorCodeName(repaired.Error()));
+            return Out::Failure(repaired.Error());
+        }
+
+        repair = repaired.Value();
+    }
+
+    // 허가는 생성 문맥을 놓은 뒤 놓는다(편입은 World API라 허가가 필요 없다).
+    permit.Value().Release();
     // 편입(등록) 전 콜백이다(40.8절 5 — 리플렉션 밖 데이터를 등록 전에 읽는다). 실패하면 편입하지
     // 않는다(07-ComponentData.ko.md 7.6절 — root를 놓으면 GC가 회수한다).
     if (loaded.function != nullptr) {
         if (auto applied = loaded.function(loaded.user, root.Handle()); !applied) {
-            return Result<LevelAdoption>::Failure(applied.Error());
+            return Out::Failure(applied.Error());
         }
     }
 
-    auto adopted = world.AdoptLevel(Move(root), Move(options));
+    PreparedLevel prepared(allocator);
+    prepared.world_ = &world;
+    prepared.root_ = Move(root);
+    prepared.options_ = Move(options);
+    prepared.options_.clustered = clustered;
+    prepared.checks_ = checks;
+    prepared.repair_ = repair;
+    return Out::Success(Move(prepared));
+}
+
+PreparedLevel& PreparedLevel::operator=(PreparedLevel&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+
+    ReleaseReservation();
+    world_ = other.world_;
+    root_ = Move(other.root_);
+    options_ = Move(other.options_);
+    checks_ = other.checks_;
+    repair_ = other.repair_;
+    navigation_ = Move(other.navigation_);
+    other.world_ = nullptr;
+    return *this;
+}
+
+PreparedLevel::~PreparedLevel() {
+    ReleaseReservation();
+}
+
+void PreparedLevel::ReleaseReservation() noexcept {
+    if (world_ != nullptr && !root_.Handle().IsNull() &&
+        world_->ReservedMainLevel() == root_.Handle()) {
+        world_->ReleaseMainLevelReservation();
+    }
+}
+
+Result<LevelAdoption> AdoptPreparedLevel(World& world, PreparedLevel&& prepared) noexcept {
+    if (!prepared.IsValid() || prepared.world_ != &world) {
+        return Result<LevelAdoption>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const LevelBodyAdoptChecks checks = prepared.checks_;
+    auto adopted = world.AdoptLevel(Move(prepared.root_), Move(prepared.options_));
+    prepared.world_ = nullptr;
     if (!adopted) {
         return adopted;
     }
@@ -147,6 +206,24 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
     }
 
     return Result<LevelAdoption>::Success(result);
+}
+
+Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBodyStage& stage,
+                                     LevelAdoptOptions&& options, LevelBodyAdoptChecks checks,
+                                     LevelBodyLoaded loaded) noexcept {
+    auto prepared = PrepareLevelBody(allocator, world, stage, Move(options), checks, loaded);
+    if (!prepared) {
+        return Result<LevelAdoption>::Failure(prepared.Error());
+    }
+
+    auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
+    if (!adopted) {
+        // 편입이 실패하면 keepAlive는 호출자 options로 돌려준다(이 함수의 계약 — 실패하면
+        // options에 남는다).
+        options.keepAlive = Move(prepared.Value().options_.keepAlive);
+    }
+
+    return adopted;
 }
 
 } // namespace rocks

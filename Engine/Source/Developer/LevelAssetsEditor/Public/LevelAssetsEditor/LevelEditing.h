@@ -98,6 +98,9 @@ struct LevelOpenResult {
     // 다름·read hook 없음·bulk 읽기 실패·hook 실패, 행마다 Warning). 0이 아니면 읽기 전용이다
     // (DropLevelComponentData로 그 행을 버리면 풀린다).
     uint32 failedComponentData = 0;
+    // 편집 열기의 WorldSettings 수리 결과다(Docs/Design/WorldSettings 2.5절 — Changed()면 패키지가
+    // dirty, droppedFields가 0이 아니면 읽기 전용).
+    LevelWorldSettingsRepair worldSettingsRepair;
     // 패키지를 읽기 전용으로 두었는지다: 새 스키마이거나 skippedObjects·droppedEntries·
     // failedActors·unkeptPlacements·failedComponentData 가운데 하나가 0이 아니거나,
     // failedPlacements와 orphanedReferences가 함께 0이 아니다(고아가 펼치지 못한 배치의 노드를
@@ -105,12 +108,17 @@ struct LevelOpenResult {
     bool readOnly = false;
 };
 
-// asset 레벨 패키지를 열어(열려 있지 않으면) world에 편입한다. 오류(진단은 failure): 패키지 열기
-// 오류, LevelAsset이 아님 TypeMismatch, 본문 읽기·해석 오류(CorruptPackage·UnsupportedVersion 등),
-// 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패.
+// asset 레벨 패키지를 열어(열려 있지 않으면) world에 편입한다. main이면 주 Level로 편입한다
+// (Docs/Design/WorldSettings 2.4·4.3절 — 편집기 맵 열기. 하위 레벨은 거짓). 편집 World면 편입 전에
+// WorldSettings를 수리한다(World::RepairLevelWorldSettings — 없음·여럿·0번 아님·클래스 다름):
+// 고쳤으면 패키지를 dirty로 두고(다시 저장하라는 것 — 수리 Warning은 World가 낸다), 클래스 교체가
+// 옛 값을 버렸으면(droppedFields) 읽기 전용으로 둔다. 다른 World 종류는 수리하지 않는다.
+// 오류(진단은 failure): 패키지 열기 오류, LevelAsset이 아님 TypeMismatch, 본문 읽기·해석
+// 오류(CorruptPackage·UnsupportedVersion 등), 수리 오류(그때 열지 않는다 — 객체는 GC가 회수한다),
+// 편입 오류(같은 Entity ID AlreadyExists, 둘째 주 편입 AlreadyExists 등), 할당 실패.
 ROCKS_LEVELASSETSEDITOR_API Result<LevelOpenResult>
 OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world, AssetId asset,
-          AssetDiagnostic* failure = nullptr) noexcept;
+          AssetDiagnostic* failure = nullptr, bool main = true) noexcept;
 
 // Tryout 복제 전에 편집 World의 Level마다 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/
 // Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 저장 길의 World::SyncLevelPlacements와 같다). 미룬

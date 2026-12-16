@@ -277,7 +277,8 @@ TEST(PrefabPlacement_DuplicateReissuesInstanceAndDerivedIds) {
     EditorSide side(scene);
     REQUIRE(side.Start(22));
     auto original = side.Open();
-    auto copy = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId));
+    auto copy =
+        OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId), nullptr, false);
     REQUIRE(original && copy);
     CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0 &&
           !copy.Value().readOnly);
@@ -438,7 +439,8 @@ TEST(PrefabPlacementRemap_NestedInstanceLayerEntities) {
     EditorSide side(scene);
     REQUIRE(side.Start(24));
     auto original = side.Open();
-    auto copy = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId));
+    auto copy =
+        OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(CopyId), nullptr, false);
     REQUIRE(original && copy);
     CHECK(copy.Value().failedPlacements == 0 && copy.Value().orphanedReferences == 0);
     const Guid copyValue = FixedId(CopyId).value;
@@ -558,7 +560,8 @@ TEST(PrefabPlacement_GroupDuplicateFollowsPrefabCopy) {
     CHECK(TargetOf(*side.world, pairB.save) == EntityOf(*side.world, pairB.subobject));
 
     // 레벨만 복사한 사본은 원본 P를 펼친다(지금 동작).
-    auto alone = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(AloneCopyId));
+    auto alone = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(AloneCopyId),
+                           nullptr, false);
     REQUIRE(alone);
     CHECK(alone.Value().failedPlacements == 0);
     const PlacedRecord aloneRecord = FirstPlacementOf(*side.world, alone.Value().level);
@@ -624,8 +627,8 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
         const ExpandedPair pairA = PairOf(side, a.Value());
         REQUIRE(!pairA.save.IsNull());
         expandedEntity = EntityOf(*side.world, pairA.save);
-        auto referrer =
-            OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(ReferrerId));
+        auto referrer = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(ReferrerId),
+                                  nullptr, false);
         REQUIRE(referrer);
         SpawnParams params;
         params.level = referrer.Value().level;
@@ -684,8 +687,10 @@ TEST(PrefabPlacement_GroupDuplicateCrossLevel) {
     REQUIRE(side.Start(34));
     // 배치 레벨 사본 referred·둘째 레벨 사본 referrer를 열어 값·행이 펼친 SaveActor인지 본다.
     const auto check = [&](uint64 referred, uint64 referrer, uint64 prefab) noexcept {
-        auto placed = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(referred));
-        auto referring = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(referrer));
+        auto placed = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(referred),
+                                nullptr, false);
+        auto referring = OpenLevel(scene.env.allocator, *scene.set, *side.world, FixedId(referrer),
+                                   nullptr, false);
         REQUIRE(placed && referring);
         CHECK(placed.Value().failedPlacements == 0);
         const Guid instance =

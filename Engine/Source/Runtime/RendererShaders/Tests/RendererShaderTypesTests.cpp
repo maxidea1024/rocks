@@ -159,7 +159,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     REQUIRE(deferredLighting != nullptr);
     CHECK(deferredLighting->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(deferredLighting->stage == shader::ShaderStagePixel && deferredLighting->flags == 0);
-    CHECK(deferredLighting->parameterLayouts.Size() == 3);
+    // View·DeferredLighting·SkyLight·CloudShadowSampling(44.5d절 VC4b3 — 표면 구름 그림자)이다.
+    CHECK(deferredLighting->parameterLayouts.Size() == 4);
     // ClearCoat 아래 법선·Eye 홍채 법선 Bool 차원 둘이다(32.4절 RS9a2·32.10.4절 RS9b5b — 모든 값
     // 출시, 퍼뮤테이션 id 비트 1·2).
     REQUIRE(deferredLighting->permutation.dimensions.Size() == 2);

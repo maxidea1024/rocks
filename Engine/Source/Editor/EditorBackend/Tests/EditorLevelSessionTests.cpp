@@ -250,7 +250,7 @@ TEST(EditorLevelSession_OpensAndCloses) {
     CHECK(!levels.Level().IsNull() && !levels.IsDirty() && !levels.IsReadOnly());
     CHECK(levels.Documents().Count() == 1);
     CHECK(levels.Documents().Find(levels.Document()->Id()) == levels.Document());
-    CHECK(levels.OpenResult().actors == 0);
+    CHECK(levels.OpenResult().actors == 1);
     CHECK(levels.LevelPath(path) && path.View() == MainLevelPath);
 
     // 같은 레벨은 그대로다.
@@ -301,7 +301,7 @@ TEST(EditorLevelSession_DirtyCloseAndSave) {
     REQUIRE(levels.Close(true));
     CHECK(!levels.IsOpen() && scene.Info(MainLevelId) == nullptr);
     REQUIRE(levels.Open(FixedId(MainLevelId)));
-    CHECK(levels.OpenResult().actors == 1 && !levels.IsDirty());
+    CHECK(levels.OpenResult().actors == 2 && !levels.IsDirty());
 }
 
 // AssetPackageCloser: 열린 레벨이 dirty면 버리기 아닌 닫기는 Busy(열린 채), 버리기면 레벨을
@@ -405,7 +405,7 @@ TEST(EditorLevelSession_AttachChecksAndRoundTrip) {
     REQUIRE(scene.SaveSettled());
     REQUIRE(levels.Close());
     REQUIRE(levels.Open(FixedId(MainLevelId)));
-    CHECK(levels.OpenResult().actors == 3);
+    CHECK(levels.OpenResult().actors == 4);
     const ObjectHandle reopenedParent = scene.FindByScore(ParentScore);
     const ObjectHandle reopenedChild = scene.FindByScore(ChildScore);
     REQUIRE(!reopenedParent.IsNull() && !reopenedChild.IsNull());
@@ -515,7 +515,7 @@ TEST(EditorAssetSession_CreateLevel) {
 
     // 만든 레벨은 레벨 세션이 연다.
     REQUIRE(levels.Open(second));
-    CHECK(levels.OpenResult().actors == 0);
+    CHECK(levels.OpenResult().actors == 1);
 
     // 열린 dirty 레벨의 undo는 closer가 거부한다.
     session.SetPackageCloser(&levels);

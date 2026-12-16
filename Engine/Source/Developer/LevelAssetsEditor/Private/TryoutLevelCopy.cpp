@@ -238,6 +238,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     out.types.Clear();
     out.subobjects.Clear();
     out.actorCount = 0;
+    out.main = false;
     out.nativeData.Clear();
     out.nativeNodes.Clear();
     if (edit.Kind() != WorldKind::Editor) {
@@ -255,6 +256,7 @@ Result<void> EncodeLevelForTryout(Allocator& allocator, World& edit, ObjectHandl
     }
 
     out.level = asset.Value();
+    out.main = edit.MainLevel() == level;
     // 저장 길과 같은 안전 지점이다(06-World 6.3절) — 정리는 SyncLevelsForTryout이 한다.
     if (!edit.IsSettled()) {
         Log::Warning(LogTryoutLevelCopy,
@@ -380,6 +382,7 @@ Result<TryoutLevelAdoption> AdoptTryoutLevel(Allocator& allocator, World& tryout
     // 3. 편입(쿠킹 본문 검사 포함). Entity Guid는 다시 매기지 않는다(WE-D4).
     LevelAdoptOptions adopt;
     adopt.levelAsset = body.level;
+    adopt.main = body.main;
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;
     checks.level = body.level;

@@ -236,8 +236,8 @@ TEST(LevelEditing_GroupDuplicateCrossLevelCycle) {
         UniquePtr<World> world = MakeCrossLevelWorld(env, 1);
         REQUIRE(world.Get() != nullptr);
         auto first = OpenLevel(env.allocator, set, *world, FixedId(FirstId));
-        auto second = OpenLevel(env.allocator, set, *world, FixedId(SecondId));
-        auto outside = OpenLevel(env.allocator, set, *world, FixedId(OutsideId));
+        auto second = OpenLevel(env.allocator, set, *world, FixedId(SecondId), nullptr, false);
+        auto outside = OpenLevel(env.allocator, set, *world, FixedId(OutsideId), nullptr, false);
         REQUIRE(first && second && outside);
         const ObjectHandle firstLevel = first.Value().level;
         const ObjectHandle secondLevel = second.Value().level;
@@ -299,12 +299,21 @@ TEST(LevelEditing_GroupDuplicateCrossLevelCycle) {
     // b 사본이 묶음 밖·낡은 행 뒤로 간다(다시 정렬 길의 전제).
     REQUIRE(bCopy.high > GoneEntity.high);
     {
-        // Second 기록: b → b 사본, 지운 gone은 없다. 모르는 kind는 NotFound다.
+        // Second 기록: b → b 사본과 Second의 WorldSettings(Docs/Design/WorldSettings 4.1절 — 복제
+        // 레벨의 것도 새 Entity Guid), 지운 gone은 없다. 모르는 kind는 NotFound다.
         auto found = group.Record(FixedId(SecondId), LevelDuplicateRecordKind);
         REQUIRE(found);
         const auto& record = static_cast<const LevelDuplicateRecord&>(*found.Value());
-        REQUIRE(record.entities.Size() == 1);
-        CHECK(record.entities[0].from == BEntity && record.entities[0].to == bCopy);
+        REQUIRE(record.entities.Size() == 2);
+        uint32 mappedB = 0;
+        for (const auto& entity : record.entities) {
+            CHECK(entity.from != GoneEntity);
+            if (entity.from == BEntity) {
+                mappedB += entity.to == bCopy ? 1u : 0u;
+            }
+        }
+
+        CHECK(mappedB == 1);
         auto unknown = group.Record(FixedId(SecondId), UnknownRecordKind);
         REQUIRE(!unknown);
         CHECK(unknown.Error() == ErrorCode::NotFound);
@@ -333,7 +342,7 @@ TEST(LevelEditing_GroupDuplicateCrossLevelCycle) {
         UniquePtr<World> world = MakeCrossLevelWorld(env, 2);
         REQUIRE(world.Get() != nullptr);
         auto first = OpenLevel(env.allocator, set, *world, FixedId(FirstCopyId));
-        auto second = OpenLevel(env.allocator, set, *world, FixedId(SecondCopyId));
+        auto second = OpenLevel(env.allocator, set, *world, FixedId(SecondCopyId), nullptr, false);
         REQUIRE(first && second);
         const ObjectHandle a = world->FindActorByEntityId(aCopy);
         const ObjectHandle b = world->FindActorByEntityId(bCopy);

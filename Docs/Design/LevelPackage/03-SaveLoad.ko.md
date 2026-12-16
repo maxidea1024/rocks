@@ -49,7 +49,7 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage&, ConstructionContext&,
 
 ## 3.2 편집기 저장·열기
 
-**새 레벨**: `asset-new --type LevelAsset`의 팩토리는 정책 없는 임시 Registry에 빈 Level 하나를 만들어 인코딩한 본문을 둔다(노드 1개). 편집기 "새 레벨"도 같은 팩토리다.
+**새 레벨**: `asset-new --type LevelAsset`의 팩토리는 정책 없는 임시 Registry에 빈 Level 하나와 그 `actors` 0번의 WorldSettings 하나를 만들어 인코딩한 본문을 둔다(WorldSettings 4.1절 — 클래스는 `NewLevelAsset`의 `worldSettingsType` 인자, 비면 `WorldSettings`. 그 아래 선언 subobject도 함께 — 노드는 Level·WorldSettings·그 subobject). 편집기 "새 레벨"도 같은 팩토리다(`EditorAssetSessionConfig::worldSettingsType`).
 
 **LP3c 구현**(2026-12-04): Developer 모듈 `LevelAssetsEditor` — `RegisterLevelAssetHooks`(값 본문 표지 + 태그 `Level.Objects`·`Level.Actors`), `ClassifyWorldBodyReferences(LevelReferenceRules())`(2.4절 표 — 레벨 대상은 Hard가 되지 않음, 없는 대상 Missing 경고·Required면 MissingDependency), `NewLevelAsset`(정책 없는 임시 Registry의 빈 Level을 인코딩 → `Create`·`StageBulk`·`WriteSaveFields`). **LP3d 구현**(2026-12-04 — LP3w 1차 뒤): `LevelAssetsEditor/LevelEditing.h` `SaveLevel(allocator, set, lock, world, level, asset)`·`OpenLevel(allocator, set, world, asset)`.
   - 저장: Editor 인코딩 → 의존 분류(Hard·EditorOnly는 집합에서 연 객체 — 읽혀 있지 않으면 연다, Soft는 값, 색인에 없는 대상은 경고와 `missingReferences`) → `entityLevels`(`FindActorByEntityId` → `GetActorLevel` → `GetLevelAsset`, 상주하지 않으면 이전 행, 둘 다 없으면 경고와 `unresolvedEntityLevels` — LP6 채우기) → `StageBulk`·`WriteSaveFields`(값은 사본을 먼저 만들고 넣는다) → `Save`.
@@ -91,6 +91,7 @@ Result<RootRef<Object>> CommitLevelBody(WorldBodyStage&, ConstructionContext&,
 struct LevelLoadOptions {
     Guid levelInstanceGuid{};          // 비면 단독 편입(WE-D15)
     LoadPriority priority = LoadPriority::Normal;
+    bool main = false;                 // 주 Level로 편입(WorldSettings 2.4절 — 맵 열기, WT2)
 };
 
 // level을 읽어 world에 편입한다. callback은 Game lane에서 정확히 한 번 온다.
@@ -103,7 +104,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
 2. **본문 읽기**(3.4절): sidecar면 `OpenStreamedBulk`로 임시 버퍼에 한 번 읽는다. 패키지 안 bulk면 Game 스레드에서 `Package::BulkBytes`의 span을 얻는다(Package 객체 접근은 Game 전용 — `Package.h:67`). span의 byte는 lease를 쥔 동안 바뀌지 않으므로 4단계 worker가 읽어도 된다(로더가 lease를 Validate 끝까지 쥔다).
 3. **해석 시작**(Game lane): `BeginLevelBody`(Cooked) — 표 대조, `bodyTypes` 불일치면 `UnsupportedVersion`(다시 쿠킹).
 4. **검증**(worker lane): `ValidateWorldBody`.
-5. **생성·편입**(Game lane, 한 번에): World에서 생성 허가를 받아(3.5절 — 허가는 이 단계 안에서만 쥔다) `CommitLevelBody`(prepare = 클러스터 가입) → 6장 cooked 검증(LD5) → `World::AdoptLevel(root, LevelAdoptOptions{levelInstanceGuid, levelAsset, clustered, keepAlive})`. 버퍼를 놓는다.
+5. **생성·편입**(Game lane, 한 번에): World에서 생성 허가를 받아(3.5절 — 허가는 이 단계 안에서만 쥔다) `CommitLevelBody`(prepare = 클러스터 가입) → 6장 cooked 검증(LD5·WorldSettings) → (편집 열기면 WorldSettings 수리 — `LevelBodyAdoptChecks::repairWorldSettings`, WorldSettings 4.3절) → 허가 놓기 → 편입 전 콜백 → `World::AdoptLevel(root, LevelAdoptOptions{levelInstanceGuid, levelAsset, clustered, keepAlive, main})`. 버퍼를 놓는다. 앞 절반(허가부터 콜백까지)은 `PrepareLevelBody`, 뒤 절반은 `AdoptPreparedLevel`이고 `AdoptLevelBody`는 둘을 잇달아 부른다(WorldSettings 4.4절 — WT2).
 6. **결과** `LoadedLevel`: Level handle을 쥔다(move-only). `LevelAsset` lease는 `LevelKeepAlive` 파생에 넣어 편입 옵션으로 Level 레코드에 단다 — World가 소속 Actor를 모두 정리한 뒤 소멸시킨다(6.8절, 회수 통지 없음). `UnloadLevel(LoadedLevel&&)`은 `World::DestroyLevel`만 부른다. 로더는 World Subsystem이라 World 종료 때 남은 티켓을 끝낸다(6.7절).
 
 - **LP5a 구현**(2026-12-04): 5단계의 핵심 `AdoptLevelBody(allocator, world, stage, levelInstanceGuid)`(`LevelAssets/LevelAdopt.h`) — 생성 허가(`BeginExternalCreation`·`CreateContext`)로 `CommitLevelBody`를 하고 허가를 놓은 뒤 `World::AdoptLevel`. LP3w의 편입 옵션(`LevelAdoptOptions` — 레벨 AssetId·클러스터·keepAlive)과 cooked LD5 재검사가 생기면 이 함수가 그것을 넘긴다. 에셋 요청·본문 읽기·Subsystem(`LevelLoaderSubsystem`)은 LP4 쿠킹 뒤 LP5b다.
@@ -117,6 +118,7 @@ Result<LevelLoadTicket> LevelLoader::RequestLevel(World& world, const SoftObject
   - 종료(`Deinitialize`): 취소되지 않은 항목은 `ShuttingDown` callback을 받고, 걸린 읽기는 취소한 뒤 callback 완료를, 걸린 검증은 worker 완료를 기다린다(그 뒤 버퍼·Stage를 놓는다).
   - 리뷰 반영(LP5d, 2026-12-04): worker 쪽이 마지막으로 건드리는 것은 atomic 하나다 — 읽기 callback은 결과 → event 알림 → `done`(Release) 순서이고 Game은 `done`만 보며(그 뒤 요청을 지워도 된다), 종료는 event로 잠든 뒤 `done`까지 기다린다. 검증은 완료 표지 없이 task 끝 상태로 판정한다(Failed면 그 오류, body 없이 Cancelled면 `Cancelled` 실패 — 스케줄러 취소에도 callback이 정확히 한 번 온다). Subsystem allocator(World allocator)는 worker 검증이 함께 쓰므로 동시 사용을 지원해야 한다.
   - 측정(LP5c, 2026-12-04): 동기 단계는 CPU 구간 `LevelLoad.Begin`(풀기·해석 시작)·`LevelLoad.Validate`(worker 또는 inline)·`LevelLoad.Adopt`, 프레임을 걸치는 대기는 끝날 때 표지 — `LevelLoad <serial> asset resident <us>`(요청부터 상주까지, Hard 의존 포함), `body read <bytes> <us>`, `adopted <actors> total <us>`.
+  - 동기 준비(WT2, 2026-12-16 — WorldSettings 4.4절 1): `LevelLoader::PrepareLevelNow(levelRef, LevelLoadOptions) → Result<PreparedLevel>`는 같은 단계 함수를 호출 스레드에서 끝까지 돌린다 — `AssetManager::LoadBlocking` → 본문·navigation·componentData 행 읽기를 건 뒤 완료 표지(`ReadMark`)를 기다림 → 해석 시작 → 검증(inline — worker에 내지 않는다) → 5단계 앞 절반(`PrepareLevelBody` — 쿠킹 검사·componentData 적용). 편입은 호출자가 `AdoptPreparedLevel`로 한다(맵 열기가 편입 전에 주 Level을 예약하고 Director를 만든다 — UE `LoadMap`이 맵 패키지를 동기로 읽는 것과 같다). 요청은 로더 목록 밖에서 그 호출 안에만 살아 `Advance`·취소·종료가 보지 않는다. 그래서 어느 단계에서 실패해 돌아가든 반환 전에 걸린 읽기(본문·navigation·행)를 취소하고 완료 callback까지 기다린다(종료 `Deinitialize`와 같은 정리 — 끝나지 않은 읽기 손잡이·표지를 요청과 함께 놓지 않는다). lease는 `PreparedLevel`의 keepAlive가, navigation byte는 그 byte를 쥔 buffer를 `PreparedLevel`로 옮겨 쥔다(패키지 안 bulk면 lease가 쥔다). 비동기 `RequestLevel`의 5단계도 같은 준비 함수 뒤 `AdoptPreparedLevel`이다. 실패는 그 단계의 오류를 돌려주고 Error 로그를 남긴다(`LoadBlocking`의 프레임 실행 중 `WrongContext` 포함). 통계 `requests`·`loaded`는 두 경로를 함께 세고(동기의 `loaded`는 준비 성공), 배치·고아 수는 편입한 쪽(`LevelAdoption`)이 준다. `LevelLoadOptions::main`은 두 경로 모두 `LevelAdoptOptions::main`으로 간다. 측정 구간은 `LevelLoad.PrepareNow`와 표지 `prepared total <us>`다.
 - 같은 `LevelAsset`을 인스턴스 Guid를 달리해 여러 번 읽으면 lease를 나눠 쥔다(`DuplicateLease`). 본문은 편입마다 다시 읽는다(sidecar는 상주하지 않으므로).
 - **레벨 Transform**: 1차는 없다(본문 좌표 그대로 편입). UE `AddToWorld`의 LevelTransform(`World.cpp:3666`)은 레벨 인스턴스·스트리밍과 함께 6장·CR22에서 정한다.
 - **취소**: 티켓을 놓으면 실제로 기다리는 창에서 멈춘다 — 에셋 대기(요청을 거둔다), 본문 읽기(`BulkReadHandle` 취소), worker 검증(끝난 뒤 결과를 버리고 Stage를 놓는다). 5단계는 한 Game lane 작업이라 중간 취소가 없다. 편입 뒤에는 취소가 없다(결과로 온다).

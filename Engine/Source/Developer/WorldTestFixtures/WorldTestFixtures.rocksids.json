@@ -444,6 +444,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
+      "id": "30649360a6134557a27ff2a0421cd000",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings::gameValue",
+      "id": "a9c069cd1c874fd39d0922ce62bbaaaf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorValueScene::asset",
       "id": "b06d6191d23f469ca56a61a63446b7aa",
       "aliases": [],
@@ -1951,6 +1965,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::EditorNoteWorldSettings",
+      "id": "8965dcf1207d4452aa38985bd4c45dbe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EditorValueScene",
       "id": "b59eb3b751064f45a969edce01f7ee3d",
       "aliases": [],
@@ -2338,6 +2359,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SettingsProbeWorldSettings",
       "id": "4d2497505f704da59233f9ed8e847d3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SignalWorldSettings",
+      "id": "5b9be5177eff49abbf36a859d7259d93",
       "aliases": [],
       "retired": false
     },
