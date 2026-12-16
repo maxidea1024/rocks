@@ -4,6 +4,8 @@
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Gameplay/GameDirector.generated.h>
+#include <Gameplay/GameDirector.h>
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <World/Actor.generated.h>
@@ -73,12 +75,31 @@ Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {
 
 // WorldSettings가 숨기는 Actor 필드다(UE FWorldSettingsDetails — Actor Hidden In Game).
 constexpr StringView WorldSettingsHiddenField = "hidden";
+// GameDirector로 좁히는 Director Override 필드다(World는 Gameplay를 몰라 ClassRef<Actor>다).
+constexpr StringView WorldSettingsDirectorField = "directorOverride";
 
-// WorldSettings 배치다(Docs/Design/RocksStrata 41.3절 1 — UE
+// WorldSettings 배치다(Docs/Design/RocksStrata 41.3절 1·41.6절 2 — UE
 // FWorldSettingsDetails::CustomizeDetails의 HideProperty(AActor::GetHiddenPropertyName())).
-// Rendering 범주는 WorldSettings 필드가 쓰므로 범주가 아니라 필드 하나를 숨긴다.
+// Rendering 범주는 WorldSettings 필드가 쓰므로 범주가 아니라 필드 하나를 숨긴다. Director
+// Override 후보는 GameDirector와 파생이다(UE DefaultGameMode는 TSubclassOf<AGameModeBase>라
+// 고르기가 바로 거른다). 그 필드가 기준 타입에 없으면 NotFound, ClassReference가 아니면
+// TypeMismatch다(배치 Warning — 이름·형 바뀜을 조용히 넘기지 않는다).
 Result<void> LayoutWorldSettings(InspectorLayoutBuilder& layout) noexcept {
-    return layout.HideField(WorldSettingsHiddenField);
+    if (auto hidden = layout.HideField(WorldSettingsHiddenField); !hidden) {
+        return hidden;
+    }
+
+    const TypeSchema& schema = layout.BaseType().Schema();
+    const usize director = FindFieldByToolName(schema, WorldSettingsDirectorField);
+    if (director == TypeLease::NoField) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (schema.fields[director].value.kind != ValueKind::ClassReference) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return layout.RestrictFieldClass(WorldSettingsDirectorField, GeneratedType<GameDirector>::Id());
 }
 
 } // namespace

@@ -674,6 +674,35 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 스크립트 재정의 dispatch(Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md a-D6):
+    // overrides·invoke는 함께이고 instance hook이 있어야 한다.
+    if ((instance.overrides == nullptr) != (instance.invoke == nullptr) ||
+        (instance.invoke != nullptr && !instanceHooks)) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 대리 연산(a-D6): construct·destroy는 함께이고, 대리가 없으면 baseCalls도 없다. 항목은
+    // ID·호출이 있고 ID가 겹치지 않는다(사슬 대조는 잠금 안에서 한다).
+    const RuntimeScriptProxyOps& proxy = ops.scriptProxy;
+    if ((proxy.construct == nullptr) != (proxy.destroy == nullptr) ||
+        (proxy.construct == nullptr && !proxy.baseCalls.IsEmpty()) ||
+        proxy.baseCalls.Size() > MaxTypeFunctions) {
+        return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < proxy.baseCalls.Size(); ++index) {
+        const RuntimeScriptBaseCall& call = proxy.baseCalls[index];
+        if (call.functionId == Guid{} || call.invoke == nullptr) {
+            return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        for (usize previous = 0; previous < index; ++previous) {
+            if (proxy.baseCalls[previous].functionId == call.functionId) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+    }
+
     // Tick 기본값(EI3b1d): 비트는 Tick 계열 hook과 함께이고 Phase는 Tick hook과 함께다. 값은 범위
     // 안이고 비트 없는 칸은 0이다.
     const ExternalTickDefaults& tick = instance.tickDefaults;
@@ -721,8 +750,13 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     // 편집 메타데이터 블록(필드·타입)을 interface 배열 뒤에 둔다.
     const usize fieldEditorsEnd = fieldEditorBlock.Place(interfacesEnd);
     const usize typeEditorEnd = typeEditorBlock.Place(fieldEditorsEnd);
+    // 대리 기반 호출 표(40-EI10-Plan a-D6 — 등록이 깊게 복사한다)를 편집 메타데이터 뒤에 둔다.
+    const usize baseCallsOffset = (typeEditorEnd + alignof(RuntimeScriptBaseCall) - 1) &
+                                  ~(alignof(RuntimeScriptBaseCall) - 1);
+    const usize baseCallsEnd =
+        baseCallsOffset + ops.scriptProxy.baseCalls.Size() * sizeof(RuntimeScriptBaseCall);
     // EditorOnly 필드 ID 목록(Guid 정렬)을 문자열보다 먼저 둔다.
-    const usize idsOffset = (typeEditorEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
+    const usize idsOffset = (baseCallsEnd + alignof(Guid) - 1) & ~(alignof(Guid) - 1);
     usize bytes = idsOffset + schema.editorOnlyFieldIds.Size() * sizeof(Guid);
     if (!AddBytes(bytes, schema.name.Size()) || !AddBytes(bytes, schema.toolName.Size()) ||
         !AddBytes(bytes, functionBlock.textBytes) || !AddBytes(bytes, eventBlock.textBytes) ||
@@ -988,6 +1022,63 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
             }
         } else if (ops.nativeBaseType != nullptr) {
             return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 대리 기반 호출 표는 사슬의 본문 있는 ScriptOverridable 함수와 하나씩 맞는다(40-EI10-Plan
+        // a-D6 — 빠지면 InvokeBase가 조용히 Unsupported가 된다). 키는 함수 ID이고, 함수를 선언한
+        // 레코드가 구현한 interface의 같은 C++ 이름 함수를 재정의하면(IR-D14 — 메타 RMC3311이 같은
+        // C++ 이름을 보장한다) 그 interface 함수 ID다. 등록하는 타입이 더한 interface(EI10e의
+        // Sparks 구현)는 선언 레코드의 것이 아니므로 키를 바꾸지 않는다.
+        if (ops.scriptProxy.construct != nullptr) {
+            usize required = 0;
+            bool matched = true;
+            const auto check = [&](const FunctionSchema& function,
+                                   Span<const InterfaceImplSchema> declaring) noexcept {
+                const uint32 flags = function.flags;
+                if ((flags & static_cast<uint32>(FunctionFlags::ScriptOverridable)) == 0 ||
+                    (flags & static_cast<uint32>(FunctionFlags::ScriptAbstract)) != 0) {
+                    return;
+                }
+
+                Guid key = function.id;
+                const StringView name(function.name.Data(), function.name.Size());
+                for (const InterfaceImplSchema& implemented : declaring) {
+                    const Record* interfaceRecord = FindLocked(implemented.interfaceType);
+                    for (usize slot = 0; interfaceRecord != nullptr &&
+                                         slot < interfaceRecord->schema.functions.Size();
+                         ++slot) {
+                        const FunctionSchema& candidate = interfaceRecord->schema.functions[slot];
+                        if (StringView(candidate.name.Data(), candidate.name.Size()) == name) {
+                            key = candidate.id;
+                        }
+                    }
+                }
+
+                // IR-D14 override는 interface 함수 ID와 자기 ID 두 항목이다(어느 handle로도 기반
+                // 호출).
+                required += key == function.id ? 1u : 2u;
+                bool found = false;
+                bool own = key == function.id;
+                for (const RuntimeScriptBaseCall& call : ops.scriptProxy.baseCalls) {
+                    found = found || call.functionId == key;
+                    own = own || call.functionId == function.id;
+                }
+
+                matched = matched && found && own;
+            };
+            for (const FunctionSchema& function : schema.functions) {
+                check(function, schema.interfaces);
+            }
+
+            for (const Record* chain = base; chain != nullptr; chain = chain->base) {
+                for (const FunctionSchema& function : chain->schema.functions) {
+                    check(function, chain->schema.interfaces);
+                }
+            }
+
+            if (!matched || required != ops.scriptProxy.baseCalls.Size()) {
+                return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         // 자기 항목(base 표 뒤)의 형은 소유 필드의 T 그 자체다 — 형 교체는 상속 항목만
@@ -1296,7 +1387,14 @@ TypeRegistry::RegisterClass(const TypeSchema& schema, RuntimeTypeOps ops,
     Span<const RuntimeSubobjectOps> subobjectOps;
     detail::CopySubobjects(subobjectBlock, static_cast<uint8*>(memory.Value()), schema, ops,
                            record->schema.subobjects, subobjectOps);
+    RuntimeScriptBaseCall* baseCalls = reinterpret_cast<RuntimeScriptBaseCall*>(
+        static_cast<uint8*>(memory.Value()) + baseCallsOffset);
+    for (usize index = 0; index < ops.scriptProxy.baseCalls.Size(); ++index) {
+        new (baseCalls + index) RuntimeScriptBaseCall(ops.scriptProxy.baseCalls[index]);
+    }
+
     record->ops = Move(ops);
+    record->ops.scriptProxy.baseCalls = {baseCalls, record->ops.scriptProxy.baseCalls.Size()};
     record->ops.fields = {fieldOps, record->ops.fields.Size()};
     record->ops.functions = functionOps;
     record->ops.events = eventOps;

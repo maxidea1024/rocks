@@ -1085,11 +1085,12 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     // 형이 바뀐 필드는 클래스 기본값으로 읽었다(저장하면 옛 값을 잃는다 — 32.131절 c2-D4).
+    // 안내는 지금 할 수 있는 동작까지다(c2-D11 b — 읽기 전용 풀기 명령은 Strata 후속).
     if (result.retypedFields != 0) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only: {Retyped} stored field values changed type; "
                      "they were reset to the class defaults; restore the old field types to keep "
-                     "them, or clear read-only and save to accept the loss",
+                     "them",
                      asset.value, result.retypedFields);
     }
 

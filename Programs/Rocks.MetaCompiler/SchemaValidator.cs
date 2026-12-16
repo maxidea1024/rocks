@@ -1698,6 +1698,13 @@ internal static partial class SchemaValidator
                             $"{found.Interface}::{found.Function.Name} ('{found.Function.EffectiveToolName}')", "RMC3311",
                             "A class function that shares a name with an implemented interface function must be its override: same C++ name, same Name and same signature.").At(function.Site);
                     }
+
+                    // IR-D14 재정의 가능 override의 dispatch 키는 interface 함수 ID다(ScriptRuntime 40장 a-D1 — C::F의 schema ID는 그대로).
+                    if (match is { } implemented && link == model && function.Spec.ScriptOverridable)
+                    {
+                        function.InterfaceFunction = implemented.Function.Id;
+                        function.InterfaceType = implemented.Interface;
+                    }
                 }
             }
         }

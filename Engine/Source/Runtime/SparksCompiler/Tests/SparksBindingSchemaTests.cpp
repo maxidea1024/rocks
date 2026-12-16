@@ -824,6 +824,31 @@ TEST(SparksBindingSchema_ImplementedInterfaces) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// IR-D14 override(ScriptRuntime 40장 a-D2)의 id는 구현한 interface 함수의 ID라 그 interface 항목과
+// 같아도 중복이 아니다. interface key가 없으면 같은 ID는 중복이다.
+TEST(SparksBindingSchema_InterfaceOverrideSharesId) {
+    SystemAllocator allocator;
+    {
+        auto schema = [&](StringView marker) noexcept {
+            return Join(allocator,
+                        "{\n\"format\": 1, \"package\": \"Rocks\", \"module\": \"Engine\",\n"
+                        "\"types\": [\n"
+                        "{\"name\": \"Scored\", \"id\": \"5a7e0000000000000000000000000010\", "
+                        "\"kind\": \"interface\",\n"
+                        " \"functions\": [{\"name\": \"Score\", \"id\": "
+                        "\"5a7e0000000000000000000000000011\"}]},\n"
+                        "{\"name\": \"Thing\", \"id\": \"5a7e0000000000000000000000000012\", "
+                        "\"kind\": \"object\", \"interfaces\": [\"Scored\"],\n"
+                        " \"functions\": [{\"name\": \"Score\", \"id\": "
+                        "\"5a7e0000000000000000000000000011\", \"overridable\": true",
+                        marker, "}]}\n]\n}\n");
+        };
+        CHECK(Accepts(schema(", \"interface\": \"Scored\"").View()));
+        CHECK(FirstSays(schema("").View(), "This ID is used twice in the binding schema."));
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 // 오류가 여럿이면 모두 알린다.
 // kind × kind가 제한하는 key 전체다. 허용하지 않으면 그 key의 진단 하나로 끝나고 값(틀린 값 5)은
 // 검사하지 않는다. 허용하면 틀린 값의 진단 하나다.
@@ -1100,6 +1125,48 @@ TEST(SparksBindingSchema_OverridableAndLanguageNames) {
         CHECK(Rejects(function("object", "\"overridable\": 1").View(), 14, 16));
         // kind를 모르면 overridable을 거부하지 않는다(kind 진단 하나).
         CHECK(Rejects(function("thing", "\"overridable\": true").View(), 9, 9));
+
+        // 재정의 가능 C++ 함수의 표지(ScriptRuntime 40장 a-D2): abstract·const·interface는
+        // overridable과 함께만 온다.
+        {
+            Read read(allocator);
+            REQUIRE(
+                ReadText(read, function("object", "\"overridable\": true,\n\"abstract\": true,\n"
+                                                  "\"const\": true,\n\"interface\": \"IScore\"")
+                                   .View()));
+            CHECK(read.valid);
+            REQUIRE(read.schema.Functions().Size() == 1);
+            const SchemaFunction& overridable = read.schema.Functions()[0];
+            CHECK(overridable.isAbstract);
+            CHECK(overridable.isConst);
+            CHECK(read.schema.Text(overridable.interfaceName) == "IScore");
+        }
+        {
+            Read read(allocator);
+            REQUIRE(ReadText(read, function("object", "\"overridable\": true").View()));
+            REQUIRE(read.schema.Functions().Size() == 1);
+            CHECK(!read.schema.Functions()[0].isAbstract);
+            CHECK(!read.schema.Functions()[0].isConst);
+            CHECK(read.schema.Text(read.schema.Functions()[0].interfaceName).IsEmpty());
+        }
+        CHECK(Accepts(function("object", "\"abstract\": false,\n\"const\": false").View()));
+        struct OverrideOnlyKey {
+            StringView text;
+            uint32 column;
+        };
+        constexpr OverrideOnlyKey OverrideOnlyKeys[] = {
+            {"\"abstract\": true", 13}, {"\"const\": true", 10}, {"\"interface\": \"IScore\"", 14}};
+        for (const OverrideOnlyKey& key : OverrideOnlyKeys) {
+            CHECK(Rejects(function("object", key.text).View(), 14, key.column));
+            CHECK(FirstSays(
+                function("object", key.text).View(),
+                "'abstract', 'const' and 'interface' are only for overridable functions."));
+        }
+
+        // 진단은 참인 표지를 가리킨다(거짓 abstract 뒤의 const). 표지 값은 bool이다.
+        CHECK(Rejects(function("object", "\"abstract\": false,\n\"const\": true").View(), 15, 10));
+        CHECK(
+            Rejects(function("object", "\"abstract\": 1,\n\"overridable\": true").View(), 14, 13));
 
         constexpr StringView LanguageOwned[] = {"Array",  "Text",          "Log",
                                                 "Action", "WorldPosition", "Clock"};

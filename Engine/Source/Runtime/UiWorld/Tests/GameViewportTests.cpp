@@ -3424,3 +3424,50 @@ TEST(UiWorld_WindowFocusLossWithoutPlayerLayersReleasesCapture) {
     REQUIRE(toGame.Size() == 1);
     CHECK(toGame[0].type == input::InputEventType::FocusLost);
 }
+
+// 848331c2e 리뷰 L1: 라우터 고르기(Game capture 화면 설정 적용의 focus 비우기)에서 처리기가
+// 플레이어를 지워 창 사건이 viewport RouteInput에 닿지 않아도, 거르기가 그 창 사건을 알려 걸린
+// capture를 푼다.
+TEST(UiWorld_WindowEventReachesTheViewportWhenRouterSelectionRemovesThePlayer) {
+    ViewportFixture fixture;
+    REQUIRE(fixture.Start());
+    auto* subsystem = fixture.Subsystem();
+    REQUIRE(subsystem->Attach(fixture.viewport));
+    auto second = fixture.AddPlayer(1);
+    REQUIRE(second);
+    const ObjectHandle first = fixture.Player(0);
+    REQUIRE(fixture.SetMode(first, InputModeGameAndUi{}));
+    auto stack = fixture.PlaceStack(first, 0);
+    REQUIRE(stack);
+    auto target = FocusLeavingPlace(fixture, first);
+    REQUIRE(target);
+    auto user = fixture.viewport.PlayerUser(first);
+    REQUIRE(user);
+
+    // UI 밖 누름(게임 몫)이 누르는 동안의 capture를 건다(놓음은 보내지 않는다).
+    GameInputFilter filter;
+    Array<input::InputEvent> toGame(fixture.allocator);
+    const auto press = MouseEvent(input::InputEventType::MouseDown, OutsideTarget);
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
+                          Span<const input::InputEvent>(&press, 1), toGame));
+    REQUIRE(fixture.viewport.IsCaptured());
+    REQUIRE(fixture.viewport.App().SetFocus(user.Value(), target.Value()));
+    REQUIRE(fixture.PushScreen(stack.Value(), ui::ScreenInputConfig::WithCapture(
+                                                  ui::ScreenInputMode::Game,
+                                                  ui::MouseCaptureMode::CapturePermanently, true)));
+    handlerRemoval =
+        HandlerPlayerRemoval{fixture.client.Get(), first, fixture.viewport.PlayerLayer(first),
+                             target.Value().Get(), stack.Value().element.Get()};
+
+    toGame.Clear();
+    input::InputEvent lost = input::InputEvent::FocusLost();
+    lost.type = input::InputEventType::PointerCaptureLost;
+    REQUIRE(filter.Filter(*fixture.client, fixture.viewport,
+                          Span<const input::InputEvent>(&lost, 1), toGame));
+    const HandlerPlayerRemoval removal = handlerRemoval;
+    handlerRemoval = {};
+    CHECK(removal.calls == 1 && removal.result == ErrorCode::None);
+    CHECK(fixture.Player(0) == second.Value());
+    CHECK(!fixture.viewport.IsCaptured());
+    CHECK(fixture.ReleaseStack(stack.Value()));
+}

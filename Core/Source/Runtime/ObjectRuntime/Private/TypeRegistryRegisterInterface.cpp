@@ -24,19 +24,22 @@ constexpr uint32 KnownInterfaceFlags =
     static_cast<uint32>(TypeFlags::EditorOnly) | static_cast<uint32>(TypeFlags::NativeOnly);
 
 // interface 함수가 쓸 수 없는 FunctionFlags다(IF1c — Static은 가상이 아니고, Notify의 통지 번호는
-// 클래스마다다).
+// 클래스마다다. 스크립트 구현은 IF3 slot 표가 맡으므로 ScriptOverridable·ScriptAbstract도 아니다 —
+// Docs/Design/ScriptRuntime/40-EI10-Plan.ko.md e10-D1 RMC2714).
 constexpr uint32 ForbiddenInterfaceFunctionFlags =
-    static_cast<uint32>(FunctionFlags::Static) | static_cast<uint32>(FunctionFlags::Notify);
+    static_cast<uint32>(FunctionFlags::Static) | static_cast<uint32>(FunctionFlags::Notify) |
+    static_cast<uint32>(FunctionFlags::ScriptOverridable) |
+    static_cast<uint32>(FunctionFlags::ScriptAbstract);
 
 // interface 함수 서술의 interface 전용 규칙이다: 금지 flag 없음, EditorOnly가 아닌 interface의
-// EditorOnly 함수 없음(게임·에디터 빌드의 slot 번호가 달라진다), 비가상 호출 칸(invokeBase) 없음.
-bool ValidInterfaceFunctions(const TypeSchema& schema, const RuntimeInterfaceOps& ops) noexcept {
+// EditorOnly 함수 없음(게임·에디터 빌드의 slot 번호가 달라진다).
+bool ValidInterfaceFunctions(const TypeSchema& schema) noexcept {
     const bool editorOnlyInterface = HasFlag(schema.flags, TypeFlags::EditorOnly);
     for (usize index = 0; index < schema.functions.Size(); ++index) {
         const uint32 flags = schema.functions[index].flags;
         const bool editorOnly = (flags & static_cast<uint32>(FunctionFlags::EditorOnly)) != 0;
         if ((flags & ForbiddenInterfaceFunctionFlags) != 0 ||
-            (editorOnly && !editorOnlyInterface) || ops.functions[index].invokeBase != nullptr) {
+            (editorOnly && !editorOnlyInterface)) {
             return false;
         }
     }
@@ -70,7 +73,7 @@ Result<TypeRegistrationToken> TypeRegistry::RegisterInterface(const TypeSchema& 
         return Result<TypeRegistrationToken>::Failure(functionsChecked.Error());
     }
 
-    if (!ValidInterfaceFunctions(schema, ops)) {
+    if (!ValidInterfaceFunctions(schema)) {
         return Result<TypeRegistrationToken>::Failure(ErrorCode::InvalidArgument);
     }
 

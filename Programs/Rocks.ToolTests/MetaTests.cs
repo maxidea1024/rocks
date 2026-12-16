@@ -130,6 +130,7 @@ internal static partial class MetaTests
         RegisterSparksFunctions(context);
         RegisterSparksEvents(context);
         RegisterSparksComputed(context);
+        RegisterScriptOverrides(context);
         RegisterInterfaces(context);
         RegisterNotify(context);
         RegisterSetters(context);

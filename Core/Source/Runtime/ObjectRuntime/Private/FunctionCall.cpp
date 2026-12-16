@@ -196,6 +196,47 @@ Result<void> FunctionCall::Invoke(ObjectRegistry& registry, const ObjectAccessCo
     return function_.Ops().invoke(registry, access, self, frame_);
 }
 
+Result<void> FunctionCall::InvokeBase(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                      ObjectHandle self) noexcept {
+    const FunctionSchema& schema = function_.Schema();
+    if (frame_ == nullptr || IsStaticFunction(schema) || self.IsNull()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 항목은 대상 타입 레코드에 있고 그 타입의 객체가 사는 동안 해제되지 않는다(TypeRegistry가
+    // 객체가 남은 타입의 해제를 Busy로 거부한다) — 읽기 Borrow를 놓은 뒤에도 쓴다.
+    const RuntimeScriptBaseCall* found = nullptr;
+    {
+        auto target = registry.Resolve<Object>(access, self);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        auto object = target.Value().Get();
+        if (!object) {
+            return Result<void>::Failure(object.Error());
+        }
+
+        const TypeLease type = object.Value()->GetType();
+        for (const RuntimeScriptBaseCall& call : type.Ops().scriptProxy.baseCalls) {
+            if (call.functionId == schema.id) {
+                found = &call;
+            }
+        }
+    }
+
+    if (found == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (ReturnsResult(schema)) {
+        *reinterpret_cast<ErrorCode*>(static_cast<uint8*>(frame_) + function_.Ops().errorOffset) =
+            ErrorCode::None;
+    }
+
+    return found->invoke(registry, access, self, frame_);
+}
+
 Result<void> FunctionCall::ReadResult(FieldValue& value) const noexcept {
     if (frame_ == nullptr || function_.Ops().result.read == nullptr) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

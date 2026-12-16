@@ -2210,7 +2210,11 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                     policy == "keep" ? VmReloadExecutions::Keep : VmReloadExecutions::Cancel, plan,
                     reason, {}, Span<const uint32>(leaving, leavingCount));
                 if (!planned) {
-                    if (planned.Error() != ErrorCode::InvalidArgument) {
+                    // 계획 거부는 둘이다: 잘못된 요청(InvalidArgument)과 instance를 다시 만들어야
+                    // 해 제자리로 적용할 수 없음(Unsupported — ScriptRuntime 32.130절 c3-D9). 둘 다
+                    // 까닭 문장을 낸다.
+                    if (planned.Error() != ErrorCode::InvalidArgument &&
+                        planned.Error() != ErrorCode::Unsupported) {
                         return Result<void>::Failure(planned.Error());
                     }
 

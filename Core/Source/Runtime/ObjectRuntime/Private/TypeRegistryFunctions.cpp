@@ -16,9 +16,12 @@ namespace rocks::detail {
 namespace {
 
 // Sparks 노출 표지 셋이다(하나까지 — Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
-constexpr uint32 ScriptFunctionExposureFlags = static_cast<uint32>(FunctionFlags::ScriptCallable) |
-                                               static_cast<uint32>(FunctionFlags::ScriptGetter) |
-                                               static_cast<uint32>(FunctionFlags::ScriptSetter);
+// ScriptOverridable은 노출을 포함한다(40-EI10-Plan.ko.md e10-D1).
+constexpr uint32 ScriptFunctionExposureFlags =
+    static_cast<uint32>(FunctionFlags::ScriptCallable) |
+    static_cast<uint32>(FunctionFlags::ScriptGetter) |
+    static_cast<uint32>(FunctionFlags::ScriptSetter) |
+    static_cast<uint32>(FunctionFlags::ScriptOverridable);
 
 constexpr bool IsPowerOfTwo(uint32 value) noexcept {
     return value != 0 && (value & (value - 1)) == 0;
@@ -107,6 +110,17 @@ Result<FunctionBlockLayout> ValidateFunctionList(Span<const FunctionSchema> func
         // Sparks 노출 표지는 하나까지다(Docs/Design/ScriptRuntime/10-EI2g.ko.md g-D1).
         const uint32 exposure = function.flags & ScriptFunctionExposureFlags;
         if ((exposure & (exposure - 1)) != 0) {
+            return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 스크립트 재정의 함수는 대상 객체의 가상 함수다(Static 아님). EditorOnly면 게임 빌드에
+        // 대리 칸이 없고, Pure의 상태 불변은 Sparks 본문이 보장하지 않는다. ScriptAbstract는
+        // ScriptOverridable과 함께만이다(40-EI10-Plan.ko.md 33.6절 a-D2).
+        const bool overridable =
+            (function.flags & static_cast<uint32>(FunctionFlags::ScriptOverridable)) != 0;
+        const bool scriptAbstract =
+            (function.flags & static_cast<uint32>(FunctionFlags::ScriptAbstract)) != 0;
+        if ((scriptAbstract && !overridable) || (overridable && (isStatic || editorOnly || pure))) {
             return Result<FunctionBlockLayout>::Failure(ErrorCode::InvalidArgument);
         }
 
