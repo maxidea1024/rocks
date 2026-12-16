@@ -1,5 +1,6 @@
 #include "SettingsEditorLog.h"
 #include "SettingsPanel.h"
+#include "SettingsProjectWrite.h"
 #include "SettingsSessionHost.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -132,6 +133,17 @@ public:
 
     SettingsSections& Sections() noexcept override {
         return sections_;
+    }
+
+    bool CanWriteProjectSettings(const config::ConfigContext& config) noexcept override {
+        return CanWriteProjectSettingsLayer(config);
+    }
+
+    Result<ProjectSettingWrite> WriteProjectSetting(config::ConfigContext& config, TypeId type,
+                                                    StringView field,
+                                                    StringView jsonValue) noexcept override {
+        return WriteProjectSettingField(allocator_, config, platform::PhysicalFileSystem(), type,
+                                        field, jsonValue);
     }
 
 private:

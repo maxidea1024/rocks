@@ -153,6 +153,11 @@ public:
     // 행이 아님 Unsupported.
     Result<InspectorShape> Shape() const noexcept;
 
+    // PropertyBag 값 행의 서술 수다(Docs/Design/ReflectionExtensions.ko.md 28.6절 B9n4b — 마지막
+    // 다시 읽기의 값, 대상마다 배치가 다르면 행이 미정이고 이 값은 첫 대상 것이다). 묶음 행은 읽기
+    // 전용 요약만 보인다. 오류: 없는 행 NotFound, PropertyBag 값 행이 아님 Unsupported.
+    Result<uint32> PropertyBagCount() const noexcept;
+
     // Optional 행을 켜거나 끈다(18장 SetOptional — 제목 "Set Optional"·"Clear Optional"). 켜기는
     // 모든 대상을 기본 값으로 set하고(UE "Set all to Value"), 끄기는 set인 대상만 unset으로 만든다.
     // 모든 대상이 이미 unset인데 끄기면 명령 없이 성공이다. 모양이 바뀌면 원본 StructureChanged가

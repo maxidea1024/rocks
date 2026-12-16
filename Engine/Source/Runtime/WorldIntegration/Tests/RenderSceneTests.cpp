@@ -621,6 +621,35 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     rig.connection->Commit(true);
 }
 
+// sky light의 구름 sky AO 값(Renderer 44.5e절 VC5)을 그대로 옮긴다.
+TEST(WorldIntegration_RenderSceneSkyLightCloudAo) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    const ObjectHandle sky = rig.AddLight<SkyLightComponent>();
+    REQUIRE(!sky.IsNull());
+    RenderSceneFrame frame;
+    REQUIRE(rig.Frame(frame));
+    CHECK(!frame.packets[0].changes.skyLight.cloudAmbientOcclusion);
+    CHECK(frame.packets[0].changes.skyLight.cloudAmbientOcclusionExtentKm == 150.0f);
+    rig.connection->Commit(true);
+
+    REQUIRE(rig.world->With<SkyLightComponent>(sky, [](SkyLightComponent& value) noexcept {
+        (void)value.SetCloudAmbientOcclusion(true);
+        (void)value.SetCloudAmbientOcclusionStrength(0.75f);
+        (void)value.SetCloudAmbientOcclusionExtent(40.0f);
+        (void)value.SetCloudAmbientOcclusionMapResolutionScale(0.5f);
+        (void)value.SetCloudAmbientOcclusionApertureScale(0.2f);
+    }));
+    REQUIRE(rig.Frame(frame));
+    const render::RenderSkyLightDesc& desc = frame.packets[0].changes.skyLight;
+    CHECK(frame.packets[0].changes.skyLightChanged && desc.cloudAmbientOcclusion);
+    CHECK(desc.cloudAmbientOcclusionStrength == 0.75f);
+    CHECK(desc.cloudAmbientOcclusionExtentKm == 40.0f);
+    CHECK(desc.cloudAmbientOcclusionMapResolutionScale == 0.5f);
+    CHECK(desc.cloudAmbientOcclusionApertureScale == 0.2f);
+    rig.connection->Commit(true);
+}
+
 // sky light(UE FScene::SetSkyLight 쌓기): 가장 최근에 추가된 것을 보내고, 빼면 남은 것 중 마지막,
 // 모두 빼면 끈다. 값 바뀜은 다시 보낸다.
 TEST(WorldIntegration_RenderSceneSkyLightStack) {

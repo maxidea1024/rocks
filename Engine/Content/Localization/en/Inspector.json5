@@ -115,6 +115,9 @@
     "Inspector.Panel.WorldSettingsToolTip": {
       "source": "Open the World Settings tab, in which global properties of the level can be viewed and edited."
     },
+    "Inspector.PropertyBag.Summary": {
+      "source": "PropertyBag ({Count})"
+    },
     "Inspector.Reference.BrowseToAsset": {
       "source": "Browse to Asset in the Asset Browser"
     },

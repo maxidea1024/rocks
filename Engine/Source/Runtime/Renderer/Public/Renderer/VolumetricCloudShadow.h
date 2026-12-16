@@ -163,6 +163,59 @@ ROCKS_RENDERER_API double SampleVolumetricCloudShadow(Span<const VolumetricCloud
                                                       double farDepthKm, const Vec3d& position,
                                                       double* opticalDepth) noexcept;
 
+// 구름 sky AO 맵(44.5e절 VC5 — UE VolumetricCloudRendering.cpp:470–512·1914–1964·2059–2081,
+// VolumetricCloud.usf MainShadowFilterCS PERMUTATION_SKYAO :2264–2322)이다. 맵은 그림자 맵과 같은
+// 구조·texel(앞 깊이 km, 세기 × 평균 소멸, 세기 × 최대 광학 깊이)이고 위에서 행성 중심 쪽으로
+// 추적한다. 필터는 texel마다 위쪽 원뿔 16방향의 투과율을 모은다.
+//
+// 사용 예(렌더러 — 맵 공간 주인 view 카메라로):
+//   if (VolumetricCloudSkyAoWanted(sky, settings)) {
+//       const VolumetricCloudShadowMap map = VolumetricCloudSkyAoMapOf(layer, sky, settings,
+//       cameraCm);
+//       // 추적은 ComputeVolumetricCloudShadowConstants(layer, map, viewCameraCm) 상수로 그림자
+//       PS를
+//       // 쓴다.
+//   }
+//
+// 필터 격자 한 변(UE U·V 각 4 — 방향 16개)과 투과율 합이 0일 때의 광학 깊이(UE 100), 방향 cos 하한
+// (UE 0.0000001)이다.
+inline constexpr uint32 VolumetricCloudSkyAoFilterGrid = 4;
+inline constexpr uint32 VolumetricCloudSkyAoFilterSampleCount =
+    VolumetricCloudSkyAoFilterGrid * VolumetricCloudSkyAoFilterGrid;
+inline constexpr double VolumetricCloudSkyAoOpaqueOpticalDepth = 100.0;
+inline constexpr double VolumetricCloudSkyAoMinCosine = 0.0000001;
+
+// sky AO 맵을 만드는가다(UE ShouldRenderCloudSkyAO — sky light 있음·cloudAmbientOcclusion·설정 켬).
+// 구름·머티리얼·view 조건은 렌더러가 본다.
+ROCKS_RENDERER_API bool
+VolumetricCloudSkyAoWanted(const RenderSkyLightDesc& sky,
+                           const VolumetricCloudSettings& settings) noexcept;
+
+// 맵 해상도 = min(int(512 × 해상도 배율)(float 곱 버림), 최대 해상도)다(UE :484–491).
+ROCKS_RENDERER_API uint32 VolumetricCloudSkyAoResolution(
+    const RenderSkyLightDesc& sky, const VolumetricCloudSettings& settings) noexcept;
+
+// 맵 공간이다(UE :1914–1964): 기준점은 cameraCm 아래 행성 표면 점의 snap, 추적 방향은 층 중심 쪽,
+// 광원 위치는 기준점 위 (층 꼭대기 고도 + snap), far는 그 두 배, 직교 폭은 2 × 반지름, pixel 격자
+// snap 없음, 전체 해상도 추적, 표본 수는 설정, 세기는 AO 세기, bias 0이다.
+ROCKS_RENDERER_API VolumetricCloudShadowMap
+VolumetricCloudSkyAoMapOf(const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky,
+                          const VolumetricCloudSettings& settings, const Vec3d& cameraCm) noexcept;
+
+// 필터 방향 index(0–15 — U 번호 × 4 + V 번호)의 단위 방향(맵 축, z가 위)이다(UE
+// UniformSampleHemisphere(U ÷ 4, (1 − a) + a × V ÷ 4), U·V = 0.125 + 번호). index가 범위 밖이면
+// (0, 0, 1)이다.
+ROCKS_RENDERER_API Vec3d VolumetricCloudSkyAoFilterDirection(uint32 index,
+                                                             double apertureScale) noexcept;
+
+// 필터 texel 하나다(UE MainShadowFilterCS PERMUTATION_SKYAO): 맵 texel 중심에서 16방향 uv 오프셋
+// (방향.xy × 층 바닥 고도 ÷ max(cos 하한, 방향.z) ÷ (반지름 ÷ 해상도) ÷ 해상도)을 bilinear·clamp로
+// 읽어 앞 깊이·평균 소멸은 평균, 최대 광학 깊이는 −log(평균 투과율)(합 0이면 100)이다. texels는 행
+// 우선 size.x × size.y(정사각 — 해상도는 size.x)다. 크기가 틀리면 빈 texel이다.
+ROCKS_RENDERER_API VolumetricCloudShadowTexel FilterVolumetricCloudSkyAoTexel(
+    Span<const VolumetricCloudShadowTexel> texels, const IntVec2& size, const IntVec2& texel,
+    const VolumetricCloudLayer& layer, const RenderSkyLightDesc& sky) noexcept;
+
 // GPU 하드웨어 bilinear의 정밀도다(44.5d절 VC4b5): subtexel 가중 정밀도(texel — D3D 하한 8비트)다.
 // 그리고 RGBA16Float 맵을 보간한 결과는 fp16으로 돌아온다(D3D12 NVIDIA에서 확인 — 앞 깊이가 약
 // 300 km면 0.25 km 간격이라 층 안 표본의 광학 깊이가 0.25까지 흔들린다).

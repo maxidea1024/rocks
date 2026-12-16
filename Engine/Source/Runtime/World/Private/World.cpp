@@ -170,6 +170,8 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
     // 이름은 진단용이다. 복사에 실패하면 빈 이름으로 둔다.
     auto named = name_.TryAssign(desc.name);
     (void)named;
+    // 맡은 기본값(3.2절 표)과 시계 범위를 만든 때부터 맞춘다(WorldSettings 3.4.5절).
+    ApplyFrameTimeRange();
 }
 
 Result<void> World::AddPhysicsVolume(ObjectHandle volume) noexcept {
