@@ -6,6 +6,9 @@
 #include "ClothCcdHit.h"
 #include "ClothCollisionShape.h"
 #include "ClothConvexBuilder.h"
+#include "ClothSolverCloth.h"
+#include "ClothSolverLod.h"
+#include "ClothSolverState.h"
 
 // 천 CCD 충돌의 가장 가까운 교차 식이다(Docs/Design/ClothSimulation 11.6.3–11.6.8절 — UE
 // FImplicitObject::FindClosestIntersection과 형상별 본체).
@@ -24,5 +27,13 @@ namespace rocks::cloth_solver {
 bool ClothCollisionIntersect(const ClothCollisionShape& shape, const Vec3d& start, const Vec3d& end,
                              double thickness, const cloth_convex::ClothConvexFaces* convex,
                              Array<ClothCcdHit>& hits, Vec3d& point) noexcept;
+
+// 11.6.9절: useCcd 천 하나의 활성 LOD 입자에 그 천의 충돌 형상을 CCD로 차례로 건다(반복 한 번
+// 몫). 선분은 substep 시작 위치(직전 틀 — lastSubframeTransforms)에서 예측 위치(이번 틀)까지다.
+// dt는 substep delta, thickness는 collisionThickness × meshScale, friction은 마찰 계수다.
+// state.ccdHits 용량은 천의 convex 평면 수 이상이어야 한다(AddCloth가 잡는다).
+void ApplyClothCcdCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                             const ClothSolverLod& lod, float dt, float thickness,
+                             float friction) noexcept;
 
 } // namespace rocks::cloth_solver

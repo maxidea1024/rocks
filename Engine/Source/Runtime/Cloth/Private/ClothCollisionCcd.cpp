@@ -20,6 +20,9 @@ constexpr double ClothCcdStepMultiplier = static_cast<double>(0.5f);
 constexpr double ClothCcdNudge = 1.0e-2;
 // UE GetSafeNormal 기본 허용(UE_SMALL_NUMBER — double 비교)이다.
 constexpr double ClothCcdSafeNormalTolerance = static_cast<double>(1.0e-8f);
+// UE_THRESH_POINT_ON_PLANE(침투에 더하는 여유 — float)와 마찰 접선 문턱(UE_SMALL_NUMBER)이다.
+constexpr float ClothCcdPointOnPlane = 0.10f;
+constexpr float ClothCcdSmallLength = 1.0e-8f;
 // 상자 평면 수(축 셋 × 두 쪽)다.
 constexpr usize ClothCcdBoxPlaneCount = 6;
 
@@ -64,6 +67,16 @@ Vec3d ClothCcdSafeNormal(const Vec3d& value) noexcept {
 // UE TVector<double>::GetUnsafeNormal이다(× (1 / √s)).
 Vec3d ClothCcdUnsafeNormal(const Vec3d& value) noexcept {
     return ClothCcdScale(value, 1.0 / math::Sqrt(ClothCcdSizeSquared(value)));
+}
+
+Vec3d ClothCcdWiden(const Vec3& value) noexcept {
+    return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
+                 static_cast<double>(value.z));
+}
+
+Vec3 ClothCcdNarrow(const Vec3d& value) noexcept {
+    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
+                static_cast<float>(value.z));
 }
 
 double ClothCcdSign(double value) noexcept {
@@ -344,6 +357,67 @@ bool ClothCollisionIntersect(const ClothCollisionShape& shape, const Vec3d& star
 
     ROCKS_ASSERT(false);
     return false;
+}
+
+void ApplyClothCcdCollisions(ClothSolverState& state, const ClothSolverCloth& cloth,
+                             const ClothSolverLod& lod, float dt, float thickness,
+                             float friction) noexcept {
+    const ClothCollisionParticles& particles = cloth.collisionParticles;
+    const auto thicknessd = static_cast<double>(thickness);
+    for (uint32 i = lod.offset; i < lod.offset + lod.count; ++i) {
+        if (state.invM[i] == 0.0f) {
+            continue;
+        }
+
+        for (usize j = 0; j < cloth.collisionShapes.Size(); ++j) {
+            const ClothCollisionShape& shape = cloth.collisionShapes[j];
+            const cloth_convex::ClothConvexFaces* convex =
+                shape.convex >= 0 ? &cloth.collisionConvexes[static_cast<usize>(shape.convex)]
+                                  : nullptr;
+            // 11.6.9절 1–2: 시작은 직전 틀, 끝은 이번 틀의 형상 공간이다(UE
+            // InverseTransformPositionNoScale).
+            const Transform3f& previous = particles.lastSubframeTransforms[j];
+            const Quat& rotation = particles.r[j];
+            const Vec3& origin = particles.x[j];
+            const Vec3 start = previous.rotation.UnrotateVector(state.x[i] - previous.translation);
+            const Vec3 end = rotation.UnrotateVector(state.p[i] - origin);
+            Vec3d contact;
+            if (!ClothCollisionIntersect(shape, ClothCcdWiden(start), ClothCcdWiden(end),
+                                         thicknessd, convex, state.ccdHits, contact)) {
+                continue;
+            }
+
+            // 11.6.9절 4–5: 교차 점의 형상 법선으로 교차 점 + 0.1까지 민다.
+            Vec3d normal;
+            (void)ClothCollisionPhi(shape, contact, normal, convex);
+            const Vec3 normalWorld = rotation.RotateVector(ClothCcdNarrow(normal));
+            const Vec3 contactWorld = rotation.RotateVector(ClothCcdNarrow(contact)) + origin;
+            const Vec3 direction = contactWorld - state.p[i];
+            const float depth = normalWorld.x * direction.x + normalWorld.y * direction.y +
+                                normalWorld.z * direction.z;
+            // UE FMath::Max(0, depth) = (0 >= depth) ? 0 : depth다.
+            const float penetration = (0.0f >= depth ? 0.0f : depth) + ClothCcdPointOnPlane;
+            state.p[i] = state.p[i] + normalWorld * penetration;
+
+            // 11.6.9절 6: 마찰은 문턱 없이 늘 계산한다.
+            const Vec3 toPoint = state.p[i] - origin;
+            const Vec3& angular = particles.w[j];
+            const Vec3 spin(angular.y * toPoint.z - angular.z * toPoint.y,
+                            angular.z * toPoint.x - angular.x * toPoint.z,
+                            angular.x * toPoint.y - angular.y * toPoint.x);
+            const Vec3 displacement = (state.p[i] - state.x[i]) - (particles.v[j] + spin) * dt;
+            const float along = displacement.x * normalWorld.x + displacement.y * normalWorld.y +
+                                displacement.z * normalWorld.z;
+            const Vec3 tangent = displacement - normalWorld * along;
+            const float length =
+                math::Sqrt(tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z);
+            if (length >= ClothCcdSmallLength) {
+                const float limit = penetration * friction;
+                const float correction = limit <= length ? limit : length;
+                state.p[i] = state.p[i] - tangent * (correction / length);
+            }
+        }
+    }
 }
 
 } // namespace rocks::cloth_solver

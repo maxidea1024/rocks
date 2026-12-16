@@ -6,8 +6,8 @@
 #include "../Private/ClothCollisionCcd.h"
 #include "../Private/ClothSolverInternal.h"
 
-// 천 CCD 교차 식 CX5e1 시험이다(Docs/Design/ClothSimulation 11.6.11절): 공통 머리, 구, φ 행진
-// 기본 본체(캡슐·테이퍼드 캡슐), 상자, convex, 평면.
+// 천 CCD 시험이다(Docs/Design/ClothSimulation 11.6.11절): 교차 식(CX5e1 — 공통 머리, 구, φ 행진
+// 기본 본체, 상자, convex, 평면)과 CCD 규칙(CX5e2 — 뚫기, 단위 대조).
 using namespace rocks;
 
 namespace cloth_collision_ccd_tests_file {
@@ -197,6 +197,139 @@ bool CcdCaseReferenceMarch(const ClothCollisionShape& shape, const Vec3d& start,
     return true;
 }
 
+// 직전·이번 틀과 속도다(직전 틀은 lastSubframeTransforms 자리).
+struct CcdCaseFrame {
+    Vec3 previousX;
+    Quat previousR;
+    Vec3 x;
+    Quat r;
+    Vec3 v;
+    Vec3 w;
+};
+
+// 시험 안 모델이 지난 갈래다.
+struct CcdCaseBranches {
+    bool hit = false;
+    bool partial = false;
+    bool full = false;
+};
+
+// 상태를 직접 세워 제품 규칙을 한 번 부른다(ccd면 CCD 규칙, 아니면 11.4절 규칙). convex 없는
+// 형상만 쓴다.
+bool CcdCaseRule(const CcdCaseShapes& rig, const Vec3* p, const Vec3* x, const float* invM,
+                 usize count, const CcdCaseFrame& frame, float dt, float thickness, float friction,
+                 bool ccd, Vec3* out) noexcept {
+    SystemAllocator allocator;
+    ClothSolverState state(allocator);
+    for (usize i = 0; i < count; ++i) {
+        if (!state.p.TryPushBack(p[i]) || !state.x.TryPushBack(x[i]) ||
+            !state.invM.TryPushBack(invM[i])) {
+            return false;
+        }
+    }
+
+    ClothSolverCloth cloth(allocator);
+    ClothCollisionParticles& particles = cloth.collisionParticles;
+    for (const ClothCollisionShape& shape : rig.shapes) {
+        if (shape.convex >= 0 || !cloth.collisionShapes.TryPushBack(shape) ||
+            !particles.x.TryPushBack(frame.x) || !particles.r.TryPushBack(frame.r) ||
+            !particles.v.TryPushBack(frame.v) || !particles.w.TryPushBack(frame.w) ||
+            !particles.lastSubframeTransforms.TryPushBack(
+                Transform3f(frame.previousR, frame.previousX, Vec3(1.0f, 1.0f, 1.0f)))) {
+            return false;
+        }
+    }
+
+    ClothSolverLod lod(allocator);
+    lod.offset = 0;
+    lod.count = static_cast<uint32>(count);
+    if (ccd) {
+        cloth_solver::ApplyClothCcdCollisions(state, cloth, lod, dt, thickness, friction);
+    } else {
+        cloth_solver::ApplyClothCollisions(state, cloth, lod, dt, thickness, friction);
+    }
+
+    for (usize i = 0; i < count; ++i) {
+        out[i] = state.p[i];
+    }
+
+    return true;
+}
+
+Vec3d CcdCaseWiden(const Vec3& value) noexcept {
+    return Vec3d(static_cast<double>(value.x), static_cast<double>(value.y),
+                 static_cast<double>(value.z));
+}
+
+Vec3 CcdCaseNarrow(const Vec3d& value) noexcept {
+    return Vec3(static_cast<float>(value.x), static_cast<float>(value.y),
+                static_cast<float>(value.z));
+}
+
+// 11.6.9절 식을 시험 안에서 따로 계산한다(역회전은 켤레 회전, 교차는 CX5e1 함수).
+void CcdCaseReference(const CcdCaseShapes& rig, Vec3* p, const Vec3* x, const float* invM,
+                      usize count, const CcdCaseFrame& frame, float dt, float thickness,
+                      float friction, CcdCaseBranches& branches) noexcept {
+    SystemAllocator allocator;
+    Array<cloth_solver::ClothCcdHit> hits(allocator);
+    for (usize i = 0; i < count; ++i) {
+        if (invM[i] == 0.0f) {
+            continue;
+        }
+
+        for (const ClothCollisionShape& shape : rig.shapes) {
+            const Vec3 start = frame.previousR.Conjugate().RotateVector(x[i] - frame.previousX);
+            const Vec3 end = frame.r.Conjugate().RotateVector(p[i] - frame.x);
+            Vec3d contact;
+            if (!cloth_solver::ClothCollisionIntersect(
+                    shape, CcdCaseWiden(start), CcdCaseWiden(end), static_cast<double>(thickness),
+                    nullptr, hits, contact)) {
+                continue;
+            }
+
+            branches.hit = true;
+            Vec3d normal;
+            (void)cloth_solver::ClothCollisionPhi(shape, contact, normal);
+            const Vec3 n = frame.r.RotateVector(CcdCaseNarrow(normal));
+            const Vec3 c = frame.r.RotateVector(CcdCaseNarrow(contact)) + frame.x;
+            const Vec3 d = c - p[i];
+            const float depth = n.x * d.x + n.y * d.y + n.z * d.z;
+            const float penetration = (depth > 0.0f ? depth : 0.0f) + 0.1f;
+            p[i] = p[i] + n * penetration;
+            const Vec3 arm = p[i] - frame.x;
+            const Vec3 cross(frame.w.y * arm.z - frame.w.z * arm.y,
+                             frame.w.z * arm.x - frame.w.x * arm.z,
+                             frame.w.x * arm.y - frame.w.y * arm.x);
+            const Vec3 delta = (p[i] - x[i]) - (frame.v + cross) * dt;
+            const float along = delta.x * n.x + delta.y * n.y + delta.z * n.z;
+            const Vec3 tangent = delta - n * along;
+            const float length =
+                math::Sqrt(tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z);
+            if (!(length >= 1.0e-8f)) {
+                continue;
+            }
+
+            const float limit = penetration * friction;
+            if (limit <= length) {
+                branches.partial = true;
+            } else {
+                branches.full = true;
+            }
+
+            const float correction = limit <= length ? limit : length;
+            p[i] = p[i] - tangent * (correction / length);
+        }
+    }
+}
+
+bool CcdCaseSameVec(const Vec3& a, const Vec3& b) noexcept {
+    return platform::BitCast<uint32>(a.x) == platform::BitCast<uint32>(b.x) &&
+           platform::BitCast<uint32>(a.y) == platform::BitCast<uint32>(b.y) &&
+           platform::BitCast<uint32>(a.z) == platform::BitCast<uint32>(b.z);
+}
+
+constexpr float CcdCaseDelta = 1.0f / 60.0f;
+
 } // namespace
 
 // 구(11.6.4절): 두 근이 모두 선분 안이면 가까운 근, 시작이 안이면 먼 근, 놓침·접선·못 미침.
@@ -354,6 +487,90 @@ TEST(ClothCollisionCcd_Convex) {
     Array<cloth_solver::ClothCcdHit> hits(allocator);
     CHECK(!cloth_solver::ClothCollisionIntersect(planeless, Vec3d(5.0, 0.0, 0.0),
                                                  Vec3d(-5.0, 0.0, 0.0), 0.5, &empty, hits, point));
+}
+
+// 뚫기(11.6.11절): 한 substep에 얇은 상자를 지난 입자는 11.4절 규칙으로는 그대로이고 CCD 규칙은
+// 윗면(두께 면 교차 점 + 0.1)으로 되돌린다.
+TEST(ClothCollisionCcd_Tunnel) {
+    CcdCaseShapes rig;
+    REQUIRE(CcdCaseBox(rig.collision, Vec3d(50.0, 50.0, 0.5)));
+    REQUIRE(rig.Build());
+    const CcdCaseFrame frame{Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f)};
+    const Vec3 previous[] = {Vec3(1.0f, 2.0f, 3.0f)};
+    const Vec3 predicted[] = {Vec3(1.0f, 2.0f, -5.0f)};
+    const float invM[] = {1.0f};
+    Vec3 particle[1];
+    REQUIRE(CcdCaseRule(rig, predicted, previous, invM, 1, frame, CcdCaseDelta, 1.0f, 0.8f, false,
+                        particle));
+    CHECK(CcdCaseSameVec(particle[0], predicted[0]));
+    REQUIRE(CcdCaseRule(rig, predicted, previous, invM, 1, frame, CcdCaseDelta, 1.0f, 0.8f, true,
+                        particle));
+    CHECK(CcdCaseSameVec(particle[0], Vec3(1.0f, 2.0f, -5.0f + (6.5f + 0.1f))));
+    CHECK(particle[0].z > 1.5f);
+}
+
+// 단위 대조(11.6.9절): 상태를 직접 세워 규칙을 한 번 부른 결과가 시험 안 계산과 bit로 같다. 상자
+// 틀은 마찰 부분·완전 두 갈래, 구 틀은 직전·이번 틀이 다르고 회전·속도가 있다. 역질량 0과 놓친
+// 입자는 그대로다.
+TEST(ClothCollisionCcd_Direct) {
+    constexpr usize count = 4;
+    const float invM[] = {1.0f, 1.0f, 0.0f, 1.0f};
+    CcdCaseBranches branches;
+
+    CcdCaseShapes box;
+    REQUIRE(CcdCaseBox(box.collision, Vec3d(1.0, 1.0, 1.0)));
+    REQUIRE(box.Build());
+    const CcdCaseFrame still{Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Quat::Identity(),
+                             Vec3(0.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 0.0f)};
+    const Vec3 boxPrevious[] = {Vec3(0.2f, 0.0f, 5.0f), Vec3(-3.0f, 0.0f, 5.0f),
+                                Vec3(0.0f, 0.0f, 5.0f), Vec3(5.0f, 5.0f, 5.0f)};
+    const Vec3 boxPredicted[] = {Vec3(0.6f, 0.0f, -5.0f), Vec3(5.0f, 0.0f, -5.0f),
+                                 Vec3(0.0f, 0.0f, -5.0f), Vec3(5.0f, 5.0f, 4.0f)};
+    Vec3 actual[count];
+    REQUIRE(CcdCaseRule(box, boxPredicted, boxPrevious, invM, count, still, CcdCaseDelta, 0.5f,
+                        0.4f, true, actual));
+    Vec3 expected[count] = {boxPredicted[0], boxPredicted[1], boxPredicted[2], boxPredicted[3]};
+    CcdCaseReference(box, expected, boxPrevious, invM, count, still, CcdCaseDelta, 0.5f, 0.4f,
+                     branches);
+    for (usize i = 0; i < count; ++i) {
+        CHECK(CcdCaseSameVec(actual[i], expected[i]));
+    }
+
+    CHECK(!CcdCaseSameVec(actual[0], boxPredicted[0]));
+    CHECK(CcdCaseSameVec(actual[2], boxPredicted[2]));
+    CHECK(CcdCaseSameVec(actual[3], boxPredicted[3]));
+    CHECK(branches.partial);
+    CHECK(branches.full);
+
+    CcdCaseShapes sphere;
+    REQUIRE(CcdCaseSphere(sphere.collision, Vec3d(0.0, 0.0, 0.0), 2.0f));
+    REQUIRE(sphere.Build());
+    // 직전 틀 z축 20°, 이번 틀 z축 30° 회전이다.
+    const CcdCaseFrame moving{Vec3(0.5f, 0.0f, 0.0f), Quat(0.0f, 0.0f, 0.17364818f, 0.98480775f),
+                              Vec3(0.7f, 0.1f, 0.0f), Quat(0.0f, 0.0f, 0.25881904f, 0.96592583f),
+                              Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 0.0f, 2.0f)};
+    const Vec3 spherePrevious[] = {Vec3(6.0f, 0.2f, 0.1f), Vec3(0.7f, 0.1f, 6.0f),
+                                   Vec3(6.0f, 0.0f, 0.0f), Vec3(9.0f, 9.0f, 9.0f)};
+    const Vec3 spherePredicted[] = {Vec3(-4.0f, 0.3f, 0.2f), Vec3(0.8f, 0.2f, -1.0f),
+                                    Vec3(-6.0f, 0.0f, 0.0f), Vec3(9.0f, 9.0f, 8.0f)};
+    CcdCaseBranches sphereBranches;
+    REQUIRE(CcdCaseRule(sphere, spherePredicted, spherePrevious, invM, count, moving, CcdCaseDelta,
+                        0.5f, 0.3f, true, actual));
+    Vec3 model[count] = {spherePredicted[0], spherePredicted[1], spherePredicted[2],
+                         spherePredicted[3]};
+    CcdCaseReference(sphere, model, spherePrevious, invM, count, moving, CcdCaseDelta, 0.5f, 0.3f,
+                     sphereBranches);
+    for (usize i = 0; i < count; ++i) {
+        CHECK(CcdCaseSameVec(actual[i], model[i]));
+    }
+
+    CHECK(sphereBranches.hit);
+    CHECK(!CcdCaseSameVec(actual[0], spherePredicted[0]));
+    CHECK(!CcdCaseSameVec(actual[1], spherePredicted[1]));
+    CHECK(CcdCaseSameVec(actual[2], spherePredicted[2]));
 }
 
 } // namespace cloth_collision_ccd_tests_file
