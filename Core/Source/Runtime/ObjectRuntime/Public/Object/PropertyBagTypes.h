@@ -69,8 +69,10 @@ enum class PropertyBagError : uint8 {
     UnknownType,
     TypeIdMissing,
     TypeIdUnexpected,
-    // NotFound: type id의 enum·struct 미등록.
+    // NotFound: type id의 enum·struct·클래스 미등록.
     TypeNotFound,
+    // InvalidArgument: type id가 종류가 다른 레코드다(enum 자리에 struct ID 등).
+    TypeKindMismatch,
     // InvalidArgument: 키로 받지 않는 종류, 담을 수 없는 struct, 깊이 초과, Name Map.
     KeyTypeNotHashable,
     StructNotContainable,

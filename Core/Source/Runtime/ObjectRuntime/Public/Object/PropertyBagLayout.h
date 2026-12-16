@@ -59,6 +59,18 @@ public:
         return members_[index].inner;
     }
 
+    // index 멤버 값 형식(enum·struct·Object·SoftObject 대상 클래스·interface, Class Base)의
+    // lease다(그 밖은 빈 lease). 배치가 쥐므로 배치가 등록된 동안 그 형식의 Unregister는 Busy다
+    // (2.5절).
+    const TypeLease& MemberTypeLease(usize index) const noexcept {
+        return typeLeases_[index];
+    }
+
+    // 배치를 만든 TypeRegistry다(Class 값 쓰기의 파생 판정 — 배치보다 오래 산다).
+    TypeRegistry& Types() const noexcept {
+        return *types_;
+    }
+
     // 런타임 struct 배치다(값 칸 — detail::ErasedStructSlots — 의 순서가 서술 순서다).
     const detail::ErasedStructLayout& StructLayout() const noexcept {
         return layout_;
@@ -71,12 +83,14 @@ private:
     Array<FieldSchema> fields_;
     Array<detail::ErasedStructMember> members_;
     Array<RuntimeStructFieldOps> fieldOps_;
-    // struct 멤버의 값 연산과 그 struct의 lease다(값 연산이 lease의 레코드를 가리킨다).
+    // struct 멤버의 값 연산이다(값 연산이 typeLeases_ 레코드를 가리킨다).
     Array<RuntimeValueOps> inners_;
-    Array<TypeLease> leases_;
+    // 멤버마다 값 형식 lease다(MemberTypeLease).
+    Array<TypeLease> typeLeases_;
     // 상자 멤버(Name·Text)의 상자 함수표다(멤버가 가리킨다 — 배치보다 오래 산다).
     Array<RuntimeExternalFieldOps> boxes_;
     detail::ErasedStructLayout layout_;
+    TypeRegistry* types_ = nullptr;
     TypeId type_{};
     TypeRegistrationToken token_{};
 };
