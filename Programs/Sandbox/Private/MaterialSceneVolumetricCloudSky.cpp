@@ -3,6 +3,7 @@
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/SkyAtmosphere.h>
+#include <Renderer/SkyLight.h>
 #include <Renderer/VolumetricCloudShadow.h>
 #include <stdio.h>
 #include <string.h>
@@ -32,6 +33,9 @@ constexpr rocks::usize SceneCsSkyTransmittanceChannel = 3;
 // 감소에 맞아야 하는 상대 범위다.
 constexpr double SceneCsSkySpaceMinimumDarkening = 0.005;
 constexpr double SceneCsSkySpaceDarkeningAgreement = 0.25;
+// sky light capture view의 근평면(cm — 렌더러 SkyLightCaptureNearPlane, ray march에는 쓰이지
+// 않는다)이다.
+constexpr double SceneCsSkyCaptureNearPlane = 5.0;
 
 // 구름 그림자 표본 문맥이다: readback 최종 맵 texel과 크기, view 카메라 기준 translated → 광원
 // clip, far km, 맵을 만든 대기 광원 번호와 그 광원의 대기 강도, 그리고 표본 값이다: bounded가
@@ -243,6 +247,76 @@ SceneCsSkyPixelResult SceneCsSkyPixels(
     return result;
 }
 
+// sky light 실시간 capture(44.5d절 VC4b5b)의 대조다: 구름 없는 첫 프레임·구름 넣은 마지막 프레임의
+// convolved cube mip 0 입체각 가중 휘도 합의 감소가 CPU capture mip 0(readback 맵 정확 표본 —
+// capture 위치 기준 translated) 합의 감소 ±25% 안이고 CPU 감소가 0.5%를 넘는다. convolved mip 0은
+// 좁은 GGX 필터라 합이 capture 합과 거의 같고, 두 프레임이 같은 필터를 지나므로 비로 본다.
+void SceneCsSkyCaptureDarkening(
+    const VolumetricCloudSceneReadback& run,
+    const rocks::render::RenderSkyAtmosphereDesc& atmosphere,
+    const rocks::render::SkyAtmosphereLight (&lights)[rocks::render::RenderAtmosphereLightCount],
+    const rocks::render::SkyAtmosphereLuts& luts, SceneCsSkySampler context,
+    VolumetricCloudSceneCheck check) noexcept {
+    const rocks::uint32 size = run.skyCaptureSize;
+    const rocks::usize bytes =
+        rocks::usize{rocks::render::CubeFaceCount} * size * size * SceneCsSkyTexelBytes;
+    const bool ready =
+        size != 0 && run.skyCaptureClear.Size() == bytes && run.skyCaptureClouded.Size() == bytes;
+    check(ready, "scene CS sky capture run reads back both sky light captures");
+    if (!ready) {
+        return;
+    }
+
+    const rocks::Vec3d capturePosition = VolumetricCloudSceneSkyLight().capturePosition;
+    const rocks::render::SkyAtmosphereViewData view = rocks::render::ComputeSkyAtmosphereViewData(
+        atmosphere, capturePosition, rocks::Vec3d(1.0, 0.0, 0.0), SceneCsSkyCaptureNearPlane);
+    context.translatedToClip =
+        rocks::render::VolumetricCloudShadowTranslatedToClip(run.shadowSpace, capturePosition);
+    rocks::render::SkyCloudShadowSampler sampler;
+    sampler.function = &SceneCsSkyCloudShadow;
+    sampler.context = &context;
+    double clearSum = 0.0;
+    double cloudedSum = 0.0;
+    double cpuPlainSum = 0.0;
+    double cpuShadowSum = 0.0;
+    for (rocks::uint32 face = 0; face < rocks::render::CubeFaceCount; ++face) {
+        for (rocks::uint32 y = 0; y < size; ++y) {
+            for (rocks::uint32 x = 0; x < size; ++x) {
+                const rocks::Vec3d vector = rocks::render::CubemapVector(
+                    rocks::Vec2d((x + 0.5) / size * 2.0 - 1.0, (y + 0.5) / size * 2.0 - 1.0), face);
+                const double length = vector.Length();
+                // cube texel 입체각은 1 / |v|³에 비례한다(face 평면 거리 1).
+                const double weight = 1.0 / (length * length * length);
+                const rocks::Vec3d direction = vector * (1.0 / length);
+                const rocks::render::SkyAtmospherePixel plain =
+                    rocks::render::EvaluateSkyAtmosphereRayMarch(atmosphere, view, lights, luts,
+                                                                 direction);
+                const rocks::render::SkyAtmospherePixel shadowed =
+                    rocks::render::EvaluateSkyAtmosphereRayMarch(atmosphere, view, lights, luts,
+                                                                 direction, &sampler);
+                cpuPlainSum += weight * (plain.luminance.x + plain.luminance.y + plain.luminance.z);
+                cpuShadowSum +=
+                    weight * (shadowed.luminance.x + shadowed.luminance.y + shadowed.luminance.z);
+                const rocks::usize texel = (static_cast<rocks::usize>(face) * size + y) * size + x;
+                for (rocks::uint32 channel = 0; channel < 3; ++channel) {
+                    clearSum += weight * SceneCsSkyHalf(run.skyCaptureClear, texel * 4 + channel);
+                    cloudedSum +=
+                        weight * SceneCsSkyHalf(run.skyCaptureClouded, texel * 4 + channel);
+                }
+            }
+        }
+    }
+
+    const double cpuDarkening = cpuPlainSum > 0.0 ? 1.0 - cpuShadowSum / cpuPlainSum : 0.0;
+    const double gpuDarkening = clearSum > 0.0 ? 1.0 - cloudedSum / clearSum : 0.0;
+    printf("    scene CS sky light capture darkening: GPU %g, CPU %g\n", gpuDarkening,
+           cpuDarkening);
+    check(cpuDarkening > SceneCsSkySpaceMinimumDarkening &&
+              rocks::math::Abs(gpuDarkening - cpuDarkening) <=
+                  SceneCsSkySpaceDarkeningAgreement * cpuDarkening,
+          "scene CS sky light real-time capture is darkened by the cloud shadow");
+}
+
 } // namespace
 
 void CheckVolumetricCloudSkyScene(
@@ -386,6 +460,10 @@ void CheckVolumetricCloudSkyScene(
                       rocks::math::Abs(gpuDarkening - cpuDarkening) <=
                           SceneCsSkySpaceDarkeningAgreement * cpuDarkening,
                   "scene CS sky ray march from space is darkened by the cloud shadow");
+        }
+
+        if (VolumetricCloudSceneSkyCapture(run.mode)) {
+            SceneCsSkyCaptureDarkening(run, atmosphere, lights, shared, context, check);
         }
     }
 }

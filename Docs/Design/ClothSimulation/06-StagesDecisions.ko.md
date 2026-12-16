@@ -16,7 +16,7 @@
 | CX1c | 스킨 빌드 섹션별 연속 정점(MeshAnimationAssets 6.5절 18 — 묶음 안에서만 용접, 섹션 순서·처음 쓰는 순서 번호, `SkinnedMeshBuildVersion` 2) — 천 매핑 전제(7.7.3절) | CX1b |
 | CX2a | 쿠킹 계산 함수(`MeshTools/Clothing/` — weight map·bone·본 번호·기준 본·고정 정점 수, tether 두 방식, 자기 충돌 정점, 메시 대 메시 매핑 — 8.2–8.8절) | CX1a–CX1c |
 | CX2b | 처리기 통합(쿠킹 천 값·섹션 바인딩 패킹·쓰기와 되돌리기·너겟 part·키·verify·경고 — 8.9–8.11절). CX2b1(패킹 천 매핑 stream·머리 버전 2·천 계산 값 codec)과 CX2b2(처리기 흐름)로 나눈다 | CX2a |
-| CX2c | 매핑 가까운 삼각형 탐색 가속(결과 불변 — 8.6·8.12절) | CX2b |
+| CX2c | 매핑 가까운 삼각형 탐색 가속(결과 불변 — 8.6·8.12절). CX2c2는 영향 다섯 전수 갈래의 먼 삼각형 건너뛰기(측정 뒤 — 8.12절) | CX2b |
 | CX3 | `Cloth` 모듈 solver 핵심: 입자·질량 방식·적분·중력·감쇠, 가장자리·굽힘(spring·요소)·면적·tether·최대 거리·backstop·anim drive·압력, PBD 강성 식(legacy `FPBDEvolution` 경로), 시간 의존 반복(자른 delta·substep마다 같은 수)·substep, 출력 공간 결과·법선 뒤집기(mirrored 포함). CX3a–CX3f로 나눈다(9.1절) | CX2 |
 | CX4a | frame 문맥 값(teleport 모드·관성 비율·시간 스텝 smoothing·상대 속도 상한), reset·teleport 판정, solver 원점 이동, 기준 공간 선·각 비율과 그룹 변환, 시뮬레이션 전 변환, 상대 속도 자르기(10.2절) | CX3 |
 | CX4b | 기준 공간 선·각 속도·가속도 자르기, 전역 상한 CVar, 지난 적용 속도 보관(10.3절) | CX4a |
@@ -26,7 +26,7 @@
 | CX6a | 공기역학(drag·lift·바깥 면·점 기반), 바람·공기 밀도 | CX5 |
 | CX6b | 자기 충돌(구 CX6b1·반발 CX6b2·엉킴 풀기 CX6b3 — 12.1절) | CX5 |
 | CX7 | SkeletalMeshComponent 연결: 칸·API·tick(시작 항목 둘 — CXD14)·worker 작업·합류·되돌림·bounds·CVar·interactor·leader pose·수명, hitch 처리(delta 자르기·자동 teleport·관성 비율 — 물리 설정 `maxPhysicsDeltaTime`), pose 확정 알림과 다시 모으기 표지 | CX5 |
-| CX8 | 렌더 연결 — 렌더 세션 구현(요청 CXR1), 천 쪽은 장면 결과 공급 | CX7, 렌더 RS12d |
+| CX8 | 렌더 연결 — CX8a 천 CPU 참조(14.2절), CX8b 렌더 세션 구현(요청 CXR1), CX8c 천 쪽 장면 결과 공급(14.1절) | CX7, 렌더 RS12d |
 | CX9 | 작성·가져오기: UnrealExchange 천 데이터(CXR5), Strata 섹션에서 천 만들기·weight map 칠하기(CXR4), 공유 설정 편집 때 모든 천에 퍼뜨리기(UE `PropagateSharedConfigs` — 8.9절), `ClothConfig` 편집 메타데이터(UE `ClampMin`·`UIMin`·`EditCondition` — 질량·두께·반경 `Min = 0`, `massMode`별 질량 칸 조건 — CX1a 리뷰) | CX2 |
 | CX10 | 패턴 천 에셋·천 컴포넌트(UE `ChaosClothAsset` 플러그인)·Dataflow | CX8, Dataflow 체계 |
 
@@ -162,6 +162,8 @@
 - 개정 32(2026-12-16): CX4a 구현 리뷰 반영 — 기준 본 float 회전은 넓힌 뒤 double 정규화(UE double pose 정밀도 — 9.8.3절, 10.2.4절 4 정정), √는 `math::Sqrt`(10.2.4절·10.3.2절), 시험 보강(성분 나눗셈 dt = float(1/7), smoothing 켠 관성 비율, 정지한 float 본의 표류 없음, 보관 속도 세 공간). reset·teleport 갈래 공간(개정 31)은 월드와 기준 본이 double 반올림만 달라 시험으로 거의 관찰할 수 없다 — 코드만 UE 순서다.
 - 개정 33(2026-12-16): CX4b 구현 리뷰 반영 — 결과 API의 지금 pose 본도 double 정규화(9.8.3절), 선속도 음수 `Sign` 시험, 성분 여럿인 각속도 golden(t × (1/√n)과 t / √n, float·double 제곱 비교를 가르는 입력은 찾지 못함 — 코드만 UE 차례). CX4c 구현 — 외력 자리는 입자별 기본 가속도(중력 + float3(원심력) × invM)로 적분과 압력 경로가 같이 쓴다. 기본 모델 FullScale이라 회전하는 기준 공간 시험은 원심력이 걸린다(그룹 회전만 보는 시험은 None).
 - 개정 63(2026-12-16): CX7b1을 CX7b1a(기반)·CX7b1b(컴포넌트)로 나눔, 로드 사본의 천 몫(13.3.14절 — Mesh `CopyClothingData`, `SkinnedMeshShared::cloth`·LOD `clothDataIndices`, 충돌은 로드 때 꺼냄), CXD35. CVar 이름을 소문자·밑줄로 고침(CVar 이름 문법 — 소문자 점 경로).
+- 개정 80(2026-12-17): CX8 세부(14장) — CX8a·CX8b·CX8c로 나눔, CX8a CPU 참조 `ApplyClothToRenderVertices`(`ClothRenderVertex`·`ClothRenderDeformInput` — UE `GpuSkinVertexFactory.ush` 천 갈래: 영향 0 고정이면 skin, 정적 비율 simul, 영향 다섯은 simul을 5로 나눔, 법선·tangent 끝점 z는 저장값, 기저는 `TransformVector` 뒤 정규화 안 함, 섞기 선형), 오류는 계산 전에 모두 검사. CXR1 전달은 렌더가 skinned 다음 정점 입력을 다룰 때.
+- 개정 79(2026-12-17): CX2c2(8.12절) — 영향 다섯 전수 갈래 측정(Debug 32,768 삼각형·66,049 정점 278 s), heap을 바꿀 수 없는 삼각형(AABB 거리 ≥ root × (1 + 1e-5) + 2ε, 늘 보는 목록 제외)과 64개 묶음 건너뛰기 — 순서·비교·Heapify 그대로라 결과 같음. 구현 리뷰 반영: 상대 sliver(외적 < 1e-8 × 최장 변 × 좌표 크기)는 늘 보는 목록, 원천 좌표 크기의 1e6배보다 먼 점은 거리 하한을 쓰지 않음(CX2c 최근접 포함), 여유 역할 서술 정정.
 - 개정 78(2026-12-17): CX7e2 쌓기(13.6.4절·13.6.7절) — 명령을 칸 값·칸 표지로 쌓음(같은 칸은 마지막 값, 할당 없음 — CXD49 고침), 시뮬레이션 명령은 `ClothConfigUpdated` 우선, 값 없는 명령은 `void`, 속성 있음 `MakeClothRuntimeProperties`(Cloth 공개). 입자 수 통계의 UE 차이(UE는 늘 0 — 6.3절). CX7e1 시험 목록에 다시 더하기 원자성·solver 칸·자기 충돌 두께·backstop 재적용 더함. 구현 리뷰 반영: 같은 이름 천 찾기는 마지막 천(UE map 덮기 — 13.6.6절), 동기화의 다시 만들기 실패 때 남은 표지도 비움(13.6.7절 5), 통계 시험은 시간 비례 반복을 꺼 반복 수를 맞춤.
 - 개정 77(2026-12-17): CX7e 세부(13.6절) — CX7e1(Cloth 실행 중 설정 `ClothRuntimeSettings`·반복 설정 `ClothSolverIterations`·천 reset·teleport·`RebuildCloths`·LOD별 입자 수)과 CX7e2(`ClothSimulationInteractor`·`ClothInteractor`, 명령 차례·동기화 자리, 중력 override, 통계)로 나눔. 4.6절 이름 없는 찾기 Warning 서술 정정. CXD47–CXD49.
 - 개정 76(2026-12-17): CX7d 구현 리뷰 반영(13.5절) — 기준 본 범위 판정은 인스턴스가 `GetResult` 전에(다른 `InvalidArgument`와 섞지 않음), Warning 표지는 `HardReset`이 내림(UE `ResetStats`), Warning은 천 로그 범주, leader 본 표가 빈 단위 transform 수는 `BoneCount()`(가상 본 포함), 시험 목록 정정(bounds는 결과와 따로, 진행 대조, 묶임·leader 없음·진행 켬).

@@ -1138,6 +1138,12 @@ struct alignas(16) SkyLightParameters {
     // 먼 하늘빛 LUT(capture CS만 묶는다 — Renderer 28.8절 RS5g, 대기가 없으면 1×1 검정)다. capture
     // 안개가 Load로 읽는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> skyDistantLightLut;
+    // 대기 광원 0·1의 구름 그림자 맵과 표본 값(capture CS만 묶는다 — 44.5d절 VC4b5b, 대기 ray
+    // march가 행성 그림자 항에 곱한다)이다. 표본 값은 capture 위치 기준
+    // CloudShadowSamplingConstants byte를 float4 11칸으로 올린 buffer다(GLES compute uniform 상한 —
+    // SkyAtmosphereLutParameters와 같다).
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
 };
 
 // 하늘 pass 파라미터 구조체다(Renderer 28.5절 RS5d2 — 엔진 타입 SkyAtmospherePixel). 모두 Load로
