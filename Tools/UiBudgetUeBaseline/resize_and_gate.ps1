@@ -1,4 +1,4 @@
-param([string]$ProjectDir)
+﻿param([string]$ProjectDir)
 # Resizes the UE editor main window so its client area is 1920x1080, then writes the gate file.
 Add-Type @"
 using System;
