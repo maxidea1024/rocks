@@ -36,6 +36,9 @@ namespace rocks::ui::budget {
 
 // 데움 프레임 수와 기본 측정 프레임 수다(Docs/Design/UiToolkit 50.2절 "실행").
 inline constexpr uint32 BudgetWarmupFrames = 120;
+// 데움의 최소 길이(ms)다(50.6절 UB3c — 다른 프로세스 부하 확인 창). 장면 데움 프레임이 이보다
+// 짧으면 장면 갱신 없는 빈 프레임을 더 돈다(부하를 읽을 수 있을 때만).
+inline constexpr uint32 BudgetWarmupMinimumMilliseconds = 1000;
 inline constexpr uint32 BudgetDefaultFrames = 600;
 // 측정 창 client 크기(논리 화소 — 배율 1이라 화소와 같다)다.
 inline constexpr uint32 BudgetWindowWidth = 1920;
