@@ -32,6 +32,7 @@
 
 #include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
+#include "SkinnedMeshClothRead.h"
 #include "SkinnedMeshPerPolySource.h"
 #include "SkinnedMeshSettings.h"
 
@@ -254,6 +255,11 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
                      mesh.Id(), ErrorCodeName(read.Error()));
         out.lods.Clear();
         out.inverseBindMatrices.Clear();
+    }
+
+    // 천 몫(ClothSimulation 13.3.14절 — 렌더 몫을 읽은 뒤)이다.
+    if (auto cloth = ReadSkinnedMeshCloth(mesh, registry, out); !cloth) {
+        return cloth;
     }
 
     // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
