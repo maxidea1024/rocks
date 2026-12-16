@@ -49,7 +49,7 @@ enum class SettingsDof : uint8 {
     XYPlane
 };
 
-ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Physics"))
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Physics"), DisplayName = "Physics")
 struct PhysicsSettings {
     ROCKS_GENERATED_BODY()
 

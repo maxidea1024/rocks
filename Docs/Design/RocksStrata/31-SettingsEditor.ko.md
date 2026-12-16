@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 21(2026-12-16 — 절 이름·설명은 타입 메타데이터 Text, 섹션 이름 낱말 나눔 없앰, 세부 1 — Localization LZ5a3c). 개정 20(2026-12-14 — 노출 필드 없는 설정 struct는 절을 만들지 않음, 세부 1). 개정 19(2026-12-12 — ST5g 교차 검증 반영: 파일 없는 프로젝트 Reset, 버린 편집의 대리 값, 쓰기 비교 실패·자기 쓰기 Sync의 바깥 변경, 주석 있는 섹션 접기, 재시작 알림 모듈 수명, 기본 범주 Loc, Inspector 사용자 층 없음 — 세부 3·4·7·10·14 c3, 31.6절). 개정 18(2026-12-11 — ST5g1–ST5g4 구현).
 
 ### 31.1 확인한 사실
 
@@ -105,8 +105,8 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 ### 31.4 세부
 
 1. **목록(ST5g1).** `ConfigContext::GetSettingsTypes(Array<SettingsTypeInfo>&)`는 등록 순서로 `{TypeId, branch, section}`을 준다. 카탈로그는 이 목록에 덮어쓰기 표를 합쳐 트리를 만든다.
-   - 같은 (컨테이너, 범주) 안 절 순서는 표시 글자 순서다(UE category tree 정렬과 같다).
-   - 표시 이름이 없는 타입은 섹션 이름을 단어로 나눈다(`TracePresets` → "Trace Presets").
+   - 같은 (컨테이너, 범주) 안 절 순서는 표시 이름 원문 순서다. UE category tree는 현지화된 표시 Text 순이다(`SSettingsEditorCategoryTree.cpp` 129–147행) — Rocks는 카탈로그가 창 언어를 모르므로 원문 순이고, 창 언어 순 다시 정렬은 후속 후보다(Localization 6.2절 LZ5a3c, 개정 21).
+   - 절 이름은 타입 표시 이름 Text(`TypeDisplayName`), 설명은 타입 도움말 Text(`TypeHelp`)다(UE `GetSectionText`·`GetSectionDescription`). 표시 이름이 없는 타입은 타입 이름의 기본 표시 이름이다 — 섹션 이름 낱말 나눔은 번역할 id가 없어 없앴다(개정 21, Localization 6.2절 LZ5a3c). 형식 등록부에 없는 절만 섹션 이름 낱말 나눔을 값으로 보인다.
    - 노출(Edit·DisplayOnly) 필드가 하나도 없는 설정 struct는 절을 만들지 않는다(개정 20). 사용자 상태만 담는 struct(예: 36장 `PlacementUserSettings`의 최근 배치 목록)는 config에 등록해 저장하지만 설정 화면에는 보일 것이 없다. UE도 RecentlyPlaced 같은 per-project 사용자 상태는 설정 화면에 두지 않는다. 형식 등록부에 없는 절(available 거짓)은 필드를 알 수 없으므로 그대로 둔다(Warning·안내 글 — STD138).
 2. **대리 객체.** 문서는 절을 고를 때 대리 객체를 만든다(늦게 만들기).
    - `FindSettings(type)` 값을 InstancedStruct에 복사해 넣는다. 이것은 Transaction 밖이다(문서 기준값).
@@ -292,3 +292,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 18 | 2026-12-11 | ST5g4d 구현 기록: self-test 실행은 쓸 층이 없어(Sealed·프로젝트 전 시작) 설정 패널을 읽기 전용으로 확인하고 쓰기는 EditorTests에 맡김, 캡처 둘 직접 확인(절 머리·안내·꺼진 Reset·행 값), Physics Max Linear Velocity 기본값이 긴 소수로 보임(설정 기본값 표시 — 이 장 밖) |
 | 19 | 2026-12-12 | ST5g 교차 검증 반영: `Json5RemoveMember` 공백 원문은 빈 객체(파일 없는 프로젝트 Reset 실패 수정)·주석 있는 객체는 접지 않음, 다시 읽기 대기 중 버린 편집은 쓸 수 있는 대리 객체 모두 다시 읽기, 쓰기 비교 실패는 다시 읽기 + Fail 알림, 자기 쓰기 Sync에 든 같은 섹션 바깥 변경 감지, 재시작 알림 `SettingsRestartNotice`(모듈 수명), 기본 범주 글 Loc, `InspectorPreferences` 사용자 층 없음은 Info 한 번, STD132 다름 문구·세부 9 copy null·세부 14 c1 경로 단계 정정, 31.6절 주의, EditorTests 3 더함 |
 | 20 | 2026-12-14 | 세부 1: 노출 필드 없는 설정 struct는 절을 만들지 않음(36장 PA2b 리뷰 — `PlacementUserSettings`가 빈 절로 보였다), 시험 하나 |
+| 21 | 2026-12-16 | 세부 1: 절 이름·설명은 타입 메타데이터 Text(`TypeDisplayName`·`TypeHelp`), `SettingsSectionDesc` 이름·설명은 Text, 섹션 이름 낱말 나눔 없앰(표시 이름 없던 엔진 설정 struct 8개에 `DisplayName`) — Localization 6.2절 LZ5a3c |
