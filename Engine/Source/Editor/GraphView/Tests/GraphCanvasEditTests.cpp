@@ -18,7 +18,7 @@
 #include <UiFramework/Menus/MenuRow.h>
 #include <UiFramework/Text/TextLabel.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 캔버스 편집 명령 시험이다(Docs/Design/NodeGraph 11.4.8절 NG5f1 GD-V61–GD-V70): 시험 Generic 셋
 // 단축키(Ctrl+C·V·X·D·A·Z·Y, Delete·BackSpace)의 실행·켜짐, 조각 JSON 클립보드 왕복(정규 글·붙인

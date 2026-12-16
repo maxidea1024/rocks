@@ -172,6 +172,58 @@ TEST(CodeLiteral_RegistryIsAllOrNothing) {
     CHECK(CodeTextRegistrySize() == 0);
 }
 
+// 에디터 코드 문구 고르기 목록(6.4절 "LZ5c1 구현 규칙"): 키 byte 순 사본, 빈 등록부는 빈 목록,
+// 할당 실패(목록 allocator·문구 allocator)는 그 오류와 빈 목록이다.
+TEST(CodeTextRegistry_Copy) {
+    RegistryScope scope;
+    SystemAllocator backing;
+    Array<CodeTextEntry> copied(backing);
+    REQUIRE(CopyCodeTextRegistry(copied));
+    CHECK(copied.IsEmpty());
+
+    const CodeTextSource entries[] = {
+        {"CodeTest.Zeta", "Last"}, {"CodeTest.Alpha", "First"}, {"CodeTest.alpha", "Lower"}};
+    REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+    REQUIRE(CopyCodeTextRegistry(copied));
+    REQUIRE(copied.Size() == 3);
+    CHECK(copied[0].key.View() == "CodeTest.Alpha" && copied[0].source.View() == "First");
+    CHECK(copied[1].key.View() == "CodeTest.Zeta" && copied[1].source.View() == "Last");
+    CHECK(copied[2].key.View() == "CodeTest.alpha" && copied[2].source.View() == "Lower");
+
+    // 사본은 등록부가 바뀌어도 그대로다.
+    ClearCodeTextRegistry();
+    CHECK(copied.Size() == 3 && copied[1].source.View() == "Last");
+    REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+
+    test::NFailAllocator failingList(backing);
+    Array<CodeTextEntry> listFails(failingList);
+    failingList.FailOnAttempt(1);
+    CHECK(CopyCodeTextRegistry(listFails).Error() == ErrorCode::OutOfMemory);
+    failingList.DisableFailure();
+    CHECK(listFails.IsEmpty());
+
+    test::NFailAllocator failingText(backing);
+    bool succeeded = false;
+    uint64 failures = 0;
+    for (uint64 attempt = 1; attempt <= 16 && !succeeded; ++attempt) {
+        ScopedTextAllocatorOverride override(failingText);
+        failingText.FailOnAttempt(attempt);
+        Array<CodeTextEntry> texts(backing);
+        auto made = CopyCodeTextRegistry(texts);
+        failingText.DisableFailure();
+        if (made) {
+            succeeded = true;
+            CHECK(texts.Size() == 3);
+        } else {
+            ++failures;
+            CHECK(made.Error() == ErrorCode::OutOfMemory);
+            CHECK(texts.IsEmpty());
+        }
+    }
+
+    CHECK(succeeded && failures > 0);
+}
+
 TEST(CodeLiteral_MissingKeysAreReportedOncePerKeyAndLevelFollowsTheRegistry) {
     RegistryScope scope;
     SystemAllocator allocator;

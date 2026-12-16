@@ -18,6 +18,8 @@ namespace rocks {
 // PU4f2c1).
 // 6: binding 이름 컴파일 상수·입구 기본값 표·보이는 읽기의 숨은 기록 명시(06.12.16절 PU4f2c1
 // 구현 리뷰 반영 — 24.40절).
-inline constexpr uint32 PlumeCompilerVersion = 6;
+// 7: 연결·저장 값 없는 호출 static 핀의 StaticSwitch 선택자가 피호출 static Input 기본값이다
+// (06.12.7절 — 24.43절).
+inline constexpr uint32 PlumeCompilerVersion = 7;
 
 } // namespace rocks

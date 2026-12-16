@@ -296,6 +296,17 @@ public:
         return transaction_.Registry().Types().AcquireValueType(type, TypeKind::Struct);
     }
 
+    // PropertyBag 값의 배치 struct다(리플렉션 B9n — 그래프 1단계와 같다: 조회 몫 1 + 서술 수,
+    // 생성 스레드면 없을 때 등록).
+    Result<TypeLease> AcquirePropertyBagLayout(Span<const PropertyBagPropertyDesc> descs,
+                                               PropertyBagError* reason) noexcept override {
+        if (auto spent = Charge(1 + static_cast<uint64>(descs.Size())); !spent) {
+            return Result<TypeLease>::Failure(spent.Error());
+        }
+
+        return transaction_.Registry().Types().PropertyBags().Acquire(descs, reason);
+    }
+
     Result<void> CollectInstancedStruct(TypeId stored, TypeLease type) noexcept override {
         if (auto spent = Charge(sizeof(StoredInstancedStruct)); !spent) {
             return spent;

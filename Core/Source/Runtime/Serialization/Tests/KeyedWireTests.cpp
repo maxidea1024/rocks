@@ -92,11 +92,12 @@ ErrorCode MapError(Span<const uint8> payload, uint32 keyWire, uint32 valueWire, 
     return opened ? ErrorCode::None : opened.Error();
 }
 
-// 키 자리가 받지 않는 tag(실수·InstancedStruct·Text·컨테이너·Record·모르는 값)다.
+// 키 자리가 받지 않는 tag(실수·InstancedStruct·Text·PropertyBag·컨테이너·Record·모르는 값)다.
 constexpr uint32 NotKeyTags[] = {Wire(WireType::F32),
                                  Wire(WireType::F64),
                                  Wire(WireType::InstancedStruct),
                                  Wire(WireType::Text),
+                                 Wire(WireType::PropertyBag),
                                  Wire(WireType::Record),
                                  Wire(WireType::RecordList),
                                  Wire(WireType::ValueArray),
@@ -551,10 +552,10 @@ TEST(MapWire_HeaderChecksRunInOrder) {
         CHECK(MapError(valid.View(), u32, tag, 1) == ErrorCode::InvalidArgument);
     }
 
-    // 실수·InstancedStruct·Text·Record는 값 자리에서 받는다(키 자리에서는 아니다).
-    const uint32 valueOnly[] = {Wire(WireType::F32), Wire(WireType::F64),
-                                Wire(WireType::InstancedStruct), Wire(WireType::Text),
-                                Wire(WireType::Record)};
+    // 실수·InstancedStruct·Text·PropertyBag·Record는 값 자리에서 받는다(키 자리에서는 아니다).
+    const uint32 valueOnly[] = {
+        Wire(WireType::F32),  Wire(WireType::F64),         Wire(WireType::InstancedStruct),
+        Wire(WireType::Text), Wire(WireType::PropertyBag), Wire(WireType::Record)};
     for (uint32 tag : valueOnly) {
         auto bytes = MapHeader(allocator, u32, tag, 0);
         CHECK(MapError(bytes.View(), u32, tag, 1) == ErrorCode::None);

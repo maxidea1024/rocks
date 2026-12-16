@@ -1,0 +1,75 @@
+#pragma once
+
+#include "SandboxViewportHost.h"
+
+#include <Core/Memory/Allocator.h>
+#include <Object/ObjectRefs.h>
+#include <UiWidget/Core/UserWidget.h>
+#include <UiWorld/GameViewportUi.h>
+
+namespace rocks {
+
+class Engine;
+class GameInstanceClient;
+class GameViewportUiSubsystem;
+
+} // namespace rocks
+
+namespace sandbox::screen {
+
+class ScreenHost;
+
+} // namespace sandbox::screen
+
+namespace sandbox {
+
+using namespace rocks;
+
+// Sandbox HUD 위젯 에셋의 논리 경로다(UiSampleContent SandboxHudPath와 같다 — Sandbox shipping은
+// Developer 모듈을 링크하지 않으므로 따로 둔다. 어긋나면 self-test "sandbox HUD"가 쿠킹에 HUD가
+// 없다고 실패한다).
+inline constexpr StringView SandboxGameHudPath = "/Game/Ui/W_SandboxHud";
+
+// Sandbox 엔진 창의 게임 HUD다(Docs/Design/UiToolkit 51.5절 "Sandbox HUD"). 쿠킹된 WidgetAsset을
+// 읽어 UserWidget으로 만들고 첫 LocalPlayer 화면 layer에 붙인 뒤, 창 화면(ScreenHost)이 상태 패널
+// 아래에 그리게 한다. 입력은 받지 않는다(UG2).
+//
+// 사용 예(RunEngine — 화면 시작 뒤, 엔진 Run 전·Shutdown 전):
+//   auto hud = UniquePtr<SandboxGameHud>::TryMake(allocator, allocator, *window);
+//   auto shown = hud.Value()->Show(engine, client, *screenHost, options.hud);
+//   ... engine.Run() ...
+//   hud.Value()->Hide();
+//   hud.Reset();          // 엔진 Shutdown 전 — 붙었던 Widget의 Registry가 살아 있을 때
+//
+// 수명: window·engine·screen은 이 객체보다 오래 산다. 엔진 Shutdown 전에 Hide하고 지운다.
+// 스레드: 게임 lane(창 스레드)이다.
+class SandboxGameHud {
+public:
+    SandboxGameHud(Allocator& allocator, platform::Window& window) noexcept;
+    // 붙어 있으면 Hide한다.
+    ~SandboxGameHud() noexcept;
+    SandboxGameHud(const SandboxGameHud&) = delete;
+    SandboxGameHud& operator=(const SandboxGameHud&) = delete;
+
+    // HUD를 띄운다. 성공이면 true(띄움), false(띄울 것이 없음 — required가 아니고 /Game 쿠킹이나
+    // 매니페스트의 HUD 경로가 없음, Info 한 줄)다. 오류(Error 로그와 함께): 엔진에
+    // GameViewportUiSubsystem이 없음 NotFound, required인데 쿠킹·HUD 경로가 없음 NotFound, 첫
+    // LocalPlayer가 없음 NotFound, 로드·Compile·Instantiate·viewport 만들기·Attach·붙이기의 오류.
+    // 두 번 부르면 Busy다. 실패하면 붙인 것을 되돌린다.
+    Result<bool> Show(Engine& engine, GameInstanceClient& client, screen::ScreenHost& screen,
+                      bool required) noexcept;
+
+    // 화면에서 떼고 Subsystem에서 Detach한 뒤 UserWidget 루트를 놓는다. 띄우지 않았으면 아무
+    // 것도 하지 않는다.
+    void Hide() noexcept;
+
+private:
+    Allocator& allocator_;
+    SandboxViewportHost host_;
+    GameViewportUi viewport_;
+    screen::ScreenHost* screen_ = nullptr;
+    GameViewportUiSubsystem* subsystem_ = nullptr;
+    RootRef<ui::UserWidget> hud_;
+};
+
+} // namespace sandbox

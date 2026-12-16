@@ -3,16 +3,16 @@
 #include <NodeGraphTools/GraphAutoLayout.h>
 #include <TestSupport/Test.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // 자동 배치 계산 시험이다(Docs/Design/NodeGraph 11.4.9절 NG6a GD-V85): 사슬 층과 곧은 연결, 결과
 // 노드로 모이는 나무의 핀 순서·겹침 풀기, 같은 자리를 바라는 두 노드, 긴 연결·가지·순환·한 노드 안
-// 연결, 곁가지 끝 당기기, 연결 요소 쌓기, 격자·간격·겹침 없음, 두 번 걸기, 입력 순서 무관, 빈 입력·노드
-// 하나, 오류.
+// 연결, 곁가지 끝 당기기, 연결 요소 쌓기, 격자·간격·겹침 없음, 두 번 걸기, 입력 순서 무관, 빈
+// 입력·노드 하나, 오류.
 
 using namespace rocks;
 
-namespace graph_auto_layout_tests_file {
+namespace rocks::nodegraph_tools_test::graph_auto_layout_tests_file {
 
 using namespace rocks::nodegraph;
 
@@ -109,9 +109,9 @@ struct TreeSample {
                             {LayoutC, 16.0f, LayoutRoot, 64.0f}};
 };
 
-} // namespace graph_auto_layout_tests_file
+} // namespace rocks::nodegraph_tools_test::graph_auto_layout_tests_file
 
-using namespace graph_auto_layout_tests_file;
+using namespace rocks::nodegraph_tools_test::graph_auto_layout_tests_file;
 using namespace rocks::nodegraph;
 
 TEST(GraphAutoLayout_ChainLayersStraight) {

@@ -99,6 +99,7 @@ internal static partial class MetaTests
         RegisterReflectedConstants(context);
         RegisterServe(context);
         RegisterInstancedStructs(context);
+        RegisterPropertyBags(context);
         RegisterStructInheritance(context);
         RegisterTextFields(context);
         RegisterBitfields(context);

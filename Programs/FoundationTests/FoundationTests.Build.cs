@@ -22,8 +22,10 @@ public abstract class TestsModule : ModuleRules
 
     // Modules EditorTests compiles against beside the tested Editor modules. The asset session group copy test (Docs/Design/Prefab/31-GroupDuplicate.ko.md
     // section 16.39 PA1f3c3) registers the product type hooks like the editor shell and saves a prefab and a level that places it. The shell asset
-    // source test (Docs/Design/RocksStrata section 39.4 ES4a) compares the editor asset source context constants with the shell context.
-    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost"];
+    // source test (Docs/Design/RocksStrata section 39.4 ES4a) compares the editor asset source context constants with the shell context. The level
+    // editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) compile Sparks sources (test only; the editor runs the
+    // compiler as a separate tool, SR-D1).
+    private static readonly string[] EditorTestDependencies = ["PrefabEditor", "ProductAssetHooks", "EditorAssetSourceHost", "SparksCompiler"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
@@ -198,7 +200,11 @@ public abstract class TestsModule : ModuleRules
         // The shell autosave tests write copies of test asset packages from an editor package set (Docs/Design/RocksStrata section 32.5).
         // The shell Sparks reload test (Docs/Design/ScriptRuntime/35-EI6f.ko.md section 32.98) starts a Tryout session with the EditorBackend
         // session test support and the script game service.
-        ["EditorFramework"] = ["AssetTestFixtures", "ScriptGame", "ScriptWorld"],
+        // The level editor Sparks owner tests (Docs/Design/ScriptRuntime/38-EI6f3b.ko.md section 32.128) open a level session with the
+        // EditorBackend level session test support, compile Sparks sources (test only, SR-D1) and write program folders with the script game
+        // test support.
+        ["EditorFramework"] = ["AssetTestFixtures", "ContentHashing", "ScriptGame", "ScriptRuntime", "ScriptWorld", "SparksCompiler",
+            "WorldTestFixtures"],
         ["Engine"] = ["ConfigTestFixtures", "WorldTestFixtures"],
         // The renderer settings tests register the renderer CVars in a Config test fixture context (Docs/Design/Renderer section 22.9.2).
         // The OS file drop target round trip (Docs/Design/UiToolkit section 36.9).
@@ -279,6 +285,9 @@ public abstract class TestsModule : ModuleRules
         // The terrain tryout copy test (Docs/Design/Terrain section 12.1 "edit source hook", TN2f) encodes an edit World level with
         // LevelAssetsEditor and adopts it into a Tryout World with types registered by the asset test support.
         ["TerrainTools"] = ["AssetDatabase", "AssetTestFixtures", "ContentHashing", "LevelAssetsEditor"],
+        // The terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn the project setting
+        // TerrainSettings::updateEditLayersDuringInteractiveChanges on through a config fixture (ConfigTestSupportSource).
+        ["TerrainEditor"] = ["ConfigTestFixtures"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
@@ -417,6 +426,12 @@ public abstract class TestsModule : ModuleRules
 
     private const string AssetTestSupportSource = AssetTestSupportDirectory + "/AssetTestSupport.cpp";
 
+    // The config test fixture source (ConfigFixture constructor) the editor runner compiles without the rest of the config tests: the
+    // terrain editor drag merge tests (Docs/Design/Terrain section 5.7, TN2d4c2) turn a project setting on through a config fixture.
+    private const string ConfigTestSupportDirectory = "Core/Source/Runtime/Config/Tests";
+
+    private const string ConfigTestSupportSource = ConfigTestSupportDirectory + "/ConfigTestSupport.cpp";
+
     // <plugin>/Source of a PluginTestModules entry ("Importers/UnrealExchange/UnrealExchange" -> "Engine/Plugins/Importers/UnrealExchange/Source").
     private static string PluginSourceDirectory(string module) => $"Engine/Plugins/{module[..module.LastIndexOf('/')]}/Source";
 
@@ -477,7 +492,9 @@ public abstract class TestsModule : ModuleRules
             new SourceGroup(support, ExecutableName, [], ["PlatformBase"]),
             // The editor runner's single asset runtime test source (AssetTestSupportSource) sees the asset runtime tests area like the asset
             // runtime test group.
-            .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>())];
+            .. (editor ? [new SourceGroup(AssetTestSupportDirectory, "AssetRuntime", ["AssetTestFixtures", "ContentHashing"])] : Array.Empty<SourceGroup>()),
+            // The editor runner's single config test source (ConfigTestSupportSource) sees the config tests area like the config test group.
+            .. (editor ? [new SourceGroup(ConfigTestSupportDirectory, "Config", TestGroupModules["Config"])] : Array.Empty<SourceGroup>())];
 
         // POSIX platforms use the shared test support implementation. Private/Common holds the platform-independent support (the
         // interleaving step scheduler state, Docs/Design/Synchronization section 14.3).
@@ -491,9 +508,11 @@ public abstract class TestsModule : ModuleRules
         }
 
         // The asset editing tests use the asset test environment (AssetEnv), whose constructor is defined next to the asset runtime tests.
+        // The terrain editor tests use the config fixture (ConfigFixture), whose constructor is defined next to the config tests.
         if (editor)
         {
             sources.Add(context.PathInRoot(AssetTestSupportSource));
+            sources.Add(context.PathInRoot(ConfigTestSupportSource));
         }
 
         sources.Add(context.PathInRoot(context.Configuration == NativeConfiguration.Asan

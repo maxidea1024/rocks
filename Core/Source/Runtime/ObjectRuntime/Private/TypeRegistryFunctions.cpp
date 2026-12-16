@@ -45,16 +45,19 @@ bool IsAggregateSlot(const ParameterSchema& slot) noexcept {
 }
 
 // 칸 하나의 서술이다: 값 종류가 있고 frame 범위·정렬 안이며, 값 ops가 있고 write·read는 단일 값
-// 칸에만 있다. 강한 참조(ObjectReference)·InstancedStruct·정적 배열은 frame에 둘 수 없다(FD4).
+// 칸에만 있다. 강한 참조(ObjectReference)·담긴 내용(InstancedStruct·PropertyBag — 값·원소·Map
+// 값 자리 모두, 리플렉션 B9j·B9n)·정적 배열은 frame에 둘 수 없다(FD4).
 bool ValidSlot(const ParameterSchema& slot, const RuntimeParameterOps& ops,
                uint32 frameSize) noexcept {
     const ValueKind kind = slot.value.kind;
+    const ValueKind element = slot.element.kind;
     if ((slot.flags & ~KnownParameterFlags) != 0 || kind == ValueKind::Opaque ||
         kind == ValueKind::ObjectReference || kind == ValueKind::InstancedStruct ||
-        kind == ValueKind::StaticArray || slot.element.kind == ValueKind::ObjectReference ||
-        slot.key.kind == ValueKind::ObjectReference || ops.value == nullptr ||
-        ops.value->size == 0 || ops.value->construct == nullptr || ops.value->destroy == nullptr ||
-        !IsPowerOfTwo(static_cast<uint32>(ops.value->alignment)) ||
+        kind == ValueKind::PropertyBag || element == ValueKind::InstancedStruct ||
+        element == ValueKind::PropertyBag || kind == ValueKind::StaticArray ||
+        element == ValueKind::ObjectReference || slot.key.kind == ValueKind::ObjectReference ||
+        ops.value == nullptr || ops.value->size == 0 || ops.value->construct == nullptr ||
+        ops.value->destroy == nullptr || !IsPowerOfTwo(static_cast<uint32>(ops.value->alignment)) ||
         slot.offset % ops.value->alignment != 0 || slot.offset > frameSize ||
         ops.value->size > frameSize - slot.offset) {
         return false;

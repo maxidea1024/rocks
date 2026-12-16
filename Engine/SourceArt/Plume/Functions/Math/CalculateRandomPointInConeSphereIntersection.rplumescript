@@ -282,7 +282,7 @@
                 "hidden": false,
                 "name": "Enable Random Position",
                 "type": "bool",
-                "defaultValue": "AAAAAA==",
+                "defaultValue": "/////w==",
                 "callSortPriority": 0,
                 "isStatic": true,
                 "usage": "Parameter",

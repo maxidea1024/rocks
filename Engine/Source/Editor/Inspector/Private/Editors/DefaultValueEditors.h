@@ -74,7 +74,12 @@ Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexce
 // 세부 6). MakeObjectValue가 고른다(등록부 공장이 아니다).
 Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept;
 
-// Text·Guid·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
+// Text: 원문 글자 상자 + 고급 메뉴 단추(Localize·Code Text·Unlink·읽기 전용 줄 — Docs/Design/
+// Localization 6.4절 "LZ5c1 구현 규칙", UE STextPropertyEditableTextBox). 코드 문구·저장할 수 없는
+// 값이 섞이면 상자는 읽기 전용이다. 서식 오류는 상자 오류 표시다.
+Result<InspectorValueCell> MakeTextValue(const InspectorValueArgs& args) noexcept;
+
+// Guid·Digest256: 읽기 전용 글자.
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 
 } // namespace rocks::editor

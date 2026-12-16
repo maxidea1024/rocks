@@ -31,6 +31,16 @@ constexpr LinearColor SandboxHudFrameTint{0.02f, 0.02f, 0.03f, 0.6f};
 constexpr LinearColor SandboxHudHealthColor{0.85f, 0.16f, 0.14f, 1};
 constexpr LinearColor SandboxHudEnergyColor{0.18f, 0.45f, 0.95f, 1};
 constexpr LinearColor SandboxHudCrosshairTint{0.95f, 0.95f, 0.95f, 0.85f};
+// 막대 바탕이다(채움이 닿지 않은 칸).
+constexpr LinearColor SandboxHudBarBackgroundTint{0.005f, 0.005f, 0.006f, 1};
+
+// 막대 모양이다(Docs/Design/UiToolkit 51.5절 "Widget 스타일 저장"). 채움을 흰 단색으로 두어
+// fillColor가 그대로 나온다(UE HUD가 FillImage tint를 흰색으로 두는 것과 같다).
+WidgetProgressBarStyle SandboxHudBarStyle() noexcept {
+    WidgetProgressBarStyle style;
+    style.backgroundImage.tint = SandboxHudBarBackgroundTint;
+    return style;
+}
 
 // 화면 아래 왼쪽 기준 막대 틀의 배치다(row 0이 가장 아래).
 CanvasSlot SandboxHudBarSlot(uint32 row) noexcept {
@@ -116,6 +126,10 @@ struct SandboxHudBuilder {
 
             if (auto colored = widget->SetFillColor(color); !colored) {
                 return colored;
+            }
+
+            if (auto styled = widget->SetWidgetStyle(SandboxHudBarStyle()); !styled) {
+                return styled;
             }
         }
 

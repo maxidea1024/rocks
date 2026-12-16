@@ -30,11 +30,13 @@ inline constexpr AssetId SandboxHudAssetId{Guid{0x5244424855443031ull, 0x53414e4
 // 사용 예(열린 패키지의 대표 에셋):
 //   auto asset = set.Registry().FindChild(set.Access(), package, StringView());
 //   if (auto built = ui::BuildSandboxHud(set.Registry(), asset.Value()); !built) { ... }
-//   set.MarkDirty(id);
+//   set.Save(id, lock, EditorSaveOptions{});   // 새 패키지는 이미 dirty다
 //
 // 오류: asset이 WidgetAsset이 아니거나 없음(Resolve의 오류), 트리에 이미 root가 있음
 // AlreadyExists, Widget 만들기·배치의 오류, 할당 실패. 실패하면 일부 Widget이 트리에 남을 수
-// 있다(부른 쪽은 그 패키지를 저장하지 않는다).
+// 있다(부른 쪽은 그 패키지를 저장하지 않는다 — 새 패키지 파일은 첫 Save가 만들므로 디스크에는
+// 아무것도 생기지 않는다). EditorAssetInitializer(공개 전 트랜잭션)로 짓지 않는 것은 WidgetTree
+// API가 공개된 객체에만 동작하기 때문이다.
 ROCKS_UISAMPLECONTENT_API Result<void> BuildSandboxHud(ObjectRegistry& objects,
                                                        ObjectHandle asset) noexcept;
 
