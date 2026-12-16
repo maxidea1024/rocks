@@ -2,11 +2,13 @@
 
 #include "PlumeFrontNone.h"
 
+#include <Core/Containers/Span.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/StringView.h>
 #include <NodeGraph/GraphDocument.h>
 #include <Plume/PlumeScriptContext.h>
 #include <Plume/PlumeScriptRole.h>
+#include <PlumeCompiler/PlumeCompileVariable.h>
 
 // 단계 스크립트 번역기(PlumeScriptTranslator) 내부 자료다. 모듈 밖에 보이지 않는다.
 namespace rocks::plume_compiler_detail {
@@ -17,6 +19,9 @@ namespace rocks::plume_compiler_detail {
 struct FrontFrame {
     const nodegraph::GraphDocument* document = nullptr;
     const nodegraph::Graph* graph = nullptr;
+    // 문서 그래프의 스크립트 변수 기본값 모드다(06.12.16 PU4f2c1 — 단계 틀은 요청 variables, 호출
+    // 틀은 resolver가 준 것, 이미터 틀은 비어 있다). 요청·resolver가 빌려준 표다.
+    Span<const PlumeCompileVariable> variables;
     uint32 firstNode = 0;
     // 부모 틀과 이 틀을 연 호출 노드(전역 노드 번호)다. 단계 틀은 FrontNone이다.
     uint32 parent = FrontNone;

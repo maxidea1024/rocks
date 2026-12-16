@@ -743,6 +743,8 @@ Guid RotStackCall(RotBench& rot, const RotStackCase& test) noexcept {
 // ---- 행마다 다른 입력(Engine.ExecIndex로 고른 코드 노드 값 — 접기를 막아 lane마다 가지가 갈린다)
 
 constexpr usize RotRowCases = BenchRows;
+// 행 머리 글(if·else if·else)과 행별 시험 값이 세 행을 가정한다.
+static_assert(RotRowCases == 3);
 // 값은 1/8 단위 정수다(코드 글과 float가 정확히 같다).
 constexpr int32 RotEighthsPerUnit = 8;
 constexpr StringView RotEighthFractions[RotEighthsPerUnit] = {"0", "125", "25", "375",
