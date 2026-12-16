@@ -177,7 +177,8 @@ TEST(InspectorSource_RowsFollowExposureAndCategories) {
 // 열거자 선택지 표시 문구는 열거자 표시 이름 Text다(Docs/Design/Localization 6.2절 LZ5a3b2): 번역
 // 문맥이면 번역 글자, 번역 없는 열거자는 원문, Hidden 열거자는 선택지가 없다. 선택지 값 글자는 원문
 // 그대로다(검색·EnableIf 대조). Hidden 뒤의 열거자(Pause)도 제 열거자 id로 번역된다(선택지 번호가
-// 아니라 열거자 번호로 Text를 짓는다).
+// 아니라 열거자 번호로 Text를 짓는다). 선택지 도움말은 같은 열거자 번호의 EnumeratorHelp다(LZ5a3b3
+// — 없으면 빈 Text).
 TEST(InspectorSource_EnumOptionsAreEnumeratorTexts) {
     Fixture fixture;
     REQUIRE(fixture.Start());

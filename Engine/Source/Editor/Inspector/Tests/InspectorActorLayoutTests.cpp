@@ -30,6 +30,7 @@ using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
 using inspector_test_fixture::GermanTextContext;
 using inspector_test_fixture::InspectorActor;
+using inspector_test_fixture::PseudoTextContext;
 using inspector_test_fixture::ShownText;
 
 namespace {
@@ -174,11 +175,16 @@ TEST(InspectorActorLayout_TransformRowsWriteRootComponent) {
     // 번역 글자).
     {
         const CatalogEntry entries[] = {{CodeKeyTextId("Inspector.Transform.Location"),
-                                         CodeTextSourceRevision("Location"), "Position"}};
+                                         CodeTextSourceRevision("Location"), "Position"},
+                                        {CodeKeyTextId("Inspector.Category.Transform"),
+                                         CodeTextSourceRevision("Transform"), "Transformation"}};
         const TextContextSnapshot german = GermanTextContext(Span<const CatalogEntry>(entries));
         CHECK(ShownText(Describe(source, source.ChildKey(transform, 0)).displayName.text, german,
                         fixture.allocator)
                   .View() == StringView("Position"));
+        // 리플렉션 필드가 없는 레이아웃 범주 Transform은 배치가 준 Loc 이름이다(LZ5a3d).
+        CHECK(ShownText(Describe(source, transform).displayName.text, german, fixture.allocator)
+                  .View() == StringView("Transformation"));
     }
 
     // Location X 쓰기는 루트 구성 요소에 가고 제목 "Set Location"·undo 하나다.
@@ -205,6 +211,54 @@ TEST(InspectorActorLayout_TransformRowsWriteRootComponent) {
     CHECK(RootLocation(fixture, root).x == 50.0);
     REQUIRE(fixture.commands.Undo(header).IsSuccess());
     CHECK(RootLocation(fixture, root).x == 1.0);
+}
+
+// pseudo 문맥으로 모든 행 이름이 pseudo 꼴이다(Docs/Design/Localization 6.2절 LZ5a3d — 원문
+// 그대로인 자리 찾기). 원소 행(번호·키)은 값이라 뺀다.
+void CheckPseudoNames(const InspectorSource& source, uint64 parent,
+                      const TextContextSnapshot& pseudo, Allocator& allocator,
+                      usize& checked) noexcept {
+    const uint32 count = parent == 0 ? source.RootCount() : source.ChildCount(parent);
+    for (uint32 index = 0; index < count; ++index) {
+        const uint64 key = parent == 0 ? source.RootKey(index) : source.ChildKey(parent, index);
+        const ui::PropertyGridItem item = Describe(source, key);
+        if (item.kind != ui::PropertyGridItemKind::ArrayElement) {
+            const String shown = ShownText(item.displayName.text, pseudo, allocator);
+            CHECK(shown.View().StartsWith("["));
+            ++checked;
+        }
+
+        CheckPseudoNames(source, key, pseudo, allocator, checked);
+    }
+}
+
+TEST(InspectorActorLayout_PseudoShowsEveryRowName) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    ObjectHandle root;
+    const ObjectHandle actor = MakeRootedActor(fixture, Vec3d(1.0, 2.0, 3.0), root);
+    REQUIRE(!actor.IsNull());
+
+    InspectorClassLayouts layouts(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultClassLayouts(layouts).IsOk());
+    InspectorSource source(fixture.allocator);
+    source.SetClassLayouts(&layouts);
+    const ObjectHandle targets[] = {actor};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+    const TextContextSnapshot pseudo = PseudoTextContext();
+    usize checked = 0;
+    CheckPseudoNames(source, 0, pseudo, fixture.allocator, checked);
+    // Transform 범주·구획 행·struct 멤버와 Actor 필드 행이 있다.
+    CHECK(checked > 6u);
+
+    // 컨테이너·struct·enum·범주 없는 필드가 있는 Component도 같다.
+    const ObjectHandle probe = fixture.MakeProbe<world_fixture::InspectorProbeChildComponent>();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle components[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(components)).IsOk());
+    checked = 0;
+    CheckPseudoNames(source, 0, pseudo, fixture.allocator, checked);
+    CHECK(checked > 6u);
 }
 
 TEST(InspectorActorLayout_MultipleActorsAndMissingRoot) {
