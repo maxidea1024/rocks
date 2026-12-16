@@ -39,13 +39,17 @@ Result<LevelSaveResult> WorldDocument::SaveLevel(AssetId level, const AssetDatab
         return Result<Out>::Failure(ErrorCode::NotReady);
     }
 
-    if (!editing_.History().CheckIdle() || OpenDrags() != 0 || !world_.IsSettled()) {
+    if (saving_ || !editing_.History().CheckIdle() || OpenDrags() != 0 || !world_.IsSettled()) {
         return Result<Out>::Failure(ErrorCode::Busy);
     }
 
     ObjectHandle handle;
     if (!FindLevel(level, handle)) {
         return Result<Out>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto ready = RunSaveHook(level, false); !ready) {
+        return Result<Out>::Failure(ready.Error());
     }
 
     return rocks::SaveLevel(allocator_, *levels_, lock, world_, handle, level, failure);
@@ -66,13 +70,41 @@ bool WorldDocument::OwnsLevel(AssetId id) const noexcept {
 
 Result<void> WorldDocument::WriteLevelCopy(AssetId id, StringView path,
                                            AssetDiagnostic* failure) noexcept {
+    if (saving_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     ObjectHandle level;
     if (levels_ == nullptr || !FindLevel(id, level)) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
+    if (auto ready = RunSaveHook(id, true); !ready) {
+        return ready;
+    }
+
     auto copied = SaveLevelCopy(allocator_, *levels_, world_, level, id, path, failure);
     return copied ? Result<void>::Success() : Result<void>::Failure(copied.Error());
+}
+
+Result<void> WorldDocument::RunSaveHook(AssetId level, bool copy) noexcept {
+    if (saveHook_.saving == nullptr) {
+        return Result<void>::Success();
+    }
+
+    saving_ = true;
+    saveHook_.saving(saveHook_.context, world_, level, copy);
+    saving_ = false;
+    // hook이 남긴 열린 기록·drag는 저장한 내용과 어긋난다(40장 40.17절 1 — 계약 위반).
+    if (!editing_.History().CheckIdle() || OpenDrags() != 0) {
+        Log::Fatal(LogEditorBackend, "A pre-save hook left the edit history busy or a drag open");
+    }
+
+    if (!world_.IsSettled()) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    return Result<void>::Success();
 }
 
 bool WorldDocument::FindLevel(AssetId id, ObjectHandle& level) const noexcept {

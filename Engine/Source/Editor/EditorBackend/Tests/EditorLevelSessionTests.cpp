@@ -31,7 +31,8 @@
 // (세대·관찰자·문서 표), 다른 레벨 열기, dirty 닫기 Busy·버리기, 저장, AssetPackageCloser, 실패
 // 정리, Actor 부착 판정(CheckAttachActor·CheckDetachActor)과 저장 왕복, 에셋 세션
 // CreateLevel(Create 단계 undo·redo), 편집 World subsystem catalog·설정 문맥(Docs/Design/
-// RocksStrata 40.5절 6 — WS1), 편집 World 서비스(40.16절 4 — EW1).
+// RocksStrata 40.5절 6 — WS1), 편집 World 서비스(40.16절 4 — EW1)와 그 저장 전 함수(40.17절 1 —
+// PS1).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -1375,6 +1376,183 @@ TEST(EditorWorldServices_EndBeforeWorldEndHook) {
     setup.scene.base.session.SetPackageCloser(nullptr);
     setup.scene.levels.Reset();
     CHECK(setup.log.Is({1, -1, WorldEndedEvent}));
+}
+
+namespace {
+
+// 저장 전 함수 기록의 표지다(시작 +id·끝 -id와 겹치지 않게 SavingEventBase + id).
+constexpr int32 SavingEventBase = 100;
+// 저장 전 함수가 기록 없이 쓰는 점수다(다시 열어 찾는다).
+constexpr int32 SavedByHookScore = 77;
+
+// 저장 전 함수 하나다(context — 시작·끝은 ServiceProbe).
+struct SavingProbe {
+    ServiceProbe service;
+    AssetId level{};
+    bool copy = false;
+    uint32 calls = 0;
+    // 있으면 저장 전 함수 안에서 기록 없는 편집 구간을 열고 이 Actor의 점수를 쓴다.
+    ObjectHandle scoreActor{};
+    bool scoreWritten = false;
+    // 있으면 저장 전 함수 안에서 기록 없는 편집 구간을 열고 이 Actor를 Settle 없이 없앤다(World가
+    // 정착하지 않는다 — 저장은 Busy여야 한다).
+    ObjectHandle destroyActor{};
+    // 참이면 저장 전 함수 안에서 Add·같은 세션 저장을 해 본다(둘 다 Busy여야 한다).
+    bool tryInside = false;
+    ErrorCode insideAdd = ErrorCode::None;
+    ErrorCode insideSave = ErrorCode::None;
+};
+
+Result<void> SavingStarted(void* context, World& world, TransactionHistory& history) noexcept {
+    return ProbeStarted(&static_cast<SavingProbe*>(context)->service, world, history);
+}
+
+void SavingEnded(void* context, World& world) noexcept {
+    ProbeEnded(&static_cast<SavingProbe*>(context)->service, world);
+}
+
+void SavingCalled(void* context, World& world, AssetId level, bool copy) noexcept {
+    auto& probe = *static_cast<SavingProbe*>(context);
+    ServiceLog& log = *probe.service.log;
+    log.Push(SavingEventBase + probe.service.id);
+    ++probe.calls;
+    probe.level = level;
+    probe.copy = copy;
+    if (!probe.scoreActor.IsNull()) {
+        auto scope = probe.service.history->BeginUnrecorded();
+        if (scope) {
+            auto set = world.With<SaveActor>(probe.scoreActor, [](SaveActor& value) noexcept {
+                value.score = SavedByHookScore;
+            });
+            probe.scoreWritten = set.IsOk();
+        }
+    }
+
+    if (!probe.destroyActor.IsNull()) {
+        auto scope = probe.service.history->BeginUnrecorded();
+        if (scope) {
+            (void)world.DestroyActor(probe.destroyActor);
+        }
+    }
+
+    if (probe.tryInside) {
+        ServiceProbe other{.log = &log, .id = 9};
+        auto added = log.services->Add(MakeService("Inside", other));
+        probe.insideAdd = added ? ErrorCode::None : added.Error();
+        auto saved = log.levels->Save();
+        probe.insideSave = saved ? ErrorCode::None : saved.Error();
+    }
+}
+
+EditorWorldService MakeSavingService(StringView name, SavingProbe& probe) noexcept {
+    return {.name = name,
+            .started = &SavingStarted,
+            .ended = &SavingEnded,
+            .saving = &SavingCalled,
+            .context = &probe};
+}
+
+} // namespace
+
+// 40.17절 1·4(PS1): 문서 저장과 자동 저장 사본 직전에 시작한 서비스의 저장 전 함수가 등록 순으로
+// 불리고(비운 함수는 건너뜀) level·copy가 맞다. 저장 전 함수가 기록 없는 편집 구간에서 쓴 값이
+// 저장된 패키지에 실린다. 그 안의 Add·같은 세션 저장은 Busy다.
+TEST(EditorWorldServices_SavingBeforeSave) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    SavingProbe first{.service = {.log = &setup.log, .id = 1}};
+    ServiceProbe plain{.log = &setup.log, .id = 2};
+    SavingProbe third{.service = {.log = &setup.log, .id = 3}};
+    auto firstToken = setup.services.Add(MakeSavingService("First", first));
+    auto plainToken = setup.services.Add(MakeService("Plain", plain));
+    auto thirdToken = setup.services.Add(MakeSavingService("Third", third));
+    REQUIRE(firstToken && plainToken && thirdToken);
+    REQUIRE(setup.Start(env));
+    LevelScene& scene = setup.scene;
+    EditorLevelSession& levels = *scene.levels;
+    editor::LoadingSavingSettings settings;
+    settings.intervalMinutes = LevelAutosaveMinutes;
+    editor::AutosaveService autosave(scene.allocator, scene.base.session.Packages(),
+                                     platform::PhysicalFileSystem(), scene.base.session.Layout(),
+                                     settings);
+    const DateTime start = DateTime::TryFromUnixSeconds(LevelAutosaveStartUnixSeconds).Value();
+    REQUIRE(autosave.Start(start));
+    REQUIRE(levels.SetAutosave(&autosave));
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(setup.log.Is({1, 2, 3}));
+    const ObjectHandle actor = scene.Spawn();
+    REQUIRE(!actor.IsNull());
+    auto ticked = autosave.Tick(
+        start + TimeSpan::FromTicks(LevelAutosaveMinutes * editor::AutosaveSecondsPerMinute *
+                                    TimeSpan::TicksPerSecond));
+    REQUIRE(ticked);
+    CHECK(ticked.Value().written == 1);
+    CHECK(setup.log.Is({1, 2, 3, 101, 103}));
+    CHECK(first.copy && third.copy && first.level == FixedId(MainLevelId));
+
+    third.scoreActor = actor;
+    first.tryInside = true;
+    REQUIRE(scene.SaveSettled());
+    CHECK(setup.log.Is({1, 2, 3, 101, 103, 101, 103}));
+    CHECK(!first.copy && !third.copy && third.level == FixedId(MainLevelId));
+    CHECK(first.insideAdd == ErrorCode::Busy && first.insideSave == ErrorCode::Busy);
+    CHECK(third.scoreWritten && !levels.IsDirty());
+    CHECK(setup.services.Count() == 3);
+
+    // 저장된 패키지에 저장 전 함수가 쓴 값이 있다.
+    REQUIRE(levels.Close(true));
+    REQUIRE(levels.SetAutosave(nullptr));
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(!scene.FindByScore(SavedByHookScore).IsNull());
+    REQUIRE(levels.Close());
+    REQUIRE(autosave.Shutdown(true));
+}
+
+// 40.17절 1·4(PS1): 열린 World가 없으면 저장 전 함수를 부르지 않고, 열린 World에 늦게 단 서비스가
+// 시작에 실패하면 등록되지 않아 불리지 않는다. 저장 전 함수가 World를 바꾸고 정착시키지 않으면
+// 저장은 Busy다(패키지는 dirty로 남는다). 정착시킨 뒤 다시 저장하면 성공한다.
+TEST(EditorWorldServices_SavingSkipsAndUnsettled) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ServiceScene setup(env);
+    SavingProbe first{.service = {.log = &setup.log, .id = 1}};
+    auto firstToken = setup.services.Add(MakeSavingService("First", first));
+    REQUIRE(firstToken);
+    REQUIRE(setup.Start(env));
+    LevelScene& scene = setup.scene;
+    EditorLevelSession& levels = *scene.levels;
+
+    setup.services.NotifySaving(FixedId(MainLevelId), false);
+    CHECK(first.calls == 0 && setup.log.count == 0);
+
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    SavingProbe failing{.service = {.log = &setup.log, .id = 4, .fail = true}};
+    auto rejected = setup.services.Add(MakeSavingService("Failing", failing));
+    CHECK(!rejected && rejected.Error() == ServiceStartError);
+    const ObjectHandle kept = scene.Spawn();
+    const ObjectHandle doomed = scene.Spawn();
+    REQUIRE(!kept.IsNull() && !doomed.IsNull());
+    REQUIRE(scene.SaveSettled());
+    CHECK(setup.log.Is({1, 4, 101}));
+    CHECK(failing.calls == 0 && first.calls == 1);
+
+    REQUIRE(!scene.Spawn().IsNull());
+    World& world = *levels.GetWorld();
+    REQUIRE(world.Settle());
+    first.destroyActor = doomed;
+    auto unsettled = levels.Save();
+    CHECK(!unsettled && unsettled.Error() == ErrorCode::Busy);
+    CHECK(first.calls == 2 && levels.IsDirty() && !world.IsSettled());
+
+    first.destroyActor = {};
+    REQUIRE(scene.SaveSettled());
+    CHECK(first.calls == 3 && !levels.IsDirty());
+    REQUIRE(levels.Close());
+    REQUIRE(levels.Open(FixedId(MainLevelId)));
+    CHECK(levels.OpenResult().actors == 2);
+    REQUIRE(levels.Close());
 }
 
 } // namespace editor_level_session_tests_file

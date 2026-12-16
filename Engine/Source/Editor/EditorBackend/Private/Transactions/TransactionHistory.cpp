@@ -378,6 +378,12 @@ StructuralStep* TransactionHistory::LastOpenStep() const noexcept {
 }
 
 void TransactionHistory::NoteUnrecorded() noexcept {
+    // 기록 없는 편집 구간 안이면 닫을 때 한 번으로 모은다(40.17절 2).
+    if (unrecorded_) {
+        unrecordedTouched_ = true;
+        return;
+    }
+
     // 모은 패키지가 없거나 모으지 못했으면 "모름"(빈 목록)이다.
     const Array<AssetId> packages = Move(unrecordedPackages_);
     const bool unknown = unrecordedUnknown_;
@@ -1447,7 +1453,7 @@ StringView TransactionHistory::NextRedoTitle() const noexcept {
 
 Result<uint64> TransactionHistory::Begin(StringView title, StringView context) noexcept {
     if (Reentered() || registry_.IsApplyingUndo() || recordNotifying_ > 0 || replacing_ ||
-        preparing_) {
+        preparing_ || unrecorded_) {
         return Result<uint64>::Failure(ErrorCode::Busy);
     }
 
@@ -2188,6 +2194,10 @@ TransactionAvailability TransactionHistory::Availability(bool undo) const noexce
         return {false, ErrorCode::Busy, "A spawned actor is being prepared"};
     }
 
+    if (unrecorded_) {
+        return {false, ErrorCode::Busy, "An unrecorded edit is in progress"};
+    }
+
     if (auto entered = registry_.CheckEditEntry(access_); !entered) {
         return {false, entered.Error(), "An edit is in progress"};
     }
@@ -2262,7 +2272,7 @@ Result<TransactionOutcome> TransactionHistory::Redo() noexcept {
 
 Result<void> TransactionHistory::Reset() noexcept {
     // 발행 중이면 구독자가 받은 title이 사라지므로 막는다.
-    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_ || preparing_) {
+    if (Reentered() || depth_ > 0 || emitting_ > 0 || replacing_ || preparing_ || unrecorded_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2351,7 +2361,7 @@ usize TransactionHistory::DropNoEffect() noexcept {
 
 Result<void> TransactionHistory::CheckIdle() const noexcept {
     if (Reentered() || depth_ > 0 || applying_ || registry_.IsApplyingUndo() || emitting_ > 0 ||
-        recordNotifying_ > 0 || replacing_ || preparing_) {
+        recordNotifying_ > 0 || replacing_ || preparing_ || unrecorded_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -2422,6 +2432,14 @@ void TransactionHistory::RecordBefore(const EditBatch& batch) noexcept {
     }
 
     Transaction* transaction = Open();
+    // 기록 없는 편집 구간의 Transaction 밖 편집은 Warning 없이 패키지만 dirty로 두고 닫을 때의
+    // 통지에 싣는다(40.17절 2).
+    if (transaction == nullptr && unrecorded_) {
+        unrecordedTouched_ = true;
+        MarkPackages(batch.objects);
+        return;
+    }
+
     // 쓰기 전에 패키지를 기록하고 dirty로 둔다(19.3절 — UE Modify). 열린 Transaction이 없으면 기록
     // 없이 dirty만 켠다.
     for (const ObjectHandle object : batch.objects) {
