@@ -169,7 +169,7 @@ Result<RingLogReadSince> RingLogSink::ReadSince(uint64 afterSequence, uint64& cl
 
     // 덧붙이다 실패하면 덧붙인 것을 되돌린다(out 그대로).
     const usize before = out.Size();
-    if (auto reserved = out.TryReserve(before + result.added); !reserved) {
+    if (auto reserved = out.TryEnsureCapacity(before + result.added); !reserved) {
         return Result<RingLogReadSince>::Failure(reserved.Error());
     }
 

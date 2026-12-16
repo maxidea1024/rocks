@@ -225,7 +225,8 @@ Result<void> AppendJsonDiagnostics(StringBuilderBase& out, const CommandContext&
     return Result<void>::Success();
 }
 
-Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& context) noexcept {
+Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& context,
+                              int32 exit) noexcept {
     const CommandReport& report = context.report;
     const StringView command = context.arguments.command;
     CommandJsonLine line(out);
@@ -233,6 +234,7 @@ Result<void> AppendJsonResult(StringBuilderBase& out, const CommandContext& cont
     line.Text("command", command);
     line.Number("diagnostics", OpenDiagnosticCount(context));
     line.Number("modules", ModuleCount(context));
+    line.Number("exit", exit);
     if (command == "build") {
         line.Number("written", report.written);
         if (report.program) {

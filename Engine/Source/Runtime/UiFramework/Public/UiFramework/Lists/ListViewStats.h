@@ -18,8 +18,12 @@ struct ListViewStats {
     uint64 itemRefreshes = 0;
     // RefreshItems 뒤 같은 키라 다시 묶지 않고 남긴 행 수다.
     uint64 rowsKept = 0;
-    // 잰 높이 모드의 행 위치표 다시 만들기 수다(항목 수에 비례 — RebuildTops).
+    // 잰 높이 모드의 위치 누적 트리 다시 만들기 수다(항목 수에 비례 — RebuildTops). 스크롤·새로
+    // 잰 높이는 트리를 고칠 뿐 다시 만들지 않는다.
     uint64 topRebuilds = 0;
+    // 잰 높이 표(키별)가 커진 수다(새 키를 잴 때 표가 두 배로 자란다 — 할당 하나). 표는 잰 키
+    // 수에 비례하고 항목 수와 무관하다(50.6절 — 크기별 할당 비교는 이것을 뺀다).
+    uint64 heightCacheGrowths = 0;
     // TreeView 펼친 행 목록 다시 만들기 수다(항목 수에 비례 — RebuildHierarchy).
     uint64 hierarchyRebuilds = 0;
 };
