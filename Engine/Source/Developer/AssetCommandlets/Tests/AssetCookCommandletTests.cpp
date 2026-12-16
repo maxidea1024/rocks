@@ -456,6 +456,50 @@ struct PresetProbe {
     usize registrations = 0;
 };
 
+// Sparks 쿠킹 준비 호출 기록이다(처리기 등록과 begin의 순서·인자, end 수).
+struct ScriptSetupProbe {
+    int32 step = 0;
+    int32 registeredAt = -1;
+    int32 begunAt = -1;
+    int32 begins = 0;
+    int32 ends = 0;
+    // begin이 돌려줄 오류다(None이면 성공).
+    ErrorCode beginError = ErrorCode::None;
+    char programText[512] = {};
+    usize programBytes = 0;
+    bool sessionOpen = false;
+
+    StringView Program() const noexcept {
+        return StringView(programText, programBytes);
+    }
+};
+
+Result<void> RecordScriptRegistration(void* state, CookProcessorTable& table) noexcept {
+    (void)table;
+    ScriptSetupProbe& probe = *static_cast<ScriptSetupProbe*>(state);
+    probe.registeredAt = probe.step++;
+    return Result<void>::Success();
+}
+
+Result<void> RecordScriptBegin(void* state, EditSession& session, StringView programFile,
+                               config::ConfigContext* settings) noexcept {
+    (void)settings;
+    ScriptSetupProbe& probe = *static_cast<ScriptSetupProbe*>(state);
+    probe.begunAt = probe.step++;
+    ++probe.begins;
+    probe.sessionOpen = session.service != nullptr;
+    probe.programBytes = programFile.ByteCount() < sizeof(probe.programText)
+                             ? programFile.ByteCount()
+                             : sizeof(probe.programText);
+    memcpy(probe.programText, programFile.Data(), probe.programBytes);
+    return probe.beginError == ErrorCode::None ? Result<void>::Success()
+                                               : Result<void>::Failure(probe.beginError);
+}
+
+void RecordScriptEnd(void* state) noexcept {
+    ++static_cast<ScriptSetupProbe*>(state)->ends;
+}
+
 Result<void> RecordPresetsAtRegistration(void* state, CookProcessorTable& table) noexcept {
     (void)table;
     PresetProbe& probe = *static_cast<PresetProbe*>(state);
@@ -943,6 +987,55 @@ TEST(AssetCookCommand_Usage) {
     const StringView noProject[] = {"--profile=Windows", missingOption.View()};
     CHECK(run.Cook(noProject) == 1);
     CHECK(run.Error("asset-cook: ") && run.captured.out.IsEmpty());
+}
+
+// Sparks 쿠킹 준비(Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D10): 빈 값·중복·
+// `--engine`과 함께는 사용법 오류, begin이 없는 호스트는 옵션을 받지 않는다(사용법 오류 2). begin은
+// 처리기 등록 뒤 한 번 절대 경로(작업 디렉터리 기준)와 쿠킹 세션으로 불리고 end는 명령 끝에 한
+// 번이다. begin 실패는 명령 실패이고 end를 부르지 않는다.
+TEST(AssetCookCommand_SparksProgram) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    {
+        ImporterState state;
+        Run run(env.allocator, state);
+        const auto usage = [&](std::initializer_list<StringView> args) noexcept {
+            return run.Cook(Span<const StringView>(args.begin(), args.size())) == 2 &&
+                   run.captured.error.View().StartsWith("usage: asset-cook") &&
+                   run.captured.out.IsEmpty();
+        };
+
+        CHECK(usage({"--profile=Windows", "--sparks-program="}));
+        CHECK(usage({"--profile=Windows", "--sparks-program=A", "--sparks-program=A"}));
+        CHECK(usage({"--engine", "--profile=Windows", "--sparks-program=A"}));
+        const StringView noHost[] = {"--profile=Windows", "--sparks-program=A"};
+        CHECK(run.Cook(noHost) == 2);
+        CHECK(run.captured.error.View() ==
+              "asset-cook: --sparks-program needs a host with Sparks cook support\n");
+    }
+
+    CookScene cook(env.allocator, "cook-command-sparks");
+    REQUIRE(cook.ready);
+    ScriptSetupProbe probe;
+    cook.run.context.cookProcessors = {&RecordScriptRegistration, &probe};
+    cook.run.context.cookScripts = {&RecordScriptBegin, &RecordScriptEnd, &probe};
+    CHECK(cook.Cook({"--sparks-program=Sparks/Program.sparkprogram.json"}) == 0);
+    CHECK(probe.begins == 1 && probe.ends == 1);
+    CHECK(probe.registeredAt == 0 && probe.begunAt == 1);
+    CHECK(probe.sessionOpen);
+    CHECK(probe.Program().EndsWith("Sparks/Program.sparkprogram.json",
+                                   StringComparison::CaseSensitive) &&
+          probe.Program() != "Sparks/Program.sparkprogram.json");
+
+    // 옵션이 없으면 begin·end를 부르지 않는다.
+    CHECK(cook.Cook() == 0);
+    CHECK(probe.begins == 1 && probe.ends == 1);
+
+    probe.beginError = ErrorCode::InvalidArgument;
+    CHECK(cook.Cook({"--sparks-program=Sparks/Program.sparkprogram.json"}) == 1);
+    CHECK(cook.run.Error("asset-cook: InvalidArgument: ") &&
+          cook.run.Error("cannot prepare the Sparks program for cooking"));
+    CHECK(probe.begins == 2 && probe.ends == 1);
 }
 
 // 출력 실패: 요약·JSON·진단 줄·경고 줄·설정 실패 줄의 쓰기 실패는 명령 오류다.
