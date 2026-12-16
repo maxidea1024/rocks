@@ -62,6 +62,7 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 ] })json";
 
 constexpr TypeId SignalType{0, 0xf01};
+constexpr Guid JumpId{0, 0xf11};
 constexpr Guid PackId{0, 0xf12};
 constexpr Guid CountId{0, 0xf13};
 
@@ -79,16 +80,19 @@ enum class Supply : uint8 {
 struct Fixture {
     explicit Fixture(const char* tag, Supply supply) noexcept
         : scene(env), schema(env.allocator), compiled(env.allocator), actions(env.allocator),
-          folder("script-host-edit", tag), host(env.allocator) {
-        prepared = Prepare(supply);
+          folder("script-host-edit", tag) {
+        prepared = Prepare() && OpenHost(supply);
     }
 
     ~Fixture() {
         End();
-        CHECK(host.Close().IsOk());
+        if (host) {
+            CHECK(host->Close().IsOk());
+        }
     }
 
-    bool Prepare(Supply supply) noexcept {
+    // 장면·사전·목록을 만든다(host와 무관 — 다시 세우기가 그대로 쓴다).
+    bool Prepare() noexcept {
         if (!env.Ready() || !RegisterScriptWorldTypes(env.modules)) {
             return FailWith("register", "asset and ScriptWorld types");
         }
@@ -119,11 +123,34 @@ struct Fixture {
             return FailWith("folder", folder.listPath.View());
         }
 
+        return true;
+    }
+
+    // 새 host를 supply의 bridge 묶음으로 연다(레벨 편집기 공급 모양 — 창 사전 방식은 쓰지 않는다).
+    bool OpenHost(Supply supply) noexcept {
+        auto made = UniquePtr<ScriptProgramHost>::TryMake(env.allocator, env.allocator);
+        if (!made) {
+            return FailWith("host", "allocation");
+        }
+
+        host = Move(made.Value());
         ScriptProgramBridges bridges;
         bridges.assets = supply == Supply::NoAssets ? nullptr : scene.manager.Get();
         bridges.actions = supply == Supply::NoActions ? nullptr : &actions;
-        auto opened = host.Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail);
+        bridges.windowActions = false;
+        auto opened = host->Open(folder.listPath.View(), bridges, ScriptProgramMissing::Fail);
         return opened ? true : FailWith("open", ErrorCodeName(opened.Error()));
+    }
+
+    // 프로그램을 처음부터 다시 세운다(f3-D9 — World를 끝내고 host를 닫은 뒤 새 host).
+    bool Rebuild(Supply supply) noexcept {
+        End();
+        if (!host->Close()) {
+            return FailWith("host", "close");
+        }
+
+        host.Reset();
+        return OpenHost(supply);
     }
 
     // 레벨 편집 World를 만들고 연다(바깥 창이 host의 session을 준다 — f3-D2).
@@ -134,7 +161,7 @@ struct Fixture {
         desc.kind = WorldKind::Editor;
         desc.timeStep = {Frame, 0.25, 8};
         desc.subsystems = ScriptOnly;
-        desc.outerSubsystems = {&FindSession, &host.Session()};
+        desc.outerSubsystems = {&FindSession, &host->Session()};
         auto created = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
         if (!created) {
             return FailWith("world", "create");
@@ -151,8 +178,8 @@ struct Fixture {
         }
 
         CHECK(world->Shutdown().IsOk());
-        if (host.Session().BoundWorld() == world.Get()) {
-            CHECK(host.Session().EndWorld(*world, ScriptWorldEnd::Travel).IsOk());
+        if (host && host->Session().BoundWorld() == world.Get()) {
+            CHECK(host->Session().EndWorld(*world, ScriptWorldEnd::Travel).IsOk());
         }
 
         world.Reset();
@@ -171,23 +198,29 @@ struct Fixture {
     Compiled compiled;
     input::ActionNameDictionary actions;
     test::script_game::ProgramFolderFiles folder;
-    ScriptProgramHost host;
+    UniquePtr<ScriptProgramHost> host;
     UniquePtr<World> world;
     bool prepared = false;
 };
 
 } // namespace
 
-// 두 bridge를 다 준 host: 편집 World가 묶이고 Signal이 등록된다. 편집 World에서 만든 Signal의 Soft
-// 리터럴 필드는 P1 패키지 id이고 일반 필드는 초기값이다. Warning·Error가 없다.
+// 두 bridge를 다 준 host: 편집 World가 묶이고 Signal이 등록된다. 편집 World에서 만든 Signal의 액션
+// 리터럴 필드는 사전의 Jump 실효 id(Fire가 아니다), Soft 리터럴 필드는 P1 패키지 id이고 일반 필드는
+// 초기값이다. Warning·Error가 없다.
 TEST(ScriptProgramHost_EditBridgesLinkLiterals) {
     Logs logs;
     Fixture fixture("link", Supply::Both);
     REQUIRE(fixture.prepared);
     REQUIRE(fixture.Open());
-    CHECK(fixture.host.Session().BoundWorld() == fixture.world.Get());
+    CHECK(fixture.host->Session().BoundWorld() == fixture.world.Get());
     auto signal = fixture.world->SpawnActor(SignalType);
     REQUIRE(signal);
+    FieldValue jump(fixture.env.allocator);
+    REQUIRE(fixture.Read(signal.Value(), JumpId, jump));
+    CHECK(jump.kind == ValueKind::Guid);
+    CHECK(jump.guid == fixture.actions.IdOf(fixture.actions.Find("Jump")));
+    CHECK(jump.guid != fixture.actions.IdOf(fixture.actions.Find("Fire")));
     FieldValue pack(fixture.env.allocator);
     REQUIRE(fixture.Read(signal.Value(), PackId, pack));
     CHECK(pack.kind == ValueKind::SoftObjectReference);
@@ -202,7 +235,8 @@ TEST(ScriptProgramHost_EditBridgesLinkLiterals) {
 }
 
 // bridge 하나가 빠진 host: 링크 거부는 첫 묶기의 일이라(f3d-D1) 편집 World는 묶이지 않은 채 열리고
-// (f3-D11) 사유가 로그에 있으며 Signal을 만들 수 없다. host는 열린 채다.
+// (f3-D11) 사유가 로그에 있으며 Signal을 만들 수 없다. host는 열린 채다. 빠진 bridge를 주고 다시
+// 세우면(f3-D9) 다음 편집 World가 묶인다.
 TEST(ScriptProgramHost_EditBridgesMissingRefuseLink) {
     struct Case {
         const char* tag;
@@ -219,11 +253,22 @@ TEST(ScriptProgramHost_EditBridgesMissingRefuseLink) {
         Fixture fixture(refused.tag, refused.supply);
         REQUIRE(fixture.prepared);
         REQUIRE(fixture.Open());
-        CHECK(fixture.host.IsOpen());
-        CHECK(fixture.host.Session().BoundWorld() == nullptr);
+        CHECK(fixture.host->IsOpen());
+        CHECK(fixture.host->Session().BoundWorld() == nullptr);
         CHECK(logs.Contains("opens without Sparks scripts"));
         CHECK(logs.Contains(refused.reason));
-        CHECK(!fixture.world->SpawnActor(SignalType));
+        // f3-D11의 Error 한 줄(사유를 담는다)뿐이고, 형이 없는 만들기는 NotFound이며 Error를 더하지
+        // 않는다.
+        CHECK(logs.Errors() == 1);
+        auto refusedSpawn = fixture.world->SpawnActor(SignalType);
+        REQUIRE(!refusedSpawn);
+        CHECK(refusedSpawn.Error() == ErrorCode::NotFound);
+        CHECK(logs.Errors() == 1);
+
+        REQUIRE(fixture.Rebuild(Supply::Both));
+        REQUIRE(fixture.Open());
+        CHECK(fixture.host->Session().BoundWorld() == fixture.world.Get());
+        CHECK(fixture.world->SpawnActor(SignalType));
     }
 }
 
