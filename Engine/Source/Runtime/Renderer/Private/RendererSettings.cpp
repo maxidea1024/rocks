@@ -424,6 +424,27 @@ constinit CVar<int32> VolumetricCloudStepSizeOnZeroConservativeDensityVar =
               "r.VolumetricCloud.StepSizeOnZeroConservativeDensity).")
         .Range(1, 1024);
 
+// 볼륨 구름 추적 조명(Renderer 44.5b절 VC2 — UE r.VolumetricCloud.Shadow.ViewRaySampleMaxCount·
+// EnableDistantSkyLightSampling·EnableAtmosphericLightsSampling 기본값)이다.
+constinit CVar<float> VolumetricCloudShadowViewRaySampleMaxCountVar =
+    cvar::Var("render.volumetric_cloud.shadow.view_ray_sample_max_count",
+              VolumetricCloudDefaultShadowViewRaySampleMaxCount)
+        .Help("Largest number of samples of cloud volume shadow rays in views (UE "
+              "r.VolumetricCloud.Shadow.ViewRaySampleMaxCount).")
+        .Range(0.0f, 65536.0f);
+
+constinit CVar<int32> VolumetricCloudDistantSkyLightSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_distant_sky_light_sampling", 1)
+        .Help("Light clouds with the distant sky light (UE "
+              "r.VolumetricCloud.EnableDistantSkyLightSampling).")
+        .Range(0, 1);
+
+constinit CVar<int32> VolumetricCloudAtmosphericLightsSamplingVar =
+    cvar::Var("render.volumetric_cloud.enable_atmospheric_lights_sampling", 1)
+        .Help("Light clouds with the atmosphere sun lights (UE "
+              "r.VolumetricCloud.EnableAtmosphericLightsSampling).")
+        .Range(0, 1);
+
 // whole-scene 그림자 캐시(Renderer 43.5c절 BW3a — UE r.Shadow.CacheWholeSceneShadows·
 // r.Shadow.WholeSceneShadowCacheMb 기본값, ShadowSetup.cpp:125–157)다.
 constinit CVar<int32> ShadowCacheWholeSceneVar =
@@ -651,6 +672,9 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::VolumetricCloudViewRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudReflectionRaySampleMaxCountVar,
         renderer_settings_detail::VolumetricCloudStepSizeOnZeroConservativeDensityVar,
+        renderer_settings_detail::VolumetricCloudShadowViewRaySampleMaxCountVar,
+        renderer_settings_detail::VolumetricCloudDistantSkyLightSamplingVar,
+        renderer_settings_detail::VolumetricCloudAtmosphericLightsSamplingVar,
         renderer_settings_detail::ShadowCacheWholeSceneVar,
         renderer_settings_detail::ShadowWholeSceneCacheMbVar,
         renderer_settings_detail::ShadowCsmCachingVar,
@@ -733,6 +757,9 @@ VolumetricCloudSettings VolumetricCloudSettingsFromCVars() noexcept {
     settings.reflectionRaySampleMaxCount = VolumetricCloudReflectionRaySampleMaxCountVar.Get();
     settings.stepSizeOnZeroConservativeDensity =
         static_cast<uint32>(VolumetricCloudStepSizeOnZeroConservativeDensityVar.Get());
+    settings.shadowViewRaySampleMaxCount = VolumetricCloudShadowViewRaySampleMaxCountVar.Get();
+    settings.distantSkyLightSampling = VolumetricCloudDistantSkyLightSamplingVar.Get() != 0;
+    settings.atmosphericLightsSampling = VolumetricCloudAtmosphericLightsSamplingVar.Get() != 0;
     return settings;
 }
 

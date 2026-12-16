@@ -328,6 +328,93 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
     REQUIRE(context.CompleteStartup());
     const render::VolumetricCloudSettings cloud = render::VolumetricCloudSettingsFromCVars();
     CHECK(!cloud.enabled && cloud.viewRaySampleMaxCount == 256.0f);
+    CHECK(cloud.shadowViewRaySampleMaxCount == 80.0f && cloud.distantSkyLightSampling &&
+          cloud.atmosphericLightsSampling);
+}
+
+// VC2 상수(44.5b절): 층 중심은 카메라 기준 km, 거리 cm, 표본 수 최대 96, 그림자 표본 10·거리 15 km,
+// 바닥 가시성 1 − 가림, 추적 크기는 view의 1/2 올림이다.
+TEST(Renderer_VolumetricCloudConstants) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    render::VolumetricCloudSettings settings;
+    render::VolumetricCloudViewInputs view;
+    view.cameraLocationCm = Vec3d(0.0, 0.0, 1.0 * CloudKm);
+    view.lights[0] = render::VolumetricCloudLight{Vec3d(0.0, 0.0, 1.0), Vec3d(2.0, 3.0, 4.0), true};
+    view.traceSize = render::VolumetricCloudTraceSize(IntVec2(199, 100));
+    CHECK(view.traceSize.x == 100 && view.traceSize.y == 50);
+    const render::VolumetricCloudConstants constants = render::ComputeVolumetricCloudConstants(
+        cloud, render::RenderSkyAtmosphereDesc{}, settings, view);
+    CHECK(CloudNear(constants.cloudLayerCenterKm.z, -6361.0, 1.0e-3) &&
+          CloudNear(constants.cloudLayerCenterKm.w, 6360.0, 1.0e-3));
+    CHECK(CloudNear(constants.cloudLayerRadiiKm.x, 6365.0, 1.0e-3) &&
+          CloudNear(constants.cloudLayerRadiiKm.y, 6375.0, 1.0e-3));
+    CHECK(CloudNear(constants.cloudLayerRadiiKm.z, 350.0 * CloudKm, 1.0));
+    CHECK(CloudNear(constants.cloudTracing.x, 50.0 * CloudKm, 1.0) &&
+          CloudNear(constants.cloudTracing.y, 96.0));
+    CHECK(CloudNearRelative(constants.cloudTracing.z, 1.0 / (15.0 * CloudKm), 1.0e-6));
+    CHECK(CloudNear(constants.cloudTracing.w, 0.005, 1.0e-7));
+    CHECK(CloudNear(constants.cloudShadow.x, 15.0 * CloudKm, 1.0) &&
+          CloudNear(constants.cloudShadow.y, 10.0) && CloudNear(constants.cloudShadow.z, 0.5) &&
+          constants.cloudShadow.w == 0.0f);
+    CHECK(constants.cloudControl.x == 0 && constants.cloudControl.y == 2 &&
+          constants.cloudControl.z == render::VolumetricCloudDefaultSampleClampCount &&
+          constants.cloudControl.w == 1);
+    CHECK(constants.cloudLight0Direction.w == 1.0f && constants.cloudLight1Direction.w == 0.0f);
+    CHECK(constants.cloudLight0Illuminance.z == 4.0f &&
+          constants.cloudDistantSkyLuminance.w == 1.0f);
+    CHECK(CloudNear(constants.cloudTraceSize.x, 100.0) &&
+          CloudNear(constants.cloudTraceSize.w, 1.0 / 50.0, 1.0e-9));
+    // 그림자 배율 100이면 그림자 view 최대 80이다.
+    cloud.shadowViewSampleCountScale = 100.0f;
+    CHECK(CloudNear(render::VolumetricCloudShadowSampleCount(settings, cloud), 80.0));
+}
+
+// 층 참조(44.5b절): 위로 보는 광선이 두께 1 km·σt 0.001/m 층을 지나면 투과율 e^(−1), 발광만이면
+// E(1 − e^(−1))/σt, 먼 sky만이면(바닥 가시성 1) S·albedo·(1 − e^(−1))다. 층과 만나지 않으면 기본
+// 출력, 깊이가 층 앞이면 (깊이, 깊이) km다.
+TEST(Renderer_VolumetricCloudLayerReference) {
+    render::RenderVolumetricCloudDesc cloud = DefaultCloud();
+    cloud.layerBottomAltitudeKm = 1.0f;
+    cloud.layerHeightKm = 1.0f;
+    render::VolumetricCloudLayerReferenceInput input;
+    input.layer = render::VolumetricCloudLayerOf(cloud, render::RenderSkyAtmosphereDesc{});
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.depthCm = 1.0e12;
+    input.sampleCountMax = 768.0;
+    input.settings.sampleMinCount = 768;
+    input.shadowSampleCount = 10.0;
+    input.shadowTracingDistanceCm = 15.0 * CloudKm;
+    input.extinction = Vec3d(0.001, 0.001, 0.001);
+    input.albedo = Vec3d(0.5, 0.5, 0.5);
+    input.emissive = Vec3d(0.003, 0.003, 0.003);
+    const double inverseE = platform::PlatformMath::Exp(-1.0);
+    render::VolumetricCloudLayerReferenceResult result =
+        render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(result.color.w, inverseE, 1.0e-9));
+    CHECK(CloudNearRelative(result.color.x, 0.003 * (1.0 - inverseE) / 0.001, 1.0e-6));
+    // 앞 깊이는 층 안(1–2 km), 깊이 버퍼 거리는 65504 km에서 자른다.
+    CHECK(result.depthKm.x > 1.0 && result.depthKm.x < 2.0 && CloudNear(result.depthKm.y, 65504.0));
+
+    input.emissive = Vec3d();
+    input.distantSkyLuminance = Vec3d(1.0, 1.0, 1.0);
+    input.skyLightBottomVisibility = 1.0;
+    result = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(CloudNearRelative(result.color.x, 0.5 * (1.0 - inverseE), 1.0e-6));
+
+    // 층과 만나지 않으면 (0, 0, 0, 1)·(65504, 65504)다.
+    input.cameraKm = Vec3d(0.0, 0.0, 20000.0);
+    input.direction = Vec3d(1.0, 0.0, 0.0);
+    result = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(result.color.w == 1.0 && result.color.x == 0.0 && CloudNear(result.depthKm.x, 65504.0));
+
+    // 깊이가 층 앞(0.5 km)이면 그리지 않고 깊이 출력은 (0.5, 0.5) km다.
+    input.cameraKm = Vec3d();
+    input.direction = Vec3d(0.0, 0.0, 1.0);
+    input.depthCm = 0.5 * CloudKm;
+    result = render::EvaluateVolumetricCloudLayerReference(input);
+    CHECK(result.color.w == 1.0 && CloudNear(result.depthKm.x, 0.5, 1.0e-9) &&
+          CloudNear(result.depthKm.y, 0.5, 1.0e-9));
 }
 
 } // namespace rocks::test
