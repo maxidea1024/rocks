@@ -119,6 +119,12 @@ struct VolumetricCloudSettings {
     // 대기 광원 0의 whole-scene directional 그림자를 구름 추적이 읽는가다(44.5d절 VC4b2 — UE
     // r.VolumetricCloud.Shadow.SampleAtmosphericLightShadowmap, 광원이 castShadowsOnClouds일 때).
     bool sampleAtmosphericLightShadowmap = true;
+    // 반투명(Forward 조명)·물 표면이 대표 directional 광원의 구름 그림자를 정점마다 표본하는가다
+    // (44.5d절 VC4b3b — UE r.SupportCloudShadowOnForwardLitTranslucent·
+    // r.Water.SingleLayerWater.SupportCloudShadow, 둘 다 BootCVar 기본 끔). 상수
+    // CloudShadowSampling의 정점 경로 표지가 된다.
+    bool cloudShadowOnForwardLitTranslucent = false;
+    bool cloudShadowOnSingleLayerWater = false;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp

@@ -7,7 +7,7 @@ namespace rocks {
 
 // 복제 쓰기의 참조 바꾸기 한 쌍이다(AssetSystem 7.1절 26 A2k — Advanced Copy). from을 가리키는
 // import·Soft 값을 to로 쓴다. 표는 from 오름차순(GuidLess)·중복 없음이다(writer
-// PackageWriteOptions::referenceRemap, 값 그래프 본문 Soft 다시 쓰기 WorldBodySoftRewrite, 묶음
+// PackageWriteOptions::referenceRemap, 값 그래프 본문 Soft 다시 쓰기 WorldBodyRewrite, 묶음
 // 복제 문맥 AssetDuplicateGroup이 같은 표를 쓴다 — Docs/Design/Prefab/31-GroupDuplicate.ko.md
 // 16.39.2절 G1·G3).
 struct PackageAssetRemap {

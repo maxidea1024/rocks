@@ -1,6 +1,7 @@
 #include "PackageInternal.h"
 
 #include <AssetRuntime/BulkData.generated.h>
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <AssetRuntime/Package.generated.h>
 #include <AssetRuntime/Package.h>
 #include <AssetRuntime/PackageWriter.h>
@@ -62,7 +63,7 @@ public:
     WriterHooks(Allocator& allocator, ObjectRegistry& registry, const ObjectAccessContext& access,
                 ObjectHandle package, AssetId self, AssetId source) noexcept
         : registry_(registry), access_(access), package_(package), self_(self), source_(source),
-          softUses_(allocator), bulk_(allocator), bulkIds_(allocator), textIds_(allocator) {
+          softUses_(allocator), bulk_(allocator), bulkIds_(allocator) {
     }
 
     Result<AssetId> SubstituteSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -71,27 +72,11 @@ public:
     }
 
     // 복제 쓰기의 에셋 문구 재발급이다(Docs/Design/Localization 6.4절 "LZ5c2 구현 규칙"): 사본의
-    // 번역이 원본과 엮이지 않게 새 id를 주고, 같은 옛 id는 같은 새 id다(같은 에셋 안 복사본의
-    // 공유를 둔다). 복제가 아닌 쓰기는 그대로다.
+    // 번역이 원본과 엮이지 않게 사본 id에서 파생한 새 id를 준다(DeriveDuplicatedTextId — 같은 옛
+    // id는 같은 새 id라 같은 에셋 안 복사본의 공유가 남고, 복제 hook이 바꾼 본문 Text와도 같은
+    // 값이다, LevelPackage 4.2절 LZ5c2a2). 복제가 아닌 쓰기는 그대로다.
     Result<Guid> SubstituteTextId(Guid id) noexcept override {
-        if (!reissueTextIds_) {
-            return Result<Guid>::Success(id);
-        }
-
-        if (const Guid* known = textIds_.Find(id)) {
-            return Result<Guid>::Success(*known);
-        }
-
-        auto issued = TryNewGuid();
-        if (!issued) {
-            return issued;
-        }
-
-        if (auto inserted = textIds_.Insert(id, issued.Value()); !inserted) {
-            return Result<Guid>::Failure(inserted.Error());
-        }
-
-        return issued;
+        return Result<Guid>::Success(reissueTextIds_ ? DeriveDuplicatedTextId(self_, id) : id);
     }
 
     Result<void> CollectSoftReference(const SoftReferenceInfo& info) noexcept override {
@@ -269,8 +254,6 @@ private:
     Array<BulkDraft> bulk_;
     // 옛 bulkId → 새 bulkId다(참조 수에 비례하게 — 같은 옛 id를 찾느라 bulk_를 훑지 않는다).
     HashMap<uint32, uint32> bulkIds_;
-    // 옛 에셋 문구 id → 새 id다(복제 쓰기 — 한 쓰기 동안).
-    HashMap<Guid, Guid> textIds_;
     bool reissueTextIds_ = false;
     BulkDataRef substituted_{};
     bool unpackaged_ = false;

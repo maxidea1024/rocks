@@ -8,6 +8,9 @@ namespace rocks::ui {
 
 namespace {
 
+// 내용 표면 cache의 픽셀 맞춤 시작 값이다(UE FWidgetRenderer — 52.2절 5).
+constexpr bool ShadowSurfacePixelSnapped = true;
+
 // Content 그림자의 Gaussian σ(로컬 단위)다. blur 0이면 0이다(흐리지 않은 마스크 — 45.6절 5항).
 float ContentSigma(const BoxShadow& shadow) noexcept {
     return shadow.blur / BoxShadowBlurPerSigma;
@@ -312,7 +315,10 @@ Result<void> ShadowBox::PrepareCapture(const PaintList* output) const noexcept {
     contentCache_.SetRecordSpace(
         AffineTransform2D{scale, 0, 0, scale, -key.bounds.min.x * scale, -key.bounds.min.y * scale}
             .Compose(inverse));
-    if (auto updated = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_);
+    // 텍스처 표면은 픽셀 맞춤 켬으로 시작한다(UE FWidgetRenderer — 52.2절 5). 부모 값을 물려받지
+    // 않는다.
+    if (auto updated = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_,
+                                            ShadowSurfacePixelSnapped);
         !updated) {
         pendingValid_ = false;
         return updated;

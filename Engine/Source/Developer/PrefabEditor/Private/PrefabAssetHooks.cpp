@@ -983,6 +983,25 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
 
             rewritten += inner.Value();
         }
+
+        // 사본 칸 override payload의 에셋 문구(D10 — LevelPackage 4.2절 LZ5c2a2). 바꾼 수를 더해
+        // variant·빈 prefab도 칸과 revision을 바꾼다.
+        auto texts = RewritePrefabOverrideTextIds(allocator, copy.overrides, context.asset);
+        if (!texts) {
+            return DuplicateFailed(original, "rewriting the override texts", texts.Error());
+        }
+
+        rewritten += texts.Value();
+        for (PrefabPlacement& placement : copy.nested) {
+            auto inner =
+                RewritePrefabOverrideTextIds(allocator, placement.overrides, context.asset);
+            if (!inner) {
+                return DuplicateFailed(original, "rewriting the nested override texts",
+                                       inner.Error());
+            }
+
+            rewritten += inner.Value();
+        }
     }
 
     const PrefabCompositionView composition{base,           &overrides,
@@ -1322,8 +1341,8 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                             step = "encoding the copy body";
                             if (auto encodedBody = EncodePrefabBody(
                                     allocator, temporary, context.types, access, roots.View(),
-                                    copyLookup, encoded, nullptr, WorldBodySoftRewrite{softTable},
-                                    nestedTargets);
+                                    copyLookup, encoded, nullptr,
+                                    WorldBodyRewrite{softTable, context.asset}, nestedTargets);
                                 !encodedBody) {
                                 error = encodedBody.Error();
                             }
@@ -1372,7 +1391,8 @@ Result<void> PreparePrefabCopy(const AssetTypeHookContext& context, PrefabCopyBu
                                            allocator, temporary, context.types, access,
                                            roots.View(), copyLookup, original,
                                            encoded.nodeInfo.View(), countView.Value(), nullptr,
-                                           nestedTargets, softTable);
+                                           nestedTargets,
+                                           WorldBodyRewrite{softTable, context.asset});
                                        !counted) {
                                 error = counted.Error();
                             } else {

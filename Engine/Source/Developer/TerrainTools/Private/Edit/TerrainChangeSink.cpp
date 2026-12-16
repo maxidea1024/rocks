@@ -85,4 +85,8 @@ Result<ObjectHandle> TerrainChangeSink::SpawnActor(World& world, TypeId type,
     return spawned;
 }
 
+Result<void> TerrainChangeSink::DestroyActor(World& world, ObjectHandle actor) noexcept {
+    return world.DestroyActor(actor);
+}
+
 } // namespace rocks

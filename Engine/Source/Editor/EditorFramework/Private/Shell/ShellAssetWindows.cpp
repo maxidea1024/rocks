@@ -474,10 +474,13 @@ void ShellAssetWindows::ReleaseDocument(Entry& entry) noexcept {
         return;
     }
 
+    // 일반 창은 그래프 bracket을 열지 않으므로 취소 실패가 없다(MaterialEditor 5.6절). 닫기가
+    // 실패하면 문서는 집합 쪽에 열린 채 남는다.
     if (auto closed = editing_.CloseDocument(*document); !closed) {
-        Log::Warning(LogEditorFramework,
-                     "The asset document of a closed window could not be closed ({Error})",
-                     ErrorCodeName(closed.Error()));
+        Log::Error(LogEditorFramework,
+                   "The asset document of a closed window could not be closed ({Error}); it stays "
+                   "open",
+                   ErrorCodeName(closed.Error()));
     }
 }
 

@@ -21,6 +21,9 @@ constexpr double SceneClUpPitch = 90.0;
 // 표면 run(44.5d절 VC4b3)의 카메라 pitch(곧장 아래)와 표면 강도 0.5 run의 강도다.
 constexpr double SceneClDownPitch = -90.0;
 constexpr float SceneClHalfSurfaceStrength = 0.5f;
+// 표면·정점 run의 구름 그림자 맵 반지름(km — UE ClampMin 1)이다. 기본 150 km면 512 맵 texel이
+// 약 586 m라 화면 안 바닥(약 1 km)의 반공간 경계가 흐려진다. 2 km면 texel 약 7.8 m다.
+constexpr float SceneClSurfaceShadowExtentKm = 2.0f;
 constexpr double SceneClTiltedPitch = 60.0;
 constexpr double SceneClTiltedYaw = 30.0;
 constexpr double SceneClDegreesToRadians = 3.14159265358979323846 / 180.0;
@@ -416,6 +419,10 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
         light.cloudShadowStrength = SceneClAppliedShadowStrength;
     }
 
+    if (surface) {
+        light.cloudShadowExtent = SceneClSurfaceShadowExtentKm;
+    }
+
     light.tangent =
         tilted ? rocks::Cross(light.direction, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value()
                : rocks::Vec3d(1.0, 0.0, 0.0);
@@ -424,7 +431,9 @@ rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode 
     if (mode == VolumetricCloudSceneMode::CloudSurfaceHalf) {
         light.cloudShadowOnSurfaceStrength = SceneClHalfSurfaceStrength;
     } else if (mode == VolumetricCloudSceneMode::CloudSurfaceNone ||
-               mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone) {
+               mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone ||
+               mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
+               mode == VolumetricCloudSceneMode::CloudWaterNone) {
         light.cloudShadowOnSurfaceStrength = 0.0f;
     }
 
@@ -465,7 +474,33 @@ bool VolumetricCloudSceneSurface(VolumetricCloudSceneMode mode) noexcept {
            mode == VolumetricCloudSceneMode::CloudSurfaceNone ||
            mode == VolumetricCloudSceneMode::CloudSurfaceDark ||
            mode == VolumetricCloudSceneMode::CloudSurfaceForward ||
-           mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone;
+           mode == VolumetricCloudSceneMode::CloudSurfaceForwardNone ||
+           VolumetricCloudSceneVertex(mode);
+}
+
+bool VolumetricCloudSceneVertex(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudTranslucent ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentOff ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
+           VolumetricCloudSceneVertexWater(mode);
+}
+
+bool VolumetricCloudSceneVertexWater(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudWater ||
+           mode == VolumetricCloudSceneMode::CloudWaterOff ||
+           mode == VolumetricCloudSceneMode::CloudWaterNone;
+}
+
+bool VolumetricCloudSceneTranslucentFlag(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudTranslucent ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentNone ||
+           mode == VolumetricCloudSceneMode::CloudWaterOff;
+}
+
+bool VolumetricCloudSceneWaterFlag(VolumetricCloudSceneMode mode) noexcept {
+    return mode == VolumetricCloudSceneMode::CloudWater ||
+           mode == VolumetricCloudSceneMode::CloudWaterNone ||
+           mode == VolumetricCloudSceneMode::CloudTranslucentOff;
 }
 
 bool VolumetricCloudSceneDeferred(VolumetricCloudSceneMode mode) noexcept {
@@ -507,7 +542,7 @@ bool VolumetricCloudSceneRayMarchShadow(VolumetricCloudSceneMode mode) noexcept 
            mode != VolumetricCloudSceneMode::CloudShadowHalf &&
            mode != VolumetricCloudSceneMode::CloudShadowBoundary &&
            mode != VolumetricCloudSceneMode::CloudShadowApplied &&
-           mode != VolumetricCloudSceneMode::CloudShadowNone;
+           mode != VolumetricCloudSceneMode::CloudShadowNone && !VolumetricCloudSceneSurface(mode);
 }
 
 rocks::render::RenderVolumetricCloudDesc VolumetricCloudSceneCloud() noexcept {

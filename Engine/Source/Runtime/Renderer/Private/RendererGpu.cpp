@@ -5739,8 +5739,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 맵을 읽는 pass(구름 추적·Deferred 조명 — 44.5d절 VC4b)가 묶는 이 view의 맵이다. 맵이
-        // 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
+        // 맵을 읽는 pass(구름 추적·Deferred 조명·볼륨 안개·반투명·물 — 44.5d절 VC4b)가 묶는 이
+        // view의 맵이다. 맵이 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
         const auto sampledCloudShadowMaps =
             [&](GraphTexture(&out)[VolumetricCloudShadowMaxLights]) noexcept -> Result<void> {
             for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
@@ -5769,11 +5769,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(cloudShadowSamplingBlock.Error());
         }
 
-        if (auto set =
-                cloudShadowSamplingBlock.Value()->SetStruct(ComputeCloudShadowSamplingConstants(
-                    cloudShadowMapSpaces, view.volumetricCloudShadowLights,
-                    view.volumetricCloudShadowDirectional, view.view.cameraLocation));
-            !set) {
+        // 볼륨 안개 LightScattering은 같은 값을 buffer로 읽는다(44.5d절 VC4b4).
+        const CloudShadowSamplingConstants cloudShadowSampling =
+            ComputeCloudShadowSamplingConstants(
+                cloudShadowMapSpaces, view.volumetricCloudShadowLights,
+                view.volumetricCloudShadowDirectional,
+                CloudShadowVertexPasses(view.volumetricCloudSettings), view.view.cameraLocation);
+        if (auto set = cloudShadowSamplingBlock.Value()->SetStruct(cloudShadowSampling); !set) {
             return set;
         }
 
@@ -8031,6 +8033,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogLighting.rectLightAtlas = rectLightAtlas;
             fogLighting.reflectionCubeArray = reflectionArray;
             fogLighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+            // 대기 광원의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 읽는다)이다.
+            if (auto sampled = sampledCloudShadowMaps(fogLighting.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
             fogLighting.viewRectMin = view.view.viewRectMin;
             fogLighting.renderSize = view.view.renderSize;
             VolumetricFogInputs volumeInputs;
@@ -8040,6 +8047,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
             volumeInputs.distantSkyLightLut = skyDistantLight;
+            // 구름 그림자 표본 값(44.5d절 VC4b4 — GLES uniform 상한 때문에 상수 slot 대신
+            // buffer)이다.
+            shader::ShaderFloat4 cloudShadowSamplingRows[CloudShadowSamplingBufferFloat4Count];
+            PackCloudShadowSamplingBuffer(cloudShadowSampling, cloudShadowSamplingRows);
+            auto cloudShadowSamplingView =
+                UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(cloudShadowSamplingRows),
+                                   "VolumetricFogCloudShadowSampling");
+            if (!cloudShadowSamplingView) {
+                return Result<void>::Failure(cloudShadowSamplingView.Error());
+            }
+
+            volumeInputs.cloudShadowSampling = cloudShadowSamplingView.Value();
             // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
             auto voxels = AddVolumetricFogVoxelizePasses(
                 device, handles, graph, cache, importedTextures, parameters, *fogBindings,
@@ -8518,6 +8537,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             *waterParameters = *parameters;
+            GraphTexture waterCloudShadowMaps[VolumetricCloudShadowMaxLights];
             waterParameters->forwardLight.lightData.view = lightGridOutput.lightDataView;
             waterParameters->forwardLight.lightGrid.view = lightGridOutput.gridView;
             waterParameters->forwardLight.shadowAtlas.texture = sampledAtlas;
@@ -8542,6 +8562,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(RectLightAtlasSampler());
             // 물 EnvBRDF 표(UE BasePassPixelShader.usf:46)다.
             waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
+            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 표지가 꺼져 있으면 VS가
+            // 읽지 않는다)다.
+            if (auto sampled = sampledCloudShadowMaps(waterCloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            waterParameters->cloudShadowMaps.map0.texture = waterCloudShadowMaps[0];
+            waterParameters->cloudShadowMaps.map0.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            waterParameters->cloudShadowMaps.map1.texture = waterCloudShadowMaps[1];
+            waterParameters->cloudShadowMaps.map1.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            waterAccesses.Texture(waterCloudShadowMaps[0], graphics::ResourceAccess::SrvGraphics);
+            if (waterCloudShadowMaps[1] != waterCloudShadowMaps[0]) {
+                waterAccesses.Texture(waterCloudShadowMaps[1],
+                                      graphics::ResourceAccess::SrvGraphics);
+            }
+
             // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
             waterParameters->sceneDepth.texture = depthTarget;
             waterParameters->sceneColorCopy.texture = colorTarget;
@@ -8891,6 +8929,25 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->volumetricFogIntegrated.texture = volumetricFogIntegrated;
             translucentAccesses.Texture(volumetricFogIntegrated,
                                         graphics::ResourceAccess::SrvGraphics);
+            // 대표 directional 광원의 정점 구름 그림자(44.5d절 VC4b3b — 표지가 꺼져 있으면 VS가
+            // 읽지 않는다)다.
+            GraphTexture translucentCloudShadowMaps[VolumetricCloudShadowMaxLights];
+            if (auto sampled = sampledCloudShadowMaps(translucentCloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
+            translucentParameters->cloudShadowMaps.map0.texture = translucentCloudShadowMaps[0];
+            translucentParameters->cloudShadowMaps.map0.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            translucentParameters->cloudShadowMaps.map1.texture = translucentCloudShadowMaps[1];
+            translucentParameters->cloudShadowMaps.map1.sampler =
+                SamplerOverride::Of(VolumetricCloudSampler());
+            translucentAccesses.Texture(translucentCloudShadowMaps[0],
+                                        graphics::ResourceAccess::SrvGraphics);
+            if (translucentCloudShadowMaps[1] != translucentCloudShadowMaps[0]) {
+                translucentAccesses.Texture(translucentCloudShadowMaps[1],
+                                            graphics::ResourceAccess::SrvGraphics);
+            }
             // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
             if (depthTest) {
                 GraphDepthTarget translucentDepth;

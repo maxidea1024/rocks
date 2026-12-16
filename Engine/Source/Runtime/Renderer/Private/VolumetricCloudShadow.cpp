@@ -214,7 +214,7 @@ ComputeVolumetricCloudShadowConstants(const VolumetricCloudLayer& layer,
 CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     const VolumetricCloudShadowMap* const (&maps)[VolumetricCloudShadowMaxLights],
     const RenderLightDesc (&lights)[VolumetricCloudShadowMaxLights],
-    const int32 (&directional)[VolumetricCloudShadowMaxLights],
+    const int32 (&directional)[VolumetricCloudShadowMaxLights], uint32 vertexPasses,
     const Vec3d& viewCameraCm) noexcept {
     shader::ShaderFloat4x4 matrices[VolumetricCloudShadowMaxLights];
     shader::ShaderFloat4 sampling[VolumetricCloudShadowMaxLights];
@@ -242,9 +242,53 @@ CloudShadowSamplingConstants ComputeCloudShadowSamplingConstants(
     constants.cloudShadowTranslatedToClip1 = matrices[1];
     constants.cloudShadowSampling0 = sampling[0];
     constants.cloudShadowSampling1 = sampling[1];
-    constants.cloudShadowLights =
-        ShadowFloat4(surfaceLight[0], surfaceLight[1], CloudShadowNoSurfaceLight, 0.0);
+    // 정점 경로 대표 맵은 view directional 번호 0 광원의 맵이다(UE GetCloudShadowmapLightIndex —
+    // 대기 광원 0을 먼저 본다).
+    double vertexMap = CloudShadowNoSurfaceLight;
+    if (surfaceLight[0] == 0.0) {
+        vertexMap = 0.0;
+    } else if (surfaceLight[1] == 0.0) {
+        vertexMap = 1.0;
+    }
+
+    constants.cloudShadowLights = ShadowFloat4(surfaceLight[0], surfaceLight[1], vertexMap,
+                                               static_cast<double>(vertexPasses));
     return constants;
+}
+
+uint32 CloudShadowVertexPasses(const VolumetricCloudSettings& settings) noexcept {
+    return (settings.cloudShadowOnForwardLitTranslucent ? CloudShadowVertexTranslucent : 0u) |
+           (settings.cloudShadowOnSingleLayerWater ? CloudShadowVertexWater : 0u);
+}
+
+void PackCloudShadowSamplingBuffer(
+    const CloudShadowSamplingConstants& constants,
+    shader::ShaderFloat4 (&out)[CloudShadowSamplingBufferFloat4Count]) noexcept {
+    static_assert(CloudShadowSamplingBufferSampling ==
+                      VolumetricCloudShadowMaxLights * CloudShadowSamplingBufferMatrixRows,
+                  "the sampling rows follow the matrix rows of every light");
+    static_assert(CloudShadowSamplingBufferLights ==
+                      CloudShadowSamplingBufferSampling + VolumetricCloudShadowMaxLights,
+                  "the lights row follows the sampling rows");
+    static_assert(sizeof(CloudShadowSamplingConstants) ==
+                      CloudShadowSamplingBufferFloat4Count * sizeof(shader::ShaderFloat4),
+                  "the buffer holds every constant");
+    const shader::ShaderFloat4x4* matrices[VolumetricCloudShadowMaxLights] = {
+        &constants.cloudShadowTranslatedToClip0, &constants.cloudShadowTranslatedToClip1};
+    for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
+        for (uint32 row = 0; row < CloudShadowSamplingBufferMatrixRows; ++row) {
+            const float (&values)[4] = matrices[light]->m[row];
+            shader::ShaderFloat4& target = out[light * CloudShadowSamplingBufferMatrixRows + row];
+            target.x = values[0];
+            target.y = values[1];
+            target.z = values[2];
+            target.w = values[3];
+        }
+    }
+
+    out[CloudShadowSamplingBufferSampling] = constants.cloudShadowSampling0;
+    out[CloudShadowSamplingBufferSampling + 1] = constants.cloudShadowSampling1;
+    out[CloudShadowSamplingBufferLights] = constants.cloudShadowLights;
 }
 
 VolumetricCloudShadowTexel

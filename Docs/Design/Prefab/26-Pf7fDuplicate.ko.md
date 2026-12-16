@@ -63,7 +63,7 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 - `EditorPackageSet` 복제 쓰기는 hook 뒤, writer 전에 원본 대표 객체에 `Write`를 부른다. Write가 성공했으면 모든 출구에서 `Restore`를 부른다. `Write`가 실패하면 복제가 실패하고 아무것도 쓰지 않는다.
 - 태그·Build 의존 hook은 그 앞(쓰기 계획)에서 원본 값으로 불린다. 그래서 칸 쓰기는 그 hook이 보는 칸을 바꾸지 않아야 한다(계약). prefab 태그는 본문 타입이라 같다.
 - 메모리 원본은 쓰기 동안만 바뀌고 그 뒤 같다(`WriteCopy`와 같은 규칙). 원본의 dirty·변경 세대·지문은 그대로다.
-- ID 수정(`FixDuplicateId`)은 지금처럼 hook을 부르지 않는다. 밖에서 파일을 복사해 생긴 같은 id 둘 가운데 하나를 새 id로 바꿔도 NodeGuid는 원본과 같다. 이것은 11.4절의 알려진 한계에 더한다(AssetDatabase 후속 — ID 수정이 복제 hook을 부름).
+- ID 수정(`FixDuplicateId`)은 지금처럼 hook을 부르지 않는다. 밖에서 파일을 복사해 생긴 같은 id 둘 가운데 하나를 새 id로 바꿔도 NodeGuid는 원본과 같다. 본문·override payload의 에셋 문구 id(D10)도 같은 까닭으로 원본과 같다(패키지 그래프 Text만 새 id). 이것은 11.4절의 알려진 한계에 더한다(AssetDatabase 후속 — ID 수정이 복제 hook을 부름).
 
 **D8 — prefab hook 순서**(`DuplicatePrefab`):
 1. 원본 칸을 복사한다. 원본 `assetReferences`에서 닿는 열린 `PrefabAsset` 표를 만든다(D3).
@@ -80,6 +80,8 @@ UE 5.8(로컬 클론 release, commit f45729c0b6f097038e72b52d366a62baeca3275b)�
 빈 prefab(본문·중첩 모두 없음)과 variant는 바꿀 것이 없다(D2). 본문 없이 중첩만 있는 prefab은 2·3·5–7을 건너뛰고 틀·집합(D2·D4)과 revision(D6)만 바꿔 `ReplaceFields`만 부른다.
 
 **D9 — 붙여넣기.** 편집기 붙여넣기는 Entity를 새로 매긴다(WorldEditing WE-D4 — 복제·붙여넣기 뒤 `ReissueEntityGuids`). 그래서 G 층을 거친 frame 겹침(본문 Actor Entity가 `Derive(G, x)`)은 공개 길로 만들 수 없다. 15.23절 작은 빈틈의 양성 시험은 Runtime 입력 시험으로 둔다.
+
+**D10 — 에셋 문구(개정 175, 2026-12-17).** 사본 본문 노드와 사본 칸 override payload(자기 집합·중첩 배치 집합)의 에셋 문구(Localized Text) id를 `DeriveDuplicatedTextId(사본 id, 옛 id)`로 바꾼다([LevelPackage 4.2절 LZ5c2a2](../LevelPackage/04-CookDuplicateReferences.ko.md) — 레벨과 같은 규칙). 본문은 인코딩(`EncodePrefabBody`)과 사본 revision 셈(`ComputePrefabNormalizedRevision` — 인자 `WorldBodyRewrite`)이 같은 `textCopy`를 받아 D6 값이 사본을 열어 다시 센 값과 같다. payload는 `RewritePrefabOverrideTextIds`가 Soft 바꾸기 다음에 바꾸고, 바꾼 수가 있으면 variant·빈 prefab도 칸과 revision을 바꾼다. 결정적 id라 묶음 기록 hook(G6)이 센 해석 키와 실제 사본이 같다.
 
 #### 16.34.3 시험
 

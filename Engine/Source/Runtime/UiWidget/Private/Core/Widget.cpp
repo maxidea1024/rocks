@@ -50,6 +50,7 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
         built.Value()->SetEnabled(enabled_);
         ApplyVisibility(*built.Value());
         built.Value()->SetClipping(ToElement(clipping_));
+        built.Value()->SetPixelSnapping(ToElement(pixelSnapping_));
         // 기반 값과 하위 클래스 값의 실패를 한 보고에 모은다(46.7절).
         PropertyApplyReport report;
         report.Check("renderOpacity", built.Value()->SetRenderOpacity(renderOpacity_));
@@ -242,6 +243,17 @@ WidgetClipping Widget::GetClipping() const noexcept {
 
 void Widget::SetClipToBounds(bool enabled) noexcept {
     SetClipping(enabled ? WidgetClipping::ClipToBounds : WidgetClipping::Inherit);
+}
+
+void Widget::SetPixelSnapping(WidgetPixelSnapping snapping) noexcept {
+    pixelSnapping_ = snapping;
+    if (auto live = CachedElement()) {
+        live->SetPixelSnapping(ToElement(snapping));
+    }
+}
+
+WidgetPixelSnapping Widget::GetPixelSnapping() const noexcept {
+    return pixelSnapping_;
 }
 
 ObjectHandle Widget::Slot() const noexcept {

@@ -10,6 +10,9 @@ namespace rocks::ui {
 
 namespace {
 
+// 내용 표면 cache의 픽셀 맞춤 시작 값이다(UE FWidgetRenderer — 52.2절 5).
+constexpr bool OffscreenSurfacePixelSnapped = true;
+
 constexpr LogCategory LogOffscreenLayer{"UiFramework.OffscreenLayer"};
 
 const char* BlendModeLabel(BlendMode blend) noexcept {
@@ -388,7 +391,10 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
 
     contentCache_.SetRecordSpace(
         AffineTransform2D{key.scale, 0, 0, key.scale, 0, 0}.Compose(inverse));
-    auto painted = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_);
+    // 텍스처 표면은 픽셀 맞춤 켬으로 시작한다(UE FWidgetRenderer — 52.2절 5). 부모 값을 물려받지
+    // 않는다.
+    auto painted = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_,
+                                        OffscreenSurfacePixelSnapped);
     if (!painted) {
         return painted;
     }

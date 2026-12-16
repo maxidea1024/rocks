@@ -444,6 +444,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::classTitle",
+      "id": "790ad244fd3145669a5660eccc170425",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::lines",
+      "id": "a249ef53b5da4a7ab114e1014d458c7d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::DuplicateTextActor::title",
+      "id": "ff6d7586b3ff403f9887ea56649c371f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::EditorNoteWorldSettings::editorNote",
       "id": "30649360a6134557a27ff2a0421cd000",
       "aliases": [],
@@ -537,6 +558,34 @@
       "kind": "field",
       "name": "rocks::world_fixture::ExpandedReferenceProbe::single",
       "id": "1282cf5589b74de09640d59f79438e3b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InheritedTextBlock::caption",
+      "id": "eefc539b79be46e7abf5a697f4d6fe6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InheritedTextComponent::label",
+      "id": "95182c98cf364c48b5cacddf495d3599",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InheritedTextHolder::block",
+      "id": "a0600a8900a44e1fa5c34efd51ef5fcb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InheritedTextHolder::extra",
+      "id": "6add639c05604859b8747e9d739abda4",
       "aliases": [],
       "retired": false
     },
@@ -1678,6 +1727,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::world_fixture::InheritedTextHolder::part",
+      "id": "9d4399266dfc4857a6ae32be89145d33",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::world_fixture::NativeSubobjectActor::part",
       "id": "c835e482e2a44721a314afadd74260d5",
       "aliases": [],
@@ -1937,6 +1993,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::world_fixture::DuplicateTextActor",
+      "id": "85dab9d7fabf4f88a44a93b3b3b19c50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::world_fixture::EdgeProviderFixture",
       "id": "9af7b7dfb4ed497794b7d9a95c714f2b",
       "aliases": [],
@@ -1995,6 +2058,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceProbe",
       "id": "6b82467ecc4148c3b1f7ab80a493afbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InheritedTextBlock",
+      "id": "8fb41af03d4e4fc7bd9b77d635c60f72",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InheritedTextComponent",
+      "id": "2454da01675d494dad12ed4f876474e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InheritedTextHolder",
+      "id": "65e44177620e4f798c3b0679e37dba21",
       "aliases": [],
       "retired": false
     },

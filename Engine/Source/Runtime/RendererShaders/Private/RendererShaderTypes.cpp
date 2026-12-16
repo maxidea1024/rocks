@@ -462,7 +462,8 @@ constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
 
 constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
 
-// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다.
+// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다. LightScattering의 구름 그림자
+// 표본 값(44.5d절 VC4b4)은 상수 slot이 아니라 파라미터 구조체의 buffer다(GLES uniform 상한).
 constexpr shader::ShaderParameterLayout VolumetricFogLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
@@ -917,7 +918,7 @@ constexpr shader::ShaderTypeDesc LightShaftApplyPixelDesc =
     MakeLightShaftPixel(LightShaftApplyPixelType, "LightShaftApplyPixel");
 
 // 투명 pass(28.3절 RS5b — 머티리얼 pass, 두 경로, 메시 pass 넷 + Fog, 28.5절 RS5d3
-// SkyAtmosphere)다.
+// SkyAtmosphere, 44.5d절 VC4b3b CloudShadowSampling — 정점 구름 그림자)다.
 constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SceneConstants>(),
@@ -925,7 +926,8 @@ constexpr shader::ShaderParameterLayout TranslucentLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
-    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
 
 constexpr shader::ShaderTypeDesc MakeTranslucentPass(shader::ShaderTypeName name, StringView entry,
                                                      uint32 stage) noexcept {
@@ -948,13 +950,24 @@ constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
 
-// 물 pass(32.13절 RS9d3a — 머티리얼 pass, 메시 pass 넷 + SkyLight)다. shading model 전용 타입이라
-// 엔진 기본 머티리얼 완결 검사 밖이다(ShaderTypeDomainSpecific).
+// 물 pass(32.13절 RS9d3a — 머티리얼 pass, 메시 pass 여섯 + CloudShadowSampling — 44.5d절 VC4b3b
+// 정점 구름 그림자)다. shading model 전용 타입이라 엔진 기본 머티리얼 완결 검사 밖이다
+// (ShaderTypeDomainSpecific).
+constexpr shader::ShaderParameterLayout SingleLayerWaterLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>(),
+    shader::ShaderParameterLayoutOf<ForwardScreenSpaceReflectionConstants>(),
+    shader::ShaderParameterLayoutOf<CloudShadowSamplingConstants>()};
+
 constexpr shader::ShaderTypeDesc MakeWaterPass(shader::ShaderTypeName name, StringView entry,
                                                uint32 stage, uint32 renderPaths) noexcept {
     shader::ShaderTypeDesc desc = MakeMaterialPass(name, SingleLayerWaterSource, entry, stage,
                                                    &SingleLayerWaterPassShouldCompile, renderPaths);
     desc.flags |= shader::ShaderTypeDomainSpecific;
+    desc.parameterLayouts = SingleLayerWaterLayouts;
     return desc;
 }
 

@@ -168,9 +168,10 @@ World* SettingsWorldOf(void* context) noexcept {
     return SessionOf(context).SettingsWorld();
 }
 
+// 링크·등록이 읽는 설정 문맥이다(World가 없는 임시 Registry 묶음은 그 context의 설정 —
+// Docs/Design/ScriptRuntime/38-EI6f3b.ko.md 32.129절 b2-D1).
 config::ConfigContext* SettingsOf(void* context) noexcept {
-    World* world = SettingsWorldOf(context);
-    return world != nullptr ? world->Settings() : nullptr;
+    return SessionOf(context).LinkSettings();
 }
 
 // 링크 때 칸 종류다(문맥의 최신 snapshot — Register가 새 칸을 바로 게시한다).

@@ -6,7 +6,8 @@
 namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator) {
+    : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator),
+      preSaveHooks_(allocator), preSaves_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
@@ -14,13 +15,34 @@ ShellExtensions::~ShellExtensions() noexcept {
     const uint32 factories = (detailsHandle_ != 0 ? 1u : 0u) + (pickerHandle_ != 0 ? 1u : 0u) +
                              (pathPickerHandle_ != 0 ? 1u : 0u) +
                              (referenceViewerHandle_ != 0 ? 1u : 0u);
-    if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0) {
+    if (!entries_.IsEmpty() || !pages_.IsEmpty() || factories != 0 || !preSaves_.IsEmpty()) {
         Log::Error(LogEditorFramework,
                    "The shell extension registry is destroyed with {Count} panel extension(s), "
-                   "{Pages} gallery page(s) and {Factories} asset details, picker, path picker or "
-                   "reference viewer factories still registered",
-                   entries_.Size(), pages_.Size(), factories);
+                   "{Pages} gallery page(s), {Factories} asset details, picker, path picker or "
+                   "reference viewer factories and {PreSaves} pre-save hook(s) still registered",
+                   entries_.Size(), pages_.Size(), factories, preSaves_.Size());
     }
+
+    // 남은 hook 등록을 표보다 먼저 놓는다(표 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
+    // token(hook Delegate)이 lease보다 먼저 부서진다(PreSaveEntry 선언 순서).
+    preSaves_.Clear();
+}
+
+Result<ShellExtensionToken>
+ShellExtensions::RegisterAssetPreSave(AssetPreSaveExtension&& extension) noexcept {
+    if (auto reserved = preSaves_.TryEnsureCapacity(preSaves_.Size() + 1); !reserved) {
+        return Result<ShellExtensionToken>::Failure(reserved.Error());
+    }
+
+    auto token = preSaveHooks_.Register(extension.type, Move(extension.hook));
+    if (!token) {
+        return Result<ShellExtensionToken>::Failure(token.Error());
+    }
+
+    const uint64 handle = nextHandle_++;
+    // 위에서 확보했으므로 실패하지 않는다.
+    (void)preSaves_.TryPushBack({handle, Move(extension.lease), Move(token.Value())});
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
 }
 
 ShellExtensions::Entry* ShellExtensions::FindHandle(uint64 handle) noexcept {
@@ -482,6 +504,15 @@ Result<void> ShellExtensions::ShowReferences(Span<const AssetId> assets) noexcep
 }
 
 void ShellExtensions::Release(uint64 handle) noexcept {
+    for (usize at = 0; handle != 0 && at < preSaves_.Size(); ++at) {
+        if (preSaves_[at].handle == handle) {
+            // 표 등록(토큰)을 먼저 놓고 lease를 놓는다(원소 소멸도 선언 역순이라 같은 순서다).
+            preSaves_[at].token.Reset();
+            (void)preSaves_.TryRemoveAt(at);
+            return;
+        }
+    }
+
     if (handle != 0 && handle == referenceViewerHandle_) {
         referenceViewer_ = {};
         referenceViewerHandle_ = 0;

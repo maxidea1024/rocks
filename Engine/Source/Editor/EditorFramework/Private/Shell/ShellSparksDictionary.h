@@ -1,7 +1,5 @@
 #pragma once
 
-#include "ShellTagSources.h"
-
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Result.h>
@@ -9,6 +7,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/Text/StringView.h>
 #include <Platform/DirectoryWatch.h>
+#include <SparksDictionaryExport/SparksConfigSources.h>
 
 namespace rocks {
 class ProjectLayout;
@@ -32,9 +31,6 @@ namespace rocks::editor {
 // 사전 파일 자리다(Docs/Design/RocksStrata 34장 STD171 — `<Intermediate>/Sparks`).
 inline constexpr StringView SparksDictionaryDirectoryName = "Sparks";
 inline constexpr StringView SparksDictionaryFileName = "Project.sparkdict.json";
-// 원천 폴더 이름이다(Config 아래 — STD170).
-inline constexpr StringView SparksTagSourceDirectoryName = ShellTagSourceDirectoryName;
-inline constexpr StringView SparksActionSourceDirectoryName = "InputActions";
 // 마지막 원천 바뀜 뒤 다시 쓰기까지 기다리는 시간(초)이다(STD173 — 저장 한 번이 여러 이벤트로
 // 온다).
 inline constexpr double SparksDictionaryRefreshDelaySeconds = 0.5;
@@ -59,27 +55,6 @@ enum class SparksDictionaryOutput : uint8 {
 // 감시 루트(Config 폴더) 기준 상대 경로가 사전 원천(`Tags`·`InputActions`와 그 아래)인지다
 // (STD173). 구분자는 '/'다. 빈 경로(루트 자체)는 원천이 아니다.
 bool IsSparksDictionarySourcePath(StringView path) noexcept;
-
-// 셸 입력 액션 원천을 builder에 더한다: configs 폴더마다 `InputActions`(없는 폴더는 건너뛴다 —
-// Tryout BuildGameStartConfig와 같은 `<엔진·프로젝트>/Config/InputActions`). 리터럴 사전
-// 내보내기와 편집 World Sparks bridge(ScriptRuntime 38-EI6f3b.ko.md 32.128절 b-D2)가 같은 원천을
-// 쓴다. 오류: 경로 합치기·원천 읽기·할당 실패.
-Result<void> AddShellActionSources(Allocator& allocator,
-                                   input::ActionNameDictionaryBuilder& builder,
-                                   Span<const String> configs) noexcept;
-
-// layout의 셸 Config 폴더(CollectShellConfigDirectories)에서 액션 이름 사전을 빌드한다(32.128절
-// b-D2 — 편집 World Sparks bridge). 원천 오류는 report에 줄마다 쓰고 InvalidArgument다(out은
-// 비었다). 그 밖의 오류: 경로·읽기·할당 실패.
-//
-// 사용 예:
-//   input::ActionNameDictionary actions(allocator);
-//   StringBuilder<1024> report(allocator);
-//   if (auto built = BuildShellActionDictionary(allocator, layout, actions, report); !built) { ...
-//   }
-Result<void> BuildShellActionDictionary(Allocator& allocator, const ProjectLayout& layout,
-                                        input::ActionNameDictionary& out,
-                                        StringBuilderBase& report) noexcept;
 
 // Sparks 리터럴 사전 내보내기다(Docs/Design/RocksStrata 34장 — ScriptRuntime 24장 h2-D5). 엔진을
 // 띄우지 않으므로 엔진이 쓰는 같은 원천(등록된 C++ 태그, 엔진·프로젝트 Config/Tags·

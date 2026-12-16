@@ -182,6 +182,59 @@ TEST(UiFramework_VectorInputLabelPaddingFollowsTheme) {
     CHECK(bar->GetGeometry().render.Apply({}).x - entryLeft == 5.0f);
 }
 
+// 축 막대 성분 칸 글자는 막대 끝에서 "VectorInputBox.AxisBarTextGap"(기본 5 — UE 3을 사용자
+// 확인으로 넓힘)만큼 떨어져 시작하고, 막대 여백·간격을 테마로 바꿔도 공식이 유지된다(52.4절).
+// 스핀 글자와 값 없는 칸의 글자 상자가 같은 자리에서 시작한다.
+TEST(UiFramework_VectorInputAxisBarTextGapFollowsTheme) {
+    MetricBench metric;
+    REQUIRE(metric.Attach());
+    Allocator& allocator = metric.bench.allocator;
+    auto box =
+        SharedPtr<VectorInputBox>::TryMake(allocator, allocator, metric.bench.shaper, Platform{});
+    REQUIRE(box && box.Value()->Initialize(MetricTestFontSize,
+                                           {.allowSpin = true, .colorAxisLabels = true}));
+    const double values[] = {1, 2, 3};
+    REQUIRE(box.Value()->SetVector(values));
+    REQUIRE(metric.bench.Make(box.Value()));
+    NumericEntryBox* entry = box.Value()->Entry(0);
+    REQUIRE(entry && entry->Spin() && entry->Spin()->Editor() && entry->TextBox());
+    const auto spinTextLeft = [&]() noexcept {
+        return entry->Spin()->Editor()->GetGeometry().render.Apply({}).x -
+               entry->GetGeometry().render.Apply({}).x;
+    };
+    const auto boxTextLeft = [&]() noexcept {
+        return entry->TextBox()->Editor().ContentPadding().x;
+    };
+
+    CHECK(DefaultMetricValue(VectorInputAxisBarTextGapMetric) == VectorInputAxisBarTextGapValue);
+    const float barEnd =
+        DefaultMetricValue(VectorInputLabelPaddingMetric).x + NumericNarrowColorLabelWidth;
+    CHECK(spinTextLeft() == barEnd + VectorInputAxisBarTextGapValue);
+    CHECK(boxTextLeft() == barEnd + VectorInputAxisBarTextGapValue);
+
+    constexpr float ThemeBarPadding = 6;
+    constexpr float ThemeGap = 7;
+    REQUIRE(
+        metric.core->Set<Vec4>(VectorInputLabelPaddingMetric.name, Vec4(ThemeBarPadding, 3, 3, 3)));
+    REQUIRE(metric.core->Set<float>(VectorInputAxisBarTextGapMetric.name, ThemeGap));
+    REQUIRE(metric.bench.Frame());
+    const float themedLeft = ThemeBarPadding + NumericNarrowColorLabelWidth + ThemeGap;
+    CHECK(spinTextLeft() == themedLeft);
+    CHECK(boxTextLeft() == themedLeft);
+    CHECK(entry->SetFieldLeadingInset(-1).Error() == ErrorCode::InvalidArgument);
+    CHECK(entry->Spin()->SetLeadingInset(platform::PlatformMath::QuietNaN<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+
+    // 축 막대가 없는 칸은 스타일 여백 그대로다.
+    auto plain =
+        SharedPtr<VectorInputBox>::TryMake(allocator, allocator, metric.bench.shaper, Platform{});
+    REQUIRE(plain && plain.Value()->Initialize(MetricTestFontSize,
+                                               {.allowSpin = true, .colorAxisLabels = false}));
+    NumericEntryBox* bare = plain.Value()->Entry(0);
+    REQUIRE(bare && bare->TextBox());
+    CHECK(bare->TextBox()->Editor().ContentPadding().x == bare->TextBox()->GetStyle().padding.x);
+}
+
 TEST(UiFramework_EditableComboPaddingFollowsTheme) {
     MetricBench metric;
     REQUIRE(metric.Attach());

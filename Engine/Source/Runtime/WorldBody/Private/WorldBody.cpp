@@ -1,3 +1,4 @@
+#include <AssetRuntime/DuplicatedTextId.h>
 #include <Compression/Compression.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
@@ -96,11 +97,12 @@ ErrorCode BodyError(ErrorCode error) noexcept {
                : error;
 }
 
-// 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 rewrite로 바꾼다. 그 밖의 모든 호출은
-// 호출자 hook(없으면 기본 동작)으로 넘긴다.
+// 본문 인코딩의 graph hook이다: Soft 값 쓰임을 모으고 rewrite로 바꾸며, 복제면 에셋 문구 id를
+// 사본 id에서 파생한다(rewrite.textCopy). 그 밖의 모든 호출은 호출자 hook(없으면 기본 동작)으로
+// 넘긴다.
 class EncodeHooks final : public FieldCodecHooks {
 public:
-    EncodeHooks(Allocator& allocator, WorldBodySoftRewrite rewrite, FieldCodecHooks* user) noexcept
+    EncodeHooks(Allocator& allocator, WorldBodyRewrite rewrite, FieldCodecHooks* user) noexcept
         : allocator_(allocator), rewrite_(rewrite), user_(user), uses_(allocator) {
     }
 
@@ -121,6 +123,10 @@ public:
     }
 
     Result<Guid> SubstituteTextId(Guid id) noexcept override {
+        if (!rewrite_.textCopy.IsNull()) {
+            return Result<Guid>::Success(DeriveDuplicatedTextId(rewrite_.textCopy, id));
+        }
+
         return user_ != nullptr ? user_->SubstituteTextId(id) : Result<Guid>::Success(id);
     }
 
@@ -171,7 +177,7 @@ public:
 
 private:
     Allocator& allocator_;
-    WorldBodySoftRewrite rewrite_;
+    WorldBodyRewrite rewrite_;
     FieldCodecHooks* user_;
     Array<WorldBodySoftUse> uses_;
 };

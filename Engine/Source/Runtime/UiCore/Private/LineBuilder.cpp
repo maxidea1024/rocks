@@ -14,6 +14,11 @@ constexpr float LineDegreesToRadians = 3.14159265358979f / 180.0f;
 // UE AngleCosineLimit — DegreesToRadians((180 − MiterAngleLimit) × 0.5).
 constexpr float LineAngleCosineLimit =
     (180.0f - LineMiterAngleLimitDegrees) * 0.5f * LineDegreesToRadians;
+// 픽셀 맞춤 선의 최소 폭(픽셀)과 홀수 폭 선 중심의 픽셀 가운데 오프셋이다.
+constexpr float LineMinSnappedPixels = 1.0f;
+constexpr float LinePixelCenter = 0.5f;
+// 맞춤 선분을 축 정렬로 보는 창 좌표 차이(픽셀)다.
+constexpr float LineAxisTolerance = 1.0e-3f;
 
 float Dot(Vec2 a, Vec2 b) noexcept {
     return a.x * b.x + a.y * b.y;
@@ -248,22 +253,46 @@ private:
     float localCapLength_;
 };
 
+// 선분이 축 정렬인지다(가로 또는 세로).
+bool IsAxisAligned(Vec2 delta) noexcept {
+    return math::Abs(delta.x) < LineAxisTolerance || math::Abs(delta.y) < LineAxisTolerance;
+}
+
+// 두 축 정렬 선분이 서로 수직인지다(가로 다음 세로, 세로 다음 가로).
+bool IsPerpendicularAxisJoint(Vec2 before, Vec2 after) noexcept {
+    return IsAxisAligned(before) && IsAxisAligned(after) &&
+           (math::Abs(before.y) < LineAxisTolerance) != (math::Abs(after.y) < LineAxisTolerance);
+}
+
 // 안티에일리어싱 없는 선: 선분마다 사각형이다(UE 두께 ≠ 1 경로 — 두께 1의 LineList 대신).
+// squareJoins면 축 정렬 선분이 수직으로 꺾이는 안쪽 점에서 두 선분을 길이 방향으로 반 두께씩
+// 민다: 들어오는 선분은 모서리 픽셀을 끝까지 덮고, 나가는 선분은 그 픽셀 바깥 경계에서 시작한다.
+// 픽셀 맞춤 점(픽셀 가운데)에서 모서리 픽셀을 한 번만, 래스터 규칙에 기대지 않고 덮는다.
 Result<void> BuildSolidLine(GeometrySink& sink, Span<const Vec2> points,
-                            Span<const LinearColor> colors, float thickness) noexcept {
+                            Span<const LinearColor> colors, float thickness,
+                            bool squareJoins = false) noexcept {
     const float half = thickness * 0.5f;
     for (usize i = 0; i + 1 < points.Size(); ++i) {
         Vec2 direction;
         float length = 0;
-        DirectionAndLength({points[i + 1].x - points[i].x, points[i + 1].y - points[i].y},
-                           direction, length);
+        const Vec2 delta{points[i + 1].x - points[i].x, points[i + 1].y - points[i].y};
+        DirectionAndLength(delta, direction, length);
         if (length <= LineSmallNumber || half <= 0) {
             continue;
         }
 
         const Vec2 up{-direction.y * half, direction.x * half};
-        const Vec2 a = points[i];
-        const Vec2 b = points[i + 1];
+        const Vec2 shift{direction.x * half, direction.y * half};
+        Vec2 a = points[i];
+        Vec2 b = points[i + 1];
+        if (squareJoins && i > 0 && IsPerpendicularAxisJoint(points[i] - points[i - 1], delta)) {
+            a = a + shift;
+        }
+
+        if (squareJoins && i + 2 < points.Size() &&
+            IsPerpendicularAxisJoint(delta, points[i + 2] - points[i + 1])) {
+            b = b + shift;
+        }
         auto built = sink.Emit({a.x + up.x, a.y + up.y}, {}, colors[i]);
         if (built) {
             built = sink.Emit({a.x - up.x, a.y - up.y}, {}, colors[i]);
@@ -339,6 +368,51 @@ Result<void> AppendLineGeometry(const PaintBox& box, Span<const PaintPoint> poin
     for (const PaintPoint& point : points) {
         (void)positions.TryPushBack(point.position);
         (void)colors.TryPushBack(point.color * box.color);
+    }
+
+    // 픽셀 맞춤 선(비AA 실선 — Docs/Design/UiToolkit 52.2절 3)은 UE LineList처럼 중심선 점을 창
+    // 픽셀에 맞춘 뒤 창 좌표에서 넓힌다. 사각형 꼭짓점을 따로 맞추면 얇은 대각선 조각이 폭 0으로
+    // 접힐 수 있다. 폭은 두께 × 배율을 반올림한 정수 픽셀(최소 1)이다. 홀수 폭은 중심을 픽셀
+    // 가운데에, 짝수 폭은 픽셀 경계에 두어 축 정렬 선의 가장자리가 늘 정수에 온다(배율이 1보다
+    // 작아도 선이 사라지지 않고, 1과 2 사이에서 두 배가 되지 않는다).
+    if (box.pixelSnap && !box.lineAntialias && box.dashLength < LineMinDashLength) {
+        const float pixels =
+            math::Max(LineMinSnappedPixels, math::Floor(box.lineThickness * scale + 0.5f));
+        const bool odd = (static_cast<int32>(pixels) & 1) != 0;
+        const float center = odd ? LinePixelCenter : 0.0f;
+        for (Vec2& position : positions) {
+            position = box.geometry.render.Apply(position);
+        }
+
+        // 축 정렬 선분의 끝점(꺾은선 처음·끝)은 길이 방향 좌표를 픽셀 경계에 맞춘다 — 끝이 픽셀
+        // 가운데에 걸려 래스터 규칙에 기대지 않게(가로선이면 x, 세로선이면 y). 안쪽 점은 두 축 모두
+        // 중심 규칙이고, 수직으로 꺾이면 BuildSolidLine의 정사각 이음이 모서리를 덮는다.
+        const usize count = positions.Size();
+        bool alongX[2] = {};
+        bool alongY[2] = {};
+        if (count >= 2) {
+            const Vec2 ends[2][2] = {{positions[0], positions[1]},
+                                     {positions[count - 1], positions[count - 2]}};
+            for (usize end = 0; end < 2; ++end) {
+                const Vec2 delta = ends[end][1] - ends[end][0];
+                alongX[end] = math::Abs(delta.y) < LineAxisTolerance;
+                alongY[end] = math::Abs(delta.x) < LineAxisTolerance;
+            }
+        }
+
+        for (usize i = 0; i < count; ++i) {
+            const usize end = i == 0 ? 0 : 1;
+            const bool isEnd = i == 0 || i + 1 == count;
+            const float centerX = isEnd && alongX[end] ? 0.0f : center;
+            const float centerY = isEnd && alongY[end] ? 0.0f : center;
+            positions[i] = {math::Floor(positions[i].x + 0.5f - centerX) + centerX,
+                            math::Floor(positions[i].y + 0.5f - centerY) + centerY};
+        }
+
+        // GeometrySink는 변환을 참조로 들므로 이름 있는 항등 변환을 넘긴다.
+        const AffineTransform2D identity{};
+        GeometrySink windowSink(identity, vertices, indices);
+        return BuildSolidLine(windowSink, positions.View(), colors.View(), pixels, true);
     }
 
     GeometrySink sink(box.geometry.render, vertices, indices);
