@@ -8,6 +8,7 @@
 #if ROCKS_WITH_EDITOR_DATA
 
 #include "../../EditorBackend/Tests/EditorLevelSessionTestSupport.h"
+#include "../Private/InspectorActorLayout.h"
 #include "../Private/WorldSettingsPanel.h"
 #include "InspectorTestFixture.h"
 
@@ -53,6 +54,8 @@ constexpr StringView PanelDirectorEditTitle = "Edit Director Override";
 // 숨긴 Actor 범주 행이다(WorldSettings HideCategories = "Actor;Activation").
 constexpr StringView PanelLabelRow = "WorldSettings/Actor/label";
 constexpr StringView PanelEnabledRow = "WorldSettings/Activation/enabled";
+// WorldSettings 배치가 숨기는 Actor 행이다(UE FWorldSettingsDetails — Actor Hidden In Game).
+constexpr StringView PanelHiddenRow = "WorldSettings/Rendering/hidden";
 // 프레임 시험 화면 크기(논리 픽셀)와 프레임 간격(초)이다.
 constexpr Vec2 PanelFrameViewport{320.0f, 480.0f};
 constexpr double PanelFrameSeconds = 1.0 / 60.0;
@@ -65,7 +68,8 @@ struct PanelScene {
 
     bool Make(Allocator& allocator, editor::EditorLevelSession& session) noexcept {
         auto shaper = SharedPtr<InspectorTestShaper>::TryMake(allocator, allocator);
-        if (!shaper || !editor::RegisterDefaultValueEditors(editors)) {
+        if (!shaper || !editor::RegisterDefaultValueEditors(editors) ||
+            !editor::RegisterDefaultClassLayouts(layouts)) {
             return false;
         }
 
@@ -133,6 +137,7 @@ TEST(WorldSettingsPanel_FollowsLevel) {
     CHECK(panel.View()->FindField(PanelDirectorRow).IsValid());
     CHECK(!panel.View()->FindField(PanelLabelRow).IsValid());
     CHECK(!panel.View()->FindField(PanelEnabledRow).IsValid());
+    CHECK(!panel.View()->FindField(PanelHiddenRow).IsValid());
 
     REQUIRE(scene.levels->Open(FixedId(OtherLevelId)));
     REQUIRE(scene.levels->GetWorld() != nullptr);

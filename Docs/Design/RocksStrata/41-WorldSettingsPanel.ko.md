@@ -36,7 +36,7 @@ Ignis 요청 WTR1(40.1절)과 [WorldSettings](../WorldSettings/05-Editor.ko.md) 
    - 내용은 `InspectorView` 하나다: `lockable = false`(이름 줄 없음 — UE `HideNameArea`), `valueColumnRatio = 0.5`(UE `ColumnWidth`), `viewId = "WorldSettings"`(펼침 기억 키), 보기 상태·배치·값 칸·사용자 설정은 모듈 것.
    - `Follow()`: 레벨이 없으면 `ShowMessage("No level is open")`(Details 패널과 같은 글). 있으면 `SetTargets({document, &session.Commands(), {world.WorldSettingsActor()}})`다. 유효 WorldSettings가 null이면(코드로 만든 비주 Level만 — 2.4절) 빈 보기다.
    - 읽기 전용: `session.IsReadOnly()`면 `commands = nullptr`(모든 행 읽기 전용 — 29장 STD110). 레벨을 연 뒤 읽기 전용이 되면 다음 다시 걸기까지 행은 편집 가능하게 보이지만 쓰기는 문서가 거부한다(Details와 같다).
-   - 범주: `WorldSettings` 클래스가 `HideCategories = "Actor;Activation"`을 단다(UE `AWorldSettings` hidecategories의 Actor·Advanced… 대응 — Rocks Actor 범주 `Actor`(Entity Guid·Label·Tags)와 Rocks 고유 `Activation`(enabled)). 파생 클래스는 상속하고 `ShowCategories`로 되살린다(EditorMetadata 2.9절).
+   - 범주: `WorldSettings` 클래스가 `HideCategories = "Actor;Activation"`을 단다(UE `AWorldSettings` hidecategories의 Actor·Advanced… 대응 — Rocks Actor 범주 `Actor`(Entity Guid·Label·Tags)와 Rocks 고유 `Activation`(enabled)). 파생 클래스는 상속하고 `ShowCategories`로 되살린다(EditorMetadata 2.9절). Rendering 범주는 숨기지 않으므로(UE showcategories) Actor `hidden`(Actor Hidden In Game)은 Inspector 기본 클래스 배치 `WorldSettings`가 `HideField("hidden")`로 숨긴다(UE `FWorldSettingsDetails::CustomizeDetails`의 `HideProperty(AActor::GetHiddenPropertyName())`).
    - 구독: 레벨이 열릴 때 그 World에 `AddWorldSettingsListener`. 레벨이 바뀌면 옛 World는 이미 사라졌으므로(세션이 닫은 뒤 알린다) 풀지 않고 잊는다. 부서질 때 같은 세대의 World가 살아 있으면 뗀다(`Generation()`과 `GetWorld()`가 같을 때). listener는 다음 프레임에 한 번 다시 건다(콜백 안에서 격자를 다시 짓지 않는다 — 보기 다시 읽기와 같은 규칙).
 2. **`InspectorViewArgs::valueColumnRatio`(공개, 기본 `ui::PropertyGridValueColumnRatio`).** 격자 `Args::valueRatio`로 넘긴다. 범위 밖(0 이하·1 이상·NaN)은 `Initialize`가 InvalidArgument다.
 3. **패널 등록(Inspector 모듈 Startup).**
@@ -81,4 +81,4 @@ UE Blueprints 콤보(`LevelEditorToolBar.cpp:1998–1999`)의 "World Override" �
 | 개정 | 날짜 | 내용 |
 | --- | --- | --- |
 | 1 | 2026-12-17 | 초판: 확인한 사실, 결정 D1–D6, 단계 WSP1a(패널·여는 길·프로젝트 클래스)·WSP1b(World 줄)·WSP1c(선택·삭제·후보)·WSP1d(World Override — 뒤) |
-| 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험 |
+| 2 | 2026-12-17 | WSP1a 구현에 맞춤: 해석 헤더 `WorldSettingsClassResolve.h`·셸 `ShellWorldSettingsClass`·시험 이름, WorldSettings `HideCategories = "Actor;Activation"`(UE hidecategories), 연 뒤 읽기 전용 규칙, 패널 캡처 때 알림 층 숨김, self-test 분담(셸 메뉴 실행·패널 탭 묶음), 프레임 미룸·툴팁 시험, WorldSettings 클래스 배치가 Actor `hidden`을 숨김(WT5a 뒤 — UE FWorldSettingsDetails) |
