@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/AssetDiagnostic.h>
+#include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelBody.h>
 #include <World/World.h>
 
@@ -21,6 +22,7 @@
 //   // ... Tryout Engine의 World(WorldKind::Tryout) populate 안에서:
 //   AssetDiagnosticCode code = AssetDiagnosticCode::None;
 //   auto adopted = AdoptTryoutLevel(allocator, tryoutWorld, body, &code);
+//   // 맵 열기 prepare·populate로 나눌 때는 PrepareTryoutLevel·AdoptPreparedTryoutLevel(40.20절).
 //
 // 스레드: 두 함수 모두 넘긴 World의 소유 스레드 전용이다. body는 두 호출 사이에 다른 스레드로
 // 옮겨도 된다(값만 가진다).
@@ -93,8 +95,36 @@ ROCKS_LEVELASSETSEDITOR_API Result<void> EncodeLevelForTryout(Allocator& allocat
 // NotFound — 두 Registry의 모듈 집합이 다름, 손상 CorruptData 등), 쿠킹 검증 위반 InvalidArgument,
 // 편입 오류(같은 Entity ID AlreadyExists 등), 할당 실패. 실패는 원인을 아는 곳의 로그(본문 해석·
 // 검증 위반)와 여기서 남기는 요약 Error 한 줄이다.
+// PrepareTryoutLevel과 AdoptPreparedTryoutLevel을 잇달아 부르는 것과 같다.
 ROCKS_LEVELASSETSEDITOR_API Result<TryoutLevelAdoption>
 AdoptTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
                  AssetDiagnosticCode* diagnostic = nullptr) noexcept;
+
+// AdoptTryoutLevel의 앞 절반이다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.20절 TRP1 —
+// 맵 열기 prepare, Director가 맵 WorldSettings를 편입 전에 보게): 다시 쓰기 → 해석·검증 →
+// PrepareLevelBody(쿠킹 본문 검사, native 편집 데이터 읽기). report는 먼저 비우고 removedActors·
+// removedComponents·nativeDataNodes·nativeDataError를 채운다(adopted는 빈 채다 —
+// AdoptPreparedTryoutLevel이 채운다). 돌려준 PreparedLevel을 편입하지 않고 놓으면 Level은 편입되지
+// 않고 주 예약도 풀리며 객체는 GC가 회수한다. 오류와 로그는 AdoptTryoutLevel의 편입 전 오류와
+// 같다(Tryout World가 아님 InvalidArgument 등). 실패하면 report는 빈다.
+//
+// 사용 예(맵 열기 prepare·populate):
+//   TryoutLevelAdoption report;
+//   auto prepared = PrepareTryoutLevel(allocator, tryoutWorld, body, report, &code);
+//   if (!prepared) { return prepared.Error(); }
+//   (void)tryoutWorld.ReserveMainLevel(prepared.Value().Level());   // Director가 맵 값을 본다
+//   ... Director spawn ...
+//   auto adopted = AdoptPreparedTryoutLevel(tryoutWorld, Move(prepared.Value()), report);
+ROCKS_LEVELASSETSEDITOR_API Result<PreparedLevel>
+PrepareTryoutLevel(Allocator& allocator, World& tryout, const TryoutLevelBody& body,
+                   TryoutLevelAdoption& report, AssetDiagnosticCode* diagnostic = nullptr) noexcept;
+
+// AdoptTryoutLevel의 뒤 절반이다: prepared(PrepareTryoutLevel 결과)를 AdoptPreparedLevel로 편입하고
+// report.adopted를 채운다. 오류는 AdoptPreparedLevel의 오류다(prepared가 비었거나 다른 World의
+// 것이면 InvalidArgument — prepared는 그대로, 같은 Entity ID AlreadyExists 등 — 그때 객체는
+// prepared와 함께 놓인다). 실패하면 요약 Error 한 줄이고 report는 그대로다.
+ROCKS_LEVELASSETSEDITOR_API Result<void>
+AdoptPreparedTryoutLevel(World& tryout, PreparedLevel&& prepared,
+                         TryoutLevelAdoption& report) noexcept;
 
 } // namespace rocks
