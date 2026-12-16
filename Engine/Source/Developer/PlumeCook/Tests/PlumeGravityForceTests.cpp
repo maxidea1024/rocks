@@ -166,6 +166,15 @@ TEST(PlumeCook_GravityForceInSpawnAndUpdate) {
     GravityCheck(test);
 }
 
+// 두 호출 이름의 즉시 상수는 섞이지 않는다: 갱신 호출(GravityForce)만 값을 입히면 생성
+// 호출(SpawnGravity)은 기본 Gravity를 곱한다.
+TEST(PlumeCook_GravityForceLiveConstantPerCall) {
+    GravityCase test;
+    test.inSpawn = true;
+    test.live = true;
+    GravityCheck(test);
+}
+
 // 아무 모듈도 질량을 쓰지 않으면 질량은 속성이 되고 입자 생성이 핀 기본값 1을 쓴다(PU4f1b).
 TEST(PlumeCook_GravityForceUnwrittenMass) {
     GravityCase test;
