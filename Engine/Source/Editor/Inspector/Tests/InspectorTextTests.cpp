@@ -3,6 +3,7 @@
 #include "../Private/Editors/InspectorTextMenu.h"
 #include "../Private/Editors/InspectorTextOptions.h"
 
+#include <Base/Compiler.h>
 #include <Localization/CodeTextRegistry.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>

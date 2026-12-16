@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Catalog.h>
 #include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <InspectorGallery/InspectorGallery.module.generated.h>
 #include <InspectorGallery/InspectorGalleryActor.generated.h>
@@ -27,7 +28,7 @@ constexpr StringView GalleryLabel = "Gallery object";
 constexpr StringView GalleryTag = "Showcase";
 // 화면 문구 칸 값이다(첫 객체 에셋 문구 — 고정 id, 둘째 Invariant).
 constexpr StringView GalleryCaption = "Hello {Name}";
-constexpr StringView GallerySecondCaption = "Not translated";
+constexpr TextLiteral GallerySecondCaption = Invariant("Not translated");
 constexpr TextId GalleryCaptionId{0x4741434150544e31ull, 0x9c2e5b7a1d4f6083ull};
 constexpr StringView GallerySetNames[] = {"Alpha", "Beta"};
 constexpr int32 GalleryNumbers[] = {1, 2, 3};
@@ -174,7 +175,7 @@ Result<void> InspectorGalleryScene::Fill(ObjectHandle component, bool second) no
 
             value.tag = tag.Value();
             if (second) {
-                value.caption = Text::FromValue(GallerySecondCaption);
+                value.caption = Text(GallerySecondCaption);
             } else {
                 auto caption = Text::Localized(
                     GalleryCaptionId, CodeTextSourceRevision(GalleryCaption), GalleryCaption);
