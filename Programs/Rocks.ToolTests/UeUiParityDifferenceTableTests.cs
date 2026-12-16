@@ -112,6 +112,10 @@ internal static class UeUiParityDifferenceTableTests
             failures = UeUiParityDifferenceTable.Compare(Header, detached);
             Verify.That(failures.Any(failure => failure.Line == 2 && failure.Message.Contains("right above", StringComparison.Ordinal)),
                 "a marker away from the table header fails");
+            string[] narrow = [.. Document.Take(2), "| 장면 | 항목 | 설명 |", "|---|---|---|", "| Alpha | `layout.a` | 다른 표 |"];
+            failures = UeUiParityDifferenceTable.Compare(Header, narrow);
+            Verify.That(failures.Any(failure => failure.Line == 3 && failure.Message.Contains("needs 5 columns", StringComparison.Ordinal)),
+                "a table of another shape under the marker fails");
         });
         suite.Add("UeParity.DifferenceTableMatchesRepository", () =>
         {

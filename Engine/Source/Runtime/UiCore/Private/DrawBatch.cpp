@@ -129,9 +129,9 @@ void SnapVertices(const PaintBox& box, Array<DrawVertex>& vertices, usize first)
     }
 
     const AffineTransform2D& render = box.geometry.render;
+    // 상자 기록은 늘 꼭짓점 넷이다(AppendVertices).
     const bool raster = box.kind == PaintBoxKind::Box && box.snapSize.x > 0 && box.snapSize.y > 0 &&
-                        render.m01 == 0 && render.m10 == 0 &&
-                        vertices.Size() - first == QuadVertexCount;
+                        render.m01 == 0 && render.m10 == 0;
     if (raster) {
         Vec2 low = vertices[first].position;
         Vec2 high = low;
