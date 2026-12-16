@@ -51,6 +51,31 @@ Mat4 ClothSkinningToMatrix(const SkinningMatrix& skinning) noexcept {
 
 SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
 
+bool SkeletalMeshComponent::TryLocalBounds(ComponentBounds& local) const noexcept {
+    if (!SkinnedMeshComponent::TryLocalBounds(local)) {
+        return false;
+    }
+
+    if (clothInstance_) {
+        local = UnionBoxSphereBounds(local, clothInstance_->Bounds());
+    }
+
+    return true;
+}
+
+ComponentBounds SkeletalMeshComponent::CalcBounds(const Transform& world) const noexcept {
+    // 지역 bounds가 없는 갈래(위치 상자 포함·leader·사본 없음)다. 메시 bounds·위치 상자 합 뒤에 천
+    // bounds를 월드에서 더한다(UE CalcBounds → AddClothingBounds — SMC:3466–3488,
+    // SMCP:3123–3130). 인스턴스 bounds는 컴포넌트 공간이다.
+    const ComponentBounds mesh = SkinnedMeshComponent::CalcBounds(world);
+    if (!clothInstance_) {
+        return mesh;
+    }
+
+    return UnionBoxSphereBounds(
+        mesh, TransformBoxSphereBounds(clothInstance_->Bounds(), world.ToMatrix()));
+}
+
 Result<void> SkeletalMeshComponent::SetClothVelocityScale(float scale) noexcept {
     if (!component_checks::InRange(scale, 0.0f, 1.0f)) {
         return component_checks::Invalid();
@@ -275,6 +300,7 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     }
 
     clothInstance_ = Move(made.Value());
+    InvalidateBounds();
     // 초기화 갈래 문맥(delta 0, 본 행렬 항등)으로 천을 더한다(UE 인스턴스 생성자).
     FillClothContext(0.0f, true);
     if (auto created = clothInstance_->Create(); !created) {
@@ -288,7 +314,10 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
 
 void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
     // 진행 중 작업 합류는 CX7b2, 외부 충돌 비우기는 CX7c다. 결과는 그대로 둔다(UE와 같다).
-    clothInstance_.Reset();
+    if (clothInstance_) {
+        clothInstance_.Reset();
+        InvalidateBounds();
+    }
 }
 
 void SkeletalMeshComponent::FillClothContext(float delta, bool initialization) noexcept {
@@ -370,8 +399,21 @@ void SkeletalMeshComponent::CheckClothTeleport() noexcept {
 
 void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
     CheckClothTeleport();
-    // 충돌 갱신 표지(CX7c), HardReset(CX7b1b2b), interactor 동기화(CX7e)는 각 단계에서 더한다.
+    const bool hardReset = clothTeleportMode_ == ClothTeleportMode::HardReset;
+    // 충돌 갱신 표지는 CX7c, interactor 동기화는 CX7e에서 더한다.
     FillClothContext(delta, false);
+    if (hardReset) {
+        // solver를 지금 문맥으로 다시 만든다(UE HardResetSimulation — 13.3.5절). 실패는 만들기
+        // 오류와 같다(인스턴스를 버린다 — CXD31).
+        if (auto reset = clothInstance_->HardReset(); !reset) {
+            Log::Error(LogSkeletalMeshCloth,
+                       "Skeletal mesh component #{Slot} could not reset its clothing simulation: "
+                       "{Error}",
+                       Handle().slot, ErrorCodeName(reset.Error()));
+            ReleaseAllClothingResources();
+        }
+    }
+
     clothTeleportMode_ = ClothTeleportMode::None;
 }
 
@@ -380,8 +422,9 @@ void SkeletalMeshComponent::WritebackClothingSimulationData() noexcept {
         return;
     }
 
-    // leader pose(CX7d)는 그 단계에서 더한다.
+    // leader pose(CX7d)는 그 단계에서 더한다. 결과가 바뀌면 bounds를 다시 잰다(13.3.10절).
     clothInstance_->Writeback(ComponentSpaceTransforms(), clothData_.View());
+    InvalidateBounds();
 }
 
 void SkeletalMeshComponent::TickClothing(float delta) noexcept {
@@ -406,7 +449,7 @@ void SkeletalMeshComponent::TickClothing(float delta) noexcept {
     }
 
     UpdateClothSimulationContext(delta);
-    if (clothInstance_->Simulate()) {
+    if (clothInstance_ && clothInstance_->Simulate()) {
         WritebackClothingSimulationData();
     }
 }

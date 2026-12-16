@@ -60,6 +60,9 @@ Result<void> SkeletalMeshClothInstance::Create() noexcept {
     }
 
     solver_ = Move(solver.Value());
+    dataIndices_.Clear();
+    solverLocation_ = context_.componentToWorld.translation;
+    solverRotation_ = context_.componentToWorld.rotation;
     solverScale_ =
         1.0 / static_cast<double>(math::Max(context_.geometryScale, ClothInstanceSmallScale));
     const ClothSolverFrame frame = MakeFrame();
@@ -166,6 +169,12 @@ bool SkeletalMeshClothInstance::Simulate() noexcept {
 
     resetPending_ = false;
     auto stepped = solver_->Step(frame);
+    if (stepped || stepped.Error() == ErrorCode::OutOfMemory) {
+        // 진행한 frame의 L·회전이 solver 공간이 된다(UE SetLocalSpaceLocation·Rotation).
+        solverLocation_ = frame.solverOrigin;
+        solverRotation_ = context_.componentToWorld.rotation;
+    }
+
     if (stepped) {
         return true;
     }
@@ -206,6 +215,26 @@ void SkeletalMeshClothInstance::Writeback(Span<const Transform3f> componentSpace
                        ErrorCodeName(written.Error()));
         }
     }
+}
+
+Result<void> SkeletalMeshClothInstance::HardReset() noexcept {
+    // 천을 모두 지우고 같은 쓰이는 천을 다시 더한다(UE RefreshClothConfig). 다음 진행은 새 천이라
+    // 활성 LOD가 바뀌어 reset한다.
+    solver_.Reset();
+    resetPending_ = false;
+    return Create();
+}
+
+BoxSphereBounds<double> SkeletalMeshClothInstance::Bounds() const noexcept {
+    if (!ShouldSimulateLod(context_.lod)) {
+        return {};
+    }
+
+    // UE Bounds.TransformBy(FTransform(R, L).Inverse()) — 역은 회전 R⁻¹, 이동 R⁻¹(−L), scale 1이다.
+    const Quatd inverseRotation = solverRotation_.Conjugate();
+    const Transform inverse(inverseRotation, inverseRotation.RotateVector(-solverLocation_),
+                            Vec3d::One());
+    return TransformBoxSphereBounds(solver_->CalculateBounds(), inverse.ToMatrix());
 }
 
 } // namespace rocks

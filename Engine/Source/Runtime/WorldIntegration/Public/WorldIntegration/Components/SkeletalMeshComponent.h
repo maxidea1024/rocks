@@ -418,6 +418,12 @@ public:
         clothTeleportMode_ = ClothTeleportMode::None;
     }
 
+    // 다음 천 진행의 teleport 모드를 그대로 쓴다(UE 공개 칸 ClothTeleportMode 직접 쓰기 —
+    // HardReset은 이 길로만 건다: 다음 진행이 solver를 지금 문맥으로 다시 만든다, 13.3.5절).
+    void SetClothTeleportMode(ClothTeleportMode mode) noexcept {
+        clothTeleportMode_ = mode;
+    }
+
     // 천 진행을 멈춘다(UE SuspendClothingSimulation — 다음 등록 판정에서 천 항목이 빠진다).
     void SuspendClothingSimulation() noexcept {
         clothingSimulationSuspended_ = true;
@@ -486,6 +492,14 @@ public:
     // GetClothSimulatedPosition_GameThread — UE는 asset GUID, Rocks는 천 데이터 번호).
     // GetCurrentClothingData 결과로 읽는다. 메시가 없거나 결과가 없거나 범위 밖이면 거짓이다.
     bool GetClothSimulatedPosition(uint32 dataIndex, uint32 vertex, Vec3& out) noexcept;
+
+    // 메시 bounds(기반)에 천 인스턴스 bounds를 더한다(UE CalcBounds·AddClothingBounds —
+    // 13.3.10절). 천 결과를 되돌리면 bounds를 다시 잰다.
+    ComponentBounds CalcBounds(const Transform& world) const noexcept override;
+
+    // 기반 지역 bounds가 있으면 천 인스턴스 bounds를 지역 공간에서 더한다(UE
+    // a.CacheLocalSpaceBounds 기본 1 — 지역 bounds에 AddClothingBounds(Identity)).
+    bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
     // --- morph override(38.9절 — UE SetMorphTarget) ---
 

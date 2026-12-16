@@ -4,6 +4,9 @@
 #include <Cloth/ClothSolver.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
+#include <Core/Math/BoxSphereBounds.h>
+#include <Core/Math/Quaternion.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Memory/UniquePtr.h>
@@ -92,6 +95,16 @@ public:
     void Writeback(Span<const Transform3f> componentSpace,
                    Span<ClothSimResult> results) const noexcept;
 
+    // solver를 새로 만들어 같은 천을 지금 문맥으로 다시 더한다(UE HardResetSimulation → Chaos
+    // RefreshClothConfig — 13.3.5절). L은 문맥 컴포넌트 위치, s는 문맥 geometryScale로 다시
+    // 계산한다. 오류는 Create와 같다(실패하면 인스턴스를 버려야 한다).
+    Result<void> HardReset() noexcept;
+
+    // 컴포넌트 공간 천 bounds다(UE 인스턴스 GetBounds — 13.3.10절). 문맥 LOD를 진행하지 않으면 빈
+    // bounds(원점 0, 크기 0)다. 아니면 solver 월드 bounds를 (solver 회전, L)⁻¹로
+    // 옮긴다(LocalSpaceScale은 걸지 않는다 — UE 주석).
+    BoxSphereBounds<double> Bounds() const noexcept;
+
 private:
     // 문맥과 CVar로 solver frame을 채운다(9.2.1절 표). boneMatrices·boneTransforms는 문맥 배열을
     // 가리킨다.
@@ -110,6 +123,10 @@ private:
     float maxPhysicsDelta_ = 0.0f;
     // solver 공간 배율 s다(만들 때 정하고 수명 동안 상수 — 9.8.1절).
     double solverScale_ = 1.0;
+    // solver 공간 원점 L과 회전(UE LocalSpaceLocation·LocalSpaceRotation — 만들기·HardReset·진행한
+    // 프레임의 문맥 컴포넌트 위치·회전)이다.
+    Vec3d solverLocation_{0.0, 0.0, 0.0};
+    Quatd solverRotation_ = Quatd::Identity();
     // 다음 진행 frame을 reset으로 올린다(CXD33).
     bool resetPending_ = false;
 };
