@@ -232,7 +232,9 @@ NewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types,
 // 사용 예:
 //   auto made = set.Create(path, GeneratedType<LevelAsset>::Id());
 //   ... id = 대표 에셋 id ...
-//   if (auto filled = FillNewLevelAsset(allocator, set, types, id); !filled) { (void)set.Close(id);
+//   auto filled = FillNewLevelAsset(allocator, set, types, id);
+//   if (!filled) {
+//       (void)set.Close(id);   // 저장 전 새 패키지 — 파일이 없다
 //   }
 ROCKS_LEVELASSETSEDITOR_API Result<void>
 FillNewLevelAsset(Allocator& allocator, EditorPackageSet& set, TypeRegistry& types, AssetId id,

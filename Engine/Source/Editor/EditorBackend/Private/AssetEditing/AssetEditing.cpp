@@ -232,6 +232,22 @@ Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings
         return Result<void>::Success();
     }
 
+    // 조용히 낡은 파생 값으로 저장하지 않는다 — 실패는 모두 Error 로그 한 줄과 failure 진단(code
+    // None·error·asset)이고 저장이 그 오류로 실패한다.
+    // type은 아직 모르면 0이다.
+    const auto fail = [id, failure](StringView stage, ErrorCode error, TypeId type) noexcept {
+        Log::Error(LogEditorBackend,
+                   "The pre-save hook of {Asset} (type {Type}) failed ({Stage}): {Error}", id, type,
+                   stage, ErrorCodeName(error));
+        if (failure != nullptr) {
+            *failure = AssetDiagnostic{};
+            failure->error = error;
+            failure->asset = id;
+        }
+
+        return Result<void>::Failure(error);
+    };
+
     ObjectRegistry& registry = set_.Registry();
     const ObjectAccessContext access = set_.Access();
     auto representative = registry.FindChild(access, info->package, "");
@@ -239,12 +255,12 @@ Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings
         // 대표 객체가 없는 패키지는 맞출 대상이 없다(hook은 대표 객체 타입에 건다).
         return representative.Error() == ErrorCode::NotFound
                    ? Result<void>::Success()
-                   : Result<void>::Failure(representative.Error());
+                   : fail("representative lookup", representative.Error(), TypeId{});
     }
 
     auto type = registry.AcquireType(access, representative.Value());
     if (!type) {
-        return Result<void>::Failure(type.Error());
+        return fail("type lookup", type.Error(), TypeId{});
     }
 
     const TypeId typeId = type.Value().Id();
@@ -256,32 +272,16 @@ Result<void> AssetEditing::RunPreSave(AssetId id, Array<EditorWarning>* warnings
     // hook은 기록하지 않는 편집 구간 안에서 쓴다(파생 값 — undo·redo 목록은 그대로).
     auto unrecorded = History().BeginUnrecorded();
     if (!unrecorded) {
-        Log::Error(LogEditorBackend,
-                   "The pre-save hook of {Asset} (type {Type}) could not start ({Error})", id,
-                   typeId, ErrorCodeName(unrecorded.Error()));
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->error = unrecorded.Error();
-            failure->asset = id;
-        }
-
-        return Result<void>::Failure(unrecorded.Error());
+        return fail("unrecorded edit scope", unrecorded.Error(), typeId);
     }
 
     auto ran = hook->Execute({id, representative.Value(), set_, warnings});
     unrecorded.Value().Reset();
     if (!ran) {
-        // 조용히 낡은 파생 값으로 저장하지 않는다 — 저장이 hook 오류로 실패한다.
-        Log::Error(LogEditorBackend, "The pre-save hook of {Asset} (type {Type}) failed: {Error}",
-                   id, typeId, ErrorCodeName(ran.Error()));
-        if (failure != nullptr) {
-            *failure = AssetDiagnostic{};
-            failure->error = ran.Error();
-            failure->asset = id;
-        }
+        return fail("hook", ran.Error(), typeId);
     }
 
-    return ran;
+    return Result<void>::Success();
 }
 
 Result<void> AssetEditing::ClosePackage(AssetId id, bool discard,

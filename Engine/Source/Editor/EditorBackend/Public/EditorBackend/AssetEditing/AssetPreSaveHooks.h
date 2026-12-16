@@ -15,7 +15,7 @@ namespace rocks::editor {
 //
 // 사용 예:
 //   AssetPreSaveHooks hooks(allocator);
-//   auto token = hooks.Register(ObjectTypeIdOf<Material>(), AssetPreSaveHook::CreateLambda(
+//   auto token = hooks.Register(GeneratedType<Material>::Id(), AssetPreSaveHook::CreateLambda(
 //       [](const AssetPreSaveArgs& args) noexcept { return SyncReferences(args); }));
 //   AssetEditing editing(allocator, set, documents, {}, &hooks);
 //
@@ -34,6 +34,7 @@ public:
     // type의 hook이다(없으면 null). 다음 등록 변경까지 유효하다.
     const AssetPreSaveHook* Find(TypeId type) const noexcept;
 
+    // 등록된 hook 수다(AssetEditing은 0이면 대표 객체 조회 없이 저장한다).
     usize Count() const noexcept {
         return entries_.Size();
     }

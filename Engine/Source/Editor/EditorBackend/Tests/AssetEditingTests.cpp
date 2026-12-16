@@ -7,6 +7,8 @@
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Base/Compiler.h>
+#include <Core/Diagnostics/LogSystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <EditorBackend/AssetEditing/AssetEditing.h>
@@ -777,6 +779,47 @@ struct PreSaveProbe {
     ErrorCode fail = ErrorCode::None;
 };
 
+// 저장 전 hook 실패 Error 로그를 센다(MaterialEditor 5.4절 — 에셋 id·타입·단계·오류 한 줄).
+class PreSaveLogSink final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        failures += event.level == LogLevel::Error &&
+                            event.messageTemplate ==
+                                StringView("The pre-save hook of {Asset} (type {Type}) failed "
+                                           "({Stage}): {Error}")
+                        ? 1u
+                        : 0u;
+        return Result<void>::Success();
+    }
+
+    Result<void> Flush() noexcept override {
+        return Result<void>::Success();
+    }
+
+    uint32 failures = 0;
+};
+
+// 시험 하나 동안 설치하는 Manual LogSystem이다.
+struct PreSaveLogCapture {
+    PreSaveLogCapture() noexcept : logs(allocator, MakeConfig()) {
+    }
+
+    static LogSystemConfig MakeConfig() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Trace;
+        return config;
+    }
+
+    bool Start() noexcept {
+        return logs.AddSink(sink).IsOk() && logs.Start().IsOk();
+    }
+
+    SystemAllocator allocator;
+    PreSaveLogSink sink;
+    LogSystem logs;
+};
+
 editor::AssetPreSaveHook ProbeHook(PreSaveProbe& probe) noexcept {
     return editor::AssetPreSaveHook::CreateLambda(
         [&probe](const editor::AssetPreSaveArgs& args) noexcept {
@@ -862,6 +905,9 @@ TEST(AssetEditing_PreSaveHookRunsBeforeSave) {
 
 // hook이 실패하면 그 오류로 저장이 실패하고 아무것도 쓰지 않는다(진단 code None·error·asset).
 TEST(AssetEditing_PreSaveHookFailureWritesNothing) {
+    PreSaveLogCapture capture;
+    REQUIRE(capture.Start());
+    LogInstallScope installed(capture.logs);
     AssetEnv env;
     REQUIRE(env.Ready());
     Scene scene(env);
@@ -881,6 +927,8 @@ TEST(AssetEditing_PreSaveHookFailureWritesNothing) {
     CHECK(failure.code == AssetDiagnosticCode::None && failure.error == ErrorCode::NotFound);
     CHECK(failure.asset == FixedId(HeroEditId));
     CHECK(scene.Info(HeroEditId).dirty && scene.Info(HeroEditId).saves == 1);
+    capture.logs.Pump();
+    CHECK(capture.sink.failures == 1);
     // hook이 성공하면 같은 저장이 된다.
     probe.fail = ErrorCode::None;
     REQUIRE(scene.editing->Save(FixedId(HeroEditId), scene.lock));

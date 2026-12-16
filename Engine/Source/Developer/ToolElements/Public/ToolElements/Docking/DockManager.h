@@ -182,12 +182,14 @@ public:
     // 이 영역이 떠 있는 독 창인지 알린다(독 창 제어가 떼어 낸 창의 영역에 부른다). 참이면 왼쪽 위
     // 묶음의 숨김이 꺼진다.
     void SetFloatingWindow(bool floating) noexcept;
+    // 떠 있는 창의 영역인지다(SetFloatingWindow로 둔 값 — 왼쪽 위 묶음 숨김 금지 판정).
     bool IsFloatingWindow() const noexcept;
     // 탭 문맥 메뉴("Options" 묶음의 "Hide Tabs" — UE SDockingTabStack::MakeContextMenu)를
     // local(영역 좌표) 자리에 연다. 탭 머리를 오른쪽으로 누르면 영역이 스스로 부른다. 오류: 모르는
     // id·닫힌 탭 NotFound, 셰이퍼(SetTextShaper)가 없거나 창에 붙지 않았으면 NotReady, 그 밖은 메뉴
     // 열기 오류다.
     Result<void> OpenTabContextMenu(StringView id, Vec2 local, uint32 user = 0) noexcept;
+    // 탭 문맥 메뉴("Hide Tabs")가 열려 있는지다.
     bool IsTabContextMenuOpen() const noexcept;
     // 숨긴 묶음의 "Show Tabs" 단추다(시험·튜토리얼 강조용). 숨기지 않았거나 모르는 id면 nullptr다.
     const Element* UnhideTabWellButton(StringView id) const noexcept;

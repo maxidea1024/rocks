@@ -263,11 +263,12 @@ private:
         GalleryPageExtension page;
     };
 
-    // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease).
+    // 저장 전 hook 등록 하나다(표 토큰과 모듈 lease). 멤버는 선언의 역순으로 부서지므로 lease를
+    // token 앞에 둔다 — token(표의 hook Delegate)이 먼저 부서지고 그 뒤 lease가 모듈을 놓는다.
     struct PreSaveEntry {
         uint64 handle = 0;
-        AssetPreSaveToken token;
         ModuleLease lease;
+        AssetPreSaveToken token;
     };
 
     void Release(uint64 handle) noexcept;

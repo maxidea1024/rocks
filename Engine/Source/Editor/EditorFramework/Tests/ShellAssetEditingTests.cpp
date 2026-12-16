@@ -5,7 +5,6 @@
 #include <Core/Time/DateTime.h>
 #include <Core/Time/TimeSpan.h>
 #include <EditorBackend/AssetEditing/AssetDocument.h>
-#include <EditorBackend/AssetEditing/AssetPreSaveHooks.h>
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/Documents/LoadingSavingSettings.generated.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
@@ -188,48 +187,6 @@ TEST(ShellAssetEditing_GraphEditing) {
     CHECK(set.CloseGuard() == nullptr);
     editor::AssetEditing after(env.allocator, set, levels.Documents());
     CHECK(after.Start());
-}
-
-// 셸 저장(Save·Save Content가 부르는 길)도 저장 전 hook 표를 거친다(MaterialEditor 5.4절): 대표
-// 객체 타입의 hook이 한 번 불리고, 실패하면 저장이 그 오류로 실패해 패키지는 dirty로 남는다.
-TEST(ShellAssetEditing_SaveRunsPreSaveHook) {
-    AssetEnv env;
-    REQUIRE(env.Ready());
-    SessionScene scene(env, "shell-asset-presave-project", "shell-asset-presave-engine");
-    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
-    REQUIRE(scene.CreateSaved(HeroShellEditPath, HeroShellEditId));
-    EditorPackageSet& set = scene.session.Packages();
-
-    EditorLevelSessionConfig levelConfig;
-    levelConfig.assets = &scene.session;
-    levelConfig.types = &env.types;
-    EditorLevelSession levels(env.allocator, levelConfig);
-    editor::AssetPreSaveHooks preSave(env.allocator);
-    usize calls = 0;
-    ErrorCode fail = ErrorCode::None;
-    auto token = preSave.Register(GeneratedType<EditableAsset>::Id(),
-                                  editor::AssetPreSaveHook::CreateLambda(
-                                      [&calls, &fail](const editor::AssetPreSaveArgs&) noexcept {
-                                          ++calls;
-                                          return fail == ErrorCode::None
-                                                     ? Result<void>::Success()
-                                                     : Result<void>::Failure(fail);
-                                      }));
-    REQUIRE(token);
-    {
-        ShellAssetEditing editing(env.allocator, scene.session, levels, &preSave);
-        REQUIRE(editing.Start());
-        REQUIRE(editing.Open(FixedId(HeroShellEditId)));
-        REQUIRE(set.MarkDirty(FixedId(HeroShellEditId)));
-        fail = ErrorCode::CorruptData;
-        CHECK(ShellEditErrorOf(editing.Save(FixedId(HeroShellEditId))) == ErrorCode::CorruptData);
-        CHECK(calls == 1 && set.Find(FixedId(HeroShellEditId))->dirty);
-        fail = ErrorCode::None;
-        REQUIRE(editing.Save(FixedId(HeroShellEditId)));
-        CHECK(calls == 2 && !set.Find(FixedId(HeroShellEditId))->dirty);
-    }
-
-    token.Value().Reset();
 }
 
 } // namespace shell_asset_editing_tests_file

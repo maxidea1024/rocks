@@ -320,7 +320,7 @@ Result<void> DockManager::OpenTabContextMenu(StringView id, Vec2 local, uint32 u
     // 경로(활성 자식)에 있어야 메뉴가 열린 채 남는다.
     RebuildChildren();
     auto opened =
-        contextAnchor_->ArrangeIfNeeded(GetGeometry().MakeChild({}, {1, 0, 0, 1, 0, 0}, {}, {}));
+        contextAnchor_->ArrangeIfNeeded(GetGeometry().MakeChild({}, AffineTransform2D{}, {}, {}));
     if (opened) {
         contextMenuOpen_ = true;
         opened = contextAnchor_->OpenAt(local, user, FocusCause::Pointer);

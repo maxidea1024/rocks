@@ -78,7 +78,7 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 
 ### 5.5 그래프 세션 닫기(ME1a — MED1b)
 
-- EditorBackend `GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) → Result<usize>`: 그 등록부를 쓰는 세션을 모두 닫는다. 각 세션에 `OnSessionClosing`을 보내고, 등록부 구독을 떼고(`Unwatch`), 세션을 부순다. 닫힌 세션이 있으면 기록부를 비운다(세션 이력이 그 등록부를 가리키므로 — 등록표 변경과 같은 정책). 돌려주는 값은 닫은 세션 수다.
+- EditorBackend `GraphEditing::CloseSessions(const nodegraph::NodeTypeRegistry& registry) → Result<usize>`: 그 등록부를 쓰는 세션을 모두 닫는다. 각 세션에 `OnSessionClosing`을 보내 세션을 부수고, 마지막에 등록부 구독을 뗀다(`Unwatch`와 같은 일). 닫힌 세션이 있으면 기록부를 비운다(세션 이력이 그 등록부를 가리키므로 — 등록표 변경과 같은 정책). 돌려주는 값은 닫은 세션 수다.
 - 오류: 기록부를 비울 수 없음(열린 Transaction·적용·통지 중) Busy — 아무것도 닫지 않는다. 세션 통지 중 Busy다.
 - 편집기 모듈은 Shutdown에서 자기 등록부를 부수기 전에 부른다. 세션이 쓰는 패키지는 열린 채(dirty 그대로) 남는다. 다시 열면 새 등록부로 세션을 만든다.
 - 모듈 Shutdown은 창을 먼저 닫으므로(host가 lease로 닫는다 — 5.7절) 열린 bracket·끌기는 남지 않는다. Busy면 Error 로그(모듈 이름·오류)이고 등록부를 부수지 않고 누수로 둔다(해제된 등록부를 가리키는 것보다 낫다). 이 경우는 버그라 시험이 막는다.
@@ -92,6 +92,8 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - AssetEditing 시작이 실패하면 GraphEditing·GraphCommands는 만들지 않는다(null). 공장 인자의 둘도 null이고, 그래프가 필요한 편집기는 공장에서 NotReady를 돌려준다(열기 실패 — 5.8절 MED12 경로).
 - AssetEditing은 시작했지만 GraphEditing·GraphCommands를 만들거나 시작하지 못하면(할당 실패) Error 로그 한 줄("Graph editing could not start ({Error}); graph editors cannot open")이고 둘 다 null이다. `Start`는 성공이다 — 일반 에셋 창은 그대로 쓴다.
 - 닫기 경로는 `ShellAssetEditing::CloseDocument` 하나다(일반 창·host가 모두 부른다). 취소가 실패하면 문서를 닫지 않고 그 오류를 돌려준다(bracket이 열린 문서를 닫으면 부술 때 Fatal이다).
+  - 일반 에셋 창(`ShellAssetWindows`)은 그래프 bracket을 열지 않으므로 취소 실패가 생기지 않는다. 그래도 닫기가 실패하면 Error 로그 한 줄이다(문서는 집합 쪽에 열린 채 남는다).
+  - host(ME1b — 5.7절)는 취소가 실패하면(그래프 세션 통지 중 `Hold` Busy·통지 할당 실패) 창을 닫지 않고 Error 로그 한 줄을 남긴 뒤 다음 프레임에 닫기를 다시 한다. 열린 bracket을 남긴 채 창만 사라지면 셸 끝에서 `GraphCommands` 소멸이 Fatal이기 때문이다.
 - 접근자: `Graphs()`·`GraphCommandsOf()`(`GraphEditing*`·`GraphCommands*` — 시작 전·실패면 null).
 
 ### 5.7 공개 에셋 편집기 host(ME1b — MED1a·MED2·MED2a·MED4·4.4절)

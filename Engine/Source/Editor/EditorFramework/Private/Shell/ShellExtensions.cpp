@@ -23,7 +23,8 @@ ShellExtensions::~ShellExtensions() noexcept {
                    entries_.Size(), pages_.Size(), factories, preSaves_.Size());
     }
 
-    // 남은 hook 등록을 표보다 먼저 놓는다(표 소멸자는 남은 등록을 Fatal로 막는다).
+    // 남은 hook 등록을 표보다 먼저 놓는다(표 소멸자는 남은 등록을 Fatal로 막는다). 원소마다
+    // token(hook Delegate)이 lease보다 먼저 부서진다(PreSaveEntry 선언 순서).
     preSaves_.Clear();
 }
 
@@ -40,7 +41,7 @@ ShellExtensions::RegisterAssetPreSave(AssetPreSaveExtension&& extension) noexcep
 
     const uint64 handle = nextHandle_++;
     // 위에서 확보했으므로 실패하지 않는다.
-    (void)preSaves_.TryPushBack({handle, Move(token.Value()), Move(extension.lease)});
+    (void)preSaves_.TryPushBack({handle, Move(extension.lease), Move(token.Value())});
     return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, handle));
 }
 
@@ -505,7 +506,7 @@ Result<void> ShellExtensions::ShowReferences(Span<const AssetId> assets) noexcep
 void ShellExtensions::Release(uint64 handle) noexcept {
     for (usize at = 0; handle != 0 && at < preSaves_.Size(); ++at) {
         if (preSaves_[at].handle == handle) {
-            // 표 등록(토큰)을 먼저 놓고 lease를 놓는다 — 원소 지우기가 둘을 그 순서로 부순다.
+            // 표 등록(토큰)을 먼저 놓고 lease를 놓는다(원소 소멸도 선언 역순이라 같은 순서다).
             preSaves_[at].token.Reset();
             (void)preSaves_.TryRemoveAt(at);
             return;

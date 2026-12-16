@@ -210,6 +210,20 @@ TEST(ToolElements_DockHideTabWellTurnsOffWhenATabJoins) {
     CHECK(!bench.area->CanHideTabWell("Assets"));
     CHECK(!bench.area->IsTabWellHidden("Missing"));
 
+    // 다른 영역에서 옮겨 온 탭이 숨긴 묶음 가운데에 들어와도 숨김이 꺼진다(33.20절 2 — 끌어 놓기의
+    // Transfer 경로).
+    REQUIRE(bench.area->SetHideTabWell("Viewport", true));
+    DockManager source(allocator);
+    auto probeTitle = SharedPtr<Frame>::TryMake(allocator, allocator);
+    auto probeBody = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(probeTitle && probeBody);
+    REQUIRE(source.RegisterTab({"Probe", probeTitle.Value(), probeBody.Value()}));
+    REQUIRE(source.OpenTab("Probe"));
+    REQUIRE(source.TransferTabTo("Probe", *bench.area, "Viewport", DockSide::Center));
+    CHECK(bench.area->IsOpen("Probe"));
+    CHECK(!bench.area->IsTabWellHidden("Viewport"));
+    CHECK(bench.area->UnhideTabWellButton("Viewport") == nullptr);
+
     // 숨긴 묶음의 탭을 닫으면 단추도 사라진다.
     REQUIRE(bench.area->SetHideTabWell("Log", true));
     REQUIRE(bench.area->UnhideTabWellButton("Log"));
