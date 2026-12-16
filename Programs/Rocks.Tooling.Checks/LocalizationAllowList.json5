@@ -173,7 +173,6 @@
     {symbol: "InspectorObjectSection", name: "field", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorSectionRow", name: "member", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorSinglePropertyTarget", name: "field", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
-    {symbol: "InspectorTypeChoice", name: "displayName", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorValueEditors::RegisterKind", name: "owner", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorValueEditors::RegisterStruct", name: "owner", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "InspectorValueEditors::UnregisterOwner", name: "owner", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
