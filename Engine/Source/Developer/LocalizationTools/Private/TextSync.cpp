@@ -106,25 +106,6 @@ bool IsValidTextSyncDate(StringView date) noexcept {
 
 namespace {
 
-// domain 이름이 파일 이름으로 쓸 수 있는지다: 비지 않고, ASCII 글자·숫자·`_`·`-`·`.`만, `.`로
-// 시작하지 않는다(경로 구분자·`..`·숨김 파일을 막는다).
-bool SyncIsValidDomainName(StringView name) noexcept {
-    if (name.IsEmpty() || name.Data()[0] == '.') {
-        return false;
-    }
-
-    for (usize index = 0; index < name.ByteCount(); ++index) {
-        const char c = name.Data()[index];
-        const bool letter = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-        const bool digit = c >= '0' && c <= '9';
-        if (!letter && !digit && c != '_' && c != '-' && c != '.') {
-            return false;
-        }
-    }
-
-    return true;
-}
-
 // 경로의 마지막 이름에서 `.json5`를 뺀 것이다.
 StringView SyncFileStem(StringView path) noexcept {
     usize start = 0;
@@ -629,7 +610,9 @@ private:
     Result<void> CheckDomainName(usize root, usize domain) noexcept {
         const StringView folder = roots_[root].localizationFolder.View();
         const StringView name = DomainsOf(root)[domain].name.View();
-        if (!SyncIsValidDomainName(name)) {
+        // 파일 이름으로 쓸 수 있는지다(경로 구분자·`..`·숨김 파일을 막는다 — 쿠킹 범위와 같은
+        // 문법).
+        if (!IsValidTextCatalogDomain(name)) {
             return Diagnose(TextSyncSeverity::Error, folder, SyncWholeFile,
                             "the module name '{}' cannot be a translation file name (use ASCII "
                             "letters, digits, '_', '-' and '.', not starting with '.')",

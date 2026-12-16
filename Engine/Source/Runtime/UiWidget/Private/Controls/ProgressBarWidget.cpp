@@ -122,6 +122,10 @@ float ProgressBarWidget::Value() const noexcept {
     return value_;
 }
 
+LinearColor ProgressBarWidget::FillColor() const noexcept {
+    return fillColor_;
+}
+
 Result<void> ProgressBarWidget::SetValue(float value) noexcept {
     if (!math::IsFinite(value)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

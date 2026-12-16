@@ -83,7 +83,9 @@ public:
     }
 
     // 행 메뉴(Copy·Open Source 뒤)에 이 listing의 항목을 더한다. selected는 고른 메시지
-    // index다(보이는 순서, 비지 않음).
+    // index다(보이는 순서, 비지 않음). index는 이 호출 동안만 맞다: 항목은 필요한 값(예: 은퇴 항목
+    // 글)을 복사해 쥐고, 실행 때 Version()이 지을 때와 다르면 아무것도 하지 않는다(메뉴가 열린
+    // 동안 목록이 바뀔 수 있다 — Docs/Design/ScriptRuntime/37-EI6f4d.ko.md d3 재리뷰 N1).
     virtual void AddRowMenuEntries(ui::MenuBuilder& menu, Span<const usize> selected) noexcept {
         (void)menu;
         (void)selected;

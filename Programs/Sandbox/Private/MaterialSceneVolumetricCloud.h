@@ -41,16 +41,27 @@ enum class VolumetricCloudSceneMode : rocks::uint8 {
     // 추적이 그림자 맵 경로로 읽는 run과, 같은 머티리얼·기운 해에 맵이 없는(castCloudShadows 끔 —
     // 광원 투과율 1) run이다.
     CloudShadowApplied,
-    CloudShadowNone
+    CloudShadowNone,
+    // 장면 CS 불투명 그림자(44.5d절 VC4b2): 기운 해가 CSM 그림자(castShadows·castShadowsOnClouds,
+    // 거리 3 km·단 둘)를 만들고 층 위의 그림자 상자가 구름에 그림자를 드리우는 run과, 같은 장면에
+    // CVar sample_atmospheric_light_shadowmap 0인 run이다(ray march 머티리얼, 구름 그림자 맵 없음).
+    CloudOpaqueShadow,
+    CloudOpaqueShadowDisabled
 };
 
 // 장면 CS run 수와 1/2 추적 run 프레임 수(오프셋 넷을 한 바퀴 돈다)다.
-inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 7;
+inline constexpr rocks::uint32 VolumetricCloudShadowSceneRunCount = 9;
 inline constexpr rocks::uint32 VolumetricCloudShadowSceneHalfFrames = 4;
 
 // 가림 상자 중심(cm)과 반 크기(cm)다.
 inline const rocks::Vec3d VolumetricCloudSceneBoxCenter(0.0, 0.0, 50000.0);
 inline constexpr double VolumetricCloudSceneBoxHalf = 5000.0;
+// 불투명 그림자 run의 그림자 상자 중심(cm — 층 꼭대기 위 400 m, 해 쪽으로 옮겨 그림자 기둥이 층
+// 가운데를 지난다)과 반 크기(cm — 한 변 400 m)다(44.5d절 VC4b2). 그리고 그림자를 드리운다.
+inline const rocks::Vec3d VolumetricCloudSceneCasterCenter(89200.0, -44600.0, 260000.0);
+inline constexpr double VolumetricCloudSceneCasterHalf = 20000.0;
+// run에 그림자 상자가 있는가다(불투명 그림자 run 둘).
+bool VolumetricCloudSceneOpaqueCaster(VolumetricCloudSceneMode mode) noexcept;
 // run의 해와 카메라 회전이다.
 rocks::render::RenderLightDesc VolumetricCloudSceneSun(VolumetricCloudSceneMode mode) noexcept;
 rocks::Rotator<double> VolumetricCloudSceneRotation(VolumetricCloudSceneMode mode) noexcept;
@@ -127,6 +138,25 @@ VolumetricCloudSceneGridResult CompareVolumetricCloudSceneGrid(
 // 격자 대조가 통과인가다(대조 20 이상·모두 맞음·층 경계는 max(1, 대조 수의 2%) 이하).
 bool VolumetricCloudSceneGridPasses(const VolumetricCloudSceneGridResult& result) noexcept;
 
+// 불투명 그림자 격자 대조 결과다(44.5d절 VC4b2): 모두 맞음(층 경계 제외), 대조 수, 층 경계 수,
+// 그림자가 분명한 텍셀 수(상자를 줄인 참조가 그림자 없는 참조보다 초록 채널로 5% 넘게 어둡다 —
+// 시험 머티리얼의 방출은 빨강뿐이다), 가장 어두운 초록 비율(진단용)이다.
+struct VolumetricCloudSceneOpaqueResult {
+    bool matches = true;
+    rocks::uint32 compared = 0;
+    rocks::uint32 boundary = 0;
+    rocks::uint32 shadowed = 0;
+    double darkestRatio = 1.0;
+};
+
+// 불투명 그림자 run의 격자 추적 텍셀(시작 4·간격 8 — 두 상자에 닿는 텍셀 제외)을 대조한다.
+// shadowed면 그림자 상자를 25 m 줄인 해석 가시도 참조와 25 m 늘인 참조 사이(투과율·앞 깊이는
+// 같음)이고, 아니면 그림자 없는 참조와 같다. label은 첫 틀림 출력의 머리다. 추적 결과를 읽지
+// 못했으면 matches 거짓·대조 0이다.
+VolumetricCloudSceneOpaqueResult
+CompareVolumetricCloudSceneOpaqueGrid(const VolumetricCloudSceneReadback& run, bool shadowed,
+                                      const char* label) noexcept;
+
 // run을 CPU 참조와 대조한다(44.5b절 장면 CL): (1) 구름 run의 추적 텍스처 표본 텍셀이 CPU 층
 // 참조(EvaluateVolumetricCloudLayerReference)와 같다, (2) 하늘 픽셀의 합성 결과가 추적 휘도와
 // 같다(배경 0), (3) 상자 픽셀은 구름 없는 run과 같다(깊이 시험), (4) 구름 없는 run의 하늘은 0이다,
@@ -155,7 +185,10 @@ bool VolumetricCloudShadowSceneFilteredMatches(
 // 안에 있다, (7) 강도 0·CVar 끔 run은 맵이 없고 장면 색·추적 결과가 장면 CL 구름 run과 byte 같다,
 // (8) 적용 run(44.5d절 VC4b)의 구름 추적 격자 텍셀이 readback한 최종 맵을 표본으로 쓰는 CPU
 // ShadowMap 참조와 같다, (9) 맵 없음 run은 맵이 없고 격자 텍셀이 CPU None 참조와 같으며 상자 밖
-// 대표 텍셀은 적용 run보다 밝다. allocator는 (8)의 맵 texel 변환에 쓴다.
+// 대표 텍셀은 적용 run보다 밝다, (10) 불투명 그림자 run(44.5d절 VC4b2)은 맵이 없고 격자 텍셀이
+// 그림자 상자를 줄인·늘인 두 해석 참조 사이이며 그림자가 분명한 텍셀이 있다, (11) CVar
+// sample_atmospheric_light_shadowmap 0인 run은 그림자 없는 참조와 같다. allocator는 (8)의 맵 texel
+// 변환에 쓴다.
 void CheckVolumetricCloudShadowScene(
     const VolumetricCloudSceneReadback (&cloudRuns)[VolumetricCloudSceneRunCount],
     const VolumetricCloudSceneReadback (&shadowRuns)[VolumetricCloudShadowSceneRunCount],
