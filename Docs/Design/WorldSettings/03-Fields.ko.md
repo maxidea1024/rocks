@@ -153,7 +153,7 @@ KillZ 처리(`FellOutOfWorld`·`OutsideWorldBounds`·Pawn `TurnOff`)는 Actor �
 - 새 bit `ActorCollision = 1 << 5`(uint8 여유 있음)를 더한다. `hidden`은 기존 `Visibility` bit를 Actor에 켠다.
 - flush의 Actor 분기를 더한다(지금은 Actor의 `Visibility` bit가 `With<SceneComponent>`에서 걸러져 아무 일도 하지 않는다):
   - `Visibility` → Actor의 모든 SceneComponent에 가시성 효과(Render 상태 dirty·`OnVisibilityChanged` — 컴포넌트마다 한 번).
-  - `ActorCollision` → 모든 컴포넌트에 `OnActorEnableCollisionChanged()`, 그다음 root `UpdateOverlaps()` 한 번.
+  - `ActorCollision` → 모든 컴포넌트에 `OnActorEnableCollisionChanged()`, 그다음 overlap 갱신 한 번. UE는 root `UpdateOverlaps()`이다. Rocks Actor는 root를 자동으로 정하지 않으므로, 시작 처리의 초기 겹침과 같이 이 Actor 안에서 맨 위인 SceneComponent(부모가 없거나 다른 Actor 것)마다 한다.
 - 실행 중 API는 기존 규칙대로 setter 전에 `HoldEditEffect`, setter 뒤 `ReleaseEditEffect`, 그다음 효과를 바로 한다.
 
 **Actor 장부 사본**:
@@ -172,10 +172,12 @@ KillZ 처리(`FellOutOfWorld`·`OutsideWorldBounds`·Pawn `TurnOff`)는 Actor �
   - 다르면 쓰고 충돌 효과를 낸다(위 flush와 같은 일 — UE `SetActorEnableCollision`).
 - 새 Component virtual `OnActorEnableCollisionChanged() noexcept`(기반은 빈 것, UE `UActorComponent`와 같다).
   - `PrimitiveComponent` 재정의: 등록 중이면 body 필터만 갱신한다. weld 부분이면 `ReweldToRoot`, 아니면 `PushBodyCollision`이다. 그다음 `NotifyNavigationDataChanged`.
-  - body를 만들거나 지우지 않고 overlap도 갱신하지 않는다(UE `BodyInstance.UpdatePhysicsFilterData` + `OnComponentCollisionSettingsChanged(false)`). overlap은 Actor가 root에서 한 번 한다.
+  - body를 만들거나 지우지 않고 overlap도 갱신하지 않는다(UE `BodyInstance.UpdatePhysicsFilterData` + `OnComponentCollisionSettingsChanged(false)`). overlap은 Actor가 한 번 한다.
 - `DisableComponentsSimulatePhysics()`: 모든 PrimitiveComponent에 `SetSimulatePhysics(false)`(UE와 같다).
 - `SetLifeSpan(seconds)`:
   - 받은 유한 값을 `initialLifeSpan`에 그대로 쓴다(UE `SetLifeSpan`이 `InitialLifeSpan`에 쓴다 — 0 이하도 쓴다). 비유한 값은 지금처럼 `InvalidArgument`이고 아무것도 바꾸지 않는다.
+  - World에 들기 전(생성자 — 클래스 기본값, UE `InitialLifeSpan = 3.f`)에는 필드만 쓴다.
+  - setter 통지가 실패해도(Busy) 값이 쓰였으면 장부 사본과 타이머를 맞추고 오류를 돌려준다(`SetActorHiddenInGame`과 같은 규칙).
   - 타이머는 지금 규칙 그대로다. 시작 뒤면 > 0일 때 걸고 0 이하면 푼다. 시작 전이면 걸지 않는다.
   - 모든 World에서 같다. 편집 World에서 부르면 영속 필드가 transaction 없이 바뀐다. 실행 중 API의 공통 규칙이다(편집기 되돌리기는 경로 쓰기로 한다).
 - 시작은 `initialLifeSpan` > 0이면 `SetLifeSpan(initialLifeSpan)`을 건다(UE `BeginPlay`).
@@ -187,7 +189,8 @@ KillZ 처리(`FellOutOfWorld`·`OutsideWorldBounds`·Pawn `TurnOff`)는 Actor �
 - `PrimitiveComponent::TryResolveCollision()`은 실효 값이다. 소유 Actor의 `actorEnableCollision`이 거짓이면 `collisionEnabled = NoCollision`이다(UE `GetCollisionEnabled`·`GetCollisionEnabled_CheckOwner`). 질의·body 필터(`PushBodyCollision`·`CreateOwnBody`)·overlap·이동 sweep이 모두 이 값을 쓴다.
 - 자기 값: 새 `PrimitiveComponent::ResolveOwnCollision()`(UE `BodyInstance.GetCollisionEnabled(false)`)은 Actor 표지를 섞지 않은 컴포넌트 값이다. 다음이 이 값을 쓴다:
   - 편집 경로 `EditCustomCollision`·편집기 표시.
-  - body 구조 판단: `WantsSystemState(Physics)`, 자동 weld 조건.
+  - body 구조 판단: `WantsSystemState(Physics)`(skeletal 재정의 포함), weld 조건(`WeldToImplementation`), 루트 시뮬레이션 켬의 자식 weld(`ApplyWeldOnChildren`).
+  - weld 부분의 필터(`WeldInto`)는 실효 값이다.
 - body 구조를 자기 값으로 정하는 까닭:
   - Actor 표지를 바꿀 때 body가 지워졌다 다시 생기지 않는다. 속도·sleep·constraint가 남고, 시뮬레이션 중인 body는 충돌 없이 계속 움직인다(UE와 같다).
   - UE는 body를 만들 때 owner 표지를 보므로, 표지가 꺼진 채 등록된 컴포넌트는 body가 없고 나중에 켜도 생기지 않는다. Rocks는 body를 만들고 필터로 뺀다(6.2절). 꺼진 동안 결과는 같다.
@@ -379,22 +382,22 @@ UE는 root가 등록됐을 때만 경계를 본다. Rocks 컴포넌트는 World 
 
 6.4절 WT5 항목에 더해 단계마다 다음을 본다.
 
-**WT5a**(World 시험 `ActorFlags_`, Gameplay 시험 `PawnTurnOff_`):
+**WT5a**(World 시험 `SceneFoundation_ActorHiddenInGame…`·`SceneFoundation_InitialLifeSpan…`·`WorldReflection_ActorFlag…`·`WorldReflection_LevelGraphRoundTrips…`·`LevelAdoption_RoundTrip…`, Physics 시험 `ActorCollisionFlag_`·`PhysicsOverlapEvent_ActorCollisionFlag…`, WorldIntegration 시험 `SkeletalPhysics_ActorCollisionFlag…`, Gameplay 시험 `PawnMovement_TurnOff…`):
 - `SetActorHiddenInGame`:
   - 게임 World에서 모든 SceneComponent `IsVisible` 거짓, 컴포넌트마다 Render 상태 dirty 한 번, 되돌리면 참.
   - 편집 World에서는 `IsVisible`이 그대로.
   - 같은 값이면 효과 없음.
 - `SetActorEnableCollision(false)`:
   - `TryResolveCollision`이 NoCollision, `ResolveOwnCollision`은 원래 값, 질의(line trace)가 맞히지 않음.
-  - overlap 끝 이벤트, overlap 갱신은 root에서 한 번.
+  - overlap 끝 이벤트, overlap 갱신은 맨 위 SceneComponent마다 한 번.
   - 시뮬레이션 중인 body: body handle이 그대로, 속도 유지, 바닥을 통과.
-  - weld 부분·여러 컴포넌트 Actor에서 모두 필터 갱신.
+  - weld 부분·여러 컴포넌트 Actor에서 모두 필터 갱신. 꺼진 채 spawn해도 autoWeld 자식이 루트 body에 합쳐짐. skeletal 뼈 body가 끈 동안 충돌 설정을 바꿔도 남음.
   - 되돌리면 원래 값과 overlap 시작, 바닥에 다시 막힘.
   - 꺼진 채 spawn한 Actor도 body가 있고, 켜면 충돌.
 - 편집 경로 쓰기(`hidden`·`actorEnableCollision`)·undo가 flush 때 같은 효과. Actor 장부 사본이 spawn·로드·setter·flush 뒤 필드와 같음.
 - 저장·불러오기 왕복(세 필드).
 - `initialLifeSpan`:
-  - 시작 때 LifeSpan, `SetLifeSpan`이 필드를 씀(0 이하 포함), 비유한 값 거부.
+  - 시작 때 LifeSpan, `SetLifeSpan`이 필드를 씀(0 이하 포함, World 밖 포함), 비유한 값 거부.
   - 시작 전 `SetLifeSpan` 값이 시작 때 걸림, `pendingLifeSpans` 통계.
 - `DisableComponentsSimulatePhysics`, Pawn `TurnOff`(충돌·이동 Tick·시뮬레이션 끔, 이동 정지).
 

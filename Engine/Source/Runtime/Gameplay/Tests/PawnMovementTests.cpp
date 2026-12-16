@@ -23,6 +23,8 @@
 #include <World/Component.generated.h>
 #include <World/Movement/MovementComponent.generated.h>
 #include <World/Movement/NavMovementComponent.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 
@@ -579,6 +581,44 @@ TEST(PawnMovement_DestroyedTargetIsReleased) {
             CHECK(value.IsMoveInputIgnored());
         }));
     }
+}
+
+// WorldSettings 3.4.1절 Pawn TurnOff(UE APawn::TurnOff): Actor 충돌 끔, 이동 즉시 정지·Tick 끔. 그
+// 뒤 입력은 움직이지 않는다.
+TEST(PawnMovement_TurnOffStopsMovementAndCollision) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    ObjectHandle pawn;
+    ObjectHandle controller;
+    REQUIRE(SpawnPossessed(world, pawn, controller));
+    const ObjectHandle movement = MovementOf(world, pawn);
+    REQUIRE(!movement.IsNull());
+    Push(world, pawn, Vec3d(1.0, 0.0, 0.0));
+    fixture.Frames(1);
+    REQUIRE(VelocityOf(world, movement).x > 0.0);
+    // 시뮬레이션하는 primitive도 끈다(DisableComponentsSimulatePhysics).
+    auto box = world.AddComponent<BoxComponent>(pawn);
+    REQUIRE(box);
+    REQUIRE(world.With<BoxComponent>(box.Value(), [](BoxComponent& value) noexcept {
+        value.SetEnableGravity(false);
+        value.SetSimulatePhysics(true);
+    }));
+
+    REQUIRE(world.With<Pawn>(pawn, [](Pawn& value) noexcept { value.TurnOff(); }));
+    auto simulating = world.With<BoxComponent>(box.Value(), [](BoxComponent& value) noexcept {
+        return value.GetBodySettings().simulatePhysics;
+    });
+    CHECK(simulating && !simulating.Value());
+    CHECK(NearVector(VelocityOf(world, movement), Vec3d(), 0.0));
+    auto ticking = world.With<Component>(
+        movement, [](Component& value) noexcept { return value.IsTickEnabled(); });
+    CHECK(ticking && !ticking.Value());
+    CHECK(!world.IsActorCollisionEnabled(pawn));
+    const Vec3d stopped = LocationOf(world, pawn);
+    Push(world, pawn, Vec3d(1.0, 0.0, 0.0));
+    fixture.Frames(2);
+    CHECK(NearVector(LocationOf(world, pawn), stopped));
 }
 
 } // namespace gameplay_pawn_movement_tests_file

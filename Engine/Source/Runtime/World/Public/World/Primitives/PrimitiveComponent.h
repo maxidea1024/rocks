@@ -1164,9 +1164,16 @@ public:
                                              const PhysicsContactChange& change) noexcept;
 
     // 실효 충돌 값이다(CollisionData 5절 ResolveCollision — World의 profile 표, 이름은
-    // CollisionProfileName). profileName은 World 표가 살아 있는 동안 유효하다. 오류: World 장부 밖
-    // 객체(HasWorld 거짓 — InvalidArgument).
+    // CollisionProfileName). 소유 Actor의 충돌 표지가 꺼져 있으면 collisionEnabled가
+    // NoCollision이다(UE GetCollisionEnabled — Docs/Design/WorldSettings 3.4.1절).
+    // 질의·overlap·body 필터가 이 값을 쓴다. profileName은 World 표가 살아 있는 동안 유효하다.
+    // 오류: World 장부 밖 객체(HasWorld 거짓 — InvalidArgument).
     Result<ResolvedCollision> TryResolveCollision() const noexcept;
+
+    // 컴포넌트 자기 충돌 값이다(Actor 표지를 섞지 않음 — UE
+    // BodyInstance.GetCollisionEnabled(false)). body를 만들지·weld할지와 편집 표시가 이 값을 쓴다.
+    // 오류는 TryResolveCollision과 같다.
+    Result<ResolvedCollision> ResolveOwnCollision() const noexcept;
 
     // 실효 충돌 값이 NoCollision이 아닌지다(UE UPrimitiveComponent::IsCollisionEnabled — 해석
     // 실패도 거짓).
@@ -1446,6 +1453,11 @@ protected:
 
     // weldSimulatedBodies 부착이면 weld한다(UE AttachToComponent — 7.1.23절).
     void OnAttachedToParent(const AttachmentRules& rules) noexcept override;
+
+    // 소유 Actor 충돌 표지가 바뀌면 body 필터만 갱신한다(UE OnActorEnableCollisionChanged —
+    // UpdatePhysicsFilterData). body를 만들거나 지우지 않고 overlap도 갱신하지 않는다(Actor가 한
+    // 번). 파생이 재정의하면 이것을 부른다.
+    void OnActorEnableCollisionChanged() noexcept override;
 
     // 형상 값이 바뀐 뒤 파생 setter가 부른다(UE UpdateBodyScale(scale, true) — 7.1.5절). weld면 새
     // 형상으로 다시 weld한다(7.1.23절). body가

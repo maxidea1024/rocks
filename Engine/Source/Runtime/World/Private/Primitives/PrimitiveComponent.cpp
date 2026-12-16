@@ -457,6 +457,17 @@ PrimitiveComponent::UseExternalCollision(const BodyCollisionDefaults& defaults) 
 }
 
 Result<ResolvedCollision> PrimitiveComponent::TryResolveCollision() const noexcept {
+    auto resolved = ResolveOwnCollision();
+    // 소유 Actor 표지가 꺼지면 아무 충돌도 없다(UE GetCollisionEnabled·
+    // GetCollisionEnabled_CheckOwner — BodyInstance.cpp:927).
+    if (resolved && !GetWorld().IsActorCollisionEnabled(GetOwner())) {
+        resolved.Value().collisionEnabled = CollisionEnabled::NoCollision;
+    }
+
+    return resolved;
+}
+
+Result<ResolvedCollision> PrimitiveComponent::ResolveOwnCollision() const noexcept {
     if (!HasWorld()) {
         return Result<ResolvedCollision>::Failure(ErrorCode::InvalidArgument);
     }
@@ -593,7 +604,9 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
         return false;
     }
 
-    auto resolved = TryResolveCollision();
+    // body 구조는 자기 값으로 정한다 — Actor 충돌 표지는 필터만 바꾸고 body를 지우지 않는다
+    // (Docs/Design/WorldSettings 3.4.1절).
+    auto resolved = ResolveOwnCollision();
     return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
 }
 
@@ -617,7 +630,7 @@ Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcep
     // 질의 전용이 아니면 부모 쪽 루트 body에 합쳐 본다. 합쳤으면 자기 body를 만들지 않는다.
     if (bodySettings_.autoWeld && PhysicsBodyMotion() != BodyMotion::Static && !Parent().IsNull()) {
         const WorldKind worldKind = GetWorld().Kind();
-        auto resolved = TryResolveCollision();
+        auto resolved = ResolveOwnCollision();
         const bool gameWorld = worldKind == WorldKind::Game || worldKind == WorldKind::Tryout;
         if (gameWorld && resolved &&
             resolved.Value().collisionEnabled != CollisionEnabled::QueryOnly &&
@@ -1093,6 +1106,22 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     // 관여가 바뀔 수 있다(UE는 관여가 뒤집힐 때만 UpdateComponentData —
     // PrimitiveComponentPhysics.cpp: 1449-1454. Rocks는 바뀔 때마다 알리고 받는 쪽이 관여를 다시
     // 본다 — Navigation 2.5절).
+    NotifyNavigationDataChanged();
+}
+
+void PrimitiveComponent::OnActorEnableCollisionChanged() noexcept {
+    if (!IsRegistered()) {
+        return;
+    }
+
+    // body 필터만 바꾼다(UE BodyInstance.UpdatePhysicsFilterData — weld 부분은 루트 compound를
+    // 다시 만든다, 7.1.23절).
+    if (IsWelded()) {
+        ReweldToRoot();
+    } else {
+        PushBodyCollision();
+    }
+
     NotifyNavigationDataChanged();
 }
 
