@@ -417,6 +417,40 @@ TEST(Renderer_CloudShadowSamplingSurfaceLights) {
 // GetCloudShadowmapLightIndex·SelectedForwardDirectionalLightProxy): z는 view directional 번호 0
 // 광원이 대기 광원 0(x)이면 0, 아니고 대기 광원 1(y)이면 1, 둘 다 아니면 −1이고(표면 조건을 못 채운
 // 광원도 −1), w는 설정의 정점 경로 표지(반투명 1·물 2)다.
+// 볼륨 안개의 buffer 배치(44.5d절 VC4b4): 행렬 0·1의 행 넷, sampling0·1, lights 순서다.
+TEST(Renderer_CloudShadowSamplingBufferPacksRows) {
+    render::CloudShadowSamplingConstants constants;
+    for (uint32 row = 0; row < 4; ++row) {
+        for (uint32 column = 0; column < 4; ++column) {
+            constants.cloudShadowTranslatedToClip0.m[row][column] =
+                static_cast<float>(row * 4 + column);
+            constants.cloudShadowTranslatedToClip1.m[row][column] =
+                static_cast<float>(100 + row * 4 + column);
+        }
+    }
+
+    constants.cloudShadowSampling0 = shader::ShaderFloat4{200.0f, 201.0f, 202.0f, 203.0f};
+    constants.cloudShadowSampling1 = shader::ShaderFloat4{300.0f, 301.0f, 302.0f, 303.0f};
+    constants.cloudShadowLights = shader::ShaderFloat4{400.0f, 401.0f, 402.0f, 403.0f};
+    shader::ShaderFloat4 rows[render::CloudShadowSamplingBufferFloat4Count];
+    render::PackCloudShadowSamplingBuffer(constants, rows);
+    for (uint32 row = 0; row < 4; ++row) {
+        const float first = static_cast<float>(row * 4);
+        CHECK(rows[row].x == first && rows[row].y == first + 1.0f && rows[row].z == first + 2.0f &&
+              rows[row].w == first + 3.0f);
+        const shader::ShaderFloat4& second =
+            rows[render::CloudShadowSamplingBufferMatrixRows + row];
+        CHECK(second.x == 100.0f + first && second.w == 103.0f + first);
+    }
+
+    CHECK(rows[render::CloudShadowSamplingBufferSampling].x == 200.0f);
+    CHECK(rows[render::CloudShadowSamplingBufferSampling].w == 203.0f);
+    CHECK(rows[render::CloudShadowSamplingBufferSampling + 1].y == 301.0f);
+    CHECK(rows[render::CloudShadowSamplingBufferLights].z == 402.0f);
+    CHECK(render::CloudShadowSamplingBufferLights + 1 ==
+          render::CloudShadowSamplingBufferFloat4Count);
+}
+
 TEST(Renderer_CloudShadowSamplingVertexLight) {
     const render::VolumetricCloudLayer layer = ShadowLayer(6360.0, 5.0, 15.0);
     const render::VolumetricCloudSettings settings = ShadowSettingsNoSnap();

@@ -1054,6 +1054,12 @@ struct alignas(16) VolumetricFogParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelScattering;
     GraphTextureParameter<shader::ShaderTexture2D<>> voxelEmissive;
     ForwardLightResources forwardLight;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 대표 directional에 곱한다,
+    // 없으면 1×1 검정)과 표본 값이다. 표본 값은 CloudShadowSamplingConstants byte를 float4 11칸으로
+    // 올린 buffer다(상수 slot을 더하면 GLES compute uniform 상한 128을 넘는다 —
+    // Renderer/VolumetricCloudShadow.h PackCloudShadowSamplingBuffer).
+    CloudShadowMapResources cloudShadowMaps;
+    GraphBufferSrvParameter<shader::ShaderBuffer<shader::ShaderFloat4>> cloudShadowSamplingData;
 };
 
 // sky atmosphere LUT CS 다섯의 파라미터 구조체다(Renderer 28.5절 RS5d2·28.8절 RS5g — 엔진 타입

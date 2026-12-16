@@ -462,7 +462,8 @@ constexpr shader::ShaderTypeDesc MakeMorphGatherCompute() noexcept {
 
 constexpr shader::ShaderTypeDesc MorphGatherComputeDesc = MakeMorphGatherCompute();
 
-// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다.
+// 볼륨 안개 CS 셋(40.5b절 VF2 — 퍼뮤테이션 없음, 모든 경로)이다. LightScattering의 구름 그림자
+// 표본 값(44.5d절 VC4b4)은 상수 slot이 아니라 파라미터 구조체의 buffer다(GLES uniform 상한).
 constexpr shader::ShaderParameterLayout VolumetricFogLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<HeightFogConstants>(),

@@ -5739,8 +5739,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 맵을 읽는 pass(구름 추적·Deferred 조명·반투명·물 — 44.5d절 VC4b)가 묶는 이 view의 맵이다.
-        // 맵이 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
+        // 맵을 읽는 pass(구름 추적·Deferred 조명·볼륨 안개·반투명·물 — 44.5d절 VC4b)가 묶는 이
+        // view의 맵이다. 맵이 없는 광원은 그래프마다 처음 쓸 때 한 번 만드는 검정 1×1이다.
         const auto sampledCloudShadowMaps =
             [&](GraphTexture(&out)[VolumetricCloudShadowMaxLights]) noexcept -> Result<void> {
             for (uint32 light = 0; light < VolumetricCloudShadowMaxLights; ++light) {
@@ -5769,13 +5769,13 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             return Result<void>::Failure(cloudShadowSamplingBlock.Error());
         }
 
-        if (auto set =
-                cloudShadowSamplingBlock.Value()->SetStruct(ComputeCloudShadowSamplingConstants(
-                    cloudShadowMapSpaces, view.volumetricCloudShadowLights,
-                    view.volumetricCloudShadowDirectional,
-                    CloudShadowVertexPasses(view.volumetricCloudSettings),
-                    view.view.cameraLocation));
-            !set) {
+        // 볼륨 안개 LightScattering은 같은 값을 buffer로 읽는다(44.5d절 VC4b4).
+        const CloudShadowSamplingConstants cloudShadowSampling =
+            ComputeCloudShadowSamplingConstants(
+                cloudShadowMapSpaces, view.volumetricCloudShadowLights,
+                view.volumetricCloudShadowDirectional,
+                CloudShadowVertexPasses(view.volumetricCloudSettings), view.view.cameraLocation);
+        if (auto set = cloudShadowSamplingBlock.Value()->SetStruct(cloudShadowSampling); !set) {
             return set;
         }
 
@@ -8033,6 +8033,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogLighting.rectLightAtlas = rectLightAtlas;
             fogLighting.reflectionCubeArray = reflectionArray;
             fogLighting.subsurfaceProfileAtlas = subsurfaceAtlas;
+            // 대기 광원의 구름 그림자 맵(44.5d절 VC4b4 — LightScattering이 읽는다)이다.
+            if (auto sampled = sampledCloudShadowMaps(fogLighting.cloudShadowMaps); !sampled) {
+                return sampled;
+            }
+
             fogLighting.viewRectMin = view.view.viewRectMin;
             fogLighting.renderSize = view.view.renderSize;
             VolumetricFogInputs volumeInputs;
@@ -8042,6 +8047,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             volumeInputs.sceneDepth = depth.Value();
             volumeInputs.conservativeDepth = volumetricFogSettings.conservativeDepth;
             volumeInputs.distantSkyLightLut = skyDistantLight;
+            // 구름 그림자 표본 값(44.5d절 VC4b4 — GLES uniform 상한 때문에 상수 slot 대신
+            // buffer)이다.
+            shader::ShaderFloat4 cloudShadowSamplingRows[CloudShadowSamplingBufferFloat4Count];
+            PackCloudShadowSamplingBuffer(cloudShadowSampling, cloudShadowSamplingRows);
+            auto cloudShadowSamplingView =
+                UploadFloat4Buffer(graph, Span<const shader::ShaderFloat4>(cloudShadowSamplingRows),
+                                   "VolumetricFogCloudShadowSampling");
+            if (!cloudShadowSamplingView) {
+                return Result<void>::Failure(cloudShadowSamplingView.Error());
+            }
+
+            volumeInputs.cloudShadowSampling = cloudShadowSamplingView.Value();
             // 볼륨 머티리얼 voxel화(40.5i절 VF5 — MaterialSetup 앞)다.
             auto voxels = AddVolumetricFogVoxelizePasses(
                 device, handles, graph, cache, importedTextures, parameters, *fogBindings,
