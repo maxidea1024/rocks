@@ -127,6 +127,7 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     desc.context = config_.worldContext;
     desc.timeStep = config_.timeStep;
     desc.objects.names = config_.names;
+    desc.tags = config_.tags;
     desc.subsystems = subsystemTypes_.View();
     desc.settings = config_.settings;
     desc.outerSubsystems = config_.outerSubsystems;
