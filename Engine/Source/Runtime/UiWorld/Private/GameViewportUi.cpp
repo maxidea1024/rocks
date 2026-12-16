@@ -484,13 +484,15 @@ void GameViewportUi::NoteGamepadState(ObjectHandle player,
                           event.gamepadIndex, event.gamepad);
 }
 
-Result<void> GameViewportUi::NoteUnroutedWindowEvent(const input::InputEvent& event) noexcept {
+Result<void> GameViewportUi::NoteWindowEvent(ObjectHandle player,
+                                             const input::InputEvent& event) noexcept {
     if (!IsWindowEvent(event.type)) {
         return Result<void>::Success();
     }
 
+    const auto* entry = player.IsNull() ? nullptr : FindPlayer(player);
     input::InputEvent routed = event;
-    routed.userId = GameViewportUnroutedUser;
+    routed.userId = entry != nullptr ? entry->user : GameViewportUnroutedUser;
     auto noted = RouteWindow(routed);
     // RouteInput처럼 커서 보임·잠금을 바뀐 viewport 상태에 맞춘다.
     SyncWindow();

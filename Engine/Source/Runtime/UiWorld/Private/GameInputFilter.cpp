@@ -25,6 +25,21 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
                : -1;
 }
 
+// 거르기가 실패해 호스트가 이 프레임을 버릴 때 창 사건만은 viewport·UI에 알린다(51.6절 개정 29 —
+// capture·hover·팝업이 남지 않게). 할당하지 않는 반복이고 이미 알린 사건은 결과가 같다. 플레이어를
+// 믿을 수 없으므로 focus 없는 별도 사용자로 알린다.
+void GameInputNoteWindowEvents(GameViewportUi& viewport,
+                               Span<const input::InputEvent> events) noexcept {
+    for (const input::InputEvent& event : events) {
+        if (auto noted = viewport.NoteWindowEvent(ObjectHandle{}, event); !noted) {
+            Log::Warning(LogGameInputFilter,
+                         "A window event of a dropped input frame could not be reported to the "
+                         "game UI: {Error}",
+                         noted.Error());
+        }
+    }
+}
+
 } // namespace
 
 Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi& viewport,
@@ -32,6 +47,7 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
                                      Array<input::InputEvent>& toGame) noexcept {
     // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
     if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
+        GameInputNoteWindowEvents(viewport, events);
         return reserved;
     }
 
@@ -39,6 +55,7 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
     // 쓸 수 있다 — 51.6절 UG2a 7항).
     Players players;
     if (auto gathered = Gather(client, players); !gathered) {
+        GameInputNoteWindowEvents(viewport, events);
         return gathered;
     }
 
@@ -70,18 +87,20 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
             }
 
             if (auto gathered = Gather(client, players); !gathered) {
+                GameInputNoteWindowEvents(viewport, events);
                 return gathered;
             }
-        } else if (auto noted = viewport.NoteUnroutedWindowEvent(event); !noted) {
-            // 플레이어가 없어도 창 사건은 UI에 알린다(51.6절 개정 27).
+        }
+
+        // 창 사건과 패드 상태는 라우팅 결과와 상관없이 viewport·UI에 알린다 — 대상 없음·라우팅
+        // 실패·라우터 고르기 중 플레이어 제거 뒤에도 capture·hover·팝업이 남지 않고 다음 첫 패드
+        // 누름을 놓치지 않게(51.6절 개정 27–29). 라우팅이 이미 알렸으면 결과가 같다.
+        if (auto noted = viewport.NoteWindowEvent(targetHandle, event); !noted) {
             Log::Warning(LogGameInputFilter,
                          "A window event could not be reported to the game UI: {Error}",
                          noted.Error());
         }
 
-        // 패드 상태는 라우팅 결과와 상관없이 UI 패드 상태에 맞춘다(패드 번호마다 앱 하나 — 라우팅
-        // 실패·대상 없음·처리기의 플레이어 제거 뒤에도 다음 첫 누름을 놓치지 않게, 51.6절 개정 27).
-        // 라우팅이 이미 맞췄으면 아무것도 바꾸지 않는다.
         viewport.NoteGamepadState(targetHandle, event);
 
         input::InputEvent forwarded = event;
@@ -104,6 +123,7 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
     for (uint32 order = 0; order < pendingCount; ++order) {
         if (order > 0) {
             if (auto gathered = Gather(client, players); !gathered) {
+                GameInputNoteWindowEvents(viewport, events);
                 return gathered;
             }
         }
