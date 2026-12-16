@@ -138,7 +138,8 @@ TransactionHistory::TransactionHistory(Allocator& allocator, ObjectRegistry& reg
       limits_(limits), recorder_(*this), transactions_(allocator), removedRedo_(allocator),
       removedOld_(allocator), savedBarriers_(allocator), barriers_(allocator),
       canceledIds_(allocator), reservedSteps_(allocator), revived_(allocator), removed_(allocator),
-      appliedResults_(allocator), unrecordedPackages_(allocator), listeners_(allocator) {
+      appliedResults_(allocator), unrecordedPackages_(allocator), listeners_(allocator),
+      closingListeners_(allocator) {
 }
 
 TransactionHistory::~TransactionHistory() noexcept {
@@ -1592,7 +1593,8 @@ void TransactionHistory::DropProvisional(Transaction& transaction) noexcept {
 }
 
 Result<void> TransactionHistory::End(uint64 id) noexcept {
-    if (Reentered() || recordNotifying_ > 0) {
+    // 준비 구간 안에서 닫을 것은 바깥 Spawn의 Transaction뿐이다(40장 40.15절 3·40.16절 1).
+    if (Reentered() || recordNotifying_ > 0 || preparing_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
@@ -1600,6 +1602,16 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
         // 안쪽 범위가 Cancel한 Transaction을 바깥 범위가 닫는 정상 경로다.
         return HasId(canceledIds_, id) ? Result<void>::Success()
                                        : Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (depth_ == 1) {
+        // 닫기 직전 통지 안에서 같은 Transaction을 다시 닫지 않는다(40.16절 1).
+        if (closing_) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        // 확정 전에 알린다 — 그 안의 기록은 이 Transaction에 든다(UE PreTransactionFinalized).
+        NotifyClosing(id);
     }
 
     if (--depth_ > 0) {
@@ -1649,7 +1661,8 @@ Result<void> TransactionHistory::End(uint64 id) noexcept {
 }
 
 Result<TransactionOutcome> TransactionHistory::Cancel(uint64 id) noexcept {
-    if (Reentered() || recordNotifying_ > 0) {
+    // 닫기 직전 통지 안·준비 구간 안의 취소는 Busy다(40장 40.15절 3·40.16절 1).
+    if (Reentered() || recordNotifying_ > 0 || closing_ || preparing_) {
         return Result<TransactionOutcome>::Failure(ErrorCode::Busy);
     }
 

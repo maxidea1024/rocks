@@ -8,6 +8,7 @@
 #include <EditorBackend/Transactions/ObjectRemap.h>
 #include <EditorBackend/Transactions/StructuralStep.h>
 #include <EditorBackend/Transactions/Transaction.h>
+#include <EditorBackend/Transactions/TransactionClosingListener.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <EditorBackend/Transactions/TransactionRecorder.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
@@ -472,6 +473,18 @@ public:
     Result<void> AddListener(TransactionListener& listener) noexcept;
     void RemoveListener(TransactionListener& listener) noexcept;
 
+    // 닫기 직전 구독자다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.16절 1 —
+    // TransactionClosingListener). 통지 중 추가는 다음 닫기부터, 제거는 즉시다. 오류: 이미 있으면
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> AddClosingListener(TransactionClosingListener& listener) noexcept;
+    void RemoveClosingListener(TransactionClosingListener& listener) noexcept;
+
+    // 만들 때 받은 기록부 예산이다(40.16절 2 — 바뀌지 않는다). 큰 편집 앞에서 기록 예산을 보는
+    // 쪽(지형 sink)이 쓴다.
+    const TransactionLimits& Limits() const noexcept {
+        return limits_;
+    }
+
 private:
     friend class TransactionRecorder;
 
@@ -506,6 +519,8 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
+    // 닫기 직전 구독자를 등록 순으로 부른다(40.16절 1 — End 깊이 1, 확정 전).
+    void NotifyClosing(uint64 id) noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -616,6 +631,11 @@ private:
     // 추적기 콜백 깊이다(콜백 안의 기록부 연산은 Busy — 19.3절).
     uint32 trackerCalls_ = 0;
     bool listenerRemoved_ = false;
+    // 닫기 직전 구독자와 통지 중인지·통지 중 제거가 있었는지다(40.16절 1 — 통지 동안 같은
+    // Transaction의 End(깊이 1)·Cancel은 Busy).
+    Array<TransactionClosingListener*> closingListeners_;
+    bool closing_ = false;
+    bool closingRemoved_ = false;
 };
 
 } // namespace rocks::editor

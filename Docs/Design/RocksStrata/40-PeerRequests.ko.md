@@ -304,7 +304,7 @@ Localization LZ5a2d2b(40.1절)의 호스트다. UE는 `UnrealEditor-Cmd -run=Gat
 지형 TNR21(40.1절)이다. 지형 병합 처리기(TerrainEditor)가 편집 World마다 기록부를 구독하고, 남이 연 Transaction이 닫히기 전에 예약된 병합을 그 Transaction 안에서 쓴다.
 
 1. **닫기 직전 통지(TC1).** `class TransactionClosingListener { virtual void OnTransactionClosing(TransactionHistory& history, uint64 id) noexcept = 0; }`(Transactions 폴더 파일 하나)와 `TransactionHistory::AddClosingListener(listener)`(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory)·`RemoveClosingListener(listener)`. `End(id)`가 깊이 1인 열린 Transaction을 닫을 때, 깊이를 줄이고 확정하기 전에 등록 순으로 부른다(UE `PreTransactionFinalized`). 규칙:
-   - 부르는 동안 Transaction은 열려 있다(깊이 1, 같은 id). 그 안의 값 편집(`EditObjects`·`EditField`)과 구조 기록(`RecordStructural`·기록 진입점)은 그 Transaction에 기록된다. 그 안의 `Begin`은 중첩(깊이 2)이고 그 `End`는 깊이를 1로 되돌릴 뿐 통지를 다시 부르지 않는다(UE "It is still safe to temporarily open new transactions within the scope of this event").
+   - 부르는 동안 Transaction은 열려 있다(깊이 1, 같은 id). 그 안의 값 편집(`EditObjects`·`EditField`)과 구조 기록(`RecordStructural`·기록 진입점)은 그 Transaction에 기록된다. 그 안의 `Begin`은 중첩(깊이 2)이고 그 `End`는 깊이를 1로 되돌릴 뿐 통지를 다시 부르지 않는다(UE "It is still safe to temporarily open new transactions within the scope of this event"). 통지 안에서 연 중첩을 닫지 않고 돌아오면 Fatal이다(계약 위반 — 이 닫기가 확정할 수 없다).
    - 부르는 동안 같은 Transaction을 닫거나 취소하는 `End`(깊이 1에서)·`Cancel`은 Busy다(통지 중인 닫기를 다시 들어가지 않는다). Undo·Redo·Reset·장벽은 열린 Transaction이라 이미 Busy다.
    - 통지 뒤에 지금 End의 나머지(잠정 기록 버리기, 확정 기록이 없으면 버리고 Canceled, 있으면 Finalized)를 한다. 통지가 기록을 더했으면 빈 Transaction도 확정된다(UE와 같다).
    - `Cancel`과 바깥 범위가 이미 Cancel한 Transaction을 닫는 End(성공 무동작 경로)는 부르지 않는다. 깊이 2 이상의 End도 부르지 않는다.
