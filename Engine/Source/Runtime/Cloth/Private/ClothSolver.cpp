@@ -39,7 +39,7 @@ void ShrinkClothArrays(Array<Vec3>* const (&vectors)[VectorCount],
 // UE 시간 스텝 smoothing 비율이다(prev + (dt − prev) × 0.1f — ChaosClothingSimulation.cpp:579–583).
 constexpr float ClothTimeStepSmoothingRate = 0.1f;
 
-// 10.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
+// 10.2.1절·12.2.1절: frame 문맥 값 검사다(UE는 검사하지 않는다).
 bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
     return static_cast<uint8>(frame.teleportMode) <=
                static_cast<uint8>(ClothTeleportMode::HardReset) &&
@@ -51,7 +51,9 @@ bool ValidClothContextValues(const ClothSolverFrame& frame) noexcept {
            math::IsFinite(frame.globalMaxAngularVelocity) &&
            frame.globalMaxAngularVelocity >= 0.0f &&
            math::IsFinite(frame.globalMaxAngularAcceleration) &&
-           frame.globalMaxAngularAcceleration >= 0.0f;
+           frame.globalMaxAngularAcceleration >= 0.0f && math::IsFinite(frame.windVelocity.x) &&
+           math::IsFinite(frame.windVelocity.y) && math::IsFinite(frame.windVelocity.z) &&
+           math::IsFinite(frame.windAdaptation);
 }
 
 void SwapClothArrays(Array<Vec3>& a, Array<Vec3>& b) noexcept {
@@ -432,6 +434,10 @@ Result<void> ClothSolver::Step(const ClothSolverFrame& frame) noexcept {
         const bool needsTeleport = frame.teleportMode > ClothTeleportMode::None;
         state.solverOrigin = frame.solverOrigin;
         state.componentRotation = frame.componentToWorld.rotation;
+        // 12.2.1절: solver 바람(UE SetWindVelocity — × WorldScale, float)·적응 값·끔 표지다.
+        state.windVelocity = frame.windVelocity * cloth_solver::ClothWorldScale;
+        state.windAdaptation = frame.windAdaptation;
+        state.pointBasedWindDisablesAerodynamics = frame.pointBasedWindDisablesAerodynamics;
         if (needsReset) {
             state.oldSolverOrigin = frame.solverOrigin;
         }
