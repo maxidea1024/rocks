@@ -23,7 +23,8 @@ public sealed class LevelEditor : EngineModuleRules
     // Config: the placement user settings (registered by the module and written to the user layer - section 36.3 item 15).
     // ReflectionText: the value walk that collects the asset references of the selected actors (Asset Options - section 36.3 item 20).
     // Gameplay: the GameDirector type that roots the World Override Director list (section 41.6 item 1).
+    // LevelAssets and SettingsEditor: the project default Director (MapsSettings) and its project layer write (section 41.6 item 3).
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "World", "UiFramework", "UiCore", "ModuleLoader", "Localization", "ToolElements",
-         "PlatformWindow", "Config", "ReflectionText", "Gameplay"];
+         "PlatformWindow", "Config", "ReflectionText", "Gameplay", "LevelAssets", "SettingsEditor"];
 }
