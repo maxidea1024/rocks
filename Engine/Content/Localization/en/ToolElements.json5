@@ -185,6 +185,21 @@
     "ToolElements.DockTab.Close": {
       "source": "Close Tab"
     },
+    "ToolElements.DockTab.HideTabs": {
+      "source": "Hide Tabs",
+      "note": "Tab context menu entry."
+    },
+    "ToolElements.DockTab.HideTabsToolTip": {
+      "source": "Collapses the tabs headers to save room."
+    },
+    "ToolElements.DockTab.Options": {
+      "source": "Options",
+      "note": "Heading of the tab context menu."
+    },
+    "ToolElements.DockTab.ShowTabs": {
+      "source": "Show Tabs",
+      "note": "Tooltip of the small triangle that shows hidden tab headers again."
+    },
     "ToolElements.EyeDropper.ActiveToolTip": {
       "source": "Hit Escape key to stop the eye dropper"
     },

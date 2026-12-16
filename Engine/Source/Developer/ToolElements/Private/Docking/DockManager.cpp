@@ -3,6 +3,7 @@
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Popups/MenuAnchor.h>
 
 #include "DockTabHeader.h"
 
@@ -11,6 +12,12 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogDockManager{"ToolElements.DockManager"};
+
+// 탭 tabCount개 영역의 활성 자식 상한이다: 탭마다 머리와 내용 하나(숨긴 묶음은 머리 대신 "Show
+// Tabs" 단추 — 33.20절), 그리고 열린 탭 문맥 메뉴 anchor 하나다.
+constexpr usize DockVisibleCapacity(usize tabCount) noexcept {
+    return 2 * tabCount + 1;
+}
 
 } // namespace
 
@@ -27,7 +34,8 @@ DockManager::Tab::Tab(Allocator& allocator) noexcept
 
 DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
     : Element(allocator), allocator_(allocator), tabMode_(tabMode), tabs_(allocator),
-      nodes_(allocator), visible_(allocator), pendingCloses_(allocator) {
+      nodes_(allocator), visible_(allocator), pendingCloses_(allocator), unhideButtons_(allocator),
+      contextTab_(allocator) {
     SetClipToBounds(true);
 }
 
@@ -36,6 +44,11 @@ Result<void> DockManager::TryAddChild(const SharedPtr<Element>&) noexcept {
 }
 
 DockManager::~DockManager() noexcept {
+    // 메뉴 생성기·통지가 영역을 raw로 부른다 — 영역보다 오래 사는 anchor에서 끊는다.
+    if (contextAnchor_) {
+        contextAnchor_->DisconnectMenu();
+    }
+
     ReleasePreview();
 }
 
@@ -103,7 +116,7 @@ Result<void> DockManager::RegisterTab(const DockTab& tab) noexcept {
         return result;
     }
 
-    result = visible_.TryEnsureCapacity(2 * (tabs_.Size() + 1));
+    result = visible_.TryEnsureCapacity(DockVisibleCapacity(tabs_.Size() + 1));
     if (!result) {
         return result;
     }
@@ -231,7 +244,7 @@ Result<void> DockManager::RegisterSpawner(StringView id, const Text& displayName
         return set;
     }
 
-    set = visible_.TryEnsureCapacity(2 * (tabs_.Size() + 1));
+    set = visible_.TryEnsureCapacity(DockVisibleCapacity(tabs_.Size() + 1));
     if (!set) {
         return set;
     }
@@ -326,19 +339,33 @@ const Element* DockManager::TabHeader(StringView id) const noexcept {
 }
 
 void DockManager::RebuildChildren() noexcept {
+    SyncTabWellHiding();
     visible_.Clear();
-    for (const auto& node : nodes_) {
+    for (auto it = nodes_.begin(); it != nodes_.end(); ++it) {
+        const Node& node = *it;
         if (node.kind != Kind::Stack || node.tabs.IsEmpty()) {
             continue;
         }
 
+        // 숨긴 묶음의 머리는 노출하지 않는다(탭 끌기 시작 자리 없음 — UE와 같다).
         for (usize k = 0; k < node.tabs.Size(); ++k) {
             const auto& header = tabs_[node.tabs[k]].header;
             StaticElementCast<DockTabHeader>(*header).SetForeground(k == node.selected);
-            (void)visible_.TryPushBack(header);
+            if (!node.hideTabWell) {
+                (void)visible_.TryPushBack(header);
+            }
         }
 
         (void)visible_.TryPushBack(tabs_[node.tabs[node.selected]].content);
+        // "Show Tabs" 단추는 내용 위에 겹친다(내용 다음 자식).
+        if (const UnhideButton* unhide = FindUnhideButton(it.Handle())) {
+            (void)visible_.TryPushBack(unhide->button);
+        }
+    }
+
+    // 열린 문맥 메뉴의 anchor는 입력 경로에 있어야 메뉴가 열린 채 남는다.
+    if (contextAnchor_ && contextAnchor_->Parent() == this) {
+        (void)visible_.TryPushBack(contextAnchor_);
     }
 
     InvalidateLayout();
@@ -753,7 +780,8 @@ Result<void> DockManager::Transfer(usize index, DockManager& destination, SlotHa
         return Result<void>::Failure(ErrorCode::Overflow);
     }
 
-    auto prepared = destination.visible_.TryEnsureCapacity(2 * (destination.tabs_.Size() + 1));
+    auto prepared =
+        destination.visible_.TryEnsureCapacity(DockVisibleCapacity(destination.tabs_.Size() + 1));
     if (!prepared) {
         return prepared;
     }

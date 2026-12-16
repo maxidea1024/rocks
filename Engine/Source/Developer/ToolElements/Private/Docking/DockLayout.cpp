@@ -140,6 +140,11 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
             }
 
             (void)writer.EndArray();
+            // 숨긴 묶음만 선택 키를 쓴다(판을 올리지 않는다 — 옛 배치는 키가 없어 보인다, 33.20절).
+            if (node.hideTabWell) {
+                (void)writer.Key("hideTabWell");
+                (void)writer.Bool(true);
+            }
         } else {
             (void)writer.String(node.kind == Kind::Horizontal ? "horizontal" : "vertical");
             (void)writer.Key("fraction");
@@ -329,7 +334,19 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            return RestoreStack(state, ids.View(), selected);
+            // 선택 키다: 없으면 보이고, 있으면 bool이어야 한다. 숨길 수 없는 묶음(탭 둘 이상)의
+            // 참은 RebuildChildren이 끈다(33.20절).
+            const auto hide = value.Find("hideTabWell");
+            if (hide.IsValid() && !hide.IsBool()) {
+                return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+            }
+
+            auto stack = RestoreStack(state, ids.View(), selected);
+            if (stack && !stack.Value().IsNull() && hide.IsValid() && hide.GetBool()) {
+                state.nodes[stack.Value()].hideTabWell = true;
+            }
+
+            return stack;
         }
 
         const auto ratio = value.Find("fraction");
