@@ -728,6 +728,16 @@ bool TerrainWorldSubsystem::HasMergeRequests(const Guid& terrainGuid) const noex
            (info->fullMerge_ != TerrainMergeKind::None || info->mergeRequests_.Count() != 0);
 }
 
+Result<void> TerrainWorldSubsystem::ClearModifiedProxies(const Guid& terrainGuid) noexcept {
+    TerrainInfo* info = FindMutableInfo(terrainGuid);
+    if (info == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    info->modifiedProxies_.Clear();
+    return Result<void>::Success();
+}
+
 void TerrainWorldSubsystem::RebuildLayers(TerrainInfo& info, const TerrainProxy* owner) noexcept {
     info.layers_.Clear();
     if (owner == nullptr) {

@@ -199,13 +199,18 @@ struct OpsSpawned {
 // 표준 순)를 놓는다(OpsScene과 에디터 레벨 World 시험 — Docs/Design/Terrain 5.7절 TN2d4c3).
 // painted면 칠 weight를 두고(OpsEditData), targets는 FinishSpawning 전에 주인 targetLayers에
 // 넣는다(칠 layer 사용 표 — TerrainInfo::LayerAt). 이름은 names로 만든다(world Registry의 이름
-// pool). terrainGuid는 지형 표지다(지형 둘을 놓는 시험이 바꾼다). 끝에 만들기의 병합 예약을
-// 비운다(world에 지형 색인이 없으면 NotFound). 실패해도 그때까지 놓은 객체는 out에 있다.
+// pool). terrainGuid는 지형 표지다(지형 둘을 놓는 시험이 바꾼다). level은 놓을 레벨이다(null이면
+// persistent level — 에디터 레벨 세션 시험은 열린 레벨을 넘겨 레벨 패키지에 둔다). 끝에 만들기의
+// 병합 예약을 비운다(world에 지형 색인이 없으면 NotFound). 실패해도 그때까지 놓은 객체는 out에
+// 있다.
 inline Result<void> OpsSpawnTerrain(World& world, NamePool& names, usize layerCount, bool painted,
                                     Span<const OpsTargetLayer> targets, OpsSpawned& out,
-                                    const Guid& terrainGuid = OpsTerrainGuid()) noexcept {
+                                    const Guid& terrainGuid = OpsTerrainGuid(),
+                                    ObjectHandle level = {}) noexcept {
     Allocator& objects = world.Objects().ObjectAllocator();
-    auto spawned = world.SpawnActorDeferred<Terrain>();
+    SpawnParams params;
+    params.level = level;
+    auto spawned = world.SpawnActorDeferred<Terrain>(params);
     if (!spawned) {
         return Result<void>::Failure(spawned.Error());
     }
@@ -321,6 +326,70 @@ inline Result<void> OpsSpawnTerrain(World& world, NamePool& names, usize layerCo
     return subsystem->TakeMergeRequests(terrainGuid, batch);
 }
 
+// 지연 spawn한 region(FinishSpawning 전)을 OpsTerrainGuid 지형의 오른쪽 칸 (1, 0) region으로
+// 채운다: proxy 값과 component 하나(OpsEditData — handle은 component). 기록 Spawn의 준비 단계도
+// 쓴다(Docs/Design/Terrain 5.7절 TN2d5 시험).
+inline Result<void> OpsFillRegion(World& world, ObjectHandle region, usize layerCount, bool painted,
+                                  ObjectHandle& component) noexcept {
+    const IntVec2 base{OpsQuads, 0};
+    if (auto set = world.With<TerrainProxy>(region,
+                                            [&](TerrainProxy& proxy) noexcept {
+                                                proxy.terrainGuid = OpsTerrainGuid();
+                                                proxy.sectionBase = base;
+                                                proxy.componentSizeQuads = OpsQuads;
+                                                proxy.subsectionSizeQuads = OpsQuads;
+                                                proxy.numSubsections = 1;
+                                            });
+        !set) {
+        return set;
+    }
+
+    auto added = world.AddComponent<TerrainComponent>(region);
+    if (!added) {
+        return Result<void>::Failure(added.Error());
+    }
+
+    component = added.Value();
+    return world.With<TerrainComponent>(
+        component, [&](TerrainComponent& value) noexcept -> Result<void> {
+            value.sectionBase = base;
+            return value.SetEditData(OpsEditData(layerCount, painted));
+        });
+}
+
+// world에 OpsSpawnTerrain 지형(OpsTerrainGuid)의 region 하나를 오른쪽 칸 (1, 0)에 놓는다(component
+// 하나 — OpsEditData). root는 원점에 두므로 에디터 데이터 빌드의 등록 맞추기가 옮기고 재저장
+// 목록에 넣는다(Docs/Design/Terrain 5.7절 TN2d5 시험). level은 OpsSpawnTerrain과 같다. 끝에
+// 병합 예약을 비운다(지형 색인이 없으면 NotFound). 실패해도 그때까지 놓은 handle은 region·
+// component에 있다.
+inline Result<void> OpsSpawnRegion(World& world, usize layerCount, bool painted,
+                                   ObjectHandle& region, ObjectHandle& component,
+                                   ObjectHandle level = {}) noexcept {
+    SpawnParams params;
+    params.level = level;
+    auto spawned = world.SpawnActorDeferred<TerrainRegion>(params);
+    if (!spawned) {
+        return Result<void>::Failure(spawned.Error());
+    }
+
+    region = spawned.Value();
+    if (auto filled = OpsFillRegion(world, region, layerCount, painted, component); !filled) {
+        return filled;
+    }
+
+    if (auto finished = world.FinishSpawning(region); !finished) {
+        return finished;
+    }
+
+    auto* subsystem = world.GetSubsystem<TerrainWorldSubsystem>();
+    if (subsystem == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    TerrainMergeBatch batch;
+    return subsystem->TakeMergeRequests(OpsTerrainGuid(), batch);
+}
+
 // 지형 장면이다: 주인 하나(component 하나)와 edit layer layerCount개(Base 표준·Splines
 // spline·Upper 표준 순). painted면 칠 weight를 두고(OpsEditData), withRegion이면 오른쪽 칸(1, 0)에
 // component 하나를 가진 region을 둔다. withNames가 거짓이면 World Registry에 이름 pool이 없다.
@@ -338,48 +407,7 @@ struct OpsScene {
     }
 
     Result<void> SpawnRegion(usize layerCount, bool painted) noexcept {
-        World& world = *fixture.world;
-        auto spawned = world.SpawnActorDeferred<TerrainRegion>();
-        if (!spawned) {
-            return Result<void>::Failure(spawned.Error());
-        }
-
-        region = spawned.Value();
-        const IntVec2 base{OpsQuads, 0};
-        if (auto set = world.With<TerrainProxy>(region,
-                                                [&](TerrainProxy& proxy) noexcept {
-                                                    proxy.terrainGuid = OpsTerrainGuid();
-                                                    proxy.sectionBase = base;
-                                                    proxy.componentSizeQuads = OpsQuads;
-                                                    proxy.subsectionSizeQuads = OpsQuads;
-                                                    proxy.numSubsections = 1;
-                                                });
-            !set) {
-            return set;
-        }
-
-        auto added = world.AddComponent<TerrainComponent>(region);
-        if (!added) {
-            return Result<void>::Failure(added.Error());
-        }
-
-        regionComponent = added.Value();
-        if (auto set = world.With<TerrainComponent>(
-                regionComponent,
-                [&](TerrainComponent& value) noexcept -> Result<void> {
-                    value.sectionBase = base;
-                    return value.SetEditData(OpsEditData(layerCount, painted));
-                });
-            !set) {
-            return set;
-        }
-
-        if (auto finished = world.FinishSpawning(region); !finished) {
-            return finished;
-        }
-
-        TerrainMergeBatch batch;
-        return Subsystem().TakeMergeRequests(OpsTerrainGuid(), batch);
+        return OpsSpawnRegion(*fixture.world, layerCount, painted, region, regionComponent);
     }
 
     Result<void> Spawn(usize layerCount, bool painted) noexcept {
