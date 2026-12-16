@@ -184,6 +184,11 @@ public:
     // 그 단계가 공유 기록부의 undo를 막는 시간을 줄인다. Reset이 성공하면 예약이 풀린다.
     void RequestReset() noexcept;
 
+    // 예약된 비우기(RequestReset)를 기록부가 쉬고 있으면 한다(쉬지 않으면 다시 미룬다). 기록부는
+    // End·Cancel·Undo·Redo·교체 구간 닫기 끝에 스스로 부른다. 기록부 밖에서 바쁜 구간을 끝낸
+    // 진입점(SpawnActorRecorded prepare — 40장 40.15절 3)이 기록·정리를 마친 뒤 부른다.
+    void ResetIfRequested() noexcept;
+
     bool ResetRequested() const noexcept {
         return resetRequested_;
     }
@@ -250,6 +255,32 @@ public:
         return replacing_;
     }
 
+    // 기록 Spawn의 준비 구간을 연다·닫는다(Docs/Design/RocksStrata/40-PeerRequests.ko.md 40.15절 3
+    // — UE SpawnActorDeferred와 FinishSpawning 사이의 설정). 보통 SpawnActorRecorded(…,
+    // SpawnPrepare) 진입점만 쓴다. 열린 동안 CheckStructuralEntry(열린 Transaction이 없어도 —
+    // NotFound보다 먼저 본다)·CheckCommandEntry·CheckIdle, Begin·BeginToken·Undo·Redo·Reset·장벽·
+    // DetachSelection·BeginObjectReplace가 Busy다 — prepare 안의 기록 진입점과 명령은 Busy로
+    // 돌아온다. 값 편집(EditObjects·EditField)은 관찰자가 거부할 수 없으므로(코어 EditObserver는
+    // void) 기록하지 않고 Error 로그로 알리며 위반을 표시한다(그 객체의 패키지는 기록 없는
+    // 변경으로 모은다 — prepare는 새 Actor의 필드를 직접 쓴다). 출처가 Undo인 편집(기록부 밖 코어
+    // 적용)도 같은 위반이고, 확보한 기록 자리를 쓰는 RecordStructural도 Busy다. 구간 동안 미룬
+    // 비우기(RequestReset)는 닫을 때 하지 않는다 — 진입점이 끝날 때 ResetIfRequested로 한다.
+    //
+    // 오류: 이미 열렸으면 Busy(열기), 구간에 값 편집 위반이 있었으면 Busy(닫기 — 구간은 닫힌다,
+    // 진입점은 Actor째 정리한다). 열지 않은 구간 닫기는 계약 위반이다(Fatal).
+    //
+    // 사용 예(진입점 안):
+    //   if (auto opened = history.BeginSpawnPrepare(); opened) {
+    //       auto prepared = prepare.function(world, actor, prepare.user);
+    //       auto closed = history.EndSpawnPrepare();   // 위반이면 Busy
+    //   }
+    Result<void> BeginSpawnPrepare() noexcept;
+    Result<void> EndSpawnPrepare() noexcept;
+
+    bool IsPreparingSpawn() const noexcept {
+        return preparing_;
+    }
+
     // undo 장벽이다(에셋 편집기를 연 동안 — 장벽 시점보다 앞으로는 undo하지 않는다, 중첩). 오류:
     // 적용 중·열린 Transaction이 있으면 Busy(닫힐 때 되살리는 장벽과 섞이지 않게), 할당 실패
     // OutOfMemory, 장벽 없는 Pop InvalidArgument.
@@ -287,7 +318,8 @@ public:
 
     // 구조 진입점의 첫 검사다(17.11절 ST4c3b — World를 바꾸기 전에 부른다). 오류: 열린
     // Transaction 없음 NotFound, 적용 중·열린 편집(관찰자 Before와 After 사이)·진행 중
-    // InteractiveEdit·배타 상호작용 Busy, 그 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
+    // InteractiveEdit·배타 상호작용 Busy, 객체 교체·Spawn 준비 구간 Busy(NotFound보다 먼저), 그
+    // 밖의 코어 편집 진입 거부(CheckEditEntry)는 그 오류.
     Result<void> CheckStructuralEntry() const noexcept;
 
     // 명령 진입 검사다(18.6절 1·2단계 — 명령 계층이 Transaction을 열기 전에 부른다). 코어 편집 진입
@@ -474,8 +506,6 @@ private:
     // 닫거나 취소한 Transaction의 떼어 둔 것을 되살린다 / 버린다.
     void RestoreRemoved() noexcept;
     void ReleaseRemoved() noexcept;
-    // 예약된 비우기를 쉬고 있으면 한다(End·Cancel·Undo·Redo 끝 — RequestReset).
-    void ResetIfRequested() noexcept;
     void Emit(TransactionEventKind kind, uint64 id, StringView title,
               Span<const ObjectHandle> revived = {}, Span<const ObjectHandle> removed = {},
               bool contentChanged = false, Span<const AssetId> packages = {},
@@ -555,6 +585,10 @@ private:
     // 구간 안에서 기록부가 바뀌었는지(RemapObjects)·남의 undo 적용을 보았는지다(닫을 때 통지).
     bool replaceChanged_ = false;
     bool replaceSawApply_ = false;
+    // 기록 Spawn 준비 구간이 열렸는지(BeginSpawnPrepare — 40장 40.15절 3)와 그 안에 값 편집이
+    // 있었는지다(닫을 때 Busy).
+    bool preparing_ = false;
+    bool prepareViolated_ = false;
     // 마지막 적용이 문서 내용을 바꿨는지다(값 객체를 썼거나 내용 구조 단계가 바꿈 — 18.7절).
     bool contentApplied_ = false;
     // ReserveStructural이 만들어 둔 단계 칸이다(RecordStructural이 뒤에서부터 쓴다).

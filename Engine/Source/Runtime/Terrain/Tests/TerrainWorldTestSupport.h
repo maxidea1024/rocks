@@ -17,8 +17,8 @@
 namespace rocks::test {
 
 // 지형 로그(category "Terrain")의 Info·Warning·Error 수를 센다. 지형 도구 로그(category
-// "TerrainTools" — World 병합 처리 시험)는 따로 세고, 마지막 도구 Warning의 렌더된 글을 둔다(거부
-// 이유 글 시험 — 버퍼보다 길면 앞부분만).
+// "TerrainTools" — World 병합 처리 시험)는 따로 세고, 마지막 도구 Warning·Error의 렌더된 글을
+// 둔다(거부 이유·실패 원인 글 시험 — 버퍼보다 길면 앞부분만).
 class TerrainTestLogCounter final : public RuntimeLogSink {
 public:
     static constexpr usize WarningTextCapacity = 512;
@@ -27,16 +27,10 @@ public:
         if (event.category == StringView("TerrainTools")) {
             if (event.level == LogLevel::Warning) {
                 ++toolWarnings;
-                const usize bytes = event.message.ByteCount() < WarningTextCapacity
-                                        ? event.message.ByteCount()
-                                        : WarningTextCapacity;
-                for (usize index = 0; index < bytes; ++index) {
-                    lastToolWarning[index] = event.message.Data()[index];
-                }
-
-                lastToolWarningBytes = bytes;
+                lastToolWarningBytes = CopyText(event.message, lastToolWarning);
             } else if (event.level == LogLevel::Error) {
                 ++toolErrors;
+                lastToolErrorBytes = CopyText(event.message, lastToolError);
             }
 
             return Result<void>::Success();
@@ -64,6 +58,20 @@ public:
     uint32 toolErrors = 0;
     char lastToolWarning[WarningTextCapacity] = {};
     usize lastToolWarningBytes = 0;
+    char lastToolError[WarningTextCapacity] = {};
+    usize lastToolErrorBytes = 0;
+
+private:
+    // message의 앞 WarningTextCapacity byte까지를 out에 옮기고 옮긴 byte 수를 돌려준다.
+    static usize CopyText(StringView message, char (&out)[WarningTextCapacity]) noexcept {
+        const usize bytes =
+            message.ByteCount() < WarningTextCapacity ? message.ByteCount() : WarningTextCapacity;
+        for (usize index = 0; index < bytes; ++index) {
+            out[index] = message.Data()[index];
+        }
+
+        return bytes;
+    }
 };
 
 // 시험 동안 Manual LogSystem에 counter를 붙여 전역 대상으로 설치한다.
@@ -116,6 +124,12 @@ struct TerrainTestLogs {
     StringView LastToolWarning() noexcept {
         (void)logs.Pump();
         return StringView(counter.lastToolWarning, counter.lastToolWarningBytes);
+    }
+
+    // 마지막 지형 도구 Error의 렌더된 글이다(다음 Pump까지 유효).
+    StringView LastToolError() noexcept {
+        (void)logs.Pump();
+        return StringView(counter.lastToolError, counter.lastToolErrorBytes);
     }
 
     SystemAllocator allocator;

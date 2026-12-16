@@ -156,6 +156,8 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
     (void)writer.UInt64(result.paintingElements);
     (void)writer.Key("expectedPaintingElements");
     (void)writer.UInt64(result.expectedPaintingElements);
+    (void)writer.Key("warmupIdleFrames");
+    (void)writer.UInt64(result.warmupIdleFrames);
     // 다른 프로세스 부하는 읽지 못한 플랫폼이면 null이다(50.6절 UB3c).
     (void)writer.Key("otherCpuLoad");
     if (result.cpuLoadKnown) {
@@ -167,6 +169,20 @@ void WriteBudgetCase(JsonWriter& writer, const BudgetCaseResult& result) noexcep
     (void)writer.Key("otherCpuLoadPeak");
     if (result.cpuLoadKnown) {
         (void)writer.Double(result.otherCpuLoadPeak);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadIntervals");
+    if (result.cpuLoadKnown) {
+        (void)writer.UInt64(result.otherCpuLoadIntervals);
+    } else {
+        (void)writer.Null();
+    }
+
+    (void)writer.Key("otherCpuLoadWindowMs");
+    if (result.cpuLoadKnown) {
+        (void)writer.Double(result.otherCpuLoadWindowMilliseconds);
     } else {
         (void)writer.Null();
     }
@@ -288,11 +304,21 @@ void LogBudget(const BudgetRunInfo& info, Span<const BudgetCaseResult> cases) no
                   result.laneResidual.p95, result.gpuBusy.p50, result.gpuBusy.p95,
                   result.gpuBusy.maximum, result.gpuSpan.p95, result.recordingsPerFrame,
                   result.timestampInvalid);
-        if (result.cpuLoadKnown) {
+        if (result.cpuLoadKnown && result.otherCpuLoadIntervals == 0) {
             Log::Info(LogUiDemo,
                       "Budget {Scene}/{Case}: other processes used {Load:.3f} of the machine CPU "
-                      "time (peak interval {Peak:.3f})",
-                      info.scene, result.name, result.otherCpuLoad, result.otherCpuLoadPeak);
+                      "time in {Window:.0f} ms (no full interval, so the peak is the average; "
+                      "{Idle} idle warm-up frames)",
+                      info.scene, result.name, result.otherCpuLoad,
+                      result.otherCpuLoadWindowMilliseconds, result.warmupIdleFrames);
+        } else if (result.cpuLoadKnown) {
+            Log::Info(LogUiDemo,
+                      "Budget {Scene}/{Case}: other processes used {Load:.3f} of the machine CPU "
+                      "time in {Window:.0f} ms (peak {Peak:.3f} over {Intervals} full intervals; "
+                      "{Idle} idle warm-up frames)",
+                      info.scene, result.name, result.otherCpuLoad,
+                      result.otherCpuLoadWindowMilliseconds, result.otherCpuLoadPeak,
+                      result.otherCpuLoadIntervals, result.warmupIdleFrames);
         }
 
         for (usize index = 0; index < result.gpuPassCount; ++index) {
@@ -337,6 +363,8 @@ Result<void> WriteBudgetReport(Allocator& allocator, StringView directory, Strin
     (void)writer.String(info.threadLane ? StringView("Thread") : StringView("Inline"));
     (void)writer.Key("warmupFrames");
     (void)writer.UInt64(info.warmupFrames);
+    (void)writer.Key("minimumWarmupMs");
+    (void)writer.UInt64(info.minimumWarmupMilliseconds);
     (void)writer.Key("frames");
     (void)writer.UInt64(info.frames);
     (void)writer.Key("window");

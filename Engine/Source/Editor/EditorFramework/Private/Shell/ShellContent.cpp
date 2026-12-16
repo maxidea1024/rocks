@@ -268,11 +268,15 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
     auto drawers =
         SharedPtr<ui::DrawerBar>::TryMake(allocator, allocator, shaper, ui::DefaultDrawerStyle());
-    if (!statusRow || !drawers) {
-        return Result<ShellContent>::Failure(!statusRow ? statusRow.Error() : drawers.Error());
+    auto statusToolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    if (!statusRow || !drawers || !statusToolBar) {
+        return Result<ShellContent>::Failure(!statusRow ? statusRow.Error()
+                                             : !drawers ? drawers.Error()
+                                                        : statusToolBar.Error());
     }
 
-    // 왼쪽 서랍 단추 줄(UE 상태 표시줄 Content Drawer·Output Log), 상태 글, 오른쪽 진행 영역이다.
+    // 왼쪽 서랍 단추 줄(UE 상태 표시줄 Content Drawer·Output Log), 상태 글, 도구 막대, 오른쪽 진행
+    // 영역이다.
     Result<void> rowAdded = statusRow.Value()->TryAddSlot(
         drawers.Value(), ui::StackSlot{.alignment = ui::StackAlignment::Center});
     if (rowAdded) {
@@ -281,6 +285,11 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                                                .weight = 1.0f,
                                                .before = StatusBarDrawerGap,
                                                .alignment = ui::StackAlignment::Center});
+    }
+
+    if (rowAdded) {
+        rowAdded = statusRow.Value()->TryAddSlot(
+            statusToolBar.Value(), ui::StackSlot{.alignment = ui::StackAlignment::Center});
     }
 
     if (rowAdded) {
@@ -297,6 +306,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     content.statusText = statusLabel.Value();
+    content.statusToolBar = statusToolBar.Value();
     content.progress = progress.Value();
 
     // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
