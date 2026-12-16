@@ -358,6 +358,13 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
         PrepareStiffness(animDrive.damping, config.animDriveDamping, dt, iterationCount);
     }
 
+    // 12.4.2절: collision spring init은 anim drive 뒤·구 init 앞이다(x로 해시를 만들고 제약을
+    // 찾는다).
+    ClothCollisionSprings& springs = lod.collisionSprings;
+    if (springs.enabled) {
+        InitCollisionSprings(state, springs, lod.offset);
+    }
+
     // 12.3.2절: 자기 충돌 구 init은 anim drive 뒤·tether 앞이다(x로 쌍을 찾는다). 강성은 Step마다
     // 설정을 읽는다(UE Animatable). 쌍 목록을 늘리지 못하면 이 substep은 구 규칙 없이 진행한다
     // (CXD26).
@@ -384,7 +391,8 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
     const bool collides = cloth.collisionShapes.Size() != 0 || state.externalShapes.Size() != 0;
     const float thickness = config.collisionThickness * cloth.meshScale;
 
-    // 반복마다 구속 규칙 → 충돌 규칙 → 충돌 뒤 규칙(자기 충돌 구 — 12.3.2절)이다(9.3절 순서).
+    // 반복마다 구속 규칙 → 충돌 규칙 → 충돌 뒤 규칙(collision spring — 12.4.2절, 자기 충돌 구 —
+    // 12.3.2절)이다(9.3절 순서).
     for (uint32 iteration = 0; iteration < iterationCount; ++iteration) {
         if (edgeSprings.enabled) {
             ApplySprings(state, edgeSprings);
@@ -421,6 +429,10 @@ Result<void> AdvanceOneTimeStep(ClothSolverState& state, const ClothSolverCloth&
             } else {
                 ApplyClothCollisions(state, cloth, lod, dt, thickness, config.frictionCoefficient);
             }
+        }
+
+        if (springs.constraintCount != 0) {
+            ApplyCollisionSprings(state, springs);
         }
 
         if (spheres.pairs.Size() != 0) {
