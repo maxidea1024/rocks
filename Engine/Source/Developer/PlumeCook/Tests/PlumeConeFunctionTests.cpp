@@ -187,7 +187,9 @@ struct ConeProperty {
 
 // 무작위 모드(Simulation Defaults — VM 난수)로 많은 행을 돌려 성질을 본다(평평한 끝 거짓).
 void ConePropertyCheck(const ConeProperty& test) noexcept {
-    BenchFunctionEmitter function;
+    ModuleBench scripts;
+    REQUIRE(scripts.ImportAll());
+    BenchFunctionEmitter function(scripts);
     ConeCall(function, test.call,
              ConeNames{ConeCallName, ConeVectorName, ConeNormalName, ConeTangentName});
     BenchFunctionCompile compiled(function, false);

@@ -12,7 +12,7 @@
 // UE 검색 점수, 명령 만들기(격자 맞춤·입력 핀 밀기 경계·자동 잇기·사이 끼우기·끈 핀 둘·이을 핀
 // 없음·도메인 항목·오류).
 using namespace rocks;
-namespace graph_actions_tests_file {
+namespace rocks::nodegraph_tools_test::graph_actions_tests_file {
 
 using namespace rocks::nodegraph_tools_test;
 
@@ -450,9 +450,9 @@ GraphActionEntry Entry(StringView name, StringView category, StringView keywords
     return entry;
 }
 
-} // namespace graph_actions_tests_file
+} // namespace rocks::nodegraph_tools_test::graph_actions_tests_file
 
-using namespace graph_actions_tests_file;
+using namespace rocks::nodegraph_tools_test::graph_actions_tests_file;
 
 TEST(GraphActions_ListNodeTypes) {
     MenuEnv menu;

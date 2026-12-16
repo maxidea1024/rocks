@@ -170,7 +170,9 @@ constexpr VmVec3 DistanceEnd{{4.0f, 6.0f, 3.0f}};
 // Saturate Float: −1·0.5·2 → 0·0.5·1. 입자 단계(Particle switch → CPUSim), 이미터 단계(Emitter
 // switch → CPUSim — 시스템 스크립트 안), 시스템 단계(System switch) 모두 CPU 길이다.
 TEST(PlumeCook_DistanceSaturateFloatStages) {
-    BenchFunctionEmitter function;
+    ModuleBench scripts;
+    REQUIRE(scripts.ImportAll());
+    BenchFunctionEmitter function(scripts);
     for (usize index = 0; index < DistanceSaturateCases; ++index) {
         function.spawn.Store(DistanceSaturateCall(function.emitter.doc,
                                                   DistanceSaturateCalls[index],
