@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/Compiler.h>
 #include <Meta/Annotations.h>
 #include <World/World.h>
 #include <World/WorldSettings.h>
@@ -79,6 +80,43 @@ public:
 
     // 반사 밖 시험 값이다: OnDestroy가 본 유효 WorldSettings를 쓸 곳(시험 소유).
     ROCKS_NATIVE() ObjectHandle* destroySink = nullptr;
+};
+
+// EditorOnly 필드가 있는 WorldSettings 파생 fixture다(쿠킹 본문에서 그 필드가 빠지는지 — Docs/
+// Design/WorldSettings 6.4절 WT2, 굽기 설정 필드(IG3)가 생기기 전).
+ROCKS_CLASS()
+class EditorNoteWorldSettings final : public WorldSettings {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit EditorNoteWorldSettings(Allocator& allocator) noexcept : WorldSettings(allocator) {
+    }
+
+#if ROCKS_WITH_EDITOR_DATA
+    // 편집기 전용 값이다(쿠킹이 뺀다).
+    ROCKS_PROPERTY(EditorOnly) int32 editorNote = 0;
+#endif
+    // 게임에도 남는 값이다.
+    ROCKS_PROPERTY() int32 gameValue = 0;
+};
+
+// SignalWorldSettings 생성자가 받은 allocator에 생성을 알리는 할당 tag다(시험 allocator가 이 tag를
+// 보면 다음 할당을 실패시킨다 — 일반 allocator는 1 byte를 주고 생성자가 곧 놓는다).
+inline constexpr uint32 WorldSettingsConstructedTag = 0x57534354u;
+
+// 생성될 때 받은 allocator(World registry의 것)에 WorldSettingsConstructedTag 할당으로 생성을
+// 알리는 WorldSettings 파생 fixture다(편집 열기 수리가 새 WorldSettings를 만든 바로 뒤의 할당
+// 실패를 결정적으로 만든다 — Docs/Design/WorldSettings 6.4절 WT2 수리 실패).
+ROCKS_CLASS()
+class SignalWorldSettings final : public WorldSettings {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit SignalWorldSettings(Allocator& allocator) noexcept : WorldSettings(allocator) {
+        if (auto signal = allocator.Allocate(1, 1, WorldSettingsConstructedTag); signal) {
+            (void)allocator.Deallocate(signal.Value());
+        }
+    }
 };
 
 // 추상 WorldSettings 파생 fixture다(설정 클래스·WorldDesc::worldSettingsType 거부).

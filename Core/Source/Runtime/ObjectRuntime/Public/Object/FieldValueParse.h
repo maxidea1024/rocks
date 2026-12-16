@@ -383,6 +383,7 @@ inline Result<void> ReadValueWire(ArchiveReader& reader, FieldDecodeContext& con
     case ValueKind::Set:
     case ValueKind::StaticArray:
     case ValueKind::InstancedStruct:
+    case ValueKind::PropertyBag:
     case ValueKind::Opaque:
         break;
     }

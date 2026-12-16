@@ -23,6 +23,9 @@
 //   #define DIRECT_LIGHTING_TRANSMISSION 1    // Deferred 조명만(UE USE_TRANSMISSION profile 투과 — 32.6.19절)
 //   #define DIRECT_LIGHTING_CONTACT_SHADOWS 1 // Deferred 조명만(UE SUPPORT_CONTACT_SHADOWS — 34.2절 RS10e, 장면
 //                                             // 텍스처 이름 CONTACT_SHADOW_*는 Deferred/ContactShadows.rsh)
+//   #define DIRECT_LIGHTING_CLOUD_SHADOW 1    // Deferred 조명만(44.5d절 VC4b3 — 대기 광원 directional에 구름
+//                                             // 그림자 맵 표본을 곱한다, CloudShadowSampling 상수와
+//                                             // cloudShadowMaps 묶음·Fog/VolumetricCloudShadowSample.rsh를 먼저)
 //   #include "/Engine/Private/Lighting/DirectLighting.rsh"
 //
 // 사용 예(Deferred 조명 pass — 해독한 GBuffer 표면):
@@ -56,6 +59,12 @@
 
 #ifndef DIRECT_LIGHTING_CONTACT_SHADOWS
 #define DIRECT_LIGHTING_CONTACT_SHADOWS 0
+#endif
+
+// 표면 구름 그림자(44.5d절 VC4b3 — UE GetAtmosphereAndCloudAttenuation)다: 0 없음, 1 픽셀마다 맵 표본
+// (Deferred 조명 PS).
+#ifndef DIRECT_LIGHTING_CLOUD_SHADOW
+#define DIRECT_LIGHTING_CLOUD_SHADOW 0
 #endif
 
 // 볼륨 안개 광원 칸(10 — Renderer 40.5b절 VF2)을 읽는가다(볼륨 안개 산란 CS만 켠다).
@@ -1469,6 +1478,22 @@ struct DirectLightingSurface {
     float gbufferAmbientOcclusion;
 };
 
+#if DIRECT_LIGHTING_CLOUD_SHADOW
+// 광원 데이터 번호 lightIndex인 directional의 표면 구름 그림자다(44.5d절 VC4b3 — UE
+// DeferredLightPixelShaders.usf:198–205). 상수 cloudShadowLights x·y가 대기 광원 0·1의 번호(없으면 음수)이고
+// lerp(1, T(P), 표면 강도)다. 다른 광원은 1이다.
+float DirectLightingCloudShadow(uint lightIndex, float3 P) {
+    float cloud = 1.0;
+    if (cloudShadowLights.x >= 0.0 && lightIndex == (uint)(cloudShadowLights.x + 0.5)) {
+        cloud = lerp(1.0, SampleCloudShadowTransmittance(0u, P), cloudShadowSampling0.y);
+    } else if (cloudShadowLights.y >= 0.0 && lightIndex == (uint)(cloudShadowLights.y + 0.5)) {
+        cloud = lerp(1.0, SampleCloudShadowTransmittance(1u, P), cloudShadowSampling1.y);
+    }
+
+    return cloud;
+}
+#endif
+
 // 광원 기여를 확산·반사 몫마다 더한다.
 void AccumulateLightingSplit(inout LightingSplit total, LightingSplit light) {
     total.diffuse += light.diffuse;
@@ -1518,10 +1543,19 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
             lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
         }
 
-        AccumulateLightingSplit(lighting, ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V,
-                                                                   viewDepth, surface.ambientOcclusion,
-                                                                   surface.gbufferAmbientOcclusion, profileLobes,
-                                                                   profileTransmission, surface.svPosition));
+        LightingSplit contribution =
+            ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V, viewDepth,
+                                     surface.ambientOcclusion, surface.gbufferAmbientOcclusion, profileLobes,
+                                     profileTransmission, surface.svPosition);
+#if DIRECT_LIGHTING_CLOUD_SHADOW
+        // 구름 그림자는 광원 감쇠 전체(확산·투과·반사)에 곱한다(UE AttenuationRGB).
+        if (item < directionalCount) {
+            const float cloud = DirectLightingCloudShadow(lightIndex, P);
+            contribution.diffuse *= cloud;
+            contribution.specular *= cloud;
+        }
+#endif
+        AccumulateLightingSplit(lighting, contribution);
     }
 
     return lighting;

@@ -169,8 +169,12 @@ Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body
 
 Result<void> TryoutSession::PopulateTryoutWorld(World& world, void* context) noexcept {
     auto* session = static_cast<TryoutSession*>(context);
+    // Tryout 쪽 binder는 이 World의 Sparks session이 묶는다(LevelPackage 3.7절 LP8b) — Sparks
+    // EI6f3b2가 ScriptWorldRegistryBinder로 넘긴다. 그때까지 묶지 않는다(Sparks 클래스 노드는
+    // WrongContext로 편입 실패).
+    const LevelScriptRegistryBinder* binder = nullptr;
     auto adopted =
-        AdoptTryoutLevel(session->allocator_, world, session->body_, &session->diagnostic_);
+        AdoptTryoutLevel(session->allocator_, world, session->body_, binder, &session->diagnostic_);
     if (!adopted) {
         return Result<void>::Failure(adopted.Error());
     }

@@ -136,6 +136,7 @@ Result<void> EditorAssetSession::Open(const EditorAssetSessionConfig& config) no
     // 임포터 표는 서비스가, 번역기는 세션이 쥔다(23장 STD51 — 번역은 세션이 직접 부른다).
     service.importers = config.importers;
     types_ = config.types;
+    worldSettingsType_ = config.worldSettingsType;
     importers_ = config.importers;
     translator_ = config.importTranslator;
     auto made = UniquePtr<AssetService>::TryMake(*allocator_, *allocator_, layout_, service);

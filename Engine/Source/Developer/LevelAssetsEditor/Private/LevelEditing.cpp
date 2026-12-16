@@ -901,7 +901,7 @@ Result<LevelSaveResult> SaveLevelCopy(Allocator& allocator, EditorPackageSet& se
 }
 
 Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, World& world,
-                                  AssetId asset, AssetDiagnostic* failure) noexcept {
+                                  AssetId asset, AssetDiagnostic* failure, bool main) noexcept {
     using Out = LevelOpenResult;
     auto package = OpenPackage(set, asset, failure);
     if (!package) {
@@ -1010,11 +1010,21 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     // hook이 원형 공급으로 패키지를 열 수 있다(Docs/Design/Prefab 14.7절 PF5e2).
     LevelAdoptOptions adopt;
     adopt.levelAsset = asset;
+    adopt.main = main;
     LevelOpenComponentRead componentRead{allocator, world, asset, componentPending.View(),
                                          stage.Value()->SkippedNodes()};
-    auto adopted =
-        AdoptLevelBody(allocator, world, *stage.Value(), Move(adopt), LevelBodyAdoptChecks{},
-                       LevelBodyLoaded{&ApplyLevelOpenComponentData, &componentRead});
+    // 편집 World는 편입 전에 WorldSettings를 수리한다(Docs/Design/WorldSettings 4.3절).
+    LevelBodyAdoptChecks checks;
+    checks.level = asset;
+    checks.repairWorldSettings = world.Kind() == WorldKind::Editor;
+    auto prepared = PrepareLevelBody(allocator, world, *stage.Value(), Move(adopt), checks,
+                                     LevelBodyLoaded{&ApplyLevelOpenComponentData, &componentRead});
+    if (!prepared) {
+        return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, prepared.Error(), asset);
+    }
+
+    const LevelWorldSettingsRepair repair = prepared.Value().WorldSettingsRepair();
+    auto adopted = AdoptPreparedLevel(world, Move(prepared.Value()));
     if (!adopted) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, adopted.Error(), asset);
     }
@@ -1028,6 +1038,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.failedPlacements = adopted.Value().failedPlacements;
     result.orphanedReferences = adopted.Value().orphanedReferences;
     result.failedComponentData = componentRead.match.failed;
+    result.worldSettingsRepair = repair;
     // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게).
     // 펼치지 못한 배치만으로는 아니다: 배치 hook 계약상 저장 sync가 그 원소를 원래 byte 그대로 다시
     // 내거나 저장을 거부하고(hook이 통째로 실패하면 World가 저장 sync를 거부한다), hook·sync가 없는
@@ -1047,7 +1058,16 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
                       result.droppedEntries != 0 || result.failedActors != 0 ||
                       result.unkeptPlacements != 0 || result.failedComponentData != 0 ||
-                      orphanedByFailedPlacement;
+                      orphanedByFailedPlacement || repair.droppedFields != 0;
+    // 수리로 클래스를 바꾸며 옛 값을 버렸으면 읽기 전용이다(값을 잃은 채 저장되지 않게 —
+    // WorldSettings 4.3절). 두 길: 설정 클래스를 되돌리거나 읽기 전용을 풀고 그대로 저장한다.
+    if (repair.droppedFields != 0) {
+        Log::Warning(LogLevelEditing,
+                     "Level {Level} opened read-only: replacing its WorldSettings class dropped "
+                     "{Dropped} values; restore the project WorldSettings class to keep them, or "
+                     "clear read-only and save to accept the loss",
+                     asset.value, repair.droppedFields);
+    }
     if (result.readOnly) {
         Log::Warning(LogLevelEditing,
                      "Level {Level} opened read-only ({Skipped} objects skipped, {Dropped} entries "
@@ -1065,6 +1085,13 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
                      "Level {Level} has {FailedPlacements} placements that could not be expanded; "
                      "they are kept and saved unchanged",
                      asset.value, result.failedPlacements);
+    }
+
+    // 수리가 본문을 고쳤으면 다시 저장해야 한다(0번 옮김만이어도 저장 byte가 바뀐다 — 4.3절).
+    if (repair.Changed() && !result.readOnly) {
+        if (auto marked = set.MarkDirty(asset); !marked) {
+            return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, marked.Error(), asset);
+        }
     }
 
     return Result<Out>::Success(result);

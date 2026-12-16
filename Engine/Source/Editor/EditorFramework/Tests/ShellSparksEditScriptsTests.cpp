@@ -136,6 +136,8 @@ constexpr StringView EditAssetsText = "Sparks scripts that use assets cannot loa
 constexpr StringView EditReopenText = "Reopen the level to apply the Sparks changes";
 constexpr StringView EditReloadFailedText =
     "Sparks reload failed in the level editor — previous revision kept";
+constexpr StringView EditRebuildBlockedText =
+    "Sparks scripts could not be rebuilt — close the objects that use them or restart the editor";
 
 // 알림 글자 폭과 시험 창 크기다(셰이핑 결과는 보지 않는다).
 constexpr float EditGlyphAdvance = 8.0f;
@@ -657,6 +659,11 @@ TEST(ShellSparksEditScripts_BindFailureNotifiesOnce) {
     CHECK(bench.list->Count() == 1);
     CHECK(bench.LastNoticeIs(EditAssetsText, ui::NotificationCompletionState::Fail));
     CHECK(logs.Errors() == 1);
+    // 고칠 수 없는 원인(셸 AssetManager 없음)은 표지를 세우지 않는다 — 다음 저장 compile이 세운다
+    // (리뷰 N1).
+    CHECK(!bench.edit.RebuildPending());
+    bench.SaveCompiled();
+    CHECK(bench.edit.RebuildPending());
 }
 
 // drain 불완전(rm-D2): drain 전에 적용이 두 번이면(시험이 session에 직접 적용) 기록부가 비고
@@ -740,6 +747,52 @@ TEST(ShellSparksEditScripts_ReloadFailureNotifiesOnce) {
     CHECK(bench.edit.Session() == session);
     CHECK(session->ModuleCount() == 1);
     CHECK(!bench.edit.RebuildPending());
+}
+
+// 막힌 다시 세우기(S3·리뷰 S1·S2): 옛 클래스 해제가 Busy(시험이 그 형 lease를 쥔다)면 옛 host를
+// 닫는 중으로 쥐고 표에서 뺀다 — "다시 열기" 알림을 닫고 막힘 알림 하나를 띄우며 표지는 남는다.
+// lease를 놓은 뒤 다음 기회(레벨 없는 저장 compile)가 옛 host를 닫고 새 host를 세운다(같은 TypeId
+// 다시 등록).
+TEST(ShellSparksEditScripts_BlockedRebuildRetries) {
+    Logs logs;
+    EditBench bench("blocked");
+    REQUIRE(bench.Make());
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.Start();
+    REQUIRE(bench.Open());
+    REQUIRE(!bench.SpawnMarker().IsNull());
+    REQUIRE(bench.folder.WriteList(EditEmptyList));
+    bench.SaveCompiled();
+    REQUIRE(bench.edit.RebuildPending());
+    CHECK(bench.HasOpenNotice(EditReopenText));
+
+    {
+        auto lease = bench.env.types.Acquire(EditMarkerType);
+        REQUIRE(lease);
+        REQUIRE(bench.scene.levels->Close(true));
+        CHECK(bench.edit.RebuildPending());
+        CHECK(bench.edit.Session() == nullptr);
+        CHECK(bench.outer.Lookup().find(bench.outer.Lookup().context,
+                                        SubsystemKeyOf<ScriptSession>()) == nullptr);
+        CHECK(bench.OpenNotices() == 1);
+        CHECK(bench.HasOpenNotice(EditRebuildBlockedText));
+        CHECK(!bench.HasOpenNotice(EditReopenText));
+        CHECK(logs.Contains("could not be rebuilt"));
+        // 막힌 동안 다시 해 봐도 알림은 하나다.
+        bench.SaveCompiled();
+        CHECK(bench.OpenNotices() == 1);
+        CHECK(bench.edit.Session() == nullptr);
+    }
+
+    REQUIRE(bench.Write(bench.firstModule));
+    bench.SaveCompiled();
+    CHECK(!bench.edit.RebuildPending());
+    REQUIRE(bench.edit.Session() != nullptr);
+    CHECK(bench.edit.Session()->ModuleCount() == 1);
+    CHECK(bench.OpenNotices() == 0);
+    REQUIRE(bench.Open());
+    CHECK(bench.edit.Session()->BoundWorld() == &bench.LevelWorld());
+    CHECK(!bench.SpawnMarker().IsNull());
 }
 
 // 종료(f3-D9): 셸이 닫히기 시작한 뒤의 World 끝은 표지가 있어도 다시 세우지 않는다.

@@ -70,7 +70,7 @@
   - 새 레벨에 하나·0번, 저장·다시 열기 왕복이 같은 byte.
   - 저장·쿠커 검사 위반(없음·둘·0번 아님) `InvalidArgument`, `CookedLoad` 위반 `CorruptData`(편입 안 함), Tryout 복제 위반 `InvalidArgument`.
   - 편집 열기 수리 → Warning·dirty(0번 옮김만이면 dirty만), 값 잃는 교체 → 읽기 전용, 수리 실패 → 열기 실패·객체 회수.
-  - `NewLevelAsset`에 Sparks 파생 설정 클래스 → 그 클래스로 인코딩·다시 열기.
+  - `NewLevelAsset`에 Sparks 파생 설정 클래스 → 그 클래스로 인코딩·다시 열기. Sparks 클래스가 레벨 본문에 들어가는 길(레벨 패키지 LP8b — Sparks EI6f3b)이 아직 없으므로 그때 더한다. 그 전에는 native 파생 클래스(`ArenaWorldSettings`)로 같은 왕복을 본다.
   - 쿠킹 본문에서 EditorOnly 필드가 빠짐(IG3 필드가 생기기 전에는 시험 전용 파생 클래스의 EditorOnly 필드로).
   - `PrepareLevelBody`: Commit 뒤 편입 전 handle, 허가를 놓음(prepare 뒤 `Shutdown`이 Busy 아님), `PreparedLevel` 소멸 → 객체 회수·lease 놓음, `AdoptPreparedLevel`이 주 Level로 편입·배치 펼치기·참조 되살리기(`AdoptLevelBody` 결과와 같음).
   - `PrepareLevelNow`: 쿠킹 맵을 한 호출로 준비(componentData 적용 포함), 실패 단계별 오류.
@@ -120,3 +120,4 @@
 - 개정 2(2026-12-16): 리뷰 반영(6.6절). 수리를 편집 World 편입 전으로, `PreparedLevel`, Director 순위 UE대로, 파괴 경로 표, 중력 기준, 필드 이름 규칙.
 - 개정 3(2026-12-16): WT1 구현에 맞춤. 알림은 listener 함수(`AddWorldSettingsListener` — 재생성 listener와 같은 꼴), 전체 정리는 WorldSettings를 마지막에 파괴(정리 뒤 유효 null), 파괴 경로 표에 API 밖 파괴 행, 재생성은 자리를 채울 때 Level 레코드 handle을 바꾸고 묶음 끝에 이벤트 한 번(새 Actor는 늘 0번, 파생 아님 `InvalidArgument`), `droppedFields`는 옮기지 못한 기본값 아닌 값의 수, `WithWorldSettings`는 비const, Engine 시작 단계 `WorldClasses`와 절·값 없음의 기본 클래스, `ClassReferenceTextFailureReason`(ObjectRuntime 공용 문구). WT1 리뷰 반영: 전체 정리는 세 단계(다른 Actor → 다른 Level의 WorldSettings → persistent 것, 단계마다 정리 hook까지), listener는 hook 범위·중첩 바뀜은 바깥 알림 뒤 다시, 수리는 끼우기를 먼저(할당 실패면 본문 그대로), 편입은 그래프 정리 뒤 WorldSettings 생성 마침, 생성 되돌리기·Tick 우회 파괴 복구도 WorldSettings를 정리.
 - 개정 4(2026-12-16): 아웃라이너 숨김·레벨 선택 명령 제외를 WT4에서 WT1로 옮김(5.3절 — WT1이 편집 Level 0번에 WorldSettings를 두므로 그대로 두면 아웃라이너·Select All에 드러난다). WT4에는 선택 API 거부·삭제·교체 알림·Inspector 객체 후보가 남는다.
+- 개정 5(2026-12-16): WT2 착수 — `NewLevelAsset`의 `worldSettingsType` 인자 자리, World 정적 함수 `World::AddNewLevelWorldSettings`·`IsWorldSettingsClass`·`WorldSettingsType()`, 편집기 설정 두 칸(`EditorAssetSessionConfig`·`EditorLevelSessionConfig::worldSettingsType` — 셸 해석은 WT4), 저장 검증 진단 셋(`MissingWorldSettings`·`DuplicateWorldSettings`·`WorldSettingsNotFirst` — 레벨 패키지 6.4절), `PreparedLevel`은 stage를 쥐지 않음, prepare의 허가는 수리 뒤·콜백 전에 놓음(4.4절 1).

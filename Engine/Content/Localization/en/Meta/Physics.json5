@@ -60,6 +60,10 @@
       "source": "Chaos Physics",
       "context": "Category Chaos Physics"
     },
+    "5eb689bc-3cdc-c4b0-06b0-ed300ef453a4": {
+      "source": "Max delta time in seconds that the physics simulation is allowed to take in a single frame.",
+      "context": "rocks::PhysicsSettings::maxPhysicsDeltaTime Help"
+    },
     "79278a7e-6355-c676-9c13-a1d81d342a64": {
       "source": "Restitution Threshold",
       "context": "rocks::PhysicsSettings::restitutionThreshold DisplayName"
@@ -67,6 +71,10 @@
     "7e3161a0-8e8d-e4ed-6722-c69ae9e1c512": {
       "source": "Contacts closing slower than this value times the step time do not bounce.",
       "context": "rocks::PhysicsSettings::restitutionThreshold Help"
+    },
+    "8dc6d5ff-2a69-2755-6530-8d0c0a28fc06": {
+      "source": "Framerate",
+      "context": "Category Framerate"
     },
     "9ceb24d9-c1b6-cc7b-e517-4b7696ca1dcc": {
       "source": "Collision Margin Max",
@@ -83,6 +91,10 @@
     "ad5766e6-0c82-c63c-ddae-a260dc1ee468": {
       "source": "Max Body Pairs",
       "context": "rocks::PhysicsSettings::maxBodyPairs DisplayName"
+    },
+    "b6e551e8-272f-bdef-bdbb-2c586e766155": {
+      "source": "Max Physics Delta Time",
+      "context": "rocks::PhysicsSettings::maxPhysicsDeltaTime DisplayName"
     },
     "cfbdf618-38c5-f062-b394-e71b21452dfa": {
       "source": "XYPlane",

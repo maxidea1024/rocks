@@ -186,7 +186,7 @@
                 "hidden": false,
                 "name": "Coordinate Space",
                 "type": "PlumeCoordinateSpace",
-                "defaultValue": "AAAAAA==",
+                "defaultValue": "AQAAAA==",
                 "callSortPriority": 2,
                 "isStatic": true,
                 "usage": "Parameter",

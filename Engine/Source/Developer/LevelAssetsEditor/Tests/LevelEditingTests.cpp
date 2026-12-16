@@ -116,7 +116,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         // Other: Actor 하나를 더해 저장한다.
         auto other = OpenLevel(env.allocator, set, *world, FixedId(OtherId));
         REQUIRE(other);
-        CHECK(other.Value().actors == 0 && !other.Value().readOnly);
+        CHECK(other.Value().actors == 1 && !other.Value().readOnly);
         SpawnParams inOther;
         inOther.level = other.Value().level;
         auto target = world->SpawnActor<SaveActor>(inOther);
@@ -125,7 +125,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         auto savedOther =
             SaveLevel(env.allocator, set, lock, *world, other.Value().level, FixedId(OtherId));
         REQUIRE(savedOther);
-        CHECK(savedOther.Value().actors == 1);
+        CHECK(savedOther.Value().actors == 2);
 
         // 패키지 없는 Level의 Actor다(entityLevels 대상 미정).
         auto loose = world->CreateLevel("Loose");
@@ -137,7 +137,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         const Guid looseEntity = world->GetEntityId(looseActor.Value());
 
         // Main: Base·없는 에셋·다른 Level 값 둘.
-        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId), nullptr, false);
         REQUIRE(main);
         SpawnParams inMain;
         inMain.level = main.Value().level;
@@ -155,7 +155,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         auto savedMain =
             SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId));
         REQUIRE(savedMain);
-        CHECK(savedMain.Value().actors == 2 && savedMain.Value().missingReferences == 1 &&
+        CHECK(savedMain.Value().actors == 3 && savedMain.Value().missingReferences == 1 &&
               savedMain.Value().unresolvedEntityLevels == 1);
 
         // 저장한 LevelAsset: assetReferences = Base, entityLevels = (target, Other), 태그.
@@ -169,10 +169,10 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         REQUIRE(asset->entityLevels.Size() == 1);
         CHECK(asset->entityLevels[0].entity == targetEntity &&
               asset->entityLevels[0].level.asset == FixedId(OtherId));
-        CHECK(asset->actorCount == 2);
+        CHECK(asset->actorCount == 3);
         auto entry = project.index.FindById(FixedId(MainId));
         REQUIRE(entry);
-        CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "2"));
+        CHECK(HasTag(*entry.Value(), LevelActorsTagKey, "3"));
         // entityLevels 행의 레벨은 Soft 의존이다(4.4절 — 함께 읽지 않는다), Base는 Hard다.
         bool otherSoft = false;
         bool baseHard = false;
@@ -194,7 +194,7 @@ TEST(LevelEditing_SaveOpenRoundTripAndEntityLevels) {
         REQUIRE(world.Get() != nullptr);
         auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
         REQUIRE(main);
-        CHECK(main.Value().actors == 2 && !main.Value().readOnly &&
+        CHECK(main.Value().actors == 3 && !main.Value().readOnly &&
               main.Value().skippedObjects == 0 && main.Value().droppedEntries == 0);
         auto level = world->GetLevelAsset(main.Value().level);
         CHECK(level && level.Value() == FixedId(MainId));
@@ -285,7 +285,7 @@ TEST(LevelEditing_SaveChecksSettleAndViolations) {
     UniquePtr<World> world = MakeEditorWorld(env, 5);
     REQUIRE(world.Get() != nullptr);
     auto other = OpenLevel(env.allocator, set, *world, FixedId(OtherId));
-    auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId), nullptr, false);
     REQUIRE(other && main);
     SpawnParams inOther;
     inOther.level = other.Value().level;
@@ -314,7 +314,7 @@ TEST(LevelEditing_SaveChecksSettleAndViolations) {
     REQUIRE(world->Settle());
     auto settled = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
     REQUIRE(settled);
-    CHECK(settled.Value().actors == 1);
+    CHECK(settled.Value().actors == 2);
 
     // 2. 다른 Level Actor 강한 참조 — CrossLevelReference.
     auto probe = world->AddComponent<world_fixture::ReferenceProbeComponent>(keep.Value());
@@ -356,7 +356,7 @@ TEST(LevelEditing_SaveChecksSettleAndViolations) {
     REQUIRE(world->Settle());
     auto restored = SaveLevel(env.allocator, set, lock, *world, mainLevel, FixedId(MainId));
     REQUIRE(restored);
-    CHECK(restored.Value().actors == 1);
+    CHECK(restored.Value().actors == 2);
     REQUIRE(world->Shutdown());
 }
 
@@ -445,7 +445,7 @@ TEST(LevelEditing_DuplicateRemapsEntities) {
         REQUIRE(otherActor);
         otherEntity = world->GetEntityId(otherActor.Value());
         REQUIRE(SaveLevel(env.allocator, set, lock, *world, other.Value().level, FixedId(OtherId)));
-        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId), nullptr, false);
         REQUIRE(main);
         SpawnParams inMain;
         inMain.level = main.Value().level;
@@ -536,10 +536,10 @@ TEST(LevelEditing_DuplicateRemapsEntities) {
     UniquePtr<World> world = MakeEditorWorld(env, 4);
     REQUIRE(world.Get() != nullptr);
     auto original = OpenLevel(env.allocator, set, *world, FixedId(MainId));
-    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId));
-    auto secondCopy = OpenLevel(env.allocator, set, *world, FixedId(SecondCopyId));
+    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId), nullptr, false);
+    auto secondCopy = OpenLevel(env.allocator, set, *world, FixedId(SecondCopyId), nullptr, false);
     REQUIRE(original && copy && secondCopy);
-    CHECK(copy.Value().actors == 3 && !copy.Value().readOnly);
+    CHECK(copy.Value().actors == 4 && !copy.Value().readOnly);
     const Guid newFirst =
         DeriveGuid(World::DuplicatedEntityDomain, FixedId(CopyId).value, firstEntity);
     const Guid newSecond =
@@ -708,7 +708,7 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
         otherEntity = world->GetEntityId(otherActor.Value());
         REQUIRE(SaveLevel(env.allocator, set, lock, *world, other.Value().level, FixedId(OtherId)));
 
-        auto lazy = OpenLevel(env.allocator, set, *world, FixedId(LazyId));
+        auto lazy = OpenLevel(env.allocator, set, *world, FixedId(LazyId), nullptr, false);
         REQUIRE(lazy);
         SpawnParams inLazy;
         inLazy.level = lazy.Value().level;
@@ -720,7 +720,7 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
         }));
         REQUIRE(SaveLevel(env.allocator, set, lock, *world, lazy.Value().level, FixedId(LazyId)));
 
-        auto hard = OpenLevel(env.allocator, set, *world, FixedId(HardId));
+        auto hard = OpenLevel(env.allocator, set, *world, FixedId(HardId), nullptr, false);
         REQUIRE(hard);
         SpawnParams inHard;
         inHard.level = hard.Value().level;
@@ -731,7 +731,7 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
         }));
         REQUIRE(SaveLevel(env.allocator, set, lock, *world, hard.Value().level, FixedId(HardId)));
 
-        auto row = OpenLevel(env.allocator, set, *world, FixedId(RowId));
+        auto row = OpenLevel(env.allocator, set, *world, FixedId(RowId), nullptr, false);
         REQUIRE(row);
         SpawnParams inRow;
         inRow.level = row.Value().level;
@@ -812,31 +812,31 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
     REQUIRE(world.Get() != nullptr);
     auto opened = OpenLevel(env.allocator, set, *world, FixedId(LazyCopyId));
     REQUIRE(opened);
-    CHECK(opened.Value().actors == 1);
+    CHECK(opened.Value().actors == 2);
     auto level = world->With<Level>(opened.Value().level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+        return value.Actors().Size() == 2 ? value.Actors()[1] : ObjectHandle{};
     });
     REQUIRE(level && !level.Value().IsNull());
     CHECK(world->With<PrefabSoftActor>(level.Value(), [&](PrefabSoftActor& actor) noexcept {
         return actor.lazy.asset == FixedId(OtherCopyId) &&
                actor.required.asset == FixedId(OtherCopyId);
     }));
-    auto hardOpened = OpenLevel(env.allocator, set, *world, FixedId(HardCopyId));
+    auto hardOpened = OpenLevel(env.allocator, set, *world, FixedId(HardCopyId), nullptr, false);
     REQUIRE(hardOpened);
     auto hardActor = world->With<Level>(hardOpened.Value().level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+        return value.Actors().Size() == 2 ? value.Actors()[1] : ObjectHandle{};
     });
     REQUIRE(hardActor && !hardActor.Value().IsNull());
     CHECK(world->With<SaveActor>(hardActor.Value(), [&](SaveActor& actor) noexcept {
         return actor.asset.asset == FixedId(OtherCopyId);
     }));
     // Row 사본 값은 Other 사본 Actor에 닿는다.
-    auto otherOpened = OpenLevel(env.allocator, set, *world, FixedId(OtherCopyId));
+    auto otherOpened = OpenLevel(env.allocator, set, *world, FixedId(OtherCopyId), nullptr, false);
     REQUIRE(otherOpened);
-    auto rowOpened = OpenLevel(env.allocator, set, *world, FixedId(RowCopyId));
+    auto rowOpened = OpenLevel(env.allocator, set, *world, FixedId(RowCopyId), nullptr, false);
     REQUIRE(rowOpened);
     auto rowActor = world->With<Level>(rowOpened.Value().level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+        return value.Actors().Size() == 2 ? value.Actors()[1] : ObjectHandle{};
     });
     REQUIRE(rowActor && !rowActor.Value().IsNull());
     CHECK(world->With<SaveActor>(rowActor.Value(), [&](SaveActor& actor) noexcept {
@@ -847,10 +847,10 @@ TEST(LevelEditing_GroupDuplicateSoftAndRows) {
     auto targetLevel = world->GetActorLevel(target);
     CHECK(targetLevel && targetLevel.Value() == otherOpened.Value().level);
     // Other 없이 복사한 Row 사본 본문 값은 원본 Other Actor 값 그대로다.
-    auto aloneOpened = OpenLevel(env.allocator, set, *world, FixedId(RowAloneId));
+    auto aloneOpened = OpenLevel(env.allocator, set, *world, FixedId(RowAloneId), nullptr, false);
     REQUIRE(aloneOpened);
     auto aloneActor = world->With<Level>(aloneOpened.Value().level, [&](Level& value) noexcept {
-        return value.Actors().Size() == 1 ? value.Actors()[0] : ObjectHandle{};
+        return value.Actors().Size() == 2 ? value.Actors()[1] : ObjectHandle{};
     });
     REQUIRE(aloneActor && !aloneActor.Value().IsNull());
     CHECK(world->With<SaveActor>(aloneActor.Value(), [&](SaveActor& actor) noexcept {
@@ -925,7 +925,7 @@ TEST(LevelEditing_SaveLevelCopy) {
         auto copied = SaveLevelCopy(env.allocator, set, *world, mainLevel, FixedId(MainId),
                                     copyPath.View(), &failure);
         REQUIRE(copied);
-        CHECK(copied.Value().actors == 2);
+        CHECK(copied.Value().actors == 3);
         info = set.Find(FixedId(MainId));
         REQUIRE(info != nullptr);
         CHECK(info->dirty && info->generation == generation && info->saves == saves &&
@@ -937,7 +937,7 @@ TEST(LevelEditing_SaveLevelCopy) {
                                          actorCount = asset.actorCount;
                                          return true;
                                      });
-        CHECK(actorCount == 1);
+        CHECK(actorCount == 2);
         CHECK(project.files.Has(copyPath.View()));
     }
 
@@ -950,7 +950,7 @@ TEST(LevelEditing_SaveLevelCopy) {
     REQUIRE(second.Get() != nullptr);
     auto reopened = OpenLevel(env.allocator, other, *second, FixedId(MainId));
     REQUIRE(reopened);
-    CHECK(reopened.Value().actors == 2);
+    CHECK(reopened.Value().actors == 3);
 }
 
 namespace {

@@ -4,6 +4,8 @@
 #include <World/LevelSaveChecks.h>
 #include <World/SceneComponent.generated.h>
 #include <World/World.h>
+#include <World/WorldSettings.generated.h>
+#include <World/WorldSettings.h>
 
 #include <Core/Containers/HashSet.h>
 #include <Object/FieldCodecHooks.h>
@@ -11,6 +13,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <stdio.h>
 
 namespace rocks {
 
@@ -283,6 +286,83 @@ Result<void> CollectOutsideReferences(ObjectRegistry& registry, const ObjectAcce
     auto saved = SaveObjectGraphSet(allocator, registry, access, nodes, options);
     if (!saved) {
         return Result<void>::Failure(saved.Error());
+    }
+
+    return Result<void>::Success();
+}
+
+// WorldSettings 진단 하나를 out에 더한다(fieldPath는 "actors" 또는 "actors[index]").
+Result<void> AddWorldSettingsDiagnostic(LevelDiagnosticCode code, ObjectHandle object,
+                                        const usize* index, Array<LevelDiagnostic>& out) noexcept {
+    LevelDiagnostic diagnostic(out.GetAllocator());
+    diagnostic.code = code;
+    diagnostic.object = object;
+    char path[40] = {};
+    if (index != nullptr) {
+        (void)snprintf(path, sizeof(path), "actors[%llu]", static_cast<unsigned long long>(*index));
+    } else {
+        (void)snprintf(path, sizeof(path), "actors");
+    }
+
+    if (auto named = diagnostic.fieldPath.TryAssign(StringView(path)); !named) {
+        return named;
+    }
+
+    return out.TryPushBack(Move(diagnostic));
+}
+
+// Level의 WorldSettings 규칙이다(Docs/Design/WorldSettings 4.2절): WorldSettings 형(파생 포함)
+// Actor가 정확히 하나이고 actors 0번이다. 위반을 out 끝에 담는다.
+Result<void> CheckLevelWorldSettings(ObjectRegistry& registry, const ObjectAccessContext& access,
+                                     ObjectHandle level, Allocator& allocator,
+                                     Array<LevelDiagnostic>& out) noexcept {
+    Array<ObjectHandle> actors(allocator);
+    {
+        auto borrowed = registry.Resolve<Level>(access, level);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        auto owner = borrowed.Value().Get();
+        if (!owner) {
+            return Result<void>::Failure(owner.Error());
+        }
+
+        if (auto copied = actors.TryAppend(owner.Value()->Actors()); !copied) {
+            return copied;
+        }
+    }
+
+    bool found = false;
+    for (usize index = 0; index < actors.Size(); ++index) {
+        if (actors[index].IsNull()) {
+            continue;
+        }
+
+        auto type = registry.AcquireType(access, actors[index]);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        if (!type.Value().IsA(ObjectTypeIdOf<WorldSettings>())) {
+            continue;
+        }
+
+        const LevelDiagnosticCode code = found        ? LevelDiagnosticCode::DuplicateWorldSettings
+                                         : index != 0 ? LevelDiagnosticCode::WorldSettingsNotFirst
+                                                      : LevelDiagnosticCode::MissingWorldSettings;
+        const bool violation = found || index != 0;
+        found = true;
+        if (violation) {
+            if (auto added = AddWorldSettingsDiagnostic(code, actors[index], &index, out); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (!found) {
+        return AddWorldSettingsDiagnostic(LevelDiagnosticCode::MissingWorldSettings, level, nullptr,
+                                          out);
     }
 
     return Result<void>::Success();
@@ -627,9 +707,16 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
         return built;
     }
 
-    // CookedLoad는 LD5만 본다(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
+    // WorldSettings 규칙은 세 지점 모두 본다(Docs/Design/WorldSettings 4.2절).
+    const usize before = out.Size();
+    if (auto checked = CheckLevelWorldSettings(registry, access, level, allocator, out); !checked) {
+        return checked;
+    }
+
+    // CookedLoad는 그 밖에 LD5만 본다(levelScript 필드가 생기는 LevelScript 단계에서 넣는다).
     if (point == LevelCheckPoint::CookedLoad) {
-        return Result<void>::Success();
+        return out.Size() == before ? Result<void>::Success()
+                                    : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     auto fields = FindOwnershipFields(types);
@@ -643,7 +730,6 @@ Result<void> ValidateLevelForSave(ObjectRegistry& registry, TypeRegistry& types,
         return collected;
     }
 
-    const usize before = out.Size();
     // 편집기 저장은 EditorOnly 필드까지 저장하므로 LD6을 편집 구성으로 따로 본다. 쿠킹 구성은 두
     // 지점 모두 EditorOnly 규칙을 보고, 쿠킹이면 LD6도 함께 본다(EditorOnly 필드는 쿠킹에 없다).
     if (point == LevelCheckPoint::EditorSave) {
@@ -759,6 +845,12 @@ StringView LevelDiagnosticCodeName(LevelDiagnosticCode code) noexcept {
         return "EditorOnlyStrongReference";
     case LevelDiagnosticCode::ExpandedPrefabReference:
         return "ExpandedPrefabReference";
+    case LevelDiagnosticCode::MissingWorldSettings:
+        return "MissingWorldSettings";
+    case LevelDiagnosticCode::DuplicateWorldSettings:
+        return "DuplicateWorldSettings";
+    case LevelDiagnosticCode::WorldSettingsNotFirst:
+        return "WorldSettingsNotFirst";
     }
 
     return "Unknown";

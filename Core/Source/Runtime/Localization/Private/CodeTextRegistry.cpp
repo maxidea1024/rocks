@@ -2,6 +2,7 @@
 #include <Core/Algorithms.h>
 #include <Localization/CodeTextRegistry.h>
 #include <Localization/Loc.h>
+#include <Localization/TextMemory.h>
 
 namespace rocks::detail {
 
@@ -192,6 +193,40 @@ usize CodeTextRegistrySize() noexcept {
     detail::RegistryState& state = detail::Registry();
     platform::LockGuard lock(state.gate);
     return detail::EntriesLocked(state).Size();
+}
+
+CodeTextEntry::CodeTextEntry() noexcept : key(TextAllocator()), source(TextAllocator()) {
+}
+
+Result<void> CopyCodeTextRegistry(Array<CodeTextEntry>& out) noexcept {
+    out.Clear();
+    detail::RegistryState& state = detail::Registry();
+    platform::LockGuard lock(state.gate);
+    const Array<detail::RegisteredCodeText>& entries = detail::EntriesLocked(state);
+    if (auto reserved = out.TryReserve(entries.Size()); !reserved) {
+        return reserved;
+    }
+
+    // 등록부는 이미 키 byte 순이다.
+    for (const detail::RegisteredCodeText& entry : entries) {
+        auto added = out.TryEmplaceBack();
+        if (!added) {
+            out.Clear();
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (auto key = added.Value()->key.TryAssign(entry.key.View()); !key) {
+            out.Clear();
+            return key;
+        }
+
+        if (auto source = added.Value()->source.TryAssign(entry.source.View()); !source) {
+            out.Clear();
+            return source;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

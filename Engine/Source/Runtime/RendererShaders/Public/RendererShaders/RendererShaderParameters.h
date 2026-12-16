@@ -363,8 +363,10 @@ struct alignas(16) VolumetricCloudShadowConstants {
 // 볼륨 구름 그림자 맵을 읽는 쪽 상수 slot `CloudShadowSampling`이다(Renderer 44.5d절 VC4b —
 // view마다 블록 하나, 수명 PerFrame, UE FLightCloudTransmittanceParameters의 상수 몫). 대기 광원
 // 0·1마다 translated world → 광원 clip(행 벡터 p·M)과 (far km, 표면 강도, 대기 강도, 있음 1·0)이다.
-// 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다. Renderer/VolumetricCloudShadow.h
-// ComputeCloudShadowSamplingConstants가 채우고
+// 맵이 없는 광원은 단위 행렬·(1, 0, 0, 0)이다. 표면 광원 칸(44.5d절 VC4b3)은 (대기 광원 0·1의 view
+// directional 광원 데이터 번호 — 맵이 있고 표면 강도 > 0일 때만, 아니면 −1, 정점 경로 대표 맵
+// 번호(0·1, 없으면 −1), 정점 경로 표지 — bit 0 반투명·bit 1 물)이다.
+// Renderer/VolumetricCloudShadow.h ComputeCloudShadowSamplingConstants가 채우고
 // /Engine/Private/Fog/VolumetricCloudShadowSample.rsh가 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "CloudShadowSampling")
 struct alignas(16) CloudShadowSamplingConstants {
@@ -372,6 +374,7 @@ struct alignas(16) CloudShadowSamplingConstants {
     shader::ShaderFloat4x4 cloudShadowTranslatedToClip1;
     shader::ShaderFloat4 cloudShadowSampling0;
     shader::ShaderFloat4 cloudShadowSampling1;
+    shader::ShaderFloat4 cloudShadowLights;
 };
 
 // height fog 상수 slot `Fog`다(Renderer 28.2절 RS5a — view마다 블록 하나, 수명 PerFrame, UE
@@ -712,6 +715,9 @@ struct alignas(16) DeferredLightingParameters {
     // SSR 뒤 층으로 얹는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenVoxelSpecular;
     ForwardLightResources forwardLight;
+    // 대기 광원 0·1의 구름 그림자 맵(44.5d절 VC4b3 — 직접광 PS가 directional 기여에 곱한다, 없으면
+    // 1×1 검정)이다.
+    CloudShadowMapResources cloudShadowMaps;
 };
 
 // 물 반사 합성 pass 파라미터 구조체다(Renderer 32.13절 RS9d3c — 엔진 타입
