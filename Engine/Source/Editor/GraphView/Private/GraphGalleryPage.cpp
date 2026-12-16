@@ -12,6 +12,7 @@
 #include <GraphView/GraphEditorCommandIds.h>
 #include <GraphView/GraphNodeElement.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/TextComboBox.h>
 
 namespace rocks::editor {
@@ -24,6 +25,9 @@ constexpr StringView GalleryLineCaptureFileName = "GalleryNodeGraphLine.ppm";
 constexpr StringView GalleryMenuCaptureFileName = "GalleryNodeGraphMenu.ppm";
 constexpr StringView GalleryPinMenuCaptureFileName = "GalleryNodeGraphPinMenu.ppm";
 constexpr StringView GalleryArrangedCaptureFileName = "GalleryNodeGraphArranged.ppm";
+constexpr StringView GalleryAdvancedCaptureFileName = "GalleryNodeGraphAdvanced.ppm";
+// 화살표 줄 확인 뒤 포인터를 둘 패널 점이다(노드 밖 왼쪽 위).
+constexpr Vec2 GalleryPointerParkPanelPoint{2.0f, 2.0f};
 // 노드 생성 메뉴 캡처의 검색어와 그때 보일 항목 수다(Clamp·Constant Clamp — 11.4.7절 NG5e1).
 constexpr StringView GalleryMenuSearch = "cl";
 constexpr usize GalleryMenuSearchShown = 2;
@@ -242,6 +246,9 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
         expect(!canvas_->ContextMenuOpen(), "the node graph gallery pin context menu closes");
         const Guid restored[] = {sample_.SelectedNode()};
         canvas_->SetSelection(restored);
+        // 고급 핀 화살표 줄(11.4.11절 ME0c): 실제 포인터 사건으로 눌러 펼치고, 내려간 줄로
+        // 포인터를 옮겨 hover 바탕과 함께 남기고, undo한 뒤 포인터를 노드 밖으로 옮긴다.
+        expect(CheckAdvancedArrow(context), "the node graph gallery toggles advanced pins");
     } else if (sized) {
         expect(static_cast<bool>(Arrange(geometry)), "the node graph gallery page is arranged");
     } else {
@@ -307,6 +314,85 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     const Guid restored[] = {sample_.SelectedNode()};
     canvas_->SetSelection(restored);
     return passed;
+}
+
+bool GraphGalleryPage::CheckAdvancedArrow(const PanelSelfCheckContext& context) noexcept {
+    ui::Application* app = ui::Application::Find(*this);
+    const GraphNodeElement* folded = nullptr;
+    for (usize index = 0; index < canvas_->NodeElementCount(); ++index) {
+        const GraphNodeElement* node = canvas_->NodeElementAt(index);
+        if (node != nullptr && node->Layout().hasAdvancedArrow) {
+            folded = node;
+        }
+    }
+
+    if (app == nullptr || folded == nullptr || folded->Content().showAdvanced) {
+        Log::Error(LogGraphView,
+                   "The node graph gallery has no window or no folded advanced pin node to check");
+        return false;
+    }
+
+    const Guid node = folded->Content().node;
+    const ui::Geometry& geometry = canvas_->GetGeometry();
+    const Vec2 arrow = geometry.render.Apply(canvas_->View().GraphToPanel(
+        folded->GraphPosition() + folded->Layout().advancedArrow.Center()));
+    const auto route = [app](ui::PointerEventType type, Vec2 at) noexcept {
+        ui::PointerEvent event{type, at};
+        event.button = input::MouseButton::Left;
+        return static_cast<bool>(app->RoutePointer(event));
+    };
+    // 모델 배치의 펼침이다(캔버스 Element는 다음 배치에서 다시 채운다).
+    const auto modelShown = [this, node]() noexcept {
+        auto read = sample_.Model()->Read();
+        if (!read) {
+            return false;
+        }
+
+        for (const nodegraph::GraphLayout& graph : read.Value().Layout().graphs) {
+            for (const nodegraph::NodeLayout& layout : graph.nodes) {
+                if (layout.node == node) {
+                    return layout.showAdvanced;
+                }
+            }
+        }
+
+        return false;
+    };
+    const usize undoBefore = sample_.Model()->UndoCount();
+    const bool clicked = route(ui::PointerEventType::Move, arrow) &&
+                         route(ui::PointerEventType::Down, arrow) &&
+                         route(ui::PointerEventType::Up, arrow);
+    const bool shown = clicked && modelShown() && sample_.Model()->UndoCount() == undoBefore + 1;
+    bool passed = shown;
+    if (shown && context.capture.IsBound()) {
+        // 펼치면 화살표 줄이 핀 줄만큼 내려간다 — 다시 배치해 새 줄을 잰 뒤 포인터를 그 줄로
+        // 옮겨 hover 바탕과 함께 남긴다.
+        const GraphNodeElement* expanded = nullptr;
+        const ui::Geometry page = GetGeometry();
+        if (Arrange(page)) {
+            expanded = canvas_->FindNodeElement(node);
+        }
+
+        const bool hovered =
+            expanded != nullptr && expanded->Content().showAdvanced &&
+            route(ui::PointerEventType::Move,
+                  geometry.render.Apply(canvas_->View().GraphToPanel(
+                      expanded->GraphPosition() + expanded->Layout().advancedArrow.Center()))) &&
+            expanded->AdvancedArrowState() == GraphAdvancedArrowState::Hovered;
+        if (!hovered) {
+            Log::Error(LogGraphView,
+                       "The node graph gallery could not hover the moved advanced pin arrow");
+        }
+
+        passed = context.capture.Execute(GalleryAdvancedCaptureFileName) && hovered;
+    }
+
+    if (shown) {
+        passed = canvas_->UndoEdit() && sample_.Model()->UndoCount() == undoBefore && passed;
+    }
+
+    const Vec2 park = geometry.render.Apply(GalleryPointerParkPanelPoint);
+    return route(ui::PointerEventType::Move, park) && passed;
 }
 
 usize GraphGalleryPage::ModelNodeCount() const noexcept {

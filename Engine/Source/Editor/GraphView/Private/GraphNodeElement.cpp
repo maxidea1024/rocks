@@ -197,6 +197,7 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     style_ = style;
     ++fillRevision_;
     pinDims_.Clear();
+    arrowState_ = GraphAdvancedArrowState::Normal;
     RemoveLabels();
     InvalidateLayout();
     // 편집기를 먼저 맞춘다(레이블 실패로 일찍 돌아가도 편집기 칸이 새 핀 줄과 맞게).
@@ -335,6 +336,15 @@ void GraphNodeElement::SetHovered(bool hovered) noexcept {
     }
 
     hovered_ = hovered;
+    InvalidatePaint();
+}
+
+void GraphNodeElement::SetAdvancedArrowState(GraphAdvancedArrowState state) noexcept {
+    if (state == arrowState_) {
+        return;
+    }
+
+    arrowState_ = state;
     InvalidatePaint();
 }
 
@@ -846,14 +856,31 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
     // 고급 핀 화살표: 접혀 있으면 아래, 펼쳤으면 위 chevron 아이콘이다(UE SGraphNode::
     // GetAdvancedViewArrow — Icons.ChevronDown·ChevronUp, 11.4.10절 ME0b). 줄 가운데에 둔다.
     if (layout_.hasAdvancedArrow) {
+        // 단추 바탕은 chevron 아래 층이다(11.4.11절 ME0c — UE RoundedSelection_16x).
+        if (arrowState_ != GraphAdvancedArrowState::Normal) {
+            const LinearColor fill = arrowState_ == GraphAdvancedArrowState::Pressed
+                                         ? style_.advancedArrowPressedColor
+                                         : style_.advancedArrowHoverColor;
+            const float radius = style_.advancedArrowHoverRadius;
+            if (auto painted =
+                    list.TryAddBrush(BoxGeometry(geometry, layout_.advancedArrow),
+                                     FillBrush(Vec4{radius, radius, radius, radius}), fill, layer);
+                !painted) {
+                return painted;
+            }
+        }
+
         const float iconSize = style_.advancedArrowIconSize;
         const Vec2 iconMin = layout_.advancedArrow.Center() - Vec2{iconSize, iconSize} * 0.5f;
         ui::StyleBrush arrow = ui::StyleBrush::SvgForeground(
             content_.showAdvanced ? ui::icons::ChevronUp : ui::icons::ChevronDown,
             Vec2{iconSize, iconSize});
+        // 바탕이 깔리면(hover·누름) 흰색으로 올린다(11.4.11절 ME0c — 밝은 바탕 위 대비).
+        const LinearColor iconColor = arrowState_ != GraphAdvancedArrowState::Normal
+                                          ? style_.advancedArrowActiveIconColor
+                                          : style_.pinTextColor;
         arrow.fill = ui::ColorRef::Specified(
-            disabled ? WithAlpha(style_.pinTextColor, style_.disabledPinTextAlpha)
-                     : style_.pinTextColor);
+            disabled ? WithAlpha(iconColor, style_.disabledPinTextAlpha) : iconColor);
         if (auto painted = list.TryAddBrush(
                 BoxGeometry(geometry, Box2<float>(iconMin, iconMin + Vec2{iconSize, iconSize})),
                 arrow.Resolve(list.Theme(), list.ColorContext()), LinearColor{1, 1, 1, 1}, layer);

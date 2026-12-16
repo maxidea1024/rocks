@@ -113,6 +113,14 @@ struct GraphNodeStyle {
     float bubbleCornerRadius = 4.0f;
     // 고급 화살표 chevron 아이콘 크기다(UE Icons.ChevronDown 16 — 11.4.10절 ME0b).
     float advancedArrowIconSize = 16.0f;
+    // 고급 화살표 줄 단추 바탕이다(11.4.11절 ME0c — UE Graph.Node.AdvancedView): 올렸을 때
+    // DarkerColor, 눌렀을 때 BrighterColor, 반경은 RoundedSelection_16x 모서리(그림을 재면 2 px).
+    LinearColor advancedArrowHoverColor{0.8f, 0.8f, 0.8f, 0.4f};
+    LinearColor advancedArrowPressedColor{1.0f, 1.0f, 1.0f, 0.4f};
+    float advancedArrowHoverRadius = 2.0f;
+    // 바탕이 깔린 동안의 chevron 색이다(UE chevron은 늘 흰색 — 평소 Rocks는 핀 글자색으로
+    // 낮추지만 밝은 바탕 위에서는 묻히므로 흰색으로 올린다).
+    LinearColor advancedArrowActiveIconColor{1.0f, 1.0f, 1.0f, 1.0f};
     // 오류 줄 글자 둘레 여백이다(UE ErrorReporting 위젯 여백 근사).
     GraphMargin issuePadding{6.0f, 2.0f, 6.0f, 2.0f};
     // 선택 테두리(MEG6): 본문 바깥 간격·두께(그래프 단위)와 색(sRGB #44C0FF).
