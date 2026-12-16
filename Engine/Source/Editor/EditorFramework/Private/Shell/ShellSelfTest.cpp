@@ -1929,6 +1929,8 @@ void CheckEditorWorldSubsystems(World& world, const config::ConfigContext* setti
     // 않는다).
     expect(settings != nullptr && settings->Names() == world.Objects().Names(),
            "the editor World and the shell settings share one name pool");
+    // 셸 태그 사전이다(40.12절 SN1b — 원천이 깨지면 없고 Error·알림이 남는다).
+    expect(world.Tags() != nullptr, "the editor World has the shell tag dictionary");
 }
 
 // New Level 만들기 검사다(38장 38.4절 — SL2, self-test 프로젝트에서만 — 레벨을 만든다): 열린 레벨

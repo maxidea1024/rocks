@@ -95,20 +95,9 @@ Result<void> ShellSparksDictionary::Start(SparksDictionaryOutput output) noexcep
         return Result<void>::Failure(ErrorCode::AlreadyExists);
     }
 
-    // 엔진 Config 다음 프로젝트 Config다(STD170 — 엔진 전용이면 둘이 같다).
-    if (!layout_.EngineDirectory().IsEmpty()) {
-        auto engineConfig = Path::Combine(allocator_, layout_.EngineDirectory(), "Config");
-        if (!engineConfig) {
-            return Result<void>::Failure(engineConfig.Error());
-        }
-
-        if (auto added = AddSource(engineConfig.Value().View()); !added) {
-            return added;
-        }
-    }
-
-    if (auto added = AddSource(layout_.ConfigDirectory()); !added) {
-        return added;
+    // 엔진 Config 다음 프로젝트 Config다(STD170 — 셸 태그 사전과 같은 목록, 40.12절 SN1b).
+    if (auto collected = CollectShellConfigDirectories(allocator_, layout_, configs_); !collected) {
+        return collected;
     }
 
     auto directory =
@@ -213,19 +202,14 @@ Result<void> ShellSparksDictionary::WriteText(StringBuilderBase& out) noexcept {
 
 Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
                                                  input::ActionNameDictionary& actions) noexcept {
+    // 태그 원천은 셸 태그 사전(ShellTags)과 같은 함수로 더한다(40.12절 SN1b — 같은 번호).
     tags::TagDictionaryBuilder tagBuilder(allocator_);
-    if (auto natives = tagBuilder.TryAddRegisteredNatives(); !natives) {
-        return natives;
+    if (auto added = AddShellTagSources(allocator_, tagBuilder, configs_.View()); !added) {
+        return added;
     }
 
     input::ActionNameDictionaryBuilder actionBuilder(allocator_);
     for (const String& config : configs_) {
-        if (auto added = AddSparksSourceDirectory(allocator_, tagBuilder, config.View(),
-                                                  SparksTagSourceDirectoryName);
-            !added) {
-            return added;
-        }
-
         if (auto added = AddSparksSourceDirectory(allocator_, actionBuilder, config.View(),
                                                   SparksActionSourceDirectoryName);
             !added) {
@@ -238,25 +222,6 @@ Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
     }
 
     return BuildSparksSource(allocator_, actionBuilder, actions, "input action");
-}
-
-Result<void> ShellSparksDictionary::AddSource(StringView config) noexcept {
-    if (config.IsEmpty()) {
-        return Result<void>::Success();
-    }
-
-    for (const String& known : configs_) {
-        if (known.View() == config) {
-            return Result<void>::Success();
-        }
-    }
-
-    String copy(allocator_);
-    if (auto assigned = copy.TryAssign(config); !assigned) {
-        return assigned;
-    }
-
-    return configs_.TryPushBack(Move(copy));
 }
 
 void ShellSparksDictionary::OpenWatches() noexcept {

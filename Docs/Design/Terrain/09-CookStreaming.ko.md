@@ -19,6 +19,7 @@
 - `Terrain`은 공간 로드되지 않는다(UE 1과 같다). `TerrainRegion`은 component를 격자로 묶는다. 격자 크기는 `gridSizeInComponents`(새 지형 기본 2)다.
 - **CR22(World Partition) 전.** region은 같은 레벨에 있는 보통 Actor이고 레벨과 함께 모두 로드된다. 스트리밍은 없다. component 데이터는 레벨 패키지의 component별 bulk(TNR13)로 나눠 두므로 저장 단위는 component별로 나뉜다.
 - **CR22 뒤(TN12b).** region은 World Partition 셀에 놓이는 공간 로드 Actor다(UE partition Actor와 같은 뜻 — 격자 크기는 지형이 정하고 셀 크기와 따로다). 격자 크기 바꾸기(`TerrainEditData::ChangeGridSize` — 5.5절)는 region을 다시 만들고 component를 옮긴다(Transaction 하나).
+- **격자 바꾸기는 edit layer를 복제하지 않는다**(개정 43 — 개정 42 정정): UE `ChangeConfiguration`(`L/Private/LandscapeConfigHelper.cpp:478–493`)은 격자 크기만 바뀌면 `ChangeGridSize`로 component만 옮긴다. `DuplicateLayerAndMoveBrushes`(`L/Private/LandscapeEditLayers.cpp:8834`)는 component·subsection 크기를 바꿔 새 지형을 만드는 경로가 부르고, Rocks에서는 8.5절 Resize 도구 몫이다(5.5절 TN2d2 세부).
 - **편집 영역**(UE 2)은 TN12b의 가져오기 도구가 쓴다. 이름은 `TerrainEditArea`(편집 전용, 쿠킹하지 않음)다.
 - **하위 레벨 방식**(UE 3)은 만들지 않는다. Rocks 레벨 스트리밍·World Partition은 CR22와 함께 정하도록 레벨 패키지가 미뤄 두었다([레벨 패키지](../LevelPackage/01-ScopeUe.ko.md) 1장 `:9`, [결정](../LevelPackage/05-DecisionsStages.ko.md) LP-D12 `:22`).
 

@@ -79,6 +79,11 @@ struct EditorLevelSessionConfig {
     // pool, Docs/Design/RocksStrata 40.5절 3). 없으면 pool 없는 Registry라 이름으로 찾는
     // subsystem(Navigation area 등)이 Warning 뒤 번호로만 쓴다. 이 세션보다 오래 산다.
     NamePool* names = nullptr;
+    // 선택 — 편집 World의 태그 사전이다(Docs/Design/RocksStrata 40.12절 SN1b — 셸 사전 하나,
+    // Tryout Engine과 같은 번호). Open마다 WorldDesc::tags로 넘긴다. 없으면 사전 없는 편집
+    // World(World::Tags() nullptr — 태그 판정·스크립트 태그 리터럴을 쓸 수 없다). 이 세션보다 오래
+    // 산다.
+    const tags::TagDictionary* tags = nullptr;
     // 선택 — 모듈 World subsystem catalog다(호스트 서비스, Docs/Design/RocksStrata 40장
     // STD219). 있으면 Open마다 형을 모아 편집 World에 넘긴다(각 형의 shouldCreate가 편집 World를
     // 고른다). 없으면 subsystem 없이 연다(시험 셸·도구 — 세션마다 처음 한 번 Info). 이 세션보다

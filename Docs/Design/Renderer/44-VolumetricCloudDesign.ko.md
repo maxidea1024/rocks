@@ -103,3 +103,12 @@ UE 볼륨 구름(UVolumetricCloudComponent·VolumetricCloudRendering)을 들인�
 - **단계.**
   - VC2a: 강제 mip·타입 셋(추적·1/2 깊이·합성)·상수 slot·CPU 상수·CPU 층 참조·CVar 셋·광원 속성, 단위 시험(타입 수, 상수 배치, 층 참조 = VC1 slab과 수평 근사 대조, 그림자 x² 합 = 해석 해 근사).
   - VC2b: 렌더러 pass 셋(두 경로), Sandbox 시험 머티리얼 `M_CloudConstant`(Volume, 상수 소멸·albedo, octave 0, 위상 0)와 장면 CL — 구름 없음 run(기존과 같음), 위를 보는 카메라·태양 위·대기·sky light 없음 run에서 추적 텍스처 표본 픽셀을 CPU 층 참조와 대조, 합성 픽셀 = 배경 × T + L 대조, 깊이 앞 물체 픽셀은 구름 없음(형식 넷).
+- **VC2 구현 기록(개정 420).** 설계대로다. 다른 점과 덧붙인 것:
+  - 시험 머티리얼은 새 `M_CloudConstant` 대신 VF5의 `M_VolumeConstant`(Volume, albedo 0.8/0.6/0.4, 소멸 0.002/m, 발광 0.002/0/0)를 쓴다 — 같은 상수 매질이라 쿠킹 대상이 늘지 않는다. 장면 CL은 위를 보는 카메라, 태양 위(대기 광원 0, 조도 3), 층 바닥 1 km·두께 1 km, 깊이 앞 물체로 카메라 위 0.5 km(층 아래)의 무조명 상자(반 크기 50 m)다. 대기·sky light는 없다.
+  - 1/2 깊이·추적 RT1(RG16Float — 설계대로 UE RGBA16Float의 xy)·합성 세 pass는 엔진 PS 둘과 머티리얼 PS 하나(`MaterialGpu`가 Volume 머티리얼마다 추적 PS를 준비 — VF5 voxel화와 같은 자리)다. 추적 pass는 mesh pass 매개변수를 복사해 장면 깊이를 1/2 깊이로, 먼 하늘빛 LUT·sky 조도를 구름 view 값으로 바꾼다. 합성은 One·SrcAlpha, RGB만 쓴다.
+  - 광선 방향은 near 점(device z 1)에서 구한다: reversed-Z의 far 점(z 0)은 w = 0이라 무한점이다.
+  - 강제 mip의 Decal 샘플 mip 0(개정 419 설계)을 `MaterialTexture.rsh`에 넣었다(VC2a에서 빠졌던 것).
+  - 구름 상수 slot이 아홉째라 공유 상수 slot 표 상한을 8 → 16으로 올렸다(RenderBase 개정 82).
+  - `usePerSampleAtmosphericLightTransmittance`가 켜져 있으면 Warning 한 번이고 지면 투과율을 쓴다(VC6). 공중 원근·지면 기여·local 광원은 켜는 칸이 없어(UE는 대기가 있으면 늘 적용) VC6·VC7에서 들일 때까지 적용하지 않는다.
+  - 구름 셰이더 형식이 없으면(타입 없음) Error 한 번, MSAA view는 Warning 한 번이고 구름을 그리지 않는다.
+  - 시험: Renderer `VolumetricCloud` 10·Renderer_ 135·RendererShaders 12·RendererSettings 13·World 529·WorldIntegration 69·RenderBase 43 통과. 장면 CL(D3D12·D3D11·GL ES·Vulkan software, 새로 쿠킹): 추적 텍셀 여섯이 CPU 층 참조와 맞고(상대 2%·절대 2e-3·깊이 0.01 km), 합성 하늘 픽셀이 추적 텍셀과 맞고(상대 5%), 상자 안 픽셀이 구름 없음 run과 같고, 구름 없음 하늘은 검다 — 네 형식 모두 traced (0.9785, T 0.0891)·하늘 픽셀 15553, 기존 장면(R·LS·VV 등) 어긋남 0.

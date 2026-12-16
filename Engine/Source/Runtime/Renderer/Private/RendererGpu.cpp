@@ -811,6 +811,13 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
         return opened;
     }
 
+    // 볼륨 구름(44.5b절 VC2): 없으면(옛 쿠킹) 구름을 그리지 않는다 — 쓰려는 view에서 Error 한 번.
+    VolumetricCloudShaders volumetricCloud;
+    if (auto opened = OpenVolumetricCloud(*allocator_, shaders, slots, volumetricCloud);
+        !opened && opened.Error() != ErrorCode::NotFound) {
+        return opened;
+    }
+
     // sky atmosphere(28.5절 RS5d2): 두 경로 모두 쓰는 엔진 타입이다.
     SkyAtmosphereShaders sky;
     if (auto opened = OpenSkyAtmosphere(*allocator_, shaders, slots, sky); !opened) {
@@ -897,6 +904,9 @@ Result<void> RendererGpu::OpenEngineShaders(ShaderSet& shaders,
     volumetricFog_ = Move(volumetricFog);
     lightShafts_ = Move(lightShafts);
     volumetricFogMissingReported_ = false;
+    volumetricCloud_ = Move(volumetricCloud);
+    volumetricCloudMissingReported_ = false;
+    volumetricCloudMsaaReported_ = false;
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
@@ -1809,6 +1819,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     heightFog_ = HeightFogShaders{};
     volumetricFog_ = VolumetricFogShaders{};
     lightShafts_ = LightShaftShaders{};
+    volumetricCloud_ = VolumetricCloudShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
@@ -2186,6 +2197,22 @@ Result<ConstantBlock*> RendererGpu::FogConstantBlock(SceneBuffers& scene, usize 
     }
 
     return Result<ConstantBlock*>::Success(scene.fogConstants[index].Get());
+}
+
+Result<ConstantBlock*> RendererGpu::VolumetricCloudConstantBlock(SceneBuffers& scene,
+                                                                 usize index) noexcept {
+    while (scene.volumetricCloudConstants.Size() <= index) {
+        auto block = UniquePtr<ConstantBlock>::TryMake(
+            *allocator_, *allocator_,
+            shader::ShaderParameterLayoutOf<render::VolumetricCloudConstants>(),
+            ConstantBlockLifetime::PerFrame);
+        if (!block || !block.Value()->Initialize() ||
+            !scene.volumetricCloudConstants.TryPushBack(Move(block.Value()))) {
+            return Result<ConstantBlock*>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<ConstantBlock*>::Success(scene.volumetricCloudConstants[index].Get());
 }
 
 Result<ConstantBlock*> RendererGpu::ForwardSsrConstantBlock(SceneBuffers& scene,
@@ -2882,6 +2909,11 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     const bool volume = found->traits.domain == MaterialDomain::Volume;
     if (volume) {
         if (const char* reason = PrepareVolumetricFogVoxelizePass(*found, textureCount, *entry)) {
+            return fail(reason);
+        }
+
+        // 구름 추적 PS도 연다(44.5b절 VC2).
+        if (const char* reason = PrepareVolumetricCloudPass(*found, textureCount, *entry)) {
             return fail(reason);
         }
     }
@@ -7638,6 +7670,96 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             skyDistantLight = black.Value();
+        }
+
+        // 볼륨 구름(44.5b절 VC2 — 하늘 뒤·단순 요소·안개 앞, 두 경로): 1/2 깊이 → 머티리얼 추적 →
+        // 합성이다. capture view는 그리지 않는다(VC6). MSAA view·옛 쿠킹은 그리지 않고 한 번
+        // 알린다.
+        if (drawMaterials && view.volumetricCloud && !view.skyLightCapture &&
+            !view.reflectionCapture) {
+            if (viewSamples > 1) {
+                if (!volumetricCloudMsaaReported_) {
+                    volumetricCloudMsaaReported_ = true;
+                    Log::Warning(LogRenderer, "Volumetric clouds are not drawn in MSAA views "
+                                              "yet (Renderer 44.5b VC2)");
+                }
+            } else if (!volumetricCloud_.IsOpen()) {
+                if (!volumetricCloudMissingReported_) {
+                    volumetricCloudMissingReported_ = true;
+                    Log::Error(LogRenderer, "The engine shader set has no volumetric cloud "
+                                            "shaders (an old cook); volumetric clouds are not "
+                                            "drawn");
+                }
+            } else {
+                auto cloudBlock = VolumetricCloudConstantBlock(buffers, viewIndex);
+                if (!cloudBlock) {
+                    return Result<void>::Failure(cloudBlock.Error());
+                }
+
+                if (auto set = cloudBlock.Value()->SetStruct(view.volumetricCloudConstants); !set) {
+                    return set;
+                }
+
+                if (auto committed = cloudBlock.Value()->Commit(device); !committed) {
+                    return committed;
+                }
+
+                auto cloudBindings = graph.Arena().TryNew<SharedConstantBindings>(bindings);
+                if (!cloudBindings) {
+                    return Result<void>::Failure(cloudBindings.Error());
+                }
+
+                if (!cloudBindings.Value()->Bind("VolumetricCloud", cloudBlock.Value())) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                GraphTexture cloudDistantLight = skyDistantLight;
+                if (cloudDistantLight.IsNull()) {
+                    auto black = CreateSkyAtmosphereBlackLut(graph, "SkyDistantLightBlackLut");
+                    if (!black) {
+                        return Result<void>::Failure(black.Error());
+                    }
+
+                    cloudDistantLight = black.Value();
+                }
+
+                VolumetricCloudPassInputs cloudInputs;
+                cloudInputs.sceneDepth = depth.Value();
+                cloudInputs.sceneColor = output.sceneColor;
+                cloudInputs.viewRectMin = view.view.viewRectMin;
+                cloudInputs.renderSize = view.view.renderSize;
+                cloudInputs.traceSize = view.volumetricCloudTraceSize;
+                cloudInputs.bindings = cloudBindings.Value();
+                auto halfDepth = AddVolumetricCloudDepthDownsamplePass(
+                    graph, cache, *shaders_, volumetricCloud_, cloudInputs);
+                if (!halfDepth) {
+                    return Result<void>::Failure(halfDepth.Error());
+                }
+
+                VolumetricCloudTraceInputs traceInputs;
+                traceInputs.traceSize = view.volumetricCloudTraceSize;
+                traceInputs.halfDepth = halfDepth.Value();
+                traceInputs.distantSkyLightLut = cloudDistantLight;
+                traceInputs.skyIrradiance = sky.irradiance;
+                auto traced = AddVolumetricCloudTracePass(
+                    device, handles, graph, cache, importedTextures, *parameters,
+                    *cloudBindings.Value(), view.volumetricCloudMaterial, traceInputs);
+                if (!traced) {
+                    return Result<void>::Failure(traced.Error());
+                }
+
+                if (!traced.Value().color.IsNull()) {
+                    if (auto composed = AddVolumetricCloudComposePass(
+                            graph, cache, *shaders_, volumetricCloud_, cloudInputs,
+                            traced.Value().color, traced.Value().depth);
+                        !composed) {
+                        return composed;
+                    }
+
+                    output.volumetricCloudColor = traced.Value().color;
+                    output.volumetricCloudDepth = traced.Value().depth;
+                }
+            }
         }
 
         // 단순 요소 일반 경로(39.5a절 RS13a — 불투명 장면·하늘 뒤, 안개 앞: UE base pass 단순

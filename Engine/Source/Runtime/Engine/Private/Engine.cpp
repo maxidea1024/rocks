@@ -268,11 +268,11 @@ NamePool& Engine::Names() noexcept {
 }
 
 const tags::TagDictionary& Engine::Tags() const noexcept {
-    if (!tags_) {
+    if (activeTags_ == nullptr) {
         Log::Fatal(LogEngine, "Engine::Tags called before initialization");
     }
 
-    return *tags_;
+    return *activeTags_;
 }
 
 namespace {
@@ -353,6 +353,23 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         }
     }
 
+    // 바깥 태그 사전 계약이다(Docs/Design/TagDictionary.ko.md 7절 바깥 사전 — 이름 pool과 같이 단계
+    // 전에 거부한다). 원천이 둘이면 어느 쪽인지 조용히 고르지 않고, 결합하지 않은 사전은 C++ 태그
+    // 번호가 비어 태그 비교가 틀린다(Engine이 대신 결합하면 누가 풀지가 흐려진다).
+    if (config_.sharedTags != nullptr) {
+        if (!config_.tagDirectories.IsEmpty() || config_.tagFiles != nullptr) {
+            Log::Error(LogEngine, "EngineConfig::tagDirectories and tagFiles cannot be given "
+                                  "when EngineConfig::sharedTags borrows a tag dictionary");
+            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+        }
+
+        if (!tags::IsNativeTagsBound(*config_.sharedTags)) {
+            Log::Error(LogEngine, "EngineConfig::sharedTags is not bound to the C++ tags "
+                                  "(tags::BindNativeTags)");
+            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+        }
+    }
+
     // 시작 화면 진행(Docs/Design/SplashScreen 8.1절): 엔진 단계 모듈 → Registry·Subsystem → 마무리.
     ProgressScope progress(EngineInitTotalWork);
     EnterEngineInitStep(progress, EngineInitModulesWork, EngineInitModulesText);
@@ -401,22 +418,27 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     {
         InitStageContext stage(InitStage::ObjectRegistry);
         // 엔진 태그 사전을 Registry보다 먼저 빌드한다(Docs/Design/TagDictionary.ko.md 7절 — World·
-        // 스크립트가 빌린다).
-        auto dictionary = UniquePtr<tags::TagDictionary>::TryMake(allocator_, allocator_);
-        if (!dictionary) {
-            return fail(InitStage::ObjectRegistry, dictionary.Error());
-        }
+        // 스크립트가 빌린다). 바깥 사전이면 빌드·결합하지 않는다(계약은 맨 앞에서 보았다).
+        if (config_.sharedTags != nullptr) {
+            activeTags_ = config_.sharedTags;
+        } else {
+            auto dictionary = UniquePtr<tags::TagDictionary>::TryMake(allocator_, allocator_);
+            if (!dictionary) {
+                return fail(InitStage::ObjectRegistry, dictionary.Error());
+            }
 
-        if (auto built = BuildEngineTagDictionary(allocator_, config_, *dictionary.Value());
-            !built) {
-            return fail(InitStage::ObjectRegistry, built.Error());
-        }
+            if (auto built = BuildEngineTagDictionary(allocator_, config_, *dictionary.Value());
+                !built) {
+                return fail(InitStage::ObjectRegistry, built.Error());
+            }
 
-        tags_ = Move(dictionary.Value());
-        // 같은 프로세스의 다른 Engine 사전과 C++ 태그 번호가 다르거나 결합 목록이 차면 실패다
-        // (원인은 Tags가 기록했다 — 번호가 다른 사전으로 돌면 태그 비교가 틀린다).
-        if (!tags::BindNativeTags(*tags_).bound) {
-            return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+            tags_ = Move(dictionary.Value());
+            activeTags_ = tags_.Get();
+            // 같은 프로세스의 다른 Engine 사전과 C++ 태그 번호가 다르거나 결합 목록이 차면
+            // 실패다(원인은 Tags가 기록했다 — 번호가 다른 사전으로 돌면 태그 비교가 틀린다).
+            if (!tags::BindNativeTags(*tags_).bound) {
+                return fail(InitStage::ObjectRegistry, ErrorCode::InvalidArgument);
+            }
         }
 
         // 엔진 이름 pool을 Registry보다 먼저 연다(31.2절 — Registry·World가 빌린다).
@@ -651,6 +673,8 @@ void Engine::Teardown(uint32 completedSteps, const char* stage) noexcept {
 
     activeNames_ = nullptr;
 
+    // 바깥 사전은 결합을 풀지 않는다(소유자 몫 — TagDictionary 7절).
+    activeTags_ = nullptr;
     if (tags_) {
         tags::UnbindNativeTags(*tags_);
         tags_.Reset();
@@ -865,7 +889,7 @@ Result<World*> Engine::CreateWorld(const WorldCreateDesc& desc) noexcept {
     worldDesc.gcScheduler = desc.gcScheduler != nullptr ? desc.gcScheduler : gcScheduler_.Get();
     worldDesc.subsystems = desc.subsystems;
     // 호출자가 사전을 주지 않으면 엔진 사전이다(Docs/Design/TagDictionary.ko.md 7절).
-    worldDesc.tags = desc.tags != nullptr ? desc.tags : tags_.Get();
+    worldDesc.tags = desc.tags != nullptr ? desc.tags : activeTags_;
     worldDesc.kind = desc.kind;
     worldDesc.outerSubsystems =
         desc.outerSubsystems.find != nullptr ? desc.outerSubsystems : SubsystemLookup();
@@ -1391,6 +1415,8 @@ Result<void> Engine::Shutdown() noexcept {
     // 바깥 pool은 닫지 않는다(소유자 몫 — 31.2절).
     activeNames_ = nullptr;
 
+    // 바깥 사전은 결합을 풀지 않는다(소유자 몫 — TagDictionary 7절).
+    activeTags_ = nullptr;
     if (tags_) {
         tags::UnbindNativeTags(*tags_);
         tags_.Reset();

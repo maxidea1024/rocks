@@ -70,10 +70,13 @@ struct ScriptEnv {
     }
 
     ~ScriptEnv() {
-        Need(catalog.Unregister(registry).IsOk(), "Plume script test catalog did not unregister");
-        Need(static_cast<bool>(objects.Shutdown(objects.OwnerAccess())),
-             "Plume script test objects did not shut down");
-        Need(modules.Unregister().IsOk(), "Plume script test types did not unregister");
+        // 해제 결과는 시험 대상(남은 객체·등록)이라 판정으로 보고한다(06.12.13절 공용 fixture).
+        Expect(catalog.Unregister(registry).IsOk(), "Plume script test catalog did not unregister",
+               __FILE__, __LINE__);
+        Expect(static_cast<bool>(objects.Shutdown(objects.OwnerAccess())),
+               "Plume script test objects did not shut down", __FILE__, __LINE__);
+        Expect(modules.Unregister().IsOk(), "Plume script test types did not unregister", __FILE__,
+               __LINE__);
     }
 
     RegistryOptions Options() noexcept {
@@ -586,14 +589,20 @@ inline bool OptimizeCheckSameOutputs(const ScriptRun& first, const ScriptRun& se
            OptimizeCheckSameColumns(first.data.intOut, second.data.intOut);
 }
 
+// 다듬기를 끈 컴파일과 결과(성공·메시지 수·실행 출력)가 같은지 판정으로 보고한다(시험 대상 —
+// 06.12.13절 공용 fixture).
 inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
                                const PlumeCompiledScript& optimized) noexcept {
     request.optimize = false;
     auto plain = CompilePlumeScript(request);
-    Need(static_cast<bool>(plain), "CompilePlumeScript without optimize failed");
-    Need(plain.Value().succeeded == optimized.succeeded &&
-             plain.Value().messages.Size() == optimized.messages.Size(),
-         "Plume optimize changed the compile outcome");
+    if (!Expect(static_cast<bool>(plain), "CompilePlumeScript without optimize failed", __FILE__,
+                __LINE__) ||
+        !Expect(plain.Value().succeeded == optimized.succeeded &&
+                    plain.Value().messages.Size() == optimized.messages.Size(),
+                "Plume optimize changed the compile outcome", __FILE__, __LINE__)) {
+        return;
+    }
+
     if (!optimized.succeeded || !plain.Value().succeeded || OptimizeCheckSkips(plain.Value().ir)) {
         return;
     }
@@ -602,9 +611,9 @@ inline void CheckOptimizedSame(PlumeScriptCompileRequest request,
     ScriptRun second(plain.Value(), OptimizeCheckRows);
     const PlumeVmExecutionReport firstReport = OptimizeCheckExecute(first);
     const PlumeVmExecutionReport secondReport = OptimizeCheckExecute(second);
-    Need(firstReport.outputCount[0] == secondReport.outputCount[0] &&
-             OptimizeCheckSameOutputs(first, second),
-         "Plume optimize changed the run results");
+    Expect(firstReport.outputCount[0] == secondReport.outputCount[0] &&
+               OptimizeCheckSameOutputs(first, second),
+           "Plume optimize changed the run results", __FILE__, __LINE__);
 }
 
 // 코드 노드다(값 입력 없음, 맵 입력 핀 mapPin — 비면 맵 핀 없음, 출력 Out — outMapPin이 있으면 그

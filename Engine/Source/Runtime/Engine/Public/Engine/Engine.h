@@ -256,6 +256,13 @@ struct EngineConfig {
     Span<const StringView> tagDirectories;
     // tagDirectories를 읽는 파일 시스템이다(빌림, 없으면 platform::PhysicalFileSystem()).
     platform::FileSystem* tagFiles = nullptr;
+    // 선택 — 바깥 태그 사전이다(Docs/Design/TagDictionary.ko.md 7절 바깥 사전, RocksStrata 40.12절
+    // SN1b — 에디터 셸이 편집 World와 Tryout Engine에 같은 번호의 사전 하나를 준다). 빌림이고
+    // Engine보다 오래 살며 이미 C++ 선언 결합(tags::BindNativeTags)을 마친 사전이어야 한다. 있으면
+    // Engine은 사전을 빌드·결합하지 않고 Tags()·CreateWorld 기본으로 쓰며 Shutdown이 결합을 풀지
+    // 않는다. tagDirectories·tagFiles와 함께 주거나 결합하지 않은 사전이면 Initialize가 Error
+    // 뒤 InvalidArgument다(원천이 둘·번호가 비었다).
+    const tags::TagDictionary* sharedTags = nullptr;
     Span<const EngineSubsystemType> subsystems;
     EngineLoopHooks* hooks = nullptr;
     EngineClient* client = nullptr;
@@ -525,9 +532,9 @@ public:
     NamePool& Names() noexcept;
 
     // 엔진 계층 태그 사전이다(Docs/Design/TagDictionary.ko.md 7절 — EngineConfig::tagDirectories와
-    // C++ 선언으로 Initialize가 빌드하고 Shutdown이 버린다). CreateWorld가 만든 World가 빌린다
-    // (World::Tags). 읽기 전용이라 여러 스레드가 함께 읽는다. Initialize 전·Shutdown 뒤에는
-    // Fatal이다.
+    // C++ 선언으로 Initialize가 빌드하고 Shutdown이 버린다. EngineConfig::sharedTags가 있으면
+    // 그것이다). CreateWorld가 만든 World가 빌린다(World::Tags). 읽기 전용이라 여러 스레드가 함께
+    // 읽는다. Initialize 전·Shutdown 뒤에는 Fatal이다.
     //
     // 사용 예:
     //   const tags::TagId stunned = engine.Tags().Find("Status.Stunned");
@@ -662,8 +669,11 @@ private:
     UniquePtr<NamePool> names_;
     // 쓰는 이름 pool이다(names_ 또는 EngineConfig::sharedNames — Initialize 전·Shutdown 뒤 null).
     NamePool* activeNames_ = nullptr;
-    // 엔진 태그 사전이다(Tags — 엔진 Registry보다 먼저 빌드하고 이름 pool 다음에 버린다).
+    // 엔진이 빌드한 태그 사전이다(EngineConfig::sharedTags가 없을 때만 — 엔진 Registry보다 먼저
+    // 빌드하고 이름 pool 다음에 버린다).
     UniquePtr<tags::TagDictionary> tags_;
+    // 쓰는 태그 사전이다(tags_ 또는 EngineConfig::sharedTags — Initialize 전·Shutdown 뒤 null).
+    const tags::TagDictionary* activeTags_ = nullptr;
     UniquePtr<TypeRegistry> types_;
     // TypeRegistry 뒤에 선언해 먼저 소멸시킨다(붙잡은 lease를 TypeRegistry::Shutdown 전에 놓는다).
     UniquePtr<ModuleRegistration> modules_;
