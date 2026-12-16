@@ -49,6 +49,14 @@ struct ConeCase {
     // 참이면 Override Seed·Fixed Random Seed 참과 이미터 결정성(무작위 값이 Seed와 호출 번호로
     // 정해진다 — golden), 거짓이면 Simulation Defaults(VM 난수 — 성질 시험).
     bool fixedSeed = true;
+    // 기대값의 seed 셋이다(06.12.15절 r(X)). 거짓이면 s1 = seed, s2 = s3 = 0(Fixed 참 — Override
+    // 거짓이면 부르는 쪽이 seed에 G를 넣는다). 참이면 Fixed 거짓 결정성: s1 = particle(U), s2 =
+    // callIdBase + 읽기 차례 n(호출 번호 − 1 — 모든 호출이 seed 난수), s3 = group(Override ? Seed :
+    // G).
+    bool perParticle = false;
+    int32 particle = 0;
+    int32 callIdBase = 0;
+    int32 group = 0;
 };
 
 struct ConeExpected {
@@ -57,13 +65,20 @@ struct ConeExpected {
     VmVec3 tangent;
 };
 
-// 결정성 모드 seed 난수다: Override·Fixed 참이면 s1 = Seed, s2 = s3 = 0. counterBase는 같은
-// 시스템 앞 경우들이 쓴 호출 번호 수다.
+// 결정성 모드 seed 난수다(seed 셋은 ConeCase 칸). counterBase는 같은 시스템 앞 경우들이 쓴 호출
+// 번호 수다.
 inline float ConeRandom(const ConeCase& test, int32 counterBase, int32 counter, float min,
                         float max) noexcept {
     RandomSeeds seeds;
-    seeds.s1 = test.seed;
     seeds.counter = counterBase + counter;
+    if (test.perParticle) {
+        seeds.s1 = test.particle;
+        seeds.s2 = test.callIdBase + seeds.counter - 1;
+        seeds.s3 = test.group;
+    } else {
+        seeds.s1 = test.seed;
+    }
+
     return RandomExpectedFloat(seeds, min, max);
 }
 

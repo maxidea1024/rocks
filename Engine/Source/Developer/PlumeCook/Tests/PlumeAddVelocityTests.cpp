@@ -11,13 +11,14 @@
 #include <Plume/PlumeLibraryVisibility.h>
 #include <Plume/PlumeModuleDependency.h>
 #include <Plume/PlumeModuleDependencyUsage.h>
+#include <Plume/PlumeScriptRole.h>
 #include <Plume/PlumeScriptVariable.h>
 #include <Plume/PlumeScriptVersion.h>
 #include <TestSupport/Test.h>
 
 // PU4f2c3 Add Velocity 1.2 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.16-AddVelocity.ko.md "PU4f2c3 Add Velocity 1.2" 시험): 엔진 모듈을 입자 생성 사슬에 부르고
-// Particles.Velocity와 Output.Module 두 값을 bit로 비교한다. 모듈 입력은 호출 앞 맵 쓰기
+// Particles.Velocity와 Output.Module 두 값을 행마다 bit로 비교한다. 모듈 입력은 호출 앞 맵 쓰기
 // (AddVelocity.<입력> — 별칭 이름의 앞선 쓰기)로 바꾸고 static은 호출 핀 저장 값이다. 기대값은 부품
 // 함수 기대값(회전·거리·원뿔 — 제 시험이 bit로 고정)을 UE 그래프 차례로 엮고, sin·cos·pow와
 // Direction And Length Safe는 같은 시스템 probe bit(PUD104), seed 난수는 기준 구현(6.12.5절)이다.
@@ -37,6 +38,8 @@ constexpr int32 AvDeterministic = 1;
 constexpr StringView AvCallName = "AddVelocity";
 // 소유자 위치다(월드 공간 이미터의 Engine.Emitter.SimulationPosition).
 constexpr VmVec3 AvOwnerPosition{{100.0f, -200.0f, 300.0f}};
+// 이미터 묶음 seed G(Emitter.RandomSeed)다.
+constexpr int32 AvEmitterSeed = 24680;
 // Radius Falloff Exponent 하한 1e−5의 bit다(그래프 리터럴).
 constexpr uint32 AvExponentFloorBits = 0x3727C5ACu;
 // In Cone의 Calculate Random Range Float 호출: Seed 핀 저장 값 −1, 호출 번호 1(원뿔 각 입력이라
@@ -62,8 +65,9 @@ struct AvCase {
     int32 rotationMode = RotModeDefault;
     bool additional = false;
     int32 coneAngleMode = ConeDegrees;
-    // 참이면 Fixed Random Seed·Override Seed 참(seed 난수 s1 = Seed — golden).
+    // Fixed Random Seed·Override Seed static이다(결정성 seed 셋 — AvSeeds).
     bool fixedSeed = false;
+    bool overrideSeed = false;
     int32 randomnessMode = 0;
     // 이미터 결정성·로컬 공간 표지다.
     bool determinism = false;
@@ -120,9 +124,14 @@ struct AvExpected {
 };
 
 // 엔진 값이다: 회전 시험 값(System 축·크기 없는 두 행렬)에 Rotation Matrix binding이 읽는
-// Engine.Owner.SystemLocalToWorld(회전 시험의 Rotation Matrix 입력 값)와 소유자 위치를 더한다.
+// Engine.Owner.SystemLocalToWorld(회전 시험의 Rotation Matrix 입력 값), 소유자 위치, 묶음 seed를
+// 더한다.
 uint32 AvValues(PlumeUniformSourceKind kind, StringView name, uint32 component) noexcept {
     if (kind == PlumeUniformSourceKind::Engine) {
+        if (name == "Emitter.RandomSeed" && component == 0) {
+            return static_cast<uint32>(AvEmitterSeed);
+        }
+
         if (name == "Engine.Owner.SystemLocalToWorld" && component < AvMatrixComponents) {
             return pct::FloatBits(RotFormulaMatrix(RotRotationMatrix).m[component]);
         }
@@ -133,6 +142,26 @@ uint32 AvValues(PlumeUniformSourceKind kind, StringView name, uint32 component) 
     }
 
     return RotValues(kind, name, component);
+}
+
+// 입자 생성 단계 결정성 seed 셋이다(06.12.15절 r(X)): Fixed 참이면 s1 = (Override ? Seed : G),
+// s2 = s3 = 0. 거짓이면 s1 = UniqueID(시험 묶음은 첫 생성이라 행 번호), s2 = Translator.CallID(읽기
+// 차례 n = 호출 번호 − 1 — 모듈의 seed 난수 호출은 모두 Fixed가 같다), s3 = (Override ? Seed : G).
+// seedPin은 그 호출의 Seed 입력 값이다.
+RandomSeeds AvSeeds(const AvCase& test, int32 seedPin, usize row, int32 counter) noexcept {
+    RandomSeeds seeds;
+    seeds.counter = counter;
+    const int32 chosen = test.overrideSeed ? seedPin : AvEmitterSeed;
+    if (test.fixedSeed) {
+        seeds.s1 = chosen;
+        return seeds;
+    }
+
+    seeds.s1 = static_cast<int32>(row);
+    seeds.s2 = RandomCallId(pct::SystemEmitterA, PlumeScriptRole::ParticleSpawn,
+                            static_cast<uint32>(counter - 1));
+    seeds.s3 = chosen;
+    return seeds;
 }
 
 // VM lerp다: b × c + a × (1 − c).
@@ -241,8 +270,8 @@ VmVec3 AvFromPointOf(const AvCase& test, FunctionProbes& probes, AvExpected& out
     return transformed;
 }
 
-// In Cone의 T(회전 앞)와 Output.Module.ConeAxis다.
-VmVec3 AvInConeOf(const AvCase& test, FunctionProbes& probes, AvExpected& out) noexcept {
+// In Cone의 T(회전 앞)와 Output.Module.ConeAxis다(행 row의 seed).
+VmVec3 AvInConeOf(const AvCase& test, FunctionProbes& probes, AvExpected& out, usize row) noexcept {
     // A = Direction And Length Safe(Cone Axis, (1, 0, 0), 1e−5).
     float length = 0.0f;
     bool below = false;
@@ -252,9 +281,7 @@ VmVec3 AvInConeOf(const AvCase& test, FunctionProbes& probes, AvExpected& out) n
     // α = UseVelDistribution ? Cone Angle × Saturate(RandomRange(Lerp(1, −0.5, Saturate(m)), 1))
     // : Cone Angle. 무작위 호출은 Select의 두 입력을 모두 낮추므로 늘 번호 하나를 쓴다.
     const float distribution = VmClamp(test.distribution, 0.0f, 1.0f);
-    RandomSeeds seeds;
-    seeds.s1 = AvRandomRangeSeed;
-    seeds.counter = AvRandomRangeCounter;
+    const RandomSeeds seeds = AvSeeds(test, AvRandomRangeSeed, row, AvRandomRangeCounter);
     const float random = RandomExpectedFloat(seeds, AvLerp(1.0f, -0.5f, distribution), 1.0f);
     const float scaled = test.coneAngle * VmClamp(random, 0.0f, 1.0f);
 
@@ -271,6 +298,13 @@ VmVec3 AvInConeOf(const AvCase& test, FunctionProbes& probes, AvExpected& out) n
     cone.endcaps = false;
     cone.random = true;
     cone.fixedSeed = true;
+    // 원뿔 함수의 seed 셋은 모듈 seed 셋과 같다(Fixed·Override·Seed = Random Seed 전파).
+    const RandomSeeds coneSeeds = AvSeeds(test, test.seed, row, AvConeCounterBase + 1);
+    cone.seed = coneSeeds.s1;
+    cone.perParticle = !test.fixedSeed;
+    cone.particle = static_cast<int32>(row);
+    cone.callIdBase = RandomCallId(pct::SystemEmitterA, PlumeScriptRole::ParticleSpawn, 0);
+    cone.group = coneSeeds.s3;
     const ConeExpected point = ConeExpectedOf(cone, AvConeCounterBase, probes);
     if (!test.useConeFalloff) {
         return point.vector;
@@ -289,7 +323,7 @@ VmVec3 AvInConeOf(const AvCase& test, FunctionProbes& probes, AvExpected& out) n
     return transformed;
 }
 
-AvExpected AvExpectedOf(const AvCase& test, FunctionProbes& probes) noexcept {
+AvExpected AvExpectedOf(const AvCase& test, FunctionProbes& probes, usize row) noexcept {
     AvExpected out;
     VmVec3 transformed;
     if (test.mode == AvFromPoint) {
@@ -301,7 +335,7 @@ AvExpected AvExpectedOf(const AvCase& test, FunctionProbes& probes) noexcept {
                 transformed.v[axis] = test.velocity.v[axis] * test.speedScale;
             }
         } else {
-            transformed = AvInConeOf(test, probes, out);
+            transformed = AvInConeOf(test, probes, out, row);
         }
 
         transformed = AvRotate(test, transformed, probes);
@@ -426,7 +460,7 @@ void AvBuild(BenchFunctionEmitter& function, const AvCase& test) noexcept {
     function.SetBool(call, "Additional Quaternion Rotation", test.additional);
     function.SetInt(call, "Cone Angle Mode", test.coneAngleMode);
     function.SetBool(call, "Fixed Random Seed", test.fixedSeed);
-    function.SetBool(call, "Override Seed", test.fixedSeed);
+    function.SetBool(call, "Override Seed", test.overrideSeed);
     function.SetInt(call, "Randomness Mode", test.randomnessMode);
     function.spawn.Then(call);
     if (test.mode == AvFromPoint) {
@@ -436,11 +470,16 @@ void AvBuild(BenchFunctionEmitter& function, const AvCase& test) noexcept {
     }
 }
 
-// 같은 점 경우: z는 bit, x·y는 S × (cos θ, sin θ)·√(1 − z²)와 오차 안(PU4f2a 단위 벡터 시험).
-bool AvSamePointIs(BenchExecution& run, const AvCase& test, const AvExpected& expected) noexcept {
-    RandomSeeds seeds;
-    seeds.s1 = test.seed;
-    seeds.counter = AvUnitCounter;
+// 같은 점 경우(행 row): z는 bit, x·y는 S × (cos θ, sin θ)·√(1 − z²)와 오차 안(PU4f2a 단위 벡터
+// 시험).
+bool AvSamePointIs(BenchExecution& run, const AvCase& test, const AvExpected& expected,
+                   usize row) noexcept {
+    // Calculate Random Unit Vector는 Override Seed가 거짓이면 Fixed Random Seed를 전파하지 않는다
+    // (실제 Fixed = Override ∧ Fixed — 06.12.15절). 그래서 Fixed 참·Override 거짓은 Fixed 거짓
+    // 셋이다.
+    AvCase unitCase = test;
+    unitCase.fixedSeed = test.fixedSeed && test.overrideSeed;
+    const RandomSeeds seeds = AvSeeds(unitCase, test.seed, row, AvUnitCounter);
     const float z = RandomExpectedZ(seeds);
     const float theta = RandomExpectedTheta3(seeds);
     const float radius = platform::PlatformMath::Sqrt(1.0f - z * z);
@@ -448,46 +487,65 @@ bool AvSamePointIs(BenchExecution& run, const AvCase& test, const AvExpected& ex
                                    platform::PlatformMath::Sin(theta) * radius, z};
     const float magnitude = expected.speed < 0.0f ? -expected.speed : expected.speed;
     const float allowed = AvUnitTolerance * (magnitude > 1.0f ? magnitude : 1.0f);
-    for (usize row = 0; row < BenchRows; ++row) {
-        const float lastProduct = expected.speed * z;
-        const float last = lastProduct + test.prior.v[2];
-        if (pct::FloatBits(run.particleSpawn.OutFloat(AvVelocityName, 2, row)) !=
-            pct::FloatBits(last)) {
-            return false;
-        }
+    const float lastProduct = expected.speed * z;
+    const float last = lastProduct + test.prior.v[2];
+    if (pct::FloatBits(run.particleSpawn.OutFloat(AvVelocityName, 2, row)) !=
+        pct::FloatBits(last)) {
+        return false;
+    }
 
-        for (uint32 axis = 0; axis < 2; ++axis) {
-            const float wanted = expected.speed * unit[axis] + test.prior.v[axis];
-            const float difference = run.particleSpawn.OutFloat(AvVelocityName, axis, row) - wanted;
-            if ((difference < 0.0f ? -difference : difference) > allowed) {
-                return false;
-            }
+    for (uint32 axis = 0; axis < 2; ++axis) {
+        const float wanted = expected.speed * unit[axis] + test.prior.v[axis];
+        const float difference = run.particleSpawn.OutFloat(AvVelocityName, axis, row) - wanted;
+        if ((difference < 0.0f ? -difference : difference) > allowed) {
+            return false;
         }
     }
 
     return true;
 }
 
+// 행 row의 name 성분 count개가 values와 bit로 같은가.
+bool AvRowIs(BenchExecution& run, StringView name, usize row, const float* values,
+             usize count) noexcept {
+    for (usize component = 0; component < count; ++component) {
+        if (pct::FloatBits(run.particleSpawn.OutFloat(name, static_cast<uint32>(component), row)) !=
+            pct::FloatBits(values[component])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 행마다 기대값을 계산해 비교한다(Fixed 거짓 결정성은 행마다 seed가 다르다).
 void AvCheck(const AvCase& test) noexcept {
-    AvExpected expected;
+    AvExpected expected[BenchRows];
     BenchProbeSetup setup;
     setup.determinism = test.determinism;
     setup.localSpace = test.localSpace;
     setup.values = AvValues;
     BenchWithProbes(
         setup, [&](BenchFunctionEmitter& function) { AvBuild(function, test); },
-        [&](FunctionProbes& probes) { expected = AvExpectedOf(test, probes); },
-        [&](BenchExecution& run) {
-            if (expected.samePoint) {
-                CHECK(AvSamePointIs(run, test, expected));
-            } else {
-                CHECK(BenchFloatsAre(run, AvVelocityName, expected.velocity.v, VmVector3));
+        [&](FunctionProbes& probes) {
+            for (usize row = 0; row < BenchRows; ++row) {
+                expected[row] = AvExpectedOf(test, probes, row);
             }
+        },
+        [&](BenchExecution& run) {
+            for (usize row = 0; row < BenchRows; ++row) {
+                const AvExpected& wanted = expected[row];
+                if (wanted.samePoint) {
+                    CHECK(AvSamePointIs(run, test, wanted, row));
+                } else {
+                    CHECK(AvRowIs(run, AvVelocityName, row, wanted.velocity.v, VmVector3));
+                }
 
-            if (test.mode == AvFromPoint) {
-                CHECK(BenchFloatsAre(run, AvFalloffName, &expected.falloff, 1));
-            } else if (test.mode == AvInCone) {
-                CHECK(BenchFloatsAre(run, AvConeAxisName, expected.coneAxis.v, VmVector3));
+                if (test.mode == AvFromPoint) {
+                    CHECK(AvRowIs(run, AvFalloffName, row, &wanted.falloff, 1));
+                } else if (test.mode == AvInCone) {
+                    CHECK(AvRowIs(run, AvConeAxisName, row, wanted.coneAxis.v, VmVector3));
+                }
             }
         });
 }
@@ -524,6 +582,7 @@ AvCase AvConeCase() noexcept {
     AvCase test;
     test.mode = AvInCone;
     test.fixedSeed = true;
+    test.overrideSeed = true;
     test.determinism = true;
     test.seed = 7;
     test.coneAxis = VmVec3{{0.0f, 3.0f, 4.0f}};
@@ -672,9 +731,31 @@ TEST(PlumeCook_AddVelocityFromPointSamePoint) {
     test.mode = AvFromPoint;
     test.localSpace = true;
     test.fixedSeed = true;
+    test.overrideSeed = true;
     test.determinism = true;
     test.seed = 7;
     AvCheck(test);
+}
+
+// 같은 점의 seed 셋 세 가지(이미터 결정성): Fixed 참·Override 거짓(단위 벡터는 Override가 거짓이면
+// Fixed를 받지 않아 s1 = UniqueID, s3 = G), Fixed 거짓·Override 참(s1 = UniqueID, s3 = Seed), 둘 다
+// 거짓(s3 = G). Fixed·Override 전파가 서로 바뀌면 첫째·둘째가 틀린다(s3가 G ↔ Seed).
+TEST(PlumeCook_AddVelocityFromPointSeedModes) {
+    struct Mode {
+        bool fixed;
+        bool overrideSeed;
+    };
+
+    for (const Mode mode : {Mode{true, false}, Mode{false, true}, Mode{false, false}}) {
+        AvCase test;
+        test.mode = AvFromPoint;
+        test.localSpace = true;
+        test.fixedSeed = mode.fixed;
+        test.overrideSeed = mode.overrideSeed;
+        test.determinism = true;
+        test.seed = 7;
+        AvCheck(test);
+    }
 }
 
 // 기본이 아닌 Rotation Mode여도 From Point는 회전하지 않는다(최종 맵 switch).
@@ -751,6 +832,25 @@ TEST(PlumeCook_AddVelocityInConeRandomness) {
     deterministic.determinism = false;
     deterministic.randomnessMode = AvDeterministic;
     AvCheck(deterministic);
+}
+
+// seed 셋 세 가지(이미터 결정성, UseVelDistribution — 무작위 호출 넷이 모두 seed 셋을 쓴다):
+// Fixed 참·Override 거짓(s1 = G), Fixed 거짓·Override 참(s1 = UniqueID, s2 = CallID, s3 = Seed —
+// Calculate Random Range Float는 제 Seed −1), 둘 다 거짓(s3 = G).
+TEST(PlumeCook_AddVelocityInConeSeedModes) {
+    struct Mode {
+        bool fixed;
+        bool overrideSeed;
+    };
+
+    for (const Mode mode : {Mode{true, false}, Mode{false, true}, Mode{false, false}}) {
+        AvCase test = AvConeCase();
+        test.useVelDistribution = true;
+        test.distribution = 0.25f;
+        test.fixedSeed = mode.fixed;
+        test.overrideSeed = mode.overrideSeed;
+        AvCheck(test);
+    }
 }
 
 // 앞 모듈이 쓴 Particles.Velocity에 더한다(Linear·From Point·In Cone).
