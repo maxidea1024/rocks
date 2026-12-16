@@ -111,7 +111,8 @@ struct SparksSaveVisit {
 // 종료 때 끝난 은퇴 compile의 결과 이름이다(Output Log용).
 StringView SparksRetireShutdownName(bool retired, ProjectRebuildState state) noexcept {
     if (!retired) {
-        return "not retired";
+        return state == ProjectRebuildState::Cancelled ? "not retired, the compile was cancelled"
+                                                       : "not retired";
     }
 
     if (state == ProjectRebuildState::Succeeded) {

@@ -57,6 +57,40 @@ Result<void> BuildSparksSource(Allocator& allocator, const Builder& builder, Dic
     return built;
 }
 
+} // namespace
+
+Result<void> AddShellActionSources(Allocator& allocator,
+                                   input::ActionNameDictionaryBuilder& builder,
+                                   Span<const String> configs) noexcept {
+    for (const String& config : configs) {
+        if (auto added = AddSparksSourceDirectory(allocator, builder, config.View(),
+                                                  SparksActionSourceDirectoryName);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> BuildShellActionDictionary(Allocator& allocator, const ProjectLayout& layout,
+                                        input::ActionNameDictionary& out,
+                                        StringBuilderBase& report) noexcept {
+    Array<String> configs(allocator);
+    if (auto collected = CollectShellConfigDirectories(allocator, layout, configs); !collected) {
+        return collected;
+    }
+
+    input::ActionNameDictionaryBuilder builder(allocator);
+    if (auto added = AddShellActionSources(allocator, builder, configs.View()); !added) {
+        return added;
+    }
+
+    return builder.TryBuild(out, report);
+}
+
+namespace {
+
 // Overflow 경로가 원천을 덮는지다: 빈 경로(루트 전체), 원천의 조상, 원천 자체나 그 아래.
 bool OverflowCoversSparksSource(StringView path) noexcept {
     return path.IsEmpty() || IsUnderSparksSource(SparksTagSourceDirectoryName, path) ||
@@ -209,12 +243,8 @@ Result<void> ShellSparksDictionary::BuildSources(tags::TagDictionary& tags,
     }
 
     input::ActionNameDictionaryBuilder actionBuilder(allocator_);
-    for (const String& config : configs_) {
-        if (auto added = AddSparksSourceDirectory(allocator_, actionBuilder, config.View(),
-                                                  SparksActionSourceDirectoryName);
-            !added) {
-            return added;
-        }
+    if (auto added = AddShellActionSources(allocator_, actionBuilder, configs_.View()); !added) {
+        return added;
     }
 
     if (auto built = BuildSparksSource(allocator_, tagBuilder, tags, "tag"); !built) {

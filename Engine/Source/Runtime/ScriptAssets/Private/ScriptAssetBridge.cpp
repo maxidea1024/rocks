@@ -591,6 +591,7 @@ Result<uint64> ScriptAssetBridge::BindLiteralAsset(const ScriptLiteralRequest& r
                                                    StringBuilderBase& reason) noexcept {
     using Out = Result<uint64>;
     if (assets_ == nullptr) {
+        ++missingManagerRefusals_;
         reason.Append(NoAssetManagerReason);
         return Out::Failure(ErrorCode::WrongContext);
     }
@@ -899,6 +900,7 @@ bool ScriptAssetBridge::IsAssetOf(const AssetLease& lease, TypeId target) const 
 Result<uint64> ScriptAssetBridge::BindLoadType(TypeId typeArgument,
                                                StringBuilderBase& reason) noexcept {
     if (assets_ == nullptr) {
+        ++missingManagerRefusals_;
         reason.Append(NoAssetManagerReason);
         return Result<uint64>::Failure(ErrorCode::WrongContext);
     }

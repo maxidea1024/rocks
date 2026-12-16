@@ -792,6 +792,18 @@
     "Shell.Sparks.CompileWritingCount": {
       "source": "Writing {Done}/{Total}"
     },
+    "Shell.Sparks.EditAssetsUnavailable": {
+      "source": "Sparks scripts that use assets cannot load in the level editor yet — the level opens read-only"
+    },
+    "Shell.Sparks.EditLoadFailed": {
+      "source": "Sparks scripts failed to load in the level editor — fix the errors and reopen the level"
+    },
+    "Shell.Sparks.EditReloadFailed": {
+      "source": "Sparks reload failed in the level editor — previous revision kept"
+    },
+    "Shell.Sparks.EditReopen": {
+      "source": "Reopen the level to apply the Sparks changes"
+    },
     "Shell.Sparks.NotRetired": {
       "source": "Stable IDs not retired: {Reason}"
     },
