@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 2(2026-12-16) — 판정과 단계 계획. 구현 전이다.
+- 상태: 개정 3(2026-12-16) — 판정과 단계 계획, UG1 세부 설계(51.5절). 구현 전이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -8,6 +8,7 @@
     - UV7에 구독 없는 통지 비용·결합 표 오류를, UV9에 입력 모드를 더했다. UG2는 이미 있는 차단 계산을 게임 입력에 잇는 일로 좁혔다.
     - 쿠킹된 WidgetAsset을 게임에서 읽고 픽셀을 비교하는 일을 UG1·UG6 완료 판정에 넣었다.
     - 다른 세션에 낼 선행 요청을 UG1·UG2 행에 적었다. UE 인용 범위를 바로잡았다.
+  - 개정 3(UG1 세부 설계 — 51.5절): 게임 viewport UI는 호스트가 가진 `GameViewportUi`와 엔진 Subsystem `GameViewportUiSubsystem`(UE `UGameViewportSubsystem`), LocalPlayer Subsystem `PlayerScreenUi`로 나눈다. World 제거 통지는 이미 있는 `EngineSubsystem::OnWorldDestroyed`이고, 그리기는 Sandbox 상태 패널과 같은 draw buffer 경로라 UG1의 선행 요청은 없다. Sandbox 입력 연결은 UG2로 둔다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../SparksLanguage/18-Phases.ko.md) EI5.
 
 ### 51.1 판정(2026-12-16)
@@ -44,7 +45,7 @@
 
 | 단계 | 범위 | 완료 판정 |
 |---|---|---|
-| UG1 | 게임 viewport UI(UiWorld): 게임 창마다 전체 화면 canvas와 LocalPlayer별 layer(분할 화면 사각형 — 분할 화면이 없는 지금은 모두 전체 화면, UE 분할 화면 끔과 같다), `AddToViewport`·`AddToPlayerScreen` 대응(z 순서·World 제거 때 자동 제거 — 기본 켬), 소유는 Element 쪽(viewport → canvas → root 유지 Element → UserWidget, 5.4절). UserWidget 소유 LocalPlayer 설정과 자식 전파(UE `GetOwningLocalPlayer`). LocalPlayer 단위 기본 입력 모드(UI만·게임과 UI·게임만, 마우스 잠금·커서·시점 입력 무시). 구독 없는 통지 비용 시험(UV7). **선행 요청:** 렌더 — Sandbox 같은 스왑체인에 UI 그리기 목록을 더하는 지점(`ScreenOverlay`와 같은 경로), 엔진 런타임 — World 제거 통지 | 시험: 두 LocalPlayer layer, 소유 플레이어 전파, World 제거 뒤 layer가 비고 다음 수집에서 UserWidget이 거두어짐(UV7 GC 결과), 입력 모드 세 가지의 입력 전달, 구독 없는 통지는 할당·delegate 호출 0. Sandbox가 쿠킹된 WidgetAsset HUD 하나를 `/Game` 마운트에서 읽어 같은 스왑체인에 띄움(캡처) |
+| UG1 | 게임 viewport UI(UiWorld): 게임 창마다 전체 화면 canvas와 LocalPlayer별 layer(분할 화면 사각형 — 분할 화면이 없는 지금은 모두 전체 화면, UE 분할 화면 끔과 같다), `AddToViewport`·`AddToPlayerScreen` 대응(z 순서·World 제거 때 자동 제거 — 기본 켬), 소유는 Element 쪽(viewport → canvas → root 유지 Element → UserWidget, 5.4절). UserWidget 소유 LocalPlayer 설정과 자식 전파(UE `GetOwningLocalPlayer`). LocalPlayer 단위 기본 입력 모드(UI만·게임과 UI·게임만, 마우스 잠금·커서·시점 입력 무시). 구독 없는 통지 비용 시험(UV7). 세부 설계는 51.5절. 선행 요청 없음(51.5절 "다른 세션") | 시험: 두 LocalPlayer layer, 소유 플레이어 전파, World 제거 뒤 layer가 비고 다음 수집에서 UserWidget이 거두어짐(UV7 GC 결과), 입력 모드 세 가지의 입력 전달, 구독 없는 통지는 할당·delegate 호출 0. Sandbox가 쿠킹된 WidgetAsset HUD 하나를 `/Game` 마운트에서 읽어 같은 스왑체인에 띄움(캡처) |
 | UG2 | 화면 입력 라우터를 LocalPlayer Subsystem으로 두고 게임 viewport 입력보다 먼저 부른다(UE `CommonGameViewportClient` 순서). 이미 있는 차단 계산(`ScreenInputRouter.cpp` 263행)을 게임 입력 경로에 잇는다. 동작 mapping을 InputActions 동작·mapping context·우선순위로(5.8절). **선행 요청:** 엔진 런타임 — 게임 입력 선처리 지점(Sandbox `EngineHost` 입력 다리가 InputState에 넣기 전) | 시험: 화면이 처리한 동작은 게임 입력으로 가지 않음, 처리하지 않은 동작은 감, 입력 차단 root·메뉴 모드에서 아래 화면·게임이 입력을 받지 않음(UV9 입력 모드), 플레이어별 분리 |
 | UG3 | 버튼 아이콘 자료(플랫폼·패드 종류별 key → brush 데이터 에셋)와 동작 표시줄(`DynamicEntryBoxBaseWidget` 파생 — 지금 바인딩된 동작의 단추 목록, 장치 바뀌면 아이콘 바꿈) | 시험: 장치 전환 때 아이콘 brush 교체, 표시줄 항목이 활성 화면 동작과 같음, 없는 key는 진단 |
 | UG4 | 파생 WidgetAsset: 부모 에셋 참조, 부모 트리 사용과 이름 있는 slot 내용 병합, 사슬 전체 ID 유일성. Widget navigation 규칙의 Widget 층 시험 | 시험: 파생 인스턴스가 부모 트리와 자기 slot 내용, 부모 수정 반영, ID 충돌·순환 부모·없는 slot 거절. navigation 규칙 저장·템플릿 인스턴스 뒤 유지·명시 대상 ID 해석(파생 사슬 포함) |
@@ -65,3 +66,53 @@
 - 확장 객체(5.4절 확장 행 — 에셋 확장 자료·인스턴스 확장 객체)는 ViewModel 확장과 함께 UT6이다.
 - 21.5절 필수 견본 5종 중 inventory 가상 목록·대화·자막·채팅 입력은 UT6 판정 때 본다(UT6 완료 조건).
 - ViewModel 바인딩 확장·UI 애니메이션 완성·월드 공간 Widget 완성은 UT6.
+
+### 51.5 UG1 세부 설계(게임 viewport UI)
+
+UE 5.8에서 게임 화면의 UI는 세 곳이 나눠 맡는다.
+- `UGameViewportSubsystem`(엔진 Subsystem — `GameViewportSubsystem.h` 52행): Widget → slot 표. `AddWidget`·`AddWidgetForPlayer`·`RemoveWidget`이 Widget을 전체 화면 canvas에 감싸 viewport에 더한다(`.cpp` 124–193행). World 정리 때 자동 제거 slot을 뗀다(301–333행).
+- `UGameViewportClient`: 창 크기·플레이어 layer(`AddViewportWidgetForPlayer` — 분할 화면 영역)·입력 진입점.
+- `APlayerController::SetInputMode`(`PlayerController.h` 1649행): 플레이어마다 UI만·게임과 UI·게임만과 마우스 잠금·capture 중 커서 숨김(126–212행).
+
+Rocks는 게임 창을 엔진이 아니라 호스트(Sandbox·Strata Tryout)가 가진다. 그래서 `UGameViewportClient`의 UI 부분은 호스트가 만들어 쥐는 객체로 둔다. 모두 UiWorld다(51.3절 결정 2).
+
+| Rocks(UiWorld) | UE 5.8 대응 | 계약 |
+|---|---|---|
+| `GameViewportUi` | `UGameViewportClient`의 viewport overlay·플레이어 layer | 호스트가 게임 창마다 하나 만든다. 자기 `Application`(창 하나)에 root `Overlay`를 두고 아래에서부터 플레이어 layer 묶음, 전체 화면 canvas를 쌓는다(UE 전체 화면 canvas는 `ZOrder + 10` — `.cpp` 192행). `Resize(크기, DPI 배율)`, `AddPlayerLayer(player)`·`RemovePlayerLayer`·`PlayerLayer(player)`(플레이어 영역 `AnchorCanvas` — 분할 화면이 없는 지금은 창 전체, 월드 공간 Widget의 화면 공간 투사(`WorldWidgetComponent::ProjectToPlayer`)도 이 canvas를 받는다), `FullScreenLayer()`. 그리기는 Sandbox 상태 패널과 같은 경로다: 게임 lane에서 `Record(frame, 창 대상, UiDrawBuffer&)`가 그리기 목록을 더하고 호스트가 `RecordWindows`로 넘긴다(`Programs/Sandbox/Private/ScreenOverlay.h` 사용 예와 같다). 입력은 `RouteInput(player, event)`가 플레이어 입력 모드대로 UI에 넘기고 게임으로 갈지 돌려준다(아래) |
+| `GameViewportUiSubsystem` | `UGameViewportSubsystem` | `EngineSubsystem`. 호스트가 `Attach(GameViewportUi&)`·`Detach`로 창을 건다(창 없는 헤드리스·서버는 붙이지 않는다 — 그때 `AddWidget`은 `NotReady`). `AddWidget(widget, slot)`은 전체 화면 canvas, `AddWidgetForPlayer(widget, localPlayer, slot)`은 그 플레이어 layer에 `UserWidget::AddToViewport`로 붙이고 소유 플레이어를 정한다. `RemoveWidget`·`IsWidgetAdded`. slot은 UE `FGameViewportWidgetSlot`(anchor·offset·정렬·z 순서·`autoRemoveOnWorldDestroyed` 기본 켬, `GameViewportSubsystem.h` 22–45행)에 Widget이 속한 World handle을 더한다(UE는 Widget의 `GetWorld()` — Rocks Widget은 World를 모른다). 자동 제거가 켜졌는데 World가 없으면 `InvalidArgument`다(조용히 남기지 않는다). `OnWorldDestroyed`가 그 World의 자동 제거 slot을 떼고 표에서 지운다 |
+| `PlayerScreenUi` | `UGameViewportClient` 플레이어 추가·제거 + `APlayerController::SetInputMode` | LocalPlayer Subsystem. `Initialize`에서 붙은 `GameViewportUi`에 플레이어 layer를 더하고, `Deinitialize`에서 그 플레이어의 Widget을 모두 떼고 layer를 지운다(UE `UGameViewportClient::NotifyPlayerRemoved` — `GameViewportClient.cpp` 3364행이 그 플레이어 layer를 뗀다). `SetInputMode(mode)`: `GameOnly`·`GameAndUi`·`UiOnly`와 마우스 잠금(`DoNotLock`·`LockOnCapture`·`LockAlways`)·capture 중 커서 숨김·focus 대상 Widget. 기본은 `GameOnly`(UE `PlayerController` 기본) |
+| `UserWidget` 소유 플레이어 | `UUserWidget::SetPlayerContext`·`GetOwningLocalPlayer`(`UserWidget.h` 408·430행) | UiWidget은 Gameplay에 기대지 않으므로 `SetOwningPlayer(ObjectHandle localPlayer)`·`OwningPlayer()`로 handle만 든다. 설정하면 자기 WidgetTree 안의 UserWidget에도 전한다(UE `UUserWidget::SetPlayerContext`가 하위 UserWidget에 전파 — `UserWidget.cpp` 1426–1442행, 템플릿 생성 때 251행). 템플릿에서 만든 하위 UserWidget은 생성 때 부모 값을 받는다 |
+
+**입력 모드와 `RouteInput`.** 결과는 `ToUi`(UI가 처리함 — 게임에 주지 않음)·`ToGame`이다.
+- `UiOnly`: UI에 준다. UI가 처리하지 않아도 게임에 주지 않는다.
+- `GameAndUi`: UI에 먼저 준다. 처리하지 않은 입력만 게임에 준다.
+- `GameOnly`: 게임에 준다. 포인터 hover·클릭도 UI에 가지 않는다(UE는 viewport가 focus·capture를 가진다).
+- 마우스 잠금·커서 숨김은 입력 모드가 바뀔 때 한 번 창에 적용한다. `ScreenInputHost`(21.3절 — 커서·잠금을 창에 거는 interface)를 그대로 쓴다. UiWorld가 UiScreens에 기댄다(UG2도 쓴다).
+- Sandbox의 입력 다리는 지금 모든 입력을 `InputState`로 넣는다. UG1은 Sandbox 입력을 바꾸지 않는다. HUD는 입력을 받지 않는 `GameOnly`다. Sandbox 입력을 `RouteInput`에 잇는 일은 UG2의 선행 요청이다.
+
+**수명.**
+- 소유는 Element 쪽이다: `GameViewportUi` root → layer canvas → root 유지 Element → UserWidget(5.1·5.4절).
+- 떼면(`RemoveWidget`·World 제거·플레이어 제거) root 유지 Element가 사라진다. 해체 통지는 다음 프레임에 돈다(21.4절 미룬 해체). 그 뒤 수집에서 UserWidget이 거두어진다(UV7 GC 결과).
+- `GameViewportUi`는 Subsystem보다 먼저 사라질 수 있다. 호스트가 `Detach`를 먼저 부르고, `Detach`는 붙은 Widget을 모두 뗀다.
+
+**Sandbox HUD.**
+- Sandbox가 UiWidget·UiWorld를 링크한다. 게임 창마다 `GameViewportUi`를 만들어 Subsystem에 건다. 장면 tone map 뒤, 상태 패널과 같은 스왑체인에 그린다.
+- HUD는 쿠킹된 WidgetAsset 하나를 `/Game`(Sandbox `TestContent`)에서 읽어 첫 LocalPlayer layer에 띄운다.
+  - Designer 전이라 WidgetAsset 원본은 시험 콘텐츠 생성 경로가 `WritePackage`로 쓴 editor 패키지다. `asset-cook`으로 쿠킹해 커밋한다(TestContent 규칙).
+  - 글꼴 에셋(Font FT3)이 아직 없어 HUD는 글자 없이 진행 막대·이미지로 짓는다(상태 패널과 같은 제약). 글자는 FT3 뒤에 더한다.
+- Sandbox self-test가 HUD 캡처(ppm)를 남긴다.
+
+**시험(EngineTests — `UiWorld_GameViewport*`).**
+- 두 LocalPlayer layer가 창 전체에 있다. 플레이어 제거 때 그 플레이어의 Widget만 떨어진다.
+- `AddWidgetForPlayer`가 소유 플레이어를 정하고, 하위 UserWidget에 전파된다.
+- World 제거 뒤 자동 제거 slot은 떨어지고 끈 slot은 남는다. 자동 제거인데 World가 없으면 `InvalidArgument`다.
+- 뗀 UserWidget이 다음 프레임 해체 통지 뒤 수집에서 거두어진다(UV7 GC 결과).
+- 입력 모드 셋의 `RouteInput` 결과: UI가 처리한 키·처리하지 않은 키·포인터 클릭.
+- 마우스 잠금·커서는 모드가 바뀔 때만 `ScreenInputHost`에 적용된다.
+- 구독 없는 통지(UV7): `Notify` 속성 setter를 구독 없이 여러 번 불러도 할당 0·delegate 호출 0이다. 5.3절 "비트 검사 하나" 구조가 아니면 구조를 고친다.
+- `Detach`가 붙은 Widget을 모두 뗀다.
+
+**다른 세션.**
+- 그리기: Sandbox 상태 패널과 같은 draw buffer 경로라 렌더 쪽 새 hook이 없다.
+- World 제거 통지: 이미 있는 `EngineSubsystem::OnWorldDestroyed`(`Engine.h` 73행)다.
+- Sandbox 연결(링크·`GameViewportUi` 생성·HUD)은 UI 세션이 하고, 렌더·엔진 런타임 세션에 알린다.
