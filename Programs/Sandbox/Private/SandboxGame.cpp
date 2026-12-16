@@ -415,7 +415,7 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 // height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
 // real-time capture sky light(30.2절 RS7a2)를 둔다. 쇼케이스를 고르면(`--showcase`) 그 맵을 대신
 // 채운다(Docs/Design/MaterialSystem 20장).
-Result<void> PopulateMain(World& world, void* context) noexcept {
+Result<void> PopulateMain(World& world, PreparedLevel*, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
         return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus,

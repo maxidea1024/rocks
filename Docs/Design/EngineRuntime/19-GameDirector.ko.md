@@ -8,7 +8,7 @@
 
 ### 19.1 UE 5.8 계약
 
-- GameMode는 Actor 초기화 전에 spawn한다(`SetGameMode` — 서버·standalone만, `E/Private/World.cpp:5927–5941`). 클래스 우선순위: WorldSettings 기본 → URL `?Game=` → 맵 접두 별칭 → 프로젝트 기본 → `AGameModeBase`, 마지막에 GameInstance `OverrideGameModeClass`(`E/Private/GameInstance.cpp:1514–1618`).
+- GameMode는 Actor 초기화 전에 spawn한다(`SetGameMode` — 서버·standalone만, `E/Private/World.cpp:5927–5941`). 클래스 우선순위(`E/Private/GameInstance.cpp:1529–1603`): 맵 WorldSettings `DefaultGameMode`로 시작하고 URL `?Game=`이 풀리면 그것이 덮는다 → 둘 다 비었을 때만 맵 접두 별칭 → 그래도 비면 프로젝트 기본(`GetGlobalDefaultGameMode` — 전용 서버면 서버 기본) → 그래도 비면 raw `AGameModeBase`이고 이때는 `OverrideGameModeClass`를 부르지 않는다. 앞 단계에서 정했으면 GameInstance `OverrideGameModeClass`를 거친다.
 - `InitGame`은 Actor 초기화(`RouteActorInitialize`) 전에 부르고 이때 GameState는 아직 없다(`World.cpp:6032–6034`, `E/Private/GameModeBase.cpp:82–105`). GameState는 GameMode의 `PreInitializeComponents`에서 spawn하고 `InitGameState`로 클래스 정보를 넘긴다(`GameModeBase.cpp:116–144`). GameState의 PostInit이 World에 자신을 등록하고 이미 있는 PlayerState를 모은다(`E/Private/GameStateBase.cpp:54–75`).
 - `StartPlay` → `GameState::HandleBeginPlay` → `WorldSettings::NotifyBeginPlay`(모든 Actor `DispatchBeginPlay`, `SetBegunPlay(true)`) → `NotifyMatchStarted`(`GameModeBase.cpp:204–207`, `GameStateBase.cpp:205–211`, `E/Private/WorldSettings.cpp:363–386`).
 - PlayerState는 Controller가 PostInit에서 spawn(Owner = Controller)하고(`E/Private/Controller.cpp:652–694`, `E/Private/PlayerController.cpp:1073–1077`), PlayerState PostInit에서 `GameState::AddPlayerState`, Destroyed에서 `RemovePlayerState`(`E/Private/PlayerState.cpp:139–150, 204–210`). Pawn이 죽거나 possession이 바뀌어도 유지되고 Controller 파괴 때 `CleanupPlayerState`로 없앤다.
@@ -36,8 +36,13 @@
 ### 19.3 클래스 선택과 생성 조건
 
 - GameDirector는 World 종류가 `Game`·`Tryout`이고 `NetMode`가 `Client`가 아닐 때만 만든다(UE: 서버·standalone만, 편집 World 없음).
-- 타입 우선순위: `MapDesc::directorType` → GameInstance `defaultDirectorType`(프로젝트 기본) → `GameDirector`. 마지막에 GameInstance `virtual OverrideDirectorType(TypeId)`를 거친다. `?Game=` 옵션과 맵 접두 별칭은 문자열로 타입을 찾는 레지스트리 조회가 필요해 후속이다.
-- 선택한 타입이 `GameDirector` 파생이 아니면 `InvalidArgument`로 OpenWorld가 실패한다.
+- 타입 우선순위(UE 19.1절과 같다 — [WorldSettings](../WorldSettings/04-SaveLoadStart.ko.md) 4.4절 4·WTD12):
+  1. 여는 쪽 지정 `MapDesc::directorType`(UE URL `?Game=` 자리 — 맵 값을 덮는다). `?Game=` 옵션 별칭은 후속이고 생기면 이 자리다.
+  2. 유효 WorldSettings의 `directorOverride`(UE `DefaultGameMode`). prepare가 주 Level을 예약했으면 맵의 것이고, 없으면 persistent Level의 것이다.
+  3. 맵 접두 별칭(후속 — 앞 둘이 비었을 때만).
+  4. GameInstance `defaultDirectorType`(프로젝트 기본 — 40장, 전용 서버 기본 포함).
+  5. 모두 비면 `GameDirector`이고 이때는 `OverrideDirectorType`을 부르지 않는다. 1–4에서 정했으면 GameInstance `virtual OverrideDirectorType(TypeId)`를 거친다.
+- 선택한 타입이 `GameDirector` 파생이 아니면 Error 한 줄(`DiagInvalidDirectorType`) 뒤 `InvalidArgument`로 OpenWorld가 실패한다(다음 순위로 조용히 내려가지 않는다 — WorldSettings WTD7). `directorOverride`는 World 모듈 필드라 형이 `ClassRef<Actor>`이고 Gameplay가 여기서 파생을 검사한다.
 
 ### 19.4 GameState
 
