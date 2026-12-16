@@ -19,11 +19,27 @@
 #define MATERIAL_MANUAL_GRAYSCALE_SRGB 0
 #endif
 
+// 하드웨어 미분 샘플을 mip 0으로 읽는가(UE USE_FORCE_TEXTURE_MIP — Common.ush:166–420, Docs/Design/Renderer
+// 44.5b절). 루프 안에서 머티리얼을 여러 번 평가하는 PS(볼륨 구름 추적)가 켠다. 켜면 암묵 샘플은 mip 0, 2D
+// bias 샘플은 mip = bias, 나머지 bias 샘플은 mip 0이다(UE ray cone LOD·전역 mip bias는 0). Level·Grad·
+// Gather·Decal은 그대로다.
+#ifndef MATERIAL_FORCE_TEXTURE_MIP
+#define MATERIAL_FORCE_TEXTURE_MIP 0
+#endif
+
 // 종류마다 같은 샘플 함수 묶음이다(Texture = HLSL 자원 타입, Name = 함수 이름 조각, Uv·Gradient =
-// 좌표·미분 타입).
-#define MATERIAL_TEXTURE_SAMPLES(Texture, Name, Uv, Gradient)                                       \
+// 좌표·미분 타입, BiasLevel = 강제 mip일 때 bias 샘플의 mip 식).
+#if MATERIAL_FORCE_TEXTURE_MIP
+#define MATERIAL_TEXTURE_IMPLICIT_SAMPLE(t, s, uv) t.SampleLevel(s, uv, 0.0)
+#define MATERIAL_TEXTURE_BIAS_SAMPLE(t, s, uv, bias, BiasLevel) t.SampleLevel(s, uv, BiasLevel)
+#else
+#define MATERIAL_TEXTURE_IMPLICIT_SAMPLE(t, s, uv) t.Sample(s, uv)
+#define MATERIAL_TEXTURE_BIAS_SAMPLE(t, s, uv, bias, BiasLevel) t.SampleBias(s, uv, bias)
+#endif
+
+#define MATERIAL_TEXTURE_SAMPLES(Texture, Name, Uv, Gradient, BiasLevel)                            \
     float4 MaterialSample##Name(Texture t, SamplerState s, Uv uv) {                                \
-        return t.Sample(s, uv);                                                                    \
+        return MATERIAL_TEXTURE_IMPLICIT_SAMPLE(t, s, uv);                                         \
     }                                                                                              \
                                                                                                    \
     float4 MaterialSample##Name##Level(Texture t, SamplerState s, Uv uv, float level) {             \
@@ -31,7 +47,7 @@
     }                                                                                              \
                                                                                                    \
     float4 MaterialSample##Name##Bias(Texture t, SamplerState s, Uv uv, float bias) {               \
-        return t.SampleBias(s, uv, bias);                                                          \
+        return MATERIAL_TEXTURE_BIAS_SAMPLE(t, s, uv, bias, BiasLevel);                            \
     }                                                                                              \
                                                                                                    \
     float4 MaterialSample##Name##Grad(Texture t, SamplerState s, Uv uv, Gradient dx, Gradient dy) { \
@@ -47,13 +63,15 @@
         return t.Sample(s, uv);                                                                    \
     }
 
-MATERIAL_TEXTURE_SAMPLES(Texture2D, 2D, float2, float2)
-MATERIAL_TEXTURE_SAMPLES(TextureCube, Cube, float3, float3)
-MATERIAL_TEXTURE_SAMPLES(Texture2DArray, 2DArray, float3, float2)
-MATERIAL_TEXTURE_SAMPLES(TextureCubeArray, CubeArray, float4, float3)
-MATERIAL_TEXTURE_SAMPLES(Texture3D, 3D, float3, float3)
+MATERIAL_TEXTURE_SAMPLES(Texture2D, 2D, float2, float2, bias)
+MATERIAL_TEXTURE_SAMPLES(TextureCube, Cube, float3, float3, 0.0)
+MATERIAL_TEXTURE_SAMPLES(Texture2DArray, 2DArray, float3, float2, 0.0)
+MATERIAL_TEXTURE_SAMPLES(TextureCubeArray, CubeArray, float4, float3, 0.0)
+MATERIAL_TEXTURE_SAMPLES(Texture3D, 3D, float3, float3, 0.0)
 
 #undef MATERIAL_TEXTURE_SAMPLES
+#undef MATERIAL_TEXTURE_IMPLICIT_SAMPLE
+#undef MATERIAL_TEXTURE_BIAS_SAMPLE
 
 // gather 함수 묶음이다(UE Texture2DGatherRed 등 — 2D·Cube·2DArray·CubeArray).
 #define MATERIAL_TEXTURE_GATHERS(Texture, Name, Uv)                                                 \
