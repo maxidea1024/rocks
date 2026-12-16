@@ -30,53 +30,26 @@ int32 GameInputPadOf(const input::InputEvent& event) noexcept {
 Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi& viewport,
                                      Span<const input::InputEvent> events,
                                      Array<input::InputEvent>& toGame) noexcept {
+    // 할당 실패가 UI 부작용 앞에서만 나도록 게임 몫 자리를 먼저 잡는다(한 사건은 많아야 하나다).
+    if (auto reserved = toGame.TryReserve(toGame.Size() + events.Size()); !reserved) {
+        return reserved;
+    }
+
     // 1. GameInstance 빌림 안에서 플레이어를 모으고 나온다(UI 처리기가 엔진·GameInstance 빌림을
     // 쓸 수 있다 — 51.6절 UG2a 7항).
-    Player players[MaxPlayers];
-    uint32 playerCount = 0;
-    World* world = nullptr;
-    bool overflow = false;
-    auto gathered = client.WithInstance([&](GameInstance& instance) noexcept {
-        world = instance.CurrentWorld();
-        const uint32 total = instance.LocalPlayerCount();
-        for (uint32 index = 0; index < total; ++index) {
-            if (playerCount == MaxPlayers) {
-                overflow = true;
-                break;
-            }
-
-            const ObjectHandle handle = instance.LocalPlayerAt(index);
-            Player& player = players[playerCount];
-            auto read = instance.WithLocalPlayer(handle, [&](LocalPlayer& local) noexcept {
-                player.handle = handle;
-                player.screens = local.GetSubsystem<PlayerScreenUi>();
-                player.controller = local.PlayerControllerHandle();
-                player.controllerId = local.ControllerId();
-            });
-            if (read) {
-                ++playerCount;
-            }
-        }
-    });
-    if (!gathered) {
+    Players players;
+    if (auto gathered = Gather(client, players); !gathered) {
         return gathered;
     }
 
-    if (overflow && !warnedPlayers_) {
-        warnedPlayers_ = true;
-        Log::Warning(LogGameInputFilter,
-                     "The game input filter handles {Count} local players; the others get their "
-                     "input without the UI",
-                     MaxPlayers);
-    }
-
-    // 2. 사건마다 빌림 없이 UI로 보내고 게임 몫을 정한다.
+    // 2. 사건마다 빌림 없이 UI로 보내고 게임 몫을 정한다. 처리기가 플레이어를 지우거나 World를
+    // 바꿀 수 있으므로 UI로 보낸 뒤에는 다시 모은다.
     for (const input::InputEvent& event : events) {
         const int32 pad = GameInputPadOf(event);
         const Player* target = nullptr;
-        for (uint32 index = 0; index < playerCount; ++index) {
-            if (pad < 0 || players[index].controllerId == pad) {
-                target = &players[index];
+        for (uint32 index = 0; index < players.count; ++index) {
+            if (pad < 0 || players.items[index].controllerId == pad) {
+                target = &players.items[index];
                 break;
             }
         }
@@ -93,28 +66,30 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
                              "to the game",
                              routed.Error());
             }
+
+            if (auto gathered = Gather(client, players); !gathered) {
+                return gathered;
+            }
         }
 
         input::InputEvent forwarded = event;
-        if (!DecideForGame(event, route != InputRoute::ToGame, forwarded)) {
-            continue;
-        }
-
-        if (auto added = toGame.TryPushBack(forwarded); !added) {
-            return added;
+        if (DecideForGame(event, route != InputRoute::ToGame, forwarded)) {
+            // 자리는 위에서 잡았다.
+            (void)toGame.TryPushBack(forwarded);
         }
     }
 
-    // 3. 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다.
-    for (uint32 index = 0; index < playerCount; ++index) {
-        const Player& player = players[index];
+    // 3. 플레이어마다 그 PC의 World 빌림 한 번 안에서 PC 쪽 의도를 적용한다. 교체 판정은 handle
+    // 이라 PC를 이 프레임에 풀지 못해도 handle은 그대로 넘긴다(51.6절 "UG2b 세부" 빌림 순서 3).
+    for (uint32 index = 0; index < players.count; ++index) {
+        const Player& player = players.items[index];
         if (player.screens == nullptr) {
             continue;
         }
 
         bool synced = false;
-        if (world != nullptr && !player.controller.IsNull()) {
-            auto applied = world->With<PlayerController>(
+        if (players.world != nullptr && !player.controller.IsNull()) {
+            auto applied = players.world->With<PlayerController>(
                 player.controller, [&player](PlayerController& controller) noexcept {
                     player.screens->Sync(player.controller, &controller);
                 });
@@ -122,8 +97,51 @@ Result<void> GameInputFilter::Filter(GameInstanceClient& client, GameViewportUi&
         }
 
         if (!synced) {
-            player.screens->Sync(ObjectHandle{}, nullptr);
+            player.screens->Sync(player.controller, nullptr);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> GameInputFilter::Gather(GameInstanceClient& client, Players& players) noexcept {
+    players.count = 0;
+    players.world = nullptr;
+    bool overflow = false;
+    auto gathered = client.WithInstance([&](GameInstance& instance) noexcept {
+        players.world = instance.CurrentWorld();
+        const uint32 total = instance.LocalPlayerCount();
+        for (uint32 index = 0; index < total; ++index) {
+            if (players.count == MaxPlayers) {
+                overflow = true;
+                break;
+            }
+
+            const ObjectHandle handle = instance.LocalPlayerAt(index);
+            Player& player = players.items[players.count];
+            auto read = instance.WithLocalPlayer(handle, [&](LocalPlayer& local) noexcept {
+                player.handle = handle;
+                player.screens = local.GetSubsystem<PlayerScreenUi>();
+                player.controller = local.PlayerControllerHandle();
+                player.controllerId = local.ControllerId();
+            });
+            if (read) {
+                ++players.count;
+            }
+        }
+    });
+    if (!gathered) {
+        players.count = 0;
+        players.world = nullptr;
+        return gathered;
+    }
+
+    if (overflow && !warnedPlayers_) {
+        warnedPlayers_ = true;
+        Log::Warning(LogGameInputFilter,
+                     "The game input filter handles {Count} local players; the others get their "
+                     "input without the UI",
+                     MaxPlayers);
     }
 
     return Result<void>::Success();

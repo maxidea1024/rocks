@@ -806,7 +806,7 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
                 BodyShapeElement::CookedConvex(Move(convex.Value()))));
             info.cookedTriangles = Move(triangles.Value());
             // 천 환경 몫도 컴포넌트 할당기로 깊게 복사한다(ClothSimulation 13.4.7절).
-            auto environment = SharedPtr<StaticMeshClothEnvironment>::TryMake(local, local);
+            auto environment = SharedPtr<ClothEnvironmentGeometry>::TryMake(local, local);
             REQUIRE(environment);
             CollisionBox box;
             box.size = Vec3d(2.0, 4.0, 6.0);
@@ -817,7 +817,7 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
             environment.Value()->triangleMeshCount = 1;
             sourceEnvironment = environment.Value().Get();
             info.clothEnvironment =
-                SharedPtr<const StaticMeshClothEnvironment>(Move(environment.Value()));
+                SharedPtr<const ClothEnvironmentGeometry>(Move(environment.Value()));
             REQUIRE(component.ApplyLoadedMeshInfo(chair.asset, info));
         }
 
@@ -830,7 +830,7 @@ TEST(MeshComponent_CookedShapesDeepCopiedFromOtherAllocator) {
               convexCopy.format.libraryPatch == CopiedPatch);
         CHECK(copied.cookedTriangles->bytes.Size() == 3);
         REQUIRE(copied.clothEnvironment);
-        const StaticMeshClothEnvironment& environmentCopy = *copied.clothEnvironment;
+        const ClothEnvironmentGeometry& environmentCopy = *copied.clothEnvironment;
         CHECK(&environmentCopy != sourceEnvironment && environmentCopy.triangleMeshCount == 1);
         CHECK(environmentCopy.geometry.boxes.Size() == 1 &&
               environmentCopy.geometry.boxes[0].size == Vec3d(2.0, 4.0, 6.0));

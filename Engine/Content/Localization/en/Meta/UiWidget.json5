@@ -32,6 +32,10 @@
       "source": "Carousel Nav Bar Widget",
       "context": "rocks::ui::CarouselNavBarWidget DisplayName"
     },
+    "0391eb25-c004-4c2b-fe4c-7f0df2d25ce6": {
+      "source": "Image",
+      "context": "rocks::ui::WidgetBrushDrawType::Image DisplayName"
+    },
     "03a6d2e1-abe0-f115-a925-a75d69302b85": {
       "source": "Force New Line",
       "context": "rocks::ui::WrapStackWidgetSlot::forceNewLine_ DisplayName"
@@ -159,6 +163,10 @@
     "0de3695b-f590-bd48-00ce-76c91544a348": {
       "source": "Widget Size Rule",
       "context": "rocks::ui::WidgetSizeRule DisplayName"
+    },
+    "0ded7f94-b4cb-ff1a-3550-1e63fb819057": {
+      "source": "Tint",
+      "context": "rocks::ui::WidgetBrush::tint DisplayName"
     },
     "0e086541-dcdc-ef80-9302-463659b59b3f": {
       "source": "Item Scrolled Into View",
@@ -332,6 +340,14 @@
       "source": "Widget Property Binding",
       "context": "rocks::ui::WidgetPropertyBinding DisplayName"
     },
+    "1b0a09ac-d5c3-6f43-dc08-2946a498b778": {
+      "source": "Width",
+      "context": "rocks::ui::WidgetBrush::outlineWidth DisplayName"
+    },
+    "1bac145c-d7a6-5a9f-2cef-08cf09b9a617": {
+      "source": "Rounding Type",
+      "context": "rocks::ui::WidgetBrush::rounding DisplayName"
+    },
     "1bedcb49-f7e9-1596-1a91-30fb9af948ef": {
       "source": "Wheel Scroll Multiplier",
       "context": "rocks::ui::ListViewBaseWidget::wheelMultiplier_ DisplayName"
@@ -399,6 +415,10 @@
     "1feeb8f9-f121-456d-f8ab-6a9db6a7ebe2": {
       "source": "Stack Widget Slot",
       "context": "rocks::ui::StackWidgetSlot DisplayName"
+    },
+    "202b763e-49de-4ece-b87e-c45d49b022d0": {
+      "source": "Border",
+      "context": "rocks::ui::WidgetBrushDrawType::Border DisplayName"
     },
     "20d785de-a7d6-730e-8adf-6383ce3dbcb7": {
       "source": "Widget Tree",
@@ -544,6 +564,10 @@
       "source": "Entry Spacing",
       "context": "rocks::ui::DynamicEntryBoxBaseWidget::entrySpacing_ DisplayName"
     },
+    "2ae889ea-e70c-e90c-cb36-d729b8735acf": {
+      "source": "Rounded Box",
+      "context": "rocks::ui::WidgetBrushDrawType::RoundedBox DisplayName"
+    },
     "2afaaf7b-db19-16ab-96fd-fd06e9cb9872": {
       "source": "Next",
       "context": "rocks::ui::Widget::navNext_ DisplayName"
@@ -571,6 +595,10 @@
     "2c8c5ebe-6b84-cb92-feb6-352a248ad635": {
       "source": "Number Of Pieces",
       "context": "rocks::ui::CircularThrobberWidget::pieceCount_ DisplayName"
+    },
+    "2c91ab7a-2464-76b8-6af7-2b0c2d11e796": {
+      "source": "Style",
+      "context": "rocks::ui::ProgressBarWidget::widgetStyle_ DisplayName"
     },
     "2cad7c14-e319-37ae-f9ce-5a433e099a74": {
       "source": "Precise Tap",
@@ -632,6 +660,10 @@
       "source": "Wrapping Policy",
       "context": "rocks::ui::TextLayoutWidget::wrapPolicy_ DisplayName"
     },
+    "330124c7-4bd8-1c54-2300-9e5eaee7d6d7": {
+      "source": "No Draw Type",
+      "context": "rocks::ui::WidgetBrushDrawType::NoDrawType DisplayName"
+    },
     "3307cf84-f5a1-bf97-77af-8e167ba13062": {
       "source": "Down",
       "context": "rocks::ui::Widget::navDown_ DisplayName"
@@ -683,6 +715,10 @@
     "36d8d316-f4fb-1dfc-96d1-d6a5c04b9f96": {
       "source": "Number Of Pieces",
       "context": "rocks::ui::ThrobberWidget::pieceCount_ DisplayName"
+    },
+    "3700b60b-7a0d-5949-f83f-392ffbb71d85": {
+      "source": "Color",
+      "context": "rocks::ui::WidgetBrush::outlineColor DisplayName"
     },
     "37464a19-8c27-0ae6-d8d6-c0dc189f0c31": {
       "source": "Clear Keyboard Focus on Commit",
@@ -892,6 +928,10 @@
       "source": "Label",
       "context": "rocks::ui::NumericEntryBoxWidget::label_ DisplayName"
     },
+    "45e1ceab-aa02-4852-31ae-045c261c2b1e": {
+      "source": "Outline Settings",
+      "context": "Category Brush|Outline Settings"
+    },
     "4609793a-278a-c684-738b-f23d81a4be95": {
       "source": "Performance",
       "context": "Category Performance"
@@ -931,6 +971,10 @@
     "48e6ad54-1074-6ce9-f14b-c97db2525ae6": {
       "source": "Unavailable",
       "context": "rocks::ui::WidgetMouseCursor::Unavailable DisplayName"
+    },
+    "49a71e81-04e9-076c-4677-f268544d43fa": {
+      "source": "Draw As",
+      "context": "rocks::ui::WidgetBrush::drawAs DisplayName"
     },
     "49ab7962-fae5-6dfe-cacd-c3593cd9ad20": {
       "source": "W",
@@ -995,6 +1039,10 @@
     "4f09901a-60e0-5473-7f1b-b35bcff69223": {
       "source": "Material Vector A",
       "context": "rocks::ui::WidgetAnimationChannel::MaterialVectorA DisplayName"
+    },
+    "4f0ae582-ca07-a988-7995-878d6bb7a2c2": {
+      "source": "Image Size",
+      "context": "rocks::ui::WidgetBrush::imageSize DisplayName"
     },
     "4f2d76ed-9881-0f95-0eca-70aa693879e1": {
       "source": "Unit shown in the box; empty shows Unit.",
@@ -1140,6 +1188,10 @@
       "source": "Locked",
       "context": "rocks::ui::SliderWidget::locked_ DisplayName"
     },
+    "5a497145-c2c4-7592-dde6-a8815265a791": {
+      "source": "Widget Progress Bar Style",
+      "context": "rocks::ui::WidgetProgressBarStyle DisplayName"
+    },
     "5afb8fe7-dc6f-9a5c-5308-cc6707c47f94": {
       "source": "Stable Id",
       "context": "rocks::ui::Widget::stableId_ DisplayName"
@@ -1147,6 +1199,10 @@
     "5bb14cf0-057d-109e-edc1-189446981a22": {
       "source": "Shape",
       "context": "rocks::ui::ShadowBoxWidget::shape_ DisplayName"
+    },
+    "5be7cab1-a7f0-6b5c-5d72-a0a8965a5bf1": {
+      "source": "Box",
+      "context": "rocks::ui::WidgetBrushDrawType::Box DisplayName"
     },
     "5c0246b6-79fd-30c2-1a0b-f829dd565714": {
       "source": "Stretching",
@@ -1215,6 +1271,10 @@
     "5fffb4cf-947c-b0b7-8efc-cb32429dcccf": {
       "source": "Hovered",
       "context": "rocks::ui::ButtonWidget::hovered_ DisplayName"
+    },
+    "6012c5f9-8a80-82f7-fdec-2b1af3312b1d": {
+      "source": "Widget Pixel Snapping",
+      "context": "rocks::ui::WidgetPixelSnapping DisplayName"
     },
     "60681a43-b961-97da-9973-274588ebf8b4": {
       "source": "Stable Id",
@@ -1316,6 +1376,10 @@
       "source": "End Slider Movement",
       "context": "rocks::ui::VectorInputBoxWidget::endDrag_ DisplayName"
     },
+    "69892a89-ba1d-5d55-d4da-54bc48719d88": {
+      "source": "Brush",
+      "context": "Category Brush"
+    },
     "69bd1a20-7566-5945-39b4-694959fb174f": {
       "source": "Tool Tip Text",
       "context": "rocks::ui::Widget::toolTipText_ DisplayName"
@@ -1395,6 +1459,10 @@
     "701f1295-e87c-fe8c-498a-963601e31b93": {
       "source": "Vertical Alignment",
       "context": "rocks::ui::GridWidgetSlot::vertical_ DisplayName"
+    },
+    "70215090-c321-56d0-7d91-fa1d4d25ce5d": {
+      "source": "Widget Brush Rounding",
+      "context": "rocks::ui::WidgetBrushRounding DisplayName"
     },
     "7035f1c3-ad23-04d7-a5e3-4489eb46596a": {
       "source": "Text",
@@ -1508,6 +1576,10 @@
       "source": "Press Method",
       "context": "rocks::ui::ButtonWidget::pressMethod_ DisplayName"
     },
+    "76490673-c735-d611-48a8-38d60fb8eed8": {
+      "source": "Widget Brush",
+      "context": "rocks::ui::WidgetBrush DisplayName"
+    },
     "767910d0-7b69-7c31-c36a-3d2e39230ce1": {
       "source": "Named Slot Widget",
       "context": "rocks::ui::NamedSlotWidget DisplayName"
@@ -1523,6 +1595,10 @@
     "77b2cfbe-d16d-a922-8930-6de02e3d2e91": {
       "source": "Toggle Fullscreen",
       "context": "rocks::ui::WindowTitleBarAreaWidget::fullscreen_ DisplayName"
+    },
+    "782ea662-257f-d2fd-497f-e9ae02f99f92": {
+      "source": "Marquee Image",
+      "context": "rocks::ui::WidgetProgressBarStyle::marqueeImage DisplayName"
     },
     "790d9884-b151-eb47-2ef5-b0fb7b39994f": {
       "source": "Accessibility",
@@ -1740,6 +1816,14 @@
       "source": "Color Axis Labels",
       "context": "rocks::ui::VectorInputBoxWidget::colorAxisLabels_ DisplayName"
     },
+    "8b8d2fdb-512a-b351-e42c-c36b293518c4": {
+      "source": "Snap to Pixel",
+      "context": "rocks::ui::WidgetPixelSnapping::SnapToPixel DisplayName"
+    },
+    "8beb637b-9b8e-1e67-96a9-0d3906b821c2": {
+      "source": "Pixel Snapping",
+      "context": "rocks::ui::Widget::pixelSnapping_ DisplayName"
+    },
     "8bfb37ec-508b-7763-b0b0-88b60bb2a204": {
       "source": "Mouse Uses Step",
       "context": "rocks::ui::RadialSliderWidget::snapToStep_ DisplayName"
@@ -1804,6 +1888,10 @@
       "source": "Slots",
       "context": "rocks::ui::PanelWidget::slots_ DisplayName"
     },
+    "91aeb908-8834-e8f3-1073-2b0c28117a55": {
+      "source": "Background Image",
+      "context": "rocks::ui::WidgetProgressBarStyle::backgroundImage DisplayName"
+    },
     "91e533bd-cc28-365a-0751-2f4beffc1eca": {
       "source": "None",
       "context": "rocks::ui::WidgetSelectionMode::None DisplayName"
@@ -1823,6 +1911,10 @@
     "9317b9a9-15d5-1ffc-32c3-9b2dd30c27fa": {
       "source": "Options",
       "context": "rocks::ui::ComboBoxKeyWidget::options_ DisplayName"
+    },
+    "937823fd-88d4-1577-5e86-773f5f4bf33f": {
+      "source": "Disabled",
+      "context": "rocks::ui::WidgetPixelSnapping::Disabled DisplayName"
     },
     "93a9766b-36b9-1fa8-fa1e-c86b6d76f7fe": {
       "source": "Opening",
@@ -1867,6 +1959,10 @@
     "97e53b54-9086-e3b2-86b9-2e030b4f408c": {
       "source": "Animations",
       "context": "rocks::ui::UserWidget::animations_ DisplayName"
+    },
+    "980b9669-a43a-ccd2-f24d-2ec54396a622": {
+      "source": "Widget Brush Draw Type",
+      "context": "rocks::ui::WidgetBrushDrawType DisplayName"
     },
     "98693c18-a0b0-9697-2704-890b851c7527": {
       "source": "Scroll Bar Placement",
@@ -1940,6 +2036,10 @@
       "source": "Min Fractional Digits",
       "context": "rocks::ui::NumericEntryBoxWidget::minFractionalDigits_ DisplayName"
     },
+    "9ef82b06-674b-d7a1-4d09-aeb023d46060": {
+      "source": "Half Height Radius",
+      "context": "rocks::ui::WidgetBrushRounding::HalfHeightRadius DisplayName"
+    },
     "9f0aca40-ccc8-42dc-55b1-e256d6d74d7f": {
       "source": "Begin Slider Movement",
       "context": "rocks::ui::NumericEntryBoxWidget::beginDrag_ DisplayName"
@@ -1976,6 +2076,10 @@
       "source": "Centered Above",
       "context": "rocks::ui::WidgetMenuPlacement::CenteredAbove DisplayName"
     },
+    "a2e0f2c7-3682-bcc2-8cf1-29446284971e": {
+      "source": "Inherit",
+      "context": "rocks::ui::WidgetPixelSnapping::Inherit DisplayName"
+    },
     "a3902fa9-0dba-0296-c006-8fb559381f05": {
       "source": "On Demand",
       "context": "rocks::ui::WidgetClipping::OnDemand DisplayName"
@@ -1991,6 +2095,10 @@
     "a4eed099-821a-fa7b-cd55-ede1a86f5258": {
       "source": "Text Changed",
       "context": "rocks::ui::EditableTextWidget::changed_ DisplayName"
+    },
+    "a50f59a4-f477-eb0a-6f0b-40b03222f1ed": {
+      "source": "Fixed Radius",
+      "context": "rocks::ui::WidgetBrushRounding::FixedRadius DisplayName"
     },
     "a5a18e84-2dd7-9345-5a01-b8f57f87254f": {
       "source": "Active Widget Index",
@@ -2095,6 +2203,10 @@
     "ae4af765-6204-cc16-5a7d-87f65b93a7b9": {
       "source": "Unit shown in the box; empty shows Unit.",
       "context": "rocks::ui::SpinBoxWidget::displayUnit_ Help"
+    },
+    "ae594330-7da2-386c-0546-990271786304": {
+      "source": "Margin",
+      "context": "rocks::ui::WidgetBrush::margin DisplayName"
     },
     "af661608-90d2-51e5-5c05-d6af92427152": {
       "source": "Low Quality",
@@ -2656,6 +2768,10 @@
       "source": "User Widget",
       "context": "rocks::ui::UserWidget DisplayName"
     },
+    "d7d916b0-37de-318d-4727-b11a01b8e5c4": {
+      "source": "Corner Radii",
+      "context": "rocks::ui::WidgetBrush::cornerRadii DisplayName"
+    },
     "d8507a24-4e5f-a81f-b6be-b8d24af77323": {
       "source": "Radius",
       "context": "rocks::ui::CircularThrobberWidget::radius_ DisplayName"
@@ -3083,6 +3199,10 @@
     "fa25e0d1-e51f-0a0e-01c2-b22cf601724a": {
       "source": "Throbber Widget",
       "context": "rocks::ui::ThrobberWidget DisplayName"
+    },
+    "fa4d7113-1b3a-39bd-2f30-e39521f9c493": {
+      "source": "Fill Image",
+      "context": "rocks::ui::WidgetProgressBarStyle::fillImage DisplayName"
     },
     "faddbf52-75aa-ccc9-e63b-4c5b3388748c": {
       "source": "Expandable Area Widget",

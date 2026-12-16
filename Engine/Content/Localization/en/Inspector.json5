@@ -61,6 +61,12 @@
     "Inspector.LockToolTip": {
       "source": "Locks the current selection into the Inspector"
     },
+    "Inspector.Menu.WorldSettings": {
+      "source": "World Settings"
+    },
+    "Inspector.Menu.WorldSettingsToolTip": {
+      "source": "Displays the world settings"
+    },
     "Inspector.MultipleObjects": {
       "source": "{Count} objects"
     },
@@ -102,6 +108,12 @@
     },
     "Inspector.Panel.Inspector4": {
       "source": "Inspector 4"
+    },
+    "Inspector.Panel.WorldSettings": {
+      "source": "World Settings"
+    },
+    "Inspector.Panel.WorldSettingsToolTip": {
+      "source": "Open the World Settings tab, in which global properties of the level can be viewed and edited."
     },
     "Inspector.Reference.BrowseToAsset": {
       "source": "Browse to Asset in the Asset Browser"

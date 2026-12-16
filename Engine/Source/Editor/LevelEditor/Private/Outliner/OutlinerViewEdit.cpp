@@ -149,6 +149,30 @@ void OutlinerView::SelectOnlyRow(uint64 key) noexcept {
     OnTreeSelectionChanged(ui::SelectionCause::Pointer);
 }
 
+bool OutlinerView::TreeShowsDocumentSelection(Span<const uint64> wanted) const noexcept {
+    // 문서 선택에 보이지 않는 Actor가 있으면(검색·접힘) 트리가 다 보이지 않는다.
+    if (document_ == nullptr || wanted.Size() != document_->Selection().Count()) {
+        return false;
+    }
+
+    usize actorKeys = 0;
+    for (const uint64 key : tree_->SelectedKeys()) {
+        actorKeys += key != OutlinerWorldItemKey ? 1u : 0u;
+    }
+
+    if (actorKeys != wanted.Size()) {
+        return false;
+    }
+
+    for (const uint64 key : wanted) {
+        if (!tree_->IsSelected(key)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 void OutlinerView::SyncTreeSelection() noexcept {
     if (!tree_) {
         return;
@@ -157,6 +181,15 @@ void OutlinerView::SyncTreeSelection() noexcept {
     Array<uint64> wanted(allocator_);
     if (!DocumentSelectionKeys(wanted)) {
         return;
+    }
+
+    // World 줄 고름은 트리에만 있다(문서 선택에 World가 없다 — 41장 41.4절 3): Outliner가 보낸
+    // 선택이거나, 트리의 Actor 고름이 문서 선택 그대로면(숨은 선택 없이 — 다시 만들기·검색) 남고,
+    // 밖에서 Actor 선택이 바뀌면 풀린다(UE 레벨 선택 동기).
+    if (tree_->IsSelected(OutlinerWorldItemKey) &&
+        (applyingSelection_ || TreeShowsDocumentSelection(wanted.View())) &&
+        !wanted.TryPushBack(OutlinerWorldItemKey)) {
+        Log::Warning(LogLevelEditor, "The Outliner could not keep the World row selected");
     }
 
     bool same = wanted.Size() == tree_->SelectedKeys().Size();
@@ -196,6 +229,12 @@ void OutlinerView::RevealLastSelected() noexcept {
     // 접힌 조상을 펼친 뒤 굴린다(UE SSceneOutliner::ScrollItemIntoView — 부모를 펼친다). 펼치면
     // 숨어 있던 선택이 보이므로 트리 선택을 다시 맞춘다. 검색에 빠진 항목은 보일 행이 없다.
     bool expanded = false;
+    // World 줄은 모든 Actor의 조상이다(41장 41.4절 1).
+    if (!tree_->IsExpanded(OutlinerWorldItemKey)) {
+        WarnOutlinerFailure(tree_->SetExpanded(OutlinerWorldItemKey, true), "expand the World row");
+        expanded = true;
+    }
+
     for (uint32 parent = model_.Item(index).parent; parent != OutlinerNoItem;
          parent = model_.Item(parent).parent) {
         const uint64 key = model_.Item(parent).key;
@@ -364,17 +403,30 @@ Result<void> OutlinerView::BuildCommands() noexcept {
         GenericRenameCommand, {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
                                    self->BeginRename(self->CommandUser(), true);
                                }),
+                               // 고른 것이 Actor 하나일 때다(World 줄은 이름이 없다 — 41.4절 2).
                                .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
                                    return self->session_.IsOpen() && self->tree_ &&
-                                          self->tree_->SelectedKeys().Size() == 1;
+                                          self->tree_->SelectedKeys().Size() == 1 &&
+                                          self->model_.FindByKey(self->tree_->SelectedKeys()[0]) !=
+                                              OutlinerNoItem;
                                })});
     if (mapped) {
+        // 고른 Actor가 있을 때다(World 줄만이면 꺼짐 — 41.4절 3).
         mapped = list.Value()->Map(GenericDeleteCommand,
                                    {.execute = Delegate<void()>::CreateLambda(
                                         [self]() noexcept { self->DeleteSelection(); }),
                                     .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
-                                        return self->session_.IsOpen() && self->tree_ &&
-                                               !self->tree_->SelectedKeys().IsEmpty();
+                                        if (!self->session_.IsOpen() || !self->tree_) {
+                                            return false;
+                                        }
+
+                                        for (const uint64 key : self->tree_->SelectedKeys()) {
+                                            if (self->model_.FindByKey(key) != OutlinerNoItem) {
+                                                return true;
+                                            }
+                                        }
+
+                                        return false;
                                     })});
     }
 
@@ -568,6 +620,11 @@ void OutlinerView::FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder&
 
     if (section == OutlinerMenuSection::ActorOptions) {
         FillActorOptions(menu);
+        return;
+    }
+
+    if (section == OutlinerMenuSection::World) {
+        FillWorldSection(menu);
         return;
     }
 

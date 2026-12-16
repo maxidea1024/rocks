@@ -72,6 +72,15 @@ Result<MenuOwnerToken> RegisterOutlinerMenus(MenuRegistry& registry, ModuleLease
             OutlinerViewSection(OutlinerMenuSection::ActorOptions));
     }
 
+    // World 줄 묶음은 메뉴 맨 앞이다(41장 41.4절 5 — UE Hierarchy 묶음).
+    if (registered) {
+        registered = registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
+                                                {.name = OutlinerWorldSection,
+                                                 .heading = Text(OutlinerHierarchyHeading),
+                                                 .insert = {.position = MenuInsertPosition::First}},
+                                                OutlinerViewSection(OutlinerMenuSection::World));
+    }
+
     if (registered) {
         registered = registry.AddDynamicSection(owner.Value(), OutlinerContextMenuName,
                                                 {.name = OutlinerHistorySection},

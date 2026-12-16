@@ -147,12 +147,14 @@ void SortComponentHitsByTime(Array<HitResult>& hits) noexcept {
 }
 
 // body마다 overlap한 결과를 (컴포넌트, item)마다 하나로 합친다(막음은 OR — 7.1.22절 컴포넌트 단위
-// 규칙). 오류: 할당 실패.
-Result<void> MergeOverlaps(Span<const OverlapResult> found, Array<OverlapResult>& merged) noexcept {
+// 규칙). perBody면 결과 body도 키에 넣는다(QueryParams::overlapPerBody). 오류: 할당 실패.
+Result<void> MergeOverlaps(Span<const OverlapResult> found, bool perBody,
+                           Array<OverlapResult>& merged) noexcept {
     for (const OverlapResult& result : found) {
         bool existing = false;
         for (OverlapResult& kept : merged) {
-            if (kept.component == result.component && kept.item == result.item) {
+            if (kept.component == result.component && kept.item == result.item &&
+                (!perBody || kept.body == result.body)) {
                 kept.blockingHit = kept.blockingHit || result.blockingHit;
                 existing = true;
                 break;
@@ -196,7 +198,7 @@ Result<bool> OverlapPerBody(const PhysicsScene& scene, const ComponentQuery& que
             return overlapped;
         }
 
-        if (auto merged = MergeOverlaps(found.View(), overlaps); !merged) {
+        if (auto merged = MergeOverlaps(found.View(), params.overlapPerBody, overlaps); !merged) {
             overlaps.Clear();
             return Result<bool>::Failure(merged.Error());
         }
