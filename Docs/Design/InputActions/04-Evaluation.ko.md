@@ -56,7 +56,7 @@ API: `AddContext(bundle, priority, ContextOptions)` / `UpdateContext(bundle, for
    - 새로 생긴 Boolean 바인딩의 키가 지금 눌려 있고 `ignorePressedKeysUntilRelease`면, 놓을 때까지 무시한다.
    - 다시 만든 뒤 모든 바인딩에 dt 0으로 모디파이어를 한 번 돌려 상태를 맞춘다(UE :1188-1192).
 7. **사라진 액션**: 바인딩에서 사라진 액션(진행 중 — 상태가 None이 아니거나 이벤트가 있던 것)은 값을 0으로 두고 표에 남긴다. 다음 평가에서 이벤트 없는 액션으로 마무리되어(상태 None) Canceled·Completed를 낸 뒤 지운다(UE `EnhancedPlayerInput.cpp:1171-1200`). 평가 전에 다시 만들기가 또 오면 다시 남긴다(UE도 매번 다시 모은다).
-8. **바인딩 세대**: 다시 만들기가 성공할 때마다 `BindingRevision()`(`uint64`, 처음 0)이 1 오른다(IA11 — UE `ControlMappingsRebuiltDelegate`, `EnhancedInputSubsystems.cpp:135-138` 대용). 컨텍스트 추가·제거·갱신, 프로필·사용자 설정(리바인딩) 변경, 즉시 다시 만들기가 모두 이 길이다. 실패한 다시 만들기(이전 목록이 남음)는 올리지 않는다. 읽는 쪽은 값을 기억해 두고 달라졌는지 본다(UE는 그 틱에 다시 만들었으면 한 번 알린다 — IAD19).
+8. **바인딩 세대**: 다시 만들기가 성공할 때마다 `BindingRevision()`(`uint64`, 처음 0)이 1 오른다(IA11 — UE `ControlMappingsRebuiltDelegate` 대용 — 다시 만들면 표시를 세우고(`EnhancedInputSubsystemInterface.cpp:1202`) 그 틱 끝에 한 번 알린 뒤 내린다(`:1286-1294`, `EnhancedInputSubsystems.cpp:135-138`)). 컨텍스트 추가·제거·갱신, 프로필·사용자 설정(리바인딩) 변경, 즉시 다시 만들기가 모두 이 길이다. 실패한 다시 만들기(이전 목록이 남음)는 올리지 않는다. 읽는 쪽은 값을 기억해 두고 달라졌는지 본다(UE는 그 틱에 다시 만들었으면 한 번 알린다 — IAD19).
 9. **액션 표**: 설정 원천은 정렬 순 bundle의 `actions`에서 처음 나온 사본이다(키 소비·필터와 무관 — 2.7절). 표 순서는 바인딩이 가리키는 액션(바인딩에 처음 나온 순) → 사라진 액션 → 주입 전용 액션(4.3절 3)이다. chord 색인은 앞쪽만 가리킨다(사라진 액션은 chord 대상이 아니다). 표 색인은 다시 만들 때와 평가 끝 정리(사라진 액션·놓인 주입 전용 액션을 지움)에서 바뀐다. chord 상태 작업 배열(앞쪽 칸 수)은 다시 만들 때 할당한다(평가 무할당 — 4.6절).
 
 ### 4.3 평가 한 번(`Evaluate(const InputState&, const ActionEvalContext&)`)

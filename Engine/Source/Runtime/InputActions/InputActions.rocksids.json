@@ -570,6 +570,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::input::PlayerMappingSettings::metadata",
+      "id": "4e979d16f09e4103b661bda362bf3539",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::input::PlayerMappingSettings::name",
       "id": "a877536ff5634526960959cdef052b52",
       "aliases": [],

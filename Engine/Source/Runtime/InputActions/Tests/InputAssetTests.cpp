@@ -1,5 +1,7 @@
 #include "InputAssetScene.h"
 
+#include <AssetTestFixtures/CombinationAssets.generated.h>
+#include <AssetTestFixtures/CombinationAssets.h>
 #include <Base/InitializerList.h>
 #include <CurveAssets/FloatCurveAsset.generated.h>
 #include <InputActions/Haptics/HapticPlayer.h>
@@ -70,6 +72,10 @@ bool AddModifier(Array<InputModifier>& modifiers, Allocator& allocator,
     return modifiers.TryPushBack(Move(modifier)).IsOk();
 }
 
+// Jump 매핑 metadata(ComboPoint) 값이다.
+constexpr int32 MetadataX = 7;
+constexpr const char* MetadataLabel = "Bar";
+
 bool SetMapping(Optional<PlayerMappingSettings>& out, Allocator& allocator,
                 const char* name) noexcept {
     PlayerMappingSettings mapping(allocator);
@@ -116,6 +122,19 @@ bool BuildScene(InputAssetScene& scene, Allocator& allocator, const Guid& jumpId
                      InputModifierKind::ResponseCurveUser)) {
         return false;
     }
+
+    // 매핑 metadata(IA11 — 2.5절)도 쿠킹을 지나 같은 값이다.
+    InstancedStruct<>& metadata = jumpValue->settings.mappingSettings->metadata;
+    if (!metadata.Emplace<asset_fixture::ComboPoint>(source.Types(), allocator)) {
+        return false;
+    }
+
+    asset_fixture::ComboPoint* point = metadata.Get<asset_fixture::ComboPoint>();
+    if (point == nullptr || !point->label.TryAssign(StringView(MetadataLabel))) {
+        return false;
+    }
+
+    point->x = MetadataX;
 
     // 바인딩은 액션의 실효 id를 적는다(jumpId가 0이면 액션 패키지 AssetId).
     const Guid jumpTarget = jumpId != Guid{} ? jumpId : asset_test::FixedId(JumpPackage).value;
@@ -181,6 +200,17 @@ bool SameModifiers(Span<const InputModifier> left, Span<const InputModifier> rig
     return true;
 }
 
+// 매핑 metadata가 같은지다(시험은 ComboPoint만 담는다 — 그 밖의 형은 다르다고 본다).
+bool SameMetadata(const InstancedStruct<>& left, const InstancedStruct<>& right) noexcept {
+    if (left.IsEmpty() || right.IsEmpty()) {
+        return left.IsEmpty() == right.IsEmpty();
+    }
+
+    const asset_fixture::ComboPoint* a = left.Get<asset_fixture::ComboPoint>();
+    const asset_fixture::ComboPoint* b = right.Get<asset_fixture::ComboPoint>();
+    return a != nullptr && b != nullptr && a->x == b->x && a->label.View() == b->label.View();
+}
+
 bool SameMapping(const Optional<PlayerMappingSettings>& left,
                  const Optional<PlayerMappingSettings>& right) noexcept {
     if (left.HasValue() != right.HasValue()) {
@@ -202,7 +232,7 @@ bool SameMapping(const Optional<PlayerMappingSettings>& left,
         }
     }
 
-    return true;
+    return SameMetadata(left->metadata, right->metadata);
 }
 
 bool SameBindings(Span<const InputBinding> left, Span<const InputBinding> right) noexcept {
@@ -379,6 +409,13 @@ TEST(InputAssets_CookedContextMatchesSource) {
         InputContextBundle expected(env.allocator);
         REQUIRE(CollectInputContext(source, source.OwnerAccess(), sourceContext, expected));
         CHECK(SameBundle(expected, bundle));
+        // 비교가 헛되지 않게: 쿠킹한 Jump 매핑 metadata가 담긴 값이다(IA11).
+        const InputActionData* jumpData = FindAction(bundle, Id(JumpLow));
+        REQUIRE(jumpData != nullptr && jumpData->settings.mappingSettings.HasValue());
+        const asset_fixture::ComboPoint* point =
+            jumpData->settings.mappingSettings->metadata.Get<asset_fixture::ComboPoint>();
+        REQUIRE(point != nullptr);
+        CHECK(point->x == MetadataX && point->label.View() == StringView(MetadataLabel));
 
         bool identified = false;
         REQUIRE(scene.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
