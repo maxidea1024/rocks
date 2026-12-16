@@ -102,6 +102,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 9 | 2026-12-16 | TNR13b2 세부(7.4절): 헤더 둘(입력·쿠커), 입력의 행 표·`Find`·임시 Registry 노드·접근 범위, 콜백 자리·인자, Cook 시작 표 검사·행 읽기 실패 `CorruptPackage`, 행 처리 순서와 진단 detail, 빈 `out`은 행 없음·byte 상한, 배치·codec, `WriteDerivedKey` 입력. 리뷰 반영: 쿠커 0이면 행을 읽지 않음, 행 읽기는 본문 읽기 전, 노드 찾기는 Strip 전(`locate` — 고아 행 `CorruptPackage`), 진단 규칙(쿠커 진단 인식·성공 뒤 비움·행 무관 detail `LevelComponentDataNoRow`·Error 로그), 입력 수명(쿠커 호출 동안·노드 읽기 전용 — TNR13c 영향) |
 | 8 | 2026-12-16 | TNR13b1 구현과 리뷰 반영(7.6절): `ReadCookedLevelData` hook 감지는 선언 하나(주소)나 참조 호출 — 값 매개변수·다른 형식·static·이름 가림은 `RMC2907`, 계약 없는 오버로드 묶음은 hook 아님, 노드 함수 로그 규칙(hook 없음·조회 오류는 호출자가 알림), 접근 범위 |
 | 7 | 2026-12-16 | TNR13a 리뷰 반영(7장): 건너뛴 노드 없이 등록되지 않은 형의 행은 대조 실패, 찾기의 `unchecked` 수와 명령 `UncheckedRows` 경고, 읽기 전용 집합은 `Close` 뒤 버리기, 버리기 저장 실패의 메모리 되돌림, 저장 실패 때 bulk 떼기·이어 쓰기 규칙, 시험 추가(7.8절) |
 | 6 | 2026-12-16 | TNR13a 구현 끝(7장): 키 순 (entity (high, low), subPath byte)과 표 규칙 헤더 `LevelComponentTable.h`, 행 찾기·버리기 API 서명, TNR13a 동안 쿠킹은 행을 모두 뺌(Info), 구현한 시험 목록(7.8절) |
