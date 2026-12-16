@@ -1,6 +1,6 @@
 # WorldSettings
 
-기준일: 2026-12-17 · 개정 13 · 상태: **WT3·WT5a·WT5b·WT5c 구현, 다음 WT5d(시간) — WT4는 Strata**
+기준일: 2026-12-17 · 개정 13 · 상태: **WT3·WT5a–WT5d 구현(WT5 끝) — WT4는 Strata**
 
 레벨마다 하나씩 있는 설정 Actor다. 주 Level의 것이 World 전체의 설정이 된다. UE `AWorldSettings`(`EN/Classes/GameFramework/WorldSettings.h`)에 해당한다. [Ignis](../Ignis/README.ko.md) 14.1절이 선행 단계로 정했다(결정 IGD14 — 없는 기반을 다른 자리에 임시로 두지 않고 정식으로 먼저 만든다).
 
