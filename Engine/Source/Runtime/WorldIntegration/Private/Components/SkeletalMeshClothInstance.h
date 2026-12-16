@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Cloth/ClothCollisionData.h>
 #include <Cloth/ClothSimResult.h>
 #include <Cloth/ClothSolver.h>
 #include <Core/Assert.h>
@@ -86,6 +87,17 @@ public:
 
     const SkeletalMeshClothContext& Context() const noexcept {
         return context_;
+    }
+
+    // 외부 충돌 목록이다(UE 인스턴스 ExternalCollisions — 13.4.5절). frame.externalCollisions가
+    // 가리킨다. 쓰기용은 작업이 없을 때만 준다.
+    ClothCollisionData& ExternalCollisions() noexcept {
+        ROCKS_ASSERT(!task_.IsValid());
+        return external_;
+    }
+
+    const ClothCollisionData& ExternalCollisions() const noexcept {
+        return external_;
     }
 
     // 만들 때 읽은 최대 물리 delta(초)다.
@@ -186,6 +198,8 @@ private:
     // 메시 LOD마다 더한 천의 섹션이 있는지다(UE LODHasAnyRenderClothMappingData).
     Array<bool> lodHasCloth_;
     SkeletalMeshClothContext context_;
+    // 외부 충돌 목록이다(게임 스레드가 합류 뒤에만 쓰고 worker는 진행 중 읽기만 한다).
+    ClothCollisionData external_;
     float maxPhysicsDelta_ = 0.0f;
     // solver 공간 배율 s다(만들 때 정하고 수명 동안 상수 — 9.8.1절).
     double solverScale_ = 1.0;

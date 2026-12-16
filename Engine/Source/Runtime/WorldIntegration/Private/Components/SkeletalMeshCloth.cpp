@@ -24,6 +24,7 @@
 #include "SkeletalMeshClothHitch.h"
 #include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
+#include "SkeletalMeshClothSources.h"
 
 // SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
 // setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제, 인스턴스 만들기·지우기, 문맥 채우기,
@@ -155,18 +156,16 @@ bool SkeletalMeshComponent::HasActiveClothingForLod(int32 lod) const noexcept {
 
 bool SkeletalMeshComponent::CanSimulateClothing() const noexcept {
     // UE CanSimulateClothing(SMC:868–889). 전용 서버 판정은 World 네트워크 모드 때(1.3절).
-    if (LoadedSkinnedMesh() == nullptr || !allowClothActors_ ||
+    // 천 자산 판정을 CVar 앞에 둔다(결과는 같다 — 천 없는 메시는 설정 snapshot 없는 World에서도
+    // 돈다).
+    if (LoadedSkinnedMesh() == nullptr || !allowClothActors_ || !HasActiveClothing() ||
         !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
         return false;
     }
 
     const int32 threshold = skeletal_mesh_cloth_settings::LodThresholdVar.Get();
     const int32 lod = PredictedLod();
-    if (threshold >= 0 && (lod < 0 || lod > threshold)) {
-        return false;
-    }
-
-    return HasActiveClothing();
+    return threshold < 0 || (lod >= 0 && lod <= threshold);
 }
 
 bool SkeletalMeshComponent::ShouldRunClothTick() const noexcept {
@@ -313,8 +312,8 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     World& world = GetWorld();
     PhysicsScene* scene = world.GetPhysicsScene();
     if (world.Kind() == WorldKind::Editor || scene == nullptr || !allowClothActors_ ||
-        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get() ||
-        !SkeletalMeshClothInstance::UsesCloth(*mesh)) {
+        !SkeletalMeshClothInstance::UsesCloth(*mesh) ||
+        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
         return Result<void>::Success();
     }
 
@@ -346,12 +345,14 @@ Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
     }
 
     WritebackClothingSimulationData();
+    // 새 인스턴스의 빈 외부 목록을 다음 진행 전에 채운다(CXD42 — UE는 걸지 않는다).
+    UpdateClothTransform(TeleportMode::None);
     return Result<void>::Success();
 }
 
 void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
-    // 진행 중 작업과 합류한다(되돌림 포함 — UE SMCP:3226). 외부 충돌 비우기는 CX7c다. 결과는
-    // 그대로 둔다(UE와 같다).
+    // 진행 중 작업과 합류한다(되돌림 포함 — UE SMCP:3226). 외부 충돌은 인스턴스와 함께
+    // 사라진다(13.4.5절). 결과는 그대로 둔다(UE와 같다).
     JoinClothTask();
     if (clothInstance_) {
         clothInstance_.Reset();
@@ -437,9 +438,31 @@ void SkeletalMeshComponent::CheckClothTeleport() noexcept {
 }
 
 void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
+    // UE SMC:2701–2743 차례다(13.4.1절 소비).
     CheckClothTeleport();
+    bool mustUpdateCollisions = forceCollisionUpdate_;
     const bool hardReset = clothTeleportMode_ == ClothTeleportMode::HardReset;
-    // 충돌 갱신 표지는 CX7c, interactor 동기화는 CX7e에서 더한다.
+    // 원천 알림 칸은 자기 표지와 같은 표지다(UE delegate가 UpdateClothTransform을 부른다).
+    const bool notified = TakeClothCollisionSourceNotices();
+    if (pendingClothTransformUpdate_ || notified) {
+        pendingClothTransformUpdate_ = false;
+        // teleport 이동이면 이번 진행도 teleport한다(UE :2709–2720).
+        if (pendingClothTeleport_ == TeleportMode::TeleportPhysics &&
+            clothTeleportMode_ < ClothTeleportMode::Teleport) {
+            clothTeleportMode_ = ClothTeleportMode::Teleport;
+        } else if (pendingClothTeleport_ == TeleportMode::ResetPhysics &&
+                   clothTeleportMode_ < ClothTeleportMode::TeleportAndReset) {
+            clothTeleportMode_ = ClothTeleportMode::TeleportAndReset;
+        }
+
+        mustUpdateCollisions = true;
+    }
+
+    if (mustUpdateCollisions) {
+        UpdateClothTransformImp();
+    }
+
+    // interactor 동기화는 CX7e에서 더한다.
     FillClothContext(delta, false);
     if (hardReset) {
         // solver를 지금 문맥으로 다시 만든다(UE HardResetSimulation — 13.3.5절). 실패는 만들기
@@ -453,6 +476,7 @@ void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
         }
     }
 
+    pendingClothTeleport_ = TeleportMode::None;
     clothTeleportMode_ = ClothTeleportMode::None;
 }
 
@@ -587,8 +611,10 @@ void SkeletalMeshComponent::WaitForExistingParallelClothSimulation() noexcept {
 
 void SkeletalMeshComponent::UpdateClothWhenNotTicking(float delta) noexcept {
     // 멈춤·CVar 꺼짐이면 진행하지 않지만 기준 본이 움직이므로 결과 공간을 지금 pose로 맞춘다.
-    // 그 밖에는 다음 진행을 teleport·reset으로 한다(UE SMC:2051–2075).
-    if (!skeletal_mesh_cloth_settings::ClothEnabledVar.Get() || clothingSimulationSuspended_) {
+    // 그 밖에는 다음 진행을 teleport·reset으로 한다(UE SMC:2051–2075). CVar는 인스턴스가 있을 때만
+    // 읽는다(없으면 두 갈래 모두 결과가 없다 — 천 없는 메시는 설정 snapshot 없는 World에서도 돈다).
+    if (clothingSimulationSuspended_ ||
+        (clothInstance_ && !skeletal_mesh_cloth_settings::ClothEnabledVar.Get())) {
         // 진행 중 작업이 읽는 문맥을 채우기 전에 합류한다(UE는 합류하지 않는다 — CXD37).
         JoinClothTask();
         if (clothInstance_) {
