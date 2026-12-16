@@ -1,0 +1,123 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <Core/Containers/Span.h>
+#include <Core/Math/IntVector.h>
+#include <Core/Math/Matrix4.h>
+#include <Core/Math/Vector3.h>
+#include <RenderData/RenderLightDesc.h>
+#include <Renderer/VolumetricCloud.h>
+
+// 볼륨 구름 그림자 맵의 CPU 몫이다(Docs/Design/Renderer 44.5d절 VC4 — UE
+// VolumetricCloudRendering.cpp:1779–1895·2030–2221, VolumetricCloud.usf MainPS·MainShadowFilterCS·
+// MainShadowTemporalProcessCS, VolumetricCloudCommon.ush GetCloudVolumetricShadow). 대기 태양 광원
+// 하나의 광원 쪽 직교 맵 공간(행렬·기준점·표본 수)을 double로 정하고, 셰이더와 같은 식의 texel
+// 참조·2×2 축소·1/2 추적 복제·표본 함수를 둔다.
+//
+// 사용 예(렌더러 — 프레임의 첫 조명 view 카메라로 한 번):
+//   if (VolumetricCloudShadowMapWanted(light, settings)) {
+//       const VolumetricCloudShadowMap map =
+//           VolumetricCloudShadowMapOf(layer, *light, settings, cameraCm, frameIndex);
+//       const Mat4d toClip = VolumetricCloudShadowTranslatedToClip(map, viewCameraCm);
+//   }
+namespace rocks::render {
+
+// 맵 기준 해상도·추적 표본 수 기준·하한(UE :429·1891–1892), 지평 배수 분자(UE :1894 — 0.2 ÷
+// |cos|), pixel 격자 snap 배율(UE :1865 — 해상도 × 0.5 × 0.5), up 벡터를 바꾸는 |d · Z| 문턱(UE
+// :1815), 대기 광원 수(UE NUM_ATMOSPHERE_LIGHTS)다.
+inline constexpr uint32 VolumetricCloudShadowBaseResolution = 512;
+inline constexpr double VolumetricCloudShadowBaseSampleCount = 16.0;
+inline constexpr double VolumetricCloudShadowMinSampleCount = 4.0;
+inline constexpr double VolumetricCloudShadowHorizonNumerator = 0.2;
+inline constexpr double VolumetricCloudShadowPixelGridFactor = 0.25;
+inline constexpr double VolumetricCloudShadowUpThreshold = 0.99;
+inline constexpr uint32 VolumetricCloudShadowMaxLights = 2;
+// 1/2 추적의 배율과 오프셋 주기(UE :1797–1803 — frame mod 4)다.
+inline constexpr uint32 VolumetricCloudShadowHalfTracingScale = 2;
+inline constexpr uint32 VolumetricCloudShadowFrameCycle = 4;
+
+// 광원 하나의 맵 공간이다. 위치는 world cm, 방향은 광원이 나아가는 단위 방향(UE GetDirection —
+// RenderLightDesc::direction의 반대)이다. 행렬은 world → 광원 clip(UE ReversedZOrtho — near z 1·
+// far z 0)과 그 역이다.
+struct VolumetricCloudShadowMap {
+    uint32 resolution = 0;
+    uint32 tracingResolution = 0;
+    // 추적 픽셀 → 맵 uv 배율·오프셋(UE CloudShadowmapTracingPixelScaleOffset)이다.
+    uint32 tracingScale = 1;
+    IntVec2 tracingOffset;
+    Vec3d traceDirection;
+    Vec3d lightPositionCm;
+    Vec3d anchorCm;
+    double farDepthKm = 1.0;
+    double sampleCount = 0.0;
+    // 맵 값에 곱하는 세기(UE CloudShadowStrength)와 앞 깊이 bias(km)다.
+    double strength = 0.0;
+    double depthBias = 0.0;
+    Mat4d worldToLightClip;
+    Mat4d lightClipToWorld;
+};
+
+// 맵 texel 하나다(UE R11G11B10 (앞 깊이 km, 평균 소멸 1/m, 최대 광학 깊이)).
+struct VolumetricCloudShadowTexel {
+    double frontDepthKm = 0.0;
+    double meanExtinction = 0.0;
+    double maxOpticalDepth = 0.0;
+};
+
+// world 위치(cm)의 회색 소멸(1/m)이다. CPU 참조가 매질 모양을 받는 함수다(시험 머티리얼의 식).
+using VolumetricCloudShadowExtinction = double (*)(const Vec3d& worldCm,
+                                                   const void* context) noexcept;
+
+// 광원이 맵을 갖는가다(UE ShouldRenderCloudShadowmap :343–346 — 설정 켬, 대기 태양 광원 번호
+// 0·1, castCloudShadows, 세기 > 0). light가 null이면 거짓이다.
+ROCKS_RENDERER_API bool
+VolumetricCloudShadowMapWanted(const RenderLightDesc* light,
+                               const VolumetricCloudSettings& settings) noexcept;
+
+// 맵 해상도 = min(int(512 × 배율)(버림), 최대 해상도)다(UE :425–432).
+ROCKS_RENDERER_API uint32 VolumetricCloudShadowMapResolution(
+    const RenderLightDesc& light, const VolumetricCloudSettings& settings) noexcept;
+
+// 맵 공간이다(UE :1779–1895). cameraCm은 기준 카메라(프레임의 첫 조명 view) world 위치,
+// frameIndex는 1/2 추적 오프셋(frame mod 4)을 정한다. 층은 VolumetricCloudLayerOf 결과다(world km
+// 중심).
+ROCKS_RENDERER_API VolumetricCloudShadowMap VolumetricCloudShadowMapOf(
+    const VolumetricCloudLayer& layer, const RenderLightDesc& light,
+    const VolumetricCloudSettings& settings, const Vec3d& cameraCm, uint64 frameIndex) noexcept;
+
+// translated world(world − viewCameraCm) → 광원 clip과 그 역이다(셰이더 행렬 — UE :1881).
+ROCKS_RENDERER_API Mat4d VolumetricCloudShadowTranslatedToClip(const VolumetricCloudShadowMap& map,
+                                                               const Vec3d& viewCameraCm) noexcept;
+ROCKS_RENDERER_API Mat4d VolumetricCloudShadowClipToTranslated(const VolumetricCloudShadowMap& map,
+                                                               const Vec3d& viewCameraCm) noexcept;
+
+// 추적 texel 하나의 값이다(UE MainPS :2100–2215 그대로 — 구 교차는 double, 층 안 판정 없음).
+// extinction은 표본 world 위치의 회색 소멸이다(null이면 매질 없음).
+ROCKS_RENDERER_API VolumetricCloudShadowTexel EvaluateVolumetricCloudShadowTexel(
+    const VolumetricCloudLayer& layer, const VolumetricCloudShadowMap& map,
+    const IntVec2& tracingTexel, VolumetricCloudShadowExtinction extinction,
+    const void* context) noexcept;
+
+// 공간 필터 한 단계의 출력 크기(floor(입력 ÷ 2) — UE :2033)다.
+ROCKS_RENDERER_API IntVec2 VolumetricCloudShadowFilteredSize(const IntVec2& size) noexcept;
+
+// 2×2 축소다(UE MainShadowFilterCS :2330–2345 — texel 순서 (0,0)·(1,0)·(1,1)·(0,1), 앞 깊이는 UE
+// 식 S − 평균|dᵢ − S|, 나머지는 평균).
+ROCKS_RENDERER_API VolumetricCloudShadowTexel
+FilterVolumetricCloudShadowQuad(const VolumetricCloudShadowTexel (&quad)[4]) noexcept;
+
+// 1/2 추적 복제에서 전체 해상도 픽셀이 읽는 추적 texel이다(UE MainShadowTemporalProcessCS — history
+// 무효 갈래, 픽셀 ÷ 배율).
+ROCKS_RENDERER_API IntVec2 VolumetricCloudShadowTracingSource(const IntVec2& pixel,
+                                                              uint32 tracingScale) noexcept;
+
+// 맵 표본이다(UE GetCloudVolumetricShadow — bilinear·clamp, texel 중심 (i + 0.5) ÷ 크기). texels는
+// 행 우선 size.x × size.y다. 투과율을 돌려주고 광학 깊이를 opticalDepth에 쓴다(null 허용).
+// worldToLightClip은 world → clip 행렬이다(translated면 위치도 translated).
+ROCKS_RENDERER_API double SampleVolumetricCloudShadow(Span<const VolumetricCloudShadowTexel> texels,
+                                                      const IntVec2& size,
+                                                      const Mat4d& worldToLightClip,
+                                                      double farDepthKm, const Vec3d& position,
+                                                      double* opticalDepth) noexcept;
+
+} // namespace rocks::render

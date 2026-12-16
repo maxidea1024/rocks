@@ -332,6 +332,13 @@ TEST(Renderer_VolumetricCloudSettingsFromCVars) {
           cloud.atmosphericLightsSampling);
     CHECK(cloud.renderTargetMode == 0 && cloud.minDistanceKmToEnableReprojection == 0.0f &&
           !cloud.reprojectionBoxConstraint);
+    // 구름 그림자 맵(44.5d절 VC4 — UE 기본값).
+    CHECK(cloud.shadowMap && cloud.shadowMapSnapLength == 20.0f && cloud.shadowMapSnapToPixelGrid);
+    CHECK(cloud.shadowMapRaySampleMaxCount == 128.0f &&
+          cloud.shadowMapLightDistanceOverride == 0.0f);
+    CHECK(cloud.shadowMapRaySampleHorizonMultiplier == 2.0f &&
+          cloud.shadowMapMaxResolution == 2048);
+    CHECK(cloud.shadowMapSpatialFiltering == 1 && cloud.shadowMapTemporalNewFrameWeight == 1.0f);
 }
 
 // VC3 볼륨 렌더 타깃 배치(44.5c절): Mode 0은 재구성 ceil(view / 2)·추적 그 1/2, 오프셋은 직전 번호

@@ -65,6 +65,18 @@ inline constexpr uint32 VolumetricRenderTargetDefaultMode = 0;
 inline constexpr uint32 VolumetricRenderTargetMaxSupportedMode = 1;
 inline constexpr uint32 VolumetricRenderTargetFrameCycle = 4;
 inline constexpr float VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection = 0.0f;
+// 구름 그림자 맵 설정 기본값이다(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.* :168–218):
+// snap 길이(km), 추적 표본 최대, 광원 거리 덮어쓰기(km — 0이면 쓰지 않음), 지평 표본 배수, 최대
+// 해상도, 공간 필터 반복 수(최대 4), 시간 필터 새 프레임 가중(1이면 끔)이다. 범위 상한은 CVar
+// 범위다(광원 거리 덮어쓰기 — far = 2 × 거리가 RGBA16Float 안, 최대 해상도 — 장치 2D 한도).
+inline constexpr float VolumetricCloudShadowMapDefaultSnapLength = 20.0f;
+inline constexpr float VolumetricCloudShadowMapDefaultRaySampleMaxCount = 128.0f;
+inline constexpr float VolumetricCloudShadowMapDefaultRaySampleHorizonMultiplier = 2.0f;
+inline constexpr uint32 VolumetricCloudShadowMapDefaultMaxResolution = 2048;
+inline constexpr uint32 VolumetricCloudShadowMapMaxResolutionLimit = 16384;
+inline constexpr uint32 VolumetricCloudShadowMapDefaultSpatialFiltering = 1;
+inline constexpr uint32 VolumetricCloudShadowMapMaxSpatialFiltering = 4;
+inline constexpr float VolumetricCloudShadowMapMaxLightDistanceOverride = 32000.0f;
 
 // 설정(render.volumetric_cloud.*)이다.
 struct VolumetricCloudSettings {
@@ -92,6 +104,18 @@ struct VolumetricCloudSettings {
     float minDistanceKmToEnableReprojection =
         VolumetricRenderTargetDefaultMinDistanceKmToEnableReprojection;
     bool reprojectionBoxConstraint = false;
+    // 구름 그림자 맵(44.5d절 VC4 — UE r.VolumetricCloud.ShadowMap.*)이다. 시간 필터 가중이 1보다
+    // 작으면 1/2 해상도로 추적하고 프레임마다 오프셋을 돌린다(UE 실제 동작 — history 없음).
+    bool shadowMap = true;
+    float shadowMapSnapLength = VolumetricCloudShadowMapDefaultSnapLength;
+    bool shadowMapSnapToPixelGrid = true;
+    float shadowMapRaySampleMaxCount = VolumetricCloudShadowMapDefaultRaySampleMaxCount;
+    float shadowMapLightDistanceOverride = 0.0f;
+    float shadowMapRaySampleHorizonMultiplier =
+        VolumetricCloudShadowMapDefaultRaySampleHorizonMultiplier;
+    uint32 shadowMapMaxResolution = VolumetricCloudShadowMapDefaultMaxResolution;
+    uint32 shadowMapSpatialFiltering = VolumetricCloudShadowMapDefaultSpatialFiltering;
+    float shadowMapTemporalNewFrameWeight = 1.0f;
 };
 
 // 층 기하와 추적 거리다(UE FVolumetricCloudCommonShaderParameters 몫 — VolumetricCloudRendering.cpp

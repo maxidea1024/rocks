@@ -501,6 +501,16 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component,
                                                      : render::RenderNoAtmosphereSunLight;
             read.light.atmosphereSunDiskColorScale = ToVector(sun.AtmosphereSunDiskColorScale());
             read.light.cloudScatteredLuminanceScale = ToVector(sun.CloudScatteredLuminanceScale());
+            // 구름 그림자(Renderer 44.5d절 VC4) — 값 그대로(km), 쓰는 조건은 렌더러가 본다.
+            read.light.castCloudShadows = sun.CastsCloudShadows();
+            read.light.cloudShadowStrength = sun.CloudShadowStrength();
+            read.light.cloudShadowOnAtmosphereStrength = sun.CloudShadowOnAtmosphereStrength();
+            read.light.cloudShadowOnSurfaceStrength = sun.CloudShadowOnSurfaceStrength();
+            read.light.cloudShadowDepthBias = sun.CloudShadowDepthBias();
+            read.light.cloudShadowExtent = sun.CloudShadowExtent();
+            read.light.cloudShadowMapResolutionScale = sun.CloudShadowMapResolutionScale();
+            read.light.cloudShadowRaySampleCountScale = sun.CloudShadowRaySampleCountScale();
+            read.light.castShadowsOnClouds = sun.CastsShadowsOnClouds();
             // 광선 축 가림(Renderer 40.5g절 LS1). 덮어쓰기 방향은 빛이 나가는 쪽이라 뒤집는다(UE
             // GetLightPositionForLightShafts — 원점 − 방향 × WORLD_MAX).
             read.light.lightShaftOcclusion = sun.IsLightShaftOcclusionEnabled();
