@@ -90,6 +90,9 @@ UE 근거: `SDockingTabStack.cpp`, `TabManager.cpp`(JSON 키 `HideTabWell` 347·
 - 부수는 순서: host(창) → GraphCommands → GraphEditing → AssetEditing.
 - 닫기 경로: host가 문서를 닫기 전에 `GraphCommands::CancelDocumentInteractions(document)`를 부른 뒤 `AssetEditing::CloseDocument`를 부른다.
 - AssetEditing 시작이 실패하면 GraphEditing·GraphCommands는 만들지 않는다(null). 공장 인자의 둘도 null이고, 그래프가 필요한 편집기는 공장에서 NotReady를 돌려준다(열기 실패 — 5.8절 MED12 경로).
+- AssetEditing은 시작했지만 GraphEditing·GraphCommands를 만들거나 시작하지 못하면(할당 실패) Error 로그 한 줄("Graph editing could not start ({Error}); graph editors cannot open")이고 둘 다 null이다. `Start`는 성공이다 — 일반 에셋 창은 그대로 쓴다.
+- 닫기 경로는 `ShellAssetEditing::CloseDocument` 하나다(일반 창·host가 모두 부른다). 취소가 실패하면 문서를 닫지 않고 그 오류를 돌려준다(bracket이 열린 문서를 닫으면 부술 때 Fatal이다).
+- 접근자: `Graphs()`·`GraphCommandsOf()`(`GraphEditing*`·`GraphCommands*` — 시작 전·실패면 null).
 
 ### 5.7 공개 에셋 편집기 host(ME1b — MED1a·MED2·MED2a·MED4·4.4절)
 

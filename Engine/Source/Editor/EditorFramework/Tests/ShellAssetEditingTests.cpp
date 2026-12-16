@@ -14,7 +14,7 @@
 // 셸 에셋 편집 세션 시험이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 ST8d2a): 시작 전
 // NotReady, 같은 id 두 번 열기는 같은 문서, 닫힌 패키지는 집합에서 열고 없는 id는 NotFound(패키지
 // 그대로), dirty 목록, 저장(dirty 지움·자동 저장 항목 지움), 문서 닫기(패키지는 열린 채 dirty
-// 그대로).
+// 그대로), 그래프 편집 기반 소유(MaterialEditor 5.6절).
 #if ROCKS_WITH_EDITOR_DATA
 
 namespace shell_asset_editing_tests_file {
@@ -140,6 +140,53 @@ TEST(ShellAssetEditing_OpenSaveClose) {
     REQUIRE(after);
     CHECK(after.Value().failed == 0);
     REQUIRE(autosave.Shutdown(true));
+}
+
+// 그래프 편집 기반 소유(MaterialEditor 5.6절): 시작 전 null, AssetEditing 시작이 실패하면(집합에
+// 다른 닫기 guard — Busy) 둘 다 null, 시작하면 레벨 세션의 문서 표를 쓰는 둘이 생기고, 문서 닫기가
+// 취소 경로를 지나며, 부순 뒤 집합의 닫기 guard가 풀린다(AssetEditing까지 부서짐).
+TEST(ShellAssetEditing_GraphEditing) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "shell-asset-graphs-project", "shell-asset-graphs-engine");
+    REQUIRE(scene.Prepare(env, nullptr) && scene.Open(env));
+    REQUIRE(scene.CreateSaved(HeroShellEditPath, HeroShellEditId));
+    EditorPackageSet& set = scene.session.Packages();
+
+    EditorLevelSessionConfig levelConfig;
+    levelConfig.assets = &scene.session;
+    levelConfig.types = &env.types;
+    EditorLevelSession levels(env.allocator, levelConfig);
+    {
+        ShellAssetEditing editing(env.allocator, scene.session, levels);
+        CHECK(editing.Graphs() == nullptr && editing.GraphCommandsOf() == nullptr);
+        {
+            editor::AssetEditing blocker(env.allocator, set, levels.Documents());
+            REQUIRE(blocker.Start());
+            CHECK(ShellEditErrorOf(editing.Start()) == ErrorCode::Busy);
+            CHECK(!editing.IsStarted());
+            CHECK(editing.Graphs() == nullptr && editing.GraphCommandsOf() == nullptr);
+        }
+
+        REQUIRE(editing.Start());
+        REQUIRE(editing.Graphs() != nullptr && editing.GraphCommandsOf() != nullptr);
+        CHECK(&editing.Graphs()->Documents() == &levels.Documents());
+        CHECK(editing.Graphs()->SessionCount() == 0);
+        CHECK(!editing.GraphCommandsOf()->InteractionOpen());
+
+        // 닫기 경로: 열린 bracket이 없으면 취소 0개로 지나 문서를 닫는다.
+        auto hero = editing.Open(FixedId(HeroShellEditId));
+        REQUIRE(hero);
+        REQUIRE(editing.CloseDocument(*hero.Value()));
+        CHECK(editing.Editing().FindDocument(FixedId(HeroShellEditId)) == nullptr);
+
+        // 문서를 연 채 부순다(GraphCommands → GraphEditing → AssetEditing).
+        REQUIRE(editing.Open(FixedId(HeroShellEditId)));
+    }
+
+    CHECK(set.CloseGuard() == nullptr);
+    editor::AssetEditing after(env.allocator, set, levels.Documents());
+    CHECK(after.Start());
 }
 
 } // namespace shell_asset_editing_tests_file

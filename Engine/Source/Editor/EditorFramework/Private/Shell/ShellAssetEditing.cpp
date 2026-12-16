@@ -15,16 +15,51 @@ namespace rocks::editor {
 ShellAssetEditing::ShellAssetEditing(Allocator& allocator, EditorAssetSession& assets,
                                      EditorLevelSession& levels,
                                      const AssetPreSaveHooks* preSave) noexcept
-    : assets_(assets), levels_(levels),
+    : assets_(assets), levels_(levels), allocator_(allocator),
       editing_(allocator, assets.Packages(), levels.Documents(), {}, preSave) {
 }
 
 ShellAssetEditing::~ShellAssetEditing() noexcept {
     (void)SetAutosave(nullptr);
+    // 멤버 소멸 순서(GraphCommands → GraphEditing → AssetEditing)를 그대로 따른다 — 여기서
+    // 명시한다.
+    graphCommands_ = UniquePtr<GraphCommands>();
+    graphs_ = UniquePtr<GraphEditing>();
 }
 
 Result<void> ShellAssetEditing::Start() noexcept {
-    return editing_.Start();
+    if (auto started = editing_.Start(); !started) {
+        return started;
+    }
+
+    if (auto graphs = StartGraphs(); !graphs) {
+        Log::Error(LogEditorFramework,
+                   "Graph editing could not start ({Error}); graph editors cannot open",
+                   ErrorCodeName(graphs.Error()));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellAssetEditing::StartGraphs() noexcept {
+    auto graphs =
+        UniquePtr<GraphEditing>::TryMake(allocator_, allocator_, editing_, levels_.Documents());
+    if (!graphs) {
+        return Result<void>::Failure(graphs.Error());
+    }
+
+    if (auto started = graphs.Value()->Start(); !started) {
+        return started;
+    }
+
+    auto commands = UniquePtr<GraphCommands>::TryMake(allocator_, *graphs.Value());
+    if (!commands) {
+        return Result<void>::Failure(commands.Error());
+    }
+
+    graphs_ = Move(graphs.Value());
+    graphCommands_ = Move(commands.Value());
+    return Result<void>::Success();
 }
 
 Result<AssetDocument*> ShellAssetEditing::Open(AssetId id, AssetDiagnostic* failure) noexcept {
@@ -82,6 +117,13 @@ Result<void> ShellAssetEditing::Save(AssetId id, AssetDiagnostic* failure) noexc
 }
 
 Result<void> ShellAssetEditing::CloseDocument(AssetDocument& document) noexcept {
+    if (graphCommands_) {
+        // 열린 bracket(노드 끌기 등)이 남은 문서를 닫으면 GraphCommands를 부술 때 Fatal이다.
+        if (auto canceled = graphCommands_->CancelDocumentInteractions(document.Id()); !canceled) {
+            return Result<void>::Failure(canceled.Error());
+        }
+    }
+
     return editing_.CloseDocument(document);
 }
 
