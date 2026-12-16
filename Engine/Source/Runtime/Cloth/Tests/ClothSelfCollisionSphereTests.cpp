@@ -492,6 +492,8 @@ TEST(ClothSelfCollisionSphere_AfterCollision) {
         REQUIRE(advanced.Init(allocator, Span<const Vec3>(positions, 2),
                               Span<const float>(dynamic, 2), Span<const int32>(both, 2)));
         REQUIRE(advanced.AddCollisionSphere(allocator, 3.0f));
+        // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+        advanced.cloth.config = advanced.cloth.data->config;
         REQUIRE(cloth_solver::AdvanceOneTimeStep(advanced.state, advanced.cloth,
                                                  advanced.cloth.lods[0], SphereTestDelta,
                                                  iterationCount));

@@ -444,9 +444,13 @@ TEST(ClothAerodynamics_NormalsHeldAcrossSubsteps) {
     direct.state.windAdaptation = 0.35f;
     direct.cloth.gravity = Vec3(0.0f, 0.0f, -980.0f);
     const float dt = 1.0f / 120.0f;
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
     CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40a7daf6u, 0x40b67d75u, 0x40de44d8u)));
     CHECK(AeroTestSameVec(direct.state.v[0], AeroTestBits(0x41eba8d3u, 0xc20ea625u, 0xc0cfbabfu)));
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(), dt, 1));
     CHECK(AeroTestSameVec(direct.state.normals[0], Vec3(0.6f, 0.0f, 0.8f)));
     CHECK(AeroTestSameVec(direct.state.x[0], AeroTestBits(0x40b43b1eu, 0x40ae33fdu, 0x40da029bu)));
@@ -476,6 +480,8 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     direct.state.windVelocity = Vec3(0.0f, 0.0f, -500.0f);
     direct.state.interpolatedAnimPositions[0] = Vec3(1.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(30.0f, 0.0f, 0.0f);
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
                                              AeroTestDelta, 1));
     REQUIRE(direct.state.x[0] == Vec3(1.0f, 0.0f, 0.0f));
@@ -487,6 +493,8 @@ TEST(ClothAerodynamics_KinematicVelocityTiming) {
     data.config.lift = ClothWeightedValue{0.3f, 0.3f};
     direct.state.interpolatedAnimPositions[0] = Vec3(2.0f, 0.0f, 0.0f);
     direct.state.animVelocities[0] = Vec3(7.0f, 0.0f, 0.0f);
+    // 직접 만든 천의 실행 중 설정은 데이터 설정이다(13.6.1절).
+    direct.cloth.config = direct.cloth.data->config;
     REQUIRE(cloth_solver::AdvanceOneTimeStep(direct.state, direct.cloth, direct.Lod(),
                                              AeroTestDelta, 1));
     const Vec3& force = direct.Lod().velocityField.forces[0];
