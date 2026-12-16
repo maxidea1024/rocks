@@ -1,6 +1,6 @@
 ## 50. UT3 판정과 예산 측정(UB)
 
-- 상태: 개정 6(2026-12-16).
+- 상태: 개정 7(2026-12-16).
   - 개정 1: 49장 UO1–UO3로 UT2가 끝난 뒤, 9장 UT3의 완료 조건과 범위를 지금 코드·시험과 맞춰 본 판정이다. 완료 조건은 에디터 규모 Element 수에서 레이아웃·그리기 예산 측정과 UV9 독·명령 부분이다. 범위는 UiFramework 표준 Element와 ToolElements 독·색 선택·메뉴 막대·툴바다. 빈자리(예산 측정)의 설계도 담았다.
   - 개정 2(26c3fffaf 리뷰 반영):
     - GPU 측정 경로: UI 렌더러가 RenderGraph에 `GpuTrace`를 넘기고 trace 파일을 TraceAnalysis로 읽는다.
@@ -31,7 +31,14 @@
     - 측정 장부는 clock calibration을 세션 첫 프레임에서 한 번만 한다(측정 중 GPU idle 대기가 렌더 lane UI에 들지 않게).
     - 측정 시작 전에도 GPU 완료를 기다려 통지를 넘긴 뒤 장부 기준값을 읽는다(데움 프레임의 무효가 측정 경우에 붙지 않게). 측정은 GPU가 빈 상태에서 시작한다.
     - 병렬 기록 때의 UI 값, 통지 소비의 게임 스레드 일을 적었다. 시험: 한 lane 프레임 대상 둘, Thread lane의 완료 대기 순서.
-  - UB1 코드·시험이 들어갔다. 측정은 50.5절(화면 잠김으로 대기).
+  - UB1 코드·시험이 들어갔다. 측정은 50.5절.
+  - 개정 7(첫 실측, 2026-12-16): 첫 실측에서 찾은 문제를 고치고 세 장면 측정을 50.5절에 적었다.
+    - 표본 칸: 실행기가 `FrameSamples`를 데움 전에 창 집합에 달고 칸은 데움 뒤에 잡아, 데움 프레임마다 CapacityExceeded Error가 났다. 장면 시작 때 칸을 잡고 측정 직전에 `FrameSamples::Clear`(행만 버림 — 할당 없음)로 데움 행을 비운다.
+    - 창 테두리: 직접 그린 테두리(`WindowFrame::Custom`)로 바꿨다(50.2절 "실행 조건" 창). 모니터 구성이 1920×1200 두 대와 세로 한 대로 바뀌어, OS 테두리 창은 client가 1904×1080이 되었다.
+    - `ProgressBar` 원하는 크기: Frame 기본(여백+내용)이라 내용 없는 막대가 세로 쌓기에서 높이 0을 받아 그리지 않았다. 그래서 `Game`의 그리기 Element가 500이 아니라 400이었다. UE `SProgressBar::ComputeDesiredSize`처럼 marquee 이미지 크기 20×12를 바닥으로 둔다(시험 `UiFramework_ProgressBarDesiredSizeIsAtLeastMarqueeImage`).
+    - `Editor`·`MeasuredList`가 목표를 넘었다. UB3에서 원인을 고친다(50.5절).
+    - UE 5.8 기준값을 쟀다(50.5절). 실행 인자에 trace 채널 `region`을 더했다(영역 표시가 이 채널이다). 배경 절전은 끄지 않았다. 그래서 프레임 전체 시간은 쓰지 않고 Slate 구간만 프레임마다 합한다(50.2절 "UE 기준값").
+    - 첫 실측 동안 다른 세션의 빌드가 CPU를 거의 다 써서 시간 값은 잠정이다. 판정 측정은 모든 세션의 빌드를 멈추고 한다(50.2절 "기계 부하").
 - 근거:
   - 9장 UT3 행, 8장 UV9.
   - [엔진 구현 계획](../EngineImplementationPlan.ko.md) 21.5절: 500개 visible widget·초당 100번 model update에서 UI CPU p95 ≤1 ms·GPU p95 ≤0.75 ms. virtual list 비용은 전체 item 수가 아니라 visible 수에 비례한다.
@@ -111,12 +118,20 @@ Rocks는 같은 경계를 이렇게 잰다.
   - 프로세스 DPI 인식을 켠다(`EnableHighDpiAwareness` — 지금 `Main.cpp` 474–476행은 offscreen 모드가 아닐 때만 켠다. `--budget`은 offscreen이 아니므로 켜진다).
   - 창을 둔 모니터의 배율이 1이어야 한다.
   - 작업 영역이 1920×1080 이상이어야 한다.
+  - 창은 제품 주 창처럼 테두리를 직접 그린다(`WindowFrame::Custom`). 제목 막대는 client 안에 들고, 장면 영역은 그만큼 낮다. UE 에디터 주 창도 제목 막대를 client 안에 그린다.
+    - 바깥 크기가 client와 같아, 폭 1920 작업 영역에도 1920×1080 client가 들어간다.
+    - OS 테두리(`System`)면 좌우 테두리 16 px가 더해져 폭 1920 작업 영역에서 잘린다. 그러면 client가 1904×1080이 된다(개정 7 — 첫 실측에서 찾음).
+    - 직접 그린 테두리를 지원하지 않는 플랫폼은 창 생성이 Unsupported로 실패하고 측정하지 않는다.
   - 창 client 크기가 1920×1080 논리 화소로 잡혔는지를 첫 측정 프레임에서 다시 본다.
 - 표시: 창 표면은 vsync 없음이다(`UiWindowSurfaceDesc::vsync = false` — 기본값). `UiWindowSet`이 창 표면을 이 기본값으로 만든다(창 집합에는 따로 넣는 자리가 없어 기본값에 기댄다). present가 화면 갱신을 기다리지 않는다.
 - 세션: 화면 잠금(LogonUI) 중이면 거절한다. 잠금 중에는 창 present가 막혀 시간이 늘어난다. Windows `WTSQuerySessionInformationW(WTSSessionInfoEx)`의 `SessionFlags`가 잠금이면 거절하고, 경우마다 측정이 끝난 뒤에도 다시 본다(측정 중에 잠겼다 풀린 경우를 잡는다 — 경우 사이 간격보다 짧은 잠금은 잡지 못한다). 확인은 PlatformWindow `QueryDesktopSessionLocked`다.
   - Windows 10 이상의 플래그 뜻이다(Windows 7은 LOCK·UNLOCK이 반대다 — 엔진은 Windows 10 이상만 지원한다).
   - 다른 플랫폼은 Unsupported다. 실행기는 경고를 남기고 진행한다(UT3 판정은 Win64 — 50.4절).
   - 화면 보호기가 아니라 세션 연결 끊김(원격 연결 종료)도 잠금으로 보인다.
+- 기계 부하: 판정 측정은 이 기계의 다른 작업(다른 세션의 빌드·시험)을 멈춘 상태에서만 한다. 개정 7의 첫 실측은 다른 빌드가 CPU를 거의 다 쓰던 때라 시간 값이 잠정이다(50.5절).
+  - 측정 전에 모든 세션에 빌드·시험 멈춤을 공지하고, 끝나면 재개를 공지한다.
+  - Rocks 세 장면과 UE 기준값을 같은 멈춤 구간에 이어서 잰다(서로 견줄 수 있게).
+  - 실행기가 부하를 확인하는 조건(측정 앞뒤 다른 프로세스 CPU 사용률 — 넘으면 거절)은 UB3에서 설계·구현한다.
 - 렌더 lane 방식: Thread다(제품 경로). `--lane=inline`이면 결과에 "참고"로 적고 판정하지 않는다. inline에서는 렌더 lane 기록이 게임 lane 제출 단계 안에서 돌아 두 lane을 나눌 수 없다.
 
 #### CPU 측정
@@ -306,8 +321,11 @@ Rocks는 같은 경계를 이렇게 잰다.
 - UB1 측정 때 UE 5.8 에디터에서 비교 기준을 한 번 잰다.
   - 같은 크기 창(client 1920×1080, 배율 1)에서 기본 레벨 편집기 배치를 둔다. 설치본 `Epic Games/UE_5.8`(Development 에디터)이다.
   - 빈 프로젝트(Python 플러그인)를 `Template_Default` 맵으로 연다. 시작 Python 스크립트가 액터 1만(`TargetPoint` — Outliner)을 놓고 하나를 골라 Details를 채우고, 로그 줄 1만을 쓴다. UE5 기본 배치의 Output Log는 아래 서랍이라 닫힌 채다.
-  - 창이 1920×1080 client가 된 뒤 데움 120프레임, 측정 600프레임을 trace 영역 `UiBudget`(`Trace.RegionBegin`·`RegionEnd`)으로 표시한다. 에디터 실행 인자는 `-trace=cpu,gpu,frame -statnamedevents`다(배경 절전·vsync 끔).
-  - UnrealInsights `TimingInsights.ExportTimingEvents -region=UiBudget`로 구간을 CSV로 내보내 프레임마다 합한 뒤 p50·p95·최대를 낸다.
+  - 창이 1920×1080 client가 된 뒤 데움 120프레임, 측정 600프레임을 trace 영역 `UiBudget`(`Trace.RegionBegin`·`RegionEnd`)으로 표시한다. 에디터 실행 인자는 `-trace=cpu,gpu,frame,region -statnamedevents`다.
+    - `-ExecutePythonScript`는 스크립트가 끝나면 에디터를 닫는다(`EditorPythonExecuter.cpp` 76행). 시작 스크립트가 `EditorPythonScripting.set_keep_python_script_alive(True)`로 측정 끝까지 살려 둔다.
+    - 배경 절전(최대 tick 빈도 대기)은 끄지 않았다. 대기는 Slate 구간 밖이라 프레임 전체 시간만 부풀린다. 그래서 프레임 전체 시간은 쓰지 않는다.
+  - UnrealInsights `TimingInsights.ExportTimingEvents -region=UiBudget`로 구간을 CSV로 내보낸다. 명령 인자는 `-ExecOnAnalysisCompleteCmd="…"`처럼 값만 따옴표로 감싼다(인자 전체를 감싸면 읽히지 않는다 — UE `ExportCommandsTests.cpp`와 같은 꼴).
+  - 대상 구간마다 자기 스레드의 `Frame` 구간에 넣어 프레임마다 합한 뒤 p50·p95·최대를 낸다. 같은 timer가 겹치면 바깥 하나만 센다. 영역 경계에서 잘린 첫·끝 프레임은 뺀다.
   - 대상 구간: `Total Slate Tick Time`(`STAT_SlateTickTime`)·`Draw Window And Children Time`(`STAT_SlateDrawWindowTime`), 렌더 스레드 `Slate::DrawWindow_RenderThread`, GPU `SlateUI`.
 - 값은 목표가 아니라 `Editor` 목표의 타당성 근거로 50.5절에 적는다.
 
@@ -339,6 +357,55 @@ Rocks는 같은 경계를 이렇게 잰다.
 
 ### 50.5 측정 기록
 
-- 기계: Windows 11, 모니터 3440×1440(배율 1, 작업 영역 3440×1392), D3D11 NVIDIA GeForce GTX 1060 3GB, 드라이버 560.94. UiDemo Development, lane Thread.
+- 기계: Windows 11, D3D11 NVIDIA GeForce GTX 1060 3GB, 드라이버 560.94(32.0.15.6094). UiDemo Development, lane Thread, 창 직접 그린 테두리 client 1920×1080.
+  - 모니터: 1920×1200 두 대(배율 1, 작업 영역 1920×1152)와 1080×1920 세로 한 대다. 창은 주 모니터에 둔다.
+  - 개정 6까지 적은 3440×1440 모니터는 측정 때 없었다.
 - 실행: `UiDemo --budget=Game`·`--budget=Editor`·`--budget=VirtualList`(작업 디렉터리 = 저장소 루트). 결과 `Saved/UiDemo/Budget/<장면>.json`·`.rtrace`.
-- UB1 CPU 측정: **대기**. 2026-12-16 06:08 첫 실행에서 실행 조건 확인이 "세션 잠김"으로 거절했다(세션 1 연결 끊김, LogonUI 실행 중). 잠금이 풀리면 세 장면과 UE 기준값을 재서 이 절에 적는다.
+- 경과:
+  - 06:08 첫 실행: 실행 조건 확인이 "세션 잠김"으로 거절했다.
+  - 12:07 잠금이 풀린 뒤: 낡은 GalleryContent 쿠킹(`TypeSetMismatch`)을 다시 쿠킹했다. 이어 개정 7의 세 문제(표본 칸·창 테두리·`ProgressBar` 높이)를 찾아 고쳤다.
+- 부하: 아래 Rocks·UE 시간 값은 모두 잠정이다. 측정 동안 다른 세션의 빌드가 CPU를 거의 다 썼다(50.2절 "기계 부하"). 판정은 UB3 뒤 멈춤 구간의 다시 잰 값으로 한다.
+  - 부하와 관계없는 값(그리기 Element 수, `ListViewStats` 횟수, 할당 수, 크기에 따른 증가)은 그대로 쓴다. UB3 대상은 이 값으로 정했다.
+- 측정값(2026-12-16, ms, 데움 120·측정 600프레임, 잠정):
+
+| 경우 | 게임 lane UI p50 / p95 / 최대 | 렌더 lane UI p95 | GPU p95 | 판정 |
+|---|---|---|---|---|
+| `Game`(그리기 Element 500) | 0.511 / 0.762 / 1.053 | 0.350 | 0.302 | 통과(목표 1 / 1 / 0.75) |
+| `Editor`(그리기 Element 313) | 13.930 / 16.199 / 17.379 | 0.713 | 0.430 | **게임 lane 초과**(목표 4 / 2 / 1.5) |
+| `List100`·`List10000`·`List1000000` | 0.330 / 0.455, 0.328 / 0.445, 0.334 / 0.448 | 0.082·0.079·0.083 | 0.239 | 통과 |
+| `Tree100`·`Tree10000`·`Tree1000000` | 0.327 / 0.418, 0.330 / 0.452, 0.324 / 0.436 | 0.079·0.080·0.086 | 0.239 | 통과 |
+| `MeasuredList100`·`10000`·`1000000` | 0.336 / 0.454, 0.616 / 0.775, 28.518 / 36.288 | 0.081·0.099·0.122 | 0.239 | **횟수·시간 초과** |
+
+- 단계 세부:
+  - `Game` p95: 모델 갱신 0.180이다.
+    - 고치기 전 첫 측정(그리기 Element 400)은 p95 1.040이었다. 그때 단계 p95는 PaintCache 0.415·Batch 0.249·모델 갱신 0.267이다.
+    - 실행마다 p95가 ±0.3 ms쯤 흔들린다. 다른 프로그램이 도는 데스크톱에서 잰 값이다.
+  - `Editor` p95: 단계별로 보면 아래와 같다.
+    - 모델 갱신 7.20: `OutputLog::Refresh`가 새 줄 하나에도 sink 전체를 다시 읽고(`RebuildLines`) 모든 줄을 다시 거른다(`Refilter` — 줄마다 글 복사). 줄 수 비례다.
+    - Layout 7.09: 그 뒤 목록 `Refresh`의 배치다.
+    - PaintCache 0.99·Batch 0.89·Submit 0.43.
+  - VirtualList 횟수:
+    - `List`·`Tree` 세 크기 모두 만든 줄 0, 다시 쓴 줄 600, `Refresh`·`RebuildTops`·`RebuildHierarchy` 0, 할당 6000으로 같다.
+    - `MeasuredList`는 `RebuildTops`가 1200·1800·1800번이다. 할당이 100에서 6000, 1만·100만에서 6002라 크기 사이에 다르다.
+  - GPU: 모든 경우 장치 기록이 프레임당 1번, timestamp 무효 0이다.
+- UB3 대상(50.2절 "넘을 때"):
+  - `OutputLog` 새 줄 증분 반영. UE `FOutputLogTextLayoutMarshaller::SubmitPendingMessages`(`SOutputLog.cpp` 956행)는 새 메시지만 덧붙이고, 전체 다시 짓기(`MarkMessagesCacheAsDirty`)는 거름이 바뀔 때만이다.
+  - `MeasuredList` 줄 위치표 증분 갱신.
+- UE 5.8 기준값(2026-12-16, 같은 기계, 설치본 5.8.4 Development 에디터, client 1920×1080, 액터 1만·Details 하나·로그 줄 1만, Output Log 서랍 닫힘, 측정 600프레임, ms, 잠정):
+
+| 구간 | p50 | p95 | 최대 | Rocks 대응 |
+|---|---|---|---|---|
+| `Total Slate Tick Time`(게임 스레드) | 7.411 | 10.453 | 409.104 | 게임 lane UI |
+| 그 안 `Slate::Prepass` | 3.592 | 4.429 | 20.943 | Layout |
+| 그 안 `Draw Window And Children Time` | 3.249 | 4.057 | 153.942 | PaintCache·Batch |
+| `Slate::DrawWindow_RenderThread`(렌더 스레드) | 0.151 | 0.182 | 39.768 | `UiLaneBuild` |
+| `SlateDrawWindowsCommand`(렌더 스레드 전체) | 0.399 | 0.473 | 40.109 | 렌더 lane UI |
+| `SlateUI`(GPU) | 1.365 | 3.981 | 5.337 | GPU |
+
+- UE 값 읽기:
+  - 최대는 한두 프레임의 튐이다(툴팁 갱신 300 ms·입력 처리 1건). p95 이하가 견줄 값이다.
+  - `-statnamedevents`가 구간마다 이름 있는 이벤트를 더해 CPU 값을 조금 부풀린다. 측정 구간의 이벤트는 2123만 개다.
+  - GPU `SlateUI`는 창 여러 개(주 창과 숨은 알림·툴팁 창 — 프레임당 `Slate::DrawWindow` 약 3.4번)의 합이다.
+- `Editor` 목표 판단(잠정 — 다시 잰 UE 값으로 확정한다): 목표를 그대로 둔다(게임 lane 4 / 렌더 lane 2 / GPU 1.5).
+  - 게임 lane 4 ms는 UE p50 7.4 ms보다 낮다. UE가 같은 단계에서 한계를 보이면 Rocks는 개선한다(기억 규칙 — UE는 기준선). Rocks `Editor`는 Output Log가 열려 있어 UE보다 일이 많다. 그래도 넘는 원인이 줄 수 비례 다시 짓기(위 "단계 세부")라 고칠 수 있다.
+  - 렌더 lane 2 ms·GPU 1.5 ms는 UE 값(렌더 0.47·GPU p95 3.98)과 견주어 렌더는 넉넉하고 GPU는 더 엄격하다. Rocks는 이미 둘 다 안이다(0.713·0.430).

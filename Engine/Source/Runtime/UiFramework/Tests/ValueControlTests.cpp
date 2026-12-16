@@ -167,6 +167,19 @@ TEST(UiFramework_KeySelectorCaptionIsTheShownChordText) {
     CHECK(KeySelectorCaptionSourceIs(caption, "Empty"));
 }
 
+// 내용 없는 막대의 원하는 크기는 UE SProgressBar처럼 marquee 이미지 크기 20×12다(세로 쌓기에서
+// 높이 0이 되지 않는다 — 50장 UB 첫 실측). desiredSize·여백이 더 크면 그 축은 Frame 값이다.
+TEST(UiFramework_ProgressBarDesiredSizeIsAtLeastMarqueeImage) {
+    SystemAllocator allocator;
+    ProgressBar bar(allocator);
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(20, 12));
+    CHECK(bar.MeasureForWidth(200) == Vec2(20, 12));
+    bar.SetDesiredSize({150, 4});
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(150, 12));
+    REQUIRE(bar.SetPadding({0, 10, 0, 10}));
+    CHECK(bar.ComputeDesiredSize(1) == Vec2(150, 20));
+}
+
 TEST(UiFramework_ProgressBarDrawsSevenFillDirectionsAndRestoresCache) {
     SystemAllocator allocator;
     ProgressBar bar(allocator);
