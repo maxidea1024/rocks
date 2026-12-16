@@ -237,6 +237,24 @@ TEST(ClothEnvironmentCollision_Box) {
     const double alignment = actual.x * expected.x + actual.y * expected.y + actual.z * expected.z +
                              actual.w * expected.w;
     CHECK(math::Abs(math::Abs(alignment) - 1.0) < 1.0e-12);
+
+    // 회전은 UE FKBoxElem처럼 FRotator 왕복을 거친다(BoxElem.h:107–110): 기준 회전이 단위라 bit가
+    // 같다.
+    SimpleCollision skewed(allocator);
+    box.center = Vec3d(0.0, 0.0, 0.0);
+    box.rotation = Rotator<double>(17.0, 33.0, 71.0);
+    REQUIRE(skewed.boxes.TryPushBack(box));
+    ClothCollisionData skewedOut(allocator);
+    REQUIRE(AppendClothEnvironmentCollision(
+        EnvBody(skewed, EnvTransform(Vec3d(0.0, 0.0, 0.0), Vec3d(1.0, 1.0, 1.0))),
+        Transform::Identity(), ClothEnvironmentSettings(), skewedOut));
+    REQUIRE(skewedOut.boxes.Size() == 1);
+    auto roundTrip = Rotator<double>::TryFromQuaternion(box.rotation.ToQuaternion());
+    REQUIRE(roundTrip);
+    const Quatd stored = roundTrip.Value().ToQuaternion();
+    const Quatd& skewedRotation = skewedOut.boxes[0].localRotation;
+    CHECK(skewedRotation.x == stored.x && skewedRotation.y == stored.y &&
+          skewedRotation.z == stored.z && skewedRotation.w == stored.w);
 }
 
 // 캡슐·테이퍼드 캡슐: 비균일 S의 반경·길이 clamp, 0.1 하한, 구 둘의 차례(+축 먼저)와 연결, 평균
@@ -397,10 +415,12 @@ TEST(ClothEnvironmentCollision_Convex) {
     CHECK(EnvFaceW(mirrored.convexes[0], Vec3d(0.0, 1.0, 0.0)) == 12.0);
 }
 
-// 셋 미만 면의 점과 평행 평면 교점 실패는 변환한 정점이고, 빈 캐시는 건너뛴다.
+// 셋 미만 면의 점과 평행 평면 교점 실패는 변환한 정점이고, present가 아닌 캐시는 건너뛰며 present인
+// 빈 캐시는 면 없는 convex다.
 TEST(ClothEnvironmentCollision_ConvexFallback) {
     SystemAllocator allocator;
     ClothEnvironmentConvex cache(allocator);
+    cache.present = true;
     const Vec3 corners[] = {Vec3(0.0f, 0.0f, 0.0f), Vec3(1.0f, 0.0f, 0.0f), Vec3(0.0f, 1.0f, 0.0f),
                             Vec3(0.0f, 0.0f, 5.0f)};
     REQUIRE(cache.points.TryAppend(Span<const Vec3>(corners, 4)));
@@ -418,16 +438,20 @@ TEST(ClothEnvironmentCollision_ConvexFallback) {
     face.firstIndex = 4;
     REQUIRE(cache.faces.TryPushBack(face));
     ClothEnvironmentConvex empty(allocator);
+    ClothEnvironmentConvex hollow(allocator);
+    hollow.present = true;
 
     SimpleCollision geometry(allocator);
     CollisionConvex element;
     REQUIRE(geometry.convexes.TryPushBack(element));
     REQUIRE(geometry.convexes.TryPushBack(element));
-    const ClothEnvironmentConvex* caches[] = {&cache, &empty};
+    REQUIRE(geometry.convexes.TryPushBack(element));
+    const ClothEnvironmentConvex* caches[] = {&cache, &empty, &hollow};
     Array<ClothEnvironmentConvex> list(allocator);
     for (const ClothEnvironmentConvex* source : caches) {
         auto added = list.TryEmplaceBack(allocator);
         REQUIRE(added);
+        added.Value()->present = source->present;
         REQUIRE(added.Value()->faces.TryAppend(
             Span<const ClothEnvironmentConvexFace>(source->faces.Data(), source->faces.Size())));
         REQUIRE(added.Value()->faceIndices.TryAppend(
@@ -442,13 +466,29 @@ TEST(ClothEnvironmentCollision_ConvexFallback) {
     ClothCollisionData out(allocator);
     REQUIRE(AppendClothEnvironmentCollision(body, Transform::Identity(), ClothEnvironmentSettings(),
                                             out));
-    REQUIRE(out.convexes.Size() == 1);
+    REQUIRE(out.convexes.Size() == 2);
+    CHECK(out.convexes[1].bone == -1);
+    CHECK(out.convexes[1].faces.IsEmpty() && out.convexes[1].faceIndices.IsEmpty() &&
+          out.convexes[1].surfacePoints.IsEmpty());
     const ClothCollisionConvex& convex = out.convexes[0];
     REQUIRE(convex.surfacePoints.Size() == 4);
     CHECK(EnvSame(convex.surfacePoints[0], Vec3d(0.0, 0.0, 100.0)));
     CHECK(EnvSame(convex.surfacePoints[1], Vec3d(1.0, 0.0, 100.0)));
     CHECK(EnvSame(convex.surfacePoints[3], Vec3d(0.0, 0.0, 105.0)));
     CHECK(convex.faces[0].w == 102.0);
+
+    // 빌더: 점이 없는 원소는 present가 아니고, 점이 있으면 present다.
+    ConvexGeometry nothing(allocator);
+    ClothEnvironmentConvex built(allocator);
+    REQUIRE(BuildClothEnvironmentConvex(element, nothing, built));
+    CHECK(!built.present && built.faces.IsEmpty() && built.points.IsEmpty());
+    ConvexGeometry cube(allocator);
+    REQUIRE(EnvCube(cube, 1.0));
+    REQUIRE(BuildClothEnvironmentConvex(element, cube, built));
+    CHECK(built.present && built.faces.Size() == EnvCubeFaces);
+    REQUIRE(BuildClothEnvironmentConvex(element, nothing, built));
+    CHECK(!built.present && built.faces.IsEmpty() && built.faceIndices.IsEmpty() &&
+          built.points.IsEmpty());
 }
 
 // 형상 수: 32는 붙이고 33은 건너뛴다. 삼각형 메시 수가 든다(SimpleAndComplex·Default),
@@ -512,6 +552,28 @@ TEST(ClothEnvironmentCollision_ShapeCount) {
                                             limited, cylinderOut));
     CHECK(cylinderOut.spheres.Size() == 1 && cylinderOut.boxes.IsEmpty());
 
+    // 점이 없는 convex 원소는 shape가 아니다: 구 32 + 그 convex 하나는 붙인다.
+    SimpleCollision withAbsent(allocator);
+    for (int32 index = 0; index < 32; ++index) {
+        REQUIRE(withAbsent.spheres.TryPushBack(sphere));
+    }
+
+    CollisionConvex absentElement;
+    REQUIRE(withAbsent.convexes.TryPushBack(absentElement));
+    ClothEnvironmentConvex absent(allocator);
+    ClothEnvironmentBody absentBody = EnvBody(withAbsent, toWorld);
+    absentBody.convexes = Span<const ClothEnvironmentConvex>(&absent, 1);
+    ClothCollisionData absentOut(allocator);
+    REQUIRE(
+        AppendClothEnvironmentCollision(absentBody, Transform::Identity(), settings, absentOut));
+    CHECK(absentOut.spheres.Size() == 32 && absentOut.convexes.IsEmpty());
+    // present면 shape라 33이 되어 건너뛴다.
+    absent.present = true;
+    ClothCollisionData presentOut(allocator);
+    REQUIRE(
+        AppendClothEnvironmentCollision(absentBody, Transform::Identity(), settings, presentOut));
+    CHECK(presentOut.spheres.IsEmpty() && presentOut.convexes.IsEmpty());
+
     SimpleCollision none(allocator);
     ClothCollisionData noneOut(allocator);
     REQUIRE(AppendClothEnvironmentCollision(EnvBody(none, toWorld), Transform::Identity(), settings,
@@ -554,6 +616,10 @@ TEST(ClothEnvironmentCollision_Invalid) {
     CHECK(invalid(EnvBody(geometry, toWorld), Transform::Identity(), settings));
     ClothEnvironmentConvex cache(allocator);
     REQUIRE(cache.points.TryPushBack(Vec3(0.0f, 0.0f, 0.0f)));
+    ClothEnvironmentBody absentWithPoints = EnvBody(geometry, toWorld);
+    absentWithPoints.convexes = Span<const ClothEnvironmentConvex>(&cache, 1);
+    CHECK(invalid(absentWithPoints, Transform::Identity(), settings));
+    cache.present = true;
     REQUIRE(cache.faceIndices.TryPushBack(1));
     ClothEnvironmentConvexFace face;
     face.indexCount = 1;
