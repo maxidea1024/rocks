@@ -41,6 +41,7 @@ struct UndoEvent;
 class EditCompanions;
 class NativeEditDataWriter;
 class NativeEditDataReader;
+class CookedLevelDataReader;
 
 namespace detail {
 // 경로 접근 cursor다(선언·인터페이스는 공개 detail 헤더 Object/PathCursor.h, 구현은
@@ -1341,6 +1342,10 @@ struct RuntimeTypeOps {
     };
 
     EditHookOps editHooks{};
+    // 쿠킹 레벨 데이터 hook이다(Docs/Design/LevelPackage/07-ComponentData.ko.md 7.6절 — 모든 빌드의
+    // 칸, 생성 코드가 형의 ReadCookedLevelData를 싣는다). 레벨 로드가 편입 전에 행의 쿠킹 byte를
+    // 넘긴다. 빈 칸은 등록이 기반 레코드에서 물려받는다.
+    Result<void> (*readCookedLevelData)(Object&, CookedLevelDataReader&) noexcept = nullptr;
     // host instance 수명 hook이다(Docs/Design/ExternalFieldStorage.ko.md XF-D6). attach·release는
     // 함께 두고(context만은 안 된다), 사슬에 객체 밖 필드가 있는 구체 클래스는 필수다 — 객체 밖
     // 필드가 없는 클래스도 둘 수 있다(필드 없는 스크립트 클래스의 VM instance). 위반은 등록

@@ -133,6 +133,7 @@ internal static partial class MetaTests
         RegisterNotify(context);
         RegisterSetters(context);
         RegisterEditHooks(context);
+        RegisterCookedLevelData(context);
         RegisterSubobjects(context);
         RegisterDependencyRecords(context);
     }
