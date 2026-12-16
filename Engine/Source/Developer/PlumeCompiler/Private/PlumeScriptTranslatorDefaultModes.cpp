@@ -33,6 +33,29 @@ bool ModeIsOldPosition(StringView text) noexcept {
     return false;
 }
 
+// 모듈 별칭에 따라 바뀌는 이름인가(AliasName 규칙 — 첫 마디 Module, 엔진 이름이 아니면 둘째 마디
+// Module). UE 입구는 이런 이름만 그 호출 문맥에서 푼다(bIsAliased).
+bool ModeIsModuleAliased(StringView text) noexcept {
+    StringView first;
+    StringView rest;
+    if (!text.Split(TranslatorNameSeparator, first, rest, StringComparison::CaseSensitive)) {
+        return false;
+    }
+
+    if (EqualsIgnoringAsciiCase(first, TranslatorModuleNamespace)) {
+        return true;
+    }
+
+    if (EqualsIgnoringAsciiCase(first, TranslatorEngineNamespace)) {
+        return false;
+    }
+
+    StringView second;
+    StringView tail;
+    return rest.Split(TranslatorNameSeparator, second, tail, StringComparison::CaseSensitive) &&
+           EqualsIgnoringAsciiCase(second, TranslatorModuleNamespace);
+}
+
 // 첫 마디가 segment인가(대소문자 무시 — 이름공간 비교).
 bool ModeNamespaceIs(StringView text, StringView segment) noexcept {
     StringView rest;
@@ -43,7 +66,9 @@ bool ModeNamespaceIs(StringView text, StringView segment) noexcept {
 
 uint32 PlumeScriptTranslator::DefaultsFrame(uint32 node, Name key) const noexcept {
     uint32 frame = nodes_[node].frame;
-    if (frames_[frame].depth <= ModeTopLevelDepth || IsModuleInputName(key)) {
+    NameLease keyLease;
+    if (frames_[frame].depth <= ModeTopLevelDepth ||
+        ModeIsModuleAliased(NameText(key, keyLease))) {
         return frame;
     }
 
@@ -104,19 +129,16 @@ PlumeDefaultMode PlumeScriptTranslator::MapGetMode(const PlumeCompileVariable* v
 }
 
 bool PlumeScriptTranslator::ModeSupported(uint32 node, uint32 frame, PlumeDefaultMode mode,
-                                          Name key, Name name, StringView aliased,
-                                          PlumePinTypeRef type, bool rapid, uint32 head,
-                                          Guid id) noexcept {
+                                          PlumeDefaultMode ownMode, Name key, Name name,
+                                          StringView aliased, PlumePinTypeRef type, bool rapid,
+                                          uint32 head, Guid id) noexcept {
     NameLease keyLease;
     const StringView keyText = NameText(key, keyLease);
     // 깊이 2 이상 함수의 별칭 없는 이름은 입구가 모듈 표로 풀지만, UE는 MapGet 자리에서도 제 그래프
     // 모드를 본다(FailIfPreviouslyNotSet 진단 — 7351). 제 표의 Value가 아닌 모드는 PU17까지 막는다.
-    if (frame != nodes_[node].frame) {
-        const PlumeCompileVariable* own = FindVariable(nodes_[node].frame, key, type.type);
-        if (MapGetMode(own, type, name, aliased) != PlumeDefaultMode::Value) {
-            Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, keyText);
-            return false;
-        }
+    if (frame != nodes_[node].frame && ownMode != PlumeDefaultMode::Value) {
+        Report(PlumeCompileMessageCode::UnsupportedFeature, id, key, keyText);
+        return false;
     }
 
     if (mode == PlumeDefaultMode::Value) {
@@ -163,40 +185,31 @@ uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
         return written;
     }
 
-    // 호출 틀은 입구에서 푼다(호출이 받은 맵 — 모듈이 bound 이름을 먼저 써도 쓰기 전 값이다). 단계·
-    // 이미터 틀은 MapGet 자리에서 푼다(UE는 입구 처리가 모듈 별칭이 있는 호출에서만이다).
-    uint32 readHead = head;
-    const uint32 caller = frames_[frame].caller;
-    if (caller != FrontNone) {
-        const uint32 entry =
-            InputValue(caller, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
-        if (values_[entry].IsError()) {
-            // 맵 오류는 이미 보고했다(binding 실패가 아니다).
-            return ErrorValue();
-        }
-
-        readHead = values_[entry].map;
-    }
-
-    // binding 이름도 별칭을 푼다(UE HandleParameterRead가 ResolveAliases — StackContext.는 틀
-    // 문맥 이름공간). 옛 위치 고침은 별칭 전 이름으로 본다.
+    // 옛 위치 고침은 별칭 전 이름으로 본다.
     NameLease bindingLease;
     const StringView bindingText = NameText(variable.binding, bindingLease);
     const bool oldPosition = type == PlumeTypes::Vec3 && ModeIsOldPosition(bindingText);
     const PlumeTypeId readType = oldPosition ? PlumeTypes::Position : type;
-    const Name bound = AliasName(node, variable.binding, id, pin);
-    uint32 value = ErrorValue();
-    if (!bound.IsNone()) {
-        // 안쪽 읽기는 기본값 핀이 없다: 생성 단계에서 아무도 쓰지 않은 이름은 타입 0이다(UE
-        // GetConstant — 속성 기본값 표를 쓰지 않는다). 그 밖은 읽기 규칙 그대로다(규칙 7도 0).
-        const uint32 fallback =
-            spawn_ ? ZeroValue(PlumePinTypeRef{readType, false}, id, pin) : FrontNone;
-        value = ReadParameter(bound, readType, readHead, fallback, id, pin);
-    }
+    // binding 이름이 컴파일 상수면 그 값이다(UE 안쪽 HandleParameterRead가 GetLiteralConstantVariable·
+    // HandleBoundConstantVariableToDataSetRead를 사슬보다 먼저 본다 — 별칭 전 이름, 맵 읽기).
+    uint32 value = FrontNone;
+    if (ReadCompileConstant(node, variable.binding, PlumePinTypeRef{readType, false}, id, pin, true,
+                            value)) {
+        if (values_[value].IsError()) {
+            // 상수 오류는 이미 보고했다(binding 실패가 아니다).
+            return value;
+        }
+    } else {
+        value = ReadBindingName(frame, variable.binding, readType, head, id, pin);
+        if (value == FrontNone) {
+            // 맵 오류는 이미 보고했다(binding 실패가 아니다).
+            return ErrorValue();
+        }
 
-    if (values_[value].IsError()) {
-        Report(PlumeCompileMessageCode::CannotFindBinding, id, pin, bindingText);
-        return value;
+        if (values_[value].IsError()) {
+            Report(PlumeCompileMessageCode::CannotFindBinding, id, pin, bindingText);
+            return value;
+        }
     }
 
     if (oldPosition) {
@@ -213,6 +226,47 @@ uint32 PlumeScriptTranslator::ReadBound(uint32 node, uint32 frame,
     // 정해진 값은 떨어진 값 기록에 남는다(UE ParamMapSetVariablesToChunks — 같은 입력의 다른
     // 읽기도 같은 값).
     return RecordImplicit(name, value);
+}
+
+uint32 PlumeScriptTranslator::ReadBindingName(uint32 frame, Name binding, PlumeTypeId type,
+                                              uint32 head, Guid id, Name pin) noexcept {
+    // 호출 틀은 입구에서 푼다(호출이 받은 맵 — 모듈이 bound 이름을 먼저 써도 쓰기 전 값이다). 단계·
+    // 이미터 틀은 MapGet 자리에서 푼다(UE는 입구 처리가 모듈 별칭이 있는 호출에서만이다).
+    uint32 readHead = head;
+    const uint32 caller = frames_[frame].caller;
+    if (caller != FrontNone) {
+        const uint32 entry =
+            InputValue(caller, sourcePin_, PlumePinTypeRef{PlumeTypes::ParameterMap, false});
+        if (values_[entry].IsError()) {
+            return FrontNone;
+        }
+
+        readHead = values_[entry].map;
+    }
+
+    // binding 이름도 기본값 틀 문맥으로 별칭을 푼다(UE 입구 HandleParameterRead가 그 호출 문맥의
+    // ResolveAliases — StackContext.는 틀 문맥 이름공간).
+    const Name bound = AliasNameIn(frame, binding, id, pin);
+    if (bound.IsNone()) {
+        return ErrorValue();
+    }
+
+    // 안쪽 읽기는 기본값 핀이 없다: 생성 단계에서 아무도 쓰지 않은 속성은 타입 0이다(UE GetConstant
+    // — 속성 기본값 표를 쓰지 않는다). 그 밖은 읽기 규칙 그대로다(규칙 7도 0). 0은 그 길에서만 만든다.
+    uint32 fallback = FrontNone;
+    uint32 existing = FrontNone;
+    NameLease boundLease;
+    if (spawn_ && !LatestWrite(readHead, bound, existing) && !FindImplicit(bound, existing) &&
+        ReadsAttribute(NameText(bound, boundLease))) {
+        fallback = ZeroValue(PlumePinTypeRef{type, false}, id, pin);
+    }
+
+    // 안쪽 읽기의 기록은 숨은 기록이다(UE 기본값 핀 nullptr — 명시 정의가 아니다).
+    const bool hidden = recordHidden_;
+    recordHidden_ = true;
+    const uint32 value = ReadParameter(bound, type, readHead, fallback, id, pin);
+    recordHidden_ = hidden;
+    return value;
 }
 
 } // namespace rocks::plume_compiler_detail

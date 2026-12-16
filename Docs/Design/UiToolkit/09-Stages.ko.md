@@ -14,7 +14,7 @@ UiCore·UiFramework는 창·GPU 없이 시험할 수 있으므로 에디터 일�
 
 **UT2 판정(49장, 2026-12-15) — 완료(49장 UO3c 뒤, 2026-12-16).** UT1은 완료다(9.1절). UT2는 PW1–PW7(Win64)·TextLayout·UiRender·SVG·핵심·게임 스타일 값(UV8)·UV5 대부분이 통과였고, 빈자리(거리장 글자 그리기 FT6, UV5 줄바꿈 위치·IME 조합 중 줄바꿈, UV8 글꼴 구성 대조, UV6 GPU 픽셀 비교)를 49장 UO1–UO3로 채워 통과다(49.1절 판정표). UT2는 완료다. Mac·iOS·Android PW 확인과 49.6절 항목은 UT2 밖으로 남긴다.
 
-**UT3 판정(50장, 2026-12-16) — 완료(50장 UB3d 뒤, 2026-12-16).** UT3 범위의 표준 Element(UiFramework)와 독·색 선택·메뉴 막대·툴바(ToolElements), UV9 독·명령 부분은 통과다. 빈자리였던 예산 측정(21.5절 — 500개 visible·초당 100번 갱신에서 CPU p95 ≤1 ms·GPU p95 ≤0.75 ms, 가상 목록 비용 비례)을 50장 UB1–UB3로 채웠다. 모든 세션을 멈춘 최종 측정에서 `Game`(게임 lane UI p95 0.64·GPU 0.32 ms)·`Editor`(1.83·0.28 ms)·`VirtualList`(목록 100–100만 같은 시간·같은 횟수)가 모두 목표 안이다(50.5절). UT3는 완료다. Mac·Metal 측정과 Widget 층 다시 재기는 50.4절로 남긴다.
+**UT3 판정(50장, 2026-12-16) — 완료(50장 UB3d 뒤, 2026-12-16).** UT3 범위의 표준 Element(UiFramework)와 독·색 선택·메뉴 막대·툴바(ToolElements), UV9 독·명령 부분은 통과다. 빈자리였던 예산 측정(21.5절 — 500개 visible·초당 100번 갱신에서 CPU p95 ≤1 ms·GPU p95 ≤0.75 ms, 가상 목록 비용 비례)을 50장 UB1–UB3로 채웠다. 모든 세션을 멈춘 최종 측정에서 `Game`(게임 lane UI p95 0.64·GPU 0.32 ms)·`Editor`(1.83·0.28 ms — Output Log를 연 채. UE 5.8은 서랍을 닫고 Slate p95 4.47 ms, 조건부 참고값)·`VirtualList`(목록 100–100만 같은 시간·같은 횟수)가 모두 목표 안이다(50.5절). UT3는 완료다. Mac·Metal 측정과 Widget 층 다시 재기는 50.4절로 남긴다.
 
 그래프 편집 화면은 [노드 그래프](../NodeGraph/14-Stages.ko.md) 단계 NG5–NG7이다. NG5는 UT3과 EditorBackend Transaction(UT4의 headless 부분, 노드 그래프 NG4) 뒤에, NG6은 공용 2D 격자([공간 색인](../SpatialIndex.ko.md) 5.3절) 뒤에 착수한다.
 

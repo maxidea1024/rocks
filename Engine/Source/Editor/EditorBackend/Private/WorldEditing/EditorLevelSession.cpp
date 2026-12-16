@@ -5,6 +5,7 @@
 #include <EditorBackend/Documents/AutosaveService.h>
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/EditorWorldServices.h>
 
 namespace rocks::editor {
 
@@ -168,6 +169,14 @@ Result<void> EditorLevelSession::Open(AssetId id, AssetDiagnostic* failure) noex
     if (autosave_ != nullptr) {
         if (auto added = autosave_->AddParticipant(document_->Autosave()); !added) {
             return fail(Move(added));
+        }
+    }
+
+    // 편집 World 서비스를 시작한다(40.16절 4 — 실패하면 목록이 시작한 것을 이미 끝냈다).
+    if (config_.worldServices != nullptr) {
+        if (auto started = config_.worldServices->StartWorld(*world_, document_->History());
+            !started) {
+            return fail(Move(started));
         }
     }
 
@@ -340,6 +349,11 @@ Result<void> EditorLevelSession::SetAutosave(AutosaveService* autosave) noexcept
 }
 
 Result<void> EditorLevelSession::Teardown() noexcept {
+    // 서비스는 문서·기록부·World가 살아 있을 때 끝낸다(40.16절 4).
+    if (config_.worldServices != nullptr) {
+        config_.worldServices->EndWorld();
+    }
+
     if (auto cancelled = commands_.CancelDocumentDrags(document_->Id()); !cancelled) {
         Log::Warning(LogEditorBackend,
                      "Open drags on the closing level could not be cancelled ({Error})",
@@ -396,6 +410,11 @@ void EditorLevelSession::CheckNotInWorldEndHook(StringView call) const noexcept 
     if (inWorldEndHook_) {
         Log::Fatal(LogEditorBackend,
                    "EditorLevelSession::{Call} was called from the editor World end hook", call);
+    }
+
+    if (config_.worldServices != nullptr && config_.worldServices->IsCalling()) {
+        Log::Fatal(LogEditorBackend,
+                   "EditorLevelSession::{Call} was called from an editor World service", call);
     }
 }
 
