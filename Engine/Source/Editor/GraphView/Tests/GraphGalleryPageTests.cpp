@@ -1,14 +1,19 @@
 #include "../Private/GraphGalleryPage.h"
 #include "GraphForwardingModel.h"
+#include "GraphViewTestIconProbe.h"
 #include "GraphViewTestLogs.h"
 #include "GraphViewTestShaper.h"
 
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphActionMenu.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 #include <TestSupport/Test.h>
+#include <UiCore/PaintBoxKind.h>
+#include <UiCore/PaintList.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Overlay.h>
@@ -29,6 +34,7 @@ using editor::GraphNodeContent;
 using editor::GraphNodeElement;
 using editor::GraphNodeIssue;
 using editor::test::GraphForwardingModel;
+using editor::test::GraphViewTestIconProbe;
 using editor::test::GraphViewTestLogs;
 using editor::test::GraphViewTestShaper;
 
@@ -55,6 +61,48 @@ const GraphNodeContent* FindContent(const GraphCanvas& canvas, Predicate predica
     }
 
     return nullptr;
+}
+
+// 색 비교 허용 오차다.
+constexpr float ArrowTolerance = 1e-4f;
+
+bool ArrowNear(float a, float b) noexcept {
+    return math::Abs(a - b) <= ArrowTolerance;
+}
+
+// 노드를 그려 고급 핀 화살표 아이콘(key)이 화살표 줄 가운데 advancedArrowIconSize 상자에 color로
+// 몇 번 칠해졌는지 센다. 삼각형 기록(Mesh)이 있으면 meshFree가 거짓이다.
+usize CountArrowIcons(const GraphNodeElement& node, const editor::GraphNodeStyle& style,
+                      ui::VectorImageKey key, LinearColor color, Allocator& allocator,
+                      bool& meshFree) noexcept {
+    ui::PaintList list(allocator);
+    GraphViewTestIconProbe probe;
+    list.SetVectorImageResolver(&probe);
+    meshFree = true;
+    ui::AffineTransform2D inverse;
+    if (!node.OnPaint(list, 0) || !node.GetGeometry().layout.TryInverse(inverse)) {
+        return 0;
+    }
+
+    const float size = style.advancedArrowIconSize;
+    const Vec2 expected = node.Layout().advancedArrow.Center() - Vec2{size, size} * 0.5f;
+    usize arrows = 0;
+    for (const ui::PaintBox& box : list.Boxes()) {
+        meshFree = meshFree && box.kind != ui::PaintBoxKind::Mesh;
+        if (box.resource != GraphViewTestIconProbe::ResourceOf(key)) {
+            continue;
+        }
+
+        const Vec2 origin = inverse.Apply(box.geometry.layout.Apply(Vec2{0, 0}));
+        if (ArrowNear(origin.x, expected.x) && ArrowNear(origin.y, expected.y) &&
+            ArrowNear(box.geometry.size.x, size) && ArrowNear(box.geometry.size.y, size) &&
+            ArrowNear(box.color.r, color.r) && ArrowNear(box.color.g, color.g) &&
+            ArrowNear(box.color.b, color.b) && ArrowNear(box.color.a, color.a)) {
+            ++arrows;
+        }
+    }
+
+    return arrows;
 }
 
 } // namespace
@@ -148,6 +196,58 @@ TEST(GraphView_GalleryPageShowsSample) {
 
               return false;
           }) != nullptr);
+}
+
+// 고급 핀 화살표는 chevron 아이콘이다(11.4.10절 ME0b — UE GetAdvancedViewArrow): 접힌 노드는
+// ChevronDown, 펼친 노드는 ChevronUp이고 화살표 줄 가운데 advancedArrowIconSize 상자, 핀 이름
+// 글자색(비활성 노드는 disabledPinTextAlpha 곱하기)이며 삼각형 기록이 없다.
+TEST(GraphView_NodePaintAdvancedArrow) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<GraphViewTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto made = SharedPtr<GraphGalleryPage>::TryMake(
+        allocator, allocator, SharedPtr<ui::TextShaper>(shaper.Value()), ModuleLease());
+    REQUIRE(made);
+    GraphGalleryPage& page = *made.Value();
+    REQUIRE(page.Initialize(nullptr));
+    REQUIRE(page.SelfCheck({}));
+    GraphCanvas& canvas = *page.Canvas();
+    const GraphNodeElement* folded = nullptr;
+    for (usize index = 0; index < canvas.NodeElementCount(); ++index) {
+        const GraphNodeElement* node = canvas.NodeElementAt(index);
+        if (node != nullptr && node->Layout().hasAdvancedArrow) {
+            folded = node;
+        }
+    }
+
+    REQUIRE(folded != nullptr);
+    REQUIRE(!folded->Content().showAdvanced);
+    REQUIRE(!folded->Content().disabled);
+    const editor::GraphNodeStyle& style = canvas.NodeStyle();
+    bool meshFree = false;
+    CHECK(CountArrowIcons(*folded, style, ui::icons::ChevronDown, style.pinTextColor, allocator,
+                          meshFree) == 1);
+    CHECK(meshFree);
+    CHECK(CountArrowIcons(*folded, style, ui::icons::ChevronUp, style.pinTextColor, allocator,
+                          meshFree) == 0);
+
+    // 펼친 비활성 노드다(캔버스 밖 노드 하나 — 펼침 상태와 비활성 알파만 다르다).
+    GraphNodeElement expanded(allocator, SharedPtr<ui::TextShaper>(shaper.Value()));
+    GraphNodeContent content(allocator);
+    content.advancedArrow = true;
+    content.showAdvanced = true;
+    content.disabled = true;
+    REQUIRE(expanded.SetContent(static_cast<GraphNodeContent&&>(content), style));
+    REQUIRE(expanded.Prepass(1.0f));
+    REQUIRE(expanded.Arrange(ui::Geometry::Root(expanded.GetDesiredSize(), {})));
+    REQUIRE(expanded.Layout().hasAdvancedArrow);
+    LinearColor dimmedText = style.pinTextColor;
+    dimmedText.a *= style.disabledPinTextAlpha;
+    CHECK(CountArrowIcons(expanded, style, ui::icons::ChevronUp, dimmedText, allocator, meshFree) ==
+          1);
+    CHECK(meshFree);
+    CHECK(CountArrowIcons(expanded, style, ui::icons::ChevronDown, dimmedText, allocator,
+                          meshFree) == 0);
 }
 
 // 쪽을 부수면 캔버스가 모델을 놓는다(캔버스가 더 오래 살아도 표본 문서를 참조하지 않는다).

@@ -51,8 +51,9 @@ README 개요 스크린샷(`user-images.githubusercontent.com/6877923/83576832-�
 - **MEG4 핀 줄.**
   - 줄 높이는 최소 24다. 값 편집기가 더 높거나 이름 아래로 내린 줄(GD-V53)은 그만큼 높다.
   - 글자는 Regular 12 sRGB #C4C4C4다. 핀–글자 간격 6, 열 안쪽 여백 좌우 8이다. 간격은 `pinLabelGap` 하나라 GD-V53의 이름–편집기 간격도 6이 된다(의도 — 간격 하나로 통일).
-  - 데이터 핀은 지름 9 고리(두께 `disconnectedRingThickness` 1.5 — 연결 여부와 상관없이 고리)이고, 연결되면 지름 4 점(`connectedDotDiameter`)을 가운데 채운다.
-  - 흐름 핀 그림(UE exec 화살표)은 9×12(폭×높이 — 지금 12×16과 같은 비율)로 줄인다.
+  - 데이터 핀은 바깥 지름 11 고리(두께 1.5 — 연결 여부와 상관없이 고리)이고, 연결되면 가운데 점(지름 4 — 배율 0.73에서도 고리와 떨어진다)이 있다.
+  - 흐름 핀 그림(UE exec 화살표)은 9×12(폭×높이 — 지금 12×16과 같은 비율)로 줄인다. 끊기면 외곽선, 연결되면 채움이다.
+  - 핀 그림은 SVG 아이콘에 핀 색을 칠해 그린다(NodeGraph 11.4.10절 ME0b — 도형으로 그리던 핀이 소수 확대에서 찌그러졌다).
   - 고아 핀 글자는 빨강 그대로다.
 - **MEG5 값 칸.**
   - 핀 값 편집기 칸은 바탕 sRGB #262626, 테두리 1px #1A1A1A, 반경 3, 높이 18, 글자 Regular 11(`pinValueFont`)이다.
@@ -86,18 +87,17 @@ README 개요 스크린샷(`user-images.githubusercontent.com/6877923/83576832-�
   | `minNodeWidth` | MEG2 최소 폭 |
   | `pinRowMinHeight` | MEG4 줄 최소 높이 |
   | `hoverOutlineColor`·`hoverOutlineWidth` | MEG6 hover 테두리 |
-  | `connectedDotDiameter` | MEG4 연결 점 |
   | `pinValueBackgroundColor`·`pinValueBorderColor`·`pinValueCornerRadius`·`pinValueFont` | MEG5 값 칸 brush·글꼴 |
   | `issueIconSize`·`issueRowHeight`·`issueFont` | MEG8 오류 줄 |
   | `bubbleFont` | MEG8 말풍선 글꼴 |
 
-  `titleColorScale`는 지운다. 기존 필드 가운데 값이 바뀌는 것: `titleFont`·`pinFont`·`titleTextColor`·`pinTextColor`·`titlePadding`·`inputPinPadding`·`outputPinPadding`·`pinLabelGap`·`flowPinIconSize`·`dataPinDiameter`·`selectionOutlineGap`·`selectionColor`·`pinValueSwatchSize`·`bubbleColor`·`bubbleBorderColor`·`bubbleTextColor`.
+  `titleColorScale`는 지운다. 기존 필드 가운데 값이 바뀌는 것: `titleFont`·`pinFont`·`titleTextColor`·`pinTextColor`·`titlePadding`·`inputPinPadding`·`outputPinPadding`·`pinLabelGap`·`flowPinIconSize`·`dataPinIconSize`(ME0b)·`selectionOutlineGap`·`selectionColor`·`pinValueSwatchSize`·`bubbleColor`·`bubbleBorderColor`·`bubbleTextColor`.
 - **`GraphCanvasStyle`:** `background`를 테마 칸에서 고정 색으로 바꾸고 격자 기본 색을 바꾼다(MEG1).
 - **그리기:**
   - 열 바탕 둘과 구분선, 제목 위 띠와 아래 구분선
   - hover 테두리, 데이터 핀 고리 + 연결 점, 오류 줄 아이콘
   - LowestDetail 제목 모양
-- **아이콘:** 공용 `ui::icons::Error`·`Warning`을 쓴다(새 SVG 없음).
+- **아이콘:** 오류 줄은 공용 `ui::icons::Error`·`Warning`을 쓴다. 핀 그림은 GraphView SVG 넷이다(ME0b).
 - **배치:** 최소 폭, 열 경계(MEG2), 줄 최소 높이, 오류 줄 높이다.
 - **노드 hover 상태:** 캔버스가 capture 없는 이동의 적중으로 hover 노드를 정해 노드 Element에 넘기고(`SetHovered`), 노드는 다시 그린다. 적중 규칙은 그대로다.
 - **NodeGraph 문서 개정(3.4절):** 코드보다 먼저 한다.

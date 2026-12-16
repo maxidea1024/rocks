@@ -16,6 +16,8 @@
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "SkeletalMeshClothInstance.h"
+
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
@@ -33,7 +35,7 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       bodyOverrideIndices_(allocator), constraints_(allocator), constraintValues_(allocator),
       boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
       blendWorld_(allocator), blendWorldReady_(allocator), perPolyBones_(allocator),
-      perPolyMatrices_(allocator), perPolyVertices_(allocator) {
+      perPolyMatrices_(allocator), perPolyVertices_(allocator), clothData_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
     // 천 시작 항목(UE ClothTickFunction bCanEverTick — 13.3.3절).
@@ -238,6 +240,9 @@ void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
     SkinnedMeshComponent::OnTick(context);
     // 예측 LOD가 정해진 뒤 천 항목 등록을 판정한다(UE SMC:2045–2050 — 13.3.3절).
     UpdateClothTickRegistration();
+    if (HasWorld() && !GetWorld().IsTickFunctionRegistered(Handle(), ClothStartTickFunction)) {
+        UpdateClothWhenNotTicking(static_cast<float>(context.deltaSeconds));
+    }
     RefreshMorphTargets();
 }
 

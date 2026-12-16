@@ -16,18 +16,40 @@
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include <AnimationRuntime/SkinningMatrices.h>
+#include <Cloth/ClothTeleportCheck.h>
+#include <World/Physics/PhysicsScene.h>
+
+#include "SkeletalMeshClothHitch.h"
+#include "SkeletalMeshClothInstance.h"
 #include "SkeletalMeshClothSettings.h"
 
-// SkeletalMeshComponent 천 판정이다(Docs/Design/ClothSimulation 13.3.1절·13.3.3절·13.3.9절 —
-// CX7b1b1): 천 칸 setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제. 인스턴스·진행·되돌림은
-// CX7b1b2다.
+// SkeletalMeshComponent 천이다(Docs/Design/ClothSimulation 13.3절 — CX7b1b1·CX7b1b2a): 천 칸
+// setter, 천 쓰임·진행 조건, 천 시작 항목 선언·등록·해제, 인스턴스 만들기·지우기, 문맥 채우기,
+// 진행·되돌림, 결과 API, 돌지 않는 프레임. HardReset·bounds는 CX7b1b2b다.
 namespace rocks {
 
 namespace {
 
 constexpr LogCategory LogSkeletalMeshCloth{"WorldIntegration.SkeletalMeshCloth"};
 
+// skinning 행렬(행 벡터 4×3의 열 셋)을 4×4 행렬로 편다(마지막 열 (0, 0, 0, 1)).
+Mat4 ClothSkinningToMatrix(const SkinningMatrix& skinning) noexcept {
+    Mat4 matrix;
+    for (int row = 0; row < 4; ++row) {
+        for (int column = 0; column < SkinningMatrixColumns; ++column) {
+            matrix.m[row * 4 + column] = skinning.columns[column][row];
+        }
+
+        matrix.m[row * 4 + 3] = row == 3 ? 1.0f : 0.0f;
+    }
+
+    return matrix;
+}
+
 } // namespace
+
+SkeletalMeshComponent::~SkeletalMeshComponent() noexcept = default;
 
 Result<void> SkeletalMeshComponent::SetClothVelocityScale(float scale) noexcept {
     if (!component_checks::InRange(scale, 0.0f, 1.0f)) {
@@ -194,7 +216,242 @@ void SkeletalMeshComponent::OnTickEnabledChanged(bool enabled) noexcept {
 
 void SkeletalMeshComponent::OnTickFunction(uint8 function, const TickContext& context) noexcept {
     SkinnedMeshComponent::OnTickFunction(function, context);
-    // 천 진행·되돌림은 CX7b1b2다(13.3.7절).
+    if (function == ClothStartTickFunction) {
+        TickClothing(static_cast<float>(context.deltaSeconds));
+    }
+}
+
+Result<void> SkeletalMeshComponent::RecreateClothingActors() noexcept {
+    ReleaseAllClothingResources();
+    if (!IsRegistered()) {
+        return Result<void>::Success();
+    }
+
+    return CreateClothingActors();
+}
+
+void SkeletalMeshComponent::RecreateClothingActorsForLifetime() noexcept {
+    ReleaseAllClothingResources();
+    if (auto created = CreateClothingActors(); !created) {
+        Log::Error(LogSkeletalMeshCloth,
+                   "Skeletal mesh component #{Slot} could not create its clothing simulation: "
+                   "{Error}",
+                   Handle().slot, ErrorCodeName(created.Error()));
+    }
+}
+
+Result<void> SkeletalMeshComponent::CreateClothingActors() noexcept {
+    // UE RecreateClothingActors(SMCP:3132–3205)의 지우기 뒤 부분이다.
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    if (mesh == nullptr || !HasWorld()) {
+        return Result<void>::Success();
+    }
+
+    // UE bShouldSimulatePhysics ∧ 물리 장면: 편집 World가 아니고 물리 장면이 있다.
+    World& world = GetWorld();
+    PhysicsScene* scene = world.GetPhysicsScene();
+    if (world.Kind() == WorldKind::Editor || scene == nullptr || !allowClothActors_ ||
+        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get() ||
+        !SkeletalMeshClothInstance::UsesCloth(*mesh)) {
+        return Result<void>::Success();
+    }
+
+    Log::Info(LogSkeletalMeshCloth,
+              "Recreating clothing actors for skeletal mesh component #{Slot} with {Cloths} "
+              "clothing data",
+              Handle().slot, mesh->cloth.Size());
+    Allocator& allocator = clothData_.GetAllocator();
+    clothData_.Clear();
+    for (usize index = 0; index < mesh->cloth.Size(); ++index) {
+        if (!clothData_.TryEmplaceBack(allocator)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    auto made = UniquePtr<SkeletalMeshClothInstance>::TryMake(
+        allocator, allocator, LoadedSkinnedMeshShared(), scene->MaxPhysicsDeltaTime());
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    clothInstance_ = Move(made.Value());
+    // 초기화 갈래 문맥(delta 0, 본 행렬 항등)으로 천을 더한다(UE 인스턴스 생성자).
+    FillClothContext(0.0f, true);
+    if (auto created = clothInstance_->Create(); !created) {
+        clothInstance_.Reset();
+        return created;
+    }
+
+    WritebackClothingSimulationData();
+    return Result<void>::Success();
+}
+
+void SkeletalMeshComponent::ReleaseAllClothingResources() noexcept {
+    // 진행 중 작업 합류는 CX7b2, 외부 충돌 비우기는 CX7c다. 결과는 그대로 둔다(UE와 같다).
+    clothInstance_.Reset();
+}
+
+void SkeletalMeshComponent::FillClothContext(float delta, bool initialization) noexcept {
+    SkeletalMeshClothInstance& instance = *clothInstance_;
+    SkeletalMeshClothContext& context = instance.Context();
+    // 초기화 채우기는 LOD를 두지 않는다(UE CurrentOwnerLODIndex — 13.3.5절 8). 진행하지 않는 LOD면
+    // 나머지를 채우지 않는다(UE bForceTeleportResetOnly).
+    if (!initialization) {
+        context.lod = PredictedLod();
+        if (!instance.ShouldSimulateLod(context.lod)) {
+            return;
+        }
+    }
+
+    // 본 transform(leader는 CX7d)과 본 행렬(UE FillRefToLocals — CXD32).
+    const Span<const Transform3f> bones = ComponentSpaceTransforms();
+    context.boneTransforms.Clear();
+    context.boneMatrices.Clear();
+    if (!context.boneTransforms.TryAppend(bones) || !context.boneMatrices.TryResize(bones.Size())) {
+        context.boneTransforms.Clear();
+        context.boneMatrices.Clear();
+    }
+
+    const SkinnedMeshShared& mesh = instance.Mesh();
+    const int32 lod = PredictedLod();
+    const usize inverseBindBytes = bones.Size() * sizeof(Mat4);
+    if (!initialization && !context.boneMatrices.IsEmpty() && lod >= 0 &&
+        static_cast<usize>(lod) < mesh.lods.Size() &&
+        mesh.inverseBindMatrices.Size() == inverseBindBytes &&
+        mesh.bones.RawBoneCount() == bones.Size()) {
+        const Array<uint16>& required = mesh.lods[static_cast<usize>(lod)].requiredBones;
+        Array<SkinningMatrix> skinning(clothData_.GetAllocator());
+        if (skinning.TryResize(required.Size())) {
+            ComputeSkinningMatrices(mesh.bones, bones, mesh.inverseBindMatrices.View(),
+                                    required.View(), BoneVisibilityStates(), skinning.View());
+            for (usize index = 0; index < required.Size(); ++index) {
+                context.boneMatrices[required[index]] = ClothSkinningToMatrix(skinning[index]);
+            }
+        }
+    }
+
+    context.componentToWorld = Transform(WorldQuaternion(), WorldLocation(), WorldScale3D());
+    context.gravity = Vec3(0.0f, 0.0f, static_cast<float>(GetWorld().GravityZ()));
+    // hitch 처리(UE FillDeltaSeconds·FillTeleportMode — 4.3절, 13.3.6절 4).
+    const float maxDelta = instance.MaxPhysicsDelta();
+    context.deltaTime = math::Min(delta, maxDelta);
+    context.teleportMode = ClothHitchTeleportMode(
+        clothTeleportMode_, delta, maxDelta,
+        skeletal_mesh_cloth_settings::MaxDeltaTimeTeleportMultiplierVar.Get());
+    context.velocityScale = ClothHitchVelocityScale(
+        context.teleportMode, clothVelocityScale_,
+        skeletal_mesh_cloth_settings::MaxVelocityScaleVar.Get(), delta, maxDelta);
+    context.maxDistanceScale = clothMaxDistanceScale_;
+    context.geometryScale = clothGeometryScale_;
+    if (context.boneTransforms.IsEmpty()) {
+        Log::Warning(LogSkeletalMeshCloth,
+                     "Attempting to fill a clothing simulation context for a skeletal mesh "
+                     "component that has zero bones (Comp: #{Slot}).",
+                     Handle().slot);
+    }
+}
+
+void SkeletalMeshComponent::CheckClothTeleport() noexcept {
+    namespace settings = skeletal_mesh_cloth_settings;
+    const Mat4d current = RootBoneWorldMatrix();
+    ClothTeleportThresholds thresholds;
+    thresholds.resetAfterTeleport = resetAfterTeleport_;
+    thresholds.distanceSquared = ClothTeleportDistanceSquared(teleportDistanceThreshold_);
+    thresholds.cosine = ClothTeleportCosine(teleportRotationThreshold_);
+    ClothTeleportOverride cvars;
+    cvars.enabled = settings::TeleportOverrideVar.Get();
+    cvars.resetAfterTeleport = settings::ResetAfterTeleportVar.Get();
+    cvars.distance = settings::TeleportDistanceThresholdVar.Get();
+    cvars.rotationDegrees = settings::TeleportRotationThresholdVar.Get();
+    clothTeleportMode_ =
+        ClothCalculateTeleport(clothTeleportMode_, current, prevRootBoneMatrix_, thresholds, cvars);
+    prevRootBoneMatrix_ = current;
+}
+
+void SkeletalMeshComponent::UpdateClothSimulationContext(float delta) noexcept {
+    CheckClothTeleport();
+    // 충돌 갱신 표지(CX7c), HardReset(CX7b1b2b), interactor 동기화(CX7e)는 각 단계에서 더한다.
+    FillClothContext(delta, false);
+    clothTeleportMode_ = ClothTeleportMode::None;
+}
+
+void SkeletalMeshComponent::WritebackClothingSimulationData() noexcept {
+    if (!clothInstance_) {
+        return;
+    }
+
+    // leader pose(CX7d)는 그 단계에서 더한다.
+    clothInstance_->Writeback(ComponentSpaceTransforms(), clothData_.View());
+}
+
+void SkeletalMeshComponent::TickClothing(float delta) noexcept {
+    if (LoadedSkinnedMesh() == nullptr || !clothInstance_ ||
+        !skeletal_mesh_cloth_settings::ClothEnabledVar.Get()) {
+        return;
+    }
+
+    // 보일 때만 진행한다(UE bShouldTick — 최근 렌더 여부는 렌더 입력 전이라 늘 거짓, 13.3.7절 2).
+    const rocks::VisibilityBasedPoseTick option = VisibilityBasedPoseTick();
+    const bool alwaysTicks =
+        option == rocks::VisibilityBasedPoseTick::AlwaysTickPoseAndRefreshBones ||
+        option == rocks::VisibilityBasedPoseTick::AlwaysTickPose;
+    if (!alwaysTicks) {
+        ForceClothNextUpdateTeleportAndReset();
+        return;
+    }
+
+    // UE UpdateClothStateAndSimulate(SMCP:3755–3790). delta 0 진행은 NaN을 내므로 건너뛴다.
+    if (disableClothSimulation_ || delta == 0.0f) {
+        return;
+    }
+
+    UpdateClothSimulationContext(delta);
+    if (clothInstance_->Simulate()) {
+        WritebackClothingSimulationData();
+    }
+}
+
+void SkeletalMeshComponent::UpdateClothWhenNotTicking(float delta) noexcept {
+    // 멈춤·CVar 꺼짐이면 진행하지 않지만 기준 본이 움직이므로 결과 공간을 지금 pose로 맞춘다.
+    // 그 밖에는 다음 진행을 teleport·reset으로 한다(UE SMC:2051–2075).
+    if (!skeletal_mesh_cloth_settings::ClothEnabledVar.Get() || clothingSimulationSuspended_) {
+        if (clothInstance_) {
+            FillClothContext(delta, false);
+        }
+
+        WritebackClothingSimulationData();
+        return;
+    }
+
+    ForceClothNextUpdateTeleportAndReset();
+}
+
+Span<const ClothSimResult> SkeletalMeshComponent::GetCurrentClothingData() noexcept {
+    if (!waitForParallelClothTask_ && !skeletal_mesh_cloth_settings::WaitForTaskVar.Get()) {
+        Log::Warning(LogSkeletalMeshCloth,
+                     "Use of SkeletalMeshComponent::GetCurrentClothingData requires that property "
+                     "waitForParallelClothTask be set to true");
+        Change(waitForParallelClothTask_, true);
+        return {};
+    }
+
+    return clothInstance_ ? Span<const ClothSimResult>(clothData_.View())
+                          : Span<const ClothSimResult>{};
+}
+
+bool SkeletalMeshComponent::GetClothSimulatedPosition(uint32 dataIndex, uint32 vertex,
+                                                      Vec3& out) noexcept {
+    if (LoadedSkinnedMesh() == nullptr) {
+        return false;
+    }
+
+    const Span<const ClothSimResult> data = GetCurrentClothingData();
+    if (dataIndex >= data.Size() || vertex >= data[dataIndex].positions.Size()) {
+        return false;
+    }
+
+    out = data[dataIndex].positions[vertex];
+    return true;
 }
 
 } // namespace rocks
