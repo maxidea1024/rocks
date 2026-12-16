@@ -1,6 +1,6 @@
 ## 51. UT5 판정과 게임 연결(UG)
 
-- 상태: 개정 32(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼다(개정 32).
+- 상태: 개정 33(2026-12-17) — 판정과 단계 계획, UG1 세부 설계(51.5절), UG2 세부 설계(51.6절), UG3 세부 설계(51.7절). UG1은 끝났고(6b9b797b1·2ea8614c1), UG2a(96cf059dc)·UG2b(d6b36a6aa·리뷰 반영 2b4f4c5ef·727a45f2a) 구현을 마쳤다. UG2c를 UG2c1(화면 동작 키를 InputActions 바인딩에서)·UG2c2(화면 mapping context)로 나누었고(개정 21) UG2c1을 구현했다(개정 22, 리뷰 반영 개정 24). UG2c2 형식을 정하고(개정 23) 구현했다(개정 25, 리뷰 반영 개정 26–29·31). UG3 설계는 사전 리뷰를 반영해 다시 썼고(개정 32) 재리뷰를 반영했다(개정 33). UG3a 구현 중이다.
   - 개정 1: 50장으로 UT3가 끝난 뒤 9장 UT5(UiWidget·UiScreens)의 범위·완료 조건을 지금 코드·시험과 맞춰 본 판정이다. Widget 층 객체와 화면 스택은 대부분 있다. 빈자리는 게임 쪽 연결(LocalPlayer 화면 layer·게임 viewport 앞 입력·입력 모드·입력 동작), 파생 WidgetAsset, 검증·쿠킹, 견본, Widget으로 다시 잰 예산이다. 단계 UG1–UG6을 둔다. Designer 기초는 Strata ST12(`WidgetDesigner`)로 넘긴다(결정 — 51.3절).
   - 개정 2(82fcfe1c7 리뷰 반영):
     - Sparks 컨트롤러 행을 더하고, `WidgetController`는 Sparks EI5 UI 단계로 둔다(51.3절 결정 4).
@@ -146,6 +146,11 @@
     - 장치 상태: `ScreenDeviceState` 계약 변경을 적었다(패드 이름만 바뀌어도 알림, 라우터는 실제 장치 바뀜만, 지원 밖 장치 Unsupported·기본 장치로 옮김, release 아닌 빌드는 Touch 지원).
     - 동작 실행: 라우터 뒤로 key에 `Android_Back`을 더하고, 화면 뒤로 표시 이름 대체를 넣는다. 주입은 hook·PC 수명·값 형식을 정했다. 단추 클릭은 주입 없이 살아 있는 바인딩 콜백만 부른다. 단추 하위 Widget 이름·필수 여부를 정했다. entry 생성·pool은 `DynamicEntryBoxBaseWidget`으로 올린다.
     - 그 밖: UE metadata 요약을 바로잡았다(interface 객체 — Rocks는 액션별 인라인 struct로 단순화). Sandbox 견본 화면과 기대 항목 수를 정했다. CVar 둘과 시험 목록을 더했다. InputActions API 넷은 엔진 런타임 세션에 요청하고 UG3b가 그 push를 기다린다.
+  - 개정 33(ff2159028 UG3 설계 재리뷰 반영 — 51.7절):
+    - 아이콘 자료: key 항목은 `ObjectRef`를 담은 참조 struct라 `StructRefArray`로 두고, key는 InputActions 바인딩처럼 UE key 이름 문자열이다(읽지 못하는 이름은 진단). 패드 이름은 `String`이다(`Name`은 pool 발급이라 설정 기본값을 둘 수 없다 — 비교는 ASCII 대소문자 무시). `InputIconSettings`는 읽는 쪽이 UiWorld뿐이라 UiWorld로 옮겼다. 처음 쓰는 그림은 GPU 업로드 동안 Loading이다(개정 32의 "바로 Ready"를 바로잡음).
+    - 장치 상태: `SetSupportedDevices`가 fallback 장치를 받는다. 지원 밖 장치로 바꾸기는 오류가 아니라 Debug 로그와 무시다(개정 32 항목의 "지원 밖 장치 Unsupported"를 바로잡음 — Unsupported는 `canChangeGamepadType`이 거짓일 때의 패드 이름 바꾸기다).
+    - subsystem: 시작 지점은 `OnFrameBegin`, 설정 바뀜은 `ConfigContext::OnSynced`다. snapshot은 PC 평가기 표의 모든 action을 찍어 mapping에 없는 action의 아이콘도 그린다. 지문에 CVar `ui.action_bar.ignore_opt_out`을 넣었다.
+    - 주입 hook은 받으면 참을 돌려주고, 입력 호스트가 받지 않으면 Warning 한 번과 바인딩 콜백이다. 단추 이름 칸은 `TextLabelWidget`이다. 견본 그림은 `UiRender/VectorImageRaster.h`로 rasterize한 PNG를 텍스처 파이프라인이 쿠킹한다. 완료 시험을 더했다. UE 행 번호(`CommonActivatableWidget.h` 188–197)를 고쳤다.
 - 근거: 9장 UT5 행, 5장 Widget 층, 8장 UV7·UV9, [엔진 구현 계획](../../EngineImplementationPlan.ko.md) 21.5절, 21장 21.5절(UV7 음성 시험), [Rocks Strata](../../RocksStrata/09-Milestones.ko.md) ST12, [Sparks 언어](../../SparksLanguage/18-Phases.ko.md) EI5.
 
 ## 절 목차
