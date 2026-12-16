@@ -31,6 +31,11 @@ struct FrontNode {
     // 기본값 자리(FrontDefaultSite)를 번역기 표에 올렸다(기본값 그래프를 다 낮추면 내린다).
     bool defaultSitePushed = false;
     Array<FrontDefaultUse> defaultUses;
+    // Begin Defaults Input 노드를 처음 쓴 단계 틀 기본값 자리의 맵 머리다(defaultsClaimed). 맵
+    // 머리가 다른 자리가 또 쓰면 BeginDefaultsShared다(노드는 한 번 낮춰 값이 하나다 — 24.44 리뷰
+    // 반영).
+    bool defaultsClaimed = false;
+    uint32 defaultsHead = 0;
     // outputs_ 자리.
     uint32 firstOutput = 0;
     uint32 outputCount = 0;

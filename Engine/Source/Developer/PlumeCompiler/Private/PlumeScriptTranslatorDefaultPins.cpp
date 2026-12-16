@@ -96,65 +96,98 @@ FrontDefaultUse PlumeScriptTranslator::ClassifyDefault(uint32 node, Name key, Pl
     const Guid id = GraphNodeOf(node).id;
     NameLease keyLease;
     const StringView keyText = NameText(key, keyLease);
-    // 모드는 MapGet이 있는 그래프의 표다(규칙 4 — 변수 항목이 없으면 Value). 원본을 고치지 않으므로
-    // Custom이 아닌 모드의 연결은 막는다(UE ValidateDefaultPins는 Custom으로 바꾼다).
+    const Name name = AliasName(node, key, id, key);
+    NameLease nameLease;
+    const StringView text = name.IsNone() ? StringView() : NameText(name, nameLease);
+    // 속성인지는 읽기 길과 같은 판정이다(시스템·이미터 단계 인스턴스 이름·Emitter. 접두 포함).
+    const bool attribute = !name.IsNone() && ReadsAttribute(text);
+    // 모드는 MapGet이 있는 그래프의 표다(규칙 4). Value·Binding 항목은 막는다(UE
+    // ValidateDefaultPins는 Custom으로 바꾸지만 컴파일러는 원본을 고치지 않는다). 항목
+    // 없음·FailIfPreviouslyNotSet은 UE처럼 컴파일한다 — 속성 이름만 Custom을 요구한다(UE 생성
+    // 기본값 순회는 Custom만 연결을 따라간다).
     const PlumeCompileVariable* variable = FindVariable(nodes_[node].frame, key, type.type);
-    if (variable == nullptr || variable->mode != PlumeDefaultMode::Custom) {
+    const bool custom = variable != nullptr && variable->mode == PlumeDefaultMode::Custom;
+    const bool unlisted =
+        variable == nullptr || variable->mode == PlumeDefaultMode::FailIfPreviouslyNotSet;
+    if (!custom && (attribute || !unlisted)) {
         Report(PlumeCompileMessageCode::DefaultPinLinkNotCustom, id, defaultPin, keyText);
         return FrontDefaultUse::Failed;
     }
 
-    if (!DefaultMapSourceValid(node, defaultPin)) {
-        Report(PlumeCompileMessageCode::InvalidDefaultPinMapSource, id, defaultPin, keyText);
-        return FrontDefaultUse::Failed;
-    }
-
-    // static 읽기는 연결 값을 static 기본값으로 쓴다(ReadStaticParameter).
-    if (type.isStatic) {
-        return FrontDefaultUse::Needed;
-    }
-
     // 아래는 LowerMapGet 읽기 차례 그대로다: 맵 오류, 컴파일 상수(별칭 전 이름), 다른 틀 표가 푸는
-    // 이름(ModeSupported가 막는다), 속성(PUD108 — d1b까지 ModeSupported가 막는다).
-    if (mapFailed || CompileConstantType(node, keyText, false) == type.type ||
-        DefaultsFrame(node, key) != nodes_[node].frame) {
-        return FrontDefaultUse::Unused;
-    }
-
-    const Name name = AliasName(node, key, id, key);
-    if (name.IsNone()) {
-        return FrontDefaultUse::Unused;
-    }
-
-    // 읽기 규칙 1·2(사슬 쓰기·떨어진 값 기록), 3(실행 행 번호), 6(남김 mask)은 기본값을 보지 않는다
-    // — 실행 데이터가 가리는 정상 사용이라 알리지 않는다.
-    NameLease nameLease;
-    const StringView text = NameText(name, nameLease);
+    // 이름(ModeSupported가 막는다), 별칭 없음, 사슬 쓰기.
     uint32 existing = FrontNone;
-    if (LatestWrite(head, name, existing) || FindImplicit(name, existing) ||
-        text == DefaultPinExecIndexName || name == dataInstanceAlive_) {
+    if (mapFailed || CompileConstantType(node, keyText, false) == type.type ||
+        DefaultsFrame(node, key) != nodes_[node].frame || name.IsNone() ||
+        LatestWrite(head, name, existing)) {
         return FrontDefaultUse::Unused;
     }
 
-    // 속성: 생성 단계는 ModeSupported가 막는다(PUD108 — d1b). 갱신 단계 값은 데이터셋 입력이고,
-    // 데이터셋에 없어 미루는 속성만 연결 값이 모으기 번역의 자리 값이다(ReadMissing — PU4f1b. 생성
-    // 기본값은 PU4f1b 순회).
-    if (text.StartsWith(DefaultPinParticlesPrefix, StringComparison::CaseSensitive) ||
-        (instance_ && IsInstanceName(text))) {
-        return !spawn_ && FindAttribute(name) == nullptr && DefersMissing(text)
-                   ? FrontDefaultUse::Needed
-                   : FrontDefaultUse::Unused;
+    FrontDefaultUse use = FrontDefaultUse::Needed;
+    if (type.isStatic) {
+        // static 읽기는 단계 틀 static 값이 먼저다(ReadStaticParameter — 떨어진 값 기록은 보지
+        // 않는다).
+        bool staticSet = false;
+        for (const PlumeStaticValue& value : request_.staticValues) {
+            staticSet = staticSet || value.name == name;
+        }
+
+        use = CallerOf(node) == FrontNone && staticSet ? FrontDefaultUse::Unused
+                                                       : FrontDefaultUse::Needed;
+    } else if (FindImplicit(name, existing) || text == DefaultPinExecIndexName ||
+               name == dataInstanceAlive_) {
+        // 읽기 규칙 2(떨어진 값 기록), 3(실행 행 번호), 6(남김 mask)은 기본값을 보지 않는다 — 실행
+        // 데이터가 가리는 정상 사용이라 알리지 않는다.
+        use = FrontDefaultUse::Unused;
+    } else if (attribute) {
+        use = AttributeDefaultUse(name, text);
+    } else if (IsExternalName(text)) {
+        // 4. 외부 상수는 늘 기본값을 보지 않는다(규칙 7 — DefaultPinLinkIgnored).
+        use = FrontDefaultUse::Ignored;
     }
 
-    // 4. 외부 상수는 늘 기본값을 보지 않는다(규칙 7 — DefaultPinLinkIgnored).
-    if (IsExternalName(text)) {
-        return FrontDefaultUse::Ignored;
+    if (use != FrontDefaultUse::Needed) {
+        return use;
+    }
+
+    // 맵 근원 검사는 연결을 컴파일할 때만 한다(UE InvalidParamMapStartForDefaultPin — 7790–7810).
+    bool shared = false;
+    if (!DefaultMapSourceValid(node, defaultPin, head, shared)) {
+        Report(shared ? PlumeCompileMessageCode::BeginDefaultsShared
+                      : PlumeCompileMessageCode::InvalidDefaultPinMapSource,
+               id, defaultPin, keyText);
+        return FrontDefaultUse::Failed;
     }
 
     return FrontDefaultUse::Needed;
 }
 
-bool PlumeScriptTranslator::DefaultMapSourceValid(uint32 node, Name defaultPin) noexcept {
+FrontDefaultUse PlumeScriptTranslator::AttributeDefaultUse(Name name,
+                                                           StringView text) const noexcept {
+    // 생성 단계 속성은 ModeSupported가 막는다(PUD108 — d1b).
+    if (spawn_) {
+        return FrontDefaultUse::Unused;
+    }
+
+    // 시스템·이미터 단계의 입자 이름은 ReadParameter가 InvalidReadNamespace로 막는다.
+    if (instance_ && text.StartsWith(DefaultPinParticlesPrefix, StringComparison::CaseSensitive)) {
+        return FrontDefaultUse::Unused;
+    }
+
+    // 인스턴스 이름이 layout에 없으면 마지막 번역은 uniform으로 읽는다(ReadExternal — 기본값을 보지
+    // 않는다, 규칙 7).
+    if (instance_ && !collect_ && FindAttribute(name) == nullptr) {
+        return FrontDefaultUse::Ignored;
+    }
+
+    // 갱신 단계 값은 데이터셋 입력이고, 데이터셋에 없어 미루는 속성만 연결 값이 모으기 번역의 자리
+    // 값이다(ReadMissing — PU4f1b. 생성 기본값은 PU4f1b 순회).
+    return FindAttribute(name) == nullptr && DefersMissing(text) ? FrontDefaultUse::Needed
+                                                                 : FrontDefaultUse::Unused;
+}
+
+bool PlumeScriptTranslator::DefaultMapSourceValid(uint32 node, Name defaultPin, uint32 head,
+                                                  bool& shared) noexcept {
     // 같은 그래프 연결을 위로 따라가며 parameterMap Input을 본다(UE 맵 이력 기본값 핀 순회의
     // InvalidParamMapStartForDefaultPin — Begin Defaults만 뿌리일 수 있다).
     const uint32 frame = nodes_[node].frame;
@@ -217,6 +250,19 @@ bool PlumeScriptTranslator::DefaultMapSourceValid(uint32 node, Name defaultPin) 
                 return false;
             }
 
+            // 단계 틀 Begin Defaults 값은 처음 쓴 자리의 맵이다. 맵 머리가 다른 자리는 그 값을 쓸
+            // 수 없다(호출 틀 자리 맵은 모두 입구 맵이다).
+            FrontNode& begin = nodes_[current];
+            if (frames_[frame].caller == FrontNone) {
+                if (begin.defaultsClaimed && begin.defaultsHead != head) {
+                    shared = true;
+                    return false;
+                }
+
+                begin.defaultsClaimed = true;
+                begin.defaultsHead = head;
+            }
+
             continue;
         }
 
@@ -237,8 +283,11 @@ void PlumeScriptTranslator::PopDefaultSite(uint32 node) noexcept {
         return;
     }
 
-    // 자리는 쌓인 차례로 내린다(안쪽 MapGet의 기본값 그래프가 먼저 끝난다).
-    if (!defaultSites_.IsEmpty() && defaultSites_.Last().node == node) {
+    // 자리는 쌓인 차례로 내린다(안쪽 MapGet의 기본값 그래프가 먼저 끝난다). 맨 위가 이 자리가
+    // 아니면 스케줄러 계약 위반이다(크게 알린다).
+    if (defaultSites_.IsEmpty() || defaultSites_.Last().node != node) {
+        Report(PlumeCompileMessageCode::InternalError, GraphNodeOf(node).id, Name(), StringView());
+    } else {
         static_cast<void>(defaultSites_.TryPopBack());
     }
 
