@@ -34,6 +34,8 @@ struct GateScene {
                                                 .configuration = "Debug"},
                              GateTool, GateSdkRoot) {
         process.resetOnStart = true;
+        // 러너는 정상 취소(입력 닫기)를 받으면 곧 끝난다(ScriptRuntime 32.122절 M1).
+        process.exitOnStop = true;
         ready = project.made && project.Write("Scripts/Main.spark", GateSourceTicks, "fn main") &&
                 project.Write("Scripts/SparksPackage.json5", GateSourceTicks, "{}") &&
                 static_cast<bool>(save.Start(SparksSaveMode::Manual));
@@ -82,7 +84,8 @@ TEST(ProjectRebuildToolGate_CancelWhileWaiting) {
     CHECK(!scene.gate.Acquire());
     CHECK(scene.gate.IsWaiting());
     CHECK(scene.gate.IsHeld());
-    CHECK(scene.process.terminates == 1);
+    CHECK(scene.process.stopRequests == 1);
+    CHECK(scene.process.terminates == 0);
     CHECK(!scene.gate.TakeReady());
     scene.gate.Update(ProjectRebuildPhase::Building, false);
     CHECK(scene.gate.IsWaiting());

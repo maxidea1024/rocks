@@ -1498,15 +1498,15 @@ bake editor는 lightmap density/UV/chart·probe validity·샘플링 위치·dire
 | LT01 | UV overlap/invalid chart·padding·texel density·alpha geometry·normal·energy/색공간 기준 |
 | LT02 | direct/indirect/mixed shadow 항 분리, Deferred/Forward 및 5개 backend의 결과 비교 |
 | LT03 | 이동 entity·대형 mesh·얇은 벽·probe validity·cell 경계의 보간·누광 기준 |
-| LT04 | scenario 변경/혼합·낮/밤·memory peak·미지원 runtime 갱신의 명시 상태 |
+| LT04 | scenario 선택(한 벌 — 혼합 없음, Ignis IGD23)·낮/밤 별도 bake·memory peak·미지원 runtime 갱신의 명시 상태 |
 | LT05 | geometry/light/material 변경·재베이크·에셋 너겟 손상·중단/재개·stale publish 0 |
 | LT06 | editor/headless 동일 입력 결과·취소/실패/반복 bake의 lease/메모리 누수 0 |
 
 RT/cache 재질의 근사·동적 입력 갱신은 AAA03, 대기·reflection·probe의 일관된 환경 revision은 AAA09 계약을 함께 적용한다(33.6절).
 
-LT01–03·LT05–06의 static/basic probe·CPU bake 사례는 M4 필수다. LT04는 M4에 미지원 runtime 갱신의 명시 상태를 검사하고 scenario 선택/혼합·adaptive volume 사례를 M5/M6의 필수 owner gate로 남긴다. report는 required_cases와 deferred_cases/owner_gate를 분리하며 후속 사례를 먼저 PASS로 합산하지 않는다.
+LT01–03·LT05–06의 static/basic probe·CPU bake 사례는 M4 필수다. LT04는 M4에 미지원 runtime 갱신의 명시 상태를 검사하고 scenario 선택·adaptive volume 사례를 M5/M6의 필수 owner gate로 남긴다. report는 required_cases와 deferred_cases/owner_gate를 분리하며 후속 사례를 먼저 PASS로 합산하지 않는다.
 
-bake 스펙은 [Ignis](Ignis/README.ko.md)다(CPU·GPU 두 백엔드, UE 5.8 런타임 형식). LT01–LT06과 Ignis 시험의 대응은 Ignis 13.1절, 단계는 Ignis 14.5절이다.
+bake 스펙은 [Ignis](Ignis/README.ko.md)다(CPU·GPU 두 백엔드, UE 5.8 런타임 형식). 조명 시나리오는 한 벌 선택만 하고 혼합은 하지 않는다(사용자 결정 2026-12-16 — Ignis IGD23). 그래서 LT04의 혼합 사례는 owner gate에서 빠진다. LT01–LT06과 Ignis 시험의 대응은 Ignis 13.1절, 단계는 Ignis 14.5절이다.
 
 ## 15. Skeletal Mesh와 Animation
 

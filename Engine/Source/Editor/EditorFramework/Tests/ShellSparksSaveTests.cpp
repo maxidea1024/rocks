@@ -17,6 +17,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Platform/DirectoryWatch.h>
 #include <Progress/ProgressHub.h>
@@ -97,11 +98,13 @@ platform::DirectoryChange SaveSourceModified() noexcept {
                       "Scripts/Game/Main.spark");
 }
 
-// 시험 하나의 재료다(가짜 process는 Start마다 앞 실행을 비운다).
+// 시험 하나의 재료다(가짜 process는 Start마다 앞 실행을 비우고, 정상 취소(입력 닫기)를 받으면 곧
+// 끝난다 — ScriptRuntime 32.122절 M1).
 struct SaveScene {
     explicit SaveScene(const char* tag) noexcept
         : project(tag), save(allocator, process, SaveMaterial(project), SaveTool, SaveSdkRoot) {
         process.resetOnStart = true;
+        process.exitOnStop = true;
     }
 
     SystemAllocator allocator;
@@ -145,6 +148,9 @@ constexpr StringView SaveFullDiagnosticText =
 constexpr StringView SaveBareDiagnosticText =
     "C:/P/Pkg/lower.spark: error S1108: module path is lower case";
 // 잘린 줄 시험의 끝까지 읽는 Tick 상한이다(한 Pump는 MaxReadBytesPerPump까지).
+// 명령 설명(켜진 툴팁)의 시험 글이다(셸 명령 셋의 설명과 같은 글).
+constexpr TextLiteral SaveCommandDescription =
+    Loc("Test.Sparks.CompileDescription", "Compiles the project's Sparks scripts now");
 constexpr usize SaveMaxPumpTicks = 8;
 // 기록해 두는 로그 메시지 수와 메시지 하나의 앞 byte 수다.
 constexpr usize SaveMaxLogMessages = 24;
@@ -541,12 +547,15 @@ TEST(ShellSparksSave_ProgressTask) {
 }
 
 // 사용자 취소(c2-D3): 진행 작업 Cancel은 compile을 취소하고 변경 표시를 남기되 조용한 시간이 지나도
-// 자동 compile을 하지 않는다. 새 저장 사건이나 CompileNow(Play)가 멈춤을 푼다.
+// 자동 compile을 하지 않는다. 새 변경 표시(저장 사건)나 CompileNow(Play)가 멈춤을 푼다. 확인 표시
+// (Overflow)는 풀지 않는다(32.122절 S1). 취소는 도구를 죽이지 않고, 러너가 끝날 때까지 다음
+// compile이 시작하지 않는다(32.122절 M1).
 TEST(ShellSparksSave_UserCancelSuspendsAutoCompile) {
     SystemAllocator allocator;
     SaveProgressHub hub(allocator);
     REQUIRE(hub.ready);
     SaveScene scene("save-user-cancel");
+    scene.process.exitOnStop = false;
     REQUIRE(StartSaveScene(scene));
     (void)scene.save.NoteChange(SaveSourceModified(), 1.0);
     scene.save.Tick(1.0 + SaveLongWait);
@@ -557,7 +566,14 @@ TEST(ShellSparksSave_UserCancelSuspendsAutoCompile) {
     REQUIRE(ProgressHub::Get().RequestCancel(live->id));
 
     scene.save.Tick(2.0);
-    CHECK(scene.process.terminates == 1);
+    CHECK(scene.process.stopRequests == 1);
+    CHECK(scene.process.terminates == 0);
+    CHECK(!scene.save.IsToolIdle());
+    scene.process.Push("ROCKS-BUILD-CANCELLED: Build cancelled before successful completion.\n");
+    scene.process.Exit(project_build_test::StopExitCode);
+    scene.save.Tick(2.1);
+    CHECK(scene.save.IsToolIdle());
+    CHECK(scene.process.starts == 1);
     CHECK(scene.save.CompileCount() == 1);
     CHECK(scene.save.LastResult() == ProjectRebuildState::Cancelled);
     CHECK(scene.save.IsAutoCompileSuspended());
@@ -568,6 +584,14 @@ TEST(ShellSparksSave_UserCancelSuspendsAutoCompile) {
     REQUIRE(ended != nullptr);
     CHECK(ended->outcome == ProgressOutcome::Cancelled);
     scene.save.Tick(5.0);
+    CHECK(scene.process.starts == 1);
+
+    // 확인 표시(감시 넘침)는 멈춤을 풀지 않는다(32.122절 S1).
+    (void)scene.save.NoteChange(SaveChange(platform::DirectoryChangeKind::Overflow,
+                                           platform::DirectoryEntryKind::Unknown, ""),
+                                5.5);
+    CHECK(scene.save.IsAutoCompileSuspended());
+    scene.save.Tick(5.5 + SaveLongWait);
     CHECK(scene.process.starts == 1);
 
     // 새 저장 사건은 멈춤을 풀고 조용한 시간 뒤 돈다.
@@ -589,8 +613,14 @@ TEST(ShellSparksSave_UserCancelSuspendsAutoCompile) {
     REQUIRE(ProgressHub::Get().RequestCancel(live->id));
     scene.save.Tick(9.0);
     CHECK(scene.save.IsAutoCompileSuspended());
+    // 러너가 끝나기 전의 CompileNow는 멈춤만 풀고 시작하지 않는다(겹치지 않는다 — 32.122절 M1).
     scene.save.CompileNow();
     CHECK(!scene.save.IsAutoCompileSuspended());
+    CHECK(scene.process.starts == 3);
+    scene.process.Exit(project_build_test::StopExitCode);
+    scene.save.Tick(9.1);
+    CHECK(scene.process.starts == 3);
+    scene.save.CompileNow();
     CHECK(scene.process.starts == 4);
 }
 
@@ -660,17 +690,18 @@ TEST(ShellSparksSave_OffReasons) {
     REQUIRE(noProject.Start(SparksSaveMode::Manual));
     CHECK(noProject.OffReason() == SparksSaveOffReason::NoProject);
 
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::None),
+    const Text description(SaveCommandDescription);
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::None, description),
                       "Compiles the project's Sparks scripts now"));
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::Off),
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::Off, description),
                       "Sparks scripts are not compiled in this session"));
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NoProject),
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NoProject, description),
                       "Sparks scripts need a project folder"));
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NoTool),
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NoTool, description),
                       "The SDK build tool was not found, so Sparks scripts cannot be compiled"));
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NotWatched),
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::NotWatched, description),
                       "The project folder could not be watched; see the Output Log"));
-    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::FolderRemoved),
+    CHECK(SaveShowsAs(SparksCompileToolTip(SparksSaveOffReason::FolderRemoved, description),
                       "The project folder was removed"));
 }
 
@@ -943,7 +974,8 @@ TEST(ShellSparksSave_RebuildHoldsAndCancels) {
     REQUIRE(scene.process.starts == 1);
 
     scene.save.HoldForRebuild();
-    CHECK(scene.process.terminates == 1);
+    CHECK(scene.process.stopRequests == 1);
+    CHECK(scene.process.terminates == 0);
     CHECK(!scene.save.IsToolIdle());
     scene.save.Tick(1.7);
     CHECK(scene.save.IsToolIdle());
