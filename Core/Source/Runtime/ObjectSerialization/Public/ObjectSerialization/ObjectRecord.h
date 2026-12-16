@@ -436,4 +436,34 @@ ROCKS_OBJECTSERIALIZATION_API Result<WireSoftRewrite>
 RewriteWireSoftReferences(Allocator& scratch, uint32 wireType, Span<uint8> payload,
                           WireSoftRemap remap, void* user) noexcept;
 
+// RewriteWireTextIds가 에셋 문구(Localized Text) id 하나의 새 id를 묻는 콜백이다(user는 부른 쪽이
+// 넘긴 불투명 값). 바꾸지 않으면 id를 그대로 돌려준다. null id는 돌려주지 않는다(InvalidArgument).
+using WireTextRemap = Guid (*)(void* user, Guid id) noexcept;
+
+// RewriteWireTextIds의 결과다.
+struct WireTextRewrite {
+    // id를 바꾼 Text 값 수다(remap이 같은 id를 돌려준 값은 세지 않는다).
+    usize rewritten = 0;
+    // 걸을 수 없는 자리 수다(ScanWireSoftReferences와 같은 뜻 — 그 안의 Text는 바꾸지 못했다).
+    usize opaque = 0;
+};
+
+// RewriteWireSoftReferences와 같은 곳(Set 원소·Map 키 포함)을 걸어 Text 값 가운데 에셋
+// 문구(Localized)마다 remap이 준 id로 payload의 id 16 byte를 제자리에서 바꾼다(원문·sourceRevision·
+// 길이는 그대로라 byte 수가 같다). 비어 있음·Invariant·CodeLiteral은 그대로다. 에셋 복제가
+// 프리팹 override payload 안 Text를 사본 id로 고칠 때 쓴다(Docs/Design/LevelPackage/
+// 04-CookDuplicateReferences.ko.md 4.2절 LZ5c2a2 — 리플렉션 인코딩은 payload byte 안을 보지
+// 못한다).
+//
+// 사용 예:
+//   auto rewritten = RewriteWireTextIds(allocator, value.wireType, value.payload.View(),
+//                                       &DeriveCopyTextId, &copy);
+//
+// 오류: remap null InvalidArgument, remap이 null id를 돌려줌 InvalidArgument, Text wire 손상
+// CorruptData, 그 밖은 ScanWireSoftReferences와 같다. 실패하면 payload는 앞에서 바꾼 값까지 바뀐
+// 채다(부르는 쪽이 사본에 부른다).
+ROCKS_OBJECTSERIALIZATION_API Result<WireTextRewrite>
+RewriteWireTextIds(Allocator& scratch, uint32 wireType, Span<uint8> payload, WireTextRemap remap,
+                   void* user) noexcept;
+
 } // namespace rocks

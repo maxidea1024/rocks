@@ -73,7 +73,7 @@ Result<void> DescribeLevelBody(Allocator& allocator, ObjectRegistry& registry, T
 Result<void> EncodeLevelBody(Allocator& allocator, ObjectRegistry& objects, TypeRegistry& types,
                              const ObjectAccessContext& access, ObjectHandle level,
                              LevelSaveConfig config, LevelBodyEncodeResult& out,
-                             WorldBodySoftRewrite rewrite,
+                             WorldBodyRewrite rewrite,
                              Array<LevelExpandedReference>* references) noexcept {
     out.bytes.Clear();
     out.softUses.Clear();
