@@ -178,9 +178,11 @@ public:
 ## 7.6 런타임 로드 — 쿠킹 데이터 hook
 
 - 타입 hook `Result<void> ReadCookedLevelData(CookedLevelDataReader& in) noexcept`를 둔다(ObjectRuntime `<Object/CookedLevelData.h>` — 모든 빌드).
-  - MetaCompiler가 `NativeEditData` hook과 같은 방식으로 함수표 칸(`RuntimeTypeOps` — 모든 빌드의 칸)에 싣고, base에서 물려받는다. 서명이 틀리면 새 RMC 코드다.
-  - reader는 byte(hook 동안만 유효)를 준다.
-  - 노드 하나용 `ReadNodeCookedLevelData(registry, access, node, bytes)`(hook 없음 `NotFound`, hook 오류 그대로)와 hook 유무 `HasCookedLevelData`를 둔다.
+  - MetaCompiler가 `NativeEditData` hook과 같은 방식(이름 찾기가 기반 체인의 가장 가까운 선언, `GeneratedType` 안이라 private hook도 본다)으로 함수표 칸 `RuntimeTypeOps::readCookedLevelData`(모든 빌드의 칸 — `editHooks` 밖)에 싣는다. 빈 칸은 등록이 기반 레코드에서 물려받는다.
+  - 이름이 같은데 모양(반환·매개변수 참조·noexcept)이 계약과 다르면 `RMC2907` 문구의 생성 `static_assert`다(메타 컴파일러의 생성 코드 검증 `RMC3000` 안에 나온다 — `RMC2906`과 같은 방식).
+  - reader `CookedLevelDataReader`는 byte(`Bytes()` — hook 동안만 유효)를 준다. 쿠킹 byte의 판 번호는 쿠커와 hook이 함께 정한다(쿠커 판이 바뀌면 처리기 판·행 너겟 키가 바뀌어 옛 쿠킹 byte가 남지 않는다).
+  - 노드 하나용 `ReadNodeCookedLevelData(registry, access, node, bytes)`(hook 없음 `NotFound`, 타입 조회·Resolve 오류, hook 오류 그대로와 Error 로그)를 둔다.
+  - hook 유무는 둘이다. 노드 handle로 보는 `HasCookedLevelData(registry, access, node)`(로더·대조)와 타입으로 보는 `TypeHasCookedLevelData(types, type)`(쿠커가 실리지 않을 형을 거르는 7.4절 순서 3 — 등록되지 않은 형 `NotFound`).
 - **편입 콜백 변경**(LevelAssets — TNR13b): `LevelBodyLoaded::function`이 `Result<void>`를 돌려주게 바꾼다.
   - 실패하면 `AdoptLevelBody`가 `World::AdoptLevel`을 부르지 않고 그 오류로 멈춘다. 만든 객체는 쿠킹 본문 검사 위반 때처럼 장부 밖에 남아 GC가 회수한다(root를 놓는다).
   - 기존 사용처(Tryout 복제 `TryoutLevelCopy`)는 지금처럼 자기 실패를 기록하고 성공을 돌려준다(동작 그대로).
@@ -261,6 +263,11 @@ public:
 - 시험하지 않은 것: 저장 쪽 `CapacityExceeded`(행 byte 1 GiB·행 100만 — 시험 크기 밖). 같은 상한의 형식 검사는 `LevelEditing_ComponentDataFormat`이 본다.
 
 ### TNR13b — 쿠킹·로드
+
+세 묶음으로 나눠 커밋한다(각각 빌드·시험·리뷰).
+- **TNR13b1** — `ReadCookedLevelData` hook: ObjectRuntime 형식·칸·물려받기·노드 함수, MetaCompiler 감지·`RMC2907`, 시험 fixture.
+- **TNR13b2** — 쿠커·처리기: `LevelComponentDataCooker`·등록·`RecodeLevelBodyCooked` 콜백·행 쿠킹·sidecar·처리기 판 4.
+- **TNR13b3** — 로드: `LevelBodyLoaded`가 `Result`, `LevelLoader` 행 읽기·풀기·적용·오류·LP9.
 
 **내용**:
 - `LevelComponentDataCooker`·`AddComponentDataCooker`(base 사슬 찾기)
