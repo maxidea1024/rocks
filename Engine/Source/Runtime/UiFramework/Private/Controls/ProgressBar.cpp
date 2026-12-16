@@ -1,8 +1,12 @@
 #include <UiFramework/Controls/ProgressBar.h>
 
+#include <Core/Diagnostics/Log.h>
+
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogProgressBar{"UiFramework.ProgressBar"};
 
 // marquee 막대가 한 번 지나가는 시간(초)이다. Rocks 값이다(UE SProgressBar는 marquee 이미지를
 // 흘린다).
@@ -151,7 +155,11 @@ void ProgressBar::ApplyStyles(const UiHostServices& host) noexcept {
     if (!styleExplicit_) {
         // 활성 집합에 키가 없으면(등록부 없음 포함) 내장 기본값으로 돌린다.
         const ProgressBarStyle* style = host.FindStyle<ProgressBarStyle>("ProgressBar");
-        (void)ApplyStyle(style ? *style : DefaultProgressBarStyle());
+        if (auto applied = ApplyStyle(style ? *style : DefaultProgressBarStyle()); !applied) {
+            // 잘못 등록된 스타일이다 — 앞 스타일을 그대로 둔다.
+            Log::Warning(LogProgressBar, "The progress bar style could not be applied: {Error}",
+                         ErrorCodeName(applied.Error()));
+        }
     }
 }
 

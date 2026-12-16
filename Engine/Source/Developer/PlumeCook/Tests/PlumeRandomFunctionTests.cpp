@@ -341,9 +341,7 @@ Guid RandomUnitCall(pct::ScriptDoc& doc, StringView name, const RandomStatics& s
 // 호출 출력 pin(타입 type)을 사슬 맵의 target에 쓴다.
 void RandomWrite(BenchChain& chain, Guid call, StringView pin, StringView type,
                  StringView target) noexcept {
-    const Guid set = chain.doc.MapSet({{target, type}});
-    chain.doc.Connect(call, pin, set, target);
-    chain.Then(set);
+    chain.Store(call, pin, target, type);
 }
 
 // 무작위 함수 시험 이미터다: 입자 생성·갱신·이미터 생성 사슬(시험이 호출을 넣는다 — 이미터 생성은
@@ -380,66 +378,6 @@ struct RandomBench {
     PlumeSystemCompileEmitter entries[1];
 };
 
-// 시스템 생성 사슬에 호출을 넣는 시스템 문서다(SystemDoc과 같은 모양: 실행 상태 쓰기 → 시험 사슬 →
-// EmitterRef → 출력, 갱신은 EmitterRef만).
-struct RandomSystemDoc {
-    explicit RandomSystemDoc(pct::ScriptEnv& env) noexcept
-        : doc(env), map(doc.Input("Map", "parameterMap", PlumeInputUsage::Parameter)),
-          spawn(doc.Output(PlumeScriptRole::SystemSpawn)), chain(doc, map) {
-        chain.Write("System.ExecutionState", PlumeExecutionStateTypeName, pct::IntBytes({0}));
-    }
-
-    // 이미터 하나 또는 둘(emitters 수 — StageEmitterId 0·1)의 EmitterRef를 사슬에 잇는다.
-    PlumeSystemCompileRequest Request(ModuleBench& bench,
-                                      Span<const PlumeSystemCompileEmitter> emitters) noexcept {
-        const Guid spawnFirst =
-            pct::StageEmitterRef(doc, pct::StageEmitterId(0), PlumeScriptRole::EmitterSpawn);
-        const Guid updateFirst =
-            pct::StageEmitterRef(doc, pct::StageEmitterId(0), PlumeScriptRole::EmitterUpdate);
-        Guid update;
-        if (emitters.Size() > 1) {
-            const Guid spawnSecond =
-                pct::StageEmitterRef(doc, pct::StageEmitterId(1), PlumeScriptRole::EmitterSpawn);
-            const Guid updateSecond =
-                pct::StageEmitterRef(doc, pct::StageEmitterId(1), PlumeScriptRole::EmitterUpdate);
-            pct::StageChain(doc, chain.node, chain.pin, {spawnFirst, spawnSecond}, spawn);
-            update =
-                pct::StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateFirst, updateSecond});
-        } else {
-            pct::StageChain(doc, chain.node, chain.pin, {spawnFirst}, spawn);
-            update = pct::StageSystem(doc, PlumeScriptRole::SystemUpdate, {updateFirst});
-        }
-        doc.Canonicalize();
-        PlumeSystemCompileRequest request{doc.document, bench.env.registry};
-        request.spawnOutput = spawn;
-        request.updateOutput = update;
-        request.emitters = emitters;
-        request.scripts = &bench;
-        return request;
-    }
-
-    pct::ScriptDoc doc;
-    Guid map;
-    Guid spawn;
-    BenchChain chain;
-};
-
-// 시스템 생성·갱신을 한 번 돌린 실행이다(입자 단계 uniform의 인스턴스 근원).
-struct RandomSystemRun {
-    RandomSystemRun(const PlumeCompiledSystemData& data, const RandomEngine& engine) noexcept
-        : spawn(data.systemSpawn, data.instanceLayout, BenchInstanceRows),
-          update(data.systemUpdate, data.instanceLayout, BenchInstanceRows) {
-        pct::DataRunFill(spawn, data, nullptr, engine);
-        spawn.Execute();
-        pct::VmRunCarry(spawn, update, data.instanceLayout, BenchInstanceRows);
-        pct::DataRunFill(update, data, nullptr, engine);
-        update.Execute();
-    }
-
-    pct::DataRun spawn;
-    pct::DataRun update;
-};
-
 // VM 난수(random·randomi)의 실행 seed다 — 실행(묶음·프레임)마다 다르다(UE는 실행마다 새 난수
 // 흐름이다).
 uint32 RandomVmSeed(usize batch, usize frame) noexcept {
@@ -456,7 +394,7 @@ void RandomRunParticles(const PlumeCompiledSystemData& data, RandomEngine engine
     for (usize batch = 0; batch < batches; ++batch) {
         engine.tick = 0;
         engine.spawned = static_cast<int32>(batch * RandomRows);
-        RandomSystemRun system(data, engine);
+        BenchSystemRun system(data, engine);
         pct::DataRun spawn(emitter.particleSpawn, layout, RandomRows);
         pct::DataRunFill(spawn, data, &system.update, engine);
         spawn.data.randomSeed = RandomVmSeed(batch, 0);
@@ -725,11 +663,11 @@ TEST(PlumeCook_RandomEmitterStage) {
     PlumeSystemCompileEmitter emitters[] = {random.entries[0],
                                             second.Entry(1, pct::SystemEmitterB)};
     emitters[1].determinism = true;
-    RandomSystemDoc system(random.bench.env);
+    BenchStageSystemDoc system(random.bench.env);
     BenchCompile compiled(random.bench, system.Request(random.bench, emitters));
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    RandomSystemRun run(compiled.data, RandomEngine{});
+    BenchSystemRun run(compiled.data, RandomEngine{});
     const RandomSeeds first{RandomInputSeed,
                             RandomCallId(RandomSystemTranslation, PlumeScriptRole::SystemSpawn, 0),
                             RandomEmitterSeed, 1};
@@ -754,7 +692,7 @@ TEST(PlumeCook_RandomSystemStage) {
     emitter.Pass(emitter.emitterUpdate);
     emitter.Pass(emitter.particleSpawn);
     emitter.Pass(emitter.particleUpdate);
-    RandomSystemDoc system(bench.env);
+    BenchStageSystemDoc system(bench.env);
     RandomStatics statics;
     statics.seed = RandomInputSeed;
     statics.mode = RandomNonDeterministic;
@@ -765,7 +703,7 @@ TEST(PlumeCook_RandomSystemStage) {
     BenchCompile compiled(bench, system.Request(bench, emitters));
     REQUIRE(compiled.succeeded);
     CHECK(compiled.messages.IsEmpty());
-    RandomSystemRun run(compiled.data, RandomEngine{});
+    BenchSystemRun run(compiled.data, RandomEngine{});
     const RandomSeeds seeds{RandomInputSeed,
                             RandomCallId(RandomSystemTranslation, PlumeScriptRole::SystemSpawn, 0),
                             RandomSystemSeed};
@@ -1139,6 +1077,7 @@ TEST(PlumeCook_RandomRangeGenericNumeric) {
         REQUIRE(compiled.succeeded);
         CHECK(compiled.messages.IsEmpty());
         bool inRange = true;
+        int32 largest = RandomGenericIntMin;
         RandomRunParticles(
             compiled.data, RandomEngine{}, 1, 0, [&](pct::DataRun& run, usize, usize) {
                 for (usize row = 0; row < RandomRows; ++row) {
@@ -1147,6 +1086,7 @@ TEST(PlumeCook_RandomRangeGenericNumeric) {
                         const bool belowMax = test.determinism ? value <= RandomGenericIntMax
                                                                : value < RandomGenericIntMax;
                         inRange = inRange && value >= RandomGenericIntMin && belowMax;
+                        largest = value > largest ? value : largest;
                         continue;
                     }
 
@@ -1158,6 +1098,11 @@ TEST(PlumeCook_RandomRangeGenericNumeric) {
                 }
             });
         CHECK(inRange);
+        // 경계가 실제로 나온다(seed가 고정이라 결정적): 결정적이면 Max, 비결정적이면 Max − 1이
+        // 가장 큰 값이다(11값·행 수만큼 뽑아 나오지 않을 확률이 작은 seed를 한 번 확인했다).
+        if (test.integer) {
+            CHECK(largest == (test.determinism ? RandomGenericIntMax : RandomGenericIntMax - 1));
+        }
     }
 
     {

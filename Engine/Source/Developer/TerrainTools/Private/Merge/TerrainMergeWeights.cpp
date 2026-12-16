@@ -1,5 +1,6 @@
 // 칠 layer weight CPU 병합(Docs/Design/Terrain 5.1절 4·5.3절 3 — UE MergeEditLayerPS·
-// PerformFinalWeightBlendingPS·PackWeightmapPS, LandscapeEditLayersWeightmaps.usf:140–420).
+// PerformFinalWeightBlendingPS·PackWeightmapPS, LandscapeEditLayersWeightmaps.usf:140–420)과 최종
+// 정규화 없는 중간 병합(5.5절 TN2d2b2 — UE 선택 렌더·BlitWeightChannelsToUint8).
 #include "TerrainMergeSpans.h"
 #include "TerrainShaderMath.h"
 
@@ -18,6 +19,11 @@ namespace {
 constexpr float WeightFullScale = 65535.0f;
 // 8 bit weight w의 16 bit 값은 w · 257이다(UE PackWeight(w / 255) — 65535 / 255 = 257).
 constexpr uint32 WeightByteExpand = 257;
+// 중간 병합의 8 bit 값은 16 bit 값 · 255 / 65535(내림)다(UE BlitWeightChannelsToUint8 —
+// LandscapeUtilsPrivate.cpp:171).
+constexpr uint32 WeightByteMax = 255;
+constexpr uint32 WeightWordMax = 65535;
+
 // 구멍 layer는 edit layer alpha 대신 1을 쓴다(UE GetDefaultAdditiveBlendParams).
 constexpr float HoleEditLayerAlpha = 1.0f;
 // edit layer weight alpha 범위다(UE WeightmapAlpha ClampMin·ClampMax — LandscapeEditLayer.h).
@@ -258,6 +264,20 @@ void FinalizeWeightChunk(Span<const TerrainPaintLayerBlend> paintLayers, const u
     }
 }
 
+// 최종 정규화 없이 edit layer 병합 값을 8 bit로 쓴다(UE 선택 렌더의 읽기 — 16 bit 값 · 255 /
+// 65535 내림). 덩이 작업 공간·출력 자리는 FinalizeWeightChunk와 같다.
+void IntermediateWeightChunk(usize paintLayerCount, const uint16* previous, usize first,
+                             usize count, usize vertexCount, Span<uint8> output) noexcept {
+    for (usize target = 0; target < paintLayerCount; ++target) {
+        const uint16* plane = previous + target * WeightChunkVertices;
+        uint8* bytes = output.Data() + target * vertexCount + first;
+        for (usize local = 0; local < count; ++local) {
+            bytes[local] = static_cast<uint8>(static_cast<uint32>(plane[local]) * WeightByteMax /
+                                              WeightWordMax);
+        }
+    }
+}
+
 // edit layer 하나를 덩이에 섞는다: previous(앞 값)에서 next(새 값)를 칠 layer 평면마다 채운다.
 void MergeEditLayerChunk(Span<const TerrainPaintLayerBlend> paintLayers,
                          const TerrainWeightMergeLayer& layer, Span<const uint16> previous,
@@ -343,11 +363,18 @@ bool IsValidPaintLayerBlend(const TerrainPaintLayerBlend& blend) noexcept {
            static_cast<uint8>(TerrainLayerBlendMethod::PremultipliedAlphaBlending);
 }
 
-} // namespace
+// 병합 결과를 쓰는 방식이다.
+enum class WeightOutputKind : uint8 {
+    // 최종 정규화와 UE PackWeightmapPS 8 bit(MergeWeights).
+    Final,
+    // edit layer 병합까지만, 내림 8 bit(MergeIntermediateWeights).
+    Intermediate,
+};
 
-Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paintLayers,
-                                        Span<const TerrainWeightMergeLayer> editLayers,
-                                        usize vertexCount, Span<uint8> output) noexcept {
+// MergeWeights·MergeIntermediateWeights 본체다(검사·오류는 둘이 같다).
+Result<void> MergeWeightsAs(Span<const TerrainPaintLayerBlend> paintLayers,
+                            Span<const TerrainWeightMergeLayer> editLayers, usize vertexCount,
+                            Span<uint8> output, WeightOutputKind kind) noexcept {
     const usize paintLayerCount = paintLayers.Size();
     if (vertexCount != 0 && paintLayerCount > NumericLimits<usize>::Max() / vertexCount) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -402,10 +429,31 @@ Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paint
             previous = merged;
         }
 
-        FinalizeWeightChunk(paintLayers, previous.Data(), first, count, vertexCount, output);
+        if (kind == WeightOutputKind::Final) {
+            FinalizeWeightChunk(paintLayers, previous.Data(), first, count, vertexCount, output);
+        } else {
+            IntermediateWeightChunk(paintLayerCount, previous.Data(), first, count, vertexCount,
+                                    output);
+        }
     }
 
     return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> TerrainMerge::MergeWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                        Span<const TerrainWeightMergeLayer> editLayers,
+                                        usize vertexCount, Span<uint8> output) noexcept {
+    return MergeWeightsAs(paintLayers, editLayers, vertexCount, output, WeightOutputKind::Final);
+}
+
+Result<void> TerrainMerge::MergeIntermediateWeights(Span<const TerrainPaintLayerBlend> paintLayers,
+                                                    Span<const TerrainWeightMergeLayer> editLayers,
+                                                    usize vertexCount,
+                                                    Span<uint8> output) noexcept {
+    return MergeWeightsAs(paintLayers, editLayers, vertexCount, output,
+                          WeightOutputKind::Intermediate);
 }
 
 } // namespace rocks

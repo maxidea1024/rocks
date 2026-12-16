@@ -270,6 +270,10 @@ Result<void> EditorBudgetScene::WriteLogLine(uint64 index) noexcept {
     return sink_->Write(event);
 }
 
+ListView* EditorBudgetScene::CountedView() const noexcept {
+    return log_ ? log_->List() : nullptr;
+}
+
 BudgetTargets EditorBudgetScene::Targets() const noexcept {
     return {.gameUi = EditorBudgetGameUiTarget,
             .laneUi = EditorBudgetLaneUiTarget,

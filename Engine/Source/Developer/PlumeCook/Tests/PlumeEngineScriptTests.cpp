@@ -9,8 +9,9 @@
 
 // PU4f1c 엔진 원본·golden 틀 시험이다(Docs/Design/Plume/06-ScriptGraphAndCompile/
 // 06.12.14-Pu4fTests.ko.md PU4f1c): 고정 id 표의 모든 원본이 가져와지고 노출 버전이 표의 버전
-// id이며, SourceArt/Plume 아래 원본 목록이 표와 같고, 엔진 원본 전체에서 그래프·노드 id가 서로 다르고 모든 호출 노드의 대상이 표에 있다. golden
-// 틀은 모르는 id를 ScriptNotFound로 알리고 원본을 읽지 못하면 실패한다(건너뛰지 않는다).
+// id이며, SourceArt/Plume 아래 원본 목록이 표와 같고, 엔진 원본 전체에서 그래프·노드 id가 서로
+// 다르고 모든 호출 노드의 대상이 표에 있다. golden 틀은 모르는 id를 ScriptNotFound로 알리고 원본을
+// 읽지 못하면 실패한다(건너뛰지 않는다).
 namespace rocks::plume_cook_test {
 
 namespace {
@@ -20,8 +21,9 @@ constexpr StringView EngineScriptSourceFolder = "SourceArt/Plume";
 constexpr StringView EngineScriptMissingFolder = "SourceArt/Plume/Missing";
 constexpr StringView EngineScriptSourceExtension = ".rplumescript";
 constexpr AssetId EngineScriptUnknownId{Guid{0x504c434f4f4b554eull, 1}};
-// 엔진 원본 전체의 호출 노드 수다(Bool 1 + Unit Vector 8).
-constexpr usize EngineScriptCallNodes = 9;
+// 엔진 원본 전체의 호출 노드 수다(Bool 1 + Unit Vector 8 + Transform Vector·Position 각 1 + Gravity
+// 1).
+constexpr usize EngineScriptCallNodes = 12;
 
 // ids에 id가 이미 있는가(없으면 더한다).
 bool EngineScriptSeen(Array<Guid>& ids, Guid id) noexcept {
@@ -120,8 +122,10 @@ TEST(PlumeCook_EngineScriptSources) {
 
     CHECK(!graphs.IsEmpty());
     CHECK(nodes.Size() >= graphs.Size());
-    // 호출 노드는 Calculate Random Bool의 Integer 호출 하나와 Calculate Random Unit Vector의 여덟
-    // 개(Range·Float 각 넷 — 06.12.15절 PU4f2a)다. 부르는 스크립트가 들어오면 이 수가 는다.
+    // 호출 노드는 Calculate Random Bool의 Integer 호출 하나, Calculate Random Unit Vector의 여덟
+    // 개(Range·Float 각 넷 — 06.12.15절 PU4f2a), Transform Vector·Position의 Transform Base 호출
+    // 각 하나와 Gravity Force의 Transform Vector 호출 하나(PU4f2b1)다. 부르는 스크립트가 들어오면
+    // 이 수가 는다.
     CHECK(calls == EngineScriptCallNodes);
 }
 
